@@ -512,16 +512,19 @@ TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
     REQUIRE(!twice);
     CHECK(twice.Error() == ErrorCode::AlreadyExists);
 
-    // 같은 타입을 다른 쪽이 먼저 등록했으면 표 등록이 AlreadyExists로 실패하고 모두 놓는다.
+    // 같은 타입을 다른 쪽이 먼저 등록했으면 그 형식만 Error 뒤 빠지고 나머지는 등록한다(33.4절 2).
+    const usize all = kinds.Count();
     kinds.Reset();
     CHECK(registry.Count() == 0);
     auto taken = registry.Register(MakeKind(GeneratedType<Texture2D>::Id(), "Taken"));
     REQUIRE(taken);
     auto clash = kinds.Register(registry, textures.types);
-    REQUIRE(!clash);
-    CHECK(clash.Error() == ErrorCode::AlreadyExists);
-    CHECK(kinds.Count() == 0);
-    CHECK(registry.Count() == 1);
+    REQUIRE(clash);
+    CHECK(kinds.Count() == all - 1);
+    CHECK(registry.Count() == all);
+    const AssetKindDesc* kept = registry.Find(GeneratedType<Texture2D>::Id());
+    REQUIRE(kept != nullptr);
+    CHECK(kept->displayName.SourcePattern() == "Taken");
 }
 
 } // namespace asset_kind_registry_tests_file

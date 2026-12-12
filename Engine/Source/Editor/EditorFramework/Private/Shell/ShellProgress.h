@@ -30,6 +30,7 @@ class StatusBarProgressArea;
 //   windows.SetBackgroundUpdate(... return progress.Pull(); ...);
 //   progress.AttachWindows(windows, shaper, content.progressWindowStyle);
 //   windows.SetFrameUpdate(... progress.SyncWindow(); ...);
+//   windows.SetModalFrameUpdate(... progress.SyncWindow(); ...); // 막는 작업 중 UI 펌프
 class ShellProgress {
 public:
     ShellProgress(Allocator& allocator, EditorNotifications& notifications,

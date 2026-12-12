@@ -500,11 +500,16 @@ void ElementTreeView::OnPicked(ui::UiWindow& window, ui::Element* element) noexc
     }
 
     if (found == ElementTreeNoEntry) {
-        if (element != nullptr) {
+        if (element != nullptr && source_->Truncated()) {
             Log::Warning(LogEditorFramework,
                          "The picked element is not listed in the Element Tree (more than {Max} "
                          "elements)",
                          ElementTreeMaxRows);
+        } else if (element != nullptr) {
+            Log::Warning(
+                LogEditorFramework,
+                "The picked element is not listed in the Element Tree (it is not reachable "
+                "from the window root)");
         }
 
         HighlightSelected();

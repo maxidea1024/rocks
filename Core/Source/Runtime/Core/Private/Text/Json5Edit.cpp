@@ -308,6 +308,26 @@ public:
         return text_.SliceBytes(start, end - start);
     }
 
+    // [start, end)가 공백뿐인지다(주석이 있으면 거짓). allowColon이면 ':'도 받는다(키와 값 사이).
+    bool OnlySpacesBetween(usize start, usize end, bool allowColon) const noexcept {
+        usize at = start;
+        while (at < end) {
+            if (const usize width = SpaceWidth(at); width != 0) {
+                at += width;
+                continue;
+            }
+
+            if (allowColon && At(at) == ':') {
+                ++at;
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
     // 줄 시작부터 offset까지 공백뿐인지다.
     bool OnlySpacesBefore(usize offset) const noexcept {
         for (usize at = LineStart(offset); at < offset; ++at) {
@@ -346,6 +366,12 @@ public:
 private:
     StringView text_;
 };
+
+// 원문이 공백뿐인지다(없는 파일·빈 파일 — 빈 객체로 본다).
+bool IsBlankJson5Text(StringView text) noexcept {
+    const Scanner scanner(text);
+    return scanner.OnlySpacesBetween(0, text.ByteCount(), false);
+}
 
 // 원문이 JSON5 객체 문서인지 검사하고 맨 위 '{' 위치를 준다.
 Result<usize> RootObject(Allocator& allocator, StringView text) noexcept {
@@ -489,18 +515,7 @@ Result<bool> Json5SetMember(StringView text, Span<const StringView> path, String
     }
 
     // 공백뿐인 원문은 빈 객체로 본다(새 파일). 주석만 있는 원문은 JSON5 문서가 아니라 오류다.
-    const Scanner original(text);
-    usize at = 0;
-    while (at < text.ByteCount()) {
-        const usize width = original.SpaceWidth(at);
-        if (width == 0) {
-            break;
-        }
-
-        at += width;
-    }
-
-    const StringView source = at == text.ByteCount() ? StringView("{}\n") : text;
+    const StringView source = IsBlankJson5Text(text) ? StringView("{}\n") : text;
     auto root = RootObject(allocator, source);
     if (!root) {
         return Result<bool>::Failure(root.Error());
@@ -651,15 +666,26 @@ Result<bool> Json5RemoveMember(StringView text, Span<const StringView> path, Str
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 공백뿐인 원문(없는 파일)에는 뺄 멤버가 없다 — 원문 그대로 거짓.
+    if (IsBlankJson5Text(text)) {
+        if (auto assigned = out.TryAssign(text); !assigned) {
+            return Result<bool>::Failure(assigned.Error());
+        }
+
+        return Result<bool>::Success(false);
+    }
+
     auto root = RootObject(allocator, text);
     if (!root) {
         return Result<bool>::Failure(root.Error());
     }
 
-    // 깊이마다 (객체 멤버, 찾은 번호)를 모은다.
+    // 깊이마다 (객체 멤버, 찾은 번호, 객체 '{'·'}' 위치)를 모은다.
     const Scanner scanner(text);
     Array<Array<Member>> chain(allocator);
     usize found[MaxEditDepth];
+    usize opens[MaxEditDepth];
+    usize closes[MaxEditDepth];
     usize open = root.Value();
     bool present = true;
     for (usize depth = 0; present && depth < path.Size(); ++depth) {
@@ -673,6 +699,8 @@ Result<bool> Json5RemoveMember(StringView text, Span<const StringView> path, Str
             return Result<bool>::Failure(ErrorCode::InvalidArgument);
         }
 
+        opens[depth] = open;
+        closes[depth] = close;
         found[depth] = NoOffset;
         for (usize index = 0; index < members.Size(); ++index) {
             found[depth] = found[depth] == NoOffset &&
@@ -696,9 +724,20 @@ Result<bool> Json5RemoveMember(StringView text, Span<const StringView> path, Str
         return Result<bool>::Success(false);
     }
 
-    // 하나뿐인 멤버를 빼면 그 객체가 비므로 위로 올라가 객체째 뺀다(맨 위 객체는 남는다).
+    // 하나뿐인 멤버를 빼면 그 객체가 비므로 위로 올라가 객체째 뺀다(맨 위 객체는 남는다). 그 객체
+    // 안(그 멤버 밖)이나 부모 멤버의 키와 값 사이에 주석이 있으면 접지 않는다 — 주석을 지키고 빈
+    // 객체를 남긴다.
+    const auto foldable = [&](usize at) noexcept {
+        const Member& only = chain[at][0];
+        const usize memberEnd = only.comma != NoOffset ? only.comma + 1 : only.valueEnd;
+        const Member& parent = chain[at - 1][found[at - 1]];
+        return chain[at].Size() == 1 &&
+               scanner.OnlySpacesBetween(opens[at] + 1, only.keyStart, false) &&
+               scanner.OnlySpacesBetween(memberEnd, closes[at], false) &&
+               scanner.OnlySpacesBetween(parent.keyEnd, parent.valueStart, true);
+    };
     usize depth = path.Size() - 1;
-    while (depth > 0 && chain[depth].Size() == 1) {
+    while (depth > 0 && foldable(depth)) {
         --depth;
     }
 

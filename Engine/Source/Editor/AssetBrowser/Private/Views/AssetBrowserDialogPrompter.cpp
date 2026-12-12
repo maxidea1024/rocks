@@ -98,8 +98,9 @@ constexpr TextLiteral KeepBothButtonText = Loc("AssetBrowser.ImportConflict.Keep
 constexpr TextLiteral SkipButtonText = Loc("AssetBrowser.ImportConflict.Skip", "Skip");
 constexpr TextLiteral ApplyAllText =
     Loc("AssetBrowser.ImportConflict.ApplyAll", "Apply to all remaining");
-constexpr TextLiteral ImportTitleText = Loc("AssetBrowser.ImportFailures.ImportTitle", "Import");
-constexpr TextLiteral ReimportTitleText =
+constexpr TextLiteral FailuresImportTitleText =
+    Loc("AssetBrowser.ImportFailures.ImportTitle", "Import");
+constexpr TextLiteral FailuresReimportTitleText =
     Loc("AssetBrowser.ImportFailures.ReimportTitle", "Reimport");
 constexpr TextLiteral ImportFailedText =
     Loc("AssetBrowser.ImportFailures.Import",
@@ -152,7 +153,7 @@ Text ActionText(AssetBrowserActionKind action) noexcept {
 }
 
 // 경로의 마지막 구성 요소다(OS 경로 '/'·'\', 논리 경로 '/').
-StringView LastComponent(StringView path) noexcept {
+StringView FailureFileName(StringView path) noexcept {
     usize at = path.ByteCount();
     while (at > 0 && path.Data()[at - 1] != '/' && path.Data()[at - 1] != '\\') {
         --at;
@@ -598,7 +599,7 @@ Result<SharedPtr<ui::Element>> AssetBrowserDialogPrompter::MakeImportFailureCont
         if (added) {
             added =
                 add(Text::Format(FailureLineText,
-                                 {{"File", Text::FromValue(LastComponent(failure.source.View()))},
+                                 {{"File", Text::FromValue(FailureFileName(failure.source.View()))},
                                   {"Reason", ImportReasonText(failure)}}),
                     0);
         }
@@ -624,8 +625,8 @@ void AssetBrowserDialogPrompter::ShowImportFailures(
         ui::CustomDialogButton buttons[] = {
             {.text = OkButtonText, .role = ui::CustomDialogButtonRole::Confirm, .primary = true}};
         shown = ShowCustom({.title = list.action == AssetBrowserActionKind::Reimport
-                                         ? Text(ReimportTitleText)
-                                         : Text(ImportTitleText),
+                                         ? Text(FailuresReimportTitleText)
+                                         : Text(FailuresImportTitleText),
                             .content = content.Value(),
                             .buttons = buttons,
                             .icon = ui::icons::Warning,

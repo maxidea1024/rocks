@@ -3,6 +3,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/TextContext.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
 
@@ -23,17 +24,35 @@ bool EditorNotifications::IsAttached() const noexcept {
     return list_.Lock().Get() != nullptr;
 }
 
+namespace {
+
+// 버린 알림의 글을 로그에 남긴다(27.5절 2 — 원문 문맥으로 푼 값, 풀지 못하면 원문 패턴).
+void LogDroppedNotification(const Text& text, ErrorCode error) noexcept {
+    auto shown = ResolveText(text, TextContextSnapshot::Source());
+    const StringView visible = shown ? shown.Value().value.View() : text.SourcePattern();
+    Log::Warning(LogEditorFramework, "A notification was dropped ({Error}): {Text}",
+                 ErrorCodeName(error), visible);
+}
+
+} // namespace
+
 Result<SharedPtr<ui::NotificationItem>>
 EditorNotifications::Add(ui::NotificationInfo&& info) noexcept {
+    // 버리는 길은 모두 여기서 Warning을 남긴다(STD93 — 부르는 쪽은 실패에 따로 로그하지 않는다).
     const SharedPtr<ui::NotificationList> list = list_.Lock();
     if (!list) {
-        Log::Warning(LogEditorFramework,
-                     "A notification was dropped because the shell window is not ready: {Text}",
-                     info.text.SourcePattern());
+        LogDroppedNotification(info.text, ErrorCode::NotReady);
         return Result<SharedPtr<ui::NotificationItem>>::Failure(ErrorCode::NotReady);
     }
 
-    return list->AddNotification(Move(info));
+    // AddNotification은 info를 옮기므로 글을 먼저 복제해 둔다(실패 로그용).
+    const Text text = info.text.Clone();
+    auto added = list->AddNotification(Move(info));
+    if (!added) {
+        LogDroppedNotification(text, added.Error());
+    }
+
+    return added;
 }
 
 bool EditorNotifications::AddShowLogLink(ui::NotificationInfo& info) noexcept {

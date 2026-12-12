@@ -261,6 +261,13 @@ Result<void> OutlinerView::BuildTree() noexcept {
     view.SetSelectionMode(ui::ListSelectionMode::Multi);
     view.SetOnSelectionChanged(
         Delegate<void()>::CreateLambda([self]() noexcept { self->OnTreeSelectionChanged(); }));
+    // 펼치면 숨어 있던 문서 선택을 트리에 다시 보인다(접을 때 다시 채움이 뺀다 — 세부 11).
+    view.SetOnExpansionChanged(
+        Delegate<void(uint64, bool)>::CreateLambda([self](uint64, bool expanded) noexcept {
+            if (expanded && !self->rebuildPending_) {
+                self->SyncTreeSelection();
+            }
+        }));
     view.SetOnRowDragDetected(ui::ListView::RowDragHandler::CreateLambda(
         [self](uint64 key, const ui::PointerEvent& event) noexcept {
             return self->BeginActorDrag(key, event);

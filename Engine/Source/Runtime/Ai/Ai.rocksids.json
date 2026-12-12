@@ -1,0 +1,222 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardData::keys",
+      "id": "83bc953aba164a2980acd7b7980cdf0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardData::parent",
+      "id": "726545862d494ebc8057a24161c3ea63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardEntry::entryCategory",
+      "id": "b47194618c3d4dacae63efb953188d6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardEntry::entryDescription",
+      "id": "0b73df64d7484dd4bddc757867dff0a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardEntry::entryName",
+      "id": "9b2ac4669552412f9e43a31617050619",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardEntry::instanceSynced",
+      "id": "f1f766218a33424e92d84566b730a9b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardEntry::keyType",
+      "id": "50132ed50f394c3bb067f92fbe284838",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeySelector::noneIsAllowedValue",
+      "id": "d099f22bca4e45a7ad61bf2274b2e383",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeySelector::selectedKeyName",
+      "id": "6b2e05fd51874f23ae6a3405346f9f4b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::baseClass",
+      "id": "f889dda1daa34009aa63b6e1e32bb5b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::boolDefault",
+      "id": "29ca883ca33e42d690d3a9cc862265b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::classDefault",
+      "id": "37c63d1e878a427798f63ca78a027bb3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::enumDefault",
+      "id": "376b3d26c48f43d99d0c8353180f37e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::enumType",
+      "id": "2c66bbd074a845adb1784a35eaa3492f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::floatDefault",
+      "id": "ceeaca0f029540ca9b9eadd64dd19245",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::intDefault",
+      "id": "848cb012e3ec4655bb179f8bbfa28b53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::kind",
+      "id": "182bf25812314f8ca1e410604023af22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::nameDefault",
+      "id": "1f7afc29112541b18fee68f29a7c7e43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::rotatorDefault",
+      "id": "941932bc9850422f8abd84c9698f7935",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::stringDefault",
+      "id": "c1b4bb545929437abbdb4f1bfb3e06ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::useDefaultValue",
+      "id": "72a5a2c534f048a987285aa5778c30a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::vectorDefault",
+      "id": "512c904a5cec43e4b4b56ff1ee75497e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ArithmeticKeyOperation",
+      "id": "1e25de55b06d49a0ba1a731d14da2f33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BasicKeyOperation",
+      "id": "fe2ce98b53d54d679053bdafe953bd7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BlackboardComponent",
+      "id": "5a1567c9b2d54cde9bca502d86a2aae5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BlackboardData",
+      "id": "efd4ec796e174641886db913cb61caea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BlackboardEntry",
+      "id": "db0d13ce126145f3a1fc03c2267adb35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BlackboardKeyKind",
+      "id": "0a93e347adad4994a84388193894144e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BlackboardKeySelector",
+      "id": "46bf4e0d629a481787d516932c502793",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BlackboardKeyType",
+      "id": "1515dc7b1da74735b0db8488067a1005",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextKeyOperation",
+      "id": "ac5892d91b6d44fb86c6533fe852ab4c",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

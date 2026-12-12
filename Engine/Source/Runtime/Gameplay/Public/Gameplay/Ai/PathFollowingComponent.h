@@ -16,6 +16,10 @@
 #include <World/Navigation/NavAgentProperties.h>
 #include <World/Navigation/NavLocation.h>
 #include <World/Navigation/NavPath.h>
+#include <World/Navigation/NavPathEvent.h>
+#include <World/Navigation/NavPathQuery.h>
+#include <World/Navigation/NavPathResult.h>
+#include <World/Navigation/NavPathWatchId.h>
 #include <World/Navigation/NavQueryFilter.h>
 
 namespace rocks {
@@ -76,6 +80,10 @@ public:
     // 보지 않는다(UE MAX_int32). 감속 구간 −1은 아직 계산하지 않음이다.
     static constexpr int64 NoPathIndex = -1;
     static constexpr int64 NeverPreciseCheck = NumericLimits<int64>::Max();
+    // 목표 Actor 이동을 보는 간격(초)과 다시 찾는 거리(cm)다(UE ObservedPathsTickInterval·
+    // SetGoalActorObservation(…, 100) — 39.5절 ERD125).
+    static constexpr double GoalObservationInterval = 0.5;
+    static constexpr double GoalObservationTetherDistance = 100.0;
 
     explicit PathFollowingComponent(Allocator& allocator) noexcept;
     ~PathFollowingComponent() noexcept override;
@@ -110,9 +118,12 @@ public:
     // path를 따라 움직이기 시작한다(UE RequestMove). 받은 요청 id를 돌려준다. Invalid 돌려줌:
     // 경로 점이 2개 미만, 도착 반경(−1이면 기본)이 음수·비유한, 이동 연결 없음(Warning). 진행 중
     // 요청은 Aborted·NewRequest로 끝낸다(속도 유지). request.goalActor가 있으면 마지막 구간에서 그
-    // Actor로 간다(moveToGoalOnLastSegment). request.filter는 사본을 둔다(할당 실패는 기본 filter로
-    // Warning). OnPathUpdated hook이 새 요청을 했으면 그 id를 돌려준다.
-    AiRequestId RequestMove(const AiMoveRequest& request, NavPath&& path) noexcept;
+    // Actor로 간다(moveToGoalOnLastSegment). filter는 repath filter가 있으면 그것, 없으면
+    // request.filter의 사본을 둔다(할당 실패는 기본 filter로 Warning). repath가 있으면 사본을 두고
+    // 통로가 있는 경로를 NavigationSystem::WatchPath로 관찰하며(내비 바뀜 다시 찾기), Actor 목표면
+    // 그 이동도 본다(39.5절). OnPathUpdated hook이 새 요청을 했으면 그 id를 돌려준다.
+    AiRequestId RequestMove(const AiMoveRequest& request, NavPath&& path,
+                            const NavPathQuery* repath = nullptr) noexcept;
 
     // 진행 중 요청을 끝낸다(UE AbortMove): Idle이 아니고 id가 지금 요청과 같으면(Current는
     // 무엇이든) OnPathFinished(Aborted, flags & UserAbortFlagMask). velocityMode가 Reset이면 끝날
@@ -278,6 +289,36 @@ public:
     // 지금 구간 시작 점이 off-mesh link인지 경로에서 다시 본다(UE IsCurrentSegmentNavigationLink).
     bool IsCurrentSegmentNavigationLink() const noexcept;
 
+    // 경로 관찰 id다(관찰하지 않으면 InvalidNavPathWatchId).
+    NavPathWatchId PathWatchId() const noexcept {
+        return watchId_;
+    }
+
+    // 경로가 죽어 다시 찾기를 기다리는 중인지다(옛 점을 계속 따른다 — UE IsWaitingForRepath).
+    bool IsWaitingForRepath() const noexcept {
+        return waitingForRepath_;
+    }
+
+    // link 걷기 중이라 미룬 새 경로가 있는지다(39.5절).
+    bool HasPendingPathUpdate() const noexcept {
+        return hasPendingPath_;
+    }
+
+    // 목표 Actor 이동을 보는 중인지다.
+    bool IsObservingGoal() const noexcept {
+        return observingGoal_;
+    }
+
+    // 연결한 이동 컴포넌트의 경로 agent 속성이다(없으면 기본 — navmesh 고르기).
+    NavAgentProperties AgentProperties() const noexcept;
+    // 연결한 이동 컴포넌트 소유 Pawn의 nav agent 위치다(없으면 비었다).
+    Optional<Vec3d> AgentNavLocation() const noexcept;
+
+    // AiController가 경로 찾기 질의를 만든 뒤 부른다(UE OnPathfindingQuery — 기본 없음).
+    virtual void OnPathfindingQuery(NavPathQuery& query) noexcept {
+        (void)query;
+    }
+
     // 발 위치의 navmesh 위치다(UE GetCurrentNavLocation): 발이 지난 투영보다 1 cm 넘게 움직였을
     // 때만 충돌 원기둥 반 크기로 다시 투영한다. 이동 연결·NavigationSystem이 없거나 투영 실패면
     // 다각형이 없다.
@@ -381,8 +422,10 @@ protected:
 
     // 상태를 바꾸고 Moving일 때만 Tick을 켠다(UE SetStatus).
     void SetStatus(PathFollowingStatus status) noexcept;
-    // 요청 상태를 비운다(UE Reset — PFC:801).
+    // 요청 상태를 비운다(UE Reset — PFC:801). 경로 관찰도 끝낸다.
     void Reset() noexcept;
+    // 바뀐 경로를 받는다(UE HandlePathUpdateEvent — 39.5절). Idle이거나 경로가 무효면 거짓이다.
+    bool HandlePathUpdateEvent() noexcept;
     // 소유가 AiController면 Moving일 때 Move 칸에 move focus를 두고 Idle이면 비운다(UE
     // UpdateMoveFocus).
     void UpdateMoveFocus() noexcept;
@@ -420,8 +463,6 @@ protected:
 private:
     // 연결한 이동 컴포넌트의 발 위치다(없으면 비었다).
     Optional<Vec3d> AgentFeetLocation() const noexcept;
-    // 연결한 이동 컴포넌트의 경로 agent 속성이다(없으면 기본 — navmesh 고르기).
-    NavAgentProperties AgentProperties() const noexcept;
     // 연결한 이동 컴포넌트 소유 Actor의 충돌 원기둥이다(없으면 0).
     void AgentCylinder(double& radius, double& halfHeight) const noexcept;
     // 목표 Actor를 둔다(UE SetDestinationActor — Pawn이면 move offset).
@@ -434,6 +475,22 @@ private:
     void UnsubscribeActorHit() noexcept;
     // 구독한 actorHit에서 상대가 목표 Actor면 목표 충돌 표지를 켠다(UE OnActorBump).
     void OnActorBump(ObjectHandle other) noexcept;
+
+    // 통로가 있는 지금 경로를 다시 찾기 질의 사본으로 관찰한다(실패는 WatchPath의 Warning).
+    void WatchCurrentPath() noexcept;
+    // 경로 관찰을 끝낸다.
+    void UnwatchCurrentPath() noexcept;
+    // 관찰 사건이다(Navigation Tick 끝 — 표지와 경로 바꾸기만 한다).
+    void OnWatchedPathEvent(NavPathWatchId id, NavPathEvent event,
+                            const NavPathResult* result) noexcept;
+    // 경로를 바꾸고 HandlePathUpdateEvent한다(받지 않으면 무효 표지).
+    void ApplyPathUpdate(NavPath&& path) noexcept;
+    // 관찰한 다시 찾기 질의의 시작·끝을 지금 위치로 넣는다(매 Moving Tick).
+    void UpdateWatchedPathEnds() noexcept;
+    // 목표 Actor 이동을 본다(간격·거리 — 넘으면 다시 찾는다).
+    void ObserveGoalActor(double deltaSeconds) noexcept;
+    // 목표 Actor 관찰 위치다(Pawn이면 nav agent 위치, 아니면 Actor 위치 — UE TickPathObservation).
+    Optional<Vec3d> GoalObservedLocation() const noexcept;
 
     ROCKS_NATIVE() PathFollowingStatus status_ = PathFollowingStatus::Idle;
     ROCKS_NATIVE() AiRequestId currentRequestId_;
@@ -452,6 +509,18 @@ private:
     ROCKS_NATIVE() Vec3d locationWhenPaused_;
     ROCKS_NATIVE() NavQueryFilter filter_;
     ROCKS_NATIVE() bool hasFilter_ = false;
+    // 다시 찾기 질의 사본이다(filter는 filter_를 가리킨다).
+    ROCKS_NATIVE() NavPathQuery repathQuery_;
+    ROCKS_NATIVE() bool hasRepathQuery_ = false;
+    ROCKS_NATIVE() NavPathWatchId watchId_ = InvalidNavPathWatchId;
+    ROCKS_NATIVE() bool waitingForRepath_ = false;
+    // 경로가 죽었고 다시 찾지 못한다(다음 UpdatePathSegment가 InvalidPath로 끝낸다).
+    ROCKS_NATIVE() bool pathInvalid_ = false;
+    ROCKS_NATIVE() NavPath pendingPath_;
+    ROCKS_NATIVE() bool hasPendingPath_ = false;
+    ROCKS_NATIVE() bool observingGoal_ = false;
+    ROCKS_NATIVE() Vec3d goalLocationAtPath_;
+    ROCKS_NATIVE() double goalObservationElapsed_ = 0.0;
     ROCKS_NATIVE() int64 moveSegmentStartIndex_ = 0;
     ROCKS_NATIVE() int64 moveSegmentEndIndex_ = 1;
     ROCKS_NATIVE() NavPolyRef moveSegmentStartRef_ = InvalidNavPolyRef;

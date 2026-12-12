@@ -249,6 +249,9 @@ public:
 
     // 표시 이름(label)의 byte 상한이다(Docs/Design/LevelPackage/06-World.ko.md 6.1절).
     static constexpr usize MaxLabelBytes = 256;
+    // 표시 이름 필드의 경로 이름이다(아래 label_의 ROCKS_PROPERTY Name — 편집기 경로 쓰기·상한
+    // 검사가 이 이름으로 필드를 찾는다).
+    static constexpr StringView LabelFieldName = "label";
 
 #if ROCKS_WITH_EDITOR_DATA
     // 표시 이름이다(UE ActorLabel — 편집 전용, LevelPackage 6.1절 LP-W2). 정체성이 아니고 유일하지

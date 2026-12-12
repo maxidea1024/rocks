@@ -1,5 +1,8 @@
 #include "OutlinerModel.h"
 
+#include "../LevelEditorLog.h"
+
+#include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <Object/TypeLease.h>
@@ -72,6 +75,12 @@ Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor) noexcept 
             !named) {
             return named;
         }
+    } else {
+        // 형 이름 칸이 비고, label도 비면 행 이름이 빈다 — 원인을 남긴다.
+        Log::Warning(LogLevelEditor,
+                     "The Outliner could not read the type of an actor ({Error}); its type is "
+                     "not shown",
+                     ErrorCodeName(lease.Error()));
     }
 
     const StringView label = object.Label();

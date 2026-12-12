@@ -877,7 +877,9 @@ Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
                 }
             }
 
+            pruningSelection_ = true;
             SelectionChanged();
+            pruningSelection_ = false;
         }
     }
 

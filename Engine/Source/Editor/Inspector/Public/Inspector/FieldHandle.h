@@ -95,6 +95,9 @@ enum class InspectorRotationAxis : uint8 {
     Yaw,
 };
 
+// 회전 축 수다(InspectorRotationAxis 값이 0부터 이 수 앞까지의 번호다).
+inline constexpr uint32 InspectorRotationAxisCount = 3;
+
 // Inspector 행 하나의 값 연결이다(Docs/Design/RocksStrata 29장 STD109 — UE IPropertyHandle). 원본과
 // 행 키만 쥐고, 부를 때마다 원본이 지금 마디를 다시 찾는다(원본이 다시 지어 행이 없어졌으면
 // NotFound). 값 칸 공장·사용자 정의는 이것만으로 값을 읽고 쓴다. 원본보다 오래 쓰지 않는다(값
@@ -357,6 +360,12 @@ public:
     Result<CommandResult> SetRotationAxis(InspectorRotationAxis axis,
                                           double degrees) const noexcept;
     Result<CommandResult> BeginRotationDrag() const noexcept;
+    // quaternion 행의 축별 Euler 각(도)을 out[InspectorRotationAxis 번호]에 쓴다: 대상마다 Euler로
+    // 바꿔 그 축이 모두 같으면 그 각, 다르면 빈 값이다(UE FComponentTransformDetails — Yaw만 같은
+    // 두 대상은 Yaw를 보인다). 읽기 전용 행도 읽는다. 오류: 행 없음 NotFound, quaternion 행이 아님
+    // Unsupported, 숫자가 아닌 멤버 TypeMismatch, 영·비유한 quaternion InvalidArgument, 할당 실패.
+    Result<void>
+        ReadRotationAxes(Optional<double> (&out)[InspectorRotationAxisCount]) const noexcept;
     Result<CommandResult> UpdateRotationDrag(InspectorRotationAxis axis,
                                              double degrees) const noexcept;
     Result<CommandResult> CommitRotationDrag(InspectorRotationAxis axis,

@@ -191,6 +191,8 @@ private:
     void OnTreeSelectionChanged() noexcept;
     // 트리 선택을 문서 선택에 맞춘다(되부름 막는 표지 안에서).
     void SyncTreeSelection() noexcept;
+    // 트리에서 key 행만 고르고 문서 선택 명령을 한 번 보낸다(오른쪽 누름 — Select 기록 하나).
+    void SelectOnlyRow(uint64 key) noexcept;
     void RevealKey(uint64 key) noexcept;
     OutlinerRow* RowFor(uint64 key) const noexcept;
     uint64 RowKeyAt(Vec2 window) const noexcept;

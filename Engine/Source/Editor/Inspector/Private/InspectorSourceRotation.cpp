@@ -5,6 +5,7 @@
 #include "InspectorStructShapes.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Object/PropertyPath.h>
@@ -33,6 +34,10 @@ double& RotationAxisAngle(Rotator<double>& rotator, InspectorRotationAxis axis) 
     return rotator.yaw;
 }
 
+// 여러 대상의 축 각을 같다고 볼 차이(도)다 — quaternion → Euler 왕복 오차(같은 축 각의 대상끼리도
+// 다른 축이 다르면 끝자리가 흔들린다)를 넘는 차이만 다름이다.
+constexpr double RotationAxisSameDegrees = 1e-6;
+
 bool IsRotationAxis(InspectorRotationAxis axis) noexcept {
     return axis == InspectorRotationAxis::Roll || axis == InspectorRotationAxis::Pitch ||
            axis == InspectorRotationAxis::Yaw;
@@ -40,7 +45,8 @@ bool IsRotationAxis(InspectorRotationAxis axis) noexcept {
 
 } // namespace
 
-Result<InspectorSource::RotationRow> InspectorSource::RotationNode(uint64 key) noexcept {
+Result<InspectorSource::RotationRow> InspectorSource::RotationNode(uint64 key,
+                                                                   bool writable) noexcept {
     InspectorNode* row = table_.Find(key);
     if (row == nullptr) {
         return Result<RotationRow>::Failure(ErrorCode::NotFound);
@@ -50,7 +56,7 @@ Result<InspectorSource::RotationRow> InspectorSource::RotationNode(uint64 key) n
         return Result<RotationRow>::Failure(ErrorCode::Unsupported);
     }
 
-    if (commands_ == nullptr || IsReadOnlyNode(*row)) {
+    if (writable && (commands_ == nullptr || IsReadOnlyNode(*row))) {
         return Result<RotationRow>::Failure(ErrorCode::PermissionDenied);
     }
 
@@ -62,16 +68,26 @@ Result<InspectorSource::RotationRow> InspectorSource::RotationNode(uint64 key) n
             return Result<RotationRow>::Failure(ErrorCode::Unsupported);
         }
 
-        auto member = WritableNode(memberKey);
-        if (!member) {
-            return Result<RotationRow>::Failure(member.Error());
+        InspectorNode* member = nullptr;
+        if (writable) {
+            auto found = WritableNode(memberKey);
+            if (!found) {
+                return Result<RotationRow>::Failure(found.Error());
+            }
+
+            member = found.Value();
+        } else {
+            member = table_.Find(memberKey);
+            if (member == nullptr) {
+                return Result<RotationRow>::Failure(ErrorCode::NotFound);
+            }
         }
 
-        if (!IsNumericValueKind(member.Value()->value.kind)) {
+        if (!IsNumericValueKind(member->value.kind)) {
             return Result<RotationRow>::Failure(ErrorCode::Unsupported);
         }
 
-        out.members[index] = member.Value();
+        out.members[index] = member;
     }
 
     out.kind = out.members[0]->value.kind;
@@ -114,6 +130,45 @@ Result<void> InspectorSource::ReadRotations(const RotationRow& row,
 
         if (auto kept = out.TryPushBack(euler.Value()); !kept) {
             return kept;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+InspectorSource::ReadRotationAxes(uint64 key,
+                                  Optional<double> (&out)[InspectorRotationAxisCount]) noexcept {
+    for (Optional<double>& axis : out) {
+        axis = Optional<double>{};
+    }
+
+    auto row = RotationNode(key, false);
+    if (!row) {
+        return Result<void>::Failure(row.Error());
+    }
+
+    Array<Rotator<double>> rotations(allocator_);
+    if (auto read = ReadRotations(row.Value(), rotations); !read) {
+        return read;
+    }
+
+    if (rotations.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    for (uint32 index = 0; index < InspectorRotationAxisCount; ++index) {
+        const auto axis = static_cast<InspectorRotationAxis>(index);
+        Rotator<double> first = rotations[0];
+        const double angle = RotationAxisAngle(first, axis);
+        bool same = true;
+        for (Rotator<double> rotation : rotations) {
+            same = same &&
+                   math::Abs(RotationAxisAngle(rotation, axis) - angle) <= RotationAxisSameDegrees;
+        }
+
+        if (same) {
+            out[index] = angle;
         }
     }
 
@@ -309,8 +364,13 @@ Result<CommandResult> InspectorSource::StepRotationDrag(uint64 key, InspectorRot
     }
 
     if (!wrote.Value().IsSuccess()) {
-        // 끌기는 남는다(다시 Commit하거나 Cancel한다 — 명령 끌기와 같다).
+        // 끌기 중 실패는 끌기를 남긴다(다음 걸음·Cancel). 확정 실패는 시작 값으로 되돌려 끌기를
+        // 지운다(열린 Transaction에 갇히지 않게 — 29장 ST6 리뷰).
         AfterCommand(node, wrote.Value(), commit ? "finish dragging" : "drag");
+        if (commit) {
+            DropFailedDrag();
+        }
+
         return wrote;
     }
 
@@ -327,6 +387,7 @@ Result<CommandResult> InspectorSource::StepRotationDrag(uint64 key, InspectorRot
     const CommandResult ended = commands_->EndTransaction(Header(AnyRevision, dragTransaction_));
     if (!ended.IsSuccess()) {
         AfterCommand(node, ended, "finish dragging");
+        DropFailedDrag();
         return Result<CommandResult>::Success(ended);
     }
 

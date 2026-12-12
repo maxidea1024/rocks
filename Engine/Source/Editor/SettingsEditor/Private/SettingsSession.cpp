@@ -273,12 +273,19 @@ void SettingsSession::OnTransactionEvent(const TransactionEvent& event) noexcept
         return;
     }
 
-    // 바깥 변경을 다시 읽기 전이면 편집 값을 쓰지 않는다(바깥 값이 이긴다 — 31.4 세부 10).
+    // 바깥 변경을 다시 읽기 전이면 편집 값을 쓰지 않는다(바깥 값이 이긴다 — 31.4 세부 10). 버린
+    // 편집은 대기한 절이 아닌 다른 절에 있을 수 있으므로 쓸 수 있는 대리 객체를 모두 다시 읽는다
+    // (남겨 두면 다음 편집 때 버린 값이 함께 쓰인다).
     if (!pendingReload_.IsEmpty()) {
         Log::Warning(
             LogSettingsEditor,
             "Settings edits were discarded because the settings changed outside the editor");
-        clearHistory_ = true;
+        for (const SettingsDocument::Proxy& proxy : document_->Proxies()) {
+            if (proxy.writable) {
+                QueueReload(proxy.type);
+            }
+        }
+
         return;
     }
 
@@ -297,20 +304,32 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
     const void* configValue = config_.FindSettings(proxy.type);
     Borrow<SettingsSectionObject> borrow;
     auto proxyValue = document_->ValueOf(proxy, borrow);
-    if (configValue == nullptr || !proxyValue) {
+    // 견주지 못하면 편집을 버린다(대리 값을 되돌리고 Fail 알림 — 조용히 어긋나게 두지 않는다).
+    const auto compareFailed = [&](ErrorCode error) noexcept {
         Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be compared ({Error})",
-                   proxy.branch, proxy.section,
-                   ErrorCodeName(proxyValue ? ErrorCode::NotFound : proxyValue.Error()));
+                   proxy.branch, proxy.section, ErrorCodeName(error));
+        AbandonWrite(proxy, error);
+    };
+    if (configValue == nullptr || !proxyValue) {
+        compareFailed(proxyValue ? ErrorCode::NotFound : proxyValue.Error());
         return;
     }
 
     JsonDocument before(allocator_);
     JsonDocument after(allocator_);
+    // 쓰기 전 config 값이다(자기 쓰기 Sync에 함께 든 바깥 변경을 가린다 — CheckOutsideChanges).
+    JsonDocument configBefore(allocator_);
+    if (auto exported =
+            SettingsExportValue(*objects_, proxy, config_.Names(), configValue, configBefore);
+        !exported) {
+        compareFailed(exported.Error());
+        return;
+    }
+
     // 기준은 마지막으로 반영한 대리 값, 없으면(처음·다시 읽은 뒤) config 값이다.
     const String* baseline = FindBaseline(proxy.type);
     if (baseline != nullptr && !before.Parse(baseline->View()).Succeeded()) {
-        Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be compared ({Error})",
-                   proxy.branch, proxy.section, ErrorCodeName(ErrorCode::CorruptData));
+        compareFailed(ErrorCode::CorruptData);
         return;
     }
 
@@ -318,16 +337,14 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
                                             : SettingsExportValue(*objects_, proxy, config_.Names(),
                                                                   configValue, before);
         !exported) {
-        Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be compared ({Error})",
-                   proxy.branch, proxy.section, ErrorCodeName(exported.Error()));
+        compareFailed(exported.Error());
         return;
     }
 
     if (auto exported =
             SettingsExportValue(*objects_, proxy, config_.Names(), proxyValue.Value(), after);
         !exported) {
-        Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be compared ({Error})",
-                   proxy.branch, proxy.section, ErrorCodeName(exported.Error()));
+        compareFailed(exported.Error());
         return;
     }
 
@@ -365,6 +382,7 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
             Log::Error(LogSettingsEditor,
                        "Settings {Branch}.{Section} could not be written ({Error})", proxy.branch,
                        proxy.section, ErrorCodeName(ErrorCode::OutOfMemory));
+            AbandonWrite(proxy, ErrorCode::OutOfMemory);
             return;
         }
     }
@@ -378,6 +396,7 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
     if (!fields.TryReserve(changed.Size()) || !names.TryReserve(changed.Size())) {
         Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be written ({Error})",
                    proxy.branch, proxy.section, ErrorCodeName(ErrorCode::OutOfMemory));
+        AbandonWrite(proxy, ErrorCode::OutOfMemory);
         return;
     }
 
@@ -403,7 +422,60 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
     }
 
     SetBaseline(proxy.type, after);
+    CheckOutsideChanges(proxy, configBefore, names.View());
     FinishWrite(proxy, ErrorCode::None, written.Value(), names.View(), restartsBefore, false);
+}
+
+void SettingsSession::AbandonWrite(const SettingsDocument::Proxy& proxy, ErrorCode error) noexcept {
+    QueueReload(proxy.type);
+    const uint32 restarts = CountPendingRestarts();
+    FinishWrite(proxy, error, {}, {}, restarts, false);
+}
+
+void SettingsSession::CheckOutsideChanges(const SettingsDocument::Proxy& proxy,
+                                          const JsonDocument& configBefore,
+                                          Span<const StringView> written) noexcept {
+    const void* configValue = config_.FindSettings(proxy.type);
+    JsonDocument configAfter(allocator_);
+    if (configValue == nullptr) {
+        QueueReload(proxy.type);
+        return;
+    }
+
+    if (auto exported =
+            SettingsExportValue(*objects_, proxy, config_.Names(), configValue, configAfter);
+        !exported) {
+        // 견주지 못하면 다시 읽는다(바깥 변경을 놓치지 않게 — 편집 기록은 비워진다).
+        Log::Warning(LogSettingsEditor,
+                     "Settings {Branch}.{Section} could not be checked for outside changes "
+                     "({Error}); the section is reloaded",
+                     proxy.branch, proxy.section, ErrorCodeName(exported.Error()));
+        QueueReload(proxy.type);
+        return;
+    }
+
+    for (const FieldSchema& field : proxy.lease.Schema().fields) {
+        const StringView tool = SettingsToolName(field);
+        bool wrote = false;
+        for (const StringView name : written) {
+            wrote = wrote || name == tool;
+        }
+
+        if (wrote) {
+            continue;
+        }
+
+        const JsonValue old = configBefore.Root().Find(tool);
+        const JsonValue now = configAfter.Root().Find(tool);
+        if (old.IsValid() != now.IsValid() || (old.IsValid() && !JsonEquals(old, now))) {
+            Log::Info(LogSettingsEditor,
+                      "Settings {Branch}.{Section} also changed outside the editor; the section is "
+                      "reloaded",
+                      proxy.branch, proxy.section);
+            QueueReload(proxy.type);
+            return;
+        }
+    }
 }
 
 const String* SettingsSession::FindBaseline(TypeId type) const noexcept {

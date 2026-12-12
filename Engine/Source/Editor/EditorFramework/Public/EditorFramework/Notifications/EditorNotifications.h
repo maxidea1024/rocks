@@ -41,8 +41,10 @@ public:
     // 목록이 살아 있는지다.
     bool IsAttached() const noexcept;
 
-    // 주 창 목록에 알림을 더한다(NotificationList::AddNotification 결과). 목록이 없으면 NotReady와
-    // Warning 로그(알림 글 원문)다 — 조용히 버리지 않는다.
+    // 주 창 목록에 알림을 더한다(NotificationList::AddNotification 결과). 목록이 없으면 NotReady다.
+    // 버리는 길(목록 없음, 목록이 창 트리에 붙지 않은 NotReady, 할당 실패)은 모두 여기서 Warning
+    // 로그(원문 문맥으로 푼 알림 글)를 남긴다 — 조용히 버리지 않고, 부르는 쪽은 따로 로그하지
+    // 않는다.
     Result<SharedPtr<ui::NotificationItem>> Add(ui::NotificationInfo&& info) noexcept;
 
     // info에 하이퍼링크 "Show Log"(UE 기본 글 — hyperlinkText를 비운다)를 달아 누르면 Output Log

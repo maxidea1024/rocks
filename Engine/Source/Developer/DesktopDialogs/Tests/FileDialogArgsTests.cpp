@@ -1,5 +1,9 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
+#include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
+#include <DesktopDialogs/OpenDirectoryDialog.h>
+#include <DesktopDialogs/OpenFileDialog.h>
 #include <DesktopDialogs/SaveFileDialog.h>
 #include <TestSupport/Test.h>
 
@@ -54,5 +58,36 @@ TEST(SaveFileDialog_RejectsBadFilter) {
         CHECK(path.IsEmpty());
     }
 }
+
+#if !ROCKS_PLATFORM_WINDOWS
+// 대화상자가 없는 플랫폼(27.6절): 올바른 인자여도 세 대화상자 모두 Unsupported이고 출력을 비운다.
+// Windows는 진짜 대화상자가 열려 사람 확인이다.
+TEST(FileDialogs_UnsupportedPlatformReportsUnsupported) {
+    SystemAllocator allocator;
+    const desktop_dialogs::FileDialogFilter filters[] = {{"Level", LevelExtensions}};
+    desktop_dialogs::SaveFileDialogArgs save;
+    save.defaultFileName = "Untitled.rlevel";
+    save.filters = filters;
+    String path(allocator);
+    REQUIRE(path.TryAssign(StaleText).IsOk());
+    CHECK(ErrorOf(desktop_dialogs::ShowSaveFileDialog(allocator, save, path)) ==
+          ErrorCode::Unsupported);
+    CHECK(path.IsEmpty());
+
+    desktop_dialogs::OpenFileDialogArgs open;
+    open.filters = filters;
+    Array<String> paths(allocator);
+    CHECK(ErrorOf(desktop_dialogs::ShowOpenFileDialog(allocator, open, paths)) ==
+          ErrorCode::Unsupported);
+    CHECK(paths.IsEmpty());
+
+    desktop_dialogs::OpenDirectoryDialogArgs folder;
+    String directory(allocator);
+    REQUIRE(directory.TryAssign(StaleText).IsOk());
+    CHECK(ErrorOf(desktop_dialogs::ShowOpenDirectoryDialog(allocator, folder, directory)) ==
+          ErrorCode::Unsupported);
+    CHECK(directory.IsEmpty());
+}
+#endif
 
 } // namespace file_dialog_args_tests_file

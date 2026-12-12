@@ -16,3 +16,4 @@
 - [32.6 RS9b 상세 — SubsurfaceProfile(화면 공간 SSS)·Eye](32.06-Rs9b.ko.md)
 - [32.7 RS9b2c2 상세 — point·spot 투과](32.07-Rs9b2c2.ko.md)
 - [32.8 RS9b3 상세 — 화면 공간 산란 분리형](32.08-Rs9b3.ko.md)
+- [32.9 RS9b4 상세 — Burley AFIS](32.09-Rs9b4.ko.md)

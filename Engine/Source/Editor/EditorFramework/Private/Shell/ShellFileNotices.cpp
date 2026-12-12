@@ -76,12 +76,10 @@ void ShellFileNotices::Report(UserFileFailureNotice& notice, const Text& text,
     info.defaultState = ui::NotificationCompletionState::Fail;
     info.expireDuration = UserFileFailureExpire;
     (void)notifications_.AddShowLogLink(info);
-    auto added = notifications_.Add(Move(info));
-    // 목록이 없을 때(NotReady)는 Add가 Warning을 남겼다.
-    if (!added && added.Error() != ErrorCode::NotReady) {
-        Log::Warning(LogEditorFramework,
-                     "The user file failure notification could not be shown ({Error})",
-                     ErrorCodeName(added.Error()));
+    // 띄우지 못하면(Add가 원인 Warning을 남겼다) 막음을 풀어 다음 실패를 다시 알린다 — 보이지
+    // 않은 알림 때문에 그 뒤 실패가 가려지지 않게.
+    if (!notifications_.Add(Move(info))) {
+        notice.OnSuccess();
     }
 }
 

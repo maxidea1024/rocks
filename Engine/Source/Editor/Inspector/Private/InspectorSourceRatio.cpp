@@ -288,8 +288,13 @@ Result<CommandResult> InspectorSource::StepRatioDrag(uint64 key, const FieldValu
     }
 
     if (!wrote.Value().IsSuccess()) {
-        // 끌기는 남는다(다시 Commit하거나 Cancel한다 — 명령 끌기와 같다).
+        // 끌기 중 실패는 끌기를 남긴다(다음 걸음·Cancel). 확정 실패는 시작 값으로 되돌려 끌기를
+        // 지운다(열린 Transaction에 갇히지 않게 — 29장 ST6 리뷰).
         AfterCommand(node, wrote.Value(), commit ? "finish dragging" : "drag");
+        if (commit) {
+            DropFailedDrag();
+        }
+
         return wrote;
     }
 
@@ -305,6 +310,7 @@ Result<CommandResult> InspectorSource::StepRatioDrag(uint64 key, const FieldValu
     const CommandResult ended = commands_->EndTransaction(Header(AnyRevision, dragTransaction_));
     if (!ended.IsSuccess()) {
         AfterCommand(node, ended, "finish dragging");
+        DropFailedDrag();
         return Result<CommandResult>::Success(ended);
     }
 

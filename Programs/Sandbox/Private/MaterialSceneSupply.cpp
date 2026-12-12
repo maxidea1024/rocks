@@ -9,6 +9,7 @@
 #include <stdio.h>
 
 #include "MaterialSceneMsaa.h"
+#include "MaterialSceneSupplyDBuffer.h"
 #include "MaterialSceneSupplyGBuffer.h"
 
 namespace sandbox {
@@ -697,6 +698,7 @@ void CheckSceneSupplyScene(const char* label, const SceneSupplyReadback& run,
     }
 
     CheckSceneSupplyGBufferViews(label, run, check);
+    CheckSceneSupplyDBufferViews(label, run, check);
 
     // 비공허(대조 view 합)다.
     printf("    %s scene supply %ux: depth fade %u open, scene color %u offset matters (%u "
@@ -724,10 +726,9 @@ void CheckSceneSupplyScene(const char* label, const SceneSupplyReadback& run,
     if (run.requestedSamples > 1) {
         const rocks::uint32 forwardViews[] = {SceneSupplyForwardView, SceneSupplyOffsetForwardView,
                                               SceneSupplyAwayView, SceneSupplySideForwardView};
-        const rocks::uint32 deferredViews[] = {SceneSupplyDeferredView,
-                                               SceneSupplyOffsetDeferredView,
-                                               SceneSupplySideDeferredView,
-                                               SceneSupplySideOffsetDeferredView};
+        const rocks::uint32 deferredViews[] = {
+            SceneSupplyDeferredView, SceneSupplyOffsetDeferredView, SceneSupplySideDeferredView,
+            SceneSupplySideOffsetDeferredView};
         bool forwardTake = true;
         for (const rocks::uint32 index : forwardViews) {
             forwardTake = forwardTake && run.views[index].sampleCount == run.deviceSamples;

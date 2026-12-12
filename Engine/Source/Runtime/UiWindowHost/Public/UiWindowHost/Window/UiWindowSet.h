@@ -95,6 +95,15 @@ public:
     //       [&progress]() noexcept { progress.SyncWindow(); }));
     void SetFrameUpdate(Delegate<void()>&& update) noexcept;
 
+    // 모달 프레임 갱신이다(33.17절): PumpModalFrame 맨 앞에서만 부른다 — 막는 작업 중 진행 창 같은
+    // 창을 여닫는 일만 둔다. 프레임 갱신(SetFrameUpdate)은 모달 프레임에서 부르지 않는다(막는 작업
+    // 안에서 Tick·자동 저장 같은 프레임 일이 재진입하지 않게). 비우면 부르지 않는다.
+    //
+    // 사용 예:
+    //   windows.SetModalFrameUpdate(Delegate<void()>::CreateLambda(
+    //       [&progress]() noexcept { progress.SyncWindow(); }));
+    void SetModalFrameUpdate(Delegate<void()>&& update) noexcept;
+
     // OS 파일 끌기를 켠다(33.13·36.10절 DT3 — 기본 끔). 창을 더하기 전에 부른다 — Add가 창마다 OS
     // drop·drag 처리기를 건다. 단계는 그 창 Application의 외부 끌기(BeginExternalDrag·Update·Leave·
     // Drop)로 가서 요소의 OnDragEnter·OnDragOver·OnDrop이 받고, 연산은 OsFileDragOperation(Win64는
@@ -241,10 +250,12 @@ public:
     bool IsInputBlocked(const UiWindow& window) const noexcept;
 
     // 막는 작업 중 모달 한 프레임을 돈다(Docs/Design/UiToolkit 33.17절 — UE 슬로 작업의
-    // FSlateApplication::Tick). 프레임 갱신 hook(창 여닫기) 뒤 맨 위 모달이 있으면 OS 메시지를
+    // FSlateApplication::Tick). 모달 프레임 갱신 hook(SetModalFrameUpdate — 창 여닫기, 프레임 갱신
+    // hook은 부르지 않는다) 뒤 맨 위 모달이 있으면 OS 메시지를
     // 처리하고 그 모달만 입력·배치·그리기를 한다. 막힌 창은 사용자 입력을 버리고(창 상태 이벤트는
     // 다음 Step으로 미룸) 그리지 않는다 — 그 창의 입력 처리 안에서 불릴 수 있다. 창 정리·닫기
-    // guard·시스템 모달 task는 다음 Step이다. 그린 창이 있으면 참이다. 주 창이 없거나, 모달 프레임·
+    // guard·시스템 모달 task는 다음 Step이다. 맨 위 모달이 지금 갱신 중이면(그 창 입력 콜백 안)
+    // 그 창은 이번에 갱신하지 않는다. 그린 창이 있으면 참이다. 주 창이 없거나, 모달 프레임·
     // 바로 그리기·시스템 모달 task 안이거나, 맨 위 모달이 없으면 아무 일도 없이 거짓이다. 오류: 큐
     // 할당·모달 창 갱신·제출 오류는 그 오류.
     //
@@ -401,6 +412,8 @@ private:
     Delegate<bool()> backgroundUpdate_;
     // Step 맨 앞 프레임 갱신이다(SetFrameUpdate — 바로 그리기에서는 부르지 않는다).
     Delegate<void()> frameUpdate_;
+    // 모달 프레임 맨 앞 창 여닫기다(SetModalFrameUpdate).
+    Delegate<void()> modalFrameUpdate_;
     // 주 창 닫기 guard다(SetCloseGuard — 비면 묻지 않는다).
     Delegate<bool()> closeGuard_;
     bool osFileDragEnabled_ = false;
