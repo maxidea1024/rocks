@@ -21,6 +21,7 @@
 
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
+#include "/Engine/Private/Shading/IrisNormal.rsh"
 #include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
 
 // GBuffer가 담는 표면 값이다(UE FGBufferData의 기본 profile 몫).
@@ -93,10 +94,27 @@ float4 EncodeGBufferCustomData(SurfaceAttributes surface, float3 topNormal) {
     return float4(0.0, 0.0, 0.0, 0.0);
 }
 
-// GBuffer B r에 쓰는 metallic이다: Eye는 IrisDistance(UE GBuffer.Metallic = IrisDistance — 32.10절 RS9b5a), 나머지는
-// 표면 metallic이다.
+// GBuffer B r·g에 쓰는 metallic·specular다: Eye는 IrisDistance·specular(UE GBuffer.Metallic = IrisDistance — 32.10절
+// RS9b5a), IRIS_NORMAL Eye는 caustic 법선 차이 코드(32.10.4절 RS9b5b), 나머지는 표면 값이다.
 float GBufferStoredMetallic(SurfaceAttributes surface) {
-    return surface.shadingModel == ShadingModelEye ? surface.customData1 : surface.metallic;
+    if (surface.shadingModel != ShadingModelEye) {
+        return surface.metallic;
+    }
+
+#if IRIS_NORMAL
+    return surface.irisCausticCode.x;
+#else
+    return surface.customData1;
+#endif
+}
+
+float GBufferStoredSpecular(SurfaceAttributes surface) {
+#if IRIS_NORMAL
+    if (surface.shadingModel == ShadingModelEye) {
+        return surface.irisCausticCode.y;
+    }
+#endif
+    return surface.specular;
 }
 
 GBufferTargets EncodeGBuffer(GBufferData data) {
@@ -166,8 +184,15 @@ SurfaceAttributes GBufferSurfaceAttributes(GBufferData data) {
         surface.subsurfaceProfile = data.customData.r;
         surface.irisPlaneNormalCode = data.customData.yz;
         surface.customData0 = 1.0 - data.customData.a;
-        surface.customData1 = data.metallic;
         surface.opacity = data.customData.a;
+#if IRIS_NORMAL
+        // B r·g는 caustic 법선 코드, 조명 specular는 0.25다(32.10.4절 RS9b5b — IrisDistance는 저장하지 않는다).
+        surface.irisCausticCode = float2(data.metallic, data.specular);
+        surface.specular = IrisNormalSpecular;
+        surface.customData1 = 0.0;
+#else
+        surface.customData1 = data.metallic;
+#endif
     }
 
     return surface;

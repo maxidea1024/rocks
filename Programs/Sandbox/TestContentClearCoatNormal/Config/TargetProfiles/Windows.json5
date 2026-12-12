@@ -1,7 +1,7 @@
-// Sandbox ClearCoat bottom normal content (Docs/Design/Renderer 32.4 RS9a2): the project shader
-// setting turns CLEAR_COAT_BOTTOM_NORMAL on (UE r.ClearCoatNormal 1). The shader formats repeat the
-// Sandbox TestContent profile (shipping backends of the engine Windows profile plus the OpenGL ES
-// preview backend) so the self-test runs on the same devices.
+// Sandbox shader settings content (Docs/Design/Renderer 32.4 RS9a2, 32.10.4 RS9b5b): the project shader
+// settings turn CLEAR_COAT_BOTTOM_NORMAL (UE r.ClearCoatNormal 1) and IRIS_NORMAL (UE r.IrisNormal 1) on.
+// The shader formats repeat the Sandbox TestContent profile (shipping backends of the engine Windows
+// profile plus the OpenGL ES preview backend) so the self-test runs on the same devices.
 {
   "previewGraphicsBackends": ["OpenGL"],
   "shaderFormats": {
@@ -10,5 +10,5 @@
     "Vulkan": {"formats": ["VULKAN_SM5"]},
     "OpenGL": {"formats": ["GLES31_PC"]}
   },
-  "shaderSettings": {"clearCoatBottomNormal": true}
+  "shaderSettings": {"clearCoatBottomNormal": true, "irisNormal": true}
 }

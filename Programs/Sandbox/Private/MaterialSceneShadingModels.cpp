@@ -205,6 +205,8 @@ constexpr uint32 MinimumOverlapPixels = 100;
 constexpr uint32 PrintedMismatches = 3;
 // 장면 J 그림자 프레임에서 "어두워진" 픽셀의 채널 합 차 문턱이다(32.10절 RS9b5a).
 constexpr double EyeShadowDarkening = 0.02;
+// 홍채 법선 설정의 차이 0 코드 byte(128/255)다.
+constexpr uint8 EyeIrisNormalCenterByte = 128;
 // 장면 H(32.4절 RS9a2b2)다: 아래 법선 = 위 법선이면 D z·a는 정확히 128이다(Encode(n, n) = 128/255).
 // 출력 큐브는 z·a가 128에서 ShiftedCodeBytes보다 멀고, 아래 법선 켬 CPU 값이 끔 갈래와 참조 허용
 // 두 배보다 크게 다른(아래 법선이 결과를 바꾸는) 안쪽 픽셀이 큐브마다 MinimumBottomShiftedPixels
@@ -285,6 +287,8 @@ render::GBufferSurface EncodedSurface(const ReferenceSurface& surface,
     encoded.customData1 = static_cast<float>(surface.customData1);
     encoded.irisPlaneNormalCode = Vec2(static_cast<float>(surface.irisPlaneNormalCode.x),
                                        static_cast<float>(surface.irisPlaneNormalCode.y));
+    encoded.irisCausticCode = Vec2(static_cast<float>(surface.irisCausticCode.x),
+                                   static_cast<float>(surface.irisCausticCode.y));
     return encoded;
 }
 
@@ -293,8 +297,10 @@ render::GBufferSurface EncodedSurface(const ReferenceSurface& surface,
 ReferenceSurface QuantizedSurface(const ReferenceSurface& surface, const Vec3d& normal,
                                   Vec3d& quantizedNormal, double& gbufferAo) noexcept {
     const bool bottomNormal = surface.clearCoatBottomNormalEnabled;
-    const render::GBufferSurface stored = render::DecodeGBuffer(
-        render::EncodeGBuffer(EncodedSurface(surface, normal), bottomNormal), bottomNormal);
+    const render::GBufferSurface stored =
+        render::DecodeGBuffer(render::EncodeGBuffer(EncodedSurface(surface, normal),
+                                                    {bottomNormal, surface.irisNormalEnabled}),
+                              {bottomNormal, surface.irisNormalEnabled});
     ReferenceSurface out = surface;
     out.clearCoatBottomNormal = ToDouble(stored.clearCoatBottomNormal);
     out.baseColor = ToDouble(stored.baseColor);
@@ -306,6 +312,7 @@ ReferenceSurface QuantizedSurface(const ReferenceSurface& surface, const Vec3d& 
     out.customData0 = stored.customData0;
     out.customData1 = stored.customData1;
     out.irisPlaneNormalCode = Vec2d(stored.irisPlaneNormalCode.x, stored.irisPlaneNormalCode.y);
+    out.irisCausticCode = Vec2d(stored.irisCausticCode.x, stored.irisCausticCode.y);
     quantizedNormal = ToDouble(stored.normal);
     gbufferAo = stored.ambientOcclusion;
     return out;
@@ -526,7 +533,7 @@ void CheckCustomData(const char* label, const ShadingModelSceneReadback& run,
             const uint32 cube = pixel.id / 8;
             const render::GBufferTexels texels = render::EncodeGBuffer(
                 EncodedSurface(ShadingModelPixelSurface(run, pixel), pixel.normal),
-                run.clearCoatBottomNormal);
+                {run.clearCoatBottomNormal});
             bool same = true;
             for (uint32 channel = 0; channel < 4; ++channel) {
                 const int32 actual = run.gbufferD[index * 4 + channel];
@@ -1027,11 +1034,31 @@ ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
         surface.shadingModel = ShadingModel::Eye;
         surface.customData0 = EyeCubeIrisMask;
         surface.customData1 = EyeCubeIrisDistance;
-        if (cube == EyeCubeTangent) {
-            surface.irisPlaneNormalCode =
-                ReferenceOctahedralCode(Vec3d(EyeCubeIrisPlaneNormal[0], EyeCubeIrisPlaneNormal[1],
-                                              EyeCubeIrisPlaneNormal[2])
-                                            .NormalizedOr(Vec3d(0.0, 0.0, 0.0)));
+        const Vec3d plane =
+            Vec3d(EyeCubeIrisPlaneNormal[0], EyeCubeIrisPlaneNormal[1], EyeCubeIrisPlaneNormal[2])
+                .NormalizedOr(Vec3d(0.0, 0.0, 0.0));
+        if (run.irisNormal) {
+            // 홍채 법선 설정(32.10.4절 RS9b5b): 픽셀 법선 기준 차이 코드, specular 0.25. 출력 없는
+            // 큐브는 두 법선이 픽셀 법선이라 코드가 128/255다.
+            surface.irisNormalEnabled = true;
+            surface.specular = render::IrisNormalSpecular;
+            Vec3d causticNormal = pixel.normal;
+            Vec3d irisNormal = pixel.normal;
+            if (cube == EyeCubeTangent) {
+                const double t = EyeCubeIrisMask * EyeCubeIrisDistance;
+                causticNormal =
+                    (plane * (1.0 - t) + pixel.normal * -t).NormalizedOr(Vec3d(0.0, 0.0, 0.0));
+                const Vec3d bitangent = Cross(pixel.normal, pixel.tangent);
+                irisNormal = (pixel.tangent * EyeCubeIrisNormalTangent[0] +
+                              bitangent * EyeCubeIrisNormalTangent[1] +
+                              pixel.normal * EyeCubeIrisNormalTangent[2])
+                                 .NormalizedOr(Vec3d(0.0, 0.0, 0.0));
+            }
+
+            surface.irisCausticCode = ReferenceIrisNormalCode(causticNormal, pixel.normal);
+            surface.irisPlaneNormalCode = ReferenceIrisNormalCode(irisNormal, pixel.normal);
+        } else if (cube == EyeCubeTangent) {
+            surface.irisPlaneNormalCode = ReferenceOctahedralCode(plane);
         }
 
         return surface;
@@ -1148,7 +1175,7 @@ void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadbac
             if (run.deferredCustomData) {
                 // (a) D가 CPU 인코딩(아래 법선 켬)과 ±1이다. 출력 없는 큐브의 z·a는 정확히 128이다.
                 const render::GBufferTexels texels = render::EncodeGBuffer(
-                    EncodedSurface(surface, pixel.normal), run.clearCoatBottomNormal);
+                    EncodedSurface(surface, pixel.normal), {run.clearCoatBottomNormal});
                 const uint8* stored = run.gbufferD.Data() + index * 4;
                 bool same = true;
                 for (uint32 channel = 0; channel < 4; ++channel) {
@@ -1308,8 +1335,9 @@ void CheckEyeScene(const char* label, const ShadingModelSceneReadback& run,
             if (run.deferredCustomData) {
                 // (a) D g·b·a가 CPU 인코딩과 ±1이다(r은 profile 행 — 장면 I가 대조한다). 출력 없는
                 // 큐브의 g·b는 정확히 0이다.
-                const render::GBufferTexels texels = render::EncodeGBuffer(
-                    EncodedSurface(surface, pixel.normal), run.clearCoatBottomNormal);
+                const render::GBufferTexels texels =
+                    render::EncodeGBuffer(EncodedSurface(surface, pixel.normal),
+                                          {run.clearCoatBottomNormal, run.irisNormal});
                 const uint8* stored = run.gbufferD.Data() + index * 4;
                 bool same = true;
                 for (uint32 channel = 1; channel < 4; ++channel) {
@@ -1325,8 +1353,11 @@ void CheckEyeScene(const char* label, const ShadingModelSceneReadback& run,
                            texels.d[1], texels.d[2], texels.d[3]);
                 }
 
+                // 출력 없는 큐브의 g·b는 끄면 0, 켜면(차이 0) 128이다.
+                const uint8 noOutputCode = run.irisNormal ? EyeIrisNormalCenterByte : uint8{0};
                 if (cube == EyeCubeNoTangent) {
-                    zeroCodeMismatches += stored[1] != 0 || stored[2] != 0 ? 1u : 0u;
+                    zeroCodeMismatches +=
+                        stored[1] != noOutputCode || stored[2] != noOutputCode ? 1u : 0u;
                 }
             }
 
@@ -1579,7 +1610,7 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
                     static_cast<float>(cubeRows[cube]) / material::SubsurfaceProfileRowDivisor;
                 const render::GBufferSurface applied =
                     render::ApplyShadingModelSurfaceRules(encoded);
-                const render::GBufferTexels texels = render::EncodeGBuffer(applied, false);
+                const render::GBufferTexels texels = render::EncodeGBuffer(applied, {});
                 const Array<uint8>* frames[] = {&run.gbufferD, &run.indirectGbufferD};
                 for (const Array<uint8>* frame : frames) {
                     const uint8* code = frame->Data() + index * 4;

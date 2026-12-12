@@ -158,7 +158,7 @@ enum class AudioCookFieldIndex : uint32 {
 // 셰이더 퍼뮤테이션을 고른다.
 //
 // 사용 예(프로젝트 `Config/TargetProfiles/Windows.json5`):
-//   {"shaderSettings": {"clearCoatBottomNormal": true}}
+//   {"shaderSettings": {"clearCoatBottomNormal": true, "irisNormal": true}}
 ROCKS_STRUCT()
 struct ShaderSettings {
     ROCKS_GENERATED_BODY()
@@ -167,6 +167,10 @@ struct ShaderSettings {
     // 머티리얼의 ClearCoatBottomNormal 출력이 바닥층 조명 법선이 된다(GBuffer D z·a에 위 법선과의
     // oct 차).
     ROCKS_PROPERTY() bool clearCoatBottomNormal = false;
+    // Eye 홍채 법선이다(UE r.IrisNormal → IRIS_NORMAL, Renderer 32.10.4절 RS9b5b). 켜면 Eye
+    // 머티리얼의 ClearCoatBottomNormal 출력이 홍채 법선, TangentOutput이 caustic 평면 법선이 된다
+    // (GBuffer B r·g와 D g·b에 픽셀 법선과의 oct 차, 조명 specular 0.25).
+    ROCKS_PROPERTY() bool irisNormal = false;
 };
 
 // 대상 프로파일이다(10.2절 결정 2). 텍스처 칸은 12.14절(A5j), 셰이더 칸은 10.3절 1항(A4f1), 오디오
@@ -349,9 +353,10 @@ MakeCookedManifestBackends(Allocator& allocator, const TargetProfile& profile,
 
 // 프로필 셰이더 설정의 매니페스트 비트다(CookedManifestShaderSetting* — Renderer 32.4절 RS9a2).
 inline uint32 CookedManifestShaderSettingsOf(const TargetProfile& profile) noexcept {
-    return profile.shaderSettings.clearCoatBottomNormal
-               ? CookedManifestShaderSettingClearCoatBottomNormal
-               : 0u;
+    return (profile.shaderSettings.clearCoatBottomNormal
+                ? CookedManifestShaderSettingClearCoatBottomNormal
+                : 0u) |
+           (profile.shaderSettings.irisNormal ? CookedManifestShaderSettingIrisNormal : 0u);
 }
 
 // 셰이더를 쿠킹하는 backend 수다(graphicsBackends + previewGraphicsBackends — 머티리얼 번역·셰이더

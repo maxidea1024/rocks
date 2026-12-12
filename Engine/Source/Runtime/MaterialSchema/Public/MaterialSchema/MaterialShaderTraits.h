@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 6;
+inline constexpr uint32 MaterialShaderTraitsVersion = 7;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -71,6 +71,10 @@ struct MaterialShaderTraits {
     // false다(설정을 읽지 않는다 — 버전 5). 렌더러는 값이 자기 설정과 다른 ClearCoat 머티리얼을
     // 그리지 않는다.
     bool clearCoatBottomNormal = false;
+    // Eye 홍채 법선으로 번역·컴파일했다(Renderer 32.10.4절 RS9b5b — 번역 대상 irisNormal, 생성
+    // 정의 IRIS_NORMAL). Eye를 내지 않는 머티리얼은 false다(버전 7). 렌더러는 값이 자기 설정과 다른
+    // Eye 머티리얼을 그리지 않는다.
+    bool irisNormal = false;
     // 결과에서 닿는 scene texture 읽기의 id 집합(SceneTextureId 비트 — UE UsedSceneTextures)이다.
     // 사용자 scene texture(id 32 이상)는 넣지 않는다. 렌더러가 Forward+ view의 GBuffer 읽기 경고에
     // 쓴다(Renderer 28.7.1절 — 버전 6).

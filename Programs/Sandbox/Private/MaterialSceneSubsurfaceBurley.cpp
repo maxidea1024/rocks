@@ -89,7 +89,7 @@ bool BurleySceneBuild(const ShadingModelSceneReadback& run,
         rocks::platform::MemoryCopy(texels.c, burley.gbufferC.Data() + index * 4, 4);
         rocks::platform::MemoryCopy(texels.d, burley.gbufferD.Data() + index * 4, 4);
         const rocks::render::GBufferSurface stored =
-            rocks::render::DecodeGBuffer(texels, run.clearCoatBottomNormal);
+            rocks::render::DecodeGBuffer(texels, {run.clearCoatBottomNormal});
         rocks::render::SubsurfaceSceneTexel& texel = scene[index];
         texel.profile = stored.shadingModel ==
                         static_cast<rocks::uint32>(rocks::ShadingModel::SubsurfaceProfile);

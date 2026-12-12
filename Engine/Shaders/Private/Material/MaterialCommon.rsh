@@ -174,19 +174,47 @@ MATERIAL_COMPONENTWISE_UNARY(MaterialAtanh)
 #endif
 // 생성 정의 CLEAR_COAT_BOTTOM_NORMAL(ClearCoat 머티리얼만) 뒤라 여기서 기본값 0을 둔다.
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
+#include "/Engine/Private/Shading/IrisNormal.rsh"
 
 // ClearCoat 아래 법선(world)이다(Docs/Design/Renderer 32.4절 RS9a2 — UE ShadingModelsMaterial.ush:105–115): custom 출력
 // ClearCoatBottomNormal이 있으면 그 값(tangent 공간 노멀 머티리얼은 tangent → world 변환·정규화, 아니면 원값 —
 // 양면 부호는 곱하지 않는다), 없으면 픽셀 법선이다(UE는 D z·a = 128/255 — 해독이 위 법선이 된다). pass는
 // MeshPassMaterialPixelInputs 뒤(pixelNormal이 채워진 뒤)에 부른다.
-// Eye IrisPlaneNormal의 팔면체 코드다(Docs/Design/Renderer 32.10절 RS9b5a — UE ShadingModelsMaterial.ush:191–194):
-// custom 출력 TangentOutput이 있으면 octahedron(normalize(출력 — world, 변환 없음)) × 0.5 + 0.5, 없으면 0(UE
-// CustomData 기본값)이다.
-float2 EvaluateMaterialEyeIrisPlaneNormalCode(in MaterialInputs c) {
+// Eye 법선 코드를 채운다(Docs/Design/Renderer 32.10절 RS9b5a·32.10.4절 RS9b5b — UE ShadingModelsMaterial.ush:148–196).
+// 표면 규칙(ApplyShadingModelSurfaceRules) 뒤 Eye 표면만 바꾼다.
+//   IRIS_NORMAL 0: irisPlaneNormalCode = octahedron(normalize(TangentOutput — world, 변환 없음)) × 0.5 + 0.5, 출력이
+//     없으면 0(UE CustomData 기본값).
+//   IRIS_NORMAL 1: 평면 법선 P = normalize(TangentOutput)(없으면 픽셀 법선), irisCausticCode = 차이 코드(normalize(
+//     lerp(P, −N, IrisMask × IrisDistance)))(출력이 없으면 128/255), irisPlaneNormalCode = 차이 코드(홍채 법선 =
+//     ClearCoatBottomNormal 출력 — tangent 공간 노멀 머티리얼은 world로, 없으면 P), specular = 0.25다.
+void EvaluateMaterialEyeCodes(in MaterialInputs c, inout SurfaceAttributes surface) {
+    if (surface.shadingModel != ShadingModelEye) {
+        return;
+    }
+
+#if IRIS_NORMAL
 #if defined(MATERIAL_HAS_CUSTOM_OUTPUT_TANGENTOUTPUT0)
-    return EncodeOctahedral(normalize(EvaluateMaterialCustomOutput_TangentOutput0(c).xyz)) * 0.5 + 0.5;
+    const float3 plane = normalize(EvaluateMaterialCustomOutput_TangentOutput0(c).xyz);
+    const float3 caustic = normalize(lerp(plane, -c.pixelNormal, surface.customData0 * surface.customData1));
+    surface.irisCausticCode = EncodeIrisNormalDelta(caustic, c.pixelNormal);
 #else
-    return float2(0.0, 0.0);
+    const float3 plane = c.pixelNormal;
+    surface.irisCausticCode = float2(IrisNormalEncodeBias, IrisNormalEncodeBias);
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_CLEARCOATBOTTOMNORMAL0)
+    float3 iris = normalize(EvaluateMaterialCustomOutput_ClearCoatBottomNormal0(c).xyz);
+#if MATERIAL_TANGENT_SPACE_NORMAL
+    iris = normalize(MaterialContextTransformTangentNormalToWorld(c, iris));
+#endif
+#else
+    const float3 iris = plane;
+#endif
+    surface.irisPlaneNormalCode = EncodeIrisNormalDelta(iris, c.pixelNormal);
+    surface.specular = IrisNormalSpecular;
+#elif defined(MATERIAL_HAS_CUSTOM_OUTPUT_TANGENTOUTPUT0)
+    surface.irisPlaneNormalCode = EncodeOctahedral(normalize(EvaluateMaterialCustomOutput_TangentOutput0(c).xyz)) * 0.5 + 0.5;
+#else
+    surface.irisPlaneNormalCode = float2(0.0, 0.0);
 #endif
 }
 

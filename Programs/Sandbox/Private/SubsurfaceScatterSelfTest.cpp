@@ -208,8 +208,8 @@ bool BuildScene(ScatterScene& scene, IntVec2 size, bool ramps) noexcept {
     profileSurface.shadingModel = static_cast<uint32>(rocks::ShadingModel::SubsurfaceProfile);
     render::GBufferSurface litSurface;
     litSurface.shadingModel = static_cast<uint32>(rocks::ShadingModel::DefaultLit);
-    const render::GBufferTexels profileTexels = render::EncodeGBuffer(profileSurface, false);
-    const render::GBufferTexels litTexels = render::EncodeGBuffer(litSurface, false);
+    const render::GBufferTexels profileTexels = render::EncodeGBuffer(profileSurface, {});
+    const render::GBufferTexels litTexels = render::EncodeGBuffer(litSurface, {});
     const rocks::Vec4 transform(0.0f, 0.0f, 1.0f, 0.0f);
     for (int32 y = 0; y < size.y; ++y) {
         for (int32 x = 0; x < size.x; ++x) {

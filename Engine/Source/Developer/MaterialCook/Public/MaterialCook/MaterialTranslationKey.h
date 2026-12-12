@@ -30,7 +30,7 @@ inline constexpr NuggetProcessorId MaterialTranslationNuggetId{
 inline constexpr char MaterialTranslationBucket[] = "material_translation";
 
 // 키 본문 배치 버전이다(배치가 바뀌면 올린다).
-inline constexpr uint32 MaterialTranslationKeyLayoutVersion = 6;
+inline constexpr uint32 MaterialTranslationKeyLayoutVersion = 7;
 
 // 생성 원문이 기대는 MaterialCommon.rsh 계약 버전이다(그 계약이 바뀌면 올린다 — 7.2절).
 inline constexpr uint32 MaterialCommonContractVersion = 1;

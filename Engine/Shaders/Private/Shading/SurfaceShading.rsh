@@ -11,7 +11,6 @@
 
 #include "/Engine/Private/Shading/MicrofacetTerms.rsh"
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
-#include "/Engine/Private/Math/UnitVectorEncoding.rsh"
 
 // 비금속 F0 배율(specular 1 → 8%)이다.
 static const float DielectricSpecularScale = 0.08;
@@ -65,8 +64,10 @@ struct ShadingParameters {
     // ClearCoat 아래 법선(단위 world — 32.4절 RS9a2)이다. CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat에서만 조명이
     // 읽는다(Deferred는 D 해독 값, Forward+는 ForwardShadingParameters의 float 왕복 값).
     float3 clearCoatBottomNormal;
-    // Eye IrisPlaneNormal(단위 world — 32.10절 RS9b5a, 팔면체 코드 해독)이다. Eye만 읽는다.
-    float3 irisPlaneNormal;
+    // Eye 법선 코드(32.10절 RS9b5a·32.10.4절 RS9b5b — SurfaceAttributes 같은 이름 칸)다. Eye BxDF가 IRIS_NORMAL에 맞게
+    // 해독한다.
+    float2 irisPlaneNormalCode;
+    float2 irisCausticCode;
 };
 
 bool IsShadingModelSupported(uint shadingModel) {
@@ -131,7 +132,8 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.customData1 = surface.customData1;
     shading.subsurfaceProfile = surface.subsurfaceProfile;
     shading.clearCoatBottomNormal = surface.clearCoatBottomNormal;
-    shading.irisPlaneNormal = DecodeOctahedral(surface.irisPlaneNormalCode * 2.0 - 1.0);
+    shading.irisPlaneNormalCode = surface.irisPlaneNormalCode;
+    shading.irisCausticCode = surface.irisCausticCode;
     if (surface.shadingModel == ShadingModelEye) {
         // 조명은 metallic 0이다(UE DecodeGBufferData·base pass — 저장한 B r은 IrisDistance, 32.10절 RS9b5a).
         const float dielectric = DielectricSpecularScale * shading.specular;

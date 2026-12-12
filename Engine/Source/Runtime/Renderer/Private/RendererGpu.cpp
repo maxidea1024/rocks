@@ -483,7 +483,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     DeferredLightingShaders deferred;
     bool deferredOpen = false;
     if (auto opened = OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
-                                           deferred);
+                                           desc_.irisNormal, deferred);
         opened) {
         deferredOpen = true;
     } else if (opened.Error() != ErrorCode::NotFound) {
@@ -1990,6 +1990,13 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                           "renderer uses"
                         : "it was compiled with the ClearCoat bottom normal setting the renderer "
                           "does not use");
+    }
+
+    // Eye 홍채 법선 설정이 렌더러와 다르면 그리지 않는다(32.10.4절 RS9b5b).
+    if (IrisNormalMismatch(found->traits, desc_.irisNormal)) {
+        return fail(desc_.irisNormal
+                        ? "it was compiled without the iris normal setting the renderer uses"
+                        : "it was compiled with the iris normal setting the renderer does not use");
     }
 
     const material::MaterialArtifact& artifact = *found->artifact;
