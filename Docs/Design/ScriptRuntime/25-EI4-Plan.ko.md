@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -470,3 +470,34 @@
   - `ScriptPrefab_NeedsAssetBridge`: 에셋 bridge 없이는 World 초기화가 실패하고 사유를 남긴다.
   - `ScriptPrefab_DeclarationShapeChecked`: `Spawn(): Actor?` 선언은 링크가 거부하고 사유에 구현 서술자를 남긴다.
 - **확인:** ScriptPrefab 4, ScriptAssets 28, Prefab 674, SparksBinding 23 — 모두 통과.
+
+### 29.23 EI4b4 상세(개정 210)
+
+- **지금 상태(코드 확인):**
+  - SL은 `Class<T>`에 `Create(): T`만 정한다(03.08). Actor·component 등 참조 타입의 생성은 엔진 API다(03.10). 값으로 고른 클래스의 Actor 생성 API는 SL에 없다.
+  - 스크립트에는 클래스 값 리터럴이 없다. 클래스 값은 엔진 필드·인자·반환(g4c1 — `Class<Base>?`)이나 스크립트 필드(C++·에디터가 쓴다)에서 온다.
+  - World는 `SpawnActor(TypeId, SpawnParams)`(`SpawnParams::At(transform, level)`)를 가진다. 등록된 Actor 파생이 아니거나 abstract면 실패한다.
+  - host는 클래스 slot을 `ScriptHost::ClassOfSlots`로 TypeId로 바꾼다(g4a).
+- **b4-D1 `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`:**
+  - UE `UWorld::SpawnActor(UClass*, const FTransform&)`와 Rocks `World::SpawnActor`의 이름을 따른다. `World.Spawn(prefab, at)`과 이름을 나눈 이유는 schema 함수 이름이 겹칠 수 없어서다(오버로드 없음).
+  - 반환은 `World.Spawn`과 같은 `Result<Actor>`다(29.21절 b3-D3). 부른 쪽은 `as?`로 좁힌다.
+  - `type`은 null 없는 `Class<Actor>`다. 스크립트 필드 `Class<Actor>?`는 `if (let k = Kind)`로 풀어 넘긴다.
+- **b4-D2 정의 자리:** ScriptWorld가 내장 지원으로 정의한다. ScriptSession이 runtime을 만들 때 시간 지원과 같은 자리에서 `DefineHostFunction`을 부른다. 새 모듈 의존은 없다.
+  - owner는 `ScriptWorldContext`이고, id는 공개 상수 `ScriptWorldSpawnActorFunctionId`(`ScriptWorld/ScriptSession.h`)다.
+  - 엔진 schema 생성기가 생기면 이 정의를 schema에 싣는다(b-D2와 같다).
+- **b4-D3 순서(b3-D3과 같은 모양):**
+  1. bind: 타입 인자를 거부한다. 서술자가 `x,zs1,t>R<x>`가 아니면 링크를 거부하고 사유를 남긴다.
+  2. 창에서 클래스 slot과 `at`을 먼저 읽는다. `ClassOfSlots`가 실패(번호 0·표 밖)하면 `ContractViolation` fault다.
+  3. session이 묶인 World가 없으면 `ContractViolation`이다. 스크립트 실행은 묶인 World 안에서만 일어난다.
+  4. spawn 범위를 연다(상한 → `BudgetExceeded`).
+  5. `World::SpawnActor(type, SpawnParams::At(at))`를 부른다(지속 Level).
+  6. 범위를 닫는다.
+  7. 결과를 쓴다:
+     - 실패는 `Error.SpawnFailed`다. Warning 한 줄에 클래스·오류를 남긴다. Awake·Enable fault, abstract·미등록 클래스도 같은 길이다.
+     - 성공은 그 Actor다. Awake 자기 파괴도 handle을 돌려주고 스크립트는 null로 읽는다.
+- **b4-D4 `Class<T>.Create()`(b5)와의 관계:** Actor 파생 T의 `Create`는 b5에서 거부하는 쪽으로 정한다. Actor는 World가 소유하므로 위치가 필요하고 `World.SpawnActor`로 만든다. `Create`의 소유·허용 T는 b5 상세에서 정한다.
+- **b4-D5 시험(ScriptWorld `ScriptWorldSpawnActorTests.cpp`):** 손 schema에 `World.SpawnActor`와 `Error`를 선언한다. Maker의 `Kind: Class<Actor>?` 필드는 C++이 쓴다. 확인할 것:
+  1. 스크립트 클래스 — Awake·Enable이 반환 전에 돈다(값 11).
+  2. 엔진 클래스(`SubobjectActor`) — root 상대 위치가 `at`이다.
+  3. Awake fault — `Error.SpawnFailed`이고 fault는 생성된 객체의 것 하나다.
+  4. 서술자가 다른 선언 — 링크가 거부한다.
