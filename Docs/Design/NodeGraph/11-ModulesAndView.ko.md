@@ -77,7 +77,7 @@ NG5는 `GraphView` 모듈의 첫 단계다. 도메인 편집기(머티리얼 M3 
 
 NG6으로: palette·주석·재경유·정렬·북마크·찾기·상하류 선택·2D 격자 색인·자르기 선·LMB+RMB·Alt+RMB drag 확대·성능 측정(글리프 atlas 크기 포함 — 확대 단계마다 래스터가 쌓인다). NG7로: diff·overlay·하위 그래프 이동·접기 화면·읽기 전용 미리보기.
 
-**모듈과 등록.** `Engine/Source/Editor/GraphView`, namespace `rocks::editor`. Inspector처럼 공개 헤더를 내놓는 라이브러리이면서 셸이 읽는 기능 모듈이다(`PostEngineInit` — 부품 갤러리 "Node Graph" 쪽을 등록). 등록 자리: `Programs/RocksStrata/Private/Main.cpp` `StrataFeatureModules`, `RocksStrata.Build.cs` `DynamicModules`, `FoundationTests.Build.cs` `EditorTestModules`(시험 추가 의존 AssetTestFixtures). 의존: 공개 Core·UiCore·UiFramework·NodeGraph·EditorBackend·Localization, 비공개 ModuleLoader(NG5a). 갤러리 쪽(NG5b3)의 EditorFramework·EditorShellApi, 클립보드(NG5f)의 NodeGraphTools·PlatformWindow, SpatialIndex(NG6)는 그 단계에서 더한다(쓰지 않는 의존을 미리 두지 않는다). 갤러리 쪽의 표본 도메인("Gallery" — Constant·Add·Multiply·Output·흐름 Sequence 노드)은 모듈 비공개에 둔다(도메인 모듈에 의존하지 않는다 — GD17).
+**모듈과 등록.** `Engine/Source/Editor/GraphView`, namespace `rocks::editor`. Inspector처럼 공개 헤더를 내놓는 라이브러리이면서 셸이 읽는 기능 모듈이다(`PostEngineInit` — 부품 갤러리 "Node Graph" 쪽을 등록). 등록 자리: `Programs/RocksStrata/Private/Main.cpp` `StrataFeatureModules`, `RocksStrata.Build.cs` `DynamicModules`, `FoundationTests.Build.cs` `EditorTestModules`(시험 추가 의존 AssetTestFixtures). 의존: 공개 Core·UiCore·UiFramework·NodeGraph·EditorBackend·Localization, 비공개 ModuleLoader(NG5a). 갤러리 쪽(NG5b3)의 EditorFramework·EditorShellApi, 클립보드(NG5f)의 NodeGraphTools·PlatformWindow, SpatialIndex(NG6)는 그 단계에서 더한다(쓰지 않는 의존을 미리 두지 않는다). 갤러리 쪽의 표본 도메인("Gallery" — Constant·Add·Multiply·Clamp·Output·흐름 Sequence 노드)은 모듈 비공개에 둔다(도메인 모듈에 의존하지 않는다 — GD17).
 
 **결정(권장안으로 확정).**
 - GD-V1 모델 경계: 화면은 `GraphEditSession`을 직접 쥐지 않고 추상 `GraphViewModel`을 쓴다. 에디터 문서는 `GraphSessionModel`(EditorBackend 세션 + `GraphCommands` + `EditCommands`), 갤러리·시험·문서 없는 도구는 `GraphMutatorModel`(독립 `GraphMutator`와 자체 patch LIFO)이다. 화면 시험이 에셋·기록부 없이 돌고, 같은 화면이 두 길을 지난다.
@@ -108,7 +108,7 @@ NG6으로: palette·주석·재경유·정렬·북마크·찾기·상하류 선�
 
 **`GraphViewTransform`(공개 값 타입).** `viewOffset`(Vec2)·`zoomLevel`(단계 번호). `Zoom()`, `GraphToPanel`·`PanelToGraph`, `ZoomAbout(panelPoint, delta, ctrl)`(GD-V3), `Detail()`(LOD), `SetZoomAmount(float)`(UE `GetNearestZoomLevel` — 값 이상인 첫 단계, 범위 밖이면 기본 단계, 87–97행), `Center(panelSize)`·`SetCenter(graphPoint, panelSize)`(북마크·저장은 중심과 배율로 — 06장 `Bookmark`). 확대 표는 `GraphZoomLevels.h`의 상수 배열(값·LOD·표기)이다.
 
-**전체 보기 `FitGraphBox(boxes, panelSize) → Optional<GraphViewTransform>`.** UE `ZoomToFit`(SNodePanel.cpp 1770–1857행): 상자 합에 그래프 단위 여백 25를 더하고, 단계 0부터 11까지 맞는 가장 큰 단계를 찾고 모두 맞으면 12(1:1이 실제로 맞는지 보지 않는 UE 특성 그대로), 어디서도 안 맞으면 0이다. 가운데 맞춤. 상자가 없거나 패널 크기가 양수가 아니면 비어 있다(부른 쪽은 보기를 바꾸지 않는다). 노드 상자는 공급자에서 받는다(NG5a: 위치와 0이 아닌 `NodeLayout::size`, 0이면 위치 점 — NG5b부터 측정 상자). Home은 선택이 있으면 선택, 없으면 전체다(UE BP — 선택은 NG5c).
+**전체 보기 `FitGraphBox(boxes, panelSize) → Optional<GraphViewTransform>`.** UE `ZoomToFit`(SNodePanel.cpp 1770–1857행): 상자 합에 그래프 단위 여백 25를 더하고, 단계 0부터 12까지 맞는 가장 큰 단계를 찾고(모두 맞으면 12 — 1:1), 어디서도 안 맞으면 0이다. UE는 11까지만 검사해 0.875에서 맞으면 1:1이 넘쳐도 1:1을 고른다(노드가 잘린다) — Rocks는 1:1도 검사한다(개정 19, NG5b3 갤러리 캡처에서 발견). 가운데 맞춤. 상자가 없거나 패널 크기가 양수가 아니면 비어 있다(부른 쪽은 보기를 바꾸지 않는다). 노드 상자는 공급자에서 받는다(NG5a: 위치와 0이 아닌 `NodeLayout::size`, 0이면 위치 점 — NG5b부터 측정 상자). Home은 선택이 있으면 선택, 없으면 전체다(UE BP — 선택은 NG5c).
 
 **격자 계산 `ComputeGraphGridLines(transform, panelSize, out)`(공개 순수 함수).** 가로·세로 선의 패널 좌표와 종류(일반·규칙·원점)를 낸다(GD-V5).
 
@@ -196,9 +196,10 @@ NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 �
 
 **갤러리 쪽(NG5b3).** id "NodeGraph", 이름 Loc("GraphView.Gallery.NodeGraph", "Node Graph").
 - 모듈 객체(`GraphViewModule`)를 두고 Startup에서 `EditorShell::Extensions().RegisterGalleryPage`로 등록하고 Shutdown에서 토큰을 놓는다(Inspector 방식 — 의존 EditorFramework·EditorShellApi 비공개 추가). shaper는 `PanelContext::shaper`에서 받고 없으면 NotReady와 Error 로그다.
-- 비공개 표본 도메인 "Gallery": 핀 타입 Float(UE `FloatPinTypeColor` 0.357667·1.0·0.06)·Vector(UE `VectorPinTypeColor` 1.0·0.591255·0.016512)·흐름, 노드 Constant·Add·Multiply·Output·Sequence(흐름 입력 하나·출력 둘). 등록표의 NamePool은 문서 Name과 같은 pool이고 `RegisterNodeType` lease는 모듈 Startup `context.Lease()` 사본이다.
+- 비공개 표본 도메인 "Gallery": 핀 타입 Float(UE `FloatPinTypeColor` 0.357667·1.0·0.06)·Vector(UE `VectorPinTypeColor` 1.0·0.591255·0.016512)·흐름, 노드 Constant·Add·Multiply(고급 핀 Scale)·Clamp(In·Max → Out, 통과 쌍 In→Out, 끌 수 있음)·Output(Value·Color 벡터)·Sequence(흐름 입력 하나·출력 둘). 등록표의 NamePool은 문서 Name과 같은 pool이고 `RegisterNodeType` lease는 모듈 Startup `context.Lease()` 사본이다.
 - 표본 문서는 연결된 계산 줄, 흐름 줄, 비활성 노드(통과 핀 하나), 고급 핀이 있는 노드, 말풍선, 진단(오류·경고 하나씩), 자리 노드(등록되지 않은 종류)·고아 핀을 담고 `GraphMutatorModel`로 연다. 쪽이 문서·배치·등록표·NamePool·id 원천을 쥐므로 쪽 소멸자는 먼저 `canvas->SetModel(nullptr)`로 모델을 놓는다(자식 캔버스는 기반 `Element` 자식 목록이라 쪽 멤버보다 늦게 부서진다 — 모델이 참조를 쥔 등록표가 먼저 사라지지 않게).
-- 자가 검사: 배치를 한 번 강제한 뒤 캔버스가 있고 노드 Element 수가 표본 노드 수와 같고 연결선 표가 비어 있지 않다(연결선 표는 동기화 때 만든다). 스냅샷(`--snapshot`)을 직접 보고 확인한다.
+- 진단은 모델을 붙인 뒤 넣는다(`SetModel`이 진단 표지를 비운다).
+- 자가 검사: 캔버스가 있고 노드 Element 수가 표본 노드 수(9)와 같고 연결선 표가 표본 간선 수(10)와 같다. 갤러리는 쪽을 보인 직후(창 배치 전) 검사를 부르므로 캡처가 있으면 캡처(창 그리기)가 실제 크기로 배치하고 `GalleryNodeGraph.ppm`을 남긴다 — 첫 배치가 처음 전체 보기를 정하므로 다른 크기로 먼저 놓지 않는다. 캡처가 없으면(창 없는 시험) 배치 전일 때 캔버스 기본 크기로 한 번 놓는다. `--self-test` 캡처를 직접 보고 확인한다.
 
 **시험(EditorTests `GraphView_*`).**
 - 배치: 고정 글자 크기로 노드 크기·핀 줄·위젯 상자·끝점(입력 x = 14, 출력 x = 폭 − 14, 줄 세로 중앙), 이름 없는 흐름 핀(간격 칸 남음), 띠·오류·화살표 줄, 편집기 크기 반영, 음수 크기 거부.
@@ -206,4 +207,4 @@ NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 �
 - 시각 등록표: 조회 순서 셋·와일드카드 색·자리 노드 빨강·중복 등록·미등록 도메인 거부.
 - 캔버스: 주 그래프 노드 Element 수, 노드 하나 이동 → 어느 노드도 다시 채우지 않고(위치만) 닿은 연결선만 다시 만듦(연결선은 NG5b2), 간선 추가 → 양 끝만 다시 채움, 그래프 전환 → 다시 만듦, 화면 밖 노드의 끝점·상자 있음, 적중(핀 위젯·slot 여백은 노드·빈 곳, LowDetail에서 핀 적중 끔), 측정 상자로 전체 보기, 진단 표지.
 - 연결선: 접선 식(앞·뒤·clamp·방향 인자), 분할 평탄도·끝점 일치, hover(가까움·먼 점·bbox 밖·close 표지 — trigger 밖·close 안), 가까운 끝, 강조 집합(출력 하나에 선 셋 — 선 하나 hover면 그 선만 강조)·약화 색과 두께·시간 비율(수동 시계 — 핀 0·0.75·1.35초, 연결선 0·0.3·0.6초)·fade 뒤 타이머 해제, 화면 밖 선(끝이 움직여도 다시 나누지 않음), 노드 지우기(선·hover 선 빠짐)·그래프 바꾸기·모델 떼기, 켜고 끄기 모양, 비활성(색 ×0.5·두께 0.5·통과 핀 제외)·고아 빨강.
-- 갤러리 쪽: 셸 확장 등록·만들기·자가 검사·쪽 소멸(Inspector 갤러리 시험 방식).
+- 갤러리 쪽: 만들기(셰이퍼 없으면 NotReady와 Error 로그 하나)·표본 모양·자가 검사·쪽 소멸(Inspector 갤러리 시험 방식). 셸 확장 등록은 셸 `--self-test`가 확인한다(갤러리가 등록된 쪽을 모두 열어 자가 검사를 부른다).

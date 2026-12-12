@@ -19,6 +19,7 @@ public sealed class GraphView : EngineModuleRules
     // element (UiCore, UiFramework); command titles are Text (Localization).
     protected override string[] PublicDependencies => ["Core", "NodeGraph", "EditorBackend", "UiCore", "UiFramework", "Localization"];
 
-    // ModuleLoader: the module entry.
-    protected override string[] PrivateDependencies => ["ModuleLoader"];
+    // ModuleLoader: the module entry. EditorFramework and EditorShellApi: the parts gallery page extension and its self-check context (section
+    // 11.4 NG5b3).
+    protected override string[] PrivateDependencies => ["ModuleLoader", "EditorFramework", "EditorShellApi"];
 }

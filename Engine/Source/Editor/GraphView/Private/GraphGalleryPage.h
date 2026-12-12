@@ -1,0 +1,70 @@
+#pragma once
+
+#include "GraphGallerySample.h"
+
+#include <Core/Memory/SharedPtr.h>
+#include <UiCore/Element.h>
+
+namespace rocks::ui {
+
+class TextShaper;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class GraphCanvas;
+struct PanelSelfCheckContext;
+
+// 부품 갤러리의 "Node Graph" 쪽 내용이다(Docs/Design/NodeGraph 11.4절 NG5b3): 표본
+// (GraphGallerySample)을 쥐고 그 모델·시각 등록표·진단을 캔버스 하나에 붙여 쪽 전체에 채운다.
+// 처음 배치에서 전체 보기다.
+//
+// 수명: 쪽이 표본(문서·등록표)을 쥐고 캔버스는 기반 Element 자식이라 쪽 멤버보다 늦게 부서지므로,
+// 소멸자가 먼저 캔버스 모델을 놓는다. 소유 스레드 전용이다.
+class GraphGalleryPage final : public ui::Element {
+    ROCKS_UI_ELEMENT(GraphGalleryPage, ui::Element)
+
+public:
+    // lease는 표본 노드 종류 등록의 모듈 수명 표지다.
+    GraphGalleryPage(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
+                     ModuleLease lease) noexcept;
+    ~GraphGalleryPage() noexcept override;
+
+    GraphGalleryPage(const GraphGalleryPage&) = delete;
+    GraphGalleryPage& operator=(const GraphGalleryPage&) = delete;
+
+    // 표본을 세우고 캔버스를 붙인다. 한 번만 부른다(AlreadyExists). 오류: 셰이퍼 없음 NotReady,
+    // 표본·캔버스 오류, 할당 실패.
+    Result<void> Initialize() noexcept;
+
+    GraphCanvas* Canvas() const noexcept {
+        return canvas_.Get();
+    }
+
+    // 캔버스 공유 참조다(쪽보다 오래 붙잡아 해제 순서를 보는 시험용).
+    const SharedPtr<GraphCanvas>& CanvasRef() const noexcept {
+        return canvas_;
+    }
+
+    const GraphGallerySample& Sample() const noexcept {
+        return sample_;
+    }
+
+    // 셸 self-test(11.4절 NG5b3): 캡처가 있으면 GalleryNodeGraph.ppm을 남기고(창 그리기가 배치),
+    // 없으면 배치를 한 번 강제한 뒤 캔버스가 있고 노드 Element 수가 표본 노드 수와 같고 연결선 표가
+    // 표본 간선 수와 같다. 실패마다 Error다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+
+private:
+    Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    GraphGallerySample sample_;
+    SharedPtr<GraphCanvas> canvas_;
+    bool initialized_ = false;
+};
+
+} // namespace rocks::editor

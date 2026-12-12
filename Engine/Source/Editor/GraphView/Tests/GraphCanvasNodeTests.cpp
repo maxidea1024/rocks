@@ -1,11 +1,9 @@
 #include "GraphCanvasTestBench.h"
+#include "GraphViewTestLogs.h"
 
 #include <Core/Containers/HashMap.h>
-#include <Core/Diagnostics/LogSystem.h>
-#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <GraphView/GraphNodeElement.h>
-#include <Platform/Fatal.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <TestSupport/Test.h>
@@ -30,6 +28,7 @@ using editor::GraphPinRef;
 using editor::GraphViewTransform;
 using editor::test::CanvasBench;
 using editor::test::CanvasViewport;
+using editor::test::GraphViewTestLogs;
 using ui::PointerEventType;
 
 namespace {
@@ -111,74 +110,6 @@ Result<void> FailingPins(const DynamicPinsInput& input, PinList& out) noexcept {
 
 // 핀 목록 실패 Error 로그 문구다(GraphCanvas::FillNode).
 constexpr const char* PinsFailedTemplate = "Graph node {Node} pins could not be computed ({Error})";
-
-// GraphView 로그 기록을 레벨·템플릿으로 센다.
-class CanvasLogCapture final : public RuntimeLogSink {
-public:
-    static constexpr uint32 MaxRecords = 64;
-    static constexpr usize TextBytes = 128;
-
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (count < MaxRecords) {
-            levels[count] = event.level;
-            const usize bytes = math::Min(event.messageTemplate.ByteCount(), TextBytes - 1);
-            for (usize index = 0; index < bytes; ++index) {
-                templates[count][index] = event.messageTemplate.Data()[index];
-            }
-
-            templates[count][bytes] = 0;
-            ++count;
-        }
-
-        return Result<void>::Success();
-    }
-
-    uint32 Count(LogLevel level, StringView text) const noexcept {
-        uint32 matches = 0;
-        for (uint32 index = 0; index < count; ++index) {
-            if (levels[index] == level && StringView(templates[index]) == text) {
-                ++matches;
-            }
-        }
-
-        return matches;
-    }
-
-    LogLevel levels[MaxRecords]{};
-    char templates[MaxRecords][TextBytes]{};
-    uint32 count = 0;
-};
-
-// 시험 동안 Manual LogSystem에 capture를 붙인다(앞 시험이 남긴 알림은 버리는 설치로 비운다).
-struct CanvasLogs {
-    CanvasLogs() noexcept : logs(allocator, MakeConfig()) {
-        {
-            LogSystem reset(allocator, LogSystemConfig::ForTool());
-            (void)reset.Start();
-            LogInstallScope drained(reset);
-        }
-
-        if (!logs.Start() || !logs.AddSink(capture)) {
-            platform::Fatal("Manual log system did not start");
-        }
-    }
-
-    static LogSystemConfig MakeConfig() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Debug;
-        return config;
-    }
-
-    uint32 Count(LogLevel level, StringView text) noexcept {
-        (void)logs.Pump();
-        return capture.Count(level, text);
-    }
-
-    SystemAllocator allocator;
-    CanvasLogCapture capture;
-    LogSystem logs;
-};
 
 } // namespace
 
@@ -413,7 +344,7 @@ TEST(GraphView_CanvasNodeOrderAfterMixedEdit) {
 // mutator는 핀 목록 실패(GI13)가 되는 종류 등록을 통지 없이 거부해 읽기 전용이 되지만 읽기는
 // 되므로, 자리 노드로 연 뒤 늘 실패하는 종류를 등록하고 표시 방식을 바꿔 다시 만든다.
 TEST(GraphView_CanvasNodePinsFailed) {
-    CanvasLogs logs;
+    GraphViewTestLogs logs;
     LogInstallScope installed(logs.logs);
     CanvasBench bench;
     const Name lateType = bench.env.Intern("Test.Late");

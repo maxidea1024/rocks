@@ -99,10 +99,12 @@ Optional<GraphViewTransform> FitGraphBox(Span<const Box2<float>> boxes, Vec2 pan
     upper = {upper.x + GraphFitPadding, upper.y + GraphFitPadding};
     const Vec2 desired{upper.x - lower.x, upper.y - lower.y};
 
-    // UE ZoomToLocation: 처음 들어가지 않는 단계의 앞 단계, 모두 들어가면 1:1.
+    // UE ZoomToLocation: 처음 들어가지 않는 단계의 앞 단계, 모두 들어가면 1:1. UE는 1:1 앞
+    // 단계까지만 검사해 0.875에서 들어가면 1:1이 넘쳐도 1:1을 고른다 — Rocks는 1:1도 검사해 잘리지
+    // 않는다.
     GraphViewTransform view;
     view.zoomLevel = GraphDefaultZoomLevel;
-    for (int32 level = 0; level < GraphDefaultZoomLevel; ++level) {
+    for (int32 level = 0; level <= GraphDefaultZoomLevel; ++level) {
         const float zoom = GraphZoomLevels[level].amount;
         if (desired.x > panelSize.x / zoom || desired.y > panelSize.y / zoom) {
             view.zoomLevel = math::Max(0, level - 1);

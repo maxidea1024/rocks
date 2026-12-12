@@ -1,0 +1,115 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Lifetime/ModuleLease.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Text/NamePool.h>
+#include <GraphView/GraphMutatorModel.h>
+#include <GraphView/GraphVisualRegistry.h>
+#include <NodeGraph/GraphDiagnostic.h>
+#include <NodeGraph/GraphDocument.h>
+#include <NodeGraph/GraphIdSource.h>
+#include <NodeGraph/NodeTypeRegistry.h>
+
+#include "GraphGallerySchema.h"
+
+namespace rocks::editor {
+
+// 부품 갤러리 "Node Graph" 쪽의 표본이다(Docs/Design/NodeGraph 11.4절 NG5b3). 자기 NamePool(문서
+// Name과 등록표가 같은 pool)·등록표(도메인 "Gallery" — 핀 타입 Float·Vector·흐름, 노드 Constant·
+// Add·Multiply·Clamp(통과 핀)·Output·Sequence)·문서·배치·id 원천·시각 등록표·진단을 쥐고
+// GraphMutatorModel로 연다. 문서는 계산 줄, 흐름 줄, 비활성 노드(통과 핀 하나), 고급 핀, 말풍선,
+// 진단(오류·경고 하나씩), 자리 노드(등록되지 않은 종류)·고아 핀을 담는다.
+//
+// 사용 예:
+//   GraphGallerySample sample(allocator, lease);
+//   if (auto ready = sample.Initialize(); !ready) { return ready; }
+//   canvas->SetVisuals(sample.Visuals());
+//   (void)canvas->SetModel(sample.Model());
+//   (void)canvas->SetDiagnostics(sample.Diagnostics());
+//
+// 수명: 모델을 쓰는 캔버스는 이 표본보다 먼저 모델을 놓아야 한다(모델이 문서·등록표를 참조한다).
+// 소유 스레드 전용이다.
+class GraphGallerySample {
+public:
+    // lease는 노드 종류 등록의 모듈 수명 표지다(모듈 Startup context.Lease() 사본).
+    GraphGallerySample(Allocator& allocator, ModuleLease lease) noexcept;
+    ~GraphGallerySample() noexcept;
+
+    GraphGallerySample(const GraphGallerySample&) = delete;
+    GraphGallerySample& operator=(const GraphGallerySample&) = delete;
+
+    // 등록표·문서·모델을 세운다. 한 번만 부른다(AlreadyExists). 오류: 이름·등록·불변식 오류,
+    // 할당 실패.
+    Result<void> Initialize() noexcept;
+
+    const SharedPtr<GraphMutatorModel>& Model() const noexcept {
+        return model_;
+    }
+
+    const SharedPtr<const GraphVisualRegistry>& Visuals() const noexcept {
+        return visuals_;
+    }
+
+    Span<const nodegraph::GraphDiagnostic> Diagnostics() const noexcept {
+        return diagnostics_.View();
+    }
+
+    // 주 그래프의 노드·간선 수다(만들 때 — 자가 검사 기준).
+    usize NodeCount() const noexcept {
+        return nodeCount_;
+    }
+
+    usize EdgeCount() const noexcept {
+        return edgeCount_;
+    }
+
+private:
+    // 등록과 문서가 함께 쓰는 이름이다(한 번 intern — 두 쪽이 어긋나지 않게).
+    struct Keys {
+        Name value;
+        Name a;
+        Name b;
+        Name result;
+        Name scale;
+        Name in;
+        Name out;
+        Name max;
+        Name color;
+        Name bias;
+        Name legacyInput;
+        Name thenFirst;
+        Name thenSecond;
+        Name constantType;
+        Name addType;
+        Name multiplyType;
+        Name clampType;
+        Name outputType;
+        Name sequenceType;
+        Name legacyType;
+    };
+
+    Result<void> InternKeys() noexcept;
+    Result<void> RegisterTypes() noexcept;
+    Result<void> BuildDocument() noexcept;
+    Result<void> BuildVisuals() noexcept;
+    Name Intern(StringView text, Result<void>& status) noexcept;
+
+    Allocator& allocator_;
+    ModuleLease lease_;
+    NamePool names_;
+    GraphGallerySchema schema_;
+    Keys keys_;
+    nodegraph::NodeTypeRegistry registry_;
+    nodegraph::GraphDocument document_;
+    nodegraph::GraphDocumentLayout layout_;
+    nodegraph::SeededGraphIdSource ids_;
+    SharedPtr<const GraphVisualRegistry> visuals_;
+    Array<nodegraph::GraphDiagnostic> diagnostics_;
+    SharedPtr<GraphMutatorModel> model_;
+    usize nodeCount_ = 0;
+    usize edgeCount_ = 0;
+    bool initialized_ = false;
+};
+
+} // namespace rocks::editor

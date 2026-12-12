@@ -159,7 +159,8 @@ TEST(GraphView_TransformRoundTrip) {
     CHECK(Near(view.GraphToPanel(grabbed), {110, 94}));
 }
 
-// UE ZoomToFit: 여백 25, 처음 들어가지 않는 단계의 앞 단계, 모두 들어가면 1:1, 가운데 맞춤.
+// UE ZoomToFit: 여백 25, 처음 들어가지 않는 단계의 앞 단계(1:1까지 검사), 모두 들어가면 1:1, 가운데
+// 맞춤.
 TEST(GraphView_FitGraphBox) {
     const Vec2 panel{800, 600};
     CHECK(!FitGraphBox({}, panel));
@@ -183,6 +184,13 @@ TEST(GraphView_FitGraphBox) {
     REQUIRE(middle);
     CHECK(middle->zoomLevel == 10);
     CHECK(Near(middle->Center(panel), {500, 5}));
+
+    // 800 + 50 = 850 넓이: 0.875(단계 11)는 들어가고 1:1은 넘친다 — UE는 1:1을 검사하지 않고
+    // 12를 고르지만 Rocks는 11이다(잘리지 않는다).
+    const Box2<float> wide[] = {{{0, 0}, {800, 10}}};
+    auto almost = FitGraphBox(wide, panel);
+    REQUIRE(almost);
+    CHECK(almost->zoomLevel == GraphDefaultZoomLevel - 1);
 
     // 어디서도 안 들어가면 0이다.
     const Box2<float> huge[] = {{{-50000, 0}, {50000, 10}}};
