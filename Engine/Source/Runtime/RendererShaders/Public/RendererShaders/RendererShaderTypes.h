@@ -345,10 +345,13 @@ constexpr uint32 ShadingModelBit(ShadingModel model) noexcept {
 inline constexpr uint32 GBufferCustomDataShadingModels =
     ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::ClearCoat) |
     ShadingModelBit(ShadingModel::SubsurfaceProfile) |
-    ShadingModelBit(ShadingModel::TwoSidedFoliage) | ShadingModelBit(ShadingModel::Cloth);
-// SSS 투과 그림자를 받는 shading model 집합이다(SHADINGMODEL_SUBSURFACE_SHADOW_MASK와 같다).
+    ShadingModelBit(ShadingModel::TwoSidedFoliage) | ShadingModelBit(ShadingModel::Cloth) |
+    ShadingModelBit(ShadingModel::Eye);
+// SSS 투과 그림자를 받는 shading model 집합이다(SHADINGMODEL_SUBSURFACE_SHADOW_MASK와 같다 — Eye는
+// density 1, 32.10절 RS9b5a).
 inline constexpr uint32 SubsurfaceShadowShadingModels =
-    ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::TwoSidedFoliage);
+    ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::TwoSidedFoliage) |
+    ShadingModelBit(ShadingModel::Eye);
 // GBuffer D를 쓰는 GBuffer base pass의 색 타깃 수(SceneColor·A·B·C·D — MRT 5)다.
 inline constexpr uint32 GBufferPassTargetsWithCustomData = 5;
 

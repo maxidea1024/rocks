@@ -31,7 +31,7 @@ int2 BurleySceneTexel(float2 uv) {
 }
 
 bool BurleyIsProfileTexel(int2 texel) {
-    return DecodeGBufferShadingModel(gbufferB.Load(int3(texel, 0)).w) == ShadingModelSubsurfaceProfile;
+    return ShadingModelUsesSubsurfaceProfile(DecodeGBufferShadingModel(gbufferB.Load(int3(texel, 0)).w));
 }
 
 uint BurleyProfileNumber(float encoded) {

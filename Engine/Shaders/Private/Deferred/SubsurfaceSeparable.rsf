@@ -48,7 +48,7 @@ float SubsurfaceLinearDepth(int2 texel) {
 }
 
 bool SubsurfaceIsProfileTexel(int2 texel) {
-    return DecodeGBufferShadingModel(gbufferB.Load(int3(texel, 0)).w) == ShadingModelSubsurfaceProfile;
+    return ShadingModelUsesSubsurfaceProfile(DecodeGBufferShadingModel(gbufferB.Load(int3(texel, 0)).w));
 }
 
 // GBuffer D r의 profile 번호(반올림 — UE ExtractSubsurfaceProfileInt, 자르지 않음)다.

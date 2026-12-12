@@ -16,6 +16,7 @@ static const uint ShadingModelClearCoat = SHADINGMODEL_CLEAR_COAT;
 static const uint ShadingModelSubsurfaceProfile = SHADINGMODEL_SUBSURFACE_PROFILE;
 static const uint ShadingModelTwoSidedFoliage = SHADINGMODEL_TWOSIDED_FOLIAGE;
 static const uint ShadingModelCloth = SHADINGMODEL_CLOTH;
+static const uint ShadingModelEye = SHADINGMODEL_EYE;
 // RenderData ShadingModel::SingleLayerWater(UE MSM_SingleLayerWater) — DBuffer를 받지 않는다(30.5절
 // RS7d3).
 static const uint ShadingModelSingleLayerWater = SHADINGMODEL_SINGLE_LAYER_WATER;
@@ -23,6 +24,13 @@ static const uint ShadingModelSingleLayerWater = SHADINGMODEL_SINGLE_LAYER_WATER
 // 이 모델이 GBuffer D(custom data)를 쓰는가(UE HasCustomGBufferData — 렌더러가 평가하는 모델만)다.
 bool ShadingModelUsesCustomData(uint shadingModel) {
     return ((uint(SHADINGMODEL_CUSTOM_DATA_MASK) >> shadingModel) & 1u) != 0u;
+}
+
+// 이 모델이 subsurface profile을 쓰는가(UE UseSubsurfaceProfile — SubsurfaceProfile·Eye, Docs/Design/Renderer
+// 32.10절 RS9b5a)다. base color 1 조명 분리·화면 공간 산란·재합성·profile 번호가 이 판정을 쓴다. profile 투과와
+// 반사 lobe는 SubsurfaceProfile만이다.
+bool ShadingModelUsesSubsurfaceProfile(uint shadingModel) {
+    return shadingModel == ShadingModelSubsurfaceProfile || shadingModel == ShadingModelEye;
 }
 
 // 이 모델이 SSS 투과 그림자를 받는가(UE IsSubsurfaceModel — 렌더러가 평가하는 모델만)다.
@@ -64,6 +72,10 @@ struct SurfaceAttributes {
     // subsurface profile 행 / 255다(Docs/Design/Renderer 32.6.5절 — UE GetSubsurfaceProfileId 값). SubsurfaceProfile·
     // Eye 모델만 읽는다. 0은 행 0(기본 profile 자리가 아닐 수 있다 — 머티리얼 기본은 쿠킹이 정한 행)이다.
     float subsurfaceProfile;
+    // Eye IrisPlaneNormal의 팔면체 코드(GBuffer D yz 값 — 32.10절 RS9b5a, UE ShadingModelsMaterial.ush:191–194)다.
+    // TangentOutput 출력이 있으면 octahedron(normalize(출력)) × 0.5 + 0.5, 없으면 0(UE CustomData 기본값 —
+    // 해독이 (0, 0, −1))이다. Eye만 읽는다(customData0 = IrisMask, customData1 = IrisDistance).
+    float2 irisPlaneNormalCode;
 };
 
 // 기본 표면(DefaultLit)이다. normal·tangent·clearCoatBottomNormal 기본값은 world 축이다 — 머티리얼
@@ -87,5 +99,6 @@ SurfaceAttributes DefaultSurfaceAttributes() {
     surface.subsurfaceColor = float3(1.0, 1.0, 1.0);
     surface.clearCoatBottomNormal = float3(0.0, 0.0, 1.0);
     surface.subsurfaceProfile = 0.0;
+    surface.irisPlaneNormalCode = float2(0.0, 0.0);
     return surface;
 }

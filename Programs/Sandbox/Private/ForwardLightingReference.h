@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <RenderData/MaterialEnums.h>
 #include <RenderData/RenderLightDesc.h>
@@ -56,6 +57,9 @@ struct ReferenceSurface {
     // 만든다. 누적은 다른 투과와 같다(× transmission). subsurfaceTransmissionParams는 atlas 열 3,
     // subsurfaceTransmissionProfile은 열 34–65의 rgb를 장치 형식으로 해독한 값이다.
     bool subsurfaceProfileTransmission = false;
+    // Eye(32.10절 RS9b5a)의 IrisPlaneNormal 팔면체 코드(GBuffer D yz 값 — 0이면 (0, 0, −1))다.
+    // Eye는 customData0 = IrisMask, customData1 = IrisDistance다.
+    rocks::Vec2d irisPlaneNormalCode;
     ReferenceTransmissionParams subsurfaceTransmissionParams;
     rocks::Vec3d subsurfaceTransmissionProfile[rocks::render::SubsurfaceTransmissionProfileSize];
 };
@@ -122,6 +126,11 @@ double ReferenceSubsurfaceOpticalDepth(double stored, double receiver, double ex
 
 // 작업 색 공간(Rec.709) 휘도다(셰이더 ColorSpaces.rsh Luminance — UE LuminanceFactors).
 double ReferenceLuminance(const rocks::Vec3d& linearRgb) noexcept;
+
+// 단위 벡터의 팔면체 코드([0, 1]² — 셰이더 EncodeOctahedral × 0.5 + 0.5)와 그 해독(셰이더
+// DecodeOctahedral(코드 × 2 − 1))이다(32.10절 RS9b5a Eye IrisPlaneNormal).
+rocks::Vec2d ReferenceOctahedralCode(const rocks::Vec3d& unit) noexcept;
+rocks::Vec3d ReferenceOctahedralDecode(const rocks::Vec2d& code) noexcept;
 
 // SubsurfaceProfile Bypass 재합성(셰이더 SubsurfaceRecombine.rsf — UE SubsurfaceRecombinePS의
 // NO_SCATTERING 갈래)이다: L = 휘도(color), DF = L > 0 ? saturate(alpha / L) : 0, 결과 = color × DF

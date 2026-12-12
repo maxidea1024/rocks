@@ -62,6 +62,20 @@ inline constexpr rocks::uint32 ClearCoatNormalCubeCount = 2;
 // M_ClearCoatBottomNormal의 ClearCoatBottomNormal 출력(tangent 공간 상수 — 정규화 전)이다.
 inline constexpr double ClearCoatNormalTangentBottom[3] = {0.35, -0.25, 0.9};
 
+// 장면 J(32.10절 RS9b5a — Eye, TestContent) 큐브 순서다: M_Eye(TangentOutput 출력 —
+// IrisPlaneNormal)와 M_EyeNoTangent(출력 없음 — 코드 0). 둘 다 SP_SkinDefault, base color
+// EyeCubeBaseColor, roughness EyeCubeRoughness, IrisMask EyeCubeIrisMask, IrisDistance
+// EyeCubeIrisDistance다. Deferred view는 산란 끔(실제 base color 조명)이다.
+inline constexpr rocks::uint32 EyeCubeTangent = 0;
+inline constexpr rocks::uint32 EyeCubeNoTangent = 1;
+inline constexpr rocks::uint32 EyeCubeCount = 2;
+inline constexpr double EyeCubeBaseColor[3] = {0.75, 0.7, 0.65};
+inline constexpr double EyeCubeRoughness = 0.3;
+inline constexpr double EyeCubeIrisMask = 0.7;
+inline constexpr double EyeCubeIrisDistance = 0.6;
+// M_Eye TangentOutput(world — 정규화 전)이다.
+inline constexpr double EyeCubeIrisPlaneNormal[3] = {0.2, 0.1, 0.97};
+
 // 장면 I(32.6.12절 RS9b1b4b — subsurface profile, TestContent) 큐브 순서다: profile A
 // (SP_SkinDefault — UE 기본값), profile B(SP_SkinCustom), profile 없음(기본 행 0), opacity 0.05인
 // profile A(문턱 이하 — DefaultLit), opacity 1 반투명 profile A(M_ProfileTranslucent — 32.6.17절
@@ -132,6 +146,8 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     ClearCoatNormal = 1,
     // 장면 I(SubsurfaceProfileCube*).
     SubsurfaceProfile = 2,
+    // 장면 J(EyeCube* — 32.10절 RS9b5a).
+    Eye = 3,
 };
 
 // 큐브의 표면 값이다(원본 .rmaterial 상수 — 셰이더 ApplyShadingModelSurfaceRules 뒤와 같다).
@@ -420,6 +436,12 @@ void CheckShadingModelScene(const char* label, const ShadingModelSceneReadback& 
 // 끔 갈래 CPU와 허용 안에서 같은가다.
 void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadback& run,
                                ShadingModelSceneCheck check) noexcept;
+
+// 장면 J(32.10절 RS9b5a — Eye)를 대조한다: GBuffer D(g·b = IrisPlaneNormal 코드 — 출력 없는 큐브는
+// 0, a = 1 − IrisMask)가 CPU 인코딩과 ±1, 직접광 두 경로가 CPU EyeBxDF 참조와, 경로 사이가 같고,
+// 그림자 프레임(Eye SSS 그림자 density 1)에서 두 경로가 같고 그림자가 Eye 확산을 줄인다.
+void CheckEyeScene(const char* label, const ShadingModelSceneReadback& run,
+                   ShadingModelSceneCheck check) noexcept;
 
 // 장면 I(32.6.12절 RS9b1b4b) 직접광 프레임과 atlas를 대조한다: GBuffer D(r = 렌더러 표의 행/255 —
 // profile 없음은 행 0, a = opacity)가 CPU EncodeGBuffer(ApplyShadingModelSurfaceRules(...))와 bit,

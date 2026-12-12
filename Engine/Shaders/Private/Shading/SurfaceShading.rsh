@@ -11,6 +11,7 @@
 
 #include "/Engine/Private/Shading/MicrofacetTerms.rsh"
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
+#include "/Engine/Private/Math/UnitVectorEncoding.rsh"
 
 // 비금속 F0 배율(specular 1 → 8%)이다.
 static const float DielectricSpecularScale = 0.08;
@@ -64,13 +65,15 @@ struct ShadingParameters {
     // ClearCoat 아래 법선(단위 world — 32.4절 RS9a2)이다. CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat에서만 조명이
     // 읽는다(Deferred는 D 해독 값, Forward+는 ForwardShadingParameters의 float 왕복 값).
     float3 clearCoatBottomNormal;
+    // Eye IrisPlaneNormal(단위 world — 32.10절 RS9b5a, 팔면체 코드 해독)이다. Eye만 읽는다.
+    float3 irisPlaneNormal;
 };
 
 bool IsShadingModelSupported(uint shadingModel) {
     return shadingModel == ShadingModelUnlit || shadingModel == ShadingModelDefaultLit ||
            shadingModel == ShadingModelSubsurface || shadingModel == ShadingModelClearCoat ||
            shadingModel == ShadingModelSubsurfaceProfile || shadingModel == ShadingModelTwoSidedFoliage ||
-           shadingModel == ShadingModelCloth;
+           shadingModel == ShadingModelCloth || shadingModel == ShadingModelEye;
 }
 
 // GBuffer에 담기는 값의 범위로 표면을 맞춘다(UE SetGBufferForShadingModel의 saturate·자름 — 두 경로가 같은 값을
@@ -86,6 +89,11 @@ SurfaceAttributes ApplyShadingModelSurfaceRules(SurfaceAttributes surface) {
         surface.roughness = clamp(surface.roughness, 0.0, ClearCoatMaxBottomRoughness);
     } else if (surface.shadingModel == ShadingModelCloth) {
         surface.customData0 = saturate(surface.customData0);
+    } else if (surface.shadingModel == ShadingModelEye) {
+        // UE IrisMask = saturate(CustomData0), IrisDistance = saturate(CustomData1)(32.10절 RS9b5a). Eye에는
+        // SubsurfaceProfile의 opacity 문턱 규칙이 없다.
+        surface.customData0 = saturate(surface.customData0);
+        surface.customData1 = saturate(surface.customData1);
     }
 
     if (ShadingModelUsesCustomData(surface.shadingModel)) {
@@ -123,6 +131,15 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.customData1 = surface.customData1;
     shading.subsurfaceProfile = surface.subsurfaceProfile;
     shading.clearCoatBottomNormal = surface.clearCoatBottomNormal;
+    shading.irisPlaneNormal = DecodeOctahedral(surface.irisPlaneNormalCode * 2.0 - 1.0);
+    if (surface.shadingModel == ShadingModelEye) {
+        // 조명은 metallic 0이다(UE DecodeGBufferData·base pass — 저장한 B r은 IrisDistance, 32.10절 RS9b5a).
+        const float dielectric = DielectricSpecularScale * shading.specular;
+        shading.metallic = 0.0;
+        shading.diffuseColor = surface.baseColor;
+        shading.f0 = float3(dielectric, dielectric, dielectric);
+    }
+
     if (surface.shadingModel == ShadingModelUnlit) {
         // Unlit은 조명을 받지 않는다(emissive만).
         shading.diffuseColor = float3(0.0, 0.0, 0.0);
