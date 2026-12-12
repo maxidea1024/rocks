@@ -10,10 +10,9 @@
 #include <Core/Text/NamePool.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
-#include <Object/ConstructionContext.h>
-#include <World/LevelStrip.h>
 
 #include "LevelEntityOrder.h"
+#include "LevelRecode.h"
 
 // LevelAsset 쿠킹 처리기다(Docs/Design/LevelPackage 4.1절 LP4).
 namespace rocks {
@@ -22,7 +21,7 @@ namespace {
 
 constexpr LogCategory LogLevelCook{"LevelAssets"};
 
-// 에디터 본문을 해석하는 임시 Registry의 문맥 값이다.
+// 편집 본문을 해석하는 쿠커 임시 Registry의 문맥 값이다("LEVLCOOK").
 constexpr ContextId LevelCookRegistryContext{0x4c45564c434f4f4bull, 1};
 
 // 에디터 LevelAsset 값 필드와 맞바꿀 쿠킹 값이다. 이동으로 맞바꾸므로 값 되돌리기는 할당하지
@@ -157,78 +156,6 @@ Result<void> LevelCookFail(CookContext& context, AssetDiagnosticCode code, Error
     }
 
     return Result<void>::Failure(error);
-}
-
-// 에디터 본문(editorBytes, 에디터 표)을 registry 타입·이름으로 정책 없는 임시 Registry에 해석하고
-// EditorOnly 클래스 객체를 뺀 뒤(StripEditorOnlyLevelObjects — 버릴 임시 Registry) Cooked 구성으로
-// 다시 인코딩한다. 실패하면 code에 본문 진단을 둔다.
-Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
-                        Span<const uint8> editorBytes, const WorldBodyTables& tables,
-                        LevelBodyEncodeResult& out, AssetDiagnosticCode& code,
-                        uint64& violations) noexcept {
-    RegistryOptions options;
-    options.names = registry.Names();
-    ObjectRegistry temporary(allocator, registry.Types(), LevelCookRegistryContext, options);
-    const ObjectAccessContext access = temporary.OwnerAccess();
-    ErrorCode error = ErrorCode::None;
-    {
-        WorldBodyLoadOptions load;
-        load.configuration = ClassDefaultsConfiguration::Editor;
-        load.diagnostic = &code;
-        auto stage = BeginLevelBody(allocator, temporary, registry.Types(), access, editorBytes,
-                                    tables, load);
-        if (!stage) {
-            error = stage.Error();
-        } else if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
-            error = valid.Error();
-        } else {
-            ConstructionContext transaction(temporary, access);
-            auto root = CommitLevelBody(*stage.Value(), transaction, {});
-            // 쿠킹 검증(06-World 6.2·6.4절)은 Strip이 배열을 고치기 전에 한 번 돌리고 위반을
-            // found로 돌려준다 — 그것을 에셋 진단으로 낸다.
-            Array<LevelDiagnostic> found(allocator);
-            Result<LevelStripResult> stripped =
-                root ? StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle(), found)
-                     : Result<LevelStripResult>::Failure(root.Error());
-            if (!root) {
-                error = root.Error();
-            } else if (!stripped) {
-                if (stripped.Error() == ErrorCode::InvalidArgument && !found.IsEmpty()) {
-                    LogLevelDiagnostics(asset, LevelCheckPoint::Cook, found.View());
-                    code = LevelDiagnosticAssetCode(found[0].code);
-                    violations = found.Size();
-                } else {
-                    Log::Error(LogLevelCook,
-                               "Level {Level} could not be checked and stripped for cooking: "
-                               "{Error}",
-                               asset.value, ErrorCodeName(stripped.Error()));
-                }
-
-                error = stripped.Error();
-            } else {
-                if (stripped.Value().removedActors != 0 ||
-                    stripped.Value().removedComponents != 0) {
-                    Log::Info(LogLevelCook,
-                              "Level body cook removed {Actors} editor-only actors and "
-                              "{Components} editor-only components",
-                              stripped.Value().removedActors, stripped.Value().removedComponents);
-                }
-
-                if (auto encoded =
-                        EncodeLevelBody(allocator, temporary, registry.Types(), access,
-                                        root.Value().Handle(), LevelSaveConfig::Cooked, out);
-                    !encoded) {
-                    error = encoded.Error();
-                }
-            }
-        }
-    }
-
-    if (auto closed = temporary.Shutdown(access); !closed && error == ErrorCode::None) {
-        error = closed.Error();
-    }
-
-    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }
 
 // entry의 저장 의존에 asset이 있는지다(soft면 Hard·Soft, 아니면 Hard만).
@@ -390,15 +317,15 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     // 에디터 본문 해석 → EditorOnly 클래스 객체 빼기(RecodeBody 안 — World Strip) → Cooked 인코딩.
     LevelBodyEncodeResult cooked(allocator);
     {
-        AssetDiagnosticCode code = AssetDiagnosticCode::None;
-        uint64 violations = 0;
-        auto recoded = RecodeBody(allocator, registry, context.entry->id, editorBytes.Value(),
-                                  WorldBodyTables{values.types.View(), values.subobjects.View()},
-                                  cooked, code, violations);
+        level_detail::LevelRecodeReport report;
+        auto recoded = level_detail::RecodeLevelBodyCooked(
+            allocator, registry, context.entry->id, editorBytes.Value(),
+            WorldBodyTables{values.types.View(), values.subobjects.View()},
+            LevelCookRegistryContext, "cooking", cooked, report);
         if (!recoded) {
-            auto failed = LevelCookFail(context, code, recoded.Error());
-            if (violations != 0 && context.failure != nullptr) {
-                context.failure->detail = violations;
+            auto failed = LevelCookFail(context, report.code, recoded.Error());
+            if (report.violations != 0 && context.failure != nullptr) {
+                context.failure->detail = report.violations;
             }
 
             return failed;

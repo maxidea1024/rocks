@@ -28,10 +28,10 @@
 //   inputs);
 namespace rocks::render {
 
-// 열린 setup·분리형 CS 둘이다.
+// 열린 setup·분리형 CS와 Burley setup CS(32.9절 RS9b4 — 같은 원문)다.
 struct SubsurfaceSeparableShaders {
-    static constexpr uint32 Count = 2;
-    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry};
+    static constexpr uint32 Count = 3;
+    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
     SharedConstantSlotMap slotMaps[Count];
     UniquePtr<ShaderResourceMap> resources[Count];
 };
@@ -68,7 +68,34 @@ struct SubsurfaceSeparableOutputs {
     GraphTexture setup;
     GraphTexture subpassOne;
     GraphTexture subpassTwo;
+    // Burley 갈래(32.9절 RS9b4)만: 타일 종류 OR(R32Uint, 타일 수 칸 — Burley setup main이
+    // 쓴다)이다.
+    GraphBuffer tileTypeFlags;
 };
+
+// Burley 갈래 setup의 추가 입력이다(32.9.4절): Setup mip 수(1이면 강제 분리형과 같은 한 장),
+// profile id cache(산란 extent R32Uint — Burley 쪽이 먼저 지운다)와 그것을 쓰는가다.
+struct SubsurfaceBurleySetupInputs {
+    uint32 setupMipCount = 1;
+    GraphTexture profileIds;
+    bool profileIdCache = false;
+};
+
+// clear·setup 둘만 넣는다(분리형 합성곱 없음). burley가 null이면 강제 분리형 setup(RS9b3b), 아니면
+// Burley setup(종류 분류·cache — Setup은 mip 수만큼, mip 0만 지운다)이다. 실패는
+// AddSubsurfaceSeparablePasses와 같다.
+ROCKS_RENDERER_API Result<SubsurfaceSeparableOutputs>
+AddSubsurfaceSetupPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                         const SubsurfaceSeparableShaders& opened,
+                         const SubsurfaceSeparableInputs& inputs,
+                         const SubsurfaceBurleySetupInputs* burley) noexcept;
+
+// 분리형 가로·세로만 넣는다. 강제 분리형(skipBurley 거짓)은 AllNonPassthrough 목록, Burley 갈래는
+// SEPARABLE 목록이고 중심 profile이 Burley인 픽셀은 쓰지 않는다(UE MainIndirectDispatchCS).
+ROCKS_RENDERER_API Result<void> AddSubsurfaceSeparableBlurPasses(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const SubsurfaceSeparableShaders& opened, const SubsurfaceSeparableInputs& inputs,
+    const SubsurfaceSeparableOutputs& outputs, bool skipBurley) noexcept;
 
 // 엔진 집합에서 setup·분리형 CS를 연다. 실패: 집합에 SubsurfaceSetupCompute가 없음(Deferred를
 // 쿠킹하지 않음) NotFound — 로그 없음, 그 밖(분리형 CS 없음·지도 실패)은 Log Error와 그 오류다.

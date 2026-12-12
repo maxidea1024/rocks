@@ -277,8 +277,8 @@ Result<SharedPtr<ui::VerticalStack>> ReferenceViewerPanel::BuildColumn(Reference
     ReferenceViewerPanel* self = this;
     tree.Value()->SetOnExpansionChanged(Delegate<void(uint64, bool)>::CreateLambda(
         [self](uint64 key, bool expanded) noexcept { self->OnExpansion(key, expanded); }));
-    tree.Value()->SetOnSelectionChanged(
-        Delegate<void()>::CreateLambda([self, side]() noexcept { self->OnSelection(side); }));
+    tree.Value()->SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
+        [self, side](ui::SelectionCause) noexcept { self->OnSelection(side); }));
     tree.Value()->SetOnItemDoubleClicked(Delegate<void(uint64)>::CreateLambda(
         [self](uint64 key) noexcept { self->Activate(key, false); }));
     sources_[at] = source.Value();

@@ -5,7 +5,7 @@
 namespace rocks::editor {
 
 // 셸이 등록하는 명령 셋 수다(self-test — 패널 모듈은 셋을 더하지 않는다, STD91).
-inline constexpr usize ShellCommandSetCount = 3;
+inline constexpr usize ShellCommandSetCount = 4;
 // Save Current Level 기본 단축키다(UE FMainFrameCommands::SaveCurrent와 같은 Ctrl+S).
 inline constexpr ui::KeyChord SaveLevelChord{.key = input::Key::S, .control = true};
 // Open Level 기본 단축키다(UE FGlobalEditorCommonCommands::OpenLevel과 같은 Ctrl+O).
@@ -19,11 +19,15 @@ inline constexpr ui::KeyChord OpenElementTreeChord{
 // 서랍 기본 단축키다(UE OpenContentBrowserDrawer Ctrl+Space·OpenOutputLogDrawer Alt+~).
 inline constexpr ui::KeyChord ContentDrawerChord{.key = input::Key::Space, .control = true};
 inline constexpr ui::KeyChord OutputLogDrawerChord{.key = input::Key::Grave, .alt = true};
+// Tryout Play·Stop 기본 단축키다(UE FPlayWorldCommands RepeatLastPlay Alt+P·StopPlaySession Esc).
+inline constexpr ui::KeyChord PlayWorldPlayChord{.key = input::Key::P, .alt = true};
+inline constexpr ui::KeyChord PlayWorldStopChord{.key = input::Key::Escape};
 
-// 셸 명령 셋 셋이다(Docs/Design/RocksStrata 26장 STD85·33.10절 8): `Strata.Generic`(Undo·Redo·
-// Rename·Delete·Duplicate — UE FGenericCommands), `Strata.MainFrame`(Save Current Level·Open
+// 셸 명령 셋 넷이다(Docs/Design/RocksStrata 26장 STD85·33.10절 8·35.13절 1): `Strata.Generic`(Undo·
+// Redo·Rename·Delete·Duplicate — UE FGenericCommands), `Strata.MainFrame`(Save Current Level·Open
 // Element Tree·서랍 둘 — UE FMainFrameCommands·FStatusBarCommands), `Strata.AssetEditor`(에셋 창
-// Save — UE FAssetEditorCommonCommands). 셸 모듈 Startup이 정의를 만들고 명령 등록부에 올린다(기능
+// Save — UE FAssetEditorCommonCommands), `Strata.PlayWorld`(Tryout Play·Stop — UE
+// FPlayWorldCommands). 셸 모듈 Startup이 정의를 만들고 명령 등록부에 올린다(기능
 // 모듈 Startup보다 먼저 — 모듈이 Generic을 부모로 둘 수 있다). 소멸·Reset이 등록을 놓는다. 모듈
 // 수명 객체가 쥔다.
 class ShellCommandSets {
@@ -50,13 +54,19 @@ public:
         return assetEditor_;
     }
 
+    const ui::CommandSet& PlayWorld() const noexcept {
+        return playWorld_;
+    }
+
 private:
     ui::CommandSet generic_;
     ui::CommandSet mainFrame_;
     ui::CommandSet assetEditor_;
+    ui::CommandSet playWorld_;
     CommandSetToken genericToken_;
     CommandSetToken mainFrameToken_;
     CommandSetToken assetEditorToken_;
+    CommandSetToken playWorldToken_;
     bool defined_ = false;
 };
 

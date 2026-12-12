@@ -179,6 +179,17 @@ MATERIAL_COMPONENTWISE_UNARY(MaterialAtanh)
 // ClearCoatBottomNormal이 있으면 그 값(tangent 공간 노멀 머티리얼은 tangent → world 변환·정규화, 아니면 원값 —
 // 양면 부호는 곱하지 않는다), 없으면 픽셀 법선이다(UE는 D z·a = 128/255 — 해독이 위 법선이 된다). pass는
 // MeshPassMaterialPixelInputs 뒤(pixelNormal이 채워진 뒤)에 부른다.
+// Eye IrisPlaneNormal의 팔면체 코드다(Docs/Design/Renderer 32.10절 RS9b5a — UE ShadingModelsMaterial.ush:191–194):
+// custom 출력 TangentOutput이 있으면 octahedron(normalize(출력 — world, 변환 없음)) × 0.5 + 0.5, 없으면 0(UE
+// CustomData 기본값)이다.
+float2 EvaluateMaterialEyeIrisPlaneNormalCode(in MaterialInputs c) {
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_TANGENTOUTPUT0)
+    return EncodeOctahedral(normalize(EvaluateMaterialCustomOutput_TangentOutput0(c).xyz)) * 0.5 + 0.5;
+#else
+    return float2(0.0, 0.0);
+#endif
+}
+
 float3 EvaluateMaterialClearCoatBottomNormal(in MaterialInputs c) {
 #if defined(MATERIAL_HAS_CUSTOM_OUTPUT_CLEARCOATBOTTOMNORMAL0)
     const float3 normal = EvaluateMaterialCustomOutput_ClearCoatBottomNormal0(c).xyz;

@@ -41,6 +41,11 @@ public:
     // 목록이 없거나 id가 정의에 없으면 빌더 상태가 NotFound다.
     void AddCommand(Guid id, MenuCheckKind check = MenuCheckKind::None, VectorImageKey icon = {},
                     const Text& labelOverride = {}) noexcept;
+    // commands 목록의 명령 버튼이다(UE ToolMenus가 항목마다 문맥에서 찾은 목록을
+    // PushCommandList로 쓰는 것과 같다 — 메뉴 등록부가 채우기 문맥의 여러 목록에서 찾은 것을
+    // 넘긴다). commands는 만든 툴바보다 오래 산다. 나머지는 위 AddCommand와 같다.
+    void AddCommand(Guid id, const CommandList& commands, MenuCheckKind check = MenuCheckKind::None,
+                    VectorImageKey icon = {}, const Text& labelOverride = {}) noexcept;
     // 동작 버튼이다(action의 execute·canExecute·isChecked·check를 쓴다 — check가 None이 아니면
     // 토글). toolTip이 비면 action의 툴팁 문구를 쓴다.
     void AddButton(const Text& label, VectorImageKey icon, MenuAction action,
@@ -68,6 +73,9 @@ public:
     Result<SharedPtr<ToolBar>> MakeToolBar() noexcept;
 
 private:
+    // commands(null이면 NotFound) 목록의 명령 버튼이다.
+    void AddCommandFrom(Guid id, const CommandList* commands, MenuCheckKind check,
+                        VectorImageKey icon, const Text& labelOverride) noexcept;
     // 새 블록을 만든다(실패하면 상태에 남기고 null).
     SharedPtr<ToolBarBlock> NewBlock(ToolBarBlockKind kind, const Text& label, VectorImageKey icon,
                                      const Text& toolTip) noexcept;

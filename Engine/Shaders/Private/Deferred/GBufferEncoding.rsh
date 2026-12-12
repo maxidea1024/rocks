@@ -84,7 +84,19 @@ float4 EncodeGBufferCustomData(SurfaceAttributes surface, float3 topNormal) {
         return float4(surface.subsurfaceProfile, 0.0, 0.0, surface.opacity);
     }
 
+    if (surface.shadingModel == ShadingModelEye) {
+        // UE ShadingModelsMaterial.ush:148–196(IRIS_NORMAL 0 — 32.10절 RS9b5a): (profile, IrisPlaneNormal 팔면체
+        // 코드, 1 − IrisMask).
+        return float4(surface.subsurfaceProfile, surface.irisPlaneNormalCode, 1.0 - surface.customData0);
+    }
+
     return float4(0.0, 0.0, 0.0, 0.0);
+}
+
+// GBuffer B r에 쓰는 metallic이다: Eye는 IrisDistance(UE GBuffer.Metallic = IrisDistance — 32.10절 RS9b5a), 나머지는
+// 표면 metallic이다.
+float GBufferStoredMetallic(SurfaceAttributes surface) {
+    return surface.shadingModel == ShadingModelEye ? surface.customData1 : surface.metallic;
 }
 
 GBufferTargets EncodeGBuffer(GBufferData data) {
@@ -147,6 +159,14 @@ SurfaceAttributes GBufferSurfaceAttributes(GBufferData data) {
         surface.customData0 = data.customData.a;
     } else if (data.shadingModel == ShadingModelSubsurfaceProfile) {
         surface.subsurfaceProfile = data.customData.r;
+        surface.opacity = data.customData.a;
+    } else if (data.shadingModel == ShadingModelEye) {
+        // EncodeGBufferCustomData Eye의 역(IrisMask = 1 − D.a, IrisDistance = B r — 조명 metallic 0은
+        // MakeShadingParameters가 정한다).
+        surface.subsurfaceProfile = data.customData.r;
+        surface.irisPlaneNormalCode = data.customData.yz;
+        surface.customData0 = 1.0 - data.customData.a;
+        surface.customData1 = data.metallic;
         surface.opacity = data.customData.a;
     }
 

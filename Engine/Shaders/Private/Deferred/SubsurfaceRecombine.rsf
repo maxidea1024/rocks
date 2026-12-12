@@ -33,7 +33,7 @@ float4 SubsurfaceRecombinePixel(float4 svPosition : SV_Position) : SV_Target0 {
     const int2 texel = int2(svPosition.xy);
     const int3 pixel = int3(texel, 0);
     const float4 color = sceneColorInput.Load(pixel);
-    if (DecodeGBufferShadingModel(gbufferB.Load(pixel).w) != ShadingModelSubsurfaceProfile) {
+    if (!ShadingModelUsesSubsurfaceProfile(DecodeGBufferShadingModel(gbufferB.Load(pixel).w))) {
         return color;
     }
 

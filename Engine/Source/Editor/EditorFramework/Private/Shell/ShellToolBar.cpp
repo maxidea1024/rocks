@@ -1,6 +1,7 @@
 #include "ShellToolBar.h"
 
 #include "ShellLevels.h"
+#include "ShellTryout.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -26,10 +27,6 @@ namespace {
 constexpr TextLiteral ToolBarBrowseLevelText = Loc("Shell.ToolBar.BrowseLevel", "Browse Level");
 constexpr TextLiteral ToolBarBrowseLevelToolTip =
     Loc("Shell.ToolBar.BrowseLevelToolTip", "Shows the open level in the Asset Browser.");
-constexpr TextLiteral ToolBarPlayText = Loc("Shell.ToolBar.Play", "Play");
-constexpr TextLiteral ToolBarPlayToolTip =
-    Loc("Shell.ToolBar.PlayToolTip",
-        "Play in Editor is not available yet. It arrives with the level viewport.");
 constexpr TextLiteral ToolBarSettingsText = Loc("Shell.ToolBar.Settings", "Settings");
 constexpr TextLiteral ToolBarSettingsToolTip =
     Loc("Shell.ToolBar.SettingsToolTip", "Project and Editor settings");
@@ -38,15 +35,16 @@ constexpr TextLiteral ToolBarSettingsToolTip =
 constexpr StringView ToolBarSaveEntry = "SaveCurrentLevel";
 constexpr StringView ToolBarBrowseEntry = "BrowseLevel";
 constexpr StringView ToolBarPlayEntry = "Play";
+constexpr StringView ToolBarStopEntry = "Stop";
 constexpr StringView ToolBarSettingsEntry = "LevelToolbarQuickSettings";
 
 } // namespace
 
 ShellToolBar::ShellToolBar(Allocator& allocator, MenuRegistry& registry, ShellLevels& levels,
-                           ShellAssetBrowsing& assetBrowsing,
+                           ShellTryout& tryout, ShellAssetBrowsing& assetBrowsing,
                            SharedPtr<ui::TextShaper> shaper) noexcept
-    : allocator_(allocator), registry_(registry), levels_(levels), assetBrowsing_(assetBrowsing),
-      shaper_(Move(shaper)) {
+    : allocator_(allocator), registry_(registry), levels_(levels), tryout_(tryout),
+      assetBrowsing_(assetBrowsing), shaper_(Move(shaper)) {
 }
 
 ShellToolBar::~ShellToolBar() noexcept {
@@ -127,23 +125,22 @@ Result<void> ShellToolBar::RegisterEntries() noexcept {
                                                .toolTip = ToolBarBrowseLevelToolTip}});
     }
 
-    // Play 자리다(재생 기능이 생기면 그 모듈이 진짜 항목을 넣고 이 항목을 뺀다 — 그 전에는 꺼진
-    // 단추와 툴팁이 이유를 보인다).
+    // Play: Tryout Play·Stop이다(35.13절 5 — 글·툴팁·켜짐·단축키는 Strata.PlayWorld 명령, UE
+    // FPlayWorldCommands PlayInViewport·StopPlaySession).
     if (added) {
-        added = registry_.AddEntry(
-            owner_, ShellMainToolBarName, ShellToolBarPlaySection,
-            {.kind = MenuEntryKind::Action,
-             .name = ToolBarPlayEntry,
-             .label = ToolBarPlayText,
-             .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {
-                            Log::Warning(LogEditorFramework,
-                                         "Play in Editor is not available yet; the Play button "
-                                         "stays disabled");
-                        }),
-                        .canExecute =
-                            Delegate<bool()>::CreateLambda([]() noexcept { return false; }),
-                        .icon = ui::icons::Play,
-                        .toolTip = ToolBarPlayToolTip}});
+        added = registry_.AddEntry(owner_, ShellMainToolBarName, ShellToolBarPlaySection,
+                                   {.kind = MenuEntryKind::Command,
+                                    .name = ToolBarPlayEntry,
+                                    .action = {.icon = ui::icons::Play},
+                                    .command = PlayWorldPlayCommand});
+    }
+
+    if (added) {
+        added = registry_.AddEntry(owner_, ShellMainToolBarName, ShellToolBarPlaySection,
+                                   {.kind = MenuEntryKind::Command,
+                                    .name = ToolBarStopEntry,
+                                    .action = {.icon = ui::icons::Stop},
+                                    .command = PlayWorldStopCommand});
     }
 
     // 오른쪽 Settings 콤보다(UE LevelToolbarQuickSettings — 메뉴 항목은 설정 화면 모듈이 더한다).
@@ -166,12 +163,17 @@ Result<void> ShellToolBar::Build(ui::Application& app,
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!host || !levels_.MainFrameCommandList()) {
+    if (!host || !levels_.MainFrameCommandList() || !tryout_.CommandList()) {
         return Result<void>::Failure(!host ? ErrorCode::InvalidArgument : ErrorCode::NotReady);
     }
 
     if (fill_.CommandListCount() == 0) {
-        if (auto commands = fill_.AddCommands(*levels_.MainFrameCommandList()); !commands) {
+        Result<void> commands = fill_.AddCommands(*levels_.MainFrameCommandList());
+        if (commands) {
+            commands = fill_.AddCommands(*tryout_.CommandList());
+        }
+
+        if (!commands) {
             return commands;
         }
     }

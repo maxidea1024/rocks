@@ -2289,11 +2289,53 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                     }
 
                     if (verb == "load") {
-                        // `load #요청 #객체` | `load #요청 error <코드>`(SparksRuntime 2.6절 —
+                        // `load #요청 #객체` | `load #요청 [#객체 …]`(배열 결과 — `LoadAll`,
+                        // 25장 29.11절 a3a-D1) | `load #요청 error <코드>`(SparksRuntime 2.6절 —
                         // LC6d5): host가 로드 요청을 끝낸다.
+                        VmLoadOutcome outcome;
                         uint64 value = 0;
                         uint64 code = 0;
-                        if (rest.StartsWith("error ")) {
+                        if (rest.StartsWith("[") && rest.EndsWith("]")) {
+                            Array<uint64> elements(allocator);
+                            const StringView inner(rest.Data() + 1, rest.ByteCount() - 2);
+                            usize cursor = 0;
+                            while (cursor < inner.ByteCount()) {
+                                usize end = cursor;
+                                while (end < inner.ByteCount() && inner.Data()[end] != ' ') {
+                                    ++end;
+                                }
+
+                                const StringView token(inner.Data() + cursor, end - cursor);
+                                cursor = end + 1;
+                                if (token.IsEmpty()) {
+                                    continue;
+                                }
+
+                                auto object =
+                                    token.StartsWith("#")
+                                        ? TryParseUInt32(
+                                              StringView(token.Data() + 1, token.ByteCount() - 1))
+                                        : Result<uint32>::Failure(ErrorCode::InvalidArgument);
+                                if (!object || object.Value() == 0) {
+                                    return bad("'load' array elements must be '#<object>'");
+                                }
+
+                                if (!elements.TryPushBack(
+                                        host.ObjectArgument(object.Value(), "DataAsset"))) {
+                                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                                }
+                            }
+
+                            auto made = execution.NewContainer(
+                                VmBufferKind::Array,
+                                EncodeContainerMarker(uint32(BytecodeBank::Ref), 1, 0, 0),
+                                elements.View());
+                            if (!made) {
+                                return Result<void>::Failure(made.Error());
+                            }
+
+                            outcome.buffer = made.Value();
+                        } else if (rest.StartsWith("error ")) {
                             auto parsed =
                                 TryParseUInt32(StringView(rest.Data() + 6, rest.ByteCount() - 6));
                             if (!parsed || parsed.Value() == 0) {
@@ -2313,11 +2355,14 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                             value = host.ObjectArgument(object.Value(), "DataAsset");
                         }
 
-                        if (!host.CompleteLoad(handle, value, code)) {
+                        outcome.value = outcome.buffer == nullptr ? value : 0;
+                        outcome.error = code;
+                        if (!host.CompleteLoad(handle, outcome)) {
+                            execution.Release(outcome.buffer);
                             return bad("'load' needs a load request");
                         }
 
-                        session.CompleteLoad(handle, value, code);
+                        session.CompleteLoad(handle, outcome);
                         actual.Append("ok");
                     } else if (verb == "state") {
                         // instance의 fault 처리 상태(SparksRuntime 2.6절 — LC6d3).

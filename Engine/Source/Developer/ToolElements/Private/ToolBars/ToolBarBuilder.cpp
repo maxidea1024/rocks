@@ -74,11 +74,21 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
 
 void ToolBarBuilder::AddCommand(Guid id, MenuCheckKind check, VectorImageKey icon,
                                 const Text& labelOverride) noexcept {
+    AddCommandFrom(id, commands_.Get(), check, icon, labelOverride);
+}
+
+void ToolBarBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind check,
+                                VectorImageKey icon, const Text& labelOverride) noexcept {
+    AddCommandFrom(id, &commands, check, icon, labelOverride);
+}
+
+void ToolBarBuilder::AddCommandFrom(Guid id, const CommandList* commands, MenuCheckKind check,
+                                    VectorImageKey icon, const Text& labelOverride) noexcept {
     if (!status_) {
         return;
     }
 
-    const CommandInfo* info = commands_ ? commands_->Definitions().Find(id) : nullptr;
+    const CommandInfo* info = commands != nullptr ? commands->Definitions().Find(id) : nullptr;
     if (!info) {
         Log::Warning(LogToolBarBuilder, "Toolbar command {High}:{Low} is not defined", id.high,
                      id.low);
@@ -86,7 +96,7 @@ void ToolBarBuilder::AddCommand(Guid id, MenuCheckKind check, VectorImageKey ico
         return;
     }
 
-    const bool checkable = check != MenuCheckKind::None || commands_->IsCheckable(id);
+    const bool checkable = check != MenuCheckKind::None || commands->IsCheckable(id);
     auto block =
         NewBlock(checkable ? ToolBarBlockKind::Toggle : ToolBarBlockKind::Button,
                  labelOverride.IsEmpty() ? info->label : labelOverride, icon, info->description);
@@ -94,7 +104,7 @@ void ToolBarBuilder::AddCommand(Guid id, MenuCheckKind check, VectorImageKey ico
         return;
     }
 
-    CommandDelegates delegates = MakeCommandAction(*commands_, id);
+    CommandDelegates delegates = MakeCommandAction(*commands, id);
     block->command = id;
     block->check = checkable && check == MenuCheckKind::None ? MenuCheckKind::Check : check;
     block->execute = Move(delegates.execute);

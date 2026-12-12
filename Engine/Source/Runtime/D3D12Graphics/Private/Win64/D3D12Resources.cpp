@@ -825,8 +825,12 @@ Result<TextureHandle> D3D12Device::CreateTextureView(TextureHandle texture,
     record.hasSrv = true;
     WriteShaderResourceView(record, srvFormat, desc.plane, desc.swizzle, record.srv);
     auto added = AddTextureRecord(Move(record));
+    // 원본 기록은 표가 자라면 옮겨진다(TryAdd가 저장소를 다시 잡는다) — 추가 뒤 slot으로 다시
+    // 찾는다.
     if (added) {
-        ++source->viewCount;
+        if (TextureRecord* refreshed = textures_.Find(texture.slot)) {
+            ++refreshed->viewCount;
+        }
     }
     return added;
 }
@@ -901,8 +905,11 @@ Result<TextureHandle> D3D12Device::CreateWritableTextureView(TextureHandle textu
     record.srv = uav.Value();
     record.hasSrv = true;
     auto added = AddTextureRecord(Move(record));
+    // source는 표 안 기록의 참조라 표가 자라면 옮겨진다 — 추가 뒤 slot으로 다시 찾는다.
     if (added) {
-        ++source.viewCount;
+        if (TextureRecord* refreshed = textures_.Find(texture.slot)) {
+            ++refreshed->viewCount;
+        }
     }
 
     return added;

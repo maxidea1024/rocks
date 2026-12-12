@@ -16,15 +16,18 @@ constexpr TextLiteral MainFrameCommandCategory =
     Loc("Shell.Commands.MainFrameCategory", "Main Frame");
 constexpr TextLiteral AssetEditorCommandCategory =
     Loc("Shell.Commands.AssetEditorCategory", "Asset Editor");
+constexpr TextLiteral PlayWorldCommandCategory =
+    Loc("Shell.Commands.PlayWorldCategory", "Play World");
 
 } // namespace
 
 ShellCommandSets::ShellCommandSets(Allocator& allocator) noexcept
-    : generic_(allocator), mainFrame_(allocator), assetEditor_(allocator) {
+    : generic_(allocator), mainFrame_(allocator), assetEditor_(allocator), playWorld_(allocator) {
 }
 
 Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
-    if (genericToken_.IsActive() || mainFrameToken_.IsActive() || assetEditorToken_.IsActive()) {
+    if (genericToken_.IsActive() || mainFrameToken_.IsActive() || assetEditorToken_.IsActive() ||
+        playWorldToken_.IsActive()) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -114,6 +117,21 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                                      AssetEditorCommandCategory);
         }
 
+        // Tryout Play·Stop이다(35.13절 1 — UE DebuggerCommands.cpp FPlayWorldCommands).
+        if (added) {
+            added = playWorld_.Add(
+                PlayWorldPlayCommand, Loc("Shell.Commands.Play", "Play"),
+                Loc("Shell.Commands.PlayToolTip", "Plays the open level in the editor"),
+                {.primary = PlayWorldPlayChord, .secondary = {}}, PlayWorldCommandCategory);
+        }
+
+        if (added) {
+            added = playWorld_.Add(PlayWorldStopCommand, Loc("Shell.Commands.Stop", "Stop"),
+                                   Loc("Shell.Commands.StopToolTip", "Stops the Tryout session"),
+                                   {.primary = PlayWorldStopChord, .secondary = {}},
+                                   PlayWorldCommandCategory);
+        }
+
         if (!added) {
             return added;
         }
@@ -136,13 +154,20 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
         return Result<void>::Failure(assetEditor.Error());
     }
 
+    auto playWorld = commands.RegisterSet(PlayWorldCommandSetName, playWorld_);
+    if (!playWorld) {
+        return Result<void>::Failure(playWorld.Error());
+    }
+
     genericToken_ = Move(generic.Value());
     mainFrameToken_ = Move(mainFrame.Value());
     assetEditorToken_ = Move(assetEditor.Value());
+    playWorldToken_ = Move(playWorld.Value());
     return Result<void>::Success();
 }
 
 void ShellCommandSets::Reset() noexcept {
+    playWorldToken_.Reset();
     assetEditorToken_.Reset();
     mainFrameToken_.Reset();
     genericToken_.Reset();

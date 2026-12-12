@@ -676,7 +676,7 @@ void FakeHost::ReleaseHeld(uint64 handle) noexcept {
     Record(text.View());
 }
 
-uint64 FakeHost::StartLoad(uint64 assetLo, uint64 assetHi) noexcept {
+uint64 FakeHost::NewLoadRequest() noexcept {
     const uint64 request = NewObject("LoadRequest");
     if (FakeObject* made = Find(request)) {
         made->held = true; // 로드 요청은 유지 자원이다
@@ -686,7 +686,44 @@ uint64 FakeHost::StartLoad(uint64 assetLo, uint64 assetHi) noexcept {
     load.request = request;
     if (request == 0 || !loads_.TryPushBack(load)) {
         outOfMemory_ = true;
+        return 0;
+    }
+
+    return request;
+}
+
+uint64 FakeHost::StartLoadAll(const VmBuffer* list) noexcept {
+    const uint64 request = NewLoadRequest();
+    if (request == 0) {
+        return 0;
+    }
+
+    // 원소는 `Soft<T>`의 두 Scalar slot이다(null 목록은 빈 목록).
+    StringBuilder<128> text(*allocator_);
+    text.Append("loadall [");
+    const uint32 count = list == nullptr ? 0 : list->count;
+    const uint64* slots =
+        list == nullptr ? nullptr : reinterpret_cast<const uint64*>(list->Bytes());
+    for (uint32 element = 0; element < count; ++element) {
+        text.AppendFormat("{}{}:{}", element == 0 ? "" : ", ", slots[uint64(element) * 2],
+                          slots[uint64(element) * 2 + 1]);
+    }
+
+    text.Append("] -> ");
+    FormatHandle(text, request);
+    if (text.HasFailed()) {
+        outOfMemory_ = true;
         return request;
+    }
+
+    Record(text.View());
+    return request;
+}
+
+uint64 FakeHost::StartLoad(uint64 assetLo, uint64 assetHi) noexcept {
+    const uint64 request = NewLoadRequest();
+    if (request == 0) {
+        return 0;
     }
 
     StringBuilder<64> text(*allocator_);
@@ -701,8 +738,7 @@ uint64 FakeHost::StartLoad(uint64 assetLo, uint64 assetHi) noexcept {
     return request;
 }
 
-VmHost::LoadState FakeHost::WatchLoad(uint64 request, bool take, uint64& value,
-                                      uint64& error) noexcept {
+VmHost::LoadState FakeHost::WatchLoad(uint64 request, bool take, VmLoadOutcome& out) noexcept {
     for (FakeLoad& load : loads_) {
         if (load.request == request && !load.released) {
             if (take && load.taken) {
@@ -710,8 +746,9 @@ VmHost::LoadState FakeHost::WatchLoad(uint64 request, bool take, uint64& value,
             }
 
             load.taken = load.taken || take;
-            value = load.value;
-            error = load.error;
+            out.value = load.value;
+            out.buffer = load.buffer;
+            out.error = load.error;
             return load.done ? LoadState::Ready : LoadState::Pending;
         }
     }
@@ -719,12 +756,13 @@ VmHost::LoadState FakeHost::WatchLoad(uint64 request, bool take, uint64& value,
     return LoadState::NotRequest;
 }
 
-bool FakeHost::CompleteLoad(uint64 request, uint64 value, uint64 error) noexcept {
+bool FakeHost::CompleteLoad(uint64 request, const VmLoadOutcome& outcome) noexcept {
     for (FakeLoad& load : loads_) {
-        if (load.request == request) {
+        if (load.request == request && load.buffer == nullptr) {
             load.done = true;
-            load.value = value;
-            load.error = error;
+            load.value = outcome.value;
+            load.buffer = outcome.buffer;
+            load.error = outcome.error;
             return true;
         }
     }
@@ -932,6 +970,40 @@ VmFaultKind FakeHost::CallNative(VmHostCall& call) noexcept {
 
         call.Refs()[0] = request;
         return VmFaultKind::None;
+    }
+
+    // 여러 에셋 로드(25장 29.11절 a3a-D2 — 인자 `Array<Soft<T>>` Buf 1, 결과 요청 Ref 1).
+    if (binding.kind == BytecodeRefKind::LanguageFunction &&
+        FakeBaseName(binding.name.View()) == "Assets.LoadAll") {
+        if (call.Buffers().Size() < 1 || call.Refs().Size() < 1) {
+            return VmFaultKind::ContractViolation;
+        }
+
+        const uint64 request = StartLoadAll(call.Buffers()[0]);
+        if (request == 0) {
+            call.Fail(ErrorCode::OutOfMemory);
+            return VmFaultKind::None;
+        }
+
+        call.Refs()[0] = request;
+        return VmFaultKind::None;
+    }
+
+    // 로드 진행(a3a-D3 — 가짜는 원소를 세지 않는다: 끝났으면 1, 아니면 0).
+    if (binding.kind == BytecodeRefKind::LanguageFunction &&
+        FakeBaseName(binding.name.View()) == "LoadRequest.Progress") {
+        if (call.Refs().Size() < 1 || call.Scalars().Size() < 1) {
+            return VmFaultKind::ContractViolation;
+        }
+
+        for (const FakeLoad& load : loads_) {
+            if (load.request == call.Refs()[0]) {
+                call.Scalars()[0] = platform::BitCast<uint64>(load.done ? 1.0 : 0.0);
+                return VmFaultKind::None;
+            }
+        }
+
+        return VmFaultKind::ContractViolation; // 요청이 아니다
     }
 
     if (binding.literal == 1 || binding.kind == BytecodeRefKind::LanguageFunction) {
@@ -1394,6 +1466,11 @@ void FakeHost::ReleaseAll(VmExecution& execution) noexcept {
             execution.Release(value.buffer);
             value.buffer = nullptr;
         }
+    }
+
+    for (FakeLoad& load : loads_) {
+        execution.Release(load.buffer);
+        load.buffer = nullptr;
     }
 }
 

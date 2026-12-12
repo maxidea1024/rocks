@@ -77,6 +77,12 @@ static const float ClearCoatMinRefractedCosine = 0.001;
 static const float ClearCoatMinTransmittanceColor = 0.0001;
 // UE D_InvGGX(BRDF.ush:685–690)의 A다.
 static const float InverseGgxAmplitude = 4.0;
+// UE EyeBxDF(ShadingModels.ush:1013–1015): caustic 지수 lerp(12, 1, IrisNoL), Caustic = 0.8 + 0.2(Power + 1) ×
+// saturate(CausticNormal·L)^Power다. SSS 그림자 density는 1이다(UE ShadowProjectionPixelShader.usf bIsEyeOrHair).
+static const float EyeCausticMaxPower = 12.0;
+static const float EyeCausticBase = 0.8;
+static const float EyeCausticScale = 0.2;
+static const float EyeSubsurfaceShadowDensity = 1.0;
 
 #if !defined(DIRECT_LIGHTING_LIGHT_DATA) || !defined(DIRECT_LIGHTING_LIGHT_GRID) ||                \
     !defined(DIRECT_LIGHTING_SHADOW_ATLAS) || !defined(DIRECT_LIGHTING_SHADOW_SAMPLER)
@@ -656,6 +662,38 @@ ForwardDirectLightingTerms ForwardClothBxDF(ShadingParameters shading, float3 N,
     return terms;
 }
 
+// UE EyeBxDF(ShadingModels.ush:959–1050 — IRIS_NORMAL 0, rect 없음, 에너지 보존 끔: Docs/Design/Renderer 32.10절
+// RS9b5a)다. 반사는 DefaultLit lobe(SphereMaxNoH Newton 없음)에 F0 = specular × 0.08의 스칼라 Fresnel(F90 1)이다.
+// 확산은 Transmission 몫(SSS 그림자를 받는다)이다: lerp(Sclera = NoL, Iris = IrisNoL × Caustic, IrisMask) × (1 − F) ×
+// Lambert. IrisNormal = IrisPlaneNormal, CausticNormal = normalize(lerp(IrisNormal, −N, IrisMask × IrisDistance))다.
+ForwardDirectLightingTerms ForwardEyeBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area) {
+    ForwardDirectLightingTerms terms;
+    terms.diffuse = float3(0.0, 0.0, 0.0);
+    const float irisMask = shading.customData0;
+    const float irisDistance = shading.customData1;
+    const float3 irisNormal = shading.irisPlaneNormal;
+    const float3 causticNormal = normalize(lerp(irisNormal, -N, irisMask * irisDistance));
+    ForwardBxDFContext context = InitForwardBxDFContext(N, V, area.specularL);
+    ForwardSphereMaxNoH(context, area.sphereSinAlpha, false);
+    context.NoV = saturate(abs(context.NoV) + 1e-5);
+    const float f0 = shading.specular * DielectricSpecularScale;
+    const float fc = Pow5(1.0 - context.VoH);
+    const float fresnel = fc + (1.0 - fc) * f0;
+    float a2 = Pow4(shading.roughness);
+    const float energy = ForwardEnergyNormalization(a2, context.VoH, area);
+    const float visibility = ForwardVisibilitySmithJointApprox(a2, context.NoV, area.NoL);
+    const float distribution = ForwardDistributionGgx(a2, context.NoH) * energy;
+    const float specular = area.falloff * area.NoL * distribution * visibility * fresnel;
+    terms.specular = float3(specular, specular, specular);
+    const float irisNoL = saturate(dot(irisNormal, area.specularL));
+    const float power = lerp(EyeCausticMaxPower, 1.0, irisNoL);
+    const float caustic =
+        EyeCausticBase + EyeCausticScale * (power + 1.0) * pow(saturate(dot(causticNormal, area.specularL)), power);
+    const float iris = irisNoL * caustic;
+    const float sclera = area.NoL;
+    terms.transmission = area.falloff * lerp(sclera, iris, irisMask) * (1.0 - fresnel) * DiffuseLambert(shading.diffuseColor);
+    return terms;
+}
 
 // UE CalculateShadowVisibilityTransmittanceFactor(불투명 — ShadowFilteringCommon.ush): 부드러운 전이
 // saturate((stored − receiver)·scale + 1).
@@ -1028,6 +1066,11 @@ float ForwardSubsurfaceShadowDensity(ShadingParameters shading) {
         return ShadowNoSubsurfaceDensity;
     }
 
+    // Eye는 opacity와 무관하게 1이다(UE ShadowProjectionPixelShader.usf bIsEyeOrHair — 32.10절 RS9b5a).
+    if (shading.shadingModel == ShadingModelEye) {
+        return EyeSubsurfaceShadowDensity;
+    }
+
     return -SubsurfaceDensityScale * log(1.0 - min(shading.opacity, SubsurfaceMaxOpacity));
 }
 
@@ -1103,6 +1146,8 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         terms = ForwardTwoSidedBxDF(shading, N, V, area);
     } else if (shading.shadingModel == ShadingModelCloth) {
         terms = ForwardClothBxDF(shading, N, V, area);
+    } else if (shading.shadingModel == ShadingModelEye) {
+        terms = ForwardEyeBxDF(shading, N, V, area);
     } else {
         terms = ForwardDefaultLitTerms(shading, N, V, area);
     }

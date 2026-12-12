@@ -138,6 +138,9 @@ public abstract class TestsModule : ModuleRules
     // public areas of their public environment). Keep each list to what the tests include.
     private static readonly Dictionary<string, string[]> TestGroupModules = new(StringComparer.Ordinal)
     {
+        // The blackboard asset tests (Docs/Design/AiRuntime section 2.11) save and load blackboard packages with the asset test scene support,
+        // hold the fixture struct ComboPoint in Struct keys and bind the world's ComponentAssetLoader to their AssetManager.
+        ["Ai"] = ["AssetTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization"],
         ["Animation"] = ["AssetTestFixtures", "ContentHashing"],
         ["AnimationTools"] = ["AssetTestFixtures"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).
@@ -283,6 +286,8 @@ public abstract class TestsModule : ModuleRules
         ["SparksTestHost"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         ["SparksTools"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         ["Task"] = ["TraceAnalysis"],
+        // The startup culture tests call the module entry RegisterSettings on a config fixture (Docs/Design/Localization section 8.2).
+        ["TextCatalog"] = ["Config", "ConfigTestFixtures", "CoreTypeBindings", "ModuleLoader"],
         ["Texture"] = ["AssetTestFixtures", "ObjectSerialization"],
         ["TraceCapture"] = ["TraceAnalysis"],
         ["TraceControl"] = ["ConfigTestFixtures", "CoreTypeBindings", "TraceAnalysis"],
@@ -310,6 +315,7 @@ public abstract class TestsModule : ModuleRules
     private static readonly Dictionary<string, string[]> TestGroupInternals = new(StringComparer.Ordinal)
     {
         // PackageInternal.h: the package writer internals the asset tests build packages with.
+        ["Ai"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
         ["AssetDatabase"] = ["AssetRuntime"],
         ["LevelAssetsEditor"] = ["AssetRuntime"],

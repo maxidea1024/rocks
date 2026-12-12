@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Ai/Blackboard/BlackboardData.h>
 #include <Ai/Blackboard/BlackboardLayout.h>
 #include <Ai/Blackboard/BlackboardTypes.h>
 #include <Base/Guid.h>
@@ -15,12 +16,16 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
+#include <Meta/GeneratedType.h>
+#include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
+#include <Object/SoftObjectRef.h>
 #include <World/Component.h>
 
 namespace rocks {
 
 class BlackboardComponent;
+struct ComponentAssetReady;
 
 // key 값이 바뀌었을 때 부르는 관찰자다(UE FOnBlackboardChangeNotification). RemoveObserver를
 // 돌려주면 등록이 풀린다.
@@ -89,6 +94,24 @@ public:
         brain_ = brain;
     }
 
+    // --- 기본 에셋(UE DefaultBlackboardAsset — 2.11.2절) ---
+
+    // 등록 때 사본이 없으면 로드해 넣을 blackboard 에셋이다(soft 참조 — null이면 없음).
+    const SoftObjectRef<BlackboardData>& DefaultBlackboardAsset() const noexcept {
+        return defaultBlackboardAsset_;
+    }
+
+    // 기본 에셋을 바꾼다. 다음 등록에서 쓴다(UE도 초기화 때 한 번 읽는다). 오류: 할당 실패(그대로).
+    //
+    // 사용 예:
+    //   SoftObjectRef<BlackboardData> asset(allocator);
+    //   (void)asset.TryAssign(guardBlackboardId, {});
+    //   (void)blackboard.SetDefaultBlackboardAsset(asset);
+    Result<void> SetDefaultBlackboardAsset(const SoftObjectRef<BlackboardData>& asset) noexcept;
+
+    // 기본 에셋 로드를 기다리는지다(그동안 IsReadyToStart가 거짓 — 주인 Actor 시작을 미룬다).
+    bool IsDefaultBlackboardLoadPending() const noexcept;
+
     // --- key 정보(UE 같은 이름 — 에셋 없음이면 무효·0·null) ---
 
     BlackboardKey KeyId(Name name) const noexcept;
@@ -132,6 +155,28 @@ public:
     Guid GetValueAsClass(BlackboardKey key) const noexcept;
     Guid GetValueAsClass(Name name) const noexcept;
 
+    // Struct key 값이다(2.11.1절 — UE GetValue<UBlackboardKeyType_Struct>). structType이 key의
+    // struct 형식과 다르거나 에셋·key 없음·종류 다름이면 null이다. 포인터는 그 key의 다음 쓰기·
+    // 지우기·재초기화까지 유효하다.
+    //
+    // 사용 예:
+    //   if (const PatrolPoint* point = blackboard.GetValueAsStruct<PatrolPoint>(pointKey)) { ... }
+    const void* GetValueAsStruct(BlackboardKey key, const TypeId& structType) const noexcept;
+    const void* GetValueAsStruct(Name name, const TypeId& structType) const noexcept;
+
+    template <class S>
+    const S* GetValueAsStruct(BlackboardKey key) const noexcept {
+        return static_cast<const S*>(GetValueAsStruct(key, GeneratedType<S>::Id()));
+    }
+
+    template <class S>
+    const S* GetValueAsStruct(Name name) const noexcept {
+        return static_cast<const S*>(GetValueAsStruct(name, GeneratedType<S>::Id()));
+    }
+
+    // Struct key의 struct 형식이다(빈 Struct key·다른 종류·없는 key는 0).
+    TypeId KeyStructType(BlackboardKey key) const noexcept;
+
     // --- 쓰기(AID6) ---
     //
     // 값이 바뀌었으면 그 key 관찰자에 통지하고, 동기 key면 같은 에셋 사슬을 쓰고 동기할 다른
@@ -159,6 +204,29 @@ public:
     Result<void> SetValueAsObject(Name name, ObjectHandle value) noexcept;
     Result<void> SetValueAsClass(BlackboardKey key, const Guid& value) noexcept;
     Result<void> SetValueAsClass(Name name, const Guid& value) noexcept;
+
+    // Struct key에 structType 형식의 value(그 struct의 살아 있는 값)를 복사한다(2.11.1절 — UE
+    // SetValue<UBlackboardKeyType_Struct>). 바뀜 판정 없이 늘 통지하고 동기 key면 퍼뜨린다(UE).
+    // 오류: 형식이 key의 struct 형식과 다름(빈 key 포함) TypeMismatch, null value InvalidArgument,
+    // 그 밖은 위 쓰기 오류와 복사 실패(값 그대로).
+    //
+    // 사용 예:
+    //   PatrolPoint point(allocator);
+    //   point.radius = 300.0f;
+    //   (void)blackboard.SetValueAsStruct(pointKey, point);
+    Result<void> SetValueAsStruct(BlackboardKey key, const TypeId& structType,
+                                  const void* value) noexcept;
+    Result<void> SetValueAsStruct(Name name, const TypeId& structType, const void* value) noexcept;
+
+    template <class S>
+    Result<void> SetValueAsStruct(BlackboardKey key, const S& value) noexcept {
+        return SetValueAsStruct(key, GeneratedType<S>::Id(), &value);
+    }
+
+    template <class S>
+    Result<void> SetValueAsStruct(Name name, const S& value) noexcept {
+        return SetValueAsStruct(name, GeneratedType<S>::Id(), &value);
+    }
 
     // Vector key 값이 유효한 위치인지다(UE IsVectorValueSet — Vector key가 아니면 거짓).
     bool IsVectorValueSet(BlackboardKey key) const noexcept;
@@ -240,10 +308,13 @@ public:
     Result<void> DebugInfoString(BlackboardDescription mode, String& out) const noexcept;
 
 protected:
-    // 주인 Actor의 BrainComponent를 찾아 둔다(UE InitializeComponent).
+    // 주인 Actor의 BrainComponent를 찾아 두고, 사본이 없으면 기본 에셋 로드를 요청한다(UE
+    // InitializeComponent — 2.11.2절).
     Result<void> OnRegister() noexcept override;
-    // 동기 등록을 풀고 값을 소멸한다(UE UninitializeComponent).
+    // 기본 에셋 로드를 놓고 동기 등록을 풀고 값을 소멸한다(UE UninitializeComponent).
     void OnUnregister() noexcept override;
+    // 기본 에셋 로드를 기다리는 동안 거짓이다(EngineRuntime 33.4절).
+    bool IsReadyToStart() const noexcept override;
 
 private:
     struct ObserverEntry {
@@ -262,9 +333,17 @@ private:
     void* ValuePointer(BlackboardKey key) const noexcept;
     // key가 kind면 그 값 위치, 아니면 null이다.
     void* TypedValue(BlackboardKey key, BlackboardKeyKind kind) const noexcept;
-    // 쓰기 공통이다(source는 kind의 C++ 값).
-    Result<void> SetValue(BlackboardKey key, BlackboardKeyKind kind, const void* source) noexcept;
+    // 쓰기 공통이다(source는 kind의 C++ 값, Struct는 structType의 값).
+    Result<void> SetValue(BlackboardKey key, BlackboardKeyKind kind, const void* source,
+                          const TypeId& structType = TypeId{}) noexcept;
     Result<void> SetValueByName(Name name, BlackboardKeyKind kind, const void* source) noexcept;
+    // 기본 에셋 로드(2.11.2절).
+    static void OnDefaultBlackboardReady(const ComponentAssetReady& ready) noexcept;
+    void RequestDefaultBlackboard() noexcept;
+    void ReleaseDefaultBlackboard() noexcept;
+    void ApplyLoadedDefaultBlackboard(const AssetId& requested,
+                                      SharedPtr<const BlackboardLayout> layout) noexcept;
+    void LogIgnoredDefaultBlackboard() const noexcept;
     // 동기 key 값을 다른 blackboard에 퍼뜨린다(clear면 지운다).
     Result<void> PropagateSyncedValue(BlackboardKey key, bool clear) noexcept;
     Result<void> PopulateSynchronizedKeys() noexcept;
@@ -274,6 +353,9 @@ private:
     void SweepRemovedObservers() noexcept;
     bool HasObserverFor(BlackboardKey key) const noexcept;
 
+    // 등록 때 사본이 없으면 로드해 넣을 에셋이다(UE DefaultBlackboardAsset — 2.11.2절).
+    ROCKS_PROPERTY(Name = "defaultBlackboardAsset", Edit, Category = "AI")
+    SoftObjectRef<BlackboardData> defaultBlackboardAsset_;
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     ROCKS_NATIVE() SharedPtr<const BlackboardLayout> layout_;
     // key 값 블록이다(layout_ ValueBytes·ValueAlignment).

@@ -312,6 +312,23 @@ Result<AssetId> AssetLoader::FindByPath(StringView path) const noexcept {
     return Result<AssetId>::Success(impl.EntryAsset(impl.keyOrder[low]));
 }
 
+Result<TypeId> AssetLoader::AssetType(AssetId asset) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<TypeId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!impl_->OnOwnerThread()) {
+        return Result<TypeId>::Failure(ErrorCode::WrongThread);
+    }
+
+    const CookedManifestEntry* found = config_.manifest->Find(asset);
+    if (found == nullptr) {
+        return Result<TypeId>::Failure(ErrorCode::NotFound);
+    }
+
+    return Result<TypeId>::Success(found->type);
+}
+
 Result<AssetLoadStatus> AssetLoader::Status(AssetLoadHandle handle) const noexcept {
     if (impl_ == nullptr) {
         return Result<AssetLoadStatus>::Failure(ErrorCode::InvalidArgument);

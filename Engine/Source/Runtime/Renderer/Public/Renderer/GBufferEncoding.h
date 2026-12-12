@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <RenderData/MaterialEnums.h>
 
@@ -69,6 +70,9 @@ struct GBufferSurface {
     // SubsurfaceProfile 모델의 profile 행 / 255([0, 1] — SurfaceAttributes 같은 이름
     // 필드, 32.6.5절)다.
     float subsurfaceProfile = 0.0f;
+    // Eye IrisPlaneNormal의 팔면체 코드(D yz 값 — SurfaceAttributes 같은 이름 필드, 32.10절
+    // RS9b5a)다. Eye는 customData0 = IrisMask, customData1 = IrisDistance(B r에 저장)를 쓴다.
+    Vec2 irisPlaneNormalCode;
 };
 
 // ClearCoat 아래 법선의 GBuffer D 저장 값(UNORM으로 자르기 전 float)이다. a는 D.a, z는 D.z다.

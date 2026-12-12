@@ -786,6 +786,13 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     // 분리형 표본 집합·입력 필터는 설정 render.subsurface.sample_set·filter다(32.8.4절).
     out.subsurfaceSampleSet = render::SubsurfaceSampleSetSetting();
     out.subsurfaceBilinearFilter = render::SubsurfaceBilinearFilterSetting();
+    // Burley AFIS는 설정 render.subsurface.half_res.force_separable·burley.*다(32.9.2절).
+    out.subsurfaceHalfResForceSeparable = render::SubsurfaceHalfResForceSeparableSetting();
+    out.subsurfaceBurleyQuality = render::SubsurfaceBurleyQualitySetting();
+    out.subsurfaceBurleyNumSamplesOverride = render::SubsurfaceBurleyNumSamplesOverrideSetting();
+    out.subsurfaceBurleyMinMipsTileCount = render::SubsurfaceBurleyMinMipsTileCountSetting();
+    out.subsurfaceBurleyProfileIdCache = render::SubsurfaceBurleyProfileIdCacheSetting();
+    out.subsurfaceBurleyBilateralNormal = render::SubsurfaceBurleyBilateralNormalSetting();
     // 굴절 view의 분리 반투명은 설정 render.translucency.standard_separated다(28.4.1절 RS5c2).
     out.translucencyStandardSeparated = render::TranslucencyStandardSeparatedSetting();
     // AfterDOF·AfterMotionBlur 분리 반투명은 설정 render.translucency.separate다(28.4.2절 RS5c3).

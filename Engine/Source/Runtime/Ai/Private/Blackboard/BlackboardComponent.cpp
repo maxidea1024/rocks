@@ -5,11 +5,17 @@
 #include <Ai/AiTypes.h>
 #include <Ai/Blackboard/BlackboardComponent.generated.h>
 #include <Ai/Blackboard/BlackboardComponent.h>
+#include <Ai/Blackboard/BlackboardData.generated.h>
+#include <AssetRuntime/AssetManager.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <EngineAssets/ComponentAssetSlots.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Ai/BrainComponent.generated.h>
 #include <Gameplay/Ai/BrainComponent.h>
+#include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Atomics.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
@@ -83,8 +89,8 @@ bool BlackboardTextLessIgnoringCase(StringView left, StringView right) noexcept 
 } // namespace
 
 BlackboardComponent::BlackboardComponent(Allocator& allocator) noexcept
-    : Component(allocator), allocator_(&allocator), observers_(allocator),
-      queuedUpdates_(allocator) {
+    : Component(allocator), defaultBlackboardAsset_(allocator), allocator_(&allocator),
+      observers_(allocator), queuedUpdates_(allocator) {
 }
 
 BlackboardComponent::~BlackboardComponent() noexcept {
@@ -130,7 +136,7 @@ BlackboardComponent::InitializeBlackboard(SharedPtr<const BlackboardLayout> layo
         }
 
         for (BlackboardKey made = 0; made < key; ++made) {
-            blackboard::DestroyValue(next.KeyType(made)->kind,
+            blackboard::DestroyValue(*next.KeyType(made),
                                      static_cast<uint8*>(block) + next.ValueOffset(made));
         }
 
@@ -200,20 +206,22 @@ Result<void> BlackboardComponent::PopulateSynchronizedKeys() noexcept {
                     }
 
                     const BlackboardKey otherKey = other.KeyId(layout_->KeyName(key));
-                    const BlackboardKeyKind kind = layout_->KeyType(key)->kind;
-                    if (otherKey == InvalidBlackboardKey || !other.IsKeyOfKind(otherKey, kind)) {
+                    const BlackboardKeyType& type = *layout_->KeyType(key);
+                    if (otherKey == InvalidBlackboardKey ||
+                        !other.IsKeyOfKind(otherKey, type.kind) ||
+                        other.KeyStructType(otherKey) != type.StructType()) {
                         continue;
                     }
 
                     const void* source = other.ValuePointer(otherKey);
                     StringView text;
-                    if (kind == BlackboardKeyKind::String) {
+                    if (type.kind == BlackboardKeyKind::String) {
                         text = static_cast<const String*>(source)->View();
                         source = &text;
                     }
 
                     bool changed = false;
-                    auto copied = blackboard::AssignValue(kind, ValuePointer(key), source,
+                    auto copied = blackboard::AssignValue(type, ValuePointer(key), source,
                                                           Context(), changed);
                     if (!copied) {
                         return copied;
@@ -250,7 +258,7 @@ void BlackboardComponent::UnregisterFromAiSystem() noexcept {
 void BlackboardComponent::DestroyValues() noexcept {
     if (layout_ && values_) {
         for (BlackboardKey key = 0; key < layout_->NumKeys(); ++key) {
-            blackboard::DestroyValue(layout_->KeyType(key)->kind, ValuePointer(key));
+            blackboard::DestroyValue(*layout_->KeyType(key), ValuePointer(key));
         }
     }
 
@@ -269,13 +277,197 @@ Result<void> BlackboardComponent::OnRegister() noexcept {
         brain_ = GetWorld().FindComponent<BrainComponent>(GetOwner());
     }
 
+    // UE InitializeComponent: BlackboardAsset이 없으면 DefaultBlackboardAsset으로 초기화한다.
+    // Rocks는 soft 참조라 로드를 요청하고 준비 통지에서 넣는다(2.11.2절).
+    if (!defaultBlackboardAsset_.IsNull()) {
+        if (layout_) {
+            LogIgnoredDefaultBlackboard();
+        } else {
+            RequestDefaultBlackboard();
+        }
+    }
+
     return Result<void>::Success();
 }
 
 void BlackboardComponent::OnUnregister() noexcept {
     // UE UninitializeComponent.
+    ReleaseDefaultBlackboard();
     UnregisterFromAiSystem();
     DestroyValues();
+}
+
+bool BlackboardComponent::IsReadyToStart() const noexcept {
+    return !IsDefaultBlackboardLoadPending();
+}
+
+// --- 기본 에셋 ---
+
+namespace {
+
+// 기본 blackboard 에셋의 공유 사본이다(EngineRuntime 33.5절 ERD81 — 같은 에셋 객체의 통지들이
+// 나눈다).
+struct BlackboardLayoutShared final : ComponentAssetShared {
+    SharedPtr<const BlackboardLayout> layout;
+};
+
+// 통지의 에셋으로 공유 사본을 찾거나 만든다(에셋 범위 — 33.4절). 오류: 사본 만들기의 오류(원인
+// 로그는 BuildBlackboardLayout이 남긴다), 에셋 열기 오류.
+Result<SharedPtr<const BlackboardLayout>>
+ReadSharedBlackboardLayout(const ComponentAssetReady& ready) noexcept {
+    using Output = Result<SharedPtr<const BlackboardLayout>>;
+    if (SharedPtr<const BlackboardLayoutShared> found =
+            ready.loader->FindShared<BlackboardLayoutShared>(ready)) {
+        return Output::Success(found->layout);
+    }
+
+    ErrorCode failure = ErrorCode::None;
+    SharedPtr<const BlackboardLayout> layout;
+    auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = ready.manager->Registry();
+        auto built =
+            BuildBlackboardLayout(registry, registry.OwnerAccess(), object, *ready.allocator);
+        if (built) {
+            layout = Move(built.Value());
+        } else {
+            failure = built.Error();
+        }
+    });
+    if (!opened) {
+        failure = opened.Error();
+    }
+
+    if (failure != ErrorCode::None) {
+        return Output::Failure(failure);
+    }
+
+    auto shared = SharedPtr<BlackboardLayoutShared>::TryMake(*ready.allocator);
+    if (shared) {
+        shared.Value()->layout = layout;
+        if (auto added = ready.loader->AddShared(ready, Move(shared.Value())); !added) {
+            Log::Warning(LogBlackboard, "Blackboard {Asset} layout is not shared: {Error}",
+                         ready.asset, ErrorCodeName(added.Error()));
+        }
+    } else {
+        Log::Warning(LogBlackboard, "Blackboard {Asset} layout is not shared: {Error}", ready.asset,
+                     ErrorCodeName(shared.Error()));
+    }
+
+    return Output::Success(Move(layout));
+}
+
+} // namespace
+
+Result<void> BlackboardComponent::SetDefaultBlackboardAsset(
+    const SoftObjectRef<BlackboardData>& asset) noexcept {
+    return defaultBlackboardAsset_.TryAssign(asset);
+}
+
+bool BlackboardComponent::IsDefaultBlackboardLoadPending() const noexcept {
+    if (!HasWorld() || !IsRegistered()) {
+        return false;
+    }
+
+    const auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
+    return loader != nullptr && loader->IsPending(Handle(), ComponentBlackboardAssetSlot);
+}
+
+void BlackboardComponent::LogIgnoredDefaultBlackboard() const noexcept {
+    // UE UE_CVLOG(Log) 문구 그대로다.
+    Log::Info(LogBlackboard,
+              "InitializeComponent called while BlackboardAsset is not null (set to {Current}). "
+              "Assuming it's been set via InitializeBlackboard prior to RegisterComponent call. "
+              "Ignoring DefaultBlackboardAsset {Default}",
+              layout_ ? layout_->AssetName() : StringView("None"), defaultBlackboardAsset_.asset);
+}
+
+void BlackboardComponent::RequestDefaultBlackboard() noexcept {
+    auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
+    if (loader == nullptr || loader->Manager() == nullptr) {
+        // 호스트 구성 문제라 프로세스에서 처음 한 번만 남긴다(EngineRuntime 33.4절).
+        static uint32 reported = 0;
+        if (platform::AtomicExchange(&reported, 1u) == 0) {
+            Log::Warning(LogBlackboard,
+                         "Blackboard {Asset} is not loaded: the world has no ComponentAssetLoader "
+                         "bound to an AssetManager",
+                         defaultBlackboardAsset_.asset);
+        }
+
+        return;
+    }
+
+    if (defaultBlackboardAsset_.objectPath.ByteCount() != 0) {
+        Log::Warning(LogBlackboard,
+                     "Blackboard {Asset} is not loaded: sub-object paths are not supported",
+                     defaultBlackboardAsset_.asset);
+        return;
+    }
+
+    auto requested =
+        loader->Request(Handle(), ComponentBlackboardAssetSlot, defaultBlackboardAsset_.asset,
+                        GeneratedType<BlackboardData>::Id(), &OnDefaultBlackboardReady);
+    if (!requested) {
+        Log::Warning(LogBlackboard, "Blackboard {Asset} could not be requested: {Error}",
+                     defaultBlackboardAsset_.asset, ErrorCodeName(requested.Error()));
+    }
+}
+
+void BlackboardComponent::ReleaseDefaultBlackboard() noexcept {
+    // OnUnregister에서는 World가 이미 등록 표지를 내렸으므로 World 연결로 판단한다.
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>()) {
+        loader->Release(Handle(), ComponentBlackboardAssetSlot);
+    }
+}
+
+void BlackboardComponent::OnDefaultBlackboardReady(const ComponentAssetReady& ready) noexcept {
+    // 1) 에셋 범위에서 공유 사본을 찾거나 만든다(33.4·33.5절).
+    ErrorCode error = ready.error;
+    SharedPtr<const BlackboardLayout> layout;
+    if (error == ErrorCode::None) {
+        auto read = ReadSharedBlackboardLayout(ready);
+        if (read) {
+            layout = Move(read.Value());
+        } else {
+            error = read.Error();
+        }
+    }
+
+    // 2) 범위를 나와 World 범위에서 넣는다. component가 이미 사라졌으면 With가 실패한다(무동작).
+    (void)ready.world->With<BlackboardComponent>(
+        ready.component, [&](BlackboardComponent& component) noexcept {
+            if (error != ErrorCode::None) {
+                // 사본 없이 둔다(UE의 null 기본 에셋 — 33.4절 실패는 준비로 친다).
+                Log::Warning(LogBlackboard, "Blackboard {Asset} failed to load: {Error}",
+                             ready.asset, ErrorCodeName(error));
+                return;
+            }
+
+            component.ApplyLoadedDefaultBlackboard(ready.asset, Move(layout));
+        });
+}
+
+void BlackboardComponent::ApplyLoadedDefaultBlackboard(
+    const AssetId& requested, SharedPtr<const BlackboardLayout> layout) noexcept {
+    // 늦게 끝난 옛 요청이 바뀐 기본 에셋 자리에 들어가지 않게 대조한다(ERD64).
+    if (defaultBlackboardAsset_.asset != requested ||
+        defaultBlackboardAsset_.objectPath.ByteCount() != 0) {
+        return;
+    }
+
+    // 대기 중 InitializeBlackboard가 사본을 넣었으면 UE처럼 기본 에셋을 무시한다.
+    if (layout_) {
+        LogIgnoredDefaultBlackboard();
+        return;
+    }
+
+    if (auto initialized = InitializeBlackboard(Move(layout)); !initialized) {
+        Log::Warning(LogBlackboard, "Blackboard {Asset} can't initialize the component: {Error}",
+                     requested, ErrorCodeName(initialized.Error()));
+    }
 }
 
 // --- key 정보 ---
@@ -349,6 +541,7 @@ bool BlackboardComponent::IsCompatibleWith(const BlackboardLayout& test) const n
 
 blackboard::ValueContext BlackboardComponent::Context() const noexcept {
     blackboard::ValueContext context;
+    context.allocator = allocator_;
     if (HasWorld()) {
         World& world = GetWorld();
         context.world = &world;
@@ -472,20 +665,52 @@ Guid BlackboardComponent::GetValueAsClass(Name name) const noexcept {
     return GetValueAsClass(KeyId(name));
 }
 
+const void* BlackboardComponent::GetValueAsStruct(BlackboardKey key,
+                                                  const TypeId& structType) const noexcept {
+    // UE GetValue<UBlackboardKeyType_Struct>: 형식이 다르면 빈 view다.
+    if (structType == TypeId{} || KeyStructType(key) != structType) {
+        return nullptr;
+    }
+
+    return ValuePointer(key);
+}
+
+const void* BlackboardComponent::GetValueAsStruct(Name name,
+                                                  const TypeId& structType) const noexcept {
+    return GetValueAsStruct(KeyId(name), structType);
+}
+
+TypeId BlackboardComponent::KeyStructType(BlackboardKey key) const noexcept {
+    const BlackboardKeyType* type = KeyType(key);
+    return type ? type->StructType() : TypeId{};
+}
+
 // --- 쓰기 ---
 
 Result<void> BlackboardComponent::SetValue(BlackboardKey key, BlackboardKeyKind kind,
-                                           const void* source) noexcept {
+                                           const void* source, const TypeId& structType) noexcept {
     if (!layout_ || !layout_->IsValidKey(key)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (layout_->KeyType(key)->kind != kind) {
+    const BlackboardKeyType& type = *layout_->KeyType(key);
+    if (type.kind != kind) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
+    if (kind == BlackboardKeyKind::Struct) {
+        // UE Struct SetValue: struct 형식이 같아야 한다(struct 없는 key는 늘 거부).
+        if (type.StructType() == TypeId{} || type.StructType() != structType) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if (!source) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     bool changed = false;
-    auto assigned = blackboard::AssignValue(kind, ValuePointer(key), source, Context(), changed);
+    auto assigned = blackboard::AssignValue(type, ValuePointer(key), source, Context(), changed);
     if (!assigned || !changed) {
         return assigned;
     }
@@ -515,6 +740,7 @@ Result<void> BlackboardComponent::PropagateSyncedValue(BlackboardKey key, bool c
     const ObjectHandle self = Handle();
     const Name keyName = layout_->KeyName(key);
     const BlackboardKeyKind kind = layout_->KeyType(key)->kind;
+    const TypeId structType = layout_->KeyType(key)->StructType();
     const void* source = ValuePointer(key);
     StringView text;
     if (kind == BlackboardKeyKind::String) {
@@ -541,8 +767,10 @@ Result<void> BlackboardComponent::PropagateSyncedValue(BlackboardKey key, bool c
                     return Result<void>::Success();
                 }
 
-                if (!other.IsKeyOfKind(otherKey, kind)) {
-                    // UE는 check()다. 사슬이 다른 에셋끼리 같은 이름 다른 종류 key를 가진 경우다.
+                if (!other.IsKeyOfKind(otherKey, kind) ||
+                    other.KeyStructType(otherKey) != structType) {
+                    // UE는 check()다. 사슬이 다른 에셋끼리 같은 이름 다른 종류(Struct는 다른
+                    // struct 형식) key를 가진 경우다.
                     Log::Warning(
                         LogBlackboard,
                         "Synchronized blackboard key has a different kind in asset {Asset}",
@@ -550,11 +778,16 @@ Result<void> BlackboardComponent::PropagateSyncedValue(BlackboardKey key, bool c
                     return Result<void>::Success();
                 }
 
+                const BlackboardKeyType& otherType = *other.layout_->KeyType(otherKey);
                 if (clear) {
-                    blackboard::ClearValue(kind, other.ValuePointer(otherKey));
+                    auto cleared = blackboard::ClearValue(otherType, other.ValuePointer(otherKey),
+                                                          other.Context());
+                    if (!cleared) {
+                        return cleared;
+                    }
                 } else {
                     bool changed = false;
-                    auto assigned = blackboard::AssignValue(kind, other.ValuePointer(otherKey),
+                    auto assigned = blackboard::AssignValue(otherType, other.ValuePointer(otherKey),
                                                             source, other.Context(), changed);
                     if (!assigned) {
                         return assigned;
@@ -659,6 +892,16 @@ Result<void> BlackboardComponent::SetValueAsClass(Name name, const Guid& value) 
     return SetValueByName(name, BlackboardKeyKind::Class, &value);
 }
 
+Result<void> BlackboardComponent::SetValueAsStruct(BlackboardKey key, const TypeId& structType,
+                                                   const void* value) noexcept {
+    return SetValue(key, BlackboardKeyKind::Struct, value, structType);
+}
+
+Result<void> BlackboardComponent::SetValueAsStruct(Name name, const TypeId& structType,
+                                                   const void* value) noexcept {
+    return SetValue(KeyId(name), BlackboardKeyKind::Struct, value, structType);
+}
+
 bool BlackboardComponent::IsVectorValueSet(BlackboardKey key) const noexcept {
     const void* value = TypedValue(key, BlackboardKeyKind::Vector);
     return value && IsValidAiLocation(*static_cast<const Vec3d*>(value));
@@ -744,12 +987,19 @@ void BlackboardComponent::ClearValue(BlackboardKey key) noexcept {
         return;
     }
 
-    const BlackboardKeyKind kind = layout_->KeyType(key)->kind;
-    if (blackboard::IsEmptyValue(kind, ValuePointer(key))) {
+    const BlackboardKeyType& type = *layout_->KeyType(key);
+    const blackboard::ValueContext context = Context();
+    if (blackboard::IsEmptyValue(type, ValuePointer(key), context)) {
         return;
     }
 
-    blackboard::ClearValue(kind, ValuePointer(key));
+    if (auto cleared = blackboard::ClearValue(type, ValuePointer(key), context); !cleared) {
+        // Struct 기본값 복사의 할당 실패다(값 그대로 — ClearValue는 반환이 없다, 2.11.1절).
+        Log::Error(LogBlackboard, "Blackboard key value can't be cleared ({Code})",
+                   ErrorCodeName(cleared.Error()));
+        return;
+    }
+
     NotifyObservers(key);
     if (layout_ && layout_->HasSynchronizedKeys() && layout_->IsKeyInstanceSynced(key)) {
         (void)PropagateSyncedValue(key, true);
@@ -766,8 +1016,11 @@ Result<bool> BlackboardComponent::CopyKeyValue(BlackboardKey source,
         return Result<bool>::Success(false);
     }
 
+    const BlackboardKeyType& type = *layout_->KeyType(destination);
     const BlackboardKeyKind kind = layout_->KeyType(source)->kind;
-    if (layout_->KeyType(destination)->kind != kind) {
+    // Struct는 같은 struct 형식이어야 한다(UE CopyValues — 빈 key는 복사할 것이 없다).
+    if (type.kind != kind || type.StructType() != layout_->KeyType(source)->StructType() ||
+        (kind == BlackboardKeyKind::Struct && type.StructType() == TypeId{})) {
         return Result<bool>::Success(false);
     }
 
@@ -780,7 +1033,7 @@ Result<bool> BlackboardComponent::CopyKeyValue(BlackboardKey source,
 
     bool changed = false;
     auto copied =
-        blackboard::AssignValue(kind, ValuePointer(destination), from, Context(), changed);
+        blackboard::AssignValue(type, ValuePointer(destination), from, Context(), changed);
     if (!copied) {
         return Result<bool>::Failure(copied.Error());
     }
@@ -794,12 +1047,13 @@ BlackboardCompare BlackboardComponent::CompareKeyValues(BlackboardKey keyA,
         return BlackboardCompare::NotEqual;
     }
 
-    const BlackboardKeyKind kind = layout_->KeyType(keyA)->kind;
-    if (layout_->KeyType(keyB)->kind != kind) {
+    const BlackboardKeyType& type = *layout_->KeyType(keyA);
+    const BlackboardKeyType& other = *layout_->KeyType(keyB);
+    if (other.kind != type.kind || other.StructType() != type.StructType()) {
         return BlackboardCompare::NotEqual;
     }
 
-    return blackboard::CompareValues(kind, ValuePointer(keyA), ValuePointer(keyB));
+    return blackboard::CompareValues(type, ValuePointer(keyA), ValuePointer(keyB), Context());
 }
 
 // --- 시험 ---
@@ -811,7 +1065,7 @@ bool BlackboardComponent::TestBasicOperation(BlackboardKey key,
         return false;
     }
 
-    return blackboard::TestBasic(type->kind, ValuePointer(key), operation, Context());
+    return blackboard::TestBasic(*type, ValuePointer(key), operation, Context());
 }
 
 bool BlackboardComponent::TestArithmeticOperation(BlackboardKey key,

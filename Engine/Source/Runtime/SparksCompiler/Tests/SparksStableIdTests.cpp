@@ -743,6 +743,51 @@ TEST(SparksStableIds_ComputedPropertyRefs) {
     CHECK(ReadBytecodeFile(restored.View(), reread, rejection));
 }
 
+// `Asset(...)` 리터럴 참조는 대상 에셋 타입 TypeId를 싣는다(Soft·하드 자리 모두 — ScriptRuntime
+// 25장 29.16절 a3c2-D1). verifier는 리터럴의 owner를 거부하고 id는 받는다.
+TEST(SparksStableIds_AssetLiteralRefsCarryTargetType) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Build(R"(class Keeper : ScriptableComponent {
+    var Icon: Soft<Pack> = Asset("/Game/Pack");
+    var Held: Pack? = Asset("/Game/Other");
+}
+)"));
+    if (fixture.diagnostics.Count() != 0) {
+        fixture.Print();
+    }
+
+    CHECK(fixture.diagnostics.Count() == 0);
+    const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+    REQUIRE(module);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteBytecodeFile(*module, bytes));
+    BytecodeModule read(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(bytes.View(), read, rejection));
+
+    usize literals = 0;
+    usize first = read.refs.Size();
+    for (usize index = 0; index < read.refs.Size(); ++index) {
+        const BytecodeRef& ref = read.refs[index];
+        if (ref.kind == BytecodeRefKind::Literal) {
+            ++literals;
+            first = first == read.refs.Size() ? index : first;
+            CHECK(ref.id.high == 0x5a7e000000000000ull);
+            CHECK(ref.id.low == 0x8);
+            CHECK(ref.owner.IsZero());
+        }
+    }
+
+    CHECK(literals == 2);
+    REQUIRE(first < read.refs.Size());
+    read.refs[first].owner = BytecodeStableId{0, 1};
+    Array<uint8> again(allocator);
+    BytecodeModule reread(allocator);
+    REQUIRE(WriteBytecodeFile(read, again));
+    CHECK(ReadBytecodeFile(again.View(), reread, rejection).Error() == ErrorCode::CorruptData);
+}
+
 TEST(SparksStableIds_LostDataIdsS1005) {
     SystemAllocator allocator;
     {

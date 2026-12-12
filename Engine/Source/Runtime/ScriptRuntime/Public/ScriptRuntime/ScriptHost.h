@@ -156,8 +156,8 @@ struct ScriptHostValueOps {
     bool (*toId)(void* context, uint64 index, Guid& out) noexcept = nullptr;
     bool (*fromId)(void* context, const Guid& id, TypeId target, uint64& index) noexcept = nullptr;
     void (*release)(void* context, uint64 index) noexcept = nullptr;
-    sparks::VmHost::LoadState (*watchLoad)(void* context, uint64 index, bool take, uint64& value,
-                                           uint64& error) noexcept = nullptr;
+    sparks::VmHost::LoadState (*watchLoad)(void* context, uint64 index, bool take,
+                                           sparks::VmLoadOutcome& out) noexcept = nullptr;
     bool (*claimsType)(void* context, TypeId type) noexcept = nullptr;
 };
 
@@ -168,6 +168,9 @@ struct ScriptLiteralRequest {
     StringView type;
     StringView text;
     StringView namedArguments;
+    // `Asset(...)` 리터럴의 대상 에셋 타입이다(`Soft<T>`·하드 `T`의 T — 25장 29.16절 a3c2-D2,
+    // 그 밖의 리터럴과 schema에 ID가 없는 타입은 0).
+    TypeId target;
 };
 
 // 묶은 리터럴이다: 공급자가 정한 값 번호(make에 그대로 준다)와 VM 값 배치(bank·slot 수 — Ref·Buf는
@@ -703,7 +706,7 @@ public:
     bool IsPendingDestroy(uint64 handle) noexcept override;
     bool IsVisible(uint64 handle, uint64 viewer) noexcept override;
     void ReleaseHeld(uint64 handle) noexcept override;
-    LoadState WatchLoad(uint64 request, bool take, uint64& value, uint64& error) noexcept override;
+    LoadState WatchLoad(uint64 request, bool take, sparks::VmLoadOutcome& out) noexcept override;
     sparks::VmFaultKind GetContext(sparks::VmHostCall& call) noexcept override;
     sparks::VmFaultKind GetField(sparks::VmHostCall& call, uint64 object) noexcept override;
     sparks::VmFaultKind SetField(sparks::VmHostCall& call, uint64 object) noexcept override;

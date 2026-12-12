@@ -9,6 +9,7 @@
 #include <Platform/ProcessEntry.h>
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
+#include <Platform/UiLanguages.h>
 
 #include <android/looper.h>
 #include <android/native_activity.h>
@@ -164,6 +165,35 @@ bool ReadCacheDirectory(JNIEnv* env, jobject activity, char* buffer, usize capac
 
     auto path = static_cast<jstring>(env->CallObjectMethod(file, getAbsolutePath));
     return ClearException(env) && CopyString(env, path, buffer, capacity);
+}
+
+// LocaleList.getDefault().toLanguageTags()다(API 24 — 쉼표로 이은 BCP 47 태그, 앱별 언어가 있으면
+// 그 값이 앞). Docs/Design/Localization 8.2절 "OS 언어 목록".
+bool ReadPreferredUiLanguages(JNIEnv* env, char* buffer, usize capacity) noexcept {
+    jclass localeList = env->FindClass("android/os/LocaleList");
+    if (!ClearException(env) || localeList == nullptr) {
+        return false;
+    }
+
+    jmethodID getDefault =
+        env->GetStaticMethodID(localeList, "getDefault", "()Landroid/os/LocaleList;");
+    if (!ClearException(env) || getDefault == nullptr) {
+        return false;
+    }
+
+    jobject locales = env->CallStaticObjectMethod(localeList, getDefault);
+    if (!ClearException(env) || locales == nullptr) {
+        return false;
+    }
+
+    jmethodID toLanguageTags =
+        env->GetMethodID(localeList, "toLanguageTags", "()Ljava/lang/String;");
+    if (!ClearException(env) || toLanguageTags == nullptr) {
+        return false;
+    }
+
+    auto tags = static_cast<jstring>(env->CallObjectMethod(locales, toLanguageTags));
+    return ClearException(env) && CopyString(env, tags, buffer, capacity);
 }
 
 // getApplicationInfo().flags에 FLAG_DEBUGGABLE이 있는지다. 읽지 못하면 false다(Release처럼 다룬다).
@@ -485,6 +515,20 @@ extern "C" ROCKS_DLLEXPORT void ANativeActivity_onCreate(ANativeActivity* activi
     if (activity->internalDataPath != nullptr &&
         ReadCacheDirectory(env, activity->clazz, cache, sizeof(cache))) {
         (void)platform::RegisterApplicationDirectories(activity->internalDataPath, cache);
+    }
+
+    // OS UI 언어 목록(Platform/UiLanguages.h)이다. 읽지 못하면 GetPreferredUiLanguages가 NotFound라
+    // 처음 언어 고르기가 Warning 뒤 원문으로 간다.
+    char languages[platform::MaxUiLanguageListBytes + 1];
+    if (!ReadPreferredUiLanguages(env, languages, sizeof(languages))) {
+        Log::Warning(LogAndroidActivity, "The preferred UI languages could not be read from "
+                                         "LocaleList");
+    } else if (const platform::FileStatus registered =
+                   platform::RegisterPreferredUiLanguages(languages);
+               !registered) {
+        Log::Warning(LogAndroidActivity,
+                     "The preferred UI languages '{Languages}' could not be registered ({Code})",
+                     StringView(languages), static_cast<uint32>(registered.code));
     }
 
     // 명령줄: 프로그램 이름, 그다음 debuggable이면 Intent extra, 없으면 앱 기술의 기본 인자다.

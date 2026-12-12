@@ -14,6 +14,7 @@ public sealed class TextCatalog : EngineModuleRules
     // Localization: CatalogSnapshot and CultureTag appear in the public header.
     protected override string[] PublicDependencies => ["Core", "Localization"];
 
-    // ContentHashing computes the acceptance hash (BLAKE3); not seen by the public header.
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    // ContentHashing computes the acceptance hash (BLAKE3); Config registers and reads the internationalization.culture boot CVar
+    // (section 8.2). Neither is seen by the public headers.
+    protected override string[] PrivateDependencies => ["ContentHashing", "Config"];
 }

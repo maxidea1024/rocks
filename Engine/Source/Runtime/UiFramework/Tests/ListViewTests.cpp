@@ -308,8 +308,8 @@ TEST(UiFramework_MultiSelectionSurvivesRecyclingAndReportsAlignedScroll) {
     uint64 clicked = 0;
     view.SetOnItemClicked(
         Delegate<void(uint64)>::CreateLambda([&clicked](uint64 key) noexcept { clicked = key; }));
-    view.SetOnSelectionChanged(
-        Delegate<void()>::CreateLambda([&changes]() noexcept { ++changes; }));
+    view.SetOnSelectionChanged(Delegate<void(SelectionCause)>::CreateLambda(
+        [&changes](SelectionCause) noexcept { ++changes; }));
     REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 2}, 0}));
     REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 2}, 0}));
     REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
@@ -334,6 +334,90 @@ TEST(UiFramework_MultiSelectionSurvivesRecyclingAndReportsAlignedScroll) {
     view.Refresh();
     REQUIRE(app.UpdatePaintCache(area, 1));
     CHECK(view.SelectedKeys().Size() == 1 && view.IsSelected(1));
+    app.SetRoot({});
+}
+
+// 선택 알림 까닭(Docs/Design/UiToolkit 26.10절 — UE ESelectInfo): 행 누름은 Pointer, 키 이동은
+// Navigation, Ctrl+A는 Key, 공개 API와 다시 채움 정리는 Direct다.
+TEST(UiFramework_ListSelectionNotificationCarriesCause) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 10;
+    Application app(allocator);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(list);
+    auto& view = *list.Value();
+    app.SetRoot(list.Value());
+    view.SetSelectionMode(ListSelectionMode::Multi);
+    REQUIRE(view.SetRowHeight(10));
+    const auto area = Geometry::Root({80, 30}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    uint32 changes = 0;
+    SelectionCause last = SelectionCause::Count;
+    view.SetOnSelectionChanged(Delegate<void(SelectionCause)>::CreateLambda(
+        [&changes, &last](SelectionCause cause) noexcept {
+            ++changes;
+            last = cause;
+        }));
+
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 2}, 0}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 2}, 0}));
+    CHECK(changes == 1 && last == SelectionCause::Pointer && view.IsSelected(1));
+
+    // Ctrl 토글 누름도 Pointer다.
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)));
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 12}, 0}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 12}, 0}));
+    CHECK(changes == 2 && last == SelectionCause::Pointer && view.SelectedKeys().Size() == 2);
+
+    // Ctrl+A는 Key다(행 초점에서 목록으로 올라온다).
+    REQUIRE(app.SetFocus(0, view.ChildRefAt(0)));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::A)));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::A)));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)));
+    CHECK(changes == 3 && last == SelectionCause::Key && view.SelectedKeys().Size() == 10);
+
+    REQUIRE(view.NavigateToIndex(1, 0));
+    CHECK(changes == 4 && last == SelectionCause::Navigation && view.SelectedKeys().Size() == 1 &&
+          view.IsSelected(2));
+
+    // 방향키(navigation)도 Navigation이다.
+    CHECK(view.OnNavigation(0, FocusDirection::Down).handled);
+    CHECK(changes == 5 && last == SelectionCause::Navigation && view.IsSelected(3));
+
+    // Shift 범위 누름은 Pointer다(기준 키 3 → 누른 키 1).
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 2}, 0}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 2}, 0}));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    CHECK(changes == 6 && last == SelectionCause::Pointer && view.SelectedKeys().Size() == 3);
+
+    // 터치 탭(놓을 때 고름)도 Pointer다.
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 12}, 1, 0, PointerSource::Touch}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 12}, 1, 0, PointerSource::Touch}));
+    CHECK(changes == 7 && last == SelectionCause::Pointer && view.SelectedKeys().Size() == 1 &&
+          view.IsSelected(2));
+
+    REQUIRE(view.SelectIndex(0));
+    CHECK(changes == 8 && last == SelectionCause::Direct && view.IsSelected(1));
+    REQUIRE(view.SetItemSelection(5, true));
+    CHECK(changes == 9 && last == SelectionCause::Direct);
+    REQUIRE(view.SelectAll());
+    CHECK(changes == 10 && last == SelectionCause::Direct);
+
+    // 다시 채움이 빠진 키를 선택에서 빼는 정리도 Direct다(바깥 선택을 따라가는 쪽이 무시한다).
+    source.roots = 2;
+    view.Refresh();
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(changes == 11 && last == SelectionCause::Direct && view.SelectedKeys().Size() == 2);
+
+    // 선택 모드가 줄인 선택도 Direct다.
+    view.SetSelectionMode(ListSelectionMode::Single);
+    CHECK(changes == 12 && last == SelectionCause::Direct && view.SelectedKeys().Size() == 1);
+
+    view.ClearSelection();
+    CHECK(changes == 13 && last == SelectionCause::Direct && view.SelectedKeys().IsEmpty());
     app.SetRoot({});
 }
 
@@ -549,8 +633,8 @@ TEST(UiFramework_ListSelectAllSelectsEveryItemOnce) {
     CHECK(view.SelectAll().Error() == ErrorCode::InvalidArgument);
     view.SetSelectionMode(ListSelectionMode::Multi);
     uint32 changes = 0;
-    view.SetOnSelectionChanged(
-        Delegate<void()>::CreateLambda([&changes]() noexcept { ++changes; }));
+    view.SetOnSelectionChanged(Delegate<void(SelectionCause)>::CreateLambda(
+        [&changes](SelectionCause) noexcept { ++changes; }));
     REQUIRE(view.SelectAll());
     CHECK(view.SelectedKeys().Size() == 30 && changes == 1);
     app.SetRoot({});

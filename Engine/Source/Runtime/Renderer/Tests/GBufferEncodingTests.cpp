@@ -197,7 +197,8 @@ TEST(GBufferEncoding_CustomData) {
                               model == static_cast<uint32>(ShadingModel::ClearCoat) ||
                               model == static_cast<uint32>(ShadingModel::SubsurfaceProfile) ||
                               model == static_cast<uint32>(ShadingModel::TwoSidedFoliage) ||
-                              model == static_cast<uint32>(ShadingModel::Cloth);
+                              model == static_cast<uint32>(ShadingModel::Cloth) ||
+                              model == static_cast<uint32>(ShadingModel::Eye);
         CHECK(render::ShadingModelUsesGBufferD(model) == expected);
     }
 
@@ -280,6 +281,43 @@ TEST(GBufferEncoding_SubsurfaceProfile) {
     CHECK(texels.d[0] == 0);
     texels.d[0] = 200;
     CHECK(DecodeGBuffer(texels, false).subsurfaceProfile == 0.0f);
+}
+
+// Eye D(32.10절 RS9b5a — UE ShadingModelsMaterial.ush:148–196, IRIS_NORMAL 0): r = profile, g·b =
+// IrisPlaneNormal 팔면체 코드, a = 1 − IrisMask, B r = IrisDistance(저장 metallic). 해독은 IrisMask
+// = 1 − D.a, IrisDistance = B r을 되돌린다. 표면 규칙은 두 칸을 [0, 1]로 자르고 opacity 문턱 규칙은
+// 없다.
+TEST(GBufferEncoding_Eye) {
+    GBufferSurface eye = Lit(Vec3(0.0f, 0.0f, 1.0f));
+    eye.shadingModel = static_cast<uint32>(ShadingModel::Eye);
+    eye.metallic = 0.9f;
+    eye.subsurfaceProfile = 5.0f / 255.0f;
+    eye.irisPlaneNormalCode = Vec2(0.25f, 0.75f);
+    eye.customData0 = 0.75f;
+    eye.customData1 = 0.6f;
+    eye.opacity = 0.0f;
+    const GBufferSurface ruled = render::ApplyShadingModelSurfaceRules(eye);
+    CHECK(ruled.shadingModel == static_cast<uint32>(ShadingModel::Eye));
+    const GBufferTexels texels = EncodeGBuffer(ruled, false);
+    CHECK(texels.b[3] == static_cast<uint8>(ShadingModel::Eye));
+    CHECK(texels.b[0] == 153);
+    CHECK(texels.d[0] == 5 && texels.d[1] == 64 && texels.d[2] == 191 && texels.d[3] == 64);
+    const GBufferSurface decoded = DecodeGBuffer(texels, false);
+    CHECK(decoded.subsurfaceProfile == 5.0f / 255.0f);
+    CHECK(math::Abs(decoded.irisPlaneNormalCode.x - 0.25f) <= ByteHalfStep &&
+          math::Abs(decoded.irisPlaneNormalCode.y - 0.75f) <= ByteHalfStep);
+    CHECK(math::Abs(decoded.customData0 - 0.75f) <= ByteHalfStep);
+    CHECK(math::Abs(decoded.customData1 - 0.6f) <= ByteHalfStep);
+    CHECK(decoded.customData1 == decoded.metallic);
+
+    // 범위 밖 IrisMask·IrisDistance는 [0, 1]로 잘리고 Eye 그대로다(문턱 없음).
+    eye.customData0 = 2.0f;
+    eye.customData1 = -1.0f;
+    const GBufferSurface clamped = render::ApplyShadingModelSurfaceRules(eye);
+    CHECK(clamped.shadingModel == static_cast<uint32>(ShadingModel::Eye));
+    CHECK(clamped.customData0 == 1.0f && clamped.customData1 == 0.0f);
+    const GBufferTexels clampedTexels = EncodeGBuffer(clamped, false);
+    CHECK(clampedTexels.d[3] == 0 && clampedTexels.b[0] == 0);
 }
 
 // 표면 규칙(셰이더 ApplyShadingModelSurfaceRules와 같다): SubsurfaceProfile은 opacity가 문턱 0.1
