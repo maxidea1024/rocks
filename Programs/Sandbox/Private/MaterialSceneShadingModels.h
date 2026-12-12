@@ -271,6 +271,9 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     // 장면 T(34.2절 RS10e2 — contact shadow): 바닥(DefaultLit·Subsurface 반씩)과 큐브 셋(시전·
     // contact 끔·그림자 맵 없음)·뒤 벽, 그림자 directional의 contact 길이·세기는 contact* 칸이다.
     ContactShadows = 22,
+    // 장면 U(35.2절 RS11a — 간접광 배율·GI 방식 요청): 장면 G 큐브 + 반사 capture 하나, view 후처리
+    // 간접광 세기·GI 요청은 indirect* 칸이다.
+    IndirectLighting = 23,
 };
 
 // 장면 O rect light다: 장면 G point 자리(카메라 쪽 위)에서 큐브 중심(400, 0, 0)을 비추는 120 × 80
@@ -604,6 +607,9 @@ struct ShadingModelSceneReadback {
     bool contactLightOff = false;
     // 장면 T 반투명 판들(34.4절 RS10f)의 directional(카메라 쪽 위 — 판 면이 빛을 받는다)이다.
     bool contactTranslucentLight = false;
+    // 장면 U(35.2절 RS11a)의 view 후처리 간접광 세기와 동적 GI 요청이다.
+    float indirectIntensity = 1.0f;
+    rocks::render::DynamicGiMethod indirectGiRequest = rocks::render::DynamicGiMethod::None;
     // 장면 T 그림자 프레임(ShadingModelShadowedFrame)의 Deferred 깊이(float)·광원 데이터(셰이더가
     // 읽은 값)·view 상수다.
     bool contactPresent = false;
@@ -725,6 +731,20 @@ void CheckScreenSpaceReflectionTemporalScene(const char* label,
                                              const ShadingModelSceneReadback& run,
                                              rocks::Allocator& allocator,
                                              ShadingModelSceneCheck check) noexcept;
+
+// 장면 U(35.4절 RS11a)를 대조한다: 간접광 프레임(sky light·반사 capture) 장면 색이 세기 1·0.5·0
+// 판에서 선형이고(0.5 판 = 두 판 평균, half 허용 안 — 두 경로), 0 판과 1 판이 다른 픽셀(capture
+// 몫)이 충분하다.
+void CheckIndirectLightingScene(const char* label, const ShadingModelSceneReadback& one,
+                                const ShadingModelSceneReadback& half,
+                                const ShadingModelSceneReadback& zero,
+                                ShadingModelSceneCheck check) noexcept;
+
+// 장면 U GI 요청 판(VoxelConeTracing·Radia·RayTraced — 지금은 낮춰 없음)의 직접광·그림자·간접광
+// 프레임이 GI 없음 판과 두 경로 모두 byte 같은가를 본다(17절 RS11).
+void CheckIndirectLightingRequest(const char* label, const ShadingModelSceneReadback& none,
+                                  const ShadingModelSceneReadback& requested,
+                                  ShadingModelSceneCheck check) noexcept;
 
 // 장면 T(34.2절 RS10e2 — contact shadow)를 대조한다: 그림자 프레임 Deferred 장면 색이 광원 끈 판 +
 // (contact 끈 판 − 광원 끈 판) × (1 − CPU 가림)(Renderer ComputeContactShadowReference — readback

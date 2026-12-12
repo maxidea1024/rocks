@@ -296,7 +296,8 @@ void HitColor(SsrContext& context, const Vec3d& hit, Vec3d& rgb, double& alpha) 
 
 ScreenSpaceReflectionQuality SelectScreenSpaceReflectionQuality(const PostSettings& post,
                                                                 uint32 cvarQuality) noexcept {
-    if (cvarQuality == 0 ||
+    // 반사 방식 None이면 SSR이 없다(UE ReflectionMethod != None — 35.2절 RS11a).
+    if (cvarQuality == 0 || post.reflectionMethod == ReflectionMethod::None ||
         !(post.screenSpaceReflectionIntensity >= ScreenSpaceReflectionMinIntensity)) {
         return ScreenSpaceReflectionQuality::Off;
     }

@@ -433,6 +433,11 @@ constexpr uint32 SceneDHiddenWpo = SceneDCount - 1;
 
 // 반사 capture 시험(30.3절 RS7b2)의 영향 반경(cm — 장면을 덮는다)이다.
 constexpr double ReflectionCaptureTestRadius = 100000.0;
+// 장면 U(35.2절 RS11a) 반사 capture의 카메라 앞 거리(cm — 장면 G 큐브 앞)다.
+constexpr double IndirectSceneCaptureDistance = 250.0;
+// 장면 U capture 밝기(UE Brightness — capture 몫이 Deferred specular occlusion 뒤에도 충분히
+// 보이게)다.
+constexpr double IndirectSceneCaptureBrightness = 4.0;
 
 // 장면 B(둘째 장면 — 같은 그래프에 기록)다: 텍스처 머티리얼 plane 하나. 둘째 프레임에서 이 장면의
 // packet이 M_UnlitTexture의 텍스처를 바꾼다.
@@ -6159,6 +6164,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     forward.bufferSize = out.size;
     forward.post.antiAliasing = render::AntiAliasingMethod::None;
     forward.post.ambientOcclusionIntensity = 0.0f;
+    // 장면 U(35.2절 RS11a)는 간접광 세기와 GI 요청을 모든 view에 준다.
+    if (out.kind == ShadingModelSceneKind::IndirectLighting) {
+        forward.post.indirectLightingIntensity = out.indirectIntensity;
+        forward.post.dynamicGlobalIlluminationMethod = out.indirectGiRequest;
+    }
+
     views[ShadingModelDeferredView] = forward;
     views[ShadingModelDeferredView].id = render::ViewId{SlotHandle{ShadingModelDeferredView, 1}};
     views[ShadingModelDeferredView].renderPath = render::RenderPath::Deferred;
@@ -6240,6 +6251,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         }
     };
 
+    // 장면 U(35.2절 RS11a)의 반사 capture다(큐브 앞 — 첫 프레임에 광원과 함께 그린다).
+    render::RenderReflectionCaptureAdd indirectCapture;
+    indirectCapture.id = render::RenderReflectionCaptureId{SlotHandle{0, 1}};
+    indirectCapture.desc.position = Vec3d(CameraX + IndirectSceneCaptureDistance, 0.0, 0.0);
+    indirectCapture.desc.influenceRadius = ReflectionCaptureTestRadius;
+    indirectCapture.desc.brightness = IndirectSceneCaptureBrightness;
     out.present = true;
     for (uint64 frame = FirstFrame; frame <= lastFrame; ++frame) {
         if (!shadowFrames &&
@@ -6288,6 +6305,10 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             packet.changes.adds =
                 Span<const render::RenderInstanceAdd>(instanceAdds, instanceCount);
             packet.changes.lightAdds = lightAdds;
+            if (out.kind == ShadingModelSceneKind::IndirectLighting) {
+                packet.changes.reflectionCaptureAdds =
+                    Span<const render::RenderReflectionCaptureAdd>(&indirectCapture, 1);
+            }
         } else if (frame == ShadingModelShadowFrame) {
             packet.changes.lightUpdates = lightUpdates;
         } else if (frame == ShadingModelSkyFrame) {
@@ -11340,6 +11361,43 @@ UniquePtr<ShadingModelSceneReadback> NewSceneReadback(Allocator& allocator) noex
     return Move(made.Value());
 }
 
+// 장면 U(35.4절 RS11a)를 그려 대조한다: 간접광 세기 1·0.5·0 판과 GI 요청 판 셋(세기 1)이다.
+// readback이 커서 heap에 둔다(RunContactShadowScenes와 같다).
+ROCKS_NOINLINE void RunIndirectLightingScenes(const char* name, graphics::Device& device,
+                                              Allocator& allocator,
+                                              render::RenderHandleTable& handles,
+                                              render::ShaderSet& engineShaders,
+                                              render::ShaderSet& projectShaders,
+                                              const render::SharedConstantSlotTable& slots,
+                                              LoadedContent& content, const MaterialMesh& cube,
+                                              Array<render::RenderHandle>& removals) noexcept {
+    const auto run = [&](float intensity, render::DynamicGiMethod gi) noexcept {
+        UniquePtr<ShadingModelSceneReadback> readback = NewSceneReadback(allocator);
+        readback->kind = ShadingModelSceneKind::IndirectLighting;
+        readback->indirectIntensity = intensity;
+        readback->indirectGiRequest = gi;
+        RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                             content, cube,
+                             Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount),
+                             false, true, removals, *readback);
+        return readback;
+    };
+    const UniquePtr<ShadingModelSceneReadback> one = run(1.0f, render::DynamicGiMethod::None);
+    {
+        const UniquePtr<ShadingModelSceneReadback> half = run(0.5f, render::DynamicGiMethod::None);
+        const UniquePtr<ShadingModelSceneReadback> zero = run(0.0f, render::DynamicGiMethod::None);
+        CheckIndirectLightingScene(name, *one, *half, *zero, &Check);
+    }
+
+    const render::DynamicGiMethod requests[] = {render::DynamicGiMethod::VoxelConeTracing,
+                                                render::DynamicGiMethod::Radia,
+                                                render::DynamicGiMethod::RayTraced};
+    for (const render::DynamicGiMethod gi : requests) {
+        const UniquePtr<ShadingModelSceneReadback> requested = run(1.0f, gi);
+        CheckIndirectLightingRequest(name, *one, *requested, &Check);
+    }
+}
+
 // 장면 T(contact shadow — 34.2절 RS10e2)를 그려 대조한다: 광원 끈 판·contact 끈 판(길이 0)과 화면
 // 길이·WS 길이 판이다(그림자 프레임 대조 — 판마다 세기가 다르다). readback 넷이 크므로
 // RunContentChecks의 스택 프레임에 얹지 않게 따로 둔다(그 프레임이 이미 크다 — 드라이버·validation
@@ -12103,6 +12161,12 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                                cooked.Host().SharedConstantSlots(), content, cube,
                                                removals);
                     }
+
+                    // 장면 U(간접광 배율·GI 요청 — 35.4절 RS11a)다.
+                    RunIndirectLightingScenes(name, device, allocator, handles,
+                                              *resources.Shaders(), *resources.ProjectShaders(),
+                                              cooked.Host().SharedConstantSlots(), content, cube,
+                                              removals);
                 }
             }
 

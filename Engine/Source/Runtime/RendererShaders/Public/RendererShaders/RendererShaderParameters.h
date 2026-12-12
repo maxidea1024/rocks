@@ -122,6 +122,12 @@ struct alignas(16) ViewConstants {
     // Deferred view면 1이다(UE FORWARD_SHADING 0 — Renderer 34.2절 RS10f: Forward+·Deferred view가
     // 같이 쓰는 반투명 pass가 Deferred view에서만 머티리얼 contact shadow를 추적한다).
     uint32 deferredShading = 0;
+    // 간접광 배율(선형 RGB, w 0 — Renderer 35.2절 RS11a, UE IndirectLightingColorScale·
+    // PrecomputedIndirectLightingColorScale·PrecomputedIndirectSpecularColorScale)이다: 후처리
+    // 간접광 색 × 세기, 정적 간접 diffuse 몫(Radia GI면 0), 반사 capture 몫(Radia 반사면 0).
+    shader::ShaderFloat4 indirectLightingColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
+    shader::ShaderFloat4 precomputedIndirectLightingColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
+    shader::ShaderFloat4 precomputedIndirectSpecularColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
     // Forward+ 광원(Renderer 24.5절 RS1d): directional 수, local 수(0이면 grid를 읽지 않는다),
     // light grid pixel size, 예약 0이다(UE ForwardLightStruct NumDirectionalLights·NumLocalLights·
     // LightGridPixelSizeShift — 셀 좌표는 나눗셈).

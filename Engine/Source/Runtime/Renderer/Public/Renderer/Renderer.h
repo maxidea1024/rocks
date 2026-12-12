@@ -545,6 +545,9 @@ private:
     // capture face view(sky·반사)의 Subsurface 투과 기준 거리다(호스트가 준 마지막 packet view 값 —
     // UE는 모든 view가 같은 CVar, 32.3절 RS9a1).
     float captureSubsurfaceTransmittanceDistance_ = DefaultSubsurfaceTransmittanceDistance;
+    // 동적 GI·반사 방식을 낮춘 (축, 요청) 조합을 알렸는가(bit — 축 × 8 + 요청, 렌더러마다 Warning
+    // 한 번 — 35.2절 RS11a)다.
+    uint32 indirectLoweringReported_ = 0;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
     bool velocityExclusionLogged_ = false;
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).

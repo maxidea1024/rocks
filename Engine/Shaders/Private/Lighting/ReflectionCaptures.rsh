@@ -88,8 +88,9 @@ void ReflectionCaptureAccumulate(uint captureIndex, float3 P, float3 R, float mi
     alpha *= 1.0 - captured.a * distanceAlpha;
 }
 
-// capture 합성 + 남은 알파 × sky 반사다(UE CompositeReflectionCapturesAndSkylightTWS — capture 몫의
-// PrecomputedIndirectSpecularColorScale은 1). P는 translated world, R은 반사 방향, startAlpha는 시작 알파(Forward 1,
+// capture 합성 + 남은 알파 × sky 반사다(UE CompositeReflectionCapturesAndSkylightTWS). capture 합에만 View
+// precomputedIndirectSpecularColorScale을 곱한다(UE ReflectionEnvironmentComposite.ush:213–216 — sky 반사는 곱하지 않는다,
+// Renderer 35.2절 RS11a). P는 translated world, R은 반사 방향, startAlpha는 시작 알파(Forward 1,
 // Deferred specular occlusion), skyReflection은 sky light 반사(× skyLightColor — 없으면 0)다. capture가 없는 view
 // (capture face view 포함)는 startAlpha × skyReflection이다.
 float3 ReflectionCaptureComposite(float3 P, float3 R, float roughness, float startAlpha, float3 skyReflection,
@@ -118,7 +119,7 @@ float3 ReflectionCaptureComposite(float3 P, float3 R, float roughness, float sta
         }
     }
 
-    return result + alpha * skyReflection;
+    return result * precomputedIndirectSpecularColorScale.rgb + alpha * skyReflection;
 }
 
 #endif

@@ -7,6 +7,7 @@
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
@@ -485,6 +486,8 @@ namespace {
 
 // sky light capture 노출의 2 지수(UE r.EyeAdaptation.CachedLightingPreExposure 4 — real-time만)와
 // capture 근평면(UE GReflectionCaptureNearPlane 5 cm)이다.
+// 반사 축 낮춤 표지의 bit 시작(GI 축은 0부터 — 35.2절 RS11a)이다.
+constexpr uint32 IndirectLoweringReflectionShift = 8;
 constexpr int32 SkyLightCaptureExposureLog2 = 4;
 constexpr double SkyLightCaptureNearPlane = 5.0;
 
@@ -683,6 +686,33 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         auto made = MakeRenderView(desc);
         if (made) {
             captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;
+            // 낮춘 방식은 (축, 요청)마다 한 번 알린다(35.2절 RS11a — 조용한 대체 금지).
+            const IndirectLightingResolution resolved =
+                ResolveIndirectLightingMethods(made.Value().post, IndirectLightingCaps{});
+            const uint32 giBit = 1u << static_cast<uint32>(resolved.requestedGi);
+            if (resolved.giLowering != IndirectLightingLowering::None &&
+                (indirectLoweringReported_ & giBit) == 0) {
+                indirectLoweringReported_ |= giBit;
+                Log::Warning(
+                    LogRenderer,
+                    "Dynamic global illumination method {Method} is not available ({Reason}); "
+                    "views render without dynamic global illumination",
+                    static_cast<uint32>(resolved.requestedGi),
+                    IndirectLightingLoweringText(resolved.giLowering));
+            }
+
+            const uint32 reflectionBit = 1u << (IndirectLoweringReflectionShift +
+                                                static_cast<uint32>(resolved.requestedReflection));
+            if (resolved.reflectionLowering != IndirectLightingLowering::None &&
+                (indirectLoweringReported_ & reflectionBit) == 0) {
+                indirectLoweringReported_ |= reflectionBit;
+                Log::Warning(
+                    LogRenderer,
+                    "Reflection method {Method} is not available ({Reason}); views use screen "
+                    "space reflections",
+                    static_cast<uint32>(resolved.requestedReflection),
+                    IndirectLightingLoweringText(resolved.reflectionLowering));
+            }
         }
 
         if (!made) {
