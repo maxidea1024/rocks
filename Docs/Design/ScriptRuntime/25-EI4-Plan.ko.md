@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -646,3 +646,9 @@
   - c3(ScriptAssets): 비 Optional `Soft<T>` 필드 등록·`Asset(...)` 기본값의 레코드·엔진 읽기, 빈 값 쓰기 거부.
   - c4(ScriptAssets·ScriptPrefab): 하드 리터럴의 미해석 칸·같은 칸, 해석 성공(상주 뒤 `World.Spawn`), 해석 실패 Error와 `Error.SpawnFailed`, 링크 거부 사유(없는 경로·타입 다름), 기존 "EI4c" 사유 시험을 바꾼다.
   - c5(SparksCompiler·도구): 사전 형식(S1121), 대조(S0433·S0434·가까운 경로), 내보내기 golden.
+
+### 29.28 EI4c1 구현(개정 215)
+
+- **ScriptRuntime(`ScriptClasses.cpp`):** `LazySoftSlots(value, element, key, 세 host 자리)`가 칸의 소프트 참조를 본다. 소프트 참조가 있고 host 값 Asset(에셋 `T`)이 없을 때 참이다. 클래스 필드와 Sparks struct 멤버의 FieldFlags에 그때 `LazyLoad`를 더한다(c-D2).
+- **시험:** `ScriptAssets_SoftFieldsAreLazy`(필드 `Soft<T>?`·`Array<Soft<T>>`·`Set<Soft<T>>`·`Map<string, Soft<T>>`는 LazyLoad, `Map<Soft<T>, T>`·`T?`·struct 필드는 아님, struct 멤버 `Soft<T>?`는 LazyLoad·`T?`는 아님).
+- **확인:** ScriptAssets_SoftFieldsAreLazy, Script 293 — 모두 통과.

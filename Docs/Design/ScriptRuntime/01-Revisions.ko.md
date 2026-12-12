@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 215(2026-12-12): EI4c1 구현(25장 29.28절 — Sparks `Soft<…>` 필드·struct 멤버의 `LazyLoad`, 시험 `ScriptAssets_SoftFieldsAreLazy`).
 - 개정 214(2026-12-12): EI4c 상세(25장 29.27절 — c1 `Soft<T>` LazyLoad, c2 레코드 non-null Soft·로드 대조, c3 비 Optional `Soft<T>`, c4 하드 `Asset(...)`·미해석 칸 해석, c5 `assets` 사전 절).
 - 개정 213(2026-12-12): EI4b5 구현(25장 29.26절 — `Class.Create` prelude·VM 목록 제거, conformance `Types/ClassCreate`, ScriptWorld 내장 `Actor.AddComponent(type)`(`ScriptWorldAddComponentFunctionId`), 시험 `ScriptWorldAddComponent_*`) — EI4b 끝.
 - 개정 212(2026-12-12): EI4b5 상세(25장 29.25절 — `Class<T>.Create()` 제거(소유자 없이 만들 T가 없다), 실행 중 component 추가 `actor.AddComponent(type: Class<Component>): Result<Component>`, ScriptWorld 내장 host 정의 함수).
