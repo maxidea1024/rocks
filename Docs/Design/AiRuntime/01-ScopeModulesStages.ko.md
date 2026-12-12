@@ -64,7 +64,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | AI1 | `Ai` 모듈 골격과 blackboard(2장). AI1a: key 종류(Struct 밖), `BlackboardData`, `BlackboardComponent`(값·관찰자·비교·복사·위치·설명), key 선택자, `AiSystem`(동기 key). AI1b(2.11절): Struct key, 기본 blackboard 에셋 로드(soft 참조 — 33장), 패키지 저장·로드 왕복. **AI1a 구현**(개정 3) | CR39 |
-| AI2 | behavior tree 핵심: 에셋, 노드 기반, template 준비(실행 순번·memory 배치), 실행기(탐색·결과·latent task·중단·decorator 관찰자 중단·service·보조 노드 Tick·하위 트리·동적 하위 트리·일시 정지·다시 시작), AI 메시지, 자원 잠금, AiController `RunBehaviorTree`·`UseBlackboard` | AI1 |
+| AI2 | behavior tree 핵심: 에셋, 노드 기반, template 준비(실행 순번·memory 배치), 실행기(탐색·결과·latent task·중단·decorator 관찰자 중단·service·보조 노드 Tick·하위 트리·동적 하위 트리·일시 정지·다시 시작), AI 메시지, 자원 잠금, AiController `RunBehaviorTree`·`UseBlackboard`. AI2a–AI2d로 나눈다(3.1절) | AI1 |
 | AI3 | gameplay task(`GameplayTasks` 모듈)와 AI task(`AiTask`·`AiTaskMoveTo`), AiController 자원 잠금·`MoveTo` task 연결 | AI2 |
 | AI4 | 표준 노드(1.1절 목록)와 값 또는 key | AI2, AI3 |
 | AI5 | perception: 시스템, 감각 6종, 컴포넌트 둘, team, `LineOfSightTo`, AiController 연결 | AI1, 물리 trace(CR16) |
@@ -74,7 +74,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AI9 | gameplay debugger·디버그 표시(`GameplayDebugDrawComponent`·`EqsDrawComponent`), behavior tree 실행 기록 | CR23(렌더 RS13) |
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(AI1 = 2장).
-- AI2 세부를 쓸 때 실행기를 작은 단계(AI2a·AI2b…)로 나눈다(UE `BehaviorTreeComponent.cpp` 3600줄).
+- AI2는 AI2a(에셋·노드·template — 3장), AI2b(실행기 핵심 — 4장), AI2c(관찰자 중단·병렬 — 5장), AI2d(하위 트리·일시 정지·자원 잠금·AiController — 6장)로 나눈다(UE `BehaviorTreeComponent.cpp` 3600줄).
 - EIP 19절의 Rocks 확장(AI LOD 갱신 주기 60/20/5/1Hz 분산, AI worker, decision version)은 UE에 없는 몫이라 AI9 뒤 측정으로 정한다.
 
 ### 1.6 결정
@@ -92,10 +92,14 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID9 | 동기 key(`instanceSynced`) 등록표는 `AiSystem`(WorldSubsystem)이 가진다. 동기 key가 없는 blackboard는 `AiSystem` 없이도 동작한다 | UE `UAISystem::BlackboardDataToComponentsMap`. UE는 AISystem이 없으면 초기화를 거부하지만, Rocks 시험·도구 World는 subsystem을 고른다 |
 | AID10 | `AiController::ShouldSyncBlackboardWith`는 Gameplay에 두고 인자를 `const Component&`로 받는다 | Gameplay는 Ai를 모른다(ERD122). 뜻은 UE와 같다 |
 | AID11 | blackboard 에셋의 `SelfActor` key(UE `UpdatePersistentKeys` — 새 에셋·로드 때 자동 추가)는 에셋을 만드는 쪽(편집기 factory·코드)이 `BlackboardData::UpdateSelfKey`로 넣는다. 로드는 key를 더하지 않는다 | 로드 중 에셋을 바꾸면 패키지 내용과 메모리가 달라진다(UE는 그래서 MarkPackageDirty를 미룬다). 만들 때 한 번이 같은 결과다 |
-| AID12 | behavior tree 노드의 실행 형태(사용자 노드 클래스를 어떻게 template에 담는가)는 AI2 세부가 정한다 | blackboard key와 달리 사용자 task·decorator·service가 UE의 주 확장점이다 |
+| AID12 | behavior tree 노드는 에셋 노드(`BtNode` 파생 리플렉션 클래스 — 설정·참조)와 실행 노드(`BtRuntimeNode` 파생 C++ 객체 — 동작)로 나눈다. 에셋 노드의 `CreateRuntimeNode`가 template 만들기 때 실행 노드를 만든다(3.2절) | 실행은 에셋 범위 밖이라 에셋 객체를 부를 수 없다(1.3절). 리플렉션 struct는 virtual을 가질 수 없다(RMC2301). UE도 노드 memory struct를 따로 쓰므로 사용자 형식 수가 같다 |
+| AID13 | template은 요청 트리와 정적 하위 트리를 함께 담은 묶음(`BehaviorTreeTemplateSet`)이다. 하위 트리는 묶음 안 번호로 가리킨다(3.6절) | 정적 하위 트리는 Hard 참조라 함께 로드된다. 번호로 가리키면 하위 트리 순환이 `SharedPtr` 순환이 되지 않는다 |
+| AID14 | composite 자식 연결의 decorator(UE `FBTCompositeChild::Decorators`·`DecoratorOps`)는 자식 노드(`BtCompositeNode`·`BtTaskNode`)에 둔다. 뿌리 노드의 decorator가 UE `RootDecorators`다(3.3·3.4절) | 노드의 부모는 하나라 뜻이 같다. Registry 컨테이너를 struct 배열 안에 겹치지 않는다 |
+| AID15 | node memory 배치는 정렬을 지킨다(정렬·크기 내림차순, offset 정렬 올림). 총 크기는 uint32다(3.7절 7) | UE는 4 byte 올림만 하고 정렬을 보지 않는다(구조체 정렬이 4를 넘으면 어긋난다). UE uint16 상한은 Rocks 할당에 필요 없다 |
 
 ### 1.7 개정 이력
 
+- 개정 5(2026-12-12): AI2 나눔(AI2a–AI2d)과 AI2a 설계 — behavior tree 에셋·에셋 노드 클래스·실행 노드·template 묶음·template 만들기·패키지(3장), 결정 AID12(노드 형태)–AID15.
 - 개정 4(2026-12-12): AI1b 설계 — Struct key(2.11.1절), 기본 blackboard 에셋 로드(2.11.2절 — `ComponentBlackboardAssetSlot`), 패키지 왕복(2.11.3절), UE와 다른 점 16–18(2.9절), Ai private 의존.
 - 개정 3(2026-12-12): AI1a 구현 — 동기 등록을 UE처럼 부모 사슬 전체로(2.8절), 동기 초기 복사는 자기 에셋 key만(2.5절), key 선택자 `InitSelection`의 부모 덮어쓰기(2.7절), 중복 key 검사를 사슬 전체로(2.4절), 설명 문자열 세부(2.2절), component API 이름 `Brain()`·시험 함수(2.5절), UE와 다른 점 12–15(2.9절). 모듈 할당기를 두지 않는다.
 - 개정 2(2026-12-12): AI1 구현 전 재설계 — 실행 사본(1.3절, AID2), key 종류를 닫힌 집합과 설정 struct로(AID3), `BlackboardLayout`(2.3절), 노드 실행 형태는 AI2(AID12).

@@ -1,14 +1,17 @@
 #include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogContext.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <Platform/Fatal.h>
 
 // Tryout 세션이다(Docs/Design/RocksStrata/35-Tryout.ko.md 35.4·35.5절 — ST10b2).
 namespace rocks::editor {
 
 namespace {
 
-// Tryout Engine Registry 문맥의 표지다("TRYOUT" — 하위 값은 세션 번호).
+// Tryout Engine Registry 문맥의 표지다("TRYOUT" — ContextId 둘째 값은 세션 번호).
 constexpr uint64 TryoutEngineContextTag = 0x5452594f55540000ull;
 
 } // namespace
@@ -31,19 +34,24 @@ const char* TryoutStateName(TryoutState state) noexcept {
 }
 
 TryoutSession::TryoutSession(Allocator& allocator) noexcept
-    : allocator_(allocator), mapName_(allocator), body_(allocator) {
+    : allocator_(allocator), mapName_(allocator), contextName_(allocator), body_(allocator) {
 }
 
 TryoutSession::~TryoutSession() {
     if (engine_.Get() != nullptr) {
+        // RunFrame 안(hook·callback)에서 세션을 부수면 Engine을 끝낼 수 없다 — 호출 순서 계약
+        // 위반이다(STD180 4).
+        if (engine_->IsInFrame()) {
+            platform::Fatal("TryoutSession was destroyed inside its engine frame");
+        }
+
+        LogContextScope context("Session", contextName_.View());
         Log::Warning(LogEditorBackend,
                      "Tryout session {Id} was destroyed while its engine was still alive; "
                      "shutting it down now",
                      sessionId_);
-        if (auto stopped = engine_->Shutdown(); !stopped) {
-            Log::Error(LogEditorBackend, "Tryout session {Id} engine shutdown failed: {Error}",
-                       sessionId_, ErrorCodeName(stopped.Error()));
-        }
+        // 실패는 Engine이 기록한다(Engine.h 로그 규칙 — 다시 기록하지 않는다).
+        (void)engine_->Shutdown();
     }
 
     ReleaseEngine();
@@ -57,6 +65,16 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     }
 
     sessionId_ = args.sessionId;
+    if (auto named = TryFormat(allocator_, "Tryout{}", sessionId_); named) {
+        contextName_ = Move(named.Value());
+    } else {
+        Log::Error(LogEditorBackend, "Tryout session {Id} could not name its log context: {Error}",
+                   sessionId_, ErrorCodeName(named.Error()));
+        state_ = TryoutState::Failed;
+        return Result<void>::Failure(named.Error());
+    }
+
+    LogContextScope context("Session", contextName_.View());
     if (args.modules == nullptr) {
         Log::Error(LogEditorBackend, "Tryout session {Id} needs a module loader to start",
                    sessionId_);
@@ -64,6 +82,8 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 세션이 직접 판정한 단계(이름·client·Engine 할당)만 Error로 남긴다 — Initialize 실패는
+    // Engine·편입이 이미 기록했다(Engine.h 로그 규칙).
     auto fail = [&](StringView stage, ErrorCode error) noexcept {
         Log::Error(LogEditorBackend, "Tryout session {Id} could not start ({Stage}): {Error}",
                    sessionId_, stage, ErrorCodeName(error));
@@ -110,7 +130,17 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     diagnostic_ = AssetDiagnosticCode::None;
     // 기본 맵 열기(편입 포함)는 Initialize 안 OnEngineReady에서 한다.
     if (auto initialized = engine_->Initialize(config); !initialized) {
-        return fail("Initialize", initialized.Error());
+        if (engine_->State() == EngineState::Stopping) {
+            // 실패 정리가 Busy로 끝나지 않았다 — Engine을 두고 다음 Step이 마저 정리한다(Engine
+            // 계약: 호출자가 다시 Shutdown).
+            startFailed_ = true;
+            state_ = TryoutState::Stopping;
+            return Result<void>::Failure(initialized.Error());
+        }
+
+        ReleaseEngine();
+        state_ = TryoutState::Failed;
+        return Result<void>::Failure(initialized.Error());
     }
 
     state_ = TryoutState::Running;
@@ -145,6 +175,12 @@ void TryoutSession::RequestStop() noexcept {
 }
 
 Result<void> TryoutSession::Step() noexcept {
+    // RunFrame 안(hook·callback)에서 부르면 Engine을 끝내거나 다시 돌릴 수 없다(STD180 4).
+    if (engine_.Get() != nullptr && engine_->IsInFrame()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    LogContextScope context("Session", contextName_.View());
     switch (state_) {
     case TryoutState::Idle:
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -161,10 +197,32 @@ Result<void> TryoutSession::Step() noexcept {
         return FinishStop();
     }
 
+    KeepPaused();
     ++frames_;
     // RunFrame 오류는 Engine이 기록한다(World Tick 연속 실패는 첫 번째와 요약 — Engine.h 로그
     // 규칙). 세션은 계속 돈다(UE PIE도 스스로 끝내지 않는다 — 35.5절 3).
-    return engine_->RunFrame();
+    auto ran = engine_->RunFrame();
+    if (engine_->IsExitRequested() && !stopRequested_) {
+        // 게임이 끝내기를 요청했다(UE PIE의 quit → RequestEndPlayMap) — 다음 Step이 끝낸다.
+        Log::Info(LogEditorBackend, "Tryout session {Id} game requested exit; stopping",
+                  sessionId_);
+        stopRequested_ = true;
+    }
+
+    return ran;
+}
+
+void TryoutSession::KeepPaused() noexcept {
+    if (!paused_) {
+        return;
+    }
+
+    for (usize index = 0; index < engine_->WorldCount(); ++index) {
+        World* world = engine_->WorldAt(index);
+        if (!world->IsPaused()) {
+            world->SetPaused(true);
+        }
+    }
 }
 
 Result<void> TryoutSession::FinishStop() noexcept {
@@ -182,17 +240,16 @@ Result<void> TryoutSession::FinishStop() noexcept {
         return Result<void>::Success();
     }
 
-    if (!stopped) {
-        Log::Error(LogEditorBackend, "Tryout session {Id} stopped with an error: {Error}",
-                   sessionId_, ErrorCodeName(stopped.Error()));
-    }
-
+    // Shutdown 실패는 Engine이 기록했다(다시 기록하지 않는다).
     ReleaseEngine();
-    state_ = TryoutState::Stopped;
+    state_ = startFailed_ ? TryoutState::Failed : TryoutState::Stopped;
     stopRequested_ = false;
     paused_ = false;
-    Log::Info(LogEditorBackend, "Tryout session {Id} stopped after {Frames} frames", sessionId_,
-              frames_);
+    if (!startFailed_) {
+        Log::Info(LogEditorBackend, "Tryout session {Id} stopped after {Frames} frames", sessionId_,
+                  frames_);
+    }
+
     return stopped;
 }
 
@@ -202,8 +259,12 @@ void TryoutSession::ReleaseEngine() noexcept {
 }
 
 Result<void> TryoutSession::SetPaused(bool paused) noexcept {
-    if (state_ != TryoutState::Running || engine_->IsInFrame()) {
+    if (state_ != TryoutState::Running) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (engine_->IsInFrame()) {
+        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     for (usize index = 0; index < engine_->WorldCount(); ++index) {
@@ -215,10 +276,16 @@ Result<void> TryoutSession::SetPaused(bool paused) noexcept {
 }
 
 Result<void> TryoutSession::RequestSingleStep() noexcept {
-    if (state_ != TryoutState::Running || !paused_ || engine_->IsInFrame()) {
+    if (state_ != TryoutState::Running || !paused_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (engine_->IsInFrame()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 일부 World에만 걸리지 않게 먼저 모두 pause로 맞춘다(SetPaused 뒤 열린 World).
+    KeepPaused();
     for (usize index = 0; index < engine_->WorldCount(); ++index) {
         if (auto requested = engine_->WorldAt(index)->Clock().RequestSingleStep(); !requested) {
             return requested;
