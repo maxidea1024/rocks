@@ -20,7 +20,8 @@ constexpr usize VersionAt = 4;
 constexpr usize KindAt = 8;
 constexpr usize CapabilityTierAt = 9;
 constexpr usize RenderPathsAt = 10;
-constexpr usize KindPadAt = 11;
+constexpr usize DualSourceBlendingAt = 11;
+constexpr usize KindPadAt = 12;
 constexpr usize FormatIdAt = 16;
 constexpr usize FormatShaAt = 48;
 constexpr usize TypeSetShaAt = 80;
@@ -380,6 +381,7 @@ Result<void> BuildShaderLibrary(const ShaderLibraryBuildDesc& desc, Allocator& a
     writer.WriteU8(static_cast<uint8>(desc.kind));
     writer.WriteU8(static_cast<uint8>(desc.facts.capabilityTier));
     writer.WriteU8(static_cast<uint8>(desc.facts.renderPaths));
+    writer.WriteU8(desc.facts.dualSourceBlending ? 1u : 0u);
     writer.WriteZeros(FormatIdAt - KindPadAt);
     // 형식 id 칸은 NUL 뒤까지 0이다(SetShaderFormatFactsId 계약과 무관하게 정규화한다).
     const StringView formatId = desc.facts.FormatId();
@@ -504,7 +506,8 @@ ShaderReadStatus ShaderLibraryView::Open(Span<const uint8> bytes) noexcept {
         }
     }
 
-    if (file.U8(KindAt) > LastKind || !IsZero(bytes.Data() + KindPadAt, FormatIdAt - KindPadAt) ||
+    if (file.U8(KindAt) > LastKind || file.U8(DualSourceBlendingAt) > 1 ||
+        !IsZero(bytes.Data() + KindPadAt, FormatIdAt - KindPadAt) ||
         file.U8(BackendAt) > LastBackend ||
         (file.U8(PlatformClassAt) & ~AllShaderPlatformClasses) != 0 ||
         file.U8(CapabilityTierAt) > static_cast<uint8>(ShaderCapabilityTier::Sm6) ||
@@ -653,6 +656,7 @@ ShaderReadStatus ShaderLibraryView::Open(Span<const uint8> bytes) noexcept {
     facts_.platformClasses = file.U8(PlatformClassAt);
     facts_.capabilityTier = static_cast<ShaderCapabilityTier>(file.U8(CapabilityTierAt));
     facts_.renderPaths = file.U8(RenderPathsAt);
+    facts_.dualSourceBlending = file.U8(DualSourceBlendingAt) != 0;
     uint32 limitValues[LimitCount];
     for (usize index = 0; index < LimitCount; ++index) {
         limitValues[index] = file.U32(LimitsAt + index * sizeof(uint32));

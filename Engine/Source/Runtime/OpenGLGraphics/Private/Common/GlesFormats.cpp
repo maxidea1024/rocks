@@ -278,6 +278,7 @@ GlesFeatures DetectFeatures(const GlesFunctions& gl, bool desktopContext) noexce
     features.srgbWriteControl = desktopContext || HasGlExtension(gl, "GL_EXT_sRGB_write_control");
     features.depthClamp = HasGlExtension(gl, "GL_EXT_depth_clamp");
     features.polygonOffsetClamp = HasGlExtension(gl, "GL_EXT_polygon_offset_clamp");
+    features.blendFuncExtended = desktopContext || HasGlExtension(gl, "GL_EXT_blend_func_extended");
     return features;
 }
 

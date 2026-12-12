@@ -54,7 +54,9 @@ struct DepthStencilState {
     StencilFace back;
 };
 
-// 블렌드 계수다(상수 계수·dual source는 넣지 않는다).
+// 블렌드 계수다(상수 계수는 넣지 않는다). Source1*은 dual-source 블렌드(Renderer 32.12절 RS9d1 —
+// PS 둘째 출력 ROCKS_PIXEL_OUTPUT_DUAL_SOURCE의 값)이고 DeviceFeatures::dualSourceBlend가 있는
+// 장치에서 색 대상 하나(번호 0)일 때만 쓴다(ValidatePipelineDesc·CheckPipelineFeatures).
 enum class BlendFactor : uint8 {
     Zero,
     One,
@@ -66,7 +68,11 @@ enum class BlendFactor : uint8 {
     InverseDestinationColor,
     DestinationAlpha,
     InverseDestinationAlpha,
-    SourceAlphaSaturate
+    SourceAlphaSaturate,
+    Source1Color,
+    InverseSource1Color,
+    Source1Alpha,
+    InverseSource1Alpha
 };
 
 // 블렌드 식이다. Min·Max는 계수를 쓰지 않는다.
