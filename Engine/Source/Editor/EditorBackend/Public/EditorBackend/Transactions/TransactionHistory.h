@@ -224,14 +224,28 @@ public:
 
     // 구조 진입점의 첫 검사다(17.11절 ST4c3b — World를 바꾸기 전에 부른다). 오류: 열린
     // Transaction 없음 NotFound, 적용 중·열린 편집(관찰자 Before와 After 사이)·진행 중
-    // InteractiveEdit Busy, 그 밖의 코어 편집 진입 거부(CheckEditEntry)는 그 오류.
+    // InteractiveEdit·배타 상호작용 Busy, 그 밖의 코어 편집 진입 거부(CheckEditEntry)는 그 오류.
     Result<void> CheckStructuralEntry() const noexcept;
 
     // 명령 진입 검사다(18.6절 1·2단계 — 명령 계층이 Transaction을 열기 전에 부른다). 코어 편집 진입
     // 거부(CheckEditEntry — 스레드·문맥은 그 오류)를 먼저 보고, 적용 중·Registry undo 적용 중·기록
-    // 통지 중·열린 편집(관찰자 Before와 After 사이)은 Busy다. allowInteractive면 진행 중인
-    // InteractiveEdit와 그 열린 편집을 빼고 본다(끌기 자신의 갱신 — 18.6절 2단계 예외).
-    Result<void> CheckCommandEntry(bool allowInteractive = false) const noexcept;
+    // 통지 중·열린 편집(관찰자 Before와 After 사이)·배타 상호작용은 Busy다. allowInteractive면 진행
+    // 중인 InteractiveEdit와 그 열린 편집을 빼고 본다(끌기 자신의 갱신 — 18.6절 2단계 예외).
+    // allowExclusive면 배타 상호작용을 빼고 본다(그 상호작용 자신의 갱신).
+    Result<void> CheckCommandEntry(bool allowInteractive = false,
+                                   bool allowExclusive = false) const noexcept;
+
+    // 배타 상호작용을 세운다·내린다(Docs/Design/NodeGraph 8.7절 그래프 bracket — 열린 Transaction이
+    // 여러 프레임 동안 남고 그 사이 다른 명령이 그 안에 섞이면 안 된다). 서 있는 동안
+    // CheckCommandEntry(allowExclusive 거짓)·CheckStructuralEntry가 Busy다. CheckIdle은 열린
+    // Transaction으로 이미 Busy다. 오류: 이미 서 있으면 Busy. 내리기는 서 있지 않아도 아무것도 하지
+    // 않는다.
+    Result<void> BeginExclusiveInteraction() noexcept;
+    void EndExclusiveInteraction() noexcept;
+
+    bool ExclusiveInteractionOpen() const noexcept {
+        return exclusive_;
+    }
 
     // 구조 단계 steps개를 더할 자리(단계 칸·단계 목록 자리 — 구조 진입 사이 hook이 여는 값 단계
     // 하나 몫까지)를 미리 확보한다(17.11절 c2 리뷰). 진입점은 World를 바꾸기 전에 부른다 — 확보한
@@ -467,6 +481,8 @@ private:
     // 취소된 id다(바깥 범위가 안쪽 Cancel 뒤 End를 불러도 아무것도 하지 않게).
     Array<uint64> canceledIds_;
     bool applying_ = false;
+    // 배타 상호작용이 서 있다(BeginExclusiveInteraction).
+    bool exclusive_ = false;
     // 마지막 적용이 문서 내용을 바꿨는지다(값 객체를 썼거나 내용 구조 단계가 바꿈 — 18.7절).
     bool contentApplied_ = false;
     // ReserveStructural이 만들어 둔 단계 칸이다(RecordStructural이 뒤에서부터 쓴다).

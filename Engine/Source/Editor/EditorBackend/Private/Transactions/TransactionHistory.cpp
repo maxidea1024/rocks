@@ -187,7 +187,7 @@ TransactionTarget* TransactionHistory::FindTarget(TransactionStep& step,
 Result<void> TransactionHistory::CheckStructuralEntry() const noexcept {
     // 적용 중이면 Transaction이 없어도 막는다(적용 도중 진입이 기록 없이 World를 바꾸지 않게 —
     // 18.7절). 기록 통지 중이면 진입점이 아직 돌아가지 않았다(18.7절 StepRecorded).
-    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
+    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || exclusive_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -203,12 +203,14 @@ Result<void> TransactionHistory::CheckStructuralEntry() const noexcept {
     return registry_.CheckEditEntry(access_);
 }
 
-Result<void> TransactionHistory::CheckCommandEntry(bool allowInteractive) const noexcept {
+Result<void> TransactionHistory::CheckCommandEntry(bool allowInteractive,
+                                                   bool allowExclusive) const noexcept {
     if (auto entered = registry_.CheckEditEntry(access_, allowInteractive); !entered) {
         return entered;
     }
 
-    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
+    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 ||
+        (exclusive_ && !allowExclusive)) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -219,6 +221,19 @@ Result<void> TransactionHistory::CheckCommandEntry(bool allowInteractive) const 
     }
 
     return Result<void>::Success();
+}
+
+Result<void> TransactionHistory::BeginExclusiveInteraction() noexcept {
+    if (exclusive_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    exclusive_ = true;
+    return Result<void>::Success();
+}
+
+void TransactionHistory::EndExclusiveInteraction() noexcept {
+    exclusive_ = false;
 }
 
 Result<void> TransactionHistory::ReserveStructural(usize steps) noexcept {

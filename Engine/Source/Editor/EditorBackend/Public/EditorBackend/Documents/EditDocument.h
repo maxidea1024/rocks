@@ -11,6 +11,7 @@
 
 namespace rocks::editor {
 
+class AssetDocument;
 class WorldDocument;
 
 // 필드 편집 위치 wanted(FieldEditorMeta::scope)가 대상 위치 target(EditDocument::TargetScope)에서
@@ -124,6 +125,11 @@ public:
 
     // World 문서면 자신이다(구조 명령의 문서 종류 판정 — WorldCommands). 기본은 null이다.
     virtual WorldDocument* AsWorldDocument() noexcept {
+        return nullptr;
+    }
+
+    // 에셋 문서면 자신이다(그래프 명령의 문서 종류 판정 — GraphCommands). 기본은 null이다.
+    virtual AssetDocument* AsAssetDocument() noexcept {
         return nullptr;
     }
 

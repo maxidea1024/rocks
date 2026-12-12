@@ -190,25 +190,25 @@ Strata ST4f와 같은 단계다([Rocks Strata](../RocksStrata/09-Milestones.ko.m
 **문서 자리.** 그래프는 에셋 객체의 EditorOnly 필드다(`Material::graph`·`layout`, `SoundGraph::document`·`layout` 등). 문서 소유 lane(GD24)은 에디터 소유 스레드(게임 스레드)다. 한 에셋 집합의 문서들은 기록부 하나를 나눠 쓴다(19.4절).
 
 **도메인 결합 `GraphBinding`.** 도메인 편집기가 정한다.
-- `TypeId objectType` — 그래프를 가진 native 객체 타입(파생 타입 허용). Sparks 타입은 받지 않는다(재생성 R3이 handle을 바꾼다)
-- `GraphDocument& (*document)(Object&)`·`GraphDocumentLayout& (*layout)(Object&)` — 필드를 꺼내는 함수
-- `Guid documentField`·`Guid layoutField` — 두 필드의 리플렉션 id(override 기록용 — 아래)
+- `MakeGraphBinding<T, &T::graph, &T::layout>(registry, "graph", "layout", ids)`로 만든다. T는 그래프를 가진 native 객체 타입이다(Sparks 타입은 받지 않는다 — 재생성 R3이 handle을 바꾼다)
+- `GraphFieldsFunction fields` — 객체에서 두 필드 주소(`GraphFields`)를 꺼내는 함수(`Resolve<T>` — 타입이 다르면 `TypeMismatch`)
+- `Guid documentField`·`Guid layoutField` — 두 필드의 리플렉션 id(override 기록용 — 아래). `GeneratedType<T>::Schema()`가 직접 선언한 필드를 이름으로 찾는다. 이름이 없으면 0이라 결합이 유효하지 않다(`Open`이 `InvalidArgument`)
 - `NodeTypeRegistry* registry` — 문서 도메인의 등록표(세션보다 오래 산다). 등록표의 Name pool은 에셋 Registry가 Name을 만드는 pool과 같아야 한다(다르면 읽은 문서의 Name이 등록표 조회에 맞지 않는다 — `Open`이 `InvalidArgument`)
 - `GraphIdSource* ids` — 비우면 세션이 무작위 발급기(`RandomGraphIdSource`)를 쓴다. 시험·결정적 도구는 seed 발급기를 준다
 
 **세션 `GraphEditSession`과 표 `GraphEditing`.**
 - `GraphEditing`은 열린 세션 표다. 세션 키는 **(패키지 AssetId, 객체)** 다. 문서 창을 닫아도(`CloseDocument`) 세션은 남는다 — 그 기록부에 세션을 가리키는 단계가 남아 있기 때문이다. 다시 열면 같은 세션을 돌려준다.
 - 패키지가 닫히거나 다시 열리면 세션을 부순다. `AssetEditing`이 기록부를 비운 뒤(`OnClosed` — STD27) 새 통지 `AssetEditingListener::OnPackagesClosed(Span<const AssetId>)`를 보내고, `GraphEditing`이 그 패키지의 세션을 지운다. 그래서 세션을 가리키는 단계는 늘 세션보다 먼저 사라진다(patch의 mutator 식별이 raw pointer라 같은 주소에 새 mutator가 생겨도 옛 patch가 남지 않는다).
-- `GraphEditing`을 세션이 남은 채 부수면 계약 위반이다(Error 로그, 남은 세션의 기록부를 비운 뒤 부순다).
+- `GraphEditing`을 세션이 남은 채 부수면 기록부를 비운 뒤 부순다(셸 종료 순서). 기록부가 적용·통지 중이라 비울 수 없으면 Fatal이다(단계가 부서진 세션을 가리키게 된다).
 - `Open(DocumentId, ObjectHandle object, const GraphBinding&) → GraphEditSession*`
   - 같은 키의 세션이 있으면 그것을 돌려준다(binding이 다르면 `InvalidArgument`).
   - 거부: 문서 없음 `NotFound`, 에셋 문서가 아님 `Unsupported`, 객체가 그 문서의 것이 아님·타입이 다름·Name pool이 다름 `InvalidArgument`, 소유 스레드가 아님 `WrongThread`, 기록부가 쉬지 않음(`CheckIdle` — 열린 Transaction·적용·통지 중) `Busy`, 인코딩 고정 중 `Busy`.
   - 만들 때 `ResolveForWrite`로 객체를 잡고 `GraphMutator`를 세운다(`Initialize`). 문서가 불변식을 어기면 그 오류를 그대로 돌려준다.
   - 이어서 `Migrate`를 부른다(10.1절). UE처럼 열기만으로 dirty로 하지 않는다. 옮긴 결과는 다음 저장 때 함께 쓰이고, 저장하지 않으면 다음에 다시 옮긴다(쿠커도 같은 migration을 한다 — 8.4절). 옮긴 노드가 있으면 내용이 바뀐 것이므로 `NoteUnrecorded`로 revision을 올리고(패키지 없음 — 집합의 문서 모두가 자기 것으로 본다), 옮긴 수를 Display 로그로 남긴다. 옮기지 못한 노드는 Warning이다.
-- 객체 저장소는 객체가 살아 있는 동안 옮겨지지 않는다(Registry 계약). 패키지가 객체를 쥐므로 mutator가 필드 참조를 세션 수명 동안 쥔다. 쓰기는 늘 `ResolveForWrite`로 객체를 잡은 동안만 한다(인코딩 고정 중이면 `Busy` — 저장과 겹치지 않는다. 변경 표지 `MutationStamp`가 오른다).
-- `View()`는 읽기 view다(소유 스레드, 세션이 열린 동안). 화면이 매 프레임 읽는다.
+- 객체 저장소는 객체가 살아 있는 동안 옮겨지지 않는다(Registry 계약). 패키지가 객체를 쥐므로 mutator가 필드 참조를 세션 수명 동안 쥔다. mutator를 쓰는 모든 호출은 `Hold()`(`ResolveForWrite`)로 객체를 잡은 동안만 한다(인코딩 고정 중이면 `Busy` — 저장과 겹치지 않는다. 변경 표지 `MutationStamp`가 오른다). `Hold`는 필드 주소가 처음과 같은지도 본다 — 다르면 계약 위반이라 Error 로그를 남기고 세션을 `DependencyFailed`로 둔다.
+- 읽기는 `Read() → GraphSessionRead`다. 객체를 읽기로 잡은 채 `Document()`·`Layout()`·`View()`를 준다(소유 스레드, 그 값이 사는 동안). 화면이 매 프레임 읽는다.
 - 통지: 세션이 mutator의 구독자가 되어 `GraphEditListener::OnGraphEdited(const GraphEditSession&, const GraphChangeBatch&)`로 다시 보낸다. 세션이 `AssetId`·객체를 알려 주므로 NG1이 미룬 "통지 묶음의 AssetId"는 이것으로 대신한다. undo·redo·취소도 같은 길로 원인 `Undo`·`Redo`·`Cancel` 묶음이 나간다. 편집 통지는 기록(`StepRecorded`)보다 먼저 나가므로 콜백 안에서 읽는 문서 revision은 옛 값이다.
-- **등록표 변경.** `GraphEditing`은 세션이 쓰는 등록표마다 `NodeTypeRegistryListener`를 건다. 통지가 오면 그 등록표 세션마다 `RefreshNodeTypes`를 부른다(10.1절 — NG4 lane 몫). 재등록은 mutator undo 이력을 낡게 하므로 그 세션의 기록부를 `Reset`한다(STD27과 같은 정책 — UE도 다시 읽기 때 Transaction 버퍼를 비운다). 기록부가 쉬지 않으면 미뤘다가 다음 `GraphCommands` 호출·`Open` 앞에서 비운다(Warning 로그). 그동안 낡은 단계는 `CheckApply`가 쓰기 전에 거부한다(아래). `RefreshNodeTypes`가 mutator를 `DependencyFailed`로 두면(검사 실패·할당 실패) 그 세션의 명령은 `Rejected`·`DocumentRule`·`DependencyFailed`이고 기록부도 비운다. 패키지를 다시 열면 풀린다.
+- **등록표 변경.** `GraphEditing`은 세션이 쓰는 등록표마다 `NodeTypeRegistryListener`를 건다. 통지가 오면 그 등록표 세션마다 `RefreshNodeTypes`를 부른다(10.1절 — NG4 lane 몫). 재등록은 mutator undo 이력을 낡게 하므로 그 세션의 기록부를 `Reset`한다(STD27과 같은 정책 — UE도 다시 읽기 때 Transaction 버퍼를 비운다). 기록부가 쉬지 않으면 미뤘다가 다음 `GraphCommands` 호출·`Open` 앞에서 비운다(Warning 로그). 그동안 세션은 낡은 이력 표지(`historyStale`)를 세우고, 낡은 단계는 `CheckApply`가 쓰기 전에 거부한다(아래). 비우면 표지를 내린다. `RefreshNodeTypes`가 mutator를 `DependencyFailed`로 두면(검사 실패·할당 실패) 그 세션의 명령은 `Rejected`·`DocumentRule`·`DependencyFailed`이고 기록부도 비운다. 패키지를 다시 열면 풀린다.
 
 **명령 `GraphCommands`.** `EditCommands`·`WorldCommands`와 같은 모양이다(18.5절 `CommandHeader`·`CommandResult`, 18.6절 검사 순서). 대상은 `header.document` 패키지의 `object` 세션이다.
 
@@ -237,7 +237,7 @@ Strata ST4f와 같은 단계다([Rocks Strata](../RocksStrata/09-Milestones.ko.m
 **구조 단계 `GraphPatchStep`(비공개).** `StructuralStep` 구현이다.
 - 세션과 patch를 쥔다. `Apply(toRedoSide)`: undo 방향(참)이면 아직 되돌리지 않았을 때 `mutator.Undo`, redo 방향이면 되돌린 상태일 때 `mutator.Redo`다. 이미 그 쪽이면 아무것도 하지 않는다(같은 방향 재호출 규칙). 적용은 `ResolveForWrite`로 객체를 잡은 동안 한다.
 - `AppendChanged`는 마지막 Apply가 문서를 바꿨으면 1, 아니면 0이다(기록부가 이것으로 쓴 것·`contentChanged`를 정한다 — `SelectionStep`과 같다).
-- `CheckApply`: 할당 없이 적용 가능성을 본다 — mutator의 새 함수 `CheckUndo(patch)`·`CheckRedo(patch)`(bracket `Busy`, 상태 토큰이 맞지 않음 `StaleHandle`, `DependencyFailed`, 다른 mutator의 patch `InvalidArgument`)와 객체 인코딩 고정(`Busy`). 그래서 낡은 단계는 쓰기 전에 거부되고 묶음의 다른 단계도 쓰이지 않는다.
+- `CheckApply`: 할당 없이 세션 상태로 적용 가능성을 본다 — 낡은 이력 표지 `StaleHandle`, 세션 `DependencyFailed`, 열린 bracket `Busy`. 그래서 낡은 단계는 쓰기 전에 거부되고 묶음의 다른 단계도 쓰이지 않는다. mutator 상태 토큰으로 보지 않는 까닭: 기록부는 묶음의 모든 단계에 `CheckApply`를 먼저 부르고 그다음 차례로 `Apply`하므로, 같은 세션의 그래프 단계가 둘인 Transaction(값 편집 사이에 그래프 명령 두 번)에서 두 번째 단계의 토큰은 첫 단계를 적용하기 전엔 늘 맞지 않는다. 적용 때 mutator 토큰 검사(`StaleHandle`)는 그대로 남아 계약 위반을 잡는다.
 - `ChangesContent` 참, `TouchesObjects` 거짓(객체 hold·고정 없음, `Covers` 거짓), `VisitPackageAnchors`는 그래프 객체다(패키지 dirty·revision이 그 문서에만 간다), `BoxCount` 1, `SnapshotBytes`는 `GraphPatch::ApproximateBytes`다(계획 22.1절 "같은 undo 메모리 budget"). 예산으로 가장 오래된 Transaction을 버려도 mutator LIFO에는 영향이 없다(버린 쪽은 다시 적용되지 않는다).
 
 **다른 경로의 쓰기.** 그래프 필드는 Edit 노출이 없으므로(`ROCKS_PROPERTY(EditorOnly)`만) `SetProperty`·`EditContainer`·`SetOptional`·`SetInstancedType`·`ResetToDefault`가 `NotEditable`로 거부한다(`CheckField`). 도메인이 그래프 필드를 Edit로 노출하면 안 된다(mutator 밖 변경 — 8.6절 수명 규칙).
@@ -255,7 +255,9 @@ Strata ST4f와 같은 단계다([Rocks Strata](../RocksStrata/09-Milestones.ko.m
 - 그래프 필드 `SetProperty` → `NotEditable`.
 - 문서 창만 닫은 뒤 undo가 그래프를 되돌리고, 다시 연 문서가 같은 세션을 받는다. 패키지를 닫으면 세션이 사라지고 기록부가 비었다. 다시 연 패키지에서 새 세션이 세워진다.
 - Open 때 migration(낮은 버전 노드): 노드가 옮겨지고 revision이 오르며 dirty·undo 기록이 없다.
-- 등록표 재등록: 기록부가 비고 명령이 계속 된다. 낡은 단계 `CheckApply`가 쓰기 전에 거부한다(mutator `CheckUndo`·`CheckRedo` 시험은 NodeGraph 쪽에 둔다).
-- 무작위 명령열(seed 고정, 1천 단계): 명령·접기·펼치기(GraphFold)·붙여넣기 조각(경계 노드 세 종류 포함)과 undo·redo를 섞고, 단계마다 전체 불변식 검사(`SetFullValidation`)와 끝에서 전부 undo한 바이트가 처음과 같은지 본다(NG3 리뷰가 NG4로 미룬 두 시험).
+- 등록표 재등록: 기록부가 비고 명령이 계속 된다. 기록부가 쉬지 않을 때(열린 Transaction) 바뀌면 낡은 단계 `CheckApply`가 쓰기 전에 거부하고, 다음 명령 앞에서 비운다.
+- 무작위 명령열(seed 고정, 1천 단계): 명령·접기·펼치기(GraphFold)와 undo·redo를 섞고, 단계마다 불변식 검사와 끝에서 전부 undo한 바이트가 처음과 같은지 본다(NG3 리뷰가 NG4로 미룬 시험). 붙여넣기 조각 경계 시험(경계 노드 세 종류)은 조각 codec이 있는 NodeGraphTools 시험에 둔다 — EditorTests는 도구 모듈에 의존하지 않는다.
 
 **설계 리뷰 반영(2026-12-12, 필수 6·권장 5·참고 5).** 세션 수명을 문서 창이 아니라 패키지에 묶었다(`CloseDocument`는 기록부를 비우지 않는다 — 단계가 부서진 세션을 가리키던 결함). bracket을 배타 표지로 막았다(열린 Transaction만으로는 다른 명령이 그 안에 중첩된다). `AppendChanged` 1(없으면 undo가 revision을 올리지 않는다). 등록표 구독·낡은 이력 비우기·`CheckUndo`·`CheckRedo`(낡은 단계가 공유 기록부의 undo를 영구히 막던 결함). Cancel은 `End`로 닫는다(`history.Cancel`은 바깥 묶음까지 취소). 검사는 `CheckDocument`(중첩 허용). 권장: `CancelDocumentInteractions`, Commit은 확보 먼저, migration은 dirty 없이 `CheckIdle` 뒤, override 기록, 쓰기 잡기를 범위 앞에. 참고: native 타입만, 예산 버리기는 LIFO에 무해, 통지 안 revision은 옛 값, bracket 동안 같은 기록부의 저장·닫기도 `Busy`.
+
+**구현 반영(2026-12-12).** 리뷰가 낸 mutator `CheckUndo`·`CheckRedo` 대신 세션 낡은 이력 표지로 거부한다(위 `CheckApply` — 한 Transaction의 그래프 단계 둘이 토큰 검사로는 늘 실패한다). 읽기는 `GraphSessionRead`, 쓰기는 `Hold`로만 한다. 세션 시작 실패는 Warning 로그다. 붙여넣기 조각 경계 시험은 NodeGraphTools로 옮겼다.

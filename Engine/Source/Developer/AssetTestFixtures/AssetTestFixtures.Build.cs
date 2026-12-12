@@ -17,6 +17,6 @@ public sealed class AssetTestFixtures : EngineModuleRules
     protected override LoadingPhase LoadingPhase => LoadingPhase.None;
 
     // CoreTypeBindings: Transform, vector, rotator and InterpCurve mirrors. Localization: Text fields. Curves: TangentCurve fields.
-    // MeshSource: MeshSourceData fields. PhysicsAssets: SimpleCollision fields.
-    protected override string[] PublicDependencies => ["AssetRuntime", "CoreTypeBindings", "Localization", "Curves", "MeshSource", "PhysicsAssets"];
+    // MeshSource: MeshSourceData fields. PhysicsAssets: SimpleCollision fields. NodeGraph: the graph asset for graph edit sessions (Docs/Design/NodeGraph section 8.7).
+    protected override string[] PublicDependencies => ["AssetRuntime", "CoreTypeBindings", "Localization", "Curves", "MeshSource", "PhysicsAssets", "NodeGraph"];
 }
