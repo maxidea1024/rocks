@@ -178,21 +178,55 @@ double SphereHorizonCosWrap(double NoL, double sinAlphaSqr) noexcept {
     return NoL;
 }
 
+// 셰이더 CapsuleDistanceBiasSqr·LineEnergyCosBias·LineEnergyMinA2와 같다.
+constexpr double CapsuleDistanceBiasSqr = 1.0;
+constexpr double LineEnergyCosBias = 1.0001;
+constexpr double LineEnergyMinA2 = 1e-5;
+
+// 셰이더 ForwardAreaLight의 CPU 짝이다(32.14절 RS9e1 — 구·선 광원).
 struct AreaLight {
     double falloff = 1.0;
     double NoL = 0.0;
+    Vec3d diffuseL;
     Vec3d specularL;
     double sinAlpha = 0.0;
     double sinAlphaSoft = 0.0;
+    double lineCosSubtended = 1.0;
 };
 
+// UE ClosestPointLineToRay다.
+Vec3d CapsuleClosestPointLineToRay(const Vec3d& line0, const Vec3d& line1, double length,
+                                   const Vec3d& R) noexcept {
+    const Vec3d line01 = line1 - line0;
+    const double A = Pow2(length);
+    const double B = Dot(R, line01);
+    const double t = Saturate(Dot(line0, R * B - line01) / (A - B * B));
+    return line0 + line01 * t;
+}
+
 AreaLight MakeAreaLight(const Vec3d& toLight, const render::RenderLightDesc& light, const Vec3d& N,
-                        double roughness, bool inverseSquared) noexcept {
-    const double distSqr = Dot(toLight, toLight);
+                        const Vec3d& V, double roughness, bool inverseSquared) noexcept {
+    const double length = light.sourceLength;
+    const Vec3d line0 = toLight - light.tangent * (0.5 * length);
+    const Vec3d line1 = toLight + light.tangent * (0.5 * length);
     AreaLight area;
-    area.falloff = 1.0 / (distSqr + 1.0);
-    const double invDist = 1.0 / platform::PlatformMath::Sqrt(distSqr);
-    area.NoL = Dot(N, toLight * invDist);
+    if (length > 0.0) {
+        const double invLength0 = 1.0 / platform::PlatformMath::Sqrt(Dot(line0, line0));
+        const double invLength1 = 1.0 / platform::PlatformMath::Sqrt(Dot(line1, line1));
+        const double invLength01 = invLength0 * invLength1;
+        area.lineCosSubtended = Dot(line0, line1) * invLength01;
+        area.falloff = invLength01 /
+                       (area.lineCosSubtended * 0.5 + 0.5 + CapsuleDistanceBiasSqr * invLength01);
+        const Vec3d diffuseL = (line0 * invLength0 + line1 * invLength1) * 0.5;
+        area.NoL = Dot(N, diffuseL);
+        area.diffuseL = diffuseL * (1.0 / platform::PlatformMath::Sqrt(Dot(diffuseL, diffuseL)));
+    } else {
+        const double distSqr = Dot(line0, line0);
+        area.falloff = 1.0 / (distSqr + CapsuleDistanceBiasSqr);
+        area.diffuseL = line0 * (1.0 / platform::PlatformMath::Sqrt(distSqr));
+        area.NoL = Dot(N, area.diffuseL);
+    }
+
     if (light.sourceRadius > 0.0f) {
         const double sinAlphaSqr = Saturate(Pow2(light.sourceRadius) * area.falloff);
         area.NoL = SphereHorizonCosWrap(area.NoL, sinAlphaSqr);
@@ -200,25 +234,45 @@ AreaLight MakeAreaLight(const Vec3d& toLight, const render::RenderLightDesc& lig
 
     area.NoL = Saturate(area.NoL);
     area.falloff = inverseSquared ? area.falloff : 1.0;
-    area.specularL = toLight * invDist;
+    Vec3d specularToLight = line0;
+    if (length > 0.0) {
+        const Vec3d R = N * (2.0 * Dot(V, N)) - V;
+        specularToLight = CapsuleClosestPointLineToRay(line0, line1, length, R);
+    }
+
+    const double invDist =
+        1.0 / platform::PlatformMath::Sqrt(Dot(specularToLight, specularToLight));
+    area.specularL = specularToLight * invDist;
     const double a = Pow2(roughness);
     area.sinAlpha = Saturate(light.sourceRadius * invDist * (1.0 - a));
     area.sinAlphaSoft = Saturate(light.softSourceRadius * invDist);
     return area;
 }
 
-// UE New_a2·EnergyNormalization이다(a2를 바꾸고 에너지 배율을 돌려준다).
-double EnergyNormalization(double& a2, double VoH, double sinAlpha, double sinAlphaSoft) noexcept {
+double NewA2(double a2, double sinAlpha, double VoH) noexcept {
+    return a2 +
+           0.25 * sinAlpha * (3.0 * platform::PlatformMath::Sqrt(a2) + sinAlpha) / (VoH + 0.001);
+}
+
+// UE New_a2·EnergyNormalization이다(a2를 바꾸고 에너지 배율을 돌려준다 — 선 광원 몫 포함).
+double EnergyNormalization(double& a2, double VoH, double sinAlpha, double sinAlphaSoft,
+                           double lineCosSubtended) noexcept {
     if (sinAlphaSoft > 0.0) {
         a2 = Saturate(a2 + Pow2(sinAlphaSoft) / (VoH * 3.6 + 0.4));
     }
 
+    double sphereA2 = a2;
     double energy = 1.0;
     if (sinAlpha > 0.0) {
-        const double sphereA2 = a2 + 0.25 * sinAlpha *
-                                         (3.0 * platform::PlatformMath::Sqrt(a2) + sinAlpha) /
-                                         (VoH + 0.001);
+        sphereA2 = NewA2(a2, sinAlpha, VoH);
         energy = a2 / sphereA2;
+    }
+
+    if (lineCosSubtended < 1.0) {
+        const double lineTanAlpha = platform::PlatformMath::Sqrt(
+            (LineEnergyCosBias - lineCosSubtended) / (1.0 + lineCosSubtended));
+        const double lineA2 = NewA2(sphereA2, lineTanAlpha, VoH);
+        energy *= platform::PlatformMath::Sqrt(sphereA2 / math::Max(lineA2, LineEnergyMinA2));
     }
 
     return energy;
@@ -250,7 +304,8 @@ double DistributionInverseGgx(double a2, double NoH) noexcept {
 Vec3d SpecularGgx(double roughness, const Vec3d& specularColor, const Context& context,
                   const AreaLight& area) noexcept {
     double a2 = Pow2(Pow2(roughness));
-    const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft);
+    const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft,
+                                              area.lineCosSubtended);
     const double distribution = DistributionGgx(a2, context.NoH) * energy;
     const double visibility = VisibilitySmithJointApprox(a2, context.NoV, area.NoL);
     return FresnelSchlick(specularColor, context.VoH) * (distribution * visibility);
@@ -353,8 +408,8 @@ Terms ClearCoatTerms(const ReferenceSurface& surface, const Shading& shading, co
     const double fc = Pow5(1.0 - context.VoH);
     const double coatFresnel = fc + (1.0 - fc) * ClearCoatF0;
     double coatA2 = Pow2(coatAlpha);
-    const double coatEnergy =
-        EnergyNormalization(coatA2, context.VoH, coatSinAlpha, area.sinAlphaSoft);
+    const double coatEnergy = EnergyNormalization(coatA2, context.VoH, coatSinAlpha,
+                                                  area.sinAlphaSoft, area.lineCosSubtended);
     const double coatVisibility = VisibilitySmithJointApprox(coatA2, context.NoV, area.NoL);
     const double coatDistribution = DistributionGgx(coatA2, context.NoH) * coatEnergy;
     const double coatSpecular =
@@ -390,7 +445,8 @@ Terms ClearCoatTerms(const ReferenceSurface& surface, const Shading& shading, co
         Lerp(defaultDiffuse, Multiply(transmission, defaultDiffuse) * fresnelCoeff, clearCoat);
 
     double a2 = Pow2(Pow2(shading.roughness));
-    const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft);
+    const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft,
+                                              area.lineCosSubtended);
     const double visibility = VisibilitySmithJointApprox(a2, bottomNoV, area.NoL);
     const double distribution = DistributionGgx(a2, bottomNoH);
     const Vec3d bottomFresnel = FresnelSchlick(shading.f0, bottomVoH);
@@ -408,7 +464,7 @@ Terms SubsurfaceTerms(const ReferenceSurface& surface, const Shading& shading, c
                       const Vec3d& V, const AreaLight& area, double transmittance,
                       const ReferenceLightingInputs& inputs) noexcept {
     Terms terms = DefaultLitTerms(shading, N, V, area);
-    const Vec3d L = area.specularL;
+    const Vec3d L = area.diffuseL;
     const double opacity = surface.opacity;
     const Vec3d color = surface.subsurfaceColor;
     const double inScatter =
@@ -441,7 +497,7 @@ Terms SubsurfaceTerms(const ReferenceSurface& surface, const Shading& shading, c
 Terms TwoSidedTerms(const ReferenceSurface& surface, const Shading& shading, const Vec3d& N,
                     const Vec3d& V, const AreaLight& area) noexcept {
     Terms terms = DefaultLitTerms(shading, N, V, area);
-    const Vec3d L = area.specularL;
+    const Vec3d L = area.diffuseL;
     const double wrapNoL = Saturate((-Dot(N, L) + TwoSidedWrap) / Pow2(1.0 + TwoSidedWrap));
     const double scatter = DistributionGgx(Pow2(TwoSidedScatterAlpha), Saturate(-Dot(V, L)));
     terms.transmission = surface.subsurfaceColor * (area.falloff * wrapNoL * scatter);
@@ -522,9 +578,9 @@ Terms SubsurfaceProfileTerms(const ReferenceSurface& surface, const Shading& sha
         const double opticalDepth =
             (1.0 - encodedOpticalDepth) * render::SubsurfaceMaxTransmissionProfileDistance;
         const Vec3d refractedV = Refract(V, N * -1.0, params.oneOverIor);
-        // UE AreaLight.DiffuseL — 캡슐 길이 0이라 specularL과 같다(셰이더와 같은 단서).
+        // UE AreaLight.DiffuseL이다.
         const double phase =
-            ApproximateHg(Dot(area.specularL * -1.0, refractedV), params.scatteringDistribution);
+            ApproximateHg(Dot(area.diffuseL * -1.0, refractedV), params.scatteringDistribution);
         terms.transmission = TransmissionProfile(surface, opticalDepth) * (area.falloff * phase);
     }
 
@@ -553,10 +609,10 @@ Terms SubsurfaceProfileTerms(const ReferenceSurface& surface, const Shading& sha
     const double averageA2 = Pow2(Pow2(Lerp(roughness0, roughness1, mix)));
     double lobe0A2 = Pow2(Pow2(roughness0));
     double lobe1A2 = Pow2(Pow2(roughness1));
-    const double lobe0Energy =
-        EnergyNormalization(lobe0A2, context.VoH, area.sinAlpha, area.sinAlphaSoft);
-    const double lobe1Energy =
-        EnergyNormalization(lobe1A2, context.VoH, area.sinAlpha, area.sinAlphaSoft);
+    const double lobe0Energy = EnergyNormalization(lobe0A2, context.VoH, area.sinAlpha,
+                                                   area.sinAlphaSoft, area.lineCosSubtended);
+    const double lobe1Energy = EnergyNormalization(lobe1A2, context.VoH, area.sinAlpha,
+                                                   area.sinAlphaSoft, area.lineCosSubtended);
     const double distribution = Lerp(DistributionGgx(lobe0A2, context.NoH) * lobe0Energy,
                                      DistributionGgx(lobe1A2, context.NoH) * lobe1Energy, mix);
     const double visibility = VisibilitySmithJointApprox(averageA2, context.NoV, area.NoL);
@@ -633,7 +689,8 @@ Terms EyeTerms(const ReferenceSurface& surface, const Shading& shading, const Ve
     const double fc = Pow5(1.0 - context.VoH);
     const double fresnel = fc + (1.0 - fc) * f0;
     double a2 = Pow2(Pow2(shading.roughness));
-    const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft);
+    const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft,
+                                              area.lineCosSubtended);
     const double visibility = VisibilitySmithJointApprox(a2, context.NoV, area.NoL);
     const double distribution = DistributionGgx(a2, context.NoH) * energy;
     const double specular = area.falloff * area.NoL * distribution * visibility * fresnel;
@@ -725,7 +782,7 @@ ReferenceLightSplit ReferenceLightContributionSplit(
             ? surface.clearCoatBottomNormal
             : normal;
     const AreaLight area =
-        MakeAreaLight(toLight, light, bxdfNormal, shading.roughness, inverseSquared);
+        MakeAreaLight(toLight, light, bxdfNormal, toCamera, shading.roughness, inverseSquared);
     Terms terms;
     switch (surface.shadingModel) {
     case ShadingModel::ClearCoat:
@@ -746,7 +803,7 @@ ReferenceLightSplit ReferenceLightContributionSplit(
         break;
     case ShadingModel::Hair:
         // UE HairBxDF — 투과 몫만, SSS 그림자를 BSDF 안에서도 읽고 Backlit 입력은 1이다(32.11절).
-        terms.transmission = ReferenceHairShading(surface, area.specularL, toCamera, normal,
+        terms.transmission = ReferenceHairShading(surface, area.diffuseL, toCamera, normal,
                                                   shadow.transmission, 1.0, 0.0) *
                              area.falloff;
         break;
@@ -867,16 +924,18 @@ Vec3d ReferenceHairShading(const ReferenceSurface& surface, const Vec3d& L, cons
         2.0 * sa *
         (ca * cosHalfPhi * platform::PlatformMath::Sqrt(1.0 - sinThetaV * sinThetaV) +
          sa * sinThetaV);
-    const double mpR = ReferenceHairGaussian(width[0] * platform::PlatformMath::Sqrt(2.0) * cosHalfPhi,
-                                             sinThetaL + sinThetaV - shiftR);
+    const double mpR = ReferenceHairGaussian(
+        width[0] * platform::PlatformMath::Sqrt(2.0) * cosHalfPhi, sinThetaL + sinThetaV - shiftR);
     const double npR = 0.25 * cosHalfPhi;
-    const double fpR = ReferenceHairFresnel(platform::PlatformMath::Sqrt(Saturate(0.5 + 0.5 * VoL)));
+    const double fpR =
+        ReferenceHairFresnel(platform::PlatformMath::Sqrt(Saturate(0.5 + 0.5 * VoL)));
     const double r = mpR * npR * fpR * (specular * 2.0) * Lerp(1.0, backlit, Saturate(-VoL));
     Vec3d S(r, r, r);
 
     const double mpTt = ReferenceHairGaussian(width[1], sinThetaL + sinThetaV - alpha[1]);
     const double a = 1.0 / refracted;
-    const double h = cosHalfPhi * (1.0 + a * (HairTransmissionHScale - HairTransmissionHCosPhi * cosPhi));
+    const double h =
+        cosHalfPhi * (1.0 + a * (HairTransmissionHScale - HairTransmissionHCosPhi * cosPhi));
     const double fTt =
         ReferenceHairFresnel(cosThetaD * platform::PlatformMath::Sqrt(Saturate(1.0 - h * h)));
     const double fpTt = Pow2(1.0 - fTt);
@@ -896,12 +955,13 @@ Vec3d ReferenceHairShading(const ReferenceSurface& surface, const Vec3d& L, cons
     // KajiyaKay 다중 산란 근사다.
     const double kajiya = 1.0 - math::Abs(Dot(N, L));
     const Vec3d fakeNormal = (V - N * Dot(V, N)).NormalizedOr(Vec3d(0.0, 0.0, 0.0));
-    const double fakeNoL = Saturate((Dot(fakeNormal, L) + HairKajiyaWrap) / Pow2(1.0 + HairKajiyaWrap));
+    const double fakeNoL =
+        Saturate((Dot(fakeNormal, L) + HairKajiyaWrap) / Pow2(1.0 + HairKajiyaWrap));
     const double scatter = (1.0 / Pi) * Lerp(fakeNoL, kajiya, HairKajiyaBlend) * metallic;
     const double luminance = ReferenceLuminance(baseColor);
     const double inverse = 1.0 / math::Max(luminance, HairKajiyaMinLuminance);
-    const Vec3d tint = shadow < 1.0 ? ReferenceHairPow(baseColor * inverse, 1.0 - shadow)
-                                    : Vec3d(1.0, 1.0, 1.0);
+    const Vec3d tint =
+        shadow < 1.0 ? ReferenceHairPow(baseColor * inverse, 1.0 - shadow) : Vec3d(1.0, 1.0, 1.0);
     const Vec3d root = ReferenceHairPow(baseColor, 0.5);
     S = S + Multiply(root, tint) * scatter;
     return Vec3d(math::Max(S.x, 0.0), math::Max(S.y, 0.0), math::Max(S.z, 0.0));

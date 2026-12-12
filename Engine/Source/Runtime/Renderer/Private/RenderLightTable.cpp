@@ -113,6 +113,11 @@ const char* RenderLightTable::ValidateDesc(const RenderLightDesc& desc) noexcept
         return "directional source angle sine is above one";
     }
 
+    // 캡슐 길이는 local 광원만이다(UE directional proxy의 SourceLength는 0 — 32.14절 RS9e1).
+    if (desc.kind == RenderLightKind::Directional && desc.sourceLength != 0.0f) {
+        return "directional light source length is not zero";
+    }
+
     return nullptr;
 }
 

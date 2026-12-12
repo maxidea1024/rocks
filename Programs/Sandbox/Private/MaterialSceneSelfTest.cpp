@@ -5116,7 +5116,8 @@ static_assert(SubsurfaceTransmissionInstanceCount <= ShadingModelInstanceCount,
 
 // 장면 G 광원이다: directional은 큐브 뒤 위에서 와(광원 쪽 (1, 0.35, 0.45)) 카메라가 보는 면이 뒷면
 // 투과를 받고, 역제곱 point는 카메라 쪽 위에서 정면을 비춘다. shadows면 둘 다 그림자를 만든다.
-render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows) noexcept {
+// capsule이면 point가 캡슐(장면 N — 32.14절 RS9e1)이다.
+render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows, bool capsule) noexcept {
     render::RenderLightDesc desc;
     desc.castShadows = shadows;
     if (index == ShadingModelLightDirectional) {
@@ -5132,6 +5133,11 @@ render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows) noexcept {
         desc.attenuationRadius = 2000.0;
         desc.sourceRadius = 3.0f;
         desc.color = Vec3d(180000.0, 170000.0, 160000.0);
+        if (capsule) {
+            desc.sourceLength = CapsuleSceneSourceLength;
+            desc.tangent =
+                Vec3d(CapsuleSceneTangent[0], CapsuleSceneTangent[1], CapsuleSceneTangent[2]);
+        }
     }
 
     return desc;
@@ -5465,7 +5471,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     out.clearCoatBottomNormal = content.clearCoatBottomNormal;
     out.irisNormal = content.irisNormal;
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
-        out.lights[index] = ShadingModelLight(index, false);
+        out.lights[index] =
+            ShadingModelLight(index, false, out.kind == ShadingModelSceneKind::Capsule);
     }
 
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
@@ -5563,8 +5570,9 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
         lightIds[index] = render::RenderLightId{SlotHandle{index, 1}};
         lightAdds[index] = render::RenderLightAdd{lightIds[index], out.lights[index]};
-        lightUpdates[index] =
-            render::RenderLightUpdate{lightIds[index], ShadingModelLight(index, true)};
+        lightUpdates[index] = render::RenderLightUpdate{
+            lightIds[index],
+            ShadingModelLight(index, true, out.kind == ShadingModelSceneKind::Capsule)};
     }
 
     // 장면 I 투과 프레임(32.6.19절 RS9b2c1·32.7절 RS9b2c2)의 판 instance(큐브 뒤 번호 — 경우마다
@@ -6494,7 +6502,7 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
     render::RenderLightAdd lightAdds[ShadingModelLightCount];
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
         lightAdds[index] = render::RenderLightAdd{render::RenderLightId{SlotHandle{index, 1}},
-                                                  ShadingModelLight(index, false)};
+                                                  ShadingModelLight(index, false, false)};
     }
 
     render::ViewDesc view;
@@ -10574,6 +10582,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, removals, overlapRun);
                 CheckShadingModelOverlap(name, overlapRun, &Check);
+                // 장면 N(장면 G 큐브, point 광원이 캡슐 — 32.14절 RS9e1)이다. 그림자 프레임은
+                // 대조하지 않는다.
+                ShadingModelSceneReadback capsuleRun(allocator);
+                capsuleRun.kind = ShadingModelSceneKind::Capsule;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
+                    false, removals, capsuleRun);
+                CheckCapsuleScene(name, shadingRun, capsuleRun, &Check);
             }
 
             // 장면 I(subsurface profile — GBuffer D 행·문턱·atlas)를 그려 대조한다(32.6.12절

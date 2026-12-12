@@ -241,7 +241,14 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     ThinTranslucent = 5,
     // 장면 M(WaterCube* — 32.13절 RS9d3a).
     Water = 6,
+    // 장면 N(장면 G 큐브, point 광원이 캡슐 — 32.14절 RS9e1).
+    Capsule = 7,
 };
+
+// 장면 N point 광원의 캡슐 길이(cm)와 축이다(장면 G point 광원 — 큐브까지 거리 260–320이라 선이
+// 큐브 두 열(y ±110)을 지나 이루는 각이 크다).
+inline constexpr float CapsuleSceneSourceLength = 400.0f;
+inline constexpr double CapsuleSceneTangent[3] = {0.0, 1.0, 0.0};
 
 // 큐브의 표면 값이다(원본 .rmaterial 상수 — 셰이더 ApplyShadingModelSurfaceRules 뒤와 같다).
 ReferenceSurface ShadingModelCubeSurface(rocks::uint32 cube) noexcept;
@@ -569,6 +576,11 @@ void CheckWaterGBuffer(const char* label, const ShadingModelSceneReadback& run,
 // 표 안 행은 설정 기본값, 표 밖 행은 0)와 bit다.
 void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadback& run,
                                  ShadingModelSceneCheck check) noexcept;
+
+// 장면 N(32.14절 RS9e1 — 장면 G 큐브, point 광원이 캡슐)의 직접광 프레임 두 경로를 CPU 캡슐 식과
+// 대조하고, sphereRun(장면 G — 같은 큐브의 구 광원)과 보이게 다른 픽셀 하한을 본다.
+void CheckCapsuleScene(const char* label, const ShadingModelSceneReadback& sphereRun,
+                       const ShadingModelSceneReadback& run, ShadingModelSceneCheck check) noexcept;
 
 // 장면 G (f)를 대조한다.
 void CheckShadingModelOverlap(const char* label, const ShadingModelOverlapReadback& run,

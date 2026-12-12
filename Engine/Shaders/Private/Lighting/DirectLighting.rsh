@@ -252,23 +252,57 @@ float ForwardSphereHorizonCosWrap(float NoL, float sinAlphaSqr) {
     return NoL;
 }
 
-// UE FAreaLight의 구 광원 몫(캡슐 길이 0 — CreateCapsuleIntegrateLight)이다.
+// UE 캡슐 광원 거리 bias(GetCapsule DistBiasSqr — DeferredLightingCommon.ush:303)다.
+static const float CapsuleDistanceBiasSqr = 1.0;
+
+// UE FAreaLight의 구·선 광원 몫(CapsuleLightIntegrate.ush CreateAreaLight — Docs/Design/Renderer 32.14절 RS9e1)이다.
+// diffuseL은 확산 쪽 대표 방향(선 광원이면 두 끝 방향의 평균), specularL은 반사 쪽 방향(선 광원이면 반사 광선에 가장
+// 가까운 선 위 점), lineCosSubtended는 선이 이루는 각의 cos(선 광원이 아니면 1)이다.
 struct ForwardAreaLight {
     float falloff;
     float NoL;
+    float3 diffuseL;
     float3 specularL;
     float sphereSinAlpha;
     float sphereSinAlphaSoft;
+    float lineCosSubtended;
 };
 
-ForwardAreaLight MakeForwardAreaLight(float3 toLight, ForwardLight light, float3 N, float roughness,
+// UE ClosestPointLineToRay(CapsuleLight.ush:30–40)다.
+float3 CapsuleClosestPointLineToRay(float3 line0, float3 line1, float length, float3 R) {
+    const float3 line01 = line1 - line0;
+    const float A = Pow2(length);
+    const float B = dot(R, line01);
+    const float t = saturate(dot(line0, B * R - line01) / (A - B * B));
+    return line0 + t * line01;
+}
+
+// N은 BxDF 법선, V는 시선이다. directional은 길이가 0이다(렌더러가 0 아닌 길이를 받지 않는다).
+ForwardAreaLight MakeForwardAreaLight(float3 toLight, ForwardLight light, float3 N, float3 V, float roughness,
                                       bool inverseSquared) {
-    // UE GetCapsule: DistBiasSqr 1, 길이 0(캡슐은 RS9).
-    const float distSqr = dot(toLight, toLight);
+    // UE GetCapsule: 두 끝 = ToLight ∓ 0.5 × 길이 × Tangent.
+    const float length = light.sourceLength;
+    const float3 line0 = toLight - 0.5 * length * light.tangent;
+    const float3 line1 = toLight + 0.5 * length * light.tangent;
     ForwardAreaLight area;
-    area.falloff = rcp(distSqr + 1.0);
-    const float3 diffuseL = toLight * rsqrt(distSqr);
-    area.NoL = dot(N, diffuseL);
+    area.lineCosSubtended = 1.0;
+    if (length > 0.0) {
+        // UE LineIrradiance(CapsuleLight.ush:60–72)다.
+        const float invLength0 = rsqrt(dot(line0, line0));
+        const float invLength1 = rsqrt(dot(line1, line1));
+        const float invLength01 = invLength0 * invLength1;
+        area.lineCosSubtended = dot(line0, line1) * invLength01;
+        area.falloff = invLength01 / (area.lineCosSubtended * 0.5 + 0.5 + CapsuleDistanceBiasSqr * invLength01);
+        const float3 diffuseL = 0.5 * (line0 * invLength0 + line1 * invLength1);
+        area.NoL = dot(N, diffuseL);
+        area.diffuseL = normalize(diffuseL);
+    } else {
+        const float distSqr = dot(line0, line0);
+        area.falloff = rcp(distSqr + CapsuleDistanceBiasSqr);
+        area.diffuseL = line0 * rsqrt(distSqr);
+        area.NoL = dot(N, area.diffuseL);
+    }
+
     if (light.sourceRadius > 0.0) {
         const float sinAlphaSqr = saturate(Pow2(light.sourceRadius) * area.falloff);
         area.NoL = ForwardSphereHorizonCosWrap(area.NoL, sinAlphaSqr);
@@ -276,25 +310,47 @@ ForwardAreaLight MakeForwardAreaLight(float3 toLight, ForwardLight light, float3
 
     area.NoL = saturate(area.NoL);
     area.falloff = inverseSquared ? area.falloff : 1.0;
-    const float invDist = rsqrt(distSqr);
-    area.specularL = toLight * invDist;
+    float3 specularToLight = line0;
+    if (length > 0.0) {
+        const float3 R = reflect(-V, N);
+        specularToLight = CapsuleClosestPointLineToRay(line0, line1, length, R);
+    }
+
+    const float invDist = rsqrt(dot(specularToLight, specularToLight));
+    area.specularL = specularToLight * invDist;
     const float a = Pow2(roughness);
     area.sphereSinAlpha = saturate(light.sourceRadius * invDist * (1.0 - a));
     area.sphereSinAlphaSoft = saturate(light.softSourceRadius * invDist);
     return area;
 }
 
-// UE New_a2·EnergyNormalization(선 광원 몫 없음 — RS9)이다.
+// UE New_a2(ShadingModels.ush:122)다.
+float ForwardAreaNewA2(float a2, float sinAlpha, float VoH) {
+    return a2 + 0.25 * sinAlpha * (3.0 * sqrt(a2) + sinAlpha) / (VoH + 0.001);
+}
+
+// UE 선 광원 에너지 정규화의 문턱(EnergyNormalization — 1.0001·1e-5)이다.
+static const float LineEnergyCosBias = 1.0001;
+static const float LineEnergyMinA2 = 1e-5;
+
+// UE EnergyNormalization(ShadingModels.ush:129–160)이다: 부드러운 구 → a2 넓힘, 구 광원·선 광원 에너지 배율.
 float ForwardEnergyNormalization(inout float a2, float VoH, ForwardAreaLight area) {
     if (area.sphereSinAlphaSoft > 0.0) {
         a2 = saturate(a2 + Pow2(area.sphereSinAlphaSoft) / (VoH * 3.6 + 0.4));
     }
 
+    float sphereA2 = a2;
     float energy = 1.0;
     if (area.sphereSinAlpha > 0.0) {
-        const float sphereA2 =
-            a2 + 0.25 * area.sphereSinAlpha * (3.0 * sqrt(a2) + area.sphereSinAlpha) / (VoH + 0.001);
+        sphereA2 = ForwardAreaNewA2(a2, area.sphereSinAlpha, VoH);
         energy = a2 / sphereA2;
+    }
+
+    if (area.lineCosSubtended < 1.0) {
+        const float lineCosTwoAlpha = area.lineCosSubtended;
+        const float lineTanAlpha = sqrt((LineEnergyCosBias - lineCosTwoAlpha) / (1.0 + lineCosTwoAlpha));
+        const float lineA2 = ForwardAreaNewA2(sphereA2, lineTanAlpha, VoH);
+        energy *= sqrt(sphereA2 / max(lineA2, LineEnergyMinA2));
     }
 
     return energy;
@@ -493,8 +549,8 @@ ForwardDirectLightingTerms ForwardClearCoatBxDF(ShadingParameters shading, float
 ForwardDirectLightingTerms ForwardSubsurfaceBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area,
                                                  float transmittance, float gbufferAo) {
     ForwardDirectLightingTerms terms = ForwardDefaultLitTerms(shading, N, V, area);
-    // 확산 L은 반사 L과 같다(캡슐 길이 0 — UE AreaLight.DiffuseL).
-    const float3 L = area.specularL;
+    // UE AreaLight.DiffuseL이다.
+    const float3 L = area.diffuseL;
     const float opacity = shading.opacity;
     const float3 subsurfaceColor = shading.subsurfaceColor;
     const float inScatter = PowPositive(saturate(dot(L, -V)), SubsurfaceInScatterPower) *
@@ -608,9 +664,8 @@ ForwardDirectLightingTerms ForwardSubsurfaceProfileBxDF(ShadingParameters shadin
         const float opticalDepth = (1.0 - encodedOpticalDepth) * SubsurfaceMaxTransmissionProfileDistance;
         const float3 profile = SubsurfaceTransmissionProfile(transmission.row, opticalDepth);
         const float3 refractedV = refract(V, -N, transmission.params.oneOverIor);
-        // UE는 AreaLight.DiffuseL이다. 캡슐 길이 0인 지금은 specularL과 같다(CapsuleLightIntegrate.ush) — 캡슐 광원
-        // 단계에서 ForwardAreaLight에 확산 L을 더할 때 이 자리도 바꾼다.
-        const float phase = ApproximateHg(dot(-area.specularL, refractedV), transmission.params.scatteringDistribution);
+        // UE AreaLight.DiffuseL이다.
+        const float phase = ApproximateHg(dot(-area.diffuseL, refractedV), transmission.params.scatteringDistribution);
         terms.transmission = profile * (area.falloff * phase);
     }
 #endif
@@ -632,7 +687,7 @@ ForwardDirectLightingTerms ForwardSubsurfaceProfileBxDF(ShadingParameters shadin
 // 분포의 투과를 더한다.
 ForwardDirectLightingTerms ForwardTwoSidedBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area) {
     ForwardDirectLightingTerms terms = ForwardDefaultLitTerms(shading, N, V, area);
-    const float3 L = area.specularL;
+    const float3 L = area.diffuseL;
     const float wrapNoL = saturate((-dot(N, L) + TwoSidedWrap) / Pow2(1.0 + TwoSidedWrap));
     const float VoL = dot(V, L);
     const float scatter = ForwardDistributionGgx(Pow2(TwoSidedScatterAlpha), saturate(-VoL));
@@ -1132,7 +1187,7 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     }
 #endif
 
-    const ForwardAreaLight area = MakeForwardAreaLight(toLight, light, bxdfNormal, shading.roughness, inverseSquared);
+    const ForwardAreaLight area = MakeForwardAreaLight(toLight, light, bxdfNormal, V, shading.roughness, inverseSquared);
     // x = 표면 그림자(UE SurfaceShadow), y = SSS 그림자(UE TransmissionShadow·TransmittanceOrOpticalThickness). 수신자
     // bias의 NoL은 위 법선이다(UE 그림자 투영은 GBufferData.WorldNormal).
     const bool transmissionActive = profileTransmission.enabled && light.transmission;
@@ -1160,7 +1215,7 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         // UE HairBxDF(ShadingModels.ush:110–119): 투과 몫만, SSS 그림자(shadow.y)를 받고 Backlit 입력은 1이다.
         terms.diffuse = float3(0.0, 0.0, 0.0);
         terms.specular = float3(0.0, 0.0, 0.0);
-        terms.transmission = area.falloff * HairShading(shading, area.specularL, V, N, shadow.y, 1.0, 0.0);
+        terms.transmission = area.falloff * HairShading(shading, area.diffuseL, V, N, shadow.y, 1.0, 0.0);
     } else {
         terms = ForwardDefaultLitTerms(shading, N, V, area);
     }

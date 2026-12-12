@@ -244,7 +244,6 @@ private:
     bool atmosphereInFlight_ = false;
     bool rectReported_ = false;
     bool planeCaptureReported_ = false;
-    bool capsuleReported_ = false;
     bool multipleSkyReported_ = false;
 };
 
