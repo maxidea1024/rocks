@@ -546,8 +546,10 @@ struct ShadingModelSceneReadback {
     // 장면 R(34.2절 RS10b): 입력 품질 상한(r.SSR.Quality — 0이면 끔)과 마지막 프레임
     // SSR(RGBA16Float)· 깊이(float)·velocity(RG16Float — 있을 때만)·HZB furthest mip 사슬, 직전
     // 프레임 TAA history (RGBA16Float)·크기·preExposure, 마지막 프레임 view
-    // 상수·재투영·preExposure·후처리다.
+    // 상수·재투영·preExposure·후처리다. ssrPostQuality는 Deferred view의 후처리 SSR 품질(UE
+    // ScreenSpaceReflectionQuality — High·Epic 판은 60·80, 34.4절 RS10b2)이다.
     rocks::uint32 ssrCvarQuality = 0;
+    float ssrPostQuality = rocks::render::PostSettings::DefaultScreenSpaceReflectionQuality;
     bool ssrPresent = false;
     bool ssrHistoryPresent = false;
     bool ssrVelocityPresent = false;

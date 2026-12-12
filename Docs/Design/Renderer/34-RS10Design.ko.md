@@ -82,4 +82,10 @@
 - **CPU 참조**: `ComputeScreenSpaceReflectionSetup`(UE `PrevScreenPositionScaleBias`·mask scale·노출 보정)과 `ComputeScreenSpaceReflectionReference`(readback 깊이·GBuffer 해독·HZB mip·history·velocity로 같은 추적 — 같은 IGN·Hammersley·PCG 수).
 - **장면 R**(Sandbox `MaterialSceneScreenSpaceReflections.cpp`): 34.4절 배치, 테스트 머티리얼 `M_SsrMirror`(roughness 0.05). 끈 판(cvar 0)과 Medium(기본)·Low 판을 돌리고, 모호하지 않은 픽셀(맞음 경계에서 깊이·HZB 비교가 허용 안으로 갈리는 픽셀 제외)의 SSR rgba를 CPU와 대조한다. 처음 배치(큐브 셋)는 Low 8 step에서 맞은 픽셀이 167이라 하한 256에 못 미쳐 바닥 끝 뒤 Unlit 벽을 더했다(Medium 564·Low 337).
 - **Sandbox**: 반복 확인용 `--self-test-device=<이름>`(Renderer 22.11절) — 장치 하나 실행(D3D12 renderer self-test 45초).
-- **시험**: `ScreenSpaceReflections_*` 다섯(품질 선택, 품질별 설정, setup 값, 참조의 잘못된 입력 거부, 추적 안 한 픽셀 0), `RendererShaders_*`(타입 93 — `ScreenSpaceReflectionsPixel` Deferred 전용, 품질 조합 넷), self-test 장면 R — 8장치 모두 어긋남 0(처음 배치), 벽을 더한 배치는 D3D12에서 PASS(Medium 564·Low 337, 끈 판과 다른 픽셀 = 맞은 픽셀, SSR 0 픽셀은 끈 판과 byte 같음).
+- **시험(RS10b)**: `ScreenSpaceReflections_*` 다섯(품질 선택, 품질별 설정, setup 값, 참조의 잘못된 입력 거부, 추적 안 한 픽셀 0), `RendererShaders_*`(타입 93 — `ScreenSpaceReflectionsPixel` Deferred 전용, 품질 조합 넷), self-test 장면 R — 8장치 모두 어긋남 0(처음 배치), 벽을 더한 배치는 D3D12에서 PASS(Medium 564·Low 337, 끈 판과 다른 픽셀 = 맞은 픽셀, SSR 0 픽셀은 끈 판과 byte 같음).
+
+**RS10b2(2026-12-13, 개정 283).**
+
+- **장면 R 판 넷**: (품질 상한, 후처리 품질) = (3, 50) Medium·(1, 50) Low·(3, 60) High·(4, 80) Epic(readback `ssrPostQuality` — Deferred view 후처리 칸). High·Epic에서 거울 판(0.05)은 거울 접기(24 step·1 ray), Medium fade 밖 판(0.45)은 fade 0.5로 여러 ray GGX를 걷는다.
+- **합성 대조**: `ShadingModelIndirectTerm`(장면 G 간접광 CPU 항)에 SSR 입력을 더했다(셰이더 `DeferredSkyLightingSurface`와 같은 식 — SSR 위, 시작 알파 (1 − a) × specular occlusion, ClearCoat 바닥층은 SSR × (1 − coat)·윗층 SSR × F, SSR 0이면 전과 같다). `CheckScreenSpaceReflectionComposite`가 간접광 프레임의 Deferred 장면 색을 읽은 GBuffer 표면 + 같은 프레임 GPU SSR readback의 CPU 합성과 대조한다(끈 판은 SSR 0, Unlit 큐브·벽 제외, SSR이 합성 색을 허용 두 배보다 바꾼 픽셀 ≥ 128).
+- **시험**: self-test 장면 R — D3D12·D3D11·OpenGL ES·Vulkan(셰이더 형식 넷)에서 판 넷 SSR 어긋남 0(High 맞음 1600·경계 673, Epic 맞음 1416·경계 1670·끈 판과 다른 픽셀 2846), 합성 대조 판마다 8006픽셀 어긋남 0(SSR이 바꾼 픽셀 Low 289·Medium 497·High 955·Epic 1038). 소프트웨어 장치(WARP·lavapipe)와 GL core는 같은 셰이더 형식이라 돌리지 않았다.

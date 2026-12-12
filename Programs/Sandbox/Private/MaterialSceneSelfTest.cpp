@@ -5994,6 +5994,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     // 장면 R은 Deferred view에 TAA를 켠다(SSR이 이전 프레임 history를 추적한다 — UE와 같다).
     if (out.kind == ShadingModelSceneKind::ScreenSpaceReflections) {
         views[ShadingModelDeferredView].post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+        views[ShadingModelDeferredView].post.screenSpaceReflectionQuality = out.ssrPostQuality;
     }
     views[ShadingModelLoneView] = views[ShadingModelDeferredView];
     views[ShadingModelLoneView].id = render::ViewId{SlotHandle{ShadingModelLoneView, 1}};
@@ -9530,7 +9531,8 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
                                        const Vec4d (&packed)[render::SkyIrradianceElementCount],
                                        Span<const uint8> gf, const ReferenceSurface& surface,
                                        const Vec3d& normal, const Vec3d& v, double gbufferAo,
-                                       bool deferred) noexcept {
+                                       bool deferred,
+                                       const Vec4d& ssr = Vec4d(0.0, 0.0, 0.0, 0.0)) noexcept {
     IndirectTerms terms;
     // Hair(32.11절 RS9c — 셰이더 SkyLighting Hair 갈래): sky 확산 색은 EvaluateEnvHair, SH 조회
     // 방향은 그 가상 반사 방향이고 반사는 없다. Deferred 확산은 min(GBuffer AO, 화면 AO 1)이다.
@@ -9638,7 +9640,16 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
             0.0, 1.0);
     }
 
-    const Vec3d bottom = sample(reflection, roughness) * occlusion;
+    // screen-space 반사(34.2절 RS10b — Deferred만, ssr rgb는 preExposure 곱·a는 맞음 비율)가 위,
+    // capture·sky가 (1 − a) 아래다. ClearCoat 바닥층은 SSR × (1 − coat), 시작 알파는 (1 − a)와 1을
+    // coat로 섞는다(셰이더 DeferredSkyLightingSurface, UE CompositeReflections).
+    const Vec3d ssrColor =
+        deferred ? Vec3d(ssr.x, ssr.y, ssr.z) * (1.0 / run.view.preExposure) : Vec3d(0.0, 0.0, 0.0);
+    const double ssrHit = deferred ? ssr.w : 0.0;
+    const double bottomCoat = clearCoat ? surface.customData0 : 0.0;
+    const double bottomStart = ((1.0 - ssrHit) + ssrHit * bottomCoat) * occlusion;
+    const Vec3d bottom =
+        ssrColor * (1.0 - bottomCoat) + sample(reflection, roughness) * bottomStart;
     const auto scaleBias = [&](double sampleRoughness, double& a, double& b) noexcept {
         if (deferred) {
             SkyEnvBrdfScaleBias(gf, run.preintegratedGfFormat, sampleRoughness, noV, a, b);
@@ -9659,7 +9670,8 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
         scaleBias(coatRoughness, coatA, coatB);
         const double coatF90 = math::Clamp(SkyLightF90Scale * IndirectClearCoatF0, 0.0, 1.0);
         const double fresnel = (IndirectClearCoatF0 * coatA + coatF90 * coatB) * coat;
-        terms.top = sample(mirror, coatRoughness) * (fresnel * occlusion);
+        terms.top = ssrColor * fresnel +
+                    sample(mirror, coatRoughness) * (fresnel * (1.0 - ssrHit) * occlusion);
         const double bottomF90 = f90 * (1.0 - coat);
         specularTerm =
             Multiply(bottom, specularColor * a + Vec3d(bottomF90, bottomF90, bottomF90) * b) *
@@ -10064,6 +10076,168 @@ void CheckThinTranslucentIndirect(const char* label, const ShadingModelSceneRead
           "cubes");
     Check(mismatches[0] == 0 && mismatches[1] == 0,
           "scene L ThinTranslucent sky lighting matches the CPU add and transmittance");
+}
+
+// 장면 R 반사 합성 대조(34.4절 RS10b2)에서 SSR이 합성 색을 허용 두 배보다 바꾼 픽셀 하한이다.
+constexpr uint32 SsrCompositeMinimumPixels = 128;
+
+// 장면 R 반사 합성 대조(34.4절 RS10b2)다: 간접광 프레임(광원 없음, sky light)의 Deferred 장면 색이
+// 읽은 GBuffer 표면의 CPU sky 항(ShadingModelIndirectTerm)에 같은 프레임의 GPU SSR readback을
+// 합성한 값(SSR 위 → sky (1 − a) 아래, specular occlusion은 아래에만)과 같다. 끈 판은 SSR 0이다.
+// Unlit 큐브·벽은 반사 pass가 건너뛴다.
+void CheckScreenSpaceReflectionComposite(const char* label, const ShadingModelSceneReadback& on,
+                                         const ShadingModelSceneReadback& off,
+                                         Allocator& allocator) noexcept {
+    const usize pixelCount = static_cast<usize>(on.size.x) * on.size.y;
+    const auto runReady = [&](const ShadingModelSceneReadback& run) noexcept {
+        return run.present && run.size == on.size && run.pixels.Size() == pixelCount &&
+               run.indirectDeferred.Size() == pixelCount * 8 &&
+               run.indirectGbufferA.Size() == pixelCount * 4 &&
+               run.indirectGbufferB.Size() == pixelCount * 4 &&
+               run.indirectGbufferC.Size() == pixelCount * 4 && !run.skyCube.IsEmpty() &&
+               run.skyIrradiance.Size() == render::SkyIrradianceElementCount * 4 * sizeof(float);
+    };
+    const bool ready = runReady(on) && runReady(off) && on.ssr.Size() == pixelCount * 8;
+    Check(ready, "scene R indirect frame, its GBuffer, SSR and the sky capture read back");
+    if (!ready) {
+        return;
+    }
+
+    Array<uint8> gf(allocator);
+    if (!gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight *
+                      graphics::GetPixelFormatInfo(on.preintegratedGfFormat).blockBytes) ||
+        !render::BuildPreintegratedGf(on.preintegratedGfFormat, gf.View())) {
+        Check(false, "the PreintegratedGF table builds");
+        return;
+    }
+
+    uint32 compared[2] = {};
+    uint32 mismatches[2] = {};
+    uint32 ssrVisible = 0;
+    const ShadingModelSceneReadback* runs[2] = {&off, &on};
+    for (uint32 which = 0; which < 2; ++which) {
+        const ShadingModelSceneReadback& run = *runs[which];
+        Vec4d packed[render::SkyIrradianceElementCount];
+        for (uint32 index = 0; index < render::SkyIrradianceElementCount; ++index) {
+            float values[4];
+            platform::MemoryCopy(values, run.skyIrradiance.Data() + index * sizeof(values),
+                                 sizeof(values));
+            packed[index] = Vec4d(values[0], values[1], values[2], values[3]);
+        }
+
+        const double preExposure = run.view.preExposure;
+        const int32 width = run.size.x;
+        for (int32 y = 1; y + 1 < run.size.y; ++y) {
+            for (int32 x = 1; x + 1 < width; ++x) {
+                const usize index = static_cast<usize>(y) * width + x;
+                const ShadingModelPixel& pixel = run.pixels[index];
+                if (pixel.id == ShadingModelSceneMiss) {
+                    continue;
+                }
+
+                bool interior = true;
+                for (int32 dy = -1; dy <= 1; ++dy) {
+                    for (int32 dx = -1; dx <= 1; ++dx) {
+                        interior = interior && run.pixels[index + dy * width + dx].id == pixel.id;
+                    }
+                }
+
+                const uint32 instance = pixel.id / 8;
+                if (!interior || instance >= ScreenSpaceReflectionInstanceCount) {
+                    continue;
+                }
+
+                const TestMaterial material = ScreenSpaceReflectionInstances[instance].material;
+                if (material == TestMaterial::UnlitConstant) {
+                    continue;
+                }
+
+                render::GBufferTexels texels;
+                platform::MemoryCopy(&texels.a, run.indirectGbufferA.Data() + index * 4, 4);
+                platform::MemoryCopy(texels.b, run.indirectGbufferB.Data() + index * 4, 4);
+                platform::MemoryCopy(texels.c, run.indirectGbufferC.Data() + index * 4, 4);
+                if (!run.indirectGbufferD.IsEmpty()) {
+                    platform::MemoryCopy(texels.d, run.indirectGbufferD.Data() + index * 4, 4);
+                }
+
+                const render::GBufferSurface stored =
+                    render::DecodeGBuffer(texels, {run.clearCoatBottomNormal, run.irisNormal});
+                ReferenceSurface surface;
+                surface.shadingModel = static_cast<ShadingModel>(stored.shadingModel);
+                surface.baseColor =
+                    Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
+                surface.metallic = stored.metallic;
+                surface.specular = stored.specular;
+                surface.roughness = stored.roughness;
+                surface.customData0 = stored.customData0;
+                surface.customData1 = stored.customData1;
+                const Vec3d normal(stored.normal.x, stored.normal.y, stored.normal.z);
+                Vec4d ssr(0.0, 0.0, 0.0, 0.0);
+                if (which == 1) {
+                    double channels[4] = {};
+                    for (uint32 channel = 0; channel < 4; ++channel) {
+                        uint16 half = 0;
+                        platform::MemoryCopy(&half, on.ssr.Data() + (index * 4 + channel) * 2, 2);
+                        channels[channel] = platform::PlatformMath::HalfToFloat(half);
+                    }
+
+                    ssr = Vec4d(channels[0], channels[1], channels[2], channels[3]);
+                }
+
+                const IndirectTerms terms =
+                    ShadingModelIndirectTerm(run, packed, gf.View(), surface, normal,
+                                             pixel.toCamera, stored.ambientOcclusion, true, ssr);
+                if (!terms.valid) {
+                    continue;
+                }
+
+                const float* emissive = ConstantEmissive[static_cast<uint32>(material)];
+                const Vec3d expected =
+                    (terms.total + Vec3d(emissive[0], emissive[1], emissive[2])) * preExposure;
+                const Vec3d actual = ShadingModelColorAt(run.indirectDeferred, index);
+                bool same = true;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    same = same && math::Abs(actual[channel] - expected[channel]) <=
+                                       SkyLightAbsoluteTolerance +
+                                           SkyLightRelativeTolerance * math::Abs(expected[channel]);
+                }
+
+                ++compared[which];
+                if (which == 1) {
+                    const IndirectTerms without =
+                        ShadingModelIndirectTerm(run, packed, gf.View(), surface, normal,
+                                                 pixel.toCamera, stored.ambientOcclusion, true);
+                    const Vec3d delta = terms.total - without.total;
+                    ssrVisible += without.valid && LargestChannel(Vec3d(math::Abs(delta.x),
+                                                                        math::Abs(delta.y),
+                                                                        math::Abs(delta.z))) *
+                                                           preExposure >
+                                                       2.0 * SkyLightAbsoluteTolerance
+                                      ? 1u
+                                      : 0u;
+                }
+
+                if (!same && mismatches[which]++ < 3) {
+                    printf("    %s scene R composite %s (%d, %d) instance %u = (%.5f, %.5f, %.5f), "
+                           "CPU (%.5f, %.5f, %.5f), SSR (%.5f, %.5f, %.5f, %.5f)\n",
+                           label, which == 0 ? "off" : "on", x, y, instance, actual.x, actual.y,
+                           actual.z, expected.x, expected.y, expected.z, ssr.x, ssr.y, ssr.z,
+                           ssr.w);
+                }
+            }
+        }
+    }
+
+    printf(
+        "    %s scene R composite quality %u: compared %u/%u, mismatches %u/%u, SSR visible %u\n",
+        label, on.ssrCvarQuality, compared[0], compared[1], mismatches[0], mismatches[1],
+        ssrVisible);
+    Check(compared[0] >= IndirectMinimumCubePixels && compared[1] >= IndirectMinimumCubePixels,
+          "scene R composite compares the lit floors");
+    Check(mismatches[0] == 0 && mismatches[1] == 0,
+          "scene R reflection pass composites SSR over the sky like the CPU");
+    Check(ssrVisible >= SsrCompositeMinimumPixels,
+          "scene R SSR visibly changes the composited reflection");
 }
 
 void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadback& run,
@@ -11155,8 +11329,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         }
                     }
 
-                    // 장면 R(screen-space 반사 — 34.2절 RS10b): 품질 상한 3(기본 — Medium
-                    // 거울)·1(Low)과 끈 비교 판이다.
+                    // 장면 R(screen-space 반사 — 34.2절 RS10b·RS10b2): 끈 비교 판과 (품질 상한,
+                    // 후처리 품질) = (3, 50) Medium 거울(기본)·(1, 50) Low·(3, 60) High·(4, 80)
+                    // Epic(여러 ray GGX)이다.
                     if (content.materials[static_cast<uint32>(TestMaterial::SsrMirror)] !=
                         nullptr) {
                         ShadingModelSceneReadback ssrOff(allocator);
@@ -11169,12 +11344,23 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                             Span<const SceneInstance>(ScreenSpaceReflectionInstances,
                                                       ScreenSpaceReflectionInstanceCount),
                             false, false, removals, ssrOff);
-                        const uint32 qualities[] = {render::DefaultScreenSpaceReflectionQuality,
-                                                    1u};
-                        for (const uint32 quality : qualities) {
+                        struct SsrSceneRun {
+                            uint32 cvar;
+                            float post;
+                        };
+                        constexpr float DefaultPost =
+                            render::PostSettings::DefaultScreenSpaceReflectionQuality;
+                        const SsrSceneRun runs[] = {
+                            {render::DefaultScreenSpaceReflectionQuality, DefaultPost},
+                            {1u, DefaultPost},
+                            {3u, render::ScreenSpaceReflectionHighThreshold},
+                            {render::MaxScreenSpaceReflectionQuality,
+                             render::ScreenSpaceReflectionEpicThreshold}};
+                        for (const SsrSceneRun& run : runs) {
                             ShadingModelSceneReadback ssrOn(allocator);
                             ssrOn.kind = ShadingModelSceneKind::ScreenSpaceReflections;
-                            ssrOn.ssrCvarQuality = quality;
+                            ssrOn.ssrCvarQuality = run.cvar;
+                            ssrOn.ssrPostQuality = run.post;
                             RunShadingModelScene(
                                 device, allocator, handles, *resources.Shaders(),
                                 *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
@@ -11183,6 +11369,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                                           ScreenSpaceReflectionInstanceCount),
                                 false, false, removals, ssrOn);
                             CheckScreenSpaceReflectionScene(name, ssrOn, ssrOff, allocator, &Check);
+                            CheckScreenSpaceReflectionComposite(name, ssrOn, ssrOff, allocator);
                         }
                     }
                 }
