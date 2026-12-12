@@ -1630,6 +1630,7 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
             Emit(TransactionEventKind::HistoryChanged, 0, {});
         }
 
+        ResetIfRequested();
         return Result<void>::Success();
     }
 
@@ -1638,6 +1639,7 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
     (void)DropNoEffect();
     Emit(TransactionEventKind::Finalized, id, transaction.Title());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
+    ResetIfRequested();
     return Result<void>::Success();
 }
 
@@ -1721,6 +1723,7 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
         Emit(TransactionEventKind::Finalized, kept, closed.Title(), revived.View(), removed.View(),
              contentApplied_, {}, closed.packages_.View());
         Emit(TransactionEventKind::HistoryChanged, 0, {});
+        ResetIfRequested();
         return Result<TransactionOutcome>::Success(applied);
     }
 
@@ -1735,6 +1738,7 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
         RefreshAllPins();
     }
 
+    ResetIfRequested();
     return Result<TransactionOutcome>::Success(applied);
 }
 
@@ -2187,6 +2191,7 @@ Result<TransactionOutcome> TransactionHistory::Undo() noexcept {
     Emit(TransactionEventKind::UndoApplied, transaction.Id(), transaction.Title(), revived.View(),
          removed.View(), contentApplied_, {}, transaction.packages_.View());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
+    ResetIfRequested();
     return Result<TransactionOutcome>::Success(applied.Value());
 }
 
@@ -2208,6 +2213,7 @@ Result<TransactionOutcome> TransactionHistory::Redo() noexcept {
     Emit(TransactionEventKind::RedoApplied, transaction.Id(), transaction.Title(), revived.View(),
          removed.View(), contentApplied_, {}, transaction.packages_.View());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
+    ResetIfRequested();
     return Result<TransactionOutcome>::Success(applied.Value());
 }
 
@@ -2221,8 +2227,27 @@ Result<void> TransactionHistory::Reset() noexcept {
     transactions_.Clear();
     undone_ = 0;
     barriers_.Clear();
+    resetRequested_ = false;
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     return Result<void>::Success();
+}
+
+void TransactionHistory::RequestReset() noexcept {
+    resetRequested_ = true;
+    ResetIfRequested();
+}
+
+void TransactionHistory::ResetIfRequested() noexcept {
+    if (!resetRequested_ || !CheckIdle()) {
+        return;
+    }
+
+    if (auto reset = Reset(); !reset) {
+        Log::Warning(LogEditorBackend,
+                     "A requested transaction history reset failed ({Error}); it is retried when "
+                     "the history is idle again",
+                     ErrorCodeName(reset.Error()));
+    }
 }
 
 Result<void> TransactionHistory::DetachSelection(const SelectionSet& selection) noexcept {

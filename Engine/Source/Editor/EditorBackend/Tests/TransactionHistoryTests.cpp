@@ -735,6 +735,67 @@ TEST(Transaction_BudgetAndBarriers) {
     CHECK(history.UndoCount() == 2 && history.BoxCount() == 4);
 }
 
+namespace {
+
+// UndoApplied 통지 안에서 기록부 비우기를 예약한다(발행 중이라 바로 비우지 못한다).
+class ResetOnUndo final : public TransactionListener {
+public:
+    void OnTransactionEvent(const TransactionEvent& event) noexcept override {
+        if (event.kind == TransactionEventKind::UndoApplied) {
+            history->RequestReset();
+            requestedDuringEvent = history->ResetRequested();
+        }
+    }
+
+    TransactionHistory* history = nullptr;
+    bool requestedDuringEvent = false;
+};
+
+} // namespace
+
+// 비우기 예약(RequestReset): 쉬고 있으면 바로 비우고, 열린 Transaction 동안이면 Cancel·End로 쉬게
+// 될 때, undo 통지 안이면 Undo가 끝날 때 비운다.
+TEST(Transaction_RequestedResetWaitsForIdle) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto a = fixture.Make(0);
+    const ObjectHandle objects[] = {a.Handle()};
+    TransactionHistory& history = fixture.History();
+    const auto record = [&](int64 value) noexcept {
+        TransactionScope scope(history, "Step");
+        return static_cast<bool>(fixture.SetLevel(objects, value));
+    };
+
+    REQUIRE(record(1) && record(2));
+    history.RequestReset();
+    CHECK(history.UndoCount() == 0 && !history.ResetRequested());
+
+    REQUIRE(record(3));
+    REQUIRE(history.Begin("Open"));
+    REQUIRE(fixture.SetLevel(objects, 4));
+    history.RequestReset();
+    CHECK(history.ResetRequested());
+    REQUIRE(history.Cancel(history.OpenId()));
+    CHECK(fixture.Level(objects[0]) == 3);
+    CHECK(history.UndoCount() == 0 && !history.ResetRequested());
+
+    REQUIRE(history.Begin("Open"));
+    REQUIRE(fixture.SetLevel(objects, 5));
+    history.RequestReset();
+    REQUIRE(history.End(history.OpenId()));
+    CHECK(history.UndoCount() == 0 && !history.ResetRequested());
+
+    REQUIRE(record(6) && record(7));
+    ResetOnUndo probe;
+    probe.history = &history;
+    REQUIRE(history.AddListener(probe));
+    REQUIRE(history.Undo());
+    history.RemoveListener(probe);
+    CHECK(probe.requestedDuringEvent && !history.ResetRequested());
+    CHECK(history.UndoCount() == 0 && history.RedoCount() == 0 && fixture.Level(objects[0]) == 6);
+}
+
 // 통지 순서: Started → Finalized → HistoryChanged, 빈 Transaction은 Canceled, undo는 UndoApplied →
 // HistoryChanged, Cancel은 Canceled → HistoryChanged. 관찰자 목록이 Registry에서 떼이면 undo가
 // NotReady다.

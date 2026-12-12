@@ -202,13 +202,15 @@ Strata ST4f와 같은 단계다([Rocks Strata](../RocksStrata/09-Milestones.ko.m
 - `GraphEditing`을 세션이 남은 채 부수면 기록부를 비운 뒤 부순다(셸 종료 순서). 기록부가 적용·통지 중이라 비울 수 없으면 Fatal이다(단계가 부서진 세션을 가리키게 된다).
 - `Open(DocumentId, ObjectHandle object, const GraphBinding&) → GraphEditSession*`
   - 같은 키의 세션이 있으면 그것을 돌려준다(binding이 다르면 `InvalidArgument`).
-  - 거부: 문서 없음 `NotFound`, 에셋 문서가 아님 `Unsupported`, 객체가 그 문서의 것이 아님·타입이 다름·Name pool이 다름 `InvalidArgument`, 소유 스레드가 아님 `WrongThread`, 기록부가 쉬지 않음(`CheckIdle` — 열린 Transaction·적용·통지 중) `Busy`, 인코딩 고정 중 `Busy`.
+  - 거부: 문서 없음 `NotFound`, 에셋 문서가 아님·다른 `AssetEditing`(기록부)의 문서 `Unsupported`, 등록표 변경 반영 중 `Busy`, 객체가 그 문서의 것이 아님·타입이 다름·Name pool이 다름 `InvalidArgument`, 소유 스레드가 아님 `WrongThread`, 기록부가 쉬지 않음(`CheckIdle` — 열린 Transaction·적용·통지 중) `Busy`, 인코딩 고정 중 `Busy`.
   - 만들 때 `ResolveForWrite`로 객체를 잡고 `GraphMutator`를 세운다(`Initialize`). 문서가 불변식을 어기면 그 오류를 그대로 돌려준다.
   - 이어서 `Migrate`를 부른다(10.1절). UE처럼 열기만으로 dirty로 하지 않는다. 옮긴 결과는 다음 저장 때 함께 쓰이고, 저장하지 않으면 다음에 다시 옮긴다(쿠커도 같은 migration을 한다 — 8.4절). 옮긴 노드가 있으면 내용이 바뀐 것이므로 `NoteUnrecorded`로 revision을 올리고(패키지 없음 — 집합의 문서 모두가 자기 것으로 본다), 옮긴 수를 Display 로그로 남긴다. 옮기지 못한 노드는 Warning이다.
 - 객체 저장소는 객체가 살아 있는 동안 옮겨지지 않는다(Registry 계약). 패키지가 객체를 쥐므로 mutator가 필드 참조를 세션 수명 동안 쥔다. mutator를 쓰는 모든 호출은 `Hold()`(`ResolveForWrite`)로 객체를 잡은 동안만 한다(인코딩 고정 중이면 `Busy` — 저장과 겹치지 않는다. 변경 표지 `MutationStamp`가 오른다). `Hold`는 필드 주소가 처음과 같은지도 본다 — 다르면 계약 위반이라 Error 로그를 남기고 세션을 `DependencyFailed`로 둔다.
 - 읽기는 `Read() → GraphSessionRead`다. 객체를 읽기로 잡은 채 `Document()`·`Layout()`·`View()`를 준다(소유 스레드, 그 값이 사는 동안). 화면이 매 프레임 읽는다.
 - 통지: 세션이 mutator의 구독자가 되어 `GraphEditListener::OnGraphEdited(const GraphEditSession&, const GraphChangeBatch&)`로 다시 보낸다. 세션이 `AssetId`·객체를 알려 주므로 NG1이 미룬 "통지 묶음의 AssetId"는 이것으로 대신한다. undo·redo·취소도 같은 길로 원인 `Undo`·`Redo`·`Cancel` 묶음이 나간다. 편집 통지는 기록(`StepRecorded`)보다 먼저 나가므로 콜백 안에서 읽는 문서 revision은 옛 값이다.
-- **등록표 변경.** `GraphEditing`은 세션이 쓰는 등록표마다 `NodeTypeRegistryListener`를 건다. 통지가 오면 그 등록표 세션마다 `RefreshNodeTypes`를 부른다(10.1절 — NG4 lane 몫). 재등록은 mutator undo 이력을 낡게 하므로 그 세션의 기록부를 `Reset`한다(STD27과 같은 정책 — UE도 다시 읽기 때 Transaction 버퍼를 비운다). 기록부가 쉬지 않으면 미뤘다가 다음 `GraphCommands` 호출·`Open` 앞에서 비운다(Warning 로그). 그동안 세션은 낡은 이력 표지(`historyStale`)를 세우고, 낡은 단계는 `CheckApply`가 쓰기 전에 거부한다(아래). 비우면 표지를 내린다. `RefreshNodeTypes`가 mutator를 `DependencyFailed`로 두면(검사 실패·할당 실패) 그 세션의 명령은 `Rejected`·`DocumentRule`·`DependencyFailed`이고 기록부도 비운다. 패키지를 다시 열면 풀린다.
+- **등록표 변경.** `GraphEditing`은 세션이 쓰는 등록표마다 `NodeTypeRegistryListener`를 건다. 통지가 오면 그 등록표 세션마다 `RefreshNodeTypes`를 부른다(10.1절 — NG4 lane 몫). 재등록은 mutator undo 이력을 낡게 하므로 세션 이력 세대(`HistoryEpoch`)를 올리고 기록부 비우기를 예약한다(`TransactionHistory::RequestReset` — 쉬고 있으면 바로, 아니면 End·Cancel·Undo·Redo가 끝나 쉬게 될 때 기록부가 스스로 비운다. STD27과 같은 정책 — UE도 다시 읽기 때 Transaction 버퍼를 비운다. 미룰 때 Warning 로그). 그동안 세대가 다른(변경 전에 기록한) 단계는 `CheckApply`가 쓰기 전에 거부하고, 변경 뒤에 기록한 단계는 막지 않는다(아래). 도메인은 세션 `Start`에서 읽어 두고 그 도메인 종류가 목록에 있을 때만 객체를 잡는다. 반영은 문서 바이트를 바꾸지 않으므로 읽기 잡기(`Read`)로 한다 — 인코딩 고정과 겹쳐도 된다.
+- **고장.** 세션이 고장이 되는 경우: `RefreshNodeTypes` 실패(검사·할당 — mutator `DependencyFailed`), bracket·통지 중 미룬 반영이 확정·취소 때 실패(`GraphMutator::IsBroken`로 보고 세션에 옮긴다), 반영할 객체를 읽지 못함, 필드 주소가 바뀜. 고장이 되면 Error 로그를 한 번 남기고 기록부 비우기를 예약한다(그 세션 단계가 공유 기록부의 undo를 막지 않게). 명령은 `Rejected`·`DocumentRule`·`DependencyFailed`다. 패키지를 다시 열면 풀린다.
+- **재진입.** 세션 통지 콜백 안에서 같은 세션에 넣은 그래프 명령은 `Busy`다 — 바깥 patch가 기록되기 전에 안쪽 patch가 먼저 기록되면 기록부 순서가 mutator LIFO와 어긋나 undo가 영구히 `StaleHandle`이 된다. 확정 통지 동안에도 배타 표지가 서 있어 다른 명령이 `Busy`다(아래 Commit). 등록표 변경 반영 중(그 통지 콜백 포함) `Open`은 `Busy`다(세션 표를 도는 중). 세션 통지 콜백 안에서 그 세션의 패키지를 닫으면 계약 위반이다(Fatal).
 
 **명령 `GraphCommands`.** `EditCommands`·`WorldCommands`와 같은 모양이다(18.5절 `CommandHeader`·`CommandResult`, 18.6절 검사 순서). 대상은 `header.document` 패키지의 `object` 세션이다.
 
@@ -229,7 +231,7 @@ Strata ST4f와 같은 단계다([Rocks Strata](../RocksStrata/09-Milestones.ko.m
 - **배타 bracket.** 기록부에 배타 상호작용 표지(`TransactionHistory::BeginExclusiveInteraction`·`EndExclusiveInteraction`)를 둔다. 표지가 서 있으면 `CheckCommandEntry`·`CheckStructuralEntry`·`CheckIdle`이 `Busy`다 — 같은 기록부를 쓰는 모든 문서의 명령·저장·닫기·자동 저장이 bracket 동안 거부된다(값 끌기가 Registry 진입을 막는 것과 같은 범위). 문서의 끌기 수도 센다(`AdjustOpenDrags(+1)` — 문서 닫기·저장이 `Busy`).
   - Begin: 위 검사 뒤 `history.Begin(title)`, `mutator.BeginInteraction`, 표지와 끌기 수를 세운다.
   - Update: 머리의 `transactionId`가 열린 bracket의 것이 아니면 `TransactionMismatch`, 객체 쓰기 잡기가 안 되면 `Rejected`·`Busy`. 검증 실패는 `Rejected`이고 bracket은 열린 채 남는다.
-  - Commit: 표지를 내리고 `ReserveStructural(1)`을 먼저 한다. 실패하면 표지를 다시 세우고 bracket을 연 채 `Failed`다(값 끌기 `CommitInteractive`와 같다). 그다음 `EndInteraction`의 patch를 기록하고(빈 patch면 기록 없이 칸을 돌려놓는다) 범위를 `End`로 닫고 끌기 수를 내린다.
+  - Commit: 표지를 잠깐 내리고 `ReserveStructural(1)`을 먼저 한 뒤 표지를 다시 세운다(확정 통지 콜백 안의 다른 명령도 `Busy` — 확보한 칸의 기록은 진입 검사를 다시 하지 않는다). 확보가 실패하면 bracket을 연 채 `Failed`다(값 끌기 `CommitInteractive`와 같다). 그다음 `Hold`로 객체를 잡고 `EndInteraction`을 부르고(잡지 못하면 칸을 돌려놓고 `Rejected`·`Busy`, bracket은 열린 채), patch를 기록하고(빈 patch면 기록 없이 칸을 돌려놓는다) 표지·끌기 수를 내리고 범위를 `End`로 닫는다.
   - Cancel: `CancelInteraction`으로 되돌린 뒤 범위를 `End`로 닫는다(`history.Cancel`은 바깥 묶음까지 취소하므로 쓰지 않는다 — 값 끌기 `CancelInteractive`와 같다). 표지·끌기 수를 내린다. 통지 할당 실패로 취소가 실패하면 bracket이 열린 채 `Failed`다.
 - **revision.** 기록(`StepRecorded`)과 적용(undo·redo·Cancel)이 문서 revision을 올린다(18.3절). bracket 동안의 Update는 revision을 올리지 않고 확정 때 한 번 오른다. bracket 동안 다른 명령은 모두 거부되므로 낡은 revision으로 쓰는 일이 없다. 값 끌기(`UpdateInteractive`)가 갱신마다 오르는 것과 다르다 — 화면은 revision이 아니라 그래프 통지로 갱신한다.
 - **출처.** mutator의 `source`는 EditorBackend 하나(상수)다. 출처 구분(User·Script·Remote)은 `CommandHeader::origin`이 맡는다(`CheckDocument`의 `NotPermitted`).
@@ -237,7 +239,7 @@ Strata ST4f와 같은 단계다([Rocks Strata](../RocksStrata/09-Milestones.ko.m
 **구조 단계 `GraphPatchStep`(비공개).** `StructuralStep` 구현이다.
 - 세션과 patch를 쥔다. `Apply(toRedoSide)`: undo 방향(참)이면 아직 되돌리지 않았을 때 `mutator.Undo`, redo 방향이면 되돌린 상태일 때 `mutator.Redo`다. 이미 그 쪽이면 아무것도 하지 않는다(같은 방향 재호출 규칙). 적용은 `ResolveForWrite`로 객체를 잡은 동안 한다.
 - `AppendChanged`는 마지막 Apply가 문서를 바꿨으면 1, 아니면 0이다(기록부가 이것으로 쓴 것·`contentChanged`를 정한다 — `SelectionStep`과 같다).
-- `CheckApply`: 할당 없이 세션 상태로 적용 가능성을 본다 — 낡은 이력 표지 `StaleHandle`, 세션 `DependencyFailed`, 열린 bracket `Busy`. 그래서 낡은 단계는 쓰기 전에 거부되고 묶음의 다른 단계도 쓰이지 않는다. mutator 상태 토큰으로 보지 않는 까닭: 기록부는 묶음의 모든 단계에 `CheckApply`를 먼저 부르고 그다음 차례로 `Apply`하므로, 같은 세션의 그래프 단계가 둘인 Transaction(값 편집 사이에 그래프 명령 두 번)에서 두 번째 단계의 토큰은 첫 단계를 적용하기 전엔 늘 맞지 않는다. 적용 때 mutator 토큰 검사(`StaleHandle`)는 그대로 남아 계약 위반을 잡는다.
+- `CheckApply`: 할당 없이 세션 상태로 적용 가능성을 본다 — 기록 때 세션 이력 세대와 지금 세대가 다르면 `StaleHandle`, 세션 고장 `DependencyFailed`, 열린 bracket `Busy`. 그래서 낡은 단계는 쓰기 전에 거부되고 묶음의 다른 단계도 쓰이지 않는다. mutator 상태 토큰으로 보지 않는 까닭: 기록부는 묶음의 모든 단계에 `CheckApply`를 먼저 부르고 그다음 차례로 `Apply`하므로, 같은 세션의 그래프 단계가 둘인 Transaction(값 편집 사이에 그래프 명령 두 번)에서 두 번째 단계의 토큰은 첫 단계를 적용하기 전엔 늘 맞지 않는다. 적용 때 mutator 토큰 검사(`StaleHandle`)는 그대로 남아 계약 위반을 잡는다.
 - `ChangesContent` 참, `TouchesObjects` 거짓(객체 hold·고정 없음, `Covers` 거짓), `VisitPackageAnchors`는 그래프 객체다(패키지 dirty·revision이 그 문서에만 간다), `BoxCount` 1, `SnapshotBytes`는 `GraphPatch::ApproximateBytes`다(계획 22.1절 "같은 undo 메모리 budget"). 예산으로 가장 오래된 Transaction을 버려도 mutator LIFO에는 영향이 없다(버린 쪽은 다시 적용되지 않는다).
 
 **다른 경로의 쓰기.** 그래프 필드는 Edit 노출이 없으므로(`ROCKS_PROPERTY(EditorOnly)`만) `SetProperty`·`EditContainer`·`SetOptional`·`SetInstancedType`·`ResetToDefault`가 `NotEditable`로 거부한다(`CheckField`). 도메인이 그래프 필드를 Edit로 노출하면 안 된다(mutator 밖 변경 — 8.6절 수명 규칙).
@@ -255,9 +257,15 @@ Strata ST4f와 같은 단계다([Rocks Strata](../RocksStrata/09-Milestones.ko.m
 - 그래프 필드 `SetProperty` → `NotEditable`.
 - 문서 창만 닫은 뒤 undo가 그래프를 되돌리고, 다시 연 문서가 같은 세션을 받는다. 패키지를 닫으면 세션이 사라지고 기록부가 비었다. 다시 연 패키지에서 새 세션이 세워진다.
 - Open 때 migration(낮은 버전 노드): 노드가 옮겨지고 revision이 오르며 dirty·undo 기록이 없다.
-- 등록표 재등록: 기록부가 비고 명령이 계속 된다. 기록부가 쉬지 않을 때(열린 Transaction) 바뀌면 낡은 단계 `CheckApply`가 쓰기 전에 거부하고, 다음 명령 앞에서 비운다.
+- 등록표 재등록: 기록부가 비고 명령이 계속 된다. 열린 Transaction 동안 바뀌면 비우기가 예약되고, 값 편집과 그래프 편집이 섞인 묶음의 취소가 낡은 단계 때문에 아무것도 쓰지 않으며(값·바이트 그대로), 변경 뒤에 기록한 단계는 막히지 않고, 묶음을 닫으면 기록부가 빈다.
+- 고장: 같은 버전에 핀이 사라진 재등록이면 세션이 고장이고 기록부가 비며 명령은 `DocumentRule`·`DependencyFailed`다. bracket 동안 바뀌어 확정 때 미룬 반영이 실패해도 같다.
+- 재진입: 편집·갱신·확정 통지 콜백 안의 같은 세션 명령이 `Busy`이고 바깥 명령은 하나로 기록된다.
+- `Open` 거부: 없는 문서 `NotFound`, 열린 Transaction `Busy`, 유효하지 않은 결합·다른 결합·다른 Name pool `InvalidArgument`.
+- 기록부 `RequestReset`(EditorTests Transaction): 쉬면 바로, 열린 Transaction이면 Cancel·End 뒤, undo 통지 안이면 Undo가 끝난 뒤 비운다.
 - 무작위 명령열(seed 고정, 1천 단계): 명령·접기·펼치기(GraphFold)와 undo·redo를 섞고, 단계마다 불변식 검사와 끝에서 전부 undo한 바이트가 처음과 같은지 본다(NG3 리뷰가 NG4로 미룬 시험). 붙여넣기 조각 경계 시험(경계 노드 세 종류)은 조각 codec이 있는 NodeGraphTools 시험에 둔다 — EditorTests는 도구 모듈에 의존하지 않는다.
 
 **설계 리뷰 반영(2026-12-12, 필수 6·권장 5·참고 5).** 세션 수명을 문서 창이 아니라 패키지에 묶었다(`CloseDocument`는 기록부를 비우지 않는다 — 단계가 부서진 세션을 가리키던 결함). bracket을 배타 표지로 막았다(열린 Transaction만으로는 다른 명령이 그 안에 중첩된다). `AppendChanged` 1(없으면 undo가 revision을 올리지 않는다). 등록표 구독·낡은 이력 비우기·`CheckUndo`·`CheckRedo`(낡은 단계가 공유 기록부의 undo를 영구히 막던 결함). Cancel은 `End`로 닫는다(`history.Cancel`은 바깥 묶음까지 취소). 검사는 `CheckDocument`(중첩 허용). 권장: `CancelDocumentInteractions`, Commit은 확보 먼저, migration은 dirty 없이 `CheckIdle` 뒤, override 기록, 쓰기 잡기를 범위 앞에. 참고: native 타입만, 예산 버리기는 LIFO에 무해, 통지 안 revision은 옛 값, bracket 동안 같은 기록부의 저장·닫기도 `Busy`.
 
-**구현 반영(2026-12-12).** 리뷰가 낸 mutator `CheckUndo`·`CheckRedo` 대신 세션 낡은 이력 표지로 거부한다(위 `CheckApply` — 한 Transaction의 그래프 단계 둘이 토큰 검사로는 늘 실패한다). 읽기는 `GraphSessionRead`, 쓰기는 `Hold`로만 한다. 세션 시작 실패는 Warning 로그다. 붙여넣기 조각 경계 시험은 NodeGraphTools로 옮겼다.
+**구현 반영(2026-12-12).** 리뷰가 낸 mutator `CheckUndo`·`CheckRedo` 대신 세션 이력 세대로 거부한다(위 `CheckApply` — 한 Transaction의 그래프 단계 둘이 토큰 검사로는 늘 실패한다). 읽기는 `GraphSessionRead`, 쓰기는 `Hold`로만 한다. 세션 시작 실패는 Warning 로그다. 붙여넣기 조각 경계 시험은 NodeGraphTools로 옮겼다.
+
+**코드 리뷰 반영(2026-12-12, 필수 2·권장 5·참고 7).** 통지 콜백 안 같은 세션 명령을 `Busy`로(기록 순서가 mutator LIFO와 어긋나 undo가 영구히 막히던 결함), 확정 동안 배타 표지 유지. 등록표 변경은 도메인을 먼저 거르고 읽기로 잡는다(일시 쓰기 실패가 세션을 영구 고장으로 두고 기록부를 비우지 않던 결함). 고장이면 늘 기록부 비우기를 예약한다. 미룬 비우기는 기록부 `RequestReset`이 쉬게 될 때 하고, 단계는 세션 이력 세대로 거른다(그래프 명령이 올 때까지 undo가 막히던 결함). mutator 미룬 반영 실패를 `GraphMutator::IsBroken`으로 세션에 옮긴다. Commit의 `EndInteraction`도 `Hold` 안. 반영 중 `Open` `Busy`·통지 중 패키지 닫기 Fatal. 시험 넷을 더했다. 참고: `Open`이 다른 기록부의 문서를 `Unsupported`로 거부, 소멸 Fatal 조건 주석(열린 Transaction 포함), `AdjustOpenDrags` 주석. 남긴 것: 셸 문서 닫기 흐름에 `CancelDocumentInteractions` 연결(그래프 화면 NG5 때), `TransactionHistory::Cancel`·`End` 직접 호출의 배타 표지 우회(World 기록부만 — 실해 없음).

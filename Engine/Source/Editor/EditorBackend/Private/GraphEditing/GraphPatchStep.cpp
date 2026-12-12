@@ -3,7 +3,7 @@
 namespace rocks::editor::detail {
 
 GraphPatchStep::GraphPatchStep(GraphEditSession& session, nodegraph::GraphPatch&& patch) noexcept
-    : session_(session), patch_(Move(patch)) {
+    : session_(session), patch_(Move(patch)), epoch_(session.HistoryEpoch()) {
 }
 
 Result<void> GraphPatchStep::Revert() noexcept {
@@ -16,8 +16,9 @@ Result<void> GraphPatchStep::Revert() noexcept {
 }
 
 Result<void> GraphPatchStep::CheckApply() const noexcept {
-    // 낡은 단계는 쓰기 전에 거부한다(등록표 변경 뒤 기록부를 아직 비우지 못함 — 8.7절).
-    if (session_.IsHistoryStale()) {
+    // 낡은 단계는 쓰기 전에 거부한다(등록표 변경 뒤 기록부를 아직 비우지 못함 — 8.7절). 그 뒤에
+    // 기록한 단계는 막지 않는다.
+    if (epoch_ != session_.HistoryEpoch()) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 

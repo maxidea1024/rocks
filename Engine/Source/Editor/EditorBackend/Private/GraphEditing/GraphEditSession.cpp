@@ -38,6 +38,8 @@ Result<void> GraphEditSession::Start() noexcept {
         return initialized;
     }
 
+    domain_ = fields_.document->domain;
+
     if (auto listened = mutator_->AddListener(*this); !listened) {
         return listened;
     }
@@ -92,10 +94,7 @@ Result<Borrow<Object>> GraphEditSession::Hold() noexcept {
     }
 
     if (fields.Value().document != fields_.document || fields.Value().layout != fields_.layout) {
-        Log::Error(LogEditorBackend,
-                   "A graph object's fields moved while its edit session was open; the session "
-                   "stops editing until the package is reopened");
-        broken_ = true;
+        MarkBroken("its object's graph fields moved", ErrorCode::InvalidArgument);
         return Result<Borrow<Object>>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -114,15 +113,31 @@ Result<GraphSessionRead> GraphEditSession::Read() noexcept {
     }
 
     if (fields.Value().document != fields_.document || fields.Value().layout != fields_.layout) {
-        Log::Error(LogEditorBackend,
-                   "A graph object's fields moved while its edit session was open; the session "
-                   "stops editing until the package is reopened");
-        broken_ = true;
+        MarkBroken("its object's graph fields moved", ErrorCode::InvalidArgument);
         return Result<GraphSessionRead>::Failure(ErrorCode::InvalidArgument);
     }
 
     return Result<GraphSessionRead>::Success(
         GraphSessionRead(Move(borrow.Value()), fields_, *binding_.registry));
+}
+
+void GraphEditSession::MarkBroken(StringView reason, ErrorCode error) noexcept {
+    if (!broken_) {
+        Log::Error(LogEditorBackend,
+                   "A graph edit session stops editing until its package is reopened: {Reason} "
+                   "({Error})",
+                   reason, ErrorCodeName(error));
+    }
+
+    broken_ = true;
+    history_.RequestReset();
+}
+
+void GraphEditSession::SyncBroken() noexcept {
+    if (!broken_ && mutator_.Get() != nullptr && mutator_->IsBroken()) {
+        MarkBroken("changed node types could not be applied to its document",
+                   ErrorCode::DependencyFailed);
+    }
 }
 
 void GraphEditSession::RecordOverrides() noexcept {

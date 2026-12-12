@@ -47,6 +47,7 @@ using editor::CommandIssue;
 using editor::CommandOrigin;
 using editor::CommandResult;
 using editor::CommandStatus;
+using editor::DocumentId;
 using editor::EditCommands;
 using editor::EditDocuments;
 using editor::GraphBinding;
@@ -89,6 +90,7 @@ public:
         GraphChangeCause cause = GraphChangeCause::Edit;
         bool interactive = false;
         AssetId asset{};
+        ObjectHandle object{};
         usize changes = 0;
     };
 
@@ -101,11 +103,36 @@ public:
         entry.cause = batch.cause;
         entry.interactive = batch.interactive;
         entry.asset = session.GetAssetId();
+        entry.object = session.GetObject();
         entry.changes = batch.changes.Size();
         (void)entries.TryPushBack(entry);
     }
 
     Array<Entry> entries;
+};
+
+// 통지 콜백 안에서 같은 세션에 그래프 명령을 다시 넣어 본다(결과만 남긴다 — 8.7절 재진입).
+class ReentrantProbe final : public GraphEditListener {
+public:
+    ReentrantProbe(Allocator& allocator, GraphCommands& commands, const CommandHeader& header,
+                   ObjectHandle object, const GraphCommandList& list) noexcept
+        : issues(allocator), commands_(commands), header_(header), object_(object), list_(list) {
+    }
+
+    void OnGraphEdited(const GraphEditSession& session,
+                       const GraphChangeBatch& batch) noexcept override {
+        (void)session;
+        (void)batch;
+        (void)issues.TryPushBack(RejectedIssue(commands_.Execute(header_, object_, list_)));
+    }
+
+    Array<CommandIssue> issues;
+
+private:
+    GraphCommands& commands_;
+    CommandHeader header_;
+    ObjectHandle object_;
+    const GraphCommandList& list_;
 };
 
 // 그래프 편집 장면이다: 디스크 임시 루트(잠금), 메모리 Content, 그래프 시험 에셋 패키지 둘(Hero·
@@ -557,7 +584,7 @@ TEST(GraphEditing_Interaction) {
 }
 
 // 세션 구독자가 편집·undo·redo·bracket(interactive·확정·취소) 묶음을 원인대로 받고 세션에서
-// AssetId를 읽는다.
+// AssetId·객체를 읽는다.
 TEST(GraphEditing_Notifications) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -592,7 +619,7 @@ TEST(GraphEditing_Notifications) {
     CHECK(recorder.entries[3].cause == GraphChangeCause::Edit && recorder.entries[3].interactive);
     CHECK(recorder.entries[4].cause == GraphChangeCause::Cancel);
     for (const EditRecorder::Entry& entry : recorder.entries) {
-        CHECK(entry.asset == FixedId(HeroGraphId) && entry.changes > 0);
+        CHECK(entry.asset == FixedId(HeroGraphId) && entry.object == object && entry.changes > 0);
     }
 
     session->RemoveListener(recorder);
@@ -698,8 +725,10 @@ TEST(GraphEditing_OpenMigrates) {
     CHECK(migrated->typeSchemaVersion == TestParamVersion);
 }
 
-// 등록표에 문서 도메인 종류가 더해지면 기록부를 비우고 명령은 계속된다. 기록부가 쉬지 않으면
-// 미뤘다가 다음 명령 앞에서 비운다(그동안 세션은 낡은 이력 표지).
+// 등록표에 문서 도메인 종류가 더해지면 기록부를 비우고 명령은 계속된다. 열린 Transaction 동안
+// 바뀌면 비우기를 예약하고(RequestReset), 그 전에 기록한 그래프 단계는 쓰기 전에 거부된다 — 값
+// 편집과 섞인 묶음의 취소가 아무것도 쓰지 않는다. 변경 뒤에 기록한 단계는 막지 않고, 묶음을 닫으면
+// 기록부가 빈다.
 TEST(GraphEditing_RegistryChangeResetsHistory) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -722,8 +751,7 @@ TEST(GraphEditing_RegistryChangeResetsHistory) {
     extra.type = extraName.Value();
     extra.staticPins = extraPins;
     REQUIRE(scene.nodes.registry.RegisterNodeType(scene.nodes.domain, extra, ModuleLease()));
-    CHECK(scene.History().UndoCount() == 0 && !scene.graphs->ResetPending());
-    CHECK(!session->IsHistoryStale());
+    CHECK(scene.History().UndoCount() == 0 && !scene.History().ResetRequested());
     REQUIRE(scene.graphCommands->Execute(scene.Header(*hero), object, scene.MoveTo(SampleAdd, 9))
                 .IsSuccess());
     CHECK(scene.History().UndoCount() == 1);
@@ -731,18 +759,176 @@ TEST(GraphEditing_RegistryChangeResetsHistory) {
     // 열린 Transaction 동안의 변경은 미룬다.
     const CommandResult outer = scene.commands.BeginTransaction(scene.Header(*hero), "Outer");
     REQUIRE(outer.IsSuccess());
+    REQUIRE(scene.SetLevel(*hero, HeroGraphId, EditedLevel, outer.transactionId).IsSuccess());
+    REQUIRE(scene.graphCommands
+                ->Execute(scene.Header(*hero, outer.transactionId), object,
+                          scene.AddAndConnect(Id(501)))
+                .IsSuccess());
+    const Array<uint8> staged = scene.Bytes(*session);
+    const uint64 epoch = session->HistoryEpoch();
     auto laterName = scene.nodes.names.TryIntern("Test.Later");
     REQUIRE(laterName);
     NodeTypeDescriptor later;
     later.type = laterName.Value();
     later.staticPins = extraPins;
     REQUIRE(scene.nodes.registry.RegisterNodeType(scene.nodes.domain, later, ModuleLease()));
-    CHECK(scene.graphs->ResetPending() && session->IsHistoryStale());
+    CHECK(scene.History().ResetRequested() && session->HistoryEpoch() == epoch + 1);
+    const CommandResult refused =
+        scene.commands.CancelTransaction(scene.Header(*hero, outer.transactionId));
+    CHECK(!refused.IsSuccess());
+    CHECK(scene.Level(HeroGraphId) == EditedLevel && SameBytes(scene.Bytes(*session), staged));
+    REQUIRE(
+        scene.graphCommands
+            ->Execute(scene.Header(*hero, outer.transactionId), object, scene.MoveTo(SampleAdd, 19))
+            .IsSuccess());
     REQUIRE(scene.commands.EndTransaction(scene.Header(*hero, outer.transactionId)).IsSuccess());
-    REQUIRE(scene.graphCommands->Execute(scene.Header(*hero), object, scene.MoveTo(SampleAdd, 19))
+    CHECK(!scene.History().ResetRequested() && scene.History().UndoCount() == 0);
+    REQUIRE(scene.graphCommands->Execute(scene.Header(*hero), object, scene.MoveTo(SampleAdd, 29))
                 .IsSuccess());
-    CHECK(!scene.graphs->ResetPending() && !session->IsHistoryStale());
     CHECK(scene.History().UndoCount() == 1);
+}
+
+// 등록표 반영이 실패하면(같은 버전인데 핀이 사라진 재등록 — TypeMismatch) 세션이 고장이 되고
+// 기록부가 비며 명령은 DocumentRule·DependencyFailed다. bracket 동안 바뀌어 미룬 반영이 확정 때
+// 실패해도 같다.
+TEST(GraphEditing_BrokenSessionResetsHistory) {
+    for (const bool duringBracket : {false, true}) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        Scene scene(env);
+        REQUIRE(scene.Start(env));
+        PinDescriptor pins[] = {InputPin(scene.nodes.pinIn, TestFloatType, "In"),
+                                OutputPin(scene.nodes.pinOut, TestFloatType, "Out")};
+        auto extraName = scene.nodes.names.TryIntern("Test.Extra");
+        REQUIRE(extraName);
+        NodeTypeDescriptor extra;
+        extra.type = extraName.Value();
+        extra.staticPins = Span<const PinDescriptor>(pins, 2);
+        auto registered =
+            scene.nodes.registry.RegisterNodeType(scene.nodes.domain, extra, ModuleLease());
+        REQUIRE(registered);
+        REQUIRE(scene.Seed(HeroGraphId));
+        AssetDocument* hero = scene.Open(HeroGraphId);
+        REQUIRE(hero != nullptr);
+        GraphEditSession* session = scene.OpenSession(*hero, HeroGraphId);
+        REQUIRE(session != nullptr);
+        const ObjectHandle object = scene.Representative(HeroGraphId);
+        GraphCommandList add(scene.nodes.allocator);
+        REQUIRE(add.AddNode(SampleMain, MakeNode(scene.nodes, AddedNode, extra.type),
+                            MakeLayout(scene.nodes, AddedNode, 0, 0)));
+        REQUIRE(add.Connect(SampleMain, MakeEdge(SampleParamA, scene.nodes.pinValue, AddedNode,
+                                                 scene.nodes.pinIn)));
+        REQUIRE(scene.graphCommands->Execute(scene.Header(*hero), object, add).IsSuccess());
+
+        CommandResult begun;
+        if (duringBracket) {
+            begun = scene.graphCommands->BeginInteraction(scene.Header(*hero), object);
+            REQUIRE(begun.IsSuccess());
+            REQUIRE(scene.graphCommands
+                        ->UpdateInteraction(scene.Header(*hero, begun.transactionId),
+                                            scene.MoveTo(SampleAdd, 3))
+                        .IsSuccess());
+        }
+
+        REQUIRE(scene.nodes.registry.UnregisterNodeType(registered.Value()));
+        NodeTypeDescriptor broken = extra;
+        broken.staticPins = Span<const PinDescriptor>(pins + 1, 1);
+        REQUIRE(scene.nodes.registry.RegisterNodeType(scene.nodes.domain, broken, ModuleLease()));
+        if (duringBracket) {
+            CHECK(!session->IsBroken());
+            REQUIRE(scene.graphCommands->CommitInteraction(scene.Header(*hero, begun.transactionId))
+                        .IsSuccess());
+        }
+
+        CHECK(session->IsBroken());
+        CHECK(scene.History().UndoCount() == 0 && !scene.History().ResetRequested());
+        const CommandResult refused =
+            scene.graphCommands->Execute(scene.Header(*hero), object, scene.MoveTo(SampleAdd, 9));
+        CHECK(RejectedIssue(refused) == CommandIssue::DocumentRule &&
+              refused.error == ErrorCode::DependencyFailed);
+    }
+}
+
+// 통지 콜백 안에서 같은 세션에 넣은 명령은 Busy다(편집·확정 통지 모두 — 바깥 patch보다 먼저
+// 기록되면 undo 순서가 어긋난다). 바깥 명령은 하나로 기록된다.
+TEST(GraphEditing_ReentrantCommandsBusy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Seed(HeroGraphId));
+    AssetDocument* hero = scene.Open(HeroGraphId);
+    REQUIRE(hero != nullptr);
+    GraphEditSession* session = scene.OpenSession(*hero, HeroGraphId);
+    REQUIRE(session != nullptr);
+    const ObjectHandle object = scene.Representative(HeroGraphId);
+    const GraphCommandList inner = scene.MoveTo(SampleAdd, 55);
+    ReentrantProbe probe(scene.allocator, *scene.graphCommands, scene.Header(*hero), object, inner);
+    REQUIRE(session->AddListener(probe));
+
+    REQUIRE(scene.graphCommands->Execute(scene.Header(*hero), object, scene.AddAndConnect())
+                .IsSuccess());
+    const CommandResult begun = scene.graphCommands->BeginInteraction(scene.Header(*hero), object);
+    REQUIRE(begun.IsSuccess());
+    REQUIRE(scene.graphCommands
+                ->UpdateInteraction(scene.Header(*hero, begun.transactionId),
+                                    scene.MoveTo(SampleAdd, 3))
+                .IsSuccess());
+    REQUIRE(scene.graphCommands->CommitInteraction(scene.Header(*hero, begun.transactionId))
+                .IsSuccess());
+    session->RemoveListener(probe);
+
+    // 편집·갱신(interactive)·확정 통지 셋.
+    REQUIRE(probe.issues.Size() == 3);
+    for (const CommandIssue issue : probe.issues) {
+        CHECK(issue == CommandIssue::Busy);
+    }
+
+    CHECK(scene.History().UndoCount() == 2);
+    REQUIRE(scene.commands.Undo(scene.Header(*hero)).IsSuccess());
+    REQUIRE(scene.commands.Undo(scene.Header(*hero)).IsSuccess());
+}
+
+// Open 거부: 없는 문서 NotFound, 열린 Transaction Busy, 유효하지 않은 결합·있는 세션과 다른 결합·
+// 다른 Name pool의 등록표 InvalidArgument.
+TEST(GraphEditing_OpenRejections) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Seed(HeroGraphId));
+    AssetDocument* hero = scene.Open(HeroGraphId);
+    REQUIRE(hero != nullptr);
+    const ObjectHandle object = scene.Representative(HeroGraphId);
+
+    auto missing = scene.graphs->Open(DocumentId{}, object, scene.binding);
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+
+    GraphBinding invalid = scene.binding;
+    invalid.documentField = Guid{};
+    auto invalidOpen = scene.graphs->Open(hero->Id(), object, invalid);
+    CHECK(!invalidOpen && invalidOpen.Error() == ErrorCode::InvalidArgument);
+
+    TestEnv foreign;
+    REQUIRE(foreign.ready);
+    const GraphBinding foreignBinding =
+        MakeGraphBinding<EditableGraphAsset, &EditableGraphAsset::graph,
+                         &EditableGraphAsset::layout>(foreign.registry, "graph", "layout");
+    auto foreignOpen = scene.graphs->Open(hero->Id(), object, foreignBinding);
+    CHECK(!foreignOpen && foreignOpen.Error() == ErrorCode::InvalidArgument);
+
+    const CommandResult outer = scene.commands.BeginTransaction(scene.Header(*hero), "Outer");
+    REQUIRE(outer.IsSuccess());
+    auto busy = scene.graphs->Open(hero->Id(), object, scene.binding);
+    CHECK(!busy && busy.Error() == ErrorCode::Busy);
+    REQUIRE(scene.commands.EndTransaction(scene.Header(*hero, outer.transactionId)).IsSuccess());
+
+    REQUIRE(scene.OpenSession(*hero, HeroGraphId) != nullptr);
+    GraphBinding different = scene.binding;
+    different.ids = nullptr;
+    auto mismatch = scene.graphs->Open(hero->Id(), object, different);
+    CHECK(!mismatch && mismatch.Error() == ErrorCode::InvalidArgument);
+    CHECK(scene.graphs->SessionCount() == 1);
 }
 
 // 무작위 명령열(seed 고정): 명령·접기·펼치기·undo·redo를 섞는다. 단계마다 문서가 불변식을 지키고,

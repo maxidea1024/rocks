@@ -41,7 +41,8 @@ GraphEditing::~GraphEditing() {
     if (!sessions_.IsEmpty()) {
         if (auto reset = History().Reset(); !reset) {
             platform::Fatal("Graph editing is destroyed while its transaction history cannot be "
-                            "reset (applying or notifying); its graph steps would outlive their "
+                            "reset (an open transaction, applying or notifying); its graph steps "
+                            "would outlive their "
                             "sessions");
         }
     }
@@ -87,6 +88,10 @@ Result<GraphEditSession*> GraphEditing::Open(DocumentId id, ObjectHandle object,
     }
 
     TransactionHistory& history = document->History();
+    if (&history != &History()) {
+        return Result<GraphEditSession*>::Failure(ErrorCode::Unsupported);
+    }
+
     if (auto entered = history.CheckCommandEntry(); !entered) {
         return Result<GraphEditSession*>::Failure(entered.Error());
     }
@@ -95,7 +100,11 @@ Result<GraphEditSession*> GraphEditing::Open(DocumentId id, ObjectHandle object,
         return Result<GraphEditSession*>::Failure(idle.Error());
     }
 
-    FlushPendingReset();
+    // 등록표 변경 반영 중에는 세션 표를 바꾸지 않는다(그 반복이 표를 돈다).
+    if (dispatching_ > 0) {
+        return Result<GraphEditSession*>::Failure(ErrorCode::Busy);
+    }
+
     if (GraphEditSession* existing = Find(asset->GetAssetId(), object); existing != nullptr) {
         if (!(existing->Binding() == binding)) {
             return Result<GraphEditSession*>::Failure(ErrorCode::InvalidArgument);
@@ -160,25 +169,6 @@ GraphEditSession* GraphEditing::Find(AssetId package, ObjectHandle object) const
     return nullptr;
 }
 
-void GraphEditing::FlushPendingReset() noexcept {
-    if (!resetPending_ || !History().CheckIdle()) {
-        return;
-    }
-
-    if (auto reset = History().Reset(); !reset) {
-        Log::Warning(LogEditorBackend,
-                     "The transaction history could not be reset after node types changed "
-                     "({Error}); stale graph steps stay refused",
-                     ErrorCodeName(reset.Error()));
-        return;
-    }
-
-    resetPending_ = false;
-    for (const UniquePtr<GraphEditSession>& session : sessions_) {
-        session->historyStale_ = false;
-    }
-}
-
 void GraphEditing::OnDocumentClosing(AssetDocument& document) noexcept {
     // 문서 창만 닫으면 세션은 남는다(기록부에 세션 단계가 남는다 — 패키지 닫기에서 지운다).
     (void)document;
@@ -197,64 +187,57 @@ void GraphEditing::OnPackagesClosed(Span<const AssetId> ids) noexcept {
             continue;
         }
 
+        if (dispatching_ > 0 || session.notifying_ > 0) {
+            platform::Fatal("A graph package was closed from inside a graph edit notification; "
+                            "its session is still dispatching");
+        }
+
         nodegraph::NodeTypeRegistry& registry = *session.Binding().registry;
         (void)sessions_.TryRemoveAt(index - 1, 1);
         Unwatch(registry);
     }
-
-    // 비운 기록부에는 낡은 단계가 없다.
-    for (const UniquePtr<GraphEditSession>& session : sessions_) {
-        session->historyStale_ = false;
-    }
-
-    resetPending_ = false;
 }
 
 void GraphEditing::OnNodeTypesChanged(nodegraph::NodeTypeRegistry& registry,
                                       Span<const nodegraph::NodeTypeKey> keys) noexcept {
+    // 반영 중 통지 콜백이 Open을 부르지 못하게 막고(Busy), 표는 번호로 돈다.
+    ++dispatching_;
     bool touched = false;
-    for (const UniquePtr<GraphEditSession>& session : sessions_) {
-        if (session->Binding().registry != &registry) {
+    for (usize index = 0; index < sessions_.Size(); ++index) {
+        GraphEditSession& session = *sessions_[index];
+        if (session.Binding().registry != &registry || !TouchesDomain(keys, session.domain_)) {
             continue;
         }
 
-        auto held = session->Hold();
-        if (!held) {
-            Log::Error(LogEditorBackend,
-                       "A graph session could not take its object to apply changed node types "
-                       "({Error}); it stops editing until the package is reopened",
-                       ErrorCodeName(held.Error()));
-            session->broken_ = true;
-            continue;
-        }
-
-        if (!TouchesDomain(keys, session->fields_.document->domain)) {
-            continue;
-        }
-
+        // 재등록은 mutator undo 이력을 낡게 한다 — 그 전 단계를 거부하고 기록부를 비운다.
         touched = true;
-        session->historyStale_ = true;
-        if (auto refreshed = session->Mutator().RefreshNodeTypes(detail::GraphBackendSource, keys);
+        ++session.epoch_;
+        // 반영은 문서 바이트를 바꾸지 않으므로 읽기로 잡는다(인코딩 고정과 겹쳐도 된다).
+        auto read = session.Read();
+        if (!read) {
+            session.MarkBroken("its object could not be read to apply changed node types",
+                               read.Error());
+            continue;
+        }
+
+        if (auto refreshed = session.Mutator().RefreshNodeTypes(detail::GraphBackendSource, keys);
             !refreshed) {
-            Log::Error(LogEditorBackend,
-                       "A graph session could not apply changed node types ({Error}); it stops "
-                       "editing until the package is reopened",
-                       ErrorCodeName(refreshed.Error()));
-            session->broken_ = true;
+            session.MarkBroken("changed node types could not be applied to its document",
+                               refreshed.Error());
         }
     }
 
+    --dispatching_;
     if (!touched) {
         return;
     }
 
-    // 재등록은 mutator undo 이력을 낡게 한다 — 기록부를 비운다(쉬지 않으면 미룬다).
-    resetPending_ = true;
-    FlushPendingReset();
-    if (resetPending_) {
+    TransactionHistory& history = History();
+    history.RequestReset();
+    if (history.ResetRequested()) {
         Log::Warning(LogEditorBackend,
-                     "Node types changed while the transaction history was busy; graph undo "
-                     "steps are refused until the history can be reset");
+                     "Node types changed while the transaction history was busy; earlier graph "
+                     "undo steps are refused until the history is reset when it becomes idle");
     }
 }
 

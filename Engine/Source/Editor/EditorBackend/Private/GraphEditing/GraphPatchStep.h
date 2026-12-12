@@ -42,6 +42,8 @@ public:
 private:
     GraphEditSession& session_;
     nodegraph::GraphPatch patch_;
+    // 기록 때 세션 이력 세대다(다르면 낡은 단계 — CheckApply).
+    uint64 epoch_ = 0;
     // 지금 되돌린 쪽인지다(undo 방향 적용 뒤 참 — 기록 직후는 적용된 쪽).
     bool redoSide_ = false;
     // 마지막 Apply가 문서를 바꿨는지다.

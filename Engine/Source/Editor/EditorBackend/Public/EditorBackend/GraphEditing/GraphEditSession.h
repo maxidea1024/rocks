@@ -74,16 +74,17 @@ public:
         return mutator_->InteractionOpen();
     }
 
-    // 등록표 변경으로 기록부의 이 세션 단계가 낡았는데 기록부를 아직 비우지 못했다(그동안 낡은
-    // 단계의 적용은 쓰기 전에 거부된다 — GraphPatchStep::CheckApply).
-    bool IsHistoryStale() const noexcept {
-        return historyStale_;
+    // 이력 세대다. 등록표 변경이 문서 도메인에 닿을 때마다 오른다 — 그 전에 기록한 단계는 적용을
+    // 쓰기 전에 거부한다(GraphPatchStep::CheckApply StaleHandle, 기록부는 RequestReset으로 비운다).
+    uint64 HistoryEpoch() const noexcept {
+        return epoch_;
     }
 
-    // mutator가 DependencyFailed다(등록표 검사·할당 실패 — 패키지를 다시 열 때까지 명령을
-    // 거부한다).
+    // 세션이 고장이다: mutator DependencyFailed(등록표 검사·할당 실패 — 미룬 반영 포함), 객체를
+    // 잡지 못해 등록표 변경을 반영하지 못함, 필드 주소가 바뀜. 패키지를 다시 열 때까지 명령을
+    // 거부한다.
     bool IsBroken() const noexcept {
-        return broken_;
+        return broken_ || (mutator_.Get() != nullptr && mutator_->IsBroken());
     }
 
     // 통지 구독이다. 발행 중 추가는 다음 발행부터, 제거는 즉시다. 오류: 할당 실패 OutOfMemory.
@@ -104,6 +105,13 @@ private:
     // 그래프·배치 필드의 override를 기록한다(실패는 Warning).
     void RecordOverrides() noexcept;
 
+    // 세션을 고장으로 둔다(Error 로그 — 처음 한 번). 이 세션 단계가 공유 기록부의 undo를 막지 않게
+    // 기록부 비우기를 예약한다(RequestReset).
+    void MarkBroken(StringView reason, ErrorCode error) noexcept;
+
+    // mutator가 스스로 고장이 됐으면(미룬 등록표 반영 실패) 세션에도 반영한다(MarkBroken).
+    void SyncBroken() noexcept;
+
     void OnGraphChanged(const nodegraph::GraphChangeBatch& batch) noexcept override;
 
     nodegraph::GraphMutator& Mutator() noexcept {
@@ -123,8 +131,10 @@ private:
     // 발행 중 깊이와 발행 중 뺀 구독자가 있었는지다(뺀 칸은 null — 발행이 끝나면 지운다).
     uint32 notifying_ = 0;
     bool removedWhileNotifying_ = false;
-    bool historyStale_ = false;
     bool broken_ = false;
+    uint64 epoch_ = 0;
+    // 문서 도메인이다(Start에서 읽는다 — 등록표 변경 통지가 객체를 잡기 전에 거른다).
+    Name domain_;
 };
 
 } // namespace rocks::editor

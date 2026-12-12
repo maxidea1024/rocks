@@ -172,6 +172,16 @@ public:
     // 모든 기록과 장벽을 비운다(15.7절). 열린 Transaction이 있거나 적용 중·통지 발행 중이면 Busy.
     Result<void> Reset() noexcept;
 
+    // 기록을 지금 비울 수 없을 때(열린 Transaction·적용·통지 중) 비우기를 예약한다. 쉬고 있으면
+    // 바로 비우고, 아니면 End·Cancel·Undo·Redo가 끝나 기록부가 쉬게 되는 때 비운다. 기록 단계가
+    // 더는 적용될 수 없게 된 쪽(Docs/Design/NodeGraph 8.7절 등록표 변경·고장 세션)이 부른다 —
+    // 그 단계가 공유 기록부의 undo를 막는 시간을 줄인다. Reset이 성공하면 예약이 풀린다.
+    void RequestReset() noexcept;
+
+    bool ResetRequested() const noexcept {
+        return resetRequested_;
+    }
+
     // selection(닫는 문서의 선택 집합)을 가리키는 선택 단계를 모든 기록(닫힌 것·redo 목록·열린
     // Transaction·열린 동안 떼어 둔 것)에서 뗀다(Docs/Design/RocksStrata/19-EditDocuments.ko.md
     // 19.5절 문서 닫기 2). 열린 Transaction이 없으면 그 결과 효과 있는 단계가 하나도 없는 닫힌
@@ -411,6 +421,8 @@ private:
     // 닫거나 취소한 Transaction의 떼어 둔 것을 되살린다 / 버린다.
     void RestoreRemoved() noexcept;
     void ReleaseRemoved() noexcept;
+    // 예약된 비우기를 쉬고 있으면 한다(End·Cancel·Undo·Redo 끝 — RequestReset).
+    void ResetIfRequested() noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
               Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
               bool contentChanged = false, Span<const AssetId> packages = {},
@@ -483,6 +495,8 @@ private:
     bool applying_ = false;
     // 배타 상호작용이 서 있다(BeginExclusiveInteraction).
     bool exclusive_ = false;
+    // 쉬게 되면 비운다(RequestReset).
+    bool resetRequested_ = false;
     // 마지막 적용이 문서 내용을 바꿨는지다(값 객체를 썼거나 내용 구조 단계가 바꿈 — 18.7절).
     bool contentApplied_ = false;
     // ReserveStructural이 만들어 둔 단계 칸이다(RecordStructural이 뒤에서부터 쓴다).

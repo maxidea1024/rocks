@@ -116,18 +116,20 @@ bool GraphCommands::CheckSession(const CommandHeader& header, ObjectHandle objec
         return false;
     }
 
-    graphs_.FlushPendingReset();
     session = graphs_.Find(asset->GetAssetId(), object);
     if (session == nullptr) {
         Reject(result, CommandIssue::InvalidTarget, 0);
         return false;
     }
 
-    if (session->InteractionOpen()) {
+    // 그 세션의 통지 콜백 안이다 — 바깥 patch가 아직 기록되지 않아 안쪽 patch가 먼저 기록되면
+    // 기록부 순서가 mutator LIFO와 어긋난다.
+    if (session->notifying_ > 0 || session->InteractionOpen()) {
         Reject(result, CommandIssue::Busy, NoTargetIndex, ErrorCode::Busy);
         return false;
     }
 
+    session->SyncBroken();
     if (session->IsBroken()) {
         Reject(result, CommandIssue::DocumentRule, NoTargetIndex, ErrorCode::DependencyFailed);
         return false;
@@ -288,34 +290,44 @@ CommandResult GraphCommands::CommitInteraction(const CommandHeader& header) noex
 
     result.transactionId = bracketTransaction_;
     TransactionHistory& history = document->History();
-    // 기록 자리를 먼저 잡는다(구조 진입 검사가 배타 표지를 보므로 내린 뒤). 못 잡으면 bracket을 연
-    // 채 둔다(값 끌기 CommitInteractive와 같다).
+    // 기록 자리를 먼저 잡는다(구조 진입 검사가 배타 표지를 보므로 잠깐 내린다). 잡은 뒤 표지를
+    // 다시 세운다 — 확정 통지 콜백 안의 다른 명령은 bracket 동안처럼 Busy다(확보한 칸의 기록은
+    // 진입 검사를 다시 하지 않는다). 못 잡으면 bracket을 연 채 둔다(값 끌기 CommitInteractive와
+    // 같다). 표지는 ClearBracket이 내린다.
     history.EndExclusiveInteraction();
-    if (auto reserved = history.ReserveStructural(1); !reserved) {
-        if (!history.BeginExclusiveInteraction()) {
-            Log::Error(LogEditorBackend, "A graph interaction could not restore its exclusive "
-                                         "marker after a failed commit");
-        }
+    auto reserved = history.ReserveStructural(1);
+    if (auto restored = history.BeginExclusiveInteraction(); !restored) {
+        Log::Error(LogEditorBackend,
+                   "A graph interaction could not restore its exclusive marker ({Error})",
+                   ErrorCodeName(restored.Error()));
+    }
 
+    if (!reserved) {
         Fail(result, reserved.Error());
         result.revision = document->Revision();
         return result;
     }
 
     GraphEditSession& session = *bracketSession_;
+    auto held = session.Hold();
+    if (!held) {
+        history.CancelReservation(1);
+        RejectHold(result, held.Error());
+        result.revision = document->Revision();
+        return result;
+    }
+
     auto patch = session.Mutator().EndInteraction(detail::GraphBackendSource);
+    held.Value().Reset();
     if (!patch) {
         history.CancelReservation(1);
-        if (!history.BeginExclusiveInteraction()) {
-            Log::Error(LogEditorBackend, "A graph interaction could not restore its exclusive "
-                                         "marker after a failed commit");
-        }
-
         Fail(result, patch.Error());
         result.revision = document->Revision();
         return result;
     }
 
+    // 확정이 bracket 동안 미룬 등록표 반영을 처리한다 — 실패했으면 세션을 고장으로 둔다.
+    session.SyncBroken();
     if (patch.Value().OpCount() == 0) {
         history.CancelReservation(1);
     } else if (auto recorded = RecordPatch(history, session, patch.Value()); !recorded) {
@@ -370,6 +382,7 @@ Result<void> GraphCommands::CancelOpen() noexcept {
     }
 
     held.Value().Reset();
+    bracketSession_->SyncBroken();
     // 바깥 묶음은 그대로 둔다 — Cancel이 아니라 End로 닫는다(값 끌기 CancelInteractive와 같다).
     TransactionHistory& history = bracketDocument_->History();
     const uint64 transaction = bracketTransaction_;
