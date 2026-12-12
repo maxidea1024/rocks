@@ -326,3 +326,37 @@
     - 실패는 `Error.SpawnFailed` Result이고 원인 Warning 로그 한 줄을 남긴다. Awake·Enable fault도 hook 구간 실패라 같은 길이다.
   - 생성된 Actor가 prefab lease를 쥐는지(SL 07 — "p가 사라져도 prefab이 해제되지 않는다")는 b3 상세에서 PrefabWorld 장부로 확인한다.
 - **b-D8 g4c2·g4b:** 클래스 값 생성과 `Class.Create`는 소유자(World Actor 장부 대 부른 객체의 소유 칸)·반환 null 여부·허용 T를 한 규칙으로 정해야 한다(27.9절 g4b-D1). b3이 끝난 뒤 b4 상세에서 SL 3.8절부터 정한다.
+
+### 29.19 EI4b1 구현(개정 206)
+
+- **VmExecution:**
+  - `CallNested`는 host 호출 안의 중첩 진입이다. 바깥 stack 묶음(레지스터·frame)을 깊이별 예비 묶음(`NestedStacks` — 용량을 다시 쓴다)과 바꿔 끼우고 돈다. Array move라 heap 버퍼 주소가 그대로여서 바깥 Run의 bank 포인터와 `VmHostCall` 창이 유효하다. 그래서 b-D4의 "host 호출 뒤 다시 잡기"는 필요 없다.
+  - 명령 예산은 바깥 Run의 남은 수(`hostLimits_`·`runSteps_`)다. 쓴 수는 `nestedSteps_`에 모으고, 바깥 Run이 host 호출(CALLN 계열·CALLL host·CALLV·EMIT)에서 돌아와 더한다(`settle`).
+  - 호출 깊이는 바깥 frame 수를 `depthBase_`에 더해 본다.
+  - 중첩 중 `AWAIT`·`CALLW`는 `ContractViolation`이다.
+  - `VmMaxSpawnNesting = 16`.
+- **VmSession:**
+  - `BeginSpawn()`(범위 번호 — 실행 밖 `WrongContext`, 깊이 초과 `CapacityExceeded`)·`EndSpawn(scope)`(가장 안쪽만). Instance는 `spawnScope`를 지니고 `InOpenSpawn`으로 판정한다.
+  - 실행 중 허용:
+    - `NewInstance`·`AttachInstance` — 범위가 열려 있을 때
+    - `RunInit`·`Detach` — 열린 범위 instance
+    - `RunHookImpl` — 열린 범위 instance의 Awake·Enable, 물리·onlyModule 아님
+  - `Enter`가 실행 중이면 `CallNested`, 아니면 `Call`이다.
+  - 중첩(inner)일 때 하지 않는 것: `BeginEntry`·`EndFragment`·`Drain`·`SettleWaits`.
+  - 중첩일 때 하는 것:
+    - 표지(keepLogs·억제·initializing·currentStart)를 되돌린다.
+    - 생성 fault는 진입 시작 때의 큐 길이부터의 발행만 버린다.
+    - Enable의 연결은 지금처럼 한다.
+- **SparksTestHost:**
+  - conformance schema `World.Spawn` 반환은 `Actor?`다(LSP 완성 시험 기대값도).
+  - FakeHost `SetSpawnClass`·`Spawn`: 범위 → 새 객체 attach → `$init` → Awake → Enable 순이고, fault면 Detach·null이다. 깊이 상한은 `BudgetExceeded`이고 기록은 `spawn #n -> ...`이다.
+  - `.run` 지시 `spawns <Class>`.
+- **시험:**
+  - golden `Run/Spawn`:
+    - 로그 순서와 즉시 필드
+    - 부른 조각 뒤 전달(`Started`·`Ready`)
+    - Awake fault → null과 그 진입 발행 버림
+    - 중첩 예산 초과 → 중첩 fault와 부른 조각 `BudgetExceeded`
+    - Enable 연쇄 16 깊이와 상한
+  - `SparksVmHost_SpawnScopeNeedsHostCall`.
+- **확인:** SparksVm 68, Sparks 411, Script 275 — 모두 통과.

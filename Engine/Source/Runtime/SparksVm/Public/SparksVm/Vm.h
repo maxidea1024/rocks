@@ -45,6 +45,10 @@ inline constexpr uint64 DefaultInstructionBudget = 1000000;
 // 호출 깊이 상한이다(frame 수 — SL 9.3절).
 inline constexpr uint32 MaxCallDepth = 256;
 
+// spawn 범위 중첩 깊이 상한이다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.18절 b-D3 — Enable이
+// 다시 생성하는 사슬의 native stack 보호). 넘는 VmSession::BeginSpawn은 CapacityExceeded다.
+inline constexpr uint32 VmMaxSpawnNesting = 16;
+
 // fault 종류다(SL 8.3절 표 + VM의 두 자리).
 enum class VmFaultKind : uint8 {
     None,
@@ -339,6 +343,19 @@ public:
     };
 
 private:
+    // 중첩 진입 한 깊이의 stack 묶음이다(bank별 레지스터와 frame — CallNested가 바꿔 끼운다).
+    struct NestedStacks {
+        explicit NestedStacks(Allocator& allocator) noexcept
+            : scalars(allocator), refs(allocator), buffers(allocator), frames(allocator) {
+        }
+
+        Array<uint64> scalars;
+        Array<uint64> refs;
+        Array<VmBuffer*> buffers;
+        Array<Frame> frames;
+    };
+
+private:
     // 새 버퍼 할당의 결과다: 버퍼, 또는 예산·상한 fault(BudgetExceeded), 또는 할당자 실패.
     struct Allocation {
         VmBuffer* buffer = nullptr;
@@ -358,6 +375,17 @@ private:
                             usize available) noexcept;
     // 정지했던 실행(frame·레지스터를 session이 되돌려 놓았다)을 이어 간다(SparksRuntime 2.4절).
     Result<VmCallResult> Continue(const VmLimits& limits) noexcept;
+    // host 호출 안의 중첩 진입이다(ScriptRuntime 25장 29.18절 b-D4 — spawn 범위의 `$init`·Awake·
+    // Enable). 바깥 실행의 stack 묶음은 그대로 두고(바깥 frame·bank 포인터·VmHostCall 창이
+    // 유효하다) 깊이별 예비 묶음 위에서 돈다. 명령 예산은 바깥 조각이 남긴 수이고 쓴 수는 바깥
+    // 조각에 더한다. 호출 깊이는 바깥 frame 수를 더해 본다. 정지(AWAIT·CALLW)는 ContractViolation
+    // fault다. 인자 규칙은 Call과 같다. 실패: 실행 중이 아니거나(host 호출 밖) 인자가 맞지 않으면
+    // InvalidArgument, 할당 실패는 OutOfMemory.
+    Result<VmCallResult> CallNested(const VmLinkedModule& linked, uint32 function,
+                                    Span<const uint64> scalars, Span<const uint64> refs,
+                                    Span<VmBuffer* const> buffers) noexcept;
+    // 지금 stack 묶음과 other를 바꾼다(heap 버퍼는 그대로 — 주소가 바뀌지 않는다).
+    void SwapStacks(NestedStacks& other) noexcept;
     Result<void> PushFrame(const VmLinkedModule& linked, uint32 function,
                            const uint32 (&base)[BytecodeBankCount]) noexcept;
     Result<VmCallResult> Run(const VmLimits& limits) noexcept;
@@ -438,6 +466,14 @@ private:
     RandomStream random_{0};
     // 재개한 하위 실행의 바깥 frame 수(누적 호출 깊이 — SparksRuntime 2.5절, LC6c2 리뷰 B1).
     uint32 depthBase_ = 0;
+    // 중첩 진입(CallNested)의 깊이별 예비 stack 묶음과 지금 깊이다. 지금 돌고 있는 Run의 명령
+    // 예산(hostLimits_)과 쓴 수(runSteps_ — Run의 지역), 그 Run의 host 호출 안 중첩 진입이 쓴
+    // 수(nestedSteps_ — Run이 host 호출에서 돌아와 더한다)다. Run 밖에서는 null이다.
+    Array<NestedStacks> nestedStacks_;
+    uint32 nestedDepth_ = 0;
+    const VmLimits* hostLimits_ = nullptr;
+    const uint64* runSteps_ = nullptr;
+    uint64 nestedSteps_ = 0;
     Array<LogEntry> logs_;
     uint32 droppedLogs_ = 0;
     Array<char> logText_;

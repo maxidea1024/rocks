@@ -50,8 +50,8 @@ const char* VmFaultKindName(VmFaultKind kind) noexcept {
 
 VmExecution::VmExecution(Allocator& allocator) noexcept
     : allocator_(&allocator), scalars_(allocator), refs_(allocator), buffers_(allocator),
-      frames_(allocator), returned_(allocator), returnedBuffers_(allocator), logs_(allocator),
-      logText_(allocator) {
+      frames_(allocator), returned_(allocator), returnedBuffers_(allocator),
+      nestedStacks_(allocator), logs_(allocator), logText_(allocator) {
 }
 
 VmExecution::~VmExecution() noexcept {
@@ -146,11 +146,123 @@ Result<VmCallResult> VmExecution::Call(const VmLinkedModule& linked, uint32 func
         },
         &job);
     running_ = false;
+    hostLimits_ = nullptr;
+    runSteps_ = nullptr;
     if (session_ != nullptr) {
         session_->TraceSegmentEnd(job.result);
     }
 
     return static_cast<Result<VmCallResult>&&>(job.result);
+}
+
+Result<VmCallResult> VmExecution::CallNested(const VmLinkedModule& linked, uint32 function,
+                                             Span<const uint64> scalars, Span<const uint64> refs,
+                                             Span<VmBuffer* const> buffers) noexcept {
+    using Out = Result<VmCallResult>;
+    if (!running_ || hostLimits_ == nullptr || runSteps_ == nullptr || !linked.Linked() ||
+        !linked.ImportsLinked()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const BytecodeModule& module = linked.Module();
+    if (function >= module.functions.Size()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const BytecodeFunction& entry = module.functions[function];
+    const uint32 scalarBank = static_cast<uint32>(BytecodeBank::Scalar);
+    const uint32 refBank = static_cast<uint32>(BytecodeBank::Ref);
+    const uint32 bufBank = static_cast<uint32>(BytecodeBank::Buf);
+    if (scalars.Size() != entry.parameters[scalarBank] ||
+        refs.Size() != entry.parameters[refBank] || buffers.Size() != entry.parameters[bufBank]) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 이 깊이의 예비 묶음(처음이면 만든다 — 다음 진입은 같은 용량을 다시 쓴다).
+    if (nestedDepth_ >= nestedStacks_.Size()) {
+        if (auto pushed = nestedStacks_.TryPushBack(NestedStacks(*allocator_)); !pushed) {
+            return Out::Failure(pushed.Error());
+        }
+    }
+
+    // 바깥 상태를 두고 예비 묶음으로 바꾼다. 바깥 frame 수는 호출 깊이에 더한다.
+    NestedStacks& outer = nestedStacks_[nestedDepth_];
+    SwapStacks(outer);
+    const BytecodeModule* outerModule = module_;
+    const VmLinkedModule* outerLink = link_;
+    const uint32 outerDepthBase = depthBase_;
+    const VmLimits* outerLimits = hostLimits_;
+    const uint64* outerSteps = runSteps_;
+    const uint64 outerNestedSteps = nestedSteps_;
+    VmLimits limits = *outerLimits;
+    const uint64 used = *outerSteps + outerNestedSteps;
+    limits.instructions = used < outerLimits->instructions ? outerLimits->instructions - used : 0;
+    depthBase_ = outerDepthBase + static_cast<uint32>(outer.frames.Size());
+    ++nestedDepth_;
+    nestedSteps_ = 0;
+    module_ = &module;
+    link_ = &linked;
+    scalars_.Clear();
+    refs_.Clear();
+    buffers_.Clear(); // 예비 묶음의 Buf slot은 지난 진입의 Unwind가 모두 놓았다
+    frames_.Clear();
+    for (VmBuffer* buffer : buffers) {
+        Retain(buffer);
+    }
+
+    Out result = Out::Failure(ErrorCode::InvalidArgument);
+    const uint32 base[BytecodeBankCount] = {};
+    if (auto pushed = PushFrame(linked, function, base); !pushed) {
+        for (VmBuffer* buffer : buffers) {
+            Release(buffer);
+        }
+
+        result = Out::Failure(pushed.Error());
+    } else {
+        for (usize index = 0; index < scalars.Size(); ++index) {
+            scalars_[index] = scalars[index];
+        }
+
+        for (usize index = 0; index < refs.Size(); ++index) {
+            refs_[index] = refs[index];
+        }
+
+        for (usize index = 0; index < buffers.Size(); ++index) {
+            buffers_[index] = buffers[index]; // 위에서 붙잡은 참조
+        }
+
+        ReleaseReturned();
+        returned_.Clear();
+        result = Run(limits);
+    }
+
+    // Run은 모든 끝(반환·fault·ENDEXEC·할당 실패)에서 풀었다 — 정지는 막혀 있다. 남은 것이 없게 한
+    // 번 더 푼다.
+    Unwind();
+    --nestedDepth_;
+    SwapStacks(nestedStacks_[nestedDepth_]);
+    module_ = outerModule;
+    link_ = outerLink;
+    depthBase_ = outerDepthBase;
+    hostLimits_ = outerLimits;
+    runSteps_ = outerSteps;
+    nestedSteps_ = outerNestedSteps + (result ? result.Value().steps : 0);
+    return result;
+}
+
+void VmExecution::SwapStacks(NestedStacks& other) noexcept {
+    Array<uint64> scalars = Move(scalars_);
+    scalars_ = Move(other.scalars);
+    other.scalars = Move(scalars);
+    Array<uint64> refs = Move(refs_);
+    refs_ = Move(other.refs);
+    other.refs = Move(refs);
+    Array<VmBuffer*> buffers = Move(buffers_);
+    buffers_ = Move(other.buffers);
+    other.buffers = Move(buffers);
+    Array<Frame> frames = Move(frames_);
+    frames_ = Move(other.frames);
+    other.frames = Move(frames);
 }
 
 Result<void> VmExecution::PushFrame(const VmLinkedModule& linked, uint32 function,
@@ -230,6 +342,8 @@ Result<VmCallResult> VmExecution::Continue(const VmLimits& limits) noexcept {
         },
         &job);
     running_ = false;
+    hostLimits_ = nullptr;
+    runSteps_ = nullptr;
     if (session_ != nullptr) {
         session_->TraceSegmentEnd(job.result);
     }

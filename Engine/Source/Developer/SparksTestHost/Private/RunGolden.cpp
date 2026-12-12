@@ -1806,9 +1806,10 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
             line.StartsWith("fixed ") || line == "stats" || line.StartsWith("stats ") ||
             line.StartsWith("request ") || line.StartsWith("state ") || line == "apply" ||
             line == "budget" || line.StartsWith("budget ") || line.StartsWith("limits ") ||
-            line.StartsWith("load ") || line.StartsWith("apply ") || line == "endframe" ||
-            line.StartsWith("endframe ") || line == "close" || line.StartsWith("close ") ||
-            line.StartsWith("reload ") || line == "refs" || line.StartsWith("refs ")) {
+            line.StartsWith("spawns ") || line.StartsWith("load ") || line.StartsWith("apply ") ||
+            line == "endframe" || line.StartsWith("endframe ") || line == "close" ||
+            line.StartsWith("close ") || line.StartsWith("reload ") || line == "refs" ||
+            line.StartsWith("refs ")) {
             usize arrowAt = line.ByteCount();
             for (usize index = 0; index + RunArrow.ByteCount() <= line.ByteCount(); ++index) {
                 if (StringView(line.Data() + index, RunArrow.ByteCount()) == RunArrow) {
@@ -2183,6 +2184,21 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                     return bad("'limits' needs non-zero counts");
                 }
 
+                actual.Append("ok");
+            } else if (verb == "spawns") {
+                // `spawns <Class>`: `World.Spawn()`이 만들 클래스를 정한다(ScriptRuntime 25장
+                // 29.18절 b-D5 — spawn 범위의 중첩 `$init`·Awake·Enable).
+                actual.Append(directive).Append(RunArrow);
+                usize unit = 0;
+                uint32 classIndex = NoBytecodeIndex;
+                if (!rest.IsEmpty() || findClass(target, unit, classIndex) != 1) {
+                    return bad("'spawns' needs one class of the modules");
+                }
+
+                StringView typePath;
+                StringView typeName;
+                split(target, typePath, typeName);
+                host.SetSpawnClass(&session, codes[unit].link, classIndex, typeName);
                 actual.Append("ok");
             } else if (verb == "stats") {
                 // session의 async 상태(SparksRuntime 2.4절): 대기 표 항목·정지 실행·skip 수.
