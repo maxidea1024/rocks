@@ -75,17 +75,22 @@ struct DeferredLightingInputs {
 // — 로그 없음(호출자가 Deferred view를 만날 때 알린다), 타입은 있는데 그 퍼뮤테이션이 없음은 Log
 // Error와 NotFound가 아닌 Unsupported(대체 없음), FullscreenTriangleVertex가 없거나 공유 상수·자원
 // 지도를 만들 수 없음은 Log Error와 그 오류다.
+// type은 DeferredLightingPixelType 또는 ReflectionEnvironmentPixelType(34.2절 RS10a — 같은
+// 파라미터· 퍼뮤테이션)이다.
 ROCKS_RENDERER_API Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
                                                      const SharedConstantSlotTable& slots,
                                                      bool clearCoatBottomNormal, bool irisNormal,
-                                                     DeferredLightingShaders& out) noexcept;
+                                                     DeferredLightingShaders& out,
+                                                     const shader::ShaderTypeName& type) noexcept;
 
 // view 하나의 조명 pass를 넣는다(SceneColor Load·가산, view 사각형 viewport·scissor). 실패: 그래프
 // arena·파이프라인 오류(그래프 오류로도 남는다).
-ROCKS_RENDERER_API Result<void>
-AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
-                        const DeferredLightingShaders& opened,
-                        const DeferredLightingInputs& inputs) noexcept;
+// reflection이 참이면 반사 합성 pass 이름으로 기록한다(34.2절 RS10a — 같은 가산 전체 화면 PS).
+ROCKS_RENDERER_API Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache,
+                                                        ShaderSet& shaders,
+                                                        const DeferredLightingShaders& opened,
+                                                        const DeferredLightingInputs& inputs,
+                                                        bool reflection = false) noexcept;
 
 // GBuffer D가 없는 view의 조명 pass 입력인 1×1 RGBA8Unorm 0 텍스처를 그래프에 만든다(32.3절 RS9a1 —
 // 그래프 수명, 여러 view가 같이 쓴다). 실패: 그래프 텍스처 생성·업로드 오류.

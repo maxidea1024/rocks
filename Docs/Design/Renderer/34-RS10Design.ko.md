@@ -62,3 +62,12 @@
 - **RS10d**: 설정 켠 Forward+ view의 거울 바닥이 CPU 추적과 같고, 끈 기본은 전과 byte 같다.
 - **RS10e**: 장면 S(contact shadow — 그림자 광원·directional·길이 WS·caster 끈 프리미티브·Subsurface 감쇠) CPU 추적 대조, clustered 대상 광원(그림자 없는 point·길이 0)은 contact 없음.
 - **RS10f**: contact shadow 반투명 머티리얼의 화면 대조.
+
+### 34.5 구현 기록
+
+**RS10a(2026-12-13, 개정 281).**
+
+- **셰이더**: `Deferred/DeferredLighting.rsf`에 둘째 진입점 `ReflectionEnvironmentPixel`(엔진 타입 `ReflectionEnvironmentPixelType` — 같은 원문·파라미터 `DeferredLightingParameters`·퍼뮤테이션 CLEAR_COAT_BOTTOM_NORMAL·IRIS_NORMAL, Deferred 경로만)을 두고 픽셀 해독을 `DecodeDeferredPixel`로 나눴다. 하늘·Unlit 거르기(`DeferredPixelSkipped`)는 진입점이 먼저 한다 — 해독 함수에 조기 return을 두면 FXC가 struct를 초기화되지 않은 값으로 본다(X4000). 조명 PS는 직접광(산란 알파 = 직접 확산 휘도), 반사 PS는 sky 확산·반사 capture·sky 반사(산란 알파 = sky 확산 휘도)다. 식은 그대로다.
+- **GPU**: `OpenDeferredLighting`이 타입을 받고 `AddDeferredLightingPass`가 같은 입력으로 반사 pass(`Renderer.ReflectionEnvironment`)를 조명 pass 바로 뒤에 기록한다. 조명 PS가 있는데 반사 PS가 없으면 옛 쿠킹 Error와 `Unsupported`다.
+- **순서**: 조명 → 반사 합성 → 산란 pass → 재합성(UE도 `AddSubsurfacePass`는 반사·sky 합성 뒤다). self-test 재합성 순서 검사를 이 순서로 고쳤다.
+- **시험**: `RendererShaders_*`(타입 92, Deferred 전용 조합 + 넷, 모든 형식 컴파일 — D3D11 표본 텍스처 16 안), self-test 장치 8개 장면 A–Q 대조가 전과 같은 허용 안(직접광·sky·capture 대조 어긋남 0).

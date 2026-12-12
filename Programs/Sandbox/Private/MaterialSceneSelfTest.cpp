@@ -5433,6 +5433,8 @@ constexpr uint32 BurleyBufferExportCount = 3;
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
 constexpr const char* DeferredLightingPassLabel = "Renderer.DeferredLighting";
+// 반사 합성 pass(34.2절 RS10a — 조명 pass 바로 뒤)다.
+constexpr const char* ReflectionEnvironmentPassLabel = "Renderer.ReflectionEnvironment";
 constexpr const char* SubsurfaceRecombinePassLabel = "Renderer.SubsurfaceRecombine";
 constexpr const char* SkyAtmospherePassLabel = "Renderer.SkyAtmosphere";
 constexpr const char* HeightFogPassLabel = "Renderer.HeightFog";
@@ -5628,15 +5630,17 @@ constexpr uint32 ShadingModelExportScatterLit = 6;
 constexpr uint32 ShadingModelExportScatterFinal = 7;
 constexpr uint32 ShadingModelExportCount = 8;
 
-// pass 순서 프레임 graph의 재합성 자리(32.6.13절 RS9b2b)를 읽는다: 재합성 pass 수, 바로 앞 pass가
-// Deferred 조명인가, 그 뒤에 sky atmosphere pass가 있고 그 뒤에 height fog pass가 있는가다.
-// 산란 pass 이름 앞부분이다(Renderer SubsurfaceTilesGpu·SubsurfaceSeparableGpu — 타일 분류·clear·
-// setup·분리형, Renderer.SubsurfaceTileMark 등).
+// pass 순서 프레임 graph의 재합성 자리(32.6.13절 RS9b2b)를 읽는다: 재합성 pass 수, 바로 앞이 반사
+// 합성 pass이고 그 앞이 Deferred 조명인가(34.2절 RS10a — UE도 산란 pass는 반사·sky 합성 뒤), 그
+// 뒤에 sky atmosphere pass가 있고 그 뒤에 height fog pass가 있는가다. 산란 pass 이름
+// 앞부분이다(Renderer SubsurfaceTilesGpu·SubsurfaceSeparableGpu — 타일 분류·clear· setup·분리형,
+// Renderer.SubsurfaceTileMark 등).
 constexpr char SubsurfaceTilePassPrefix[] = "Renderer.Subsurface";
 
 void ReadRecombinePassOrder(const render::RenderGraph& graph,
                             ShadingModelSceneReadback& out) noexcept {
     const StringView lighting(DeferredLightingPassLabel);
+    const StringView reflection(ReflectionEnvironmentPassLabel);
     const StringView recombine(SubsurfaceRecombinePassLabel);
     const StringView atmosphere(SkyAtmospherePassLabel);
     const StringView fog(HeightFogPassLabel);
@@ -5656,7 +5660,8 @@ void ReadRecombinePassOrder(const render::RenderGraph& graph,
             }
 
             out.recombineAfterLighting =
-                previous > 0 && graph.PassName(render::GraphPass{previous - 1}) == lighting;
+                previous > 1 && graph.PassName(render::GraphPass{previous - 1}) == reflection &&
+                graph.PassName(render::GraphPass{previous - 2}) == lighting;
         } else if (name == atmosphere && recombineSeen) {
             out.atmosphereAfterRecombine = true;
         } else if (name == fog && out.atmosphereAfterRecombine) {

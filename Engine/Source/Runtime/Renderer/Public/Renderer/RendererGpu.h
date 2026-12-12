@@ -1006,6 +1006,8 @@ private:
     uint32 refusedMaxAnisotropy_ = 0;
     // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.
     DeferredLightingShaders deferredLighting_;
+    // Deferred 반사 합성 pass(34.2절 RS10a — deferredLightingOpen_과 같이 열린다)다.
+    DeferredLightingShaders reflectionEnvironment_;
     bool deferredLightingOpen_ = false;
     // 물 반사 합성(32.13절 RS9d3c — Deferred와 같이 쿠킹된다)이다. 열리지 않았는데 물이 있는
     // Deferred view를 만나면 Error 한 번이다.
