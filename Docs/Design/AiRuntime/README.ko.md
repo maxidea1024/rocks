@@ -1,6 +1,6 @@
 # Rocks AI 런타임(AiRuntime) 상세 설계
 
-기준일: 2026-12-12, 개정 1(CR31 착수 — 범위·모듈·단계 AI1–AI9·결정, AI1 blackboard 세부 — 개정 이력은 1.7절).
+기준일: 2026-12-12, 개정 2(AI1 구현 전 재설계 — 실행 사본 `BlackboardLayout`, key 종류 닫힌 집합. 개정 1 CR31 착수 — 개정 이력은 1.7절).
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/08-OutsideFolder.ko.md) 8.5절 선행 CR31(AI 런타임)의 상세 설계다. CR31은 AI·내비 컴포넌트 묶음 CM16의 마지막 선행이다(앞 선행은 내비게이션 CR30, AI 컨트롤러 CR39). 구조와 기본값은 UE 5.8 `AIModule`(behavior tree·blackboard·perception·AI task)과 `GameplayTasks` 모듈을 따른다([전체 구현 계획](../EngineImplementationPlan.ko.md) 19절 "초기에는 Behavior Tree와 Blackboard, 시각·청각 perception, async path following").
 
@@ -15,4 +15,4 @@
 | 장 | 내용 |
 |---|---|
 | [1. 범위·모듈·단계·결정](01-ScopeModulesStages.ko.md) | 범위, 모듈 배치와 의존, 에셋과 World의 경계, 이름 대응, 단계 AI1–AI9, 결정 AID1–, 개정 이력 |
-| [2. blackboard](02-Blackboard.ko.md) | AI1 — key 종류, `BlackboardData`, `BlackboardComponent`, key 선택자, 동기 key(`AiSystem`), UE와 다른 점, 시험 |
+| [2. blackboard](02-Blackboard.ko.md) | AI1 — key 종류, `BlackboardData`, `BlackboardLayout`, `BlackboardComponent`, key 선택자, 동기 key(`AiSystem`), UE와 다른 점, 시험 |

@@ -31,16 +31,17 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 
 ### 1.3 에셋과 World의 경계
 
-- `BlackboardData`·`BehaviorTree`는 `Asset` 파생이고 에셋 객체 Registry에 산다. key 종류·노드 객체는 같은 패키지의 하위 객체다(UE `Instanced`·Outer = 에셋). 에셋 안 참조는 `ObjectRef`다(부모 blackboard, 하위 트리, key 종류, 노드).
-- World 객체(컴포넌트)는 에셋을 soft 참조로만 가리킨다(ERD60). 실행 중 쓰는 에셋 객체는 lease가 상주시키고, 컴포넌트는 그동안 const 참조를 빌린다. 에셋과 노드는 실행 중 바뀌지 않는다(UE도 node template은 공유·불변이고 component별 몫은 instance memory다).
-- lease를 쥐는 쪽: soft 참조 필드는 컴포넌트 에셋 로드([33장](../EngineRuntime/33-ComponentAssetLoad.ko.md))가, 코드가 넘긴 에셋은 넘긴 쪽이 쥔다(함수 계약에 적는다).
+- `BlackboardData`·`BehaviorTree`는 `Asset` 파생이고 에셋 객체 Registry에 산다. 에셋 안 참조는 `ObjectRef`다(부모 blackboard, 하위 트리, 노드).
+- World 객체(컴포넌트)는 에셋을 soft 참조로만 가리키고(ERD60), 에셋 객체를 Borrow 범위 밖에서 쥐지 않는다(Object 계약). 그래서 실행기는 에셋에서 만든 **불변 실행 사본**을 쓴다: blackboard는 `BlackboardLayout`(2.3절 — 부모 사슬을 편 key 표), behavior tree는 template(AI2 — UE `UBehaviorTreeManager::LoadTree`도 노드를 복제한 template을 쓴다). 사본은 같은 에셋을 쓰는 component들이 나눈다(`SharedPtr`, 바꾸지 않는다). SoundGraph 프로그램·입력 컨텍스트 모으기와 같은 방식이다.
+- 사본을 만드는 동안만 에셋을 빌린다(Borrow). 사본이 에셋 객체를 가리키지 않으므로 사본은 lease와 수명이 무관하다. soft 참조 필드의 로드는 컴포넌트 에셋 로드([33장](../EngineRuntime/33-ComponentAssetLoad.ko.md))가 하고 준비 통지에서 사본을 만든다(AI1b).
 - 시험·도구는 패키지 없는 Registry에서 코드로 에셋 객체를 만든다(InputActions 선례 — assetId null).
 
 ### 1.4 이름 대응
 
 | UE | Rocks |
 |---|---|
-| `UBlackboardKeyType` / `_Bool`·`_Int`·`_Float`·`_Enum`·`_Name`·`_String`·`_Vector`·`_Rotator`·`_Object`·`_Class`·`_Struct` | `BlackboardKeyType` / `BlackboardKeyBool`·`BlackboardKeyInt`·`BlackboardKeyFloat`·`BlackboardKeyEnum`·`BlackboardKeyName`·`BlackboardKeyString`·`BlackboardKeyVector`·`BlackboardKeyRotator`·`BlackboardKeyObject`·`BlackboardKeyClass`·`BlackboardKeyStruct` |
+| `UBlackboardKeyType` / `_Bool`·`_Int`·`_Float`·`_Enum`·`_Name`·`_String`·`_Vector`·`_Rotator`·`_Object`·`_Class`·`_Struct` | `BlackboardKeyType`(설정 struct) / `BlackboardKeyKind::Bool`·`Int`·`Float`·`Enum`·`Name`·`String`·`Vector`·`Rotator`·`Object`·`Class`·`Struct` |
+| (UE 없음 — 실행 사본) | `BlackboardLayout`(부모 사슬을 편 key 표) |
 | `FBlackboard::FKey`·`InvalidKey` | `BlackboardKey`(uint16)·`InvalidBlackboardKey` |
 | `FBlackboardEntry`·`UBlackboardData` | `BlackboardEntry`·`BlackboardData` |
 | `UBlackboardComponent` | `BlackboardComponent` |
@@ -81,8 +82,8 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | 번호 | 결정 | 까닭 |
 |---|---|---|
 | AID1 | 모듈 `Ai`(UE AIModule)와 `GameplayTasks`(UE GameplayTasks)를 새로 만든다. 이름공간 `rocks` | UE 모듈 경계를 따른다. GAS(CR45)가 GameplayTasks만 쓴다 |
-| AID2 | blackboard·behavior tree 에셋은 `Asset` 파생, key 종류·노드는 패키지 하위 객체(1.3절). World 컴포넌트는 lease 동안 const 참조를 빌린다 | ERD60(World → 에셋은 soft 참조). UE도 template은 공유·불변이다 |
-| AID3 | key 값은 key 종류가 값 블록 안에 제자리 생성·소멸한다(String·Struct·handle 포함). UE key instance(`bCreateKeyInstance`·`KeyInstances` — key 객체를 component마다 복제)는 두지 않는다 | UE가 key 객체를 복제하는 까닭은 FString·FInstancedStruct를 raw memory에 둘 수 없어서다. Rocks는 생성·소멸 virtual로 같은 결과를 낸다(에셋 객체를 World 쪽에 복제하지 않는다) |
+| AID2 | blackboard·behavior tree 에셋은 `Asset` 파생이다. 실행기는 에셋에서 만든 불변 실행 사본을 나눠 쓴다(1.3절) | ERD60(World → 에셋은 soft 참조), Object 계약(Borrow 밖에서 객체를 쥐지 않는다). UE도 template을 복제해 공유한다 |
+| AID3 | key 종류는 닫힌 집합(`BlackboardKeyKind`)과 설정 struct(`BlackboardKeyType`)다. UE의 key 클래스 파생(사용자 key 종류)·key instance(`bCreateKeyInstance`·`KeyInstances`)는 두지 않는다. 값은 component 값 블록에 제자리 생성·소멸한다(String·Struct 포함) | 사본(`BlackboardLayout`)이 에셋 객체를 가리키지 않아야 한다. 사용자 key 종류는 UE에서도 드물고, 입력 modifier·trigger(InputActions 3.1절)도 같은 방식이다. UE key instance는 FString·FInstancedStruct를 raw memory에 둘 수 없어 생긴 것이다 |
 | AID4 | Object key 값은 World `ObjectHandle`(세대 handle)이다. 기본값은 없다 | UE weak UObject 포인터 대응. World 객체 handle은 에셋에 저장할 수 없다(UE `DefaultValue` 자리) |
 | AID5 | Class key 값은 `TypeId`(리플렉션 클래스)다 | UE `TWeakObjectPtr<UClass>` 대응. 클래스는 Registry 수명이다 |
 | AID6 | 값 쓰기는 `Result<void>`다: 에셋 없음·key 없음 `NotFound`, 종류 다름 `TypeMismatch`, 할당 실패 그 오류. 값 읽기는 UE처럼 실패하면 그 종류의 무효 값이다 | UE는 bool(찾음·종류 맞음)이고 할당 실패가 없다. Rocks는 String·Struct 할당 실패를 숨기지 않는다 |
@@ -90,8 +91,10 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID8 | key 번호는 `uint16`, 무효는 `0xFFFF`다. key 수 상한은 `0xFFFE` | UE 5.8 기본(`FBlackboard::FKey` 16 bit) |
 | AID9 | 동기 key(`instanceSynced`) 등록표는 `AiSystem`(WorldSubsystem)이 가진다. 동기 key가 없는 blackboard는 `AiSystem` 없이도 동작한다 | UE `UAISystem::BlackboardDataToComponentsMap`. UE는 AISystem이 없으면 초기화를 거부하지만, Rocks 시험·도구 World는 subsystem을 고른다 |
 | AID10 | `AiController::ShouldSyncBlackboardWith`는 Gameplay에 두고 인자를 `const Component&`로 받는다 | Gameplay는 Ai를 모른다(ERD122). 뜻은 UE와 같다 |
-| AID11 | blackboard 에셋의 `SelfActor` key(UE `UpdatePersistentKeys` — 새 에셋·로드 때 자동 추가)는 에셋을 만드는 쪽(편집기 factory·코드)이 `BlackboardData::UpdateSelfKey`로 넣는다. 로드는 key를 더하지 않는다 | 로드 중 에셋 객체를 새로 만들면 패키지 내용과 메모리가 달라진다(UE는 그래서 MarkPackageDirty를 미룬다). 만들 때 한 번이 같은 결과다 |
+| AID11 | blackboard 에셋의 `SelfActor` key(UE `UpdatePersistentKeys` — 새 에셋·로드 때 자동 추가)는 에셋을 만드는 쪽(편집기 factory·코드)이 `BlackboardData::UpdateSelfKey`로 넣는다. 로드는 key를 더하지 않는다 | 로드 중 에셋을 바꾸면 패키지 내용과 메모리가 달라진다(UE는 그래서 MarkPackageDirty를 미룬다). 만들 때 한 번이 같은 결과다 |
+| AID12 | behavior tree 노드의 실행 형태(사용자 노드 클래스를 어떻게 template에 담는가)는 AI2 세부가 정한다 | blackboard key와 달리 사용자 task·decorator·service가 UE의 주 확장점이다 |
 
 ### 1.7 개정 이력
 
+- 개정 2(2026-12-12): AI1 구현 전 재설계 — 실행 사본(1.3절, AID2), key 종류를 닫힌 집합과 설정 struct로(AID3), `BlackboardLayout`(2.3절), 노드 실행 형태는 AI2(AID12).
 - 개정 1(2026-12-12): CR31 착수 — 범위, 모듈(`Ai`·`GameplayTasks`), 에셋과 World의 경계, 이름 대응, 단계 AI1–AI9, 결정 AID1–AID11, AI1 blackboard 세부(2장).
