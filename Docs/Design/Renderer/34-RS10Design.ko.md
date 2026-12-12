@@ -1,0 +1,64 @@
+# 렌더러(Renderer) 설계 — 34. RS10 설계(screen-space 반사·contact shadow·간접광 합성)
+
+[목차로](README.ko.md)
+
+## 34. RS10 설계(2026-12-13, 개정 280)
+
+17절 RS10 행(screen-space: SSR·contact shadow, Forward+ 보조 출력, 간접광 합성(F12) — 선행 RS2·RS6)의 구현 설계다. UE 5.8 고전 경로(Substrate·ray tracing·Lumen 밖)를 따른다. 원문은 `R/` = `Engine/Source/Runtime/Renderer/Private/`, `SH/` = `Engine/Shaders/Private/`, `EN/` = `Engine/Source/Runtime/Engine/`이다.
+
+### 34.1 UE 경로
+
+**SSR — 켜는 조건.** `ShouldRenderScreenSpaceReflections`(R/ScreenSpaceRayTracing.cpp:165–201): show flag, `ReflectionMethod != None`, reflection capture view 아님, view state 있음, `r.SSR.Quality > 0`(기본 3 — :44–55), `ScreenSpaceReflectionIntensity ≥ 1`(%), **데스크톱 forward면 끔**(:195). 후처리 기본값(EN/Private/Scene.cpp:663–665): `ScreenSpaceReflectionIntensity` 100(0–100 %), `ScreenSpaceReflectionQuality` 50(0–100), `ScreenSpaceReflectionMaxRoughness` 0.6(0.01–1). `r.SSR.MaxRoughness` −1(덮지 않음).
+
+**SSR — 품질**(`GetSSRQualityForView` :749–776): PP 품질 ≥ 80 ∧ cvar ≥ 4 → Epic, ≥ 60 ∧ ≥ 3 → High, ≥ 40 ∧ ≥ 2 → Medium, 그 밖 Low. 기본(PP 50, cvar 3)은 **Medium**이다. 셰이더(SH/SSRT/SSRTReflections.usf:198–218): Low 8 step·1 ray·거울, Medium 16 step·1 ray(denoiser 출력일 때만 GGX — 기본은 거울), High 8 step·4 ray·GGX, Epic 12 step·12 ray·GGX. 여러 ray인데 roughness < 0.1이면 step = min(step × ray, 24), ray 1, 거울(:234–238).
+
+**SSR — 입력·추적.**
+- 추적 색(:1029–1056): 이전 프레임 TAA/TSR 출력(`TemporalAAHistory.RT[0]`, 점 sampler)과 노출 보정 `View.PreExposure / PrevViewInfo.SceneColorPreExposure`(:1179). history가 없으면 현재 장면 색(보정 1, velocity 대신 중간 회색). `PrevScreenPositionScaleBias` = (Ext.x/2/Buf.x, −Ext.y/2/Buf.y, (Ext.x/2 + Off.x)/Buf.x, (Ext.y/2 + Off.y)/Buf.y)(:1150–1175).
+- 현재 프레임 furthest HZB(:1185), GBuffer 법선·깊이·roughness(ClearCoat는 lerp(roughness, coat roughness, coat))·shading model(SSRTReflections.usf:29–43·151–169). roughness fade = min(roughness × `RoughnessMaskScale` + 2, 1), `RoughnessMaskScale` = −2/MaxRoughness × (품질 < High ? 2 : 1)(R:314–324, usf:45–49) — fade ≤ 0이거나 shading model 0이면 끝(:176–179).
+- ray(여러 ray): `StepOffset = IGN(SvPosition, StateFrameIndexMod8) − 0.5`, GGX visible 표본(`Hammersley16`, `Rand3DPCG16`), 거울은 reflect(−V, N)(:222–254·374).
+- `RayCast`(SH/SSRT/SSRTRayCast.ush:630–672): `SlopeCompareToleranceScale` 4, WorldTMax = 장면 깊이, 화면 끝까지 늘림, HZB 시작 mip 1. ray 끝 = 시선 z < 0이면 min(−0.95 × 깊이 / dir.z, TMax)(:83). `CompareTolerance = max(|step.z|, (start.z − depth.z) × 4) × Step`(:118·279). 4개 묶음 표본, 2 표본마다 mip += (8/NumSteps) × roughness(:400–429), 맞음 = |표본 z − HZB z + tol| < tol ∧ HZB ≠ 먼 값(:453), 맞은 곳은 직전 빗나감과 선형 보간(:572–606).
+- 맞으면 velocity로 이전 화면 좌표(`ClipToPrevClip`, velocity가 있으면 빼기 — RayCast.ush:696–713), vignette = min(f(this), f(prev)), f = saturate(1 − dot(v, v)), v = saturate(|화면| × 5 − 4)(:674–681), 색은 NaN·음수 0, a = 1(:727–736).
+- 출력 `PF_FloatRGBA`(지움 0): 여러 ray는 rgb × 1/(1 + 휘도) 평균 뒤 × 1/(1 − 휘도)(:320–344), 끝에 × fade × intensity(×0.01), rgb × 노출 보정(:401–404). **A = 맞음 비율**이다.
+
+**SSR — 시간 필터.** `r.SSR.Temporal` 0, TAA/TSR view는 SSR 시간 pass가 없다(`IsSSRTemporalPassRequired` — :221). AA가 시간 방식이 아니면 TAA pass(`ETAAPassConfig::ScreenSpaceReflections`, history `SSRHistory`)를 돌린다(R/IndirectLightRendering.cpp:2266–2326). denoiser는 `r.SSR.ExperimentalDenoiser` 0이라 쓰지 않는다(:2273).
+
+**반사 합성(F12 — "ReflectionEnvironmentAndSky").** `AddSkyReflectionPass`(R/IndirectLightRendering.cpp:1919): 장면 색에 One·One 가산, 하늘 픽셀 제외, Unlit·Hair 제외(SH/ReflectionEnvironmentPixelShader.usf:650–653). `ReflectionEnvironment`(:144–291): capture 방향은 off-specular peak, `Lighting.rgb = SSR.rgb; Lighting.a = 1 − SSR.a`, AO = GBufferAO × 화면 AO, specular occlusion = saturate(pow(NoV + AO, roughness²) − 1 + AO)를 **a에만** 곱하고, rgb += PreExposure × (capture under 연산 → sky), 끝에 × EnvBRDF(ClearCoat 따로). 순서는 SSR(위) → capture → sky다. 같은 pass가 sky 확산(`ReflectionEnvironmentSkyLighting`)도 더한다.
+
+**프레임 순서**(R/DeferredShadingRenderer.cpp): HZB(occlusion — 깊이 뒤) → base → 화면 AO → `RenderLights` → `RenderDeferredReflectionsAndSkyLighting`(SSR 추적·시간·합성, :3529) → 안개·반투명 → 후처리 TAA(다음 프레임 SSR 입력).
+
+**데스크톱 forward.** SSR 없음(위), contact shadow 없음(`SUPPORT_CONTACT_SHADOWS (MATERIAL_CONTACT_SHADOWS && !FORWARD_SHADING)` — SH/ForwardLightingCommon.ush:8, forward 그림자 projection에도 없음 — R/LightGridInjection.cpp:2045–2141). base pass는 capture + sky × EnvBRDF × 간접 occlusion이다.
+
+**모바일 SSR**(R/MobileSSR.cpp, SH/MobileSSR.ush:29–58): `r.Mobile.ScreenSpaceReflections` 0(forward 전용·ReadOnly), 모바일 deferred는 full depth prepass면 자동. TAA history가 있어야 하고, base pass(또는 모바일 deferred 셰이딩) 픽셀마다 거울 ray 하나를 같은 HZB 추적으로 8(속도 없음)·12(속도 있음) step, roughness ≤ 0.5 × clamp(MaxRoughness, 0.01, 0.6), fade = saturate(2 − W × roughness), × vignette × intensity, 합성은 specular IBL × (1 − a) + rgb(MobileLightingCommon.ush:561–570). AA가 시간 방식이 아니면 noise 0·intensity ≤ 0.4.
+
+**contact shadow.** 광원 칸(EN/Classes/Components/LightComponent.h:129–143, 기본 :470–473): `ContactShadowLength` 0(UIMax 0.1), `ContactShadowLengthInWS` false, `ContactShadowCastingIntensity` 1, `ContactShadowNonCastingIntensity` 0. 프리미티브 `bCastContactShadow` 기본 참(GBuffer per-object 비트 0 — SH/DeferredShadingCommon.ush:441–448). `r.ContactShadows` 1. 길이(SH/DeferredLightingCommon.ush:163–185): 그림자 광원(ShadowedBits > 1) ∧ 길이 > 0이면 길이 × (WS ? 1 : `ClipToView[1][1]` × 깊이), 그림자 없는 광원의 Hair 0.2 × 화면 배율, Eye 0.5(world). 추적은 8 step(`ShadowRayCast` — :192, tolerance 배율 2, dither = IGN(픽셀, 프레임 mod 8)), full 해상도 깊이(SH/ScreenSpaceShadowRayCast.ush:9–31·66–99). 맞은 픽셀이 caster면 CastingIntensity, 아니면 NonCastingIntensity, Subsurface 계열(Hair·Eye·profile 제외)은 × (1 − saturate(exp(−density × 거리))), `SurfaceShadow`·`TransmissionShadow` × (1 − occlusion). **광원별 Deferred pass만** 적용한다 — clustered Deferred(`SUPPORT_CONTACT_SHADOWS 0`)·forward·모바일 조명은 없고, 길이 > 0인 광원은 clustered 묶음에서 빠진다(R/LightRendering.cpp:1492–1499).
+
+### 34.2 Rocks 결정
+
+- **반사 합성 pass 분리(RS10a).** Deferred view의 sky·반사 capture 합성을 `DeferredLightingPixel`(30.2절 RS7a2 — 같은 가산 PS)에서 떼어 UE와 같은 별도 가산 pass `ReflectionEnvironmentPixel`(장면 색 One·One, 하늘 픽셀·Unlit·Hair 제외)로 옮긴다. 이유: D3D11·GLES 형식의 단계당 표본 텍스처 16장(결정 RN13)에서 조명 PS가 이미 16장이라 SSR 결과를 더할 자리가 없다. 나눈 뒤 조명 PS는 sky·capture 넷을 덜어 12장, 반사 pass는 깊이·GBuffer A·B·C·D·화면 AO·SSR·sky cube·irradiance·GF·capture 배열·광원 데이터·grid로 13장이다. 산란 켬 view의 profile 픽셀 알파(산란 휘도)는 두 pass가 각자 확산 몫을 가산(One·One)하므로 합이 전과 같다. 식은 그대로라 기존 화면 대조(장면 G–Q)는 허용 안에서 같아야 한다(가산 순서만 바뀐다).
+- **SSR(RS10b).** Deferred view만(UE 데스크톱 — Forward+는 아래 RS10d). UE PS 경로(`r.SSR.Compute` 0) 그대로: 품질(설정 `render.ssr.quality` 기본 3, view 후처리 `ssrIntensity` 100·`ssrQuality` 50·`ssrMaxRoughness` 0.6 — `PostSettings`), 추적 색은 그 view의 TAA history(없으면 현재 장면 색 — 빛 합성 전 복사본은 두지 않는다: UE도 현재 색을 그대로 읽는다), HZB는 현재 프레임 furthest(Rocks는 HZB를 조명 뒤에 만든다 — 반사 pass 앞으로 옮길 필요가 없다: 깊이가 끝난 뒤 만들면 같다). 출력 RGBA16F, 반사 pass가 읽는다. 여러 ray 품질(High·Epic)과 GGX 표본도 같은 PS의 정적 갈래로 둔다(UE 퍼뮤테이션 `SSR_QUALITY`). denoiser는 UE 기본 꺼짐이라 두지 않는다(RS-T 목록에 `r.SSR.ExperimentalDenoiser` 대응으로 적는다).
+- **SSR 시간 pass(RS10c).** view AA가 시간 방식이 아니면(FXAA·없음) UE처럼 SSR 결과에 TAA pass(SSR 설정 — RS6 TAA 셰이더의 SSR 변형, history `SSRHistory`)를 돌린다. TAA view는 없다.
+- **Forward+ SSR(RS10d).** UE 모바일 forward SSR을 설정 `render.ssr.forward`(기본 false — UE `r.Mobile.ScreenSpaceReflections` 0)로 둔다: 불투명 base pass PS가 거울 ray 하나를 같은 추적으로 걷는다(이전 프레임 HZB·TAA history). 데스크톱 forward의 "없음"이 기본이라 기본 화면은 그대로다.
+- **contact shadow(RS10e).** Rocks Deferred는 clustered 하나라 UE의 "광원별 pass만" 규칙을 광원 표지로 옮긴다: UE가 clustered 묶음에서 빼는 광원(그림자 광원·directional·길이 > 0·광원 함수 비호환 — 07절 표)만 contact shadow를 평가한다(그림자 없는 광원의 Hair·Eye 묵시 길이 포함). Forward+·반투명은 없다(UE). 광원 칸 `contactShadowCastingIntensity`·`contactShadowNonCastingIntensity`(기본 1·0)를 더하고 길이·WS는 기존 칸을 쓴다. 프리미티브 `castContactShadow`(이미 있음)는 GBuffer per-object 칸(UE `PerObjectGBufferData` 비트 0 — Rocks GBuffer의 같은 칸 자리는 RS10e 착수 때 인코딩 표에서 확인해 적는다)으로 싣는다. 설정 `render.contact_shadows`(기본 true — UE `r.ContactShadows` 1).
+- **반투명 contact shadow(RS10f).** UE `MATERIAL_CONTACT_SHADOWS`(반투명 머티리얼 `bContactShadows` — Deferred 렌더러의 반투명 forward 조명에서 0.2 × 화면 배율)를 머티리얼 traits 칸으로 옮긴다.
+- **결정 RN12(Forward+ 보조 출력).** 두지 않는다 — UE 데스크톱 forward는 screen-space 반사·contact shadow가 없고 SSAO는 깊이에서 법선을 다시 만든다(30.4절). 19절 RN12를 "없음"으로 닫는다.
+- **설정은 상수로 시작한다.** `render.ssr.*`·`render.contact_shadows`는 RS-T6(설정 묶음)에서 CVar가 되기 전까지 `RendererDesc` 값이다.
+
+### 34.3 나눔
+
+| 단계 | 내용 |
+|---|---|
+| RS10a | `ReflectionEnvironmentPixel` 분리(sky 확산·반사 capture·sky 반사, 산란 알파 가산), 조명 PS에서 sky·capture 제거 |
+| RS10b | SSR 추적 PS(품질 넷·여러 ray·GGX), `PostSettings` SSR 칸, 반사 pass 합성(SSR 위 → capture → sky), 장면 R |
+| RS10c | 시간 AA가 아닌 view의 SSR TAA pass |
+| RS10d | Forward+ SSR(설정, 기본 끔) |
+| RS10e | contact shadow(광원 칸·per-object 비트·Deferred 평가) |
+| RS10f | 반투명 머티리얼 contact shadow |
+
+### 34.4 완료 기준
+
+- **RS10a**: 장면 A–Q의 모든 Deferred 대조가 전과 같은 허용 안이고(장치 8개), 그래프 시험이 조명 → 반사 pass 순서와 하늘 픽셀 제외를 본다. D3D11 조명 PS·반사 PS 표본 텍스처 ≤ 16.
+- **RS10b**: 장면 R(거울 바닥(roughness 0)·거친 바닥(0.3)·한계 밖(0.7)과 그 위 큐브, 두 프레임 — 둘째 프레임이 첫 프레임 history를 추적) — CPU 참조가 readback한 HZB·history·GBuffer로 같은 추적(Low·Medium·High 품질, IGN·Hammersley 같은 수)을 해 SSR 텍스처와 대조(허용 안 어긋남 0), 합성 뒤 장면 색이 CPU 합성과 같고, 민감도(SSR 끈 판과 다른 픽셀 ≥ 256), 한계 밖 바닥은 SSR 없음과 byte 같음.
+- **RS10c**: AA 없는 view에서 SSR history가 쌓이고 카메라 이동 리셋이 UE 규칙과 같다.
+- **RS10d**: 설정 켠 Forward+ view의 거울 바닥이 CPU 추적과 같고, 끈 기본은 전과 byte 같다.
+- **RS10e**: 장면 S(contact shadow — 그림자 광원·directional·길이 WS·caster 끈 프리미티브·Subsurface 감쇠) CPU 추적 대조, clustered 대상 광원(그림자 없는 point·길이 0)은 contact 없음.
+- **RS10f**: contact shadow 반투명 머티리얼의 화면 대조.

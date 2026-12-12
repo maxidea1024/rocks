@@ -1088,6 +1088,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LightComponent::disabledBrightness_",
+      "id": "906fb35e21114ccfb8bc18ca7a7c018a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LightComponent::iesBrightnessScale_",
       "id": "bd3827bed898486ab9a09ddd7e5b7868",
       "aliases": [],
@@ -1097,6 +1104,27 @@
       "kind": "field",
       "name": "rocks::LightComponent::iesTexture_",
       "id": "c5bdc75406134635bf08156d5288bd87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::lightFunctionFadeDistance_",
+      "id": "373128f347d04716ad276ed839303328",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::lightFunctionMaterial_",
+      "id": "f59c3092c75a496cb9b7cb9dfc74b875",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::lightFunctionScale_",
+      "id": "b4dbfd1c50894005a2b290e6f9047869",
       "aliases": [],
       "retired": false
     },
@@ -3281,6 +3309,13 @@
       "kind": "field",
       "name": "rocks::RectLightComponent::barnDoorLength_",
       "id": "99464dfd147b494cba5efafb7b1f70b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RectLightComponent::lightFunctionConeAngle_",
+      "id": "97e69e2de9db4eaeab5c07087b0f563d",
       "aliases": [],
       "retired": false
     },

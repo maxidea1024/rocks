@@ -16,6 +16,7 @@
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/InstanceBatches.h>
+#include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightProfileAtlas.h>
 #include <Renderer/RectLightAtlas.h>
@@ -407,6 +408,12 @@ public:
         return lightProfileAtlas_;
     }
 
+    // 마지막 ApplyFrame 장면의 광원 함수 slot 머티리얼이다(32.14.7절 RS9e4 — slot k는 광원 profile
+    // atlas slice FirstLightFunctionSlice() + k, 다음 ApplyFrame 전까지 유효).
+    Span<const RenderMaterialId> LightFunctionSlots() const noexcept {
+        return lightFunctionSlots_.View();
+    }
+
     // 마지막 ApplyFrame의 view 결과다(다음 ApplyFrame 전까지 유효). packet view 다음에 반사 capture
     // face view가 온다(RenderViewResult::reflectionCapture).
     Span<const RenderViewResult> Views() const noexcept {
@@ -487,6 +494,12 @@ private:
     // 장면 local 광원의 IES profile을 모아 atlas 배치와 광원 행 → slice 표를 만든다(32.14.6절
     // RS9e3 — 넘친 광원은 slice 없음, Warning 한 번).
     Result<void> BuildLightProfileAtlas(const RenderScene& scene) noexcept;
+    // 광원 함수가 있는 광원의 slot을 정한다(32.14.7절 RS9e4 — UE AllocateAtlasSlots: view 원점과의
+    // 거리 순, 같은 머티리얼 공유, 호환 아닌·그릴 수 없는 머티리얼은 머티리얼마다 Warning 한 번).
+    Result<void> BuildLightFunctionAtlas(const RendererFramePacket& packet,
+                                         const RenderScene& scene) noexcept;
+    // 머티리얼 id를 한 번만 알린다(이미 알렸으면 false).
+    bool FirstLightFunctionReport(RenderMaterialId material) noexcept;
     // 계획의 capture마다 face view 6개를 덧붙인다.
     Result<void> AddReflectionCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
                                            uint64 frame, uint32& skipped) noexcept;
@@ -555,6 +568,14 @@ private:
     LightProfileAtlasLayout lightProfileAtlas_;
     Array<uint32> lightProfileSliceOfRow_;
     bool lightProfileOverflowReported_ = false;
+    // 광원 함수 atlas(32.14.7절 RS9e4): slot 머티리얼, 광원 행 → slot(없으면 LightFunctionNoSlot),
+    // 배정 후보, 알린 머티리얼, 넘침·광원 데이터 상한을 알렸는가다.
+    Array<RenderMaterialId> lightFunctionSlots_;
+    Array<uint32> lightFunctionSlotOfRow_;
+    Array<LightFunctionCandidate> lightFunctionCandidates_;
+    Array<RenderMaterialId> lightFunctionReported_;
+    bool lightFunctionOverflowReported_ = false;
+    bool lightFunctionOverLimitReported_ = false;
     uint32 maxReflectionCaptures_;
     uint32 reflectionCaptureResolution_;
     uint32 reflectionCapturesPerFrame_;

@@ -51,6 +51,9 @@ struct RenderLightRead {
     // local 광원(point·spot·rect)의 IES profile 에셋이다(Renderer 32.14.6절 RS9e3 — 없으면 null,
     // 장면 연결이 TextureLightProfile만 쓴다).
     AssetId profileTexture{};
+    // 광원 함수 머티리얼 에셋이다(Renderer 32.14.7절 RS9e4 — 없으면 null, 장면 연결이 LightFunction
+    // 영역 Ready 머티리얼만 desc.lightFunctionMaterial에 싣는다).
+    AssetId lightFunctionMaterial{};
 };
 
 // component를 읽어 역할과 셰이더 값을 채운다(24.3절 desc 계산 — 단위 변환·온도 색·원뿔·source

@@ -1,0 +1,77 @@
+// Renderer RS9e4 self-test material (Docs/Design/Renderer 32.14.7): LightFunction, Color = Abs(LightVector) (atlas compatible).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.domain": "LightFunction"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0e4a-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0e4a-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-0e4a-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0e4a-0001-000000000002",
+            "type": "Material.SurfaceLightFunction",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0e4a-0001-000000000003",
+            "type": "Material.LightVector",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0e4a-0001-000000000004",
+            "type": "Material.Abs",
+            "typeVersion": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-0e4a-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0e4a-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0e4a-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0e4a-0001-000000000004",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0e4a-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0e4a-0001-000000000002",
+              "Color"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

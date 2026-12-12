@@ -164,6 +164,10 @@ public:
 
     // value가 결과에 닿을 때만 이 노드 위치에 낼 오류다(지연 진단 — UE처럼 쓰이는 출력의 검사만
     // 남긴다, 6.10절 MS2c4). message는 문자열 상수여야 한다(번역 끝까지 산다).
+    // texcoord를 조작할 수 있는 노드다(UE SetPotentiallyManipulateTexCoords — 광원 함수 atlas 호환
+    // 판정, Renderer 32.14.7절 RS9e4).
+    void NoteTexCoordManipulation() noexcept;
+
     Result<void> DeferError(IrValueId value, MaterialDiagnosticCode code,
                             StringView message) noexcept;
 

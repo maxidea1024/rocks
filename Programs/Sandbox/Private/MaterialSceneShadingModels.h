@@ -255,6 +255,15 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     Spot = 13,
     IesSpot = 14,
     IesRect = 15,
+    // 장면 Q(장면 G 큐브, 광원 함수 — 32.14.7절 RS9e4): point 판(point 무늬 + directional 상수),
+    // spot 판(spot·directional이 무늬 머티리얼 하나 — slot 공유), rect 판(cone 30°), fade 판(spot,
+    // 짧은 fade 거리), 비호환 판(spot + TextureCoordinate 머티리얼 — 광원 함수 없는 spot과 같아야
+    // 한다).
+    LightFunctionPoint = 16,
+    LightFunctionSpot = 17,
+    LightFunctionRect = 18,
+    LightFunctionFade = 19,
+    LightFunctionIncompatible = 20,
 };
 
 // 장면 O rect light다: 장면 G point 자리(카메라 쪽 위)에서 큐브 중심(400, 0, 0)을 비추는 120 × 80
@@ -277,6 +286,14 @@ inline constexpr double IesSceneSpotOuterDegrees = 35.0;
 inline constexpr rocks::uint32 IesSceneProfileCount = 3;
 // IES profile 한 변(임포터 표본 텍스처 — UE FIESLoader 256)이다.
 inline constexpr rocks::uint32 IesSceneProfileSide = 256;
+// 장면 Q rect 판의 광원 함수 원뿔 각(도)과 fade 판의 fade 거리·끈 밝기다(앞 큐브 넷은 카메라에서
+// 약 290–370 cm, 뒤 큐브는 510–590 cm라 fade 구간 360–450 cm에서 앞 큐브 가장자리가 섞이고 뒤
+// 큐브는 끈 밝기다).
+inline constexpr double LightFunctionSceneRectConeDegrees = 30.0;
+inline constexpr float LightFunctionSceneFadeDistance = 450.0f;
+inline constexpr float LightFunctionSceneDisabledBrightness = 0.75f;
+// 장면 Q CPU slot 수(무늬·상수 머티리얼)다.
+inline constexpr rocks::uint32 LightFunctionSceneSlotCount = 2;
 
 // 장면 N point 광원의 캡슐 길이(cm)와 축이다(장면 G point 광원 — 큐브까지 거리 260–320이라 선이
 // 큐브 두 열(y ±110)을 지나 이루는 각이 크다).
@@ -417,7 +434,8 @@ struct ShadingModelSceneReadback {
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
           subsurfaceTiles{SubsurfaceTileReadback(allocator), SubsurfaceTileReadback(allocator)},
-          subsurfaceBurley(allocator), rectAtlas(allocator), lightProfile(allocator) {
+          subsurfaceBurley(allocator), rectAtlas(allocator), lightProfile(allocator),
+          lightFunctions{ReferenceLightFunction(allocator), ReferenceLightFunction(allocator)} {
     }
 
     bool present = false;
@@ -517,6 +535,9 @@ struct ShadingModelSceneReadback {
     // 장면 P의 IES profile(32.14.6절 RS9e3 — CPU 참조가 읽는 쿠킹 texel)이다.
     bool lightProfilePresent = false;
     ReferenceLightProfile lightProfile;
+    // 장면 Q의 광원 함수 slot(32.14.7절 RS9e4 — 무늬·상수 머티리얼의 CPU slot texel)이다.
+    bool lightFunctionsPresent = false;
+    ReferenceLightFunction lightFunctions[LightFunctionSceneSlotCount];
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).

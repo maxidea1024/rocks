@@ -200,6 +200,11 @@ enum class TestMaterial : uint8 {
     DBufferLookupNormal,
     DBufferLookupSurface,
     DBufferLookupAlpha,
+    // 광원 함수 셋(RS9e4 32.14.7절 — LightFunction 영역, 장면 Q만 쓴다): Abs(LightVector) 무늬,
+    // 상수 0.25, TextureCoordinate.r(atlas 비호환).
+    LightFunctionPattern,
+    LightFunctionConstant,
+    LightFunctionCoordinate,
     Count
 };
 
@@ -276,7 +281,10 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_DBufferLookupColor",
                                          "/Game/Materials/M_DBufferLookupNormal",
                                          "/Game/Materials/M_DBufferLookupSurface",
-                                         "/Game/Materials/M_DBufferLookupAlpha"};
+                                         "/Game/Materials/M_DBufferLookupAlpha",
+                                         "/Game/Materials/M_LightFunctionPattern",
+                                         "/Game/Materials/M_LightFunctionConstant",
+                                         "/Game/Materials/M_LightFunctionCoordinate"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -297,7 +305,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
     {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f}, {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1351,9 +1360,12 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 63, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 66, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -5152,7 +5164,11 @@ render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows,
             desc.tangent =
                 Vec3d(CapsuleSceneTangent[0], CapsuleSceneTangent[1], CapsuleSceneTangent[2]);
         } else if (kind == ShadingModelSceneKind::IesPoint || kind == ShadingModelSceneKind::Spot ||
-                   kind == ShadingModelSceneKind::IesSpot) {
+                   kind == ShadingModelSceneKind::IesSpot ||
+                   kind == ShadingModelSceneKind::LightFunctionPoint ||
+                   kind == ShadingModelSceneKind::LightFunctionSpot ||
+                   kind == ShadingModelSceneKind::LightFunctionFade ||
+                   kind == ShadingModelSceneKind::LightFunctionIncompatible) {
             // 장면 P point·spot은 큐브 중심을 향한다(IES 틀 — direction은 비추는 방향의 반대).
             const Vec3d target(RectSceneTarget[0], RectSceneTarget[1], RectSceneTarget[2]);
             desc.direction = (desc.position - target).TryNormalize().Value();
@@ -5160,7 +5176,8 @@ render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows,
                 (Vec3d(0.0, 0.0, 1.0) - desc.direction * Dot(Vec3d(0.0, 0.0, 1.0), desc.direction))
                     .TryNormalize()
                     .Value();
-            if (kind != ShadingModelSceneKind::IesPoint) {
+            if (kind != ShadingModelSceneKind::IesPoint &&
+                kind != ShadingModelSceneKind::LightFunctionPoint) {
                 desc.kind = render::RenderLightKind::Spot;
                 const double cosOuter = math::Cos(math::DegreesToRadians(IesSceneSpotOuterDegrees));
                 const double cosInner = math::Cos(math::DegreesToRadians(IesSceneSpotInnerDegrees));
@@ -5171,7 +5188,8 @@ render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows,
                    kind == ShadingModelSceneKind::RectBarnDoor ||
                    kind == ShadingModelSceneKind::RectTexture ||
                    kind == ShadingModelSceneKind::RectTextureScaled ||
-                   kind == ShadingModelSceneKind::IesRect) {
+                   kind == ShadingModelSceneKind::IesRect ||
+                   kind == ShadingModelSceneKind::LightFunctionRect) {
             // 면이 큐브 중심을 비춘다(direction은 비추는 방향의 반대).
             const Vec3d target(RectSceneTarget[0], RectSceneTarget[1], RectSceneTarget[2]);
             desc.kind = render::RenderLightKind::Rect;
@@ -5215,6 +5233,64 @@ void ApplyRectSceneTexture(const LoadedContent& content, ShadingModelSceneKind k
     desc.rectSourceTextureSwizzle = texture.swizzle;
     for (uint32 index = 0; index < 4; ++index) {
         desc.rectSourceTextureScaleOffset[index] = scaleOffset[index];
+    }
+}
+
+// 장면 Q 무늬·상수 머티리얼의 emissive다(원본 M_LightFunctionPattern·M_LightFunctionConstant).
+Vec3d LightFunctionPatternEmissive(const Vec3d& lightVector) noexcept {
+    return Vec3d(math::Abs(lightVector.x), math::Abs(lightVector.y), math::Abs(lightVector.z));
+}
+
+Vec3d LightFunctionConstantEmissive(const Vec3d&) noexcept {
+    return Vec3d(0.25, 0.25, 0.25);
+}
+
+// 장면 Q(32.14.7절 RS9e4)면 광원에 그 판의 광원 함수를 싣는다: point 판은 point 무늬·directional
+// 상수, spot 판은 spot·directional 모두 무늬(slot 공유), rect 판은 무늬(cone 30°), fade 판은 spot
+// 무늬(짧은 fade), 비호환 판은 spot에 TextureCoordinate 머티리얼(렌더러가 빼므로 CPU 참조에
+// 없다)이다.
+void ApplyLightFunctionScene(ShadingModelSceneReadback& out,
+                             render::RenderLightDesc& desc) noexcept {
+    const ShadingModelSceneKind kind = out.kind;
+    const bool scene = kind == ShadingModelSceneKind::LightFunctionPoint ||
+                       kind == ShadingModelSceneKind::LightFunctionSpot ||
+                       kind == ShadingModelSceneKind::LightFunctionRect ||
+                       kind == ShadingModelSceneKind::LightFunctionFade ||
+                       kind == ShadingModelSceneKind::LightFunctionIncompatible;
+    if (!scene) {
+        return;
+    }
+
+    const bool directional = desc.kind == render::RenderLightKind::Directional;
+    TestMaterial material = TestMaterial::LightFunctionPattern;
+    if (directional) {
+        if (kind == ShadingModelSceneKind::LightFunctionPoint) {
+            material = TestMaterial::LightFunctionConstant;
+        } else if (kind != ShadingModelSceneKind::LightFunctionSpot) {
+            return;
+        }
+    } else if (kind == ShadingModelSceneKind::LightFunctionIncompatible) {
+        material = TestMaterial::LightFunctionCoordinate;
+    }
+
+    desc.lightFunctionMaterial = MaterialIdOf(material);
+    if (kind == ShadingModelSceneKind::LightFunctionRect) {
+        desc.lightFunctionConeTan = static_cast<float>(
+            math::Tan(math::DegreesToRadians(LightFunctionSceneRectConeDegrees)));
+    } else if (kind == ShadingModelSceneKind::LightFunctionFade) {
+        desc.lightFunctionFadeDistance = LightFunctionSceneFadeDistance;
+        desc.lightFunctionDisabledBrightness = LightFunctionSceneDisabledBrightness;
+    }
+
+    // CPU slot(무늬·상수)은 판마다 한 번 만든다(비호환 머티리얼은 렌더러 배정 밖이라 넣지 않는다).
+    if (!out.lightFunctionsPresent) {
+        out.lightFunctions[0].material = MaterialIdOf(TestMaterial::LightFunctionPattern);
+        out.lightFunctions[1].material = MaterialIdOf(TestMaterial::LightFunctionConstant);
+        const bool built =
+            BuildReferenceLightFunctionSlot(&LightFunctionPatternEmissive, out.lightFunctions[0]) &&
+            BuildReferenceLightFunctionSlot(&LightFunctionConstantEmissive, out.lightFunctions[1]);
+        Check(built, "scene Q CPU light function slots allocate");
+        out.lightFunctionsPresent = built;
     }
 }
 
@@ -5624,6 +5700,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         out.lights[index] = ShadingModelLight(index, false, out.kind);
         ApplyRectSceneTexture(content, out.kind, out.lights[index]);
         ApplyIesSceneProfile(content, out, out.lights[index]);
+        ApplyLightFunctionScene(out, out.lights[index]);
     }
 
     BuildRectSceneAtlas(device, content, out);
@@ -10894,6 +10971,41 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                             : iesKind == ShadingModelSceneKind::IesRect ? rectRun
                                                                         : shadingRun;
                         CheckAreaLightScene(name, comparison, run, &Check);
+                    }
+
+                    // 장면 Q(광원 함수 — 32.14.7절 RS9e4): point·spot·rect·fade 판과 비호환 판이다.
+                    if (content
+                            .materials[static_cast<uint32>(TestMaterial::LightFunctionPattern)] !=
+                        nullptr) {
+                        ShadingModelSceneReadback functionSpotRun(allocator);
+                        const ShadingModelSceneKind functionKinds[] = {
+                            ShadingModelSceneKind::LightFunctionPoint,
+                            ShadingModelSceneKind::LightFunctionSpot,
+                            ShadingModelSceneKind::LightFunctionRect,
+                            ShadingModelSceneKind::LightFunctionFade,
+                            ShadingModelSceneKind::LightFunctionIncompatible};
+                        for (const ShadingModelSceneKind functionKind : functionKinds) {
+                            ShadingModelSceneReadback functionRun(allocator);
+                            ShadingModelSceneReadback& run =
+                                functionKind == ShadingModelSceneKind::LightFunctionSpot
+                                    ? functionSpotRun
+                                    : functionRun;
+                            run.kind = functionKind;
+                            RunShadingModelScene(
+                                device, allocator, handles, *resources.Shaders(),
+                                *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                content, cube,
+                                Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount),
+                                false, false, removals, run);
+                            const ShadingModelSceneReadback& comparison =
+                                functionKind == ShadingModelSceneKind::LightFunctionPoint
+                                    ? shadingRun
+                                : functionKind == ShadingModelSceneKind::LightFunctionRect ? rectRun
+                                : functionKind == ShadingModelSceneKind::LightFunctionFade
+                                    ? functionSpotRun
+                                    : spotRun;
+                            CheckAreaLightScene(name, comparison, run, &Check);
+                        }
                     }
                 }
             }

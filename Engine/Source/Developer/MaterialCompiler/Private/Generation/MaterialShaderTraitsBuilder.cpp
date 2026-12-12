@@ -87,6 +87,28 @@ Result<void> CollectSceneUse(const IrModule& module, MaterialShaderTraits& out) 
     return Result<void>::Success();
 }
 
+// 결과에서 닿는 월드 위치 문맥 값이 있는가다(UE WorldPosition의 bUsesVertexPosition —
+// HLSLMaterialTranslator.cpp:6278, 광원 함수 atlas 호환 판정).
+bool UsesWorldPosition(const IrModule& module) noexcept {
+    const uint64 names[] = {ContextValueIndex("WorldPosition"),
+                            ContextValueIndex("WorldPositionNoShaderOffsets"),
+                            ContextValueIndex("TranslatedWorldPosition"),
+                            ContextValueIndex("TranslatedWorldPositionNoShaderOffsets")};
+    for (const IrValue& value : module.Values()) {
+        if (value.op != IrOp::Extern) {
+            continue;
+        }
+
+        for (const uint64 name : names) {
+            if (value.immediate[0] == name) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
@@ -148,6 +170,15 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     if (auto collected = CollectSceneUse(module, out); !collected) {
         return collected;
     }
+
+    // 광원 함수 atlas 호환(UE HLSLMaterialTranslator.cpp:1769 — 장면 깊이는 usedSceneTextures의
+    // SceneDepth 비트, 장면 텍스처는 나머지 비트, Renderer 32.14.7절 RS9e4)은 LightFunction
+    // 영역에서만 값이 있다(8.3절 버전 8).
+    out.lightFunctionAtlasCompatible =
+        desc.domain == MaterialDomain::LightFunction &&
+        (desc.lightFunctionAtlasCompatible ||
+         (!UsesWorldPosition(module) && out.usedSceneTextures == 0 &&
+          translation.userSceneTextures.IsEmpty() && !translation.manipulatesTexCoords));
 
     // 품질 칸을 읽지 않은 번역은 수준마다 같은 결과다(8.3절 — 셰이더 집합 id 공유).
     out.quality = (translation.consultedTarget & ToMask(MaterialTargetField::Quality)) != 0

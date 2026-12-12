@@ -80,6 +80,53 @@ Result<void> LightComponent::SetIesBrightnessScale(float scale) noexcept {
     return ChangeLightData(iesBrightnessScale_, scale, "iesBrightnessScale");
 }
 
+Result<void>
+LightComponent::SetLightFunctionMaterial(const SoftObjectRef<Object>& material) noexcept {
+    if (auto valid = material.Validate(); !valid) {
+        return valid;
+    }
+
+    if (auto allowed = CheckDynamicDataChange("lightFunctionMaterial", true); !allowed) {
+        return allowed;
+    }
+
+    if (lightFunctionMaterial_ == material) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = lightFunctionMaterial_.TryAssign(material); !assigned) {
+        return assigned;
+    }
+
+    MarkLightDataChanged();
+    return Result<void>::Success();
+}
+
+Result<void> LightComponent::SetLightFunctionScale(const Vec3d& scale) noexcept {
+    if (!math::IsFinite(scale.x) || !math::IsFinite(scale.y) || !math::IsFinite(scale.z) ||
+        !(scale.x > 0.0) || !(scale.y > 0.0) || !(scale.z > 0.0)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(lightFunctionScale_, scale, "lightFunctionScale", true);
+}
+
+Result<void> LightComponent::SetLightFunctionFadeDistance(float distance) noexcept {
+    if (!math::IsFinite(distance) || !(distance > 0.0f)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(lightFunctionFadeDistance_, distance, "lightFunctionFadeDistance", true);
+}
+
+Result<void> LightComponent::SetDisabledBrightness(float brightness) noexcept {
+    if (!math::IsFinite(brightness) || brightness < 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(disabledBrightness_, brightness, "disabledBrightness", true);
+}
+
 Result<void> LightComponent::SetTemperature(float kelvin) noexcept {
     if (!math::IsFinite(kelvin)) {
         return component_checks::Invalid();

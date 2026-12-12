@@ -86,8 +86,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
     // rect light atlas 채우기·필터 PS 둘(32.14.5절 RS9e2c — 두 경로)과 광원 profile atlas 채우기 PS
-    // 하나(32.14.6절 RS9e3)가 더해졌다.
-    REQUIRE(types.Size() == 90);
+    // 하나(32.14.6절 RS9e3), 광원 함수 atlas slot PS(32.14.7절 RS9e4)가 더해졌다.
+    REQUIRE(types.Size() == 91);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -592,8 +592,10 @@ TEST(RendererShaders_MaterialFilterTable) {
                                                                             consumed));
                             // decal은 블렌드·shading model과 무관하게 지원하지만 메시 pass
                             // 타입(아래 — supported 식)은 Surface 영역만이다(30.5절 개정 133).
+                            // 광원 함수도 같다(32.14.7절 RS9e4 — emissive만 쓴다).
                             const bool decalSupported =
-                                domain == MaterialDomain::DeferredDecal &&
+                                (domain == MaterialDomain::DeferredDecal ||
+                                 domain == MaterialDomain::LightFunction) &&
                                 static_cast<uint8>(formatTier) >= static_cast<uint8>(tier);
                             CHECK(render::RendererSupportsMaterial(fixed, facts) ==
                                   (supported || decalSupported));
@@ -1259,6 +1261,28 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
         printf("  RendererShaders_CompilesMeshPassTypes %.*s: %zu jobs compiled\n",
                static_cast<int>(id.ByteCount()), id.Data(), compiled);
     }
+}
+
+// 광원 함수 atlas slot 타입(32.14.7절 RS9e4): LightFunction 영역 전용 머티리얼 PS(정점 입력 축
+// 없음, ShaderTypeDomainSpecific, 경로 무관)이고 atlas 호환 머티리얼만 컴파일한다.
+TEST(RendererShaders_LightFunctionAtlasType) {
+    const shader::ShaderTypeDesc* type = FindType("LightFunctionAtlasPixel");
+    REQUIRE(type != nullptr);
+    CHECK(type->stage == shader::ShaderStagePixel);
+    CHECK(type->flags == (shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific));
+    CHECK(type->renderPaths == 0);
+    const shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+    const auto compiles = [&](MaterialDomain domain, bool compatible) noexcept {
+        MaterialShaderTraits traits(manager_test::TestAllocator());
+        traits.domain = domain;
+        traits.lightFunctionAtlasCompatible = compatible;
+        const Array<uint8> bytes = TraitsBytes(traits);
+        return type->materialShouldCompile(bytes.View(), shader::NoVertexInputType, 0, facts);
+    };
+    CHECK(compiles(MaterialDomain::LightFunction, true));
+    CHECK(!compiles(MaterialDomain::LightFunction, false));
+    CHECK(!compiles(MaterialDomain::Surface, true));
+    CHECK(!compiles(MaterialDomain::DeferredDecal, true));
 }
 
 // deferred decal 타입(30.5절 개정 136): PS 넷은 DeferredDecal 영역 전용 머티리얼 타입(정점 입력 축

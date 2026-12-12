@@ -68,13 +68,14 @@ Result<void> RendererGpu::PrepareLightProfileAtlas(const RenderHandleTable& hand
 
     // IES가 있고 채우기 셰이더가 열렸으면 slice마다 그린다. 아니면 CPU byte(LTC slice와 IES 자리의
     // 1 — IES 없이 그린 것과 같다)를 올린다.
-    const bool profiles = !layout.sources.IsEmpty();
+    // 광원 함수 slot(32.14.7절 RS9e4)도 그려야 하므로 RenderTarget 배열(채우기 길)이 필요하다.
+    const bool profiles = !layout.sources.IsEmpty() || layout.lightFunctions > 0;
     const bool fill = profiles && lightProfileAtlasOpen_;
     if (profiles && !lightProfileAtlasOpen_ && !lightProfileAtlasMissingReported_) {
         lightProfileAtlasMissingReported_ = true;
-        Log::Error(LogRenderer, "Renderer has IES light profiles but the engine shader set has no "
-                                "light profile atlas shader (an old cook); those lights are drawn "
-                                "without their profile");
+        Log::Error(LogRenderer, "Renderer has IES light profiles or light functions but the engine "
+                                "shader set has no light profile atlas shader (an old cook); those "
+                                "lights are drawn without their profile or light function");
     }
 
     graphics::TextureDesc desc = LightProfileAtlasTextureDesc(layout);
@@ -159,6 +160,8 @@ Result<void> RendererGpu::PrepareLightProfileAtlas(const RenderHandleTable& hand
     }
 
     stored.resolution = layout.resolution;
+    stored.lightFunctions = layout.lightFunctions;
+    buffers.lightProfileAtlasRenderTarget = fill;
     buffers.lightProfileAtlas = exported.Value();
     out = atlas;
     return Result<void>::Success();

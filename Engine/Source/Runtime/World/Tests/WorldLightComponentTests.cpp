@@ -714,6 +714,53 @@ TEST(Light_IesBrightnessMatchesUe) {
     REQUIRE(world.Shutdown());
 }
 
+// 광원 함수 칸(Renderer 32.14.7절 RS9e4 — UE 기본값 1024³·100000·0.5, rect cone 0): setter 범위
+// 거부, Stationary는 머티리얼·축척을 막는다(UE AreDynamicDataChangesAllowed 엄격).
+TEST(Light_LightFunctionValues) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ObjectHandle actor;
+    const ObjectHandle spot = fixture.AddLight<SpotLightComponent>(actor);
+    const ObjectHandle rect = fixture.AddLight<RectLightComponent>(actor);
+    REQUIRE(!spot.IsNull() && !rect.IsNull());
+    auto spotChecked =
+        world.With<SpotLightComponent>(spot, [&](SpotLightComponent& light) noexcept {
+            CHECK(light.LightFunctionMaterial().IsNull());
+            CHECK(light.LightFunctionScale() == Vec3d(1024.0, 1024.0, 1024.0));
+            CHECK(light.LightFunctionFadeDistance() == 100000.0f);
+            CHECK(light.DisabledBrightness() == 0.5f);
+            CHECK(!light.SetLightFunctionScale(Vec3d(0.0, 1.0, 1.0)));
+            CHECK(!light.SetLightFunctionScale(Vec3d(1.0, -1.0, 1.0)));
+            CHECK(!light.SetLightFunctionScale(Vec3d(1.0, 1.0, INFINITY)));
+            CHECK(!light.SetLightFunctionFadeDistance(0.0f));
+            CHECK(!light.SetLightFunctionFadeDistance(INFINITY));
+            CHECK(!light.SetDisabledBrightness(-0.1f));
+            CHECK(!light.SetDisabledBrightness(INFINITY));
+            CHECK(light.SetLightFunctionScale(Vec3d(200.0, 300.0, 400.0)) &&
+                  light.LightFunctionScale() == Vec3d(200.0, 300.0, 400.0));
+            CHECK(light.SetLightFunctionFadeDistance(500.0f) &&
+                  light.LightFunctionFadeDistance() == 500.0f);
+            CHECK(light.SetDisabledBrightness(2.0f) && light.DisabledBrightness() == 2.0f);
+            light.SetMobility(ComponentMobility::Stationary);
+            CHECK(!light.SetLightFunctionScale(Vec3d(1.0, 1.0, 1.0)));
+            CHECK(!light.SetDisabledBrightness(0.0f));
+            CHECK(light.DisabledBrightness() == 2.0f);
+        });
+    CHECK(spotChecked);
+    auto rectChecked =
+        world.With<RectLightComponent>(rect, [&](RectLightComponent& light) noexcept {
+            CHECK(light.LightFunctionConeAngle() == 0.0f);
+            CHECK(!light.SetLightFunctionConeAngle(-1.0f));
+            CHECK(!light.SetLightFunctionConeAngle(89.5f));
+            CHECK(light.SetLightFunctionConeAngle(89.0f) &&
+                  light.LightFunctionConeAngle() == 89.0f);
+        });
+    CHECK(rectChecked);
+    REQUIRE(world.Shutdown());
+}
+
 // 24.2.4절: 원뿔 각 clamp, cubemap 해상도 정리, 경계 구·AffectsBounds, Direction, 정적 판정.
 TEST(Light_GeometryAndSanitizing) {
     Fixture fixture;
@@ -936,12 +983,12 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(), 25, true},
-        {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 42, true},
-        {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 45, true},
-        {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 50, false},
-        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 52, false},
-        {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 52, false},
-        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 58, false},
+        {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 46, true},
+        {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 49, true},
+        {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 54, false},
+        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 56, false},
+        {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 57, false},
+        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 62, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 34, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields, true},
         {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 10 + ActorEditorFields, false},

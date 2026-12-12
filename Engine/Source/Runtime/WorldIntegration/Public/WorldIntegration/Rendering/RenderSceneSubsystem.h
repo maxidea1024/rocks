@@ -167,6 +167,19 @@ private:
         bool hasInFlight = false;
     };
 
+    // 광원 함수 머티리얼의 사용 상태다(Renderer 32.14.7절 RS9e4 — 텍스처 자리와 같은 수명 규칙).
+    struct LightMaterialUse {
+        // Prepare가 정한 에셋(used면 연결 사용자를 잡았다)·렌더러 id와 문제를 알렸는지다.
+        AssetId material{};
+        render::RenderMaterialId id;
+        bool used = false;
+        bool reported = false;
+        // 렌더러에 보낸 것(사용자 하나를 따로 잡는다)과 이번 packet에 실은 것이다.
+        AssetId sent{};
+        AssetId inFlight{};
+        bool hasInFlight = false;
+    };
+
     // 광원 하나다(역할은 송신 때 정한다).
     struct Light {
         bool live = false;
@@ -187,6 +200,8 @@ private:
         bool readReported = false;
         // 텍스처 자리(LightTextureSlot 순)와 Prepare가 이번 값을 읽었는지다.
         LightTextureUse textures[LightTextureSlotCount];
+        // 광원 함수 머티리얼이다(32.14.7절 RS9e4).
+        LightMaterialUse lightFunction;
         bool texturePrepared = false;
     };
 
@@ -216,8 +231,12 @@ private:
                                           const RenderLightRead& read,
                                           render::RenderTextureRef& out, uint32& outMips,
                                           TextureRenderInfo* outInfo = nullptr) noexcept;
+    // 광원 함수 머티리얼을 푼다. Ready면 out을 채운다(32.14.7절 RS9e4 — 상태는 텍스처와 같은 뜻).
+    LightTextureState ResolveLightFunction(Light& light, const RenderLightRead& read,
+                                           render::RenderMaterialId& out) noexcept;
     void ReleaseLightTextures(Light& light) noexcept;
     void ReplaceSentTexture(AssetId& sent, AssetId next) noexcept;
+    void ReplaceSentMaterial(AssetId& sent, AssetId next) noexcept;
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;

@@ -231,6 +231,12 @@ public:
     Result<void> DeferError(IrValueId value, MaterialDiagnosticCode code, Guid node,
                             StringView message) noexcept;
 
+    // texcoord 조작 노드를 번역했다고 적는다(UE SetPotentiallyManipulateTexCoords — 결과
+    // manipulatesTexCoords).
+    void NoteTexCoordManipulation() noexcept {
+        out_.manipulatesTexCoords = true;
+    }
+
     // 컬렉션 asset을 참조 목록에 넣는다. 이미 있으면 그대로 참이고, 상한을 넘으면 넣지 않고
     // 거짓이다.
     Result<bool> ReferenceCollection(Guid asset) noexcept;

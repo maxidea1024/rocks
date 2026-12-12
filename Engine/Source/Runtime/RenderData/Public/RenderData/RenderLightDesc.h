@@ -45,6 +45,11 @@ inline constexpr float RenderLightMaxCascadeDistributionExponent = 10.0f;
 inline constexpr float RenderLightDefaultCascadeTransitionFraction = 0.1f;
 inline constexpr float RenderLightMaxCascadeTransitionFraction = 0.3f;
 
+// 광원 함수 기본값이다(UE ULightComponent 생성자 — LightComponent.cpp:484–487).
+inline constexpr double RenderLightDefaultLightFunctionScale = 1024.0;
+inline constexpr float RenderLightDefaultLightFunctionFadeDistance = 100000.0f;
+inline constexpr float RenderLightDefaultLightFunctionDisabledBrightness = 0.5f;
+
 // 대기 태양이 아님을 뜻하는 번호와 대기 태양 수(UE NUM_ATMOSPHERE_LIGHTS)다.
 inline constexpr int32 RenderNoAtmosphereSunLight = -1;
 inline constexpr uint32 RenderAtmosphereLightCount = 2;
@@ -90,6 +95,19 @@ struct RenderLightDesc {
     // 복사한다.
     RenderTextureRef iesTexture;
     uint32 iesTextureMips = 0;
+    // 광원 함수(Renderer 32.14.7절 RS9e4 — UE LightFunctionMaterial·LightFunctionScale·
+    // LightFunctionFadeDistance·DisabledBrightness, rect LightFunctionConeAngle): LightFunction
+    // 영역 렌더 머티리얼(없으면 null — 장면 연결이 Ready 머티리얼만 싣는다), 투영 축척(cm — X·Y는
+    // 광원 방향에 수직, Z는 광원 방향, 성분 > 0), fade 거리(cm, > 0 — 이 카메라 거리에서
+    // disabledBrightness가 된다), 끈 밝기(≥ 0), rect 원근 투영 tan(UE LightFunctionConeAngleTangent
+    // — rect만, 0이면 직교).
+    RenderMaterialId lightFunctionMaterial;
+    Vec3d lightFunctionScale{RenderLightDefaultLightFunctionScale,
+                             RenderLightDefaultLightFunctionScale,
+                             RenderLightDefaultLightFunctionScale};
+    float lightFunctionFadeDistance = RenderLightDefaultLightFunctionFadeDistance;
+    float lightFunctionDisabledBrightness = RenderLightDefaultLightFunctionDisabledBrightness;
+    float lightFunctionConeTan = 0.0f;
     float specularScale = 1.0f;
     float diffuseScale = 1.0f;
     // lighting channel 비트(RenderLightChannelMask 안)다.

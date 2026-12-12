@@ -88,6 +88,10 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
     desc.shadowSlopeBias = light.ShadowSlopeBias();
     desc.shadowResolutionScale = light.ShadowResolutionScale();
     desc.shadowSharpen = light.ShadowSharpen();
+    // 광원 함수 값(32.14.7절 RS9e4 — 머티리얼 handle은 장면 연결이 채운다)이다.
+    desc.lightFunctionScale = light.LightFunctionScale();
+    desc.lightFunctionFadeDistance = light.LightFunctionFadeDistance();
+    desc.lightFunctionDisabledBrightness = light.DisabledBrightness();
 }
 
 // point·spot 공통(반경, falloff, source 크기)이다.
@@ -268,6 +272,12 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.light.kind = render::RenderLightKind::Rect;
             FillCommon(rect, read.light, profile);
             read.profileTexture = rect.IesTexture().asset;
+            read.lightFunctionMaterial = rect.LightFunctionMaterial().asset;
+            // UE FRectLightSceneProxy LightFunctionConeAngleTangent(RectLightSceneProxy.cpp:25).
+            read.light.lightFunctionConeTan =
+                rect.LightFunctionConeAngle() > 0.0f
+                    ? math::Tan(math::DegreesToRadians(rect.LightFunctionConeAngle()))
+                    : 0.0f;
             const double area = 0.5 * rect.SourceWidth() * rect.SourceHeight();
             read.light.color = read.light.color * (1.0 / area);
             read.light.attenuationRadius = rect.AttenuationRadius();
@@ -326,6 +336,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.light.kind = render::RenderLightKind::Spot;
             FillPoint(spot, read.light, profile);
             read.profileTexture = spot.IesTexture().asset;
+            read.lightFunctionMaterial = spot.LightFunctionMaterial().asset;
             const SpotLightComponent::ConeAngles cone = spot.ClampedConeAngles();
             const float cosOuter = math::Cos(cone.outerRadians);
             const float cosInner = math::Cos(cone.innerRadians);
@@ -340,6 +351,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.light.kind = render::RenderLightKind::Point;
             FillPoint(point, read.light, profile);
             read.profileTexture = point.IesTexture().asset;
+            read.lightFunctionMaterial = point.LightFunctionMaterial().asset;
         })) {
         return read;
     }
@@ -350,6 +362,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.light.kind = render::RenderLightKind::Directional;
             // directional은 IES를 쓰지 않는다(UE와 같다 — profile 밝기도 넣지 않는다).
             FillCommon(sun, read.light, LightProfileBrightness{});
+            read.lightFunctionMaterial = sun.LightFunctionMaterial().asset;
             // source 각은 반각의 sin이다(UE DirectionalLightComponent.cpp:402–403).
             read.light.sourceRadius =
                 math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceAngle()));

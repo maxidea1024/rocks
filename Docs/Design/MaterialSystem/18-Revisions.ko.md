@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 125(초안) | 2026-12-13 | 8.3절: `MaterialShaderTraits` 버전 8 — `lightFunctionAtlasCompatible`(LightFunction 영역의 광원 함수 atlas 호환 — UE `bIsLightFunctionAtlasCompatible`, 번역 결과 `manipulatesTexCoords`와 결과에서 닿는 월드 위치·scene texture로 판정, 설정 `lightFunctionAtlasCompatible`이면 늘 참), 렌더 RS9e4 요청(Renderer 32.14.7절). |
 | 124(초안) | 2026-12-13 | 20.24절 SC24 롤러코스터 연출 설계(사용자 요청): 닫힌 SplineComponent 경기장형 코스(직선 120 m·반원 40 m, 언덕·S자·15° 기울임, 뒤집힘 없음), 터널을 양쪽 튼 역(승강장, 정차 2초), 탑승 카메라 순항 380 cm/s, 전시물 128 같은 간격 좌우 번갈아, 투명은 T O O T 자리, 레일·침목·기둥, 시험(탑승 로그·역 노출·바로 보기 색 표본 8) |
 | 123(초안) | 2026-12-12 | 20.23절 SC23 전시물 바로 보기(사용자 요청 — `--showcase-focus <머티리얼 이름>`, 구체 앞 200 cm·위 30 cm에서 시작, 없는 이름은 Error·NotFound), 물 부모 기본 계수를 맑은 물로(뒷줄 300 cm 투과 12–17% → 62–92%) |
 | 122(초안) | 2026-12-12 | 20.22절 SC22 투명 전시물을 불투명으로 둘러싸는 배치(사용자 지적 — 무늬 판 대체): 투명 27, 투명 주제는 불투명 주제와 짝지어 한 칸씩 번갈아(앞줄과 겹치지 않는 위상), Ice·Honey 사이에 Leather, 이웃 검사, 무늬 판 없앰 |

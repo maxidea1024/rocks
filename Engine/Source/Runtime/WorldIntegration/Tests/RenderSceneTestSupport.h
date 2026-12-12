@@ -38,6 +38,9 @@ constexpr AssetId NoMipCubeAsset{Guid{0x52534e4d43000000ull, 5}};
 // IES light profile 시험 텍스처다(Renderer 32.14.6절 RS9e3 — TextureLightProfile 둘).
 constexpr AssetId ProfileAsset{Guid{0x5253494553000000ull, 6}};
 constexpr AssetId SecondProfileAsset{Guid{0x5253494553000000ull, 7}};
+// 광원 함수 머티리얼 둘(Renderer 32.14.7절 RS9e4)이다.
+constexpr AssetId LightFunctionAsset{Guid{0x52534c4600000000ull, 8}};
+constexpr AssetId BrokenLightFunctionAsset{Guid{0x52534c4600000000ull, 9}};
 
 class SceneActor final : public Actor {
     ROCKS_NATIVE_TYPE(SceneActor, Actor, 0x7a1e5c03b94d2f18ull, 0x93c4e8a17b2d6f50ull)

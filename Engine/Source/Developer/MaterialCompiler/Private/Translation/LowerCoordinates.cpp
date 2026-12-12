@@ -71,6 +71,8 @@ Result<IrValueId> InputOrContext(LoweringContext& context, StringView key,
 
 // UE TextureCoordinate(MaterialExpressions.cpp:5324–5346, HLSLMaterialTranslator.cpp:6686–6727).
 Result<void> LowerTextureCoordinate(LoweringContext& context) noexcept {
+    // UE TextureCoordinate::Compile은 늘 표시한다(MaterialExpressions.cpp:5326).
+    context.NoteTexCoordManipulation();
     int64 index = 0;
     float uTiling = 1.0f;
     float vTiling = 1.0f;
