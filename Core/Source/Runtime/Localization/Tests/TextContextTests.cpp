@@ -1,11 +1,14 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CodeTextId.h>
+#include <Localization/Loc.h>
 #include <Localization/TextAllocatorOverride.h>
 #include <Localization/TextContext.h>
 #include <Localization/TextMemory.h>
 #include <Platform/Atomics.h>
 #include "NativeWorkers.h"
+#include <string.h>
 
 // 해석 문맥(Docs/Design/Localization 5.6·8.3절 — LZ1e): TextContextSnapshot의 수명·revision·사슬
 // 조회, 공급자 interface와 원문 공급자.
@@ -17,6 +20,8 @@ namespace {
 
 constexpr TextId GreetingId{0x5445585443545831ULL, 1};
 constexpr uint64 GreetingRevision = 4;
+constexpr TextId KnownId{0x5445585443545832ULL, 2};
+constexpr uint64 KnownRevision = 3;
 
 Result<CatalogSnapshot> CatalogWith(StringView culture, uint64 sourceRevision,
                                     StringView translation) noexcept {
@@ -423,6 +428,118 @@ TEST(TextContext_ProviderScopesNestAndRestore) {
     }
 
     CHECK(DefaultTextContextProvider() == runner);
+}
+
+// 못 찾은 번역의 알림을 모은다(8.7절, LZ3d3).
+class RecordingObserver final : public TextTranslationObserver {
+public:
+    static constexpr usize MaxMisses = 4;
+    static constexpr usize KeyBytes = 32;
+
+    explicit RecordingObserver(bool* destroyed) noexcept : destroyed_(destroyed) {
+    }
+
+    ~RecordingObserver() noexcept override {
+        *destroyed_ = true;
+    }
+
+    void OnTranslationMissing(const TextTranslationMiss& miss) noexcept override {
+        if (count < MaxMisses && miss.key.ByteCount() < KeyBytes) {
+            ids[count] = miss.id;
+            stale[count] = miss.stale;
+            memcpy(keys[count], miss.key.Data(), miss.key.ByteCount());
+            keys[count][miss.key.ByteCount()] = 0;
+        }
+
+        ++count;
+    }
+
+    TextId ids[MaxMisses]{};
+    bool stale[MaxMisses]{};
+    char keys[MaxMisses][KeyBytes]{};
+    usize count = 0;
+
+private:
+    bool* destroyed_;
+};
+
+TEST(TextContext_ObserverHearsEveryMiss) {
+    SystemAllocator allocator;
+    bool destroyed = false;
+    {
+        auto made = SharedPtr<RecordingObserver>::TryMake(allocator, &destroyed);
+        REQUIRE(made);
+        RecordingObserver& observer = *made.Value();
+
+        // 코드 문구는 키를 알리고, 낡은 번역이면 stale이다.
+        const Text code = Loc("TextContext.Observed", "Hello");
+        const TextId codeId = CodeKeyTextId("TextContext.Observed");
+        const uint64 codeRevision = CodeTextSourceRevision("Hello");
+        auto asset = Text::Localized(GreetingId, GreetingRevision, "Hello");
+        REQUIRE(asset);
+        const CatalogEntry entries[] = {{codeId, codeRevision - 1, "Hallo"},
+                                        {KnownId, KnownRevision, "Tschuess"}};
+        auto catalog = CatalogSnapshot::Create("de", 1, Span<const CatalogEntry>(entries));
+        REQUIRE(catalog);
+        auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1),
+                                                   made.Value());
+        REQUIRE(context);
+        // 문맥이 공유해 쥐므로 만든 쪽이 놓아도 산다.
+        made.Value() = nullptr;
+        CHECK(!destroyed);
+
+        auto shownCode = ResolveText(code, context.Value());
+        REQUIRE(shownCode);
+        CHECK(shownCode.Value().value.View() == StringView("Hello"));
+        CHECK(shownCode.Value().diagnostics.staleTranslations == 1);
+        REQUIRE(observer.count == 1);
+        CHECK(observer.ids[0] == codeId);
+        CHECK(observer.stale[0]);
+        CHECK(StringView(observer.keys[0]) == StringView("TextContext.Observed"));
+
+        // 관찰자 없는 문맥도 같은 글자와 계수다(알림만 없다).
+        auto plain = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+        REQUIRE(plain);
+        auto shownPlain = ResolveText(code, plain.Value());
+        REQUIRE(shownPlain);
+        CHECK(shownPlain.Value().value.View() == shownCode.Value().value.View());
+        CHECK(shownPlain.Value().diagnostics.staleTranslations ==
+              shownCode.Value().diagnostics.staleTranslations);
+        CHECK(shownPlain.Value().diagnostics.missingTranslations ==
+              shownCode.Value().diagnostics.missingTranslations);
+        CHECK(observer.count == 1);
+
+        // 에셋 문구는 빈 키이고, 어디에도 없으면 missing이다. 방문마다 알린다(거르기는 관찰자 몫).
+        for (usize round = 0; round < 2; ++round) {
+            auto shownAsset = ResolveText(asset.Value(), context.Value());
+            REQUIRE(shownAsset);
+            CHECK(shownAsset.Value().diagnostics.missingTranslations == 1);
+        }
+
+        REQUIRE(observer.count == 3);
+        CHECK(observer.ids[1] == GreetingId);
+        CHECK(!observer.stale[1]);
+        CHECK(observer.keys[1][0] == 0);
+        CHECK(observer.ids[2] == GreetingId);
+
+        // 맞는 번역은 알리지 않는다.
+        auto known = Text::Localized(KnownId, KnownRevision, "Bye");
+        REQUIRE(known);
+        auto shownKnown = ResolveText(known.Value(), context.Value());
+        REQUIRE(shownKnown);
+        CHECK(shownKnown.Value().value.View() == StringView("Tschuess"));
+        CHECK(observer.count == 3);
+
+        // 원문 문맥(빈 사슬)은 찾지 않으므로 알리지 않는다.
+        auto shownSource = ResolveText(asset.Value(), TextContextSnapshot::Source());
+        REQUIRE(shownSource);
+        CHECK(shownSource.Value().diagnostics.missingTranslations == 0);
+        CHECK(observer.count == 3);
+    }
+
+    // 마지막 문맥이 사라지면 관찰자도 사라진다.
+    CHECK(destroyed);
+    CHECK(allocator.Stats().liveAllocations == 0);
 }
 
 } // namespace text_context_tests_file

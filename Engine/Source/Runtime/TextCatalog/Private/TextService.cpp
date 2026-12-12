@@ -1,5 +1,6 @@
 #include <TextCatalog/TextService.h>
 #include "TextCatalogLog.h"
+#include "TranslationMissLog.h"
 #include <Core/Algorithms.h>
 #include <Core/FileRead.h>
 #include <Core/Text/StringBuilder.h>
@@ -94,10 +95,16 @@ Result<UniquePtr<TextService>> TextService::Create(const TextServiceDesc& desc) 
 TextService::TextService(ConstructionKey, const TextServiceDesc& desc) noexcept
     : files_(desc.files != nullptr ? *desc.files : platform::PhysicalFileSystem()),
       mode_(desc.mode), roots_(TextAllocator()), rootViews_(TextAllocator()),
-      changed_(TextAllocator()), current_(TextContextSnapshot::Source()) {
+      changed_(TextAllocator()), current_(TextContextSnapshot::Source()),
+      missLogs_(TextAllocator()) {
 }
 
-TextService::~TextService() noexcept = default;
+// 서비스보다 오래 사는 문맥이 있어도 카운터는 더 바꾸지 않는다.
+TextService::~TextService() noexcept {
+    if (activeMissLog_) {
+        activeMissLog_->Deactivate();
+    }
+}
 
 Result<void> TextService::SetCulture(StringView culture) noexcept {
     auto requested = CultureTag::Parse(culture);
@@ -127,7 +134,8 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
         order = selected.Value();
     }
 
-    if (order.count == 0 && expanded.Value().Language() != SourceCultureFolder) {
+    const bool sourceLanguage = expanded.Value().Language() == SourceCultureFolder;
+    if (order.count == 0 && !sourceLanguage) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -143,9 +151,40 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
         chain[step] = Move(read.Value().catalog);
     }
 
-    auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(chain, order.count));
+    // 원문 언어가 아니면 그 언어의 번역 누락 진단을 붙인다(8.7절 — 언어마다 하나, 돌아와도 같은
+    // 것). 원문 언어의 변형(폴더 있는 en-GB)은 다른 표기만 담으므로 없는 항목이 정상이라 붙이지
+    // 않는다. 새로 만든 진단은 게시가 확정된 뒤 목록에 넣는다(자리는 미리 잡는다).
+    SharedPtr<textcatalog::TranslationMissLog> missLog;
+    bool newMissLog = false;
+    if (!sourceLanguage) {
+        missLog = FindMissLog(requested.Value());
+        if (!missLog) {
+            auto made = SharedPtr<textcatalog::TranslationMissLog>::TryMake(TextAllocator(),
+                                                                            requested.Value());
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            if (auto reserved = missLogs_.TryReserve(missLogs_.Size() + 1); !reserved) {
+                return Result<void>::Failure(reserved.Error());
+            }
+
+            missLog = Move(made.Value());
+            newMissLog = true;
+        }
+    }
+
+    auto context =
+        TextContextSnapshot::Create(Span<const CatalogSnapshot>(chain, order.count), missLog);
     if (!context) {
         return Result<void>::Failure(context.Error());
+    }
+
+    if (newMissLog) {
+        // 자리를 잡아 두었으므로 실패하지 않는다.
+        if (auto pushed = missLogs_.TryPushBack(missLog); !pushed) {
+            platform::Fatal("Reserved translation miss log slot was not available");
+        }
     }
 
     const uint64 revision = context.Value().Revision();
@@ -157,9 +196,33 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
         current_ = Move(context.Value());
     }
 
+    // 이전 언어를 먼저 끄고 새 언어로 카운터를 맞춘다(이전 언어 문맥으로 아직 푸는 다른 스레드가
+    // 카운터를 바꾸지 않게 — 8.7절).
+    if (activeMissLog_) {
+        activeMissLog_->Deactivate();
+    }
+
+    if (missLog) {
+        missLog->Activate();
+    } else {
+        textcatalog::TranslationMissLog::ResetCounters();
+    }
+
+    activeMissLog_ = Move(missLog);
     culture_ = requested.Value();
     changed_.Broadcast(revision);
     return Result<void>::Success();
+}
+
+SharedPtr<textcatalog::TranslationMissLog>
+TextService::FindMissLog(const CultureTag& culture) const noexcept {
+    for (const SharedPtr<textcatalog::TranslationMissLog>& log : missLogs_) {
+        if (log->Culture() == culture) {
+            return log;
+        }
+    }
+
+    return nullptr;
 }
 
 StringView TextService::Culture() const noexcept {

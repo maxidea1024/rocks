@@ -472,6 +472,48 @@ constexpr StringView LiteralManifest = R"json({ "schema": 1, "entries": [
 
 constexpr StringView PlainPackage = R"({ name: "Game", sparks: 1, profile: "full" })";
 
+// 지연 표지 자리다(25장 29.27절 c-D2): `Soft<…>`만 담는 필드·멤버는 LazyLoad, 에셋 `T`와 섞인
+// 필드·하드 필드는 아니다.
+constexpr StringView LazyProgram = R"(struct Pick {
+    var Hard: ScriptPack?;
+    var Lazy: Soft<ScriptPack>?;
+}
+
+class Marks : ScriptableComponent {
+    var One: Soft<ScriptPack>? = null;
+    var Many: Array<Soft<ScriptPack>> = [];
+    var Keys: Set<Soft<ScriptPack>> = [];
+    var ByName: Map<string, Soft<ScriptPack>> = [];
+    var Mixed: Map<Soft<ScriptPack>, ScriptPack> = [];
+    var Held: ScriptPack? = null;
+    var Box = Pick(Hard: null, Lazy: null);
+}
+)";
+
+constexpr StringView LazyManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Pick", "id": "00000000000000000000000000000e01", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pick.Hard", "id": "00000000000000000000000000000e11", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pick.Lazy", "id": "00000000000000000000000000000e12", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Marks", "id": "00000000000000000000000000000e02", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Marks.One", "id": "00000000000000000000000000000e21", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Marks.Many", "id": "00000000000000000000000000000e22", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Marks.Keys", "id": "00000000000000000000000000000e23", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Marks.ByName", "id": "00000000000000000000000000000e24", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Marks.Mixed", "id": "00000000000000000000000000000e25", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Marks.Held", "id": "00000000000000000000000000000e26", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Marks.Box", "id": "00000000000000000000000000000e27", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId PickType{0, 0xe01};
+constexpr TypeId MarksType{0, 0xe02};
+constexpr Guid MarksOneId{0, 0xe21};
+constexpr Guid MarksManyId{0, 0xe22};
+constexpr Guid MarksKeysId{0, 0xe23};
+constexpr Guid MarksByNameId{0, 0xe24};
+constexpr Guid MarksMixedId{0, 0xe25};
+constexpr Guid MarksHeldId{0, 0xe26};
+constexpr Guid MarksBoxId{0, 0xe27};
+
 constexpr TypeId LoaderType{0, 0xd01};
 constexpr Guid WantId{0, 0xd11};
 constexpr Guid ModeId{0, 0xd14};
@@ -1421,6 +1463,41 @@ TEST(ScriptAssets_AssetFieldsReadAsAssetIds) {
     CHECK(fixture.bridge->AssetCount() == 0);
     REQUIRE(fixture.Pump());
     CHECK(fixture.scene.Leases(PackPackage) == 0);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 지연 표지(c-D2): `Soft<…>`만 담는 필드(단일·Optional·배열·Set·Map 값)와 struct 멤버는
+// LazyLoad라 본문의 값이 Soft 의존이 된다. 에셋 `T` 필드, `T`와 섞인 Map, struct 필드 자체는
+// Hard다.
+TEST(ScriptAssets_SoftFieldsAreLazy) {
+    Logs logs;
+    Fixture fixture(LazyProgram, LazyManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    auto lease = fixture.env.types.Acquire(MarksType);
+    REQUIRE(lease);
+    const auto lazy = [&](Guid id) noexcept {
+        const usize index = lease.Value().FieldIndex(id);
+        return index != TypeLease::NoField &&
+               HasFlag(lease.Value().Schema().fields[index].flags, FieldFlags::LazyLoad);
+    };
+    CHECK(lazy(MarksOneId));
+    CHECK(lazy(MarksManyId));
+    CHECK(lazy(MarksKeysId));
+    CHECK(lazy(MarksByNameId));
+    CHECK(!lazy(MarksMixedId));
+    CHECK(!lazy(MarksHeldId));
+    CHECK(!lazy(MarksBoxId));
+    CHECK(lease.Value().FieldIndex(MarksMixedId) != TypeLease::NoField);
+    CHECK(lease.Value().FieldIndex(MarksHeldId) != TypeLease::NoField);
+    CHECK(lease.Value().FieldIndex(MarksBoxId) != TypeLease::NoField);
+
+    auto pick = fixture.env.types.AcquireValueType(PickType, TypeKind::Struct);
+    REQUIRE(pick);
+    const Span<const FieldSchema> members = pick.Value().Schema().fields;
+    REQUIRE(members.Size() == 2);
+    CHECK(!HasFlag(members[0].flags, FieldFlags::LazyLoad));
+    CHECK(HasFlag(members[1].flags, FieldFlags::LazyLoad));
     CHECK(logs.Warnings() == 0);
 }
 
