@@ -49,7 +49,13 @@
   - **픽셀**(forward는 `MOBILE_SSR_QUALITY` 미정의 = 0 갈래 — 8 step, velocity 없음): R = lerp(N, reflect(−V, N), (1 − a)(√(1 − a) + a)), a = r²(off-specular, 정규화하지 않음). cut 프레임이 아니고 세기 > 0, r ≤ Z, Unlit 아님이면 IGN(SvPosition, noise 번호) − 0.5 offset으로 RS10b `RayCast`(8 step, WorldTMax = 장면 깊이, 기울기 4, 화면 끝까지, 시작 mip 1). 맞으면 ThisScreen → ClipToPrevClip로 PrevScreen, vignette = min(f(this), f(prev)), UV를 bilinear min·max로 자르고 점 표본 max(rgb, 0)(NaN 0), SSR = (c, 1) × vignette × 세기 × saturate(2 − W × r), rgb × 1/이전 preExposure. 아니면 0.
   - **합성**: SpecularIBL = IBL × (1 − SSR.a) + SSR.rgb(IBL의 specular occlusion·AO는 SSR에 들어가지 않는다) 뒤 EnvBRDF(UE와 같은 Forward+ EnvBRDFApprox). ClearCoat는 바닥층만, Hair는 버린다, Unlit 제외. half 정밀도(UE MobileSSR.ush half)는 float로 둔다(CPU 참조 대조 — 같은 근사 한계는 주의로만 적는다).
   - **CPU 참조**: RS10b `ComputeScreenSpaceReflectionReference`의 추적을 mobile 갈래(8 step·velocity 없음·off-specular·r ≤ Z 컷·saturate(2 − W r))로 넓힌다.
-- **contact shadow(RS10e).** Rocks Deferred는 clustered 하나라 UE의 "광원별 pass만" 규칙을 광원 표지로 옮긴다: UE가 clustered 묶음에서 빼는 광원(그림자 광원·directional·길이 > 0·광원 함수 비호환 — 07절 표)만 contact shadow를 평가한다(그림자 없는 광원의 Hair·Eye 묵시 길이 포함). Forward+·반투명은 없다(UE). 광원 칸 `contactShadowCastingIntensity`·`contactShadowNonCastingIntensity`(기본 1·0)를 더하고 길이·WS는 기존 칸을 쓴다. 프리미티브 `castContactShadow`(이미 있음)는 GBuffer per-object 칸(UE `PerObjectGBufferData` 비트 0 — Rocks GBuffer의 같은 칸 자리는 RS10e 착수 때 인코딩 표에서 확인해 적는다)으로 싣는다. 설정 `render.contact_shadows`(기본 true — UE `r.ContactShadows` 1).
+- **contact shadow(RS10e).** Rocks Deferred는 clustered 하나라 UE의 "광원별 pass만" 규칙을 광원 표지로 옮긴다: UE가 clustered 묶음에서 빼는 광원(그림자 광원·directional·원본 길이 > 0·광원 함수 비호환 — 07절 표)만 contact shadow를 평가한다(그림자 없는 광원의 Hair·Eye 묵시 길이 포함). Forward+·반투명은 없다(UE). 세부(UE DeferredLightingCommon.ush:151–243, ScreenSpaceShadowRayCast.ush:9–100 고전 갈래, LightRendering.cpp:158–186·285–307·623–688·1492–1499, DeferredShadingCommon.ush:441–448·619, SceneData.ush:514–519):
+  - **자료**: 광원 칸 `contactShadowCastingIntensity`·`contactShadowNonCastingIntensity`(기본 1·0 — `LightComponent`·`RenderLightDesc`에 더한다)와 기존 길이·WS. GPU 광원 데이터에 열째 float4(길이 — WS면 음수(UE 부호 표기), 시전 세기, 비시전 세기, 평가 대상 1·0)를 더한다(`ForwardLightFloat4Count` 10). 평가 대상 = directional ∨ 동적 그림자 ∨ 원본 길이 > 0 ∨ 광원 함수(atlas 밖)다(설정이 꺼져도 원본 길이로 정한다 — UE와 같다). 설정 `RendererGpuDesc::contactShadows`(기본 true — UE `r.ContactShadows` 1)가 꺼지면 길이 0·세기 1·0이다(Eye 묵시 길이는 남는다 — UE).
+  - **per-object 비트**: 프리미티브 `castShadow ∧ castContactShadow`(UE proxy)를 mesh draw 표지 `MESH_DRAW_FLAG_CAST_CONTACT_SHADOW`(bit 1)로 싣고 GBuffer pass가 A.a에 (2 × capsule + cast)/3(capsule 0 — Rocks에 없다)을 쓴다(RGB10A2의 2 bit). 읽기는 uint(a × 3.999) & 1이다. Eye 픽셀은 caster가 아니다.
+  - **길이**: 동적 그림자 ∧ 길이 > 0이면 |길이| × (WS ? 1 : ClipToView[1][1] × 장면 깊이(직교 1)), 동적 그림자가 없는 Hair는 0.2 × 화면 배율, Eye는 늘 0.5(world).
+  - **추적**(8 step): S = (P, 1)·TranslatedWorldToClip, E = S + (L × 길이, 0)·TranslatedWorldToClip, D = S + (0, 0, 길이, 0)·ViewToClip, 허용 = |D.z/D.w − S.z/S.w| / 8 × 2, 시작 깊이 = 재투영 S의 UV에서 다시 읽은 device Z, t = (IGN(SvPosition, 프레임 mod 8) − 0.5)/8 + 1/8부터 1/8씩 누적, 표본 device Z(점, clamp)가 시작과 정확히 다르거나(동적 그림자 없는 Hair면 늘) −2 허용 < 표본 z − 깊이 < 0이면 맞음: 화면 안이면 거리 길이 × t, 밖이면 −1로 끝.
+  - **적용**: 맞은 거리 > 0이면 맞은 픽셀 GBuffer의 caster 비트로 시전·비시전 세기, Subsurface·PreintegratedSkin·TwoSidedFoliage는 × (1 − saturate(exp(−0.05 × −log(1 − min(opacity, 0.99)) × 거리)))(세기 > 0일 때), SurfaceShadow(GBuffer AO에서 시작)·TransmissionShadow × (1 − 세기)다.
+  - **CPU 참조**: 같은 추적·적용을 readback 깊이·GBuffer로 한다(경계 표지 — 시작 깊이 정확 비교·허용 경계·texel 경계).
 - **반투명 contact shadow(RS10f).** UE `MATERIAL_CONTACT_SHADOWS`(반투명 머티리얼 `bContactShadows` — Deferred 렌더러의 반투명 forward 조명에서 0.2 × 화면 배율)를 머티리얼 traits 칸으로 옮긴다.
 - **결정 RN12(Forward+ 보조 출력).** 두지 않는다 — UE 데스크톱 forward는 screen-space 반사·contact shadow가 없고 SSAO는 깊이에서 법선을 다시 만든다(30.4절). 19절 RN12를 "없음"으로 닫는다.
 - **설정은 상수로 시작한다.** `render.ssr.*`·`render.contact_shadows`는 RS-T6(설정 묶음)에서 CVar가 되기 전까지 `RendererDesc` 값이다.
@@ -65,7 +71,8 @@
 | RS10d1 | Forward+ SSR 설정 사슬(TargetProfile·번역 대상·traits·매니페스트 bit 1·렌더러 칸·불일치 거부) — 셰이더 동작 없음 |
 | RS10d2 | Forward+ SSR 셰이더·상수 블록·자원(TAA view), CPU 참조, 켬 시험 프로젝트 `TestContentForwardSsr`와 장면 R Forward 판 |
 | RS10d3 | 시간 AA가 아닌 view의 장면 색 history 추출(Forward SSR 추적 색) |
-| RS10e | contact shadow(광원 칸·per-object 비트·Deferred 평가) |
+| RS10e1 | contact shadow 자료(광원 컴포넌트·렌더 desc 세기 칸, GPU 광원 데이터 열째 float4·평가 대상, per-object 비트·GBuffer A.a, 설정) — 셰이더 평가 없음 |
+| RS10e2 | Deferred 조명 PS 평가(길이·추적·적용·모델별), CPU 참조, 장면 S |
 | RS10f | 반투명 머티리얼 contact shadow |
 
 ### 34.4 완료 기준
@@ -77,7 +84,8 @@
 - **RS10d1**: TargetProfile 칸 병합·모르는 칸 거부, 매니페스트 bit 1 왕복·정의 밖 bit 손상, traits 왕복, 번역이 값으로 정의를 내고 키가 갈림, 렌더러 불일치 거부(Error 한 번·Skip). 기존 장면 A–R 대조 그대로(끈 기본은 셰이더가 같다).
 - **RS10d2**: 켬 프로젝트로 쿠킹한 장면 R Forward+ 판(TAA view)의 거울 판 장면 색이 CPU 추적 + 합성과 같고(경계 픽셀 제외 어긋남 0), SSR이 바꾼 픽셀 ≥ 256, 끈 기본 프로젝트의 Forward+ 장면은 전과 byte 같다.
 - **RS10d3**: AA 없는 Forward+ view에서 직전 프레임 장면 색이 추적 색이 되고(CPU 대조), 첫 프레임(history 없음)은 SSR 0.
-- **RS10e**: 장면 S(contact shadow — 그림자 광원·directional·길이 WS·caster 끈 프리미티브·Subsurface 감쇠) CPU 추적 대조, clustered 대상 광원(그림자 없는 point·길이 0)은 contact 없음.
+- **RS10e1**: 광원 데이터 열째 float4 묶기(길이 부호·세기·평가 대상 규칙 — 단위 시험), GBuffer A.a가 caster 프리미티브 1/3·끈 프리미티브 0(readback), 기존 장면 A–R 그대로.
+- **RS10e2**: 장면 S(그림자 directional — 화면 길이·WS 길이, caster 끈 프리미티브, Subsurface 감쇠)에서 contact 켬 판 장면 색 = 광원 끈 판 + (contact 끈 판 − 광원 끈 판) × (1 − CPU 세기)(경계 픽셀 제외 어긋남 0, 가려진 픽셀 ≥ 256), clustered 대상 광원(그림자 없는 point·길이 0)은 켬·끈 판이 byte 같음.
 - **RS10f**: contact shadow 반투명 머티리얼의 화면 대조.
 
 ### 34.5 구현 기록
