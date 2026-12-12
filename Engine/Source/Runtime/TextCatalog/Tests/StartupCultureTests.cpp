@@ -1,5 +1,6 @@
 #include "TextServiceTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Module/ModuleEntry.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -226,9 +227,10 @@ TEST(StartupCulture_ModuleEntryRegistersSetting) {
 TEST(StartupCulture_ReadsOsLanguages) {
     OsUiLanguages os;
     ReadOsUiLanguages(os);
-#if !defined(__ANDROID__)
-    CHECK(os.count >= 1);
-#endif
+    if (!IsAndroid) {
+        CHECK(os.count >= 1);
+    }
+
     for (const StringView language : os.View()) {
         CHECK(CultureTag::Parse(language));
     }

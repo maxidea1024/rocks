@@ -1,5 +1,6 @@
 #include "../Private/Common/UiLanguageTags.h"
 
+#include <Base/Compiler.h>
 #include <Platform/UiLanguages.h>
 #include <TestSupport/Test.h>
 #include <string.h>
@@ -89,7 +90,19 @@ TEST(UiLanguages_SplitsList) {
 TEST(UiLanguages_PlatformCall) {
     PreferredUiLanguages out;
     const FileStatus read = GetPreferredUiLanguages(out);
-#if defined(__ANDROID__)
+    if (!IsAndroid) {
+        REQUIRE(read);
+        // 사용자 계정에는 UI 언어가 적어도 하나 있다.
+        CHECK(out.count >= 1);
+        for (usize index = 0; index < out.count; ++index) {
+            CHECK(out.bytes[index] != 0);
+            CHECK(out.tags[index][out.bytes[index]] == 0);
+        }
+
+        CHECK(RegisterPreferredUiLanguages("ko-KR").code == FileCode::Unsupported);
+        return;
+    }
+
     if (!read) {
         CHECK(read.code == FileCode::NotFound);
         CHECK(out.count == 0);
@@ -109,17 +122,6 @@ TEST(UiLanguages_PlatformCall) {
     REQUIRE(RegisterPreferredUiLanguages(""));
     REQUIRE(GetPreferredUiLanguages(out));
     CHECK(out.count == 0);
-#else
-    REQUIRE(read);
-    // 사용자 계정에는 UI 언어가 적어도 하나 있다.
-    CHECK(out.count >= 1);
-    for (usize index = 0; index < out.count; ++index) {
-        CHECK(out.bytes[index] != 0);
-        CHECK(out.tags[index][out.bytes[index]] == 0);
-    }
-
-    CHECK(RegisterPreferredUiLanguages("ko-KR").code == FileCode::Unsupported);
-#endif
 }
 
 } // namespace ui_languages_tests_file
