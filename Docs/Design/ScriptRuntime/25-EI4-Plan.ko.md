@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3b 구현 200)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c 상세 201)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -202,3 +202,11 @@
 - **admission 시점:** 완료 callback(`OnLoaded` — VM에 알린 뒤 그 instance의 대기 요청), 프레임 끝 통지(모든 instance — 매 프레임, 회수 주기와 별개). 놓기(`FreeRequest`)는 대기열 항목을 빼고 진행 수만 내린다. 대기열에서 낸 요청이 내자마자 끝나면(받지 않은 원소) VM 대기에 알린다(`NotifyDone`).
 - **a3b-D2(구현 결정):** 원소 callback 할당 실패도 그 원소의 실패다(`LoadFailed`와 Warning — 대기열에서 낸 요청은 호출이 이미 끝나 호출 실패로 돌려줄 수 없다. 호출 때 낸 요청도 같은 규칙으로 맞췄다).
 - **시험:** ScriptAssets `LoadAdmissionQueuesPastLimit`(33번째 요청은 대기열 — 티켓 32 + 다른 instance 1, 완료 뒤 모두 끝남), `LoadAdmissionFillsReleasedSlotsAtFrameEnd`(`var` 지역 요청을 null로 놓은 자리를 같은 Tick의 프레임 끝이 채움), `LoadAdmissionDropsReleasedQueuedLoads`. 시험 프로그램 `FloodProgram`은 상한만큼의 지역을 글로 만든다(요청은 지역에만 둘 수 있다). EI4a3b 끝.
+
+### 29.14 EI4a3c 상세(개정 201)
+
+- **지금 상태(코드 확인):** `Assets.Find<T>`는 host 언어 함수 참조로 링크되고 타입 인자 ID가 묶기 요청에 온다(`LoadAll`과 같다). `Asset(...)` 리터럴 참조는 결과 타입 이름 글자(`Soft<DataAsset>`·`DataAsset`)와 경로 글자만 싣고 타입 ID가 없다(`BytecodeRefCarriesStableId`에 Literal이 없다). 매니페스트 항목의 대표 에셋 타입(`CookedManifestEntry::type`)을 공개 API로 읽는 길이 없다.
+- **a3c-D3 나눔:** a3c1 = `Assets.Find<T>`와 로더 읽기 `AssetLoader::AssetType`, a3c2 = 런타임 `Asset(...)` Soft 리터럴(리터럴 참조에 대상 타입 ID를 싣는 형식 변경이 따른다 — 컴파일러·verifier·링크 요청·ScriptHost 리터럴 요청, 상세는 a3c2 때).
+- **a3c1-D1 `AssetLoader::AssetType(asset)`:** 매니페스트 항목의 대표 에셋(export 1) 타입을 준다(상주와 무관한 조회 — `FindByPath`·`FindPackage`와 같은 읽기, 콜백 중에도 된다). 오류: 초기화 전 InvalidArgument, 다른 스레드 WrongThread, 매니페스트에 없는 id NotFound. AssetSystem 11장 표의 `Loader()` 조회 목록에 더한다.
+- **a3c1-D2 `Assets.Find<T>(path)`:** 서술자는 경로 `string`·결과 `Soft<T>?`다(bind가 확인한다, 타입 인자 T는 `Soft.Load`와 같은 검사 — 에셋 클래스가 아니면 거부, AssetManager가 없으면 링크 거부). 부르면 `Loader().FindByPath(path)` → `AssetType(id)`이 T 파생이면 그 id의 값, 없음(NotFound)·타입이 다름은 없음(null)과 Verbose 로그(조회 API의 정상 결과 — UE `FindObject`처럼 없음이 흔하다), 경로 규칙 위반(InvalidArgument)은 없음과 Warning, 그 밖 오류(WrongThread 등)는 없음과 Error다. 로드는 시작하지 않는다(값은 `Soft<T>` — 로드는 `.Load()`).
+- **a3c1 시험(ScriptAssets — 쿠킹 장면, 패키지에 경로 힌트):** 찾음(값으로 `Load`까지), 없는 경로, 타입이 다른 경로(EditableAsset), 경로 규칙 위반(Warning), 대소문자 다른 경로(caseless로 찾음), AssetManager 없음 링크 거부. 로더 `AssetType`: 있음·없음(AssetRuntime 시험).
