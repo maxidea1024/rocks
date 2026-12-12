@@ -168,6 +168,9 @@ struct ScriptLiteralRequest {
     StringView type;
     StringView text;
     StringView namedArguments;
+    // `Asset(...)` 리터럴의 대상 에셋 타입이다(`Soft<T>`·하드 `T`의 T — 25장 29.16절 a3c2-D2,
+    // 그 밖의 리터럴과 schema에 ID가 없는 타입은 0).
+    TypeId target;
 };
 
 // 묶은 리터럴이다: 공급자가 정한 값 번호(make에 그대로 준다)와 VM 값 배치(bank·slot 수 — Ref·Buf는

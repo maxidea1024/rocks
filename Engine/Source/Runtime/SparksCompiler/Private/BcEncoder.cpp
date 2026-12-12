@@ -2163,7 +2163,20 @@ void BytecodeEncoder::EncodeNew(const IrInstruction& i) noexcept {
             return;
         }
 
-        const uint32 literal = Bx(AddRef(BytecodeRefKind::Literal, AddString(name.View()), text));
+        // `Asset(...)` 리터럴(결과 `Soft<T>`·하드 `T`)은 대상 에셋 타입 T의 TypeId를
+        // 싣는다(ScriptRuntime 25장 29.16절 a3c2-D1 — host가 경로의 에셋이 T인지 링크 때 본다).
+        const uint32 plain = checker_.NonOptional(type);
+        const uint32 target = checker_.IsLanguage(plain, "Soft") ? checker_.Argument(plain, 0)
+                              : checker_.IsAssetType(plain)      ? plain
+                                                                 : NoType;
+        BytecodeStableId targetId;
+        if (target != NoType) {
+            BytecodeStableId unused;
+            EngineIds(checker_.SymbolOf(target), targetId, unused);
+        }
+
+        const uint32 literal = Bx(AddRef(BytecodeRefKind::Literal, AddString(name.View()), text,
+                                         NoBytecodeIndex, targetId));
         if (!rest.IsEmpty() && literal < out_.refs.Size()) {
             out_.refs[literal].arguments = AddString(arguments.View());
         }

@@ -44,6 +44,9 @@ inline constexpr uint32 ScriptAssetMaxLoadsPerInstance = 32;
 // - 진행: `request.Progress`는 끝난 원소 수 / 원소 수다(끝났거나 빈 요청은 1.0 — a3a-D3).
 // - 경로 조회: `Assets.Find<T>(path)`는 매니페스트 경로 힌트로 찾은 에셋이 T 파생이면 그 `Soft<T>`,
 //   없거나 타입이 다르면 null이다(로드는 시작하지 않는다 — 29.14절 a3c1-D2).
+// - Soft 리터럴: `Asset("/Game/X")`(기대 타입 `Soft<T>`)은 링크 때 같은 조회로 묶는다(없는
+// 경로·타입
+//   다름·규칙 위반은 링크 거부와 사유 — 29.16절 a3c2-D3).
 // - 같은 에셋의 값은 같은 bit다(에셋 표 칸 하나 — `==`가 맞다).
 // - 상주: 에셋 값을 session이 쥔 동안(필드·지역·정지 실행·대기) 에셋 표 칸이 lease를 쥔다. 표시
 //   회수(Collect — 프레임 끝 ScriptAssetCollectInterval번마다)가 더 쥐지 않은 칸의 lease를 놓는다.
@@ -191,6 +194,12 @@ private:
                                        TypeId typeArgument, StringBuilderBase& reason) noexcept;
     static sparks::VmFaultKind CallProgress(void* context, uint64 value,
                                             sparks::VmHostCall& call) noexcept;
+    // `Soft` 리터럴 공급자(ScriptLiteralProvider)다.
+    static Result<ScriptLiteralValue> BindSoftLiteral(void* context,
+                                                      const ScriptLiteralRequest& request,
+                                                      StringBuilderBase& reason) noexcept;
+    static sparks::VmFaultKind MakeSoftLiteral(void* context, uint64 value,
+                                               sparks::VmHostCall& call) noexcept;
     static Result<uint64> BindFind(void* context, StringView name, StringView descriptor,
                                    TypeId typeArgument, StringBuilderBase& reason) noexcept;
     static sparks::VmFaultKind CallFind(void* context, uint64 value,
@@ -268,6 +277,8 @@ private:
     HashMap<uint64, uint32> flights_;
     // admission 대기열이다(요청 번호 — 세대·칸, 들어온 순서).
     Array<uint64> queue_;
+    // Soft 리터럴이 묶은 에셋이다(리터럴 값 = 이 표의 번호 — runtime이 닫히면 비운다).
+    Array<AssetId> literalAssets_;
     usize assetCount_ = 0;
     usize requestCount_ = 0;
     uint32 framesSinceCollect_ = 0;

@@ -985,9 +985,12 @@ public:
             const bool functionOk =
                 ref.kind != BytecodeRefKind::Function || ref.detail != NoBytecodeIndex;
             // 엔진 선언 ID는 그 종류에만 있고 타입 참조에는 주인이 없다(형식 8 — ScriptRuntime
-            // SR-D3).
+            // SR-D3). 리터럴 참조는 대상 타입 ID만 실을 수 있다(`Asset(...)` — ScriptRuntime 25장
+            // 29.16절 a3c2-D1).
             const bool idsOk = BytecodeRefCarriesStableId(ref.kind)
                                    ? ref.kind != BytecodeRefKind::Type || ref.owner.IsZero()
+                               : ref.kind == BytecodeRefKind::Literal
+                                   ? ref.owner.IsZero()
                                    : ref.id.IsZero() && ref.owner.IsZero();
             // 계산 속성(형식 10 — ScriptRuntime 12절 EI2f7): getter·setter는 Field에만, setter는
             // getter와 함께, getter가 있으면 id는 0이고 owner가 있다.
