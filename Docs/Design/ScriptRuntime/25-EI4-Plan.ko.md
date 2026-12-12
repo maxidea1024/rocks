@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -501,3 +501,25 @@
   2. 엔진 클래스(`SubobjectActor`) — root 상대 위치가 `at`이다.
   3. Awake fault — `Error.SpawnFailed`이고 fault는 생성된 객체의 것 하나다.
   4. 서술자가 다른 선언 — 링크가 거부한다.
+
+### 29.24 EI4b4 구현(개정 211)
+
+- **ScriptWorld:**
+  - 공개 상수 `ScriptWorldSpawnActorFunctionId{0x53575341, 0x5350415701}`(`ScriptSession.h`)를 더했다.
+  - 내장 지원 `detail::InstallSpawnSupport`(`ScriptSessionSpawn.h/.cpp`)를 더했다. `BindWorld`가 시간 지원 바로 뒤, 모듈 등록 전에 정의한다. 실패하면 Error 로그를 남기고 BindWorld가 실패한다.
+  - bind: 타입 인자는 `InvalidArgument`다. 서술자가 `x,zs1,t>R<x>`가 아니면 `TypeMismatch`이고, 사유에 선언 서술자와 구현 서술자를 남긴다.
+  - call(29.23절 b4-D3):
+    - 창은 Scalar 0 클래스 번호, 1–10 Transform이다. 결과는 Buf Result다.
+    - 계약 위반 fault(`ContractViolation`):
+      - `ClassOfSlots` 실패나 null 클래스
+      - 묶인 World·runtime이 없음
+      - 범위 닫기 실패
+    - spawn 범위 상한은 `BudgetExceeded` fault다.
+    - `World::SpawnActor(type, SpawnParams::At(at))`가 실패하거나 ToVm이 실패하면 Warning(클래스·오류)과 `Error.SpawnFailed`다.
+    - 성공은 그 Actor다.
+- **시험(`ScriptWorldSpawnActorTests.cpp` — Maker의 `Kind: Class<Actor>?`를 C++이 쓰고 Start가 `World.SpawnActor(chosen, Transform(Location: vec3(100, 200, 0)))`):**
+  - `ScriptWorldSpawnActor_ScriptClassRunsNested`: Crate의 Awake·Enable이 반환 전에 돈다(Seen 11).
+  - `ScriptWorldSpawnActor_EngineClassPlacedAt`: `SubobjectActor` root 상대 위치가 (100, 200)이다.
+  - `ScriptWorldSpawnActor_AwakeFaultIsSpawnFailed`: Failed 1, Made null, fault 1, Warning이 남는다.
+  - `ScriptWorldSpawnActor_DeclarationShapeChecked`: 다른 모양 선언은 World 초기화(링크)가 실패하고 사유를 남긴다.
+- **확인:** ScriptWorldSpawnActor 4, Script 288 — 모두 통과.

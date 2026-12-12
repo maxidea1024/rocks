@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 211(2026-12-12): EI4b4 구현(25장 29.24절 — ScriptWorld 내장 `World.SpawnActor(type, at)`(`ScriptWorldSpawnActorFunctionId`, `InstallSpawnSupport`), 시험 `ScriptWorldSpawnActor_*`).
 - 개정 210(2026-12-12): EI4b4 상세(25장 29.23절 — `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`, ScriptWorld 내장 host 정의 함수, 순서·결과, `Create`의 Actor 거부 방향).
 - 개정 209(2026-12-12): EI4b3 구현(25장 29.22절 — 새 모듈 `ScriptPrefab`(`ScriptPrefabBridge`·`World.Spawn(prefab, at): Result<Actor>`), `ScriptAssetBridge::LeaseOf`, `PrefabAsset` ScriptType, 반환 타입 `Result<Actor?>` → `Result<Actor>` 정정(S0401), 시험 `ScriptPrefab_*`).
 - 개정 208(2026-12-12): EI4b3 상세(25장 29.21절 — 모듈 `ScriptPrefab`·`ScriptPrefabBridge`, `ScriptAssetBridge::LeaseOf`, `World.Spawn(prefab, at)` 순서·결과, `PrefabAsset` ScriptType, 시험 장면).
