@@ -15,6 +15,29 @@
 
 namespace rocks::render {
 
+namespace {
+
+// packet이 장면을 바꾸는가다(PathTracing 장면 무효화 — 35.2절 RS11b, UE
+// InvalidatePathTracedOutput을 부르는 변경들). 로드 대기 수만 있는 packet은 바꾸지 않는다.
+bool HasSceneChanges(const SceneChangeList& changes) noexcept {
+    return !changes.subsurfaceProfileAdds.IsEmpty() ||
+           !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.materialAdds.IsEmpty() ||
+           !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
+           !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
+           !changes.flagUpdates.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
+           !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
+           !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
+           !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
+           !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
+           !changes.reflectionCaptureAdds.IsEmpty() ||
+           !changes.reflectionCaptureUpdates.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
+           !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
+           changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
+           !changes.engineDefaultMaterial.IsNull();
+}
+
+} // namespace
+
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
       meshes_(allocator), subsurfaceProfiles_(allocator), materials_(allocator), scenes_(allocator),
@@ -189,6 +212,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto functions = BuildLightFunctionAtlas(packet, scene); !functions) {
         viewCount_ = 0;
         return functions;
+    }
+
+    if (HasSceneChanges(packet.changes)) {
+        ++pathTracingInvalidation_;
     }
 
     if (auto built = BuildViews(packet, scene, gpuScene, frame); !built) {
@@ -683,6 +710,22 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         }
 
         const ViewDesc& desc = packet.views[index];
+        // PathTracing view는 path tracer가 생기기 전까지 그리지 않는다(35.2절 RS11b — Raster로 몰래
+        // 바꾸지 않는다, 다른 view는 그대로).
+        if (desc.renderMode == RenderMode::PathTracing) {
+            ++unsupportedViews_;
+            if (!pathTracingUnsupportedReported_) {
+                pathTracingUnsupportedReported_ = true;
+                Log::Error(
+                    LogRenderer,
+                    "Path traced view {Index}:{Generation} is not rendered: no path tracer is "
+                    "available (hardware ray tracing or compute fallback)",
+                    desc.id.slot.index, desc.id.slot.generation);
+            }
+
+            continue;
+        }
+
         auto made = MakeRenderView(desc);
         if (made) {
             captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;

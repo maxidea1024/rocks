@@ -449,6 +449,18 @@ public:
         return viewContractViolations_;
     }
 
+    // 장면 무효화 값이다(35.2절 RS11b — UE FScene::PathTracingInvalidationCounter): 장면
+    // 변경(인스턴스· 메시·머티리얼·profile·광원·반사 capture·decal·sky·안개·대기·엔진 기본
+    // 머티리얼)이 있는 packet마다 하나 오른다. PathTracing 누적이 view마다 기억해 다르면 리셋한다.
+    uint64 PathTracingInvalidation() const noexcept {
+        return pathTracingInvalidation_;
+    }
+
+    // 그리지 않은 PathTracing view 수(누적 — path tracer가 없어 Unsupported, 35.2절 RS11b)다.
+    uint64 UnsupportedViewCount() const noexcept {
+        return unsupportedViews_;
+    }
+
 private:
     struct ViewHistoryEntry {
         RenderSceneId scene;
@@ -548,6 +560,11 @@ private:
     // 동적 GI·반사 방식을 낮춘 (축, 요청) 조합을 알렸는가(bit — 축 × 8 + 요청, 렌더러마다 Warning
     // 한 번 — 35.2절 RS11a)다.
     uint32 indirectLoweringReported_ = 0;
+    // 장면 무효화 값과 그리지 않은 PathTracing view 수, 그것을 알렸는가(Error 한 번)다(35.2절
+    // RS11b).
+    uint64 pathTracingInvalidation_ = 0;
+    uint64 unsupportedViews_ = 0;
+    bool pathTracingUnsupportedReported_ = false;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
     bool velocityExclusionLogged_ = false;
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).

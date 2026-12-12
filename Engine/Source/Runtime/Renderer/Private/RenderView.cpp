@@ -137,6 +137,15 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "indirect lighting color or intensity is not finite";
     }
 
+    // 렌더 모드와 PathTracing 표본 수(35.2절 RS11b)다.
+    if (static_cast<uint8>(desc.renderMode) > LastRenderMode) {
+        return "unknown render mode";
+    }
+
+    if (desc.post.pathTracingSamplesPerPixel == 0) {
+        return "path tracing samples per pixel is zero";
+    }
+
     if (desc.projection == ViewProjection::Perspective) {
         if (!(desc.horizontalFov > 0.0) || !(desc.horizontalFov < math::Pi<double>) ||
             !(desc.nearPlane > 0.0) || !math::IsFinite(desc.nearPlane)) {

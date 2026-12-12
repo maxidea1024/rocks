@@ -38,7 +38,7 @@ PathTracing은 하드웨어 ray tracing(`RHI_RAYTRACING`)에서만 돈다.
 ### 35.4 완료 기준
 
 - **RS11a**: 결정 표 단위 시험(요청 넷 × 장치 능력 — 낮춤 사유·순서), 경고는 조합마다 한 번, `indirectLightingIntensity`·색이 배율 셋을 정하고 Radia 결정이면 정적 배율이 0(단위 시험), 반사 None이면 SSR 등급 Off(단위 시험). self-test 장면 U(장면 G 큐브 + 반사 capture 하나, 간접광 프레임 — sky light): `indirectLightingIntensity` 1·0.5·0 판의 Deferred·Forward+ 장면 색이 선형(0.5 판 = 두 판 평균, half 허용 안), 0 판과 1 판이 다른 픽셀 ≥ 256(capture 몫 — 0 판도 sky 반사·확산은 남는다), GI 요청 VoxelConeTracing·Radia·RayTraced 판의 직접광·간접광 프레임이 GI None 판과 byte 같다(17절 RS11 "방식 없음 view와 방식 있는 view의 직접광 동일").
-- **RS11b**: 리셋 규칙 단위 시험(무효화 값·각 0.18° 경계·위치 0.001 cm 경계·투영·cut·강제·설정 차이, 같은 입력이면 표본 번호가 오른다), `ApplyFrame` 변경 종류마다 카운터가 오르고 빈 프레임은 그대로, PathTracing view가 있는 프레임은 그 view 결과가 `Unsupported`·Error 한 번이고 같은 프레임의 Raster view는 전과 byte 같다(self-test).
+- **RS11b**: 리셋 규칙 단위 시험(무효화 값·각 0.18° 경계·위치 0.001 cm 경계·투영·cut·강제·설정 차이, 같은 입력이면 표본 번호가 오른다), `ApplyFrame` 변경 종류마다 카운터가 오르고 빈 프레임은 그대로, PathTracing view가 있는 프레임은 그 view를 그리지 않고(`Renderer::Views`에 없음, `UnsupportedViewCount`) Error 한 번이고 같은 packet의 Raster view는 그대로 만든다(단위 시험 — 렌더러가 그 view를 view 목록에서 빼므로 GPU pass는 Raster view만 받는다, self-test 대조는 path tracer 단계에서).
 
 ### 35.5 구현 기록
 
@@ -48,3 +48,10 @@ PathTracing은 하드웨어 ray tracing(`RHI_RAYTRACING`)에서만 돈다.
 - **View 상수**: `indirectLightingColorScale`·`precomputedIndirectLightingColorScale`·`precomputedIndirectSpecularColorScale`(float4, w 0). `ReflectionCaptureComposite`가 capture 합에만 정적 반사 배율을 곱한다(sky 반사는 그대로 — UE 순서, 35.1절 바로잡음: 처음 글은 sky 반사까지 곱한다고 적었다).
 - **시험**: `IndirectLightingTests` 5(결정 표·배율·반사 None SSR 끔·view 검사·상수·경고 한 번). self-test 장면 U(장면 G 큐브 + capture 하나(밝기 4 — 밝기 1이면 Deferred에서 capture 몫이 바뀐 픽셀이 50뿐이었다), 간접광 프레임): 세기 1·0.5·0 선형 대조 D3D12 Deferred 바뀜 1008·Forward+ 1502, 어긋남 0, GI 요청 판 셋(VoxelConeTracing·Radia·RayTraced)은 GI 없음 판과 직접광·그림자·간접광 프레임이 byte 같다(D3D11·Vulkan software 같은 값, OpenGL ES Deferred 바뀜 197 — GBuffer D가 없어 D 모델 큐브를 그리지 않는다, 하한 128, 모두 PASS).
 - **Sandbox 스택**: 장면 U도 장면 T처럼 따로 함수(`RunIndirectLightingScenes`)와 heap readback이다.
+
+**RS11b(2026-12-13, 개정 296).**
+
+- **모드**: `ViewDesc::renderMode`(`RenderMode` — Raster·PathTracing, `LastRenderMode`), `PostSettings::pathTracingSamplesPerPixel`(2048)·`pathTracingMaxBounces`(32 — UE 기본). view 검사가 모르는 모드와 표본 수 0을 거부한다.
+- **누적·리셋**: `Renderer/PathTracing.h` — `PathTracingSettingsOf`, `PathTracingFrame`(장면 무효화 값·카메라·회전·jitter 없는 투영·사각형·설정·cut·강제), `PathTracingAccumulation`, `PathTracingShouldReset`, `AdvancePathTracingAccumulation`(리셋이면 0, 목표 표본 수에서 멈춤). 카메라 판정은 TAA와 같은 `IsLargeCameraMovement`를 문턱 인자 판으로 넓혀 쓴다(PathTracing 0.18°·0.001 cm, TAA 75°·10000 cm 그대로).
+- **렌더러**: `Renderer::PathTracingInvalidation`(장면 변경 packet마다 +1 — 인스턴스·메시·머티리얼·profile·광원·반사 capture·decal·sky·안개·대기·엔진 기본 머티리얼, 로드 대기 수만은 아님), PathTracing view는 view 목록에서 빼고 `UnsupportedViewCount`를 올리며 Error를 한 번 남긴다.
+- **시험**: `PathTracingTests` 3(리셋 규칙 경계, 표본 진행·상한·리셋, 렌더러 카운터·제외·Error 한 번), `Temporal` 21 그대로. D3D12 self-test PASS(셰이더 변경 없음 — 장치 하나).

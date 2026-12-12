@@ -251,6 +251,15 @@ struct PostSettings {
     // 세기 [0, ∞))다. 곱이 View 간접광 배율이다(정적 간접광·반사 capture 몫에 곱한다).
     float indirectLightingColor[3] = {1.0f, 1.0f, 1.0f};
     float indirectLightingIntensity = 1.0f;
+
+    // PathTracing 설정 기본값(UE FPostProcessSettings
+    // PathTracingSamplesPerPixel·PathTracingMaxBounces — Scene.cpp:677–678)이다.
+    static constexpr uint32 DefaultPathTracingSamplesPerPixel = 2048;
+    static constexpr uint32 DefaultPathTracingMaxBounces = 32;
+    // PathTracing 누적 목표 표본 수(≥ 1)와 최대 bounce다(35.2절 RS11b — 바뀌면 누적을 다시
+    // 시작한다).
+    uint32 pathTracingSamplesPerPixel = DefaultPathTracingSamplesPerPixel;
+    uint32 pathTracingMaxBounces = DefaultPathTracingMaxBounces;
 };
 
 } // namespace rocks::render
