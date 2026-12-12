@@ -36,6 +36,9 @@ constexpr uint32 StepClient = 5;
 
 // World 실행 문맥 ID의 상위 값이다. 엔진 Registry 문맥(EngineConfig::context)과 겹치지 않는다.
 constexpr uint64 WorldContextHigh = 0x524f434b53574f52ull;
+// World 문맥 id 하위 값의 프로세스 안 순번이다(platform atomic). Engine마다 세면 한 프로세스의
+// Engine 둘이 같은 World 문맥을 받는다(Docs/Design/EngineRuntime 6장 끝).
+uint64 NextWorldContext = 0;
 
 // 종료 hook 진행 정도다(Engine::shutdownProgress_).
 constexpr uint32 ShutdownNotStarted = 0;
@@ -200,6 +203,15 @@ const char* EngineStateName(EngineState state) noexcept {
 
 namespace {
 
+// 크래시 기록 단계를 알린다. 프로세스에 하나인 상태라 EngineConfig::publishProcessState가 거짓인
+// Engine은 알리지 않는다.
+void SetEngineRunPhase(const EngineConfig& config, platform::RunPhase phase,
+                       const char* stage) noexcept {
+    if (config.publishProcessState) {
+        platform::SetRunPhase(phase, stage);
+    }
+}
+
 // 초기화 동안 드라이버·외부 라이브러리가 처리되지 않은 예외 filter를 바꿨는지 본다(설계 8.6절).
 // 바꿨으면 그 filter를 두고(교환 확인이 되돌린다) 외부 스레드 크래시가 보고되지 않는다고 알린다.
 void WarnIfCrashFilterReplaced() noexcept {
@@ -222,7 +234,7 @@ void Engine::RequestExit() noexcept {
 }
 
 Engine::Engine(Allocator& allocator) noexcept
-    : allocator_(allocator), pendingWork_(allocator), subsystems_(allocator), worlds_(allocator) {
+    : allocator_(allocator), subsystems_(allocator), worlds_(allocator) {
 }
 
 Engine::~Engine() {
@@ -312,22 +324,16 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
     state_ = EngineState::Initializing;
     config_ = config;
     ownerThread_ = platform::CurrentThreadId();
-    // 대기 작업 등록소도 이 스레드가 소유한다(등록이 없을 때만 바뀐다). 못 바꾸면 프레임마다
-    // ApplyCompleted가 WrongThread가 되므로 알린다.
-    if (auto adopted = pendingWork_.AdoptCurrentThread(); !adopted) {
-        Log::Error(LogEngine, "Pending work registry kept its previous owner thread: {Error}",
-                   ErrorCodeName(adopted.Error()));
-    }
     // 크래시 기록의 단계 이름이다(설계 LC6). 프레임마다가 아니라 단계가 바뀔 때만 쓴다.
-    platform::SetRunPhase(platform::RunPhase::Startup, EngineStageInitialize);
+    SetEngineRunPhase(config_, platform::RunPhase::Startup, EngineStageInitialize);
     // 실패를 확정하는 곳이 여기라 한 번만 기록한다(호스트는 다시 기록하지 않는다).
     auto fail = [this](InitStage stage, ErrorCode error) noexcept {
         Log::Error(LogEngine, "Engine initialization failed at {Stage}: {Error}",
                    InitStageName(stage), ErrorCodeName(error));
         // 초기화 실패의 되돌리기는 정리 단계이고, 끝나면 정리 끝이다(설계 LC6 리뷰).
-        platform::SetRunPhase(platform::RunPhase::Shutdown, EngineStageShutdown);
+        SetEngineRunPhase(config_, platform::RunPhase::Shutdown, EngineStageShutdown);
         Teardown(initializedSteps_, InitStageName(stage));
-        platform::SetRunPhase(platform::RunPhase::Shutdown, EngineStageStopped);
+        SetEngineRunPhase(config_, platform::RunPhase::Shutdown, EngineStageStopped);
         state_ = EngineState::Failed;
         return Result<void>::Failure(error);
     };
@@ -392,7 +398,12 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
         }
 
         tags_ = Move(dictionary.Value());
-        (void)tags::BindNativeTags(*tags_);
+        // 같은 프로세스의 다른 Engine 사전과 C++ 태그 번호가 다르거나 결합 목록이 차면 실패다
+        // (원인은 Tags가 기록했다 — 번호가 다른 사전으로 돌면 태그 비교가 틀린다).
+        if (!tags::BindNativeTags(*tags_).bound) {
+            return fail(InitStage::ObjectRegistry, ErrorCode::InvalidArgument);
+        }
+
         // 엔진 이름 pool을 Registry보다 먼저 연다(31.2절 — Registry·World가 빌린다).
         auto names = UniquePtr<NamePool>::TryMake(allocator_, allocator_);
         if (!names) {
@@ -515,7 +526,7 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
 
     state_ = EngineState::Running;
     BindConsoleCommands();
-    platform::SetRunPhase(platform::RunPhase::Running, EngineStageReady);
+    SetEngineRunPhase(config_, platform::RunPhase::Running, EngineStageReady);
     WarnIfCrashFilterReplaced();
     lastClock_ = platform::MonotonicNanoseconds();
     Log::Info(LogEngine, "Engine initialized with {SubsystemCount} subsystems in {Ms:.2f} ms",
@@ -726,7 +737,9 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
 
     WorldDesc worldDesc;
     worldDesc.name = desc.name;
-    worldDesc.context = {WorldContextHigh, nextWorldContext_++};
+    worldDesc.context = {
+        WorldContextHigh,
+        platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&NextWorldContext, uint64{1}) + 1};
     worldDesc.timeStep = desc.timeStep;
     worldDesc.objects = desc.objects;
     // 호출자가 pool을 주지 않으면 엔진 이름 pool이다(31.2절).
@@ -957,7 +970,10 @@ Result<void> Engine::RunFrame() noexcept {
     time_.deltaSeconds =
         config_.fixedFrameDeltaSeconds > 0.0 ? config_.fixedFrameDeltaSeconds : measured;
     ++time_.frameIndex;
-    Log::SetFrame(time_.frameIndex);
+    if (config_.publishProcessState) {
+        Log::SetFrame(time_.frameIndex);
+    }
+
     time_.realTimeSeconds += time_.deltaSeconds;
     time_.averageFrameSeconds = time_.frameIndex == 1
                                     ? time_.deltaSeconds
@@ -987,7 +1003,20 @@ Result<void> Engine::RunFrame() noexcept {
         //      (Docs/Design/ProgressReporting 8장, UE FAssetCompilingManager::ProcessAsyncTasks).
         PendingWorkPumpParams pump;
         pump.timeBudgetNanoseconds = PendingWorkFrameBudgetNanoseconds;
-        (void)pendingWork_.ApplyCompleted(pump);
+        // 등록소 소유 스레드는 엔진 묶음을 시작한 로더 스레드다. 이 Engine이 다른 스레드에서
+        // 돌면 WrongThread이므로 첫 실패를 한 번 알린다.
+        if (pendingWork_ != nullptr) {
+            auto applied = pendingWork_->ApplyCompleted(pump);
+            if (!applied && !pendingWorkFailing_) {
+                Log::Warning(LogEngine,
+                             "Pending work results could not be applied at frame {Frame}: "
+                             "{Error}",
+                             time_.frameIndex, ErrorCodeName(applied.Error()));
+            }
+
+            pendingWorkFailing_ = !applied;
+        }
+
         for (usize index = 0; index < subsystems_.Count(); ++index) {
             subsystems_.At(index)->OnFrameBegin(*this);
         }
@@ -1071,7 +1100,7 @@ Result<void> Engine::Run() noexcept {
     }
 
     Result<void> outcome = Result<void>::Success();
-    platform::SetRunPhase(platform::RunPhase::Running, EngineStageRun);
+    SetEngineRunPhase(config_, platform::RunPhase::Running, EngineStageRun);
     while (!exitRequested_) {
         auto frame = RunFrame();
         if (!frame) {
@@ -1118,12 +1147,21 @@ Result<void> Engine::Shutdown() noexcept {
     // 재시도(앞 호출이 실패해 Stopping에 머묾)에서는 시작을 다시 알리지 않는다(단계 표시·filter
     // 확인도 첫 호출에서만).
     if (shutdownProgress_ == ShutdownNotStarted) {
-        platform::SetRunPhase(platform::RunPhase::Shutdown, EngineStageShutdown);
+        SetEngineRunPhase(config_, platform::RunPhase::Shutdown, EngineStageShutdown);
         WarnIfCrashFilterReplaced();
         Log::Info(LogEngine, "Engine shutting down with {Worlds} worlds after {Frames} frames",
                   static_cast<uint32>(worlds_.Size()), time_.frameIndex);
         // 비동기 빌드의 남은 일을 먼저 취소하고 안전해질 때까지 기다린다(Subsystem이 내려가기 전).
-        pendingWork_.Shutdown();
+        // 등록소는 엔진 묶음의 것이라 이 Engine이 묶음의 마지막 사용자일 때만 한다 — 다른
+        // Engine이나 호스트가 묶음을 쥐고 있으면 source는 그쪽에서 계속
+        // 쓴다(Docs/Design/ProgressReporting 8장).
+        if (pendingWork_ != nullptr && engineGroupStarted_ && attachedModules_ != nullptr &&
+            attachedModules_->EngineGroupUsers() == 1) {
+            // 등록소 Shutdown은 되돌리지 않는다. 이 Engine의 종료가 실패해 Stopping에 머무는
+            // 동안 다른 Engine이 묶음에 들어오면 그 Engine에서 새 Register는 ShuttingDown이다
+            // (드문 경로 — 이 Engine을 끝내면 묶음과 함께 새 등록소가 생긴다).
+            pendingWork_->Shutdown();
+        }
     }
 
     const char* failedStage = "ShutdownHooks";
@@ -1231,7 +1269,7 @@ Result<void> Engine::Shutdown() noexcept {
     initializedSteps_ = 0;
     shutdownProgress_ = ShutdownNotStarted;
     state_ = EngineState::Stopped;
-    platform::SetRunPhase(platform::RunPhase::Shutdown, EngineStageStopped);
+    SetEngineRunPhase(config_, platform::RunPhase::Shutdown, EngineStageStopped);
 
     Log::Info(LogEngine, "Engine shut down");
     return outcome;
@@ -1264,17 +1302,6 @@ Result<void> Engine::AttachModuleTypes() noexcept {
     }
 
     attachedModules_ = loader;
-    // 엔진 묶음 모듈이 대기 작업 source를 등록하도록 등록소를 호스트 서비스로 올린다(Docs/Design/
-    // ProgressReporting 8장 PG5). 같은 로더의 다른 Engine이 이미 올렸으면 그것을 둔다.
-    if (auto registered = loader->Services().Register(pendingWork_); registered) {
-        pendingWorkService_ = true;
-    } else {
-        Log::Debug(LogEngine,
-                   "The pending work registry is not a host service of this engine ({Error}); "
-                   "another engine on the same module loader provides it",
-                   ErrorCodeName(registered.Error()));
-    }
-
     // 엔진 단계(PreDefault·Default·PostDefault) 모듈을 시작한다. 등록기가 붙어 있으므로 각 모듈의
     // 타입은 Startup 직전에 등록된다. 이미 다른 Engine이 시작했으면 사용자 수만 는다.
     ModuleLoadReport started;
@@ -1293,6 +1320,16 @@ Result<void> Engine::AttachModuleTypes() noexcept {
     }
 
     engineGroupStarted_ = true;
+    // 대기 작업 등록소는 엔진 묶음의 Engine 모듈이 올린 호스트 서비스다(Docs/Design/
+    // ProgressReporting 8장 — 같은 로더의 Engine·호스트가 모두 같은 등록소를 쓴다).
+    // Engine 모듈이 없는 로더 표(시험의 사용자 정의 표)에는 없다 — 알리고 등록소 없이 돈다.
+    pendingWork_ = loader->Services().Find<PendingWorkRegistry>();
+    if (pendingWork_ == nullptr) {
+        Log::Warning(LogEngine,
+                     "The module loader has no pending work registry (the Engine module is not in "
+                     "its module table); async build results are not applied by this engine");
+    }
+
     return Result<void>::Success();
 }
 
@@ -1320,6 +1357,8 @@ void Engine::DetachModuleTypes() noexcept {
     if (attachedModules_ != nullptr) {
         // 엔진 묶음을 먼저 놓는다(마지막 Engine이면 엔진 묶음 모듈의 Shutdown 뒤 그 타입을 모든
         // 등록기에서 되돌린다). 그다음 이 Engine의 등록기에 남은 등록(앞 묶음 모듈)을 되돌린다.
+        // 마지막 사용자면 묶음과 함께 등록소도 파괴되므로 먼저 놓는다.
+        pendingWork_ = nullptr;
         if (engineGroupStarted_) {
             attachedModules_->ShutdownEngineGroup();
             engineGroupStarted_ = false;
@@ -1327,12 +1366,6 @@ void Engine::DetachModuleTypes() noexcept {
 
         if (moduleTypes_) {
             attachedModules_->DetachTypeRegistrar(*moduleTypes_);
-        }
-
-        // 엔진 묶음 모듈이 내려간 뒤(그 Shutdown이 source를 뗐다) 서비스를 뗀다.
-        if (pendingWorkService_) {
-            (void)attachedModules_->Services().Unregister(pendingWork_);
-            pendingWorkService_ = false;
         }
 
         attachedModules_ = nullptr;
