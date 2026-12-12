@@ -64,10 +64,11 @@ const BtRuntimeService& BehaviorTreeServiceAt(const BehaviorTreeTemplate& tree,
 } // namespace
 
 BehaviorTreeComponent::BehaviorTreeComponent(Allocator& allocator) noexcept
-    : BrainComponent(allocator), allocator_(&allocator), instanceStack_(allocator),
-      knownInstances_(allocator), searchData_(*this, allocator), detachedSearch_(*this, allocator),
-      spareUpdates_(allocator), pendingBranchActions_(allocator), taskMessageObservers_(allocator),
-      dynamicSubtrees_(allocator), random_(DefaultBehaviorTreeRandomSeed) {
+    : BrainComponent(allocator), defaultBehaviorTreeAsset_(allocator), allocator_(&allocator),
+      instanceStack_(allocator), knownInstances_(allocator), searchData_(*this, allocator),
+      detachedSearch_(*this, allocator), spareUpdates_(allocator), pendingBranchActions_(allocator),
+      taskMessageObservers_(allocator), dynamicSubtrees_(allocator),
+      random_(DefaultBehaviorTreeRandomSeed) {
     // Tick은 ScheduleNextTick이 켜고 끈다(4.3절).
     PrimaryTick().tick = true;
     (void)SetTickEnabled(false);
@@ -81,12 +82,28 @@ Result<void> BehaviorTreeComponent::OnRegister() noexcept {
     // UE UBrainComponent::InitializeComponent: 주인 Actor의 blackboard를 찾아 둔다.
     if (blackboard_.IsNull() && !GetOwner().IsNull()) {
         blackboard_ = GetWorld().FindComponent<BlackboardComponent>(GetOwner());
+        if (!blackboard_.IsNull()) {
+            // UE도 찾은 blackboard에 자신을 알린다(CacheBrainComponent).
+            const ObjectHandle self = Handle();
+            auto cached = GetWorld().With<BlackboardComponent>(
+                blackboard_,
+                [self](BlackboardComponent& value) noexcept { value.CacheBrainComponent(self); });
+            (void)cached;
+        }
+    }
+
+    // UE는 하드 참조라 이미 로드돼 있다. Rocks는 soft 참조라 여기서 로드를 요청한다(6.6절).
+    if (!defaultBehaviorTreeAsset_.IsNull()) {
+        RequestDefaultTree();
     }
 
     return Result<void>::Success();
 }
 
 void BehaviorTreeComponent::OnUnregister() noexcept {
+    ReleaseDefaultTree();
+    defaultTemplates_ = SharedPtr<const BehaviorTreeTemplateSet>();
+    startWaitsForDefaultTree_ = false;
     if (IsSuspended(BtBranchAction::UninitializeComponent)) {
         QueueBranchAction(nullptr, BtNodeResult::Succeeded, BtBranchAction::UninitializeComponent);
         return;
@@ -302,21 +319,6 @@ void BehaviorTreeComponent::RestartTree(BtRestartMode mode) noexcept {
         StopTree(BtStopMode::Safe);
         break;
     }
-}
-
-void BehaviorTreeComponent::StartLogic() noexcept {
-    if (TreeHasBeenStarted()) {
-        return;
-    }
-
-    // 기본 트리 에셋(UE DefaultBehaviorTreeAsset)은 AI2d다.
-    if (!treeStartInfo_.IsSet()) {
-        Log::Info(LogBehaviorTree, "Behavior tree can't start: no tree asset");
-        return;
-    }
-
-    treeStartInfo_.pendingInitialize = true;
-    (void)ProcessPendingInitialize();
 }
 
 void BehaviorTreeComponent::RestartLogic() noexcept {

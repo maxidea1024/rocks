@@ -1165,6 +1165,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AiBlackboardBase",
+      "id": "654f474f930e4a6d9b3de0d54a595257",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AiController",
       "id": "48eb910cb4634ae38dc763bcb036262d",
       "aliases": [],

@@ -17,6 +17,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BehaviorTreeComponent::defaultBehaviorTreeAsset_",
+      "id": "6d6d2af2f0904240abc8f45cb75bcf37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BlackboardComponent::defaultBlackboardAsset_",
       "id": "26f8419cbc1d44479a49cffae47a7a16",
       "aliases": [],

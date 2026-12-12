@@ -130,6 +130,25 @@ public:
     // 오류: null이 아니고 이 Controller가 가진 BrainComponent가 아니면 InvalidArgument.
     Result<void> SetBrain(ObjectHandle brain) noexcept;
 
+    // --- blackboard(UE Blackboard — Docs/Design/AiRuntime 6.7절) ---
+
+    // 쓰는 blackboard다(없으면 null). OnFrameworkPostAwake에서 비었으면 소유 Component 중 첫
+    // AiBlackboardBase를 쓴다(UE PostInitializeComponents의 FindComponentByClass). Ai 함수
+    // UseBlackboard·RunBehaviorTree가 바꾼다. Pawn이 바뀌면 blackboard에 에셋이 있을 때 SelfActor
+    // key에 새 Pawn을 넣는다(UE SetPawn).
+    ObjectHandle Blackboard() const noexcept {
+        return blackboard_;
+    }
+
+    // 오류: null이거나 이 Controller가 가진 AiBlackboardBase가 아니면 InvalidArgument(그대로).
+    Result<void> SetBlackboard(ObjectHandle blackboard) noexcept;
+
+    // blackboard를 에셋으로 초기화했다(UE OnUsingBlackBoard — Ai InitializeBlackboard가 부른다).
+    // 기본은 아무것도 하지 않는다.
+    virtual void OnUsingBlackboard(ObjectHandle blackboard) noexcept {
+        (void)blackboard;
+    }
+
     // --- 이동(UE AIC:797–972) ---
 
     ObjectHandle PathFollowingHandle() const noexcept {
@@ -245,8 +264,8 @@ protected:
     // UE OnUnPossess(AIC:540): 기반 → 경로 추종 Cleanup → stopAiLogicOnUnpossess면
     // CleanupBrainComponent.
     void OnUnPossess() noexcept override;
-    // 경로 추종에 새 Pawn을 알린다(UE OnNewPawn 구독 — PFC:659). 재정의는 AiController::OnNewPawn을
-    // 불러야 한다.
+    // 경로 추종에 새 Pawn을 알리고(UE OnNewPawn 구독 — PFC:659), blackboard에 에셋이 있으면
+    // SelfActor를 새 Pawn으로 한다(UE SetPawn). 재정의는 AiController::OnNewPawn을 불러야 한다.
     void OnNewPawn(ObjectHandle pawn) noexcept override;
     // 기반 간선 뒤 Pawn 이동 컴포넌트 OnTick을 경로 추종 OnTick 뒤로 한다(ERD127).
     void AddPawnTickDependency(ObjectHandle pawn) noexcept override;
@@ -279,6 +298,7 @@ private:
 
     ROCKS_NATIVE() Array<FocusItem> focus_;
     ROCKS_NATIVE() ObjectHandle brain_;
+    ROCKS_NATIVE() ObjectHandle blackboard_;
     // 이동 요청의 경로·filter 사본이 쓰는 할당기다(생성자 인자).
     ROCKS_NATIVE() Allocator* moveAllocator_ = nullptr;
     ROCKS_NATIVE() NavQueryFilter defaultNavigationFilter_;

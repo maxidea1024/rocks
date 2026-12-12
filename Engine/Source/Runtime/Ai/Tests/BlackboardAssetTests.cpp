@@ -1,4 +1,4 @@
-#include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include <Ai/Tests/AiCookedSceneSupport.h>
 
 #include <Ai/AiModule.h>
 #include <Ai/AiSystem.h>
@@ -40,14 +40,10 @@
 // 쿠킹 장면(AssetManager)은 엔진보다 먼저 만들어 나중에 없앤다(엔진 종료가 lease를 놓는다).
 namespace rocks::test {
 
-// 시험 실행기(Programs/FoundationTests/Private/Main.cpp)가 정의한다.
-ModuleLoader& ProcessModules() noexcept;
-
 namespace ai_blackboard_asset_tests_file {
 
 namespace {
 
-constexpr double FrameSeconds = 1.0 / 60.0;
 // 에디터 왕복 패키지 id다(FixedId 하위 값).
 constexpr uint64 EditorParent = 0x41;
 constexpr uint64 EditorChild = 0x42;
@@ -59,14 +55,11 @@ constexpr uint64 SceneSpare = 0x53;
 // 매니페스트에 없는 id다.
 constexpr uint64 SceneMissing = 0x5f;
 constexpr uint64 ManagerContextHigh = 0x4149424c4d47ull; // "AIBLMG"
-constexpr usize PathCapacity = 128;
 // 부모(Count·Spot)와 자식(Flag·Point) key 수다.
 constexpr uint32 SceneParentKeys = 2;
 constexpr uint32 SceneChildKeys = 2;
 constexpr int32 SceneCount = 7;
 constexpr int32 ScenePointX = 3;
-// Settle 반복 상한이다.
-constexpr uint32 SettleRounds = 1000;
 
 constexpr const char* IgnoredDefaultTemplate =
     "InitializeComponent called while BlackboardAsset is not null (set to {Current}). Assuming "
@@ -324,14 +317,11 @@ bool SameLayouts(const BlackboardLayout& left, const BlackboardLayout& right) no
 
 // --- 쿠킹 장면 ---
 
-// 쿠킹 blackboard 패키지들을 메모리 io·매니페스트로 띄운 AssetManager다(InputActions
-// InputAssetScene과 같은 구성). Registry 이름 pool은 env 것이다 — 사본 key 이름이 그 pool의
-// Name이다.
+// 부모·자식·Spare blackboard 쿠킹 패키지를 띄운 장면이다(공용 ai_cooked::AiCookedScene).
 class BoardScene {
 public:
     explicit BoardScene(asset_test::AssetEnv& env) noexcept
-        : manifest(env.allocator), io(env.allocator), worker(env.allocator), env_(env),
-          packages_(env.allocator), ids_(env.allocator), files_(env.allocator) {
+        : cooked(env, ManagerContextHigh), env_(env) {
         registered_ = env.Ready() && RegisterAiTypes(env.modules).IsOk();
     }
 
@@ -367,177 +357,44 @@ public:
                                    }) &&
                             AddKey(env_, spare, "Count", BlackboardKeyKind::Int, count) &&
                             SetParent(env_, child, parent);
-        return filled && Publish();
-    }
-
-    // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
-    bool Settle() noexcept {
-        for (uint32 round = 0; round < SettleRounds; ++round) {
-            io.Complete();
-            worker.RunAll();
-            if (!manager->Pump()) {
-                return false;
-            }
-
-            AssetManagerSnapshot snapshot(env_.allocator);
-            if (!manager->Describe(snapshot)) {
-                return false;
-            }
-
-            if (snapshot.loader.units.IsEmpty() && io.held.IsEmpty() && worker.pending.IsEmpty() &&
-                io.active == 0) {
-                return true;
-            }
+        if (!filled || !cooked.Publish()) {
+            return false;
         }
 
-        return false;
+        manager = cooked.manager.Get();
+        return true;
+    }
+
+    bool Settle() noexcept {
+        return cooked.Settle();
     }
 
     Name N(StringView text) noexcept {
         return Intern(env_, text);
     }
 
-    static constexpr StringView Root = "cooked";
-
-    CookedManifest manifest;
-    asset_test::TestPackageIo io;
-    asset_test::TestLoaderWorker worker;
-    AssetManagerConfig config;
+    ai_cooked::AiCookedScene cooked;
+    AssetManager* manager = nullptr;
 
 private:
     ObjectHandle Add(uint64 id) noexcept {
         RootRef<Package> package;
         const ObjectHandle board = MakeBoard(env_, id, PackageKind::Cooked, package);
-        if (board.IsNull() || !packages_.TryPushBack(Move(package)) || !ids_.TryPushBack(id)) {
+        if (board.IsNull() || !cooked.Add(Move(package), id)) {
             return ObjectHandle{};
         }
 
         return board;
     }
 
-    // 패키지를 쿠킹 byte로 써서 매니페스트·io에 넣고 AssetManager를 띄운다.
-    bool Publish() noexcept {
-        ObjectRegistry& source = *env_.source;
-        asset_test::FillManifestHeader(manifest);
-        for (usize index = 0; index < packages_.Size(); ++index) {
-            Array<uint8> file = asset_test::Write(env_.allocator, source, packages_[index].Handle(),
-                                                  asset_test::CookedOptions());
-            if (file.IsEmpty()) {
-                return false;
-            }
-
-            auto added = manifest.entries.TryEmplaceBack(env_.allocator);
-            if (!added ||
-                !asset_test::FillLoaderEntry(env_.allocator, *added.Value(), file, ids_[index]) ||
-                !files_.TryPushBack(Move(file))) {
-                return false;
-            }
-        }
-
-        // io는 byte를 Span으로 본다 — files_가 다 찬 뒤에 넣는다.
-        for (usize index = 0; index < files_.Size(); ++index) {
-            StringBuilder<PathCapacity> path(env_.allocator);
-            if (!asset_test::LoaderPackagePath(path, Root, ids_[index],
-                                               manifest.entries[index].packageHash) ||
-                !io.Add(path.View(), files_[index].View())) {
-                return false;
-            }
-        }
-
-        if (!ValidateCookedManifest(manifest, env_.allocator)) {
-            return false;
-        }
-
-        config.loader.allocator = &env_.allocator;
-        config.loader.types = &env_.types;
-        config.loader.manifest = &manifest;
-        config.loader.cookedRoot = Root;
-        config.loader.runtimeProfile = "Windows";
-        config.loader.io = &io;
-        config.loader.worker = &worker;
-        config.registryContext = ContextId{ManagerContextHigh, 1};
-        config.registryOptions.names = &env_.names;
-        auto made = UniquePtr<AssetManager>::TryMake(env_.allocator, config);
-        if (!made) {
-            return false;
-        }
-
-        manager = Move(made.Value());
-        return manager->Initialize().IsOk();
-    }
-
     asset_test::AssetEnv& env_;
     bool registered_ = false;
-    Array<RootRef<Package>> packages_;
-    Array<uint64> ids_;
-    Array<Array<uint8>> files_;
-
-public:
-    // 마지막 멤버라 가장 먼저 파괴된다(io·files_·매니페스트보다 먼저 — 로더가 그것을 본다).
-    UniquePtr<AssetManager> manager;
 };
 
 // --- World ---
 
-// ComponentAssetLoader와 AiSystem을 가진 Game World의 엔진이다. Start가 loader를 장면 manager에
-// 묶는다.
-struct BoardWorld {
-    BoardWorld() noexcept {
-        game.timeStep = {FrameSeconds, 0.25, 8};
-        game.defaultMap.name = "Field";
-        subsystems[0] = ComponentAssetLoader::Type();
-        subsystems[1] = AiSystem::Type();
-        game.worldSubsystems = Span<const WorldSubsystemType>(subsystems, 2);
-        config.modules = &test::ProcessModules();
-        config.fixedFrameDeltaSeconds = FrameSeconds;
-    }
-
-    Result<void> Start(AssetManager& manager) noexcept {
-        auto madeClient = UniquePtr<GameInstanceClient>::TryMake(allocator, allocator, game);
-        if (!madeClient) {
-            return Result<void>::Failure(madeClient.Error());
-        }
-
-        client = Move(madeClient.Value());
-        config.client = client.Get();
-        auto madeEngine = UniquePtr<Engine>::TryMake(allocator, allocator);
-        if (!madeEngine) {
-            return Result<void>::Failure(madeEngine.Error());
-        }
-
-        engine = Move(madeEngine.Value());
-        if (auto initialized = engine->Initialize(config); !initialized) {
-            return initialized;
-        }
-
-        ComponentAssetLoader* loader = Loader();
-        if (loader == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
-
-        return loader->BindManager(manager);
-    }
-
-    ~BoardWorld() {
-        if (engine) {
-            CHECK(engine->Shutdown().IsOk());
-        }
-
-        engine.Reset();
-        client.Reset();
-    }
-
-    World& Current() noexcept {
-        auto world = client->WithInstance([](GameInstance& instance) noexcept {
-            return reinterpret_cast<uptr>(instance.CurrentWorld());
-        });
-        return *reinterpret_cast<World*>(world.Value());
-    }
-
-    ComponentAssetLoader* Loader() noexcept {
-        return Current().GetSubsystem<ComponentAssetLoader>();
-    }
-
+// blackboard를 붙이는 쿠킹 장면 World다(공용 ai_cooked::AiAssetWorld).
+struct BoardWorld : ai_cooked::AiAssetWorld {
     // 지연 Spawn한 Actor에 BlackboardComponent를 붙여 기본 에셋(id — 0이면 없음, path는 하위
     // 경로)을 정하고, before(component)를 부른 뒤 FinishSpawning한다(등록이 요청한다).
     template <class Before>
@@ -578,11 +435,6 @@ struct BoardWorld {
         return Current().With<BlackboardComponent>(component, Forward<Function>(function));
     }
 
-    bool Playing(ObjectHandle actor) noexcept {
-        auto state = Current().GetActorState(actor);
-        return state && state.Value() == ActorState::Playing;
-    }
-
     bool Pending(ObjectHandle component) noexcept {
         return Loader()->IsPending(component, ComponentBlackboardAssetSlot);
     }
@@ -591,13 +443,6 @@ struct BoardWorld {
         auto layout = On(component, [](BlackboardComponent& bb) noexcept { return bb.Layout(); });
         return layout ? layout.Value() : SharedPtr<const BlackboardLayout>();
     }
-
-    SystemAllocator allocator;
-    WorldSubsystemType subsystems[2];
-    GameInstanceConfig game;
-    EngineConfig config;
-    UniquePtr<GameInstanceClient> client;
-    UniquePtr<Engine> engine;
 };
 
 } // namespace

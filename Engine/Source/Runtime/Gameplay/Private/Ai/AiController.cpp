@@ -1,5 +1,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Gameplay/Ai/AiBlackboardBase.generated.h>
+#include <Gameplay/Ai/AiBlackboardBase.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Ai/BrainComponent.generated.h>
@@ -274,6 +276,23 @@ Result<void> AiController::SetBrain(ObjectHandle brain) noexcept {
     return Result<void>::Success();
 }
 
+// --- blackboard(Docs/Design/AiRuntime 6.7절) ---
+
+Result<void> AiController::SetBlackboard(ObjectHandle blackboard) noexcept {
+    if (blackboard.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto owner = GetWorld().With<AiBlackboardBase>(
+        blackboard, [](AiBlackboardBase& value) noexcept { return value.GetOwner(); });
+    if (!owner || owner.Value() != Handle()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    blackboard_ = blackboard;
+    return Result<void>::Success();
+}
+
 void AiController::CleanupBrainComponent() noexcept {
     // UE CleanupBrainComponent(AIC:575).
     if (brain_.IsNull()) {
@@ -330,6 +349,17 @@ void AiController::OnNewPawn(ObjectHandle pawn) noexcept {
         pathFollowing.Handle(),
         [pawn](PathFollowingComponent& value) noexcept { value.OnNewPawn(pawn); });
     (void)noted;
+
+    // UE SetPawn: 에셋이 있는 blackboard의 SelfActor를 새 Pawn(없으면 null)으로 한다.
+    if (!blackboard_.IsNull()) {
+        auto updated = GetWorld().With<AiBlackboardBase>(blackboard_,
+                                                         [pawn](AiBlackboardBase& value) noexcept {
+                                                             if (value.HasBlackboardAsset()) {
+                                                                 value.SetSelfActor(pawn);
+                                                             }
+                                                         });
+        (void)updated;
+    }
 }
 
 void AiController::AddPawnTickDependency(ObjectHandle pawn) noexcept {
@@ -898,6 +928,16 @@ Result<void> AiController::OnFrameworkPostAwake() noexcept {
         for (const ObjectHandle component : Components()) {
             if (world.With<BrainComponent>(component, [](BrainComponent&) noexcept {})) {
                 brain_ = component;
+                break;
+            }
+        }
+    }
+
+    // UE PostInitializeComponents의 FindComponentByClass<UBlackboardComponent>.
+    if (blackboard_.IsNull()) {
+        for (const ObjectHandle component : Components()) {
+            if (world.With<AiBlackboardBase>(component, [](AiBlackboardBase&) noexcept {})) {
+                blackboard_ = component;
                 break;
             }
         }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Ai/BehaviorTree/BehaviorTree.h>
 #include <Ai/BehaviorTree/BehaviorTreeTemplateSet.h>
 #include <Ai/BehaviorTree/BehaviorTreeTypes.h>
 #include <Ai/BehaviorTree/Runtime/BtInstance.h>
@@ -13,9 +14,12 @@
 #include <Gameplay/Ai/BrainComponent.h>
 #include <Tags/TagId.h>
 #include <Meta/Annotations.h>
+#include <Object/SoftObjectRef.h>
 
 namespace rocks {
 
+struct AssetId;
+struct ComponentAssetReady;
 class BtRuntimeAuxiliary;
 class BtRuntimeComposite;
 class BtRuntimeDecorator;
@@ -105,6 +109,32 @@ public:
                         SharedPtr<const BehaviorTreeTemplateSet>& templates,
                         BtTemplateIndex& index) const noexcept;
 
+    // --- 기본 트리 에셋(UE DefaultBehaviorTreeAsset — 6.6절) ---
+
+    // 등록 때 로드해 두고 StartLogic이 시작 정보가 없을 때 돌릴 트리 에셋이다(soft 참조 — null이면
+    // 없음). 같은 에셋 객체를 쓰는 component는 template 묶음 하나를 나눈다.
+    const SoftObjectRef<BehaviorTree>& DefaultBehaviorTreeAsset() const noexcept {
+        return defaultBehaviorTreeAsset_;
+    }
+
+    // 기본 에셋을 바꾼다. 다음 등록에서 쓴다(UE도 등록 전 설정이다). 오류: 할당 실패(그대로).
+    //
+    // 사용 예:
+    //   SoftObjectRef<BehaviorTree> asset(allocator);
+    //   (void)asset.TryAssign(guardTreeId, {});
+    //   (void)bt.SetDefaultBehaviorTreeAsset(asset);
+    Result<void> SetDefaultBehaviorTreeAsset(const SoftObjectRef<BehaviorTree>& asset) noexcept;
+
+    // 기본 에셋 로드를 기다리는지다(그동안 IsReadyToStart가 거짓).
+    bool IsDefaultTreeLoadPending() const noexcept;
+
+    // 로드한 기본 트리 묶음이다(없으면 null).
+    const SharedPtr<const BehaviorTreeTemplateSet>& DefaultTemplates() const noexcept {
+        return defaultTemplates_;
+    }
+
+    // 시작했으면 Info 뒤 끝이다(UE StartLogic). 시작 정보가 없으면 기본 트리 묶음을 쓴다. 기본 트리
+    // 로드가 대기 중이면 끝난 뒤 시작한다(Info). 돌릴 트리가 없으면 Info 뒤 끝이다.
     void StartLogic() noexcept override;
     void RestartLogic() noexcept override;
     void StopLogic(StringView reason) noexcept override;
@@ -296,11 +326,22 @@ public:
     void CopyInstanceMemoryFromPersistent() noexcept;
 
 protected:
+    // 주인 Actor의 blackboard를 찾아 두고, 기본 트리 에셋 로드를 요청한다(6.6절).
     Result<void> OnRegister() noexcept override;
+    // 기본 트리 로드를 놓고 instance를 지운다.
     void OnUnregister() noexcept override;
     void OnTick(const TickContext& context) noexcept override;
+    // 기본 트리 로드를 기다리는 동안 거짓이다(EngineRuntime 33.4절).
+    bool IsReadyToStart() const noexcept override;
 
 private:
+    // 기본 트리 로드(6.6절).
+    static void OnDefaultTreeReady(const ComponentAssetReady& ready) noexcept;
+    void RequestDefaultTree() noexcept;
+    void ReleaseDefaultTree() noexcept;
+    void ApplyLoadedDefaultTree(const AssetId& requested,
+                                SharedPtr<const BehaviorTreeTemplateSet> templates) noexcept;
+
     // 실행 요청이다(UE FBTNodeExecutionInfo).
     struct ExecutionRequest {
         BtNodeIndex searchStart;
@@ -447,7 +488,12 @@ private:
     friend struct BtSearchData;
     friend class BtRuntimeComposite;
 
+    // 등록 때 로드할 기본 트리다(UE DefaultBehaviorTreeAsset — 6.6절).
+    ROCKS_PROPERTY(Name = "defaultBehaviorTreeAsset", Edit, Category = "AI")
+    SoftObjectRef<BehaviorTree> defaultBehaviorTreeAsset_;
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
+    // 로드한 기본 트리 묶음이다(공유 값 — 6.6절).
+    ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> defaultTemplates_;
     ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> templates_;
     ROCKS_NATIVE() Array<BtInstance> instanceStack_;
     ROCKS_NATIVE() Array<BtInstanceId> knownInstances_;
@@ -478,6 +524,8 @@ private:
     ROCKS_NATIVE() bool waitingForLatentAborts_ = false;
     ROCKS_NATIVE() bool loopExecution_ = false;
     ROCKS_NATIVE() bool tickedOnce_ = false;
+    // 기본 트리 로드를 기다리는 동안 StartLogic이 왔다(로드가 끝나면 시작한다).
+    ROCKS_NATIVE() bool startWaitsForDefaultTree_ = false;
 };
 
 } // namespace rocks
