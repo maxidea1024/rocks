@@ -44,8 +44,8 @@ AssetBrowserImportDialog::AssetBrowserImportDialog(Allocator& allocator,
                                                    TypeRegistry* types,
                                                    const ui::Element& textOwner) noexcept
     : allocator_(allocator), importers_(importers), types_(types), textOwner_(textOwner),
-      target_(allocator), lastDirectory_(allocator), allName_(allocator), allExtensions_(allocator),
-      groups_(allocator), filters_(allocator) {
+      target_(allocator), files_(allocator), lastDirectory_(allocator), allName_(allocator),
+      allExtensions_(allocator), groups_(allocator), filters_(allocator) {
 }
 
 void AssetBrowserImportDialog::SetOnPicked(PickedCallback&& onPicked) noexcept {
@@ -194,10 +194,13 @@ void AssetBrowserImportDialog::Run(const ui::SystemModalOwner& owner) noexcept {
     }
 
     pending_ = false;
+    picked_ = true;
     const bool import = purpose_ == AssetBrowserFileDialogPurpose::Import;
-    Array<String> files(allocator_);
+    Array<String>& files = files_;
+    files.Clear();
     String title(allocator_);
-    Result<bool> chosen = Result<bool>::Success(false);
+    Result<bool>& chosen = chosen_;
+    chosen = Result<bool>::Success(false);
     if (auto built = BuildFilters(); !built) {
         chosen = Result<bool>::Failure(built.Error());
     } else {
@@ -224,7 +227,20 @@ void AssetBrowserImportDialog::Run(const ui::SystemModalOwner& owner) noexcept {
     if (chosen && chosen.Value() && !files.IsEmpty()) {
         RememberDirectory(files[0].View());
     }
+}
 
+void AssetBrowserImportDialog::Deliver() noexcept {
+    // Run이 요청 없이 돌았으면(그 자리에서 Warning) 넘길 결과가 없다.
+    if (!picked_) {
+        return;
+    }
+
+    // 콜백이 다음 요청을 맡겨도 되게 결과를 꺼낸 뒤 부른다.
+    picked_ = false;
+    const Result<bool> chosen = Move(chosen_);
+    const Array<String> files = Move(files_);
+    chosen_ = Result<bool>::Success(false);
+    files_ = Array<String>(allocator_);
     (void)onPicked_.ExecuteIfBound(purpose_, target_.View(), chosen, files.View());
 }
 

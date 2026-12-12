@@ -19,7 +19,8 @@ Result<void> UiWindowSet::AttachSystemModalService(UiWindow& window) noexcept {
     return window.app_.SetSystemModalService(service.Value());
 }
 
-Result<void> UiWindowSet::PostSystemModal(UiWindow& owner, SystemModalTask&& task) noexcept {
+Result<void> UiWindowSet::PostSystemModal(UiWindow& owner, SystemModalTask&& task,
+                                          SystemModalDone&& then) noexcept {
     if (!task.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -29,7 +30,7 @@ Result<void> UiWindowSet::PostSystemModal(UiWindow& owner, SystemModalTask&& tas
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return systemModalTasks_.TryPushBack(SystemModalEntry{owner.slot_, Move(task)});
+    return systemModalTasks_.TryPushBack(SystemModalEntry{owner.slot_, Move(task), Move(then)});
 }
 
 void UiWindowSet::RunSystemModalTasks() noexcept {
@@ -51,7 +52,8 @@ void UiWindowSet::RunSystemModalTasks() noexcept {
 
     for (usize index = 0; index < count; ++index) {
         // task가 줄에 더하면 배열이 옮겨질 수 있으므로 꺼내서 부른다.
-        SystemModalEntry entry{systemModalTasks_[index].owner, Move(systemModalTasks_[index].task)};
+        SystemModalEntry entry{systemModalTasks_[index].owner, Move(systemModalTasks_[index].task),
+                               Move(systemModalTasks_[index].then)};
         // owner가 그 사이 빠졌으면 주 창을 owner로 쓴다(부모 없는 대화상자는 닫힐 때 활성이 다른
         // 앱으로 가고 창 뒤에 숨을 수 있다 — 주 창은 Remove로 빠지지 않는다).
         if (windows_.Find(entry.owner) == nullptr) {
@@ -66,6 +68,8 @@ void UiWindowSet::RunSystemModalTasks() noexcept {
         EnterSystemModal(entry.owner);
         (void)entry.task.ExecuteIfBound(owner);
         LeaveSystemModal();
+        // 범위를 닫은 뒤 이어짐을 부른다(모달 프레임 펌프가 돌아 진행 창이 열린다 — STD59 (6)).
+        (void)entry.then.ExecuteIfBound();
     }
 
     if (count > 0) {

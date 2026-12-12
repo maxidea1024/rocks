@@ -325,13 +325,38 @@ struct ImportProgressHub {
         return ProgressHub::Get().Snapshot(snapshot, cursor).IsOk();
     }
 
+    // 최상위 Blocking 작업(진행 창)의 사건 수다(임포터의 하위 작업과 섞지 않는다 — End는 그런
+    // Begin과 같은 id만).
     usize Count(ProgressEventKind kind) const noexcept {
         usize count = 0;
         for (const ProgressEvent& event : snapshot.events) {
-            count += event.kind == kind ? 1 : 0;
+            if (event.kind != kind) {
+                continue;
+            }
+
+            for (const ProgressEvent& begin : snapshot.events) {
+                if (begin.kind == ProgressEventKind::Begin && begin.id == event.id &&
+                    begin.parent == NoProgressTask &&
+                    begin.presentation == ProgressPresentation::Blocking) {
+                    ++count;
+                    break;
+                }
+            }
         }
 
         return count;
+    }
+
+    // 살아 있는 최상위 Blocking 작업이다(앞서 당긴 스냅샷 — 없으면 nullptr).
+    const ProgressTaskView* LiveBlocking() const noexcept {
+        for (const ProgressTaskView& task : snapshot.tasks) {
+            if (task.parent == NoProgressTask &&
+                task.presentation == ProgressPresentation::Blocking) {
+                return &task;
+            }
+        }
+
+        return nullptr;
     }
 
     const ProgressEvent* First(ProgressEventKind kind) const noexcept {
@@ -1112,6 +1137,63 @@ TEST(AssetBrowserActions_ImportProgress) {
     CHECK(ShowsAs(begun->title, "Reimporting...") &&
           begun->cancel == ProgressCancel::UserCancellable &&
           ended->outcome == ProgressOutcome::Succeeded);
+
+    // 재임포트 첫 에셋의 편집 버리기 물음이 열리기 직전 Cancel: 계수는 0/3·문구는 첫 에셋, 예로
+    // 답한 첫 에셋은 재임포트되고 남은 둘은 건너뛴다(23.9절 3).
+    const AssetId firstId = fixture.IdAt("/Game/First");
+    const AssetId secondId = fixture.IdAt("/Game/Second");
+    const AssetId thirdId = fixture.IdAt("/Game/Third");
+    EditorPackageSet& set = scene.session.Packages();
+    REQUIRE(set.Open(firstId) && set.MarkDirty(firstId));
+    REQUIRE(fixture.Put("First.trock", "value=11\n", first) &&
+            fixture.Put("Second.trock", "value=12\n", second) &&
+            fixture.Put("Third.trock", "value=13\n", third));
+    bool seenLive = false;
+    usize discardCancelled = 0;
+    prompter.defer = true;
+    prompter.discardAnswer = true;
+    prompter.beforeDiscardAnswer =
+        Delegate<void()>::CreateLambda([&hub, &seenLive, &discardCancelled]() noexcept {
+            if (hub.Pull()) {
+                const ProgressTaskView* live = hub.LiveBlocking();
+                seenLive = live != nullptr && live->done == 0 && live->total == 3 &&
+                           ShowsAs(live->taskMessage, "Reimporting \"First\"...");
+            }
+
+            discardCancelled = hub.CancelBlocking();
+        });
+    const StringView reimportAll[] = {"/Game/First", "/Game/Second", "/Game/Third"};
+    REQUIRE(actions.Reimport(reimportAll, fixture.done.Callback()));
+    CHECK(seenLive && discardCancelled == 1 && actions.IsBusy());
+    REQUIRE(prompter.ReleaseDiscard());
+    REQUIRE(hub.Pull());
+    CHECK(!actions.IsBusy() && hub.Count(ProgressEventKind::Begin) == 0);
+    CHECK(fixture.fixture.ValueOf(firstId) == 11 && fixture.fixture.ValueOf(secondId) == 2 &&
+          fixture.fixture.ValueOf(thirdId) == 3);
+    prompter.defer = false;
+
+    // 충돌 물음이 그 자리에서 답하면(대화상자를 못 연 prompter) 바퀴가 이어 돈다: 작업 하나이고
+    // done(결과 처리)보다 먼저 끝난다(23.9절 1).
+    String sixth(env.allocator);
+    REQUIRE(fixture.Put("Sixth.trock", "value=7\n", sixth));
+    REQUIRE(hub.Pull());
+    usize begunAtDone = 0;
+    usize endedAtDone = 0;
+    usize doneCalls = 0;
+    prompter.Answer({{AssetBrowserImportChoice::KeepBoth, true}});
+    const StringView inline3[] = {first.View(), second.View(), sixth.View()};
+    REQUIRE(actions.Import(inline3, "/Game",
+                           AssetBrowserActions::DoneCallback::CreateLambda(
+                               [&hub, &begunAtDone, &endedAtDone,
+                                &doneCalls](const AssetBrowserActionResult&) noexcept {
+                                   ++doneCalls;
+                                   if (hub.Pull()) {
+                                       begunAtDone = hub.Count(ProgressEventKind::Begin);
+                                       endedAtDone = hub.Count(ProgressEventKind::End);
+                                   }
+                               })));
+    CHECK(doneCalls == 1 && begunAtDone == 1 && endedAtDone == 1 && !actions.IsBusy());
+    CHECK(scene.Entry("/Game/Sixth") != nullptr && scene.Entry("/Game/Second1") != nullptr);
 }
 
 TEST(AssetBrowserActions_CountImportableFiles) {
