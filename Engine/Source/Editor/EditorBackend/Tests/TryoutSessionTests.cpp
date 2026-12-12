@@ -6,6 +6,7 @@
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <Platform/CrashReporting.h>
 #include <TestSupport/Test.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
@@ -159,7 +160,10 @@ TEST(TryoutSession_StartsStepsAndStops) {
     CHECK(session.Step().Error() == ErrorCode::InvalidArgument);
     TryoutLevelBody body(env.allocator);
     REQUIRE(scene.Copy(body));
+    // Tryout Engine은 크래시 기록 단계를 바꾸지 않는다(STD180 3 — publishProcessState 거짓).
+    const char* hostStage = platform::CurrentRunStage();
     REQUIRE(session.Start(SessionArgs(1), Move(body)));
+    CHECK(platform::CurrentRunStage() == hostStage);
     CHECK(session.State() == TryoutState::Running);
     CHECK(session.Adoption().adopted.actors == SessionActors);
     CHECK(session.Adoption().removedActors == 1);
@@ -180,6 +184,7 @@ TEST(TryoutSession_StartsStepsAndStops) {
 
     CHECK(session.Frames() == SessionFrames);
     CHECK(session.GetEngine()->Time().frameIndex == SessionFrames);
+    CHECK(platform::CurrentRunStage() == hostStage);
     // 편집 World는 그대로다(Tryout은 사본만 돌린다).
     CHECK(CountActors(*scene.edit) == SessionActors + 1);
 

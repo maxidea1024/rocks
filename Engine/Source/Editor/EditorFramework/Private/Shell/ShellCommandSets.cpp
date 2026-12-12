@@ -117,7 +117,8 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                                      AssetEditorCommandCategory);
         }
 
-        // Tryout Play·Stop이다(35.13절 1 — UE DebuggerCommands.cpp FPlayWorldCommands).
+        // Tryout Play·Stop이다(35.13절 1 — UE DebuggerCommands.cpp FPlayWorldCommands). Pause
+        // 묶음은 아래다(35.14절 2).
         if (added) {
             added = playWorld_.Add(
                 PlayWorldPlayCommand, Loc("Shell.Commands.Play", "Play"),

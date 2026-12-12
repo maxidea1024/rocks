@@ -122,7 +122,8 @@ constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
 constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
-// 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Play·Stop).
+// 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Play·Resume·Pause·
+// Skip·Stop).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
 constexpr usize ToolBarSelfTestBlockCount = 8;
 // 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
@@ -1876,8 +1877,8 @@ void CheckUiPump(ui::UiWindowSet& windows, ShellProgress& progress, const auto& 
 }
 
 // 주 툴바 검사다(20.11절 STD164–STD166): 툴바 줄이 독 영역 위에 있고, 왼쪽 툴바 블록이 Save
-// Current Level 명령·Browse Level·구분선·Play·Stop 명령(레벨이 없어 둘 다 꺼짐 — 35.13절 5) 순이며,
-// 오른쪽 툴바에 Settings 콤보가 있다.
+// Current Level 명령·Browse Level·구분선·Play·Resume·Pause·Skip·Stop 명령(레벨이 없어 모두 꺼지고
+// Play·Skip·Stop만 보임 — 35.14절 4) 순이며, 오른쪽 툴바에 Settings 콤보가 있다.
 // 시험 소유자가 File 묶음에 항목을 더하면 다음 프레임 툴바가 다시 지어져 블록이 늘고, 토큰을
 // 놓으면 줄어든다. 툴바를 그렸고 캡처 ToolBar.ppm을 쓴다.
 void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
