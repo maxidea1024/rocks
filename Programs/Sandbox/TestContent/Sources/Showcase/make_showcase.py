@@ -46,7 +46,7 @@ PLAQUE_DEPTH_M = 0.02
 # 이름표 atlas: 4열 × 16행, 칸 1024 × 256(가로 4:1 — 이름표 판과 같은 비). 채널마다 mask 하나다:
 # R 제목 글자, G 그림자(제목·부제 글자를 옮겨 흐린 것), B 부제 글자. 선형(sRGB 끔)으로 가져온다.
 LABEL_COLUMNS = 5
-LABEL_ROWS = 24
+LABEL_ROWS = 26
 LABEL_CELL_W = 768
 LABEL_CELL_H = 192
 LABEL_TITLE_PX = 78
@@ -2125,6 +2125,39 @@ def m_thin(g):
             "Fresnel edge coat over a colored transmittance.", dict(LIGHT_TRANSLUCENCY))
 
 
+# 물 줄(20.19절) 물결: 월드 X·Y 파수(라디안/cm)와 Time 속도(라디안/초)다.
+WATER_RIPPLE_WAVE_X = 0.05
+WATER_RIPPLE_WAVE_Y = 0.04
+WATER_RIPPLE_SPEED_X = 1.3
+WATER_RIPPLE_SPEED_Y = 1.0
+
+
+def m_showcase_water(g):
+    p = g.world_position()
+    t = g.time()
+    strength = g.scalar_param("RippleStrength", 0.0)
+    # Cosine period 2π: 입력이 라디안이다.
+    wave_x = g.cos(g.add_(g.mul(g.mask(p, "r"), WATER_RIPPLE_WAVE_X), g.mul(t, WATER_RIPPLE_SPEED_X)),
+                   TWO_PI)
+    wave_y = g.cos(g.add_(g.mul(g.mask(p, "g"), WATER_RIPPLE_WAVE_Y), g.mul(t, WATER_RIPPLE_SPEED_Y)),
+                   TWO_PI)
+    normal = g.normalize(g.append(g.append(g.mul(strength, wave_x), g.mul(strength, wave_y)), 1.0))
+    g.surface("SingleLayerWater",
+              BaseColor=g.vector_param("WaterColor", (0.1, 0.2, 0.3)),
+              Roughness=g.scalar_param("Roughness", 0.05),
+              Opacity=g.scalar_param("Coverage", 0.1),
+              WaterScatteringCoefficients=g.vector_param("Scattering", (0.002, 0.004, 0.005)),
+              WaterAbsorptionCoefficients=g.vector_param("Absorption", (0.005, 0.002, 0.001)),
+              WaterPhaseG=g.scalar_param("PhaseG", 0.3),
+              ColorScaleBehindWater=g.vector_param("BehindScale", (0.8, 0.9, 1.0)),
+              Normal=normal)
+    g.out(Refraction=g.append(g.append(g.scalar_param("IndexOfRefraction", 1.33), 0.0), 0.0))
+    return ("Showcase water parent (row 16): SingleLayerWater (material shading model) with index of "
+            "refraction, absorption and scattering coefficients per cm and optional moving ripples.",
+            {"traits.shadingModel": "SingleLayerWater",
+             "traits.refractionMethod": "IndexOfRefraction"})
+
+
 MATERIALS = [
     ("M_ShowcaseStandard", m_standard),
     ("M_ShowcaseLabel", m_label),
@@ -2221,6 +2254,7 @@ MATERIALS = [
     ("M_ShowcaseEye", m_eye),
     ("M_ShowcaseHair", m_hair),
     ("M_ShowcaseThin", m_thin),
+    ("M_ShowcaseWater", m_showcase_water),
 ]
 
 # M_ShowcaseStandard 인스턴스다: (이름, BaseColor, Metallic, Roughness, Specular).
@@ -2281,6 +2315,19 @@ THIN_INSTANCES = [
      {"CoatOpacity": 0.35, "EdgeCoat": 0.8, "Roughness": 0.45}),
     ("MI_ThinCoated", {"CoatColor": (0.2, 0.4, 0.8), "TransmittanceColor": (0.9, 0.5, 0.2)},
      {"CoatOpacity": 0.25}),
+]
+
+# M_ShowcaseWater 인스턴스다(20.19절): (이름, vector override, scalar override).
+WATER_INSTANCES = [
+    ("MI_WaterClear", {}, {}),
+    ("MI_WaterTropical", {"Scattering": (0.001, 0.008, 0.009), "Absorption": (0.008, 0.001, 0.0008)}, {}),
+    ("MI_WaterOcean", {"Scattering": (0.0005, 0.001, 0.002), "Absorption": (0.02, 0.006, 0.003)}, {}),
+    ("MI_WaterGlacier", {"Scattering": (0.004, 0.01, 0.012), "Absorption": (0.006, 0.0015, 0.0005)}, {}),
+    ("MI_WaterMurky", {"Scattering": (0.02, 0.025, 0.01), "Absorption": (0.01, 0.008, 0.02)}, {}),
+    ("MI_WaterSwamp", {"Scattering": (0.03, 0.03, 0.008), "Absorption": (0.012, 0.01, 0.03),
+                       "WaterColor": (0.12, 0.14, 0.05)}, {"Coverage": 0.3}),
+    ("MI_WaterRipples", {}, {"RippleStrength": 0.15}),
+    ("MI_WaterNoRefraction", {}, {"IndexOfRefraction": 1.0}),
 ]
 
 # 전시물(줄 순서 — MaterialShowcaseExhibits.h도 이 표로 만든다): (머티리얼, 제목, 부제).
@@ -2420,6 +2467,15 @@ EXHIBIT_ROWS = [
      ("MI_ThinRose", "Rose", "ThinTranslucent  |  transmittance"),
      ("MI_ThinFrosted", "Frosted Film", "ThinTranslucent  |  rough coat"),
      ("MI_ThinCoated", "Coated Film", "coat color  |  transmittance")],
+    # 줄 16: 물(M_ShowcaseWater 인스턴스 — 20.19절).
+    [("MI_WaterClear", "Clear Water", "SingleLayerWater  |  IOR 1.33"),
+     ("MI_WaterTropical", "Tropical", "SingleLayerWater  |  turquoise"),
+     ("MI_WaterOcean", "Deep Ocean", "SingleLayerWater  |  strong absorption"),
+     ("MI_WaterGlacier", "Glacier", "SingleLayerWater  |  milky scatter"),
+     ("MI_WaterMurky", "Murky Lake", "SingleLayerWater  |  heavy scatter"),
+     ("MI_WaterSwamp", "Swamp", "SingleLayerWater  |  coverage 0.3"),
+     ("MI_WaterRipples", "Ripples", "SingleLayerWater  |  Time normal"),
+     ("MI_WaterNoRefraction", "No Refraction", "SingleLayerWater  |  IOR 1.0")],
 ]
 
 TEXTURES = [
@@ -2451,8 +2507,15 @@ def label_name(material):
 
 def validate_exhibits():
     """전시물 표를 쓰기 전에 검사한다: 줄마다 칸 수가 같고, 이름표 atlas 칸(LABEL_COLUMNS ×
-    LABEL_ROWS) 안에 들어간다. 어기면 아무것도 쓰지 않고 멈춘다(넘친 칸은 PIL이 조용히 잘라
-    다른 칸을 읽는 이름표가 된다)."""
+    LABEL_ROWS) 안에 들어가고, 머티리얼마다 builder 함수가 다르다. 어기면 아무것도 쓰지 않고
+    멈춘다(넘친 칸은 PIL이 조용히 잘라 다른 칸을 읽는 이름표가 된다. 같은 이름의 def가 둘이면
+    Python이 앞 것을 조용히 덮어써 두 머티리얼이 같은 그래프가 된다)."""
+    builders = {}
+    for name, builder in MATERIALS:
+        if builder in builders:
+            sys.exit(f"make_showcase.py: {name} and {builders[builder]} share the builder "
+                     f"{builder.__name__} (a later def with the same name replaced an earlier one)")
+        builders[builder] = name
     columns = len(EXHIBIT_ROWS[0])
     if any(len(row) != columns for row in EXHIBIT_ROWS):
         sys.exit("make_showcase.py: every exhibit row needs the same number of columns")
@@ -2622,6 +2685,27 @@ def main():
         commands.append(f"run asset-new MaterialInstance {GAME_ROOT}/Materials/{name} " +
                         " ".join(args))
 
+    water = asset_id("M_ShowcaseWater")
+
+    def water_key(i, field, name):
+        return [f"'{field}[{i}]={{}}'",
+                f"'{field}[{i}].key.ownerAssetId={water}'",
+                f"'{field}[{i}].key.parameterId={param_id('M_ShowcaseWater', name)}'"]
+
+    for name, vectors, scalars in WATER_INSTANCES:
+        args = [f"parent={GAME_ROOT}/Materials/M_ShowcaseWater"]
+        for i, (param, color) in enumerate(vectors.items()):
+            args += water_key(i, "vectorOverrides", param)
+            args += [f"'vectorOverrides[{i}].value.r={color[0]}'",
+                     f"'vectorOverrides[{i}].value.g={color[1]}'",
+                     f"'vectorOverrides[{i}].value.b={color[2]}'",
+                     f"'vectorOverrides[{i}].value.a=1'"]
+        for i, (param, value) in enumerate(scalars.items()):
+            args += water_key(i, "scalarOverrides", param)
+            args += [f"'scalarOverrides[{i}].value={value}'"]
+        commands.append(f"run asset-new MaterialInstance {GAME_ROOT}/Materials/{name} " +
+                        " ".join(args))
+
     label = asset_id("M_ShowcaseLabel")
     for entry in entries:
         col, row = entry["cell"]
@@ -2639,6 +2723,7 @@ def main():
     print(f"make_showcase.py: wrote {len(MESHES)} meshes, {len(TEXTURES) + 2} textures, "
           f"{len(MATERIALS)} materials, "
           f"{len(STANDARD_INSTANCES) + len(EYE_INSTANCES) + len(HAIR_INSTANCES) + len(THIN_INSTANCES)} "
+          f"+ {len(WATER_INSTANCES)} "
           f"+ {len(entries)} "
           f"instances")
 
