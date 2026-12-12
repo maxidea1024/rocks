@@ -48,7 +48,7 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 | SP-RF9 | 객체 노드 기준·노드 기준 다름·노드 기준 되돌리기 편집(`AcquireObjectBaseline`·`FindChangedFields` 기준판·`ChangedFieldsTouch`·`EditRevertToNodeBaseline` — 29장 STD114·ST6c2 세부 2) | ObjectSerialization(이 세션) | 더함(ST6c2) | ST6c2 |
 | SP-AP1 | 선언형 명령줄, 실행 종류 | [앱 정보·명령줄](../AppInfoCommandLine/README.ko.md) AP·CL | 미구현(`ProcessCommandLine`과 `ApplicationKind`만 있다). 착수 시점은 사용자 결정으로 적혀 있다 | 없음(있으면 ST7의 인자 처리가 그것을 쓴다) |
 | SP-AP2 | 설정 사용자 층 저장 | [설정 시스템](../ConfigSystem.ko.md) CF3 | 완료 | — |
-| SP-AP3 | 진행 보고의 화면 소비자 | [진행 보고](../ProgressReporting/13-Stages.ko.md) PG5·PG6 | 미착수(에디터 단계로 미뤄 둠) | ST5·ST8 |
+| SP-AP3 | 진행 보고의 화면 소비자 | [진행 보고](../ProgressReporting/13-Stages.ko.md) PG5·PG6 | Strata 쪽 끝 — ST5f(28장 — 상태 표시줄 진행·진행 창·UI 펌프), ST8c5(23.9절 — 임포트·재임포트 진행 창·취소). PG5의 명령 쪽 쿠킹·임포트는 에셋 세션 몫 | ST5·ST8 |
 | SP-AP4 | 에디터 문자열의 지역화 규칙(원문 영어, 표·키 위치) | [문자열과 텍스트](../../Implementation/StringAndText.ko.md), Localization | 미확인 | ST3(셸 문자열부터 규칙을 따른다) |
 
 ### 8.4 렌더(렌더 세션)
