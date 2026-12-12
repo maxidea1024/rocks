@@ -61,7 +61,8 @@ UE 원본: `AI/Classes/BehaviorTree/BlackboardData.h`·`BlackboardComponent.h`·
 - Object 값 읽기: 저장한 handle의 객체가 죽었으면 null을 돌려준다(UE weak `Get()`). 시험 Set은 살아 있음이다. `IsEmpty`는 handle이 null인지만 본다(UE memzero 검사 — 죽었지만 null 아닌 값은 비지 않음).
 - 위치·회전 뽑기(UE `GetLocation`·`GetRotation`): Vector·Rotator는 유효할 때 그 값, Object는 값이 살아 있는 Actor면 `ActorLocation`·`ActorRotation`, 나머지는 거짓.
 - Object 값을 쓸 때 baseClass 검사는 하지 않는다(UE도 안 한다).
-- 설명 함수(UE `DescribeSelf`): Object·Class는 baseClass 이름, Enum은 enumType 이름, 그 밖은 빈 문자열. 시험 인자 설명(UE `DescribeArithmeticParam`): Int `%d`, Float `%f`, Enum 열거자 이름.
+- 설명 함수(UE `DescribeSelf`): Object·Class는 baseClass 이름(0이면 `Object`), Enum은 enumType 이름, 그 밖은 빈 문자열. 시험 인자 설명(UE `DescribeArithmeticParam`): Int `%d`, Float `%f`, Enum 열거자 이름.
+- 설명의 이름 규칙(개정 3): 타입 이름은 리플렉션 이름의 마지막 `::` 뒤다(UE `GetNameSafe(Class)`처럼 `Pawn`). Enum 값은 열거자 표시 이름(없으면 C++ 이름)이고, enumType이 없거나 그 값의 열거자가 없으면 `UNKNOWN!`다. Object 값은 객체 이름이고, 이름 없는 객체는 타입 이름이다. Name 원문을 읽을 수 없는 토큰은 `(unknown name)`이다.
 
 ### 2.3 `BlackboardData`
 
@@ -83,8 +84,8 @@ UE 원본: `AI/Classes/BehaviorTree/BlackboardData.h`·`BlackboardComponent.h`·
 `BlackboardLayout`(native, 불변 — AID2): 에셋과 부모 사슬을 편 key 표다. 같은 에셋으로 초기화하는 component들이 `SharedPtr<const BlackboardLayout>`로 나눈다.
 
 - 만들기: `BuildBlackboardLayout(ObjectRegistry& assets, const ObjectAccessContext& access, ObjectHandle blackboard, Allocator&) → Result<SharedPtr<const BlackboardLayout>>`. 에셋과 부모를 차례로 빌려(`Resolve`) 사슬을 모으고, 부모 사슬 key가 먼저 번호를 받게 뿌리부터 key를 복사한다(UE `FirstKeyID = Parent->GetNumKeys()`).
-- 오류(사본을 만들지 않는다 — Error 로그 `Blackboard asset (%s) has errors and can't be used!` 앞에 원인 로그): 사슬 순환·깊이 초과 `InvalidArgument`(Rocks 검사 — UE는 편집기가 순환을 막는다), 자기 key 이름이 부모 사슬에 있음 `InvalidArgument`(UE `IsValid` — `Blackboard asset (%s) has duplicated key (%s) in parent chain!`), key 수 > `MaxBlackboardKeys` `InvalidArgument`, Struct key `Unsupported`(AI1a), 없는 객체·Borrow 실패는 그 오류, 할당 실패.
-- 함수(UE `UBlackboardData` 같은 이름): `NumKeys()`, `KeyId(Name)`(자식 에셋 key부터 사슬을 따라 — UE `InternalGetKeyID(CheckParentKeys)`, 없으면 무효), `KeyName(key)`, `KeyType(key) → const BlackboardKeyType*`, `IsKeyInstanceSynced(key)`, `HasSynchronizedKeys()`(UE `bHasSynchronizedKeys`), `IsValidKey(key)`, `Asset()`(자식 에셋 handle), `ChainLength()`·`ChainAsset(index)`(자식부터), `IsChildOf(ObjectHandle)`·`IsRelatedTo(const BlackboardLayout&)`(UE — 사슬의 handle로), `ValueBytes()`(값 블록 크기)·`ValueOffset(key)`.
+- 오류(사본을 만들지 않는다 — Error 로그 `Blackboard asset (%s) has errors and can't be used!` 앞에 원인 로그): 사슬 순환·깊이 초과 `InvalidArgument`(Rocks 검사 — UE는 편집기가 순환을 막는다), 사슬 에셋 하나의 key 이름이 그 부모 사슬에 있음 `InvalidArgument`(UE `IsValid` — `Blackboard asset (%s) has duplicated key (%s) in parent chain!`. UE는 초기화하는 에셋만 보고 Rocks는 사슬의 모든 에셋을 본다), key 수 > `MaxBlackboardKeys` `InvalidArgument`, Struct key `Unsupported`(AI1a), 없는 객체·Borrow 실패는 그 오류, 할당 실패.
+- 함수(UE `UBlackboardData` 같은 이름): `NumKeys()`, `KeyId(Name)`(자식 에셋 key부터 사슬을 따라 — UE `InternalGetKeyID(CheckParentKeys)`, 없으면 무효), `KeyName(key)`, `KeyType(key) → const BlackboardKeyType*`, `IsKeyInstanceSynced(key)`, `HasSynchronizedKeys()`(UE `bHasSynchronizedKeys`), `IsValidKey(key)`, `Asset()`(자식 에셋 handle), `ChainLength()`·`ChainAsset(index)`(자식부터)·`ChainFirstKey(index)`·`ChainKeyCount(index)`(UE `FirstKeyID`·`Keys.Num()`), `Key(key)`(key 사본), `Names()`(에셋 Registry 이름 pool — key 이름 글자), `AssetName()`(만들 때의 에셋 이름 — 설명·로그), `IsChildOf(ObjectHandle)`·`IsRelatedTo(const BlackboardLayout&)`(UE — 사슬의 handle로), `ValueBytes()`(값 블록 크기)·`ValueOffset(key)`.
 - 값 배치: key마다 종류의 크기·정렬을 모아 정렬이 큰 것 먼저(같으면 크기 큰 것, 같으면 번호 순)로 놓는다. UE는 크기 내림차순에 4 byte 맞춤이다(배치는 밖에서 보이지 않는다).
 - 사본은 에셋 객체를 가리키지 않는다. 같은 에셋인지는 `Asset()` handle로 본다(handle은 세대가 있어 다시 로드하면 다르다).
 
@@ -96,25 +97,26 @@ UE 원본: `AI/Classes/BehaviorTree/BlackboardData.h`·`BlackboardComponent.h`·
 
 - `InitializeBlackboard(SharedPtr<const BlackboardLayout>) → Result<void>`(UE `InitializeBlackboard`): null이면 `InvalidArgument`. 같은 에셋(`Asset()` handle)이면 아무것도 하지 않고 성공이다(모은 값을 지키려고 — UE). 다른 에셋이면 동기 등록을 풀고 옛 값을 소멸한다(UE는 동기 key가 있을 때만 `DestroyValues`를 부른다 — Rocks는 String을 놓아야 해서 늘 소멸한다).
 - 값 생성: 번호 순으로 기본값을 만든다. 실패하면 만든 값을 소멸하고 그 오류다(에셋 없음 상태).
-- 동기 key: 사본이 `HasSynchronizedKeys`면 `AiSystem`에 등록하고, 같은 에셋을 쓰는 다른 component 중 처음으로 `ShouldSyncWithBlackboard`인 것에서 `instanceSynced` key 값을 복사한다(통지 없음 — UE `PopulateSynchronizedKeys`). `AiSystem`이 없으면 Error 로그 뒤 `NotReady`(값을 소멸하고 에셋 없음 상태 — AID9).
-- `OnRegister`: 주인 Actor의 `BrainComponent`를 찾아 둔다(UE `InitializeComponent`의 `BrainComp` — brain이 blackboard를 캐시하는 쪽은 AI2). `OnUnregister`: 동기 등록을 풀고 값을 소멸한다(UE `UninitializeComponent`).
+- 동기 key: 사본이 `HasSynchronizedKeys`면 `AiSystem`에 등록하고, 같은 에셋 사슬에 등록된 다른 component(2.8절 순서) 중 처음으로 `ShouldSyncWithBlackboard`인 것에서 자기 에셋(사슬의 자식) key 중 `instanceSynced`인 것의 값을 복사한다(부모 에셋 key는 복사하지 않는다 — UE `PopulateSynchronizedKeys`의 `BlackboardAsset->Keys`. 통지 없음). 상대에 같은 이름·종류 key가 없으면 건너뛴다. `AiSystem`이 없으면 Error 로그 뒤 `NotReady`(값을 소멸하고 에셋 없음 상태 — AID9).
+- `OnRegister`: 주인 Actor의 `BrainComponent`를 찾아 둔다(UE `InitializeComponent`의 `BrainComp` — brain이 blackboard를 캐시하는 쪽은 AI2). brain이 나중에 붙으면 `CacheBrainComponent(handle)`(UE 같은 이름)로 지정한다. 지정한 brain은 `Brain()`이다. `OnUnregister`: 동기 등록을 풀고 값을 소멸한다(UE `UninitializeComponent`).
 
 **읽기·쓰기**(UE 같은 이름, key 번호판과 `Name`판)
 
 - `GetValueAsBool`·`Int`·`Float`·`Enum`·`Name`·`String`(→ `StringView` — 다음 쓰기·지우기·재초기화까지 유효)·`Vector`·`Rotator`·`Object`·`Class`: 에셋 없음·key 없음·종류 다름이면 그 종류의 무효 값(UE `InvalidValue` — false·0·None·빈 문자열·`AiInvalidLocation`·`AiInvalidRotation`·null·무효 id).
-- `SetValueAsBool`… `→ Result<void>`(AID6): 종류 다름 `TypeMismatch`, 에셋 없음·key 없음 `NotFound`, 할당 실패 그 오류. 값이 바뀌었으면 그 key 관찰자에 통지하고, 동기 key면 같은 에셋을 쓰고 `ShouldSyncWithBlackboard`인 다른 component에 같은 값을 쓰고 그쪽 관찰자에 통지한다(바뀜 판정 없이 — UE).
+- `SetValueAsBool`… `→ Result<void>`(AID6): 종류 다름 `TypeMismatch`, 에셋 없음·key 없음 `NotFound`, 할당 실패 그 오류. 값이 바뀌었으면 그 key 관찰자에 통지하고, 동기 key면 같은 에셋 사슬을 쓰고 `ShouldSyncWithBlackboard`인 다른 component에 같은 이름 key가 있으면 같은 값을 쓰고 그쪽 관찰자에 통지한다(바뀜 판정 없이 — UE). 그쪽 key 종류가 다르면 Warning 뒤 건너뛴다(UE `check`). 그쪽 String 할당 실패는 Error 로그 뒤 그 오류다(자기 값은 이미 바뀌었다). 이때 `AiSystem`이 없으면 Error 뒤 `NotReady`다.
 - `IsVectorValueSet(key)`, `GetLocationFromEntry(key, out) → bool`, `GetRotationFromEntry(key, out) → bool`, `IsKeyOfKind(key, kind)`(UE `IsKeyOfType<T>`).
-- `ClearValue(key)`: 값이 비어 있지 않으면 지운 뒤 통지하고, 동기 key면 다른 component에 값을 복사·통지한다(UE).
+- `ClearValue(key)`(반환 없음 — UE `void`): 값이 비어 있지 않으면 지운 뒤 통지하고, 동기 key면 다른 component 값도 지우고 통지한다(UE).
+- 시험(UE `UBlackboardKeyType::Wrapped*Operation`): `TestBasicOperation(key, op)`, `TestArithmeticOperation(key, op, intValue, floatValue)`, `TestTextOperation(key, op, text)` — key가 없거나 종류가 그 시험 종류가 아니면 거짓. `KeyTestOperation(key)`(UE `GetTestOperation`), `DescribeArithmeticParam(key, intValue, floatValue, out)`.
 - `CopyKeyValue(source, destination) → Result<bool>`: 두 key 종류가 같아야 한다(아니면 false). 통지하지 않는다(UE).
 - `CompareKeyValues(keyA, keyB) → BlackboardCompare`: 종류가 다르면 NotEqual(UE는 호출자가 넘긴 종류로 비교하고 검사하지 않는다).
-- `KeyId(Name)`, `KeyName(key)`, `KeyType(key)`, `NumKeys()`, `IsKeyInstanceSynced(key)`, `HasValidAsset()`, `Layout()`, `BrainComponent()`(handle), `IsCompatibleWith(const BlackboardLayout&)`(UE — 내 사슬에 그 에셋이 있거나, 내 사슬 에셋 하나의 key 목록이 그 에셋의 key 목록과 같다. 같음은 이름과 종류가 차례로 같음 — UE `FBlackboardEntry::operator==`).
+- `KeyId(Name)`, `KeyName(key)`, `KeyType(key)`, `NumKeys()`, `IsKeyInstanceSynced(key)`, `HasValidAsset()`, `Layout()`, `Brain()`(brain handle — 이름이 `BrainComponent` 클래스와 겹치지 않게), `IsCompatibleWith(const BlackboardLayout&)`(UE — 내 사슬에 그 에셋이 있거나, 내 사슬 에셋 하나의 key 목록이 그 에셋의 key 목록과 같다. 같음은 이름과 종류가 차례로 같음 — UE `FBlackboardEntry::operator==`).
 
 **관찰자**(UE `RegisterObserver` 계열)
 
 - `BlackboardObserver = Delegate<BlackboardNotificationResult(const BlackboardComponent&, BlackboardKey)>`, `BlackboardObserverHandle`(uint64, 0 = 없음).
-- `RegisterObserver(key, const void* owner, BlackboardObserver) → Result<BlackboardObserverHandle>`: 등록 순서대로 통지한다(UE `TMultiMap` 순서는 정해지지 않았다). 같은 delegate 중복 등록을 거르지 않는다(Rocks delegate는 정체성 handle이 없다 — UE는 같은 delegate handle이면 기존 handle을 돌려준다).
+- `RegisterObserver(key, const void* owner, BlackboardObserver) → Result<BlackboardObserverHandle>`: 등록 순서대로 통지한다(UE `TMultiMap` 순서는 정해지지 않았다). 오류: 에셋 없음·key 없음 `NotFound`(UE는 검사하지 않는다), 빈 delegate `InvalidArgument`, 할당 실패. 같은 delegate 중복 등록을 거르지 않는다(Rocks delegate는 정체성 handle이 없다 — UE는 같은 delegate handle이면 기존 handle을 돌려준다).
 - `UnregisterObserver(key, handle)`, `UnregisterObserversFrom(owner)`, `PauseObserverNotifications()`, `ResumeObserverNotifications(sendQueued)`.
-- 통지: 멈춤 중이면 key를 대기 목록에 한 번만 넣는다(그 key 관찰자가 있을 때만 — UE). 통지 중 해제·`RemoveObserver` 반환은 표시만 하고 가장 바깥 통지가 끝날 때 지운다(UE 재귀 수 규칙). 표시된 관찰자는 그 뒤 통지에서 건너뛴다.
+- 통지: 멈춤 중이면 key를 대기 목록에 한 번만 넣는다(그 key 관찰자가 있을 때만 — UE). 통지 중 해제·`RemoveObserver` 반환은 표시만 하고 가장 바깥 통지가 끝날 때 지운다(UE 재귀 수 규칙). 표시된 관찰자는 그 뒤 통지에서 건너뛴다. 통지 중 등록한 관찰자는 그 통지에서 부르지 않는다(시작 때 수까지만 — UE는 정하지 않았다). 약한 대상이 사라진 관찰자는 등록을 푼다.
 
 **설명**: `DescribeKeyValue(key, mode, String& out)`(OnlyValue `값`, KeyWithValue `이름: 값`, 그 밖 `이름 [종류]: 값` — 종류는 `BlackboardKeyKind` 이름), `DebugInfoString(mode, String& out)`(UE `GetDebugInfoString` — 머리 줄 `Blackboard (asset: %s)`, 정렬한 key 줄, Full이면 관찰 key 목록 또는 `NONE`).
 
@@ -134,14 +136,16 @@ UE 원본: `AI/Classes/BehaviorTree/BlackboardData.h`·`BlackboardComponent.h`·
 - 실행 필드(native — 저장 안 함, UE transient): `allowedTypes`(`Array<BlackboardKeyFilter>`), `selectedKeyId`, `selectedKeyKind`.
 - `BlackboardKeyFilter`(native struct): `kind`, `baseClass`(Object·Class), `enumType`(Enum). 허용 판단(UE `IsAllowedByFilter`): 종류가 같고, Object·Class는 key의 baseClass가 filter의 baseClass와 같거나 그 파생(UE `IsChildOf`), Enum은 enumType이 같다.
 - `AddObjectFilter(baseClass)`·`AddClassFilter(baseClass)`·`AddEnumFilter(enumType)`·`AddIntFilter()`·`AddFloatFilter()`·`AddBoolFilter()`·`AddVectorFilter()`·`AddRotatorFilter()`·`AddStringFilter()`·`AddNameFilter()` → `Result<void>`(할당 실패). UE는 filter마다 key 종류 객체를 만든다.
-- `ResolveSelectedKey(const BlackboardLayout&, const TypeRegistry&)`(UE): 이름이 있거나 None이 허용되지 않으면 — 이름이 None이고 None 불허면 먼저 `InitSelection`(사슬의 key를 자식 에셋부터 차례로 보며 허용 종류(목록이 비면 모두)에 맞는 첫 key 이름을 고른다) — 이름으로 번호·종류를 찾는다. 못 찾으면 Warning `Failed to find key '%s' in BB asset %s. BB Key Selector will be set to 'Invalid'`. 허용 종류 검사는 하지 않는다(UE는 편집기 저장 때만 본다). TypeRegistry는 baseClass 파생 판단에 쓴다.
-- `SelectedKeyId()`, `SelectedKeyKind()`, `IsSet()`, `IsNone()`(None 허용이고 번호 없음), `NeedsResolving()`(번호 없고 이름 있음), `InvalidateResolvedKey()`, `AllowNoneAsValue(bool)`.
+- `ResolveSelectedKey(const BlackboardLayout&, TypeRegistry&) → bool`(UE — 번호를 찾았거나 None이 허용되면 참): 이름이 있거나 None이 허용되지 않으면 — 이름이 None이고 None 불허면 먼저 `InitSelection`(사슬을 자식 에셋부터 돌며 에셋마다 허용 종류(목록이 비면 모두)에 맞는 첫 key 이름을 고른다. UE는 안쪽 반복만 끊으므로 부모 쪽 에셋의 것이 앞의 것을 덮는다 — 그대로 따른다) — 이름으로 번호·종류를 찾는다. 못 찾으면 Warning `Failed to find key '%s' in BB asset %s. BB Key Selector will be set to 'Invalid'`. 허용 종류 검사는 하지 않는다(UE는 편집기 저장 때만 본다). TypeRegistry는 baseClass 파생 판단에 쓴다.
+- `SelectedKeyId()`, `SelectedKeyKind()`, `IsSet()`, `IsNone()`(None 허용이고 번호 없음), `NeedsResolving()`(번호 없고 이름 있음), `InvalidateResolvedKey()`, `AllowNoneAsValue(bool)`, `TryCopyFrom(other)`(허용 종류 목록 복사 — 할당 실패면 그대로).
 
 ### 2.8 `AiSystem`
 
 `AiSystem`(WorldSubsystem, 이름 "AiSystem" — UE `UAISystem`): Game·Tryout·Preview World에 생긴다(UE는 게임 World에서 `CreateAISystem`). AI1은 동기 blackboard 등록표만 가진다(behavior tree 관리자·perception은 AI2·AI5가 더한다).
 
-- `RegisterBlackboardComponent(ObjectHandle asset, ObjectHandle component) → Result<void>`, `UnregisterBlackboardComponent(ObjectHandle asset, ObjectHandle component)`, `ForEachBlackboardComponent(ObjectHandle asset, fn)`(등록 순서). 에셋 handle마다 component 목록이다(같은 에셋을 쓰는 component끼리만 동기한다 — UE `BlackboardDataToComponentsMap`). World가 닫힐 때 남은 등록은 그냥 비운다.
+- `RegisterBlackboardComponent(const BlackboardLayout&, ObjectHandle component) → Result<void>`: 사슬의 모든 에셋 밑에 등록한다(UE는 부모마다 재귀 등록). 할당 실패면 이번에 더한 쌍을 되돌린다. `UnregisterBlackboardComponent(const BlackboardLayout&, ObjectHandle component)`: 사슬의 모든 에셋 밑 등록을 푼다.
+- `ForEachBlackboardComponent(const BlackboardLayout&, fn)`: 사슬 에셋(자식부터) 밑에 등록된 component를 에셋마다 등록 순서로 준다(UE `FBlackboardDataToComponentsIterator`). 같은 component는 처음 한 번만 준다(UE는 자식·부모 밑에 다 등록된 component를 두 번 준다 — 2.9절). 그래서 부모 에셋을 쓰는 component와 자식 에셋을 쓰는 component가 부모 key를 나눈다.
+- `BlackboardComponentCount(ObjectHandle asset)`(진단·시험). World가 닫힐 때 남은 등록은 그냥 비운다.
 
 ### 2.9 UE와 다른 점
 
@@ -156,6 +160,10 @@ UE 원본: `AI/Classes/BehaviorTree/BlackboardData.h`·`BlackboardComponent.h`·
 9. SelfActor key는 만드는 쪽이 넣는다(AID11). 게임별 영속 key delegate(UE `OnUpdateKeys`)는 두지 않는다(쓰는 곳이 생길 때).
 10. key 선택자 허용 종류가 값 struct다(2.7절).
 11. `AiOwner`를 캐시하지 않는다(2.6절).
+12. 부모 사슬 중복 key 검사를 사슬의 모든 에셋에 한다(UE는 초기화하는 에셋만 — 2.4절).
+13. 동기 대상 순회에서 같은 component를 한 번만 준다(UE는 자식·부모 등록마다 — 같은 값을 두 번 쓰고 두 번 통지한다, 2.8절).
+14. 관찰자 등록에 key 검사(`NotFound`)·빈 delegate 검사가 있고, 통지 중 등록한 관찰자는 그 통지에서 부르지 않는다(2.5절).
+15. 동기 key의 종류가 상대 에셋에서 다르면 Warning 뒤 건너뛴다(UE `check` — 2.5절).
 
 ### 2.10 시험
 

@@ -1027,15 +1027,16 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                         throw new MetadataException($"{qualified}: static fields cannot carry reflected field annotations");
                     }
 
-                    // struct의 Migrate(메서드·함수 템플릿, 오버로드 포함)는 생성 Ops가 `&S::Migrate`로 연결한다. 접근·
+                    // struct·클래스의 Migrate(메서드·함수 템플릿, 오버로드 포함)는 생성 Ops가 `&T::Migrate`로 연결한다
+                    // (클래스는 Docs/Design/Prefab/27-Pf7g0ClassMigrate.ko.md G4 — 이 타입이 직접 선언한 것만). 접근·
                     // 시그니처를 추측하지 않고 생성 코드 컴파일이 확인한다 — private이면 friend인 GeneratedType이
                     // 접근하도록 ROCKS_GENERATED_BODY가 필요하다.
-                    if (isStruct && memberName == "Migrate" && memberKind is ("CXXMethodDecl" or "FunctionTemplateDecl"))
+                    if (memberName == "Migrate" && memberKind is ("CXXMethodDecl" or "FunctionTemplateDecl"))
                     {
                         if (access != "public" && !generatedBody)
                         {
                             throw new MetadataException($"{qualified}::Migrate: private/protected Migrate requires ROCKS_GENERATED_BODY",
-                                hint: "Make Migrate public or add ROCKS_GENERATED_BODY() to the struct so the generated registration can take its address.");
+                                hint: "Make Migrate public or add ROCKS_GENERATED_BODY() to the type so the generated registration can take its address.");
                         }
 
                         model.HasMigrate = true;

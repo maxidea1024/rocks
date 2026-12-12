@@ -460,9 +460,12 @@ struct ObjectGraphLoadOptions {
     // 검증만 하고 적용하지 않으며(그 참조는 간선이 아니다 — 편의 복원의 도달 검사에서 그 참조로만
     // 닿는 노드는 도달하지 못한 노드다) excludedFlags·includeFlags와 겹치면 InvalidArgument다.
     FieldDecodePolicy policy;
-    // 저장 버전이 현재보다 낮을 때만 한 번 호출한다(높으면 policy.newerVersion). callback은 전달
-    // allocator로 소유 결과를 반환해야 한다. 반환 record도 현재 schema/version/TLV/값 폭으로 다시
-    // 검증한다. callback 자체는 신뢰 경계다.
+    // 클래스 노드의 옛 버전을 올리는 override다(시험·도구용 — type 인자가 노드 TypeId). 저장
+    // 버전이 현재보다 낮을 때만 한 번 호출한다(높으면 policy.newerVersion). Unsupported를
+    // 돌려주거나 없으면 타입이 등록한 마이그레이션(RuntimeTypeOps.migrate)을 쓰고, 둘 다 없으면 그
+    // 로드는 Unsupported다(다른 오류는 그대로 실패 — Docs/Design/Prefab/27-Pf7g0ClassMigrate.ko.md
+    // G5). callback은 전달 allocator로 소유 결과를 반환해야 한다. 반환 record도 현재 schema/
+    // version/TLV/값 폭으로 다시 검증한다. callback 자체는 신뢰 경계다.
     ObjectGraphMigration migrate = nullptr;
     // struct의 옛 버전을 올리는 override다(시험·도구용 — type 인자가 struct ID). Unsupported를
     // 돌려주거나 없으면 타입이 등록한 마이그레이션(RuntimeStructOps.migrate)을 쓰고, 둘 다 없으면

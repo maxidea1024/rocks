@@ -98,7 +98,8 @@ FieldSchema SchemaField(Guid id, ValueKind kind) noexcept {
 }
 
 Result<TypeRegistrationToken> RegisterNode(TypeRegistry& types, uint32 version = 1,
-                                           bool complete = true) noexcept {
+                                           bool complete = true,
+                                           RecordMigration migrate = nullptr) noexcept {
     const FieldSchema fields[] = {SchemaField(NumberId, ValueKind::UInt32),
                                   SchemaField(TextFieldId, ValueKind::Utf8String),
                                   SchemaField(LeftId, ValueKind::ObjectReference),
@@ -118,6 +119,7 @@ Result<TypeRegistrationToken> RegisterNode(TypeRegistry& types, uint32 version =
     auto ops = MakeRuntimeTypeOps<GraphNode>();
     ops.fields = accessors;
     ops.completeFieldLayout = complete;
+    ops.migrate = migrate;
     return types.Register({NodeType, version, fields, {"GraphNode", 9}}, Move(ops));
 }
 
@@ -206,6 +208,39 @@ Result<Array<uint8>> MigrateVersion(Allocator& allocator, TypeId type, uint32 so
         }
     }
     return builder.Build();
+}
+
+// 등록 마이그레이션 호출 수다(RecordMigration에는 user 인자가 없다).
+uint32 RegisteredMigrations = 0;
+
+// 등록 마이그레이션이다(필드를 옮기고 버전만 올린다).
+Result<Array<uint8>> RegisteredMigrate(Allocator& allocator, TypeId type, uint32 sourceVersion,
+                                       uint32 targetVersion, Span<const uint8> source) noexcept {
+    ++RegisteredMigrations;
+    uint32 ignored = 0;
+    return MigrateVersion(allocator, type, sourceVersion, targetVersion, source, &ignored);
+}
+
+// 버전을 올리지 않은 Record를 돌려주는 잘못된 등록 마이그레이션이다(재검증이 거부한다).
+Result<Array<uint8>> StaleMigrate(Allocator& allocator, TypeId type, uint32 sourceVersion, uint32,
+                                  Span<const uint8> source) noexcept {
+    ++RegisteredMigrations;
+    uint32 ignored = 0;
+    return MigrateVersion(allocator, type, sourceVersion, sourceVersion, source, &ignored);
+}
+
+// 로드 옵션 override가 이 타입을 맡지 않는다고 답한다(등록 마이그레이션으로 넘어간다).
+Result<Array<uint8>> DeclineMigrate(Allocator&, TypeId, uint32, uint32, Span<const uint8>,
+                                    void* user) noexcept {
+    ++*static_cast<uint32*>(user);
+    return Result<Array<uint8>>::Failure(ErrorCode::Unsupported);
+}
+
+// 로드 옵션 override가 실패한다(대체하지 않고 그 로드가 실패한다).
+Result<Array<uint8>> CorruptMigrate(Allocator&, TypeId, uint32, uint32, Span<const uint8>,
+                                    void* user) noexcept {
+    ++*static_cast<uint32*>(user);
+    return Result<Array<uint8>>::Failure(ErrorCode::CorruptData);
 }
 
 Result<void> LoadWithFailure(test::NFailAllocator& allocator, TypeRegistry& types,
@@ -331,6 +366,90 @@ TEST(ObjectGraphSchemaMigrationIsExplicitAndOutputIsRevalidated) {
     CHECK(!bounded);
     CHECK(bounded.Error() == ErrorCode::CapacityExceeded);
     CHECK(target.Stats().liveObjects == 0);
+}
+
+// 클래스 등록 마이그레이션이다(Docs/Design/Prefab/27-Pf7g0ClassMigrate.ko.md G5): 옵션 override가
+// 먼저이고, Unsupported거나 없으면 등록 칸을 쓰며, 다른 실패는 대체하지 않는다.
+TEST(ObjectGraph_ClassMigrationUsesRegisteredMigrate) {
+    SourceGraph source;
+    REQUIRE(source.Initialize());
+    auto bytes = SaveObjectGraph(source.allocator, source.registry, source.registry.OwnerAccess(),
+                                 source.root.Handle());
+    REQUIRE(bytes);
+    TypeRegistry newTypes(source.allocator);
+    REQUIRE(RegisterNode(newTypes, 2, true, &RegisteredMigrate));
+    ObjectRegistry target(source.allocator, newTypes, {104, 204});
+    const auto load = [&](const ObjectGraphLoadOptions& options) noexcept {
+        return LoadObjectGraph(source.allocator, target, newTypes, target.OwnerAccess(),
+                               bytes.Value().View(), options);
+    };
+    const auto release = [&](auto& loaded) noexcept {
+        loaded.Value().Reset();
+        return static_cast<bool>(target.Collect(target.OwnerAccess()));
+    };
+
+    // 옵션 없이 등록 칸으로 노드마다 한 번 올린다.
+    RegisteredMigrations = 0;
+    {
+        auto loaded = load({});
+        REQUIRE(loaded);
+        CHECK(RegisteredMigrations == 2);
+        {
+            auto object = target.Resolve<GraphNode>(target.OwnerAccess(), loaded.Value().Handle());
+            REQUIRE(object);
+            auto data = object.Value().Get();
+            REQUIRE(data);
+            CHECK(data.Value()->number == 42);
+        }
+
+        REQUIRE(release(loaded));
+    }
+
+    // override가 성공하면 등록 칸을 부르지 않는다.
+    uint32 calls = 0;
+    ObjectGraphLoadOptions options;
+    options.migrate = &MigrateVersion;
+    options.migrationUser = &calls;
+    RegisteredMigrations = 0;
+    {
+        auto loaded = load(options);
+        REQUIRE(loaded);
+        CHECK(calls == 2);
+        CHECK(RegisteredMigrations == 0);
+        REQUIRE(release(loaded));
+    }
+
+    // override가 Unsupported면 등록 칸으로 넘어간다.
+    calls = 0;
+    options.migrate = &DeclineMigrate;
+    {
+        auto loaded = load(options);
+        REQUIRE(loaded);
+        CHECK(calls == 2);
+        CHECK(RegisteredMigrations == 2);
+        REQUIRE(release(loaded));
+    }
+
+    // override의 다른 실패는 그대로 실패다.
+    calls = 0;
+    RegisteredMigrations = 0;
+    options.migrate = &CorruptMigrate;
+    auto corrupt = load(options);
+    CHECK(!corrupt);
+    CHECK(corrupt.Error() == ErrorCode::CorruptData);
+    CHECK(calls == 1);
+    CHECK(RegisteredMigrations == 0);
+    CHECK(target.Stats().liveObjects == 0);
+
+    // 등록 칸의 결과도 다시 검증한다(버전을 올리지 않은 Record는 거부).
+    TypeRegistry staleTypes(source.allocator);
+    REQUIRE(RegisterNode(staleTypes, 2, true, &StaleMigrate));
+    ObjectRegistry staleTarget(source.allocator, staleTypes, {105, 205});
+    auto stale = LoadObjectGraph(source.allocator, staleTarget, staleTypes,
+                                 staleTarget.OwnerAccess(), bytes.Value().View());
+    CHECK(!stale);
+    CHECK(RegisteredMigrations == 1);
+    CHECK(staleTarget.Stats().liveObjects == 0);
 }
 
 TEST(ObjectGraphRejectsForeignTypeRegistryAndIncompleteMetadata) {

@@ -319,7 +319,7 @@ struct RuntimeStructFieldOps {
     StructFieldDecodeFunction decode = nullptr;
     const void* valueNativeType = nullptr;   // Enum·Struct 멤버의 NativeTypeKey
 };
-using StructMigration = Result<Array<uint8>> (*)(Allocator&, TypeId, uint32 sourceVersion,
+using RecordMigration = Result<Array<uint8>> (*)(Allocator&, TypeId, uint32 sourceVersion,
     uint32 targetVersion, Span<const uint8> sourceRecord) noexcept;
 struct RuntimeStructOps {
     usize size = 0;
@@ -328,7 +328,7 @@ struct RuntimeStructOps {
     void (*construct)(void*, Allocator&) noexcept = nullptr;
     void (*destroy)(void*) noexcept = nullptr;
     void (*trace)(const void*, TraceVisitor&) noexcept = nullptr;   // 참조 struct만
-    StructMigration migrate = nullptr;                                // 선택
+    RecordMigration migrate = nullptr;                                // 선택
     bool requiresWorldOnlyOwner = false;                              // 생성 형질
     ModuleLease module;
     Span<const RuntimeStructFieldOps> fields;
@@ -372,6 +372,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema&, Ru
 **그래프(B4a, ObjectSerialization)**
 
 - `ObjectGraphLoadOptions.migrateStruct`(override, `ObjectGraphMigration` 형태 — type 인자가 struct ID, `migrationUser` 공유).
+- 클래스도 같은 모양의 등록 칸 `RuntimeTypeOps::migrate`를 갖는다(이름 `RecordMigration` — [prefab](Prefab/27-Pf7g0ClassMigrate.ko.md) 16.35절 PF7g0). graph 로드는 `ObjectGraphLoadOptions.migrate`를 먼저 묻고 `Unsupported`거나 없으면 그 칸을 쓴다.
 - `maxTotalFields` 기본값 1,048,576(5.5절). Record별 `maxFields`는 남은 누계로 연다(최상위·중첩 모두 — 큰 입력이 누계 검사 전에 색인을 할당하지 않게). `node.fields` 예약은 min(FieldCount, 스키마 필드 수).
 - `LoadNode += Array<StoredStructMigration>`, 2단계 소비 커서는 `GraphApplyContext`가 노드별로 갖는다(`ConstructGraph`의 const 순회와 충돌하지 않게).
 - `ValidateLayout`: Struct 필드는 `FieldStruct(i)`가 비어 있지 않아야 한다. `FieldScope` 호출 네 곳에 `FieldStruct(i)`를 넘긴다.

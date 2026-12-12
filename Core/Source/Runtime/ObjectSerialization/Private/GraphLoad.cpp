@@ -198,7 +198,7 @@ public:
                                               options_.migrationUser);
         }
 
-        const StructMigration own = frame->structure.StructOps().migrate;
+        const RecordMigration own = frame->structure.StructOps().migrate;
         if (!migrated && migrated.Error() == ErrorCode::Unsupported && own) {
             migrated = own(allocator_, type, fromVersion, toVersion, record);
         }
@@ -587,7 +587,10 @@ Result<RecordReader> CurrentRecord(Allocator& allocator, LoadNode& node, Budget&
         return record;
     }
 
-    if (options.migrate == nullptr) {
+    // 로드 옵션 override를 먼저 묻고 Unsupported거나 없으면 타입이 등록한 마이그레이션을 쓴다
+    // (Docs/Design/Prefab/27-Pf7g0ClassMigrate.ko.md G5 — struct의 migrateStruct와 같은 순서).
+    const RecordMigration own = node.lease.Ops().migrate;
+    if (options.migrate == nullptr && own == nullptr) {
         return Result<RecordReader>::Failure(ErrorCode::Unsupported);
     }
 
@@ -596,8 +599,16 @@ Result<RecordReader> CurrentRecord(Allocator& allocator, LoadNode& node, Budget&
         return Result<RecordReader>::Failure(spent.Error());
     }
 
-    auto migrated = options.migrate(allocator, node.type, node.version, target, node.source,
-                                    options.migrationUser);
+    Result<Array<uint8>> migrated = Result<Array<uint8>>::Failure(ErrorCode::Unsupported);
+    if (options.migrate) {
+        migrated = options.migrate(allocator, node.type, node.version, target, node.source,
+                                   options.migrationUser);
+    }
+
+    if (!migrated && migrated.Error() == ErrorCode::Unsupported && own) {
+        migrated = own(allocator, node.type, node.version, target, node.source);
+    }
+
     if (!migrated) {
         return Result<RecordReader>::Failure(migrated.Error());
     }

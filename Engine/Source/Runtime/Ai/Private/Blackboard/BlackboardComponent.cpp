@@ -1,0 +1,1185 @@
+#include "../AiLog.h"
+#include "BlackboardKeyRules.h"
+
+#include <Ai/AiSystem.h>
+#include <Ai/AiTypes.h>
+#include <Ai/Blackboard/BlackboardComponent.generated.h>
+#include <Ai/Blackboard/BlackboardComponent.h>
+#include <Gameplay/Ai/AiController.generated.h>
+#include <Gameplay/Ai/AiController.h>
+#include <Gameplay/Ai/BrainComponent.generated.h>
+#include <Gameplay/Ai/BrainComponent.h>
+#include <Object/ObjectRegistry.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/Component.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
+#include <World/World.h>
+
+// blackboard component다(UE UBlackboardComponent — Docs/Design/AiRuntime 2.5절).
+namespace rocks {
+
+namespace {
+
+// 값 블록 할당 표지다(0 = 일반).
+constexpr uint32 BlackboardValueAllocationTag = 0;
+
+// brain의 AI 주인이 other와 동기하자고 하는지다(ShouldSyncWithBlackboard의 한쪽). brain이 없으면
+// 참, brain은 있는데 AI 주인이 없으면 거짓이다.
+bool BlackboardBrainAllowsSync(World& world, ObjectHandle brain,
+                               const BlackboardComponent& other) noexcept {
+    if (brain.IsNull()) {
+        return true;
+    }
+
+    auto owner = world.With<BrainComponent>(
+        brain, [](BrainComponent& value) noexcept { return value.AiOwner(); });
+    if (!owner || owner.Value().IsNull()) {
+        return false;
+    }
+
+    auto allowed =
+        world.With<AiController>(owner.Value(), [&other](AiController& controller) noexcept {
+            return controller.ShouldSyncBlackboardWith(other);
+        });
+    return allowed && allowed.Value();
+}
+
+// actor root의 월드 회전(root가 없으면 0)이다(UE GetActorRotation).
+Rotator<double> BlackboardActorRotation(World& world, ObjectHandle actor) noexcept {
+    auto root =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+    if (!root || root.Value().IsNull()) {
+        return Rotator<double>();
+    }
+
+    auto rotation = world.With<SceneComponent>(
+        root.Value(), [](SceneComponent& scene) noexcept { return scene.WorldQuaternion(); });
+    if (!rotation) {
+        return Rotator<double>();
+    }
+
+    auto rotator = Rotator<double>::TryFromQuaternion(rotation.Value());
+    return rotator ? rotator.Value() : Rotator<double>();
+}
+
+// ASCII 대소문자를 무시한 사전순 비교다(UE FString operator< — Stricmp).
+bool BlackboardTextLessIgnoringCase(StringView left, StringView right) noexcept {
+    const usize count = left.ByteCount() < right.ByteCount() ? left.ByteCount() : right.ByteCount();
+    for (usize index = 0; index < count; ++index) {
+        char a = left.Data()[index];
+        char b = right.Data()[index];
+        a = (a >= 'A' && a <= 'Z') ? static_cast<char>(a - 'A' + 'a') : a;
+        b = (b >= 'A' && b <= 'Z') ? static_cast<char>(b - 'A' + 'a') : b;
+        if (a != b) {
+            return static_cast<unsigned char>(a) < static_cast<unsigned char>(b);
+        }
+    }
+
+    return left.ByteCount() < right.ByteCount();
+}
+
+} // namespace
+
+BlackboardComponent::BlackboardComponent(Allocator& allocator) noexcept
+    : Component(allocator), allocator_(&allocator), observers_(allocator),
+      queuedUpdates_(allocator) {
+}
+
+BlackboardComponent::~BlackboardComponent() noexcept {
+    DestroyValues();
+}
+
+// --- 초기화 ---
+
+Result<void>
+BlackboardComponent::InitializeBlackboard(SharedPtr<const BlackboardLayout> layout) noexcept {
+    if (!layout) {
+        Log::Error(LogBlackboard, "Blackboard can't be initialized with a null layout");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 같은 에셋이면 모은 값을 지킨다(UE).
+    if (layout_ && layout_->Asset() == layout->Asset()) {
+        return Result<void>::Success();
+    }
+
+    UnregisterFromAiSystem();
+    DestroyValues();
+
+    const BlackboardLayout& next = *layout;
+    void* block = nullptr;
+    if (next.ValueBytes() != 0) {
+        auto allocated = allocator_->Allocate(next.ValueBytes(), next.ValueAlignment(),
+                                              BlackboardValueAllocationTag);
+        if (!allocated) {
+            return Result<void>::Failure(allocated.Error());
+        }
+
+        block = allocated.Value();
+    }
+
+    // 번호 순으로 기본값을 만든다. 실패하면 만든 값을 소멸한다.
+    for (BlackboardKey key = 0; key < next.NumKeys(); ++key) {
+        const BlackboardKeyType& type = *next.KeyType(key);
+        auto constructed = blackboard::ConstructDefault(
+            type, static_cast<uint8*>(block) + next.ValueOffset(key), *allocator_);
+        if (constructed) {
+            continue;
+        }
+
+        for (BlackboardKey made = 0; made < key; ++made) {
+            blackboard::DestroyValue(next.KeyType(made)->kind,
+                                     static_cast<uint8*>(block) + next.ValueOffset(made));
+        }
+
+        if (block) {
+            (void)allocator_->Deallocate(block);
+        }
+
+        return constructed;
+    }
+
+    values_ = block;
+    layout_ = Move(layout);
+    if (!layout_->HasSynchronizedKeys()) {
+        return Result<void>::Success();
+    }
+
+    auto populated = PopulateSynchronizedKeys();
+    if (!populated) {
+        UnregisterFromAiSystem();
+        DestroyValues();
+        return populated;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> BlackboardComponent::PopulateSynchronizedKeys() noexcept {
+    AiSystem* ai = HasWorld() ? GetWorld().GetSubsystem<AiSystem>() : nullptr;
+    if (!ai) {
+        Log::Error(LogBlackboard,
+                   "Blackboard asset ({Asset}) has synchronized keys but the world has no AiSystem",
+                   layout_->AssetName());
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto registered = ai->RegisterBlackboardComponent(*layout_, Handle());
+    if (!registered) {
+        return registered;
+    }
+
+    registeredWithAiSystem_ = true;
+
+    // UE PopulateSynchronizedKeys: 처음으로 동기할 blackboard에서 자기 에셋 key 중 동기 key 값을
+    // 복사한다(부모 사슬 key는 복사하지 않는다 — UE BlackboardAsset->Keys). 통지하지 않는다.
+    World& world = GetWorld();
+    const ObjectHandle self = Handle();
+    bool copiedFromSource = false;
+    ErrorCode failure = ErrorCode::None;
+    ai->ForEachBlackboardComponent(*layout_, [&](ObjectHandle otherHandle) noexcept {
+        if (copiedFromSource || otherHandle == self || failure != ErrorCode::None) {
+            return;
+        }
+
+        auto visited = world.With<BlackboardComponent>(
+            otherHandle, [&](BlackboardComponent& other) noexcept -> Result<void> {
+                if (!other.layout_ || !ShouldSyncWithBlackboard(other)) {
+                    return Result<void>::Success();
+                }
+
+                copiedFromSource = true;
+                const usize first = layout_->ChainFirstKey(0);
+                const usize count = layout_->ChainKeyCount(0);
+                for (usize index = first; index < first + count; ++index) {
+                    const BlackboardKey key = static_cast<BlackboardKey>(index);
+                    if (!layout_->IsKeyInstanceSynced(key)) {
+                        continue;
+                    }
+
+                    const BlackboardKey otherKey = other.KeyId(layout_->KeyName(key));
+                    const BlackboardKeyKind kind = layout_->KeyType(key)->kind;
+                    if (otherKey == InvalidBlackboardKey || !other.IsKeyOfKind(otherKey, kind)) {
+                        continue;
+                    }
+
+                    const void* source = other.ValuePointer(otherKey);
+                    StringView text;
+                    if (kind == BlackboardKeyKind::String) {
+                        text = static_cast<const String*>(source)->View();
+                        source = &text;
+                    }
+
+                    bool changed = false;
+                    auto copied = blackboard::AssignValue(kind, ValuePointer(key), source,
+                                                          Context(), changed);
+                    if (!copied) {
+                        return copied;
+                    }
+                }
+
+                return Result<void>::Success();
+            });
+        if (!visited) {
+            Log::Warning(LogBlackboard,
+                         "Synchronized blackboard component can't be borrowed ({Code})",
+                         ErrorCodeName(visited.Error()));
+            if (visited.Error() == ErrorCode::OutOfMemory) {
+                failure = visited.Error();
+            }
+        }
+    });
+
+    return failure == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(failure);
+}
+
+void BlackboardComponent::UnregisterFromAiSystem() noexcept {
+    if (!registeredWithAiSystem_) {
+        return;
+    }
+
+    registeredWithAiSystem_ = false;
+    AiSystem* ai = HasWorld() ? GetWorld().GetSubsystem<AiSystem>() : nullptr;
+    if (ai && layout_) {
+        ai->UnregisterBlackboardComponent(*layout_, Handle());
+    }
+}
+
+void BlackboardComponent::DestroyValues() noexcept {
+    if (layout_ && values_) {
+        for (BlackboardKey key = 0; key < layout_->NumKeys(); ++key) {
+            blackboard::DestroyValue(layout_->KeyType(key)->kind, ValuePointer(key));
+        }
+    }
+
+    if (values_) {
+        (void)allocator_->Deallocate(values_);
+        values_ = nullptr;
+    }
+
+    layout_.Reset();
+}
+
+Result<void> BlackboardComponent::OnRegister() noexcept {
+    // UE InitializeComponent: 주인 Actor의 brain을 찾아 둔다(brain이 blackboard를 캐시하는 쪽은
+    // AI2).
+    if (brain_.IsNull() && !GetOwner().IsNull()) {
+        brain_ = GetWorld().FindComponent<BrainComponent>(GetOwner());
+    }
+
+    return Result<void>::Success();
+}
+
+void BlackboardComponent::OnUnregister() noexcept {
+    // UE UninitializeComponent.
+    UnregisterFromAiSystem();
+    DestroyValues();
+}
+
+// --- key 정보 ---
+
+BlackboardKey BlackboardComponent::KeyId(Name name) const noexcept {
+    return layout_ ? layout_->KeyId(name) : InvalidBlackboardKey;
+}
+
+Name BlackboardComponent::KeyName(BlackboardKey key) const noexcept {
+    return layout_ ? layout_->KeyName(key) : Name{};
+}
+
+const BlackboardKeyType* BlackboardComponent::KeyType(BlackboardKey key) const noexcept {
+    return layout_ ? layout_->KeyType(key) : nullptr;
+}
+
+uint32 BlackboardComponent::NumKeys() const noexcept {
+    return layout_ ? layout_->NumKeys() : 0;
+}
+
+bool BlackboardComponent::IsValidKey(BlackboardKey key) const noexcept {
+    return layout_ && layout_->IsValidKey(key);
+}
+
+bool BlackboardComponent::IsKeyInstanceSynced(BlackboardKey key) const noexcept {
+    return layout_ && layout_->IsKeyInstanceSynced(key);
+}
+
+bool BlackboardComponent::IsKeyOfKind(BlackboardKey key, BlackboardKeyKind kind) const noexcept {
+    const BlackboardKeyType* type = KeyType(key);
+    return type && type->kind == kind;
+}
+
+bool BlackboardComponent::IsCompatibleWith(const BlackboardLayout& test) const noexcept {
+    if (!layout_) {
+        return false;
+    }
+
+    const ObjectHandle testAsset = test.Asset();
+    const usize testFirst = test.ChainFirstKey(0);
+    const uint32 testCount = test.ChainKeyCount(0);
+    for (usize level = 0; level < layout_->ChainLength(); ++level) {
+        if (layout_->ChainAsset(level) == testAsset) {
+            return true;
+        }
+
+        if (layout_->ChainKeyCount(level) != testCount) {
+            continue;
+        }
+
+        // UE It->Keys == TestAsset->Keys(FBlackboardEntry::operator== — 이름과 종류).
+        const usize first = layout_->ChainFirstKey(level);
+        bool same = true;
+        for (uint32 offset = 0; offset < testCount && same; ++offset) {
+            const BlackboardLayoutKey* mine =
+                layout_->Key(static_cast<BlackboardKey>(first + offset));
+            const BlackboardLayoutKey* theirs =
+                test.Key(static_cast<BlackboardKey>(testFirst + offset));
+            same = mine->name == theirs->name && mine->type.kind == theirs->type.kind;
+        }
+
+        if (same) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// --- 값 위치 ---
+
+blackboard::ValueContext BlackboardComponent::Context() const noexcept {
+    blackboard::ValueContext context;
+    if (HasWorld()) {
+        World& world = GetWorld();
+        context.world = &world;
+        context.types = &world.Objects().Types();
+        context.names = world.Objects().Names();
+    }
+
+    if (layout_ && layout_->Names()) {
+        context.names = layout_->Names();
+    }
+
+    return context;
+}
+
+void* BlackboardComponent::ValuePointer(BlackboardKey key) const noexcept {
+    return static_cast<uint8*>(values_) + layout_->ValueOffset(key);
+}
+
+void* BlackboardComponent::TypedValue(BlackboardKey key, BlackboardKeyKind kind) const noexcept {
+    if (!layout_ || !layout_->IsValidKey(key) || layout_->KeyType(key)->kind != kind) {
+        return nullptr;
+    }
+
+    return ValuePointer(key);
+}
+
+// --- 읽기 ---
+
+bool BlackboardComponent::GetValueAsBool(BlackboardKey key) const noexcept {
+    const void* value = TypedValue(key, BlackboardKeyKind::Bool);
+    return value ? *static_cast<const bool*>(value) : false;
+}
+
+bool BlackboardComponent::GetValueAsBool(Name name) const noexcept {
+    return GetValueAsBool(KeyId(name));
+}
+
+int32 BlackboardComponent::GetValueAsInt(BlackboardKey key) const noexcept {
+    const void* value = TypedValue(key, BlackboardKeyKind::Int);
+    return value ? *static_cast<const int32*>(value) : 0;
+}
+
+int32 BlackboardComponent::GetValueAsInt(Name name) const noexcept {
+    return GetValueAsInt(KeyId(name));
+}
+
+float BlackboardComponent::GetValueAsFloat(BlackboardKey key) const noexcept {
+    const void* value = TypedValue(key, BlackboardKeyKind::Float);
+    return value ? *static_cast<const float*>(value) : 0.0f;
+}
+
+float BlackboardComponent::GetValueAsFloat(Name name) const noexcept {
+    return GetValueAsFloat(KeyId(name));
+}
+
+uint8 BlackboardComponent::GetValueAsEnum(BlackboardKey key) const noexcept {
+    const void* value = TypedValue(key, BlackboardKeyKind::Enum);
+    return value ? *static_cast<const uint8*>(value) : static_cast<uint8>(0);
+}
+
+uint8 BlackboardComponent::GetValueAsEnum(Name name) const noexcept {
+    return GetValueAsEnum(KeyId(name));
+}
+
+Name BlackboardComponent::GetValueAsName(BlackboardKey key) const noexcept {
+    const void* value = TypedValue(key, BlackboardKeyKind::Name);
+    return value ? *static_cast<const Name*>(value) : Name{};
+}
+
+Name BlackboardComponent::GetValueAsName(Name name) const noexcept {
+    return GetValueAsName(KeyId(name));
+}
+
+StringView BlackboardComponent::GetValueAsString(BlackboardKey key) const noexcept {
+    const void* value = TypedValue(key, BlackboardKeyKind::String);
+    return value ? static_cast<const String*>(value)->View() : StringView();
+}
+
+StringView BlackboardComponent::GetValueAsString(Name name) const noexcept {
+    return GetValueAsString(KeyId(name));
+}
+
+Vec3d BlackboardComponent::GetValueAsVector(BlackboardKey key) const noexcept {
+    const void* value = TypedValue(key, BlackboardKeyKind::Vector);
+    return value ? *static_cast<const Vec3d*>(value) : AiInvalidLocation;
+}
+
+Vec3d BlackboardComponent::GetValueAsVector(Name name) const noexcept {
+    return GetValueAsVector(KeyId(name));
+}
+
+Rotator<double> BlackboardComponent::GetValueAsRotator(BlackboardKey key) const noexcept {
+    const void* value = TypedValue(key, BlackboardKeyKind::Rotator);
+    return value ? *static_cast<const Rotator<double>*>(value) : AiInvalidRotation;
+}
+
+Rotator<double> BlackboardComponent::GetValueAsRotator(Name name) const noexcept {
+    return GetValueAsRotator(KeyId(name));
+}
+
+ObjectHandle BlackboardComponent::GetValueAsObject(BlackboardKey key) const noexcept {
+    const void* value = TypedValue(key, BlackboardKeyKind::Object);
+    if (!value) {
+        return ObjectHandle{};
+    }
+
+    const ObjectHandle object = *static_cast<const ObjectHandle*>(value);
+    return blackboard::IsObjectAlive(Context(), object) ? object : ObjectHandle{};
+}
+
+ObjectHandle BlackboardComponent::GetValueAsObject(Name name) const noexcept {
+    return GetValueAsObject(KeyId(name));
+}
+
+Guid BlackboardComponent::GetValueAsClass(BlackboardKey key) const noexcept {
+    const void* value = TypedValue(key, BlackboardKeyKind::Class);
+    return value ? *static_cast<const Guid*>(value) : Guid{};
+}
+
+Guid BlackboardComponent::GetValueAsClass(Name name) const noexcept {
+    return GetValueAsClass(KeyId(name));
+}
+
+// --- 쓰기 ---
+
+Result<void> BlackboardComponent::SetValue(BlackboardKey key, BlackboardKeyKind kind,
+                                           const void* source) noexcept {
+    if (!layout_ || !layout_->IsValidKey(key)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (layout_->KeyType(key)->kind != kind) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    bool changed = false;
+    auto assigned = blackboard::AssignValue(kind, ValuePointer(key), source, Context(), changed);
+    if (!assigned || !changed) {
+        return assigned;
+    }
+
+    NotifyObservers(key);
+    if (layout_ && layout_->HasSynchronizedKeys() && layout_->IsKeyInstanceSynced(key)) {
+        return PropagateSyncedValue(key, false);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> BlackboardComponent::SetValueByName(Name name, BlackboardKeyKind kind,
+                                                 const void* source) noexcept {
+    return SetValue(KeyId(name), kind, source);
+}
+
+Result<void> BlackboardComponent::PropagateSyncedValue(BlackboardKey key, bool clear) noexcept {
+    AiSystem* ai = HasWorld() ? GetWorld().GetSubsystem<AiSystem>() : nullptr;
+    if (!ai) {
+        Log::Error(LogBlackboard,
+                   "Synchronized blackboard key can't be propagated: the world has no AiSystem");
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    World& world = GetWorld();
+    const ObjectHandle self = Handle();
+    const Name keyName = layout_->KeyName(key);
+    const BlackboardKeyKind kind = layout_->KeyType(key)->kind;
+    const void* source = ValuePointer(key);
+    StringView text;
+    if (kind == BlackboardKeyKind::String) {
+        text = static_cast<const String*>(source)->View();
+        source = &text;
+    }
+
+    // 관찰자가 이 blackboard를 다시 초기화해도 사본이 살아 있게 쥔다.
+    const SharedPtr<const BlackboardLayout> layout = layout_;
+    ErrorCode failure = ErrorCode::None;
+    ai->ForEachBlackboardComponent(*layout, [&](ObjectHandle otherHandle) noexcept {
+        if (otherHandle == self) {
+            return;
+        }
+
+        auto applied = world.With<BlackboardComponent>(
+            otherHandle, [&](BlackboardComponent& other) noexcept -> Result<void> {
+                if (!ShouldSyncWithBlackboard(other)) {
+                    return Result<void>::Success();
+                }
+
+                const BlackboardKey otherKey = other.KeyId(keyName);
+                if (otherKey == InvalidBlackboardKey) {
+                    return Result<void>::Success();
+                }
+
+                if (!other.IsKeyOfKind(otherKey, kind)) {
+                    // UE는 check()다. 사슬이 다른 에셋끼리 같은 이름 다른 종류 key를 가진 경우다.
+                    Log::Warning(
+                        LogBlackboard,
+                        "Synchronized blackboard key has a different kind in asset {Asset}",
+                        other.layout_->AssetName());
+                    return Result<void>::Success();
+                }
+
+                if (clear) {
+                    blackboard::ClearValue(kind, other.ValuePointer(otherKey));
+                } else {
+                    bool changed = false;
+                    auto assigned = blackboard::AssignValue(kind, other.ValuePointer(otherKey),
+                                                            source, other.Context(), changed);
+                    if (!assigned) {
+                        return assigned;
+                    }
+                }
+
+                // UE는 바뀜 판정 없이 통지한다.
+                other.NotifyObservers(otherKey);
+                return Result<void>::Success();
+            });
+        if (!applied) {
+            Log::Error(LogBlackboard, "Synchronized blackboard key can't be propagated ({Code})",
+                       ErrorCodeName(applied.Error()));
+            if (failure == ErrorCode::None) {
+                failure = applied.Error();
+            }
+        }
+    });
+
+    return failure == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(failure);
+}
+
+Result<void> BlackboardComponent::SetValueAsBool(BlackboardKey key, bool value) noexcept {
+    return SetValue(key, BlackboardKeyKind::Bool, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsBool(Name name, bool value) noexcept {
+    return SetValueByName(name, BlackboardKeyKind::Bool, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsInt(BlackboardKey key, int32 value) noexcept {
+    return SetValue(key, BlackboardKeyKind::Int, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsInt(Name name, int32 value) noexcept {
+    return SetValueByName(name, BlackboardKeyKind::Int, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsFloat(BlackboardKey key, float value) noexcept {
+    return SetValue(key, BlackboardKeyKind::Float, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsFloat(Name name, float value) noexcept {
+    return SetValueByName(name, BlackboardKeyKind::Float, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsEnum(BlackboardKey key, uint8 value) noexcept {
+    return SetValue(key, BlackboardKeyKind::Enum, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsEnum(Name name, uint8 value) noexcept {
+    return SetValueByName(name, BlackboardKeyKind::Enum, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsName(BlackboardKey key, Name value) noexcept {
+    return SetValue(key, BlackboardKeyKind::Name, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsName(Name name, Name value) noexcept {
+    return SetValueByName(name, BlackboardKeyKind::Name, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsString(BlackboardKey key, StringView value) noexcept {
+    return SetValue(key, BlackboardKeyKind::String, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsString(Name name, StringView value) noexcept {
+    return SetValueByName(name, BlackboardKeyKind::String, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsVector(BlackboardKey key, const Vec3d& value) noexcept {
+    return SetValue(key, BlackboardKeyKind::Vector, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsVector(Name name, const Vec3d& value) noexcept {
+    return SetValueByName(name, BlackboardKeyKind::Vector, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsRotator(BlackboardKey key,
+                                                    const Rotator<double>& value) noexcept {
+    return SetValue(key, BlackboardKeyKind::Rotator, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsRotator(Name name,
+                                                    const Rotator<double>& value) noexcept {
+    return SetValueByName(name, BlackboardKeyKind::Rotator, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsObject(BlackboardKey key, ObjectHandle value) noexcept {
+    return SetValue(key, BlackboardKeyKind::Object, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsObject(Name name, ObjectHandle value) noexcept {
+    return SetValueByName(name, BlackboardKeyKind::Object, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsClass(BlackboardKey key, const Guid& value) noexcept {
+    return SetValue(key, BlackboardKeyKind::Class, &value);
+}
+
+Result<void> BlackboardComponent::SetValueAsClass(Name name, const Guid& value) noexcept {
+    return SetValueByName(name, BlackboardKeyKind::Class, &value);
+}
+
+bool BlackboardComponent::IsVectorValueSet(BlackboardKey key) const noexcept {
+    const void* value = TypedValue(key, BlackboardKeyKind::Vector);
+    return value && IsValidAiLocation(*static_cast<const Vec3d*>(value));
+}
+
+bool BlackboardComponent::IsVectorValueSet(Name name) const noexcept {
+    return IsVectorValueSet(KeyId(name));
+}
+
+bool BlackboardComponent::GetLocationFromEntry(BlackboardKey key, Vec3d& out) const noexcept {
+    const BlackboardKeyType* type = KeyType(key);
+    if (!type) {
+        return false;
+    }
+
+    if (type->kind == BlackboardKeyKind::Vector) {
+        const Vec3d value = *static_cast<const Vec3d*>(ValuePointer(key));
+        if (!IsValidAiLocation(value)) {
+            return false;
+        }
+
+        out = value;
+        return true;
+    }
+
+    if (type->kind != BlackboardKeyKind::Object) {
+        return false;
+    }
+
+    const ObjectHandle object = GetValueAsObject(key);
+    if (object.IsNull()) {
+        return false;
+    }
+
+    auto location =
+        GetWorld().With<Actor>(object, [](Actor& actor) noexcept { return actor.ActorLocation(); });
+    if (!location) {
+        return false;
+    }
+
+    out = location.Value();
+    return true;
+}
+
+bool BlackboardComponent::GetRotationFromEntry(BlackboardKey key,
+                                               Rotator<double>& out) const noexcept {
+    const BlackboardKeyType* type = KeyType(key);
+    if (!type) {
+        return false;
+    }
+
+    if (type->kind == BlackboardKeyKind::Rotator) {
+        const Rotator<double> value = *static_cast<const Rotator<double>*>(ValuePointer(key));
+        if (!IsValidAiRotation(value)) {
+            return false;
+        }
+
+        out = value;
+        return true;
+    }
+
+    if (type->kind != BlackboardKeyKind::Object) {
+        return false;
+    }
+
+    const ObjectHandle object = GetValueAsObject(key);
+    if (object.IsNull()) {
+        return false;
+    }
+
+    World& world = GetWorld();
+    auto isActor = world.Resolve<Actor>(object);
+    if (!isActor) {
+        return false;
+    }
+
+    out = BlackboardActorRotation(world, object);
+    return true;
+}
+
+void BlackboardComponent::ClearValue(BlackboardKey key) noexcept {
+    if (!layout_ || !layout_->IsValidKey(key)) {
+        return;
+    }
+
+    const BlackboardKeyKind kind = layout_->KeyType(key)->kind;
+    if (blackboard::IsEmptyValue(kind, ValuePointer(key))) {
+        return;
+    }
+
+    blackboard::ClearValue(kind, ValuePointer(key));
+    NotifyObservers(key);
+    if (layout_ && layout_->HasSynchronizedKeys() && layout_->IsKeyInstanceSynced(key)) {
+        (void)PropagateSyncedValue(key, true);
+    }
+}
+
+void BlackboardComponent::ClearValue(Name name) noexcept {
+    ClearValue(KeyId(name));
+}
+
+Result<bool> BlackboardComponent::CopyKeyValue(BlackboardKey source,
+                                               BlackboardKey destination) noexcept {
+    if (!layout_ || !layout_->IsValidKey(source) || !layout_->IsValidKey(destination)) {
+        return Result<bool>::Success(false);
+    }
+
+    const BlackboardKeyKind kind = layout_->KeyType(source)->kind;
+    if (layout_->KeyType(destination)->kind != kind) {
+        return Result<bool>::Success(false);
+    }
+
+    const void* from = ValuePointer(source);
+    StringView text;
+    if (kind == BlackboardKeyKind::String) {
+        text = static_cast<const String*>(from)->View();
+        from = &text;
+    }
+
+    bool changed = false;
+    auto copied =
+        blackboard::AssignValue(kind, ValuePointer(destination), from, Context(), changed);
+    if (!copied) {
+        return Result<bool>::Failure(copied.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
+BlackboardCompare BlackboardComponent::CompareKeyValues(BlackboardKey keyA,
+                                                        BlackboardKey keyB) const noexcept {
+    if (!layout_ || !layout_->IsValidKey(keyA) || !layout_->IsValidKey(keyB)) {
+        return BlackboardCompare::NotEqual;
+    }
+
+    const BlackboardKeyKind kind = layout_->KeyType(keyA)->kind;
+    if (layout_->KeyType(keyB)->kind != kind) {
+        return BlackboardCompare::NotEqual;
+    }
+
+    return blackboard::CompareValues(kind, ValuePointer(keyA), ValuePointer(keyB));
+}
+
+// --- 시험 ---
+
+bool BlackboardComponent::TestBasicOperation(BlackboardKey key,
+                                             BasicKeyOperation operation) const noexcept {
+    const BlackboardKeyType* type = KeyType(key);
+    if (!type || blackboard::TestOperation(type->kind) != BlackboardKeyOperation::Basic) {
+        return false;
+    }
+
+    return blackboard::TestBasic(type->kind, ValuePointer(key), operation, Context());
+}
+
+bool BlackboardComponent::TestArithmeticOperation(BlackboardKey key,
+                                                  ArithmeticKeyOperation operation, int32 intValue,
+                                                  float floatValue) const noexcept {
+    const BlackboardKeyType* type = KeyType(key);
+    if (!type) {
+        return false;
+    }
+
+    return blackboard::TestArithmetic(type->kind, ValuePointer(key), operation, intValue,
+                                      floatValue);
+}
+
+bool BlackboardComponent::TestTextOperation(BlackboardKey key, TextKeyOperation operation,
+                                            StringView text) const noexcept {
+    const BlackboardKeyType* type = KeyType(key);
+    if (!type) {
+        return false;
+    }
+
+    return blackboard::TestText(type->kind, ValuePointer(key), operation, text, Context());
+}
+
+BlackboardKeyOperation BlackboardComponent::KeyTestOperation(BlackboardKey key) const noexcept {
+    const BlackboardKeyType* type = KeyType(key);
+    return type ? blackboard::TestOperation(type->kind) : BlackboardKeyOperation::Basic;
+}
+
+Result<void> BlackboardComponent::DescribeArithmeticParam(BlackboardKey key, int32 intValue,
+                                                          float floatValue,
+                                                          String& out) const noexcept {
+    const BlackboardKeyType* type = KeyType(key);
+    if (!type) {
+        return Result<void>::Success();
+    }
+
+    return blackboard::AppendArithmeticParamDescription(*type, intValue, floatValue, Context(),
+                                                        out);
+}
+
+// --- 관찰자 ---
+
+Result<BlackboardObserverHandle>
+BlackboardComponent::RegisterObserver(BlackboardKey key, const void* owner,
+                                      BlackboardObserver observer) noexcept {
+    using Output = Result<BlackboardObserverHandle>;
+    if (!IsValidKey(key)) {
+        return Output::Failure(ErrorCode::NotFound);
+    }
+
+    if (!observer.IsBound()) {
+        return Output::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto made = UniquePtr<ObserverEntry>::TryMake(*allocator_, Move(observer));
+    if (!made) {
+        return Output::Failure(made.Error());
+    }
+
+    ObserverEntry& entry = *made.Value();
+    entry.owner = owner;
+    entry.key = key;
+    entry.handle = nextObserverHandle_++;
+    auto pushed = observers_.TryPushBack(Move(made.Value()));
+    if (!pushed) {
+        return Output::Failure(pushed.Error());
+    }
+
+    return Output::Success(entry.handle);
+}
+
+void BlackboardComponent::UnregisterObserver(BlackboardKey key,
+                                             BlackboardObserverHandle handle) noexcept {
+    for (usize index = 0; index < observers_.Size(); ++index) {
+        ObserverEntry& entry = *observers_[index];
+        if (entry.removed || entry.key != key || entry.handle != handle) {
+            continue;
+        }
+
+        if (notifyDepth_ == 0) {
+            (void)observers_.TryRemoveAt(index);
+        } else {
+            entry.removed = true;
+            pendingRemoval_ = true;
+        }
+
+        return;
+    }
+}
+
+void BlackboardComponent::UnregisterObserversFrom(const void* owner) noexcept {
+    for (usize index = 0; index < observers_.Size();) {
+        ObserverEntry& entry = *observers_[index];
+        if (entry.removed || entry.owner != owner) {
+            ++index;
+            continue;
+        }
+
+        if (notifyDepth_ == 0) {
+            (void)observers_.TryRemoveAt(index);
+        } else {
+            entry.removed = true;
+            pendingRemoval_ = true;
+            ++index;
+        }
+    }
+}
+
+void BlackboardComponent::PauseObserverNotifications() noexcept {
+    paused_ = true;
+}
+
+void BlackboardComponent::ResumeObserverNotifications(bool sendQueued) noexcept {
+    paused_ = false;
+    Array<BlackboardKey> queued(Move(queuedUpdates_));
+    queuedUpdates_ = Array<BlackboardKey>(*allocator_);
+    if (!sendQueued) {
+        return;
+    }
+
+    for (const BlackboardKey key : queued) {
+        NotifyObservers(key);
+    }
+}
+
+bool BlackboardComponent::HasObserverFor(BlackboardKey key) const noexcept {
+    for (const UniquePtr<ObserverEntry>& entry : observers_) {
+        if (!entry->removed && entry->key == key) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void BlackboardComponent::NotifyObservers(BlackboardKey key) noexcept {
+    if (!HasObserverFor(key)) {
+        return;
+    }
+
+    if (paused_) {
+        for (const BlackboardKey queued : queuedUpdates_) {
+            if (queued == key) {
+                return;
+            }
+        }
+
+        auto pushed = queuedUpdates_.TryPushBack(key);
+        if (!pushed) {
+            Log::Error(LogBlackboard,
+                       "Blackboard key notification can't be queued while paused ({Code})",
+                       ErrorCodeName(pushed.Error()));
+        }
+
+        return;
+    }
+
+    ++notifyDepth_;
+    // 통지 중 더한 관찰자는 이번 통지에서 부르지 않는다(시작 때 수까지만 본다).
+    const usize count = observers_.Size();
+    for (usize index = 0; index < count && index < observers_.Size(); ++index) {
+        ObserverEntry& entry = *observers_[index];
+        if (entry.removed || entry.key != key) {
+            continue;
+        }
+
+        if (!entry.observer.IsBound()) {
+            // 약한 대상이 사라졌다(등록을 푼다).
+            entry.removed = true;
+            pendingRemoval_ = true;
+            continue;
+        }
+
+        const BlackboardNotificationResult result = entry.observer.Execute(*this, key);
+        if (result == BlackboardNotificationResult::RemoveObserver) {
+            entry.removed = true;
+            pendingRemoval_ = true;
+        }
+    }
+
+    --notifyDepth_;
+    if (notifyDepth_ == 0 && pendingRemoval_) {
+        SweepRemovedObservers();
+    }
+}
+
+void BlackboardComponent::SweepRemovedObservers() noexcept {
+    pendingRemoval_ = false;
+    for (usize index = 0; index < observers_.Size();) {
+        if (observers_[index]->removed) {
+            (void)observers_.TryRemoveAt(index);
+        } else {
+            ++index;
+        }
+    }
+}
+
+// --- 동기 ---
+
+bool BlackboardComponent::ShouldSyncWithBlackboard(
+    const BlackboardComponent& other) const noexcept {
+    if (&other == this || !HasWorld()) {
+        return false;
+    }
+
+    World& world = GetWorld();
+    return BlackboardBrainAllowsSync(world, brain_, other) ||
+           BlackboardBrainAllowsSync(world, other.brain_, *this);
+}
+
+// --- 설명 ---
+
+Result<void> BlackboardComponent::DescribeKeyValue(BlackboardKey key, BlackboardDescription mode,
+                                                   String& out) const noexcept {
+    const BlackboardKeyType* type = KeyType(key);
+    if (!type) {
+        return Result<void>::Success();
+    }
+
+    const usize before = out.ByteCount();
+    const blackboard::ValueContext context = Context();
+    auto written = [&]() noexcept -> Result<void> {
+        if (mode != BlackboardDescription::OnlyValue) {
+            auto named = blackboard::AppendNameText(context.names, layout_->KeyName(key), out);
+            if (!named) {
+                return named;
+            }
+
+            if (mode != BlackboardDescription::KeyWithValue) {
+                auto kind = out.TryAppend(" [");
+                if (kind) {
+                    kind = out.TryAppend(blackboard::KindName(type->kind));
+                }
+
+                if (kind) {
+                    kind = out.TryAppend("]");
+                }
+
+                if (!kind) {
+                    return kind;
+                }
+            }
+
+            auto separator = out.TryAppend(": ");
+            if (!separator) {
+                return separator;
+            }
+        }
+
+        return blackboard::AppendValueDescription(*type, ValuePointer(key), context, out);
+    }();
+    if (!written) {
+        // 붙이던 내용을 되돌린다(out은 그대로).
+        auto kept = out.TryLeftBytes(before);
+        if (kept) {
+            String restored(out.GetAllocator());
+            if (restored.TryAssign(kept.Value())) {
+                out = Move(restored);
+            }
+        }
+    }
+
+    return written;
+}
+
+Result<void> BlackboardComponent::DebugInfoString(BlackboardDescription mode,
+                                                  String& out) const noexcept {
+    const blackboard::ValueContext context = Context();
+    auto header = out.TryAppend("Blackboard (asset: ");
+    if (header) {
+        header = out.TryAppend(layout_ ? layout_->AssetName() : StringView("None"));
+    }
+
+    if (header) {
+        header = out.TryAppend(")\n");
+    }
+
+    if (!header || !layout_) {
+        return header;
+    }
+
+    // key 줄을 만들어 대소문자 무시 정렬한다(UE KeyDesc.Sort()).
+    Array<String> lines(*allocator_);
+    auto reserved = lines.TryReserve(layout_->NumKeys());
+    if (!reserved) {
+        return reserved;
+    }
+
+    for (BlackboardKey key = 0; key < layout_->NumKeys(); ++key) {
+        auto added = lines.TryEmplaceBack(*allocator_);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        auto described = DescribeKeyValue(key, mode, *added.Value());
+        if (!described) {
+            return described;
+        }
+    }
+
+    for (usize index = 1; index < lines.Size(); ++index) {
+        for (usize position = index;
+             position > 0 &&
+             BlackboardTextLessIgnoringCase(lines[position].View(), lines[position - 1].View());
+             --position) {
+            String moved = Move(lines[position]);
+            lines[position] = Move(lines[position - 1]);
+            lines[position - 1] = Move(moved);
+        }
+    }
+
+    for (const String& line : lines) {
+        auto appended = out.TryAppend("  ");
+        if (appended) {
+            appended = out.TryAppend(line.View());
+        }
+
+        if (appended) {
+            appended = out.TryAppend("\n");
+        }
+
+        if (!appended) {
+            return appended;
+        }
+    }
+
+    if (mode != BlackboardDescription::Full) {
+        return Result<void>::Success();
+    }
+
+    auto observed = out.TryAppend("Observed Keys:\n");
+    if (!observed) {
+        return observed;
+    }
+
+    bool any = false;
+    for (usize index = 0; index < observers_.Size(); ++index) {
+        const ObserverEntry& entry = *observers_[index];
+        if (entry.removed) {
+            continue;
+        }
+
+        bool listed = false;
+        for (usize earlier = 0; earlier < index && !listed; ++earlier) {
+            listed = !observers_[earlier]->removed && observers_[earlier]->key == entry.key;
+        }
+
+        if (listed || !layout_->IsValidKey(entry.key)) {
+            continue;
+        }
+
+        any = true;
+        auto line = out.TryAppend("  ");
+        if (line) {
+            line = blackboard::AppendNameText(context.names, layout_->KeyName(entry.key), out);
+        }
+
+        if (line) {
+            line = out.TryAppend("\n");
+        }
+
+        if (!line) {
+            return line;
+        }
+    }
+
+    return any ? Result<void>::Success() : out.TryAppend("  NONE\n");
+}
+
+} // namespace rocks

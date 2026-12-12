@@ -506,12 +506,27 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
         }
 
         const uint32 current = lease.Value().Schema().version;
+        // 낮은 저장 버전은 Editor에서 그 타입의 등록 migrate가 있을 때만 받는다. graph 로드가
+        // 노드마다 그 칸으로 올린다(Docs/Design/Prefab/27-Pf7g0ClassMigrate.ko.md G6). Cooked
+        // 본문은 현재 버전으로 쿠킹되어야 한다(패키지 custom version과 같은 규칙).
         if (row.schemaVersion < current) {
-            Log::Error(LogWorldBody,
-                       "{Label} type {Type} was saved at schema version {Saved} but the current "
-                       "version is {Current}; class migration is not available",
-                       options.label, row.type, row.schemaVersion, current);
-            return unsupported(AssetDiagnosticCode::UnsupportedVersion);
+            if (!editor) {
+                Log::Error(LogWorldBody,
+                           "{Label} type {Type} was saved at schema version {Saved} but this build "
+                           "has version {Current}; a cooked body must be cooked at the current "
+                           "schema version",
+                           options.label, row.type, row.schemaVersion, current);
+                return unsupported(AssetDiagnosticCode::UnsupportedVersion);
+            }
+
+            if (lease.Value().Ops().migrate == nullptr) {
+                Log::Error(
+                    LogWorldBody,
+                    "{Label} type {Type} was saved at schema version {Saved} but the current "
+                    "version is {Current}; the type declares no Migrate",
+                    options.label, row.type, row.schemaVersion, current);
+                return unsupported(AssetDiagnosticCode::UnsupportedVersion);
+            }
         }
 
         if (row.schemaVersion > current) {

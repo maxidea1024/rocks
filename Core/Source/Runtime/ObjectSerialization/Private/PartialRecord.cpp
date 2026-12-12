@@ -218,7 +218,7 @@ public:
         }
 
         // 부분 Record는 옵션 override가 없다 — 타입이 등록한 마이그레이션만 쓴다.
-        const StructMigration own = frame->structure.StructOps().migrate;
+        const RecordMigration own = frame->structure.StructOps().migrate;
         if (!own) {
             return Result<Span<const uint8>>::Failure(ErrorCode::Unsupported);
         }

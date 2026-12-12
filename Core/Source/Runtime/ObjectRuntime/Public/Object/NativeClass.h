@@ -251,7 +251,9 @@ constexpr TypeId ObjectTypeIdOf() noexcept {
 //   필드와 생성 함수표를 빌리고(R의 thunk는 Resolve<R>·construction.Get<R>의 IsNativeA 판정이라
 //   파생 객체에 맞다) R의 WorldOnly와 스키마 버전을 물려받으며 completeFieldLayout·
 //   parallelTraceSafe는 false, ancestorFieldLayout은 R의 completeFieldLayout이다(그래프 저장은 R의
-//   필드로 — 위 클래스 설명).
+//   필드로 — 위 클래스 설명). 스키마 버전이 R의 것이므로 클래스 마이그레이션도 R의
+//   `RuntimeTypeOps::migrate`를 등록이 물려준다(옛 버전 노드는 이 파생의 TypeId로 R의 migrate를
+//   부른다 — Docs/Design/Prefab/27-Pf7g0ClassMigrate.ko.md G3).
 // - GC Trace는 상속 사슬의 각 native 클래스가 직접 선언한
 //   `void Trace(TraceVisitor&) const noexcept`(접근 지정 무관)를 기반부터 차례로 부르고, 리플렉션
 //   조상이 있으면 그 생성 Trace에서 멈춘다. 사슬의 어느 native 클래스든 Trace라는 이름을 다른
