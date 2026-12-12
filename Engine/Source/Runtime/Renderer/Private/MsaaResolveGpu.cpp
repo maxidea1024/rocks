@@ -16,6 +16,7 @@ namespace {
 TraceScopeName MsaaResolveDepthPassName("Renderer.MsaaResolveDepth");
 TraceScopeName MsaaResolveColorPassName("Renderer.MsaaResolveColor");
 TraceScopeName MsaaUnpackPassName("Renderer.MsaaUnpack");
+TraceScopeName DepthToColorCopyPassName("Renderer.DepthToColorCopy");
 
 // 엔진 MSAA PS 하나의 퍼뮤테이션 둘을 찾는다.
 Result<void> FindMsaaEntries(ShaderSet& shaders, const shader::ShaderTypeName& type,
@@ -213,6 +214,17 @@ Result<void> OpenMsaaResolve(ShaderSet& shaders, MsaaResolveShaders& out) noexce
         return found;
     }
 
+    auto copyDepth = shaders.FindEntry(CopyDepthToColorPixelType.hash, shader::NoVertexInputType);
+    if (!copyDepth) {
+        Log::Error(LogRenderer,
+                   "Renderer depth copy needs CopyDepthToColorPixel in the engine shader set "
+                   "(recook the engine shaders): {Error}",
+                   ErrorCodeName(copyDepth.Error()));
+        return Result<void>::Failure(copyDepth.Error());
+    }
+
+    opened.copyDepthToColorPixel = copyDepth.Value();
+
     out = opened;
     return Result<void>::Success();
 }
@@ -323,6 +335,67 @@ Result<GraphTexture> AddMsaaUnpackPass(RenderGraph& graph, PipelineCache& cache,
     const uint32 texture = slot.Value();
     auto added = graph.AddFullscreenPass(
         MsaaUnpackPassName, GraphPassFlags::None, accesses, cache, request.Value(),
+        [=](GraphPassContext& pass) noexcept {
+            pass.Commands().SetTexture(graphics::ShaderStage::Pixel, texture, pass.Texture(source));
+        });
+    if (!added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return target;
+}
+
+Result<GraphTexture> AddDepthToColorCopyPass(RenderGraph& graph, PipelineCache& cache,
+                                             ShaderSet& shaders, const MsaaResolveShaders& opened,
+                                             GraphTexture source, IntVec2 size,
+                                             const char* name) noexcept {
+    const char* problem = nullptr;
+    if (size.x <= 0 || size.y <= 0) {
+        problem = "the source size is empty";
+    } else if (source.IsNull()) {
+        problem = "the source texture is missing";
+    } else if (opened.copyDepthToColorPixel == NoShaderSetEntry) {
+        problem = "the depth copy shader is not opened";
+    }
+
+    if (problem != nullptr) {
+        Log::Error(LogRenderer, "Renderer depth copy pass rejected: {Problem}",
+                   StringView(problem));
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto request = FullscreenPipelineRequest(shaders, opened.copyDepthToColorPixel,
+                                             graphics::PixelFormat::R32Float);
+    if (!request) {
+        return Result<GraphTexture>::Failure(request.Error());
+    }
+
+    auto slot = MsaaTextureSlot(shaders, opened.copyDepthToColorPixel, CopyDepthSourceName);
+    if (!slot) {
+        Log::Error(LogRenderer, "Renderer depth copy shader has no {Texture} texture",
+                   StringView(CopyDepthSourceName));
+        return Result<GraphTexture>::Failure(slot.Error());
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(size.x);
+    desc.height = static_cast<uint32>(size.y);
+    desc.format = graphics::PixelFormat::R32Float;
+    desc.usage = graphics::TextureUsage::RenderTarget;
+    auto target = graph.CreateTexture(desc, name);
+    if (!target) {
+        return target;
+    }
+
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(source, graphics::ResourceAccess::SrvGraphics);
+    GraphColorTarget color;
+    color.texture = target.Value();
+    color.load = GraphLoadAction::DontCare;
+    accesses.ColorTarget(color);
+    const uint32 texture = slot.Value();
+    auto added = graph.AddFullscreenPass(
+        DepthToColorCopyPassName, GraphPassFlags::None, accesses, cache, request.Value(),
         [=](GraphPassContext& pass) noexcept {
             pass.Commands().SetTexture(graphics::ShaderStage::Pixel, texture, pass.Texture(source));
         });

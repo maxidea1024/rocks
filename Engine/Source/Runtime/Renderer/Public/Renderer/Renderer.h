@@ -189,7 +189,8 @@ struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
           materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
-          distortionBatches(allocator), lights(allocator), lightGrid(allocator) {
+          distortionBatches(allocator), waterBatches(allocator), lights(allocator),
+          lightGrid(allocator) {
     }
 
     RenderView view;
@@ -225,6 +226,8 @@ struct RenderViewResult {
     Array<InstanceBatch> translucentBatches;
     // 굴절 누적 묶음(28.4절 RS5c — 투명과 같은 규칙)이다.
     Array<InstanceBatch> distortionBatches;
+    // 물 batch(32.13절 RS9d3a — 안개 뒤·반투명 앞의 물 pass, 투명과 같은 거리 정렬)다.
+    Array<InstanceBatch> waterBatches;
     // 반사 capture face view인가와 그 job 번호·face다(30.3절 RS7b2 — packet view 뒤에 붙는다.
     // 후처리· 이력·출력이 없고 장면 색을 capture cube로 옮긴다).
     bool reflectionCapture = false;

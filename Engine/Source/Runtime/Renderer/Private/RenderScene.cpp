@@ -520,6 +520,18 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
             continue;
         }
 
+        // 물 section(32.13절 RS9d3a)은 물 항목과 그림자 항목이다(UE SingleLayerWaterPass — depth
+        // prepass·velocity·base pass에 오지 않는다).
+        if (SingleLayerWaterPassNeeded(material->traits)) {
+            (void)sections.items.TryPushBack(
+                DrawItemKey{MeshPass::SingleLayerWater, mesh_[row], cull, id, section});
+            (void)sections.items.TryPushBack(
+                ShadowDepthMaterialNeeded(material->traits)
+                    ? DrawItemKey{MeshPass::ShadowMaterial, mesh_[row], cull, id, section}
+                    : DrawItemKey{MeshPass::ShadowDepth, mesh_[row], cull, {}, section});
+            continue;
+        }
+
         const bool materialDepth = DepthPassVertexNeeded(material->traits);
         sections.occlusionExempt = sections.occlusionExempt || material->traits.usesWpo;
         const RenderMeshId mesh = mesh_[row];

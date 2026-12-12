@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialSchema/MaterialContextValue.h>
@@ -247,6 +248,32 @@ TEST(MaterialSurface_ThinTranslucentRules) {
     for (const MaterialTraitsDesc& traits : broken) {
         MaterialTranslation out(env.allocator);
         REQUIRE(translate(traits, out));
+        CHECK(!out.succeeded);
+        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::ShadingModelRule, OutputNodeId));
+    }
+}
+
+// SingleLayerWater 규칙(Renderer 32.13절 RS9d3a — UE MaterialShared.cpp:6433–6448): 불투명·Masked는
+// 통과하고 투명 블렌드는 출력 노드 위치의 오류 하나다.
+TEST(MaterialSurface_SingleLayerWaterRules) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto translate = [&](BlendMode blend, MaterialTranslation& out) noexcept {
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, ShadingModelPreset::SingleLayerWater);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        return Translate(fixture, Traits(blend), out).IsOk();
+    };
+
+    for (BlendMode blend : {BlendMode::Opaque, BlendMode::Masked}) {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(blend, out));
+        CHECK(out.succeeded && CountErrors(out) == 0);
+    }
+
+    for (BlendMode blend : {BlendMode::Translucent, BlendMode::Additive}) {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(blend, out));
         CHECK(!out.succeeded);
         CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::ShadingModelRule, OutputNodeId));
     }

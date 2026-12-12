@@ -113,6 +113,41 @@ ThinTranslucentExpected ExpectedThinTranslucent(const ReferenceSurface& surface,
 rocks::Vec3d ThinTranslucentResult(const ThinTranslucentExpected& expected,
                                    const rocks::Vec3d& background) noexcept;
 
+// 장면 M(32.13절 RS9d3a — SingleLayerWater, TestContent) 큐브 순서다: 불투명 배경 둘(장면 L과 같은
+// 자리 — 배경만 한 번 더 그려 물 없는 장면 색·위치를 얻는다), M_Water 큐브 둘. 머티리얼 값은 아래
+// 상수다(specular 0.5 — IOR 1.5).
+inline constexpr rocks::uint32 WaterCubeBackdropCount = 2;
+inline constexpr rocks::uint32 WaterCubeCount = 4;
+inline constexpr double WaterCubeBaseColor[3] = {0.1, 0.2, 0.3};
+inline constexpr double WaterCubeRoughness = 0.1;
+// 물 위 머티리얼 coverage(머티리얼 Opacity — UE BaseMaterialCoverageOverWater)다.
+inline constexpr double WaterCubeCoverage = 0.2;
+inline constexpr double WaterCubeScattering[3] = {0.002, 0.004, 0.005};
+inline constexpr double WaterCubeAbsorption[3] = {0.005, 0.002, 0.001};
+inline constexpr double WaterCubePhaseG = 0.3;
+inline constexpr double WaterCubeColorScale[3] = {0.8, 0.9, 1.0};
+
+// 물 부피 조명 CPU 입력이다(셰이더 WaterVolumeInputs와 같은 뜻 — 32.13.1절 5항).
+struct WaterVolumeExpectedInputs {
+    rocks::Vec3d normal;
+    rocks::Vec3d toCamera;
+    // 물 표면·뒤 장면의 translated z와 view 깊이다.
+    double waterZ = 0.0;
+    double waterDepth = 0.0;
+    double behindDepth = 0.0;
+    // 뒤 장면 색(× preExposure — 배경만 그린 readback)과 preExposure다.
+    rocks::Vec3d behindColor;
+    double preExposure = 1.0;
+    rocks::Vec3d sunIlluminance;
+    rocks::Vec3d sunDirection;
+    rocks::Vec3d ambientIlluminance;
+    rocks::Vec3d envBrdf;
+};
+
+// UE EvaluateWaterVolumeLighting(굴절 offset 0, bilateral 무게 1 — 내부 픽셀)의 휘도다(preExposure
+// 전).
+rocks::Vec3d ExpectedWaterVolume(const WaterVolumeExpectedInputs& inputs) noexcept;
+
 // 장면 K(32.11절 RS9c — Hair, TestContent) 큐브 순서다: M_Hair·M_HairRough. 둘 다 base color
 // HairCubeBaseColor, Backlit HairCubeBacklit이고 normal 입력(hair tangent — tangent 공간, 정규화
 // 전)·Scatter·roughness가 다르다. Deferred view는 장면 G와 같다(Hair는 profile 모델이 아니다).
@@ -201,6 +236,8 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     Hair = 4,
     // 장면 L(ThinCube* — 32.12절 RS9d2).
     ThinTranslucent = 5,
+    // 장면 M(WaterCube* — 32.13절 RS9d3a).
+    Water = 6,
 };
 
 // 큐브의 표면 값이다(원본 .rmaterial 상수 — 셰이더 ApplyShadingModelSurfaceRules 뒤와 같다).
@@ -515,6 +552,11 @@ void CheckHairScene(const char* label, const ShadingModelSceneReadback& run,
 void CheckThinTranslucentScene(const char* label, const ShadingModelSceneReadback& backdrop,
                                const ShadingModelSceneReadback& run,
                                ShadingModelSceneCheck check) noexcept;
+
+// 장면 M Deferred view sky 프레임 GBuffer A·B·C가 CPU 인코딩(모델 SingleLayerWater)과 ±1인가를
+// 대조한다.
+void CheckWaterGBuffer(const char* label, const ShadingModelSceneReadback& run,
+                       ShadingModelSceneCheck check) noexcept;
 
 // 장면 I(32.6.12절 RS9b1b4b) 직접광 프레임과 atlas를 대조한다: GBuffer D(r = 렌더러 표의 행/255 —
 // profile 없음은 행 0, a = opacity)가 CPU EncodeGBuffer(ApplyShadingModelSurfaceRules(...))와 bit,

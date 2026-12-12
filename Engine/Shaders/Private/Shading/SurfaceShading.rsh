@@ -75,7 +75,7 @@ bool IsShadingModelSupported(uint shadingModel) {
            shadingModel == ShadingModelSubsurface || shadingModel == ShadingModelClearCoat ||
            shadingModel == ShadingModelSubsurfaceProfile || shadingModel == ShadingModelTwoSidedFoliage ||
            shadingModel == ShadingModelCloth || shadingModel == ShadingModelEye || shadingModel == ShadingModelHair ||
-           shadingModel == ShadingModelThinTranslucent;
+           shadingModel == ShadingModelThinTranslucent || shadingModel == ShadingModelSingleLayerWater;
 }
 
 // GBuffer에 담기는 값의 범위로 표면을 맞춘다(UE SetGBufferForShadingModel의 saturate·자름 — 두 경로가 같은 값을

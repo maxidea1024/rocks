@@ -85,7 +85,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 83);
+    REQUIRE(types.Size() == 86);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -476,9 +476,13 @@ TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* translucentPixel = FindType("TranslucentPixel");
     const shader::ShaderTypeDesc* distortionVertex = FindType("DistortionVertex");
     const shader::ShaderTypeDesc* distortionPixel = FindType("DistortionPixel");
+    const shader::ShaderTypeDesc* waterVertex = FindType("SingleLayerWaterVertex");
+    const shader::ShaderTypeDesc* waterForwardPixel = FindType("SingleLayerWaterForwardPixel");
+    const shader::ShaderTypeDesc* waterGBufferPixel = FindType("SingleLayerWaterGBufferPixel");
     REQUIRE(depthVertex && depthPixel && forwardVertex && forwardPixel && gbufferVertex &&
             gbufferPixel && shadowVertex && shadowPixel && translucentVertex && translucentPixel &&
-            distortionVertex && distortionPixel);
+            distortionVertex && distortionPixel && waterVertex && waterForwardPixel &&
+            waterGBufferPixel);
 
     const shader::ShaderFormatFacts formats[] = {
         FormatFacts("D3D12_SM6"), FormatFacts("D3D11_SM5"), FormatFacts("VULKAN_SM5"),
@@ -488,8 +492,9 @@ TEST(RendererShaders_MaterialFilterTable) {
     const BlendMode blends[] = {BlendMode::Opaque, BlendMode::Masked, BlendMode::Translucent,
                                 BlendMode::Additive};
     // RS1d(24.5절)부터 Unlit·DefaultLit, RS9a1(32.3절)부터 GBuffer D 모델(RS9b5a Eye·RS9c
-    // Hair까지)을 지원한다 — SingleLayerWater가 섞이면 지원하지 않는다. GBuffer D 모델은 MRT 4
-    // 형식(GLES)에서 GBuffer 타입을 컴파일하지 않는다.
+    // Hair까지), RS9d3a(32.13절)부터 SingleLayerWater를 지원한다. 단일 모델 SingleLayerWater는 물
+    // pass 타입만 갖는다(섞인 집합은 머티리얼 규칙이 막고 렌더러는 불투명으로 본다). GBuffer D
+    // 모델은 MRT 4 형식(GLES)에서 GBuffer 타입을 컴파일하지 않는다.
     const uint32 shadingModels[] = {0u,
                                     Bit(ShadingModel::Unlit),
                                     Bit(ShadingModel::DefaultLit),
@@ -505,9 +510,10 @@ TEST(RendererShaders_MaterialFilterTable) {
     const uint32 supportedModels = Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit) |
                                    Bit(ShadingModel::Subsurface) | Bit(ShadingModel::ClearCoat) |
                                    Bit(ShadingModel::TwoSidedFoliage) | Bit(ShadingModel::Cloth) |
-                                   Bit(ShadingModel::Hair);
+                                   Bit(ShadingModel::Hair) | Bit(ShadingModel::SingleLayerWater);
     const uint32 customDataModels =
-        supportedModels & ~(Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit));
+        supportedModels & ~(Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit) |
+                            Bit(ShadingModel::SingleLayerWater));
     const MaterialCapabilityTier tiers[] = {
         MaterialCapabilityTier::Mobile, MaterialCapabilityTier::Sm5, MaterialCapabilityTier::Sm6};
     const uint64 staticMesh = render::StaticMeshVertexInputName.hash;
@@ -542,15 +548,26 @@ TEST(RendererShaders_MaterialFilterTable) {
                                 models != 0 && (models & ~supportedModels) == 0 &&
                                 static_cast<uint8>(formatTier) >= static_cast<uint8>(tier);
                             const bool defaultMaterial = traits.engineDefaultMaterial;
-                            const bool opaque = supported && (defaultMaterial || !translucent);
+                            // 물 머티리얼(32.13절 RS9d3a — 불투명·Masked, 단일
+                            // SingleLayerWater)이다.
+                            const bool water = supported && !translucent &&
+                                               models == Bit(ShadingModel::SingleLayerWater);
+                            const bool opaque =
+                                supported && (defaultMaterial || (!translucent && !water));
                             const bool expectDepthVertex =
-                                supported && (defaultMaterial ||
-                                              (!translucent && (traits.usesWpo || traits.usesPdo ||
-                                                                traits.usesOpacityMask)));
-                            const bool expectDepthPixel =
                                 supported &&
                                 (defaultMaterial ||
-                                 (!translucent && (traits.usesOpacityMask || traits.usesPdo)));
+                                 (!translucent && !water &&
+                                  (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask)));
+                            const bool expectDepthPixel =
+                                supported &&
+                                (defaultMaterial || (!translucent && !water &&
+                                                     (traits.usesOpacityMask || traits.usesPdo)));
+                            for (const shader::ShaderTypeDesc* waterType :
+                                 {waterVertex, waterForwardPixel, waterGBufferPixel}) {
+                                CHECK(waterType->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                       facts) == water);
+                            }
 
                             material::MaterialShaderTraitsFixed fixed;
                             usize consumed = 0;

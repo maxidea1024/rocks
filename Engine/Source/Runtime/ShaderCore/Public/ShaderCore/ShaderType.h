@@ -63,9 +63,10 @@ enum ShaderTypeFlagBits : uint32 {
     ShaderTypeVertexInputAxis = 1u << 1,
     // 타입 전체가 개발 전용이다(7.2절 12항 — PS 진단 버퍼).
     ShaderTypeDevelopmentOnly = 1u << 2,
-    // 머티리얼 타입이 한 영역(예: DeferredDecal) 전용이라 엔진 기본 머티리얼이 컴파일하지
-    // 않는다(엔진 기본 머티리얼 완결 검사가 뺀다 — Renderer 30.5절 개정 136, UE도 영역마다 기본
-    // 머티리얼이 따로다).
+    // 머티리얼 타입이 한 영역(예: DeferredDecal) 또는 한 shading model(SingleLayerWater — Renderer
+    // 32.13절 RS9d3a) 전용이라 엔진 기본 머티리얼이 컴파일하지 않는다(엔진 기본 머티리얼 완결
+    // 검사가 뺀다 — Renderer 30.5절 개정 136, UE도 영역마다 기본 머티리얼이 따로고 물 pass는 물
+    // 머티리얼만 컴파일한다).
     ShaderTypeDomainSpecific = 1u << 3
 };
 

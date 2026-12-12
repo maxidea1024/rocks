@@ -754,9 +754,9 @@ private:
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              translucent(allocator), distortion(allocator), decalGBuffer(allocator),
-              decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
-              textures(allocator) {
+              translucent(allocator), distortion(allocator), water(allocator),
+              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
+              decalEmissive(allocator), decalAmbientOcclusion(allocator), textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -782,6 +782,12 @@ private:
         // 굴절 누적 pass(28.4절 — 굴절 머티리얼)다.
         MaterialPassShaders distortion;
         bool hasDistortion = false;
+        // 물 pass(32.13절 RS9d3a — SingleLayerWater 머티리얼은 이것과 그림자만 있다): water는
+        // Forward+ view(Project 라이브러리 경로에 ForwardPlus가 있을 때), waterGBuffer는 Deferred
+        // view다.
+        MaterialPassShaders water;
+        MaterialPassShaders waterGBuffer;
+        bool hasWater = false;
         // decal PS 넷(30.5절 RS7d2 — DeferredDecal 영역만, 쿠킹 경로와 desc stage에 있는 것만
         // 연다)과 Decal 상수 지도(DecalPassIndex 순)다.
         MaterialPassShaders decalGBuffer;
@@ -1047,6 +1053,8 @@ private:
     // Forward+ view에서 GBuffer scene texture를 읽는 투명 머티리얼을 알렸는가(28.7.1절 RS5f2a —
     // 검정 해독 값, Warning 한 번)다.
     bool forwardGBufferReadsReported_ = false;
+    // MSAA view의 물을 아직 그리지 않는다는 Error를 냈는가(32.13절 RS9d3 후속 — 한 번)다.
+    bool waterMsaaReported_ = false;
     // Deferred view에서 DBuffer 조회를 쓰는 불투명 머티리얼을 알렸는가(28.7.2절 RS5f2b — Deferred
     // view에는 DBuffer가 없어 (0, 0, 0, 1), Warning 한 번)다.
     bool deferredDBufferLookupReported_ = false;

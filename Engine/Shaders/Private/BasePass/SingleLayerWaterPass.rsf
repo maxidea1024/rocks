@@ -1,0 +1,115 @@
+// 물 pass다(머티리얼 셰이더 타입 SingleLayerWaterVertex·SingleLayerWaterForwardPixel·
+// SingleLayerWaterGBufferPixel — Docs/Design/Renderer 32.13절 RS9d3a, UE BasePassPixelShader.usf의
+// MATERIAL_SHADINGMODEL_SINGLELAYERWATER 갈래). 두 경로 모두 안개 뒤·반투명 앞에 물 머티리얼만 그리고 깊이를
+// 쓴다. 머티리얼 확산(직접 + sky SH)은 coverage(Opacity)를 곱하고, 직접광 반사와 emissive를 더하고, 물 부피
+// 조명(Shading/SingleLayerWater.rsh)을 더한다. Forward+는 반사(IBL)도 더하고, Deferred는 GBuffer A·B·C를 쓰고
+// 반사는 합성 pass(RS9d3c)가 더한다. 물 없는 장면은 scene 공급 칸(sceneDepth·sceneColorCopy)이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+#define MATERIAL_SUPPLY_SCENE 1
+// 물 EnvBRDF는 PreintegratedGF 표다(UE BasePassPixelShader.usf:46 — SingleLayerWater는 표를 묶는다).
+#define SKY_LIGHTING_PREINTEGRATED_GF forwardLight_preintegratedGf
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Lighting/ForwardLighting.rsh"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Shading/AmbientOcclusion.rsh"
+#include "/Engine/Private/Shading/SingleLayerWater.rsh"
+
+VertexInputVaryings SingleLayerWaterVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+struct WaterShadedSurface {
+    // 장면 색(휘도 — preExposure 전, 반사 없음)과 sky 반사 몫이다.
+    float3 color;
+    float3 skySpecular;
+    SurfaceAttributes surface;
+};
+
+// 주 directional 광원(forward 광원 목록 첫 directional — UE View.DirectionalLightColor·Direction)이다.
+void WaterMainDirectionalLight(MaterialInputs inputs, SurfaceAttributes surface, out float3 illuminance,
+                               out float3 direction, out float shadow) {
+    illuminance = float3(0.0, 0.0, 0.0);
+    direction = float3(0.0, 0.0, 1.0);
+    shadow = 1.0;
+    if (forwardLightCounts.x > 0u) {
+        const ForwardLight light = LoadForwardLight(0u);
+        const float3 P = inputs.translatedWorldPosition;
+        const float3 N = inputs.pixelNormal;
+        const float viewDepth = mul(float4(P, 1.0), translatedWorldToView).z;
+        const ForwardProfileTransmission transmission =
+            ForwardSubsurfaceProfileTransmission(MakeShadingParameters(surface), P, N);
+        illuminance = light.color;
+        direction = light.direction;
+        shadow = ForwardLightShadow(light, P, N, viewDepth, saturate(dot(N, light.direction)), 0.0, transmission,
+                                    false)
+                     .x;
+    }
+}
+
+WaterShadedSurface ShadeWater(MaterialInputs inputs) {
+    MeshPassClipMask(inputs);
+    SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    // 물 위 머티리얼 coverage(UE BaseMaterialCoverageOverWater = Opacity — 고전 경로는 lit 모델의 Opacity를
+    // 불투명이어도 컴파일한다, Material.cpp:253)다. 불투명 머티리얼의 Opacity 진입점은 비활성이라 표면
+    // opacity 칸을 읽는다.
+    const float coverage = saturate(surface.opacity);
+    const LightingSplit direct = ForwardDirectLightingSplit(inputs, surface);
+    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0);
+    const ShadingParameters shading = MakeShadingParameters(surface);
+    const float3 N = inputs.pixelNormal;
+    const float3 V = inputs.cameraVector;
+    WaterVolumeInputs water;
+    water.position = inputs.translatedWorldPosition;
+    water.normal = N;
+    water.cameraVector = V;
+    water.waterDepth = mul(float4(inputs.translatedWorldPosition, 1.0), translatedWorldToView).z;
+    water.svPosition = inputs.svPosition;
+    water.specular = saturate(surface.specular);
+    EvaluateMaterialSingleLayerWater(inputs, water.scattering, water.absorption, water.phaseG,
+                                     water.colorScaleBehindWater);
+    WaterMainDirectionalLight(inputs, surface, water.sunIlluminance, water.sunDirection, water.sunShadow);
+    // UE WaterDiffuseIndirectIlluminance = sky SH 확산 휘도 × π다.
+    water.ambientIlluminance = SkyLightingPresent() ? SkyLightingShDiffuse(N) * skyLightColor.rgb * Pi
+                                                    : float3(0.0, 0.0, 0.0);
+    water.envBrdf = SkyLightingEnvBrdf(shading.f0, shading.roughness, max(0.0, dot(N, V)));
+    water.waterVisibility = 1.0 - coverage;
+    WaterShadedSurface result;
+    result.surface = surface;
+    result.color = (direct.diffuse + sky.diffuse) * coverage + direct.specular + surface.emissive +
+                   EvaluateWaterVolumeLighting(water);
+    result.skySpecular = sky.specular;
+    return result;
+}
+
+void SingleLayerWaterForwardPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+                                  out float4 sceneColor : SV_Target0) {
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    const WaterShadedSurface shaded = ShadeWater(inputs);
+    // forward 렌더러는 물 pass가 반사(IBL)를 더한다(UE BasePassPixelShader.usf:1498 — !SLW || FORWARD_SHADING).
+    sceneColor = float4((shaded.color + shaded.skySpecular) * preExposure, 0.0);
+}
+
+void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+                                  out float4 sceneColor : SV_Target0, out float4 gbufferA : SV_Target1,
+                                  out float4 gbufferB : SV_Target2, out float4 gbufferC : SV_Target3) {
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    const WaterShadedSurface shaded = ShadeWater(inputs);
+    sceneColor = float4(shaded.color * preExposure, 0.0);
+    const SurfaceAttributes surface = shaded.surface;
+    GBufferData data;
+    data.normal = inputs.pixelNormal;
+    data.baseColor = surface.baseColor;
+    data.metallic = GBufferStoredMetallic(surface);
+    data.specular = GBufferStoredSpecular(surface);
+    data.roughness = surface.roughness;
+    data.ambientOcclusion = GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
+    data.shadingModel = surface.shadingModel;
+    data.perObjectData = 0.0;
+    data.customData = float4(0.0, 0.0, 0.0, 0.0);
+    const GBufferTargets targets = EncodeGBuffer(data);
+    gbufferA = targets.a;
+    gbufferB = targets.b;
+    gbufferC = targets.c;
+}

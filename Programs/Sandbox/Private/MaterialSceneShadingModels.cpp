@@ -177,6 +177,13 @@ constexpr double ThinDielectricF0Scale = 0.08;
 constexpr double ThinF90Scale = 50.0;
 constexpr double ThinBackdropVisible = 0.05;
 constexpr uint32 ThinBackdropMinimumPixels = 200;
+// 장면 M(32.13절 RS9d3a): UE 물 상수(셰이더 SingleLayerWater.rsh와 같다).
+constexpr double WaterDielectricF0Scale = 0.08;
+constexpr double WaterMaxF0 = 0.99;
+constexpr double WaterColorScaleFade = 0.02;
+constexpr double WaterExtinctionFloor = 1.0e-5;
+constexpr double WaterSchlickK1 = 1.55;
+constexpr double WaterSchlickK3 = 0.55;
 constexpr uint32 MinimumGrazingPixels = 10;
 constexpr uint32 MinimumCubeGrazingPixels = 3;
 constexpr uint32 MinimumBackPixels = 50;
@@ -1032,6 +1039,20 @@ ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
         return surface;
     }
 
+    if (run.kind == ShadingModelSceneKind::Water) {
+        // 물 큐브(32.13절 RS9d3a)다. BxDF는 DefaultLit이라 CPU 조명은 DefaultLit 표면이고 opacity는
+        // 물 위 coverage다. 배경 큐브는 대조하지 않는다.
+        ReferenceSurface surface;
+        if (cube >= WaterCubeBackdropCount) {
+            surface.baseColor =
+                Vec3d(WaterCubeBaseColor[0], WaterCubeBaseColor[1], WaterCubeBaseColor[2]);
+            surface.roughness = WaterCubeRoughness;
+            surface.opacity = WaterCubeCoverage;
+        }
+
+        return surface;
+    }
+
     if (run.kind == ShadingModelSceneKind::ThinTranslucent) {
         // ThinTranslucent 큐브(32.12절 RS9d2)다. BxDF는 DefaultLit이라 CPU 조명은 DefaultLit
         // 표면이다. 배경 큐브는 대조하지 않는다(배경 색은 GPU readback).
@@ -1129,6 +1150,8 @@ uint32 ShadingModelSceneCubeCount(const ShadingModelSceneReadback& run) noexcept
         return HairCubeCount;
     case ShadingModelSceneKind::ThinTranslucent:
         return ThinCubeCount;
+    case ShadingModelSceneKind::Water:
+        return WaterCubeCount;
     default:
         return ShadingModelCubeCount;
     }
@@ -1160,6 +1183,8 @@ const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept
         return "scene K";
     case ShadingModelSceneKind::ThinTranslucent:
         return "scene L";
+    case ShadingModelSceneKind::Water:
+        return "scene M";
     default:
         return "scene G";
     }
@@ -1451,6 +1476,122 @@ void CheckThinTranslucentScene(const char* label, const ShadingModelSceneReadbac
           "scene L Forward+ ThinTranslucent matches the CPU add and transmittance");
     check(mismatches[1] == 0,
           "scene L Deferred ThinTranslucent matches the CPU add and transmittance");
+}
+
+Vec3d ExpectedWaterVolume(const WaterVolumeExpectedInputs& inputs) noexcept {
+    // UE SingleLayerWaterShading.ush:96–239(FULL 품질, 물 위 카메라, WaterVisibility = 1 −
+    // coverage).
+    const double specular = 0.5;
+    const double f0 = WaterDielectricF0Scale * specular;
+    const double ior = 2.0 / (1.0 - platform::PlatformMath::Sqrt(math::Min(f0, WaterMaxF0))) - 1.0;
+    const double volumeDepth = math::Max(0.0, inputs.behindDepth - inputs.waterDepth);
+    const double colorFade = math::Clamp(volumeDepth * WaterColorScaleFade, 0.0, 1.0);
+    const double eta = 1.0 / ior;
+    const double cosI = Dot(inputs.toCamera, inputs.normal);
+    const double cosT2 = 1.0 - eta * eta * (1.0 - cosI * cosI);
+    double sunPhase = 0.0;
+    if (cosT2 >= 0.0) {
+        const double cosT = -(cosI >= 0.0 ? 1.0 : -1.0) * platform::PlatformMath::Sqrt(cosT2);
+        const Vec3d ray = inputs.normal * (eta * cosI + cosT) - inputs.toCamera * eta;
+        const double g = WaterCubePhaseG;
+        const double k = WaterSchlickK1 * g - WaterSchlickK3 * g * g * g;
+        const double factor = 1.0 + k * Dot(inputs.sunDirection * -1.0, ray);
+        sunPhase = (1.0 - k * k) / (4.0 * math::Pi<double> * factor * factor);
+    }
+
+    const double behindZ = inputs.waterZ * (inputs.behindDepth / inputs.waterDepth);
+    const double distanceToTop = math::Max(0.0, inputs.waterZ - behindZ);
+    const double isotropic = 1.0 / (4.0 * math::Pi<double>);
+    const double visibility = 1.0 - WaterCubeCoverage;
+    double result[3] = {};
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const double scattering = WaterCubeScattering[channel];
+        const double extinction = scattering + WaterCubeAbsorption[channel];
+        const double meanToLight = platform::PlatformMath::Exp(-distanceToTop * extinction);
+        const double behind = inputs.behindColor[channel] * meanToLight / inputs.preExposure;
+        const double transmittance = platform::PlatformMath::Exp(-extinction * volumeDepth);
+        const double incoming = isotropic * inputs.ambientIlluminance[channel] +
+                                sunPhase * inputs.sunIlluminance[channel];
+        const double amount = math::Clamp(scattering * (1.0 - transmittance) /
+                                              math::Max(extinction, WaterExtinctionFloor),
+                                          0.0, 1.0);
+        const double scattered = incoming * amount * (1.0 - inputs.envBrdf[channel]);
+        const double colorScale = 1.0 + (WaterCubeColorScale[channel] - 1.0) * colorFade;
+        result[channel] = visibility * (scattered + transmittance * behind * colorScale);
+    }
+
+    return Vec3d(result[0], result[1], result[2]);
+}
+
+void CheckWaterGBuffer(const char* label, const ShadingModelSceneReadback& run,
+                       ShadingModelSceneCheck check) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const bool ready = run.present && run.pixels.Size() == pixelCount &&
+                       run.indirectGbufferA.Size() == pixelCount * 4 &&
+                       run.indirectGbufferB.Size() == pixelCount * 4 &&
+                       run.indirectGbufferC.Size() == pixelCount * 4;
+    check(ready, "scene M Deferred GBuffer reads back");
+    if (!ready) {
+        return;
+    }
+
+    uint32 compared = 0;
+    uint32 mismatches = 0;
+    for (int32 y = 0; y < run.size.y; ++y) {
+        for (int32 x = 0; x < run.size.x; ++x) {
+            if (!Interior(run.pixels, run.size, x, y)) {
+                continue;
+            }
+
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            const uint32 cube = pixel.id / 8;
+            if (cube < WaterCubeBackdropCount || cube >= WaterCubeCount) {
+                continue;
+            }
+
+            ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            surface.shadingModel = ShadingModel::SingleLayerWater;
+            const render::GBufferTexels texels =
+                render::EncodeGBuffer(EncodedSurface(surface, pixel.normal), {});
+            // A는 RGB10A2(10-bit 칸 ±1 — 법선 팔면체·per-object), B·C는 8-bit(±1)다.
+            uint32 storedA = 0;
+            platform::MemoryCopy(&storedA, run.indirectGbufferA.Data() + index * 4, 4);
+            const uint8* storedB = run.indirectGbufferB.Data() + index * 4;
+            const uint8* storedC = run.indirectGbufferC.Data() + index * 4;
+            bool same = true;
+            for (uint32 field = 0; field < 4; ++field) {
+                const uint32 shift = field * 10;
+                const uint32 mask = field == 3 ? 0x3u : 0x3FFu;
+                same = same && math::Abs(static_cast<int32>((storedA >> shift) & mask) -
+                                         static_cast<int32>((texels.a >> shift) & mask)) <=
+                                   CustomDataByteTolerance;
+            }
+
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                same = same &&
+                       math::Abs(static_cast<int32>(storedB[channel]) - texels.b[channel]) <=
+                           CustomDataByteTolerance &&
+                       math::Abs(static_cast<int32>(storedC[channel]) - texels.c[channel]) <=
+                           CustomDataByteTolerance;
+            }
+
+            ++compared;
+            if (!same && mismatches++ < PrintedMismatches) {
+                printf("    %s scene M GBuffer (%d, %d) cube %u A 0x%08x B (%u, %u, %u, %u) C (%u, "
+                       "%u, "
+                       "%u, %u), expected A 0x%08x B (%u, %u, %u, %u) C (%u, %u, %u, %u)\n",
+                       label, x, y, cube, storedA, storedB[0], storedB[1], storedB[2], storedB[3],
+                       storedC[0], storedC[1], storedC[2], storedC[3], texels.a, texels.b[0],
+                       texels.b[1], texels.b[2], texels.b[3], texels.c[0], texels.c[1], texels.c[2],
+                       texels.c[3]);
+            }
+        }
+    }
+
+    printf("    %s scene M GBuffer: compared %u, mismatches %u\n", label, compared, mismatches);
+    check(compared >= MinimumCubePixels && mismatches == 0,
+          "scene M Deferred GBuffer A, B and C match the CPU SingleLayerWater encoding");
 }
 
 Vec3d ShadingModelPixelNormal(const ShadingModelSceneReadback& run,

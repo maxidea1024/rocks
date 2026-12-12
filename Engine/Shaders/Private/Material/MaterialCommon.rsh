@@ -233,6 +233,32 @@ void EvaluateMaterialThinTranslucent(in MaterialInputs c, out float3 transmittan
 #endif
 }
 
+// SingleLayerWater 출력(Renderer 32.13절 RS9d3a — UE GetSingleLayerWaterMaterialOutput0–3)이다: 산란·흡수
+// 계수, 위상 g, 물 뒤 색 배율. 출력이 없으면 출력 표 기본값(0, 0, 0, 1)이다.
+void EvaluateMaterialSingleLayerWater(in MaterialInputs c, out float3 scattering, out float3 absorption,
+                                      out float phaseG, out float3 colorScaleBehindWater) {
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_SINGLELAYERWATERMATERIALOUTPUT0)
+    scattering = EvaluateMaterialCustomOutput_SingleLayerWaterMaterialOutput0(c).xyz;
+#else
+    scattering = float3(0.0, 0.0, 0.0);
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_SINGLELAYERWATERMATERIALOUTPUT1)
+    absorption = EvaluateMaterialCustomOutput_SingleLayerWaterMaterialOutput1(c).xyz;
+#else
+    absorption = float3(0.0, 0.0, 0.0);
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_SINGLELAYERWATERMATERIALOUTPUT2)
+    phaseG = EvaluateMaterialCustomOutput_SingleLayerWaterMaterialOutput2(c).x;
+#else
+    phaseG = 0.0;
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_SINGLELAYERWATERMATERIALOUTPUT3)
+    colorScaleBehindWater = EvaluateMaterialCustomOutput_SingleLayerWaterMaterialOutput3(c).xyz;
+#else
+    colorScaleBehindWater = float3(1.0, 1.0, 1.0);
+#endif
+}
+
 float3 EvaluateMaterialClearCoatBottomNormal(in MaterialInputs c) {
 #if defined(MATERIAL_HAS_CUSTOM_OUTPUT_CLEARCOATBOTTOMNORMAL0)
     const float3 normal = EvaluateMaterialCustomOutput_ClearCoatBottomNormal0(c).xyz;

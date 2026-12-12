@@ -869,6 +869,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.baseBatches.Clear();
     result.translucentBatches.Clear();
     result.distortionBatches.Clear();
+    result.waterBatches.Clear();
     // 위치 전용 depth·머티리얼 depth·base pass 묶음이다(23.5절 — prepass를 그릴지는 GPU 쪽이
     // 정한다).
     struct PassBatches {
@@ -928,6 +929,16 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     skipped += distortion.Value();
+    // 물(32.13절 RS9d3a)도 같은 규칙이다(깊이를 쓰지만 겹침이 드물어 정렬은 결과를 바꾸지 않는다).
+    auto water = AppendTranslucentBatches(scene, gpuScene, result.visibleRows.View(),
+                                          MeshPass::SingleLayerWater, result.view.cameraLocation,
+                                          maxInstanceIndices_, *allocator_, instanceIndices_,
+                                          result.waterBatches, &instanceCandidates_);
+    if (!water) {
+        return Result<void>::Failure(water.Error());
+    }
+
+    skipped += water.Value();
     return Result<void>::Success();
 }
 

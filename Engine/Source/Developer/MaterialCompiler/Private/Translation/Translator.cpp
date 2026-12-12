@@ -2199,6 +2199,12 @@ Result<void> Translator::Run() noexcept {
         }
     }
 
+    if ((shadingModels_ & (1u << static_cast<uint32>(ShadingModel::SingleLayerWater))) != 0) {
+        if (auto checked = CheckSingleLayerWaterRules(); !checked) {
+            return checked;
+        }
+    }
+
     if (auto budget = CheckInterpolantBudget(); !budget) {
         return budget;
     }
@@ -2208,6 +2214,32 @@ Result<void> Translator::Run() noexcept {
     }
 
     out_.succeeded = true;
+    return Result<void>::Success();
+}
+
+Result<void> Translator::CheckSingleLayerWaterRules() noexcept {
+    // UE MaterialShared.cpp:6433–6448의 오류 가운데 둘이다(Renderer 32.13절 RS9d3a). 출력 노드
+    // 규칙은 ThinTranslucent와 같은 이유로 두지 않는다(Rocks preset이 물 핀을 가진다).
+    const MaterialTraitsDesc& traits = input_.traits;
+    const auto fail = [this](const char* message) noexcept {
+        return Report(nodegraph::GraphDiagnosticSeverity::Error,
+                      MaterialDiagnosticCode::ShadingModelRule, outputNode_->id, Name(), message);
+    };
+    if (traits.blendMode != BlendMode::Opaque && traits.blendMode != BlendMode::Masked) {
+        if (auto reported = fail("SingleLayerWater materials must be opaque or masked");
+            !reported) {
+            return reported;
+        }
+    }
+
+    if (shadingModels_ != (1u << static_cast<uint32>(ShadingModel::SingleLayerWater))) {
+        if (auto reported = fail("SingleLayerWater materials cannot be combined with other shading "
+                                 "models");
+            !reported) {
+            return reported;
+        }
+    }
+
     return Result<void>::Success();
 }
 
