@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::BlackboardComponent::defaultBlackboardAsset_",
+      "id": "26f8419cbc1d44479a49cffae47a7a16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BlackboardData::keys",
       "id": "83bc953aba164a2980acd7b7980cdf0e",
       "aliases": [],
@@ -138,6 +145,13 @@
       "kind": "field",
       "name": "rocks::BlackboardKeyType::stringDefault",
       "id": "c1b4bb545929437abbdb4f1bfb3e06ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BlackboardKeyType::structDefault",
+      "id": "3c5969b45f974b4ab1e8ac7c59082b80",
       "aliases": [],
       "retired": false
     },

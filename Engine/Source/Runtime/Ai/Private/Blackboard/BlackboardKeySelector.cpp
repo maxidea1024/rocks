@@ -54,6 +54,9 @@ bool BlackboardKeyFilter::Allows(const BlackboardKeyType& keyType,
     }
     case BlackboardKeyKind::Enum:
         return keyType.enumType == enumType;
+    case BlackboardKeyKind::Struct:
+        // UE: FilterClass->DefaultValue.GetScriptStruct() == DefaultValue.GetScriptStruct().
+        return keyType.StructType() == structType;
     default:
         return true;
     }
@@ -80,6 +83,13 @@ Result<void> BlackboardKeySelector::AddFilter(BlackboardKeyKind kind, const Guid
     filter.kind = kind;
     filter.baseClass = baseClass;
     filter.enumType = enumType;
+    return allowedTypes.TryPushBack(filter);
+}
+
+Result<void> BlackboardKeySelector::AddStructFilter(const Guid& structType) noexcept {
+    BlackboardKeyFilter filter;
+    filter.kind = BlackboardKeyKind::Struct;
+    filter.structType = structType;
     return allowedTypes.TryPushBack(filter);
 }
 

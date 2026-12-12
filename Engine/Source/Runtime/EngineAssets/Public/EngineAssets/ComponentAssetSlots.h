@@ -15,6 +15,8 @@ inline constexpr uint32 ComponentBodyMaterialAssetSlot = 1;
 inline constexpr uint32 ComponentAnimationAssetSlot = 2;
 // physics asset override slot이다(SkinnedMeshComponent — PhysicsModule 9.5절 PH9d1).
 inline constexpr uint32 ComponentPhysicsAssetSlot = 3;
+// 기본 blackboard 에셋 slot이다(BlackboardComponent — AiRuntime 2.11.2절 AI1b).
+inline constexpr uint32 ComponentBlackboardAssetSlot = 4;
 // MeshComponent override 머티리얼 slot 범위다(override 슬롯 i → 시작 + i). 준비 통지 하나에
 // 시스템별 몫이 붙는다(물리 PH7b1b, 렌더 RS0b3). override 수가 크기를 넘으면 등록을 거부한다.
 inline constexpr uint32 ComponentMaterialSlotFirst = 16;
@@ -27,7 +29,7 @@ inline constexpr uint32 ComponentBodyOverrideSlotFirst =
     ComponentMaterialSlotFirst + ComponentMaterialSlotCount;
 inline constexpr uint32 ComponentBodyOverrideSlotCount = 64;
 
-static_assert(ComponentMaterialSlotFirst > ComponentPhysicsAssetSlot,
+static_assert(ComponentMaterialSlotFirst > ComponentBlackboardAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
 } // namespace rocks

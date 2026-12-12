@@ -1,3 +1,4 @@
+#include "../AiLog.h"
 #include "BlackboardKeyRules.h"
 
 #include <Ai/AiTypes.h>
@@ -8,8 +9,13 @@
 #include <Core/Text/StringBuilder.h>
 #include <Object/Object.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <ObjectSerialization/StructRecord.h>
+#include <ReflectionText/TextAssignments.h>
+#include <ReflectionText/TextCodecOptions.h>
+#include <ReflectionText/TextLines.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -147,10 +153,119 @@ Result<void> AppendEnumValue(TypeRegistry* types, const Guid& enumType, int64 va
     return out.TryAppend(text);
 }
 
+// Struct key의 struct 연산 표다(빈 Struct key·다른 종류면 null — 2.11.1절).
+const RuntimeStructOps* BlackboardStructOps(const BlackboardKeyType& type) noexcept {
+    if (type.kind != BlackboardKeyKind::Struct || type.structDefault.IsEmpty()) {
+        return nullptr;
+    }
+
+    return &type.structDefault.Type().StructOps();
+}
+
+// struct 값의 기본 생성 값과 같은지다(Struct key IsEmpty — 2.11.1절). 임시 값을 만들지 못하면
+// Error 로그 뒤 거짓이다.
+bool IsDefaultConstructedStruct(const BlackboardKeyType& type, const RuntimeStructOps& ops,
+                                const void* memory, const ValueContext& context) noexcept {
+    if (!context.allocator) {
+        Log::Error(LogBlackboard, "Blackboard struct value can't be checked without an allocator");
+        return false;
+    }
+
+    Allocator& allocator = *context.allocator;
+    auto block = allocator.Allocate(ops.size, ops.alignment, 0);
+    if (!block) {
+        Log::Error(LogBlackboard, "Blackboard struct value can't be checked ({Code})",
+                   ErrorCodeName(block.Error()));
+        return false;
+    }
+
+    bool same = false;
+    if (auto made = detail::ConstructValue(ops, block.Value(), allocator); made) {
+        same = SameStructValues(context, type.structDefault.Type(), memory, block.Value());
+        ops.destroy(block.Value());
+    } else {
+        Log::Error(LogBlackboard, "Blackboard struct value can't be checked ({Code})",
+                   ErrorCodeName(made.Error()));
+    }
+
+    (void)allocator.Deallocate(block.Value());
+    return same;
+}
+
+// Record 줄 출력("a=1\nb=2\n")을 UE ExportText 모양 "(a=1,b=2)"로 out 끝에 붙인다.
+Result<void> AppendJoinedLines(StringView lines, String& out) noexcept {
+    auto appended = out.TryAppend("(");
+    bool first = true;
+    StringView rest = lines;
+    while (appended && rest.ByteCount() != 0) {
+        StringView line;
+        StringView after;
+        if (!rest.Split("\n", line, after, StringComparison::CaseSensitive)) {
+            line = rest;
+            after = StringView();
+        }
+
+        if (!first) {
+            appended = out.TryAppend(",");
+        }
+
+        if (appended) {
+            appended = out.TryAppend(line);
+        }
+
+        first = false;
+        rest = after;
+    }
+
+    if (appended) {
+        appended = out.TryAppend(")");
+    }
+
+    return appended;
+}
+
+// Struct 값 설명이다(UE DescribeValue — ExportText, 2.11.1절). 줄로 쓸 수 없는 값은 struct 이름 뒤
+// 원인이다.
+Result<void> AppendStructDescription(const BlackboardKeyType& type, const void* memory,
+                                     const ValueContext& context, String& out) noexcept {
+    const TypeLease& lease = type.structDefault.Type();
+    ErrorCode failure = ErrorCode::InvalidArgument;
+    if (context.world && context.allocator) {
+        World& world = *context.world;
+        String lines(*context.allocator);
+        reflection_text::TextCodecOptions options;
+        options.use = reflection_text::TextUse::Report;
+        // ExportLines는 값을 읽기만 한다(Value 대상이 쓰기 가능 포인터를 받을 뿐이다).
+        const auto target = reflection_text::AssignmentTarget::Value(
+            world.Objects(), world.Access(), lease, const_cast<void*>(memory), *context.allocator);
+        auto written = reflection_text::ExportLines(target, lines, options);
+        if (written) {
+            return AppendJoinedLines(lines.View(), out);
+        }
+
+        failure = written.Error();
+    }
+
+    auto named = out.TryAppend(ShortTypeName(lease.Name()));
+    if (named) {
+        named = out.TryAppend(" (not describable: ");
+    }
+
+    if (named) {
+        named = out.TryAppend(ErrorCodeName(failure));
+    }
+
+    if (named) {
+        named = out.TryAppend(")");
+    }
+
+    return named;
+}
+
 } // namespace
 
-usize ValueSize(BlackboardKeyKind kind) noexcept {
-    switch (kind) {
+usize ValueSize(const BlackboardKeyType& type) noexcept {
+    switch (type.kind) {
     case BlackboardKeyKind::Bool:
         return sizeof(bool);
     case BlackboardKeyKind::Int:
@@ -171,15 +286,17 @@ usize ValueSize(BlackboardKeyKind kind) noexcept {
         return sizeof(ObjectHandle);
     case BlackboardKeyKind::Class:
         return sizeof(Guid);
-    case BlackboardKeyKind::Struct:
-        return 0;
+    case BlackboardKeyKind::Struct: {
+        const RuntimeStructOps* ops = BlackboardStructOps(type);
+        return ops ? ops->size : 0;
+    }
     }
 
     return 0;
 }
 
-usize ValueAlignment(BlackboardKeyKind kind) noexcept {
-    switch (kind) {
+usize ValueAlignment(const BlackboardKeyType& type) noexcept {
+    switch (type.kind) {
     case BlackboardKeyKind::Bool:
         return alignof(bool);
     case BlackboardKeyKind::Int:
@@ -200,8 +317,10 @@ usize ValueAlignment(BlackboardKeyKind kind) noexcept {
         return alignof(ObjectHandle);
     case BlackboardKeyKind::Class:
         return alignof(Guid);
-    case BlackboardKeyKind::Struct:
-        return 1;
+    case BlackboardKeyKind::Struct: {
+        const RuntimeStructOps* ops = BlackboardStructOps(type);
+        return ops ? ops->alignment : 1;
+    }
     }
 
     return 1;
@@ -263,21 +382,47 @@ Result<void> ConstructDefault(const BlackboardKeyType& type, void* memory,
     case BlackboardKeyKind::Class:
         new (memory) Guid(type.classDefault);
         break;
-    case BlackboardKeyKind::Struct:
-        return Result<void>::Failure(ErrorCode::Unsupported);
+    case BlackboardKeyKind::Struct: {
+        // UE InitializeMemory = SetValue(DefaultValue): 기본 생성 뒤 기본값 복사다.
+        const RuntimeStructOps* ops = BlackboardStructOps(type);
+        if (!ops) {
+            break;
+        }
+
+        if (!ops->copy) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (auto made = detail::ConstructValue(*ops, memory, allocator); !made) {
+            return made;
+        }
+
+        if (auto copied = ops->copy(memory, type.structDefault.Data(), allocator); !copied) {
+            ops->destroy(memory);
+            return copied;
+        }
+
+        break;
+    }
     }
 
     return Result<void>::Success();
 }
 
-void DestroyValue(BlackboardKeyKind kind, void* memory) noexcept {
-    if (kind == BlackboardKeyKind::String) {
+void DestroyValue(const BlackboardKeyType& type, void* memory) noexcept {
+    if (type.kind == BlackboardKeyKind::String) {
         ValueAt<String>(memory).~String();
+        return;
+    }
+
+    if (const RuntimeStructOps* ops = BlackboardStructOps(type)) {
+        ops->destroy(memory);
     }
 }
 
-void ClearValue(BlackboardKeyKind kind, void* memory) noexcept {
-    switch (kind) {
+Result<void> ClearValue(const BlackboardKeyType& type, void* memory,
+                        const ValueContext& context) noexcept {
+    switch (type.kind) {
     case BlackboardKeyKind::Bool:
         ValueAt<bool>(memory) = false;
         break;
@@ -308,13 +453,31 @@ void ClearValue(BlackboardKeyKind kind, void* memory) noexcept {
     case BlackboardKeyKind::Class:
         ValueAt<Guid>(memory) = Guid{};
         break;
-    case BlackboardKeyKind::Struct:
-        break;
+    case BlackboardKeyKind::Struct: {
+        // UE Clear = InitializeMemory(기본값으로 되돌림).
+        const RuntimeStructOps* ops = BlackboardStructOps(type);
+        if (!ops) {
+            break;
+        }
+
+        if (!ops->copy) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (!context.allocator) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return ops->copy(memory, type.structDefault.Data(), *context.allocator);
     }
+    }
+
+    return Result<void>::Success();
 }
 
-bool IsEmptyValue(BlackboardKeyKind kind, const void* memory) noexcept {
-    switch (kind) {
+bool IsEmptyValue(const BlackboardKeyType& type, const void* memory,
+                  const ValueContext& context) noexcept {
+    switch (type.kind) {
     case BlackboardKeyKind::Bool:
         return !ValueAt<bool>(memory);
     case BlackboardKeyKind::Int:
@@ -337,8 +500,11 @@ bool IsEmptyValue(BlackboardKeyKind kind, const void* memory) noexcept {
         return ValueAt<ObjectHandle>(memory).IsNull();
     case BlackboardKeyKind::Class:
         return ValueAt<Guid>(memory) == Guid{};
-    case BlackboardKeyKind::Struct:
-        return true;
+    case BlackboardKeyKind::Struct: {
+        // UE는 값 메모리 0 검사다. Rocks struct는 할당 멤버가 있어 기본 생성 값과 비교한다.
+        const RuntimeStructOps* ops = BlackboardStructOps(type);
+        return !ops || IsDefaultConstructedStruct(type, *ops, memory, context);
+    }
     }
 
     return true;
@@ -357,10 +523,37 @@ bool IsObjectAlive(const ValueContext& context, ObjectHandle object) noexcept {
     return !world.IsPendingDestroy(object);
 }
 
-Result<void> AssignValue(BlackboardKeyKind kind, void* destination, const void* source,
+bool SameStructValues(const ValueContext& context, const TypeLease& type, const void* left,
+                      const void* right) noexcept {
+    if (!context.world || !context.allocator) {
+        Log::Error(LogBlackboard,
+                   "Blackboard struct values of {Struct} can't be compared without a world",
+                   type.Name());
+        return false;
+    }
+
+    World& world = *context.world;
+    auto leftRecord =
+        SaveStructRecord(*context.allocator, world.Objects(), world.Access(), type, left);
+    auto rightRecord = leftRecord ? SaveStructRecord(*context.allocator, world.Objects(),
+                                                     world.Access(), type, right)
+                                  : Result<Array<uint8>>::Failure(leftRecord.Error());
+    if (!rightRecord) {
+        Log::Error(LogBlackboard, "Blackboard struct values of {Struct} can't be compared ({Code})",
+                   type.Name(), ErrorCodeName(rightRecord.Error()));
+        return false;
+    }
+
+    const Span<const uint8> a = leftRecord.Value().View();
+    const Span<const uint8> b = rightRecord.Value().View();
+    return a.Size() == b.Size() &&
+           (a.Size() == 0 || platform::MemoryCompare(a.Data(), b.Data(), a.Size()) == 0);
+}
+
+Result<void> AssignValue(const BlackboardKeyType& type, void* destination, const void* source,
                          const ValueContext& context, bool& changed) noexcept {
     changed = false;
-    switch (kind) {
+    switch (type.kind) {
     case BlackboardKeyKind::Bool:
         changed = ValueAt<bool>(destination) != ValueAt<bool>(source);
         ValueAt<bool>(destination) = ValueAt<bool>(source);
@@ -418,16 +611,37 @@ Result<void> AssignValue(BlackboardKeyKind kind, void* destination, const void* 
         changed = !(ValueAt<Guid>(destination) == ValueAt<Guid>(source));
         ValueAt<Guid>(destination) = ValueAt<Guid>(source);
         break;
-    case BlackboardKeyKind::Struct:
-        return Result<void>::Failure(ErrorCode::Unsupported);
+    case BlackboardKeyKind::Struct: {
+        const RuntimeStructOps* ops = BlackboardStructOps(type);
+        if (!ops) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if (!ops->copy) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (!context.allocator) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto copied = ops->copy(destination, source, *context.allocator);
+        if (!copied) {
+            return copied;
+        }
+
+        // UE Struct SetValue는 같은 struct면 늘 true다(바뀜 판정 없음).
+        changed = true;
+        break;
+    }
     }
 
     return Result<void>::Success();
 }
 
-BlackboardCompare CompareValues(BlackboardKeyKind kind, const void* left,
-                                const void* right) noexcept {
-    switch (kind) {
+BlackboardCompare CompareValues(const BlackboardKeyType& type, const void* left, const void* right,
+                                const ValueContext& context) noexcept {
+    switch (type.kind) {
     case BlackboardKeyKind::Bool:
         return ValueAt<bool>(left) == ValueAt<bool>(right) ? BlackboardCompare::Equal
                                                            : BlackboardCompare::NotEqual;
@@ -466,17 +680,25 @@ BlackboardCompare CompareValues(BlackboardKeyKind kind, const void* left,
     case BlackboardKeyKind::Class:
         return ValueAt<Guid>(left) == ValueAt<Guid>(right) ? BlackboardCompare::Equal
                                                            : BlackboardCompare::NotEqual;
-    case BlackboardKeyKind::Struct:
-        return BlackboardCompare::NotEqual;
+    case BlackboardKeyKind::Struct: {
+        // UE CompareScriptStruct.
+        if (!BlackboardStructOps(type)) {
+            return BlackboardCompare::NotEqual;
+        }
+
+        return SameStructValues(context, type.structDefault.Type(), left, right)
+                   ? BlackboardCompare::Equal
+                   : BlackboardCompare::NotEqual;
+    }
     }
 
     return BlackboardCompare::NotEqual;
 }
 
-bool TestBasic(BlackboardKeyKind kind, const void* memory, BasicKeyOperation operation,
+bool TestBasic(const BlackboardKeyType& type, const void* memory, BasicKeyOperation operation,
                const ValueContext& context) noexcept {
     bool set = false;
-    switch (kind) {
+    switch (type.kind) {
     case BlackboardKeyKind::Bool:
         set = ValueAt<bool>(memory);
         break;
@@ -491,6 +713,11 @@ bool TestBasic(BlackboardKeyKind kind, const void* memory, BasicKeyOperation ope
         break;
     case BlackboardKeyKind::Class:
         set = !(ValueAt<Guid>(memory) == Guid{});
+        break;
+    case BlackboardKeyKind::Struct:
+        // UE: Set은 값이 DefaultValue와 다름, struct 없는 key는 NotSet.
+        set = BlackboardStructOps(type) && !SameStructValues(context, type.structDefault.Type(),
+                                                             memory, type.structDefault.Data());
         break;
     default:
         return false;
@@ -660,7 +887,12 @@ Result<void> AppendValueDescription(const BlackboardKeyType& type, const void* m
     case BlackboardKeyKind::Class:
         return AppendTypeName(context.types, ValueAt<Guid>(memory), out);
     case BlackboardKeyKind::Struct:
-        return out.TryAppend("(struct)");
+        // UE: struct가 없으면 DescribeSelf(GetNameSafe(null) = "None").
+        if (!BlackboardStructOps(type)) {
+            return out.TryAppend("None");
+        }
+
+        return AppendStructDescription(type, memory, context, out);
     }
 
     return Result<void>::Success();
@@ -679,6 +911,14 @@ Result<void> AppendTypeDescription(const BlackboardKeyType& type, const ValueCon
         return AppendTypeName(context.types, type.baseClass, out);
     case BlackboardKeyKind::Enum:
         return AppendTypeName(context.types, type.enumType, out);
+    case BlackboardKeyKind::Struct:
+        // UE GetNameSafe(DefaultValue.GetScriptStruct()). 담긴 lease의 이름이다(World 타입
+        // 등록과 무관).
+        if (type.structDefault.IsEmpty()) {
+            return out.TryAppend("None");
+        }
+
+        return out.TryAppend(ShortTypeName(type.structDefault.Type().Name()));
     default:
         return Result<void>::Success();
     }
