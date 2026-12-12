@@ -168,6 +168,9 @@ struct ScriptLiteralRequest {
     StringView type;
     StringView text;
     StringView namedArguments;
+    // `Asset(...)` 리터럴의 대상 에셋 타입이다(`Soft<T>`·하드 `T`의 T — 25장 29.16절 a3c2-D2,
+    // 그 밖의 리터럴과 schema에 ID가 없는 타입은 0).
+    TypeId target;
 };
 
 // 묶은 리터럴이다: 공급자가 정한 값 번호(make에 그대로 준다)와 VM 값 배치(bank·slot 수 — Ref·Buf는
@@ -213,6 +216,27 @@ using ScriptLanguageCall = sparks::VmFaultKind (*)(void* context, uint64 value,
 // 이름). 초기값 캡처 중에는 부르지 않는다(SL 필드 초기값은 상수식 — CALLN과 같다). context는
 // runtime보다 오래 산다.
 struct ScriptLanguageFunction {
+    StringView name;
+    void* context = nullptr;
+    ScriptLanguageBind bind = nullptr;
+    ScriptLanguageCall call = nullptr;
+};
+
+// C++ 함수 없이 host가 정의하는 엔진 함수다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.18절
+// b-D2·b-D6 — `World.Spawn`처럼 문맥 객체 모듈이 모르는 기능을 bridge 모듈이 맡는다). 링크는 엔진
+// 함수 참조의 (주인, 안정 ID)가 같으면 reflection 조회 대신 이 정의로 묶는다(host 정의 이벤트와
+// 같은 모양 — 15장 19.14절 f3e-D1). owner는 schema에서 함수를 선언한 엔진 클래스, id는 schema
+// `functions`의 ID, name은 로그용 이름이다. bind·call은 host 언어 함수와 같다(bind의 name은 참조
+// 이름, typeArgument는 0이다 — call은 CALLN 창, 수신자 Ref 창 0번). context는 runtime보다 오래
+// 산다.
+//
+// 사용 예:
+//   const ScriptHostFunctionDesc spawn{worldType, spawnId, "World.Spawn", &bridge, &BindSpawn,
+//                                      &CallSpawn};
+//   (void)runtime.DefineHostFunction(spawn);   // 모듈을 더하기 전에
+struct ScriptHostFunctionDesc {
+    TypeId owner{};
+    Guid id{};
     StringView name;
     void* context = nullptr;
     ScriptLanguageBind bind = nullptr;
@@ -477,6 +501,14 @@ public:
     // 같은 ID의 정의, 인자 상한 초과, struct 인자 둘 이상, script 배치가 없는 struct 인자는
     // InvalidArgument, 정의 상한은 CapacityExceeded, 할당 실패는 OutOfMemory다.
     Result<uint32> DefineHostEvent(const ScriptHostEventDesc& desc) noexcept;
+
+    // host 정의 엔진 함수의 상한이다(25장 29.18절 b-D6).
+    static constexpr usize MaxHostFunctions = 64;
+
+    // host 정의 엔진 함수를 더한다(b-D6 — ScriptRuntime::DefineHostFunction이 모듈 링크 전에
+    // 부른다). 실패(원인 Error 로그): 주인·ID가 0이거나 bind·call이 null이면 InvalidArgument, 같은
+    // (주인, ID)의 정의는 AlreadyExists, 정의 상한은 CapacityExceeded, 할당 실패는 OutOfMemory다.
+    Result<void> DefineHostFunction(const ScriptHostFunctionDesc& desc) noexcept;
 
     // 리터럴 공급자·host 언어 함수 표의 상한이다(22절 a-D4).
     static constexpr usize MaxLiteralProviders = 32;
@@ -1296,6 +1328,23 @@ private:
         uint64 binding = 0;
     };
     Array<HostEvent> hostEvents_;
+    // host 정의 엔진 함수(25장 29.18절 b-D6)다.
+    struct HostFunction {
+        explicit HostFunction(Allocator& allocator) noexcept : name(allocator) {
+        }
+
+        TypeId owner{};
+        Guid id{};
+        String name;
+        void* context = nullptr;
+        ScriptLanguageBind bind = nullptr;
+        ScriptLanguageCall call = nullptr;
+    };
+    Array<HostFunction> hostFunctions_;
+    // 엔진 함수 참조를 host 정의 함수 function(hostFunctions_ 번호)으로 묶는다.
+    Result<sparks::VmHostBinding> BindHostFunction(const sparks::VmBindRequest& request,
+                                                   usize function,
+                                                   StringBuilderBase& reason) noexcept;
     EventLinkSink eventSink_{};
     EventEmitSink emitSink_ = nullptr;
     void* emitContext_ = nullptr;

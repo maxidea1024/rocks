@@ -211,6 +211,35 @@ TEST(ToolElements_ToolBarCommandButtonsFollowCommandState) {
     CHECK(!save->SupportsKeyboardFocus());
 }
 
+// 항목마다 목록을 주는 명령 버튼이다(메뉴 등록부가 채우기 문맥에서 찾은 목록 — UE ToolMenus
+// PushCommandList). 빌더에 목록이 없어도 그 목록의 동작·켜짐을 따른다.
+TEST(ToolElements_ToolBarCommandFromGivenList) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, {}, ToolBarKind::Slim);
+    builder.SetLabelVisibility(false);
+    CHECK(builder.Commands() == nullptr);
+    builder.AddCommand(SaveId, *fixture.commands, MenuCheckKind::None, icons::Plus);
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    ToolBarButton* save = fixture.Button(0);
+    REQUIRE(save);
+    REQUIRE(fixture.Click(*save));
+    CHECK(fixture.saves == 1);
+    fixture.canSave = false;
+    REQUIRE(fixture.bench.Frame());
+    CHECK(!save->IsEnabled());
+
+    // 목록 없는 빌더의 목록 없는 AddCommand는 여전히 NotFound다.
+    ToolBarBuilder missing(fixture.bench.allocator, fixture.bench.shaper, {}, ToolBarKind::Slim);
+    missing.AddCommand(SaveId);
+    auto failed = missing.MakeToolBar();
+    REQUIRE(!failed);
+    CHECK(failed.Error() == ErrorCode::NotFound);
+}
+
 TEST(ToolElements_ToolBarToggleReportsNewValue) {
     ToolBarFixture fixture;
     REQUIRE(fixture.MakeCommands());

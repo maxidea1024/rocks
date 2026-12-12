@@ -50,7 +50,8 @@ bool SameConsultedTarget(const material::MaterialTranslationTarget& left,
            (!read(MaterialTargetField::SurfaceClosuresPerPixel) ||
             left.surfaceClosuresPerPixel == right.surfaceClosuresPerPixel) &&
            (!read(MaterialTargetField::ClearCoatBottomNormal) ||
-            left.clearCoatBottomNormal == right.clearCoatBottomNormal);
+            left.clearCoatBottomNormal == right.clearCoatBottomNormal) &&
+           (!read(MaterialTargetField::IrisNormal) || left.irisNormal == right.irisNormal);
 }
 
 } // namespace rocks

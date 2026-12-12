@@ -185,6 +185,18 @@ EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& typ
                 const ObjectAccessContext& access, Span<const ObjectHandle> roots,
                 const WorldBodyEncodeOptions& options, WorldBodyEncodeResult& out) noexcept;
 
+// values를 plain 쓰임(Hard 후보)으로 uses에 합친다(본문 인코딩이 보지 못한 payload byte 안 Soft
+// 값 — Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N4·N5). uses는
+// WorldBodyEncodeResult::softUses처럼 (asset, 경로) byte 순 정렬·같은 값 하나여야 하고 결과도
+// 그렇다. 같은 값이 이미 있으면 plain만 켠다. null 값은 넘긴다. values는 순서·중복이 자유다.
+//
+// 사용 예(레벨 저장 — 배치 override Soft 값):
+//   auto merged = AddWorldBodyPlainSoftUses(placementValues.View(), encoded.softUses);
+//
+// 오류: 할당 실패 OutOfMemory(uses는 그대로).
+ROCKS_WORLDBODY_API Result<void> AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>> values,
+                                                           Array<WorldBodySoftUse>& uses) noexcept;
+
 // 표 판정 옵션이다.
 struct WorldBodyTableOptions {
     // Editor는 기본값 지문이 다르면 진단하고 계속하고, Cooked는 정확히 일치해야 한다.

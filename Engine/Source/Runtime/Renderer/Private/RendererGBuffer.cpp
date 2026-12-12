@@ -39,6 +39,12 @@ bool ClearCoatBottomNormalMismatch(const material::MaterialShaderTraitsFixed& tr
            traits.clearCoatBottomNormal != rendererClearCoatBottomNormal;
 }
 
+bool IrisNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
+                        bool rendererIrisNormal) noexcept {
+    const uint32 eye = 1u << static_cast<uint32>(ShadingModel::Eye);
+    return (traits.shadingModels & eye) != 0 && traits.irisNormal != rendererIrisNormal;
+}
+
 uint8 GBufferDrawFailureOf(bool noGBufferPass, bool writesD, bool passHasD,
                            bool independentBlend) noexcept {
     if (noGBufferPass) {

@@ -27,6 +27,7 @@ constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/Subsurfac
 constexpr char SubsurfaceTileMarkSource[] = "/Engine/Private/Deferred/SubsurfaceTileMark.rsf";
 constexpr char SubsurfaceTileListSource[] = "/Engine/Private/Deferred/SubsurfaceTileList.rsf";
 constexpr char SubsurfaceSeparableSource[] = "/Engine/Private/Deferred/SubsurfaceSeparable.rsf";
+constexpr char SubsurfaceBurleySource[] = "/Engine/Private/Deferred/SubsurfaceBurley.rsf";
 constexpr char AmbientOcclusionSetupSource[] =
     "/Engine/Private/AmbientOcclusion/AmbientOcclusionSetup.rsf";
 constexpr char AmbientOcclusionSource[] = "/Engine/Private/AmbientOcclusion/AmbientOcclusion.rsf";
@@ -343,7 +344,8 @@ constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
 // ClearCoat 아래 법선 차원이다(32.4절 RS9a2 — 엔진 라이브러리는 프로젝트 없이 쿠킹되므로 두 값을 다
 // 컴파일하고 렌더러가 프로젝트 설정으로 고른다).
 constexpr shader::ShaderPermutationDimension DeferredLightingDimensions[] = {
-    shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL")};
+    shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL"),
+    shader::ShaderPermutationDimension::Bool("IRIS_NORMAL")};
 
 constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
@@ -395,6 +397,8 @@ constexpr shader::ShaderTypeDesc SubsurfaceTileMarkComputeDesc = MakeSubsurfaceT
     SubsurfaceTileMarkComputeType, SubsurfaceTileMarkSource, "SubsurfaceTileMarkCompute");
 constexpr shader::ShaderTypeDesc SubsurfaceTileListComputeDesc = MakeSubsurfaceTileCompute(
     SubsurfaceTileListComputeType, SubsurfaceTileListSource, "SubsurfaceTileListCompute");
+constexpr shader::ShaderTypeDesc SubsurfaceTileTypeListComputeDesc = MakeSubsurfaceTileCompute(
+    SubsurfaceTileTypeListComputeType, SubsurfaceTileListSource, "SubsurfaceTileTypeListCompute");
 
 // 화면 공간 산란 setup·분리형 CS 둘이다(32.8.4절 RS9b3b — 렌더 경로 Deferred일 때만, 퍼뮤테이션
 // 없음).
@@ -417,6 +421,34 @@ constexpr shader::ShaderTypeDesc SubsurfaceSetupComputeDesc =
     MakeSubsurfaceSeparableCompute(SubsurfaceSetupComputeType, "SubsurfaceSetupCompute");
 constexpr shader::ShaderTypeDesc SubsurfaceSeparableComputeDesc =
     MakeSubsurfaceSeparableCompute(SubsurfaceSeparableComputeType, "SubsurfaceSeparableCompute");
+constexpr shader::ShaderTypeDesc SubsurfaceBurleySetupComputeDesc = MakeSubsurfaceSeparableCompute(
+    SubsurfaceBurleySetupComputeType, "SubsurfaceBurleySetupCompute");
+
+// 화면 공간 산란 Burley AFIS CS 넷이다(32.9절 RS9b4 — 렌더 경로 Deferred일 때만, 퍼뮤테이션 없음).
+constexpr shader::ShaderParameterLayout SubsurfaceBurleyLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SubsurfaceBurleyConstants>(),
+    shader::ShaderParameterLayoutOf<SubsurfaceBurleyPassParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSubsurfaceBurleyCompute(shader::ShaderTypeName name,
+                                                             StringView entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, SubsurfaceBurleySource, entry, shader::ShaderStageCompute,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = SubsurfaceBurleyLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SubsurfaceBurleyProfileIdClearComputeDesc =
+    MakeSubsurfaceBurleyCompute(SubsurfaceBurleyProfileIdClearComputeType,
+                                "SubsurfaceBurleyProfileIdClearCompute");
+constexpr shader::ShaderTypeDesc SubsurfaceBurleyMipComputeDesc =
+    MakeSubsurfaceBurleyCompute(SubsurfaceBurleyMipComputeType, "SubsurfaceBurleyMipCompute");
+constexpr shader::ShaderTypeDesc SubsurfaceBurleySampleComputeDesc =
+    MakeSubsurfaceBurleyCompute(SubsurfaceBurleySampleComputeType, "SubsurfaceBurleySampleCompute");
+constexpr shader::ShaderTypeDesc SubsurfaceBurleyVarianceComputeDesc = MakeSubsurfaceBurleyCompute(
+    SubsurfaceBurleyVarianceComputeType, "SubsurfaceBurleyVarianceCompute");
 
 // 화면 AO CS 둘이다(30.4절 RS7c1 — 정점 입력 축·퍼뮤테이션 없음, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout AmbientOcclusionSetupLayouts[] = {
@@ -868,6 +900,12 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &SubsurfaceTileListComputeDesc,
                                                    &SubsurfaceSetupComputeDesc,
                                                    &SubsurfaceSeparableComputeDesc,
+                                                   &SubsurfaceTileTypeListComputeDesc,
+                                                   &SubsurfaceBurleySetupComputeDesc,
+                                                   &SubsurfaceBurleyProfileIdClearComputeDesc,
+                                                   &SubsurfaceBurleyMipComputeDesc,
+                                                   &SubsurfaceBurleySampleComputeDesc,
+                                                   &SubsurfaceBurleyVarianceComputeDesc,
                                                    &AmbientOcclusionSetupComputeDesc,
                                                    &AmbientOcclusionComputeDesc,
                                                    &GtaoCombinedComputeDesc,

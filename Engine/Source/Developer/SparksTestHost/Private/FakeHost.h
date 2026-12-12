@@ -6,6 +6,7 @@
 #include <SparksCompiler/Compilation.h>
 #include <SparksVm/Vm.h>
 #include <SparksVm/VmHost.h>
+#include <SparksVm/VmSession.h>
 
 // SparksTestHost의 가짜 엔진 host다(Docs/Design/SparksVm.ko.md 6.3절, LC5d1). Compilation의
 // binding schema로 native 함수·필드·문맥·리터럴을 묶고, 객체는 번호(`#1`…)·타입 이름·generation·
@@ -75,6 +76,18 @@ public:
     // SparksReload 6절 LC7c2a). modules는 바꾸면 다시 부르고 그동안 살아 있어야 한다.
     void SetModules(Span<const VmLinkedModule* const> modules) noexcept {
         modules_ = modules;
+    }
+
+    // `World.Spawn()`이 만들 Sparks 클래스다(`.run` `spawns` 지시 — Docs/Design/ScriptRuntime/
+    // 25-EI4-Plan.ko.md 29.18절 b-D5). 두면 Spawn이 spawn 범위를 열고 새 객체에 instance를
+    // 붙여 `$init`·Awake·Enable을 중첩으로 돌린다(어느 단계든 fault면 떼고 null). session이
+    // null이면 일반 native 결과(새 객체)다. session·module은 그동안 살아 있어야 한다.
+    void SetSpawnClass(VmSession* session, const VmLinkedModule* module, uint32 classIndex,
+                       StringView type) noexcept {
+        spawnSession_ = session;
+        spawnModule_ = module;
+        spawnClass_ = classIndex;
+        static_cast<void>(spawnType_.TryAssign(type));
     }
     bool IsAlive(uint64 handle) noexcept override;
     // 유지 자원을 멈춘다: `release #n` 기록, 그 객체는 죽은 것으로 둔다.
@@ -165,6 +178,9 @@ private:
         bool taken = false;    // 결과를 꺼낸 기다림이 있었다
         bool released = false; // ReleaseHeld로 관심을 반환했다
     };
+    // `World.Spawn()`의 spawn 범위 생성이다(SetSpawnClass — 결과 handle은 call.Refs()[0], fault면
+    // 0).
+    VmFaultKind Spawn(VmHostCall& call) noexcept;
     uint64 HandleOf(uint32 index) const noexcept;
     FakeFieldValue* FieldOf(FakeObject& object, uint64 binding, VmExecution& execution) noexcept;
     void Record(StringView text) noexcept;
@@ -180,6 +196,10 @@ private:
     Array<String> trace_;
     bool outOfMemory_ = false;
     Span<const VmLinkedModule* const> modules_;
+    VmSession* spawnSession_ = nullptr;
+    const VmLinkedModule* spawnModule_ = nullptr;
+    uint32 spawnClass_ = NoBytecodeIndex;
+    String spawnType_{*allocator_};
 };
 
 } // namespace rocks::sparks::conformance::detail

@@ -62,6 +62,23 @@ inline constexpr rocks::uint32 ClearCoatNormalCubeCount = 2;
 // M_ClearCoatBottomNormal의 ClearCoatBottomNormal 출력(tangent 공간 상수 — 정규화 전)이다.
 inline constexpr double ClearCoatNormalTangentBottom[3] = {0.35, -0.25, 0.9};
 
+// 장면 J(32.10절 RS9b5a — Eye, TestContent) 큐브 순서다: M_Eye(TangentOutput 출력 —
+// IrisPlaneNormal)와 M_EyeNoTangent(출력 없음 — 코드 0). 둘 다 SP_SkinDefault, base color
+// EyeCubeBaseColor, roughness EyeCubeRoughness, IrisMask EyeCubeIrisMask, IrisDistance
+// EyeCubeIrisDistance다. Deferred view는 산란 끔(실제 base color 조명)이다.
+inline constexpr rocks::uint32 EyeCubeTangent = 0;
+inline constexpr rocks::uint32 EyeCubeNoTangent = 1;
+inline constexpr rocks::uint32 EyeCubeCount = 2;
+inline constexpr double EyeCubeBaseColor[3] = {0.75, 0.7, 0.65};
+inline constexpr double EyeCubeRoughness = 0.3;
+inline constexpr double EyeCubeIrisMask = 0.7;
+inline constexpr double EyeCubeIrisDistance = 0.6;
+// M_Eye TangentOutput(world — 정규화 전)이다.
+inline constexpr double EyeCubeIrisPlaneNormal[3] = {0.2, 0.1, 0.97};
+// 설정 켬 프로젝트(32.10.4절 RS9b5b — TestContentClearCoatNormal, irisNormal 켬)의 M_EyeIrisNormal
+// ClearCoatNormalOutput(tangent 공간 — 정규화 전)이다. 큐브 순서는 EyeCube*(출력 둘 있음·없음)다.
+inline constexpr double EyeCubeIrisNormalTangent[3] = {0.3, -0.2, 0.93};
+
 // 장면 I(32.6.12절 RS9b1b4b — subsurface profile, TestContent) 큐브 순서다: profile A
 // (SP_SkinDefault — UE 기본값), profile B(SP_SkinCustom), profile 없음(기본 행 0), opacity 0.05인
 // profile A(문턱 이하 — DefaultLit), opacity 1 반투명 profile A(M_ProfileTranslucent — 32.6.17절
@@ -132,6 +149,8 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     ClearCoatNormal = 1,
     // 장면 I(SubsurfaceProfileCube*).
     SubsurfaceProfile = 2,
+    // 장면 J(EyeCube* — 32.10절 RS9b5a).
+    Eye = 3,
 };
 
 // 큐브의 표면 값이다(원본 .rmaterial 상수 — 셰이더 ApplyShadingModelSurfaceRules 뒤와 같다).
@@ -214,6 +233,40 @@ struct SubsurfaceTileReadback {
     rocks::Array<rocks::uint8> subpassTwo;
 };
 
+// 장면 I Burley 첫 프레임(32.9.5절 RS9b4b2 — FullRes Burley, history 없음)의 readback이다: 그
+// 프레임 Deferred view의 GBuffer A(RGB10A2)·B·C·D(RGBA8), 조명 뒤 장면
+// 색(sceneColorBeforeSubsurface — RGBA16Float), 장면 깊이(R32Float device Z), 타일 종류
+// OR·목록·개수(R32Uint), Setup mip 0과 SubpassOne(RGBA16Float), profile id cache(R32Uint)와 그
+// 프레임 설정이다.
+struct SubsurfaceBurleyReadback {
+    explicit SubsurfaceBurleyReadback(rocks::Allocator& allocator) noexcept
+        : gbufferA(allocator), gbufferB(allocator), gbufferC(allocator), gbufferD(allocator),
+          lit(allocator), depth(allocator), setup(allocator), subpassOne(allocator),
+          profileIds(allocator), typeFlags(allocator), lists(allocator), counts(allocator) {
+    }
+
+    bool present = false;
+    rocks::IntVec2 tileDimension;
+    rocks::uint32 frameNumber = 0;
+    rocks::uint32 frameIndexMod8 = 0;
+    float subsurfaceScale = 1.0f;
+    rocks::uint32 minMipsTileCount = 0;
+    bool profileIdCache = true;
+    bool bilateralNormal = true;
+    rocks::Array<rocks::uint8> gbufferA;
+    rocks::Array<rocks::uint8> gbufferB;
+    rocks::Array<rocks::uint8> gbufferC;
+    rocks::Array<rocks::uint8> gbufferD;
+    rocks::Array<rocks::uint8> lit;
+    rocks::Array<rocks::uint8> depth;
+    rocks::Array<rocks::uint8> setup;
+    rocks::Array<rocks::uint8> subpassOne;
+    rocks::Array<rocks::uint8> profileIds;
+    rocks::Array<rocks::uint32> typeFlags;
+    rocks::Array<rocks::uint32> lists;
+    rocks::Array<rocks::uint32> counts;
+};
+
 // 장면 G 실행 하나(depth prepass 켬)의 readback이다. 색은 RGBA16Float, GBuffer B·D는
 // RGBA8Unorm이다.
 struct ShadingModelSceneReadback {
@@ -233,7 +286,8 @@ struct ShadingModelSceneReadback {
           transmissionOff{
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
-          subsurfaceTiles{SubsurfaceTileReadback(allocator), SubsurfaceTileReadback(allocator)} {
+          subsurfaceTiles{SubsurfaceTileReadback(allocator), SubsurfaceTileReadback(allocator)},
+          subsurfaceBurley(allocator) {
     }
 
     bool present = false;
@@ -245,6 +299,8 @@ struct ShadingModelSceneReadback {
     // 쿠킹의 셰이더 설정 ClearCoat 아래 법선(CookedManifest shaderSettings — 셰이더
     // CLEAR_COAT_BOTTOM_NORMAL)이다.
     bool clearCoatBottomNormal = false;
+    // 쿠킹의 셰이더 설정 Eye 홍채 법선(셰이더 IRIS_NORMAL — 32.10.4절 RS9b5b)이다.
+    bool irisNormal = false;
     rocks::IntVec2 size;
     // 렌더러 그림자 설정(spot 해상도 fade 기대값 — 32.7.8절)이다.
     rocks::render::ShadowSettings shadowSettings;
@@ -322,6 +378,8 @@ struct ShadingModelSceneReadback {
     rocks::Array<rocks::uint8> transmissionOff[TransmissionTargetCount];
     // 산란 타일 분류(SubsurfaceTileFrame* 순 — 32.8.3절 RS9b3a)다.
     SubsurfaceTileReadback subsurfaceTiles[SubsurfaceTileFrameCount];
+    // Burley 첫 프레임(32.9.5절 RS9b4b2)이다.
+    SubsurfaceBurleyReadback subsurfaceBurley;
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).
@@ -383,6 +441,12 @@ void CheckShadingModelScene(const char* label, const ShadingModelSceneReadback& 
 // 끔 갈래 CPU와 허용 안에서 같은가다.
 void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadback& run,
                                ShadingModelSceneCheck check) noexcept;
+
+// 장면 J(32.10절 RS9b5a — Eye)를 대조한다: GBuffer D(g·b = IrisPlaneNormal 코드 — 출력 없는 큐브는
+// 0, a = 1 − IrisMask)가 CPU 인코딩과 ±1, 직접광 두 경로가 CPU EyeBxDF 참조와, 경로 사이가 같고,
+// 그림자 프레임(Eye SSS 그림자 density 1)에서 두 경로가 같고 그림자가 Eye 확산을 줄인다.
+void CheckEyeScene(const char* label, const ShadingModelSceneReadback& run,
+                   ShadingModelSceneCheck check) noexcept;
 
 // 장면 I(32.6.12절 RS9b1b4b) 직접광 프레임과 atlas를 대조한다: GBuffer D(r = 렌더러 표의 행/255 —
 // profile 없음은 행 0, a = opacity)가 CPU EncodeGBuffer(ApplyShadingModelSurfaceRules(...))와 bit,

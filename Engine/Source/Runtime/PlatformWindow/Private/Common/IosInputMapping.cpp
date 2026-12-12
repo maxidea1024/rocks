@@ -81,6 +81,9 @@ input::Key KeyFromHidUsage(uint32 usage) noexcept {
         return Key::Slash;
     case 0x39:
         return Key::CapsLock;
+    case 0x48:
+        // Pause다(UE IOSPlatformInput.cpp 51행 EUnrealKeyCode::Pause).
+        return Key::Pause;
     case 0x49:
         return Key::Insert;
     case 0x4A:

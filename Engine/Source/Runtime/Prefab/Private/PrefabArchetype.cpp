@@ -51,12 +51,12 @@ Result<T> ArchetypeForward(AssetDiagnostic* failure, ErrorCode error, AssetId as
 
 PrefabArchetype::PrefabArchetype(Allocator& allocator) noexcept
     : body_(allocator), nodeInfo_(allocator), bodyTypes_(allocator), bodySubobjects_(allocator),
-      nodePaths_(allocator), nodeEntities_(allocator), nodeKeys_(allocator), paths_(allocator),
-      nodeIndex_(allocator), aliases_(allocator), aliasIndex_(allocator), aliasNext_(allocator),
-      pathAliases_(allocator), pathAliasIndex_(allocator), pathAliasNext_(allocator),
-      pathAliasTargetIndex_(allocator), pathAliasTargetNext_(allocator), pathAliasHeads_(allocator),
-      roots_(allocator), issues_(allocator), layered_(allocator), types_(allocator),
-      judged_(allocator) {
+      nodePaths_(allocator), nodeEntities_(allocator), nodeKeys_(allocator), nodeTypes_(allocator),
+      paths_(allocator), nodeIndex_(allocator), aliases_(allocator), aliasIndex_(allocator),
+      aliasNext_(allocator), pathAliases_(allocator), pathAliasIndex_(allocator),
+      pathAliasNext_(allocator), pathAliasTargetIndex_(allocator), pathAliasTargetNext_(allocator),
+      pathAliasHeads_(allocator), roots_(allocator), issues_(allocator), layered_(allocator),
+      types_(allocator), judged_(allocator) {
 }
 
 Guid PrefabArchetype::NodeEntity(uint32 node) const noexcept {
@@ -65,6 +65,14 @@ Guid PrefabArchetype::NodeEntity(uint32 node) const noexcept {
     }
 
     return nodeEntities_[node];
+}
+
+PrefabArchetypeNodeType PrefabArchetype::NodeType(uint32 node) const noexcept {
+    if (node >= nodeTypes_.Size()) {
+        platform::Fatal("PrefabArchetype::NodeType node out of range");
+    }
+
+    return nodeTypes_[node];
 }
 
 Guid PrefabArchetype::NodeKey(uint32 node) const noexcept {
@@ -616,7 +624,7 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
     PrefabArchetype& archetype = *made.Value();
     if (!archetype.types_.TryReserve(parts.bodyTypes.Size()) ||
         !archetype.nodeIndex_.Reserve(count) || !archetype.nodeEntities_.TryReserve(count) ||
-        !archetype.nodeKeys_.TryReserve(count)) {
+        !archetype.nodeKeys_.TryReserve(count) || !archetype.nodeTypes_.TryReserve(count)) {
         return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
                                   asset);
     }
@@ -655,6 +663,15 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
                 : DerivePrefabAddressEntity(row.entityPath.View(), parts.nodeInfo[index].node);
         (void)archetype.nodeEntities_.TryPushBack(entity);
         (void)archetype.nodeKeys_.TryPushBack(key);
+        PrefabArchetypeNodeType slot;
+        if (table[index].kind == GraphNodeKindDeclaredSubobject) {
+            slot.owner = table[index].outer - 1;
+            slot.subobject = table[index].subobject;
+        } else {
+            slot.type = table[index].type;
+        }
+
+        (void)archetype.nodeTypes_.TryPushBack(slot);
         if (framed) {
             auto added = entities.Add(entity);
             if (!added) {

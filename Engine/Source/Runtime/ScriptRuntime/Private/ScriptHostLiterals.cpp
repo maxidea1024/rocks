@@ -27,8 +27,17 @@ StringView LiteralHead(StringView name) noexcept {
     return name;
 }
 
-// 공급자 없는 리터럴 종류를 맡는 단계다(17장 21.2절 표).
-const char* LiteralStage(StringView kind) noexcept {
+// 공급자 없는 리터럴 종류를 맡는 단계다(17장 21.2절 표). target은 `Asset(...)` 리터럴의 대상 에셋
+// 타입이다(25장 29.16절 a3c2-D2).
+const char* LiteralStage(StringView kind, TypeId target) noexcept {
+    if (kind == "Soft") {
+        return "registered by the ScriptAssets bridge";
+    }
+
+    if (target != TypeId{}) {
+        return "hard asset references come with EI4c; use a Soft<T> here";
+    }
+
     if (kind == "Text") {
         return "EI5b";
     }
@@ -306,7 +315,7 @@ Result<sparks::VmHostBinding> ScriptHost::BindLiteral(const sparks::VmBindReques
 
     if (bind == nullptr) {
         reason.AppendFormat("'{}': no literal provider for '{}' ({})", request.name, kind,
-                            LiteralStage(kind));
+                            LiteralStage(kind, TypeId{request.id.high, request.id.low}));
         return Out::Failure(ErrorCode::Unsupported);
     }
 
@@ -314,6 +323,7 @@ Result<sparks::VmHostBinding> ScriptHost::BindLiteral(const sparks::VmBindReques
     literal.type = request.name;
     literal.text = request.literal;
     literal.namedArguments = request.namedArguments;
+    literal.target = TypeId{request.id.high, request.id.low};
     StringBuilder<ProviderReasonBytes> why(*allocator_);
     auto bound = bind(binding.provider, literal, why);
     if (!bound) {

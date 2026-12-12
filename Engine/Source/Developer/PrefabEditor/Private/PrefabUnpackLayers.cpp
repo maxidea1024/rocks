@@ -12,6 +12,7 @@
 #include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabPlacement.generated.h>
+#include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabOverrideMerge.h>
 #include <PrefabEditor/PrefabUnpack.h>
 #include <World/Actor.generated.h>
@@ -798,6 +799,12 @@ private:
     Result<void> Stack(Layer& layer, AssetId step, const PrefabOverrideSet& sigma,
                        Span<const PrefabOverrideEntryRef> skip) noexcept;
     Result<void> BuildPart(Layer& layer) noexcept;
+    // 층 집합 set에 옛 스키마 버전 타입 행·추가 노드가 있으면 set으로 푼 층 원형으로 올린다
+    // (Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.2절 M8 — 쌓기의 Merge는 같은 타입의
+    // 버전이 다르면 거부하고 추적 기록 집합은 이미 지금 버전이다).
+    Result<void> UpgradeLayerSet(const Layer& layer, PrefabOverrideSet& set) noexcept;
+    // set에 등록된 지금 버전보다 낮은 타입 행·추가 노드 Record가 있는가(풀기 전 값싼 판정).
+    bool HasOlderVersions(const PrefabOverrideSet& set) const noexcept;
     Result<void> BuildLayer(const PrefabArchetypePath& row) noexcept;
     // 층 layer에 귀속한 A 노드 가운데 살아 있는 I Actor가 있는가(없으면 빈 층 — B6).
     bool HasLiveActor(const Guid& layer) const noexcept;
@@ -1114,6 +1121,10 @@ Result<void> UnpackLayerBuilder::Stack(Layer& layer, AssetId step, const PrefabO
         return extracted;
     }
 
+    if (auto upgraded = UpgradeLayerSet(layer, part); !upgraded) {
+        return upgraded;
+    }
+
     PrefabOverrideSet merged(allocator_);
     Array<PrefabOverrideIssue> issues(allocator_);
     if (auto made = MergePrefabOverrideSets(allocator_, types_, *stack.Value(), layer.acc, part,
@@ -1238,6 +1249,10 @@ Result<void> UnpackLayerBuilder::BuildLayer(const PrefabArchetypePath& row) noex
         return Fail(copied.Error());
     }
 
+    if (auto upgraded = UpgradeLayerSet(layer, layer.acc); !upgraded) {
+        return upgraded;
+    }
+
     // 값 대응표는 시작 층 원형으로 만든다(쌓는 집합은 추가 중첩을 더하지 않는다 — 노드 집합이
     // 같다).
     auto first = ResolveLayer(layer, layer.acc, nullptr);
@@ -1265,6 +1280,53 @@ Result<void> UnpackLayerBuilder::BuildLayer(const PrefabArchetypePath& row) noex
     }
 
     return BuildPart(layer);
+}
+
+bool UnpackLayerBuilder::HasOlderVersions(const PrefabOverrideSet& set) const noexcept {
+    auto older = [&](const Guid& type, uint32 version) noexcept {
+        auto lease = types_.Acquire(type);
+        return lease && lease.Value().Schema().version > version;
+    };
+    for (const PrefabTypeVersion& row : set.typeVersions) {
+        if (older(row.type, row.version)) {
+            return true;
+        }
+    }
+
+    for (const PrefabAddedNode& node : set.added) {
+        if (node.kind == PrefabAddedNodeKind::Object && !node.record.IsEmpty() &&
+            older(node.type, node.schemaVersion)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> UnpackLayerBuilder::UpgradeLayerSet(const Layer& layer,
+                                                 PrefabOverrideSet& set) noexcept {
+    if (!HasOlderVersions(set)) {
+        return Result<void>::Success();
+    }
+
+    // 집합의 추가 중첩(층 원형)까지 담은 원형이어야 주소가 맞는다 — 그 집합으로 푼다.
+    auto resolved = ResolveLayer(layer, set, nullptr);
+    if (!resolved) {
+        return Result<void>::Failure(resolved.Error());
+    }
+
+    PrefabOverrideSet upgraded(allocator_);
+    auto migrated =
+        MigratePrefabOverrideSet(allocator_, *resolved.Value(), types_, set, false, upgraded);
+    if (!migrated) {
+        return Fail(migrated.Error());
+    }
+
+    if (migrated.Value()) {
+        set = Move(upgraded);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {

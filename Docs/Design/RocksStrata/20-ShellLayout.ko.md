@@ -189,7 +189,7 @@ public:
    - 명령 항목은 주 창 `Strata.MainFrame` 명령 목록으로 찾는다(`ToolBarBuilder`가 목록을 공유 소유 — `ShellLevels::MainFrameCommandList()`가 `SharedPtr`를 준다).
 4. **STD166 — 셸 항목**:
    - File: `MainFrameSaveLevelCommand` 명령 항목(아이콘 `Common/Save` — 글·툴팁·켜짐은 명령, 레벨이 없으면 꺼짐). Browse Level 동작(아이콘 `Common/BrowseContent`, `Shell.ToolBar.BrowseLevel` "Browse Level"·`Shell.ToolBar.BrowseLevelToolTip` "Shows the open level in the Asset Browser." — `ShellAssetBrowsing::ShowAsset(레벨 id)`, 레벨이 없으면 꺼짐, 실패는 Warning).
-   - Play: Play 동작(아이콘 `Common/Play`, `Shell.ToolBar.Play` "Play"·`Shell.ToolBar.PlayToolTip` "Play in Editor is not available yet. It arrives with the level viewport.") — 늘 꺼짐. 재생 기능(PIE)이 생기면 그 모듈이 이 묶음에 진짜 항목을 넣고 셸 자리 항목을 뺀다. 그 전까지 자리와 이유를 보인다(조용히 빈 자리 대신).
+   - Play: Tryout Play·Resume·Pause·Skip·Stop 명령 항목(아이콘 `Common/Play`·`Common/Play`·`Common/Pause`·`Common/Skip`·`Common/Stop`, 글·툴팁·켜짐·보임·단축키는 `Strata.PlayWorld` 명령 — 35.13절 5·35.14절 4, ST10b3·ST10c). 세션이 없으면 Play·Skip·Stop, 돌면 Pause·Skip·Stop, pause면 Resume·Skip·Stop이 보인다(UE). 처음에는 꺼진 Play 자리 항목이었다.
    - Settings(오른쪽): 콤보 `Shell.ToolBar.Settings` "Settings"·`Shell.ToolBar.SettingsToolTip` "Project and Editor settings"(아이콘 `Common/Settings`) → 하위 메뉴 `Shell.MainToolBar.Settings.Menu`. 셸은 묶음 `ShellToolBarSettingsMenuSection` "ProjectSettingsSection"을 등록하고, Settings Editor 모듈이 Edit › Configuration과 같은 두 항목(Project Settings·Editor Preferences)을 여기에도 더한다(UE Quick Settings).
    - Content(Add 콤보 — 배치 목록)는 레벨 뷰포트·배치(ST9b) 때 더한다. 모드 콤보도 그때다.
 5. **시험**:

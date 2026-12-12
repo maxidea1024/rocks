@@ -50,6 +50,9 @@ struct MaterialTranslation {
     // ClearCoat 아래 법선으로 번역했다(Renderer 32.4절 RS9a2 — ClearCoat를 내면 번역 대상 값,
     // 아니면 false). 생성 원문 CLEAR_COAT_BOTTOM_NORMAL·traits와 같은 값이다.
     bool clearCoatBottomNormal = false;
+    // Eye 홍채 법선으로 번역했다(Renderer 32.10.4절 RS9b5b — Eye를 내면 번역 대상 값, 아니면
+    // false). 생성 원문 IRIS_NORMAL·traits와 같은 값이다.
+    bool irisNormal = false;
     // 번역이 읽은 snapshot이다(6.12절 MS2e2 — 처음 읽은 순, 중복 없음).
     Array<MaterialTranslationDependency> dependencies;
     // 도달 판정 모드(입력 allStaticBranches)에서 결과에 닿는 자리 노드다(5.4절 V12 개정 65 — 값

@@ -109,3 +109,69 @@ void SubsurfaceTileListCompute(uint groupIndex : SV_GroupIndex) {
         }
     }
 }
+
+// AFIS·SEPARABLE 목록 CS다(엔진 셰이더 타입 SubsurfaceTileTypeListCompute — Docs/Design/Renderer 32.9.2절 RS9b4, UE
+// AddSubsurfaceComputeGroup·BuildIndirectDispatchArgsCS를 결정적으로). Burley setup이 쓴 타일 종류 OR
+// (tileTypeFlagsInput — SubsurfacePixelType* 비트)을 AllNonPassthrough 목록 순으로 걸러 AFIS((Burley ∧ in viewport))·
+// SEPARABLE((Separable ∧ in viewport)) 목록에 쓴다. 한 그룹(256 스레드)이 목록을 연속 구간으로 나눠 세고 group 배타
+// prefix 합으로 자리를 정한다(순서 = AllNonPassthrough 목록 순). 스레드 0이 두 종류의 개수와 간접 dispatch 인자를 쓴다.
+// CPU 짝은 Renderer/SubsurfaceBurley.h BuildSubsurfaceTileTypeLists다.
+#include "/Engine/Shared/SubsurfaceBurleyLayout.h"
+
+// 목록 원소의 종류 OR다.
+uint SubsurfaceTileTypeOf(uint packed) {
+    const uint2 tile = uint2(packed & SubsurfaceTileCoordMask, (packed >> SubsurfaceTileCoordBits) & SubsurfaceTileCoordMask);
+    return tileTypeFlagsInput[tile.y * SubsurfaceTile.tileGrid.x + tile.x];
+}
+
+bool SubsurfaceTileTypeHas(uint flags, uint bit) {
+    return (flags & bit) != 0u && (flags & SubsurfacePixelTypeInViewport) != 0u;
+}
+
+[numthreads(GROUP_OPERATION_THREADS, 1, 1)]
+void SubsurfaceTileTypeListCompute(uint groupIndex : SV_GroupIndex) {
+    const uint tileCount = SubsurfaceTile.tileGrid.z;
+    const uint total = tileCounts[SubsurfaceTileTypeAllNonPassthrough];
+    const uint perThread = (total + GROUP_OPERATION_THREADS - 1u) / GROUP_OPERATION_THREADS;
+    const uint first = min(groupIndex * perThread, total);
+    const uint last = min(first + perThread, total);
+    const uint source = SubsurfaceTileTypeAllNonPassthrough * tileCount;
+
+    uint burleyCount = 0u;
+    uint separableCount = 0u;
+    for (uint index = first; index < last; ++index) {
+        const uint flags = SubsurfaceTileTypeOf(tileLists[source + index]);
+        burleyCount += SubsurfaceTileTypeHas(flags, SubsurfacePixelTypeBurley) ? 1u : 0u;
+        separableCount += SubsurfaceTileTypeHas(flags, SubsurfacePixelTypeSeparable) ? 1u : 0u;
+    }
+
+    uint burleyOffset = GroupPrefixSumUint(burleyCount, groupIndex);
+    uint separableOffset = GroupPrefixSumUint(separableCount, groupIndex);
+    const uint burleyTotal = GroupSumUint(burleyCount, groupIndex);
+    const uint separableTotal = GroupSumUint(separableCount, groupIndex);
+
+    for (uint writeIndex = first; writeIndex < last; ++writeIndex) {
+        const uint packed = tileLists[source + writeIndex];
+        const uint flags = SubsurfaceTileTypeOf(packed);
+        if (SubsurfaceTileTypeHas(flags, SubsurfacePixelTypeBurley)) {
+            tileLists[SubsurfaceTileTypeAfis * tileCount + burleyOffset] = packed;
+            ++burleyOffset;
+        }
+
+        if (SubsurfaceTileTypeHas(flags, SubsurfacePixelTypeSeparable)) {
+            tileLists[SubsurfaceTileTypeSeparable * tileCount + separableOffset] = packed;
+            ++separableOffset;
+        }
+    }
+
+    if (groupIndex == 0u) {
+        tileCounts[SubsurfaceTileTypeAfis] = burleyTotal;
+        tileCounts[SubsurfaceTileTypeSeparable] = separableTotal;
+        tileDispatch[SubsurfaceTileTypeAfis * SubsurfaceTileDispatchUints + 0u] = burleyTotal;
+        tileDispatch[SubsurfaceTileTypeAfis * SubsurfaceTileDispatchUints + 1u] = 1u;
+        tileDispatch[SubsurfaceTileTypeAfis * SubsurfaceTileDispatchUints + 2u] = 1u;
+        tileDispatch[SubsurfaceTileTypeSeparable * SubsurfaceTileDispatchUints + 0u] = separableTotal;
+        tileDispatch[SubsurfaceTileTypeSeparable * SubsurfaceTileDispatchUints + 1u] = 1u;
+        tileDispatch[SubsurfaceTileTypeSeparable * SubsurfaceTileDispatchUints + 2u] = 1u;
+    }
+}

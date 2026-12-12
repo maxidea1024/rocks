@@ -11,20 +11,22 @@ namespace rocks {
 
 // 대기 작업 등록소다(Docs/Design/ProgressReporting 8장, UE FAssetCompilingManager 대응). 비동기
 // 빌드 종류(PendingWorkSource)를 모아 남은 수를 합치고, 저장·쿠킹·Tryout 전에 전부(FinishAll) 또는
-// 대상만 (FinishFor) 끝내며, 소유 스레드 프레임마다 끝난 결과를 적용한다(ApplyCompleted). Engine이
-// 하나를 갖는다(Engine::PendingWork — 매 프레임 ApplyCompleted, Shutdown 전에 Shutdown). 엔진 없이
-// 도는 명령은 자기 주 스레드에서 만들어 자기 반복에서 ApplyCompleted를 부른다.
+// 대상만 (FinishFor) 끝내며, 소유 스레드 프레임마다 끝난 결과를 적용한다(ApplyCompleted). 엔진
+// 묶음의 Engine 모듈이 하나를 만들어 모듈 로더 호스트 서비스로 올리고 묶음이 내려갈 때 파괴한다
+// (같은 로더의 Engine·호스트가 모두 이것을 쓴다 — Engine::PendingWork). Engine은 매 프레임
+// ApplyCompleted를 부르고 묶음의 마지막 사용자일 때 종료 처음에 Shutdown을 부른다. Engine 없이
+// 묶음을 쥐는 호스트(Rocks Strata 셸)는 자기 Tick에서 ApplyCompleted를 부른다. 엔진 묶음 없이 도는
+// 명령은 자기 주 스레드에서 따로 만들어 자기 반복에서 ApplyCompleted를 부른다.
 //
-// 사용 예(모듈 Startup·Shutdown):
-//   (void)engine.PendingWork().Register(shaderWork_);
+// 사용 예(엔진 묶음 모듈 Startup·Shutdown):
+//   registry_ = context.Services().Find<PendingWorkRegistry>();
+//   if (registry_ != nullptr) { (void)registry_->Register(shaderWork_); }
 //   ...
 //   shaderWork_.Shutdown();
-//   (void)engine.PendingWork().Unregister(shaderWork_);
+//   if (registry_ != nullptr) { (void)registry_->Unregister(shaderWork_); }
 //
-// 호스트 서비스(PG5): Engine은 엔진 묶음 모듈을 시작하기 전에 이 등록소를 모듈 로더 호스트 서비스로
-// 올리고 엔진 묶음을 내린 뒤 뗀다. 엔진 묶음 모듈은 Startup에서
-// context.Services().Find<PendingWorkRegistry>()로 찾아 등록하고, Shutdown에서 그 서비스가 여전히
-// 같은 등록소일 때만 Unregister한다(같은 로더의 둘째 Engine은 서비스를 올리지 않는다 — 8장).
+// 등록소는 Engine 모듈에 의존하는 모듈보다 먼저 서고 나중에 사라진다(Docs/Design/ProgressReporting
+// 8장 개정 8).
 //
 // 규칙:
 // - 소유 스레드(만든 스레드, AdoptCurrentThread로 바꿈)가 아니면 RemainingCount 말고는
@@ -45,7 +47,7 @@ public:
     PendingWorkRegistry(const PendingWorkRegistry&) = delete;
     PendingWorkRegistry& operator=(const PendingWorkRegistry&) = delete;
 
-    // 소유 스레드를 이 스레드로 정한다(Engine::Initialize가 부른다). 등록이 있으면 Busy다.
+    // 소유 스레드를 이 스레드로 정한다(만든 스레드가 아닌 스레드가 돌릴 때). 등록이 있으면 Busy다.
     Result<void> AdoptCurrentThread() noexcept;
 
     // 오류: 빈 이름 InvalidArgument, 같은 이름·같은 source AlreadyExists, Shutdown 뒤 ShuttingDown,

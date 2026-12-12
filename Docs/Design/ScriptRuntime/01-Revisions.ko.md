@@ -3,6 +3,11 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 207(2026-12-12): EI4b2 구현(25장 29.20절 — `ScriptHost::DefineHostFunction`, `ScriptRuntime::BeginSpawnScope`·`EndSpawnScope`와 Spawn 상한(조각 1,024·단계 8,192), spawn 범위 안 Awake·Enable 중첩 수명 통로, 시험 `ScriptWorldSpawn_*`).
+- 개정 206(2026-12-12): EI4b1 구현(25장 29.19절 — `VmExecution::CallNested`(예비 stack 묶음 교체), `VmSession::BeginSpawn`·`EndSpawn`, 범위 안 실행 중 진입, FakeHost `World.Spawn`·golden `Run/Spawn`).
+- 개정 205(2026-12-12): EI4b 상세(25장 29.18절 — b1 VM 중첩 진입(spawn 범위·같은 stack 경계 frame·예산 공유), b2 host 정의 엔진 함수·수명 통로 중첩·Spawn 상한, b3 `ScriptPrefab` `World.Spawn`, b4·b5 g4c2·g4b).
+- 개정 204(2026-12-12): EI4a3c2 구현(25장 29.17절 — 리터럴 참조 대상 TypeId, `ScriptLiteralRequest::target`, ScriptAssets `Soft` 리터럴 공급자). EI4a3 끝.
+- 개정 203(2026-12-12): EI4a3c2 상세(25장 29.16절 — `Asset(...)` 리터럴 참조가 대상 에셋 TypeId를 싣는다, `ScriptLiteralRequest::target`, ScriptAssets `Soft` 리터럴 공급자, 하드 자리 사유 EI4c).
 - 개정 202(2026-12-12): EI4a3c1 구현(25장 29.15절 — `AssetLoader::AssetType`, ScriptAssets `Assets.Find<T>`).
 - 개정 201(2026-12-12): EI4a3c 상세(25장 29.14절 — a3c1 `Assets.Find<T>`·`AssetLoader::AssetType`, a3c2 런타임 Soft `Asset(...)`는 리터럴 참조의 타입 ID 형식 변경과 함께).
 - 개정 200(2026-12-12): EI4a3b 구현(25장 29.13절 — instance당 진행 중 로드 32 admission 대기열, 완료 callback·프레임 끝 admission, callback 할당 실패는 원소 실패 a3b-D2).

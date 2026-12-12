@@ -1,6 +1,7 @@
 #include "PrefabArchetypeFinish.h"
 #include "PrefabBodyNodes.h"
 #include "PrefabOverrideApply.h"
+#include "PrefabOverrideMigrate.h"
 #include "PrefabRowShape.h"
 #include "PrefabRowWrite.h"
 #include <Base/NumericLimits.h>
@@ -105,6 +106,9 @@ struct ExpandBundle {
     }
 
     const PrefabOverrideSet* set = nullptr;
+    // set을 올린 집합이다(Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.2절 M1 — 올렸으면
+    // set이 이것을 가리킨다, 아니면 null).
+    UniquePtr<PrefabOverrideSet> migrated;
     // nested 묶음의 instanceGuid N이다(기준 묶음은 빈 Guid — 다시 매기지 않는다).
     Guid attach;
     uint32 firstLayer = 0;
@@ -811,6 +815,31 @@ Result<void> PrefabExpander::BuildPlans() noexcept {
                 layers.View(), types_, *bundle.set, Cooked(), *bundle.plan, rejection);
             !built) {
             return Fail(built.Error(), rejection);
+        }
+
+        // 옛 스키마 버전 항목을 계획 앞에서 올린다(Docs/Design/Prefab/
+        // 28-Pf7gOverrideMigration.ko.md 16.36.2절 M1 — 올렸으면 묶음이 올린 집합을 보고 계획을
+        // 다시 만든다). 그래서 원형의 펼치기 진단(PrefabArchetype::ResolveIssues)의 항목 번호는
+        // 에셋에 저장된 집합이 아니라 올린 집합 기준이다.
+        auto migrated = UniquePtr<PrefabOverrideSet>::TryMake(allocator_, allocator_);
+        if (!migrated) {
+            return Fail(migrated.Error());
+        }
+
+        auto done = prefab_override_apply::MigrateOverrideSet(
+            allocator_, types_, layers.View(), *bundle.plan, Cooked(), *migrated.Value());
+        if (!done) {
+            return Fail(done.Error());
+        }
+
+        if (done.Value()) {
+            bundle.migrated = Move(migrated.Value());
+            bundle.set = bundle.migrated.Get();
+            if (auto built = prefab_override_apply::BuildOverridePlan(
+                    layers.View(), types_, *bundle.set, Cooked(), *bundle.plan, rejection);
+                !built) {
+                return Fail(built.Error(), rejection);
+            }
         }
 
         for (uint32 layer = 0; layer < bundle.layerCount; ++layer) {

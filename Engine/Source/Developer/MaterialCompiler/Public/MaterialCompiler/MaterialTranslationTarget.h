@@ -50,6 +50,9 @@ struct MaterialTranslationTarget {
     // 프로젝트 셰이더 설정 ClearCoat 아래 법선이다(Renderer 32.4절 RS9a2 — TargetProfile
     // shaderSettings, UE r.ClearCoatNormal). ClearCoat를 내는 번역만 읽는다.
     bool clearCoatBottomNormal = false;
+    // 프로젝트 셰이더 설정 Eye 홍채 법선이다(Renderer 32.10.4절 RS9b5b — UE r.IrisNormal). Eye를
+    // 내는 번역만 읽는다.
+    bool irisNormal = false;
 };
 
 } // namespace rocks::material

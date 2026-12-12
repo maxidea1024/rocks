@@ -25,6 +25,7 @@
 #include "ShellSaveContent.h"
 #include "ShellSelfTestProject.h"
 #include "ShellSparksDictionary.h"
+#include "ShellSelfTestTryout.h"
 #include "ShellToolBar.h"
 #include "StatusBarProgressArea.h"
 #include "ToolPartsGallery.h"
@@ -121,9 +122,9 @@ constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
 constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
-// 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Play).
+// 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Play·Stop).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
-constexpr usize ToolBarSelfTestBlockCount = 4;
+constexpr usize ToolBarSelfTestBlockCount = 8;
 // 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
 constexpr StringView AssetWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
 constexpr StringView AssetWindowSelfTestName = "M_DefaultSurface";
@@ -575,12 +576,21 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
     const ui::CommandSet* generic = commands.FindSet(GenericCommandSetName);
     const ui::CommandSet* mainFrame = commands.FindSet(MainFrameCommandSetName);
     const ui::CommandSet* assetEditor = commands.FindSet(AssetEditorCommandSetName);
+    const ui::CommandSet* playWorld = commands.FindSet(PlayWorldCommandSetName);
     // 셸 셋이 먼저 오르고 기능 모듈 셋(Strata.AssetBrowser 등 — 셸은 이름을 모른다)이 뒤따른다.
     expect(commands.SetCount() >= ShellCommandSetCount && commands.SetAt(0).set == generic &&
                commands.SetAt(1).set == mainFrame && commands.SetAt(2).set == assetEditor &&
-               generic != nullptr && mainFrame != nullptr && assetEditor != nullptr &&
-               assetEditor->Find(AssetEditorSaveCommand) != nullptr,
-           "the command registry starts with the Generic, MainFrame and AssetEditor sets");
+               commands.SetAt(3).set == playWorld && generic != nullptr && mainFrame != nullptr &&
+               assetEditor != nullptr && playWorld != nullptr &&
+               assetEditor->Find(AssetEditorSaveCommand) != nullptr &&
+               playWorld->Find(PlayWorldPlayCommand) != nullptr &&
+               playWorld->Find(PlayWorldStopCommand) != nullptr &&
+               playWorld->Find(PlayWorldTogglePauseCommand) != nullptr &&
+               playWorld->Find(PlayWorldPauseCommand) != nullptr &&
+               playWorld->Find(PlayWorldResumeCommand) != nullptr &&
+               playWorld->Find(PlayWorldSkipCommand) != nullptr,
+           "the command registry starts with the Generic, MainFrame, AssetEditor and "
+           "PlayWorld sets");
     expect(!commands.IsFileEnabled(), "a headless run does not use the key bindings file");
     const MenuFillContext& fill = menuBar.FillContext();
     expect(levels.MainFrameCommands() != nullptr &&
@@ -1866,7 +1876,8 @@ void CheckUiPump(ui::UiWindowSet& windows, ShellProgress& progress, const auto& 
 }
 
 // 주 툴바 검사다(20.11절 STD164–STD166): 툴바 줄이 독 영역 위에 있고, 왼쪽 툴바 블록이 Save
-// Current Level 명령·Browse Level·구분선·Play(꺼짐) 순이며, 오른쪽 툴바에 Settings 콤보가 있다.
+// Current Level 명령·Browse Level·구분선·Play·Stop 명령(레벨이 없어 둘 다 꺼짐 — 35.13절 5) 순이며,
+// 오른쪽 툴바에 Settings 콤보가 있다.
 // 시험 소유자가 File 묶음에 항목을 더하면 다음 프레임 툴바가 다시 지어져 블록이 늘고, 토큰을
 // 놓으면 줄어든다. 툴바를 그렸고 캡처 ToolBar.ppm을 쓴다.
 void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
@@ -1896,11 +1907,46 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                blockIs(0, ui::ToolBarBlockKind::Button, ui::icons::Save) &&
                blockIs(1, ui::ToolBarBlockKind::Button, ui::icons::BrowseContent) &&
                blockIs(2, ui::ToolBarBlockKind::Separator, {}) &&
-               blockIs(3, ui::ToolBarBlockKind::Button, ui::icons::Play),
-           "the main tool bar has Save, Browse Level, a separator and Play in order");
-    const ui::ToolBarBlock* play = main->BlockAt(3);
-    expect(play != nullptr && play->canExecute.IsBound() && !play->canExecute.Execute(),
-           "the Play button stays disabled until Play in Editor exists");
+               blockIs(3, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
+               blockIs(4, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
+               blockIs(5, ui::ToolBarBlockKind::Button, ui::icons::Pause) &&
+               blockIs(6, ui::ToolBarBlockKind::Button, ui::icons::Skip) &&
+               blockIs(7, ui::ToolBarBlockKind::Button, ui::icons::Stop),
+           "the main tool bar has Save, Browse Level, a separator, Play, Resume, Pause, Skip "
+           "and Stop in order");
+    // Play 묶음은 PlayWorld 명령이고 레벨이 없으면 모두 꺼지며 Play·Skip·Stop만 보인다(35.14절 4).
+    struct PlayBlockExpectation {
+        Guid command;
+        bool visible = false;
+    };
+
+    constexpr PlayBlockExpectation playBlocks[] = {{PlayWorldPlayCommand, true},
+                                                   {PlayWorldResumeCommand, false},
+                                                   {PlayWorldPauseCommand, false},
+                                                   {PlayWorldSkipCommand, true},
+                                                   {PlayWorldStopCommand, true}};
+    constexpr usize playFirstBlock = 3;
+    usize blockIndex = playFirstBlock;
+    bool playCommandsMatch = true;
+    bool playDisabled = true;
+    bool playVisibility = true;
+    for (const PlayBlockExpectation& expected : playBlocks) {
+        const ui::ToolBarBlock* block = main->BlockAt(blockIndex++);
+        if (block == nullptr) {
+            playCommandsMatch = false;
+            continue;
+        }
+
+        playCommandsMatch = playCommandsMatch && block->command.HasValue() &&
+                            block->command.Value() == expected.command;
+        playDisabled = playDisabled && block->canExecute.IsBound() && !block->canExecute.Execute();
+        const bool visible = !block->isVisible.IsBound() || block->isVisible.Execute();
+        playVisibility = playVisibility && visible == expected.visible;
+    }
+
+    expect(playCommandsMatch, "the Play group buttons are the PlayWorld commands");
+    expect(playDisabled, "the Play group is disabled without a level");
+    expect(playVisibility, "only Play, Skip and Stop show without a session");
     const ui::ToolBarBlock* combo = settings->BlockAt(0);
     expect(settings->BlockCount() == 1 && combo != nullptr &&
                combo->kind == ui::ToolBarBlockKind::ComboButton &&
@@ -2084,8 +2130,8 @@ int32 RunShellSelfTest(
     config::ConfigContext* settings, const ShellAutosave* autosave, StringView selfTestType,
     bool scratchProject, const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
     ShellAssetWindows* assetWindows, ShellDrawers& drawers, ShellToolBar& toolBar,
-    ShellExitPrompts& exits, ShellSaveContent* saveContent,
-    ShellSparksDictionary& sparksDictionary) noexcept {
+    ShellExitPrompts& exits, ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary,
+    ShellTryout& tryout) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -2145,6 +2191,9 @@ int32 RunShellSelfTest(
     if (scratchProject) {
         CheckProjects(allocator, windows, primary, menus, recent, projectSwitch, projectsWindow,
                       expect);
+        // Tryout 검사는 레벨을 만들므로 self-test 프로젝트에서만 한다(35.13절 6).
+        expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout),
+               "the Tryout checks pass");
     } else {
         Log::Info(LogEditorFramework,
                   "The Open Project window checks are skipped on a user project");

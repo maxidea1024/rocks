@@ -39,4 +39,20 @@ inline constexpr Guid MainFrameOpenLevelCommand{MainFrameCommandDomain, 5};
 // Strata.AssetEditor 명령이다(UE FAssetEditorCommonCommands::SaveAsset — 창의 에셋을 저장한다).
 inline constexpr Guid AssetEditorSaveCommand{AssetEditorCommandDomain, 1};
 
+// Tryout 명령 셋 이름이다(Docs/Design/RocksStrata 35.13절 1 — UE FPlayWorldCommands).
+inline constexpr StringView PlayWorldCommandSetName = "Strata.PlayWorld";
+// Play World 명령 id 영역이다("STRAPLAY" — 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다).
+inline constexpr uint64 PlayWorldCommandDomain = 0x53545241504C4159ull;
+// 열린 레벨로 Tryout을 시작한다(UE FPlayWorldCommands::RepeatLastPlay — "Play", Alt+P).
+inline constexpr Guid PlayWorldPlayCommand{PlayWorldCommandDomain, 1};
+// Tryout 세션을 끝낸다(UE FPlayWorldCommands::StopPlaySession — Esc).
+inline constexpr Guid PlayWorldStopCommand{PlayWorldCommandDomain, 2};
+// pause면 이어 하고 아니면 pause한다(UE TogglePlayPauseOfPlaySession — Pause 키, 35.14절 2).
+inline constexpr Guid PlayWorldTogglePauseCommand{PlayWorldCommandDomain, 3};
+// Tryout을 pause·이어 하기·한 프레임 진행한다(UE PausePlaySession·ResumePlaySession·
+// SingleFrameAdvance — 키 없음).
+inline constexpr Guid PlayWorldPauseCommand{PlayWorldCommandDomain, 4};
+inline constexpr Guid PlayWorldResumeCommand{PlayWorldCommandDomain, 5};
+inline constexpr Guid PlayWorldSkipCommand{PlayWorldCommandDomain, 6};
+
 } // namespace rocks::editor

@@ -75,7 +75,7 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 | PF7e | Unpack | PF7a2, PF7e0 |
 | PF7f | 복제 hook NodeGuid 다시 매기기, 복사·붙여넣기 frame 시험 | — |
 | PF7g0 | 클래스 migrate 등록 칸(ObjectRuntime·생성기·graph 로드 — 상세 [16.35절](27-Pf7g0ClassMigrate.ko.md)) | — |
-| PF7g | override 마이그레이션, payload Soft 의존 수집 | PF7g0 |
+| PF7g | override 마이그레이션, payload Soft 의존 수집(상세 [16.36절](28-Pf7gOverrideMigration.ko.md) — g1·g2) | PF7g0 |
 
 순서는 표 순서다. 단계마다 상세 → 교차검증 → 구현 → 리뷰 반영이다(PF6과 같다).
 

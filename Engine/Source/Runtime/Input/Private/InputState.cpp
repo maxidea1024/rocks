@@ -143,7 +143,8 @@ const char* KeyName(Key key) noexcept {
                                             "NumpadDivide",
                                             "NumpadDecimal",
                                             "NumpadEnter",
-                                            "Back"};
+                                            "Back",
+                                            "Pause"};
     static_assert(sizeof(names) / sizeof(names[0]) == KeyCount, "KeyName table is out of sync");
     const uint32 index = ToIndex(key);
     return index < KeyCount ? names[index] : "Unknown";

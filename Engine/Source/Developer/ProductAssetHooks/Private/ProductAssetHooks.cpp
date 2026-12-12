@@ -9,6 +9,7 @@
 #include <MeshTools/MeshTypeHooks.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
+#include <PrefabEditor/PrefabPlacementSoftValues.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
 #include <TextureTools/TextureImport.h>
 
@@ -72,7 +73,18 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
         return Result<void>::Failure(placement.Error());
     }
 
-    return tokens.TryPushBack(Move(placement.Value()));
+    if (auto pushed = tokens.TryPushBack(Move(placement.Value())); !pushed) {
+        return pushed;
+    }
+
+    // 레벨 저장·쿠킹의 프리팹 배치 override Soft 값(Docs/Design/Prefab/
+    // 28-Pf7gOverrideMigration.ko.md 16.36.3절 N3).
+    auto soft = RegisterPrefabPlacementSoftValues(table);
+    if (!soft) {
+        return Result<void>::Failure(soft.Error());
+    }
+
+    return tokens.TryPushBack(Move(soft.Value()));
 }
 
 } // namespace rocks

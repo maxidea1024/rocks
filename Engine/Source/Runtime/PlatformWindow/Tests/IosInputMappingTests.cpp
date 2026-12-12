@@ -20,19 +20,15 @@ TEST(IosInputMapping_HidUsagesFollowPhysicalLayout) {
     };
 
     const Case cases[] = {
-        {0x04, Key::A},           {0x1D, Key::Z},
-        {0x1E, Key::Digit1},      {0x26, Key::Digit9},
-        {0x27, Key::Digit0},      {0x28, Key::Enter},
-        {0x29, Key::Escape},      {0x2A, Key::Backspace},
-        {0x2C, Key::Space},       {0x35, Key::Grave},
-        {0x39, Key::CapsLock},    {0x3A, Key::F1},
-        {0x45, Key::F12},         {0x4C, Key::Delete},
-        {0x4F, Key::Right},       {0x52, Key::Up},
-        {0x58, Key::NumpadEnter}, {0x59, Key::Numpad1},
-        {0x62, Key::Numpad0},     {0x63, Key::NumpadDecimal},
-        {0xE0, Key::LeftControl}, {0xE3, Key::LeftSuper},
-        {0xE6, Key::RightAlt},    {0xE7, Key::RightSuper},
-        {0x00, Key::None},        {0x46, Key::None},
+        {0x04, Key::A},           {0x1D, Key::Z},         {0x1E, Key::Digit1},
+        {0x26, Key::Digit9},      {0x27, Key::Digit0},    {0x28, Key::Enter},
+        {0x29, Key::Escape},      {0x2A, Key::Backspace}, {0x2C, Key::Space},
+        {0x35, Key::Grave},       {0x39, Key::CapsLock},  {0x3A, Key::F1},
+        {0x45, Key::F12},         {0x48, Key::Pause},     {0x4C, Key::Delete},
+        {0x4F, Key::Right},       {0x52, Key::Up},        {0x58, Key::NumpadEnter},
+        {0x59, Key::Numpad1},     {0x62, Key::Numpad0},   {0x63, Key::NumpadDecimal},
+        {0xE0, Key::LeftControl}, {0xE3, Key::LeftSuper}, {0xE6, Key::RightAlt},
+        {0xE7, Key::RightSuper},  {0x00, Key::None},      {0x46, Key::None},
         {0x68, Key::None},        {0xE8, Key::None},
     };
     for (const Case& entry : cases) {

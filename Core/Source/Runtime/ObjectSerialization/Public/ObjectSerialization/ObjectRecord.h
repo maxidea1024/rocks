@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Optional.h>
+#include <Object/AssetId.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
 
@@ -374,5 +375,33 @@ struct WireNumberScan {
 ROCKS_OBJECTSERIALIZATION_API Result<WireNumberScan>
 ScanWireNumbers(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
                 WireNumberVisit visit, void* user) noexcept;
+
+// ScanWireSoftReferences가 찾은 null이 아닌 Soft 값 하나를 받는 콜백이다. path는 콜백 동안만
+// 유효하다(payload를 가리킨다). 실패를 돌려주면 걷기가 그 오류로 끝난다.
+using WireSoftVisit = Result<void> (*)(AssetId asset, StringView path, void* user) noexcept;
+
+// ScanWireSoftReferences의 결과다.
+struct WireSoftScan {
+    // visit에 넘긴 Soft 값 수다(같은 값이 여러 번 나오면 그만큼 센다).
+    usize values = 0;
+    // 걸을 수 없는 자리 수다(ScanWireNumbers와 같은 뜻 — 그 안에 Soft 값이 있었을 수 있다).
+    usize opaque = 0;
+};
+
+// 스키마 없이 wireType 값 하나(Record wire면 Record 하나 전체)의 SoftObjectReference 값(asset +
+// 객체 경로)을 모두 찾아 visit에 넘긴다. null 값(빈 asset·빈 경로)은 넘기지 않는다. 내려가는 곳은
+// ScanWireNumbers와 같고 Set 원소와 Map 키도 본다(Soft 값은 키가 될 수 있다). 프리팹 override
+// payload의 Soft 값을 레벨·prefab 저장 의존 표에 넣을 때 쓴다(Docs/Design/Prefab/
+// 28-Pf7gOverrideMigration.ko.md 16.36.3절 N1).
+//
+// 사용 예:
+//   auto scanned = ScanWireSoftReferences(allocator, value.wireType, value.payload.View(),
+//                                         &AddSoftValue, &uses);
+//
+// 오류: visit null InvalidArgument, Record·컨테이너·Soft 값 손상 CorruptData, 중첩 깊이가
+// MaxStructDepth를 넘음 CapacityExceeded, visit의 오류, 할당 실패.
+ROCKS_OBJECTSERIALIZATION_API Result<WireSoftScan>
+ScanWireSoftReferences(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
+                       WireSoftVisit visit, void* user) noexcept;
 
 } // namespace rocks
