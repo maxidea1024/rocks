@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 113(초안) | 2026-12-12 | 20.17절 SC17 머리카락 줄 설계(부모 `M_ShowcaseHair` — Hair·결 방향·물결·가닥, 인스턴스 8, 14줄 × 8, 이름표 atlas 5 × 23, 한 바퀴 363초, Red Hair 색 표본), 20.3·20.4·20.7절 갱신, SC16 끝 |
 | 112(초안) | 2026-12-12 | 20.16절 SC16 눈 줄 설계(부모 `M_ShowcaseEye` — Eye·IrisMask·IrisDistance·TangentOutput 평면 법선·홍채 시차, 인스턴스 8, 13줄 × 8, 투어 끝 구간 22초·한 바퀴 339초, Goat Eye 색 표본), 20.3·20.4·20.7절 갱신 |
 | 111(초안) | 2026-12-12 | 8.3절: `MaterialShaderTraits` 버전 7 — `irisNormal`(byte 40, 렌더 RS9b5b 294a2b0c7 구현 — 번역 대상 `irisNormal`·`MaterialTargetField::IrisNormal`, 번역 키 layout 7, 생성 정의 `IRIS_NORMAL`은 Eye 머티리얼만) 기록 |
 | 110(초안) | 2026-12-12 | 20.11절 자기 굴절 해결 기록(렌더 RS5c3 ff0751ffe, AfterDOF 굴절 뒤 합성), 20.14절 화면 공간 굴절 주의에 Water 비침 변화와 레이 트레이싱 반투명(UE `r.RayTracing.Translucency`) 덧붙임 |
