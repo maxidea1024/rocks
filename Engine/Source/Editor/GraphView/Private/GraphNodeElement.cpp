@@ -44,7 +44,7 @@ Text DisabledText() noexcept {
 GraphNodeElement::GraphNodeElement(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator),
       shaper_(static_cast<SharedPtr<ui::TextShaper>&&>(shaper)), content_(allocator),
-      layout_(allocator), pinLabels_(allocator) {
+      pinDims_(allocator), layout_(allocator), pinLabels_(allocator) {
     // 포인터는 캔버스가 받는다(자식 레이블도 — 오류 툴팁 레이블만 예외).
     SetVisibility(ui::Visibility::SelfHitTestInvisible);
 }
@@ -88,6 +88,7 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
     content_ = static_cast<GraphNodeContent&&>(content);
     style_ = style;
     ++fillRevision_;
+    pinDims_.Clear();
     RemoveLabels();
     InvalidateLayout();
 
@@ -211,6 +212,58 @@ void GraphNodeElement::SetSelected(bool selected) noexcept {
 
     selected_ = selected;
     InvalidatePaint();
+}
+
+Optional<usize> GraphNodeElement::PinDimSlot(nodegraph::PinDirection direction,
+                                             usize index) const noexcept {
+    if (direction == nodegraph::PinDirection::Input) {
+        return index < content_.inputs.Size() ? Optional<usize>(index) : Optional<usize>();
+    }
+
+    return index < content_.outputs.Size() ? Optional<usize>(content_.inputs.Size() + index)
+                                           : Optional<usize>();
+}
+
+void GraphNodeElement::SetPinDimmed(nodegraph::PinDirection direction, usize index,
+                                    bool dimmed) noexcept {
+    const Optional<usize> slot = PinDimSlot(direction, index);
+    if (!slot) {
+        return;
+    }
+
+    if (*slot >= pinDims_.Size()) {
+        if (!dimmed) {
+            return;
+        }
+
+        if (auto grown = pinDims_.TryResize(content_.inputs.Size() + content_.outputs.Size());
+            !grown) {
+            Log::Warning(LogGraphView, "A graph node could not dim its pin ({Error})",
+                         ErrorCodeName(grown.Error()));
+            return;
+        }
+    }
+
+    if (pinDims_[*slot] == dimmed) {
+        return;
+    }
+
+    pinDims_[*slot] = dimmed;
+    InvalidatePaint();
+}
+
+void GraphNodeElement::ClearPinDimming() noexcept {
+    if (pinDims_.IsEmpty()) {
+        return;
+    }
+
+    pinDims_.Clear();
+    InvalidatePaint();
+}
+
+bool GraphNodeElement::PinDimmed(nodegraph::PinDirection direction, usize index) const noexcept {
+    const Optional<usize> slot = PinDimSlot(direction, index);
+    return slot && *slot < pinDims_.Size() && pinDims_[*slot];
 }
 
 void GraphNodeElement::SetGraphPosition(Vec2 position) noexcept {
@@ -388,9 +441,16 @@ Result<void> GraphNodeElement::Arrange(const ui::Geometry& geometry) noexcept {
 Result<void> GraphNodeElement::PaintPin(ui::PaintList& list, int32 layer,
                                         const ui::Geometry& geometry,
                                         const GraphNodePinContent& pin,
-                                        const GraphPinRowLayout& row) const noexcept {
-    const LinearColor color =
+                                        const GraphPinRowLayout& row, bool dimmed) const noexcept {
+    LinearColor color =
         content_.disabled ? WithAlpha(pin.color, style_.disabledPinIconAlpha) : pin.color;
+    if (dimmed) {
+        // 연결 drag의 이을 수 없는 핀이다(GD-V29 — 곱하기).
+        color =
+            LinearColor{color.r * GraphIncompatiblePinTint.r, color.g * GraphIncompatiblePinTint.g,
+                        color.b * GraphIncompatiblePinTint.b, color.a * GraphIncompatiblePinTint.a};
+    }
+
     const Box2<float>& icon = row.icon;
     if (pin.kind == nodegraph::PinKind::Flow) {
         const Vec2 size = icon.Size();
@@ -533,7 +593,8 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     for (usize index = 0; index < content_.inputs.Size() && index < layout_.inputs.Size();
          ++index) {
         if (auto painted =
-                PaintPin(list, layer, geometry, content_.inputs[index], layout_.inputs[index]);
+                PaintPin(list, layer, geometry, content_.inputs[index], layout_.inputs[index],
+                         PinDimmed(nodegraph::PinDirection::Input, index));
             !painted) {
             return painted;
         }
@@ -542,7 +603,8 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     for (usize index = 0; index < content_.outputs.Size() && index < layout_.outputs.Size();
          ++index) {
         if (auto painted =
-                PaintPin(list, layer, geometry, content_.outputs[index], layout_.outputs[index]);
+                PaintPin(list, layer, geometry, content_.outputs[index], layout_.outputs[index],
+                         PinDimmed(nodegraph::PinDirection::Output, index));
             !painted) {
             return painted;
         }

@@ -10,7 +10,7 @@
 | NG3 | migration·고아 핀·자리 노드·등록 해제·하위 그래프 경계 노드(10.1절 NG3a–NG3c) — **구현**(2026-11-24, NG3a·NG3b·NG3c) | NG1 | GT7·GT8, 접기·펼치기 왕복 |
 | NG4 | EditorBackend Transaction·명령 schema 연결(계획 22.1절 RPC 포함), lane 소유 — **완료**(2026-12-12, 8.7절 — Strata ST4f와 같은 단계, `GraphEditing/`·`GraphEditingTests` 9개) | NG1, EditorBackend Transaction(Strata ST4b–ST4e — 구현됨) | Transaction 왕복·expected revision 충돌·`Busy` 시험 |
 | NG5 | `GraphCanvas`·기본 노드·핀 시각·기본값 편집기·연결선·선택·drag·연결 drag, 최소 노드 메뉴(검색 목록), 편집 명령 결합(복사·붙여넣기·복제·삭제·undo·redo) — **설계**(2026-12-12, 11.4절 — NG5a–NG5f), NG5a 구현(2026-12-13), NG5b 세부 설계(2026-12-13) | NG4, NG2, UiToolkit UT3 | GT11 기본, GT12 |
-| NG6 | palette·주석·재경유·정렬·북마크·찾기·상하류 선택·2D 격자·성능 측정 | NG5, 공용 2D 격자(GR5) | GT11 전체, GT13 측정과 목표 확정 |
+| NG6 | palette·주석·재경유·정렬·**자동 배치(필수 — 선택 또는 전체 노드를 간선 흐름 따라 층별로 다시 놓기, undo 하나, 사용자 결정 2026-12-13. UE 5.8은 정렬·곧게 펴기만 있다 — 개선)**·북마크·찾기·상하류 선택·2D 격자·성능 측정 | NG5, 공용 2D 격자(GR5) | GT11 전체, GT13 측정과 목표 확정 |
 | NG7 | diff 화면·overlay hook·하위 그래프 이동·접기·펼치기 화면 | NG6, NG3 | diff·접기 화면 시험, 머티리얼 MAT M4 "정상 제작 Gate" 그래프 부분 |
 | NG8 | 후속: 여러 노드 → 하나 migration, wildcard 해석 도우미, 런타임 그래프 생성(도메인 요구 시), 3-way merge(계획 22.4절 Linked 갱신) | 요구 시 | 각 항목 착수 때 이 문서 개정 |
 
@@ -28,3 +28,4 @@
 - MS1은 NG0–NG3을 쓴다.
 - 머티리얼 에디터 M3 "최소 편집"은 NG4–NG5를 쓴다. 노드 추가(최소 메뉴)·연결·삭제·복사·붙여넣기·undo가 NG5에 들어 있다.
 - M4 "정상 제작 Gate"는 NG6–NG7을 쓴다.
+- 기반의 첫 적용은 머티리얼 에디터 화면이다(사용자 결정 2026-12-13). NG7 뒤에 UE 5.8 Material Editor(`ED/MaterialEditor`)를 기준으로 별도 화면 스펙을 먼저 쓰고, 단계마다 화면 상태를 캡처로 직접 확인한다.

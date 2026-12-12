@@ -12,11 +12,14 @@
 #include <GraphView/GraphHit.h>
 #include <GraphView/GraphNodeStyle.h>
 #include <GraphView/GraphPinVisibility.h>
+#include <GraphView/GraphPreviewWire.h>
 #include <GraphView/GraphViewModel.h>
 #include <GraphView/GraphViewStates.h>
 #include <GraphView/GraphViewTransform.h>
 #include <GraphView/GraphVisualRegistry.h>
 #include <GraphView/GraphWireLook.h>
+#include <Localization/Text.h>
+#include <NodeGraph/GraphConnectCheck.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <UiCore/Element.h>
 
@@ -60,6 +63,12 @@ class GraphWireLayer;
 // 가장자리에서 보기가 따라간다. 선택 노드는 위에 그리고 주황 테두리를 그린다. 키(초점이 있을 때):
 // Delete·Ctrl+A·Home·방향키·Esc.
 //
+// 연결 drag(NG5d1): 핀을 누르면(수식키 없음·편집 가능) 그 핀에서 바로 연결 drag다. 미리보기 선이
+// 커서를 따르고, 커서 아래 핀을 대상으로 판정(NodeGraph CheckConnection)해 피드백
+// 상자(아이콘·문구)를 커서 옆에 띄우며, 이을 수 없는 핀을 흐리게 그린다. 대상 핀에 놓으면 Execute
+// 하나(Create Pin Link)로 잇고, 핀 밖에 놓으면 drop 처리기(SetOnConnectionDrop — NG5e 노드 메뉴)를
+// 부른다. Esc·capture 상실·모델 닫힘은 문서를 바꾸지 않고 버린다.
+//
 // 수명: 모델 구독을 쥐고, 소멸·SetModel에서 뗀다. 소유 스레드 전용이다.
 //
 // 사용 예:
@@ -76,6 +85,9 @@ public:
     using ContextMenuHandler = Delegate<void(Vec2)>;
     // 선택 변경 알림이다(같은 집합이면 부르지 않는다).
     using SelectionChangedHandler = Delegate<void()>;
+    // 연결 drag를 핀 밖(노드 몸통·빈 곳·연결선)에 놓았다(인자는 놓은 그래프 점과 시작 핀 목록 —
+    // 처리기 안에서만 유효하다).
+    using ConnectionDropHandler = Delegate<void(Vec2, Span<const GraphPinRef>)>;
 
     // shaper는 노드 레이블 셰이핑에 쓴다(null이면 노드 글자를 만들지 못해 Warning 로그다).
     GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
@@ -210,6 +222,44 @@ public:
     //   canvas->SetOnSelectionChanged(GraphCanvas::SelectionChangedHandler::CreateLambda(
     //       [this]() noexcept { RefreshDetails(); }));
     void SetOnSelectionChanged(SelectionChangedHandler&& handler) noexcept;
+    // 연결 drag를 핀 밖에 놓을 때의 처리기다(GD-V30 — NG5e가 노드 메뉴를 띄운다). 처리기가 없으면
+    // 그런 drop은 아무것도 하지 않고 "새 노드" 피드백도 없다. 처리기는 연결 drag 상태를 비운 뒤
+    // 불린다 — 캔버스를 바꿔도 된다. 캔버스가 쥔다.
+    //
+    // 사용 예:
+    //   canvas->SetOnConnectionDrop(GraphCanvas::ConnectionDropHandler::CreateLambda(
+    //       [this](Vec2 graphPoint, Span<const GraphPinRef> pins) noexcept {
+    //           OpenNodeMenu(graphPoint, pins);
+    //       }));
+    void SetOnConnectionDrop(ConnectionDropHandler&& handler) noexcept;
+
+    // 연결 drag 중인지다(진단·시험).
+    bool ConnectDragOpen() const noexcept {
+        return leftGesture_ == LeftGesture::Connect;
+    }
+
+    // 연결 drag의 시작 핀이다(drag 중이 아니면 빈 목록).
+    Span<const GraphPinRef> ConnectStartPins() const noexcept {
+        return connectPins_.View();
+    }
+
+    // 연결 drag의 대상 핀이다(커서 아래 핀 — 시작 핀 자신일 수도 있다).
+    const Optional<GraphPinRef>& ConnectTarget() const noexcept {
+        return connectTarget_;
+    }
+
+    // 피드백 줄 수와 index번째 줄의 문구다(범위 밖이면 빈 Text — 진단·시험).
+    usize ConnectFeedbackCount() const noexcept {
+        return connectMessages_.Size();
+    }
+
+    Text ConnectFeedbackText(usize index) const noexcept;
+    // 핀이 연결 drag 흐림으로 그려지는지다(GD-V29).
+    bool IsPinDimmed(const GraphPinRef& pin) const noexcept;
+    // 미리보기 선 수와 index번째 선이다(GD-V27 — 패널 좌표, 범위 밖이면 비었다).
+    usize PreviewWireCount() const noexcept;
+    Optional<GraphPreviewWire> PreviewWireAt(usize index) const noexcept;
+
     // 그리는 marquee 사각형이다(그래프 좌표 — 움직임 문턱을 넘은 뒤만, 진단·시험).
     Optional<Box2<float>> MarqueeBox() const noexcept;
     // 노드 drag bracket이 열려 있는지다(진단·시험).
@@ -264,6 +314,8 @@ private:
         NodeDrag,
         // 빈 곳·연결선을 눌렀다(문턱 안 — 떼면 선택 비움, 넘으면 marquee).
         Marquee,
+        // 핀에서 연결 drag 중이다(NG5d — 문턱 없이 누를 때부터).
+        Connect,
         // 취소·실패한 몸짓이다(버튼을 뗄 때 capture만 놓는다).
         Ended
     };
@@ -327,6 +379,37 @@ private:
     void UpdateMarquee(Vec2 graphCursor) noexcept;
     // 몸짓 상태를 비운다(bracket은 부른 쪽이 닫는다).
     void ResetLeftGesture() noexcept;
+    // 연결 drag다(GraphCanvasConnect.cpp — NG5d1).
+    ui::PointerReply BeginConnect(const GraphPinRef& pin, Vec2 local) noexcept;
+    void MoveConnect(Vec2 local) noexcept;
+    // 놓는다: 대상 핀이면 허용된 연결을 Execute 하나로, 핀 밖이면 drop 처리기다.
+    void EndConnect(Vec2 local) noexcept;
+    // 연결 drag 상태(시작 핀·대상·판정·피드백·흐림·미리보기)를 비운다.
+    void DiscardConnect() noexcept;
+    // 대상을 바꾸고(force면 같아도) 시작 핀마다 다시 판정해 피드백을 만든다.
+    void UpdateConnectTarget(const Optional<GraphPinRef>& target, bool force) noexcept;
+    // 시작 핀 start와 other를 판정한다.
+    Result<nodegraph::ConnectCheck> CheckConnectPins(const nodegraph::GraphReadView& view,
+                                                     const GraphPinRef& start,
+                                                     const GraphPinRef& other) noexcept;
+    // 피드백 상자(ui::ToolTip)를 지금 문구로 다시 만들어 덧층에 둔다(문구가 없으면 지운다).
+    void RebuildConnectFeedback() noexcept;
+    // 노드 하나의 핀 흐림을 시작 핀 판정으로 다시 정한다.
+    void ApplyConnectDims(const nodegraph::GraphReadView& view, GraphNodeElement& element) noexcept;
+    // 모든 노드의 핀 흐림을 다시 정한다(읽기 한 번).
+    void ApplyAllConnectDims() noexcept;
+    // 바깥 변경 뒤 시작 핀·대상을 다시 확인한다(배치에서 — 없는 핀은 빼고, 남은 것이 없으면 끝).
+    void RevalidateConnect() noexcept;
+    // 배치 전 drop에서 pins를 모델에 있는 것(노드·같은 방향 핀)만 남긴다. 남은 것이 없거나 읽지
+    // 못하면 false다(원인 로그).
+    bool KeepLiveConnectPins(const SharedPtr<GraphViewModel>& model,
+                             Array<GraphPinRef>& pins) noexcept;
+    // 미리보기 선과 피드백 자리를 정한다(배치에서 — 노드를 놓은 뒤).
+    void PlaceConnectPreview() noexcept;
+    bool IsConnectStart(const GraphPinRef& pin) const noexcept;
+    // 시작 핀의 연결선 모양이다(미리보기 선).
+    GraphWireLook ConnectStartLook(const GraphPinRef& pin) const noexcept;
+
     // 선택 노드 이동 명령(배치 복사 + 위치)을 list에 더한다.
     Result<void> AppendMoves(const GraphViewRead& read, Span<const DragNode> nodes, Vec2 delta,
                              nodegraph::GraphCommandList& list) noexcept;
@@ -457,6 +540,19 @@ private:
     Array<DragNode> dragNodes_;
     Vec2 dragAnchorStart_{};
     Vec2 dragDelta_{};
+    // 연결 drag(NG5d1)다: 시작 핀, 커서(패널 좌표), 대상 핀과 그 판정(시작 핀 순서 — 시작 핀
+    // 자신은 건너뜀), 피드백 문구(GraphConnectMessage 값), 바깥 변경 표지, drop 처리기.
+    Array<GraphPinRef> connectPins_;
+    Vec2 connectCursor_{};
+    Optional<GraphPinRef> connectTarget_;
+    Array<nodegraph::ConnectCheck> connectChecks_;
+    Array<uint8> connectMessages_;
+    bool connectStale_ = false;
+    // 이 drag에서 판정·모델 읽기 실패 Warning을 이미 남겼다.
+    bool connectCheckWarned_ = false;
+    // 이 drag에서 피드백 상자 만들기 실패 Warning을 이미 남겼다.
+    bool connectFeedbackWarned_ = false;
+    ConnectionDropHandler onConnectionDrop_;
 };
 
 } // namespace rocks::editor

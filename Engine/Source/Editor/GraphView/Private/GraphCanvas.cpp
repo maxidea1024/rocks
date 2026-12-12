@@ -203,7 +203,8 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), defaultVisuals_(allocator),
       diagnostics_(allocator), nodes_(allocator), dirtyNodes_(allocator), edgeOps_(allocator),
       loggedPinFailures_(allocator), states_(allocator), gridLines_(allocator),
-      selection_(allocator), preview_(allocator), dragNodes_(allocator) {
+      selection_(allocator), preview_(allocator), dragNodes_(allocator), connectPins_(allocator),
+      connectChecks_(allocator), connectMessages_(allocator) {
     SetClipToBounds(true);
     // 연결선 층이 노드 층보다 먼저(아래)다(GD-V17).
     auto wires = SharedPtr<GraphWireLayer>::TryMake(allocator, allocator);
@@ -417,6 +418,11 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
     SyncNodes();
     // 사라진 노드를 선택에서 뺀다(GD-V20).
     PruneSelection();
+    // 연결 drag 중 바깥 변경이 있었으면 시작 핀·대상·흐림을 다시 본다(NG5d1).
+    if (leftGesture_ == LeftGesture::Connect && connectStale_) {
+        RevalidateConnect();
+    }
+
     if (nodeLayer_.Get() != nullptr) {
         // 상세 등급(레이블 보이기)을 측정 앞에서 맞춘다 — 뒤에서 바꾸면 다음 프레임에 다시 잰다.
         nodeLayer_->SetView(view_);
@@ -460,6 +466,7 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     PlaceWires(geometry.size);
+    PlaceConnectPreview();
     if (auto wired = wireLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {})); !wired) {
         return wired;
     }
@@ -626,6 +633,12 @@ void GraphCanvas::OnMouseLeave(uint32 user) noexcept {
 
 void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept {
     (void)own;
+    // 연결 drag 중이면 다음 배치에서 시작 핀·판정을 다시 본다(통지 안에서는 읽지 않는다).
+    if (leftGesture_ == LeftGesture::Connect) {
+        connectStale_ = true;
+        InvalidateArrangement();
+    }
+
     // 통지 콜백 안에서는 읽지 않고 바뀐 노드만 모은다(다음 배치에서 읽기 한 번 — GD15).
     using Kind = nodegraph::GraphChangeKind;
     for (const nodegraph::GraphChange& change : batch.changes) {
@@ -687,6 +700,15 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool 
 }
 
 void GraphCanvas::OnModelClosed() noexcept {
+    // 연결 drag는 끝낸다(이을 문서가 없다 — capture는 버튼을 뗄 때 놓는다).
+    if (leftGesture_ == LeftGesture::Connect) {
+        Log::Info(LogGraphView,
+                  "A graph canvas pin connection ended because its model closed; nothing is "
+                  "connected");
+        ResetLeftGesture();
+        leftGesture_ = LeftGesture::Ended;
+    }
+
     // 닫힌 모델은 다시 읽을 수 없다 — 예전 노드를 남기지 않는다.
     ClearNodes();
     dirtyNodes_.Clear();
@@ -1561,6 +1583,12 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
         Log::Warning(LogGraphView,
                      "A graph canvas could not shape the labels of node {Node} ({Error})", node.id,
                      ErrorCodeName(filled.Error()));
+    }
+
+    // 다시 채우면 흐림이 지워진다 — 연결 drag 중이면 이 노드만 다시 판정한다(GD-V29). 바깥 변경
+    // 뒤면 RevalidateConnect가 이번 배치에서 모두 다시 판정하므로 건너뛴다.
+    if (leftGesture_ == LeftGesture::Connect && !connectStale_) {
+        ApplyConnectDims(view, *entry.element);
     }
 
     return Result<void>::Success();

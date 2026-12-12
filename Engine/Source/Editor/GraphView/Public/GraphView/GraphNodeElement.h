@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <GraphView/GraphNodeContent.h>
 #include <GraphView/GraphNodeLayout.h>
 #include <GraphView/GraphNodeStyle.h>
@@ -16,6 +17,10 @@ class TextShaper;
 } // namespace rocks::ui
 
 namespace rocks::editor {
+
+// 연결 drag 중 이을 수 없는 핀 색에 곱하는 값이다(Docs/Design/NodeGraph 11.4절 NG5d GD-V29 — UE
+// FKismetConnectionDrawingPolicy::SetIncompatiblePinDrawState ReleasedColor).
+inline constexpr LinearColor GraphIncompatiblePinTint{0.25f, 0.25f, 0.25f, 0.5f};
 
 // 그래프 노드 하나의 기본 시각이다(Docs/Design/NodeGraph 11.4절 NG5b·GD-V13·GD-V14 — UE
 // SGraphNode·SGraphNodeDefault). 내용(GraphNodeContent)을 받아 제목·핀 이름·띠·오류·말풍선을 자식
@@ -50,6 +55,18 @@ public:
     bool Selected() const noexcept {
         return selected_;
     }
+
+    // 핀 하나를 흐리게 그린다(연결 drag의 이을 수 없는 핀 — GD-V29, 핀 색에
+    // GraphIncompatiblePinTint를 곱한다). index는 그 방향 핀 줄 번호다(범위 밖은 무시). 내용을 다시
+    // 채우면(SetContent) 모두 지워진다 — 캔버스가 다시 넣는다. 할당 실패는 Warning 로그와 함께
+    // 흐리지 않은 채다.
+    //
+    // 사용 예:
+    //   element->SetPinDimmed(nodegraph::PinDirection::Input, 0, true);
+    void SetPinDimmed(nodegraph::PinDirection direction, usize index, bool dimmed) noexcept;
+    // 흐림을 모두 지운다.
+    void ClearPinDimming() noexcept;
+    bool PinDimmed(nodegraph::PinDirection direction, usize index) const noexcept;
 
     const GraphNodeContent& Content() const noexcept {
         return content_;
@@ -92,8 +109,10 @@ private:
     bool BubbleShown() const noexcept;
     Vec2 LabelSize(const SharedPtr<ui::TextLabel>& label) const noexcept;
     Result<void> PaintPin(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
-                          const GraphNodePinContent& pin,
-                          const GraphPinRowLayout& row) const noexcept;
+                          const GraphNodePinContent& pin, const GraphPinRowLayout& row,
+                          bool dimmed) const noexcept;
+    // 흐림 표의 칸 번호다(입력 다음 출력 — 범위 밖이면 비었다).
+    Optional<usize> PinDimSlot(nodegraph::PinDirection direction, usize index) const noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -101,6 +120,8 @@ private:
     GraphNodeStyle style_;
     GraphDetail detail_ = GraphDetail::Default;
     bool selected_ = false;
+    // 흐린 핀 표다(입력 다음 출력 — 처음 흐릴 때 핀 수만큼 늘린다).
+    Array<bool> pinDims_;
     uint64 fillRevision_ = 0;
     Vec2 graphPosition_{};
     // 측정 때 정한 배치다(ComputeDesiredSize가 const라 mutable).

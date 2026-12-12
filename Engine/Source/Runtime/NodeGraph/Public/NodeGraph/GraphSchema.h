@@ -104,7 +104,8 @@ public:
 
     // 연결 판정이다. 동기·빠름(화면 hover마다 부른다). 기본: 핀 종류가 같고 타입이 같거나 한쪽이
     // UnresolvedPinType이면 연결하고, 입력 핀이 maxEdges만큼 차 있으면 MakeReplacingInput(UE 단일
-    // 입력 핀 기본), 그 밖은 Deny다. 순환 금지가 필요한 도메인은
+    // 입력 핀 기본), 그 밖은 Deny다. 두 끝이 같은 노드면 Deny다(UE 스키마 공통 — query.from·to를
+    // 채우지 않으면 둘 다 0 Guid라 같은 노드로 본다). 순환 금지가 필요한 도메인은
     // WouldCreateCycle(GraphReadView.h)로 본다.
     virtual ConnectVerdict CanConnect(const GraphReadView& view,
                                       const ConnectQuery& query) const noexcept;

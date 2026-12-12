@@ -25,7 +25,8 @@ constexpr double WireFadeEndSeconds = GraphWireHoverFadeDelay + GraphWireHoverFa
 } // namespace
 
 GraphWireLayer::GraphWireLayer(Allocator& allocator) noexcept
-    : Element(allocator), wires_(allocator), painter_(allocator), allocator_(allocator) {
+    : Element(allocator), wires_(allocator), previews_(allocator), painter_(allocator),
+      allocator_(allocator) {
     // 연결선 적중은 캔버스가 한다(HitTestGraph).
     SetVisibility(ui::Visibility::HitTestInvisible);
 }
@@ -88,6 +89,30 @@ const GraphWireEntry* GraphWireLayer::FindWire(const nodegraph::GraphEdge& edge)
     }
 
     return nullptr;
+}
+
+Result<void> GraphWireLayer::SetPreviewWires(Span<const GraphPreviewWire> wires) noexcept {
+    InvalidatePaint();
+    // 수가 같으면 선분 캐시를 둔 채 끝점·모양만 바꾼다(끄는 동안 이동마다 불린다).
+    if (wires.Size() != previews_.Size()) {
+        previews_.Clear();
+        if (auto reserved = previews_.TryReserve(wires.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (usize index = 0; index < wires.Size(); ++index) {
+            if (auto pushed = previews_.TryPushBack(PreviewEntry(allocator_)); !pushed) {
+                previews_.Clear();
+                return pushed;
+            }
+        }
+    }
+
+    for (usize index = 0; index < wires.Size(); ++index) {
+        previews_[index].wire = wires[index];
+    }
+
+    return Result<void>::Success();
 }
 
 void GraphWireLayer::SetEmphasis(const GraphWireEmphasis& emphasis, float darkFraction) noexcept {
@@ -193,6 +218,16 @@ Result<void> GraphWireLayer::OnPaint(ui::PaintList& list, int32 layer) const noe
         if (auto painted = painter_.Paint(list, geometry, wire.segments, wire.start, wire.end,
                                           nodegraph::PinDirection::Output,
                                           nodegraph::PinDirection::Input, wire.painted, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    // 미리보기 선은 표의 선 위다(같은 층, 나중 — UE DrawPreviewConnector).
+    for (PreviewEntry& preview : previews_) {
+        if (auto painted = painter_.Paint(list, geometry, preview.segments, preview.wire.start,
+                                          preview.wire.end, nodegraph::PinDirection::Output,
+                                          nodegraph::PinDirection::Input, preview.wire.look, layer);
             !painted) {
             return painted;
         }

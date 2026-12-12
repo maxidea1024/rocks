@@ -64,6 +64,8 @@ Result<void> WirePainter::Paint(ui::PaintList& list, const ui::Geometry& geometr
     ui::LineStyle style;
     style.color = look.color;
     style.thickness = look.thickness;
+    // 연결선은 늘 antialias 선이다(가장자리 필터 — 계단 없이 깔끔하게, UE Slate 연결선과 같다).
+    style.antialias = true;
     return list.TryAddLines(geometry, scratch_.View(), style, layer);
 }
 

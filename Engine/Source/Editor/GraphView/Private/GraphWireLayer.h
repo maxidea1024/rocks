@@ -4,6 +4,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <GraphView/GraphHit.h>
+#include <GraphView/GraphPreviewWire.h>
 #include <GraphView/GraphWireLook.h>
 #include <GraphView/WirePainter.h>
 #include <UiCore/Element.h>
@@ -53,7 +54,8 @@ struct GraphWireEmphasis {
 // 캔버스의 연결선 층이다(Docs/Design/NodeGraph 11.4절 NG5b2 GD-V17 — 노드 층 아래). 연결선 표를
 // 쥐고 화면 안 선만 WirePainter로 그린다(패널 좌표 — 확대 변환 없음, GD-V6). 적중은 캔버스가 한다
 // (HitTestGraph — 이 층은 포인터를 받지 않는다). hover 강조 대상이 바뀌면 그 프레임 시각부터 fade를
-// 다시 재고, fade가 끝날 때까지 프레임 타이머로 매 프레임 다시 그린다.
+// 다시 재고, fade가 끝날 때까지 프레임 타이머로 매 프레임 다시 그린다. 연결 drag 미리보기 선
+// (NG5d GD-V27)은 표의 선 다음에 그린다(강조 없음).
 //
 // 수명: 캔버스가 만들고 쥔다. 소유 스레드 전용이다.
 class GraphWireLayer final : public ui::Element {
@@ -93,6 +95,17 @@ public:
         return emphasis_;
     }
 
+    // 미리보기 선을 바꾼다(빈 목록이면 지운다). 오류: 할당 실패(앞 미리보기는 지운 채다).
+    Result<void> SetPreviewWires(Span<const GraphPreviewWire> wires) noexcept;
+
+    usize PreviewWireCount() const noexcept {
+        return previews_.Size();
+    }
+
+    const GraphPreviewWire& PreviewWireAt(usize index) const noexcept {
+        return previews_[index].wire;
+    }
+
     // 선분을 다시 나눈 횟수다(WirePainter::BuildCount).
     uint64 SegmentBuildCount() const noexcept {
         return painter_.BuildCount();
@@ -103,12 +116,22 @@ public:
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
 
 private:
+    // 미리보기 선 하나와 선분 캐시다.
+    struct PreviewEntry {
+        explicit PreviewEntry(Allocator& allocator) noexcept : segments(allocator) {
+        }
+
+        GraphPreviewWire wire;
+        GraphWireSegments segments;
+    };
+
     bool Emphasized(const GraphWireEntry& wire) const noexcept;
     void StartFade() noexcept;
     void StepFade() noexcept;
 
     // 그리기가 모양·선분 캐시를 고친다(const OnPaint).
     mutable Array<GraphWireEntry> wires_;
+    mutable Array<PreviewEntry> previews_;
     mutable WirePainter painter_;
     Allocator& allocator_;
     GraphWireEmphasis emphasis_;

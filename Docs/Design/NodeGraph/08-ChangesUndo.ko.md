@@ -174,7 +174,7 @@ hash는 **migration을 거친 문서**로 계산한다. 쿠커는 저장 바이�
 - `SeededGraphIdSource(seed, assetId)`는 SHA-256(seed ‖ assetId ‖ 순번)의 앞 16바이트다. 0이면 다음 순번이다. 순번은 발급기 상태다. 같은 seed·asset·호출 순서면 같은 id다.
 
 **schema 추가(NG1).**
-- `CanConnect(view, from, to)`: 기본 구현이 있다. 핀 종류가 같고 타입이 같거나 한쪽이 `UnresolvedPinType`이면 연결한다. 입력 핀이 `maxEdges`만큼 차 있으면 `MakeReplacingInput`(UE 단일 입력 핀 기본과 같다)이고, 그 밖은 `Deny`다.
+- `CanConnect(view, from, to)`: 기본 구현이 있다. 두 핀이 같은 노드에 있으면 `Deny`다(UE 거의 모든 schema — K2·Material·SoundCue·BehaviorTree 등 "Both are on the same node", 개정 21. 자기 연결이 필요한 도메인은 재정의한다). 핀 종류가 같고 타입이 같거나 한쪽이 `UnresolvedPinType`이면 연결한다. 입력 핀이 `maxEdges`만큼 차 있으면 `MakeReplacingInput`(UE 단일 입력 핀 기본과 같다)이고, 그 밖은 `Deny`다.
 - `CreateDefaultNodes(role, list)`: 새 그래프의 기본 노드 명령을 덧붙인다. 기본은 없음이다.
 - `Validate(view, sink)`: 도메인 구조 검사다. 기본은 없음이다. 진단은 `GraphDiagnostic{AssetId, GraphId, NodeId, PinKey, 심각도, 코드, 메시지}`(GD19)이고, `GraphViolation`을 진단으로 바꾸는 함수를 둔다.
 - `GraphReadView`는 문서·등록표의 읽기 전용 view다(노드 찾기, 핀 목록, 들어오는·나가는 간선).

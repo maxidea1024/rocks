@@ -1,5 +1,6 @@
 #include "../Private/GraphGestureRules.h"
 #include "GraphCanvasTestBench.h"
+#include "GraphForwardingModel.h"
 
 #include <Base/InitializerList.h>
 #include <GraphView/GraphFit.h>
@@ -95,89 +96,6 @@ Result<void> GestureFailingPins(const DynamicPinsInput& input, PinList& out) noe
     (void)out;
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
-
-// commit을 거부하는 감싼 모델이다(bracket은 열어 둔다 — 실패한 commit 되돌리기 시험). 나머지는 안
-// 모델에 넘기고 안 모델의 통지를 옮긴다.
-class CommitRefusingModel final : public GraphViewModel, public GraphViewModelListener {
-public:
-    CommitRefusingModel(Allocator& allocator, const SharedPtr<GraphMutatorModel>& inner) noexcept
-        : GraphViewModel(allocator), inner_(inner) {
-    }
-
-    ~CommitRefusingModel() noexcept override {
-        if (listening_) {
-            inner_->RemoveListener(*this);
-        }
-    }
-
-    bool Listen() noexcept {
-        listening_ = static_cast<bool>(inner_->AddListener(*this));
-        return listening_;
-    }
-
-    Result<GraphViewRead> Read() noexcept override {
-        return inner_->Read();
-    }
-
-    GraphEditResult Execute(const GraphCommandList& commands, const Text& title) noexcept override {
-        return inner_->Execute(commands, title);
-    }
-
-    GraphEditResult BeginInteraction(const Text& title) noexcept override {
-        return inner_->BeginInteraction(title);
-    }
-
-    GraphEditResult UpdateInteraction(const GraphCommandList& commands) noexcept override {
-        return inner_->UpdateInteraction(commands);
-    }
-
-    GraphEditResult CommitInteraction() noexcept override {
-        ++commits;
-        return RejectedResult(CommandIssue::NotPermitted);
-    }
-
-    GraphEditResult CancelInteraction() noexcept override {
-        return inner_->CancelInteraction();
-    }
-
-    bool InteractionOpen() const noexcept override {
-        return inner_->InteractionOpen();
-    }
-
-    GraphEditResult Undo() noexcept override {
-        return inner_->Undo();
-    }
-
-    GraphEditResult Redo() noexcept override {
-        return inner_->Redo();
-    }
-
-    bool CanUndo() const noexcept override {
-        return inner_->CanUndo();
-    }
-
-    bool CanRedo() const noexcept override {
-        return inner_->CanRedo();
-    }
-
-    bool IsReadOnly() const noexcept override {
-        return inner_->IsReadOnly();
-    }
-
-    void OnModelChanged(const GraphChangeBatch& batch, bool own) noexcept override {
-        NotifyChanged(batch, own);
-    }
-
-    void OnModelClosed() noexcept override {
-        NotifyClosed();
-    }
-
-    uint32 commits = 0;
-
-private:
-    SharedPtr<GraphMutatorModel> inner_;
-    bool listening_ = false;
-};
 
 // 시험 노드를 놓은 캔버스다(1:1 보기, 선택 변경 횟수).
 struct GestureBench {
@@ -691,9 +609,10 @@ TEST(GraphView_CanvasGestureCommitRefused) {
     GestureBench gesture;
     REQUIRE(gesture.ok);
     GraphCanvas& canvas = gesture.Canvas();
-    auto refusing = SharedPtr<CommitRefusingModel>::TryMake(
+    auto refusing = SharedPtr<editor::test::GraphForwardingModel>::TryMake(
         gesture.bench.env.allocator, gesture.bench.env.allocator, gesture.bench.model);
     REQUIRE(refusing);
+    refusing.Value()->refuseCommits = true;
     REQUIRE(refusing.Value()->Listen());
     REQUIRE(canvas.SetModel(SharedPtr<GraphViewModel>(refusing.Value())));
     // 모델을 바꾸면 첫 배치에서 다시 맞추므로 1:1 보기로 되돌린다.
@@ -796,12 +715,14 @@ TEST(GraphView_CanvasGesturePointerRules) {
     REQUIRE(gesture.bench.model->Undo().IsSuccess());
     REQUIRE(gesture.bench.Paint());
 
-    // 핀 누름은 몸짓도 capture도 없다(NG5d 자리 — 선택 그대로).
+    // 핀 누름은 노드 drag·marquee가 아니라 연결 drag다(NG5d1 — 선택 그대로, 빈 곳에 놓으면 처리기가
+    // 없어 문서 불변).
     const Vec2 pin = gesture.FirstInputPin(SampleAdd);
     REQUIRE(canvas.HitTestGraph(pin).kind == editor::GraphHitKind::Pin);
     const uint32 changes = gesture.changes;
     REQUIRE(gesture.Down(pin));
-    CHECK(!gesture.bench.app.HasPointerCapture(ui::PointerSource::Mouse, 0, 0));
+    CHECK(gesture.bench.app.HasPointerCapture(ui::PointerSource::Mouse, 0, 0));
+    CHECK(canvas.ConnectDragOpen());
     REQUIRE(gesture.Move(pin + Vec2{64, 0}));
     CHECK(!canvas.NodeDragOpen());
     CHECK(!canvas.MarqueeBox());

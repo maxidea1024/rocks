@@ -1,5 +1,8 @@
 #include "GraphOverlayLayer.h"
 
+#include "GraphViewLog.h"
+
+#include <Core/Diagnostics/Log.h>
 #include <UiCore/LineStyle.h>
 #include <UiCore/PaintList.h>
 
@@ -19,6 +22,41 @@ void GraphOverlayLayer::SetMarquee(const Optional<Box2<float>>& panelBox) noexce
     InvalidatePaint();
 }
 
+Result<void> GraphOverlayLayer::SetFeedback(const SharedPtr<ui::Element>& box) noexcept {
+    if (box.Get() == feedback_.Get()) {
+        return Result<void>::Success();
+    }
+
+    if (feedback_.Get() != nullptr) {
+        (void)RemoveChild(*feedback_);
+        feedback_.Reset();
+    }
+
+    InvalidateLayout();
+    InvalidatePaint();
+    if (box.Get() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = TryAddChild(box); !added) {
+        return added;
+    }
+
+    feedback_ = box;
+    return Result<void>::Success();
+}
+
+void GraphOverlayLayer::SetFeedbackAnchor(Vec2 cursor, bool leftOfCursor) noexcept {
+    if (cursor == feedbackCursor_ && leftOfCursor == feedbackLeft_) {
+        return;
+    }
+
+    feedbackCursor_ = cursor;
+    feedbackLeft_ = leftOfCursor;
+    InvalidateArrangement();
+    InvalidatePaint();
+}
+
 Vec2 GraphOverlayLayer::ComputeDesiredSize(float) const noexcept {
     // 캔버스가 자기 크기로 놓는다.
     return {};
@@ -26,7 +64,39 @@ Vec2 GraphOverlayLayer::ComputeDesiredSize(float) const noexcept {
 
 Result<void> GraphOverlayLayer::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
+    if (feedback_.Get() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 피드백 상자는 보조 표시다 — 놓지 못해도 캔버스 배치를 실패시키지 않는다.
+    if (auto placed = PlaceFeedback(geometry); !placed) {
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not place its connection feedback ({Error}); the drag "
+                     "continues without it",
+                     ErrorCodeName(placed.Error()));
+        (void)RemoveChild(*feedback_);
+        feedback_.Reset();
+        InvalidatePaint();
+    }
+
     return Result<void>::Success();
+}
+
+Result<void> GraphOverlayLayer::PlaceFeedback(const ui::Geometry& geometry) noexcept {
+    // 커서 오른쪽 아래(입력 핀에서 끌면 왼쪽 아래)다. 패널 밖으로 나가도 자르지 않는다(UE와 같다
+    // — 커서를 따라간다).
+    // 상자는 포인터 사건·배치 안에서 바뀔 수 있어 여기서 잰다(작은 상자 — 프레임마다 재도 싸다).
+    const float scale = MeasuredLayoutScale();
+    if (auto measured = feedback_->Prepass(scale > 0.0f ? scale : 1.0f); !measured) {
+        return measured;
+    }
+
+    const Vec2 size = feedback_->GetDesiredSize();
+    const Vec2 origin{feedbackLeft_ ? feedbackCursor_.x - GraphConnectFeedbackOffset.x - size.x
+                                    : feedbackCursor_.x + GraphConnectFeedbackOffset.x,
+                      feedbackCursor_.y + GraphConnectFeedbackOffset.y};
+    return feedback_->Arrange(
+        geometry.MakeChild(size, ui::AffineTransform2D{1, 0, 0, 1, origin.x, origin.y}, {}, {}));
 }
 
 Result<void> GraphOverlayLayer::OnPaint(ui::PaintList& list, int32 layer) const noexcept {

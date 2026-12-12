@@ -238,7 +238,11 @@ TEST(NodeGraph_MutatorRemoveNodeWithSelfLoop) {
     REQUIRE(env.ready);
     MutatorEnv m(env);
     REQUIRE(m.ready);
+    // 기본 판정은 같은 노드를 거부한다 — self-loop를 허용하는 도메인 판정(늘 Make)으로 만든다. B의
+    // 기존 간선은 먼저 끊는다(Make는 바꾸지 않아 간선 한도에 걸린다).
+    env.schema.connect = TestConnect::AlwaysMake;
     GraphCommandList loop(env.allocator);
+    REQUIRE(loop.Disconnect(SampleMain, MakeEdge(SampleReroute, env.pinOut, SampleAdd, env.pinB)));
     REQUIRE(loop.Connect(SampleMain, MakeEdge(SampleAdd, env.pinResult, SampleAdd, env.pinB)));
     REQUIRE(m.Run(loop));
     GraphCommandList remove(env.allocator);

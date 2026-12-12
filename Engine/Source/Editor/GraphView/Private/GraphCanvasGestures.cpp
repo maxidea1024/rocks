@@ -451,6 +451,8 @@ void GraphCanvas::ResetLeftGesture() noexcept {
     dragNodes_.Clear();
     dragDelta_ = Vec2{};
     dragWarned_ = false;
+    // 연결 drag의 미리보기·흐림·피드백을 지운다(문서는 바꾸지 않는다).
+    DiscardConnect();
     if (previewActive_) {
         previewActive_ = false;
         preview_.Clear();
@@ -502,8 +504,19 @@ Optional<ui::PointerReply> GraphCanvas::HandleLeftPointer(const ui::PointerEvent
 ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Vec2 local) noexcept {
     const GraphHit hit = HitTestGraph(local);
     if (hit.kind == GraphHitKind::Pin) {
-        // 핀 누름은 연결 drag 자리다(NG5d).
-        return {.handled = true};
+        // 핀 누름은 바로 연결 drag다(UE SGraphPin::OnPinMouseDown BeginDragDrop — dead zone 없음).
+        // 읽기 전용은 아무것도 하지 않는다. Alt·Ctrl·Shift(끊기·옮기기·복사)는 NG5d2다.
+        if (model_.Get() == nullptr || model_->IsReadOnly() || ControlDown(event.userId) ||
+            ShiftDown(event.userId) || AltDown(event.userId)) {
+            return {.handled = true};
+        }
+
+        pressSource_ = event.source;
+        pressUser_ = event.userId;
+        pressPointer_ = event.pointerId;
+        leftTravel_ = 0.0f;
+        leftLastWindow_ = event.position;
+        return BeginConnect(GraphPinRef{hit.node, hit.pin, hit.direction}, local);
     }
 
     // marquee 종류는 누를 때의 수식키다(UE OperationTypeFromMouseEvent — 클릭·drag 시작은 그
@@ -547,6 +560,12 @@ ui::PointerReply GraphCanvas::MoveLeftGesture(const ui::PointerEvent& event, Vec
         fitPending_ = false;
         view_.Pan(Vec2{-pan.x, -pan.y});
         ViewChanged();
+    }
+
+    // 연결 drag는 문턱이 없다(누를 때부터 미리보기 선 — UE BeginDragDrop).
+    if (leftGesture_ == LeftGesture::Connect) {
+        MoveConnect(local);
+        return {.handled = true};
     }
 
     if (leftTravel_ <= ui::PointerDragThreshold) {
@@ -729,6 +748,12 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
     switch (leftGesture_) {
     case LeftGesture::NodeDrag:
         FinishNodeDrag(true);
+        break;
+    case LeftGesture::Connect:
+        if (const Optional<Vec2> local = Local(event.position)) {
+            EndConnect(*local);
+        }
+
         break;
     case LeftGesture::NodePress: {
         // 움직이지 않은 클릭이다(UE ClickedOnNode — 놓을 때 정한다).

@@ -70,8 +70,9 @@ NG5는 `GraphView` 모듈의 첫 단계다. 도메인 편집기(머티리얼 M3 
 |---|---|---|
 | NG5a | 모듈 골격·등록, 모델 경계 `GraphViewModel`과 두 구현(EditorBackend 세션·독립 mutator), 좌표 변환·확대 단계·격자 계산, 그래프별 보기 상태, `GraphCanvas`(배경 격자·pan·휠 확대·전체 보기) | EditorTests 창 없이(아래 시험) |
 | NG5b | 기본 노드 시각(제목·핀 줄·접힘·비활성·자리 노드 표지·오류 표지·말풍선·고급 핀 펼침·연결 없는 핀 숨기기), 핀 시각, `GraphVisualRegistry`, 연결선(`WirePainter` — 흐름 핀 강조·hover 강조·비활성 연결선), 적중 판정(핀·노드·연결선), LOD 동작, 부품 갤러리 "Node Graph" 쪽 | 배치 계산·적중 판정 시험, 갤러리 스냅샷을 직접 확인 |
+| NG5b4 | 노드 디자인 다시 다듬기(사용자 요구 2026-12-13 "너무 안 이쁨" — 그라데이션 없는 평면색, 제목·본문·핀·표지·말풍선 모양과 여백을 새로 정함)와 연결선 모양 선택 `GraphWireShape{Curve, Line}`(기본 Curve, Line은 핀에서 짧은 수평 꺾임 → 직선 → 수평 꺾임 — 그리기·hover 적중·미리보기 선·화면 밖 판정이 같은 모양) — NG5d1 뒤 스펙 먼저 | 확대 캡처를 직접 보고 다듬기, 모양별 곡선·적중 시험 |
 | NG5c | 선택 집합(클릭·Shift·Ctrl), marquee, 노드 drag(bracket 안 `SetLayout`·격자 맞춤·가장자리 자동 pan·Esc 취소·capture 상실 확정), 삭제·전체 선택, 선택 맞춤(Home) | 입력 시뮬레이션 시험(선택 규칙·drag 한 번이 undo 하나·취소 불변) |
-| NG5d | 연결 drag(hover마다 `CanConnect` — drag 동안 cache, 판정별 명령), Ctrl drag 연결 옮기기, Alt 누름 연결 끊기, 빈 곳 drop은 핀 문맥 노드 메뉴 | 판정별 명령·취소·옮기기 시험 |
+| NG5d | 연결 drag(hover마다 `CanConnect` — drag 동안 cache, 판정별 명령), Ctrl drag 연결 옮기기, Alt 누름 연결 끊기, 빈 곳 drop은 핀 문맥 노드 메뉴 — 세부는 NG5d1(drag·판정·피드백·drop)과 NG5d2(수식키·연결선 누름)로 나눈다 | 판정별 명령·취소·옮기기 시험 |
 | NG5e | 최소 노드 메뉴(등록표 종류 검색 — 분류·토큰·키보드), schema 메뉴 hook, 핀 기본값 편집기(값 종류별)·기본값 복원, 활성 전환 | 메뉴 검색·삽입 위치·기본값 명령 시험 |
 | NG5f | 편집 명령 결합(복사·잘라내기·붙여넣기·복제·삭제·삭제 후 다시 잇기·undo·redo·전체 선택 — 조각 JSON 클립보드), 셸 문서 닫기의 `CancelDocumentInteractions`, 갤러리 자가 검사 | 명령 왕복·클립보드 왕복 시험, 스냅샷 |
 
@@ -266,3 +267,59 @@ NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 �
 - 키: Delete(지울 수 없는 종류는 남음·undo 하나), Ctrl+A, Home(선택·전체), 방향키 묶음 하나, 읽기 전용에서 Delete·방향키 무시.
 - 동기화: 지운 노드는 선택에서 빠짐, 그래프 전환은 비움, 선택 변경 통지 횟수.
 - 리뷰 보강: Shift drag는 더함, 노드 drag 중 자동 pan, marquee 중 capture 상실은 선택 불변, 몸짓 중 Delete·방향키·Ctrl+A 무시, 핀 누름은 몸짓·capture 없음, drag 중 `SetGraph`·`SetModel`은 bracket 취소(소멸 때 취소는 방어 코드다 — Application에 붙은 캔버스는 떼일 때 capture 상실이 먼저 와 commit된다), commit이 실패하는 모델(시험용 감싼 모델)에서 놓기·capture 상실은 bracket을 닫고 원래 자리, 다른 포인터의 이동·놓기는 무시, 놓을 때 수식키로 클릭 규칙.
+
+#### NG5d 세부
+
+**추가 결정(권장안으로 확정).**
+- GD-V25 연결 판정은 NodeGraph 공개 함수 `CheckConnection(view, graph, output, input, scratch) → Result<ConnectCheck>`(`NodeGraph/GraphConnectCheck.h`) 하나가 한다. mutator `Connect`와 같은 규칙이다: 그래프·두 노드·두 핀(방향 포함) 존재, 이미 있는 간선, 재경유 순환, schema 판정(없으면 기본 판정), 변환 판정이면 변환 노드 종류 검사(종류가 등록되어 있고 속성 struct가 없으며 첫 입력·출력 핀이 있음, `SinglePerDocument`면 문서에 같은 종류가 없음), 그래프 한도(`MaxGraphNodes`·`MaxGraphEdges` — 바꾸기 판정은 빼는 간선을 뺀 수, 변환 판정은 노드 하나·간선 둘을 더한 수), 입력 핀의 기존 간선을 빼지 않는 판정(Make·MakeReplacingOutput·MakeWithConversion — 변환 노드 출력 → 입력 간선이 입력 핀 한도를 받는다)인데 입력 핀이 찬 경우(간선 한도). 결과 `ConnectCheck{verdict ConnectVerdict, block ConnectBlock}` — `block`이 None이 아니면 mutator가 거부하는 경우다(`MissingEnd`·`SameDirection`·`EdgeExists`·`RerouteCycle`·`ConversionInvalid`·`SinglePerDocument`·`GraphFull`·`EdgeLimit`), None이면 `verdict`가 schema 판정이다. 화면은 hover 피드백·흐림·drop 명령 고르기에 이 함수만 쓴다. 규칙이 갈라지지 않게 NodeGraph 시험이 표본 그래프의 핀 쌍 전부에 대해 `CheckConnection`의 허용 여부와 mutator `Connect` 결과가 같음을 확인한다. 두 끝의 방향이 같으면 `SameDirection`이다(입력 핀끼리 — 캔버스는 drag 시작 핀과 대상 핀의 방향으로 출력·입력을 정해 부른다).
+- GD-V26 연결 drag는 놓을 때 `Execute` 하나다(제목 Loc("GraphView.CreatePinLink", "Create Pin Link") — UE `GraphEd_CreateConnection` transaction 하나). 끄는 동안 문서는 바뀌지 않는다. 연결 옮기기(NG5d2)만 bracket이다.
+- GD-V27 미리보기 선은 연결선 층이 그린다(노드 아래 — UE `DrawPreviewConnector`도 연결선 층). 시작 핀마다 선 하나, 끝은 커서다(대상 핀에 붙이지 않는다 — UE `PreviewConnectorEndpoint`). 출력 핀에서 끌면 핀 → 커서, 입력 핀에서 끌면 커서 → 핀(방향 Output → Input — UE와 같다). 모양은 시작 핀의 연결선 모양(`ComputeWireLook(WireColor(도메인, 타입), 종류, false, false)`)이다.
+- GD-V28 피드백 상자는 덧층의 `ui::ToolTip`(활성 테마 "ToolTip" — 툴팁 한 모양)이고 줄마다 아이콘 16과 문구다(UE `FDragConnection::HoverTargetChanged` + `SetFeedbackMessage`). 자리는 커서 + (16, 16)이고 입력 핀에서 끌면 커서 왼쪽에 둔다(UE `DecoratorAdjust` x 뒤집기). 줄은 시작 핀마다 낸 (아이콘, 문구) 가운데 겹치지 않는 것이다.
+- GD-V29 끄는 동안 지금 그래프의 핀 가운데 시작 핀(어느 하나라도)과 이을 수 없는 핀(`CheckConnection` 막힘 또는 Deny)은 핀 색에 (0.25, 0.25, 0.25, 0.5)를 곱해 흐리게 그린다(UE `FKismetConnectionDrawingPolicy::SetIncompatiblePinDrawState` — UE 기본 policy는 하지 않고 Blueprint만 한다, Rocks는 모든 도메인 — 개선). 시작 핀 자신은 흐리지 않는다. drag를 시작할 때와 drag 중 노드 내용을 다시 채울 때 그 노드의 핀을 다시 판정한다.
+- GD-V30 노드 몸통·빈 곳·연결선에 놓으면 `SetOnConnectionDrop(handler)`의 처리기를 부른다(인자: 그래프 점, 시작 핀 목록 — UE `DroppedOnNode`가 처리하지 않으면 `DroppedOnPanel` → `SummonContextMenu(pins)`). 메뉴는 NG5e다. 처리기가 없으면 drop은 아무것도 하지 않고 "새 노드" 피드백도 내지 않는다.
+
+**핀 누름(왼쪽 버튼 — UE `SGraphPin::OnPinMouseDown` 425–575행).**
+- 읽기 전용 모델: 처리만 하고 아무것도 하지 않는다(NG5c와 같다, UE `IsEditingEnabled`).
+- 수식키 없음: 그 핀에서 바로 연결 drag를 시작하고 capture한다(UE `BeginDragDrop` — dead zone 없음). 미리보기 선이 누를 때부터 나온다.
+- Alt·Ctrl·Shift는 NG5d2다(NG5d1에서는 처리만 하고 아무것도 하지 않는다). Shift 클릭 핀 표시(UE `MarkedPin` — Shift로 누른 두 핀을 잇기)는 NG6으로 미룬다.
+
+**이동(연결 drag 중).** 가장자리 자동 pan은 NG5c와 같다(이동 사건마다 — UE `RequestDeferredPan`은 tick마다 옮기지만 Rocks는 멈춰 있으면 옮기지 않는다, NG5c 노드 drag와 맞춘다). 커서 자리를 `HitTestGraph`로 보아 핀이면 그 핀이 대상이다(LowDetail 이하는 핀 적중이 없어 대상이 없다 — UE도 핀 위젯이 없다). 대상이 바뀔 때만 시작 핀마다 `CheckConnection`을 다시 하고(대상별 cache), 피드백 줄을 다시 만든다:
+- 대상 핀이 시작 핀이면 판정하지 않는다(UE가 건너뛴다).
+- 판정별 아이콘·문구(Loc 키는 GraphView.ConnectFeedback.*): Make — Success, "Connect"(UE는 빈 문구 — 개선), MakeReplacingInput — Success, "Replace existing input connections"(UE K2 문구), MakeReplacingOutput — Success, "Replace existing output connections", MakeReplacingBoth — Success, "Replace existing connections", MakeWithConversion — Info, "Connect through a conversion node", Deny — Error, 두 핀이 같은 노드면 "Both pins are on the same node"(UE 문구 근사 — 개정 21), 기본 판정 조건(종류·타입)이 어긋나면 "Pin types are not compatible", 아니면 "Cannot connect these pins". 막힘: SameDirection — Error, "Directions are not compatible"(UE K2 문구), EdgeExists — Error, "Already connected", RerouteCycle — Error, "Would create a reroute loop", EdgeLimit — Error, "The pin accepts no more connections", ConversionInvalid — Error, "The conversion node type is not usable", SinglePerDocument — Error, "The conversion node already exists in this document", GraphFull — Error, "The graph is full", MissingEnd — 줄 없음. Deny 사유 문구는 sameNode·defaultCompatible로 고르는 근사다 — schema가 사유 문구를 주는 길(verdict.reasonCode → 문구)은 NG5e에서 정한다.
+- 대상이 없고(노드 몸통·빈 곳·연결선) drop 처리기가 있으면 Plus, "Place a new node."(UE `PlaceNewNode`), 처리기가 없거나 줄이 하나도 없으면 상자를 감춘다.
+- 도메인별 거부 사유 문구(`ConnectVerdict::reasonCode`)는 NG5e schema 메뉴 hook과 함께 더한다.
+
+**놓기.**
+- 대상 핀: 시작 핀마다 `CheckConnection`을 놓는 순간 다시 해서 막힘이 없고 Deny가 아닌 것만 `Connect` 명령으로 모아(간선 = 출력 → 입력) `Execute` 하나로 낸다. 하나도 없으면 아무것도 하지 않는다(피드백이 이미 알렸다). 실패는 원인과 Warning이다.
+- 대상이 시작 핀 자신: 아무것도 하지 않는다(UE와 같다).
+- 그 밖: drop 처리기(GD-V30)를 부른다.
+- capture를 놓고 미리보기·흐림·피드백을 지운다.
+
+**Esc·capture 상실·바깥 변경.** Esc·capture 상실·`CancelInteraction()`은 연결 drag를 버린다(문서 불변 — UE drag 취소). drag 중 모델이 바뀌면(남의 변경·undo) 다음 배치에서 시작 핀이 아직 있는지 보고 없는 핀은 뺀다. 남은 시작 핀이 없으면 몸짓을 끝낸다(Ended — 버튼을 뗄 때까지 capture만 쥔다). 판정 cache는 버리고 흐림은 다시 판정한다. `SetModel`·`SetGraph`는 NG5c와 같이 몸짓을 취소한다.
+
+**캔버스 추가 API.** `SetOnConnectionDrop(ConnectionDropHandler)`(`Delegate<void(Vec2 graphPoint, Span<const GraphPinRef> pins)>` — 처리기 안에서 캔버스를 바꿔도 된다, 캔버스가 쥔다), 진단용 `ConnectDragOpen()`·`ConnectTarget() → Optional<GraphPinRef>`·`ConnectFeedbackCount()`(피드백 줄 수)·`ConnectFeedbackText(index) → const Text*`·`IsPinDimmed(GraphPinRef)`. 노드 Element는 `SetPinDimmed(direction, index, bool)`·`ClearPinDimming()`·`PinDimmed(direction, index)`로 흐림을 쥔다(내용을 다시 채우면 지워진다 — 캔버스가 다시 넣는다). 연결선 층은 `SetPreviewWires(Span<const GraphPreviewWire>)`(시작·끝 패널 점, 두 방향, 모양)를 받는다.
+
+**NG5d2(다음 하위 단계).** 핀 누름 수식키(UE 438–545행): Alt는 그 핀의 연결을 모두 끊는다(`Execute` 제목 Loc("GraphView.BreakPinLinks", "Break Pin Links")), Ctrl·Shift는 연결이 있으면 건너편 핀들에서 연결 drag를 시작한다 — Ctrl은 이 핀의 연결을 끊어 옮기고(bracket: 누를 때 끊기 → 놓을 때 잇기 → commit, Esc·capture 상실은 되돌림 — UE는 누를 때 끊어 취소해도 끊긴 채다, 개선), Shift는 끊지 않고 복사한다. 연결선 누름(UE `SGraphPanel::OnMouseButtonDown` 1039–1093행): Alt는 그 연결선 하나를 끊는다(`BreakSinglePinLink` — 자르기 선이 생기는 NG6에서 UE처럼 놓을 때로 옮긴다), Ctrl은 커서에 가까운 끝을 끊고 다른 끝 핀에서 연결 drag를 시작한다(UE `OnMouseDownDisconnectClosestPinFromWire` — bracket, 위와 같은 되돌림), 수식키 없는 누름은 NG5c marquee 그대로다(UE `IsConnectionRelinkingAllowed` 기본 거짓).
+
+**소스 자리.** 연결 판정 `Runtime/NodeGraph/Public/NodeGraph/GraphConnectCheck.h`·`Private/GraphConnectCheck.cpp`, 캔버스 연결 drag `Private/GraphCanvasConnect.cpp`, 피드백 문구·아이콘 고르기는 순수 함수 `Private/GraphConnectFeedback`(시험이 글꼴 없이 돈다), 미리보기 선은 연결선 층.
+
+**시험.**
+- NodeGraph `NodeGraph_ConnectCheck*`: 막힘 다섯 종류, schema 판정 전달(바꾸기·변환·Deny), 기본 판정, mutator `Connect`와의 행렬 일치(표본 그래프의 모든 출력 × 입력 핀 쌍).
+- 피드백 규칙 `GraphView_ConnectFeedback*`: 판정·막힘마다 아이콘·문구, 겹친 줄 하나로, 대상 없음과 처리기 유무.
+- 캔버스 `GraphView_CanvasConnect*`(NG5c 시험 무대): 출력 → 입력 drag가 간선 하나·undo 하나, 입력 → 출력 drag, 찬 입력 핀은 바꾸기(이전 간선이 빠짐), 종류가 다른 핀은 Deny(문서 불변·피드백 Error), 흐림(Flow 핀이 흐리고 같은 타입 입력 핀은 흐리지 않음, 시작 핀 제외, 끝나면 지움), 자기 핀에 놓기는 불변, 빈 곳·노드 몸통 drop은 처리기(그래프 점·핀)·처리기 없으면 불변, Esc·capture 상실은 불변, 읽기 전용은 drag 없음, 끄는 동안 시작 노드가 밖에서 지워지면 몸짓 끝, 끄는 동안 자동 pan, 미리보기 선 끝점(출력·입력 시작).
+- 갤러리 자가 검사는 바꾸지 않는다(정지 캡처라 drag가 보이지 않는다 — 몸짓은 캔버스 시험이 맡는다).
+
+**NG5d1 구현에서 정한 것(개정 21).**
+- 흐림 판정: 시작 핀 가운데 하나라도 이을 수 있으면 흐리지 않는다(놓으면 허용된 것만 잇는다). UE는 시작 핀 하나라도 막으면 흐린다 — 여러 핀을 끄는 NG5d2에서 이을 수 있는 핀이 흐려지지 않게 개선. 판정 오류(동적 핀 함수 실패 등)인 핀은 흐리지 않고 Warning을 drag마다 한 번 남긴다(놓을 때 다시 판정한다).
+- 피드백 아이콘(16 px SVG, 테마 tint): 허용 = Common/Success(AccentGreen), 변환 = 새 `Editor/Icons/GraphView/ConnectConversion.svg`(원 안 마름모와 양쪽 선, AccentBlue), 거부 = Common/Error(AccentRed), 새 노드 = 새 `Editor/Icons/GraphView/PlaceNode.svg`(노드 상자와 더하기, 전경색). 아이콘은 글자·특수문자로 대신하지 않는다(사용자 결정). 줄 안 아이콘–문구 간격 6, 줄 간격 4(패널 px), 글자 크기는 `ToolTipTextSize`.
+- 피드백 상자는 덧층 자식이고 덧층 배치에서 잰다(포인터 사건·바깥 변경 뒤 다시 판정이 배치 안에서 상자를 바꿀 수 있다). 상자 만들기 실패(글꼴 없음 등)는 drag를 멈추지 않고 Warning을 drag마다 한 번 남긴다 — 문구 목록(진단 API)은 그대로다.
+- 진단 API: `ConnectFeedbackText(index)`는 `Text` 값(범위 밖은 빈 Text)이고, `ConnectStartPins()`·`PreviewWireCount()`·`PreviewWireAt(index)`를 더했다. 미리보기 선 구조체는 공개 `GraphView/GraphPreviewWire.h`다.
+- 놓기: 핀 밖 drop은 연결 drag 상태를 비운 뒤 처리기를 부르고(시작 핀은 복사본), 대상 핀 drop은 상태를 비운 뒤 `Execute`한다. 시작 핀이 모두 사라지면 Info 로그와 함께 몸짓을 끝낸다(Ended).
+- 연결선은 늘 antialias 선이다(`WirePainter`가 `LineStyle::antialias`를 명시 — 사용자 요구 "깔끔하게").
+- NG5c 시험 `GraphView_CanvasGesturePointerRules`의 핀 누름 단언을 연결 drag 시작으로 바꿨다.
+- 기본 연결 판정이 같은 노드의 두 핀을 거부한다(08절 `CanConnect` — 그 시험이 같은 노드 입력 → 출력에 놓아 자기 간선이 생긴 것을 드러냈다). `ConnectCheck::sameNode`가 피드백 문구를 고른다.
+- 리뷰 반영: `CheckConnection`이 변환 판정의 변환 노드 종류(`ConversionInvalid`·`SinglePerDocument`)와 그래프 한도(`GraphFull`)를 mutator처럼 보고, 변환 판정도 대상 입력 간선 한도를 받는다. mutator `InsertConversion`이 빠뜨린 노드 수 상한(08절 규칙)을 더했다. NodeGraph 일치 시험은 판정 모드 일곱(기본·Make·출력 바꾸기·양쪽 바꾸기·변환 둘·Deny)이다.
+- 끄는 동안 모델이 닫히면(`OnModelClosed`) drag를 버린다(Info 로그, capture는 뗄 때 놓는다). `SetModel`·`SetGraph`는 이미 `CancelInteraction`으로 버린다.
+- 바깥 변경 뒤 아직 배치하지 않은 채 핀 밖에 놓으면 시작 핀을 모델로 걸러 처리기에 준다(남은 것이 없으면 Info 로그·처리기 안 부름). 놓기 처리 중 모델은 지역 참조로 쥔다(처리기·Execute가 캔버스 모델을 바꿀 수 있다 — 처리기 자신을 바꾸는 것은 Delegate 계약상 Fatal).
+- 피드백 상자를 재거나 놓지 못하면 덧층이 상자를 떼고 Warning 하나를 남긴 뒤 배치를 성공으로 끝낸다(보조 표시가 캔버스 배치를 실패시키지 않는다). 판정·모델 읽기 실패와 상자 만들기 실패의 Warning은 drag마다 따로 한 번이다.
+- 판정 실패 핀의 흐리지 않음·Execute 실패 경로는 고장 주입 도구가 생기면(NG5e 노드 메뉴 시험과 함께) 시험한다.
