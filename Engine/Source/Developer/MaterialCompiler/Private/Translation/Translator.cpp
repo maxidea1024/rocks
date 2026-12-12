@@ -1981,6 +1981,7 @@ Result<void> Translator::Run() noexcept {
     out_.decalWrites = 0;
     out_.clearCoatBottomNormal = false;
     out_.irisNormal = false;
+    out_.manipulatesTexCoords = false;
     out_.dependencies.Clear();
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;

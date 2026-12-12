@@ -10,7 +10,8 @@
 
 // 광원 profile atlas 배치다(Docs/Design/Renderer 32.14.6절 RS9e3 — UE IESTextureManager AddTexture·
 // GetAtlasSlot, Rocks는 LTC 표와 한 배열). slice 0은 rect light LTC 표(RectLightLtc.h 배치 —
-// 왼쪽 위 64 × 128)이고 slice 1부터 IES profile이다. 같은 profile texture는 slice 하나를 나눠 쓰고
+// 왼쪽 위 64 × 128)이고 slice 1부터 IES profile, 그 뒤가 광원 함수 slot(32.14.7절 RS9e4 —
+// LightFunctionAtlas.h, 매 프레임 그린다)이다. 같은 profile texture는 slice 하나를 나눠 쓰고
 // slice 번호는 처음 넣은 순서다(광원 행 순 — 결정적).
 //
 // 사용 예(프레임마다 광원 행을 돌며):
@@ -48,10 +49,17 @@ struct LightProfileAtlasLayout {
     // 한 변(px)이다. 0이면 아직 만들지 않은 배치다.
     uint32 resolution = 0;
     Array<LightProfileAtlasSource> sources;
+    // 광원 함수 slot 수(32.14.7절 RS9e4 — IES 뒤 slice)다.
+    uint32 lightFunctions = 0;
 
-    // 배열 층 수(LTC slice + IES)다.
-    uint32 SliceCount() const noexcept {
+    // 첫 광원 함수 slice다.
+    uint32 FirstLightFunctionSlice() const noexcept {
         return LightProfileAtlasFirstProfileSlice + static_cast<uint32>(sources.Size());
+    }
+
+    // 배열 층 수(LTC slice + IES + 광원 함수)다.
+    uint32 SliceCount() const noexcept {
+        return FirstLightFunctionSlice() + lightFunctions;
     }
 };
 
@@ -75,7 +83,8 @@ BuildLightProfileAtlasLtcSlice(Span<const uint8> ltc, uint32 resolution, Span<ui
 ROCKS_RENDERER_API Result<void> BuildLightProfileAtlasUnitSlice(uint32 resolution,
                                                                 Span<uint8> out) noexcept;
 
-// 두 배치가 같은 텍스처를 낳는가다(한 변·원천 순서가 같음).
+// 두 배치가 같은 텍스처를 낳는가다(한 변·원천 순서·광원 함수 slot 수가 같음 — 광원 함수 머티리얼은
+// 매 프레임 그리므로 보지 않는다).
 ROCKS_RENDERER_API bool SameLightProfileAtlasLayout(const LightProfileAtlasLayout& left,
                                                     const LightProfileAtlasLayout& right) noexcept;
 

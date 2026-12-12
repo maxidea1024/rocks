@@ -925,6 +925,8 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.lightProfileAtlas = RenderHandle{};
     scene.lightProfileAtlasLayout.sources.Clear();
     scene.lightProfileAtlasLayout.resolution = 0;
+    scene.lightProfileAtlasLayout.lightFunctions = 0;
+    scene.lightProfileAtlasRenderTarget = false;
     // 반사 capture cube array(30.3절 RS7b2)다.
     if (!scene.reflectionArray.IsNull()) {
         if (auto pushed = retired.TryPushBack(scene.reflectionArray); !pushed) {
@@ -2105,8 +2107,20 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
     }
 
+    // LightFunction 머티리얼은 광원 함수 atlas slot PS만 연다(32.14.7절 RS9e4 — 메시 pass 타입이
+    // 없다).
+    const bool lightFunction = found->traits.domain == MaterialDomain::LightFunction;
+    if (lightFunction) {
+        if (const char* reason = PrepareLightFunctionPass(*found, textureCount, *entry)) {
+            return fail(reason);
+        }
+    }
+
+    // 메시 pass가 없는 영역이다.
+    const bool meshless = decal || lightFunction;
+
     // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
-    const bool translucent = !decal && TranslucentPassNeeded(found->traits);
+    const bool translucent = !meshless && TranslucentPassNeeded(found->traits);
     if (translucent) {
         if (const char* reason =
                 openBase(TranslucentVertexType, TranslucentPixelType, entry->translucent)) {
@@ -2126,7 +2140,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     }
 
     // 물 머티리얼(32.13절 RS9d3a)은 경로마다 물 pass만 연다(base·GBuffer·depth 타입이 없다).
-    const bool water = !decal && !translucent && SingleLayerWaterPassNeeded(found->traits);
+    const bool water = !meshless && !translucent && SingleLayerWaterPassNeeded(found->traits);
     if (water) {
         if ((renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
             if (const char* reason = openBase(SingleLayerWaterVertexType,
@@ -2146,7 +2160,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         entry->hasWater = true;
     }
 
-    if (!decal && !translucent && !water &&
+    if (!meshless && !translucent && !water &&
         (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
         if (const char* reason =
                 openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType, entry->base)) {
@@ -2154,7 +2168,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
     }
 
-    if (!decal && !translucent && !water && (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+    if (!meshless && !translucent && !water &&
+        (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
         // GBuffer D 모델 머티리얼은 MRT 4 형식(GLES)에 GBuffer pass가 없다(32.3절 RS9a1 — 결정 RN4:
         // Forward+ view에서만 그리고 Deferred view는 기록 때 Error와 함께 뺀다).
         if (!GBufferPassFitsFormat(found->traits, project_->Library().Facts())) {
@@ -2167,7 +2182,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
     // 머티리얼 depth(21.4절): WPO·마스크·PDO면 머티리얼 VS, 마스크·PDO면 머티리얼 PS, 아니면 엔진
     // DepthOnlyPixel(엔진 집합 — 파이프라인 요청의 pixelSet)이다.
-    if (!decal && DepthPassVertexNeeded(found->traits)) {
+    if (!meshless && DepthPassVertexNeeded(found->traits)) {
         auto depthVertex = project_->FindMaterialEntry(found->bundleId, DepthPassVertexType.hash,
                                                        StaticMeshVertexInputName.hash);
         const bool materialPixel = DepthPassPixelNeeded(found->traits);
@@ -2189,7 +2204,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     }
 
     // 머티리얼 그림자 depth(26.5절): WPO·마스크와 엔진 기본 머티리얼이다(VS·PS 모두 Project 집합).
-    if (!decal &&
+    if (!meshless &&
         (found->traits.engineDefaultMaterial || ShadowDepthMaterialNeeded(found->traits))) {
         auto shadowVertex = project_->FindMaterialEntry(found->bundleId, ShadowDepthVertexType.hash,
                                                         StaticMeshVertexInputName.hash);
@@ -3619,6 +3634,44 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         skySceneLuts, skySceneLutsReady, sky);
         !prepared) {
         return prepared;
+    }
+
+    // 광원 함수 atlas slot(32.14.7절 RS9e4 — 광원 profile atlas slice, 셰이딩 전)이다. UE처럼 첫
+    // view(view 0) 상수로 그린다(그림자 pass가 이미 채웠으면 그 블록을 쓴다).
+    if (!renderer_->LightFunctionSlots().IsEmpty() && !views.IsEmpty()) {
+        auto lightFunctionViewBlock = ViewConstantBlock(buffers, 0);
+        if (!lightFunctionViewBlock) {
+            return Result<void>::Failure(lightFunctionViewBlock.Error());
+        }
+
+        if (!viewZeroCommitted) {
+            ViewConstants viewZero = views[0].constants;
+            viewZero.msaaSampleCount = viewSampleCount(views[0]);
+            viewZeroSamples = viewZero.msaaSampleCount;
+            viewConstantSamples = viewZeroSamples;
+            if (auto set = lightFunctionViewBlock.Value()->SetStruct(viewZero); !set) {
+                return set;
+            }
+
+            if (auto committed = lightFunctionViewBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
+
+            viewZeroCommitted = true;
+        }
+
+        SharedConstantBindings lightFunctionBindings(*slots_);
+        if (!lightFunctionBindings.Bind("View", lightFunctionViewBlock.Value()) ||
+            !lightFunctionBindings.Bind("Scene", buffers.sceneConstants.Get())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto added = AddLightFunctionAtlasPasses(
+                device, handles, graph, cache, importedTextures, parameters, lightFunctionBindings,
+                buffers.lightProfileAtlasRenderTarget, sky.lightProfileAtlas);
+            !added) {
+            return added;
+        }
     }
 
     // subsurface profile atlas(32.6.10절 RS9b1b2b — 직접광 pass가 읽는다, 32.6.13절 RS9b2a)다.

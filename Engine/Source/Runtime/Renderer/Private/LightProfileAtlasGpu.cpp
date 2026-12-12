@@ -145,7 +145,8 @@ Result<void> AddLightProfileAtlasPasses(RenderGraph& graph, PipelineCache& cache
     }
 
     const float resolution = static_cast<float>(layout.resolution);
-    for (uint32 slice = 0; slice < layout.SliceCount(); ++slice) {
+    // 광원 함수 slice(32.14.7절 RS9e4)는 매 프레임 따로 그린다.
+    for (uint32 slice = 0; slice < layout.FirstLightFunctionSlice(); ++slice) {
         GraphTexture source = ltcTable;
         LightProfileAtlasRecord record;
         record.constants.controls =

@@ -76,7 +76,8 @@ Result<void> BuildLightProfileAtlasUnitSlice(uint32 resolution, Span<uint8> out)
 
 bool SameLightProfileAtlasLayout(const LightProfileAtlasLayout& left,
                                  const LightProfileAtlasLayout& right) noexcept {
-    if (left.resolution != right.resolution || left.sources.Size() != right.sources.Size()) {
+    if (left.resolution != right.resolution || left.sources.Size() != right.sources.Size() ||
+        left.lightFunctions != right.lightFunctions) {
         return false;
     }
 

@@ -88,6 +88,7 @@ struct MaterialShaderTraitsFixed {
     bool irisNormal = false;
     uint32 usedSceneTextures = 0;
     bool usesDBufferLookup = false;
+    bool lightFunctionAtlasCompatible = false;
 };
 
 } // namespace rocks::material

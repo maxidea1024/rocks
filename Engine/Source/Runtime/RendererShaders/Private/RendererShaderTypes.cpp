@@ -50,6 +50,8 @@ constexpr char SceneColorCopySource[] = "/Engine/Private/Translucency/SceneColor
 constexpr char TranslucencyComposeSource[] = "/Engine/Private/Translucency/TranslucencyCompose.rsf";
 constexpr char DeferredDecalVertexSource[] = "/Engine/Private/Decal/DeferredDecalVertex.rsf";
 constexpr char DeferredDecalGBufferSource[] = "/Engine/Private/Decal/DeferredDecalGBuffer.rsf";
+constexpr char LightFunctionAtlasRenderSource[] =
+    "/Engine/Private/Lighting/LightFunctionAtlasRender.rsf";
 constexpr char DBufferDecalSource[] = "/Engine/Private/Decal/DBufferDecal.rsf";
 constexpr char DeferredDecalEmissiveSource[] = "/Engine/Private/Decal/DeferredDecalEmissive.rsf";
 constexpr char DeferredDecalAmbientOcclusionSource[] =
@@ -713,6 +715,38 @@ constexpr shader::ShaderTypeDesc DeferredDecalAmbientOcclusionPixelDesc = MakeDe
     DeferredDecalAmbientOcclusionPixelType, DeferredDecalAmbientOcclusionSource,
     &DecalPassShouldCompile<&DecalAmbientOcclusionPassNeeded>, shader::ShaderRenderPathDeferred);
 
+// 광원 함수 atlas slot PS(32.14.7절 RS9e4)다: LightFunction 영역 전용 머티리얼 타입(정점 입력 축
+// 없음, 경로 무관), 파라미터는 메시 pass 넷(머티리얼 공급이 GPU Scene 읽기를 include한다)이다.
+constexpr shader::ShaderParameterLayout LightFunctionAtlasLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>()};
+
+// 광원 함수 atlas PS 거르기: 형식 등급이 맞는 atlas 호환 LightFunction 머티리얼이다.
+bool LightFunctionAtlasPassShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId,
+                                         uint32, const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    if (!ReadTraits(traitsBytes, traits) || !LightFunctionAtlasPassNeeded(traits)) {
+        return false;
+    }
+
+    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
+           static_cast<uint8>(traits.minimumTier);
+}
+
+constexpr shader::ShaderTypeDesc MakeLightFunctionAtlasPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        LightFunctionAtlasPixelType, LightFunctionAtlasRenderSource, "LightFunctionAtlasPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &LightFunctionAtlasPassShouldCompile;
+    desc.parameterLayouts = LightFunctionAtlasLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LightFunctionAtlasPixelDesc = MakeLightFunctionAtlasPixel();
+
 // 굴절 적용 PS(28.4절 — 정점 입력 축 없음, 두 렌더 경로)다.
 constexpr shader::ShaderParameterLayout DistortionApplyLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -1026,6 +1060,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DBufferDecalPixelDesc,
                                                    &DeferredDecalEmissivePixelDesc,
                                                    &DeferredDecalAmbientOcclusionPixelDesc,
+                                                   &LightFunctionAtlasPixelDesc,
                                                    &SkyTransmittanceLutComputeDesc,
                                                    &SkyMultiScatteringLutComputeDesc,
                                                    &SkyViewLutComputeDesc,
@@ -1079,6 +1114,11 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
         return formatFits;
     }
 
+    // 광원 함수는 emissive만 쓴다(32.14.7절 RS9e4 — atlas 호환은 렌더러 배정이 따로 본다).
+    if (traits.domain == MaterialDomain::LightFunction) {
+        return formatFits;
+    }
+
     if (traits.domain != MaterialDomain::Surface ||
         (traits.blendMode != BlendMode::Opaque && traits.blendMode != BlendMode::Masked &&
          !TranslucentPassNeeded(traits))) {
@@ -1091,6 +1131,10 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
     }
 
     return formatFits;
+}
+
+bool LightFunctionAtlasPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::LightFunction && traits.lightFunctionAtlasCompatible;
 }
 
 bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
@@ -1188,6 +1232,18 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
             decal(DBufferDecalPixelDesc, DBufferDecalPassNeeded(traits)) &&
             decal(DeferredDecalEmissivePixelDesc, DecalEmissivePassNeeded(traits)) &&
             decal(DeferredDecalAmbientOcclusionPixelDesc, DecalAmbientOcclusionPassNeeded(traits));
+        return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
+    }
+
+    // 광원 함수 영역은 atlas 호환이면 slot PS가 있어야 한다(32.14.7절 RS9e4 — 비호환은 그릴 타입이
+    // 없다).
+    if (traits.domain == MaterialDomain::LightFunction) {
+        const bool needed = LightFunctionAtlasPassNeeded(traits);
+        const bool complete =
+            !needed || !shader::ShaderTypeAvailableInFormat(LightFunctionAtlasPixelDesc, facts) ||
+            set.FindMaterialEntry(bundleId, LightFunctionAtlasPixelDesc.nameHash,
+                                  shader::NoVertexInputType)
+                .IsOk();
         return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
     }
 

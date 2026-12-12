@@ -158,6 +158,11 @@ ROCKS_SHADER_TYPE_NAME(DBufferDecalPixelType, "DBufferDecalPixel");
 ROCKS_SHADER_TYPE_NAME(DeferredDecalEmissivePixelType, "DeferredDecalEmissivePixel");
 ROCKS_SHADER_TYPE_NAME(DeferredDecalAmbientOcclusionPixelType,
                        "DeferredDecalAmbientOcclusionPixel");
+// 광원 함수 atlas slot PS(32.14.7절 RS9e4, 원문
+// /Engine/Private/Lighting/LightFunctionAtlasRender.rsf): LightFunction 영역 전용 머티리얼
+// 타입(정점 입력 축 없음, ShaderTypeDomainSpecific, 경로 무관)이다. VS는 FullscreenTriangleVertex,
+// 파라미터는 메시 pass 넷이다.
+ROCKS_SHADER_TYPE_NAME(LightFunctionAtlasPixelType, "LightFunctionAtlasPixel");
 // 후처리 사슬(29장 RS6a, 원문 /Engine/Private/PostProcess/ — 엔진 타입, 퍼뮤테이션 없음):
 // histogram CS(PostHistogramConstants, 읽기 SceneColor, 쓰기 slot 0 HistogramTarget R32Float),
 // 노출 CS(EyeAdaptationConstants, 읽기 Histogram·PreviousExposure, 쓰기 slot 0 ExposureTarget
@@ -434,6 +439,11 @@ ROCKS_RENDERERSHADERS_API bool
 DecalEmissivePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 ROCKS_RENDERERSHADERS_API bool
 DecalAmbientOcclusionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+
+// 광원 함수 atlas PS를 컴파일하는가다(32.14.7절 RS9e4 — LightFunction 영역이고 번역 결과가 atlas
+// 호환, UE MaterialIsLightFunctionAtlasCompatible).
+ROCKS_RENDERERSHADERS_API bool
+LightFunctionAtlasPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
 // 그림자 depth를 머티리얼 셰이더로 그려야 하는가(Renderer 26.5절 — UE ShadowDepthRendering.cpp:
 // 2190–2193: 위치를 바꾸는 머티리얼(MaterialModifiesMeshPosition — WPO·PDO,

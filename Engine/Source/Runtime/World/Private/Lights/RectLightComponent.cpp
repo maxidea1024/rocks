@@ -60,6 +60,14 @@ Result<void> RectLightComponent::SetBarnDoorAngle(float degrees) noexcept {
     return ChangeLightData(barnDoorAngle_, degrees, "barnDoorAngle");
 }
 
+Result<void> RectLightComponent::SetLightFunctionConeAngle(float degrees) noexcept {
+    if (!component_checks::InRange(degrees, 0.0f, MaxLightFunctionConeAngle)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(lightFunctionConeAngle_, degrees, "lightFunctionConeAngle");
+}
+
 Result<void> RectLightComponent::SetBarnDoorLength(float length) noexcept {
     if (!math::IsFinite(length) || length < MinBarnDoorLength) {
         return component_checks::Invalid();

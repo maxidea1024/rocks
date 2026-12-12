@@ -1323,6 +1323,105 @@ TEST(WorldIntegration_RenderSceneLightIesProfile) {
     CHECK(warnings.count == 1);
 }
 
+// 광원 함수(Renderer 32.14.7절 RS9e4): 머티리얼이 올라오는 동안 광원 추가를 미루고(적재 중으로
+// 센다), Ready면 렌더러 id와 축척·fade·끈 밝기·rect cone tan을 싣는다. 실패한 머티리얼은 Warning
+// 뒤 광원 함수 없이 보내고, 옛 머티리얼은 받아들여진 뒤 놓으며, 빼면 남은 사용자도 놓는다.
+TEST(WorldIntegration_RenderSceneLightFunction) {
+    // sink는 LogSystem보다 먼저 선언한다(LogSystem이 먼저 소멸해야 한다).
+    RenderSceneWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    FakeResources::Entry& function = rig.resources.Ensure(LightFunctionAsset);
+    FakeResources::Entry& broken = rig.resources.Ensure(BrokenLightFunctionAsset);
+    broken.state = MaterialRenderState::Failed;
+
+    const ObjectHandle plain = rig.AddLight<SpotLightComponent>();
+    const ObjectHandle rect = rig.AddLight<RectLightComponent>();
+    REQUIRE(!plain.IsNull() && !rect.IsNull());
+    const auto setFunction = [&rig](ObjectHandle light, AssetId asset) noexcept {
+        return IsTrue(
+            rig.world->With<LightComponent>(light, [&rig, asset](LightComponent& value) noexcept {
+                SoftObjectRef<Object> material(rig.allocator);
+                return material.TryAssign(asset, {}).IsOk() &&
+                       value.SetLightFunctionMaterial(material).IsOk();
+            }));
+    };
+    REQUIRE(setFunction(rect, LightFunctionAsset));
+    REQUIRE(
+        IsTrue(rig.world->With<RectLightComponent>(rect, [](RectLightComponent& value) noexcept {
+            return value.SetLightFunctionConeAngle(45.0f).IsOk() &&
+                   value.SetLightFunctionScale(Vec3d(100.0, 200.0, 300.0)).IsOk() &&
+                   value.SetLightFunctionFadeDistance(5000.0f).IsOk() &&
+                   value.SetDisabledBrightness(0.25f).IsOk();
+        })));
+
+    // 올라오는 중: 광원 함수 광원만 미룬다.
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    const render::RenderLightDesc& spot = frame.packets[0].changes.lightAdds[0].desc;
+    CHECK(spot.kind == render::RenderLightKind::Spot);
+    CHECK(spot.lightFunctionMaterial.IsNull());
+    CHECK(spot.lightFunctionScale == Vec3d(1024.0, 1024.0, 1024.0));
+    CHECK(spot.lightFunctionFadeDistance == 100000.0f);
+    CHECK(spot.lightFunctionDisabledBrightness == 0.5f);
+    CHECK(spot.lightFunctionConeTan == 0.0f);
+    CHECK(frame.packets[0].changes.pendingLoads == 1);
+    rig.connection->Commit(true);
+
+    // Ready: 렌더러 id·값을 싣는다.
+    function.state = MaterialRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    const render::RenderLightDesc& added = frame.packets[0].changes.lightAdds[0].desc;
+    CHECK(!added.lightFunctionMaterial.IsNull());
+    CHECK(added.lightFunctionScale == Vec3d(100.0, 200.0, 300.0));
+    CHECK(added.lightFunctionFadeDistance == 5000.0f);
+    CHECK(added.lightFunctionDisabledBrightness == 0.25f);
+    CHECK(Near(static_cast<double>(added.lightFunctionConeTan), 1.0, 1e-6));
+    CHECK(frame.packets[0].changes.pendingLoads == 0);
+    rig.connection->Commit(true);
+
+    // 실패한 머티리얼: Warning 한 번 뒤 광원 함수 없이 보낸다. 옛 머티리얼은 받아들여진 뒤 놓인다.
+    REQUIRE(setFunction(rect, BrokenLightFunctionAsset));
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.lightFunctionMaterial.IsNull());
+    CHECK(warnings.count == 1);
+    rig.connection->Commit(true);
+    // 사용자가 0이 된 머티리얼은 다음 packet이 렌더러 제거를 싣고, 그 표지 뒤에 놓인다.
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialRemoves.Size() == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(LightFunctionAsset)->users == 0 &&
+          rig.resources.Find(LightFunctionAsset)->releases == 1);
+    rig.connection->Commit(true);
+
+    // 빼면 남은 머티리얼 사용자도 놓는다.
+    REQUIRE(rig.world->DestroyComponent(rect));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightRemoves.Size() == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(BrokenLightFunctionAsset)->users == 0);
+    rig.connection->Commit(true);
+    (void)logs.Pump();
+    CHECK(warnings.count == 1);
+}
+
 // 지정 cube 반사 capture(Renderer 30.3절 RS7b5a): 텍스처가 올라오는 동안 추가를 미루고(적재 중으로
 // 센다), Ready면 원천·handle·각도를 실어 추가하며, 빼면 제거가 받아들여진 뒤 텍스처를 놓는다.
 TEST(WorldIntegration_RenderSceneReflectionCaptureCubemap) {

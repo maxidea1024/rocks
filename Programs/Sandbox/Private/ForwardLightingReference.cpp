@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/GBufferEncoding.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RectLightLtc.h>
@@ -1035,7 +1036,95 @@ double SampleReferenceLightProfile(const ReferenceLightProfile& profile, const V
     return top + (bottom - top) * fy;
 }
 
+// 광원 함수 배율이다(셰이더 LightFunction.rsh ComputeLightFunctionMultiplier — UE
+// GetLocalLightFunctionCommon): 광원 틀(비추는 방향 X, 위 Z, Y = Z × X)과 축척으로 광원 공간 벡터를
+// 만들어 UV(spot·cone rect: xy/(z·tan)·0.5 + 0.5, point: 구면, 그 밖 xy) → frac → slot bilinear
+// clamp 값의 제곱 → 카메라 거리 fade(끈 밝기로)다.
+double SampleReferenceLightFunction(const ReferenceLightFunction& function,
+                                    const render::RenderLightDesc& light, const Vec3d& position,
+                                    const Vec3d& camera) noexcept {
+    const Vec3d axisX = -light.direction;
+    const Vec3d axisZ = light.tangent;
+    const Vec3d axisY = Cross(axisZ, axisX);
+    const Vec3d delta = position - light.position;
+    const Vec3d lightVector(Dot(delta, axisZ) / light.lightFunctionScale.x,
+                            Dot(delta, axisY) / light.lightFunctionScale.y,
+                            Dot(delta, axisX) / light.lightFunctionScale.z);
+    const double tangent = static_cast<double>(render::LightFunctionConeTan(light));
+    double u = lightVector.x;
+    double v = lightVector.y;
+    if (light.kind == render::RenderLightKind::Spot ||
+        (light.kind == render::RenderLightKind::Rect && tangent > 0.0)) {
+        u = lightVector.x / (lightVector.z * tangent) * 0.5 + 0.5;
+        v = lightVector.y / (lightVector.z * tangent) * 0.5 + 0.5;
+    } else if (light.kind == render::RenderLightKind::Point) {
+        const Vec3d unit = lightVector.TryNormalize().Value();
+        u = (platform::PlatformMath::Atan2(unit.y, unit.x) + math::Pi<double>) /
+            (2.0 * math::Pi<double>);
+        v = platform::PlatformMath::Acos(math::Clamp(unit.z, -1.0, 1.0)) / math::Pi<double>;
+    }
+
+    u -= platform::PlatformMath::Floor(u);
+    v -= platform::PlatformMath::Floor(v);
+    // atlas UV = 0.5/해상도 + saturate(UV) × (한 변 − 1)/해상도라 slot texel 좌표는 UV × (한 변 −
+    // 1)이다.
+    const int32 side = static_cast<int32>(render::LightFunctionAtlasSlotResolution);
+    const auto texel = [&](int32 x, int32 y) noexcept {
+        const int32 cx = math::Clamp(x, 0, side - 1);
+        const int32 cy = math::Clamp(y, 0, side - 1);
+        return static_cast<double>(function.values[static_cast<usize>(cy) * side + cx]);
+    };
+    const double x = Saturate(u) * (side - 1);
+    const double y = Saturate(v) * (side - 1);
+    const double x0 = platform::PlatformMath::Floor(x);
+    const double y0 = platform::PlatformMath::Floor(y);
+    const double fx = x - x0;
+    const double fy = y - y0;
+    const int32 ix = static_cast<int32>(x0);
+    const int32 iy = static_cast<int32>(y0);
+    const double top = texel(ix, iy) + (texel(ix + 1, iy) - texel(ix, iy)) * fx;
+    const double bottom = texel(ix, iy + 1) + (texel(ix + 1, iy + 1) - texel(ix, iy + 1)) * fx;
+    double value = top + (bottom - top) * fy;
+    value *= value;
+    const Vec3d toCamera = camera - position;
+    const double distance = platform::PlatformMath::Sqrt(Dot(toCamera, toCamera));
+    const double fade = static_cast<double>(light.lightFunctionFadeDistance);
+    const double alpha = Saturate((fade - distance) / (fade * 0.2));
+    const double disabled = static_cast<double>(light.lightFunctionDisabledBrightness);
+    return disabled + (value - disabled) * alpha;
+}
+
 } // namespace
+
+bool BuildReferenceLightFunctionSlot(ReferenceLightFunctionEmissive emissive,
+                                     ReferenceLightFunction& out) noexcept {
+    const uint32 side = render::LightFunctionAtlasSlotResolution;
+    if (!out.values.TryResize(usize{side} * side)) {
+        return false;
+    }
+
+    for (uint32 y = 0; y < side; ++y) {
+        for (uint32 x = 0; x < side; ++x) {
+            const double u = static_cast<double>(x) / (side - 1);
+            const double v = static_cast<double>(y) / (side - 1);
+            const double theta = u * (2.0 * math::Pi<double>)-math::Pi<double>;
+            const double phi = v * math::Pi<double>;
+            const double sinPhi = platform::PlatformMath::Sin(phi);
+            const Vec3d lightVector =
+                Vec3d(platform::PlatformMath::Cos(theta) * sinPhi,
+                      platform::PlatformMath::Sin(theta) * sinPhi, platform::PlatformMath::Cos(phi))
+                    .TryNormalize()
+                    .Value();
+            const Vec3d color = emissive(lightVector);
+            const double grey = (color.x + color.y + color.z) / 3.0;
+            const double encoded = Saturate(platform::PlatformMath::Sqrt(math::Max(grey, 0.0)));
+            out.values[static_cast<usize>(y) * side + x] =
+                static_cast<float>(platform::PlatformMath::Floor(encoded * 255.0 + 0.5) / 255.0);
+        }
+    }
+
+    return true;
+}
 
 ReferenceLightSplit ReferenceLightContributionSplit(
     const ReferenceSurface& source, const Vec3d& position, const Vec3d& normal,
@@ -1086,6 +1175,16 @@ ReferenceLightSplit ReferenceLightContributionSplit(
                     mask *= SampleReferenceLightProfile(profile, position, light.position,
                                                         -light.direction, light.tangent);
                 }
+            }
+        }
+    }
+
+    // 광원 함수(32.14.7절 RS9e4 — 셰이더와 같은 자리, 모든 광원 종류)다.
+    if (!light.lightFunctionMaterial.IsNull()) {
+        for (const ReferenceLightFunction& function : inputs.lightFunctions) {
+            if (function.material == light.lightFunctionMaterial) {
+                mask *=
+                    SampleReferenceLightFunction(function, light, position, inputs.cameraLocation);
             }
         }
     }

@@ -124,6 +124,27 @@ struct ReferenceLightProfile {
     rocks::Array<float> values;
 };
 
+// 광원 함수 slot의 CPU 짝이다(Docs/Design/Renderer 32.14.7절 RS9e4 — 셰이더 LightFunction.rsh가
+// 읽는 atlas slot). values는 slot texel(LightFunctionAtlasSlotResolution² — 행 우선, 저장 값 = R8
+// 양자화한 √회색값)이고 material은 광원 lightFunctionMaterial과 맞춰 찾는 id다.
+struct ReferenceLightFunction {
+    explicit ReferenceLightFunction(rocks::Allocator& allocator) noexcept : values(allocator) {
+    }
+
+    rocks::render::RenderMaterialId material;
+    rocks::Array<float> values;
+};
+
+// 광원 함수 머티리얼의 emissive다(인자는 slot texel의 광원 벡터 — UE LightFunctionAtlasRender 구면
+// 좌표 벡터).
+using ReferenceLightFunctionEmissive = rocks::Vec3d (*)(const rocks::Vec3d& lightVector);
+
+// UE LightFunctionAtlasRender 식으로 slot texel을 만든다: texel (i, j)의 UV = (i, j) ÷ (한 변 − 1),
+// 광원 벡터 = 구면 좌표(θ = 2πU − π, φ = πV), 값 = round(saturate(√max(채널 평균, 0)) × 255) ÷ 255.
+// 메모리가 없으면 false다.
+bool BuildReferenceLightFunctionSlot(ReferenceLightFunctionEmissive emissive,
+                                     ReferenceLightFunction& out) noexcept;
+
 struct ReferenceLightingInputs {
     double gbufferAmbientOcclusion = 1.0;
     double subsurfaceTransmittanceDistance = 0.15;
@@ -132,6 +153,10 @@ struct ReferenceLightingInputs {
     const ReferenceRectAtlas* rectAtlas = nullptr;
     // local 광원의 iesTexture가 가리키는 profile들이다(32.14.6절 — 없는 handle이면 IES 없음).
     rocks::Span<const ReferenceLightProfile> lightProfiles{};
+    // 광원 lightFunctionMaterial이 가리키는 slot들(32.14.7절 — 없는 id면 광원 함수 없음)과 fade가
+    // 재는 카메라 world 위치다.
+    rocks::Span<const ReferenceLightFunction> lightFunctions{};
+    rocks::Vec3d cameraLocation;
 };
 
 // shading model 범위 규칙을 적용한 표면이다(셰이더 SurfaceShading.rsh ApplyShadingModelSurfaceRules

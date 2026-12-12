@@ -29,7 +29,7 @@ public:
     static constexpr float MaxShadowBias = 10.0f;
 
     explicit LightComponent(Allocator& allocator) noexcept
-        : LightComponentBase(allocator), iesTexture_(allocator) {
+        : LightComponentBase(allocator), iesTexture_(allocator), lightFunctionMaterial_(allocator) {
     }
 
     // 세기 > 0이거나 단위가 EV여야 장면에 넣는다(UE LightComponent.cpp:971).
@@ -173,6 +173,50 @@ public:
     // 오류: 음수·비유한, Mobility(UE는 편집 범위만 둔다 — Rocks setter는 거부한다).
     Result<void> SetIesBrightnessScale(float scale) noexcept;
 
+    // 광원 함수 기본값이다(UE 생성자 — LightComponent.cpp:484–487).
+    static constexpr double DefaultLightFunctionScale = 1024.0;
+    static constexpr float DefaultLightFunctionFadeDistance = 100000.0f;
+    static constexpr float DefaultDisabledBrightness = 0.5f;
+
+    // 광원 함수 머티리얼이다(UE LightFunctionMaterial — LightFunction 영역 머티리얼 참조, 없으면
+    // null). 렌더 장면이 Ready LightFunction 머티리얼만 쓰고(Renderer 32.14.7절 RS9e4 — 광원 함수
+    // atlas), 아니면 Warning 한 번 뒤 광원 함수 없이 그린다. 모든 광원 종류가 쓴다.
+    //   SoftObjectRef<Object> pattern(allocator);
+    //   (void)pattern.TryAssign(...);
+    //   (void)light.SetLightFunctionMaterial(pattern);
+    const SoftObjectRef<Object>& LightFunctionMaterial() const noexcept {
+        return lightFunctionMaterial_;
+    }
+
+    // 오류: 참조 검사 실패, Mobility(UE SetLightFunctionMaterial — Stationary도 막는다).
+    Result<void> SetLightFunctionMaterial(const SoftObjectRef<Object>& material) noexcept;
+
+    // 광원 함수 투영 축척(cm)이다(UE LightFunctionScale — X·Y는 광원 방향에 수직, Z는 광원 방향,
+    // 기본 1024³).
+    const Vec3d& LightFunctionScale() const noexcept {
+        return lightFunctionScale_;
+    }
+
+    // 오류: 성분이 0 이하·비유한(UE는 0 나눗셈을 막지 않는다 — Rocks setter는 거부한다), Mobility.
+    Result<void> SetLightFunctionScale(const Vec3d& scale) noexcept;
+
+    // 광원 함수가 끈 밝기로 다 바뀌는 카메라 거리(cm)다(UE LightFunctionFadeDistance — 기본 100000,
+    // 그 80%부터 섞인다).
+    float LightFunctionFadeDistance() const noexcept {
+        return lightFunctionFadeDistance_;
+    }
+
+    // 오류: 0 이하·비유한, Mobility.
+    Result<void> SetLightFunctionFadeDistance(float distance) noexcept;
+
+    // 광원 함수를 쓰지 않는 자리(fade 밖)의 밝기 배율이다(UE DisabledBrightness — 기본 0.5).
+    float DisabledBrightness() const noexcept {
+        return disabledBrightness_;
+    }
+
+    // 오류: 음수·비유한, Mobility.
+    Result<void> SetDisabledBrightness(float brightness) noexcept;
+
 protected:
     // 그림자 편향을 [0, MaxShadowBias]로 제한하는지다(방향광만 — UE
     // DirectionalLightComponent.cpp:1107).
@@ -251,6 +295,24 @@ protected:
                    DisplayName = "IES Intensity Scale", Min = 0, SliderMax = 10,
                    EnableIf = "useIesBrightness", Help = "Scale of the IES profile brightness.")
     float iesBrightnessScale_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "lightFunctionMaterial", Edit, Category = "Light Function",
+                   Help = "Light function material applied to the light.")
+    SoftObjectRef<Object> lightFunctionMaterial_;
+    ROCKS_PROPERTY(ReadOnly, Name = "lightFunctionScale", Edit, Category = "Light Function",
+                   Units = "Centimeters",
+                   Help = "Scale of the light function projection. X and Y are perpendicular "
+                          "to the light direction, Z is along it.")
+    Vec3d lightFunctionScale_{DefaultLightFunctionScale, DefaultLightFunctionScale,
+                              DefaultLightFunctionScale};
+    ROCKS_PROPERTY(ReadOnly, Name = "lightFunctionFadeDistance", Edit, Category = "Light Function",
+                   DisplayName = "Fade Distance", Units = "Centimeters",
+                   Help = "Distance at which the light function is fully faded to the disabled "
+                          "brightness.")
+    float lightFunctionFadeDistance_ = DefaultLightFunctionFadeDistance;
+    ROCKS_PROPERTY(ReadOnly, Name = "disabledBrightness", Edit, Category = "Light Function",
+                   SliderMin = 0, SliderMax = 1,
+                   Help = "Brightness factor used where the light function is faded out.")
+    float disabledBrightness_ = DefaultDisabledBrightness;
 };
 
 } // namespace rocks

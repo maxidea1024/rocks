@@ -30,6 +30,8 @@ public:
     static constexpr float DefaultBarnDoorLength = 20.0f;
     // barn door 길이 하한(cm, UE SetBarnDoorLength의 Max(0.1) — RectLightComponent.cpp:160)이다.
     static constexpr float MinBarnDoorLength = 0.1f;
+    // 광원 함수 원근 투영 각 상한(도, UE LightFunctionConeAngle ClampMax 89)이다.
+    static constexpr float MaxLightFunctionConeAngle = 89.0f;
 
     explicit RectLightComponent(Allocator& allocator) noexcept
         : LocalLightComponent(allocator), sourceTexture_(allocator) {
@@ -64,6 +66,15 @@ public:
 
     // 오류: MinBarnDoorLength 미만·비유한, Mobility(UE는 clamp — Rocks setter는 거부한다).
     Result<void> SetBarnDoorLength(float length) noexcept;
+
+    // 광원 함수 원근 투영의 원뿔 각(도)이다(UE LightFunctionConeAngle — 0이면 직교 투영, 기본 0,
+    // Renderer 32.14.7절 RS9e4).
+    float LightFunctionConeAngle() const noexcept {
+        return lightFunctionConeAngle_;
+    }
+
+    // 오류: [0, MaxLightFunctionConeAngle] 밖·비유한, Mobility.
+    Result<void> SetLightFunctionConeAngle(float degrees) noexcept;
 
     // 면이 내는 빛의 texture다(UE SourceTexture — Texture2D 참조, 없으면 null). 렌더 장면이 Ready
     // Texture2D만 쓰고(Renderer 32.14.5절 RS9e2c — rect light atlas), 아니면 Warning 한 번 뒤
@@ -115,6 +126,11 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "sourceTextureOffset", Edit, Advanced, Category = "Light",
                    Help = "Offset applied to the source texture coordinates.")
     Vec2 sourceTextureOffset_{0.0f, 0.0f};
+    ROCKS_PROPERTY(ReadOnly, Name = "lightFunctionConeAngle", Edit, Category = "Light Function",
+                   Min = 0, Max = 89,
+                   Help = "Cone angle of the perspective light function projection. Zero uses "
+                          "an orthographic projection.")
+    float lightFunctionConeAngle_ = 0.0f;
 };
 
 } // namespace rocks

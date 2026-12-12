@@ -822,7 +822,81 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
 
             use.used = true;
         }
+
+        // 광원 함수 머티리얼(32.14.7절 RS9e4)도 같은 규칙으로 잡는다.
+        LightMaterialUse& function = light.lightFunction;
+        const AssetId wantedMaterial = local ? read.lightFunctionMaterial : AssetId{};
+        if (wantedMaterial == function.material) {
+            continue;
+        }
+
+        if (function.used) {
+            connection_->UnuseMaterial(function.material);
+        }
+
+        function.material = wantedMaterial;
+        function.id = render::RenderMaterialId{};
+        function.used = false;
+        function.reported = false;
+        if (wantedMaterial.IsNull()) {
+            continue;
+        }
+
+        auto used = connection_->UseMaterial(wantedMaterial);
+        if (!used) {
+            function.reported = true;
+            Log::Warning(LogRenderScene,
+                         "Light function material {Asset} could not be requested ({Error}); the "
+                         "light is sent without its light function",
+                         wantedMaterial, ErrorCodeName(used.Error()));
+            continue;
+        }
+
+        function.id = used.Value();
+        function.used = true;
     }
+}
+
+RenderSceneSubsystem::LightTextureState
+RenderSceneSubsystem::ResolveLightFunction(Light& light, const RenderLightRead& read,
+                                           render::RenderMaterialId& out) noexcept {
+    out = render::RenderMaterialId{};
+    if (read.lightFunctionMaterial.IsNull()) {
+        return LightTextureState::NotUsed;
+    }
+
+    LightMaterialUse& use = light.lightFunction;
+    // Prepare가 이번 프레임 값을 잡았다(아니면 다음 프레임에 본다).
+    if (read.lightFunctionMaterial != use.material) {
+        return LightTextureState::Loading;
+    }
+
+    MaterialRenderInfo info;
+    if (!use.used || !connection_->FindMaterial(use.material, info)) {
+        // 요청 실패는 Prepare가 알렸다.
+        return LightTextureState::Missing;
+    }
+
+    if (info.state == MaterialRenderState::Failed) {
+        if (!use.reported) {
+            use.reported = true;
+            Log::Warning(LogRenderScene,
+                         "Light function material {Asset} could not be used ({Error}); the light "
+                         "is drawn without its light function",
+                         use.material, ErrorCodeName(info.error));
+        }
+
+        return LightTextureState::Missing;
+    }
+
+    // 렌더러에 머티리얼 추가가 간 뒤에만 싣는다(메시 인스턴스와 같다).
+    if (info.state != MaterialRenderState::Ready ||
+        !connection_->IsMaterialSendable(use.material)) {
+        return LightTextureState::Loading;
+    }
+
+    out = use.id;
+    return LightTextureState::Ready;
 }
 
 RenderSceneSubsystem::LightTextureState RenderSceneSubsystem::ResolveLightTexture(
@@ -922,6 +996,16 @@ void RenderSceneSubsystem::ReleaseLightTextures(Light& light) noexcept {
         use = LightTextureUse{};
     }
 
+    LightMaterialUse& function = light.lightFunction;
+    if (function.used) {
+        connection_->UnuseMaterial(function.material);
+    }
+
+    if (!function.sent.IsNull()) {
+        connection_->UnuseMaterial(function.sent);
+    }
+
+    function = LightMaterialUse{};
     light.texturePrepared = false;
 }
 
@@ -943,6 +1027,29 @@ void RenderSceneSubsystem::ReplaceSentTexture(AssetId& sent, AssetId next) noexc
 
     if (!sent.IsNull()) {
         connection_->UnuseTexture(sent);
+    }
+
+    sent = next;
+}
+
+void RenderSceneSubsystem::ReplaceSentMaterial(AssetId& sent, AssetId next) noexcept {
+    if (sent == next) {
+        return;
+    }
+
+    // next는 Prepare가 잡은 사용자가 있어 사용자 수만 오른다.
+    if (!next.IsNull()) {
+        if (auto used = connection_->UseMaterial(next); !used) {
+            Log::Error(LogRenderScene,
+                       "Render scene could not retain sent light function material {Asset} "
+                       "({Error}); it may be released while the renderer uses it",
+                       next, ErrorCodeName(used.Error()));
+            next = AssetId{};
+        }
+    }
+
+    if (!sent.IsNull()) {
+        connection_->UnuseMaterial(sent);
     }
 
     sent = next;
@@ -1097,7 +1204,11 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
             const LightTextureState profile =
                 ResolveLightTexture(light, LightTextureSlot::Profile, read, desc.iesTexture,
                                     desc.iesTextureMips, &profileInfo);
-            if (texture == LightTextureState::Loading || profile == LightTextureState::Loading) {
+            // 광원 함수 머티리얼(32.14.7절 RS9e4)도 적재 중이면 미룬다.
+            const LightTextureState function =
+                ResolveLightFunction(light, read, desc.lightFunctionMaterial);
+            if (texture == LightTextureState::Loading || profile == LightTextureState::Loading ||
+                function == LightTextureState::Loading) {
                 ++pendingTextures_;
                 continue;
             }
@@ -1123,6 +1234,10 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                 use.inFlight = states[slot] == LightTextureState::Ready ? use.texture : AssetId{};
                 use.hasInFlight = true;
             }
+
+            light.lightFunction.inFlight =
+                function == LightTextureState::Ready ? light.lightFunction.material : AssetId{};
+            light.lightFunction.hasInFlight = true;
         }
 
         // dirty 표지는 실을 때 지우고 거부되면 되돌린다(BuildFrame~Commit 사이의 변경을 잃지
@@ -1264,6 +1379,12 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
 
             use.hasInFlight = false;
         }
+
+        if (accepted && light.live && light.lightFunction.hasInFlight) {
+            ReplaceSentMaterial(light.lightFunction.sent, light.lightFunction.inFlight);
+        }
+
+        light.lightFunction.hasInFlight = false;
 
         // 거부되면 실은 변경을 되돌린다(추가는 addSent가 거짓이라 다음 packet에 전체 desc로 다시).
         if (!accepted) {

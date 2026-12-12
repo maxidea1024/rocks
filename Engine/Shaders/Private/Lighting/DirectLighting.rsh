@@ -105,6 +105,10 @@ static const uint ForwardLightKindPoint = 1u;
 static const uint ForwardLightKindDirectional = 0u;
 static const uint ForwardLightKindSpot = 2u;
 static const uint ForwardLightKindRect = 3u;
+
+// 광원 함수 atlas 표본(32.14.7절 RS9e4 — 위 종류 번호를 쓴다)이다.
+#include "/Engine/Private/Lighting/LightFunction.rsh"
+
 static const uint ForwardLightChannelScale = 4u;
 // 칸 5 z의 표지 bit다(LightGrid.h와 같다 — 32.6.19절).
 static const uint ForwardLightFlagShadows = 1u;
@@ -152,6 +156,8 @@ struct ForwardLight {
     float rectAtlasMaxMip;
     // IES profile의 광원 profile atlas slice다(없으면 −1 — UE IESAtlasIndex, 32.14.6절 RS9e3). local만 읽는다.
     float iesSlice;
+    // 광원 함수 정보의 시작 float4 번호다(0이면 없음 — 32.14.7절 RS9e4). 모든 광원 종류가 읽는다.
+    float lightFunctionRow;
 };
 
 ForwardLight LoadForwardLight(uint index) {
@@ -193,6 +199,7 @@ ForwardLight LoadForwardLight(uint index) {
     light.rectBarnCosAngle = d7.x;
     light.rectBarnLength = d7.y;
     light.iesSlice = d7.z;
+    light.lightFunctionRow = d7.w;
     light.rectAtlasUv = DIRECT_LIGHTING_LIGHT_DATA[base + 8u];
     light.rectAtlasMaxMip = d5.w;
     return light;
@@ -1294,6 +1301,10 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         // DeferredLightPixelShaders ComputeLightProfileMultiplier — Direction 인자는 −Direction, 32.14.6절 RS9e3).
         mask *= ComputeLightProfileMultiplier(P, light.position, -light.direction, light.tangent, light.iesSlice);
     }
+
+    // 광원 함수는 모든 광원 색에 곱한다(UE DeferredLightingCommon.ush:412 GetLocalLightFunctionCommon — 32.14.7절
+    // RS9e4).
+    mask *= ComputeLightFunctionMultiplier(P, light.kind, light.lightFunctionRow);
 
     if (!(mask > 0.0)) {
         return result;

@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 7;
+inline constexpr uint32 MaterialShaderTraitsVersion = 8;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -81,6 +81,10 @@ struct MaterialShaderTraits {
     uint32 usedSceneTextures = 0;
     // 결과에서 닿는 DBuffer 조회가 있다(UE bUsesDBufferTextureLookup — Deferred view 경고, 버전 6).
     bool usesDBufferLookup = false;
+    // 광원 함수 atlas에 그릴 수 있다(UE bIsLightFunctionAtlasCompatible — 월드 위치·장면 깊이·
+    // 장면 텍스처·texcoord 조작이 없거나 설정 lightFunctionAtlasCompatible, Renderer 32.14.7절
+    // RS9e4). LightFunction 영역만 값이 있다(다른 영역 false — 버전 8).
+    bool lightFunctionAtlasCompatible = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

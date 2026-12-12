@@ -625,6 +625,9 @@ private:
         // 배치)다. 배치가 같으면 import하고, 바뀌면 새로 만들어 export한다(옛 handle은 retired).
         RenderHandle lightProfileAtlas;
         LightProfileAtlasLayout lightProfileAtlasLayout;
+        // 배열이 RenderTarget 용도인가다(채우기 pass로 만들었다 — 광원 함수 slot을 그릴 수 있다,
+        // 32.14.7절 RS9e4).
+        bool lightProfileAtlasRenderTarget = false;
     };
 
     // 한 장면 프레임의 sky light 셰이딩 자원이다(30.2절 RS7a2 — 그래프 자원).
@@ -783,7 +786,8 @@ private:
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
               translucent(allocator), distortion(allocator), water(allocator),
               waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
-              decalEmissive(allocator), decalAmbientOcclusion(allocator), textures(allocator) {
+              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
+              textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -823,6 +827,11 @@ private:
         MaterialPassShaders decalAmbientOcclusion;
         ShaderBindingMap decalConstants[DecalPassCount];
         bool hasDecal[DecalPassCount] = {};
+        // 광원 함수 atlas slot PS(32.14.7절 RS9e4 — atlas 호환 LightFunction 영역만)와 없다고
+        // 알렸는가(revision마다 한 번)다.
+        MaterialPassShaders lightFunction;
+        bool hasLightFunction = false;
+        bool lightFunctionFailureReported = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
@@ -880,6 +889,20 @@ private:
     // 이유다.
     const char* PrepareDecalPasses(const RenderMaterial& material, uint32 textureCount,
                                    uint32 renderPaths, MaterialGpu& entry) noexcept;
+    // LightFunction 머티리얼의 atlas slot PS를 연다(32.14.7절 RS9e4 —
+    // RendererLightFunctionAtlas.cpp, 호환 아닌 머티리얼은 열지 않는다). 실패면 영어 이유다.
+    const char* PrepareLightFunctionPass(const RenderMaterial& material, uint32 textureCount,
+                                         MaterialGpu& entry) noexcept;
+    // 렌더러 광원 함수 slot마다 광원 profile atlas slice의 왼쪽 위 slot을 그린다(32.14.7절 RS9e4 —
+    // view 0 상수, 장면 메시 pass 파라미터). PS가 없거나 기록하지 못한 slot은 1(광원 함수
+    // 없음)이다. renderTarget이 거짓(CPU로 올린 배열)이면 그리지 않는다.
+    Result<void> AddLightFunctionAtlasPasses(graphics::Device& device,
+                                             const RenderHandleTable& handles, RenderGraph& graph,
+                                             PipelineCache& cache,
+                                             Array<ImportedTexture>& importedTextures,
+                                             const MeshPassParameters* sceneParameters,
+                                             const SharedConstantBindings& bindings,
+                                             bool renderTarget, GraphTexture atlas) noexcept;
     // stage의 decal PS 자리(DecalPassIndex)다. decal stage가 아니면 DecalPassCount다.
     static uint32 DecalPassIndex(DecalRenderStage stage) noexcept;
     // 그리지 않는 decal의 원인을 바뀔 때만 로그한다(계약 위반 Error, 그릴 수 없음·행렬 Warning,

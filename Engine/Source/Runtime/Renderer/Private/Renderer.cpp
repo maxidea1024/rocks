@@ -24,7 +24,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
       reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
       rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
-      lightProfileSliceOfRow_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
+      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
+      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
+      lightFunctionReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
       reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
@@ -180,6 +182,12 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto profiles = BuildLightProfileAtlas(scene); !profiles) {
         viewCount_ = 0;
         return profiles;
+    }
+
+    // 광원 함수 slot(32.14.7절 RS9e4 — 광원 profile atlas IES 뒤 slice, 광원 칸 7.w)이다.
+    if (auto functions = BuildLightFunctionAtlas(packet, scene); !functions) {
+        viewCount_ = 0;
+        return functions;
     }
 
     if (auto built = BuildViews(packet, scene, gpuScene, frame); !built) {
@@ -831,6 +839,57 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             shader::ShaderFloat4{uv.uvOffset[0], uv.uvOffset[1], uv.uvScale[0], uv.uvScale[1]};
     }
 
+    // 광원 함수 정보(32.14.7절 RS9e4 — 광원 데이터 뒤 LightFunctionInfoFloat4Count개, 칸 7.w = 시작
+    // 번호)다. 장치 typed buffer 상한을 넘는 광원은 광원 함수 없이 그린다(Warning 한 번).
+    {
+        ViewLightGrid& grid = result.lightGrid;
+        const uint32 firstSlice = lightProfileAtlas_.FirstLightFunctionSlice();
+        const auto addInfo = [&](uint32 slot, uint32 row) noexcept -> Result<void> {
+            if (row >= lightFunctionSlotOfRow_.Size() ||
+                lightFunctionSlotOfRow_[row] == LightFunctionNoSlot) {
+                return Result<void>::Success();
+            }
+
+            const usize at = grid.forwardLightData.Size();
+            if (at + LightFunctionInfoFloat4Count > maxLightGridEntries_) {
+                if (!lightFunctionOverLimitReported_) {
+                    lightFunctionOverLimitReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "Render view light data exceeds the device typed buffer limit of "
+                                 "{Limit} elements; some lights are drawn without their light "
+                                 "function",
+                                 maxLightGridEntries_);
+                }
+
+                return Result<void>::Success();
+            }
+
+            if (auto resized = grid.forwardLightData.TryResize(at + LightFunctionInfoFloat4Count);
+                !resized) {
+                return resized;
+            }
+
+            PackLightFunctionInfo(scene.Lights().Desc(row), result.view.cameraLocation,
+                                  firstSlice + lightFunctionSlotOfRow_[row],
+                                  lightProfileAtlas_.resolution, &grid.forwardLightData[at]);
+            grid.forwardLightData[slot * ForwardLightFloat4Count + 7].w = static_cast<float>(at);
+            return Result<void>::Success();
+        };
+
+        uint32 slot = 0;
+        for (const uint32 row : result.lights.directional) {
+            if (auto added = addInfo(slot++, row); !added) {
+                return added;
+            }
+        }
+
+        for (uint32 index = 0; index < grid.localCount; ++index) {
+            if (auto added = addInfo(slot++, result.lights.local[index]); !added) {
+                return added;
+            }
+        }
+    }
+
     // height fog view 상수(28.2절 RS5a·28.8절 RS5g — 방향성 광원은 HeightFogSunOf)다.
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
     result.fog = fog.present;
@@ -1110,6 +1169,111 @@ Result<void> Renderer::BuildLightProfileAtlas(const RenderScene& scene) noexcept
                      "Renderer has more than {Max} IES light profiles; {Count} lights are drawn "
                      "without their profile",
                      LightProfileAtlasMaxProfiles, overflow);
+    }
+
+    return Result<void>::Success();
+}
+
+bool Renderer::FirstLightFunctionReport(RenderMaterialId material) noexcept {
+    for (const RenderMaterialId& reported : lightFunctionReported_) {
+        if (reported == material) {
+            return false;
+        }
+    }
+
+    // 기록하지 못하면 다시 알릴 수 있다(로그가 늘 뿐 값은 같다).
+    (void)lightFunctionReported_.TryPushBack(material);
+    return true;
+}
+
+Result<void> Renderer::BuildLightFunctionAtlas(const RendererFramePacket& packet,
+                                               const RenderScene& scene) noexcept {
+    const RenderLightTable& lights = scene.Lights();
+    lightFunctionSlots_.Clear();
+    lightFunctionCandidates_.Clear();
+    lightProfileAtlas_.lightFunctions = 0;
+    if (auto sized = lightFunctionSlotOfRow_.TryResize(lights.RowCount()); !sized) {
+        return sized;
+    }
+
+    for (uint32& slot : lightFunctionSlotOfRow_) {
+        slot = LightFunctionNoSlot;
+    }
+
+    for (uint32 row = 0; row < lights.RowCount(); ++row) {
+        if (!lights.IsRowAlive(row)) {
+            continue;
+        }
+
+        const RenderLightDesc& desc = lights.Desc(row);
+        if (desc.lightFunctionMaterial.IsNull()) {
+            continue;
+        }
+
+        // 머티리얼을 그릴 수 있어야 한다(UE GetIncompleteMaterialWithFallback·
+        // MaterialIsLightFunctionAtlasCompatible — 기다리는 머티리얼은 이번 프레임에 빼고 알리지
+        // 않는다).
+        const RenderMaterial* material = materials_.Find(desc.lightFunctionMaterial);
+        const char* reason = nullptr;
+        if (material == nullptr) {
+            reason = "the material is not in the renderer";
+        } else if (material->verdict == RenderMaterialVerdict::Wait) {
+            continue;
+        } else if (material->verdict != RenderMaterialVerdict::Draw) {
+            reason = "the material cannot be drawn";
+        } else if (material->traits.domain != MaterialDomain::LightFunction) {
+            reason = "the material domain is not LightFunction";
+        } else if (!material->traits.lightFunctionAtlasCompatible) {
+            reason = "the material is not compatible with the light function atlas (it reads the "
+                     "world position, scene depth or scene textures, or changes texture "
+                     "coordinates)";
+        }
+
+        if (reason != nullptr) {
+            if (FirstLightFunctionReport(desc.lightFunctionMaterial)) {
+                Log::Warning(LogRenderer,
+                             "Light function material {Index}:{Generation} is not used: {Reason}; "
+                             "its lights are drawn without a light function",
+                             desc.lightFunctionMaterial.slot.index,
+                             desc.lightFunctionMaterial.slot.generation, reason);
+            }
+
+            continue;
+        }
+
+        // UE: directional은 거리 0, 나머지는 view 원점들과의 최소 거리 제곱이다.
+        double distance = 0.0;
+        if (desc.kind != RenderLightKind::Directional) {
+            distance = NumericLimits<double>::Max();
+            for (const ViewDesc& view : packet.views) {
+                const Vec3d delta = view.cameraLocation - desc.position;
+                const double squared = Dot(delta, delta);
+                distance = squared < distance ? squared : distance;
+            }
+        }
+
+        if (auto pushed = lightFunctionCandidates_.TryPushBack(
+                LightFunctionCandidate{row, desc.lightFunctionMaterial, distance});
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    auto overflow =
+        AssignLightFunctionSlots(lightFunctionCandidates_.View(), LightFunctionAtlasMaxSlots,
+                                 lightFunctionSlots_, lightFunctionSlotOfRow_.View());
+    if (!overflow) {
+        return Result<void>::Failure(overflow.Error());
+    }
+
+    lightProfileAtlas_.lightFunctions = static_cast<uint32>(lightFunctionSlots_.Size());
+    // UE도 slot이 모자라면 그 광원은 광원 함수 없음이다(크게 알린다).
+    if (overflow.Value() > 0 && !lightFunctionOverflowReported_) {
+        lightFunctionOverflowReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Renderer has more than {Max} light function materials; {Count} lights are "
+                     "drawn without their light function",
+                     LightFunctionAtlasMaxSlots, overflow.Value());
     }
 
     return Result<void>::Success();
