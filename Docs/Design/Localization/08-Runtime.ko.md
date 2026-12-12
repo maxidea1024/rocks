@@ -36,25 +36,46 @@ Localization은 Core만 의존한다(지금과 같다). 파일·설정·명령�
 ### 8.3 TextService
 
 ```cpp
-// TextCatalog 모듈
-class TextService {
+// TextCatalog 모듈(TextCatalog/TextService.h, LZ3d1)
+struct TextServiceDesc {
+    // Localization 폴더 목록(엔진·프로젝트·플러그인 순으로 앞이 먼저). Create가 복사한다.
+    Span<const StringView> roots;
+    // nullptr이면 platform::PhysicalFileSystem(). 서비스보다 오래 살아야 한다.
+    platform::FileSystem* files = nullptr;
+    TextCatalogReadMode mode = TextCatalogReadMode::Preview;
+};
+
+class TextService final : public TextContextProvider {
 public:
-    // 언어를 바꾼다. 사슬의 catalog를 읽어 게시하고 알린다.
-    // 오류: 태그가 잘못됨 InvalidArgument, 그 언어의 catalog가 없음 NotFound, CLDR 표에 없는
-    // 언어 Unsupported, catalog 손상 CorruptData, 출처가 다른 같은 TextId(4.3절) AlreadyExists.
-    // 실패하면 지금 언어가 그대로다.
+    // 원문 언어(en)로 시작하는 서비스를 만든다(문구 allocator — 쓰는 쪽이 allocator를 넘기지
+    // 않는다). 오류: 빈 root InvalidArgument, root가 MaxTextCatalogRoots보다 많음
+    // CapacityExceeded, 할당 실패(기본 문구 allocator면 Fatal).
+    static Result<UniquePtr<TextService>> Create(const TextServiceDesc& desc) noexcept;
+    // 언어를 바꾼다. 사슬의 catalog를 읽어 게시하고 알린다. 같은 언어로 다시 불러도 다시 읽어 새
+    // revision으로 게시한다. 실패하면 지금 언어와 문맥이 그대로다.
     Result<void> SetCulture(StringView culture) noexcept;
+    // 지금 언어의 정규화 표기다(요청한 태그 — 고른 폴더가 아니다). 게임 스레드에서 부른다.
     StringView Culture() const noexcept;
-    // 해석에 쓸 현재 상태다. 여러 스레드에서 불러도 된다(지금 CatalogStore의 Acquire와 같다).
-    TextContextSnapshot Acquire() const noexcept;
+    // 해석에 쓸 현재 상태다. 여러 스레드에서 불러도 된다.
+    TextContextSnapshot Acquire() const noexcept override;
     // 언어가 바뀌었거나 같은 언어의 catalog를 다시 게시했을 때(개발 빌드의 파일 감시 — 7.8절)
     // 게임 스레드에서 불린다. 인자는 새 revision이다.
-    MulticastDelegate<void(uint64 revision)>& OnTextRevisionChanged() noexcept;
+    MulticastDelegate<void(uint64 revision)>& OnTextRevisionChanged() noexcept override;
 };
 ```
 
+- **SetCulture 순서**:
+  1. 태그를 읽고(`CultureTag::Parse`) 확장형을 구한다(`ExpandCultureTag` — CLDR 표에 없는 언어는 폴더를 찾기 전에 Unsupported).
+  2. 루트마다 바로 아래 폴더(`ListDirectoryFolders` — Core `FileRead.h`)에서 언어 폴더를 찾는다. 루트 하나의 바로 아래 폴더가 `MaxTextCatalogRootFolders`(256 — 원문 언어 폴더와 그 밖의 폴더 포함)를 넘으면 Error 로그와 CapacityExceeded다. 원문 언어 폴더(`en`)는 뺀다. 이름이 언어 태그가 아니거나 정규화 표기가 아니거나(`ko_KR` — 읽기는 정규화 표기 폴더만 연다) CLDR 표에 없는 언어이거나 비교형이 `MaxCultureTagBytes`를 넘으면 Warning을 남기고 뺀다(조용히 무시하지 않는다). 정규화 표기와 ASCII 대소문자만 다른 폴더(`KO`·`Ko-kr`·`EN`)는 빼지 않고 Error 로그와 InvalidArgument다 — 대소문자를 가리지 않는 파일 시스템(Windows·macOS)에서는 읽기가 그 폴더를 정규화 표기 이름으로 열기 때문에, 건너뛴다고 알리면 실제와 달라지고 Linux와 결과가 달라진다. 여러 루트의 같은 이름은 한 언어다. 폴더는 부를 때마다 다시 찾는다(개발 중 새 언어 폴더).
+  3. `SelectCultureFolders`로 사슬 순서의 폴더를 고르고 폴더마다 `ReadCultureCatalog`로 읽는다. 읽기 진단은 그 무게(Warning·Error)로 `파일:행:열: 메시지` 꼴의 로그를 남기고, 담지 못한 진단 수는 Warning 하나로 남긴다.
+  4. 고른 폴더가 없으면 확장형의 언어가 원문 언어(`en`)일 때만 원문 문맥이다(`en-GB`에 폴더가 없으면 원문 그대로가 맞는 표시다. `und`도 확장형이 `en-Latn-US`라 원문이다). 다른 언어는 NotFound다.
+  5. 사슬 순서의 catalog로 `TextContextSnapshot::Create`(새 revision)를 만들어 게시하고 `OnTextRevisionChanged`를 부른다.
+- **SetCulture 오류**: 빈 값·태그 문법·대소문자만 다른 폴더 InvalidArgument, 태그가 `MaxCultureTagBytes`를 넘음 CapacityExceeded, CLDR 표에 없는 언어 Unsupported, 그 언어의 catalog 폴더가 없음 NotFound, 루트 하나의 폴더가 `MaxTextCatalogRootFolders`를 넘음 CapacityExceeded, 출처가 다른 같은 키(4.3절) AlreadyExists, 폴더 열거·파일 읽기 IO 오류는 그 오류, catalog 한도 CapacityExceeded. JSON5 파일·항목 거부는 오류가 아니라 진단이다(7.2절). 이진 catalog(7.6절)의 손상은 CorruptData다.
+- **한도**: `TextServiceDesc::roots`는 `MaxTextCatalogRoots`(64)까지다(넘으면 `Create`가 CapacityExceeded).
+- **APK 파일 시스템**: Android APK 안 파일 시스템(`ApkFile.h`)은 열거가 하위 폴더를 돌려주지 않는다. JSON5 읽기는 개발 빌드의 실제 파일 시스템용이고, APK 안의 언어는 이진 catalog(7.6절)를 언어 목록과 함께 읽는 경로가 맡는다(그 단계에서 정한다).
+
 - **revision 하나**: 게시할 때마다 **프로세스 전역** 원자 계수에서 새 값을 받는다(언어 전환과 같은 언어 재게시 모두, TextService가 여럿이어도 겹치지 않음). 그래서 레이블이 다른 TextService를 쓰는 창으로 옮겨 가도 값이 우연히 같아 다시 풀지 않는 일이 없다. UI는 이 값만 기준으로 다시 풀지 정한다(9.2절).
-- `SetCulture`와 재게시는 게임 스레드에서 한다. 게시는 `CatalogStore::Publish`다. 해석 중인 다른 스레드는 이전 snapshot을 끝까지 쓴다.
+- `SetCulture`와 재게시는 게임 스레드에서 한다. 게시는 gate(mutex) 아래에서 현재 `TextContextSnapshot`을 바꾸는 것이고, 이전 문맥은 gate 밖에서 놓는다(마지막 참조의 반환이 gate를 잡지 않게). `Acquire`는 gate 아래에서 참조 계수만 올려 복사한다. 해석 중인 다른 스레드는 이전 snapshot을 끝까지 쓴다.
 - **부트**: TextService는 엔진 부트의 이른 단계에서 만든다. 시작 화면(SplashScreen)보다 먼저다. 처음 언어의 catalog는 이때 동기로 연다. 이진 catalog는 정렬 배열과 묶음 그대로의 형식이라 파일을 매핑해 쓰므로 크기와 무관하게 여는 비용이 작다(개발 중 JSON5는 읽어서 만든다). 시작 화면·진행 표시는 이 TextService로 문구를 푼다(9.1절). TextService를 만들 수 없는 오류는 시작 실패다.
 - **UI는 TextService를 직접 알지 않는다.** Localization에 문맥 공급 interface `TextContextProvider`(`Acquire() -> TextContextSnapshot`, revision 알림 등록)를 두고, TextService가 이것을 구현한다. `ui::Application`과 창은 이 interface만 받는다. 그래서 UiFramework와 그 시험은 Engine 모듈(TextCatalog)에 의존하지 않는다. Localization은 시험·도구용 원문 언어 공급자 `SourceTextContextProvider`도 준다.
 - **문맥 공급 interface**(LZ1e, `Localization/TextContext.h`):

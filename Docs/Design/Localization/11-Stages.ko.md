@@ -46,7 +46,10 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | LZ3c2a | 서식 문구 구조 꺼내기(5.2절): 검사 모드 파서의 선택 hook(값 자리 표기·선택 인자 case — 기존 처리기는 그대로, Loc 컴파일 때 검사 비용 없음)과 공개 `TextPatternOutline`(인자·사용·josa·선택 인자마다 selector·글자 수) |
 | LZ3c2b | `RichTextMarkup`을 UiFramework에서 Localization으로 옮김(LD31 — 이동만, 이름 공간 `rocks`, 시험도 옮김, UiToolkit 27장 위치 정정) |
 | LZ3c2c | 7.9절 항목 검사 중 실행 중 몫(`TranslatedTextChecker` — TextCatalog, 7.9절 "실행 중 항목 검사"): 인자 이름·형식, 문법, selector, 전각 괄호, josa 언어, 리치 텍스트 태그, 앞뒤 공백, 보이지 않는 문자, 원문 복사, 글자 수 한도. `ReadCultureCatalog`가 거부 항목은 넣지 않고 진단. 문자 체계 비율·복수 범주는 LZ4 |
-| LZ3d | `TextService`(8.3절): `SetCulture`·`Culture`·`Acquire`·`OnTextRevisionChanged`, 프로세스 전역 revision, 언어 고르기(명령줄 `-culture`·설정 `Internationalization.culture`·OS `platform::GetPreferredUiLanguages`·원문), 진단(언어·TextId마다 한 번 Warning, Trace 카운터 — 8.7절), 엔진 부트에서 시작 화면 전에 만들기, Sandbox·UiDemo·Strata 호스트가 기본 공급자 대신 이것을 쓰기 |
+| LZ3d1 | `TextService` 본체(8.3절, `TextCatalog/TextService.h`): `Create`(루트 복사)·`SetCulture`(언어 폴더 찾기·사슬 폴더 고르기·폴더마다 `ReadCultureCatalog`·읽기 진단 로그·문맥 게시와 알림)·`Culture`·`Acquire`(여러 스레드)·`OnTextRevisionChanged`, 원문 언어(`en`)는 catalog 없이 원문 문맥 |
+| LZ3d2 | 처음 언어 고르기(8.2절): PlatformBase `platform::GetPreferredUiLanguages`(Windows·Linux·macOS·Android), 설정·명령줄 이름 정하기와 등록, 고르기 순서와 실패 규칙(명령줄은 시작 실패, 설정·OS는 Warning 뒤 다음) |
+| LZ3d3 | 진단(8.7절): 언어·TextId마다 한 번 Warning(코드 문구면 키), 언어별 missing·stale Trace 카운터 |
+| LZ3d4 | 엔진 부트 연결: Sandbox·UiDemo·Strata 호스트가 설정·로그 뒤 시작 화면 전에 TextService를 만들어 기본 공급자로 설치(`SourceTextContextProvider` 대신), 시작 화면 문구도 이것으로 푼다 |
 | LZ3e | 개발 빌드 파일 감시와 재게시(7.8절): 바뀐 언어 파일만 다시 읽어 게시, 파싱 실패면 이전 내용 유지·Error·화면 알림, 항목 검사 실패 항목만 원문 |
 | LZ3f | UI 언어 변경(9.3절): 창 단위 공급자, revision 변경 때 Layout 무효화·`CompositeFont::SetCulture`·창 제목, Strata 설정(`EditorShellArgs::settings`·`OnSynced`)과 게임 미리보기 서비스(8.4절 `Internationalization.previewCulture`) |
 | LZ3g | pseudo 언어(8.5절): `pseudo`·`en-XA`, 해석 때 변환(인자·문법 문자·리치 텍스트 태그·Markdown 문법 보존), 출시 빌드 `Unsupported` |
