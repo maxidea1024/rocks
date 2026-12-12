@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3a 구현 199)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3b 구현 200)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -195,3 +195,10 @@
 - **ScriptAssets:** 요청 칸은 원소 배열(`RequestElement` — 티켓·id·값·끝남)과 끝난 수를 쥔다. `Assets.LoadAll`(`A<zs2>>x`)·`LoadRequest.Progress`(`x>f64`) host 언어 함수, `StartRequest(ids, expected, all)`·`FinishElement`·`SucceedRequest`(LoadAll 결과는 `Execution().NewContainer`의 Ref 1 배열)·`FailRequest`(남은 티켓을 놓고 Warning "Sparks LoadAll failed at element {i} of {n} …"). 목록 원소 배치는 원소가 있을 때만 본다(빈 `[]` 리터럴은 배치가 비었다 — 시험에서 찾음).
 - **가짜 host·golden:** `FakeHost`의 `Assets.LoadAll`·`LoadRequest.Progress`, golden `load #req [#a #b]` 지시(VM 배열 결과), `Run/LoadAll.spark`(성공·빈 목록·실패·놓기).
 - **시험:** ScriptAssets `LoadAllKeepsListOrder`·`LoadAllSameAssetSharesValue`·`LoadAllFailsAtFirstError`·`LoadAllEmptyListSucceeds`·`LoadAllReportsProgress`(worker hold로 0.5)·`LoadAllAbandonDropsTickets`·`LoadAllNeedsAssetManager`. EI4a3a 끝.
+
+### 29.13 EI4a3b 구현(개정 200)
+
+- **ScriptAssets:** `ScriptAssetMaxLoadsPerInstance`(32). 요청 칸은 `viewer`(`VmHostCall::Viewer()`)·`expected`·`queued`·`flying`을 쥐고, bridge는 instance별 진행 수 `flights_`(0이 되면 항목을 지운다)와 FIFO 대기열 `queue_`(요청 번호)를 쥔다. `StartRequest`는 빈 목록이 아니고 진행 수가 상한이면 대기열에 둔다(대기열·진행 수 항목 할당 실패는 OutOfMemory — 호출 실패). `IssueRequest`가 원소 요청을 내고, 요청이 끝나면(`FinishElement`) `EndFlight`가 진행 수를 내린다.
+- **admission 시점:** 완료 callback(`OnLoaded` — VM에 알린 뒤 그 instance의 대기 요청), 프레임 끝 통지(모든 instance — 매 프레임, 회수 주기와 별개). 놓기(`FreeRequest`)는 대기열 항목을 빼고 진행 수만 내린다. 대기열에서 낸 요청이 내자마자 끝나면(받지 않은 원소) VM 대기에 알린다(`NotifyDone`).
+- **a3b-D2(구현 결정):** 원소 callback 할당 실패도 그 원소의 실패다(`LoadFailed`와 Warning — 대기열에서 낸 요청은 호출이 이미 끝나 호출 실패로 돌려줄 수 없다. 호출 때 낸 요청도 같은 규칙으로 맞췄다).
+- **시험:** ScriptAssets `LoadAdmissionQueuesPastLimit`(33번째 요청은 대기열 — 티켓 32 + 다른 instance 1, 완료 뒤 모두 끝남), `LoadAdmissionFillsReleasedSlotsAtFrameEnd`(`var` 지역 요청을 null로 놓은 자리를 같은 Tick의 프레임 끝이 채움), `LoadAdmissionDropsReleasedQueuedLoads`. 시험 프로그램 `FloodProgram`은 상한만큼의 지역을 글로 만든다(요청은 지역에만 둘 수 있다). EI4a3b 끝.

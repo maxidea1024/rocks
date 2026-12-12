@@ -383,6 +383,13 @@ constexpr StringView BatchManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Batcher.Pending", "id": "00000000000000000000000000000d7b", "aliases": [], "retired": false }
 ] })json";
 
+constexpr StringView FloodManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Flooder", "id": "00000000000000000000000000000d08", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Flooder.Want", "id": "00000000000000000000000000000d81", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Flooder.Mode", "id": "00000000000000000000000000000d82", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Flooder.Done", "id": "00000000000000000000000000000d83", "aliases": [], "retired": false }
+] })json";
+
 constexpr StringView PlainPackage = R"({ name: "Game", sparks: 1, profile: "full" })";
 
 constexpr TypeId LoaderType{0, 0xd01};
@@ -417,6 +424,17 @@ constexpr Guid BeforeId{0, 0xd78};
 constexpr Guid MiddleId{0, 0xd79};
 constexpr Guid AfterId{0, 0xd7a};
 constexpr Guid BatchPendingId{0, 0xd7b};
+constexpr TypeId FlooderType{0, 0xd08};
+constexpr Guid FloodWantId{0, 0xd81};
+constexpr Guid FloodModeId{0, 0xd82};
+constexpr Guid FloodDoneId{0, 0xd83};
+// Flooder Mode 값이다(FloodProgram 주석).
+constexpr int64 FloodAll = 0;
+constexpr int64 FloodSingle = 1;
+constexpr int64 FloodBreak = 3;
+constexpr int64 FloodReturn = 4;
+// Flooder 프로그램 글의 byte 상한이다.
+constexpr usize FloodBytes = 16384;
 // Batcher Mode 값이다(BatchProgram 주석).
 constexpr int64 BatchAwait = 0;
 constexpr int64 BatchProgress = 2;
@@ -425,6 +443,113 @@ constexpr int64 BatchAbandon = 3;
 constexpr int64 KeeperHoldsAll = 6;
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
+
+// Flooder 프로그램이다(25장 29.11절 a3b — 요청은 지역에만 둘 수 있어 상한만큼의 지역을 글로
+// 만든다). Start는 Want로 ScriptAssetMaxLoadsPerInstance개 요청(진행 중)을 낸 뒤 extra
+// 요청(대기열)을 하나 더 낸다. Mode 0은 모두 기다려 Done에 성공을 세고, 1은 요청 하나만 기다리고,
+// 3은 진행 중 요청(`var` 지역)을 null로 놓은 뒤 extra만 기다리고(놓은 자리는 프레임 끝에 찬다), 4는
+// 아무것도 기다리지 않고 끝난다(대기열 요청도 놓인다).
+class FloodProgram {
+public:
+    FloodProgram() noexcept {
+        Add(R"(class Flooder : ScriptableComponent {
+    var Want: Soft<ScriptPack>? = null;
+    var Mode: int = 0;
+    var Done: int = 0;
+
+    on Start() {
+        if (let target = Want) {
+            if (Mode == 1) {
+                let single = target.Load();
+                let alone = await single;
+                if (alone.Value != null) {
+                    Done = Done + 1;
+                }
+
+                return;
+            }
+
+            if (Mode == 3) {
+)");
+        for (uint32 index = 0; index < ScriptAssetMaxLoadsPerInstance; ++index) {
+            Add("                var held");
+            Number(index);
+            Add(": LoadRequest<ScriptPack>? = target.Load();\n");
+        }
+
+        Add("                let queued = target.Load();\n");
+        for (uint32 index = 0; index < ScriptAssetMaxLoadsPerInstance; ++index) {
+            Add("                held");
+            Number(index);
+            Add(" = null;\n                _ = held");
+            Number(index);
+            Add(" == null;\n");
+        }
+
+        Add(R"(                let last = await queued;
+                if (last.Value != null) {
+                    Done = Done + 1;
+                }
+
+                return;
+            }
+
+)");
+        for (uint32 index = 0; index < ScriptAssetMaxLoadsPerInstance; ++index) {
+            Add("            let load");
+            Number(index);
+            Add(" = target.Load();\n");
+        }
+
+        Add(R"(            let extra = target.Load();
+            if (Mode == 4) {
+                return;
+            }
+
+)");
+        for (uint32 index = 0; index < ScriptAssetMaxLoadsPerInstance; ++index) {
+            Add("            let result");
+            Number(index);
+            Add(" = await load");
+            Number(index);
+            Add(";\n            if (result");
+            Number(index);
+            Add(".Value != null) {\n                Done = Done + 1;\n            }\n\n");
+        }
+
+        Add(R"(            let last = await extra;
+            if (last.Value != null) {
+                Done = Done + 1;
+            }
+        }
+    }
+}
+)");
+    }
+
+    StringView View() const noexcept {
+        return StringView(text_, size_);
+    }
+
+private:
+    void Add(StringView part) noexcept {
+        if (size_ + part.ByteCount() > FloodBytes) {
+            platform::Fatal("test Flooder program exceeds FloodBytes");
+        }
+
+        memcpy(text_ + size_, part.Data(), part.ByteCount());
+        size_ += part.ByteCount();
+    }
+
+    void Number(uint32 value) noexcept {
+        char digits[16];
+        const int written = snprintf(digits, sizeof(digits), "%u", value);
+        Add(StringView(digits, static_cast<usize>(written)));
+    }
+
+    char text_[FloodBytes];
+    usize size_ = 0;
+};
 
 // 쿠킹 패키지 장면이다(InputActions InputAssetScene과 같은 방법): AssetEnv의 source Registry에
 // 패키지를 만들어 쿠킹 byte로 쓰고, 메모리 io·매니페스트로 AssetManager를 띄운다.
@@ -732,6 +857,24 @@ struct Fixture {
                    : ObjectHandle{};
     }
 
+    // Flooder component를 붙이고 Start 전에 Want·mode를 쓴다. 실패하면 null이다.
+    ObjectHandle AddFlooder(uint64 package, int64 mode) noexcept {
+        auto actor = world->SpawnActor<Actor>();
+        if (!actor) {
+            return ObjectHandle{};
+        }
+
+        auto flooder = world->AddComponent(actor.Value(), FlooderType);
+        if (!flooder) {
+            return ObjectHandle{};
+        }
+
+        return WriteSoft(flooder.Value(), FloodWantId, package) &&
+                       WriteInt(flooder.Value(), FloodModeId, mode)
+                   ? flooder.Value()
+                   : ObjectHandle{};
+    }
+
     // 경로 값이 package 에셋의 경로 없는 소프트 참조인지다(0이면 빈 참조).
     bool PathHolds(ObjectHandle object, const PropertyPath& path, uint64 package) noexcept {
         FieldValue value(env.allocator);
@@ -877,9 +1020,11 @@ struct Fixture {
         return FloatIs(object, id, expected);
     }
 
-    // Pump·Tick 쌍을 counter가 expected가 될 때까지 되풀이한다(MaxSettleRounds 안).
-    bool Settle(ObjectHandle loader, Guid counter, int64 expected) noexcept {
-        for (uint32 round = 0; round < MaxSettleRounds; ++round) {
+    // Pump·Tick 쌍을 counter가 expected가 될 때까지 되풀이한다(rounds 안 — 기다림 하나는 Tick
+    // 하나에 재개되므로 차례로 기다리는 수만큼 더 준다).
+    bool Settle(ObjectHandle loader, Guid counter, int64 expected,
+                uint32 rounds = MaxSettleRounds) noexcept {
+        for (uint32 round = 0; round < rounds; ++round) {
             if (ReadInt(loader, counter) == expected) {
                 return true;
             }
@@ -1468,6 +1613,89 @@ TEST(ScriptAssets_LoadAllNeedsAssetManager) {
     CHECK(!fixture.world->Initialize());
     CHECK(fixture.session.BoundWorld() == nullptr);
     CHECK(LogHas(logs, "no asset manager is given to the script asset bridge"));
+}
+
+// EI4a3b admission: instance의 진행 중 요청이 상한이면 다음 요청은 대기열에서 기다리고 엔진에
+// 나가지 않는다(티켓 수). 다른 instance는 막히지 않는다. 진행 중 요청이 끝나면(Pump 안 완료) 대기
+// 요청이 나가 모두 끝난다.
+TEST(ScriptAssets_LoadAdmissionQueuesPastLimit) {
+    Logs logs;
+    const FloodProgram program;
+    Fixture fixture(program.View(), FloodManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    fixture.scene.worker.hold = true;
+    const ObjectHandle flooder = fixture.AddFlooder(PackPackage, FloodAll);
+    const ObjectHandle other = fixture.AddFlooder(SparePackage, FloodSingle);
+    REQUIRE(!flooder.IsNull());
+    REQUIRE(!other.IsNull());
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.bridge->QueuedCount() == 1);
+    CHECK(fixture.bridge->RequestCount() == ScriptAssetMaxLoadsPerInstance + 2);
+    CHECK(fixture.scene.Tickets() == ScriptAssetMaxLoadsPerInstance + 1);
+
+    fixture.scene.worker.hold = false;
+    fixture.scene.worker.RunAll();
+    REQUIRE(fixture.Settle(flooder, FloodDoneId, int64(ScriptAssetMaxLoadsPerInstance) + 1,
+                           ScriptAssetMaxLoadsPerInstance + MaxSettleRounds));
+    REQUIRE(fixture.Settle(other, FloodDoneId, 1));
+    CHECK(fixture.bridge->QueuedCount() == 0);
+    REQUIRE(fixture.SettleRequests());
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Tickets() == 0);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 진행 중 요청을 놓아 빈 자리는 놓을 때가 아니라 프레임 끝 통지가 채운다(같은 Tick 안): 대기 요청이
+// 나가고 끝난다.
+TEST(ScriptAssets_LoadAdmissionFillsReleasedSlotsAtFrameEnd) {
+    Logs logs;
+    const FloodProgram program;
+    Fixture fixture(program.View(), FloodManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    fixture.scene.worker.hold = true;
+    const ObjectHandle flooder = fixture.AddFlooder(PackPackage, FloodBreak);
+    REQUIRE(!flooder.IsNull());
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.bridge->QueuedCount() == 0);
+    CHECK(fixture.bridge->RequestCount() == 1);
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Tickets() == 1);
+
+    fixture.scene.worker.hold = false;
+    fixture.scene.worker.RunAll();
+    REQUIRE(fixture.Settle(flooder, FloodDoneId, 1));
+    REQUIRE(fixture.SettleRequests());
+    CHECK(logs.Warnings() == 0);
+}
+
+// 대기열에서 놓인 요청은 엔진에 나가지 않는다(대기열·진행 수가 비고 티켓이 남지 않는다).
+TEST(ScriptAssets_LoadAdmissionDropsReleasedQueuedLoads) {
+    Logs logs;
+    const FloodProgram program;
+    Fixture fixture(program.View(), FloodManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    fixture.scene.worker.hold = true;
+    const ObjectHandle flooder = fixture.AddFlooder(PackPackage, FloodReturn);
+    REQUIRE(!flooder.IsNull());
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.bridge->QueuedCount() == 0);
+    CHECK(fixture.bridge->RequestCount() == 0);
+    fixture.scene.worker.hold = false;
+    fixture.scene.worker.RunAll();
+    for (uint32 round = 0; round < MaxSettleRounds; ++round) {
+        REQUIRE(fixture.Pump());
+    }
+
+    CHECK(fixture.scene.Tickets() == 0);
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+    CHECK(fixture.IntIs(flooder, FloodDoneId, 0));
+    CHECK(logs.Warnings() == 0);
 }
 
 } // namespace script_asset_bridge_tests_file

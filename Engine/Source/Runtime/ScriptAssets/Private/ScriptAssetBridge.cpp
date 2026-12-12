@@ -118,7 +118,8 @@ ScriptAssetBridge::ScriptAssetBridge(AssetManager* assets) noexcept
       freeAssets_(detail::ScriptAssetsAllocator()), assetIndex_(detail::ScriptAssetsAllocator()),
       requestSlots_(detail::ScriptAssetsAllocator()),
       freeRequests_(detail::ScriptAssetsAllocator()), loadTypes_(detail::ScriptAssetsAllocator()),
-      loadIds_(detail::ScriptAssetsAllocator()), elementValues_(detail::ScriptAssetsAllocator()) {
+      loadIds_(detail::ScriptAssetsAllocator()), elementValues_(detail::ScriptAssetsAllocator()),
+      flights_(detail::ScriptAssetsAllocator()), queue_(detail::ScriptAssetsAllocator()) {
 }
 
 ScriptAssetBridge::~ScriptAssetBridge() {
@@ -413,8 +414,8 @@ sparks::VmFaultKind ScriptAssetBridge::CallLoad(void* context, uint64 value,
     }
 
     const AssetId id{ScriptHost::AssetOfSlots(call.Scalars()[0], call.Scalars()[1])};
-    auto started =
-        bridge.StartRequest(Span<const AssetId>(&id, 1), bridge.loadTypes_[value], false);
+    auto started = bridge.StartRequest(Span<const AssetId>(&id, 1), bridge.loadTypes_[value], false,
+                                       call.Viewer());
     if (!started) {
         call.Fail(started.Error());
         return sparks::VmFaultKind::None;
@@ -474,7 +475,8 @@ sparks::VmFaultKind ScriptAssetBridge::CallLoadAll(void* context, uint64 value,
             bridge.loadIds_.TryPushBack(AssetId{ScriptHost::AssetOfSlots(soft[0], soft[1])}));
     }
 
-    auto started = bridge.StartRequest(bridge.loadIds_.View(), bridge.loadTypes_[value], true);
+    auto started =
+        bridge.StartRequest(bridge.loadIds_.View(), bridge.loadTypes_[value], true, call.Viewer());
     if (!started) {
         call.Fail(started.Error());
         return sparks::VmFaultKind::None;
@@ -529,6 +531,8 @@ sparks::VmFaultKind ScriptAssetBridge::CallProgress(void* context, uint64,
 
 void ScriptAssetBridge::OnFrameEnd(void* context, ScriptRuntime&) noexcept {
     ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
+    // handle을 놓아 빈 자리는 여기서 찬다(release는 할당할 수 없다 — a3b-D1).
+    bridge.AdmitQueued(0, true);
     if (++bridge.framesSinceCollect_ < ScriptAssetCollectInterval) {
         return;
     }
@@ -563,19 +567,29 @@ void ScriptAssetBridge::OnLoaded(const SharedPtr<Link>& link, uint32 slot, uint3
         return; // 놓인 요청(·실패로 끝난 요청의 남은 원소)의 취소 통지다
     }
 
-    if (!bridge->FinishElement(slot, element, Move(lease), diagnostic) ||
-        bridge->runtime_ == nullptr) {
+    if (!bridge->FinishElement(slot, element, Move(lease), diagnostic)) {
         return;
     }
 
-    const RequestSlot& done = bridge->requestSlots_[slot];
+    // 끝난 요청을 알린 뒤 그 instance의 대기 요청을 낸다(진행 수가 줄었다 — a3b-D1).
+    const uint64 viewer = bridge->requestSlots_[slot].viewer;
+    bridge->NotifyDone(slot);
+    bridge->AdmitQueued(viewer, false);
+}
+
+void ScriptAssetBridge::NotifyDone(uint32 slot) noexcept {
+    if (runtime_ == nullptr) {
+        return;
+    }
+
+    const RequestSlot& done = requestSlots_[slot];
     sparks::VmLoadOutcome outcome;
     outcome.value = done.value;
     outcome.buffer = done.buffer;
     outcome.error = done.error;
-    bridge->runtime_->Session().CompleteLoad(
+    runtime_->Session().CompleteLoad(
         MakeScriptHostValue(ScriptHostValueKind::LoadRequest,
-                            EncodeScriptAssetIndex(generation, slot)),
+                            EncodeScriptAssetIndex(done.generation, slot)),
         outcome);
 }
 
@@ -652,8 +666,8 @@ Result<uint64> ScriptAssetBridge::BindLoadType(TypeId typeArgument,
     return Result<uint64>::Success(loadTypes_.Size() - 1);
 }
 
-Result<uint64> ScriptAssetBridge::StartRequest(Span<const AssetId> ids, TypeId expected,
-                                               bool all) noexcept {
+Result<uint64> ScriptAssetBridge::StartRequest(Span<const AssetId> ids, TypeId expected, bool all,
+                                               uint64 viewer) noexcept {
     auto acquired = AcquireScriptAssetSlot(requestSlots_, freeRequests_);
     if (!acquired) {
         return Result<uint64>::Failure(acquired.Error());
@@ -674,7 +688,11 @@ Result<uint64> ScriptAssetBridge::StartRequest(Span<const AssetId> ids, TypeId e
     request.value = 0;
     request.buffer = nullptr;
     request.error = 0;
+    request.viewer = viewer;
+    request.expected = expected;
     request.finished = 0;
+    request.queued = false;
+    request.flying = false;
     for (const AssetId& id : ids) {
         RequestElement element;
         element.id = id;
@@ -689,11 +707,38 @@ Result<uint64> ScriptAssetBridge::StartRequest(Span<const AssetId> ids, TypeId e
         return Result<uint64>::Success(index);
     }
 
-    // 엔진이 받지 않은 원소는 그 원소의 실패다: 요청은 이미 끝났다(VM은 기다리기 전이라 알릴 대기가
-    // 없다 — 남은 원소는 내지 않는다).
-    for (uint32 element = 0; element < ids.Size() && !requestSlots_[slot].done; ++element) {
+    // 상한이면 대기열에서 기다린다(handle은 바로 준다 — a3b-D1).
+    if (FlightsOf(viewer) >= ScriptAssetMaxLoadsPerInstance) {
+        if (auto queued = queue_.TryPushBack(index); !queued) {
+            FreeRequest(slot);
+            return Result<uint64>::Failure(queued.Error());
+        }
+
+        requestSlots_[slot].queued = true;
+        return Result<uint64>::Success(index);
+    }
+
+    if (uint32* flights = flights_.Find(viewer)) {
+        ++*flights;
+    } else if (auto inserted = flights_.Insert(viewer, 1u); !inserted) {
+        FreeRequest(slot);
+        return Result<uint64>::Failure(inserted.Error());
+    }
+
+    // 내자마자 끝나도(받지 않은 원소) VM은 기다리기 전이라 알릴 대기가 없다.
+    requestSlots_[slot].flying = true;
+    IssueRequest(slot);
+    return Result<uint64>::Success(index);
+}
+
+void ScriptAssetBridge::IssueRequest(uint32 slot) noexcept {
+    // 엔진이 받지 않은 원소는 그 원소의 실패다: 요청이 끝나면 남은 원소는 내지 않는다.
+    const uint32 generation = requestSlots_[slot].generation;
+    const TypeId expected = requestSlots_[slot].expected;
+    for (uint32 element = 0;
+         element < requestSlots_[slot].elements.Size() && !requestSlots_[slot].done; ++element) {
         AssetRequest asset;
-        asset.id = ids[element];
+        asset.id = requestSlots_[slot].elements[element].id;
         asset.expectedType = expected;
         AssetDiagnostic diagnostic;
         auto ticket = assets_->RequestAsset(asset, &diagnostic);
@@ -710,8 +755,9 @@ Result<uint64> ScriptAssetBridge::StartRequest(Span<const AssetId> ids, TypeId e
                 OnLoaded(link, slot, generation, element, Move(lease), result);
             });
         if (!callback) {
-            FreeRequest(slot);
-            return Result<uint64>::Failure(callback.Error());
+            FinishElement(slot, element, Result<AssetLease>::Failure(callback.Error()),
+                          AssetDiagnostic{});
+            continue;
         }
 
         if (auto registered = assets_->OnReady(requestSlots_[slot].elements[element].ticket,
@@ -721,20 +767,79 @@ Result<uint64> ScriptAssetBridge::StartRequest(Span<const AssetId> ids, TypeId e
                           AssetDiagnostic{});
         }
     }
+}
 
-    return Result<uint64>::Success(index);
+void ScriptAssetBridge::EndFlight(uint32 slot) noexcept {
+    RequestSlot& request = requestSlots_[slot];
+    if (!request.flying) {
+        return;
+    }
+
+    request.flying = false;
+    uint32* flights = flights_.Find(request.viewer);
+    if (flights == nullptr || *flights == 0) {
+        Log::Error(LogScriptAssets,
+                   "Script asset bridge lost the in-flight load count of instance {Viewer}",
+                   request.viewer);
+        return;
+    }
+
+    if (--*flights == 0) {
+        (void)flights_.Erase(request.viewer);
+    }
+}
+
+uint32 ScriptAssetBridge::FlightsOf(uint64 viewer) const noexcept {
+    const uint32* flights = flights_.Find(viewer);
+    return flights == nullptr ? 0 : *flights;
+}
+
+void ScriptAssetBridge::AdmitQueued(uint64 viewer, bool everyViewer) noexcept {
+    // 가장 오래된 것부터 본다. 낸 요청은 대기열에서 빼고 진행 수에 넣는다(내자마자 끝난 요청은
+    // 진행 수를 다시 내리고 VM 대기에 알린다).
+    usize at = 0;
+    while (at < queue_.Size()) {
+        const uint32 slot = ScriptAssetSlotOf(queue_[at]);
+        RequestSlot& request = requestSlots_[slot];
+        if ((!everyViewer && request.viewer != viewer) ||
+            FlightsOf(request.viewer) >= ScriptAssetMaxLoadsPerInstance) {
+            ++at;
+            continue;
+        }
+
+        if (uint32* flights = flights_.Find(request.viewer)) {
+            ++*flights;
+        } else if (auto inserted = flights_.Insert(request.viewer, 1u); !inserted) {
+            // 진행 수 항목을 만들 수 없다 — 대기열에 남겨 다음 프레임 끝에 다시 본다.
+            Log::Warning(LogScriptAssets,
+                         "Script asset bridge could not admit a queued load of instance {Viewer}: "
+                         "{Error}; it stays queued until the next frame end",
+                         request.viewer, ErrorCodeName(inserted.Error()));
+            return;
+        }
+
+        (void)queue_.TryRemoveAt(at); // 빼기는 할당하지 않는다
+        request.queued = false;
+        request.flying = true;
+        IssueRequest(slot);
+        if (requestSlots_[slot].done) {
+            NotifyDone(slot);
+        }
+    }
 }
 
 bool ScriptAssetBridge::FinishElement(uint32 slot, uint32 element, Result<AssetLease>&& lease,
                                       const AssetDiagnostic& diagnostic) noexcept {
     if (!lease) {
         FailRequest(slot, element, lease.Error(), diagnostic);
+        EndFlight(slot);
         return true;
     }
 
     auto adopted = AdoptAsset(Move(lease.Value()));
     if (!adopted) {
         FailRequest(slot, element, adopted.Error(), diagnostic);
+        EndFlight(slot);
         return true;
     }
 
@@ -749,6 +854,7 @@ bool ScriptAssetBridge::FinishElement(uint32 slot, uint32 element, Result<AssetL
     }
 
     SucceedRequest(slot);
+    EndFlight(slot);
     return true;
 }
 
@@ -859,6 +965,19 @@ void ScriptAssetBridge::FreeAsset(uint32 index) noexcept {
 }
 
 void ScriptAssetBridge::FreeRequest(uint32 index) noexcept {
+    // 대기열 요청은 엔진에 내지 않고 뺀다. 진행 중이면 진행 수를 내린다(빈 자리는 다음 완료·프레임
+    // 끝이 채운다 — 여기서는 내지 않는다, a3b-D1).
+    if (requestSlots_[index].queued) {
+        const uint64 encoded = EncodeScriptAssetIndex(requestSlots_[index].generation, index);
+        for (usize at = 0; at < queue_.Size(); ++at) {
+            if (queue_[at] == encoded) {
+                (void)queue_.TryRemoveAt(at);
+                break;
+            }
+        }
+    }
+
+    EndFlight(index);
     RequestSlot& request = requestSlots_[index];
     // 진행 중이면 관심을 놓는다(같은 에셋의 다른 요청은 그대로 — 원소 자리는 다시 쓴다).
     request.elements.Clear();
@@ -877,6 +996,9 @@ void ScriptAssetBridge::FreeRequest(uint32 index) noexcept {
     request.finished = 0;
     request.value = 0;
     request.error = 0;
+    request.viewer = 0;
+    request.expected = TypeId{};
+    request.queued = false;
     request.used = false;
     request.done = false;
     request.taken = false;
