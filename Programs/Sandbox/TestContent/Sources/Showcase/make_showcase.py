@@ -2158,6 +2158,36 @@ def m_showcase_water(g):
              "traits.refractionMethod": "IndexOfRefraction"})
 
 
+# 투명 전시물 뒤 무늬 판(20.21절): 색 띠 한 바퀴의 Y 길이, 격자 간격, 격자 선 반 폭(cm), emissive 배율.
+BACKDROP_HUE_PERIOD_CM = 80.0
+BACKDROP_GRID_CM = 20.0
+BACKDROP_LINE_HALF_CM = 0.75
+BACKDROP_EMISSIVE = 0.25
+
+
+def m_backdrop(g):
+    p = g.world_position()
+    y = g.mask(p, "g")
+    z = g.mask(p, "b")
+    phase = g.div(y, BACKDROP_HUE_PERIOD_CM)
+    # 코사인 팔레트 0.5 + 0.45 cos 2π(t + (0, 1/3, 2/3)) — Cosine period 1은 입력 1이 한 주기다.
+    hue = g.add_(0.5, g.mul(0.45, g.cos(g.add_(g.append(g.append(phase, phase), phase),
+                                                (0.0, 1.0 / 3.0, 2.0 / 3.0)))))
+    # 격자 선: 칸 안 위치가 경계에서 반 폭 안이면 검정이다(Y·Z 둘).
+    def line(coordinate):
+        cell = g.frac(g.div(coordinate, BACKDROP_GRID_CM))
+        distance = g.min_(cell, g.one_minus(cell))
+        return g.one_minus(g.step(BACKDROP_LINE_HALF_CM / BACKDROP_GRID_CM, distance))
+    lines = g.max_(line(y), line(z))
+    color = g.lerp(hue, (0.02, 0.02, 0.02), lines)
+    g.surface("DefaultLit",
+              BaseColor=color,
+              Roughness=0.6,
+              EmissiveColor=g.mul(color, BACKDROP_EMISSIVE))
+    return ("Showcase backdrop panel behind transparent exhibits (20.21): world Y hue bands with a "
+            "20 cm black grid, so refraction and transmittance show against it.", {})
+
+
 MATERIALS = [
     ("M_ShowcaseStandard", m_standard),
     ("M_ShowcaseLabel", m_label),
@@ -2255,6 +2285,7 @@ MATERIALS = [
     ("M_ShowcaseHair", m_hair),
     ("M_ShowcaseThin", m_thin),
     ("M_ShowcaseWater", m_showcase_water),
+    ("M_ShowcaseBackdrop", m_backdrop),
 ]
 
 # M_ShowcaseStandard 인스턴스다: (이름, BaseColor, Metallic, Roughness, Specular).
@@ -2495,6 +2526,30 @@ def exhibit_rows():
 
 
 EXHIBIT_ROWS = exhibit_rows()
+
+
+# 무늬 판을 세우는 전시물이다(20.21절): 굴절·반투명 블렌드·얇은 투명·물 주제와 Soap Bubble. 주제는
+# 첫 전시물 이름으로 찾는다(표가 바뀌어 다른 주제를 가리키면 멈춘다).
+BACKDROP_THEME_FIRSTS = ("M_Glass", "MI_ThinClear", "MI_WaterClear")
+BACKDROP_EXTRA = ("M_SoapBubble",)
+
+
+def backdrop_materials():
+    firsts = {theme[0][0]: theme for theme in EXHIBIT_THEMES}
+    result = set()
+    for first in BACKDROP_THEME_FIRSTS:
+        if first not in firsts:
+            sys.exit(f"make_showcase.py: no exhibit theme starts with {first} (backdrop themes)")
+        result.update(material for material, _, _ in firsts[first])
+    names = {material for theme in EXHIBIT_THEMES for material, _, _ in theme}
+    for extra in BACKDROP_EXTRA:
+        if extra not in names:
+            sys.exit(f"make_showcase.py: backdrop exhibit {extra} is not in the exhibit themes")
+        result.add(extra)
+    return result
+
+
+BACKDROP_MATERIALS = backdrop_materials()
 
 TEXTURES = [
     # (이름, 원천 파일, import 설정). 원천 파일이 None이면 import 설정이 원천을 준다(cube·배열).
@@ -2767,6 +2822,8 @@ def exhibits_header():
         "struct MaterialShowcaseExhibit {",
         "    const char* material;",
         "    const char* label;",
+        "    // A patterned backdrop panel stands behind the sphere (transparent exhibits).",
+        "    bool backdrop;",
         "};",
         "",
         f"inline constexpr rocks::uint32 MaterialShowcaseRows = {rows};",
@@ -2779,15 +2836,22 @@ def exhibits_header():
     for row in EXHIBIT_ROWS:
         lines.append("        {")
         for material, _, _ in row:
-            # clang-format 모양 그대로다: 100열에 들어가면 한 줄, 아니면 둘째 경로를 내린다.
+            # clang-format 모양 그대로다: 100열에 들어가면 한 줄, 아니면 셋째 값을, 그래도 넘으면
+            # 둘째 경로부터 내린다.
+            backdrop = "true" if material in BACKDROP_MATERIALS else "false"
             first = f'"{GAME_ROOT}/Materials/{material}",'
-            second = f'"{GAME_ROOT}/Materials/{label_name(material)}"}},'
-            one_line = f"            {{{first} {second}"
+            second = f'"{GAME_ROOT}/Materials/{label_name(material)}",'
+            third = f"{backdrop}}},"
+            one_line = f"            {{{first} {second} {third}"
+            two_lines = f"            {{{first} {second}"
             if len(one_line) <= 100:
                 lines.append(one_line)
+            elif len(two_lines) <= 100:
+                lines.append(two_lines)
+                lines.append(f"             {third}")
             else:
                 lines.append(f"            {{{first}")
-                lines.append(f"             {second}")
+                lines.append(f"             {second} {third}")
         lines.append("        },")
     lines += ["};", "", "} // namespace sandbox", ""]
     return "\n".join(lines)

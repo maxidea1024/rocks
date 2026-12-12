@@ -65,6 +65,11 @@ constexpr double FloorScale = 1000.0;
 // 덮어 금속 구가 옆 방향에 그 구(검은 Rubber)를 비춘다(20.3절).
 constexpr double ReflectionCaptureForward = 150.0;
 constexpr double ReflectionCaptureHeight = 160.0;
+// 투명 전시물 뒤 무늬 판(20.21절 — SM_Cube를 늘린다): 구 중심에서 +X로 떨어진 거리, 두께·폭·높이다.
+constexpr double BackdropOffset = 75.0;
+constexpr double BackdropThickness = 2.0;
+constexpr double BackdropWidth = 150.0;
+constexpr double BackdropHeight = 110.0;
 // 해: directional 액터 기본 pitch −46°에 yaw를 더해 카메라 왼쪽 뒤에서 비춘다.
 constexpr double SunYawDegrees = 35.0;
 
@@ -76,6 +81,7 @@ constexpr const char* PlaquePath = "/Game/Showcase/Meshes/SM_ShowcasePlaque";
 constexpr const char* PedestalMaterialPath = "/Game/Showcase/Materials/MI_Pedestal";
 constexpr const char* FloorMaterialPath = "/Game/Showcase/Materials/M_ShowcaseFloor";
 constexpr const char* TunnelMaterialPath = "/Game/Showcase/Materials/M_ShowcaseTunnel";
+constexpr const char* BackdropMaterialPath = "/Game/Showcase/Materials/M_ShowcaseBackdrop";
 constexpr const char* FloorMeshPath = "/Game/Meshes/SM_Plane";
 constexpr const char* PlatformMeshPath = "/Game/Meshes/SM_Cube";
 
@@ -243,7 +249,10 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
     const rocks::AssetId pedestalMaterial = FindAsset(loader, PedestalMaterialPath);
     const rocks::AssetId platform = FindAsset(loader, PlatformMeshPath);
     const rocks::AssetId floorMaterial = FindAsset(loader, FloorMaterialPath);
+    const rocks::AssetId backdropMaterial = FindAsset(loader, BackdropMaterialPath);
     const rocks::Vec3d one = rocks::Vec3d::One();
+    const rocks::Vec3d backdropScale(BackdropThickness / CubeSize, BackdropWidth / CubeSize,
+                                     BackdropHeight / CubeSize);
     for (rocks::uint32 row = 0; row < ShowcaseRows; ++row) {
         const double x = RowX(row);
         const double base = RowBase(row);
@@ -273,6 +282,16 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
                     SpawnIfFound(world, sphere, ball, FindAsset(loader, exhibit.material));
                 !spawned) {
                 return spawned;
+            }
+
+            if (exhibit.backdrop) {
+                const rocks::Transform panel =
+                    At(rocks::Vec3d(x + BackdropOffset, y, base + BackdropHeight * 0.5),
+                       rocks::Rotator<double>(), backdropScale);
+                if (auto spawned = SpawnIfFound(world, platform, panel, backdropMaterial);
+                    !spawned) {
+                    return spawned;
+                }
             }
 
             const rocks::Transform label =
