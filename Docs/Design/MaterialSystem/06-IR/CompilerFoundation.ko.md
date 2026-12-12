@@ -115,6 +115,8 @@ Surface·Attributes·CustomizedUv0–7·Displacement 핀은 MS2a에서 번역하
 | 105 | InvalidPinValue | 핀 사용자 값 Record가 규칙 밖이다 |
 | 106 | DivideByZero | 번역 때 0 나누기가 확정된다(InverseLinearInterpolate의 A = B) |
 | 107 | GraphTooDeep | 번역 순서 계획 밖의 요청(의존을 미리 알 수 없는 노드)이 재귀로 번역될 때 그 깊이가 상한(`MaxLoweringDepth` 256)을 넘는다. 계획된 번역은 재귀하지 않으므로 지금 노드에서는 나지 않는 방어 상한이다 |
+| 108 | PrerequisiteMissing | 노드가 아직 없는 선행(19.4.1절 MPQ-*)을 기다린다(TODO 노드 — 6.10절 MS2c1) |
+| 109 | ShadingModelRule | shading model과 머티리얼 설정이 맞지 않는다(UE `MaterialShared.cpp:6451` 모델 규칙). 지금은 ThinTranslucent 다섯 가지다(렌더 RS9d2 e2f12fdf1 구현 — Renderer 32.12절): 불투명 블렌드, 조명 방식이 Surface ForwardShading이 아님, 다른 shading model과 섞음, 반투명 pass가 AfterMotionBlur 등. UE의 "ThinTranslucentMaterial 출력 노드 필요"는 Rocks preset이 투과·coverage 핀을 가져 넣지 않는다. Substrate thin slab(thinSurface)은 이 규칙 밖이다 |
 
 - **상수 접기 편차.** Round 상수는 짝수 쪽으로 접는다(GPU `round`와 같다). UE preshader는 0.5에서 올리는 `RoundToFloat`(`ShaderValue.cpp:971`)라 uniform 식에서만 다를 수 있다.
 - **원문 위치.** 같은 값을 여러 노드가 만들면 원인 위치는 NodeId가 가장 작은 노드다(빌더가 다시 만날 때 고친다). 그래서 위치 지도도 노드·간선 저장 순서와 무관하다. 원인 위치는 hash-consing 키·IR hash에 들지 않는다.

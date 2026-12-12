@@ -2206,9 +2206,9 @@ constexpr uint32 ShowcaseFrames = 120;
 // 쇼케이스 capture에서 색을 보는 자리다: capture 크기에 대한 비율 위치(구체 중심 아래 20–25 cm —
 // 하이라이트를 피한다)를 중심으로 한 정사각형 평균에서 high 채널이 low 채널의 ratio배 이상이고
 // high가 minHigh 이상이어야 한다. 같은 부모 M_ShowcaseStandard의 인스턴스가 빨강·파랑·금색으로
-// 갈리면 인스턴스 override가 그려진 것이다(엔진 기본 머티리얼은 회색이다). 줄 7–10·12·13은 줄마다
-// 하나씩 본다(20.13·20.16절 — 줄 11은 모두 Time으로 변하는 전시물이라 없다). 문턱은 잰 값의 약
-// 80%다.
+// 갈리면 인스턴스 override가 그려진 것이다(엔진 기본 머티리얼은 회색이다). 줄 7–10·12–14는
+// 줄마다 하나씩 본다(20.13·20.16·20.17절 — 줄 11은 모두 Time으로 변하는 전시물이라 없다). 문턱은
+// 잰 값의 약 80%다.
 struct ShowcaseProbe {
     const char* name;
     double x;
@@ -2231,6 +2231,7 @@ constexpr ShowcaseProbe ShowcaseProbes[] = {
     {"M_Blueprint (row 10)", 0.589, 0.173, 2, 0, 1.5, 170},
     {"M_Scales (row 12)", 0.555, 0.131, 2, 0, 1.4, 125},
     {"MI_GoatEye (row 13 eye instance)", 0.573, 0.110, 0, 2, 1.3, 190},
+    {"MI_RedHair (row 14 hair instance)", 0.490, 0.092, 0, 2, 1.4, 175},
 };
 
 // 평균을 내는 정사각형의 반 폭(pixel)이다. 먼 줄 구체가 지름 15–20 pixel이라 그 안에 든다.
