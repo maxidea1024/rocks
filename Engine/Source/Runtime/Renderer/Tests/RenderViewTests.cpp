@@ -443,11 +443,14 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
     CHECK(constants.subsurfaceViewFlags == 0u);
+    // Deferred 표지(34.2절 RS10f — 반투명 머티리얼 contact shadow)도 Deferred view만 1이다.
+    CHECK(constants.deferredShading == 0u);
     desc.renderPath = render::RenderPath::Deferred;
     CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
     CHECK(constants.subsurfaceViewFlags ==
           (render::SubsurfaceViewDualSpecular | render::SubsurfaceViewScattering));
+    CHECK(constants.deferredShading == 1u);
     desc.subsurfaceEnable = false;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);

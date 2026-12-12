@@ -1983,6 +1983,7 @@ Result<void> Translator::Run() noexcept {
     out_.irisNormal = false;
     out_.manipulatesTexCoords = false;
     out_.forwardScreenSpaceReflections = ForwardScreenSpaceReflectionUse::None;
+    out_.contactShadows = false;
     out_.dependencies.Clear();
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
@@ -2187,6 +2188,16 @@ Result<void> Translator::Run() noexcept {
         if (auto added = defines_.TryPushBack(
                 IrDefine{"DUAL_SOURCE_COLOR_BLENDING_ENABLED", dual ? 1u : 0u});
             !added) {
+            return added;
+        }
+    }
+
+    // 반투명 contact shadow다(Renderer 34.2절 RS10f — UE MATERIAL_CONTACT_SHADOWS =
+    // bContactShadows ∧ IsTranslucentBlendMode, MaterialShared.cpp:2886). 켠 반투명만 정의한다(엔진
+    // 셰이더 기본 0 — 다른 머티리얼 원문·쿠킹 키는 그대로).
+    if (input_.traits.contactShadows && IsTranslucent(input_.traits.blendMode)) {
+        out_.contactShadows = true;
+        if (auto added = defines_.TryPushBack(IrDefine{"MATERIAL_CONTACT_SHADOWS", 1u}); !added) {
             return added;
         }
     }

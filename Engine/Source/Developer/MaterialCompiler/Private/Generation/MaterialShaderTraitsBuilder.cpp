@@ -168,6 +168,7 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.clearCoatBottomNormal = translation.clearCoatBottomNormal;
     out.irisNormal = translation.irisNormal;
     out.forwardScreenSpaceReflections = translation.forwardScreenSpaceReflections;
+    out.contactShadows = translation.contactShadows;
     if (auto collected = CollectSceneUse(module, out); !collected) {
         return collected;
     }

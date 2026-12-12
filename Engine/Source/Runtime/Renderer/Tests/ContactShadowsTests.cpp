@@ -211,6 +211,42 @@ TEST(ContactShadows_ReferenceLengthRules) {
     CHECK(data.occlusion[4] == 0.0f);
 }
 
+// 반투명 머티리얼 규칙(34.2절 RS10f): 평가 대상·동적 그림자·광원 길이와 무관하게 0.2 × 화면
+// 배율(직교 1)로 추적하고, 위치는 호출자가 준 표면이다(가림 픽셀 앞 0.58 — 바닥 깊이 0.5와 달라
+// 시작 깊이 표본은 바닥, 위치가 깊이 0인 픽셀 위에 있어도 평가한다). 규칙이 없으면 그림자 없는
+// 광원은 0이다.
+TEST(ContactShadows_ReferenceMaterialRule) {
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    Array<Vec3d> positions(allocator);
+    REQUIRE(positions.TryResize(ContactTestWidth));
+    for (int32 x = 0; x < ContactTestWidth; ++x) {
+        positions[x] = Vec3d((x + 0.5) / ContactTestWidth * 2.0 - 1.0, 0.0, 0.58);
+    }
+
+    data.deviceZ[7] = 0.0f;
+    render::ContactShadowLight light = ShadowedLight();
+    light.eligible = false;
+    light.castsShadows = false;
+    light.length = 0.0f;
+    render::ContactShadowReferenceInputs inputs = data.Inputs();
+    inputs.positions = positions.View();
+    CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                data.ambiguous.View()));
+    CHECK(data.occlusion[8] == 0.0f);
+
+    inputs.materialRule = true;
+    CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                data.ambiguous.View()));
+    CHECK(Near(data.occlusion[8], 0.8));
+    CHECK(Near(data.occlusion[7], 0.8));
+    CHECK(data.occlusion[0] == 0.0f);
+
+    inputs.positions = Span<const Vec3d>(positions.Data(), 3);
+    CHECK(!render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                 data.ambiguous.View()));
+}
+
 // Subsurface·TwoSidedFoliage 수신자는 맞은 거리로 감쇠한다(1 − exp(−density × 거리) — density는
 // opacity에서), SubsurfaceProfile은 감쇠하지 않는다.
 TEST(ContactShadows_ReferenceSubsurfaceAttenuation) {

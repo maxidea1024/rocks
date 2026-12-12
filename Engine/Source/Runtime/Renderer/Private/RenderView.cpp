@@ -373,6 +373,7 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.subsurfaceViewFlags =
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u) |
         (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
+    out.deferredShading = current.renderPath == RenderPath::Deferred ? 1u : 0u;
     out.stateFrameIndex = static_cast<uint32>(frame);
     out.frameIndexMod8 = static_cast<uint32>(frame % FrameIndexModulus);
     out.postVolumeUserFlags = 0;

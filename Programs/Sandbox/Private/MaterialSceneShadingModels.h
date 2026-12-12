@@ -602,6 +602,8 @@ struct ShadingModelSceneReadback {
     float contactCastingIntensity = 1.0f;
     float contactNonCastingIntensity = 0.0f;
     bool contactLightOff = false;
+    // 장면 T 반투명 판들(34.4절 RS10f)의 directional(카메라 쪽 위 — 판 면이 빛을 받는다)이다.
+    bool contactTranslucentLight = false;
     // 장면 T 그림자 프레임(ShadingModelShadowedFrame)의 Deferred 깊이(float)·광원 데이터(셰이더가
     // 읽은 값)·view 상수다.
     bool contactPresent = false;
@@ -732,6 +734,19 @@ void CheckContactShadowScene(const char* label, const ShadingModelSceneReadback&
                              const ShadingModelSceneReadback& off,
                              const ShadingModelSceneReadback& lightOff, rocks::Allocator& allocator,
                              ShadingModelSceneCheck check) noexcept;
+
+// 장면 T 반투명 판(34.4절 RS10f — contact shadow를 켠 반투명 머티리얼)을 대조한다: Deferred view
+// 그림자 프레임에서 판 픽셀(slab 번호 인스턴스 안쪽)의 켬 판 장면 색 = 끈 판 − CPU 가림(머티리얼
+// 규칙, 판 표면 위치 — CPU 기하) × α·directional 몫((끈 판 − 판 없는 배경) − (광원 끈 판 − 판 없는
+// 광원 끈 배경) — Additive)이 허용 안(경계 제외)이고 가려진 판 픽셀 ≥ 256, Forward+ view는 켬·끈
+// 판이 byte 같다.
+void CheckTranslucentContactShadowScene(const char* label, const ShadingModelSceneReadback& on,
+                                        const ShadingModelSceneReadback& off,
+                                        const ShadingModelSceneReadback& lightOff,
+                                        const ShadingModelSceneReadback& background,
+                                        const ShadingModelSceneReadback& backgroundLightOff,
+                                        rocks::uint32 slab, rocks::Allocator& allocator,
+                                        ShadingModelSceneCheck check) noexcept;
 
 // 면 광원 장면(32.14절 — N 캡슐 RS9e1, O rect·barn door RS9e2b: 장면 G 큐브에 point 자리만
 // 다르다)의 직접광 프레임 두 경로를 CPU 식과 대조하고, comparison(같은 큐브의 다른 광원 판 — 구

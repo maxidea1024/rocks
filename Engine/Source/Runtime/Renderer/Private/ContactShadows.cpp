@@ -155,6 +155,7 @@ bool ComputeContactShadowReference(const ContactShadowLight& light,
     const usize count = static_cast<usize>(inputs.bufferSize.x) * inputs.bufferSize.y;
     if (count == 0 || occlusion.Size() != count || ambiguous.Size() != count ||
         inputs.deviceZ.Size() != count || inputs.surfaces.Size() != count ||
+        (!inputs.positions.IsEmpty() && inputs.positions.Size() != count) ||
         inputs.viewRectSize.x <= 0 || inputs.viewRectSize.y <= 0 ||
         inputs.viewRectMin.x + inputs.viewRectSize.x > inputs.bufferSize.x ||
         inputs.viewRectMin.y + inputs.viewRectSize.y > inputs.bufferSize.y) {
@@ -166,7 +167,7 @@ bool ComputeContactShadowReference(const ContactShadowLight& light,
         ambiguous[index] = 0;
     }
 
-    if (!light.eligible) {
+    if (!light.eligible && !inputs.materialRule) {
         return true;
     }
 
@@ -179,20 +180,28 @@ bool ComputeContactShadowReference(const ContactShadowLight& light,
             const usize index = static_cast<usize>(y) * inputs.bufferSize.x + x;
             const double deviceZ = inputs.deviceZ[index];
             const ContactShadowSurface& surface = inputs.surfaces[index];
-            if (!(deviceZ > 0.0) || !surface.valid) {
+            const bool givenPosition = !inputs.positions.IsEmpty();
+            if ((!givenPosition && !(deviceZ > 0.0)) || !surface.valid) {
                 continue;
             }
 
-            // 위치는 조명 pass와 같이 픽셀 중심·view 사각형·깊이에서 되돌린다.
+            // 위치는 조명 pass와 같이 픽셀 중심·view 사각형·깊이에서 되돌린다(반투명 표면은
+            // 호출자가 준다).
             const double svX = x + 0.5;
             const double svY = y + 0.5;
-            const double viewU = (svX - inputs.viewRectMin.x) / inputs.viewRectSize.x;
-            const double viewV = (svY - inputs.viewRectMin.y) / inputs.viewRectSize.y;
-            const ContactVec4 homogeneous =
-                ContactMul(ContactVec4{viewU * 2.0 - 1.0, 1.0 - viewV * 2.0, deviceZ, 1.0},
-                           inputs.clipToTranslatedWorld);
-            const Vec3d p(homogeneous.x / homogeneous.w, homogeneous.y / homogeneous.w,
+            Vec3d p;
+            if (givenPosition) {
+                p = inputs.positions[index];
+            } else {
+                const double viewU = (svX - inputs.viewRectMin.x) / inputs.viewRectSize.x;
+                const double viewV = (svY - inputs.viewRectMin.y) / inputs.viewRectSize.y;
+                const ContactVec4 homogeneous =
+                    ContactMul(ContactVec4{viewU * 2.0 - 1.0, 1.0 - viewV * 2.0, deviceZ, 1.0},
+                               inputs.clipToTranslatedWorld);
+                p = Vec3d(homogeneous.x / homogeneous.w, homogeneous.y / homogeneous.w,
                           homogeneous.z / homogeneous.w);
+            }
+
             const double viewDepth =
                 ContactMul(ContactVec4{p.x, p.y, p.z, 1.0}, inputs.translatedWorldToView).z;
             const double screenScale = orthographic ? 1.0 : inputs.clipToView.At(1, 1) * viewDepth;
@@ -207,6 +216,10 @@ bool ComputeContactShadowReference(const ContactShadowLight& light,
 
             if (surface.shadingModel == eye) {
                 rayLength = ContactShadowEyeWorldLength;
+            }
+
+            if (inputs.materialRule) {
+                rayLength = ContactShadowMaterialScreenLength * screenScale;
             }
 
             if (!(rayLength > 0.0)) {

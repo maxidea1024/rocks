@@ -235,6 +235,40 @@ TEST(MaterialSurface_ForwardScreenSpaceReflectionsSetting) {
     }
 }
 
+// 반투명 contact shadow(Renderer 34.2절 RS10f — UE MATERIAL_CONTACT_SHADOWS): traits
+// contactShadows인 반투명 blend(Translucent·Additive·Modulate)만 정의 MATERIAL_CONTACT_SHADOWS 1을
+// 내고, 불투명·masked나 끈 반투명은 정의하지 않는다(원문이 전과 같다).
+TEST(MaterialSurface_TranslucentContactShadowsDefine) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        BlendMode blend;
+        bool contactShadows;
+        bool defined;
+    } cases[] = {{BlendMode::Translucent, true, true}, {BlendMode::Additive, true, true},
+                 {BlendMode::Modulate, true, true},    {BlendMode::Translucent, false, false},
+                 {BlendMode::Opaque, true, false},     {BlendMode::Masked, true, false}};
+    for (const auto& entry : cases) {
+        MaterialTraitsDesc traits = Traits(entry.blend);
+        traits.contactShadows = entry.contactShadows;
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, ShadingModelPreset::DefaultLit);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, traits, out, MaterialTranslationTarget{}));
+        REQUIRE(out.succeeded);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(WriteMaterialSource(env.allocator, out.module, traits, TestAssetId, MainGraphId,
+                                    source));
+        CHECK(HasText(source.text.View(), "#define MATERIAL_CONTACT_SHADOWS 1\n") == entry.defined);
+        CHECK(entry.defined || !HasText(source.text.View(), "MATERIAL_CONTACT_SHADOWS"));
+        CHECK(out.contactShadows == entry.defined);
+        MaterialShaderTraits shaderTraits(env.allocator);
+        REQUIRE(MakeMaterialShaderTraits(out, traits, MaterialQualityLevel::None, shaderTraits));
+        CHECK(shaderTraits.contactShadows == entry.defined);
+    }
+}
+
 // ThinTranslucent 머티리얼 설정(Translucent·Surface ForwardShading — UE 규칙을 지킨다)이다.
 MaterialTraitsDesc ThinTranslucentTraits() noexcept {
     MaterialTraitsDesc traits = Traits(BlendMode::Translucent);

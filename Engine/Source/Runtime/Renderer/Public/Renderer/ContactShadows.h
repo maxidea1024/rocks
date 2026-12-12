@@ -26,6 +26,9 @@ inline constexpr double ContactShadowCompareToleranceScale = 2.0;
 // 동적 그림자가 없는 광원의 Hair 묵시 길이(화면 배율 곱)와 Eye 길이(world cm)다(UE).
 inline constexpr double ContactShadowHairScreenLength = 0.2;
 inline constexpr double ContactShadowEyeWorldLength = 0.5;
+// contact shadow를 켠 반투명 머티리얼의 길이(화면 배율 곱 — UE MATERIAL_CONTACT_SHADOWS, 34.2절
+// RS10f)다.
+inline constexpr double ContactShadowMaterialScreenLength = 0.2;
 // GBuffer A.a 2 bit 해독 배율(UE CastContactShadow)이다.
 inline constexpr float ContactShadowPerObjectScale = 3.999f;
 
@@ -80,6 +83,13 @@ struct ContactShadowReferenceInputs {
     Mat4d clipToView;
     Mat4d clipToTranslatedWorld;
     uint32 frameIndexMod8 = 0;
+    // 픽셀 셰이딩 위치(translated world, bufferSize — 34.2절 RS10f 반투명 표면)다. 비면 device Z와
+    // 픽셀 중심에서 다시 만들고(Deferred 조명), 주면 device Z가 0인(하늘 위) 픽셀도 평가한다.
+    Span<const Vec3d> positions;
+    // 반투명 머티리얼 규칙(셰이더 DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS — 평가 대상 표지를 보지
+    // 않고 모든 광원이 0.2 × 화면 배율)이다. Deferred view 대조만 켠다(Forward+ view는 contact가
+    // 없다).
+    bool materialRule = false;
 };
 
 // 픽셀마다 광원 하나의 contact shadow 가림(0이면 없음 — 조명 pass가

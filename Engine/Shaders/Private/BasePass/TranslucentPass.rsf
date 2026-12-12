@@ -9,11 +9,24 @@
 // ThinTranslucent(32.12절 RS9d2 — 머티리얼 규칙이 단일 모델·투명 블렌드를 보장한다)는 확산·반사를 따로 모아
 // AccumulateThinTranslucent로 합성하고, 형식이 dual-source면 원본 둘(더하는 색, 곱하는 투과 — UE
 // BasePassPixelShader.usf:2259–2275), 아니면 회색 투과 α 하나를 낸다. 블렌드는 렌더러가 pass별로 고른다.
+// contact shadow를 켠 머티리얼(번역 정의 MATERIAL_CONTACT_SHADOWS — 34.2절 RS10f)은 Deferred view에서 직접광이 장면
+// 공급 깊이·GBuffer로 contact shadow를 추적한다(UE MATERIAL_CONTACT_SHADOWS ∧ !FORWARD_SHADING).
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
 #define MATERIAL_SUPPLY_SCENE 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#ifndef MATERIAL_CONTACT_SHADOWS
+#define MATERIAL_CONTACT_SHADOWS 0
+#endif
+#if MATERIAL_CONTACT_SHADOWS
+#define DIRECT_LIGHTING_CONTACT_SHADOWS 1
+#define DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS 1
+#define CONTACT_SHADOW_DEPTH sceneDepth
+#define CONTACT_SHADOW_GBUFFER_A sceneGBufferA
+#define CONTACT_SHADOW_GBUFFER_B sceneGBufferB
+#define CONTACT_SHADOW_ORTHOGRAPHIC() MaterialPassIsOrthographicView()
+#endif
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #include "/Engine/Private/Fog/HeightFog.rsh"
 #include "/Engine/Private/Sky/SkyAtmosphereBase.rsh"

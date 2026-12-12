@@ -6155,7 +6155,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     translucentSceneReads || pixelScene ||
                     material::HasFeature(table->traits.vertexFeatures,
                                          material::MaterialContextFeature::Scene);
-                translucentGBufferReads = translucentGBufferReads ||
+                // contact shadow를 켠 반투명(34.2절 RS10f — MATERIAL_CONTACT_SHADOWS)은 장면 깊이와
+                // GBuffer A·B(caster 비트)를 추적한다(Forward+ view는 셰이더가 추적하지 않는다).
+                translucentSceneReads = translucentSceneReads || table->traits.contactShadows;
+                translucentGBufferReads = translucentGBufferReads || table->traits.contactShadows ||
                                           SceneTexturesReadGBuffer(table->traits.usedSceneTextures);
                 translucentAoReads = translucentAoReads || SceneTexturesReadAmbientOcclusion(
                                                                table->traits.usedSceneTextures);

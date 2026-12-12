@@ -47,6 +47,79 @@ double ContactSceneLargest(const rocks::Vec3d& value) noexcept {
                             rocks::math::Max(rocks::math::Abs(value.y), rocks::math::Abs(value.z)));
 }
 
+// readback(그림자 프레임 깊이·간접광 프레임 GBuffer·view 상수)을 CPU 참조 입력으로 옮긴다. 표면은
+// 조명 pass가 보는 불투명 픽셀(하늘·Unlit 아님)이고 caster 비트는 모든 픽셀에 채운다.
+bool ContactSceneFillInputs(const ShadingModelSceneReadback& run, rocks::Array<float>& deviceZ,
+                            rocks::Array<rocks::render::ContactShadowSurface>& surfaces,
+                            rocks::render::ContactShadowReferenceInputs& inputs) noexcept {
+    using rocks::usize;
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    if (!deviceZ.TryResize(pixelCount) || !surfaces.TryResize(pixelCount)) {
+        return false;
+    }
+
+    rocks::platform::MemoryCopy(deviceZ.Data(), run.contactDepth.Data(),
+                                pixelCount * sizeof(float));
+    for (usize pixel = 0; pixel < pixelCount; ++pixel) {
+        rocks::render::GBufferTexels texels;
+        rocks::platform::MemoryCopy(&texels.a, run.indirectGbufferA.Data() + pixel * 4, 4);
+        rocks::platform::MemoryCopy(texels.b, run.indirectGbufferB.Data() + pixel * 4, 4);
+        rocks::platform::MemoryCopy(texels.c, run.indirectGbufferC.Data() + pixel * 4, 4);
+        if (!run.indirectGbufferD.IsEmpty()) {
+            rocks::platform::MemoryCopy(texels.d, run.indirectGbufferD.Data() + pixel * 4, 4);
+        }
+
+        const rocks::render::GBufferSurface stored =
+            rocks::render::DecodeGBuffer(texels, {run.clearCoatBottomNormal, run.irisNormal});
+        rocks::render::ContactShadowSurface& surface = surfaces[pixel];
+        surface.shadingModel = stored.shadingModel;
+        surface.opacity = stored.opacity;
+        surface.casts =
+            rocks::render::ContactShadowCasts(stored.perObjectData, stored.shadingModel);
+        surface.valid =
+            deviceZ[pixel] > 0.0f &&
+            stored.shadingModel != static_cast<rocks::uint32>(rocks::ShadingModel::Unlit);
+    }
+
+    const rocks::render::ViewConstants& constants = run.contactConstants;
+    inputs.bufferSize = run.size;
+    inputs.deviceZ = deviceZ.View();
+    inputs.surfaces = surfaces.View();
+    inputs.viewRectMin = rocks::IntVec2(static_cast<rocks::int32>(constants.viewRectMin.x),
+                                        static_cast<rocks::int32>(constants.viewRectMin.y));
+    inputs.viewRectSize = rocks::IntVec2(static_cast<rocks::int32>(constants.renderSize.x),
+                                         static_cast<rocks::int32>(constants.renderSize.y));
+    inputs.translatedWorldToClip = ContactSceneMatrix(constants.translatedWorldToClip);
+    inputs.translatedWorldToView = ContactSceneMatrix(constants.translatedWorldToView);
+    inputs.viewToClip = ContactSceneMatrix(constants.viewToClip);
+    inputs.clipToView = ContactSceneMatrix(constants.clipToView);
+    inputs.clipToTranslatedWorld = ContactSceneMatrix(constants.clipToTranslatedWorld);
+    inputs.frameIndexMod8 = constants.frameIndexMod8;
+    return true;
+}
+
+// 장면 T 판 하나가 대조할 readback을 다 읽었는가다.
+bool ContactSceneRunReady(const ShadingModelSceneReadback& run, rocks::IntVec2 size) noexcept {
+    const rocks::usize pixelCount = static_cast<rocks::usize>(size.x) * size.y;
+    const rocks::usize colorBytes = pixelCount * 4 * sizeof(rocks::uint16);
+    return run.present && run.size == size && run.shadowedDeferred.Size() == colorBytes &&
+           run.shadowedForward.Size() == colorBytes && run.directDeferred.Size() == colorBytes &&
+           run.directForward.Size() == colorBytes;
+}
+
+// CPU 참조를 돌릴 판(깊이·GBuffer·광원 데이터)을 다 읽었는가다.
+bool ContactSceneReferenceReady(const ShadingModelSceneReadback& run) noexcept {
+    const rocks::usize pixelCount = static_cast<rocks::usize>(run.size.x) * run.size.y;
+    const rocks::usize targetBytes = pixelCount * 4;
+    return run.contactPresent && run.directionalShadowPlaced &&
+           run.contactDepth.Size() == pixelCount * sizeof(float) &&
+           run.contactLightData.Size() >= rocks::render::ForwardLightFloat4Count &&
+           run.indirectGbufferA.Size() == targetBytes &&
+           run.indirectGbufferB.Size() == targetBytes &&
+           run.indirectGbufferC.Size() == targetBytes &&
+           (run.indirectGbufferD.IsEmpty() || run.indirectGbufferD.Size() == targetBytes);
+}
+
 } // namespace
 
 void CheckContactShadowScene(const char* label, const ShadingModelSceneReadback& on,
@@ -56,21 +129,10 @@ void CheckContactShadowScene(const char* label, const ShadingModelSceneReadback&
     using rocks::uint32;
     using rocks::usize;
     const usize pixelCount = static_cast<usize>(on.size.x) * on.size.y;
-    const usize colorBytes = pixelCount * 4 * sizeof(rocks::uint16);
-    const usize targetBytes = pixelCount * 4;
     const ShadingModelSceneReadback* runs[] = {&on, &off, &lightOff};
-    bool ready = on.contactPresent && on.directionalShadowPlaced &&
-                 on.contactDepth.Size() == pixelCount * sizeof(float) &&
-                 on.contactLightData.Size() >= rocks::render::ForwardLightFloat4Count &&
-                 on.indirectGbufferA.Size() == targetBytes &&
-                 on.indirectGbufferB.Size() == targetBytes &&
-                 on.indirectGbufferC.Size() == targetBytes &&
-                 (on.indirectGbufferD.IsEmpty() || on.indirectGbufferD.Size() == targetBytes);
+    bool ready = ContactSceneReferenceReady(on);
     for (const ShadingModelSceneReadback* run : runs) {
-        ready = ready && run->present && run->size == on.size &&
-                run->shadowedDeferred.Size() == colorBytes &&
-                run->shadowedForward.Size() == colorBytes &&
-                run->directDeferred.Size() == colorBytes && run->directForward.Size() == colorBytes;
+        ready = ready && ContactSceneRunReady(*run, on.size);
     }
 
     check(ready, "scene T frames, depth, GBuffer and light data read back");
@@ -94,49 +156,14 @@ void CheckContactShadowScene(const char* label, const ShadingModelSceneReadback&
     rocks::Array<rocks::render::ContactShadowSurface> surfaces(allocator);
     rocks::Array<float> occlusion(allocator);
     rocks::Array<rocks::uint8> ambiguous(allocator);
-    const bool built = deviceZ.TryResize(pixelCount) && surfaces.TryResize(pixelCount) &&
-                       occlusion.TryResize(pixelCount) && ambiguous.TryResize(pixelCount);
+    rocks::render::ContactShadowReferenceInputs inputs;
+    const bool built = occlusion.TryResize(pixelCount) && ambiguous.TryResize(pixelCount) &&
+                       ContactSceneFillInputs(on, deviceZ, surfaces, inputs);
     check(built, "scene T CPU reference allocates");
     if (!built) {
         return;
     }
 
-    rocks::platform::MemoryCopy(deviceZ.Data(), on.contactDepth.Data(), pixelCount * sizeof(float));
-    for (usize pixel = 0; pixel < pixelCount; ++pixel) {
-        rocks::render::GBufferTexels texels;
-        rocks::platform::MemoryCopy(&texels.a, on.indirectGbufferA.Data() + pixel * 4, 4);
-        rocks::platform::MemoryCopy(texels.b, on.indirectGbufferB.Data() + pixel * 4, 4);
-        rocks::platform::MemoryCopy(texels.c, on.indirectGbufferC.Data() + pixel * 4, 4);
-        if (!on.indirectGbufferD.IsEmpty()) {
-            rocks::platform::MemoryCopy(texels.d, on.indirectGbufferD.Data() + pixel * 4, 4);
-        }
-
-        const rocks::render::GBufferSurface stored =
-            rocks::render::DecodeGBuffer(texels, {on.clearCoatBottomNormal, on.irisNormal});
-        rocks::render::ContactShadowSurface& surface = surfaces[pixel];
-        surface.shadingModel = stored.shadingModel;
-        surface.opacity = stored.opacity;
-        surface.casts =
-            rocks::render::ContactShadowCasts(stored.perObjectData, stored.shadingModel);
-        surface.valid = deviceZ[pixel] > 0.0f &&
-                        stored.shadingModel != static_cast<uint32>(rocks::ShadingModel::Unlit);
-    }
-
-    const rocks::render::ViewConstants& constants = on.contactConstants;
-    rocks::render::ContactShadowReferenceInputs inputs;
-    inputs.bufferSize = on.size;
-    inputs.deviceZ = deviceZ.View();
-    inputs.surfaces = surfaces.View();
-    inputs.viewRectMin = rocks::IntVec2(static_cast<rocks::int32>(constants.viewRectMin.x),
-                                        static_cast<rocks::int32>(constants.viewRectMin.y));
-    inputs.viewRectSize = rocks::IntVec2(static_cast<rocks::int32>(constants.renderSize.x),
-                                         static_cast<rocks::int32>(constants.renderSize.y));
-    inputs.translatedWorldToClip = ContactSceneMatrix(constants.translatedWorldToClip);
-    inputs.translatedWorldToView = ContactSceneMatrix(constants.translatedWorldToView);
-    inputs.viewToClip = ContactSceneMatrix(constants.viewToClip);
-    inputs.clipToView = ContactSceneMatrix(constants.clipToView);
-    inputs.clipToTranslatedWorld = ContactSceneMatrix(constants.clipToTranslatedWorld);
-    inputs.frameIndexMod8 = constants.frameIndexMod8;
     // 광원 데이터는 directional이 먼저다(장면 T directional 하나 — 24.4절).
     const rocks::render::ContactShadowLight light =
         rocks::render::ContactShadowLightFromPacked(on.contactLightData.Data());
@@ -215,6 +242,155 @@ void CheckContactShadowScene(const char* label, const ShadingModelSceneReadback&
           "scene T contact shadows occlude enough pixels");
     check(visible >= ContactSceneMinVisiblePixels,
           "scene T contact shadows visibly darken the shadowed frame");
+}
+
+void CheckTranslucentContactShadowScene(const char* label, const ShadingModelSceneReadback& on,
+                                        const ShadingModelSceneReadback& off,
+                                        const ShadingModelSceneReadback& lightOff,
+                                        const ShadingModelSceneReadback& background,
+                                        const ShadingModelSceneReadback& backgroundLightOff,
+                                        rocks::uint32 slab, rocks::Allocator& allocator,
+                                        ShadingModelSceneCheck check) noexcept {
+    using rocks::uint32;
+    using rocks::usize;
+    const usize pixelCount = static_cast<usize>(on.size.x) * on.size.y;
+    const ShadingModelSceneReadback* runs[] = {&on, &off, &lightOff, &background,
+                                               &backgroundLightOff};
+    bool ready = ContactSceneReferenceReady(on) && on.pixels.Size() == pixelCount;
+    for (const ShadingModelSceneReadback* run : runs) {
+        ready = ready && ContactSceneRunReady(*run, on.size) &&
+                run->view.preExposure == on.view.preExposure;
+    }
+
+    check(ready, "scene T translucent frames, depth, GBuffer and light data read back");
+    if (!ready) {
+        return;
+    }
+
+    // Forward+ view의 반투명은 contact가 없다(UE FORWARD_SHADING — 34.2절 RS10f).
+    check(ContactSceneSameBytes(on.shadowedForward, off.shadowedForward),
+          "scene T translucent contact shadows leave the forward view unchanged");
+
+    rocks::Array<float> deviceZ(allocator);
+    rocks::Array<rocks::render::ContactShadowSurface> surfaces(allocator);
+    rocks::Array<rocks::Vec3d> positions(allocator);
+    rocks::Array<float> occlusion(allocator);
+    rocks::Array<rocks::uint8> ambiguous(allocator);
+    rocks::render::ContactShadowReferenceInputs inputs;
+    bool built = positions.TryResize(pixelCount) && occlusion.TryResize(pixelCount) &&
+                 ambiguous.TryResize(pixelCount) &&
+                 ContactSceneFillInputs(on, deviceZ, surfaces, inputs);
+    check(built, "scene T translucent CPU reference allocates");
+    if (!built) {
+        return;
+    }
+
+    // 수신자는 판 표면(CPU 기하 — 안쪽 픽셀, DefaultLit)이다. 맞은 픽셀의 caster 비트는 불투명
+    // GBuffer 그대로다.
+    const auto slabAt = [&](rocks::int32 x, rocks::int32 y) noexcept {
+        const ShadingModelPixel& pixel = on.pixels[static_cast<usize>(y) * on.size.x + x];
+        return pixel.id != ShadingModelSceneMiss && pixel.id / 8 == slab;
+    };
+    for (rocks::int32 y = 0; y < on.size.y; ++y) {
+        for (rocks::int32 x = 0; x < on.size.x; ++x) {
+            const usize index = static_cast<usize>(y) * on.size.x + x;
+            bool interior = x > 0 && y > 0 && x + 1 < on.size.x && y + 1 < on.size.y;
+            for (rocks::int32 dy = -1; dy <= 1 && interior; ++dy) {
+                for (rocks::int32 dx = -1; dx <= 1; ++dx) {
+                    interior = interior && slabAt(x + dx, y + dy);
+                }
+            }
+
+            rocks::render::ContactShadowSurface& surface = surfaces[index];
+            surface.valid = interior;
+            surface.shadingModel = static_cast<uint32>(rocks::ShadingModel::DefaultLit);
+            surface.opacity = 0.0;
+            positions[index] = on.pixels[index].position - on.view.cameraLocation;
+        }
+    }
+
+    inputs.positions = positions.View();
+    inputs.materialRule = true;
+    const rocks::render::ContactShadowLight light =
+        rocks::render::ContactShadowLightFromPacked(on.contactLightData.Data());
+    check(light.directional && light.length == 0.0f,
+          "scene T translucent runs keep the directional contact shadow length at zero");
+    built = rocks::render::ComputeContactShadowReference(light, inputs, occlusion.View(),
+                                                         ambiguous.View());
+    check(built, "scene T translucent CPU contact shadow reference runs");
+    if (!built) {
+        return;
+    }
+
+    uint32 slabPixels = 0;
+    uint32 boundary = 0;
+    uint32 occluded = 0;
+    uint32 visible = 0;
+    uint32 mismatches = 0;
+    uint32 unoccludedChanged = 0;
+    double largest = 0.0;
+    for (usize pixel = 0; pixel < pixelCount; ++pixel) {
+        if (!surfaces[pixel].valid) {
+            continue;
+        }
+
+        ++slabPixels;
+        if (ambiguous[pixel] != 0) {
+            ++boundary;
+            continue;
+        }
+
+        const rocks::Vec3d actual = ShadingModelColorAt(on.shadowedDeferred, pixel);
+        const rocks::Vec3d contactOff = ShadingModelColorAt(off.shadowedDeferred, pixel);
+        if (occlusion[pixel] == 0.0f) {
+            unoccludedChanged += memcmp(on.shadowedDeferred.Data() + pixel * 8,
+                                        off.shadowedDeferred.Data() + pixel * 8, 8) == 0
+                                     ? 0u
+                                     : 1u;
+            continue;
+        }
+
+        ++occluded;
+        // Additive: 장면 색 = 배경 + α·조명이라 α·directional 몫 = (끈 판 − 배경) − (광원 끈 판 −
+        // 광원 끈 배경)이다.
+        const rocks::Vec3d directional =
+            (contactOff - ShadingModelColorAt(background.shadowedDeferred, pixel)) -
+            (ShadingModelColorAt(lightOff.shadowedDeferred, pixel) -
+             ShadingModelColorAt(backgroundLightOff.shadowedDeferred, pixel));
+        const rocks::Vec3d expected =
+            contactOff - directional * static_cast<double>(occlusion[pixel]);
+        const double tolerance =
+            ContactSceneAbsoluteTolerance +
+            ContactSceneRelativeTolerance *
+                rocks::math::Max(ContactSceneLargest(contactOff), ContactSceneLargest(directional));
+        const double error = ContactSceneLargest(actual - expected);
+        largest = rocks::math::Max(largest, error);
+        if (error > tolerance) {
+            if (mismatches < ContactScenePrintedMismatches) {
+                printf("    %s scene T translucent pixel (%d, %d): got (%.5f, %.5f, %.5f) expected "
+                       "(%.5f, %.5f, %.5f) occlusion %.4f\n",
+                       label, static_cast<int>(pixel % on.size.x),
+                       static_cast<int>(pixel / on.size.x), actual.x, actual.y, actual.z,
+                       expected.x, expected.y, expected.z, static_cast<double>(occlusion[pixel]));
+            }
+
+            ++mismatches;
+        }
+
+        if (ContactSceneLargest(actual - contactOff) > ContactSceneVisibleScale * tolerance) {
+            ++visible;
+        }
+    }
+
+    printf("    %s scene T translucent contact shadow: slab %u, occluded %u, boundary %u, "
+           "visible %u, mismatches %u, unoccluded changed %u, largest %.6f\n",
+           label, slabPixels, occluded, boundary, visible, mismatches, unoccludedChanged, largest);
+    check(occluded > 0 && mismatches == 0 && unoccludedChanged == 0,
+          "scene T translucent lighting matches the CPU material contact shadow reference");
+    check(occluded >= ContactSceneMinOccludedPixels,
+          "scene T translucent contact shadows occlude enough pixels");
+    check(visible >= ContactSceneMinVisiblePixels,
+          "scene T translucent contact shadows visibly darken the slab");
 }
 
 } // namespace sandbox

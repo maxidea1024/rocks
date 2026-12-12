@@ -1,15 +1,21 @@
-// Deferred 조명의 contact shadow다(Docs/Design/Renderer 34.2절 RS10e — UE ScreenSpaceShadowRayCast.ush
+// contact shadow다(Docs/Design/Renderer 34.2절 RS10e·RS10f — UE ScreenSpaceShadowRayCast.ush
 // CastScreenSpaceShadowRay 고전 갈래, DeferredLightingCommon.ush ShadowRayCast·ApplyContactShadowWithShadowTerms,
-// DeferredShadingCommon.ush CastContactShadow). Deferred 조명 PS(Deferred/DeferredLighting.rsf)만
-// DIRECT_LIGHTING_CONTACT_SHADOWS 1로 켜고 Lighting/DirectLighting.rsh가 include한다(그 파일의 Subsurface 밀도 상수를
-// 쓴다). include하기 전에 View 상수,
+// DeferredShadingCommon.ush CastContactShadow). Deferred 조명 PS(Deferred/DeferredLighting.rsf)와 contact shadow를 켠
+// 반투명 머티리얼의 반투명 pass(BasePass/TranslucentPass.rsf — DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS, UE
+// MATERIAL_CONTACT_SHADOWS)만 DIRECT_LIGHTING_CONTACT_SHADOWS 1로 켜고 Lighting/DirectLighting.rsh가 include한다(그
+// 파일의 Subsurface 밀도 상수를 쓴다). include하기 전에 View 상수,
 // 장치 깊이·GBuffer A·B 텍스처 이름(CONTACT_SHADOW_DEPTH·CONTACT_SHADOW_GBUFFER_A·CONTACT_SHADOW_GBUFFER_B)과 직교
-// 여부 함수 DeferredIsOrthographicView를 둔다. 표본은 모두 Load다(UE point clamp 샘플러 — texel은 버퍼 픽셀
+// 여부 식 CONTACT_SHADOW_ORTHOGRAPHIC()을 둔다. 표본은 모두 Load다(UE point clamp 샘플러 — texel은 버퍼 픽셀
 // 좌표의 floor를 버퍼 가장자리로 자른다). CPU 짝은 Renderer/ContactShadows.cpp다.
 #pragma once
 
-#if !defined(CONTACT_SHADOW_DEPTH) || !defined(CONTACT_SHADOW_GBUFFER_A) || !defined(CONTACT_SHADOW_GBUFFER_B)
-#error "CONTACT_SHADOW_DEPTH, CONTACT_SHADOW_GBUFFER_A and CONTACT_SHADOW_GBUFFER_B must name the scene textures"
+#if !defined(CONTACT_SHADOW_DEPTH) || !defined(CONTACT_SHADOW_GBUFFER_A) || !defined(CONTACT_SHADOW_GBUFFER_B) || \
+    !defined(CONTACT_SHADOW_ORTHOGRAPHIC)
+#error "CONTACT_SHADOW_DEPTH, CONTACT_SHADOW_GBUFFER_A, CONTACT_SHADOW_GBUFFER_B and CONTACT_SHADOW_ORTHOGRAPHIC must be defined"
+#endif
+
+#ifndef DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS
+#define DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS 0
 #endif
 
 #include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
@@ -22,6 +28,8 @@ static const float ContactShadowCompareToleranceScale = 2.0;
 // 동적 그림자가 없는 광원의 Hair 묵시 길이(화면 배율 곱)와 Eye 길이(world cm — 눈꺼풀·속눈썹)다.
 static const float ContactShadowHairScreenLength = 0.2;
 static const float ContactShadowEyeWorldLength = 0.5;
+// contact shadow를 켠 반투명 머티리얼의 길이(화면 배율 곱 — UE MATERIAL_CONTACT_SHADOWS, 모든 광원)다.
+static const float ContactShadowMaterialScreenLength = 0.2;
 // GBuffer A.a 2 bit 해독 배율(UE CastContactShadow — bit 0이 시전)이다.
 static const float ContactShadowPerObjectScale = 3.999;
 
@@ -88,16 +96,24 @@ float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bo
 // 광원 하나의 contact shadow 가림이다(0이면 없음 — UE ApplyContactShadowWithShadowTerms의 ContactShadowOcclusion, 호출자가
 // SurfaceShadow·TransmissionShadow에 1 − 가림을 곱한다). lengthField는 광원 데이터 칸 9 x(WS면 음수), eligible은 UE가
 // clustered 묶음에서 빼는 광원(칸 9 w), castsShadows는 동적 그림자(UE ShadowedBits > 1)다. opacity는 GBuffer D a(UE
-// ContactShadowOpacity), viewDepth는 장면 깊이다.
+// ContactShadowOpacity), viewDepth는 장면 깊이다. 머티리얼 규칙(DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS — 34.2절
+// RS10f)은 평가 대상 표지를 보지 않고(UE forward 경로는 광원별 pass 구분이 없다) Deferred view(View deferredShading —
+// UE !FORWARD_SHADING)에서만 모든 광원을 0.2 × 화면 배율로 추적한다.
 float ContactShadowOcclusion(float lengthField, float castingIntensity, float nonCastingIntensity, bool eligible,
                              bool castsShadows, uint shadingModel, float opacity, float3 P, float3 L, float viewDepth,
                              float4 svPosition) {
+#if DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS
+    if (deferredShading == 0u) {
+        return 0.0;
+    }
+#else
     if (!eligible) {
         return 0.0;
     }
+#endif
 
     // UE GetScreenRayLengthMultiplierForProjectionType(SceneDepth).y — 원근은 tan(반 FOV y) × 깊이, 직교는 1이다.
-    const float screenScale = DeferredIsOrthographicView() ? 1.0 : clipToView[1][1] * viewDepth;
+    const float screenScale = CONTACT_SHADOW_ORTHOGRAPHIC() ? 1.0 : clipToView[1][1] * viewDepth;
     float rayLength = 0.0;
     if (castsShadows && lengthField != 0.0) {
         rayLength = lengthField < 0.0 ? -lengthField : lengthField * screenScale;
@@ -110,6 +126,10 @@ float ContactShadowOcclusion(float lengthField, float castingIntensity, float no
     if (shadingModel == ShadingModelEye) {
         rayLength = ContactShadowEyeWorldLength;
     }
+
+#if DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS
+    rayLength = ContactShadowMaterialScreenLength * screenScale;
+#endif
 
     float occlusion = 0.0;
     [branch] if (rayLength > 0.0) {

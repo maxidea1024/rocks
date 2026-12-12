@@ -119,6 +119,9 @@ struct alignas(16) ViewConstants {
     // Renderer 32.6.13절 RS9b2a)다: Deferred view는 SubsurfaceViewDualSpecular(profile 이중 반사
     // lobe — UE FORWARD_SHADING 0)다.
     uint32 subsurfaceViewFlags = 0;
+    // Deferred view면 1이다(UE FORWARD_SHADING 0 — Renderer 34.2절 RS10f: Forward+·Deferred view가
+    // 같이 쓰는 반투명 pass가 Deferred view에서만 머티리얼 contact shadow를 추적한다).
+    uint32 deferredShading = 0;
     // Forward+ 광원(Renderer 24.5절 RS1d): directional 수, local 수(0이면 grid를 읽지 않는다),
     // light grid pixel size, 예약 0이다(UE ForwardLightStruct NumDirectionalLights·NumLocalLights·
     // LightGridPixelSizeShift — 셀 좌표는 나눗셈).

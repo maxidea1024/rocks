@@ -165,3 +165,12 @@
 - **장면 K**: 그림자 없는 directional에도 Hair는 묵시 길이(0.2 × 화면 배율)로 추적한다(UE). 뒤로 빛을 받는 Hair 면은 ray가 표면 안으로 들어가 바로 맞으므로 Hair 큐브는 contact 시전을 끈다(비시전 세기 0 — Hair 조명 CPU 대조는 contact와 무관).
 - **시험**: `ContactShadowsTests` 6(묶은 데이터 읽기, caster 비트, 입력 거부, 합성 직교 view의 가림·자기 교차·길이 밖, 길이 규칙(평가 대상·동적 그림자·Eye 0.5·하늘·Unlit), Subsurface 감쇠). self-test 장면 T는 D3D12에서 화면 판 가림 1291·경계 335·보임 285, WS 판 가림 972·경계 344·보임 280이고 두 판 모두 어긋남 0이다(D3D12 WARP·D3D11 WARP·Vulkan software 같은 값 ±2, OpenGL ES 가림 1003·801·보임 173·128 — 어긋남 0). 완료 기준은 가림 ≥ 256이고 보임(끈 판과 허용 4배 넘게 다른 픽셀 — 그림자 맵 없는 큐브 둘레)은 민감도 하한 64다.
 - **스택**: 장면 G류 readback(`ShadingModelSceneReadback` — 수십 KB)을 판마다 `RunContentChecks` 지역에 두어 debug 빌드 프레임이 0.74 MB를 넘었고, 이 단계에서 구조체가 커지자 주 스레드 1 MB 스택이 넘쳤다(0xC00000FD — NVIDIA D3D12 드라이버·Vulkan validation layer 안에서 드러남). 판 readback을 heap(`NewSceneReadback` — `UniquePtr`, 할당 실패 Fatal)에 두고 장면 T는 따로 함수(`RunContactShadowScenes`)로 둔다.
+
+**RS10f(2026-12-13, 개정 293).**
+
+- **번역·traits**: 번역이 traits `contactShadows` ∧ 반투명 blend면 `MATERIAL_CONTACT_SHADOWS 1`을 정의하고(`MaterialTranslation::contactShadows`) 셰이더 traits 버전 10에 칸(48번 byte)을 더했다 — 렌더러가 반투명 pass에 장면 깊이·GBuffer를 묶을지 정한다(장면 공급은 읽는 머티리얼이 있을 때만 실제 자원을 묶고 아니면 1×1 대체 — 34.2절에 없던 사실, 첫 확인에서 GPU가 추적하지 못했다). 다른 머티리얼은 원문이 같지만 traits 버전이 올라 모든 머티리얼을 다시 쿠킹한다.
+- **View**: `ViewConstants::deferredShading`(Deferred view 1).
+- **셰이더**: `TranslucentPass.rsf`가 `MATERIAL_CONTACT_SHADOWS`면 contact 자원을 장면 공급 이름으로 정의하고 `ContactShadows.rsh`가 머티리얼 규칙(Forward+ view는 0, 평가 대상 무시, 0.2 × 화면 배율 — Eye 뒤)을 갖는다. 직교 판정은 `CONTACT_SHADOW_ORTHOGRAPHIC()`(Deferred 조명은 `DeferredIsOrthographicView`, 반투명은 `MaterialPassIsOrthographicView`).
+- **CPU 참조**: `ContactShadowReferenceInputs::positions`(반투명 표면 — 비면 깊이에서 다시 만든다)·`materialRule`.
+- **장면 T 반투명 판**: 시험 머티리얼 `M_TranslucentContact`·`M_TranslucentContactOff`(DefaultLit Additive, base 0.6, opacity 0.5 — `asset-import`로 만든 TestContent 에셋). 반투명 판들은 따로 꾸몄다: 바닥 둘·뒤 벽·그림자 맵 없는 선반 위에 카메라를 보는 세로 판(장면 T 기본 directional은 먼 쪽이라 카메라 쪽 면이 어둡고, 바닥 위 가로 판은 화면에서 38픽셀뿐이었다), directional은 카메라 쪽 위(−0.5, 0.2, 0.84). 판은 배경·광원 끈 배경·끈 머티리얼·광원 끈 + 끈 머티리얼·켬 머티리얼 다섯이고 장면 T 모든 판에서 point 배율 0이다.
+- **시험**: `MaterialSurface_TranslucentContactShadowsDefine`(blend 여섯·traits 칸), `MaterialShaderTraits` 48번 byte, `ContactShadows_ReferenceMaterialRule`, `RenderView` deferredShading. self-test 장면 T 반투명 판은 D3D12에서 판 828픽셀, 가림 528, 경계 18, 보임 528, 어긋남 0이다(D3D11·Vulkan software·OpenGL ES 같은 값, 모두 PASS). 불투명 판 수치는 RS10e2와 같다(point 배율 0으로 보임만 354·291로 바뀜).

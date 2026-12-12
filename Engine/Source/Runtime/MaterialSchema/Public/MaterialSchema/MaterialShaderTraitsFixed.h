@@ -102,6 +102,7 @@ struct MaterialShaderTraitsFixed {
     bool lightFunctionAtlasCompatible = false;
     ForwardScreenSpaceReflectionUse forwardScreenSpaceReflections =
         ForwardScreenSpaceReflectionUse::None;
+    bool contactShadows = false;
 };
 
 } // namespace rocks::material

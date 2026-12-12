@@ -209,6 +209,10 @@ enum class TestMaterial : uint8 {
     LightFunctionCoordinate,
     // SSR 거울 바닥(RS10b 34.2절 — DefaultLit metallic 1, roughness 0.05, 장면 R만 쓴다).
     SsrMirror,
+    // 반투명 contact shadow 판 둘(RS10f 34.2절 — DefaultLit Additive, base 0.6, opacity 0.5,
+    // contact 켬·끔, 장면 T만 쓴다).
+    TranslucentContact,
+    TranslucentContactOff,
     Count
 };
 
@@ -289,7 +293,9 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_LightFunctionPattern",
                                          "/Game/Materials/M_LightFunctionConstant",
                                          "/Game/Materials/M_LightFunctionCoordinate",
-                                         "/Game/Materials/M_SsrMirror"};
+                                         "/Game/Materials/M_SsrMirror",
+                                         "/Game/Materials/M_TranslucentContact",
+                                         "/Game/Materials/M_TranslucentContactOff"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -311,7 +317,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
     {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f}, {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1375,9 +1382,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 67, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 69, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -5120,6 +5129,28 @@ constexpr float ContactSceneScreenNonCasting = 1.0f;
 constexpr float ContactSceneWorldLength = 80.0f;
 constexpr float ContactSceneWorldCasting = 1.0f;
 constexpr float ContactSceneWorldNonCasting = 0.6f;
+// 장면 T 반투명 판(34.4절 RS10f)이다: 바닥 둘·뒤 벽과 그림자 맵 없는 선반(배경 — 판 없는 판은 이
+// 넷)에 카메라를 보는 Additive 세로 판(선반 바로 아래 — 머티리얼은 판마다 켬·끔)을 더한다.
+// directional은 카메라 쪽 위에서 비춰(판 면이 빛을 받는다 — 장면 T 기본 directional은 먼 쪽이라
+// 카메라 쪽 면이 어둡다) contact ray가 위·카메라 쪽으로 가 선반 밑을 지난다. 광원 contact 길이는
+// 0이다(불투명 배경은 contact가 없다).
+constexpr uint32 ContactShadowTranslucentBackgroundCount = 4;
+const SceneInstance ContactShadowTranslucentInstances[ContactShadowTranslucentBackgroundCount + 1] =
+    {{Shape::Cube, TestMaterial::LitConstant,
+      Place(Vec3d(6.0, 2.0, 0.04), Rotator<double>(0.0, 0.0, 0.0), Vec3d(500.0, -100.0, -120.0))},
+     {Shape::Cube, TestMaterial::Subsurface,
+      Place(Vec3d(6.0, 2.0, 0.04), Rotator<double>(0.0, 0.0, 0.0), Vec3d(500.0, 100.0, -120.0))},
+     {Shape::Cube, TestMaterial::LitConstant,
+      Place(Vec3d(0.4, 1.2, 0.05), Rotator<double>(0.0, 0.0, 0.0), Vec3d(290.0, 0.0, -40.0)), false,
+      false, true},
+     {Shape::Cube, TestMaterial::LitConstant,
+      Place(Vec3d(0.2, 4.0, 1.6), Rotator<double>(0.0, 0.0, 0.0), Vec3d(820.0, 0.0, -40.0))},
+     {Shape::Cube, TestMaterial::TranslucentContactOff,
+      Place(Vec3d(0.02, 0.9, 0.6), Rotator<double>(0.0, 0.0, 0.0), Vec3d(300.0, 0.0, -75.0))}};
+// 반투명 판들의 directional 방향(광원 쪽 — 카메라 쪽 위, 정규화 전)과 광원 세기다.
+constexpr double ContactSceneTranslucentLightDirection[3] = {-0.5, 0.2, 0.84};
+constexpr float ContactSceneTranslucentCasting = 1.0f;
+constexpr float ContactSceneTranslucentNonCasting = 0.6f;
 
 // DefaultLit만 보는 Deferred view(32.3절 (d))의 카메라 y와 그 앞 큐브다(장면 G 큐브는 그 view 밖).
 constexpr double ShadingModelLoneViewY = 5000.0;
@@ -5918,6 +5949,27 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             directional.diffuseScale = 0.0f;
             directional.specularScale = 0.0f;
         }
+
+        // 반투명 판들(34.4절 RS10f)은 directional이 카메라 쪽 위에서 비춘다.
+        if (out.contactTranslucentLight) {
+            directional.direction = Vec3d(ContactSceneTranslucentLightDirection[0],
+                                          ContactSceneTranslucentLightDirection[1],
+                                          ContactSceneTranslucentLightDirection[2])
+                                        .TryNormalize()
+                                        .Value();
+            // tangent는 방향과 직교하는 단위 벡터여야 한다(장면 G directional과 같은 식 — +Z 투영).
+            directional.tangent =
+                (Vec3d(0.0, 0.0, 1.0) -
+                 directional.direction * Dot(Vec3d(0.0, 0.0, 1.0), directional.direction))
+                    .TryNormalize()
+                    .Value();
+        }
+
+        // point 광원은 빛을 내지 않는다(34.4절 RS10f — 반투명 머티리얼 규칙은 모든 광원을
+        // 추적하므로 directional 몫만 남긴다, 장면 T 모든 판).
+        render::RenderLightDesc& point = out.lights[ShadingModelLightPoint];
+        point.diffuseScale = 0.0f;
+        point.specularScale = 0.0f;
     }
 
     BuildRectSceneAtlas(device, content, out);
@@ -11332,6 +11384,57 @@ ROCKS_NOINLINE void RunContactShadowScenes(const char* name, graphics::Device& d
         runContact(contactOn);
         CheckContactShadowScene(name, contactOn, contactOff, contactLightOff, allocator, &Check);
     }
+
+    // 반투명 판(34.4절 RS10f): 판 없는 배경·광원 끈 배경, 켬 머티리얼, 끈 머티리얼, 광원 끈 + 끈
+    // 머티리얼이다(카메라 쪽 directional, 광원 contact 길이 0).
+    if (content.materials[static_cast<uint32>(TestMaterial::TranslucentContact)] == nullptr ||
+        content.materials[static_cast<uint32>(TestMaterial::TranslucentContactOff)] == nullptr) {
+        Check(false, "the test content has the scene T translucent contact shadow materials");
+        return;
+    }
+
+    SceneInstance translucentInstances[ContactShadowTranslucentBackgroundCount + 1];
+    for (uint32 index = 0; index <= ContactShadowTranslucentBackgroundCount; ++index) {
+        translucentInstances[index] = ContactShadowTranslucentInstances[index];
+    }
+
+    // material이 Count면 판 없는 배경이다.
+    const auto runTranslucent = [&](ShadingModelSceneReadback& run,
+                                    TestMaterial material) noexcept {
+        const bool slab = material != TestMaterial::Count;
+        translucentInstances[ContactShadowTranslucentBackgroundCount].material = material;
+        run.kind = ShadingModelSceneKind::ContactShadows;
+        run.contactTranslucentLight = true;
+        run.contactCastingIntensity = ContactSceneTranslucentCasting;
+        run.contactNonCastingIntensity = ContactSceneTranslucentNonCasting;
+        RunShadingModelScene(
+            device, allocator, handles, engineShaders, projectShaders, slots, content, cube,
+            Span<const SceneInstance>(translucentInstances,
+                                      ContactShadowTranslucentBackgroundCount + (slab ? 1u : 0u)),
+            false, true, removals, run);
+    };
+    const UniquePtr<ShadingModelSceneReadback> backgroundOwned = NewSceneReadback(allocator);
+    ShadingModelSceneReadback& background = *backgroundOwned;
+    runTranslucent(background, TestMaterial::Count);
+    const UniquePtr<ShadingModelSceneReadback> backgroundLightOffOwned =
+        NewSceneReadback(allocator);
+    ShadingModelSceneReadback& backgroundLightOff = *backgroundLightOffOwned;
+    backgroundLightOff.contactLightOff = true;
+    runTranslucent(backgroundLightOff, TestMaterial::Count);
+    const UniquePtr<ShadingModelSceneReadback> translucentLightOffOwned =
+        NewSceneReadback(allocator);
+    ShadingModelSceneReadback& translucentLightOff = *translucentLightOffOwned;
+    translucentLightOff.contactLightOff = true;
+    runTranslucent(translucentLightOff, TestMaterial::TranslucentContactOff);
+    const UniquePtr<ShadingModelSceneReadback> translucentOffOwned = NewSceneReadback(allocator);
+    ShadingModelSceneReadback& translucentOff = *translucentOffOwned;
+    runTranslucent(translucentOff, TestMaterial::TranslucentContactOff);
+    const UniquePtr<ShadingModelSceneReadback> translucentOnOwned = NewSceneReadback(allocator);
+    ShadingModelSceneReadback& translucentOn = *translucentOnOwned;
+    runTranslucent(translucentOn, TestMaterial::TranslucentContact);
+    CheckTranslucentContactShadowScene(name, translucentOn, translucentOff, translucentLightOff,
+                                       background, backgroundLightOff,
+                                       ContactShadowTranslucentBackgroundCount, allocator, &Check);
 }
 
 // 콘텐츠 하나의 쿠킹을 열어 그 장면들을 그리고 대조한다. 실패는 failures에 더하고 콘텐츠마다 결과
