@@ -73,6 +73,18 @@ Result<void> InspectorPreferences::SetPreserveScaleRatio(bool preserve) noexcept
     }
 
     if (auto saved = config::SaveUserConfig(*config_, *files_); !saved) {
+        // 사용자 층 폴더가 없는 실행(봉인·프로젝트 없음)은 저장할 곳이 없다 — 메모리 값만 두고 한
+        // 번 알린다(설정 화면도 이 상태를 읽기 전용으로 다룬다).
+        if (saved.Error() == ErrorCode::Unsupported) {
+            if (!unsavedNoted_) {
+                Log::Info(LogInspector, "There is no user settings folder; Inspector settings "
+                                        "are kept until Rocks Strata exits");
+                unsavedNoted_ = true;
+            }
+
+            return Result<void>::Success();
+        }
+
         Log::Error(LogInspector, "The Inspector setting could not be saved ({Error})",
                    ErrorCodeName(saved.Error()));
         return Result<void>::Failure(saved.Error());
