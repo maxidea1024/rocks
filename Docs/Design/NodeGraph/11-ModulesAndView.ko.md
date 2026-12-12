@@ -281,7 +281,7 @@ NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 �
 **핀 누름(왼쪽 버튼 — UE `SGraphPin::OnPinMouseDown` 425–575행).**
 - 읽기 전용 모델: 처리만 하고 아무것도 하지 않는다(NG5c와 같다, UE `IsEditingEnabled`).
 - 수식키 없음: 그 핀에서 바로 연결 drag를 시작하고 capture한다(UE `BeginDragDrop` — dead zone 없음). 미리보기 선이 누를 때부터 나온다.
-- Alt·Ctrl·Shift는 NG5d2다(NG5d1에서는 처리만 하고 아무것도 하지 않는다). Shift 클릭 핀 표시(UE `MarkedPin` — Shift로 누른 두 핀을 잇기)는 NG6으로 미룬다.
+- Alt·Ctrl·Shift는 NG5d2다(아래 NG5d2 세부 GD-V38). Shift 클릭 핀 표시(UE `MarkedPin` — Shift로 누른 두 핀을 잇기)는 NG6으로 미룬다.
 
 **이동(연결 drag 중).** 가장자리 자동 pan은 NG5c와 같다(이동 사건마다 — UE `RequestDeferredPan`은 tick마다 옮기지만 Rocks는 멈춰 있으면 옮기지 않는다, NG5c 노드 drag와 맞춘다). 커서 자리를 `HitTestGraph`로 보아 핀이면 그 핀이 대상이다(LowDetail 이하는 핀 적중이 없어 대상이 없다 — UE도 핀 위젯이 없다). 대상이 바뀔 때만 시작 핀마다 `CheckConnection`을 다시 하고(대상별 cache), 피드백 줄을 다시 만든다:
 - 대상 핀이 시작 핀이면 판정하지 않는다(UE가 건너뛴다).
@@ -299,7 +299,7 @@ NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 �
 
 **캔버스 추가 API.** `SetOnConnectionDrop(ConnectionDropHandler)`(`Delegate<void(Vec2 graphPoint, Span<const GraphPinRef> pins)>` — 처리기 안에서 캔버스를 바꿔도 된다, 캔버스가 쥔다), 진단용 `ConnectDragOpen()`·`ConnectTarget() → Optional<GraphPinRef>`·`ConnectFeedbackCount()`(피드백 줄 수)·`ConnectFeedbackText(index) → const Text*`·`IsPinDimmed(GraphPinRef)`. 노드 Element는 `SetPinDimmed(direction, index, bool)`·`ClearPinDimming()`·`PinDimmed(direction, index)`로 흐림을 쥔다(내용을 다시 채우면 지워진다 — 캔버스가 다시 넣는다). 연결선 층은 `SetPreviewWires(Span<const GraphPreviewWire>)`(시작·끝 패널 점, 두 방향, 모양)를 받는다.
 
-**NG5d2(다음 하위 단계).** 핀 누름 수식키(UE 438–545행): Alt는 그 핀의 연결을 모두 끊는다(`Execute` 제목 Loc("GraphView.BreakPinLinks", "Break Pin Links")), Ctrl·Shift는 연결이 있으면 건너편 핀들에서 연결 drag를 시작한다 — Ctrl은 이 핀의 연결을 끊어 옮기고(bracket: 누를 때 끊기 → 놓을 때 잇기 → commit, Esc·capture 상실은 되돌림 — UE는 누를 때 끊어 취소해도 끊긴 채다, 개선), Shift는 끊지 않고 복사한다. 연결선 누름(UE `SGraphPanel::OnMouseButtonDown` 1039–1093행): Alt는 그 연결선 하나를 끊는다(`BreakSinglePinLink` — 자르기 선이 생기는 NG6에서 UE처럼 놓을 때로 옮긴다), Ctrl은 커서에 가까운 끝을 끊고 다른 끝 핀에서 연결 drag를 시작한다(UE `OnMouseDownDisconnectClosestPinFromWire` — bracket, 위와 같은 되돌림), 수식키 없는 누름은 NG5c marquee 그대로다(UE `IsConnectionRelinkingAllowed` 기본 거짓).
+**NG5d2(개요 — 세부는 아래 NG5d2 세부).** 핀 누름 수식키(UE 438–545행): Alt는 그 핀의 연결을 모두 끊는다(`Execute` 제목 Loc("GraphView.BreakPinLinks", "Break Pin Links")), Ctrl·Shift는 연결이 있으면 건너편 핀들에서 연결 drag를 시작한다 — Ctrl은 이 핀의 연결을 끊어 옮기고(bracket: 누를 때 끊기 → 놓을 때 잇기 → commit, Esc·capture 상실은 되돌림 — UE는 누를 때 끊어 취소해도 끊긴 채다, 개선), Shift는 끊지 않고 복사한다. 연결선 누름(UE `SGraphPanel::OnMouseButtonDown` 1039–1093행): Alt는 그 연결선 하나를 끊는다(`BreakSinglePinLink` — 자르기 선이 생기는 NG6에서 UE처럼 놓을 때로 옮긴다), Ctrl은 커서에 가까운 끝을 끊고 다른 끝 핀에서 연결 drag를 시작한다(UE `OnMouseDownDisconnectClosestPinFromWire` — bracket, 위와 같은 되돌림), 수식키 없는 누름은 NG5c marquee 그대로다(UE `IsConnectionRelinkingAllowed` 기본 거짓).
 
 **소스 자리.** 연결 판정 `Runtime/NodeGraph/Public/NodeGraph/GraphConnectCheck.h`·`Private/GraphConnectCheck.cpp`, 캔버스 연결 drag `Private/GraphCanvasConnect.cpp`, 피드백 문구·아이콘 고르기는 순수 함수 `Private/GraphConnectFeedback`(시험이 글꼴 없이 돈다), 미리보기 선은 연결선 층.
 
@@ -323,6 +323,34 @@ NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 �
 - 바깥 변경 뒤 아직 배치하지 않은 채 핀 밖에 놓으면 시작 핀을 모델로 걸러 처리기에 준다(남은 것이 없으면 Info 로그·처리기 안 부름). 놓기 처리 중 모델은 지역 참조로 쥔다(처리기·Execute가 캔버스 모델을 바꿀 수 있다 — 처리기 자신을 바꾸는 것은 Delegate 계약상 Fatal).
 - 피드백 상자를 재거나 놓지 못하면 덧층이 상자를 떼고 Warning 하나를 남긴 뒤 배치를 성공으로 끝낸다(보조 표시가 캔버스 배치를 실패시키지 않는다). 판정·모델 읽기 실패와 상자 만들기 실패의 Warning은 drag마다 따로 한 번이다.
 - 판정 실패 핀의 흐리지 않음·Execute 실패 경로는 고장 주입 도구가 생기면(NG5e 노드 메뉴 시험과 함께) 시험한다.
+
+#### NG5d2 세부
+
+**결정(권장안으로 확정).**
+- GD-V38 핀 누름 수식키는 UE `SGraphPin::OnPinMouseDown` 438–545행 순서로 고른다. 읽기 전용 모델은 모두 처리만 하고 아무것도 하지 않는다. 핀의 간선은 지금 그래프에서 그 핀(노드·키·방향)에 닿은 간선이다.
+  - Alt(다른 수식키와 함께여도 Alt가 먼저 — UE와 같다): 핀의 간선을 모두 `Disconnect`로 모아 `Execute` 하나로 끊는다(제목 Loc("GraphView.BreakPinLinks", "Break Pin Links") — UE `GraphEd_BreakPinLinks`). 간선이 없으면 아무것도 하지 않는다. drag는 시작하지 않는다.
+  - Ctrl(Shift와 함께여도)이고 간선이 있으면 연결 옮기기다. 시작 핀은 그 간선들의 건너편 핀(그래프 간선 순서, 중복 없음)이다. 누를 때 bracket을 열고(제목 Loc("GraphView.MovePinLinks", "Move Pin Links")) `UpdateInteraction`으로 간선을 모두 끊은 뒤 건너편 핀들에서 연결 drag를 시작한다.
+  - Shift만이고 간선이 있으면 연결 복사다. 건너편 핀들에서 NG5d1 연결 drag를 시작한다(bracket 없음 — 놓을 때 `Execute` 하나 "Create Pin Link").
+  - Ctrl만이고 간선이 없으면 수식키 없는 누름과 같다(그 핀에서 연결 drag — UE 119행). Shift가 있고 간선이 없으면 아무것도 하지 않는다(UE `MarkedPin` — NG6).
+- GD-V39 연결선 누름(UE `SGraphPanel::OnMouseButtonDown` 1039–1093행, 자르기 끔): Alt는 그 간선 하나를 `Execute`로 끊는다(제목 Loc("GraphView.BreakPinLink", "Break Pin Link") — UE `GraphEd_BreakSinglePinLink`). Ctrl은 연결선 옮기기다: 커서에 가장 가까운 선 위 점이 출력(시작) 끝에 더 가까우면 출력 끝을 떼고 입력 핀에서, 아니면 입력 끝을 떼고 출력 핀에서 연결 drag를 시작한다(UE `GetBestPinFromHoveredSpline`·`OnMouseDownDisconnectClosestPinFromWire` — 커서에 가까운 끝을 다시 꽂는다). bracket 제목은 Loc("GraphView.MovePinLink", "Move Pin Link")이다. Alt·Ctrl이 함께면 Alt다. Shift·수식키 없는 연결선 누름은 NG5c marquee 그대로다. 읽기 전용 모델의 Alt·Ctrl 연결선 누름도 marquee다(UE도 편집 불가면 끊지 않고 넘긴다).
+- GD-V40 `HitTestGraph`의 Wire 결과는 `edge`와 함께 커서에 가까운 끝의 방향을 `direction`에 담는다(선 위 가장 가까운 점에서 시작·끝까지 거리 — `TestWireHover`의 `startDistanceSquared`·`endDistanceSquared`, 같으면 Output). node·pin은 비운다.
+- GD-V41 옮기기 놓기(bracket):
+  - 대상 핀: 끊긴 상태에서 시작 핀마다 `CheckConnection`을 다시 해서 허용된 것의 `Connect`를 `UpdateInteraction` 하나로 더하고 `CommitInteraction`한다(undo 하나에 끊기·잇기). 허용된 것이 없으면 끊기만 commit한다(UE — 누를 때 끊은 것은 남는다). 잇기 갱신이 실패하면 Warning과 함께 bracket 전체를 되돌린다(끊기만 남기지 않는다 — 고른 것은 옮기기다).
+  - 핀 밖: 끊기를 commit한 뒤 drop 처리기를 부른다(UE도 끊긴 뒤 메뉴 — NG5e 메뉴가 건너편 핀들에서 새 노드를 잇는다). 처리기가 없으면 끊기만 commit한다.
+  - commit 실패는 NG5c 노드 drag와 같다(Warning, 열려 있으면 되돌림).
+- GD-V42 옮기기 되돌림: Esc·capture 상실·`CancelInteraction()`·`SetModel`·`SetGraph`·시작 핀이 모두 사라짐은 bracket을 `CancelInteraction`으로 되돌린다(문서는 누르기 전 그대로 — UE는 누를 때 끊어서 취소해도 끊긴 채다, 개선). 밖에서(셸 `CancelDocumentInteractions`) bracket이 취소됐으면 다음 이동·놓기에서 Info 로그와 함께 몸짓을 끝낸다(Ended — 다시 열지 않는다, 놓기는 아무것도 하지 않는다). 끄는 동안 모델이 닫히면 NG5d1처럼 drag를 버린다(닫힌 모델의 bracket은 모델이 이미 버렸다).
+- GD-V43 bracket을 열지 못하거나(다른 bracket이 열림 등) 끊기 갱신이 실패하면 Warning을 남기고 drag하지 않는다(연 bracket은 되돌린다). 간선 목록을 읽지 못한 Alt·Ctrl·Shift 누름도 Warning과 함께 아무것도 하지 않는다.
+
+**캔버스 API.** 진단용 `ConnectMoveOpen()`(옮기기 bracket을 쥔 연결 drag인지)을 더한다. 시작 핀 여러 개는 NG5d1 상태(`ConnectStartPins()`·미리보기 선·흐림·피드백)를 그대로 쓴다.
+
+**소스 자리.** 핀·연결선 누름 수식키 고르기는 순수 함수 `Private/GraphPinPressRules`(누름 종류 = 수식키 × 간선 유무 × 읽기 전용 — 시험이 캔버스 없이 돈다), 간선 모으기·옮기기 bracket은 `Private/GraphCanvasConnect.cpp`.
+
+**시험.**
+- 규칙 `GraphView_PinPressRules`: 수식키 조합(없음·Alt·Ctrl·Shift·Ctrl+Shift·Alt+Ctrl) × 간선 유무 × 읽기 전용의 누름 종류, 연결선 누름 종류.
+- 캔버스 `GraphView_CanvasConnectBreak*`: Alt 핀은 간선 모두 끊김·undo 하나(undo하면 복원)·drag 없음, 간선 없는 핀·읽기 전용은 불변. Alt 연결선은 그 간선만 끊김·undo 하나.
+- 캔버스 `GraphView_CanvasConnectMove*`: Ctrl 핀 누름이 문서에서 간선을 빼고(bracket 열림) 시작 핀은 건너편 핀들·미리보기 선 수가 같음, 같은 타입 다른 입력 핀에 놓으면 간선이 옮겨지고 undo 하나(undo하면 원래 간선), 빈 곳 drop은 끊기 commit·처리기 호출(건너편 핀), 이을 수 없는 핀에 놓으면 끊기만 commit, Esc·capture 상실은 원래 그대로·undo 없음, 밖에서 bracket 취소 뒤 이동은 Ended·놓아도 불변, 끄는 동안 `SetModel`은 되돌림, 간선 없는 Ctrl은 보통 drag. Ctrl 연결선: 입력 끝 가까이 누르면 출력 핀에서 drag(간선 빠짐), 출력 끝 가까이면 입력 핀에서, 놓으면 옮기기, Esc 되돌림.
+- 캔버스 `GraphView_CanvasConnectCopy`: Shift 핀은 문서 불변으로 건너편 핀에서 drag, 놓으면 새 간선이 더해지고 원래 간선 유지, 간선 없는 Shift 핀은 drag 없음. Shift 연결선 누름은 marquee.
+- NG5d1 `GraphView_CanvasConnectModifierPress`(수식키 무시)는 이 시험들로 바꾼다. `GraphView_CanvasWire*`에 Wire 적중의 가까운 끝 방향을 더한다.
 
 #### NG5b4 세부
 
