@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Result.h>
 #include <World/Navigation/NavPathPoint.h>
 #include <World/Navigation/NavPolyRef.h>
 
@@ -31,6 +32,11 @@ struct ROCKS_WORLD_API NavPath {
 
     // 점 사이 3차원 거리 합(cm)이다.
     double Length() const noexcept;
+
+    // source의 값을 모두 복사한다(할당기는 그대로). 오류: OutOfMemory(이 경로는 점·통로가 빈
+    // 상태로 남는다). 자기 자신은 아무것도 하지 않는다.
+    // 예: NavPath copy(allocator); if (!copy.TryCopyFrom(found.path)) { ... }
+    Result<void> TryCopyFrom(const NavPath& source) noexcept;
 };
 
 } // namespace rocks

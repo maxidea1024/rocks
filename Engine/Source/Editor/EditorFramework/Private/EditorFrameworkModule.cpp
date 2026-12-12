@@ -29,6 +29,7 @@
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellSparksDictionary.h"
 #include "Shell/ShellToolBar.h"
+#include "Shell/ShellTryout.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
@@ -344,6 +345,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 셸 Tryout 재료다(35.13절 2 — 레벨 세션을 관찰하므로 레벨 재료 뒤에 만들어 먼저 부순다).
+    // 소멸이 세션을 끝내고 엔진 묶음을 놓는다(창 집합보다 나중에 부서진다).
+    ShellTryout tryout(allocator, *args.modules, levels, notifications);
+    if (auto initialized = tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
+        !initialized) {
+        Log::Error(LogEditorFramework, "The Tryout commands could not be made ({Error})",
+                   ErrorCodeName(initialized.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 종류 조회의 부모 사슬은 셸 타입 세션으로 걷는다(33장 STD147 — 에셋 재료보다 먼저 뗀다).
     // 편집기 없는 엔진 형식의 기본 종류도 등록한다(STD148). 실패하면 그 형식들은 일반 아이콘과
     // 도구 이름으로 보인다(셸은 계속).
@@ -507,7 +518,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 실행은 파일을 쓰지 않는다(STD174 — self-test는 메모리 글자를 본다). 프레임 갱신이 가리키므로
     // 창 집합보다 먼저 만든다.
     ShellSparksDictionary sparksDictionary(allocator, assets.Session().Layout(), args.settings);
-    if (auto started = sparksDictionary.Start(!headless); !started) {
+    if (auto started = sparksDictionary.Start(headless ? SparksDictionaryOutput::Text
+                                                       : SparksDictionaryOutput::WatchedFile);
+        !started) {
         Log::Error(LogEditorFramework, "The Sparks dictionary export could not start ({Error})",
                    ErrorCodeName(started.Error()));
         return ExitCode(ShellExit::WindowFailed);
@@ -586,6 +599,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 프레임 갱신 대상이다(포인터가 많아 delegate 안에 직접 담지 않는다 — 이 함수가 끝날 때까지
     // 산다).
     struct FrameTargets {
+        ShellTryout* tryout;
         ShellProgress* progress;
         ProjectRebuildWindow* rebuild;
         ShellAutosave* autosave;
@@ -594,7 +608,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ui::UiWindowSet* windows;
         ShellSparksDictionary* sparks;
     };
-    FrameTargets frameTargets{.progress = &progress,
+    FrameTargets frameTargets{.tryout = &tryout,
+                              .progress = &progress,
                               .rebuild = rebuildWindow.Get(),
                               .autosave = autosave.Get(),
                               .restore = &restoreWindow,
@@ -604,6 +619,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
     windows.SetFrameUpdate(Delegate<void()>::CreateLambda([frame]() noexcept {
+        // Tryout 시작·RunFrame·끝이 맨 앞이다(STD179·STD180 — 셸 프레임 경계).
+        frame->tryout->Tick();
         frame->progress->SyncWindow();
         frame->assetWindows->Tick();
         // 원천 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초).
@@ -625,6 +642,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             frame->autosave->Tick(now, busy);
         }
     }));
+    // 막는 작업의 모달 프레임(진행 보고 UI 펌프)은 진행 창 여닫기만 한다 — 위 프레임 일(창 Tick·
+    // 원천 감시·자동 저장)이 막는 작업 안에서 재진입하지 않게(28장 28.5절 6).
+    windows.SetModalFrameUpdate(
+        Delegate<void()>::CreateLambda([frame]() noexcept { frame->progress->SyncWindow(); }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
@@ -672,10 +693,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellMenus& menus;
         ShellMenuBar& bar;
         ShellLevels& levels;
+        ShellTryout& tryout;
         ShellElementTree& elementTree;
     };
-    MenuParts menuParts{
-        .menus = shellMenus, .bar = menuBar, .levels = levels, .elementTree = elementTree};
+    MenuParts menuParts{.menus = shellMenus,
+                        .bar = menuBar,
+                        .levels = levels,
+                        .tryout = tryout,
+                        .elementTree = elementTree};
     windows.SetMainMenu(ui::UiWindowSet::MainMenuFactory::CreateLambda(
         [&menuParts](ui::Application& app,
                      platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
@@ -691,6 +716,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             // 레벨 명령(Ctrl+S·Ctrl+Z·Ctrl+Y)은 주 창의 창 단위 명령이다.
             if (auto attached = parts.levels.AttachCommands(app); !attached) {
                 Log::Error(LogEditorFramework, "The level commands could not be attached ({Error})",
+                           ErrorCodeName(attached.Error()));
+                return Result<SharedPtr<ui::Element>>::Failure(attached.Error());
+            }
+
+            // Tryout Play(Alt+P)·Stop(Esc)도 주 창의 창 단위 명령이다(35.13절 1).
+            if (auto attached = parts.tryout.AttachCommands(app); !attached) {
+                Log::Error(LogEditorFramework,
+                           "The Tryout commands could not be attached ({Error})",
                            ErrorCodeName(attached.Error()));
                 return Result<SharedPtr<ui::Element>>::Failure(attached.Error());
             }
@@ -848,7 +881,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 주 툴바다(20.11절 STD164 — 독 영역 위 고정 줄, 등록부 메뉴 Shell.MainToolBar·Settings). 창
     // 집합보다 나중에 만들어 먼저 부순다(다시 짓기 예약이 주 창 Application을 쓴다).
-    ShellToolBar toolBar(allocator, menus, levels, assetBrowsing, shaper.Value());
+    ShellToolBar toolBar(allocator, menus, levels, tryout, assetBrowsing, shaper.Value());
     Result<void> toolBarReady = toolBar.Register();
     if (toolBarReady) {
         toolBarReady = toolBar.Build(primary.Value()->App(), content.Value().toolBar);
@@ -907,13 +940,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     panels.SetWindowHost(&panelWindows);
 
     if (args.selfTest) {
-        return RunShellSelfTest(
-            allocator, windows, *primary.Value(), content.Value(), panels, layout, outputLog,
-            args.logs, menuBar, menus, extensions, assets, levels, commands, shortcuts,
-            notifications, fileNotices, progress, elementTree, recent, projectSwitch,
-            projectsWindow, args.settings, autosave.Get(), args.selfTestType, scratchProject,
-            shaper.Value(), kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers,
-            toolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr, sparksDictionary);
+        return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
+                                layout, outputLog, args.logs, menuBar, menus, extensions, assets,
+                                levels, commands, shortcuts, notifications, fileNotices, progress,
+                                elementTree, recent, projectSwitch, projectsWindow, args.settings,
+                                autosave.Get(), args.selfTestType, scratchProject, shaper.Value(),
+                                kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers,
+                                toolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr,
+                                sparksDictionary, tryout);
     }
 
     if (args.snapshot) {

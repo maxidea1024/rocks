@@ -25,6 +25,7 @@
 #include "ShellSaveContent.h"
 #include "ShellSelfTestProject.h"
 #include "ShellSparksDictionary.h"
+#include "ShellSelfTestTryout.h"
 #include "ShellToolBar.h"
 #include "StatusBarProgressArea.h"
 #include "ToolPartsGallery.h"
@@ -62,6 +63,7 @@
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
 #include <ToolElements/Logs/OutputLog.h>
@@ -76,6 +78,8 @@ namespace {
 constexpr uint32 ShellCheckFrames = 3;
 // Sparks 사전 검사 글자의 처음 크기다(넘으면 늘어난다).
 constexpr usize SparksSelfTestTextBytes = 4096;
+// Sparks 사전 검사가 찾는 CVar 이름(따옴표 포함) 글자의 처음 크기다.
+constexpr usize SparksSelfTestCVarNameBytes = 128;
 // UI 펌프 검사가 진행 창을 열어 크기를 맞추고 보이기까지 펌프를 부르는 수다(모달 프레임 두 번).
 constexpr uint32 UiPumpSettleCount = 2;
 // 캡처가 NotReady(아이콘 atlas가 비워졌거나 크기 조절이 아직 반영되지 않음)면 한 프레임 더 그리고
@@ -113,17 +117,14 @@ constexpr StringView ProjectsWindowFileName = "ProjectsWindow.ppm";
 constexpr StringView AutosaveRestoreFileName = "AutosaveRestore.ppm";
 // Save Content 물음 캡처 파일과 단추 번호다(33.10절 10 — Save Selected·Don't Save·Cancel 순).
 constexpr StringView SaveContentFileName = "SaveContent.ppm";
-constexpr usize SaveContentSaveButton = 0;
-constexpr usize SaveContentDontSaveButton = 1;
-constexpr usize SaveContentCancelButton = 2;
 constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
 // Open Level 대화상자 캡처다(Docs/Design/RocksStrata 33.13절 4 ST8d5b).
 constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
-// 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Play).
+// 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Play·Stop).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
-constexpr usize ToolBarSelfTestBlockCount = 4;
+constexpr usize ToolBarSelfTestBlockCount = 5;
 // 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
 constexpr StringView AssetWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
 constexpr StringView AssetWindowSelfTestName = "M_DefaultSurface";
@@ -575,12 +576,17 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
     const ui::CommandSet* generic = commands.FindSet(GenericCommandSetName);
     const ui::CommandSet* mainFrame = commands.FindSet(MainFrameCommandSetName);
     const ui::CommandSet* assetEditor = commands.FindSet(AssetEditorCommandSetName);
+    const ui::CommandSet* playWorld = commands.FindSet(PlayWorldCommandSetName);
     // 셸 셋이 먼저 오르고 기능 모듈 셋(Strata.AssetBrowser 등 — 셸은 이름을 모른다)이 뒤따른다.
     expect(commands.SetCount() >= ShellCommandSetCount && commands.SetAt(0).set == generic &&
                commands.SetAt(1).set == mainFrame && commands.SetAt(2).set == assetEditor &&
-               generic != nullptr && mainFrame != nullptr && assetEditor != nullptr &&
-               assetEditor->Find(AssetEditorSaveCommand) != nullptr,
-           "the command registry starts with the Generic, MainFrame and AssetEditor sets");
+               commands.SetAt(3).set == playWorld && generic != nullptr && mainFrame != nullptr &&
+               assetEditor != nullptr && playWorld != nullptr &&
+               assetEditor->Find(AssetEditorSaveCommand) != nullptr &&
+               playWorld->Find(PlayWorldPlayCommand) != nullptr &&
+               playWorld->Find(PlayWorldStopCommand) != nullptr,
+           "the command registry starts with the Generic, MainFrame, AssetEditor and "
+           "PlayWorld sets");
     expect(!commands.IsFileEnabled(), "a headless run does not use the key bindings file");
     const MenuFillContext& fill = menuBar.FillContext();
     expect(levels.MainFrameCommands() != nullptr &&
@@ -858,11 +864,12 @@ void CheckElementTreePick(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
 }
 
 // 셸 알림 검사다(27장 27.6절 ST5e1). 주 창 Application에 셸 목록이 달렸고, 서비스 Add가 목록 수를
-// 하나 늘리며, Show Log 링크가 달리고 그 동작이 닫아 둔 Output Log 패널을 연다. 시험 알림은
-// ExpireAndFadeout만 부른다(사라짐 시간을 기다리지 않는다). 끝에 기본 배치로 돌린다.
-void CheckNotifications(Allocator& allocator, const ShellContent& content, PanelRegistry& panels,
-                        ShellLayout& layout, EditorNotifications& notifications,
-                        const auto& expect) noexcept {
+// 하나 늘리며, Show Log 링크가 달려 보이고 그 링크를 눌러(실제 포인터 경로) 닫아 둔 Output Log
+// 패널을 연다. 서비스 ShowLog도 같은 일을 한다. 시험 알림은 ExpireAndFadeout만 부른다(사라짐
+// 시간을 기다리지 않는다). 끝에 기본 배치로 돌린다.
+void CheckNotifications(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                        const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
+                        EditorNotifications& notifications, const auto& expect) noexcept {
     expect(notifications.IsAttached() &&
                ui::NotificationList::Find(*content.root) == content.notifications.Get(),
            "the main window has the shell notification list");
@@ -876,7 +883,50 @@ void CheckNotifications(Allocator& allocator, const ShellContent& content, Panel
     expect(item.IsOk() && content.notifications->Count() == before + 1,
            "a shell notification is added to the main window list");
     const bool closed = !panels.IsOpen(ShellOutputLogPanelId);
-    expect(closed && notifications.ShowLog() && panels.IsOpen(ShellOutputLogPanelId),
+    ui::Hyperlink* link = item ? item.Value()->HyperlinkElement() : nullptr;
+    // 나타남(크기 0.5초)을 끝내야 링크가 제자리에 있다(시간을 기다리지 않는다).
+    if (item) {
+        item.Value()->FinishIntro();
+    }
+
+    const bool drawn = DrawShellFrames(windows);
+    auto bounds = link != nullptr ? link->GetGeometry().WindowBounds()
+                                  : Result<Box2<float>>::Failure(ErrorCode::NotFound);
+    expect(drawn && link != nullptr && link->GetVisibility() == ui::Visibility::Visible && bounds,
+           "the shell notification shows its Show Log link");
+    if (bounds) {
+        ui::Application& app = primary.App();
+        const Vec2 point = bounds.Value().Center();
+        const ui::Element* hit = app.HitTest(point);
+        bool onLink = false;
+        for (const ui::Element* walk = hit; walk != nullptr; walk = walk->Parent()) {
+            onLink = onLink || walk == link;
+        }
+
+        expect(onLink, "the Show Log link is hit at its center");
+        if (!onLink) {
+            auto root = content.root->GetGeometry().WindowBounds();
+            auto list = content.notifications->GetGeometry().WindowBounds();
+            auto note = item.Value()->GetGeometry().WindowBounds();
+            Log::Info(LogEditorFramework,
+                      "Show Log link hit test: hit {Hit}, x {X}, y {Y}, root max {RX} {RY}, list "
+                      "min {LX} {LY} max {LMX} {LMY}, item min {IX} {IY} max {IMX} {IMY}",
+                      hit != nullptr, point.x, point.y, root ? root.Value().max.x : -1.0f,
+                      root ? root.Value().max.y : -1.0f, list ? list.Value().min.x : -1.0f,
+                      list ? list.Value().min.y : -1.0f, list ? list.Value().max.x : -1.0f,
+                      list ? list.Value().max.y : -1.0f, note ? note.Value().min.x : -1.0f,
+                      note ? note.Value().min.y : -1.0f, note ? note.Value().max.x : -1.0f,
+                      note ? note.Value().max.y : -1.0f);
+        }
+
+        auto down = app.RoutePointer({.type = ui::PointerEventType::Down, .position = point});
+        auto up = app.RoutePointer({.type = ui::PointerEventType::Up, .position = point});
+        expect(closed && down && up && panels.IsOpen(ShellOutputLogPanelId),
+               "clicking the notification Show Log link opens the closed Output Log panel");
+    }
+
+    expect(layout.Reset().IsOk() && !panels.IsOpen(ShellOutputLogPanelId) &&
+               notifications.ShowLog() && panels.IsOpen(ShellOutputLogPanelId),
            "Show Log opens the closed Output Log panel");
     if (item) {
         item.Value()->ExpireAndFadeout();
@@ -1016,6 +1066,10 @@ void CheckFileNotices(const ShellContent& content, ShellFileNotices& fileNotices
     const ui::NotificationItem* last = list.Item(list.Count() - 1);
     expect(last != nullptr && last->GetCompletionState() == ui::NotificationCompletionState::Fail,
            "the user file failure notification is in the Fail state");
+    expect(last != nullptr && last->HyperlinkElement() != nullptr &&
+               last->HyperlinkElement()->GetVisibility() == ui::Visibility::Visible &&
+               last->ExpireDuration() == UserFileFailureExpire,
+           "the user file failure notification has Show Log and its expire time (STD95)");
     fileNotices.ReportKeyBindings(ErrorCode::None);
     fileNotices.ReportLayout(ErrorCode::None);
 }
@@ -1639,16 +1693,18 @@ void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
         expect(false, "the Save Content prompt is captured");
     }
 
-    expect(dialog != nullptr && choose(*dialog, SaveContentCancelButton) && continued == 0,
+    expect(dialog != nullptr && choose(*dialog, static_cast<usize>(SaveContentButton::Cancel)) &&
+               continued == 0,
            "Cancel stops the exit chain");
     dialog = ask();
     check = saveContent.RowCheck(0);
     const bool unchecked = check != nullptr && check->SetState(ui::CheckState::Unchecked).IsOk();
-    expect(dialog != nullptr && unchecked && choose(*dialog, SaveContentSaveButton) &&
-               continued == 1,
+    expect(dialog != nullptr && unchecked &&
+               choose(*dialog, static_cast<usize>(SaveContentButton::Save)) && continued == 1,
            "Save Selected with nothing chosen saves nothing and continues");
     dialog = ask();
-    expect(dialog != nullptr && choose(*dialog, SaveContentDontSaveButton) && continued == 2,
+    expect(dialog != nullptr && choose(*dialog, static_cast<usize>(SaveContentButton::DontSave)) &&
+               continued == 2,
            "Don't Save continues the exit chain");
     const EditorPackageInfo* info = packages.Find(id);
     expect(info != nullptr && info->dirty, "the unsaved package stays dirty");
@@ -1816,7 +1872,8 @@ void CheckUiPump(ui::UiWindowSet& windows, ShellProgress& progress, const auto& 
 }
 
 // 주 툴바 검사다(20.11절 STD164–STD166): 툴바 줄이 독 영역 위에 있고, 왼쪽 툴바 블록이 Save
-// Current Level 명령·Browse Level·구분선·Play(꺼짐) 순이며, 오른쪽 툴바에 Settings 콤보가 있다.
+// Current Level 명령·Browse Level·구분선·Play·Stop 명령(레벨이 없어 둘 다 꺼짐 — 35.13절 5) 순이며,
+// 오른쪽 툴바에 Settings 콤보가 있다.
 // 시험 소유자가 File 묶음에 항목을 더하면 다음 프레임 툴바가 다시 지어져 블록이 늘고, 토큰을
 // 놓으면 줄어든다. 툴바를 그렸고 캡처 ToolBar.ppm을 쓴다.
 void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
@@ -1846,11 +1903,18 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                blockIs(0, ui::ToolBarBlockKind::Button, ui::icons::Save) &&
                blockIs(1, ui::ToolBarBlockKind::Button, ui::icons::BrowseContent) &&
                blockIs(2, ui::ToolBarBlockKind::Separator, {}) &&
-               blockIs(3, ui::ToolBarBlockKind::Button, ui::icons::Play),
-           "the main tool bar has Save, Browse Level, a separator and Play in order");
+               blockIs(3, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
+               blockIs(4, ui::ToolBarBlockKind::Button, ui::icons::Stop),
+           "the main tool bar has Save, Browse Level, a separator, Play and Stop in order");
     const ui::ToolBarBlock* play = main->BlockAt(3);
-    expect(play != nullptr && play->canExecute.IsBound() && !play->canExecute.Execute(),
-           "the Play button stays disabled until Play in Editor exists");
+    const ui::ToolBarBlock* stop = main->BlockAt(4);
+    expect(play != nullptr && play->command.HasValue() &&
+               play->command.Value() == PlayWorldPlayCommand && stop != nullptr &&
+               stop->command.HasValue() && stop->command.Value() == PlayWorldStopCommand,
+           "the Play and Stop buttons are the PlayWorld commands");
+    expect(play != nullptr && play->canExecute.IsBound() && !play->canExecute.Execute() &&
+               stop != nullptr && stop->canExecute.IsBound() && !stop->canExecute.Execute(),
+           "Play and Stop are disabled without a level");
     const ui::ToolBarBlock* combo = settings->BlockAt(0);
     expect(settings->BlockCount() == 1 && combo != nullptr &&
                combo->kind == ui::ToolBarBlockKind::ComboButton &&
@@ -1981,19 +2045,44 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
 }
 
 // Sparks 리터럴 사전 검사다(34장 34.4절): 사람 없는 실행은 파일을 쓰지 않고, 메모리에 지은 글자에
-// format·tags·actions 절(설정 문맥이 있으면 cvars 절)이 있다.
+// format·tags·actions 절이 있다. 설정 문맥이 있으면 cvars 절에 셸 CVar(내보내는 타입의 첫 변수)
+// 이름이 들어 있다.
 void CheckSparksDictionary(Allocator& allocator, ShellSparksDictionary& dictionary,
-                           bool hasSettings, const auto& expect) noexcept {
+                           const config::ConfigContext* settings, const auto& expect) noexcept {
     expect(dictionary.WriteCount() == 0, "a headless run does not write the Sparks dictionary");
     StringBuilder<SparksSelfTestTextBytes> text(allocator);
     const bool written = dictionary.WriteText(text).IsOk();
     expect(written && text.View().StartsWith("{\n  \"format\": 1") &&
                text.View().Contains("\"tags\": {") && text.View().Contains("\"actions\": {"),
            "the Sparks dictionary text has the format, tags and actions sections");
-    if (hasSettings) {
-        expect(written && text.View().Contains("\"cvars\""),
-               "the Sparks dictionary text has the cvars section");
+    if (settings == nullptr) {
+        return;
     }
+
+    // Name 변수는 내보내지 않으므로(SparksDictionaryExport) 그 밖의 첫 변수를 고른다.
+    StringBuilder<SparksSelfTestCVarNameBytes> quoted(allocator);
+    struct FirstCVar {
+        StringBuilderBase& quoted;
+        bool found = false;
+    } first{.quoted = quoted};
+    const bool visited =
+        settings
+            ->ForEachVariable(
+                [](void* context, const config::ConfigVariableInfo& variable) noexcept {
+                    auto& state = *static_cast<FirstCVar*>(context);
+                    if (state.found || variable.type == config::ConsoleValueType::Name) {
+                        return;
+                    }
+
+                    state.found = state.quoted.TryAppend("\"").IsOk() &&
+                                  state.quoted.TryAppend(variable.name).IsOk() &&
+                                  state.quoted.TryAppend("\"").IsOk();
+                },
+                &first)
+            .IsOk();
+    expect(visited && first.found && written && text.View().Contains("\"cvars\"") &&
+               text.View().Contains(quoted.View()),
+           "the Sparks dictionary cvars section names a shell CVar");
 }
 
 } // namespace
@@ -2009,8 +2098,8 @@ int32 RunShellSelfTest(
     config::ConfigContext* settings, const ShellAutosave* autosave, StringView selfTestType,
     bool scratchProject, const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
     ShellAssetWindows* assetWindows, ShellDrawers& drawers, ShellToolBar& toolBar,
-    ShellExitPrompts& exits, ShellSaveContent* saveContent,
-    ShellSparksDictionary& sparksDictionary) noexcept {
+    ShellExitPrompts& exits, ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary,
+    ShellTryout& tryout) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -2040,7 +2129,7 @@ int32 RunShellSelfTest(
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
-    CheckSparksDictionary(allocator, sparksDictionary, settings != nullptr, expect);
+    CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
                 selfTestType, expect);
     CheckMenuRegistry(windows, menuBar, menus, allocator, expect);
@@ -2049,7 +2138,7 @@ int32 RunShellSelfTest(
                            expect);
     CheckElementTree(allocator, windows, primary, content, panels, elementTree, expect);
     CheckElementTreePick(allocator, windows, primary, content, panels, elementTree, expect);
-    CheckNotifications(allocator, content, panels, layout, notifications, expect);
+    CheckNotifications(allocator, windows, primary, content, panels, layout, notifications, expect);
     CheckFileNotices(content, fileNotices, expect);
     CheckProgress(allocator, windows, primary, content, progress, expect);
     CheckProgressList(allocator, windows, primary, content, progress, expect);
@@ -2070,6 +2159,9 @@ int32 RunShellSelfTest(
     if (scratchProject) {
         CheckProjects(allocator, windows, primary, menus, recent, projectSwitch, projectsWindow,
                       expect);
+        // Tryout 검사는 레벨을 만들므로 self-test 프로젝트에서만 한다(35.13절 6).
+        expect(RunTryoutSelfTest(allocator, windows, assets, levels, tryout),
+               "the Tryout checks pass");
     } else {
         Log::Info(LogEditorFramework,
                   "The Open Project window checks are skipped on a user project");

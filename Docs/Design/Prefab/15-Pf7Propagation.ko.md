@@ -58,7 +58,7 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 - **P7-D8 Make variant**(PF7d): 새 `PrefabAsset` V = {base = 인스턴스 prefab, overrides = 인스턴스 집합}을 저장하고, 배치를 V로 바꿔(남는 override는 `EditScope = "Instance"` 항목뿐) 다시 spawn한다. 추가 노드 NodeGuid가 V의 추가 노드 NodeGuid가 되므로 주소와 파생 Entity(`Derive(I, AddressEntity(경로, X))`)가 같다 — 레벨의 `SoftEntityId`·세이브 참조가 그대로 맞는다(P6-D3·P6-D4).
 - **P7-D9 Unpack**(PF7e): 인스턴스 Actor를 평범한 Level 본문 Actor로 바꾼다 — Actor `entityGuid`는 지금 파생 값 그대로 굳고(영속 Entity Guid), 추적 항목·장부 칸·생성 출처(인스턴스 출처 표지)를 풀고, Level 배치 원소를 지운다. 행(`expandedReferences`)은 다음 저장에서 평범한 참조가 된다. World에 출처 표지를 바꾸는 API가 필요하다 — PF7e 상세에서 정한다.
 - **P7-D10 마이그레이션의 선행은 클래스 migrate 등록 칸이다**(PF7g): ObjectRuntime `RuntimeTypeOps` 클래스 몫 + 생성기 연결(`static Migrate`) + graph 로드 기본 조회(패키지 로더·`LevelBody` 공용 — 레벨 패키지 3장이 "별도 단계"로 둔 것)를 PF7g0으로 둔다. 다른 계획이 맡지 않았고 3.7절 마이그레이션의 전제이기 때문이다. Core 변경이라 리플렉션·메타 세션에 공지한다. 그 뒤 3.7절 부분 Record 절차 그대로다. payload를 풀 때 payload 안 Soft 값 의존 수집(14.7절 한계)도 함께 한다.
-- **P7-D11 복제 NodeGuid**(PF7f): 복제한 prefab이 NodeGuid를 그대로 지녀 생기는 frame 겹침 위험(15.16절 2)을 복제 hook이 본문 노드 NodeGuid를 다시 매겨 없앤다. 본문 Actor `entityGuid`·선언 subobject 파생·본문 안 `SoftEntityId`·`crossReferences`·자기 `overrides` 주소가 함께 바뀐다 — 세부는 PF7f 상세에서 정한다.
+- **P7-D11 복제 NodeGuid**(PF7f): 복제한 prefab이 NodeGuid를 그대로 지녀 생기는 frame 겹침 위험(15.16절 2)을 복제 hook이 본문 노드 NodeGuid를 다시 매겨 없앤다. 본문 Actor `entityGuid`·선언 subobject 파생·본문 안 `SoftEntityId`·`crossReferences`·자기 `overrides` 주소가 함께 바뀐다 — 세부는 PF7f 상세에서 정한다(16.34절이 범위를 고쳤다 — 본문 NodeGuid는 다시 매기고, 중첩 배치는 `instanceGuid`·주소를 두고 Entity 틀 머리만 사본에서 파생한다. `crossReferences`는 referrer 번호만, 본문·중첩 집합 `SoftEntityId`는 새 Entity로 바뀐다).
 
 ### 16.5 단계
 
@@ -74,7 +74,7 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 | PF7e0 | ObjectRegistry 생성 출처 바꾸기 API(Core) | — |
 | PF7e | Unpack | PF7a2, PF7e0 |
 | PF7f | 복제 hook NodeGuid 다시 매기기, 복사·붙여넣기 frame 시험 | — |
-| PF7g0 | 클래스 migrate 등록 칸(ObjectRuntime·생성기·graph 로드) | — |
+| PF7g0 | 클래스 migrate 등록 칸(ObjectRuntime·생성기·graph 로드 — 상세 [16.35절](27-Pf7g0ClassMigrate.ko.md)) | — |
 | PF7g | override 마이그레이션, payload Soft 의존 수집 | PF7g0 |
 
 순서는 표 순서다. 단계마다 상세 → 교차검증 → 구현 → 리뷰 반영이다(PF6과 같다).
@@ -222,7 +222,7 @@ PF7a1b:
 - PF7b(16.24절이 원형 대 원형 차이로 바꿨다): staged 다음 상태를 만드는 길은 PF6 펼치기의 임시 Registry 부품(15.16절 1단계)을 쓴다. 단위 비교는 `EncodeFieldUnit` byte 비교이고, 객체 참조 단위는 staged → live handle 표로 옮겨 비교한다. 추가·삭제 노드가 같아도 추가 노드의 타입이 바뀌면 다른 구조다. `attachParent`·`rootComponent`·선언 subobject 목록 차이도 구조 차이(재생성)다.
 - PF7d(Make variant): 세션에서 새로 더한 Actor는 지금 무작위 Entity라 다시 spawn 뒤 `Derive(I, X)`로 바뀐다(15.29.20 R4와 같은 문제) — P7-D8의 "파생 Entity 그대로"는 이미 추가 노드로 기록된 노드에만 맞다. 추가 노드에 걸린 인스턴스 값 항목은 V의 추가 노드 값 항목으로 옮긴다(추가 Record와 값 항목의 경계는 상세에서).
 - PF7e(Unpack): Core `ObjectRegistry`에 생성 출처를 바꾸는 API가 없다(출처는 생성 때 `ConstructionContext::SetCreationOrigin`으로만 정한다) — PF7e0으로 Core 보강을 둔다. 그 밖에 인스턴스 Actor를 Level의 Transient `spawnedActors`에서 영속 actors로 옮기고 장부 칸을 푼다(`ReleaseInstanceActor`). UE `ULevelInstanceSubsystem::BreakLevelInstance`(LevelInstanceSubsystem.cpp:1640, `_Impl` :1686, 하위 단계 재귀 :1857)는 Actor를 현재 Level로 복사한다(정체성이 바뀐다 — Rocks는 같은 객체를 옮긴다, 16.32.1절).
-- PF7f(복제 NodeGuid): 다시 매길 범위에 중첩 배치 `instanceGuid`(= 중첩 NodeGuid), `crossReferences` 대상 경로, 자기 `overrides` 주소 `instancePath` 머리, `Derive(N, …)`로 만든 본문 `SoftEntityId` 값을 넣는다.
+- PF7f(복제 NodeGuid): 다시 매길 범위에 중첩 배치 `instanceGuid`(= 중첩 NodeGuid), `crossReferences` 대상 경로, 자기 `overrides` 주소 `instancePath` 머리, `Derive(N, …)`로 만든 본문 `SoftEntityId` 값을 넣는다(16.34절 D2가 주소 대신 Entity 틀 머리를 바꾸도록 고쳤다).
 - PF7c·PF7g0·PF7g: 단계마다 상세를 이 장에 이어 쓴다(500줄 넘으면 나눈다).
 
 ### 16.9 상세 교차검증 반영(개정 2)

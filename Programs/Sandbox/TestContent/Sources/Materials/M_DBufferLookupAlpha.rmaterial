@@ -1,0 +1,181 @@
+// Renderer RS5f2b self-test material (Docs/Design/Renderer 28.7.2): Unlit, opaque, one-sided, emissive = (DBufferTexture(A).a, DBufferTexture(B).a, DBufferTexture(C).a) at ScreenPosition.ViewportUV.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-05f2-00b4-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-05f2-00b4-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-05f2-00b4-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f2-00b4-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f2-00b4-000000000003",
+            "type": "Material.ScreenPosition",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f2-00b4-000000000004",
+            "type": "Material.DecalBufferTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "DecalBufferTextureProperties",
+              "value": {
+                "dBufferTextureId": "A"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f2-00b4-000000000005",
+            "type": "Material.DecalBufferTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "DecalBufferTextureProperties",
+              "value": {
+                "dBufferTextureId": "B"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f2-00b4-000000000006",
+            "type": "Material.DecalBufferTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "DecalBufferTextureProperties",
+              "value": {
+                "dBufferTextureId": "C"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f2-00b4-000000000007",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f2-00b4-000000000008",
+            "type": "Material.Append",
+            "typeVersion": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-05f2-00b4-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b4-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b4-000000000003",
+              "ViewportUV"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b4-000000000004",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b4-000000000003",
+              "ViewportUV"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b4-000000000005",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b4-000000000003",
+              "ViewportUV"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b4-000000000006",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b4-000000000004",
+              "A"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b4-000000000007",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b4-000000000005",
+              "A"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b4-000000000007",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b4-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b4-000000000008",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b4-000000000006",
+              "A"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b4-000000000008",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b4-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b4-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

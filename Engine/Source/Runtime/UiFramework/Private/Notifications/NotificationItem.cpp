@@ -724,6 +724,19 @@ bool NotificationItem::NeedsTicking() const noexcept {
            (useThrobber_ && state_ == NotificationCompletionState::Pending);
 }
 
+void NotificationItem::FinishIntro() noexcept {
+    if (!shown_ || finished_) {
+        return;
+    }
+
+    const double introEnd =
+        math::Max(static_cast<double>(fadeInDuration_),
+                  static_cast<double>(NotificationIntroGlowStart + NotificationIntroGlowDuration));
+    if (introTime_ < introEnd) {
+        Step(introEnd - introTime_);
+    }
+}
+
 void NotificationItem::UpdateTicking() noexcept {
     if (!NeedsTicking()) {
         // 콜백 안에서 자기 타이머를 놓아도 된다(Application AdvanceTimers가 도는 동안 타이머를

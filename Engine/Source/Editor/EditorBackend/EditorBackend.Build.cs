@@ -15,7 +15,8 @@ public sealed class EditorBackend : EngineModuleRules
     // in-memory snapshots that bring deleted actors back (section 17.5).
     // AssetDatabase: asset editing opens documents over the editor package set, tracks package dirty state and saves (section 19.4).
     // LevelAssetsEditor: the World document saves its level packages and returns the level save result (section 19.5).
-    protected override string[] PublicDependencies => ["ObjectRuntime", "World", "AssetDatabase", "LevelAssetsEditor"];
+    // Engine, Gameplay: the Tryout session owns an Engine and a GameInstanceClient (Docs/Design/RocksStrata section 35.4).
+    protected override string[] PublicDependencies => ["ObjectRuntime", "World", "AssetDatabase", "LevelAssetsEditor", "Engine", "Gameplay"];
 
     // LevelAssets: asset documents refuse level packages, which only the World document edits (section 19.4).
     // HostConfig: the asset session finds the engine folder when the host gives none (section 22.3).

@@ -36,9 +36,11 @@ ROCKS_CORE_API Result<bool> Json5SetMember(StringView text, Span<const StringVie
                                            StringView value, String& out,
                                            const Json5EditOptions& options) noexcept;
 
-// text의 path 멤버를 빼서 out에 쓴다. 그 멤버의 쉼표와, 멤버만 있던 줄은 줄째 뺀다. 빼서 비게 된
-// 조상 멤버 객체도 뺀다(맨 위 객체는 남는다). 반환: 뺐는지(없으면 false이고 out은 text와 같다).
-// 오류: text가 JSON5 객체가 아님·path가 빔 InvalidArgument, 할당 실패.
+// text(JSON5 객체 문서 — 공백뿐이면 빈 객체로 본다)의 path 멤버를 빼서 out에 쓴다. 그 멤버의
+// 쉼표와, 멤버만 있던 줄은 줄째 뺀다. 빼서 비게 된 조상 멤버 객체도 뺀다(맨 위 객체는 남는다).
+// 단 그 객체 안이나 그 멤버의 키와 값 사이에 주석이 있으면 빈 객체로 남긴다(주석을 지킨다).
+// 반환: 뺐는지(없으면 false이고 out은 text와 같다). 오류: text가 JSON5 객체가 아님·path가 빔
+// InvalidArgument, 할당 실패.
 ROCKS_CORE_API Result<bool> Json5RemoveMember(StringView text, Span<const StringView> path,
                                               String& out,
                                               const Json5EditOptions& options) noexcept;

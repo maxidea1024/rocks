@@ -8,6 +8,8 @@
 #include <Gameplay/Components/FloatingPawnMovement.generated.h>
 #include <Gameplay/Components/FloatingPawnMovement.h>
 #include <Gameplay/Components/PawnMovementComponent.generated.h>
+#include <Gameplay/Ai/AiController.generated.h>
+#include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/Controller.h>
 #include <Gameplay/GameInstance.generated.h>
@@ -209,16 +211,16 @@ public:
     bool secondTag = false;
 };
 
-// OnTick을 남기는 AI Controller다(Controller 기본은 Tick하지 않는다).
+// Tick을 남기는 AI Controller다(AiController는 Tick한다 — OnControllerTick hook).
 class TickingAi final : public AiController {
     ROCKS_NATIVE_TYPE(TickingAi, AiController, 0x5c09e4b7a18d3f62ull, 0xd2a6f15e0b8c7349ull)
 
 public:
     explicit TickingAi(Allocator& allocator) noexcept : AiController(allocator) {
-        PrimaryTick().tick = true;
     }
 
-    void OnTick(const TickContext&) noexcept override {
+protected:
+    void OnControllerTick(const TickContext&) noexcept override {
         Record("ai");
     }
 };
@@ -656,7 +658,11 @@ TEST(PathFollowingAgent_FallingLandingAndEyeHeight) {
     auto ai = world.SpawnActor<AiController>();
     REQUIRE(ai);
     REQUIRE(Possess(world, ai.Value(), character));
-    // Possess의 Restart가 이동을 멈춘다(StopMovementImmediately → OnUnableToMove).
+    // Possess의 Restart가 이동을 멈춘다(StopMovementImmediately → OnUnableToMove). 그 뒤 AI
+    // Controller의 경로 추종이 이동에 연결되므로 대역을 다시 건다.
+    CHECK(WithNavMovement(world, movement, [&](NavMovementComponent& value) noexcept {
+        value.SetPathFollowingAgent(agent.Value());
+    }));
     AgentCounts counts = CountsOf(world, agent.Value());
     CHECK(counts.unableToMove == 1);
     CHECK(counts.landed == 0);

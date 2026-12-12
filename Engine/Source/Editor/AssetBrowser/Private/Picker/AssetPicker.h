@@ -136,6 +136,8 @@ private:
     EditorAssetSession& session_;
     TypeRegistry* types_;
     const AssetKindRegistry* kinds_;
+    // 마지막으로 다시 지을 때의 종류 등록부 Revision이다.
+    uint64 kindsRevision_ = 0;
     SharedPtr<ui::TextShaper> shaper_;
     AssetBrowserModel model_;
     AssetPickerConfig config_{};

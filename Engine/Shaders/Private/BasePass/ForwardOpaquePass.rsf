@@ -5,10 +5,14 @@
 // Forward+ 직접광(directional + light grid 셀의 local — Lighting/ForwardLighting.rsh)을 emissive에 더한다.
 // 마스크면 늘 clip하고(prepass 없는 프로필 — 21.12절), PDO면 prepass와 같은 깊이를 쓰고 그 깊이의 점에서
 // 조명한다(25.3절 RS2a). 렌더 경로 집합에 ForwardPlus가 있을 때만 컴파일한다(25.2절). decal에 응답하는
-// 머티리얼은 조명 전에 DBuffer를 적용한다(30.5절 RS7d3).
+// 머티리얼은 조명 전에 DBuffer를 적용한다(30.5절 RS7d3). 머티리얼의 DBuffer 조회 노드도 같은 DBuffer를
+// 읽는다(28.7.2절 RS5f2b — scene 공급 가운데 불투명 머티리얼이 닿는 것은 DBuffer 조회와 그 좌표뿐이다,
+// 번역기가 나머지를 막는다).
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
+#define MATERIAL_SUPPLY_SCENE 1
+#define MATERIAL_SUPPLY_DBUFFER 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #include "/Engine/Shared/DecalDefinitions.h"
@@ -32,9 +36,8 @@ void ForwardApplyDBuffer(inout MaterialInputs inputs, inout SurfaceAttributes su
     uint width = 0u;
     uint height = 0u;
     dbufferA.GetDimensions(width, height);
-    const int2 texel = int2(trunc(inputs.svPosition.xy * invBufferSize * float2(width, height)));
-    const DBufferData data = DecodeDBufferData(dbufferA.Load(int3(texel, 0)), dbufferB.Load(int3(texel, 0)),
-                                               dbufferC.Load(int3(texel, 0)));
+    const int3 texel = MaterialPassScenePointTexel(inputs.svPosition.xy * invBufferSize, width, height);
+    const DBufferData data = DecodeDBufferData(dbufferA.Load(texel), dbufferB.Load(texel), dbufferC.Load(texel));
     ApplyDBufferData(data, inputs.pixelNormal, surface.subsurfaceColor, surface.roughness, surface.baseColor,
                      surface.metallic, surface.specular);
 #if MATERIAL_DECAL_RESPONSE_NORMAL

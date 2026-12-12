@@ -592,9 +592,19 @@ struct RuntimeStructFieldOps {
     const void* context = nullptr;
 };
 
-// struct의 옛 버전 Record를 현재 버전으로 올린다(ObjectGraphMigration과 같은 계약 — 전달
-// allocator로 소유 결과를 반환하고, 결과는 정확히 targetVersion이어야 한다).
-using StructMigration = Result<Array<uint8>> (*)(Allocator&, TypeId type, uint32 sourceVersion,
+// struct·클래스의 옛 버전 Record를 현재 버전으로 올린다(RuntimeStructOps::migrate·
+// RuntimeTypeOps::migrate — Docs/Design/Prefab/27-Pf7g0ClassMigrate.ko.md G1·G2).
+//
+// 계약: sourceRecord는 type·sourceVersion Record이고, 결과는 전달 allocator로 만든 type·
+// targetVersion Record다(ObjectGraphMigration과 같다). type은 저장된 Record의 TypeId다 — native
+// 파생 노드면 파생 ID이고 결과 envelope도 그 ID여야 한다. 전역 상태·Registry를 읽지 않는 순수
+// 함수이며 아무 스레드에서나 불린다(graph 1단계는 Validate 스레드). 실패는 그 로드의 실패이고,
+// 로드는 결과를 신뢰하지 않고 envelope·TLV를 다시 검사한다.
+//
+// 사용 예(v1의 옛 필드를 새 ID로 옮기는 클래스 — ROCKS_CLASS(Version = 2)):
+//   static Result<Array<uint8>> Migrate(Allocator& allocator, TypeId type, uint32 from,
+//                                       uint32 to, Span<const uint8> record) noexcept;
+using RecordMigration = Result<Array<uint8>> (*)(Allocator&, TypeId type, uint32 sourceVersion,
                                                  uint32 targetVersion,
                                                  Span<const uint8> sourceRecord) noexcept;
 
@@ -688,7 +698,7 @@ struct RuntimeStructOps {
     void (*construct)(void*, Allocator&) noexcept = nullptr;
     void (*destroy)(void*) noexcept = nullptr;
     void (*trace)(const void*, TraceVisitor&) noexcept = nullptr;
-    StructMigration migrate = nullptr;
+    RecordMigration migrate = nullptr;
     bool requiresWorldOnlyOwner = false;
     ModuleLease module;
     Span<const RuntimeStructFieldOps> fields;
@@ -1289,6 +1299,13 @@ struct RuntimeTypeOps {
     // 칸 수는 기반 이상이다(칸 k의 위치가 사슬 안에서 하나다). 위반은 등록 InvalidArgument
     // (상한은 CapacityExceeded)다.
     uint32 referenceSlotCount = 0;
+    // 이 클래스의 옛 스키마 버전 Record를 올리는 마이그레이션이다(선택 — Docs/Design/Prefab/
+    // 27-Pf7g0ClassMigrate.ko.md G2·G3, 계약은 RecordMigration). 생성 코드는 클래스가 직접 선언한
+    // `static Migrate`를 싣는다. graph 로드는 저장 버전이 낮은 노드에 로드 옵션 migrate를 먼저
+    // 묻고(Unsupported면 다음으로) 이 칸을 쓴다. 조상 배치 타입(ancestorFieldLayout — native
+    // 파생)은 스키마 버전이 조상 것이므로 칸이 비었으면 등록이 기반 레코드의 칸을 물려준다.
+    // 자기 Version을 가진 리플렉션 파생과 손 함수표는 물려받지 않는다.
+    RecordMigration migrate = nullptr;
 };
 
 namespace detail {

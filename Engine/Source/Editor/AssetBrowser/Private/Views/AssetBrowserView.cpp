@@ -416,29 +416,30 @@ Result<void> AssetBrowserView::BuildSources() noexcept {
 
     AssetBrowserView* self = this;
     // 트리에서 고르면 그 폴더로 간다(본체가 고른 것은 다시 가지 않는다).
-    tree.Value()->SetOnSelectionChanged(Delegate<void()>::CreateLambda([self]() noexcept {
-        if (self->syncingFolders_) {
-            return;
-        }
+    tree.Value()->SetOnSelectionChanged(
+        Delegate<void(ui::SelectionCause)>::CreateLambda([self](ui::SelectionCause) noexcept {
+            if (self->syncingFolders_) {
+                return;
+            }
 
-        const Optional<uint64> key = self->folders_->SelectedKey();
-        if (!key) {
-            return;
-        }
+            const Optional<uint64> key = self->folders_->SelectedKey();
+            if (!key) {
+                return;
+            }
 
-        const uint32 folder = *key == AssetBrowserAllViewKey
-                                  ? AssetBrowserNoFolder
-                                  : self->model_.FindFolderByViewKey(*key);
-        if (*key != AssetBrowserAllViewKey && folder == AssetBrowserNoFolder) {
-            Log::Warning(LogAssetBrowser, "The selected folder row {Key} is not in the model",
-                         *key);
-            return;
-        }
+            const uint32 folder = *key == AssetBrowserAllViewKey
+                                      ? AssetBrowserNoFolder
+                                      : self->model_.FindFolderByViewKey(*key);
+            if (*key != AssetBrowserAllViewKey && folder == AssetBrowserNoFolder) {
+                Log::Warning(LogAssetBrowser, "The selected folder row {Key} is not in the model",
+                             *key);
+                return;
+            }
 
-        if (folder != self->CurrentFolder()) {
-            self->Navigate(folder, true);
-        }
-    }));
+            if (folder != self->CurrentFolder()) {
+                self->Navigate(folder, true);
+            }
+        }));
     folders_ = tree.Value();
     splitter_ = splitter.Value();
     return Result<void>::Success();
@@ -593,11 +594,12 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     ui::ListView* views[] = {tiles.Value().Get(), list.Value().Get()};
     for (ui::ListView* view : views) {
         view->SetSelectionMode(ui::ListSelectionMode::Multi);
-        view->SetOnSelectionChanged(Delegate<void()>::CreateLambda([self]() noexcept {
-            if (!self->switchingView_) {
-                self->UpdateFooter();
-            }
-        }));
+        view->SetOnSelectionChanged(
+            Delegate<void(ui::SelectionCause)>::CreateLambda([self](ui::SelectionCause) noexcept {
+                if (!self->switchingView_) {
+                    self->UpdateFooter();
+                }
+            }));
         // 두 번 누르기: 폴더면 그 폴더로 가고, 에셋이면 그 타입의 여는 쪽으로 연다(24.5절 세부 9 —
         // UE ContentBrowser OpenEditorForAsset).
         view->SetOnItemDoubleClicked(
@@ -1175,6 +1177,7 @@ void AssetBrowserView::Rebuild() noexcept {
 }
 
 void AssetBrowserView::RebuildView() noexcept {
+    kindsRevision_ = kinds_ != nullptr ? kinds_->Revision() : 0;
     auto rebuilt = model_.Rebuild(session_, types_, kinds_);
     if (rebuilt) {
         RestorePendingCreate();

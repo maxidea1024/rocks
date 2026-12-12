@@ -21,6 +21,13 @@ namespace rocks::editor {
 
 class ShellAssetEditing;
 
+// Save Content 물음의 단추 번호다(CustomDialog 결과·단추 순서 — self-test도 이 번호로 누른다).
+enum class SaveContentButton : uint8 {
+    Save,
+    DontSave,
+    Cancel
+};
+
 // Save Content 물음의 행 하나다(dirty 에셋 패키지).
 struct SaveContentRow {
     AssetId id{};

@@ -1,5 +1,6 @@
 #include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabBody.h>
+#include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabNestedEdit.h>
 #include <PrefabEditor/PrefabRebase.h>
 #include <PrefabEditor/PrefabUnpack.h>
@@ -21,6 +22,9 @@ inline constexpr uint64 ThirdWorldSalt = 3;
 // PrefabId 중첩 하나를 풀어 본문으로 둔 중간 prefab이다(합성 시험).
 inline constexpr uint64 MidId = 5761;
 inline constexpr const char* MidPath = "/Game/Prefabs/Mid";
+// 풀린 Outer의 복제 사본이다.
+inline constexpr uint64 UnpackedCopyId = 5762;
+inline constexpr const char* UnpackedCopyPath = "/Game/Prefabs/UnpackedCopy";
 // 세션 중첩에 더한 추가 중첩 G다.
 inline constexpr Guid AddedLayer{0x53554e50ull, 1};
 
@@ -248,6 +252,69 @@ TEST(PrefabSessionUnpack_UnpackSaveReopen) {
     REQUIRE(third.Resave(reopened, OuterId));
     CHECK(save.Take(OuterId) == after);
     CHECK(save.Asset(OuterId)->aliases.Size() == LeafNodes);
+}
+
+// 복제(Docs/Design/Prefab/26-Pf7fDuplicate.ko.md 16.34.2절 D5): 세션 다 풀기로 본문 대상 노드
+// 별칭이 생긴 Outer를 복제하면 사본 별칭의 from은 그대로이고 to는 사본 본문 노드다(Actor 노드는
+// PrefabDuplicatedNodeGuid, 선언 subobject는 새 소유자에서 파생). 사본 원형이 옛 주소 [N] ++ 노드를
+// 사본 본문 노드로 푼다.
+TEST(PrefabSessionUnpack_DuplicateRemapsAliases) {
+    SaveScene save("prefab-session-unpack-duplicate");
+    REQUIRE(save.ready);
+    Allocator& allocator = save.scene.env.allocator;
+    ObjectHandle body;
+    REQUIRE(SaveNestedOuter(save, true, body));
+    auto innerSource = save.Archetype(PrefabId);
+    REQUIRE(innerSource);
+    const PrefabArchetype& inner = *innerSource.Value().archetype;
+    REQUIRE(inner.Roots().Size() == 1);
+    const Guid actorNode = inner.NodeInfo()[inner.Roots()[0]].node;
+    const Guid path[] = {FirstInstance};
+    const Span<const Guid> nestedPath(path, 1);
+
+    OpenWorld open(save);
+    REQUIRE(open.ready);
+    World& world = *open.side.world;
+    PrefabEditSession session(allocator);
+    REQUIRE(open.Open(session));
+    const PrefabInstanceId nested = open.NestedOf(session, FirstInstance);
+    const ObjectHandle leaf = open.side.ActorOf(nested);
+    REQUIRE(!leaf.IsNull());
+    const Guid leafEntity = EntityOf(world, leaf);
+    PrefabSessionUnpackResult unpacked(allocator);
+    REQUIRE(UnpackPrefabSessionNested(*open.side.placements, session, nested, unpacked));
+    REQUIRE(open.Resave(session));
+
+    auto copyPath = ParseLogicalPath(allocator, UnpackedCopyPath);
+    REQUIRE(copyPath);
+    REQUIRE(save.scene.set->Duplicate(FixedId(OuterId), copyPath.Value(), FixedId(UnpackedCopyId),
+                                      save.scene.lock));
+    const PrefabAsset* original = save.Asset(OuterId);
+    const PrefabAsset* copy = save.Asset(UnpackedCopyId);
+    REQUIRE(original != nullptr && copy != nullptr);
+    REQUIRE(original->aliases.Size() == LeafNodes);
+    REQUIRE(copy->aliases.Size() == original->aliases.Size());
+    const Guid copiedLeaf = PrefabDuplicatedNodeGuid(FixedId(UnpackedCopyId), leafEntity);
+    for (usize index = 0; index < copy->aliases.Size(); ++index) {
+        const PrefabNodeAlias& made = copy->aliases[index];
+        const PrefabNodeAlias& kept = original->aliases[index];
+        CHECK(made.from.node == kept.from.node);
+        CHECK(SamePrefabInstancePath(made.from.instancePath.View(), kept.from.instancePath.View()));
+        CHECK(made.toPath.IsEmpty());
+        CHECK(BodyHasNode(*copy, made.to));
+        CHECK(!BodyHasNode(*copy, kept.to));
+        if (kept.to == leafEntity) {
+            CHECK(made.to == copiedLeaf);
+        }
+    }
+
+    auto copySource = save.Archetype(UnpackedCopyId);
+    REQUIRE(copySource);
+    const PrefabArchetype& copied = *copySource.Value().archetype;
+    CHECK(ResolvesToBody(copied, nestedPath, actorNode, copiedLeaf));
+    for (uint32 node = 0; node < inner.NodeCount(); ++node) {
+        CHECK(ResolvesToBody(copied, nestedPath, inner.NodeInfo()[node].node));
+    }
 }
 
 // 되돌리기(U15): 풀고 RestorePrefabSessionUnpack하면 같은 Actor가 Nested()의 같은 자리 새 id로

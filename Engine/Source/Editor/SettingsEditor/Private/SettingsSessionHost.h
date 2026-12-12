@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SettingsNotices.h"
+#include "SettingsRestartNotice.h"
 #include "SettingsSession.h"
 #include "SettingsTypes.h"
 
@@ -51,7 +52,7 @@ public:
     void SetShellServices(EditorNotifications* notifications,
                           ShellExtensions* extensions) noexcept {
         notifications_ = notifications;
-        extensions_ = extensions;
+        restart_.SetShellServices(notifications, extensions);
     }
 
     // 세션의 쓰기 알림이다(세션이 없으면 null).
@@ -66,10 +67,12 @@ private:
     // 세션보다 먼저 선언한다(세션이 먼저 부서진다 — Shutdown이 순서를 지킨다).
     UniquePtr<SettingsTypes> types_;
     UniquePtr<SettingsSession> session_;
+    // 재시작 알림은 모듈 수명이다(세션이 내려가도 남는다 — 31장 세부 14 c3). 쓰기 알림보다 먼저
+    // 선언한다(쓰기 알림이 참조한다).
+    SettingsRestartNotice restart_;
     // 세션 대리자를 쥐므로 세션보다 먼저 부서진다(Shutdown이 순서를 지킨다).
     UniquePtr<SettingsNotices> notices_;
     EditorNotifications* notifications_ = nullptr;
-    ShellExtensions* extensions_ = nullptr;
     uint32 users_ = 0;
 };
 

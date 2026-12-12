@@ -277,8 +277,8 @@ Result<SharedPtr<ui::VerticalStack>> ReferenceViewerPanel::BuildColumn(Reference
     ReferenceViewerPanel* self = this;
     tree.Value()->SetOnExpansionChanged(Delegate<void(uint64, bool)>::CreateLambda(
         [self](uint64 key, bool expanded) noexcept { self->OnExpansion(key, expanded); }));
-    tree.Value()->SetOnSelectionChanged(
-        Delegate<void()>::CreateLambda([self, side]() noexcept { self->OnSelection(side); }));
+    tree.Value()->SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
+        [self, side](ui::SelectionCause) noexcept { self->OnSelection(side); }));
     tree.Value()->SetOnItemDoubleClicked(Delegate<void(uint64)>::CreateLambda(
         [self](uint64 key) noexcept { self->Activate(key, false); }));
     sources_[at] = source.Value();
@@ -296,8 +296,10 @@ Result<void> ReferenceViewerPanel::SetRoots(Span<const AssetId> roots) noexcept 
     if (!set) {
         Log::Warning(LogAssetBrowser, "The Reference Viewer could not show the roots ({Error})",
                      ErrorCodeName(set.Error()));
+        return set;
     }
 
+    rootsChanged_.ExecuteIfBound(model_.Roots());
     return set;
 }
 
@@ -461,37 +463,59 @@ void ReferenceViewerPanel::Activate(uint64 key, bool open) noexcept {
         return;
     }
 
-    if (open) {
-        OpenAsset(key);
-    } else {
-        MakeRoot(key);
-    }
-}
-
-void ReferenceViewerPanel::MakeRoot(uint64 key) noexcept {
-    const ReferenceViewerRow row = model_.Row(key);
     if (!IsAssetRow(row)) {
         return;
     }
 
-    const AssetId roots[] = {row.asset};
-    (void)SetRoots(roots);
+    if (open) {
+        OpenAsset(row.asset);
+    } else {
+        MakeRoot(row.asset);
+    }
 }
 
-bool ReferenceViewerPanel::CanOpenAsset(uint64 key) const noexcept {
-    const ReferenceViewerRow row = model_.Row(key);
-    return kinds_ != nullptr && IsAssetRow(row) && kinds_->CanOpen(row.entry->type);
-}
-
-void ReferenceViewerPanel::OpenAsset(uint64 key) noexcept {
-    if (!CanOpenAsset(key)) {
+void ReferenceViewerPanel::MakeRoot(AssetId asset) noexcept {
+    if (!index_.FindById(asset)) {
+        Log::Info(LogAssetBrowser,
+                  "The Reference Viewer cannot show {Asset}: it is no longer in the asset index",
+                  asset);
         return;
     }
 
-    const ReferenceViewerRow row = model_.Row(key);
-    if (auto opened = kinds_->Open(row.entry->type, row.asset); !opened) {
+    const AssetId roots[] = {asset};
+    (void)SetRoots(roots);
+}
+
+bool ReferenceViewerPanel::CanOpenAsset(AssetId asset) const noexcept {
+    if (kinds_ == nullptr) {
+        return false;
+    }
+
+    auto found = index_.FindById(asset);
+    return found && kinds_->CanOpen(found.Value()->type);
+}
+
+void ReferenceViewerPanel::OpenAsset(AssetId asset) noexcept {
+    if (kinds_ == nullptr) {
+        return;
+    }
+
+    auto found = index_.FindById(asset);
+    if (!found) {
+        Log::Info(LogAssetBrowser,
+                  "The Reference Viewer cannot open {Asset}: it is no longer in the asset index",
+                  asset);
+        return;
+    }
+
+    const AssetIndexEntry& entry = *found.Value();
+    if (!kinds_->CanOpen(entry.type)) {
+        return;
+    }
+
+    if (auto opened = kinds_->Open(entry.type, asset); !opened) {
         Log::Warning(LogAssetBrowser, "The Reference Viewer could not open {Asset} ({Error})",
-                     row.entry->path.View(), ErrorCodeName(opened.Error()));
+                     entry.path.View(), ErrorCodeName(opened.Error()));
     }
 }
 
@@ -534,35 +558,38 @@ Result<SharedPtr<ui::Element>> ReferenceViewerPanel::MakeRowMenu() noexcept {
         return Result<SharedPtr<ui::Element>>::Failure(context.Error());
     }
 
+    // 메뉴는 연 때의 에셋 id를 쥔다(행 키는 다시 만들기 뒤 다른 마디일 수 있다).
     ReferenceViewerPanel* self = this;
-    const uint64 key = menuKey_;
-    const bool asset = IsAssetRow(model_.Row(key));
+    const ReferenceViewerRow menuRow = model_.Row(menuKey_);
+    const bool asset = IsAssetRow(menuRow);
+    const AssetId target = asset ? menuRow.asset : AssetId{};
     ui::MenuBuilder menu(context.Value(), rowMenu_.Get());
     menu.BeginSection(Text(ReferenceViewerNameText));
     menu.AddEntry(Text(ReferenceViewerEditText),
                   {.execute = Delegate<void()>::CreateLambda(
-                       [self, key]() noexcept { self->OpenAsset(key); }),
+                       [self, target]() noexcept { self->OpenAsset(target); }),
                    .canExecute = Delegate<bool()>::CreateLambda(
-                       [self, key]() noexcept { return self->CanOpenAsset(key); }),
+                       [self, target]() noexcept { return self->CanOpenAsset(target); }),
                    .icon = ReferenceViewerEditIcon});
     menu.AddEntry(Text(ReferenceViewerBrowseText),
-                  {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
-                       const ReferenceViewerRow row = self->model_.Row(key);
-                       if (auto shown = self->browsing_->ShowAsset(row.asset); !shown) {
+                  {.execute = Delegate<void()>::CreateLambda([self, target]() noexcept {
+                       if (auto shown = self->browsing_->ShowAsset(target); !shown) {
                            Log::Warning(LogAssetBrowser,
                                         "The Reference Viewer could not browse to {Asset} "
                                         "({Error})",
-                                        row.asset, ErrorCodeName(shown.Error()));
+                                        target, ErrorCodeName(shown.Error()));
                        }
                    }),
-                   .canExecute = Delegate<bool()>::CreateLambda(
-                       [self, asset]() noexcept { return asset && self->browsing_ != nullptr; }),
+                   .canExecute = Delegate<bool()>::CreateLambda([self, target]() noexcept {
+                       return self->browsing_ != nullptr && self->index_.FindById(target).IsOk();
+                   }),
                    .icon = ui::icons::BrowseContent});
-    menu.AddEntry(
-        Text(ReferenceViewerMakeRootText),
-        {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept { self->MakeRoot(key); }),
-         .canExecute = Delegate<bool()>::CreateLambda([asset]() noexcept { return asset; }),
-         .toolTip = Text(ReferenceViewerMakeRootToolTipText)});
+    menu.AddEntry(Text(ReferenceViewerMakeRootText),
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [self, target]() noexcept { self->MakeRoot(target); }),
+                   .canExecute = Delegate<bool()>::CreateLambda(
+                       [self, target]() noexcept { return self->index_.FindById(target).IsOk(); }),
+                   .toolTip = Text(ReferenceViewerMakeRootToolTipText)});
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
                  : Result<SharedPtr<ui::Element>>::Failure(panel.Error());

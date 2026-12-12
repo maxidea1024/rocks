@@ -1,0 +1,106 @@
+# AI 런타임 — 1. 범위·모듈·단계·결정
+
+[목차](README.ko.md)
+
+## 1. 범위·모듈·단계·결정
+
+### 1.1 범위
+
+UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../EngineRuntime/39-AiController.ko.md))가 들이지 않은 몫과 `GameplayTasks` 모듈이다.
+
+- **blackboard**: key 종류(`UBlackboardKeyType` 파생), 에셋(`UBlackboardData` — 부모 사슬), 값 저장소(`UBlackboardComponent` — 관찰자·동기 key), key 선택자(`FBlackboardKeySelector`).
+- **behavior tree**: 에셋(`UBehaviorTree`), 노드 기반(`UBTNode`·`UBTCompositeNode`·`UBTTaskNode`·`UBTDecorator`·`UBTService`·`UBTAuxiliaryNode`), template 준비(`UBehaviorTreeManager`), 실행기(`UBehaviorTreeComponent` — 탐색·실행·중단·관찰자 중단·service·하위 트리·동적 하위 트리·일시 정지), AI 메시지(`FAIMessage`), 자원 잠금(`IAIResourceInterface`·`FAIResourceLock`), AiController의 `RunBehaviorTree`·`UseBlackboard`.
+- **표준 노드**: composite 3(`Selector`·`Sequence`·`SimpleParallel`), decorator(Blackboard·CompareBBEntries·ConditionalLoop·ConeCheck·Cooldown·DoesPathExist·ForceSuccess·IsAtLocation·IsBBEntryOfClass·KeepInCone·Loop·LoopUntil·ReachedMoveGoal·SetTagCooldown·TagCooldown·TimeLimit·CheckGameplayTagsOnActor), task(FinishWithResult·MakeNoise·MoveDirectlyToward·MoveTo·PlayAnimation·PlaySound·RotateToFaceBBEntry·RunBehavior·RunBehaviorDynamic·SetKeyValue·SetTagCooldown·Wait·WaitBlackboardTime·GameplayTaskBase), service(DefaultFocus). 값 또는 key(`FValueOrBBKey_*`).
+- **gameplay task**: `UGameplayTask`·`UGameplayTasksComponent`·`IGameplayTaskOwnerInterface`·자원(`UGameplayTaskResource`)·우선순위, AI task(`UAITask`·`UAITask_MoveTo`).
+- **perception**: `UAIPerceptionSystem`, 감각(`UAISense_Sight`·`Hearing`·`Damage`·`Touch`·`Team`·`Prediction`)과 설정(`UAISenseConfig_*`), `UAIPerceptionComponent`, `UAIPerceptionStimuliSourceComponent`, team(`IGenericTeamAgentInterface`·`FGenericTeamId`), AiController의 `LineOfSightTo`·perception 연결.
+- **smart link·회피**: `UNavLinkCustomComponent`(navmesh link `userID` — 내비게이션 ND29가 넘긴 몫), RVO 회피(`UAvoidanceManager` — 캐릭터 이동 35장이 넘긴 `NotifyBumpedPawn` 몫).
+- **확장**(뒤 단계): 스크립트 노드(UE Blueprint 기반 노드 `*_BlueprintBase` — Sparks), EQS(`UEnvQuery`·`UEnvQueryManager`·생성기·시험·문맥), gameplay debugger와 디버그 표시.
+
+범위 밖: behavior tree·blackboard 편집기(그래프 편집 — Rocks Strata), 시각 로그(`FVisualLogger` — CR23 뒤), `UPawnSensingComponent`(5.5 deprecated — EIP 19절), `AGridPathAIController`·`UGridPathFollowingComponent`(Experimental), `UPawnAction`(deprecated), `HotSpots`(UE도 쓰는 곳이 없다), NavLocalGrid(Experimental), crowd 따라가기(`UCrowdFollowingComponent` — CM16), State Tree·utility AI(EIP 19절 "확장" — UE도 별도 plugin).
+
+### 1.2 모듈
+
+| 모듈 | 위치 | 공개 의존 | 내용 |
+|---|---|---|---|
+| `Ai` | `Engine/Source/Runtime/Ai/` | `World`, `Gameplay`, `AssetRuntime`, `GameplayTasks`(AI3부터). private: `EngineAssets`·`ObjectSerialization`·`ReflectionText`(AI1b) | blackboard, behavior tree, 표준 노드, AI task, perception, `AiSystem` |
+| `GameplayTasks` | `Engine/Source/Runtime/GameplayTasks/` | `World` | gameplay task·component·자원(AI3) |
+
+- 이름공간은 `rocks`다(Gameplay·Navigation과 같다). 로그 범주는 `LogBlackboard`·`LogBehaviorTree`·`LogAiPerception`·`LogGameplayTasks`(UE 이름 — AI1a는 `LogBlackboard`만 쓴다)다. 모듈 할당기는 두지 않는다(값·사본은 component와 사본을 만든 쪽 allocator를 쓴다 — 개정 3).
+- `Gameplay`(AiController·BrainComponent·PathFollowingComponent)는 `Ai`를 모른다(ERD122). 그래서 AiController가 blackboard·behavior tree를 부르는 UE 함수(`RunBehaviorTree`·`UseBlackboard`·`ShouldSyncBlackboardWith`)는 둘로 나뉜다: Gameplay에 남는 virtual 자리(타입은 Component 기반 — AID10)와 Ai 모듈의 함수(AI2). UE `AAIController`가 직접 하던 일을 결과가 같게 나눈다.
+- `GameplayTasks`는 UE처럼 AI와 따로다. 능력 체계(CR45 — UE GAS)가 그 위에 선다.
+
+### 1.3 에셋과 World의 경계
+
+- `BlackboardData`·`BehaviorTree`는 `Asset` 파생이고 에셋 객체 Registry에 산다. 에셋 안 참조는 `ObjectRef`다(부모 blackboard, 하위 트리, 노드).
+- World 객체(컴포넌트)는 에셋을 soft 참조로만 가리키고(ERD60), 에셋 객체를 Borrow 범위 밖에서 쥐지 않는다(Object 계약). 그래서 실행기는 에셋에서 만든 **불변 실행 사본**을 쓴다: blackboard는 `BlackboardLayout`(2.3절 — 부모 사슬을 편 key 표), behavior tree는 template(AI2 — UE `UBehaviorTreeManager::LoadTree`도 노드를 복제한 template을 쓴다). 사본은 같은 에셋을 쓰는 component들이 나눈다(`SharedPtr`, 바꾸지 않는다). SoundGraph 프로그램·입력 컨텍스트 모으기와 같은 방식이다.
+- 사본을 만드는 동안만 에셋을 빌린다(Borrow). 사본이 에셋 객체를 가리키지 않으므로 사본은 lease와 수명이 무관하다. soft 참조 필드의 로드는 컴포넌트 에셋 로드([33장](../EngineRuntime/33-ComponentAssetLoad.ko.md))가 하고 준비 통지에서 사본을 만든다(AI1b).
+- 시험·도구는 패키지 없는 Registry에서 코드로 에셋 객체를 만든다(InputActions 선례 — assetId null).
+
+### 1.4 이름 대응
+
+| UE | Rocks |
+|---|---|
+| `UBlackboardKeyType` / `_Bool`·`_Int`·`_Float`·`_Enum`·`_Name`·`_String`·`_Vector`·`_Rotator`·`_Object`·`_Class`·`_Struct` | `BlackboardKeyType`(설정 struct) / `BlackboardKeyKind::Bool`·`Int`·`Float`·`Enum`·`Name`·`String`·`Vector`·`Rotator`·`Object`·`Class`·`Struct` |
+| (UE 없음 — 실행 사본) | `BlackboardLayout`(부모 사슬을 편 key 표) |
+| `FBlackboard::FKey`·`InvalidKey` | `BlackboardKey`(uint16)·`InvalidBlackboardKey` |
+| `FBlackboardEntry`·`UBlackboardData` | `BlackboardEntry`·`BlackboardData` |
+| `UBlackboardComponent` | `BlackboardComponent` |
+| `FBlackboardKeySelector` | `BlackboardKeySelector` |
+| `EBlackboardCompare`·`EBlackboardKeyOperation`·`EBasicKeyOperation`·`EArithmeticKeyOperation`·`ETextKeyOperation` | `BlackboardCompare`·`BlackboardKeyOperation`·`BasicKeyOperation`·`ArithmeticKeyOperation`·`TextKeyOperation` |
+| `EBlackboardNotificationResult` | `BlackboardNotificationResult` |
+| `UAISystem` | `AiSystem`(WorldSubsystem) |
+| `FAISystem::InvalidLocation`·`InvalidRotation` | `AiInvalidLocation`·`AiInvalidRotation` |
+| `UBehaviorTree`·`UBTNode`·`UBTCompositeNode`·`UBTTaskNode`·`UBTDecorator`·`UBTService`·`UBTAuxiliaryNode` | `BehaviorTree`·`BtNode`·`BtCompositeNode`·`BtTaskNode`·`BtDecorator`·`BtService`·`BtAuxiliaryNode` |
+| `UBehaviorTreeComponent`·`UBehaviorTreeManager` | `BehaviorTreeComponent`·`BehaviorTreeManager` |
+| `UBTComposite_Selector` 등 | `BtSelector`·`BtSequence`·`BtSimpleParallel`, `BtDecoratorBlackboard`·…, `BtTaskMoveTo`·…, `BtServiceDefaultFocus`(접두 `Bt` + 종류 이름) |
+| `UGameplayTask`·`UGameplayTasksComponent` | `GameplayTask`·`GameplayTasksComponent` |
+| `UAITask`·`UAITask_MoveTo` | `AiTask`·`AiTaskMoveTo` |
+| `UAIPerceptionSystem`·`UAIPerceptionComponent`·`UAIPerceptionStimuliSourceComponent` | `AiPerceptionSystem`·`AiPerceptionComponent`·`AiPerceptionStimuliSourceComponent`(CD24) |
+| `UAISense_*`·`UAISenseConfig_*` | `AiSense*`·`AiSenseConfig*` |
+| `IGenericTeamAgentInterface`·`FGenericTeamId` | `GenericTeamAgent`·`GenericTeamId` |
+
+### 1.5 단계
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| AI1 | `Ai` 모듈 골격과 blackboard(2장). AI1a: key 종류(Struct 밖), `BlackboardData`, `BlackboardComponent`(값·관찰자·비교·복사·위치·설명), key 선택자, `AiSystem`(동기 key). AI1b(2.11절): Struct key, 기본 blackboard 에셋 로드(soft 참조 — 33장), 패키지 저장·로드 왕복. **AI1a 구현**(개정 3) | CR39 |
+| AI2 | behavior tree 핵심: 에셋, 노드 기반, template 준비(실행 순번·memory 배치), 실행기(탐색·결과·latent task·중단·decorator 관찰자 중단·service·보조 노드 Tick·하위 트리·동적 하위 트리·일시 정지·다시 시작), AI 메시지, 자원 잠금, AiController `RunBehaviorTree`·`UseBlackboard`. AI2a–AI2d로 나눈다(3.1절) | AI1 |
+| AI3 | gameplay task(`GameplayTasks` 모듈)와 AI task(`AiTask`·`AiTaskMoveTo`), AiController 자원 잠금·`MoveTo` task 연결 | AI2 |
+| AI4 | 표준 노드(1.1절 목록)와 값 또는 key | AI2, AI3 |
+| AI5 | perception: 시스템, 감각 6종, 컴포넌트 둘, team, `LineOfSightTo`, AiController 연결 | AI1, 물리 trace(CR16) |
+| AI6 | smart link(`NavLinkCustomComponent`), RVO 회피(`AvoidanceManager`) | NV6, CM13 |
+| AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`) | AI4, Sparks 엔진 연동(EI) |
+| AI8 | EQS(질의 에셋·관리자·생성기·시험·문맥, `BtServiceRunEqs`·`BtTaskRunEqsQuery`) | AI4 |
+| AI9 | gameplay debugger·디버그 표시(`GameplayDebugDrawComponent`·`EqsDrawComponent`), behavior tree 실행 기록 | CR23(렌더 RS13) |
+
+- 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(AI1 = 2장).
+- AI2는 AI2a(에셋·노드·template — 3장), AI2b(실행기 핵심 — 4장), AI2c(관찰자 중단·병렬 — 5장), AI2d(하위 트리·일시 정지·자원 잠금·AiController — 6장)로 나눈다(UE `BehaviorTreeComponent.cpp` 3600줄).
+- EIP 19절의 Rocks 확장(AI LOD 갱신 주기 60/20/5/1Hz 분산, AI worker, decision version)은 UE에 없는 몫이라 AI9 뒤 측정으로 정한다.
+
+### 1.6 결정
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| AID1 | 모듈 `Ai`(UE AIModule)와 `GameplayTasks`(UE GameplayTasks)를 새로 만든다. 이름공간 `rocks` | UE 모듈 경계를 따른다. GAS(CR45)가 GameplayTasks만 쓴다 |
+| AID2 | blackboard·behavior tree 에셋은 `Asset` 파생이다. 실행기는 에셋에서 만든 불변 실행 사본을 나눠 쓴다(1.3절) | ERD60(World → 에셋은 soft 참조), Object 계약(Borrow 밖에서 객체를 쥐지 않는다). UE도 template을 복제해 공유한다 |
+| AID3 | key 종류는 닫힌 집합(`BlackboardKeyKind`)과 설정 struct(`BlackboardKeyType`)다. UE의 key 클래스 파생(사용자 key 종류)·key instance(`bCreateKeyInstance`·`KeyInstances`)는 두지 않는다. 값은 component 값 블록에 제자리 생성·소멸한다(String·Struct 포함) | 사본(`BlackboardLayout`)이 에셋 객체를 가리키지 않아야 한다. 사용자 key 종류는 UE에서도 드물고, 입력 modifier·trigger(InputActions 3.1절)도 같은 방식이다. UE key instance는 FString·FInstancedStruct를 raw memory에 둘 수 없어 생긴 것이다 |
+| AID4 | Object key 값은 World `ObjectHandle`(세대 handle)이다. 기본값은 없다 | UE weak UObject 포인터 대응. World 객체 handle은 에셋에 저장할 수 없다(UE `DefaultValue` 자리) |
+| AID5 | Class key 값은 `TypeId`(리플렉션 클래스)다 | UE `TWeakObjectPtr<UClass>` 대응. 클래스는 Registry 수명이다 |
+| AID6 | 값 쓰기는 `Result<void>`다: 에셋 없음·key 없음 `NotFound`, 종류 다름 `TypeMismatch`, 할당 실패 그 오류. 값 읽기는 UE처럼 실패하면 그 종류의 무효 값이다 | UE는 bool(찾음·종류 맞음)이고 할당 실패가 없다. Rocks는 String·Struct 할당 실패를 숨기지 않는다 |
+| AID7 | `BlackboardKeyNativeEnum`은 두지 않는다 | UE도 `UpdateDeprecatedKey`로 Enum key로 바꾼다(deprecated) |
+| AID8 | key 번호는 `uint16`, 무효는 `0xFFFF`다. key 수 상한은 `0xFFFE` | UE 5.8 기본(`FBlackboard::FKey` 16 bit) |
+| AID9 | 동기 key(`instanceSynced`) 등록표는 `AiSystem`(WorldSubsystem)이 가진다. 동기 key가 없는 blackboard는 `AiSystem` 없이도 동작한다 | UE `UAISystem::BlackboardDataToComponentsMap`. UE는 AISystem이 없으면 초기화를 거부하지만, Rocks 시험·도구 World는 subsystem을 고른다 |
+| AID10 | `AiController::ShouldSyncBlackboardWith`는 Gameplay에 두고 인자를 `const Component&`로 받는다 | Gameplay는 Ai를 모른다(ERD122). 뜻은 UE와 같다 |
+| AID11 | blackboard 에셋의 `SelfActor` key(UE `UpdatePersistentKeys` — 새 에셋·로드 때 자동 추가)는 에셋을 만드는 쪽(편집기 factory·코드)이 `BlackboardData::UpdateSelfKey`로 넣는다. 로드는 key를 더하지 않는다 | 로드 중 에셋을 바꾸면 패키지 내용과 메모리가 달라진다(UE는 그래서 MarkPackageDirty를 미룬다). 만들 때 한 번이 같은 결과다 |
+| AID12 | behavior tree 노드는 에셋 노드(`BtNode` 파생 리플렉션 클래스 — 설정·참조)와 실행 노드(`BtRuntimeNode` 파생 C++ 객체 — 동작)로 나눈다. 에셋 노드의 `CreateRuntimeNode`가 template 만들기 때 실행 노드를 만든다(3.2절) | 실행은 에셋 범위 밖이라 에셋 객체를 부를 수 없다(1.3절). 리플렉션 struct는 virtual을 가질 수 없다(RMC2301). UE도 노드 memory struct를 따로 쓰므로 사용자 형식 수가 같다 |
+| AID13 | template은 요청 트리와 정적 하위 트리를 함께 담은 묶음(`BehaviorTreeTemplateSet`)이다. 하위 트리는 묶음 안 번호로 가리킨다(3.6절) | 정적 하위 트리는 Hard 참조라 함께 로드된다. 번호로 가리키면 하위 트리 순환이 `SharedPtr` 순환이 되지 않는다 |
+| AID14 | composite 자식 연결의 decorator(UE `FBTCompositeChild::Decorators`·`DecoratorOps`)는 자식 노드(`BtCompositeNode`·`BtTaskNode`)에 둔다. 뿌리 노드의 decorator가 UE `RootDecorators`다(3.3·3.4절) | 노드의 부모는 하나라 뜻이 같다. Registry 컨테이너를 struct 배열 안에 겹치지 않는다 |
+| AID15 | node memory 배치는 정렬을 지킨다(정렬·크기 내림차순, offset 정렬 올림). 총 크기는 uint32다(3.7절 7) | UE는 4 byte 올림만 하고 정렬을 보지 않는다(구조체 정렬이 4를 넘으면 어긋난다). UE uint16 상한은 Rocks 할당에 필요 없다 |
+
+### 1.7 개정 이력
+
+- 개정 5(2026-12-12): AI2 나눔(AI2a–AI2d)과 AI2a 설계 — behavior tree 에셋·에셋 노드 클래스·실행 노드·template 묶음·template 만들기·패키지(3장), 결정 AID12(노드 형태)–AID15.
+- 개정 4(2026-12-12): AI1b 설계 — Struct key(2.11.1절), 기본 blackboard 에셋 로드(2.11.2절 — `ComponentBlackboardAssetSlot`), 패키지 왕복(2.11.3절), UE와 다른 점 16–18(2.9절), Ai private 의존.
+- 개정 3(2026-12-12): AI1a 구현 — 동기 등록을 UE처럼 부모 사슬 전체로(2.8절), 동기 초기 복사는 자기 에셋 key만(2.5절), key 선택자 `InitSelection`의 부모 덮어쓰기(2.7절), 중복 key 검사를 사슬 전체로(2.4절), 설명 문자열 세부(2.2절), component API 이름 `Brain()`·시험 함수(2.5절), UE와 다른 점 12–15(2.9절). 모듈 할당기를 두지 않는다.
+- 개정 2(2026-12-12): AI1 구현 전 재설계 — 실행 사본(1.3절, AID2), key 종류를 닫힌 집합과 설정 struct로(AID3), `BlackboardLayout`(2.3절), 노드 실행 형태는 AI2(AID12).
+- 개정 1(2026-12-12): CR31 착수 — 범위, 모듈(`Ai`·`GameplayTasks`), 에셋과 World의 경계, 이름 대응, 단계 AI1–AI9, 결정 AID1–AID11, AI1 blackboard 세부(2장).

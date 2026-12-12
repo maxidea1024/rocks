@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <World/Navigation/NavFilterArea.h>
 
@@ -33,6 +34,20 @@ struct NavQueryFilter {
 
     // areas 배열이 쓸 할당기다(filter를 쥔 객체의 할당기 — 질의는 할당하지 않는다).
     explicit NavQueryFilter(Allocator& allocator) noexcept : areas(allocator) {
+    }
+
+    // source의 값을 복사한다(할당기는 그대로). 오류: OutOfMemory(areas는 빈 채로 남고 flag는
+    // 바뀐다 — 쓰는 쪽은 실패한 사본을 쓰지 않는다). 자기 자신은 아무것도 하지 않는다.
+    // 예: if (!copy.TryCopyFrom(*request.filter)) { ... }
+    Result<void> TryCopyFrom(const NavQueryFilter& source) noexcept {
+        if (&source == this) {
+            return Result<void>::Success();
+        }
+
+        areas.Clear();
+        includeFlags = source.includeFlags;
+        excludeFlags = source.excludeFlags;
+        return areas.TryAppend(source.areas.View());
     }
 
     // area 덮어쓰기다(차례로 적용).

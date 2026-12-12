@@ -86,7 +86,15 @@ Result<void> MenuRegistry::Generate(StringView menu, detail::MenuGenerated& out)
             return pushed;
         }
 
-        current = current->parent.View().IsEmpty() ? nullptr : FindMenu(current->parent.View());
+        const StringView parent = current->parent.View();
+        current = parent.IsEmpty() ? nullptr : FindMenu(parent);
+        if (!parent.IsEmpty() && current == nullptr) {
+            // UE CollectHierarchy와 같다: 없는 부모는 Warning 뒤 사슬을 거기서 끊는다.
+            Log::Warning(LogEditorFramework,
+                         "Menu '{Menu}' names parent '{Parent}' that is not registered; the parent "
+                         "chain stops there",
+                         menu, parent);
+        }
     }
 
     out.name = self->name.View();
@@ -263,10 +271,26 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
             }
 
             if (entry->kind == MenuEntryKind::Command) {
-                if (FindEntryCommands(menu, *entry, context) != nullptr) {
-                    builder.AddCommand(entry->command, entry->action.check, entry->action.icon);
+                // 채우기 문맥의 목록(매핑된 것 먼저 — UE GetActionForCommand)에서 찾고, 없으면
+                // 툴바 빌더 자기 목록이다. 둘 다 없는 id는 툴바 전체를 실패시키므로 그 항목만
+                // 뺀다(25.5절 4).
+                const ui::CommandList* commands = context.FindCommands(entry->command);
+                if (commands == nullptr) {
+                    commands = builder.Commands();
                 }
 
+                if (commands == nullptr ||
+                    commands->Definitions().Find(entry->command) == nullptr) {
+                    Log::Warning(
+                        LogEditorFramework,
+                        "Tool bar '{Menu}' entry '{Name}' names command {Id} that the tool "
+                        "bar command list does not have; the entry is skipped",
+                        menu, entry->name.View(), entry->command);
+                    continue;
+                }
+
+                builder.AddCommand(entry->command, *commands, entry->action.check,
+                                   entry->action.icon);
                 continue;
             }
 
@@ -342,8 +366,9 @@ Result<void> MenuRegistry::Outline(StringView menu, Array<MenuOutlineItem>& out)
     }
 
     for (const detail::MenuGeneratedSection& section : generated.sections) {
-        if (auto pushed = out.TryPushBack(
-                MenuOutlineItem{.kind = MenuOutlineKind::Section, .name = section.name});
+        if (auto pushed = out.TryPushBack(MenuOutlineItem{.kind = MenuOutlineKind::Section,
+                                                          .name = section.name,
+                                                          .heading = section.heading});
             !pushed) {
             return pushed;
         }

@@ -35,6 +35,23 @@ struct ScriptServiceClass {
     bool tickDefaults = false;
 };
 
+class ScriptRuntime;
+
+// runtime 수명의 통지를 받는 시스템 bridge다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절
+// a1-D6 — 에셋 bridge의 표시 회수 등). frameEnd는 World 프레임 끝 단계(스크립트 단계 밖 —
+// ScriptRuntime::NotifyFrameEnd)에서, closed는 CloseSession이 VM session을 닫은 뒤(또는 닫지 않고
+// runtime이 소멸할 때) 한 번 불린다. 둘 다 null일 수 있다(둘 다 null은 안 된다). VM 실행을 열지
+// 않아야 한다. context는 runtime보다 오래 산다.
+//
+// 사용 예:
+//   const ScriptRuntimeListener listener{&bridge, &OnFrameEnd, &OnClosed};
+//   (void)runtime.AddListener(listener);   // 모듈을 더하기 전에
+struct ScriptRuntimeListener {
+    void* context = nullptr;
+    void (*frameEnd)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
+    void (*closed)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
+};
+
 // Sparks 실행의 한 묶음이다(Docs/Design/ScriptRuntime/README.ko.md SR-D2·4절 EI2b·10절 EI2d2): host
 // (ScriptHost), 링크한 모듈들, VM session, 등록한 Sparks 클래스 타입을 가진다. ObjectRegistry
 // 하나에 묶이고 Registry 소유 스레드에서만 쓴다. 편집기 World와 Tryout World는 이 묶음을 공유하지
@@ -110,14 +127,23 @@ public:
     // ScriptHost::AddLanguageEvent와 같다.
     Result<void> RegisterLanguageEvent(const ScriptLanguageEvent& event) noexcept;
 
-    // host 값 종류(InputAction 등)의 생존 질의와 엔진 id 변환(선택 — 스크립트 필드의 엔진 칸이
-    // Guid인 종류, 23장 27.13절 g5-D2)을 둔다(20장 24.5절 c2-D2 — 그 종류의 리터럴 공급자와 함께
-    // 등록한다). 모듈을 더하기 전에 부른다. 실패: 모듈을 이미 더했으면 WrongContext(원인 로그), 그
-    // 밖은 ScriptHost::AddHostValueKind와 같다.
+    // host 값 종류(InputAction 등)의 생존 질의와 선택 연산(엔진 id 변환 — 23장 27.13절 g5-D2,
+    // 유지 자원 해제·로드 조회·타입 표지 — 25장 29.5절 a1-D4)을 둔다(20장 24.5절 c2-D2 — 그 종류의
+    // 리터럴 공급자와 함께 등록한다). 모듈을 더하기 전에 부른다. 실패: 모듈을 이미 더했으면
+    // WrongContext(원인 로그), 그 밖은 ScriptHost::AddHostValueKind와 같다.
     //   (void)runtime.RegisterHostValueKind(ScriptHostValueKind::InputAction, &IsKnownAction,
-    //   bridge, ids);
+    //   bridge, ops);
     Result<void> RegisterHostValueKind(ScriptHostValueKind kind, ScriptHostValueQuery query,
-                                       void* context, ScriptHostValueIds ids = {}) noexcept;
+                                       void* context, ScriptHostValueOps ops = {}) noexcept;
+
+    // 수명 통지 bridge를 더한다(25장 29.5절 a1-D6). 모듈을 더하기 전에 부른다. 실패: 모듈을 이미
+    // 더했으면 WrongContext(원인 로그), 두 함수가 모두 null이면 InvalidArgument, 할당 실패
+    // OutOfMemory.
+    Result<void> AddListener(const ScriptRuntimeListener& listener) noexcept;
+
+    // 프레임 끝을 알린다(ScriptWorldSubsystem의 프레임 끝 단계가 부른다 — 스크립트 단계 밖). 닫힌
+    // runtime이나 수명 진입 안(호출자 버그 — Error 로그)이면 아무것도 하지 않는다.
+    void NotifyFrameEnd() noexcept;
 
     // Tag 리터럴·`Tag.Find`·`TagSet.*`의 태그 사전을 둔다(22절 a-D6 — null이면 없음, 사전은 이
     // runtime보다 오래 산다). 모듈을 더하기 전에는 바꿀 수 있고, 뒤에는 같은 사전만 받는다(링크된
@@ -506,6 +532,10 @@ private:
     // 않는다), 관찰자에 알릴 객체, 관찰자, 진입 깊이, 연 단계 키·수.
     Array<uint64> starts_;
     Array<ObjectHandle> startsDone_;
+    // 수명 통지 bridge(a1-D6)와 closed를 이미 알렸는지다.
+    Array<ScriptRuntimeListener> listeners_;
+    bool listenersClosed_ = false;
+    void NotifyClosed() noexcept;
     StartObserver startObserver_ = nullptr;
     void* startObserverUser_ = nullptr;
     TickStopObserver tickStopObserver_ = nullptr;

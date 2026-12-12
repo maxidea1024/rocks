@@ -680,9 +680,28 @@ public:
     // ---- 로드 요청(SparksRuntime 2.6절 — LC6d5) ----
 
     // host가 로드 요청의 끝을 알린다(언제든 — 실행 중이어도): 그 요청을 기다리는 대기를 끝내고
-    // 결과(value 객체 handle, error 0이면 성공·아니면 `Error` case + 1)를 둔다. 재개는 다음 재개
-    // 단계다(SL 5.4절 순서 5). 기다리는 대기가 없으면 할 일이 없다(host가 WatchLoad로 알린다).
-    void CompleteLoad(uint64 request, uint64 value, uint64 error) noexcept;
+    // 결과(VmLoadOutcome — 버퍼는 대기마다 Retain, host는 자기 참조를 그대로 쥔다)를 둔다. 재개는
+    // 다음 재개 단계다(SL 5.4절 순서 5). 기다리는 대기가 없으면 할 일이 없다(host가 WatchLoad로
+    // 알린다).
+    //   VmLoadOutcome done;
+    //   done.buffer = array; // 또는 done.value = asset, 실패면 done.error = code + 1
+    //   session.CompleteLoad(request, done);
+    void CompleteLoad(uint64 request, const VmLoadOutcome& outcome) noexcept;
+
+    // ---- 값 방문(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절 a1-D5) ----
+
+    // session이 쥔 Ref 값 하나를 받는 함수다. VM을 부르지 않아야 한다.
+    using RefVisitor = void (*)(void* context, uint64 value) noexcept;
+
+    // session이 쥔 모든 Ref 값을 방문한다: instance 필드, 정지 실행 frame의 레지스터, 로드 대기의
+    // 결과, 발행 큐·native 수신함의 인자, 보관한 반환 값(bank를 모르는 slot은 Ref로 본다 —
+    // 보수적), 그리고 그 버퍼 안의 Ref(컨테이너 key·값, struct Ref 구역, Result 값 — 자식 버퍼는
+    // 재귀). 같은 값이 여러 번 올 수 있고 0과 대기 handle(IsVmWaitHandle)은 건너뛴다. host가 표시
+    // 회수(에셋 값의 상주 유지 — EI4-D4)에 쓴다.
+    //   (void)session.VisitRefValues(&MarkAsset, &assets);
+    // 실패: visit이 null이면 InvalidArgument, 실행 중(native 호출 안)이면 WrongContext(실행 조각의
+    // 레지스터는 방문하지 않는다).
+    Result<void> VisitRefValues(RefVisitor visit, void* context) const noexcept;
 
     // ---- hot reload(Docs/Design/SparksReload.ko.md — LC7) ----
 
@@ -870,8 +889,8 @@ private:
         Load   // 로드 요청(publisher = 요청 handle — SparksRuntime 2.6절)
     };
 
-    // 대기 하나다(handle = VmWaitTag | 세대 << 32 | 번호 — 돌려받은 번호의 옛 handle은 무효).
-    // All·Race의 자식은 firstChild·nextSibling 목록이다(인자 순).
+    // 대기 하나다(handle = VmWaitTag | 세대(30비트) << 32 | 번호 — 돌려받은 번호의 옛 handle은
+    // 무효). All·Race의 자식은 firstChild·nextSibling 목록이다(인자 순).
     struct Wait {
         WaitKind kind = WaitKind::NextTick;
         uint8 clock = 0; // 0 Game, 1 UI
@@ -895,15 +914,21 @@ private:
         bool noticed = false;   // Event: host 연결 통지를 냈고 해제 통지 전이다
         bool listening = false; // Event: 발행자 청취 수(listeners_)에 들어 있다
         uint32 child =
-            NoBytecodeIndex;      // Child: 하위 정지 실행 번호(끝났거나 아직 정지 전이면 없음)
-        uint64 loadValue = 0;     // Load: 결과 객체 handle
-        uint64 loadError = 0;     // Load: 0 성공, 아니면 `Error` case + 1
-        bool ownsRequest = false; // Load: 돌려받을 때 요청을 멈춘다(ReleaseHeld)
+            NoBytecodeIndex;  // Child: 하위 정지 실행 번호(끝났거나 아직 정지 전이면 없음)
+        uint64 loadValue = 0; // Load: 결과 객체 handle(Ref 결과)
+        VmBuffer* loadBuffer = nullptr; // Load: 결과 버퍼(Buf 결과 — 참조 하나를 쥔다)
+        uint64 loadError = 0;           // Load: 0 성공, 아니면 `Error` case + 1
+        bool ownsRequest = false;       // Load: 돌려받을 때 요청을 멈춘다(ReleaseHeld)
         bool used = false;
         bool done = false;
         bool cancelled = false;
         bool awaited = false; // AWAIT가 한 번 기다렸다(다시 기다릴 수 없다)
     };
+
+    // 로드 결과를 대기에 둔다(버퍼는 Retain — 이전 버퍼는 놓는다).
+    void StoreLoadOutcome(Wait& wait, const VmLoadOutcome& outcome) noexcept;
+    // 모든 로드 대기의 결과 버퍼를 놓는다(대기 표를 비우기 전).
+    void ReleaseLoadBuffers() noexcept;
 
     // AWAIT(실행 중)이 부른다: 실행 문맥의 frame·레지스터를 옮겨 정지 실행을 만든다.
     VmFaultKind Suspend(uint64 wait, uint32 resultRegister, uint32 resultBank, uint32 resultSlots,

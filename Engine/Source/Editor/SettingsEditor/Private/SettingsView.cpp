@@ -78,6 +78,29 @@ bool SettingsViewSectionIndex(uint64 key, uint32& index) noexcept {
     return true;
 }
 
+// 기본 범주 글이다(31.4 세부 1 — 카탈로그가 정한 이름은 번역한다, struct가 정한 범주는 그대로).
+constexpr TextLiteral SettingsViewEngineCategoryText =
+    Loc("SettingsEditor.Category.Engine", "Engine");
+constexpr TextLiteral SettingsViewGameCategoryText = Loc("SettingsEditor.Category.Game", "Game");
+constexpr TextLiteral SettingsViewGeneralCategoryText =
+    Loc("SettingsEditor.Category.General", "General");
+
+Text SettingsCategoryLabel(StringView category) noexcept {
+    if (category == SettingsCatalog::EngineCategory) {
+        return Text(SettingsViewEngineCategoryText);
+    }
+
+    if (category == SettingsCatalog::GameCategory) {
+        return Text(SettingsViewGameCategoryText);
+    }
+
+    if (category == SettingsCatalog::GeneralCategory) {
+        return Text(SettingsViewGeneralCategoryText);
+    }
+
+    return Text::FromValue(category);
+}
+
 } // namespace
 
 SettingsView::SettingsView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
@@ -136,7 +159,7 @@ Result<void> SettingsView::BuildModel() noexcept {
 
         if (categoryLabels_.IsEmpty() || section.category.View() != category) {
             category = section.category.View();
-            if (!categoryLabels_.TryPushBack(Text::FromValue(category)) ||
+            if (!categoryLabels_.TryPushBack(SettingsCategoryLabel(category)) ||
                 !categoryFirst_.TryPushBack(static_cast<uint32>(categorySections_.Size())) ||
                 !categoryCount_.TryPushBack(0)) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -247,8 +270,8 @@ Result<void> SettingsView::BuildParts() noexcept {
     }
 
     SettingsView* self = this;
-    tree_->SetOnSelectionChanged(
-        Delegate<void()>::CreateLambda([self]() noexcept { self->OnTreeSelection(); }));
+    tree_->SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
+        [self](ui::SelectionCause) noexcept { self->OnTreeSelection(); }));
     return Result<void>::Success();
 }
 

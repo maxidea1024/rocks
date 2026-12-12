@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
+#include <Object/ObjectRefs.h>
 
 namespace rocks::asset_fixture {
 
@@ -31,6 +32,9 @@ public:
 
     ROCKS_PROPERTY(ScriptWritable, ScriptName = "AssetRef") SoftObjectRef<ScriptPack> asset;
     ROCKS_PROPERTY() int32 calls = 0;
+    // 에셋 클래스를 객체 참조로 담는 필드다(Sparks 모듈이 쓰면 링크가 거부한다 — ScriptRuntime
+    // 25장 29.9절 a2b-D1: 에셋 값은 World Registry 객체가 아니다).
+    ROCKS_PROPERTY(ScriptWritable) WeakObjectRef<ScriptPack> held;
 
     // asset의 에셋만 담은 값이다(객체 경로는 싣지 않는다). 부를 때마다 calls가 1 오른다(const가
     // 아니다 — 파괴 지연 대상에서 건너뛰는 0 값 반환을 시험한다).
@@ -56,6 +60,12 @@ public:
     ROCKS_FUNCTION(ScriptCallable)
     bool Holds(const SoftObjectRef<ScriptPack>& value) const noexcept {
         return value.asset == asset.asset && value.objectPath.ByteCount() == 0;
+    }
+
+    // 에셋 클래스를 객체 참조로 받는 함수다(링크 거부 시험 — a2b-D1). pack이 null이 아닌지다.
+    ROCKS_FUNCTION(ScriptCallable)
+    bool Takes(WeakObjectRef<ScriptPack> pack) const noexcept {
+        return !pack.Handle().IsNull();
     }
 
     // Result의 성공 값이 소프트 참조인 함수다(Sparks에 노출하지 않는다 — host 묶기 거부 시험,

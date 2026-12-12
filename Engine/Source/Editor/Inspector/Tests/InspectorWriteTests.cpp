@@ -157,6 +157,50 @@ TEST(InspectorWrite_DragIsOneTransaction) {
     CHECK(speed.CommitDrag(Int32Value(fixture.allocator, 41)).Error() == ErrorCode::WrongContext);
 }
 
+// 확정이 거부되면 원본은 끌기를 시작 값으로 되돌리고 지운다(29장 ST6 리뷰 — 끌기에 갇혀 다른 쓰기가
+// Busy로 남지 않는다). 문서가 닫히면(명령 쪽이 끌기를 취소한 뒤) ForgetDocument는 명령 없이 끌기를
+// 버린다.
+TEST(InspectorWrite_FailedCommitAndClosedDocumentEndDrag) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
+    const FieldHandle speed = source.Handle(source.FindKey(SpeedRow));
+    REQUIRE(speed.IsValid());
+    const int32 start = Speed(fixture, probe);
+
+    REQUIRE(speed.BeginDrag().IsOk());
+    REQUIRE(speed.UpdateDrag(Int32Value(fixture.allocator, start + 7)).IsOk());
+    FieldValue wrong(fixture.allocator);
+    wrong.kind = ValueKind::Float32;
+    wrong.float32 = 1.5f;
+    auto refused = speed.CommitDrag(wrong);
+    REQUIRE(refused.IsOk());
+    CHECK(refused.Value().status == CommandStatus::Rejected);
+    CHECK(!speed.IsDragging());
+    CHECK(source.DragKey() == 0);
+    CHECK(Speed(fixture, probe) == start);
+    CHECK(fixture.History().UndoCount() == 0);
+    // 끌기가 남지 않았으므로 다음 쓰기·끌기가 된다.
+    auto set = speed.Set(Int32Value(fixture.allocator, start + 1));
+    REQUIRE(set.IsOk());
+    CHECK(set.Value().IsSuccess());
+    REQUIRE(speed.BeginDrag().IsOk());
+
+    // 문서 닫기: 명령 쪽이 끌기를 취소하고(시작 값), 원본은 명령 없이 버린다.
+    auto cancelled = fixture.commands.CancelDocumentDrags(fixture.document->Id());
+    REQUIRE(cancelled.IsOk());
+    CHECK(cancelled.Value() == 1);
+    source.ForgetDocument();
+    CHECK(source.DragKey() == 0);
+    CHECK(source.RootCount() == 0);
+    CHECK(Speed(fixture, probe) == start + 1);
+}
+
 TEST(InspectorWrite_RejectsReadOnlyRowsAndReportsConflict) {
     Fixture fixture;
     REQUIRE(fixture.Start());

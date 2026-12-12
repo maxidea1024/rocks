@@ -104,12 +104,19 @@ bool OutlinerView::DocumentSelectionKeys(Array<uint64>& out) const noexcept {
     return true;
 }
 
-void OutlinerView::OnTreeSelectionChanged() noexcept {
+void OutlinerView::OnTreeSelectionChanged(ui::SelectionCause cause) noexcept {
     if (syncingSelection_) {
         return;
     }
 
     UpdateFooter();
+    // 프로그램 선택과 다시 채움 정리(접힌 부모 아래·검색에 빠진 행을 트리 선택에서 뺌)는 사용자가
+    // 고른 것이 아니다 — 문서 선택은 그대로 둔다(UE
+    // SSceneOutliner::OnOutlinerTreeSelectionChanged가 ESelectInfo::Direct를 무시하는 것과 같다).
+    if (cause == ui::SelectionCause::Direct) {
+        return;
+    }
+
     if (document_ == nullptr || !session_.IsOpen()) {
         return;
     }
@@ -125,6 +132,21 @@ void OutlinerView::OnTreeSelectionChanged() noexcept {
         WarnOutlinerCommand(result, "select the actors");
         SyncTreeSelection();
     }
+}
+
+void OutlinerView::SelectOnlyRow(uint64 key) noexcept {
+    if (!tree_) {
+        return;
+    }
+
+    // 비우기·고르기가 알림을 두 번 내므로 표지 안에서 바꾸고 한 번만 보낸다(Undo가 앞 선택으로
+    // 돌아간다).
+    syncingSelection_ = true;
+    tree_->ClearSelection();
+    const Result<void> selected = tree_->SetItemSelection(key, true);
+    syncingSelection_ = false;
+    WarnOutlinerFailure(selected, "select the pressed actor");
+    OnTreeSelectionChanged(ui::SelectionCause::Pointer);
 }
 
 void OutlinerView::SyncTreeSelection() noexcept {
@@ -443,8 +465,7 @@ ui::PointerReply OutlinerView::OnPointerEvent(const ui::PointerEvent& event) noe
         // 누른 행이 선택돼 있지 않으면 그것만 고른다(UE 오른쪽 누름 선택 — 문서 선택도 바뀐다).
         const uint64 key = RowKeyAt(event.position);
         if (key != OutlinerNoItem && !tree_->IsSelected(key)) {
-            tree_->ClearSelection();
-            WarnOutlinerFailure(tree_->SetItemSelection(key, true), "select the pressed actor");
+            SelectOnlyRow(key);
         }
 
         ui::AffineTransform2D inverse;

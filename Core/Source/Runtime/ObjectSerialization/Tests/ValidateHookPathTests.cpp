@@ -679,4 +679,55 @@ TEST(ValidateHookPath_PreparedElementsWriteAfterValidateIsRevalidated) {
     REQUIRE(PathWrite(fixture.objects, fixture.access, start.Value(), low.View(), nine));
     CHECK(ErrorOf(stage.PreparePublish()) == ErrorCode::InvalidArgument);
 }
+
+// 원소 복제(리플렉션 27절)도 hook 규칙이 Insert와 같다: hook struct 원소의 사본은 상자 경유로
+// 검증하고(ranges — 원소마다 r), hook struct 안 배열의 복제가 그 struct를 어기면
+// InvalidArgument(StructValidation)이고 그대로다(outer.list.values는 3개까지). 정적 배열 원소는
+// FixedLength, StructRefArray 원소는 NotCopyable이다.
+TEST(ValidateHookPath_DuplicateElementValidates) {
+    Objects fixture;
+    auto holder = fixture.Make();
+    const ObjectHandle handle = holder.Handle();
+    fixture.With(handle, [](ValidHolder& value) noexcept {
+        ValidRange range;
+        range.low = -2;
+        range.high = 3;
+        REQUIRE(value.ranges.TryPushBack(range));
+    });
+
+    PropertyPathBuffer first = PathOf(fixture, handle, "ranges[0]");
+    CurrentValidateLog().Clear();
+    REQUIRE(PathDuplicateElement(fixture.objects, fixture.access, handle, first.View()));
+    CHECK(CurrentValidateLog().Is("rr"));
+    fixture.With(handle, [](ValidHolder& value) noexcept {
+        REQUIRE(value.ranges.Size() == 2);
+        CHECK(value.ranges[1].low == -2 && value.ranges[1].high == 3);
+    });
+
+    PropertyPathBuffer front = PathOf(fixture, handle, "outer.list.values[0]");
+    for (int32 index = 0; index < 3; ++index) {
+        FieldValue input = Int32Value(fixture.system, index);
+        REQUIRE(PathInsertElement(fixture.objects, fixture.access, handle, front.View(), &input));
+    }
+
+    PropertyPathFailure failure;
+    CHECK(ErrorOf(PathDuplicateElement(fixture.objects, fixture.access, handle, front.View(),
+                                       &failure)) == ErrorCode::InvalidArgument);
+    CHECK(failure.reason == PropertyPathError::StructValidation);
+
+    PropertyPathBuffer fixedFirst = PathOf(fixture, handle, "fixed[0]");
+    CHECK(ErrorOf(PathDuplicateElement(fixture.objects, fixture.access, handle, fixedFirst.View(),
+                                       &failure)) == ErrorCode::Unsupported);
+    CHECK(failure.reason == PropertyPathError::FixedLength);
+
+    PropertyPathBuffer element = PathOf(fixture, handle, "elements[0]");
+    REQUIRE(PathInsertElement(fixture.objects, fixture.access, handle, element.View(), nullptr));
+    CHECK(ErrorOf(PathDuplicateElement(fixture.objects, fixture.access, handle, element.View(),
+                                       &failure)) == ErrorCode::Unsupported);
+    CHECK(failure.reason == PropertyPathError::NotCopyable);
+    fixture.With(handle, [](ValidHolder& value) noexcept {
+        CHECK(value.outer.list.values.Size() == 3 && value.elements.Size() == 1);
+    });
+}
+
 } // namespace validate_hook_path_tests_file

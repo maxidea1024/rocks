@@ -1,0 +1,233 @@
+# ScriptRuntime 설계 — EI4 에셋·생성
+
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204)
+
+[연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
+
+- EI5g4b `Class<T>.Create()`(23장 27.9절 g4b-D1 — 소유·수명 규칙을 `World.Spawn`과 함께 정한다).
+- EI5g4c2 값으로 고른 클래스의 `World.Spawn`(27.9절 g4c-D1).
+- 비 Optional `Soft<T>` 필드와 그 기본값 `Asset(...)` 리터럴(17장 21절 — 07장 f8a).
+- `Asset`·`Row` 컴파일 사전(24장 28절 h-D5 — 같은 사전 파일의 새 절).
+- EI5c4b 문맥 `Input`·입력 context 유지 자원(20장 24.11절 c4-D3 — 유지 자원 host와 `Asset(...)`이 먼저다).
+- EI5f 오디오(23장 27.1절 — `SoundAsset` 하드 참조 값이 먼저다).
+
+### 29.1 지금 상태(2026-12-12 코드 확인)
+
+- **컴파일러·VM(LC6d5 — SparksRuntime 2.6절):**
+  - `X.Load()`는 VM 언어 함수 `Soft.Load`(`zs2>x`)다. VM이 `VmHost::StartLoad(assetLo, assetHi)`로 요청 handle(`LoadRequest<T>` — Ref, 유지 자원)을 받는다.
+  - `await req`는 `WatchLoad`로 요청 대기를 만든다. host가 `VmSession::CompleteLoad(request, value, error)`로 끝내면 다음 가변 재개 단계에 `Result<T>`를 쓴다. 요청 handle의 관심 반환은 `ReleaseHeld`다.
+  - 결과 `T`의 값은 "0이 아닌 객체 handle"(Ref 1 slot)이고, host가 정하는 약속이다.
+  - `StartLoad`는 asset id만 받는다. `T`(기대 타입)는 host에 가지 않는다.
+  - `Assets.LoadAll<T>`·`Assets.Find<T>`·`LoadRequest.Progress`·`Class.Create`는 host가 묶는 언어 함수(`VmLibrary::Deferred`)이고 지금은 묶이지 않는다(링크 거부).
+  - `World.Spawn`은 prelude에 없다. schema 함수(`effects`의 `spawn` — SL 3.13절)로 노출할 자리다.
+- **host(ScriptRuntime):**
+  - `StartLoad`는 0(계약 위반), `WatchLoad`는 `NotRequest`, `ReleaseHeld`는 아무것도 하지 않는다(`ScriptHost.cpp`).
+  - host 값(`ScriptHostValueKind` — InputAction·CVar)은 상위 bit 표지·종류·번호로 된 Ref 값이다. 살아 있음은 종류별 조회 함수가 답한다(`RegisterHostValueKind`).
+  - `Soft<T>` 값은 Scalar 2 slot `[AssetLo, AssetHi]`(`?`면 앞에 있음 표지)다. 엔진 `SoftObjectReference` 필드·인자·반환과 오간다(EI2f3·EI2g). 노출 Soft의 대상은 `rocks::Asset` 파생 ScriptType이다(시험 `asset_fixture::ScriptPack`).
+- **엔진:**
+  - SE-A1 있음: `AssetManager`의 `RequestAsset`·`OnReady`(Game lane callback — `Pump` 안)·`LoadTicket`·`AssetLease`·`DuplicateLease`·`AcquireResidentLease`·`ReadyMask`·`CancelToken`. `AssetRequest::expectedType`이 다르면 `TypeMismatch`다. 에셋 객체는 World와 다른 Registry(`AssetManager::Registry()`)에 있고 `With(lease, fn)` 안에서 읽는다.
+  - 경로 조회 `AssetLoader::FindByPath(path)`가 있다(`Assets.Find`·런타임 `Asset(...)`의 바탕).
+  - SE-A3 있음: Prefab 런타임 생성 `SpawnPrefab(PrefabWorld&, const AssetLease&, params)`·`SpawnPrefabBatch`(Prefab PF3 이후 — `Prefab/PrefabSpawn.h`). 클래스 생성은 `World::SpawnActorDeferred(TypeId, params)`다.
+  - SE-A2 일부: 클래스 기본값 레코드는 있으나 레코드의 객체 참조는 null만 받는다(참조 의존 수집 없음).
+  - SE-A5 없음: `DataAsset`·데이터 테이블 타입이 코드에 없다.
+  - SE-W7 없음: 스트리밍 셀·`SoftEntityId` 런타임 해석·data layer가 World 공개 헤더에 없다(`SoftEntityId`는 편집기 Prefab·레벨 편집에만 있다).
+
+### 29.2 하위 단계(EI4-D1)
+
+| 하위 단계 | 내용 | 엔진 쪽 선행 |
+|---|---|---|
+| EI4a | 로드: 에셋 값(host 값 `Asset`)과 상주 유지(EI4-D3·D4), `Soft.Load`의 host 구현(`StartLoad`·`WatchLoad`·완료·관심 반환), 기대 타입 검사(EI4-D5), `Assets.LoadAll`·`LoadRequest.Progress`, `Assets.Find`·`Soft<T>`의 런타임 `Asset(...)`, instance당 진행 중 로드 상한(admission) | SE-A1(있음) |
+| EI4b | 생성: `World.Spawn(prefab, at)`(상주 prefab — 에셋 값), 값으로 고른 클래스의 `World.Spawn`(g4c2), `Class.Create`의 소유·수명(g4b), Spawn 안 Awake·Enable의 VM 중첩 진입(EI3 11장 14절에서 넘긴 결정), Spawn 상한(SL 8.4절 — 조각 1,024·단계 8,192) | SE-A3(있음) |
+| EI4c | 하드 참조: Sparks 필드의 에셋 타입 `T`(instance가 lease를 쥔다), 비 Optional `Soft<T>`와 `Asset(...)` 기본값, 클래스 기본값 레코드의 참조 의존 수집, `Asset` 컴파일 사전(사전 파일의 `assets` 절) | SE-A2(엔진 쪽 보강을 이 단계에서 한다) |
+| EI4d | 데이터 에셋·테이블: `DataAsset` 멤버 읽기, `Row<T>`·`@tableRow`, `Row` 컴파일 사전 | SE-A5(없음 — 엔진 설계 대기) |
+| EI4e | 스트리밍: `Teleport` prefetch, 다른 셀 Actor 참조(SoftEntityId 해석), data layer(full) | SE-W7(없음 — 엔진 설계 대기) |
+
+- 순서: EI4a → EI4b → EI4c. EI4c가 끝나면 EI5c4b와 EI5f(오디오 세션의 AU3b가 있으면)를 한다. EI4d·EI4e는 엔진 쪽 선행이 생길 때까지 미룬다.
+- 하위 단계마다 상세(절)를 먼저 쓰고 구현한다. 이 계획의 결정은 상세에서 구체화한다.
+
+### 29.3 결정
+
+- **EI4-D2 bridge 모듈:** 에셋 로드는 새 모듈 `ScriptAssets`(ScriptRuntime·AssetRuntime 의존)에 둔다. EI3 11장 14절의 기능 bridge 방침(다른 모듈 의존을 더하는 bridge는 `Script<기능>` 모듈)을 따른다. ScriptRuntime은 AssetRuntime을 모른다: ScriptHost에 로드 공급자 자리(함수 묶음 등록 — host 값 종류 등록과 같은 모양)를 두고 `ScriptAssets`가 채운다. 생성(EI4b)의 모듈은 EI4b 상세에서 정한다(World·Prefab 의존).
+- **EI4-D3 에셋 값은 host 값이다:** 로드 결과 `T`(에셋 객체)는 World Registry의 handle이 아니다(에셋 객체는 AssetManager Registry에 있다 — 같은 handle 공간에 섞으면 `IsAlive`·관찰 규칙이 다른 Registry를 가리킨다). 그래서 새 host 값 종류 `Asset`으로 둔다.
+  - 번호는 `ScriptAssets`의 에셋 표 칸(칸 번호와 세대)이다. 칸은 lease 하나를 쥐고, 같은 AssetId는 칸 하나다(같은 에셋의 값이 `==`로 같다).
+  - 살아 있음은 칸이 그 세대로 쥐고 있는지다(회수된 칸의 낡은 값은 죽은 값 — 관찰은 다른 host 값과 같다).
+- **EI4-D4 상주 유지는 표시 회수다:** SL 7.2절의 "보관하는 동안 상주를 유지한다"를 VM 값의 도달 여부로 정한다. VM Ref 값은 참조 계수 없이 복사되므로(레지스터·필드·컨테이너·대기 항목), 칸을 언제 놓을지는 VM 상태를 훑어야 안다.
+  - VM은 session의 모든 Ref 값(instance 필드, 버퍼 안 원소·멤버, 정지 실행의 frame, 대기 항목, 발행 큐 인자)을 host 값 표지로 걸러 방문하는 진입을 준다(`VmSession`의 방문 함수 — 실행 밖에서만).
+  - `ScriptAssets`는 프레임 끝(스크립트 단계 밖)에 정해진 간격으로 표시 → 표시 없는 칸의 lease 해제를 한다(간격은 이름 있는 상수, 회수 지연은 그 간격까지). `CloseSession`·World 해제는 모든 칸을 놓는다.
+  - 대안 1(instance별 고정 — 값을 얻은 instance가 Detach될 때 놓기)은 값이 VM 안에서 다른 instance로 옮겨 가면(Sparks 필드 쓰기는 host를 거치지 않는다) 옮겨 간 쪽이 죽은 값을 본다. 대안 2(session 끝까지 유지)는 미리 보기처럼 많이 읽고 버리는 쓰임에서 상주가 쌓인다. 대안 3(참조 계수)은 VM의 모든 Ref 복사 자리를 바꿔야 한다. 표시 회수는 UE의 UObject GC(주기 수집)와 같은 모양이다.
+- **EI4-D5 로드 결과의 타입 검사:** `Soft<T>`의 `T`는 로드 때 검사한다(SL 7.4절 `LoadFailed`에 검증 실패가 든다 — 06장 f3 "로드 결과의 타입 검사는 EI4 `Soft.Load`가 한다"). VM `StartLoad`가 기대 타입을 받도록 VM·컴파일러 계약을 넓힌다(모양은 EI4a 상세). 엔진 `AssetRequest::expectedType`의 `TypeMismatch`를 `LoadFailed`로 돌려준다. 쓰는 자리에서 검사하는 안(native 인자 변환 때 IsA)은 잘못된 에셋을 받은 실행이 엉뚱한 자리에서 fault로 끝나 원인을 찾기 어렵다.
+- **EI4-D6 완료 전달:** 요청은 `AssetManager::RequestAsset` + `OnReady(Game lane)`다. callback(Pump 안 — VM 실행 밖)이 결과를 에셋 표 칸에 담고 `CompleteLoad`를 부른다. 요청 handle의 관심 반환(`ReleaseHeld`)은 ticket을 놓는다(같은 에셋의 다른 요청은 그대로다 — AssetManager가 합친다).
+- **EI4-D7 에셋 멤버 읽기는 EI4d로:** 에셋 값의 필드·함수는 에셋 Registry 접근(`With`)이 필요하고 쓰임이 데이터 에셋(SE-A5)이다. EI4a의 에셋 값은 넘기기(native 인자·`World.Spawn`)·비교·보관만 한다.
+
+### 29.4 시험 방침
+
+- 쿠킹 장면은 AssetTestFixtures(`ScriptSoftAssets.h` 등)를 넓혀 쓴다. 로드 순서·완료 시점은 시험이 Pump·IO gate로 정한다(시간·경쟁에 기대지 않는다).
+- 하위 단계마다 양성·음성과 누수 0(VM ledger·에셋 표 칸·lease·ticket)을 본다. 할당 실패 전수는 host 경로마다 둔다.
+
+### 29.5 EI4a 상세(개정 192)
+
+- **나눔(a-D1):**
+
+  | 조각 | 내용 |
+  |---|---|
+  | EI4a1 | 에셋 값·요청 handle(host 값 종류 둘), 표시 회수(VM 방문 진입), `Soft.Load`의 host 구현(기대 타입 검사·완료·관심 반환·오류 대응), 모듈 `ScriptAssets` |
+  | EI4a2 | 에셋 타입 Sparks 필드·컨테이너 원소·struct 멤버(`T?`·`Array<T>` 등 — 엔진 칸 `SoftObjectReference`), 엔진 함수 인자·반환의 에셋 값 |
+  | EI4a3 | `Assets.LoadAll`·`LoadRequest.Progress`(VM 결과 자리 Buf), instance당 진행 중 로드 상한(SL 2.6절 32 — admission 지연), `Assets.Find`·`Soft<T>`의 런타임 `Asset(...)`(경로 조회) |
+
+- **a1-D2 `Soft.Load`는 host 언어 함수다:** 기대 타입(EI4-D5)을 host에 넘기는 길로, 컴파일러가 `X.Load()` 호출에 수신자 `Soft<T>`의 `T`를 타입 인자로 싣는다(참조 이름 `Soft.Load<T>` — `Assets.LoadAll<T>`와 같은 모양). host는 `ScriptLanguageBind`의 `typeArgument`로 `T`의 TypeId를 받는다.
+  - VM: `Soft.Load`를 VM 함수 표에서 빼고 `VmLibrary::Deferred`에 넣는다. `VmHost::StartLoad`와 `VmLibrary::StartLoad`를 지운다. `WatchLoad`·`CompleteLoad`·`LoadRequest.IsDone`·`AWAIT`의 요청 대기는 그대로다.
+  - 가짜 host(SparksTestHost): 언어 함수 `Soft.Load` 호출이 지금의 `StartLoad`와 같은 요청 객체와 기록(`  host load <lo>:<hi> -> #n`)을 만든다(`.run` golden은 바뀌지 않는다).
+  - 대안(`StartLoad`에 타입 인자를 더하기)은 VM이 타입 참조를 따로 묶어야 하고, 같은 일을 하는 host 언어 함수 경로가 이미 있다.
+- **a1-D3 host 값 종류 `Asset`·`LoadRequest`:** 번호는 `세대 << 24 | 칸`(칸 < 2^24, 세대는 24비트이고 0을 건너뛴다)이다. 칸 수·세대 폭은 이름 있는 상수다. 같은 AssetId는 에셋 표 칸 하나다(a-D3 — 같은 에셋의 값은 같은 bit).
+- **a1-D4 host 값 종류 연산을 넓힌다:** `ScriptHostValueIds`를 `ScriptHostValueOps`로 바꾸고 연산을 더한다(하위 호환 없음).
+  - `toId`·`fromId`(지금 그대로 — 엔진 Guid 칸).
+  - `release(context, index)`: 유지 자원 host 값의 해제다(`VmHost::ReleaseHeld` 계약 — 사용자 코드 없음·할당 없음·실패 없음, 이미 놓은 번호도 받는다).
+  - `watchLoad(context, index, take, value, error)`: 로드 요청 조회다(`VmHost::WatchLoad` 계약).
+  - `claimsType(context, TypeId)`: 그 대상 타입의 값을 이 종류가 맡는지다(a1-D8 — `Asset` 종류는 `rocks::Asset` 파생).
+  - `ScriptHost::ReleaseHeld`·`WatchLoad`는 handle의 host 값 종류로 연산을 고른다. host 값이 아니거나 연산이 없으면 지금처럼 무동작·`NotRequest`다.
+- **a1-D5 VM 방문 진입:** `VmSession::VisitRefValues(visitor)`는 session이 쥔 모든 Ref 값을 방문한다(실행 중이면 `WrongContext` — 실행 조각의 레지스터는 방문하지 않으므로 실행 밖에서만 완전하다).
+  - 방문 대상: instance 필드, 정지 실행 frame의 Ref 레지스터, 대기 항목이 쥔 값(`AWAIT.OWN`), 발행 큐·native 수신함의 인자, 보관한 반환 값, reload staging·은퇴 instance의 값.
+  - 버퍼 안: 컨테이너의 Ref bank key·값, struct의 Ref 구역, Result의 Ref 값, 자식 버퍼(재귀). Text 버퍼의 host 값은 Ref가 아니라 방문하지 않는다.
+  - 같은 값이 여러 번 올 수 있고 0은 건너뛴다. 방문 함수는 VM을 부르지 않는다.
+- **a1-D6 runtime 수명 통지:** `ScriptRuntimeListener{context, frameEnd, closed}`를 `ScriptRuntime::AddListener`로 더한다(모듈 전 — 다른 등록과 같다. 이름은 기존 `StartObserver`와 겹치지 않게 Listener).
+  - `frameEnd`: `ScriptWorldSubsystem`의 프레임 끝 단계(`EngineStage::ScriptFrameEnd`)가 `ScriptRuntime::NotifyFrameEnd()`로 부른다(스크립트 단계 밖).
+  - `closed`: `ScriptRuntime::CloseSession`이 VM session을 닫은 뒤 부른다(VM이 쥔 값이 없다).
+- **a1-D7 `ScriptAssets` 모듈:** `ScriptAssetBridge(AssetManager*)`와 session 확장(ScriptInput과 같은 모양 — `Extension()`·`Install`). install은 host 값 종류 둘, 언어 함수 `Soft.Load`, 관찰자를 등록한다.
+  - bind: 서술자가 `zs2>x`이고 타입 인자가 `rocks::Asset` 파생 등록 타입이어야 한다(아니면 거부 — 영어 사유). AssetManager가 없으면 `WrongContext`다.
+  - call: 요청 표 칸을 만들고 `RequestAsset(expectedType = T)` + `OnReady(Game)`을 건 뒤 요청 handle을 돌려준다. `RequestAsset`이 실패하면 이미 끝난 요청이다(`NotFound`는 `NotFound`, 나머지는 `LoadFailed` — SL 7.4절). 요청 표 칸 할당 실패는 `call.Fail(OutOfMemory)`다.
+  - 완료(callback — Pump 안, VM 실행 밖): 성공이면 에셋 표 칸(같은 AssetId면 그 칸, 새 lease는 놓는다)의 값을 결과로 둔다. 실패면 오류 코드(`NotFound`·그 밖 `LoadFailed`)를 두고 에셋 id·엔진 오류를 Warning으로 남긴다(조용한 대체 금지). 그 뒤 `VmSession::CompleteLoad`를 부른다(기다리는 대기가 없으면 VM이 할 일이 없다 — 다음 `WatchLoad`가 결과를 본다).
+  - `release`(요청): ticket을 놓고(진행 중이면 관심 반환 — 같은 에셋의 다른 요청은 그대로) 칸을 비운다. 결과 에셋 칸은 표시 회수가 놓는다.
+  - 표시 회수 `Collect()`: 표시(VM 방문 + 살아 있는 요청의 결과) → 표시 없는 에셋 칸의 lease를 놓고 세대를 올린다. `frameEnd`가 `ScriptAssetCollectInterval`(60 프레임)마다 부르고, `closed`는 모든 칸과 요청을 놓는다. 공개 `Collect()`는 시험·메모리 압박용이다. 조회 `AssetCount()`·`RequestCount()`.
+  - 수명: AssetManager와 bridge는 session보다 오래 산다. 게임 스레드 전용이다.
+- **a1-D9 VM 대기 handle 표지(개정 193):** 지금까지 `VmWaitTag`가 비트 63이라 host 값(비트 63 — c2-D1)과 겹쳤다(VM이 로드 요청 host 값을 대기 handle로 보고 `AWAIT`가 ContractViolation). 대기 handle을 위 두 비트 01(비트 62만, `IsVmWaitHandle`)로 바꾸고 세대는 30비트로 줄인다. 객체 handle(칸 < 2^29)은 두 비트를 쓰지 않는다. `VisitRefValues`도 이 판정으로 대기 handle만 건너뛴다(host 값은 방문한다).
+- **a1-D8 에셋 타입 Sparks 필드는 EI4a2까지 거부한다:** Sparks 클래스 필드·컨테이너 원소·struct 멤버의 대상 타입을 어떤 host 값 종류가 맡으면(`claimsType`) 등록은 Unsupported이고 문구에 EI4a2를 싣는다. 지금 그런 필드는 약한 객체 참조로 등록되어, 에셋 값을 담으면 엔진 쪽 읽기가 틀린다.
+- **EI4a1 시험:**
+  - 컴파일러: `X.Load()`의 IR·bytecode 덤프에 타입 인자(`Soft.Load<T>`), `Soft<T>?` 수신자.
+  - VM: `VisitRefValues` — 필드·정지 frame·대기·발행 큐·버퍼 안(Array·Map key·값·struct·Result·중첩)의 값을 모두 방문, 실행 중 `WrongContext`.
+  - `ScriptAssets`(쿠킹 장면 — AssetTestFixtures): 로드 성공(`try await X.Load()` → 값 `==`·같은 에셋 두 번 로드의 같은 값), 없는 에셋 `NotFound`, 타입이 다른 에셋 `LoadFailed`와 Warning, 결과를 꺼내기 전 요청 해제(블록 끝·취소)의 ticket 반환, 표시 회수(지역이 끝나면 다음 `Collect`에서 칸·lease 해제, 필드·배열·정지 frame에 남으면 유지), `closed`의 전부 해제, bind 거부(서술자·타입 인자·AssetManager 없음), 에셋 타입 필드 등록 거부, 할당 실패 전수.
+
+### 29.6 EI4a1 구현(개정 193)
+
+- **VM:** `VmSession::VisitRefValues`(`VmSessionVisit.cpp`) — instance 필드·버퍼, 살아 있는 정지 실행의 레지스터·버퍼, 로드 대기의 결과, 발행 큐·native 수신함의 인자, 보관한 반환 값(보수적)을 방문한다. reload의 임시 저장소(`$init` 동안만 있다)는 실행 중이라 방문 대상이 아니고, 은퇴 revision의 instance는 instance 표에 그대로 있어 같이 방문한다. a1-D9 대기 handle 표지. `Soft.Load`는 `VmLibrary::Deferred`이고 `VmHost::StartLoad`는 없다.
+- **컴파일러:** `X.Load()`(수신자 `Soft<T>`·`Soft<T>?`)에 `T`를 타입 인자로 싣는다(`IrCalls.cpp` — 참조 이름 `Soft.Load<T>`). host bind는 타입 인자가 붙은 이름을 받는다(앞부분으로 맞춘다).
+- **가짜 host:** 언어 함수 `Soft.Load`가 지금의 요청 객체·기록을 만든다. `.run` 지시 `refs`(VisitRefValues가 본 값 — 중복 없이 정렬)와 적합성 사례 `Run/Visit`.
+- **ScriptRuntime:** `ScriptHostValueOps`(release·watchLoad·claimsType), `HostValueKindOfType`, `ScriptRuntimeListener`·`AddListener`·`NotifyFrameEnd`(ScriptWorld 프레임 끝 단계가 부른다), `CloseSession`·소멸의 `closed`, a1-D8 필드 거부(문구 `EI4a2`).
+- **ScriptAssets 모듈:** `ScriptAssetBridge` — 에셋 표(같은 AssetId 칸 하나, 세대 24비트)·요청 표, `Soft.Load` bind(서술자 `zs2>x`, 타입 인자는 host registry의 `rocks::Asset` 파생 클래스 — bind 값은 기대 타입 표 번호), 요청(`RequestAsset` 실패는 끝난 요청 — Warning), 완료 callback(Pump 안 → `CompleteLoad`), 요청 해제의 티켓 놓기, `Collect`(방문 + 살아 있는 요청 결과로 표시), 프레임 끝 60번마다 회수, `closed`의 전부 해제. callback은 공유 link로 bridge에 닿는다(bridge가 먼저 소멸해도 늦은 취소 통지가 안전하다).
+- **시험에서 정한 것:**
+  - 에셋 값은 Sparks `==`로 비교할 수 없다(컴파일러 규칙 — 에셋 타입은 같음 비교가 없다). 같은 에셋의 같은 값은 에셋 표 칸 수로 본다. 에셋 값 같음 비교가 필요하면 SL 개정으로 따로 정한다(EI4a2 필드와 함께 본다).
+  - 로드 대기는 `on Start()`(준비 대기)와 이벤트 handler·async 함수에서 된다(`on Tick()`은 기다릴 수 없다). 시험은 Start에서 로드한다.
+  - 할당 실패 전수는 하지 않는다: bridge는 모듈 소유 할당자를 쓴다(공개 API에 할당자 인자 없음 — ScriptInput과 같다). 실패 경로(요청 칸·callback·에셋 표 칸)는 `OutOfMemory`·`LoadFailed`로 돌려준다.
+- **시험:** SparksVm `WaitHandleSpace`, 적합성 `Run/Visit`(refs), ScriptAssets 9개(유지 중 회수가 남김·놓은 뒤 회수, 같은 에셋 같은 칸, NotFound·LoadFailed와 Warning, 진행 중 요청 해제의 티켓 반환, 프레임 끝 회수, 닫힘의 전부 해제, AssetManager 없음·에셋이 아닌 타입 인자 bind 거부, 에셋 타입 필드 거부).
+
+### 29.7 EI4a2 상세(개정 194)
+
+- **a2-D1 나눔:** EI4a2a는 에셋 타입 Sparks 필드·원소·멤버(엔진 칸), EI4a2b는 엔진 함수 인자·반환의 에셋 값(native 호출 경계 — 엔진 객체 참조 인자·반환의 대상이 에셋 타입이면 에셋 값)이다. 둘은 고치는 자리(필드 저장소·host 칸 변환 대 호출 서술자·인자 변환)가 달라 따로 시험한다.
+- **a2-D2 저장:** Sparks 타입이 `T`·`T?`이고 `T`를 host 값 종류가 맡는(claimsType — `Soft<…>`는 아님) 클래스 필드·struct 멤버·배열 원소·Map 값은 VM Ref 1 slot의 host 값(0 = 없음)이고, 엔진 칸은 대상 `T`의 `SoftObjectReference`(경로 없음)다.
+  - 같은 칸 종류인 `Soft<T>`(Scalar)와는 기록의 host 값 종류(필드 `hostValue`·원소 `elementHostValue`·멤버 `hostValue`)로 가른다. 분류(원소·키 분류)가 형식과 함께 host 값 종류를 돌려준다(`HostValueOfSlot`의 형식 추측을 걷는다 — InputAction의 Guid 칸도 같은 길).
+  - a1-D8 거부를 걷는다.
+- **a2-D3 VM → 엔진(toId):** 에셋 값의 에셋 표 칸 AssetId다. 놓인 칸(세대가 다름)은 계약 위반이라 그 읽기가 실패한다(host 원인 로그).
+- **a2-D4 엔진 → VM(fromId):** host 값 종류 연산 `fromId`가 대상 타입을 받는다(`fromId(context, id, target, index)` — `ScriptHost::HostValueOfId`도 대상 타입을 받는다, InputAction은 쓰지 않는다). Asset 종류:
+  - 에셋 표에 있는 AssetId면 그 칸이고, 없으면 `AssetManager::AcquireResidentLease`로 상주 에셋만 받는다(로드를 시작하지 않는다 — 엔진 쓰기는 동기다. 하드 참조 로드는 EI4c).
+  - 거부(Warning에 에셋 id·자리 이름): 매니페스트에 없음, 상주가 아님(먼저 로드하라는 사유), 대표 에셋의 타입이 대상 `T`의 파생이 아님, AssetManager 없음, 에셋 표 칸 할당 실패. 경로가 있는 소프트 참조는 그 전에 거부한다(에셋 단위 — EI2f3).
+  - 받은 값은 에셋 표 칸이 lease를 쥐고, 필드에서 사라지면 다음 표시 회수가 놓는다(a1-D7 그대로 — 쓰기 준비 뒤 취소도 같다).
+- **a2-D5 없음과 필수 자리:** 빈 id는 `T?` 자리에서 없음(0)이고, `T` 자리(Optional 아닌 필드·멤버·배열 원소·Map 값)에서는 거부한다(InvalidArgument — VM의 null 아님 불변식). host 값 종류 모두에 같다(InputAction 포함 — 지금까지는 `InputAction` 자리에도 0을 넣었다). 기록에 필수 표지(`hostValueRequired`·`elementHostValueRequired`·멤버 `hostValueRequired`)를 둔다.
+- **a2-D6 키:** 에셋 값은 같음 비교가 없어(29.6절) Set 원소·Map 키로 받지 않는다(등록 거부 Unsupported — 컴파일러도 거부).
+- **a2-D7 bridge가 없을 때:** Asset 종류가 등록되지 않은 runtime(ScriptAssets 없음)에서 에셋 타입 필드는 약한 객체 참조로 남는다. ScriptRuntime은 AssetRuntime에 기대지 않아 에셋 타입을 스스로 알 수 없다. 그런 runtime에는 `Soft.Load`가 링크되지 않아 에셋 값이 생기지 않고, 엔진이 그 칸에 쓴 객체는 VM에서 에셋 값이 아니다(에셋 값을 받는 host 연산은 host 값 종류 확인에서 크게 실패한다 — a2b). 에셋을 쓰는 게임은 ScriptAssets를 설치한다.
+- **EI4a2a 시험(ScriptAssets — 쿠킹 장면):**
+  - 등록: 필드 `T?`·`Array<T>`·`Map<K, T>`·struct 멤버 `T?`의 엔진 칸이 대상 `T`의 소프트 참조, `Set<T>`·`Map<T, V>` 거부.
+  - VM → 엔진: 로드해 필드·배열·Map·struct 멤버에 둔 값의 엔진 읽기가 AssetId다.
+  - 엔진 → VM: 상주 에셋 쓰기(새 칸·이미 있는 칸 — 같은 값), 상주가 아닌 에셋·없는 에셋·타입이 다른 에셋·경로 있는 참조·`T` 자리의 빈 id 거부와 Warning, `T?` 자리의 빈 id는 없음.
+  - 회수: 엔진이 쓴 값은 필드에 있는 동안 남고, 지운 뒤 `Collect`가 놓는다.
+  - InputAction: 필수 자리의 빈 id 거부(a2-D5).
+
+### 29.8 EI4a2a 구현(개정 195)
+
+- **ScriptRuntime:** 원소·키 분류가 형식과 함께 host 값 자리(`HostValueSlot{kind, required}`)를 돌려준다(`HostValueOfSlot` 걷음). 에셋 대상(claimsType, `Soft<…>` 아님)의 클래스 필드·원소·Map 값·struct 멤버는 대상의 `SoftObjectReference` 칸이고 기록의 host 값 종류가 Asset이다. 변환 자리: 클래스 필드 Load·Prepare, 배열 원소 모양(Ref 1)·읽기·쓰기, Set·Map 칸 모양(`ErasedElementShape`)·`SlotFromVm`·`SlotToVm`, Sparks struct 멤버 모양·읽기·쓰기·참조 검사. 기록에 필수 표지(`hostValueRequired`·`elementHostValueRequired`·`keyHostValueRequired`·멤버 `hostValueRequired`).
+- **host 값 연산:** `ScriptHostValueOps::fromId(context, id, target, index)`, `ScriptHost::HostValueOfId(kind, id, member, target, required)` — 필수 자리의 빈 id는 InvalidArgument("is empty, but the Sparks value is not optional"). 받지 못한 id의 문구는 "was not taken by host value kind"다.
+- **ScriptAssets:** Asset 종류 `toId`(칸의 AssetId)·`fromId`(에셋 표 칸 또는 `AcquireResidentLease` — 대표 에셋 타입 대조는 `AssetManager::With` 안 `AcquireType(...).IsA(target)`, 거부 Warning 넷: AssetManager 없음·상주 아님·매니페스트에 없음·타입 다름, 칸 할당 실패).
+- **시험에서 정한 것:** 에셋 값 Set 원소는 컴파일러가 먼저 거부한다("cannot be a set element" — a2-D6의 runtime 거부는 방어다). Sparks 엔진 티켓(`RequestAsset`)은 lease가 아니라 상주 단위의 lease 수에 들지 않는다(시험의 상주 확인은 `AcquireResidentLease`로 한다).
+- **시험:** ScriptAssets 3개를 더하고 a1-D8 거부 시험을 걷었다(필드·원소·Map 값·struct 멤버의 등록 칸과 VM 값의 엔진 읽기·회수, 엔진 쓰기의 같은 칸·새 칸·없음, 상주 아님·없음·타입 다름·경로·필수 자리 빈 id 거부), 컴파일러의 에셋 Set 원소 거부, InputAction 필수 자리 빈 id 거부(ScriptHostValueKindTests).
+
+### 29.9 EI4a2b 상세(개정 196)
+
+- **지금 상태(코드 확인):** 스크립트에 노출된 엔진 함수 중 에셋을 받거나 돌려주는 것이 없다. World 쪽 엔진 API는 에셋을 `SoftObjectRef<T>`(Sparks `Soft<T>?`)로 받는다(컴포넌트의 메시·머티리얼·애니메이션 등). 에셋 객체 참조(`ObjectRef<T>` — T는 에셋 클래스)는 에셋 사이 참조(에셋 Registry 안)에만 있다.
+- **문제:** SparksBinding B4는 객체 참조를 대상 클래스 `T?`로 표기하므로 에셋 클래스의 객체 참조 멤버도 `T?`가 된다. Sparks에서 그 타입의 값은 에셋 값(host 값)이라, 그런 멤버에 넘기면 엔진은 null(host 값 → 객체 handle 거부, 원인 Error)을 받고 엔진이 돌려준 에셋 객체 handle은 World Registry 밖이라 변환이 실패한다(`ToVm` WrongContext). 링크는 통과하고 실행 때 엉뚱한 자리에서 실패한다.
+- **a2b-D1 링크 거부:** 엔진 함수 매개변수·반환, 엔진 필드(값·원소·키), 계산 속성, 엔진 struct 멤버, 엔진 이벤트 인자의 형식이 객체 참조(강·약)이고 대상을 host 값 종류가 맡으면(claimsType — 에셋 클래스) 그 참조의 묶기를 거부한다(Unsupported, 사유 "refers to an asset class by object reference; expose it as a soft reference (Soft<T>)"). ScriptAssets가 없는 runtime에서는 알 수 없다(a2-D7과 같다).
+- **a2b-D2 변환은 소비자가 생길 때:** 에셋 값 ↔ 에셋 객체 handle(에셋 Registry — `lease.Object()`) 변환은 그 handle을 받는 엔진 쪽이 에셋 Registry 접근(`With`)을 함께 써야 해서, 받을 엔진 함수가 생길 때 그 함수 계약과 함께 정한다(12절 EI2f6c와 같은 방침). 에셋을 엔진에 넘기는 길은 지금 셋이다: `Soft<T>` 값(엔진 `SoftObjectRef<T>` 인자 — 로드한 에셋의 Soft는 Sparks가 이미 쥔다), 에셋 타입 Sparks 필드(엔진 칸은 소프트 참조 — a2-D2), 에셋 값을 받는 host 언어 함수(`World.Spawn(prefab)` — EI4b).
+- **MetaCompiler(binding 생성):** 에셋 클래스 대상 객체 참조를 노출하는 선언을 binding 생성 때 RMC 오류로 막는 것이 맞다(UHT처럼 선언 자리에서). binding 생성기 개정(SparksBinding B4 표의 객체 참조 줄)은 소비자가 생기거나 MetaCompiler 작업 때 같이 한다 — runtime 거부(a2b-D1)가 그때까지 원인을 링크 사유로 보인다.
+- **EI4a2b 시험(ScriptAssets — 쿠킹 장면):** ScriptPack을 객체 참조로 받는 엔진 함수·필드(시험 fixture 타입)를 쓰는 Sparks 모듈의 링크 거부와 사유, 같은 멤버를 Soft로 받는 함수는 링크된다.
+
+### 29.10 EI4a2b 구현(개정 197)
+
+- **ScriptHost 링크:** `IsAssetObjectReference`(객체 참조 강·약이고 대상을 host 값 종류가 맡음)·`HoldsAssetObjectReference`(값·원소·키)로 엔진 함수 결과·매개변수, 엔진 필드, 계산 속성 getter 결과, 엔진 struct 멤버(값·원소), 엔진 이벤트 인자를 본다. 거부는 Unsupported와 사유 "refers to an asset class by object reference; expose it as a soft reference (Soft<T>)"다.
+- **fixture:** `asset_fixture::ScriptSoftTarget`에 `WeakObjectRef<ScriptPack> held`(ScriptWritable)·`Takes(WeakObjectRef<ScriptPack>)`(ScriptCallable)를 더했다(안정 ID 등록).
+- **시험:** ScriptAssets `AssetObjectReferenceMembersAreRejected` — `Takes` 호출·`Held` 읽기 모듈의 링크 거부와 사유, 같은 대상을 Soft로 받는 `Holds`는 링크된다. EI4a2 끝.
+
+### 29.11 EI4a3 상세(개정 198)
+
+- **지금 상태(코드 확인):** 컴파일러는 `Assets.LoadAll<T>(list)`(`LoadRequest<Array<T>>`)·`LoadRequest.Progress`(float 속성)·`Assets.Find<T>(path)`(`Soft<T>?`)를 타입 검사하고 host 언어 함수로 내린다(`VmLibrary::Deferred` — 지금은 링크 거부). VM의 로드 결과는 `Result<T>` 버퍼이고 값은 Ref 하나로 고정이다(`VmSessionAsync` — `Array<T>` 결과를 실을 수 없다). 경로 조회는 `AssetLoader::FindByPath(path)`(caseless, 없으면 NotFound)다.
+- **a3-D1 나눔:**
+
+  | 조각 | 내용 |
+  |---|---|
+  | EI4a3a | VM 로드 결과의 버퍼 값, `Assets.LoadAll<T>`, `LoadRequest.Progress` |
+  | EI4a3b | instance당 진행 중 로드 상한(SL 9장 표 32 — admission 지연) |
+  | EI4a3c | `Assets.Find<T>`, `Soft<T>` 자리의 런타임 `Asset(...)` 리터럴(경로 조회 — 하드 `T` 자리는 EI4c) |
+
+- **a3a-D1 VM 로드 결과 값:** `VmHost::WatchLoad(request, take, VmLoadOutcome& out)`·`VmSession::CompleteLoad(request, const VmLoadOutcome&)`로 바꾼다(하위 호환 없음). `VmLoadOutcome{value, buffer, error}` — 성공 값은 Ref(`value` — 0이 아님) 또는 버퍼(`buffer` — 빌린 참조, VM이 Retain)다. 대기 항목은 받은 버퍼에 참조 하나를 쥐고(대기를 놓으면 Release), 재개는 `Result<T>`의 값 bank를 Buf로 둔다. `VisitRefValues`는 대기가 쥔 버퍼 안을 방문한다. `IsDone`은 그대로다.
+- **a3a-D2 `Assets.LoadAll<T>`:** host 언어 함수(서술자는 컴파일러가 내는 `Array<Soft<T>>` 인자·요청 handle 결과 — bind가 확인한다, 타입 인자 T는 `Soft.Load`와 같은 검사). 요청 표 칸 하나가 원소마다 `RequestAsset(expectedType = T)` 티켓을 쥔다.
+  - 모두 성공하면 원소 순서대로 에셋 값을 담은 VM 배열(Ref 1 원소)을 만들어 칸이 쥐고 `CompleteLoad`에 버퍼로 넘긴다(같은 에셋이 여럿이면 같은 값).
+  - 처음 실패한 원소에서 끝난다: 그 오류(`NotFound`·그 밖 `LoadFailed`)와 Warning(에셋 id·원소 번호), 남은 티켓은 놓는다(SL 7.3절 "전부 성공하거나 하나의 오류").
+  - 빈 목록은 바로 끝난 빈 배열이다. 원소 티켓 등록 실패는 그 원소의 실패다(a1-D7과 같다). 결과 배열 할당 실패는 `LoadFailed`와 Warning이다(조용한 대체 금지).
+- **a3a-D3 `LoadRequest.Progress`:** 끝난 원소 수 / 전체 원소 수(0.0–1.0, 단일 `Load`는 원소 하나 — 끝나면 1.0, 빈 `LoadAll`은 1.0). 실패로 끝난 요청도 1.0이다(`IsDone`과 같다). UE `FStreamableHandle::GetProgress`(로드된 수 / 요청 수)와 같은 모양이다. 요청이 아닌 handle은 ContractViolation이다.
+- **a3a-D4 회수:** 끝난 요청의 결과 배열 원소도 표시한다(a1-D7의 "살아 있는 요청의 결과"). 요청을 놓으면 배열 참조를 놓는다.
+- **a3b-D1 admission:** 호출 instance(`VmHostCall::Viewer()` — 없으면 0, 한 묶음)의 진행 중 요청(엔진에 낸·안 끝난 요청)이 `ScriptAssetMaxLoadsPerInstance`(32)면 새 요청은 대기열에 둔다(요청 handle은 바로 준다 — SL 7.3절 "요청 생성은 실패하지 않는다", `IsDone` 거짓·`Progress` 0). 진행 중 요청이 끝나거나 놓이면 그 instance 대기열의 가장 오래된 요청부터 낸다: 완료 callback(Pump 안)과 프레임 끝 통지가 낸다(`release`는 할당할 수 없는 계약이라 거기서 내지 않는다 — 놓인 자리는 다음 프레임 끝까지 빈다). `LoadAll`은 요청 하나로 센다. 대기열에서 놓인 요청은 엔진에 내지 않는다.
+- **a3c-D1 `Assets.Find<T>(path)`:** host 언어 함수: `FindByPath(path)` → 매니페스트 항목의 대표 에셋 타입이 T 파생이면 `Soft<T>?`의 값, 없거나 타입이 다르면 없음(null — 조회 API의 정상 결과, Verbose 로그). 경로 규칙 위반은 없음과 Warning이다. AssetManager가 없으면 링크 거부(`Soft.Load`와 같다).
+- **a3c-D2 런타임 `Asset(...)`:** 리터럴 공급자 `Asset` — 기대 타입이 `Soft<T>`(·`Soft<T>?`)면 링크 때 경로를 조회해 AssetId를 묶는다(없는 경로·타입이 다름은 링크 거부와 사유). 기대 타입이 에셋 `T`(하드 참조)면 EI4c까지 링크 거부(사유에 EI4c). 컴파일 사전(EI4c)이 생기면 컴파일 때 같은 검사를 먼저 한다.
+- **EI4a3 시험(ScriptAssets — 쿠킹 장면):**
+  - a3a: `LoadAll` 성공(순서·같은 에셋 같은 값·결과 배열을 필드에 두면 회수가 남김), 원소 하나가 없음·타입 다름이면 그 오류와 Warning·남은 티켓 반환, 빈 목록, `Progress`(진행 중 0과 끝 1, 여러 원소의 중간 값), 끝나기 전 놓기의 티켓 반환. VM: 버퍼 결과 대기·방문(SparksVm 시험·가짜 host golden).
+  - a3b: 33번째 요청이 대기열에서 기다렸다가 하나가 끝난 뒤 나감, 다른 instance는 막히지 않음, 대기열에서 놓은 요청은 엔진에 나가지 않음.
+  - a3c: `Find` 성공·없음·타입 다름·경로 규칙 위반, `Asset("…")` Soft 리터럴 링크·없는 경로 링크 거부·하드 자리 링크 거부.
+
+### 29.12 EI4a3a 구현(개정 199)
+
+- **VM:** `VmLoadOutcome{value, buffer, error}`(`VmHost.h`), `WatchLoad(request, take, out)`·`CompleteLoad(request, outcome)`. 대기 항목 `loadBuffer`는 받은 버퍼에 참조 하나를 쥐고(`StoreLoadOutcome` — 실패면 버퍼를 받지 않는다) 대기를 놓을 때·session 소멸·World 상태 놓기(`ReleaseLoadBuffers`) 때 놓는다. 재개는 버퍼가 있으면 `Result`의 값 bank를 Buf로 두고 Result가 참조 하나를 더 쥔다. `VisitRefValues`는 대기 버퍼 안을 방문한다.
+- **ScriptAssets:** 요청 칸은 원소 배열(`RequestElement` — 티켓·id·값·끝남)과 끝난 수를 쥔다. `Assets.LoadAll`(`A<zs2>>x`)·`LoadRequest.Progress`(`x>f64`) host 언어 함수, `StartRequest(ids, expected, all)`·`FinishElement`·`SucceedRequest`(LoadAll 결과는 `Execution().NewContainer`의 Ref 1 배열)·`FailRequest`(남은 티켓을 놓고 Warning "Sparks LoadAll failed at element {i} of {n} …"). 목록 원소 배치는 원소가 있을 때만 본다(빈 `[]` 리터럴은 배치가 비었다 — 시험에서 찾음).
+- **가짜 host·golden:** `FakeHost`의 `Assets.LoadAll`·`LoadRequest.Progress`, golden `load #req [#a #b]` 지시(VM 배열 결과), `Run/LoadAll.spark`(성공·빈 목록·실패·놓기).
+- **시험:** ScriptAssets `LoadAllKeepsListOrder`·`LoadAllSameAssetSharesValue`·`LoadAllFailsAtFirstError`·`LoadAllEmptyListSucceeds`·`LoadAllReportsProgress`(worker hold로 0.5)·`LoadAllAbandonDropsTickets`·`LoadAllNeedsAssetManager`. EI4a3a 끝.
+
+### 29.13 EI4a3b 구현(개정 200)
+
+- **ScriptAssets:** `ScriptAssetMaxLoadsPerInstance`(32). 요청 칸은 `viewer`(`VmHostCall::Viewer()`)·`expected`·`queued`·`flying`을 쥐고, bridge는 instance별 진행 수 `flights_`(0이 되면 항목을 지운다)와 FIFO 대기열 `queue_`(요청 번호)를 쥔다. `StartRequest`는 빈 목록이 아니고 진행 수가 상한이면 대기열에 둔다(대기열·진행 수 항목 할당 실패는 OutOfMemory — 호출 실패). `IssueRequest`가 원소 요청을 내고, 요청이 끝나면(`FinishElement`) `EndFlight`가 진행 수를 내린다.
+- **admission 시점:** 완료 callback(`OnLoaded` — VM에 알린 뒤 그 instance의 대기 요청), 프레임 끝 통지(모든 instance — 매 프레임, 회수 주기와 별개). 놓기(`FreeRequest`)는 대기열 항목을 빼고 진행 수만 내린다. 대기열에서 낸 요청이 내자마자 끝나면(받지 않은 원소) VM 대기에 알린다(`NotifyDone`).
+- **a3b-D2(구현 결정):** 원소 callback 할당 실패도 그 원소의 실패다(`LoadFailed`와 Warning — 대기열에서 낸 요청은 호출이 이미 끝나 호출 실패로 돌려줄 수 없다. 호출 때 낸 요청도 같은 규칙으로 맞췄다).
+- **시험:** ScriptAssets `LoadAdmissionQueuesPastLimit`(33번째 요청은 대기열 — 티켓 32 + 다른 instance 1, 완료 뒤 모두 끝남), `LoadAdmissionFillsReleasedSlotsAtFrameEnd`(`var` 지역 요청을 null로 놓은 자리를 같은 Tick의 프레임 끝이 채움), `LoadAdmissionDropsReleasedQueuedLoads`. 시험 프로그램 `FloodProgram`은 상한만큼의 지역을 글로 만든다(요청은 지역에만 둘 수 있다). EI4a3b 끝.
+
+### 29.14 EI4a3c 상세(개정 201)
+
+- **지금 상태(코드 확인):** `Assets.Find<T>`는 host 언어 함수 참조로 링크되고 타입 인자 ID가 묶기 요청에 온다(`LoadAll`과 같다). `Asset(...)` 리터럴 참조는 결과 타입 이름 글자(`Soft<DataAsset>`·`DataAsset`)와 경로 글자만 싣고 타입 ID가 없다(`BytecodeRefCarriesStableId`에 Literal이 없다). 매니페스트 항목의 대표 에셋 타입(`CookedManifestEntry::type`)을 공개 API로 읽는 길이 없다.
+- **a3c-D3 나눔:** a3c1 = `Assets.Find<T>`와 로더 읽기 `AssetLoader::AssetType`, a3c2 = 런타임 `Asset(...)` Soft 리터럴(리터럴 참조에 대상 타입 ID를 싣는 형식 변경이 따른다 — 컴파일러·verifier·링크 요청·ScriptHost 리터럴 요청, 상세는 a3c2 때).
+- **a3c1-D1 `AssetLoader::AssetType(asset)`:** 매니페스트 항목의 대표 에셋(export 1) 타입을 준다(상주와 무관한 조회 — `FindByPath`·`FindPackage`와 같은 읽기, 콜백 중에도 된다). 오류: 초기화 전 InvalidArgument, 다른 스레드 WrongThread, 매니페스트에 없는 id NotFound. AssetSystem 11장 표의 `Loader()` 조회 목록에 더한다.
+- **a3c1-D2 `Assets.Find<T>(path)`:** 서술자는 경로 `string`·결과 `Soft<T>?`다(bind가 확인한다, 타입 인자 T는 `Soft.Load`와 같은 검사 — 에셋 클래스가 아니면 거부, AssetManager가 없으면 링크 거부). 부르면 `Loader().FindByPath(path)` → `AssetType(id)`이 T 파생이면 그 id의 값, 없음(NotFound)·타입이 다름은 없음(null)과 Debug 로그(조회 API의 정상 결과 — UE `FindObject`처럼 없음이 흔하다), 경로 규칙 위반(InvalidArgument)은 없음과 Warning, 그 밖 오류(WrongThread 등)는 없음과 Error다. 로드는 시작하지 않는다(값은 `Soft<T>` — 로드는 `.Load()`).
+- **a3c1 시험(ScriptAssets — 쿠킹 장면, 패키지에 경로 힌트):** 찾음(값으로 `Load`까지), 없는 경로, 타입이 다른 경로(EditableAsset), 경로 규칙 위반(Warning), 대소문자 다른 경로(caseless로 찾음), AssetManager 없음 링크 거부. 로더 `AssetType`: 있음·없음(AssetRuntime 시험).
+
+### 29.15 EI4a3c1 구현(개정 202)
+
+- **AssetRuntime:** `AssetLoader::AssetType(asset)`(매니페스트 `Find` → `type`). 시험 `AssetLoader_AssetTypeReadsManifest`(있음·NotFound), 콜백 중 읽기 시험(`TransactionCodeCannotReenter` 묶음의 읽기 목록)에 더했다.
+- **ScriptAssets:** `Assets.Find`(`s>?<zs2>` — 결과 Scalar 3 [있음, AssetLo, AssetHi]), `BindFind`(이름·서술자 확인 뒤 `BindLoadType`), `CallFind`(없음 Debug, 경로 규칙 위반 Warning, 그 밖 오류 Error — 모두 null), `IsTypeOf(type, target)`.
+- **시험:** ScriptAssets `FindLooksUpCookedPaths`(정확·caseless 찾음과 로드, 타입 다름·없는 경로 null, Warning 없음), `FindWarnsOnBadPaths`(앞 `/` 없는 경로), `FindNeedsAssetManager`. EI4a3c1 끝 — 남은 a3c2(런타임 Soft `Asset(...)`).
+
+### 29.16 EI4a3c2 상세(개정 203)
+
+- **지금 상태(코드 확인):** REFS 절은 모든 참조의 `id`·`owner`를 이미 쓰고 읽으며(형식 8), dump는 0이 아닌 id를 찍고, 링크는 `VmBindRequest::id`에 참조 id를 그대로 넘긴다. 막는 것은 verifier(엔진 선언 종류가 아니면 id·owner가 0)와 컴파일러(리터럴 참조에 id를 넣지 않음)뿐이다. 형식 버전은 그대로 둔다(같은 배치의 값 범위만 넓힌다 — 하위 호환은 고려하지 않는다).
+- **a3c2-D1 리터럴 참조의 대상 타입 ID:** `Asset(...)` 리터럴 참조(결과 `Soft<T>`·하드 `T`)의 `id`는 대상 에셋 타입 T의 TypeId다(엔진 schema 타입 — 없으면 0). owner는 0이다. 다른 리터럴(`Tag`·`Action`·`Loc`·`Row`·`CVar`)은 id가 0이다. verifier: Literal은 owner 0(id는 있어도 된다).
+- **a3c2-D2 리터럴 요청:** `ScriptLiteralRequest::target`(TypeId — 참조 id, 없으면 0)을 더한다. 공급자 없는 리터럴의 사유 단계(`LiteralStage`)는 id가 있는(에셋) 하드 참조 종류면 "hard asset references come with EI4c"다.
+- **a3c2-D3 Soft 리터럴 공급자(ScriptAssets — kind `Soft`):** bind는 target이 에셋 클래스인지(`BindLoadType`과 같은 검사), AssetManager가 있는지 보고 `Loader().FindByPath(text)` → `AssetType` → T 파생인지 본다. 없는 경로·규칙 위반·타입 다름은 링크 거부와 사유(경로·이유)다. 값은 bridge의 리터럴 에셋 표 번호이고 배치는 Scalar 2(`AssetLo`·`AssetHi`)다. make는 창 0·1번에 id를 쓴다(결정적 — 초기값 캡처도 부른다). 표는 session을 닫을 때 비운다(모듈을 다시 링크하면 다시 묶는다).
+- **a3c2 시험:** 컴파일러 golden(`Codegen/Encoding.bc`의 리터럴 참조 id), verifier(Literal owner 거부), ScriptAssets(필드 기본값과 지역의 `Asset("/Game/P1")` Soft 값으로 Load, caseless 경로, 없는 경로·타입 다름·규칙 위반 링크 거부 사유, 하드 `T` 자리 링크 거부 사유 EI4c, AssetManager 없음 링크 거부).
+
+### 29.17 EI4a3c2 구현(개정 204)
+
+- **컴파일러·VM:** `BcEncoder` IrNewLiteral이 `Soft<T>`·하드 `T` 결과의 T TypeId를 리터럴 참조 id에 싣는다. verifier(`BytecodeFile`)는 Literal의 owner만 0으로 본다. golden `Codegen/Encoding.bc`의 두 리터럴 참조가 id를 찍는다.
+- **ScriptHost:** `ScriptLiteralRequest::target`, `LiteralStage(kind, target)`(`Soft` — ScriptAssets bridge, id 있는 하드 참조 — "hard asset references come with EI4c; use a Soft<T> here").
+- **ScriptAssets:** 리터럴 공급자 `Soft`(`BindSoftLiteral` — 이름 지정 인자 거부, 대상 에셋 클래스·경로 조회·타입 검사, 값은 `literalAssets_` 번호·Scalar 2. `MakeSoftLiteral`), runtime이 닫히면 표를 비운다.
+- **시험:** SparksStableIds `AssetLiteralRefsCarryTargetType`(Soft·하드 리터럴 id, owner 거부), ScriptAssets `SoftLiteralBindsCookedPaths`(필드 기본값의 엔진 읽기, 지역 caseless, 둘 다 로드), `AssetLiteralRefusals`(없는 경로·타입 다름·규칙 위반·하드 자리 EI4c·AssetManager 없음). 비-optional `Soft<T>` Sparks 필드는 아직 엔진 대응이 없어(EI5 — 클래스 등록 거부) 시험 필드는 `Soft<T>?`다. EI4a3 끝 — 다음 EI4b.

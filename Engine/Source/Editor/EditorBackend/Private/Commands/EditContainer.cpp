@@ -77,7 +77,6 @@ bool IsKeyed(ValueKind kind) noexcept {
 struct ContainerWrite {
     ObjectRegistry& registry;
     const ObjectAccessContext& access;
-    Allocator& allocator;
     ContainerOp op;
     ValueKind shape;
     PropertyPath container;
@@ -105,17 +104,10 @@ EditWrite WriteArray(ContainerWrite& write, ObjectHandle object) noexcept {
             PathInsertElement(write.registry, write.access, object, write.element, write.fill));
     case ContainerOp::Delete:
         return WrittenOf(PathRemoveElement(write.registry, write.access, object, write.element));
-    case ContainerOp::Duplicate: {
-        FieldValue copy(write.allocator);
-        if (auto read = PathRead(write.registry, write.access, object, write.element, copy);
-            !read) {
-            return WrittenOf(Result<void>::Failure(read.Error()));
-        }
-
-        const uint32 index = write.element.steps[write.element.steps.Size() - 1].index;
-        const PropertyPath next = IndexPath(write.container, index + 1, steps);
-        return WrittenOf(PathInsertElement(write.registry, write.access, object, next, &copy));
-    }
+    case ContainerOp::Duplicate:
+        // 원소를 깊게 복사해 바로 뒤에 넣는다(struct 원소 포함 — 리플렉션 27절, UE
+        // DuplicateArrayEntry).
+        return WrittenOf(PathDuplicateElement(write.registry, write.access, object, write.element));
     }
 
     return WrittenOf(Result<void>::Failure(ErrorCode::Unsupported));
@@ -231,10 +223,19 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
     // B9j).
     const bool structValue =
         field.element.kind == ValueKind::Struct || field.element.kind == ValueKind::InstancedStruct;
-    if (op == ContainerOp::Duplicate && structValue) {
-        // struct·InstancedStruct 원소를 깊게 복사하는 경로 연산은 29장 ST6b3b4다.
-        Reject(result, CommandIssue::NotEditable, NoTargetIndex, ErrorCode::Unsupported);
-        return result;
+    if (op == ContainerOp::Duplicate) {
+        // StructRefArray 원소와 복사 함수가 없는 struct 원소는 복제하지 않는다(29장 ST6b3b4 —
+        // 리플렉션 27절 PathElementDuplicable).
+        auto duplicable = PathElementDuplicable(registry.Types(), field);
+        if (!duplicable) {
+            Reject(result, CommandIssue::UnknownField, NoTargetIndex, duplicable.Error());
+            return result;
+        }
+
+        if (!duplicable.Value()) {
+            Reject(result, CommandIssue::NotEditable, NoTargetIndex, ErrorCode::Unsupported);
+            return result;
+        }
     }
 
     // 새 원소·Map 값과 Set·Map Add의 새 키 경로다.
@@ -326,7 +327,6 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
 
     ContainerWrite write{.registry = registry,
                          .access = access,
-                         .allocator = allocator_,
                          .op = op,
                          .shape = shape,
                          .container = container,

@@ -867,7 +867,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             }
 
             // 표지 없는 값은 로드 요청 handle이다(SparksRuntime 2.6절 — LC6d5): 요청 대기를 만든다.
-            if ((wait & VmWaitTag) == 0) {
+            if (!IsVmWaitHandle(wait)) {
                 ErrorCode error = ErrorCode::None;
                 // EXTRA bit 16: 피연산자가 지역이 아닌 요청이다(대기가 쥐고 멈춘다 — LC6d5 리뷰 1).
                 const bool owned = ((resultShape >> VmAwaitOwnedShift) & 1) != 0;

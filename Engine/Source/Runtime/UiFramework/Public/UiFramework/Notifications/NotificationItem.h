@@ -67,6 +67,11 @@ public:
     Result<void> SetHyperlink(Delegate<void()>&& onHyperlink, const Text& text = {}) noexcept;
     // 음수·비유한은 InvalidArgument다.
     Result<void> SetExpireDuration(float seconds) noexcept;
+    // 지금 사라짐 시간(초)이다(NotificationInfo::expireDuration·SetExpireDuration).
+    float ExpireDuration() const noexcept {
+        return expireDuration_;
+    }
+
     Result<void> SetFadeInDuration(float seconds) noexcept;
     Result<void> SetFadeOutDuration(float seconds) noexcept;
     NotificationCompletionState GetCompletionState() const noexcept;
@@ -77,6 +82,11 @@ public:
     void RefreshButtons() noexcept;
     // 나타난 뒤 fadeIn + expire가 지나면 사라진다(UE ExpireAndFadeout — 부른 때부터 센다).
     void ExpireAndFadeout() noexcept;
+    // 나타남(크기 0.5초·불투명도 fadeIn·glow)을 바로 끝낸다 — 그만큼 시간이 지난 것과 같다(자동
+    // 사라짐 시간도 함께 센다). 시간을 기다리지 않는 self-test·시험이 링크·단추를 제자리에서 누를
+    // 때 쓴다(셸 서랍 FinishAnimations와 같은 결정적 gate). 나타나기 전·끝난 알림은 아무것도 하지
+    // 않는다.
+    void FinishIntro() noexcept;
     // 사라짐을 처음부터 시작한다(UE Fadeout — 불투명도 1에서). fadeOut이 0이면 이 호출 안에서
     // 목록에서 빠진다(onFadedOut).
     void Fadeout() noexcept;

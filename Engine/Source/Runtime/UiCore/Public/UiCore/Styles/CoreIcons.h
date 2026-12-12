@@ -94,6 +94,9 @@ inline constexpr VectorImageKey OutputLog = VectorImageKey::FromPath("Common/Out
 // Save·Play·Settings, Docs/Design/RocksStrata 20.11절 STD166).
 inline constexpr VectorImageKey Save = VectorImageKey::FromPath("Common/Save");
 inline constexpr VectorImageKey Play = VectorImageKey::FromPath("Common/Play");
+// Tryout 끝내기다(UE "PlayWorld.StopPlaySession" — 주 툴바 Stop, Docs/Design/RocksStrata
+// 35.13절 5, Rocks가 그린 둥근 사각형 SVG).
+inline constexpr VectorImageKey Stop = VectorImageKey::FromPath("Common/Stop");
 inline constexpr VectorImageKey Settings = VectorImageKey::FromPath("Common/Settings");
 // 색 선택 아이콘이다(Docs/Design/UiToolkit 25.2절 — UE ColorPicker.EyeDropperLarge·ModeWheel·
 // ModeSpectrum·ColorThemes·ColorThemesSmall·ColorThemesOff, 사각형 모드는 Rocks 추가).

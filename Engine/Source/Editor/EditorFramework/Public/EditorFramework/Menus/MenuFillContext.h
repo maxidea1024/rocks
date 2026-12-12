@@ -9,8 +9,8 @@ namespace rocks::editor {
 
 // 문맥 하나에 넣을 수 있는 문맥 객체 수다(패널 하나 + 선택 같은 몇 개면 넉넉하다).
 inline constexpr usize MenuContextCapacity = 4;
-// 문맥 하나에 넣을 수 있는 명령 목록 수다(창 목록 둘 + 패널 범위 목록 하나면 넉넉하다 — 26장
-// STD89).
+// 문맥 하나에 넣을 수 있는 명령 목록 수다(주 메뉴 막대가 MainFrame·Generic·요소 트리 셋을 쓴다 —
+// 26장 STD89).
 inline constexpr usize MenuCommandListCapacity = 4;
 
 // 채우기 문맥이다(Docs/Design/RocksStrata 25장 STD79 — UE FToolMenuContext). 명령 항목이 찾을
@@ -46,15 +46,27 @@ public:
         return Result<void>::Success();
     }
 
-    // id 명령 정의가 있는 첫 목록이다(없으면 null — 명령 항목은 Warning 뒤 빠진다).
+    // id 명령 동작이 매핑된 첫 목록이다(UE FToolMenuContext::GetActionForCommand). 매핑된 목록이
+    // 없으면 정의가 있는 첫 목록(항목은 꺼진 채 보인다), 정의도 없으면 null이다(명령 항목은 Warning
+    // 뒤 빠진다).
     const ui::CommandList* FindCommands(Guid id) const noexcept {
+        const ui::CommandList* defined = nullptr;
         for (usize index = 0; index < commandCount_; ++index) {
-            if (commands_[index]->Definitions().Find(id) != nullptr) {
-                return commands_[index];
+            const ui::CommandList* list = commands_[index];
+            if (list->Definitions().Find(id) == nullptr) {
+                continue;
+            }
+
+            if (list->IsMapped(id)) {
+                return list;
+            }
+
+            if (defined == nullptr) {
+                defined = list;
             }
         }
 
-        return nullptr;
+        return defined;
     }
 
     usize CommandListCount() const noexcept {

@@ -451,6 +451,8 @@ Result<uint32> ScriptRuntime::CloseSession() noexcept {
     // VM 쪽을 모두 뗐으니 host 표도 비운다(남은 항목이 떼어진 instance를 가리키지 않게). 닫힌
     // runtime은 소멸까지 그 Registry의 dispatch 대상이다(16장 g2-D2 — 떼어진 객체는 Destroyed).
     ClearInstanceTables();
+    // VM이 쥔 값이 없으니 bridge가 자기 표를 놓는다(25장 29.5절 a1-D6).
+    NotifyClosed();
     return Result<uint32>::Success(attached);
 }
 

@@ -1,0 +1,78 @@
+#pragma once
+
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <LevelAssets/LevelBody.h>
+#include <World/World.h>
+
+// Tryout 레벨 복제다(Docs/Design/RocksStrata/35-Tryout.ko.md STD176 — UE
+// UEditorEngine::CreatePIEWorldByDuplication 대응). 편집 World의 Level을 메모리 본문(편집 구성)으로
+// 쓰고, Tryout World 쪽에서 그 타입 Registry로 임시 Registry에 읽어 EditorOnly 객체를 뺀 뒤(쿠커와
+// 같은 변환) Cooked 본문으로 편입한다. 편집 World와 Tryout World는 타입 Registry가 달라도 된다 —
+// 본문은 타입·필드 안정 ID로만 잇는다. 두 Registry의 모듈 타입 집합은 같아야 한다(한쪽에만 있는
+// 타입은 NotFound). Entity Guid는 그대로다(World 편집 기반 WE-D4).
+//
+// 사용 예(Tryout 시작 — 편집 World 소유 스레드):
+//   if (auto synced = SyncLevelsForTryout(edit); !synced) { return synced; }
+//   TryoutLevelBody body(allocator);
+//   if (auto encoded = EncodeLevelForTryout(allocator, edit, level, body); !encoded) { ... }
+//   // ... Tryout Engine의 World(WorldKind::Tryout) populate 안에서:
+//   AssetDiagnosticCode code = AssetDiagnosticCode::None;
+//   auto adopted = AdoptTryoutLevel(allocator, tryoutWorld, body, &code);
+//
+// 스레드: 두 함수 모두 넘긴 World의 소유 스레드 전용이다. body는 두 호출 사이에 다른 스레드로
+// 옮겨도 된다(값만 가진다).
+namespace rocks {
+
+// 편집 World에서 쓴 Tryout 복제 본문이다(값만 가진다 — 어느 Registry에도 묶이지 않는다).
+struct TryoutLevelBody {
+    explicit TryoutLevelBody(Allocator& allocator) noexcept
+        : bytes(allocator), types(allocator), subobjects(allocator) {
+    }
+
+    // 레벨 패키지 id다(패키지 없는 Level이면 null — 로그와 Tryout Level의 GetLevelAsset).
+    AssetId level{};
+    // 편집 구성 graph v2 본문이다(LevelPackage 3.1절 — 저장 본문과 같은 형식).
+    Array<uint8> bytes;
+    // 본문 타입 표다(DescribeLevelBody 결과 — 편집 구성 지문).
+    Array<WorldBodyType> types;
+    Array<WorldBodySubobject> subobjects;
+    // 본문 Level의 Actor 수다(EditorOnly 포함).
+    uint32 actorCount = 0;
+};
+
+// Tryout World 편입 결과다.
+struct TryoutLevelAdoption {
+    // 편입 결과다(Level handle·장부에 넣은 Actor 수·실패 수 — World::AdoptLevel).
+    LevelAdoption adopted{};
+    // 뺀 EditorOnly Actor·Component 수다.
+    uint32 removedActors = 0;
+    uint32 removedComponents = 0;
+};
+
+// edit(WorldKind::Editor)의 level을 body에 쓴다(저장 길의 배치 sync·검증·인코딩과 같다 — 디스크에
+// 쓰지 않는다). 먼저 SyncLevelsForTryout을 부른다(안전 지점 정리). 저장하지 않은 편집도 들어간다.
+// body는 비운 뒤 채운다.
+//
+// 오류: 편집 World가 아님 InvalidArgument(Error 로그), 미룬 일이 남음 Busy(Warning 로그 —
+// SyncLevelsForTryout이 정리한다), 레벨 저장 검증 위반 InvalidArgument(위반마다 Error 로그),
+// 인코딩 오류(level이 Level이 아님 TypeMismatch 등), 할당 실패.
+ROCKS_LEVELASSETSEDITOR_API Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit,
+                                                              ObjectHandle level,
+                                                              TryoutLevelBody& out) noexcept;
+
+// body를 tryout(WorldKind::Tryout)에 편입한다: tryout 타입 Registry로 임시 Registry에 읽고
+// EditorOnly 객체를 뺀 뒤 Cooked 본문으로 다시 써서 검증하고 편입한다(쿠킹 본문 검사 포함 —
+// LevelAssets AdoptLevelBody cookedLoad). 실패하면 tryout에 Level이 남지 않는다(편입 실패로 만든
+// 객체는 GC가 회수한다). diagnostic이 있으면 본문 진단(CorruptPackage·UnsupportedVersion 등, 그
+// 밖은 None)을 받는다.
+//
+// DuplicateTransient 필드는 생성자 값으로 둔다(Tryout 복제 규칙 — NonTryoutDuplicateTransient는
+// 원본 값). 오류: Tryout World가 아님 InvalidArgument(Error 로그), 본문 해석 오류(모르는 타입
+// NotFound — 두 Registry의 모듈 집합이 다름, 손상 CorruptData 등), 쿠킹 검증 위반 InvalidArgument,
+// 편입 오류(같은 Entity ID AlreadyExists 등), 할당 실패. 실패는 원인을 아는 곳의 로그(본문 해석·
+// 검증 위반)와 여기서 남기는 요약 Error 한 줄이다.
+ROCKS_LEVELASSETSEDITOR_API Result<TryoutLevelAdoption>
+AdoptTryoutLevel(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
+                 AssetDiagnosticCode* diagnostic = nullptr) noexcept;
+
+} // namespace rocks

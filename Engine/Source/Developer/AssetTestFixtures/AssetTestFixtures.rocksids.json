@@ -2957,6 +2957,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::ScriptSoftTarget::held",
+      "id": "22008f52fa1b487c9e1d256dc994bbd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::SimpleAsset::big",
       "id": "5bab38c0adc74bbeabcd589079124493",
       "aliases": [],
@@ -3344,6 +3351,13 @@
       "kind": "function",
       "name": "rocks::asset_fixture::ScriptSoftTarget::Same",
       "id": "42dc0b2f31ef4576ad411ae6b2b226cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::asset_fixture::ScriptSoftTarget::Takes",
+      "id": "7a154a8a47a14b7989ced108d19029dd",
       "aliases": [],
       "retired": false
     },

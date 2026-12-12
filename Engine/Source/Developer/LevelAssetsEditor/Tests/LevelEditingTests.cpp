@@ -374,6 +374,11 @@ public:
         return Result<void>::Success();
     }
 
+    Result<void> ReplaceFields(UniquePtr<AssetDuplicateFields>&& given) noexcept override {
+        fields = Move(given);
+        return Result<void>::Success();
+    }
+
     Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept override {
         warned = code;
         warnedDetail = detail;
@@ -385,6 +390,7 @@ private:
 
 public:
     Array<uint8> bytes;
+    UniquePtr<AssetDuplicateFields> fields;
     AssetDiagnosticCode warned = AssetDiagnosticCode::None;
     uint64 warnedDetail = 0;
 };

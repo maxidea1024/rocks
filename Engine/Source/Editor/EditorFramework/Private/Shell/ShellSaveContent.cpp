@@ -45,10 +45,6 @@ constexpr TextLiteral SaveContentFailedTitleText =
 constexpr TextLiteral SaveContentFailedText =
     Loc("Shell.SaveContent.Failed", "{Name} could not be saved ({Error}, {Diagnostic}).");
 
-// 물음 단추 번호다(CustomDialog 결과).
-constexpr int32 SaveContentSaveButton = 0;
-constexpr int32 SaveContentDontSaveButton = 1;
-
 // 행 모양이다(이름 열 최소 폭·열 사이·행 사이·글과 목록 사이 — Autosave Restore 창과 같은 값).
 constexpr float SaveContentNameColumnWidth = 220.0f;
 constexpr float SaveContentColumnGap = 16.0f;
@@ -207,6 +203,7 @@ void ShellSaveContent::Confirm(Continuation&& next) noexcept {
     }
 
     if (shown) {
+        // 순서는 SaveContentButton이다.
         ui::CustomDialogButton buttons[] = {
             {.text = SaveContentSaveText,
              .toolTip = SaveContentSaveToolTip,
@@ -326,9 +323,9 @@ Result<void> ShellSaveContent::AddRow(ui::VerticalStack& column,
 
 void ShellSaveContent::HandleClosed(int32 result) noexcept {
     Continuation next = Move(pending_);
-    if (result == SaveContentSaveButton) {
+    if (result == static_cast<int32>(SaveContentButton::Save)) {
         SaveChosen(Move(next));
-    } else if (result == SaveContentDontSaveButton) {
+    } else if (result == static_cast<int32>(SaveContentButton::DontSave)) {
         Log::Info(LogEditorFramework, "Save Content: the dirty asset packages are not saved");
         next.ExecuteIfBound();
     } else {

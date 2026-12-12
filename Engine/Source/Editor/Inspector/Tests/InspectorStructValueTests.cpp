@@ -2,7 +2,6 @@
 
 #include "../Private/Editors/InspectorColorEdit.h"
 #include "../Private/Editors/InspectorComponentEdits.h"
-#include "../Private/Editors/InspectorQuatEuler.h"
 
 #include <Core/Math/Quaternion.h>
 #include <Inspector/InspectorValueEditors.h>
@@ -276,12 +275,15 @@ TEST(InspectorStructValues_QuatEulerRoundTrip) {
     const ObjectHandle one[] = {first};
     REQUIRE(setup.source.SetTargets(fixture.Targets(one)).IsOk());
     const FieldHandle spin = setup.source.Handle(setup.source.FindKey(SpinRow));
-    auto euler = editor::ReadInspectorQuatEuler(spin, fixture.allocator);
-    REQUIRE(euler.IsOk());
-    REQUIRE(euler.Value().HasValue());
-    CHECK(Near(euler.Value()->pitch, 10.0, EulerTolerance));
-    CHECK(Near(euler.Value()->yaw, 20.0, EulerTolerance));
-    CHECK(Near(euler.Value()->roll, 30.0, EulerTolerance));
+    constexpr uint32 Roll = static_cast<uint32>(editor::InspectorRotationAxis::Roll);
+    constexpr uint32 Pitch = static_cast<uint32>(editor::InspectorRotationAxis::Pitch);
+    constexpr uint32 Yaw = static_cast<uint32>(editor::InspectorRotationAxis::Yaw);
+    Optional<double> euler[editor::InspectorRotationAxisCount];
+    REQUIRE(spin.ReadRotationAxes(euler).IsOk());
+    REQUIRE(euler[Roll].HasValue() && euler[Pitch].HasValue() && euler[Yaw].HasValue());
+    CHECK(Near(*euler[Pitch], 10.0, EulerTolerance));
+    CHECK(Near(*euler[Yaw], 20.0, EulerTolerance));
+    CHECK(Near(*euler[Roll], 30.0, EulerTolerance));
     auto cell = setup.Make(fixture, SpinRow);
     const auto* box = ui::ElementCast<ui::RotatorInputBox>(cell.Get());
     REQUIRE(box != nullptr);
@@ -300,19 +302,36 @@ TEST(InspectorStructValues_QuatEulerRoundTrip) {
     CHECK(fixture.History().UndoCount() == 1);
     CHECK(fixture.History().NextUndoTitle() == StringView("Edit Spin"));
     // 보이는 각 그대로의 확정은 쓰지 않는다(왕복 오차로 빈 undo가 쌓이지 않는다).
-    auto shown = editor::ReadInspectorQuatEuler(spin, fixture.allocator);
-    REQUIRE(shown.IsOk());
-    REQUIRE(shown.Value().HasValue());
-    REQUIRE(spin.SetRotationAxis(editor::InspectorRotationAxis::Yaw, shown.Value()->yaw).IsOk());
+    Optional<double> shown[editor::InspectorRotationAxisCount];
+    REQUIRE(spin.ReadRotationAxes(shown).IsOk());
+    REQUIRE(shown[Yaw].HasValue());
+    REQUIRE(spin.SetRotationAxis(editor::InspectorRotationAxis::Yaw, *shown[Yaw]).IsOk());
     CHECK(fixture.History().UndoCount() == 1);
 
-    // 대상마다 다르면 Euler가 없다(세 성분 "Multiple Values").
+    // 대상마다 축별로 본다(UE FComponentTransformDetails): 모두 다르면 세 성분이 비고("Multiple
+    // Values"), Yaw만 같으면 Yaw만 보인다. 칸도 같다.
+    WithMath(fixture, first, [&](InspectorMathProbeComponent& value) noexcept {
+        value.spin = Rotator<double>(10.0, 20.0, 30.0).ToQuaternion();
+    });
     const ObjectHandle both[] = {first, second};
     REQUIRE(setup.source.SetTargets(fixture.Targets(both)).IsOk());
-    auto mixed = editor::ReadInspectorQuatEuler(setup.source.Handle(setup.source.FindKey(SpinRow)),
-                                                fixture.allocator);
-    REQUIRE(mixed.IsOk());
-    CHECK(!mixed.Value().HasValue());
+    Optional<double> mixed[editor::InspectorRotationAxisCount];
+    REQUIRE(setup.source.Handle(setup.source.FindKey(SpinRow)).ReadRotationAxes(mixed).IsOk());
+    CHECK(!mixed[Roll].HasValue() && !mixed[Pitch].HasValue() && !mixed[Yaw].HasValue());
+    WithMath(fixture, second, [&](InspectorMathProbeComponent& value) noexcept {
+        value.spin = Rotator<double>(0.0, 20.0, 0.0).ToQuaternion();
+    });
+    REQUIRE(setup.source.SetTargets(fixture.Targets(both)).IsOk());
+    REQUIRE(setup.source.Handle(setup.source.FindKey(SpinRow)).ReadRotationAxes(mixed).IsOk());
+    CHECK(!mixed[Roll].HasValue() && !mixed[Pitch].HasValue());
+    REQUIRE(mixed[Yaw].HasValue());
+    CHECK(Near(*mixed[Yaw], 20.0, EulerTolerance));
+    auto mixedCell = setup.Make(fixture, SpinRow);
+    const auto* mixedBox = ui::ElementCast<ui::RotatorInputBox>(mixedCell.Get());
+    REQUIRE(mixedBox != nullptr);
+    CHECK(!mixedBox->GetComponent(ui::RotatorRollComponent).HasValue());
+    REQUIRE(mixedBox->GetComponent(ui::RotatorYawComponent).HasValue());
+    CHECK(Near(*mixedBox->GetComponent(ui::RotatorYawComponent), 20.0, EulerTolerance));
 }
 
 TEST(InspectorStructValues_ColorPickWritesOnce) {

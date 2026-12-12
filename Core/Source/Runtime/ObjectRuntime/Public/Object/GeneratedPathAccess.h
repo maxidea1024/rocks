@@ -201,12 +201,61 @@ Result<void> PathInstanced(PathCursor& cursor, InstancedStruct<Base>& value) noe
     }
 }
 
-// Array<E>의 원소 삽입이다(7.1절): (고정 아래) 원소를 배열의 allocator로 만들고, 용량이 충분하면
-// TryEmplaceAt의 용량 내 경로(무할당)로, 모자라면 같은 allocator의 임시 배열에 성장 규칙
-// (ArrayGrowthCapacity)대로 예약한 뒤 owner를 다시 확인하고 원소를 무할당으로 옮겨
+// 고정 아래 만든 새 원소 element를 Array<E>의 index 자리에 넣어 게시한다(삽입·복제 공용 — 7.1절):
+// 용량이 충분하면 TryEmplaceAt의 용량 내 경로(무할당)로, 모자라면 같은 allocator의 임시 배열에 성장
+// 규칙(ArrayGrowthCapacity)대로 예약한 뒤 owner를 다시 확인하고 원소를 무할당으로 옮겨
 // `old(Move(live)); live = Move(temp);`로 게시한다. 이동 생성은 live를 빈 상태로 두고, 빈 배열로의
 // 이동 대입은 버퍼를 할당하거나 반환하지 않으므로 옛 버퍼의 해제 콜백은 게시된 새 버퍼만 본다.
 // 고정을 푼 뒤 옛 버퍼를 반환한다.
+template <class E>
+Result<void> PlaceArrayElement(PathCursor& cursor, Array<E>& array, usize index,
+                               E& element) noexcept {
+    const usize size = array.Size();
+    if (size < array.Capacity()) {
+        if (auto alive = cursor.CheckOwner(); !alive) {
+            return alive;
+        }
+
+        // 용량 안의 삽입은 원소를 옮기기만 한다(moved-from 원소의 소멸자는 allocator를 부르지
+        // 않는다는 계약).
+        if (!array.TryEmplaceAt(index, Move(element))) {
+            platform::Fatal("path array insertion within capacity failed");
+        }
+
+        cursor.ReleasePin();
+        return Result<void>::Success();
+    }
+
+    Array<E> grown(array.GetAllocator());
+    if (auto reserved =
+            grown.TryReserve(ArrayGrowthCapacity(array.Capacity(), size + 1, sizeof(E)));
+        !reserved) {
+        return cursor.Fail(reserved.Error());
+    }
+
+    // 원소를 옮기기 전에 확인한다(소유자가 파괴됐으면 live를 건드리지 않는다).
+    if (auto alive = cursor.CheckOwner(); !alive) {
+        return alive;
+    }
+
+    for (usize position = 0; position <= size; ++position) {
+        auto moved =
+            position == index
+                ? grown.TryEmplaceBack(Move(element))
+                : grown.TryEmplaceBack(Move(array[position < index ? position : position - 1]));
+        if (!moved) {
+            platform::Fatal("path array insertion into a reserved buffer failed");
+        }
+    }
+
+    Array<E> old(Move(array));
+    array = Move(grown);
+    cursor.ReleasePin();
+    return Result<void>::Success();
+}
+
+// Array<E>의 원소 삽입이다(7.1절): (고정 아래) 원소를 배열의 allocator로 만들고 PlaceArrayElement로
+// 게시한다.
 template <ValueKind Target, class E>
 Result<void> InsertArrayElement(PathCursor& cursor, Array<E>& array) noexcept {
     const usize index = cursor.Frame().index;
@@ -253,47 +302,47 @@ Result<void> InsertArrayElement(PathCursor& cursor, Array<E>& array) noexcept {
         }
     }
 
-    if (size < array.Capacity()) {
-        if (auto alive = cursor.CheckOwner(); !alive) {
-            return alive;
+    return PlaceArrayElement(cursor, array, index, element);
+}
+
+// Array<E>의 원소 복제다(리플렉션 27절 — PathDuplicateElement): index·길이를 Insert와 같은 순서로
+// 본 뒤 (고정 아래) 새 원소를 배열의 allocator로 만들어 index 원소를 깊게 복사하고(TryCopyValue)
+// 바로 뒤 자리에 게시한다. 원본 원소는 이미 배열 안의 값이라 값 검증(weak·ClassRef 대상)을 다시
+// 하지 않는다. 복사할 수 없는 원소(강한 참조·Registry 컨테이너를 담은 struct, 복사 함수가 없는
+// InstancedStruct 내용)는 Unsupported(NotCopyable)다.
+template <ValueKind Target, class E>
+Result<void> DuplicateArrayElement(PathCursor& cursor, Array<E>& array) noexcept {
+    const usize index = cursor.Frame().index;
+    const usize size = array.Size();
+    if (auto valid = cursor.CheckIndex(size); !valid) {
+        return valid;
+    }
+
+    if (auto fits = cursor.CheckLength(size + 1); !fits) {
+        return fits;
+    }
+
+    if constexpr (ValueCopy<E>::Supported) {
+        if (size >= MaxSize / sizeof(E)) {
+            return cursor.Fail(ErrorCode::Overflow);
         }
 
-        // 용량 안의 삽입은 원소를 옮기기만 한다(moved-from 원소의 소멸자는 allocator를 부르지
-        // 않는다는 계약).
-        if (!array.TryEmplaceAt(index, Move(element))) {
-            platform::Fatal("path array insertion within capacity failed");
+        if (auto pinned = cursor.Pin(); !pinned) {
+            return pinned;
         }
 
-        cursor.ReleasePin();
-        return Result<void>::Success();
-    }
-
-    Array<E> grown(allocator);
-    if (auto reserved =
-            grown.TryReserve(ArrayGrowthCapacity(array.Capacity(), size + 1, sizeof(E)));
-        !reserved) {
-        return cursor.Fail(reserved.Error());
-    }
-
-    // 원소를 옮기기 전에 확인한다(소유자가 파괴됐으면 live를 건드리지 않는다).
-    if (auto alive = cursor.CheckOwner(); !alive) {
-        return alive;
-    }
-
-    for (usize position = 0; position <= size; ++position) {
-        auto moved =
-            position == index
-                ? grown.TryEmplaceBack(Move(element))
-                : grown.TryEmplaceBack(Move(array[position < index ? position : position - 1]));
-        if (!moved) {
-            platform::Fatal("path array insertion into a reserved buffer failed");
+        Allocator& allocator = array.GetAllocator();
+        E element = MakePathElement<E>(allocator);
+        if (auto copied = TryCopyValue(element, array[index], allocator); !copied) {
+            return cursor.Fail(copied.Error(), copied.Error() == ErrorCode::Unsupported
+                                                   ? PropertyPathError::NotCopyable
+                                                   : PropertyPathError::None);
         }
-    }
 
-    Array<E> old(Move(array));
-    array = Move(grown);
-    cursor.ReleasePin();
-    return Result<void>::Success();
+        return PlaceArrayElement(cursor, array, index + 1, element);
+    } else {
+        return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NotCopyable);
+    }
 }
 
 // Array<E>의 원소 삭제다(7.1절): 원소를 지역으로 옮겨 뺀 뒤(`E e(Move(live[i]));
@@ -410,6 +459,8 @@ Result<void> PathContainer(PathCursor& cursor, Array<E>& array) noexcept {
     switch (operation) {
     case PathOperation::Insert:
         return InsertArrayElement<Target>(cursor, array);
+    case PathOperation::Duplicate:
+        return DuplicateArrayElement<Target>(cursor, array);
     case PathOperation::Remove:
         return RemoveArrayElement<Target>(cursor, array);
     case PathOperation::Read:
@@ -517,6 +568,16 @@ Result<void> PathContainer(PathCursor& cursor, ObjectRefArray<T>& array) noexcep
 
         return cursor.Finish(
             registry.InsertReferenceAt(access, owner, array, index, cursor.Input()->reference));
+    case PathOperation::Duplicate: {
+        // 같은 대상을 바로 뒤에 한 번 더 넣는다(Registry가 간선을 늘린다 — 리플렉션 27절, UE
+        // CopyCompleteValue도 Instanced가 아닌 포인터는 그대로 복사한다).
+        if (auto fits = cursor.CheckLength(array.Size() + 1); !fits) {
+            return fits;
+        }
+
+        const ObjectHandle source = array[index];
+        return cursor.Finish(registry.InsertReferenceAt(access, owner, array, index + 1, source));
+    }
     case PathOperation::Remove: {
         const ObjectHandle previous = array[index];
         if (auto removed = registry.RemoveReferenceAt(access, owner, array, index); !removed) {
@@ -588,6 +649,9 @@ Result<void> PathContainer(PathCursor& cursor, StructRefArray<S>& array) noexcep
         }
 
         return cursor.Finish(registry.InsertElementAt(access, owner, array, index));
+    case PathOperation::Duplicate:
+        // Registry 컨테이너다(원소의 강한 참조 간선을 늘려야 한다 — 리플렉션 27절).
+        return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NotCopyable);
     case PathOperation::Remove:
         return cursor.Finish(registry.RemoveElementAt(access, owner, array, index));
     case PathOperation::Read:
@@ -646,6 +710,7 @@ Result<void> PathStaticArray(PathCursor& cursor, E (&array)[N]) noexcept {
     switch (operation) {
     case PathOperation::Insert:
     case PathOperation::Remove:
+    case PathOperation::Duplicate:
         return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::FixedLength);
     case PathOperation::Read:
     case PathOperation::Write:

@@ -38,6 +38,8 @@ AssetKindRegistry::~AssetKindRegistry() noexcept {
 
 void AssetKindRegistry::SetTypes(TypeRegistry* types) noexcept {
     types_ = types;
+    // Find 결과(조상 타입 찾기)가 바뀌므로 형식 칸 캐시가 다시 풀게 한다.
+    ++revision_;
     SyncMenus();
 }
 

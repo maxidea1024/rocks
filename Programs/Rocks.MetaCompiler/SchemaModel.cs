@@ -934,8 +934,8 @@ internal sealed class ClassModel
     // 원소의 GeneratedType<S>::Trace가 인스턴스화 시점보다 먼저 보이도록) 이 순위·이름 순으로 정렬한다.
     public int Rank { get; set; }
 
-    // struct가 Migrate라는 이름의 멤버(메서드·함수 템플릿, 접근 무관)를 선언했다. 생성 Ops가 `&S::Migrate`를
-    // RuntimeStructOps::migrate에 대입한다(시그니처·noexcept가 다르면 컴파일 오류 — 조용히 빠지지 않는다).
+    // struct·클래스가 Migrate라는 이름의 멤버(메서드·함수 템플릿, 접근 무관)를 직접 선언했다. 생성 Ops가 `&T::Migrate`를
+    // RuntimeStructOps::migrate·RuntimeTypeOps::migrate에 대입한다(시그니처·noexcept가 다르면 컴파일 오류 — 조용히 빠지지 않는다).
     public bool HasMigrate { get; set; }
 
     // 첫 Migrate 선언 위치다(진단용).

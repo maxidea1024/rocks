@@ -52,6 +52,7 @@ bool IsMutation(PathOperation operation) noexcept {
     case PathOperation::Write:
     case PathOperation::Insert:
     case PathOperation::Remove:
+    case PathOperation::Duplicate:
     case PathOperation::Clear:
     case PathOperation::EmplaceOptional:
     case PathOperation::ResetOptional:
@@ -414,7 +415,8 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     const usize last = steps.Size() - 1;
     const PathSelector lastSelector = steps[last].selector;
     cursor.current_ = last;
-    if ((operation == PathOperation::Insert || operation == PathOperation::Remove) &&
+    if ((operation == PathOperation::Insert || operation == PathOperation::Remove ||
+         operation == PathOperation::Duplicate) &&
         lastSelector != PathSelector::Index) {
         return cursor.Fail(ErrorCode::InvalidArgument, PropertyPathError::IndexRequired);
     }
@@ -680,7 +682,7 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     // 정적 배열(리플렉션 B9g)은 길이가 N으로 고정이다: 원소 삽입·삭제·비우기는 값·쓰기 검증보다
     // 먼저 Unsupported(FixedLength)다(원소는 [i] 쓰기로 바꾼다).
     if ((operation == PathOperation::Insert || operation == PathOperation::Remove ||
-         operation == PathOperation::Clear) &&
+         operation == PathOperation::Duplicate || operation == PathOperation::Clear) &&
         end.field->value.kind == ValueKind::StaticArray) {
         return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::FixedLength);
     }
@@ -798,6 +800,13 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
         }
 
         if (!valueless && !cursor.input_) {
+            return cursor.Fail(ErrorCode::InvalidArgument, PropertyPathError::InvalidValue);
+        }
+
+        break;
+    case PathOperation::Duplicate:
+        // 새 원소는 원본 원소의 사본이다(입력 값이 없다).
+        if (cursor.input_) {
             return cursor.Fail(ErrorCode::InvalidArgument, PropertyPathError::InvalidValue);
         }
 
@@ -983,14 +992,15 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
 
     const bool structural =
         operation == PathOperation::Insert || operation == PathOperation::Remove ||
-        operation == PathOperation::Clear || operation == PathOperation::InsertKey ||
-        operation == PathOperation::EraseKey;
+        operation == PathOperation::Duplicate || operation == PathOperation::Clear ||
+        operation == PathOperation::InsertKey || operation == PathOperation::EraseKey;
     if (structural) {
-        const ArrayEdit edit =
-            operation == PathOperation::Insert || operation == PathOperation::InsertKey
-                ? ArrayEdit::Insert
-            : operation == PathOperation::Clear ? ArrayEdit::Clear
-                                                : ArrayEdit::Remove;
+        const ArrayEdit edit = operation == PathOperation::Insert ||
+                                       operation == PathOperation::Duplicate ||
+                                       operation == PathOperation::InsertKey
+                                   ? ArrayEdit::Insert
+                               : operation == PathOperation::Clear ? ArrayEdit::Clear
+                                                                   : ArrayEdit::Remove;
         if (auto valid = ValidateArrayEdit(target, edit); !valid) {
             return cursor.Fail(valid.Error(), valid.Error() == ErrorCode::Unsupported
                                                   ? PropertyPathError::ReadOnly
@@ -1113,7 +1123,7 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
                                    !end.target.ContainsStrongReference() &&
                                    end.target.StructOps().validateTree != nullptr;
             const bool creates =
-                ((operation == PathOperation::Insert ||
+                ((operation == PathOperation::Insert || operation == PathOperation::Duplicate ||
                   (operation == PathOperation::InsertKey && !setElement) ||
                   operation == PathOperation::EmplaceOptional) &&
                  structEnd) ||
@@ -1820,6 +1830,35 @@ Result<void> PathRemoveElement(ObjectRegistry& registry, const ObjectAccessConte
                                PropertyPathFailure* failure) noexcept {
     return RunOperation(registry, access, target, path, PathOperation::Remove, nullptr, removed,
                         failure, nullptr);
+}
+
+Result<void> PathDuplicateElement(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  const PathTarget& target, PropertyPath path,
+                                  PropertyPathFailure* failure) noexcept {
+    return RunOperation(registry, access, target, path, PathOperation::Duplicate, nullptr, nullptr,
+                        failure, nullptr);
+}
+
+Result<bool> PathElementDuplicable(TypeRegistry& types, const FieldSchema& field) noexcept {
+    if (field.value.kind != ValueKind::Array) {
+        return Result<bool>::Success(false);
+    }
+
+    // ObjectRefArray는 같은 대상을 한 번 더 넣는다(그 밖의 단일 값도 값 복사).
+    if (field.element.kind != ValueKind::Struct) {
+        return Result<bool>::Success(true);
+    }
+
+    // 강한 참조를 담은 struct 원소는 StructRefArray다. 복사 함수가 없는 struct(복사 의미가 없는
+    // NATIVE 멤버 — 런타임 struct는 등록이 채운 copy)도 복제할 수 없다.
+    auto lease = types.AcquireValueType(field.element.type, TypeKind::Struct);
+    if (!lease) {
+        return Result<bool>::Failure(lease.Error());
+    }
+
+    const StructView view = lease.Value().Struct();
+    return Result<bool>::Success(!view.ContainsStrongReference() &&
+                                 view.StructOps().copy != nullptr);
 }
 
 Result<void> PathClear(ObjectRegistry& registry, const ObjectAccessContext& access,

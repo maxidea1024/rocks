@@ -1,6 +1,6 @@
 #include "../InspectorLog.h"
 #include "DefaultValueEditors.h"
-#include "InspectorQuatEuler.h"
+#include "ValueEditorSupport.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
@@ -14,6 +14,9 @@ namespace {
 static_assert(ui::RotatorRollComponent == static_cast<uint32>(InspectorRotationAxis::Roll) &&
               ui::RotatorPitchComponent == static_cast<uint32>(InspectorRotationAxis::Pitch) &&
               ui::RotatorYawComponent == static_cast<uint32>(InspectorRotationAxis::Yaw));
+
+// quaternion 첫 멤버 도구 이름이다(Core quaternion 미러의 x — 멤버 값 종류를 본다).
+constexpr StringView QuatFirstMember = "x";
 
 // quaternion 행 편집 상태다(값 칸 콜백이 쥔다).
 struct QuatEdit {
@@ -74,27 +77,21 @@ struct QuatEdit {
 
 Result<void> ShowQuat(ui::RotatorInputBox& box, const FieldHandle& handle,
                       Allocator& allocator) noexcept {
-    auto euler = ReadInspectorQuatEuler(handle, allocator);
-    if (!euler) {
-        // 칸은 비우고(읽지 못한 값을 0으로 보이지 않는다) 오류를 돌려준다.
-        for (uint32 component = 0; component < ui::RotatorComponentCount; ++component) {
-            (void)box.SetComponent(component, {});
-        }
-
-        return Result<void>::Failure(euler.Error());
-    }
-
-    if (euler.Value()) {
-        return box.SetRotator(*euler.Value());
-    }
-
+    static_cast<void>(allocator);
+    // 축마다 대상이 모두 같으면 그 각, 다르면 빈 칸("Multiple Values")이다. 칸 번호는
+    // InspectorRotationAxis 번호와 같다(X Roll·Y Pitch·Z Yaw).
+    Optional<double> axes[InspectorRotationAxisCount];
+    auto read = handle.ReadRotationAxes(axes);
     for (uint32 component = 0; component < ui::RotatorComponentCount; ++component) {
-        if (auto cleared = box.SetComponent(component, {}); !cleared) {
-            return cleared;
+        // 읽지 못하면 칸을 비운다(읽지 못한 값을 0으로 보이지 않는다).
+        const Optional<double> shown =
+            read && component < InspectorRotationAxisCount ? axes[component] : Optional<double>{};
+        if (auto set = box.SetComponent(component, shown); !set && read) {
+            return set;
         }
     }
 
-    return Result<void>::Success();
+    return read;
 }
 
 Result<void> SyncQuat(ui::Element& element, const InspectorValueArgs& args) noexcept {
@@ -109,7 +106,7 @@ Result<void> SyncQuat(ui::Element& element, const InspectorValueArgs& args) noex
 } // namespace
 
 Result<InspectorValueCell> MakeQuatValue(const InspectorValueArgs& args) noexcept {
-    const FieldSchema* first = args.handle.Child(InspectorQuatMembers[0]).Field();
+    const FieldSchema* first = args.handle.Child(QuatFirstMember).Field();
     if (first == nullptr) {
         return Result<InspectorValueCell>::Failure(ErrorCode::NotFound);
     }

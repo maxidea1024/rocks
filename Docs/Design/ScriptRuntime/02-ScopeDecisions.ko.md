@@ -26,7 +26,7 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 
 - **SR-D3 bytecode 형식 8.** CLAS에 다음을 더한다.
   - 클래스: TypeId(16 byte).
-  - REFS 항목: 엔진 선언 참조(NativeFunction·Field·StructField·Type·Event가 엔진 schema를 가리킬 때)의 선언 ID(16 byte — FunctionId·FieldId·TypeId, 이벤트는 그 필드 ID)와 주인 TypeId(16 byte — 타입 참조는 0). 컴파일러가 binding schema의 `id`에서 채운다(Sparks 선언 참조는 0). 계산 속성 필드는 getter·setter FunctionId가 필요하므로 선언 ID 자리에 getter, 별도 칸에 setter를 둔다(EI2c2에서 정한다 — 그 전에는 0).
+  - REFS 항목: 엔진 선언 참조(NativeFunction·Field·StructField·Type·Event가 엔진 schema를 가리킬 때)의 선언 ID(16 byte — FunctionId·FieldId·TypeId, 이벤트는 그 필드 ID)와 주인 TypeId(16 byte — 타입 참조는 0). 컴파일러가 binding schema의 `id`에서 채운다(Sparks 선언 참조는 0). `Asset(...)` 리터럴 참조는 대상 에셋 TypeId를 id에 싣는다(owner 0 — 25장 29.16절 a3c2-D1). 계산 속성 필드는 getter·setter FunctionId가 필요하므로 선언 ID 자리에 getter, 별도 칸에 setter를 둔다(EI2c2에서 정한다 — 그 전에는 0).
   - 필드: FieldId(16 byte), attribute bit(u32 — `@edit`·`@save`·`@net`·`let`, SL 10.1). 엔진 FieldFlags로의 대응은 host가 한다(SR-D8): attribute 없는 `var`는 Transient, `@edit`은 영속(편집 노출은 CU1), `@save`는 SaveGame, `@net`은 네트워크 단계, 모든 스크립트 필드는 Notify(SL 5.3 Changed를 엔진 구독자도 받는다).
   - ID 값은 컴파일러가 ID manifest로 푼 것이다(SparksBytecode 6.1). 발급 대기 선언은 0이다. 편집기·개발 빌드의 compile action은 발급 대기를 manifest에 자동 발급해 기록하고 다시 컴파일한다(EI6 — LC8 `sparks ids`와 같은 발급). CI·쿠킹은 발급 누락을 오류로 낸다(C++ RMC2100과 같은 역할 분담). host는 ID가 0인 클래스·필드를 등록하지 않는다(진단).
   - 덤프는 0이 아닌 ID와 attribute만 쓴다(attribute를 쓴 corpus 필드 줄이 바뀐다 — EI2a에서 golden 갱신).

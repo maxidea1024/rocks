@@ -1,5 +1,6 @@
 #include <ReflectionTestFixtures/ArrayFixture.h>
 #include <ReflectionTestFixtures/ClassDefaultsFixture.h>
+#include <ReflectionTestFixtures/ClassMigrateFixture.h>
 #include <ReflectionTestFixtures/ReflectionFixture.h>
 #include <ReflectionTestFixtures/StructFixture.h>
 #include <ReflectionTestFixtures/ValidateFixture.h>
@@ -27,6 +28,10 @@ char AssetFields::destroyedIconPath[AssetFields::DestroyedIconPathCapacity] = {}
 usize AssetFields::destroyedIconPathBytes = 0;
 
 uint32 StructLeaf::migrations = 0;
+
+uint32 MigrateNode::migrations = 0;
+
+TypeId MigrateNode::lastType{};
 
 uint32 StructOwner::constructed = 0;
 

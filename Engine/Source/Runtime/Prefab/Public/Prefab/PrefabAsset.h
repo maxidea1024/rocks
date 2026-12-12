@@ -242,4 +242,13 @@ ValidatePrefabComposition(Allocator& allocator, const PrefabCompositionShape& sh
 //   if (HasPrefabComposition(asset)) { /* 걷기·펼치기 */ }
 ROCKS_PREFAB_API bool HasPrefabComposition(const PrefabAsset& asset) noexcept;
 
+// crossReferences 정렬 순서다((referrer, path) 순 — 경로 단계는 (field, indexed, index) 순, 짧은
+// 경로가 앞, 15.12절). 행의 referrer를 바꾼 호출자(복제 — 노드 순서가 바뀐다, Docs/Design/Prefab/
+// 26-Pf7fDuplicate.ko.md 16.34.2절 D5)가 다시 정렬할 때 쓴다. 할당하지 않는다.
+//
+// 사용 예:
+//   algo::Sort(rows.View(), &PrefabCrossReferenceLess);
+ROCKS_PREFAB_API bool PrefabCrossReferenceLess(const PrefabCrossReference& left,
+                                               const PrefabCrossReference& right) noexcept;
+
 } // namespace rocks

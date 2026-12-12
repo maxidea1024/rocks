@@ -171,6 +171,18 @@ TEST(InstancedStructPath_ElementsMapValuesAndStructMembers) {
                   value.host.value.Get<InstancedPoint>()->x == 51);
         });
 
+        // 원소 복제(리플렉션 27절)는 담긴 struct까지 깊은 사본이다(사본을 고쳐도 원본 그대로).
+        REQUIRE(
+            PathDuplicateElement(objects, objects.OwnerAccess(), handle, PropertyPath{listStep}));
+        CHECK(WriteRead(objects, handle, "list[1].y", 22) == 22);
+        With(objects, handle, [](InstancedHolder& value) noexcept {
+            REQUIRE(value.list.Size() == 2);
+            const InstancedPoint* first = value.list[0].Get<InstancedPoint>();
+            const InstancedPoint* second = value.list[1].Get<InstancedPoint>();
+            REQUIRE(first && second);
+            CHECK(first != second && first->y == 21 && second->y == 22);
+        });
+
         REQUIRE(PathClearInstanced(objects, objects.OwnerAccess(), handle, PropertyPath{listStep}));
         REQUIRE(PathRemoveElement(objects, objects.OwnerAccess(), handle, PropertyPath{listStep}));
         holder.Reset();

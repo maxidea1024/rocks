@@ -12,6 +12,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
 #include <UiCore/KeyEvent.h>
@@ -165,12 +166,13 @@ Result<void> AssetPicker::BuildParts() noexcept {
     list.SetSelectionMode(config_.selection == AssetPickerSelectionMode::Single
                               ? ui::ListSelectionMode::Single
                               : ui::ListSelectionMode::Multi);
-    list.SetOnSelectionChanged(Delegate<void()>::CreateLambda([self]() noexcept {
-        self->UpdateFooter();
-        if (!self->selecting_) {
-            self->Notify(self->config_.onSelected);
-        }
-    }));
+    list.SetOnSelectionChanged(
+        Delegate<void(ui::SelectionCause)>::CreateLambda([self](ui::SelectionCause) noexcept {
+            self->UpdateFooter();
+            if (!self->selecting_) {
+                self->Notify(self->config_.onSelected);
+            }
+        }));
     list.SetOnItemDoubleClicked(
         Delegate<void(uint64)>::CreateLambda([self](uint64) noexcept { self->Confirm(); }));
     footer.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
@@ -183,6 +185,7 @@ Result<void> AssetPicker::BuildParts() noexcept {
 }
 
 void AssetPicker::Rebuild() noexcept {
+    kindsRevision_ = kinds_ != nullptr ? kinds_->Revision() : 0;
     if (auto rebuilt = model_.Rebuild(session_, types_, kinds_); !rebuilt) {
         Log::Warning(LogAssetBrowser, "The asset picker could not read the asset index ({Error})",
                      ErrorCodeName(rebuilt.Error()));
@@ -193,7 +196,9 @@ void AssetPicker::Rebuild() noexcept {
 }
 
 void AssetPicker::RebuildIfStale() noexcept {
-    if (initialized_ && model_.Revision() != session_.Revision()) {
+    // 색인이나 종류 등록부(형식 칸·이름·아이콘)가 바뀌었으면 다시 짓는다.
+    if (initialized_ && (model_.Revision() != session_.Revision() ||
+                         (kinds_ != nullptr && kinds_->Revision() != kindsRevision_))) {
         Rebuild();
     }
 }
@@ -286,6 +291,11 @@ void AssetPicker::Refresh() noexcept {
 
     selecting_ = false;
     UpdateFooter();
+    // 목록에서 빠진 에셋의 고름이 사라졌으면 알린다(쓰는 쪽이 지워진 에셋을 쥐고 있지 않게 — Open
+    // Level 대화상자의 Open 단추).
+    if (view_->SelectedKeys().Size() != selected.Size()) {
+        Notify(config_.onSelected);
+    }
 }
 
 AssetId AssetPicker::IdOfKey(uint64 key) const noexcept {

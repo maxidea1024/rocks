@@ -57,6 +57,20 @@ Result<void> BuildSparksSource(Allocator& allocator, const Builder& builder, Dic
     return built;
 }
 
+// Overflow 경로가 원천을 덮는지다: 빈 경로(루트 전체), 원천의 조상, 원천 자체나 그 아래.
+bool OverflowCoversSparksSource(StringView path) noexcept {
+    return path.IsEmpty() || IsUnderSparksSource(SparksTagSourceDirectoryName, path) ||
+           IsUnderSparksSource(SparksActionSourceDirectoryName, path) ||
+           IsSparksDictionarySourcePath(path);
+}
+
+// Poll 콜백 문맥이다.
+struct SparksWatchVisit {
+    ShellSparksDictionary* self = nullptr;
+    double nowSeconds = 0.0;
+    bool rootRemoved = false;
+};
+
 } // namespace
 
 bool IsSparksDictionarySourcePath(StringView path) noexcept {
@@ -76,7 +90,7 @@ ShellSparksDictionary::~ShellSparksDictionary() noexcept {
     }
 }
 
-Result<void> ShellSparksDictionary::Start(bool writeFile) noexcept {
+Result<void> ShellSparksDictionary::Start(SparksDictionaryOutput output) noexcept {
     if (started_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -111,30 +125,71 @@ Result<void> ShellSparksDictionary::Start(bool writeFile) noexcept {
     directory_ = Move(directory.Value());
     filePath_ = Move(file.Value());
     started_ = true;
-    writeFile_ = writeFile;
-    if (!writeFile_) {
+    output_ = output;
+    if (output_ == SparksDictionaryOutput::Text) {
         return Result<void>::Success();
     }
 
-    OpenWatches();
-    Export();
+    // 감시를 먼저 연다(처음 쓰기와 감시 사이의 바뀜을 놓치지 않게).
+    if (output_ == SparksDictionaryOutput::WatchedFile) {
+        OpenWatches();
+    }
+
+    AfterExport(Export());
     return Result<void>::Success();
 }
 
 void ShellSparksDictionary::MarkStale(double nowSeconds) noexcept {
+    if (!stale_) {
+        staleFirst_ = nowSeconds;
+    }
+
     stale_ = true;
     staleSince_ = nowSeconds;
 }
 
+bool ShellSparksDictionary::NoteChange(const platform::DirectoryChange& change,
+                                       double nowSeconds) noexcept {
+    const StringView path(change.path, change.pathBytes);
+    const StringView oldPath(change.oldPath, change.oldPathBytes);
+    bool relevant = false;
+    switch (change.kind) {
+    case platform::DirectoryChangeKind::Overflow:
+        relevant = OverflowCoversSparksSource(path);
+        break;
+    case platform::DirectoryChangeKind::RootRemoved:
+        relevant = true;
+        break;
+    default:
+        relevant = IsSparksDictionarySourcePath(path) || IsSparksDictionarySourcePath(oldPath);
+        break;
+    }
+
+    if (relevant) {
+        MarkStale(nowSeconds);
+    }
+
+    return relevant;
+}
+
 void ShellSparksDictionary::Tick(double nowSeconds) noexcept {
-    if (!writeFile_) {
+    if (output_ == SparksDictionaryOutput::Text) {
         return;
     }
 
-    PollWatches(nowSeconds);
-    if (stale_ && nowSeconds - staleSince_ >= SparksDictionaryRefreshDelaySeconds) {
+    if (output_ == SparksDictionaryOutput::WatchedFile) {
+        PollWatches(nowSeconds);
+    }
+
+    if (retryPending_) {
+        retryPending_ = false;
+        MarkStale(nowSeconds);
+    }
+
+    if (stale_ && (nowSeconds - staleSince_ >= SparksDictionaryRefreshDelaySeconds ||
+                   nowSeconds - staleFirst_ >= SparksDictionaryRefreshMaxWaitSeconds)) {
         stale_ = false;
-        Export();
+        AfterExport(Export());
     }
 }
 
@@ -185,20 +240,6 @@ Result<void> ShellSparksDictionary::BuildSources(tags::TagDictionary& tags,
     return BuildSparksSource(allocator_, actionBuilder, actions, "input action");
 }
 
-bool ShellSparksDictionary::OnChange(const platform::DirectoryChange& change,
-                                     void* context) noexcept {
-    auto& self = *static_cast<ShellSparksDictionary*>(context);
-    const StringView path(change.path, change.pathBytes);
-    const StringView oldPath(change.oldPath, change.oldPathBytes);
-    if (change.kind == platform::DirectoryChangeKind::Overflow ||
-        change.kind == platform::DirectoryChangeKind::RootRemoved ||
-        IsSparksDictionarySourcePath(path) || IsSparksDictionarySourcePath(oldPath)) {
-        self.changed_ = true;
-    }
-
-    return true;
-}
-
 Result<void> ShellSparksDictionary::AddSource(StringView config) noexcept {
     if (config.IsEmpty()) {
         return Result<void>::Success();
@@ -233,56 +274,83 @@ void ShellSparksDictionary::OpenWatches() noexcept {
 }
 
 void ShellSparksDictionary::PollWatches(double nowSeconds) noexcept {
-    changed_ = false;
-    for (platform::DirectoryWatcher& watcher : watchers_) {
+    for (usize index = 0; index < SparksDictionaryWatchCount; ++index) {
+        platform::DirectoryWatcher& watcher = watchers_[index];
         if (!watcher.IsOpen()) {
             continue;
         }
 
-        bool rootRemoved = false;
-        struct Visit {
-            ShellSparksDictionary* self;
-            bool* rootRemoved;
-        } visit{this, &rootRemoved};
+        SparksWatchVisit visit{.self = this, .nowSeconds = nowSeconds};
         const platform::FileStatus polled = watcher.Poll(
             [](const platform::DirectoryChange& change, void* context) noexcept {
-                auto& state = *static_cast<Visit*>(context);
+                auto& state = *static_cast<SparksWatchVisit*>(context);
                 if (change.kind == platform::DirectoryChangeKind::RootRemoved) {
-                    *state.rootRemoved = true;
+                    state.rootRemoved = true;
                 }
 
-                return OnChange(change, state.self);
+                (void)state.self->NoteChange(change, state.nowSeconds);
+                return true;
             },
             &visit);
         if (!polled) {
-            // 감시는 열린 채 다음 Poll이 Overflow부터 보낸다(DirectoryWatcher 계약).
-            changed_ = true;
+            // 감시는 열린 채 다음 Poll이 Overflow부터 보낸다(DirectoryWatcher 계약). 실패가
+            // 이어져도 최대 대기가 다시 쓰기를 막지 않는다(STD173).
+            if (!pollFailureNoted_[index]) {
+                pollFailureNoted_[index] = true;
+                Log::Warning(LogEditorFramework,
+                             "Sparks dictionary sources under {Directory} could not be polled "
+                             "({Error}); the dictionary is rebuilt from the folder",
+                             configs_[index].View(), ErrorCodeName(FileErrorCode(polled)));
+            }
+
+            MarkStale(nowSeconds);
+        } else {
+            pollFailureNoted_[index] = false;
         }
 
-        if (rootRemoved) {
+        if (visit.rootRemoved) {
             Log::Warning(LogEditorFramework,
-                         "A Sparks dictionary source folder was removed; it is no longer watched");
+                         "The Sparks dictionary source folder {Directory} was removed; it is no "
+                         "longer watched",
+                         configs_[index].View());
             watcher.Close();
         }
     }
-
-    if (changed_) {
-        MarkStale(nowSeconds);
-    }
 }
 
-void ShellSparksDictionary::Export() noexcept {
+void ShellSparksDictionary::AfterExport(bool settled) noexcept {
+    if (settled) {
+        retries_ = 0;
+        return;
+    }
+
+    if (retries_ >= SparksDictionaryRetryLimit) {
+        Log::Warning(LogEditorFramework,
+                     "The Sparks dictionary {Path} was not refreshed after {Count} retries; it is "
+                     "tried again when its sources change",
+                     filePath_.View(), retries_);
+        retries_ = 0;
+        return;
+    }
+
+    ++retries_;
+    retryPending_ = true;
+}
+
+bool ShellSparksDictionary::Export() noexcept {
     tags::TagDictionary tags(allocator_);
     input::ActionNameDictionary actions(allocator_);
     if (auto built = BuildSources(tags, actions); !built) {
-        // 원천 오류는 BuildSources가 보고했다. 파일은 그대로 둔다(STD174).
-        if (built.Error() != ErrorCode::InvalidArgument) {
-            Log::Warning(LogEditorFramework,
-                         "The Sparks dictionary sources could not be read ({Error})",
-                         ErrorCodeName(built.Error()));
+        // 원천 오류는 BuildSources가 보고했고 원천이 바뀔 때까지 기다린다. 파일은 그대로
+        // 둔다(STD174).
+        if (built.Error() == ErrorCode::InvalidArgument) {
+            return true;
         }
 
-        return;
+        Log::Warning(LogEditorFramework,
+                     "The Sparks dictionary sources could not be read ({Error})",
+                     ErrorCodeName(built.Error()));
+        return false;
     }
 
     sparks::SparksDictionarySources sources;
@@ -296,13 +364,16 @@ void ShellSparksDictionary::Export() noexcept {
         Log::Warning(LogEditorFramework,
                      "The Sparks dictionary {Path} could not be written ({Error})",
                      filePath_.View(), ErrorCodeName(exported.Error()));
-        return;
+        return false;
     }
 
+    // notDurable(쓴 뒤 디스크 비우기 실패)은 보지 않는다 — 다음 실행이 다시 쓰는 사본이다.
     if (exported.Value().written) {
         ++writes_;
         Log::Info(LogEditorFramework, "The Sparks dictionary {Path} was written", filePath_.View());
     }
+
+    return true;
 }
 
 } // namespace rocks::editor

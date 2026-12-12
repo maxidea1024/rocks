@@ -1,5 +1,8 @@
 #include "ElementTreeText.h"
 
+#include <EditorFramework/EditorFrameworkLog.h>
+
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
@@ -62,6 +65,14 @@ Text ElementTreeDetailsText(Allocator& allocator, const ElementTreeEntry& entry)
         }
 
         lineage << StringView(type->name);
+    }
+
+    if (!lineage.Status()) {
+        // 계보를 다 담지 못하면 자기 형식 이름만 보인다(원인은 남긴다).
+        Log::Warning(LogEditorFramework,
+                     "The Element Tree could not build the type lineage ({Error}); only the type "
+                     "name is shown",
+                     lineage.Status().Error());
     }
 
     const Text lineageText =

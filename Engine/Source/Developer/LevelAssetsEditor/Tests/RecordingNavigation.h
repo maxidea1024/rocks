@@ -68,6 +68,14 @@ public:
         return false;
     }
 
+    bool SetWatchedPathEnd(NavPathWatchId, const Vec3d&) noexcept override {
+        return false;
+    }
+
+    Result<double> HeuristicScale(const NavAgentProperties&) noexcept override {
+        return Result<double>::Failure(ErrorCode::NotReady);
+    }
+
     NavPathRequestId FindPathAsync(const NavPathQuery&, NavPathRequestDelegate,
                                    const NavAgentProperties&) noexcept override {
         return InvalidNavPathRequestId;

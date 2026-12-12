@@ -76,8 +76,8 @@ enum class WorldKind : uint8 {
     Inactive
 };
 
-const char* WorldKindName(WorldKind kind) noexcept;
-const char* ComponentStateName(ComponentState state) noexcept;
+ROCKS_WORLD_API const char* WorldKindName(WorldKind kind) noexcept;
+ROCKS_WORLD_API const char* ComponentStateName(ComponentState state) noexcept;
 
 // World의 수명 단계다. 초기화와 게임플레이 시작을 분리한다(에디터·미리보기 World는 Initialized에서
 // Tick만 하고 BeginPlay하지 않을 수 있다).

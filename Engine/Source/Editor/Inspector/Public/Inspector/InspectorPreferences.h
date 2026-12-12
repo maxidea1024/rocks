@@ -77,6 +77,8 @@ private:
     // config 값이다(붙은 동안 — 문맥 수명 동안 같은 주소, 내용은 Sync가 바꾼다).
     const InspectorUserSettings* attached_ = nullptr;
     uint32 attachCount_ = 0;
+    // 사용자 층 폴더가 없어 저장하지 못함을 알렸는지다(한 번만 Info).
+    bool unsavedNoted_ = false;
 };
 
 } // namespace rocks::editor

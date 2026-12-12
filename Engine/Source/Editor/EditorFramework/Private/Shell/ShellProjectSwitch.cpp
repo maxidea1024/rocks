@@ -294,12 +294,8 @@ void ShellProjectSwitch::Notify(const TextLiteral& text, StringView path) noexce
     info.defaultState = ui::NotificationCompletionState::Fail;
     info.expireDuration = ProjectSwitchFailureExpire;
     (void)notifications_.AddShowLogLink(info);
-    auto added = notifications_.Add(Move(info));
-    if (!added && added.Error() != ErrorCode::NotReady) {
-        Log::Warning(LogEditorFramework,
-                     "The project switch failure notification could not be shown ({Error})",
-                     ErrorCodeName(added.Error()));
-    }
+    // 띄우지 못하면 Add가 원인 Warning을 남긴다(STD93).
+    (void)notifications_.Add(Move(info));
 }
 
 } // namespace rocks::editor

@@ -27,9 +27,16 @@ constexpr TextLiteral SetToValueToolTip =
 constexpr TextLiteral ClearOptionalToolTip =
     Loc("Inspector.Optional.ClearToolTip", "Clear Optional");
 
-// 대상마다 set 여부가 다를 때의 콤보 선택지다(UE와 같은 순서 — 0은 지금 상태 표시).
+// 대상마다 set 여부가 다를 때의 콤보 선택지다(UE와 같은 순서 — 0은 지금 상태 표시). 글자는 선택지
+// 식별용이고 보이는 글은 아래 Loc 글이다(labelFor).
 constexpr StringView MultipleStatesOptions[] = {"Multiple States", "Set all to Value",
                                                 "Set all to None"};
+constexpr TextLiteral MultipleStatesTexts[] = {
+    Loc("Inspector.Optional.MultipleStates", "Multiple States"),
+    Loc("Inspector.Optional.SetAllToValue", "Set all to Value"),
+    Loc("Inspector.Optional.SetAllToNone", "Set all to None")};
+static_assert(sizeof(MultipleStatesTexts) / sizeof(MultipleStatesTexts[0]) ==
+              sizeof(MultipleStatesOptions) / sizeof(MultipleStatesOptions[0]));
 constexpr int32 MultipleStatesOption = 0;
 constexpr int32 SetAllToValueOption = 1;
 constexpr int32 SetAllToNoneOption = 2;
@@ -102,7 +109,12 @@ Result<InspectorValueCell> MakeStatesCombo(const InspectorValueArgs& args) noexc
                  if (index == SetAllToValueOption || index == SetAllToNoneOption) {
                      SubmitOptional(handle, index == SetAllToValueOption);
                  }
-             })});
+             }),
+         .labelFor = ui::TextComboBox::LabelFactory::CreateLambda([](usize index) noexcept {
+             return index < sizeof(MultipleStatesTexts) / sizeof(MultipleStatesTexts[0])
+                        ? Text(MultipleStatesTexts[index])
+                        : Text{};
+         })});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());
     }

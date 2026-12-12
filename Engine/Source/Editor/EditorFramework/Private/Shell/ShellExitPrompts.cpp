@@ -46,6 +46,13 @@ void ShellExitPrompts::ConfirmDiscard(Continuation&& next) noexcept {
         return;
     }
 
+    // 물음이 이미 열려 있으면 그 답을 기다리는 사슬을 덮어쓰지 않는다(ShellLevels::ConfirmDiscard와
+    // 같은 규칙 — 프로젝트 바꾸기 물음 중 창 닫기가 바꾸기를 나가기로 바꾸지 않게).
+    if (levels_.IsPrompting() || content_->IsPrompting()) {
+        Log::Info(LogEditorFramework, "A save prompt is already open; the request is ignored");
+        return;
+    }
+
     // 레벨 물음 다음 Save Content다. 다음 할 일은 레벨 답까지 이 객체가 쥔다(레벨 물음을 취소하면
     // 다음 요청이 덮어쓴다).
     pending_ = Move(next);

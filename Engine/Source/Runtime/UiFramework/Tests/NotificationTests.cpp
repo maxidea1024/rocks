@@ -281,6 +281,34 @@ TEST(UiFramework_NotificationStatesDriveIconsButtonsAndGlow) {
     CHECK(bench.list->Count() == 0 && !note.IsTicking());
 }
 
+// FinishIntro: 시계를 올리지 않아도 나타남이 끝나 제 크기·불투명이 되고 링크를 누를 수 있다(시간을
+// 기다리지 않는 self-test의 결정적 gate). 자동 사라짐 시간도 그만큼 센다.
+TEST(UiFramework_NotificationFinishIntroShowsAtOnce) {
+    NotificationBench bench;
+    REQUIRE(bench.Build());
+    NotificationInfo info = bench.Info("Saved");
+    info.fireAndForget = false;
+    int32 links = 0;
+    info.onHyperlink = Delegate<void()>::CreateLambda([&links]() noexcept { ++links; });
+    auto item = bench.list->AddNotification(Move(info));
+    REQUIRE(item);
+    NotificationItem& note = *item.Value();
+    REQUIRE(bench.Frame(0));
+    CHECK(note.Opacity() < 1.0f);
+    note.FinishIntro();
+    REQUIRE(bench.Frame(0));
+    CHECK(note.Opacity() == 1.0f);
+    REQUIRE(note.HyperlinkElement());
+    const Box2<float> list = NotificationBench::Bounds(*bench.list);
+    const Box2<float> link = NotificationBench::Bounds(*note.HyperlinkElement());
+    CHECK(link.min.x >= list.min.x && link.max.x <= list.max.x && link.max.y <= list.max.y);
+    REQUIRE(bench.Click(*note.HyperlinkElement()));
+    CHECK(links == 1);
+    // 두 번 불러도 같다(이미 끝났다).
+    note.FinishIntro();
+    CHECK(note.Opacity() == 1.0f);
+}
+
 TEST(UiFramework_NotificationHyperlinkCheckBoxAndCopy) {
     NotificationBench bench;
     REQUIRE(bench.Build());

@@ -1,0 +1,273 @@
+#include "ShellTryout.h"
+
+#include "ShellLevels.h"
+
+#include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/String.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <LevelAssetsEditor/LevelEditing.h>
+#include <LevelAssetsEditor/TryoutLevelCopy.h>
+#include <Localization/Loc.h>
+#include <ModuleLoader/ModuleLoader.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Notifications/NotificationItem.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// Tryout 시작 실패 알림 글이다(35.13절 3).
+constexpr TextLiteral TryoutStartFailedText =
+    Loc("Shell.Tryout.StartFailed", "Tryout could not start");
+// 시작 실패 알림이 남는 시간(초)이다(사용자 파일 실패 알림과 같다).
+constexpr float TryoutStartFailedExpire = 6.0f;
+
+} // namespace
+
+ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
+                         EditorNotifications& notifications) noexcept
+    : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications) {
+}
+
+ShellTryout::~ShellTryout() noexcept {
+    if (listening_) {
+        levels_.Session().RemoveListener(*this);
+    }
+
+    if (auto app = app_.Lock(); app && *app && commands_) {
+        (*app)->RemoveWindowCommands(*commands_);
+    }
+
+    // 셸 종료는 세션을 그 자리에서 끝낸다(35.13절 4 — 셸 프레임 밖, RunFrame 밖이다).
+    if (session_) {
+        session_->RequestStop();
+        (void)session_->Step();
+        if (session_->State() == TryoutState::Stopping) {
+            Log::Warning(LogEditorFramework,
+                         "Tryout session {Id} did not stop before the shell closed; shutting it "
+                         "down with the session",
+                         session_->Id());
+        }
+
+        session_.Reset();
+    }
+
+    if (engineGroupHeld_) {
+        modules_.ShutdownEngineGroup();
+    }
+}
+
+Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
+                                     const ui::BindingManager& bindings) noexcept {
+    if (commands_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, playWorld, bindings);
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    ShellTryout* self = this;
+    auto mapped = list.Value()->Map(
+        PlayWorldPlayCommand,
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RequestPlay(); }),
+         .canExecute =
+             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanPlay(); })});
+    if (mapped) {
+        mapped = list.Value()->Map(
+            PlayWorldStopCommand,
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RequestStop(); }),
+             .canExecute =
+                 Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStop(); })});
+    }
+
+    if (mapped) {
+        mapped = levels_.Session().AddListener(*this);
+    }
+
+    if (!mapped) {
+        return mapped;
+    }
+
+    listening_ = true;
+    commands_ = Move(list.Value());
+    return Result<void>::Success();
+}
+
+Result<void> ShellTryout::AttachCommands(ui::Application& app) noexcept {
+    if (!commands_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (app_.Lock()) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto weak = app.WeakContext();
+    if (!weak) {
+        return Result<void>::Failure(weak.Error());
+    }
+
+    if (auto added = app.AddWindowCommands(commands_); !added) {
+        return added;
+    }
+
+    app_ = Move(weak.Value());
+    return Result<void>::Success();
+}
+
+bool ShellTryout::CanPlay() const noexcept {
+    return levels_.Session().IsOpen() && !session_ && !playRequested_;
+}
+
+bool ShellTryout::CanStop() const noexcept {
+    return session_ && session_->State() == TryoutState::Running;
+}
+
+void ShellTryout::RequestPlay() noexcept {
+    if (!CanPlay()) {
+        Log::Info(LogEditorFramework, "Play is ignored: {Reason}",
+                  !levels_.Session().IsOpen() ? StringView("no level is open")
+                                              : StringView("a Tryout session is already running"));
+        return;
+    }
+
+    playRequested_ = true;
+}
+
+void ShellTryout::RequestStop() noexcept {
+    playRequested_ = false;
+    if (session_) {
+        session_->RequestStop();
+    }
+}
+
+void ShellTryout::OnLevelChanged(EditorLevelSession&) noexcept {
+    // 레벨이 바뀌면 세션을 끝낸다(UE도 맵이 바뀌면 PIE를 끝낸다). Engine은 다음 Tick에 부순다 —
+    // 편입한 사본은 편집 World를 가리키지 않는다(35.13절 4).
+    if (playRequested_ || CanStop()) {
+        Log::Info(LogEditorFramework, "The level changed; the Tryout session stops");
+    }
+
+    RequestStop();
+}
+
+void ShellTryout::Tick() noexcept {
+    if (playRequested_) {
+        playRequested_ = false;
+        StartSession();
+    }
+
+    if (!session_) {
+        return;
+    }
+
+    (void)session_->Step();
+    const TryoutState state = session_->State();
+    if (state == TryoutState::Stopped || state == TryoutState::Failed) {
+        session_.Reset();
+    }
+}
+
+void ShellTryout::StartSession() noexcept {
+    EditorLevelSession& level = levels_.Session();
+    World* edit = level.GetWorld();
+    if (!level.IsOpen() || edit == nullptr) {
+        Log::Info(LogEditorFramework, "Play is ignored: the level closed before Tryout started");
+        return;
+    }
+
+    // 열린 transaction(끌기)을 취소한다(UE PlayLevel.cpp 2612행 — 복제가 끌기 중간 값을 갖지
+    // 않게).
+    if (WorldDocument* document = level.Document();
+        document != nullptr && document->History().IsOpen()) {
+        const uint64 open = document->History().OpenId();
+        if (auto canceled = document->History().Cancel(open); !canceled) {
+            Log::Warning(LogEditorFramework,
+                         "Tryout could not cancel the open transaction {Id} ({Error}); copying the "
+                         "current values",
+                         open, ErrorCodeName(canceled.Error()));
+        } else {
+            Log::Info(LogEditorFramework, "Tryout canceled the open transaction {Id}", open);
+        }
+    }
+
+    // 원인 Error는 실패한 쪽이 남겼다 — 여기서는 알림만 띄운다.
+    TryoutLevelBody body(allocator_);
+    if (auto synced = SyncLevelsForTryout(*edit); !synced) {
+        NotifyStartFailed(synced.Error());
+        return;
+    }
+
+    if (auto encoded = EncodeLevelForTryout(allocator_, *edit, level.Level(), body); !encoded) {
+        NotifyStartFailed(encoded.Error());
+        return;
+    }
+
+    // 엔진 묶음은 셸이 하나 쥔다(STD175 — Stop마다 묶음 모듈이 내려가지 않게).
+    if (!engineGroupHeld_) {
+        const ModuleLoadReport started = modules_.StartEngineGroup();
+        if (!started.IsOk()) {
+            Log::Error(LogEditorFramework,
+                       "Tryout engine modules could not start ({Code}): {Module} failed at "
+                       "{Stage}: {Message}",
+                       ModuleLoadCodeName(started.code), StringView(started.failed),
+                       StringView(started.stage), StringView(started.message));
+            NotifyStartFailed(started.error != ErrorCode::None ? started.error
+                                                               : ErrorCode::DependencyFailed);
+            return;
+        }
+
+        engineGroupHeld_ = true;
+    }
+
+    String mapName(allocator_);
+    if (auto named = levels_.LevelName(mapName); !named) {
+        Log::Warning(LogEditorFramework,
+                     "The Tryout map name could not be made ({Error}); using the default name",
+                     ErrorCodeName(named.Error()));
+        mapName.Clear();
+    }
+
+    auto made = UniquePtr<TryoutSession>::TryMake(allocator_, allocator_);
+    if (!made) {
+        Log::Error(LogEditorFramework, "The Tryout session could not be made ({Error})",
+                   ErrorCodeName(made.Error()));
+        NotifyStartFailed(made.Error());
+        return;
+    }
+
+    session_ = Move(made.Value());
+    TryoutStartArgs args;
+    args.modules = &modules_;
+    // Tryout 설정 문맥은 아직 없다(35.13절 7 — CVar·프로젝트 설정 기본값으로 돈다).
+    args.settings = nullptr;
+    args.fixedFrameDeltaSeconds = fixedFrameDeltaSeconds_;
+    args.sessionId = nextSessionId_++;
+    args.mapName = mapName.View();
+    if (auto started = session_->Start(Move(args), Move(body)); !started) {
+        NotifyStartFailed(started.Error());
+        // 실패 정리가 남았으면(Stopping) Tick이 마저 돌린다.
+        if (session_->State() != TryoutState::Stopping) {
+            session_.Reset();
+        }
+    }
+}
+
+void ShellTryout::NotifyStartFailed(ErrorCode error) noexcept {
+    ui::NotificationInfo info(allocator_);
+    info.text = Text(TryoutStartFailedText);
+    info.subText = Text::FromValue(ErrorCodeName(error));
+    info.defaultState = ui::NotificationCompletionState::Fail;
+    info.expireDuration = TryoutStartFailedExpire;
+    (void)notifications_.AddShowLogLink(info);
+    // 띄우지 못하면 Add가 원인 Warning을 남긴다.
+    (void)notifications_.Add(Move(info));
+}
+
+} // namespace rocks::editor

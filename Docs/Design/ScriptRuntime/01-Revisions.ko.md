@@ -3,6 +3,20 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 204(2026-12-12): EI4a3c2 구현(25장 29.17절 — 리터럴 참조 대상 TypeId, `ScriptLiteralRequest::target`, ScriptAssets `Soft` 리터럴 공급자). EI4a3 끝.
+- 개정 203(2026-12-12): EI4a3c2 상세(25장 29.16절 — `Asset(...)` 리터럴 참조가 대상 에셋 TypeId를 싣는다, `ScriptLiteralRequest::target`, ScriptAssets `Soft` 리터럴 공급자, 하드 자리 사유 EI4c).
+- 개정 202(2026-12-12): EI4a3c1 구현(25장 29.15절 — `AssetLoader::AssetType`, ScriptAssets `Assets.Find<T>`).
+- 개정 201(2026-12-12): EI4a3c 상세(25장 29.14절 — a3c1 `Assets.Find<T>`·`AssetLoader::AssetType`, a3c2 런타임 Soft `Asset(...)`는 리터럴 참조의 타입 ID 형식 변경과 함께).
+- 개정 200(2026-12-12): EI4a3b 구현(25장 29.13절 — instance당 진행 중 로드 32 admission 대기열, 완료 callback·프레임 끝 admission, callback 할당 실패는 원소 실패 a3b-D2).
+- 개정 199(2026-12-12): EI4a3a 구현(25장 29.12절 — `VmLoadOutcome` 버퍼 로드 결과, ScriptAssets `Assets.LoadAll`·`LoadRequest.Progress`, 가짜 host·golden `LoadAll`).
+- 개정 198(2026-12-12): EI4a3 상세(25장 29.11절 — a3a VM 버퍼 로드 결과·`LoadAll`·`Progress`, a3b instance당 32 admission 대기열, a3c `Assets.Find`·Soft 런타임 `Asset(...)`).
+- 개정 197(2026-12-12): EI4a2b 구현(25장 29.10절 — 에셋 클래스 대상 객체 참조 엔진 멤버의 링크 거부, fixture `ScriptSoftTarget::held`·`Takes`). EI4a2 끝.
+- 개정 196(2026-12-12): EI4a2b 상세(25장 29.9절 — 에셋 클래스 대상 객체 참조의 엔진 멤버는 링크 거부, 에셋 값 ↔ 에셋 객체 handle 변환은 소비자가 생길 때).
+- 개정 195(2026-12-12): EI4a2a 구현(25장 29.8절 — 에셋 필드·원소·Map 값·struct 멤버의 소프트 참조 칸, `HostValueSlot`, `fromId` 대상 타입, 필수 자리 빈 id 거부, ScriptAssets `toId`·`fromId`).
+- 개정 194(2026-12-12): EI4a2 상세(25장 29.7절 — a2a 필드·원소·멤버와 a2b 엔진 함수 인자·반환으로 나눔, 에셋 칸은 VM Ref host 값·엔진 소프트 참조, `fromId`에 대상 타입, 엔진 쓰기는 상주 에셋만, 필수 자리의 빈 id 거부, 에셋 키 거부).
+- 개정 193(2026-12-12): EI4a1 구현(25장 29.6절 — `VisitRefValues`, `Soft.Load<T>` host 언어 함수, `ScriptHostValueOps`·`ScriptRuntimeListener`, 모듈 `ScriptAssets`). a1-D6 이름을 Listener로, a1-D9 VM 대기 handle 표지를 위 두 비트 01로(host 값 비트 63과 겹침 해소 — SparksRuntime 2.4절).
+- 개정 192(2026-12-12): EI4a 상세(25장 29.5절 — a1·a2·a3 나눔, `Soft.Load`는 host 언어 함수(타입 인자 `T`), host 값 종류 `Asset`·`LoadRequest`와 `ScriptHostValueOps`, `VmSession::VisitRefValues`, runtime 관찰자, 모듈 `ScriptAssets`, 에셋 타입 Sparks 필드는 EI4a2까지 거부).
+- 개정 191(2026-12-12): EI4 계획(25장 29절 — 하위 단계 EI4a 로드·EI4b 생성·EI4c 하드 참조, EI4d 데이터 에셋·EI4e 스트리밍은 엔진 선행 대기. 에셋 값은 host 값 `Asset`, 상주 유지는 표시 회수, 로드 결과 타입은 로드 때 검사).
 - 개정 190(2026-12-12): EI5h3 구현(24장 28.9절 — 컴파일러 `NameAt`·`LiteralCallKind`·`LiteralRedirectOf` 공개·`@cvar` 표를 `Compilation`으로, 언어 서버 `LspLiterals.cpp` 리터럴 자동완성·태그 redirect 수정). EI5h 끝.
 - 개정 189(2026-12-12): EI5h3 상세(24장 28.8절 — 리터럴 인자 자동완성 자리·후보·`textEdit`·trigger `"`, 태그 redirect 수정, 컴파일러 공개 질의 `NameAt`·`LiteralCallKind`·`LiteralRedirectOf`·`ScriptCVarAt`).
 - 개정 188(2026-12-12): EI5h2 구현(24장 28.7절 — `TagDictionary::RedirectAt`, `ConfigContext::ForEachVariable`, 모듈 `SparksDictionaryExport`, Sandbox `--export-sparks-dictionary`). EI5h2 끝.

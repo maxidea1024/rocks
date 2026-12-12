@@ -1808,7 +1808,7 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
             line == "budget" || line.StartsWith("budget ") || line.StartsWith("limits ") ||
             line.StartsWith("load ") || line.StartsWith("apply ") || line == "endframe" ||
             line.StartsWith("endframe ") || line == "close" || line.StartsWith("close ") ||
-            line.StartsWith("reload ")) {
+            line.StartsWith("reload ") || line == "refs" || line.StartsWith("refs ")) {
             usize arrowAt = line.ByteCount();
             for (usize index = 0; index + RunArrow.ByteCount() <= line.ByteCount(); ++index) {
                 if (StringView(line.Data() + index, RunArrow.ByteCount()) == RunArrow) {
@@ -1867,6 +1867,52 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
 
                 actual.AppendFormat("ok ({} queued)", session.QueuedCount());
                 delivered = true;
+            } else if (verb == "refs") {
+                // session이 쥔 Ref 값(VmSession::VisitRefValues — ScriptRuntime 29.5절 a1-D5):
+                // 서로 다른 값을 오름차순으로 `#n` 표기한다(없으면 none).
+                actual.Append(directive).Append(RunArrow);
+                Array<uint64> seen(allocator);
+                bool full = false;
+                struct RefsSink {
+                    Array<uint64>* seen;
+                    bool* full;
+                };
+
+                RefsSink sink{&seen, &full};
+                auto visited = session.VisitRefValues(
+                    [](void* context, uint64 value) noexcept {
+                        RefsSink& into = *static_cast<RefsSink*>(context);
+                        for (const uint64 known : *into.seen) {
+                            if (known == value) {
+                                return;
+                            }
+                        }
+
+                        *into.full = *into.full || !into.seen->TryPushBack(value);
+                    },
+                    &sink);
+                if (!visited) {
+                    return Result<void>::Failure(visited.Error());
+                }
+
+                if (full) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                // 삽입 정렬(값 수가 적다).
+                for (usize index = 1; index < seen.Size(); ++index) {
+                    for (usize at = index; at > 0 && seen[at - 1] > seen[at]; --at) {
+                        const uint64 swapped = seen[at - 1];
+                        seen[at - 1] = seen[at];
+                        seen[at] = swapped;
+                    }
+                }
+
+                actual.Append(seen.IsEmpty() ? "none" : "");
+                for (usize index = 0; index < seen.Size(); ++index) {
+                    actual.Append(index == 0 ? "" : " ");
+                    host.FormatHandle(actual, seen[index]);
+                }
             } else if (verb == "apply" || verb == "endframe" || verb == "close") {
                 // 지연 적용·프레임 끝 정리·session 종료(SparksRuntime 2.6절 — LC6d2). 돌린 수명
                 // hook은 `  hook #n <종류> -> 결과` 줄이다.
@@ -2243,11 +2289,53 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                     }
 
                     if (verb == "load") {
-                        // `load #요청 #객체` | `load #요청 error <코드>`(SparksRuntime 2.6절 —
+                        // `load #요청 #객체` | `load #요청 [#객체 …]`(배열 결과 — `LoadAll`,
+                        // 25장 29.11절 a3a-D1) | `load #요청 error <코드>`(SparksRuntime 2.6절 —
                         // LC6d5): host가 로드 요청을 끝낸다.
+                        VmLoadOutcome outcome;
                         uint64 value = 0;
                         uint64 code = 0;
-                        if (rest.StartsWith("error ")) {
+                        if (rest.StartsWith("[") && rest.EndsWith("]")) {
+                            Array<uint64> elements(allocator);
+                            const StringView inner(rest.Data() + 1, rest.ByteCount() - 2);
+                            usize cursor = 0;
+                            while (cursor < inner.ByteCount()) {
+                                usize end = cursor;
+                                while (end < inner.ByteCount() && inner.Data()[end] != ' ') {
+                                    ++end;
+                                }
+
+                                const StringView token(inner.Data() + cursor, end - cursor);
+                                cursor = end + 1;
+                                if (token.IsEmpty()) {
+                                    continue;
+                                }
+
+                                auto object =
+                                    token.StartsWith("#")
+                                        ? TryParseUInt32(
+                                              StringView(token.Data() + 1, token.ByteCount() - 1))
+                                        : Result<uint32>::Failure(ErrorCode::InvalidArgument);
+                                if (!object || object.Value() == 0) {
+                                    return bad("'load' array elements must be '#<object>'");
+                                }
+
+                                if (!elements.TryPushBack(
+                                        host.ObjectArgument(object.Value(), "DataAsset"))) {
+                                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                                }
+                            }
+
+                            auto made = execution.NewContainer(
+                                VmBufferKind::Array,
+                                EncodeContainerMarker(uint32(BytecodeBank::Ref), 1, 0, 0),
+                                elements.View());
+                            if (!made) {
+                                return Result<void>::Failure(made.Error());
+                            }
+
+                            outcome.buffer = made.Value();
+                        } else if (rest.StartsWith("error ")) {
                             auto parsed =
                                 TryParseUInt32(StringView(rest.Data() + 6, rest.ByteCount() - 6));
                             if (!parsed || parsed.Value() == 0) {
@@ -2267,11 +2355,14 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                             value = host.ObjectArgument(object.Value(), "DataAsset");
                         }
 
-                        if (!host.CompleteLoad(handle, value, code)) {
+                        outcome.value = outcome.buffer == nullptr ? value : 0;
+                        outcome.error = code;
+                        if (!host.CompleteLoad(handle, outcome)) {
+                            execution.Release(outcome.buffer);
                             return bad("'load' needs a load request");
                         }
 
-                        session.CompleteLoad(handle, value, code);
+                        session.CompleteLoad(handle, outcome);
                         actual.Append("ok");
                     } else if (verb == "state") {
                         // instance의 fault 처리 상태(SparksRuntime 2.6절 — LC6d3).
