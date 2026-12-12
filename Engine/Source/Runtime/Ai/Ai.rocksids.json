@@ -283,6 +283,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BtSimpleParallel::finishMode",
+      "id": "ce932376a74e40f490ddee018652de8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BtTaskNode::decoratorOps",
       "id": "ac5435564ef24225933baceeb9c15084",
       "aliases": [],
@@ -451,6 +458,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::BtParallelMode",
+      "id": "0313dba9944f442fb9ba9719aa43bfa0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BtSelector",
       "id": "582456de191a42458f879ef12efe658b",
       "aliases": [],
@@ -467,6 +481,13 @@
       "kind": "type",
       "name": "rocks::BtService",
       "id": "69c5f5a2b33e43c2ace1877493d23ddf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtSimpleParallel",
+      "id": "3500e82ebc654416b329b6cae2095912",
       "aliases": [],
       "retired": false
     },

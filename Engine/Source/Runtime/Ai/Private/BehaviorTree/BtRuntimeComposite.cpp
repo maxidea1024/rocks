@@ -454,6 +454,19 @@ void BtRuntimeComposite::NotifyDecoratorsOnDeactivation(
     }
 }
 
+void BtRuntimeComposite::RequestDelayedExecution(BehaviorTreeComponent& owner,
+                                                 BtNodeResult lastResult) const noexcept {
+    owner.RequestExecution(lastResult);
+}
+
+void BtRuntimeComposite::NotifyDecoratorsOnDeactivationOutsideSearch(
+    BehaviorTreeComponent& owner, int32 childIndex, BtNodeResult& result) const noexcept {
+    BtSearchData& detached = owner.detachedSearch_;
+    detached.Reset();
+    NotifyDecoratorsOnDeactivation(detached, childIndex, result, true);
+    detached.Reset();
+}
+
 void BtRuntimeComposite::NotifyDecoratorsOnFailedActivation(BtSearchData& search, int32 childIndex,
                                                             BtNodeResult& result) const noexcept {
     const BehaviorTreeTemplate& tree = OwnerTemplate();

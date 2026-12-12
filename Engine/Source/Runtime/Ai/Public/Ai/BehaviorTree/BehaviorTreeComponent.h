@@ -17,6 +17,7 @@ namespace rocks {
 
 class BtRuntimeAuxiliary;
 class BtRuntimeComposite;
+class BtRuntimeDecorator;
 class BtRuntimeNode;
 class BtRuntimeTask;
 
@@ -87,6 +88,45 @@ public:
     // task가 끝났다(UE OnTaskFinished — latent 끝·latent 중단 끝도 이것).
     void OnTaskFinished(const BtRuntimeTask& task, BtNodeResult result) noexcept;
 
+    // --- decorator 중단 요청(5.3절) ---
+
+    // decorator 중단 모드대로 가지 평가를 요청한다(UE RequestBranchEvaluation(UBTDecorator) —
+    // Self면 그 가지를 떠나고 LowerPriority면 그 가지로 들어간다, Both는 실행 중인지로 고른다).
+    // branch action이 미뤄지는 중이면 대기열에 넣는다.
+    void RequestBranchEvaluation(const BtRuntimeDecorator& decorator) noexcept;
+
+    // 조건이 통과한 decorator의 가지를 활성으로 요청한다(UE RequestBranchActivation). 실행 중이
+    // 아니면 평가, 실행 중이면 requestEvenIfExecuting·중단 대기·가지 뿌리 비활성 요청일 때 가지를
+    // 처음부터 다시 한다.
+    void RequestBranchActivation(const BtRuntimeDecorator& decorator,
+                                 bool requestEvenIfExecuting) noexcept;
+
+    // 조건이 거짓이 된 decorator의 가지를 비활성으로 요청한다(UE RequestBranchDeactivation).
+    // 실행 중이면 평가, 아니면 그 가지의 활성 보조 노드를 뺀다.
+    void RequestBranchDeactivation(const BtRuntimeDecorator& decorator) noexcept;
+
+    // node 가지의 활성 보조 노드를 뺀다(UE RequestUnregisterAuxNodesInBranch — 미뤄지는 중이면
+    // 대기열).
+    void RequestUnregisterAuxNodesInBranch(const BtRuntimeComposite& node) noexcept;
+
+    // a가 b보다 높은 우선순위인지다(UE CalculateRelativePriority — 같은 instance는 실행 순번,
+    // 다른 instance는 stack 번호, stack 밖은 낮다).
+    BtNodeRelativePriority CalculateRelativePriority(const BtRuntimeNode& a,
+                                                     const BtRuntimeNode& b) const noexcept;
+
+    // node(childIndex번 가지)가 지금 실행 중인 가지인지다(UE IsExecutingBranch).
+    bool IsExecutingBranch(const BtRuntimeNode& node, int32 childIndex) const noexcept;
+
+    // --- 병렬 task(5.5절) ---
+
+    // 활성 instance에 task를 병렬 task로 등록한다(UE RegisterParallelTask — BtSimpleParallel 등
+    // composite가 부른다). task가 활성 노드면 InactiveTask로 바꿔 배경 트리를 시작하게 한다.
+    // 목록이 가득 차면(계약 위반) Error 로그 뒤 등록하지 않는다.
+    void RegisterParallelTask(const BtRuntimeTask& task) noexcept;
+
+    // instance 목록에서 task 항목 하나를 뒤에서부터 찾아 뺀다(UE UnregisterParallelTask).
+    void UnregisterParallelTask(const BtRuntimeTask& task, uint16 instanceIndex) noexcept;
+
     // --- 메시지(4.10절) ---
 
     // brain 관찰자 등록(이름·id filter·delegate)도 그대로 쓴다.
@@ -147,7 +187,7 @@ public:
     // instance의 node instance memory다(없으면 null — UE GetNodeMemory).
     uint8* NodeMemory(const BtRuntimeNode& node, int32 instanceIndex) const noexcept;
 
-    // task 상태다(UE GetTaskStatus — 병렬 task는 AI2c).
+    // task 상태다(UE GetTaskStatus — 병렬 목록을 먼저 본다).
     BtTaskStatus TaskStatus(const BtRuntimeTask& task) const noexcept;
 
     // 활성 보조 노드인지다(UE IsAuxNodeActive).
@@ -292,7 +332,9 @@ private:
     void RemoveAllInstances() noexcept;
     void OnTreeFinished() noexcept;
     void EvaluateBranch(BtNodeResult continueWithResult) noexcept;
-    bool IsExecutingBranch(const BtRuntimeNode& node, int32 childIndex) const noexcept;
+    void EvaluateBranch(const BtRuntimeDecorator& decorator) noexcept;
+    void ActivateBranch(const BtRuntimeDecorator& decorator, bool forceEvenIfExecuting) noexcept;
+    void DeactivateBranch(const BtRuntimeDecorator& decorator) noexcept;
     void ProcessExecutionRequest() noexcept;
     void ProcessPendingExecution() noexcept;
     void RollbackSearchChanges() noexcept;
@@ -304,6 +346,8 @@ private:
     // ApplySearchUpdatesImpl).
     void ApplyAllSearchUpdates(int32 newNodeExecutionIndex, bool doPostUpdate) noexcept;
     void ApplySearchUpdates(int32 newNodeExecutionIndex, bool postUpdate) noexcept;
+    // 병렬 task 갱신 하나를 적용한다(UE ApplySearchUpdatesImpl의 task 몫 — 5.5절).
+    void ApplyParallelTaskUpdate(BtSearchUpdate& update, int32 newNodeExecutionIndex) noexcept;
     void TickNewlyAddedAuxNodes() noexcept;
     void ExecuteTask(const BtRuntimeTask& task) noexcept;
     void AbortCurrentTask() noexcept;
@@ -350,6 +394,8 @@ private:
     ROCKS_NATIVE() Array<BtInstance> instanceStack_;
     ROCKS_NATIVE() Array<BtInstanceId> knownInstances_;
     ROCKS_NATIVE() BtSearchData searchData_;
+    // 탐색 밖 decorator 알림용 search data다(UE FakeSearchData — 용량 0, 5.6절·AID23).
+    ROCKS_NATIVE() BtSearchData detachedSearch_;
     // UnregisterAuxNodesInBranch가 대기열을 잠시 옮겨 두는 자리다(용량은 대기열과 같다).
     ROCKS_NATIVE() Array<BtSearchUpdate> spareUpdates_;
     ROCKS_NATIVE() ExecutionRequest executionRequest_;

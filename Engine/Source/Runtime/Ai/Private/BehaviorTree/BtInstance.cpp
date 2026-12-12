@@ -1,5 +1,6 @@
 #include <Ai/BehaviorTree/Runtime/BtInstance.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeAuxiliary.h>
+#include <Ai/BehaviorTree/Runtime/BtRuntimeTask.h>
 #include <Ai/BehaviorTree/Runtime/BtSearchData.h>
 #include <Core/Assert.h>
 
@@ -9,6 +10,12 @@ namespace rocks {
 bool BtInstance::HasActiveNode(BtExecutionIndex executionIndex) const noexcept {
     if (activeNode != nullptr && activeNode->ExecutionIndex() == executionIndex) {
         return activeNodeType == BtActiveNode::ActiveTask;
+    }
+
+    for (const BtParallelTask& task : parallelTasks) {
+        if (task.taskNode != nullptr && task.taskNode->ExecutionIndex() == executionIndex) {
+            return task.status == BtTaskStatus::Active;
+        }
     }
 
     for (const BtRuntimeAuxiliary* node : activeAuxNodes) {
@@ -62,6 +69,28 @@ void BtInstance::RemoveFromActiveAuxNodes(const BtRuntimeAuxiliary& node) noexce
             return;
         }
     }
+}
+
+bool BtInstance::AddToParallelTasks(const BtRuntimeTask& task, BtTaskStatus status) noexcept {
+    ROCKS_ASSERT(iteratingParallelTask < 0);
+    // 용량은 push 때 병렬 칸마다 2를 잡았다(5.5절). 넘으면 계약 위반이다.
+    if (parallelTasks.Size() >= parallelTasks.Capacity()) {
+        return false;
+    }
+
+    (void)parallelTasks.TryPushBack(BtParallelTask{&task, status});
+    return true;
+}
+
+void BtInstance::RemoveParallelTaskAt(usize index) noexcept {
+    ROCKS_ASSERT(index < parallelTasks.Size());
+    ROCKS_ASSERT(iteratingParallelTask < 0 || static_cast<usize>(iteratingParallelTask) == index);
+    (void)parallelTasks.TryRemoveAt(index, 1);
+}
+
+void BtInstance::MarkParallelTaskAsAbortingAt(usize index) noexcept {
+    ROCKS_ASSERT(index < parallelTasks.Size());
+    parallelTasks[index].status = BtTaskStatus::Aborting;
 }
 
 uint8* BtInstance::NodeMemory(const BtRuntimeNode& node) const noexcept {

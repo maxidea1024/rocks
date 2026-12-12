@@ -65,6 +65,19 @@ public:
         }
     }
 
+    // 조건이 바뀌었을 때 실행 흐름 변경을 요청한다(UE ConditionalFlowAbort — Docs/Design/
+    // AiRuntime 5.3절). 관찰 decorator(blackboard key 관찰·Tick 검사)가 부른다. 중단 모드가
+    // None이거나 부모 composite가 instance stack에 없으면 할 일이 없다. 조건(반전 적용)이 통과하지
+    // 않으면 RequestBranchDeactivation, 통과하면 RequestBranchActivation(request ==
+    // ConditionPassing)이다.
+    //
+    // 사용 예(Tick에서 조건을 다시 보는 decorator):
+    //   void TickNode(BehaviorTreeComponent& owner, uint8* memory, float) const noexcept override {
+    //       ConditionalFlowAbort(owner, BtDecoratorAbortRequest::ConditionResultChanged);
+    //   }
+    void ConditionalFlowAbort(BehaviorTreeComponent& owner,
+                              BtDecoratorAbortRequest request) const noexcept;
+
     // 반전 전 조건 값이다(UE CalculateRawConditionValue).
     virtual bool CalculateRawConditionValue(BehaviorTreeComponent& owner,
                                             uint8* memory) const noexcept {

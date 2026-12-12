@@ -401,6 +401,21 @@ Result<void> BehaviorTreeTemplateBuilder::BuildTemplate(usize index) noexcept {
     }
 
     Finish(build);
+
+    // 자식을 이은 뒤 composite가 자식 모양을 본다(5.6절 — AID21).
+    for (usize index = 0; index < output.NodeCount(); ++index) {
+        const BtRuntimeNode& node = *output.Node(index);
+        if (node.Kind() != BtRuntimeNodeKind::Composite) {
+            continue;
+        }
+
+        auto checked =
+            static_cast<const BtRuntimeComposite&>(node).CheckChildren(output.AssetName());
+        if (!checked) {
+            return checked;
+        }
+    }
+
     return Result<void>::Success();
 }
 

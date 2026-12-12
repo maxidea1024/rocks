@@ -29,6 +29,31 @@ enum class BtDecoratorLogicOp : uint8 {
     Not
 };
 
+// BtSimpleParallel이 main task가 끝났을 때 배경 트리를 다루는 방식이다(UE EBTParallelMode —
+// Docs/Design/AiRuntime 5.6절).
+ROCKS_ENUM()
+enum class BtParallelMode : uint8 {
+    // main task가 끝나면 배경 트리를 바로 중단한다.
+    AbortBackground,
+    // 배경 트리가 끝나기를 기다린다.
+    WaitForBackground
+};
+
+// decorator 중단 요청 방식이다(UE EBTDecoratorAbortRequest — 5.3절).
+enum class BtDecoratorAbortRequest : uint8 {
+    // 조건 결과가 바뀔 때만 요청한다.
+    ConditionResultChanged,
+    // 조건이 통과하면 그 가지가 실행 중이어도 요청한다(가지를 처음부터 다시).
+    ConditionPassing
+};
+
+// 두 노드의 상대 우선순위다(UE EBTNodeRelativePriority — 5.3절).
+enum class BtNodeRelativePriority : uint8 {
+    Lower,
+    Same,
+    Higher
+};
+
 // 노드 실행 결과다(UE EBTNodeResult — 쓰는 곳은 AI2b 실행기).
 enum class BtNodeResult : uint8 {
     Succeeded,

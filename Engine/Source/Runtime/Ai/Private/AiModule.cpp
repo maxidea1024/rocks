@@ -12,6 +12,7 @@
 #include <Ai/BehaviorTree/BtTaskNode.generated.h>
 #include <Ai/BehaviorTree/Composites/BtSelector.generated.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.generated.h>
+#include <Ai/BehaviorTree/Composites/BtSimpleParallel.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskRunBehavior.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskRunBehaviorDynamic.generated.h>
 #include <Ai/Blackboard/BlackboardComponent.generated.h>
