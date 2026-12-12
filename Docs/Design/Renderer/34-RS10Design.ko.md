@@ -41,7 +41,14 @@
   - **픽셀**: 입력 C(o) = YCoCg(R+2G+B, 2R−2B, −R+2G−B, a — a는 그대로)를 view 사각형 clamp로 Load. 재투영 = 가운데 깊이 하나(cross 없음)의 `clipToPrevClip`, velocity가 쓰였으면 그 값(RS6 TAA와 같은 Rocks velocity 해독). HistoryBlur = sat(2|BackN.x × W| + 2|BackN.y × H|)(velocity 반영 뒤). 필터 F = Σ plus 다섯 w·C(CPU가 정규화한 exp(−2.29 |o − jitter|²) — 4성분, HDR 가중 없음), 상자 = plus 다섯 성분별 min·max(알파 포함). history = 이전 출력의 bilinear(화면 위치를 ±(1 − 1/이전 크기)로 자른 뒤 이전 사각형·extent로 UV), rgb × 노출 보정 뒤 YCoCg, 상자로 clamp(4성분). 선명화 F = lerp(F, C(0), sat(0.5 × HistoryBlur + 1/(1 + (Max.y − Min.y) × 128))). blend = cut이면 1, 아니면 1/8. OffScreen(자르기 전 |화면 위치| ≥ 1)·cut이면 history = F. 가중 hw = 1/(H.Y × E + 4), fw = 1/(F.Y × E + 4)(E = 노출 lookup × 1/preExposure), O = (H(1 − b)hw + F b fw) / ((1 − b)hw + b fw), O.a > 0.995면 1, rgb 역변환(÷4), NaN·음수 0, min 65504, rgb에 확률 양자화(2⁻¹⁰ 지수 × Rand3DPCG16(절대 픽셀, 프레임 mod 8).x / 65536 — RS6과 같다).
   - **history·노출**: 출력이 반사 합성 입력이고 그 view의 다음 프레임 history다(extent·사각형·preExposure를 함께 둔다, GTAO 이력과 같은 수명 — 이번 프레임에 이 pass를 돌린 view만 이어지고 historyReset·첫 프레임·직전 프레임에 안 돌았으면 cut). 노출 lookup은 RS6 TAA와 같은 직전 노출 목록(cut에도 남는다 — TAA view만이던 목록을 모든 view로 넓힌다, 없으면 1)이다.
   - **CPU 참조**: `ComputeScreenSpaceReflectionTemporalSetup`(plus 가중치·history UV 사상·자르기 한계·노출 보정)과 `ComputeScreenSpaceReflectionTemporalReference`(같은 식, float).
-- **Forward+ SSR(RS10d).** UE 모바일 forward SSR을 설정 `render.ssr.forward`(기본 false — UE `r.Mobile.ScreenSpaceReflections` 0)로 둔다: 불투명 base pass PS가 거울 ray 하나를 같은 추적으로 걷는다(이전 프레임 HZB·TAA history). 데스크톱 forward의 "없음"이 기본이라 기본 화면은 그대로다.
+- **Forward+ SSR(RS10d).** UE 모바일 forward SSR(R/MobileSSR.cpp, SH/MobileSSR.ush:29–58, SH/MobileLightingCommon.ush:18–31·540–606)을 둔다. 데스크톱 forward의 "없음"이 기본이라 기본 화면은 그대로다. 세부:
+  - **설정**: UE `r.Mobile.ScreenSpaceReflections`(기본 0, ReadOnly — 플랫폼 ini, 셰이더 퍼뮤테이션 `MOBILE_SSR_ENABLED`)는 컴파일 설정이라 RS9a2 `clearCoatBottomNormal`과 같은 사슬로 둔다: `TargetProfile::shaderSettings.forwardScreenSpaceReflections`(기본 false) → 머티리얼 번역 대상 칸 → 정의 `FORWARD_SCREEN_SPACE_REFLECTIONS`(Forward+ 불투명·masked base pass만 — UE `MOBILE_USE_SSR`의 fully rough 제외·반투명은 `MATERIAL_SSR` 머티리얼만인데 Rocks 머티리얼에 그 칸이 없어 반투명은 RS-T 항목으로 미룬다) → traits fixed 칸 → 쿠킹 매니페스트 `shaderSettings` bit 1 → `RendererGpuDesc::forwardScreenSpaceReflections`, 불일치 머티리얼은 Error 한 번·그리지 않음. 런타임 세기 `RendererGpuDesc::forwardScreenSpaceReflectionIntensity`(기본 −1 — UE `r.Mobile.ScreenSpaceReflections.Intensity`, 0이면 끔).
+  - **켜는 조건**(UE `IsMobileSSREnabled`): 그 설정, Forward+ view, `SelectScreenSpaceReflectionQuality`가 Off가 아님(r.SSR.Quality > 0·후처리 세기 ≥ 1), 런타임 세기 ≠ 0. history(아래)나 HZB가 없으면 세기 0·장면 색 검정(UE dummy — 첫 프레임·cut).
+  - **입력**: 추적 색은 그 view의 이전 TAA history(점 표본, 보정 1/이전 preExposure — 셰이더 출력 끝에서 × 현재 preExposure). 시간 AA가 아닌 view는 UE처럼 후처리 입력 장면 색을 history 자리에 추출한다(UE PostProcessing.cpp:3484–3499 — RS10d3). HZB furthest는 prepass 켬이면 이번 프레임(base pass 앞 — Rocks 순서와 같다), 끔이면 이전 프레임(이전 사각형으로 UV 배율).
+  - **상수**: 새 공유 상수 블록 `ForwardScreenSpaceReflections`(view마다 — UE 모바일 base pass uniform): clipToPrevClip, PrevScreenPositionScaleBias(history 사각형·extent), bilinear UV min·max((사각형 min + 0.5)/extent, (max − 0.5)/extent), HZB UV 배율·역, (세기, 1/이전 preExposure, Z = 0.5 × clamp(MaxRoughness, 0.01, 0.6), W = 2/Z), noise 번호(시간 AA면 프레임 mod 8, 아니면 0 — 그때 런타임 세기 < 0이면 세기 ≤ 0.4). 자원 두 장(HZB·history)은 mesh pass 파라미터에 더한다(SSR 정의가 없는 PS는 묶지 않는다 — D3D11·GLES 머티리얼 텍스처 한도가 두 장 준다, RN13 형식 상한 규칙).
+  - **픽셀**(forward는 `MOBILE_SSR_QUALITY` 미정의 = 0 갈래 — 8 step, velocity 없음): R = lerp(N, reflect(−V, N), (1 − a)(√(1 − a) + a)), a = r²(off-specular, 정규화하지 않음). cut 프레임이 아니고 세기 > 0, r ≤ Z, Unlit 아님이면 IGN(SvPosition, noise 번호) − 0.5 offset으로 RS10b `RayCast`(8 step, WorldTMax = 장면 깊이, 기울기 4, 화면 끝까지, 시작 mip 1). 맞으면 ThisScreen → ClipToPrevClip로 PrevScreen, vignette = min(f(this), f(prev)), UV를 bilinear min·max로 자르고 점 표본 max(rgb, 0)(NaN 0), SSR = (c, 1) × vignette × 세기 × saturate(2 − W × r), rgb × 1/이전 preExposure. 아니면 0.
+  - **합성**: SpecularIBL = IBL × (1 − SSR.a) + SSR.rgb(IBL의 specular occlusion·AO는 SSR에 들어가지 않는다) 뒤 EnvBRDF(UE와 같은 Forward+ EnvBRDFApprox). ClearCoat는 바닥층만, Hair는 버린다, Unlit 제외. half 정밀도(UE MobileSSR.ush half)는 float로 둔다(CPU 참조 대조 — 같은 근사 한계는 주의로만 적는다).
+  - **CPU 참조**: RS10b `ComputeScreenSpaceReflectionReference`의 추적을 mobile 갈래(8 step·velocity 없음·off-specular·r ≤ Z 컷·saturate(2 − W r))로 넓힌다.
 - **contact shadow(RS10e).** Rocks Deferred는 clustered 하나라 UE의 "광원별 pass만" 규칙을 광원 표지로 옮긴다: UE가 clustered 묶음에서 빼는 광원(그림자 광원·directional·길이 > 0·광원 함수 비호환 — 07절 표)만 contact shadow를 평가한다(그림자 없는 광원의 Hair·Eye 묵시 길이 포함). Forward+·반투명은 없다(UE). 광원 칸 `contactShadowCastingIntensity`·`contactShadowNonCastingIntensity`(기본 1·0)를 더하고 길이·WS는 기존 칸을 쓴다. 프리미티브 `castContactShadow`(이미 있음)는 GBuffer per-object 칸(UE `PerObjectGBufferData` 비트 0 — Rocks GBuffer의 같은 칸 자리는 RS10e 착수 때 인코딩 표에서 확인해 적는다)으로 싣는다. 설정 `render.contact_shadows`(기본 true — UE `r.ContactShadows` 1).
 - **반투명 contact shadow(RS10f).** UE `MATERIAL_CONTACT_SHADOWS`(반투명 머티리얼 `bContactShadows` — Deferred 렌더러의 반투명 forward 조명에서 0.2 × 화면 배율)를 머티리얼 traits 칸으로 옮긴다.
 - **결정 RN12(Forward+ 보조 출력).** 두지 않는다 — UE 데스크톱 forward는 screen-space 반사·contact shadow가 없고 SSAO는 깊이에서 법선을 다시 만든다(30.4절). 19절 RN12를 "없음"으로 닫는다.
@@ -55,7 +62,9 @@
 | RS10b | SSR 추적 PS(품질 넷·여러 ray·GGX), `PostSettings` SSR 칸, 반사 pass 합성(SSR 위 → capture → sky), 장면 R(거울 품질 Low·Medium의 CPU 추적 대조) |
 | RS10b2 | 장면 R의 High·Epic(여러 ray GGX) CPU 추적 대조, 반사 pass 합성 CPU 대조 |
 | RS10c | 시간 AA가 아닌 view의 SSR TAA pass |
-| RS10d | Forward+ SSR(설정, 기본 끔) |
+| RS10d1 | Forward+ SSR 설정 사슬(TargetProfile·번역 대상·traits·매니페스트 bit 1·렌더러 칸·불일치 거부) — 셰이더 동작 없음 |
+| RS10d2 | Forward+ SSR 셰이더·상수 블록·자원(TAA view), CPU 참조, 켬 시험 프로젝트 `TestContentForwardSsr`와 장면 R Forward 판 |
+| RS10d3 | 시간 AA가 아닌 view의 장면 색 history 추출(Forward SSR 추적 색) |
 | RS10e | contact shadow(광원 칸·per-object 비트·Deferred 평가) |
 | RS10f | 반투명 머티리얼 contact shadow |
 
@@ -65,7 +74,9 @@
 - **RS10b**: 장면 R(거울 판(roughness 0.05)·Medium fade 밖 판(0.45 — Medium 한계 0.3)과 그 위 큐브 셋·바닥 끝 뒤 벽, TAA view, 마지막 프레임이 직전 프레임 TAA history를 추적) — CPU 참조가 readback한 HZB·history·GBuffer·velocity로 같은 추적(Medium(기본)·Low, IGN 같은 수)을 해 SSR 텍스처와 대조(모호하지 않은 픽셀 허용 안 어긋남 0, 맞은 픽셀 ≥ 256), 민감도(SSR 끈 판과 다른 장면 색 픽셀 ≥ 256), SSR이 0인 픽셀(fade 밖 판 포함)은 SSR 끈 판과 byte 같음.
 - **RS10b2**: 장면 R을 High·Epic(여러 ray GGX — Hammersley16·PCG 같은 수)으로 돌려 같은 CPU 추적 대조, 반사 pass 뒤 장면 색이 CPU 합성(SSR 위 → capture → sky, specular occlusion은 a에만)과 허용 안에서 같음.
 - **RS10c**: 장면 R을 AA 없는 Deferred view로 돌려(판 Medium) 마지막 프레임 SSR 시간 pass 출력이 readback한 SSR·직전 history·깊이·velocity·노출로 계산한 CPU 참조와 허용 안(half 양자화·확률 양자화 재현) 어긋남 0, 시간 pass가 SSR과 다른 픽셀 ≥ 256(history가 실제로 섞인다), 첫 프레임(history 없음 — cut)은 blend 1이라 출력 = 선명화한 필터, 반사 합성 대조(RS10b2)가 시간 pass 출력을 입력으로 어긋남 0. TAA view(장면 R 기존 판)는 시간 pass가 없다.
-- **RS10d**: 설정 켠 Forward+ view의 거울 바닥이 CPU 추적과 같고, 끈 기본은 전과 byte 같다.
+- **RS10d1**: TargetProfile 칸 병합·모르는 칸 거부, 매니페스트 bit 1 왕복·정의 밖 bit 손상, traits 왕복, 번역이 값으로 정의를 내고 키가 갈림, 렌더러 불일치 거부(Error 한 번·Skip). 기존 장면 A–R 대조 그대로(끈 기본은 셰이더가 같다).
+- **RS10d2**: 켬 프로젝트로 쿠킹한 장면 R Forward+ 판(TAA view)의 거울 판 장면 색이 CPU 추적 + 합성과 같고(경계 픽셀 제외 어긋남 0), SSR이 바꾼 픽셀 ≥ 256, 끈 기본 프로젝트의 Forward+ 장면은 전과 byte 같다.
+- **RS10d3**: AA 없는 Forward+ view에서 직전 프레임 장면 색이 추적 색이 되고(CPU 대조), 첫 프레임(history 없음)은 SSR 0.
 - **RS10e**: 장면 S(contact shadow — 그림자 광원·directional·길이 WS·caster 끈 프리미티브·Subsurface 감쇠) CPU 추적 대조, clustered 대상 광원(그림자 없는 point·길이 0)은 contact 없음.
 - **RS10f**: contact shadow 반투명 머티리얼의 화면 대조.
 
