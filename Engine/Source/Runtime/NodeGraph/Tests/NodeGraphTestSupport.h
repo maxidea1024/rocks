@@ -297,8 +297,15 @@ inline Result<void> TestDynamicPins(const DynamicPinsInput& input, PinList& out)
 
 // 시험 도메인 환경이다: NamePool·등록표·schema·노드 종류와 자주 쓰는 Name.
 struct TestEnv {
-    TestEnv() noexcept : names(allocator), registry(allocator, names) {
+    TestEnv() noexcept : ownNames(allocator), names(ownNames), registry(allocator, names) {
         ready = names.Initialize() && registry.Initialize() && InternAll() && RegisterAll();
+    }
+
+    // 이미 초기화한 다른 pool을 쓴다(에셋 Registry의 pool — 에디터 그래프 세션 시험,
+    // Docs/Design/NodeGraph 8.7절).
+    explicit TestEnv(NamePool& external) noexcept
+        : ownNames(allocator), names(external), registry(allocator, names) {
+        ready = registry.Initialize() && InternAll() && RegisterAll();
     }
 
     TestEnv(const TestEnv&) = delete;
@@ -409,7 +416,9 @@ struct TestEnv {
     }
 
     SystemAllocator allocator;
-    NamePool names;
+    // 기본 생성자가 쓰는 자기 pool이다(외부 pool이면 쓰지 않는다).
+    NamePool ownNames;
+    NamePool& names;
     NodeTypeRegistry registry;
     TestSchema schema;
     bool ready = false;

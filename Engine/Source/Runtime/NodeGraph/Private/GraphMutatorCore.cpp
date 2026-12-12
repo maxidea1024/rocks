@@ -1508,6 +1508,10 @@ bool GraphMutator::InteractionOpen() const noexcept {
     return core_.Get() != nullptr && core_->InteractionOpen();
 }
 
+bool GraphMutator::IsBroken() const noexcept {
+    return core_.Get() != nullptr && core_->IsBroken();
+}
+
 Result<void> GraphMutator::AddListener(GraphChangeListener& listener) noexcept {
     return core_.Get() != nullptr ? core_->AddListener(listener)
                                   : Result<void>::Failure(ErrorCode::Unsupported);

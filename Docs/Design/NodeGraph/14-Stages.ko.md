@@ -8,7 +8,7 @@
 | NG1 | `GraphMutator`·공통 명령·patch·파생 색인·통지·bracket·Guid 발급기 — **구현**(2026-11-23) | NG0 | GT1–GT4, GT6 |
 | NG2 | NodeGraphTools: 조각 JSON codec·붙여넣기·`graph-dump`·`graph-validate`·`graph-diff`(9.4절 NG2a–NG2d) — **구현**(2026-11-23) | NG1, ReflectionText(구현됨), 독립 struct Record(리플렉션 보강 26절 — NG2a) | GT5, GT10 |
 | NG3 | migration·고아 핀·자리 노드·등록 해제·하위 그래프 경계 노드(10.1절 NG3a–NG3c) — **구현**(2026-11-24, NG3a·NG3b·NG3c) | NG1 | GT7·GT8, 접기·펼치기 왕복 |
-| NG4 | EditorBackend Transaction·명령 schema 연결(계획 22.1절 RPC 포함), lane 소유 | NG1, EditorBackend Transaction(UT4 중 headless 부분) | Transaction 왕복·expected revision 충돌·`Busy` 시험 |
+| NG4 | EditorBackend Transaction·명령 schema 연결(계획 22.1절 RPC 포함), lane 소유 — **완료**(2026-12-12, 8.7절 — Strata ST4f와 같은 단계, `GraphEditing/`·`GraphEditingTests` 9개) | NG1, EditorBackend Transaction(Strata ST4b–ST4e — 구현됨) | Transaction 왕복·expected revision 충돌·`Busy` 시험 |
 | NG5 | `GraphCanvas`·기본 노드·핀 시각·기본값 편집기·연결선·선택·drag·연결 drag, 최소 노드 메뉴(검색 목록), 편집 명령 결합(복사·붙여넣기·복제·삭제·undo·redo) | NG4, NG2, UiToolkit UT3 | GT11 기본, GT12 |
 | NG6 | palette·주석·재경유·정렬·북마크·찾기·상하류 선택·2D 격자·성능 측정 | NG5, 공용 2D 격자(GR5) | GT11 전체, GT13 측정과 목표 확정 |
 | NG7 | diff 화면·overlay hook·하위 그래프 이동·접기·펼치기 화면 | NG6, NG3 | diff·접기 화면 시험, 머티리얼 MAT M4 "정상 제작 Gate" 그래프 부분 |

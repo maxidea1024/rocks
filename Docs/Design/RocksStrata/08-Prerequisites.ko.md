@@ -73,7 +73,7 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 | SP-GM1 | 게임 시작 설명: 프로젝트 설정의 Director·GameInstance 타입·기본 맵과 게임 모듈의 Subsystem 목록에서 `GameInstanceConfig`를 만드는 공용 함수(게임 실행 파일과 Tryout이 같이 씀 — UE `UGameMapsSettings`) | 엔진 런타임(런타임 세션), [35장](35-Tryout.ko.md) STD178 | 없음(지금은 Sandbox가 손으로 만든다) | ST10b2 |
 | SP-AS5 | `AssetManager`의 에디터 패키지 원천(프로젝트·`/Engine` 에디터 패키지를 읽어 EditorOnly를 빼고 에셋 객체 Registry에 둠) | [에셋 시스템](../AssetSystem/README.ko.md)(에셋 세션), [35장](35-Tryout.ko.md) STD177 | 없음(AssetManager는 쿠킹 매니페스트 전용) | ST10b2 에셋, ST9b 메시 표시 |
 | SP-IN1 | 세션별 입력 소비 scope(`InputConsumerScope` — 전체 계획 22.6절) | 입력(입력 세션) | 없음 | ST10 입력(ST9b 뒤) |
-| SP-NG1 | 노드 그래프의 Transaction 연결과 그래프 화면 | [노드 그래프](../NodeGraph/14-Stages.ko.md) NG4–NG7 | 미착수(NG0–NG3 완료) | ST12 |
+| SP-NG1 | 노드 그래프의 Transaction 연결과 그래프 화면 | [노드 그래프](../NodeGraph/14-Stages.ko.md) NG4–NG7 | NG4 설계(8.7절, ST4f와 같은 단계), NG0–NG3 완료 | ST12 |
 | SP-SK1 | 스크립트 재적재, 언어 서버 연결, 레벨 스크립트 명령 | [Sparks 재적재](../SparksReload.ko.md), [언어 서버](../SparksLanguage/13-LanguageServer.ko.md), [레벨 스크립트](../LevelScript.ko.md) | 미확인 | ST12 |
 
 ### 8.6 막힘 요약
