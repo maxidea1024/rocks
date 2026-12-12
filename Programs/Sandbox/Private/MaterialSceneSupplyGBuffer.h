@@ -4,19 +4,19 @@
 
 #include "MaterialSceneSupply.h"
 
-// 머티리얼 장면 self-test의 GBuffer scene texture 몫이다(Docs/Design/Renderer 28.7.1절 RS5f2a). 장면 S의
-// 옆 view 셋(+Y — MaterialSceneSupply.h)에서 투명 Unlit probe 여섯(opacity 1)이 GBuffer id와 화면
-// AO를 emissive로 낸다.
+// 머티리얼 장면 self-test의 GBuffer scene texture 몫이다(Docs/Design/Renderer 28.7.1절 RS5f2a).
+// 장면 S의 옆 view 셋(+Y — MaterialSceneSupply.h)에서 투명 Unlit probe 여섯(opacity 1)이 GBuffer
+// id와 화면 AO를 emissive로 낸다.
 // - M_SceneSupplyGBufferNormal: WorldNormal × 0.5 + 0.5.
 // - M_SceneSupplyGBufferSurface: (Roughness, Metallic, Specular).
 // - M_SceneSupplyGBufferColor: BaseColor.
 // - M_SceneSupplyGBufferMisc: (ShadingModelID ÷ 16, MaterialAO, AmbientOcclusion).
 // - M_SceneSupplyGBufferDerived: (DiffuseColor.g, SpecularColor.g, ShadingModelColor.g).
 // - M_SceneSupplyGBufferCustom: (SubsurfaceColor.g, SubsurfaceColor.a, Opacity).
-// 기대 값은 그 픽셀 texel의 GBuffer readback(Deferred — Forward+는 검정 해독)과 화면 AO readback으로
-// 낸 CPU SceneTextureLookupValue다. 틀린 판(법선 정규화, diffuse가 metallic 무시, F0 0.08 누락,
-// subsurface 제곱 누락, A·B 순서, y 뒤집기, ShadingModelID 배율, AO 흰색)이 결과를 허용 오차보다
-// 크게 바꾸는 픽셀이 판마다 ≥ 64여야 한다.
+// 기대 값은 그 픽셀 texel의 GBuffer readback(Deferred — Forward+는 검정 해독)과 화면 AO
+// readback으로 낸 CPU SceneTextureLookupValue다. 틀린 판(법선 정규화, diffuse가 metallic 무시, F0
+// 0.08 누락, subsurface 제곱 누락, A·B 순서, y 뒤집기, ShadingModelID 배율, AO 흰색)이 결과를 허용
+// 오차보다 크게 바꾸는 픽셀이 판마다 ≥ 64여야 한다.
 namespace sandbox {
 
 // probe 원본 값이다(TestContent Sources/Materials의 M_SceneSupplyGBuffer*).
@@ -36,8 +36,14 @@ public:
         return forwardGBufferWarnings_;
     }
 
+    // Deferred DBuffer 조회 Warning 수다(28.7.2절 RS5f2b).
+    rocks::uint32 DeferredDBufferWarnings() const noexcept {
+        return deferredDBufferWarnings_;
+    }
+
 private:
     rocks::uint32 forwardGBufferWarnings_ = 0;
+    rocks::uint32 deferredDBufferWarnings_ = 0;
 };
 
 // 옆 view 셋(Forward+ 원점·Deferred 원점·Deferred 원점이 아닌 사각형)을 대조한다(28.7.1절 RS5f2a).

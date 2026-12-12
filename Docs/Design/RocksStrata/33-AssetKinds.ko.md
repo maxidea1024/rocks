@@ -2,7 +2,7 @@
 
 ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주·열기·만들기를 한 곳에 등록하고(종류 등록부), 그 위에 형식별 문맥 메뉴, 일반 에셋 편집 창, 새 폴더·새 에셋, 재사용 에셋 선택기, 참조 보기를 얹는다. 24장 STD62의 `AssetOpenRegistry`(여는 함수만)와 22장의 AssetBrowser 안 아이콘 표(`AssetTypeIcons`)를 대체한다.
 
-상태: 개정 16(2026-12-12 — ST8d1–ST8d6 끝). 교차 검증은 리뷰어가 돌아오는 12-15 뒤에 받는다.
+상태: 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
 
 ### 33.1 확인한 사실
 
@@ -40,7 +40,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | STD153 | **빈 폴더는 색인의 경로 목록이 안다.** `AssetIndex`가 검색 때 Content 아래 폴더를 기록하고(`Folders` — 패키지 없는 폴더 포함), `AddFolder`가 디스크에 만들고 기록한다. Add 단추·빈 자리 메뉴가 New Folder와 만들 수 있는 종류(범주별 하위 메뉴)를 보인다. 새 에셋은 임시 항목 + 이름 편집, 확정하면 종류의 만드는 함수다(New Level을 이 길로 옮긴다) | UE `AddPath`·`BeginCreateDeferredItem`과 같다. 폴더를 AssetBrowser가 따로 훑으면 색인과 어긋난다 |
 | STD154 | **에셋 선택기 `AssetPicker`는 AssetBrowser 모듈의 Element다.** 설정 `AssetPickerConfig`: 허용 타입 목록(부모 사슬로 맞춤), 고르기 방식(한 개·여러 개), 처음 보기(목록·타일 — 기본 타일), 검색 글, 고름·두 번 누름 delegate, 빈 고름 허용(기본 거짓). Inspector는 `ShellAssetBrowsing::OpenAssetPicker`로만 연다(공급자 AssetBrowser) | UE `FAssetPickerConfig` 기본값과 같다. Inspector가 AssetBrowser에 의존하지 않는다 |
 | STD155 | **Inspector 에셋 칸 펼침은 UE 속성 메뉴 모양이다**: "Current Asset"(Edit — 종류로 열기, Copy, Paste, Clear — NoClear면 없음), "Browse"(선택기 — 허용 타입이 필터). 목록 안 "None"은 없다. "Create New Asset" 묶음은 만들 수 있는 허용 종류가 있을 때만 보인다. File › Open Level...은 LevelAsset 선택기 대화상자다 | UE `SPropertyMenuAssetPicker`와 같다. 지우기가 한 곳(Clear)이다 |
-| STD156 | **참조 보기는 트리 패널 "Reference Viewer"다**(AssetBrowser 모듈 패널). 고른 에셋 하나를 뿌리로 참조자 트리와 의존 트리를 나란히 보인다. 기본 깊이 1(펼치면 다음 단계를 읽는다), 마디마다 폭 20(넘으면 "N more" 행), 종류 Hard·Soft 켬(EditorOnly·Build·ImportOwner는 토글). 두 번 누르기는 그 에셋을 뿌리로, Enter는 종류로 열기다. 그래프 보기는 노드 그래프 화면(`GraphView`) 뒤 후속이다 | UE 기본값과 같은 범위. 그래프 Element가 아직 없다 — 트리가 같은 사실을 먼저 보인다 |
+| STD156 | **참조 보기는 트리 패널 "Reference Viewer"다**(AssetBrowser 모듈 패널). 고른 에셋 전부를 뿌리로 참조자 트리와 의존 트리를 나란히 보인다. 기본 깊이 1(펼치면 다음 단계를 읽는다), 마디마다 폭 20(넘으면 "N more" 행), 종류 Hard·Soft·EditorOnly 켬(Build·ImportOwner는 토글 — UE ReferenceViewerSettings 기본). 두 번 누르기는 그 에셋을 뿌리로, Enter는 종류로 열기다. 그래프 보기는 노드 그래프 화면(`GraphView`) 뒤 후속이다 | UE 기본값과 같은 범위. 그래프 Element가 아직 없다 — 트리가 같은 사실을 먼저 보인다 |
 
 ### 33.3 구조
 
@@ -48,31 +48,31 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
   - `AssetKindDesc { TypeId type; Text displayName; ui::VectorImageKey icon; ui::ThemeSlot tint; uint32 categories; AssetOpener open; AssetCreator create; ModuleLease lease; }`.
   - `AssetCreator = Delegate<Result<AssetId>(const AssetCreateArgs&)>` — `AssetCreateArgs`는 폴더 논리 경로·이름(확정된 것)·이 종류 타입이다. 실패 알림은 만드는 쪽이 한다.
   - API: `Register(AssetKindDesc&&) → Result<AssetKindToken>`, `Find(TypeId) → const AssetKindDesc*`(부모 사슬), `FindExact(TypeId)`, `CanOpen(TypeId)`(대체 포함), `Open(TypeId, AssetId)`, `CanCreate(TypeId)`, `Create(TypeId, args)`, `Each(callback)`(등록 순서), `SetFallbackOpener(AssetOpener, ModuleLease) → Result<AssetKindToken>`, `Revision()`(등록·해제마다 — 형식 칸 캐시가 본다), `MenuName(TypeId, String& out)`.
-  - 오류: null 타입·빈 이름 InvalidArgument, 같은 타입 AlreadyExists, 할당 실패. 놓지 않은 토큰이 남은 채 부서지면 Error 로그와 토큰 끊기(지금 `AssetOpenRegistry`와 같다).
-- `AssetCategory`(같은 폴더 `AssetCategory.h`): bit enum과 `AssetCategoryName(category) → Text`.
+  - 오류: null 타입·빈 이름 InvalidArgument, 같은 타입 AlreadyExists, 할당 실패. 놓지 않은 등록이 남은 채 부서지면 Error 로그다. 토큰은 등록부보다 먼저 놓아야 한다(등록부보다 오래 산 토큰은 계약 위반 — 토큰을 끊지 않는다).
+- `AssetCategory`(같은 폴더 `AssetCategory.h`): bit enum과 `AssetCategoryText(category) → Text`.
 - `ShellAssetKinds`(EditorFramework private `Shell/`): 기본 종류 표와 등록·해제. `ShellLevels`는 LevelAsset 종류(열기·만들기)를 등록하고 표에는 LevelAsset이 없다.
-- `ShellAssetEditing`(EditorFramework private `Shell/`): `AssetEditing` 소유, 에셋 세션 연결, 자동 저장 참여자 등록(32장 STD141 확장), Save All 연결.
-- Inspector: `AssetPropertiesWindow`(Inspector private) — 일반 에셋 창. 모듈 Startup이 `SetFallbackOpener`를 건다.
+- `ShellAssetEditing`(EditorFramework private `Shell/`): `AssetEditing` 소유, 에셋 세션 연결, 자동 저장 참여자 등록(32장 STD141 확장), 에셋 하나 저장(`Save(AssetId)`). Save All은 없다(후속).
+- `ShellAssetWindows`(EditorFramework private `Shell/`) — 일반 에셋 창. 셸이 `SetFallbackOpener`를 걸고, 창 내용은 Inspector가 확장 공장으로 준다(33.10절).
 - AssetBrowser:
   - `AssetBrowserType`이 종류 등록부를 본다(이름 = 표시 이름 문자열, 없으면 도구 이름 — 표시 이름은 Text라 언어가 바뀌면 캐시를 다시 만든다).
-  - `AssetPicker`·`AssetPickerConfig`(AssetBrowser public — 다른 편집기 모듈이 직접 써도 된다), 선택기 대화상자.
+  - `AssetPicker`(AssetBrowser private `Picker/`), 선택기 대화상자. 다른 모듈은 `ShellAssetBrowsing::OpenAssetPicker`로 쓴다.
   - `ReferenceViewerPanel`(패널 id "ReferenceViewer").
   - 메뉴: 종류별 메뉴 등록은 등록부가 하므로 AssetBrowser는 기본 메뉴 "AssetBrowser.ItemContextMenu"만 등록한다.
-- `ShellAssetBrowsing`: `OpenAssetPicker(const AssetPickerRequest&)`·`ShowReferences(AssetId)`를 더한다(공급자 없으면 NotFound).
+- `ShellAssetBrowsing`: `OpenAssetPicker(owner, AssetPickerDialogArgs&&)`·`ShowReferences(Span<const AssetId>)`를 더한다(공급자 없으면 NotFound).
 - `AssetIndex`(Developer `AssetDatabase`): `Folders(mount, out)`·`AddFolder(files, path)`, 검색이 폴더를 기록한다. 에셋 시스템 문서에 개정을 적는다.
 
 ### 33.4 세부
 
 1. **표시 이름과 정렬.** 형식 칸·Filters 메뉴·선택기 형식 목록은 표시 이름(현재 언어)을 보이고 그 순서로 줄 세운다. 형식 검색어(`type:`)는 도구 이름과 표시 이름 둘 다 맞춘다.
-2. **기본 종류 표.** 지금 아이콘 표 30개를 옮기고 범주를 붙인다: 머티리얼 무리 Material, 텍스처 무리 Texture, 메시 Basic(StaticMesh)·Animation(SkeletalMesh·Skeleton·AnimationClip), 사운드 Audio, 곡선·곡선 표 Misc, InputAction·InputContext Input, PhysicalMaterial Physics, WidgetAsset UI, PrefabAsset Basic, LevelAsset Basic(ShellLevels). 등록 실패는 Error 로그와 그 형식만 빠진다(셸은 계속).
-3. **일반 에셋 창.** 열기 = `ShellAssetEditing`으로 패키지를 열고 대표 객체를 Inspector 대상으로 둔다. 창 제목은 에셋 이름, dirty면 "*" 붙임. 닫을 때 dirty면 저장 묻기(Save·Don't Save·Cancel — `ui::CommonText`). 패키지가 지워지거나 이름이 바뀌면 창이 따라간다(지우면 닫음). 크기 기본 480×640, 사용자 크기는 기억하지 않는다(UE도 창마다 레이아웃을 쓰지만 단순 창은 기본 크기 — 후속).
+2. **기본 종류 표.** 지금 아이콘 표 30개를 옮기고 범주를 붙인다: 머티리얼 무리 Material, 텍스처 무리 Texture, 메시 Basic(StaticMesh)·Animation(SkeletalMesh·Skeleton·AnimationClip), 사운드 Audio, 곡선·곡선 표 Misc, InputAction·InputContext Input, PhysicalMaterial Physics, WidgetAsset UI, PrefabAsset Basic, LevelAsset Basic(ShellLevels). 형식이 TypeRegistry에 없으면 Info 로그와 그 형식만 빠진다(그 모듈이 없는 구성). 조회 오류·등록 실패는 Error 로그와 그 형식만 빠진다(나머지 종류는 그대로 — 셸은 계속).
+3. **일반 에셋 창.** 열기 = `ShellAssetEditing`으로 패키지를 열고 대표 객체를 Inspector 대상으로 둔다. 창 제목은 에셋 이름, dirty면 "*" 붙임. 닫을 때 묻지 않는다 — 패키지는 dirty 그대로 남고 나가기·레벨 닫기의 저장 묻기(32장)가 다룬다(UE 단순 에셋 편집기 창도 닫을 때 묻지 않는다). 닫는 중이지만 문서가 아직 있는 창을 다시 열면 새로 만들지 않고 그 창을 되살린다. 패키지가 지워지거나 이름이 바뀌면 창이 따라간다(지우면 닫음). 크기 기본 480×640, 사용자 크기는 기억하지 않는다(UE도 창마다 레이아웃을 쓰지만 단순 창은 기본 크기 — 후속).
 4. **문맥 메뉴 채우기.** 고른 에셋 모두의 공통 조상 종류를 구한다(첫 에셋의 사슬에서 나머지 모두가 그 타입의 파생인 가장 가까운 것). 그 종류 메뉴가 등록되어 있으면 그것, 아니면 "AssetBrowser.ItemContextMenu"를 채운다. 문맥 객체는 지금처럼 `AssetBrowserView`이고, 형식 모듈 동적 묶음은 선택을 `SelectedAssets`로 읽는다.
 5. **Copy Reference.** 고른 에셋마다 `<도구 이름>'<논리 경로>'` 한 줄(여럿이면 줄바꿈). Inspector Paste는 이 형식과 논리 경로만 있는 글 둘 다 받는다. 형식이 허용 타입이 아니면 Warning 알림과 쓰지 않음.
 6. **New Folder.** 이름 "NewFolder"(있으면 "NewFolder1"…)로 만들고 바로 이름 편집이다. `/Engine`·읽기 전용 마운트는 안 된다(메뉴 비활성 + 툴팁 이유). 폴더 이름 규칙은 논리 경로 규칙과 같다(어기면 이름 편집 오류 표시).
 7. **새 에셋.** 종류의 `create`가 있는 것만 Add 메뉴에 보인다(범주 하위 메뉴, Basic은 위에 바로). 고르면 그 폴더에 임시 항목("New<도구 이름>" 이름 편집)을 넣고, Enter면 `Create`, Escape·초점 잃음이면 버린다. 만든 뒤 고르고 보이게 한다. 이름 충돌·만들기 실패는 알림과 임시 항목 제거다.
 8. **선택기.** 위에 검색 상자, 아래 목록(타일·목록), 아래 줄에 항목 수. 폴더 트리는 없다(UE 선택기도 기본은 경로 없이 전체 — `bCanShowFolders` 기본 거짓). 형식은 허용 타입이 거른다(형식 칩·Filters 메뉴는 후속 — 개정 10). 누르면 고름, 두 번 누르기·Enter면 확정. Escape는 담은 쪽(메뉴·대화상자)이 닫는다. 세부는 33.13절.
 9. **Inspector 에셋 칸.** 펼침 단추가 메뉴를 연다(세부는 STD155). Edit는 그 에셋을 종류로 연다(`AssetKindRegistry::Open`). Use Selected·찾아가기 단추는 그대로 둔다. 객체 참조 칸(레벨 객체)은 바뀌지 않는다.
-10. **참조 보기.** 행은 아이콘·이름·종류(의존 종류 표지 — Hard는 실선 표지, Soft는 점선 표지 그림)이다. 다른 마운트(`/Engine`)도 보인다. 색인에 없는 의존(MissingDependency)은 Warning 색 행 "Missing: <id>"다. 문맥 메뉴는 열기·Browse to Asset·여기를 뿌리로. 색인이 바뀌면(Revision) 펼친 상태를 지키며 다시 읽는다.
+10. **참조 보기.** 행은 아이콘·이름·종류(의존 종류 글 표지 — Hard·Soft·Editor Only·Build·Import Owner; UE 그래프의 실선·점선은 그래프 보기 때)이다. 다른 마운트(`/Engine`)도 보인다. 색인에 없는 의존(MissingDependency)은 Warning 색 행 "Missing: <id>"다. 문맥 메뉴는 열기·Browse to Asset·여기를 뿌리로(메뉴를 연 때의 AssetId를 잡고, 실행 때 색인에서 다시 찾는다). 색인이 바뀌면(Revision) 펼친 상태를 지키며 다시 읽는다. 뿌리가 바뀌면 모듈이 기억한다(패널을 다시 열면 같은 뿌리).
 
 ### 33.5 시험
 
@@ -84,6 +84,8 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 - `AssetPicker` 시험: 허용 타입 필터(파생 포함), 한 개·여러 개 고르기, 빈 고름 금지, 검색.
 - `ReferenceViewer` 시험: 깊이 1 읽기, 펼치기, 폭 20 "N more", 종류 토글, 없는 의존 행.
 - Strata self-test: 일반 에셋 창(InputAction 견본) 열기·캡처, 선택기 대화상자 캡처, 참조 보기 캡처.
+- 교차 검증 반영(개정 17): `ShellAssetKinds_RegisterSkipsMissingTypes`가 이름 충돌 종류 하나만 빠지고 나머지는 등록됨(먼저 온 종류 유지)을 본다.
+- 시험 틈(후속): 닫는 중 창 되살리기, 저장 묻기 중 ConfirmDiscard 무시, Reference Viewer 뿌리 기억, 선택기·형식 칸의 종류 Revision 다시 만들기, 선택기 고름이 줄 때 알림은 self-test·코드 읽기로만 확인했다.
 
 ### 33.6 한계·UE와 다른 점
 
@@ -92,6 +94,10 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 - 썸네일은 ST8b(SP-RN4)다. 종류 등록부의 아이콘이 썸네일 없는 동안의 그림이다.
 - 일반 에셋 창은 창 레이아웃을 기억하지 않는다.
 - 지우기 대화상자의 Replace References·Force Delete(UE)는 이 단계에 없다(22장 지우기 그대로 — 후속 후보).
+- Copy Reference 글은 `<도구 이름>'<논리 경로>'`다(UE는 `/Script/<모듈>.<클래스>'<경로>.<객체>'`). Rocks 도구 이름이 경로 역할을 하므로 UE 글과 섞어 붙이지 않는다.
+- 문서 소유 규칙(같은 패키지를 레벨 세션과 에셋 창이 함께 열 때 누가 저장·닫기를 맡는지)은 ST12(노드 그래프 편집기) 전에 정한다. 지금은 에셋 창이 자기 문서만 닫는다.
+- Inspector 에셋 칸의 Browse는 선택기에 허용 타입만 넘긴다. 형식 목록(`types`)을 같이 넘기면 선택기가 등록부를 다시 걷지 않는다(성능 후속).
+- `AssetKindRegistry::SetTypes`도 `Revision`을 올린다(부모 사슬이 바뀌면 형식 칸·선택기 캐시가 다시 만들어진다).
 
 ### 33.7 단계
 
@@ -116,6 +122,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
+| 17 | 2026-12-12 | 교차 검증 반영: 33.3절 이름 정정(`ShellAssetWindows`·`AssetPicker` private·`AssetPickerDialogArgs`·`AssetCategoryText`·Save All 없음), 토큰 수명 문구, 33.4절 2(없는 형식 Info·종류별 Error 건너뜀)·3(닫을 때 묻지 않음, 닫는 중 창 되살리기)·10(글 표지, 메뉴 AssetId, 뿌리 기억), STD156(여러 뿌리·EditorOnly 켬), 33.5절 시험 틈, 33.6절 주의 넷 |
 | 16 | 2026-12-12 | ST8d6b 구현 기록(33.14절 8): 명령 셋 Strata.AssetBrowser(모듈이 패널 다음에 올림), 보기의 둘째 범위 목록, Explore 묶음 Reference Viewer..., 셸 self-test 명령 검사 완화, 캡처 `AssetBrowserItemMenu.ppm`. ST8d6 끝 |
 | 15 | 2026-12-12 | ST8d6b 구현 기록(33.14절 7): 패널·트리 원본·행 파일, 펼침은 모델 기준(다시 만들면 트리 다시 맞춤), 고름은 한 쪽만, 모듈이 뿌리를 기억, 문구 `ReferenceViewer.Kind.Join`·`ReferenceViewer.Menu.MakeRoot.ToolTip`. 명령·항목 메뉴는 이어서 |
 | 14 | 2026-12-12 | ST8d6 세부(33.14절): 뿌리는 고른 에셋 전부(UE와 같다), 거르기 기본에 EditorOnly 켬(UE ini 기본값 — STD156의 토글 셋 가운데 EditorOnly만 켠다), More 행 폭 늘리기, 열기는 `ShellExtensions::RegisterReferenceViewer`·`ShellAssetBrowsing::ShowReferences`(목록), 명령 셋 Strata.AssetBrowser, 단계 ST8d6a·ST8d6b |

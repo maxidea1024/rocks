@@ -310,8 +310,8 @@ Result<void> ElementTreeView::BuildTree() noexcept {
 
     ElementTreeView* self = this;
     view.SetSelectionMode(ui::ListSelectionMode::Single);
-    view.SetOnSelectionChanged(
-        Delegate<void()>::CreateLambda([self]() noexcept { self->UpdateDetails(); }));
+    view.SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
+        [self](ui::SelectionCause) noexcept { self->UpdateDetails(); }));
     tree_ = tree.Value();
     // 막대 칸만큼 열 머리 오른쪽을 비워 머리와 행 칸을 맞춘다(UE SetAssociatedVerticalScrollBar).
     tree_->SetHeaderRow(header_);
@@ -500,11 +500,16 @@ void ElementTreeView::OnPicked(ui::UiWindow& window, ui::Element* element) noexc
     }
 
     if (found == ElementTreeNoEntry) {
-        if (element != nullptr) {
+        if (element != nullptr && source_->Truncated()) {
             Log::Warning(LogEditorFramework,
                          "The picked element is not listed in the Element Tree (more than {Max} "
                          "elements)",
                          ElementTreeMaxRows);
+        } else if (element != nullptr) {
+            Log::Warning(
+                LogEditorFramework,
+                "The picked element is not listed in the Element Tree (it is not reachable "
+                "from the window root)");
         }
 
         HighlightSelected();

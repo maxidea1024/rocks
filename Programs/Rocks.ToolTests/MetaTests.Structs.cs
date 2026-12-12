@@ -168,6 +168,27 @@ internal static partial class MetaTests
             Verify.That(aggregate.IndexOf("GeneratedType<::probe::Zeta>::Schema()", StringComparison.Ordinal) <
                 aggregate.IndexOf("GeneratedType<::probe::Alpha>::Schema()", StringComparison.Ordinal), "aggregate registers the NATIVE member struct first");
         });
+        // 클래스가 직접 선언한 Migrate도 생성 Ops가 연결한다(Docs/Design/Prefab/27-Pf7g0ClassMigrate.ko.md G4 — public·private).
+        // Migrate를 선언하지 않은 리플렉션 파생은 기반 것을 연결하지 않는다(자기 Version의 번호가 기반 migrate의 것이 아니다).
+        suite.Add("Meta.ClassMigrateIsWired", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            string source = "#include <Core/Containers/Array.h>\n" + Preamble +
+                "ROCKS_CLASS(Version = 2)\nstruct Node : public rocks::Object {\nROCKS_PROPERTY() rocks::int32 count = 0;\n" +
+                "static rocks::Result<rocks::Array<rocks::uint8>> Migrate(rocks::Allocator& allocator, rocks::TypeId, rocks::uint32, rocks::uint32, " +
+                "rocks::Span<const rocks::uint8>) noexcept { return rocks::Result<rocks::Array<rocks::uint8>>::Success(rocks::Array<rocks::uint8>(allocator)); }\n" +
+                "};\n" +
+                "ROCKS_CLASS(Version = 2)\nclass Hidden : public rocks::Object {\nROCKS_GENERATED_BODY()\npublic:\nROCKS_PROPERTY() rocks::int32 value = 0;\nprivate:\n" +
+                "static rocks::Result<rocks::Array<rocks::uint8>> Migrate(rocks::Allocator& allocator, rocks::TypeId, rocks::uint32, rocks::uint32, " +
+                "rocks::Span<const rocks::uint8>) noexcept { return rocks::Result<rocks::Array<rocks::uint8>>::Success(rocks::Array<rocks::uint8>(allocator)); }\n" +
+                "};\n" +
+                "ROCKS_CLASS(Version = 3)\nstruct Child : public Node {\nROCKS_PROPERTY() rocks::int32 extra = 0;\n};\n}\n";
+            await probe.GenerateAsync(source);
+            string generated = Compact(probe.GeneratedText());
+            Verify.That(generated.Contains(Compact("ops.migrate = &::probe::Node::Migrate;"), StringComparison.Ordinal), "public class Migrate is wired");
+            Verify.That(generated.Contains(Compact("ops.migrate = &::probe::Hidden::Migrate;"), StringComparison.Ordinal), "private class Migrate is wired");
+            Verify.That(!generated.Contains(Compact("ops.migrate = &::probe::Child::Migrate;"), StringComparison.Ordinal), "derived class without Migrate has no migrate");
+        });
         // 깊이 16은 받고 17은 RMC2303이다(멤버 struct 사슬).
         suite.Add("Meta.StructNestingDepthIsLimited", async () =>
         {
@@ -293,6 +314,14 @@ internal static partial class MetaTests
                 migrate + "\n};\n}\n"), "RMC3000", "Migrate");
         AddRejectGroup(context, "Meta.PrivateStructMigrateNeedsGeneratedBody", [
             Preamble + "ROCKS_STRUCT()\nclass Leaf {\npublic:\nROCKS_PROPERTY() rocks::int32 count = 0;\nprivate:\nstatic void Migrate() noexcept {}\n};\n}\n"],
+            "RMC2000", "Migrate requires ROCKS_GENERATED_BODY");
+        // 클래스 Migrate도 시그니처가 다르면 생성 코드 검증 컴파일이 거부하고, private이면 ROCKS_GENERATED_BODY가 필요하다.
+        AddRejectGroup(context, "Meta.ClassMigrateSignatureIsChecked", [
+            "#include <Core/Containers/Array.h>\n" + Preamble + "ROCKS_CLASS(Version = 2)\nstruct Node : public rocks::Object {\n" +
+                "ROCKS_PROPERTY() rocks::int32 count = 0;\nstatic void Migrate() noexcept {}\n};\n}\n"],
+            "RMC3000", "Migrate");
+        AddRejectGroup(context, "Meta.PrivateClassMigrateNeedsGeneratedBody", [
+            Preamble + "ROCKS_CLASS()\nclass Node : public rocks::Object {\npublic:\nROCKS_PROPERTY() rocks::int32 count = 0;\nprivate:\nstatic void Migrate() noexcept {}\n};\n}\n"],
             "RMC2000", "Migrate requires ROCKS_GENERATED_BODY");
         // 바깥에서 이름을 쓰는 생성 코드가 접근할 수 있도록 중첩 리플렉션 struct는 public 구역에 둔다.
         AddRejectGroup(context, "Meta.NestedReflectedStructMustBePublic", [

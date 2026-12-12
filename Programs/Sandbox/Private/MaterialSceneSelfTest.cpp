@@ -9,6 +9,7 @@
 #include "MaterialSceneShadingModels.h"
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
+#include "MaterialSceneSupplyDBuffer.h"
 #include "MaterialSceneSupplyGBuffer.h"
 #include "MaterialSceneSubsurfaceTiles.h"
 #include "MaterialSceneTransmission.h"
@@ -175,6 +176,12 @@ enum class TestMaterial : uint8 {
     ModulateAfterDof,
     AlphaCompositeAfterDof,
     TranslucentAfterMotionBlur,
+    // DBuffer 조회 probe 넷(RS5f2b 28.7.2절 — Unlit 불투명, 장면 S DBuffer view만 쓴다, 식은
+    // MaterialSceneSupplyDBuffer.h).
+    DBufferLookupColor,
+    DBufferLookupNormal,
+    DBufferLookupSurface,
+    DBufferLookupAlpha,
     Count
 };
 
@@ -235,7 +242,11 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_AdditiveAfterDof",
                                          "/Game/Materials/M_ModulateAfterDof",
                                          "/Game/Materials/M_AlphaCompositeAfterDof",
-                                         "/Game/Materials/M_TranslucentAfterMotionBlur"};
+                                         "/Game/Materials/M_TranslucentAfterMotionBlur",
+                                         "/Game/Materials/M_DBufferLookupColor",
+                                         "/Game/Materials/M_DBufferLookupNormal",
+                                         "/Game/Materials/M_DBufferLookupSurface",
+                                         "/Game/Materials/M_DBufferLookupAlpha"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -253,7 +264,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f}, {0.2f, 0.4f, 0.6f},
-    {0.1f, 0.6f, 0.3f}};
+    {0.1f, 0.6f, 0.3f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1287,9 +1299,13 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 49, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 53, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -4011,6 +4027,50 @@ constexpr uint8 SceneSupplyPlaneMarks[SceneSupplyPlaneCount] = {
 constexpr uint32 SceneSupplyVertexProbeInstance = 3;
 static_assert(SceneSupplyPlaneMarks[SceneSupplyVertexProbeInstance] == SceneSupplyVertexProbePlane,
               "the vertex probe instance carries the vertex probe mark");
+// 장면 S의 DBuffer 조회 불투명 면이다(28.7.2절 RS5f2b): −Y view 앞 400 cm 벽(decal 상자 밖)과 250
+// cm의 Unlit probe 넷(2열 × 2행 — Color·Normal / Surface·Alpha, 화면 왼쪽 위부터)이다. probe는
+// 카메라를 보고(+Y 법선) decal을 받는다.
+const SceneInstance SceneSupplyDBufferOpaque[] = {
+    {Shape::Plane, TestMaterial::LitConstant,
+     Place(Vec3d(5.0, 5.0, 1.0), Rotator<double>(90.0, -90.0, 0.0), Vec3d(0.0, -400.0, 0.0))},
+    {Shape::Plane, TestMaterial::DBufferLookupColor,
+     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, -90.0, 0.0), Vec3d(-70.0, -250.0, 65.0))},
+    {Shape::Plane, TestMaterial::DBufferLookupNormal,
+     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, -90.0, 0.0), Vec3d(70.0, -250.0, 65.0))},
+    {Shape::Plane, TestMaterial::DBufferLookupSurface,
+     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, -90.0, 0.0), Vec3d(-70.0, -250.0, -65.0))},
+    {Shape::Plane, TestMaterial::DBufferLookupAlpha,
+     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, -90.0, 0.0), Vec3d(70.0, -250.0, -65.0))}};
+constexpr uint32 SceneSupplyDBufferOpaqueCount =
+    sizeof(SceneSupplyDBufferOpaque) / sizeof(SceneSupplyDBufferOpaque[0]);
+// 면마다의 probe 표지다(벽은 probe가 아니다).
+constexpr uint8 SceneSupplyDBufferMarks[SceneSupplyDBufferOpaqueCount] = {
+    SceneSupplyNoPlane, SceneSupplyDBufferColorProbe, SceneSupplyDBufferNormalProbe,
+    SceneSupplyDBufferSurfaceProbe, SceneSupplyDBufferAlphaProbe};
+// DBuffer decal이다(world — 투영 축 local X가 −Y, 반 두께 30 cm). base color decal은 probe 면
+// 가운데, 법선 decal은 probe 면이 local x 0.85(깊이 끝 fade 0.6)에 오게 카메라 쪽으로 옮긴다.
+// 상자마다 probe 일부만 덮어 덮인 픽셀과 clear 픽셀이 함께 남는다. Alpha probe는 base color 상자와
+// 작은 법선 상자가 함께 덮는다.
+struct SceneSupplyDBufferDecal {
+    bool baseColor = true;
+    Vec3d center;
+    double halfX = 0.0;
+    double halfZ = 0.0;
+};
+constexpr double SceneSupplyDBufferDecalHalfDepth = 30.0;
+constexpr double SceneSupplyDBufferProbeY = -250.0;
+constexpr double SceneSupplyDBufferNormalDecalY =
+    SceneSupplyDBufferProbeY + 0.85 * SceneSupplyDBufferDecalHalfDepth;
+const SceneSupplyDBufferDecal SceneSupplyDBufferDecals[] = {
+    {true, Vec3d(-10.0, SceneSupplyDBufferProbeY, 105.0), 60.0, 60.0},
+    {false, Vec3d(210.0, SceneSupplyDBufferNormalDecalY, 105.0), 60.0, 60.0},
+    {false, Vec3d(-10.0, SceneSupplyDBufferNormalDecalY, -105.0), 60.0, 60.0},
+    {true, Vec3d(210.0, SceneSupplyDBufferProbeY, -105.0), 60.0, 60.0},
+    {false, Vec3d(160.0, SceneSupplyDBufferNormalDecalY, -50.0), 30.0, 30.0}};
+constexpr uint32 SceneSupplyDBufferDecalCount =
+    sizeof(SceneSupplyDBufferDecals) / sizeof(SceneSupplyDBufferDecals[0]);
+// DBuffer view의 yaw(도 — −Y)다.
+constexpr double SceneSupplyDBufferYawDegrees = -90.0;
 // 원점이 아닌 view 사각형의 시작(픽셀)과 버퍼 여유다(사각형 오른쪽·아래에도 여유가 남는다).
 constexpr int32 SceneSupplyOffsetRectMinX = 32;
 constexpr int32 SceneSupplyOffsetRectMinY = 24;
@@ -4038,8 +4098,48 @@ constexpr uint32 SceneSupplyGBufferAExport = 4;
 constexpr uint32 SceneSupplyGBufferCount = 4;
 constexpr uint32 SceneSupplyAmbientOcclusionExport =
     SceneSupplyGBufferAExport + SceneSupplyGBufferCount;
-constexpr uint32 SceneSupplyExportCount = SceneSupplyAmbientOcclusionExport + 1;
+// Forward+ DBuffer view의 DBuffer A–C(이어진 세 칸 — 28.7.2절 RS5f2b)다.
+constexpr uint32 SceneSupplyDBufferAExport = SceneSupplyAmbientOcclusionExport + 1;
+constexpr uint32 SceneSupplyDBufferCount = 3;
+constexpr uint32 SceneSupplyExportCount = SceneSupplyDBufferAExport + SceneSupplyDBufferCount;
 constexpr render::RenderSceneId SceneSupplySceneId{8, 8, 0};
+
+// 윤곽(래스터 덮임이 픽셀 중심 판정과 갈릴 수 있는 픽셀)이다. 8-이웃과 원래 표지가 다른 표지 있는
+// 픽셀을 SceneSupplySilhouette로 바꾼다.
+void MarkSceneSupplySilhouettes(const IntVec2& bufferSize, Array<uint8>& marks) noexcept {
+    Array<uint8> original(marks.GetAllocator());
+    if (!original.TryResize(marks.Size())) {
+        return;
+    }
+
+    for (usize index = 0; index < marks.Size(); ++index) {
+        original[index] = marks[index];
+    }
+
+    const int32 width = bufferSize.x;
+    for (int32 y = 0; y < bufferSize.y; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            const usize texel = static_cast<usize>(y) * width + x;
+            if (original[texel] == SceneSupplyNoPlane) {
+                continue;
+            }
+
+            for (int32 dy = -1; dy <= 1; ++dy) {
+                for (int32 dx = -1; dx <= 1; ++dx) {
+                    const int32 nx = x + dx;
+                    const int32 ny = y + dy;
+                    if (nx < 0 || ny < 0 || nx >= width || ny >= bufferSize.y) {
+                        continue;
+                    }
+
+                    if (original[static_cast<usize>(ny) * width + nx] != original[texel]) {
+                        marks[texel] = SceneSupplySilhouette;
+                    }
+                }
+            }
+        }
+    }
+}
 
 // 장면 S plane 표지와 plane 픽셀의 view 깊이(cm), 정점 probe 픽셀의 정점 가중이다. 픽셀 중심
 // 광선으로 view 사각형 안만 정하고(밖은 NoPlane), 8-이웃과 표지가 다른 plane 픽셀은
@@ -4099,38 +4199,51 @@ void ReferenceSceneSupplyPlanes(const render::RenderView& view, Array<uint8>& ma
         }
     }
 
-    // 윤곽(래스터 덮임이 픽셀 중심 판정과 갈릴 수 있는 픽셀)이다. 원래 표지로 판정한다.
-    Array<uint8> original(marks.GetAllocator());
-    if (!original.TryResize(marks.Size())) {
-        return;
+    MarkSceneSupplySilhouettes(view.bufferSize, marks);
+}
+
+// 장면 S DBuffer view 픽셀의 probe 표지다(28.7.2절 RS5f2b — 픽셀 중심 광선이 맞은 가장 가까운
+// DBuffer 면의 표지, view 사각형 밖과 벽은 SceneSupplyNoPlane, 이웃과 다른 probe 픽셀은 윤곽).
+void ReferenceSceneSupplyDBufferProbes(const render::RenderView& view,
+                                       Array<uint8>& marks) noexcept {
+    const double frontSign = FrontSign();
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    Mat4d inverses[SceneSupplyDBufferOpaqueCount];
+    for (uint32 index = 0; index < SceneSupplyDBufferOpaqueCount; ++index) {
+        inverses[index] =
+            (SceneSupplyDBufferOpaque[index].localToWorld * toCameraRelative).TryInverse().Value();
     }
 
-    for (usize index = 0; index < marks.Size(); ++index) {
-        original[index] = marks[index];
-    }
-
+    const int32 width = view.bufferSize.x;
     for (int32 y = 0; y < view.bufferSize.y; ++y) {
         for (int32 x = 0; x < width; ++x) {
             const usize texel = static_cast<usize>(y) * width + x;
-            if (original[texel] == SceneSupplyNoPlane) {
+            marks[texel] = SceneSupplyNoPlane;
+            const int32 rx = x - view.viewRectMin.x;
+            const int32 ry = y - view.viewRectMin.y;
+            if (rx < 0 || ry < 0 || rx >= view.renderSize.x || ry >= view.renderSize.y) {
                 continue;
             }
 
-            for (int32 dy = -1; dy <= 1; ++dy) {
-                for (int32 dx = -1; dx <= 1; ++dx) {
-                    const int32 nx = x + dx;
-                    const int32 ny = y + dy;
-                    if (nx < 0 || ny < 0 || nx >= width || ny >= view.bufferSize.y) {
-                        continue;
-                    }
-
-                    if (original[static_cast<usize>(ny) * width + nx] != original[texel]) {
-                        marks[texel] = SceneSupplySilhouette;
-                    }
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, rx, ry, origin, direction);
+            double best = 1e300;
+            for (uint32 index = 0; index < SceneSupplyDBufferOpaqueCount; ++index) {
+                double t = best;
+                double u = 0.0;
+                double v = 0.0;
+                if (IntersectMesh(Shape::Plane, inverses[index].TransformPoint(origin),
+                                  inverses[index].TransformVector(direction), false, frontSign, t,
+                                  u, v)) {
+                    best = t;
+                    marks[texel] = SceneSupplyDBufferMarks[index];
                 }
             }
         }
     }
+
+    MarkSceneSupplySilhouettes(view.bufferSize, marks);
 }
 
 // 정점 probe 정점(내장 plane 메시)의 화면 정렬 uv point texel이다(정점 문맥 SceneTextureDefaultUv —
@@ -4231,9 +4344,11 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
         lightsE[index] = {render::RenderLightId{SlotHandle{index, 1}}, SceneELight(index)};
     }
 
-    // 첫 프레임은 장면 E와 장면 S 불투명 면을 함께 더한다.
+    // 첫 프레임은 장면 E와 장면 S 불투명 면, DBuffer 조회 면과 decal을 함께 더한다.
     render::RenderMaterialId sectionsOpaque[SceneSupplyOpaqueCount];
-    render::RenderInstanceAdd addsFirst[SceneECount + SceneSupplyOpaqueCount];
+    render::RenderMaterialId sectionsDBuffer[SceneSupplyDBufferOpaqueCount];
+    render::RenderInstanceAdd
+        addsFirst[SceneECount + SceneSupplyOpaqueCount + SceneSupplyDBufferOpaqueCount];
     for (uint32 index = 0; index < SceneECount; ++index) {
         addsFirst[index] = addsE[index];
     }
@@ -4248,6 +4363,34 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
         add.desc.actorWorldPosition = SceneSupplyOpaque[index].localToWorld.GetTranslation();
         add.desc.flags = render::RenderInstanceVisible;
         add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&sectionsOpaque[index], 1);
+    }
+
+    // DBuffer 조회 면의 id는 투명 plane 다음이다(28.7.2절 RS5f2b).
+    for (uint32 index = 0; index < SceneSupplyDBufferOpaqueCount; ++index) {
+        sectionsDBuffer[index] = MaterialIdOf(SceneSupplyDBufferOpaque[index].material);
+        render::RenderInstanceAdd& add = addsFirst[SceneECount + SceneSupplyOpaqueCount + index];
+        add.id = render::RenderInstanceId{
+            SlotHandle{SceneECount + SceneSupplyOpaqueCount + SceneSupplyPlaneCount + index, 1}};
+        add.desc.mesh = meshAdds[1].id;
+        add.desc.localToWorld = SceneSupplyDBufferOpaque[index].localToWorld;
+        add.desc.actorWorldPosition = SceneSupplyDBufferOpaque[index].localToWorld.GetTranslation();
+        add.desc.flags = render::RenderInstanceVisible;
+        add.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&sectionsDBuffer[index], 1);
+    }
+
+    render::RenderDecalAdd decalAdds[SceneSupplyDBufferDecalCount];
+    for (uint32 index = 0; index < SceneSupplyDBufferDecalCount; ++index) {
+        const SceneSupplyDBufferDecal& decal = SceneSupplyDBufferDecals[index];
+        decalAdds[index].id = render::RenderDecalId{SlotHandle{index, 1}};
+        decalAdds[index].desc.decalToWorld =
+            Mat4d::FromRows(Vec4d(0.0, -SceneSupplyDBufferDecalHalfDepth, 0.0, 0.0),
+                            Vec4d(decal.halfX, 0.0, 0.0, 0.0), Vec4d(0.0, 0.0, decal.halfZ, 0.0),
+                            Vec4d(decal.center.x, decal.center.y, decal.center.z, 1.0));
+        decalAdds[index].desc.material = MaterialIdOf(
+            decal.baseColor ? TestMaterial::DecalBaseColor : TestMaterial::DecalNormalRoughness);
+        // 화면 크기 fade를 끈다.
+        decalAdds[index].desc.fadeScreenSize = 0.0;
     }
 
     render::RenderMaterialId sectionsS[SceneSupplyPlaneCount];
@@ -4313,6 +4456,21 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
         out.views[index].ambientOcclusionOn = index != SceneSupplySideOffsetDeferredView;
     }
 
+    // −Y를 보는 DBuffer view 셋(28.7.2절 RS5f2b)이다: Forward+·Deferred 원점, Forward+ 원점이 아닌
+    // 사각형(AA·화면 AO 없음).
+    const uint32 dbufferViews[] = {SceneSupplyDBufferForwardView, SceneSupplyDBufferDeferredView,
+                                   SceneSupplyDBufferOffsetForwardView};
+    for (const uint32 index : dbufferViews) {
+        views[index] = index == SceneSupplyDBufferOffsetForwardView
+                           ? views[SceneSupplyOffsetForwardView]
+                           : forward;
+        views[index].id = render::ViewId{SlotHandle{index, 1}};
+        views[index].cameraRotation = Rotator<double>(0.0, SceneSupplyDBufferYawDegrees, 0.0);
+        views[index].renderPath = index == SceneSupplyDBufferDeferredView
+                                      ? render::RenderPath::Deferred
+                                      : render::RenderPath::ForwardPlus;
+    }
+
     for (uint64 frame = FirstFrame; frame <= SceneSupplyPlaneFrame; ++frame) {
         const double sideForwardYaw = frame == SceneSupplyDeferredOnlyFrame
                                           ? SceneSupplySideYawDegrees + SceneSupplyTurnAwayDegrees
@@ -4330,6 +4488,7 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
             packet.changes.meshAdds = meshAdds;
             packet.changes.adds = addsFirst;
             packet.changes.lightAdds = lightsE;
+            packet.changes.decalAdds = decalAdds;
         } else if (frame == SceneSupplyDeferredOnlyFrame) {
             packet.changes.adds = addsS;
         }
@@ -4408,7 +4567,8 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
                         copy ? copy.Value() : render::RenderHandle{};
                     // Deferred 옆 view의 GBuffer(D는 그 프레임에 있을 때만)와 AO를 켠 view의 화면
                     // AO다(28.7.1절 RS5f2a).
-                    const bool side = index >= SceneSupplyMainViewCount;
+                    const bool side =
+                        index >= SceneSupplyMainViewCount && index < SceneSupplyDBufferForwardView;
                     if (side && views[index].renderPath == render::RenderPath::Deferred) {
                         const render::GraphTexture gbuffers[] = {output.gbufferA, output.gbufferB,
                                                                  output.gbufferC, output.gbufferD};
@@ -4433,6 +4593,28 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
                         ok = occlusion.IsOk();
                         exported[index][SceneSupplyAmbientOcclusionExport] =
                             occlusion ? occlusion.Value() : render::RenderHandle{};
+                    }
+
+                    // Forward+ DBuffer view의 DBuffer다(decal이 보이므로 view 크기 셋이어야 한다 —
+                    // 28.7.2절 RS5f2b). probe 표지도 여기서 낸다.
+                    if (index >= SceneSupplyDBufferForwardView) {
+                        if (view.dbufferProbes.TryResize(pixels)) {
+                            ReferenceSceneSupplyDBufferProbes(rendered, view.dbufferProbes);
+                        }
+
+                        if (views[index].renderPath == render::RenderPath::ForwardPlus) {
+                            const render::GraphTexture dbuffers[] = {
+                                output.dbufferA, output.dbufferB, output.dbufferC};
+                            for (uint32 slot = 0; ok && slot < SceneSupplyDBufferCount; ++slot) {
+                                auto dbuffer =
+                                    dbuffers[slot].IsNull()
+                                        ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
+                                        : graph.ExportTexture(dbuffers[slot]);
+                                ok = dbuffer.IsOk();
+                                exported[index][SceneSupplyDBufferAExport + slot] =
+                                    dbuffer ? dbuffer.Value() : render::RenderHandle{};
+                            }
+                        }
                     }
                 }
             }
@@ -4497,6 +4679,15 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
                 if (view.present && !occlusion.IsNull()) {
                     view.present = read(occlusion, view.ambientOcclusion, 4, size);
                 }
+
+                Array<uint8>* const dbuffers[] = {&view.dbufferA, &view.dbufferB, &view.dbufferC};
+                for (uint32 slot = 0; view.present && slot < SceneSupplyDBufferCount; ++slot) {
+                    const render::RenderHandle handle =
+                        exported[index][SceneSupplyDBufferAExport + slot];
+                    if (!handle.IsNull()) {
+                        view.present = read(handle, *dbuffers[slot], 4, size);
+                    }
+                }
             }
         }
 
@@ -4540,6 +4731,7 @@ void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
 
     logs.Stop();
     out.forwardGBufferWarnings = sink.ForwardGBufferWarnings();
+    out.deferredDBufferWarnings = sink.DeferredDBufferWarnings();
     out.warningsCaptured = out.warningsCaptured && logs.RemoveSink(sink).IsOk();
 }
 

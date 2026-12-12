@@ -24,7 +24,7 @@
 
 // 경로 추종 컴포넌트다(UE UPathFollowingComponent — Docs/Design/EngineRuntime 39.4절). CR39b는
 // 이동 연결·요청 id·끝내기·상태·move focus, CR39c는 요청·구간·도착 판정·감속·막힘·멈춤 재개·목표
-// 충돌을 맡는다.
+// 충돌, CR39d는 경로 관찰(내비 바뀜·목표 이동 다시 찾기·link 위 미룸)을 맡는다.
 namespace rocks {
 
 namespace {
@@ -69,31 +69,11 @@ Quatd PathFollowingActorQuat(World& world, ObjectHandle actor) noexcept {
     return rotation ? rotation.Value() : Quatd::Identity();
 }
 
-// filter 사본이다. 오류: OutOfMemory(target은 비운다).
-Result<void> CopyPathFollowingFilter(NavQueryFilter& target,
-                                     const NavQueryFilter& source) noexcept {
-    target.areas.Clear();
-    target.includeFlags = source.includeFlags;
-    target.excludeFlags = source.excludeFlags;
-    if (auto reserved = target.areas.TryReserve(source.areas.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const NavFilterArea& area : source.areas) {
-        if (auto pushed = target.areas.TryPushBack(area); !pushed) {
-            target.areas.Clear();
-            return pushed;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 } // namespace
 
 PathFollowingComponent::PathFollowingComponent(Allocator& allocator) noexcept
     : PathFollowingAgentComponent(allocator), requestFinished(allocator), path_(allocator),
-      filter_(allocator), locationSamples_(allocator) {
+      filter_(allocator), pendingPath_(allocator), locationSamples_(allocator) {
     // UE bTickComponentOnlyWhenMoving: Tick은 등록하되 Moving일 때만 켠다(SetStatus).
     PrimaryTick().tick = true;
     (void)SetTickEnabled(false);
@@ -108,11 +88,18 @@ Result<void> PathFollowingComponent::OnRegister() noexcept {
 
 void PathFollowingComponent::OnUnregister() noexcept {
     UnsubscribeActorHit();
+    UnwatchCurrentPath();
     PathFollowingAgentComponent::OnUnregister();
 }
 
 void PathFollowingComponent::OnTick(const TickContext& context) noexcept {
-    // UE TickComponent(PFC:675).
+    // UE TickComponent(PFC:675). 관찰 질의 갱신·목표 이동 관찰은 UE navigation data Tick 몫이다
+    // (39.5절).
+    if (status_ == PathFollowingStatus::Moving) {
+        UpdateWatchedPathEnds();
+        ObserveGoalActor(context.deltaSeconds);
+    }
+
     if (status_ == PathFollowingStatus::Moving) {
         UpdatePathSegment();
     }
@@ -251,8 +238,8 @@ void PathFollowingComponent::SetNavMovement(ObjectHandle movement) noexcept {
 
 // --- 요청 ---
 
-AiRequestId PathFollowingComponent::RequestMove(const AiMoveRequest& request,
-                                                NavPath&& path) noexcept {
+AiRequestId PathFollowingComponent::RequestMove(const AiMoveRequest& request, NavPath&& path,
+                                                const NavPathQuery* repath) noexcept {
     // UE RequestMove(PFC:351). 같은 경로 재요청 재개 분기는 없다(ERD124).
     const double radius = request.acceptanceRadius == AiMoveRequest::DefaultAcceptanceRadius
                               ? defaultAcceptanceRadius_
@@ -290,13 +277,21 @@ AiRequestId PathFollowingComponent::RequestMove(const AiMoveRequest& request,
     }
 
     hasFilter_ = false;
-    if (request.filter != nullptr) {
-        if (CopyPathFollowingFilter(filter_, *request.filter)) {
+    const NavQueryFilter* filter =
+        repath != nullptr && repath->filter != nullptr ? repath->filter : request.filter;
+    if (filter != nullptr) {
+        if (filter_.TryCopyFrom(*filter)) {
             hasFilter_ = true;
         } else {
             Log::Warning(LogGameplay, "Path following could not copy the move filter; goal clamps "
                                       "use the default filter");
         }
+    }
+
+    if (repath != nullptr) {
+        repathQuery_ = *repath;
+        repathQuery_.filter = hasFilter_ ? &filter_ : nullptr;
+        hasRepathQuery_ = true;
     }
 
     pathSerialWhenPaused_ = 0;
@@ -311,6 +306,13 @@ AiRequestId PathFollowingComponent::RequestMove(const AiMoveRequest& request,
         UpdateDecelerationData();
         SetStatus(PathFollowingStatus::Moving);
         SetMoveSegment(DetermineStartingPathPoint());
+        WatchCurrentPath();
+        // 목표 이동 관찰(UE SetGoalActorObservation — 다시 찾기 질의가 있는 요청만).
+        if (hasRepathQuery_ && !destinationActor_.IsNull()) {
+            const Optional<Vec3d> observed = GoalObservedLocation();
+            observingGoal_ = observed.HasValue();
+            goalLocationAtPath_ = observed.HasValue() ? observed.Value() : Vec3d();
+        }
     }
 
     return moveId;
@@ -435,15 +437,8 @@ NavLocation PathFollowingComponent::CurrentNavLocation() const noexcept {
         return {};
     }
 
-    auto owner = world.With<NavMovementComponent>(
-        navMovement_, [](NavMovementComponent& movement) noexcept { return movement.GetOwner(); });
-    if (!owner) {
-        return {};
-    }
-
-    auto agentLocation = world.With<Pawn>(
-        owner.Value(), [](Pawn& pawn) noexcept { return pawn.NavAgentLocation(); });
-    if (!agentLocation) {
+    const Optional<Vec3d> agentLocation = AgentNavLocation();
+    if (!agentLocation.HasValue()) {
         return {};
     }
 
@@ -518,7 +513,15 @@ void PathFollowingComponent::SetStatus(PathFollowingStatus status) noexcept {
 }
 
 void PathFollowingComponent::Reset() noexcept {
-    // UE Reset(PFC:801).
+    // UE Reset(PFC:801). 경로 관찰도 끝낸다(39.5절).
+    UnwatchCurrentPath();
+    hasRepathQuery_ = false;
+    pathInvalid_ = false;
+    hasPendingPath_ = false;
+    pendingPath_.points.Clear();
+    pendingPath_.corridor.Clear();
+    observingGoal_ = false;
+    goalObservationElapsed_ = 0.0;
     moveSegmentStartIndex_ = 0;
     moveSegmentStartRef_ = InvalidNavPolyRef;
     moveSegmentEndRef_ = InvalidNavPolyRef;
@@ -672,8 +675,18 @@ void PathFollowingComponent::SetMoveSegment(int64 start) noexcept {
 }
 
 void PathFollowingComponent::UpdatePathSegment() noexcept {
-    // UE UpdatePathSegment(PFC:977). 다시 찾기 대기(CR39d)는 아직 없다.
-    if (!hasPath_ || navMovement_.IsNull()) {
+    // UE UpdatePathSegment(PFC:977). link 걷기 중 미룬 새 경로는 link 구간을 벗어나면 받는다
+    // (39.5절). 다시 찾기 대기 중에는 옛 점을 계속 따른다(UE와 같다).
+    if (hasPendingPath_ && !walkingNavLinkStart_) {
+        hasPendingPath_ = false;
+        const AiRequestId pending = currentRequestId_;
+        ApplyPathUpdate(Move(pendingPath_));
+        if (status_ != PathFollowingStatus::Moving || pending != currentRequestId_) {
+            return;
+        }
+    }
+
+    if (!hasPath_ || navMovement_.IsNull() || pathInvalid_) {
         OnPathFinished(PathFollowingResult::FromCode(PathFollowingResultCode::Aborted,
                                                      PathFollowingResultFlags::InvalidPath));
         return;
@@ -1201,6 +1214,24 @@ Optional<Vec3d> PathFollowingComponent::AgentFeetLocation() const noexcept {
     return feet ? feet.Value() : Optional<Vec3d>();
 }
 
+Optional<Vec3d> PathFollowingComponent::AgentNavLocation() const noexcept {
+    // UE GetNavAgentLocation — 이동 컴포넌트 소유 Pawn.
+    if (navMovement_.IsNull() || !HasWorld()) {
+        return {};
+    }
+
+    World& world = GetWorld();
+    auto owner = world.With<NavMovementComponent>(
+        navMovement_, [](NavMovementComponent& movement) noexcept { return movement.GetOwner(); });
+    if (!owner) {
+        return {};
+    }
+
+    auto location = world.With<Pawn>(owner.Value(),
+                                     [](Pawn& pawn) noexcept { return pawn.NavAgentLocation(); });
+    return location ? location.Value() : Optional<Vec3d>();
+}
+
 NavAgentProperties PathFollowingComponent::AgentProperties() const noexcept {
     if (navMovement_.IsNull() || !HasWorld()) {
         return {};
@@ -1225,6 +1256,273 @@ void PathFollowingComponent::AgentCylinder(double& radius, double& halfHeight) c
             movement.SimpleCollisionCylinder(radius, halfHeight);
         });
     (void)read;
+}
+
+// --- 경로 관찰(39.5절) ---
+
+void PathFollowingComponent::WatchCurrentPath() noexcept {
+    // UE EnableRecalculationOnInvalidation — 통로가 빈 직선 경로는 내비 바뀜과 상관없다.
+    if (!hasRepathQuery_ || !hasPath_ || path_.corridor.IsEmpty() || !HasWorld()) {
+        return;
+    }
+
+    World& world = GetWorld();
+    NavigationSystem* const navigation = world.GetNavigationSystem();
+    if (navigation == nullptr) {
+        return;
+    }
+
+    World* const owner = &world;
+    const ObjectHandle self = Handle();
+    repathQuery_.filter = hasFilter_ ? &filter_ : nullptr;
+    watchId_ = navigation->WatchPath(
+        path_,
+        NavPathWatchDelegate::CreateLambda([owner, self](NavPathWatchId id, NavPathEvent event,
+                                                         const NavPathResult* result) noexcept {
+            auto delivered = owner->With<PathFollowingComponent>(
+                self, [&](PathFollowingComponent& component) noexcept {
+                    component.OnWatchedPathEvent(id, event, result);
+                });
+            (void)delivered;
+        }),
+        &repathQuery_);
+}
+
+void PathFollowingComponent::UnwatchCurrentPath() noexcept {
+    if (watchId_ != InvalidNavPathWatchId && HasWorld()) {
+        NavigationSystem* const navigation = GetWorld().GetNavigationSystem();
+        if (navigation != nullptr) {
+            (void)navigation->UnwatchPath(watchId_);
+        }
+    }
+
+    watchId_ = InvalidNavPathWatchId;
+    waitingForRepath_ = false;
+}
+
+void PathFollowingComponent::OnWatchedPathEvent(NavPathWatchId id, NavPathEvent event,
+                                                const NavPathResult* result) noexcept {
+    // UE OnPathEvent(PFC:263). 끝 알림은 다음 경로 추종 Tick이 낸다.
+    if (id == InvalidNavPathWatchId || id != watchId_) {
+        return;
+    }
+
+    switch (event) {
+    case NavPathEvent::Invalidated:
+        if (hasRepathQuery_) {
+            waitingForRepath_ = true;
+        } else {
+            // 다시 찾기 질의가 없는 관찰은 Navigation이 끝냈다.
+            watchId_ = InvalidNavPathWatchId;
+            pathInvalid_ = true;
+        }
+
+        break;
+    case NavPathEvent::Repathed:
+        waitingForRepath_ = false;
+        if (result == nullptr || result->path.points.Size() < 2) {
+            UnwatchCurrentPath();
+            pathInvalid_ = true;
+            break;
+        }
+
+        if (auto copied = pendingPath_.TryCopyFrom(result->path); !copied) {
+            Log::Warning(LogGameplay,
+                         "Path following could not copy the repathed path (OutOfMemory); the move "
+                         "is aborted");
+            UnwatchCurrentPath();
+            pathInvalid_ = true;
+            break;
+        }
+
+        // link 시작 구간을 걷는 중이면 그 구간을 벗어날 때 받는다(UE ShouldPostponePathUpdates).
+        if (walkingNavLinkStart_) {
+            hasPendingPath_ = true;
+        } else {
+            hasPendingPath_ = false;
+            ApplyPathUpdate(Move(pendingPath_));
+        }
+
+        break;
+    case NavPathEvent::RepathFailed:
+        // Navigation이 관찰을 끝냈다.
+        watchId_ = InvalidNavPathWatchId;
+        waitingForRepath_ = false;
+        pathInvalid_ = true;
+        break;
+    }
+}
+
+void PathFollowingComponent::ApplyPathUpdate(NavPath&& path) noexcept {
+    path_ = Move(path);
+    hasPath_ = true;
+    ++pathUpdateSerial_;
+    if (observingGoal_) {
+        const Optional<Vec3d> observed = GoalObservedLocation();
+        if (observed.HasValue()) {
+            goalLocationAtPath_ = observed.Value();
+        }
+    }
+
+    if (!HandlePathUpdateEvent()) {
+        pathInvalid_ = true;
+    }
+}
+
+bool PathFollowingComponent::HandlePathUpdateEvent() noexcept {
+    // UE HandlePathUpdateEvent(PFC:296).
+    if (status_ == PathFollowingStatus::Idle || !HasValidPath()) {
+        return false;
+    }
+
+    if (!destinationActor_.IsNull()) {
+        const Optional<Vec3d> goal = GoalActorLocation(moveOffset_, nullptr, nullptr);
+        if (goal.HasValue()) {
+            originalGoalLocation_ = goal;
+        }
+    }
+
+    if (originalGoalLocation_.HasValue()) {
+        preciseCheckStartIndex_ = FindPreciseAcceptanceCheckStartIndex();
+    }
+
+    const AiRequestId requestId = currentRequestId_;
+    OnPathUpdated();
+    // hook이 새 요청을 했으면 그 요청이 상태를 정했다.
+    if (requestId != currentRequestId_) {
+        return true;
+    }
+
+    // 감속 구간은 새 경로 점 번호로 다시 센다(39.5절 — UE는 옛 값을 둔다).
+    decelerationSegmentIndex_ = NoPathIndex;
+    UpdateDecelerationData();
+    if (status_ == PathFollowingStatus::Moving) {
+        SetMoveSegment(DetermineStartingPathPoint());
+    }
+
+    return true;
+}
+
+void PathFollowingComponent::UpdateWatchedPathEnds() noexcept {
+    // UE 다시 찾기 질의의 시작·끝 갱신(ND:69–89).
+    if (watchId_ == InvalidNavPathWatchId || !HasWorld()) {
+        return;
+    }
+
+    NavigationSystem* const navigation = GetWorld().GetNavigationSystem();
+    if (navigation == nullptr) {
+        return;
+    }
+
+    const Optional<Vec3d> start = AgentNavLocation();
+    if (start.HasValue()) {
+        (void)navigation->SetWatchedPathStart(watchId_, start.Value());
+    }
+
+    if (!destinationActor_.IsNull() && !GetWorld().IsPendingDestroy(destinationActor_)) {
+        const Optional<Vec3d> end = GoalActorLocation(moveOffset_, nullptr, nullptr);
+        if (end.HasValue()) {
+            (void)navigation->SetWatchedPathEnd(watchId_, end.Value());
+        }
+    }
+}
+
+Optional<Vec3d> PathFollowingComponent::GoalObservedLocation() const noexcept {
+    // UE TickPathObservation(NavigationPath.cpp:160).
+    if (destinationActor_.IsNull() || !HasWorld()) {
+        return {};
+    }
+
+    World& world = GetWorld();
+    auto pawnLocation = world.With<Pawn>(
+        destinationActor_, [](Pawn& pawn) noexcept { return pawn.NavAgentLocation(); });
+    if (pawnLocation) {
+        return pawnLocation.Value();
+    }
+
+    auto location = world.With<Actor>(destinationActor_,
+                                      [](Actor& actor) noexcept { return actor.ActorLocation(); });
+    return location ? location.Value() : Optional<Vec3d>();
+}
+
+void PathFollowingComponent::ObserveGoalActor(double deltaSeconds) noexcept {
+    // UE ANavigationData::TickActor 관찰(ND:286) — 컴포넌트마다 간격을 센다(ERD125).
+    if (!observingGoal_ || !HasWorld()) {
+        return;
+    }
+
+    World& world = GetWorld();
+    if (destinationActor_.IsNull() || world.IsPendingDestroy(destinationActor_)) {
+        observingGoal_ = false;
+        return;
+    }
+
+    goalObservationElapsed_ += deltaSeconds;
+    // link 걷기 중에는 미루고 다음 Tick에 다시 본다(UE ShouldPostponePathUpdates).
+    if (goalObservationElapsed_ < GoalObservationInterval || walkingNavLinkStart_) {
+        return;
+    }
+
+    goalObservationElapsed_ = 0.0;
+    const Optional<Vec3d> observed = GoalObservedLocation();
+    if (!observed.HasValue()) {
+        observingGoal_ = false;
+        return;
+    }
+
+    if (DistanceSquared(observed.Value(), goalLocationAtPath_) <=
+        GoalObservationTetherDistance * GoalObservationTetherDistance) {
+        return;
+    }
+
+    const Optional<Vec3d> start = AgentNavLocation();
+    const Optional<Vec3d> end = GoalActorLocation(moveOffset_, nullptr, nullptr);
+    if (!start.HasValue() || !end.HasValue()) {
+        return;
+    }
+
+    repathQuery_.start = start.Value();
+    repathQuery_.end = end.Value();
+    repathQuery_.filter = hasFilter_ ? &filter_ : nullptr;
+    // 직선 경로는 새 직선 경로다(UE AAbstractNavData 다시 찾기).
+    if (path_.corridor.IsEmpty()) {
+        NavPath straight = Move(path_);
+        straight.points.Clear();
+        straight.partial = false;
+        if (!straight.points.TryPushBack(NavPathPoint{start.Value()}) ||
+            !straight.points.TryPushBack(NavPathPoint{end.Value()})) {
+            Log::Warning(LogGameplay, "Path following could not build the straight repath "
+                                      "(OutOfMemory); the move is aborted");
+            path_ = Move(straight);
+            pathInvalid_ = true;
+            return;
+        }
+
+        hasPendingPath_ = false;
+        ApplyPathUpdate(Move(straight));
+        return;
+    }
+
+    NavigationSystem* const navigation = world.GetNavigationSystem();
+    if (navigation == nullptr) {
+        pathInvalid_ = true;
+        return;
+    }
+
+    NavPathResult found = navigation->FindPath(repathQuery_, AgentProperties());
+    if (found.result != NavQueryResult::Success || found.path.points.Size() < 2) {
+        UnwatchCurrentPath();
+        pathInvalid_ = true;
+        return;
+    }
+
+    UnwatchCurrentPath();
+    hasPendingPath_ = false;
+    const AiRequestId requestId = currentRequestId_;
+    ApplyPathUpdate(Move(found.path));
+    if (requestId == currentRequestId_ && !pathInvalid_) {
+        WatchCurrentPath();
+    }
 }
 
 // --- 이동 컴포넌트 hook ---

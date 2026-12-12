@@ -113,8 +113,18 @@
 //
 // struct가 `static Result<Array<uint8>> Migrate(Allocator&, TypeId, uint32 from, uint32 to,
 // Span<const uint8> record) noexcept`를 선언하면 옛 버전 Record를 올리는 타입 마이그레이션으로
-// 등록된다. private이면 ROCKS_GENERATED_BODY가 필요하고, Migrate라는 이름의 멤버가 이 시그니처가
-// 아니면 생성 코드가 컴파일되지 않는다(조용히 마이그레이션 없이 등록되지 않는다).
+// 등록된다(RecordMigration — ROCKS_CLASS도 같다). private이면 ROCKS_GENERATED_BODY가 필요하고,
+// Migrate라는 이름의 멤버가 이 시그니처가 아니면 생성 코드가 컴파일되지 않는다(조용히 마이그레이션
+// 없이 등록되지 않는다).
+//
+// 클래스 예(v1의 옛 필드를 v2 필드로 옮긴다 — 파생 클래스는 자기 Version을 가지므로 기반
+// Migrate를 물려받지 않는다):
+//   ROCKS_CLASS(Version = 2)
+//   struct Door : Object {
+//       ROCKS_PROPERTY() uint32 openCount = 0;
+//       static Result<Array<uint8>> Migrate(Allocator& allocator, TypeId type, uint32 from,
+//                                           uint32 to, Span<const uint8> record) noexcept;
+//   };
 //
 // 사용 예:
 //   ROCKS_STRUCT(Version = 2)

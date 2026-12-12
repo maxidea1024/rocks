@@ -30,6 +30,12 @@ constexpr StringView SecondTags = R"json5({
   ],
 })json5";
 
+constexpr StringView EngineTags = R"json5({
+  tags: [
+    { name: "Engine.Base" },
+  ],
+})json5";
+
 // 닫히지 않은 배열 — 원천 오류다.
 constexpr StringView BrokenTags = R"json5({
   tags: [
@@ -111,8 +117,8 @@ TEST(ShellSparksDictionary_WritesAndRefreshesAfterTheDelay) {
     CHECK(!dictionary.WriteText(early) && dictionary.FilePath().IsEmpty());
 
     // 시작이 처음 쓴다(자리는 Intermediate/Sparks).
-    REQUIRE(dictionary.Start(true));
-    CHECK(!dictionary.Start(true));
+    REQUIRE(dictionary.Start(SparksDictionaryOutput::File));
+    CHECK(dictionary.Start(SparksDictionaryOutput::File).Error() == ErrorCode::AlreadyExists);
     CHECK(dictionary.WriteCount() == 1);
     CHECK(dictionary.FilePath().EndsWith("Intermediate/Sparks/Project.sparkdict.json"));
     Array<uint8> text(allocator);
@@ -156,7 +162,7 @@ TEST(ShellSparksDictionary_HeadlessStartWritesNothing) {
     REQUIRE(layout.Initialize(project.Root(), StringView()));
 
     ShellSparksDictionary dictionary(allocator, layout, nullptr);
-    REQUIRE(dictionary.Start(false));
+    REQUIRE(dictionary.Start(SparksDictionaryOutput::Text));
     dictionary.MarkStale(StartSeconds);
     dictionary.Tick(AfterDelaySeconds);
     CHECK(dictionary.WriteCount() == 0);
@@ -167,6 +173,140 @@ TEST(ShellSparksDictionary_HeadlessStartWritesNothing) {
     StringBuilder<1024> written(allocator);
     REQUIRE(dictionary.WriteText(written));
     CHECK(written.View().Contains("\"Damage.Fire\"", StringComparison::CaseSensitive));
+}
+
+TEST(ShellSparksDictionary_EngineAndProjectSourcesMerge) {
+    SystemAllocator allocator;
+    asset_database_test::TempProject engine("sparks-dictionary-engine");
+    asset_database_test::TempProject project("sparks-dictionary-project");
+    REQUIRE(engine.made && project.made);
+    REQUIRE(WriteSource(allocator, engine, SparksTagSourceDirectoryName, EngineTags));
+    REQUIRE(WriteSource(allocator, project, SparksTagSourceDirectoryName, FirstTags));
+
+    // 엔진·프로젝트 Config 둘 다 읽는다(STD170).
+    ProjectLayout layout(allocator);
+    REQUIRE(layout.Initialize(project.Root(), engine.Root()));
+    ShellSparksDictionary dictionary(allocator, layout, nullptr);
+    REQUIRE(dictionary.Start(SparksDictionaryOutput::Text));
+    CHECK(dictionary.SourceCount() == 2);
+    StringBuilder<1024> text(allocator);
+    REQUIRE(dictionary.WriteText(text));
+    CHECK(text.View().Contains("\"Engine.Base\"", StringComparison::CaseSensitive));
+    CHECK(text.View().Contains("\"Damage.Fire\"", StringComparison::CaseSensitive));
+
+    // 엔진 전용 실행은 같은 Config 폴더를 한 번만 읽는다(두 번이면 같은 태그가 겹친다).
+    ProjectLayout engineOnly(allocator);
+    REQUIRE(engineOnly.Initialize(engine.Root(), engine.Root()));
+    ShellSparksDictionary single(allocator, engineOnly, nullptr);
+    REQUIRE(single.Start(SparksDictionaryOutput::Text));
+    CHECK(single.SourceCount() == 1);
+    StringBuilder<1024> engineText(allocator);
+    REQUIRE(single.WriteText(engineText));
+    CHECK(engineText.View().Contains("\"Engine.Base\"", StringComparison::CaseSensitive));
+}
+
+TEST(ShellSparksDictionary_WatchChangesMarkOnlySources) {
+    SystemAllocator allocator;
+    asset_database_test::TempProject project("sparks-dictionary-changes");
+    REQUIRE(project.made);
+    ProjectLayout layout(allocator);
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
+    ShellSparksDictionary dictionary(allocator, layout, nullptr);
+    REQUIRE(dictionary.Start(SparksDictionaryOutput::File));
+
+    const auto note = [&dictionary](platform::DirectoryChangeKind kind, StringView path,
+                                    StringView oldPath) noexcept {
+        platform::DirectoryChange change;
+        change.kind = kind;
+        change.path = path.Data();
+        change.pathBytes = path.ByteCount();
+        change.oldPath = oldPath.Data();
+        change.oldPathBytes = oldPath.ByteCount();
+        return dictionary.NoteChange(change, StartSeconds);
+    };
+    using Kind = platform::DirectoryChangeKind;
+    CHECK(note(Kind::Modified, "Tags/Game.json5", ""));
+    CHECK(note(Kind::Added, "InputActions/New.json5", ""));
+    CHECK(!note(Kind::Modified, "Engine.json5", ""));
+    CHECK(!note(Kind::Added, "Other/Tags/Game.json5", ""));
+    CHECK(note(Kind::Renamed, "Old/Game.json5", "Tags/Game.json5"));
+    // Overflow는 원천을 덮을 때만이다(빈 경로는 루트 전체).
+    CHECK(note(Kind::Overflow, "", ""));
+    CHECK(note(Kind::Overflow, "Tags", ""));
+    CHECK(note(Kind::Overflow, "InputActions/Sub", ""));
+    CHECK(!note(Kind::Overflow, "Other", ""));
+    CHECK(note(Kind::RootRemoved, "", ""));
+    CHECK(dictionary.IsStale());
+}
+
+TEST(ShellSparksDictionary_ContinuousChangesWaitAtMostTheMaximum) {
+    SystemAllocator allocator;
+    asset_database_test::TempProject project("sparks-dictionary-max-wait");
+    REQUIRE(project.made);
+    REQUIRE(WriteSource(allocator, project, SparksTagSourceDirectoryName, FirstTags));
+    ProjectLayout layout(allocator);
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
+    ShellSparksDictionary dictionary(allocator, layout, nullptr);
+    REQUIRE(dictionary.Start(SparksDictionaryOutput::File));
+    REQUIRE(dictionary.WriteCount() == 1);
+    REQUIRE(WriteSource(allocator, project, SparksTagSourceDirectoryName, SecondTags));
+
+    // 지연보다 짧은 간격으로 표시가 이어져도 첫 표시 뒤 최대 대기에 쓴다(STD173).
+    double now = StartSeconds;
+    dictionary.MarkStale(now);
+    while (now - StartSeconds < SparksDictionaryRefreshMaxWaitSeconds) {
+        dictionary.Tick(now);
+        CHECK(dictionary.WriteCount() == 1);
+        now += SparksDictionaryRefreshDelaySeconds * 0.5;
+        dictionary.MarkStale(now);
+    }
+
+    dictionary.Tick(now);
+    CHECK(dictionary.WriteCount() == 2);
+}
+
+TEST(ShellSparksDictionary_FailedWriteRetriesThenWaitsForSources) {
+    SystemAllocator allocator;
+    asset_database_test::TempProject project("sparks-dictionary-retry");
+    REQUIRE(project.made);
+    REQUIRE(WriteSource(allocator, project, SparksTagSourceDirectoryName, FirstTags));
+    ProjectLayout layout(allocator);
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
+
+    // 사전 파일 자리에 폴더를 두어 쓰기를 막는다(원천 오류가 아닌 실패).
+    auto blocker = Path::Combine(allocator, layout.IntermediateDirectory(), "Sparks");
+    REQUIRE(blocker);
+    auto blockerFile = Path::Combine(allocator, blocker.Value().View(), SparksDictionaryFileName);
+    REQUIRE(blockerFile);
+    const StringView blocked = blockerFile.Value().View();
+    REQUIRE(platform::MakeDirectoryTree(platform::PhysicalFileSystem(), blocked.Data(),
+                                        blocked.ByteCount()));
+
+    ShellSparksDictionary dictionary(allocator, layout, nullptr);
+    REQUIRE(dictionary.Start(SparksDictionaryOutput::File));
+    CHECK(dictionary.WriteCount() == 0 && !dictionary.IsStale());
+
+    // 다음 Tick이 다시 해 보기를 표시하고 지연 뒤 쓴다 — 한도만큼 다시 해 본 뒤 멈춘다.
+    double now = StartSeconds;
+    for (uint32 attempt = 0; attempt < SparksDictionaryRetryLimit; ++attempt) {
+        dictionary.Tick(now);
+        CHECK(dictionary.IsStale());
+        now += SparksDictionaryRefreshDelaySeconds;
+        dictionary.Tick(now);
+    }
+
+    dictionary.Tick(now);
+    CHECK(!dictionary.IsStale() && dictionary.WriteCount() == 0);
+
+    // 막힘이 풀리고 원천이 바뀌면 다시 쓴다.
+    REQUIRE(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), blocked.Data(),
+                                          blocked.ByteCount()));
+    dictionary.MarkStale(now);
+    dictionary.Tick(now + SparksDictionaryRefreshDelaySeconds);
+    CHECK(dictionary.WriteCount() == 1);
+    Array<uint8> text(allocator);
+    REQUIRE(ReadDictionary(dictionary, text));
+    CHECK(TextOf(text).Contains("\"Damage.Fire\"", StringComparison::CaseSensitive));
 }
 
 } // namespace rocks::editor

@@ -24,6 +24,9 @@ constexpr TextLiteral DropChildText = Loc("Outliner.Drop.Child", "Cannot attach 
 constexpr TextLiteral DropNoRootText =
     Loc("Outliner.Drop.NoRoot", "The actor has no root component");
 constexpr TextLiteral DropAttachedText = Loc("Outliner.Drop.Attached", "Already attached");
+constexpr TextLiteral DropMobilityText =
+    Loc("Outliner.Drop.Mobility",
+        "Cannot attach an actor with Static mobility to an actor that is not Static");
 constexpr TextLiteral DropOntoText = Loc("Outliner.Drop.Onto", "{Target}. {Reason}");
 constexpr TextLiteral DropRootText = Loc("Outliner.Drop.Root", "Move to root");
 constexpr TextLiteral DropAtRootText =
@@ -40,6 +43,8 @@ Optional<Text> OutlinerAttachReason(ActorAttachCheck check) noexcept {
         return Text(DropNoRootText);
     case ActorAttachCheck::AlreadyAttached:
         return Text(DropAttachedText);
+    case ActorAttachCheck::MobilityMismatch:
+        return Text(DropMobilityText);
     default:
         return {};
     }

@@ -15,12 +15,13 @@ internal sealed partial class HeaderFrontEnd
                 throw new MetadataException($"{qualified}: manual Trace conflicts with complete generated field tracing").At(site);
             }
 
-            if (isStruct && function.Name == "Migrate")
+            // struct·클래스의 Migrate는 이 타입이 직접 선언한 것만 연결한다(Docs/Design/Prefab/27-Pf7g0ClassMigrate.ko.md G4).
+            if (function.Name == "Migrate")
             {
                 if (function.Access != "public" && !generatedBody)
                 {
                     throw new MetadataException($"{qualified}::Migrate: private/protected Migrate requires ROCKS_GENERATED_BODY",
-                        hint: "Make Migrate public or add ROCKS_GENERATED_BODY() to the struct so the generated registration can take its address.").At(site);
+                        hint: "Make Migrate public or add ROCKS_GENERATED_BODY() to the type so the generated registration can take its address.").At(site);
                 }
 
                 model.HasMigrate = true;

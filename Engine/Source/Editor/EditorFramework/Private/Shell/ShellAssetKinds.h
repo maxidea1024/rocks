@@ -43,9 +43,9 @@ public:
 
     // 표의 형식을 kinds에 등록한다. types에 없는 도구 이름(그 형식 모듈이 셸 타입 세션에 없음 —
     // AssetTypeModules)은 빠지고 빠진 이름을 Info 한 줄로 남긴다(그 형식의 에셋은 색인에서도
-    // Unknown이다). 그 밖의 조회 실패는 Warning 뒤 그 형식만 빠진다. 오류: 두 번 부름
-    // AlreadyExists, 등록부 오류(같은 타입이 이미 있음 AlreadyExists — 표와 편집기 모듈이 겹침),
-    // 할당 실패(실패하면 등록한 것을 모두 놓는다).
+    // Unknown이다). 그 밖의 조회 실패와 등록부 오류(같은 타입이 이미 있음 — 표와 편집기 모듈이
+    // 겹침)는 Error 뒤 그 형식만 빠진다(나머지는 남는다). 오류: 두 번 부름 AlreadyExists, 토큰 칸
+    // 할당 실패(아무것도 등록하지 않는다).
     Result<void> Register(AssetKindRegistry& kinds, TypeRegistry& types) noexcept;
 
     // 등록한 종류 수다.

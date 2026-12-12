@@ -138,6 +138,7 @@ bool AssetBrowserView::CheckKinds(const PanelSelfCheckContext& context) noexcept
         contextMenu_->Close();
         menuKey_ = 0;
     }
+
     String expectedReference(allocator_);
     String reference(allocator_);
     expect(FormatAssetReference(type.name.View(), kinded->path.View(), expectedReference).IsOk() &&

@@ -7,6 +7,7 @@
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
 #include "PrefabOverrideEntityRemap.h"
+#include "PrefabPlacementEntities.h"
 
 // 레벨 복제의 프리팹 배치 다시 매기기 hook이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절).
 namespace rocks {
@@ -112,6 +113,10 @@ struct RemapWalk {
     Array<RemapWalkItem> stack;
     const PrefabPlacement& placement;
     Array<Guid>& out;
+    // 참이면 못 읽은 가지·한도 초과를 Warning 대신 Error와 실패로 끝낸다(prefab 복제 — 구성 대상은
+    // 모두 열린 Hard 의존이라 못 읽으면 불변식 위반이다, Docs/Design/Prefab/26-Pf7fDuplicate.ko.md
+    // 16.34.2절 D3).
+    bool strict = false;
 };
 
 // 걷기 일 하나(item)의 PrefabAsset을 읽어 그 층의 주소 Entity를 더하고 자식 일을 쌓는다(variant면
@@ -126,6 +131,16 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
     // 가지 일의 조회 오류는 Warning 뒤 건너뛴다(뿌리 일이면 error를 그대로 돌려준다).
     auto branchFailure = [&](ErrorCode error) noexcept -> Result<void> {
         if (root) {
+            return Result<void>::Failure(error);
+        }
+
+        if (walk.strict) {
+            Log::Error(LogPrefabPlacementRemap,
+                       "Prefab {Nested} nested in prefab {Prefab} of placement "
+                       "{InstanceHigh}:{InstanceLow} could not be read ({Error}); its expanded "
+                       "entity ids cannot be renumbered",
+                       prefab.value, placement.prefab.asset.value, placement.instanceGuid.high,
+                       placement.instanceGuid.low, ErrorCodeName(error));
             return Result<void>::Failure(error);
         }
 
@@ -150,6 +165,14 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
         if (!found && found.Error() == ErrorCode::NotFound) {
             missing = "the prefab is not open";
         }
+    }
+
+    if (missing != nullptr && walk.strict) {
+        Log::Error(LogPrefabPlacementRemap,
+                   "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} cannot be read "
+                   "({Reason}); its expanded entity ids cannot be renumbered",
+                   prefab.value, placement.instanceGuid.high, placement.instanceGuid.low, missing);
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     if (missing != nullptr) {
@@ -263,8 +286,9 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
 // 해석하지 않는다: hook은 열린 패키지 찾기만 받는다). 배치 자기 overrides 주소도 더한다. 중첩 깊이·
 // 기준 사슬 한도를 넘는 가지(순환 포함)와 상한을 넘는 걷기는 Warning 뒤 그만 걷는다.
 Result<void> AddExpandedEntities(const EntityRemapAssets* assets, const PrefabPlacement& placement,
-                                 Array<Guid>& out) noexcept {
+                                 Array<Guid>& out, bool strict = false) noexcept {
     RemapWalk walk(out.GetAllocator(), placement, out);
+    walk.strict = strict;
     if (auto set = walk.AddSet(placement.overrides, Span<const Guid>(), 0); !set) {
         return set;
     }
@@ -287,6 +311,16 @@ Result<void> AddExpandedEntities(const EntityRemapAssets* assets, const PrefabPl
         const bool exhausted = out.Size() > MaxRemapEntities || ++steps > MaxRemapSteps;
         if (exhausted || item.depth > MaxPrefabNestingDepth ||
             item.prefix.Size() > MaxPrefabEntityPathDepth || item.baseDepth > MaxPrefabBaseDepth) {
+            if (strict) {
+                Log::Error(LogPrefabPlacementRemap,
+                           "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} nests "
+                           "prefabs deeper or wider than a prefab can expand (or in a cycle) under "
+                           "prefab {Nested}; its expanded entity ids cannot be renumbered",
+                           placement.prefab.asset.value, placement.instanceGuid.high,
+                           placement.instanceGuid.low, item.prefab.value);
+                return Result<void>::Failure(ErrorCode::CapacityExceeded);
+            }
+
             if (!warned) {
                 Log::Warning(LogPrefabPlacementRemap,
                              "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} nests "
@@ -364,6 +398,16 @@ Result<void> Apply(Allocator& scratch, InstancedStruct<>& element, Guid fresh,
 constexpr EntityRemapPlacementHook PlacementRemapHook{&Instance, &Derive, &Apply};
 
 } // namespace prefab_placement_remap
+
+namespace prefab_editor_detail {
+
+Result<void> AddPrefabPlacementEntities(const EntityRemapAssets* assets,
+                                        const PrefabPlacement& placement,
+                                        Array<Guid>& out) noexcept {
+    return prefab_placement_remap::AddExpandedEntities(assets, placement, out, true);
+}
+
+} // namespace prefab_editor_detail
 
 const EntityRemapPlacementHook& PrefabPlacementRemapHook() noexcept {
     return prefab_placement_remap::PlacementRemapHook;

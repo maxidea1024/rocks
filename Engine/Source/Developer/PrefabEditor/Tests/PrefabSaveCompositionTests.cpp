@@ -1,5 +1,6 @@
 #include <Core/Text/StringBuilder.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
+#include <PrefabEditor/PrefabAssetHooks.h>
 #include "PrefabSaveTestScene.h"
 
 // 편집기 중첩 저장 시험이다(Docs/Design/Prefab/13-Pf6eEditor.ko.md 15.29.3절 PF6e1a): 추적
@@ -428,9 +429,10 @@ TEST(PrefabEditing_SaveRejectsNestedToBodyReference) {
                  AssetDiagnosticCode::PrefabExternalReference, "nested points into body");
 }
 
-// 구성 prefab 복제(15.29.3절 복제 hook): 본문 자기 참조와 중첩이 있는 prefab의 contentRevision은
-// 정규화 v2(구성 포함)로 다시 센 값과 같고, 복제는 그 값을 대조해 성공한다. 사본은 중첩 칸을 그대로
-// 옮기고 contentRevision이 원본과 같다(사본 칸으로 다시 세도 같다).
+// 구성 prefab 복제(15.29.3절 복제 hook·16.34절): 본문 자기 참조와 중첩이 있는 prefab의
+// contentRevision은 정규화 v2(구성 포함)로 다시 센 값과 같고, 복제는 그 값을 대조해 성공한다. 사본
+// 중첩 칸은 instanceGuid·prefab·baseRevision·transform이 같고 Entity 틀 머리만 사본에서 파생한다
+// (D2). 사본 contentRevision은 사본 노드·칸으로 다시 센 값이라 원본과 다르다. 원본 칸은 그대로다.
 TEST(PrefabAssetHooks_DuplicateComposedPrefab) {
     SaveScene save("prefab-save-duplicate-composed");
     REQUIRE(save.ready);
@@ -469,10 +471,15 @@ TEST(PrefabAssetHooks_DuplicateComposedPrefab) {
     original = save.Asset(OuterId);
     REQUIRE(copy != nullptr);
     REQUIRE(original != nullptr);
-    CHECK(copy->contentRevision == revision);
+    CHECK(original->contentRevision == revision);
+    CHECK(!(copy->contentRevision == revision));
     REQUIRE(copy->nested.Size() == original->nested.Size());
     for (usize index = 0; index < copy->nested.Size(); ++index) {
         CHECK(copy->nested[index].instanceGuid == original->nested[index].instanceGuid);
+        CHECK(original->nested[index].entityFrame.IsEmpty());
+        REQUIRE(copy->nested[index].entityFrame.Size() == 1);
+        CHECK(copy->nested[index].entityFrame[0] ==
+              PrefabDuplicatedNodeGuid(FixedId(CopyId), original->nested[index].instanceGuid));
         CHECK(copy->nested[index].prefab.asset == original->nested[index].prefab.asset);
         CHECK(copy->nested[index].baseRevision == original->nested[index].baseRevision);
         CHECK(copy->nested[index].transform.translation.x ==

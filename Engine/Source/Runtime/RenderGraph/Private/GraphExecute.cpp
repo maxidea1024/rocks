@@ -51,10 +51,12 @@ Result<void> AllocateResource(FrameArena& arena, GraphState& state, uint32 index
                             : Result<SlotHandle>::Failure(buffer.Error());
         }
 
+        // 장치의 실패 사유(descriptor 칸 부족·HRESULT 등)를 같이 남긴다.
         if (!placed) {
             return Result<void>::Failure(RecordGraphError(
-                state, placed.Error(), false, "'{}' could not be placed in a transient heap ({})",
-                resource.name, ErrorCodeName(placed.Error())));
+                state, placed.Error(), false,
+                "'{}' could not be placed in a transient heap ({}): {}", resource.name,
+                ErrorCodeName(placed.Error()), state.device->LastError()));
         }
 
         resource.device = placed.Value();

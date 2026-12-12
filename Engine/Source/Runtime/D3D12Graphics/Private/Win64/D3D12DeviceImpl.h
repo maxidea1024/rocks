@@ -59,8 +59,12 @@ const char* RemovedReasonName(HRESULT reason) noexcept;
 // 보통은 slot 수 + 업로드 정도만 쓴다. 상한에 닿으면 가장 오래된 제출을 기다린다.
 constexpr uint32 MaxCommandAllocators = 8;
 constexpr uint32 SwapChainBufferCount = 2;
-constexpr uint32 RtvCapacity = 128;
-constexpr uint32 DsvCapacity = 64;
+// RTV·DSV 원본(CPU 전용) descriptor 칸 수다. 살아 있는 렌더 타깃·깊이 텍스처와 transient 풀이 다시
+// 쓰려고 잡아 둔 placed 텍스처가 같이 쓴다(장면 S의 view 11개에 DBuffer 셋이 더해져 128을 넘었다 —
+// Renderer 28.7.2절 RS5f2b). 칸당 약 32 byte라 4096칸도 128 KB다(UE는 offline heap을 늘린다 — SRV와
+// 같이 고정 상한으로 둔다).
+constexpr uint32 RtvCapacity = 4096;
+constexpr uint32 DsvCapacity = 1024;
 // SRV·UAV 원본(CPU 전용) descriptor 칸 수다. 살아 있는 모든 텍스처·버퍼 view와 그래프 프레임 view가
 // 같이 쓴다(장면 여럿 + 반사 capture face view 12개 프레임이 1024를 넘었다 — Renderer 30.3절
 // RS7b3). 칸당 약 32 byte라 65536칸은 2 MB다(UE는 offline heap을 256칸씩 늘린다 — 고정 상한으로

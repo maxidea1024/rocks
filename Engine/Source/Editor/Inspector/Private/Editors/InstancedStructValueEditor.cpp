@@ -98,7 +98,10 @@ Result<InspectorValueCell> MakeInstancedStructValue(const InspectorValueArgs& ar
          .onSelectionChanged = ui::TextComboBox::SelectionHandler::CreateLambda(
              [shared](int32 index, StringView, ui::SelectionCause cause) noexcept {
                  shared->Selected(index, cause);
-             })});
+             }),
+         .labelFor = ui::TextComboBox::LabelFactory::CreateLambda([shared](usize index) noexcept {
+             return InspectorComboOptionText(shared->views.View(), index, true);
+         })});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());
     }

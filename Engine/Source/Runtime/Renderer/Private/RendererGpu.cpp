@@ -606,6 +606,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     decalSceneReadsReported_ = false;
     translucentDepthFeedbackReported_ = false;
     forwardGBufferReadsReported_ = false;
+    deferredDBufferLookupReported_ = false;
     heightFog_ = Move(fog);
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
@@ -4420,6 +4421,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // view shading model mask(32.6.13절 RS9b2b — 재합성 pass 요구)다.
             output.shadingModelMask =
                 deferred ? ViewShadingModelMask(device, view.baseBatches.View()) : 0u;
+            // Deferred view에는 DBuffer가 없어(Deferred decal은 GBuffer에 쓴다 — 30.5절) 머티리얼
+            // DBuffer 조회가 (0, 0, 0, 1)이다(28.7.2절 RS5f2b — UE r.DBuffer 0과 같다). 조용히 그
+            // 값이 되지 않게 처음 하나를 알린다.
+            if (deferred && !deferredDBufferLookupReported_) {
+                for (const InstanceBatch& batch : view.baseBatches.View()) {
+                    const RenderMaterial* table = renderer_->Materials().Find(batch.material);
+                    if (table == nullptr || !table->traits.usesDBufferLookup) {
+                        continue;
+                    }
+
+                    deferredDBufferLookupReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "DBuffer lookups are unavailable in Deferred views; render "
+                                 "material {Index}:{Generation} reads (0, 0, 0, 1) (reported once)",
+                                 batch.material.slot.index, batch.material.slot.generation);
+                    break;
+                }
+            }
+
             auto baseDraws = recordMaterialDraws(MeshPass::BasePass, view.baseBatches.View(),
                                                  baseAccesses, deferred, gbufferD);
             if (!baseDraws) {

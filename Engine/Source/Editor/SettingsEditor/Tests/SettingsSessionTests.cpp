@@ -1,6 +1,7 @@
 #include "SettingsEditorTestFixture.h"
 
 #include "../Private/SettingsNotices.h"
+#include "../Private/SettingsRestartNotice.h"
 #include "../Private/SettingsSession.h"
 
 #include <Config/ConfigLoader.h>
@@ -351,6 +352,120 @@ TEST(SettingsSession_ResetClearsTargetLayer) {
     CHECK(scene.session.Document().History().UndoCount() == 0);
 }
 
+// 프로젝트 층 되돌리기(31.4 세부 5): 파일이 없으면 지울 것이 없어 성공이고 파일을 만들지 않는다.
+// 주석이 있는 섹션은 비어도 주석과 빈 객체가 남는다.
+TEST(SettingsSession_ProjectResetKeepsCommentsAndNeedsNoFile) {
+    SessionFolder folder("projectreset");
+    StringBuilder<> projectConfig(folder.allocator);
+    REQUIRE(projectConfig.TryAppendFormat("{}/Config", folder.project.View()));
+    {
+        SessionScene scene(folder.Options());
+        REQUIRE(scene.session.Start());
+        REQUIRE(scene.session.Open(RulesType()));
+        REQUIRE(scene.session.ResetSection(RulesType()));
+        CHECK(scene.session.LastWrite().error == ErrorCode::None);
+        bool existed = true;
+        static_cast<void>(ReadText(folder.allocator, projectConfig.View(), "Game.json5", existed));
+        CHECK(!existed);
+    }
+
+    REQUIRE(WriteText(folder.allocator, projectConfig.View(), "Game.json5",
+                      "{\n"
+                      "  ProbeRules: {\n"
+                      "    // tuned for the probe\n"
+                      "    maxPlayers: 6,\n"
+                      "  },\n"
+                      "}\n"));
+    SessionScene scene(folder.Options());
+    REQUIRE(config::LoadConfigFiles(*scene.fixture.config, platform::PhysicalFileSystem()));
+    REQUIRE(scene.fixture.config->Sync());
+    REQUIRE(scene.session.Start());
+    REQUIRE(scene.session.Open(RulesType()));
+    REQUIRE(scene.session.ResetSection(RulesType()));
+    CHECK(scene.Rules().maxPlayers == 4);
+    bool existed = false;
+    const String text = ReadText(folder.allocator, projectConfig.View(), "Game.json5", existed);
+    CHECK(existed);
+    CHECK(text.View() == "{\n"
+                         "  ProbeRules: {\n"
+                         "    // tuned for the probe\n"
+                         "  },\n"
+                         "}\n");
+}
+
+// 다시 읽기 대기 중 확정한 편집은 버리고(31.4 세부 10), 다른 절의 대리 값도 다시 읽어 버린 값이
+// 다음 편집에 섞여 쓰이지 않는다.
+TEST(SettingsSession_DiscardedEditDoesNotLeak) {
+    SessionFolder folder("discard");
+    SessionScene scene(folder.Options());
+    REQUIRE(scene.session.Start());
+    auto editor = scene.session.Open(EditorType());
+    auto rules = scene.session.Open(RulesType());
+    REQUIRE(editor && rules);
+    const MemberPath players(GeneratedType<SettingsProbeRules>::Schema(), "maxPlayers");
+    const ObjectHandle targets[] = {rules.Value()};
+    auto begun = scene.session.Commands().BeginInteractive(scene.Header(), targets, players.View());
+    REQUIRE(begun.IsSuccess());
+    const CommandHeader drag = scene.Header(begun.transactionId);
+    REQUIRE(scene.session.Commands()
+                .UpdateInteractive(drag, Int32Value(scene.fixture.allocator, 9))
+                .IsSuccess());
+
+    // 끌기 중 다른 절(Editor)의 바깥 변경 — 끌기가 열려 있어 다시 읽기는 미뤄진다.
+    REQUIRE(scene.fixture.config->AddLayerText(config::ConfigLayer::User, "external", "Editor",
+                                               "<external>",
+                                               R"({"SettingsProbe": {"snapScale": 2.5}})"));
+    REQUIRE(scene.fixture.config->Sync());
+    CHECK(scene.session.HasPending());
+    REQUIRE(scene.session.Commands()
+                .CommitInteractive(drag, Int32Value(scene.fixture.allocator, 9))
+                .IsSuccess());
+    CHECK(scene.Rules().maxPlayers == 4);
+    CHECK(scene.session.LastWrite().writes == 0);
+
+    scene.session.Flush();
+    CHECK(!scene.session.HasPending());
+    scene.WithProxy<SettingsProbeRules>(RulesType(), [](const SettingsProbeRules& value) noexcept {
+        CHECK(value.maxPlayers == 4);
+    });
+
+    // 같은 절의 다른 필드를 쓰면 그 필드만 파일에 간다.
+    const MemberPath hardcore(GeneratedType<SettingsProbeRules>::Schema(), "hardcore");
+    REQUIRE(
+        scene.Set(rules.Value(), hardcore, BoolValue(scene.fixture.allocator, true)).IsSuccess());
+    CHECK(scene.Rules().hardcore);
+    CHECK(scene.Rules().maxPlayers == 4);
+    StringBuilder<> projectConfig(folder.allocator);
+    REQUIRE(projectConfig.TryAppendFormat("{}/Config", folder.project.View()));
+    bool existed = false;
+    const String text = ReadText(folder.allocator, projectConfig.View(), "Game.json5", existed);
+    CHECK(existed);
+    CHECK(!text.View().Contains("maxPlayers"));
+}
+
+// 자기 쓰기의 Sync에 함께 든 같은 절의 바깥 변경은 그 절을 다시 읽기 대기에 둔다(31.4 세부 10).
+TEST(SettingsSession_SelfWriteNoticesOutsideChange) {
+    SessionFolder folder("selfwrite");
+    SessionScene scene(folder.Options());
+    REQUIRE(scene.session.Start());
+    auto rules = scene.session.Open(RulesType());
+    REQUIRE(rules);
+    // Sync하지 않은 바깥 입력 — 다음 쓰기의 Sync가 함께 반영한다.
+    REQUIRE(scene.fixture.config->AddLayerText(config::ConfigLayer::Session, "outside", "Game",
+                                               "<outside>",
+                                               R"({"ProbeRules": {"title": "Outside"}})"));
+    const MemberPath players(GeneratedType<SettingsProbeRules>::Schema(), "maxPlayers");
+    REQUIRE(scene.Set(rules.Value(), players, Int32Value(scene.fixture.allocator, 8)).IsSuccess());
+    CHECK(scene.Rules().maxPlayers == 8);
+    CHECK(scene.Rules().title.View() == "Outside");
+    CHECK(scene.session.HasPending());
+    scene.session.Flush();
+    scene.WithProxy<SettingsProbeRules>(RulesType(), [](const SettingsProbeRules& value) noexcept {
+        CHECK(value.title.View() == "Outside");
+        CHECK(value.maxPlayers == 8);
+    });
+}
+
 TEST(SettingsSession_ShadowedWriteIsCounted) {
     SessionFolder folder("shadow");
     SessionScene scene(folder.Options());
@@ -486,7 +601,8 @@ TEST(SettingsSession_NoticesShadowAndRestart) {
     REQUIRE(scene.fixture.config->Sync());
     REQUIRE(scene.fixture.config->CompleteStartup());
     REQUIRE(scene.session.Start());
-    SettingsNotices notices(scene.fixture.allocator, scene.session, nullptr, nullptr);
+    SettingsRestartNotice restart(scene.fixture.allocator);
+    SettingsNotices notices(scene.fixture.allocator, scene.session, nullptr, restart);
     auto opened = scene.session.Open(EditorType());
     REQUIRE(opened);
 

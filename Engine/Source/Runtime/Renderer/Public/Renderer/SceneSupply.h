@@ -128,4 +128,37 @@ ROCKS_RENDERER_API Vec4d SceneGBufferLookupValue(uint32 sceneTextureId,
 ROCKS_RENDERER_API Vec4d SceneTextureLookupValue(uint32 sceneTextureId,
                                                  const SceneTextureLookupInputs& inputs) noexcept;
 
+// DBuffer A·B·C 저장 byte다(Forward+ DBuffer — A는 RGBA8UnormSrgb라 rgb가 sRGB 인코딩, B·C는
+// RGBA8Unorm, r·g·b·a 순).
+struct SceneDBufferTexels {
+    uint8 a[4] = {};
+    uint8 b[4] = {};
+    uint8 c[4] = {};
+};
+
+// DBuffer B의 법선 0 저장 값이다(UE 128/255 — clear 값).
+inline constexpr double SceneDBufferNormalZero = 128.0 / 255.0;
+
+// DBuffer A·B·C의 point 표본 값이다(GPU Load가 내는 float — A는 sRGB 해독한 선형 rgb와 alpha ÷
+// 255, B·C는 ÷ 255). 기본값은 clear 값(decal이 없는 texel)이다.
+struct SceneDBufferSample {
+    Vec4d a = Vec4d(0.0, 0.0, 0.0, 1.0);
+    Vec4d b = Vec4d(SceneDBufferNormalZero, SceneDBufferNormalZero, SceneDBufferNormalZero, 1.0);
+    Vec4d c = Vec4d(0.0, 0.0, 0.0, 1.0);
+};
+
+// DBuffer byte 셋을 GPU Load 값으로 바꾼다(self-test가 DBuffer readback에서 부른다).
+// 예: texels.b = {128, 255, 0, 255} → b = (128/255, 1, 0, 1).
+ROCKS_RENDERER_API SceneDBufferSample
+SceneDBufferSampleOf(const SceneDBufferTexels& texels) noexcept;
+
+// 머티리얼 DBuffer 조회 값이다(28.7.2절 RS5f2b — UE MaterialExpressionDBufferTextureLookup과
+// DecodeDBufferData): decal을 받지 않으면 (0, 0, 0, 1), 색인 0 = (A.rgb, A.a), 1 = (B.rgb × 2 −
+// 256/255, B.a), 2 = (C.b, C.r, C.g, C.a)(roughness·metallic·specular·opacity), 그 밖은 (0, 0, 0,
+// 1)이다. clear 값(기본 SceneDBufferSample)은 세 색인 모두 (0, 0, 0, 1)이다.
+// 예: b = (1, 128/255, 0, 0.5) → 색인 1 = (254/255, 0, −256/255, 0.5).
+ROCKS_RENDERER_API Vec4d SceneDBufferLookupValue(uint32 dbufferIndex,
+                                                 const SceneDBufferSample& sample,
+                                                 bool receivesDecals) noexcept;
+
 } // namespace rocks::render

@@ -160,13 +160,7 @@ void ShellProgress::Notify(const ProgressFailureNotice& failure) noexcept {
     (void)notifications_.AddShowLogLink(info);
     auto added = notifications_.Add(Move(info));
     if (!added) {
-        // 목록이 없을 때(NotReady)는 Add가 Warning을 남겼다.
-        if (added.Error() != ErrorCode::NotReady) {
-            Log::Warning(LogEditorFramework,
-                         "A task failure notification could not be shown ({Error})",
-                         ErrorCodeName(added.Error()));
-        }
-
+        // 원인은 Add가 Warning으로 남겼다(STD93).
         return;
     }
 

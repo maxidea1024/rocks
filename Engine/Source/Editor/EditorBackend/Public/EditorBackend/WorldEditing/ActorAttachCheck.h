@@ -25,6 +25,9 @@ enum class ActorAttachCheck : uint8 {
     NoRootComponent,
     // child가 이미 parent에 붙어 있다("Already attached").
     AlreadyAttached,
+    // child 루트가 Static이고 parent 루트는 Static이 아니다(UE CanParentActors "Cannot attach
+    // actor with Static mobility" — 런타임 SceneComponent::AttachTo도 거부한다).
+    MobilityMismatch,
     // 떼기: child가 붙어 있지 않다.
     NotAttached
 };

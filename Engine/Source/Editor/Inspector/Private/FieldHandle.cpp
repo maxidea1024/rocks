@@ -219,6 +219,12 @@ Result<CommandResult> FieldHandle::SetRotationAxis(InspectorRotationAxis axis,
     return source_ != nullptr ? source_->SetRotationAxis(key_, axis, degrees) : NoSource();
 }
 
+Result<void>
+FieldHandle::ReadRotationAxes(Optional<double> (&out)[InspectorRotationAxisCount]) const noexcept {
+    return source_ != nullptr ? source_->ReadRotationAxes(key_, out)
+                              : Result<void>::Failure(ErrorCode::NotFound);
+}
+
 Result<CommandResult> FieldHandle::BeginRotationDrag() const noexcept {
     return source_ != nullptr ? source_->BeginRotationDrag(key_) : NoSource();
 }

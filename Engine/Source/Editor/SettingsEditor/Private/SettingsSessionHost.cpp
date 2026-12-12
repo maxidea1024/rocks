@@ -9,7 +9,7 @@ namespace rocks::editor {
 
 SettingsSessionHost::SettingsSessionHost(Allocator& allocator, const SettingsSections& overrides,
                                          platform::FileSystem& files) noexcept
-    : allocator_(allocator), overrides_(overrides), files_(files) {
+    : allocator_(allocator), overrides_(overrides), files_(files), restart_(allocator) {
 }
 
 SettingsSessionHost::~SettingsSessionHost() noexcept {
@@ -52,7 +52,7 @@ Result<SettingsSession*> SettingsSessionHost::Acquire(config::ConfigContext* set
         }
 
         auto notices = UniquePtr<SettingsNotices>::TryMake(allocator_, allocator_, *session_,
-                                                           notifications_, extensions_);
+                                                           notifications_, restart_);
         if (!notices) {
             return Result<void>::Failure(notices.Error());
         }

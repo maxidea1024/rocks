@@ -36,7 +36,7 @@ constexpr uint64 MoreKeyTag = 0x4d4f5245ull;
 constexpr StringView MorePersistName = "more";
 constexpr StringView MoreElementsSuffix = " more elements";
 
-StringView ViewOf(Span<const char> text) noexcept {
+StringView BuilderTextView(Span<const char> text) noexcept {
     return StringView(text.Data(), text.Size());
 }
 
@@ -396,7 +396,7 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
     const TypeSchema& schema = base.Schema();
     typeMeta_ = schema.editor;
     typeHash_ = Hash<Guid>{}(base.Id());
-    typeTool_ = ViewOf(schema.toolName.Size() != 0 ? schema.toolName : schema.name);
+    typeTool_ = BuilderTextView(schema.toolName.Size() != 0 ? schema.toolName : schema.name);
 
     Array<uint32> order(allocator_);
     if (auto ordered = ClassOrder(base, order); !ordered) {
@@ -412,7 +412,8 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
             continue;
         }
 
-        if (layout_ != nullptr && layout_->IsFieldHidden(ViewOf(EffectiveToolName(field)))) {
+        if (layout_ != nullptr &&
+            layout_->IsFieldHidden(BuilderTextView(EffectiveToolName(field)))) {
             continue;
         }
 
@@ -442,7 +443,7 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
     };
 
     if (typeMeta_ != nullptr) {
-        const StringView list = ViewOf(typeMeta_->prioritizeCategories);
+        const StringView list = BuilderTextView(typeMeta_->prioritizeCategories);
         usize start = 0;
         while (start < list.ByteCount()) {
             usize end = start;
@@ -614,7 +615,7 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const Type
     }
 
     frame.steps[frame.depth] = PathStep{.fieldId = field.id};
-    frame.tools[frame.depth] = ViewOf(EffectiveToolName(field));
+    frame.tools[frame.depth] = BuilderTextView(EffectiveToolName(field));
     ++frame.depth;
     if (instanced) {
         // InstancedStruct(RocksStrata 31장 STD129 — 설정 화면 대리 객체): 모든 대상이 같은 형으로
@@ -799,7 +800,7 @@ Result<void> InspectorBuilder::AddSections(StringView top, uint32 category) noex
         Frame frame;
         frame.group = section.group;
         frame.steps[0] = PathStep{.fieldId = field.id};
-        frame.tools[0] = ViewOf(EffectiveToolName(field));
+        frame.tools[0] = BuilderTextView(EffectiveToolName(field));
         frame.depth = 1;
         frame.category = top;
         frame.displayOnly = field.editor->exposure == EditExposure::DisplayOnly;
@@ -836,7 +837,7 @@ Result<void> InspectorBuilder::AddSections(StringView top, uint32 category) noex
                 named = AssignJoined(node.persistId,
                                      {typeTool_, PersistSeparator, top, PersistSeparator,
                                       frame.tools[0], SectionMemberSeparator,
-                                      ViewOf(EffectiveToolName(member))});
+                                      BuilderTextView(EffectiveToolName(member))});
             }
 
             if (!named) {
@@ -921,7 +922,7 @@ Result<void> InspectorBuilder::AddField(const FieldSchema& field, const TypeSche
     const bool savedDisplayOnly = frame.displayOnly;
     const bool savedReadOnly = frame.flagReadOnly;
     frame.steps[frame.depth] = PathStep{.fieldId = field.id};
-    frame.tools[frame.depth] = ViewOf(EffectiveToolName(field));
+    frame.tools[frame.depth] = BuilderTextView(EffectiveToolName(field));
     ++frame.depth;
     frame.displayOnly = frame.displayOnly || meta.exposure == EditExposure::DisplayOnly;
     frame.flagReadOnly = frame.flagReadOnly || HasFlag(field.flags, FieldFlags::ReadOnly);
@@ -1004,7 +1005,7 @@ Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& fi
     node.field = &field;
     node.toggle = InlineToggleOf(field, owner, node.toggleWhenTrue);
     node.value = field.value;
-    node.internalName = ViewOf(EffectiveToolName(field));
+    node.internalName = BuilderTextView(EffectiveToolName(field));
     node.toolTip = FieldHelpText(field);
     node.advanced = topLevel && HasFlag(field.editor->flags, FieldEditFlags::Advanced);
     node.readOnly = frame.displayOnly || (frame.flagReadOnly && !frame.topSetter);

@@ -3639,6 +3639,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::MigrateChild::extra",
+      "id": "436deaf59676446191ea14df8887caaf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MigrateHidden::value",
+      "id": "a96184e78b1a46c2a01f0f38a2b6581a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MigrateNode::count",
+      "id": "4fb690205b2c4a06848f5cd15dc4a80f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::NameFields::group",
       "id": "b79ba73ac7f94acab70e73c134cfbe04",
       "aliases": [],
@@ -7570,6 +7591,27 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::MathTarget",
       "id": "209dfe8a3e9645bca40c8168145b608b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::MigrateChild",
+      "id": "1c46e350c3d44b029b131b768611462c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::MigrateHidden",
+      "id": "b0d979611ad243b28a14a19f123e2833",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::MigrateNode",
+      "id": "050927caf1e94fb9af5b643d19485ae7",
       "aliases": [],
       "retired": false
     },
