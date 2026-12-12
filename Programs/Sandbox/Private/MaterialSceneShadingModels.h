@@ -79,6 +79,18 @@ inline constexpr double EyeCubeIrisPlaneNormal[3] = {0.2, 0.1, 0.97};
 // ClearCoatNormalOutput(tangent 공간 — 정규화 전)이다. 큐브 순서는 EyeCube*(출력 둘 있음·없음)다.
 inline constexpr double EyeCubeIrisNormalTangent[3] = {0.3, -0.2, 0.93};
 
+// 장면 K(32.11절 RS9c — Hair, TestContent) 큐브 순서다: M_Hair·M_HairRough. 둘 다 base color
+// HairCubeBaseColor, Backlit HairCubeBacklit이고 normal 입력(hair tangent — tangent 공간, 정규화
+// 전)·Scatter·roughness가 다르다. Deferred view는 장면 G와 같다(Hair는 profile 모델이 아니다).
+inline constexpr rocks::uint32 HairCubeSmooth = 0;
+inline constexpr rocks::uint32 HairCubeRough = 1;
+inline constexpr rocks::uint32 HairCubeCount = 2;
+inline constexpr double HairCubeBaseColor[3] = {0.35, 0.22, 0.12};
+inline constexpr double HairCubeBacklit = 0.5;
+inline constexpr double HairCubeScatter[HairCubeCount] = {0.6, 0.2};
+inline constexpr double HairCubeRoughness[HairCubeCount] = {0.4, 0.8};
+inline constexpr double HairCubeTangent[HairCubeCount][3] = {{0.6, 0.0, 0.8}, {0.0, 0.6, 0.8}};
+
 // 장면 I(32.6.12절 RS9b1b4b — subsurface profile, TestContent) 큐브 순서다: profile A
 // (SP_SkinDefault — UE 기본값), profile B(SP_SkinCustom), profile 없음(기본 행 0), opacity 0.05인
 // profile A(문턱 이하 — DefaultLit), opacity 1 반투명 profile A(M_ProfileTranslucent — 32.6.17절
@@ -151,6 +163,8 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     SubsurfaceProfile = 2,
     // 장면 J(EyeCube* — 32.10절 RS9b5a).
     Eye = 3,
+    // 장면 K(HairCube* — 32.11절 RS9c).
+    Hair = 4,
 };
 
 // 큐브의 표면 값이다(원본 .rmaterial 상수 — 셰이더 ApplyShadingModelSurfaceRules 뒤와 같다).
@@ -427,6 +441,11 @@ bool ShadingModelCubeTranslucent(const ShadingModelSceneReadback& run, rocks::ui
 // 장면 이름이다("scene G"·"scene H"·"scene I").
 const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept;
 
+// 픽셀의 셰이딩 법선이다: 장면 K(Hair)는 머티리얼 normal 입력(hair tangent — tangent 공간 상수)을
+// 면 기저로 옮긴 값, 다른 장면은 면 법선이다.
+rocks::Vec3d ShadingModelPixelNormal(const ShadingModelSceneReadback& run,
+                                     const ShadingModelPixel& pixel) noexcept;
+
 using ShadingModelSceneCheck = void (*)(bool condition, const char* what) noexcept;
 
 // CPU 참조 golden(32.3절 — UE ShadingModels.ush 식을 독립으로 옮겨 계산한 값)을 확인한다.
@@ -447,6 +466,12 @@ void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadbac
 // 그림자 프레임(Eye SSS 그림자 density 1)에서 두 경로가 같고 그림자가 Eye 확산을 줄인다.
 void CheckEyeScene(const char* label, const ShadingModelSceneReadback& run,
                    ShadingModelSceneCheck check) noexcept;
+
+// 장면 K(32.11절 RS9c — Hair)를 대조한다: GBuffer D(xy = oct(hair tangent), z = Backlit, w = 0)가
+// CPU 인코딩과 ±1, 직접광 두 경로가 CPU HairShading 참조와, 경로 사이가 같고, 그림자 프레임(SSS
+// 그림자 density 1)에서 두 경로가 같고 그림자가 Hair 확산을 줄인다.
+void CheckHairScene(const char* label, const ShadingModelSceneReadback& run,
+                    ShadingModelSceneCheck check) noexcept;
 
 // 장면 I(32.6.12절 RS9b1b4b) 직접광 프레임과 atlas를 대조한다: GBuffer D(r = 렌더러 표의 행/255 —
 // profile 없음은 행 0, a = opacity)가 CPU EncodeGBuffer(ApplyShadingModelSurfaceRules(...))와 bit,

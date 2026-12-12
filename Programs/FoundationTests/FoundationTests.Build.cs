@@ -140,7 +140,7 @@ public abstract class TestsModule : ModuleRules
     {
         // The blackboard asset tests (Docs/Design/AiRuntime section 2.11) save and load blackboard packages with the asset test scene support,
         // hold the fixture struct ComboPoint in Struct keys and bind the world's ComponentAssetLoader to their AssetManager.
-        ["Ai"] = ["AssetTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization"],
+        ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization"],
         ["Animation"] = ["AssetTestFixtures", "ContentHashing"],
         ["AnimationTools"] = ["AssetTestFixtures"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).
@@ -431,7 +431,8 @@ public abstract class TestsModule : ModuleRules
         // test types that derive from World types), the asset fixture (AssetTestFixtures: test asset classes that derive from AssetRuntime's Asset) and the
         // shader parameter fixture (ShaderParameterTestFixtures: generated shader parameter structs, Docs/Design/ShaderSystem section 16.2) and the
         // input actions fixture (InputActionsTestFixtures: reflected handlers for the function binding tests, Docs/Design/InputActions section 5.1) and the
-        // curve assets fixture (CurveAssetsTestFixtures: an asset holding the curve sources, Docs/Design/CurveAssets section 3.1).
+        // curve assets fixture (CurveAssetsTestFixtures: an asset holding the curve sources, Docs/Design/CurveAssets section 3.1) and the AI fixture
+        // (AiTestFixtures: behavior tree test nodes, Docs/Design/AiRuntime section 3.9).
         string[] fixtures = Layer switch
         {
             TestLayer.Core => [],
@@ -440,7 +441,7 @@ public abstract class TestsModule : ModuleRules
             // packages for the asset editing tests (section 19.10).
             TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures"],
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
-                "InputActionsTestFixtures", "CurveAssetsTestFixtures"]
+                "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures"]
         };
         return new()
         {
