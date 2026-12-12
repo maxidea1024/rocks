@@ -146,6 +146,9 @@ enum class TestMaterial : uint8 {
     // 투과 법선 배율 0.9 profile T(SP_Transmission — RS9b2c3a 32.7.7절, 장면 I 두께 계단 판 B만
     // 쓴다).
     ProfileTransmission,
+    // Eye 둘(RS9b5a 32.10절 — 장면 J만 쓴다): TangentOutput 출력(IrisPlaneNormal), 출력 없음.
+    Eye,
+    EyeNoTangent,
     // ClearCoat 아래 법선 둘(RS9a2 32.4절 — Programs/Sandbox/TestContentClearCoatNormal 쿠킹에만
     // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
     ClearCoatBottomNormal,
@@ -226,6 +229,8 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_ProfileBelowThreshold",
                                          "/Game/Materials/M_ProfileTranslucent",
                                          "/Game/Materials/M_ProfileTransmission",
+                                         "/Game/Materials/M_Eye",
+                                         "/Game/Materials/M_EyeNoTangent",
                                          "/Game/Materials/M_ClearCoatBottomNormal",
                                          "/Game/Materials/M_ClearCoatNoBottomNormal",
                                          "/Game/Materials/M_NoiseLut",
@@ -261,12 +266,12 @@ constexpr float ConstantEmissive[][3] = {
     {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {1.6f, 0.4f, 1.2f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f}, {0.2f, 0.4f, 0.6f},
-    {0.1f, 0.6f, 0.3f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
+    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f}, {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1304,9 +1309,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 53, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 55, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -4984,6 +4991,11 @@ const SceneInstance ClearCoatNormalCubes[ClearCoatNormalCubeCount] = {
      ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
     {Shape::Cube, TestMaterial::ClearCoatNoBottomNormal,
      ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
+// 장면 J 큐브다(32.10절 RS9b5a — 순서는 EyeCube*): 장면 G ClearCoat·Subsurface 큐브 자리·회전.
+const SceneInstance EyeCubes[EyeCubeCount] = {
+    {Shape::Cube, TestMaterial::Eye, ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
+    {Shape::Cube, TestMaterial::EyeNoTangent,
+     ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
 // 장면 I 큐브다(32.6.12절 RS9b1b4b — 순서는 SubsurfaceProfileCube*): 장면 G D 모델 넷의 자리·회전.
 // 단 B 큐브(SP_SkinCustom)는 -X 면 법선이 카메라와 point 광원의 half vector가 되게 돌려(32.6.13절
 // RS9b2a) 그 면에 반사 하이라이트가 생긴다 — 이중 lobe와 단일 lobe의 차가 보이는 자리다.
@@ -5561,6 +5573,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         views[SubsurfaceScatterOffView].id =
             render::ViewId{SlotHandle{SubsurfaceScatterOffView, 1}};
         views[SubsurfaceScatterOffView].subsurfaceEnable = false;
+    }
+
+    // 장면 J(32.10절 RS9b5a)는 Deferred view의 산란을 끈다(Eye 픽셀이 실제 base color로 조명된다).
+    if (out.kind == ShadingModelSceneKind::Eye) {
+        views[ShadingModelDeferredView].subsurfaceEnable = false;
     }
 
     const render::RenderSceneId sceneId{5, 5, 0};
@@ -9305,6 +9322,11 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                     shaded.customData1 = stored.customData1;
                     gbufferAo = stored.ambientOcclusion;
                     storedModel = stored.shadingModel;
+                    // Eye는 B r이 IrisDistance라 조명 metallic은 0이다(UE 해독 규칙 — 32.10절
+                    // RS9b5a).
+                    if (storedModel == static_cast<uint32>(ShadingModel::Eye)) {
+                        shaded.metallic = 0.0;
+                    }
                 }
 
                 // 장면 I 산란 켬 Deferred view(32.6.13절 RS9b2b): 같은 GBuffer 표면으로 profile
@@ -9463,6 +9485,15 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                   path == 0 ? "scene I Forward+ sky lighting matches the DefaultLit CPU reference"
                             : "scene I Deferred view without scattering matches the DefaultLit "
                               "sky CPU reference");
+            continue;
+        }
+
+        if (run.kind == ShadingModelSceneKind::Eye) {
+            Check(covered, "scene J indirect frame compares both Eye cubes");
+            Check(mismatches[path] == 0,
+                  path == 0 ? "scene J Forward+ sky lighting matches the CPU Eye surface"
+                            : "scene J Deferred sky lighting matches the CPU with the decoded Eye "
+                              "surface (metallic 0)");
             continue;
         }
 
@@ -10066,6 +10097,20 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckSubsurfaceTiles(name, profileRun, allocator, &Check);
                 CheckSubsurfaceSeparable(name, profileRun, allocator, &Check);
                 CheckSubsurfaceBurley(name, profileRun, allocator, &Check);
+            }
+
+            // 장면 J(Eye — TangentOutput 출력 큐브와 출력 없는 큐브, 그림자 프레임)를 그려 대조한다
+            // (32.10절 RS9b5a).
+            if (meshes && testContent) {
+                ShadingModelSceneReadback eyeRun(allocator);
+                eyeRun.kind = ShadingModelSceneKind::Eye;
+                RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube,
+                                     Span<const SceneInstance>(EyeCubes, EyeCubeCount), false, true,
+                                     removals, eyeRun);
+                CheckEyeScene(name, eyeRun, &Check);
+                CheckShadingModelIndirect(name, eyeRun, allocator);
             }
 
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절

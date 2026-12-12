@@ -4893,7 +4893,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // SubsurfaceProfile 재합성(32.6.13절 RS9b2b — UE AddSubsurfacePass의 Bypass): 산란 켬
             // view의 mask에 profile 모델이 있으면 조명 pass 바로 뒤(sky atmosphere·height fog
             // 앞)다. 셰이더가 없으면 base color 1 조명이 그대로 남으므로 Error 한 번이다.
-            const uint32 profileModel = 1u << static_cast<uint32>(ShadingModel::SubsurfaceProfile);
+            // profile 모델은 SubsurfaceProfile·Eye다(UE SHADINGMODEL_SUBSURFACE_PROFILE_MASK
+            // — 32.10절 RS9b5a).
+            const uint32 profileModel =
+                (1u << static_cast<uint32>(ShadingModel::SubsurfaceProfile)) |
+                (1u << static_cast<uint32>(ShadingModel::Eye));
             if (view.view.subsurfaceScattering && (output.shadingModelMask & profileModel) != 0) {
                 // 재합성이 읽는 산란 결과(32.8.5절 RS9b3c)다. 분리형이 돌지 않으면 비어 있고
                 // 재합성은 Bypass다.

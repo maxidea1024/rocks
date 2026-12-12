@@ -33,6 +33,10 @@ constexpr double ClearCoatEta = 1.0 / 1.5;
 constexpr double ClearCoatMinRefractedCosine = 0.001;
 constexpr double ClearCoatMinTransmittanceColor = 0.0001;
 constexpr double InverseGgxAmplitude = 4.0;
+// UE EyeBxDF caustic 지수 상한·기저·배율이다(셰이더 EyeCaustic*와 같다 — 32.10절 RS9b5a).
+constexpr double EyeCausticMaxPower = 12.0;
+constexpr double EyeCausticBase = 0.8;
+constexpr double EyeCausticScale = 0.2;
 constexpr double HsvBranchlessEpsilon = 1.0e-10;
 // 이중 반사 해독 상수다(Shared/SubsurfaceProfileLayout.h SubsurfaceDualSpecular*·
 // SubsurfaceMaxDualSpecularRoughness — UE GetSubsurfaceProfileDualSpecular).
@@ -245,9 +249,18 @@ Shading MakeShading(const ReferenceSurface& surface) noexcept {
     shading.diffuseColor = surface.baseColor * (1.0 - shading.metallic);
     shading.f0 = Vec3d(dielectric, dielectric, dielectric) * (1.0 - shading.metallic) +
                  surface.baseColor * shading.metallic;
-    // 산란 켬 Deferred view의 profile 픽셀은 F0 뒤 base color 1이다(32.6.13절 RS9b2b).
+    // Eye는 조명 metallic 0이다(32.10절 RS9b5a — UE 해독 규칙).
+    if (surface.shadingModel == ShadingModel::Eye) {
+        shading.metallic = 0.0;
+        shading.diffuseColor = surface.baseColor;
+        shading.f0 = Vec3d(dielectric, dielectric, dielectric);
+    }
+
+    // 산란 켬 Deferred view의 profile 픽셀(SubsurfaceProfile·Eye)은 F0 뒤 base color
+    // 1이다(32.6.13절 RS9b2b).
     if (surface.subsurfaceScatterAlbedo &&
-        surface.shadingModel == ShadingModel::SubsurfaceProfile) {
+        (surface.shadingModel == ShadingModel::SubsurfaceProfile ||
+         surface.shadingModel == ShadingModel::Eye)) {
         shading.diffuseColor = Vec3d(1.0, 1.0, 1.0) * (1.0 - shading.metallic);
     }
 
@@ -577,6 +590,40 @@ Vec3d ReferenceHsvToRgb(const Vec3d& hsv) noexcept {
     return Vec3d(channel(0.0), channel(4.0), channel(2.0));
 }
 
+// 셰이더 ForwardEyeBxDF(UE EyeBxDF — IRIS_NORMAL 0, 32.10절 RS9b5a)의 CPU 짝이다.
+Terms EyeTerms(const ReferenceSurface& surface, const Shading& shading, const Vec3d& N,
+               const Vec3d& V, const AreaLight& area) noexcept {
+    Terms terms;
+    const double irisMask = surface.customData0;
+    const double irisDistance = surface.customData1;
+    const Vec3d irisNormal = ReferenceOctahedralDecode(surface.irisPlaneNormalCode);
+    const Vec3d causticNormal =
+        Lerp(irisNormal, N * -1.0, irisMask * irisDistance).NormalizedOr(Vec3d(0.0, 0.0, 0.0));
+    Context context = InitContext(N, V, area.specularL);
+    SphereMaxNoH(context, area.sinAlpha, false);
+    context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
+    const double f0 = Saturate(surface.specular) * DielectricSpecularScale;
+    const double fc = Pow5(1.0 - context.VoH);
+    const double fresnel = fc + (1.0 - fc) * f0;
+    double a2 = Pow2(Pow2(shading.roughness));
+    const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft);
+    const double visibility = VisibilitySmithJointApprox(a2, context.NoV, area.NoL);
+    const double distribution = DistributionGgx(a2, context.NoH) * energy;
+    const double specular = area.falloff * area.NoL * distribution * visibility * fresnel;
+    terms.specular = Vec3d(specular, specular, specular);
+    const double irisNoL = Saturate(Dot(irisNormal, area.specularL));
+    const double power = Lerp(EyeCausticMaxPower, 1.0, irisNoL);
+    const double caustic =
+        EyeCausticBase +
+        EyeCausticScale * (power + 1.0) *
+            platform::PlatformMath::Pow(Saturate(Dot(causticNormal, area.specularL)), power);
+    const double iris = irisNoL * caustic;
+    const double sclera = area.NoL;
+    terms.transmission =
+        shading.diffuseColor * (area.falloff * Lerp(sclera, iris, irisMask) * (1.0 - fresnel) / Pi);
+    return terms;
+}
+
 ReferenceSurface ApplyReferenceSurfaceRules(const ReferenceSurface& source) noexcept {
     ReferenceSurface surface = source;
     if (surface.shadingModel == ShadingModel::ClearCoat) {
@@ -585,6 +632,9 @@ ReferenceSurface ApplyReferenceSurfaceRules(const ReferenceSurface& source) noex
         surface.roughness = math::Clamp(surface.roughness, 0.0, ClearCoatMaxBottomRoughness);
     } else if (surface.shadingModel == ShadingModel::Cloth) {
         surface.customData0 = Saturate(surface.customData0);
+    } else if (surface.shadingModel == ShadingModel::Eye) {
+        surface.customData0 = Saturate(surface.customData0);
+        surface.customData1 = Saturate(surface.customData1);
     }
 
     if (render::ShadingModelUsesGBufferD(static_cast<uint32>(surface.shadingModel))) {
@@ -662,6 +712,9 @@ ReferenceLightSplit ReferenceLightContributionSplit(
     case ShadingModel::Cloth:
         terms = ClothTerms(surface, shading, normal, toCamera, area);
         break;
+    case ShadingModel::Eye:
+        terms = EyeTerms(surface, shading, normal, toCamera, area);
+        break;
     case ShadingModel::SubsurfaceProfile: {
         // 투과 광원(그림자 광원만 — 칸 5 표지)이다(32.6.19절, point는 32.7절).
         const bool transmissionActive =
@@ -692,6 +745,34 @@ Vec3d ReferenceLightContribution(const ReferenceSurface& surface, const Vec3d& p
     const ReferenceLightSplit split =
         ReferenceLightContributionSplit(surface, position, normal, toCamera, light, shadow, inputs);
     return split.diffuse + split.specular;
+}
+
+Vec2d ReferenceOctahedralCode(const Vec3d& unit) noexcept {
+    const double sum = math::Abs(unit.x) + math::Abs(unit.y) + math::Abs(unit.z);
+    double x = unit.x / sum;
+    double y = unit.y / sum;
+    if (unit.z < 0.0) {
+        const double wrappedX = (1.0 - math::Abs(y)) * (x >= 0.0 ? 1.0 : -1.0);
+        const double wrappedY = (1.0 - math::Abs(x)) * (y >= 0.0 ? 1.0 : -1.0);
+        x = wrappedX;
+        y = wrappedY;
+    }
+
+    return Vec2d(x * 0.5 + 0.5, y * 0.5 + 0.5);
+}
+
+Vec3d ReferenceOctahedralDecode(const Vec2d& code) noexcept {
+    const double ex = code.x * 2.0 - 1.0;
+    const double ey = code.y * 2.0 - 1.0;
+    Vec3d n(ex, ey, 1.0 - math::Abs(ex) - math::Abs(ey));
+    if (n.z < 0.0) {
+        const double wrappedX = (1.0 - math::Abs(ey)) * (ex >= 0.0 ? 1.0 : -1.0);
+        const double wrappedY = (1.0 - math::Abs(ex)) * (ey >= 0.0 ? 1.0 : -1.0);
+        n.x = wrappedX;
+        n.y = wrappedY;
+    }
+
+    return n.NormalizedOr(Vec3d(0.0, 0.0, 0.0));
 }
 
 double ReferenceLuminance(const Vec3d& linearRgb) noexcept {
