@@ -1,0 +1,6 @@
+class Mover : ScriptableComponent {
+}
+
+fn Make(k: Class<Mover>) {
+    _ = k.Create();
+}

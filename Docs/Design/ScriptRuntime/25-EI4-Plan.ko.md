@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -565,3 +565,24 @@
   3. Awake fault — `Error.SpawnFailed`이고 fault는 생성된 component의 것 하나다.
   4. 서술자가 다른 선언 — 링크가 거부한다.
   5. 컴파일러 conformance — `k.Create()`는 S0326이다.
+
+### 29.26 EI4b5 구현(개정 213)
+
+- **`Class<T>.Create()` 제거(b5-D1):** 컴파일러 prelude의 `Class.Create`와 VM library 미구현 목록의 `Class.Create`를 뺐다. conformance `Types/ClassCreate`로 확인한다. `k.Create()`는 S0326이고 위치는 멤버 접근 식(5:9)이다.
+- **ScriptWorld:**
+  - 공개 상수 `ScriptWorldAddComponentFunctionId{0x53574143, 0x4144444301}`(`ScriptSession.h`)를 더했다.
+  - `detail::InstallSpawnSupport`가 `World.SpawnActor` 다음에 `Actor.AddComponent`를 정의한다(owner `Actor`).
+  - bind: 타입 인자는 `InvalidArgument`다. 서술자가 `x,zs1>R<x>`가 아니면 `TypeMismatch`이고 사유를 남긴다.
+  - call(29.25절 b5-D4):
+    - 창은 Ref 0 수신자, Scalar 0 클래스 번호다. 결과는 Buf Result다.
+    - 계약 위반 fault(`ContractViolation`): `ClassOfSlots` 실패나 null 클래스, 묶인 World·runtime이 없음, 범위 닫기 실패.
+    - spawn 범위 상한은 `BudgetExceeded` fault다.
+    - `World::AddComponent(actor, type)` 실패(죽은 수신자는 null handle이라 `StaleHandle`)나 ToVm 실패는 Warning(함수·클래스·오류)과 `Error.SpawnFailed`다.
+    - 성공은 그 component다.
+  - 실패 Warning과 결과 쓰기는 `World.SpawnActor`와 같은 helper를 쓴다(함수 이름을 인자로 받는다).
+- **시험(`ScriptWorldAddComponentTests.cpp` — Holder의 `Kind: Class<Component>?`를 C++이 쓰고 Start가 `AddComponent(chosen)`):**
+  - `ScriptWorldAddComponent_ScriptClassRunsNested`: Counter의 Awake·Enable이 반환 전에 돈다(Seen 11). owner는 Holder다.
+  - `ScriptWorldAddComponent_EngineClassOwnedByReceiver`: `SceneComponent`가 Holder 소유로 생긴다.
+  - `ScriptWorldAddComponent_AwakeFaultIsSpawnFailed`: Failed 1, Made null, fault 1, Warning이 남는다.
+  - `ScriptWorldAddComponent_DeclarationShapeChecked`: 다른 모양 선언은 World 초기화(링크)가 실패하고 사유를 남긴다.
+- **확인:** ScriptWorldAddComponent 4, Script 292, Sparks 411(conformance 저장소 corpus 포함) — 모두 통과. EI4b가 끝났다.

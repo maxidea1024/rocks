@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 213(2026-12-12): EI4b5 구현(25장 29.26절 — `Class.Create` prelude·VM 목록 제거, conformance `Types/ClassCreate`, ScriptWorld 내장 `Actor.AddComponent(type)`(`ScriptWorldAddComponentFunctionId`), 시험 `ScriptWorldAddComponent_*`) — EI4b 끝.
 - 개정 212(2026-12-12): EI4b5 상세(25장 29.25절 — `Class<T>.Create()` 제거(소유자 없이 만들 T가 없다), 실행 중 component 추가 `actor.AddComponent(type: Class<Component>): Result<Component>`, ScriptWorld 내장 host 정의 함수).
 - 개정 211(2026-12-12): EI4b4 구현(25장 29.24절 — ScriptWorld 내장 `World.SpawnActor(type, at)`(`ScriptWorldSpawnActorFunctionId`, `InstallSpawnSupport`), 시험 `ScriptWorldSpawnActor_*`).
 - 개정 210(2026-12-12): EI4b4 상세(25장 29.23절 — `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`, ScriptWorld 내장 host 정의 함수, 순서·결과, `Create`의 Actor 거부 방향).

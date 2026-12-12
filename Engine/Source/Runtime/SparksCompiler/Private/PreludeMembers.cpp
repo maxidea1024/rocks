@@ -196,7 +196,6 @@ constexpr PreludeMember Members[] = {
     {"CVars", "Changed", F::Event, ""},
     {"CVarRef", "Value", F::Property, "T"},
     {"Settings", "Get", F::Function, "<T>(): T"},
-    {"Class", "Create", F::Method, "(): T"},
 };
 
 } // namespace
