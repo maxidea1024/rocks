@@ -21,6 +21,7 @@
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/SubsurfaceRecombineGpu.h>
+#include <Renderer/SubsurfaceBurleyGpu.h>
 #include <Renderer/SubsurfaceSeparableGpu.h>
 #include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistortionGpu.h>
@@ -225,6 +226,13 @@ struct RendererSceneOutput {
     GraphTexture subsurfaceSetup{};
     GraphTexture subsurfaceSubpassOne{};
     GraphTexture subsurfaceSubpassTwo{};
+    // Burley AFIS 갈래 결과(32.9절 RS9b4 — 강제 분리형이 아닌 view만)다: Setup mip 수(강제 분리형은
+    // 1), 타일 종류 OR(R32Uint), profile id cache(R32Uint — cache 끔이면 1×1), 새 품질
+    // history(RGBA16Float)다.
+    uint32 subsurfaceSetupMipCount = 1;
+    GraphBuffer subsurfaceTileTypeFlags{};
+    GraphTexture subsurfaceProfileIds{};
+    GraphTexture subsurfaceQualityHistory{};
     // Forward+ view의 DBuffer A·B·C다(30.5절 RS7d3 — DBuffer decal이 없으면 비어 있다).
     GraphTexture dbufferA{};
     GraphTexture dbufferB{};
@@ -933,6 +941,12 @@ private:
     bool subsurfaceSeparableOpen_ = false;
     bool subsurfaceSeparableMissingReported_ = false;
     uint32 subsurfaceSeparableBindFailures_ = 0;
+    // 화면 공간 산란 Burley AFIS CS(32.9절 RS9b4 — Deferred와 같이 쿠킹)와 없음을 알렸는가(한 번),
+    // 묶기 실패 수다.
+    SubsurfaceBurleyShaders subsurfaceBurley_;
+    bool subsurfaceBurleyOpen_ = false;
+    bool subsurfaceBurleyMissingReported_ = false;
+    uint32 subsurfaceBurleyBindFailures_ = 0;
     // 화면 AO CS(30.4절 RS7c1 — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와 없음을 알렸는가(한
     // 번), 무작위 기저 텍스처 CPU 데이터(64×64 RG8 — 시작 때 한 번 만들고 프레임마다 올린다)다.
     AmbientOcclusionShaders ambientOcclusion_;

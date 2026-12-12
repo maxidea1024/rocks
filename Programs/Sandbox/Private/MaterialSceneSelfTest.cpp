@@ -5534,6 +5534,9 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         // 타일이 생긴다), 나머지 프레임은 기본(HalfRes·문턱 1)이다.
         const bool fullResTiles = profileScene && frame == ShadingModelDirectFrame;
         views[ShadingModelDeferredView].subsurfaceHalfRes = !fullResTiles;
+        // 분리형 대조(32.8.4절)는 FullRes에서도 강제 분리형이다(32.9.4절 — burley.quality 0). Burley
+        // AFIS 대조는 합성 self-test가 한다.
+        views[ShadingModelDeferredView].subsurfaceBurleyQuality = fullResTiles ? 0u : 1u;
         // 간접광 프레임(HalfRes 대조)은 CDF 분포 가운데 문턱이다(리뷰 반영).
         views[ShadingModelDeferredView].subsurfaceSubpixelThreshold =
             fullResTiles ? SubsurfaceTileTestThreshold

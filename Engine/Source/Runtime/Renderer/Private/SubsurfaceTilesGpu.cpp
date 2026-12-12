@@ -18,17 +18,23 @@ namespace {
 
 TraceScopeName SubsurfaceTileMarkPassName("Renderer.SubsurfaceTileMark");
 TraceScopeName SubsurfaceTileListPassName("Renderer.SubsurfaceTileList");
+TraceScopeName SubsurfaceTileTypeListPassName("Renderer.SubsurfaceTileTypeList");
 
 // CS 번호(SubsurfaceTileShaders 배열 순)다.
 constexpr uint32 MarkIndex = 0;
 constexpr uint32 ListIndex = 1;
-static_assert(ListIndex + 1 == SubsurfaceTileShaders::Count, "the list CS is the last tile CS");
+constexpr uint32 TypeListIndex = 2;
+static_assert(TypeListIndex + 1 == SubsurfaceTileShaders::Count,
+              "the type list CS is the last tile CS");
 constexpr shader::ShaderTypeName SubsurfaceTileTypes[SubsurfaceTileShaders::Count] = {
-    SubsurfaceTileMarkComputeType, SubsurfaceTileListComputeType};
-constexpr const char* SubsurfaceTileLabels[SubsurfaceTileShaders::Count] = {"mark", "list"};
+    SubsurfaceTileMarkComputeType, SubsurfaceTileListComputeType,
+    SubsurfaceTileTypeListComputeType};
+constexpr const char* SubsurfaceTileLabels[SubsurfaceTileShaders::Count] = {"mark", "list",
+                                                                            "type list"};
 
 // 자원 이름(SubsurfaceTileParameters 멤버 — HLSL 이름)이다.
 constexpr char TileFlagsInputName[] = "tileFlagsInput";
+constexpr char TileTypeFlagsInputName[] = "tileTypeFlagsInput";
 constexpr char TileFlagsName[] = "tileFlags";
 constexpr char TileListsName[] = "tileLists";
 constexpr char TileCountsName[] = "tileCounts";
@@ -39,7 +45,7 @@ graphics::PipelineBindingNames SubsurfaceTileBindingNames(uint32 index) noexcept
     if (index == MarkIndex) {
         names.writableBuffers[0] = TileFlagsName;
     } else {
-        names.bufferViews[0] = TileFlagsInputName;
+        names.bufferViews[0] = index == TypeListIndex ? TileTypeFlagsInputName : TileFlagsInputName;
         names.writableBuffers[0] = TileListsName;
         names.writableBuffers[1] = TileCountsName;
         names.writableBuffers[2] = TileDispatchName;
@@ -257,7 +263,8 @@ Result<SubsurfaceTileOutputs> AddSubsurfaceTilePasses(RenderGraph& graph, Pipeli
     parameters->tileCounts.view = countsWrite.Value();
     parameters->tileDispatch.view = dispatchWrite.Value();
 
-    for (uint32 index = 0; index < SubsurfaceTileShaders::Count; ++index) {
+    // 분류 pass는 mark·list 둘이다(종류 목록은 Burley 갈래가 setup 뒤에 넣는다).
+    for (uint32 index = 0; index <= ListIndex; ++index) {
         auto pipeline = SubsurfaceTilePipeline(cache, shaders, opened, index);
         if (!pipeline) {
             return Result<SubsurfaceTileOutputs>::Failure(pipeline.Error());
@@ -300,6 +307,63 @@ Result<SubsurfaceTileOutputs> AddSubsurfaceTilePasses(RenderGraph& graph, Pipeli
     }
 
     return Result<SubsurfaceTileOutputs>::Success(outputs);
+}
+
+Result<void> AddSubsurfaceTileTypeListPass(RenderGraph& graph, PipelineCache& cache,
+                                           ShaderSet& shaders, const SubsurfaceTileShaders& opened,
+                                           const SubsurfaceTileOutputs& tiles,
+                                           GraphBuffer typeFlags,
+                                           const SharedConstantBindings* bindings,
+                                           uint32* bindFailures) noexcept {
+    if (opened.entries[TypeListIndex] == NoShaderSetEntry || bindings == nullptr ||
+        bindFailures == nullptr || typeFlags.IsNull() || tiles.lists.IsNull() ||
+        tiles.counts.IsNull() || tiles.dispatch.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto typeRead = CreateUintView(graph, typeFlags, graphics::ViewAccess::Read);
+    auto listsWrite = CreateUintView(graph, tiles.lists, graphics::ViewAccess::ReadWrite);
+    auto countsWrite = CreateUintView(graph, tiles.counts, graphics::ViewAccess::ReadWrite);
+    auto dispatchWrite = CreateUintView(graph, tiles.dispatch, graphics::ViewAccess::ReadWrite);
+    SubsurfaceTileParameters* parameters = graph.AllocateParameters<SubsurfaceTileParameters>();
+    if (!typeRead || !listsWrite || !countsWrite || !dispatchWrite || parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto pipeline = SubsurfaceTilePipeline(cache, shaders, opened, TypeListIndex);
+    if (!pipeline) {
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    parameters->tileTypeFlagsInput.view = typeRead.Value();
+    parameters->tileLists.view = listsWrite.Value();
+    parameters->tileCounts.view = countsWrite.Value();
+    parameters->tileDispatch.view = dispatchWrite.Value();
+    const uint32 tileCount =
+        static_cast<uint32>(tiles.tileDimension.x) * static_cast<uint32>(tiles.tileDimension.y);
+    SubsurfaceTileRecord record(*bindings);
+    record.slotMap = opened.slotMaps[TypeListIndex];
+    record.resourceMap = opened.resources[TypeListIndex].Get();
+    record.parameters = parameters;
+    record.pipeline = pipeline.Value();
+    record.constants.tileGrid = {static_cast<uint32>(tiles.tileDimension.x),
+                                 static_cast<uint32>(tiles.tileDimension.y), tileCount, 0u};
+    record.index = TypeListIndex;
+    record.failures = bindFailures;
+    record.groups = ComputeGroupCount{1u, 1u, 1u};
+    GraphPassAccesses accesses(graph);
+    accesses.BufferView(typeRead.Value(), graphics::ResourceAccess::SrvCompute)
+        .BufferView(listsWrite.Value(), graphics::ResourceAccess::UavCompute)
+        .BufferView(countsWrite.Value(), graphics::ResourceAccess::UavCompute)
+        .BufferView(dispatchWrite.Value(), graphics::ResourceAccess::UavCompute);
+    auto added = graph.AddPass(
+        SubsurfaceTileTypeListPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& pass) noexcept { ExecuteSubsurfaceTile(pass, record); });
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::render

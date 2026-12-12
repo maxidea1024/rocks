@@ -540,6 +540,18 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         }
     }
 
+    // 화면 공간 산란 Burley AFIS CS(32.9절 RS9b4): 타일 분류와 같다.
+    SubsurfaceBurleyShaders subsurfaceBurley;
+    bool subsurfaceBurleyOpen = false;
+    if (deferredOpen) {
+        if (auto opened = OpenSubsurfaceBurley(*allocator_, shaders, slots, subsurfaceBurley);
+            opened) {
+            subsurfaceBurleyOpen = true;
+        } else if (opened.Error() != ErrorCode::NotFound) {
+            return opened;
+        }
+    }
+
     if (aoRandom_.IsEmpty()) {
         if (auto sized =
                 aoRandom_.TryResize(static_cast<usize>(AmbientOcclusionRandomSize) *
@@ -629,6 +641,10 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     subsurfaceSeparableOpen_ = subsurfaceSeparableOpen;
     subsurfaceSeparableMissingReported_ = false;
     platform::AtomicStore(&subsurfaceSeparableBindFailures_, 0u);
+    subsurfaceBurley_ = Move(subsurfaceBurley);
+    subsurfaceBurleyOpen_ = subsurfaceBurleyOpen;
+    subsurfaceBurleyMissingReported_ = false;
+    platform::AtomicStore(&subsurfaceBurleyBindFailures_, 0u);
     platform::AtomicStore(&subsurfaceRecombineBindFailures_, 0u);
     platform::AtomicStore(&ambientOcclusionBindFailures_, 0u);
     ambientOcclusionDisabledReported_ = false;
@@ -1249,6 +1265,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     subsurfaceTilesOpen_ = false;
     subsurfaceSeparable_ = SubsurfaceSeparableShaders{};
     subsurfaceSeparableOpen_ = false;
+    subsurfaceBurley_ = SubsurfaceBurleyShaders{};
+    subsurfaceBurleyOpen_ = false;
     heightFog_ = HeightFogShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
@@ -4902,8 +4920,68 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                                    view.view.subsurfaceScale);
                             separable.bindings = &bindings;
                             separable.bindFailures = &subsurfaceSeparableBindFailures_;
-                            auto scattered = AddSubsurfaceSeparablePasses(
-                                graph, cache, *shaders_, subsurfaceSeparable_, separable);
+                            // 강제 분리형이 아니면 Burley AFIS 갈래다(32.9절 RS9b4 — UE
+                            // bForceRunningInSeparable). Burley 셰이더가 없으면 Error 한 번
+                            // 뒤 강제 분리형으로 돈다.
+                            const bool burleyPath =
+                                !view.view.subsurfaceForceSeparable && subsurfaceBurleyOpen_;
+                            if (!view.view.subsurfaceForceSeparable && !subsurfaceBurleyOpen_ &&
+                                !subsurfaceBurleyMissingReported_) {
+                                subsurfaceBurleyMissingReported_ = true;
+                                Log::Error(LogRenderer,
+                                           "Renderer subsurface Burley scattering needs "
+                                           "SubsurfaceBurleyProfileIdClearCompute in the engine "
+                                           "shader set; Burley profiles use the separable filter");
+                            }
+
+                            Result<SubsurfaceSeparableOutputs> scattered =
+                                Result<SubsurfaceSeparableOutputs>::Failure(
+                                    ErrorCode::InvalidArgument);
+                            if (burleyPath) {
+                                SubsurfaceBurleyPassInputs burley;
+                                burley.separable = separable;
+                                burley.separable.bindFailures = &subsurfaceBurleyBindFailures_;
+                                burley.gbufferA = output.gbufferA;
+                                burley.numSamplesOverride =
+                                    view.view.subsurfaceBurleyNumSamplesOverride;
+                                burley.minMipsTileCount =
+                                    view.view.subsurfaceBurleyMinMipsTileCount;
+                                burley.profileIdCache = view.view.subsurfaceBurleyProfileIdCache;
+                                burley.bilateralNormal = view.view.subsurfaceBurleyBilateralNormal;
+                                // UE BufferUVJitter = jitter(render 픽셀) ÷ render 크기 × 산란 UV
+                                // viewport 크기다(TAA가 아니면 0).
+                                const SubsurfaceViewport& scatter = classified.Value().viewport;
+                                if (view.view.temporalAA) {
+                                    burley.jitterUv =
+                                        Vec2(view.view.temporalJitter.x /
+                                                 static_cast<float>(view.view.renderSize.x) *
+                                                 (static_cast<float>(scatter.rectSize.x) /
+                                                  static_cast<float>(scatter.extent.x)),
+                                             view.view.temporalJitter.y /
+                                                 static_cast<float>(view.view.renderSize.y) *
+                                                 (static_cast<float>(scatter.rectSize.y) /
+                                                  static_cast<float>(scatter.extent.y)));
+                                }
+
+                                auto burleyResult = AddSubsurfaceBurleyPasses(
+                                    graph, cache, *shaders_, subsurfaceTiles_, subsurfaceSeparable_,
+                                    subsurfaceBurley_, burley);
+                                if (!burleyResult) {
+                                    return Result<void>::Failure(burleyResult.Error());
+                                }
+
+                                output.subsurfaceSetupMipCount = burleyResult.Value().setupMipCount;
+                                output.subsurfaceTileTypeFlags =
+                                    burleyResult.Value().scattered.tileTypeFlags;
+                                output.subsurfaceProfileIds = burleyResult.Value().profileIds;
+                                output.subsurfaceQualityHistory = burleyResult.Value().history;
+                                scattered = Result<SubsurfaceSeparableOutputs>::Success(
+                                    burleyResult.Value().scattered);
+                            } else {
+                                scattered = AddSubsurfaceSeparablePasses(
+                                    graph, cache, *shaders_, subsurfaceSeparable_, separable);
+                            }
+
                             if (!scattered) {
                                 return Result<void>::Failure(scattered.Error());
                             }

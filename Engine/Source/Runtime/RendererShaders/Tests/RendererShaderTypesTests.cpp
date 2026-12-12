@@ -85,7 +85,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 77);
+    REQUIRE(types.Size() == 83);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -135,11 +135,22 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(recombine->permutation.dimensions.Size() == 0);
     // 화면 AO CS 여섯, 산란 타일 분류 CS 둘(32.8.3절 RS9b3a)과 setup·분리형 CS 둘(32.8.4절
     // RS9b3b)이다 — 모두 Deferred 전용 compute, 퍼뮤테이션 없음, 파라미터 셋(View·상수·자원)이다.
-    const StringView ambientOcclusionTypes[] = {
-        "AmbientOcclusionSetupCompute", "AmbientOcclusionCompute",   "GtaoCombinedCompute",
-        "GtaoSpatialFilterCompute",     "GtaoTemporalFilterCompute", "GtaoUpsampleCompute",
-        "SubsurfaceTileMarkCompute",    "SubsurfaceTileListCompute", "SubsurfaceSetupCompute",
-        "SubsurfaceSeparableCompute"};
+    const StringView ambientOcclusionTypes[] = {"AmbientOcclusionSetupCompute",
+                                                "AmbientOcclusionCompute",
+                                                "GtaoCombinedCompute",
+                                                "GtaoSpatialFilterCompute",
+                                                "GtaoTemporalFilterCompute",
+                                                "GtaoUpsampleCompute",
+                                                "SubsurfaceTileMarkCompute",
+                                                "SubsurfaceTileListCompute",
+                                                "SubsurfaceSetupCompute",
+                                                "SubsurfaceSeparableCompute",
+                                                "SubsurfaceTileTypeListCompute",
+                                                "SubsurfaceBurleySetupCompute",
+                                                "SubsurfaceBurleyProfileIdClearCompute",
+                                                "SubsurfaceBurleyMipCompute",
+                                                "SubsurfaceBurleySampleCompute",
+                                                "SubsurfaceBurleyVarianceCompute"};
     const auto deferredOnly = [&](const shader::ShaderTypeDesc* type) noexcept {
         if (type == deferredLighting || type == recombine) {
             return true;
@@ -341,7 +352,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 13;
+        constexpr usize DeferredOnlyTypeCount = 19;
         CHECK(withDeferred.Size() == combinations.Size() + DeferredOnlyTypeCount);
     }
 

@@ -596,7 +596,7 @@ Vec4d SubsurfaceBurleyVarianceHistory(const Vec4d& surface, const Vec4d& control
                                    static_cast<float>(color.z)};
         float sum = 0.0f;
         for (int32 channel = 0; channel < 3; ++channel) {
-            sum += platform::PlatformMath::Pow(channels[channel], exponent) *
+            sum += platform::PlatformMath::Pow(math::Max(channels[channel], 0.0f), exponent) *
                    BurleyLuminanceWeights[channel];
         }
 

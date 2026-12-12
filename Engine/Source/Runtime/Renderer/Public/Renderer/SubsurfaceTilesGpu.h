@@ -26,10 +26,10 @@
 //   auto tiles = render::AddSubsurfaceTilePasses(graph, cache, engineSet, shaders, inputs);
 namespace rocks::render {
 
-// 열린 타일 분류 CS 둘(mark·list)이다.
+// 열린 타일 분류 CS 둘(mark·list)과 Burley 갈래의 종류 목록 CS(32.9절 RS9b4)다.
 struct SubsurfaceTileShaders {
-    static constexpr uint32 Count = 2;
-    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry};
+    static constexpr uint32 Count = 3;
+    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
     SharedConstantSlotMap slotMaps[Count];
     UniquePtr<ShaderResourceMap> resources[Count];
 };
@@ -78,5 +78,13 @@ ROCKS_RENDERER_API Result<SubsurfaceTileOutputs>
 AddSubsurfaceTilePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                         const SubsurfaceTileShaders& opened,
                         const SubsurfaceTileInputs& inputs) noexcept;
+
+// Burley 갈래의 종류 목록 pass(SubsurfaceTileTypeListCompute — 32.9.2절)를 넣는다: Burley setup이
+// 쓴 타일 종류 OR(typeFlags)로 tiles의 AFIS·SEPARABLE 목록·개수·간접 인자를 채운다. 실패: 셰이더가
+// 열리지 않음·입력 없음 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<void> AddSubsurfaceTileTypeListPass(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const SubsurfaceTileShaders& opened, const SubsurfaceTileOutputs& tiles, GraphBuffer typeFlags,
+    const SharedConstantBindings* bindings, uint32* bindFailures) noexcept;
 
 } // namespace rocks::render

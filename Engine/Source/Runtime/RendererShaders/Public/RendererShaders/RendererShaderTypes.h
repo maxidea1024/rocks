@@ -59,6 +59,18 @@ ROCKS_SHADER_TYPE_NAME(SubsurfaceTileListComputeType, "SubsurfaceTileListCompute
 // 다 타일당 한 그룹(64 — 1차원)이고 타일 목록의 간접 dispatch로 돈다(쓰기 subsurfaceTarget).
 ROCKS_SHADER_TYPE_NAME(SubsurfaceSetupComputeType, "SubsurfaceSetupCompute");
 ROCKS_SHADER_TYPE_NAME(SubsurfaceSeparableComputeType, "SubsurfaceSeparableCompute");
+// 화면 공간 산란 Burley AFIS 갈래 CS 여섯이다(32.9절 RS9b4 — 엔진 타입, 렌더 경로 Deferred일 때만,
+// 퍼뮤테이션 없음). 종류 목록(SubsurfaceTileList.rsf — 상수·자원은 타일 분류와 같다, 한 그룹 256),
+// Burley setup(SubsurfaceSeparable.rsf — 상수·자원은 setup·분리형과 같다, 타일당 64), cache
+// 지우기·mip· PassOne·PassTwo(SubsurfaceBurley.rsf — 상수 SubsurfaceBurleyConstants, 자원
+// SubsurfaceBurleyPassParameters, 64 스레드 1차원)다.
+ROCKS_SHADER_TYPE_NAME(SubsurfaceTileTypeListComputeType, "SubsurfaceTileTypeListCompute");
+ROCKS_SHADER_TYPE_NAME(SubsurfaceBurleySetupComputeType, "SubsurfaceBurleySetupCompute");
+ROCKS_SHADER_TYPE_NAME(SubsurfaceBurleyProfileIdClearComputeType,
+                       "SubsurfaceBurleyProfileIdClearCompute");
+ROCKS_SHADER_TYPE_NAME(SubsurfaceBurleyMipComputeType, "SubsurfaceBurleyMipCompute");
+ROCKS_SHADER_TYPE_NAME(SubsurfaceBurleySampleComputeType, "SubsurfaceBurleySampleCompute");
+ROCKS_SHADER_TYPE_NAME(SubsurfaceBurleyVarianceComputeType, "SubsurfaceBurleyVarianceCompute");
 // 화면 AO CS 둘이다(30.4절 RS7c1, 원문 /Engine/Private/AmbientOcclusion/ — 엔진 타입, 렌더 경로
 // Deferred일 때만, 퍼뮤테이션 없음). setup(AmbientOcclusionSetupConstants, 쓰기 slot 0
 // setupTarget RGBA16Float)과 step·final(AmbientOcclusionPassConstants, 쓰기 slot 0 aoTarget
