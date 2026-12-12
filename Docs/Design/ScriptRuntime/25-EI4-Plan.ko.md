@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -391,3 +391,44 @@
   - `ScriptWorldSpawn_StageLimit`: Batch 9개 × 1,000 → 단계 8,192에서 `BudgetExceeded`다. 다음 프레임의 생성은 된다.
   - `ScriptWorldSpawn_NestingLimit`: Enable이 다시 만드는 사슬 → 생성 16번 뒤 17번째 범위 거부이고, 가장 안쪽 생성만 실패한다.
 - **확인:** ScriptWorldSpawn 5, Script 280, Sparks 411 — 모두 통과.
+
+### 29.21 EI4b3 상세(개정 208)
+
+- **지금 상태(코드 확인):**
+  - `SpawnPrefab(PrefabWorld&, const AssetLease&, const SpawnPrefabParams&, AssetDiagnostic*)`는 hook 안에서도 된다. 결과 `PrefabSpawnResult::actors`는 실효 루트 순서다. hook 구간이 실패하면 `InvalidArgument`이고 원인은 hook 로그다. 실패하면 아무것도 남기지 않는다.
+  - 게임 World의 PrefabWorld는 `PrefabSubsystem::Prefabs()`(Cooked 구성, AssetManager에 붙기 전에는 null)다.
+  - 장부가 원형 lease를 쥐어 상주가 spawn한 Actor 수명을 따른다(Prefab 12.5절 — 시험 `SpawnPrefab_LeaseReleasedWhenLastActorDies`). 그래서 SL 07의 "p가 사라져도 prefab이 해제되지 않는다"는 이미 성립한다. b3은 시험으로만 확인한다.
+  - PF7g(aef683f19)가 `SpawnPrefabParams::migratedOverrides`를 더했다. b3은 overrides를 쓰지 않으므로(null) 영향이 없다.
+  - `ScriptAssetBridge`는 에셋 값(host 값 `Asset`)의 칸에 lease를 쥐지만 밖으로 내주는 접근이 없다(`AssetOf`는 id만 준다).
+  - VM `Result<T>`의 T가 Ref면 Buf Result 버퍼다(SparksVm LC5b3 — slot 0 코드, 그 뒤 값). host는 `VmExecution::NewResult(code, Ref bank, {값})`으로 만든다.
+  - `Transform`은 Sparks 내장 수학 값이다(Scalar 10 slot — Location 3·Rotation 4·Scale 3).
+- **b3-D1 모듈 `ScriptPrefab`(Engine/Source/Runtime):**
+  - 의존: Core·ObjectRuntime·SparksVm·ScriptRuntime·ScriptWorld·ScriptAssets·AssetRuntime·World·Prefab.
+  - `ScriptPrefabBridge`는 session 확장이다(ScriptAssetBridge와 같은 모양). 생성자는 `ScriptAssetBridge&`를 받는다.
+  - install은 `World.Spawn`을 host 정의 함수로 등록한다. 값은 다음과 같다:
+    - owner `ScriptWorldContext`
+    - id 공개 상수 `ScriptPrefabSpawnFunctionId`(schema가 이 ID로 선언한다)
+  - 에셋 bridge가 같은 session에 먼저 install되지 않았으면 `DependencyFailed`이고 사유를 남긴다. 그러면 BindWorld가 실패한다.
+  - 엔진 schema 생성기가 없으므로 시험 schema가 함수를 손으로 선언한다: `{ "name": "Spawn", "id": <상수>, "parameters": [prefab: PrefabAsset, at: Transform], "returns": "Result<Actor?>", "effects": ["spawn"] }`.
+- **b3-D2 에셋 값 → lease:** `ScriptAssetBridge::LeaseOf(uint64 value) const`를 더한다. 에셋 값이 아니거나 놓인 칸이면 null이다. 스크립트가 쥔 값은 표시 회수가 놓지 않으므로, 부름 안에서 null이면 host 계약 위반이다. 그때는 `ContractViolation` fault이고 원인 Error 로그를 남긴다.
+- **b3-D3 `World.Spawn(prefab, at)` 순서:**
+  1. bind: 타입 인자를 거부한다. 서술자가 기대 모양(PrefabAsset·Transform → `Result<Actor?>`)과 다르면 링크를 거부하고 사유를 남긴다.
+  2. 창에서 prefab 값과 `at`을 읽는다. 결과를 쓰기 전에 읽는다(창이 겹친다).
+  3. lease를 얻는다(b3-D2).
+  4. PrefabWorld를 얻는다. session이 묶인 World의 `PrefabSubsystem::Prefabs()`다. 없으면 `Error.SpawnFailed`이고 Warning `World.Spawn needs the Prefab subsystem bound to an AssetManager`를 남긴다.
+  5. `BeginSpawnScope`(29.20절)를 연다. `CapacityExceeded`는 `BudgetExceeded` fault, 그 밖의 실패는 `ContractViolation` fault다.
+  6. `SpawnPrefab(prefabs, lease, {level = PersistentLevel(), transform = at})`를 부른다.
+  7. 범위를 닫는다.
+  8. 결과를 쓴다:
+     - 실패는 `Error.SpawnFailed` Result다. Warning 한 줄에 에셋 id·오류·진단 코드를 남긴다. Awake·Enable fault도 hook 구간 실패라 같은 길이다.
+     - 성공은 실효 루트 0번 Actor다. 그 Actor가 파괴 대기면(Awake에서 자기를 파괴 요청) null이다(SL 05). 다른 루트는 돌려주지 않는다.
+- **b3-D4 `PrefabAsset` 노출:** `ROCKS_CLASS(ScriptType)`로 바꾼다. 필드는 노출하지 않는다(값 없음 — `asset_fixture::ScriptPack`과 같다). Prefab 세션에 알린다.
+- **b3-D5 시험(`ScriptPrefab/Tests`):**
+  - 장면: AssetRuntime `ManagerRig`(PrefabEditor `PrefabSpawnLeaseTests`의 LeaseScene처럼 PrefabAsset 쿠킹 패키지를 직접 쓴다)와, ScriptWorld·Prefab Subsystem을 둔 게임 World(`BindManager`)다. session에는 에셋 bridge와 prefab bridge를 차례로 붙인다.
+  - 스크립트는 `Soft<PrefabAsset>` 필드(C++이 에셋 id를 쓴다)를 `try await`로 로드하고 `try World.Spawn(p, at)`을 부른다.
+  - 확인:
+    1. 성공 — Actor가 생기고 위치가 `at`이다.
+    2. hook 실패 — `PrefabHookActor` Awake 실패 → `Error.SpawnFailed`이고 부른 쪽이 `catch`로 계속한다.
+    3. 상주 — 스크립트가 p를 놓고 Collect한 뒤에도 Actor가 살아 있는 동안 prefab이 상주한다.
+    4. bridge 순서 — 에셋 bridge 없이 install하면 실패하고 사유를 남긴다.
+    5. 서술자 — 다른 모양으로 선언한 schema는 링크가 거부한다.
