@@ -101,15 +101,30 @@ UE 원본은 `AI/Private/BehaviorTree/Decorators/BTDecorator_*.cpp`다. 실행 �
 
 | 시험 | 내용 |
 |---|---|
-| `BtValueOrKey_Resolve` | None·찾음·없는 key·종류 다름·blackboard 없음(Warning 문구), Enum 형식·Object·Class baseClass 파생·Struct 형식 맞음 판정 |
-| `BtValueOrKey_Read` | 11종 상수·key 값, blackboard 없음, 설명 문자열 |
-| `BtDecoratorBlackboard_*` | Basic·Arithmetic(Int·Float·Enum 이름)·Text 조건, ResultChange·ValueChange 관찰 중단, 설명, 관찰 등록 해제 |
-| `BtDecoratorCompareEntries` | Equal·NotEqual, 종류 다름 거짓, 두 key 관찰 |
-| `BtDecoratorLoop_*` | 횟수(상수·key), 무한·timeout, 범위 밖 자름 |
-| `BtDecoratorLoopUntil`·`ConditionalLoop` | 결과·조건에 따른 반복과 Aborted 무시 |
-| `BtDecoratorCooldown` | 잠금·해제, 중단 모드 있으면 Tick 재시작 |
-| `BtDecoratorTimeLimit` | limit 뒤 Self 중단, 다시 들어오면 새로 잰다 |
-| `BtDecoratorForceSuccess`·`IsEntryOfClass` | 결과 바꿈, 형식 판정과 관찰 |
+| `BtValueOrKey_Resolve` | 찾음·없는 key·종류 다름·blackboard 없음(Warning 문구), Enum 형식 맞음·다름, Object baseClass 파생·비파생, 선택자 blackboard 없음 Warning, 설명 문자열 |
+| `BtTaskSetKeyValue_Write` | 11종 상수 쓰기와 다른 key 값 읽어 쓰기, key 없음 Failed, 쓰기 실패(종류 다름) Warning·Failed, 설명 |
+| `BtDecoratorBlackboard_Conditions` | Basic·Arithmetic(Int·Enum 이름)·Text 조건과 설명, ResultChange 관찰 중단(LowerPriority·Both), 멈춘 뒤 관찰 해제 |
+| `BtDecoratorBlackboard_ValueChange` | ValueChange는 통과하는 값 바뀜마다 다시 시작, ResultChange는 그대로 |
+| `BtDecoratorCompareEntries` | Equal, 종류 다름 거짓(NotEqual도), 두 key 관찰, LowerPriority는 자기 가지를 끊지 않음, 설명 |
+| `BtDecoratorLoop_Counts` | 횟수(상수·key), 무한·timeout, 범위 밖(0·300) Warning 뒤 자름, 설명 |
+| `BtDecoratorLoopUntil_ConditionalLoop` | 결과·조건에 따른 반복 |
+| `BtDecoratorCooldown` | 잠금·해제 시간, 중단 모드 있으면 Tick 재시작, 설명 |
+| `BtDecoratorTimeLimit` | limit 뒤 Self 중단, 다시 시작하면 새로 잰다, 설명 |
+| `BtDecoratorForceSuccess_IsEntryOfClass` | 실패를 성공으로, 형식 판정(Actor·Pawn)과 관찰 |
 | `BtDecorator_AllowedAbortFix` | 허용 안 되는 모드 고침과 Warning |
-| `BtTaskFinishWithResult`·`BtTaskWait_*` | 결과(상수·key), 대기 시간·편차(seed), WaitBlackboardTime |
-| `BtTaskSetKeyValue_*` | 11종 쓰기, key 없음 Failed, 쓰기 실패 Warning·Failed |
+| `BtTaskFinishWithResult_Wait` | 결과(상수·key), 대기 시간·편차, WaitBlackboardTime, 설명 |
+
+### 8.8 AI4a 구현 세부
+
+구현에서 정한 것이다(개정 18).
+
+- **설명은 만들 때 만든다.** 실행 노드는 이름 pool을 갖지 않으므로 decorator·task 설명(UE `CachedDescription`·`GetStaticDescription`)을 template 만들기에서 글자로 만들어 실행 노드에 둔다. 모양은 기반 설명(노드 형식 이름) 뒤 `: {설명}`이다. FinishWithResult는 `{형식} {결과}`(UE `"%s %s"`), IsBlackboardEntryOfClass와 SetKeyValue는 설명만이다(`Check if {key} is of class {class}`, `Setting {key} to {value}`). 값 또는 key 설명은 key가 있으면 `Key: {이름}`, 없으면 상수(Float `{:.2f}`, Enum은 열거자 이름, 형식 없음은 `Invalid Enum`)다.
+- **SetKeyValue 선택자.** Object·Class·Enum·Struct는 만들 때 선택자 허용 종류를 에셋 형식(`baseClass`·`enumType`·값 struct 형식) 하나로 다시 단다(UE `PostLoad`의 `AddXFilter`). Enum·Struct는 형식이 없으면 filter 없이 None을 허용한다(UE 생성자). 선택자가 고른 key의 종류는 만들 때 검사하지 않고(UE와 같다), 종류가 다른 key에 쓰면 쓰기가 실패해 Warning 뒤 Failed다. 값 key가 쓸 key와 같으면 쓰지 않고 Succeeded다. Struct 값이 비었고 값 key도 없으면 `InvalidArgument`로 같은 Warning 뒤 Failed다.
+- **Wait.** 남은 시간은 `[max(0, wait − deviation), wait + deviation)`의 `BehaviorTreeComponent::Random()` 값이다(범위가 비면 아래 끝). 남은 시간을 읽도록 `BtRuntimeTask::NextTickRemainingTime`을 더했다(보조 노드와 같은 모양). WaitBlackboardTime은 `waitTime` key를 선택자 이름으로 바꾸고, 트리에 blackboard가 없으면 `waitTime`을 기본값(0초)으로 되돌린다(UE `InitializeFromAsset`).
+- **Loop.** 곧 끝나는 task의 반복은 한 번에 한 frame이다(끝난 task 뒤 탐색은 다음 Tick — UE와 같다). 무한 반복은 같은 탐색에서 한 번만 다시 고른다.
+- **Cooldown Tick.** Tick 여부는 에셋 중단 모드가 None이 아닌지다(허용 고침 전 값 — UE `PostLoad`).
+- **IsBlackboardEntryOfClass.** key 객체의 `TypeLease::IsA(testClass)`다. 객체가 없거나 `testClass`가 0이면 거짓이다.
+- **계약 위반 로그.** FinishWithResult 값이 BtNodeResult 범위 밖이면 Error 뒤 Failed, ForceSuccess가 Aborted 결과를 받으면 Error 뒤 그대로(UE `checkf`), TimeLimit이 limit 전에 Tick되면 Error(UE `ensureMsgf`)다.
+- **허용 표지.** `BtDecorator`의 `allowAbortNone_`·`allowAbortLowerPriority_`·`allowAbortChildNodes_`는 파생 생성자가 정하는 `ROCKS_NATIVE` 칸이다(저장하지 않는다).
+- **현지화.** `BtDecoratorBlackboard::stringValue`와 `ValueOrBlackboardKeyString::defaultValue`는 비교·쓰기 값이라 `LocalizationAllowList`에 넣었다.
+- **시험.** `Ai/Tests/BtStandardNodeTests.cpp` 12개(8.7절 표 — 구현에서 실제 이름·범위로 맞췄다). 시간 시험은 고정 delta frame 수를 범위로 본다(float 누적으로 한 frame 늦을 수 있다).

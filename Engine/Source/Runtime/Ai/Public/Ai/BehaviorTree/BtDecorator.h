@@ -24,6 +24,27 @@ public:
     // 조건이 바뀔 때 중단하는 범위다(UE FlowAbortMode — 부모가 못 하는 값은 만들기가 고친다).
     ROCKS_PROPERTY(Edit, Category = "FlowControl")
     BtFlowAbortMode flowAbortMode = BtFlowAbortMode::None;
+
+    // 이 decorator가 허용하는 중단 모드다(UE bAllowAbortNone·bAllowAbortLowerPri·
+    // bAllowAbortChildNodes — Docs/Design/AiRuntime 8.3절, AID38). template 만들기가 허용되지 않는
+    // 모드를 Warning과 함께 고친다.
+    bool AllowsAbortNone() const noexcept {
+        return allowAbortNone_;
+    }
+
+    bool AllowsAbortLowerPriority() const noexcept {
+        return allowAbortLowerPriority_;
+    }
+
+    bool AllowsAbortChildNodes() const noexcept {
+        return allowAbortChildNodes_;
+    }
+
+protected:
+    // 파생 생성자가 정한다(리플렉션하지 않는 클래스 고정 값).
+    ROCKS_NATIVE() bool allowAbortNone_ = true;
+    ROCKS_NATIVE() bool allowAbortLowerPriority_ = true;
+    ROCKS_NATIVE() bool allowAbortChildNodes_ = true;
 };
 
 } // namespace rocks

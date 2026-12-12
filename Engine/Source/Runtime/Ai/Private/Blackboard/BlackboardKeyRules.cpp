@@ -264,6 +264,32 @@ Result<void> AppendStructDescription(const BlackboardKeyType& type, const void* 
 
 } // namespace
 
+bool FindEnumeratorName(TypeRegistry* types, const Guid& enumType, int64 value,
+                        StringView& text) noexcept {
+    return FindEnumeratorText(types, enumType, value, text);
+}
+
+bool FindEnumeratorValue(TypeRegistry* types, const Guid& enumType, StringView name,
+                         int64& value) noexcept {
+    if (!types || enumType == Guid{}) {
+        return false;
+    }
+
+    auto lease = types->AcquireValueType(enumType, TypeKind::Enum);
+    if (!lease) {
+        return false;
+    }
+
+    for (const EnumeratorSchema& enumerator : lease.Value().Enum().values) {
+        if (StringView(enumerator.name.Data(), enumerator.name.Size()) == name) {
+            value = enumerator.value;
+            return true;
+        }
+    }
+
+    return false;
+}
+
 usize ValueSize(const BlackboardKeyType& type) noexcept {
     switch (type.kind) {
     case BlackboardKeyKind::Bool:

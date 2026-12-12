@@ -132,6 +132,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 ### 1.7 개정 이력
 
 - 개정 17(2026-12-12): AI4 설계 — AI4a·AI4b·AI4c 나눔, 값 또는 key, blackboard 기반 노드·관찰 decorator·중단 모드 허용, AI4a decorator 9종·task 4묶음(8장), 결정 AID36–AID38, 이름 대응.
+- 개정 18(2026-12-12): AI4a 구현 — 구현에서 정한 세부를 8.8절에 반영(설명 만들 때 만듦, SetKeyValue 선택자 형식, Wait 범위, 계약 위반 로그, 시험).
 - 개정 16(2026-12-12): AI3b 구현 — 구현에서 정한 세부를 7.12절에 반영(`OwnerController`, `AiMoveDefaults` 헤더, `AiOptionFlag` 리플렉션, 구독 실패 처리, 연속 추적 Tick 표지 시점).
 - 개정 15(2026-12-12): AI3a 구현 — 구현에서 정한 세부를 7.11절에 반영(task 할당기, component 수명·끊기, Tick 단계, native 파생 interface 표, AiController getter 이름).
 - 개정 14(2026-12-12): AI3 설계 — AI3a·AI3b 나눔, `GameplayTasks` 모듈 형식·자원 집합·owner interface·`GameplayTask`·`GameplayTasksComponent`·`GameplayTaskClaimResource`, Gameplay 연결(AiController owner·Possess 때 component·주장 자원 잠금·`ClaimTaskResource`, 경로 추종 자원 잠금), `AiTask`·`AiTaskMoveTo`(7장), 결정 AID31–AID35, 이름 대응.

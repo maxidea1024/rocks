@@ -75,8 +75,10 @@ public:
     // 이 task가 기다리던 메시지를 모두 그만둔다(UE StopWaitingForMessages).
     void StopWaitingForMessages(BehaviorTreeComponent& owner) const noexcept;
 
-    // tick 간격 memory의 남은 시간을 정한다(UE SetNextTickTime — tick 간격이 아니면 할 일 없음).
+    // tick 간격 memory의 남은 시간을 정한다·읽는다(UE SetNextTickTime·GetNextTickRemainingTime —
+    // tick 간격이 아니면 할 일 없음·0).
     void SetNextTickTime(uint8* memory, float remainingTime) const noexcept;
+    float NextTickRemainingTime(uint8* memory) const noexcept;
 
     // task를 시작한다(UE ExecuteTask — InProgress면 latent, 끝은 실행기에 알린다).
     virtual BtNodeResult ExecuteTask(BehaviorTreeComponent& owner, uint8* memory) const noexcept {

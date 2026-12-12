@@ -7,19 +7,23 @@
 #include <Ai/BehaviorTree/Runtime/BtInstanceId.h>
 #include <Ai/BehaviorTree/Runtime/BtNodeIndex.h>
 #include <Ai/BehaviorTree/Runtime/BtSearchData.h>
+#include <Base/TypeTraits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Gameplay/Ai/BrainComponent.h>
 #include <Tags/TagId.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
+#include <World/World.h>
 
 namespace rocks {
 
 struct AssetId;
 struct ComponentAssetReady;
+class BlackboardComponent;
 class BtRuntimeAuxiliary;
 class BtRuntimeComposite;
 class BtRuntimeDecorator;
@@ -307,6 +311,27 @@ public:
     // 쓰는 BlackboardComponent다(등록 때 주인 Actor에서 찾는다 — UE GetBlackboardComponent).
     ObjectHandle Blackboard() const noexcept {
         return blackboard_;
+    }
+
+    // 쓰는 blackboard를 빌려 function(BlackboardComponent&)을 부른다(Docs/Design/AiRuntime
+    // 8.3절 — 노드가 key를 읽고 쓴다). 반환은 World::With와 같다. blackboard가 없거나 World 밖이면
+    // 부르지 않고 NotFound다. 부르는 쪽은 BlackboardComponent.h를 포함한다.
+    //
+    // 사용 예:
+    //   float seconds = 0.0f;
+    //   (void)owner.WithBlackboard([&](BlackboardComponent& blackboard) noexcept {
+    //       seconds = blackboard.GetValueAsFloat(key);
+    //   });
+    template <class Function>
+    auto WithBlackboard(Function&& function) const noexcept {
+        using Returned = decltype(function(DeclVal<BlackboardComponent&>()));
+        using Output = typename detail::WithResult<Returned>::Type;
+        if (blackboard_.IsNull() || !HasWorld()) {
+            return Output::Failure(ErrorCode::NotFound);
+        }
+
+        return GetWorld().template With<BlackboardComponent>(blackboard_,
+                                                             Forward<Function>(function));
     }
 
     void CacheBlackboardComponent(ObjectHandle blackboard) noexcept {
