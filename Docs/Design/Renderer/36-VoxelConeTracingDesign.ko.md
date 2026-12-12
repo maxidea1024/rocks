@@ -20,11 +20,11 @@
 ### 36.2 Rocks 설계(결정 — 권장안)
 
 - **구조: sparse brick clipmap.** CE의 CPU octree 대신 카메라 중심 clipmap 단계 L(기본 4)마다 페이지 격자 P³(기본 8³)을 두고, 페이지마다 16³ brick(CE와 같은 크기)을 brick atlas(3D 텍스처 — 기본 128³, 설정 256³)에 sparse로 할당한다(빈 페이지는 brick 없음). 단계 k의 voxel 크기는 최소 voxel(기본 50 cm — CE `MinNodeSize` 8 m ÷ 16)의 2^k배다. 이유: Rocks 렌더러에는 CPU 메시 사본이 없고(GPU 전용 — CE CPU voxel화를 옮길 수 없다), 이웃 표본·단계 사이 MIP이 octree pointer 추적보다 단순하며, 카메라 거리 LOD는 CE `VoxelizationLODRatio`와 같은 역할을 단계가 한다. 카메라가 페이지 하나 넘게 움직이면 그 단계를 페이지 단위로 scroll(toroidal)하고 새 페이지만 다시 voxel화한다.
-- **voxel화: 머티리얼 mesh pass.** albedo·normal·emissive가 머티리얼 결과라 GBuffer pass처럼 머티리얼 셰이더로 그린다: 갱신할 페이지를 3축 직교 view로 래스터화하고 PS가 brick atlas에 쓴다(opacity·albedo(opacity premultiplied, 평균 — C11 moving average)·normal·emissive). PS storage 쓰기가 필요하다(`DeviceCaps::pixelStores` — 없으면 방식 결정이 "장치 능력 없음"으로 낮춘다). 모든 인스턴스를 voxel화하고(CE 모드 1–2 "동적 물체는 받기만"보다 넓다), 인스턴스 추가·삭제·변환이 닿은 페이지를 dirty로 두어 프레임당 brick 갱신 예산(기본 8 — CE `MaxBrickUpdates`) 안에서 다시 그린다.
+- **voxel화: compute(opacity) + slice 래스터(재질 — 모드 1–2).** 셰이더 형식은 storage 쓰기를 compute에만 정의한다(DeviceCaps `pixelStores`는 판단용 — PS storage 쓰기 경로 없음, 셰이더 시스템은 스펙 단계). 그래서 opacity는 compute가 메시 버퍼(위치·index — `ShaderRead|Raw` 용도, RS12 GPU skinning도 쓴다)를 읽어 삼각형마다 brick voxel 상자와의 겹침(분리축 판정 — Akenine-Möller)을 보고 brick atlas(RGBA8 3D storage 텍스처 — OpenGL ES image 형식, r = opacity)에 쓴다(CE 모드 0이 opacity만 쓰는 것과 같은 범위). 모드 1–2의 albedo·normal·emissive는 머티리얼 결과라 VC4에서 brick slice마다 3축 직교 view로 render target에 래스터화하고 compute로 brick에 모은다(PS storage 쓰기 없이). 모든 인스턴스를 voxel화하고(CE 모드 1–2 "동적 물체는 받기만"보다 넓다), 인스턴스 추가·삭제·변환이 닿은 페이지를 dirty로 두어 프레임당 brick 갱신 예산(기본 8 — CE `MaxBrickUpdates`) 안에서 다시 만든다. 페이지 표는 단계별 P³ 칸(brick 번호 또는 없음 — R32Uint 3D 텍스처, CPU `VoxelClipmap`이 프레임마다 올린다).
 - **조명 주입(모드 1–2).** compute로 유효 voxel마다 직접광(directional — 그림자 맵, local — light grid, 그림자 광원은 그림자 맵) × albedo + emissive × `EmissiveMultiplier`(CE 4)를 radiance brick에 쓴다(`InjectionMultiplier`). bounce(`NumberOfBounces`, 기본 1)는 radiance에서 voxel 법선 반구로 확산 cone을 추적해 다음 층에 더한다(CE 전파). 단계 사이 MIP은 아래 단계의 2³ 평균(opacity·premultiplied 색 — C11 MIP의 상자 판, 이방성 6방향은 후속 품질 단계).
 - **추적: 결정적 cone 집합.** 확산은 법선 중심 1 + 60° 고리 5(C11 "typically five" — 모두 aperture 60°), 반사는 반사 방향 1(aperture = roughness에서 — CE lobe 지수 exp2(10 × smoothness + 1)를 cone 반각으로 바꾼 값), 단계는 cone 지름에 맞는 단계와 단계 안 trilinear, 전방 누적과 step 보정(C11), 최대 길이 `ConeMaxLength` 1200 cm, 시작 offset은 voxel 1개(자기 차폐 방지). 결과: 확산 radiance, 반사 radiance(모드 2), 가림(AO — 1 − α, 거리 감쇠 1/(1 + λr)), 하늘 가시도(남은 투과율). CE의 회전 kernel + half-res + demosaic·시간 필터는 비용 최적화 단계로 뒤에 둔다(결정적 집합이 CPU 참조 대조를 가능하게 한다).
 - **소비(두 경로 같은 함수 — 계획 14.3절).** 공용 함수 `SampleVoxelConeTracing(P, N, V, roughness)`(world-space 제품 — 12.2절 `SampleDynamicGiCache`)를 Deferred는 조명 뒤 간접광 합성 pass(F12 — 12.2절 screen-space 제품 자리)에서, Forward+·반투명은 base pass에서 부른다. 합성: 확산 = albedo × (확산 GI × `indirectLightingColorScale` + sky 확산 × 하늘 가시도 × `SkyColorMultiplier`), 모드 0은 GI 확산 없이 sky·reflection 확산에 AO만 곱한다, 반사(모드 2) = 반사 GI × EnvBRDF × `SpecularAmplifier`이고 모드 0–1은 반사 capture·sky 반사에 확산 가림을 곱한다(CE 모드 1 "확산 GI 세기로 ambient specular 변조"). 결정 GI가 VoxelConeTracing이면 SSAO·GTAO를 voxel AO로 대체한다(12.2절 AO 규칙, CE `SSAOAmount` 0.7로 섞음).
-- **방식 결정.** RS11a 결정을 계획 14.3절 낮춤 순서(RayTraced → Radia → VoxelConeTracing → None)로 바꾼다 — VoxelConeTracing이 생기면 Radia·RayTraced 요청이 그것으로 내려간다. 요구 능력: compute, 3D storage 텍스처, `pixelStores`.
+- **방식 결정.** RS11a 결정을 계획 14.3절 낮춤 순서(RayTraced → Radia → VoxelConeTracing → None)로 바꾼다 — VoxelConeTracing이 생기면 Radia·RayTraced 요청이 그것으로 내려간다. 요구 능력: compute, 3D storage 텍스처(RGBA8 typed store).
 - **설정(CVar `render.voxel_gi.*`, 단위 cm).** integration_mode(0 — CE 권장), bounces(1), cone_max_length(1200), min_voxel_size(50), levels(4), pages_per_axis(8), brick_pool(128), brick_updates_per_frame(8), injection_multiplier(1), emissive_multiplier(4), sky_color_multiplier(1), specular_amplifier(1), diffuse_bias(0.05), ssao_amount(0.7).
 
 ### 36.3 나눔
@@ -32,9 +32,9 @@
 | 단계 | 내용 |
 |---|---|
 | VC1 | 설정·방식 결정(낮춤 순서·요구 능력), clipmap 배치·scroll·페이지 dirty·갱신 예산(CPU) |
-| VC2 | brick atlas·페이지 표 GPU 자원, voxel화 mesh pass(3축, opacity·albedo·normal·emissive), CPU 참조 voxel화 |
+| VC2 | 메시 버퍼 `ShaderRead\|Raw`, brick atlas·페이지 표 GPU 자원, compute opacity voxel화(삼각형 × voxel 상자), CPU 참조 voxel화 |
 | VC3 | 모드 0: 공용 cone 추적(가림·하늘 가시도), Deferred F12 합성·Forward+ base pass, SSAO 대체, CPU 참조 |
-| VC4 | 모드 1: 직접광 주입·emissive·단계 MIP, 확산 GI 1 bounce |
+| VC4 | 모드 1: albedo·normal·emissive slice 래스터 voxel화, 직접광 주입·단계 MIP, 확산 GI 1 bounce |
 | VC5 | bounce 전파(bounces 2–3) |
 | VC6 | 모드 2: 반사 cone |
 | VC7 | 반투명·회전 kernel + half-res + 시간 필터(CE 비용 최적화) |
@@ -42,7 +42,7 @@
 ### 36.4 완료 기준
 
 - **VC1**: 결정 표(낮춤 순서·능력 없음 사유), clipmap 페이지 좌표·scroll(새 페이지만 dirty)·예산(가까운 단계 먼저) 단위 시험. GPU 자원 크기·형식은 쓰는 단계(VC2)에서 본다.
-- **VC2**: 큐브·판 장면의 brick 내용이 CPU 참조 voxel화(삼각형 × voxel 상자 겹침, 3축 래스터 규칙)와 같다(opacity bit, albedo·normal 허용 안), 인스턴스 이동이 닿은 페이지만 다시 그린다.
+- **VC2**: 큐브·판 장면의 brick opacity가 CPU 참조 voxel화(같은 분리축 판정 — 경계 여유 안 판정은 제외)와 같다, 인스턴스 이동이 닿은 페이지만 다시 만든다, 메시 버퍼 용도 추가 뒤 기존 장면 A–U 그대로.
 - **VC3**: 공용 cone 함수 CPU 참조 대조(readback brick으로 같은 추적 — 경계 제외 어긋남 0), 두 경로 같은 장면의 가림·하늘 가시도 결과가 같다, voxel 없는 장면은 GI None과 같다.
 - **VC4–VC6**: 주입·bounce·반사 CPU 참조 대조, 이중 가산 없음(정적 배율 규칙 — 35.2절).
 - **VC7**: 시간 필터 수렴(정지 장면 N프레임 뒤 결정적 결과와 허용 안).

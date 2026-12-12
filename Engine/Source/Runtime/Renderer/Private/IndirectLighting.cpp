@@ -111,7 +111,7 @@ const char* IndirectLightingLoweringText(IndirectLightingLowering reason) noexce
     case IndirectLightingLowering::NoRayScene:
         return "no ray tracing scene is available";
     case IndirectLightingLowering::NoDeviceSupport:
-        return "the device lacks compute, 3D storage textures or pixel shader storage writes";
+        return "the device lacks compute or RGBA8 3D storage textures";
     }
 
     return "unknown";

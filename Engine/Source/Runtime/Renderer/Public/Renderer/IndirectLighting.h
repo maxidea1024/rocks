@@ -25,14 +25,14 @@ enum class IndirectLightingLowering : uint8 {
     NotImplemented = 1,
     // ray tracing 장면(RayScene — 계획 14.4절)이 없다(RayTraced).
     NoRayScene = 2,
-    // 장치가 방식의 요구 능력을 갖추지 못했다(VoxelConeTracing — compute·3D storage·PS storage
-    // 쓰기).
+    // 장치가 방식의 요구 능력을 갖추지 못했다(VoxelConeTracing — compute·RGBA8 3D storage 텍스처).
     NoDeviceSupport = 3
 };
 
 // 장치·렌더러 능력이다. rayScene은 RHI ray tracing API와 RayScene이 생길 때까지 거짓이다.
 // voxelConeTracingImplemented는 VoxelConeTracing 추적이 들어오는 단계(36.3절 VC3)부터 참이고,
-// voxelConeTracingDevice는 장치가 compute·3D storage 텍스처·PS storage 쓰기를 갖췄는가다.
+// voxelConeTracingDevice는 장치가 compute·3D storage 텍스처(RGBA8 typed store)를 갖췄는가다(36.2절
+// — voxel화는 compute).
 struct IndirectLightingCaps {
     bool rayScene = false;
     bool voxelConeTracingImplemented = false;
