@@ -45,14 +45,9 @@ ShellTryout::~ShellTryout() noexcept {
     // 셸 종료는 세션을 그 자리에서 끝낸다(35.13절 4 — 셸 프레임 밖, RunFrame 밖이다).
     if (session_) {
         session_->RequestStop();
+        // 끝나지 않으면(Stopping) 세션 소멸자가 Warning과 함께 Shutdown한다 — 여기서 다시
+        // 남기지 않는다.
         (void)session_->Step();
-        if (session_->State() == TryoutState::Stopping) {
-            Log::Warning(LogEditorFramework,
-                         "Tryout session {Id} did not stop before the shell closed; shutting it "
-                         "down with the session",
-                         session_->Id());
-        }
-
         session_.Reset();
     }
 
@@ -72,18 +67,53 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
         return Result<void>::Failure(list.Error());
     }
 
+    // 보임·켜짐은 UE DebuggerCommands.cpp MapAction(392–513행)과 같다(35.14절 4).
     ShellTryout* self = this;
+    const auto running = [self]() noexcept { return self->CanStop(); };
+    const auto paused = [self]() noexcept { return self->IsPaused(); };
+    const auto playing = [self]() noexcept { return self->CanStop() && !self->IsPaused(); };
     auto mapped = list.Value()->Map(
         PlayWorldPlayCommand,
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RequestPlay(); }),
          .canExecute =
-             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanPlay(); })});
+             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanPlay(); }),
+         .isVisible =
+             Delegate<bool()>::CreateLambda([self]() noexcept { return !self->HasSession(); })});
     if (mapped) {
         mapped = list.Value()->Map(
             PlayWorldStopCommand,
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RequestStop(); }),
-             .canExecute =
-                 Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStop(); })});
+             .canExecute = Delegate<bool()>::CreateLambda(running)});
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(
+            PlayWorldTogglePauseCommand,
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->TogglePause(); }),
+             .canExecute = Delegate<bool()>::CreateLambda(running)});
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(
+            PlayWorldPauseCommand,
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Pause(); }),
+             .canExecute = Delegate<bool()>::CreateLambda(playing),
+             .isVisible = Delegate<bool()>::CreateLambda(playing)});
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(
+            PlayWorldResumeCommand,
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Resume(); }),
+             .canExecute = Delegate<bool()>::CreateLambda(paused),
+             .isVisible = Delegate<bool()>::CreateLambda(paused)});
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(
+            PlayWorldSkipCommand,
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Skip(); }),
+             .canExecute = Delegate<bool()>::CreateLambda(paused)});
     }
 
     if (mapped) {
@@ -129,11 +159,67 @@ bool ShellTryout::CanStop() const noexcept {
     return session_ && session_->State() == TryoutState::Running;
 }
 
+bool ShellTryout::IsPaused() const noexcept {
+    return CanStop() && session_->IsPaused();
+}
+
+void ShellTryout::Pause() noexcept {
+    SetPaused(true);
+}
+
+void ShellTryout::Resume() noexcept {
+    SetPaused(false);
+}
+
+void ShellTryout::TogglePause() noexcept {
+    SetPaused(!IsPaused());
+}
+
+void ShellTryout::SetPaused(bool paused) noexcept {
+    if (!CanStop() || IsPaused() == paused) {
+        Log::Info(LogEditorFramework, "{Action} is ignored: the Tryout session is {State}",
+                  paused ? StringView("Pause") : StringView("Resume"),
+                  !CanStop() ? StringView("not running")
+                             : (paused ? StringView("paused") : StringView("running")));
+        return;
+    }
+
+    if (auto changed = session_->SetPaused(paused); !changed) {
+        Log::Warning(LogEditorFramework, "Tryout session {Id} could not {Action} ({Error})",
+                     session_->Id(), paused ? StringView("pause") : StringView("resume"),
+                     ErrorCodeName(changed.Error()));
+        return;
+    }
+
+    Log::Info(LogEditorFramework, "Tryout session {Id} {State}", session_->Id(),
+              paused ? StringView("paused") : StringView("resumed"));
+}
+
+void ShellTryout::Skip() noexcept {
+    if (!IsPaused()) {
+        Log::Info(LogEditorFramework, "Skip is ignored: the Tryout session is not paused");
+        return;
+    }
+
+    if (auto requested = session_->RequestSingleStep(); !requested) {
+        Log::Warning(LogEditorFramework,
+                     "Tryout session {Id} could not advance a single frame ({Error})",
+                     session_->Id(), ErrorCodeName(requested.Error()));
+    }
+}
+
 void ShellTryout::RequestPlay() noexcept {
     if (!CanPlay()) {
-        Log::Info(LogEditorFramework, "Play is ignored: {Reason}",
-                  !levels_.Session().IsOpen() ? StringView("no level is open")
-                                              : StringView("a Tryout session is already running"));
+        StringView reason = "a Tryout session is already running";
+        if (!levels_.Session().IsOpen()) {
+            reason = "no level is open";
+        } else if (playRequested_) {
+            reason = "Play is already requested";
+        } else if (session_ && session_->State() == TryoutState::Stopping) {
+            reason = "the previous Tryout session is still stopping";
+        }
+
+        Log::Info(LogEditorFramework, "Play is ignored: {Reason}", reason);
         return;
     }
 
@@ -158,6 +244,21 @@ void ShellTryout::OnLevelChanged(EditorLevelSession&) noexcept {
 }
 
 void ShellTryout::Tick() noexcept {
+    // STD180 (5): Tick은 셸 프레임 갱신에서만 한 번 돈다. Tryout RunFrame 안에서 셸 펌프가 다시
+    // 프레임 갱신을 부르면(막는 작업의 진행 창 등) 들어가지 않는다.
+    if (ticking_) {
+        Log::Error(LogEditorFramework,
+                   "The Tryout tick was re-entered from inside a Tryout frame; the nested tick "
+                   "is skipped");
+        return;
+    }
+
+    ticking_ = true;
+    TickSession();
+    ticking_ = false;
+}
+
+void ShellTryout::TickSession() noexcept {
     if (playRequested_) {
         playRequested_ = false;
         StartSession();

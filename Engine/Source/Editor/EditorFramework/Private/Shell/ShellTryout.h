@@ -65,9 +65,26 @@ public:
     bool CanPlay() const noexcept;
     // 세션이 Running일 때 참이다.
     bool CanStop() const noexcept;
+    // 세션이 Running이고 pause인지다.
+    bool IsPaused() const noexcept;
+
+    // Pause·Resume·Toggle·Skip이다(35.14절 3 — 그 자리에서 한다, UE bDebugPauseExecution·
+    // bDebugFrameStepExecution). 할 수 없으면 Info를 남기고 무시한다. Skip은 다음 셸 프레임의
+    // RunFrame 하나가 정확히 한 tick을 돈다. RunFrame 안에서 불리면(Busy) Warning이다.
+    void Pause() noexcept;
+    void Resume() noexcept;
+    void TogglePause() noexcept;
+    void Skip() noexcept;
 
     // 셸 프레임 한 번이다(프레임 갱신 맨 앞): 시작 요청 처리 → 세션 Step → 끝난 세션 놓기.
+    // 재진입(Tryout 프레임 안에서 셸 펌프가 다시 부름)은 Error 로그 뒤 건너뛴다(STD180 5).
     void Tick() noexcept;
+
+    // 셸이 쉬지 않고 프레임을 돌아야 하는지다(세션·시작 요청이 있을 때 — 백그라운드 갱신이 참을
+    // 돌려 유휴 대기를 짧게 한다, 35.13절 9). 그리는 것이 없어도 RunFrame이 실제 시간으로 돈다.
+    bool NeedsFrames() const noexcept {
+        return session_ || playRequested_;
+    }
 
     // 지금 세션이다(없으면 null — self-test).
     TryoutSession* Session() const noexcept {
@@ -88,10 +105,18 @@ public:
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
 
 private:
+    // Tick 본문이다(재진입 표지 안).
+    void TickSession() noexcept;
     // 시작 요청을 처리한다(35.13절 3). 실패는 원인 로그 뒤 알림 하나다.
     void StartSession() noexcept;
     // 시작 실패 알림이다(Show Log).
     void NotifyStartFailed(ErrorCode error) noexcept;
+    // pause를 바꾼다(Pause·Resume 공용).
+    void SetPaused(bool paused) noexcept;
+    // 세션이 있는지다(Play 보임 — UE CanShowNonPlayWorldOnlyActions의 반대).
+    bool HasSession() const noexcept {
+        return static_cast<bool>(session_);
+    }
 
     Allocator& allocator_;
     ModuleLoader& modules_;
@@ -105,6 +130,7 @@ private:
     bool playRequested_ = false;
     bool engineGroupHeld_ = false;
     bool listening_ = false;
+    bool ticking_ = false;
 };
 
 } // namespace rocks::editor

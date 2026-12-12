@@ -47,5 +47,12 @@ inline constexpr uint64 PlayWorldCommandDomain = 0x53545241504C4159ull;
 inline constexpr Guid PlayWorldPlayCommand{PlayWorldCommandDomain, 1};
 // Tryout 세션을 끝낸다(UE FPlayWorldCommands::StopPlaySession — Esc).
 inline constexpr Guid PlayWorldStopCommand{PlayWorldCommandDomain, 2};
+// pause면 이어 하고 아니면 pause한다(UE TogglePlayPauseOfPlaySession — Pause 키, 35.14절 2).
+inline constexpr Guid PlayWorldTogglePauseCommand{PlayWorldCommandDomain, 3};
+// Tryout을 pause·이어 하기·한 프레임 진행한다(UE PausePlaySession·ResumePlaySession·
+// SingleFrameAdvance — 키 없음).
+inline constexpr Guid PlayWorldPauseCommand{PlayWorldCommandDomain, 4};
+inline constexpr Guid PlayWorldResumeCommand{PlayWorldCommandDomain, 5};
+inline constexpr Guid PlayWorldSkipCommand{PlayWorldCommandDomain, 6};
 
 } // namespace rocks::editor

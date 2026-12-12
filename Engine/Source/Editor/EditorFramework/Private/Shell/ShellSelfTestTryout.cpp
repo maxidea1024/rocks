@@ -5,6 +5,7 @@
 #include "ShellLevels.h"
 #include "ShellTryout.h"
 
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -14,6 +15,9 @@
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Engine/Engine.h>
+#include <Input/InputEvent.h>
+#include <UiFramework/Application/Application.h>
+#include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -46,6 +50,84 @@ bool StepTryoutFrames(ui::UiWindowSet& windows) noexcept {
     return true;
 }
 
+// 주 창에 키를 누르고 뗀다(alt면 왼쪽 Alt를 함께 — 초점 경로·창 단위 명령을 거치는 실제 단축키
+// 경로다). 키 누름이 처리됐으면 참이다.
+bool PressTryoutKey(ui::Application& app, input::Key key, bool alt) noexcept {
+    bool routed = true;
+    if (alt) {
+        routed =
+            static_cast<bool>(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt)));
+    }
+
+    auto handled = app.RouteKey(0, input::InputEvent::KeyDown(key));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(key));
+    if (alt) {
+        (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftAlt));
+    }
+
+    return routed && handled && handled.Value();
+}
+
+// 셸 프레임 하나다(Skip 검사 — 그 프레임의 RunFrame 하나만 본다).
+bool StepTryoutFrame(ui::UiWindowSet& windows) noexcept {
+    if (auto stepped = windows.Step(); !stepped) {
+        Log::Error(LogEditorFramework, "The shell frame failed during the Tryout checks ({Error})",
+                   ErrorCodeName(stepped.Error()));
+        return false;
+    }
+
+    return true;
+}
+
+// Pause·Skip·Resume 검사다(35.14절 5 — Pause 키 → pause·명령 보임 → 게임 시간 멈춤 → Skip 한
+// tick → Resume 뒤 다시 진행). 세션은 Running이다.
+void CheckTryoutPause(ui::UiWindowSet& windows, ui::Application& app,
+                      const ui::CommandList& commands, ShellTryout& tryout,
+                      const auto& expect) noexcept {
+    TryoutSession* session = tryout.Session();
+    World* world = session != nullptr && session->GetEngine() != nullptr
+                       ? session->GetEngine()->WorldAt(0)
+                       : nullptr;
+    if (!expect(world != nullptr, "the Tryout session has a world")) {
+        return;
+    }
+
+    expect(commands.IsVisible(PlayWorldPauseCommand) && commands.IsEnabled(PlayWorldPauseCommand) &&
+               !commands.IsVisible(PlayWorldResumeCommand) &&
+               !commands.IsVisible(PlayWorldPlayCommand) &&
+               !commands.IsEnabled(PlayWorldSkipCommand),
+           "a running session shows Pause and hides Play and Resume, Skip is disabled");
+    expect(PressTryoutKey(app, PlayWorldTogglePauseChord.key, false) && tryout.IsPaused() &&
+               session->IsPaused() && world->IsPaused(),
+           "the Pause key pauses the Tryout session");
+    expect(
+        !commands.IsVisible(PlayWorldPauseCommand) && commands.IsVisible(PlayWorldResumeCommand) &&
+            commands.IsEnabled(PlayWorldResumeCommand) && commands.IsEnabled(PlayWorldSkipCommand),
+        "a paused session shows Resume and enables Skip");
+    const double paused = world->Clock().GameTimeSeconds();
+    const bool held = StepTryoutFrames(windows);
+    expect(held && world->Clock().GameTimeSeconds() == paused && !world->LastStep().singleStep &&
+               world->LastStep().fixedSteps == 0,
+           "the paused Tryout world keeps its game time");
+
+    expect(commands.Execute(PlayWorldSkipCommand), "Skip runs while paused");
+    const bool skipped = StepTryoutFrame(windows);
+    const double stepped = world->Clock().GameTimeSeconds();
+    expect(skipped && world->LastStep().singleStep && world->LastStep().fixedSteps == 1 &&
+               stepped > paused,
+           "Skip advances exactly one tick on the next shell frame");
+    const bool after = StepTryoutFrame(windows);
+    expect(after && !world->LastStep().singleStep && world->LastStep().fixedSteps == 0 &&
+               world->Clock().GameTimeSeconds() == stepped && tryout.IsPaused(),
+           "the session stays paused after Skip");
+
+    expect(commands.Execute(PlayWorldResumeCommand) && !tryout.IsPaused() && !world->IsPaused(),
+           "Resume continues the Tryout session");
+    const bool resumed = StepTryoutFrames(windows);
+    expect(resumed && world->Clock().GameTimeSeconds() > stepped,
+           "the resumed Tryout world advances its game time");
+}
+
 // 레벨에 루트가 있는 빈 Actor 하나를 Spawn한다(Outliner self-test와 같은 명령 경로).
 bool SpawnTryoutActor(EditorLevelSession& level, uint64& requestId) noexcept {
     const auto header = [&level, &requestId]() noexcept {
@@ -69,8 +151,8 @@ bool SpawnTryoutActor(EditorLevelSession& level, uint64& requestId) noexcept {
 
 } // namespace
 
-bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
-                       ShellLevels& levels, ShellTryout& tryout) noexcept {
+bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                       ShellAssets& assets, ShellLevels& levels, ShellTryout& tryout) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -85,11 +167,14 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAsse
         return false;
     }
 
-    // 레벨이 없으면 둘 다 꺼져 있고 Esc는 처리되지 않는다(초점 경로·다른 명령이 받는다).
+    // 레벨이 없으면 둘 다 꺼져 있고 Esc·Pause 키는 처리되지 않는다(초점 경로·다른 명령이 받는다).
     expect(!tryout.CanPlay() && !tryout.CanStop() && tryout.Session() == nullptr,
            "Play and Stop are disabled without a level");
-    expect(!commands->Process(PlayWorldStopChord, false),
+    ui::Application& app = primary.App();
+    expect(!PressTryoutKey(app, PlayWorldStopChord.key, false),
            "Escape passes through when no Tryout session runs");
+    expect(!PressTryoutKey(app, PlayWorldTogglePauseChord.key, false),
+           "the Pause key passes through when no Tryout session runs");
 
     tryout.SetFixedFrameDelta(TryoutSelfTestFrameSeconds);
     EditorLevelSession& level = levels.Session();
@@ -111,7 +196,7 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAsse
     expect(spawned, "the Tryout self-test actors are spawned");
 
     // Play(Alt+P)는 표시만 하고 다음 셸 프레임이 시작한다(STD179).
-    expect(tryout.CanPlay() && commands->Process(PlayWorldPlayChord, false) &&
+    expect(tryout.CanPlay() && PressTryoutKey(app, PlayWorldPlayChord.key, true) &&
                tryout.Session() == nullptr && !tryout.CanPlay(),
            "Alt+P requests Play and the session starts on the next frame");
     const bool played = StepTryoutFrames(windows);
@@ -122,9 +207,12 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAsse
     expect(session != nullptr && session->Adoption().adopted.actors == TryoutSelfTestActors,
            "the Tryout world adopted the level actors");
     expect(!tryout.CanPlay() && tryout.CanStop(), "Stop is enabled and Play is disabled in Tryout");
+    if (session != nullptr) {
+        CheckTryoutPause(windows, app, *commands, tryout, expect);
+    }
 
     // Stop(Esc)도 표시만 하고 다음 프레임이 끝낸다.
-    expect(commands->Process(PlayWorldStopChord, false), "Escape stops the Tryout session");
+    expect(PressTryoutKey(app, PlayWorldStopChord.key, false), "Escape stops the Tryout session");
     const bool stopped = StepTryoutFrames(windows);
     expect(stopped && tryout.Session() == nullptr && tryout.CanPlay() && !tryout.CanStop(),
            "the Tryout session ends after Stop and Play is enabled again");

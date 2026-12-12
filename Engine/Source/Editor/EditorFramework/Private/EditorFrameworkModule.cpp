@@ -579,17 +579,29 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 막대가 움직이게).
     // 설정 sync가 맨 앞이다(hot reload 파일·다른 스레드 쓰기를 적용하고 설정 화면의
     // 바깥 변경 처리를 부른다).
-    ShellSettingsSync* shellSettings = &settingsSync;
-    ShellAssets* shellAssets = &assets;
-    ShellLevels* shellLevels = &levels;
-    ShellProgress* shellProgress = &progress;
-    windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda(
-        [shellSettings, shellAssets, shellLevels, shellProgress]() noexcept {
-            (void)shellSettings->Tick();
-            shellAssets->Tick();
-            shellLevels->Tick();
-            return shellProgress->Pull();
-        }));
+    // Tryout 세션이 있으면 유휴 대기를 짧게 한다(35.13절 9 — 그리는 것이 없어도 셸 프레임마다
+    // RunFrame이 돈다, STD180). 대상이 많아 delegate 안에 직접 담지 않는다(이 함수가 끝날 때까지
+    // 산다).
+    struct BackgroundTargets {
+        ShellSettingsSync* settings;
+        ShellAssets* assets;
+        ShellLevels* levels;
+        ShellProgress* progress;
+        const ShellTryout* tryout;
+    };
+    BackgroundTargets backgroundTargets{.settings = &settingsSync,
+                                        .assets = &assets,
+                                        .levels = &levels,
+                                        .progress = &progress,
+                                        .tryout = &tryout};
+    BackgroundTargets* background = &backgroundTargets;
+    windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda([background]() noexcept {
+        (void)background->settings->Tick();
+        background->assets->Tick();
+        background->levels->Tick();
+        const bool progressPending = background->progress->Pull();
+        return progressPending || background->tryout->NeedsFrames();
+    }));
     // 진행 창은 창 집합을 바꿔도 되는 프레임 갱신에서 열고 닫는다(28.5절 5 — 백그라운드 갱신은
     // live resize 바로 그리기에서도 불린다). 창 집합이 부서지기 전에 창을 닫고 뗀다. 다시 빌드
     // 창도 같은 자리에서 열고 빌드 출력을 당긴다(30.4절 7 ST7d3).

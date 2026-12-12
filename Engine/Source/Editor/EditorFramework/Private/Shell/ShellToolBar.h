@@ -53,8 +53,7 @@ public:
 
     // 툴바를 지어 host에 넣고 등록부 관찰을 시작한다. 명령 항목은 레벨·Tryout의 주 창 명령 목록으로
     // 찾는다(ShellLevels·ShellTryout Initialize 뒤에 부른다 — 아니면 NotReady). 두 번 부르면
-    // AlreadyExists,
-    // 툴바 메뉴가 등록되지 않았으면 NotFound, 나머지는 할당 오류다.
+    // AlreadyExists, 툴바 메뉴가 등록되지 않았으면 NotFound, 나머지는 할당 오류다.
     Result<void> Build(ui::Application& app, const SharedPtr<ui::Overlay>& host) noexcept;
 
     // 지금 왼쪽·오른쪽 툴바다(Build 전이면 null — self-test). 다시 짓기 전까지만 쓴다.

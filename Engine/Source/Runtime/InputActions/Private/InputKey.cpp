@@ -110,6 +110,7 @@ constexpr const char* KeyboardKeyNames[] = {
     "Decimal",
     "NumPadEnter",
     "Android_Back",
+    "Pause",
 };
 static_assert(sizeof(KeyboardKeyNames) / sizeof(KeyboardKeyNames[0]) == KeyCount,
               "keyboard key name table must match input::Key");

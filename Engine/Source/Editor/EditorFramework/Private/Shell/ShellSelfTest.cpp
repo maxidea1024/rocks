@@ -124,7 +124,7 @@ constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Play·Stop).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
-constexpr usize ToolBarSelfTestBlockCount = 5;
+constexpr usize ToolBarSelfTestBlockCount = 8;
 // 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
 constexpr StringView AssetWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
 constexpr StringView AssetWindowSelfTestName = "M_DefaultSurface";
@@ -584,7 +584,11 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
                assetEditor != nullptr && playWorld != nullptr &&
                assetEditor->Find(AssetEditorSaveCommand) != nullptr &&
                playWorld->Find(PlayWorldPlayCommand) != nullptr &&
-               playWorld->Find(PlayWorldStopCommand) != nullptr,
+               playWorld->Find(PlayWorldStopCommand) != nullptr &&
+               playWorld->Find(PlayWorldTogglePauseCommand) != nullptr &&
+               playWorld->Find(PlayWorldPauseCommand) != nullptr &&
+               playWorld->Find(PlayWorldResumeCommand) != nullptr &&
+               playWorld->Find(PlayWorldSkipCommand) != nullptr,
            "the command registry starts with the Generic, MainFrame, AssetEditor and "
            "PlayWorld sets");
     expect(!commands.IsFileEnabled(), "a headless run does not use the key bindings file");
@@ -1904,17 +1908,45 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                blockIs(1, ui::ToolBarBlockKind::Button, ui::icons::BrowseContent) &&
                blockIs(2, ui::ToolBarBlockKind::Separator, {}) &&
                blockIs(3, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
-               blockIs(4, ui::ToolBarBlockKind::Button, ui::icons::Stop),
-           "the main tool bar has Save, Browse Level, a separator, Play and Stop in order");
-    const ui::ToolBarBlock* play = main->BlockAt(3);
-    const ui::ToolBarBlock* stop = main->BlockAt(4);
-    expect(play != nullptr && play->command.HasValue() &&
-               play->command.Value() == PlayWorldPlayCommand && stop != nullptr &&
-               stop->command.HasValue() && stop->command.Value() == PlayWorldStopCommand,
-           "the Play and Stop buttons are the PlayWorld commands");
-    expect(play != nullptr && play->canExecute.IsBound() && !play->canExecute.Execute() &&
-               stop != nullptr && stop->canExecute.IsBound() && !stop->canExecute.Execute(),
-           "Play and Stop are disabled without a level");
+               blockIs(4, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
+               blockIs(5, ui::ToolBarBlockKind::Button, ui::icons::Pause) &&
+               blockIs(6, ui::ToolBarBlockKind::Button, ui::icons::Skip) &&
+               blockIs(7, ui::ToolBarBlockKind::Button, ui::icons::Stop),
+           "the main tool bar has Save, Browse Level, a separator, Play, Resume, Pause, Skip "
+           "and Stop in order");
+    // Play 묶음은 PlayWorld 명령이고 레벨이 없으면 모두 꺼지며 Play·Skip·Stop만 보인다(35.14절 4).
+    struct PlayBlockExpectation {
+        Guid command;
+        bool visible = false;
+    };
+
+    constexpr PlayBlockExpectation playBlocks[] = {{PlayWorldPlayCommand, true},
+                                                   {PlayWorldResumeCommand, false},
+                                                   {PlayWorldPauseCommand, false},
+                                                   {PlayWorldSkipCommand, true},
+                                                   {PlayWorldStopCommand, true}};
+    constexpr usize playFirstBlock = 3;
+    usize blockIndex = playFirstBlock;
+    bool playCommandsMatch = true;
+    bool playDisabled = true;
+    bool playVisibility = true;
+    for (const PlayBlockExpectation& expected : playBlocks) {
+        const ui::ToolBarBlock* block = main->BlockAt(blockIndex++);
+        if (block == nullptr) {
+            playCommandsMatch = false;
+            continue;
+        }
+
+        playCommandsMatch = playCommandsMatch && block->command.HasValue() &&
+                            block->command.Value() == expected.command;
+        playDisabled = playDisabled && block->canExecute.IsBound() && !block->canExecute.Execute();
+        const bool visible = !block->isVisible.IsBound() || block->isVisible.Execute();
+        playVisibility = playVisibility && visible == expected.visible;
+    }
+
+    expect(playCommandsMatch, "the Play group buttons are the PlayWorld commands");
+    expect(playDisabled, "the Play group is disabled without a level");
+    expect(playVisibility, "only Play, Skip and Stop show without a session");
     const ui::ToolBarBlock* combo = settings->BlockAt(0);
     expect(settings->BlockCount() == 1 && combo != nullptr &&
                combo->kind == ui::ToolBarBlockKind::ComboButton &&
@@ -2160,7 +2192,7 @@ int32 RunShellSelfTest(
         CheckProjects(allocator, windows, primary, menus, recent, projectSwitch, projectsWindow,
                       expect);
         // Tryout 검사는 레벨을 만들므로 self-test 프로젝트에서만 한다(35.13절 6).
-        expect(RunTryoutSelfTest(allocator, windows, assets, levels, tryout),
+        expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout),
                "the Tryout checks pass");
     } else {
         Log::Info(LogEditorFramework,

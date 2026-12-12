@@ -22,6 +22,8 @@ inline constexpr ui::KeyChord OutputLogDrawerChord{.key = input::Key::Grave, .al
 // Tryout Play·Stop 기본 단축키다(UE FPlayWorldCommands RepeatLastPlay Alt+P·StopPlaySession Esc).
 inline constexpr ui::KeyChord PlayWorldPlayChord{.key = input::Key::P, .alt = true};
 inline constexpr ui::KeyChord PlayWorldStopChord{.key = input::Key::Escape};
+// Toggle Play/Pause 기본 단축키다(UE TogglePlayPauseOfPlaySession — Pause 키).
+inline constexpr ui::KeyChord PlayWorldTogglePauseChord{.key = input::Key::Pause};
 
 // 셸 명령 셋 넷이다(Docs/Design/RocksStrata 26장 STD85·33.10절 8·35.13절 1): `Strata.Generic`(Undo·
 // Redo·Rename·Delete·Duplicate — UE FGenericCommands), `Strata.MainFrame`(Save Current Level·Open

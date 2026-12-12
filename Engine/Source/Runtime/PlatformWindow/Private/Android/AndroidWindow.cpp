@@ -124,6 +124,9 @@ input::Key KeyFromKeyCode(int32_t code) noexcept {
     case AKEYCODE_BACK:
         // 뒤로 가기는 소비하고 키 이벤트로만 넘긴다(앱을 끝내지 않는다 — UE와 같다).
         return input::Key::Back;
+    case AKEYCODE_BREAK:
+        // Pause/Break다(UE AndroidPlatformInput.cpp 78행).
+        return input::Key::Pause;
     default:
         return input::Key::None;
     }

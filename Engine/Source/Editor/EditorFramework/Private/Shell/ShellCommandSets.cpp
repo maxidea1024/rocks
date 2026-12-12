@@ -132,6 +132,34 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                                    PlayWorldCommandCategory);
         }
 
+        // Pause·Resume·Skip이다(35.14절 2 — UE DebuggerCommands.cpp 359–364행).
+        if (added) {
+            added = playWorld_.Add(
+                PlayWorldTogglePauseCommand, Loc("Shell.Commands.TogglePause", "Toggle Play/Pause"),
+                Loc("Shell.Commands.TogglePauseToolTip",
+                    "Resume playing if paused, or pause if playing"),
+                {.primary = PlayWorldTogglePauseChord, .secondary = {}}, PlayWorldCommandCategory);
+        }
+
+        if (added) {
+            added = playWorld_.Add(PlayWorldPauseCommand, Loc("Shell.Commands.Pause", "Pause"),
+                                   Loc("Shell.Commands.PauseToolTip", "Pauses the Tryout session"),
+                                   {}, PlayWorldCommandCategory);
+        }
+
+        if (added) {
+            added = playWorld_.Add(
+                PlayWorldResumeCommand, Loc("Shell.Commands.Resume", "Resume"),
+                Loc("Shell.Commands.ResumeToolTip", "Resumes the paused Tryout session"), {},
+                PlayWorldCommandCategory);
+        }
+
+        if (added) {
+            added = playWorld_.Add(PlayWorldSkipCommand, Loc("Shell.Commands.Skip", "Skip"),
+                                   Loc("Shell.Commands.SkipToolTip", "Advances a single frame"), {},
+                                   PlayWorldCommandCategory);
+        }
+
         if (!added) {
             return added;
         }
