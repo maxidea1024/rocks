@@ -2330,9 +2330,10 @@ WATER_INSTANCES = [
     ("MI_WaterNoRefraction", {}, {"IndexOfRefraction": 1.0}),
 ]
 
-# 전시물(줄 순서 — MaterialShowcaseExhibits.h도 이 표로 만든다): (머티리얼, 제목, 부제).
-EXHIBIT_ROWS = [
-    # 줄 1: 표면 기본(M_ShowcaseStandard 인스턴스).
+# 전시물 주제(더한 순서, 주제마다 8개 — 20.20절): (머티리얼, 제목, 부제). 줄은 EXHIBIT_ROWS가 최신 주제부터
+# 둘씩 묶어 만든다.
+EXHIBIT_THEMES = [
+    # 주제 1: 표면 기본(M_ShowcaseStandard 인스턴스).
     [("MI_GlossyPlastic", "Glossy Plastic", "DefaultLit  |  instance  |  roughness 0.12"),
      ("MI_RoughPlastic", "Rough Plastic", "DefaultLit  |  instance  |  roughness 0.75"),
      ("MI_Ceramic", "Ceramic", "DefaultLit  |  instance  |  specular 0.6"),
@@ -2341,7 +2342,7 @@ EXHIBIT_ROWS = [
      ("MI_Copper", "Copper", "metallic 1  |  roughness 0.45"),
      ("MI_Brass", "Brass", "metallic 1  |  roughness 0.32"),
      ("MI_Chrome", "Chrome", "metallic 1  |  roughness 0.04")],
-    # 줄 2: shading model.
+    # 주제 2: shading model.
     [("M_CarPaint", "Car Paint", "ClearCoat  |  Voronoi flakes"),
      ("M_Pearl", "Pearl", "ClearCoat  |  Fresnel rainbow sheen"),
      ("M_CarbonFiber", "Carbon Fiber", "ClearCoat  |  procedural weave"),
@@ -2350,7 +2351,7 @@ EXHIBIT_ROWS = [
      ("M_Wax", "Candle Wax", "SubsurfaceProfile  |  transmission"),
      ("M_Velvet", "Velvet", "Cloth  |  fuzz"),
      ("M_Leaf", "Leaf", "TwoSidedFoliage  |  transmission")],
-    # 줄 3: 굴절·반투명 블렌드.
+    # 주제 3: 굴절·반투명 블렌드.
     [("M_Glass", "Glass", "Refraction  |  IOR 1.5  |  Fresnel"),
      ("M_Water", "Water", "Refraction  |  IOR 1.33  |  ripples"),
      ("M_Frosted", "Frosted Glass", "SceneColor  |  4 jittered taps"),
@@ -2359,7 +2360,7 @@ EXHIBIT_ROWS = [
      ("M_Ghost", "Ghost", "AlphaComposite  |  premultiplied"),
      ("M_Smoke", "Smoke", "Translucent  |  turbulent noise  |  Time"),
      ("M_Hologram", "Hologram", "Additive  |  Fresnel  |  scan lines")],
-    # 줄 4: 마스크·정점 애니메이션.
+    # 주제 4: 마스크·정점 애니메이션.
     [("M_Perforated", "Perforated Metal", "Masked  |  two-sided"),
      ("M_Chainlink", "Chain Link", "Masked  |  alpha to coverage"),
      ("M_Dissolve", "Dissolve", "Masked  |  noise threshold  |  Time"),
@@ -2368,7 +2369,7 @@ EXHIBIT_ROWS = [
      ("M_Spikes", "Spikes", "WPO  |  Voronoi VectorNoise"),
      ("M_Twist", "Twist", "WPO  |  RotateAboutAxis"),
      ("M_Scanner", "Scanner", "SphereMask  |  emissive grid")],
-    # 줄 5: 절차 무늬.
+    # 주제 5: 절차 무늬.
     [("M_Marble", "Marble", "GradientTex turbulence"),
      ("M_Wood", "Wood", "procedural rings"),
      ("M_Lava", "Lava", "Voronoi  |  emissive  |  Time"),
@@ -2377,7 +2378,7 @@ EXHIBIT_ROWS = [
      ("M_Stripes", "Stripes", "Panner  |  emissive"),
      ("M_Swirl", "Swirl", "Rotator  |  Time"),
      ("M_Neon", "Neon", "Unlit  |  HDR emissive  |  Time")],
-    # 줄 6: 텍스처·고급 노드.
+    # 주제 6: 텍스처·고급 노드.
     [("M_Tiles", "Tiles", "texture + normal map"),
      ("M_Parallax", "Parallax", "BumpOffset  |  Desaturation"),
      ("M_Triplanar", "Triplanar", "world-aligned  |  3 projections"),
@@ -2386,7 +2387,7 @@ EXHIBIT_ROWS = [
      ("M_VolumeTexture", "Volume Texture", "Texture3D  |  gyroid slices"),
      ("M_CustomHlsl", "Custom HLSL", "Custom node  |  Mandelbrot"),
      ("M_SoapBubble", "Soap Bubble", "translucent  |  thin-film hue")],
-    # 줄 7: 금속 마감.
+    # 주제 7: 금속 마감.
     [("M_BrushedSteel", "Brushed Steel", "metallic  |  stretched noise streaks"),
      ("M_HammeredCopper", "Hammered Copper", "Voronoi VectorNoise dents"),
      ("M_RustedIron", "Rusted Iron", "noise mask  |  metal to rust"),
@@ -2395,7 +2396,7 @@ EXHIBIT_ROWS = [
      ("M_GoldLeaf", "Gold Leaf", "ClearCoat  |  flake mask"),
      ("M_Damascus", "Damascus Steel", "noise-warped bands"),
      ("M_Galvanized", "Galvanized", "Cellnoise crystals")],
-    # 줄 8: 자연·유기.
+    # 주제 8: 자연·유기.
     [("M_MossStone", "Moss Stone", "VertexNormal  |  moss on top"),
      ("M_Sand", "Sand", "ripple normal  |  grain noise"),
      ("M_Snow", "Snow", "Subsurface  |  emissive glints"),
@@ -2404,7 +2405,7 @@ EXHIBIT_ROWS = [
      ("M_Leather", "Leather", "ClearCoat  |  Voronoi grain"),
      ("M_Bark", "Bark", "stretched turbulent noise"),
      ("M_Terracotta", "Terracotta", "rough clay  |  specular 0.3")],
-    # 줄 9: 직물·부드러운 표면.
+    # 주제 9: 직물·부드러운 표면.
     [("M_Denim", "Denim", "Cloth  |  twill lines"),
      ("M_Silk", "Silk", "Cloth  |  colored sheen"),
      ("M_KnitWool", "Knit Wool", "Cloth  |  stitch pattern"),
@@ -2413,7 +2414,7 @@ EXHIBIT_ROWS = [
      ("M_LeafVeins", "Leaf Veins", "TwoSidedFoliage  |  veins"),
      ("M_Peach", "Peach", "Subsurface  |  Fresnel fuzz"),
      ("M_Onyx", "Onyx", "Subsurface  |  banded stone")],
-    # 줄 10: 스타일·NPR.
+    # 주제 10: 스타일·NPR.
     [("M_Toon", "Toon", "Unlit  |  3-band N.L  |  outline"),
      ("M_Gooch", "Gooch", "Unlit  |  cool-to-warm N.L"),
      ("M_Hatching", "Hatching", "Unlit  |  Step ink lines"),
@@ -2422,7 +2423,7 @@ EXHIBIT_ROWS = [
      ("M_Matcap", "Matcap", "Unlit  |  ReflectionVector"),
      ("M_Posterize", "Posterize", "Floor  |  6 color bands"),
      ("M_Blueprint", "Blueprint", "Unlit  |  grid  |  Fresnel")],
-    # 줄 11: 효과·애니메이션.
+    # 주제 11: 효과·애니메이션.
     [("M_ForceField", "Force Field", "Additive  |  Voronoi  |  Time"),
      ("M_Fire", "Fire", "Additive  |  turbulence  |  Time"),
      ("M_Plasma", "Plasma", "Unlit  |  Sine interference"),
@@ -2431,7 +2432,7 @@ EXHIBIT_ROWS = [
      ("M_Electric", "Electric", "noise zero lines  |  flicker"),
      ("M_CrtScreen", "CRT Screen", "scan lines  |  RGB triads"),
      ("M_PulseRings", "Pulse Rings", "emissive rings  |  Time")],
-    # 줄 12: 절차 패턴.
+    # 주제 12: 절차 패턴.
     [("M_Bricks", "Bricks", "running bond  |  Cellnoise tint"),
      ("M_HexTiles", "Hex Tiles", "Fmod  |  Step  |  hexagons"),
      ("M_Truchet", "Truchet", "random quarter circles"),
@@ -2440,7 +2441,7 @@ EXHIBIT_ROWS = [
      ("M_Terrazzo", "Terrazzo", "Voronoi chips  |  Cellnoise"),
      ("M_Scales", "Scales", "offset rows  |  Fresnel hue"),
      ("M_Circuit", "Circuit Board", "random traces  |  pulse")],
-    # 줄 13: 눈(M_ShowcaseEye 인스턴스 — 20.16절).
+    # 주제 13: 눈(M_ShowcaseEye 인스턴스 — 20.16절).
     [("MI_BrownEye", "Brown Eye", "Eye  |  iris parallax  |  instance"),
      ("MI_BlueEye", "Blue Eye", "Eye  |  IrisMask  |  IrisDistance"),
      ("MI_GreenEye", "Green Eye", "Eye  |  central heterochromia"),
@@ -2449,7 +2450,7 @@ EXHIBIT_ROWS = [
      ("MI_DilatedEye", "Dilated Eye", "Eye  |  large pupil"),
      ("MI_CatEye", "Cat Eye", "Eye  |  vertical slit pupil"),
      ("MI_GoatEye", "Goat Eye", "Eye  |  horizontal bar pupil")],
-    # 줄 14: 머리카락(M_ShowcaseHair 인스턴스 — 20.17절).
+    # 주제 14: 머리카락(M_ShowcaseHair 인스턴스 — 20.17절).
     [("MI_BlackHair", "Black Hair", "Hair  |  low scatter"),
      ("MI_BrownHair", "Brown Hair", "Hair  |  instance  |  strands"),
      ("MI_BlondeHair", "Blonde Hair", "Hair  |  high scatter"),
@@ -2458,7 +2459,7 @@ EXHIBIT_ROWS = [
      ("MI_WavyHair", "Wavy Hair", "Hair  |  waved tangent"),
      ("MI_CurlyHair", "Curly Hair", "Hair  |  tight waves"),
      ("MI_Fur", "Fur", "Hair  |  short strands")],
-    # 줄 15: 얇은 투명(M_ShowcaseThin 인스턴스 — 20.18절).
+    # 주제 15: 얇은 투명(M_ShowcaseThin 인스턴스 — 20.18절).
     [("MI_ThinClear", "Clear Pane", "ThinTranslucent  |  clear"),
      ("MI_ThinGreen", "Green Bottle", "ThinTranslucent  |  transmittance"),
      ("MI_ThinAmber", "Amber", "ThinTranslucent  |  transmittance"),
@@ -2467,7 +2468,7 @@ EXHIBIT_ROWS = [
      ("MI_ThinRose", "Rose", "ThinTranslucent  |  transmittance"),
      ("MI_ThinFrosted", "Frosted Film", "ThinTranslucent  |  rough coat"),
      ("MI_ThinCoated", "Coated Film", "coat color  |  transmittance")],
-    # 줄 16: 물(M_ShowcaseWater 인스턴스 — 20.19절).
+    # 주제 16: 물(M_ShowcaseWater 인스턴스 — 20.19절).
     [("MI_WaterClear", "Clear Water", "SingleLayerWater  |  IOR 1.33"),
      ("MI_WaterTropical", "Tropical", "SingleLayerWater  |  turquoise"),
      ("MI_WaterOcean", "Deep Ocean", "SingleLayerWater  |  strong absorption"),
@@ -2477,6 +2478,23 @@ EXHIBIT_ROWS = [
      ("MI_WaterRipples", "Ripples", "SingleLayerWater  |  Time normal"),
      ("MI_WaterNoRefraction", "No Refraction", "SingleLayerWater  |  IOR 1.0")],
 ]
+
+
+# 한 줄의 주제 수다(20.20절 — 8줄 × 16칸, 왼쪽 반이 더 새 주제).
+THEMES_PER_ROW = 2
+
+
+def exhibit_rows():
+    """주제 목록을 최신부터 THEMES_PER_ROW개씩 묶어 줄을 만든다(0줄이 카메라 앞)."""
+    if len(EXHIBIT_THEMES) % THEMES_PER_ROW != 0:
+        sys.exit(f"make_showcase.py: {len(EXHIBIT_THEMES)} themes do not fill rows of "
+                 f"{THEMES_PER_ROW} themes (pair the next theme or change THEMES_PER_ROW)")
+    newest_first = list(reversed(EXHIBIT_THEMES))
+    return [sum(newest_first[i:i + THEMES_PER_ROW], [])
+            for i in range(0, len(newest_first), THEMES_PER_ROW)]
+
+
+EXHIBIT_ROWS = exhibit_rows()
 
 TEXTURES = [
     # (이름, 원천 파일, import 설정). 원천 파일이 None이면 import 설정이 원천을 준다(cube·배열).
@@ -2516,6 +2534,9 @@ def validate_exhibits():
             sys.exit(f"make_showcase.py: {name} and {builders[builder]} share the builder "
                      f"{builder.__name__} (a later def with the same name replaced an earlier one)")
         builders[builder] = name
+    theme_columns = len(EXHIBIT_THEMES[0])
+    if any(len(theme) != theme_columns for theme in EXHIBIT_THEMES):
+        sys.exit("make_showcase.py: every exhibit theme needs the same number of exhibits")
     columns = len(EXHIBIT_ROWS[0])
     if any(len(row) != columns for row in EXHIBIT_ROWS):
         sys.exit("make_showcase.py: every exhibit row needs the same number of columns")
@@ -2750,6 +2771,7 @@ def exhibits_header():
         "",
         f"inline constexpr rocks::uint32 MaterialShowcaseRows = {rows};",
         f"inline constexpr rocks::uint32 MaterialShowcaseColumns = {columns};",
+        f"inline constexpr rocks::uint32 MaterialShowcaseThemeColumns = {len(EXHIBIT_THEMES[0])};",
         "",
         "inline constexpr MaterialShowcaseExhibit",
         "    MaterialShowcaseExhibits[MaterialShowcaseRows][MaterialShowcaseColumns] = {",

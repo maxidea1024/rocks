@@ -11,18 +11,22 @@ namespace {
 // 경로 수치다(Docs/Design/MaterialSystem 20.12절). 단위 cm·초.
 // 전경(카메라 시작점)에 머무는 시간이다.
 constexpr double OverviewHoldSeconds = 3.0;
-// 한 줄 앞을 지나는 시간이다(전시물 하나에 약 3초).
-constexpr double RowPassSeconds = 20.0;
-// 전경에서 첫 줄 시작 자세로, 앞 줄 끝에서 다음 줄 시작 자세로 옮기는 시간이다.
-constexpr double FirstRowEnterSeconds = 6.0;
-constexpr double RowEnterSeconds = 4.0;
-// 마지막 줄 끝에서 전경으로 돌아오는 시간이다(갤러리를 가로지르는 가장 긴 구간 — smootherstep
-// 최고 속도가 showcase_tour::MaxSpeed 아래다).
-constexpr double ReturnSeconds = 26.0;
-// 도입(20.14절): 터널 출구로 나아감, 전경으로 올라감의 시간이다. 전경 머묾은 따로 두지 않고
-// 되풀이의 전경 머묾(OverviewHoldSeconds)이 이어 받는다(전경이 너무 오래 보인다는 사용자 지적).
-constexpr double IntroDollySeconds = 12.0;
-constexpr double IntroCraneSeconds = 5.0;
+// 한 줄(16칸 — 경로 2500 cm) 앞을 지나는 시간이다(전시물 하나에 약 0.84초 — 사용자 요청으로 8칸
+// 20초의 3배 빠르기, 20.20절. smootherstep 최고 347 cm/s).
+constexpr double RowPassSeconds = 13.5;
+// 전경에서 첫 줄 시작 자세로(약 1925 cm — 최고 361 cm/s), 앞 줄 끝에서 다음 줄 시작 자세로(약
+// 306 cm) 옮기는 시간이다.
+constexpr double FirstRowEnterSeconds = 10.0;
+constexpr double RowEnterSeconds = 3.0;
+// 마지막 줄 끝에서 전경으로 돌아오는 시간이다(갤러리를 가로지르는 가장 긴 구간 — 약 3427 cm,
+// smootherstep 최고 357 cm/s로 showcase_tour::MaxSpeed 아래다).
+constexpr double ReturnSeconds = 18.0;
+// 도입(20.14·20.20절): 터널 출구로 나아감(900 cm — 최고 338 cm/s), 전경으로 올라감(약 1118 cm —
+// 최고 349 cm/s)의 시간이다. 전경 머묾은 따로 두지 않고 되풀이의 전경 머묾(OverviewHoldSeconds)이
+// 이어 받는다(전경이 너무 오래 보인다는 사용자 지적). 터널 나아감은 "터널에서 나오는 시간이
+// 너무 길다"는 사용자 지적으로 12초에서 줄였다.
+constexpr double IntroDollySeconds = 5.0;
+constexpr double IntroCraneSeconds = 6.0;
 constexpr rocks::uint32 IntroSegmentCount = 2;
 
 // 구간 하나: 시작·끝 자세와 길이다.

@@ -60,7 +60,8 @@
 //                                  주지 않으면 TestContent 쿠킹을 쓰고, 그 쿠킹이 없으면 실패다.
 //                                  --sky hdri는 대기 하늘 대신 HDRI 돔·지정 cube sky light·HDRI 해
 //                                  directional을 둔다(Docs/Design/Renderer 28.10.2절 — 기본
-//                                  atmosphere, 쿠킹 규칙은 --showcase와 같다).
+//                                  atmosphere, 쇼케이스는 기본 hdri — MaterialSystem 20.20절,
+//                                  쿠킹 규칙은 --showcase와 같다).
 //                                  --showcase-tour는 자동 투어(카메라 루프 — 20.12절)로 시작한다
 //                                  (T 키가 투어와 자유 이동을 바꾼다)
 //                                  --export-sparks-dictionary <path>는 창 없이 엔진을 시작해 첫
@@ -204,6 +205,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool splashSelfTest = false;
     bool showcaseSelfTest = false;
     bool previewGiven = false;
+    bool skyGiven = false;
     rocks::uint64 toneSeconds = sandbox::DefaultAudioToneSeconds;
     for (rocks::usize index = 0; index < arguments.Size(); ++index) {
         const StringView argument = arguments[index];
@@ -299,6 +301,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
 
             options.showcase = sandbox::SandboxShowcase::Materials;
         } else if (Is(argument, "--sky") && hasValue) {
+            skyGiven = true;
             const StringView sky = arguments[++index];
             if (Is(sky, "hdri")) {
                 options.sky = sandbox::SandboxSky::Hdri;
@@ -359,8 +362,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
-    // HDRI 하늘도 TestContent 쿠킹 에셋을 쓴다(Renderer 28.10.2절 — 쇼케이스와 같은 규칙).
+    // 쇼케이스는 --sky를 주지 않으면 HDRI 하늘이다(MaterialSystem 20.20절 — 사용자 요청).
     const bool showcaseMap = options.showcase != sandbox::SandboxShowcase::None;
+    if (showcaseMap && !skyGiven) {
+        options.sky = sandbox::SandboxSky::Hdri;
+    }
+
+    // HDRI 하늘도 TestContent 쿠킹 에셋을 쓴다(Renderer 28.10.2절 — 쇼케이스와 같은 규칙).
     const bool hdriSky = options.sky == sandbox::SandboxSky::Hdri;
     const char* const contentUser = showcaseMap ? "--showcase materials" : "--sky hdri";
     if (showcaseMap || hdriSky) {
