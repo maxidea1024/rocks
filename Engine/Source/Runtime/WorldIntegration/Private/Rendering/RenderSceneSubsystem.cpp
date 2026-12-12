@@ -1025,12 +1025,6 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
             continue;
         }
 
-        if (read.light.sourceLength != 0.0f && !capsuleReported_) {
-            capsuleReported_ = true;
-            Log::Info(LogRenderScene,
-                      "Light source length is not rendered yet; lights are shaded as spheres");
-        }
-
         // dirty 표지는 실을 때 지우고 거부되면 되돌린다(BuildFrame~Commit 사이의 변경을 잃지
         // 않는다).
         if (needsAdd) {
