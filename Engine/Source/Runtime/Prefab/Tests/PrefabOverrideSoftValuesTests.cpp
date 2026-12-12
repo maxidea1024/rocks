@@ -1,0 +1,197 @@
+#include <Core/Memory/SystemAllocator.h>
+#include <Meta/TypeSchema.h>
+#include <Prefab/PrefabOverride.h>
+#include <Serialization/Archive.h>
+#include <Serialization/Record.h>
+#include <TestSupport/Test.h>
+#include <WorldBody/WorldBody.h>
+
+// override 집합 payload 안 Soft 값 모으기 시험이다(Docs/Design/Prefab/
+// 28-Pf7gOverrideMigration.ko.md 16.36.4절 PF7g2): 값 항목 payload·Record 안, Soft 종류 key, Map
+// 값, 추가 노드 record의 Soft 값을 정렬·중복 제거해 out에 합치는지, null은 넘기는지, 손상은
+// CorruptData이고 out이 그대로인지, 의존 쓰임 합치기(AddWorldBodyPlainSoftUses)가 정렬·표지를
+// 지키는지 본다.
+using namespace rocks;
+namespace prefab_override_soft_values_tests_file {
+
+namespace {
+
+// 시험 Record의 schema다(걷기는 schema를 보지 않는다).
+constexpr Guid SoftSchema{0x50534f46ull, 1};
+// 시험 Soft 값 asset의 high다(low가 정렬 순서).
+constexpr uint64 SoftAssetHigh = 0x50534f4654ull;
+
+AssetId SoftAsset(uint64 low) noexcept {
+    return AssetId{Guid{SoftAssetHigh, low}};
+}
+
+Guid FieldOf(uint64 index) noexcept {
+    return Guid{0x50534646ull, index};
+}
+
+// Soft 값 wire byte다(asset Guid + 경로).
+Array<uint8> SoftBytes(Allocator& allocator, AssetId asset, const char* path) noexcept {
+    ArchiveWriter writer(allocator);
+    CHECK(writer.WriteGuid(asset.value));
+    CHECK(writer.WriteString(path));
+    Array<uint8> out(allocator);
+    CHECK(out.TryAppend(writer.View()));
+    return out;
+}
+
+// Soft 필드 하나와 Bytes 필드 하나(opaque)인 Record다.
+Array<uint8> SoftRecordBytes(Allocator& allocator, AssetId asset) noexcept {
+    const Array<uint8> soft = SoftBytes(allocator, asset, "/Game/Inner");
+    const uint8 opaque[] = {1, 2, 3};
+    RecordBuilder record(allocator, SoftSchema, 1);
+    CHECK(record.AddField(FieldOf(1), WireType::SoftObjectReference, soft.View()));
+    CHECK(record.AddField(FieldOf(2), WireType::Bytes, Span<const uint8>(opaque, 3)));
+    auto built = record.Build();
+    CHECK(built);
+    return built ? Move(built.Value()) : Array<uint8>(allocator);
+}
+
+void AddValue(PrefabOverrideSet& set, WireType wire, Array<uint8>&& payload) noexcept {
+    PrefabValueOverride value(set.values.GetAllocator());
+    value.address = 1;
+    value.wireType = static_cast<uint32>(wire);
+    CHECK(value.path.TryPushBack(FieldOf(set.values.Size() + 1)));
+    value.payload = Move(payload);
+    CHECK(set.values.TryPushBack(Move(value)));
+}
+
+bool Holds(const SoftObjectRef<>& value, uint64 low, const char* path) noexcept {
+    return value.asset == SoftAsset(low) && value.objectPath.View() == StringView(path);
+}
+
+} // namespace
+
+// 값 payload(Soft wire, Record 안), Soft 종류 key, Map 값, 추가 노드 record에서 모으고, out의 앞
+// 값과 합쳐 (asset, 경로) 순·중복 없음이다. null Soft 값은 넘긴다.
+TEST(PrefabSoftValues_CollectsEveryPayloadSpot) {
+    SystemAllocator allocator;
+    PrefabOverrideSet set(allocator);
+    AddValue(set, WireType::SoftObjectReference, SoftBytes(allocator, SoftAsset(4), "/Game/D"));
+    AddValue(set, WireType::Record, SoftRecordBytes(allocator, SoftAsset(2)));
+    AddValue(set, WireType::SoftObjectReference, SoftBytes(allocator, AssetId{}, ""));
+
+    PrefabKeyOverride setKey(allocator);
+    setKey.address = 1;
+    setKey.keyKind = static_cast<uint32>(ValueKind::SoftObjectReference);
+    setKey.key = SoftBytes(allocator, SoftAsset(1), "/Game/A");
+    CHECK(setKey.path.TryPushBack(FieldOf(10)));
+    REQUIRE(set.keys.TryPushBack(Move(setKey)));
+    PrefabKeyOverride mapKey(allocator);
+    mapKey.address = 1;
+    mapKey.keyKind = static_cast<uint32>(ValueKind::Int32);
+    const uint8 key[] = {7, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(mapKey.key.TryAppend(Span<const uint8>(key, sizeof(key))));
+    mapKey.valueWireType = static_cast<uint32>(WireType::SoftObjectReference);
+    mapKey.value = SoftBytes(allocator, SoftAsset(4), "/Game/D");
+    CHECK(mapKey.path.TryPushBack(FieldOf(11)));
+    REQUIRE(set.keys.TryPushBack(Move(mapKey)));
+
+    PrefabAddedNode added(allocator);
+    added.type = FieldOf(20);
+    added.schemaVersion = 1;
+    added.record = SoftRecordBytes(allocator, SoftAsset(5));
+    REQUIRE(set.added.TryPushBack(Move(added)));
+
+    // out은 앞 결과(정렬)다: 3과 2(Record 안 값과 같음).
+    Array<SoftObjectRef<>> out(allocator);
+    SoftObjectRef<> three(allocator);
+    SoftObjectRef<> two(allocator);
+    REQUIRE(two.TryAssign(SoftAsset(2), "/Game/Inner"));
+    REQUIRE(three.TryAssign(SoftAsset(3), "/Game/C"));
+    REQUIRE(out.TryPushBack(Move(two)));
+    REQUIRE(out.TryPushBack(Move(three)));
+
+    REQUIRE(CollectPrefabOverrideSoftValues(allocator, set, out));
+    REQUIRE(out.Size() == 5);
+    CHECK(Holds(out[0], 1, "/Game/A"));
+    CHECK(Holds(out[1], 2, "/Game/Inner"));
+    CHECK(Holds(out[2], 3, "/Game/C"));
+    CHECK(Holds(out[3], 4, "/Game/D"));
+    CHECK(Holds(out[4], 5, "/Game/Inner"));
+
+    // 다시 모아도 같다(멱등).
+    REQUIRE(CollectPrefabOverrideSoftValues(allocator, set, out));
+    CHECK(out.Size() == 5);
+
+    // 빈 집합은 out을 바꾸지 않는다.
+    PrefabOverrideSet empty(allocator);
+    REQUIRE(CollectPrefabOverrideSoftValues(allocator, empty, out));
+    CHECK(out.Size() == 5);
+}
+
+// 손상된 payload(Soft 경로가 잘림)·record는 CorruptData이고 out은 그대로다.
+TEST(PrefabSoftValues_CorruptPayloadKeepsOut) {
+    SystemAllocator allocator;
+    Array<SoftObjectRef<>> out(allocator);
+    SoftObjectRef<> kept(allocator);
+    REQUIRE(kept.TryAssign(SoftAsset(9), "/Game/Kept"));
+    REQUIRE(out.TryPushBack(Move(kept)));
+
+    PrefabOverrideSet set(allocator);
+    AddValue(set, WireType::SoftObjectReference, SoftBytes(allocator, SoftAsset(1), "/Game/A"));
+    Array<uint8> truncated = SoftBytes(allocator, SoftAsset(2), "/Game/Truncated");
+    REQUIRE(truncated.TryResize(truncated.Size() - 3));
+    AddValue(set, WireType::SoftObjectReference, Move(truncated));
+    auto collected = CollectPrefabOverrideSoftValues(allocator, set, out);
+    CHECK(!collected && collected.Error() == ErrorCode::CorruptData);
+    REQUIRE(out.Size() == 1);
+    CHECK(Holds(out[0], 9, "/Game/Kept"));
+
+    PrefabOverrideSet broken(allocator);
+    PrefabAddedNode added(allocator);
+    added.type = FieldOf(20);
+    const uint8 garbage[] = {0xff, 0xff, 0xff};
+    REQUIRE(added.record.TryAppend(Span<const uint8>(garbage, 3)));
+    REQUIRE(broken.added.TryPushBack(Move(added)));
+    collected = CollectPrefabOverrideSoftValues(allocator, broken, out);
+    CHECK(!collected && collected.Error() == ErrorCode::CorruptData);
+    CHECK(out.Size() == 1);
+}
+
+// 쓰임 합치기: 정렬된 쓰임에 값을 plain으로 더한다. 같은 값은 plain만 켜고 다른 표지는 그대로,
+// 새 값은 정렬 자리에 plain 하나, null·중복 값은 하나로 접힌다.
+TEST(PrefabSoftValues_PlainUsesMergeSorted) {
+    SystemAllocator allocator;
+    Array<WorldBodySoftUse> uses(allocator);
+    WorldBodySoftUse lazy(allocator);
+    REQUIRE(lazy.value.TryAssign(SoftAsset(2), "/Game/B"));
+    lazy.lazy = true;
+    WorldBodySoftUse editorOnly(allocator);
+    REQUIRE(editorOnly.value.TryAssign(SoftAsset(4), "/Game/D"));
+    editorOnly.editorOnly = true;
+    editorOnly.required = true;
+    REQUIRE(uses.TryPushBack(Move(lazy)));
+    REQUIRE(uses.TryPushBack(Move(editorOnly)));
+
+    Array<SoftObjectRef<>> values(allocator);
+    const uint64 lows[] = {4, 1, 2, 0, 1};
+    const char* paths[] = {"/Game/D", "/Game/A", "/Game/B", "", "/Game/A"};
+    for (usize index = 0; index < 5; ++index) {
+        SoftObjectRef<> value(allocator);
+        if (lows[index] != 0) {
+            REQUIRE(value.TryAssign(SoftAsset(lows[index]), paths[index]));
+        }
+
+        REQUIRE(values.TryPushBack(Move(value)));
+    }
+
+    REQUIRE(AddWorldBodyPlainSoftUses(values.View(), uses));
+    REQUIRE(uses.Size() == 3);
+    CHECK(Holds(uses[0].value, 1, "/Game/A"));
+    CHECK(uses[0].plain && !uses[0].lazy && !uses[0].editorOnly && !uses[0].required);
+    CHECK(Holds(uses[1].value, 2, "/Game/B"));
+    CHECK(uses[1].plain && uses[1].lazy && !uses[1].editorOnly);
+    CHECK(Holds(uses[2].value, 4, "/Game/D"));
+    CHECK(uses[2].plain && uses[2].editorOnly && uses[2].required && !uses[2].lazy);
+
+    // 빈 값 목록은 쓰임을 바꾸지 않는다.
+    REQUIRE(AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>>(), uses));
+    CHECK(uses.Size() == 3);
+}
+
+} // namespace prefab_override_soft_values_tests_file

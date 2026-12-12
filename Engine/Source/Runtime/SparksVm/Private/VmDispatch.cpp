@@ -51,6 +51,15 @@ int VmCompareStrings(const VmBuffer* left, const VmBuffer* right) noexcept {
 
 Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
     uint64 steps = 0;
+    // 중첩 진입(CallNested)이 이 Run의 남은 예산을 읽는다(29.18절 b-D4). host 호출에서 돌아오면 그
+    // 안 중첩 진입이 쓴 명령 수를 더한다(settle).
+    hostLimits_ = &limits;
+    runSteps_ = &steps;
+    nestedSteps_ = 0;
+    auto settle = [&]() noexcept {
+        steps += nestedSteps_;
+        nestedSteps_ = 0;
+    };
     uint32 pc = frames_[frames_.Size() - 1].pc;
     uint64* s = nullptr;
     uint64* r = nullptr;
@@ -723,8 +732,9 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
         }
         case Opcode::Call:
         case Opcode::CallW: {
-            // CALLW는 하위 실행 경계다(session 안에서만 — SparksRuntime 2.5절).
-            if (op == Opcode::CallW && session_ == nullptr) {
+            // CALLW는 하위 실행 경계다(session 안에서만 — SparksRuntime 2.5절). 중첩 진입은 하위
+            // 실행을 만들지 않는다(정지할 수 없다 — 29.18절 b-D4).
+            if (op == Opcode::CallW && (session_ == nullptr || nestedDepth_ != 0)) {
                 return MakeFault(VmFaultKind::ContractViolation, at, steps);
             }
 
@@ -786,6 +796,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             VmVirtualTarget target;
             ErrorCode error = ErrorCode::None;
             fault = ResolveVirtualCall(DecodeBx(word), banks, target, error);
+            settle();
             if (error != ErrorCode::None) {
                 return failed(error);
             }
@@ -862,7 +873,8 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             uint64 wait = r[bb];
             // 초기값 캡처 중에는 정지하지 않는다(임시 저장소는 캡처가 끝나면 닫힌다 — ScriptRuntime
             // 9절).
-            if (session_ == nullptr || HostCallsBlocked()) {
+            // 중첩 진입(spawn 범위의 Awake·Enable — 29.18절 b-D4)은 정지하지 않는다.
+            if (session_ == nullptr || HostCallsBlocked() || nestedDepth_ != 0) {
                 return MakeFault(VmFaultKind::ContractViolation, at, steps);
             }
 
@@ -940,6 +952,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             banks.b = b;
             ErrorCode error = ErrorCode::None;
             fault = EmitEvent(word, banks, error);
+            settle();
             if (error != ErrorCode::None) {
                 return failed(error);
             }
@@ -981,6 +994,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
                 banks.r = r;
                 banks.b = b;
                 fault = CallHost(op, word, 0, banks, error);
+                settle();
             } else {
                 fault = CallLanguage(DecodeBx(word), window, limits.memoryBytes, error);
             }
@@ -1047,6 +1061,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             banks.r = r;
             banks.b = b;
             fault = CallHost(op, word, extra, banks, error);
+            settle();
             if (error != ErrorCode::None) {
                 return failed(error);
             }

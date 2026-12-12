@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <SparksVm/VmSession.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -1144,6 +1145,21 @@ TEST(SparksVmHost_LinkClassifiesFieldWrites) {
     CHECK(host.Is("Thing.H", true, false));
     CHECK(host.Is("Point.X", false, true));
     CHECK(host.Is("Point.Y", true, false));
+}
+
+// spawn 범위는 host 호출 안에서만 연다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.18절 b-D3):
+// 실행 밖 BeginSpawn은 WrongContext이고, 열지 않은 범위의 EndSpawn은 InvalidArgument다. 범위 안의
+// 중첩 진입·상한·실패 정리는 conformance golden `Run/Spawn`이 본다.
+TEST(SparksVmHost_SpawnScopeNeedsHostCall) {
+    SystemAllocator allocator;
+    VmSession session(allocator, nullptr);
+    auto outside = session.BeginSpawn();
+    REQUIRE(!outside);
+    CHECK(outside.Error() == ErrorCode::WrongContext);
+    auto unopened = session.EndSpawn(1);
+    REQUIRE(!unopened);
+    CHECK(unopened.Error() == ErrorCode::InvalidArgument);
+    CHECK(!session.Running());
 }
 
 } // namespace sparks_vm_host_tests_file

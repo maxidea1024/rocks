@@ -2,8 +2,11 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelDiagnostics.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ObjectAccessContext.h>
+#include <World/Level.generated.h>
+#include <World/Level.h>
 
 namespace rocks::level_detail {
 
@@ -11,12 +14,42 @@ namespace {
 
 constexpr LogCategory LogLevelRecode{"LevelAssets"};
 
+// level(임시 Registry의 Strip한 Level)의 배치 원소 payload 안 Soft 값 수다(같은 값은 하나로).
+Result<usize> CountRecodedPlacementSoftValues(Allocator& allocator, ObjectRegistry& registry,
+                                              const ObjectAccessContext& access, ObjectHandle level,
+                                              const AssetTypeHookTable* hooks) noexcept {
+    auto borrowed = registry.Resolve<Level>(access, level);
+    if (!borrowed) {
+        return Result<usize>::Failure(borrowed.Error());
+    }
+
+    auto owner = borrowed.Value().Get();
+    if (!owner) {
+        return Result<usize>::Failure(owner.Error());
+    }
+
+    Array<SoftObjectRef<>> values(allocator);
+    if (auto collected =
+            CollectLevelPlacementSoftValues(allocator, hooks, owner.Value()->Placements(), values);
+        !collected) {
+        return Result<usize>::Failure(collected.Error());
+    }
+
+    Array<WorldBodySoftUse> uses(allocator);
+    if (auto merged = AddWorldBodyPlainSoftUses(values.View(), uses); !merged) {
+        return Result<usize>::Failure(merged.Error());
+    }
+
+    return Result<usize>::Success(uses.Size());
+}
+
 } // namespace
 
 Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
                                    Span<const uint8> editorBytes, const WorldBodyTables& tables,
                                    ContextId context, StringView use, LevelBodyEncodeResult& out,
-                                   LevelRecodeReport& report) noexcept {
+                                   LevelRecodeReport& report,
+                                   const AssetTypeHookTable* placementSoftHooks) noexcept {
     report = LevelRecodeReport{};
     RegistryOptions options;
     options.names = registry.Names();
@@ -77,6 +110,21 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                                         root.Value().Handle(), LevelSaveConfig::Cooked, out);
                     !encoded) {
                     error = encoded.Error();
+                } else if (placementSoftHooks != nullptr) {
+                    auto counted = CountRecodedPlacementSoftValues(
+                        allocator, temporary, access, root.Value().Handle(), placementSoftHooks);
+                    // 세기는 흔적(경고)용이다 — 걷지 못한 payload는 Error 로그 뒤 계속한다(할당
+                    // 실패만 오류다).
+                    if (counted) {
+                        report.placementSoftValues = counted.Value();
+                    } else if (counted.Error() == ErrorCode::OutOfMemory) {
+                        error = counted.Error();
+                    } else {
+                        Log::Error(LogLevelRecode,
+                                   "Level {Level} placement soft references could not be counted "
+                                   "for {Use}: {Error}",
+                                   asset.value, use, ErrorCodeName(counted.Error()));
+                    }
                 }
             }
         }

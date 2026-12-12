@@ -5,6 +5,8 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <LevelAssets/LevelBody.h>
+#include <Object/InstancedStruct.h>
+#include <Object/SoftObjectRef.h>
 #include <World/EntityRemap.h>
 #include <WorldBodyEditor/WorldBodyReferences.h>
 
@@ -51,6 +53,51 @@ inline constexpr Guid LevelPlacementRemapExtension{0x4c504c52454d4150ull, 0x5046
 ROCKS_LEVELASSETSEDITOR_API Result<AssetTypeHookRegistration>
 RegisterLevelPlacementRemap(AssetTypeHookTable& table, TypeId elementType,
                             const EntityRemapPlacementHook& hook) noexcept;
+
+// 배치 원소의 스키마 밖 Soft 값 수집 hook이다(LevelPlacementSoftValuesExtension의 확장 값 — Docs/
+// Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N3). 원소의 스키마 안 Soft 필드는 본문
+// 인코딩이 이미 세므로 payload byte 안처럼 인코딩이 보지 못하는 값만 낸다.
+struct LevelPlacementSoftValuesHook {
+    // element(등록한 타입의 원소)의 Soft 값을 out(빈 배열로 들어온다)에 담는다. 순서·중복은
+    // 자유다. 오류: payload 손상 CorruptData, 할당 실패 등(그대로 저장·쿠킹의 오류가 된다).
+    Result<void> (*collect)(Allocator& allocator, const InstancedStruct<>& element,
+                            Array<SoftObjectRef<>>& out) noexcept = nullptr;
+};
+
+// 레벨 저장·쿠킹이 배치 원소 타입의 Soft 값 수집 hook을 찾는 타입별 확장 종류다(AssetTypeHooks::
+// extensionKind). 확장 값은 const LevelPlacementSoftValuesHook*다.
+inline constexpr Guid LevelPlacementSoftValuesExtension{0x4c504c534f465456ull, 0x5046376702ull};
+
+// 배치 원소 타입 elementType의 Soft 값 수집 hook을 table에 등록한다(N3 — 원소 타입 모듈의 편집기
+// 쪽이 부른다, PrefabEditor RegisterPrefabPlacementSoftValues). hook은 등록보다 오래 산다(상수로
+// 둔다).
+//
+// 사용 예:
+//   auto soft = RegisterLevelPlacementSoftValues(table, GeneratedType<PrefabPlacement>::Id(),
+//   hook);
+//
+// 오류: 0 elementType·collect null InvalidArgument, AssetTypeHookTable::Register의 오류(같은 타입
+// 두 번 AlreadyExists 등).
+ROCKS_LEVELASSETSEDITOR_API Result<AssetTypeHookRegistration>
+RegisterLevelPlacementSoftValues(AssetTypeHookTable& table, TypeId elementType,
+                                 const LevelPlacementSoftValuesHook& hook) noexcept;
+
+// placements(Level 배치 기록)의 원소마다 그 타입의 Soft 값 수집 hook(table의
+// LevelPlacementSoftValuesExtension)을 불러 값을 out 끝에 더한다(순서·중복 자유 — 저장은
+// AddWorldBodyPlainSoftUses로 합친다). 원소가 있는데 hook이 없는 타입(table null 포함)은 타입마다
+// Warning(원소 수)을 남기고 건너뛴다. 빈 원소는 건너뛴다(배치 sync가 버린다). 레벨 저장(N4)과
+// 쿠킹(N6)이 부른다.
+//
+// 사용 예:
+//   Array<SoftObjectRef<>> values(allocator);
+//   auto done = CollectLevelPlacementSoftValues(allocator, set.Hooks(), level.Placements(),
+//   values);
+//
+// 오류: hook의 오류(Error 로그), 할당 실패. 실패하면 out에 일부가 더해졌을 수 있다.
+ROCKS_LEVELASSETSEDITOR_API Result<void>
+CollectLevelPlacementSoftValues(Allocator& allocator, const AssetTypeHookTable* table,
+                                Span<const InstancedStruct<>> placements,
+                                Array<SoftObjectRef<>>& out) noexcept;
 
 // 레벨 본문의 의존 분류 규칙이다(2.4절 표 — Docs/Design/Prefab 11.2절 WorldBodyEditor): 다른
 // 레벨(대표 타입 LevelAsset)은 Hard 대신 Soft로 둔다(EditorOnly 쓰임만이면 None). 자기 에셋 규칙은

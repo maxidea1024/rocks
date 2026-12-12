@@ -21,7 +21,9 @@
 #include <PrefabEditor/PrefabEditorArchetypes.h>
 #include <PrefabEditor/PrefabExplicitOverrides.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
+#include <PrefabEditor/PrefabPlacementSoftValues.h>
 #include <PrefabEditor/PrefabPlacementSync.h>
+#include <Serialization/Archive.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -73,6 +75,40 @@ inline ErrorCode ErrorOf(const Result<void>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
 }
 
+// 원형에 없는 노드(VanishedSoftNode)의 SaveActor::asset 값 항목 하나로 target을 Soft로 가리키는
+// override 집합을 out에 만든다(Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.4절 PF7g2 —
+// 적용은 고아로 두고 추적 기록 unapplied가 다시 모아 저장한다. payload byte 안이라 본문 인코딩은
+// 이 값을 보지 못한다).
+inline constexpr Guid VanishedSoftNode{0x534f4654ull, 1};
+
+inline bool MakeSoftOrphanSet(AssetId target, PrefabOverrideSet& out) noexcept {
+    Guid assetField{};
+    for (const FieldSchema& field : GeneratedType<SaveActor>::Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == "asset") {
+            assetField = field.id;
+        }
+    }
+
+    Allocator& allocator = out.addresses.GetAllocator();
+    PrefabNodeAddress address(allocator);
+    address.node = VanishedSoftNode;
+    ArchiveWriter soft(allocator);
+    PrefabValueOverride value(allocator);
+    value.address = 1;
+    value.wireType = static_cast<uint32>(WireType::SoftObjectReference);
+    if (assetField == Guid{} || !out.addresses.TryPushBack(Move(address)) ||
+        !soft.WriteGuid(target.value) || !soft.WriteString("") ||
+        !value.path.TryPushBack(assetField) || !value.payload.TryAppend(soft.View()) ||
+        !out.values.TryPushBack(Move(value)) ||
+        !out.typeVersions.TryPushBack(PrefabTypeVersion{
+            GeneratedType<SaveActor>::Id(), GeneratedType<SaveActor>::Schema().version})) {
+        return false;
+    }
+
+    out.archetypeNodes = 1;
+    return ValidatePrefabOverrideSet(allocator, out, PrefabOverrideSource::Caller).IsOk();
+}
+
 // 시험 fixture 모듈 타입을 등록한다(PrefabPlacementTestScene.cpp — 모듈 생성 헤더는 .cpp에서만).
 Result<void> RegisterPlacementFixtureTypes(ModuleRegistration& modules) noexcept;
 
@@ -97,7 +133,9 @@ struct PlacementScene {
         auto levelHooks = RegisterLevelAssetHooks(hooks);
         // 레벨 복제의 배치 다시 매기기 hook이다(14.9절 PF5g1 — 제품 등록과 같다).
         auto remapHooks = RegisterPrefabPlacementRemap(hooks);
-        ready = prefabHooks.IsOk() && levelHooks.IsOk() && remapHooks.IsOk();
+        // 레벨 저장의 배치 override Soft 값 hook이다(16.36.3절 N3 — 제품 등록과 같다).
+        auto softHooks = RegisterPrefabPlacementSoftValues(hooks);
+        ready = prefabHooks.IsOk() && levelHooks.IsOk() && remapHooks.IsOk() && softHooks.IsOk();
         if (!ready) {
             return;
         }
@@ -105,6 +143,7 @@ struct PlacementScene {
         prefabRegistration = Move(prefabHooks.Value());
         levelRegistration = Move(levelHooks.Value());
         remapRegistration = Move(remapHooks.Value());
+        softRegistration = Move(softHooks.Value());
         EditorPackageSetConfig config = Config(env, project);
         config.hooks = &hooks;
         auto made = UniquePtr<EditorPackageSet>::TryMake(env.allocator, env.allocator, config);
@@ -213,6 +252,7 @@ struct PlacementScene {
     AssetTypeHookRegistration prefabRegistration;
     AssetTypeHookRegistration levelRegistration;
     AssetTypeHookRegistration remapRegistration;
+    AssetTypeHookRegistration softRegistration;
     UniquePtr<EditorPackageSet> set;
     AssetDatabaseLock lock;
     NamePool names;
