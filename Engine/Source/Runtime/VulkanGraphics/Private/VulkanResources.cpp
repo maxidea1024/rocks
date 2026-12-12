@@ -948,7 +948,12 @@ Result<TextureHandle> VulkanDevice::CreateTextureView(TextureHandle texture,
         return Result<TextureHandle>::Failure(added.Error());
     }
 
-    ++source->viewCount;
+    // 원본 기록은 표가 자라면 옮겨진다(TryAdd가 저장소를 다시 잡는다) — 추가 뒤 slot으로 다시
+    // 찾는다.
+    if (TextureRecord* refreshed = textures_.Find(texture.slot)) {
+        ++refreshed->viewCount;
+    }
+
     return Result<TextureHandle>::Success(TextureHandle{added.Value()});
 }
 

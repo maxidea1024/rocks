@@ -88,8 +88,7 @@ bool SubsurfaceProfileUsesBurley(uint number) {
 
 // UE R2Sequence다(float 식 — 번호가 2^15를 넘으면 2^-8 단위로 양자화된다, UE와 같은 근사 한계).
 float2 SubsurfaceBurleyR2(uint index) {
-    const float phi = SubsurfaceBurleyR2Phi;
-    const float2 a = float2(1.0 / phi, 1.0 / (phi * phi));
+    const float2 a = float2(SubsurfaceBurleyR2StepX, SubsurfaceBurleyR2StepY);
     return frac(a * float(index));
 }
 

@@ -39,11 +39,11 @@ constexpr const char* SubsurfaceBurleyLabels[SubsurfaceBurleyShaders::Count] = {
     "profile id clear", "mip", "sample", "variance"};
 
 // 자원 이름(SubsurfaceBurleyPassParameters 멤버 — HLSL 이름)이다.
-constexpr char TileListName[] = "tileList";
-constexpr char TileCountsName[] = "tileCounts";
-constexpr char TargetName[] = "burleyTarget";
-constexpr char HistoryTargetName[] = "historyTarget";
-constexpr char ProfileIdTargetName[] = "profileIdTarget";
+constexpr char BurleyTileListName[] = "tileList";
+constexpr char BurleyTileCountsName[] = "tileCounts";
+constexpr char BurleyTargetName[] = "burleyTarget";
+constexpr char BurleyHistoryTargetName[] = "historyTarget";
+constexpr char BurleyProfileIdTargetName[] = "profileIdTarget";
 // 결과 텍스처 형식(UE PF_FloatRGBA)과 profile id cache 형식이다(32.9.2절 — R8 정수 storage가 엔진
 // 셰이더 계약에 없어 R32Uint).
 constexpr graphics::PixelFormat BurleyTextureFormat = graphics::PixelFormat::RGBA16Float;
@@ -52,17 +52,17 @@ constexpr graphics::PixelFormat ProfileIdFormat = graphics::PixelFormat::R32Uint
 graphics::PipelineBindingNames SubsurfaceBurleyBindingNames(uint32 index) noexcept {
     graphics::PipelineBindingNames names;
     if (index == BurleyClearIndex) {
-        names.writableTextures[0] = ProfileIdTargetName;
+        names.writableTextures[0] = BurleyProfileIdTargetName;
     } else if (index == BurleyMipIndex) {
-        names.writableTextures[0] = TargetName;
+        names.writableTextures[0] = BurleyTargetName;
     } else if (index == BurleySampleIndex) {
-        names.bufferViews[0] = TileListName;
-        names.bufferViews[1] = TileCountsName;
-        names.writableTextures[0] = TargetName;
+        names.bufferViews[0] = BurleyTileListName;
+        names.bufferViews[1] = BurleyTileCountsName;
+        names.writableTextures[0] = BurleyTargetName;
     } else {
-        names.bufferViews[0] = TileListName;
-        names.writableTextures[0] = TargetName;
-        names.writableTextures[1] = HistoryTargetName;
+        names.bufferViews[0] = BurleyTileListName;
+        names.writableTextures[0] = BurleyTargetName;
+        names.writableTextures[1] = BurleyHistoryTargetName;
     }
 
     return names;
@@ -155,7 +155,7 @@ Result<GraphTexture> CreateBurleyTexture(RenderGraph& graph, IntVec2 extent,
 }
 
 // 8×8 그룹으로 size를 덮는 그룹 수다(CS는 64 스레드 1차원 — 그룹 번호 xy가 8×8 칸).
-ComputeGroupCount TileGroups(IntVec2 size) noexcept {
+ComputeGroupCount BurleyTileGroups(IntVec2 size) noexcept {
     const uint32 side = SubsurfaceTileSize;
     return ComputeGroupCount{(static_cast<uint32>(size.x) + side - 1u) / side,
                              (static_cast<uint32>(size.y) + side - 1u) / side, 1u};
@@ -314,7 +314,7 @@ Result<SubsurfaceBurleyOutputs> AddSubsurfaceBurleyPasses(
             static_cast<float>(inputs.profileIdCache ? viewport.extent.x : 1);
         record.constants.outputExtents.w =
             static_cast<float>(inputs.profileIdCache ? viewport.extent.y : 1);
-        record.groups = TileGroups(inputs.profileIdCache ? viewport.extent : IntVec2(1, 1));
+        record.groups = BurleyTileGroups(inputs.profileIdCache ? viewport.extent : IntVec2(1, 1));
         GraphPassAccesses accesses(graph);
         accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
         if (auto added = addPass(BurleyClearIndex, SubsurfaceBurleyClearPassName, record, accesses);
@@ -370,7 +370,7 @@ Result<SubsurfaceBurleyOutputs> AddSubsurfaceBurleyPasses(
         record.constants.controls.x = 0u;
         record.sourceDesc = sourceDesc;
         record.sourceRange = true;
-        record.groups = TileGroups(destination);
+        record.groups = BurleyTileGroups(destination);
         GraphPassAccesses accesses(graph);
         accesses.TextureView(read.Value(), graphics::ResourceAccess::SrvCompute)
             .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);

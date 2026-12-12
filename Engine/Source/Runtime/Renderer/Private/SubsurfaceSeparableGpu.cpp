@@ -49,7 +49,8 @@ graphics::PipelineBindingNames SubsurfaceSeparableBindingNames() noexcept {
     names.bufferViews[0] = TileListName;
     names.writableTextures[0] = TargetName;
     names.writableTextures[1] = ProfileIdTargetName;
-    names.writableBuffers[0] = TileTypeFlagsName;
+    // 쓰기 텍스처와 쓰기 버퍼는 같은 쓰기 slot 번호를 나눠 쓴다(slot 0·1은 텍스처).
+    names.writableBuffers[2] = TileTypeFlagsName;
     return names;
 }
 
@@ -427,7 +428,7 @@ AddSubsurfaceSetupPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
     const SubsurfaceSeparableConstants base = SubsurfaceSeparableBaseConstants(inputs);
     const uint32 halfResFlag = inputs.halfRes ? SubsurfaceSeparableFlagHalfRes : 0u;
     const uint32 cacheFlag =
-        burley != nullptr && burley->profileIdCache ? SubsurfaceBurleyFlagProfileIdCache : 0u;
+        burley != nullptr && burley->profileIdCache ? SubsurfaceSeparableFlagProfileIdCache : 0u;
     const uint32 setupIndex =
         burley != nullptr ? SubsurfaceBurleySetupCsIndex : SubsurfaceSetupCsIndex;
     const SubsurfaceSeparableStep steps[] = {

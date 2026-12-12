@@ -133,7 +133,7 @@ uint SubsurfaceSceneProfileNumber(float2 uv) {
 
 // Burley 갈래 setup이다(UE SetupIndirectCS — 강제 분리형이 아닌 판, 32.9.2절): 값은 SubsurfaceSetupCompute와 같고,
 // 픽셀 종류(FullRes는 그 픽셀 profile, HalfRes는 유효한 마지막 장면 표본 profile — UE lerp 사슬)를 정해 profile id
-// cache(SubsurfaceBurleyFlagProfileIdCache)에 번호를 쓰고, main(passthrough 아님)이면 그룹 OR(비트마다 그룹 합 —
+// cache(SubsurfaceSeparableFlagProfileIdCache)에 번호를 쓰고, main(passthrough 아님)이면 그룹 OR(비트마다 그룹 합 —
 // atomic 없음)을 타일 종류 표지에 쓴다. 상수 controls.z는 타일 차원 x다.
 [numthreads(64, 1, 1)]
 void SubsurfaceBurleySetupCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
@@ -174,7 +174,7 @@ void SubsurfaceBurleySetupCompute(uint3 groupId : SV_GroupID, uint groupIndex : 
         }
 
         subsurfaceTarget[pos] = outColor;
-        if ((flags & SubsurfaceBurleyFlagProfileIdCache) != 0u) {
+        if ((flags & SubsurfaceSeparableFlagProfileIdCache) != 0u) {
             burleyProfileIdTarget[pos] = profileId;
         }
     }

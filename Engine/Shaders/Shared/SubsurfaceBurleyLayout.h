@@ -48,15 +48,19 @@ ROCKS_SUBSURFACE_BURLEY_FLOAT SubsurfaceBurleyEnergyNormalization = 0.99995f;
 ROCKS_SUBSURFACE_BURLEY_FLOAT SubsurfaceBurleyOpacityThreshold = 0.1f;
 // control variate 휘도의 gamma(UE pow(·, 1 / 2.2))다.
 ROCKS_SUBSURFACE_BURLEY_FLOAT SubsurfaceBurleyGamma = 2.2f;
-// R2 수열의 φ₂(UE R2Sequence Phi — float 식 frac(a × 번호), a = (1/φ, 1/φ²))다.
-ROCKS_SUBSURFACE_BURLEY_FLOAT SubsurfaceBurleyR2Phi = 1.324717957244746f;
+// R2 수열의 걸음 a = (1/φ, 1/φ²)다(UE R2Sequence — float 식 frac(a × 번호), φ = 1.324717957244746).
+// UE는 셰이더 안에서 float φ로 나눠 a를 만든다. 그 float 값(1/φ_f, 1/(φ_f × φ_f) — 정확히 그
+// float)을 상수로 둔다: 컴파일러마다 상수 접기 정밀도가 달라(FXC는 더 정밀하게 접어 1 ulp 다른 a를
+// 냈다 — 번호 6만대에서 표본 위치가 어긋남, D3D11 측정) 식으로 두면 장치마다 표본열이 갈린다.
+ROCKS_SUBSURFACE_BURLEY_FLOAT SubsurfaceBurleyR2StepX = 0.75487762689590454f;
+ROCKS_SUBSURFACE_BURLEY_FLOAT SubsurfaceBurleyR2StepY = 0.56984025239944458f;
 // Rand3DPCG16의 LCG 곱·더함(UE RandomPCG.ush — Numerical Recipes)과 16 bit 자리 이동이다.
 ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceBurleyPcgMultiplier = 1664525u;
 ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceBurleyPcgIncrement = 1013904223u;
 ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceBurleyPcgShift = 16;
 // 상수 controls.y 비트다: HalfRes(표본 mip −1, 실제 분포 분산), profile id cache, bilateral 법선(UE
-// BILATERAL_FILTER_KERNEL_FUNCTION_DEPTH_AND_NORMAL), passthrough setup(종류 표지를 쓰지 않는다). mip을
-// 쓸지는 셰이더가 AFIS 개수와 문턱으로 정한다(UE ShouldGenerateMipmaps).
+// BILATERAL_FILTER_KERNEL_FUNCTION_DEPTH_AND_NORMAL), passthrough setup(종류 표지를 쓰지 않는다).
+// mip을 쓸지는 셰이더가 AFIS 개수와 문턱으로 정한다(UE ShouldGenerateMipmaps).
 ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceBurleyFlagHalfRes = 1;
 ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceBurleyFlagProfileIdCache = 2;
 ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceBurleyFlagBilateralNormal = 4;
@@ -64,6 +68,9 @@ ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceBurleyFlagPassthrough = 8;
 // 분리형 CS 표지 비트(SubsurfaceSeparableLayout.h SubsurfaceSeparableFlag*와 겹치지 않는 값):
 // 중심 profile이 Burley면 쓰지 않는다(강제 분리형이 아닐 때 — UE MainIndirectDispatchCS).
 ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceSeparableFlagSkipBurley = 8;
+// Burley setup(분리형 상수 controls.y)의 profile id cache 쓰기 비트다(SubsurfaceSeparableFlag*와
+// 겹치지 않는 값 — Burley CS의 SubsurfaceBurleyFlagProfileIdCache와 다른 상수 묶음이다).
+ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceSeparableFlagProfileIdCache = 16;
 
 ROCKS_SHADER_STATIC_ASSERT(SubsurfaceBurleyMinSamples <= SubsurfaceBurleyMaxSamples,
                            "the Burley sample count range is ordered");

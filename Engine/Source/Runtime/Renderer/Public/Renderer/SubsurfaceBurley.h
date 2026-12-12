@@ -123,6 +123,11 @@ struct SubsurfaceBurleyTrace {
     bool sceneTexelBoundary = false;
     uint32 maxMip = 0;
     uint32 samples = 0;
+    // 채널별 가중 합과 가장 큰 표본 가중이다(진단 — 가중이 아래 한계 근처인 채널).
+    float weighting[3] = {};
+    float maxWeight[3] = {};
+    // 표본 좌표 × mip 크기의 소수부가 정수에서 가장 가까웠던 거리(texel)다.
+    float minBoundaryDistance = 1.0f;
 };
 
 // PassOne 한 픽셀(산란 텍스처 pos)이다(UE BurleyNormalizedSS — 텍스처 갈래, point 표본은 Load).

@@ -57,7 +57,7 @@ const SubsurfaceSceneTexel& BurleySceneAt(const SubsurfaceSceneView& scene, Vec2
 }
 
 // 소수부가 정수에서 폭 안인가다(시험 모호 판정).
-bool NearInteger(float value) noexcept {
+bool BurleyNearInteger(float value) noexcept {
     const float nearest = math::Floor(value + 0.5f);
     return math::Abs(value - nearest) < static_cast<float>(SubsurfaceSceneTexelBoundaryEpsilon);
 }
@@ -69,7 +69,7 @@ bool BurleySceneBoundary(const SubsurfaceSceneView& scene, Vec2 uv) noexcept {
                              uv.y * static_cast<float>(scene.extent.y)};
     const IntVec2 texel = BurleySceneTexel(uv, scene.extent);
     for (int32 axis = 0; axis < 2; ++axis) {
-        if (!NearInteger(scaled[axis])) {
+        if (!BurleyNearInteger(scaled[axis])) {
             continue;
         }
 
@@ -98,48 +98,49 @@ Vec4d BurleyAtlasTexel(const SubsurfaceAtlasView& atlas, uint32 column, uint32 n
 }
 
 // 장면 texel의 profile 번호다(UE GetSubsurfaceProfileId — 자르지 않은 D r 번호).
-uint32 SceneProfileNumber(const SubsurfaceSceneTexel& texel) noexcept {
+uint32 BurleySceneProfileNumber(const SubsurfaceSceneTexel& texel) noexcept {
     return SubsurfaceProfileNumberOf(texel.profileEncoded);
 }
 
 // 장면 texel의 profile 번호이고 산란 모델이 아니면 무효다(UE
 // ExtractSubsurfaceProfileIntWithInvalid).
-uint32 SceneProfileOrInvalid(const SubsurfaceSceneTexel& texel) noexcept {
-    return texel.profile ? SceneProfileNumber(texel) : SubsurfaceInvalidProfileNumber;
+uint32 BurleySceneProfileOrInvalid(const SubsurfaceSceneTexel& texel) noexcept {
+    return texel.profile ? BurleySceneProfileNumber(texel) : SubsurfaceInvalidProfileNumber;
 }
 
 // 산란 텍스처 viewport의 bilinear UV 범위(float — 셰이더 상수와 같은 값)다.
-Vec4 BilinearRange(const SubsurfaceViewport& viewport) noexcept {
+Vec4 BurleyBilinearRange(const SubsurfaceViewport& viewport) noexcept {
     const Vec4d range = SubsurfaceInputBilinearRange(viewport);
     return Vec4(static_cast<float>(range.x), static_cast<float>(range.y),
                 static_cast<float>(range.z), static_cast<float>(range.w));
 }
 
-Vec2 ClampUv(Vec2 uv, Vec2 low, Vec2 high) noexcept {
+Vec2 BurleyClampUv(Vec2 uv, Vec2 low, Vec2 high) noexcept {
     return Vec2(math::Clamp(uv.x, low.x, high.x), math::Clamp(uv.y, low.y, high.y));
 }
 
 // Burley 입력이다(셰이더 SubsurfaceBurleyParametersOf — float).
-struct BurleyParameters {
+struct BurleyCpuParameters {
     Vec4 surfaceAlbedo;
     Vec4 diffuseMeanFreePath;
     float worldUnitScale = 0.0f;
     float surfaceOpacity = 0.0f;
 };
 
-Vec4 ToFloat4(const Vec4d& value) noexcept {
+Vec4 BurleyToFloat4(const Vec4d& value) noexcept {
     return Vec4(static_cast<float>(value.x), static_cast<float>(value.y),
                 static_cast<float>(value.z), static_cast<float>(value.w));
 }
 
-BurleyParameters BurleyParametersOf(const SubsurfaceAtlasView& atlas, uint32 number,
-                                    float opacity) noexcept {
-    BurleyParameters out;
-    out.surfaceAlbedo = ToFloat4(BurleyAtlasTexel(atlas, SubsurfaceSurfaceAlbedoColumn, number));
+BurleyCpuParameters BurleyCpuParametersOf(const SubsurfaceAtlasView& atlas, uint32 number,
+                                          float opacity) noexcept {
+    BurleyCpuParameters out;
+    out.surfaceAlbedo =
+        BurleyToFloat4(BurleyAtlasTexel(atlas, SubsurfaceSurfaceAlbedoColumn, number));
     out.surfaceOpacity = opacity;
     const float scale = (1.0f / SubsurfaceDiffuseMeanFreePathEncode) * opacity;
     const Vec4 encoded =
-        ToFloat4(BurleyAtlasTexel(atlas, SubsurfaceDiffuseMeanFreePathColumn, number));
+        BurleyToFloat4(BurleyAtlasTexel(atlas, SubsurfaceDiffuseMeanFreePathColumn, number));
     out.diffuseMeanFreePath =
         Vec4(encoded.x * scale, encoded.y * scale, encoded.z * scale, encoded.w * scale);
     out.worldUnitScale =
@@ -149,13 +150,13 @@ BurleyParameters BurleyParametersOf(const SubsurfaceAtlasView& atlas, uint32 num
 }
 
 // UE GetSearchLightDiffuseScalingFactor다.
-float SearchLightScaling(float albedo) noexcept {
+float BurleySearchLightScaling(float albedo) noexcept {
     const float value = albedo - 0.33f;
     return 3.5f + 100.0f * value * value * value * value;
 }
 
 // UE GetCDF(D, X, 0)다.
-float BurleyCdf(float d, float x) noexcept {
+float BurleyFloatCdf(float d, float x) noexcept {
     return 1.0f - 0.25f * platform::PlatformMath::Exp(-x / d) -
            0.75f * platform::PlatformMath::Exp(-x / (3.0f * d));
 }
@@ -171,7 +172,7 @@ Vec2 BurleyScaleOf(float worldUnitScale, float depth, float sssScaleX, float vie
 }
 
 // UE GetDiffuseReflectProfileWithDiffuseMeanFreePath(채널 하나)다.
-float DiffuseReflectProfile(float meanFreePath, float scaling, float radius) noexcept {
+float BurleyDiffuseReflectProfile(float meanFreePath, float scaling, float radius) noexcept {
     const float d = 1.0f / scaling;
     const float r = radius / meanFreePath;
     const float inverse8Pi = 1.0f / (8.0f * BurleyPi);
@@ -183,11 +184,14 @@ float DiffuseReflectProfile(float meanFreePath, float scaling, float radius) noe
 }
 
 // Setup mip level의 point texel(Load)이다. trace가 있으면 좌표가 texel 경계에 붙었는지 남긴다.
-Vec4d LoadMip(const SubsurfaceImage& image, Vec2 uv, SubsurfaceBurleyTrace* trace) noexcept {
+Vec4d BurleyLoadMip(const SubsurfaceImage& image, Vec2 uv, SubsurfaceBurleyTrace* trace) noexcept {
     const float x = uv.x * static_cast<float>(image.extent.x);
     const float y = uv.y * static_cast<float>(image.extent.y);
-    if (trace != nullptr && (NearInteger(x) || NearInteger(y))) {
-        trace->texelBoundary = true;
+    if (trace != nullptr) {
+        trace->texelBoundary = trace->texelBoundary || BurleyNearInteger(x) || BurleyNearInteger(y);
+        const float dx = math::Abs(x - math::Floor(x + 0.5f));
+        const float dy = math::Abs(y - math::Floor(y + 0.5f));
+        trace->minBoundaryDistance = math::Min(trace->minBoundaryDistance, math::Min(dx, dy));
     }
 
     const IntVec2 texel(math::Clamp(static_cast<int32>(math::Floor(x)), 0, image.extent.x - 1),
@@ -229,7 +233,8 @@ SubsurfaceBurleySetupResult SubsurfaceBurleySetupPixel(const SubsurfaceSceneView
             sceneInverse.x,
         (static_cast<float>(settings.viewRectMin.y + settings.renderSize.y) - 0.5f) *
             sceneInverse.y);
-    out.profileId = SceneProfileNumber(BurleySceneAt(scene, ClampUv(bufferUv, sceneMin, sceneMax)));
+    out.profileId =
+        BurleySceneProfileNumber(BurleySceneAt(scene, BurleyClampUv(bufferUv, sceneMin, sceneMax)));
     bool hasSubsurface = out.color.w > 0.0;
     if (settings.halfRes) {
         // UE: 표본 넷 가중의 합 ≥ 0.5(알파 깊이 > 0도 산란)이고, 유효한 표본 UV를 A·B·C·D 순 lerp로
@@ -248,8 +253,8 @@ SubsurfaceBurleySetupResult SubsurfaceBurleySetupPixel(const SubsurfaceSceneView
 
         hasSubsurface = hasSubsurface || weightSum >= 0.5f;
         if (hasSubsurface) {
-            out.profileId =
-                SceneProfileNumber(BurleySceneAt(scene, ClampUv(selected, sceneMin, sceneMax)));
+            out.profileId = BurleySceneProfileNumber(
+                BurleySceneAt(scene, BurleyClampUv(selected, sceneMin, sceneMax)));
         }
     }
 
@@ -346,9 +351,8 @@ Vec4d SubsurfaceBurleyMipTexel(const SubsurfaceImage& source, IntVec2 destinatio
 }
 
 Vec2 SubsurfaceBurleyR2(uint32 index) noexcept {
-    const float phi = SubsurfaceBurleyR2Phi;
-    const float ax = 1.0f / phi;
-    const float ay = 1.0f / (phi * phi);
+    const float ax = SubsurfaceBurleyR2StepX;
+    const float ay = SubsurfaceBurleyR2StepY;
     const float number = static_cast<float>(index);
     return Vec2(BurleyFrac(ax * number), BurleyFrac(ay * number));
 }
@@ -413,10 +417,10 @@ Vec4d SubsurfaceBurleyPixel(const SubsurfaceBurleyInputs& inputs,
     const Vec2 inverse(1.0f / extent.x, 1.0f / extent.y);
     const Vec2 bufferUv(inverse.x * (static_cast<float>(pos.x) + 0.5f),
                         inverse.y * (static_cast<float>(pos.y) + 0.5f));
-    const Vec4 range = BilinearRange(viewport);
+    const Vec4 range = BurleyBilinearRange(viewport);
     const Vec2 rangeMin(range.x, range.y);
     const Vec2 rangeMax(range.z, range.w);
-    const Vec4d center = LoadMip(mip0, ClampUv(bufferUv, rangeMin, rangeMax), nullptr);
+    const Vec4d center = BurleyLoadMip(mip0, BurleyClampUv(bufferUv, rangeMin, rangeMax), nullptr);
     const float depthAtCenter = static_cast<float>(center.w);
     if (!(depthAtCenter > 0.0f)) {
         return Vec4d(0.0, 0.0, 0.0, 0.0);
@@ -433,17 +437,17 @@ Vec4d SubsurfaceBurleyPixel(const SubsurfaceBurleyInputs& inputs,
     const Vec3 centerNormal(static_cast<float>(centerTexel.normal.x),
                             static_cast<float>(centerTexel.normal.y),
                             static_cast<float>(centerTexel.normal.z));
-    const uint32 profile = SceneProfileNumber(centerTexel);
-    const BurleyParameters burley =
-        BurleyParametersOf(inputs.atlas, profile,
-                           centerTexel.profile ? static_cast<float>(centerTexel.opacity) : 0.0f);
+    const uint32 profile = BurleySceneProfileNumber(centerTexel);
+    const BurleyCpuParameters burley =
+        BurleyCpuParametersOf(inputs.atlas, profile,
+                              centerTexel.profile ? static_cast<float>(centerTexel.opacity) : 0.0f);
     const Vec4 bleedColor =
-        ToFloat4(BurleyAtlasTexel(inputs.atlas, SubsurfaceBoundaryColorBleedColumn, profile));
+        BurleyToFloat4(BurleyAtlasTexel(inputs.atlas, SubsurfaceBoundaryColorBleedColumn, profile));
     const float dmfpSampling = burley.diffuseMeanFreePath.w;
-    const float scaling = SearchLightScaling(burley.surfaceAlbedo.w);
-    const float scaling3[3] = {SearchLightScaling(burley.surfaceAlbedo.x),
-                               SearchLightScaling(burley.surfaceAlbedo.y),
-                               SearchLightScaling(burley.surfaceAlbedo.z)};
+    const float scaling = BurleySearchLightScaling(burley.surfaceAlbedo.w);
+    const float scaling3[3] = {BurleySearchLightScaling(burley.surfaceAlbedo.x),
+                               BurleySearchLightScaling(burley.surfaceAlbedo.y),
+                               BurleySearchLightScaling(burley.surfaceAlbedo.z)};
     const float dmfp3[3] = {burley.diffuseMeanFreePath.x, burley.diffuseMeanFreePath.y,
                             burley.diffuseMeanFreePath.z};
     const uint32 numSamples = settings.numSamples;
@@ -455,10 +459,10 @@ Vec4d SubsurfaceBurleyPixel(const SubsurfaceBurleyInputs& inputs,
                       static_cast<float>(viewport.rectSize.x), extent, inverse);
     // 중심 재가중(UE REWEIGHT_CENTER_SAMPLE): 중심 반경의 CDF와 채널별 중심 가중이다.
     const float centerRadius = 0.5f * (inverse.x / burleyScale.x + inverse.y / burleyScale.y);
-    const float centerCdf = BurleyCdf(dmfpSampling / scaling, centerRadius);
+    const float centerCdf = BurleyFloatCdf(dmfpSampling / scaling, centerRadius);
     float centerWeight[3] = {};
     for (int32 channel = 0; channel < 3; ++channel) {
-        centerWeight[channel] = BurleyCdf(dmfpSampling / scaling3[channel], centerRadius);
+        centerWeight[channel] = BurleyFloatCdf(dmfpSampling / scaling3[channel], centerRadius);
     }
 
     // ClampUVLevel의 viewport 끝 판정(UV viewport min·max — 셰이더 상수와 같은 float)이다.
@@ -494,7 +498,7 @@ Vec4d SubsurfaceBurleyPixel(const SubsurfaceBurleyInputs& inputs,
                 mip -= 1.0f;
             }
 
-            if (trace != nullptr && mip > 0.0f && NearInteger(mip)) {
+            if (trace != nullptr && mip > 0.0f && BurleyNearInteger(mip)) {
                 trace->mipBoundary = true;
             }
 
@@ -511,8 +515,8 @@ Vec4d SubsurfaceBurleyPixel(const SubsurfaceBurleyInputs& inputs,
         const Vec2 high(rangeMax.x - (viewportUvMax.x == 1.0f ? 0.0f : correction * inverse.x),
                         rangeMax.y - (viewportUvMax.y == 1.0f ? 0.0f : correction * inverse.y));
         const Vec2 sampleUv =
-            ClampUv(Vec2(bufferUv.x + offset.x, bufferUv.y + offset.y), low, high);
-        const Vec4d color = LoadMip(inputs.setupMips[level], sampleUv, trace);
+            BurleyClampUv(Vec2(bufferUv.x + offset.x, bufferUv.y + offset.y), low, high);
+        const Vec4d color = BurleyLoadMip(inputs.setupMips[level], sampleUv, trace);
         if (trace != nullptr) {
             trace->maxMip = math::Max(trace->maxMip, level);
             trace->sceneTexelBoundary =
@@ -529,11 +533,11 @@ Vec4d SubsurfaceBurleyPixel(const SubsurfaceBurleyInputs& inputs,
                     const float cx = sampleUv.x * extent.x;
                     const float cy = sampleUv.y * extent.y;
                     trace->texelBoundary =
-                        trace->texelBoundary || NearInteger(cx) || NearInteger(cy);
+                        trace->texelBoundary || BurleyNearInteger(cx) || BurleyNearInteger(cy);
                 }
             }
         } else {
-            localProfile = SceneProfileOrInvalid(sampleTexel);
+            localProfile = BurleySceneProfileOrInvalid(sampleTexel);
         }
 
         const Vec3 sampleNormal = settings.bilateralNormal
@@ -556,15 +560,22 @@ Vec4d SubsurfaceBurleyPixel(const SubsurfaceBurleyInputs& inputs,
         for (int32 channel = 0; channel < 3; ++channel) {
             bleedAccum[channel] += sameOrInvalid ? 1.0f : bleed[channel];
             const float profileValue =
-                DiffuseReflectProfile(dmfp3[channel], scaling3[channel], sampledRadius);
+                BurleyDiffuseReflectProfile(dmfp3[channel], scaling3[channel], sampledRadius);
             const float weight = (profileValue / pdf) * mask * normalWeight;
             radiance[channel] += weight * sampleColor[channel];
+            if (trace != nullptr) {
+                trace->maxWeight[channel] = math::Max(trace->maxWeight[channel], weight);
+            }
+
             weighting[channel] += weight;
         }
     }
 
     if (trace != nullptr) {
         trace->samples = numSamples;
+        for (int32 channel = 0; channel < 3; ++channel) {
+            trace->weighting[channel] = weighting[channel];
+        }
     }
 
     const float energy = 1.0f / SubsurfaceBurleyEnergyNormalization;
