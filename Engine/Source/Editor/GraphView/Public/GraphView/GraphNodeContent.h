@@ -1,0 +1,66 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/Color.h>
+#include <Core/Memory/Allocator.h>
+#include <Localization/Text.h>
+#include <NodeGraph/GraphDiagnostic.h>
+#include <NodeGraph/GraphDocument.h>
+
+namespace rocks::editor {
+
+// 노드 기본 시각의 핀 줄 하나다(Docs/Design/NodeGraph 11.4절 NG5b — 읽기 잡기 동안 복사한 값).
+struct GraphNodePinContent {
+    Name key;
+    nodegraph::PinDirection direction = nodegraph::PinDirection::Input;
+    nodegraph::PinKind kind = nodegraph::PinKind::Data;
+    nodegraph::PinTypeId type = 0;
+    LinearColor color;
+    // 표시 이름이다(빈 Text면 이름 없음 — 흐름 핀).
+    Text name;
+    bool connected = false;
+    // 서술에 없는 핀(retainedPins·간선 끝)이다(빨강).
+    bool orphan = false;
+};
+
+// 노드 핀 목록 문제다.
+enum class GraphNodeIssue : uint8 {
+    None,
+    // 등록되지 않은 종류(자리 노드 — GD14)다.
+    UnknownType,
+    // 알려진 종류인데 핀 목록을 계산하지 못했다(CollectPins 오류 — pinsError).
+    PinsFailed
+};
+
+// 노드 하나의 그릴 내용이다(BuildGraphNodeContent가 채운다). 문서·서술을 가리키지 않으므로 읽기
+// 잡기보다 오래 쥘 수 있다.
+struct GraphNodeContent {
+    explicit GraphNodeContent(Allocator& allocator) noexcept
+        : inputs(allocator), outputs(allocator) {
+    }
+
+    Guid node;
+    Name type;
+    Text title;
+    LinearColor titleColor;
+    Array<GraphNodePinContent> inputs;
+    Array<GraphNodePinContent> outputs;
+    bool disabled = false;
+    GraphNodeIssue issue = GraphNodeIssue::None;
+    // PinsFailed의 원인이다.
+    ErrorCode pinsError = ErrorCode::None;
+    // 자리 노드·핀 목록 실패의 종류 Name 원문이다(오류 줄).
+    Text typeText;
+    // 고급 화살표 줄을 둘지와 펼침 상태다.
+    bool advancedArrow = false;
+    bool showAdvanced = false;
+    // 말풍선이다(NodeLayout::bubble·bubbleVisible).
+    Text bubble;
+    bool bubbleVisible = false;
+    // 도메인 진단 표지다(가장 높은 심각도 — Info는 표지 없음).
+    bool marked = false;
+    nodegraph::GraphDiagnosticSeverity markSeverity = nodegraph::GraphDiagnosticSeverity::Info;
+    Text markMessage;
+};
+
+} // namespace rocks::editor

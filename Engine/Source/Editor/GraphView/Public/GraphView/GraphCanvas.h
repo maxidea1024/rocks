@@ -1,16 +1,33 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
+#include <Core/Text/String.h>
 #include <GraphView/GraphCanvasStyle.h>
 #include <GraphView/GraphGrid.h>
+#include <GraphView/GraphHit.h>
+#include <GraphView/GraphNodeStyle.h>
+#include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphViewModel.h>
 #include <GraphView/GraphViewStates.h>
 #include <GraphView/GraphViewTransform.h>
+#include <GraphView/GraphVisualRegistry.h>
+#include <NodeGraph/GraphDiagnostic.h>
 #include <UiCore/Element.h>
 
+namespace rocks::ui {
+
+class TextShaper;
+
+} // namespace rocks::ui
+
 namespace rocks::editor {
+
+class GraphNodeElement;
+class GraphNodeLayer;
 
 // 그래프 캔버스다(Docs/Design/NodeGraph 11.4절 NG5a — UE SNodePanel·SGraphPanel의 배경·이동·확대).
 // 모델(GraphViewModel)의 그래프 하나를 보인다: 배경 채움과 격자(패널 좌표 — GD-V5·GD-V6), 오른쪽
@@ -20,12 +37,17 @@ namespace rocks::editor {
 //
 // 오른쪽 버튼을 움직임 문턱(PointerDragThreshold, 창 px) 안에서 떼면 문맥 메뉴 요청
 // (SetOnContextMenu — NG5e 노드 메뉴)이다. 끈 뒤 떼면 커서를 누른 그래프 점의 지금 자리(패널 안으로
-// 자름)에 둔다(UE SoftwareCursorPosition). 노드·연결선은 NG5b부터 이 위에 그린다.
+// 자름)에 둔다(UE SoftwareCursorPosition).
+//
+// 노드(NG5b): 지금 그래프의 노드마다 GraphNodeElement를 노드 층에 둔다(GD-V17). 통지 콜백은 바뀐
+// 노드만 모으고 다음 배치에서 읽기 한 번으로 그 노드만 다시 채운다(GD15 — 처음·그래프 전환·Reload·
+// 등록표 변경·Set* 호출은 전부 다시 만든다). 적중은 위에 그린 노드부터 핀 위젯 상자(MediumDetail
+// 이상) → 노드 상자 → 없음이다(HitTestGraph).
 //
 // 수명: 모델 구독을 쥐고, 소멸·SetModel에서 뗀다. 소유 스레드 전용이다.
 //
 // 사용 예:
-//   auto canvas = SharedPtr<GraphCanvas>::TryMake(allocator, allocator);
+//   auto canvas = SharedPtr<GraphCanvas>::TryMake(allocator, allocator, shaper);
 //   (void)canvas.Value()->SetModel(model);
 //   canvas.Value()->SetOnViewChanged(GraphCanvas::ViewChangedHandler::CreateLambda(
 //       [](const GraphViewTransform& view) noexcept { UpdateZoomLabel(view); }));
@@ -37,7 +59,8 @@ public:
     // 문맥 메뉴 요청이다(인자는 누른 자리의 그래프 좌표).
     using ContextMenuHandler = Delegate<void(Vec2)>;
 
-    explicit GraphCanvas(Allocator& allocator) noexcept;
+    // shaper는 노드 레이블 셰이핑에 쓴다(null이면 노드 글자를 만들지 못해 Warning 로그다).
+    GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
     ~GraphCanvas() noexcept override;
 
     // 보일 모델을 둔다(null이면 비운다). 보기 상태를 비우고 주 그래프를 보인다(크기가 정해지면
@@ -88,14 +111,88 @@ public:
         return gridLines_.View();
     }
 
+    // 도메인 시각 등록표다(GD-V16 — null이면 공통 기본). 노드를 다음 배치에서 전부 다시 만든다.
+    void SetVisuals(const SharedPtr<const GraphVisualRegistry>& visuals) noexcept;
+    // 노드 모양 값이다. 노드를 전부 다시 만든다.
+    void SetNodeStyle(const GraphNodeStyle& style) noexcept;
+
+    const GraphNodeStyle& NodeStyle() const noexcept {
+        return nodeStyle_;
+    }
+
+    // 핀 표시 방식이다(UE EPinVisibility). 노드를 전부 다시 만든다.
+    void SetPinVisibility(GraphPinVisibility visibility) noexcept;
+
+    // 도메인 진단 표지를 바꾼다(GD-V19 — 노드별 가장 높은 심각도와 그 첫 문구를 복사해 쥔다, 노드
+    // 없는 진단은 버린다, Info는 표지가 없다). 노드를 전부 다시 만든다. 오류: 할당 실패(표지는 비운
+    // 채다).
+    //
+    // 사용 예:
+    //   (void)canvas->SetDiagnostics(validator.Diagnostics().View());
+    Result<void> SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) noexcept;
+
+    // 패널 좌표 점의 적중이다(위에 그린 노드부터 — 핀 위젯 상자는 MediumDetail 이상). 배치 전이면
+    // 없음이다.
+    GraphHit HitTestGraph(Vec2 panelPoint) const noexcept;
+    // 핀의 연결선 끝점이다(패널 좌표 — 패널 밖 노드도 있다). 노드·핀이 없거나 측정 전이면 비었다.
+    Optional<Vec2> PinEndpoint(const GraphPinRef& pin) const noexcept;
+    // 노드의 측정 상자다(그래프 좌표, 말풍선 제외). 노드가 없거나 측정 전이면 비었다.
+    Optional<Box2<float>> NodeBounds(Guid node) const noexcept;
+
+    // capture 없는 이동으로 기억한 hover 핀이다(강조용 — 몸짓은 NG5c–NG5d).
+    const Optional<GraphPinRef>& HoveredPin() const noexcept {
+        return hoveredPin_;
+    }
+
+    // 노드 Element 수와 찾기다(시험·진단).
+    usize NodeElementCount() const noexcept;
+    const GraphNodeElement* FindNodeElement(Guid node) const noexcept;
+    // 그리기 순서 index번째 노드 Element다(그래프 노드 순서 — 범위 밖이면 null).
+    const GraphNodeElement* NodeElementAt(usize index) const noexcept;
+
+    // 노드를 전부 다시 만든 횟수다(증분 갱신 시험·진단).
+    uint64 NodeRebuildCount() const noexcept {
+        return nodeRebuildCount_;
+    }
+
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
     ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
     void OnPointerCaptureLost(ui::PointerSource source, uint32 user,
                               uint32 pointer) noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
 
 private:
+    // 노드 하나의 화면 상태다(인접 간선 — GD15, 다시 채움 판단용 배치 값).
+    struct NodeEntry {
+        explicit NodeEntry(Allocator& allocator) noexcept
+            : edgesIn(allocator), edgesOut(allocator), bubble(allocator) {
+        }
+
+        SharedPtr<GraphNodeElement> element;
+        Array<nodegraph::GraphEdge> edgesIn;
+        Array<nodegraph::GraphEdge> edgesOut;
+        bool showAdvanced = false;
+        bool bubbleVisible = false;
+        String bubble;
+    };
+
+    // 노드 하나의 진단 표지다(가장 높은 심각도와 그 첫 문구).
+    struct DiagnosticMark {
+        explicit DiagnosticMark(Allocator& allocator) noexcept : message(allocator) {
+        }
+
+        nodegraph::GraphDiagnosticSeverity severity = nodegraph::GraphDiagnosticSeverity::Info;
+        String message;
+    };
+
+    // 통지에서 모은 간선 더하기·빼기다(다음 배치에서 인접 표에 차례로 반영 — order는 쓰지 않는다).
+    struct PendingEdge {
+        bool added = false;
+        nodegraph::GraphEdge edge;
+    };
+
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
     void OnModelClosed() noexcept override;
 
@@ -111,7 +208,50 @@ private:
     // 지금 그래프의 노드·주석 상자를 모은다(그래프 좌표).
     Result<void> CollectBoxes(Array<Box2<float>>& out) noexcept;
 
+    // 노드를 다음 배치에서 전부 다시 만든다.
+    void RequestNodeRebuild() noexcept;
+    // 노드 하나를 다음 배치에서 다시 본다(flags는 cpp의 dirty 표지).
+    void MarkNodeDirty(Guid node, uint8 flags) noexcept;
+    // 모은 노드 변경을 반영한다(배치에서 — 읽기 한 번).
+    void SyncNodes() noexcept;
+    Result<void> RebuildNodes(const GraphViewRead& read, const nodegraph::Graph& graph) noexcept;
+    Result<void> ApplyDirtyNodes(const GraphViewRead& read, const nodegraph::Graph& graph) noexcept;
+    // 간선 하나의 더하기·빼기를 모은다(상한을 넘으면 전부 다시 만든다).
+    void RecordEdge(const nodegraph::GraphChange& change, bool added) noexcept;
+    // 모은 간선 더하기·빼기를 인접 표에 반영한다.
+    Result<void> ApplyEdgeOps() noexcept;
+    // 노드 하나를 다시 채운다. 내용 계산 실패(할당·NamePool)는 오류로 올려 전부 다시 만들게 하고,
+    // 레이블 셰이핑 실패는 Warning 로그만 남긴다(내용·적중 id는 채워진 채다).
+    Result<void> FillNode(const nodegraph::GraphReadView& view, const nodegraph::Graph& graph,
+                          const nodegraph::GraphNode& node, const nodegraph::NodeLayout* layout,
+                          NodeEntry& entry) noexcept;
+    // hover 핀이 다시 채운 노드에 아직 보이는지 본다(사라졌으면 지운다).
+    void ValidateHoveredPin() noexcept;
+    void ClearNodes() noexcept;
+    const GraphVisualRegistry& Visuals() const noexcept;
+    // 노드가 지금 그래프의 몇 번째인지 맞춰 노드 층 자리를 정한다.
+    usize LayerIndexFor(const nodegraph::Graph& graph, Guid node) const noexcept;
+
     Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    SharedPtr<GraphNodeLayer> nodeLayer_;
+    SharedPtr<const GraphVisualRegistry> visuals_;
+    // visuals_가 없을 때 쓰는 빈 등록표다(공통 기본색).
+    GraphVisualRegistry defaultVisuals_;
+    GraphNodeStyle nodeStyle_;
+    GraphPinVisibility pinVisibility_ = GraphPinVisibility::All;
+    HashMap<Guid, DiagnosticMark> diagnostics_;
+    HashMap<Guid, NodeEntry> nodes_;
+    // 다음 배치에서 볼 노드와 dirty 표지다.
+    HashMap<Guid, uint8> dirtyNodes_;
+    Array<PendingEdge> edgeOps_;
+    // 핀 목록 실패 Error 로그를 이미 남긴 노드다(노드마다 한 번).
+    HashMap<Guid, bool> loggedPinFailures_;
+    bool nodeRebuildPending_ = false;
+    // 노드 Element를 만든 그래프다(graph_와 다르면 다음 배치에서 다시 만든다).
+    Guid nodesGraph_;
+    uint64 nodeRebuildCount_ = 0;
+    Optional<GraphPinRef> hoveredPin_;
     SharedPtr<GraphViewModel> model_;
     Guid graph_;
     GraphViewTransform view_;

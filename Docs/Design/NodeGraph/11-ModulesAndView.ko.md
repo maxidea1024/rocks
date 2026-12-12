@@ -180,9 +180,9 @@ NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 �
 | `CommentChanged`·`BookmarkChanged`·`GraphAdded`·`GraphRenamed` | 무시(NG6·NG7) |
 | `GraphBoundaryChanged` | 동반 `NodePinsChanged`로 처리 |
 
-측정 크기가 바뀐 노드(언어 전환으로 레이블 크기가 바뀐 경우 포함)는 닿은 연결선을 다시 만든다. hover 핀·hover 선이 가리키는 노드·간선이 사라지면 지우고 캔버스 `OnMouseLeave`에서도 지운다.
+측정 크기가 바뀐 노드(언어 전환으로 레이블 크기가 바뀐 경우 포함)는 닿은 연결선을 다시 만든다. 모은 변경은 캔버스 배치(`Arrange`)에서 반영하고 새·다시 채운 노드는 그 자리에서 노드 층을 다시 잰다(`Prepass` — 이번 프레임 측정은 이미 끝났으므로, 끝점·상자·첫 전체 보기가 측정 상자를 쓴다). 한 배치에 모을 dirty 노드는 256개가 상한이고 넘으면 전부 다시 만든다. 반영이 중간에 실패하면 다음 배치에서 전부 다시 만든다(일부만 반영된 상태를 믿지 않는다). hover 핀·hover 선이 가리키는 노드·간선이 사라지면 지우고 캔버스 `OnMouseLeave`에서도 지운다.
 
-**적중 `GraphCanvas::HitTest(panelPoint) → GraphHit`(공개).** 결과 종류 없음·노드·핀·연결선과 노드 id·핀 키·방향·간선. 순서: 위에 그린 노드부터(그리기 역순) 핀 위젯 상자(slot 여백 제외 — UE `SGraphPin` geometry, MediumDetail 이상 — GD-V7) → 노드 상자 → 연결선(NG5b2 — 노드 밖에서만, `SGraphPanel.cpp` 671–683행) → 없음. 캔버스는 capture 없는 Move로 hover 핀·hover 연결선을 기억한다(강조용, 몸짓은 NG5c–NG5d). `PinEndpoint(node, pin) → Optional<Vec2>`(패널 좌표 — NG5d 미리보기 선 시작, UE `SGraphPanel.cpp` 632–641행), `NodeBounds(node) → Optional<Box2>`(측정 그래프 상자 — `FitAll`이 위치 점 대신 쓴다), `HoveredPin()`.
+**적중 `GraphCanvas::HitTestGraph(panelPoint) → GraphHit`(공개, `GraphHit.h`).** 이름은 기반 `Element::HitTest`(창 좌표 → Element)를 가리지 않게 다르게 둔다. 결과 종류 없음·노드·핀·연결선과 노드 id·핀 키·방향·간선. 순서: 위에 그린 노드부터(그리기 역순) 핀 위젯 상자(slot 여백 제외 — UE `SGraphPin` geometry, MediumDetail 이상 — GD-V7) → 노드 상자 → 연결선(NG5b2 — 노드 밖에서만, `SGraphPanel.cpp` 671–683행) → 없음. 캔버스는 capture 없는 Move로 hover 핀·hover 연결선을 기억한다(강조용, 몸짓은 NG5c–NG5d). `PinEndpoint(GraphPinRef{node, pin, direction}) → Optional<Vec2>`(같은 키가 입력·출력 양쪽에 있을 수 있어 방향을 함께 준다, 패널 좌표 — NG5d 미리보기 선 시작, UE `SGraphPanel.cpp` 632–641행), `NodeBounds(node) → Optional<Box2>`(측정 그래프 상자 — `FitAll`이 위치 점 대신 쓴다), `HoveredPin()`.
 
 **`WirePainter`(NG5b2, 공개).** 연결선 층이 쥔다(캔버스 수명 동안 하나 — GD-V8).
 - `ComputeWireTangent(start, end) → Vec2`와 `ComputeWireCurve(start, end, startDirection, endDirection) → 제어점 넷`(공개 순수 함수): GD-V8 식(앞으로 1000 clamp·(1,0)(1,0), 뒤로 200 clamp·(2,0)(1.5,0)). 방향은 UE `Params.StartDirection`·`EndDirection`이다(입력 핀에서 끄는 미리보기 선·재경유 뒤집기 — NG5d·NG6).
@@ -192,7 +192,7 @@ NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 �
 - 강조(GD-V15, UE `ApplyHoverDeemphasis`·191–227행): hover 집합 = hover 핀(연결이 있을 때만) + hover 핀이 정확히 하나면 그 핀에 연결된 핀들, 또는 hover 연결선의 두 핀. 양 끝이 모두 집합에 있는 선은 두께 × (두께 < 2.5면 3.5, 아니면 2.5)·색을 흰색 쪽으로 0.25 섞고, 나머지는 (0, 0, 0, 0.5) 쪽으로 `hoverDeemphasisDarkFraction` 섞는다 — 둘 다 시간 비율(SmoothStep)을 곱한다. 집합이 비면 원래 색이다.
 - 간선 수 비례 비용이고 후보 줄이기(2D 격자)는 NG6이다.
 
-**캔버스 추가 API.** 생성 인자에 `SharedPtr<ui::TextShaper>`(레이블 셰이핑)를 더한다. `SetVisuals`·`SetNodeStyle`·`SetPinVisibility`·`SetDiagnostics`, `HitTest`·`PinEndpoint`·`NodeBounds`·`HoveredPin`, 진단용 연결선 재구성 횟수.
+**캔버스 추가 API.** 생성 인자에 `SharedPtr<ui::TextShaper>`(레이블 셰이핑)를 더한다. `SetVisuals`·`SetNodeStyle`·`SetPinVisibility`·`SetDiagnostics`, `HitTestGraph`·`PinEndpoint`·`NodeBounds`·`HoveredPin`, 진단용 노드 Element 수·찾기·전부 다시 만든 횟수(`NodeRebuildCount`)와 연결선 재구성 횟수(NG5b2).
 
 **갤러리 쪽(NG5b3).** id "NodeGraph", 이름 Loc("GraphView.Gallery.NodeGraph", "Node Graph").
 - 모듈 객체(`GraphViewModule`)를 두고 Startup에서 `EditorShell::Extensions().RegisterGalleryPage`로 등록하고 Shutdown에서 토큰을 놓는다(Inspector 방식 — 의존 EditorFramework·EditorShellApi 비공개 추가). shaper는 `PanelContext::shaper`에서 받고 없으면 NotReady와 Error 로그다.
@@ -204,6 +204,6 @@ NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 �
 - 배치: 고정 글자 크기로 노드 크기·핀 줄·위젯 상자·끝점(입력 x = 14, 출력 x = 폭 − 14, 줄 세로 중앙), 이름 없는 흐름 핀(간격 칸 남음), 띠·오류·화살표 줄, 편집기 크기 반영, 음수 크기 거부.
 - 보일 핀: 고급 핀(숨김·연결된 것은 보임·펼침), 표시 방식 셋(흐름 핀은 늘 보임·연결 없는 출력은 셋째에서 숨음·Hidden 정책 입력), 화살표 줄은 "모두"에서만, 고아 핀 빨강·끝에 키 순, 자리 노드 핀(간선 끝·retained 키 순), 핀 목록 실패 노드(Error 로그·오류 줄).
 - 시각 등록표: 조회 순서 셋·와일드카드 색·자리 노드 빨강·중복 등록·미등록 도메인 거부.
-- 캔버스: 주 그래프 노드 Element 수, 노드 하나 이동 → 그 노드 채움 횟수만 오르고 닿은 연결선만 다시 만듦, 간선 추가 → 양 끝만 다시 채움, 그래프 전환 → 다시 만듦, 화면 밖 노드의 끝점·상자 있음, 적중(핀 위젯·slot 여백은 노드·빈 곳, LowDetail에서 핀 적중 끔), 측정 상자로 전체 보기, 진단 표지.
+- 캔버스: 주 그래프 노드 Element 수, 노드 하나 이동 → 어느 노드도 다시 채우지 않고(위치만) 닿은 연결선만 다시 만듦(연결선은 NG5b2), 간선 추가 → 양 끝만 다시 채움, 그래프 전환 → 다시 만듦, 화면 밖 노드의 끝점·상자 있음, 적중(핀 위젯·slot 여백은 노드·빈 곳, LowDetail에서 핀 적중 끔), 측정 상자로 전체 보기, 진단 표지.
 - 연결선: 접선 식(앞·뒤·clamp·방향 인자), 분할 평탄도·끝점 일치, hover(가까움·먼 점·bbox 밖·close 표지 — trigger 밖·close 안), 가까운 끝, 강조 집합(출력 하나에 선 셋 — 선 하나 hover면 그 선만 강조)·약화 색과 두께·시간 비율(수동 시계 0·0.75·1.35초), 비활성(색 ×0.5·두께 0.5·통과 핀 제외)·고아 빨강.
 - 갤러리 쪽: 셸 확장 등록·만들기·자가 검사·쪽 소멸(Inspector 갤러리 시험 방식).

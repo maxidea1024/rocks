@@ -1,0 +1,123 @@
+#pragma once
+
+#include "GraphViewTestShaper.h"
+#include "../../../Runtime/NodeGraph/Tests/NodeGraphMutatorTestSupport.h"
+
+#include <Core/Math/MathUtility.h>
+#include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphMutatorModel.h>
+#include <UiFramework/Application/Application.h>
+
+// 그래프 캔버스 시험 대역이다(Docs/Design/NodeGraph 11.4절 NG5a·NG5b): 시험 도메인 표본 문서를
+// GraphMutatorModel로 열고 창 없는 Application의 루트 캔버스로 그린다(800 × 600, 글꼴 대역).
+namespace rocks::editor::test {
+
+inline constexpr Vec2 CanvasViewport{800, 600};
+
+struct CanvasBench {
+    CanvasBench() noexcept
+        : sample(env), ids(nodegraph_test::TestIdSeed, nodegraph_test::Id(0xCA7A5)),
+          app(env.allocator) {
+    }
+
+    bool Make() noexcept {
+        if (!env.ready || !sample.ok) {
+            return false;
+        }
+
+        auto made = GraphMutatorModel::TryMake(env.allocator, sample.document, sample.layout,
+                                               env.registry, ids);
+        auto shaper = SharedPtr<GraphViewTestShaper>::TryMake(env.allocator, env.allocator);
+        if (!shaper) {
+            return false;
+        }
+
+        auto element = SharedPtr<GraphCanvas>::TryMake(env.allocator, env.allocator,
+                                                       SharedPtr<ui::TextShaper>(shaper.Value()));
+        if (!made || !element) {
+            return false;
+        }
+
+        model = made.Value();
+        canvas = element.Value();
+        if (!canvas->SetModel(model)) {
+            return false;
+        }
+
+        canvas->SetOnViewChanged(GraphCanvas::ViewChangedHandler::CreateLambda(
+            [this](const GraphViewTransform& view) noexcept {
+                (void)view;
+                ++viewChanges;
+            }));
+        canvas->SetOnContextMenu(
+            GraphCanvas::ContextMenuHandler::CreateLambda([this](Vec2 graphPoint) noexcept {
+                ++menus;
+                menuPoint = graphPoint;
+            }));
+        app.SetRoot(canvas);
+        return Paint();
+    }
+
+    bool Paint() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(ui::Geometry::Root(CanvasViewport, {}), 1));
+    }
+
+    bool Pointer(ui::PointerEventType type, Vec2 at, input::MouseButton button,
+                 float wheel = 0) noexcept {
+        ui::PointerEvent event{type, at};
+        event.button = button;
+        event.wheel = wheel;
+        return static_cast<bool>(app.RoutePointer(event));
+    }
+
+    bool Wheel(Vec2 at, float wheel) noexcept {
+        return Pointer(ui::PointerEventType::Wheel, at, input::MouseButton::Left, wheel);
+    }
+
+    // graph 노드 측정 상자 합의 가운데다(주석 없는 그래프 — 전체 보기가 맞출 자리). 측정 전 노드가
+    // 있으면 비었다.
+    Optional<Vec2> NodeBoxCenter(Guid graph) noexcept {
+        auto read = model->Read();
+        if (!read) {
+            return {};
+        }
+
+        Optional<Box2<float>> merged;
+        for (const nodegraph::Graph& candidate : read.Value().Document().graphs) {
+            if (!(candidate.id == graph)) {
+                continue;
+            }
+
+            for (const nodegraph::GraphNode& node : candidate.nodes) {
+                const Optional<Box2<float>> bounds = canvas->NodeBounds(node.id);
+                if (!bounds) {
+                    return {};
+                }
+
+                merged = merged ? Box2<float>({math::Min(merged->min.x, bounds->min.x),
+                                               math::Min(merged->min.y, bounds->min.y)},
+                                              {math::Max(merged->max.x, bounds->max.x),
+                                               math::Max(merged->max.y, bounds->max.y)})
+                                : *bounds;
+            }
+        }
+
+        if (!merged) {
+            return {};
+        }
+
+        return merged->Center();
+    }
+
+    nodegraph_test::TestEnv env;
+    nodegraph_test::Sample sample;
+    nodegraph_test::SeededGraphIdSource ids;
+    SharedPtr<GraphMutatorModel> model;
+    SharedPtr<GraphCanvas> canvas;
+    ui::Application app;
+    uint32 viewChanges = 0;
+    uint32 menus = 0;
+    Vec2 menuPoint{};
+};
+
+} // namespace rocks::editor::test

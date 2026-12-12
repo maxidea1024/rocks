@@ -1,9 +1,13 @@
+#include "GraphNodeLayer.h"
 #include "GraphViewLog.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphFit.h>
+#include <GraphView/GraphNodeContentBuilder.h>
+#include <GraphView/GraphNodeElement.h>
+#include <NodeGraph/GraphNameOrder.h>
 #include <UiCore/InputMetrics.h>
 #include <UiCore/LineStyle.h>
 #include <UiCore/PaintList.h>
@@ -15,6 +19,147 @@ namespace {
 
 // 캔버스의 기본 크기다(부모가 크기를 주지 않을 때 — 그래프 화면은 보통 채움 자리에 놓인다).
 constexpr Vec2 GraphCanvasDefaultSize{640.0f, 480.0f};
+
+// 노드 dirty 표지다(GD15 증분 갱신 표).
+// 다시 채운다(핀·속성·기본값·비활성·연결 — 노드 더하기 포함).
+constexpr uint8 GraphNodeDirtyFill = 1;
+// 배치가 바뀌었다(위치만이면 다시 놓기, 고급 펼침·말풍선이면 다시 채움).
+constexpr uint8 GraphNodeDirtyLayout = 2;
+// 한 배치에 모을 dirty 노드 상한이다(넘으면 전부 다시 만든다 — 큰 붙여넣기·undo).
+constexpr usize GraphCanvasMaxDirtyNodes = 256;
+// 한 배치에 모을 간선 더하기·빼기 상한이다(넘으면 전부 다시 만든다).
+constexpr usize GraphCanvasMaxPendingEdges = 1024;
+// 조회할 노드가 이보다 많으면 id 색인 표를 만든다(적으면 선형 탐색).
+constexpr usize GraphCanvasLinearLookupLimit = 8;
+
+const nodegraph::GraphLayout* FindGraphLayout(const nodegraph::GraphDocumentLayout& layout,
+                                              Guid graph) noexcept {
+    for (const nodegraph::GraphLayout& candidate : layout.graphs) {
+        if (candidate.graph == graph) {
+            return &candidate;
+        }
+    }
+
+    return nullptr;
+}
+
+// 그래프 노드·노드 배치 id 조회다(조회가 많으면 색인 표, 적으면 선형).
+class GraphNodeIndex {
+public:
+    GraphNodeIndex(Allocator& allocator, const nodegraph::Graph& graph,
+                   const nodegraph::GraphLayout* layout, usize queries) noexcept
+        : graph_(graph), layout_(layout), nodes_(allocator), layouts_(allocator) {
+        if (queries <= GraphCanvasLinearLookupLimit) {
+            return;
+        }
+
+        auto built = Build();
+        if (!built) {
+            nodes_.Clear();
+            layouts_.Clear();
+            Log::Warning(LogGraphView,
+                         "A graph canvas could not index its nodes ({Error}); using linear lookup",
+                         ErrorCodeName(built.Error()));
+            return;
+        }
+
+        indexed_ = true;
+    }
+
+    const nodegraph::GraphNode* Node(Guid id) const noexcept {
+        if (indexed_) {
+            const usize* found = nodes_.Find(id);
+            return found != nullptr ? &graph_.nodes[*found] : nullptr;
+        }
+
+        // 노드는 정규 순서(id 순 — GI 불변식)라 이진 탐색이다.
+        usize low = 0;
+        usize high = graph_.nodes.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            if (nodegraph::CompareGuid(graph_.nodes[middle].id, id) < 0) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        return low < graph_.nodes.Size() && graph_.nodes[low].id == id ? &graph_.nodes[low]
+                                                                       : nullptr;
+    }
+
+    const nodegraph::NodeLayout* Layout(Guid id) const noexcept {
+        if (layout_ == nullptr) {
+            return nullptr;
+        }
+
+        if (indexed_) {
+            const usize* found = layouts_.Find(id);
+            return found != nullptr ? &layout_->nodes[*found] : nullptr;
+        }
+
+        for (const nodegraph::NodeLayout& node : layout_->nodes) {
+            if (node.node == id) {
+                return &node;
+            }
+        }
+
+        return nullptr;
+    }
+
+private:
+    Result<void> Build() noexcept {
+        if (auto reserved = nodes_.Reserve(graph_.nodes.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (usize index = 0; index < graph_.nodes.Size(); ++index) {
+            if (auto inserted = nodes_.Insert(Guid(graph_.nodes[index].id), usize(index));
+                !inserted) {
+                return Result<void>::Failure(inserted.Error());
+            }
+        }
+
+        if (layout_ == nullptr) {
+            return Result<void>::Success();
+        }
+
+        if (auto reserved = layouts_.Reserve(layout_->nodes.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (usize index = 0; index < layout_->nodes.Size(); ++index) {
+            if (auto inserted = layouts_.Insert(Guid(layout_->nodes[index].node), usize(index));
+                !inserted) {
+                return Result<void>::Failure(inserted.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    const nodegraph::Graph& graph_;
+    const nodegraph::GraphLayout* layout_;
+    HashMap<Guid, usize> nodes_;
+    HashMap<Guid, usize> layouts_;
+    bool indexed_ = false;
+};
+
+// 노드 배치에서 다시 채울 값(고급 펼침·말풍선)이 바뀌었는지다.
+bool LayoutContentChanged(const nodegraph::NodeLayout* layout, bool showAdvanced,
+                          bool bubbleVisible, StringView bubble) noexcept {
+    if (layout == nullptr) {
+        return showAdvanced || bubbleVisible || !bubble.IsEmpty();
+    }
+
+    return layout->showAdvanced != showAdvanced || layout->bubbleVisible != bubbleVisible ||
+           !(layout->bubble.View() == bubble);
+}
+
+bool BoxContains(const Box2<float>& box, Vec2 point) noexcept {
+    return point.x >= box.min.x && point.x < box.max.x && point.y >= box.min.y &&
+           point.y < box.max.y;
+}
 
 ui::Brush SolidBrush() noexcept {
     ui::Brush brush;
@@ -51,9 +196,26 @@ float Length(Vec2 value) noexcept {
 
 } // namespace
 
-GraphCanvas::GraphCanvas(Allocator& allocator) noexcept
-    : Element(allocator), allocator_(allocator), states_(allocator), gridLines_(allocator) {
+GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), defaultVisuals_(allocator),
+      diagnostics_(allocator), nodes_(allocator), dirtyNodes_(allocator), edgeOps_(allocator),
+      loggedPinFailures_(allocator), states_(allocator), gridLines_(allocator) {
     SetClipToBounds(true);
+    auto layer = SharedPtr<GraphNodeLayer>::TryMake(allocator, allocator);
+    if (!layer) {
+        Log::Error(LogGraphView, "A graph canvas could not create its node layer ({Error})",
+                   ErrorCodeName(layer.Error()));
+        return;
+    }
+
+    if (auto added = TryAddChild(layer.Value()); !added) {
+        Log::Error(LogGraphView, "A graph canvas could not attach its node layer ({Error})",
+                   ErrorCodeName(added.Error()));
+        return;
+    }
+
+    nodeLayer_ = layer.Value();
+    nodeLayer_->SetNodeStyle(nodeStyle_);
 }
 
 GraphCanvas::~GraphCanvas() noexcept {
@@ -74,8 +236,9 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     fitPending_ = false;
     graphCheckPending_ = false;
     panning_ = false;
-    InvalidateArrangement();
-    InvalidatePaint();
+    loggedPinFailures_.Clear();
+    diagnostics_.Clear();
+    RequestNodeRebuild();
     if (model.Get() == nullptr) {
         return Result<void>::Success();
     }
@@ -204,6 +367,19 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         ResolveGraph();
     }
 
+    // 모은 노드 변경을 반영하고 새·다시 채운 노드를 이 배치 안에서 잰다(측정은 이번 프레임
+    // Prepass 뒤라 직접 부른다 — 끝점·상자·전체 보기가 측정 상자를 쓴다).
+    SyncNodes();
+    if (nodeLayer_.Get() != nullptr) {
+        // 상세 등급(레이블 보이기)을 측정 앞에서 맞춘다 — 뒤에서 바꾸면 다음 프레임에 다시 잰다.
+        nodeLayer_->SetView(view_);
+        const float scale = MeasuredLayoutScale();
+        if (auto measured = nodeLayer_->Prepass(scale > 0.0f ? scale : 1.0f); !measured) {
+            Log::Warning(LogGraphView, "A graph canvas could not measure its nodes ({Error})",
+                         ErrorCodeName(measured.Error()));
+        }
+    }
+
     // 처음 보는 그래프는 크기가 정해진 뒤 전체 보기다(노드가 없으면 기본 보기 그대로). 배치 중이라
     // 다시 배치를 요청하지 않고 보기만 바꾼 뒤 알린다.
     if (fitPending_ && geometry.size.x > 0.0f && geometry.size.y > 0.0f) {
@@ -221,7 +397,12 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         gridLines_.Clear();
     }
 
-    return Result<void>::Success();
+    if (nodeLayer_.Get() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    nodeLayer_->SetView(view_);
+    return nodeLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {}));
 }
 
 Result<void> GraphCanvas::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
@@ -290,6 +471,18 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
         return {.handled = true, .capture = true, .lockCursor = true};
     case ui::PointerEventType::Move: {
         if (!panning_) {
+            // capture 없는 이동은 hover 핀을 기억한다(강조 — NG5b2).
+            const GraphHit hit = HitTestGraph(*local);
+            Optional<GraphPinRef> hovered;
+            if (hit.kind == GraphHitKind::Pin) {
+                hovered = GraphPinRef{hit.node, hit.pin, hit.direction};
+            }
+
+            if (!(hovered == hoveredPin_)) {
+                hoveredPin_ = hovered;
+                InvalidatePaint();
+            }
+
             break;
         }
 
@@ -340,13 +533,70 @@ void GraphCanvas::OnPointerCaptureLost(ui::PointerSource source, uint32 user,
     Element::OnPointerCaptureLost(source, user, pointer);
 }
 
+void GraphCanvas::OnMouseLeave(uint32 user) noexcept {
+    if (hoveredPin_) {
+        hoveredPin_ = Optional<GraphPinRef>();
+        InvalidatePaint();
+    }
+
+    Element::OnMouseLeave(user);
+}
+
 void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept {
     (void)own;
+    // 통지 콜백 안에서는 읽지 않고 바뀐 노드만 모은다(다음 배치에서 읽기 한 번 — GD15).
+    using Kind = nodegraph::GraphChangeKind;
     for (const nodegraph::GraphChange& change : batch.changes) {
-        if ((change.kind == nodegraph::GraphChangeKind::GraphRemoved && change.graph == graph_) ||
-            change.kind == nodegraph::GraphChangeKind::DocumentReloaded) {
+        switch (change.kind) {
+        case Kind::GraphRemoved:
+            if (change.graph == graph_) {
+                graphCheckPending_ = true;
+                InvalidateArrangement();
+            }
+
+            break;
+        case Kind::DocumentReloaded:
             graphCheckPending_ = true;
-            InvalidateArrangement();
+            RequestNodeRebuild();
+            break;
+        case Kind::NodeTypesChanged:
+            RequestNodeRebuild();
+            break;
+        case Kind::NodeAdded:
+        case Kind::NodeRemoved:
+            if (change.graph == graph_) {
+                MarkNodeDirty(change.node, GraphNodeDirtyFill | GraphNodeDirtyLayout);
+            }
+
+            break;
+        case Kind::NodePropertiesChanged:
+        case Kind::NodePinsChanged:
+        case Kind::InputDefaultChanged:
+        case Kind::RetainedPinChanged:
+        case Kind::NodeEnableStateChanged:
+            if (change.graph == graph_) {
+                MarkNodeDirty(change.node, GraphNodeDirtyFill);
+            }
+
+            break;
+        case Kind::EdgeAdded:
+        case Kind::EdgeRemoved:
+            if (change.graph == graph_) {
+                RecordEdge(change, change.kind == Kind::EdgeAdded);
+                MarkNodeDirty(change.node, GraphNodeDirtyFill);
+                MarkNodeDirty(change.other, GraphNodeDirtyFill);
+            }
+
+            break;
+        case Kind::NodeLayoutChanged:
+            if (change.graph == graph_) {
+                MarkNodeDirty(change.node, GraphNodeDirtyLayout);
+            }
+
+            break;
+        default:
+            // EdgeOrderChanged·주석·책갈피·그래프 더하기·이름 바꾸기는 노드 모양과 무관하다
+            // (GraphBoundaryChanged는 함께 오는 NodePinsChanged로 처리한다).
             break;
         }
     }
@@ -355,6 +605,12 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool 
 }
 
 void GraphCanvas::OnModelClosed() noexcept {
+    // 닫힌 모델은 다시 읽을 수 없다 — 예전 노드를 남기지 않는다.
+    ClearNodes();
+    dirtyNodes_.Clear();
+    edgeOps_.Clear();
+    nodeRebuildPending_ = false;
+    InvalidateArrangement();
     InvalidatePaint();
 }
 
@@ -430,11 +686,12 @@ Result<void> GraphCanvas::CollectBoxes(Array<Box2<float>>& out) noexcept {
             continue;
         }
 
-        // 크기를 모르는 노드는 위치 점이다(NG5b부터 측정 상자).
+        // 노드는 측정 상자다(아직 재지 않은 노드는 위치 점 — NodeLayout::size는 기본 시각이 쓰지
+        // 않는다, GD-V18).
         for (const nodegraph::NodeLayout& node : layout.nodes) {
-            const Vec2 size{math::Max(node.size.x, 0.0f), math::Max(node.size.y, 0.0f)};
-            if (auto pushed = out.TryPushBack(Box2<float>(
-                    node.position, {node.position.x + size.x, node.position.y + size.y}));
+            const Optional<Box2<float>> measured = NodeBounds(node.node);
+            if (auto pushed = out.TryPushBack(measured ? *measured
+                                                       : Box2<float>(node.position, node.position));
                 !pushed) {
                 return pushed;
             }
@@ -448,6 +705,599 @@ Result<void> GraphCanvas::CollectBoxes(Array<Box2<float>>& out) noexcept {
                 return pushed;
             }
         }
+    }
+
+    return Result<void>::Success();
+}
+
+void GraphCanvas::SetVisuals(const SharedPtr<const GraphVisualRegistry>& visuals) noexcept {
+    visuals_ = visuals;
+    RequestNodeRebuild();
+}
+
+void GraphCanvas::SetNodeStyle(const GraphNodeStyle& style) noexcept {
+    nodeStyle_ = style;
+    if (nodeLayer_.Get() != nullptr) {
+        nodeLayer_->SetNodeStyle(style);
+    }
+
+    RequestNodeRebuild();
+}
+
+void GraphCanvas::SetPinVisibility(GraphPinVisibility visibility) noexcept {
+    if (visibility == pinVisibility_) {
+        return;
+    }
+
+    pinVisibility_ = visibility;
+    RequestNodeRebuild();
+}
+
+Result<void>
+GraphCanvas::SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) noexcept {
+    diagnostics_.Clear();
+    RequestNodeRebuild();
+    for (const nodegraph::GraphDiagnostic& diagnostic : diagnostics) {
+        if (diagnostic.node == Guid{} ||
+            diagnostic.severity == nodegraph::GraphDiagnosticSeverity::Info) {
+            continue;
+        }
+
+        // 노드마다 가장 높은 심각도의 첫 문구를 쥔다(오류가 경고보다 앞 — UE ErrorMsg).
+        DiagnosticMark* mark = diagnostics_.Find(diagnostic.node);
+        if (mark != nullptr && mark->severity >= diagnostic.severity) {
+            continue;
+        }
+
+        if (mark == nullptr) {
+            auto added = diagnostics_.FindOrAdd(Guid(diagnostic.node), DiagnosticMark(allocator_));
+            if (!added) {
+                diagnostics_.Clear();
+                return Result<void>::Failure(added.Error());
+            }
+
+            mark = added.Value().value;
+        }
+
+        mark->severity = diagnostic.severity;
+        if (auto copied = mark->message.TryAssign(diagnostic.message.View()); !copied) {
+            diagnostics_.Clear();
+            return copied;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
+    GraphHit hit;
+    if (nodeLayer_.Get() == nullptr) {
+        return hit;
+    }
+
+    const Vec2 graphPoint = view_.PanelToGraph(panelPoint);
+    const bool pins = view_.Detail() >= GraphDetail::Medium;
+    // 위에 그린 노드부터 본다(그리기 역순).
+    for (usize remaining = nodeLayer_->NodeCount(); remaining > 0; --remaining) {
+        const GraphNodeElement* node = nodeLayer_->NodeAt(remaining - 1);
+        if (node == nullptr) {
+            continue;
+        }
+
+        const GraphNodeLayout& layout = node->Layout();
+        const Vec2 local = graphPoint - node->GraphPosition();
+        if (!BoxContains(Box2<float>({0.0f, 0.0f}, layout.size), local)) {
+            continue;
+        }
+
+        hit.node = node->Content().node;
+        if (pins) {
+            // 핀 위젯 상자다(slot 여백은 노드 — UE SGraphPin geometry).
+            const GraphNodeContent& content = node->Content();
+            for (usize index = 0; index < layout.inputs.Size() && index < content.inputs.Size();
+                 ++index) {
+                if (BoxContains(layout.inputs[index].widget, local)) {
+                    hit.kind = GraphHitKind::Pin;
+                    hit.pin = content.inputs[index].key;
+                    hit.direction = nodegraph::PinDirection::Input;
+                    return hit;
+                }
+            }
+
+            for (usize index = 0; index < layout.outputs.Size() && index < content.outputs.Size();
+                 ++index) {
+                if (BoxContains(layout.outputs[index].widget, local)) {
+                    hit.kind = GraphHitKind::Pin;
+                    hit.pin = content.outputs[index].key;
+                    hit.direction = nodegraph::PinDirection::Output;
+                    return hit;
+                }
+            }
+        }
+
+        hit.kind = GraphHitKind::Node;
+        return hit;
+    }
+
+    return hit;
+}
+
+Optional<Vec2> GraphCanvas::PinEndpoint(const GraphPinRef& pin) const noexcept {
+    const NodeEntry* entry = nodes_.Find(pin.node);
+    if (entry == nullptr || entry->element.Get() == nullptr) {
+        return {};
+    }
+
+    const GraphNodeElement& node = *entry->element;
+    const GraphNodeLayout& layout = node.Layout();
+    const bool input = pin.direction == nodegraph::PinDirection::Input;
+    const Array<GraphNodePinContent>& pins = input ? node.Content().inputs : node.Content().outputs;
+    const Array<GraphPinRowLayout>& rows = input ? layout.inputs : layout.outputs;
+    for (usize index = 0; index < pins.Size() && index < rows.Size(); ++index) {
+        if (pins[index].key == pin.pin) {
+            return view_.GraphToPanel(node.GraphPosition() + rows[index].endpoint);
+        }
+    }
+
+    return {};
+}
+
+Optional<Box2<float>> GraphCanvas::NodeBounds(Guid node) const noexcept {
+    const NodeEntry* entry = nodes_.Find(node);
+    if (entry == nullptr || entry->element.Get() == nullptr) {
+        return {};
+    }
+
+    const Vec2 size = entry->element->Layout().size;
+    if (size.x <= 0.0f || size.y <= 0.0f) {
+        return {};
+    }
+
+    const Vec2 position = entry->element->GraphPosition();
+    return Box2<float>(position, position + size);
+}
+
+usize GraphCanvas::NodeElementCount() const noexcept {
+    return nodeLayer_.Get() != nullptr ? nodeLayer_->NodeCount() : 0;
+}
+
+const GraphNodeElement* GraphCanvas::NodeElementAt(usize index) const noexcept {
+    if (nodeLayer_.Get() == nullptr || index >= nodeLayer_->NodeCount()) {
+        return nullptr;
+    }
+
+    return nodeLayer_->NodeAt(index);
+}
+
+const GraphNodeElement* GraphCanvas::FindNodeElement(Guid node) const noexcept {
+    const NodeEntry* entry = nodes_.Find(node);
+    return entry != nullptr ? entry->element.Get() : nullptr;
+}
+
+const GraphVisualRegistry& GraphCanvas::Visuals() const noexcept {
+    return visuals_.Get() != nullptr ? *visuals_ : defaultVisuals_;
+}
+
+void GraphCanvas::RequestNodeRebuild() noexcept {
+    nodeRebuildPending_ = true;
+    dirtyNodes_.Clear();
+    edgeOps_.Clear();
+    InvalidateArrangement();
+    InvalidatePaint();
+}
+
+void GraphCanvas::RecordEdge(const nodegraph::GraphChange& change, bool added) noexcept {
+    if (nodeRebuildPending_) {
+        return;
+    }
+
+    if (edgeOps_.Size() >= GraphCanvasMaxPendingEdges) {
+        RequestNodeRebuild();
+        return;
+    }
+
+    PendingEdge op;
+    op.added = added;
+    op.edge.toNode = change.node;
+    op.edge.toPin = change.pin;
+    op.edge.fromNode = change.other;
+    op.edge.fromPin = change.otherPin;
+    if (auto pushed = edgeOps_.TryPushBack(op); !pushed) {
+        // 바뀐 간선을 기억하지 못하면 전부 다시 만든다(놓치면 연결 표시가 어긋난다).
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not record a changed edge ({Error}); rebuilding all",
+                     ErrorCodeName(pushed.Error()));
+        RequestNodeRebuild();
+    }
+}
+
+void GraphCanvas::MarkNodeDirty(Guid node, uint8 flags) noexcept {
+    if (nodeRebuildPending_) {
+        return;
+    }
+
+    if (dirtyNodes_.Count() >= GraphCanvasMaxDirtyNodes && !dirtyNodes_.Contains(node)) {
+        RequestNodeRebuild();
+        return;
+    }
+
+    auto added = dirtyNodes_.FindOrAdd(Guid(node), uint8(0));
+    if (!added) {
+        // 바뀐 노드를 기억하지 못하면 전부 다시 만든다(놓치면 화면이 문서와 어긋난다).
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not record a changed node ({Error}); rebuilding all",
+                     ErrorCodeName(added.Error()));
+        RequestNodeRebuild();
+        return;
+    }
+
+    *added.Value().value |= flags;
+    InvalidateArrangement();
+}
+
+void GraphCanvas::ClearNodes() noexcept {
+    if (nodeLayer_.Get() != nullptr) {
+        nodeLayer_->ClearNodes();
+    }
+
+    nodes_.Clear();
+    nodesGraph_ = Guid{};
+    if (hoveredPin_) {
+        hoveredPin_ = Optional<GraphPinRef>();
+    }
+}
+
+usize GraphCanvas::LayerIndexFor(const nodegraph::Graph& graph, Guid node) const noexcept {
+    usize index = 0;
+    for (const nodegraph::GraphNode& candidate : graph.nodes) {
+        if (candidate.id == node) {
+            break;
+        }
+
+        const NodeEntry* entry = nodes_.Find(candidate.id);
+        if (entry != nullptr && entry->element.Get() != nullptr) {
+            ++index;
+        }
+    }
+
+    return index;
+}
+
+void GraphCanvas::SyncNodes() noexcept {
+    if (nodeLayer_.Get() == nullptr) {
+        return;
+    }
+
+    if (model_.Get() == nullptr || graph_ == Guid{}) {
+        if (nodeLayer_->NodeCount() > 0 || !nodes_.IsEmpty()) {
+            ClearNodes();
+        }
+
+        nodeRebuildPending_ = false;
+        dirtyNodes_.Clear();
+        edgeOps_.Clear();
+        return;
+    }
+
+    if (!(nodesGraph_ == graph_)) {
+        nodeRebuildPending_ = true;
+    }
+
+    if (!nodeRebuildPending_ && dirtyNodes_.IsEmpty() && edgeOps_.IsEmpty()) {
+        return;
+    }
+
+    auto read = model_->Read();
+    if (!read) {
+        // 모은 변경은 남긴다(다시 읽을 수 있으면 다음 배치가 반영한다).
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not read its model to sync nodes ({Error})",
+                     ErrorCodeName(read.Error()));
+        return;
+    }
+
+    const nodegraph::Graph* graph = FindGraph(read.Value().Document(), graph_);
+    if (graph == nullptr) {
+        // 그래프 확인(ResolveGraph)이 다음 배치에서 옮긴다.
+        ClearNodes();
+        nodeRebuildPending_ = false;
+        dirtyNodes_.Clear();
+        edgeOps_.Clear();
+        return;
+    }
+
+    const bool rebuild = nodeRebuildPending_;
+    nodeRebuildPending_ = false;
+    Result<void> synced =
+        rebuild ? RebuildNodes(read.Value(), *graph) : ApplyDirtyNodes(read.Value(), *graph);
+    dirtyNodes_.Clear();
+    edgeOps_.Clear();
+    if (!synced) {
+        // 일부만 반영된 상태는 믿지 않는다 — 다음 배치에서 전부 다시 만든다.
+        Log::Warning(LogGraphView, "A graph canvas could not sync its nodes ({Error})",
+                     ErrorCodeName(synced.Error()));
+        ClearNodes();
+        nodeRebuildPending_ = true;
+    }
+}
+
+Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
+                                       const nodegraph::Graph& graph) noexcept {
+    ClearNodes();
+    ++nodeRebuildCount_;
+    nodesGraph_ = graph.id;
+    const nodegraph::GraphLayout* layout = FindGraphLayout(read.Layout(), graph.id);
+    const GraphNodeIndex index(allocator_, graph, layout, graph.nodes.Size());
+    if (auto reserved = nodes_.Reserve(graph.nodes.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const nodegraph::GraphNode& node : graph.nodes) {
+        auto element = SharedPtr<GraphNodeElement>::TryMake(allocator_, allocator_, shaper_);
+        if (!element) {
+            return Result<void>::Failure(element.Error());
+        }
+
+        NodeEntry entry(allocator_);
+        entry.element = element.Value();
+        if (auto inserted = nodes_.Insert(Guid(node.id), Move(entry)); !inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+    }
+
+    // 인접 표다(간선 한 번 훑기 — O(N + E)).
+    for (const nodegraph::GraphEdge& edge : graph.edges) {
+        if (NodeEntry* to = nodes_.Find(edge.toNode)) {
+            if (auto pushed = to->edgesIn.TryPushBack(edge); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (NodeEntry* from = nodes_.Find(edge.fromNode)) {
+            if (auto pushed = from->edgesOut.TryPushBack(edge); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    const nodegraph::GraphReadView view = read.View();
+    for (usize position = 0; position < graph.nodes.Size(); ++position) {
+        const nodegraph::GraphNode& node = graph.nodes[position];
+        NodeEntry* entry = nodes_.Find(node.id);
+        if (entry == nullptr) {
+            continue;
+        }
+
+        if (auto filled = FillNode(view, graph, node, index.Layout(node.id), *entry); !filled) {
+            return filled;
+        }
+
+        if (auto inserted = nodeLayer_->InsertNode(position, entry->element); !inserted) {
+            return inserted;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> GraphCanvas::ApplyDirtyNodes(const GraphViewRead& read,
+                                          const nodegraph::Graph& graph) noexcept {
+    const nodegraph::GraphLayout* layout = FindGraphLayout(read.Layout(), graph.id);
+    const GraphNodeIndex index(allocator_, graph, layout, dirtyNodes_.Count());
+
+    // 1. 지운 노드를 먼저 모두 뺀다(더한 노드의 층 자리를 셀 때 남은 노드가 그래프와 맞게).
+    dirtyNodes_.ForEach([&](const Guid& id, uint8& flags) noexcept {
+        if (index.Node(id) != nullptr) {
+            return;
+        }
+
+        if (NodeEntry* entry = nodes_.Find(id)) {
+            if (entry->element.Get() != nullptr) {
+                nodeLayer_->RemoveNode(*entry->element);
+            }
+
+            (void)nodes_.Erase(id);
+            if (hoveredPin_ && hoveredPin_->node == id) {
+                hoveredPin_ = Optional<GraphPinRef>();
+            }
+        }
+
+        flags = 0;
+    });
+
+    // 2. 더한 노드를 그래프 순서 자리에 넣는다.
+    Result<void> failed = Result<void>::Success();
+    dirtyNodes_.ForEach([&](const Guid& id, uint8& flags) noexcept {
+        if (!failed || flags == 0 || nodes_.Contains(id)) {
+            return;
+        }
+
+        auto element = SharedPtr<GraphNodeElement>::TryMake(allocator_, allocator_, shaper_);
+        if (!element) {
+            failed = Result<void>::Failure(element.Error());
+            return;
+        }
+
+        NodeEntry added(allocator_);
+        added.element = element.Value();
+        if (auto inserted = nodes_.Insert(Guid(id), Move(added)); !inserted) {
+            failed = Result<void>::Failure(inserted.Error());
+            return;
+        }
+
+        if (auto placed = nodeLayer_->InsertNode(LayerIndexFor(graph, id), element.Value());
+            !placed) {
+            failed = Result<void>::Failure(placed.Error());
+            return;
+        }
+
+        flags |= GraphNodeDirtyFill;
+    });
+
+    if (!failed) {
+        return failed;
+    }
+
+    // 3. 모은 간선 더하기·빼기를 인접 표에 차례로 반영한다(통지가 양 끝 노드·핀을 다 준다).
+    if (auto applied = ApplyEdgeOps(); !applied) {
+        return applied;
+    }
+
+    // 4. 다시 채우기와 다시 놓기다.
+    const nodegraph::GraphReadView view = read.View();
+    dirtyNodes_.ForEach([&](const Guid& id, uint8& flags) noexcept {
+        if (!failed || flags == 0) {
+            return;
+        }
+
+        const nodegraph::GraphNode* node = index.Node(id);
+        NodeEntry* entry = nodes_.Find(id);
+        if (node == nullptr || entry == nullptr || entry->element.Get() == nullptr) {
+            return;
+        }
+
+        const nodegraph::NodeLayout* nodeLayout = index.Layout(id);
+        bool fill = (flags & GraphNodeDirtyFill) != 0;
+        if (!fill && (flags & GraphNodeDirtyLayout) != 0) {
+            fill = LayoutContentChanged(nodeLayout, entry->showAdvanced, entry->bubbleVisible,
+                                        entry->bubble.View());
+        }
+
+        if (fill) {
+            failed = FillNode(view, graph, *node, nodeLayout, *entry);
+        } else if (nodeLayout != nullptr) {
+            entry->element->SetGraphPosition(nodeLayout->position);
+        }
+    });
+
+    if (!failed) {
+        return failed;
+    }
+
+    ValidateHoveredPin();
+    return Result<void>::Success();
+}
+
+Result<void> GraphCanvas::ApplyEdgeOps() noexcept {
+    auto same = [](const nodegraph::GraphEdge& left, const nodegraph::GraphEdge& right) noexcept {
+        return left.fromNode == right.fromNode && left.fromPin == right.fromPin &&
+               left.toNode == right.toNode && left.toPin == right.toPin;
+    };
+
+    auto erase = [&](Array<nodegraph::GraphEdge>& edges,
+                     const nodegraph::GraphEdge& edge) noexcept {
+        for (usize index = 0; index < edges.Size(); ++index) {
+            if (same(edges[index], edge)) {
+                (void)edges.TryRemoveAt(index);
+                return;
+            }
+        }
+    };
+
+    auto insert = [&](Array<nodegraph::GraphEdge>& edges,
+                      const nodegraph::GraphEdge& edge) noexcept -> Result<void> {
+        for (const nodegraph::GraphEdge& existing : edges) {
+            if (same(existing, edge)) {
+                return Result<void>::Success();
+            }
+        }
+
+        return edges.TryPushBack(edge);
+    };
+
+    for (const PendingEdge& op : edgeOps_) {
+        NodeEntry* to = nodes_.Find(op.edge.toNode);
+        NodeEntry* from = nodes_.Find(op.edge.fromNode);
+        if (!op.added) {
+            if (to != nullptr) {
+                erase(to->edgesIn, op.edge);
+            }
+
+            if (from != nullptr) {
+                erase(from->edgesOut, op.edge);
+            }
+
+            continue;
+        }
+
+        if (to != nullptr) {
+            if (auto pushed = insert(to->edgesIn, op.edge); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (from != nullptr) {
+            if (auto pushed = insert(from->edgesOut, op.edge); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void GraphCanvas::ValidateHoveredPin() noexcept {
+    if (!hoveredPin_) {
+        return;
+    }
+
+    const NodeEntry* entry = nodes_.Find(hoveredPin_->node);
+    if (entry != nullptr && entry->element.Get() != nullptr) {
+        const GraphNodeContent& content = entry->element->Content();
+        const bool input = hoveredPin_->direction == nodegraph::PinDirection::Input;
+        for (const GraphNodePinContent& pin : input ? content.inputs : content.outputs) {
+            if (pin.key == hoveredPin_->pin) {
+                return;
+            }
+        }
+    }
+
+    hoveredPin_ = Optional<GraphPinRef>();
+    InvalidatePaint();
+}
+
+Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
+                                   const nodegraph::Graph& graph, const nodegraph::GraphNode& node,
+                                   const nodegraph::NodeLayout* layout, NodeEntry& entry) noexcept {
+    entry.element->SetGraphPosition(layout != nullptr ? layout->position : Vec2{});
+    entry.showAdvanced = layout != nullptr && layout->showAdvanced;
+    entry.bubbleVisible = layout != nullptr && layout->bubbleVisible;
+    if (auto copied =
+            entry.bubble.TryAssign(layout != nullptr ? layout->bubble.View() : StringView());
+        !copied) {
+        return copied;
+    }
+
+    const DiagnosticMark* mark = diagnostics_.Find(node.id);
+    const GraphNodeContentInput input{view,
+                                      graph,
+                                      node,
+                                      layout,
+                                      Visuals(),
+                                      pinVisibility_,
+                                      entry.edgesIn.View(),
+                                      entry.edgesOut.View(),
+                                      mark != nullptr ? mark->severity
+                                                      : nodegraph::GraphDiagnosticSeverity::Info,
+                                      mark != nullptr ? mark->message.View() : StringView()};
+    GraphNodeContent content(allocator_);
+    if (auto built = BuildGraphNodeContent(allocator_, input, content); !built) {
+        // 부른 쪽(SyncNodes)이 로그를 남기고 다음 배치에서 전부 다시 만든다.
+        return built;
+    }
+
+    if (content.issue == GraphNodeIssue::PinsFailed && !loggedPinFailures_.Contains(node.id)) {
+        (void)loggedPinFailures_.Insert(Guid(node.id), true);
+        Log::Error(LogGraphView, "Graph node {Node} pins could not be computed ({Error})", node.id,
+                   ErrorCodeName(content.pinsError));
+    }
+
+    // 레이블 셰이핑 실패는 노드 하나의 글자 문제다 — 내용(적중 id·핀)은 이미 들어 있어 노드는
+    // 남기고 원인만 알린다.
+    if (auto filled = entry.element->SetContent(Move(content), nodeStyle_); !filled) {
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not shape the labels of node {Node} ({Error})", node.id,
+                     ErrorCodeName(filled.Error()));
     }
 
     return Result<void>::Success();

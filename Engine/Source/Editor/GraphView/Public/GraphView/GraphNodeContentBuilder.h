@@ -1,0 +1,47 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <GraphView/GraphNodeContent.h>
+#include <GraphView/GraphPinVisibility.h>
+#include <GraphView/GraphVisualRegistry.h>
+#include <NodeGraph/GraphReadView.h>
+
+namespace rocks::editor {
+
+// 노드 내용 만들기 입력이다. 참조는 호출 동안만 쓴다.
+struct GraphNodeContentInput {
+    const nodegraph::GraphReadView& view;
+    const nodegraph::Graph& graph;
+    const nodegraph::GraphNode& node;
+    // 노드 배치다(없으면 기본 — 펼침·말풍선 없음).
+    const nodegraph::NodeLayout* layout = nullptr;
+    const GraphVisualRegistry& visuals;
+    GraphPinVisibility visibility = GraphPinVisibility::All;
+    // 노드로 들어오는·나가는 간선이다(캔버스 인접 표).
+    Span<const nodegraph::GraphEdge> edgesIn;
+    Span<const nodegraph::GraphEdge> edgesOut;
+    // 도메인 진단 표지다(가장 높은 심각도와 그 문구 — Info면 표지 없음).
+    nodegraph::GraphDiagnosticSeverity markSeverity = nodegraph::GraphDiagnosticSeverity::Info;
+    StringView markMessage;
+};
+
+// 노드 하나의 그릴 내용을 만든다(Docs/Design/NodeGraph 11.4절 NG5b "보일 핀"). 핀 순서는 서술 핀
+// 목록 순서이고, 고급 핀은 펼침이 꺼져 있으면 연결 없는 것만 숨기며, 핀 표시 방식(흐름 핀은 늘
+// 보임)을 적용한다. 서술에 없는 고아 핀(간선 끝·retainedPins)은 그 방향 끝에 키 순으로 빨강으로
+// 붙인다. 등록되지 않은 종류(자리 노드)와 핀 목록 계산 실패(issue·pinsError)는 간선 끝·
+// retainedPins로 핀 줄을 만들고 제목이 빨강이다 — 실패 로그는 부른 쪽이 노드마다 한 번 남긴다.
+// 제목은 서술 menu.displayName(비면 종류 Name 원문), 핀 이름은 displayName(비면 데이터 핀은 키
+// 원문, 흐름 핀은 이름 없음)이다.
+//
+// 사용 예:
+//   GraphNodeContent content(allocator);
+//   auto built = BuildGraphNodeContent(allocator, {.view = view, .graph = graph, .node = node,
+//                                                  .visuals = visuals}, content);
+//
+// 오류: Name 원문을 읽지 못함(NamePool 오류), 할당 실패. 실패하면 out은 일부만 채워져 있다.
+ROCKS_GRAPHVIEW_API Result<void> BuildGraphNodeContent(Allocator& allocator,
+                                                       const GraphNodeContentInput& input,
+                                                       GraphNodeContent& out) noexcept;
+
+} // namespace rocks::editor

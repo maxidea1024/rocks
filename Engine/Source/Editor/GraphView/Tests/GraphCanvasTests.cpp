@@ -1,4 +1,4 @@
-#include "../../../Runtime/NodeGraph/Tests/NodeGraphMutatorTestSupport.h"
+#include "GraphCanvasTestBench.h"
 
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvas.h>
@@ -24,6 +24,8 @@ using editor::GraphCanvas;
 using editor::GraphDefaultZoomLevel;
 using editor::GraphMutatorModel;
 using editor::GraphViewTransform;
+using editor::test::CanvasBench;
+using editor::test::CanvasViewport;
 using ui::Application;
 using ui::Geometry;
 using ui::PointerEvent;
@@ -31,7 +33,6 @@ using ui::PointerEventType;
 
 namespace {
 
-constexpr Vec2 CanvasViewport{800, 600};
 constexpr Guid ExtraGraph = Id(91);
 constexpr float Tolerance = 1e-3f;
 
@@ -56,69 +57,6 @@ public:
     int locks = 0;
     int unlocks = 0;
     Vec2 releasedAt{};
-};
-
-struct CanvasBench {
-    CanvasBench() noexcept : sample(env), ids(TestIdSeed, Id(0xCA7A5)), app(env.allocator) {
-    }
-
-    bool Make() noexcept {
-        if (!env.ready || !sample.ok) {
-            return false;
-        }
-
-        auto made = GraphMutatorModel::TryMake(env.allocator, sample.document, sample.layout,
-                                               env.registry, ids);
-        auto element = SharedPtr<GraphCanvas>::TryMake(env.allocator, env.allocator);
-        if (!made || !element) {
-            return false;
-        }
-
-        model = made.Value();
-        canvas = element.Value();
-        if (!canvas->SetModel(model)) {
-            return false;
-        }
-
-        canvas->SetOnViewChanged(GraphCanvas::ViewChangedHandler::CreateLambda(
-            [this](const GraphViewTransform& view) noexcept {
-                (void)view;
-                ++viewChanges;
-            }));
-        canvas->SetOnContextMenu(
-            GraphCanvas::ContextMenuHandler::CreateLambda([this](Vec2 graphPoint) noexcept {
-                ++menus;
-                menuPoint = graphPoint;
-            }));
-        app.SetRoot(canvas);
-        return Paint();
-    }
-
-    bool Paint() noexcept {
-        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(CanvasViewport, {}), 1));
-    }
-
-    bool Pointer(PointerEventType type, Vec2 at, input::MouseButton button,
-                 float wheel = 0) noexcept {
-        PointerEvent event{type, at};
-        event.button = button;
-        event.wheel = wheel;
-        return static_cast<bool>(app.RoutePointer(event));
-    }
-
-    bool Wheel(Vec2 at, float wheel) noexcept {
-        return Pointer(PointerEventType::Wheel, at, input::MouseButton::Left, wheel);
-    }
-
-    TestEnv env;
-    Sample sample;
-    SeededGraphIdSource ids;
-    SharedPtr<GraphMutatorModel> model;
-    SharedPtr<GraphCanvas> canvas;
-    Application app;
-    uint32 viewChanges = 0;
-    uint32 menus = 0;
-    Vec2 menuPoint{};
 };
 
 } // namespace
@@ -221,8 +159,10 @@ TEST(GraphView_CanvasSwitchGraphKeepsViews) {
     REQUIRE(bench.Paint());
     CHECK(canvas.Graph() == SampleCollapsed);
     CHECK(canvas.View().zoomLevel == GraphDefaultZoomLevel);
-    // 하위 그래프 노드(x 300–320)의 가운데다.
-    CHECK(Near(canvas.View().Center(CanvasViewport), {310, -20}));
+    // 하위 그래프 노드 측정 상자 합의 가운데다.
+    const Optional<Vec2> center = bench.NodeBoxCenter(SampleCollapsed);
+    REQUIRE(center);
+    CHECK(Near(canvas.View().Center(CanvasViewport), *center));
 
     REQUIRE(canvas.SetGraph(SampleMain));
     CHECK(canvas.View() == mainView);
@@ -259,7 +199,11 @@ TEST(GraphView_CanvasPendingFitYields) {
     REQUIRE(canvas.SetGraph(ExtraGraph));
     REQUIRE(bench.Paint());
     CHECK(canvas.View().zoomLevel == GraphDefaultZoomLevel);
-    CHECK(Near(canvas.View().Center(CanvasViewport), {1000, 500}));
+    // 노드(1000, 500)의 측정 상자 가운데다.
+    const Optional<Box2<float>> bounds = canvas.NodeBounds(Id(92));
+    REQUIRE(bounds);
+    CHECK(Near(bounds->min, {1000, 500}));
+    CHECK(Near(canvas.View().Center(CanvasViewport), bounds->Center()));
 }
 
 // 끈 뒤 놓으면 커서 서비스가 누른 그래프 점의 지금 패널 자리(창 좌표)로 커서를 돌린다.
