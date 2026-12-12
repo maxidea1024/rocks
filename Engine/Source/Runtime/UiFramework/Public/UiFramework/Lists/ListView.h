@@ -6,6 +6,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Optional.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Lists/TableRowSource.h>
 
 namespace rocks::ui {
@@ -144,15 +145,24 @@ public:
     //       [this](uint64 key, const PointerEvent& event) noexcept { return BeginDrag(key, event);
     //       }));
     void SetOnRowDragDetected(RowDragHandler&& handler) noexcept;
-    void SetOnSelectionChanged(Delegate<void()>&& callback) noexcept;
-    // 지금 선택 바뀜 알림이 다시 채움 정리(항목 목록에서 빠진 키를 선택에서 뺌) 때문인지다 — 알림
-    // 안에서만 참이다. UE SListView::UpdateSelectionSet이 ESelectInfo::Direct로 알리는 경우와 같다:
-    // 사용자가 고른 것이 아니므로 바깥 선택(문서 선택)을 따라 바꾸지 않는 쪽이 이것을 본다(접힌
-    // 부모·검색으로 숨은 항목 — Docs/Design/RocksStrata 24장 세부 11).
-    bool IsSelectionPruning() const noexcept {
-        return pruningSelection_;
-    }
-
+    // 선택이 바뀌면 까닭과 함께 부른다(UE SListView OnSelectionChanged(item, ESelectInfo) —
+    // Docs/Design/UiToolkit 26.10절). 바뀐 선택은 SelectedKeys로 읽는다. 까닭:
+    // - Pointer: 행 누름(Shift 범위·Ctrl 토글 포함).
+    // - Navigation: 방향키·Home·End·NavigateToIndex가 옮기며 고름.
+    // - Key: Ctrl+A 모두 고르기.
+    // - Direct: 공개 선택 API(ClearSelection·SetItemSelection·SelectAll·SelectIndex·
+    //   SetSelectionMode)와 다시 채움 정리(항목 목록에서 빠진 키를 선택에서 뺌).
+    // 바깥 선택(문서 선택)을 따라가는 쪽은 Direct를 무시한다(UE SSceneOutliner — 접기·검색으로 숨은
+    // 행이 문서 선택을 지우지 않는다). 빈 delegate면 끈다.
+    //
+    // 사용 예:
+    //   view.SetOnSelectionChanged(Delegate<void(SelectionCause)>::CreateLambda(
+    //       [this](SelectionCause cause) noexcept {
+    //           if (cause != SelectionCause::Direct) {
+    //               PushSelection(view.SelectedKeys());
+    //           }
+    //       }));
+    void SetOnSelectionChanged(Delegate<void(SelectionCause)>&& callback) noexcept;
     void SetOnItemScrolledIntoView(Delegate<void(uint64)>&& callback) noexcept;
     void SetScrollIntoViewAlignment(ScrollIntoViewAlignment alignment) noexcept;
     void CancelScrollIntoView() noexcept;
@@ -213,13 +223,15 @@ private:
     bool PressRow(const PointerEvent& event) noexcept;
     Result<void> RequestIndex(uint32 index, Optional<uint32> focusUser,
                               bool updateSelection = true) noexcept;
-    Result<void> ReplaceSelection(uint64 key) noexcept;
-    void SelectionChanged() noexcept;
+    Result<void> ReplaceSelection(uint64 key, SelectionCause cause) noexcept;
+    // SetItemSelection의 몸체다(까닭을 받는다 — 공개 API는 Direct, 행 누름 토글은 Pointer).
+    Result<void> ChangeItemSelection(uint64 key, bool selected, SelectionCause cause) noexcept;
+    void SelectionChanged(SelectionCause cause) noexcept;
     void SelectFromPointer(uint32 index, uint64 key, uint32 user) noexcept;
     // 붙은 트리의 Application에 묻는 수식자다(없으면 눌리지 않은 것 — 26.3절).
     bool IsShiftDown(uint32 user) const noexcept;
     bool IsControlDown(uint32 user) const noexcept;
-    Result<void> SelectRange(uint32 first, uint32 last) noexcept;
+    Result<void> SelectRange(uint32 first, uint32 last, SelectionCause cause) noexcept;
     Result<void> AttachRow(uint32 index, bool prepend) noexcept;
     Result<void> ArrangeRows(const Geometry& geometry) noexcept;
     // 막대 위치(전체를 1로 둔 비율)로 스크롤한다(막대 끌기).
@@ -285,8 +297,6 @@ private:
     double offset_ = 0;
     double maxOffset_ = 0;
     bool refresh_ = true;
-    // 다시 채움 정리로 선택 바뀜을 알리는 중이다(IsSelectionPruning).
-    bool pruningSelection_ = false;
     bool arranging_ = false;
     bool refreshDeferred_ = false;
     bool pointerScrolling_ = true;
@@ -320,7 +330,7 @@ private:
     bool panning_ = false;
     Delegate<void(uint64)> itemClicked_;
     Delegate<void(uint64)> itemDoubleClicked_;
-    Delegate<void()> selectionChanged_;
+    Delegate<void(SelectionCause)> selectionChanged_;
     Delegate<void(uint64)> itemScrolled_;
     Optional<uint32> requestedIndex_;
     Optional<uint32> focusUser_;

@@ -100,6 +100,13 @@
 - **행 단추 누름(개정 — 앞 판의 "지금 규칙으로 충분하다"는 틀렸다).** `ListView`가 미리보기 단계(`OnPreviewPointerDown`, 루트 → 잎)에서 골라, 행 안 단추(펼침 화살표·보이기 눈)가 누름을 처리해도 선택이 바뀌었다. UE는 행(`STableRow::OnMouseButtonDown`)이 올라오는 단계에서 고르므로 단추가 먹은 누름은 선택으로 가지 않는다. 그래서 목록도 **올라온 누름**(`OnPointerEvent`)에서 고른다(누름 기록·터치 놓기 선택도 같이 옮긴다). 행에 놓인 누름은 처리함으로 돌려준다(UE `STableRow::OnMouseButtonDown`이 Handled — 조상으로 더 올라가지 않는다). 행 자체가 누름을 처리하는 요소(버튼 행)면 고르지 않는다 — UE에서 목록 항목이 Button이면 선택되지 않는 것과 같다. 견본 행(Outliner)과 UiWidget 목록 행은 누름을 처리하지 않는다. 시험의 버튼 행은 초점만 받는 행으로 바꾼다.
 - **배치 중 다시 채우기(R1).** 행 묶기·행 배치가 부르는 콜백(제자리 편집 확정 등)이 `Refresh`·`ExpandAll`을 부르면 그 배치가 끝난 뒤로 미룬다(`ListView::IsArranging` — 배치 도중 항목 목록·`visible_`이 바뀌지 않는다). 미룬 다시 채우기는 배치 끝에서 적용되고 `InvalidateLayout`으로 다음 프레임에 다시 배치된다. 행 붙이기는 늘 지금 항목 수로 막는다(콜백이 모델을 줄였을 수 있다). 키 처리의 펼치기·이동 실패는 원인과 함께 경고 로그다(R12).
 - **펼침 알림(UW4d3 — 35.11).** `SetOnExpansionChanged(key, expanded)`는 펼침이 바뀐 키마다 한 번 부른다(UE `STreeView` `OnExpansionChanged`): `SetExpanded`·`SetExpandedRecursive`(바뀐 자손마다)·`ExpandAll`(새로 펼친 키만)·`CollapseAll`(접힌 키마다)·키보드 왼쪽·오른쪽·펼침 화살표가 모두 이 하나로 온다. 펼침 저장(디테일 격자 등)은 이것만 보면 된다. `ExpandAll`은 펼침 집합을 바꾸지 않고 더한다(지금 순회에 없는 — 걸러진 — 마디의 펼침이 남는다).
+- **선택 알림 까닭(2026-12-12 — Strata 24장 세부 11).** `ListView::SetOnSelectionChanged`는 `Delegate<void(SelectionCause)>`다(UE `SListView` `OnSelectionChanged(item, ESelectInfo)` — Rocks는 항목 대신 `SelectedKeys`를 읽는다). 까닭은 콤보와 같은 `SelectionCause`(`Controls/SelectionCause.h`)를 쓴다.
+  - Pointer: 행 누름(Shift 범위·Ctrl 토글 포함 — UE `OnMouseClick`, `SListView.h` 850·874행).
+  - Navigation: 방향키·Home·End·`NavigateToIndex`가 옮기며 고른 것(UE `OnNavigation` — 2806행. 트리 왼쪽·오른쪽 부모·자식 이동도 `NavigateToIndex`라 같다).
+  - Key: Ctrl+A 모두 고르기(UE `OnKeyPress` — 714행). UE의 Space 고르기·토글(`OnKeyPress` — 668–690행)은 Rocks 목록에 아직 없다 — 차이로 둔다(넣으면 Key로 알린다).
+  - Direct: 공개 API(`ClearSelection`·`SetItemSelection`·`SelectAll`·`SelectIndex`·`SetSelectionMode`가 줄인 선택)와 다시 채움 정리(항목 목록에서 빠진 키를 선택에서 뺌 — UE `UpdateSelectionSet` 1467행, 알림 1505행).
+  - 바깥 선택(문서 선택)을 따라가는 쪽은 Direct를 무시한다(UE `SSceneOutliner::OnOutlinerTreeSelectionChanged` 2004행). 그래서 접기·검색이 숨긴 행이 문서 선택을 지우지 않는다. 앞서 Strata가 둔 `IsSelectionPruning`(정리 중 표지)은 이 까닭으로 바꾸고 지웠다.
+  - UiWidget `ListViewBaseWidget::OnSelectionChanged`(`Event<>`)는 그대로다(UMG `OnItemSelectionChanged`에 까닭이 없다).
 - 시험: 오른쪽·왼쪽 네 경우·자식 없음·부모 이동·접힌 맨 위 항목의 왼쪽(그대로), Shift 하위 펼치기·접기, Alt 무시, 단추 누름은 선택 그대로·행 다른 자리는 고름, 배치 중 다시 채우기·ExpandAll 미룸, 펼침 알림·모두 펼치기 합집합.
 
 ### 26.11 견본 Outliner(UW4w10 — UE `SSceneOutliner` 액터 보기)

@@ -177,13 +177,13 @@ Result<uint32> ListView::FindIndex(uint64 key) noexcept {
     return Result<uint32>::Failure(ErrorCode::NotFound);
 }
 
-void ListView::SelectionChanged() noexcept {
+void ListView::SelectionChanged(SelectionCause cause) noexcept {
     InvalidatePaint();
     for (usize i = 0; i < items_.Size(); ++i) {
         source_.SetRowSelected(*ChildAt(i), items_[i], IsSelected(items_[i].key));
     }
 
-    selectionChanged_.ExecuteIfBound();
+    selectionChanged_.ExecuteIfBound(cause);
 }
 
 void ListView::SetOnItemClicked(Delegate<void(uint64)>&& callback) noexcept {
@@ -206,7 +206,7 @@ void ListView::SetOnRowDragDetected(RowDragHandler&& handler) noexcept {
     }
 }
 
-void ListView::SetOnSelectionChanged(Delegate<void()>&& callback) noexcept {
+void ListView::SetOnSelectionChanged(Delegate<void(SelectionCause)>&& callback) noexcept {
     if (!callback) {
         selectionChanged_.Unbind();
     } else {
@@ -226,7 +226,7 @@ void ListView::ClearSelection() noexcept {
     rangeAnchor_.Reset();
     if (!selected_.IsEmpty()) {
         selected_.Clear();
-        SelectionChanged();
+        SelectionChanged(SelectionCause::Direct);
     }
 }
 
@@ -235,11 +235,11 @@ void ListView::SetSelectionMode(ListSelectionMode mode) noexcept {
     if (mode == ListSelectionMode::None) {
         ClearSelection();
     } else if (mode != ListSelectionMode::Multi && selected_.Size() > 1) {
-        (void)ReplaceSelection(selected_[selected_.Size() - 1]);
+        (void)ReplaceSelection(selected_[selected_.Size() - 1], SelectionCause::Direct);
     }
 }
 
-Result<void> ListView::ReplaceSelection(uint64 key) noexcept {
+Result<void> ListView::ReplaceSelection(uint64 key, SelectionCause cause) noexcept {
     if (selectionMode_ == ListSelectionMode::None ||
         (selected_.Size() == 1 && selected_[0] == key)) {
         return Result<void>::Success();
@@ -255,11 +255,16 @@ Result<void> ListView::ReplaceSelection(uint64 key) noexcept {
         (void)selected_.TryRemoveAt(1, selected_.Size() - 1);
     }
 
-    SelectionChanged();
+    SelectionChanged(cause);
     return Result<void>::Success();
 }
 
 Result<void> ListView::SetItemSelection(uint64 key, bool selected) noexcept {
+    return ChangeItemSelection(key, selected, SelectionCause::Direct);
+}
+
+Result<void> ListView::ChangeItemSelection(uint64 key, bool selected,
+                                           SelectionCause cause) noexcept {
     if (selected) {
         auto index = FindIndex(key);
         if (!index) {
@@ -267,7 +272,7 @@ Result<void> ListView::SetItemSelection(uint64 key, bool selected) noexcept {
         }
 
         if (selectionMode_ != ListSelectionMode::Multi) {
-            return ReplaceSelection(key);
+            return ReplaceSelection(key, cause);
         }
 
         if (!IsSelected(key)) {
@@ -276,13 +281,13 @@ Result<void> ListView::SetItemSelection(uint64 key, bool selected) noexcept {
                 return added;
             }
 
-            SelectionChanged();
+            SelectionChanged(cause);
         }
     } else {
         for (usize i = 0; i < selected_.Size(); ++i) {
             if (selected_[i] == key) {
                 (void)selected_.TryRemoveAt(i);
-                SelectionChanged();
+                SelectionChanged(cause);
                 break;
             }
         }
@@ -315,10 +320,10 @@ Result<void> ListView::SelectAll() noexcept {
     }
 
     const uint32 count = ItemCount();
-    return count == 0 ? Result<void>::Success() : SelectRange(0, count - 1);
+    return count == 0 ? Result<void>::Success() : SelectRange(0, count - 1, SelectionCause::Direct);
 }
 
-Result<void> ListView::SelectRange(uint32 first, uint32 last) noexcept {
+Result<void> ListView::SelectRange(uint32 first, uint32 last, SelectionCause cause) noexcept {
     const uint32 begin = first < last ? first : last;
     const uint32 end = first < last ? last : first;
     Array<uint64> range(allocator_);
@@ -335,7 +340,7 @@ Result<void> ListView::SelectRange(uint32 first, uint32 last) noexcept {
     }
 
     selected_ = Move(range);
-    SelectionChanged();
+    SelectionChanged(cause);
     return Result<void>::Success();
 }
 
@@ -350,7 +355,7 @@ Result<void> ListView::SelectIndex(uint32 index) noexcept {
     }
 
     rangeAnchor_ = index;
-    return ReplaceSelection(ItemAt(index).key);
+    return ReplaceSelection(ItemAt(index).key, SelectionCause::Direct);
 }
 
 void ListView::CancelScrollIntoView() noexcept {
@@ -382,7 +387,8 @@ Result<void> ListView::RequestIndex(uint32 index, Optional<uint32> focusUser,
     if (focusUser) {
         navigationIndex_ = index;
         if (updateSelection && selectOnNavigation_) {
-            auto changed = ReplaceSelection(ItemAt(index).key);
+            // 키 이동·NavigateToIndex가 옮기며 고른 것이다(UE NavigationSelect — OnNavigation).
+            auto changed = ReplaceSelection(ItemAt(index).key, SelectionCause::Navigation);
             if (!changed) {
                 CancelScrollIntoView();
                 return changed;
@@ -877,9 +883,8 @@ Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
                 }
             }
 
-            pruningSelection_ = true;
-            SelectionChanged();
-            pruningSelection_ = false;
+            // 사용자가 고른 것이 아니다(UE UpdateSelectionSet — ESelectInfo::Direct).
+            SelectionChanged(SelectionCause::Direct);
         }
     }
 
@@ -1239,14 +1244,14 @@ bool ListView::IsControlDown(uint32 user) const noexcept {
 
 void ListView::SelectFromPointer(uint32 index, uint64 key, uint32 user) noexcept {
     if (selectionMode_ == ListSelectionMode::Multi && IsShiftDown(user) && rangeAnchor_) {
-        (void)SelectRange(*rangeAnchor_, index);
+        (void)SelectRange(*rangeAnchor_, index, SelectionCause::Pointer);
     } else {
         rangeAnchor_ = index;
         if (selectionMode_ == ListSelectionMode::SingleToggle ||
             (selectionMode_ == ListSelectionMode::Multi && IsControlDown(user))) {
-            (void)SetItemSelection(key, !IsSelected(key));
+            (void)ChangeItemSelection(key, !IsSelected(key), SelectionCause::Pointer);
         } else {
-            (void)ReplaceSelection(key);
+            (void)ReplaceSelection(key, SelectionCause::Pointer);
         }
     }
 }
@@ -1305,7 +1310,8 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
     const bool hasAnchor = keyboard.HasValue();
     const bool multi = selectionMode_ == ListSelectionMode::Multi;
     if (multi && pressed == input::Key::A && IsControlDown(user)) {
-        return Optional<bool>(static_cast<bool>(SelectRange(0, ItemCount() - 1)));
+        return Optional<bool>(
+            static_cast<bool>(SelectRange(0, ItemCount() - 1, SelectionCause::Key)));
     }
 
     const uint32 anchor = rangeAnchor_.ValueOr(static_cast<uint32>(index));
@@ -1349,7 +1355,7 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
     const auto target = static_cast<uint32>(index);
     if (multi && selectOnNavigation_ && IsShiftDown(user)) {
         rangeAnchor_ = anchor;
-        auto range = SelectRange(anchor, target);
+        auto range = SelectRange(anchor, target, SelectionCause::Navigation);
         return Optional<bool>(range && RequestIndex(target, user, false));
     }
 

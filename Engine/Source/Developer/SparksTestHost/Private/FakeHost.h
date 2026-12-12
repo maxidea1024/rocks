@@ -79,17 +79,20 @@ public:
     bool IsAlive(uint64 handle) noexcept override;
     // 유지 자원을 멈춘다: `release #n` 기록, 그 객체는 죽은 것으로 둔다.
     void ReleaseHeld(uint64 handle) noexcept override;
-    // 로드: 요청은 host 언어 함수 `Soft.Load<T>`가 만든 `LoadRequest` 객체(기록 `load #n`), 끝은
-    // `.run` `load` 지시가 Complete로 둔다.
-    LoadState WatchLoad(uint64 request, bool take, uint64& value, uint64& error) noexcept override;
+    // 로드: 요청은 host 언어 함수 `Soft.Load<T>`(기록 `load a:b -> #n`)·`Assets.LoadAll<T>`(기록
+    // `loadall [a:b, …] -> #n`)가 만든 `LoadRequest` 객체이고, 끝은 `.run` `load` 지시가 Complete로
+    // 둔다. `LoadRequest.Progress`는 끝났으면 1, 아니면 0이다.
+    LoadState WatchLoad(uint64 request, bool take, VmLoadOutcome& out) noexcept override;
     // 멈추지 않은 유지 자원 수다(SparksRuntime 4절 G1 — CloseSession 뒤 0이어야 한다).
     uint32 HeldLive() const noexcept;
     // held가 아니거나 없는·이미 멈춘 handle에 온 ReleaseHeld 수다(과다·이중 해제 — G1/G4 0).
     uint32 ReleaseAnomalies() const noexcept {
         return releaseAnomalies_;
     }
-    // 요청을 끝낸다(결과를 기억한다 — 아직 기다리지 않은 요청도). 요청이 아니면 false.
-    bool CompleteLoad(uint64 request, uint64 value, uint64 error) noexcept;
+    // 요청을 끝낸다(결과를 기억한다 — 아직 기다리지 않은 요청도). outcome.buffer의 참조 하나를
+    // 넘겨받는다(ReleaseAll이 놓는다 — 실패해도 넘겨받은 참조는 호출자가 놓지 않는다). 요청이
+    // 아니면 false다(그때는 넘겨받지 않는다).
+    bool CompleteLoad(uint64 request, const VmLoadOutcome& outcome) noexcept;
     VmFaultKind GetContext(VmHostCall& call) noexcept override;
     VmFaultKind GetField(VmHostCall& call, uint64 object) noexcept override;
     VmFaultKind SetField(VmHostCall& call, uint64 object) noexcept override;
@@ -143,6 +146,11 @@ private:
     uint64 NewObject(StringView type) noexcept;
     // 로드 요청 객체를 만들고 기록한다(`Soft.Load` — 할당 실패면 0).
     uint64 StartLoad(uint64 assetLo, uint64 assetHi) noexcept;
+    // 여러 에셋 로드 요청을 만들고 기록한다(`Assets.LoadAll` — list는 `Array<Soft<T>>`, 할당
+    // 실패면 0).
+    uint64 StartLoadAll(const VmBuffer* list) noexcept;
+    // 요청 객체를 만들고 장부에 넣는다(할당 실패면 outOfMemory_).
+    uint64 NewLoadRequest() noexcept;
     // `Loc` 리터럴(결과 Text)을 만든다: 원문의 `{이름}`을 인자 값으로 바꾼 가짜 Text다(plural 같은
     // 서식은 바꾸지 않는다 — 해석은 엔진 현지화의 몫, 가짜는 값 전달만 보인다).
     VmFaultKind MakeText(VmHostCall& call, const FakeBinding& binding) noexcept;
@@ -152,6 +160,7 @@ private:
         uint64 request = 0;
         bool done = false;
         uint64 value = 0;
+        VmBuffer* buffer = nullptr; // 버퍼 결과(참조 하나를 쥔다 — ReleaseAll)
         uint64 error = 0;
         bool taken = false;    // 결과를 꺼낸 기다림이 있었다
         bool released = false; // ReleaseHeld로 관심을 반환했다

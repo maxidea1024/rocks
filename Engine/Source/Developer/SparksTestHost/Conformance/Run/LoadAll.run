@@ -1,0 +1,35 @@
+# LoadAll requests (ScriptRuntime 25 29.11 a3a): `Assets.LoadAll<T>(list)` starts one held request for
+# the whole list; the host completes it with a VM array (`load #request [#a #b]`) that the wait holds and
+# the resumed `try await` reads as `Array<T>`; an error completes it with that error; `Progress` is
+# answered by the host; cancelling stops the request.
+new #1 Loader -> ok (3 steps)
+hook #1 Enable -> ok (0 steps)
+Loader.Fetch(#1) -> suspended (20 steps)
+  log info "before 0.0"
+  host loadall [0:0, 0:0] -> #2
+load #2 [#3 #4] -> ok
+advance 0 -> ok (0 suspended)
+  host release #2
+  resume #1 Loader.Fetch -> ok (21 steps)
+  log info "fetched 2 1.0"
+fields #1 -> Loader(Icon: ?, Other: ?, Got: [#3, #4])
+Loader.Empty(#1) -> suspended (5 steps)
+  host loadall [] -> #5
+load #5 [] -> ok
+advance 0 -> ok (0 suspended)
+  host release #5
+  resume #1 Loader.Empty -> ok (12 steps)
+  log info "empty 0"
+Loader.Failing(#1) -> suspended (8 steps)
+  host loadall [0:0] -> #6
+load #6 error 2 -> ok
+advance 0 -> ok (0 suspended)
+  host release #6
+  resume #1 Loader.Failing -> ended error(1) (3 steps)
+fields #1 -> Loader(Icon: ?, Other: ?, Got: [#3, #4])
+Loader.Abandon(#1) -> suspended (10 steps)
+  host loadall [0:0, 0:0] -> #7
+hook #1 Disable -> ok (0 steps)
+  host release #7
+stats -> waits 0, suspended 0, skipped 0
+detach #1 -> ok

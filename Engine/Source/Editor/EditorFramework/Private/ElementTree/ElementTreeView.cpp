@@ -310,8 +310,8 @@ Result<void> ElementTreeView::BuildTree() noexcept {
 
     ElementTreeView* self = this;
     view.SetSelectionMode(ui::ListSelectionMode::Single);
-    view.SetOnSelectionChanged(
-        Delegate<void()>::CreateLambda([self]() noexcept { self->UpdateDetails(); }));
+    view.SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
+        [self](ui::SelectionCause) noexcept { self->UpdateDetails(); }));
     tree_ = tree.Value();
     // 막대 칸만큼 열 머리 오른쪽을 비워 머리와 행 칸을 맞춘다(UE SetAssociatedVerticalScrollBar).
     tree_->SetHeaderRow(header_);

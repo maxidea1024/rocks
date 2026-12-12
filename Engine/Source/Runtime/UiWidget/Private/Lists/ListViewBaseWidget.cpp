@@ -42,14 +42,16 @@ Result<SharedPtr<Element>> ListViewBaseWidget::BuildElement(ObjectRegistry& obje
                         {objects, objects.OwnerAccess(), owner}, key);
                 }
             }));
-        view.SetOnSelectionChanged(Delegate<void()>::CreateLambda([&objects,
-                                                                   owner = Handle()]() noexcept {
-            auto widget = objects.ResolveForWrite<ListViewBaseWidget>(objects.OwnerAccess(), owner);
-            if (widget) {
-                widget.Value().Get().Value()->selectionChanged_.Broadcast(
-                    {objects, objects.OwnerAccess(), owner});
-            }
-        }));
+        // UMG OnItemSelectionChanged에는 까닭이 없다(26.10절 — Element 층 까닭은 버린다).
+        view.SetOnSelectionChanged(Delegate<void(SelectionCause)>::CreateLambda(
+            [&objects, owner = Handle()](SelectionCause) noexcept {
+                auto widget =
+                    objects.ResolveForWrite<ListViewBaseWidget>(objects.OwnerAccess(), owner);
+                if (widget) {
+                    widget.Value().Get().Value()->selectionChanged_.Broadcast(
+                        {objects, objects.OwnerAccess(), owner});
+                }
+            }));
         view.SetOnItemScrolledIntoView(
             Delegate<void(uint64)>::CreateLambda([&objects, owner = Handle()](uint64 key) noexcept {
                 auto widget =

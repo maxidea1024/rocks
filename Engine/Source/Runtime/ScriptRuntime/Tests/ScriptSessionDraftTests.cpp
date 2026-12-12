@@ -143,7 +143,7 @@ public:
     void ReleaseHeld(uint64) noexcept override {
     }
 
-    LoadState WatchLoad(uint64, bool, uint64&, uint64&) noexcept override {
+    LoadState WatchLoad(uint64, bool, VmLoadOutcome&) noexcept override {
         return LoadState::NotRequest;
     }
 

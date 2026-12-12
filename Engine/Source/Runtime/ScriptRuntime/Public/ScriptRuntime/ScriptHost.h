@@ -156,8 +156,8 @@ struct ScriptHostValueOps {
     bool (*toId)(void* context, uint64 index, Guid& out) noexcept = nullptr;
     bool (*fromId)(void* context, const Guid& id, TypeId target, uint64& index) noexcept = nullptr;
     void (*release)(void* context, uint64 index) noexcept = nullptr;
-    sparks::VmHost::LoadState (*watchLoad)(void* context, uint64 index, bool take, uint64& value,
-                                           uint64& error) noexcept = nullptr;
+    sparks::VmHost::LoadState (*watchLoad)(void* context, uint64 index, bool take,
+                                           sparks::VmLoadOutcome& out) noexcept = nullptr;
     bool (*claimsType)(void* context, TypeId type) noexcept = nullptr;
 };
 
@@ -703,7 +703,7 @@ public:
     bool IsPendingDestroy(uint64 handle) noexcept override;
     bool IsVisible(uint64 handle, uint64 viewer) noexcept override;
     void ReleaseHeld(uint64 handle) noexcept override;
-    LoadState WatchLoad(uint64 request, bool take, uint64& value, uint64& error) noexcept override;
+    LoadState WatchLoad(uint64 request, bool take, sparks::VmLoadOutcome& out) noexcept override;
     sparks::VmFaultKind GetContext(sparks::VmHostCall& call) noexcept override;
     sparks::VmFaultKind GetField(sparks::VmHostCall& call, uint64 object) noexcept override;
     sparks::VmFaultKind SetField(sparks::VmHostCall& call, uint64 object) noexcept override;

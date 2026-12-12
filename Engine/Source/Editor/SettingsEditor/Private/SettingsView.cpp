@@ -270,8 +270,8 @@ Result<void> SettingsView::BuildParts() noexcept {
     }
 
     SettingsView* self = this;
-    tree_->SetOnSelectionChanged(
-        Delegate<void()>::CreateLambda([self]() noexcept { self->OnTreeSelection(); }));
+    tree_->SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
+        [self](ui::SelectionCause) noexcept { self->OnTreeSelection(); }));
     return Result<void>::Success();
 }
 

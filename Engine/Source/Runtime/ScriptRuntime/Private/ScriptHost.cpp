@@ -1794,8 +1794,8 @@ bool ScriptHost::IsHostValueAlive(uint64 value) const noexcept {
     return entry.query != nullptr && entry.query(entry.context, ScriptHostValueIndexOf(value));
 }
 
-sparks::VmHost::LoadState ScriptHost::WatchLoad(uint64 request, bool take, uint64& value,
-                                                uint64& error) noexcept {
+sparks::VmHost::LoadState ScriptHost::WatchLoad(uint64 request, bool take,
+                                                sparks::VmLoadOutcome& out) noexcept {
     // 로드 요청은 host 값 종류의 watchLoad가 답한다(25장 29.5절 a1-D4).
     const ScriptHostValueKind kind = ScriptHostValueKindOf(request);
     if (kind == ScriptHostValueKind::None) {
@@ -1804,8 +1804,7 @@ sparks::VmHost::LoadState ScriptHost::WatchLoad(uint64 request, bool take, uint6
 
     const HostValueKindEntry& entry = hostValueKinds_[static_cast<usize>(kind)];
     return entry.ops.watchLoad != nullptr
-               ? entry.ops.watchLoad(entry.context, ScriptHostValueIndexOf(request), take, value,
-                                     error)
+               ? entry.ops.watchLoad(entry.context, ScriptHostValueIndexOf(request), take, out)
                : LoadState::NotRequest;
 }
 
