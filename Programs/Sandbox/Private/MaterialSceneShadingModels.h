@@ -117,6 +117,9 @@ rocks::Vec3d ThinTranslucentResult(const ThinTranslucentExpected& expected,
 // 자리 — 배경만 한 번 더 그려 물 없는 장면 색·위치를 얻는다), M_Water 큐브 둘. 머티리얼 값은 아래
 // 상수다(specular 0.5 — IOR 1.5).
 inline constexpr rocks::uint32 WaterCubeBackdropCount = 2;
+// 굴절 물 큐브(M_WaterRefract — IndexOfRefraction 1.33, RS9d3b)다. 다른 값은 M_Water와 같다.
+inline constexpr rocks::uint32 WaterCubeRefract = 3;
+inline constexpr double WaterCubeRefractionIor = 1.33;
 inline constexpr rocks::uint32 WaterCubeCount = 4;
 inline constexpr double WaterCubeBaseColor[3] = {0.1, 0.2, 0.3};
 inline constexpr double WaterCubeRoughness = 0.1;

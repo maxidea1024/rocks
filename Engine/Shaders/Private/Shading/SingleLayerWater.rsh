@@ -1,11 +1,13 @@
 // SingleLayerWater 부피 조명이다(Docs/Design/Renderer 32.13절 RS9d3a — UE SingleLayerWaterShading.ush
 // EvaluateWaterVolumeLighting의 FULL 품질, 물 위 카메라, SingleLayerWaterCommon.ush의 bilateral 깊이·
-// WaterRefract, ParticipatingMediaCommon.ush 위상 함수, ShadingCommon.ush IOR). 굴절 offset은 RS9d3b다(지금은
+// WaterRefract, ParticipatingMediaCommon.ush 위상 함수, ShadingCommon.ush IOR). 굴절(RS9d3b)은 호출자가
+// 공용 식(Distortion/DistortionCommon.rsh)으로 만든 버퍼 UV offset을 받아 물 두께로 줄이고 그 자리를 읽는다(무효면
 // 픽셀 자리). 물 없는 장면은 메시 pass scene 공급 칸이다: sceneDepth(물 전 깊이 복사본 — reversed-Z, 정수
 // Load), sceneColorCopy(물 전 장면 색 복사본 — RGBA16Float, × preExposure, 정수 Load).
 #pragma once
 
 #include "/Engine/Private/Math/MathConstants.rsh"
+#include "/Engine/Private/Distortion/DistortionCommon.rsh"
 
 // UE 상수(SingleLayerWaterShading.ush·SingleLayerWaterCommon.ush)다: 물가 ColorScaleBehindWater 페이드
 // (부피 깊이 × 0.02), 소광 하한, albedo 분모 하한, bilateral 무게 합 하한, 물 없는 장면 UV 안쪽 여백(texel).
@@ -13,6 +15,8 @@ static const float WaterColorScaleFadeScale = 0.02;
 static const float WaterExtinctionFloor = 1e-5;
 static const float WaterWeightSumFloor = 1e-5;
 static const float WaterRefractionGuardBand = 0.55;
+// 굴절을 물 두께로 줄이는 폭(cm — UE saturate((뒤 깊이 − 물 깊이) / 30))이다.
+static const float WaterRefractionThicknessFade = 30.0;
 // UE DielectricSpecularToF0(0.08 × Specular)·F0 상한(DielectricF0ToIor min(F0, 0.99))이다.
 static const float WaterDielectricF0Scale = 0.08;
 static const float WaterMaxF0 = 0.99;
@@ -127,6 +131,10 @@ struct WaterVolumeInputs {
     float3 ambientIlluminance;
     float3 envBrdf;
     float waterVisibility;
+    // 굴절 버퍼 UV offset(UE ComputeBufferUVDistortion 결과 — PostProcessUVDistortion·두께 감쇠 전)과 굴절
+    // depth bias다.
+    float2 bufferUvDistortion;
+    float refractionDepthBias;
 };
 
 // UE EvaluateWaterVolumeLighting(...).Luminance다(휘도 — preExposure 전).
@@ -138,7 +146,19 @@ float3 EvaluateWaterVolumeLighting(WaterVolumeInputs inputs) {
         const float2 maximumUv = (viewRectMin + renderSize - WaterRefractionGuardBand) * invBufferSize;
         const float2 bufferUv = clamp(inputs.svPosition.xy * invBufferSize, minimumUv, maximumUv);
         const float slope = max(abs(ddx(inputs.waterDepth)), abs(ddy(inputs.waterDepth)));
-        const WaterBehindSample behind = WaterSampleBehind(bufferUv, inputs.waterDepth, slope);
+        const WaterBehindSample pixelBehind = WaterSampleBehind(bufferUv, inputs.waterDepth, slope);
+        // 굴절 자리(UE PostProcessUVDistortion·두께 감쇠 — :112–153): 그 자리 무게가 모두 0이면 픽셀 자리다.
+        float2 distortion = inputs.bufferUvDistortion *
+                            DistortionDepthWeight(pixelBehind.sceneDepth, inputs.waterDepth,
+                                                  inputs.refractionDepthBias) *
+                            DistortionScaleBias;
+        distortion *= saturate((pixelBehind.sceneDepth - inputs.waterDepth) / WaterRefractionThicknessFade);
+        const float2 distortedUv = clamp(bufferUv + distortion, minimumUv, maximumUv);
+        const WaterBehindSample distorted = WaterSampleBehind(distortedUv, inputs.waterDepth, slope);
+        WaterBehindSample behind = pixelBehind;
+        if (any(distorted.weights != float4(0.0, 0.0, 0.0, 0.0))) {
+            behind = distorted;
+        }
         const float waterVolumeDepth = max(0.0, behind.sceneDepth - inputs.waterDepth);
         const float3 scattering = max(float3(0.0, 0.0, 0.0), inputs.scattering);
         const float3 absorption = max(float3(0.0, 0.0, 0.0), inputs.absorption);

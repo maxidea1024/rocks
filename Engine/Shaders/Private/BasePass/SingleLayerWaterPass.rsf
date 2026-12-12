@@ -75,6 +75,11 @@ WaterShadedSurface ShadeWater(MaterialInputs inputs) {
                                                     : float3(0.0, 0.0, 0.0);
     water.envBrdf = SkyLightingEnvBrdf(shading.f0, shading.roughness, max(0.0, dot(N, V)));
     water.waterVisibility = 1.0 - coverage;
+    // 굴절 offset(UE ComputeBufferUVDistortion — IOR은 specular의 IOR, 굴절 clip 없음)이다.
+    const float3 viewNormal = normalize(mul(float4(N, 0.0), translatedWorldToView).xyz);
+    water.bufferUvDistortion = DistortionFovFix(
+        DistortionBufferUvOffset(DistortionViewportOffset(inputs, viewNormal, WaterIorFromSpecular(water.specular))));
+    water.refractionDepthBias = DistortionDepthBias();
     WaterShadedSurface result;
     result.surface = surface;
     result.color = (direct.diffuse + sky.diffuse) * coverage + direct.specular + surface.emissive +

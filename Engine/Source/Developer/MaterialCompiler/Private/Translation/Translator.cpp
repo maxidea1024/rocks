@@ -122,9 +122,12 @@ bool IsOutputActive(StringView pin, const MaterialTraitsDesc& traits) noexcept {
     }
 
     if (pin == StringView("Refraction")) {
-        return surface && IsTranslucent(blend) && blend != BlendMode::AlphaHoldout &&
-               blend != BlendMode::Modulate && traits.usesDistortion &&
-               traits.refractionMethod != RefractionMethod::IndexOfRefractionFromF0;
+        // 물(SingleLayerWater)은 블렌드와 무관하게 활성이다(UE Material.cpp:7979 — Renderer 32.13절
+        // RS9d3b).
+        return (surface && IsTranslucent(blend) && blend != BlendMode::AlphaHoldout &&
+                blend != BlendMode::Modulate && traits.usesDistortion &&
+                traits.refractionMethod != RefractionMethod::IndexOfRefractionFromF0) ||
+               IsSingleLayerWaterMaterial(traits);
     }
 
     if (pin == StringView("SurfaceThickness")) {
@@ -2191,15 +2194,18 @@ Result<void> Translator::Run() noexcept {
         }
     }
 
-    // 규칙은 고전 ThinTranslucent 모델의 것이다. Substrate thin slab(traits thinSurface — UE
-    // SSM_ThinTranslucent)은 이 고전 규칙 밖이다.
-    if (thinTranslucent && !input_.traits.thinSurface) {
+    // 규칙은 Surface 영역 고전 모델의 것이다(decal 등 다른 영역은 shading model과 무관하다 — UE도
+    // decal은 DefaultLit 고정). Substrate thin slab(traits thinSurface — UE SSM_ThinTranslucent)은
+    // 고전 ThinTranslucent 규칙 밖이다.
+    const bool surfaceDomain = input_.traits.domain == MaterialDomain::Surface;
+    if (surfaceDomain && thinTranslucent && !input_.traits.thinSurface) {
         if (auto checked = CheckThinTranslucentRules(); !checked) {
             return checked;
         }
     }
 
-    if ((shadingModels_ & (1u << static_cast<uint32>(ShadingModel::SingleLayerWater))) != 0) {
+    if (surfaceDomain &&
+        (shadingModels_ & (1u << static_cast<uint32>(ShadingModel::SingleLayerWater))) != 0) {
         if (auto checked = CheckSingleLayerWaterRules(); !checked) {
             return checked;
         }

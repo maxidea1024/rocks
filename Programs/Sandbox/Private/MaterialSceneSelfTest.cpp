@@ -155,8 +155,9 @@ enum class TestMaterial : uint8 {
     // ThinTranslucent 둘(RS9d2 32.12절 — 장면 L만 쓴다): BeforeDOF, AfterDOF.
     ThinTranslucent,
     ThinTranslucentAfterDof,
-    // SingleLayerWater 하나(RS9d3a 32.13절 — 장면 M만 쓴다).
+    // SingleLayerWater 둘(RS9d3a·b 32.13절 — 장면 M만 쓴다): 굴절 없음, IndexOfRefraction 1.33.
     Water,
+    WaterRefract,
     // ClearCoat 아래 법선 둘(RS9a2 32.4절 — Programs/Sandbox/TestContentClearCoatNormal 쿠킹에만
     // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
     ClearCoatBottomNormal,
@@ -250,6 +251,7 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_ThinTranslucent",
                                          "/Game/Materials/M_ThinTranslucentAfterDof",
                                          "/Game/Materials/M_Water",
+                                         "/Game/Materials/M_WaterRefract",
                                          "/Game/Materials/M_ClearCoatBottomNormal",
                                          "/Game/Materials/M_ClearCoatNoBottomNormal",
                                          "/Game/Materials/M_EyeIrisNormal",
@@ -289,12 +291,12 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.6f, 0.4f, 1.2f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
-    {0.2f, 0.4f, 0.6f},    {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
+    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f}, {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1341,9 +1343,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 62, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 63, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -5059,7 +5062,7 @@ const SceneInstance WaterCubes[WaterCubeCount] = {
     {Shape::Cube, TestMaterial::Water,
      Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
            Rotator<double>(25.0, 35.0, 15.0), Vec3d(400.0, -110.0, 0.0))},
-    {Shape::Cube, TestMaterial::Water,
+    {Shape::Cube, TestMaterial::WaterRefract,
      Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
            Rotator<double>(-20.0, -30.0, 10.0), Vec3d(400.0, 110.0, 0.0))}};
 // 장면 J 켬 갈래 큐브다(32.10.4절 RS9b5b — 설정 켬 프로젝트, 순서는 EyeCube*).
@@ -9119,6 +9122,8 @@ constexpr double IndirectClearCoatAbsorptionFalloff = 0.85;
 constexpr double IndirectClearCoatAbsorptionSquareBlend = -0.78;
 constexpr double IndirectClearCoatRefractionRoughnessScale = 1.25;
 constexpr uint32 IndirectMinimumCubePixels = 100;
+// 장면 M 굴절 큐브에서 굴절이 뒤 색을 옮긴 픽셀 하한이다(32.13.4절 RS9d3b).
+constexpr uint32 WaterRefractionMinimumPixels = 256;
 constexpr uint32 IndirectMinimumVisiblePixels = 20;
 
 // 간접광 CPU 항이다(셰이더 ForwardSkyLighting·DeferredSkyLighting과 같은 식 — 반사 capture 없음:
@@ -9334,6 +9339,12 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
     uint32 compared[2] = {};
     uint32 mismatches[2][2] = {};
     uint32 behindVisible = 0;
+    uint32 refractionVisible = 0;
+    const int32 width = run.size.x;
+    const int32 height = run.size.y;
+    const auto viewDepthOf = [&](const Vec3d& position) noexcept {
+        return run.view.translatedWorldToView.TransformPoint(position - run.view.cameraLocation).z;
+    };
     for (int32 y = 1; y + 1 < run.size.y; ++y) {
         for (int32 x = 1; x + 1 < run.size.x; ++x) {
             const usize index = static_cast<usize>(y) * run.size.x + x;
@@ -9356,13 +9367,75 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
 
             const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
             const Vec3d translated = pixel.position - run.view.cameraLocation;
-            const Vec3d behindTranslated = behindPixel.position - run.view.cameraLocation;
             WaterVolumeExpectedInputs water;
             water.normal = pixel.normal;
             water.toCamera = pixel.toCamera;
             water.waterZ = translated.z;
-            water.waterDepth = run.view.translatedWorldToView.TransformPoint(translated).z;
-            water.behindDepth = run.view.translatedWorldToView.TransformPoint(behindTranslated).z;
+            water.waterDepth = viewDepthOf(pixel.position);
+            const double pixelBehindDepth = viewDepthOf(behindPixel.position);
+            // 뒤 표본(셰이더 WaterSampleBehind): 버퍼 UV의 bilinear 2×2, 굴절 큐브는 굴절 offset
+            // 자리 (UE ComputeBufferUVDistortion·PostProcessUVDistortion — 배경이 멀어 깊이
+            // 가중·두께 감쇠는 1, 2×2가 모두 배경이고 bilateral 무게도 1인 픽셀만 대조한다)다.
+            double sampleX = static_cast<double>(x) + 0.5;
+            double sampleY = static_cast<double>(y) + 0.5;
+            if (cube == WaterCubeRefract) {
+                const Vec3d viewNormal =
+                    run.view.translatedWorldToView.TransformVector(pixel.normal)
+                        .TryNormalize()
+                        .Value();
+                const double invTanHalfFov = run.view.viewToClip.At(0, 0);
+                const double ratio = static_cast<double>(width) / height;
+                const double fudge = 0.00023;
+                const double scaleBias = 4.0;
+                const double thickness =
+                    math::Clamp((pixelBehindDepth - water.waterDepth) / 30.0, 0.0, 1.0);
+                const double weight = math::Clamp(pixelBehindDepth - water.waterDepth, 0.0, 1.0) *
+                                      scaleBias * thickness;
+                const double offsetU = viewNormal.x * (WaterCubeRefractionIor - 1.0) * width *
+                                       fudge * invTanHalfFov * weight;
+                const double offsetV = viewNormal.y * (WaterCubeRefractionIor - 1.0) * height *
+                                       -fudge * ratio * invTanHalfFov * weight;
+                sampleX = math::Clamp(sampleX + offsetU * width, 0.55, width - 0.55);
+                sampleY = math::Clamp(sampleY + offsetV * height, 0.55, height - 0.55);
+            }
+
+            const double positionX = sampleX - 0.5;
+            const double positionY = sampleY - 0.5;
+            const int32 baseX = static_cast<int32>(math::Floor(positionX));
+            const int32 baseY = static_cast<int32>(math::Floor(positionY));
+            const double fx = positionX - baseX;
+            const double fy = positionY - baseY;
+            const double bilinear[4] = {(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy,
+                                        fx * fy};
+            usize texels[4] = {};
+            bool footprint = baseX >= 0 && baseY >= 0 && baseX + 1 < width && baseY + 1 < height;
+            for (uint32 corner = 0; corner < 4 && footprint; ++corner) {
+                texels[corner] =
+                    static_cast<usize>(baseY + static_cast<int32>(corner / 2)) * width +
+                    static_cast<usize>(baseX + static_cast<int32>(corner % 2));
+                const uint32 behindId = backdrop.pixels[texels[corner]].id;
+                footprint =
+                    behindId != ShadingModelSceneMiss && behindId / 8 < WaterCubeBackdropCount;
+            }
+
+            if (!footprint) {
+                continue;
+            }
+
+            water.behindDepth = 0.0;
+            for (uint32 corner = 0; corner < 4; ++corner) {
+                water.behindDepth +=
+                    viewDepthOf(backdrop.pixels[texels[corner]].position) * bilinear[corner];
+            }
+
+            const auto behindColorOf = [&](const Array<uint8>& colors) noexcept {
+                Vec3d color;
+                for (uint32 corner = 0; corner < 4; ++corner) {
+                    color = color + ShadingModelColorAt(colors, texels[corner]) * bilinear[corner];
+                }
+
+                return color;
+            };
             water.preExposure = preExposure;
             const double f0 = 0.08 * surface.specular;
             const double noV = math::Max(0.0, Dot(pixel.normal, pixel.toCamera));
@@ -9408,10 +9481,21 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
                 const Array<uint8>& deferredBehind =
                     frame == 0 ? backdrop.directDeferred : backdrop.indirectDeferred;
                 for (uint32 path = 0; path < 2; ++path) {
-                    water.behindColor =
-                        ShadingModelColorAt(path == 0 ? forwardBehind : deferredBehind, index);
+                    water.behindColor = behindColorOf(path == 0 ? forwardBehind : deferredBehind);
                     if (frame == 0 && path == 0 && LargestChannel(water.behindColor) > 0.05) {
                         ++behindVisible;
+                    }
+
+                    // 굴절이 뒤 색을 바꿨는가(픽셀 자리 색과 차이 — 굴절 큐브)다.
+                    if (frame == 0 && path == 0 && cube == WaterCubeRefract) {
+                        const Vec3d straight = ShadingModelColorAt(forwardBehind, index);
+                        refractionVisible +=
+                            LargestChannel(Vec3d(math::Abs(straight.x - water.behindColor.x),
+                                                 math::Abs(straight.y - water.behindColor.y),
+                                                 math::Abs(straight.z - water.behindColor.z))) >
+                                    0.01
+                                ? 1u
+                                : 0u;
                     }
 
                     const Vec3d lit = diffuse * WaterCubeCoverage + specular +
@@ -9441,10 +9525,12 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
         }
     }
 
-    printf("    %s scene M: compared %u %u, background %u, direct mismatches %u/%u, sky mismatches "
-           "%u/%u\n",
-           label, compared[0], compared[1], behindVisible, mismatches[0][0], mismatches[0][1],
-           mismatches[1][0], mismatches[1][1]);
+    printf("    %s scene M: compared %u %u, background %u, refraction moved %u, direct mismatches "
+           "%u/%u, sky mismatches %u/%u\n",
+           label, compared[0], compared[1], behindVisible, refractionVisible, mismatches[0][0],
+           mismatches[0][1], mismatches[1][0], mismatches[1][1]);
+    Check(refractionVisible >= WaterRefractionMinimumPixels,
+          "scene M refraction moves the background behind the refracting water cube");
     Check(compared[0] >= IndirectMinimumCubePixels && compared[1] >= IndirectMinimumCubePixels &&
               behindVisible >= IndirectMinimumCubePixels,
           "scene M compares both water cubes over a lit background");
