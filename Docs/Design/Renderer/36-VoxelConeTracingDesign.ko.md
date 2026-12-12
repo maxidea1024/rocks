@@ -31,8 +31,8 @@
 
 | 단계 | 내용 |
 |---|---|
-| VC1 | 설정·방식 결정(낮춤 순서·요구 능력), clipmap 배치·scroll·페이지 dirty·갱신 예산(CPU), brick atlas·페이지 표 자원 |
-| VC2 | voxel화 mesh pass(3축, opacity·albedo·normal·emissive), CPU 참조 voxel화 |
+| VC1 | 설정·방식 결정(낮춤 순서·요구 능력), clipmap 배치·scroll·페이지 dirty·갱신 예산(CPU) |
+| VC2 | brick atlas·페이지 표 GPU 자원, voxel화 mesh pass(3축, opacity·albedo·normal·emissive), CPU 참조 voxel화 |
 | VC3 | 모드 0: 공용 cone 추적(가림·하늘 가시도), Deferred F12 합성·Forward+ base pass, SSAO 대체, CPU 참조 |
 | VC4 | 모드 1: 직접광 주입·emissive·단계 MIP, 확산 GI 1 bounce |
 | VC5 | bounce 전파(bounces 2–3) |
@@ -41,10 +41,17 @@
 
 ### 36.4 완료 기준
 
-- **VC1**: 결정 표(낮춤 순서·능력 없음 사유), clipmap 페이지 좌표·scroll(새 페이지만 dirty)·예산(가까운 단계 먼저) 단위 시험, 자원 크기·형식.
+- **VC1**: 결정 표(낮춤 순서·능력 없음 사유), clipmap 페이지 좌표·scroll(새 페이지만 dirty)·예산(가까운 단계 먼저) 단위 시험. GPU 자원 크기·형식은 쓰는 단계(VC2)에서 본다.
 - **VC2**: 큐브·판 장면의 brick 내용이 CPU 참조 voxel화(삼각형 × voxel 상자 겹침, 3축 래스터 규칙)와 같다(opacity bit, albedo·normal 허용 안), 인스턴스 이동이 닿은 페이지만 다시 그린다.
 - **VC3**: 공용 cone 함수 CPU 참조 대조(readback brick으로 같은 추적 — 경계 제외 어긋남 0), 두 경로 같은 장면의 가림·하늘 가시도 결과가 같다, voxel 없는 장면은 GI None과 같다.
 - **VC4–VC6**: 주입·bounce·반사 CPU 참조 대조, 이중 가산 없음(정적 배율 규칙 — 35.2절).
 - **VC7**: 시간 필터 수렴(정지 장면 N프레임 뒤 결정적 결과와 허용 안).
 
 ### 36.5 구현 기록
+
+**VC1(2026-12-13, 개정 298).**
+
+- **설정**: `Renderer/VoxelConeTracing.h` `VoxelConeTracingSettings`·`ValidateVoxelConeTracingSettings`(단계 1–8, 페이지 2–32 짝수, pool 128·256, 크기·길이 양수, 모드 0–2, bounce 0–3), CVar `render.voxel_gi.*` 14개(`VoxelConeTracingSettingsFromCVars`), `VoxelBrickCapacity`·`VoxelSizeOfLevel`·`VoxelPageSizeOfLevel`·`VoxelPageOf`.
+- **clipmap**: `VoxelClipmap` — 단계마다 카메라 페이지 중심 P³ 창(toroidal 슬롯), 점유 경계와 겹친 페이지만 점유(새 점유는 dirty, 점유가 풀리면 brick 반환), 창을 떠난 페이지는 brick 반환, `MarkDirty`(인스턴스 변경 영역), `TakeUpdates`(단계·체비셰프 거리·좌표 순, brick free list — 모자라면 `BrickOverflow`).
+- **방식 결정**: `IndirectLightingCaps`에 `voxelConeTracingImplemented`(VC3부터 참)·`voxelConeTracingDevice`, 사유 `NoDeviceSupport`, GI 낮춤이 계획 14.3절 순서(RayTraced → Radia → VoxelConeTracing → None)를 따른다(지금은 구현 전이라 결과가 RS11a와 같다).
+- **시험**: `VoxelConeTracingTests` 5(설정·크기, 점유·예산 순서·MarkDirty·점유 해제, scroll, brick 부족, 낮춤 순서), `IndirectLighting` 5·`RendererSettings` 11·`CVar` 88 그대로. GPU 변경 없음(self-test 없음).

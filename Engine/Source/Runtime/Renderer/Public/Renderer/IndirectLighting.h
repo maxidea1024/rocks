@@ -24,12 +24,19 @@ enum class IndirectLightingLowering : uint8 {
     // 방식이 아직 구현되지 않았다(VoxelConeTracing·Radia — 방식 스펙 단계 전).
     NotImplemented = 1,
     // ray tracing 장면(RayScene — 계획 14.4절)이 없다(RayTraced).
-    NoRayScene = 2
+    NoRayScene = 2,
+    // 장치가 방식의 요구 능력을 갖추지 못했다(VoxelConeTracing — compute·3D storage·PS storage
+    // 쓰기).
+    NoDeviceSupport = 3
 };
 
 // 장치·렌더러 능력이다. rayScene은 RHI ray tracing API와 RayScene이 생길 때까지 거짓이다.
+// voxelConeTracingImplemented는 VoxelConeTracing 추적이 들어오는 단계(36.3절 VC3)부터 참이고,
+// voxelConeTracingDevice는 장치가 compute·3D storage 텍스처·PS storage 쓰기를 갖췄는가다.
 struct IndirectLightingCaps {
     bool rayScene = false;
+    bool voxelConeTracingImplemented = false;
+    bool voxelConeTracingDevice = false;
 };
 
 // view 하나의 결정이다(요청·결정·낮춘 사유 — GI와 반사 축마다).
@@ -42,7 +49,9 @@ struct IndirectLightingResolution {
     IndirectLightingLowering reflectionLowering = IndirectLightingLowering::None;
 };
 
-// 요청을 정한다: GI는 요청 → None, 반사는 요청 → ScreenSpace로 낮춘다(None 요청은 그대로).
+// 요청을 정한다: GI는 계획 14.3절 순서(RayTraced → Radia → VoxelConeTracing → None)에서 요청 다음의
+// 쓸 수 있는 첫 방식으로, 반사는 요청 → ScreenSpace로 낮춘다(None 요청은 그대로). 낮춘 사유는 요청
+// 방식의 사유다.
 ROCKS_RENDERER_API IndirectLightingResolution
 ResolveIndirectLightingMethods(const PostSettings& post, const IndirectLightingCaps& caps) noexcept;
 

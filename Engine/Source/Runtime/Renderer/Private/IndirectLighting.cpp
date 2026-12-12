@@ -5,8 +5,14 @@ namespace rocks::render {
 
 namespace {
 
-// 방식이 구현되어 쓸 수 있는가와 그렇지 않은 사유다. VoxelConeTracing·Radia는 방식 스펙 단계 전이고
-// RayTraced는 RayScene이 있어야 한다(있어도 아직 구현 전).
+// GI 낮춤 순서(계획 14.3절)다.
+constexpr DynamicGiMethod IndirectGiOrder[] = {DynamicGiMethod::RayTraced, DynamicGiMethod::Radia,
+                                               DynamicGiMethod::VoxelConeTracing,
+                                               DynamicGiMethod::None};
+
+// 방식을 쓸 수 없는 사유다(쓸 수 있으면 None). Radia는 방식 스펙 단계 전이고, VoxelConeTracing은
+// 추적 단계(VC3) 전이거나 장치가 못 하면, RayTraced는 RayScene이 없거나(있어도 아직 구현 전) 쓸 수
+// 없다.
 IndirectLightingLowering IndirectGiLowering(DynamicGiMethod method,
                                             const IndirectLightingCaps& caps) noexcept {
     switch (method) {
@@ -16,6 +22,12 @@ IndirectLightingLowering IndirectGiLowering(DynamicGiMethod method,
         return caps.rayScene ? IndirectLightingLowering::NotImplemented
                              : IndirectLightingLowering::NoRayScene;
     case DynamicGiMethod::VoxelConeTracing:
+        if (!caps.voxelConeTracingImplemented) {
+            return IndirectLightingLowering::NotImplemented;
+        }
+
+        return caps.voxelConeTracingDevice ? IndirectLightingLowering::None
+                                           : IndirectLightingLowering::NoDeviceSupport;
     case DynamicGiMethod::Radia:
         break;
     }
@@ -56,8 +68,19 @@ ResolveIndirectLightingMethods(const PostSettings& post,
     IndirectLightingResolution out;
     out.requestedGi = post.dynamicGlobalIlluminationMethod;
     out.giLowering = IndirectGiLowering(out.requestedGi, caps);
-    out.gi =
-        out.giLowering == IndirectLightingLowering::None ? out.requestedGi : DynamicGiMethod::None;
+    out.gi = out.requestedGi;
+    if (out.giLowering != IndirectLightingLowering::None) {
+        // 요청 다음 순서에서 쓸 수 있는 첫 방식이다(None은 늘 쓸 수 있다).
+        bool after = false;
+        for (const DynamicGiMethod method : IndirectGiOrder) {
+            if (after && IndirectGiLowering(method, caps) == IndirectLightingLowering::None) {
+                out.gi = method;
+                break;
+            }
+
+            after = after || method == out.requestedGi;
+        }
+    }
     out.requestedReflection = post.reflectionMethod;
     out.reflectionLowering = IndirectReflectionLowering(out.requestedReflection, caps);
     out.reflection = out.reflectionLowering == IndirectLightingLowering::None
@@ -87,6 +110,8 @@ const char* IndirectLightingLoweringText(IndirectLightingLowering reason) noexce
         return "the method is not implemented yet";
     case IndirectLightingLowering::NoRayScene:
         return "no ray tracing scene is available";
+    case IndirectLightingLowering::NoDeviceSupport:
+        return "the device lacks compute, 3D storage textures or pixel shader storage writes";
     }
 
     return "unknown";
