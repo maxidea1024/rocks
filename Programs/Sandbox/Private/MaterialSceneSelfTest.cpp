@@ -9124,6 +9124,8 @@ constexpr double IndirectClearCoatRefractionRoughnessScale = 1.25;
 constexpr uint32 IndirectMinimumCubePixels = 100;
 // 장면 M 굴절 큐브에서 굴절이 뒤 색을 옮긴 픽셀 하한이다(32.13.4절 RS9d3b).
 constexpr uint32 WaterRefractionMinimumPixels = 256;
+// 장면 M Deferred sky 프레임에서 합성 반사(32.13절 RS9d3c)가 허용 오차보다 큰 픽셀 하한이다.
+constexpr uint32 WaterCompositeMinimumPixels = 256;
 constexpr uint32 IndirectMinimumVisiblePixels = 20;
 
 // 간접광 CPU 항이다(셰이더 ForwardSkyLighting·DeferredSkyLighting과 같은 식 — 반사 capture 없음:
@@ -9340,6 +9342,7 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
     uint32 mismatches[2][2] = {};
     uint32 behindVisible = 0;
     uint32 refractionVisible = 0;
+    uint32 compositeVisible = 0;
     const int32 width = run.size.x;
     const int32 height = run.size.y;
     const auto viewDepthOf = [&](const Vec3d& position) noexcept {
@@ -9498,9 +9501,45 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
                                 : 0u;
                     }
 
+                    // Deferred sky 프레임은 합성 pass(32.13절 RS9d3c)가 반사 × EnvBRDF × 물가
+                    // 페이드를 더한다: 해독 GBuffer 표면(있으면 — 양자화 값)의 Deferred 반사
+                    // 몫이다.
+                    Vec3d composite;
+                    if (path == 1 && frame == 1) {
+                        ReferenceSurface shaded = surface;
+                        Vec3d shadedNormal = pixel.normal;
+                        if (run.indirectGbufferA.Size() == pixelCount * 4) {
+                            render::GBufferTexels texels;
+                            platform::MemoryCopy(&texels.a, run.indirectGbufferA.Data() + index * 4,
+                                                 4);
+                            platform::MemoryCopy(texels.b, run.indirectGbufferB.Data() + index * 4,
+                                                 4);
+                            platform::MemoryCopy(texels.c, run.indirectGbufferC.Data() + index * 4,
+                                                 4);
+                            const render::GBufferSurface stored = render::DecodeGBuffer(texels, {});
+                            shadedNormal = Vec3d(stored.normal.x, stored.normal.y, stored.normal.z);
+                            shaded.baseColor =
+                                Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
+                            shaded.metallic = stored.metallic;
+                            shaded.specular = stored.specular;
+                            shaded.roughness = stored.roughness;
+                        }
+
+                        const IndirectTerms reflectionTerms =
+                            ShadingModelIndirectTerm(run, packed, gf.View(), shaded, shadedNormal,
+                                                     pixel.toCamera, 1.0, true);
+                        const double shore =
+                            math::Clamp((pixelBehindDepth - water.waterDepth) * 0.02, 0.0, 1.0);
+                        composite = (reflectionTerms.total - reflectionTerms.diffuse) * shore;
+                        compositeVisible +=
+                            LargestChannel(composite * preExposure) > SkyLightAbsoluteTolerance
+                                ? 1u
+                                : 0u;
+                    }
+
                     const Vec3d lit = diffuse * WaterCubeCoverage + specular +
                                       ExpectedWaterVolume(water) +
-                                      (path == 0 ? skySpecular : Vec3d());
+                                      (path == 0 ? skySpecular : composite);
                     const Vec3d want = lit * preExposure;
                     const Vec3d actual =
                         ShadingModelColorAt(path == 0 ? forwardColor : deferredColor, index);
@@ -9525,12 +9564,14 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
         }
     }
 
-    printf("    %s scene M: compared %u %u, background %u, refraction moved %u, direct mismatches "
-           "%u/%u, sky mismatches %u/%u\n",
-           label, compared[0], compared[1], behindVisible, refractionVisible, mismatches[0][0],
-           mismatches[0][1], mismatches[1][0], mismatches[1][1]);
+    printf("    %s scene M: compared %u %u, background %u, refraction moved %u, composite %u, "
+           "direct mismatches %u/%u, sky mismatches %u/%u\n",
+           label, compared[0], compared[1], behindVisible, refractionVisible, compositeVisible,
+           mismatches[0][0], mismatches[0][1], mismatches[1][0], mismatches[1][1]);
     Check(refractionVisible >= WaterRefractionMinimumPixels,
           "scene M refraction moves the background behind the refracting water cube");
+    Check(compositeVisible >= WaterCompositeMinimumPixels,
+          "scene M deferred water composite adds a visible reflection");
     Check(compared[0] >= IndirectMinimumCubePixels && compared[1] >= IndirectMinimumCubePixels &&
               behindVisible >= IndirectMinimumCubePixels,
           "scene M compares both water cubes over a lit background");

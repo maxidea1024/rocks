@@ -20,6 +20,7 @@
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
+#include <Renderer/SingleLayerWaterGpu.h>
 #include <Renderer/SubsurfaceRecombineGpu.h>
 #include <Renderer/SubsurfaceBurleyGpu.h>
 #include <Renderer/SubsurfaceSeparableGpu.h>
@@ -957,6 +958,11 @@ private:
     // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.
     DeferredLightingShaders deferredLighting_;
     bool deferredLightingOpen_ = false;
+    // 물 반사 합성(32.13절 RS9d3c — Deferred와 같이 쿠킹된다)이다. 열리지 않았는데 물이 있는
+    // Deferred view를 만나면 Error 한 번이다.
+    SingleLayerWaterCompositeShaders waterComposite_;
+    bool waterCompositeOpen_ = false;
+    bool waterCompositeMissingReported_ = false;
     // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와
     // 재합성이 필요한 view에서 없음을 알렸는가(한 번)다.
     SubsurfaceRecombineShaders subsurfaceRecombine_;

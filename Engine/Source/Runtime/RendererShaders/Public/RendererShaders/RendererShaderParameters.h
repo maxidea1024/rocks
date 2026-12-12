@@ -436,6 +436,21 @@ struct alignas(16) DeferredLightingParameters {
     ForwardLightResources forwardLight;
 };
 
+// 물 반사 합성 pass 파라미터 구조체다(Renderer 32.13절 RS9d3c — 엔진 타입
+// SingleLayerWaterCompositePixel, UE SingleLayerWaterComposite.usf). 모두 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "SingleLayerWaterComposite")
+struct alignas(16) SingleLayerWaterCompositeParameters {
+    // 물까지 그린 장면 깊이(reversed-Z)다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    // 물 없는 장면 깊이(R32Float — 물 pass 앞 복사본)다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepthWithoutWater;
+    // GBuffer A·B·C(물 pass가 쓴 물 픽셀 — 모델 SingleLayerWater)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
+    ForwardLightResources forwardLight;
+};
+
 // SubsurfaceProfile 재합성 PS의 draw 상수다(48 byte, Renderer 32.8.5절 RS9b3c — 셰이더는
 // SubsurfaceRecombine.<멤버>). Renderer SubsurfaceRecombineGpu가 채운다.
 ROCKS_SHADER_PARAMETERS(Name = "SubsurfaceRecombine", RootConstants)
