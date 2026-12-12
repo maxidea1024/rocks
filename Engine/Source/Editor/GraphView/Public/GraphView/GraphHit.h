@@ -23,6 +23,14 @@ struct GraphPinRef {
     bool operator==(const GraphPinRef&) const noexcept = default;
 };
 
+// 두 간선의 양 끝(노드·핀)이 같은지다(순번 order는 보지 않는다 — 같은 두 핀 사이 간선은 하나다).
+// 연결선 표·hover 연결선 비교에 쓴다.
+inline bool SameGraphEdgeEnds(const nodegraph::GraphEdge& left,
+                              const nodegraph::GraphEdge& right) noexcept {
+    return left.fromNode == right.fromNode && left.fromPin == right.fromPin &&
+           left.toNode == right.toNode && left.toPin == right.toPin;
+}
+
 // 캔버스 적중 결과다(GraphCanvas::HitTestGraph). Node·Pin이면 node, Pin이면 pin·direction,
 // Wire면 edge가 뜻이 있다.
 struct GraphHit {

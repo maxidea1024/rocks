@@ -1,0 +1,204 @@
+#include "GraphWireLayer.h"
+
+#include "GraphViewLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <UiCore/PaintList.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/UiTimer.h>
+
+namespace rocks::editor {
+
+namespace {
+
+bool SameEmphasis(const GraphWireEmphasis& left, const GraphWireEmphasis& right) noexcept {
+    if (!(left.pin == right.pin) || static_cast<bool>(left.wire) != static_cast<bool>(right.wire)) {
+        return false;
+    }
+
+    return !left.wire || SameGraphEdgeEnds(*left.wire, *right.wire);
+}
+
+// 강조 fade가 끝나는 지난 시간(초)이다.
+constexpr double WireFadeEndSeconds = GraphWireHoverFadeDelay + GraphWireHoverFadePeriod;
+
+} // namespace
+
+GraphWireLayer::GraphWireLayer(Allocator& allocator) noexcept
+    : Element(allocator), wires_(allocator), painter_(allocator), allocator_(allocator) {
+    // 연결선 적중은 캔버스가 한다(HitTestGraph).
+    SetVisibility(ui::Visibility::HitTestInvisible);
+}
+
+GraphWireLayer::~GraphWireLayer() noexcept = default;
+
+void GraphWireLayer::ClearWires() noexcept {
+    wires_.Clear();
+    InvalidatePaint();
+}
+
+Result<void> GraphWireLayer::AddWire(const nodegraph::GraphEdge& edge) noexcept {
+    if (FindWire(edge) != nullptr) {
+        return Result<void>::Success();
+    }
+
+    return AppendWire(edge);
+}
+
+Result<void> GraphWireLayer::ReserveWires(usize count) noexcept {
+    return wires_.TryReserve(count);
+}
+
+Result<void> GraphWireLayer::AppendWire(const nodegraph::GraphEdge& edge) noexcept {
+    GraphWireEntry entry(allocator_);
+    entry.edge = edge;
+    if (auto pushed = wires_.TryPushBack(Move(entry)); !pushed) {
+        return pushed;
+    }
+
+    InvalidatePaint();
+    return Result<void>::Success();
+}
+
+void GraphWireLayer::RemoveWire(const nodegraph::GraphEdge& edge) noexcept {
+    for (usize index = 0; index < wires_.Size(); ++index) {
+        if (SameGraphEdgeEnds(wires_[index].edge, edge)) {
+            (void)wires_.TryRemoveAt(index);
+            InvalidatePaint();
+            return;
+        }
+    }
+}
+
+GraphWireEntry* GraphWireLayer::FindWire(const nodegraph::GraphEdge& edge) noexcept {
+    for (GraphWireEntry& wire : wires_) {
+        if (SameGraphEdgeEnds(wire.edge, edge)) {
+            return &wire;
+        }
+    }
+
+    return nullptr;
+}
+
+const GraphWireEntry* GraphWireLayer::FindWire(const nodegraph::GraphEdge& edge) const noexcept {
+    for (const GraphWireEntry& wire : wires_) {
+        if (SameGraphEdgeEnds(wire.edge, edge)) {
+            return &wire;
+        }
+    }
+
+    return nullptr;
+}
+
+void GraphWireLayer::SetEmphasis(const GraphWireEmphasis& emphasis, float darkFraction) noexcept {
+    const bool changed = !SameEmphasis(emphasis, emphasis_);
+    if (!changed && darkFraction == darkFraction_) {
+        return;
+    }
+
+    emphasis_ = emphasis;
+    darkFraction_ = darkFraction;
+    if (changed) {
+        // 대상이 바뀌면 그 프레임 시각부터 다시 잰다(UE도 hover가 바뀐 시각부터 지연을 센다).
+        // 연결선 hover는 지연 없이 바로 fade를 시작한다(UE SGraphPanel::OnSplineHoverStateChanged가
+        // 시작 시각을 지연만큼 당긴다).
+        hoverStart_ = FindFrameTime().current;
+        if (emphasis_.wire) {
+            hoverStart_ -= GraphWireHoverFadeDelay;
+        }
+
+        fadeTimer_.Reset();
+        if (!emphasis_.Empty()) {
+            StartFade();
+        }
+    }
+
+    InvalidatePaint();
+}
+
+void GraphWireLayer::StartFade() noexcept {
+    // 트리 밖(헤드리스)이면 타이머 주인이 될 수 없다 — 다음 그리기가 그 시각의 비율을 쓴다.
+    ui::Application* app = ui::Application::Find(*this);
+    const SharedPtr<ui::Element> self =
+        Parent() != nullptr ? Parent()->FindChild(this) : SharedPtr<ui::Element>();
+    if (app == nullptr || self.Get() == nullptr) {
+        return;
+    }
+
+    auto timer = app->StartFrameTimer(
+        self, Delegate<void(double)>::CreateLambda([this](double delta) noexcept {
+            (void)delta;
+            StepFade();
+        }));
+    if (!timer) {
+        Log::Warning(LogGraphView,
+                     "A graph wire layer could not start its hover fade timer ({Error}); the "
+                     "emphasis updates on the next repaint",
+                     ErrorCodeName(timer.Error()));
+        return;
+    }
+
+    fadeTimer_ = timer.Value();
+}
+
+void GraphWireLayer::StepFade() noexcept {
+    InvalidatePaint();
+    if (FindFrameTime().current - hoverStart_ >= WireFadeEndSeconds) {
+        // 콜백 안에서 자기 타이머를 놓는다 — Application은 약한 참조로 든다.
+        fadeTimer_.Reset();
+    }
+}
+
+bool GraphWireLayer::Emphasized(const GraphWireEntry& wire) const noexcept {
+    if (emphasis_.wire) {
+        return SameGraphEdgeEnds(*emphasis_.wire, wire.edge);
+    }
+
+    if (!emphasis_.pin) {
+        return false;
+    }
+
+    // hover 핀과 그에 연결된 핀들이 집합이다 — 양 끝이 모두 집합인 선은 hover 핀에 닿은 선이다.
+    const GraphPinRef& pin = *emphasis_.pin;
+    if (pin.direction == nodegraph::PinDirection::Output) {
+        return wire.edge.fromNode == pin.node && wire.edge.fromPin == pin.pin;
+    }
+
+    return wire.edge.toNode == pin.node && wire.edge.toPin == pin.pin;
+}
+
+Vec2 GraphWireLayer::ComputeDesiredSize(float) const noexcept {
+    return {};
+}
+
+Result<void> GraphWireLayer::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    return Result<void>::Success();
+}
+
+Result<void> GraphWireLayer::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
+    const ui::Geometry& geometry = GetGeometry();
+    const bool emphasis = !emphasis_.Empty();
+    const float fraction =
+        emphasis ? ComputeWireHoverFraction(list.GetFrameTime().current - hoverStart_) : 0.0f;
+    for (GraphWireEntry& wire : wires_) {
+        if (!wire.placed || !wire.visible) {
+            continue;
+        }
+
+        wire.paintedOnce = true;
+        wire.painted = emphasis
+                           ? ApplyWireEmphasis(wire.look, Emphasized(wire), darkFraction_, fraction)
+                           : wire.look;
+        if (auto painted = painter_.Paint(list, geometry, wire.segments, wire.start, wire.end,
+                                          nodegraph::PinDirection::Output,
+                                          nodegraph::PinDirection::Input, wire.painted, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::editor

@@ -6,10 +6,12 @@
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphMutatorModel.h>
+#include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 
 // 그래프 캔버스 시험 대역이다(Docs/Design/NodeGraph 11.4절 NG5a·NG5b): 시험 도메인 표본 문서를
-// GraphMutatorModel로 열고 창 없는 Application의 루트 캔버스로 그린다(800 × 600, 글꼴 대역).
+// GraphMutatorModel로 열고 창 없는 Application의 루트 캔버스로 그린다(800 × 600, 글꼴 대역, 0초에서
+// 시작하는 수동 시계 — 연결선 hover fade).
 namespace rocks::editor::test {
 
 inline constexpr Vec2 CanvasViewport{800, 600};
@@ -54,6 +56,7 @@ struct CanvasBench {
                 ++menus;
                 menuPoint = graphPoint;
             }));
+        app.SetClock(clock.Function());
         app.SetRoot(canvas);
         return Paint();
     }
@@ -112,6 +115,8 @@ struct CanvasBench {
     nodegraph_test::TestEnv env;
     nodegraph_test::Sample sample;
     nodegraph_test::SeededGraphIdSource ids;
+    // app보다 먼저 만들어 늦게 부서진다(app이 시계 delegate를 쥔다).
+    ui::ManualClock clock;
     SharedPtr<GraphMutatorModel> model;
     SharedPtr<GraphCanvas> canvas;
     ui::Application app;

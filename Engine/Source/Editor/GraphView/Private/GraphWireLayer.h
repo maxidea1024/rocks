@@ -1,0 +1,121 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
+#include <GraphView/GraphHit.h>
+#include <GraphView/GraphWireLook.h>
+#include <GraphView/WirePainter.h>
+#include <UiCore/Element.h>
+
+namespace rocks::ui {
+
+class UiTimer;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+// 연결선 표의 한 줄이다(캔버스가 동기화·배치에서 채운다).
+struct GraphWireEntry {
+    explicit GraphWireEntry(Allocator& allocator) noexcept : segments(allocator) {
+    }
+
+    nodegraph::GraphEdge edge;
+    // 강조 전 모양이다(끝 노드를 다시 채우면 다시 정한다).
+    GraphWireLook look;
+    // 두 끝점(패널 좌표)이다. placed는 두 끝 핀을 모두 찾았는지, visible은 곡선 상자가 패널과
+    // 겹치는지다.
+    Vec2 start{};
+    Vec2 end{};
+    bool placed = false;
+    bool visible = false;
+    // 끝점을 못 찾은 경고를 이미 남겼는지다(배치마다 되풀이하지 않는다).
+    bool loggedMissing = false;
+    // 마지막 그리기의 모양(강조 적용 뒤 — 진단·시험)과 선분 캐시다. paintedOnce는 한 번이라도
+    // 그렸는지다(그리기 전 painted는 의미가 없다).
+    GraphWireLook painted;
+    bool paintedOnce = false;
+    GraphWireSegments segments;
+};
+
+// hover 강조 대상이다(UE ApplyHoverDeemphasis의 hover 집합 — 11.4절 GD-V15). 핀은 연결이 있을
+// 때만 넣는다. 둘 다 없으면 강조하지 않는다.
+struct GraphWireEmphasis {
+    Optional<GraphPinRef> pin;
+    Optional<nodegraph::GraphEdge> wire;
+
+    bool Empty() const noexcept {
+        return !pin && !wire;
+    }
+};
+
+// 캔버스의 연결선 층이다(Docs/Design/NodeGraph 11.4절 NG5b2 GD-V17 — 노드 층 아래). 연결선 표를
+// 쥐고 화면 안 선만 WirePainter로 그린다(패널 좌표 — 확대 변환 없음, GD-V6). 적중은 캔버스가 한다
+// (HitTestGraph — 이 층은 포인터를 받지 않는다). hover 강조 대상이 바뀌면 그 프레임 시각부터 fade를
+// 다시 재고, fade가 끝날 때까지 프레임 타이머로 매 프레임 다시 그린다.
+//
+// 수명: 캔버스가 만들고 쥔다. 소유 스레드 전용이다.
+class GraphWireLayer final : public ui::Element {
+    ROCKS_UI_ELEMENT(GraphWireLayer, Element)
+
+public:
+    explicit GraphWireLayer(Allocator& allocator) noexcept;
+    ~GraphWireLayer() noexcept override;
+
+    void ClearWires() noexcept;
+    // 선 하나를 표 끝에 더한다(이미 있으면 그대로 — O(E) 찾기). 오류: 할당 실패.
+    Result<void> AddWire(const nodegraph::GraphEdge& edge) noexcept;
+    // 전체 재구성용이다. 중복을 찾지 않고 끝에 더한다 — 그래프 간선은 검증이 겹치지 않게 지킨다
+    // (GI5). 오류: 할당 실패.
+    Result<void> ReserveWires(usize count) noexcept;
+    Result<void> AppendWire(const nodegraph::GraphEdge& edge) noexcept;
+    void RemoveWire(const nodegraph::GraphEdge& edge) noexcept;
+    GraphWireEntry* FindWire(const nodegraph::GraphEdge& edge) noexcept;
+    const GraphWireEntry* FindWire(const nodegraph::GraphEdge& edge) const noexcept;
+
+    usize WireCount() const noexcept {
+        return wires_.Size();
+    }
+
+    GraphWireEntry& WireAt(usize index) noexcept {
+        return wires_[index];
+    }
+
+    const GraphWireEntry& WireAt(usize index) const noexcept {
+        return wires_[index];
+    }
+
+    // hover 강조 대상과 약화 섞기 비율(도메인 HoverDeemphasisDarkFraction)을 바꾼다.
+    void SetEmphasis(const GraphWireEmphasis& emphasis, float darkFraction) noexcept;
+
+    const GraphWireEmphasis& Emphasis() const noexcept {
+        return emphasis_;
+    }
+
+    // 선분을 다시 나눈 횟수다(WirePainter::BuildCount).
+    uint64 SegmentBuildCount() const noexcept {
+        return painter_.BuildCount();
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
+
+private:
+    bool Emphasized(const GraphWireEntry& wire) const noexcept;
+    void StartFade() noexcept;
+    void StepFade() noexcept;
+
+    // 그리기가 모양·선분 캐시를 고친다(const OnPaint).
+    mutable Array<GraphWireEntry> wires_;
+    mutable WirePainter painter_;
+    Allocator& allocator_;
+    GraphWireEmphasis emphasis_;
+    float darkFraction_ = 0.0f;
+    // 강조 대상이 바뀐 프레임 시각(초)이다.
+    double hoverStart_ = 0.0;
+    SharedPtr<ui::UiTimer> fadeTimer_;
+};
+
+} // namespace rocks::editor

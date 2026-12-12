@@ -92,6 +92,18 @@ Result<void> SortLoose(NamePool& names, Array<LoosePin>& pins) noexcept {
     return Result<void>::Success();
 }
 
+// key가 통과 쌍의 inputSide 쪽에 있는지다.
+bool InPassThrough(Span<const nodegraph::PassThroughPair> pairs, Name key,
+                   bool inputSide) noexcept {
+    for (const nodegraph::PassThroughPair& pair : pairs) {
+        if ((inputSide ? pair.input : pair.output) == key) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // current에 key인 direction 방향 핀이 있는지다(같은 키가 반대 방향에 있어도 고아다).
 bool Described(const nodegraph::PinList* current, Name key,
                nodegraph::PinDirection direction) noexcept {
@@ -237,6 +249,7 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             row.type = pin.type;
             row.color = input.visuals.PinColor(domain, pin.kind, pin.type);
             row.connected = connected;
+            row.passThrough = InPassThrough(registered->descriptor.passThrough, pin.key, inputSide);
             if (!pin.displayName.IsEmpty()) {
                 row.name = Text::FromValue(pin.displayName);
             } else if (pin.kind != nodegraph::PinKind::Flow) {

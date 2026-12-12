@@ -21,6 +21,9 @@ struct GraphNodePinContent {
     bool connected = false;
     // 서술에 없는 핀(retainedPins·간선 끝)이다(빨강).
     bool orphan = false;
+    // 종류의 통과 쌍(NodeTypeDescriptor::passThrough)에 든 핀이다. 비활성 노드에서도 이 핀에 닿은
+    // 연결선은 흐리게 하지 않는다(UE BlueprintConnectionDrawingPolicy — 11.4절 NG5b2).
+    bool passThrough = false;
 };
 
 // 노드 핀 목록 문제다.

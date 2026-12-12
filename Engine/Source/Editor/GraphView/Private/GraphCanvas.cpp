@@ -1,4 +1,5 @@
 #include "GraphNodeLayer.h"
+#include "GraphWireLayer.h"
 #include "GraphViewLog.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -7,6 +8,7 @@
 #include <GraphView/GraphFit.h>
 #include <GraphView/GraphNodeContentBuilder.h>
 #include <GraphView/GraphNodeElement.h>
+#include <GraphView/GraphWireCurve.h>
 #include <NodeGraph/GraphNameOrder.h>
 #include <UiCore/InputMetrics.h>
 #include <UiCore/LineStyle.h>
@@ -201,6 +203,21 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
       diagnostics_(allocator), nodes_(allocator), dirtyNodes_(allocator), edgeOps_(allocator),
       loggedPinFailures_(allocator), states_(allocator), gridLines_(allocator) {
     SetClipToBounds(true);
+    // 연결선 층이 노드 층보다 먼저(아래)다(GD-V17).
+    auto wires = SharedPtr<GraphWireLayer>::TryMake(allocator, allocator);
+    if (!wires) {
+        Log::Error(LogGraphView, "A graph canvas could not create its wire layer ({Error})",
+                   ErrorCodeName(wires.Error()));
+        return;
+    }
+
+    if (auto added = TryAddChild(wires.Value()); !added) {
+        Log::Error(LogGraphView, "A graph canvas could not attach its wire layer ({Error})",
+                   ErrorCodeName(added.Error()));
+        return;
+    }
+
+    wireLayer_ = wires.Value();
     auto layer = SharedPtr<GraphNodeLayer>::TryMake(allocator, allocator);
     if (!layer) {
         Log::Error(LogGraphView, "A graph canvas could not create its node layer ({Error})",
@@ -402,7 +419,18 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     nodeLayer_->SetView(view_);
-    return nodeLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {}));
+    if (auto arranged = nodeLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {}));
+        !arranged) {
+        return arranged;
+    }
+
+    // 연결선은 노드를 놓은 뒤의 핀 자리로 잇는다(GD-V10).
+    if (wireLayer_.Get() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    PlaceWires(geometry.size);
+    return wireLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {}));
 }
 
 Result<void> GraphCanvas::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
@@ -471,18 +499,17 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
         return {.handled = true, .capture = true, .lockCursor = true};
     case ui::PointerEventType::Move: {
         if (!panning_) {
-            // capture 없는 이동은 hover 핀을 기억한다(강조 — NG5b2).
+            // capture 없는 이동은 hover 핀·연결선을 기억한다(강조 — NG5b2).
             const GraphHit hit = HitTestGraph(*local);
-            Optional<GraphPinRef> hovered;
+            Optional<GraphPinRef> pin;
+            Optional<nodegraph::GraphEdge> wire;
             if (hit.kind == GraphHitKind::Pin) {
-                hovered = GraphPinRef{hit.node, hit.pin, hit.direction};
+                pin = GraphPinRef{hit.node, hit.pin, hit.direction};
+            } else if (hit.kind == GraphHitKind::Wire) {
+                wire = hit.edge;
             }
 
-            if (!(hovered == hoveredPin_)) {
-                hoveredPin_ = hovered;
-                InvalidatePaint();
-            }
-
+            SetHover(pin, wire);
             break;
         }
 
@@ -534,11 +561,7 @@ void GraphCanvas::OnPointerCaptureLost(ui::PointerSource source, uint32 user,
 }
 
 void GraphCanvas::OnMouseLeave(uint32 user) noexcept {
-    if (hoveredPin_) {
-        hoveredPin_ = Optional<GraphPinRef>();
-        InvalidatePaint();
-    }
-
+    SetHover({}, {});
     Element::OnMouseLeave(user);
 }
 
@@ -819,27 +842,183 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
         return hit;
     }
 
+    // 노드 밖에서만 연결선을 본다(UE SGraphPanel — 노드 위 hover가 앞선다). 가장 가까운 선이다.
+    if (wireLayer_.Get() == nullptr) {
+        return hit;
+    }
+
+    float best = 0.0f;
+    for (usize index = 0; index < wireLayer_->WireCount(); ++index) {
+        const GraphWireEntry& wire = wireLayer_->WireAt(index);
+        if (!wire.placed || !wire.visible) {
+            continue;
+        }
+
+        const GraphWireHover hover =
+            TestWireHover(ComputeWireCurve(wire.start, wire.end), panelPoint, wire.look.thickness);
+        if (hover.hover && (hit.kind != GraphHitKind::Wire || hover.distanceSquared < best)) {
+            best = hover.distanceSquared;
+            hit.kind = GraphHitKind::Wire;
+            hit.edge = wire.edge;
+        }
+    }
+
     return hit;
 }
 
-Optional<Vec2> GraphCanvas::PinEndpoint(const GraphPinRef& pin) const noexcept {
+GraphCanvas::PinSlot GraphCanvas::FindPinSlot(const GraphPinRef& pin) const noexcept {
     const NodeEntry* entry = nodes_.Find(pin.node);
     if (entry == nullptr || entry->element.Get() == nullptr) {
         return {};
     }
 
-    const GraphNodeElement& node = *entry->element;
-    const GraphNodeLayout& layout = node.Layout();
+    const GraphNodeContent& content = entry->element->Content();
     const bool input = pin.direction == nodegraph::PinDirection::Input;
-    const Array<GraphNodePinContent>& pins = input ? node.Content().inputs : node.Content().outputs;
-    const Array<GraphPinRowLayout>& rows = input ? layout.inputs : layout.outputs;
-    for (usize index = 0; index < pins.Size() && index < rows.Size(); ++index) {
+    const Array<GraphNodePinContent>& pins = input ? content.inputs : content.outputs;
+    for (usize index = 0; index < pins.Size(); ++index) {
         if (pins[index].key == pin.pin) {
-            return view_.GraphToPanel(node.GraphPosition() + rows[index].endpoint);
+            return PinSlot{entry->element.Get(), index};
         }
     }
 
     return {};
+}
+
+Optional<Vec2> GraphCanvas::PinEndpoint(const GraphPinRef& pin) const noexcept {
+    const PinSlot slot = FindPinSlot(pin);
+    if (slot.node == nullptr) {
+        return {};
+    }
+
+    const GraphNodeLayout& layout = slot.node->Layout();
+    const Array<GraphPinRowLayout>& rows =
+        pin.direction == nodegraph::PinDirection::Input ? layout.inputs : layout.outputs;
+    if (slot.index >= rows.Size()) {
+        return {};
+    }
+
+    return view_.GraphToPanel(slot.node->GraphPosition() + rows[slot.index].endpoint);
+}
+
+usize GraphCanvas::WireCount() const noexcept {
+    return wireLayer_.Get() != nullptr ? wireLayer_->WireCount() : 0;
+}
+
+Optional<GraphWireLook>
+GraphCanvas::PaintedWireLook(const nodegraph::GraphEdge& edge) const noexcept {
+    const GraphWireEntry* wire =
+        wireLayer_.Get() != nullptr ? static_cast<const GraphWireLayer&>(*wireLayer_).FindWire(edge)
+                                    : nullptr;
+    if (wire == nullptr || !wire->paintedOnce) {
+        return {};
+    }
+
+    return wire->painted;
+}
+
+uint64 GraphCanvas::WireSegmentBuildCount() const noexcept {
+    return wireLayer_.Get() != nullptr ? wireLayer_->SegmentBuildCount() : 0;
+}
+
+void GraphCanvas::SetHover(const Optional<GraphPinRef>& pin,
+                           const Optional<nodegraph::GraphEdge>& wire) noexcept {
+    const bool sameWire = static_cast<bool>(wire) == static_cast<bool>(hoveredWire_) &&
+                          (!wire || SameGraphEdgeEnds(*wire, *hoveredWire_));
+    if (!(pin == hoveredPin_) || !sameWire) {
+        hoveredPin_ = pin;
+        hoveredWire_ = wire;
+        InvalidatePaint();
+    }
+
+    if (wireLayer_.Get() == nullptr) {
+        return;
+    }
+
+    GraphWireEmphasis emphasis;
+    if (hoveredPin_) {
+        const PinSlot slot = FindPinSlot(*hoveredPin_);
+        const bool input = hoveredPin_->direction == nodegraph::PinDirection::Input;
+        if (slot.node != nullptr &&
+            (input ? slot.node->Content().inputs : slot.node->Content().outputs)[slot.index]
+                .connected) {
+            emphasis.pin = hoveredPin_;
+        }
+    } else if (hoveredWire_) {
+        emphasis.wire = hoveredWire_;
+    }
+
+    wireLayer_->SetEmphasis(emphasis, Visuals().HoverDeemphasisDarkFraction(nodesDomain_));
+}
+
+void GraphCanvas::UpdateWireLooks() noexcept {
+    if (wireLayer_.Get() == nullptr) {
+        return;
+    }
+
+    const GraphVisualRegistry& visuals = Visuals();
+    for (usize index = 0; index < wireLayer_->WireCount(); ++index) {
+        GraphWireEntry& wire = wireLayer_->WireAt(index);
+        const PinSlot from = FindPinSlot(
+            GraphPinRef{wire.edge.fromNode, wire.edge.fromPin, nodegraph::PinDirection::Output});
+        const PinSlot to = FindPinSlot(
+            GraphPinRef{wire.edge.toNode, wire.edge.toPin, nodegraph::PinDirection::Input});
+        if (from.node == nullptr || to.node == nullptr) {
+            // 끝 핀이 없는 선은 그리지 않는다(배치가 경고를 남긴다).
+            wire.look = ComputeWireLook(visuals.DefaultPinColor(nodesDomain_),
+                                        nodegraph::PinKind::Data, false, false);
+            continue;
+        }
+
+        const GraphNodeContent& source = from.node->Content();
+        const GraphNodeContent& target = to.node->Content();
+        const GraphNodePinContent& output = source.outputs[from.index];
+        const GraphNodePinContent& input = target.inputs[to.index];
+        // 자리 노드·핀 목록 실패 노드의 핀은 타입을 모른다 — 도메인 기본 핀 색이다.
+        const LinearColor base = source.issue != GraphNodeIssue::None
+                                     ? visuals.DefaultPinColor(nodesDomain_)
+                                     : visuals.WireColor(nodesDomain_, output.kind, output.type);
+        // 비활성 노드에 닿은 선은 흐리지만 그 노드의 통과 핀에 닿은 선은 그대로다(UE
+        // BlueprintConnectionDrawingPolicy).
+        const bool disabledEnd =
+            (source.disabled && !output.passThrough) || (target.disabled && !input.passThrough);
+        wire.look = ComputeWireLook(base, output.kind, output.orphan || input.orphan, disabledEnd);
+    }
+
+    wireLayer_->InvalidatePaint();
+}
+
+void GraphCanvas::PlaceWires(Vec2 size) noexcept {
+    for (usize index = 0; index < wireLayer_->WireCount(); ++index) {
+        GraphWireEntry& wire = wireLayer_->WireAt(index);
+        const Optional<Vec2> start = PinEndpoint(
+            GraphPinRef{wire.edge.fromNode, wire.edge.fromPin, nodegraph::PinDirection::Output});
+        const Optional<Vec2> end = PinEndpoint(
+            GraphPinRef{wire.edge.toNode, wire.edge.toPin, nodegraph::PinDirection::Input});
+        wire.placed = start && end;
+        if (!wire.placed) {
+            wire.visible = false;
+            if (!wire.loggedMissing) {
+                wire.loggedMissing = true;
+                Log::Warning(LogGraphView,
+                             "A graph wire from node {From} to node {To} has no pin endpoint; it "
+                             "is not drawn",
+                             wire.edge.fromNode, wire.edge.toNode);
+            }
+
+            continue;
+        }
+
+        wire.loggedMissing = false;
+        wire.start = *start;
+        wire.end = *end;
+        // 화면 밖 선은 곡선 상자(4/27 접선 기여)로 거른다. 강조 두께만큼 넓힌다.
+        const Box2<float> bounds = ComputeWireBounds(ComputeWireCurve(*start, *end));
+        const float margin = wire.look.thickness * GraphWireEmphasisThinScale;
+        wire.visible = bounds.max.x + margin >= 0.0f && bounds.min.x - margin <= size.x &&
+                       bounds.max.y + margin >= 0.0f && bounds.min.y - margin <= size.y;
+    }
+
+    wireLayer_->InvalidatePaint();
 }
 
 Optional<Box2<float>> GraphCanvas::NodeBounds(Guid node) const noexcept {
@@ -940,11 +1119,13 @@ void GraphCanvas::ClearNodes() noexcept {
         nodeLayer_->ClearNodes();
     }
 
+    if (wireLayer_.Get() != nullptr) {
+        wireLayer_->ClearWires();
+    }
+
     nodes_.Clear();
     nodesGraph_ = Guid{};
-    if (hoveredPin_) {
-        hoveredPin_ = Optional<GraphPinRef>();
-    }
+    SetHover({}, {});
 }
 
 usize GraphCanvas::LayerIndexFor(const nodegraph::Graph& graph, Guid node) const noexcept {
@@ -1026,6 +1207,7 @@ Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
     ClearNodes();
     ++nodeRebuildCount_;
     nodesGraph_ = graph.id;
+    nodesDomain_ = read.Document().domain;
     const nodegraph::GraphLayout* layout = FindGraphLayout(read.Layout(), graph.id);
     const GraphNodeIndex index(allocator_, graph, layout, graph.nodes.Size());
     if (auto reserved = nodes_.Reserve(graph.nodes.Size()); !reserved) {
@@ -1045,8 +1227,20 @@ Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
         }
     }
 
-    // 인접 표다(간선 한 번 훑기 — O(N + E)).
+    if (wireLayer_.Get() != nullptr) {
+        if (auto reserved = wireLayer_->ReserveWires(graph.edges.Size()); !reserved) {
+            return reserved;
+        }
+    }
+
+    // 인접 표와 연결선 표다(간선 한 번 훑기 — O(N + E)).
     for (const nodegraph::GraphEdge& edge : graph.edges) {
+        if (wireLayer_.Get() != nullptr) {
+            if (auto added = wireLayer_->AppendWire(edge); !added) {
+                return added;
+            }
+        }
+
         if (NodeEntry* to = nodes_.Find(edge.toNode)) {
             if (auto pushed = to->edgesIn.TryPushBack(edge); !pushed) {
                 return pushed;
@@ -1077,6 +1271,7 @@ Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
         }
     }
 
+    UpdateWireLooks();
     return Result<void>::Success();
 }
 
@@ -1084,6 +1279,9 @@ Result<void> GraphCanvas::ApplyDirtyNodes(const GraphViewRead& read,
                                           const nodegraph::Graph& graph) noexcept {
     const nodegraph::GraphLayout* layout = FindGraphLayout(read.Layout(), graph.id);
     const GraphNodeIndex index(allocator_, graph, layout, dirtyNodes_.Count());
+    nodesDomain_ = read.Document().domain;
+    // 간선이 바뀌었거나 노드를 다시 채우면 연결선 모양을 다시 정한다(위치만 바뀌면 그대로).
+    bool looksDirty = !edgeOps_.IsEmpty();
 
     // 1. 지운 노드를 먼저 모두 뺀다(더한 노드의 층 자리를 셀 때 남은 노드가 그래프와 맞게).
     dirtyNodes_.ForEach([&](const Guid& id, uint8& flags) noexcept {
@@ -1097,9 +1295,6 @@ Result<void> GraphCanvas::ApplyDirtyNodes(const GraphViewRead& read,
             }
 
             (void)nodes_.Erase(id);
-            if (hoveredPin_ && hoveredPin_->node == id) {
-                hoveredPin_ = Optional<GraphPinRef>();
-            }
         }
 
         flags = 0;
@@ -1164,6 +1359,7 @@ Result<void> GraphCanvas::ApplyDirtyNodes(const GraphViewRead& read,
         }
 
         if (fill) {
+            looksDirty = true;
             failed = FillNode(view, graph, *node, nodeLayout, *entry);
         } else if (nodeLayout != nullptr) {
             entry->element->SetGraphPosition(nodeLayout->position);
@@ -1174,30 +1370,28 @@ Result<void> GraphCanvas::ApplyDirtyNodes(const GraphViewRead& read,
         return failed;
     }
 
-    ValidateHoveredPin();
+    if (looksDirty) {
+        UpdateWireLooks();
+    }
+
+    ValidateHover();
     return Result<void>::Success();
 }
 
 Result<void> GraphCanvas::ApplyEdgeOps() noexcept {
-    auto same = [](const nodegraph::GraphEdge& left, const nodegraph::GraphEdge& right) noexcept {
-        return left.fromNode == right.fromNode && left.fromPin == right.fromPin &&
-               left.toNode == right.toNode && left.toPin == right.toPin;
-    };
-
-    auto erase = [&](Array<nodegraph::GraphEdge>& edges,
-                     const nodegraph::GraphEdge& edge) noexcept {
+    auto erase = [](Array<nodegraph::GraphEdge>& edges, const nodegraph::GraphEdge& edge) noexcept {
         for (usize index = 0; index < edges.Size(); ++index) {
-            if (same(edges[index], edge)) {
+            if (SameGraphEdgeEnds(edges[index], edge)) {
                 (void)edges.TryRemoveAt(index);
                 return;
             }
         }
     };
 
-    auto insert = [&](Array<nodegraph::GraphEdge>& edges,
-                      const nodegraph::GraphEdge& edge) noexcept -> Result<void> {
+    auto insert = [](Array<nodegraph::GraphEdge>& edges,
+                     const nodegraph::GraphEdge& edge) noexcept -> Result<void> {
         for (const nodegraph::GraphEdge& existing : edges) {
-            if (same(existing, edge)) {
+            if (SameGraphEdgeEnds(existing, edge)) {
                 return Result<void>::Success();
             }
         }
@@ -1209,6 +1403,10 @@ Result<void> GraphCanvas::ApplyEdgeOps() noexcept {
         NodeEntry* to = nodes_.Find(op.edge.toNode);
         NodeEntry* from = nodes_.Find(op.edge.fromNode);
         if (!op.added) {
+            if (wireLayer_.Get() != nullptr) {
+                wireLayer_->RemoveWire(op.edge);
+            }
+
             if (to != nullptr) {
                 erase(to->edgesIn, op.edge);
             }
@@ -1218,6 +1416,12 @@ Result<void> GraphCanvas::ApplyEdgeOps() noexcept {
             }
 
             continue;
+        }
+
+        if (wireLayer_.Get() != nullptr) {
+            if (auto added = wireLayer_->AddWire(op.edge); !added) {
+                return added;
+            }
         }
 
         if (to != nullptr) {
@@ -1236,24 +1440,20 @@ Result<void> GraphCanvas::ApplyEdgeOps() noexcept {
     return Result<void>::Success();
 }
 
-void GraphCanvas::ValidateHoveredPin() noexcept {
-    if (!hoveredPin_) {
-        return;
+void GraphCanvas::ValidateHover() noexcept {
+    Optional<GraphPinRef> pin = hoveredPin_;
+    if (pin && FindPinSlot(*pin).node == nullptr) {
+        pin.Reset();
     }
 
-    const NodeEntry* entry = nodes_.Find(hoveredPin_->node);
-    if (entry != nullptr && entry->element.Get() != nullptr) {
-        const GraphNodeContent& content = entry->element->Content();
-        const bool input = hoveredPin_->direction == nodegraph::PinDirection::Input;
-        for (const GraphNodePinContent& pin : input ? content.inputs : content.outputs) {
-            if (pin.key == hoveredPin_->pin) {
-                return;
-            }
-        }
+    Optional<nodegraph::GraphEdge> wire = hoveredWire_;
+    if (wire && (wireLayer_.Get() == nullptr ||
+                 static_cast<const GraphWireLayer&>(*wireLayer_).FindWire(*wire) == nullptr)) {
+        wire.Reset();
     }
 
-    hoveredPin_ = Optional<GraphPinRef>();
-    InvalidatePaint();
+    // 남은 핀의 연결 여부가 바뀌었을 수 있어 강조 대상도 다시 정한다.
+    SetHover(pin, wire);
 }
 
 Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,

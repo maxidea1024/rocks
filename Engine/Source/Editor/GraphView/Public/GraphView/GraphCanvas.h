@@ -15,6 +15,7 @@
 #include <GraphView/GraphViewStates.h>
 #include <GraphView/GraphViewTransform.h>
 #include <GraphView/GraphVisualRegistry.h>
+#include <GraphView/GraphWireLook.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <UiCore/Element.h>
 
@@ -28,6 +29,7 @@ namespace rocks::editor {
 
 class GraphNodeElement;
 class GraphNodeLayer;
+class GraphWireLayer;
 
 // 그래프 캔버스다(Docs/Design/NodeGraph 11.4절 NG5a — UE SNodePanel·SGraphPanel의 배경·이동·확대).
 // 모델(GraphViewModel)의 그래프 하나를 보인다: 배경 채움과 격자(패널 좌표 — GD-V5·GD-V6), 오른쪽
@@ -42,7 +44,11 @@ class GraphNodeLayer;
 // 노드(NG5b): 지금 그래프의 노드마다 GraphNodeElement를 노드 층에 둔다(GD-V17). 통지 콜백은 바뀐
 // 노드만 모으고 다음 배치에서 읽기 한 번으로 그 노드만 다시 채운다(GD15 — 처음·그래프 전환·Reload·
 // 등록표 변경·Set* 호출은 전부 다시 만든다). 적중은 위에 그린 노드부터 핀 위젯 상자(MediumDetail
-// 이상) → 노드 상자 → 없음이다(HitTestGraph).
+// 이상) → 노드 상자 → 연결선(노드 밖에서만) → 없음이다(HitTestGraph).
+//
+// 연결선(NG5b2): 지금 그래프의 간선마다 연결선 표 한 줄을 노드 층 아래 연결선 층에 둔다(GD-V17).
+// 끝점은 배치에서 노드 측정 상자로 정하고(패널 좌표 — GD-V6), 모양(색·두께)은 끝 노드를 채울 때
+// 정한다. hover 핀(연결 있음)이나 hover 연결선이 있으면 닿은 선을 강조하고 나머지를 흐린다(GD-V15).
 //
 // 수명: 모델 구독을 쥐고, 소멸·SetModel에서 뗀다. 소유 스레드 전용이다.
 //
@@ -144,6 +150,19 @@ public:
         return hoveredPin_;
     }
 
+    // hover 연결선이다(노드 밖 연결선 위 — NG5b2).
+    const Optional<nodegraph::GraphEdge>& HoveredWire() const noexcept {
+        return hoveredWire_;
+    }
+
+    // 연결선 표 줄 수다(진단 — 지금 그래프 간선 수).
+    usize WireCount() const noexcept;
+    // edge 연결선의 마지막 그리기 모양(강조 적용 뒤)이다. 표에 없으면 비었다(화면 밖이면 마지막으로
+    // 그린 모양).
+    Optional<GraphWireLook> PaintedWireLook(const nodegraph::GraphEdge& edge) const noexcept;
+    // 연결선 선분을 다시 나눈 횟수다(진단 — pan은 늘리지 않고 끝 노드 이동은 닿은 선만큼 늘린다).
+    uint64 WireSegmentBuildCount() const noexcept;
+
     // 노드 Element 수와 찾기다(시험·진단).
     usize NodeElementCount() const noexcept;
     const GraphNodeElement* FindNodeElement(Guid node) const noexcept;
@@ -193,6 +212,12 @@ private:
         nodegraph::GraphEdge edge;
     };
 
+    // 핀 하나의 노드 Element와 그 방향 핀 줄 번호다(node가 nullptr이면 없음).
+    struct PinSlot {
+        const GraphNodeElement* node = nullptr;
+        usize index = 0;
+    };
+
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
     void OnModelClosed() noexcept override;
 
@@ -226,7 +251,16 @@ private:
                           const nodegraph::GraphNode& node, const nodegraph::NodeLayout* layout,
                           NodeEntry& entry) noexcept;
     // hover 핀이 다시 채운 노드에 아직 보이는지 본다(사라졌으면 지운다).
-    void ValidateHoveredPin() noexcept;
+    // hover 핀·연결선이 사라졌으면 지우고 강조 대상을 다시 정한다.
+    void ValidateHover() noexcept;
+    // hover 핀·연결선을 바꾸고 연결선 층 강조 대상을 정한다(핀은 연결이 있을 때만 — GD-V15).
+    void SetHover(const Optional<GraphPinRef>& pin,
+                  const Optional<nodegraph::GraphEdge>& wire) noexcept;
+    PinSlot FindPinSlot(const GraphPinRef& pin) const noexcept;
+    // 연결선 모양(색·두께)을 끝 노드 내용으로 다시 정한다(O(E)).
+    void UpdateWireLooks() noexcept;
+    // 연결선 끝점과 화면 안 여부를 정한다(노드 층 배치 뒤).
+    void PlaceWires(Vec2 size) noexcept;
     void ClearNodes() noexcept;
     const GraphVisualRegistry& Visuals() const noexcept;
     // 노드가 지금 그래프의 몇 번째인지 맞춰 노드 층 자리를 정한다.
@@ -234,6 +268,7 @@ private:
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
+    SharedPtr<GraphWireLayer> wireLayer_;
     SharedPtr<GraphNodeLayer> nodeLayer_;
     SharedPtr<const GraphVisualRegistry> visuals_;
     // visuals_가 없을 때 쓰는 빈 등록표다(공통 기본색).
@@ -252,6 +287,9 @@ private:
     Guid nodesGraph_;
     uint64 nodeRebuildCount_ = 0;
     Optional<GraphPinRef> hoveredPin_;
+    Optional<nodegraph::GraphEdge> hoveredWire_;
+    // 노드를 채운 문서의 도메인이다(연결선 색·약화 비율 조회).
+    Name nodesDomain_;
     SharedPtr<GraphViewModel> model_;
     Guid graph_;
     GraphViewTransform view_;
