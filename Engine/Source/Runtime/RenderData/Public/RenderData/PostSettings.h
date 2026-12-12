@@ -206,6 +206,18 @@ struct PostSettings {
     // render.ambient_occlusion.levels를 준다)다.
     AmbientOcclusionMethod ambientOcclusionMethod = AmbientOcclusionMethod::Ssao;
     int32 ambientOcclusionLevels = AutomaticAmbientOcclusionLevels;
+
+    // screen-space 반사 기본값이다(UE FPostProcessSettings — Scene.cpp:663–665).
+    static constexpr float DefaultScreenSpaceReflectionIntensity = 100.0f;
+    static constexpr float DefaultScreenSpaceReflectionQuality = 50.0f;
+    static constexpr float DefaultScreenSpaceReflectionMaxRoughness = 0.6f;
+    // 세기(%, UE ScreenSpaceReflectionIntensity [0, 100] — 1 미만이면 SSR이 없다), 품질(UE
+    // ScreenSpaceReflectionQuality [0, 100] — r.SSR.Quality와 함께 등급을 정한다), 반사하는 최대
+    // roughness(UE ScreenSpaceReflectionMaxRoughness [0.01, 1] — 그 절반부터 옅어진다)다(Renderer
+    // 34.2절 RS10b).
+    float screenSpaceReflectionIntensity = DefaultScreenSpaceReflectionIntensity;
+    float screenSpaceReflectionQuality = DefaultScreenSpaceReflectionQuality;
+    float screenSpaceReflectionMaxRoughness = DefaultScreenSpaceReflectionMaxRoughness;
 };
 
 } // namespace rocks::render

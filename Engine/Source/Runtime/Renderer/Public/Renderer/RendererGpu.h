@@ -20,6 +20,7 @@
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
+#include <Renderer/ScreenSpaceReflectionsGpu.h>
 #include <Renderer/LightProfileAtlasGpu.h>
 #include <Renderer/RectLightAtlasGpu.h>
 #include <Renderer/SingleLayerWaterGpu.h>
@@ -251,6 +252,10 @@ struct RendererSceneOutput {
     // 켜졌으면 RGBA8Unorm R 장면 extent, 꺼졌거나 Forward+ prepass 끔·capture face view면 1×1 흰
     // 텍스처)와 단계 결과(시험·진단 — setup·step [0] ½, [1] ¼, 없는 level은 null)다.
     GraphTexture screenAmbientOcclusion{};
+    // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
+    // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
+    GraphTexture screenSpaceReflections{};
+    GraphTexture screenSpaceReflectionTraced{};
     GraphTexture ambientOcclusionSetup[2] = {};
     GraphTexture ambientOcclusionStep[2] = {};
     // GTAO Combined·공간 필터·시간 필터 출력(30.4절 RS7c3 — 시험·진단, GTAO가 아니면 null)이다.
@@ -342,6 +347,9 @@ struct RendererGpuDesc {
     // DeferredLightingPixel 퍼뮤테이션 IRIS_NORMAL을 이 값으로 고르고, 다른 값으로 컴파일된 Eye
     // 머티리얼은 그리지 않는다(IrisNormalMismatch).
     bool irisNormal = false;
+    // screen-space 반사 품질 상한이다(34.2절 RS10b — UE r.SSR.Quality 기본 3, 0이면 끔). view
+    // 후처리 품질과 함께 등급을 정한다(SelectScreenSpaceReflectionQuality).
+    uint32 screenSpaceReflectionQuality = DefaultScreenSpaceReflectionQuality;
     // 내장 자원 팩이다(RenderBase 11.4·11.5절 — 렌더러보다 오래 산다). 머티리얼 noise LUT 시스템
     // 텍스처(PerlinGradient2D·PerlinGradient3D)를 메시 pass에 묶는다(21.13절). 없거나 준비 전이면
     // InstallMaterialContext가 실패한다(머티리얼을 그리지 않는다 — 조용한 대체 없음).
@@ -490,6 +498,15 @@ public:
     // 프레임 이력, 30.4절 RS7c3b)이다. GTAO가 없던 view는 null이다. 시험·진단 readback용이다(출력
     // GraphTexture는 렌더러가 이미 export했다 — 다시 export하지 않는다).
     RenderHandle LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept;
+
+    // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절 RS10b)와
+    // 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단 readback용이다.
+    struct TemporalHistoryInfo {
+        RenderHandle handle;
+        IntVec2 size;
+        float preExposure = 1.0f;
+    };
+    TemporalHistoryInfo LatestTemporalHistory(RenderSceneId scene, ViewId view) const noexcept;
 
     // 마지막 AddScenePasses가 export한 view의 Burley 품질 history(RGBA16Float, 산란 extent — 다음
     // 프레임 재투영 입력, 32.9.5절 RS9b4b2)다. Burley 갈래를 타지 않은 view는 null이다. 시험·진단
@@ -1008,6 +1025,9 @@ private:
     DeferredLightingShaders deferredLighting_;
     // Deferred 반사 합성 pass(34.2절 RS10a — deferredLightingOpen_과 같이 열린다)다.
     DeferredLightingShaders reflectionEnvironment_;
+    // screen-space 반사 PS(34.2절 RS10b — Deferred와 같이 쿠킹된다)다.
+    ScreenSpaceReflectionShaders screenSpaceReflections_;
+    bool screenSpaceReflectionsOpen_ = false;
     bool deferredLightingOpen_ = false;
     // 물 반사 합성(32.13절 RS9d3c — Deferred와 같이 쿠킹된다)이다. 열리지 않았는데 물이 있는
     // Deferred view를 만나면 Error 한 번이다.

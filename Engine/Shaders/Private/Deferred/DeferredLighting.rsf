@@ -152,6 +152,14 @@ float4 DeferredLightingPixel(float4 svPosition : SV_Position) : SV_Target0 {
     return float4(LightingSplitSum(direct) * preExposure, scatter);
 }
 
+// SSR 텍스처 texel이다(SSR 없는 view는 1×1 0 — 크기 안으로 자른다).
+int2 DeferredSsrTexel(float4 svPosition) {
+    uint width = 0u;
+    uint height = 0u;
+    screenSpaceReflections.GetDimensions(width, height);
+    return min(int2(svPosition.xy), int2(width, height) - int2(1, 1));
+}
+
 // sky light·반사 capture 합성이다(34.2절 RS10a — UE ReflectionEnvironmentAndSky 가산 pass, 30.2절 RS7a2 식).
 // 조명 pass 뒤에 같은 장면 색에 가산하고 산란 알파도 확산 몫을 가산한다(두 pass 합이 전과 같다).
 float4 ReflectionEnvironmentPixel(float4 svPosition : SV_Position) : SV_Target0 {
@@ -164,7 +172,8 @@ float4 ReflectionEnvironmentPixel(float4 svPosition : SV_Position) : SV_Target0 
     const LightingSplit sky =
         DeferredSkyLighting(decoded.lit.shading, decoded.gbuffer.normal, decoded.cameraVector,
                             saturate(decoded.surface.roughness), decoded.gbuffer.ambientOcclusion, decoded.screenAo,
-                            decoded.position, svPosition, viewDepth);
+                            decoded.position, svPosition, viewDepth,
+                            screenSpaceReflections.Load(int3(DeferredSsrTexel(svPosition), 0)));
     const float scatter = decoded.scattering ? Luminance(sky.diffuse) * preExposure : 0.0;
     return float4(LightingSplitSum(sky) * preExposure, scatter);
 }

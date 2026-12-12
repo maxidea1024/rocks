@@ -484,6 +484,8 @@ struct alignas(16) DeferredLightingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
     // 화면 AO(R — Renderer 30.4절 RS7c1, 꺼지면 1×1 흰 텍스처)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
+    // screen-space 반사(34.2절 RS10b — 반사 합성 PS만 읽는다, 없으면 1×1 0)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> screenSpaceReflections;
     ForwardLightResources forwardLight;
 };
 
@@ -931,6 +933,38 @@ struct alignas(16) GtaoTemporalConstants {
     shader::ShaderFloat4 extents;
     // (표지 bit — 1 velocity 없음, blend weight float bit, 0, 0)이다.
     shader::ShaderUint4 control;
+};
+
+// screen-space 반사 상수다(Renderer 34.2절 RS10b — UE RenderScreenSpaceReflections, 128 byte 루트
+// 상수).
+ROCKS_SHADER_PARAMETERS(Name = "ScreenSpaceReflections", RootConstants)
+struct alignas(16) ScreenSpaceReflectionConstants {
+    // 현재 jitter 없는 clip → 이전 jitter 없는 clip(행 벡터 p·M — historyReset이면 항등)이다.
+    shader::ShaderFloat4x4 clipToPrevClip;
+    // 이전 화면 → 이전 UV(UE PrevScreenPositionScaleBias)다.
+    shader::ShaderFloat4 prevScaleBias;
+    // viewport UV → HZB UV 배율 x·y와 그 역 x·y(UE HZBUvFactorAndInvFactor)다.
+    shader::ShaderFloat4 hzbUvFactor;
+    // (세기, RoughnessMaskScale, 노출 보정, velocity 없음 1·있음 0)이다.
+    shader::ShaderFloat4 parameters;
+    // 장면 사각형(min x·y, 크기 x·y)이다.
+    shader::ShaderInt4 rect;
+};
+
+// screen-space 반사 PS의 자원이다(34.2절 RS10b). 모두 Load로 읽는다(UE point 샘플러를 texel
+// 계산으로 — HZB R32F는 GLES에서 필터 불가 형식).
+ROCKS_SHADER_PARAMETERS(Name = "ScreenSpaceReflectionResources")
+struct alignas(16) ScreenSpaceReflectionParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    // furthest HZB(mip 전체)·velocity(없으면 1×1 표지)·추적 색(이전 TAA history 또는 현재 장면
+    // 색)이다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> hzb;
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneVelocity;
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
 };
 
 // 화면 AO CS 둘의 자원이다(Renderer 30.4절 RS7c1 — CS마다 쓰는 멤버만 묶는다). 모두 Load로

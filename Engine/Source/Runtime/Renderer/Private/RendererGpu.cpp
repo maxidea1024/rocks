@@ -479,6 +479,21 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // screen-space 반사(34.2절 RS10b): Deferred와 같이 쿠킹된다(NotFound면 SSR 없이 그린다 —
+    // Deferred가 열렸는데 없으면 옛 쿠킹 Error).
+    ScreenSpaceReflectionShaders ssr;
+    bool ssrOpen = false;
+    if (auto opened = OpenScreenSpaceReflections(*allocator_, shaders, slots, ssr); opened) {
+        ssrOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    } else if (deferredOpen) {
+        Log::Error(LogRenderer,
+                   "Renderer has DeferredLightingPixel but no ScreenSpaceReflectionsPixel "
+                   "in the engine shader set (recook the engine shaders); Deferred views "
+                   "draw without screen space reflections");
+    }
+
     // 물 반사 합성(32.13절 RS9d3c): Deferred와 같이 쿠킹된다(NotFound면 물이 있는 Deferred view에서
     // 알린다).
     SingleLayerWaterCompositeShaders waterComposite;
@@ -661,6 +676,8 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     translucencyCompose_ = Move(translucencyCompose);
     deferredLighting_ = Move(deferred);
     reflectionEnvironment_ = Move(reflection);
+    screenSpaceReflections_ = Move(ssr);
+    screenSpaceReflectionsOpen_ = ssrOpen;
     deferredLightingOpen_ = deferredOpen;
     waterComposite_ = Move(waterComposite);
     waterCompositeOpen_ = waterCompositeOpen;
@@ -1341,6 +1358,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     instanceCulling_ = InstanceCullingPipelines{};
     deferredLighting_ = DeferredLightingShaders{};
     reflectionEnvironment_ = DeferredLightingShaders{};
+    screenSpaceReflections_ = ScreenSpaceReflectionShaders{};
+    screenSpaceReflectionsOpen_ = false;
     deferredLightingOpen_ = false;
     waterComposite_ = SingleLayerWaterCompositeShaders{};
     waterCompositeOpen_ = false;
@@ -1461,6 +1480,19 @@ RenderHandle RendererGpu::LatestGtaoHistory(RenderSceneId scene, ViewId view) co
     }
 
     return RenderHandle{};
+}
+
+RendererGpu::TemporalHistoryInfo RendererGpu::LatestTemporalHistory(RenderSceneId scene,
+                                                                    ViewId view) const noexcept {
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        for (const TemporalHistoryEntry& entry : buffers->latestTemporal) {
+            if (entry.view == view) {
+                return TemporalHistoryInfo{entry.handle, entry.size, entry.preExposure};
+            }
+        }
+    }
+
+    return TemporalHistoryInfo{};
 }
 
 RenderHandle RendererGpu::LatestSubsurfaceHistory(RenderSceneId scene, ViewId view) const noexcept {
@@ -3750,6 +3782,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // GBuffer D가 없는 Deferred view의 조명 pass 입력(1×1 0 — 32.3절 RS9a1, 처음 쓰는 view가
     // 만든다)이다.
     GraphTexture gbufferDEmpty{};
+    // SSR이 없는 Deferred view의 반사 합성 입력(1×1 0 — 34.2절 RS10b, 처음 쓰는 view가 만든다)이다.
+    GraphTexture ssrEmpty{};
     // scene 공급의 1×1 검정 색 복사 자리(28.7절 RS5f — 정점 Scene만 읽는 투명 pass와 굴절 누적
     // pass, 처음 쓰는 view가 만든다)다.
     GraphTexture sceneColorCopyBlack{};
@@ -3817,6 +3851,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             !bindings.Bind("SkyLight", sky.constants)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+
+        // 이 view의 이전 TAA history(34.2절 RS10b — SSR이 먼저 import하면 후처리 TAA가 같은 그래프
+        // 텍스처를 쓴다)다.
+        GraphTexture importedTemporalHistory{};
 
         // view 렌더 경로(25.4절 RS2b): Project 라이브러리가 그 경로를 쿠킹했고(Deferred는 엔진
         // 집합의 조명 pass도) 있어야 머티리얼 pass를 그린다. 아니면 그 view는 머티리얼 pass
@@ -5095,6 +5133,84 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return added;
             }
 
+            // screen-space 반사(34.2절 RS10b — UE RenderScreenSpaceReflections, 조명 뒤·반사 합성
+            // 앞): 추적 색은 이전 TAA history(historyReset·없음이면 현재 장면 색 — UE와 같다),
+            // HZB는 이번 프레임 furthest다.
+            lighting.screenSpaceReflections = GraphTexture{};
+            const ScreenSpaceReflectionQuality ssrQuality =
+                screenSpaceReflectionsOpen_ && !finalHzb.furthest.IsNull()
+                    ? SelectScreenSpaceReflectionQuality(view.view.post,
+                                                         desc_.screenSpaceReflectionQuality)
+                    : ScreenSpaceReflectionQuality::Off;
+            if (ssrQuality != ScreenSpaceReflectionQuality::Off) {
+                IntVec2 historySize = view.view.bufferSize;
+                IntVec2 historyRectMin = view.view.viewRectMin;
+                IntVec2 historyRectSize = view.view.renderSize;
+                float correction = 1.0f;
+                GraphTexture traced = output.sceneColor;
+                if (!view.historyReset) {
+                    for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
+                        if (!(entry.view == view.view.id)) {
+                            continue;
+                        }
+
+                        auto history = graph.ImportTexture(entry.handle, "PostTemporalHistory");
+                        if (!history) {
+                            return Result<void>::Failure(history.Error());
+                        }
+
+                        importedTemporalHistory = history.Value();
+                        traced = history.Value();
+                        historySize = entry.size;
+                        historyRectMin = IntVec2(0, 0);
+                        historyRectSize = entry.size;
+                        correction = entry.preExposure > 0.0f
+                                         ? view.view.preExposure / entry.preExposure
+                                         : 1.0f;
+                    }
+                }
+
+                ScreenSpaceReflectionInputs ssrInputs;
+                const bool velocityMissing = output.velocity.IsNull();
+                ssrInputs.setup = ComputeScreenSpaceReflectionSetup(
+                    ssrQuality, view.view.post, view.clipToPrevClip, view.view.viewRectMin,
+                    view.view.renderSize, HzbSizeFor(view.view.renderSize), historySize,
+                    historyRectMin, historyRectSize, correction, velocityMissing);
+                ssrInputs.depth = lighting.depth;
+                ssrInputs.gbufferA = lighting.gbufferA;
+                ssrInputs.gbufferB = lighting.gbufferB;
+                ssrInputs.gbufferC = lighting.gbufferC;
+                ssrInputs.gbufferD = lighting.gbufferD;
+                ssrInputs.hzb = finalHzb.furthest;
+                // velocity가 없으면 셰이더가 읽지 않는다(표지) — 같은 크기 자원 자리를 채운다.
+                ssrInputs.velocity = velocityMissing ? lighting.gbufferA : output.velocity;
+                ssrInputs.sceneColor = traced;
+                ssrInputs.bufferSize = view.view.bufferSize;
+                ssrInputs.bindings = &bindings;
+                auto traced2 = AddScreenSpaceReflectionsPass(graph, cache, *shaders_,
+                                                             screenSpaceReflections_, ssrInputs);
+                if (!traced2) {
+                    return Result<void>::Failure(traced2.Error());
+                }
+
+                lighting.screenSpaceReflections = traced2.Value();
+                output.screenSpaceReflections = traced2.Value();
+                output.screenSpaceReflectionTraced = traced;
+            }
+
+            if (lighting.screenSpaceReflections.IsNull()) {
+                if (ssrEmpty.IsNull()) {
+                    auto empty = CreateScreenSpaceReflectionsEmptyTexture(graph);
+                    if (!empty) {
+                        return Result<void>::Failure(empty.Error());
+                    }
+
+                    ssrEmpty = empty.Value();
+                }
+
+                lighting.screenSpaceReflections = ssrEmpty;
+            }
+
             // sky light·반사 capture 합성(34.2절 RS10a — UE ReflectionEnvironmentAndSky, 조명 뒤
             // 가산)이다.
             if (auto added = AddDeferredLightingPass(graph, cache, *shaders_,
@@ -6364,12 +6480,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
                     if (entry.view == view.view.id) {
-                        auto history = graph.ImportTexture(entry.handle, "PostTemporalHistory");
-                        if (!history) {
-                            return Result<void>::Failure(history.Error());
+                        // SSR이 이미 import했으면 같은 그래프 텍스처를 쓴다(34.2절 RS10b).
+                        GraphTexture imported = importedTemporalHistory;
+                        if (imported.IsNull()) {
+                            auto history = graph.ImportTexture(entry.handle, "PostTemporalHistory");
+                            if (!history) {
+                                return Result<void>::Failure(history.Error());
+                            }
+
+                            imported = history.Value();
                         }
 
-                        post.temporal.history = history.Value();
+                        post.temporal.history = imported;
                         post.temporal.historySize = entry.size;
                         post.temporal.historyPreExposure = entry.preExposure;
                     }

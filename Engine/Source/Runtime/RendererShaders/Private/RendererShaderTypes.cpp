@@ -23,6 +23,8 @@ constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
+constexpr char ScreenSpaceReflectionsSource[] =
+    "/Engine/Private/Deferred/ScreenSpaceReflections.rsf";
 constexpr char RectLightAtlasSource[] = "/Engine/Private/Lighting/RectLightAtlas.rsf";
 constexpr char LightProfileAtlasSource[] = "/Engine/Private/Lighting/LightProfileAtlas.rsf";
 constexpr char SingleLayerWaterCompositeSource[] =
@@ -382,6 +384,27 @@ constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel(shader::ShaderTypeNam
 
 constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc =
     MakeDeferredLightingPixel(DeferredLightingPixelType);
+// screen-space 반사 PS(34.2절 RS10b — Deferred만, 품질 퍼뮤테이션 1–4)다.
+constexpr shader::ShaderParameterLayout ScreenSpaceReflectionLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<ScreenSpaceReflectionConstants>(),
+    shader::ShaderParameterLayoutOf<ScreenSpaceReflectionParameters>()};
+constexpr shader::ShaderPermutationDimension ScreenSpaceReflectionDimensions[] = {
+    shader::ShaderPermutationDimension::IntRange("SSR_QUALITY", 1, 4)};
+
+constexpr shader::ShaderTypeDesc MakeScreenSpaceReflectionsPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        ScreenSpaceReflectionsPixelType, ScreenSpaceReflectionsSource,
+        "ScreenSpaceReflectionsPixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = ScreenSpaceReflectionLayouts;
+    desc.permutation.dimensions = ScreenSpaceReflectionDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc ScreenSpaceReflectionsPixelDesc =
+    MakeScreenSpaceReflectionsPixel();
+
 // 반사 합성 PS(34.2절 RS10a — 같은 원문·파라미터·퍼뮤테이션)다.
 constexpr shader::ShaderTypeDesc ReflectionEnvironmentPixelDesc =
     MakeDeferredLightingPixel(ReflectionEnvironmentPixelType);
@@ -1027,6 +1050,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
                                                    &ReflectionEnvironmentPixelDesc,
+                                                   &ScreenSpaceReflectionsPixelDesc,
                                                    &SingleLayerWaterCompositePixelDesc,
                                                    &RectLightAtlasFillPixelDesc,
                                                    &RectLightAtlasFilterPixelDesc,

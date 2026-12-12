@@ -264,6 +264,9 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     LightFunctionRect = 18,
     LightFunctionFade = 19,
     LightFunctionIncompatible = 20,
+    // 장면 R(34.2절 RS10b — screen-space 반사): 거울·거친 바닥과 Unlit 큐브, Deferred view TAA,
+    // 마지막 프레임이 직전 history를 추적한다(ssrCvarQuality 0이면 끈 비교 판).
+    ScreenSpaceReflections = 21,
 };
 
 // 장면 O rect light다: 장면 G point 자리(카메라 쪽 위)에서 큐브 중심(400, 0, 0)을 비추는 120 × 80
@@ -435,7 +438,9 @@ struct ShadingModelSceneReadback {
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
           subsurfaceTiles{SubsurfaceTileReadback(allocator), SubsurfaceTileReadback(allocator)},
           subsurfaceBurley(allocator), rectAtlas(allocator), lightProfile(allocator),
-          lightFunctions{ReferenceLightFunction(allocator), ReferenceLightFunction(allocator)} {
+          lightFunctions{ReferenceLightFunction(allocator), ReferenceLightFunction(allocator)},
+          ssr(allocator), ssrDepth(allocator), ssrVelocity(allocator), ssrHistory(allocator),
+          ssrHzb(allocator) {
     }
 
     bool present = false;
@@ -538,6 +543,28 @@ struct ShadingModelSceneReadback {
     // 장면 Q의 광원 함수 slot(32.14.7절 RS9e4 — 무늬·상수 머티리얼의 CPU slot texel)이다.
     bool lightFunctionsPresent = false;
     ReferenceLightFunction lightFunctions[LightFunctionSceneSlotCount];
+    // 장면 R(34.2절 RS10b): 입력 품질 상한(r.SSR.Quality — 0이면 끔)과 마지막 프레임
+    // SSR(RGBA16Float)· 깊이(float)·velocity(RG16Float — 있을 때만)·HZB furthest mip 사슬, 직전
+    // 프레임 TAA history (RGBA16Float)·크기·preExposure, 마지막 프레임 view
+    // 상수·재투영·preExposure·후처리다. ssrPostQuality는 Deferred view의 후처리 SSR 품질(UE
+    // ScreenSpaceReflectionQuality — High·Epic 판은 60·80, 34.4절 RS10b2)이다.
+    rocks::uint32 ssrCvarQuality = 0;
+    float ssrPostQuality = rocks::render::PostSettings::DefaultScreenSpaceReflectionQuality;
+    bool ssrPresent = false;
+    bool ssrHistoryPresent = false;
+    bool ssrVelocityPresent = false;
+    rocks::Array<rocks::uint8> ssr;
+    rocks::Array<rocks::uint8> ssrDepth;
+    rocks::Array<rocks::uint8> ssrVelocity;
+    rocks::Array<rocks::uint8> ssrHistory;
+    rocks::IntVec2 ssrHistorySize;
+    float ssrHistoryPreExposure = 1.0f;
+    rocks::Array<float> ssrHzb;
+    rocks::IntVec2 ssrHzbSize;
+    rocks::render::ViewConstants ssrConstants;
+    rocks::Mat4d ssrClipToPrevClip = rocks::Mat4d::Identity();
+    float ssrPreExposure = 1.0f;
+    rocks::render::PostSettings ssrPost;
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).
@@ -637,6 +664,14 @@ void CheckWaterGBuffer(const char* label, const ShadingModelSceneReadback& run,
 // 표 안 행은 설정 기본값, 표 밖 행은 0)와 bit다.
 void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadback& run,
                                  ShadingModelSceneCheck check) noexcept;
+
+// 장면 R(34.2절 RS10b)을 대조한다: SSR 텍스처가 readback 입력으로 돌린 CPU 추적(Renderer
+// ComputeScreenSpaceReflectionReference)과 같고(경계 픽셀 제외), SSR이 있는 픽셀 ≥ 256, 끈 판과
+// 장면 색이 다른 픽셀 ≥ 256이고 SSR 0인 픽셀은 끈 판과 byte까지 같다.
+void CheckScreenSpaceReflectionScene(const char* label, const ShadingModelSceneReadback& on,
+                                     const ShadingModelSceneReadback& off,
+                                     rocks::Allocator& allocator,
+                                     ShadingModelSceneCheck check) noexcept;
 
 // 면 광원 장면(32.14절 — N 캡슐 RS9e1, O rect·barn door RS9e2b: 장면 G 큐브에 point 자리만
 // 다르다)의 직접광 프레임 두 경로를 CPU 식과 대조하고, comparison(같은 큐브의 다른 광원 판 — 구

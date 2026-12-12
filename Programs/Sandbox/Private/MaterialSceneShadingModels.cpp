@@ -1269,6 +1269,8 @@ const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept
         return "scene Q fade";
     case ShadingModelSceneKind::LightFunctionIncompatible:
         return "scene Q incompatible";
+    case ShadingModelSceneKind::ScreenSpaceReflections:
+        return "scene R";
     default:
         return "scene G";
     }
