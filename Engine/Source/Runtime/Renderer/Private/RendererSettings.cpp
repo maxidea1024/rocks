@@ -1,5 +1,6 @@
 #include <Renderer/RendererSettings.h>
 
+#include <Base/NumericLimits.h>
 #include <Config/CVar.h>
 #include <Config/CVarGroup.h>
 #include <Renderer/GpuScene.h>
@@ -97,6 +98,44 @@ constinit CVar<int32> SubsurfaceFilterVar =
     cvar::Var("render.subsurface.filter", 1)
         .Help("Separable subsurface scattering input filter: 1 bilinear, 0 point (UE "
               "r.SSS.Filter).")
+        .Range(0, 1);
+
+constinit CVar<int32> SubsurfaceHalfResForceSeparableVar =
+    cvar::Var("render.subsurface.half_res.force_separable", 1)
+        .Help("Half resolution subsurface scattering always uses the separable filter (1) or "
+              "follows each profile's implementation (0) (UE r.SSS.HalfRes.ForceSeparable).")
+        .Range(0, 1);
+
+constinit CVar<int32> SubsurfaceBurleyQualityVar =
+    cvar::Var("render.subsurface.burley.quality", 1)
+        .Help("Burley subsurface scattering quality: 0 always falls back to the separable filter, "
+              "1 runs Burley importance sampling unless half resolution forces separable (UE "
+              "r.SSS.Burley.Quality).")
+        .Range(0, 1);
+
+constinit CVar<int32> SubsurfaceBurleyNumSamplesOverrideVar =
+    cvar::Var("render.subsurface.burley.num_samples_override", 0)
+        .Help("Fixed Burley sample count per pixel; 0 chooses it from the quality history (UE "
+              "r.SSS.Burley.NumSamplesOverride).")
+        .Range(0, static_cast<int32>(MaxSubsurfaceBurleyNumSamplesOverride));
+
+constinit CVar<int32> SubsurfaceBurleyMinMipsTileCountVar =
+    cvar::Var("render.subsurface.burley.min_generate_mips_tile_count",
+              static_cast<int32>(DefaultSubsurfaceBurleyMinMipsTileCount))
+        .Help("Minimum number of Burley tiles at which Burley samples read the radiance mips; 0 "
+              "always reads them (UE r.SSS.Burley.MinGenerateMipsTileCount).")
+        .Range(0, NumericLimits<int32>::Max());
+
+constinit CVar<int32> SubsurfaceBurleyProfileIdCacheVar =
+    cvar::Var("render.subsurface.burley.profile_id_cache", 1)
+        .Help("Burley samples read subsurface profile ids from a per-pixel cache written by the "
+              "setup pass (1) or from the GBuffer (0) (UE r.SSS.Burley.EnableProfileIdCache).")
+        .Range(0, 1);
+
+constinit CVar<int32> SubsurfaceBurleyBilateralFilterVar =
+    cvar::Var("render.subsurface.burley.bilateral_filter", 1)
+        .Help("Burley bilateral weight: 1 uses depth and normal, 0 uses depth only (UE "
+              "r.SSS.Burley.BilateralFilterKernelFunctionType).")
         .Range(0, 1);
 
 constinit CVar<int32> TranslucencyStandardSeparatedVar =
@@ -261,6 +300,31 @@ uint32 SubsurfaceSampleSetSetting() noexcept {
 
 bool SubsurfaceBilinearFilterSetting() noexcept {
     return renderer_settings_detail::SubsurfaceFilterVar.Get() != 0;
+}
+
+bool SubsurfaceHalfResForceSeparableSetting() noexcept {
+    return renderer_settings_detail::SubsurfaceHalfResForceSeparableVar.Get() != 0;
+}
+
+uint32 SubsurfaceBurleyQualitySetting() noexcept {
+    return static_cast<uint32>(renderer_settings_detail::SubsurfaceBurleyQualityVar.Get());
+}
+
+uint32 SubsurfaceBurleyNumSamplesOverrideSetting() noexcept {
+    return static_cast<uint32>(
+        renderer_settings_detail::SubsurfaceBurleyNumSamplesOverrideVar.Get());
+}
+
+uint32 SubsurfaceBurleyMinMipsTileCountSetting() noexcept {
+    return static_cast<uint32>(renderer_settings_detail::SubsurfaceBurleyMinMipsTileCountVar.Get());
+}
+
+bool SubsurfaceBurleyProfileIdCacheSetting() noexcept {
+    return renderer_settings_detail::SubsurfaceBurleyProfileIdCacheVar.Get() != 0;
+}
+
+bool SubsurfaceBurleyBilateralNormalSetting() noexcept {
+    return renderer_settings_detail::SubsurfaceBurleyBilateralFilterVar.Get() != 0;
 }
 
 uint32 MaxAnisotropySetting() noexcept {

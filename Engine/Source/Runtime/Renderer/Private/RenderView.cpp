@@ -172,6 +172,15 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
         math::Max(desc.subsurfaceSubpixelThreshold, MinSubsurfaceSubpixelThreshold);
     view.subsurfaceSampleSet = math::Min(desc.subsurfaceSampleSet, MaxSubsurfaceSampleSet);
     view.subsurfaceBilinearFilter = desc.subsurfaceBilinearFilter;
+    // UE bForceRunningInSeparable(PostProcessSubsurface.cpp:1356–1357, 32.9.2절).
+    view.subsurfaceForceSeparable =
+        desc.subsurfaceBurleyQuality == 0 ||
+        (view.subsurfaceMode == SubsurfaceMode::HalfRes && desc.subsurfaceHalfResForceSeparable);
+    view.subsurfaceBurleyNumSamplesOverride =
+        math::Min(desc.subsurfaceBurleyNumSamplesOverride, MaxSubsurfaceBurleyNumSamplesOverride);
+    view.subsurfaceBurleyMinMipsTileCount = desc.subsurfaceBurleyMinMipsTileCount;
+    view.subsurfaceBurleyProfileIdCache = desc.subsurfaceBurleyProfileIdCache;
+    view.subsurfaceBurleyBilateralNormal = desc.subsurfaceBurleyBilateralNormal;
     view.translucencyStandardSeparated = desc.translucencyStandardSeparated;
     view.translucencySeparate = desc.translucencySeparate;
     view.cameraLocation = desc.cameraLocation;

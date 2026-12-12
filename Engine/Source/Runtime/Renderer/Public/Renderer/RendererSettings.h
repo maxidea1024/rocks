@@ -52,6 +52,11 @@
 // - render.subsurface.sample_set(실행 중 변경, 0–2, 기본 2)·render.subsurface.filter(실행 중 변경,
 //   0·1, 기본 1): 분리형 산란 커널 표본 수와 입력 필터다(32.8.4절 RS9b3b — UE r.SSS.SampleSet·
 //   r.SSS.Filter). 호스트가 ViewDesc::subsurfaceSampleSet·subsurfaceBilinearFilter에 준다.
+// - render.subsurface.half_res.force_separable(0·1, 기본 1)·render.subsurface.burley.quality(0·1,
+//   기본 1)·burley.num_samples_override(0–64, 기본 0)·burley.min_generate_mips_tile_count(0 이상,
+//   기본 4000)·burley.profile_id_cache(0·1, 기본 1)·burley.bilateral_filter(0·1, 기본 1), 모두 실행
+//   중 변경: Burley AFIS 산란이다(32.9.2절 RS9b4 — UE r.SSS.HalfRes.ForceSeparable·r.SSS.Burley.*).
+//   호스트가 ViewDesc::subsurfaceHalfResForceSeparable·subsurfaceBurley*에 준다.
 // - render.translucency.standard_separated(실행 중 변경, 0·1, 기본 0): 굴절이 있는 1표본 view의
 //   분리 반투명이다(28.4.1절 RS5c2 — UE r.Translucency.StandardSeparated, UE 기본과 같다). 호스트가
 //   ViewDesc::translucencyStandardSeparated에 준다.
@@ -147,6 +152,17 @@ ROCKS_RENDERER_API float SubsurfaceSubpixelThresholdSetting() noexcept;
 // 전이면 기본값). 호스트가 ViewDesc::subsurfaceSampleSet·subsurfaceBilinearFilter에 준다.
 ROCKS_RENDERER_API uint32 SubsurfaceSampleSetSetting() noexcept;
 ROCKS_RENDERER_API bool SubsurfaceBilinearFilterSetting() noexcept;
+
+// 설정 render.subsurface.half_res.force_separable·burley.quality·burley.num_samples_override·
+// burley.min_generate_mips_tile_count·burley.profile_id_cache·burley.bilateral_filter
+// 값이다(32.9.2절 RS9b4, 등록 전이면 기본값). 호스트가
+// ViewDesc::subsurfaceHalfResForceSeparable·subsurfaceBurley*에 준다.
+ROCKS_RENDERER_API bool SubsurfaceHalfResForceSeparableSetting() noexcept;
+ROCKS_RENDERER_API uint32 SubsurfaceBurleyQualitySetting() noexcept;
+ROCKS_RENDERER_API uint32 SubsurfaceBurleyNumSamplesOverrideSetting() noexcept;
+ROCKS_RENDERER_API uint32 SubsurfaceBurleyMinMipsTileCountSetting() noexcept;
+ROCKS_RENDERER_API bool SubsurfaceBurleyProfileIdCacheSetting() noexcept;
+ROCKS_RENDERER_API bool SubsurfaceBurleyBilateralNormalSetting() noexcept;
 
 // 설정 render.translucency.standard_separated(0·1, 기본 0 — 28.4.1절 RS5c2) 값이다(등록 전이면
 // 기본값). 호스트가 ViewDesc::translucencyStandardSeparated에 준다.

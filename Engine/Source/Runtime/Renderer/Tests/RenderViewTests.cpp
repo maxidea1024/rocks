@@ -464,6 +464,23 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
     desc.subsurfaceScale = NumericLimits<float>::Max() * 2.0f;
     CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc.subsurfaceScale = render::DefaultSubsurfaceScale;
+    // 늘 분리형(32.9.2절 RS9b4 — UE bForceRunningInSeparable): HalfRes ∧ force_separable이거나
+    // burley.quality 0이다. FullRes 기본은 Burley AFIS다. 표본 수 고정값은 64로 자른다.
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceForceSeparable);
+    desc.subsurfaceHalfResForceSeparable = false;
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceForceSeparable);
+    desc.subsurfaceHalfResForceSeparable = true;
+    desc.subsurfaceHalfRes = false;
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceForceSeparable);
+    desc.subsurfaceBurleyQuality = 0;
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceForceSeparable);
+    desc.subsurfaceScatteringPass = false;
+    desc.subsurfaceBurleyQuality = 1;
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceForceSeparable);
+    desc.subsurfaceBurleyNumSamplesOverride = 200;
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceBurleyNumSamplesOverride ==
+          render::MaxSubsurfaceBurleyNumSamplesOverride);
 }
 
 // 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight
