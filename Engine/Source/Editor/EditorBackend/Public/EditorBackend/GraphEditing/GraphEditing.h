@@ -6,6 +6,7 @@
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/GraphEditing/GraphBinding.h>
 #include <EditorBackend/GraphEditing/GraphEditSession.h>
+#include <EditorBackend/GraphEditing/GraphEditingListener.h>
 
 namespace rocks::editor {
 
@@ -19,8 +20,11 @@ class GraphRegistryWatch;
 // 세션들의 undo 이력을 낡게 하므로 세션 이력 세대를 올리고 기록부를 비운다(STD27과 같은 정책 —
 // 기록부가 쉬지 않으면 TransactionHistory::RequestReset이 쉬게 될 때 비운다).
 //
-// 재진입: 등록표 변경 반영 중(세션 통지 콜백 포함) Open은 Busy다. 세션 통지 콜백 안에서 그
-// 세션의 패키지를 닫으면 계약 위반이다(Fatal).
+// 재진입: 등록표 변경 반영 중(세션 통지 콜백 포함)과 세션 닫힘 통지 중 Open은 Busy다. 세션 통지
+// 콜백 안에서 그 세션의 패키지를 닫으면 계약 위반이다(Fatal).
+//
+// 세션을 부수기 직전에 구독자에게 OnSessionClosing을 보낸다(패키지 닫기·소멸 — 그래프 화면 모델이
+// 세션에서 손을 뗀다, 11.4절 NG5a).
 //
 // 수명: assets·documents보다 먼저 부순다. 세션이 남은 채 부수면(열린 패키지가 있는 종료) 기록부를
 // 비운 뒤 세션을 부순다 — 비우지 못하면(열린 Transaction·적용·통지 중) Fatal이다. 셸은 열린
@@ -51,6 +55,11 @@ public:
     Result<GraphEditSession*> Open(DocumentId document, ObjectHandle object,
                                    const GraphBinding& binding) noexcept;
 
+    // 세션 수명 구독이다. 발행 중 추가는 다음 발행부터, 제거는 즉시다. 오류: 이미 있음
+    // AlreadyExists, 할당 실패 OutOfMemory.
+    Result<void> AddListener(GraphEditingListener& listener) noexcept;
+    void RemoveListener(GraphEditingListener& listener) noexcept;
+
     // (패키지, 객체)의 세션이다(없으면 null).
     GraphEditSession* Find(AssetId package, ObjectHandle object) const noexcept;
 
@@ -80,11 +89,18 @@ private:
     Result<void> Watch(nodegraph::NodeTypeRegistry& registry) noexcept;
     void Unwatch(nodegraph::NodeTypeRegistry& registry) noexcept;
 
+    // 구독자에게 session이 곧 사라진다고 알린다(그동안 Open Busy).
+    void NotifySessionClosing(GraphEditSession& session) noexcept;
+
     Allocator& allocator_;
     AssetEditing& assets_;
     EditDocuments& documents_;
     Array<UniquePtr<GraphEditSession>> sessions_;
     Array<UniquePtr<detail::GraphRegistryWatch>> watches_;
+    // 세션 수명 구독자다(발행 중 뺀 칸은 null — 발행이 끝나면 지운다).
+    Array<GraphEditingListener*> listeners_;
+    uint32 notifyingListeners_ = 0;
+    bool removedWhileNotifying_ = false;
     bool started_ = false;
     // 등록표 변경을 반영하는 깊이다(그동안 Open Busy, 세션 표를 바꾸지 않는다).
     uint32 dispatching_ = 0;

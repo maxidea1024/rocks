@@ -198,7 +198,7 @@ Strata ST4f와 같은 단계다([Rocks Strata](../RocksStrata/09-Milestones.ko.m
 
 **세션 `GraphEditSession`과 표 `GraphEditing`.**
 - `GraphEditing`은 열린 세션 표다. 세션 키는 **(패키지 AssetId, 객체)** 다. 문서 창을 닫아도(`CloseDocument`) 세션은 남는다 — 그 기록부에 세션을 가리키는 단계가 남아 있기 때문이다. 다시 열면 같은 세션을 돌려준다.
-- 패키지가 닫히거나 다시 열리면 세션을 부순다. `AssetEditing`이 기록부를 비운 뒤(`OnClosed` — STD27) 새 통지 `AssetEditingListener::OnPackagesClosed(Span<const AssetId>)`를 보내고, `GraphEditing`이 그 패키지의 세션을 지운다. 그래서 세션을 가리키는 단계는 늘 세션보다 먼저 사라진다(patch의 mutator 식별이 raw pointer라 같은 주소에 새 mutator가 생겨도 옛 patch가 남지 않는다).
+- 패키지가 닫히거나 다시 열리면 세션을 부순다. `AssetEditing`이 기록부를 비운 뒤(`OnClosed` — STD27) 새 통지 `AssetEditingListener::OnPackagesClosed(Span<const AssetId>)`를 보내고, `GraphEditing`이 그 패키지의 세션을 지운다. 그래서 세션을 가리키는 단계는 늘 세션보다 먼저 사라진다(patch의 mutator 식별이 raw pointer라 같은 주소에 새 mutator가 생겨도 옛 patch가 남지 않는다). 세션을 부수기 직전(패키지 닫기·`GraphEditing` 소멸)에는 `GraphEditingListener::OnSessionClosing(GraphEditSession&)`을 보낸다(`GraphEditing::AddListener` — 그래프 화면 모델이 세션에서 손을 뗀다, 11.4절 NG5a). 그 콜백 안의 `Open`은 Busy, 패키지 닫기는 Fatal이다.
 - `GraphEditing`을 세션이 남은 채 부수면 기록부를 비운 뒤 부순다(셸 종료 순서). 기록부가 적용·통지 중이라 비울 수 없으면 Fatal이다(단계가 부서진 세션을 가리키게 된다).
 - `Open(DocumentId, ObjectHandle object, const GraphBinding&) → GraphEditSession*`
   - 같은 키의 세션이 있으면 그것을 돌려준다(binding이 다르면 `InvalidArgument`).
@@ -262,7 +262,7 @@ Strata ST4f와 같은 단계다([Rocks Strata](../RocksStrata/09-Milestones.ko.m
 - 재진입: 편집·갱신·확정 통지 콜백 안의 같은 세션 명령이 `Busy`이고 바깥 명령은 하나로 기록된다.
 - `Open` 거부: 없는 문서 `NotFound`, 열린 Transaction `Busy`, 유효하지 않은 결합·다른 결합·다른 Name pool `InvalidArgument`.
 - 기록부 `RequestReset`(EditorTests Transaction): 쉬면 바로, 열린 Transaction이면 Cancel·End 뒤, undo 통지 안이면 Undo가 끝난 뒤 비운다.
-- 무작위 명령열(seed 고정, 1천 단계): 명령·접기·펼치기(GraphFold)와 undo·redo를 섞고, 단계마다 불변식 검사와 끝에서 전부 undo한 바이트가 처음과 같은지 본다(NG3 리뷰가 NG4로 미룬 시험). 붙여넣기 조각 경계 시험(경계 노드 세 종류)은 조각 codec이 있는 NodeGraphTools 시험에 둔다 — EditorTests는 도구 모듈에 의존하지 않는다.
+- 무작위 명령열(seed 고정, 1천 단계): 명령·접기·펼치기(GraphFold)와 undo·redo를 섞고, 단계마다 불변식 검사와 끝에서 전부 undo한 바이트가 처음과 같은지 본다(NG3 리뷰가 NG4로 미룬 시험). 붙여넣기 조각 경계 시험(경계 노드 세 종류)은 조각 codec이 있는 NodeGraphTools 시험에 둔다(조각 codec 시험과 한자리).
 
 **설계 리뷰 반영(2026-12-12, 필수 6·권장 5·참고 5).** 세션 수명을 문서 창이 아니라 패키지에 묶었다(`CloseDocument`는 기록부를 비우지 않는다 — 단계가 부서진 세션을 가리키던 결함). bracket을 배타 표지로 막았다(열린 Transaction만으로는 다른 명령이 그 안에 중첩된다). `AppendChanged` 1(없으면 undo가 revision을 올리지 않는다). 등록표 구독·낡은 이력 비우기·`CheckUndo`·`CheckRedo`(낡은 단계가 공유 기록부의 undo를 영구히 막던 결함). Cancel은 `End`로 닫는다(`history.Cancel`은 바깥 묶음까지 취소). 검사는 `CheckDocument`(중첩 허용). 권장: `CancelDocumentInteractions`, Commit은 확보 먼저, migration은 dirty 없이 `CheckIdle` 뒤, override 기록, 쓰기 잡기를 범위 앞에. 참고: native 타입만, 예산 버리기는 LIFO에 무해, 통지 안 revision은 옛 값, bracket 동안 같은 기록부의 저장·닫기도 `Busy`.
 

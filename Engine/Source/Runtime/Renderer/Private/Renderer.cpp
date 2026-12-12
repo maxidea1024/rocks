@@ -23,7 +23,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       history_(allocator), shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
       reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
-      rectLightAtlasSlotOfRow_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
+      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
+      lightProfileSliceOfRow_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
       reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
@@ -173,6 +174,12 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto atlas = BuildRectLightAtlas(scene); !atlas) {
         viewCount_ = 0;
         return atlas;
+    }
+
+    // 광원 profile atlas 배치(32.14.6절 RS9e3 — 광원 데이터 칸 7.z가 쓴다)다.
+    if (auto profiles = BuildLightProfileAtlas(scene); !profiles) {
+        viewCount_ = 0;
+        return profiles;
     }
 
     if (auto built = BuildViews(packet, scene, gpuScene, frame); !built) {
@@ -796,9 +803,19 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         return grid;
     }
 
-    // rect source texture 슬롯(32.14.5절 RS9e2c — 칸 8 UV offset·scale, 칸 5.w 최대 mip)이다.
+    // rect source texture 슬롯(32.14.5절 RS9e2c — 칸 8 UV offset·scale, 칸 5.w 최대 mip)과 IES
+    // profile slice(32.14.6절 RS9e3 — 칸 7.z)다.
     for (uint32 index = 0; index < result.lightGrid.localCount; ++index) {
         const uint32 row = result.lights.local[index];
+        if (row < lightProfileSliceOfRow_.Size() &&
+            lightProfileSliceOfRow_[row] != LightProfileAtlasNoSlice) {
+            result.lightGrid
+                .forwardLightData[(result.lightGrid.directionalCount + index) *
+                                      ForwardLightFloat4Count +
+                                  7]
+                .z = static_cast<float>(lightProfileSliceOfRow_[row]);
+        }
+
         if (row >= rectLightAtlasSlotOfRow_.Size() ||
             rectLightAtlasSlotOfRow_[row] == RectLightAtlasNoSlot) {
             continue;
@@ -1049,6 +1066,50 @@ Result<void> Renderer::BuildRectLightAtlas(const RenderScene& scene) noexcept {
         for (uint32& slot : rectLightAtlasSlotOfRow_) {
             slot = RectLightAtlasNoSlot;
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Renderer::BuildLightProfileAtlas(const RenderScene& scene) noexcept {
+    const RenderLightTable& lights = scene.Lights();
+    lightProfileAtlas_.sources.Clear();
+    lightProfileAtlas_.resolution = LightProfileAtlasResolution;
+    lightProfileSliceOfRow_.Clear();
+    if (auto sized = lightProfileSliceOfRow_.TryResize(lights.RowCount()); !sized) {
+        return sized;
+    }
+
+    uint32 overflow = 0;
+    for (uint32 row = 0; row < lights.RowCount(); ++row) {
+        lightProfileSliceOfRow_[row] = LightProfileAtlasNoSlice;
+        if (!lights.IsRowAlive(row)) {
+            continue;
+        }
+
+        // IES는 local 광원만 쓴다(UE — directional은 칸이 없다).
+        const RenderLightDesc& desc = lights.Desc(row);
+        if (desc.kind == RenderLightKind::Directional || desc.iesTexture.IsNull()) {
+            continue;
+        }
+
+        auto slice = AddLightProfileAtlasSource(
+            lightProfileAtlas_, LightProfileAtlasSource{desc.iesTexture, desc.iesTextureMips});
+        if (!slice) {
+            return Result<void>::Failure(slice.Error());
+        }
+
+        overflow += slice.Value() == LightProfileAtlasNoSlice ? 1u : 0u;
+        lightProfileSliceOfRow_[row] = slice.Value();
+    }
+
+    // 넘친 광원은 IES 없이 그린다(UE도 slice가 모자라면 그 광원은 IES 없음 — 크게 알린다).
+    if (overflow > 0 && !lightProfileOverflowReported_) {
+        lightProfileOverflowReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Renderer has more than {Max} IES light profiles; {Count} lights are drawn "
+                     "without their profile",
+                     LightProfileAtlasMaxProfiles, overflow);
     }
 
     return Result<void>::Success();

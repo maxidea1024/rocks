@@ -17,6 +17,7 @@
 #include <Renderer/HeightFog.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/LightProfileAtlas.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
@@ -400,6 +401,12 @@ public:
         return rectLightAtlas_;
     }
 
+    // 마지막 ApplyFrame 장면의 광원 profile atlas 배치다(32.14.6절 RS9e3 — slice 0 LTC 표, 1부터
+    // IES, 한 변은 늘 LightProfileAtlasResolution, 다음 ApplyFrame 전까지 유효).
+    const LightProfileAtlasLayout& LightProfileAtlas() const noexcept {
+        return lightProfileAtlas_;
+    }
+
     // 마지막 ApplyFrame의 view 결과다(다음 ApplyFrame 전까지 유효). packet view 다음에 반사 capture
     // face view가 온다(RenderViewResult::reflectionCapture).
     Span<const RenderViewResult> Views() const noexcept {
@@ -477,6 +484,9 @@ private:
     // 장면 rect light의 source texture를 모아 atlas 배치와 광원 행 → 슬롯 표를 만든다(32.14.5절
     // RS9e2c).
     Result<void> BuildRectLightAtlas(const RenderScene& scene) noexcept;
+    // 장면 local 광원의 IES profile을 모아 atlas 배치와 광원 행 → slice 표를 만든다(32.14.6절
+    // RS9e3 — 넘친 광원은 slice 없음, Warning 한 번).
+    Result<void> BuildLightProfileAtlas(const RenderScene& scene) noexcept;
     // 계획의 capture마다 face view 6개를 덧붙인다.
     Result<void> AddReflectionCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
                                            uint64 frame, uint32& skipped) noexcept;
@@ -540,6 +550,11 @@ private:
     RectLightAtlasLayout rectLightAtlas_;
     Array<uint32> rectLightAtlasSlotOfRow_;
     bool rectLightAtlasFailureLogged_ = false;
+    // 광원 profile atlas(32.14.6절 RS9e3): 배치, 광원 행 → slice(없으면 LightProfileAtlasNoSlice),
+    // 넘침을 알렸는가다.
+    LightProfileAtlasLayout lightProfileAtlas_;
+    Array<uint32> lightProfileSliceOfRow_;
+    bool lightProfileOverflowReported_ = false;
     uint32 maxReflectionCaptures_;
     uint32 reflectionCaptureResolution_;
     uint32 reflectionCapturesPerFrame_;

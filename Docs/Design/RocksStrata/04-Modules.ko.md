@@ -32,7 +32,7 @@ Programs/RocksStrata              호스트 실행 파일: 부트, 모듈 적재
 | `AssetBrowser` | Editor | `ContentBrowser`, `ContentBrowserData`, `AssetDefinition`, `Developer/AssetTools` | EditorFramework, EditorBackend, AssetDatabase | 에셋 탐색·검색·필터, 에셋 선택기, 종류별 동작 등록(열기·임포트·이름 바꾸기), thumbnail | — | ST8 |
 | `EditorViewport` | Editor | `UnrealEd`의 `FEditorViewportClient`·`SEditorViewport`, `ViewportInteraction` | EditorFramework, EditorBackend, UiRender, Renderer | viewport Element와 client, 편집 카메라, picking, gizmo, 편집용 그리기(격자·선택 외곽선) | World 편집 규칙(그것은 EditorBackend) | ST9 |
 | `LevelEditor` | Editor | `LevelEditor`, `SceneOutliner` | EditorFramework, EditorBackend, EditorViewport, Inspector | 주 편집 화면 구성, Outliner, 배치·복제·삭제, Tryout 도구 모음 | — | ST9 |
-| `GraphView` | Editor | `GraphEditor` | EditorFramework, NodeGraph, NodeGraphTools, SpatialIndex | 노드 그래프 편집 화면([노드 그래프](../NodeGraph/11-ModulesAndView.ko.md) 11절이 정함) | 도메인 모듈 의존 | NG5 |
+| `GraphView` | Editor | `GraphEditor` | EditorFramework, EditorBackend, NodeGraph, NodeGraphTools, SpatialIndex(NG6) | 노드 그래프 편집 화면([노드 그래프](../NodeGraph/11-ModulesAndView.ko.md) 11절이 정함) | 도메인 모듈 의존 | NG5 |
 | `Editor<종류>` | Editor | `MaterialEditor`, `UMGEditor`, `CurveEditor`, `Sequencer`, `StaticMeshEditor`, `Persona` 등 | EditorFramework + 필요한 부품 모듈 + 해당 도메인 | 에셋 종류 하나의 전용 편집 화면 | 다른 에셋 편집기 의존 | ST12 |
 | `RocksStrata` | Programs(실행 파일) | `Runtime/Launch`의 에디터 분기, `UnrealEditor.Target.cs` | Launch. 에디터 모듈은 호스트 모듈의 `DynamicModules`로(6.1절) | 부트 순서, 프로젝트 인자, 모듈 적재, 주 루프, 종료 | 편집 기능 구현 | ST3 |
 

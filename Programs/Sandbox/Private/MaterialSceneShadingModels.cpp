@@ -401,6 +401,9 @@ Vec3d ExpectedTranslucentDirect(const ShadingModelSceneReadback& run,
     ReferenceLightingInputs inputs;
     inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
     inputs.rectAtlas = run.rectAtlasPresent ? &run.rectAtlas : nullptr;
+    inputs.lightProfiles = run.lightProfilePresent
+                               ? Span<const ReferenceLightProfile>(&run.lightProfile, 1)
+                               : Span<const ReferenceLightProfile>();
     Vec3d total;
     for (uint32 light = 0; light < ShadingModelLightCount; ++light) {
         total =
@@ -421,6 +424,9 @@ Vec3d ExpectedDirectOf(const ShadingModelSceneReadback& run, const ShadingModelP
     ReferenceLightingInputs inputs;
     inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
     inputs.rectAtlas = run.rectAtlasPresent ? &run.rectAtlas : nullptr;
+    inputs.lightProfiles = run.lightProfilePresent
+                               ? Span<const ReferenceLightProfile>(&run.lightProfile, 1)
+                               : Span<const ReferenceLightProfile>();
     if (path == 1) {
         shaded = QuantizedSurface(surface, pixel.normal, normal, inputs.gbufferAmbientOcclusion);
     }
@@ -459,6 +465,9 @@ ScatterDirectExpected ExpectedScatterDirect(const ShadingModelSceneReadback& run
     ReferenceLightingInputs inputs;
     inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
     inputs.rectAtlas = run.rectAtlasPresent ? &run.rectAtlas : nullptr;
+    inputs.lightProfiles = run.lightProfilePresent
+                               ? Span<const ReferenceLightProfile>(&run.lightProfile, 1)
+                               : Span<const ReferenceLightProfile>();
     ReferenceSurface shaded =
         QuantizedSurface(surface, pixel.normal, normal, inputs.gbufferAmbientOcclusion);
     shaded.subsurfaceProfileDualLobe = true;
@@ -1181,12 +1190,14 @@ bool ShadingModelCubeUsesGBufferD(const ShadingModelSceneReadback& run, uint32 c
         return false;
     }
 
-    const bool shadingModelCubes = run.kind == ShadingModelSceneKind::ShadingModels ||
-                                   run.kind == ShadingModelSceneKind::Capsule ||
-                                   run.kind == ShadingModelSceneKind::Rect ||
-                                   run.kind == ShadingModelSceneKind::RectBarnDoor ||
-                                   run.kind == ShadingModelSceneKind::RectTexture ||
-                                   run.kind == ShadingModelSceneKind::RectTextureScaled;
+    const bool shadingModelCubes =
+        run.kind == ShadingModelSceneKind::ShadingModels ||
+        run.kind == ShadingModelSceneKind::Capsule || run.kind == ShadingModelSceneKind::Rect ||
+        run.kind == ShadingModelSceneKind::RectBarnDoor ||
+        run.kind == ShadingModelSceneKind::RectTexture ||
+        run.kind == ShadingModelSceneKind::RectTextureScaled ||
+        run.kind == ShadingModelSceneKind::IesPoint || run.kind == ShadingModelSceneKind::Spot ||
+        run.kind == ShadingModelSceneKind::IesSpot || run.kind == ShadingModelSceneKind::IesRect;
     return !shadingModelCubes || cube < ShadingModelDModelCount;
 }
 
@@ -1220,6 +1231,14 @@ const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept
         return "scene O texture";
     case ShadingModelSceneKind::RectTextureScaled:
         return "scene O scaled texture";
+    case ShadingModelSceneKind::IesPoint:
+        return "scene P point";
+    case ShadingModelSceneKind::Spot:
+        return "scene P spot without IES";
+    case ShadingModelSceneKind::IesSpot:
+        return "scene P spot";
+    case ShadingModelSceneKind::IesRect:
+        return "scene P rect";
     default:
         return "scene G";
     }

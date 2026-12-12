@@ -46,6 +46,10 @@ ROCKS_SHADER_TYPE_NAME(SingleLayerWaterCompositePixelType, "SingleLayerWaterComp
 // 엔진 FullscreenTriangleVertex이고 viewport·scissor가 슬롯 사각형이다.
 ROCKS_SHADER_TYPE_NAME(RectLightAtlasFillPixelType, "RectLightAtlasFillPixel");
 ROCKS_SHADER_TYPE_NAME(RectLightAtlasFilterPixelType, "RectLightAtlasFilterPixel");
+// 광원 profile atlas 채우기 PS(32.14.6절 RS9e3, 원문 /Engine/Private/Lighting/LightProfileAtlas.rsf
+// — 두 경로, 파라미터 LightProfileAtlas 상수·자원)다. VS는 엔진 FullscreenTriangleVertex이고 대상은
+// atlas slice 하나 전체다.
+ROCKS_SHADER_TYPE_NAME(LightProfileAtlasFillPixelType, "LightProfileAtlasFillPixel");
 // DeferredLightingPixel의 퍼뮤테이션 id 비트다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL — 32.4절 RS9a2,
 // IRIS_NORMAL — 32.10.4절 RS9b5b, 선언 순 혼합 기수): 0은 둘 다 끔, 비트를 OR한다.
 inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;

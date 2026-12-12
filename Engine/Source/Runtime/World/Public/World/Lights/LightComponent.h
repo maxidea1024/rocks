@@ -5,6 +5,8 @@
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
+#include <Object/SoftObjectRef.h>
+#include <World/Lights/LightProfileBrightness.h>
 #include <World/Lights/LightingChannels.h>
 #include <World/SceneComponent.h>
 #include <World/Lights/LightComponentBase.h>
@@ -26,17 +28,20 @@ public:
     static constexpr float DefaultShadowBias = 0.5f;
     static constexpr float MaxShadowBias = 10.0f;
 
-    explicit LightComponent(Allocator& allocator) noexcept : LightComponentBase(allocator) {
+    explicit LightComponent(Allocator& allocator) noexcept
+        : LightComponentBase(allocator), iesTexture_(allocator) {
     }
 
     // 세기 > 0이거나 단위가 EV여야 장면에 넣는다(UE LightComponent.cpp:971).
     bool ShouldAddToRenderScene() const noexcept override;
 
-    // 렌더러에 줄 밝기다(UE ComputeLightBrightness). 기본은 intensity 그대로이고 국소 광원이 단위
-    // 변환을 더한다(24.2.4절). IES 프로파일은 아직 없다.
-    virtual float ComputeLightBrightness() const noexcept {
-        return intensity_;
-    }
+    // 렌더러에 줄 밝기다(UE ComputeLightBrightness — LightComponent.cpp:560–577와 종류별 단위
+    // 변환, 24.2.4절). profile이 있으면 기본 밝기(EV면 휘도로 바꿔서)를 useIesBrightness일 때
+    // profile 밝기 × iesBrightnessScale로 바꾸고 × textureMultiplier한 뒤(EV면 다시 EV) 단위 변환을
+    // 거친다. profile은 장면 연결이 iesTexture의 로드된 TextureLightProfile에서 채운다(Renderer
+    // 32.14.6절 — 쓸 수 없으면 없음).
+    //   const float brightness = light.ComputeLightBrightness(); // IES 없음
+    float ComputeLightBrightness(const LightProfileBrightness& profile = {}) const noexcept;
 
     // 빛이 나가는 방향(월드 +X 축 단위 벡터 — UE GetDirection)이다. 월드 행렬 축이 0이면 +X다.
     Vec3d Direction() const noexcept;
@@ -138,11 +143,47 @@ public:
     // UE처럼 Mobility를 보지 않는다(LightComponent.cpp:1366).
     Result<void> SetLightingChannels(const rocks::LightingChannels& channels) noexcept;
 
+    // IES light profile이다(UE IESTexture — TextureLightProfile 참조, 없으면 null). 렌더 장면이
+    // Ready TextureLightProfile만 쓰고(Renderer 32.14.6절 RS9e3 — 광원 profile atlas), 아니면
+    // Warning 한 번 뒤 IES 없이 그린다. local 광원(point·spot·rect)만 쓴다(UE와 같다 —
+    // directional은 칸이 있어도 그리지 않는다).
+    //   SoftObjectRef<Object> profile(allocator);
+    //   (void)profile.TryAssign(...);
+    //   (void)light.SetIesTexture(profile);
+    const SoftObjectRef<Object>& IesTexture() const noexcept {
+        return iesTexture_;
+    }
+
+    // 오류: 참조 검사 실패, Mobility(UE SetIESTexture — 같은 값이면 아무것도 하지 않는다).
+    Result<void> SetIesTexture(const SoftObjectRef<Object>& texture) noexcept;
+
+    // profile의 밝기를 쓰는지다(UE bUseIESBrightness — 끄면 profile은 모양만 준다).
+    bool UsesIesBrightness() const noexcept {
+        return useIesBrightness_;
+    }
+
+    // 오류: Mobility.
+    Result<void> SetUseIesBrightness(bool use) noexcept;
+
+    // profile 밝기 배율이다(UE IESBrightnessScale — 기본 1).
+    float IesBrightnessScale() const noexcept {
+        return iesBrightnessScale_;
+    }
+
+    // 오류: 음수·비유한, Mobility(UE는 편집 범위만 둔다 — Rocks setter는 거부한다).
+    Result<void> SetIesBrightnessScale(float scale) noexcept;
+
 protected:
     // 그림자 편향을 [0, MaxShadowBias]로 제한하는지다(방향광만 — UE
     // DirectionalLightComponent.cpp:1107).
     virtual bool LimitsShadowBias() const noexcept {
         return false;
+    }
+
+    // 세기(IES 반영 뒤)를 렌더러 밝기로 바꾸는 종류별 단위 변환이다(UE 종류별
+    // ComputeLightBrightness의 Super 뒤 몫). 기본은 그대로다.
+    virtual float BrightnessFromIntensity(float intensity) const noexcept {
+        return intensity;
     }
 
     ROCKS_PROPERTY(ReadOnly, Name = "temperature", Edit, Category = "Light", SliderMin = 1700,
@@ -198,6 +239,18 @@ protected:
                    EnableIf = "mobility != ComponentMobility::Static",
                    Help = "Lighting channels the light affects.")
     rocks::LightingChannels lightingChannels_;
+    ROCKS_PROPERTY(ReadOnly, Name = "iesTexture", Edit, Category = "Light Profiles",
+                   DisplayName = "IES Texture",
+                   Help = "IES light profile that shapes the light (local lights only).")
+    SoftObjectRef<Object> iesTexture_;
+    ROCKS_PROPERTY(ReadOnly, Name = "useIesBrightness", Edit, Category = "Light Profiles",
+                   DisplayName = "Use IES Intensity",
+                   Help = "Use the brightness of the IES profile instead of the intensity.")
+    bool useIesBrightness_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "iesBrightnessScale", Edit, Category = "Light Profiles",
+                   DisplayName = "IES Intensity Scale", Min = 0, SliderMax = 10,
+                   EnableIf = "useIesBrightness", Help = "Scale of the IES profile brightness.")
+    float iesBrightnessScale_ = 1.0f;
 };
 
 } // namespace rocks

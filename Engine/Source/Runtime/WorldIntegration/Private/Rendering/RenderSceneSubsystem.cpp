@@ -733,11 +733,44 @@ void RenderSceneSubsystem::ReportUnsupported(const RenderLightRead& read) noexce
     }
 }
 
+namespace {
+
+// 광원 텍스처 자리의 에셋·차원·이름이다(장면 연결 — 30.3절·32.14.5절·32.14.6절).
+struct RenderSceneLightTextureWant {
+    bool specified = false;
+    AssetId asset{};
+    graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D;
+    const char* kind = "";
+};
+
+RenderSceneLightTextureWant RenderSceneLightTextureOf(const RenderLightRead& read,
+                                                      bool profile) noexcept {
+    RenderSceneLightTextureWant want;
+    if (profile) {
+        want.specified = !read.profileTexture.IsNull();
+        want.asset = read.profileTexture;
+        want.dimension = graphics::TextureDimension::Texture2D;
+        want.kind = "light IES profile";
+        return want;
+    }
+
+    want.specified = read.specifiedTexture;
+    want.asset = read.texture;
+    want.dimension = read.textureDimension;
+    want.kind = read.role == RenderLightRole::Sky                 ? "sky light"
+                : read.role == RenderLightRole::ReflectionCapture ? "reflection capture"
+                                                                  : "rect light";
+    return want;
+}
+
+} // namespace
+
 void RenderSceneSubsystem::PrepareLightTextures() noexcept {
     for (Light& light : lights_) {
         const bool sky = light.role == static_cast<uint8>(RenderLightRole::Sky);
         const bool capture = light.role == static_cast<uint8>(RenderLightRole::ReflectionCapture);
-        // rect light의 source texture(32.14.5절 RS9e2c)도 같은 길로 잡는다.
+        // rect light의 source texture(32.14.5절 RS9e2c)와 local 광원의 IES profile(32.14.6절
+        // RS9e3)도 같은 길로 잡는다.
         const bool local = light.role == static_cast<uint8>(RenderLightRole::Light);
         if (!light.live || (!sky && !capture && !local) ||
             (light.texturePrepared && !light.valuesDirty)) {
@@ -757,68 +790,71 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
             light.valuesDirty = false;
         }
 
-        const char* kind = sky ? "sky light" : (capture ? "reflection capture" : "rect light");
+        for (usize slot = 0; slot < LightTextureSlotCount; ++slot) {
+            const RenderSceneLightTextureWant want = RenderSceneLightTextureOf(
+                read, slot == static_cast<usize>(LightTextureSlot::Profile));
+            LightTextureUse& use = light.textures[slot];
+            const AssetId wanted = want.specified ? want.asset : AssetId{};
+            if (wanted == use.texture) {
+                continue;
+            }
 
-        const AssetId wanted = read.specifiedTexture ? read.texture : AssetId{};
-        if (wanted == light.texture) {
-            continue;
+            if (use.used) {
+                connection_->UnuseTexture(use.texture);
+            }
+
+            use.texture = wanted;
+            use.used = false;
+            use.reported = false;
+            if (wanted.IsNull()) {
+                continue;
+            }
+
+            if (auto used = connection_->UseTexture(wanted); !used) {
+                use.reported = true;
+                Log::Warning(
+                    LogRenderScene,
+                    "Light texture {Asset} could not be requested ({Error}); the {Kind} is "
+                    "sent without it",
+                    wanted, ErrorCodeName(used.Error()), want.kind);
+                continue;
+            }
+
+            use.used = true;
         }
-
-        if (light.textureUsed) {
-            connection_->UnuseTexture(light.texture);
-        }
-
-        light.texture = wanted;
-        light.textureUsed = false;
-        light.textureReported = false;
-        if (wanted.IsNull()) {
-            continue;
-        }
-
-        if (auto used = connection_->UseTexture(wanted); !used) {
-            light.textureReported = true;
-            Log::Warning(LogRenderScene,
-                         "Light texture {Asset} could not be requested ({Error}); the {Kind} is "
-                         "sent without it",
-                         wanted, ErrorCodeName(used.Error()), kind);
-            continue;
-        }
-
-        light.textureUsed = true;
     }
 }
 
-RenderSceneSubsystem::LightTextureState
-RenderSceneSubsystem::ResolveLightTexture(Light& light, const RenderLightRead& read,
-                                          render::RenderTextureRef& out, uint32& outMips,
-                                          TextureRenderInfo* outInfo) noexcept {
+RenderSceneSubsystem::LightTextureState RenderSceneSubsystem::ResolveLightTexture(
+    Light& light, LightTextureSlot slot, const RenderLightRead& read, render::RenderTextureRef& out,
+    uint32& outMips, TextureRenderInfo* outInfo) noexcept {
     out = render::RenderTextureRef{};
     outMips = 0;
-    if (!read.specifiedTexture) {
+    const bool profile = slot == LightTextureSlot::Profile;
+    const RenderSceneLightTextureWant want = RenderSceneLightTextureOf(read, profile);
+    if (!want.specified) {
         return LightTextureState::NotUsed;
     }
 
-    const char* kind = read.role == RenderLightRole::Sky                 ? "sky light"
-                       : read.role == RenderLightRole::ReflectionCapture ? "reflection capture"
-                                                                         : "rect light";
-    if (read.texture.IsNull()) {
-        if (!light.textureReported) {
-            light.textureReported = true;
+    LightTextureUse& use = light.textures[static_cast<usize>(slot)];
+    if (want.asset.IsNull()) {
+        if (!use.reported) {
+            use.reported = true;
             Log::Warning(LogRenderScene,
                          "A {Kind} uses a specified cubemap but has none; it does not contribute",
-                         kind);
+                         want.kind);
         }
 
         return LightTextureState::Missing;
     }
 
     // Prepare가 이번 프레임 값을 잡았다(아니면 다음 프레임에 본다).
-    if (read.texture != light.texture) {
+    if (want.asset != use.texture) {
         return LightTextureState::Loading;
     }
 
     TextureRenderInfo info;
-    if (!light.textureUsed || !connection_->FindTexture(light.texture, info)) {
+    if (!use.used || !connection_->FindTexture(use.texture, info)) {
         // 요청 실패는 Prepare가 알렸다.
         return LightTextureState::Missing;
     }
@@ -828,18 +864,31 @@ RenderSceneSubsystem::ResolveLightTexture(Light& light, const RenderLightRead& r
         return LightTextureState::Loading;
     }
 
-    if (info.state != TextureRenderState::Ready || info.dimension != read.textureDimension ||
+    if (info.state != TextureRenderState::Ready || info.dimension != want.dimension ||
         info.mips <= info.baseMip) {
-        if (!light.textureReported) {
-            light.textureReported = true;
+        if (!use.reported) {
+            use.reported = true;
             Log::Warning(
                 LogRenderScene,
                 "Light texture {Asset} of a {Kind} cannot be used (state {State}, error {Error}, "
                 "texture dimension {Dimension}, {Mips} mips from {BaseMip}; a ready texture of "
                 "dimension {Required} with GPU mips is required); it is not used",
-                light.texture, kind, TextureRenderStateName(info.state), ErrorCodeName(info.error),
-                static_cast<uint32>(info.dimension), info.mips, info.baseMip,
-                static_cast<uint32>(read.textureDimension));
+                use.texture, want.kind, TextureRenderStateName(info.state),
+                ErrorCodeName(info.error), static_cast<uint32>(info.dimension), info.mips,
+                info.baseMip, static_cast<uint32>(want.dimension));
+        }
+
+        return LightTextureState::Missing;
+    }
+
+    // IES는 TextureLightProfile 에셋만 쓴다(밝기·배율이 그 에셋 값이다 — 32.14.6절).
+    if (profile && !info.lightProfile) {
+        if (!use.reported) {
+            use.reported = true;
+            Log::Warning(LogRenderScene,
+                         "IES texture {Asset} is not a TextureLightProfile; the light is drawn "
+                         "without its profile",
+                         use.texture);
         }
 
         return LightTextureState::Missing;
@@ -861,19 +910,19 @@ void RenderSceneSubsystem::ReleaseLightTextures(Light& light) noexcept {
         return;
     }
 
-    if (light.textureUsed) {
-        connection_->UnuseTexture(light.texture);
+    for (LightTextureUse& use : light.textures) {
+        if (use.used) {
+            connection_->UnuseTexture(use.texture);
+        }
+
+        if (!use.sent.IsNull()) {
+            connection_->UnuseTexture(use.sent);
+        }
+
+        use = LightTextureUse{};
     }
 
-    if (!light.sentTexture.IsNull()) {
-        connection_->UnuseTexture(light.sentTexture);
-    }
-
-    light.texture = AssetId{};
-    light.textureUsed = false;
     light.texturePrepared = false;
-    light.sentTexture = AssetId{};
-    light.textureInFlight = false;
 }
 
 void RenderSceneSubsystem::ReplaceSentTexture(AssetId& sent, AssetId next) noexcept {
@@ -948,15 +997,16 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
 
         // 지정 cube가 올라오는 중이면 아직 보내지 않는다(30.3절 RS7b5a — 표지를 그대로 둔다).
         render::RenderReflectionCaptureDesc desc = read.capture;
-        const LightTextureState cubemap =
-            ResolveLightTexture(light, read, desc.cubemap, desc.cubemapMips);
+        const LightTextureState cubemap = ResolveLightTexture(light, LightTextureSlot::Primary,
+                                                              read, desc.cubemap, desc.cubemapMips);
         if (cubemap == LightTextureState::Loading) {
             ++pendingTextures_;
             continue;
         }
 
-        light.inFlightTexture = cubemap == LightTextureState::Ready ? light.texture : AssetId{};
-        light.textureInFlight = true;
+        LightTextureUse& primary = light.textures[static_cast<usize>(LightTextureSlot::Primary)];
+        primary.inFlight = cubemap == LightTextureState::Ready ? primary.texture : AssetId{};
+        primary.hasInFlight = true;
         const render::RenderReflectionCaptureId id{light.id.slot};
         if (needsAdd) {
             adds.Value()[add++] = render::RenderReflectionCaptureAdd{id, desc};
@@ -1035,15 +1085,30 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
         }
 
         // rect source texture(32.14.5절 RS9e2c)가 올라오는 중이면 값을 아직 보내지 않는다(표지를
-        // 그대로 둔다). 변환만 보낼 때는 texture를 다시 풀지 않는다.
+        // 그대로 둔다). IES profile(32.14.6절 RS9e3)도 같다. 변환만 보낼 때는 texture를 다시 풀지
+        // 않는다.
         render::RenderLightDesc desc = read.light;
         if (needsAdd || needsUpdate) {
             TextureRenderInfo info;
-            const LightTextureState texture = ResolveLightTexture(
-                light, read, desc.rectSourceTexture, desc.rectSourceTextureMips, &info);
-            if (texture == LightTextureState::Loading) {
+            const LightTextureState texture =
+                ResolveLightTexture(light, LightTextureSlot::Primary, read, desc.rectSourceTexture,
+                                    desc.rectSourceTextureMips, &info);
+            TextureRenderInfo profileInfo;
+            const LightTextureState profile =
+                ResolveLightTexture(light, LightTextureSlot::Profile, read, desc.iesTexture,
+                                    desc.iesTextureMips, &profileInfo);
+            if (texture == LightTextureState::Loading || profile == LightTextureState::Loading) {
                 ++pendingTextures_;
                 continue;
+            }
+
+            // 쓸 수 있는 profile이면 그 밝기로 색을 다시 읽는다(UE ComputeLightBrightness).
+            if (profile == LightTextureState::Ready) {
+                const RenderLightRead profiled = ReadRenderLight(
+                    *world_, light.component,
+                    LightProfileBrightness{true, profileInfo.lightProfileBrightness,
+                                           profileInfo.lightProfileTextureMultiplier});
+                desc.color = profiled.light.color;
             }
 
             if (texture == LightTextureState::Ready) {
@@ -1052,8 +1117,12 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                 desc.rectSourceTextureSwizzle = info.swizzle;
             }
 
-            light.inFlightTexture = texture == LightTextureState::Ready ? light.texture : AssetId{};
-            light.textureInFlight = true;
+            const LightTextureState states[LightTextureSlotCount] = {texture, profile};
+            for (usize slot = 0; slot < LightTextureSlotCount; ++slot) {
+                LightTextureUse& use = light.textures[slot];
+                use.inFlight = states[slot] == LightTextureState::Ready ? use.texture : AssetId{};
+                use.hasInFlight = true;
+            }
         }
 
         // dirty 표지는 실을 때 지우고 거부되면 되돌린다(BuildFrame~Commit 사이의 변경을 잃지
@@ -1109,7 +1178,8 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
             const RenderLightRead read = ReadRenderLight(*world_, active->component);
             if (read.role == RenderLightRole::Sky) {
                 sky = read.sky;
-                cubemap = ResolveLightTexture(*active, read, sky.cubemap, sky.cubemapMips);
+                cubemap = ResolveLightTexture(*active, LightTextureSlot::Primary, read, sky.cubemap,
+                                              sky.cubemapMips);
             }
         }
 
@@ -1119,7 +1189,10 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
         } else {
             out.skyLightChanged = true;
             out.skyLight = sky;
-            skyCubemapInFlight_ = cubemap == LightTextureState::Ready ? active->texture : AssetId{};
+            skyCubemapInFlight_ =
+                cubemap == LightTextureState::Ready
+                    ? active->textures[static_cast<usize>(LightTextureSlot::Primary)].texture
+                    : AssetId{};
             skyInFlight_ = true;
             skyDirty_ = false;
         }
@@ -1182,12 +1255,15 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
             light.addSent = true;
         }
 
-        // 렌더러가 쥔 capture cube를 바꾼다(옛 것은 이 packet 뒤 표지에서 놓인다 — 30.3절 RS7b5a).
-        if (accepted && light.live && light.textureInFlight) {
-            ReplaceSentTexture(light.sentTexture, light.inFlightTexture);
-        }
+        // 렌더러가 쥔 capture cube·rect source·IES를 바꾼다(옛 것은 이 packet 뒤 표지에서 놓인다 —
+        // 30.3절 RS7b5a).
+        for (LightTextureUse& use : light.textures) {
+            if (accepted && light.live && use.hasInFlight) {
+                ReplaceSentTexture(use.sent, use.inFlight);
+            }
 
-        light.textureInFlight = false;
+            use.hasInFlight = false;
+        }
 
         // 거부되면 실은 변경을 되돌린다(추가는 addSent가 거짓이라 다음 packet에 전체 desc로 다시).
         if (!accepted) {

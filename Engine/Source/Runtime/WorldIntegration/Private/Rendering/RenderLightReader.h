@@ -1,5 +1,6 @@
 #pragma once
 
+#include <World/Lights/LightProfileBrightness.h>
 #include <Base/Types.h>
 #include <GraphicsTypes/TextureDimension.h>
 #include <Object/AssetId.h>
@@ -47,10 +48,15 @@ struct RenderLightRead {
     bool specifiedTexture = false;
     AssetId texture{};
     graphics::TextureDimension textureDimension = graphics::TextureDimension::TextureCube;
+    // local 광원(point·spot·rect)의 IES profile 에셋이다(Renderer 32.14.6절 RS9e3 — 없으면 null,
+    // 장면 연결이 TextureLightProfile만 쓴다).
+    AssetId profileTexture{};
 };
 
 // component를 읽어 역할과 셰이더 값을 채운다(24.3절 desc 계산 — 단위 변환·온도 색·원뿔·source
-// 각). 컴포넌트를 빌리는 동안 부르지 않는다.
-RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept;
+// 각). profile은 쓸 수 있는 IES profile의 밝기 값이다(32.14.6절 — 장면 연결이 풀었을 때만, 아니면
+// IES 없는 밝기). 컴포넌트를 빌리는 동안 부르지 않는다.
+RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
+                                const LightProfileBrightness& profile = {}) noexcept;
 
 } // namespace rocks

@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | **NodeGraph** | Engine Runtime(`Engine/Source/Runtime/NodeGraph`) | 문서·배치 타입, 서술·schema 등록표, `GraphMutator`·patch·통지·bracket, 파생 색인, 불변식 검사, 의미 바이트, migration 실행, 순환 검사 도우미, 진단 형식, Guid 발급기 | ObjectRuntime·CoreTypeBindings(Core·MetaSchema·Serialization 포함), ContentHashing(의미 해시·시드 id의 콘텐츠 해시 — ContentHash.ko.md CH6) | 객체·`ObjectHandle`·`TypeLease`·`InstancedStruct`·객체 Registry 사용, UI·장치·도메인 모듈 |
 | **NodeGraphTools** | Engine Developer(`Engine/Source/Developer/NodeGraphTools`) | 조각 JSON codec(리플렉션 텍스트 변환), `graph-dump`·`graph-validate`·`graph-diff` commandlet, 문서 diff 계산 | NodeGraph(공개), ObjectSerialization·ReflectionText(비공개 — 9.4절) | 도메인 모듈, Release 링크 |
-| **GraphView** | Engine Editor(`Engine/Source/Editor/GraphView`) | 11.2절 화면 | UiFramework·EditorFramework·NodeGraph·NodeGraphTools·SpatialIndex(2D 격자, GD16) | 도메인 모듈(GD17), Game·Client·Server 도달(BuildTargets BD20) |
+| **GraphView** | Engine Editor(`Engine/Source/Editor/GraphView`) | 11.2절 화면 | UiFramework·EditorFramework·EditorBackend(세션 모델 — 11.4절)·NodeGraph·NodeGraphTools·SpatialIndex(2D 격자, GD16 — NG6) | 도메인 모듈(GD17), Game·Client·Server 도달(BuildTargets BD20) |
 | 도메인 schema | 각 도메인(예: MaterialSchema) | `GraphSchema` 구현·서술 등록 | NodeGraph | — |
 | 도메인 편집기 | 각 도메인 Editor 모듈(예: EditorMaterial) | `GraphView` 배치·도메인 시각 등록·overlay·명령 결합 | GraphView·도메인 | 화면에서 의미·검증 재구현(계획 14.6절) |
 
@@ -59,3 +59,151 @@ NodeGraph는 Runtime 계층이다. 그러나 게임이 쓰지 않으면 Release 
 - `GraphMutator` 명령의 검증·통지 비용과 undo·redo 비용은 파생 색인 덕에 바뀐 노드·간선 수에 비례한다. 문서 크기에 비례하지 않음을 시험으로 확인한다.
 - 정렬 배열 삽입·삭제의 이동 비용(문서 크기에 선형)은 따로 잰다.
 - 20,000개 문서에서 명령 하나의 이동 비용이 프레임 예산을 넘으면, 메모리 표현을 색인 기반 Map으로 바꾸고 정렬은 저장·hash 때만 한다. 이 변경은 저장 형식을 바꾸지 않는다.
+
+### 11.4 NG5 구현 기준(그래프 화면 기본)
+
+NG5는 `GraphView` 모듈의 첫 단계다. 도메인 편집기(머티리얼 M3 "최소 편집")가 쓸 수 있는 그래프 화면을 만든다. 범위는 14절 표의 NG5 행이다: 캔버스·기본 노드·핀 시각·기본값 편집기·연결선·선택·drag·연결 drag·최소 노드 메뉴·편집 명령 결합. UE 근거는 5.8 `Editor/GraphEditor`(`SNodePanel.cpp`·`SGraphPanel.cpp`·`SGraphNode.cpp`·`SGraphPin.cpp`·`ConnectionDrawingPolicy.cpp`·`GraphEditorSettings.cpp`)와 `UnrealEd/Private/Settings/EditorStyleClasses.cpp`·`EditorStyle/Private/StarshipStyle.cpp`다.
+
+**하위 단계.** 각 단계 착수 전에 그 단계의 세부를 이 절에 덧붙이고(스펙 먼저), 단계마다 리뷰어 하나를 둔다.
+
+| 단계 | 내용 | 확인 |
+|---|---|---|
+| NG5a | 모듈 골격·등록, 모델 경계 `GraphViewModel`과 두 구현(EditorBackend 세션·독립 mutator), 좌표 변환·확대 단계·격자 계산, 그래프별 보기 상태, `GraphCanvas`(배경 격자·pan·휠 확대·전체 보기) | EditorTests 창 없이(아래 시험) |
+| NG5b | 기본 노드 시각(제목·핀 줄·접힘·비활성·자리 노드 표지·오류 표지·말풍선·고급 핀 펼침·연결 없는 핀 숨기기), 핀 시각, `GraphVisualRegistry`, 연결선(`WirePainter` — 흐름 핀 강조·hover 강조·비활성 연결선), 적중 판정(핀·노드·연결선), LOD 동작, 부품 갤러리 "Node Graph" 쪽 | 배치 계산·적중 판정 시험, 갤러리 스냅샷을 직접 확인 |
+| NG5c | 선택 집합(클릭·Shift·Ctrl), marquee, 노드 drag(bracket 안 `SetLayout`·격자 맞춤·가장자리 자동 pan·Esc 취소·capture 상실 확정), 삭제·전체 선택, 선택 맞춤(Home) | 입력 시뮬레이션 시험(선택 규칙·drag 한 번이 undo 하나·취소 불변) |
+| NG5d | 연결 drag(hover마다 `CanConnect` — drag 동안 cache, 판정별 명령), Ctrl drag 연결 옮기기, Alt 누름 연결 끊기, 빈 곳 drop은 핀 문맥 노드 메뉴 | 판정별 명령·취소·옮기기 시험 |
+| NG5e | 최소 노드 메뉴(등록표 종류 검색 — 분류·토큰·키보드), schema 메뉴 hook, 핀 기본값 편집기(값 종류별)·기본값 복원, 활성 전환 | 메뉴 검색·삽입 위치·기본값 명령 시험 |
+| NG5f | 편집 명령 결합(복사·잘라내기·붙여넣기·복제·삭제·삭제 후 다시 잇기·undo·redo·전체 선택 — 조각 JSON 클립보드), 셸 문서 닫기의 `CancelDocumentInteractions`, 갤러리 자가 검사 | 명령 왕복·클립보드 왕복 시험, 스냅샷 |
+
+NG6으로: palette·주석·재경유·정렬·북마크·찾기·상하류 선택·2D 격자 색인·자르기 선·LMB+RMB·Alt+RMB drag 확대·성능 측정(글리프 atlas 크기 포함 — 확대 단계마다 래스터가 쌓인다). NG7로: diff·overlay·하위 그래프 이동·접기 화면·읽기 전용 미리보기.
+
+**모듈과 등록.** `Engine/Source/Editor/GraphView`, namespace `rocks::editor`. Inspector처럼 공개 헤더를 내놓는 라이브러리이면서 셸이 읽는 기능 모듈이다(`PostEngineInit` — 부품 갤러리 "Node Graph" 쪽을 등록). 등록 자리: `Programs/RocksStrata/Private/Main.cpp` `StrataFeatureModules`, `RocksStrata.Build.cs` `DynamicModules`, `FoundationTests.Build.cs` `EditorTestModules`(시험 추가 의존 AssetTestFixtures). 의존: 공개 Core·UiCore·UiFramework·NodeGraph·EditorBackend·Localization, 비공개 ModuleLoader(NG5a). 갤러리 쪽(NG5b3)의 EditorFramework·EditorShellApi, 클립보드(NG5f)의 NodeGraphTools·PlatformWindow, SpatialIndex(NG6)는 그 단계에서 더한다(쓰지 않는 의존을 미리 두지 않는다). 갤러리 쪽의 표본 도메인("Gallery" — Constant·Add·Multiply·Output·흐름 Sequence 노드)은 모듈 비공개에 둔다(도메인 모듈에 의존하지 않는다 — GD17).
+
+**결정(권장안으로 확정).**
+- GD-V1 모델 경계: 화면은 `GraphEditSession`을 직접 쥐지 않고 추상 `GraphViewModel`을 쓴다. 에디터 문서는 `GraphSessionModel`(EditorBackend 세션 + `GraphCommands` + `EditCommands`), 갤러리·시험·문서 없는 도구는 `GraphMutatorModel`(독립 `GraphMutator`와 자체 patch LIFO)이다. 화면 시험이 에셋·기록부 없이 돌고, 같은 화면이 두 길을 지난다.
+- GD-V2 좌표: 그래프 좌표는 `NodeLayout::position` 단위(1:1에서 패널 로컬 1단위 — DPI 배율은 그 위에 곱해진다)다. 패널 좌표 = (그래프 좌표 − `viewOffset`) × zoom이다(UE `SNodePanel::GraphCoordToPanelCoord` 548–556행). `viewOffset`은 패널 왼쪽 위의 그래프 좌표다.
+- GD-V3 확대 단계: UE 20단계 표를 그대로 쓴다(0.100·0.125·0.150·0.175·0.200 LowestDetail, 0.225·0.250 LowDetail, 0.375·0.500·0.675 MediumDetail, 0.750·0.875·1.000·1.250·1.375 DefaultDetail, 1.500·1.675·1.750·1.875·2.000 FullyZoomedIn — UE 표기 그대로, 번호 12 = 1.000이 기본). 단계 변경은 UE `ChangeZoomLevel`(1930–1965행) 그대로다: 전 범위 허용 = (지금이 12이고 delta > 0이고 Ctrl) 또는 (지금 > 12). 허용이면 [0, 19]로, 아니면 [0, 12]로 자른다. 그래서 1:1 위에서는 Ctrl 없이도 더 오르고 내릴 때 1:1에서 멈추지 않으며(14에서 −3 → 11), 1:1 아래에서는 Ctrl이 있어도 한 번에 12를 넘지 못한다(11에서 +3 → 12). 커서 아래 그래프 점이 제자리다. 휠 delta는 0에서 먼 쪽으로 올림한 정수 단계다(UE 1208행 — 0.2도 1단계).
+- GD-V4 pan: 오른쪽 버튼 drag(UE 기본 `PanningMouseButton` Right — 가운데 버튼은 pan하지 않는다). drag 동안 커서를 잠근다(UE `bUseHighPrecisionMouseMovement` 참 — Rocks `PointerReply::lockCursor`). 오른쪽 버튼을 drag 문턱 없이 떼면 문맥 메뉴다(NG5e).
+- GD-V5 격자: 맞춤 크기 16, 규칙선 주기 8, 가장 작은 칸 8px(칸 × zoom ≤ 8이면 칸을 두 배로 — 0.5에서 이미 두 배, UE `PaintBackgroundAsLines` 1500행), 원점선은 1px 안이면 그린다(1541행). 색은 UE 기본값(UE `UEditorStyleSettings` RegularColor·RuleColor·CenterColor 사용자 설정 — 일반 0.024, 규칙 0.010, 원점 0.005 선형, `EditorStyleClasses.cpp` 49–53행)을 `GraphCanvasStyle`에 둔다. UE 배경은 타일 그림 `Graph.Panel.SolidBackground`(`StarshipStyle.cpp` 4026행)인데 그림 파일이 로컬 UE 클론에 없어 테마 `Panel` 색으로 단색 채움한다(그림 값을 확인하면 맞춘다). 사용자 설정 연결은 NG6이다.
+- GD-V6 좌표계와 그리기: 격자·연결선·hover 판정·marquee는 확대 변환 없는 패널 geometry에서 계산하고 그린다(끝점은 `GraphToPanel`). 접선 clamp·허용 오차·선 두께는 패널 단위다(UE도 패널 좌표 — `ConnectionDrawingPolicy.cpp` 171–179·330·647–668행, `MakeDrawSpaceSpline` 두께는 화면 px). 노드 Element만 확대 컨테이너(변환 하나 — zoom 배율과 −viewOffset 이동, NG5b에서 노드와 함께 더한다) 안에 둔다. 노드 배치는 그래프 좌표로 계산하고 LOD와 무관하다(UE는 LowestDetail에서 제목이 색 막대로 바뀌며 노드 크기도 바뀐다 — Rocks는 크기를 고정해 확대 중 배치가 흔들리지 않게 한다. UE와 다른 개선이다). 글자는 `PaintList`가 배율에 맞춰 다시 래스터하므로 선명하다.
+- GD-V7 LOD 동작(UE 대응): LowDetail 이하 — 핀 이름 생략·핀 적중 끔(핀 칸 자리는 남김 — UE `SGraphPin.cpp` 1503·1540–1546행)·핀 추가 버튼 숨김(1697행). LowestDetail — 제목 글자 대신 제목 색 막대(UE `SGraphNode.cpp` 942–950행), 그림자 끔(`SGraphPanel.cpp` 208행). 그 밖 등급은 모두 그린다.
+- GD-V8 연결선 모양: UE `ComputeSplineTangent`(앞으로: 가로 차·세로 차를 1000까지, 접선 = 가로차 × (1,0) + 세로차 × (1,0); 뒤로: 200까지, 가로차 × (2,0) + 세로차 × (1.5,0)). Hermite(P0·T0, P1·T1)를 cubic Bezier로 바꿔(P1' = P0 + T/3, P2' = P3 − T/3 — Slate `DrawElementTypes.h` 596–604행과 같다) 길이에 맞춘 선분으로 나눠 `PaintList::TryAddLines`로 그린다. 두께 데이터 1.5·흐름 2.5(화면 px). hover는 NG5b 세부(UE 표본 16개·bbox 접선 기여 4/27·`SplineHoverTolerance` 2 + 두께/2·close tolerance 6·끝점은 핀 위젯 바깥 가장자리 세로 중앙).
+- GD-V9 선택 규칙: UE `FGraphSelectionManager`(SNodePanel.cpp 179–211행 — 클릭: Shift 더하기·Ctrl 반전·없음 하나만, drag 시작: 선택되지 않은 노드면 Ctrl·Shift는 더하고 아니면 하나만). 클릭 선택은 문턱 안에서 버튼을 뗄 때 정한다(1118–1127행). 문턱 측정 방식은 NG5c에서 Rocks `PointerDragThreshold`와 대조해 정한다.
+- GD-V10 그리기 층: 배경·격자 < 주석 상자 < 연결선 < 노드 그림자 < 노드 < 끌고 있는 연결선·marquee·overlay(UE `SGraphPanel.cpp` 213–224행). 연결선은 노드를 배치한 뒤의 핀 geometry로 그린다.
+- GD-V11 표시 문구: 노드·핀 이름은 서술(`NodeTypeDescriptor::menu.displayName`·`PinDescriptor::displayName`, 비면 종류 Name 원문)이다. 서술 문구의 현지화는 NodeGraph 서술 개정 때 따로 다룬다(지금은 원문 그대로 Text로 감싼다). 공개 헤더의 사람에게 보이는 문구(명령 제목 등)는 Text로 받는다(현지화 LP1 — GraphView는 UiCore·UiFramework에 공개 의존한다). `GraphCommands`의 `StringView` 제목에는 그 자리에서 원문 문맥(`TextContextSnapshot::Source`)으로 푼 문구를 넘긴다(다른 편집 명령 제목처럼 기록부 제목은 원문이다 — 풀지 못하면 원문 패턴과 Warning).
+- GD-V12 몸짓 중 바뀜: 여러 프레임에 걸친 몸짓(노드 drag·연결 drag·메뉴·붙여넣기 위치 고르기) 동안 자기 bracket·자기 명령이 아닌 통지가 오면 몸짓과 cache를 취소한다(낡은 상태로 만든 명령이 조용히 적용되지 않게). 그래서 명령 머리는 `AnyRevision`으로 충분하다(같은 스레드에서 몸짓 사이 다른 쓰기는 통지로 드러난다).
+
+#### NG5a 세부
+
+**`GraphViewModel`(공개, 추상).** 화면이 문서를 읽고 바꾸는 유일한 길이다. 소유 스레드(UI 스레드) 전용이다. 화면(`GraphView`)이 `SharedPtr`로 쥔다.
+- `Read() → Result<GraphViewRead>`: 읽기 잡기(문서·배치·`GraphReadView`·등록표). 값이 사는 동안만 유효하다. 세션 모델은 `GraphSessionRead`(객체 Borrow)를, mutator 모델은 직접 참조를 담는다. 닫힌 모델은 `NotFound`다.
+- `Execute(commands, Text title) → GraphEditResult`: 상태(성공·거부·실패)·거부 사유(`CommandIssue`·`GraphCommandFailure`)·오류를 담는다. 빈 결과(바꾼 것 없음)도 성공이다.
+- bracket: `BeginInteraction(Text title)`·`UpdateInteraction(commands)`·`CommitInteraction()`·`CancelInteraction()`·`InteractionOpen()`. 모델이 자기 bracket 하나를 쥔다. `InteractionOpen`은 저장한 상태만 믿지 않고 세션 상태와 대조한다(셸 `CancelDocumentInteractions`가 밖에서 취소할 수 있다 — 그 Cancel 통지를 받으면 자기 bracket을 닫힌 것으로 둔다). 갱신 없는 빈 bracket의 취소는 통지가 없으므로 세션 모델은 저장한 transaction id를 `GraphCommands::InteractionTransaction()`(열린 bracket의 id, 없으면 0)과 비교한다.
+- `Undo()`·`Redo()`·`CanUndo()`·`CanRedo()`.
+- `IsReadOnly()`: 문서 읽기 전용(`EditDocument::IsReadOnly`)·세션 고장(`IsBroken`)·mutator 고장·닫힌 모델이면 참이다. 변경 통지가 없으므로 화면은 몸짓을 시작할 때마다 묻는다.
+- 재진입: 모델이 통지를 옮기는 동안(콜백 안) 모든 변경 호출(Execute·bracket 넷·Undo·Redo)은 `Busy`다(8.7절 세션 규칙과 같다 — 콜백 안 명령의 patch가 바깥 patch보다 먼저 쌓이면 LIFO가 깨진다).
+- 통지: `GraphViewModelListener::OnModelChanged(const GraphChangeBatch&, bool own)`·`OnModelClosed()`. own은 이 모델의 호출(Execute·bracket·Undo·Redo)이 낸 묶음인지다(아니면 화면이 몸짓을 취소한다 — GD-V12). 호출 중에 나가도 미뤄 둔 등록표 반영(`Registry`)·다시 읽기(`Reload`)는 바깥 변경이라 own이 아니다. 모델은 SharedPtr로 만들고(`EnableSharedFromThis`) 변경 호출·통지 동안 자기 참조를 쥔다 — 콜백 안에서 마지막 참조를 놓아도 호출이 끝난 뒤 부서진다. 세션 모델은 own이 아닌 Cancel 묶음(셸 문서 취소)을 받으면 자기 bracket을 닫힌 것으로 둔다. 화면은 이 통지로 다시 그린다(revision 비교 없음).
+- `GraphSessionModel::TryMake(GraphEditing&, GraphEditSession&, GraphCommands&, EditCommands&, DocumentId)`: 명령 머리는 `AnyRevision`(GD-V12). undo·redo는 `EditCommands::Undo`·`Redo`(문서 공용 기록부)다. **수명:** 세션은 패키지 닫기·다시 열기 때 사라진다. 이를 알리도록 EditorBackend에 `GraphEditingListener::OnSessionClosing(GraphEditSession&)`(세션을 부수기 직전, `GraphEditing::AddListener`)를 더한다. 모델은 그 통지에서 세션 구독을 떼고 닫힌 상태(읽기 전용·`Read` NotFound)가 되며 `OnModelClosed`를 보낸다. 모델 소멸은 닫히지 않았으면 자기 열린 bracket을 취소하고(own 통지) 세션 구독과 `GraphEditing` 구독을 뗀다. 새 변경(명령·bracket 시작·갱신·undo·redo)은 읽기 전용(고장 세션·읽기 전용 문서)이면 mutator 모델과 같이 `ReadOnly`·`DependencyFailed`로 거부하고, 확정·취소는 읽기 전용이어도 자기 bracket을 닫을 수 있다.
+- `GraphMutatorModel::TryMake(GraphDocument&, GraphDocumentLayout&, NodeTypeRegistry&, GraphIdSource&)`: `Initialize`·`Migrate` 실패를 돌려준다. 자체 patch 배열(undo 목록·redo 위치)과 bracket을 쥐고, 새 명령이 redo를 지운다. 등록표에 `NodeTypeRegistryListener`를 걸어 `RefreshNodeTypes`를 부르고 patch 목록을 비운다(재등록은 이력을 낡게 한다 — Warning 로그). mutator가 고장이면 읽기 전용이다.
+
+**`GraphViewTransform`(공개 값 타입).** `viewOffset`(Vec2)·`zoomLevel`(단계 번호). `Zoom()`, `GraphToPanel`·`PanelToGraph`, `ZoomAbout(panelPoint, delta, ctrl)`(GD-V3), `Detail()`(LOD), `SetZoomAmount(float)`(UE `GetNearestZoomLevel` — 값 이상인 첫 단계, 범위 밖이면 기본 단계, 87–97행), `Center(panelSize)`·`SetCenter(graphPoint, panelSize)`(북마크·저장은 중심과 배율로 — 06장 `Bookmark`). 확대 표는 `GraphZoomLevels.h`의 상수 배열(값·LOD·표기)이다.
+
+**전체 보기 `FitGraphBox(boxes, panelSize) → Optional<GraphViewTransform>`.** UE `ZoomToFit`(SNodePanel.cpp 1770–1857행): 상자 합에 그래프 단위 여백 25를 더하고, 단계 0부터 11까지 맞는 가장 큰 단계를 찾고 모두 맞으면 12(1:1이 실제로 맞는지 보지 않는 UE 특성 그대로), 어디서도 안 맞으면 0이다. 가운데 맞춤. 상자가 없거나 패널 크기가 양수가 아니면 비어 있다(부른 쪽은 보기를 바꾸지 않는다). 노드 상자는 공급자에서 받는다(NG5a: 위치와 0이 아닌 `NodeLayout::size`, 0이면 위치 점 — NG5b부터 측정 상자). Home은 선택이 있으면 선택, 없으면 전체다(UE BP — 선택은 NG5c).
+
+**격자 계산 `ComputeGraphGridLines(transform, panelSize, out)`(공개 순수 함수).** 가로·세로 선의 패널 좌표와 종류(일반·규칙·원점)를 낸다(GD-V5).
+
+**보기 상태 `GraphViewStates`.** 그래프 id → 변환 표다. 그래프를 바꾸면 지금 변환을 저장하고 새 그래프의 것을 꺼낸다(처음이면 전체 보기 — 아직 맞추지 않은 보기는 저장하지 않는다). 지금 그래프가 사라지면(`GraphRemoved` — 접기 undo 등) 부모(경계 owner의 그래프) 또는 주 그래프로 돌아간다. 저장(디스크)은 NG6 북마크와 함께다.
+
+**`GraphCanvas`(공개 Element).** 배경 채움·격자 그리기(패널 geometry), 오른쪽 drag pan(capture·커서 잠금), 휠 확대(GD-V3, Ctrl은 `Application::IsControlDown`), 지금 그래프(`SetGraph` — 보기 상태 표, 처음 보는 그래프는 크기가 정해진 뒤 전체 보기, `GraphRemoved`·`DocumentReloaded` 통지 뒤 다음 배치에서 남은 부모·주 그래프로), 전체 보기(`FitAll` — 노드·주석 상자). 변환이 바뀌면 `OnViewChanged` 대리자를 부른다(첫 전체 보기는 배치 안에서 보기만 바꾸고 알린다 — 다시 배치를 요청하지 않는다). 대기 중인 첫 전체 보기는 `SetView`·휠·pan이 취소한다(사용자가 정한 보기가 앞선다). 오른쪽 버튼을 움직임 합이 `PointerDragThreshold`(창 px) 이하로 떼면 pan이 아니라 문맥 메뉴 요청(`SetOnContextMenu` — 누른 그래프 점, UE SGraphPanel dead zone)이고, 끈 뒤 떼면 커서를 누른 그래프 점의 지금 자리(패널 안으로 자름)에 둔다(UE `SoftwareCursorPosition`). 확대 컨테이너는 노드 Element와 함께 NG5b에서 더한다.
+
+**시험(EditorTests `GraphView_*`).**
+- 확대 규칙: 양성 13에서 Ctrl 없이 +1 → 14, 14에서 −3 → 11, 12에서 Ctrl과 +1 → 13. 음성 12에서 Ctrl 없이 +1 → 12, 11에서 Ctrl과 +3 → 12. 끝 고정(0·19), 휠 0.2 → 1단계, 단계마다 커서 점 불변, `SetZoomAmount`(사이 값·범위 밖).
+- 변환 왕복 오차, 중심 왕복, `FitGraphBox`(빈 목록 불변·한 점·넓은 상자 → 0·작은 상자 → 12).
+- 격자: 1:1·0.5(두 배 경계)·작은 확대·음수 offset에서 선 위치·종류·원점선(1px 안).
+- 모델 둘: Execute·거부 사유·bracket 확정 하나·취소 불변·undo·redo 바이트 왕복·통지 원인·콜백 안 변경 `Busy`·읽기 전용. 세션 모델: 패키지 닫기 → `OnModelClosed`·닫힌 뒤 `Read` NotFound·소멸 안전, 밖의 `CancelDocumentInteractions` 뒤 `InteractionOpen` 거짓. mutator 모델: 등록표 재등록 → 목록 비움, 자기 호출의 통지 콜백 안 재등록 → 호출이 끝난 뒤 비움(그 patch 미기록·undo 수 불변), 확정 안에서 나간 미룬 반영은 own 아님, 콜백 안 마지막 참조 해제. mutator 모델은 미룬 반영 실패로 고장 나면 처음 본 때 Error 로그를 남긴다.
+- 보기 상태: 그래프 전환 왕복, 지금 그래프 제거 → 주 그래프.
+- 캔버스: Application bench로 휠·오른쪽 drag를 보내 변환이 바뀌고(Ctrl은 `RouteKey`로 — XYChartTests 방식), 오른쪽 클릭(문턱 아래)이 pan이 아님을 본다.
+
+#### NG5b 세부
+
+NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 둔다: NG5b1 시각 등록표·노드 배치 계산·노드 Element·층 구조·노드와 핀 적중·LOD·인접 표·증분 갱신, NG5b2 연결선(`WirePainter`)·연결선 적중·강조, NG5b3 부품 갤러리 "Node Graph" 쪽과 셸 자가 검사.
+
+**추가 결정(권장안으로 확정).**
+- GD-V13 절차적 모양: UE 노드·핀 그림(`RegularNode_body`·`RegularNode_color_spill`·`RegularNode_shadow`·핀 그림 — `StarshipStyle.cpp` 4037–4048·4534–4549행)은 로컬 UE 클론에 없다(`Content/Editor/Slate/Graph`에 3개뿐). 그래서 본문·제목·그림자·핀은 그림 없이 그린다: 본문·제목은 `RoundedBox` brush, 그림자는 `TryAddBoxShadow`, 데이터 핀은 원(연결됨 채움·끊김 고리), 흐름 핀은 오각 화살표(`TryAddTriangles` — 연결됨 채움·끊김 외곽선). 크기는 UE 그림 크기 그대로(데이터 15×11 — UE 기본 `DataPinStyle` VariantA, `GraphEditorSettings.cpp` 37행·`SGraphPin.cpp` 158–160행, 흐름 12×16, 그림자 12), 반경·본문 색처럼 그림에서만 알 수 있는 값은 근사로 두고 `GraphNodeStyle`에 이름 있는 값으로 둔다(그림 값을 확인하면 맞춘다).
+- GD-V14 노드 구성: 노드 하나는 Element 하나(`GraphNodeElement`)이고 제목·핀 이름은 자식 `TextLabel`이다(UE `SGraphNode`가 `STextBlock`을 쥐는 것과 같다 — 셰이핑·현지화 재풀이·글자 cache를 레이블이 맡는다). 배치는 레이블 크기를 받는 순수 함수(`ComputeGraphNodeLayout`)가 정하고 Element는 그 결과로 자식을 놓고 모양을 그린다(배치 시험이 글꼴 없이 돈다). 레이블은 확대 배율 없이 잰다(확대 층은 `RelativeLayoutScale`을 바꾸지 않고 자식 layout 변환으로만 확대한다 — 측정이 zoom마다 흔들리면 GD-V6과 어긋난다, 선명도는 `PaintList` 다시 래스터). 노드 Element는 `SelfHitTestInvisible`, 레이블은 `HitTestInvisible`이라 포인터는 캔버스가 받는다(기본값 편집기 — NG5e — 만 적중 대상이고 캔버스 `HitTest`는 편집기 상자를 핀 적중에서 뺀다).
+- GD-V15 hover 강조는 UE 시간 곡선 그대로다(`ConnectionDrawingPolicy.cpp` 799–822행 `ApplyHoverDeemphasis` — hover 0.75초 뒤 0.6초 동안 SmoothStep). 시각은 그리기 프레임 시각(`PaintList` 프레임 시간)이고 fade 동안만 다시 그리기를 요청한다. 연결 drag의 override 핀(NG5d)은 UE처럼 즉시다. 시험은 수동 시계(`ManualClock`)로 시각을 정해 결정적으로 돈다.
+- GD-V16 시각 등록표 소유: `GraphVisualRegistry`는 일반 객체이고 화면이 `SharedPtr<const GraphVisualRegistry>`로 받는다(없으면 공통 기본). 프로세스 공용 등록표(도메인 편집기 모듈이 Startup에서 등록)와 노드 종류별 Element factory(UE `FNodeFactory`)는 첫 도메인 편집기(머티리얼 M3)가 쓸 때 더한다.
+- GD-V17 층 구조: 캔버스 자식 순서는 [주석 층(NG6), 연결선 층(`GraphWireLayer`), 노드 층(`GraphNodeLayer`)]이다(GD-V10 — 자식 layer는 앞 형제까지의 최고 layer 위, `Element.cpp` 616–645행). 배경·격자는 캔버스 `OnPaint`다. 선택되지 않은 노드의 그림자는 노드 층 `OnPaint`가 자식보다 먼저 보이는 노드 전부를 측정 상자로 그린다(UE `SGraphPanel.cpp` 223–225·320·404행 — 노드마다 그림자 → 본문으로 그리면 뒤 노드 그림자가 앞 노드 본문을 덮는다). 선택 노드 그림자는 노드 자신이 그린다(NG5c 자리, LowestDetail에서도 그린다).
+- GD-V18 접힘(`NodeLayout::collapsed`): UE에서 접힘은 도메인 본문(머티리얼 미리보기)만 접고 핀은 그대로다(`MaterialExpression.h` 224–227행). 기본 시각에는 접을 본문이 없어 효과가 없다(도메인 시각이 쓴다). `NodeLayout::size`도 기본 시각은 쓰지 않는다(UE 일반 노드는 크기 조절이 없다 — 주석 상자·크기 조절 노드가 쓴다).
+- GD-V19 도메인 진단 표지: 캔버스는 진단 목록(`SetDiagnostics(Span<const GraphDiagnostic>)` — 노드 id·심각도·문구를 복사)을 받아 노드 아래 오류 줄에 "ERROR!"·"WARNING!"(Loc, UE `SGraphNode.cpp` 755–789행 `ErrorMsg`)을 보이고 문구는 tooltip이다(오류가 경고보다 앞). 진단 계산은 도메인이다(overlay 강조는 NG7).
+
+**`GraphVisualRegistry`(공개).** 도메인별 색 표다.
+- `RegisterDomain(const GraphDomainVisuals&)`: `domain`(Name), `pinTypeColors`(PinTypeId 색인 — 복사해 쥔다, 표보다 큰 id는 기본색), `defaultPinColor`(UE `DefaultPinTypeColor` 0.75·0.6·0.4), `wildcardPinColor`(`UnresolvedPinType` — UE `WildcardPinTypeColor` 0.22·0.1958·0.1958, `GraphEditorSettings.cpp` 59행), `flowPinColor`(UE `ExecutionPinTypeColor` 흰색), `nodeTitleColor`(UE `UEdGraphNode::GetNodeTitleColor` 0.4·0.62·1.0), 연결선 색 방식(`GraphWireColorMode` — 출력 핀 색(K2) 또는 고정 색 `wireColor`(머티리얼 schema Active 색 — `MaterialGraphConnectionDrawingPolicy.cpp` 124–162행)), `hoverDeemphasisDarkFraction`(기본 0.8 — K2, 머티리얼 0.4 `MaterialGraphConnectionDrawingPolicy.cpp` 40행). 오류: 빈 domain InvalidArgument, 같은 domain AlreadyExists, 할당 실패.
+- `SetNodeTitleColor(domain, type, color)`: 노드 종류별 제목색. 오류: 도메인 미등록 NotFound, 할당 실패.
+- 조회 `PinColor(domain, kind, type)`·`NodeTitleColor(domain, type)`·`Domain(domain)`: 노드 종류 → 도메인 기본 → 공통 기본(위 UE 값). 자리 노드(GD14)·핀 목록을 읽지 못한 노드의 제목은 빨강이다(UE 사용 중단 노드 `FLinearColor::Red`, `SGraphNode.cpp` 640행). 고아 핀(서술에서 사라진 핀)은 빨강이다(UE orphaned pin).
+
+**`GraphNodeStyle`(공개 값).** UE 값 그대로인 것:
+- 글꼴: 제목 Bold 10(`Graph.Node.NodeTitle`)·핀 이름 Regular 9(`Graph.Node.PinName`).
+- 글자색: 제목 흰색, 비활성이면 알파 ×0.3(UE `GetNodeTitleTextColor`, `SGraphNode.cpp` 833행·`EdGraphNode.cpp` 592–600행). 핀 이름 흰색, 비활성 (1, 1, 1, 0.5), 고아 핀 빨강(비활성이면 알파 0.25 — `SGraphPin.cpp` 1253–1288행). 핀 그림은 비활성이면 알파 ×0.5(1197–1199행).
+- 여백: 제목 왼10·위5·오30·아래3(`SGraphNode` `TitleBorderMargin`), 입력 핀 slot 왼10·위4·오10·아래4와 출력 핀 slot 왼10·위4·오10·아래4(`GraphEditorSettings` 123–133행), 핀 위젯 안쪽 `PinWidgetInset` 4(UE `SGraphPin`의 SBorder 두 겹 기본 padding 2 + 2 — `SGraphPin.cpp` 370–388행·`SBorder.h` 40행), 핀 그림–이름 간격 5(`SideToSideMargin` — 이름 없는 핀도 그 칸은 남는다, `SGraphPin.cpp` 342·364행), 핀 영역 위아래 3(`SGraphNode.cpp` 1117행), 비활성 띠 좌우 2(993행), 고급 화살표 줄 왼3·위0·오3·아래3(1176행).
+- 크기: 핀 그림 데이터 15×11·흐름 12×16, 그림자 12. 비활성 배율 제목 색 ×(0.5, 0.5, 0.5, 0.4)·본문 알파 ×0.5(644·658행).
+- 근사(GD-V13): 본문 반경 6, 본문 색 (0.08, 0.08, 0.08, 0.92), 그림자 색 (0, 0, 0, 0.5), 끊김 고리 두께 1.5, 고급 화살표 높이 16, 비활성 띠는 UE 줄무늬 그림(`GraphPanel_StripesBackground`, 색 0.5·0.5·0.5·0.3) 대신 같은 색 단색. LowestDetail 제목 막대는 제목 상자를 채운다(UE의 막대 padding 75·22는 노드 크기를 바꾸므로 쓰지 않는다 — GD-V6).
+
+**노드 배치 `ComputeGraphNodeLayout(style, input, out) → Result<void>`(공개 순수 함수).** 입력: 제목 글자 크기, 입력 쪽·출력 쪽 핀 줄 목록(이름 글자 크기·`PinKind`·이름 표시 여부·기본값 편집기 크기 — NG5b는 0, NG5e가 채운다: UE는 이름과 값을 선호 폭 150의 줄바꿈 상자로 감싼다, `SGraphPin.cpp` 251–331행), 고급 화살표 줄 여부, 비활성 띠·오류 줄 글자 크기(없으면 0). 출력(노드 로컬 = 그래프 단위): 노드 크기, 제목 상자, 핀 줄 상자(slot), 핀 위젯 상자(slot − 여백 — 적중 상자), 핀 그림 상자, 연결선 끝점, 띠·오류·화살표 줄 상자.
+- 위에서 아래로: 제목(여백 + 글자), 핀 영역(위아래 3, 왼쪽 열 입력·오른쪽 열 출력을 각각 위에서부터 쌓는다), 비활성 띠(`Disabled` — UE 1087행 문구, Loc), 오류 줄, 고급 화살표 줄. 핀 줄 높이 = slot 위 4 + 안쪽 4 + max(그림 높이, 이름 높이, 편집기 높이) + 안쪽 4 + slot 아래 4. 열 폭 = slot 바깥 10 + 안쪽 4 + 그림 + 간격 5 + 이름 + 안쪽 4 + slot 안쪽 10. 노드 폭 = max(제목 폭, 입력 열 폭 + 출력 열 폭, 띠·오류·화살표 폭).
+- 연결선 끝점은 핀 그림의 바깥 가장자리 세로 중앙이다(UE 핀 위젯 가장자리 ± fudge 4 — `ConnectionDrawingPolicy.cpp` 171–179행, Kismet·머티리얼 정책의 ArrowRadius 0: 입력 x = 14, 출력 x = 폭 − 14).
+- 배치는 LOD와 무관하다(GD-V6). 이름을 그리지 않는 등급에서도 줄 크기는 같다.
+- 오류: 음수·비유한 크기 InvalidArgument, 핀 줄이 `MaxPinsPerNode`를 넘으면 CapacityExceeded, 할당 실패.
+
+**보일 핀.** 노드의 핀 목록(`GraphReadView::CollectPins`) 순서다.
+- 고급 핀(`advanced`)은 `NodeLayout::showAdvanced`가 거짓이면 연결이 없는 것만 숨긴다(UE `SGraphPin.cpp` 974–989행).
+- 캔버스 핀 표시 방식 `GraphPinVisibility`(UE `SGraphEditor::EPinVisibility`, `SGraphNode.cpp` 1198–1224행): 모두 · 연결 없는 핀 숨김 · 연결 없고 기본값도 없는 핀 숨김. 흐름 핀은 어느 방식에서도 숨기지 않는다(UE exec 핀). 셋째 방식의 "기본값 있음"은 입력 Data 핀이고 `valuePolicy`가 Hidden이 아님이다(`inputDefaults`는 바뀐 값만 담으므로 기준이 아니다) — 연결 없는 출력 핀은 숨는다. 고급 화살표 줄은 방식이 "모두"이고 고급 핀이 있을 때만 둔다(1168–1170행). NG5b는 화살표를 그리기만 하고 누르면 펼침을 바꾸는 것은 NG5c다.
+- 서술에 없는 고아 핀(`retainedPins`·간선 끝)은 그 방향 열 끝에 키 순으로 빨강으로 붙인다.
+- 자리 노드는 핀 목록이 없으므로 간선 끝과 `retainedPins`에서 핀 줄을 만들고(방향별 키 순, 데이터 종류·기본색), 오류 줄에 "Unknown node type"(Loc)과 종류 Name 원문을 둔다.
+- 핀 목록을 읽지 못한 알려진 종류의 노드(`CollectPins` 실패 — 동적 핀 함수 오류·`MaxPinsPerNode`·할당)는 노드마다 처음 한 번 Error 로그를 남기고 자리 노드처럼 그리며 오류 줄에 "Pins could not be computed"(Loc)를 둔다.
+- 핀 이름은 서술 `displayName`, 비면 데이터 핀은 키 Name 원문, 흐름 핀은 이름 없음(UE 기본 실행 핀처럼). 노드 제목은 `NodeTypeDescriptor::menu.displayName`, 비면 종류 Name 원문이다. `PinKind::Structural` 핀은 데이터 핀처럼 그린다(전이 전용 시각은 그 도메인 시각).
+
+**`GraphNodeElement`(공개 Element, 노드 하나).** 캔버스가 만들고 문서가 바뀌면 그 노드만 다시 채운다(GD15). 채울 내용(`GraphNodeContent` — 제목 Text·제목색·핀 줄(키·방향·종류·색·이름 Text·연결됨·고아)·비활성·자리 노드·핀 오류·고급 펼침·말풍선 문구와 표시·진단 표지)은 읽기 잡기 동안 복사해 쥔다(서술 `displayName`은 읽기보다 오래 살지 않을 수 있다). 그리기 순서: 본문 → 제목 색 칸(위 모서리만 둥글게, LowestDetail이면 글자 대신 막대) → 핀 그림 → 띠·오류·화살표(그림자는 노드 층 — GD-V17). 말풍선(`NodeLayout::bubble`, `bubbleVisible`)은 노드 위에 붙는 상자이고 MediumDetail 이상에서만 그린다(UE `SCommentBubble.cpp` 385–396행 — 고정 핀 기능은 NG6). 적중 상자는 노드 상자다(말풍선 제외). 선택 상태 자리(NG5c — 선택 그림자·선택 노드를 위로 올리는 순서 바꾸기)를 둔다. 진단용 채움 횟수(`FillRevision`)를 낸다.
+
+**노드 층 `GraphNodeLayer`(비공개).** 노드 Element를 쥐고 자식 geometry를 배율 zoom과 이동 (위치 − `viewOffset`) × zoom으로 놓는다(GD-V6). 측정(`ComputeGraphNodeLayout`)은 내용이 바뀔 때 모든 노드에서 하고 보관한다 — 패널 밖 노드도 측정 상자와 끝점이 있다(UE도 cull된 노드의 핀 geometry를 합성한다, `SGraphPanel.cpp` 569–599행). 패널 밖 노드는 그리기·적중에서만 뺀다(층의 자식 그리기·적중 순회 재정의 — 가시성을 Collapsed로 두지 않는다, 목록이 바뀌면 그리기 계획을 무효화). 노드 그리기 순서는 그래프의 노드 순서(정규 순서)다.
+
+**인접 표와 증분 갱신(GD15).** `GraphReadView::CollectEdgesFrom`은 간선 전체를 훑으므로 캔버스가 지금 그래프의 인접 표를 쥔다: 노드 → 들어오는·나가는 간선, 연결선 표(양 끝 키·색·두께·비활성·고아·선분). 처음·그래프 전환·`DocumentReloaded`·`Registry`와 `SetVisuals`·`SetNodeStyle`·`SetPinVisibility`·`SetDiagnostics` 호출은 전부 다시 만든다(O(N + E)). 통지 콜백 안에서는 바뀐 집합만 모으고 다음 배치에서 `Read` 한 번으로 처리한다(NG5a `ResolveGraph`와 같다). 지금 그래프가 아닌 변경은 버린다.
+
+| 통지 | 처리 |
+|---|---|
+| `NodeAdded`·`NodeRemoved` | Element 만들기·지우기, 인접 표 반영 |
+| `NodePropertiesChanged`·`NodePinsChanged`·`InputDefaultChanged`·`RetainedPinChanged` | 그 노드 다시 채움(셋째 표시 방식은 기본값으로 보이는 핀이 바뀐다), 닿은 연결선 다시 만듦 |
+| `NodeEnableStateChanged` | 그 노드 다시 채움, 닿은 연결선 다시 만듦 |
+| `EdgeAdded`·`EdgeRemoved` | 양 끝 노드 다시 채움(연결됨 표시), 그 선 더하기·빼기 |
+| `EdgeOrderChanged` | 무시 |
+| `NodeLayoutChanged` | 위치만 바뀌면 다시 놓기와 닿은 선만, 고급 펼침·말풍선이 바뀌면 다시 채움 |
+| `CommentChanged`·`BookmarkChanged`·`GraphAdded`·`GraphRenamed` | 무시(NG6·NG7) |
+| `GraphBoundaryChanged` | 동반 `NodePinsChanged`로 처리 |
+
+측정 크기가 바뀐 노드(언어 전환으로 레이블 크기가 바뀐 경우 포함)는 닿은 연결선을 다시 만든다. hover 핀·hover 선이 가리키는 노드·간선이 사라지면 지우고 캔버스 `OnMouseLeave`에서도 지운다.
+
+**적중 `GraphCanvas::HitTest(panelPoint) → GraphHit`(공개).** 결과 종류 없음·노드·핀·연결선과 노드 id·핀 키·방향·간선. 순서: 위에 그린 노드부터(그리기 역순) 핀 위젯 상자(slot 여백 제외 — UE `SGraphPin` geometry, MediumDetail 이상 — GD-V7) → 노드 상자 → 연결선(NG5b2 — 노드 밖에서만, `SGraphPanel.cpp` 671–683행) → 없음. 캔버스는 capture 없는 Move로 hover 핀·hover 연결선을 기억한다(강조용, 몸짓은 NG5c–NG5d). `PinEndpoint(node, pin) → Optional<Vec2>`(패널 좌표 — NG5d 미리보기 선 시작, UE `SGraphPanel.cpp` 632–641행), `NodeBounds(node) → Optional<Box2>`(측정 그래프 상자 — `FitAll`이 위치 점 대신 쓴다), `HoveredPin()`.
+
+**`WirePainter`(NG5b2, 공개).** 연결선 층이 쥔다(캔버스 수명 동안 하나 — GD-V8).
+- `ComputeWireTangent(start, end) → Vec2`와 `ComputeWireCurve(start, end, startDirection, endDirection) → 제어점 넷`(공개 순수 함수): GD-V8 식(앞으로 1000 clamp·(1,0)(1,0), 뒤로 200 clamp·(2,0)(1.5,0)). 방향은 UE `Params.StartDirection`·`EndDirection`이다(입력 핀에서 끄는 미리보기 선·재경유 뒤집기 — NG5d·NG6).
+- 곡선 분할: cubic Bezier를 평탄도 0.25 px 안까지 반으로 나눈다(깊이 상한 8 — `WireFlatnessTolerance`·`MaxWireSubdivisionDepth`). 곡선 모양은 zoom에만 달려 있으므로(접선이 패널 단위) 선분은 끝점 기준 상대 좌표로 확대 단계별로 쥐고, pan은 이동만 한다. 화면 밖 연결선은 4/27 곡선 bbox로 거른다.
+- 색·두께: 도메인 연결선 색 방식(출력 핀 색 — 데이터는 핀 타입 색, 흐름은 흐름 색 — 또는 고정 색), 두께 데이터 1.5·흐름 2.5(UE `DefaultDataWireThickness`·`DefaultExecutionWireThickness`). 비활성 노드에 닿은 선은 색 전체(RGBA) ×0.5·두께 0.5다 — 그 노드의 통과 핀(`NodeTypeDescriptor::passThrough`)에 닿은 선은 제외(UE `BlueprintConnectionDrawingPolicy.cpp` 492–495·584–611행). 고아 핀에 닿은 선은 빨강이다.
+- hover 판정(UE `ConnectionDrawingPolicy.cpp` 668–687·716–777·827–848행): trigger = (`SplineHoverTolerance` 2 + 두께/2)², close = 6. 곡선 bbox(끝점·4/27 접선 기여)를 √trigger + close만큼 넓혀 먼저 거르고, 17점·16선분에서 선분마다 가장 가까운 점을 구한다. 결과는 {거리², 두 끝까지 거리², hover(거리² < trigger), closeToSpline(거리 < √trigger + close — 연결선 근처에서 다른 동작을 막는 dead zone 표지)}이고 가까운 끝은 두 끝 거리 비교로 고른다(UE `ComputeBestPin` — 클릭 선택은 NG5c).
+- 강조(GD-V15, UE `ApplyHoverDeemphasis`·191–227행): hover 집합 = hover 핀(연결이 있을 때만) + hover 핀이 정확히 하나면 그 핀에 연결된 핀들, 또는 hover 연결선의 두 핀. 양 끝이 모두 집합에 있는 선은 두께 × (두께 < 2.5면 3.5, 아니면 2.5)·색을 흰색 쪽으로 0.25 섞고, 나머지는 (0, 0, 0, 0.5) 쪽으로 `hoverDeemphasisDarkFraction` 섞는다 — 둘 다 시간 비율(SmoothStep)을 곱한다. 집합이 비면 원래 색이다.
+- 간선 수 비례 비용이고 후보 줄이기(2D 격자)는 NG6이다.
+
+**캔버스 추가 API.** 생성 인자에 `SharedPtr<ui::TextShaper>`(레이블 셰이핑)를 더한다. `SetVisuals`·`SetNodeStyle`·`SetPinVisibility`·`SetDiagnostics`, `HitTest`·`PinEndpoint`·`NodeBounds`·`HoveredPin`, 진단용 연결선 재구성 횟수.
+
+**갤러리 쪽(NG5b3).** id "NodeGraph", 이름 Loc("GraphView.Gallery.NodeGraph", "Node Graph").
+- 모듈 객체(`GraphViewModule`)를 두고 Startup에서 `EditorShell::Extensions().RegisterGalleryPage`로 등록하고 Shutdown에서 토큰을 놓는다(Inspector 방식 — 의존 EditorFramework·EditorShellApi 비공개 추가). shaper는 `PanelContext::shaper`에서 받고 없으면 NotReady와 Error 로그다.
+- 비공개 표본 도메인 "Gallery": 핀 타입 Float(UE `FloatPinTypeColor` 0.357667·1.0·0.06)·Vector(UE `VectorPinTypeColor` 1.0·0.591255·0.016512)·흐름, 노드 Constant·Add·Multiply·Output·Sequence(흐름 입력 하나·출력 둘). 등록표의 NamePool은 문서 Name과 같은 pool이고 `RegisterNodeType` lease는 모듈 Startup `context.Lease()` 사본이다.
+- 표본 문서는 연결된 계산 줄, 흐름 줄, 비활성 노드(통과 핀 하나), 고급 핀이 있는 노드, 말풍선, 진단(오류·경고 하나씩), 자리 노드(등록되지 않은 종류)·고아 핀을 담고 `GraphMutatorModel`로 연다. 쪽이 문서·배치·등록표·NamePool·id 원천을 쥐므로 쪽 소멸자는 먼저 `canvas->SetModel(nullptr)`로 모델을 놓는다(자식 캔버스는 기반 `Element` 자식 목록이라 쪽 멤버보다 늦게 부서진다 — 모델이 참조를 쥔 등록표가 먼저 사라지지 않게).
+- 자가 검사: 배치를 한 번 강제한 뒤 캔버스가 있고 노드 Element 수가 표본 노드 수와 같고 연결선 표가 비어 있지 않다(연결선 표는 동기화 때 만든다). 스냅샷(`--snapshot`)을 직접 보고 확인한다.
+
+**시험(EditorTests `GraphView_*`).**
+- 배치: 고정 글자 크기로 노드 크기·핀 줄·위젯 상자·끝점(입력 x = 14, 출력 x = 폭 − 14, 줄 세로 중앙), 이름 없는 흐름 핀(간격 칸 남음), 띠·오류·화살표 줄, 편집기 크기 반영, 음수 크기 거부.
+- 보일 핀: 고급 핀(숨김·연결된 것은 보임·펼침), 표시 방식 셋(흐름 핀은 늘 보임·연결 없는 출력은 셋째에서 숨음·Hidden 정책 입력), 화살표 줄은 "모두"에서만, 고아 핀 빨강·끝에 키 순, 자리 노드 핀(간선 끝·retained 키 순), 핀 목록 실패 노드(Error 로그·오류 줄).
+- 시각 등록표: 조회 순서 셋·와일드카드 색·자리 노드 빨강·중복 등록·미등록 도메인 거부.
+- 캔버스: 주 그래프 노드 Element 수, 노드 하나 이동 → 그 노드 채움 횟수만 오르고 닿은 연결선만 다시 만듦, 간선 추가 → 양 끝만 다시 채움, 그래프 전환 → 다시 만듦, 화면 밖 노드의 끝점·상자 있음, 적중(핀 위젯·slot 여백은 노드·빈 곳, LowDetail에서 핀 적중 끔), 측정 상자로 전체 보기, 진단 표지.
+- 연결선: 접선 식(앞·뒤·clamp·방향 인자), 분할 평탄도·끝점 일치, hover(가까움·먼 점·bbox 밖·close 표지 — trigger 밖·close 안), 가까운 끝, 강조 집합(출력 하나에 선 셋 — 선 하나 hover면 그 선만 강조)·약화 색과 두께·시간 비율(수동 시계 0·0.75·1.35초), 비활성(색 ×0.5·두께 0.5·통과 핀 제외)·고아 빨강.
+- 갤러리 쪽: 셸 확장 등록·만들기·자가 검사·쪽 소멸(Inspector 갤러리 시험 방식).

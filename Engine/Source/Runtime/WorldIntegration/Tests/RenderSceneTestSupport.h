@@ -35,6 +35,9 @@ constexpr AssetId CubeAsset{Guid{0x5253435542450000ull, 3}};
 constexpr AssetId FlatAsset{Guid{0x52534d4150000000ull, 4}};
 // GPU mip이 없는 cube(쿠킹 mip 수 ≤ 건너뛴 선택 mip 수 — RS7b5b)다.
 constexpr AssetId NoMipCubeAsset{Guid{0x52534e4d43000000ull, 5}};
+// IES light profile 시험 텍스처다(Renderer 32.14.6절 RS9e3 — TextureLightProfile 둘).
+constexpr AssetId ProfileAsset{Guid{0x5253494553000000ull, 6}};
+constexpr AssetId SecondProfileAsset{Guid{0x5253494553000000ull, 7}};
 
 class SceneActor final : public Actor {
     ROCKS_NATIVE_TYPE(SceneActor, Actor, 0x7a1e5c03b94d2f18ull, 0x93c4e8a17b2d6f50ull)
@@ -65,6 +68,10 @@ struct FakeResources final : public RenderSceneResources {
         uint32 textureWidth = 0;
         uint32 textureHeight = 0;
         graphics::ChannelSwizzle textureSwizzle{};
+        // TextureLightProfile 메타(IES — 렌더 정보의 lightProfile 칸)다.
+        bool lightProfile = false;
+        float lightProfileBrightness = 0.0f;
+        float lightProfileTextureMultiplier = 0.0f;
         // Ready 머티리얼의 subsurface profile 칸·값과 override다(Renderer 32.6.12절 — 캐시처럼
         // Ready일 때만 정보에 싣는다).
         AssetId profiles[MaxProfileSlots] = {};
@@ -142,6 +149,9 @@ struct FakeResources final : public RenderSceneResources {
         out.width = entry->textureWidth;
         out.height = entry->textureHeight;
         out.swizzle = entry->textureSwizzle;
+        out.lightProfile = entry->lightProfile;
+        out.lightProfileBrightness = entry->lightProfileBrightness;
+        out.lightProfileTextureMultiplier = entry->lightProfileTextureMultiplier;
         out.handle.slot = TextureSlot(texture);
         return true;
     }

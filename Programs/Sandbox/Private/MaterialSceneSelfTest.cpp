@@ -55,6 +55,7 @@
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
+#include <Platform/Memory.h>
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/NoiseTextures.h>
 #include <RenderBase/CookedTexture.h>
@@ -1365,6 +1366,10 @@ struct LoadedContent {
     render::RenderTextureRef swapTexture;
     // 체커(T_MaterialChecker)다 — 장면 O 텍스처 판의 rect source texture(32.14.5절 RS9e2c)다.
     UploadedTexture checkerTexture;
+    // 장면 P IES profile 셋(32.14.6절 RS9e3 — /Game/Ies, IesSceneProfileCount 순)과 그 쿠킹
+    // texel(R16F → float, CPU 참조)이다.
+    UploadedTexture iesTextures[IesSceneProfileCount];
+    Array<float>* iesValues[IesSceneProfileCount] = {};
     // 머티리얼들이 쓰는 subsurface profile이다(Renderer 32.6.12절 — 에셋마다 하나, 머티리얼 순으로
     // 처음 나온 차례, 렌더러 id는 SlotHandle{위치, 1}). 월드 경로(MaterialRenderCache)와 같은
     // 규칙으로 푼다(ResolveMaterialReferenceTables·BuildMaterialProfileTable).
@@ -5146,10 +5151,27 @@ render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows,
             desc.sourceLength = CapsuleSceneSourceLength;
             desc.tangent =
                 Vec3d(CapsuleSceneTangent[0], CapsuleSceneTangent[1], CapsuleSceneTangent[2]);
+        } else if (kind == ShadingModelSceneKind::IesPoint || kind == ShadingModelSceneKind::Spot ||
+                   kind == ShadingModelSceneKind::IesSpot) {
+            // 장면 P point·spot은 큐브 중심을 향한다(IES 틀 — direction은 비추는 방향의 반대).
+            const Vec3d target(RectSceneTarget[0], RectSceneTarget[1], RectSceneTarget[2]);
+            desc.direction = (desc.position - target).TryNormalize().Value();
+            desc.tangent =
+                (Vec3d(0.0, 0.0, 1.0) - desc.direction * Dot(Vec3d(0.0, 0.0, 1.0), desc.direction))
+                    .TryNormalize()
+                    .Value();
+            if (kind != ShadingModelSceneKind::IesPoint) {
+                desc.kind = render::RenderLightKind::Spot;
+                const double cosOuter = math::Cos(math::DegreesToRadians(IesSceneSpotOuterDegrees));
+                const double cosInner = math::Cos(math::DegreesToRadians(IesSceneSpotInnerDegrees));
+                desc.cosOuterCone = static_cast<float>(cosOuter);
+                desc.invCosConeDifference = static_cast<float>(1.0 / (cosInner - cosOuter));
+            }
         } else if (kind == ShadingModelSceneKind::Rect ||
                    kind == ShadingModelSceneKind::RectBarnDoor ||
                    kind == ShadingModelSceneKind::RectTexture ||
-                   kind == ShadingModelSceneKind::RectTextureScaled) {
+                   kind == ShadingModelSceneKind::RectTextureScaled ||
+                   kind == ShadingModelSceneKind::IesRect) {
             // 면이 큐브 중심을 비춘다(direction은 비추는 방향의 반대).
             const Vec3d target(RectSceneTarget[0], RectSceneTarget[1], RectSceneTarget[2]);
             desc.kind = render::RenderLightKind::Rect;
@@ -5194,6 +5216,43 @@ void ApplyRectSceneTexture(const LoadedContent& content, ShadingModelSceneKind k
     for (uint32 index = 0; index < 4; ++index) {
         desc.rectSourceTextureScaleOffset[index] = scaleOffset[index];
     }
+}
+
+// 장면 P(32.14.6절 RS9e3)면 point 자리 광원에 그 판의 IES profile을 싣고 CPU 참조 texel을 둔다:
+// point는 축 대칭 고리, spot은 사분면 십자, rect는 대칭 없음 profile이다.
+void ApplyIesSceneProfile(const LoadedContent& content, ShadingModelSceneReadback& out,
+                          render::RenderLightDesc& desc) noexcept {
+    uint32 profile = IesSceneProfileCount;
+    if (out.kind == ShadingModelSceneKind::IesPoint) {
+        profile = 0;
+    } else if (out.kind == ShadingModelSceneKind::IesSpot) {
+        profile = 1;
+    } else if (out.kind == ShadingModelSceneKind::IesRect) {
+        profile = 2;
+    }
+
+    if (profile == IesSceneProfileCount || desc.kind == render::RenderLightKind::Directional) {
+        return;
+    }
+
+    const UploadedTexture& texture = content.iesTextures[profile];
+    const Array<float>* values = content.iesValues[profile];
+    Check(!texture.handle.IsNull() && values != nullptr &&
+              texture.extent.x == IesSceneProfileSide && texture.extent.y == IesSceneProfileSide &&
+              values->Size() == usize{IesSceneProfileSide} * IesSceneProfileSide,
+          "scene P IES profile is the 256 x 256 cooked profile with CPU texels");
+    if (texture.handle.IsNull() || values == nullptr) {
+        return;
+    }
+
+    desc.iesTexture = render::RenderTextureRef{texture.handle.slot};
+    desc.iesTextureMips = texture.mips;
+    out.lightProfile.texture = desc.iesTexture;
+    out.lightProfile.width = texture.extent.x;
+    out.lightProfile.height = texture.extent.y;
+    out.lightProfile.values.Clear();
+    out.lightProfilePresent = out.lightProfile.values.TryAppend(values->View()).IsOk();
+    Check(out.lightProfilePresent, "scene P IES profile texels copy");
 }
 
 // 장면 O 텍스처 판의 CPU atlas다: 체커(16 × 16 사분면, 선형 값 = sRGB 0·255)를 렌더러와 같은
@@ -5564,6 +5623,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
         out.lights[index] = ShadingModelLight(index, false, out.kind);
         ApplyRectSceneTexture(content, out.kind, out.lights[index]);
+        ApplyIesSceneProfile(content, out, out.lights[index]);
     }
 
     BuildRectSceneAtlas(device, content, out);
@@ -10409,7 +10469,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0003").Value()};
             constexpr usize CheckerTextureIndex = 0;
             constexpr usize SwapTextureIndex = 2;
-            bool loaded = leases.TryEnsureCapacity(TestMaterialCount + 4).IsOk();
+            bool loaded =
+                leases.TryEnsureCapacity(TestMaterialCount + 4 + IesSceneProfileCount).IsOk();
             const usize textureCount = testContent ? sizeof(textureIds) / sizeof(textureIds[0]) : 0;
             for (usize textureIndex = 0; textureIndex < textureCount; ++textureIndex) {
                 const AssetLease* lease =
@@ -10446,6 +10507,88 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                                             value.platformData.sizeY, 1},
                             mips, swizzle});
                     }
+                });
+            }
+
+            // 장면 P IES profile 셋(고정 id — TestContent Sources/Ies/import_ies.sh)을 올리고 쿠킹
+            // texel(R16F 256² 한 mip)을 CPU 참조로 둔다(32.14.6절 RS9e3).
+            const AssetId iesIds[IesSceneProfileCount] = {
+                AssetId::TryParse("5b2f0c3e-1a47-4c8e-9d61-7e3a52f4b101").Value(),
+                AssetId::TryParse("5b2f0c3e-1a47-4c8e-9d61-7e3a52f4b102").Value(),
+                AssetId::TryParse("5b2f0c3e-1a47-4c8e-9d61-7e3a52f4b103").Value()};
+            Array<float> iesValueStorage[IesSceneProfileCount] = {
+                Array<float>(allocator), Array<float>(allocator), Array<float>(allocator)};
+            for (uint32 profile = 0; testContent && profile < IesSceneProfileCount; ++profile) {
+                const AssetLease* lease = load(iesIds[profile], GeneratedType<Texture>::Id());
+                loaded = loaded && lease != nullptr;
+                if (lease == nullptr) {
+                    printf("    IES profile %u was not loaded from the cook\n", profile);
+                    continue;
+                }
+
+                (void)manager.With(*lease, [&](ObjectHandle object) noexcept {
+                    ObjectRegistry& registry = manager.Registry();
+                    const ObjectAccessContext access = registry.OwnerAccess();
+                    auto texture = registry.Resolve<Texture>(access, object);
+                    auto package = registry.Resolve<Package>(access, lease->Package());
+                    auto textureValue = texture ? texture.Value().Get()
+                                                : Result<Texture*>::Failure(texture.Error());
+                    auto packageValue = package ? package.Value().Get()
+                                                : Result<Package*>::Failure(package.Error());
+                    if (!textureValue || !packageValue) {
+                        loaded = false;
+                        return;
+                    }
+
+                    const Texture& value = *textureValue.Value();
+                    uint32 mips = 0;
+                    graphics::ChannelSwizzle swizzle;
+                    auto uploaded = UploadTexture(device, handles, allocator, value,
+                                                  *packageValue.Value(), mips, swizzle);
+                    PlatformTextureSource converted(allocator);
+                    const bool made = MakePlatformTextureSource(value.platformData, &ReadBulk,
+                                                                packageValue.Value(), converted)
+                                          .IsOk();
+                    const usize texels = usize{IesSceneProfileSide} * IesSceneProfileSide;
+                    const bool r16 = made &&
+                                     converted.source.format == graphics::PixelFormat::R16Float &&
+                                     converted.source.width == IesSceneProfileSide &&
+                                     converted.source.height == IesSceneProfileSide &&
+                                     !converted.source.mips.IsEmpty() &&
+                                     converted.source.mips[0].byteSize == texels * sizeof(uint16);
+                    Check(uploaded.IsOk() && r16,
+                          "scene P IES profile cooks to one R16F 256 x 256 mip and uploads");
+                    if (!uploaded || !r16) {
+                        loaded = false;
+                        return;
+                    }
+
+                    // mip 0은 bulk이거나 상주 꼬리 안이다.
+                    const render::CookedTextureMip& mip = converted.source.mips[0];
+                    const Span<const uint8> bytes =
+                        mip.bulk.Size() == mip.byteSize
+                            ? mip.bulk
+                            : converted.source.tail.Slice(static_cast<usize>(mip.tailOffset),
+                                                          static_cast<usize>(mip.byteSize));
+                    Array<float>& values = iesValueStorage[profile];
+                    if (!values.TryResize(texels)) {
+                        loaded = false;
+                        return;
+                    }
+
+                    for (usize index = 0; index < texels; ++index) {
+                        uint16 bits = 0;
+                        platform::MemoryCopy(&bits, bytes.Data() + index * sizeof(uint16),
+                                             sizeof(bits));
+                        values[index] = Float16::FromBits(bits).ToFloat();
+                    }
+
+                    content.iesTextures[profile] =
+                        UploadedTexture{object, uploaded.Value(),
+                                        material::MaterialTextureExtent{
+                                            value.platformData.sizeX, value.platformData.sizeY, 1},
+                                        mips, swizzle};
+                    content.iesValues[profile] = &values;
                 });
             }
 
@@ -10728,6 +10871,31 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
                     false, removals, scaledRun);
                 CheckAreaLightScene(name, textureRun, scaledRun, &Check);
+                // 장면 P(IES light profile — 32.14.6절 RS9e3): point·spot·rect에 서로 다른 profile,
+                // spot은 IES 없는 비교 판이 있다.
+                if (content.iesValues[0] != nullptr) {
+                    const ShadingModelSceneKind iesKinds[] = {
+                        ShadingModelSceneKind::IesPoint, ShadingModelSceneKind::Spot,
+                        ShadingModelSceneKind::IesSpot, ShadingModelSceneKind::IesRect};
+                    ShadingModelSceneReadback spotRun(allocator);
+                    for (const ShadingModelSceneKind iesKind : iesKinds) {
+                        ShadingModelSceneReadback iesRun(allocator);
+                        ShadingModelSceneReadback& run =
+                            iesKind == ShadingModelSceneKind::Spot ? spotRun : iesRun;
+                        run.kind = iesKind;
+                        RunShadingModelScene(
+                            device, allocator, handles, *resources.Shaders(),
+                            *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                            content, cube,
+                            Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount),
+                            false, false, removals, run);
+                        const ShadingModelSceneReadback& comparison =
+                            iesKind == ShadingModelSceneKind::IesSpot   ? spotRun
+                            : iesKind == ShadingModelSceneKind::IesRect ? rectRun
+                                                                        : shadingRun;
+                        CheckAreaLightScene(name, comparison, run, &Check);
+                    }
+                }
             }
 
             // 장면 I(subsurface profile — GBuffer D 행·문턱·atlas)를 그려 대조한다(32.6.12절
@@ -10843,6 +11011,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             for (const UploadedTexture& texture : content.textures) {
+                RetireHandle(device, handles, texture.handle, removals);
+            }
+
+            for (const UploadedTexture& texture : content.iesTextures) {
                 RetireHandle(device, handles, texture.handle, removals);
             }
 

@@ -22,6 +22,11 @@ inline float Ev100ToLuminance(float ev100) noexcept {
     return platform::PlatformMath::Pow(2.0f, ev100);
 }
 
+// UE LuminanceToEV100(Luminance) = log2(Luminance)(LuminanceMax 1)다.
+inline float LuminanceToEv100(float luminance) noexcept {
+    return platform::PlatformMath::Log2(luminance);
+}
+
 // 1/(2π(1 − cos))다(원뿔 입체각의 역수). cos는 이미 잘린 값이다.
 inline float InverseConeSolidAngle(float cosHalfConeAngle) noexcept {
     return 1.0f / (2.0f * math::Pi<float> * (1.0f - cosHalfConeAngle));

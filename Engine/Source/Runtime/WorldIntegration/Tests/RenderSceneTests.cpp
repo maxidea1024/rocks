@@ -1191,6 +1191,138 @@ TEST(WorldIntegration_RenderSceneRectLightSourceTexture) {
     CHECK(warnings.count == 1);
 }
 
+// IES light profile(Renderer 32.14.6절 RS9e3): profile이 올라오는 동안 광원 추가를 미루고(적재
+// 중으로 센다), Ready TextureLightProfile이면 handle·GPU mip 수를 싣고 그 밝기 값으로 색을
+// 계산한다(UE ComputeLightBrightness — useIesBrightness 끄면 multiplier만). TextureLightProfile이
+// 아닌 2D는 Warning 뒤 IES 없이 보내고, rect는 source texture와 IES를 함께 싣는다. 빼면 둘 다
+// 놓는다.
+TEST(WorldIntegration_RenderSceneLightIesProfile) {
+    // sink는 LogSystem보다 먼저 선언한다(LogSystem이 먼저 소멸해야 한다).
+    RenderSceneWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    FakeResources::Entry& profile = rig.resources.Ensure(ProfileAsset);
+    profile.dimension = graphics::TextureDimension::Texture2D;
+    profile.lightProfile = true;
+    profile.lightProfileBrightness = 300.0f;
+    profile.lightProfileTextureMultiplier = 1.0f;
+    FakeResources::Entry& second = rig.resources.Ensure(SecondProfileAsset);
+    second.dimension = graphics::TextureDimension::Texture2D;
+    second.textureState = TextureRenderState::Ready;
+    second.lightProfile = true;
+    second.lightProfileBrightness = 50.0f;
+    second.lightProfileTextureMultiplier = 0.5f;
+    FakeResources::Entry& flat = rig.resources.Ensure(FlatAsset);
+    flat.dimension = graphics::TextureDimension::Texture2D;
+    flat.textureState = TextureRenderState::Ready;
+
+    const ObjectHandle plain = rig.AddLight<PointLightComponent>();
+    const ObjectHandle shaped = rig.AddLight<PointLightComponent>();
+    REQUIRE(!plain.IsNull() && !shaped.IsNull());
+    const auto setProfile = [&rig](ObjectHandle light, AssetId asset) noexcept {
+        return IsTrue(
+            rig.world->With<LightComponent>(light, [&rig, asset](LightComponent& value) noexcept {
+                SoftObjectRef<Object> texture(rig.allocator);
+                return texture.TryAssign(asset, {}).IsOk() && value.SetIesTexture(texture).IsOk();
+            }));
+    };
+    REQUIRE(setProfile(shaped, ProfileAsset));
+
+    // 올라오는 중: IES 광원만 미룬다.
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.lightAdds[0].desc.iesTexture.IsNull());
+    const double plainRed = frame.packets[0].changes.lightAdds[0].desc.color.x;
+    CHECK(frame.packets[0].changes.pendingLoads == 1);
+    rig.connection->Commit(true);
+
+    // Ready: handle·mip, useIesBrightness가 꺼져 있으면 multiplier 1이라 색이 같다.
+    profile.textureState = TextureRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    const render::RenderLightDesc& added = frame.packets[0].changes.lightAdds[0].desc;
+    CHECK(added.iesTexture.slot == rig.resources.TextureSlot(ProfileAsset));
+    CHECK(added.iesTextureMips == 2);
+    CHECK(Near(added.color.x, plainRed, 1e-6 * plainRed));
+    rig.connection->Commit(true);
+
+    // profile 밝기를 쓰면 기본 밝기가 300(× 단위 변환 그대로)이다 — 기본 세기 대비 비율.
+    float intensity = 0.0f;
+    REQUIRE(IsTrue(rig.world->With<PointLightComponent>(
+        shaped, [&intensity](PointLightComponent& value) noexcept {
+            intensity = value.Intensity();
+            return value.SetUseIesBrightness(true).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(Near(frame.packets[0].changes.lightUpdates[0].desc.color.x,
+               plainRed * 300.0 / static_cast<double>(intensity), 1e-5 * plainRed));
+    rig.connection->Commit(true);
+
+    // TextureLightProfile이 아닌 2D: Warning 뒤 IES 없이(밝기도 IES 없음) 보낸다. 옛 profile은
+    // 받아들여진 뒤 표지에서 놓인다.
+    REQUIRE(setProfile(shaped, FlatAsset));
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.iesTexture.IsNull());
+    CHECK(Near(frame.packets[0].changes.lightUpdates[0].desc.color.x, plainRed, 1e-6 * plainRed));
+    CHECK(warnings.count == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(ProfileAsset)->users == 0 &&
+          rig.resources.Find(ProfileAsset)->releases == 1);
+    rig.connection->Commit(true);
+
+    // rect: source texture와 IES를 함께 싣는다(밝기 끔 — multiplier 0.5가 색을 반으로).
+    const ObjectHandle rect = rig.AddLight<RectLightComponent>();
+    const ObjectHandle plainRect = rig.AddLight<RectLightComponent>();
+    REQUIRE(!rect.IsNull() && !plainRect.IsNull());
+    REQUIRE(setProfile(rect, SecondProfileAsset));
+    REQUIRE(IsTrue(
+        rig.world->With<RectLightComponent>(rect, [&rig](RectLightComponent& value) noexcept {
+            SoftObjectRef<Object> texture(rig.allocator);
+            return texture.TryAssign(FlatAsset, {}).IsOk() &&
+                   value.SetSourceTexture(texture).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 2);
+    const render::RenderLightDesc* both = nullptr;
+    const render::RenderLightDesc* none = nullptr;
+    for (const render::RenderLightAdd& entry : frame.packets[0].changes.lightAdds) {
+        (entry.desc.iesTexture.IsNull() ? none : both) = &entry.desc;
+    }
+
+    REQUIRE(both != nullptr && none != nullptr);
+    CHECK(both->iesTexture.slot == rig.resources.TextureSlot(SecondProfileAsset));
+    CHECK(both->rectSourceTexture.slot == rig.resources.TextureSlot(FlatAsset));
+    CHECK(Near(both->color.x, 0.5 * none->color.x, 1e-6 * none->color.x));
+    rig.connection->Commit(true);
+
+    // 빼면 남은 텍스처 사용자도 놓는다.
+    REQUIRE(rig.world->DestroyComponent(rect));
+    REQUIRE(rig.world->DestroyComponent(shaped));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightRemoves.Size() == 2);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(SecondProfileAsset)->users == 0 &&
+          rig.resources.Find(FlatAsset)->users == 0 && rig.connection->LiveTextures() == 0);
+    rig.connection->Commit(true);
+    (void)logs.Pump();
+    CHECK(warnings.count == 1);
+}
+
 // 지정 cube 반사 capture(Renderer 30.3절 RS7b5a): 텍스처가 올라오는 동안 추가를 미루고(적재 중으로
 // 센다), Ready면 원천·handle·각도를 실어 추가하며, 빼면 제거가 받아들여진 뒤 텍스처를 놓는다.
 TEST(WorldIntegration_RenderSceneReflectionCaptureCubemap) {

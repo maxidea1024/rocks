@@ -1769,13 +1769,15 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
                            selfTestMaterial, Span<const render::RenderMeshAdd>(meshAdds, 2),
                            removals);
 
-        // 정리: GPU Scene 버퍼, subsurface profile atlas, 마지막 HZB handle은 RendererGpu가
-        // 돌려주고 여기서 회수한다(장면 셋의 버퍼 셋 + 장면마다 atlas 하나 + view마다 피라미드 둘 —
-        // A 둘(3프레임째), B 하나, C 둘).
+        // 정리: GPU Scene 버퍼, subsurface profile atlas, 광원 profile atlas(32.14.6절 RS9e3b),
+        // 마지막 HZB handle은 RendererGpu가 돌려주고 여기서 회수한다(장면 셋의 버퍼 셋 + 장면마다
+        // subsurface atlas 하나 + 장면마다 광원 profile atlas 하나 + view마다 피라미드 둘 — A 둘
+        // (3프레임째), B 하나, C 둘).
         Array<render::RenderHandle> retired(allocator);
         gpu.Close(device, retired);
-        Check(retired.Size() == 3 + 3 + 2 * (2 + 1 + 2),
-              "every scene GPU Scene buffer, subsurface atlas and HZB handle is handed back");
+        Check(retired.Size() == 3 + 3 + 3 + 2 * (2 + 1 + 2),
+              "every scene GPU Scene buffer, subsurface atlas, light profile atlas and HZB handle "
+              "is handed back");
         for (const render::RenderHandle handle : retired) {
             BeginRetireHandle(device, handles, handle, removals);
         }

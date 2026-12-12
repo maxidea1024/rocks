@@ -1,0 +1,24 @@
+using Rocks.Build;
+using Rocks.Build.Descriptors;
+using Rocks.Build.Rules;
+
+// Node graph screen (Docs/Design/NodeGraph section 11, UE GraphEditor): the graph canvas, node and pin visuals, wires, selection, drag and the
+// minimal node menu that domain editors (material, sound graph, AI) show their graph documents with. Edits go through a GraphViewModel: the
+// editor document session (EditorBackend GraphEditing) or a standalone mutator (gallery, tests). Loaded at run time by the RocksStrata host
+// (StrataFeatureModules, DynamicModules).
+public sealed class GraphView : EngineModuleRules
+{
+    protected override string Group => "Editor";
+
+    protected override string ModuleName => "GraphView";
+
+    // Loaded after the shell module, like the other editor feature modules (Docs/Design/RocksStrata section 6.3 step 4).
+    protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
+
+    // Public: the model reads and edits graph documents (NodeGraph) through the editor session and commands (EditorBackend); the canvas is a UI
+    // element (UiCore, UiFramework); command titles are Text (Localization).
+    protected override string[] PublicDependencies => ["Core", "NodeGraph", "EditorBackend", "UiCore", "UiFramework", "Localization"];
+
+    // ModuleLoader: the module entry.
+    protected override string[] PrivateDependencies => ["ModuleLoader"];
+}

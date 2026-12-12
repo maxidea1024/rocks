@@ -3,8 +3,9 @@
 // CreateAreaLight). CPU 짝은 Renderer/RectLightLtc.h(LTC 반사)와 Sandbox ForwardLightingReference다.
 //
 // 포함하기 전에 LTC 표 텍스처 이름을 정의해야 한다:
-//   DIRECT_LIGHTING_LTC_TABLE·DIRECT_LIGHTING_LTC_TABLE_SAMPLER — 64 × 128 LTC 표(RGBA16Float, Renderer
-//     LtcTableFormat — 위 절반 역행렬, 아래 절반 진폭)와 bilinear clamp sampler
+//   DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS·DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER — 광원 profile atlas(RGBA16Float
+//     2D 배열 — slice 0 왼쪽 위 64 × 128이 LTC 표: 위 절반 역행렬, 아래 절반 진폭, 32.14.6절 RS9e3)와 bilinear
+//     clamp sampler
 //   DIRECT_LIGHTING_RECT_ATLAS·DIRECT_LIGHTING_RECT_ATLAS_SAMPLER — source texture atlas(32.14.5절 RS9e2c,
 //     RG11B10, trilinear clamp)
 #pragma once
@@ -20,8 +21,8 @@
 #define RECT_LIGHT_SOURCE_TEXTURE 1
 #endif
 
-#if !defined(DIRECT_LIGHTING_LTC_TABLE) || !defined(DIRECT_LIGHTING_LTC_TABLE_SAMPLER)
-#error "RectLight.rsh requires DIRECT_LIGHTING_LTC_TABLE and DIRECT_LIGHTING_LTC_TABLE_SAMPLER"
+#if !defined(DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS) || !defined(DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER)
+#error "RectLight.rsh requires DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS and DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER"
 #endif
 
 // UE RECT_LIGHT_SAFE_THRESHOLD(모서리 적분의 1 − cos²·1 + cos 하한)다.
@@ -235,11 +236,19 @@ float3 RectGgxApproxLtc(float roughness, float3 specularColor, float3 N, float3 
         const float NoV = saturate(abs(dot(N, V)) + 1e-5);
         float2 uv = float2(roughness, sqrt(1.0 - NoV));
         uv = uv * ((RectLtcTableSize - 1.0) / RectLtcTableSize) + 0.5 / RectLtcTableSize;
-        // 표 한 장의 위 절반(역행렬)·아래 절반(진폭)이다 — v는 칸 중심이라 절반 경계를 넘지 않는다.
-        const float4 m = DIRECT_LIGHTING_LTC_TABLE.SampleLevel(DIRECT_LIGHTING_LTC_TABLE_SAMPLER,
-                                                               float2(uv.x, uv.y * 0.5), 0.0);
-        const float2 amplitude = DIRECT_LIGHTING_LTC_TABLE.SampleLevel(DIRECT_LIGHTING_LTC_TABLE_SAMPLER,
-                                                                       float2(uv.x, 0.5 + uv.y * 0.5), 0.0).xy;
+        // 표(atlas slice 0 왼쪽 위 64 × 128)의 위 절반(역행렬)·아래 절반(진폭)이다 — v는 칸 중심이라 절반 경계를
+        // 넘지 않는다. 한 변이 2의 거듭제곱이라 (64, 128) ÷ 한 변 배율은 texel 위치를 바꾸지 않는다.
+        uint atlasWidth;
+        uint atlasHeight;
+        uint atlasSlices;
+        DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS.GetDimensions(atlasWidth, atlasHeight, atlasSlices);
+        const float2 tableScale = float2(RectLtcTableSize / float(atlasWidth), 2.0 * RectLtcTableSize / float(atlasHeight));
+        const float4 m = DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS.SampleLevel(
+            DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER, float3(float2(uv.x, uv.y * 0.5) * tableScale, 0.0), 0.0);
+        const float2 amplitude = DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS
+                                     .SampleLevel(DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER,
+                                                  float3(float2(uv.x, 0.5 + uv.y * 0.5) * tableScale, 0.0), 0.0)
+                                     .xy;
         // 역행렬 행 (x, 0, z), (0, 1, 0), (y, 0, w) × 접선 틀(행 T1, T2, N)이다.
         const float3 T1 = normalize(V - N * dot(N, V));
         const float3 T2 = cross(N, T1);

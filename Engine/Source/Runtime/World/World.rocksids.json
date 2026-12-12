@@ -1088,6 +1088,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LightComponent::iesBrightnessScale_",
+      "id": "bd3827bed898486ab9a09ddd7e5b7868",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::iesTexture_",
+      "id": "c5bdc75406134635bf08156d5288bd87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LightComponent::lightingChannels_",
       "id": "2e8d81422c8a43aaacf78aafb156a897",
       "aliases": [],
@@ -1146,6 +1160,13 @@
       "kind": "field",
       "name": "rocks::LightComponent::temperature_",
       "id": "866814b10b3445c289974a1dd9d1f918",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::useIesBrightness_",
+      "id": "833e9e12bb0845d994c78a6856cf27f2",
       "aliases": [],
       "retired": false
     },
