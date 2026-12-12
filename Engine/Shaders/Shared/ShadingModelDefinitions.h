@@ -19,12 +19,12 @@
 
 // GBuffer D(custom data)를 쓰는 shading model의 비트 집합(1 << 번호)이다. 렌더러가 평가하는 모델만
 // 넣는다(RS9a1 — Subsurface·ClearCoat·TwoSidedFoliage·Cloth, RS9b1b3 — SubsurfaceProfile, RS9b5a —
-// Eye. Hair는 RS9c에서 더한다). 머티리얼 생성 정의 MATERIAL_SHADING_MODELS(같은 비트 집합)와 겹치면
+// Eye, RS9c — Hair). 머티리얼 생성 정의 MATERIAL_SHADING_MODELS(같은 비트 집합)와 겹치면
 // GBuffer PS가 D를 쓴다.
 #define SHADINGMODEL_CUSTOM_DATA_MASK                                                              \
     ((1 << SHADINGMODEL_SUBSURFACE) | (1 << SHADINGMODEL_CLEAR_COAT) |                             \
      (1 << SHADINGMODEL_SUBSURFACE_PROFILE) | (1 << SHADINGMODEL_TWOSIDED_FOLIAGE) |               \
-     (1 << SHADINGMODEL_CLOTH) | (1 << SHADINGMODEL_EYE))
+     (1 << SHADINGMODEL_CLOTH) | (1 << SHADINGMODEL_EYE) | (1 << SHADINGMODEL_HAIR))
 
 // SubsurfaceProfile 표면의 opacity가 이 값 이하이면 DefaultLit로 바꾸고 D를 0으로 둔다(UE
 // SSSS_OPACITY_THRESHOLD_EPS — SubsurfaceProfileCommon.ush:32, SetGBufferForShadingModel
@@ -37,8 +37,8 @@
 
 // SSS 투과 그림자를 받는 shading model의 비트 집합이다(UE IsSubsurfaceModel 가운데 렌더러가
 // 평가하는 모델 — DeferredShadingCommon.ush:325–333, 32.3절). 광원 그림자 표본 때 opacity로 정한
-// density의 SSS 갈래 PCF를 함께 부른다. Eye(RS9b5a)는 density가 1이다(UE bIsEyeOrHair). Hair는
-// RS9c에서 더한다. SubsurfaceProfile은 투과 광학 깊이 갈래다(32.6.19절).
+// density의 SSS 갈래 PCF를 함께 부른다. Eye(RS9b5a)·Hair(RS9c)는 density가 1이다(UE bIsEyeOrHair).
+// SubsurfaceProfile은 투과 광학 깊이 갈래다(32.6.19절).
 #define SHADINGMODEL_SUBSURFACE_SHADOW_MASK                                                        \
     ((1 << SHADINGMODEL_SUBSURFACE) | (1 << SHADINGMODEL_TWOSIDED_FOLIAGE) |                       \
-     (1 << SHADINGMODEL_EYE))
+     (1 << SHADINGMODEL_EYE) | (1 << SHADINGMODEL_HAIR))

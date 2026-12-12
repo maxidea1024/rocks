@@ -85,6 +85,12 @@ float4 EncodeGBufferCustomData(SurfaceAttributes surface, float3 topNormal) {
         return float4(surface.subsurfaceProfile, 0.0, 0.0, surface.opacity);
     }
 
+    if (surface.shadingModel == ShadingModelHair) {
+        // UE ShadingModelsMaterial.ush:132–137(32.11절 RS9c): xy = octahedron(픽셀 법선 — hair tangent) × 0.5 + 0.5,
+        // z = Backlit, w = 0.
+        return float4(EncodeOctahedral(topNormal) * 0.5 + 0.5, surface.customData0, 0.0);
+    }
+
     if (surface.shadingModel == ShadingModelEye) {
         // UE ShadingModelsMaterial.ush:148–196(IRIS_NORMAL 0 — 32.10절 RS9b5a): (profile, IrisPlaneNormal 팔면체
         // 코드, 1 − IrisMask).
@@ -178,6 +184,9 @@ SurfaceAttributes GBufferSurfaceAttributes(GBufferData data) {
     } else if (data.shadingModel == ShadingModelSubsurfaceProfile) {
         surface.subsurfaceProfile = data.customData.r;
         surface.opacity = data.customData.a;
+    } else if (data.shadingModel == ShadingModelHair) {
+        // Backlit만 되돌린다(조명은 GBuffer A 법선을 쓴다 — UE도 D.xy를 읽지 않는다).
+        surface.customData0 = data.customData.z;
     } else if (data.shadingModel == ShadingModelEye) {
         // EncodeGBufferCustomData Eye의 역(IrisMask = 1 − D.a, IrisDistance = B r — 조명 metallic 0은
         // MakeShadingParameters가 정한다).

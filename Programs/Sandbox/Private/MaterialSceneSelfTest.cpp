@@ -149,6 +149,9 @@ enum class TestMaterial : uint8 {
     // Eye 둘(RS9b5a 32.10절 — 장면 J만 쓴다): TangentOutput 출력(IrisPlaneNormal), 출력 없음.
     Eye,
     EyeNoTangent,
+    // Hair 둘(RS9c 32.11절 — 장면 K만 쓴다).
+    Hair,
+    HairRough,
     // ClearCoat 아래 법선 둘(RS9a2 32.4절 — Programs/Sandbox/TestContentClearCoatNormal 쿠킹에만
     // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
     ClearCoatBottomNormal,
@@ -237,6 +240,8 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_ProfileTransmission",
                                          "/Game/Materials/M_Eye",
                                          "/Game/Materials/M_EyeNoTangent",
+                                         "/Game/Materials/M_Hair",
+                                         "/Game/Materials/M_HairRough",
                                          "/Game/Materials/M_ClearCoatBottomNormal",
                                          "/Game/Materials/M_ClearCoatNoBottomNormal",
                                          "/Game/Materials/M_EyeIrisNormal",
@@ -275,12 +280,12 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {1.6f, 0.4f, 1.2f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f}, {0.2f, 0.4f, 0.6f},
-    {0.1f, 0.6f, 0.3f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
+    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f}, {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1322,9 +1327,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 57, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 59, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -5013,6 +5020,11 @@ const SceneInstance ClearCoatNormalCubes[ClearCoatNormalCubeCount] = {
 const SceneInstance EyeCubes[EyeCubeCount] = {
     {Shape::Cube, TestMaterial::Eye, ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
     {Shape::Cube, TestMaterial::EyeNoTangent,
+     ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
+// 장면 K 큐브다(32.11절 RS9c — 순서는 HairCube*): 장면 G ClearCoat·Subsurface 큐브 자리·회전.
+const SceneInstance HairCubes[HairCubeCount] = {
+    {Shape::Cube, TestMaterial::Hair, ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
+    {Shape::Cube, TestMaterial::HairRough,
      ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
 // 장면 J 켬 갈래 큐브다(32.10.4절 RS9b5b — 설정 켬 프로젝트, 순서는 EyeCube*).
 const SceneInstance EyeIrisNormalCubes[EyeCubeCount] = {
@@ -9090,6 +9102,19 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
                                        const Vec3d& normal, const Vec3d& v, double gbufferAo,
                                        bool deferred) noexcept {
     IndirectTerms terms;
+    // Hair(32.11절 RS9c — 셰이더 SkyLighting Hair 갈래): sky 확산 색은 EvaluateEnvHair, SH 조회
+    // 방향은 그 가상 반사 방향이고 반사는 없다. Deferred 확산은 min(GBuffer AO, 화면 AO 1)이다.
+    if (surface.shadingModel == ShadingModel::Hair) {
+        Vec3d lookup;
+        const Vec3d hairColor = ReferenceHairEnvDiffuseColor(surface, v, normal, lookup);
+        const double hairScale = deferred ? math::Min(gbufferAo, 1.0) : 1.0;
+        terms.diffuse =
+            Multiply(Multiply(render::SkyShDiffuse(packed, lookup), run.skyColor), hairColor) *
+            hairScale;
+        terms.total = terms.diffuse;
+        return terms;
+    }
+
     const double cubeMaxMip =
         static_cast<double>(render::SkyLightCubeMipCount(run.skyCubeSize) - 1);
     const double metallic = math::Clamp(surface.metallic, 0.0, 1.0);
@@ -9318,7 +9343,8 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
 
                 const bool gbufferPath = path == 1 && !translucent;
                 ReferenceSurface shaded = surface;
-                Vec3d normal = pixel.normal;
+                // 장면 K(Hair)의 Forward+ 법선은 머티리얼 normal 입력(hair tangent)이다.
+                Vec3d normal = ShadingModelPixelNormal(run, pixel);
                 double gbufferAo = 1.0;
                 uint32 storedModel = 0;
                 if (gbufferPath) {
@@ -9512,6 +9538,15 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                   path == 0 ? "scene I Forward+ sky lighting matches the DefaultLit CPU reference"
                             : "scene I Deferred view without scattering matches the DefaultLit "
                               "sky CPU reference");
+            continue;
+        }
+
+        if (run.kind == ShadingModelSceneKind::Hair) {
+            Check(covered, "scene K indirect frame compares both Hair cubes");
+            Check(mismatches[path] == 0,
+                  path == 0 ? "scene K Forward+ sky lighting matches the CPU EvaluateEnvHair"
+                            : "scene K Deferred sky lighting matches the CPU EvaluateEnvHair with "
+                              "the decoded GBuffer");
             continue;
         }
 
@@ -10140,6 +10175,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                      removals, eyeRun);
                 CheckEyeScene(name, eyeRun, &Check);
                 CheckShadingModelIndirect(name, eyeRun, allocator);
+                // 장면 K(Hair — 큐브 둘, 그림자 프레임, 32.11절 RS9c)다.
+                ShadingModelSceneReadback hairRun(allocator);
+                hairRun.kind = ShadingModelSceneKind::Hair;
+                RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube,
+                                     Span<const SceneInstance>(HairCubes, HairCubeCount), false,
+                                     true, removals, hairRun);
+                CheckHairScene(name, hairRun, &Check);
+                CheckShadingModelIndirect(name, hairRun, allocator);
             }
 
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절
