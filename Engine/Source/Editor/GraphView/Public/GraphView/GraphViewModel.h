@@ -1,0 +1,102 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <GraphView/GraphEditResult.h>
+#include <GraphView/GraphViewModelListener.h>
+#include <GraphView/GraphViewRead.h>
+#include <Localization/Text.h>
+
+namespace rocks::editor {
+
+// 그래프 화면이 문서를 읽고 바꾸는 유일한 길이다(Docs/Design/NodeGraph 11.4절 GD-V1). 에디터 문서는
+// GraphSessionModel(EditorBackend 세션·기록부), 갤러리·시험·문서 없는 도구는 GraphMutatorModel(독립
+// mutator와 자체 undo 목록)이다. 화면(GraphCanvas)이 SharedPtr로 쥔다. 소유 스레드(UI 스레드)
+// 전용이다.
+//
+// 변경 호출(Execute·bracket 넷·Undo·Redo)은 통지 콜백 안에서 Busy다(콜백 안 명령의 patch가 바깥
+// patch보다 먼저 쌓이면 LIFO가 깨진다 — 8.7절 세션 규칙과 같다). 제목은 Text다(기록부 제목은 그
+// 자리에서 원문 문맥으로 푼 문구).
+//
+// bracket(노드 drag·기본값 slider): BeginInteraction → UpdateInteraction 여러 번 →
+// CommitInteraction(undo 하나) 또는 CancelInteraction(되돌림). 모델은 자기 bracket 하나를 쥔다.
+// InteractionOpen은 저장한 상태만 믿지 않는다 — 밖에서(셸 CancelDocumentInteractions) 취소되면
+// 거짓이다.
+//
+// 사용 예(노드 drag):
+//   if (model.IsReadOnly()) { return; }
+//   if (!model.BeginInteraction(Loc("GraphView.Move", "Move Node")).IsSuccess()) { return; }
+//   model.UpdateInteraction(moveList);   // 끄는 동안 여러 번
+//   model.CommitInteraction();           // 놓으면 undo 하나
+class ROCKS_GRAPHVIEW_API GraphViewModel {
+public:
+    virtual ~GraphViewModel() noexcept;
+
+    GraphViewModel(const GraphViewModel&) = delete;
+    GraphViewModel& operator=(const GraphViewModel&) = delete;
+
+    // 읽기 잡기다. 오류: 닫힌 모델 NotFound, 세션 객체 조회 오류(StaleHandle·WrongThread 등).
+    virtual Result<GraphViewRead> Read() noexcept = 0;
+
+    // 명령 목록 하나를 적용하고 undo 하나로 기록한다(빈 patch는 기록하지 않는다). 열린 bracket이
+    // 있으면 Busy다.
+    virtual GraphEditResult Execute(const nodegraph::GraphCommandList& commands,
+                                    const Text& title) noexcept = 0;
+
+    // 자기 bracket을 연다(이미 열려 있으면 Busy).
+    virtual GraphEditResult BeginInteraction(const Text& title) noexcept = 0;
+    // 열린 bracket에 명령 목록을 적용한다(즉시 반영 — 검증 실패면 bracket은 열린 채 남는다). 열린
+    // bracket이 없으면 TransactionMismatch다.
+    virtual GraphEditResult
+    UpdateInteraction(const nodegraph::GraphCommandList& commands) noexcept = 0;
+    // bracket을 닫아 합친 변경을 undo 하나로 기록한다.
+    virtual GraphEditResult CommitInteraction() noexcept = 0;
+    // bracket을 취소해 되돌린다.
+    virtual GraphEditResult CancelInteraction() noexcept = 0;
+    virtual bool InteractionOpen() const noexcept = 0;
+
+    virtual GraphEditResult Undo() noexcept = 0;
+    virtual GraphEditResult Redo() noexcept = 0;
+    virtual bool CanUndo() const noexcept = 0;
+    virtual bool CanRedo() const noexcept = 0;
+
+    // 문서를 바꿀 수 없는지다: 문서 읽기 전용, 세션·mutator 고장, 닫힌 모델. 변경 통지가 없으므로
+    // 화면은 몸짓을 시작할 때마다 묻는다.
+    virtual bool IsReadOnly() const noexcept = 0;
+
+    // 통지 구독이다. 발행 중 추가는 다음 발행부터, 제거는 즉시다. 오류: 이미 있음 AlreadyExists,
+    // 할당 실패 OutOfMemory.
+    Result<void> AddListener(GraphViewModelListener& listener) noexcept;
+    void RemoveListener(GraphViewModelListener& listener) noexcept;
+
+    // 통지를 옮기는 중(콜백 안)인지다.
+    bool Notifying() const noexcept {
+        return notifying_ > 0;
+    }
+
+protected:
+    explicit GraphViewModel(Allocator& allocator) noexcept;
+
+    // 구독자에게 묶음을 옮긴다(own — 이 모델의 호출이 낸 묶음).
+    void NotifyChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept;
+    // 구독자에게 닫힘을 알린다.
+    void NotifyClosed() noexcept;
+
+    // 통지 콜백 안의 변경 호출 거부다(Rejected·Busy).
+    static GraphEditResult BusyResult() noexcept;
+    static GraphEditResult RejectedResult(CommandIssue issue,
+                                          ErrorCode error = ErrorCode::None) noexcept;
+    static GraphEditResult FailedResult(ErrorCode error) noexcept;
+
+    Allocator& allocator_;
+
+private:
+    void EndNotify() noexcept;
+
+    Array<GraphViewModelListener*> listeners_;
+    // 발행 중 깊이와 발행 중 뺀 구독자가 있었는지다(뺀 칸은 null — 발행이 끝나면 지운다).
+    uint32 notifying_ = 0;
+    bool removedWhileNotifying_ = false;
+};
+
+} // namespace rocks::editor

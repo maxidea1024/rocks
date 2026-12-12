@@ -198,7 +198,7 @@ Strata ST4f와 같은 단계다([Rocks Strata](../RocksStrata/09-Milestones.ko.m
 
 **세션 `GraphEditSession`과 표 `GraphEditing`.**
 - `GraphEditing`은 열린 세션 표다. 세션 키는 **(패키지 AssetId, 객체)** 다. 문서 창을 닫아도(`CloseDocument`) 세션은 남는다 — 그 기록부에 세션을 가리키는 단계가 남아 있기 때문이다. 다시 열면 같은 세션을 돌려준다.
-- 패키지가 닫히거나 다시 열리면 세션을 부순다. `AssetEditing`이 기록부를 비운 뒤(`OnClosed` — STD27) 새 통지 `AssetEditingListener::OnPackagesClosed(Span<const AssetId>)`를 보내고, `GraphEditing`이 그 패키지의 세션을 지운다. 그래서 세션을 가리키는 단계는 늘 세션보다 먼저 사라진다(patch의 mutator 식별이 raw pointer라 같은 주소에 새 mutator가 생겨도 옛 patch가 남지 않는다).
+- 패키지가 닫히거나 다시 열리면 세션을 부순다. `AssetEditing`이 기록부를 비운 뒤(`OnClosed` — STD27) 새 통지 `AssetEditingListener::OnPackagesClosed(Span<const AssetId>)`를 보내고, `GraphEditing`이 그 패키지의 세션을 지운다. 그래서 세션을 가리키는 단계는 늘 세션보다 먼저 사라진다(patch의 mutator 식별이 raw pointer라 같은 주소에 새 mutator가 생겨도 옛 patch가 남지 않는다). 세션을 부수기 직전(패키지 닫기·`GraphEditing` 소멸)에는 `GraphEditingListener::OnSessionClosing(GraphEditSession&)`을 보낸다(`GraphEditing::AddListener` — 그래프 화면 모델이 세션에서 손을 뗀다, 11.4절 NG5a). 그 콜백 안의 `Open`은 Busy, 패키지 닫기는 Fatal이다.
 - `GraphEditing`을 세션이 남은 채 부수면 기록부를 비운 뒤 부순다(셸 종료 순서). 기록부가 적용·통지 중이라 비울 수 없으면 Fatal이다(단계가 부서진 세션을 가리키게 된다).
 - `Open(DocumentId, ObjectHandle object, const GraphBinding&) → GraphEditSession*`
   - 같은 키의 세션이 있으면 그것을 돌려준다(binding이 다르면 `InvalidArgument`).

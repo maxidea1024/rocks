@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView"];
 
     // Tests of runtime modules outside the Object family.
     private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress", "Projects"];
@@ -172,6 +172,9 @@ public abstract class TestsModule : ModuleRules
         // The structural edit tests build an editor world with the world fixture actors and components (Docs/Design/RocksStrata section 17.11).
         // The asset editing tests open test asset packages in an editor package set (Docs/Design/RocksStrata section 19.10).
         ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing"],
+        // The graph screen session model tests open a graph test asset in an editor package set like the EditorBackend graph editing tests
+        // (Docs/Design/NodeGraph section 11.4 NG5a).
+        ["GraphView"] = ["ObjectSerialization", "AssetTestFixtures", "ContentHashing"],
         // The shell autosave tests write copies of test asset packages from an editor package set (Docs/Design/RocksStrata section 32.5).
         ["EditorFramework"] = ["AssetTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],

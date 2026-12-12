@@ -32,7 +32,7 @@ bool TouchesDomain(Span<const nodegraph::NodeTypeKey> keys, Name domain) noexcep
 GraphEditing::GraphEditing(Allocator& allocator, AssetEditing& assets,
                            EditDocuments& documents) noexcept
     : allocator_(allocator), assets_(assets), documents_(documents), sessions_(allocator),
-      watches_(allocator) {
+      watches_(allocator), listeners_(allocator) {
 }
 
 GraphEditing::~GraphEditing() {
@@ -45,6 +45,11 @@ GraphEditing::~GraphEditing() {
                             "would outlive their "
                             "sessions");
         }
+    }
+
+    // 화면 모델이 세션에서 손을 떼게 알린다(소멸 — 남은 세션 모두).
+    for (usize index = sessions_.Size(); index > 0; --index) {
+        NotifySessionClosing(*sessions_[index - 1]);
     }
 
     sessions_.Clear();
@@ -100,7 +105,7 @@ Result<GraphEditSession*> GraphEditing::Open(DocumentId id, ObjectHandle object,
         return Result<GraphEditSession*>::Failure(idle.Error());
     }
 
-    // 등록표 변경 반영 중에는 세션 표를 바꾸지 않는다(그 반복이 표를 돈다).
+    // 등록표 변경 반영·세션 닫힘 통지 중에는 세션 표를 바꾸지 않는다(그 반복이 표를 돈다).
     if (dispatching_ > 0) {
         return Result<GraphEditSession*>::Failure(ErrorCode::Busy);
     }
@@ -159,6 +164,58 @@ Result<GraphEditSession*> GraphEditing::Open(DocumentId id, ObjectHandle object,
     return Result<GraphEditSession*>::Success(session);
 }
 
+Result<void> GraphEditing::AddListener(GraphEditingListener& listener) noexcept {
+    for (GraphEditingListener* existing : listeners_) {
+        if (existing == &listener) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    return listeners_.TryPushBack(&listener);
+}
+
+void GraphEditing::RemoveListener(GraphEditingListener& listener) noexcept {
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        if (listeners_[index] != &listener) {
+            continue;
+        }
+
+        if (notifyingListeners_ > 0) {
+            listeners_[index] = nullptr;
+            removedWhileNotifying_ = true;
+        } else {
+            (void)listeners_.TryRemoveAt(index, 1);
+        }
+
+        return;
+    }
+}
+
+void GraphEditing::NotifySessionClosing(GraphEditSession& session) noexcept {
+    ++dispatching_;
+    ++notifyingListeners_;
+    // 발행 중 추가된 구독자는 다음 발행부터다(지금 수까지만 돈다).
+    const usize count = listeners_.Size();
+    for (usize index = 0; index < count; ++index) {
+        if (listeners_[index] != nullptr) {
+            listeners_[index]->OnSessionClosing(session);
+        }
+    }
+
+    --notifyingListeners_;
+    --dispatching_;
+    if (notifyingListeners_ > 0 || !removedWhileNotifying_) {
+        return;
+    }
+
+    removedWhileNotifying_ = false;
+    for (usize index = listeners_.Size(); index > 0; --index) {
+        if (listeners_[index - 1] == nullptr) {
+            (void)listeners_.TryRemoveAt(index - 1, 1);
+        }
+    }
+}
+
 GraphEditSession* GraphEditing::Find(AssetId package, ObjectHandle object) const noexcept {
     for (const UniquePtr<GraphEditSession>& session : sessions_) {
         if (session->GetAssetId() == package && session->GetObject() == object) {
@@ -192,6 +249,7 @@ void GraphEditing::OnPackagesClosed(Span<const AssetId> ids) noexcept {
                             "its session is still dispatching");
         }
 
+        NotifySessionClosing(session);
         nodegraph::NodeTypeRegistry& registry = *session.Binding().registry;
         (void)sessions_.TryRemoveAt(index - 1, 1);
         Unwatch(registry);
