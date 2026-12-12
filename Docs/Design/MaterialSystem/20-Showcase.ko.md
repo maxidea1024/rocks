@@ -451,3 +451,4 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 - **자리.** PlayerStart(자유 이동 카메라 시작점)를 그 전시물 구체 중심에서 −X로 200 cm, 위로 30 cm에 두고 구체 중심을 본다(pitch −8.5° = atan(30 ÷ 200)). 시야에 양옆 칸(170 cm)과 뒷줄이 든다. 그 뒤는 자유 이동이고 T 키 투어도 그대로다.
 - **없는 이름.** 맵 표에 없으면 Error 로그(이름과 예 `MI_WaterClear`)를 남기고 맵 채우기가 NotFound로 실패한다(조용히 전경으로 대체하지 않는다).
 - **확인.** `--showcase-focus MI_WaterClear --capture`로 그 전시물이 화면 가운데 오는지 직접 본다.
+- **맑은 물 기본값(사용자 지적 — 바로 보기로 "안 비친다").** 바로 보기 capture에서 Glass 안에는 뒷줄 Car Paint·Pearl이 또렷한데 Clear Water 안에는 뒷줄 구체가 없었다. SingleLayerWater는 물 표면에서 화면상 뒤 불투명까지를 모두 물로 본다(UE `SingleLayerWaterShading.ush` — 물 부피 깊이 = 뒤 깊이 − 물 깊이). 부모 `M_ShowcaseWater` 기본 계수(산란 (0.002, 0.004, 0.005)·흡수 (0.005, 0.002, 0.001) /cm)는 뒷줄까지 약 300 cm에서 투과가 12–17%라 구체가 물색에 묻히고 50 cm 뒤 받침대만 남았다. 기본값을 맑은 물(흡수 (0.0015, 0.0004, 0.0002)·산란 (0.0001, 0.0002, 0.0002) /cm — 300 cm 투과 약 0.62·0.88·0.92)로 바꾼다. 기본값을 쓰는 Clear Water·Ripples·No Refraction이 바뀌고, 자기 계수를 가진 Tropical·Deep Ocean·Glacier·Murky·Swamp는 그대로다.
