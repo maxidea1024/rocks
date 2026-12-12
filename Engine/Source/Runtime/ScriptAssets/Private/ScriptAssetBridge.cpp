@@ -31,6 +31,10 @@ constexpr StringView LoadAllDescriptor = "A<zs2>>x";
 constexpr StringView ProgressName = "LoadRequest.Progress";
 // `LoadRequest.Progress`의 서술자다(수신자 요청 handle Ref 1, 결과 float Scalar 1).
 constexpr StringView ProgressDescriptor = "x>f64";
+// `Assets.Find<T>(path)` — 경로 string, 결과 `Soft<T>?`(Scalar [있음, AssetLo, AssetHi] — 29.14절).
+constexpr StringView FindName = "Assets.Find";
+constexpr StringView FindDescriptor = "s>?<zs2>";
+constexpr uint32 OptionalSoftSlots = 3;
 // `Soft<T>` 값의 Scalar slot 수다(AssetLo·AssetHi).
 constexpr uint32 SoftValueSlots = 2;
 constexpr StringView NoAssetManagerReason = "no asset manager is given to the script asset bridge";
@@ -247,8 +251,8 @@ Result<void> ScriptAssetBridge::Install(void* context, ScriptSession& session,
     const ScriptLanguageFunction functions[] = {
         {SoftLoadName, &bridge, &ScriptAssetBridge::BindLoad, &ScriptAssetBridge::CallLoad},
         {LoadAllName, &bridge, &ScriptAssetBridge::BindLoadAll, &ScriptAssetBridge::CallLoadAll},
-        {ProgressName, &bridge, &ScriptAssetBridge::BindProgress,
-         &ScriptAssetBridge::CallProgress}};
+        {ProgressName, &bridge, &ScriptAssetBridge::BindProgress, &ScriptAssetBridge::CallProgress},
+        {FindName, &bridge, &ScriptAssetBridge::BindFind, &ScriptAssetBridge::CallFind}};
     for (const ScriptLanguageFunction& function : functions) {
         if (auto registered = runtime.RegisterLanguageFunction(function); !registered) {
             reason.AppendFormat("the host function '{}' could not be registered ({})",
@@ -529,6 +533,78 @@ sparks::VmFaultKind ScriptAssetBridge::CallProgress(void* context, uint64,
     return sparks::VmFaultKind::None;
 }
 
+Result<uint64> ScriptAssetBridge::BindFind(void* context, StringView name, StringView descriptor,
+                                           TypeId typeArgument,
+                                           StringBuilderBase& reason) noexcept {
+    ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
+    if (ScriptAssetNameHead(name) != FindName) {
+        reason.Append("the script asset bridge has no host function with this name");
+        return Result<uint64>::Failure(ErrorCode::NotFound);
+    }
+
+    if (descriptor != FindDescriptor) {
+        reason.AppendFormat("descriptor '{}' does not match the host signature '{}'", descriptor,
+                            FindDescriptor);
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return bridge.BindLoadType(typeArgument, reason);
+}
+
+sparks::VmFaultKind ScriptAssetBridge::CallFind(void* context, uint64 value,
+                                                sparks::VmHostCall& call) noexcept {
+    ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
+    if (bridge.assets_ == nullptr || value >= bridge.loadTypes_.Size() ||
+        call.Buffers().Size() < 1 || call.Scalars().Size() < OptionalSoftSlots) {
+        return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다 — 계약 위반
+    }
+
+    // 없음은 모든 slot 0이다(Soft 묶음 — EI2f5e).
+    call.Scalars()[0] = 0;
+    call.Scalars()[1] = 0;
+    call.Scalars()[2] = 0;
+    const StringView path = sparks::VmStringOf(call.Buffers()[0]);
+    const TypeId expected = bridge.loadTypes_[value];
+    const AssetLoader& loader = bridge.assets_->Loader();
+    auto found = loader.FindByPath(path);
+    if (!found) {
+        if (found.Error() == ErrorCode::NotFound) {
+            Log::Debug(LogScriptAssets, "Assets.Find found no asset at path '{Path}'", path);
+        } else if (found.Error() == ErrorCode::InvalidArgument) {
+            Log::Warning(LogScriptAssets,
+                         "Assets.Find got path '{Path}', which breaks the cooked path rules; "
+                         "the result is null",
+                         path);
+        } else {
+            Log::Error(LogScriptAssets, "Assets.Find could not look up path '{Path}': {Error}",
+                       path, ErrorCodeName(found.Error()));
+        }
+
+        return sparks::VmFaultKind::None;
+    }
+
+    auto type = loader.AssetType(found.Value());
+    if (!type) {
+        Log::Error(LogScriptAssets,
+                   "Assets.Find found asset {Asset} at path '{Path}' but could not read its "
+                   "type: {Error}",
+                   found.Value(), path, ErrorCodeName(type.Error()));
+        return sparks::VmFaultKind::None;
+    }
+
+    if (!bridge.IsTypeOf(type.Value(), expected)) {
+        Log::Debug(LogScriptAssets,
+                   "Assets.Find found asset {Asset} at path '{Path}', but it is not of the "
+                   "requested type; the result is null",
+                   found.Value(), path);
+        return sparks::VmFaultKind::None;
+    }
+
+    call.Scalars()[0] = 1;
+    ScriptHost::AssetSlots(found.Value().value, call.Scalars()[1], call.Scalars()[2]);
+    return sparks::VmFaultKind::None;
+}
+
 void ScriptAssetBridge::OnFrameEnd(void* context, ScriptRuntime&) noexcept {
     ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
     // handle을 놓아 빈 자리는 여기서 찬다(release는 할당할 수 없다 — a3b-D1).
@@ -624,6 +700,15 @@ bool ScriptAssetBridge::IsAssetType(TypeId type) const noexcept {
 
     auto lease = types_->Acquire(type);
     return lease && lease.Value().IsA(TypeIdOf<Asset>());
+}
+
+bool ScriptAssetBridge::IsTypeOf(TypeId type, TypeId target) const noexcept {
+    if (types_ == nullptr || type == TypeId{}) {
+        return false;
+    }
+
+    auto lease = types_->Acquire(type);
+    return lease && lease.Value().IsA(target);
 }
 
 bool ScriptAssetBridge::IsAssetOf(const AssetLease& lease, TypeId target) const noexcept {

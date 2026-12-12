@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c 상세 201)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c1 구현 202)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -208,5 +208,11 @@
 - **지금 상태(코드 확인):** `Assets.Find<T>`는 host 언어 함수 참조로 링크되고 타입 인자 ID가 묶기 요청에 온다(`LoadAll`과 같다). `Asset(...)` 리터럴 참조는 결과 타입 이름 글자(`Soft<DataAsset>`·`DataAsset`)와 경로 글자만 싣고 타입 ID가 없다(`BytecodeRefCarriesStableId`에 Literal이 없다). 매니페스트 항목의 대표 에셋 타입(`CookedManifestEntry::type`)을 공개 API로 읽는 길이 없다.
 - **a3c-D3 나눔:** a3c1 = `Assets.Find<T>`와 로더 읽기 `AssetLoader::AssetType`, a3c2 = 런타임 `Asset(...)` Soft 리터럴(리터럴 참조에 대상 타입 ID를 싣는 형식 변경이 따른다 — 컴파일러·verifier·링크 요청·ScriptHost 리터럴 요청, 상세는 a3c2 때).
 - **a3c1-D1 `AssetLoader::AssetType(asset)`:** 매니페스트 항목의 대표 에셋(export 1) 타입을 준다(상주와 무관한 조회 — `FindByPath`·`FindPackage`와 같은 읽기, 콜백 중에도 된다). 오류: 초기화 전 InvalidArgument, 다른 스레드 WrongThread, 매니페스트에 없는 id NotFound. AssetSystem 11장 표의 `Loader()` 조회 목록에 더한다.
-- **a3c1-D2 `Assets.Find<T>(path)`:** 서술자는 경로 `string`·결과 `Soft<T>?`다(bind가 확인한다, 타입 인자 T는 `Soft.Load`와 같은 검사 — 에셋 클래스가 아니면 거부, AssetManager가 없으면 링크 거부). 부르면 `Loader().FindByPath(path)` → `AssetType(id)`이 T 파생이면 그 id의 값, 없음(NotFound)·타입이 다름은 없음(null)과 Verbose 로그(조회 API의 정상 결과 — UE `FindObject`처럼 없음이 흔하다), 경로 규칙 위반(InvalidArgument)은 없음과 Warning, 그 밖 오류(WrongThread 등)는 없음과 Error다. 로드는 시작하지 않는다(값은 `Soft<T>` — 로드는 `.Load()`).
+- **a3c1-D2 `Assets.Find<T>(path)`:** 서술자는 경로 `string`·결과 `Soft<T>?`다(bind가 확인한다, 타입 인자 T는 `Soft.Load`와 같은 검사 — 에셋 클래스가 아니면 거부, AssetManager가 없으면 링크 거부). 부르면 `Loader().FindByPath(path)` → `AssetType(id)`이 T 파생이면 그 id의 값, 없음(NotFound)·타입이 다름은 없음(null)과 Debug 로그(조회 API의 정상 결과 — UE `FindObject`처럼 없음이 흔하다), 경로 규칙 위반(InvalidArgument)은 없음과 Warning, 그 밖 오류(WrongThread 등)는 없음과 Error다. 로드는 시작하지 않는다(값은 `Soft<T>` — 로드는 `.Load()`).
 - **a3c1 시험(ScriptAssets — 쿠킹 장면, 패키지에 경로 힌트):** 찾음(값으로 `Load`까지), 없는 경로, 타입이 다른 경로(EditableAsset), 경로 규칙 위반(Warning), 대소문자 다른 경로(caseless로 찾음), AssetManager 없음 링크 거부. 로더 `AssetType`: 있음·없음(AssetRuntime 시험).
+
+### 29.15 EI4a3c1 구현(개정 202)
+
+- **AssetRuntime:** `AssetLoader::AssetType(asset)`(매니페스트 `Find` → `type`). 시험 `AssetLoader_AssetTypeReadsManifest`(있음·NotFound), 콜백 중 읽기 시험(`TransactionCodeCannotReenter` 묶음의 읽기 목록)에 더했다.
+- **ScriptAssets:** `Assets.Find`(`s>?<zs2>` — 결과 Scalar 3 [있음, AssetLo, AssetHi]), `BindFind`(이름·서술자 확인 뒤 `BindLoadType`), `CallFind`(없음 Debug, 경로 규칙 위반 Warning, 그 밖 오류 Error — 모두 null), `IsTypeOf(type, target)`.
+- **시험:** ScriptAssets `FindLooksUpCookedPaths`(정확·caseless 찾음과 로드, 타입 다름·없는 경로 null, Warning 없음), `FindWarnsOnBadPaths`(앞 `/` 없는 경로), `FindNeedsAssetManager`. EI4a3c1 끝 — 남은 a3c2(런타임 Soft `Asset(...)`).

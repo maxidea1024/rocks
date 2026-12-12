@@ -265,6 +265,23 @@ TEST(AssetLoader_FindByPathNonAscii) {
     CHECK(exact && exact.Value() == FixedId(2));
 }
 
+// 대표 에셋 타입 읽기(11.6절 2 AssetType): 로드 없이 매니페스트 항목의 타입이고, 매니페스트에 없는
+// id는 NotFound다.
+TEST(AssetLoader_AssetTypeReadsManifest) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LoaderRig rig(env);
+    rig.scene.Add(1);
+    REQUIRE(rig.Cook());
+    const TypeId cooked = rig.scene.EntryOf(1).type;
+    CHECK(cooked != TypeId{});
+    REQUIRE(rig.Start());
+    auto type = rig.loader->AssetType(FixedId(1));
+    CHECK(type && type.Value() == cooked);
+    auto missing = rig.loader->AssetType(FixedId(99));
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+}
+
 // T11 임시 byte 포화(11.6절 9): 항목 2의 bulkRawBytes가 u64 최댓값 − 파일 크기 + 1이라 합이 2⁶⁴면
 // (감기면 0) 1이 진행 중인 동안 2는 허가 대기이고, 1이 끝나면 혼자 허가된다(진행 중 임시 byte는
 // 최댓값으로 포화). 끝나면 임시 byte가 0으로 돌아온다.
@@ -648,6 +665,7 @@ struct ReentrantCalls {
         mutating[6] = loader->Shutdown().Error();
         AssetLoaderSnapshot snapshot(*allocator);
         reads = loader->Status(handle).IsOk() && loader->FindByPath("/Game/P1").IsOk() &&
+                loader->AssetType(FixedId(1)).IsOk() &&
                 (!describe || loader->Describe(snapshot).IsOk());
     }
 
