@@ -529,7 +529,7 @@ struct FixtureOptions {
     bool requiredReferences = false;
     uint32 bytesMax = DefaultMaxElements;
     uint32 taggedVersion = 1;
-    StructMigration taggedMigrate = nullptr;
+    RecordMigration taggedMigrate = nullptr;
     Span<const Guid> omit{};
     bool skipTaggedApply = false;
 };

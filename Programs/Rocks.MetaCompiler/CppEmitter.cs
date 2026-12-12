@@ -868,6 +868,13 @@ internal static partial class CppEmitter
 
         EmitFunctionOps(type, self, Body);
         EmitSubobjectOps(schema, type, native, Body);
+        // 클래스가 직접 선언한 Migrate를 클래스 마이그레이션으로 연결한다(Docs/Design/Prefab/27-Pf7g0ClassMigrate.ko.md G4).
+        // 시그니처·noexcept가 RecordMigration과 다르면 컴파일 오류다 — 조용히 마이그레이션 없이 등록되지 않는다.
+        if (type.HasMigrate)
+        {
+            Body($"ops.migrate = &{native}::Migrate;");
+        }
+
         // 편집 hook(CN-D17)은 에디터 데이터 빌드만 싣는다(칸은 늘 있다 — 게임 빌드는 비어 있다).
         Body($"#if {EditorDataCondition}");
         Body($"ops.editHooks = GeneratedType<{native}>::template EditHooks<>();");
@@ -1404,7 +1411,7 @@ internal static partial class CppEmitter
             Body($"ops.trace = +[](const void* value, TraceVisitor& visitor) noexcept {{ Trace(*static_cast<const {native}*>(value), visitor); }};");
         }
 
-        // struct가 선언한 Migrate를 타입 마이그레이션으로 연결한다. 시그니처·noexcept가 StructMigration과 다르거나
+        // struct가 선언한 Migrate를 타입 마이그레이션으로 연결한다. 시그니처·noexcept가 RecordMigration과 다르거나
         // 접근할 수 없으면(private인데 GENERATED_BODY 없음) 컴파일 오류다 — 조용히 마이그레이션 없이 등록되지 않는다.
         if (type.HasMigrate)
         {

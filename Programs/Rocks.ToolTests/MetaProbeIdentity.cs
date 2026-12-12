@@ -135,6 +135,7 @@ internal static class MetaProbeIdentity
                 "probe::SplitBinding::z",
                 "probe::Leaf::codes", "probe::Holder::weights", "probe::Bundle::refs", "probe::Bundle::holders", "probe::WorldBundle::inner",
                 "probe::WorldValue::bundle", "probe::Movable::target", "probe::Node::children", "probe::Node::target",
+                "probe::Node::count", "probe::Hidden::value",
                 "probe::Value::ints", "probe::Value::names", "probe::Value::modes", "probe::Value::softs", "probe::Value::leaves",
                 "probe::Value::refs", "probe::Value::anyRefs", "probe::Value::holders", "probe::Value::bundle", "probe::Value::boxes",
                 "probe::Value::cache", "probe::Value::values", "probe::Value::bundles", "probe::Value::movables",

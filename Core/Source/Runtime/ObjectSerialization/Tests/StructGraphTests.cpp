@@ -493,7 +493,7 @@ Result<Array<uint8>> SameVersionOverride(Allocator& allocator, TypeId, uint32, u
 // 필드 유무)로 고른 fixture를 등록한다.
 struct FixtureOptions {
     uint32 leafVersion = 1;
-    StructMigration leafMigrate = nullptr;
+    RecordMigration leafMigrate = nullptr;
     bool shadow = false;
     bool withHolder = true;
 };
