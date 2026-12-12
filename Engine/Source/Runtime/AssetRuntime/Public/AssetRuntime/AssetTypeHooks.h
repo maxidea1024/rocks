@@ -5,6 +5,7 @@
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageTags.h>
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Object/ObjectRegistry.h>
 
 // 에셋 타입 hook 표다(Docs/Design/AssetSystem 7.1절 15, 16.2절 — A2c1). 에디터 저장이 대표
@@ -120,9 +121,42 @@ protected:
     ~AssetSourceRebuildSink() = default;
 };
 
-// 복제 hook이 원본 bulk를 읽고 사본에 쓸 bulk byte를 주는 곳이다(Docs/Design/LevelPackage/
-// 04-CookDuplicateReferences.ko.md 4.2절 — 레벨 복제가 본문을 다시 인코딩한다). EditorPackageSet
-// 복제가 구현한다. hook 호출 동안만 유효하다. 원본 패키지·메모리 객체는 바뀌지 않는다.
+// 복제 사본의 대표 에셋에만 다른 칸 값이다(Docs/Design/Prefab/26-Pf7fDuplicate.ko.md 16.34.2절 D7
+// — prefab 복제가 사본 nodeInfo·contentRevision을 바꾼다, UE PostDuplicate 대응). 복제 쓰기가
+// writer 전에 원본 대표 객체에 Write를 부르고, 쓰기의 모든 출구에서 Restore를 부른다(Write가
+// 성공했을 때만 — 실패한 Write는 아무것도 바꾸지 않아야 한다). 그래서 메모리 원본은 쓰기 동안만
+// 바뀐다. 태그·Build 의존 hook은 그 앞에서 원본 값으로 불리므로 그 hook이 보는 칸은 바꾸지 않는다.
+// 값은 ObjectRegistry::ResolveForWrite로, 참조는 Registry 참조 API로 쓴다 — 트랜잭션 기록·통지·
+// dirty·편집 세대를 만들지 않는다(EditorCopyFields와 같다. 다른 점은 Restore가 성공한 Write 뒤에만
+// 불린다는 것이다).
+//
+// 사용 예(옛 값을 받아 두고 Move로 맞바꾼다 — Restore가 할당하지 않게):
+//   class CopyFields final : public AssetDuplicateFields {
+//       Result<void> Write(...) noexcept override { ... swap(asset.table, table_) ... }
+//       void Restore(...) noexcept override { ... swap back ... }
+//   };
+//   auto fields = UniquePtr<AssetDuplicateFields>(...);
+//   return sink.ReplaceFields(Move(fields));
+class AssetDuplicateFields {
+public:
+    virtual ~AssetDuplicateFields() = default;
+
+    // 대표 에셋 asset에 사본 칸 값을 쓴다. 오류는 복제의 오류다(아무것도 쓰지 않는다).
+    virtual Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               ObjectHandle asset) noexcept = 0;
+
+    // Write가 쓴 것을 되돌린다(실패하지 않는다). 되돌리지 못하면 원본 메모리가 사본 값을 지닌 채
+    // dirty도 아니어서 다음 저장이 원본을 사본 값으로 덮는다 — 구현은 이 상태를 남기지 않고 계약
+    // 위반으로 끝낸다(platform::Fatal). 같은 handle·접근으로 Write가 성공했으므로 정상 경로에서는
+    // 일어나지 않는다.
+    virtual void Restore(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         ObjectHandle asset) noexcept = 0;
+};
+
+// 복제 hook이 원본 bulk를 읽고 사본에 쓸 bulk byte·대표 칸 값을 주는 곳이다(Docs/Design/
+// LevelPackage/04-CookDuplicateReferences.ko.md 4.2절 — 레벨 복제가 본문을 다시 인코딩한다).
+// EditorPackageSet 복제가 구현한다. hook 호출 동안만 유효하다. 원본 패키지는 바뀌지 않고, 메모리
+// 객체는 쓰기 동안만 ReplaceFields 값을 지닌다.
 class AssetDuplicateSink {
 public:
     // 원본 패키지(context.object의 패키지)의 bulk raw byte다. span은 sink가 살아 있는 동안
@@ -133,6 +167,10 @@ public:
     // ref를 쓴다). 같은 original을 두 번 바꾸면 InvalidArgument다. 오류: 빈 original
     // InvalidArgument, 할당 실패.
     virtual Result<void> ReplaceBulk(const BulkDataRef& original, Array<uint8>&& raw) noexcept = 0;
+
+    // 사본 대표 에셋의 칸 값을 준다(fields를 쓰기가 끝날 때까지 맡는다 — AssetDuplicateFields).
+    // 오류: null fields·두 번째 호출 InvalidArgument(fields는 버린다).
+    virtual Result<void> ReplaceFields(UniquePtr<AssetDuplicateFields>&& fields) noexcept = 0;
 
     // 복제 결과 경고를 남긴다(EditorPackageSet 경고 DuplicateWarning — 복제는 계속된다). 오류:
     // 경고가 아닌 코드(AssetDiagnosticIsWarning) InvalidArgument, 할당 실패.

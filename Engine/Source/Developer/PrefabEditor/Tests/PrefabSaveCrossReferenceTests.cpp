@@ -1,6 +1,7 @@
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
 #include <Prefab/PrefabSpawn.h>
+#include <PrefabEditor/PrefabAssetHooks.h>
 #include <World/SceneComponent.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/SkipFixture.generated.h>
@@ -35,6 +36,8 @@ constexpr Guid ScratchInstance{0x53435254ull, 1};
 // 추가 노드를 지닌 중첩 인스턴스와 Outer를 다시 spawn하는 인스턴스다.
 constexpr Guid FourthInstance{0x504c4143ull, 4};
 constexpr Guid FifthInstance{0x504c4143ull, 5};
+// 복제 사본을 spawn하는 인스턴스다.
+constexpr Guid SixthInstance{0x504c4143ull, 6};
 // 중첩 집합 추가 Actor의 NodeGuid다.
 constexpr Guid FirstAdded{0x41444445ull, 1};
 constexpr Guid SecondAdded{0x41444445ull, 2};
@@ -483,16 +486,105 @@ TEST(PrefabEditing_SaveNestedReferenceRows) {
     // 행 진단이 조용히 섞이지 않는다(대상이 모두 펼친 원형에 있다).
     CHECK(record->archetype->ResolveIssues().IsEmpty());
 
-    // 복제: 정규화 v2 대조를 지나고(본문 SoftEntityId의 중첩 Entity는 다시 검사하지 않는다) 행을
-    // 옮긴다.
+    // 복제(16.34절): 정규화 v2 대조를 지나고(본문 SoftEntityId의 중첩 Entity는 다시 검사하지
+    // 않는다) 행을 옮긴다. 행 referrer는 사본 link 노드 번호다(D5). 중첩 배치는 instanceGuid를 두고
+    // 틀 머리만 사본에서 파생한다(D2). 사본을 spawn하면 행이 사본 인스턴스의 중첩 객체를 되채우고,
+    // 본문 SoftEntityId(중첩 Actor·중첩 추가 Actor)는 사본 인스턴스의 그 Actor Entity를
+    // 가리킨다(D3).
     auto copyPath = ParseLogicalPath(allocator, RowsCopyPath);
     REQUIRE(copyPath);
     REQUIRE(save.scene.set->Duplicate(FixedId(OuterId), copyPath.Value(), FixedId(RowsCopyId),
                                       save.scene.lock));
     const PrefabAsset* copy = save.Asset(RowsCopyId);
     REQUIRE(copy != nullptr);
-    CHECK(copy->contentRevision == revision);
-    CHECK(copy->crossReferences.Size() == 6);
+    asset = save.Asset(OuterId);
+    REQUIRE(asset != nullptr);
+    CHECK(asset->contentRevision == revision);
+    CHECK(!(copy->contentRevision == revision));
+    REQUIRE(copy->crossReferences.Size() == 6);
+    const Guid copyLink = PrefabDuplicatedNodeGuid(FixedId(RowsCopyId), EntityOf(world, link));
+    uint32 copyLinkNode = 0;
+    bool foundCopyLink = false;
+    for (usize index = 0; index < copy->nodeInfo.Size(); ++index) {
+        if (copy->nodeInfo[index].node == copyLink) {
+            copyLinkNode = static_cast<uint32>(index);
+            foundCopyLink = true;
+        }
+    }
+
+    REQUIRE(foundCopyLink);
+    for (usize index = 0; index < copy->crossReferences.Size(); ++index) {
+        CHECK(copy->crossReferences[index].referrer == copyLinkNode);
+        if (index != 0) {
+            CHECK(RowBefore(copy->crossReferences[index - 1], copy->crossReferences[index]));
+        }
+    }
+
+    REQUIRE(copy->nested.Size() == asset->nested.Size());
+    for (usize index = 0; index < copy->nested.Size(); ++index) {
+        const PrefabPlacement& kept = asset->nested[index];
+        const PrefabPlacement& made = copy->nested[index];
+        CHECK(made.instanceGuid == kept.instanceGuid);
+        const Guid head = kept.entityFrame.IsEmpty() ? kept.instanceGuid : kept.entityFrame[0];
+        REQUIRE(made.entityFrame.Size() ==
+                (kept.entityFrame.IsEmpty() ? usize{1} : kept.entityFrame.Size()));
+        CHECK(made.entityFrame[0] == PrefabDuplicatedNodeGuid(FixedId(RowsCopyId), head));
+    }
+
+    auto copied = save.Place(SixthInstance, RowsCopyId, At(FirstX, 0.0, SecondY));
+    REQUIRE(copied);
+    const PrefabInstanceRecord* copyRecord = save.side.prefabs->FindInstance(copied.Value());
+    REQUIRE(copyRecord != nullptr);
+    CHECK(copyRecord->archetype->ResolveIssues().IsEmpty());
+    copy = save.Asset(RowsCopyId);
+    REQUIRE(copy != nullptr);
+    // 사본 인스턴스에서 본문 노드 NodeGuid의 spawn handle이다.
+    const auto copyNode = [&](const Guid& node) noexcept {
+        const Span<const PrefabNodeInfo> info = copyRecord->archetype->NodeInfo();
+        for (usize index = 0; index < info.Size() && index < copyRecord->nodes.Size(); ++index) {
+            if (info[index].node == node) {
+                return copyRecord->nodes[index];
+            }
+        }
+
+        return ObjectHandle{};
+    };
+    const ObjectHandle copyLinkActor = copyNode(copyLink);
+    REQUIRE(!copyLinkActor.IsNull());
+    Spawned copySpawned{};
+    REQUIRE(world.With<PrefabLinkActor>(copyLinkActor, [&](PrefabLinkActor& value) noexcept {
+        copySpawned.strong = value.strong.Handle();
+        copySpawned.crew = value.crew.Size() == 1 ? value.crew[0] : ObjectHandle{};
+        copySpawned.weak = value.weak.Handle();
+        copySpawned.slot = value.slot.target.Handle();
+        copySpawned.slots =
+            value.slots.Size() == 1 ? value.slots[0].target.Handle() : ObjectHandle{};
+        copySpawned.members =
+            value.group.members.Size() == 1 ? value.group.members[0] : ObjectHandle{};
+        return true;
+    }));
+    CHECK(copySpawned.strong == SpawnedTarget(*copyRecord, RowAt(*copy, strong)->target));
+    CHECK(copySpawned.crew == SpawnedTarget(*copyRecord, RowAt(*copy, crew)->target));
+    CHECK(copySpawned.weak == SpawnedTarget(*copyRecord, RowAt(*copy, weak)->target));
+    CHECK(copySpawned.slot == SpawnedTarget(*copyRecord, RowAt(*copy, slot)->target));
+    CHECK(copySpawned.slots == SpawnedTarget(*copyRecord, RowAt(*copy, slots)->target));
+    CHECK(copySpawned.members == SpawnedTarget(*copyRecord, RowAt(*copy, group)->target));
+    CHECK(!copySpawned.strong.IsNull() && !copySpawned.slots.IsNull());
+    CHECK(!(copySpawned.strong == spawned.strong));
+    // 본문 SoftEntityId: softLeaf는 strong과 같은 중첩 Actor, softAdded는 slots와 같은 추가
+    // Actor다.
+    const auto softOf = [&](ObjectHandle actor) noexcept {
+        auto entity = world.With<SaveActor>(
+            actor, [](SaveActor& value) noexcept { return value.target.entity; });
+        return entity ? entity.Value() : Guid{};
+    };
+    const ObjectHandle copySoftLeaf =
+        copyNode(PrefabDuplicatedNodeGuid(FixedId(RowsCopyId), EntityOf(world, softLeaf)));
+    const ObjectHandle copySoftAdded =
+        copyNode(PrefabDuplicatedNodeGuid(FixedId(RowsCopyId), EntityOf(world, softAdded)));
+    REQUIRE(!copySoftLeaf.IsNull() && !copySoftAdded.IsNull());
+    CHECK(softOf(copySoftLeaf) == EntityOf(world, copySpawned.strong));
+    CHECK(softOf(copySoftAdded) == EntityOf(world, copySpawned.slots));
 }
 
 // 거부(15.29.3절 4): 부착 부모(attachParent)·Map 값 자리·표 밖 객체(중첩 인스턴스 밖 Actor)·지운

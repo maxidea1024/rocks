@@ -482,6 +482,11 @@ rocks::Result<void> SceneSupplyWarningSink::Write(const rocks::LogEvent& event) 
         ++forwardGBufferWarnings_;
     }
 
+    if (event.level == rocks::LogLevel::Warning &&
+        event.message.StartsWith("DBuffer lookups are unavailable in Deferred views")) {
+        ++deferredDBufferWarnings_;
+    }
+
     return rocks::Result<void>::Success();
 }
 

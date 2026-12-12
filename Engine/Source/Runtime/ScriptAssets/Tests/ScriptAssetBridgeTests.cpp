@@ -31,7 +31,7 @@
 // lease를 놓음), runtime 닫힘의 전부 해제, bind 거부(AssetManager 없음·에셋이 아닌 타입 인자)를
 // 본다. EI4a2a(29.7절): 에셋 타입 필드·배열 원소·Map 값·struct 멤버의 엔진 칸(소프트 참조)과 읽기,
 // 엔진 쓰기(상주 에셋만 — 없는·상주가 아닌·타입이 다른 에셋·경로·필수 자리의 빈 id 거부), 필드가
-// 쥔 값의 회수.
+// 쥔 값의 회수. EI4a2b(29.9절): 에셋 클래스를 객체 참조로 노출한 엔진 함수·필드의 링크 거부.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -60,6 +60,22 @@ constexpr StringView SchemaText =
 { "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
 { "name": "ScriptPack", "id": @{ScriptPack}, "kind": "asset" },
 { "name": "Fake", "id": @{ScriptSoftTarget}, "kind": "asset" }
+] })";
+
+// 에셋 클래스를 객체 참조로 노출한 엔진 멤버 시험의 schema다(ScriptSoftTarget을 object로 —
+// SchemaText의 Fake와 같은 타입이라 따로 둔다).
+constexpr StringView UserSchemaText =
+    R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "Actor", "id": @{Actor}, "kind": "object" },
+{ "name": "Component", "id": @{Component}, "kind": "object" },
+{ "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true },
+{ "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
+{ "name": "ScriptPack", "id": @{ScriptPack}, "kind": "asset" },
+{ "name": "Target", "id": @{ScriptSoftTarget}, "kind": "object", "fields": [
+  { "name": "Held", "id": @{ScriptSoftTarget.held}, "type": "ScriptPack?", "access": "readWrite" } ],
+  "functions": [
+  { "name": "Takes", "id": @{ScriptSoftTarget:Takes}, "parameters": [ { "name": "pack", "type": "ScriptPack?" } ], "returns": "bool" },
+  { "name": "Holds", "id": @{ScriptSoftTarget:Holds}, "parameters": [ { "name": "value", "type": "Soft<ScriptPack>?" } ], "returns": "bool" } ] }
 ] })";
 
 // Loader는 Start에서 Want를 로드한다(로드 대기는 Start가 기다릴 수 있는 준비 대기다 — `on Tick()`은
@@ -221,6 +237,66 @@ constexpr StringView FieldManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Keeper.Box", "id": "00000000000000000000000000000d35", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Keeper.Drop", "id": "00000000000000000000000000000d36", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Keeper.Seen", "id": "00000000000000000000000000000d37", "aliases": [], "retired": false }
+] })json";
+
+// 에셋 클래스를 객체 참조로 노출한 엔진 함수·필드를 쓰는 모듈이다(a2b-D1 — 링크 거부). 모듈마다
+// 한 멤버만 쓴다(필드 선언은 ID manifest와 맞게 셋이 같다).
+constexpr StringView TakesProgram = R"(class User : ScriptableComponent {
+    var Want: Soft<ScriptPack>? = null;
+    var Other: Target? = null;
+    var Took = false;
+    var Found = false;
+    var Same = false;
+
+    on Start() {
+        if (let target = Want) {
+            let result = await target.Load();
+            if (let peer = Other) {
+                Took = peer.Takes(result.Value);
+            }
+        }
+    }
+}
+)";
+
+constexpr StringView HeldProgram = R"(class User : ScriptableComponent {
+    var Want: Soft<ScriptPack>? = null;
+    var Other: Target? = null;
+    var Took = false;
+    var Found = false;
+    var Same = false;
+
+    on Tick() {
+        if (let peer = Other) {
+            Found = peer.Held != null;
+        }
+    }
+}
+)";
+
+// 같은 에셋을 Soft로 받는 엔진 함수는 링크된다(a2b-D2 — 에셋을 엔진에 넘기는 길).
+constexpr StringView SoftProgram = R"(class User : ScriptableComponent {
+    var Want: Soft<ScriptPack>? = null;
+    var Other: Target? = null;
+    var Took = false;
+    var Found = false;
+    var Same = false;
+
+    on Tick() {
+        if (let peer = Other) {
+            Same = peer.Holds(Want);
+        }
+    }
+}
+)";
+
+constexpr StringView UserManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.User", "id": "00000000000000000000000000000d06", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.User.Want", "id": "00000000000000000000000000000d61", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.User.Other", "id": "00000000000000000000000000000d62", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.User.Took", "id": "00000000000000000000000000000d63", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.User.Found", "id": "00000000000000000000000000000d64", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.User.Same", "id": "00000000000000000000000000000d65", "aliases": [], "retired": false }
 ] })json";
 
 // 에셋 값 Set 원소는 받지 않는다(a2-D6 — 같음 비교가 없다, 컴파일러가 먼저 거부한다).
@@ -385,10 +461,10 @@ public:
 // AssetManager → 타입 순이다.
 struct Fixture {
     explicit Fixture(StringView program = Program, StringView manifest = Manifest,
-                     bool withManager = true) noexcept
+                     bool withManager = true, StringView schemaText = SchemaText) noexcept
         : scene(env), schema(env.allocator), compiled(env.allocator), session(env.allocator),
           reason(env.allocator) {
-        prepared = Prepare(program, manifest, withManager);
+        prepared = Prepare(program, manifest, withManager, schemaText);
     }
 
     ~Fixture() {
@@ -397,7 +473,8 @@ struct Fixture {
         bridge.Reset();
     }
 
-    bool Prepare(StringView program, StringView manifest, bool withManager) noexcept {
+    bool Prepare(StringView program, StringView manifest, bool withManager,
+                 StringView schemaText) noexcept {
         if (!env.Ready() || !RegisterScriptWorldTypes(env.modules)) {
             return FailWith("register", "asset and ScriptWorld types");
         }
@@ -414,7 +491,7 @@ struct Fixture {
         }
 
         bridge = Move(made.Value());
-        if (!ExpandSchema(env.types, Span<const NamedTypeId>(), SchemaText, schema)) {
+        if (!ExpandSchema(env.types, Span<const NamedTypeId>(), schemaText, schema)) {
             return FailWith("schema", schema.View());
         }
 
@@ -1057,6 +1134,27 @@ TEST(ScriptAssets_EngineWriteRefusals) {
     CHECK(!empty);
     CHECK(LogHas(logs, "is empty, but the Sparks value is not optional"));
     CHECK(fixture.StepsHold(loader, list0, PackPackage));
+}
+
+// 에셋 클래스를 객체 참조로 받는 엔진 함수·필드를 쓰는 모듈은 링크가 거부한다(a2b-D1 — 사유에
+// Soft를 안내). 같은 에셋을 Soft로 받는 함수는 링크된다.
+TEST(ScriptAssets_AssetObjectReferenceMembersAreRejected) {
+    const StringView refused[] = {TakesProgram, HeldProgram};
+    for (const StringView program : refused) {
+        Logs logs;
+        Fixture fixture(program, UserManifest, true, UserSchemaText);
+        REQUIRE(fixture.prepared);
+        fixture.world = fixture.Make(1);
+        REQUIRE(fixture.world);
+        CHECK(!fixture.world->Initialize());
+        CHECK(LogHas(logs, "refers to an asset class by object reference"));
+    }
+
+    Logs logs;
+    Fixture fixture(SoftProgram, UserManifest, true, UserSchemaText);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    CHECK(logs.Warnings() == 0);
 }
 
 // 에셋 값 Set 원소는 컴파일러가 거부한다(a2-D6 — 같음 비교가 없다. runtime 등록 거부는 같은 규칙의
