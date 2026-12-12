@@ -83,7 +83,9 @@ GraphSessionModel::GraphSessionModel(Allocator& allocator, GraphEditing& graphs,
 
 GraphSessionModel::~GraphSessionModel() noexcept {
     if (session_ != nullptr && InteractionOpen()) {
+        ++applying_;
         const CommandResult cancelled = commands_.CancelInteraction(Header(transaction_));
+        --applying_;
         if (!cancelled.IsSuccess()) {
             Log::Error(LogGraphView,
                        "A graph model was destroyed with an open interaction that could not be "
@@ -146,6 +148,20 @@ bool GraphSessionModel::CheckChange(GraphEditResult& result) const noexcept {
     return true;
 }
 
+bool GraphSessionModel::CheckStart(GraphEditResult& result) const noexcept {
+    if (!CheckChange(result)) {
+        return false;
+    }
+
+    // 고장 세션·읽기 전용 문서는 GraphCommands에 가기 전에 mutator 모델과 같은 이유로 거부한다.
+    if (IsReadOnly()) {
+        result = RejectedResult(CommandIssue::ReadOnly, ErrorCode::DependencyFailed);
+        return false;
+    }
+
+    return true;
+}
+
 CommandHeader GraphSessionModel::Header(uint64 transaction) noexcept {
     CommandHeader header;
     header.requestId = ++requests_;
@@ -157,8 +173,9 @@ CommandHeader GraphSessionModel::Header(uint64 transaction) noexcept {
 
 GraphEditResult GraphSessionModel::Execute(const nodegraph::GraphCommandList& commands,
                                            const Text& title) noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
-    if (!CheckChange(result)) {
+    if (!CheckStart(result)) {
         return result;
     }
 
@@ -176,8 +193,9 @@ GraphEditResult GraphSessionModel::Execute(const nodegraph::GraphCommandList& co
 }
 
 GraphEditResult GraphSessionModel::BeginInteraction(const Text& title) noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
-    if (!CheckChange(result)) {
+    if (!CheckStart(result)) {
         return result;
     }
 
@@ -199,8 +217,9 @@ GraphEditResult GraphSessionModel::BeginInteraction(const Text& title) noexcept 
 
 GraphEditResult
 GraphSessionModel::UpdateInteraction(const nodegraph::GraphCommandList& commands) noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
-    if (!CheckChange(result)) {
+    if (!CheckStart(result)) {
         return result;
     }
 
@@ -218,6 +237,7 @@ GraphSessionModel::UpdateInteraction(const nodegraph::GraphCommandList& commands
 }
 
 GraphEditResult GraphSessionModel::CommitInteraction() noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
     if (!CheckChange(result)) {
         return result;
@@ -232,7 +252,7 @@ GraphEditResult GraphSessionModel::CommitInteraction() noexcept {
     const CommandResult done = commands_.CommitInteraction(Header(transaction_));
     --applying_;
     // 기록 자리를 못 잡은 실패는 bracket을 연 채 둔다(GraphCommands) — 닫혔을 때만 놓는다.
-    if (session_ == nullptr || !session_->InteractionOpen()) {
+    if (!InteractionOpen()) {
         transaction_ = 0;
     }
 
@@ -240,6 +260,7 @@ GraphEditResult GraphSessionModel::CommitInteraction() noexcept {
 }
 
 GraphEditResult GraphSessionModel::CancelInteraction() noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
     if (!CheckChange(result)) {
         return result;
@@ -253,7 +274,7 @@ GraphEditResult GraphSessionModel::CancelInteraction() noexcept {
     ++applying_;
     const CommandResult done = commands_.CancelInteraction(Header(transaction_));
     --applying_;
-    if (session_ == nullptr || !session_->InteractionOpen()) {
+    if (!InteractionOpen()) {
         transaction_ = 0;
     }
 
@@ -261,12 +282,15 @@ GraphEditResult GraphSessionModel::CancelInteraction() noexcept {
 }
 
 bool GraphSessionModel::InteractionOpen() const noexcept {
-    return transaction_ != 0 && session_ != nullptr && session_->InteractionOpen();
+    // 저장한 id만 믿지 않는다 — 밖에서 취소된 빈 bracket은 Cancel 통지가 없다.
+    return transaction_ != 0 && session_ != nullptr &&
+           commands_.InteractionTransaction() == transaction_;
 }
 
 GraphEditResult GraphSessionModel::Undo() noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
-    if (!CheckChange(result)) {
+    if (!CheckStart(result)) {
         return result;
     }
 
@@ -281,8 +305,9 @@ GraphEditResult GraphSessionModel::Undo() noexcept {
 }
 
 GraphEditResult GraphSessionModel::Redo() noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
-    if (!CheckChange(result)) {
+    if (!CheckStart(result)) {
         return result;
     }
 
@@ -316,7 +341,7 @@ bool GraphSessionModel::IsReadOnly() const noexcept {
 void GraphSessionModel::OnGraphEdited(const GraphEditSession& session,
                                       const nodegraph::GraphChangeBatch& batch) noexcept {
     (void)session;
-    const bool own = applying_ > 0;
+    const bool own = OwnBatch(batch, applying_ > 0);
     // 밖에서(셸 CancelDocumentInteractions) 취소된 자기 bracket은 닫힌 것으로 둔다.
     if (!own && batch.cause == nodegraph::GraphChangeCause::Cancel) {
         transaction_ = 0;

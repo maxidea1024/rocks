@@ -69,7 +69,10 @@ GraphMutatorModel::GraphMutatorModel(Allocator& allocator, nodegraph::GraphDocum
 
 GraphMutatorModel::~GraphMutatorModel() noexcept {
     if (mutator_.Get() != nullptr && mutator_->InteractionOpen()) {
-        if (auto cancelled = mutator_->CancelInteraction(GraphViewSource); !cancelled) {
+        ++applying_;
+        auto cancelled = mutator_->CancelInteraction(GraphViewSource);
+        --applying_;
+        if (!cancelled) {
             Log::Error(LogGraphView,
                        "A graph model was destroyed with an open interaction that could not be "
                        "cancelled ({Error}); the document keeps its interactive changes",
@@ -145,6 +148,7 @@ bool GraphMutatorModel::CheckChange(GraphEditResult& result) const noexcept {
 
 GraphEditResult GraphMutatorModel::Execute(const nodegraph::GraphCommandList& commands,
                                            const Text& title) noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     // 제목은 기록부가 없어 쓰지 않는다(undo 목록에 제목 칸이 없다).
     (void)title;
     GraphEditResult result;
@@ -162,14 +166,15 @@ GraphEditResult GraphMutatorModel::Execute(const nodegraph::GraphCommandList& co
     }
 
     nodegraph::GraphCommandFailure failure;
-    ++applying_;
+    const uint64 epoch = BeginApply();
     auto patch = mutator_->Execute(GraphViewSource, mutator_->Revision(), commands, &failure);
-    --applying_;
+    EndApply();
     if (!patch) {
         return ExecuteFailure(patch.Error(), failure);
     }
 
-    if (!patch.Value().IsEmpty()) {
+    // 적용 중 등록표가 바뀌었으면 undo 목록이 비워졌다 — 이 patch도 낡았으므로 기록하지 않는다.
+    if (epoch == epoch_ && !patch.Value().IsEmpty()) {
         Record(Move(patch.Value()));
     }
 
@@ -177,6 +182,7 @@ GraphEditResult GraphMutatorModel::Execute(const nodegraph::GraphCommandList& co
 }
 
 GraphEditResult GraphMutatorModel::BeginInteraction(const Text& title) noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     (void)title;
     GraphEditResult result;
     if (!CheckChange(result)) {
@@ -187,9 +193,9 @@ GraphEditResult GraphMutatorModel::BeginInteraction(const Text& title) noexcept 
         return BusyResult();
     }
 
-    ++applying_;
+    (void)BeginApply();
     auto begun = mutator_->BeginInteraction(GraphViewSource);
-    --applying_;
+    EndApply();
     if (!begun) {
         return ExecuteFailure(begun.Error(), {});
     }
@@ -200,6 +206,7 @@ GraphEditResult GraphMutatorModel::BeginInteraction(const Text& title) noexcept 
 
 GraphEditResult
 GraphMutatorModel::UpdateInteraction(const nodegraph::GraphCommandList& commands) noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
     if (!CheckChange(result)) {
         return result;
@@ -211,9 +218,9 @@ GraphMutatorModel::UpdateInteraction(const nodegraph::GraphCommandList& commands
 
     // bracket 안 patch는 확정 때 합친 patch로 받는다(GraphCommands와 같다).
     nodegraph::GraphCommandFailure failure;
-    ++applying_;
+    (void)BeginApply();
     auto patch = mutator_->Execute(GraphViewSource, mutator_->Revision(), commands, &failure);
-    --applying_;
+    EndApply();
     if (!patch) {
         return ExecuteFailure(patch.Error(), failure);
     }
@@ -222,6 +229,7 @@ GraphMutatorModel::UpdateInteraction(const nodegraph::GraphCommandList& commands
 }
 
 GraphEditResult GraphMutatorModel::CommitInteraction() noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     if (Notifying()) {
         return BusyResult();
     }
@@ -234,9 +242,9 @@ GraphEditResult GraphMutatorModel::CommitInteraction() noexcept {
         return FailedResult(reserved.Error());
     }
 
-    ++applying_;
+    (void)BeginApply();
     auto patch = mutator_->EndInteraction(GraphViewSource);
-    --applying_;
+    EndApply();
     if (!patch) {
         return FailedResult(patch.Error());
     }
@@ -256,6 +264,7 @@ GraphEditResult GraphMutatorModel::CommitInteraction() noexcept {
 }
 
 GraphEditResult GraphMutatorModel::CancelInteraction() noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     if (Notifying()) {
         return BusyResult();
     }
@@ -264,9 +273,9 @@ GraphEditResult GraphMutatorModel::CancelInteraction() noexcept {
         return RejectedResult(CommandIssue::TransactionMismatch);
     }
 
-    ++applying_;
+    (void)BeginApply();
     auto cancelled = mutator_->CancelInteraction(GraphViewSource);
-    --applying_;
+    EndApply();
     if (!cancelled) {
         return FailedResult(cancelled.Error());
     }
@@ -279,6 +288,7 @@ bool GraphMutatorModel::InteractionOpen() const noexcept {
 }
 
 GraphEditResult GraphMutatorModel::Undo() noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
     if (!CheckChange(result)) {
         return result;
@@ -292,18 +302,21 @@ GraphEditResult GraphMutatorModel::Undo() noexcept {
         return RejectedResult(CommandIssue::NoHistory, ErrorCode::NotFound);
     }
 
-    ++applying_;
+    const uint64 epoch = BeginApply();
     auto undone = mutator_->Undo(GraphViewSource, patches_[applied_ - 1]);
-    --applying_;
+    EndApply();
     if (!undone) {
         return FailedResult(undone.Error());
     }
 
-    --applied_;
+    if (epoch == epoch_) {
+        --applied_;
+    }
     return result;
 }
 
 GraphEditResult GraphMutatorModel::Redo() noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
     if (!CheckChange(result)) {
         return result;
@@ -317,14 +330,16 @@ GraphEditResult GraphMutatorModel::Redo() noexcept {
         return RejectedResult(CommandIssue::NoHistory, ErrorCode::NotFound);
     }
 
-    ++applying_;
+    const uint64 epoch = BeginApply();
     auto redone = mutator_->Redo(GraphViewSource, patches_[applied_]);
-    --applying_;
+    EndApply();
     if (!redone) {
         return FailedResult(redone.Error());
     }
 
-    ++applied_;
+    if (epoch == epoch_) {
+        ++applied_;
+    }
     return result;
 }
 
@@ -350,24 +365,22 @@ void GraphMutatorModel::Record(nodegraph::GraphPatch&& patch) noexcept {
     ++applied_;
 }
 
-void GraphMutatorModel::OnGraphChanged(const nodegraph::GraphChangeBatch& batch) noexcept {
-    NotifyChanged(batch, applying_ > 0);
+uint64 GraphMutatorModel::BeginApply() noexcept {
+    ++applying_;
+    return epoch_;
 }
 
-void GraphMutatorModel::OnNodeTypesChanged(Span<const nodegraph::NodeTypeKey> keys) noexcept {
-    if (!TouchesDomain(keys, document_.domain)) {
-        return;
+void GraphMutatorModel::EndApply() noexcept {
+    --applying_;
+    if (applying_ == 0 && dropPending_) {
+        dropPending_ = false;
+        DropHistory();
     }
 
-    // 재등록은 patch를 낡게 한다 — 그 전 undo 목록을 버린다(세션의 기록부 비우기와 같다).
-    ++epoch_;
-    if (auto refreshed = mutator_->RefreshNodeTypes(GraphViewSource, keys); !refreshed) {
-        Log::Error(LogGraphView,
-                   "Changed node types could not be applied to a graph model ({Error}); the graph "
-                   "is read-only",
-                   ErrorCodeName(refreshed.Error()));
-    }
+    ReportBroken();
+}
 
+void GraphMutatorModel::DropHistory() noexcept {
     if (!patches_.IsEmpty()) {
         Log::Warning(LogGraphView,
                      "Node types changed; the graph model dropped its {Count} undo step(s)",
@@ -376,6 +389,48 @@ void GraphMutatorModel::OnNodeTypesChanged(Span<const nodegraph::NodeTypeKey> ke
 
     patches_.Clear();
     applied_ = 0;
+}
+
+void GraphMutatorModel::ReportBroken() noexcept {
+    // 미룬 등록표 반영(bracket 끝·통지 끝)의 실패는 mutator가 고장으로만 남긴다 — 처음 본 때
+    // 알린다.
+    if (brokenReported_ || mutator_.Get() == nullptr || !mutator_->IsBroken()) {
+        return;
+    }
+
+    brokenReported_ = true;
+    Log::Error(LogGraphView,
+               "A graph model's mutator broke (a deferred node type refresh failed); the graph "
+               "is read-only");
+}
+
+void GraphMutatorModel::OnGraphChanged(const nodegraph::GraphChangeBatch& batch) noexcept {
+    NotifyChanged(batch, OwnBatch(batch, applying_ > 0));
+}
+
+void GraphMutatorModel::OnNodeTypesChanged(Span<const nodegraph::NodeTypeKey> keys) noexcept {
+    if (!TouchesDomain(keys, document_.domain)) {
+        return;
+    }
+
+    // 재등록은 patch를 낡게 한다 — 그 전 undo 목록을 버린다(세션의 기록부 비우기와 같다). 이 모델의
+    // 호출 중이면(통지 콜백 안 등록) 그 호출이 patch를 쓰고 있으므로 호출이 끝난 뒤 버린다.
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
+    ++epoch_;
+    if (auto refreshed = mutator_->RefreshNodeTypes(GraphViewSource, keys); !refreshed) {
+        brokenReported_ = true;
+        Log::Error(LogGraphView,
+                   "Changed node types could not be applied to a graph model ({Error}); the graph "
+                   "is read-only",
+                   ErrorCodeName(refreshed.Error()));
+    }
+
+    if (applying_ > 0) {
+        dropPending_ = true;
+    } else {
+        DropHistory();
+        ReportBroken();
+    }
 }
 
 } // namespace rocks::editor

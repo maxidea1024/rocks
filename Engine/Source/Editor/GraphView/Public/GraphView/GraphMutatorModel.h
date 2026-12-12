@@ -71,6 +71,14 @@ private:
     bool CheckChange(GraphEditResult& result) const noexcept;
     // 적용한 patch를 undo 쪽 끝에 둔다(redo 쪽을 지운다 — 자리는 미리 잡았다).
     void Record(nodegraph::GraphPatch&& patch) noexcept;
+    // mutator 호출 앞뒤다: 깊이를 세고(앞은 지금 등록표 세대를 돌려준다), 끝나면 미룬 undo 목록
+    // 비우기와 고장 보고를 한다.
+    uint64 BeginApply() noexcept;
+    void EndApply() noexcept;
+    // undo 목록을 비운다(Warning).
+    void DropHistory() noexcept;
+    // mutator가 고장 났으면 한 번 Error로 알린다.
+    void ReportBroken() noexcept;
 
     void OnGraphChanged(const nodegraph::GraphChangeBatch& batch) noexcept override;
     void OnNodeTypesChanged(Span<const nodegraph::NodeTypeKey> keys) noexcept override;
@@ -89,6 +97,10 @@ private:
     // 등록표 변경 세대와 bracket을 연 세대다(다르면 확정을 기록하지 않는다).
     uint64 epoch_ = 0;
     uint64 bracketEpoch_ = 0;
+    // 호출 중 등록표가 바뀌어 호출이 끝난 뒤 undo 목록을 비운다.
+    bool dropPending_ = false;
+    // 고장을 이미 알렸는지다.
+    bool brokenReported_ = false;
 };
 
 } // namespace rocks::editor

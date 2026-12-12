@@ -16,7 +16,8 @@ namespace rocks::editor {
 // 수명: 세션은 패키지 닫기·다시 열기·GraphEditing 소멸 때 사라진다. 모델은 GraphEditingListener::
 // OnSessionClosing에서 세션 구독을 떼고 닫힌 상태(읽기 전용, Read NotFound)가 되며 OnModelClosed를
 // 보낸다. 닫히지 않은 채 부수면 자기 열린 bracket을 취소하고(실패는 Error 로그) 구독을 뗀다.
-// commands·edits는 모델보다 오래 산다. 소유 스레드 전용이다.
+// 닫히기 전에는 commands·edits가 모델보다 오래 산다(닫힌 뒤에는 먼저 사라져도 된다). 소유
+// 스레드 전용이다.
 //
 // 사용 예(머티리얼 편집기):
 //   auto session = graphs.Open(document.Id(), material, binding);
@@ -69,6 +70,9 @@ private:
 
     // 변경 호출 앞 공통 검사다(통지 콜백 안 Busy, 닫힘 ReadOnly).
     bool CheckChange(GraphEditResult& result) const noexcept;
+    // 새 변경(명령·bracket 시작·갱신·undo·redo) 앞 검사다 — CheckChange에 읽기 전용 거부를 더한다
+    // (확정·취소는 읽기 전용이어도 자기 bracket을 닫을 수 있어야 한다).
+    bool CheckStart(GraphEditResult& result) const noexcept;
     CommandHeader Header(uint64 transaction) noexcept;
 
     void OnGraphEdited(const GraphEditSession& session,

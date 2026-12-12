@@ -74,6 +74,12 @@ public:
         return bracketSession_ != nullptr;
     }
 
+    // 열린 bracket의 transaction id다(없으면 0). bracket을 연 쪽이 자기 bracket이 아직 열려 있는지
+    // 비교한다(밖에서 취소된 빈 bracket은 통지가 없다).
+    uint64 InteractionTransaction() const noexcept {
+        return bracketSession_ != nullptr ? bracketTransaction_ : 0;
+    }
+
 private:
     // 18.6절 1–4단계와 문서 종류·세션·고장 검사다. 통과하면 document·session을 둔다.
     bool CheckSession(const CommandHeader& header, ObjectHandle object, EditDocument*& document,

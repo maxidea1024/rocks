@@ -5,6 +5,7 @@
 #include <GraphView/GraphMutatorModel.h>
 #include <Localization/Text.h>
 #include <TestSupport/Test.h>
+#include <UiCore/CursorService.h>
 #include <UiCore/InputMetrics.h>
 #include <UiFramework/Application/Application.h>
 
@@ -37,6 +38,25 @@ constexpr float Tolerance = 1e-3f;
 bool Near(Vec2 a, Vec2 b, float tolerance = Tolerance) noexcept {
     return math::Abs(a.x - b.x) <= tolerance && math::Abs(a.y - b.y) <= tolerance;
 }
+
+// 잠금·풀기 호출을 적는 가짜 커서 서비스다.
+class CursorProbe final : public ui::CursorService {
+public:
+    Result<void> LockPointer(Vec2 at) noexcept override {
+        (void)at;
+        ++locks;
+        return Result<void>::Success();
+    }
+
+    void UnlockPointer(Vec2 releaseAt) noexcept override {
+        ++unlocks;
+        releasedAt = releaseAt;
+    }
+
+    int locks = 0;
+    int unlocks = 0;
+    Vec2 releasedAt{};
+};
 
 struct CanvasBench {
     CanvasBench() noexcept : sample(env), ids(TestIdSeed, Id(0xCA7A5)), app(env.allocator) {
@@ -209,6 +229,66 @@ TEST(GraphView_CanvasSwitchGraphKeepsViews) {
     auto missing = canvas.SetGraph(Id(4242));
     CHECK(!missing && missing.Error() == ErrorCode::NotFound);
     CHECK(canvas.Graph() == SampleMain);
+}
+
+// 맞추기 전의 보기: 배치 전에 정한 보기(SetView)가 대기 중인 전체 보기보다 앞서고, 배치 전에 떠난
+// 그래프는 보기를 저장하지 않아 다시 오면 전체 보기다.
+TEST(GraphView_CanvasPendingFitYields) {
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    GraphCanvas& canvas = *bench.canvas;
+    GraphViewTransform chosen;
+    chosen.viewOffset = {-40, -70};
+    chosen.zoomLevel = GraphDefaultZoomLevel - 2;
+
+    REQUIRE(canvas.SetGraph(SampleCollapsed));
+    canvas.SetView(chosen);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.View() == chosen);
+
+    // 맞추기 전에 떠났다가 돌아온다.
+    REQUIRE(canvas.SetGraph(SampleMain));
+    REQUIRE(bench.Paint());
+    GraphCommandList list(bench.env.allocator);
+    REQUIRE(list.AddGraph(ExtraGraph, GraphRole::DomainDefined, 1, "Sub"));
+    REQUIRE(list.AddNode(ExtraGraph, MakeNode(bench.env, Id(92), bench.env.typeAdd),
+                         MakeLayout(bench.env, Id(92), 1000, 500)));
+    REQUIRE(bench.model->Execute(list, Text::FromValue("Add Graph")).IsSuccess());
+    REQUIRE(canvas.SetGraph(ExtraGraph));
+    REQUIRE(canvas.SetGraph(SampleMain));
+    REQUIRE(canvas.SetGraph(ExtraGraph));
+    REQUIRE(bench.Paint());
+    CHECK(canvas.View().zoomLevel == GraphDefaultZoomLevel);
+    CHECK(Near(canvas.View().Center(CanvasViewport), {1000, 500}));
+}
+
+// 끈 뒤 놓으면 커서 서비스가 누른 그래프 점의 지금 패널 자리(창 좌표)로 커서를 돌린다.
+TEST(GraphView_CanvasPanReleasesCursorAtGrabbedPoint) {
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    auto cursor = SharedPtr<CursorProbe>::TryMake(bench.env.allocator);
+    REQUIRE(cursor && bench.app.SetCursorService(cursor.Value()));
+    GraphCanvas& canvas = *bench.canvas;
+    const Vec2 press{100, 100};
+    const Vec2 grabbed = canvas.View().PanelToGraph(press);
+
+    REQUIRE(bench.Pointer(PointerEventType::Down, press, input::MouseButton::Right));
+    CHECK(cursor.Value()->locks == 1);
+    PointerEvent relative{.type = PointerEventType::Move, .position = press};
+    relative.hasDelta = true;
+    relative.delta = {30, 10};
+    REQUIRE(bench.app.RoutePointer(relative));
+    REQUIRE(bench.Pointer(PointerEventType::Up, press, input::MouseButton::Right));
+    CHECK(Near(canvas.View().GraphToPanel(grabbed), {130, 110}));
+    CHECK(cursor.Value()->unlocks == 1 && Near(cursor.Value()->releasedAt, {130, 110}));
+
+    // 패널 밖으로 밀린 점은 패널 가장자리로 자른다.
+    REQUIRE(bench.Pointer(PointerEventType::Down, press, input::MouseButton::Right));
+    relative.delta = {-400, 0};
+    REQUIRE(bench.app.RoutePointer(relative));
+    REQUIRE(bench.Pointer(PointerEventType::Up, press, input::MouseButton::Right));
+    CHECK(cursor.Value()->unlocks == 2 && Near(cursor.Value()->releasedAt, {0, 100}));
+    bench.app.Shutdown();
 }
 
 // 보던 그래프가 문서에서 사라지면(더한 그래프의 undo) 다음 배치에서 주 그래프로 돌아간다.

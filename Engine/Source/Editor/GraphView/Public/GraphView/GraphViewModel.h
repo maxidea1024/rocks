@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <GraphView/GraphEditResult.h>
 #include <GraphView/GraphViewModelListener.h>
 #include <GraphView/GraphViewRead.h>
@@ -23,12 +24,15 @@ namespace rocks::editor {
 // InteractionOpen은 저장한 상태만 믿지 않는다 — 밖에서(셸 CancelDocumentInteractions) 취소되면
 // 거짓이다.
 //
+// 수명: SharedPtr로 만든다(각 모델의 TryMake). 통지 콜백 안에서 마지막 참조를 놓아도 되게 변경
+// 호출과 통지 동안 자기 참조를 쥔다 — 호출이 끝난 뒤 부서진다.
+//
 // 사용 예(노드 drag):
 //   if (model.IsReadOnly()) { return; }
 //   if (!model.BeginInteraction(Loc("GraphView.Move", "Move Node")).IsSuccess()) { return; }
 //   model.UpdateInteraction(moveList);   // 끄는 동안 여러 번
 //   model.CommitInteraction();           // 놓으면 undo 하나
-class ROCKS_GRAPHVIEW_API GraphViewModel {
+class ROCKS_GRAPHVIEW_API GraphViewModel : public EnableSharedFromThis<GraphViewModel> {
 public:
     virtual ~GraphViewModel() noexcept;
 
@@ -87,6 +91,16 @@ protected:
     static GraphEditResult RejectedResult(CommandIssue issue,
                                           ErrorCode error = ErrorCode::None) noexcept;
     static GraphEditResult FailedResult(ErrorCode error) noexcept;
+
+    // 이 모델의 호출 중 온 묶음이 그 호출의 것인지다. 등록표 반영·다시 읽기는 호출 중에 와도
+    // 미뤄 둔 바깥 변경이므로 own이 아니다.
+    static bool OwnBatch(const nodegraph::GraphChangeBatch& batch, bool applying) noexcept;
+
+    // 호출·통지 동안 자기 참조를 쥔다(콜백 안 마지막 참조 해제 대비). 소멸 중·SharedPtr 밖에서
+    // 만든 객체는 빈 포인터다.
+    SharedPtr<GraphViewModel> KeepAlive() noexcept {
+        return SharedFromThis();
+    }
 
     Allocator& allocator_;
 

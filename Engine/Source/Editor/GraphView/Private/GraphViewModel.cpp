@@ -36,6 +36,7 @@ void GraphViewModel::RemoveListener(GraphViewModelListener& listener) noexcept {
 }
 
 void GraphViewModel::NotifyChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     ++notifying_;
     // 발행 중 추가된 구독자는 다음 발행부터다(지금 수까지만 돈다).
     const usize count = listeners_.Size();
@@ -49,6 +50,7 @@ void GraphViewModel::NotifyChanged(const nodegraph::GraphChangeBatch& batch, boo
 }
 
 void GraphViewModel::NotifyClosed() noexcept {
+    const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     ++notifying_;
     const usize count = listeners_.Size();
     for (usize index = 0; index < count; ++index) {
@@ -72,6 +74,11 @@ void GraphViewModel::EndNotify() noexcept {
             (void)listeners_.TryRemoveAt(index - 1, 1);
         }
     }
+}
+
+bool GraphViewModel::OwnBatch(const nodegraph::GraphChangeBatch& batch, bool applying) noexcept {
+    return applying && batch.cause != nodegraph::GraphChangeCause::Registry &&
+           batch.cause != nodegraph::GraphChangeCause::Reload;
 }
 
 GraphEditResult GraphViewModel::BusyResult() noexcept {

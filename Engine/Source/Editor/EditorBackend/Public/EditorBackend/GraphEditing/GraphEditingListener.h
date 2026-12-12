@@ -9,7 +9,7 @@ class GraphEditSession;
 //
 // OnSessionClosing은 세션을 부수기 직전에 온다: 패키지 닫기·다시 열기(AssetEditing 통지),
 // GraphEditing 소멸. 콜백 안에서 session의 구독(GraphEditSession::RemoveListener)과 이
-// 구독(GraphEditing:: RemoveListener)을 뗄 수 있다. 콜백 안의 GraphEditing::Open은 Busy이고, 패키지
+// 구독(GraphEditing::RemoveListener)을 뗄 수 있다. 콜백 안의 GraphEditing::Open은 Busy이고, 패키지
 // 닫기는 계약 위반이다(Fatal).
 //
 // 수명: GraphEditing::RemoveListener까지 또는 GraphEditing이 사라질 때까지 산다.

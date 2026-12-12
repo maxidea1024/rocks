@@ -60,7 +60,7 @@ public:
         return view_;
     }
 
-    // 보기를 바꾼다(OnViewChanged를 부른다).
+    // 보기를 바꾼다(OnViewChanged를 부른다). 대기 중인 첫 전체 보기는 취소된다.
     void SetView(const GraphViewTransform& view) noexcept;
 
     // 지금 그래프의 노드·주석 상자 전체가 보이게 한다(UE ZoomToFit — 선택 맞춤은 NG5c). 상자가
@@ -73,6 +73,8 @@ public:
         return style_;
     }
 
+    // 보기 변경 알림이다. 첫 전체 보기는 배치(Arrange) 안에서 알린다 — 처리기는 이 캔버스를 다시
+    // 배치하지 말고 표시만 갱신한다(다른 요소의 무효화는 된다).
     void SetOnViewChanged(ViewChangedHandler&& handler) noexcept;
     void SetOnContextMenu(ContextMenuHandler&& handler) noexcept;
 
@@ -104,6 +106,8 @@ private:
     void ViewChanged() noexcept;
     // 지금 그래프가 문서에 없으면 부모·주 그래프로 옮긴다(배치에서 — 통지 콜백 안에서 읽지 않는다).
     void ResolveGraph() noexcept;
+    // size 패널에 지금 그래프 전체가 보이는 보기다(상자가 없으면 비었다).
+    Optional<GraphViewTransform> ComputeFit(Vec2 size) noexcept;
     // 지금 그래프의 노드·주석 상자를 모은다(그래프 좌표).
     Result<void> CollectBoxes(Array<Box2<float>>& out) noexcept;
 

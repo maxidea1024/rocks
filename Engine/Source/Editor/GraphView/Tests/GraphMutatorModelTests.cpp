@@ -298,7 +298,111 @@ TEST(GraphView_MutatorModelRegistryChange) {
     REQUIRE(scene.env.registry.RegisterNodeType(scene.env.domain, later, ModuleLease()));
     REQUIRE(model.CommitInteraction().IsSuccess());
     CHECK(model.UndoCount() == 0 && !model.InteractionOpen());
+    // 확정 안에서 미뤄 둔 반영이 나가도 그 묶음은 own이 아니다.
+    const ModelRecorder::Entry& deferred = recorder.entries[recorder.entries.Size() - 1];
+    CHECK(deferred.cause == GraphChangeCause::Registry && !deferred.own);
     model.RemoveListener(recorder);
+}
+
+// 모델 호출의 통지 콜백 안에서 등록표가 바뀌면 그 호출이 끝난 뒤 undo 목록을 비운다(그 호출의
+// patch도 기록하지 않고, undo·redo 수가 어긋나지 않는다).
+TEST(GraphView_MutatorModelRegistryInsideOwnCall) {
+    Scene scene;
+    REQUIRE(scene.Start());
+    GraphMutatorModel& model = *scene.model;
+    auto extraName = scene.env.names.TryIntern("Test.ModelInside");
+    REQUIRE(extraName);
+    const PinDescriptor extraPins[] = {OutputPin(scene.env.pinValue, TestFloatType, "Value")};
+    NodeTypeDescriptor extra;
+    extra.type = extraName.Value();
+    extra.staticPins = extraPins;
+
+    // 처음 받은 묶음에서 한 번 등록한다.
+    class Registrar final : public GraphViewModelListener {
+    public:
+        Registrar(Scene& scene, const NodeTypeDescriptor& type) noexcept
+            : scene_(scene), type_(type) {
+        }
+
+        void OnModelChanged(const GraphChangeBatch& batch, bool own) noexcept override {
+            (void)own;
+            if (armed && batch.cause != GraphChangeCause::Registry) {
+                armed = false;
+                auto made =
+                    scene_.env.registry.RegisterNodeType(scene_.env.domain, type_, ModuleLease());
+                registered = static_cast<bool>(made);
+                if (registered) {
+                    id = made.Value();
+                }
+            }
+        }
+
+        bool armed = false;
+        bool registered = false;
+        NodeTypeRegistrationId id{};
+
+    private:
+        Scene& scene_;
+        const NodeTypeDescriptor& type_;
+    };
+
+    REQUIRE(model.Execute(scene.AddAndConnect(), Title()).IsSuccess());
+    REQUIRE(model.Execute(scene.MoveTo(SampleAdd, 5), Title()).IsSuccess());
+    REQUIRE(model.UndoCount() == 2);
+    Registrar registrar(scene, extra);
+    ModelRecorder recorder(scene.env.allocator);
+    REQUIRE(model.AddListener(registrar));
+    REQUIRE(model.AddListener(recorder));
+
+    registrar.armed = true;
+    REQUIRE(model.Undo().IsSuccess());
+    CHECK(registrar.registered);
+    CHECK(model.UndoCount() == 0 && model.RedoCount() == 0);
+    REQUIRE(!recorder.entries.IsEmpty());
+    CHECK(recorder.entries[0].cause == GraphChangeCause::Undo && recorder.entries[0].own);
+    const ModelRecorder::Entry& refresh = recorder.entries[recorder.entries.Size() - 1];
+    CHECK(refresh.cause == GraphChangeCause::Registry && !refresh.own);
+    CHECK(model.Undo().issue == CommandIssue::NoHistory);
+
+    // 새 명령 중 바뀌면 그 명령도 기록하지 않는다.
+    REQUIRE(scene.env.registry.UnregisterNodeType(registrar.id));
+    registrar.registered = false;
+    registrar.armed = true;
+    REQUIRE(model.Execute(scene.MoveTo(SampleAdd, 8), Title()).IsSuccess());
+    CHECK(registrar.registered && model.UndoCount() == 0 && !model.IsReadOnly());
+    model.RemoveListener(recorder);
+    model.RemoveListener(registrar);
+}
+
+// 통지 콜백 안에서 마지막 참조를 놓아도 모델은 호출이 끝난 뒤 부서진다.
+TEST(GraphView_MutatorModelReleasedInCallback) {
+    Scene scene;
+    REQUIRE(scene.Start());
+
+    class Releaser final : public GraphViewModelListener {
+    public:
+        explicit Releaser(SharedPtr<GraphMutatorModel>& model) noexcept : model_(model) {
+        }
+
+        void OnModelChanged(const GraphChangeBatch& batch, bool own) noexcept override {
+            (void)batch;
+            (void)own;
+            model_ = SharedPtr<GraphMutatorModel>();
+            ++calls;
+        }
+
+        uint32 calls = 0;
+
+    private:
+        SharedPtr<GraphMutatorModel>& model_;
+    };
+
+    Releaser releaser(scene.model);
+    REQUIRE(scene.model->AddListener(releaser));
+    GraphMutatorModel* raw = scene.model.Get();
+    const GraphEditResult done = raw->Execute(scene.AddAndConnect(), Title());
+    CHECK(done.IsSuccess());
+    CHECK(releaser.calls == 1 && scene.model.Get() == nullptr);
 }
 
 // 모델을 bracket이 열린 채 부수면 취소해 문서를 되돌린다.
@@ -351,6 +455,15 @@ TEST(GraphView_ViewStates) {
     CHECK(states.Resolve(removed, SampleCollapsed) == SampleMain);
     // 기록 없는 그래프는 주 그래프다.
     CHECK(states.Resolve(removed, Id(4242)) == SampleMain);
+
+    // 부모가 주 그래프가 아닌 2단 중첩: 사라진 C·B를 건너 남은 A(하위 그래프)로 간다.
+    GraphViewStates nested(env.allocator);
+    constexpr Guid MiddleGraph = Id(5001);
+    constexpr Guid LeafGraph = Id(5002);
+    REQUIRE(nested.SetParent(LeafGraph, MiddleGraph));
+    REQUIRE(nested.SetParent(MiddleGraph, SampleCollapsed));
+    CHECK(nested.Resolve(sample.document, LeafGraph) == SampleCollapsed);
+    CHECK(nested.Resolve(removed, LeafGraph) == SampleMain);
 
     states.Remove(SampleCollapsed);
     CHECK(!states.Find(SampleCollapsed) && states.Size() == 1);

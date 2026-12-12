@@ -126,7 +126,8 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
         return Result<void>::Success();
     }
 
-    if (!(graph_ == Guid{})) {
+    // 아직 맞추지 않은 보기는 저장하지 않는다(다시 오면 처음처럼 전체 보기).
+    if (!(graph_ == Guid{}) && !fitPending_) {
         if (auto stored = states_.Store(graph_, view_); !stored) {
             return stored;
         }
@@ -152,26 +153,31 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
 }
 
 void GraphCanvas::SetView(const GraphViewTransform& view) noexcept {
+    // 사용자가 정한 보기가 대기 중인 첫 전체 보기보다 앞선다.
+    fitPending_ = false;
     view_ = view;
     ViewChanged();
 }
 
 bool GraphCanvas::FitAll() noexcept {
-    const Vec2 size = GetGeometry().size;
-    Array<Box2<float>> boxes(allocator_);
-    if (auto collected = CollectBoxes(boxes); !collected) {
-        Log::Warning(LogGraphView, "A graph canvas could not collect its node boxes ({Error})",
-                     ErrorCodeName(collected.Error()));
-        return false;
-    }
-
-    Optional<GraphViewTransform> fitted = FitGraphBox(boxes.View(), size);
+    Optional<GraphViewTransform> fitted = ComputeFit(GetGeometry().size);
     if (!fitted) {
         return false;
     }
 
     SetView(*fitted);
     return true;
+}
+
+Optional<GraphViewTransform> GraphCanvas::ComputeFit(Vec2 size) noexcept {
+    Array<Box2<float>> boxes(allocator_);
+    if (auto collected = CollectBoxes(boxes); !collected) {
+        Log::Warning(LogGraphView, "A graph canvas could not collect its node boxes ({Error})",
+                     ErrorCodeName(collected.Error()));
+        return {};
+    }
+
+    return FitGraphBox(boxes.View(), size);
 }
 
 void GraphCanvas::SetStyle(const GraphCanvasStyle& style) noexcept {
@@ -198,10 +204,15 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         ResolveGraph();
     }
 
-    // 처음 보는 그래프는 크기가 정해진 뒤 전체 보기다(노드가 없으면 기본 보기 그대로).
+    // 처음 보는 그래프는 크기가 정해진 뒤 전체 보기다(노드가 없으면 기본 보기 그대로). 배치 중이라
+    // 다시 배치를 요청하지 않고 보기만 바꾼 뒤 알린다.
     if (fitPending_ && geometry.size.x > 0.0f && geometry.size.y > 0.0f) {
         fitPending_ = false;
-        (void)FitAll();
+        if (Optional<GraphViewTransform> fitted = ComputeFit(geometry.size)) {
+            view_ = *fitted;
+            InvalidatePaint();
+            onViewChanged_.ExecuteIfBound(view_);
+        }
     }
 
     if (auto grid = ComputeGraphGridLines(view_, geometry.size, gridLines_); !grid) {
@@ -261,6 +272,7 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             return {.handled = true};
         }
 
+        fitPending_ = false;
         (void)view_.ZoomAbout(*local, steps, ControlDown(event.userId));
         ViewChanged();
         return {.handled = true};
@@ -288,6 +300,7 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
         const Optional<Vec2> from = Local(event.position);
         const Optional<Vec2> to = Local(event.position + windowDelta);
         if (from && to && !(windowDelta.x == 0.0f && windowDelta.y == 0.0f)) {
+            fitPending_ = false;
             view_.Pan(*to - *from);
             ViewChanged();
         }
@@ -374,6 +387,10 @@ void GraphCanvas::ResolveGraph() noexcept {
     {
         auto read = model_->Read();
         if (!read) {
+            // 닫힌 모델이다 — 지금 그래프를 그대로 두고 다음 통지에서 다시 본다.
+            Log::Warning(LogGraphView,
+                         "A graph canvas could not read its model to check its graph ({Error})",
+                         ErrorCodeName(read.Error()));
             return;
         }
 

@@ -360,6 +360,15 @@ TEST(GraphView_SessionModelInteraction) {
     // 새 bracket을 다시 열 수 있다.
     REQUIRE(model.BeginInteraction(Title()).IsSuccess());
     REQUIRE(model.CancelInteraction().IsSuccess());
+
+    // 갱신 없는 빈 bracket을 밖에서 취소하면 Cancel 통지가 없어도 닫힌 것으로 본다.
+    REQUIRE(model.BeginInteraction(Title()).IsSuccess());
+    auto emptyCancelled = scene.graphCommands->CancelDocumentInteractions(scene.document->Id());
+    REQUIRE(emptyCancelled);
+    CHECK(emptyCancelled.Value() == 1);
+    CHECK(!model.InteractionOpen() && model.CanUndo());
+    REQUIRE(model.Execute(scene.MoveTo(SampleAdd, 2), Title()).IsSuccess());
+    CHECK(scene.History().UndoCount() == 2);
     model.RemoveListener(recorder);
 }
 
@@ -403,7 +412,7 @@ TEST(GraphView_SessionModelPackageClose) {
     CHECK(refused.status == CommandStatus::Rejected && refused.issue == CommandIssue::ReadOnly);
     CHECK(model->Undo().issue == CommandIssue::ReadOnly);
 
-    // 장면(세션 표)이 먼저 사라져도 닫힌 모델은 안전하다.
+    // 장면의 참조를 먼저 놓아도 닫힌 모델은 세션 없이 안전하게 부서진다.
     scene.model = SharedPtr<GraphSessionModel>();
     model->RemoveListener(recorder);
     model = SharedPtr<GraphSessionModel>();
