@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -310,7 +310,7 @@
   - `ScriptRuntime::BeginSpawnScope()`·`EndSpawnScope()`: host 정의 함수 구현이 생성 동안 연다(VM `BeginSpawn` 위). 범위 안에서는:
     - World 수명 통로(`RunLifecycle`)의 Awake·Enable이 중첩으로 돈다. 그 밖의 hook은 지금처럼 `WrongContext`다.
     - 스크립트 객체의 instance 붙이기·`$init`·떼기(생성 실패의 정리)가 된다.
-  - Spawn 상한: `ScriptMaxSpawnsPerFragment = 1024`, `ScriptMaxSpawnsPerStage = 8192`(SL 8.4절). `ScriptRuntime::CountSpawn()`이 셈하고 넘으면 `BudgetExceeded` fault다. 조각 수는 바깥 조각이 시작할 때, 단계 수는 스크립트 단계가 열릴 때 0이 된다.
+  - Spawn 상한: `ScriptMaxSpawnsPerFragment = 1024`, `ScriptMaxSpawnsPerStage = 8192`(SL 8.4절). `BeginSpawnScope`가 범위를 열 때 셈하고, 넘으면 `CapacityExceeded`(원인 Error 로그)를 돌려준다. host 정의 함수는 이를 `BudgetExceeded` fault로 돌려준다(29.20절). 조각 수는 바깥 조각이 시작할 때, 단계 수는 스크립트 단계가 열릴 때 0이 된다.
   - 시험은 b2 상세에서 정한다.
 - **b-D7 ScriptPrefab(EI4b3):**
   - 새 모듈 `ScriptPrefab`(ScriptRuntime·ScriptWorld·ScriptAssets·Prefab 의존)이 `World.Spawn`을 host 정의 함수로 등록한다.
@@ -360,3 +360,34 @@
     - Enable 연쇄 16 깊이와 상한
   - `SparksVmHost_SpawnScopeNeedsHostCall`.
 - **확인:** SparksVm 68, Sparks 411, Script 275 — 모두 통과.
+
+### 29.20 EI4b2 구현(개정 207)
+
+- **ScriptHost:**
+  - `ScriptHostFunctionDesc{owner, id, name, context, bind, call}`와 `DefineHostFunction(desc)`다(상한 `MaxHostFunctions = 64`). 오류는 다음과 같다(모두 원인 Error 로그):
+    - 0인 owner·id나 null bind·call은 `InvalidArgument`다.
+    - 같은 (owner, id)는 `AlreadyExists`다.
+    - 상한을 넘으면 `CapacityExceeded`다.
+  - 링크(엔진 함수 참조)는 (owner, id)가 같은 정의가 있으면 reflection 조회 전에 그 정의로 묶는다(`BindHostFunction`). 타입 인자는 거부하고, `bind(context, name, descriptor, TypeId{}, reason)`의 값 번호를 binding에 둔다.
+  - 호출은 host 언어 함수와 같은 통로다(`CallNative`가 `language`가 있는 binding을 그 call로 보낸다).
+- **ScriptRuntime:**
+  - `DefineHostFunction(desc)`: 모듈을 더한 뒤면 `WrongContext`(원인 Error 로그)다. 그 밖은 host로 넘긴다.
+  - `BeginSpawnScope()`·`EndSpawnScope(scope)`: VM `BeginSpawn`·`EndSpawn` 위다. 여는 것이 생성 하나를 센다.
+    - 실행 밖이면 `WrongContext`다.
+    - 조각 1,024·단계 8,192를 넘으면 `CapacityExceeded`이고 원인 Error 로그(`more than N spawns in one execution fragment|script stage`)를 남긴다.
+    - 깊이 16을 넘으면 `CapacityExceeded`이고 원인 Error 로그(`spawns nest deeper than 16`)를 남긴다.
+  - 조각 수는 바깥 조각이 끝날 때(`FragmentEnded`), 단계 수는 단계를 열 때(`BeginEventStage`) 0이 된다.
+  - `RunLifecycle`: 실행 중에는 spawn 범위가 열려 있고 hook이 Awake·Enable일 때만 들어간다. 그 밖은 지금처럼 `WrongContext`다.
+  - `ScriptLifecycleEntry`: 실행 중(중첩) 진입은 깊이만 올리고 내린다. host 경계 열기와 끝의 필드 통지·관찰자 비우기는 부른 조각을 연 바깥 진입이 한다.
+  - instance 붙이기(ObjectRegistry 생성의 attach hook)·`$init`·떼기는 VM이 열린 범위 안에서 허용한다(29.19절). ScriptRuntime 쪽 변경은 없다.
+- **시험(`ScriptWorldSpawnTests.cpp`):** 시험 bridge가 session 확장으로 `World.Spawn()`(schema 함수 ID `…0b01`, `Actor?`, effects spawn)을 정의한다. 부름마다 spawn 범위 안에서 `World::SpawnActor`를 부른다.
+  - `ScriptWorldSpawn_AwakeAndEnableRunNested`:
+    - 링크가 한 번 묶는다.
+    - Maker의 Start가 반환 즉시 Crate의 Awake·Enable 값(11)을 읽는다.
+    - 다음 프레임 Crate의 Start가 돈다(111).
+    - 실행 밖 `BeginSpawnScope`는 `WrongContext`, 모르는 범위 닫기는 `InvalidArgument`, 모듈 뒤 정의는 `WrongContext`다.
+  - `ScriptWorldSpawn_AwakeFaultReturnsNull`: Awake `Assert` fault → `SpawnActor` 실패 → null이고 부른 쪽은 계속한다(fault 하나, `AssertFailed`).
+  - `ScriptWorldSpawn_FragmentLimit`: 1,025번째 생성 → `BudgetExceeded`, 생성은 1,024번이다.
+  - `ScriptWorldSpawn_StageLimit`: Batch 9개 × 1,000 → 단계 8,192에서 `BudgetExceeded`다. 다음 프레임의 생성은 된다.
+  - `ScriptWorldSpawn_NestingLimit`: Enable이 다시 만드는 사슬 → 생성 16번 뒤 17번째 범위 거부이고, 가장 안쪽 생성만 실패한다.
+- **확인:** ScriptWorldSpawn 5, Script 280, Sparks 411 — 모두 통과.
