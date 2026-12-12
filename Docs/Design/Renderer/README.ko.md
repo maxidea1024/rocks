@@ -63,3 +63,4 @@
 - [31. RS8 설계(Forward+ MSAA)](31-RS8Design.ko.md)
 - [32. RS9 설계(고급 shading model·광원)](32-RS9Design/README.ko.md)
 - [33. 텍스처 필터 품질(전역 이방성·공유 샘플러)](33-TextureFiltering.ko.md)
+- [34. RS10 설계(screen-space 반사·contact shadow·간접광 합성)](34-RS10Design.ko.md)
