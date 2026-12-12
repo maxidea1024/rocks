@@ -352,6 +352,16 @@ NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 �
 - 캔버스 `GraphView_CanvasConnectCopy`: Shift 핀은 문서 불변으로 건너편 핀에서 drag, 놓으면 새 간선이 더해지고 원래 간선 유지, 간선 없는 Shift 핀은 drag 없음. Shift 연결선 누름은 marquee.
 - NG5d1 `GraphView_CanvasConnectModifierPress`(수식키 무시)는 이 시험들로 바꾼다. `GraphView_CanvasWire*`에 Wire 적중의 가까운 끝 방향을 더한다.
 
+**NG5d2 구현에서 정한 것(개정 23 — 리뷰 반영).**
+- 몸짓 중 Esc는 쥔 수식키와 상관없이 취소한다(Ctrl 옮기기·Shift 복사 drag 중 수식키를 쥔 채 Esc — UE drag-drop Escape도 수식키를 보지 않는다). 몸짓이 없을 때의 Esc는 그대로 수식키 없는 것만 받는다.
+- 옮기기 핀 밖 drop은 끊기 commit이 성공했을 때만 drop 처리기를 부른다(실패해 되돌렸으면 Info 로그 — 원래 간선 + 새 연결이 되지 않게).
+- 움직이지 않고 누른 핀에 그대로 놓아 시작 핀이 모두 다시 이어지면 bracket을 되돌린다(순 변화 없는 undo를 남기지 않는다 — UE는 끊기·잇기 두 transaction). 연결선 옮기기는 누른 핀이 없어 해당하지 않는다.
+- 놓을 때 판정 자체가 실패한 시작 핀이 있으면(거부와 다르다) 옮기기를 되돌린다(Info 로그).
+- 누를 때의 끊기가 핀 목록을 바꿀 수 있어(값 없는 고아 핀은 마지막 간선이 끊기면 사라진다, 간선을 보는 동적 핀) 옮기기 시작 뒤 다음 배치에서 시작 핀을 다시 본다. 시작 핀을 모두 잃어 배치 안에서 bracket을 되돌리면 같은 배치에서 노드·간선 동기화를 한 번 더 돈다(되돌린 간선·고아 핀이 다음 무효화를 기다리지 않게).
+- 끊기 통지 처리기가 캔버스 모델을 바꿨으면 옮기기를 되돌리고 drag하지 않는다(Warning).
+- 남은 일: bracket 소유 확인은 `InteractionOpen()`뿐이다(밖에서 취소된 뒤 같은 모델에 다른 bracket이 열리면 구별하지 못한다 — NG5c 노드 drag와 같다, 모델에 bracket id가 생기면 함께 바꾼다).
+- 시험(EditorTests): `GraphView_PinPressRules`, `GraphView_CanvasConnectBreak`·`_ModifierReadOnly`(핀·연결선)·`_Move`(수식키 쥔 Esc, 그대로 놓기, 시작 핀 둘, 다른 bracket이 열림)·`_MoveWire`·`_MoveEnds`(모델 닫힘·SetGraph)·`_MoveLosesPins`(고아 핀 하나 잃음·모두 잃음)·`_Copy`(Shift 쥔 Esc, 시작 핀 둘), `GraphView_CanvasWireShape`에 Wire 적중의 가까운 끝 방향(꺾은선·곡선).
+
 #### NG5b4 세부
 
 사용자 요구(2026-12-13): "노드 디자인에 신경써 지금은 너무 안 이쁨", "ui에 그라데이션 넣지 말고 깔끔하게", "선은 curve/line(유니티 노드 그래프 같은 직선 위주 끝부분 꺾어 주는 형태)을 선택할 수 있도록, 기본은 지금처럼 커브". UE 노드 모양(GD-V13 근사)을 기준선으로 두되 UI 개선 원칙(UE는 기준선)에 따라 평면 모양으로 바꾼다. 값은 시작값이고 확대 캡처를 직접 보며 다듬은 최종값을 구현 뒤 이 절에 적는다.

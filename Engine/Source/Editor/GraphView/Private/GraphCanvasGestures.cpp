@@ -451,7 +451,8 @@ void GraphCanvas::ResetLeftGesture() noexcept {
     dragNodes_.Clear();
     dragDelta_ = Vec2{};
     dragWarned_ = false;
-    // 연결 drag의 미리보기·흐림·피드백을 지운다(문서는 바꾸지 않는다).
+    // 연결 drag의 미리보기·흐림·피드백을 지운다(옮기기 bracket이 아직 열려 있으면 되돌린다 —
+    // NG5d2 GD-V42).
     DiscardConnect();
     if (previewActive_) {
         previewActive_ = false;
@@ -504,19 +505,15 @@ Optional<ui::PointerReply> GraphCanvas::HandleLeftPointer(const ui::PointerEvent
 ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Vec2 local) noexcept {
     const GraphHit hit = HitTestGraph(local);
     if (hit.kind == GraphHitKind::Pin) {
-        // 핀 누름은 바로 연결 drag다(UE SGraphPin::OnPinMouseDown BeginDragDrop — dead zone 없음).
-        // 읽기 전용은 아무것도 하지 않는다. Alt·Ctrl·Shift(끊기·옮기기·복사)는 NG5d2다.
-        if (model_.Get() == nullptr || model_->IsReadOnly() || ControlDown(event.userId) ||
-            ShiftDown(event.userId) || AltDown(event.userId)) {
-            return {.handled = true};
-        }
+        // 핀 누름은 수식키로 연결 drag·끊기·옮기기·복사다(NG5d2 GD-V38 — dead zone 없음).
+        return PressPin(event, GraphPinRef{hit.node, hit.pin, hit.direction}, local);
+    }
 
-        pressSource_ = event.source;
-        pressUser_ = event.userId;
-        pressPointer_ = event.pointerId;
-        leftTravel_ = 0.0f;
-        leftLastWindow_ = event.position;
-        return BeginConnect(GraphPinRef{hit.node, hit.pin, hit.direction}, local);
+    if (hit.kind == GraphHitKind::Wire) {
+        // Alt·Ctrl 연결선 누름은 끊기·옮기기다(GD-V39). 그 밖은 아래 marquee다.
+        if (Optional<ui::PointerReply> reply = PressWire(event, hit, local)) {
+            return *reply;
+        }
     }
 
     // marquee 종류는 누를 때의 수식키다(UE OperationTypeFromMouseEvent — 클릭·drag 시작은 그
@@ -524,11 +521,7 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
     pressControl_ = ControlDown(event.userId);
     pressShift_ = ShiftDown(event.userId);
     pressAlt_ = AltDown(event.userId);
-    pressSource_ = event.source;
-    pressUser_ = event.userId;
-    pressPointer_ = event.pointerId;
-    leftTravel_ = 0.0f;
-    leftLastWindow_ = event.position;
+    RecordPress(event);
     const Vec2 graphPoint = view_.PanelToGraph(local);
     const GraphNodeElement* pressed =
         hit.kind == GraphHitKind::Node ? FindNodeElement(hit.node) : nullptr;
@@ -564,6 +557,18 @@ ui::PointerReply GraphCanvas::MoveLeftGesture(const ui::PointerEvent& event, Vec
 
     // 연결 drag는 문턱이 없다(누를 때부터 미리보기 선 — UE BeginDragDrop).
     if (leftGesture_ == LeftGesture::Connect) {
+        // 밖에서(셸 CancelDocumentInteractions) 옮기기 bracket이 취소됐으면 몸짓을 끝낸다(GD-V42 —
+        // 다시 열지 않는다).
+        if (connectMove_ && (model_.Get() == nullptr || !model_->InteractionOpen())) {
+            Log::Info(LogGraphView,
+                      "A graph canvas pin link move was cancelled outside the canvas; the drag "
+                      "ends");
+            connectMove_ = false;
+            ResetLeftGesture();
+            leftGesture_ = LeftGesture::Ended;
+            return {.handled = true};
+        }
+
         MoveConnect(local);
         return {.handled = true};
     }
@@ -813,7 +818,10 @@ ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
                           leftGesture_ == LeftGesture::None && !selection_.IsEmpty();
     switch (key.input.key) {
     case input::Key::Escape:
-        if (plain && CancelInteraction()) {
+        // 몸짓 중이면 쥔 수식키와 상관없이 취소한다(Ctrl 옮기기·Shift 복사 drag — UE drag-drop
+        // Escape도 수식키를 보지 않는다).
+        if ((plain || (leftGesture_ != LeftGesture::None && leftGesture_ != LeftGesture::Ended)) &&
+            CancelInteraction()) {
             return ui::KeyReply::Handled();
         }
 
@@ -875,6 +883,14 @@ ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     }
 
     return Element::OnKeyEvent(key);
+}
+
+void GraphCanvas::RecordPress(const ui::PointerEvent& event) noexcept {
+    pressSource_ = event.source;
+    pressUser_ = event.userId;
+    pressPointer_ = event.pointerId;
+    leftTravel_ = 0.0f;
+    leftLastWindow_ = event.position;
 }
 
 bool GraphCanvas::IsPressPointer(const ui::PointerEvent& event) const noexcept {

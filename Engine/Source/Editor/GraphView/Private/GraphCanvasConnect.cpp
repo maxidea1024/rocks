@@ -1,6 +1,7 @@
 #include "GraphConnectFeedback.h"
 #include "GraphNodeLayer.h"
 #include "GraphOverlayLayer.h"
+#include "GraphPinPressRules.h"
 #include "GraphViewIcons.h"
 #include "GraphViewLog.h"
 #include "GraphWireLayer.h"
@@ -17,9 +18,9 @@
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
-// 캔버스의 연결 drag다(Docs/Design/NodeGraph 11.4절 NG5d1 — UE SGraphPin::OnPinMouseDown·
-// FDragConnection·SGraphPanel 미리보기 선). GraphCanvas.cpp·GraphCanvasGestures.cpp에서 나눈
-// 함수들.
+// 캔버스의 연결 drag다(Docs/Design/NodeGraph 11.4절 NG5d1·NG5d2 — UE SGraphPin::OnPinMouseDown·
+// FDragConnection·SGraphPanel 미리보기 선·연결선 누름). GraphCanvas.cpp·GraphCanvasGestures.cpp에서
+// 나눈 함수들.
 
 namespace rocks::editor {
 
@@ -53,6 +54,21 @@ ui::StyleBrush ConnectIconBrush(GraphConnectIcon icon) noexcept {
 
 Text CreatePinLinkTitle() noexcept {
     return Text(Loc("GraphView.CreatePinLink", "Create Pin Link"));
+}
+
+// 간선의 건너편 핀이다(pin이 입력이면 출력 끝, 출력이면 입력 끝).
+GraphPinRef OppositeConnectPin(const nodegraph::GraphEdge& edge,
+                               nodegraph::PinDirection direction) noexcept {
+    return direction == nodegraph::PinDirection::Input
+               ? GraphPinRef{edge.fromNode, edge.fromPin, nodegraph::PinDirection::Output}
+               : GraphPinRef{edge.toNode, edge.toPin, nodegraph::PinDirection::Input};
+}
+
+// 간선이 핀(노드·키·방향)에 닿는지다.
+bool EdgeTouchesConnectPin(const nodegraph::GraphEdge& edge, const GraphPinRef& pin) noexcept {
+    return pin.direction == nodegraph::PinDirection::Input
+               ? edge.toNode == pin.node && edge.toPin == pin.pin
+               : edge.fromNode == pin.node && edge.fromPin == pin.pin;
 }
 
 } // namespace
@@ -100,11 +116,250 @@ bool GraphCanvas::IsConnectStart(const GraphPinRef& pin) const noexcept {
     return false;
 }
 
-ui::PointerReply GraphCanvas::BeginConnect(const GraphPinRef& pin, Vec2 local) noexcept {
+ui::PointerReply GraphCanvas::PressPin(const ui::PointerEvent& event, const GraphPinRef& pin,
+                                       Vec2 local) noexcept {
+    const bool readOnly = model_.Get() == nullptr || model_->IsReadOnly();
+    const GraphPointerModifiers modifiers{ControlDown(event.userId), ShiftDown(event.userId),
+                                          AltDown(event.userId)};
+    Array<nodegraph::GraphEdge> edges(allocator_);
+    // 수식키가 있을 때만 간선을 본다(수식키 없는 누름은 간선과 상관없이 연결 drag다).
+    if (!readOnly && (modifiers.control || modifiers.shift || modifiers.alt)) {
+        if (auto collected = CollectPinEdges(pin, edges); !collected) {
+            Log::Warning(LogGraphView, "A graph canvas could not read the links of a pin ({Error})",
+                         ErrorCodeName(collected.Error()));
+            return {.handled = true};
+        }
+    }
+
+    const GraphPinPress press = PinPressFor(modifiers, !edges.IsEmpty(), readOnly);
+    if (press == GraphPinPress::Ignore) {
+        return {.handled = true};
+    }
+
+    if (press == GraphPinPress::BreakLinks) {
+        // UE BreakPinLinks — 누를 때 끊고 drag하지 않는다.
+        BreakEdges(edges.View(), Text(Loc("GraphView.BreakPinLinks", "Break Pin Links")));
+        return {.handled = true};
+    }
+
+    RecordPress(event);
+    if (press == GraphPinPress::Connect) {
+        const GraphPinRef pins[] = {pin};
+        return BeginConnect(Span<const GraphPinRef>(pins), pin, local);
+    }
+
+    // 옮기기·복사는 간선의 건너편 핀들에서 끈다(UE 448–513행 — 중복 없이 간선 순서).
+    Array<GraphPinRef> others(allocator_);
+    for (const nodegraph::GraphEdge& edge : edges) {
+        const GraphPinRef other = OppositeConnectPin(edge, pin.direction);
+        bool seen = false;
+        for (const GraphPinRef& kept : others) {
+            seen = seen || kept == other;
+        }
+
+        if (seen) {
+            continue;
+        }
+
+        if (auto pushed = others.TryPushBack(other); !pushed) {
+            Log::Warning(LogGraphView, "A graph canvas could not start a pin connection ({Error})",
+                         ErrorCodeName(pushed.Error()));
+            return {.handled = true};
+        }
+    }
+
+    if (press == GraphPinPress::CopyLinks) {
+        return BeginConnect(others.View(), pin, local);
+    }
+
+    return StartConnectMove(edges.View(), others.View(), pin,
+                            Text(Loc("GraphView.MovePinLinks", "Move Pin Links")), local);
+}
+
+Optional<ui::PointerReply> GraphCanvas::PressWire(const ui::PointerEvent& event,
+                                                  const GraphHit& hit, Vec2 local) noexcept {
+    const bool readOnly = model_.Get() == nullptr || model_->IsReadOnly();
+    const GraphPointerModifiers modifiers{ControlDown(event.userId), ShiftDown(event.userId),
+                                          AltDown(event.userId)};
+    const GraphWirePress press = WirePressFor(modifiers, readOnly);
+    if (press == GraphWirePress::Marquee) {
+        return {};
+    }
+
+    const nodegraph::GraphEdge edges[] = {hit.edge};
+    if (press == GraphWirePress::BreakLink) {
+        // UE BreakSinglePinLink(자르기 끔 — 누를 때).
+        BreakEdges(Span<const nodegraph::GraphEdge>(edges),
+                   Text(Loc("GraphView.BreakPinLink", "Break Pin Link")));
+        return ui::PointerReply{.handled = true};
+    }
+
+    // 커서에 가까운 끝(hit.direction)을 떼고 그 건너편 끝 핀에서 끈다(UE
+    // OnMouseDownDisconnectClosestPinFromWire).
+    const GraphPinRef pins[] = {OppositeConnectPin(hit.edge, hit.direction)};
+    RecordPress(event);
+    return StartConnectMove(Span<const nodegraph::GraphEdge>(edges), Span<const GraphPinRef>(pins),
+                            {}, Text(Loc("GraphView.MovePinLink", "Move Pin Link")), local);
+}
+
+Result<void> GraphCanvas::CollectPinEdges(const GraphPinRef& pin,
+                                          Array<nodegraph::GraphEdge>& out) noexcept {
+    out.Clear();
+    if (model_.Get() == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto read = model_->Read();
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    const nodegraph::Graph* graph = read.Value().View().FindGraph(graph_);
+    if (graph == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    for (const nodegraph::GraphEdge& edge : graph->edges) {
+        if (!EdgeTouchesConnectPin(edge, pin)) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(edge); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void GraphCanvas::BreakEdges(Span<const nodegraph::GraphEdge> edges, const Text& title) noexcept {
+    if (model_.Get() == nullptr || edges.IsEmpty()) {
+        return;
+    }
+
+    nodegraph::GraphCommandList list(allocator_);
+    for (const nodegraph::GraphEdge& edge : edges) {
+        if (auto added = list.Disconnect(graph_, edge); !added) {
+            Log::Warning(LogGraphView, "A graph canvas could not build a link break ({Error})",
+                         ErrorCodeName(added.Error()));
+            return;
+        }
+    }
+
+    // Execute가 캔버스 모델을 바꿀 수 있어 지역으로 쥔다.
+    const SharedPtr<GraphViewModel> model = model_;
+    const GraphEditResult broken = model->Execute(list, title);
+    if (!broken.IsSuccess()) {
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not break pin links ({Error}, issue {Issue})",
+                     ErrorCodeName(broken.error), static_cast<uint32>(broken.issue));
+    }
+}
+
+ui::PointerReply GraphCanvas::StartConnectMove(Span<const nodegraph::GraphEdge> edges,
+                                               Span<const GraphPinRef> pins,
+                                               const Optional<GraphPinRef>& target,
+                                               const Text& title, Vec2 local) noexcept {
+    const SharedPtr<GraphViewModel> model = model_;
+    if (model.Get() == nullptr) {
+        return {.handled = true};
+    }
+
+    nodegraph::GraphCommandList list(allocator_);
+    for (const nodegraph::GraphEdge& edge : edges) {
+        if (auto added = list.Disconnect(graph_, edge); !added) {
+            Log::Warning(LogGraphView, "A graph canvas could not build a link move ({Error})",
+                         ErrorCodeName(added.Error()));
+            return {.handled = true};
+        }
+    }
+
+    // 누를 때 bracket을 열고 끊는다(GD-V41 — 놓으면 잇기와 함께 undo 하나, 취소하면 되돌림).
+    const GraphEditResult begun = model->BeginInteraction(title);
+    if (!begun.IsSuccess()) {
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not open a pin link move ({Error}, issue {Issue})",
+                     ErrorCodeName(begun.error), static_cast<uint32>(begun.issue));
+        return {.handled = true};
+    }
+
+    const GraphEditResult broken = model->UpdateInteraction(list);
+    if (!broken.IsSuccess()) {
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not break the links it moves ({Error}, issue {Issue})",
+                     ErrorCodeName(broken.error), static_cast<uint32>(broken.issue));
+        (void)CloseConnectMove(model, false);
+        return {.handled = true};
+    }
+
+    // 끊기 통지 처리기가 캔버스 모델을 바꿨으면 그 모델에서 끌 수 없다 — 끊은 것을 되돌린다.
+    if (model_.Get() != model.Get()) {
+        Log::Warning(LogGraphView,
+                     "A graph canvas model changed while it broke the links it moves; the move is "
+                     "cancelled");
+        (void)CloseConnectMove(model, false);
+        return {.handled = true};
+    }
+
+    const ui::PointerReply reply = BeginConnect(pins, target, local);
+    if (leftGesture_ != LeftGesture::Connect) {
+        // 연결 drag를 시작하지 못했다(원인 로그는 BeginConnect) — 끊은 것을 되돌린다.
+        (void)CloseConnectMove(model, false);
+        return reply;
+    }
+
+    connectMove_ = true;
+    connectMovePin_ = target;
+    // 끊기 통지는 연결 drag 앞이라 표지를 세우지 않았다 — 끊기로 핀 목록이 바뀌어(고아 핀 정리·
+    // 간선을 보는 동적 핀) 시작 핀이 사라졌을 수 있어 다음 배치에서 다시 본다.
+    connectStale_ = true;
+    InvalidateArrangement();
+    return reply;
+}
+
+bool GraphCanvas::CloseConnectMove(const SharedPtr<GraphViewModel>& model, bool commit) noexcept {
+    if (model.Get() == nullptr || !model->InteractionOpen()) {
+        // 밖에서(셸·모델 닫힘) bracket이 닫혔다 — 끊은 것은 이미 되돌려졌다.
+        Log::Info(LogGraphView,
+                  "A graph canvas pin link move lost its interaction before it ended; nothing "
+                  "changes");
+        return false;
+    }
+
+    if (commit) {
+        const GraphEditResult committed = model->CommitInteraction();
+        if (committed.IsSuccess()) {
+            return true;
+        }
+
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not commit its pin link move ({Error}, issue {Issue}); "
+                     "cancelling it",
+                     ErrorCodeName(committed.error), static_cast<uint32>(committed.issue));
+        // 실패한 commit이 bracket을 열어 두면 되돌린다(열린 채 두면 모델이 계속 Busy다).
+        if (!model->InteractionOpen()) {
+            return false;
+        }
+    }
+
+    const GraphEditResult cancelled = model->CancelInteraction();
+    if (!cancelled.IsSuccess()) {
+        Log::Error(LogGraphView,
+                   "A graph canvas could not cancel its pin link move ({Error}, issue {Issue})",
+                   ErrorCodeName(cancelled.error), static_cast<uint32>(cancelled.issue));
+    }
+
+    return false;
+}
+
+ui::PointerReply GraphCanvas::BeginConnect(Span<const GraphPinRef> pins,
+                                           const Optional<GraphPinRef>& target,
+                                           Vec2 local) noexcept {
     connectPins_.Clear();
-    if (auto pushed = connectPins_.TryPushBack(pin); !pushed) {
+    if (auto appended = connectPins_.TryAppend(pins); !appended || connectPins_.IsEmpty()) {
         Log::Warning(LogGraphView, "A graph canvas could not start a pin connection ({Error})",
-                     ErrorCodeName(pushed.Error()));
+                     ErrorCodeName(appended ? ErrorCode::InvalidArgument : appended.Error()));
+        connectPins_.Clear();
         return {.handled = true};
     }
 
@@ -116,8 +371,9 @@ ui::PointerReply GraphCanvas::BeginConnect(const GraphPinRef& pin, Vec2 local) n
     // 끄는 동안은 hover 강조를 쓰지 않는다(미리보기 선과 흐림이 대신 알린다).
     SetHover({}, {});
     ApplyAllConnectDims();
-    // 누른 자리는 시작 핀 자신이다(판정 없음 — 피드백 없음).
-    UpdateConnectTarget(pin, true);
+    // 처음 대상은 누른 핀이다(시작 핀 자신이면 판정 없음 — 피드백 없음, 옮기기·복사는 누른 핀
+    // 판정, 연결선 누름은 대상 없음).
+    UpdateConnectTarget(target, true);
     InvalidateArrangement();
     InvalidatePaint();
     return {.handled = true, .capture = true};
@@ -378,6 +634,15 @@ void GraphCanvas::ApplyAllConnectDims() noexcept {
 }
 
 void GraphCanvas::DiscardConnect() noexcept {
+    // 놓기가 닫지 않은 옮기기 bracket은 되돌린다(Esc·capture 상실·SetModel·시작 핀 사라짐 —
+    // GD-V42).
+    if (connectMove_) {
+        connectMove_ = false;
+        (void)CloseConnectMove(model_, false);
+    }
+
+    connectMovePin_.Reset();
+
     const bool had = !connectPins_.IsEmpty() || connectTarget_ || !connectMessages_.IsEmpty();
     connectPins_.Clear();
     connectTarget_.Reset();
@@ -406,6 +671,27 @@ void GraphCanvas::DiscardConnect() noexcept {
 
 void GraphCanvas::EndConnect(Vec2 local) noexcept {
     connectCursor_ = local;
+    // 옮기기 bracket은 여기서 직접 닫는다(ResetLeftGesture가 되돌리지 않게 표지를 먼저 내린다).
+    const bool moving = connectMove_;
+    const Optional<GraphPinRef> movedFrom = connectMovePin_;
+    connectMove_ = false;
+    // 처리기·Execute가 캔버스의 모델을 바꿀 수 있어 지역으로 쥔다(처리기 자신을 바꾸는 것은
+    // Delegate 계약상 Fatal이다).
+    const SharedPtr<GraphViewModel> model = model_;
+    if (moving && (model.Get() == nullptr || !model->InteractionOpen())) {
+        Log::Info(LogGraphView,
+                  "A graph canvas pin link move was cancelled outside the canvas; the drop is "
+                  "ignored");
+        ResetLeftGesture();
+        return;
+    }
+
+    const auto finishMove = [&](bool commit) noexcept {
+        if (moving) {
+            (void)CloseConnectMove(model, commit);
+        }
+    };
+
     const GraphHit hit = HitTestGraph(local);
     // 시작 핀은 상태를 비운 뒤에도 쓰므로 복사한다(처리기·명령이 캔버스를 바꿀 수 있다).
     Array<GraphPinRef> pins(allocator_);
@@ -413,17 +699,23 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
         Log::Warning(LogGraphView, "A graph canvas could not finish a pin connection ({Error})",
                      ErrorCodeName(copied.Error()));
         ResetLeftGesture();
+        finishMove(false);
         return;
     }
 
-    // 처리기·Execute가 캔버스의 모델을 바꿀 수 있어 지역으로 쥔다(처리기 자신을 바꾸는 것은
-    // Delegate 계약상 Fatal이다).
-    const SharedPtr<GraphViewModel> model = model_;
     if (hit.kind != GraphHitKind::Pin) {
         // 핀 밖이다: drop 처리기(노드 메뉴 — NG5e)다. 처리기가 없으면 아무것도 하지 않는다.
+        // 옮기기는 끊기를 commit한 뒤 부른다(GD-V41 — UE도 끊긴 뒤 메뉴).
         const Vec2 graphPoint = view_.PanelToGraph(local);
         const bool stale = connectStale_;
         ResetLeftGesture();
+        // commit이 실패해 되돌렸으면 메뉴를 띄우지 않는다(원래 간선 + 새 연결이 되지 않게).
+        if (moving && !CloseConnectMove(model, true)) {
+            Log::Info(LogGraphView,
+                      "A graph canvas pin link move did not commit; the drop is ignored");
+            return;
+        }
+
         if (!onConnectionDrop_.IsBound()) {
             return;
         }
@@ -440,6 +732,7 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
     const GraphPinRef target{hit.node, hit.pin, hit.direction};
     nodegraph::GraphCommandList list(allocator_);
     usize connections = 0;
+    bool checkFailed = false;
     if (model.Get() != nullptr) {
         auto read = model->Read();
         if (!read) {
@@ -447,6 +740,7 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
                          "A graph canvas could not read its model to connect pins ({Error})",
                          ErrorCodeName(read.Error()));
             ResetLeftGesture();
+            finishMove(false);
             return;
         }
 
@@ -462,6 +756,7 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
                 Log::Warning(LogGraphView,
                              "A graph canvas could not check a pin connection ({Error})",
                              ErrorCodeName(check.Error()));
+                checkFailed = true;
                 continue;
             }
 
@@ -474,6 +769,7 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
                              "A graph canvas could not build a pin connection ({Error})",
                              ErrorCodeName(added.Error()));
                 ResetLeftGesture();
+                finishMove(false);
                 return;
             }
 
@@ -482,6 +778,40 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
     }
 
     ResetLeftGesture();
+    if (moving) {
+        // 판정 오류는 거부와 다르다 — 고른 것은 옮기기라 끊기만 남기지 않고 되돌린다(GD-V41).
+        if (checkFailed) {
+            Log::Info(LogGraphView,
+                      "A graph canvas pin link move could not check its drop; the move is "
+                      "cancelled");
+            (void)CloseConnectMove(model, false);
+            return;
+        }
+
+        // 누른 핀에 그대로 놓아 모두 다시 이으면 바뀐 것이 없다 — undo를 남기지 않는다(GD-V41).
+        if (movedFrom && target == *movedFrom && connections == pins.Size()) {
+            (void)CloseConnectMove(model, false);
+            return;
+        }
+
+        // 끊긴 상태에 잇기를 더해 undo 하나로 닫는다. 이을 것이 없으면 끊기만 남는다(UE). 잇기
+        // 갱신이 실패하면 끊기만 남기지 않고 전부 되돌린다(GD-V41).
+        if (connections > 0) {
+            const GraphEditResult updated = model->UpdateInteraction(list);
+            if (!updated.IsSuccess()) {
+                Log::Warning(LogGraphView,
+                             "A graph canvas could not reconnect the links it moves ({Error}, "
+                             "issue {Issue}); the move is cancelled",
+                             ErrorCodeName(updated.error), static_cast<uint32>(updated.issue));
+                (void)CloseConnectMove(model, false);
+                return;
+            }
+        }
+
+        (void)CloseConnectMove(model, true);
+        return;
+    }
+
     if (connections == 0) {
         // 이을 것이 없다(자기 핀·막힌 연결 — 피드백이 이미 알렸다).
         return;

@@ -371,6 +371,15 @@ TEST(GraphView_CanvasWireShape) {
     CHECK(editor::SameGraphEdgeEnds(hit.edge, toToggle));
     const Vec2 stub = *start + Vec2{editor::GraphWireLineStub * form.zoom * 0.75f, 0.0f};
     CHECK(canvas.HitTestGraph(stub).kind == GraphHitKind::Wire);
+    // 적중은 커서에 가까운 끝의 방향을 담는다(NG5d2 GD-V40 — 시작은 출력 끝).
+    const editor::GraphHit nearOutput = canvas.HitTestGraph(editor::EvaluateWireCurve(line, 0.4f));
+    const editor::GraphHit nearInput = canvas.HitTestGraph(editor::EvaluateWireCurve(line, 0.6f));
+    REQUIRE(nearOutput.kind == GraphHitKind::Wire);
+    REQUIRE(nearInput.kind == GraphHitKind::Wire);
+    CHECK(editor::SameGraphEdgeEnds(nearOutput.edge, toToggle));
+    CHECK(editor::SameGraphEdgeEnds(nearInput.edge, toToggle));
+    CHECK(nearOutput.direction == PinDirection::Output);
+    CHECK(nearInput.direction == PinDirection::Input);
 
     // pan은 다시 나누지 않고 확대는 꺾은선을 다시 나눈다.
     GraphViewTransform view = canvas.View();
@@ -393,6 +402,21 @@ TEST(GraphView_CanvasWireShape) {
     const editor::GraphHit curveHit = canvas.HitTestGraph(*curveMiddle);
     REQUIRE(curveHit.kind == GraphHitKind::Wire);
     CHECK(editor::SameGraphEdgeEnds(curveHit.edge, toToggle));
+    // 확대 뒤 끝점이다.
+    const Optional<Vec2> curveStart =
+        canvas.PinEndpoint(GraphPinRef{toToggle.fromNode, toToggle.fromPin, PinDirection::Output});
+    const Optional<Vec2> curveEnd =
+        canvas.PinEndpoint(GraphPinRef{toToggle.toNode, toToggle.toPin, PinDirection::Input});
+    REQUIRE(curveStart);
+    REQUIRE(curveEnd);
+    const editor::GraphWireCurve curve = editor::ComputeWireCurve(*curveStart, *curveEnd);
+    const editor::GraphHit curveOutput =
+        canvas.HitTestGraph(editor::EvaluateWireCurve(curve, 0.4f));
+    const editor::GraphHit curveInput = canvas.HitTestGraph(editor::EvaluateWireCurve(curve, 0.6f));
+    REQUIRE(curveOutput.kind == GraphHitKind::Wire);
+    REQUIRE(curveInput.kind == GraphHitKind::Wire);
+    CHECK(curveOutput.direction == PinDirection::Output);
+    CHECK(curveInput.direction == PinDirection::Input);
 }
 
 // 적중과 hover 강조: 노드 밖 연결선 위면 그 선만 강조하고 같은 출력의 다른 선은 흐린다. 연결된 핀

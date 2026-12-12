@@ -259,6 +259,11 @@ GraphCanvas::~GraphCanvas() noexcept {
         FinishNodeDrag(false);
     }
 
+    if (connectMove_) {
+        connectMove_ = false;
+        (void)CloseConnectMove(model_, false);
+    }
+
     if (model_.Get() != nullptr) {
         model_->RemoveListener(*this);
     }
@@ -420,7 +425,14 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
     PruneSelection();
     // 연결 drag 중 바깥 변경이 있었으면 시작 핀·대상·흐림을 다시 본다(NG5d1).
     if (leftGesture_ == LeftGesture::Connect && connectStale_) {
+        const bool moving = connectMove_;
         RevalidateConnect();
+        // 시작 핀을 모두 잃어 옮기기 bracket을 되돌렸으면(NG5d2 GD-V42) 되돌림 통지가 모은 변경을
+        // 이 배치에서 반영한다(배치가 끝나면 무효화 표지가 지워진다).
+        if (moving && leftGesture_ != LeftGesture::Connect) {
+            SyncNodes();
+            PruneSelection();
+        }
     }
 
     if (nodeLayer_.Get() != nullptr) {
@@ -955,6 +967,10 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
             best = hover.distanceSquared;
             hit.kind = GraphHitKind::Wire;
             hit.edge = wire.edge;
+            // 선의 시작은 출력 핀, 끝은 입력 핀이다(GD-V40 — 가까운 끝).
+            hit.direction = hover.startDistanceSquared <= hover.endDistanceSquared
+                                ? nodegraph::PinDirection::Output
+                                : nodegraph::PinDirection::Input;
         }
     }
 

@@ -32,7 +32,8 @@ inline bool SameGraphEdgeEnds(const nodegraph::GraphEdge& left,
 }
 
 // 캔버스 적중 결과다(GraphCanvas::HitTestGraph). Node·Pin이면 node, Pin이면 pin·direction,
-// Wire면 edge가 뜻이 있다.
+// Wire면 edge와 direction(커서에 가장 가까운 선 위 점이 더 가까운 끝 — 출력 끝이면 Output, 같으면
+// Output, NG5d2 GD-V40)이 뜻이 있다.
 struct GraphHit {
     GraphHitKind kind = GraphHitKind::None;
     Guid node;

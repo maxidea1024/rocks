@@ -68,7 +68,13 @@ class GraphWireLayer;
 // 커서를 따르고, 커서 아래 핀을 대상으로 판정(NodeGraph CheckConnection)해 피드백
 // 상자(아이콘·문구)를 커서 옆에 띄우며, 이을 수 없는 핀을 흐리게 그린다. 대상 핀에 놓으면 Execute
 // 하나(Create Pin Link)로 잇고, 핀 밖에 놓으면 drop 처리기(SetOnConnectionDrop — NG5e 노드 메뉴)를
-// 부른다. Esc·capture 상실·모델 닫힘은 문서를 바꾸지 않고 버린다.
+// 부른다. Esc·capture 상실·모델 닫힘은 버린다(문서는 끌기 전 그대로 — 옮기기는 누를 때 끊은 것을
+// 되돌린다).
+//
+// 수식키(NG5d2): Alt 핀은 그 핀의 연결을 모두 끊고(Break Pin Links), Ctrl 핀은 연결을 끊어 건너편
+// 핀들에서 끌며(옮기기 — bracket, 놓으면 undo 하나, 취소하면 원래대로), Shift 핀은 끊지 않고
+// 건너편 핀들에서 끈다(복사). Alt 연결선은 그 연결을 끊고(Break Pin Link), Ctrl 연결선은 커서에
+// 가까운 끝을 떼어 다른 끝 핀에서 끈다(옮기기).
 //
 // 수명: 모델 구독을 쥐고, 소멸·SetModel에서 뗀다. 소유 스레드 전용이다.
 //
@@ -225,8 +231,9 @@ public:
     // 선택 노드를 graphDelta만큼 옮긴다(명령 하나, 제목 Nudge Node — UE 방향키). 선택이 없으면 빈
     // 성공이다. 오류는 DeleteSelection과 같다.
     GraphEditResult NudgeSelection(Vec2 graphDelta) noexcept;
-    // 진행 중인 왼쪽 몸짓을 취소한다(Esc와 같다 — 노드 drag는 원래 자리로, marquee는 선택 그대로).
-    // 몸짓이 없으면 거짓이다. capture는 버튼을 뗄 때 놓는다.
+    // 진행 중인 왼쪽 몸짓을 취소한다(Esc와 같다 — 노드 drag는 원래 자리로, marquee는 선택 그대로,
+    // 연결 drag는 잇지 않고, 연결 옮기기는 누를 때 끊은 연결을 되돌린다). 몸짓이 없으면 거짓이다.
+    // capture는 버튼을 뗄 때 놓는다.
     bool CancelInteraction() noexcept;
     // 선택 변경 처리기다(같은 집합이면 부르지 않는다). 처리기는 배치 안(사라진 노드를 뺄 때)·
     // SetModel·SetGraph 안에서도 불린다 — 캔버스를 다시 배치하지 않고 표시만 갱신한다. 처리기에서
@@ -250,6 +257,11 @@ public:
     // 연결 drag 중인지다(진단·시험).
     bool ConnectDragOpen() const noexcept {
         return leftGesture_ == LeftGesture::Connect;
+    }
+
+    // 연결 옮기기 bracket(Ctrl 핀·연결선 누름 — NG5d2 GD-V41)을 쥔 연결 drag인지다(진단·시험).
+    bool ConnectMoveOpen() const noexcept {
+        return leftGesture_ == LeftGesture::Connect && connectMove_;
     }
 
     // 연결 drag의 시작 핀이다(drag 중이 아니면 빈 목록).
@@ -391,12 +403,34 @@ private:
     // 기준 노드 격자 맞춤으로 선택 노드를 옮긴다(bracket 갱신).
     void UpdateNodeDrag(Vec2 graphCursor) noexcept;
     void UpdateMarquee(Vec2 graphCursor) noexcept;
-    // 몸짓 상태를 비운다(bracket은 부른 쪽이 닫는다).
+    // 몸짓 상태를 비운다(노드 drag bracket은 부른 쪽이 닫고, 아직 열린 옮기기 bracket은 되돌린다).
     void ResetLeftGesture() noexcept;
-    // 연결 drag다(GraphCanvasConnect.cpp — NG5d1).
-    ui::PointerReply BeginConnect(const GraphPinRef& pin, Vec2 local) noexcept;
+    // 핀 누름이다(수식키로 연결 drag·끊기·옮기기·복사 — NG5d2 GD-V38).
+    ui::PointerReply PressPin(const ui::PointerEvent& event, const GraphPinRef& pin,
+                              Vec2 local) noexcept;
+    // 연결선 누름이다(Alt 끊기·Ctrl 옮기기 — GD-V39). marquee로 넘기면 비었다.
+    Optional<ui::PointerReply> PressWire(const ui::PointerEvent& event, const GraphHit& hit,
+                                         Vec2 local) noexcept;
+    // 누른 포인터를 기록한다(몸짓 시작).
+    void RecordPress(const ui::PointerEvent& event) noexcept;
+    // 지금 그래프에서 pin에 닿은 간선을 out에 모은다(그래프 간선 순서).
+    Result<void> CollectPinEdges(const GraphPinRef& pin, Array<nodegraph::GraphEdge>& out) noexcept;
+    // edges를 Execute 하나로 끊는다(실패는 Warning).
+    void BreakEdges(Span<const nodegraph::GraphEdge> edges, const Text& title) noexcept;
+    // bracket을 열어 edges를 끊고 pins에서 연결 drag를 시작한다(실패면 bracket을 되돌린다).
+    ui::PointerReply StartConnectMove(Span<const nodegraph::GraphEdge> edges,
+                                      Span<const GraphPinRef> pins,
+                                      const Optional<GraphPinRef>& target, const Text& title,
+                                      Vec2 local) noexcept;
+    // 옮기기 bracket을 닫는다(commit 실패면 되돌린다 — 열린 채 두지 않는다). commit에 성공했을
+    // 때만 true다(되돌림·이미 닫힘은 false).
+    bool CloseConnectMove(const SharedPtr<GraphViewModel>& model, bool commit) noexcept;
+    // 연결 drag다(GraphCanvasConnect.cpp — NG5d1). pins에서 끌고 처음 대상은 target이다.
+    ui::PointerReply BeginConnect(Span<const GraphPinRef> pins, const Optional<GraphPinRef>& target,
+                                  Vec2 local) noexcept;
     void MoveConnect(Vec2 local) noexcept;
-    // 놓는다: 대상 핀이면 허용된 연결을 Execute 하나로, 핀 밖이면 drop 처리기다.
+    // 놓는다: 대상 핀이면 허용된 연결을 Execute 하나로(옮기기는 bracket commit), 핀 밖이면 drop
+    // 처리기다.
     void EndConnect(Vec2 local) noexcept;
     // 연결 drag 상태(시작 핀·대상·판정·피드백·흐림·미리보기)를 비운다.
     void DiscardConnect() noexcept;
@@ -563,6 +597,10 @@ private:
     Array<nodegraph::ConnectCheck> connectChecks_;
     Array<uint8> connectMessages_;
     bool connectStale_ = false;
+    // 연결 drag가 옮기기 bracket을 쥐었다(놓으면 commit, 그 밖의 끝은 되돌림 — GD-V41·GD-V42).
+    bool connectMove_ = false;
+    // 옮기기를 시작한 누른 핀이다(연결선 옮기기는 비었다 — 그대로 놓으면 되돌림, GD-V41).
+    Optional<GraphPinRef> connectMovePin_;
     // 이 drag에서 판정·모델 읽기 실패 Warning을 이미 남겼다.
     bool connectCheckWarned_ = false;
     // 이 drag에서 피드백 상자 만들기 실패 Warning을 이미 남겼다.
