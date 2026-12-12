@@ -359,9 +359,10 @@ inline constexpr uint32 GBufferPassTargetsWithCustomData = 5;
 // 렌더러가 지원하는 shading model 집합 비트(1u << ShadingModel)다. RS0은 Unlit만이고 RS1이
 // DefaultLit을, RS9a1(32.3절)이 GBuffer D 모델 넷(Subsurface·ClearCoat·TwoSidedFoliage·Cloth)을,
 // RS9b1b3(32.6.5절)이 SubsurfaceProfile을 더한다(21.4절).
-inline constexpr uint32 RendererSupportedShadingModels = ShadingModelBit(ShadingModel::Unlit) |
-                                                         ShadingModelBit(ShadingModel::DefaultLit) |
-                                                         GBufferCustomDataShadingModels;
+// RS9d2(32.12절)가 ThinTranslucent(투명 전용 — GBuffer에 오지 않는다)를 더한다.
+inline constexpr uint32 RendererSupportedShadingModels =
+    ShadingModelBit(ShadingModel::Unlit) | ShadingModelBit(ShadingModel::DefaultLit) |
+    GBufferCustomDataShadingModels | ShadingModelBit(ShadingModel::ThinTranslucent);
 
 // GBuffer base pass 타입(GBufferVertex·GBufferPixel)을 이 형식에서 컴파일하는가의 형식
 // 조건이다(32.3절 RS9a1 — 결정 RN4): 머티리얼이 GBuffer D 모델을 가지면 형식의 색 타깃 상한이 5

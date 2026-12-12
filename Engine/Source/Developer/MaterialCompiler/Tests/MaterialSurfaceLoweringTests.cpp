@@ -172,6 +172,86 @@ TEST(MaterialSurface_ClearCoatBottomNormalSetting) {
     }
 }
 
+// ThinTranslucent 머티리얼 설정(Translucent·Surface ForwardShading — UE 규칙을 지킨다)이다.
+MaterialTraitsDesc ThinTranslucentTraits() noexcept {
+    MaterialTraitsDesc traits = Traits(BlendMode::Translucent);
+    traits.translucency.lightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
+    return traits;
+}
+
+// 형식 dual-source 블렌드(Renderer 32.12절 RS9d2): ThinTranslucent를 내는 번역만 번역 대상 칸을
+// 읽고 생성 정의 DUAL_SOURCE_COLOR_BLENDING_ENABLED로 낸다. 다른 모델은 칸을 읽지 않는다.
+TEST(MaterialSurface_ThinTranslucentDualSourceSetting) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const MaterialTargetFieldMask field = ToMask(MaterialTargetField::DualSourceBlending);
+    for (uint32 setting = 0; setting < 2; ++setting) {
+        MaterialTranslationTarget target;
+        target.dualSourceBlending = setting == 1;
+        {
+            GraphFixture fixture(env);
+            const Guid preset = AddPreset(fixture, ShadingModelPreset::ThinTranslucent);
+            fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+            MaterialTranslation out(env.allocator);
+            REQUIRE(Translate(fixture, ThinTranslucentTraits(), out, target));
+            REQUIRE(out.succeeded);
+            CHECK((out.consultedTarget & field) != 0);
+            MaterialGeneratedSource source(env.allocator);
+            REQUIRE(WriteMaterialSource(env.allocator, out.module, ThinTranslucentTraits(),
+                                        TestAssetId, MainGraphId, source));
+            CHECK(HasText(source.text.View(),
+                          setting == 1
+                              ? StringView("#define DUAL_SOURCE_COLOR_BLENDING_ENABLED 1\n")
+                              : StringView("#define DUAL_SOURCE_COLOR_BLENDING_ENABLED 0\n")));
+        }
+
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, ShadingModelPreset::DefaultLit);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(Translate(fixture, Traits(BlendMode::Translucent), out, target));
+        REQUIRE(out.succeeded);
+        CHECK((out.consultedTarget & field) == 0);
+        REQUIRE(WriteMaterialSource(env.allocator, out.module, Traits(BlendMode::Translucent),
+                                    TestAssetId, MainGraphId, source));
+        CHECK(!HasText(source.text.View(), "DUAL_SOURCE_COLOR_BLENDING_ENABLED"));
+    }
+}
+
+// ThinTranslucent 규칙(Renderer 32.12절 RS9d2 — UE MaterialShared.cpp:6451–6475): 불투명 블렌드,
+// Surface ForwardShading이 아닌 조명 방식, AfterMotionBlur pass는 출력 노드 위치의 오류 하나다.
+// Substrate thin slab(thinSurface)은 고전 규칙 밖이다.
+TEST(MaterialSurface_ThinTranslucentRules) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto translate = [&](const MaterialTraitsDesc& traits,
+                               MaterialTranslation& out) noexcept {
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, ShadingModelPreset::ThinTranslucent);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        return Translate(fixture, traits, out).IsOk();
+    };
+
+    {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(ThinTranslucentTraits(), out));
+        CHECK(out.succeeded && CountErrors(out) == 0);
+    }
+
+    MaterialTraitsDesc broken[3] = {ThinTranslucentTraits(), ThinTranslucentTraits(),
+                                    ThinTranslucentTraits()};
+    broken[0].blendMode = BlendMode::Masked;
+    broken[1].translucency.lightingMode = TranslucencyLightingMode::VolumetricNonDirectional;
+    broken[2].translucency.pass = TranslucencyPass::AfterMotionBlur;
+    for (const MaterialTraitsDesc& traits : broken) {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(traits, out));
+        CHECK(!out.succeeded);
+        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::ShadingModelRule, OutputNodeId));
+    }
+}
+
 // 연결된 Normal은 tangent 공간이면 world로 바꿔 정규화한 대표 노멀이고, Surface normal 칸도 같은
 // 값이다.
 TEST(MaterialSurface_RepresentativeNormal) {

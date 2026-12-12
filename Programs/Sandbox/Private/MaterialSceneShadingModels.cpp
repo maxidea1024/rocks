@@ -170,6 +170,13 @@ constexpr int32 CustomDataByteTolerance = 1;
 // ClearCoat·Cloth 큐브마다의 하한을 함께 본다(위층 Fresnel·sheen이 스치는 각에서 갈린다).
 constexpr uint32 MinimumCubePixels = 200;
 constexpr uint32 MinimumFrontPixels = 50;
+// 장면 L(32.12절 RS9d2): UE ThinTranslucent NoV 하한·F0 배율(0.08 × specular)·F90 배율(50 F0.g),
+// 배경이 보인다고 볼 채널 합(× preExposure 장면 색)과 큐브마다 그 픽셀 하한이다.
+constexpr double ThinNoVFloor = 1.0e-5;
+constexpr double ThinDielectricF0Scale = 0.08;
+constexpr double ThinF90Scale = 50.0;
+constexpr double ThinBackdropVisible = 0.05;
+constexpr uint32 ThinBackdropMinimumPixels = 200;
 constexpr uint32 MinimumGrazingPixels = 10;
 constexpr uint32 MinimumCubeGrazingPixels = 3;
 constexpr uint32 MinimumBackPixels = 50;
@@ -1025,6 +1032,20 @@ ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
         return surface;
     }
 
+    if (run.kind == ShadingModelSceneKind::ThinTranslucent) {
+        // ThinTranslucent 큐브(32.12절 RS9d2)다. BxDF는 DefaultLit이라 CPU 조명은 DefaultLit
+        // 표면이다. 배경 큐브는 대조하지 않는다(배경 색은 GPU readback).
+        ReferenceSurface surface;
+        if (cube >= ThinCubeBackdropCount) {
+            surface.baseColor =
+                Vec3d(ThinCubeBaseColor[0], ThinCubeBaseColor[1], ThinCubeBaseColor[2]);
+            surface.roughness = ThinCubeRoughness;
+            surface.opacity = ThinCubeTopCoverage;
+        }
+
+        return surface;
+    }
+
     if (run.kind == ShadingModelSceneKind::Hair) {
         // Hair 큐브(32.11절 RS9c)다: metallic = Scatter, customData0 = Backlit, specular 기본 0.5.
         ReferenceSurface surface;
@@ -1106,6 +1127,8 @@ uint32 ShadingModelSceneCubeCount(const ShadingModelSceneReadback& run) noexcept
         return EyeCubeCount;
     case ShadingModelSceneKind::Hair:
         return HairCubeCount;
+    case ShadingModelSceneKind::ThinTranslucent:
+        return ThinCubeCount;
     default:
         return ShadingModelCubeCount;
     }
@@ -1120,8 +1143,9 @@ bool ShadingModelCubeUsesGBufferD(const ShadingModelSceneReadback& run, uint32 c
 }
 
 bool ShadingModelCubeTranslucent(const ShadingModelSceneReadback& run, uint32 cube) noexcept {
-    return run.kind == ShadingModelSceneKind::SubsurfaceProfile &&
-           cube == SubsurfaceProfileCubeTranslucent;
+    return (run.kind == ShadingModelSceneKind::SubsurfaceProfile &&
+            cube == SubsurfaceProfileCubeTranslucent) ||
+           (run.kind == ShadingModelSceneKind::ThinTranslucent && cube >= ThinCubeBackdropCount);
 }
 
 const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept {
@@ -1134,6 +1158,8 @@ const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept
         return "scene J";
     case ShadingModelSceneKind::Hair:
         return "scene K";
+    case ShadingModelSceneKind::ThinTranslucent:
+        return "scene L";
     default:
         return "scene G";
     }
@@ -1301,6 +1327,130 @@ void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadbac
           "scene H bottom normal output visibly changes the direct lighting");
     check(offMismatches == 0, "scene H cube without a bottom normal output matches the CPU "
                               "reference without the setting within tolerance");
+}
+
+ThinTranslucentExpected ExpectedThinTranslucent(const ReferenceSurface& surface,
+                                                const Vec3d& normal, const Vec3d& toCamera,
+                                                const Vec3d& diffuse,
+                                                const Vec3d& specular) noexcept {
+    // UE ThinTranslucentCommon.ush:20–74, F_Schlick(F90 = saturate(50 F0.g)).
+    const double noV = math::Clamp(math::Abs(Dot(normal, toCamera)) + ThinNoVFloor, 0.0, 1.0);
+    const double pathLength = 1.0 / noV;
+    const double f0 = ThinDielectricF0Scale * surface.specular;
+    const double f90 = math::Clamp(ThinF90Scale * f0, 0.0, 1.0);
+    const double fresnelWeight = platform::PlatformMath::Pow(1.0 - noV, 5.0);
+    const double fresnel = f90 * fresnelWeight + (1.0 - fresnelWeight) * f0;
+    const double top = surface.opacity;
+    double mul[3] = {};
+    double add[3] = {};
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const double bottom =
+            platform::PlatformMath::Pow(ThinCubeTransmittance[channel], pathLength);
+        const double transmittance = (1.0 - fresnel) * bottom * (1.0 - fresnel) * (1.0 - top);
+        mul[channel] = 1.0 + (transmittance - 1.0) * ThinCubeSurfaceCoverage;
+        add[channel] = ((diffuse[channel] + surface.emissive[channel]) * top + specular[channel]) *
+                       ThinCubeSurfaceCoverage;
+    }
+
+    ThinTranslucentExpected expected;
+    expected.mul = Vec3d(mul[0], mul[1], mul[2]);
+    expected.add = Vec3d(add[0], add[1], add[2]);
+    return expected;
+}
+
+// 결과 = add + mul × 배경(채널마다)이다.
+Vec3d ThinTranslucentResult(const ThinTranslucentExpected& expected,
+                            const Vec3d& background) noexcept {
+    return Vec3d(expected.add.x + expected.mul.x * background.x,
+                 expected.add.y + expected.mul.y * background.y,
+                 expected.add.z + expected.mul.z * background.z);
+}
+
+void CheckThinTranslucentScene(const char* label, const ShadingModelSceneReadback& backdrop,
+                               const ShadingModelSceneReadback& run,
+                               ShadingModelSceneCheck check) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const usize colorBytes = pixelCount * 4 * sizeof(uint16);
+    const bool ready =
+        run.present && backdrop.present && run.kind == ShadingModelSceneKind::ThinTranslucent &&
+        run.size.x == backdrop.size.x && run.size.y == backdrop.size.y &&
+        run.pixels.Size() == pixelCount && run.directForward.Size() == colorBytes &&
+        run.directDeferred.Size() == colorBytes && backdrop.directForward.Size() == colorBytes &&
+        backdrop.directDeferred.Size() == colorBytes;
+    check(ready, "scene L frames read back");
+    if (!ready) {
+        return;
+    }
+
+    uint32 compared[ThinCubeCount] = {};
+    uint32 backed[ThinCubeCount] = {};
+    uint32 mismatches[2] = {};
+    ReferenceLightingInputs inputs;
+    for (int32 y = 0; y < run.size.y; ++y) {
+        for (int32 x = 0; x < run.size.x; ++x) {
+            if (!Interior(run.pixels, run.size, x, y)) {
+                continue;
+            }
+
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            const uint32 cube = pixel.id / 8;
+            if (cube < ThinCubeBackdropCount || cube >= ThinCubeCount) {
+                continue;
+            }
+
+            ++compared[cube];
+            const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            Vec3d diffuse;
+            Vec3d specular;
+            for (uint32 light = 0; light < ShadingModelLightCount; ++light) {
+                const ReferenceLightSplit split = ReferenceLightContributionSplit(
+                    surface, pixel.position, pixel.normal, pixel.toCamera, run.lights[light],
+                    ReferenceLightShadow{}, inputs);
+                diffuse = diffuse + split.diffuse;
+                specular = specular + split.specular;
+            }
+
+            const ThinTranslucentExpected expected = ExpectedThinTranslucent(
+                surface, pixel.normal, pixel.toCamera, diffuse * run.view.preExposure,
+                specular * run.view.preExposure);
+            const Array<uint8>* results[2] = {&run.directForward, &run.directDeferred};
+            const Array<uint8>* backgrounds[2] = {&backdrop.directForward,
+                                                  &backdrop.directDeferred};
+            for (uint32 path = 0; path < 2; ++path) {
+                const Vec3d background = ColorAt(*backgrounds[path], index);
+                if (path == 0 && ChannelSum(background) > ThinBackdropVisible) {
+                    ++backed[cube];
+                }
+
+                const Vec3d want = ThinTranslucentResult(expected, background);
+
+                const Vec3d actual = ColorAt(*results[path], index);
+                if (!Within(actual, want, ReferenceAbsoluteTolerance, ReferenceRelativeTolerance) &&
+                    mismatches[path]++ < PrintedMismatches) {
+                    printf("    %s scene L %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU (%.5f, "
+                           "%.5f, %.5f), background (%.5f, %.5f, %.5f)\n",
+                           label, path == 0 ? "Forward+" : "Deferred", x, y, cube, actual.x,
+                           actual.y, actual.z, want.x, want.y, want.z, background.x, background.y,
+                           background.z);
+                }
+            }
+        }
+    }
+
+    printf("    %s scene L direct: compared %u %u, background %u %u, mismatches %u/%u\n", label,
+           compared[ThinCubeStandard], compared[ThinCubeAfterDof], backed[ThinCubeStandard],
+           backed[ThinCubeAfterDof], mismatches[0], mismatches[1]);
+    check(compared[ThinCubeStandard] >= MinimumCubePixels &&
+              compared[ThinCubeAfterDof] >= MinimumCubePixels,
+          "scene L compares both ThinTranslucent cubes");
+    check(backed[ThinCubeStandard] >= ThinBackdropMinimumPixels &&
+              backed[ThinCubeAfterDof] >= ThinBackdropMinimumPixels,
+          "scene L ThinTranslucent cubes cover a lit background");
+    check(mismatches[0] == 0,
+          "scene L Forward+ ThinTranslucent matches the CPU add and transmittance");
+    check(mismatches[1] == 0,
+          "scene L Deferred ThinTranslucent matches the CPU add and transmittance");
 }
 
 Vec3d ShadingModelPixelNormal(const ShadingModelSceneReadback& run,

@@ -149,37 +149,6 @@ Result<GraphBuffer> ImportOnce(RenderGraph& graph, Array<ImportedBuffer>& import
     return buffer;
 }
 
-// 투명 블렌드다(28.3절 — UE GetTranslucentBlendState, TranslucentRendering.cpp:2433–2470).
-graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode) noexcept {
-    graphics::ColorTargetBlend blend;
-    blend.enable = true;
-    blend.sourceAlpha = graphics::BlendFactor::Zero;
-    blend.destinationAlpha = graphics::BlendFactor::InverseSourceAlpha;
-    switch (mode) {
-    case BlendMode::Additive:
-        blend.sourceColor = graphics::BlendFactor::One;
-        blend.destinationColor = graphics::BlendFactor::One;
-        break;
-    case BlendMode::Modulate:
-        blend.sourceColor = graphics::BlendFactor::DestinationColor;
-        blend.destinationColor = graphics::BlendFactor::Zero;
-        blend.destinationAlpha = graphics::BlendFactor::One;
-        blend.writeMask = graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
-                          graphics::ColorWriteMask::Blue;
-        break;
-    case BlendMode::AlphaComposite:
-        blend.sourceColor = graphics::BlendFactor::One;
-        blend.destinationColor = graphics::BlendFactor::InverseSourceAlpha;
-        break;
-    default:
-        blend.sourceColor = graphics::BlendFactor::SourceAlpha;
-        blend.destinationColor = graphics::BlendFactor::InverseSourceAlpha;
-        break;
-    }
-
-    return blend;
-}
-
 // base pass 깊이 상태에 decal 수신 스텐실 쓰기를 더한다(UE SetDepthStencilStateForBasePass —
 // 스텐실 Always·통과 Replace, 쓰기 mask는 수신 bit만, 기준 값은 그리기마다, 30.5절 RS7d0).
 graphics::DepthStencilState WithReceiveDecalStencil(graphics::DepthStencilState state) noexcept {
@@ -2986,10 +2955,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 타깃 GBuffer D가 붙는다(32.3절 RS9a1 — D를 쓰는 PS만 그 타깃 쓰기 mask가 켜진다). 머티리얼
     // depth에서 gbuffer는 Deferred view라는 뜻이다(거부된 머티리얼을 뺀다). withoutDepth면 투명
     // pass를 depth target 없이 깊이 시험을 끄고 그린다(28.4.2절 RS5c3 AfterMotionBlur — UE).
+    // translucentBlend는 투명 pass의 블렌드 자리다(32.12절 RS9d2 — ThinTranslucent dual 블렌드가
+    // pass마다 다르다).
+    // 프로젝트 셰이더 집합이 없으면 머티리얼 그리기가 없다(형식 사실도 없다).
+    const bool formatDualSource =
+        project_ != nullptr && project_->Library().Facts().dualSourceBlending;
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
-            bool gbuffer = false, bool gbufferD = false,
-            bool withoutDepth = false) noexcept -> Result<Span<const DrawBatch>> {
+            bool gbuffer = false, bool gbufferD = false, bool withoutDepth = false,
+            TranslucentBlendPass translucentBlend =
+                TranslucentBlendPass::Standard) noexcept -> Result<Span<const DrawBatch>> {
         auto draws = graph.Arena().TryNewArray<DrawBatch>(batches.Size());
         if (!draws) {
             return Result<Span<const DrawBatch>>::Failure(draws.Error());
@@ -3131,7 +3106,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 request.state.colorTargetCount = 1;
                 request.state.colorFormats[0] = RendererSceneColorFormat;
                 request.state.blend[0] = TranslucentBlendFor(
-                    table != nullptr ? table->traits.blendMode : BlendMode::Translucent);
+                    table != nullptr ? table->traits.blendMode : BlendMode::Translucent,
+                    table != nullptr
+                        ? ThinTranslucentBlendOf(table->traits.shadingModels, formatDualSource)
+                        : ThinTranslucentBlend::None,
+                    translucentBlend);
                 request.state.depthStencil =
                     withoutDepth ? graphics::DepthStencilState{} : DepthRead();
             } else if (pass == MeshPass::Distortion) {
@@ -5427,7 +5406,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 if (bucket == TranslucencyBucket::AfterDepthOfField &&
-                    table->traits.blendMode == BlendMode::Modulate) {
+                    DrawsInTranslucentModulatePass(
+                        table->traits.blendMode,
+                        ThinTranslucentBlendOf(table->traits.shadingModels, formatDualSource))) {
                     if (auto pushed = afterDofModulateBatches.TryPushBack(batch); !pushed) {
                         return Result<void>::Failure(pushed.Error());
                     }
@@ -5463,7 +5444,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             separatedColor = color.Value();
             for (const InstanceBatch& batch : standardBatches.View()) {
                 const RenderMaterial* table = renderer_->Materials().Find(batch.material);
-                if (table != nullptr && table->traits.blendMode == BlendMode::Modulate) {
+                if (table != nullptr &&
+                    DrawsInTranslucentModulatePass(
+                        table->traits.blendMode,
+                        ThinTranslucentBlendOf(table->traits.shadingModels, formatDualSource))) {
                     if (auto pushed = modulateBatches.TryPushBack(batch); !pushed) {
                         return Result<void>::Failure(pushed.Error());
                     }
@@ -5489,10 +5473,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const auto addTranslucentPass =
             [&](TraceScopeName& passName, Span<const InstanceBatch> batches,
                 const GraphColorTarget& translucentColor, const char* passLabel,
-                bool depthTest = true) noexcept -> Result<void> {
+                TranslucentBlendPass blendPass, bool depthTest = true) noexcept -> Result<void> {
             GraphPassAccesses translucentAccesses(graph);
             auto drawsOf = recordMaterialDraws(MeshPass::Translucent, batches, translucentAccesses,
-                                               false, false, !depthTest);
+                                               false, false, !depthTest, blendPass);
             MeshPassParameters* translucentParameters =
                 graph.AllocateParameters<MeshPassParameters>();
             auto translucentFailures = graph.Arena().TryNew<PassFailures>();
@@ -5584,7 +5568,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (auto added = addTranslucentPass(TranslucentPassName, standardBatches.View(),
-                                                translucentColor, "translucent pass");
+                                                translucentColor, "translucent pass",
+                                                TranslucentBlendPass::Standard);
                 !added) {
                 return added;
             }
@@ -5594,9 +5579,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 transmittanceTarget.texture = separatedTransmittance;
                 transmittanceTarget.load = GraphLoadAction::Clear;
                 transmittanceTarget.clear = SeparatedTranslucencyTransmittanceClear;
-                if (auto added =
-                        addTranslucentPass(TranslucentModulatePassName, modulateBatches.View(),
-                                           transmittanceTarget, "translucent modulate pass");
+                if (auto added = addTranslucentPass(
+                        TranslucentModulatePassName, modulateBatches.View(), transmittanceTarget,
+                        "translucent modulate pass", TranslucentBlendPass::Modulate);
                     !added) {
                     return added;
                 }
@@ -5619,7 +5604,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             colorTarget.load = GraphLoadAction::Clear;
             colorTarget.clear = SeparatedTranslucencyColorClear;
             if (auto added = addTranslucentPass(TranslucentAfterDofPassName, afterDofBatches.View(),
-                                                colorTarget, "translucent after DOF pass");
+                                                colorTarget, "translucent after DOF pass",
+                                                TranslucentBlendPass::Separated);
                 !added) {
                 return added;
             }
@@ -5637,7 +5623,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 transmittanceTarget.clear = SeparatedTranslucencyTransmittanceClear;
                 if (auto added = addTranslucentPass(
                         TranslucentAfterDofModulatePassName, afterDofModulateBatches.View(),
-                        transmittanceTarget, "translucent after DOF modulate pass");
+                        transmittanceTarget, "translucent after DOF modulate pass",
+                        TranslucentBlendPass::Modulate);
                     !added) {
                     return added;
                 }
@@ -5662,9 +5649,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             colorTarget.texture = afterMotionBlurColor;
             colorTarget.load = GraphLoadAction::Clear;
             colorTarget.clear = SeparatedTranslucencyColorClear;
-            if (auto added = addTranslucentPass(TranslucentAfterMotionBlurPassName,
-                                                afterMotionBlurBatches.View(), colorTarget,
-                                                "translucent after motion blur pass", false);
+            if (auto added = addTranslucentPass(
+                    TranslucentAfterMotionBlurPassName, afterMotionBlurBatches.View(), colorTarget,
+                    "translucent after motion blur pass", TranslucentBlendPass::Separated, false);
                 !added) {
                 return added;
             }

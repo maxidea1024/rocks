@@ -21,6 +21,9 @@ static const uint ShadingModelHair = SHADINGMODEL_HAIR;
 // RenderData ShadingModel::SingleLayerWater(UE MSM_SingleLayerWater) — DBuffer를 받지 않는다(30.5절
 // RS7d3).
 static const uint ShadingModelSingleLayerWater = SHADINGMODEL_SINGLE_LAYER_WATER;
+// RenderData ShadingModel::ThinTranslucent(UE MSM_ThinTranslucent — 투명 전용, BxDF는 DefaultLit,
+// 32.12절 RS9d2).
+static const uint ShadingModelThinTranslucent = SHADINGMODEL_THIN_TRANSLUCENT;
 
 // 이 모델이 GBuffer D(custom data)를 쓰는가(UE HasCustomGBufferData — 렌더러가 평가하는 모델만)다.
 bool ShadingModelUsesCustomData(uint shadingModel) {

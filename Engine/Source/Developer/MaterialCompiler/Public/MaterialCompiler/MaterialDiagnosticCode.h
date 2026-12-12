@@ -52,7 +52,10 @@ enum class MaterialDiagnosticCode : uint32 {
     // 출력에서 거슬러 가는 노드 사슬이 번역 상한보다 깊다.
     GraphTooDeep = 107,
     // 노드가 아직 없는 선행(19.4.1절 MPQ-*)을 기다린다(TODO 노드 — 6.10절 MS2c1).
-    PrerequisiteMissing = 108
+    PrerequisiteMissing = 108,
+    // shading model과 머티리얼 설정이 맞지 않는다(UE MaterialShared.cpp 모델 규칙 —
+    // ThinTranslucent는 Renderer 32.12절 RS9d2).
+    ShadingModelRule = 109
 };
 
 constexpr uint32 ToDiagnosticCode(MaterialDiagnosticCode code) noexcept {

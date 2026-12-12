@@ -152,6 +152,9 @@ enum class TestMaterial : uint8 {
     // Hair 둘(RS9c 32.11절 — 장면 K만 쓴다).
     Hair,
     HairRough,
+    // ThinTranslucent 둘(RS9d2 32.12절 — 장면 L만 쓴다): BeforeDOF, AfterDOF.
+    ThinTranslucent,
+    ThinTranslucentAfterDof,
     // ClearCoat 아래 법선 둘(RS9a2 32.4절 — Programs/Sandbox/TestContentClearCoatNormal 쿠킹에만
     // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
     ClearCoatBottomNormal,
@@ -242,6 +245,8 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_EyeNoTangent",
                                          "/Game/Materials/M_Hair",
                                          "/Game/Materials/M_HairRough",
+                                         "/Game/Materials/M_ThinTranslucent",
+                                         "/Game/Materials/M_ThinTranslucentAfterDof",
                                          "/Game/Materials/M_ClearCoatBottomNormal",
                                          "/Game/Materials/M_ClearCoatNoBottomNormal",
                                          "/Game/Materials/M_EyeIrisNormal",
@@ -281,11 +286,12 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {1.6f, 0.4f, 1.2f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
-    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f}, {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f}, {0.2f, 0.4f, 0.6f},
+    {0.1f, 0.6f, 0.3f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1329,9 +1335,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 59, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 61, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -5026,6 +5034,19 @@ const SceneInstance HairCubes[HairCubeCount] = {
     {Shape::Cube, TestMaterial::Hair, ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
     {Shape::Cube, TestMaterial::HairRough,
      ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
+// 장면 L 큐브다(32.12절 RS9d2 — 순서는 ThinCube*): 배경 LitConstant 둘은 ThinTranslucent 큐브와
+// 같은 카메라 광선 위 뒤쪽(거리 550 cm, 두 배 크기 — 앞 큐브를 덮는다)이다.
+const SceneInstance ThinCubes[ThinCubeCount] = {
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(2.0, 2.0, 2.0), Rotator<double>(20.0, 45.0, 0.0), Vec3d(650.0, -201.67, 0.0))},
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(2.0, 2.0, 2.0), Rotator<double>(20.0, 45.0, 0.0), Vec3d(650.0, 201.67, 0.0))},
+    {Shape::Cube, TestMaterial::ThinTranslucent,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(25.0, 35.0, 15.0), Vec3d(400.0, -110.0, 0.0))},
+    {Shape::Cube, TestMaterial::ThinTranslucentAfterDof,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(-20.0, -30.0, 10.0), Vec3d(400.0, 110.0, 0.0))}};
 // 장면 J 켬 갈래 큐브다(32.10.4절 RS9b5b — 설정 켬 프로젝트, 순서는 EyeCube*).
 const SceneInstance EyeIrisNormalCubes[EyeCubeCount] = {
     {Shape::Cube, TestMaterial::EyeIrisNormal,
@@ -9248,6 +9269,104 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
 // 항과 같다(모델별 확산 색, TwoSidedFoliage 뒷면 SH, ClearCoat 색 remap과 두 층). Forward+는
 // 머티리얼 표면, Deferred는 읽은 GBuffer A·B·C·D를 해독한 표면이다. 반사 capture는 두지 않는다 —
 // 합성은 모델과 무관한 같은 함수이고 30.3절 RS7b3 대조가 본다.
+// 장면 L(32.12절 RS9d2)의 sky 프레임 대조다: ThinTranslucent 픽셀이 CPU Add(sky 확산·반사 따로 —
+// forward 식) + Mul × 배경 sky 프레임 색과 같다(두 view 모두 투명은 forward 조명).
+void CheckThinTranslucentIndirect(const char* label, const ShadingModelSceneReadback& backdrop,
+                                  const ShadingModelSceneReadback& run,
+                                  Allocator& allocator) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const bool ready =
+        run.present && backdrop.present && run.pixels.Size() == pixelCount &&
+        run.indirectForward.Size() == pixelCount * 8 &&
+        run.indirectDeferred.Size() == pixelCount * 8 &&
+        backdrop.indirectForward.Size() == pixelCount * 8 &&
+        backdrop.indirectDeferred.Size() == pixelCount * 8 &&
+        run.skyIrradiance.Size() == render::SkyIrradianceElementCount * 4 * sizeof(float);
+    Check(ready, "scene L sky frames read back");
+    if (!ready) {
+        return;
+    }
+
+    Vec4d packed[render::SkyIrradianceElementCount];
+    for (uint32 index = 0; index < render::SkyIrradianceElementCount; ++index) {
+        float values[4];
+        platform::MemoryCopy(values, run.skyIrradiance.Data() + index * sizeof(values),
+                             sizeof(values));
+        packed[index] = Vec4d(values[0], values[1], values[2], values[3]);
+    }
+
+    Array<uint8> gf(allocator);
+    if (!gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight *
+                      graphics::GetPixelFormatInfo(run.preintegratedGfFormat).blockBytes) ||
+        !render::BuildPreintegratedGf(run.preintegratedGfFormat, gf.View())) {
+        Check(false, "the PreintegratedGF table builds");
+        return;
+    }
+
+    const double preExposure = run.view.preExposure;
+    uint32 compared = 0;
+    uint32 mismatches[2] = {};
+    for (int32 y = 1; y + 1 < run.size.y; ++y) {
+        for (int32 x = 1; x + 1 < run.size.x; ++x) {
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            bool interior = pixel.id != ShadingModelSceneMiss;
+            for (int32 dy = -1; dy <= 1 && interior; ++dy) {
+                for (int32 dx = -1; dx <= 1; ++dx) {
+                    interior = interior && run.pixels[index + dy * run.size.x + dx].id == pixel.id;
+                }
+            }
+
+            const uint32 cube = pixel.id / 8;
+            if (!interior || cube < ThinCubeBackdropCount || cube >= ThinCubeCount) {
+                continue;
+            }
+
+            const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            const IndirectTerms terms = ShadingModelIndirectTerm(
+                run, packed, gf.View(), surface, pixel.normal, pixel.toCamera, 1.0, false);
+            if (!terms.valid) {
+                continue;
+            }
+
+            ++compared;
+            const ThinTranslucentExpected expected = ExpectedThinTranslucent(
+                surface, pixel.normal, pixel.toCamera, terms.diffuse * preExposure,
+                (terms.total - terms.diffuse) * preExposure);
+            const Array<uint8>* results[2] = {&run.indirectForward, &run.indirectDeferred};
+            const Array<uint8>* backgrounds[2] = {&backdrop.indirectForward,
+                                                  &backdrop.indirectDeferred};
+            for (uint32 path = 0; path < 2; ++path) {
+                const Vec3d background = ShadingModelColorAt(*backgrounds[path], index);
+                const Vec3d actual = ShadingModelColorAt(*results[path], index);
+                const Vec3d want = ThinTranslucentResult(expected, background);
+                bool same = true;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    same = same && math::Abs(actual[channel] - want[channel]) <=
+                                       SkyLightAbsoluteTolerance +
+                                           SkyLightRelativeTolerance * math::Abs(want[channel]);
+                }
+
+                if (!same && mismatches[path]++ < 3) {
+                    printf(
+                        "    %s scene L sky %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU (%.5f, "
+                        "%.5f, %.5f)\n",
+                        label, path == 0 ? "Forward+" : "Deferred", x, y, cube, actual.x, actual.y,
+                        actual.z, want.x, want.y, want.z);
+                }
+            }
+        }
+    }
+
+    printf("    %s scene L sky: compared %u, mismatches %u/%u\n", label, compared, mismatches[0],
+           mismatches[1]);
+    Check(compared >= 2 * IndirectMinimumCubePixels,
+          "scene L sky frame compares the ThinTranslucent "
+          "cubes");
+    Check(mismatches[0] == 0 && mismatches[1] == 0,
+          "scene L ThinTranslucent sky lighting matches the CPU add and transmittance");
+}
+
 void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadback& run,
                                Allocator& allocator) noexcept {
     const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
@@ -10185,6 +10304,24 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                      true, removals, hairRun);
                 CheckHairScene(name, hairRun, &Check);
                 CheckShadingModelIndirect(name, hairRun, allocator);
+                // 장면 L(ThinTranslucent — 배경만 한 번, 배경 + ThinTranslucent 큐브 한 번, 32.12절
+                // RS9d2)이다.
+                ShadingModelSceneReadback thinBackdrop(allocator);
+                thinBackdrop.kind = ShadingModelSceneKind::ThinTranslucent;
+                RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube,
+                                     Span<const SceneInstance>(ThinCubes, ThinCubeBackdropCount),
+                                     false, false, removals, thinBackdrop);
+                ShadingModelSceneReadback thinRun(allocator);
+                thinRun.kind = ShadingModelSceneKind::ThinTranslucent;
+                RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube,
+                                     Span<const SceneInstance>(ThinCubes, ThinCubeCount), false,
+                                     false, removals, thinRun);
+                CheckThinTranslucentScene(name, thinBackdrop, thinRun, &Check);
+                CheckThinTranslucentIndirect(name, thinBackdrop, thinRun, allocator);
             }
 
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절
