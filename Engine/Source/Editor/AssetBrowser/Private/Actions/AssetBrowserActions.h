@@ -215,6 +215,12 @@ private:
     // 물음을 기다리기 직전 진행 창 Cancel이 눌렸는지다(답한 항목 뒤 남은 항목을 건너뛴다 —
     // 23.9절 3).
     bool importCancelRequested_ = false;
+    // 임포트·재임포트 바퀴가 도는 중인지와, 그동안 물음 콜백이 그 자리에서 답해 이어 돌 표시다
+    // (23.9절 1 — 다시 들어가지 않는다).
+    bool importRunning_ = false;
+    bool importResumePending_ = false;
+    // 이 동작에서 진행 작업 시작·계수 실패 Warning을 이미 냈는지다(23.9절 4 — 동작마다 한 번).
+    bool importProgressWarned_ = false;
     AssetBrowserActionKind action_ = AssetBrowserActionKind::Rename;
     AssetDeleteMode mode_ = AssetDeleteMode::Normal;
     // 지울 것에 /Engine 에셋이 있는지다(삭제는 Force만 — 22.5절 ST8a5b 4).

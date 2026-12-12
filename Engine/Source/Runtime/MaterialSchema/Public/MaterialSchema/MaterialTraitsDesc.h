@@ -105,11 +105,11 @@ struct MaterialTraitsDesc {
                    EnableIf = "domain != MaterialDomain::DeferredDecal && blendMode != "
                               "BlendMode::Opaque && blendMode != BlendMode::Masked")
     bool outputTranslucentVelocity = false;
-    ROCKS_PROPERTY(
-        Edit, Category = "Translucency",
-        EnableIf = "outputTranslucentVelocity && domain != MaterialDomain::DeferredDecal && "
-                   "blendMode != BlendMode::Opaque && blendMode != BlendMode::Masked",
-        DisplayName = "Velocity From Depth Only")
+    ROCKS_PROPERTY(Edit, Category = "Translucency",
+                   EnableIf =
+                       "outputTranslucentVelocity && domain != MaterialDomain::DeferredDecal && "
+                       "blendMode != BlendMode::Opaque && blendMode != BlendMode::Masked",
+                   DisplayName = "Velocity From Depth Only")
     bool translucencyVelocityFromDepth = false;
     ROCKS_PROPERTY(Edit, Category = "Material", Advanced, DisplayName = "Decal Response (DBuffer)",
                    EnableIf = "domain == MaterialDomain::Surface")
@@ -202,6 +202,21 @@ constexpr bool UsesDistortion(const MaterialTraitsDesc& desc) noexcept {
     return (desc.blendMode == BlendMode::Translucent || desc.blendMode == BlendMode::Additive ||
             desc.blendMode == BlendMode::AlphaComposite) &&
            desc.usesDistortion && desc.refractionMethod != RefractionMethod::None;
+}
+
+// SingleLayerWater 머티리얼인가다(Renderer 32.13절 RS9d3b — UE
+// ShadingModels.HasShadingModel(MSM_SingleLayerWater) 의 고전 머티리얼 칸). UE처럼 물은 Refraction
+// 입력이 늘 활성이다(Material.cpp:7979).
+constexpr bool IsSingleLayerWaterMaterial(const MaterialTraitsDesc& desc) noexcept {
+    return desc.domain == MaterialDomain::Surface &&
+           desc.shadingModel == ShadingModelPreset::SingleLayerWater;
+}
+
+// 굴절 방식 정의·굴절 입력을 내는가다: 굴절 투명 머티리얼(UsesDistortion) 또는 굴절 방식이 있는 물
+// 머티리얼(Renderer 32.13절 RS9d3b — 물 pass가 물 뒤 장면을 같은 식으로 옮긴다).
+constexpr bool UsesRefractionInput(const MaterialTraitsDesc& desc) noexcept {
+    return UsesDistortion(desc) ||
+           (IsSingleLayerWaterMaterial(desc) && desc.refractionMethod != RefractionMethod::None);
 }
 
 } // namespace rocks::material

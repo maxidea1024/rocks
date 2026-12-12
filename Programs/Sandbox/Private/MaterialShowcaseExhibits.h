@@ -12,7 +12,7 @@ struct MaterialShowcaseExhibit {
     const char* label;
 };
 
-inline constexpr rocks::uint32 MaterialShowcaseRows = 13;
+inline constexpr rocks::uint32 MaterialShowcaseRows = 15;
 inline constexpr rocks::uint32 MaterialShowcaseColumns = 8;
 
 inline constexpr MaterialShowcaseExhibit
@@ -164,6 +164,38 @@ inline constexpr MaterialShowcaseExhibit
              "/Game/Showcase/Materials/MI_Label_DilatedEye"},
             {"/Game/Showcase/Materials/MI_CatEye", "/Game/Showcase/Materials/MI_Label_CatEye"},
             {"/Game/Showcase/Materials/MI_GoatEye", "/Game/Showcase/Materials/MI_Label_GoatEye"},
+        },
+        {
+            {"/Game/Showcase/Materials/MI_BlackHair",
+             "/Game/Showcase/Materials/MI_Label_BlackHair"},
+            {"/Game/Showcase/Materials/MI_BrownHair",
+             "/Game/Showcase/Materials/MI_Label_BrownHair"},
+            {"/Game/Showcase/Materials/MI_BlondeHair",
+             "/Game/Showcase/Materials/MI_Label_BlondeHair"},
+            {"/Game/Showcase/Materials/MI_RedHair", "/Game/Showcase/Materials/MI_Label_RedHair"},
+            {"/Game/Showcase/Materials/MI_SilverHair",
+             "/Game/Showcase/Materials/MI_Label_SilverHair"},
+            {"/Game/Showcase/Materials/MI_WavyHair", "/Game/Showcase/Materials/MI_Label_WavyHair"},
+            {"/Game/Showcase/Materials/MI_CurlyHair",
+             "/Game/Showcase/Materials/MI_Label_CurlyHair"},
+            {"/Game/Showcase/Materials/MI_Fur", "/Game/Showcase/Materials/MI_Label_Fur"},
+        },
+        {
+            {"/Game/Showcase/Materials/MI_ThinClear",
+             "/Game/Showcase/Materials/MI_Label_ThinClear"},
+            {"/Game/Showcase/Materials/MI_ThinGreen",
+             "/Game/Showcase/Materials/MI_Label_ThinGreen"},
+            {"/Game/Showcase/Materials/MI_ThinAmber",
+             "/Game/Showcase/Materials/MI_Label_ThinAmber"},
+            {"/Game/Showcase/Materials/MI_ThinCobalt",
+             "/Game/Showcase/Materials/MI_Label_ThinCobalt"},
+            {"/Game/Showcase/Materials/MI_ThinSmoked",
+             "/Game/Showcase/Materials/MI_Label_ThinSmoked"},
+            {"/Game/Showcase/Materials/MI_ThinRose", "/Game/Showcase/Materials/MI_Label_ThinRose"},
+            {"/Game/Showcase/Materials/MI_ThinFrosted",
+             "/Game/Showcase/Materials/MI_Label_ThinFrosted"},
+            {"/Game/Showcase/Materials/MI_ThinCoated",
+             "/Game/Showcase/Materials/MI_Label_ThinCoated"},
         },
 };
 

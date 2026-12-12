@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-ST10(09장)의 기준이다. 편집 World를 복제해 에디터 안에서 게임을 돌리는 Tryout(UE Play In Editor — 전체 계획 22.6절, 이름은 같은 문서 1.15절)을 Strata에 단다. 상태: 개정 9(2026-12-12 — 설계와 교차 검증 반영, ST10b1·ST10b2·ST10b3·ST10c 끝).
+ST10(09장)의 기준이다. 편집 World를 복제해 에디터 안에서 게임을 돌리는 Tryout(UE Play In Editor — 전체 계획 22.6절, 이름은 같은 문서 1.15절)을 Strata에 단다. 상태: 개정 10(2026-12-12 — 설계와 교차 검증 반영, ST10b1·ST10b2·ST10b3·ST10c 끝).
 
 ### 35.1 확인한 사실
 
@@ -123,6 +123,7 @@ Rocks:
 | ST10b3 | 셸 `ShellTryout`: 명령·툴바·알림·셸 동작(35.5절 6) — 끝(35.13절 8) | self-test |
 | ST10c | Pause·Resume·Toggle·Skip(ST10b3 뒤 — 셸 명령이 있어야 self-test가 된다) | EditorTests PI02, self-test |
 | ST10d | 여러 세션·Apply Simulation Changes·Outliner Tryout World 보기, 입력 scope(SP-IN1), 렌더 세션 영역(SP-RN5) | PI03·PI04·PI05 |
+| ST10e | Tryout 게임 viewport(개정 10 — 맡는 쪽을 적음): Strata가 한다. 레벨 편집 viewport(ST9b)를 Tryout 동안 Tryout World 보기로 바꿔 그 자리에서 보이고(UE 기본 Play In "Selected Viewport" — Level Editor viewport 안, 새 창 보기는 후속), 게임 입력은 그 viewport 초점일 때만 세션에 준다(SP-IN1, Shift+F1 마우스 풀기 — UE). 장면을 render target에 그리는 경로는 렌더 세션 몫(SP-RN1 — 화면 마일스톤 진행 중)이고 세션별 렌더 캐시 영역은 SP-RN5다. 선행: ST9b(SP-RN1), SP-IN1 | self-test 캡처 |
 
 ### 35.10 ST10b1 구현 기록(개정 3)
 
@@ -179,3 +180,4 @@ Rocks:
 | 7 | 2026-12-12 | ST10c 세부(35.14절): 입력 `Key::Pause`, 명령 3–6, 바로 하는 동작, UE 보임·켜짐 규칙, 시험 |
 | 8 | 2026-12-12 | ST10c 구현 기록(35.14절 6), ST10b3 리뷰 반영(35.13절 9 — 셸 유휴 대기·self-test 키 경로·재진입·툴바 명령 찾기 순서), 35.5절 1·2·6과 STD180 5 문구를 구현에 맞춤 |
 | 9 | 2026-12-12 | 런타임 회신 반영(badfd7315): Tryout Engine `publishProcessState` 거짓·셸이 로그 프레임 번호를 알림(STD180 3·35.13절 7), 35.6절 World 문맥·PendingWork 위험 해소와 세션 없을 때 셸 `ApplyCompleted`. ST10c 리뷰 반영: Toggle 보임(UE), Play 요청 때 메시지 대기 깨우기, 재진입 Error 구간당 한 번·STD180 5 문구(중첩 Step), 35.6절 pause 하나 주의, 시험 기록 정정 |
+| 10 | 2026-12-12 | ST10e 행: Tryout 게임 viewport는 Strata가 한다(레벨 viewport를 Tryout World 보기로 — UE Selected Viewport), 그리기 경로는 렌더 SP-RN1, 입력 SP-IN1 |

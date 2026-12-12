@@ -112,6 +112,13 @@ ROCKS_SHADER_TYPE_NAME(ShadowDepthVertexType, "ShadowDepthVertex");
 // 머티리얼만의 머티리얼 pass 타입(두 렌더 경로)이다. 파라미터는 메시 pass 넷 + Fog다.
 ROCKS_SHADER_TYPE_NAME(TranslucentVertexType, "TranslucentVertex");
 ROCKS_SHADER_TYPE_NAME(TranslucentPixelType, "TranslucentPixel");
+// 물 pass(32.13절 RS9d3a, 원문 /Engine/Private/BasePass/SingleLayerWaterPass.rsf): SingleLayerWater
+// 머티리얼만의 머티리얼 pass 타입이다. VS는 두 경로, Forward PS는 Forward+(장면 색 — 반사 포함),
+// GBuffer PS는 Deferred(장면 색 + GBuffer A·B·C)다. 파라미터는 메시 pass 넷 + SkyLight다(물 없는
+// 장면은 scene 공급 칸 — 장면 색 복사본·장면 깊이).
+ROCKS_SHADER_TYPE_NAME(SingleLayerWaterVertexType, "SingleLayerWaterVertex");
+ROCKS_SHADER_TYPE_NAME(SingleLayerWaterForwardPixelType, "SingleLayerWaterForwardPixel");
+ROCKS_SHADER_TYPE_NAME(SingleLayerWaterGBufferPixelType, "SingleLayerWaterGBufferPixel");
 // 굴절 누적 pass(28.4절 RS5c, 원문 /Engine/Private/BasePass/DistortionPass.rsf): 굴절 머티리얼만의
 // 머티리얼 pass 타입(두 렌더 경로)이다. 파라미터는 메시 pass 넷이다.
 ROCKS_SHADER_TYPE_NAME(DistortionVertexType, "DistortionVertex");
@@ -359,9 +366,12 @@ inline constexpr uint32 GBufferPassTargetsWithCustomData = 5;
 // 렌더러가 지원하는 shading model 집합 비트(1u << ShadingModel)다. RS0은 Unlit만이고 RS1이
 // DefaultLit을, RS9a1(32.3절)이 GBuffer D 모델 넷(Subsurface·ClearCoat·TwoSidedFoliage·Cloth)을,
 // RS9b1b3(32.6.5절)이 SubsurfaceProfile을 더한다(21.4절).
-inline constexpr uint32 RendererSupportedShadingModels = ShadingModelBit(ShadingModel::Unlit) |
-                                                         ShadingModelBit(ShadingModel::DefaultLit) |
-                                                         GBufferCustomDataShadingModels;
+// RS9d2(32.12절)가 ThinTranslucent(투명 전용 — GBuffer에 오지 않는다)를, RS9d3a(32.13절)가
+// SingleLayerWater(물 pass 전용)를 더한다.
+inline constexpr uint32 RendererSupportedShadingModels =
+    ShadingModelBit(ShadingModel::Unlit) | ShadingModelBit(ShadingModel::DefaultLit) |
+    GBufferCustomDataShadingModels | ShadingModelBit(ShadingModel::ThinTranslucent) |
+    ShadingModelBit(ShadingModel::SingleLayerWater);
 
 // GBuffer base pass 타입(GBufferVertex·GBufferPixel)을 이 형식에서 컴파일하는가의 형식
 // 조건이다(32.3절 RS9a1 — 결정 RN4): 머티리얼이 GBuffer D 모델을 가지면 형식의 색 타깃 상한이 5
@@ -391,6 +401,11 @@ TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).
 ROCKS_RENDERERSHADERS_API bool
 DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 물 pass 머티리얼인가다(32.13절 RS9d3a — Surface 영역, 불투명·Masked, 단일 모델 SingleLayerWater):
+// 물 머티리얼은 물 pass 타입만 갖고 base·depth prepass·velocity pass 타입은 갖지 않는다(그림자는
+// 갖는다 — UE와 같다).
+ROCKS_RENDERERSHADERS_API bool
+SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;

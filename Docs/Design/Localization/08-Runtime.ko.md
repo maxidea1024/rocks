@@ -135,3 +135,34 @@ public:
 
 - 번역이 없거나 낡은 문구는 (언어, TextId)마다 한 번 Warning을 남긴다. 코드 문구면 키도 적는다. 원문 언어에서는 남기지 않는다.
 - `TextService`는 언어별 누계(missing·stale)를 Trace 카운터로 낸다.
+
+LZ3d3 구현 규칙:
+
+- **해석이 알린다.** 해석(`ResolveText`)은 사슬에서 맞는 번역을 못 찾을 때마다 문맥에 붙은 관찰자를 부른다. 빈 사슬(원문 언어)은 찾지 않으므로 부르지 않는다. 진단 계수(`ResolvedText::diagnostics`)는 그대로 센다.
+
+  ```cpp
+  // Localization/TextContext.h(LZ3d3)
+  struct TextTranslationMiss {
+      TextId id;
+      StringView key;     // 코드 문구(Loc)의 키, 에셋 문구는 빈 값 — 부르는 동안만 유효
+      bool stale = false; // 사슬에 같은 TextId가 있었으나 원문 revision이 달랐음
+  };
+
+  class TextTranslationObserver {
+  public:
+      virtual ~TextTranslationObserver() noexcept;
+      // 여러 스레드의 해석이 동시에 부른다. 해석을 붙잡고 있으므로 짧게 끝내고 ResolveText를
+      // 다시 부르지 않는다. 실패를 돌려주지 않는다(진단이 해석을 실패시키지 않는다).
+      virtual void OnTranslationMissing(const TextTranslationMiss& miss) noexcept = 0;
+  };
+
+  // observer는 문맥이 공유해 쥔다(문맥이 공급자보다 오래 살아도 된다). 비어 있으면 알리지 않는다.
+  static Result<TextContextSnapshot> TextContextSnapshot::Create(
+      Span<const CatalogSnapshot> chain, SharedPtr<TextTranslationObserver> observer = {}) noexcept;
+  ```
+
+- **TextService가 언어마다 관찰자 하나를 둔다.** 같은 언어를 다시 게시하거나 다른 언어에 갔다가 돌아와도 같은 관찰자를 쓴다 — 그래서 (언어, TextId)마다 한 번이 언어 전환을 넘어 지켜진다. 이미 알린 TextId 집합은 문구 allocator에 둔다. 확장형의 언어가 원문 언어(`en`)이면 관찰자를 붙이지 않는다 — 원문 문맥(빈 사슬)뿐 아니라 폴더 있는 원문 언어 변형(`en-GB`)도 그렇다. 변형 catalog는 다른 표기만 담으므로 없는 항목이 정상이다.
+- **로그**: TextCatalog 범주 Warning이다. 코드 문구는 `Text '{Key}' ({TextId}) in culture '{Culture}': {Problem}`, 에셋 문구는 `Text {TextId} in culture '{Culture}': {Problem}`이고 Problem은 `no translation` 또는 `the translation is out of date`다. 로그는 관찰자의 gate 밖에서 남긴다.
+- **한도**: 언어 하나에서 `MaxReportedTranslationMisses`(4096)개를 알린 뒤 새 TextId가 오면(한도를 넘으면) Warning 하나(`Culture '{Culture}' has more than {Limit} texts without a current translation; further ones are not reported`)를 남기고 그 언어의 알림과 셈을 멈춘다. TextId 집합 할당이 실패하면 Error 하나(`A translation miss in culture '{Culture}' could not be recorded ({Error}); further recording failures are not reported` — 그 언어에서 처음 한 번)를 남기고 그 TextId는 알리지도 세지도 않는다(기본 문구 allocator면 Fatal이라 시험 override에서만 생긴다).
+- **Trace 카운터**: `text.translation.missing`·`text.translation.stale`(정수, `Count`, `OnChange`)는 **지금 게시한 언어**의 서로 다른 TextId 수다(방문 횟수가 아니다 — 같은 문구를 프레임마다 풀어도 늘지 않는다). 게시할 때 그 언어의 누계로 Set하고 이후 그 언어의 새 TextId마다 1 더한다. 카운터는 프로세스 전역이라 TextService가 여럿이면(에디터 UI와 게임 미리보기 — 8.4절) 마지막으로 게시한 서비스의 값이다: 카운터를 쥔 관찰자는 프로세스에 하나이고, 게시하면 이전 소유자(다른 서비스의 것 포함)를 끈 뒤 자기 누계로 Set한다. 원문 언어를 게시하면 소유자를 끄고 둘 다 0이다. 꺼진 관찰자(이전 언어·다른 서비스·사라진 서비스의 문맥으로 아직 푸는 해석)는 Warning은 남기지만 카운터를 바꾸지 않는다(관찰자 gate 아래에서 켜져 있는지 본다 — 잠금 순서는 소유자 gate 다음 관찰자 gate). 서비스가 사라지면 자기 관찰자를 끈다(카운터 값은 그대로 둔다).
+- **해석 실패**: 번역을 고를 때 알리므로 그 뒤 해석 전체가 한도 등으로 실패해도 알림과 기록은 남는다.

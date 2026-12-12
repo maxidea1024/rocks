@@ -53,6 +53,8 @@ TraceScopeName VelocityPassName("Renderer.Velocity");
 TraceScopeName HzbPassName("Renderer.Hzb");
 TraceScopeName BasePassName("Renderer.BasePass");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
+TraceScopeName SingleLayerWaterPassName("Renderer.SingleLayerWater");
+TraceScopeName SingleLayerWaterCopyPassName("Renderer.SingleLayerWaterCopy");
 TraceScopeName TranslucentModulatePassName("Renderer.TranslucentModulate");
 TraceScopeName TranslucentAfterDofPassName("Renderer.TranslucentAfterDOF");
 TraceScopeName TranslucentAfterDofModulatePassName("Renderer.TranslucentAfterDOFModulate");
@@ -147,37 +149,6 @@ Result<GraphBuffer> ImportOnce(RenderGraph& graph, Array<ImportedBuffer>& import
     }
 
     return buffer;
-}
-
-// 투명 블렌드다(28.3절 — UE GetTranslucentBlendState, TranslucentRendering.cpp:2433–2470).
-graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode) noexcept {
-    graphics::ColorTargetBlend blend;
-    blend.enable = true;
-    blend.sourceAlpha = graphics::BlendFactor::Zero;
-    blend.destinationAlpha = graphics::BlendFactor::InverseSourceAlpha;
-    switch (mode) {
-    case BlendMode::Additive:
-        blend.sourceColor = graphics::BlendFactor::One;
-        blend.destinationColor = graphics::BlendFactor::One;
-        break;
-    case BlendMode::Modulate:
-        blend.sourceColor = graphics::BlendFactor::DestinationColor;
-        blend.destinationColor = graphics::BlendFactor::Zero;
-        blend.destinationAlpha = graphics::BlendFactor::One;
-        blend.writeMask = graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
-                          graphics::ColorWriteMask::Blue;
-        break;
-    case BlendMode::AlphaComposite:
-        blend.sourceColor = graphics::BlendFactor::One;
-        blend.destinationColor = graphics::BlendFactor::InverseSourceAlpha;
-        break;
-    default:
-        blend.sourceColor = graphics::BlendFactor::SourceAlpha;
-        blend.destinationColor = graphics::BlendFactor::InverseSourceAlpha;
-        break;
-    }
-
-    return blend;
 }
 
 // base pass 깊이 상태에 decal 수신 스텐실 쓰기를 더한다(UE SetDepthStencilStateForBasePass —
@@ -606,6 +577,20 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     bool msaaResolveOpen = false;
     if (desc_.msaaSampleCount > 1) {
         msaaResolveOpen = OpenMsaaResolve(shaders, msaaResolve).IsOk();
+    }
+
+    // 물 없는 장면 깊이 복사 PS(32.13절 RS9d3a)는 표본 수와 무관하게 연다. 없으면(옛 쿠킹) 물
+    // pass가 복사 pass 거부(Error)로 빠진다.
+    if (msaaResolve.copyDepthToColorPixel == NoShaderSetEntry) {
+        if (auto copyDepth =
+                shaders.FindEntry(CopyDepthToColorPixelType.hash, shader::NoVertexInputType)) {
+            msaaResolve.copyDepthToColorPixel = copyDepth.Value();
+        } else {
+            Log::Error(LogRenderer,
+                       "Renderer depth copy needs CopyDepthToColorPixel in the engine shader set "
+                       "(recook the engine shaders): {Error}",
+                       ErrorCodeName(copyDepth.Error()));
+        }
     }
 
     shaders_ = &shaders;
@@ -2066,14 +2051,36 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
     }
 
-    if (!decal && !translucent && (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
+    // 물 머티리얼(32.13절 RS9d3a)은 경로마다 물 pass만 연다(base·GBuffer·depth 타입이 없다).
+    const bool water = !decal && !translucent && SingleLayerWaterPassNeeded(found->traits);
+    if (water) {
+        if ((renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
+            if (const char* reason = openBase(SingleLayerWaterVertexType,
+                                              SingleLayerWaterForwardPixelType, entry->water)) {
+                return fail(reason);
+            }
+        }
+
+        if ((renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+            if (const char* reason =
+                    openBase(SingleLayerWaterVertexType, SingleLayerWaterGBufferPixelType,
+                             entry->waterGBuffer)) {
+                return fail(reason);
+            }
+        }
+
+        entry->hasWater = true;
+    }
+
+    if (!decal && !translucent && !water &&
+        (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
         if (const char* reason =
                 openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType, entry->base)) {
             return fail(reason);
         }
     }
 
-    if (!decal && !translucent && (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+    if (!decal && !translucent && !water && (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
         // GBuffer D 모델 머티리얼은 MRT 4 형식(GLES)에 GBuffer pass가 없다(32.3절 RS9a1 — 결정 RN4:
         // Forward+ view에서만 그리고 Deferred view는 기록 때 Error와 함께 뺀다).
         if (!GBufferPassFitsFormat(found->traits, project_->Library().Facts())) {
@@ -2986,10 +2993,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 타깃 GBuffer D가 붙는다(32.3절 RS9a1 — D를 쓰는 PS만 그 타깃 쓰기 mask가 켜진다). 머티리얼
     // depth에서 gbuffer는 Deferred view라는 뜻이다(거부된 머티리얼을 뺀다). withoutDepth면 투명
     // pass를 depth target 없이 깊이 시험을 끄고 그린다(28.4.2절 RS5c3 AfterMotionBlur — UE).
+    // translucentBlend는 투명 pass의 블렌드 자리다(32.12절 RS9d2 — ThinTranslucent dual 블렌드가
+    // pass마다 다르다).
+    // 프로젝트 셰이더 집합이 없으면 머티리얼 그리기가 없다(형식 사실도 없다).
+    const bool formatDualSource =
+        project_ != nullptr && project_->Library().Facts().dualSourceBlending;
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
-            bool gbuffer = false, bool gbufferD = false,
-            bool withoutDepth = false) noexcept -> Result<Span<const DrawBatch>> {
+            bool gbuffer = false, bool gbufferD = false, bool withoutDepth = false,
+            TranslucentBlendPass translucentBlend =
+                TranslucentBlendPass::Standard) noexcept -> Result<Span<const DrawBatch>> {
         auto draws = graph.Arena().TryNewArray<DrawBatch>(batches.Size());
         if (!draws) {
             return Result<Span<const DrawBatch>>::Failure(draws.Error());
@@ -3007,7 +3020,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 (pass == MeshPass::MaterialDepth && !material->hasDepth) ||
                 (pass == MeshPass::ShadowMaterial && !material->hasShadow) ||
                 (pass == MeshPass::Translucent && !material->hasTranslucent) ||
-                (pass == MeshPass::Distortion && !material->hasDistortion)) {
+                (pass == MeshPass::Distortion && !material->hasDistortion) ||
+                (pass == MeshPass::SingleLayerWater &&
+                 (!material->hasWater ||
+                  !(gbuffer ? material->waterGBuffer.ready : material->water.ready)))) {
                 continue;
             }
 
@@ -3031,11 +3047,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             const MaterialPassShaders& shaders =
                 pass == MeshPass::ShadowMaterial ? material->shadow
-                : pass == MeshPass::Translucent  ? material->translucent
-                : pass == MeshPass::Distortion   ? material->distortion
-                : pass != MeshPass::BasePass     ? material->depth
-                : gbuffer                        ? material->gbuffer
-                                                 : material->base;
+                : pass == MeshPass::SingleLayerWater
+                    ? (gbuffer ? material->waterGBuffer : material->water)
+                : pass == MeshPass::Translucent ? material->translucent
+                : pass == MeshPass::Distortion  ? material->distortion
+                : pass != MeshPass::BasePass    ? material->depth
+                : gbuffer                       ? material->gbuffer
+                                                : material->base;
             MaterialVertexLayout layout;
             const MaterialLayoutResult laid =
                 BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
@@ -3131,9 +3149,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 request.state.colorTargetCount = 1;
                 request.state.colorFormats[0] = RendererSceneColorFormat;
                 request.state.blend[0] = TranslucentBlendFor(
-                    table != nullptr ? table->traits.blendMode : BlendMode::Translucent);
+                    table != nullptr ? table->traits.blendMode : BlendMode::Translucent,
+                    table != nullptr
+                        ? ThinTranslucentBlendOf(table->traits.shadingModels, formatDualSource)
+                        : ThinTranslucentBlend::None,
+                    translucentBlend);
                 request.state.depthStencil =
                     withoutDepth ? graphics::DepthStencilState{} : DepthRead();
+            } else if (pass == MeshPass::SingleLayerWater) {
+                // 물(32.13절 RS9d3a): Forward+는 장면 색, Deferred는 장면 색 + GBuffer A·B·C(D
+                // 없음), 깊이 쓰기(UE depth prepass 없는 갈래 — DepthWrite).
+                SetBasePassColorTargets(request.state, gbuffer, false, false);
+                request.state.depthStencil = DepthReadWrite();
             } else if (pass == MeshPass::Distortion) {
                 // 굴절 누적(28.4절): offset 가산(One·One, 색·alpha), 깊이 대상 없음(셰이더가 장면
                 // 깊이와 비교해 버린다).
@@ -5285,6 +5312,139 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // 물 pass(32.13절 RS9d3a — UE RenderSingleLayerWater: 안개 뒤·반투명 앞, 두 경로)다. 물
+        // 없는 장면 색·깊이를 복사해 물 셰이더가 scene 공급 칸으로 읽고, 물 pass가 장면
+        // 색(Deferred는 GBuffer A·B·C도)과 깊이를 쓴다. MSAA view는 아직 그리지 않는다(후속 — Error
+        // 한 번).
+        if (drawMaterials && !view.waterBatches.IsEmpty() && viewSamples > 1) {
+            if (!waterMsaaReported_) {
+                waterMsaaReported_ = true;
+                Log::Error(LogRenderer,
+                           "SingleLayerWater materials are not drawn in MSAA views yet "
+                           "(Renderer 32.13 RS9d3 follow-up, reported once)");
+            }
+        } else if (drawMaterials && !view.waterBatches.IsEmpty()) {
+            graphics::TextureDesc colorCopyDesc;
+            colorCopyDesc.width = depthDesc.width;
+            colorCopyDesc.height = depthDesc.height;
+            colorCopyDesc.format = RendererSceneColorFormat;
+            colorCopyDesc.usage = graphics::TextureUsage::RenderTarget;
+            auto colorCopy = graph.CreateTexture(colorCopyDesc, "SceneColorWithoutWater");
+            if (!colorCopy) {
+                return Result<void>::Failure(colorCopy.Error());
+            }
+
+            // 깊이는 2-plane 형식이라 CopyTexture가 받지 않는다 — 엔진 CopyDepthToColorPixel로
+            // R32Float에 옮긴다(장면 깊이 SRV와 같은 값).
+            auto depthCopy = AddDepthToColorCopyPass(
+                graph, cache, *shaders_, msaaResolve_, depthAttachment,
+                IntVec2(static_cast<int32>(depthDesc.width), static_cast<int32>(depthDesc.height)),
+                "SceneDepthWithoutWater");
+            if (!depthCopy) {
+                return Result<void>::Failure(depthCopy.Error());
+            }
+
+            const GraphTexture colorSource = output.sceneColor;
+            const GraphTexture colorTarget = colorCopy.Value();
+            const GraphTexture depthTarget = depthCopy.Value();
+            GraphPassAccesses copyAccesses(graph);
+            copyAccesses.Texture(colorSource, graphics::ResourceAccess::CopySource)
+                .Texture(colorTarget, graphics::ResourceAccess::CopyDestination);
+            if (auto added = graph.AddPass(
+                    SingleLayerWaterCopyPassName, GraphPassKind::Copy, GraphPassFlags::None,
+                    copyAccesses,
+                    [colorSource, colorTarget](GraphPassContext& pass) noexcept {
+                        auto color = pass.Commands().CopyTexture(pass.Texture(colorTarget),
+                                                                 pass.Texture(colorSource));
+                        if (!color) {
+                            Log::Error(LogRenderer,
+                                       "Renderer could not copy the scene color without water: "
+                                       "{Error}",
+                                       ErrorCodeName(color.Error()));
+                        }
+                    });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            GraphPassAccesses waterAccesses(graph);
+            auto waterDraws = recordMaterialDraws(
+                MeshPass::SingleLayerWater, view.waterBatches.View(), waterAccesses, deferred);
+            MeshPassParameters* waterParameters = graph.AllocateParameters<MeshPassParameters>();
+            auto waterFailures = graph.Arena().TryNew<PassFailures>();
+            if (!waterDraws || waterParameters == nullptr || !waterFailures) {
+                return Result<void>::Failure(!waterDraws ? waterDraws.Error()
+                                                         : ErrorCode::OutOfMemory);
+            }
+
+            *waterParameters = *parameters;
+            waterParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
+            waterParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
+            waterParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
+            waterParameters->forwardLight.skyLightCube.texture = sky.cube;
+            waterParameters->forwardLight.skyLightCube.sampler =
+                SamplerOverride::Of(SkyLightCubeSampler());
+            waterParameters->forwardLight.skyIrradiance.texture = sky.irradiance;
+            waterParameters->forwardLight.reflectionCubeArray.texture = reflectionArray;
+            waterParameters->forwardLight.reflectionCubeArray.sampler =
+                SamplerOverride::Of(SkyLightCubeSampler());
+            // 물은 화면 AO를 곱하지 않는다(흰 자리 — 반투명과 같다).
+            waterParameters->forwardLight.indirectOcclusion.texture = aoWhite;
+            waterParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
+            // 물 EnvBRDF 표(UE BasePassPixelShader.usf:46)다.
+            waterParameters->forwardLight.preintegratedGf.texture = sky.preintegratedGf;
+            // 물 없는 장면(정수 Load — 색은 RGBA16Float 그대로, 부호화 복사본이 아니다)이다.
+            waterParameters->sceneDepth.texture = depthTarget;
+            waterParameters->sceneColorCopy.texture = colorTarget;
+            waterParameters->sceneColorCopy.sampler = SamplerOverride::Of(SceneColorCopySampler());
+            GraphColorTarget waterColor;
+            waterColor.texture = output.sceneColor;
+            waterColor.load = GraphLoadAction::Load;
+            waterAccesses.ColorTarget(waterColor);
+            if (deferred) {
+                for (GraphTexture gbufferTarget :
+                     {output.gbufferA, output.gbufferB, output.gbufferC}) {
+                    GraphColorTarget target;
+                    target.texture = gbufferTarget;
+                    target.load = GraphLoadAction::Load;
+                    waterAccesses.ColorTarget(target);
+                }
+            }
+
+            GraphDepthTarget waterDepth;
+            waterDepth.texture = depthAttachment;
+            waterDepth.depthLoad = GraphLoadAction::Load;
+            waterDepth.stencilLoad = GraphLoadAction::Load;
+            waterAccesses.DepthTarget(waterDepth)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(parameters->sceneResources.instanceIndices.view,
+                            graphics::ResourceAccess::SrvGraphics)
+                .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
+                .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
+                .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics)
+                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.preintegratedGf, graphics::ResourceAccess::SrvGraphics)
+                .Texture(colorTarget, graphics::ResourceAccess::SrvGraphics)
+                .Texture(depthTarget, graphics::ResourceAccess::SrvGraphics);
+            MeshPassRecord waterRecord = record;
+            waterRecord.parameters = waterParameters;
+            waterRecord.draws = waterDraws.Value();
+            waterRecord.failures = waterFailures.Value();
+            waterRecord.passLabel = "single layer water pass";
+            if (auto added = graph.AddPass(SingleLayerWaterPassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, waterAccesses,
+                                           [waterRecord](GraphPassContext& pass) noexcept {
+                                               ExecuteMeshPass(pass, waterRecord);
+                                           });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
         // 반투명 scene 공급(28.7절 RS5f — UE AddCopySceneColorPass·SceneTextures): scene을 읽는
         // 투명 머티리얼(정점·픽셀 문맥 Scene)이 있으면 투명 pass가 장면 깊이를 SRV로도 읽고(1표본
         // view는 읽기 전용 attachment와 같은 텍스처 — DepthRead|Srv, MSAA view는 resolve된 깊이),
@@ -5427,7 +5587,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 if (bucket == TranslucencyBucket::AfterDepthOfField &&
-                    table->traits.blendMode == BlendMode::Modulate) {
+                    DrawsInTranslucentModulatePass(
+                        table->traits.blendMode,
+                        ThinTranslucentBlendOf(table->traits.shadingModels, formatDualSource))) {
                     if (auto pushed = afterDofModulateBatches.TryPushBack(batch); !pushed) {
                         return Result<void>::Failure(pushed.Error());
                     }
@@ -5463,7 +5625,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             separatedColor = color.Value();
             for (const InstanceBatch& batch : standardBatches.View()) {
                 const RenderMaterial* table = renderer_->Materials().Find(batch.material);
-                if (table != nullptr && table->traits.blendMode == BlendMode::Modulate) {
+                if (table != nullptr &&
+                    DrawsInTranslucentModulatePass(
+                        table->traits.blendMode,
+                        ThinTranslucentBlendOf(table->traits.shadingModels, formatDualSource))) {
                     if (auto pushed = modulateBatches.TryPushBack(batch); !pushed) {
                         return Result<void>::Failure(pushed.Error());
                     }
@@ -5489,10 +5654,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const auto addTranslucentPass =
             [&](TraceScopeName& passName, Span<const InstanceBatch> batches,
                 const GraphColorTarget& translucentColor, const char* passLabel,
-                bool depthTest = true) noexcept -> Result<void> {
+                TranslucentBlendPass blendPass, bool depthTest = true) noexcept -> Result<void> {
             GraphPassAccesses translucentAccesses(graph);
             auto drawsOf = recordMaterialDraws(MeshPass::Translucent, batches, translucentAccesses,
-                                               false, false, !depthTest);
+                                               false, false, !depthTest, blendPass);
             MeshPassParameters* translucentParameters =
                 graph.AllocateParameters<MeshPassParameters>();
             auto translucentFailures = graph.Arena().TryNew<PassFailures>();
@@ -5584,7 +5749,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (auto added = addTranslucentPass(TranslucentPassName, standardBatches.View(),
-                                                translucentColor, "translucent pass");
+                                                translucentColor, "translucent pass",
+                                                TranslucentBlendPass::Standard);
                 !added) {
                 return added;
             }
@@ -5594,9 +5760,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 transmittanceTarget.texture = separatedTransmittance;
                 transmittanceTarget.load = GraphLoadAction::Clear;
                 transmittanceTarget.clear = SeparatedTranslucencyTransmittanceClear;
-                if (auto added =
-                        addTranslucentPass(TranslucentModulatePassName, modulateBatches.View(),
-                                           transmittanceTarget, "translucent modulate pass");
+                if (auto added = addTranslucentPass(
+                        TranslucentModulatePassName, modulateBatches.View(), transmittanceTarget,
+                        "translucent modulate pass", TranslucentBlendPass::Modulate);
                     !added) {
                     return added;
                 }
@@ -5619,7 +5785,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             colorTarget.load = GraphLoadAction::Clear;
             colorTarget.clear = SeparatedTranslucencyColorClear;
             if (auto added = addTranslucentPass(TranslucentAfterDofPassName, afterDofBatches.View(),
-                                                colorTarget, "translucent after DOF pass");
+                                                colorTarget, "translucent after DOF pass",
+                                                TranslucentBlendPass::Separated);
                 !added) {
                 return added;
             }
@@ -5637,7 +5804,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 transmittanceTarget.clear = SeparatedTranslucencyTransmittanceClear;
                 if (auto added = addTranslucentPass(
                         TranslucentAfterDofModulatePassName, afterDofModulateBatches.View(),
-                        transmittanceTarget, "translucent after DOF modulate pass");
+                        transmittanceTarget, "translucent after DOF modulate pass",
+                        TranslucentBlendPass::Modulate);
                     !added) {
                     return added;
                 }
@@ -5662,9 +5830,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             colorTarget.texture = afterMotionBlurColor;
             colorTarget.load = GraphLoadAction::Clear;
             colorTarget.clear = SeparatedTranslucencyColorClear;
-            if (auto added = addTranslucentPass(TranslucentAfterMotionBlurPassName,
-                                                afterMotionBlurBatches.View(), colorTarget,
-                                                "translucent after motion blur pass", false);
+            if (auto added = addTranslucentPass(
+                    TranslucentAfterMotionBlurPassName, afterMotionBlurBatches.View(), colorTarget,
+                    "translucent after motion blur pass", TranslucentBlendPass::Separated, false);
                 !added) {
                 return added;
             }

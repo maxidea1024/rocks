@@ -37,6 +37,9 @@ struct MsaaResolveShaders {
     uint32 depthVelocityPixel[MsaaShaderSampleCountCount] = {NoShaderSetEntry, NoShaderSetEntry};
     uint32 unpackColorPixel[MsaaShaderSampleCountCount] = {NoShaderSetEntry, NoShaderSetEntry};
     uint32 unpackDepthPixel[MsaaShaderSampleCountCount] = {NoShaderSetEntry, NoShaderSetEntry};
+    // 1표본 깊이 → R32Float 색 복사 PS(엔진 CopyDepthToColorPixel — 물 없는 장면 깊이, Renderer
+    // 32.13절 RS9d3a)다.
+    uint32 copyDepthToColorPixel = NoShaderSetEntry;
 };
 
 // resolve 입력이다(같은 그래프의 자원). 대상은 이 pass가 처음부터 쓴다(load Clear — 사각형 밖은
@@ -94,5 +97,14 @@ ROCKS_RENDERER_API Result<GraphTexture> AddMsaaUnpackPass(RenderGraph& graph, Pi
                                                           ShaderSet& shaders,
                                                           const MsaaResolveShaders& opened,
                                                           const MsaaUnpackInputs& inputs) noexcept;
+
+// 1표본 깊이(깊이·스텐실 형식 — CopyTexture가 받지 않는 2-plane 포함)를 같은 크기 R32Float 색
+// ((d, 0, 0, 1))으로 옮기는 pass를 넣고 대상을 돌려준다(Renderer 32.13절 RS9d3a — UE
+// AddCopySceneWithoutWaterPass의 깊이 갈래). 실패: 0 크기·원본 없음·열지 않은 집합 InvalidArgument,
+// 그래프 자원·파이프라인 오류.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddDepthToColorCopyPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                        const MsaaResolveShaders& opened, GraphTexture source, IntVec2 size,
+                        const char* name) noexcept;
 
 } // namespace rocks::render

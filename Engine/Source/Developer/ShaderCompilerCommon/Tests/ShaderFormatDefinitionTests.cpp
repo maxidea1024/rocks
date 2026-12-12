@@ -232,8 +232,10 @@ TEST(ShaderFormat_WindowsFormatsCarryDecisionsAndMeasurements) {
     CHECK(!pc->compiler.fixupClipSpace && !pc->compiler.flipVertexY);
     CHECK(android->compiler.fixupClipSpace && android->compiler.flipVertexY);
     // 미리보기는 ES 3.2 셰이더를 받고(ES context 또는 데스크톱 core + ARB_ES3_2_compatibility)
-    // 클립 공간을 glClipControl로 맞춘다(ARB·EXT — Renderer 31.10절 RS8c2).
-    CHECK(pc->deviceRequirements == (DeviceRequiresOpenGLES3_2 | DeviceRequiresGlClipControl));
+    // 클립 공간을 glClipControl로 맞춘다(ARB·EXT — Renderer 31.10절 RS8c2). dual-source 블렌드는
+    // 데스크톱 core 또는 GL_EXT_blend_func_extended다(Renderer 32.12절 RS9d1).
+    CHECK(pc->deviceRequirements == (DeviceRequiresOpenGLES3_2 | DeviceRequiresGlClipControl |
+                                     DeviceRequiresGlBlendFuncExtended));
 
     // 상한은 job 형식마다 따로다(7.2절 4항, 개정 13·14·17). 데스크톱 형식은 넓고 GLES·D3D11은
     // 16이다.
@@ -499,5 +501,45 @@ TEST(ShaderFormat_CapabilityTierIsSeparateFromShaderModel) {
                     ShaderFormatErrorCode::InvalidValue, "capabilityTier"));
     CHECK(FailsWith("D3D11_SM5", "\"capabilityTier\": \"Sm5\"", "\"capabilityTier\": \"Sm6\"",
                     ShaderFormatErrorCode::InvalidValue, "capabilityTier"));
+}
+
+// dual-source 블렌드 형식 사실(Renderer 32.12절 RS9d1 — UE DDSPI bSupportsDualSourceBlending)은
+// Android 형식만 거짓이고, Vulkan·OpenGL 형식은 장치 요구로 장치 기능을 보장한다.
+TEST(ShaderFormat_DualSourceBlendingIsGuaranteedByDeviceRequirements) {
+    LoadedFormats loaded;
+    REQUIRE(loaded.Load({"D3D12_SM6", "D3D11_SM5", "VULKAN_SM5", "METAL_SM5", "METAL_IOS",
+                         "METAL_IOS_SIM", "GLES31_PC", "GLES31_ANDROID"}));
+    const struct {
+        const char* id;
+        bool dualSourceBlending;
+        uint32 requirement;
+    } expected[] = {{"D3D12_SM6", true, 0u},
+                    {"D3D11_SM5", true, 0u},
+                    {"VULKAN_SM5", true, DeviceRequiresVulkanDualSrcBlend},
+                    {"METAL_SM5", true, 0u},
+                    {"METAL_IOS", true, 0u},
+                    {"METAL_IOS_SIM", true, 0u},
+                    {"GLES31_PC", true, DeviceRequiresGlBlendFuncExtended},
+                    {"GLES31_ANDROID", false, 0u}};
+    for (const auto& entry : expected) {
+        const ShaderFormatDefinition* definition = Find(loaded, entry.id);
+        REQUIRE(definition != nullptr);
+        CHECK(definition->dualSourceBlending == entry.dualSourceBlending);
+        CHECK(MakeShaderFormatFacts(*definition).dualSourceBlending == entry.dualSourceBlending);
+        CHECK((definition->deviceRequirements & entry.requirement) == entry.requirement);
+    }
+
+    CHECK((Find(loaded, "GLES31_ANDROID")->deviceRequirements &
+           DeviceRequiresGlBlendFuncExtended) == 0);
+
+    // 음성 대조: 없음, bool 아님, 장치 요구 없이 참(Vulkan·OpenGL).
+    CHECK(FailsWith("D3D12_SM6", "  \"dualSourceBlending\": true,\n", "",
+                    ShaderFormatErrorCode::MissingProperty, "dualSourceBlending"));
+    CHECK(FailsWith("D3D12_SM6", "\"dualSourceBlending\": true", "\"dualSourceBlending\": 1",
+                    ShaderFormatErrorCode::WrongType, "dualSourceBlending"));
+    CHECK(FailsWith("VULKAN_SM5", ", \"VULKAN_DUAL_SRC_BLEND\"", "",
+                    ShaderFormatErrorCode::InvalidValue, "deviceRequirements"));
+    CHECK(FailsWith("GLES31_PC", ", \"GL_blend_func_extended\"", "",
+                    ShaderFormatErrorCode::InvalidValue, "deviceRequirements"));
 }
 } // namespace shader_format_definition_tests_file

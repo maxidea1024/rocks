@@ -2549,8 +2549,9 @@ Result<void> SourceWriter::Run() noexcept {
         return mode;
     }
 
-    // 굴절 방식과 depth bias다(Renderer 28.4절 RS5c — 굴절 머티리얼만, UE REFRACTION_USE_*).
-    if (UsesDistortion(traits_)) {
+    // 굴절 방식과 depth bias다(Renderer 28.4절 RS5c — 굴절 머티리얼과 물 머티리얼(32.13절
+    // RS9d3b)만, UE REFRACTION_USE_*).
+    if (UsesRefractionInput(traits_)) {
         const struct {
             StringView name;
             RefractionMethod method;
@@ -2652,8 +2653,8 @@ Result<void> SourceWriter::Run() noexcept {
         return depth;
     }
 
-    // 굴절 입력(Output Refraction 핀 — UE 기본 (1, 0, 0), Renderer 28.4절)이다.
-    if (UsesDistortion(traits_)) {
+    // 굴절 입력(Output Refraction 핀 — UE 기본 (1, 0, 0), Renderer 28.4절·32.13절 RS9d3b)이다.
+    if (UsesRefractionInput(traits_)) {
         if (auto refraction =
                 ScalarFunction("float3 EvaluateMaterialRefractionInput(in MaterialInputs c)",
                                IrEntry::Surface, "Refraction", "float3(1.0, 0.0, 0.0)");

@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -523,3 +523,132 @@
   - `ScriptWorldSpawnActor_AwakeFaultIsSpawnFailed`: Failed 1, Made null, fault 1, Warning이 남는다.
   - `ScriptWorldSpawnActor_DeclarationShapeChecked`: 다른 모양 선언은 World 초기화(링크)가 실패하고 사유를 남긴다.
 - **확인:** ScriptWorldSpawnActor 4, Script 288 — 모두 통과.
+
+### 29.25 EI4b5 상세(개정 212)
+
+- **지금 상태(코드 확인):**
+  - SL은 `Class<T>`에 `Create(): T`(full)를 둔다(03.08, 04 표). 컴파일러 prelude에 `Class.Create`가 있고, VM library는 그것을 미구현 목록에 둔다(부르면 로드가 거부한다). `.spark`·시험 사용처는 없다.
+  - Sparks class의 기반은 수명 타입(Actor 계열·`ScriptableComponent`·`WorldService`·`WidgetController`)이나 `DataAsset`(자리표시, 실행 중 읽기 전용)이다. 모두 소유자가 만든다:
+    - Actor는 World가 만든다(`World.Spawn`·`World.SpawnActor`).
+    - component는 owner Actor에 붙는다.
+    - service는 World 시작이, widget controller는 UI가 만든다.
+    - DataAsset은 에셋 로드로 얻는다.
+  - World는 `AddComponent(actor, TypeId)`를 가진다. 초기화된 Actor면 OnRegister·Awake·Enable을 바로 돌리고(Start는 다음 Tick), 실패하면 정리한다. 파괴 대기 Actor는 `Destroyed`, 죽은 handle은 `StaleHandle`이다.
+  - SL 01은 "실행 중 component 추가"를 full 기능으로 둔다. 03.11은 그것을 API 단위 full 기능으로 보고 binding schema에서 판정한다. 그 API는 아직 없다(component 생성 문법은 `let` 필드 초기값 자리뿐이다 — 4.5절).
+- **b5-D1 `Class<T>.Create()`를 뺀다:** 소유자 없이 만들 수 있는 T가 없다. UE도 같다 — `NewObject`는 Outer를 받고, Actor는 `SpawnActor`, component는 `AddComponentByClass`로 만든다.
+  - SL 03.08·04 표에서 빼고, 컴파일러 prelude와 VM 미구현 목록에서도 뺀다. 부르면 없는 멤버(S0326)다.
+  - 소유자 없는 Sparks 데이터 class가 생기면 그때 다시 정한다.
+- **b5-D2 `actor.AddComponent(type: Class<Component>): Result<Component>`:**
+  - UE `AActor::AddComponentByClass`와 Rocks `World::AddComponent`를 따른다. 수신자는 아무 Actor나 된다(자기 자신만이 아니다).
+  - 반환은 `Result<Component>`이고 부른 쪽은 `as?`로 좁힌다(b3-D3과 같은 이유 — `Result<T?>`는 S0401이다).
+  - `Class<T>` 매개변수라 core 패키지에서 부르면 S1113이다(03.11). 이것이 "실행 중 component 추가"의 full 판정이다.
+  - effects는 `spawn`이다(생성 — 03.13).
+  - 부착·root 규칙은 `World::AddComponent`를 그대로 따른다. scene component의 상대 위치·부착 인자는 이번에 두지 않는다.
+- **b5-D3 정의 자리:** b4-D2와 같다. ScriptWorld 내장 지원(`InstallSpawnSupport`)이 함께 정의한다.
+  - owner는 `Actor` TypeId이고, id는 공개 상수 `ScriptWorldAddComponentFunctionId`(`ScriptWorld/ScriptSession.h`)다.
+- **b5-D4 순서(b4-D3과 같은 모양):**
+  1. bind: 타입 인자를 거부한다. 서술자가 `x,zs1>R<x>`가 아니면 링크를 거부하고 사유를 남긴다.
+  2. 창에서 수신자(Ref 0)와 클래스 slot(Scalar 0)을 먼저 읽는다. `ClassOfSlots`가 실패하면 `ContractViolation` fault다.
+  3. session이 묶인 World가 없으면 `ContractViolation`이다.
+  4. spawn 범위를 연다. 상한(29.20절)을 넘으면 `BudgetExceeded`다.
+  5. `World::AddComponent(actor, type)`를 부른다.
+  6. 범위를 닫는다.
+  7. 결과를 쓴다:
+     - 실패는 `Error.SpawnFailed`이고 Warning 한 줄에 클래스·오류를 남긴다. 다음 경우가 모두 이 길이다:
+       - 죽은 Actor·파괴 대기 Actor(수신자 handle은 살아 있어도 엔진 상태가 다를 수 있다)
+       - abstract·미등록 클래스, 규칙 위반(`CheckComponentRules`)
+       - Awake·Enable fault
+     - 성공은 그 component다.
+- **b5-D5 시험(ScriptWorld `ScriptWorldAddComponentTests.cpp`):** 손 schema에 `Actor.AddComponent`, `Component`·`ScriptableComponent`·`Error`를 선언한다. Holder의 `Kind: Class<Component>?` 필드는 C++이 쓴다. 확인할 것:
+  1. 스크립트 component — Awake·Enable이 반환 전에 돈다(값 11). owner는 Holder다.
+  2. 엔진 component(`SceneComponent`) — owner가 Holder인 component가 생긴다.
+  3. Awake fault — `Error.SpawnFailed`이고 fault는 생성된 component의 것 하나다.
+  4. 서술자가 다른 선언 — 링크가 거부한다.
+  5. 컴파일러 conformance — `k.Create()`는 S0326이다.
+
+### 29.26 EI4b5 구현(개정 213)
+
+- **`Class<T>.Create()` 제거(b5-D1):** 컴파일러 prelude의 `Class.Create`와 VM library 미구현 목록의 `Class.Create`를 뺐다. conformance `Types/ClassCreate`로 확인한다. `k.Create()`는 S0326이고 위치는 멤버 접근 식(5:9)이다.
+- **ScriptWorld:**
+  - 공개 상수 `ScriptWorldAddComponentFunctionId{0x53574143, 0x4144444301}`(`ScriptSession.h`)를 더했다.
+  - `detail::InstallSpawnSupport`가 `World.SpawnActor` 다음에 `Actor.AddComponent`를 정의한다(owner `Actor`).
+  - bind: 타입 인자는 `InvalidArgument`다. 서술자가 `x,zs1>R<x>`가 아니면 `TypeMismatch`이고 사유를 남긴다.
+  - call(29.25절 b5-D4):
+    - 창은 Ref 0 수신자, Scalar 0 클래스 번호다. 결과는 Buf Result다.
+    - 계약 위반 fault(`ContractViolation`): `ClassOfSlots` 실패나 null 클래스, 묶인 World·runtime이 없음, 범위 닫기 실패.
+    - spawn 범위 상한은 `BudgetExceeded` fault다.
+    - `World::AddComponent(actor, type)` 실패(죽은 수신자는 null handle이라 `StaleHandle`)나 ToVm 실패는 Warning(함수·클래스·오류)과 `Error.SpawnFailed`다.
+    - 성공은 그 component다.
+  - 실패 Warning과 결과 쓰기는 `World.SpawnActor`와 같은 helper를 쓴다(함수 이름을 인자로 받는다).
+- **시험(`ScriptWorldAddComponentTests.cpp` — Holder의 `Kind: Class<Component>?`를 C++이 쓰고 Start가 `AddComponent(chosen)`):**
+  - `ScriptWorldAddComponent_ScriptClassRunsNested`: Counter의 Awake·Enable이 반환 전에 돈다(Seen 11). owner는 Holder다.
+  - `ScriptWorldAddComponent_EngineClassOwnedByReceiver`: `SceneComponent`가 Holder 소유로 생긴다.
+  - `ScriptWorldAddComponent_AwakeFaultIsSpawnFailed`: Failed 1, Made null, fault 1, Warning이 남는다.
+  - `ScriptWorldAddComponent_DeclarationShapeChecked`: 다른 모양 선언은 World 초기화(링크)가 실패하고 사유를 남긴다.
+- **확인:** ScriptWorldAddComponent 4, Script 292, Sparks 411(conformance 저장소 corpus 포함) — 모두 통과. EI4b가 끝났다.
+
+### 29.27 EI4c 상세(개정 214)
+
+- **지금 상태(코드 확인):**
+  - Sparks 필드·원소·멤버의 에셋 타입 `T`·`T?`는 이미 있다(EI4a2a). VM 값은 에셋 표 칸(lease)이고 엔진 칸은 대상 `T`의 `SoftObjectReference`다. 엔진 쓰기(`fromId`)는 상주 에셋만 받는다.
+  - `Soft<T>?` 필드는 있고, 비 Optional `Soft<T>` 필드는 등록이 거부한다("Row and non-optional Soft: EI5"). 원소·멤버의 `Soft<T>`는 있다.
+  - Sparks 필드에는 `FieldFlags::LazyLoad`가 없다. 그래서 본문(레벨·prefab)의 `Soft<T>` 값도 Hard 의존으로 모인다(LevelPackage 2.4절 — 기본은 Hard). SL 7.2절의 Soft 뜻과 어긋난다.
+  - 하드 자리의 `Asset(...)` 리터럴은 링크가 거부한다(사유 "hard asset references come with EI4c").
+  - 클래스 기본값 레코드는 non-null 참조를 거부한다(`ClassDefaultsReason::NonNullReference` — Soft 수집 hook이 실패한다). Soft 기본값 `Asset(...)`이 있는 Sparks 클래스는 레코드를 만들지 못한다.
+  - 저장(`EncodeObjectFields`)은 필드를 먼저 encode하고(그때 Soft 수집 hook이 돈다) 기준과 같으면 뺀다. 그래서 override하지 않은 값의 Soft 참조도 이미 패키지 의존에 모인다(RuntimeClassMetadata "패키지 Dependencies = 저장된 참조 ∪ override하지 않은 값의 레코드 참조"가 저장 쪽은 성립한다).
+  - 에셋 패키지 로드는 디코딩한 Soft 사용과 Dependencies가 같은지 대조한다(`PackageLoad.cpp`). 파일에 없는 값(기준)은 디코딩하지 않으므로, 레코드에 Soft 참조가 있는 export 타입은 대조가 어긋난다.
+  - 컴파일 사전(`*.sparkdict.json`)에는 `tags`·`actions`·`cvars` 절이 있고 `assets` 절은 없다(24장 28절 h-D5).
+- **c-D1 나눔:**
+
+  | 하위 단계 | 내용 |
+  |---|---|
+  | EI4c1 | Sparks `Soft<T>`의 지연 표지(c-D2) |
+  | EI4c2 | 엔진 SE-A2: 레코드의 non-null Soft 기본값과 로드 대조(c-D3) |
+  | EI4c3 | 비 Optional `Soft<T>` 필드와 `Asset(...)` 기본값(c-D4) |
+  | EI4c4 | 하드 `Asset(...)` 리터럴과 하드 값의 상주 해석(c-D5·c-D6) |
+  | EI4c5 | `assets` 컴파일 사전 절과 내보내기(c-D7) |
+
+- **c-D2 `Soft<T>`는 지연이다:** Sparks 클래스 필드·Sparks struct 멤버의 타입이 소프트 참조를 담고 그것이 모두 `Soft<…>` 표기면 `FieldFlags::LazyLoad`를 단다(`Soft<T>`·`Soft<T>?`·`Array<Soft<T>>`·`Set<Soft<T>>`·`Map<K, Soft<T>>`·`Map<Soft<T>, V>`).
+  - 에셋 `T`·`T?`는 Hard 그대로다(SL 7.2절 하드 참조 — 담는 패키지가 함께 읽는다).
+  - 한 필드에 `Soft<…>`와 에셋 `T`가 함께 있으면(`Map<Soft<A>, B>`) 표지를 달지 않는다. Hard가 이긴다 — 지연으로 두면 하드 값이 읽히지 않고, Hard로 두면 Soft 값을 더 읽을 뿐이다.
+  - Sparks struct 필드 자체에는 달지 않는다. 멤버마다 자기 표지를 둔다(`effectiveFlags`는 바깥과 안쪽의 합이다).
+- **c-D3 레코드의 non-null Soft(엔진 SE-A2 — RuntimeClassMetadata "참조 기본값과 의존"):**
+  - 레코드는 non-null Soft 참조를 받는다. 강한·weak 객체 참조는 계속 null만이다(World 객체 참조 거부).
+  - 레코드를 만들 때 Soft 참조 목록(값 경로·AssetId·객체 경로·EditorOnly·Required 표지)을 함께 모아 레코드에 둔다. 조회 API: `ClassDefaults`의 레코드 Soft 참조 목록.
+  - 비교는 대상 정체성이다. wire가 (AssetId, 객체 경로)라 byte 비교가 곧 정체성 비교다(패키지 상대 index가 아니다).
+  - 저장의 의존 수집은 바꾸지 않는다(위 지금 상태 — encode 뒤 생략).
+  - 로드 대조: 레코드에 Soft 참조가 있는 타입의 export는 파일에 있는 값 경로(present 경로 — 차이 형식 로드의 override 집합과 같은 수집)를 모은다. 레코드 Soft 참조 가운데 경로가 present 경로(또는 그 앞부분 — 배열 필드는 통째)에 덮이지 않은 것을 디코딩 결과에 더한 뒤 대조한다. 이것이 "로드 대조도 기준 적용 결과로"다.
+  - 레코드 지문은 Soft 참조를 담은 byte 그대로다. 기본값 에셋이 바뀌면 지문이 바뀌고, 쿠킹 패키지는 다시 쿠킹한다(기존 규칙).
+- **c-D4 비 Optional `Soft<T>` 필드:**
+  - 엔진 칸은 대상 `T`의 `SoftObjectReference`에 `FieldFlags::Required`를 단 것이다. 빈 값을 엔진이 쓰면 거부한다(`T` 자리와 같은 a2-D5 규칙 — InvalidArgument).
+  - 초기값은 `Asset(...)` Soft 리터럴이다(컴파일러가 기본값 없는 필드를 막는다 — SL 3.2절). 리터럴 make는 AssetId만 만들어 캡처된다. 레코드에 non-null Soft로 들어간다(c-D3).
+  - 지연 표지(c-D2)를 단다.
+- **c-D5 하드 `Asset(...)` 리터럴:** 기대 타입이 에셋 `T`·`T?`인 `Asset(...)`은 ScriptAssets가 묶는다.
+  - bind는 Soft 리터럴과 같다: 경로 조회(caseless — a3c-D2), 대상 타입 대조, 거부 사유. 값 번호는 (AssetId, 대상 타입) 표의 칸이고, VM 배치는 Ref 1 slot이다.
+  - make는 에셋 표 칸을 돌려준다. 같은 AssetId면 같은 칸이다. 새 칸은 **미해석**(lease 없음)으로 만든다. make는 AssetManager를 부르지 않는다(결정적 생성 — 초기값 캡처가 부른다).
+  - 함수 본문의 하드 리터럴도 같다. 클래스의 의존이 되는 일(SL 7.2절)은 그 클래스를 담는 패키지 쪽 일이고, 본문 리터럴의 의존 수집은 쿠킹 단계(EI4c 밖 — Sparks 쿠킹)로 남긴다. 지금은 해석 실패가 크게 드러난다(c-D6).
+- **c-D6 미해석 칸과 해석:**
+  - 에셋 표 칸은 상주(lease 있음)나 미해석(AssetId·대상 타입만)이다. `toId`·같음·보관은 둘 다 된다.
+  - 객체가 필요한 자리는 쓰기 전에 칸을 해석한다(`AcquireResidentLease` — 대표 타입 대조 포함). 해석에 성공하면 칸은 상주가 되고, 그 칸이 표시 회수로 놓일 때까지 lease를 쥔다. 객체가 필요한 자리:
+    - 엔진 함수 인자 변환(a2b)
+    - `ScriptAssetBridge::LeaseOf`(`World.Spawn(prefab)` 등 bridge 사용자)
+  - 해석 실패(상주 아님)는 Error 로그(에셋 id·경로 정보·"a hard asset reference is loaded by the level or prefab that holds the class; load it with Soft<T> otherwise")와 그 자리의 실패다. 인자 변환은 계약 위반 fault, `LeaseOf`는 null이다(부른 쪽의 기존 실패 길 — `World.Spawn`은 `Error.SpawnFailed`).
+  - 엔진 쓰기(`fromId`)는 지금처럼 상주만 받는다(a2-D4). 본문 값은 담는 패키지가 읽어 두었어야 하는 데이터라 상주가 아니면 데이터 오류다.
+  - SL 7.2절에 "하드 참조를 담는 패키지 밖에서 만든 instance(`World.SpawnActor` 등)는 그 에셋이 상주가 아니면 쓰는 자리에서 실패한다"를 더한다.
+- **c-D7 `assets` 사전 절:**
+  - 형식: `"assets": [ { "path": "/Game/P1", "type": "PrefabAsset" } ]`. path는 정규 에셋 경로, type은 대표 에셋 타입의 schema 이름이다. 경로 중복은 S1121이다.
+  - 대조: `Asset(...)` 리터럴의 경로가 절에 없으면 S0433이다("Unknown asset '/Game/X'." — 가까운 경로 제시는 caseless 같음과 편집 거리). 절의 타입이 기대 타입 `T`(`Soft<T>`의 T 포함)의 파생이 아니면 S0434다("Asset '/Game/X' is a Texture2D, not a PrefabAsset."). 파생 판정은 binding schema의 base 사슬이다.
+  - 절이 없으면 대조하지 않는다(런타임 링크가 같은 검사를 한다 — a3c-D2).
+  - 내보내기: h-D4 내보내기 모듈이 AssetLoader 매니페스트의 에셋(경로·대표 타입)을 `assets` 절로 쓴다(경로 byte 순). 노출 타입(ScriptType)이 아닌 대표 타입의 에셋은 뺀다.
+- **c-D8 시험:**
+  - c1: 등록된 Sparks 필드·struct 멤버의 `LazyLoad` 표지(종류마다 양성·음성 — 에셋 `T`, 섞인 Map).
+  - c2(ObjectSerialization·AssetRuntime): non-null Soft 기본값 레코드와 목록, 강한·weak는 여전히 거부, 차이 저장의 생략과 의존, 로드 대조(생략된 기본값 Soft가 Dependencies와 맞음·파일 값이 덮은 경로는 더하지 않음).
+  - c3(ScriptAssets): 비 Optional `Soft<T>` 필드 등록·`Asset(...)` 기본값의 레코드·엔진 읽기, 빈 값 쓰기 거부.
+  - c4(ScriptAssets·ScriptPrefab): 하드 리터럴의 미해석 칸·같은 칸, 해석 성공(상주 뒤 `World.Spawn`), 해석 실패 Error와 `Error.SpawnFailed`, 링크 거부 사유(없는 경로·타입 다름), 기존 "EI4c" 사유 시험을 바꾼다.
+  - c5(SparksCompiler·도구): 사전 형식(S1121), 대조(S0433·S0434·가까운 경로), 내보내기 golden.
+
+### 29.28 EI4c1 구현(개정 215)
+
+- **ScriptRuntime(`ScriptClasses.cpp`):** `LazySoftSlots(value, element, key, 세 host 자리)`가 칸의 소프트 참조를 본다. 소프트 참조가 있고 host 값 Asset(에셋 `T`)이 없을 때 참이다. 클래스 필드와 Sparks struct 멤버의 FieldFlags에 그때 `LazyLoad`를 더한다(c-D2).
+- **시험:** `ScriptAssets_SoftFieldsAreLazy`(필드 `Soft<T>?`·`Array<Soft<T>>`·`Set<Soft<T>>`·`Map<string, Soft<T>>`는 LazyLoad, `Map<Soft<T>, T>`·`T?`·struct 필드는 아님, struct 멤버 `Soft<T>?`는 LazyLoad·`T?`는 아님).
+- **확인:** ScriptAssets_SoftFieldsAreLazy, Script 293 — 모두 통과.

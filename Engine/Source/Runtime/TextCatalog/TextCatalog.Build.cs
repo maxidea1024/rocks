@@ -11,8 +11,9 @@ public sealed class TextCatalog : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // Localization: CatalogSnapshot and CultureTag appear in the public header.
-    protected override string[] PublicDependencies => ["Core", "Localization"];
+    // Localization: CatalogSnapshot and CultureTag appear in the public header. TraceCapture: the translation miss counters
+    // (section 8.7) are public TraceCounter objects.
+    protected override string[] PublicDependencies => ["Core", "Localization", "TraceCapture"];
 
     // ContentHashing computes the acceptance hash (BLAKE3); Config registers and reads the internationalization.culture boot CVar
     // (section 8.2). Neither is seen by the public headers.

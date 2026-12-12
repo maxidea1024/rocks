@@ -211,6 +211,8 @@ Result<void> AssetBrowserActions::Begin(AssetBrowserActionKind action,
 
     busy_ = true;
     importCancelRequested_ = false;
+    importResumePending_ = false;
+    importProgressWarned_ = false;
     action_ = action;
     mode_ = AssetDeleteMode::Normal;
     engine_ = false;
