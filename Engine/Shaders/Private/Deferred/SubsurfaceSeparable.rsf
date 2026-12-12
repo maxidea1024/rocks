@@ -1,6 +1,7 @@
 // 화면 공간 산란 setup·분리형 합성곱 CS다(엔진 셰이더 타입 SubsurfaceSetupCompute·SubsurfaceSeparableCompute —
 // Docs/Design/Renderer 32.8.4절 RS9b3b, UE PostProcessSubsurface.usf SetupIndirectCS·MainIndirectDispatchCS의 강제
-// 분리형 갈래, SeparableSSS.ush SSSSBlurPS). 둘 다 RS9b3a 타일 목록의 한 종류를 간접 dispatch로 돈다: 그룹 = 타일
+// 분리형 갈래, SeparableSSS.ush SSSSBlurPS)와 Burley 갈래의 setup(SubsurfaceBurleySetupCompute — 32.9절 RS9b4, 종류
+// 분류·profile id cache). 모두 RS9b3a 타일 목록의 한 종류를 간접 dispatch로 돈다: 그룹 = 타일
 // 하나(64 스레드 1차원), 픽셀 = 타일 × 8 + (i % 8, i ÷ 8) + 산란 viewport min, BufferUV = (픽셀 + 0.5) ÷ 산란
 // extent다. viewport 밖 픽셀은 쓰지 않는다. CPU 짝은 Renderer/SubsurfaceSeparable.h다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -13,9 +14,14 @@
 #include "/Engine/Private/Math/ScreenNoise.rsh"
 #include "/Engine/Shared/SubsurfaceTileLayout.h"
 #include "/Engine/Shared/SubsurfaceSeparableLayout.h"
+#include "/Engine/Shared/SubsurfaceBurleyLayout.h"
 
 #define SUBSURFACE_PROFILE_ATLAS subsurfaceProfileAtlas
 #include "/Engine/Private/Shading/SubsurfaceProfileShading.rsh"
+#include "/Engine/Private/Shading/SubsurfaceBurley.rsh"
+
+#define GROUP_OPERATION_THREADS 64
+#include "/Engine/Private/Common/WaveOperations.rsh"
 
 // 이 그룹·스레드의 산란 픽셀이다(목록 원소 x | y << 12 — UE UnpackTileCoord12bits).
 int2 SubsurfaceSeparablePixel(uint group, uint thread) {
@@ -69,11 +75,8 @@ float SubsurfaceDepthNoise(float2 pixel, uint frame) {
     return InterleavedGradientNoise(pixel + float(frame) * float2(SubsurfaceNoiseFrameStepX, SubsurfaceNoiseFrameStepY));
 }
 
-[numthreads(64, 1, 1)]
-void SubsurfaceSetupCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
-    const int2 pos = SubsurfaceSeparablePixel(groupId.x, groupIndex);
-    const float2 bufferUv = SubsurfaceSeparable.outputExtents.xy * (float2(pos) + 0.5);
-    const uint flags = SubsurfaceSeparable.controls.y;
+// setup 한 픽셀의 값이다(passthrough mask 전 — UE SetupIndirectCS의 HalfRes·FullRes 갈래).
+float4 SubsurfaceSetupColor(int2 pos, float2 bufferUv, uint flags) {
     float4 outColor = float4(0.0, 0.0, 0.0, 0.0);
     if ((flags & SubsurfaceSeparableFlagHalfRes) != 0u) {
         // 장면 표본 넷 A(−, +)·B(+, +)·C(+, −)·D(−, −)다. 색·가중은 view 끝 bilinear UV로 자른 점이고, 깊이는
@@ -102,6 +105,15 @@ void SubsurfaceSetupCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gro
         }
     }
 
+    return outColor;
+}
+
+[numthreads(64, 1, 1)]
+void SubsurfaceSetupCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const int2 pos = SubsurfaceSeparablePixel(groupId.x, groupIndex);
+    const float2 bufferUv = SubsurfaceSeparable.outputExtents.xy * (float2(pos) + 0.5);
+    const uint flags = SubsurfaceSeparable.controls.y;
+    float4 outColor = SubsurfaceSetupColor(pos, bufferUv, flags);
     if (all(pos < SubsurfaceSeparable.outputRect.zw)) {
         // passthrough setup은 재합성용 mask를 쓴다(UE GetMaskFromDepthInAlpha).
         if ((flags & SubsurfaceSeparableFlagPassthrough) != 0u) {
@@ -109,6 +121,75 @@ void SubsurfaceSetupCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gro
         }
 
         subsurfaceTarget[pos] = outColor;
+    }
+}
+
+// 장면 UV를 장면 view 사각형 bilinear 범위로 자른 점의 profile 번호다(UE GetSubsurfaceProfileId — Burley setup은
+// inputBilinear에 장면 범위를 받는다).
+uint SubsurfaceSceneProfileNumber(float2 uv) {
+    const float2 clamped = clamp(uv, SubsurfaceSeparable.inputBilinear.xy, SubsurfaceSeparable.inputBilinear.zw);
+    return SubsurfaceProfileNumber(gbufferD.Load(int3(SubsurfaceSceneTexel(clamped), 0)).r);
+}
+
+// Burley 갈래 setup이다(UE SetupIndirectCS — 강제 분리형이 아닌 판, 32.9.2절): 값은 SubsurfaceSetupCompute와 같고,
+// 픽셀 종류(FullRes는 그 픽셀 profile, HalfRes는 유효한 마지막 장면 표본 profile — UE lerp 사슬)를 정해 profile id
+// cache(SubsurfaceSeparableFlagProfileIdCache)에 번호를 쓰고, main(passthrough 아님)이면 그룹 OR(비트마다 그룹 합 —
+// atomic 없음)을 타일 종류 표지에 쓴다. 상수 controls.z는 타일 차원 x다.
+[numthreads(64, 1, 1)]
+void SubsurfaceBurleySetupCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const int2 pos = SubsurfaceSeparablePixel(groupId.x, groupIndex);
+    const float2 bufferUv = SubsurfaceSeparable.outputExtents.xy * (float2(pos) + 0.5);
+    const uint flags = SubsurfaceSeparable.controls.y;
+    float4 outColor = SubsurfaceSetupColor(pos, bufferUv, flags);
+    uint profileId = SubsurfaceSceneProfileNumber(bufferUv);
+    bool hasSubsurface = outColor.a > 0.0;
+    if ((flags & SubsurfaceSeparableFlagHalfRes) != 0u) {
+        const float2 sceneInverse = SubsurfaceSeparable.sceneExtents.xy;
+        const float2 uvMax = SubsurfaceSeparable.sceneExtents.zw;
+        const float2 offsets[4] = {float2(-0.5, 0.5), float2(0.5, 0.5), float2(0.5, -0.5), float2(-0.5, -0.5)};
+        float weightSum = 0.0;
+        float2 selected = bufferUv;
+        [unroll] for (uint index = 0u; index < 4u; ++index) {
+            const float2 uv = min(bufferUv + offsets[index] * sceneInverse, uvMax);
+            const float weight = SubsurfaceIsProfileTexel(SubsurfaceSceneTexel(uv)) ? 1.0 : 0.0;
+            weightSum += weight;
+            selected = lerp(selected, uv, weight);
+        }
+
+        hasSubsurface = hasSubsurface || weightSum >= 0.5;
+        if (hasSubsurface) {
+            profileId = SubsurfaceSceneProfileNumber(selected);
+        }
+    }
+
+    uint type = 0u;
+    if (hasSubsurface) {
+        type = SubsurfaceProfileUsesBurley(profileId) ? SubsurfacePixelTypeBurley : SubsurfacePixelTypeSeparable;
+    }
+
+    if (all(pos < SubsurfaceSeparable.outputRect.zw)) {
+        type |= SubsurfacePixelTypeInViewport;
+        if ((flags & SubsurfaceSeparableFlagPassthrough) != 0u) {
+            outColor.a = outColor.a > 0.0 ? 1.0 : 0.0;
+        }
+
+        subsurfaceTarget[pos] = outColor;
+        if ((flags & SubsurfaceSeparableFlagProfileIdCache) != 0u) {
+            burleyProfileIdTarget[pos] = profileId;
+        }
+    }
+
+    // 그룹 연산은 균일한 흐름에서 부른다(passthrough 표지는 dispatch 상수다).
+    if ((flags & SubsurfaceSeparableFlagPassthrough) == 0u) {
+        const uint separable = GroupSumUint((type & SubsurfacePixelTypeSeparable) != 0u ? 1u : 0u, groupIndex);
+        const uint burley = GroupSumUint((type & SubsurfacePixelTypeBurley) != 0u ? 1u : 0u, groupIndex);
+        const uint inViewport = GroupSumUint((type & SubsurfacePixelTypeInViewport) != 0u ? 1u : 0u, groupIndex);
+        if (groupIndex == 0u) {
+            const uint2 tile = uint2(pos - SubsurfaceSeparable.outputRect.xy) / SubsurfaceTileSize;
+            tileTypeFlags[tile.y * SubsurfaceSeparable.controls.z + tile.x] =
+                (separable != 0u ? SubsurfacePixelTypeSeparable : 0u) | (burley != 0u ? SubsurfacePixelTypeBurley : 0u) |
+                (inViewport != 0u ? SubsurfacePixelTypeInViewport : 0u);
+        }
     }
 }
 
@@ -122,6 +203,13 @@ float4 SubsurfaceInputSample(float2 uv) {
 void SubsurfaceSeparableCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const int2 pos = SubsurfaceSeparablePixel(groupId.x, groupIndex);
     const float2 bufferUv = SubsurfaceSeparable.outputExtents.xy * (float2(pos) + 0.5);
+    // 강제 분리형이 아니면 중심 profile(GBuffer D r — 자르지 않은 번호)이 Burley인 픽셀은 쓰지 않는다(UE
+    // MainIndirectDispatchCS — 32.9.1절 4).
+    if ((SubsurfaceSeparable.controls.y & SubsurfaceSeparableFlagSkipBurley) != 0u &&
+        SubsurfaceProfileUsesBurley(SubsurfaceProfileNumber(gbufferD.Load(int3(SubsurfaceSceneTexel(bufferUv), 0)).r))) {
+        return;
+    }
+
     const float4 colorM = SubsurfaceInputSample(bufferUv);
     const float outDepth = colorM.a;
     float4 result = float4(0.0, 0.0, 0.0, 0.0);

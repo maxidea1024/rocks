@@ -87,6 +87,13 @@ struct RenderView {
     // 분리형 표본 집합(최댓값으로 자름)과 입력 bilinear 필터다(32.8.4절 RS9b3b).
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;
     bool subsurfaceBilinearFilter = true;
+    // 늘 분리형인가(UE bForceRunningInSeparable — burley.quality 0이거나 HalfRes ∧
+    // force_separable, 32.9.2절 RS9b4)와 Burley 설정(표본 수 고정값은 상한으로 자름)이다.
+    bool subsurfaceForceSeparable = true;
+    uint32 subsurfaceBurleyNumSamplesOverride = 0;
+    uint32 subsurfaceBurleyMinMipsTileCount = DefaultSubsurfaceBurleyMinMipsTileCount;
+    bool subsurfaceBurleyProfileIdCache = true;
+    bool subsurfaceBurleyBilateralNormal = true;
     // 굴절이 있는 1표본 view의 분리 반투명 설정이다(28.4.1절 RS5c2 — 실제 사용은
     // StandardTranslucencySeparated 판정, 기본 끔 — UE와 같다).
     bool translucencyStandardSeparated = false;

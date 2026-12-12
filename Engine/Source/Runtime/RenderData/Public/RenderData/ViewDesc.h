@@ -47,6 +47,11 @@ inline constexpr float MaxSubsurfaceSubpixelThreshold = NumericLimits<float>::Ma
 // (Renderer 32.8.4절 RS9b3b). 렌더러가 최댓값으로 자른다.
 inline constexpr uint32 DefaultSubsurfaceSampleSet = 2;
 inline constexpr uint32 MaxSubsurfaceSampleSet = 2;
+// Burley AFIS 표본 수 고정값(UE r.SSS.Burley.NumSamplesOverride — 0이면 history로 정한다)의 상한과
+// mip을 쓰는 최소 AFIS 타일 수(UE r.SSS.Burley.MinGenerateMipsTileCount)의 기본값이다(Renderer
+// 32.9.2절 RS9b4). 표본 수 상한은 history 식의 최댓값(UE BURLEY_NUM_SAMPLES)이다.
+inline constexpr uint32 MaxSubsurfaceBurleyNumSamplesOverride = 64;
+inline constexpr uint32 DefaultSubsurfaceBurleyMinMipsTileCount = 4000;
 
 struct ViewDesc {
     ViewId id;
@@ -110,6 +115,19 @@ struct ViewDesc {
     // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;
     bool subsurfaceBilinearFilter = true;
+    // Burley AFIS 설정이다(Renderer 32.9.2절 RS9b4 — UE r.SSS.HalfRes.ForceSeparable·
+    // r.SSS.Burley.Quality·NumSamplesOverride·MinGenerateMipsTileCount·EnableProfileIdCache·
+    // BilateralFilterKernelFunctionType). HalfRes ∧ subsurfaceHalfResForceSeparable이거나
+    // subsurfaceBurleyQuality가 0이면 늘 분리형이다(RS9b3 경로). 아니면 Burley 구현 profile은
+    // AFIS로 돈다. 표본 수 고정값은 0(history로 정함)–64, 렌더러가 상한으로 자른다. 호스트가 설정
+    // render.subsurface.half_res.force_separable·burley.*를 준다.
+    bool subsurfaceHalfResForceSeparable = true;
+    uint32 subsurfaceBurleyQuality = 1;
+    uint32 subsurfaceBurleyNumSamplesOverride = 0;
+    uint32 subsurfaceBurleyMinMipsTileCount = DefaultSubsurfaceBurleyMinMipsTileCount;
+    bool subsurfaceBurleyProfileIdCache = true;
+    // bilateral 가중이 깊이와 법선(참 — UE 1)인가, 깊이만(거짓 — UE 0)인가다.
+    bool subsurfaceBurleyBilateralNormal = true;
     // 굴절이 있는 1표본 view에서 일반 반투명을 분리 버퍼에 그리고 장면색만 휜 뒤 합성하는지다
     // (Docs/Design/Renderer 28.4.1절 RS5c2 — UE r.Translucency.StandardSeparated, UE처럼 기본 끔).
     // 호스트가 설정 render.translucency.standard_separated를 준다.
