@@ -35,6 +35,8 @@ constexpr StringView ProgressDescriptor = "x>f64";
 constexpr StringView FindName = "Assets.Find";
 constexpr StringView FindDescriptor = "s>?<zs2>";
 constexpr uint32 OptionalSoftSlots = 3;
+// `Asset("…")` Soft 리터럴의 공급자 종류다(결과 타입 이름 `Soft<T>`의 머리 — 29.16절 a3c2-D3).
+constexpr StringView SoftLiteralKind = "Soft";
 // `Soft<T>` 값의 Scalar slot 수다(AssetLo·AssetHi).
 constexpr uint32 SoftValueSlots = 2;
 constexpr StringView NoAssetManagerReason = "no asset manager is given to the script asset bridge";
@@ -123,7 +125,8 @@ ScriptAssetBridge::ScriptAssetBridge(AssetManager* assets) noexcept
       requestSlots_(detail::ScriptAssetsAllocator()),
       freeRequests_(detail::ScriptAssetsAllocator()), loadTypes_(detail::ScriptAssetsAllocator()),
       loadIds_(detail::ScriptAssetsAllocator()), elementValues_(detail::ScriptAssetsAllocator()),
-      flights_(detail::ScriptAssetsAllocator()), queue_(detail::ScriptAssetsAllocator()) {
+      flights_(detail::ScriptAssetsAllocator()), queue_(detail::ScriptAssetsAllocator()),
+      literalAssets_(detail::ScriptAssetsAllocator()) {
 }
 
 ScriptAssetBridge::~ScriptAssetBridge() {
@@ -259,6 +262,15 @@ Result<void> ScriptAssetBridge::Install(void* context, ScriptSession& session,
                                 function.name, ErrorCodeName(registered.Error()));
             return registered;
         }
+    }
+
+    const ScriptLiteralProvider literal{SoftLiteralKind, &bridge,
+                                        &ScriptAssetBridge::BindSoftLiteral,
+                                        &ScriptAssetBridge::MakeSoftLiteral};
+    if (auto registered = runtime.RegisterLiteralProvider(literal); !registered) {
+        reason.AppendFormat("the Soft literal provider could not be registered ({})",
+                            ErrorCodeName(registered.Error()));
+        return registered;
     }
 
     const ScriptRuntimeListener listener{&bridge, &ScriptAssetBridge::OnFrameEnd,
@@ -533,6 +545,75 @@ sparks::VmFaultKind ScriptAssetBridge::CallProgress(void* context, uint64,
     return sparks::VmFaultKind::None;
 }
 
+Result<ScriptLiteralValue> ScriptAssetBridge::BindSoftLiteral(void* context,
+                                                              const ScriptLiteralRequest& request,
+                                                              StringBuilderBase& reason) noexcept {
+    using Out = Result<ScriptLiteralValue>;
+    ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
+    if (bridge.assets_ == nullptr) {
+        reason.Append(NoAssetManagerReason);
+        return Out::Failure(ErrorCode::WrongContext);
+    }
+
+    if (!request.namedArguments.IsEmpty()) {
+        reason.Append("an asset literal takes no named arguments");
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!bridge.IsAssetType(request.target)) {
+        reason.Append("the asset literal's target type is not a registered asset class");
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 경로 조회와 타입 검사는 `Assets.Find`와 같다 — 다른 것은 결과가 null이 아니라 링크 거부다.
+    const AssetLoader& loader = bridge.assets_->Loader();
+    auto found = loader.FindByPath(request.text);
+    if (!found) {
+        reason.AppendFormat(found.Error() == ErrorCode::NotFound
+                                ? "no cooked asset has the path '{}'"
+                            : found.Error() == ErrorCode::InvalidArgument
+                                ? "the path '{}' breaks the cooked path rules"
+                                : "the path '{}' could not be looked up",
+                            request.text);
+        return Out::Failure(found.Error());
+    }
+
+    auto type = loader.AssetType(found.Value());
+    if (!type || !bridge.IsTypeOf(type.Value(), request.target)) {
+        reason.AppendFormat("the asset at path '{}' is not of the literal's type", request.text);
+        return Out::Failure(type ? ErrorCode::TypeMismatch : type.Error());
+    }
+
+    usize index = 0;
+    while (index < bridge.literalAssets_.Size() && bridge.literalAssets_[index] != found.Value()) {
+        ++index;
+    }
+
+    if (index == bridge.literalAssets_.Size()) {
+        if (auto pushed = bridge.literalAssets_.TryPushBack(found.Value()); !pushed) {
+            return Out::Failure(pushed.Error());
+        }
+    }
+
+    ScriptLiteralValue value;
+    value.value = index;
+    value.bank = static_cast<uint8>(sparks::BytecodeBank::Scalar);
+    value.slots = static_cast<uint8>(SoftValueSlots);
+    return Out::Success(value);
+}
+
+sparks::VmFaultKind ScriptAssetBridge::MakeSoftLiteral(void* context, uint64 value,
+                                                       sparks::VmHostCall& call) noexcept {
+    const ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
+    if (value >= bridge.literalAssets_.Size() || call.Scalars().Size() < SoftValueSlots) {
+        return sparks::VmFaultKind::ContractViolation; // bind가 정한 번호다 — 계약 위반
+    }
+
+    ScriptHost::AssetSlots(bridge.literalAssets_[value].value, call.Scalars()[0],
+                           call.Scalars()[1]);
+    return sparks::VmFaultKind::None;
+}
+
 Result<uint64> ScriptAssetBridge::BindFind(void* context, StringView name, StringView descriptor,
                                            TypeId typeArgument,
                                            StringBuilderBase& reason) noexcept {
@@ -626,6 +707,7 @@ void ScriptAssetBridge::OnClosed(void* context, ScriptRuntime&) noexcept {
     ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
     bridge.ReleaseAll();
     bridge.loadTypes_.Clear();
+    bridge.literalAssets_.Clear();
     bridge.runtime_ = nullptr;
 }
 

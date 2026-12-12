@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c1 구현 202)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -216,3 +216,18 @@
 - **AssetRuntime:** `AssetLoader::AssetType(asset)`(매니페스트 `Find` → `type`). 시험 `AssetLoader_AssetTypeReadsManifest`(있음·NotFound), 콜백 중 읽기 시험(`TransactionCodeCannotReenter` 묶음의 읽기 목록)에 더했다.
 - **ScriptAssets:** `Assets.Find`(`s>?<zs2>` — 결과 Scalar 3 [있음, AssetLo, AssetHi]), `BindFind`(이름·서술자 확인 뒤 `BindLoadType`), `CallFind`(없음 Debug, 경로 규칙 위반 Warning, 그 밖 오류 Error — 모두 null), `IsTypeOf(type, target)`.
 - **시험:** ScriptAssets `FindLooksUpCookedPaths`(정확·caseless 찾음과 로드, 타입 다름·없는 경로 null, Warning 없음), `FindWarnsOnBadPaths`(앞 `/` 없는 경로), `FindNeedsAssetManager`. EI4a3c1 끝 — 남은 a3c2(런타임 Soft `Asset(...)`).
+
+### 29.16 EI4a3c2 상세(개정 203)
+
+- **지금 상태(코드 확인):** REFS 절은 모든 참조의 `id`·`owner`를 이미 쓰고 읽으며(형식 8), dump는 0이 아닌 id를 찍고, 링크는 `VmBindRequest::id`에 참조 id를 그대로 넘긴다. 막는 것은 verifier(엔진 선언 종류가 아니면 id·owner가 0)와 컴파일러(리터럴 참조에 id를 넣지 않음)뿐이다. 형식 버전은 그대로 둔다(같은 배치의 값 범위만 넓힌다 — 하위 호환은 고려하지 않는다).
+- **a3c2-D1 리터럴 참조의 대상 타입 ID:** `Asset(...)` 리터럴 참조(결과 `Soft<T>`·하드 `T`)의 `id`는 대상 에셋 타입 T의 TypeId다(엔진 schema 타입 — 없으면 0). owner는 0이다. 다른 리터럴(`Tag`·`Action`·`Loc`·`Row`·`CVar`)은 id가 0이다. verifier: Literal은 owner 0(id는 있어도 된다).
+- **a3c2-D2 리터럴 요청:** `ScriptLiteralRequest::target`(TypeId — 참조 id, 없으면 0)을 더한다. 공급자 없는 리터럴의 사유 단계(`LiteralStage`)는 id가 있는(에셋) 하드 참조 종류면 "hard asset references come with EI4c"다.
+- **a3c2-D3 Soft 리터럴 공급자(ScriptAssets — kind `Soft`):** bind는 target이 에셋 클래스인지(`BindLoadType`과 같은 검사), AssetManager가 있는지 보고 `Loader().FindByPath(text)` → `AssetType` → T 파생인지 본다. 없는 경로·규칙 위반·타입 다름은 링크 거부와 사유(경로·이유)다. 값은 bridge의 리터럴 에셋 표 번호이고 배치는 Scalar 2(`AssetLo`·`AssetHi`)다. make는 창 0·1번에 id를 쓴다(결정적 — 초기값 캡처도 부른다). 표는 session을 닫을 때 비운다(모듈을 다시 링크하면 다시 묶는다).
+- **a3c2 시험:** 컴파일러 golden(`Codegen/Encoding.bc`의 리터럴 참조 id), verifier(Literal owner 거부), ScriptAssets(필드 기본값과 지역의 `Asset("/Game/P1")` Soft 값으로 Load, caseless 경로, 없는 경로·타입 다름·규칙 위반 링크 거부 사유, 하드 `T` 자리 링크 거부 사유 EI4c, AssetManager 없음 링크 거부).
+
+### 29.17 EI4a3c2 구현(개정 204)
+
+- **컴파일러·VM:** `BcEncoder` IrNewLiteral이 `Soft<T>`·하드 `T` 결과의 T TypeId를 리터럴 참조 id에 싣는다. verifier(`BytecodeFile`)는 Literal의 owner만 0으로 본다. golden `Codegen/Encoding.bc`의 두 리터럴 참조가 id를 찍는다.
+- **ScriptHost:** `ScriptLiteralRequest::target`, `LiteralStage(kind, target)`(`Soft` — ScriptAssets bridge, id 있는 하드 참조 — "hard asset references come with EI4c; use a Soft<T> here").
+- **ScriptAssets:** 리터럴 공급자 `Soft`(`BindSoftLiteral` — 이름 지정 인자 거부, 대상 에셋 클래스·경로 조회·타입 검사, 값은 `literalAssets_` 번호·Scalar 2. `MakeSoftLiteral`), runtime이 닫히면 표를 비운다.
+- **시험:** SparksStableIds `AssetLiteralRefsCarryTargetType`(Soft·하드 리터럴 id, owner 거부), ScriptAssets `SoftLiteralBindsCookedPaths`(필드 기본값의 엔진 읽기, 지역 caseless, 둘 다 로드), `AssetLiteralRefusals`(없는 경로·타입 다름·규칙 위반·하드 자리 EI4c·AssetManager 없음). 비-optional `Soft<T>` Sparks 필드는 아직 엔진 대응이 없어(EI5 — 클래스 등록 거부) 시험 필드는 `Soft<T>?`다. EI4a3 끝 — 다음 EI4b.

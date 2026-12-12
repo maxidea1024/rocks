@@ -72,7 +72,8 @@ struct BytecodeRef {
     uint32 arguments = NoBytecodeIndex;
     // 엔진 선언 참조(NativeFunction·Field·StructField·Type·Event가 엔진 schema를 가리킬 때)의 선언
     // ID(FunctionId·FieldId·TypeId)와 주인 TypeId(타입 참조는 0)다 — host가 ID로 묶는다(형식 8 —
-    // ScriptRuntime SR-D3·SR-D4). Sparks 선언 참조는 0이다.
+    // ScriptRuntime SR-D3·SR-D4). Sparks 선언 참조는 0이다. `Asset(...)` 리터럴 참조의 id는 대상
+    // 에셋 타입 TypeId다(owner 0 — ScriptRuntime 25장 29.16절 a3c2-D1).
     BytecodeStableId id{};
     BytecodeStableId owner{};
     // 계산 속성 Field 참조의 getter·setter FunctionId다(형식 10 — ScriptRuntime 12절 EI2f7). 계산

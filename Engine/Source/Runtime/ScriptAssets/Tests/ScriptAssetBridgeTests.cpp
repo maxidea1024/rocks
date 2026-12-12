@@ -416,6 +416,60 @@ constexpr StringView FindManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Finder.Loaded", "id": "00000000000000000000000000000d93", "aliases": [], "retired": false }
 ] })json";
 
+// Pointer는 필드 기본값과 지역의 `Asset(...)` Soft 리터럴을 로드해 Loaded에 센다(25장 29.16절
+// a3c2).
+constexpr StringView LiteralProgram = R"(class Pointer : ScriptableComponent {
+    var Fixed: Soft<ScriptPack>? = Asset("/Game/P1");
+    var Loaded: int = 0;
+
+    on Start() {
+        let spare: Soft<ScriptPack> = Asset("/game/p3");
+        if (let target = Fixed) {
+            let first = await target.Load();
+            if (first.Value != null) {
+                Loaded = Loaded + 1;
+            }
+        }
+
+        let second = await spare.Load();
+        if (second.Value != null) {
+            Loaded = Loaded + 1;
+        }
+    }
+}
+)";
+
+// 링크가 거부하는 리터럴이다(같은 Pointer 선언 — 경로·자리만 다르다).
+constexpr StringView MissingLiteralProgram = R"(class Pointer : ScriptableComponent {
+    var Fixed: Soft<ScriptPack>? = Asset("/Game/Nowhere");
+    var Loaded: int = 0;
+}
+)";
+
+constexpr StringView MismatchedLiteralProgram = R"(class Pointer : ScriptableComponent {
+    var Fixed: Soft<ScriptPack>? = Asset("/Game/P2");
+    var Loaded: int = 0;
+}
+)";
+
+constexpr StringView BadPathLiteralProgram = R"(class Pointer : ScriptableComponent {
+    var Fixed: Soft<ScriptPack>? = Asset("Game/P1");
+    var Loaded: int = 0;
+}
+)";
+
+constexpr StringView HardLiteralProgram = R"(class Pointer : ScriptableComponent {
+    var Fixed: ScriptPack? = Asset("/Game/P1");
+    var Loaded: int = 0;
+}
+)";
+
+constexpr StringView LiteralManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Pointer", "id": "00000000000000000000000000000d0a", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pointer.Fixed", "id": "00000000000000000000000000000da1", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pointer.Loaded", "id": "00000000000000000000000000000da2", "aliases": [], "retired": false }
+] })json";
+
 constexpr StringView PlainPackage = R"({ name: "Game", sparks: 1, profile: "full" })";
 
 constexpr TypeId LoaderType{0, 0xd01};
@@ -458,6 +512,9 @@ constexpr TypeId FinderType{0, 0xd09};
 constexpr Guid FindPathId{0, 0xd91};
 constexpr Guid FoundId{0, 0xd92};
 constexpr Guid FindLoadedId{0, 0xd93};
+constexpr TypeId PointerType{0, 0xd0a};
+constexpr Guid FixedId{0, 0xda1};
+constexpr Guid PointerLoadedId{0, 0xda2};
 // Flooder Mode 값이다(FloodProgram 주석).
 constexpr int64 FloodAll = 0;
 constexpr int64 FloodSingle = 1;
@@ -1795,6 +1852,58 @@ TEST(ScriptAssets_FindWarnsOnBadPaths) {
 TEST(ScriptAssets_FindNeedsAssetManager) {
     Logs logs;
     Fixture fixture(FindProgram, FindManifest, false);
+    REQUIRE(fixture.prepared);
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    CHECK(!fixture.world->Initialize());
+    CHECK(LogHas(logs, "no asset manager is given to the script asset bridge"));
+}
+
+// EI4a3c2 Soft 리터럴: 필드 기본값과 지역의 `Asset(...)`은 링크 때 경로로 묶은 Soft 값이다(엔진
+// 읽기는 그 에셋 id, caseless 경로). 두 값 모두 로드된다.
+TEST(ScriptAssets_SoftLiteralBindsCookedPaths) {
+    Logs logs;
+    Fixture fixture(LiteralProgram, LiteralManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    auto actor = fixture.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto pointer = fixture.world->AddComponent(actor.Value(), PointerType);
+    REQUIRE(pointer);
+
+    const PathStep fixed[] = {PathStep{FixedId}};
+    CHECK(fixture.StepsHold(pointer.Value(), fixed, PackPackage));
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(pointer.Value(), PointerLoadedId, 2));
+    CHECK(fixture.bridge->AssetCount() == 2);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 링크가 거부하는 Soft 리터럴과 사유: 없는 경로, 타입이 다른 에셋, 경로 규칙 위반, 하드 자리(EI4c).
+// AssetManager가 없으면 Soft 리터럴도 거부한다.
+TEST(ScriptAssets_AssetLiteralRefusals) {
+    struct Case {
+        StringView program;
+        StringView reason;
+    };
+    const Case cases[] = {
+        {MissingLiteralProgram, "no cooked asset has the path '/Game/Nowhere'"},
+        {MismatchedLiteralProgram, "the asset at path '/Game/P2' is not of the literal's type"},
+        {BadPathLiteralProgram, "the path 'Game/P1' breaks the cooked path rules"},
+        {HardLiteralProgram, "hard asset references come with EI4c"},
+    };
+    for (const Case& refused : cases) {
+        Logs logs;
+        Fixture fixture(refused.program, LiteralManifest);
+        REQUIRE(fixture.prepared);
+        fixture.world = fixture.Make(1);
+        REQUIRE(fixture.world);
+        CHECK(!fixture.world->Initialize());
+        CHECK(LogHas(logs, refused.reason));
+    }
+
+    Logs logs;
+    Fixture fixture(LiteralProgram, LiteralManifest, false);
     REQUIRE(fixture.prepared);
     fixture.world = fixture.Make(1);
     REQUIRE(fixture.world);
