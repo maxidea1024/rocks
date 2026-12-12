@@ -1,4 +1,5 @@
 #include "AssetBrowserActions.h"
+#include "AssetBrowserImportProgress.h"
 
 #include "../AssetBrowserLog.h"
 
@@ -215,15 +216,38 @@ Result<void> AssetBrowserActions::PlanImport(StringView file, StringView folder)
 }
 
 void AssetBrowserActions::RunImports() noexcept {
-    while (next_ < imports_.Size()) {
-        const ImportStep step = StartImport();
-        if (step == ImportStep::Wait) {
-            return;
-        }
+    {
+        // 기다림 없이 도는 이 바퀴의 진행 창이다(23.9절 1 — 물음 대화상자와 겹치지 않게 바퀴마다).
+        // 물음 직전에 취소됐으면 남은 파일을 건너뛰므로 작업을 열지 않는다.
+        const usize count = imports_.Size();
+        AssetBrowserImportProgress progress(AssetBrowserActionKind::Import, count,
+                                            importCancelRequested_ ? count : next_);
+        while (next_ < count) {
+            if (importCancelRequested_ || progress.IsCancellationRequested()) {
+                importCancelRequested_ = false;
+                progress.MarkCancelled();
+                AdvanceImports(ImportStep::Cancel);
+                break;
+            }
 
-        AdvanceImports(step);
+            progress.EnterItem(StemOf(FileNameOf(imports_[next_].source.View())));
+            const ImportStep step = StartImport();
+            if (step == ImportStep::Wait) {
+                // 물음이 열리기 직전 Cancel은 답한 파일 뒤에 건너뛴다(23.9절 3).
+                if (progress.IsCancellationRequested()) {
+                    importCancelRequested_ = true;
+                    progress.MarkCancelled();
+                }
+
+                return;
+            }
+
+            progress.FinishItem();
+            AdvanceImports(step);
+        }
     }
 
+    // 결과 대화상자는 진행 작업을 끝낸 뒤 연다(23.9절 1).
     FinishImports();
 }
 
@@ -595,8 +619,44 @@ Result<void> AssetBrowserActions::ReimportWithFile(StringView path, StringView f
 }
 
 void AssetBrowserActions::RunReimports() noexcept {
-    // 재임포트는 기록하지 않으므로 묶음을 열지 않는다(23.4절 세부 7).
-    while (next_ < paths_.Size()) {
+    // 재임포트는 기록하지 않으므로 묶음을 열지 않는다(23.4절 세부 7). 진행 창은 임포트와 같다
+    // (23.9절 — 바퀴마다, 파일 사이 취소).
+    {
+        const usize count = paths_.Size();
+        AssetBrowserImportProgress progress(AssetBrowserActionKind::Reimport, count,
+                                            importCancelRequested_ ? count : next_);
+        while (next_ < count) {
+            if (importCancelRequested_ || progress.IsCancellationRequested()) {
+                importCancelRequested_ = false;
+                progress.MarkCancelled();
+                Log::Info(LogAssetBrowser,
+                          "The reimport was canceled; {Count} remaining asset(s) were skipped",
+                          count - next_);
+                next_ = count;
+                break;
+            }
+
+            progress.EnterItem(FileNameOf(paths_[next_].View()));
+            const bool waiting = !ReimportCurrent();
+            if (waiting) {
+                if (progress.IsCancellationRequested()) {
+                    importCancelRequested_ = true;
+                    progress.MarkCancelled();
+                }
+
+                return;
+            }
+
+            progress.FinishItem();
+            ++next_;
+        }
+    }
+
+    FinishImports();
+}
+
+bool AssetBrowserActions::ReimportCurrent() noexcept {
+    {
         const StringView path = paths_[next_].View();
         auto reimported =
             session_.Reimport(path, reimportFile_.View(), DiscardsChanges(mode_), report_);
@@ -615,19 +675,12 @@ void AssetBrowserActions::RunReimports() noexcept {
                              report_.path.View());
             }
 
-            ++next_;
-            continue;
+            return true;
         }
 
-        if (HandleImportRefusal(reimported.Error(), path, AssetBrowserImportChoice::Overwrite) ==
-            ImportStep::Wait) {
-            return;
-        }
-
-        ++next_;
+        return HandleImportRefusal(reimported.Error(), path, AssetBrowserImportChoice::Overwrite) !=
+               ImportStep::Wait;
     }
-
-    FinishImports();
 }
 
 } // namespace rocks::editor
