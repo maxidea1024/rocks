@@ -1,23 +1,33 @@
 #pragma once
 
+#include <Ai/BehaviorTree/BehaviorTree.h>
 #include <Ai/BehaviorTree/BehaviorTreeTemplateSet.h>
 #include <Ai/BehaviorTree/BehaviorTreeTypes.h>
 #include <Ai/BehaviorTree/Runtime/BtInstance.h>
 #include <Ai/BehaviorTree/Runtime/BtInstanceId.h>
 #include <Ai/BehaviorTree/Runtime/BtNodeIndex.h>
 #include <Ai/BehaviorTree/Runtime/BtSearchData.h>
+#include <Base/TypeTraits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Gameplay/Ai/BrainComponent.h>
+#include <Tags/TagId.h>
 #include <Meta/Annotations.h>
+#include <Object/SoftObjectRef.h>
+#include <World/World.h>
 
 namespace rocks {
 
+struct AssetId;
+struct ComponentAssetReady;
+class BlackboardComponent;
 class BtRuntimeAuxiliary;
 class BtRuntimeComposite;
 class BtRuntimeDecorator;
+class BtRuntimeRunBehaviorDynamic;
 class BtRuntimeNode;
 class BtRuntimeTask;
 
@@ -61,6 +71,74 @@ public:
     // 다시 시작한다(UE RestartTree).
     void RestartTree(BtRestartMode mode = BtRestartMode::ForceReevaluateRootNode) noexcept;
 
+    // 멈춘다·다시 잇는다(UE PauseLogic·ResumeLogic — 6.4절). 멈춘 동안 실행 요청·Tick이 쉬고
+    // blackboard 관찰자 통지가 쌓인다. ResumeLogic은 기반 결과(다시 시작했으면 RestartedInstead)를
+    // 돌려준다.
+    void PauseLogic(StringView reason) noexcept override;
+    AiLogicResuming ResumeLogic(StringView reason) noexcept override;
+
+    // --- 하위 트리(6.2절·6.3절) ---
+
+    // instance stack 상한과 instance 기록 상한이다(AID30 — 넘으면 push가 Error 뒤 실패한다).
+    static constexpr usize MaxInstanceStackSize = 64;
+    static constexpr usize MaxKnownInstances = 1024;
+
+    // templates의 index번 트리를 새 instance로 올리고 그 뿌리부터 실행을 요청한다(UE
+    // PushInstance). deactivationNotify는 이 instance가 끝날 때 OnTaskFinished hook을 받을 task다
+    // (하위 트리 task가 자신을 넘긴다). 실패(원인 로그 뒤 false): null 묶음·범위 밖 번호, 맞지 않는
+    // blackboard, 실행할 수 없는 template, 부모 composite 거절(CanPushSubtree), 상한, 할당 실패.
+    //   if (!owner.PushInstance(owner.InstanceTemplates(instance), subtree, this)) { return Failed;
+    //   }
+    bool PushInstance(SharedPtr<const BehaviorTreeTemplateSet> templates, BtTemplateIndex index,
+                      const BtRuntimeTask* deactivationNotify = nullptr) noexcept;
+
+    // instance가 쓰는 template 묶음이다(범위 밖이면 null 묶음). 하위 트리 task가 자기 묶음 안
+    // 번호를 찾을 때 쓴다.
+    const SharedPtr<const BehaviorTreeTemplateSet>&
+    InstanceTemplates(int32 instanceIndex) const noexcept;
+
+    // injectTag와 맞는(노드 태그가 그것이거나 하위) 동적 하위 트리 task의 트리를 subtree 묶음의
+    // 0번으로 바꾼다(UE SetDynamicSubtree — 6.3절). startingNode가 있으면 그 composite 아래만,
+    // 없으면 stack의 모든 instance를 본다. 바뀐 task가 실행 중이면 다시 실행한다. null subtree는
+    // "트리 없음"이다. 바꾼 것이 있으면 true, 없으면 Info 로그 뒤 false다. 오류: World 태그 사전
+    // 없음 NotReady(Error 로그), 할당 실패.
+    //   auto changed = bt.SetDynamicSubtree(dictionary.Find("Combat.Melee"), meleeTemplates);
+    Result<bool> SetDynamicSubtree(tags::TagId injectTag,
+                                   SharedPtr<const BehaviorTreeTemplateSet> subtree,
+                                   const BtRuntimeComposite* startingNode = nullptr) noexcept;
+
+    // instance의 동적 하위 트리 task가 지금 쓸 트리다: 할당이 있으면 그 묶음 0번(null 묶음은 없음),
+    // 없으면 자기 묶음의 기본 번호다. 쓸 트리가 없으면 templates가 null이거나 index가 범위 밖이다.
+    void DynamicSubtree(const BtRuntimeRunBehaviorDynamic& node, int32 instanceIndex,
+                        SharedPtr<const BehaviorTreeTemplateSet>& templates,
+                        BtTemplateIndex& index) const noexcept;
+
+    // --- 기본 트리 에셋(UE DefaultBehaviorTreeAsset — 6.6절) ---
+
+    // 등록 때 로드해 두고 StartLogic이 시작 정보가 없을 때 돌릴 트리 에셋이다(soft 참조 — null이면
+    // 없음). 같은 에셋 객체를 쓰는 component는 template 묶음 하나를 나눈다.
+    const SoftObjectRef<BehaviorTree>& DefaultBehaviorTreeAsset() const noexcept {
+        return defaultBehaviorTreeAsset_;
+    }
+
+    // 기본 에셋을 바꾼다. 다음 등록에서 쓴다(UE도 등록 전 설정이다). 오류: 할당 실패(그대로).
+    //
+    // 사용 예:
+    //   SoftObjectRef<BehaviorTree> asset(allocator);
+    //   (void)asset.TryAssign(guardTreeId, {});
+    //   (void)bt.SetDefaultBehaviorTreeAsset(asset);
+    Result<void> SetDefaultBehaviorTreeAsset(const SoftObjectRef<BehaviorTree>& asset) noexcept;
+
+    // 기본 에셋 로드를 기다리는지다(그동안 IsReadyToStart가 거짓).
+    bool IsDefaultTreeLoadPending() const noexcept;
+
+    // 로드한 기본 트리 묶음이다(없으면 null).
+    const SharedPtr<const BehaviorTreeTemplateSet>& DefaultTemplates() const noexcept {
+        return defaultTemplates_;
+    }
+
+    // 시작했으면 Info 뒤 끝이다(UE StartLogic). 시작 정보가 없으면 기본 트리 묶음을 쓴다. 기본 트리
+    // 로드가 대기 중이면 끝난 뒤 시작한다(Info). 돌릴 트리가 없으면 Info 뒤 끝이다.
     void StartLogic() noexcept override;
     void RestartLogic() noexcept override;
     void StopLogic(StringView reason) noexcept override;
@@ -184,6 +262,10 @@ public:
     // node가 든 instance 번호다(없으면 -1 — UE FindInstanceContainingNode).
     int32 FindInstanceContainingNode(const BtRuntimeNode& node) const noexcept;
 
+    // node memory 포인터가 든 instance 번호다(없으면 -1). 같은 트리가 stack에 여러 번 있을 때
+    // 실행 노드 콜백이 자기 instance를 찾는다.
+    int32 FindInstanceOwningMemory(const uint8* memory) const noexcept;
+
     // instance의 node instance memory다(없으면 null — UE GetNodeMemory).
     uint8* NodeMemory(const BtRuntimeNode& node, int32 instanceIndex) const noexcept;
 
@@ -231,6 +313,27 @@ public:
         return blackboard_;
     }
 
+    // 쓰는 blackboard를 빌려 function(BlackboardComponent&)을 부른다(Docs/Design/AiRuntime
+    // 8.3절 — 노드가 key를 읽고 쓴다). 반환은 World::With와 같다. blackboard가 없거나 World 밖이면
+    // 부르지 않고 NotFound다. 부르는 쪽은 BlackboardComponent.h를 포함한다.
+    //
+    // 사용 예:
+    //   float seconds = 0.0f;
+    //   (void)owner.WithBlackboard([&](BlackboardComponent& blackboard) noexcept {
+    //       seconds = blackboard.GetValueAsFloat(key);
+    //   });
+    template <class Function>
+    auto WithBlackboard(Function&& function) const noexcept {
+        using Returned = decltype(function(DeclVal<BlackboardComponent&>()));
+        using Output = typename detail::WithResult<Returned>::Type;
+        if (blackboard_.IsNull() || !HasWorld()) {
+            return Output::Failure(ErrorCode::NotFound);
+        }
+
+        return GetWorld().template With<BlackboardComponent>(blackboard_,
+                                                             Forward<Function>(function));
+    }
+
     void CacheBlackboardComponent(ObjectHandle blackboard) noexcept {
         if (!blackboard.IsNull()) {
             blackboard_ = blackboard;
@@ -248,11 +351,22 @@ public:
     void CopyInstanceMemoryFromPersistent() noexcept;
 
 protected:
+    // 주인 Actor의 blackboard를 찾아 두고, 기본 트리 에셋 로드를 요청한다(6.6절).
     Result<void> OnRegister() noexcept override;
+    // 기본 트리 로드를 놓고 instance를 지운다.
     void OnUnregister() noexcept override;
     void OnTick(const TickContext& context) noexcept override;
+    // 기본 트리 로드를 기다리는 동안 거짓이다(EngineRuntime 33.4절).
+    bool IsReadyToStart() const noexcept override;
 
 private:
+    // 기본 트리 로드(6.6절).
+    static void OnDefaultTreeReady(const ComponentAssetReady& ready) noexcept;
+    void RequestDefaultTree() noexcept;
+    void ReleaseDefaultTree() noexcept;
+    void ApplyLoadedDefaultTree(const AssetId& requested,
+                                SharedPtr<const BehaviorTreeTemplateSet> templates) noexcept;
+
     // 실행 요청이다(UE FBTNodeExecutionInfo).
     struct ExecutionRequest {
         BtNodeIndex searchStart;
@@ -318,8 +432,18 @@ private:
     // UE 같은 이름 함수들(Private/BehaviorTree/BehaviorTreeComponent*.cpp).
     Result<void> ProcessPendingInitialize() noexcept;
     void ClearTaskMessageObservers() noexcept;
-    Result<void> PushRootInstance(const BehaviorTreeTemplate& tree) noexcept;
-    Result<uint16> UpdateInstanceId(const BehaviorTreeTemplate& tree,
+    // 동적 하위 트리 할당 한 칸이다(6.3절 — UE 노드 instance의 BehaviorAsset).
+    struct DynamicSubtreeEntry {
+        SharedPtr<const BehaviorTreeTemplateSet> templates;
+        uint16 instanceIdIndex = 0;
+        BtExecutionIndex node = InvalidBtExecutionIndex;
+    };
+
+    Result<void> TryPushInstance(const SharedPtr<const BehaviorTreeTemplateSet>& templates,
+                                 BtTemplateIndex index,
+                                 const BtRuntimeTask* deactivationNotify) noexcept;
+    Result<uint16> UpdateInstanceId(const SharedPtr<const BehaviorTreeTemplateSet>& templates,
+                                    const BehaviorTreeTemplate& tree,
                                     const BtRuntimeNode* originNode, int32 originInstance) noexcept;
     Result<void> ReserveInstanceCapacity(const BehaviorTreeTemplate& tree) noexcept;
     bool IsBlackboardCompatible(const BehaviorTreeTemplate& tree) noexcept;
@@ -389,7 +513,12 @@ private:
     friend struct BtSearchData;
     friend class BtRuntimeComposite;
 
+    // 등록 때 로드할 기본 트리다(UE DefaultBehaviorTreeAsset — 6.6절).
+    ROCKS_PROPERTY(Name = "defaultBehaviorTreeAsset", Edit, Category = "AI")
+    SoftObjectRef<BehaviorTree> defaultBehaviorTreeAsset_;
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
+    // 로드한 기본 트리 묶음이다(공유 값 — 6.6절).
+    ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> defaultTemplates_;
     ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> templates_;
     ROCKS_NATIVE() Array<BtInstance> instanceStack_;
     ROCKS_NATIVE() Array<BtInstanceId> knownInstances_;
@@ -403,6 +532,9 @@ private:
     ROCKS_NATIVE() TreeStartInfo treeStartInfo_;
     ROCKS_NATIVE() Array<BranchActionInfo> pendingBranchActions_;
     ROCKS_NATIVE() Array<TaskMessageObserver> taskMessageObservers_;
+    ROCKS_NATIVE() Array<DynamicSubtreeEntry> dynamicSubtrees_;
+    // InstanceTemplates의 범위 밖 결과다(빈 묶음 — 참조를 돌려주려고 둔다).
+    ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> noTemplates_;
     ROCKS_NATIVE() RandomStream random_;
     ROCKS_NATIVE() ObjectHandle blackboard_;
     ROCKS_NATIVE() BtBranchAction suspendedBranchActions_ = BtBranchAction::None;
@@ -417,6 +549,8 @@ private:
     ROCKS_NATIVE() bool waitingForLatentAborts_ = false;
     ROCKS_NATIVE() bool loopExecution_ = false;
     ROCKS_NATIVE() bool tickedOnce_ = false;
+    // 기본 트리 로드를 기다리는 동안 StartLogic이 왔다(로드가 끝나면 시작한다).
+    ROCKS_NATIVE() bool startWaitsForDefaultTree_ = false;
 };
 
 } // namespace rocks

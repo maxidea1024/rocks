@@ -125,10 +125,10 @@ struct TreeEnv {
         return interned ? interned.Value() : Name{};
     }
 
-    // id 패키지(에디터)와 그 대표 에셋 T를 만든다.
+    // id 패키지(packageKind — 기본 에디터)와 그 대표 에셋 T를 만든다.
     template <class T>
     ObjectHandle MakeAsset(uint64 id) noexcept {
-        auto made = NewPackage(registry, access, asset_test::FixedId(id), PackageKind::Editor);
+        auto made = NewPackage(registry, access, asset_test::FixedId(id), packageKind);
         if (!made) {
             return {};
         }
@@ -324,6 +324,8 @@ struct TreeEnv {
     // 시험 노드의 호출 기록·조종 값이다.
     ai_fixture::TestEventLog events;
     ai_fixture::TestControl control;
+    // 새 패키지 종류다(쿠킹 장면 시험은 Cooked).
+    PackageKind packageKind = PackageKind::Editor;
     bool registered = false;
 };
 

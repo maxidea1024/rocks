@@ -54,6 +54,10 @@ struct DeferredLightingInputs {
     GraphTexture skyLightCube;
     GraphTexture skyIrradiance;
     GraphTexture preintegratedGf;
+    // rect light LTC 표(32.14절 RS9e2b)다.
+    GraphTexture ltcTable;
+    // rect light source texture atlas(32.14.5절 RS9e2c)다.
+    GraphTexture rectLightAtlas;
     // 반사 capture cube array(30.3절 RS7b3)다.
     GraphTexture reflectionCubeArray;
     // subsurface profile atlas(32.6.13절 RS9b2a — profile BxDF가 Load로 읽는다)다.

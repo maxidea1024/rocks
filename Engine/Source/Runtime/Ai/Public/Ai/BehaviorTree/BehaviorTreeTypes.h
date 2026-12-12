@@ -54,12 +54,31 @@ enum class BtNodeRelativePriority : uint8 {
     Higher
 };
 
-// 노드 실행 결과다(UE EBTNodeResult — 쓰는 곳은 AI2b 실행기).
+// 노드 실행 결과다(UE EBTNodeResult — 쓰는 곳은 AI2b 실행기). 표준 노드 속성(LoopUntil·
+// FinishWithResult — 8장)이 값 또는 key로 받는다.
+ROCKS_ENUM()
 enum class BtNodeResult : uint8 {
     Succeeded,
     Failed,
     Aborted,
     InProgress
+};
+
+// blackboard decorator가 key가 바뀔 때 중단을 요청하는 방식이다(UE EBTBlackboardRestart —
+// Docs/Design/AiRuntime 8.4절).
+ROCKS_ENUM()
+enum class BtBlackboardRestart : uint8 {
+    // 값이 바뀌면 조건이 통과할 때 가지를 다시 시작한다.
+    ValueChange,
+    // 조건 결과가 바뀔 때만 요청한다.
+    ResultChange
+};
+
+// 두 blackboard key 값 비교 시험이다(UE EBlackBoardEntryComparison — 8.4절).
+ROCKS_ENUM()
+enum class BtBlackboardEntryComparison : uint8 {
+    Equal,
+    NotEqual
 };
 
 // node memory를 만드는 까닭이다(UE EBTMemoryInit).

@@ -241,7 +241,34 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     ThinTranslucent = 5,
     // 장면 M(WaterCube* — 32.13절 RS9d3a).
     Water = 6,
+    // 장면 N(장면 G 큐브, point 광원이 캡슐 — 32.14절 RS9e1).
+    Capsule = 7,
+    // 장면 O(장면 G 큐브, point 자리에 rect light — 32.14절 RS9e2b)와 그 barn door 판이다.
+    Rect = 8,
+    RectBarnDoor = 9,
+    // 장면 O 텍스처 판(rect source texture 체커 — 32.14.5절 RS9e2c)과 그 배율·offset 판이다.
+    RectTexture = 10,
+    RectTextureScaled = 11,
 };
+
+// 장면 O rect light다: 장면 G point 자리(카메라 쪽 위)에서 큐브 중심(400, 0, 0)을 비추는 120 × 80
+// cm 면, 색은 point 세기 ÷ (0.5 × 면적)(UE rect 단위 변환과 같은 꼴), barn door 판은 각 10°·길이 60
+// cm다(큐브가 면 축에서 15–30° 벗어나 있어 문이 면의 일부를 가린다 — 25°는 큐브 각보다 커 가림이
+// 없다).
+inline constexpr double RectSceneTarget[3] = {400.0, 0.0, 0.0};
+inline constexpr float RectSceneHalfWidth = 60.0f;
+inline constexpr float RectSceneHalfHeight = 40.0f;
+inline constexpr double RectSceneBarnDoorDegrees = 10.0;
+inline constexpr float RectSceneBarnDoorLength = 60.0f;
+// 장면 O 텍스처 판의 source texture 배율·offset(UV = 원 UV × 배율 + offset)이다: 배율 판은 체커의
+// 오른쪽 절반·세로 가운데(위 초록, 아래 흰색)를 써서 배율 없는 판(네 사분면)과 다르다.
+inline constexpr float RectSceneTextureScaleOffset[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+inline constexpr float RectSceneTextureScaledScaleOffset[4] = {0.5f, 0.5f, 0.5f, 0.25f};
+
+// 장면 N point 광원의 캡슐 길이(cm)와 축이다(장면 G point 광원 — 큐브까지 거리 260–320이라 선이
+// 큐브 두 열(y ±110)을 지나 이루는 각이 크다).
+inline constexpr float CapsuleSceneSourceLength = 400.0f;
+inline constexpr double CapsuleSceneTangent[3] = {0.0, 1.0, 0.0};
 
 // 큐브의 표면 값이다(원본 .rmaterial 상수 — 셰이더 ApplyShadingModelSurfaceRules 뒤와 같다).
 ReferenceSurface ShadingModelCubeSurface(rocks::uint32 cube) noexcept;
@@ -377,7 +404,7 @@ struct ShadingModelSceneReadback {
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
           subsurfaceTiles{SubsurfaceTileReadback(allocator), SubsurfaceTileReadback(allocator)},
-          subsurfaceBurley(allocator) {
+          subsurfaceBurley(allocator), rectAtlas(allocator) {
     }
 
     bool present = false;
@@ -470,6 +497,10 @@ struct ShadingModelSceneReadback {
     SubsurfaceTileReadback subsurfaceTiles[SubsurfaceTileFrameCount];
     // Burley 첫 프레임(32.9.5절 RS9b4b2)이다.
     SubsurfaceBurleyReadback subsurfaceBurley;
+    // 장면 O 텍스처 판의 CPU atlas(32.14.5절 RS9e2c — GLES 장치는 없음: 셰이더가 texture를 읽지
+    // 않는다)다.
+    bool rectAtlasPresent = false;
+    ReferenceRectAtlas rectAtlas;
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).
@@ -569,6 +600,14 @@ void CheckWaterGBuffer(const char* label, const ShadingModelSceneReadback& run,
 // 표 안 행은 설정 기본값, 표 밖 행은 0)와 bit다.
 void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadback& run,
                                  ShadingModelSceneCheck check) noexcept;
+
+// 면 광원 장면(32.14절 — N 캡슐 RS9e1, O rect·barn door RS9e2b: 장면 G 큐브에 point 자리만
+// 다르다)의 직접광 프레임 두 경로를 CPU 식과 대조하고, comparison(같은 큐브의 다른 광원 판 — 구
+// 광원 또는 barn door 없음)의 CPU 기대값과 대조 허용보다 다른 픽셀 하한(구현이 그 갈래를 쓰는가)을
+// 본다. 그림자 프레임이 있으면 두 경로가 같다.
+void CheckAreaLightScene(const char* label, const ShadingModelSceneReadback& comparison,
+                         const ShadingModelSceneReadback& run,
+                         ShadingModelSceneCheck check) noexcept;
 
 // 장면 G (f)를 대조한다.
 void CheckShadingModelOverlap(const char* label, const ShadingModelOverlapReadback& run,

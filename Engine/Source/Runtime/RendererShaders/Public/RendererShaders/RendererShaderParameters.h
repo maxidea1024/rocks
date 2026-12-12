@@ -180,6 +180,39 @@ struct alignas(16) ForwardLightResources {
     // subsurface profile atlas(Renderer 32.6.10절 배치 — Load, 32.6.13절 RS9b2a)다. 장면 atlas가
     // 아직 없으면 기본 profile 한 행 atlas다(범위 밖 Load를 막는다).
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
+    // rect light GGX LTC 표(Renderer 32.14절 RS9e2b — 64 × 128 RGBA16Float: 위 절반 역행렬(UE
+    // GGXLTCMat), 아래 절반 진폭(UE GGXLTCAmp), bilinear clamp — 한 장으로 합쳐 D3D11 텍스처 16개
+    // 한도 안이다)이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> ltcTable;
+    // rect light source texture atlas(Renderer 32.14.5절 RS9e2c — RG11B10Ufloat, mip 있음,
+    // trilinear clamp, UE View.RectLightAtlasTexture)다. texture 있는 rect가 없으면 1×1 검은
+    // 텍스처다. GLES 형식은 읽지 않는다(UE 모바일 USE_SOURCE_TEXTURE 0).
+    GraphTextureParameter<shader::ShaderTexture2D<>> rectLightAtlas;
+};
+
+// rect light atlas 채우기·필터 PS의 draw 상수다(64 byte, Renderer 32.14.5절 RS9e2c — 셰이더는
+// RectLightAtlas.<멤버>). Renderer RendererRectLightAtlas가 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "RectLightAtlas", RootConstants)
+struct alignas(16) RectLightAtlasConstants {
+    // 쓰는 mip의 슬롯 사각형(원점 x·y, 크기 x·y — px)이다.
+    shader::ShaderFloat4 targetRect;
+    // 채우기: 원 UV 배율 xy·offset zw(UE SourceTextureScale·Offset)다. 필터: 읽는 mip의 슬롯 사각형
+    // (원점 x·y, 크기 x·y — px)이다.
+    shader::ShaderFloat4 sourceRect;
+    // 채우기: 쿠킹 swizzle 출처 번호 넷(GraphicsTypes SwizzleSource)이다.
+    shader::ShaderFloat4 swizzle;
+    // x = 원 텍스처 mip bias(채우기 — UE InTextureMIPBias), y = 읽기 view 기준 mip(필터 —
+    // GraphPassContext::ViewBaseMip), zw = 0이다.
+    shader::ShaderFloat4 controls;
+};
+
+// rect light atlas 채우기·필터 PS의 자원이다(Renderer 32.14.5절 RS9e2c — 엔진 타입
+// RectLightAtlasFillPixel·RectLightAtlasFilterPixel). 채우기는 원 texture(bilinear clamp — UE 원천
+// sampler)를, 필터는 앞 mip 읽기 view(정수 Load)를 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "RectLightAtlasResources")
+struct alignas(16) RectLightAtlasParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> sourceTexture;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<>> sourceAtlas;
 };
 
 // sky light 셰이딩 상수 slot `SkyLight`다(Renderer 30.2절 RS7a2 — 장면마다 블록 하나, HLSL 이름은

@@ -26,8 +26,14 @@ struct ViewLights;
 
 // GPU 광원 데이터의 광원당 float4 수다(24.4절 표, 26.7절 — 6: 그림자 칸 (첫 그림자 view 데이터의
 // float4 위치 — 광원들 뒤에 붙는다, 그림자 view 수(0이면 그림자 없음), 해상도 fade alpha, sharpen
-// 배율)).
-inline constexpr uint32 ForwardLightFloat4Count = 7;
+// 배율), 32.14절 RS9e — 7: (rect barn door cos, 길이, IES slice(없으면 −1), 광원 함수 번호(없으면
+// 0)), 8: rect source texture atlas (UV offset, UV scale)).
+inline constexpr uint32 ForwardLightFloat4Count = 9;
+// 광원 데이터 칸 7의 IES slice 없음 표지(UE IESAtlasIndex INDEX_NONE)다.
+inline constexpr float ForwardLightNoIesSlice = -1.0f;
+// 판정 데이터 칸 1의 w가 이 값이면 rect light다(32.14절 RS9e2b — 축은 비추는 방향, 셀이 광원 면
+// 뒤 반공간이면 뺀다 — UE LightGridInjection REFINE_RECTLIGHT_BOUNDS).
+inline constexpr double LightGridRectLightMarker = -1.0;
 // grid 버퍼(R32Uint)의 셀 머리 uint 수(시작, 개수 | 넘침 bit)와 넘침 bit다(24.4절 RS1c2 — 머리
 // 2·셀 수 뒤에 index 목록).
 inline constexpr uint32 LightGridHeaderUints = 2;
@@ -146,7 +152,8 @@ ROCKS_RENDERER_API LightGridCellBounds ComputeLightGridCellBounds(const RenderVi
 struct LightGridLight {
     Vec3d viewPosition;
     double radius = 0.0;
-    // spot이 비추는 방향(view 공간 단위)과 tan(outer) — 0이면 원뿔 판정 없음(point·둔각)이다.
+    // spot·rect가 비추는 방향(view 공간 단위)과 tan(outer) — 0이면 원뿔 판정 없음(point·둔각),
+    // LightGridRectLightMarker면 rect 면 뒤 반공간 판정이다.
     Vec3d viewAxis{0.0, 0.0, 1.0};
     double tanConeAngle = 0.0;
 };

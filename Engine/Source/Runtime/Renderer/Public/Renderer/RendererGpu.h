@@ -20,6 +20,7 @@
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
+#include <Renderer/RectLightAtlasGpu.h>
 #include <Renderer/SingleLayerWaterGpu.h>
 #include <Renderer/SubsurfaceRecombineGpu.h>
 #include <Renderer/SubsurfaceBurleyGpu.h>
@@ -558,7 +559,7 @@ private:
               latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
               latestTemporal(allocator), previousTemporal(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSubsurfaceHistory(allocator),
-              previousSubsurfaceHistory(allocator) {
+              previousSubsurfaceHistory(allocator), rectLightAtlasLayout(allocator) {
         }
 
         RenderSceneId scene;
@@ -614,6 +615,10 @@ private:
         RenderHandle subsurfaceAtlas;
         uint32 subsurfaceAtlasHeight = 0;
         uint64 subsurfaceAtlasRevision = 0;
+        // rect light source texture atlas(32.14.5절 RS9e2c — export handle과 그 배치)다. 배치가
+        // 같으면 import하고, 바뀌면 새로 그려 export한다(옛 handle은 retired).
+        RenderHandle rectLightAtlas;
+        RectLightAtlasLayout rectLightAtlasLayout;
     };
 
     // 한 장면 프레임의 sky light 셰이딩 자원이다(30.2절 RS7a2 — 그래프 자원).
@@ -621,6 +626,8 @@ private:
         GraphTexture cube;
         GraphTexture irradiance;
         GraphTexture preintegratedGf;
+        // rect light LTC 표(32.14절 RS9e2b — 프레임마다 올리는 그래프 텍스처)다.
+        GraphTexture ltcTable;
         ConstantBlock* constants = nullptr;
         // 이번 프레임에 sky face view가 채우는 장면 capture cube다(30.3절 RS7b5c2 — 그동안 cube·
         // irradiance는 검은 자원이고, 마지막 face가 필터 결과로 바꾼 뒤 null로 둔다).
@@ -672,6 +679,13 @@ private:
     // 32.6.10절 RS9b1b2b. 값 반영 실패는 Error 로그 뒤 옛 값을 쓴다(장면은 계속 그린다). out은
     // 이번 프레임 셰이딩이 읽는 atlas다(32.6.13절 RS9b2a — 한 번도 만들지 못했으면 기본 profile 한
     // 행 atlas).
+    // 장면의 rect light source texture atlas를 이번 프레임 셰이딩 자원으로 둔다(32.14.5절 RS9e2c).
+    // texture 있는 rect가 없거나 OpenGL ES 장치면(UE 모바일 — 셰이더가 읽지 않는다) 1×1 검은
+    // 텍스처다. 채우기 셰이더가 없으면 Error 한 번 뒤 같은 검은 텍스처다.
+    Result<void> PrepareRectLightAtlas(graphics::Device& device, const RenderHandleTable& handles,
+                                       RenderGraph& graph, PipelineCache& cache,
+                                       SceneBuffers& buffers, Array<RenderHandle>& retired,
+                                       GraphTexture& out) noexcept;
     Result<void> PrepareSubsurfaceProfileAtlas(graphics::Device& device,
                                                const RenderHandleTable& handles, RenderGraph& graph,
                                                SceneBuffers& buffers, Array<RenderHandle>& retired,
@@ -962,6 +976,11 @@ private:
     // Deferred view를 만나면 Error 한 번이다.
     SingleLayerWaterCompositeShaders waterComposite_;
     bool waterCompositeOpen_ = false;
+    // rect light source texture atlas 채우기·필터(32.14.5절 RS9e2c)와 알림 표지다.
+    RectLightAtlasShaders rectAtlas_;
+    bool rectAtlasOpen_ = false;
+    bool rectAtlasMissingReported_ = false;
+    bool rectAtlasGlesReported_ = false;
     bool waterCompositeMissingReported_ = false;
     // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와
     // 재합성이 필요한 view에서 없음을 알렸는가(한 번)다.
@@ -1038,6 +1057,8 @@ private:
     RenderTextureRef captureCubemapRejected_;
     Array<uint8> preintegratedGf_;
     graphics::PixelFormat preintegratedGfFormat_ = graphics::PixelFormat::Unknown;
+    // rect light GGX LTC 표 텍셀(32.14절 RS9e2b — 반정밀 64 × 128, 처음 준비할 때 만든다)이다.
+    Array<uint8> ltcTable_;
     // subsurface profile atlas(32.6.10절 RS9b1b2b): 렌더러 전역 CPU 값, 텍스처 형식(처음 준비할 때
     // 장치 능력으로 고른다), 값 반영 실패를 알렸는가(성공하면 지운다)다.
     SubsurfaceProfileAtlasCache subsurfaceAtlas_;

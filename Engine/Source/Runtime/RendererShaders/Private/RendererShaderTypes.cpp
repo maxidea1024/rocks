@@ -23,6 +23,7 @@ constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
+constexpr char RectLightAtlasSource[] = "/Engine/Private/Lighting/RectLightAtlas.rsf";
 constexpr char SingleLayerWaterCompositeSource[] =
     "/Engine/Private/Deferred/SingleLayerWaterComposite.rsf";
 constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
@@ -396,6 +397,25 @@ constexpr shader::ShaderTypeDesc MakeSingleLayerWaterCompositePixel() noexcept {
 
 constexpr shader::ShaderTypeDesc SingleLayerWaterCompositePixelDesc =
     MakeSingleLayerWaterCompositePixel();
+
+// rect light atlas 채우기·필터 PS(32.14.5절 RS9e2c — 두 경로, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout RectLightAtlasLayouts[] = {
+    shader::ShaderParameterLayoutOf<RectLightAtlasConstants>(),
+    shader::ShaderParameterLayoutOf<RectLightAtlasParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeRectLightAtlasPixel(shader::ShaderTypeName name,
+                                                         const char* entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, RectLightAtlasSource, entry, shader::ShaderStagePixel,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = RectLightAtlasLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RectLightAtlasFillPixelDesc =
+    MakeRectLightAtlasPixel(RectLightAtlasFillPixelType, "RectLightAtlasFillPixel");
+constexpr shader::ShaderTypeDesc RectLightAtlasFilterPixelDesc =
+    MakeRectLightAtlasPixel(RectLightAtlasFilterPixelType, "RectLightAtlasFilterPixel");
 
 // SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b·32.8.5절 RS9b3c — 정점 입력 축·퍼뮤테이션 없음,
 // 모드는 draw 상수, 렌더 경로 Deferred일 때만).
@@ -953,6 +973,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
                                                    &SingleLayerWaterCompositePixelDesc,
+                                                   &RectLightAtlasFillPixelDesc,
+                                                   &RectLightAtlasFilterPixelDesc,
                                                    &SubsurfaceRecombinePixelDesc,
                                                    &SubsurfaceTileMarkComputeDesc,
                                                    &SubsurfaceTileListComputeDesc,

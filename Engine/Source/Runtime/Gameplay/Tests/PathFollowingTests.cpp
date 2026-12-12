@@ -729,6 +729,47 @@ TEST(PathFollowing_PauseAndResume) {
     CHECK(record.count == 1);
 }
 
+// AiRuntime 7.6절: 자원 잠금이 이동을 멈추고, 모두 풀거나 강제로 풀면 잇는다. 이미 잠겼으면 다시
+// 멈추지 않고, 한 우선순위만 풀면 그대로 멈춘다. 잠기지 않았을 때 강제 풀기는 아무것도 하지 않는다.
+TEST(PathFollowing_ResourceLock) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const Agent agent = SpawnAgent(world, Vec3d());
+    REQUIRE(!agent.pathFollowing.IsNull());
+    const Vec3d end(1000.0, 0.0, 0.0);
+    REQUIRE(Request(world, agent, AiMoveRequest::ToLocation(end),
+                    MakePath(fixture.allocator, {Vec3d(), end}))
+                .IsValid());
+    fixture.Frames(2);
+    CHECK(world.With<PathFollowingComponent>(
+        agent.pathFollowing, [](PathFollowingComponent& value) noexcept {
+            CHECK(!value.IsResourceLocked());
+            value.LockResource(AiRequestPriority::Logic);
+            CHECK(value.IsResourceLocked());
+            CHECK(value.Status() == PathFollowingStatus::Paused);
+            value.LockResource(AiRequestPriority::HardScript);
+            value.ClearResourceLock(AiRequestPriority::Logic);
+            CHECK(value.IsResourceLocked());
+            CHECK(value.Status() == PathFollowingStatus::Paused);
+            value.ClearResourceLock(AiRequestPriority::HardScript);
+            CHECK(!value.IsResourceLocked());
+            CHECK(value.Status() == PathFollowingStatus::Moving);
+
+            value.LockResource(AiRequestPriority::Logic);
+            CHECK(value.Status() == PathFollowingStatus::Paused);
+            value.ForceUnlockResource();
+            CHECK(!value.IsResourceLocked());
+            CHECK(value.Status() == PathFollowingStatus::Moving);
+            value.PauseMove();
+            value.ForceUnlockResource();
+            CHECK(value.Status() == PathFollowingStatus::Paused);
+            value.ResumeMove();
+        }));
+    fixture.Frames(2);
+    CHECK(StatusOf(world, agent) == PathFollowingStatus::Moving);
+}
+
 // 39.4절: 새 요청은 옛 요청을 Aborted·NewRequest로 끝내고 속도를 둔다. AbortMove는 id가 다르면
 // 무시하고, 맞으면 UserAbort 표지(코드 표지는 뺀다)로 끝내며 속도를 0으로 한다. 즉시 끝내기는 진행
 // 중 요청을 NewRequest로 끝낸 뒤 새 id로 끝낸다.

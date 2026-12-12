@@ -85,6 +85,16 @@ void BtRuntimeTask::SetNextTickTime(uint8* memory, float remainingTime) const no
     }
 }
 
+float BtRuntimeTask::NextTickRemainingTime(uint8* memory) const noexcept {
+    if (!tickIntervals_) {
+        return 0.0f;
+    }
+
+    const float remaining =
+        BtNodeMemory<BtTickIntervalMemory>::Get(SpecialMemoryFrom(memory)).nextTickRemainingTime;
+    return remaining > 0.0f ? remaining : 0.0f;
+}
+
 void BtRuntimeTask::OnMessage(BehaviorTreeComponent& owner, uint8* memory, Name message,
                               AiRequestId requestId, bool success) const noexcept {
     (void)memory;

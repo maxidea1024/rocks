@@ -68,6 +68,12 @@ public:
         return blackboard_;
     }
 
+    // 뿌리 노드의 decorator 수다(UE RootDecorators.Num() — 빈 참조 포함). 이 decorator는 이
+    // template 안에 없다: 정적 하위 트리는 부모 가지에 주입하고, 동적 하위 트리는 무시한다(6.3절).
+    uint32 RootDecoratorCount() const noexcept {
+        return rootDecoratorCount_;
+    }
+
     // 트리 에셋 handle이다(같은 트리 판정 — BlackboardLayout::Asset과 같은 뜻).
     ObjectHandle Asset() const noexcept {
         return asset_;
@@ -92,6 +98,7 @@ private:
     ObjectHandle asset_;
     String assetName_;
     uint32 memorySize_ = 0;
+    uint32 rootDecoratorCount_ = 0;
     usize memoryAlignment_ = 1;
 };
 

@@ -13,6 +13,7 @@
 namespace rocks {
 
 class BlackboardLayout;
+struct BlackboardKeySelector;
 struct ObjectAccessContext;
 class ObjectRegistry;
 class TypeRegistry;
@@ -76,6 +77,17 @@ public:
         return treeName_;
     }
 
+    // selector를 resolved에 복사하고 트리 blackboard로 푼다(UE InitializeFromAsset의
+    // ResolveSelectedKey — Docs/Design/AiRuntime 8.3절). 트리에 blackboard가 없으면 Warning 뒤
+    // 번호가 무효다. 오류: 할당 실패.
+    Result<void> ResolveKeySelector(const BlackboardKeySelector& selector,
+                                    BlackboardKeySelector& resolved) const noexcept;
+
+    // 지금 만드는 노드 이름이다(에셋 nodeName, 비면 클래스 이름 — 설정 오류 로그).
+    StringView NodeName() const noexcept {
+        return nodeName_;
+    }
+
 private:
     // template 만들기가 만든다(Private/BehaviorTree/BehaviorTreeTemplateBuild.cpp).
     friend class BehaviorTreeTemplateBuilder;
@@ -92,6 +104,7 @@ private:
     const Array<ObjectHandle>& trees_;
     const BlackboardLayout* blackboard_ = nullptr;
     StringView treeName_;
+    StringView nodeName_;
 };
 
 } // namespace rocks

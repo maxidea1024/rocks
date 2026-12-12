@@ -1,4 +1,5 @@
 #include <Renderer/LightGrid.h>
+#include <Renderer/RectLightAtlas.h>
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
@@ -136,6 +137,17 @@ bool LightGridOverlapsLight(const LightGridCellBounds& cell, const LightGridLigh
         return false;
     }
 
+    // rect(32.14절 RS9e2b — UE IsAabbInFrontOfPlane(D, extent, (Direction, 0))): 셀 전체가 광원 면
+    // 뒤(비추는 방향의 반대쪽)면 겹치지 않는다.
+    if (light.tanConeAngle == LightGridRectLightMarker) {
+        const Vec3d d = cell.center - light.viewPosition;
+        const double behind = -Dot(d, light.viewAxis);
+        const double extentRadius = cell.extent.x * math::Abs(light.viewAxis.x) +
+                                    cell.extent.y * math::Abs(light.viewAxis.y) +
+                                    cell.extent.z * math::Abs(light.viewAxis.z);
+        return !(behind > extentRadius - margin);
+    }
+
     if (!(light.tanConeAngle > 0.0)) {
         return true;
     }
@@ -203,10 +215,18 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
         }
     }
 
+    // w: rect source texture atlas 최대 mip(32.14.5절 RS9e2c — 기본은 무효 mip, 렌더러가 슬롯이
+    // 있는 rect만 고친다).
     out[5] = shader::ShaderFloat4{desc.specularScale, desc.diffuseScale, static_cast<float>(flags),
-                                  0.0f};
+                                  RectLightAtlasInvalidMip};
     // 6: 그림자(26.7절 — 렌더러가 그림자 프레임을 만든 뒤 채운다, 기본은 그림자 없음).
     out[6] = shader::ShaderFloat4{0.0f, 0.0f, 1.0f, 1.0f};
+    // 7: rect barn door(32.14절 RS9e2b — rect가 아니면 셰이더가 읽지 않는다), IES slice·광원 함수
+    // 번호(RS9e3·RS9e4 전에는 없음).
+    out[7] = shader::ShaderFloat4{desc.rectBarnCosAngle, desc.rectBarnLength,
+                                  ForwardLightNoIesSlice, 0.0f};
+    // 8: rect source texture atlas UV(RS9e2c 전에는 없음 — 0이면 texture 없음).
+    out[8] = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
 }
 
 void PackReflectionCaptureData(const RenderReflectionCaptureDesc& desc, uint32 slot,
@@ -312,7 +332,9 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
         // −ViewSpaceDirAndPreprocAngle.xyz)이다.
         light.viewAxis = view.translatedWorldToView.TransformVector(-desc.direction);
         light.tanConeAngle = 0.0;
-        if (desc.kind == RenderLightKind::Spot) {
+        if (desc.kind == RenderLightKind::Rect) {
+            light.tanConeAngle = LightGridRectLightMarker;
+        } else if (desc.kind == RenderLightKind::Spot) {
             const double outer =
                 math::Acos(math::Clamp(static_cast<double>(desc.cosOuterCone), -1.0, 1.0));
             if (outer < math::Pi<double> / LightGridAcuteConeLimitDivisor) {

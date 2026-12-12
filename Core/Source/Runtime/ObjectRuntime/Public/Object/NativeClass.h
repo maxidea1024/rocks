@@ -320,6 +320,10 @@ Result<TypeRegistrationToken> RegisterNativeClass(TypeRegistry& types,
         schema.subobjectRootField = reflected.subobjectRootField;
         schema.subobjectAttachField = reflected.subobjectAttachField;
         ops.subobjects = GeneratedType<Reflected>::Ops().subobjects;
+        // interface 구현 표도 그대로 싣는다(Docs/Design/InterfaceReflection.ko.md IR-D4 — 등록이
+        // base 표를 앞부분으로 요구한다. Object와 interface 하위 객체가 모두 리플렉션 조상 하위
+        // 객체 안이라 thisOffset이 같고, native 파생은 interface를 더하지 않는다).
+        schema.interfaces = reflected.interfaces;
         ops.completeFieldLayout = false;
         ops.ancestorFieldLayout = GeneratedType<Reflected>::Ops().completeFieldLayout;
         ops.parallelTraceSafe = false;

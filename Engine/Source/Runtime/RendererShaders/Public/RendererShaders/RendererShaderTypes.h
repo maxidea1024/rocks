@@ -41,6 +41,11 @@ ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
 // 물 반사 합성 PS(32.13절 RS9d3c, 원문 /Engine/Private/Deferred/SingleLayerWaterComposite.rsf —
 // Deferred 경로만, 파라미터 View·SingleLayerWaterComposite·SkyLight)다.
 ROCKS_SHADER_TYPE_NAME(SingleLayerWaterCompositePixelType, "SingleLayerWaterCompositePixel");
+// rect light source texture atlas 채우기·필터 PS(32.14.5절 RS9e2c, 원문
+// /Engine/Private/Lighting/RectLightAtlas.rsf — 두 경로, 파라미터 RectLightAtlas 상수·자원)다. VS는
+// 엔진 FullscreenTriangleVertex이고 viewport·scissor가 슬롯 사각형이다.
+ROCKS_SHADER_TYPE_NAME(RectLightAtlasFillPixelType, "RectLightAtlasFillPixel");
+ROCKS_SHADER_TYPE_NAME(RectLightAtlasFilterPixelType, "RectLightAtlasFilterPixel");
 // DeferredLightingPixel의 퍼뮤테이션 id 비트다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL — 32.4절 RS9a2,
 // IRIS_NORMAL — 32.10.4절 RS9b5b, 선언 순 혼합 기수): 0은 둘 다 끔, 비트를 OR한다.
 inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;

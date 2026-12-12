@@ -101,6 +101,61 @@ bool BrainComponent::ProcessMessages() noexcept {
     return true;
 }
 
+AiLogicResuming BrainComponent::ResumeLogic(StringView reason) noexcept {
+    Log::Info(LogGameplay, "Execution updates: RESUMED ({Reason})", reason);
+
+    // UE: 잠금 해제 때 다시 시작 요청이 있으면 이어 가지 않고 다시 시작한다.
+    if (restartLogicOnUnlock_) {
+        restartLogicOnUnlock_ = false;
+        RestartLogic();
+        return AiLogicResuming::RestartedInstead;
+    }
+
+    return AiLogicResuming::Continue;
+}
+
+void BrainComponent::LockResource(AiRequestPriority priority) noexcept {
+    const bool wasLocked = resourceLock_.IsLocked();
+    resourceLock_.SetLock(priority);
+    if (wasLocked) {
+        return;
+    }
+
+    String reason(*allocator_);
+    auto described = reason.TryAppend(StringView("Locking Resource with source "));
+    if (described) {
+        described = resourceLock_.DescribeLockPriorities(reason);
+    }
+
+    if (!described) {
+        Log::Error(LogGameplay, "Brain can't describe its resource lock: {Error}",
+                   ErrorCodeName(described.Error()));
+        PauseLogic(StringView("Locking Resource"));
+        return;
+    }
+
+    PauseLogic(reason.View());
+}
+
+void BrainComponent::ClearResourceLock(AiRequestPriority priority) noexcept {
+    resourceLock_.ClearLock(priority);
+    if (!resourceLock_.IsLocked()) {
+        (void)ResumeLogic(StringView("unlocked"));
+    }
+}
+
+void BrainComponent::ForceUnlockResource() noexcept {
+    resourceLock_.ForceClearAllLocks();
+    (void)ResumeLogic(StringView("unlocked: forced"));
+}
+
+void BrainComponent::RequestLogicRestartOnUnlock() noexcept {
+    if (resourceLock_.IsLocked()) {
+        Log::Info(LogGameplay, "Scheduling Logic Restart on next brain unlocking");
+        restartLogicOnUnlock_ = true;
+    }
+}
+
 void BrainComponent::SweepRemovedMessageObservers() noexcept {
     for (usize index = 0; index < messageObservers_.Size();) {
         if (messageObservers_[index]->removed) {

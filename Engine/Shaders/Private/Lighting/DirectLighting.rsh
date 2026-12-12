@@ -15,6 +15,10 @@
 //   #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 //   #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
 //   #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+//   #define DIRECT_LIGHTING_LTC_TABLE forwardLight_ltcTable      // rect light LTC 표(32.14절 RS9e2b)
+//   #define DIRECT_LIGHTING_LTC_TABLE_SAMPLER forwardLight_ltcTableSampler
+//   #define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas  // rect source texture(32.14.5절 RS9e2c)
+//   #define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
 //   #define DIRECT_LIGHTING_RECEIVER_BIAS 1   // Deferred 조명만(UE Deferred 수신자 bias — 26.7절)
 //   #define DIRECT_LIGHTING_TRANSMISSION 1    // Deferred 조명만(UE USE_TRANSMISSION profile 투과 — 32.6.19절)
 //   #include "/Engine/Private/Lighting/DirectLighting.rsh"
@@ -36,6 +40,7 @@
 #include "/Engine/Private/Shading/IrisNormal.rsh"
 #include "/Engine/Private/Shading/HairShading.rsh"
 #include "/Engine/Private/Shading/SubsurfaceProfileShading.rsh"
+#include "/Engine/Private/Lighting/RectLight.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 
 #ifndef DIRECT_LIGHTING_RECEIVER_BIAS
@@ -92,12 +97,13 @@ static const float EyeSubsurfaceShadowDensity = 1.0;
 #endif
 
 // 광원 데이터의 광원당 float4 수, 종류, 칸 2 w의 channel 배수다(LightGrid.h와 같다).
-static const uint ForwardLightFloat4Count = 7u;
+static const uint ForwardLightFloat4Count = 9u;
 // 그림자 view 데이터의 view당 float4 수다(Renderer/ShadowSetup.h ShadowViewFloat4Count — 26.7절).
 static const uint ShadowViewFloat4Count = 9u;
 static const uint ForwardLightKindPoint = 1u;
 static const uint ForwardLightKindDirectional = 0u;
 static const uint ForwardLightKindSpot = 2u;
+static const uint ForwardLightKindRect = 3u;
 static const uint ForwardLightChannelScale = 4u;
 // 칸 5 z의 표지 bit다(LightGrid.h와 같다 — 32.6.19절).
 static const uint ForwardLightFlagShadows = 1u;
@@ -137,6 +143,12 @@ struct ForwardLight {
     uint shadowCount;
     float shadowFade;
     float shadowSharpen;
+    // rect barn door(UE RectLightBarnCosAngle·RectLightBarnLength — 32.14절 RS9e2b)와 source texture atlas
+    // 슬롯(UV offset xy·scale zw, 최대 mip — 무효면 texture 없음, 32.14.5절 RS9e2c)이다. rect만 읽는다.
+    float rectBarnCosAngle;
+    float rectBarnLength;
+    float4 rectAtlasUv;
+    float rectAtlasMaxMip;
 };
 
 ForwardLight LoadForwardLight(uint index) {
@@ -174,6 +186,11 @@ ForwardLight LoadForwardLight(uint index) {
     light.shadowCount = (uint)(d6.y + 0.5);
     light.shadowFade = d6.z;
     light.shadowSharpen = d6.w;
+    const float4 d7 = DIRECT_LIGHTING_LIGHT_DATA[base + 7u];
+    light.rectBarnCosAngle = d7.x;
+    light.rectBarnLength = d7.y;
+    light.rectAtlasUv = DIRECT_LIGHTING_LIGHT_DATA[base + 8u];
+    light.rectAtlasMaxMip = d5.w;
     return light;
 }
 
@@ -252,23 +269,83 @@ float ForwardSphereHorizonCosWrap(float NoL, float sinAlphaSqr) {
     return NoL;
 }
 
-// UE FAreaLight의 구 광원 몫(캡슐 길이 0 — CreateCapsuleIntegrateLight)이다.
+// UE 캡슐 광원 거리 bias(GetCapsule DistBiasSqr — DeferredLightingCommon.ush:303)다.
+static const float CapsuleDistanceBiasSqr = 1.0;
+
+// UE FAreaLight의 구·선 광원 몫(CapsuleLightIntegrate.ush CreateAreaLight — Docs/Design/Renderer 32.14절 RS9e1)이다.
+// diffuseL은 확산 쪽 대표 방향(선 광원이면 두 끝 방향의 평균), specularL은 반사 쪽 방향(선 광원이면 반사 광선에 가장
+// 가까운 선 위 점), lineCosSubtended는 선이 이루는 각의 cos(선 광원이 아니면 1)이다.
 struct ForwardAreaLight {
     float falloff;
     float NoL;
+    float3 diffuseL;
     float3 specularL;
     float sphereSinAlpha;
     float sphereSinAlphaSoft;
+    float lineCosSubtended;
+    // rect light인가와 그 (보이는) 사각형이다(UE IsRectLight·AreaLight.Rect — 32.14절 RS9e2b). LTC를 쓰는
+    // 모델은 반사를 사각형 적분으로 바꾼다.
+    bool isRect;
+    RectLightRect rect;
+    // 확산·투과 몫에 곱하는 광원 색(UE FalloffColor — rect source texture, 아니면 1)이다. LTC 반사는 자기
+    // 방향으로 따로 읽는다.
+    float3 falloffColor;
 };
 
-ForwardAreaLight MakeForwardAreaLight(float3 toLight, ForwardLight light, float3 N, float roughness,
+// rect가 아닌 면 광원의 빈 사각형이다(FXC는 모든 칸이 초기화된 struct를 요구한다).
+RectLightRect EmptyRectLightRect() {
+    RectLightRect rect;
+    rect.origin = float3(0.0, 0.0, 0.0);
+    rect.axisX = float3(1.0, 0.0, 0.0);
+    rect.axisY = float3(0.0, 1.0, 0.0);
+    rect.axisZ = float3(0.0, 0.0, 1.0);
+    rect.extent = float2(0.0, 0.0);
+    rect.fullExtent = float2(0.0, 0.0);
+    rect.offset = float2(0.0, 0.0);
+    rect.atlasUvOffset = float2(0.0, 0.0);
+    rect.atlasUvScale = float2(0.0, 0.0);
+    rect.atlasMaxMip = RectLightAtlasInvalidMip;
+    return rect;
+}
+
+// UE ClosestPointLineToRay(CapsuleLight.ush:30–40)다.
+float3 CapsuleClosestPointLineToRay(float3 line0, float3 line1, float length, float3 R) {
+    const float3 line01 = line1 - line0;
+    const float A = Pow2(length);
+    const float B = dot(R, line01);
+    const float t = saturate(dot(line0, B * R - line01) / (A - B * B));
+    return line0 + t * line01;
+}
+
+// N은 BxDF 법선, V는 시선이다. directional은 길이가 0이다(렌더러가 0 아닌 길이를 받지 않는다).
+ForwardAreaLight MakeForwardAreaLight(float3 toLight, ForwardLight light, float3 N, float3 V, float roughness,
                                       bool inverseSquared) {
-    // UE GetCapsule: DistBiasSqr 1, 길이 0(캡슐은 RS9).
-    const float distSqr = dot(toLight, toLight);
+    // UE GetCapsule: 두 끝 = ToLight ∓ 0.5 × 길이 × Tangent.
+    const float length = light.sourceLength;
+    const float3 line0 = toLight - 0.5 * length * light.tangent;
+    const float3 line1 = toLight + 0.5 * length * light.tangent;
     ForwardAreaLight area;
-    area.falloff = rcp(distSqr + 1.0);
-    const float3 diffuseL = toLight * rsqrt(distSqr);
-    area.NoL = dot(N, diffuseL);
+    area.lineCosSubtended = 1.0;
+    area.isRect = false;
+    area.rect = EmptyRectLightRect();
+    area.falloffColor = float3(1.0, 1.0, 1.0);
+    if (length > 0.0) {
+        // UE LineIrradiance(CapsuleLight.ush:60–72)다.
+        const float invLength0 = rsqrt(dot(line0, line0));
+        const float invLength1 = rsqrt(dot(line1, line1));
+        const float invLength01 = invLength0 * invLength1;
+        area.lineCosSubtended = dot(line0, line1) * invLength01;
+        area.falloff = invLength01 / (area.lineCosSubtended * 0.5 + 0.5 + CapsuleDistanceBiasSqr * invLength01);
+        const float3 diffuseL = 0.5 * (line0 * invLength0 + line1 * invLength1);
+        area.NoL = dot(N, diffuseL);
+        area.diffuseL = normalize(diffuseL);
+    } else {
+        const float distSqr = dot(line0, line0);
+        area.falloff = rcp(distSqr + CapsuleDistanceBiasSqr);
+        area.diffuseL = line0 * rsqrt(distSqr);
+        area.NoL = dot(N, area.diffuseL);
+    }
+
     if (light.sourceRadius > 0.0) {
         const float sinAlphaSqr = saturate(Pow2(light.sourceRadius) * area.falloff);
         area.NoL = ForwardSphereHorizonCosWrap(area.NoL, sinAlphaSqr);
@@ -276,25 +353,78 @@ ForwardAreaLight MakeForwardAreaLight(float3 toLight, ForwardLight light, float3
 
     area.NoL = saturate(area.NoL);
     area.falloff = inverseSquared ? area.falloff : 1.0;
-    const float invDist = rsqrt(distSqr);
-    area.specularL = toLight * invDist;
+    float3 specularToLight = line0;
+    if (length > 0.0) {
+        const float3 R = reflect(-V, N);
+        specularToLight = CapsuleClosestPointLineToRay(line0, line1, length, R);
+    }
+
+    const float invDist = rsqrt(dot(specularToLight, specularToLight));
+    area.specularL = specularToLight * invDist;
     const float a = Pow2(roughness);
     area.sphereSinAlpha = saturate(light.sourceRadius * invDist * (1.0 - a));
     area.sphereSinAlphaSoft = saturate(light.softSourceRadius * invDist);
     return area;
 }
 
-// UE New_a2·EnergyNormalization(선 광원 몫 없음 — RS9)이다.
+// rect light 면 광원이다(UE RectLightIntegrate.ush CreateAreaLight — 32.14절 RS9e2b): 보이는 사각형의 Lambert
+// vector irradiance 방향이 확산·반사 대표 L, falloff는 휘도 1의 조도, NoL은 지평 근사다. 구·선 몫은 없다. 사각형이
+// 보이지 않으면(barn door가 가림·면 뒤) NoL 0이다.
+ForwardAreaLight MakeForwardRectAreaLight(float3 toLight, ForwardLight light, float3 N) {
+    ForwardAreaLight area;
+    area.isRect = true;
+    area.rect = MakeRectLightRect(toLight, light.direction, light.tangent, light.sourceRadius, light.sourceLength,
+                                  light.rectBarnCosAngle, light.rectBarnLength, light.rectAtlasUv,
+                                  light.rectAtlasMaxMip);
+    area.falloffColor = float3(1.0, 1.0, 1.0);
+    area.lineCosSubtended = 1.0;
+    area.sphereSinAlpha = 0.0;
+    area.sphereSinAlphaSoft = 0.0;
+    area.falloff = 0.0;
+    area.NoL = 0.0;
+    area.diffuseL = normalize(toLight);
+    area.specularL = area.diffuseL;
+    if (RectLightVisible(area.rect)) {
+        float baseIrradiance = 0.0;
+        float NoL = 0.0;
+        area.diffuseL = RectIrradianceLambert(N, area.rect, baseIrradiance, NoL);
+        area.specularL = area.diffuseL;
+        area.falloff = baseIrradiance;
+        area.NoL = NoL;
+        // 확산 몫의 source texture 색(UE CreateAreaLight FalloffColor — 확산 L 방향)이다.
+        area.falloffColor = SampleRectLightSource(area.diffuseL, area.rect);
+    }
+
+    return area;
+}
+
+// UE New_a2(ShadingModels.ush:122)다.
+float ForwardAreaNewA2(float a2, float sinAlpha, float VoH) {
+    return a2 + 0.25 * sinAlpha * (3.0 * sqrt(a2) + sinAlpha) / (VoH + 0.001);
+}
+
+// UE 선 광원 에너지 정규화의 문턱(EnergyNormalization — 1.0001·1e-5)이다.
+static const float LineEnergyCosBias = 1.0001;
+static const float LineEnergyMinA2 = 1e-5;
+
+// UE EnergyNormalization(ShadingModels.ush:129–160)이다: 부드러운 구 → a2 넓힘, 구 광원·선 광원 에너지 배율.
 float ForwardEnergyNormalization(inout float a2, float VoH, ForwardAreaLight area) {
     if (area.sphereSinAlphaSoft > 0.0) {
         a2 = saturate(a2 + Pow2(area.sphereSinAlphaSoft) / (VoH * 3.6 + 0.4));
     }
 
+    float sphereA2 = a2;
     float energy = 1.0;
     if (area.sphereSinAlpha > 0.0) {
-        const float sphereA2 =
-            a2 + 0.25 * area.sphereSinAlpha * (3.0 * sqrt(a2) + area.sphereSinAlpha) / (VoH + 0.001);
+        sphereA2 = ForwardAreaNewA2(a2, area.sphereSinAlpha, VoH);
         energy = a2 / sphereA2;
+    }
+
+    if (area.lineCosSubtended < 1.0) {
+        const float lineCosTwoAlpha = area.lineCosSubtended;
+        const float lineTanAlpha = sqrt((LineEnergyCosBias - lineCosTwoAlpha) / (1.0 + lineCosTwoAlpha));
+        const float lineA2 = ForwardAreaNewA2(sphereA2, lineTanAlpha, VoH);
+        energy *= sqrt(sphereA2 / max(lineA2, LineEnergyMinA2));
     }
 
     return energy;
@@ -370,7 +500,9 @@ void ForwardDefaultLitBxDF(ShadingParameters shading, float3 N, float3 V, Forwar
         context.NoV = saturate(abs(context.NoV) + 1e-5);
         const float weight = area.falloff * area.NoL;
         diffuse = DiffuseLambert(shading.diffuseColor) * weight;
-        specular = weight * ForwardSpecularGgx(shading.roughness, shading.f0, context, area);
+        // rect는 GGX를 사각형 위에서 LTC로 적분한다(UE RectGGXApproxLTC — ShadingModels.ush:271).
+        specular = area.isRect ? RectGgxApproxLtc(shading.roughness, shading.f0, N, V, area.rect)
+                               : weight * ForwardSpecularGgx(shading.roughness, shading.f0, context, area);
     }
 }
 
@@ -437,13 +569,20 @@ ForwardDirectLightingTerms ForwardClearCoatBxDF(ShadingParameters shading, float
     coatArea.sphereSinAlpha = saturate(area.sphereSinAlpha * compensation);
     ForwardSphereMaxNoH(context, coatArea.sphereSinAlpha, CLEAR_COAT_BOTTOM_NORMAL == 0);
     context.NoV = saturate(abs(context.NoV) + 1e-5);
+    // rect는 VoH 대신 NoV다(UE ShadingModels.ush:403–404).
+    context.VoH = area.isRect ? context.NoV : context.VoH;
     const float fc = Pow5(1.0 - context.VoH);
     const float coatFresnel = fc + (1.0 - fc) * ClearCoatF0;
-    float coatA2 = Pow2(coatAlpha);
-    const float coatEnergy = ForwardEnergyNormalization(coatA2, context.VoH, coatArea);
-    const float coatVisibility = ForwardVisibilitySmithJointApprox(coatA2, context.NoV, area.NoL);
-    const float coatDistribution = ForwardDistributionGgx(coatA2, context.NoH) * coatEnergy;
-    terms.specular = clearCoat * (area.falloff * area.NoL * coatDistribution * coatVisibility * coatFresnel);
+    if (area.isRect) {
+        const float3 coatF0 = float3(ClearCoatF0, ClearCoatF0, ClearCoatF0);
+        terms.specular = clearCoat * RectGgxApproxLtc(coatRoughness, coatF0, Nspec, V, area.rect);
+    } else {
+        float coatA2 = Pow2(coatAlpha);
+        const float coatEnergy = ForwardEnergyNormalization(coatA2, context.VoH, coatArea);
+        const float coatVisibility = ForwardVisibilitySmithJointApprox(coatA2, context.NoV, area.NoL);
+        const float coatDistribution = ForwardDistributionGgx(coatA2, context.NoH) * coatEnergy;
+        terms.specular = clearCoat * (area.falloff * area.NoL * coatDistribution * coatVisibility * coatFresnel);
+    }
 
     // 위층 Fresnel을 들어갈 때·나올 때 두 번 지난다(UE USE_ENERGY_CONSERVATION 0 — 1 − F).
     float fresnelCoeff = 1.0 - coatFresnel;
@@ -467,12 +606,21 @@ ForwardDirectLightingTerms ForwardClearCoatBxDF(ShadingParameters shading, float
     const float refractionProjection = refractionBlend * context.NoH;
     const float bottomNoV = clamp(ClearCoatEta * context.NoV - refractionProjection, ClearCoatMinRefractedCosine, 1.0);
     const float bottomNoL = clamp(ClearCoatEta * context.NoL - refractionProjection, ClearCoatMinRefractedCosine, 1.0);
-    const float bottomVoH = saturate(ClearCoatEta * context.VoH - refractionBlend);
+    // rect의 바닥층 VoH는 바닥층 NoV다(UE ShadingModels.ush:503).
+    const float bottomVoH =
+        area.isRect ? bottomNoV : saturate(ClearCoatEta * context.VoH - refractionBlend);
     const float bottomNoH = context.NoH;
     const float3 transmission = ForwardClearCoatTransmittance(bottomNoL, bottomNoV, shading.metallic, shading.baseColor);
 
     const float3 defaultDiffuse = (area.falloff * area.NoL) * DiffuseLambert(shading.diffuseColor);
     terms.diffuse = lerp(defaultDiffuse, fresnelCoeff * transmission * defaultDiffuse, clearCoat);
+
+    // rect 바닥층 반사는 V 그대로 LTC다(UE ShadingModels.ush:515–521 — LTC는 굴절 방향에 맞추지 않았다).
+    if (area.isRect) {
+        const float3 defaultSpecular = RectGgxApproxLtc(shading.roughness, shading.f0, N, V, area.rect);
+        terms.specular += lerp(defaultSpecular, fresnelCoeff * transmission * defaultSpecular, clearCoat);
+        return terms;
+    }
 
     // 바닥층 반사: 굴절 문맥의 D·Vis를 DefaultLit 반사와 함께 쓴다(UE — NoL은 DefaultLit과 맞추려고 원래 값).
     float a2 = Pow4(shading.roughness);
@@ -493,8 +641,8 @@ ForwardDirectLightingTerms ForwardClearCoatBxDF(ShadingParameters shading, float
 ForwardDirectLightingTerms ForwardSubsurfaceBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area,
                                                  float transmittance, float gbufferAo) {
     ForwardDirectLightingTerms terms = ForwardDefaultLitTerms(shading, N, V, area);
-    // 확산 L은 반사 L과 같다(캡슐 길이 0 — UE AreaLight.DiffuseL).
-    const float3 L = area.specularL;
+    // UE AreaLight.DiffuseL이다.
+    const float3 L = area.diffuseL;
     const float opacity = shading.opacity;
     const float3 subsurfaceColor = shading.subsurfaceColor;
     const float inScatter = PowPositive(saturate(dot(L, -V)), SubsurfaceInScatterPower) *
@@ -608,9 +756,8 @@ ForwardDirectLightingTerms ForwardSubsurfaceProfileBxDF(ShadingParameters shadin
         const float opticalDepth = (1.0 - encodedOpticalDepth) * SubsurfaceMaxTransmissionProfileDistance;
         const float3 profile = SubsurfaceTransmissionProfile(transmission.row, opticalDepth);
         const float3 refractedV = refract(V, -N, transmission.params.oneOverIor);
-        // UE는 AreaLight.DiffuseL이다. 캡슐 길이 0인 지금은 specularL과 같다(CapsuleLightIntegrate.ush) — 캡슐 광원
-        // 단계에서 ForwardAreaLight에 확산 L을 더할 때 이 자리도 바꾼다.
-        const float phase = ApproximateHg(dot(-area.specularL, refractedV), transmission.params.scatteringDistribution);
+        // UE AreaLight.DiffuseL이다.
+        const float phase = ApproximateHg(dot(-area.diffuseL, refractedV), transmission.params.scatteringDistribution);
         terms.transmission = profile * (area.falloff * phase);
     }
 #endif
@@ -622,7 +769,11 @@ ForwardDirectLightingTerms ForwardSubsurfaceProfileBxDF(ShadingParameters shadin
         const float weight = area.falloff * area.NoL;
         terms.diffuse =
             weight * ForwardDiffuseBurley2012(shading.diffuseColor, shading.roughness, context.NoV, area.NoL, context.VoH);
-        terms.specular = weight * ForwardDualSpecularGgx(averageRoughness, lobes, shading.f0, context, area);
+        // rect는 lobe마다 LTC를 섞는다(UE ShadingModels.ush:638–643).
+        terms.specular = area.isRect
+                             ? lerp(RectGgxApproxLtc(lobes.roughness0, shading.f0, N, V, area.rect),
+                                    RectGgxApproxLtc(lobes.roughness1, shading.f0, N, V, area.rect), lobes.mix)
+                             : weight * ForwardDualSpecularGgx(averageRoughness, lobes, shading.f0, context, area);
     }
 
     return terms;
@@ -632,7 +783,7 @@ ForwardDirectLightingTerms ForwardSubsurfaceProfileBxDF(ShadingParameters shadin
 // 분포의 투과를 더한다.
 ForwardDirectLightingTerms ForwardTwoSidedBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area) {
     ForwardDirectLightingTerms terms = ForwardDefaultLitTerms(shading, N, V, area);
-    const float3 L = area.specularL;
+    const float3 L = area.diffuseL;
     const float wrapNoL = saturate((-dot(N, L) + TwoSidedWrap) / Pow2(1.0 + TwoSidedWrap));
     const float VoL = dot(V, L);
     const float scatter = ForwardDistributionGgx(Pow2(TwoSidedScatterAlpha), saturate(-VoL));
@@ -652,11 +803,15 @@ ForwardDirectLightingTerms ForwardClothBxDF(ShadingParameters shading, float3 N,
         ForwardSphereMaxNoH(context, area.sphereSinAlpha, true);
         context.NoV = saturate(abs(context.NoV) + 1e-5);
         const float weight = area.falloff * area.NoL;
-        const float3 specular1 = weight * ForwardSpecularGgx(shading.roughness, shading.f0, context, area);
+        // rect의 GGX 층은 LTC다(UE ShadingModels.ush:685–688).
+        const float3 specular1 = area.isRect
+                                     ? RectGgxApproxLtc(shading.roughness, shading.f0, N, V, area.rect)
+                                     : weight * ForwardSpecularGgx(shading.roughness, shading.f0, context, area);
         const float distribution2 = ForwardDistributionInverseGgx(Pow4(shading.roughness), context.NoH);
         const float visibility2 = rcp(4.0 * (area.NoL + context.NoV - area.NoL * context.NoV));
-        const float3 specular2 =
-            weight * (distribution2 * visibility2) * ForwardFresnelSchlick(shading.subsurfaceColor, context.VoH);
+        // asperity 층은 FalloffColor를 곱한다(UE ClothBxDF Spec2 — rect source texture).
+        const float3 specular2 = area.falloffColor * weight * (distribution2 * visibility2) *
+                                 ForwardFresnelSchlick(shading.subsurfaceColor, context.VoH);
         terms.diffuse = weight * DiffuseLambert(shading.diffuseColor);
         terms.specular = lerp(specular1, specular2, shading.customData0);
     }
@@ -684,15 +839,22 @@ ForwardDirectLightingTerms ForwardEyeBxDF(ShadingParameters shading, float3 N, f
     ForwardBxDFContext context = InitForwardBxDFContext(N, V, area.specularL);
     ForwardSphereMaxNoH(context, area.sphereSinAlpha, false);
     context.NoV = saturate(abs(context.NoV) + 1e-5);
+    // rect는 VoH 대신 NoV이고 반사는 LTC다(UE ShadingModels.ush:985–1000).
+    context.VoH = area.isRect ? context.NoV : context.VoH;
     const float f0 = shading.specular * DielectricSpecularScale;
     const float fc = Pow5(1.0 - context.VoH);
     const float fresnel = fc + (1.0 - fc) * f0;
-    float a2 = Pow4(shading.roughness);
-    const float energy = ForwardEnergyNormalization(a2, context.VoH, area);
-    const float visibility = ForwardVisibilitySmithJointApprox(a2, context.NoV, area.NoL);
-    const float distribution = ForwardDistributionGgx(a2, context.NoH) * energy;
-    const float specular = area.falloff * area.NoL * distribution * visibility * fresnel;
-    terms.specular = float3(specular, specular, specular);
+    if (area.isRect) {
+        terms.specular = RectGgxApproxLtc(shading.roughness, float3(f0, f0, f0), N, V, area.rect);
+    } else {
+        float a2 = Pow4(shading.roughness);
+        const float energy = ForwardEnergyNormalization(a2, context.VoH, area);
+        const float visibility = ForwardVisibilitySmithJointApprox(a2, context.NoV, area.NoL);
+        const float distribution = ForwardDistributionGgx(a2, context.NoH) * energy;
+        const float specular = area.falloff * area.NoL * distribution * visibility * fresnel;
+        terms.specular = float3(specular, specular, specular);
+    }
+
     const float irisNoL = saturate(dot(irisNormal, area.specularL));
     const float power = lerp(EyeCausticMaxPower, 1.0, irisNoL);
     const float caustic =
@@ -1016,7 +1178,8 @@ float2 ForwardLightShadow(ForwardLight light, float3 P, float3 N, float viewDept
     }
 
     float2 shadow = float2(1.0, 1.0);
-    if (light.kind == ForwardLightKindPoint) {
+    // rect는 point와 같은 cube 그림자다(UE FRectLightSceneProxy one-pass point 그림자 — 32.14절 RS9e2b).
+    if (light.kind == ForwardLightKindPoint || light.kind == ForwardLightKindRect) {
         const uint face = PointShadowFace(P - light.position);
         shadow.x = ShadowViewPcfVisibility(light.shadowFirst + face * ShadowViewFloat4Count, P, light, NoL,
                                         ShadowNoSubsurfaceDensity).x;
@@ -1117,6 +1280,11 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         if (light.kind == ForwardLightKindSpot) {
             mask *= Pow2(saturate((dot(L, light.direction) - light.cosOuterCone) * light.invCosConeDifference));
         }
+
+        // rect 면 뒤는 빛이 없다(UE GetLocalLightAttenuation — 32.14절 RS9e2b).
+        if (light.kind == ForwardLightKindRect && dot(light.direction, L) < 0.0) {
+            mask = 0.0;
+        }
     }
 
     if (!(mask > 0.0)) {
@@ -1132,7 +1300,18 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     }
 #endif
 
-    const ForwardAreaLight area = MakeForwardAreaLight(toLight, light, bxdfNormal, shading.roughness, inverseSquared);
+    // rect는 사각형 면 광원이고 BxDF roughness 하한이 0.02다(UE RectLightIntegrate.ush IntegrateBxDF).
+    const bool rect = light.kind == ForwardLightKindRect;
+    // HLSL 조건 연산자는 struct를 고르지 못한다(if/else).
+    ForwardAreaLight area;
+    if (rect) {
+        area = MakeForwardRectAreaLight(toLight, light, bxdfNormal);
+    } else {
+        area = MakeForwardAreaLight(toLight, light, bxdfNormal, V, shading.roughness, inverseSquared);
+    }
+
+    ShadingParameters bxdfShading = shading;
+    bxdfShading.roughness = rect ? max(shading.roughness, RectLightMinRoughness) : shading.roughness;
     // x = 표면 그림자(UE SurfaceShadow), y = SSS 그림자(UE TransmissionShadow·TransmittanceOrOpticalThickness). 수신자
     // bias의 NoL은 위 법선이다(UE 그림자 투영은 GBufferData.WorldNormal).
     const bool transmissionActive = profileTransmission.enabled && light.transmission;
@@ -1144,28 +1323,31 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
 
     ForwardDirectLightingTerms terms;
     if (shading.shadingModel == ShadingModelClearCoat) {
-        terms = ForwardClearCoatBxDF(shading, bxdfNormal, N, V, area);
+        terms = ForwardClearCoatBxDF(bxdfShading, bxdfNormal, N, V, area);
     } else if (shading.shadingModel == ShadingModelSubsurface) {
-        terms = ForwardSubsurfaceBxDF(shading, N, V, area, shadow.y, gbufferAo);
+        terms = ForwardSubsurfaceBxDF(bxdfShading, N, V, area, shadow.y, gbufferAo);
     } else if (shading.shadingModel == ShadingModelSubsurfaceProfile) {
-        terms = ForwardSubsurfaceProfileBxDF(shading, N, V, area, profileLobes, profileTransmission, transmissionActive,
+        terms = ForwardSubsurfaceProfileBxDF(bxdfShading, N, V, area, profileLobes, profileTransmission, transmissionActive,
                                              shadow.y);
     } else if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
-        terms = ForwardTwoSidedBxDF(shading, N, V, area);
+        terms = ForwardTwoSidedBxDF(bxdfShading, N, V, area);
     } else if (shading.shadingModel == ShadingModelCloth) {
-        terms = ForwardClothBxDF(shading, N, V, area);
+        terms = ForwardClothBxDF(bxdfShading, N, V, area);
     } else if (shading.shadingModel == ShadingModelEye) {
-        terms = ForwardEyeBxDF(shading, N, V, area);
+        terms = ForwardEyeBxDF(bxdfShading, N, V, area);
     } else if (shading.shadingModel == ShadingModelHair) {
         // UE HairBxDF(ShadingModels.ush:110–119): 투과 몫만, SSS 그림자(shadow.y)를 받고 Backlit 입력은 1이다.
         terms.diffuse = float3(0.0, 0.0, 0.0);
         terms.specular = float3(0.0, 0.0, 0.0);
-        terms.transmission = area.falloff * HairShading(shading, area.specularL, V, N, shadow.y, 1.0, 0.0);
+        terms.transmission = area.falloff * HairShading(bxdfShading, area.diffuseL, V, N, shadow.y, 1.0, 0.0);
     } else {
-        terms = ForwardDefaultLitTerms(shading, N, V, area);
+        terms = ForwardDefaultLitTerms(bxdfShading, N, V, area);
     }
 
     const float3 scale = light.color * mask;
+    // 확산·투과 몫은 FalloffColor를 곱한다(UE BxDF마다 AreaLight.FalloffColor — rect source texture).
+    terms.diffuse *= area.falloffColor;
+    terms.transmission *= area.falloffColor;
     result.diffuse = scale * (shadow.x * terms.diffuse + shadow.y * terms.transmission) * light.diffuseScale;
     result.specular = scale * shadow.x * terms.specular * light.specularScale;
     return result;

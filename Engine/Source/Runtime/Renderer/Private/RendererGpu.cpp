@@ -26,6 +26,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/MsaaResolve.h>
+#include <Renderer/RectLightLtc.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/SceneSupply.h>
@@ -370,9 +371,9 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), decalSkipReports_(allocator),
-      aoRandom_(allocator), preintegratedGf_(allocator), subsurfaceAtlas_(allocator),
-      scenes_(allocator), pipelines_(allocator), meshStates_(allocator), materials_(allocator),
-      retiringMaterials_(allocator) {
+      aoRandom_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
+      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator) {
 }
 
 RendererGpu::~RendererGpu() = default;
@@ -468,6 +469,16 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     if (auto opened = OpenSingleLayerWaterComposite(*allocator_, shaders, slots, waterComposite);
         opened) {
         waterCompositeOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // rect light atlas 채우기·필터(32.14.5절 RS9e2c): NotFound(옛 쿠킹)면 texture 있는 rect를 만날
+    // 때 Error 한 번이다.
+    RectLightAtlasShaders rectAtlas;
+    bool rectAtlasOpen = false;
+    if (auto opened = OpenRectLightAtlas(*allocator_, shaders, rectAtlas); opened) {
+        rectAtlasOpen = true;
     } else if (opened.Error() != ErrorCode::NotFound) {
         return opened;
     }
@@ -626,6 +637,10 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     waterComposite_ = Move(waterComposite);
     waterCompositeOpen_ = waterCompositeOpen;
     waterCompositeMissingReported_ = false;
+    rectAtlas_ = Move(rectAtlas);
+    rectAtlasOpen_ = rectAtlasOpen;
+    rectAtlasMissingReported_ = false;
+    rectAtlasGlesReported_ = false;
     ambientOcclusion_ = Move(ambientOcclusion);
     ambientOcclusionOpen_ = ambientOcclusionOpen;
     ambientOcclusionMissingReported_ = false;
@@ -871,6 +886,19 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.subsurfaceAtlas = RenderHandle{};
     scene.subsurfaceAtlasHeight = 0;
     scene.subsurfaceAtlasRevision = 0;
+    // rect light source texture atlas(32.14.5절 RS9e2c)다.
+    if (!scene.rectLightAtlas.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.rectLightAtlas); !pushed) {
+            Log::Error(LogRenderer,
+                       "Rect light atlas handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       scene.rectLightAtlas.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.rectLightAtlas = RenderHandle{};
+    scene.rectLightAtlasLayout.slots.Clear();
+    scene.rectLightAtlasLayout.resolution = 0;
     // 반사 capture cube array(30.3절 RS7b2)다.
     if (!scene.reflectionArray.IsNull()) {
         if (auto pushed = retired.TryPushBack(scene.reflectionArray); !pushed) {
@@ -1269,6 +1297,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     deferredLightingOpen_ = false;
     waterComposite_ = SingleLayerWaterCompositeShaders{};
     waterCompositeOpen_ = false;
+    rectAtlas_ = RectLightAtlasShaders{};
+    rectAtlasOpen_ = false;
     ambientOcclusion_ = AmbientOcclusionShaders{};
     ambientOcclusionOpen_ = false;
     subsurfaceRecombine_ = SubsurfaceRecombineShaders{};
@@ -2361,6 +2391,35 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     }
 
     out.preintegratedGf = gf.Value();
+    // rect light GGX LTC 표(32.14절 RS9e2b — 64 KB, 64 × 128 RGBA16Float: 위 절반 역행렬(UE
+    // GGXLTCMat), 아래 절반 진폭(UE GGXLTCAmp — D3D11 텍스처 16개 한도에 맞춰 한 장)이다.
+    if (ltcTable_.IsEmpty()) {
+        const usize bytes = usize{LtcTableSize} * LtcTableTextureHeight *
+                            graphics::GetPixelFormatInfo(LtcTableFormat).blockBytes;
+        if (!ltcTable_.TryResize(bytes) || !BuildLtcTableTexels(ltcTable_.View())) {
+            ltcTable_.Clear();
+            Log::Error(LogRenderer, "Renderer could not build the rect light LTC table");
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    graphics::TextureDesc ltcDesc;
+    ltcDesc.width = LtcTableSize;
+    ltcDesc.height = LtcTableTextureHeight;
+    ltcDesc.usage = graphics::TextureUsage::Sampled;
+    ltcDesc.format = LtcTableFormat;
+    auto ltcTable = graph.CreateTexture(ltcDesc, "RectLightLtcTable");
+    if (!ltcTable) {
+        return Result<void>::Failure(ltcTable.Error());
+    }
+
+    if (auto uploaded = graph.UploadTexture(ltcTable.Value(), 0,
+                                            Span<const uint8>(ltcTable_.Data(), ltcTable_.Size()));
+        !uploaded) {
+        return uploaded;
+    }
+
+    out.ltcTable = ltcTable.Value();
     out.constants = buffers.skyLightConstants.Get();
     const SkyLightFrame& frame = renderer_->SkyLight();
     SkyLightConstants constants;
@@ -3564,6 +3623,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
+    // rect light source texture atlas(32.14.5절 RS9e2c — 직접광 pass가 읽는다)다.
+    GraphTexture rectLightAtlas{};
+    if (auto prepared =
+            PrepareRectLightAtlas(device, handles, graph, cache, buffers, retired, rectLightAtlas);
+        !prepared) {
+        return prepared;
+    }
+
     // 반사 capture cube array(30.3절 RS7b2)다.
     ReflectionArrayFrame captureArray;
     if (auto prepared = PrepareReflectionCaptureArray(handles, graph, buffers, captureArray);
@@ -4642,7 +4709,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SamplerOverride::Of(SkyLightCubeSampler());
             baseParameters->forwardLight.indirectOcclusion.texture = forwardIndirectOcclusion;
             baseParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
-            baseAccesses.Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
+            baseParameters->forwardLight.ltcTable.texture = sky.ltcTable;
+            baseParameters->forwardLight.ltcTable.sampler = SamplerOverride::Of(LtcTableSampler());
+            baseParameters->forwardLight.rectLightAtlas.texture = rectLightAtlas;
+            baseParameters->forwardLight.rectLightAtlas.sampler =
+                SamplerOverride::Of(RectLightAtlasSampler());
+            baseAccesses.Texture(sky.ltcTable, graphics::ResourceAccess::SrvGraphics)
+                .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
                 .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics)
@@ -4929,6 +5003,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.skyLightCube = sky.cube;
             lighting.skyIrradiance = sky.irradiance;
             lighting.preintegratedGf = sky.preintegratedGf;
+            lighting.ltcTable = sky.ltcTable;
+            lighting.rectLightAtlas = rectLightAtlas;
             lighting.reflectionCubeArray = reflectionArray;
             lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
             lighting.viewRectMin = view.view.viewRectMin;
@@ -5407,6 +5483,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 물은 화면 AO를 곱하지 않는다(흰 자리 — 반투명과 같다).
             waterParameters->forwardLight.indirectOcclusion.texture = aoWhite;
             waterParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
+            waterParameters->forwardLight.ltcTable.texture = sky.ltcTable;
+            waterParameters->forwardLight.ltcTable.sampler = SamplerOverride::Of(LtcTableSampler());
+            waterParameters->forwardLight.rectLightAtlas.texture = rectLightAtlas;
+            waterParameters->forwardLight.rectLightAtlas.sampler =
+                SamplerOverride::Of(RectLightAtlasSampler());
             // 물 EnvBRDF 표(UE BasePassPixelShader.usf:46)다.
             waterParameters->forwardLight.preintegratedGf.texture = sky.preintegratedGf;
             // 물 없는 장면(정수 Load — 색은 RGBA16Float 그대로, 부호화 복사본이 아니다)이다.
@@ -5444,6 +5525,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics)
                 .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.preintegratedGf, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.ltcTable, graphics::ResourceAccess::SrvGraphics)
+                .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(colorTarget, graphics::ResourceAccess::SrvGraphics)
                 .Texture(depthTarget, graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord waterRecord = record;
@@ -5485,6 +5568,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 lighting.skyLightCube = sky.cube;
                 lighting.skyIrradiance = sky.irradiance;
                 lighting.preintegratedGf = sky.preintegratedGf;
+                lighting.ltcTable = sky.ltcTable;
+                lighting.rectLightAtlas = rectLightAtlas;
                 lighting.reflectionCubeArray = reflectionArray;
                 lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
                 lighting.viewRectMin = view.view.viewRectMin;
@@ -5732,6 +5817,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 투명은 화면 AO를 곱하지 않는다(30.4절 RS7c2 — 흰 자리).
             translucentParameters->forwardLight.indirectOcclusion.texture = aoWhite;
             translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
+            translucentParameters->forwardLight.ltcTable.texture = sky.ltcTable;
+            translucentParameters->forwardLight.ltcTable.sampler =
+                SamplerOverride::Of(LtcTableSampler());
+            translucentParameters->forwardLight.rectLightAtlas.texture = rectLightAtlas;
+            translucentParameters->forwardLight.rectLightAtlas.sampler =
+                SamplerOverride::Of(RectLightAtlasSampler());
             translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
             translucentParameters->skyDistantLightLut.texture = skyDistantLight;
             // AfterMotionBlur는 depth target을 묶지 않는다(28.4.2절 — 깊이 시험 없음).
@@ -5753,6 +5844,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics)
                 .Texture(skyDistantLight, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.ltcTable, graphics::ResourceAccess::SrvGraphics)
+                .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
