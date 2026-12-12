@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 116(초안) | 2026-12-12 | 6.3절 진단 109에 SingleLayerWater 규칙 둘(렌더 RS9d3a 295eea93c)과 SLW coverage = 표면 opacity 칸이 UE `Material.cpp:253`과 같은 값이라는 판단 기록 |
 | 115(초안) | 2026-12-12 | 20.18절 SC18 얇은 투명 줄 설계(부모 `M_ShowcaseThin` — ThinTranslucent·Surface ForwardShading·가장자리 막, 인스턴스 8, 15줄 × 8, 이름표 atlas 5 × 24, 투어 끝 구간 24초·한 바퀴 389초, Cobalt 색 표본), SC17 끝 |
 | 114(초안) | 2026-12-12 | 6.3절 진단 표에 108 PrerequisiteMissing(빠져 있던 행)·109 ShadingModelRule(렌더 RS9d2 e2f12fdf1 — ThinTranslucent 규칙) 기록. 번역 대상 `MaterialTargetField::DualSourceBlending`(18 — 형식 사실 dualSourceBlending, ThinTranslucent 번역만 읽어 `DUAL_SOURCE_COLOR_BLENDING_ENABLED`)·번역 키 layout 8도 RS9d2. 20.17절 Hair 색 값은 겉보기 색의 제곱(UE HairShading sqrt 밝힘) |
 | 113(초안) | 2026-12-12 | 20.17절 SC17 머리카락 줄 설계(부모 `M_ShowcaseHair` — Hair·결 방향·물결·가닥, 인스턴스 8, 14줄 × 8, 이름표 atlas 5 × 23, 한 바퀴 363초, Red Hair 색 표본), 20.3·20.4·20.7절 갱신, SC16 끝 |
