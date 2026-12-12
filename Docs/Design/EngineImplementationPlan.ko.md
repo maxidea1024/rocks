@@ -1723,7 +1723,7 @@ queue 용량 1/2, consumer 지연, stop storm, graph 교체, device loss, voice 
 
 ## 19. Navigation과 AI
 
-상세 설계: [내비게이션](Navigation/README.ko.md)(CR30 — upstream Recast·Detour 1.6.0, 단계 NV1–NV8).
+상세 설계: [내비게이션](Navigation/README.ko.md)(CR30 — upstream Recast·Detour 1.6.0, 단계 NV1–NV8), [AI 런타임](AiRuntime/README.ko.md)(CR31 — blackboard·behavior tree·gameplay task·perception, 단계 AI1–AI9).
 
 Recast cook과 Detour query를 adapter로 사용한다. nav build 입력은 렌더링 LOD가 아닌 명시 nav geometry다. agent radius·height·slope·step profile마다 tile key를 분리한다. tiled streaming, off-mesh link, area cost, dynamic obstacle 갱신을 단계적으로 지원한다. [S12](https://github.com/recastnavigation/recastnavigation)
 
