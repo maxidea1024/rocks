@@ -1,6 +1,7 @@
 #include <Ai/Ai.module.generated.h>
 #include <Ai/AiModule.h>
 #include <Ai/BehaviorTree/BehaviorTree.generated.h>
+#include <Ai/BehaviorTree/BehaviorTreeComponent.generated.h>
 #include <Ai/BehaviorTree/BehaviorTreeTypes.generated.h>
 #include <Ai/BehaviorTree/BtAuxiliaryNode.generated.h>
 #include <Ai/BehaviorTree/BtCompositeNode.generated.h>

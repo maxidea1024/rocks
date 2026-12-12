@@ -1,0 +1,376 @@
+#pragma once
+
+#include <Ai/BehaviorTree/BehaviorTreeTemplateSet.h>
+#include <Ai/BehaviorTree/BehaviorTreeTypes.h>
+#include <Ai/BehaviorTree/Runtime/BtInstance.h>
+#include <Ai/BehaviorTree/Runtime/BtInstanceId.h>
+#include <Ai/BehaviorTree/Runtime/BtNodeIndex.h>
+#include <Ai/BehaviorTree/Runtime/BtSearchData.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/RandomStream.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Text/String.h>
+#include <Gameplay/Ai/BrainComponent.h>
+#include <Meta/Annotations.h>
+
+namespace rocks {
+
+class BtRuntimeAuxiliary;
+class BtRuntimeComposite;
+class BtRuntimeNode;
+class BtRuntimeTask;
+
+// behavior tree 실행기다(UE UBehaviorTreeComponent — Docs/Design/AiRuntime 4장). template 묶음
+// (BuildBehaviorTreeTemplates)의 0번 트리를 돌린다: 실행 요청을 모아 다음 Tick에 탐색하고(자식
+// 고르기·decorator 조건·보조 노드 활성), task를 실행하고, latent task의 끝·중단을 받는다. node
+// memory는 component가 instance마다 가진다.
+//
+// 사용 예:
+//   auto templates = BuildBehaviorTreeTemplates(assets, access, treeAsset, allocator);
+//   (void)world.With<BehaviorTreeComponent>(brain, [&](BehaviorTreeComponent& bt) noexcept {
+//       return bt.StartTree(Move(templates.Value()));
+//   });
+//
+// 실행 노드 콜백(ExecuteTask 등)은 이 component를 받아 OnTaskFinished·RegisterMessageObserver 등을
+// 부른다. 콜백은 component를 Borrow한 범위(Tick·World::With) 안에서만 불린다.
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_CLASS()
+class ROCKS_AI_API BehaviorTreeComponent : public BrainComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    // service 간격 편차 난수의 기본 seed다(4.8절 — SetRandomSeed로 바꾼다).
+    static constexpr uint64 DefaultBehaviorTreeRandomSeed = 0xb7a1e5eedull;
+
+    explicit BehaviorTreeComponent(Allocator& allocator) noexcept;
+    ~BehaviorTreeComponent() noexcept override;
+
+    // --- 시작·정지(4.4절) ---
+
+    // templates의 0번 트리를 시작한다(UE StartTree). 같은 트리가 돌고 있으면 할 일이 없고, 다른
+    // 트리면 멈추고 바꾼다. 오류(Error 로그): null 묶음·실행할 수 없는 template InvalidArgument,
+    // blackboard가 맞지 않으면 InvalidArgument, 할당 실패 그 오류.
+    Result<void> StartTree(SharedPtr<const BehaviorTreeTemplateSet> templates,
+                           BtExecutionMode mode = BtExecutionMode::Looped) noexcept;
+
+    // 멈춘다(UE StopTree). Safe는 latent 중단이 끝나기를 기다린다.
+    void StopTree(BtStopMode mode = BtStopMode::Safe) noexcept;
+
+    // 다시 시작한다(UE RestartTree).
+    void RestartTree(BtRestartMode mode = BtRestartMode::ForceReevaluateRootNode) noexcept;
+
+    void StartLogic() noexcept override;
+    void RestartLogic() noexcept override;
+    void StopLogic(StringView reason) noexcept override;
+    void Cleanup() noexcept override;
+    bool IsRunning() const noexcept override;
+    bool IsPaused() const noexcept override;
+
+    // 실행 중이고 instance가 있다(UE TreeHasBeenStarted).
+    bool TreeHasBeenStarted() const noexcept {
+        return isRunning_ && !instanceStack_.IsEmpty();
+    }
+
+    // --- 실행 요청(4.5절) ---
+
+    // 활성 노드 결과로 이어 탐색을 요청한다(UE RequestExecution(EBTNodeResult) =
+    // RequestBranchEvaluation). Aborted·InProgress는 할 일이 없다.
+    void RequestExecution(BtNodeResult continueWithResult) noexcept;
+
+    // 실행 요청 본체다(UE RequestExecution). requestedByChildIndex가 0 이상이고 Aborted면 그 가지로
+    // 범위를 좁혀 높은 우선순위로 바꾼다.
+    void RequestExecution(const BtRuntimeComposite& requestedOn, int32 instanceIndex,
+                          const BtRuntimeNode& requestedBy, int32 requestedByChildIndex,
+                          BtNodeResult continueWithResult) noexcept;
+
+    // task가 끝났다(UE OnTaskFinished — latent 끝·latent 중단 끝도 이것).
+    void OnTaskFinished(const BtRuntimeTask& task, BtNodeResult result) noexcept;
+
+    // --- 메시지(4.10절) ---
+
+    // brain 관찰자 등록(이름·id filter·delegate)도 그대로 쓴다.
+    using BrainComponent::RegisterMessageObserver;
+
+    // task가 메시지를 기다린다(UE RegisterMessageObserver — 위치는 stack 마지막 instance). 오류:
+    // 할당 실패.
+    Result<void> RegisterMessageObserver(const BtRuntimeTask& task, Name message,
+                                         AiRequestId requestId = AiRequestId::Invalid()) noexcept;
+
+    // task의 관찰자를 모두 푼다(UE UnregisterMessageObserversFrom).
+    void UnregisterMessageObserversFrom(const BtRuntimeTask& task) noexcept;
+    void UnregisterMessageObserversFrom(const BtNodeIndex& taskIndex) noexcept;
+
+    // 기반을 부른 뒤 다음 Tick을 바로 잡는다(UE HandleMessage).
+    void HandleMessage(const AiMessage& message) noexcept override;
+
+    // --- 보조 노드(4.5절) ---
+
+    // index보다 뒤인 활성 보조 노드의 Remove를 대기열에 넣는다(UE UnregisterAuxNodesUpTo).
+    void UnregisterAuxNodesUpTo(const BtNodeIndex& index) noexcept;
+
+    // (from, to) 사이 활성 보조 노드의 Remove를 넣는다(UE UnregisterAuxNodesInRange).
+    void UnregisterAuxNodesInRange(const BtNodeIndex& from, const BtNodeIndex& to) noexcept;
+
+    // node 범위의 활성 보조 노드를 뺀다(UE UnregisterAuxNodesInBranch — applyImmediately면 바로
+    // 적용하고 대기열은 그대로 둔다).
+    void UnregisterAuxNodesInBranch(const BtRuntimeComposite& node,
+                                    bool applyImmediately = true) noexcept;
+
+    // --- Tick(4.8절) ---
+
+    // nextNeededDeltaTime 뒤에 Tick한다(UE ScheduleNextTick — BtDisableTick이면 Tick을 끈다).
+    void ScheduleNextTick(float nextNeededDeltaTime) noexcept;
+
+    // 다음 Tick에 탐색한다(UE ScheduleExecutionUpdate).
+    void ScheduleExecutionUpdate() noexcept;
+
+    // 지금 Tick이 쓰는 모은 delta다(UE GetAccumulatedTickDeltaTime).
+    float AccumulatedTickDeltaTime() const noexcept {
+        return accumulatedTickDeltaTime_;
+    }
+
+    // service 간격 편차 난수다(4.8절).
+    RandomStream& Random() noexcept {
+        return random_;
+    }
+
+    void SetRandomSeed(uint64 seed) noexcept {
+        random_.Seed(seed);
+    }
+
+    // --- 조회 ---
+
+    // node가 든 instance 번호다(없으면 -1 — UE FindInstanceContainingNode).
+    int32 FindInstanceContainingNode(const BtRuntimeNode& node) const noexcept;
+
+    // instance의 node instance memory다(없으면 null — UE GetNodeMemory).
+    uint8* NodeMemory(const BtRuntimeNode& node, int32 instanceIndex) const noexcept;
+
+    // task 상태다(UE GetTaskStatus — 병렬 task는 AI2c).
+    BtTaskStatus TaskStatus(const BtRuntimeTask& task) const noexcept;
+
+    // 활성 보조 노드인지다(UE IsAuxNodeActive).
+    bool IsAuxNodeActive(const BtRuntimeAuxiliary& node) const noexcept;
+    bool IsAuxNodeActive(const BtRuntimeAuxiliary& node, int32 instanceIndex) const noexcept;
+
+    // 활성 instance의 활성 노드다(없으면 null — UE GetActiveNode).
+    const BtRuntimeNode* ActiveNode() const noexcept;
+
+    uint16 ActiveInstanceIndex() const noexcept {
+        return activeInstanceIndex_;
+    }
+
+    usize InstanceStackSize() const noexcept {
+        return instanceStack_.Size();
+    }
+
+    bool IsInstanceStackEmpty() const noexcept {
+        return instanceStack_.IsEmpty();
+    }
+
+    // instance stack의 index번이다(범위 밖 null).
+    const BtInstance* Instance(usize index) const noexcept {
+        return index < instanceStack_.Size() ? &instanceStack_[index] : nullptr;
+    }
+
+    // 정지 뒤 다시 시작을 기다리는지·중단을 기다리는지다(UE IsRestartPending·IsAbortPending).
+    bool IsRestartPending() const noexcept;
+    bool IsAbortPending() const noexcept;
+
+    // 돌리는 template 묶음·뿌리 트리·활성 instance 트리다(없으면 null).
+    const SharedPtr<const BehaviorTreeTemplateSet>& CurrentTemplates() const noexcept {
+        return templates_;
+    }
+
+    const BehaviorTreeTemplate* RootTemplate() const noexcept;
+    const BehaviorTreeTemplate* CurrentTemplate() const noexcept;
+
+    // 쓰는 BlackboardComponent다(등록 때 주인 Actor에서 찾는다 — UE GetBlackboardComponent).
+    ObjectHandle Blackboard() const noexcept {
+        return blackboard_;
+    }
+
+    void CacheBlackboardComponent(ObjectHandle blackboard) noexcept {
+        if (!blackboard.IsNull()) {
+            blackboard_ = blackboard;
+        }
+    }
+
+    // 실행 중인 task·트리 설명을 out 끝에 붙인다(UE DescribeActiveTasks·DescribeActiveTrees). 오류:
+    // 할당 실패.
+    Result<void> DescribeActiveTasks(String& out) const noexcept;
+    Result<void> DescribeActiveTrees(String& out) const noexcept;
+
+    // node memory 블록을 persistent 사본과 주고받는다(UE CopyInstanceMemoryToPersistent·
+    // FromPersistent — 탐색 되돌림).
+    void CopyInstanceMemoryToPersistent() noexcept;
+    void CopyInstanceMemoryFromPersistent() noexcept;
+
+protected:
+    Result<void> OnRegister() noexcept override;
+    void OnUnregister() noexcept override;
+    void OnTick(const TickContext& context) noexcept override;
+
+private:
+    // 실행 요청이다(UE FBTNodeExecutionInfo).
+    struct ExecutionRequest {
+        BtNodeIndex searchStart;
+        BtNodeIndex searchEnd;
+        const BtRuntimeComposite* executeNode = nullptr;
+        uint16 executeInstanceIndex = 0;
+        BtNodeResult continueWithResult = BtNodeResult::Succeeded;
+        bool tryNextChild = false;
+        bool isRestart = false;
+    };
+
+    // 탐색이 고른 다음 실행이다(UE FBTPendingExecutionInfo).
+    struct PendingExecution {
+        bool IsSet() const noexcept {
+            return (nextTask != nullptr || outOfNodes) && !locked;
+        }
+
+        bool IsLocked() const noexcept {
+            return locked;
+        }
+
+        void Lock() noexcept {
+            locked = true;
+        }
+
+        void Unlock() noexcept {
+            locked = false;
+        }
+
+        const BtRuntimeTask* nextTask = nullptr;
+        bool outOfNodes = false;
+        bool locked = false;
+    };
+
+    // 시작할 트리다(UE FBTTreeStartInfo).
+    struct TreeStartInfo {
+        bool IsSet() const noexcept {
+            return static_cast<bool>(templates);
+        }
+
+        bool HasPendingInitialize() const noexcept {
+            return pendingInitialize && IsSet();
+        }
+
+        SharedPtr<const BehaviorTreeTemplateSet> templates;
+        BtExecutionMode mode = BtExecutionMode::Looped;
+        bool pendingInitialize = false;
+    };
+
+    // 미룬 branch action이다(UE FBranchActionInfo).
+    struct BranchActionInfo {
+        const BtRuntimeNode* node = nullptr;
+        BtNodeResult continueWithResult = BtNodeResult::Succeeded;
+        BtBranchAction action = BtBranchAction::None;
+    };
+
+    // task 메시지 관찰자다(UE TaskMessageObservers).
+    struct TaskMessageObserver {
+        BtNodeIndex task;
+        AiMessageObserverHandle handle = InvalidAiMessageObserverHandle;
+    };
+
+    // UE 같은 이름 함수들(Private/BehaviorTree/BehaviorTreeComponent*.cpp).
+    Result<void> ProcessPendingInitialize() noexcept;
+    void ClearTaskMessageObservers() noexcept;
+    Result<void> PushRootInstance(const BehaviorTreeTemplate& tree) noexcept;
+    Result<uint16> UpdateInstanceId(const BehaviorTreeTemplate& tree,
+                                    const BtRuntimeNode* originNode, int32 originInstance) noexcept;
+    Result<void> ReserveInstanceCapacity(const BehaviorTreeTemplate& tree) noexcept;
+    bool IsBlackboardCompatible(const BehaviorTreeTemplate& tree) noexcept;
+    // 노드 memory 초기화·정리다(UE FBehaviorTreeInstance::Initialize·CleanupNodes — base는
+    // instance memory 블록 시작).
+    void InitializeNodes(const BtRuntimeComposite& node, uint8* base, BtMemoryInit reason) noexcept;
+    void InitializeNode(const BtRuntimeNode& node, uint8* base, BtMemoryInit reason) noexcept;
+    void CleanupNodes(const BtRuntimeComposite& node, uint8* base, BtMemoryClear reason) noexcept;
+    void CleanupInstance(BtInstance& instance, BtMemoryClear reason) noexcept;
+    void RemoveAllInstances() noexcept;
+    void OnTreeFinished() noexcept;
+    void EvaluateBranch(BtNodeResult continueWithResult) noexcept;
+    bool IsExecutingBranch(const BtRuntimeNode& node, int32 childIndex) const noexcept;
+    void ProcessExecutionRequest() noexcept;
+    void ProcessPendingExecution() noexcept;
+    void RollbackSearchChanges() noexcept;
+    bool DeactivateUpTo(const BtRuntimeComposite& node, uint16 nodeInstanceIndex,
+                        BtNodeResult& nodeResult, int32& lastDeactivatedChildIndex) noexcept;
+    void ApplySearchData(const BtRuntimeNode* newActiveNode) noexcept;
+    void ApplyDiscardedSearch() noexcept;
+    // 대기열(searchData_.pendingUpdates)을 적용한다(UE ApplyAllSearchUpdates·
+    // ApplySearchUpdatesImpl).
+    void ApplyAllSearchUpdates(int32 newNodeExecutionIndex, bool doPostUpdate) noexcept;
+    void ApplySearchUpdates(int32 newNodeExecutionIndex, bool postUpdate) noexcept;
+    void TickNewlyAddedAuxNodes() noexcept;
+    void ExecuteTask(const BtRuntimeTask& task) noexcept;
+    void AbortCurrentTask() noexcept;
+    bool TrackPendingLatentAborts() noexcept;
+    void TrackNewLatentAborts() noexcept;
+    bool HasActiveLatentAborts() const noexcept;
+    void ReceivedTaskMessage(const BtRuntimeTask& task, const AiMessage& message) noexcept;
+    void SuspendBranchActions(BtBranchAction actions) noexcept;
+    void ResumeBranchActions() noexcept;
+    bool IsSuspended(BtBranchAction action) const noexcept;
+    void QueueBranchAction(const BtRuntimeNode* node, BtNodeResult result,
+                           BtBranchAction action) noexcept;
+    void ApplyTickSchedule() noexcept;
+    bool FindCommonParent(const BtRuntimeComposite& nodeA, uint16 instanceA,
+                          const BtRuntimeComposite& nodeB, uint16 instanceB,
+                          const BtRuntimeComposite*& commonParent,
+                          uint16& commonInstance) const noexcept;
+    StringView CurrentAssetName() const noexcept;
+
+    // branch action suspend 범위다(UE FBTSuspendBranchActionsScoped).
+    class SuspendScope {
+    public:
+        SuspendScope(BehaviorTreeComponent& owner, BtBranchAction actions) noexcept
+            : owner_(owner) {
+            owner_.SuspendBranchActions(actions);
+        }
+
+        SuspendScope(const SuspendScope&) = delete;
+        SuspendScope& operator=(const SuspendScope&) = delete;
+
+        ~SuspendScope() noexcept {
+            owner_.ResumeBranchActions();
+        }
+
+    private:
+        BehaviorTreeComponent& owner_;
+    };
+
+    friend struct BtSearchData;
+    friend class BtRuntimeComposite;
+
+    ROCKS_NATIVE() Allocator* allocator_ = nullptr;
+    ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> templates_;
+    ROCKS_NATIVE() Array<BtInstance> instanceStack_;
+    ROCKS_NATIVE() Array<BtInstanceId> knownInstances_;
+    ROCKS_NATIVE() BtSearchData searchData_;
+    // UnregisterAuxNodesInBranch가 대기열을 잠시 옮겨 두는 자리다(용량은 대기열과 같다).
+    ROCKS_NATIVE() Array<BtSearchUpdate> spareUpdates_;
+    ROCKS_NATIVE() ExecutionRequest executionRequest_;
+    ROCKS_NATIVE() PendingExecution pendingExecution_;
+    ROCKS_NATIVE() TreeStartInfo treeStartInfo_;
+    ROCKS_NATIVE() Array<BranchActionInfo> pendingBranchActions_;
+    ROCKS_NATIVE() Array<TaskMessageObserver> taskMessageObservers_;
+    ROCKS_NATIVE() RandomStream random_;
+    ROCKS_NATIVE() ObjectHandle blackboard_;
+    ROCKS_NATIVE() BtBranchAction suspendedBranchActions_ = BtBranchAction::None;
+    ROCKS_NATIVE() uint16 activeInstanceIndex_ = 0;
+    ROCKS_NATIVE() float nextTickDeltaTime_ = 0.0f;
+    ROCKS_NATIVE() float accumulatedTickDeltaTime_ = 0.0f;
+    ROCKS_NATIVE() float currentFrameDeltaTime_ = 0.0f;
+    ROCKS_NATIVE() bool isRunning_ = false;
+    ROCKS_NATIVE() bool isPaused_ = false;
+    ROCKS_NATIVE() bool requestedFlowUpdate_ = false;
+    ROCKS_NATIVE() bool requestedStop_ = false;
+    ROCKS_NATIVE() bool waitingForLatentAborts_ = false;
+    ROCKS_NATIVE() bool loopExecution_ = false;
+    ROCKS_NATIVE() bool tickedOnce_ = false;
+};
+
+} // namespace rocks

@@ -1,0 +1,824 @@
+#include "../AiLog.h"
+
+#include <Ai/BehaviorTree/BehaviorTreeComponent.h>
+#include <Ai/BehaviorTree/BehaviorTreeTemplate.h>
+#include <Ai/BehaviorTree/Runtime/BtRuntimeAuxiliary.h>
+#include <Ai/BehaviorTree/Runtime/BtRuntimeComposite.h>
+#include <Ai/BehaviorTree/Runtime/BtRuntimeDecorator.h>
+#include <Ai/BehaviorTree/Runtime/BtRuntimeTask.h>
+#include <Core/Move.h>
+#include <Platform/Fatal.h>
+
+#include <string.h>
+
+// behavior tree 실행 요청과 탐색이다(UE UBehaviorTreeComponent::RequestExecution·
+// ProcessExecutionRequest·ApplySearchData 등 — Docs/Design/AiRuntime 4.5절).
+namespace rocks {
+
+namespace {
+
+BtSearchUpdate BehaviorTreeRemoveUpdate(const BtRuntimeAuxiliary& node,
+                                        uint16 instanceIndex) noexcept {
+    BtSearchUpdate update;
+    update.auxNode = &node;
+    update.instanceIndex = instanceIndex;
+    update.mode = BtNodeUpdateMode::Remove;
+    return update;
+}
+
+// 활성 instance에서 탐색을 이어 갈 composite다(UE: 활성 노드 없음 = 뿌리, composite = 그것,
+// task = 그 부모).
+const BtRuntimeComposite* BehaviorTreeExecuteParent(const BtInstance& instance) noexcept {
+    if (instance.activeNode == nullptr) {
+        return instance.rootNode;
+    }
+
+    if (instance.activeNodeType == BtActiveNode::Composite) {
+        return static_cast<const BtRuntimeComposite*>(instance.activeNode);
+    }
+
+    return instance.activeNode->ParentNode();
+}
+
+} // namespace
+
+// --- 요청(4.5절) ---
+
+void BehaviorTreeComponent::RequestExecution(BtNodeResult continueWithResult) noexcept {
+    // task 도우미는 InProgress·Aborted로 잇지 않는다(UE RequestBranchEvaluation).
+    if (continueWithResult == BtNodeResult::Aborted ||
+        continueWithResult == BtNodeResult::InProgress) {
+        return;
+    }
+
+    if (IsSuspended(BtBranchAction::ActiveNodeEvaluate)) {
+        QueueBranchAction(ActiveNode(), continueWithResult, BtBranchAction::ActiveNodeEvaluate);
+        return;
+    }
+
+    EvaluateBranch(continueWithResult);
+}
+
+void BehaviorTreeComponent::EvaluateBranch(BtNodeResult continueWithResult) noexcept {
+    if (activeInstanceIndex_ >= instanceStack_.Size()) {
+        return;
+    }
+
+    const BtInstance& active = instanceStack_[activeInstanceIndex_];
+    const BtRuntimeComposite* parent = BehaviorTreeExecuteParent(active);
+    const BtRuntimeNode& requestedBy =
+        active.activeNode != nullptr ? *active.activeNode : *active.rootNode;
+    RequestExecution(*parent, static_cast<int32>(instanceStack_.Size()) - 1, requestedBy, -1,
+                     continueWithResult);
+}
+
+bool BehaviorTreeComponent::IsExecutingBranch(const BtRuntimeNode& node,
+                                              int32 childIndex) const noexcept {
+    const int32 instanceIndex = FindInstanceContainingNode(node);
+    if (instanceIndex < 0 ||
+        instanceStack_[static_cast<usize>(instanceIndex)].activeNode == nullptr) {
+        return false;
+    }
+
+    const BtInstance& instance = instanceStack_[static_cast<usize>(instanceIndex)];
+    if (&node == instance.rootNode || &node == instance.activeNode) {
+        return true;
+    }
+
+    const BtRuntimeComposite* parent = node.ParentNode();
+    if (parent == nullptr) {
+        return false;
+    }
+
+    // 다음 가지 순번과 비교한다.
+    const BtExecutionIndex activeIndex = instance.activeNode->ExecutionIndex();
+    const BtExecutionIndex nextChildIndex = parent->ChildExecutionIndex(childIndex + 1);
+    return activeIndex >= node.ExecutionIndex() && activeIndex < nextChildIndex;
+}
+
+bool BehaviorTreeComponent::FindCommonParent(const BtRuntimeComposite& nodeA, uint16 instanceA,
+                                             const BtRuntimeComposite& nodeB, uint16 instanceB,
+                                             const BtRuntimeComposite*& commonParent,
+                                             uint16& commonInstance) const noexcept {
+    // 같은 instance(뿌리에 가까운 쪽)의 두 노드를 구한다.
+    commonInstance = instanceA <= instanceB ? instanceA : instanceB;
+    const BtInstance& common = instanceStack_[commonInstance];
+
+    const BtRuntimeComposite* a =
+        commonInstance == instanceA ? &nodeA : common.activeNode->ParentNode();
+    const BtRuntimeComposite* b =
+        commonInstance == instanceB ? &nodeB : common.activeNode->ParentNode();
+
+    // 활성 노드가 뿌리였으면(부모 없음) 뿌리다.
+    if (a == nullptr && commonInstance != instanceA) {
+        a = common.rootNode;
+    }
+
+    if (b == nullptr && commonInstance != instanceB) {
+        b = common.rootNode;
+    }
+
+    if (a == nullptr || b == nullptr) {
+        // 실행 흐름이 깨졌다(UE Fatal).
+        platform::Fatal(
+            "BehaviorTreeComponent::FindCommonParent has no node in the common instance");
+    }
+
+    while (a->TreeDepth() > b->TreeDepth()) {
+        a = a->ParentNode();
+    }
+
+    while (b->TreeDepth() > a->TreeDepth()) {
+        b = b->ParentNode();
+    }
+
+    while (a != b) {
+        a = a->ParentNode();
+        b = b->ParentNode();
+    }
+
+    commonParent = a;
+    return true;
+}
+
+void BehaviorTreeComponent::RequestExecution(const BtRuntimeComposite& requestedOn,
+                                             int32 instanceIndex, const BtRuntimeNode& requestedBy,
+                                             int32 requestedByChildIndex,
+                                             BtNodeResult continueWithResult) noexcept {
+    if (!isRunning_ || activeInstanceIndex_ >= instanceStack_.Size()) {
+        return;
+    }
+
+    // 노드가 다 떨어진 대기를 먼저 처리해야 한다.
+    if (pendingExecution_.IsSet() && pendingExecution_.outOfNodes) {
+        return;
+    }
+
+    const uint16 instance = static_cast<uint16>(instanceIndex);
+    const bool switchToHigherPriority = continueWithResult == BtNodeResult::Aborted;
+    const bool alreadyHasRequest = executionRequest_.executeNode != nullptr;
+
+    BtNodeIndex executionIndex{instance, requestedBy.ExecutionIndex()};
+    BtExecutionIndex lastExecutionIndex = InvalidBtExecutionIndex;
+
+    // 미룬 branch action이 지울 가지 안의 요청은 버린다.
+    if (suspendedBranchActions_ != BtBranchAction::None) {
+        for (const BranchActionInfo& info : pendingBranchActions_) {
+            const BtRuntimeComposite* branchRoot = nullptr;
+            if (info.action == BtBranchAction::DecoratorDeactivate && info.node != nullptr) {
+                const auto* decorator = static_cast<const BtRuntimeAuxiliary*>(info.node);
+                const BtRuntimeNode* myNode = decorator->MyNode();
+                if (myNode != nullptr && myNode->Kind() == BtRuntimeNodeKind::Composite) {
+                    branchRoot = static_cast<const BtRuntimeComposite*>(myNode);
+                }
+            } else if (info.action == BtBranchAction::UnregisterAuxNodes) {
+                branchRoot = static_cast<const BtRuntimeComposite*>(info.node);
+            }
+
+            if (branchRoot == nullptr) {
+                continue;
+            }
+
+            const int32 branchInstance = FindInstanceContainingNode(*branchRoot);
+            if (branchInstance < 0) {
+                continue;
+            }
+
+            const BtNodeIndex from{static_cast<uint16>(branchInstance),
+                                   branchRoot->ExecutionIndex()};
+            const BtNodeIndex to{static_cast<uint16>(branchInstance),
+                                 branchRoot->LastExecutionIndex()};
+            // 범위 [from, to] 안이다(UE FBTNodeIndexRange::Contains).
+            if (!executionIndex.TakesPriorityOver(from) && !to.TakesPriorityOver(executionIndex)) {
+                return;
+            }
+        }
+    }
+
+    if (switchToHigherPriority && requestedByChildIndex >= 0) {
+        executionIndex.executionIndex =
+            requestedOn.ChildExecutionIndex(requestedByChildIndex, BtChildIndexMode::FirstNode);
+        // 허락 범위 밖 첫 순번이다.
+        lastExecutionIndex =
+            requestedOn.ChildExecutionIndex(requestedByChildIndex + 1, BtChildIndexMode::FirstNode);
+    }
+
+    const BtNodeIndex searchEnd{instance, lastExecutionIndex};
+
+    // 이미 더 앞선 요청이 있으면 끝 범위만 고친다.
+    if (alreadyHasRequest && executionRequest_.searchStart.TakesPriorityOver(executionIndex)) {
+        if (switchToHigherPriority) {
+            if (executionRequest_.searchEnd.IsSet() &&
+                executionRequest_.searchEnd.TakesPriorityOver(searchEnd)) {
+                executionRequest_.searchEnd = searchEnd;
+            }
+        } else if (executionRequest_.searchEnd.IsSet()) {
+            executionRequest_.searchEnd = BtNodeIndex();
+        }
+
+        return;
+    }
+
+    // 탐색 결과 적용·latent 중단 대기 중에는 비활성 가지의 요청을 버린다.
+    if (searchData_.filterOutRequestFromDeactivatedBranch || waitingForLatentAborts_) {
+        if (searchData_.searchRootNode != executionIndex &&
+            searchData_.searchRootNode.TakesPriorityOver(executionIndex) &&
+            searchData_.deactivatedBranchStart.IsSet()) {
+            if (executionIndex.instanceIndex > searchData_.deactivatedBranchStart.instanceIndex) {
+                return;
+            }
+
+            if (executionIndex.instanceIndex == searchData_.deactivatedBranchStart.instanceIndex &&
+                executionIndex.executionIndex >=
+                    searchData_.deactivatedBranchStart.executionIndex &&
+                executionIndex.executionIndex < searchData_.deactivatedBranchEnd.executionIndex) {
+                return;
+            }
+        }
+    }
+
+    if (switchToHigherPriority) {
+        // 요청 가지의 decorator를 본다(지금 실행 중인 가지의 다시 시작이면 보지 않는다).
+        const bool checkDecorators =
+            requestedByChildIndex >= 0 && !IsExecutingBranch(requestedBy, requestedByChildIndex);
+        if (checkDecorators &&
+            !requestedOn.DoDecoratorsAllowExecution(*this, instanceIndex, requestedByChildIndex)) {
+            return;
+        }
+
+        // 요청 노드와 앞 공통·활성 노드의 공통 부모를 구한다.
+        const BtRuntimeComposite* currentNode = executionRequest_.executeNode;
+        uint16 currentInstance = executionRequest_.executeInstanceIndex;
+        if (currentNode == nullptr) {
+            currentNode = BehaviorTreeExecuteParent(instanceStack_[activeInstanceIndex_]);
+            currentInstance = activeInstanceIndex_;
+        }
+
+        if (executionRequest_.executeNode != &requestedOn) {
+            const BtRuntimeComposite* commonParent = nullptr;
+            uint16 commonInstance = InvalidBtExecutionIndex;
+            (void)FindCommonParent(requestedOn, instance, *currentNode, currentInstance,
+                                   commonParent, commonInstance);
+
+            // 공통 부모와 요청 부모 사이 decorator를 본다.
+            int32 iteratorInstance = instanceIndex;
+            for (const BtRuntimeComposite* it = &requestedOn;
+                 it != nullptr && it != commonParent;) {
+                const BtRuntimeComposite* parent = it->ParentNode();
+                int32 childIndex = -1;
+                if (parent == nullptr) {
+                    // instance stack을 올라간다.
+                    if (iteratorInstance <= 0) {
+                        break;
+                    }
+
+                    --iteratorInstance;
+                    const BtRuntimeNode* subtreeTask =
+                        instanceStack_[static_cast<usize>(iteratorInstance)].activeNode;
+                    parent = subtreeTask->ParentNode();
+                    childIndex = parent->GetChildIndex(*subtreeTask);
+                } else {
+                    childIndex = parent->GetChildIndex(*it);
+                }
+
+                if (!parent->DoDecoratorsAllowExecution(*this, iteratorInstance, childIndex)) {
+                    return;
+                }
+
+                it = parent;
+            }
+
+            executionRequest_.executeNode = commonParent;
+            executionRequest_.executeInstanceIndex = commonInstance;
+        }
+    } else {
+        // 논리 연산이 있는 가지 decorator의 요청이면 아직 허락할 때 무시한다.
+        const bool checkDecorators =
+            requestedByChildIndex >= 0 &&
+            static_cast<usize>(requestedByChildIndex) < requestedOn.ChildCount() &&
+            !requestedOn.ChildDecoratorOps(static_cast<usize>(requestedByChildIndex)).IsEmpty() &&
+            requestedBy.Kind() == BtRuntimeNodeKind::Decorator;
+        if (checkDecorators &&
+            requestedOn.DoDecoratorsAllowExecution(*this, instanceIndex, requestedByChildIndex)) {
+            return;
+        }
+
+        executionRequest_.executeNode = &requestedOn;
+        executionRequest_.executeInstanceIndex = instance;
+    }
+
+    // 끝 범위는 높은 우선순위로 바꿀 때나 앞 범위가 더 좁을 때만 둔다.
+    if ((!alreadyHasRequest && switchToHigherPriority) ||
+        (executionRequest_.searchEnd.IsSet() &&
+         executionRequest_.searchEnd.TakesPriorityOver(searchEnd))) {
+        executionRequest_.searchEnd = searchEnd;
+    }
+
+    executionRequest_.searchStart = executionIndex;
+    executionRequest_.continueWithResult = continueWithResult;
+    executionRequest_.tryNextChild = !switchToHigherPriority;
+    executionRequest_.isRestart = &requestedBy != ActiveNode();
+    pendingExecution_.Lock();
+
+    // 더 중요한 요청이면 지금 탐색을 멈춘다.
+    if (searchData_.searchInProgress) {
+        searchData_.postponeSearch = true;
+    }
+
+    // latent 중단 중에는 요청만 모으고 그 탐색의 변경을 되돌린다.
+    const bool activeNodeAborting =
+        !instanceStack_.IsEmpty() &&
+        instanceStack_[instanceStack_.Size() - 1].activeNodeType == BtActiveNode::AbortingTask;
+    if (waitingForLatentAborts_ || activeNodeAborting) {
+        executionRequest_.searchEnd = BtNodeIndex();
+        RollbackSearchChanges();
+    }
+
+    if (!waitingForLatentAborts_) {
+        ScheduleExecutionUpdate();
+    }
+}
+
+// --- 탐색(4.5절) ---
+
+void BehaviorTreeComponent::ProcessExecutionRequest() noexcept {
+    requestedFlowUpdate_ = false;
+    if (!IsRegistered() || activeInstanceIndex_ >= instanceStack_.Size()) {
+        return;
+    }
+
+    if (isPaused_ || waitingForLatentAborts_) {
+        return;
+    }
+
+    if (pendingExecution_.IsSet()) {
+        ProcessPendingExecution();
+        return;
+    }
+
+    if (executionRequest_.executeNode == nullptr) {
+        return;
+    }
+
+    bool searchValid = true;
+    searchData_.rollbackInstanceIndex = activeInstanceIndex_;
+    searchData_.rollbackDeactivatedBranchStart = searchData_.deactivatedBranchStart;
+    searchData_.rollbackDeactivatedBranchEnd = searchData_.deactivatedBranchEnd;
+    searchData_.searchRootNode = BtNodeIndex{executionRequest_.executeInstanceIndex,
+                                             executionRequest_.executeNode->ExecutionIndex()};
+
+    BtNodeResult nodeResult = executionRequest_.continueWithResult;
+    const BtRuntimeTask* nextTask = nullptr;
+
+    // 탐색 되돌림용 사본이다.
+    CopyInstanceMemoryToPersistent();
+
+    // 실행 노드까지 비활성으로 만든다.
+    if (instanceStack_[activeInstanceIndex_].activeNode != executionRequest_.executeNode) {
+        int32 lastDeactivatedChild = -1;
+        const bool deactivated =
+            DeactivateUpTo(*executionRequest_.executeNode, executionRequest_.executeInstanceIndex,
+                           nodeResult, lastDeactivatedChild);
+        if (!deactivated) {
+            // 트리를 다시 시작했다 — 대기 갱신은 버린다.
+            searchData_.pendingUpdates.Clear();
+            return;
+        }
+
+        if (lastDeactivatedChild != -1) {
+            // 결과 적용 중 요청을 거를 비활성 가지다.
+            const uint16 executeInstance = executionRequest_.executeInstanceIndex;
+            searchData_.deactivatedBranchStart = BtNodeIndex{
+                executeInstance, executionRequest_.executeNode->ChildExecutionIndex(
+                                     lastDeactivatedChild, BtChildIndexMode::FirstNode)};
+            searchData_.deactivatedBranchEnd = BtNodeIndex{
+                executeInstance, executionRequest_.executeNode->ChildExecutionIndex(
+                                     lastDeactivatedChild + 1, BtChildIndexMode::FirstNode)};
+        }
+    }
+
+    const BtRuntimeComposite* testNode = executionRequest_.executeNode;
+    searchData_.AssignSearchId();
+    searchData_.postponeSearch = false;
+    searchData_.searchInProgress = true;
+
+    // 뿌리 활성은 부모 composite가 할 수 없다.
+    {
+        BtInstance& active = instanceStack_[activeInstanceIndex_];
+        if (active.activeNode == nullptr) {
+            active.activeNode = active.rootNode;
+            active.rootNode->OnNodeActivation(searchData_);
+        }
+    }
+
+    if (!executionRequest_.tryNextChild) {
+        // 다시 시작: 탐색 시작보다 덜 중요한 보조 노드를 뺀다.
+        const BtNodeIndex start = executionRequest_.searchStart;
+        const BtNodeIndex deactivate{start.instanceIndex,
+                                     static_cast<BtExecutionIndex>(start.executionIndex - 1)};
+        UnregisterAuxNodesUpTo(start.executionIndex != 0 ? deactivate : start);
+
+        // 탐색 범위를 쓰도록 실행 노드를 다시 활성한다.
+        executionRequest_.executeNode->OnNodeRestart(searchData_);
+        searchData_.searchStart = executionRequest_.searchStart;
+        searchData_.searchEnd = executionRequest_.searchEnd;
+    } else {
+        // 요청 노드의 보조 노드는 우선순위가 높으므로 남긴다.
+        if (executionRequest_.continueWithResult == BtNodeResult::Failed) {
+            UnregisterAuxNodesUpTo(executionRequest_.searchStart);
+        }
+
+        searchData_.searchStart = BtNodeIndex();
+        searchData_.searchEnd = BtNodeIndex();
+    }
+
+    // 다음 task를 찾는다.
+    while (testNode != nullptr && nextTask == nullptr) {
+        const int32 childBranch = testNode->FindChildToExecute(searchData_, nodeResult);
+        if (searchData_.postponeSearch) {
+            testNode = nullptr;
+            searchValid = false;
+        } else if (childBranch == BtChildReturnToParent) {
+            const BtRuntimeNode* childNode = testNode;
+            const BtRuntimeComposite* previous = testNode;
+            testNode = testNode->ParentNode();
+
+            if (testNode == nullptr) {
+                // instance를 떠난다: 뿌리를 직접 비활성한다.
+                previous->OnNodeDeactivation(searchData_, nodeResult);
+
+                // 맨 위 instance는 반복할 수 있게 stack에 남긴다.
+                if (activeInstanceIndex_ > 0) {
+                    instanceStack_[activeInstanceIndex_].DeactivateNodes(searchData_,
+                                                                         activeInstanceIndex_);
+                    (void)searchData_.pendingNotifies.TryPushBack(
+                        BtSearchUpdateNotify{activeInstanceIndex_, nodeResult});
+                    --activeInstanceIndex_;
+
+                    childNode = instanceStack_[activeInstanceIndex_].activeNode;
+                    testNode = childNode->ParentNode();
+                }
+            }
+
+            if (testNode != nullptr) {
+                const bool requestedFromValidInstance =
+                    activeInstanceIndex_ <= executionRequest_.executeInstanceIndex;
+                testNode->OnChildDeactivation(searchData_,
+                                              testNode->GetChildIndex(searchData_, *childNode),
+                                              nodeResult, requestedFromValidInstance);
+            }
+        } else if (childBranch >= 0 && static_cast<usize>(childBranch) < testNode->ChildCount()) {
+            const BtRuntimeNode* child = testNode->ChildNode(childBranch);
+            if (child->Kind() == BtRuntimeNodeKind::Task) {
+                nextTask = static_cast<const BtRuntimeTask*>(child);
+                testNode = nullptr;
+            } else {
+                testNode = static_cast<const BtRuntimeComposite*>(child);
+            }
+        }
+    }
+
+    // 찾은 task가 요청 범위 안인지 본다.
+    if (nextTask != nullptr) {
+        const BtNodeIndex nextTaskIndex{activeInstanceIndex_, nextTask->ExecutionIndex()};
+        searchValid = nextTaskIndex.TakesPriorityOver(executionRequest_.searchEnd);
+
+        // 자신을 다시 시작하지 않는 task가 이미 실행 중이면 탐색을 버린다.
+        if (searchValid && nextTask->IgnoreRestartSelf() &&
+            instanceStack_[activeInstanceIndex_].HasActiveNode(nextTaskIndex.executionIndex)) {
+            searchValid = false;
+        }
+    }
+
+    // latent 중단이 끝날 때까지 탐색 전 상태를 지키려면 변경을 되돌린다(UE).
+    if (!searchValid || searchData_.postponeSearch) {
+        RollbackSearchChanges();
+    }
+
+    searchData_.searchInProgress = false;
+
+    if (searchData_.postponeSearch) {
+        // 더 중요한 요청이 왔다 — 다음 Tick에 다시 탐색한다.
+        ScheduleExecutionUpdate();
+        return;
+    }
+
+    executionRequest_ = ExecutionRequest();
+
+    // AbortCurrentTask가 새 요청을 하면 다시 잠긴다.
+    pendingExecution_.Unlock();
+
+    if (searchValid) {
+        if (instanceStack_[instanceStack_.Size() - 1].activeNodeType == BtActiveNode::ActiveTask) {
+            // 중단한 task가 비활성 가지 안에서 하는 요청을 막는다.
+            searchData_.filterOutRequestFromDeactivatedBranch = true;
+            AbortCurrentTask();
+            searchData_.filterOutRequestFromDeactivatedBranch = false;
+        }
+
+        // 모두 되돌렸으면 잠겨 있다.
+        if (!pendingExecution_.IsLocked()) {
+            pendingExecution_.nextTask = nextTask;
+            pendingExecution_.outOfNodes = nextTask == nullptr;
+        }
+    }
+
+    ProcessPendingExecution();
+}
+
+void BehaviorTreeComponent::ProcessPendingExecution() noexcept {
+    // 지금 task가 아직 중단 중이면 잇지 못한다.
+    if (waitingForLatentAborts_ || !pendingExecution_.IsSet()) {
+        return;
+    }
+
+    const PendingExecution saved = pendingExecution_;
+    pendingExecution_ = PendingExecution();
+
+    // 새 task보다 덜 중요한 보조 노드를 모은다(반복 decorator 등).
+    const BtNodeIndex nextTaskIndex =
+        saved.nextTask != nullptr
+            ? BtNodeIndex{activeInstanceIndex_, saved.nextTask->ExecutionIndex()}
+            : BtNodeIndex{0, 0};
+    UnregisterAuxNodesUpTo(nextTaskIndex);
+
+    // 실행 가지 판정이 맞지 않는 동안 모든 branch action을 미룬다.
+    SuspendBranchActions(BtBranchAction::All);
+
+    ApplySearchData(saved.nextTask);
+
+    // 활성 instance 위 instance를 보관하고 뺀다(AI2d).
+    if (instanceStack_.Size() > static_cast<usize>(activeInstanceIndex_) + 1) {
+        for (usize index = static_cast<usize>(activeInstanceIndex_) + 1;
+             index < instanceStack_.Size(); ++index) {
+            CleanupInstance(instanceStack_[index], BtMemoryClear::StoreSubtree);
+        }
+
+        const usize keep = static_cast<usize>(activeInstanceIndex_) + 1;
+        const Result<void> removed = instanceStack_.TryRemoveAt(keep, instanceStack_.Size() - keep);
+        ROCKS_ASSERT(removed);
+    }
+
+    if (saved.nextTask != nullptr && activeInstanceIndex_ < instanceStack_.Size()) {
+        // ExecuteTask가 활성 task를 둔 뒤 resume한다.
+        ExecuteTask(*saved.nextTask);
+        return;
+    }
+
+    ResumeBranchActions();
+    OnTreeFinished();
+}
+
+void BehaviorTreeComponent::RollbackSearchChanges() noexcept {
+    if (searchData_.rollbackInstanceIndex < 0) {
+        return;
+    }
+
+    activeInstanceIndex_ = static_cast<uint16>(searchData_.rollbackInstanceIndex);
+    searchData_.deactivatedBranchStart = searchData_.rollbackDeactivatedBranchStart;
+    searchData_.deactivatedBranchEnd = searchData_.rollbackDeactivatedBranchEnd;
+
+    searchData_.rollbackInstanceIndex = -1;
+    searchData_.rollbackDeactivatedBranchStart = BtNodeIndex();
+    searchData_.rollbackDeactivatedBranchEnd = BtNodeIndex();
+
+    if (searchData_.preserveActiveNodeMemoryOnRollback) {
+        for (BtInstance& instance : instanceStack_) {
+            BtInstanceId& info = knownInstances_[instance.instanceIdIndex];
+            const usize size =
+                instance.activeNode != nullptr ? instance.activeNode->InstanceMemorySize() : 0;
+            if (size != 0) {
+                // 중단 중 활성 노드 memory는 지금 값을 보관 사본에 먼저 옮긴다.
+                const uint32 offset = instance.activeNode->MemoryOffset();
+                memcpy(info.persistentMemory.Data() + offset,
+                       instance.instanceMemory.Data() + offset, size);
+            }
+
+            instance.instanceMemory.CopyFrom(info.persistentMemory);
+        }
+    } else {
+        CopyInstanceMemoryFromPersistent();
+    }
+
+    ApplyDiscardedSearch();
+}
+
+bool BehaviorTreeComponent::DeactivateUpTo(const BtRuntimeComposite& node, uint16 nodeInstanceIndex,
+                                           BtNodeResult& nodeResult,
+                                           int32& lastDeactivatedChildIndex) noexcept {
+    const BtRuntimeNode* deactivatedChild = instanceStack_[activeInstanceIndex_].activeNode;
+    bool deactivateRoot = true;
+
+    if (deactivatedChild == nullptr && activeInstanceIndex_ > nodeInstanceIndex) {
+        // 아직 활성하지 않은 instance는 뿌리부터다.
+        deactivatedChild = instanceStack_[activeInstanceIndex_].rootNode;
+        deactivateRoot = false;
+    }
+
+    while (deactivatedChild != nullptr) {
+        const BtRuntimeComposite* notifyParent = deactivatedChild->ParentNode();
+        if (notifyParent != nullptr) {
+            lastDeactivatedChildIndex = notifyParent->GetChildIndex(searchData_, *deactivatedChild);
+            const bool requestedFromValidInstance = activeInstanceIndex_ <= nodeInstanceIndex;
+            notifyParent->OnChildDeactivation(searchData_, lastDeactivatedChildIndex, nodeResult,
+                                              requestedFromValidInstance);
+            deactivatedChild = notifyParent;
+        } else {
+            // instance를 떠난다: 뿌리를 직접 비활성한다.
+            if (deactivateRoot) {
+                instanceStack_[activeInstanceIndex_].rootNode->OnNodeDeactivation(searchData_,
+                                                                                  nodeResult);
+            }
+
+            deactivateRoot = true;
+
+            if (activeInstanceIndex_ == 0) {
+                Log::Warning(LogBehaviorTree,
+                             "Behavior tree ({Asset}) can't find the node to deactivate up to, "
+                             "restarting",
+                             CurrentAssetName());
+                RestartTree();
+                return false;
+            }
+
+            (void)searchData_.pendingNotifies.TryPushBack(
+                BtSearchUpdateNotify{activeInstanceIndex_, nodeResult});
+            --activeInstanceIndex_;
+            deactivatedChild = instanceStack_[activeInstanceIndex_].activeNode;
+        }
+
+        if (deactivatedChild == &node) {
+            break;
+        }
+    }
+
+    return true;
+}
+
+// --- 대기열 적용(4.5절) ---
+
+void BehaviorTreeComponent::ApplySearchData(const BtRuntimeNode* newActiveNode) noexcept {
+    // 탐색이 확정됐다 — 더는 되돌리지 않는다.
+    searchData_.rollbackInstanceIndex = -1;
+    searchData_.rollbackDeactivatedBranchStart = BtNodeIndex();
+    searchData_.rollbackDeactivatedBranchEnd = BtNodeIndex();
+
+    // instance 비활성 알림(하위 트리 끝 delegate)은 AI2d가 보낸다.
+
+    const int32 newNodeExecutionIndex =
+        newActiveNode != nullptr ? newActiveNode->ExecutionIndex() : 0;
+
+    searchData_.filterOutRequestFromDeactivatedBranch = true;
+    ApplyAllSearchUpdates(newNodeExecutionIndex, true);
+    searchData_.filterOutRequestFromDeactivatedBranch = false;
+
+    // 탐색·Tick 순서 차이를 메우려고 새로 더한 보조 노드를 Tick한다.
+    TickNewlyAddedAuxNodes();
+
+    searchData_.pendingUpdates.Clear();
+    searchData_.pendingNotifies.Clear();
+    searchData_.deactivatedBranchStart = BtNodeIndex();
+    searchData_.deactivatedBranchEnd = BtNodeIndex();
+}
+
+void BehaviorTreeComponent::ApplyDiscardedSearch() noexcept {
+    // UE bApplyAuxNodesFromFailedSearches 기본값(거짓)이다 — 대기열·알림만 버린다.
+    searchData_.pendingUpdates.Clear();
+    searchData_.pendingNotifies.Clear();
+}
+
+void BehaviorTreeComponent::ApplyAllSearchUpdates(int32 newNodeExecutionIndex,
+                                                  bool doPostUpdate) noexcept {
+    ApplySearchUpdates(newNodeExecutionIndex, false);
+    if (doPostUpdate) {
+        ApplySearchUpdates(newNodeExecutionIndex, true);
+    }
+}
+
+void BehaviorTreeComponent::ApplySearchUpdates(int32 newNodeExecutionIndex,
+                                               bool postUpdate) noexcept {
+    // 적용 중에는 대기열에 더하지 않는다(UE) — 번호로 돈다.
+    for (usize index = 0; index < searchData_.pendingUpdates.Size(); ++index) {
+        BtSearchUpdate& update = searchData_.pendingUpdates[index];
+        if (update.postUpdate != postUpdate || update.instanceIndex >= instanceStack_.Size()) {
+            continue;
+        }
+
+        // 병렬 task 갱신은 AI2c다.
+        if (update.auxNode == nullptr) {
+            continue;
+        }
+
+        // 뒤 처리가 그 instance를 활성으로 보게 한다.
+        const uint16 savedActiveInstance = activeInstanceIndex_;
+        activeInstanceIndex_ = update.instanceIndex;
+
+        BtInstance& instance = instanceStack_[update.instanceIndex];
+        const BtRuntimeAuxiliary& node = *update.auxNode;
+        const bool active = instance.IsAuxNodeActive(node);
+
+        if ((update.mode == BtNodeUpdateMode::Remove && !active) ||
+            (update.mode == BtNodeUpdateMode::Add &&
+             (active || static_cast<int32>(node.ExecutionIndex()) > newNodeExecutionIndex))) {
+            update.applySkipped = true;
+            activeInstanceIndex_ = savedActiveInstance;
+            continue;
+        }
+
+        // 반복 실행에서 맨 위 뿌리의 service는 빼고 다시 넣지 않는다(UE).
+        if (loopExecution_ && node.Kind() == BtRuntimeNodeKind::Service &&
+            node.MyNode() == instanceStack_[0].rootNode &&
+            (update.mode == BtNodeUpdateMode::Remove || instanceStack_[0].IsAuxNodeActive(node))) {
+            activeInstanceIndex_ = savedActiveInstance;
+            continue;
+        }
+
+        uint8* memory = instance.NodeMemory(node);
+        if (update.mode == BtNodeUpdateMode::Remove) {
+            instance.RemoveFromActiveAuxNodes(node);
+            node.WrappedOnCeaseRelevant(*this, memory);
+        } else {
+            instance.AddToActiveAuxNodes(node);
+            node.WrappedOnBecomeRelevant(*this, memory);
+        }
+
+        activeInstanceIndex_ = savedActiveInstance;
+    }
+}
+
+void BehaviorTreeComponent::TickNewlyAddedAuxNodes() noexcept {
+    for (const BtSearchUpdate& update : searchData_.pendingUpdates) {
+        if (update.applySkipped || update.mode != BtNodeUpdateMode::Add ||
+            update.auxNode == nullptr || update.instanceIndex >= instanceStack_.Size()) {
+            continue;
+        }
+
+        // 다음 필요 시간은 다음 Tick이 다시 구한다.
+        float ignored = 0.0f;
+        BtInstance& instance = instanceStack_[update.instanceIndex];
+        (void)update.auxNode->WrappedTickNode(*this, instance.NodeMemory(*update.auxNode),
+                                              currentFrameDeltaTime_, ignored);
+    }
+}
+
+// --- 보조 노드 빼기(4.5절) ---
+
+void BehaviorTreeComponent::UnregisterAuxNodesUpTo(const BtNodeIndex& index) noexcept {
+    for (usize instanceIndex = 0; instanceIndex < instanceStack_.Size(); ++instanceIndex) {
+        const BtInstance& instance = instanceStack_[instanceIndex];
+        const uint16 instanceNumber = static_cast<uint16>(instanceIndex);
+        for (const BtRuntimeAuxiliary* node : instance.activeAuxNodes) {
+            const BtNodeIndex auxIndex{instanceNumber, node->ExecutionIndex()};
+            if (index.TakesPriorityOver(auxIndex)) {
+                searchData_.AddUniqueUpdate(BehaviorTreeRemoveUpdate(*node, instanceNumber));
+            }
+        }
+    }
+}
+
+void BehaviorTreeComponent::UnregisterAuxNodesInRange(const BtNodeIndex& from,
+                                                      const BtNodeIndex& to) noexcept {
+    for (usize instanceIndex = 0; instanceIndex < instanceStack_.Size(); ++instanceIndex) {
+        const BtInstance& instance = instanceStack_[instanceIndex];
+        const uint16 instanceNumber = static_cast<uint16>(instanceIndex);
+        for (const BtRuntimeAuxiliary* node : instance.activeAuxNodes) {
+            const BtNodeIndex auxIndex{instanceNumber, node->ExecutionIndex()};
+            if (from.TakesPriorityOver(auxIndex) && auxIndex.TakesPriorityOver(to)) {
+                searchData_.AddUniqueUpdate(BehaviorTreeRemoveUpdate(*node, instanceNumber));
+            }
+        }
+    }
+}
+
+void BehaviorTreeComponent::UnregisterAuxNodesInBranch(const BtRuntimeComposite& node,
+                                                       bool applyImmediately) noexcept {
+    const int32 instanceIndex = FindInstanceContainingNode(node);
+    if (instanceIndex < 0) {
+        return;
+    }
+
+    // 바로 적용하면 지금 대기열을 옮겨 두고 같은 용량의 빈 대기열을 쓴다.
+    Array<BtSearchUpdate> saved(*allocator_);
+    if (applyImmediately) {
+        saved = Move(searchData_.pendingUpdates);
+        searchData_.pendingUpdates = Move(spareUpdates_);
+        searchData_.pendingUpdates.Clear();
+    }
+
+    const uint16 instance = static_cast<uint16>(instanceIndex);
+    UnregisterAuxNodesInRange(BtNodeIndex{instance, node.ExecutionIndex()},
+                              BtNodeIndex{instance, node.LastExecutionIndex()});
+
+    if (applyImmediately) {
+        {
+            SuspendScope suspend(*this, BtBranchAction::All);
+            ApplyAllSearchUpdates(0, false);
+        }
+
+        spareUpdates_ = Move(searchData_.pendingUpdates);
+        spareUpdates_.Clear();
+        searchData_.pendingUpdates = Move(saved);
+    }
+}
+
+} // namespace rocks

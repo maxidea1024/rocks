@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Meta/Annotations.h>
 
@@ -75,6 +76,99 @@ using BtTemplateIndex = uint16;
 
 // 없는 template 번호다(하위 트리 참조가 비었을 때).
 inline constexpr BtTemplateIndex InvalidBtTemplateIndex = 0xFFFF;
+
+// 가지 하나의 decorator 논리 연산 수 상한이다(실행기 연산 stack이 고정 크기 — 3.7절 3, 4.5절).
+inline constexpr uint32 MaxBtDecoratorOps = 0xFF;
+
+// 트리 실행 방식이다(UE EBTExecutionMode — 4.4절).
+enum class BtExecutionMode : uint8 {
+    // 끝나면 멈춘다.
+    SingleRun,
+    // 끝나면 뿌리부터 다시 한다.
+    Looped
+};
+
+// 정지 방식이다(UE EBTStopMode).
+enum class BtStopMode : uint8 {
+    // latent 중단을 기다린다.
+    Safe,
+    // 기다리지 않는다.
+    Forced
+};
+
+// 다시 시작 방식이다(UE EBTRestartMode).
+enum class BtRestartMode : uint8 {
+    // 뿌리에서 다시 탐색한다(활성 노드 알림은 다시 하지 않는다).
+    ForceReevaluateRootNode,
+    // 정지 뒤 처음부터 시작한다.
+    CompleteRestart
+};
+
+// instance의 활성 노드 종류다(UE EBTActiveNode).
+enum class BtActiveNode : uint8 {
+    Composite,
+    ActiveTask,
+    AbortingTask,
+    InactiveTask
+};
+
+// task 상태다(UE EBTTaskStatus).
+enum class BtTaskStatus : uint8 {
+    Active,
+    Aborting,
+    Inactive
+};
+
+// 탐색 대기열 항목 종류다(UE EBTNodeUpdateMode).
+enum class BtNodeUpdateMode : uint8 {
+    Unknown,
+    Add,
+    Remove
+};
+
+// 미룰 수 있는 branch action이다(UE EBTBranchAction — 비트, 4.9절).
+enum class BtBranchAction : uint16 {
+    None = 0,
+    DecoratorEvaluate = 1 << 0,
+    DecoratorActivateIfNotExecuting = 1 << 1,
+    DecoratorActivateEvenIfExecuting = 1 << 2,
+    DecoratorDeactivate = 1 << 3,
+    UnregisterAuxNodes = 1 << 4,
+    StopTreeSafe = 1 << 5,
+    StopTreeForced = 1 << 6,
+    ActiveNodeEvaluate = 1 << 7,
+    SubTreeEvaluate = 1 << 8,
+    ProcessPendingInitialize = 1 << 9,
+    Cleanup = 1 << 10,
+    UninitializeComponent = 1 << 11,
+    DecoratorActivate = DecoratorActivateIfNotExecuting | DecoratorActivateEvenIfExecuting,
+    StopTree = StopTreeSafe | StopTreeForced,
+    // 트리 모양을 바꾸는 action이다(UE Changing_Topology_Actions).
+    ChangingTopologyActions =
+        UnregisterAuxNodes | StopTree | ProcessPendingInitialize | Cleanup | UninitializeComponent,
+    All = DecoratorEvaluate | DecoratorActivate | DecoratorDeactivate | UnregisterAuxNodes |
+          StopTree | ActiveNodeEvaluate | SubTreeEvaluate | ProcessPendingInitialize | Cleanup |
+          UninitializeComponent
+};
+
+constexpr BtBranchAction operator|(BtBranchAction left, BtBranchAction right) noexcept {
+    return static_cast<BtBranchAction>(static_cast<uint16>(left) | static_cast<uint16>(right));
+}
+
+constexpr BtBranchAction operator&(BtBranchAction left, BtBranchAction right) noexcept {
+    return static_cast<BtBranchAction>(static_cast<uint16>(left) & static_cast<uint16>(right));
+}
+
+constexpr BtBranchAction operator~(BtBranchAction value) noexcept {
+    return static_cast<BtBranchAction>(~static_cast<uint16>(value) &
+                                       static_cast<uint16>(BtBranchAction::All));
+}
+
+// Tick을 끄는 다음 Tick 시간이다(UE UE::BehaviorTree::DisableTick = FLT_MAX).
+inline constexpr float BtDisableTick = NumericLimits<float>::Max();
+
+// 처음 Tick 전 0 간격 대신 쓰는 아주 작은 간격이다(UE FORCE_TICK_INTERVAL_DT = KINDA_SMALL_NUMBER).
+inline constexpr float BtForceTickInterval = 1.0e-4f;
 
 // 보조 노드의 가지 번호 표지다(UE BTSpecialChild::OwnedByComposite — composite 자신의 service).
 inline constexpr uint8 BtChildOwnedByComposite = 0xFF;

@@ -648,6 +648,16 @@ Result<void> BehaviorTreeTemplateBuilder::AddBranch(TreeBuild& build, BtExecutio
         }
     }
 
+    // 실행기의 decorator 연산 stack은 고정 크기다(4.5절 — 3.7절 3).
+    if (linkOps.Size() > MaxBtDecoratorOps) {
+        Log::Error(LogBehaviorTree,
+                   "Behavior tree ({Asset}) composite ({Node}) branch {Branch} has more than "
+                   "{Limit} decorator operations",
+                   output.AssetName(), NodeNameView(build, self), static_cast<uint32>(branch),
+                   MaxBtDecoratorOps);
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     link.node = childAdded.Value();
     link.firstDecorator = static_cast<uint16>(firstDecorator);
     link.decoratorCount = static_cast<uint16>(lists.decorators.Size() - firstDecorator);
@@ -1049,6 +1059,7 @@ void BehaviorTreeTemplateBuilder::Finish(TreeBuild& build) noexcept {
     for (usize index = 0; index < output.nodes_.Size(); ++index) {
         const NodeText& text = build.texts[index];
         BtRuntimeNode& node = *output.nodes_[index];
+        node.ownerTemplate_ = &output;
         node.nodeName_ = TextView(output, text.nameBegin, text.nameSize);
         node.nodeTypeName_ = TextView(output, text.typeBegin, text.typeSize);
     }

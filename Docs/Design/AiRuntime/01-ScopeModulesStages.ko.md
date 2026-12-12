@@ -106,6 +106,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 
 ### 1.7 개정 이력
 
+- 개정 8(2026-12-12): AI2b 구현 — 구현에서 정한 세부를 4장에 반영(4.14절: instance의 template 포인터, node memory 도우미, 메시지 이름 상수, 오류·로그, 앞당긴 `IsExecutingBranch`, 단일 실행 끝 비활성 알림, 시험 fixture), `StartTree`의 blackboard 검사를 멈추기 전으로(4.4절), UE와 다른 점 10·11(4.12절), 시험 조정(4.13절 — 실행할 수 없는 template은 AI2d, 경로 추종 `MoveFinished`는 Gameplay 시험).
 - 개정 7(2026-12-12): AI2b 설계 — 실행기 `BehaviorTreeComponent` 핵심(4장: 형식, 시작·정지, 실행 요청과 탐색, task 실행·중단, node memory, 보조 노드·Tick 일정, branch action 미루기, 실행 중 할당 실패), AI 메시지를 Gameplay에(4.10절), 가지 연산 수 상한(3.7절 3), 결정 AID16–AID20.
 - 개정 6(2026-12-12): AI2a 구현 — 구현에서 정한 세부를 3장에 반영(실행 노드 view·`MakeNode`, 부모·깊이·가지 번호, 자식 수 상한, composite·task가 아닌 자식, 종류 불일치·정렬 오류, special memory 정렬, 시험 fixture 모듈 `AiTestFixtures`).
 - 개정 5(2026-12-12): AI2 나눔(AI2a–AI2d)과 AI2a 설계 — behavior tree 에셋·에셋 노드 클래스·실행 노드·template 묶음·template 만들기·패키지(3장), 결정 AID12(노드 형태)–AID15.

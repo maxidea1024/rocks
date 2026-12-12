@@ -39,6 +39,32 @@ public:
         return notifyProcessed_;
     }
 
+    // --- 실행기 도우미(UE Wrapped* — Docs/Design/AiRuntime 4.5절) ---
+
+    // 반전을 적용한 조건이다(UE WrappedCanExecute).
+    bool WrappedCanExecute(BehaviorTreeComponent& owner, uint8* memory) const noexcept {
+        return inverseCondition_ != CalculateRawConditionValue(owner, memory);
+    }
+
+    // 표지가 켜졌으면 알림을 부른다(UE WrappedOnNodeActivation 등).
+    void WrappedOnNodeActivation(BtSearchData& search) const noexcept {
+        if (notifyActivation_) {
+            OnNodeActivation(search);
+        }
+    }
+
+    void WrappedOnNodeDeactivation(BtSearchData& search, BtNodeResult result) const noexcept {
+        if (notifyDeactivation_) {
+            OnNodeDeactivation(search, result);
+        }
+    }
+
+    void WrappedOnNodeProcessed(BtSearchData& search, BtNodeResult& result) const noexcept {
+        if (notifyProcessed_) {
+            OnNodeProcessed(search, result);
+        }
+    }
+
     // 반전 전 조건 값이다(UE CalculateRawConditionValue).
     virtual bool CalculateRawConditionValue(BehaviorTreeComponent& owner,
                                             uint8* memory) const noexcept {

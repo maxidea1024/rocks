@@ -1,8 +1,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
+#include <Gameplay/Ai/AiMessage.h>
 #include <Gameplay/Ai/PathFollowingComponent.generated.h>
 #include <Gameplay/Ai/PathFollowingComponent.h>
 #include <Gameplay/Controller.generated.h>
@@ -488,7 +490,33 @@ void PathFollowingComponent::OnPathFinished(const PathFollowingResult& result) n
     if (HasWorld()) {
         World& world = GetWorld();
         requestFinished.Broadcast({world.Objects(), world.Access(), Handle()}, finished, result);
+        SendMoveFinishedMessage(world, finished, result);
     }
+}
+
+void PathFollowingComponent::SendMoveFinishedMessage(World& world, AiRequestId finished,
+                                                     const PathFollowingResult& result) noexcept {
+    // UE OnPathFinished: 주인 Controller의 brain에 MoveFinished 메시지(flag는 결과 flag 하위 8
+    // bit)를 보낸다(Docs/Design/AiRuntime 4.10절). 주인이 Controller가 아니면 보내지 않는다(UE
+    // Cast<AController>).
+    const ObjectHandle owner = GetOwner();
+    if (owner.IsNull() || !world.Resolve<Controller>(owner)) {
+        return;
+    }
+
+    NamePool* names = world.Objects().Names();
+    auto name = names ? names->TryIntern(AiMessageNames::MoveFinished)
+                      : Result<Name>::Failure(ErrorCode::NotReady);
+    if (!name) {
+        Log::Warning(LogGameplay, "Path following can't name the move finished message: {Error}",
+                     ErrorCodeName(name.Error()));
+        return;
+    }
+
+    AiMessage message(name.Value(), Handle(), finished,
+                      result.IsSuccess() ? AiMessageStatus::Success : AiMessageStatus::Failure);
+    message.SetFlags(static_cast<uint8>(result.flags & NumericLimits<uint8>::Max()));
+    SendAiMessage(world, owner, message);
 }
 
 bool PathFollowingComponent::ShouldStopMovementOnPathFinished() const noexcept {

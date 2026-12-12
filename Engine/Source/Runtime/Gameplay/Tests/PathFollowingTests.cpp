@@ -2,8 +2,12 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
+#include <Gameplay/Ai/AiMessage.h>
+#include <Gameplay/Ai/BrainComponent.generated.h>
+#include <Gameplay/Ai/BrainComponent.h>
 #include <Gameplay/Ai/PathFollowingComponent.generated.h>
 #include <Gameplay/Ai/PathFollowingComponent.h>
 #include <Gameplay/Components/FloatingPawnMovement.generated.h>
@@ -117,6 +121,19 @@ public:
     Vec3d lastInput;
 };
 
+// 받은 AI 메시지를 시험이 처리하는 brain이다(Tick 없음 — Process가 관찰자에 보낸다).
+class MessageBrain final : public BrainComponent {
+    ROCKS_NATIVE_TYPE(MessageBrain, BrainComponent, 0x5e83c1a7d29f4b60ull, 0xb4170e6c93a8d25full)
+
+public:
+    explicit MessageBrain(Allocator& allocator) noexcept : BrainComponent(allocator) {
+    }
+
+    bool Process() noexcept {
+        return ProcessMessages();
+    }
+};
+
 // capsule 뿌리와 기록 이동을 가진 Pawn이다.
 class CapsulePawn final : public Pawn {
     ROCKS_NATIVE_TYPE(CapsulePawn, Pawn, 0xd5a20e7c19f34b86ull, 0x2c7f91b0e4a6d358ull)
@@ -159,6 +176,10 @@ Result<void> RegisterTestTypes(TypeRegistry& types) noexcept {
     Result<void> registered = RegisterOne<RecordingMovement>(types);
     if (registered) {
         registered = RegisterOne<CapsulePawn>(types);
+    }
+
+    if (registered) {
+        registered = RegisterOne<MessageBrain>(types);
     }
 
     return registered;
@@ -987,6 +1008,55 @@ TEST(PathFollowing_OnNavmeshOffPath) {
     REQUIRE(record.count == 2);
     CHECK(record.last.code == PathFollowingResultCode::OffPath);
     CHECK(StatusOf(world, agent) == PathFollowingStatus::Idle);
+}
+
+// AiRuntime 4.10절: 이동이 끝나면 주인 Controller의 brain에 MoveFinished(보낸 경로 추종·요청 id·
+// 성공 여부·결과 표지 하위 8 bit)를 보낸다. brain은 다음 처리 때 관찰자에 보낸다.
+TEST(PathFollowing_MoveFinishedMessage) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const Agent agent = SpawnAgent(world, Vec3d());
+    REQUIRE(!agent.pathFollowing.IsNull());
+    auto brain = world.AddComponent<MessageBrain>(agent.ai);
+    REQUIRE(brain);
+    NamePool* names = world.Objects().Names();
+    REQUIRE(names != nullptr);
+    auto moveFinished = names->TryIntern(AiMessageNames::MoveFinished);
+    REQUIRE(moveFinished);
+
+    AiMessage received;
+    int32 count = 0;
+    REQUIRE(world.With<MessageBrain>(brain.Value(), [&](MessageBrain& value) noexcept {
+        return value
+            .RegisterMessageObserver(moveFinished.Value(), AiRequestId::Invalid(),
+                                     AiMessageObserver::CreateLambda(
+                                         [&](BrainComponent&, const AiMessage& message) noexcept {
+                                             received = message;
+                                             ++count;
+                                         }))
+            .IsOk();
+    }));
+
+    const Vec3d end(1000.0, 0.0, 0.0);
+    const AiRequestId id = Request(world, agent, AiMoveRequest::ToLocation(end),
+                                   MakePath(fixture.allocator, {Vec3d(), end}));
+    REQUIRE(id.IsValid());
+    CHECK(world.With<PathFollowingComponent>(
+        agent.pathFollowing, [&](PathFollowingComponent& value) noexcept {
+            value.AbortMove({}, PathFollowingResultFlags::UserAbort, id);
+        }));
+    CHECK(count == 0);
+    CHECK(world.With<MessageBrain>(brain.Value(), [](MessageBrain& value) noexcept {
+        CHECK(value.PendingMessageCount() == 1);
+        CHECK(value.Process());
+    }));
+    REQUIRE(count == 1);
+    CHECK(received.messageName == moveFinished.Value());
+    CHECK(received.sender == agent.pathFollowing);
+    CHECK(received.requestId == id);
+    CHECK(received.status == AiMessageStatus::Failure);
+    CHECK(received.messageFlags == PathFollowingResultFlags::UserAbort);
 }
 
 } // namespace gameplay_path_following_tests_file

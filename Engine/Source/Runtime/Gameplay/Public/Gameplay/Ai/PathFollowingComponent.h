@@ -432,6 +432,10 @@ protected:
     // stopMovementOnFinish이고 연결·권한이 있고 가속 추종이 아니다(UE
     // ShouldStopMovementOnPathFinished).
     bool ShouldStopMovementOnPathFinished() const noexcept;
+    // 주인 Controller의 brain에 이동 끝 메시지를 보낸다(UE OnPathFinished의 FAIMessage::Send —
+    // Docs/Design/AiRuntime 4.10절).
+    void SendMoveFinishedMessage(World& world, AiRequestId finished,
+                                 const PathFollowingResult& result) noexcept;
     // 이동 권한이 있는지다(UE HasMovementAuthority — 네트워크 단계 전에는 늘 참, ERD86).
     bool HasMovementAuthority() const noexcept {
         return true;

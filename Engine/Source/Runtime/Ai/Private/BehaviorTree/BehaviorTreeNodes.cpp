@@ -1,3 +1,4 @@
+#include <Ai/BehaviorTree/BehaviorTreeTemplate.h>
 #include <Ai/BehaviorTree/BtBuildContext.h>
 #include <Ai/BehaviorTree/Composites/BtSelector.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.h>
@@ -15,6 +16,14 @@
 namespace rocks {
 
 BtRuntimeNode::~BtRuntimeNode() noexcept = default;
+
+const BtRuntimeComposite* BtRuntimeNode::ParentNode() const noexcept {
+    if (parent_ == InvalidBtExecutionIndex || ownerTemplate_ == nullptr) {
+        return nullptr;
+    }
+
+    return static_cast<const BtRuntimeComposite*>(ownerTemplate_->Node(parent_));
+}
 
 Result<void> BtRuntimeNode::StaticDescription(String& out) const noexcept {
     return out.TryAppend(nodeTypeName_);

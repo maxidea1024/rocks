@@ -1,4 +1,4 @@
-#include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Ai/Tests/BehaviorTreeTestSupport.h>
 
 #include <Ai/AiModule.h>
 #include <Ai/BehaviorTree/BehaviorTree.generated.h>
@@ -15,6 +15,7 @@
 #include <Ai/BehaviorTree/Composites/BtSelector.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.generated.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.h>
+#include <Ai/BehaviorTree/Runtime/BtCompositeMemory.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeDecorator.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeRunBehavior.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeRunBehaviorDynamic.h>
@@ -56,12 +57,8 @@ namespace ai_behavior_tree_template_tests_file {
 
 namespace {
 
-// 패키지 id다(FixedId 하위 값).
-constexpr uint64 TreeIdBase = 0x6100;
-constexpr uint64 BoardIdBase = 0x6200;
 // 상한 시험의 사슬 트리 id 시작이다.
 constexpr uint64 ChainIdBase = 0x7000;
-constexpr usize PathCapacity = 64;
 
 constexpr const char* MissingServiceTemplate =
     "{Asset} has missing service node! (parent: {Parent})";
@@ -85,273 +82,6 @@ constexpr const char* SubtreeLimitTemplate =
     "Behavior tree ({Asset}) reaches more than {Limit} subtrees";
 constexpr const char* AlignmentTemplate =
     "Behavior tree ({Asset}) node ({Node}) has invalid memory alignment {Alignment}";
-
-// --- 로그 기록 ---
-
-class TreeLogCapture final : public RuntimeLogSink {
-public:
-    static constexpr uint32 MaxRecords = 64;
-    static constexpr usize TextBytes = 256;
-
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (count < MaxRecords) {
-            levels[count] = event.level;
-            const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
-                                    ? event.messageTemplate.ByteCount()
-                                    : TextBytes - 1;
-            memcpy(templates[count], event.messageTemplate.Data(), bytes);
-            templates[count][bytes] = 0;
-            ++count;
-        }
-
-        return Result<void>::Success();
-    }
-
-    uint32 Count(LogLevel level, const char* text) const noexcept {
-        uint32 matches = 0;
-        for (uint32 index = 0; index < count; ++index) {
-            if (levels[index] == level && strcmp(templates[index], text) == 0) {
-                ++matches;
-            }
-        }
-
-        return matches;
-    }
-
-    LogLevel levels[MaxRecords]{};
-    char templates[MaxRecords][TextBytes]{};
-    uint32 count = 0;
-};
-
-// 시험 동안 Manual LogSystem에 capture를 붙여 설치한다(앞 시험이 남긴 알림은 버리는 설치로 비운다).
-struct TreeLogs {
-    TreeLogs() noexcept : logs(allocator, MakeConfig()) {
-        {
-            LogSystem reset(allocator, LogSystemConfig::ForTool());
-            (void)reset.Start();
-            LogInstallScope drained(reset);
-        }
-
-        if (!logs.Start() || !logs.AddSink(capture)) {
-            platform::Fatal("Manual log system did not start");
-        }
-    }
-
-    static LogSystemConfig MakeConfig() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Debug;
-        return config;
-    }
-
-    uint32 Count(LogLevel level, const char* text) noexcept {
-        (void)logs.Pump();
-        return capture.Count(level, text);
-    }
-
-    SystemAllocator allocator;
-    TreeLogCapture capture;
-    LogSystem logs;
-};
-
-// --- 에셋 만들기 ---
-
-// Ai와 fixture 노드 타입을 등록한 에셋 환경이다. 노드는 트리 에셋 하위 객체다.
-struct TreeEnv {
-    TreeEnv() noexcept
-        : registry(*env.source), access(registry.OwnerAccess()), packages(env.allocator) {
-        registered = env.Ready() && RegisterAiTypes(env.modules).IsOk() &&
-                     generated::AiTestFixtures::RegisterModuleTypes(env.modules).IsOk();
-    }
-
-    Name N(StringView text) noexcept {
-        auto interned = env.names.TryIntern(text);
-        return interned ? interned.Value() : Name{};
-    }
-
-    // id 패키지(에디터)와 그 대표 에셋 T를 만든다.
-    template <class T>
-    ObjectHandle MakeAsset(uint64 id) noexcept {
-        auto made = NewPackage(registry, access, asset_test::FixedId(id), PackageKind::Editor);
-        if (!made) {
-            return {};
-        }
-
-        const ObjectHandle package = made.Value().Handle();
-        if (!packages.TryPushBack(Move(made.Value()))) {
-            return {};
-        }
-
-        return asset_test::Make<T>(registry, GeneratedType<T>::Id(), package, "");
-    }
-
-    ObjectHandle Tree(uint64 id) noexcept {
-        return MakeAsset<BehaviorTree>(TreeIdBase + id);
-    }
-
-    // 트리 하위 객체 노드 T를 만든다(이름은 트리 안에서 고유한 번호).
-    template <class T>
-    ObjectHandle Node(ObjectHandle tree) noexcept {
-        char name[PathCapacity];
-        const usize length = FormatNodeName(name, ++nodeCounter);
-        const ObjectHandle node =
-            asset_test::Make<T>(registry, GeneratedType<T>::Id(), tree, StringView(name, length));
-        if constexpr (requires(T& data) { data.liveCounter; }) {
-            T* data = Get<T>(node);
-            if (data != nullptr) {
-                data->liveCounter = &live;
-            }
-        }
-
-        return node;
-    }
-
-    template <class T>
-    ObjectHandle Node(ObjectHandle tree, StringView nodeName) noexcept {
-        const ObjectHandle node = Node<T>(tree);
-        T* data = asset_test::Pointer<T>(registry, node);
-        if (data == nullptr || !data->nodeName.TryAssign(nodeName)) {
-            return {};
-        }
-
-        return node;
-    }
-
-    static usize FormatNodeName(char (&out)[PathCapacity], uint32 number) noexcept {
-        const char prefix[] = "Node";
-        usize length = 0;
-        for (const char letter : prefix) {
-            if (letter != 0) {
-                out[length++] = letter;
-            }
-        }
-
-        char digits[16];
-        usize count = 0;
-        do {
-            digits[count++] = static_cast<char>('0' + number % 10);
-            number /= 10;
-        } while (number != 0);
-
-        while (count != 0) {
-            out[length++] = digits[--count];
-        }
-
-        return length;
-    }
-
-    template <class T>
-    T* Get(ObjectHandle handle) noexcept {
-        return asset_test::Pointer<T>(registry, handle);
-    }
-
-    bool SetRoot(ObjectHandle tree, ObjectHandle root) noexcept {
-        return asset_test::WithBorrow<BehaviorTree>(
-            registry, tree, [&](BehaviorTree& data) noexcept {
-                return registry.SetReference(access, tree, data.rootNode, root).IsOk();
-            });
-    }
-
-    bool SetBoard(ObjectHandle tree, ObjectHandle board) noexcept {
-        return asset_test::WithBorrow<BehaviorTree>(
-            registry, tree, [&](BehaviorTree& data) noexcept {
-                return registry.SetReference(access, tree, data.blackboardAsset, board).IsOk();
-            });
-    }
-
-    bool AddChild(ObjectHandle composite, ObjectHandle child) noexcept {
-        return asset_test::WithBorrow<BtCompositeNode>(
-            registry, composite, [&](BtCompositeNode& data) noexcept {
-                return registry.AddReference(access, composite, data.children, child).IsOk();
-            });
-    }
-
-    // owner(BtCompositeNode 또는 BtTaskNode)에 service를 더한다.
-    template <class Owner>
-    bool AddService(ObjectHandle owner, ObjectHandle service) noexcept {
-        return asset_test::WithBorrow<Owner>(registry, owner, [&](Owner& data) noexcept {
-            return registry.AddReference(access, owner, data.services, service).IsOk();
-        });
-    }
-
-    // owner(BtCompositeNode 또는 BtTaskNode)로 들어가는 가지에 decorator를 더한다.
-    template <class Owner>
-    bool AddDecorator(ObjectHandle owner, ObjectHandle decorator) noexcept {
-        return asset_test::WithBorrow<Owner>(registry, owner, [&](Owner& data) noexcept {
-            return registry.AddReference(access, owner, data.decorators, decorator).IsOk();
-        });
-    }
-
-    template <class Owner>
-    bool AddOp(ObjectHandle owner, BtDecoratorLogicOp operation, uint16 number) noexcept {
-        Owner* data = Get<Owner>(owner);
-        if (data == nullptr) {
-            return false;
-        }
-
-        BtDecoratorLogic op;
-        op.operation = operation;
-        op.number = number;
-        return data->decoratorOps.TryPushBack(op).IsOk();
-    }
-
-    bool SetSubtree(ObjectHandle task, ObjectHandle subtree) noexcept {
-        return asset_test::WithBorrow<BtTaskRunBehavior>(
-            registry, task, [&](BtTaskRunBehavior& data) noexcept {
-                return registry.SetReference(access, task, data.behaviorAsset, subtree).IsOk();
-            });
-    }
-
-    bool SetDefaultSubtree(ObjectHandle task, ObjectHandle subtree) noexcept {
-        return asset_test::WithBorrow<BtTaskRunBehaviorDynamic>(
-            registry, task, [&](BtTaskRunBehaviorDynamic& data) noexcept {
-                return registry.SetReference(access, task, data.defaultBehaviorAsset, subtree)
-                    .IsOk();
-            });
-    }
-
-    // decorator를 flowAbortMode로 만든다.
-    ObjectHandle Decorator(ObjectHandle tree, BtFlowAbortMode mode) noexcept {
-        const ObjectHandle decorator = Node<ai_fixture::TestDecorator>(tree);
-        ai_fixture::TestDecorator* data = Get<ai_fixture::TestDecorator>(decorator);
-        if (data == nullptr) {
-            return {};
-        }
-
-        data->flowAbortMode = mode;
-        return decorator;
-    }
-
-    // name·kind key를 가진 blackboard에 key를 더한다.
-    bool AddKey(ObjectHandle board, StringView name, BlackboardKeyKind kind) noexcept {
-        BlackboardData* data = Get<BlackboardData>(board);
-        if (data == nullptr) {
-            return false;
-        }
-
-        auto added = data->keys.TryEmplaceBack(env.allocator);
-        if (!added) {
-            return false;
-        }
-
-        added.Value()->entryName = N(name);
-        added.Value()->keyType.kind = kind;
-        return true;
-    }
-
-    Result<SharedPtr<const BehaviorTreeTemplateSet>> Build(ObjectHandle tree) noexcept {
-        return BuildBehaviorTreeTemplates(registry, access, tree, env.allocator);
-    }
-
-    asset_test::AssetEnv env;
-    ObjectRegistry& registry;
-    ObjectAccessContext access;
-    Array<RootRef<Package>> packages;
-    uint32 nodeCounter = 0;
-    // 살아 있는 시험 실행 노드 수다(시험 노드가 센다).
-    int32 live = 0;
-    bool registered = false;
-};
 
 // 노드 자리가 기대와 같은가.
 bool Placed(const BtRuntimeNode* node, BtRuntimeNodeKind kind, BtExecutionIndex parent,
@@ -417,10 +147,6 @@ bool SameOps(Span<const BtDecoratorLogic> actual, std::initializer_list<OpPair> 
     return true;
 }
 
-bool Is(StringView actual, StringView expected) noexcept {
-    return actual == expected;
-}
-
 // 두 template의 노드 순번·이름·자리·memory가 같은가.
 bool SameTemplates(const BehaviorTreeTemplate& left, const BehaviorTreeTemplate& right) noexcept {
     if (left.NodeCount() != right.NodeCount() ||
@@ -445,9 +171,9 @@ bool SameTemplates(const BehaviorTreeTemplate& left, const BehaviorTreeTemplate&
 } // namespace
 
 TEST(BehaviorTree_ExecutionOrder) {
-    TreeLogs logs;
+    ai_bt_test::TreeLogs logs;
     LogInstallScope installed(logs.logs);
-    TreeEnv scene;
+    ai_bt_test::TreeEnv scene;
     REQUIRE(scene.registered);
     const ObjectHandle tree = scene.Tree(1);
     const ObjectHandle root = scene.Node<BtSelector>(tree, "Root");
@@ -577,23 +303,23 @@ TEST(BehaviorTree_ExecutionOrder) {
     CHECK(!Decorator(made, 2)->IsInjected());
 
     // 이름: nodeName, 비면 클래스 이름.
-    CHECK(Is(made.Node(0)->NodeName(), "Root"));
-    CHECK(Is(made.Node(0)->NodeTypeName(), "BtSelector"));
+    CHECK(ai_bt_test::Is(made.Node(0)->NodeName(), "Root"));
+    CHECK(ai_bt_test::Is(made.Node(0)->NodeTypeName(), "BtSelector"));
     CHECK(made.Node(0)->NodeType() == GeneratedType<BtSelector>::Id());
-    CHECK(Is(made.Node(4)->NodeName(), "BtSequence"));
-    CHECK(Is(made.Node(8)->NodeName(), "TestTask"));
+    CHECK(ai_bt_test::Is(made.Node(4)->NodeName(), "BtSequence"));
+    CHECK(ai_bt_test::Is(made.Node(8)->NodeName(), "TestTask"));
     CHECK(made.Node(8)->NodeType() == GeneratedType<ai_fixture::TestTask>::Id());
     String description(scene.env.allocator);
     REQUIRE(made.Node(0)->StaticDescription(description));
-    CHECK(Is(description.View(), "BtSelector"));
+    CHECK(ai_bt_test::Is(description.View(), "BtSelector"));
     CHECK(!made.AssetName().IsEmpty());
     CHECK(logs.capture.count == 0);
 }
 
 TEST(BehaviorTree_MemoryLayout) {
-    TreeLogs logs;
+    ai_bt_test::TreeLogs logs;
     LogInstallScope installed(logs.logs);
-    TreeEnv scene;
+    ai_bt_test::TreeEnv scene;
     REQUIRE(scene.registered);
     const ObjectHandle tree = scene.Tree(2);
     const ObjectHandle root = scene.Node<ai_fixture::TestComposite>(tree);
@@ -608,8 +334,8 @@ TEST(BehaviorTree_MemoryLayout) {
     REQUIRE(scene.AddChild(root, narrow));
     REQUIRE(scene.AddDecorator<BtTaskNode>(narrow, aligned));
     REQUIRE(scene.AddChild(root, empty));
-    // 0 root 12/4, 1 service 4/4(+ tick 간격 8), 2 wide 24/8(+ tick 간격 8), 3 aligned 16/16,
-    // 4 narrow 3/1, 5 empty 0/1.
+    // 0 root 12/4(+ 가지 상태 4), 1 service 4/4(+ tick 간격 8), 2 wide 24/8(+ tick 간격 8), 3
+    // aligned 16/16, 4 narrow 3/1, 5 empty 0/1.
     scene.Get<ai_fixture::TestComposite>(root)->memorySize = 12;
     scene.Get<ai_fixture::TestComposite>(root)->memoryAlignment = 4;
     scene.Get<ai_fixture::TestService>(service)->memorySize = 4;
@@ -626,16 +352,17 @@ TEST(BehaviorTree_MemoryLayout) {
     const BehaviorTreeTemplate& made = *built.Value()->Template(0);
     REQUIRE(made.NodeCount() == 6);
     // 정렬 내림차순(16, 8, 4, 4, 1, 1), 같으면 크기 내림차순, 같으면 순번 오름차순:
-    // aligned 0, wide 16(special 16·instance 24), root 48, service 60(special 60·instance 68),
-    // narrow 72, empty 75.
+    // aligned 0, wide 16(special 16·instance 24), root 48(special 48·instance 52),
+    // service 64(special 64·instance 72), narrow 76, empty 79.
     CHECK(made.Node(3)->SpecialMemoryOffset() == 0 && made.Node(3)->MemoryOffset() == 0);
     CHECK(made.Node(2)->SpecialMemoryOffset() == 16 && made.Node(2)->MemoryOffset() == 24);
     CHECK(made.Node(2)->SpecialMemorySize() == sizeof(BtTickIntervalMemory));
-    CHECK(made.Node(0)->SpecialMemoryOffset() == 48 && made.Node(0)->MemoryOffset() == 48);
-    CHECK(made.Node(1)->SpecialMemoryOffset() == 60 && made.Node(1)->MemoryOffset() == 68);
-    CHECK(made.Node(4)->MemoryOffset() == 72);
-    CHECK(made.Node(5)->MemoryOffset() == 75);
-    CHECK(made.InstanceMemorySize() == 75);
+    CHECK(made.Node(0)->SpecialMemoryOffset() == 48 && made.Node(0)->MemoryOffset() == 52);
+    CHECK(made.Node(0)->SpecialMemorySize() == sizeof(BtCompositeMemory));
+    CHECK(made.Node(1)->SpecialMemoryOffset() == 64 && made.Node(1)->MemoryOffset() == 72);
+    CHECK(made.Node(4)->MemoryOffset() == 76);
+    CHECK(made.Node(5)->MemoryOffset() == 79);
+    CHECK(made.InstanceMemorySize() == 79);
     CHECK(made.InstanceMemoryAlignment() == 16);
     for (usize index = 0; index < made.NodeCount(); ++index) {
         const BtRuntimeNode& node = *made.Node(index);
@@ -652,9 +379,9 @@ TEST(BehaviorTree_MemoryLayout) {
 }
 
 TEST(BehaviorTree_MissingNodesSkipped) {
-    TreeLogs logs;
+    ai_bt_test::TreeLogs logs;
     LogInstallScope installed(logs.logs);
-    TreeEnv scene;
+    ai_bt_test::TreeEnv scene;
     REQUIRE(scene.registered);
     const ObjectHandle tree = scene.Tree(3);
     const ObjectHandle root = scene.Node<BtSelector>(tree);
@@ -723,9 +450,9 @@ TEST(BehaviorTree_MissingNodesSkipped) {
 }
 
 TEST(BehaviorTree_SubtreesCollected) {
-    TreeLogs logs;
+    ai_bt_test::TreeLogs logs;
     LogInstallScope installed(logs.logs);
-    TreeEnv scene;
+    ai_bt_test::TreeEnv scene;
     REQUIRE(scene.registered);
     const ObjectHandle main = scene.Tree(10);
     const ObjectHandle plain = scene.Tree(11);
@@ -925,9 +652,9 @@ TEST(BehaviorTree_SubtreesCollected) {
 }
 
 TEST(BehaviorTree_FlowAbortModeFixed) {
-    TreeLogs logs;
+    ai_bt_test::TreeLogs logs;
     LogInstallScope installed(logs.logs);
-    TreeEnv scene;
+    ai_bt_test::TreeEnv scene;
     REQUIRE(scene.registered);
     const ObjectHandle tree = scene.Tree(20);
     const ObjectHandle subtree = scene.Tree(21);
@@ -1031,13 +758,13 @@ TEST(BehaviorTree_FlowAbortModeFixed) {
 }
 
 TEST(BehaviorTree_BlackboardResolved) {
-    TreeLogs logs;
+    ai_bt_test::TreeLogs logs;
     LogInstallScope installed(logs.logs);
-    TreeEnv scene;
+    ai_bt_test::TreeEnv scene;
     REQUIRE(scene.registered);
     // first: Count(0) Int, Flag(1) Bool. second: Spot(0) Vector, Count(1) Int.
-    const ObjectHandle first = scene.MakeAsset<BlackboardData>(BoardIdBase + 1);
-    const ObjectHandle second = scene.MakeAsset<BlackboardData>(BoardIdBase + 2);
+    const ObjectHandle first = scene.MakeAsset<BlackboardData>(ai_bt_test::BoardIdBase + 1);
+    const ObjectHandle second = scene.MakeAsset<BlackboardData>(ai_bt_test::BoardIdBase + 2);
     REQUIRE(scene.AddKey(first, "Count", BlackboardKeyKind::Int));
     REQUIRE(scene.AddKey(first, "Flag", BlackboardKeyKind::Bool));
     REQUIRE(scene.AddKey(second, "Spot", BlackboardKeyKind::Vector));
@@ -1130,13 +857,13 @@ TEST(BehaviorTree_BlackboardResolved) {
 }
 
 TEST(BehaviorTreeAsset_PackageRoundTrip) {
-    TreeLogs logs;
+    ai_bt_test::TreeLogs logs;
     LogInstallScope installed(logs.logs);
-    TreeEnv scene;
+    ai_bt_test::TreeEnv scene;
     REQUIRE(scene.registered);
-    const uint64 mainId = TreeIdBase + 40;
-    const uint64 subtreeId = TreeIdBase + 41;
-    const uint64 boardId = BoardIdBase + 40;
+    const uint64 mainId = ai_bt_test::TreeIdBase + 40;
+    const uint64 subtreeId = ai_bt_test::TreeIdBase + 41;
+    const uint64 boardId = ai_bt_test::BoardIdBase + 40;
     const ObjectHandle board = scene.MakeAsset<BlackboardData>(boardId);
     REQUIRE(scene.AddKey(board, "Count", BlackboardKeyKind::Int));
     const ObjectHandle main = scene.MakeAsset<BehaviorTree>(mainId);

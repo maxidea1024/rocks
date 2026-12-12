@@ -1,6 +1,6 @@
 # Rocks AI 런타임(AiRuntime) 상세 설계
 
-기준일: 2026-12-12, 개정 7(AI2b 설계 — behavior tree 실행기 핵심과 AI 메시지. 개정 6 AI2a 구현 — 구현에서 정한 세부를 3장에 반영. 개정 5 AI2 나눔과 AI2a 설계 — behavior tree 에셋·노드·template. 개정 4 AI1b 설계 — Struct key, 기본 blackboard 에셋 로드, 패키지 왕복. 개정 3 AI1a blackboard 구현 — 구현에서 정한 세부를 2장에 반영. 개정 2 AI1 구현 전 재설계 — 실행 사본 `BlackboardLayout`, key 종류 닫힌 집합. 개정 1 CR31 착수 — 개정 이력은 1.7절).
+기준일: 2026-12-12, 개정 8(AI2b 구현 — 구현에서 정한 세부를 4장에 반영. 개정 7 AI2b 설계 — behavior tree 실행기 핵심과 AI 메시지. 개정 6 AI2a 구현 — 구현에서 정한 세부를 3장에 반영. 개정 5 AI2 나눔과 AI2a 설계 — behavior tree 에셋·노드·template. 개정 4 AI1b 설계 — Struct key, 기본 blackboard 에셋 로드, 패키지 왕복. 개정 3 AI1a blackboard 구현 — 구현에서 정한 세부를 2장에 반영. 개정 2 AI1 구현 전 재설계 — 실행 사본 `BlackboardLayout`, key 종류 닫힌 집합. 개정 1 CR31 착수 — 개정 이력은 1.7절).
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/08-OutsideFolder.ko.md) 8.5절 선행 CR31(AI 런타임)의 상세 설계다. CR31은 AI·내비 컴포넌트 묶음 CM16의 마지막 선행이다(앞 선행은 내비게이션 CR30, AI 컨트롤러 CR39). 구조와 기본값은 UE 5.8 `AIModule`(behavior tree·blackboard·perception·AI task)과 `GameplayTasks` 모듈을 따른다([전체 구현 계획](../EngineImplementationPlan.ko.md) 19절 "초기에는 Behavior Tree와 Blackboard, 시각·청각 perception, async path following").
 

@@ -38,8 +38,8 @@ AI2b는 트리 하나(뿌리 instance)를 끝까지 돌리는 실행기다.
 - **`BtSearchData`**(UE `FBehaviorTreeSearchData`): `Owner()`(component), `pendingUpdates`, `pendingNotifies`, `searchRootNode`·`searchStart`·`searchEnd`, `searchId`, `rollbackInstanceIndex`(없음 -1), `deactivatedBranchStart`·`End`와 그 되돌림 사본, 표지 `filterOutRequestFromDeactivatedBranch`·`postponeSearch`·`searchInProgress`·`preserveActiveNodeMemoryOnRollback`. 함수 `AddUniqueUpdate(update)`, `AssignSearchId()`, `Reset()`, `NodeMemory(node) → uint8*`(활성 instance에서 그 노드 instance memory — UE `GetNodeMemory<T>(SearchData)`), `SpecialMemory(node)`.
   - `AddUniqueUpdate`는 UE와 같다: 같은 노드(포인터)의 앞 항목을 지우고, 같은 모드면 더하지 않고, 짝(Add 뒤 Remove, Remove 뒤 Add)이면 둘 다 없앤다. 활성이 아닌 보조 노드의 Remove는 더하지 않는다. service의 Add는 `postUpdate`다.
   - `searchId`는 component마다 1부터 센다(UE는 전역 정적 카운터 — 4.12절).
-- **`BtInstance`**(UE `FBehaviorTreeInstance`): `templateIndex`(묶음 안 번호), `rootNode`(`const BtRuntimeComposite*`), `activeNode`(`const BtRuntimeNode*` — 없으면 null), `activeNodeType`, `activeAuxNodes`(`Array<const BtRuntimeAuxiliary*>`), `instanceMemory`(template 크기·정렬의 블록), `instanceIdIndex`(4.7절 기록 번호). 함수 `HasActiveNode(executionIndex)`, `DeactivateNodes(search, instanceIndex)`(UE와 같다: 이 instance의 Add 대기를 지우고 활성 보조 노드마다 Remove를 넣는다), `AddToActiveAuxNodes`·`RemoveFromActiveAuxNodes`·`ResetActiveAuxNodes`, 보조 노드 순회(순회 중 목록 변경은 계약 위반 — 디버그 검사).
-- **`BtInstanceId`**(UE `FBehaviorTreeInstanceId`): `templateIndex`, `path`(실행 순번 경로 — 뿌리는 `[0xFFFF]`), `persistentMemory`(4.7절). 같음은 template과 경로다.
+- **`BtInstance`**(UE `FBehaviorTreeInstance`): `tree`(template 포인터 — 개정 8), `rootNode`(`const BtRuntimeComposite*`), `activeNode`(`const BtRuntimeNode*` — 없으면 null), `activeNodeType`, `activeAuxNodes`(`Array<const BtRuntimeAuxiliary*>`), `instanceMemory`(template 크기·정렬의 블록), `instanceIdIndex`(4.7절 기록 번호). 함수 `HasActiveNode(executionIndex)`, `DeactivateNodes(search, instanceIndex)`(UE와 같다: 이 instance의 Add 대기를 지우고 활성 보조 노드마다 Remove를 넣는다), `AddToActiveAuxNodes`·`RemoveFromActiveAuxNodes`·`ResetActiveAuxNodes`, 보조 노드 순회(순회 중 목록 변경은 계약 위반 — 디버그 검사).
+- **`BtInstanceId`**(UE `FBehaviorTreeInstanceId`): `tree`(template 포인터 — 개정 8), `path`(실행 순번 경로 — 뿌리는 `[0xFFFF]`), `persistentMemory`(4.7절). 같음은 template과 경로다.
 
 component 안 상태(UE 이름 대응): `executionRequest_`(`FBTNodeExecutionInfo` — `searchStart`·`searchEnd`·`executeNode`(composite)·`executeInstanceIndex`·`continueWithResult`·`tryNextChild`·`isRestart`), `pendingExecution_`(`FBTPendingExecutionInfo` — `nextTask`·`outOfNodes`·`locked`, `IsSet() = (nextTask || outOfNodes) && !locked`), `treeStartInfo_`(`FBTTreeStartInfo` — template 묶음·실행 모드·`pendingInitialize`), `suspendedBranchActions_`·`pendingBranchActions_`(4.9절), `taskMessageObservers_`(4.10절), `activeInstanceIndex_`, 표지 `isRunning_`·`isPaused_`(AI2d가 바꾼다)·`requestedFlowUpdate_`·`requestedStop_`·`waitingForLatentAborts_`·`loopExecution_`·`tickedOnce_`, Tick 값 `nextTickDeltaTime_`·`accumulatedTickDeltaTime_`·`currentFrameDeltaTime_`.
 
@@ -77,7 +77,7 @@ component 안 상태(UE 이름 대응): `executionRequest_`(`FBTNodeExecutionInf
 
 ### 4.4 시작·정지·다시 시작
 
-- **`StartTree(templates, mode)`**(UE `StartTree`): `templates`가 null이거나 0번 template이 실행할 수 없으면 Error 로그 `Behavior tree ({Asset}) can't be started: {Reason}` 뒤 `InvalidArgument`다. 실행 중인 뿌리 template이 같은 에셋(`Asset()` handle)이고 시작했으면 할 일이 없다(UE). 다른 트리가 돌고 있으면 Log 로그 `Behavior tree ({Current}) is replaced by ({Next})` 뒤 `StopTree(Safe)`, 시작 정보를 두고 `ProcessPendingInitialize`다.
+- **`StartTree(templates, mode)`**(UE `StartTree`): `templates`가 null이거나 0번 template이 실행할 수 없으면 Error 로그 `Behavior tree ({Asset}) can't be started: {Reason}` 뒤 `InvalidArgument`다. 트리 blackboard가 component blackboard와 맞지 않으면(아래 push와 같은 검사) 멈추기 전에 Error·`InvalidArgument`다(개정 8 — 4.12절 11). 실행 중인 뿌리 template이 같은 에셋(`Asset()` handle)이고 시작했으면 할 일이 없다(UE). 다른 트리가 돌고 있으면 Log 로그 `Behavior tree ({Current}) is replaced by ({Next})` 뒤 `StopTree(Safe)`, 시작 정보를 두고 `ProcessPendingInitialize`다.
 - **`ProcessPendingInitialize`**: suspend 중이면 미룬다(4.9절). `StopTree(Safe)` 뒤 latent 중단을 기다리면 돌아간다(task가 중단을 끝내면 `OnTaskFinished`가 다시 부른다). `RemoveAllInstances`, `loopExecution_ = (mode == Looped)`, `isRunning_ = true`, 뿌리 instance push(아래), `pendingInitialize = false`.
 - **뿌리 instance push**(UE `PushInstance`의 뿌리 몫):
   - 트리 blackboard가 있고 component의 blackboard가 그와 쓸 수 없으면(`IsCompatibleWith` 거짓) Error 로그 `Behavior tree ({Asset}) uses blackboard ({Tree}) that isn't compatible with ({Component})` 뒤 `InvalidArgument`다(UE는 Log 로그 뒤 false).
@@ -182,6 +182,8 @@ UE `FAIMessage`·`FAIMessageObserver`는 `UBrainComponent`(AIModule)에 있다. 
 | 7 | 메시지 관찰자 handle 수명(`TSharedPtr`) | 번호 handle과 명시 해제 | Rocks 관찰자 관례(blackboard 2.5절과 같다) |
 | 8 | 실행 중 배열 증가(할당 실패 없음) | 미리 잡고, 못 잡는 것은 Error 로그 뒤 버림(4.11절) | 할당 실패를 숨기지 않는다 |
 | 9 | 메시지는 `UBrainComponent::TickComponent`가 처리 | 파생 Tick이 `ProcessMessages`를 부른다 | `BrainComponent`는 Tick하지 않는다(CR39) |
+| 10 | `currentFrameDeltaTime_`는 World frame delta(`GetDeltaSeconds`) | 이번 component Tick의 delta(개정 8) | Rocks World에는 frame delta 조회가 없다. 쓰는 곳(새 보조 노드·task service의 첫 Tick)은 매 frame Tick 중에 불린다 |
+| 11 | `StartTree`는 지금 트리를 멈춘 뒤 `PushInstance`에서 blackboard를 보고, 맞지 않으면 멈춘 채로 끝난다 | 멈추기 전에 본다: 맞지 않으면 Error·`InvalidArgument`이고 지금 트리는 그대로 돈다(개정 8) | 실패한 호출이 상태를 바꾸지 않는다. push 때 검사(UE 자리)도 남는다(하위 트리 — AI2d) |
 
 ### 4.13 시험(AI2b)
 
@@ -195,7 +197,20 @@ UE `FAIMessage`·`FAIMessageObserver`는 `UBrainComponent`(AIModule)에 있다. 
 | `BehaviorTreeRun_AbortAndLatentAbort` | `RestartTree(ForceReevaluateRootNode)`·`StopTree(Safe)`의 중단, latent 중단 대기와 `FinishLatentAbort` 뒤 정지·재탐색, `StopTree(Forced)` |
 | `BehaviorTreeRun_AuxiliaryNodes` | composite·task service의 활성·비활성 순서, 간격과 편차(seed 고정), `callTickOnSearchStart`·`restartTimerOnEachActivation`, 반복 실행의 뿌리 service 유지, 관찰 decorator(Self·LowerPriority)의 활성 목록, `applyDecoratorScope` |
 | `BehaviorTreeRun_NodeMemory` | 초기화·정리 순서와 이유, 탐색 되돌림(`IgnoreRestartSelf`·`searchEnd`)에서 memory 복원, 정지 때 모든 정리, 누수 없음 |
-| `BehaviorTreeRun_StartStopErrors` | null 묶음·실행할 수 없는 template·맞지 않는 blackboard의 오류와 로그, 같은 트리 다시 시작 무시, 다른 트리로 교체 |
+| `BehaviorTreeRun_StartStopErrors` | null 묶음·맞지 않는 blackboard의 오류와 로그, 같은 트리 다시 시작 무시, 다른 트리로 교체(뿌리 없는 요청 트리는 만들기가 거절한다 — 3.7절. 실행할 수 없는 하위 template은 AI2d 시험) |
 | `BehaviorTreeRun_TickSchedule` | 할 일 없으면 Tick 꺼짐, 요청 뒤 다음 Tick 탐색, service 간격만큼 Tick 간격 |
 | `BehaviorTreeRun_BranchActionsDeferred` | task 실행 중 `StopTree`·`RequestExecution(결과)`가 resume 뒤 처리 |
-| `AiMessage_ObserversAndBehaviorTree` | 보내기 대상(brain·AiController·Pawn), 이름·id filter, 처리 중 해제, task `WaitForMessage`와 기본 `OnMessage`(Active → 끝, Aborting → 중단 끝), 경로 추종 `MoveFinished` |
+| `AiMessage_ObserversAndBehaviorTree` | 보내기 대상(brain·AiController·Pawn), 이름·id filter, 처리 중 해제, task `WaitForMessage`와 기본 `OnMessage`(Active → 끝, Aborting → 중단 끝) |
+| `PathFollowing_MoveFinishedMessage`(Gameplay `PathFollowingTests.cpp`, 개정 8) | 경로 추종 끝의 `MoveFinished`(보낸 쪽·요청 id·성공 여부·결과 flag 하위 8 bit)가 주인 Controller의 brain에 간다 — Ai 시험은 Gameplay 시험 Pawn·이동을 다시 만들지 않는다 |
+
+### 4.14 구현 세부(개정 8)
+
+AI2b 구현에서 정한 세부다.
+
+- **instance**: `BtInstance`·`BtInstanceId`는 묶음 안 번호 대신 template 포인터 `tree`(`const BehaviorTreeTemplate*`)를 쥔다(묶음이 살아 있는 동안 — component가 묶음 `SharedPtr`를 쥔다). instance stack을 줄일 때는 `TryRemoveAt`이다(`BtInstance`는 기본 생성자가 없다 — 실패는 계약 위반 assert).
+- **node memory 도우미**: `BtNodeMemory<T>::Initialize(memory, reason)`만 둔다(정리는 trivially destructible이라 할 일이 없다 — 4.7절). 실행 노드 도우미 `OwnerTemplate()`·`SpecialMemoryFrom(memory)`·`ParentNode()`를 둔다.
+- **메시지 이름**: `AiMessageNames`는 `StringView` 상수이고 Name은 World 이름 pool에서 intern한다(4.10절 — 경로 추종도 같다).
+- **오류·로그**: 대기열 용량을 넘은 탐색 갱신은 Error 로그 뒤 버린다(4.11절). 캐시한 blackboard component를 빌릴 수 없으면 Warning `Behavior tree ({Asset}) can't read its blackboard component: {Error}` 뒤 캐시를 비우고 검사를 건너뛴다(UE 약한 참조가 비면 검사하지 않는 것과 같은 결과를 로그와 함께). 빈 stack에서 task 메시지 관찰 등록은 Error `Behavior tree task ({Node}) can't wait for a message outside the instance stack`과 `InvalidArgument`다. `ProcessPendingInitialize`는 push 실패를 `Result`로 돌려준다(`StartTree`가 그대로 돌려준다).
+- **앞당긴 것**: `IsExecutingBranch`(AI2c 예정)는 높은 우선순위 요청의 decorator 검사(4.5절)가 쓰므로 AI2b에 둔다. `DescribeActiveTasks`는 활성 task 이름만 붙인다(UE `GetActiveNode()->GetNodeName()`).
+- **단일 실행 끝의 비활성 알림**: UE처럼 `OnTreeFinished`(단일 실행)는 활성 노드를 남긴 채 `StopTree(Safe)`를 부르므로, 끝난 task의 가지 decorator는 `OnNodeDeactivation`을 한 번 더(`Aborted`) 받는다. 고치지 않는다(UE와 같은 동작 — 시험이 기록한다).
+- **시험 fixture**(4.13절): `TestEventLog`(노드 이름 + 사건 기호 — `TestEventSymbols` `"!xtfm+-~sadp?ic"`, mask로 고른 줄 `Describe`), `TestControl`(노드 이름별 `TestNodeControl` — task 결과·중단 결과·조건·메시지 대기(latent 중단에서도)·Tick에서 끝냄·tick 간격·실행 중 `StopTree`·`RequestExecution`), `TestNodeHooks`(기록·조종 칸과 notify 표지 bit). 에셋 노드는 `ROCKS_PROPERTY uint32 notify`(bit `TestNotify*` — 실행 노드의 notify 표지)와 `ROCKS_NATIVE` 포인터 칸 `eventLog`·`control`을 가진다. memory가 4 byte 이상인 시험 task는 `ExecuteTask` 수를, decorator는 조건 계산 수를 memory 앞 칸에 세어 탐색 되돌림 복원을 본다. `TestComposite`는 Sequence처럼 자식을 고른다. 시험 공용 환경(`TreeEnv`·`TreeLogs`)은 `Ai/Tests/BehaviorTreeTestSupport.h`(모듈 타입 등록은 `.cpp`)다.

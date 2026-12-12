@@ -42,6 +42,29 @@ public:
         return tickIntervals_ ? alignof(BtTickIntervalMemory) : 1;
     }
 
+    // 이 보조 노드가 붙은 노드다(UE GetMyNode — composite service는 그 composite, 가지
+    // decorator·task service는 가지의 자식 노드).
+    const BtRuntimeNode* MyNode() const noexcept;
+
+    // --- 실행기 도우미(UE Wrapped* — Docs/Design/AiRuntime 4.8절) ---
+
+    // 표지가 켜졌으면 OnBecomeRelevant·OnCeaseRelevant를 부른다.
+    void WrappedOnBecomeRelevant(BehaviorTreeComponent& owner, uint8* memory) const noexcept;
+    void WrappedOnCeaseRelevant(BehaviorTreeComponent& owner, uint8* memory) const noexcept;
+
+    // notifyTick이면 Tick한다(tick 간격이면 남은 시간이 0 이하일 때 모은 시간으로). nextNeeded를
+    // 다음 필요 시간으로 줄인다. TickNode를 불렀으면 참이다(UE WrappedTickNode).
+    bool WrappedTickNode(BehaviorTreeComponent& owner, uint8* memory, float deltaSeconds,
+                         float& nextNeeded) const noexcept;
+
+    // tick 간격 memory의 남은 시간을 정한다·읽는다(UE SetNextTickTime·GetNextTickRemainingTime —
+    // tick 간격이 아니면 할 일 없음·0).
+    void SetNextTickTime(uint8* memory, float remainingTime) const noexcept;
+    float NextTickRemainingTime(uint8* memory) const noexcept;
+
+    // 다음 Tick이 필요한 시간이다(UE GetNextNeededDeltaTime — Tick하지 않으면 float 최댓값).
+    float NextNeededDeltaTime(uint8* memory) const noexcept;
+
     // 가지가 활성·비활성될 때다(UE OnBecomeRelevant·OnCeaseRelevant).
     virtual void OnBecomeRelevant(BehaviorTreeComponent& owner, uint8* memory) const noexcept {
         (void)owner;

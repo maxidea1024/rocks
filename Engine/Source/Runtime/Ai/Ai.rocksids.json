@@ -353,6 +353,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::BehaviorTreeComponent",
+      "id": "557f2023e45c49019e996e0ac4176b00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BlackboardComponent",
       "id": "5a1567c9b2d54cde9bca502d86a2aae5",
       "aliases": [],

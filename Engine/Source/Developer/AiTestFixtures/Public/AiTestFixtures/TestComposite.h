@@ -20,14 +20,17 @@ public:
     Result<UniquePtr<BtRuntimeNode>>
     CreateRuntimeNode(BtBuildContext& context) const noexcept override {
         return context.MakeNode<TestCompositeRuntime>(
-            TestMemoryShape{memorySize, memoryAlignment, liveCounter}, canAbortLowerPriority,
-            canAbortSelf);
+            TestMemoryShape{memorySize, memoryAlignment, liveCounter},
+            TestNodeHooks{eventLog, control, 0}, canAbortLowerPriority, canAbortSelf);
     }
 
     ROCKS_PROPERTY(Edit, Category = "Test") uint32 memorySize = 0;
     ROCKS_PROPERTY(Edit, Category = "Test") uint32 memoryAlignment = 1;
     // 실행 노드 생존 수 칸이다(시험이 정한다 — 저장하지 않는다).
     ROCKS_NATIVE() int32* liveCounter = nullptr;
+    // 호출 기록·조종 값 칸이다(시험이 정한다 — 저장하지 않는다).
+    ROCKS_NATIVE() TestEventLog* eventLog = nullptr;
+    ROCKS_NATIVE() TestControl* control = nullptr;
     ROCKS_PROPERTY(Edit, Category = "Test") bool canAbortLowerPriority = true;
     ROCKS_PROPERTY(Edit, Category = "Test") bool canAbortSelf = true;
 };

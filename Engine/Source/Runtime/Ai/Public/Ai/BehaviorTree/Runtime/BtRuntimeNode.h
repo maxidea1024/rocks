@@ -10,6 +10,8 @@
 namespace rocks {
 
 class BehaviorTreeComponent;
+class BehaviorTreeTemplate;
+class BtRuntimeComposite;
 
 // 실행 노드 종류다(에셋 노드 종류와 같다 — template 만들기가 맞는지 본다).
 enum class BtRuntimeNodeKind : uint8 {
@@ -33,12 +35,8 @@ enum class BtRuntimeNodeKind : uint8 {
 //           return BtNodeMemory<WaitMemory>::Alignment;
 //       }
 //       void InitializeMemory(BehaviorTreeComponent&, uint8* memory,
-//                             BtMemoryInit) const noexcept override {
-//           BtNodeMemory<WaitMemory>::Initialize(memory);
-//       }
-//       void CleanupMemory(BehaviorTreeComponent&, uint8* memory,
-//                          BtMemoryClear) const noexcept override {
-//           BtNodeMemory<WaitMemory>::Cleanup(memory);
+//                             BtMemoryInit reason) const noexcept override {
+//           BtNodeMemory<WaitMemory>::Initialize(memory, reason);
 //       }
 //   };
 //
@@ -79,6 +77,19 @@ public:
     uint32 SpecialMemoryOffset() const noexcept {
         return specialMemoryOffset_;
     }
+
+    // instance memory 위치에서 special memory 위치를 구한다(UE GetSpecialNodeMemory).
+    uint8* SpecialMemoryFrom(uint8* memory) const noexcept {
+        return memory - (memoryOffset_ - specialMemoryOffset_);
+    }
+
+    // 이 노드를 가진 template이다(만들기 뒤 늘 있다 — UE GetTreeAsset).
+    const BehaviorTreeTemplate& OwnerTemplate() const noexcept {
+        return *ownerTemplate_;
+    }
+
+    // 부모 composite다(뿌리는 null — UE GetParentNode).
+    const BtRuntimeComposite* ParentNode() const noexcept;
 
     // 노드 이름이다(에셋 nodeName, 비면 클래스 이름 — UE GetNodeName).
     StringView NodeName() const noexcept {
@@ -149,6 +160,7 @@ private:
     // 채운다(Private/BehaviorTree/BehaviorTreeTemplateBuild.cpp).
     friend class BehaviorTreeTemplateBuilder;
 
+    const BehaviorTreeTemplate* ownerTemplate_ = nullptr;
     StringView nodeName_;
     StringView nodeTypeName_;
     TypeId nodeType_;

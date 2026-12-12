@@ -30,14 +30,19 @@ public:
         }
 
         return context.MakeNode<TestDecoratorRuntime>(
-            TestMemoryShape{memorySize, memoryAlignment, liveCounter}, tickIntervals,
-            resolved.Value());
+            TestMemoryShape{memorySize, memoryAlignment, liveCounter},
+            TestNodeHooks{eventLog, control, notify}, tickIntervals, resolved.Value());
     }
 
     ROCKS_PROPERTY(Edit, Category = "Test") uint32 memorySize = 0;
     ROCKS_PROPERTY(Edit, Category = "Test") uint32 memoryAlignment = 1;
+    // notify 표지 bit다(TestNotify* — 실행 노드의 활성·비활성·처리·관련·Tick 표지).
+    ROCKS_PROPERTY(Edit, Category = "Test") uint32 notify = 0;
     // 실행 노드 생존 수 칸이다(시험이 정한다 — 저장하지 않는다).
     ROCKS_NATIVE() int32* liveCounter = nullptr;
+    // 호출 기록·조종 값 칸이다(시험이 정한다 — 저장하지 않는다).
+    ROCKS_NATIVE() TestEventLog* eventLog = nullptr;
+    ROCKS_NATIVE() TestControl* control = nullptr;
     ROCKS_PROPERTY(Edit, Category = "Test") bool tickIntervals = false;
     ROCKS_PROPERTY(Edit, Category = "Test") bool failCreate = false;
     ROCKS_PROPERTY(Edit, Category = "Test") BlackboardKeySelector key;
