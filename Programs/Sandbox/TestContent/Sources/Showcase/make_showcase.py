@@ -46,7 +46,7 @@ PLAQUE_DEPTH_M = 0.02
 # 이름표 atlas: 4열 × 16행, 칸 1024 × 256(가로 4:1 — 이름표 판과 같은 비). 채널마다 mask 하나다:
 # R 제목 글자, G 그림자(제목·부제 글자를 옮겨 흐린 것), B 부제 글자. 선형(sRGB 끔)으로 가져온다.
 LABEL_COLUMNS = 5
-LABEL_ROWS = 23
+LABEL_ROWS = 24
 LABEL_CELL_W = 768
 LABEL_CELL_H = 192
 LABEL_TITLE_PX = 78
@@ -2112,6 +2112,19 @@ def m_hair(g):
             "brightness noise, Scatter on the Metallic pin and Backlit on the ClearCoat pin.", {})
 
 
+def m_thin(g):
+    # 얇은 투명(20.18절): 가장자리로 갈수록 윗면 막(CoatColor)이 덮고, 뒤 장면은 TransmittanceColor로 곱해진다.
+    edge = g.mul(g.fresnel(5.0, 0.04), g.scalar_param("EdgeCoat", 0.2))
+    g.surface("ThinTranslucent",
+              BaseColor=g.vector_param("CoatColor", (0.9, 0.9, 0.9)),
+              Opacity=g.lerp(g.scalar_param("CoatOpacity", 0.05), 1.0, edge),
+              Roughness=g.scalar_param("Roughness", 0.05),
+              TransmittanceColor=g.vector_param("TransmittanceColor", (0.97, 0.97, 0.97)),
+              ThinTranslucentSurfaceCoverage=1.0)
+    return ("Showcase thin translucent parent (row 15): ThinTranslucent (Surface ForwardShading) with a "
+            "Fresnel edge coat over a colored transmittance.", dict(LIGHT_TRANSLUCENCY))
+
+
 MATERIALS = [
     ("M_ShowcaseStandard", m_standard),
     ("M_ShowcaseLabel", m_label),
@@ -2207,6 +2220,7 @@ MATERIALS = [
     ("M_Circuit", m_circuit),
     ("M_ShowcaseEye", m_eye),
     ("M_ShowcaseHair", m_hair),
+    ("M_ShowcaseThin", m_thin),
 ]
 
 # M_ShowcaseStandard 인스턴스다: (이름, BaseColor, Metallic, Roughness, Specular).
@@ -2254,6 +2268,20 @@ HAIR_INSTANCES = [
 def hair_color(look):
     """겉보기 색을 HairColor 값(제곱)으로 바꾼다."""
     return tuple(round(c * c, 5) for c in look)
+
+# M_ShowcaseThin 인스턴스다(20.18절): (이름, vector override, scalar override).
+THIN_INSTANCES = [
+    ("MI_ThinClear", {"TransmittanceColor": (0.97, 0.97, 0.97)}, {}),
+    ("MI_ThinGreen", {"TransmittanceColor": (0.35, 0.75, 0.4)}, {}),
+    ("MI_ThinAmber", {"TransmittanceColor": (0.9, 0.55, 0.15)}, {}),
+    ("MI_ThinCobalt", {"TransmittanceColor": (0.2, 0.35, 0.9)}, {}),
+    ("MI_ThinSmoked", {"TransmittanceColor": (0.3, 0.3, 0.32)}, {}),
+    ("MI_ThinRose", {"TransmittanceColor": (0.95, 0.5, 0.6)}, {}),
+    ("MI_ThinFrosted", {"CoatColor": (0.95, 0.95, 0.95), "TransmittanceColor": (0.85, 0.85, 0.85)},
+     {"CoatOpacity": 0.35, "EdgeCoat": 0.8, "Roughness": 0.45}),
+    ("MI_ThinCoated", {"CoatColor": (0.2, 0.4, 0.8), "TransmittanceColor": (0.9, 0.5, 0.2)},
+     {"CoatOpacity": 0.25}),
+]
 
 # 전시물(줄 순서 — MaterialShowcaseExhibits.h도 이 표로 만든다): (머티리얼, 제목, 부제).
 EXHIBIT_ROWS = [
@@ -2383,6 +2411,15 @@ EXHIBIT_ROWS = [
      ("MI_WavyHair", "Wavy Hair", "Hair  |  waved tangent"),
      ("MI_CurlyHair", "Curly Hair", "Hair  |  tight waves"),
      ("MI_Fur", "Fur", "Hair  |  short strands")],
+    # 줄 15: 얇은 투명(M_ShowcaseThin 인스턴스 — 20.18절).
+    [("MI_ThinClear", "Clear Pane", "ThinTranslucent  |  clear"),
+     ("MI_ThinGreen", "Green Bottle", "ThinTranslucent  |  transmittance"),
+     ("MI_ThinAmber", "Amber", "ThinTranslucent  |  transmittance"),
+     ("MI_ThinCobalt", "Cobalt", "ThinTranslucent  |  transmittance"),
+     ("MI_ThinSmoked", "Smoked", "ThinTranslucent  |  dark tint"),
+     ("MI_ThinRose", "Rose", "ThinTranslucent  |  transmittance"),
+     ("MI_ThinFrosted", "Frosted Film", "ThinTranslucent  |  rough coat"),
+     ("MI_ThinCoated", "Coated Film", "coat color  |  transmittance")],
 ]
 
 TEXTURES = [
@@ -2564,6 +2601,27 @@ def main():
         commands.append(f"run asset-new MaterialInstance {GAME_ROOT}/Materials/{name} " +
                         " ".join(args))
 
+    thin = asset_id("M_ShowcaseThin")
+
+    def thin_key(i, field, name):
+        return [f"'{field}[{i}]={{}}'",
+                f"'{field}[{i}].key.ownerAssetId={thin}'",
+                f"'{field}[{i}].key.parameterId={param_id('M_ShowcaseThin', name)}'"]
+
+    for name, vectors, scalars in THIN_INSTANCES:
+        args = [f"parent={GAME_ROOT}/Materials/M_ShowcaseThin"]
+        for i, (param, color) in enumerate(vectors.items()):
+            args += thin_key(i, "vectorOverrides", param)
+            args += [f"'vectorOverrides[{i}].value.r={color[0]}'",
+                     f"'vectorOverrides[{i}].value.g={color[1]}'",
+                     f"'vectorOverrides[{i}].value.b={color[2]}'",
+                     f"'vectorOverrides[{i}].value.a=1'"]
+        for i, (param, value) in enumerate(scalars.items()):
+            args += thin_key(i, "scalarOverrides", param)
+            args += [f"'scalarOverrides[{i}].value={value}'"]
+        commands.append(f"run asset-new MaterialInstance {GAME_ROOT}/Materials/{name} " +
+                        " ".join(args))
+
     label = asset_id("M_ShowcaseLabel")
     for entry in entries:
         col, row = entry["cell"]
@@ -2580,7 +2638,8 @@ def main():
     write_text(EXHIBITS_HEADER, exhibits_header())
     print(f"make_showcase.py: wrote {len(MESHES)} meshes, {len(TEXTURES) + 2} textures, "
           f"{len(MATERIALS)} materials, "
-          f"{len(STANDARD_INSTANCES) + len(EYE_INSTANCES) + len(HAIR_INSTANCES) + len(entries)} "
+          f"{len(STANDARD_INSTANCES) + len(EYE_INSTANCES) + len(HAIR_INSTANCES) + len(THIN_INSTANCES)} "
+          f"+ {len(entries)} "
           f"instances")
 
 

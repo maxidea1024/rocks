@@ -18,7 +18,7 @@ constexpr double FirstRowEnterSeconds = 6.0;
 constexpr double RowEnterSeconds = 4.0;
 // 마지막 줄 끝에서 전경으로 돌아오는 시간이다(갤러리를 가로지르는 가장 긴 구간 — smootherstep
 // 최고 속도가 showcase_tour::MaxSpeed 아래다).
-constexpr double ReturnSeconds = 22.0;
+constexpr double ReturnSeconds = 24.0;
 // 도입(20.14절): 터널 출구로 나아감, 전경으로 올라감의 시간이다. 전경 머묾은 따로 두지 않고
 // 되풀이의 전경 머묾(OverviewHoldSeconds)이 이어 받는다(전경이 너무 오래 보인다는 사용자 지적).
 constexpr double IntroDollySeconds = 12.0;

@@ -139,7 +139,7 @@ Sandbox --engine --window --showcase materials
 | SC14 | 터널 도입(20.14절) — 사용자 요청(2026-12-11, "어두운 터널을 지나 노출이 밝아지며") | 도입 경로 검사·터널 노출 화면 검사 통과, 노출 변화 capture 자체 확인 | 끝(후처리 볼륨 view 연결은 EngineRuntime 28.4.1절) |
 | SC16 | 눈 줄 13(20.16절) — 렌더 RS9b5a·RS9b5b로 Eye를 그리게 되어 20.4절 규칙("그 기능이 생기면 전시물을 더한다")대로 | 부모 하나 + 인스턴스 8 쿠킹 성공, 104 전시물·투어 경로 시험 통과, 눈 줄 투어 capture 자체 확인 | 끝(Brown·Blue·Green은 투어 capture, 나머지 다섯은 전경 capture로 확인 — 줄 13 뒤쪽 투어 capture는 창이 밖에서 닫혀 다음에) |
 | SC17 | 머리카락 줄 14(20.17절) — 렌더 RS9c(dd15ca999)로 Hair를 그리게 되어 20.4절 규칙대로 | 부모 하나 + 인스턴스 8 쿠킹 성공, 112 전시물·투어 경로 시험 통과, 머리카락 줄 capture 자체 확인 | 끝(투어 capture 셋으로 여덟 모두 확인 — 첫 색 값이 너무 밝아 겉보기 색의 제곱으로 고침) |
-| SC18 | 얇은 투명 줄 15(20.18절) — 렌더 RS9d2(e2f12fdf1)로 ThinTranslucent를 그리게 되어 20.4절 규칙대로 | 부모 하나 + 인스턴스 8 쿠킹 성공(ShadingModelRule 없음), 120 전시물·투어 경로 시험 통과, 얇은 투명 줄 capture 자체 확인 | 계획 |
+| SC18 | 얇은 투명 줄 15(20.18절) — 렌더 RS9d2(e2f12fdf1)로 ThinTranslucent를 그리게 되어 20.4절 규칙대로 | 부모 하나 + 인스턴스 8 쿠킹 성공(ShadingModelRule 없음), 120 전시물·투어 경로 시험 통과, 얇은 투명 줄 capture 자체 확인 | 끝(근접 capture로 투과 색·하이라이트 확인, 가장자리 막 0.5 → 0.2) |
 | SC15 | 먼 곳 무늬 거르기(20.15절) — 사용자 보고(2026-12-12, "멀리 가면 Denim·Carbon Fiber에 깜빡임") | 오버뷰 연속 프레임 차이가 줄고 가까운 무늬는 그대로(capture 자체 확인), 시험 통과 | 끝(Carbon Fiber 자리 프레임 차이 1.22 → 0.71) |
 
 - 지평선 바로 위 검은 띠(바닥을 10 km로 넓혀도 그대로)는 안개에 SkyAtmosphere 기여(UE HeightFogCommon.ush:190 하늘 ambient·:334 대기 광원 방향성)가 없어 검은 기본 inscatter가 먼 하늘을 덮던 것이었다. 렌더 RS5g(ee221e781)로 해결됐다(투어 1200프레임 x = 100 열, 지평선 쪽 하늘 (1, 1, 1) → (110, 153, 191)).
@@ -348,7 +348,7 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 - **배치.** 줄 15(가장 뒤)다. 이름표 atlas는 5 × 24 = 120칸(3840 × 4608)으로 늘린다. 반사 capture는 15개다. 전경 카메라에 줄 15가 들지 않으면 시작점·pitch를 고친다(capture로 확인).
 - **부모 `M_ShowcaseThin`.** `SurfaceFromShadingModel` ThinTranslucent, 블렌드 Translucent, 조명 방식 SurfacePerPixelLighting(UE Surface ForwardShading — ThinTranslucent 규칙, 진단 109), 반투명 pass는 기본(AfterDOF — 규칙이 막는 것은 AfterMotionBlur뿐), 한 면.
   - 핀: BaseColor = `CoatColor`(윗면 얇은 막 색), Opacity = lerp(`CoatOpacity`, 1, Fresnel(지수 5, 기저 0.04) × `EdgeCoat`)(가장자리로 갈수록 막이 덮는다), Roughness = `Roughness`, TransmittanceColor = `TransmittanceColor`(뒤 장면에 곱하는 색), ThinTranslucentSurfaceCoverage = 1.
-  - 파라미터: `CoatColor`·`TransmittanceColor`(vector), `CoatOpacity`(0.05)·`EdgeCoat`(0.5)·`Roughness`(0.05)(scalar).
+  - 파라미터: `CoatColor`·`TransmittanceColor`(vector), `CoatOpacity`(0.05)·`EdgeCoat`(0.2)·`Roughness`(0.05)(scalar). `EdgeCoat`은 처음 0.5였는데 근접 capture에서 막이 뿌옇게 덮고 전경(구 지름 약 12 pixel)에서는 투과 색이 회백색으로 묻혀 0.2로 낮췄다.
 - **전시물(인스턴스 8).**
 
 | 전시물 | 인스턴스 | 바꾸는 값 |
@@ -363,6 +363,6 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 | Coated Film | `MI_ThinCoated` | 파란 막 (0.2, 0.4, 0.8) 0.25, 주황 투과 (0.9, 0.5, 0.2)(렌더 시험 머티리얼과 같은 두 색) |
 
 - **투어.** 끝 구간이 약 4675 cm다. 22초면 최고 속도가 0.05초에 19.9 cm로 한계에 너무 가까워 24초로 늘린다(18.3 cm). 한 바퀴 = 3 + 6 + 14 × 4 + 15 × 20 + 24 = 389초다.
-- **시험.** 로그 줄은 `Material showcase: 15 rows of 8 exhibits`, 투어 경로 시험은 120 전시물을 지난다. 색 표본에 줄 15의 Cobalt(B ≥ 비율 × R, 잰 값의 약 80% — 자리는 전경 capture로 잰다)를 더한다.
+- **시험.** 로그 줄은 `Material showcase: 15 rows of 8 exhibits`, 투어 경로 시험은 120 전시물을 지난다. 줄 15에는 색 표본을 두지 않는다(줄 3–6·11처럼). 전경에서 줄 15는 약 47 m 떨어져 구 지름이 12 pixel쯤이고, 먼 안개와 뒤 하늘이 투과 색을 씻는다 — 잰 값 Amber R/B 1.04, Cobalt 0.74(하늘 자체가 B/R 1.55라 파랑은 갈리지 않는다). 근접 capture로 확인한다.
 - **확인.** 전경과 줄 15 투어 capture를 직접 본다(뒤 받침대·바닥이 투과 색으로 물드는지, 가장자리 막, Coated의 두 색).
 - **UE와 다른 점.** UE는 ThinTranslucent에 `ThinTranslucentMaterialOutput` 노드가 필요하다. Rocks preset은 투과·coverage 핀을 가져 그 규칙을 두지 않는다(진단 109 — 6.3절).
