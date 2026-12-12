@@ -11,8 +11,10 @@ namespace rocks::editor {
 
 // 캔버스의 노드 층이다(Docs/Design/NodeGraph 11.4절 NG5b GD-V17). 노드 Element를 그래프 노드
 // 순서대로 쥐고, 자식 geometry를 배율 zoom·이동 (위치 − viewOffset) × zoom으로 놓는다(측정은 확대와
-// 무관 — GD-V6). 패널 밖 노드는 그리기·적중 순회에서만 뺀다(측정·배치 결과는 남는다). 선택되지 않은
-// 노드의 그림자는 자식보다 먼저 이 층이 그린다(뒤 노드 그림자가 앞 노드 본문을 덮지 않게).
+// 무관 — GD-V6). 패널 밖 노드는 그리기·적중 순회에서만 뺀다(측정·배치 결과는 남는다). 그리기
+// 순서는 선택되지 않은 노드(그래프 순서) 다음 선택 노드(그래프 순서)다(NG5c — UE SGraphPanel
+// 291–316행). 선택되지 않은 노드의 그림자는 자식보다 먼저 이 층이 그린다(뒤 노드 그림자가 앞 노드
+// 본문을 덮지 않게 — 선택 노드는 자기 그림자를 그린다).
 //
 // 수명: 캔버스가 만들고 쥔다. 소유 스레드 전용이다.
 class GraphNodeLayer final : public ui::Element {
@@ -35,6 +37,10 @@ public:
     // 보기를 바꾼다(노드 상세 등급도 바꾼다).
     void SetView(const GraphViewTransform& view) noexcept;
     void SetNodeStyle(const GraphNodeStyle& style) noexcept;
+
+    // index번째 노드를 그리기 순서로 센다(선택되지 않은 노드 다음 선택 노드 — 범위 밖이면 null).
+    // 적중은 이 역순이다.
+    GraphNodeElement* NodeInPaintOrder(usize index) const noexcept;
 
     // 마지막 배치에서 그리고 적중하는 노드다(그리기 순서).
     Span<const SharedPtr<ui::Element>> VisibleNodes() const noexcept {

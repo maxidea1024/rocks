@@ -63,6 +63,10 @@ GraphGallerySample::~GraphGallerySample() noexcept {
     model_ = SharedPtr<GraphMutatorModel>();
 }
 
+Guid GraphGallerySample::SelectedNode() const noexcept {
+    return GalleryMultiply;
+}
+
 Name GraphGallerySample::Intern(StringView text, Result<void>& status) noexcept {
     if (!status) {
         return Name();

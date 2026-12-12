@@ -204,6 +204,15 @@ void GraphNodeElement::SetDetail(GraphDetail detail) noexcept {
     InvalidatePaint();
 }
 
+void GraphNodeElement::SetSelected(bool selected) noexcept {
+    if (selected == selected_) {
+        return;
+    }
+
+    selected_ = selected;
+    InvalidatePaint();
+}
+
 void GraphNodeElement::SetGraphPosition(Vec2 position) noexcept {
     if (position == graphPosition_) {
         return;
@@ -448,6 +457,33 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     const bool disabled = content_.disabled;
     const float radius = style_.bodyCornerRadius;
     const Vec4 allCorners{radius, radius, radius, radius};
+
+    // 선택 노드는 노드 층의 공통 그림자 대신 자기 그림자와 선택 테두리를 그린다(NG5c — 선택 노드가
+    // 위에 그려지므로 그림자도 함께 위로 온다). 그림자·테두리는 LowestDetail에서도 그린다(GD-V17).
+    if (selected_) {
+        ui::PaintBoxShadow shadow;
+        shadow.blur = style_.shadowSize;
+        shadow.color = style_.shadowColor;
+        if (auto painted = list.TryAddBoxShadow(BoxGeometry(geometry, Box2<float>({0, 0}, size)),
+                                                allCorners, shadow, layer);
+            !painted) {
+            return painted;
+        }
+
+        // 외곽선은 상자 안쪽으로 그려지므로 상자를 간격 + 두께만큼 넓힌다.
+        const float spread = style_.selectionOutlineGap + style_.selectionOutlineWidth;
+        const float corner = radius + spread;
+        const ui::Brush outline =
+            ui::Brush::RoundedBox(LinearColor{0, 0, 0, 0}, Vec4{corner, corner, corner, corner},
+                                  style_.selectionColor, style_.selectionOutlineWidth);
+        if (auto painted = list.TryAddBrush(
+                BoxGeometry(geometry,
+                            Box2<float>({-spread, -spread}, {size.x + spread, size.y + spread})),
+                outline, LinearColor{1, 1, 1, 1}, layer);
+            !painted) {
+            return painted;
+        }
+    }
 
     // 말풍선 바탕(노드 위).
     if (BubbleShown()) {

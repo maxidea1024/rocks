@@ -88,7 +88,7 @@ NG6으로: palette·주석·재경유·정렬·북마크·찾기·상하류 선�
 - GD-V6 좌표계와 그리기: 격자·연결선·hover 판정·marquee는 확대 변환 없는 패널 geometry에서 계산하고 그린다(끝점은 `GraphToPanel`). 접선 clamp·허용 오차·선 두께는 패널 단위다(UE도 패널 좌표 — `ConnectionDrawingPolicy.cpp` 171–179·330·647–668행, `MakeDrawSpaceSpline` 두께는 화면 px). 노드 Element만 확대 컨테이너(변환 하나 — zoom 배율과 −viewOffset 이동, NG5b에서 노드와 함께 더한다) 안에 둔다. 노드 배치는 그래프 좌표로 계산하고 LOD와 무관하다(UE는 LowestDetail에서 제목이 색 막대로 바뀌며 노드 크기도 바뀐다 — Rocks는 크기를 고정해 확대 중 배치가 흔들리지 않게 한다. UE와 다른 개선이다). 글자는 `PaintList`가 배율에 맞춰 다시 래스터하므로 선명하다.
 - GD-V7 LOD 동작(UE 대응): LowDetail 이하 — 핀 이름 생략·핀 적중 끔(핀 칸 자리는 남김 — UE `SGraphPin.cpp` 1503·1540–1546행)·핀 추가 버튼 숨김(1697행). LowestDetail — 제목 글자 대신 제목 색 막대(UE `SGraphNode.cpp` 942–950행), 그림자 끔(`SGraphPanel.cpp` 208행). 그 밖 등급은 모두 그린다.
 - GD-V8 연결선 모양: UE `ComputeSplineTangent`(앞으로: 가로 차·세로 차를 1000까지, 접선 = 가로차 × (1,0) + 세로차 × (1,0); 뒤로: 200까지, 가로차 × (2,0) + 세로차 × (1.5,0)). Hermite(P0·T0, P1·T1)를 cubic Bezier로 바꿔(P1' = P0 + T/3, P2' = P3 − T/3 — Slate `DrawElementTypes.h` 596–604행과 같다) 길이에 맞춘 선분으로 나눠 `PaintList::TryAddLines`로 그린다. 두께 데이터 1.5·흐름 2.5(화면 px). hover는 NG5b 세부(UE 표본 16개·bbox 접선 기여 4/27·`SplineHoverTolerance` 2 + 두께/2·close tolerance 6·끝점은 핀 위젯 바깥 가장자리 세로 중앙).
-- GD-V9 선택 규칙: UE `FGraphSelectionManager`(SNodePanel.cpp 179–211행 — 클릭: Shift 더하기·Ctrl 반전·없음 하나만, drag 시작: 선택되지 않은 노드면 Ctrl·Shift는 더하고 아니면 하나만). 클릭 선택은 문턱 안에서 버튼을 뗄 때 정한다(1118–1127행). 문턱 측정 방식은 NG5c에서 Rocks `PointerDragThreshold`와 대조해 정한다.
+- GD-V9 선택 규칙: UE `FGraphSelectionManager`(SNodePanel.cpp 179–211행 — 클릭: Shift 더하기·Ctrl 반전·없음 하나만, drag 시작: 선택되지 않은 노드면 Ctrl·Shift는 더하고 아니면 하나만). 클릭 선택은 문턱 안에서 버튼을 뗄 때 정한다(1118–1127행). 문턱 측정 방식은 NG5c GD-V21(이동 경로 길이 ≤ `PointerDragThreshold`).
 - GD-V10 그리기 층: 배경·격자 < 주석 상자 < 연결선 < 노드 그림자 < 노드 < 끌고 있는 연결선·marquee·overlay(UE `SGraphPanel.cpp` 213–224행). 연결선은 노드를 배치한 뒤의 핀 geometry로 그린다.
 - GD-V11 표시 문구: 노드·핀 이름은 서술(`NodeTypeDescriptor::menu.displayName`·`PinDescriptor::displayName`, 비면 종류 Name 원문)이다. 서술 문구의 현지화는 NodeGraph 서술 개정 때 따로 다룬다(지금은 원문 그대로 Text로 감싼다). 공개 헤더의 사람에게 보이는 문구(명령 제목 등)는 Text로 받는다(현지화 LP1 — GraphView는 UiCore·UiFramework에 공개 의존한다). `GraphCommands`의 `StringView` 제목에는 그 자리에서 원문 문맥(`TextContextSnapshot::Source`)으로 푼 문구를 넘긴다(다른 편집 명령 제목처럼 기록부 제목은 원문이다 — 풀지 못하면 원문 패턴과 Warning).
 - GD-V12 몸짓 중 바뀜: 여러 프레임에 걸친 몸짓(노드 drag·연결 drag·메뉴·붙여넣기 위치 고르기) 동안 자기 bracket·자기 명령이 아닌 통지가 오면 몸짓과 cache를 취소한다(낡은 상태로 만든 명령이 조용히 적용되지 않게). 그래서 명령 머리는 `AnyRevision`으로 충분하다(같은 스레드에서 몸짓 사이 다른 쓰기는 통지로 드러난다).
@@ -208,3 +208,61 @@ NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 �
 - 캔버스: 주 그래프 노드 Element 수, 노드 하나 이동 → 어느 노드도 다시 채우지 않고(위치만) 닿은 연결선만 다시 만듦(연결선은 NG5b2), 간선 추가 → 양 끝만 다시 채움, 그래프 전환 → 다시 만듦, 화면 밖 노드의 끝점·상자 있음, 적중(핀 위젯·slot 여백은 노드·빈 곳, LowDetail에서 핀 적중 끔), 측정 상자로 전체 보기, 진단 표지.
 - 연결선: 접선 식(앞·뒤·clamp·방향 인자), 분할 평탄도·끝점 일치, hover(가까움·먼 점·bbox 밖·close 표지 — trigger 밖·close 안), 가까운 끝, 강조 집합(출력 하나에 선 셋 — 선 하나 hover면 그 선만 강조)·약화 색과 두께·시간 비율(수동 시계 — 핀 0·0.75·1.35초, 연결선 0·0.3·0.6초)·fade 뒤 타이머 해제, 화면 밖 선(끝이 움직여도 다시 나누지 않음), 노드 지우기(선·hover 선 빠짐)·그래프 바꾸기·모델 떼기, 켜고 끄기 모양, 비활성(색 ×0.5·두께 0.5·통과 핀 제외)·고아 빨강.
 - 갤러리 쪽: 만들기(셰이퍼 없으면 NotReady와 Error 로그 하나)·표본 모양·자가 검사·쪽 소멸(Inspector 갤러리 시험 방식). 셸 확장 등록은 셸 `--self-test`가 확인한다(갤러리가 등록된 쪽을 모두 열어 자가 검사를 부른다).
+
+#### NG5c 세부
+
+**추가 결정(권장안으로 확정).**
+- GD-V20 선택 집합은 캔버스가 쥔다(UE `FGraphSelectionManager` — 패널 하나에 하나). 노드 id 목록이고 문서·undo에 들지 않는다(UE도 그래프 선택은 transaction 밖). 그래프를 바꾸면 비운다. 사라진 노드는 동기화에서 빠진다(`DocumentReloaded` 뒤에는 남은 id만). 바뀌면 `OnSelectionChanged`를 한 번 부른다(같은 집합이면 부르지 않는다).
+- GD-V21 dead zone은 누른 뒤 포인터 이동 길이의 합(창 px — UE `TotalMouseDelta`, 변위가 아니라 경로 길이)이 `PointerDragThreshold`(5 — UE `GetDragTriggerDistance` 기본과 같다) 이하인지다. GD-V9의 문턱 측정 방식을 이것으로 정한다.
+- GD-V22 노드 drag는 모델 bracket 하나다(UE는 끄는 동안 transaction 없이 옮기고 놓을 때 되돌려 다시 옮기며 transaction 하나를 연다 — `FinalizeNodeMovements`). dead zone을 벗어난 첫 이동에서 `BeginInteraction`(제목 노드 하나 Loc("GraphView.MoveNode", "Move Node"), 여럿 Loc("GraphView.MoveNodes", "Move Nodes")), 이동마다 `UpdateInteraction`(선택 노드마다 `SetLayout` — 지금 배치를 복사해 위치만 바꾼다), 놓으면 `CommitInteraction`(undo 하나), Esc는 `CancelInteraction`(UE에 없는 개선 — 원래 자리로), capture를 잃으면 commit(UE `OnMouseCaptureLost` → `FinalizeNodeMovements`).
+- GD-V23 층 구조에 맨 위 덧층(`GraphOverlayLayer` — 비공개, 포인터 안 받음)을 더한다: [주석 층(NG6), 연결선 층, 노드 층, 덧층]. marquee 사각형을 그린다(NG5d 미리보기 선 자리).
+- GD-V24 키는 캔버스 `OnKeyEvent`가 직접 받는다(Delete·Ctrl+A·Home·Esc·방향키). NG5f가 셸 명령 결합으로 옮긴다(같은 동작 함수를 부른다).
+
+**누름 대상(왼쪽 버튼, UE `SNodePanel::OnMouseButtonDown` 815–860행·`SGraphPanel` 1034–1124행).** `HitTestGraph` 결과로 나눈다.
+- 노드(핀 위젯 밖): capture하고 그 노드를 누른 노드로 둔다. 잡은 자리(그래프 점 − 노드 위치)를 기억한다.
+- 핀: NG5d 자리(연결 drag). NG5c에서는 아무것도 하지 않는다(처리됨, capture 없음 — 노드 drag도 marquee도 아니다).
+- 연결선·빈 곳: marquee를 시작하고 capture한다(연결선 누름의 다시 잇기는 NG5d — UE `IsConnectionRelinkingAllowed`). 종류는 누를 때 수식키로 정한다(UE `FMarqueeOperation::OperationTypeFromMouseEvent`): Ctrl 반전, 아니면 Shift 더하기, 아니면 Alt 빼기, 아니면 바꾸기.
+- 몸짓은 누른 포인터(source·user·pointer id)의 이동·놓기만 본다. 다른 사용자·손가락의 사건은 몸짓에 들지 않는다(UE는 마우스 하나 — 개선).
+- 왼쪽 몸짓 중의 다른 버튼은 무시한다(UE의 왼쪽+오른쪽 확대는 가져오지 않는다 — 11.2절).
+
+**이동(capture 중).** 이동 길이를 더한다(GD-V21).
+- 가장자리 자동 pan(UE `ComputeEdgePanAmount` 494–530행): 패널 로컬 커서가 가장자리에서 30 안(밖 포함)이면 축마다 2 × (30 − 거리)^0.6, 최대 200(패널 px)만큼 그 쪽으로 옮기고 배율로 나눠 `viewOffset`에 더한다. 이동 사건마다 한 번이고 dead zone 검사보다 먼저다(UE `OnMouseMove` 959행 `UpdateViewOffset` — dead zone 안에서도 옮기고, 멈춰 있으면 옮기지 않는다). 취소·실패한 몸짓(Ended)은 옮기지 않는다. 노드 drag와 marquee 둘 다다(UE는 읽기 전용이면 marquee 자동 pan도 없다 — Rocks는 marquee에서는 읽기 전용이어도 옮긴다).
+- 노드 drag: dead zone 밖이고 모델이 읽기 전용이 아니면 시작한다. 누른 노드가 선택되지 않았으면 Ctrl·Shift는 더하고 아니면 그 노드만 선택한다(UE `StartDraggingNode` — 수식키는 dead zone을 벗어난 그 이동 사건의 것, 978행). 선택 변경 처리기가 몸짓을 취소하거나 모델·그래프를 바꾸면 drag를 열지 않는다. 기준 노드의 새 자리 = 그래프 커서 − 잡은 자리를 격자 16(`GraphSnapGridSize` — UE `GridSnapSize` 기본)에 반올림해 맞추고, 차(새 자리 − 기준 노드 지금 자리)가 0이 아니면 선택 노드 모두를 그만큼 옮긴다(UE 969–1018행 — 다른 노드는 격자에 맞추지 않고 같은 차만 더한다). `BeginInteraction`이 실패하면(Busy 등) 원인과 Warning 하나를 남기고 이 몸짓은 옮기지 않는다. `UpdateInteraction`이 실패하면 그 이동만 버린다(bracket은 열린 채 — 다음 이동이 다시 시도). 원인과 Warning은 몸짓마다 처음 한 번만 남긴다.
+- marquee: 끝점을 그래프 커서로 바꾸고 영향 노드를 다시 구한다 = 측정 상자가 사각형과 겹치는 노드(UE `FindNodesAffectedByMarquee` — 포함이 아니라 겹침, 측정 전 노드는 뺀다). 선택 미리보기(지금 선택에 종류를 적용한 집합 — UE `SGraphPanel` 280–286행)로 그린다.
+
+**놓기(왼쪽 버튼, UE 1105–1165행).**
+- 노드 drag 중이면 commit한다. commit이 실패하면 원인과 Warning을 남기고, bracket이 아직 열려 있으면 `CancelInteraction`으로 되돌린다(열린 채 두면 모델이 계속 Busy다 — 원래 자리로). 놓을 때 bracket이 이미 닫혀 있으면(밖에서 취소) 끈 결과는 없다는 Warning을 남긴다.
+- dead zone 안이면: 누른 노드가 있으면 클릭 규칙(Shift 더하기, 아니면 Ctrl 반전, 아니면 그 노드만 — UE `ClickedOnNode`, 수식키는 놓을 때의 것 1125행), 빈 곳·연결선이면 선택을 비운다.
+- dead zone 밖 marquee면 종류대로 선택을 바꾼다(바꾸기 = 영향, 더하기 = 합, 빼기 = 차, 반전 = 대칭차 — UE `ApplyMarqueeSelection`).
+- capture를 놓는다.
+
+**Esc·capture 상실.** Esc는 노드 drag를 취소(원래 자리)하고 marquee를 버린다(선택 그대로). 몸짓이 없으면 Esc는 처리하지 않는다. capture를 잃으면 노드 drag는 commit하고(실패면 놓기와 같이 되돌린다) marquee는 버린다(선택 그대로). 캔버스가 drag 중에 부서지거나 `SetModel`·`SetGraph`로 바뀌면 bracket을 취소한다(모델은 캔버스보다 오래 살 수 있다). `CancelInteraction()`(공개)은 Esc와 같다(NG5f 셸 `CancelDocumentInteractions`가 부른다). 모델이 밖에서 bracket을 취소하면(`InteractionOpen` 거짓) 다음 이동에서 몸짓을 끝낸다(다시 열지 않는다). 취소·실패한 몸짓은 버튼을 뗄 때까지 아무것도 하지 않고 capture만 쥔다(뗄 때 놓는다).
+
+**그리기.**
+- 노드 층 그리기 순서: 선택되지 않은 노드(그래프 순서) → 선택 노드(그래프 순서). marquee 중에는 미리보기 집합으로 나눈다(UE 291–316행 — 끄는·선택한 노드가 늘 위). 적중은 그리기 역순이다.
+- 선택 노드는 노드 층의 공통 그림자 대신 자기 그림자와 선택 테두리를 그린다(GD-V17): 본문 바깥 2(그래프 단위)에 두께 2(바깥 상자 = 본문 + 4, 외곽선은 안쪽으로 — 모서리 반지름은 본문 + 4), 외곽선 색이 곧 선택 색이고(브러시 tint는 외곽선에 곱하지 않는다), 색은 UE 선택 그림의 주황(sRGB 238·170·0 — `BlackGlass_ExitNode_ShadowSelected.png`, 일반 노드용 `RegularNode_shadow_selected.png`는 로컬 클론에 없다 — `GraphNodeStyle::selectionColor`). LowestDetail에서도 그린다.
+- marquee는 덧층이 흰색 1 px 점선 사각형(선 3·틈 3, 패널 px)으로 그린다(UE `MarqueeSelection` = `Old/DashedBorder.png` 흰 점선, 채움 없음).
+
+**키(캔버스가 키보드 초점을 받을 수 있다 — 왼쪽·오른쪽 누름에서 초점을 가져온다).**
+- Delete: 선택 노드 가운데 지울 수 있는 것(등록 종류는 `CanDelete`, 자리 노드는 mutator가 정한다)을 `RemoveNodes` 하나로 `Execute`한다(제목 Loc("GraphView.DeleteNodes", "Delete Nodes"), 하나면 Loc("GraphView.DeleteNode", "Delete Node")). 지울 것이 없거나 읽기 전용이면 아무것도 하지 않는다. 실패는 원인과 Warning이다. 삭제 후 다시 잇기는 NG5f다.
+- Ctrl+A: 지금 그래프 노드 전부를 선택한다. 몸짓 중에는 처리하지 않는다(놓을 때 marquee 미리보기가 덮는다).
+- Home: 선택이 있으면 선택 노드 측정 상자, 없으면 전체로 `FitGraphBox`(UE `ZoomToFit(bOnlySelection)` — 빈 선택이면 전체, `GetBoundsForNodes` 1763–1815행).
+- 방향키(수식키 없음): 선택 노드를 격자 16만큼 옮기는 `SetLayout` 묶음 하나를 `Execute`한다(제목 Loc("GraphView.NudgeNode", "Nudge Node") — UE `SGraphPanel::UpdateSelectedNodesPositions` 839–881행). 선택이 없거나 읽기 전용이거나 몸짓 중이면 처리하지 않는다(키는 초점 탐색으로 넘어간다 — UE와 같다). Delete도 몸짓 중에는 처리하지 않는다.
+- Esc: 위 규칙.
+
+**캔버스 추가 API.** `Selection() → const OrderedSet<Guid>&`(선택한 순서), `IsSelected(node)`, `SetSelection(Span<const Guid>)`(지금 그래프 문서에 없는 id는 버린다 — 첫 배치 전에도 된다), `ClearSelection()`, `SelectAll()`, `DeleteSelection() → GraphEditResult`, `FitSelection()`, `NudgeSelection(Vec2 graphDelta) → GraphEditResult`, `CancelInteraction()`, `SetOnSelectionChanged(handler)`(배치 안에서 사라진 노드를 뺄 때도 부른다 — 처리기는 캔버스를 다시 배치하지 않는다), 진단용 `MarqueeBox() → Optional<Box2>`(그래프 좌표 — dead zone을 벗어난 뒤만)·`NodeDragOpen()`·`PaintedNodeAt(index)`(노드 층 그리기 순서의 index번째 노드 id). 노드 Element는 `SetSelected(bool)`로 선택 그림을 켠다(노드 층이 그리기 순서를 나눈다).
+
+**NG5f에 넘기는 것.** 모델 bracket은 모델에 하나라 지금은 캔버스가 `InteractionOpen`만 보고 자기 bracket으로 여긴다. 같은 모델을 보는 캔버스 둘(분할 보기)이 생기면 남의 bracket을 commit·취소할 수 있으므로, NG5f가 셸 명령 결합과 함께 bracket 소유 표지(`BeginInteraction`이 돌려주는 토큰 — Update·Commit·Cancel이 확인)를 더한다.
+
+**소스 자리.** 규칙(클릭·drag 시작·marquee 적용·자동 pan·격자)은 순수 함수 `Private/GraphGestureRules`, 캔버스의 몸짓·선택·키 함수는 `Private/GraphCanvasGestures.cpp`(GraphCanvas.cpp가 1500줄이라 나눈다), 덧층은 `Private/GraphOverlayLayer`다.
+
+**시험(EditorTests `GraphView_*` — 입력 시뮬레이션).**
+- 클릭 규칙: 하나만·Shift 더하기·Ctrl 반전, 빈 곳 클릭은 비움, dead zone 안의 작은 흔들림은 클릭, 경로 길이로 잰다(왕복 이동은 변위 0이어도 drag).
+- drag: 선택되지 않은 노드 drag는 그 노드만(Ctrl·Shift는 더함), 여럿 선택 drag는 같은 차, 기준 노드 격자 16 맞춤, 한 번의 drag가 undo 하나(Undo로 모두 원래 자리), Esc 취소는 문서 불변·undo 목록 불변, capture 상실은 commit, 읽기 전용 모델은 옮기지 않음(선택은 됨), 밖에서 취소된 bracket 뒤 이동은 몸짓을 끝냄.
+- 자동 pan: 가장자리 안 이동은 식대로 `viewOffset`이 바뀜, 가운데는 그대로.
+- marquee: 네 종류(바꾸기·Shift·Alt·Ctrl), 겹침 기준, 미리보기 순서(선택 노드가 위), Esc는 선택 불변(측정 전 노드 제외는 배치가 늘 먼저 재므로 시험하지 않는다).
+- 갤러리: 표본이 Multiply를 처음부터 선택해 선택 그림(위에 그림·주황 테두리)을 캡처에 보인다(자가 검사가 확인).
+- 시험 파일: 규칙 `GraphGestureRulesTests.cpp`(`GraphView_Gesture*`), 캔버스 `GraphCanvasGestureTests.cpp`(`GraphView_CanvasGesture*` — 1:1 보기에 격자 배수 자리로 노드를 놓고 시험 종류 `Test.Fixed`(CanDelete 없음)를 더한다, 읽기 전용은 핀 목록이 실패하는 종류를 늦게 등록한 고장 mutator).
+- 키: Delete(지울 수 없는 종류는 남음·undo 하나), Ctrl+A, Home(선택·전체), 방향키 묶음 하나, 읽기 전용에서 Delete·방향키 무시.
+- 동기화: 지운 노드는 선택에서 빠짐, 그래프 전환은 비움, 선택 변경 통지 횟수.
+- 리뷰 보강: Shift drag는 더함, 노드 drag 중 자동 pan, marquee 중 capture 상실은 선택 불변, 몸짓 중 Delete·방향키·Ctrl+A 무시, 핀 누름은 몸짓·capture 없음, drag 중 `SetGraph`·`SetModel`은 bracket 취소(소멸 때 취소는 방어 코드다 — Application에 붙은 캔버스는 떼일 때 capture 상실이 먼저 와 commit된다), commit이 실패하는 모델(시험용 감싼 모델)에서 놓기·capture 상실은 bracket을 닫고 원래 자리, 다른 포인터의 이동·놓기는 무시, 놓을 때 수식키로 클릭 규칙.

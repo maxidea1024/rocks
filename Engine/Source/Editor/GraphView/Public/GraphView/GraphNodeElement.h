@@ -20,7 +20,8 @@ namespace rocks::editor {
 // 그래프 노드 하나의 기본 시각이다(Docs/Design/NodeGraph 11.4절 NG5b·GD-V13·GD-V14 — UE
 // SGraphNode·SGraphNodeDefault). 내용(GraphNodeContent)을 받아 제목·핀 이름·띠·오류·말풍선을 자식
 // TextLabel로 두고, 측정할 때 ComputeGraphNodeLayout으로 배치를 정하며, 본문·제목 색 칸·핀 그림·
-// 띠·오류·화살표를 절차적으로 그린다(그림자는 노드 층 — GD-V17). 단위는 그래프 좌표이고 확대는
+// 띠·오류·화살표를 절차적으로 그린다(그림자는 노드 층 — GD-V17, 선택 노드는 자기 그림자와 선택
+// 테두리를 직접 그린다 — NG5c). 단위는 그래프 좌표이고 확대는
 // 부모(노드 층)의 layout 변환이다. 자신은 적중하지 않고(SelfHitTestInvisible) 레이블도 적중하지
 // 않는다 — 포인터는 캔버스가 받는다.
 //
@@ -41,6 +42,14 @@ public:
 
     // 그리기 상세 등급을 바꾼다(같으면 아무것도 하지 않는다).
     void SetDetail(GraphDetail detail) noexcept;
+
+    // 선택 그림(자기 그림자·선택 테두리)을 켠다(캔버스가 선택·marquee 미리보기로 정한다 — 노드 층은
+    // 선택 노드를 나중에 그린다). 같으면 아무것도 하지 않는다.
+    void SetSelected(bool selected) noexcept;
+
+    bool Selected() const noexcept {
+        return selected_;
+    }
 
     const GraphNodeContent& Content() const noexcept {
         return content_;
@@ -91,6 +100,7 @@ private:
     GraphNodeContent content_;
     GraphNodeStyle style_;
     GraphDetail detail_ = GraphDetail::Default;
+    bool selected_ = false;
     uint64 fillRevision_ = 0;
     Vec2 graphPosition_{};
     // 측정 때 정한 배치다(ComputeDesiredSize가 const라 mutable).

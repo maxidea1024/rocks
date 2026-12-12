@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphNodeElement.h>
 
 namespace rocks::editor {
 
@@ -60,6 +61,10 @@ Result<void> GraphGalleryPage::Initialize() noexcept {
         return diagnosed;
     }
 
+    // 선택 그림(위에 그림·주황 테두리)의 표본으로 노드 하나를 골라 둔다(NG5c).
+    const Guid selected[] = {sample_.SelectedNode()};
+    canvas_->SetSelection(selected);
+
     if (auto added = TryAddChild(canvas_); !added) {
         return added;
     }
@@ -102,6 +107,9 @@ bool GraphGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexcept 
            "the node graph gallery shows every sample node");
     expect(canvas_->WireCount() == sample_.EdgeCount(),
            "the node graph gallery shows every sample wire");
+    const GraphNodeElement* selected = canvas_->FindNodeElement(sample_.SelectedNode());
+    expect(canvas_->Selection().Count() == 1 && selected != nullptr && selected->Selected(),
+           "the node graph gallery shows its selected sample node");
     return passed;
 }
 

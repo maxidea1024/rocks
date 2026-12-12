@@ -64,6 +64,9 @@ public:
         return edgeCount_;
     }
 
+    // 갤러리가 처음 선택해 보이는 노드다(Multiply — 선택 그림 표본).
+    Guid SelectedNode() const noexcept;
+
 private:
     // 등록과 문서가 함께 쓰는 이름이다(한 번 intern — 두 쪽이 어긋나지 않게).
     struct Keys {

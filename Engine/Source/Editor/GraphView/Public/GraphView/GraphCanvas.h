@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/OrderedSet.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
@@ -29,6 +30,8 @@ namespace rocks::editor {
 
 class GraphNodeElement;
 class GraphNodeLayer;
+class GraphOverlayLayer;
+struct GraphPointerModifiers;
 class GraphWireLayer;
 
 // 그래프 캔버스다(Docs/Design/NodeGraph 11.4절 NG5a — UE SNodePanel·SGraphPanel의 배경·이동·확대).
@@ -50,6 +53,13 @@ class GraphWireLayer;
 // 끝점은 배치에서 노드 측정 상자로 정하고(패널 좌표 — GD-V6), 모양(색·두께)은 끝 노드를 채울 때
 // 정한다. hover 핀(연결 있음)이나 hover 연결선이 있으면 닿은 선을 강조하고 나머지를 흐린다(GD-V15).
 //
+// 선택과 왼쪽 버튼 몸짓(NG5c): 선택 집합(노드 id, 선택한 순서 — 문서·undo 밖, GD-V20)을 쥔다.
+// 노드를 누르면 클릭(움직임 문턱 안에서 떼기 — Shift 더하기·Ctrl 반전·없음 하나만) 또는 노드
+// drag(격자 16 맞춤, 모델 bracket 하나 — undo 하나, Esc 취소), 빈 곳·연결선을 누르면 클릭(선택
+// 비움) 또는 marquee(Ctrl 반전·Shift 더하기·Alt 빼기·없음 바꾸기 — 겹친 노드)다. 끄는 동안
+// 가장자리에서 보기가 따라간다. 선택 노드는 위에 그리고 주황 테두리를 그린다. 키(초점이 있을 때):
+// Delete·Ctrl+A·Home·방향키·Esc.
+//
 // 수명: 모델 구독을 쥐고, 소멸·SetModel에서 뗀다. 소유 스레드 전용이다.
 //
 // 사용 예:
@@ -64,6 +74,8 @@ public:
     using ViewChangedHandler = Delegate<void(const GraphViewTransform&)>;
     // 문맥 메뉴 요청이다(인자는 누른 자리의 그래프 좌표).
     using ContextMenuHandler = Delegate<void(Vec2)>;
+    // 선택 변경 알림이다(같은 집합이면 부르지 않는다).
+    using SelectionChangedHandler = Delegate<void()>;
 
     // shaper는 노드 레이블 셰이핑에 쓴다(null이면 노드 글자를 만들지 못해 Warning 로그다).
     GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
@@ -155,6 +167,60 @@ public:
         return hoveredWire_;
     }
 
+    // 선택 집합이다(선택한 순서 — 화면의 지금 그래프 노드만).
+    const OrderedSet<Guid>& Selection() const noexcept {
+        return selection_;
+    }
+
+    // node가 선택돼 있는지다(marquee 미리보기는 보지 않는다).
+    bool IsSelected(Guid node) const noexcept {
+        return selection_.Contains(node);
+    }
+
+    // 선택을 nodes로 바꾼다(지금 그래프에 없는 id는 버린다 — 순서는 nodes 순서, 첫 배치 전에도
+    // 된다). 모델 읽기·할당 실패는 Warning 로그와 함께 선택을 그대로 둔다.
+    //
+    // 사용 예:
+    //   const Guid found[] = {node};
+    //   canvas->SetSelection(found);
+    void SetSelection(Span<const Guid> nodes) noexcept;
+    // 선택을 비운다(바뀔 때만 알린다). SetModel·SetGraph도 부른다.
+    void ClearSelection() noexcept;
+    // 지금 화면의 그래프 노드 전부를 그래프 순서로 선택한다(UE SelectAllNodes — 바뀔 때만 알린다).
+    // 할당 실패는 Warning 로그와 함께 선택을 그대로 둔다.
+    void SelectAll() noexcept;
+    // 선택 노드 가운데 지울 수 있는 것(등록 종류는 CanDelete, 자리 노드는 지운다)을 명령 하나로
+    // 지운다(제목 Delete Node·Delete Nodes — undo 하나). 지울 것이 없으면 빈 성공이다. 오류: 모델
+    // 없음 Failed·NotReady, 모델 거부(읽기 전용·Busy 등)는 그 결과다.
+    GraphEditResult DeleteSelection() noexcept;
+    // 선택 노드 측정 상자가 보이게 한다(선택이 없으면 FitAll — UE ZoomToFit(bOnlySelection)).
+    // 상자가 없거나 크기가 0이면 거짓이다.
+    bool FitSelection() noexcept;
+    // 선택 노드를 graphDelta만큼 옮긴다(명령 하나, 제목 Nudge Node — UE 방향키). 선택이 없으면 빈
+    // 성공이다. 오류는 DeleteSelection과 같다.
+    GraphEditResult NudgeSelection(Vec2 graphDelta) noexcept;
+    // 진행 중인 왼쪽 몸짓을 취소한다(Esc와 같다 — 노드 drag는 원래 자리로, marquee는 선택 그대로).
+    // 몸짓이 없으면 거짓이다. capture는 버튼을 뗄 때 놓는다.
+    bool CancelInteraction() noexcept;
+    // 선택 변경 처리기다(같은 집합이면 부르지 않는다). 처리기는 배치 안(사라진 노드를 뺄 때)·
+    // SetModel·SetGraph 안에서도 불린다 — 캔버스를 다시 배치하지 않고 표시만 갱신한다. 처리기에서
+    // 몸짓을 취소하거나 그래프를 바꿔도 된다(진행 중인 drag 시작은 멈춘다). 캔버스가 쥔다.
+    //
+    // 사용 예:
+    //   canvas->SetOnSelectionChanged(GraphCanvas::SelectionChangedHandler::CreateLambda(
+    //       [this]() noexcept { RefreshDetails(); }));
+    void SetOnSelectionChanged(SelectionChangedHandler&& handler) noexcept;
+    // 그리는 marquee 사각형이다(그래프 좌표 — 움직임 문턱을 넘은 뒤만, 진단·시험).
+    Optional<Box2<float>> MarqueeBox() const noexcept;
+    // 노드 drag bracket이 열려 있는지다(진단·시험).
+    bool NodeDragOpen() const noexcept {
+        return leftGesture_ == LeftGesture::NodeDrag;
+    }
+
+    // 그리기 순서 index번째 노드 Element다(선택되지 않은 노드 다음 선택 노드 — 적중은 역순, 범위
+    // 밖이면 null).
+    const GraphNodeElement* PaintedNodeAt(usize index) const noexcept;
+
     // 연결선 표 줄 수다(진단 — 지금 그래프 간선 수).
     usize WireCount() const noexcept;
     // edge 연결선의 마지막 그리기 모양(강조 적용 뒤)이다. 표에 없으면 비었다(화면 밖이면 마지막으로
@@ -181,8 +247,33 @@ public:
     void OnPointerCaptureLost(ui::PointerSource source, uint32 user,
                               uint32 pointer) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
+    // 누르면 초점을 받는다(키 — NG5f가 셸 명령 결합으로 옮긴다).
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
 
 private:
+    // 왼쪽 버튼 몸짓이다.
+    enum class LeftGesture : uint8 {
+        None,
+        // 노드를 눌렀다(문턱 안 — 떼면 클릭, 넘으면 drag).
+        NodePress,
+        // 노드 drag bracket이 열렸다.
+        NodeDrag,
+        // 빈 곳·연결선을 눌렀다(문턱 안 — 떼면 선택 비움, 넘으면 marquee).
+        Marquee,
+        // 취소·실패한 몸짓이다(버튼을 뗄 때 capture만 놓는다).
+        Ended
+    };
+
+    // drag하는 노드와 시작 자리(그래프 좌표)다.
+    struct DragNode {
+        Guid node;
+        Vec2 start;
+    };
+
     // 노드 하나의 화면 상태다(인접 간선 — GD15, 다시 채움 판단용 배치 값).
     struct NodeEntry {
         explicit NodeEntry(Allocator& allocator) noexcept
@@ -218,12 +309,45 @@ private:
         usize index = 0;
     };
 
+    // 왼쪽 버튼 사건이다(GraphCanvasGestures.cpp). 처리하지 않으면 비었다.
+    Optional<ui::PointerReply> HandleLeftPointer(const ui::PointerEvent& event,
+                                                 Vec2 local) noexcept;
+    // 누름 대상으로 몸짓을 시작한다.
+    ui::PointerReply BeginLeftGesture(const ui::PointerEvent& event, Vec2 local) noexcept;
+    ui::PointerReply MoveLeftGesture(const ui::PointerEvent& event, Vec2 local) noexcept;
+    ui::PointerReply EndLeftGesture(const ui::PointerEvent& event) noexcept;
+    // 문턱을 넘은 첫 이동에서 선택을 정하고 노드 drag bracket을 연다(실패면 Ended).
+    void StartNodeDrag(const GraphPointerModifiers& modifiers) noexcept;
+    // 노드 drag bracket을 닫는다(commit 실패면 되돌린다 — 열린 채 두지 않는다).
+    void FinishNodeDrag(bool commit) noexcept;
+    // 누른 포인터(source·user·pointer)의 사건인지다.
+    bool IsPressPointer(const ui::PointerEvent& event) const noexcept;
+    // 기준 노드 격자 맞춤으로 선택 노드를 옮긴다(bracket 갱신).
+    void UpdateNodeDrag(Vec2 graphCursor) noexcept;
+    void UpdateMarquee(Vec2 graphCursor) noexcept;
+    // 몸짓 상태를 비운다(bracket은 부른 쪽이 닫는다).
+    void ResetLeftGesture() noexcept;
+    // 선택 노드 이동 명령(배치 복사 + 위치)을 list에 더한다.
+    Result<void> AppendMoves(const GraphViewRead& read, Span<const DragNode> nodes, Vec2 delta,
+                             nodegraph::GraphCommandList& list) noexcept;
+    // 선택을 바꾸고(같으면 그대로) 노드 선택 그림을 맞추고 알린다.
+    void CommitSelection(OrderedSet<Guid>&& next) noexcept;
+    // 화면에 없는 노드를 선택에서 뺀다(배치에서).
+    void PruneSelection() noexcept;
+    // 노드 선택 그림을 선택(marquee 중이면 미리보기)으로 맞춘다.
+    void ApplySelectionLook() noexcept;
+    bool ShownSelected(Guid node) const noexcept;
+    // 선택 노드의 시작 자리를 모은다(시작 자리는 문서 배치 — 없으면 노드 Element 자리).
+    Result<void> CollectSelectedPlaces(Array<DragNode>& out) noexcept;
+
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
     void OnModelClosed() noexcept override;
 
     // 창 좌표 점의 로컬 좌표다(역변환이 없으면 비어 있다).
     Optional<Vec2> Local(Vec2 windowPoint) const noexcept;
     bool ControlDown(uint32 user) const noexcept;
+    bool ShiftDown(uint32 user) const noexcept;
+    bool AltDown(uint32 user) const noexcept;
     // 보기가 바뀌었다 — 다시 배치·그리고 알린다.
     void ViewChanged() noexcept;
     // 지금 그래프가 문서에 없으면 부모·주 그래프로 옮긴다(배치에서 — 통지 콜백 안에서 읽지 않는다).
@@ -270,6 +394,7 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     SharedPtr<GraphWireLayer> wireLayer_;
     SharedPtr<GraphNodeLayer> nodeLayer_;
+    SharedPtr<GraphOverlayLayer> overlayLayer_;
     SharedPtr<const GraphVisualRegistry> visuals_;
     // visuals_가 없을 때 쓰는 빈 등록표다(공통 기본색).
     GraphVisualRegistry defaultVisuals_;
@@ -307,6 +432,31 @@ private:
     Vec2 panGraphPoint_{};
     float panTravel_ = 0;
     Vec2 panLastWindow_{};
+    // 선택(NG5c)이다: 선택 집합, marquee 미리보기(previewActive_일 때 그린다), 알림.
+    OrderedSet<Guid> selection_;
+    OrderedSet<Guid> preview_;
+    bool previewActive_ = false;
+    SelectionChangedHandler onSelectionChanged_;
+    // 왼쪽 버튼 몸짓 상태다: 누를 때 수식키, 누른 노드와 잡은 자리(그래프 점 − 노드 위치), 움직인
+    // 창 거리 합(GD-V21), 직전 창 위치, marquee 두 끝(그래프 좌표), drag 노드와 적용한 차.
+    LeftGesture leftGesture_ = LeftGesture::None;
+    bool pressControl_ = false;
+    bool pressShift_ = false;
+    bool pressAlt_ = false;
+    ui::PointerSource pressSource_ = ui::PointerSource::Mouse;
+    uint32 pressUser_ = 0;
+    uint32 pressPointer_ = 0;
+    // 이 몸짓에서 이동 실패 Warning을 이미 남겼다.
+    bool dragWarned_ = false;
+    Guid pressNode_;
+    Vec2 grabOffset_{};
+    float leftTravel_ = 0;
+    Vec2 leftLastWindow_{};
+    Vec2 marqueeStart_{};
+    Vec2 marqueeEnd_{};
+    Array<DragNode> dragNodes_;
+    Vec2 dragAnchorStart_{};
+    Vec2 dragDelta_{};
 };
 
 } // namespace rocks::editor

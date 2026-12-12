@@ -1,5 +1,6 @@
 #include "GraphNodeLayer.h"
 
+#include <Core/Math/MathUtility.h>
 #include <UiCore/PaintList.h>
 
 namespace rocks::editor {
@@ -79,6 +80,27 @@ GraphNodeElement* GraphNodeLayer::NodeAt(usize index) const noexcept {
     return child != nullptr ? static_cast<GraphNodeElement*>(child) : nullptr;
 }
 
+GraphNodeElement* GraphNodeLayer::NodeInPaintOrder(usize index) const noexcept {
+    usize seen = 0;
+    for (int32 pass = 0; pass < 2; ++pass) {
+        const bool selected = pass == 1;
+        for (usize child = 0; child < ChildCount(); ++child) {
+            GraphNodeElement* node = NodeAt(child);
+            if (node == nullptr || node->Selected() != selected) {
+                continue;
+            }
+
+            if (seen == index) {
+                return node;
+            }
+
+            ++seen;
+        }
+    }
+
+    return nullptr;
+}
+
 void GraphNodeLayer::SetView(const GraphViewTransform& view) noexcept {
     if (view == view_) {
         return;
@@ -109,12 +131,18 @@ Vec2 GraphNodeLayer::ComputeDesiredSize(float) const noexcept {
 Result<void> GraphNodeLayer::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
     const float zoom = view_.Zoom();
-    // 그림자가 패널 가장자리 안으로 번지는 노드도 그린다.
-    const float margin = style_.shadowSize * zoom;
+    // 그림자·선택 테두리가 패널 가장자리 안으로 번지는 노드도 그린다.
+    const float margin =
+        math::Max(style_.shadowSize, style_.selectionOutlineGap + style_.selectionOutlineWidth) *
+        zoom;
     nextVisible_.Clear();
-    for (usize index = 0; index < ChildCount(); ++index) {
+    // 선택되지 않은 노드를 먼저, 선택 노드를 나중에 놓는다(그리기·적중 순서).
+    for (usize step = 0; step < ChildCount() * 2; ++step) {
+        const bool selectedPass = step >= ChildCount();
+        const usize index = selectedPass ? step - ChildCount() : step;
         GraphNodeElement* node = NodeAt(index);
-        if (node == nullptr || node->GetVisibility() == ui::Visibility::Collapsed) {
+        if (node == nullptr || node->GetVisibility() == ui::Visibility::Collapsed ||
+            node->Selected() != selectedPass) {
             continue;
         }
 
@@ -163,6 +191,10 @@ Result<void> GraphNodeLayer::OnPaint(ui::PaintList& list, int32 layer) const noe
     shadow.blur = style_.shadowSize;
     shadow.color = style_.shadowColor;
     for (const SharedPtr<ui::Element>& node : visible_) {
+        if (static_cast<const GraphNodeElement&>(*node).Selected()) {
+            continue;
+        }
+
         const ui::Geometry& geometry = node->GetGeometry();
         if (geometry.size.x <= 0.0f || geometry.size.y <= 0.0f) {
             continue;

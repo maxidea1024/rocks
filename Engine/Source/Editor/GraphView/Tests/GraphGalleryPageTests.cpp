@@ -82,6 +82,11 @@ TEST(GraphView_GalleryPageShowsSample) {
     GraphCanvas& canvas = *page.Canvas();
     CHECK(canvas.NodeElementCount() == GalleryNodeCount);
     CHECK(canvas.WireCount() == GalleryEdgeCount);
+    // 선택 그림 표본 노드 하나가 선택돼 위에 그린다(NG5c).
+    REQUIRE(canvas.Selection().Count() == 1);
+    CHECK(canvas.IsSelected(page.Sample().SelectedNode()));
+    CHECK(canvas.PaintedNodeAt(GalleryNodeCount - 1)->Content().node ==
+          page.Sample().SelectedNode());
 
     CHECK(FindContent(canvas, [](const GraphNodeContent& content) noexcept {
               return content.disabled;

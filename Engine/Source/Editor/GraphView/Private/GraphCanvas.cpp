@@ -1,4 +1,5 @@
 #include "GraphNodeLayer.h"
+#include "GraphOverlayLayer.h"
 #include "GraphWireLayer.h"
 #include "GraphViewLog.h"
 
@@ -201,7 +202,8 @@ float Length(Vec2 value) noexcept {
 GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), defaultVisuals_(allocator),
       diagnostics_(allocator), nodes_(allocator), dirtyNodes_(allocator), edgeOps_(allocator),
-      loggedPinFailures_(allocator), states_(allocator), gridLines_(allocator) {
+      loggedPinFailures_(allocator), states_(allocator), gridLines_(allocator),
+      selection_(allocator), preview_(allocator), dragNodes_(allocator) {
     SetClipToBounds(true);
     // 연결선 층이 노드 층보다 먼저(아래)다(GD-V17).
     auto wires = SharedPtr<GraphWireLayer>::TryMake(allocator, allocator);
@@ -233,15 +235,38 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
 
     nodeLayer_ = layer.Value();
     nodeLayer_->SetNodeStyle(nodeStyle_);
+    // 덧층이 맨 위다(marquee — GD-V23).
+    auto overlay = SharedPtr<GraphOverlayLayer>::TryMake(allocator, allocator);
+    if (!overlay) {
+        Log::Error(LogGraphView, "A graph canvas could not create its overlay layer ({Error})",
+                   ErrorCodeName(overlay.Error()));
+        return;
+    }
+
+    if (auto added = TryAddChild(overlay.Value()); !added) {
+        Log::Error(LogGraphView, "A graph canvas could not attach its overlay layer ({Error})",
+                   ErrorCodeName(added.Error()));
+        return;
+    }
+
+    overlayLayer_ = overlay.Value();
 }
 
 GraphCanvas::~GraphCanvas() noexcept {
+    // drag 중에 부서지면 bracket을 되돌린다(모델은 캔버스보다 오래 산다 — 열린 채 두면 Busy).
+    if (leftGesture_ == LeftGesture::NodeDrag) {
+        FinishNodeDrag(false);
+    }
+
     if (model_.Get() != nullptr) {
         model_->RemoveListener(*this);
     }
 }
 
 Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexcept {
+    // 옛 모델의 노드 drag는 취소한다(선택은 새 모델에서 뜻이 없다).
+    (void)CancelInteraction();
+    ClearSelection();
     if (model_.Get() != nullptr) {
         model_->RemoveListener(*this);
     }
@@ -306,6 +331,9 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
         return Result<void>::Success();
     }
 
+    // 선택은 그래프마다다(UE 패널 하나에 선택 하나 — 그래프를 바꾸면 비운다).
+    (void)CancelInteraction();
+    ClearSelection();
     // 아직 맞추지 않은 보기는 저장하지 않는다(다시 오면 처음처럼 전체 보기).
     if (!(graph_ == Guid{}) && !fitPending_) {
         if (auto stored = states_.Store(graph_, view_); !stored) {
@@ -387,6 +415,8 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
     // 모은 노드 변경을 반영하고 새·다시 채운 노드를 이 배치 안에서 잰다(측정은 이번 프레임
     // Prepass 뒤라 직접 부른다 — 끝점·상자·전체 보기가 측정 상자를 쓴다).
     SyncNodes();
+    // 사라진 노드를 선택에서 뺀다(GD-V20).
+    PruneSelection();
     if (nodeLayer_.Get() != nullptr) {
         // 상세 등급(레이블 보이기)을 측정 앞에서 맞춘다 — 뒤에서 바꾸면 다음 프레임에 다시 잰다.
         nodeLayer_->SetView(view_);
@@ -430,7 +460,22 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     PlaceWires(geometry.size);
-    return wireLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {}));
+    if (auto wired = wireLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {})); !wired) {
+        return wired;
+    }
+
+    if (overlayLayer_.Get() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // marquee는 그래프 좌표로 쥐고 보기가 바뀔 때마다 패널 좌표로 다시 놓는다(자동 pan).
+    Optional<Box2<float>> marquee;
+    if (const Optional<Box2<float>> box = MarqueeBox()) {
+        marquee = Box2<float>(view_.GraphToPanel(box->min), view_.GraphToPanel(box->max));
+    }
+
+    overlayLayer_->SetMarquee(marquee);
+    return overlayLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {}));
 }
 
 Result<void> GraphCanvas::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
@@ -472,6 +517,11 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
     const Optional<Vec2> local = Local(event.position);
     if (!local) {
         return Element::OnPointerEvent(event);
+    }
+
+    // 왼쪽 버튼 몸짓(선택·노드 drag·marquee — NG5c)이다.
+    if (Optional<ui::PointerReply> left = HandleLeftPointer(event, *local)) {
+        return *left;
     }
 
     switch (event.type) {
@@ -557,6 +607,15 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
 void GraphCanvas::OnPointerCaptureLost(ui::PointerSource source, uint32 user,
                                        uint32 pointer) noexcept {
     panning_ = false;
+    // 노드 drag는 commit하고 marquee는 버린다(UE OnMouseCaptureLost → FinalizeNodeMovements).
+    if (leftGesture_ == LeftGesture::NodeDrag) {
+        FinishNodeDrag(true);
+    }
+
+    if (leftGesture_ != LeftGesture::None) {
+        ResetLeftGesture();
+    }
+
     Element::OnPointerCaptureLost(source, user, pointer);
 }
 
@@ -800,10 +859,13 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
 
     const Vec2 graphPoint = view_.PanelToGraph(panelPoint);
     const bool pins = view_.Detail() >= GraphDetail::Medium;
-    // 위에 그린 노드부터 본다(그리기 역순).
-    for (usize remaining = nodeLayer_->NodeCount(); remaining > 0; --remaining) {
-        const GraphNodeElement* node = nodeLayer_->NodeAt(remaining - 1);
-        if (node == nullptr) {
+    // 위에 그린 노드부터 본다(그리기 역순 — 선택 노드가 위다).
+    const usize count = nodeLayer_->NodeCount();
+    for (usize step = 0; step < count * 2; ++step) {
+        const bool selectedPass = step < count;
+        const usize index = count - 1 - (selectedPass ? step : step - count);
+        const GraphNodeElement* node = nodeLayer_->NodeAt(index);
+        if (node == nullptr || node->Selected() != selectedPass) {
             continue;
         }
 
@@ -1460,6 +1522,7 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
                                    const nodegraph::Graph& graph, const nodegraph::GraphNode& node,
                                    const nodegraph::NodeLayout* layout, NodeEntry& entry) noexcept {
     entry.element->SetGraphPosition(layout != nullptr ? layout->position : Vec2{});
+    entry.element->SetSelected(ShownSelected(node.id));
     entry.showAdvanced = layout != nullptr && layout->showAdvanced;
     entry.bubbleVisible = layout != nullptr && layout->bubbleVisible;
     if (auto copied =

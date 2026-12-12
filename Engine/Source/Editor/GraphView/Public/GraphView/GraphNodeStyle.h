@@ -87,6 +87,11 @@ struct GraphNodeStyle {
     GraphMargin issuePadding{6.0f, 2.0f, 6.0f, 2.0f};
     // 데이터 핀 그림의 화살표 폭·높이다(원 오른쪽 — UE VariantA 그림 근사).
     Vec2 dataPinArrowSize{3.0f, 5.0f};
+    // 선택 테두리(NG5c): 본문 바깥 간격·두께(그래프 단위)와 색(UE 선택 그림의 주황 sRGB 238·170·0 —
+    // BlackGlass_ExitNode_ShadowSelected.png, 선형 값).
+    float selectionOutlineGap = 2.0f;
+    float selectionOutlineWidth = 2.0f;
+    LinearColor selectionColor{0.854993f, 0.401978f, 0.0f, 1.0f};
 };
 
 } // namespace rocks::editor
