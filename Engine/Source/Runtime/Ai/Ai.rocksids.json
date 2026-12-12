@@ -346,6 +346,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AiOptionFlag",
+      "id": "3578252a0f2145319a0d95092db18447",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ArithmeticKeyOperation",
       "id": "1e25de55b06d49a0ba1a731d14da2f33",
       "aliases": [],

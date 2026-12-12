@@ -177,3 +177,17 @@ Ai(`Ai/Tests/`, navmesh 시험 환경 — 39장 시험과 같은 것):
 - **AiController 이름**: component getter는 `TasksComponent()`다(`GameplayTasksComponent()`는 클래스 이름을 가린다). component를 붙이지 못한 Error는 `AI controller could not add a GameplayTasksComponent to its pawn: {Error}`, 구독 실패는 `AI controller could not subscribe to the claimed gameplay task resources: {Error}`다. 해제는 UE처럼 주장 task를 `EndTask`한다(이미 끝난 task는 못 찾은 것으로 Warning). 스크립트 주장 집합은 UnPossess가 비우지 않는다(UE와 같다).
 - **경로 추종 잠금 로그**: UE는 `Locking Move by source`에 이동 상태를 이름 enum으로 넘긴다(잘못). Rocks는 잠긴 우선순위 이름이다.
 - **시험**: owner hook이 event lock 안에서 실행 요청한 task는 lock을 풀 때 처리된다. 대기열 event 넣기 실패는 빈 component의 첫 할당 실패로 만든다.
+
+### 7.12 AI3b 구현 세부
+
+구현에서 정한 것이다(개정 16).
+
+- **controller getter**: `AiTask::OwnerController()`다(`AiController()`는 클래스 이름을 가린다). `SetOwnerController`는 파생(`SetUp`)이 쓴다.
+- **기본 이동 값**: `AiMoveDefaults`는 클래스당 파일 규칙으로 `Ai/AiMoveDefaults.h`에 둔다(`AiSystem.h`가 아니다).
+- **`AiOptionFlag`**: `ROCKS_ENUM`이다(AI4 노드 속성이 쓴다). `PickAiOption`은 같은 헤더의 constexpr 함수다.
+- **controller 없음**: `AiTask::Activate`는 owner Actor가 있어도 controller를 못 찾으면 Error다(UE는 owner Actor가 없을 때만 `// ERROR!` — 조용히 넘기지 않는다).
+- **우선순위**: `AiTaskPriority::AutonomousAi`와 `GameplayTaskPriority::Default`가 같다는 것을 `static_assert`로 지킨다(UE 생성자의 우선순위 대입이 필요 없다).
+- **끝 알림 구독 실패**: `PerformMove`가 경로 추종 `requestFinished`를 구독하지 못하면 Error `{Task}> could not observe the move request: {Error}` 뒤 `FinishMoveTask(Invalid)`다(그 이동은 OwnerFinished로 끝난다 — 알림 없이 남는 task가 없다).
+- **알림**: `requestFailed`·`moveFinished`·`moveTaskFinished`는 Core `MulticastDelegate`다. `FinishMoveTask`는 알림 동안 task를 붙잡는다.
+- **연속 추적**: `SetContinuousGoalTracking`이 Tick task 표지도 바꾸므로 활성화 전에 부른다(7.8절의 "InitTask 전"을 바로잡음 — Tick 목록은 활성화 때 정한다).
+- **시험**: Ai 시험 묶음이 Navigation을 쓴다(`TestGroupModules["Ai"]`). `BrainComponent`가 Abstract라 시험은 native 파생 brain을 붙인다. 멈춘 동안 다른 새 요청은 agent 반경보다 먼 곳으로 보낸다(가까우면 이미 도착이다).
