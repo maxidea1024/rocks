@@ -103,9 +103,13 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID18 | AI 메시지(`AiMessage`·관찰자·보내기)는 Gameplay `BrainComponent` 쪽에 둔다(4.10절) | Rocks `BrainComponent`는 Gameplay에 있고(ERD122) 경로 추종 컴포넌트가 이동 끝 메시지를 보낸다. Gameplay는 Ai를 모른다 |
 | AID19 | `BehaviorTreeComponent::StartTree`는 template 묶음을 받는다. 에셋에서 묶음을 만드는 관리자와 기본 트리 에셋은 AI2d다(4.4절) | World 객체는 에셋을 Borrow 밖에서 쥐지 않는다(1.3절). 실행기 시험은 에셋 로드 없이 묶음으로 한다 |
 | AID20 | 탐색 번호와 service 간격 난수는 component마다다(`RandomStream`, seed 지정 — 4.8절) | 전역 가변 상태를 두지 않고, 시험·재현이 결정적이다 |
+| AID21 | composite 자식 모양 검사는 실행 노드 virtual `CheckChildren`이 template 만들기에서 한다(`BtSimpleParallel` — 5.6절) | UE는 편집기 graph가 막는다. 데이터는 편집기 밖에서도 만들고, 건너뛴 자식 뒤 번호로 봐야 한다 |
+| AID22 | 병렬 task 목록은 push 때 병렬 칸(`usesParallelTask_` composite)마다 2를 잡고, 넘으면 계약 위반 Error다(5.5절) | 실행 중 할당을 만들지 않는다(4.11절). latent 중단 대기 동안은 대기가 처리되지 않아 상한이 지켜진다 |
+| AID23 | 탐색 밖 decorator 알림(UE `FakeSearchData`)은 component의 용량 0 search data다(5.6절) | 할당이 없다. 갱신을 넣을 수 있는 중단 모드는 template 만들기가 없앤다 |
 
 ### 1.7 개정 이력
 
+- 개정 9(2026-12-12): AI2c 설계 — decorator 관찰자 중단 요청(평가·활성·비활성, `ConditionalFlowAbort`, 상대 우선순위), 대기열의 decorator action, 병렬 task(목록·등록·대기열 갱신·상태·정지·Tick·용량), `BtSimpleParallel`과 자식 검사(5장), 결정 AID21–AID23.
 - 개정 8(2026-12-12): AI2b 구현 — 구현에서 정한 세부를 4장에 반영(4.14절: instance의 template 포인터, node memory 도우미, 메시지 이름 상수, 오류·로그, 앞당긴 `IsExecutingBranch`, 단일 실행 끝 비활성 알림, 시험 fixture), `StartTree`의 blackboard 검사를 멈추기 전으로(4.4절), UE와 다른 점 10·11(4.12절), 시험 조정(4.13절 — 실행할 수 없는 template은 AI2d, 경로 추종 `MoveFinished`는 Gameplay 시험).
 - 개정 7(2026-12-12): AI2b 설계 — 실행기 `BehaviorTreeComponent` 핵심(4장: 형식, 시작·정지, 실행 요청과 탐색, task 실행·중단, node memory, 보조 노드·Tick 일정, branch action 미루기, 실행 중 할당 실패), AI 메시지를 Gameplay에(4.10절), 가지 연산 수 상한(3.7절 3), 결정 AID16–AID20.
 - 개정 6(2026-12-12): AI2a 구현 — 구현에서 정한 세부를 3장에 반영(실행 노드 view·`MakeNode`, 부모·깊이·가지 번호, 자식 수 상한, composite·task가 아닌 자식, 종류 불일치·정렬 오류, special memory 정렬, 시험 fixture 모듈 `AiTestFixtures`).
