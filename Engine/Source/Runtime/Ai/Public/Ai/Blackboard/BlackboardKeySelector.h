@@ -46,6 +46,8 @@ struct ROCKS_AI_API BlackboardKeySelector {
     Result<void> AddRotatorFilter() noexcept;
     Result<void> AddStringFilter() noexcept;
     Result<void> AddNameFilter() noexcept;
+    // structType 형식의 Struct key만 받는다(UE AddStructFilter — 2.11.1절).
+    Result<void> AddStructFilter(const Guid& structType) noexcept;
 
     // 이름으로 번호·종류를 찾는다(UE ResolveSelectedKey). 이름이 None이고 None이 허용되지 않으면
     // 먼저 허용 종류(목록이 비면 모두)에 맞는 key 이름을 고른다(UE InitSelection — 사슬을 자식부터

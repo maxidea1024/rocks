@@ -42,14 +42,14 @@ private:
 // 값 배치 정렬 순서다: 정렬이 큰 것, 같으면 크기가 큰 것, 같으면 번호가 작은 것이 먼저다.
 bool BlackboardValuePlacedBefore(const BlackboardLayoutKey& left, BlackboardKey leftId,
                                  const BlackboardLayoutKey& right, BlackboardKey rightId) noexcept {
-    const usize leftAlignment = blackboard::ValueAlignment(left.type.kind);
-    const usize rightAlignment = blackboard::ValueAlignment(right.type.kind);
+    const usize leftAlignment = blackboard::ValueAlignment(left.type);
+    const usize rightAlignment = blackboard::ValueAlignment(right.type);
     if (leftAlignment != rightAlignment) {
         return leftAlignment > rightAlignment;
     }
 
-    const usize leftSize = blackboard::ValueSize(left.type.kind);
-    const usize rightSize = blackboard::ValueSize(right.type.kind);
+    const usize leftSize = blackboard::ValueSize(left.type);
+    const usize rightSize = blackboard::ValueSize(right.type);
     if (leftSize != rightSize) {
         return leftSize > rightSize;
     }
@@ -164,13 +164,18 @@ Result<void> BlackboardLayoutBuilder::CopyKeys(ObjectRegistry& assets,
         }
 
         for (const BlackboardEntry& entry : entries) {
-            if (entry.keyType.kind == BlackboardKeyKind::Struct) {
+            // Struct 값은 복사로 만들고 쓴다(2.11.1절 — copy 연산이 없는 struct는 받지 않는다).
+            if (entry.keyType.kind == BlackboardKeyKind::Struct &&
+                !entry.keyType.structDefault.IsEmpty() &&
+                !entry.keyType.structDefault.Type().StructOps().copy) {
                 const BlackboardAssetLabel label(assets, access, asset,
                                                  layout.keys_.GetAllocator());
-                Log::Error(
-                    LogBlackboard,
-                    "Blackboard asset ({Asset}) has a Struct key, which is not supported yet",
-                    label.View());
+                String keyText(layout.keys_.GetAllocator());
+                (void)blackboard::AppendNameText(assets.Names(), entry.entryName, keyText);
+                Log::Error(LogBlackboard,
+                           "Blackboard asset ({Asset}) key ({Key}) holds struct ({Struct}) that "
+                           "can't be copied",
+                           label.View(), keyText.View(), entry.keyType.structDefault.Type().Name());
                 return Result<void>::Failure(ErrorCode::Unsupported);
             }
 
@@ -256,10 +261,10 @@ Result<void> BlackboardLayoutBuilder::PlaceValues(BlackboardLayout& layout) noex
     usize alignment = 1;
     for (const BlackboardKey id : order) {
         BlackboardLayoutKey& key = layout.keys_[id];
-        const usize keyAlignment = blackboard::ValueAlignment(key.type.kind);
+        const usize keyAlignment = blackboard::ValueAlignment(key.type);
         offset = (offset + keyAlignment - 1) / keyAlignment * keyAlignment;
         key.offset = static_cast<uint32>(offset);
-        offset += blackboard::ValueSize(key.type.kind);
+        offset += blackboard::ValueSize(key.type);
         alignment = keyAlignment > alignment ? keyAlignment : alignment;
     }
 

@@ -1,3 +1,5 @@
+#include <AssetRuntime/Tests/AssetTestSupport.h>
+
 #include <Ai/AiModule.h>
 #include <Ai/AiSystem.h>
 #include <Ai/AiTypes.h>
@@ -8,6 +10,8 @@
 #include <Ai/Blackboard/BlackboardKeySelector.h>
 #include <Ai/Blackboard/BlackboardLayout.h>
 #include <Ai/Blackboard/BlackboardTypes.generated.h>
+#include <AssetTestFixtures/CombinationAssets.generated.h>
+#include <AssetTestFixtures/CombinationAssets.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -37,7 +41,7 @@
 
 // blackboard 시험이다(Docs/Design/AiRuntime 2.10절, CR31 AI1a): 실행 사본(부모 사슬·거부), 종류별
 // 기본값·지우기·시험·설명, 쓰기 결과와 관찰자, 비교·복사, World 객체 값, 동기 key, 재초기화, key
-// 선택자, SelfActor key.
+// 선택자, SelfActor key. AI1b: Struct key(2.11.1절 — fixture struct ComboPoint·ComboChecked).
 namespace rocks::test {
 
 // 시험 실행기(Programs/FoundationTests/Private/Main.cpp)가 정의한다.
@@ -132,8 +136,6 @@ constexpr const char* DuplicateTemplate =
 constexpr const char* CycleTemplate = "Blackboard asset ({Asset}) has a cycle in its parent chain";
 constexpr const char* DepthTemplate =
     "Blackboard asset ({Asset}) has more than {Limit} assets in its parent chain";
-constexpr const char* StructTemplate =
-    "Blackboard asset ({Asset}) has a Struct key, which is not supported yet";
 constexpr const char* SelectorTemplate =
     "Failed to find key '{Key}' in BB asset {Asset}. BB Key Selector will be set to 'Invalid'";
 
@@ -145,7 +147,9 @@ struct AssetEnv {
     // 사는 allocator를 준다 — 없으면 이 환경의 allocator).
     explicit AssetEnv(NamePool& pool, Allocator* layouts = nullptr) noexcept
         : layoutAllocator(layouts ? layouts : &allocator), names(pool), types(allocator),
-          registration(types, allocator), registered(RegisterAiTypes(registration).IsOk()),
+          registration(types, allocator),
+          registered(RegisterAiTypes(registration).IsOk() &&
+                     asset_test::RegisterAssetTestTypes(registration).IsOk()),
           objects(allocator, types, Guid{TestIdHigh, nextContext++}, Options(pool)),
           access(objects.OwnerAccess()), roots(allocator) {
     }
@@ -480,7 +484,7 @@ TEST(Blackboard_KeyIdsFollowParentChain) {
     CHECK(layout.ValueOffset(0) != layout.ValueOffset(2));
 }
 
-// 2.4절: 부모 사슬 중복 이름·순환·깊이 초과·Struct key·null 에셋이 사본 만들기 오류다.
+// 2.4절: 부모 사슬 중복 이름·순환·깊이 초과·null 에셋이 사본 만들기 오류다.
 TEST(Blackboard_InvalidAssetsRejected) {
     CapturedLogs logs;
     LogInstallScope installed(logs.logs);
@@ -513,15 +517,17 @@ TEST(Blackboard_InvalidAssetsRejected) {
     CHECK(!built && built.Error() == ErrorCode::InvalidArgument);
     CHECK(logs.Count(LogLevel::Error, DepthTemplate) == 1);
 
+    // struct 없는 Struct key는 받는다(UE — 값 크기 0, 2.11.1절).
     const ObjectHandle withStruct =
         env.Make("Structs", {}, {"Payload"}, {BlackboardKeyKind::Struct});
     built = env.Build(withStruct);
-    CHECK(!built && built.Error() == ErrorCode::Unsupported);
-    CHECK(logs.Count(LogLevel::Error, StructTemplate) == 1);
+    REQUIRE(built);
+    CHECK(built.Value()->KeyType(0)->StructType() == TypeId{});
+    CHECK(built.Value()->ValueBytes() == 0);
 
     built = env.Build(ObjectHandle{});
     CHECK(!built && built.Error() == ErrorCode::InvalidArgument);
-    CHECK(logs.Count(LogLevel::Error, RejectedTemplate) == 4);
+    CHECK(logs.Count(LogLevel::Error, RejectedTemplate) == 3);
 
     // 부모 사슬이 맞으면 같은 에셋들이 사본을 만든다.
     CHECK(env.Build(root));
@@ -1205,6 +1211,184 @@ TEST(Blackboard_SelfKeyFollowsParent) {
     auto layout = env.Layout(child);
     REQUIRE(layout);
     CHECK(layout->KeyId(self) == 1 && layout->NumKeys() == 3);
+}
+
+// 2.11.1절: Struct key 기본값·읽기·쓰기 형식 검사·같은 값도
+// 통지·지우기·IsEmpty·시험·비교·복사·설명, 빈 key, struct filter, 동기 전파.
+TEST(Blackboard_StructKeys) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    AssetEnv& env = *fixture.assets;
+    const ObjectHandle asset =
+        env.Make("Structs", {}, {"Point", "Plain", "Checked", "Hollow", "Count", "Shared"},
+                 {BlackboardKeyKind::Struct, BlackboardKeyKind::Struct, BlackboardKeyKind::Struct,
+                  BlackboardKeyKind::Struct, BlackboardKeyKind::Int, BlackboardKeyKind::Struct});
+    REQUIRE(!asset.IsNull());
+    REQUIRE(env.Edit(asset, [&](BlackboardData& data) noexcept {
+        for (usize index : {usize{0}, usize{1}, usize{5}}) {
+            REQUIRE(data.keys[index].keyType.structDefault.Emplace<asset_fixture::ComboPoint>(
+                env.types, env.allocator));
+        }
+
+        asset_fixture::ComboPoint* home =
+            data.keys[0].keyType.structDefault.Get<asset_fixture::ComboPoint>();
+        REQUIRE(home != nullptr);
+        home->x = 5;
+        REQUIRE(home->label.TryAssign("Home"));
+        REQUIRE(data.keys[2].keyType.structDefault.Emplace<asset_fixture::ComboChecked>(
+            env.types, env.allocator));
+        data.keys[5].instanceSynced = true;
+    }));
+    auto layout = env.Layout(asset);
+    REQUIRE(layout);
+    const TypeId pointType = GeneratedType<asset_fixture::ComboPoint>::Id();
+    const TypeId checkedType = GeneratedType<asset_fixture::ComboChecked>::Id();
+    CHECK(layout->KeyType(0)->StructType() == pointType);
+    CHECK(layout->KeyType(3)->StructType() == TypeId{});
+
+    const ObjectHandle blackboard = fixture.SpawnBlackboard();
+    REQUIRE(fixture.Initialize(blackboard, layout));
+    auto checked = fixture.On(blackboard, [&](BlackboardComponent& bb) noexcept {
+        // 기본값과 형식 다른 읽기.
+        CHECK(bb.KeyStructType(0) == pointType && bb.KeyStructType(2) == checkedType);
+        CHECK(bb.KeyStructType(3) == TypeId{} && bb.KeyStructType(4) == TypeId{});
+        const asset_fixture::ComboPoint* point = bb.GetValueAsStruct<asset_fixture::ComboPoint>(0);
+        REQUIRE(point != nullptr);
+        CHECK(point->x == 5 && point->label.View() == StringView("Home"));
+        CHECK(bb.GetValueAsStruct<asset_fixture::ComboPoint>(env.N("Point")) == point);
+        CHECK(bb.GetValueAsStruct<asset_fixture::ComboChecked>(0) == nullptr);
+        CHECK(bb.GetValueAsStruct<asset_fixture::ComboPoint>(3) == nullptr);
+        CHECK(bb.GetValueAsStruct<asset_fixture::ComboPoint>(4) == nullptr);
+        CHECK(bb.GetValueAsStruct(BlackboardKey(0), TypeId{}) == nullptr);
+
+        int32 notified[4] = {};
+        for (BlackboardKey key = 0; key < 4; ++key) {
+            CHECK(bb.RegisterObserver(key, nullptr, CountingObserver(&notified[key])));
+        }
+
+        // 쓰기: 같은 값도 통지한다(UE Struct SetValue).
+        asset_fixture::ComboPoint far(env.allocator);
+        far.x = 9;
+        REQUIRE(far.label.TryAssign("Far"));
+        CHECK(bb.SetValueAsStruct(BlackboardKey(0), far));
+        CHECK(bb.SetValueAsStruct(env.N("Point"), far));
+        CHECK(notified[0] == 2);
+        point = bb.GetValueAsStruct<asset_fixture::ComboPoint>(0);
+        REQUIRE(point != nullptr);
+        CHECK(point->x == 9 && point->label.View() == StringView("Far"));
+
+        auto wrongType = bb.SetValueAsStruct(BlackboardKey(2), far);
+        CHECK(!wrongType && wrongType.Error() == ErrorCode::TypeMismatch);
+        auto hollow = bb.SetValueAsStruct(BlackboardKey(3), far);
+        CHECK(!hollow && hollow.Error() == ErrorCode::TypeMismatch);
+        auto notStruct = bb.SetValueAsStruct(BlackboardKey(4), far);
+        CHECK(!notStruct && notStruct.Error() == ErrorCode::TypeMismatch);
+        auto noType = bb.SetValueAsStruct(BlackboardKey(0), TypeId{}, &far);
+        CHECK(!noType && noType.Error() == ErrorCode::TypeMismatch);
+        auto noValue = bb.SetValueAsStruct(BlackboardKey(0), pointType, nullptr);
+        CHECK(!noValue && noValue.Error() == ErrorCode::InvalidArgument);
+        auto missing = bb.SetValueAsStruct(BlackboardKey(99), far);
+        CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+        CHECK(notified[0] == 2 && notified[2] == 0 && notified[3] == 0);
+
+        // 시험: Set은 기본값과 다름, 빈 key는 NotSet.
+        CHECK(bb.TestBasicOperation(0, BasicKeyOperation::Set));
+        CHECK(bb.TestBasicOperation(1, BasicKeyOperation::NotSet));
+        CHECK(bb.TestBasicOperation(3, BasicKeyOperation::NotSet));
+
+        // 비교와 복사: 같은 struct 형식만.
+        CHECK(bb.CompareKeyValues(0, 1) == BlackboardCompare::NotEqual);
+        CHECK(bb.CompareKeyValues(0, 2) == BlackboardCompare::NotEqual);
+        CHECK(bb.CompareKeyValues(3, 3) == BlackboardCompare::NotEqual);
+        auto copied = bb.CopyKeyValue(0, 1);
+        CHECK(copied && copied.Value());
+        CHECK(bb.CompareKeyValues(0, 1) == BlackboardCompare::Equal);
+        const asset_fixture::ComboPoint* plain = bb.GetValueAsStruct<asset_fixture::ComboPoint>(1);
+        REQUIRE(plain != nullptr);
+        CHECK(plain->x == 9 && plain->label.View() == StringView("Far"));
+        CHECK(bb.TestBasicOperation(1, BasicKeyOperation::Set));
+        auto crossType = bb.CopyKeyValue(0, 2);
+        CHECK(crossType && !crossType.Value());
+        auto fromHollow = bb.CopyKeyValue(3, 3);
+        CHECK(fromHollow && !fromHollow.Value());
+        CHECK(notified[1] == 0); // 복사는 통지하지 않는다
+
+        // 설명: 리플렉션 텍스트 줄을 괄호로 싼다, 빈 key는 None.
+        String text(fixture.allocator);
+        const auto describe = [&](BlackboardKey key, BlackboardDescription mode) noexcept {
+            text.Clear();
+            CHECK(bb.DescribeKeyValue(key, mode, text));
+            return text.View();
+        };
+        CHECK(describe(0, BlackboardDescription::OnlyValue) == StringView("(x=9,label=Far)"));
+        CHECK(describe(3, BlackboardDescription::OnlyValue) == StringView("None"));
+        CHECK(describe(0, BlackboardDescription::DetailedKeyWithValue) ==
+              StringView("Point [Struct]: (x=9,label=Far)"));
+
+        // 지우기: 기본값으로 되돌린다. 기본값이 기본 생성 값이 아니면 IsEmpty가 거짓이라 늘
+        // 통지한다. 기본 생성 값이면 두 번째 지우기는 통지하지 않는다.
+        bb.ClearValue(BlackboardKey(0));
+        point = bb.GetValueAsStruct<asset_fixture::ComboPoint>(0);
+        REQUIRE(point != nullptr);
+        CHECK(point->x == 5 && point->label.View() == StringView("Home"));
+        CHECK(notified[0] == 3);
+        bb.ClearValue(BlackboardKey(0));
+        CHECK(notified[0] == 4);
+        CHECK(bb.TestBasicOperation(0, BasicKeyOperation::NotSet));
+        bb.ClearValue(BlackboardKey(1));
+        bb.ClearValue(BlackboardKey(1));
+        CHECK(notified[1] == 1);
+        plain = bb.GetValueAsStruct<asset_fixture::ComboPoint>(1);
+        REQUIRE(plain != nullptr);
+        CHECK(plain->x == 0 && plain->label.IsEmpty());
+        bb.ClearValue(BlackboardKey(3));
+        CHECK(notified[3] == 0);
+    });
+    CHECK(checked);
+
+    // struct filter: 같은 struct 형식만 받는다.
+    BlackboardKeySelector checkedKeys(env.allocator);
+    REQUIRE(checkedKeys.AddStructFilter(checkedType));
+    CHECK(checkedKeys.ResolveSelectedKey(*layout, env.types));
+    CHECK(checkedKeys.selectedKeyName == env.N("Checked") && checkedKeys.SelectedKeyId() == 2);
+    BlackboardKeySelector points(env.allocator);
+    REQUIRE(points.AddStructFilter(pointType));
+    CHECK(points.ResolveSelectedKey(*layout, env.types));
+    CHECK(points.selectedKeyName == env.N("Point") && points.SelectedKeyId() == 0);
+
+    // 동기 key: 한 component의 쓰기가 같은 에셋 component로 퍼진다.
+    const ObjectHandle other = fixture.SpawnBlackboard();
+    REQUIRE(fixture.Initialize(other, layout));
+    int32 otherCalls = 0;
+    REQUIRE(fixture.On(other, [&](BlackboardComponent& bb) noexcept {
+        CHECK(bb.RegisterObserver(5, nullptr, CountingObserver(&otherCalls)));
+    }));
+    REQUIRE(fixture.On(blackboard, [&](BlackboardComponent& bb) noexcept {
+        asset_fixture::ComboPoint shared(env.allocator);
+        shared.x = 42;
+        REQUIRE(shared.label.TryAssign("Rally"));
+        CHECK(bb.SetValueAsStruct(BlackboardKey(5), shared));
+    }));
+    CHECK(otherCalls == 1);
+    REQUIRE(fixture.On(other, [&](BlackboardComponent& bb) noexcept {
+        const asset_fixture::ComboPoint* shared = bb.GetValueAsStruct<asset_fixture::ComboPoint>(5);
+        REQUIRE(shared != nullptr);
+        CHECK(shared->x == 42 && shared->label.View() == StringView("Rally"));
+        bb.ClearValue(BlackboardKey(5));
+    }));
+    REQUIRE(fixture.On(blackboard, [&](BlackboardComponent& bb) noexcept {
+        const asset_fixture::ComboPoint* shared = bb.GetValueAsStruct<asset_fixture::ComboPoint>(5);
+        REQUIRE(shared != nullptr);
+        CHECK(shared->x == 0 && shared->label.IsEmpty());
+    }));
+
+    // 사본의 struct lease는 이 환경의 TypeRegistry 것이다. Fixture가 환경을 엔진보다 먼저 닫으므로
+    // component가 struct 없는 사본으로 바꿔 그 lease를 놓게 한다.
+    const ObjectHandle plainAsset = env.Make("NoStructs", {}, {"Count"}, {BlackboardKeyKind::Int});
+    auto plainLayout = env.Layout(plainAsset);
+    REQUIRE(plainLayout);
+    CHECK(fixture.Initialize(blackboard, plainLayout));
+    CHECK(fixture.Initialize(other, plainLayout));
 }
 
 } // namespace ai_blackboard_tests_file

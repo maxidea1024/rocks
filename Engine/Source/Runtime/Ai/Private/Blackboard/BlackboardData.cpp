@@ -14,11 +14,20 @@ Result<void> BlackboardKeyType::TryCopyFrom(const BlackboardKeyType& other) noex
         return Result<void>::Success();
     }
 
-    auto copied = stringDefault.TryAssign(other.stringDefault.View());
+    // 실패하면 그대로 두려고 할당하는 값을 먼저 사본에 만든다.
+    auto structCopy = other.structDefault.TryClone(stringDefault.GetAllocator());
+    if (!structCopy) {
+        return Result<void>::Failure(structCopy.Error());
+    }
+
+    String text(stringDefault.GetAllocator());
+    auto copied = text.TryAssign(other.stringDefault.View());
     if (!copied) {
         return copied;
     }
 
+    stringDefault = Move(text);
+    structDefault = Move(structCopy.Value());
     kind = other.kind;
     boolDefault = other.boolDefault;
     intDefault = other.intDefault;
