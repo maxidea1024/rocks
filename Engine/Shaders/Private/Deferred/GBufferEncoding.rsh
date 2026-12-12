@@ -21,10 +21,7 @@
 
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
-
-// shading model 칸의 bit mask(4 bit — RenderData MaxShadingModelCount)와 B.a의 정수 배율이다.
-static const uint GBufferShadingModelMask = 0xFu;
-static const float GBufferShadingModelScale = 255.0;
+#include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
 
 // GBuffer가 담는 표면 값이다(UE FGBufferData의 기본 profile 몫).
 struct GBufferData {
@@ -88,16 +85,6 @@ float4 EncodeGBufferCustomData(SurfaceAttributes surface, float3 topNormal) {
     }
 
     return float4(0.0, 0.0, 0.0, 0.0);
-}
-
-// UE EncodeShadingModelIdAndSelectiveOutputMask(선택 출력 mask 0)다.
-float EncodeGBufferShadingModel(uint shadingModel) {
-    return (float)(shadingModel & GBufferShadingModelMask) / GBufferShadingModelScale;
-}
-
-// UE DecodeShadingModelId다.
-uint DecodeGBufferShadingModel(float packed) {
-    return ((uint)round(packed * GBufferShadingModelScale)) & GBufferShadingModelMask;
 }
 
 GBufferTargets EncodeGBuffer(GBufferData data) {

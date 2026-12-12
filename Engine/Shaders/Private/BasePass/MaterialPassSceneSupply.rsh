@@ -25,7 +25,9 @@
 
 #include "/Engine/Shared/ShadingModelDefinitions.h"
 #include "/Engine/Shared/SceneSupplyLayout.h"
-#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+// GBuffer 해독은 shading model 칸만 쓴다. GBuffer 인코딩 전체(Deferred/GBufferEncoding.rsh)는 ClearCoat 아래
+// 법선 설정을 기본값으로 정의해 버려 이 파일(생성 Material.rsh 앞)이 include하면 안 된다.
+#include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
 #include "/Engine/Private/Translucency/SceneColorEncoding.rsh"
 #if MATERIAL_SUPPLY_DBUFFER
 #include "/Engine/Shared/DecalDefinitions.h"
@@ -136,7 +138,7 @@ float3 MaterialPassSceneShadingModelColor(uint shadingModel) {
 // 않는다. 투명 pass라 SubsurfaceProfile 색 조정이 없다(UE MATERIALBLENDING_TRANSLUCENT).
 float4 MaterialPassSceneGBufferLookup(uint sceneTextureId, MaterialPassSceneGBufferSample sample) {
     const float3 normal = sample.a.xyz * 2.0 - 1.0;
-    const uint shadingModel = ((uint)round(sample.b.w * GBufferShadingModelScale)) & GBufferShadingModelMask;
+    const uint shadingModel = DecodeGBufferShadingModel(sample.b.w);
     const float storedSpecular = sample.b.y;
     const float3 baseColor = sample.c.rgb;
     // UE IsEyeModel이면 metallic 0이다(Stored 값은 그 전).
