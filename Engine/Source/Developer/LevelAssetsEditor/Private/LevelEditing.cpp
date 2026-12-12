@@ -496,6 +496,24 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, made.Error(), asset);
     }
 
+    // 배치 원소 payload 안 Soft 값(인코딩이 보지 못한다)을 plain 쓰임으로 합친다(Docs/Design/
+    // Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N4).
+    {
+        Array<SoftObjectRef<>> placementValues(allocator);
+        auto collected = world.With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
+            return CollectLevelPlacementSoftValues(allocator, set.Hooks(), owner.Placements(),
+                                                   placementValues);
+        });
+        if (!collected) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, collected.Error(), asset);
+        }
+
+        if (auto merged = AddWorldBodyPlainSoftUses(placementValues.View(), encoded.softUses);
+            !merged) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, merged.Error(), asset);
+        }
+    }
+
     // 5. 의존 표(2.4절 — 공용 분류, 다른 레벨은 Soft).
     WorldBodyDependencies& dependencies = out.dependencies;
     if (auto classified =

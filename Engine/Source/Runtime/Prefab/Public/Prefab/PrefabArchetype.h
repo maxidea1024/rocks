@@ -27,6 +27,18 @@ namespace rocks {
 
 class PrefabArchetype;
 
+// 원형 본문 노드 하나의 타입 자리다(Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.2절
+// M1a — override 마이그레이션이 주소의 노드 타입을 정한다). 본문 NodeTable은 선언 subobject 노드의
+// 타입을 담지 않으므로 그 노드는 소유 노드 번호와 SubobjectGuid로 둔다(소유 타입 스키마의
+// subobject 표로 푼다).
+struct PrefabArchetypeNodeType {
+    // 객체 노드의 TypeId다(선언 subobject 노드는 0).
+    TypeId type{};
+    // 선언 subobject 노드의 소유 노드 번호(0부터)와 SubobjectGuid다(객체 노드는 0·빈 Guid).
+    uint32 owner = 0;
+    Guid subobject{};
+};
+
 // 편집기 층 원형의 추가 중첩 층 하나다(Docs/Design/Prefab 15.29.15절 — 층 원형을 만든 집합의
 // NestedInstance 추가 노드 순서).
 struct PrefabLayeredNested {
@@ -248,6 +260,14 @@ public:
     //   if (archetype.NodeKey(node) == DerivePrefabAddressEntity(path, guid)) { /* 같은 주소 */ }
     Guid NodeKey(uint32 node) const noexcept;
 
+    // 노드 k의 타입 자리다(본문 NodeTable — 객체 노드는 TypeId, 선언 subobject 노드는 소유 노드와
+    // SubobjectGuid). k는 NodeCount() 미만이어야 한다(계약 위반은 fatal).
+    //
+    // 사용 예:
+    //   const PrefabArchetypeNodeType slot = archetype.NodeType(node);
+    //   if (slot.type != TypeId{}) { /* 객체 노드 */ }
+    PrefabArchetypeNodeType NodeType(uint32 node) const noexcept;
+
     // 주소 (path, node)의 인스턴스 지역 Entity다(원형에 없는 주소 — 고아 — 도 계산한다). 찾은
     // 노드(FindNode — 별칭 포함)면 NodeEntity, 아니면 path의 가장 긴 접두와 같은 경로 행의 Entity
     // 경로(비면 그 path)에 나머지 경로를 이어 계산한다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md
@@ -384,6 +404,8 @@ private:
     Array<uint32> nodePaths_;
     Array<Guid> nodeEntities_;
     Array<Guid> nodeKeys_;
+    // 노드마다 타입 자리다(NodeType — nodeInfo_와 같은 길이).
+    Array<PrefabArchetypeNodeType> nodeTypes_;
     Array<PrefabArchetypePath> paths_;
     // 경로 행 가운데 Entity 경로를 따로 가진 행이 있는지다(AddressEntity의 빠른 길).
     bool framed_ = false;

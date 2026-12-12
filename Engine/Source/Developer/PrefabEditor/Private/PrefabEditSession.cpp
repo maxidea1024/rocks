@@ -197,7 +197,21 @@ Result<void> MakeApplyLayerSet(Allocator& allocator, TypeRegistry& types,
                                const PrefabArchetype& archetype, const PrefabOverrideSet& saved,
                                const PrefabApplyLayer& layer, PrefabOverrideSet& out,
                                Array<PrefabOverrideIssue>* issues) noexcept {
-    const PrefabOverrideSet& base = layer.replaced ? layer.base : saved;
+    const PrefabOverrideSet& stored = layer.replaced ? layer.base : saved;
+    // 저장 집합은 옛 스키마 버전일 수 있다. Merge는 같은 타입의 버전이 다르면 거부하므로 먼저
+    // 올린다(Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.2절 M1).
+    PrefabOverrideSet migrated(out.addresses.GetAllocator());
+    bool upgraded = false;
+    if (!IsEmptyPrefabOverrideSet(stored)) {
+        auto done = MigratePrefabOverrideSet(allocator, archetype, types, stored, false, migrated);
+        if (!done) {
+            return Result<void>::Failure(done.Error());
+        }
+
+        upgraded = done.Value();
+    }
+
+    const PrefabOverrideSet& base = upgraded ? migrated : stored;
     if (IsEmptyPrefabOverrideSet(layer.set)) {
         return CopyPrefabOverrideSet(base, out);
     }
@@ -668,9 +682,24 @@ Result<void> PrefabEditOpenAccess::PrepareApplyNested(const PrefabEditOpenInput&
             return OpenForward(failure, resolved.Error(), asset);
         }
 
+        // 저장 O_i는 옛 스키마 버전일 수 있고 수집 S_i는 지금 버전이다. Merge는 같은 타입의 버전이
+        // 다르면 거부하므로 O_i를 그 원형(O_i로 푼 원형)으로 먼저 올린다(Docs/Design/Prefab/
+        // 28-Pf7gOverrideMigration.ko.md 16.36.2절 M8).
+        const PrefabArchetype& nestedArchetype = *resolved.Value().Spawned();
+        PrefabOverrideSet upgraded(allocator);
+        auto migrated = MigratePrefabOverrideSet(allocator, nestedArchetype, types,
+                                                 saved->overrides, false, upgraded);
+        if (!migrated) {
+            return OpenFail(failure, migrated.Error(), asset);
+        }
+
+        if (migrated.Value()) {
+            saved->overrides = Move(upgraded);
+        }
+
         PrefabOverrideSet merged(allocator);
-        if (auto made = MergePrefabOverrideSets(allocator, types, *resolved.Value().Spawned(),
-                                                saved->overrides, layer.set, merged, input.issues);
+        if (auto made = MergePrefabOverrideSets(allocator, types, nestedArchetype, saved->overrides,
+                                                layer.set, merged, input.issues);
             !made) {
             return OpenFail(failure, made.Error(), asset);
         }
