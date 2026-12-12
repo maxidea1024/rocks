@@ -2208,7 +2208,7 @@ constexpr uint32 ShowcaseFrames = 300;
 // 채널의 ratio배 이상이고 high가 minHigh 이상이어야 한다. 같은 부모 M_ShowcaseStandard의 인스턴스가
 // 빨강·파랑·금색으로 갈리면 인스턴스 override가 그려진 것이다(엔진 기본 머티리얼은 회색이다). 주제마다
 // 많아야 하나씩 본다(20.20절 — 줄 r·칸 c는 8줄 × 16칸 배치, 효과·애니메이션 주제는 모두 Time으로
-// 변해 없다, 얇은 투명은 뒤 무늬 판(20.21절)과 섞여 색이 갈리지 않아 없다). 문턱은 HDRI 하늘
+// 변해 없다 — 투명 주제는 불투명 주제와 한 칸씩 번갈아 놓인다, 20.22절). 문턱은 HDRI 하늘
 // 300프레임에서 잰 값의 약 80%다.
 struct ShowcaseProbe {
     const char* name;
@@ -2227,13 +2227,14 @@ constexpr ShowcaseProbe ShowcaseProbes[] = {
     {"M_CarPaint (clear coat, row 7)", 0.293, 0.182, 0, 1, 1.65, 45},
     {"M_Leaf (two-sided foliage, row 7)", 0.477, 0.182, 1, 2, 1.4, 165},
     {"M_HammeredCopper (row 4)", 0.562, 0.314, 0, 2, 1.15, 90},
-    {"M_Leather (row 4)", 0.404, 0.314, 0, 2, 1.15, 54},
+    {"M_Leather (row 4)", 0.371, 0.314, 0, 2, 1.15, 54},
     {"M_LeafVeins (row 3)", 0.715, 0.375, 1, 2, 1.4, 163},
     {"M_Blueprint (row 3)", 0.469, 0.375, 2, 0, 1.65, 168},
     {"M_Scales (row 2)", 0.425, 0.449, 2, 0, 3.4, 86},
-    {"MI_GoatEye (row 1 eye instance)", 0.859, 0.541, 0, 2, 1.45, 95},
-    {"MI_RedHair (row 1 hair instance)", 0.278, 0.541, 0, 2, 1.75, 83},
-    {"MI_WaterOcean (row 0 water instance)", 0.196, 0.659, 2, 0, 2.5, 115},
+    {"MI_GoatEye (row 1 eye instance)", 0.813, 0.541, 0, 2, 1.45, 95},
+    {"MI_ThinAmber (row 1 thin translucent instance)", 0.370, 0.541, 0, 2, 1.4, 145},
+    {"MI_RedHair (row 0 hair instance)", 0.456, 0.659, 0, 2, 1.75, 83},
+    {"MI_WaterOcean (row 0 water instance)", 0.300, 0.659, 2, 0, 2.5, 115},
 };
 
 // 평균을 내는 정사각형의 반 폭(pixel)이다. 먼 줄 구체가 지름 15–20 pixel이라 그 안에 든다.
