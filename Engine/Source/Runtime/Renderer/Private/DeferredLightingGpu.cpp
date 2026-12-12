@@ -121,6 +121,14 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // SSR 결과는 반사 합성 pass만 읽는다(직접 조명 pass는 SSR보다 먼저 돈다 — 34.2절 RS10b).
+    if (reflection && inputs.screenSpaceReflections.IsNull()) {
+        Log::Error(
+            LogRenderer,
+            "Renderer reflection environment pass needs the screen space reflections texture");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto request = FullscreenPipelineRequest(shaders, opened.pixelEntry, RendererSceneColorFormat);
     if (!request) {
         return Result<void>::Failure(request.Error());
@@ -150,6 +158,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     parameters->gbufferC.texture = inputs.gbufferC;
     parameters->gbufferD.texture = inputs.gbufferD;
     parameters->screenAmbientOcclusion.texture = inputs.screenAmbientOcclusion;
+    parameters->screenSpaceReflections.texture = inputs.screenSpaceReflections;
     parameters->forwardLight.lightData.view = inputs.lightData;
     parameters->forwardLight.lightGrid.view = inputs.lightGrid;
     parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
@@ -191,6 +200,9 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.subsurfaceProfileAtlas, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.rectLightAtlas, graphics::ResourceAccess::SrvGraphics);
+    if (reflection) {
+        accesses.Texture(inputs.screenSpaceReflections, graphics::ResourceAccess::SrvGraphics);
+    }
 
     DeferredLightingRecord record{
         *inputs.bindings,

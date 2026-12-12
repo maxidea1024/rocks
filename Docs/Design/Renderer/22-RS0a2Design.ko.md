@@ -189,7 +189,7 @@
 - 이전 변환: 이동 프레임에 이전 ≠ 현재, 다음 프레임(갱신 없음)에 이전 = 현재로 GPU 항목이 다시 올라간다.
 - 렌더 lane 모드와 인라인 모드가 같은 장치 호출 열(17장 공통).
 
-**Sandbox `--renderer-self-test`**(엔진 묶음 시작 뒤 `SelfTestShaderHost` 경로 — 손 등록 호스트는 RendererShaders 타입·slot이 빠진다). 8장치(기존 self-test 목록)에서 돌고, 검증 계층 오류 0이다. 장면은 RenderBase 내장 메시(Cube·Plane — `BuiltinVertex` 위치가 offset 0 `Float3`).
+**Sandbox `--renderer-self-test`**(엔진 묶음 시작 뒤 `SelfTestShaderHost` 경로 — 손 등록 호스트는 RendererShaders 타입·slot이 빠진다). 8장치(기존 self-test 목록)에서 돌고, 검증 계층 오류 0이다. 반복 확인용으로 `--self-test-device=<이름>`(`d3d12`·`d3d12-warp`·`d3d11`·`d3d11-warp`·`opengl-es`·`opengl-es-on-gl-core`·`vulkan`·`vulkan-software`·`metal` — 장치 이름의 소문자·공백을 `-`로)이면 그 장치 하나만 돌고 장치 사이 대조·생성 실패 probe는 건너뛴다(모르는 이름은 사용법 오류 — 34.5절 RS10b, 개정 282). 모든 self-test 범위에 같다. 장면은 RenderBase 내장 메시(Cube·Plane — `BuiltinVertex` 위치가 offset 0 `Float3`).
 - 인스턴스 변환 = CPU 참조: 알려진 변환의 cube 여럿(회전·비균일 scale·음수 행렬식·2^24 cm 밖 큰 world 위치)을 그리고 표본 픽셀마다 CPU 광선-상자 교차 깊이와 readback 깊이를 대조한다.
 - `instanceListOffset ≠ 0` 묶음, 음수 행렬식 묶음(Front 컬)의 픽셀이 보이고 뒤를 향한 Plane은 컬링된다.
 - velocity: 정지면 표지, 알려진 이동의 값과 부호, 이동 다음 프레임(정지)은 표지, teleport는 표지, cut 프레임은 velocity pass 없음.

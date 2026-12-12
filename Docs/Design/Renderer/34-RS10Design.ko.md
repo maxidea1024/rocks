@@ -48,7 +48,8 @@
 | 단계 | 내용 |
 |---|---|
 | RS10a | `ReflectionEnvironmentPixel` 분리(sky 확산·반사 capture·sky 반사, 산란 알파 가산), 조명 PS에서 sky·capture 제거 |
-| RS10b | SSR 추적 PS(품질 넷·여러 ray·GGX), `PostSettings` SSR 칸, 반사 pass 합성(SSR 위 → capture → sky), 장면 R |
+| RS10b | SSR 추적 PS(품질 넷·여러 ray·GGX), `PostSettings` SSR 칸, 반사 pass 합성(SSR 위 → capture → sky), 장면 R(거울 품질 Low·Medium의 CPU 추적 대조) |
+| RS10b2 | 장면 R의 High·Epic(여러 ray GGX) CPU 추적 대조, 반사 pass 합성 CPU 대조 |
 | RS10c | 시간 AA가 아닌 view의 SSR TAA pass |
 | RS10d | Forward+ SSR(설정, 기본 끔) |
 | RS10e | contact shadow(광원 칸·per-object 비트·Deferred 평가) |
@@ -57,7 +58,8 @@
 ### 34.4 완료 기준
 
 - **RS10a**: 장면 A–Q의 모든 Deferred 대조가 전과 같은 허용 안이고(장치 8개), 그래프 시험이 조명 → 반사 pass 순서와 하늘 픽셀 제외를 본다. D3D11 조명 PS·반사 PS 표본 텍스처 ≤ 16.
-- **RS10b**: 장면 R(거울 바닥(roughness 0)·거친 바닥(0.3)·한계 밖(0.7)과 그 위 큐브, 두 프레임 — 둘째 프레임이 첫 프레임 history를 추적) — CPU 참조가 readback한 HZB·history·GBuffer로 같은 추적(Low·Medium·High 품질, IGN·Hammersley 같은 수)을 해 SSR 텍스처와 대조(허용 안 어긋남 0), 합성 뒤 장면 색이 CPU 합성과 같고, 민감도(SSR 끈 판과 다른 픽셀 ≥ 256), 한계 밖 바닥은 SSR 없음과 byte 같음.
+- **RS10b**: 장면 R(거울 판(roughness 0.05)·Medium fade 밖 판(0.45 — Medium 한계 0.3)과 그 위 큐브 셋·바닥 끝 뒤 벽, TAA view, 마지막 프레임이 직전 프레임 TAA history를 추적) — CPU 참조가 readback한 HZB·history·GBuffer·velocity로 같은 추적(Medium(기본)·Low, IGN 같은 수)을 해 SSR 텍스처와 대조(모호하지 않은 픽셀 허용 안 어긋남 0, 맞은 픽셀 ≥ 256), 민감도(SSR 끈 판과 다른 장면 색 픽셀 ≥ 256), SSR이 0인 픽셀(fade 밖 판 포함)은 SSR 끈 판과 byte 같음.
+- **RS10b2**: 장면 R을 High·Epic(여러 ray GGX — Hammersley16·PCG 같은 수)으로 돌려 같은 CPU 추적 대조, 반사 pass 뒤 장면 색이 CPU 합성(SSR 위 → capture → sky, specular occlusion은 a에만)과 허용 안에서 같음.
 - **RS10c**: AA 없는 view에서 SSR history가 쌓이고 카메라 이동 리셋이 UE 규칙과 같다.
 - **RS10d**: 설정 켠 Forward+ view의 거울 바닥이 CPU 추적과 같고, 끈 기본은 전과 byte 같다.
 - **RS10e**: 장면 S(contact shadow — 그림자 광원·directional·길이 WS·caster 끈 프리미티브·Subsurface 감쇠) CPU 추적 대조, clustered 대상 광원(그림자 없는 point·길이 0)은 contact 없음.
@@ -71,3 +73,13 @@
 - **GPU**: `OpenDeferredLighting`이 타입을 받고 `AddDeferredLightingPass`가 같은 입력으로 반사 pass(`Renderer.ReflectionEnvironment`)를 조명 pass 바로 뒤에 기록한다. 조명 PS가 있는데 반사 PS가 없으면 옛 쿠킹 Error와 `Unsupported`다.
 - **순서**: 조명 → 반사 합성 → 산란 pass → 재합성(UE도 `AddSubsurfacePass`는 반사·sky 합성 뒤다). self-test 재합성 순서 검사를 이 순서로 고쳤다.
 - **시험**: `RendererShaders_*`(타입 92, Deferred 전용 조합 + 넷, 모든 형식 컴파일 — D3D11 표본 텍스처 16 안), self-test 장치 8개 장면 A–Q 대조가 전과 같은 허용 안(직접광·sky·capture 대조 어긋남 0).
+
+**RS10b(2026-12-13, 개정 282).**
+
+- **설정**: `PostSettings`에 `screenSpaceReflectionIntensity`(100)·`screenSpaceReflectionQuality`(50)·`screenSpaceReflectionMaxRoughness`(0.6) — 34.2절의 `ssr*` 이름 대신 UE 칸 이름을 줄이지 않았다. cvar 자리는 `RendererGpuDesc::screenSpaceReflectionQuality`(기본 3, 0이면 끔 — RS-T6에서 CVar). `SelectScreenSpaceReflectionQuality`가 UE `GetSSRQualityForView` 규칙(cvar 0·세기 < 1이면 Off, PP 문턱 80·60·40과 cvar 상한)이고 `ScreenSpaceReflectionSettingsOf`가 품질별 step·ray·GGX다.
+- **셰이더**: `Deferred/ScreenSpaceReflections.rsf`(퍼뮤테이션 `SSR_QUALITY` 1–4) — UE `SSRTReflections.usf` PS 경로와 `SSRTRayCast.ush` HZB 추적(4개 묶음, 시작 mip 1, slope 허용 4, 끝 깊이 0.95, 맞은 곳 선형 보간), 여러 ray의 Hammersley16·PCG·visible GGX(등방, bounded VNDF), roughness < 0.1 거울 접기, vignette·velocity 재투영·휘도 가중 평균·fade × 세기·노출 보정. 반사 합성 PS(`SkyLighting.rsh`)는 `Lighting = SSR.rgb, a = 1 − SSR.a`에서 시작해 specular occlusion을 a에만 곱하고 capture → sky를 under로 더한다.
+- **GPU**: `ScreenSpaceReflectionsGpu`(`OpenScreenSpaceReflections`·`AddScreenSpaceReflectionsPass`·`CreateScreenSpaceReflectionsEmptyTexture`) — 장면 버퍼 크기 RGBA16Float(0으로 지움)에 view 사각형만 그린다. 순서는 직접 조명 → SSR → 반사 합성(UE `RenderDeferredReflectionsAndSkyLighting`). 추적 색은 그 view의 이전 TAA history(historyReset·없으면 현재 장면 색, 보정 1 — UE와 같다), HZB는 이번 프레임 furthest, velocity가 없으면 표지(`ScreenSpaceReflectionFlagNoVelocity`). SSR이 꺼진 view는 1×1 0 텍스처를 반사 pass에 묶는다. 직접 조명 pass는 SSR 자원을 선언하지 않는다(반사 pass만 읽는다 — 첫 실행에서 직접 조명 pass가 빈 handle을 선언해 그래프가 거부했다).
+- **CPU 참조**: `ComputeScreenSpaceReflectionSetup`(UE `PrevScreenPositionScaleBias`·mask scale·노출 보정)과 `ComputeScreenSpaceReflectionReference`(readback 깊이·GBuffer 해독·HZB mip·history·velocity로 같은 추적 — 같은 IGN·Hammersley·PCG 수).
+- **장면 R**(Sandbox `MaterialSceneScreenSpaceReflections.cpp`): 34.4절 배치, 테스트 머티리얼 `M_SsrMirror`(roughness 0.05). 끈 판(cvar 0)과 Medium(기본)·Low 판을 돌리고, 모호하지 않은 픽셀(맞음 경계에서 깊이·HZB 비교가 허용 안으로 갈리는 픽셀 제외)의 SSR rgba를 CPU와 대조한다. 처음 배치(큐브 셋)는 Low 8 step에서 맞은 픽셀이 167이라 하한 256에 못 미쳐 바닥 끝 뒤 Unlit 벽을 더했다(Medium 564·Low 337).
+- **Sandbox**: 반복 확인용 `--self-test-device=<이름>`(Renderer 22.11절) — 장치 하나 실행(D3D12 renderer self-test 45초).
+- **시험**: `ScreenSpaceReflections_*` 다섯(품질 선택, 품질별 설정, setup 값, 참조의 잘못된 입력 거부, 추적 안 한 픽셀 0), `RendererShaders_*`(타입 93 — `ScreenSpaceReflectionsPixel` Deferred 전용, 품질 조합 넷), self-test 장면 R — 8장치 모두 어긋남 0(처음 배치), 벽을 더한 배치는 D3D12에서 PASS(Medium 564·Low 337, 끈 판과 다른 픽셀 = 맞은 픽셀, SSR 0 픽셀은 끈 판과 byte 같음).

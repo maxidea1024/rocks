@@ -205,6 +205,8 @@ enum class TestMaterial : uint8 {
     LightFunctionPattern,
     LightFunctionConstant,
     LightFunctionCoordinate,
+    // SSR 거울 바닥(RS10b 34.2절 — DefaultLit metallic 1, roughness 0.05, 장면 R만 쓴다).
+    SsrMirror,
     Count
 };
 
@@ -284,7 +286,8 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_DBufferLookupAlpha",
                                          "/Game/Materials/M_LightFunctionPattern",
                                          "/Game/Materials/M_LightFunctionConstant",
-                                         "/Game/Materials/M_LightFunctionCoordinate"};
+                                         "/Game/Materials/M_LightFunctionCoordinate",
+                                         "/Game/Materials/M_SsrMirror"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -306,7 +309,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
     {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f}, {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f}};
+    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1363,9 +1366,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 66, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 67, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -2250,6 +2254,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     out.expectedMaxAnisotropy = graphics::ClampDeviceMaxAnisotropy(
         SceneMaxAnisotropy, device.Caps().limits.samplerAnisotropy);
     render::RendererGpuDesc gpuDesc;
+    // SSR은 장면 R만 켠다(34.2절 RS10b — 다른 장면의 CPU 참조에는 SSR이 없다).
+    gpuDesc.screenSpaceReflectionQuality = 0;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
@@ -3614,6 +3620,8 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    // SSR은 장면 R만 켠다(34.2절 RS10b — 다른 장면의 CPU 참조에는 SSR이 없다).
+    gpuDesc.screenSpaceReflectionQuality = 0;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
@@ -3885,6 +3893,8 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    // SSR은 장면 R만 켠다(34.2절 RS10b — 다른 장면의 CPU 참조에는 SSR이 없다).
+    gpuDesc.screenSpaceReflectionQuality = 0;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
@@ -4382,6 +4392,8 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    // SSR은 장면 R만 켠다(34.2절 RS10b — 다른 장면의 CPU 참조에는 SSR이 없다).
+    gpuDesc.screenSpaceReflectionQuality = 0;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
@@ -4871,6 +4883,8 @@ void RunNoiseScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    // SSR은 장면 R만 켠다(34.2절 RS10b — 다른 장면의 CPU 참조에는 SSR이 없다).
+    gpuDesc.screenSpaceReflectionQuality = 0;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
@@ -5041,6 +5055,24 @@ const SceneInstance ShadingModelCubes[ShadingModelCubeCount] = {
     {Shape::Cube, TestMaterial::LitConstant,
      Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
            Rotator<double>(20.0, 45.0, 0.0), Vec3d(650.0, 0.0, 0.0))}};
+// 장면 R(34.2절 RS10b — screen-space 반사)이다: 바닥 둘(왼쪽 거울 M_SsrMirror roughness 0.05,
+// 오른쪽 M_LitConstant roughness 0.45 — Medium 품질 fade가 0.3에서 0)과 그 위 Unlit 큐브 셋,
+// 바닥 끝 뒤의 Unlit 벽이다(벽 반사는 짧은 ray라 Low 8 step도 맞는 픽셀이 많다).
+constexpr uint32 ScreenSpaceReflectionInstanceCount = 6;
+const SceneInstance ScreenSpaceReflectionInstances[ScreenSpaceReflectionInstanceCount] = {
+    {Shape::Cube, TestMaterial::SsrMirror,
+     Place(Vec3d(6.0, 2.0, 0.04), Rotator<double>(0.0, 0.0, 0.0), Vec3d(500.0, -100.0, -120.0))},
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(6.0, 2.0, 0.04), Rotator<double>(0.0, 0.0, 0.0), Vec3d(500.0, 100.0, -120.0))},
+    {Shape::Cube, TestMaterial::UnlitConstant,
+     Place(Vec3d(0.6, 0.6, 0.6), Rotator<double>(0.0, 20.0, 0.0), Vec3d(450.0, -90.0, -80.0))},
+    {Shape::Cube, TestMaterial::UnlitConstant,
+     Place(Vec3d(0.6, 0.6, 0.6), Rotator<double>(0.0, -15.0, 0.0), Vec3d(600.0, 40.0, -80.0))},
+    {Shape::Cube, TestMaterial::UnlitConstant,
+     Place(Vec3d(0.5, 0.5, 1.2), Rotator<double>(0.0, 0.0, 0.0), Vec3d(700.0, -150.0, -60.0))},
+    {Shape::Cube, TestMaterial::UnlitConstant,
+     Place(Vec3d(0.2, 4.0, 1.6), Rotator<double>(0.0, 0.0, 0.0), Vec3d(820.0, 0.0, -40.0))}};
+
 // DefaultLit만 보는 Deferred view(32.3절 (d))의 카메라 y와 그 앞 큐브다(장면 G 큐브는 그 view 밖).
 constexpr double ShadingModelLoneViewY = 5000.0;
 const SceneInstance ShadingModelLoneCube{
@@ -5670,13 +5702,78 @@ void ReadRecombinePassOrder(const render::RenderGraph& graph,
     }
 }
 
+// 장면 R(34.2절 RS10b) 프레임 readback이다: 마지막 직전 프레임 뒤 TAA history(다음 프레임 SSR이
+// 추적), 마지막 프레임 뒤 SSR·깊이·velocity·HZB furthest·view 상수다.
+void ReadScreenSpaceReflectionFrame(graphics::Device& device, render::RenderHandleTable& handles,
+                                    const render::RendererGpu& gpu,
+                                    const render::Renderer& renderer, render::RenderSceneId scene,
+                                    render::ViewId view, uint64 frame, uint64 lastFrame,
+                                    const render::RenderHandle (&exported)[3],
+                                    ShadingModelSceneReadback& out) noexcept {
+    const usize pixels = static_cast<usize>(out.size.x) * out.size.y;
+    if (frame + 1 == lastFrame) {
+        const render::RendererGpu::TemporalHistoryInfo history =
+            gpu.LatestTemporalHistory(scene, view);
+        auto texture = handles.Texture(history.handle);
+        const usize bytes =
+            static_cast<usize>(history.size.x) * history.size.y * 4 * sizeof(uint16);
+        out.ssrHistorySize = history.size;
+        out.ssrHistoryPreExposure = history.preExposure;
+        out.ssrHistoryPresent =
+            !history.handle.IsNull() && texture && out.ssrHistory.TryResize(bytes) &&
+            device.ReadTexture(texture.Value(), 0, 0, out.ssrHistory.View()).IsOk();
+        Check(out.ssrHistoryPresent, "scene R TAA history reads back");
+        return;
+    }
+
+    if (frame != lastFrame) {
+        return;
+    }
+
+    // 끈 비교 판은 SSR export가 없다(장면 색은 장면 G readback이 읽는다).
+    if (out.ssrCvarQuality == 0) {
+        out.ssrPresent = true;
+        return;
+    }
+
+    bool read = !exported[0].IsNull() && !exported[1].IsNull() &&
+                ReadExported(device, handles, exported[0], pixels * 4 * sizeof(uint16), out.ssr) &&
+                ReadExported(device, handles, exported[1], pixels * sizeof(float), out.ssrDepth);
+    out.ssrVelocityPresent = !exported[2].IsNull();
+    if (read && out.ssrVelocityPresent) {
+        read = ReadExported(device, handles, exported[2], pixels * 2 * sizeof(uint16),
+                            out.ssrVelocity);
+    }
+
+    const render::RendererHzbHandles hzb = gpu.LatestHzb(scene, view);
+    auto furthest = handles.Texture(hzb.furthest);
+    out.ssrHzbSize = hzb.size;
+    read = read && !hzb.IsNull() && furthest &&
+           ReadAmbientOcclusionHzb(device, furthest.Value(), gpu.HzbPixelFormat(), hzb.size,
+                                   out.ssrHzb);
+    bool found = false;
+    for (const render::RenderViewResult& result : renderer.Views()) {
+        if (result.view.id == view && !result.reflectionCapture) {
+            out.ssrConstants = result.constants;
+            out.ssrClipToPrevClip = result.clipToPrevClip;
+            out.ssrPreExposure = result.view.preExposure;
+            out.ssrPost = result.view.post;
+            found = true;
+        }
+    }
+
+    out.ssrPresent = read && found;
+    Check(out.ssrPresent, "scene R frame reads back");
+}
+
 // 장면 G를 그려 세 프레임(직접광·그림자·간접광)을 읽는다(32.3절 RS9a1). view는 Forward+·같은 카메라
 // Deferred·(loneView면) DefaultLit만 보는 Deferred이고 prepass를 켠다. 화면 AO·AA는 끈다. cubes는
 // 대조 큐브(id 순 — 장면 G는 ShadingModelCubes, ClearCoat 아래 법선 콘텐츠는
 // ClearCoatNormalCubes)다. shadowFrames가 거짓이면 그림자 두 프레임(켬·읽기)을 건너뛴다(장면 H는
 // 그림자를 대조하지 않는다 — 프레임 번호는 단조 증가만 요구한다). 장면 I(out.kind)는 셋째 view
 // 자리에 산란 끔 Deferred view(같은 카메라)를 두고, 켬 view의 재합성 전·뒤 장면 색을 더 읽고, 끝에
-// height fog를 켠 pass 순서 프레임을 더한다(32.6.13절 RS9b2b).
+// height fog를 켠 pass 순서 프레임을 더한다(32.6.13절 RS9b2b). 장면 R은 Deferred view에
+// TAA를 켠다(34.2절 RS10b).
 void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                           render::ShaderSet& projectShaders,
@@ -5733,10 +5830,18 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     // 월드가 없는 화면은 설정을 읽지 않으므로 표본 채널을 직접 준다(32.6.12절 — 장면 I atlas 기준).
     renderer.SetSubsurfaceSamplingChannel(SubsurfaceProfileSceneChannel);
     render::RendererGpuDesc gpuDesc;
+    // SSR은 장면 R만 켠다(34.2절 RS10b — 다른 장면의 CPU 참조에는 SSR이 없다).
+    gpuDesc.screenSpaceReflectionQuality = 0;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.depthPrepass = true;
+    // 장면 R(34.2절 RS10b)만 SSR 품질 상한을 쓴다(끈 비교 판은 0).
+    const bool ssrScene = out.kind == ShadingModelSceneKind::ScreenSpaceReflections;
+    if (ssrScene) {
+        gpuDesc.screenSpaceReflectionQuality = out.ssrCvarQuality;
+    }
+
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
@@ -5886,6 +5991,10 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     views[ShadingModelDeferredView] = forward;
     views[ShadingModelDeferredView].id = render::ViewId{SlotHandle{ShadingModelDeferredView, 1}};
     views[ShadingModelDeferredView].renderPath = render::RenderPath::Deferred;
+    // 장면 R은 Deferred view에 TAA를 켠다(SSR이 이전 프레임 history를 추적한다 — UE와 같다).
+    if (out.kind == ShadingModelSceneKind::ScreenSpaceReflections) {
+        views[ShadingModelDeferredView].post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    }
     views[ShadingModelLoneView] = views[ShadingModelDeferredView];
     views[ShadingModelLoneView].id = render::ViewId{SlotHandle{ShadingModelLoneView, 1}};
     views[ShadingModelLoneView].cameraLocation = Vec3d(CameraX, ShadingModelLoneViewY, 0.0);
@@ -6085,6 +6194,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         const bool exportFrame = frame == ShadingModelDirectFrame ||
                                  frame == ShadingModelShadowedFrame ||
                                  frame == ShadingModelIndirectFrame || transmissionFrame;
+        // 장면 R 마지막 프레임의 SSR·깊이·velocity export다.
+        render::RenderHandle ssrExported[3] = {};
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -6210,6 +6321,23 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 }
 
                 Check(ok, "scene G outputs export");
+                // 장면 R(34.2절 RS10b): 마지막 프레임 SSR·깊이·velocity(있으면)다.
+                if (ok && ssrScene && frame == lastFrame) {
+                    const render::GraphTexture ssrTextures[3] = {
+                        deferredOutput->screenSpaceReflections, deferredOutput->depth,
+                        deferredOutput->velocity};
+                    for (uint32 index = 0; ok && index < 3; ++index) {
+                        if (ssrTextures[index].IsNull()) {
+                            continue;
+                        }
+
+                        auto handle = graph.ExportTexture(ssrTextures[index]);
+                        ok = handle.IsOk();
+                        ssrExported[index] = handle ? handle.Value() : render::RenderHandle{};
+                    }
+
+                    Check(ok, "scene R outputs export");
+                }
                 // GBuffer D를 받지 못하는 형식은 Deferred view가 profile을 그리지 않아 타일이 없다.
                 if (ok && tileSlot < SubsurfaceTileFrameCount && out.deferredCustomData) {
                     const render::GraphBuffer tileBuffers[SubsurfaceTileBufferCount] = {
@@ -6320,6 +6448,18 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         }
 
         Check(device.WaitIdle().IsOk(), "the device finishes the scene G frame");
+        if (ok && ssrScene) {
+            ReadScreenSpaceReflectionFrame(device, handles, gpu, renderer, sceneId,
+                                           views[ShadingModelDeferredView].id, frame, lastFrame,
+                                           ssrExported, out);
+        }
+
+        for (const render::RenderHandle handle : ssrExported) {
+            if (!handle.IsNull()) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+
         if (ok && frame == ShadingModelBurleyFirstFrame && out.deferredCustomData) {
             SubsurfaceBurleyReadback& burley = out.subsurfaceBurley;
             const usize tileCount = static_cast<usize>(burley.tileDimension.x) *
@@ -6686,6 +6826,8 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
     desc.gpuSceneCapacity = 64;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    // SSR은 장면 R만 켠다(34.2절 RS10b — 다른 장면의 CPU 참조에는 SSR이 없다).
+    gpuDesc.screenSpaceReflectionQuality = 0;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
@@ -11010,6 +11152,37 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                     ? functionSpotRun
                                     : spotRun;
                             CheckAreaLightScene(name, comparison, run, &Check);
+                        }
+                    }
+
+                    // 장면 R(screen-space 반사 — 34.2절 RS10b): 품질 상한 3(기본 — Medium
+                    // 거울)·1(Low)과 끈 비교 판이다.
+                    if (content.materials[static_cast<uint32>(TestMaterial::SsrMirror)] !=
+                        nullptr) {
+                        ShadingModelSceneReadback ssrOff(allocator);
+                        ssrOff.kind = ShadingModelSceneKind::ScreenSpaceReflections;
+                        ssrOff.ssrCvarQuality = 0;
+                        RunShadingModelScene(
+                            device, allocator, handles, *resources.Shaders(),
+                            *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                            content, cube,
+                            Span<const SceneInstance>(ScreenSpaceReflectionInstances,
+                                                      ScreenSpaceReflectionInstanceCount),
+                            false, false, removals, ssrOff);
+                        const uint32 qualities[] = {render::DefaultScreenSpaceReflectionQuality,
+                                                    1u};
+                        for (const uint32 quality : qualities) {
+                            ShadingModelSceneReadback ssrOn(allocator);
+                            ssrOn.kind = ShadingModelSceneKind::ScreenSpaceReflections;
+                            ssrOn.ssrCvarQuality = quality;
+                            RunShadingModelScene(
+                                device, allocator, handles, *resources.Shaders(),
+                                *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                content, cube,
+                                Span<const SceneInstance>(ScreenSpaceReflectionInstances,
+                                                          ScreenSpaceReflectionInstanceCount),
+                                false, false, removals, ssrOn);
+                            CheckScreenSpaceReflectionScene(name, ssrOn, ssrOff, allocator, &Check);
                         }
                     }
                 }

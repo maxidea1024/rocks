@@ -271,8 +271,11 @@ float3 SkyLightingEnvBrdf(float3 specularColor, float roughness, float noV) {
 // occlusion, F = EnvBRDF(0.04, coat roughness).x × coat). ClearCoat 아래 법선(32.4절 RS9a2)이 켜지면 확산 SH 방향은
 // 아래 법선, 바닥층 반사 방향은 아래 법선의 거울 방향(off-specular 없음 — ReflectionEnvironmentPixelShader.usf:
 // 201–208)이고, 위층·NoV·specular occlusion은 위 법선이다.
+// ssr은 screen-space 반사(34.2절 RS10b — rgb는 preExposure 곱, a는 맞음 비율, 없으면 0)다. UE ReflectionEnvironment
+// 순서로 SSR이 위, capture·sky가 (1 − a) 아래다(ClearCoat 바닥층은 SSR × (1 − coat), 윗층은 SSR × F).
 LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness,
-                                         float gbufferAo, float screenAo, float3 P, float4 svPosition, float viewDepth) {
+                                         float gbufferAo, float screenAo, float3 P, float4 svPosition, float viewDepth,
+                                         float4 ssr) {
     const bool sky = SkyLightingPresent();
 
     const float ao = gbufferAo * screenAo;
@@ -295,8 +298,13 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
 
     const float3 skyReflection = sky ? SkyLightingReflection(reflection, roughness) : float3(0.0, 0.0, 0.0);
     const float occlusion = SkyLightingSpecularOcclusion(noV, roughness * roughness, ao);
-    const float3 bottom =
-        ReflectionCaptureComposite(P, reflection, roughness, occlusion, skyReflection, svPosition, viewDepth);
+    const float3 ssrColor = ssr.rgb / preExposure;
+    // UE CompositeReflections — ClearCoat는 바닥층 SSR을 coat 비율로 (0, 1)에 섞는다.
+    const float bottomCoat = clearCoatLayers ? shading.customData0 : 0.0;
+    const float bottomStart = lerp(1.0 - ssr.a, 1.0, bottomCoat) * occlusion;
+    const float3 bottom = ssrColor * (1.0 - bottomCoat) +
+                          ReflectionCaptureComposite(P, reflection, roughness, bottomStart, skyReflection, svPosition,
+                                                     viewDepth);
     float3 specular;
     if (clearCoatLayers) {
         const float clearCoat = shading.customData0;
@@ -312,8 +320,9 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
                                              saturate(SkyLightingF90Scale * colors.specular.g) * (1.0 - clearCoat),
                                              roughness, noV) *
                        (1.0 - fresnel) +
-                   ReflectionCaptureComposite(P, mirror, clearCoatRoughness, fresnel * occlusion, topReflection,
-                                              svPosition, viewDepth);
+                   ssrColor * fresnel +
+                   ReflectionCaptureComposite(P, mirror, clearCoatRoughness, fresnel * (1.0 - ssr.a) * occlusion,
+                                              topReflection, svPosition, viewDepth);
     } else {
         specular = bottom * SkyLightingEnvBrdf(colors.specular, roughness, noV);
     }
@@ -325,7 +334,8 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
 // EvaluateEnvHair(가중 1), SH 조회 방향은 그 가상 반사 방향이고 반사 합성은 하지 않는다. 다른 모델은
 // DeferredSkyLightingSurface다(한 변수로 돌려준다 — FXC X4000).
 LightingSplit DeferredSkyLighting(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness,
-                           float gbufferAo, float screenAo, float3 P, float4 svPosition, float viewDepth) {
+                           float gbufferAo, float screenAo, float3 P, float4 svPosition, float viewDepth,
+                           float4 ssr) {
     LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
     if (shading.shadingModel == ShadingModelHair) {
         float3 lookup;
@@ -335,7 +345,7 @@ LightingSplit DeferredSkyLighting(ShadingParameters shading, float3 normal, floa
         }
     } else {
         result = DeferredSkyLightingSurface(shading, normal, cameraVector, roughness, gbufferAo, screenAo, P, svPosition,
-                                            viewDepth);
+                                            viewDepth, ssr);
     }
 
     return result;
