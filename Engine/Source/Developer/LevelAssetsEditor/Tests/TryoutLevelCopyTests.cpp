@@ -7,6 +7,7 @@
 #include <World/Level.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -26,6 +27,9 @@ namespace {
 constexpr uint32 CopyActors = 3;
 // 첫 Actor의 저장하지 않은 편집 값이다.
 constexpr int32 UnsavedScore = 77;
+// 복제 제외 필드(DuplicateTransient)와 남는 필드의 편집 값이다.
+constexpr int32 CachedValue = 5;
+constexpr int32 KeptValue = 6;
 
 // Tryout Engine의 타입 Registry를 흉내 낸다(편집기와 다른 Registry, 같은 모듈 집합).
 struct TryoutTypes {
@@ -73,9 +77,10 @@ uint32 CountLevels(World& world) noexcept {
     return count;
 }
 
-// 편집 레벨: 저장 fixture Actor 셋(각 SaveComponent, 첫 Actor에 EditorOnly Component)과 EditorOnly
-// Actor 하나. guids에 저장 Actor의 Entity Guid를 만든 순서로 둔다.
-bool BuildEditLevel(World& edit, ObjectHandle& level, Array<Guid>& guids) noexcept {
+// 편집 레벨: 저장 fixture Actor 셋(각 SaveComponent, 첫 Actor에 EditorOnly Component, 첫 Actor의
+// target = 둘째 Actor), 복제 제외 필드 Actor 하나, EditorOnly Actor 하나. guids에 저장 Actor의
+// Entity Guid를 만든 순서로 두고, cache에 복제 제외 Actor의 Entity Guid를 둔다.
+bool BuildEditLevel(World& edit, ObjectHandle& level, Array<Guid>& guids, Guid& cache) noexcept {
     auto made = edit.CreateLevel("TryoutMain");
     if (!made) {
         return false;
@@ -102,6 +107,27 @@ bool BuildEditLevel(World& edit, ObjectHandle& level, Array<Guid>& guids) noexce
         }
     }
 
+    if (!edit.With<SaveActor>(edit.FindActorByEntityId(guids[0]), [&](SaveActor& value) noexcept {
+            value.target.entity = guids[1];
+            return true;
+        })) {
+        return false;
+    }
+
+    auto cached = edit.SpawnActorDeferred<world_fixture::PrefabCacheActor>(params);
+    if (!cached ||
+        !edit.With<world_fixture::PrefabCacheActor>(
+            cached.Value(),
+            [](world_fixture::PrefabCacheActor& value) noexcept {
+                value.cached = CachedValue;
+                value.kept = KeptValue;
+                return true;
+            }) ||
+        !edit.FinishSpawning(cached.Value())) {
+        return false;
+    }
+
+    cache = edit.GetEntityId(cached.Value());
     auto marker = edit.SpawnActorDeferred<world_fixture::EditorMarkerActor>(params);
     return marker && edit.FinishSpawning(marker.Value());
 }
@@ -137,9 +163,10 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
     REQUIRE(edit.Get() != nullptr);
     ObjectHandle level{};
     Array<Guid> guids(env.allocator);
-    REQUIRE(BuildEditLevel(*edit, level, guids));
+    Guid cache{};
+    REQUIRE(BuildEditLevel(*edit, level, guids, cache));
     const uint32 editActors = CountActors(*edit);
-    CHECK(editActors == CopyActors + 1);
+    CHECK(editActors == CopyActors + 2);
 
     // 저장하지 않은 편집도 복제에 들어간다(디스크가 아니라 편집 World에서 읽는다).
     REQUIRE(
@@ -151,7 +178,7 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(env.allocator);
     REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
-    CHECK(body.actorCount == CopyActors + 1);
+    CHECK(body.actorCount == CopyActors + 2);
     CHECK(!body.bytes.IsEmpty());
 
     UniquePtr<World> tryout =
@@ -164,9 +191,9 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
     CHECK(code == AssetDiagnosticCode::None);
     CHECK(adopted.Value().removedActors == 1);
     CHECK(adopted.Value().removedComponents == 1);
-    CHECK(adopted.Value().adopted.actors == CopyActors);
+    CHECK(adopted.Value().adopted.actors == CopyActors + 1);
     CHECK(adopted.Value().adopted.failedActors == 0);
-    CHECK(CountActors(*tryout) == CopyActors);
+    CHECK(CountActors(*tryout) == CopyActors + 1);
     CHECK(CountLevels(*tryout) == tryoutLevels + 1);
 
     // Entity Guid 유지(WE-D4)와 값 복사.
@@ -174,6 +201,34 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
     for (uint32 index = 1; index < CopyActors; ++index) {
         CHECK(ScoreOf(*tryout, guids[index]) == static_cast<int32>(index + 1));
     }
+
+    // SoftEntityId 값도 옮긴다(같은 Guid — Tryout World에서 풀린다).
+    Guid target{};
+    CHECK(tryout->With<SaveActor>(tryout->FindActorByEntityId(guids[0]),
+                                  [&](SaveActor& value) noexcept {
+                                      target = value.target.entity;
+                                      return true;
+                                  }));
+    CHECK(target == guids[1]);
+    CHECK(!tryout->FindActorByEntityId(target).IsNull());
+
+    // DuplicateTransient는 생성자 값, 나머지는 원본 값이다(ReflectionExtensions 9.1절).
+    int32 cachedCopy = -1;
+    int32 keptCopy = -1;
+    CHECK(tryout->With<world_fixture::PrefabCacheActor>(
+        tryout->FindActorByEntityId(cache), [&](world_fixture::PrefabCacheActor& value) noexcept {
+            cachedCopy = value.cached;
+            keptCopy = value.kept;
+            return true;
+        }));
+    CHECK(cachedCopy == 0);
+    CHECK(keptCopy == KeptValue);
+
+    // 같은 본문을 다시 편입하면 같은 Entity ID라 AlreadyExists이고 Actor가 늘지 않는다.
+    const uint32 afterFirst = CountActors(*tryout);
+    CHECK(AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body).Error() ==
+          ErrorCode::AlreadyExists);
+    CHECK(CountActors(*tryout) == afterFirst);
 
     // 편집 World는 그대로다.
     CHECK(CountActors(*edit) == editActors);
@@ -194,7 +249,8 @@ TEST(TryoutLevelCopy_FailuresLeaveNoLevel) {
     REQUIRE(edit.Get() != nullptr);
     ObjectHandle level{};
     Array<Guid> guids(env.allocator);
-    REQUIRE(BuildEditLevel(*edit, level, guids));
+    Guid cache{};
+    REQUIRE(BuildEditLevel(*edit, level, guids, cache));
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(env.allocator);
     REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
@@ -245,7 +301,10 @@ TEST(TryoutLevelCopy_FailuresLeaveNoLevel) {
         REQUIRE(corrupt.types.TryAppend(body.types.View()));
         REQUIRE(corrupt.subobjects.TryAppend(body.subobjects.View()));
         REQUIRE(corrupt.bytes.TryResize(corrupt.bytes.Size() / 2));
-        CHECK(!AdoptTryoutLevel(tryoutTypes.allocator, *tryout, corrupt));
+        AssetDiagnosticCode corruptCode = AssetDiagnosticCode::None;
+        CHECK(AdoptTryoutLevel(tryoutTypes.allocator, *tryout, corrupt, &corruptCode).Error() ==
+              ErrorCode::CorruptData);
+        CHECK(corruptCode == AssetDiagnosticCode::CorruptPackage);
         CHECK(CountLevels(*tryout) == levels);
         CHECK(CountActors(*tryout) == 0);
         REQUIRE(tryout->Shutdown());

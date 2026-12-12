@@ -4,6 +4,7 @@
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <World/LevelExpandedReference.h>
 #include <World/LevelSaveChecks.h>
+#include <Meta/TypeSchema.h>
 
 #include "LevelRecode.h"
 
@@ -16,6 +17,11 @@ constexpr LogCategory LogTryoutLevelCopy{"LevelAssets"};
 
 // 복제 로그와 본문 다시 쓰기에 쓰는 용도 이름이다.
 constexpr StringView TryoutLevelCopyUse = "tryout";
+// 편집 본문을 해석하는 Tryout 임시 Registry의 문맥 값이다("LEVLTRYO").
+constexpr ContextId TryoutLevelRegistryContext{0x4c45564c5452594full, 1};
+// Tryout 복제가 쓰지 않는 필드다(ReflectionExtensions 9.1절 — Tryout 복제 = DuplicateTransient,
+// NonTryoutDuplicateTransient는 남긴다. UE PPF_DuplicateForPIE).
+constexpr uint32 TryoutSkippedFieldFlags = static_cast<uint32>(FieldFlags::DuplicateTransient);
 
 } // namespace
 
@@ -48,6 +54,15 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
                      "or destroys; call SyncLevelsForTryout first",
                      out.level.value);
         return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 배치 기록을 펼친 인스턴스에서 다시 만든다(저장 길과 같다 — Prefab 14.9절 PF5g2). 앞선
+    // SyncLevelsForTryout 뒤에 바뀐 편집도 담는다.
+    if (auto synced = edit.SyncLevelPlacements(level, LevelPlacementSyncPurpose::Tryout); !synced) {
+        Log::Error(LogTryoutLevelCopy,
+                   "Level {Level} placements could not be synchronized for tryout: {Error}",
+                   out.level.value, ErrorCodeName(synced.Error()));
+        return synced;
     }
 
     // 저장 검증(6.4절)이 펼친 노드 참조 행도 만든다(Prefab 14.8절 — 인코딩이 그 행을 쓴다).
@@ -104,8 +119,8 @@ Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout
     level_detail::LevelRecodeReport report;
     if (auto recoded = level_detail::RecodeLevelBodyCooked(
             allocator, tryout.Objects(), body.level, body.bytes.View(),
-            WorldBodyTables{body.types.View(), body.subobjects.View()}, TryoutLevelCopyUse, cooked,
-            report);
+            WorldBodyTables{body.types.View(), body.subobjects.View()}, TryoutLevelRegistryContext,
+            TryoutLevelCopyUse, cooked, report);
         !recoded) {
         if (diagnostic != nullptr) {
             *diagnostic = report.code;
@@ -124,6 +139,7 @@ Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout
     WorldBodyLoadOptions options;
     options.configuration = ClassDefaultsConfiguration::Cooked;
     options.diagnostic = &code;
+    options.skippedFlags = TryoutSkippedFieldFlags;
     auto stage = BeginLevelBody(
         allocator, tryout.Objects(), tryout.Objects().Types(), tryout.Access(), cooked.bytes.View(),
         WorldBodyTables{cooked.description.types.View(), cooked.description.subobjects.View()},

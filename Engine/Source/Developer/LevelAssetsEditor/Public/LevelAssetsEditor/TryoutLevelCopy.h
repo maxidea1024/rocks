@@ -49,8 +49,8 @@ struct TryoutLevelAdoption {
     uint32 removedComponents = 0;
 };
 
-// edit(WorldKind::Editor)의 level을 body에 쓴다(저장 길의 검증·인코딩과 같다 — 디스크에 쓰지
-// 않는다). 먼저 SyncLevelsForTryout을 부른다(배치 기록·안전 지점). 저장하지 않은 편집도 들어간다.
+// edit(WorldKind::Editor)의 level을 body에 쓴다(저장 길의 배치 sync·검증·인코딩과 같다 — 디스크에
+// 쓰지 않는다). 먼저 SyncLevelsForTryout을 부른다(안전 지점 정리). 저장하지 않은 편집도 들어간다.
 // body는 비운 뒤 채운다.
 //
 // 오류: 편집 World가 아님 InvalidArgument(Error 로그), 미룬 일이 남음 Busy(Warning 로그 —
@@ -66,9 +66,11 @@ ROCKS_LEVELASSETSEDITOR_API Result<void> EncodeLevelForTryout(Allocator& allocat
 // 객체는 GC가 회수한다). diagnostic이 있으면 본문 진단(CorruptPackage·UnsupportedVersion 등, 그
 // 밖은 None)을 받는다.
 //
-// 오류: Tryout World가 아님 InvalidArgument(Error 로그), 본문 해석 오류(모르는 타입 NotFound — 두
-// Registry의 모듈 집합이 다름, 손상 CorruptData 등), 쿠킹 검증 위반 InvalidArgument, 편입 오류(같은
-// Entity ID AlreadyExists 등), 할당 실패. 실패는 여기서 Error 로그 한 번이다.
+// DuplicateTransient 필드는 생성자 값으로 둔다(Tryout 복제 규칙 — NonTryoutDuplicateTransient는
+// 원본 값). 오류: Tryout World가 아님 InvalidArgument(Error 로그), 본문 해석 오류(모르는 타입
+// NotFound — 두 Registry의 모듈 집합이 다름, 손상 CorruptData 등), 쿠킹 검증 위반 InvalidArgument,
+// 편입 오류(같은 Entity ID AlreadyExists 등), 할당 실패. 실패는 원인을 아는 곳의 로그(본문 해석·
+// 검증 위반)와 여기서 남기는 요약 Error 한 줄이다.
 ROCKS_LEVELASSETSEDITOR_API Result<TryoutLevelAdoption>
 AdoptTryoutLevel(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
                  AssetDiagnosticCode* diagnostic = nullptr) noexcept;

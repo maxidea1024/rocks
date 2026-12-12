@@ -21,15 +21,16 @@ struct LevelRecodeReport {
 
 // editorBytes(편집 구성 graph v2 본문, tables는 그 타입 표)를 registry의 타입·이름 pool로 정책 없는
 // 임시 Registry에 해석하고 EditorOnly 클래스 객체를 뺀 뒤(StripEditorOnlyLevelObjects) Cooked
-// 구성으로 다시 인코딩해 out에 둔다. 임시 Registry는 이 호출 안에서 만들고 닫는다. use는 로그에
-// 쓰는 용도 이름이다("cooking", "tryout"). 소유 스레드(registry 소유) 전용이다.
+// 구성으로 다시 인코딩해 out에 둔다. 임시 Registry는 이 호출 안에서 context로 만들고
+// 닫는다(용도마다 다른 값 — 쿠커와 Tryout의 문맥을 나눈다). use는 로그에 쓰는 용도
+// 이름이다("cooking", "tryout"). 소유 스레드(registry 소유) 전용이다.
 //
 // 오류: 본문 해석·검증 오류(report.code에 진단 — CorruptPackage 등, 모르는 타입 NotFound),
 // 쿠킹 검증 위반 InvalidArgument(위반마다 Error 로그, report.violations), Strip·인코딩 오류,
 // 임시 Registry 닫기 오류, 할당 실패.
 Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
                                    Span<const uint8> editorBytes, const WorldBodyTables& tables,
-                                   StringView use, LevelBodyEncodeResult& out,
+                                   ContextId context, StringView use, LevelBodyEncodeResult& out,
                                    LevelRecodeReport& report) noexcept;
 
 } // namespace rocks::level_detail

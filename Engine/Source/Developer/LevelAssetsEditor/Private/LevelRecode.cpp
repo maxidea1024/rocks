@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelDiagnostics.h>
 #include <Object/ConstructionContext.h>
+#include <Object/ObjectAccessContext.h>
 
 namespace rocks::level_detail {
 
@@ -10,20 +11,20 @@ namespace {
 
 constexpr LogCategory LogLevelRecode{"LevelAssets"};
 
-// 편집 본문을 해석하는 임시 Registry의 문맥 값이다.
-constexpr ContextId LevelRecodeRegistryContext{0x4c45564c434f4f4bull, 1};
-
 } // namespace
 
 Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
                                    Span<const uint8> editorBytes, const WorldBodyTables& tables,
-                                   StringView use, LevelBodyEncodeResult& out,
+                                   ContextId context, StringView use, LevelBodyEncodeResult& out,
                                    LevelRecodeReport& report) noexcept {
     report = LevelRecodeReport{};
     RegistryOptions options;
     options.names = registry.Names();
-    ObjectRegistry temporary(allocator, registry.Types(), LevelRecodeRegistryContext, options);
+    ObjectRegistry temporary(allocator, registry.Types(), context, options);
     const ObjectAccessContext access = temporary.OwnerAccess();
+    // 호출자가 다른 Registry의 접근 scope 안(예: Engine이 연 Tryout World의 populate)에서 불러도
+    // 임시 Registry의 객체 접근은 그 Registry 문맥으로 한다 — 바깥 scope가 남으면 WrongContext다.
+    ObjectAccessScope scope(access);
     ErrorCode error = ErrorCode::None;
     {
         WorldBodyLoadOptions load;
@@ -64,9 +65,9 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                 if (stripped.Value().removedActors != 0 ||
                     stripped.Value().removedComponents != 0) {
                     Log::Info(LogLevelRecode,
-                              "Level body {Use} removed {Actors} editor-only actors and "
+                              "Level {Level} body {Use} removed {Actors} editor-only actors and "
                               "{Components} editor-only components",
-                              use, stripped.Value().removedActors,
+                              asset.value, use, stripped.Value().removedActors,
                               stripped.Value().removedComponents);
                 }
 

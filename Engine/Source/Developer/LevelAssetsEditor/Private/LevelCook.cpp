@@ -21,6 +21,9 @@ namespace {
 
 constexpr LogCategory LogLevelCook{"LevelAssets"};
 
+// 편집 본문을 해석하는 쿠커 임시 Registry의 문맥 값이다("LEVLCOOK").
+constexpr ContextId LevelCookRegistryContext{0x4c45564c434f4f4bull, 1};
+
 // 에디터 LevelAsset 값 필드와 맞바꿀 쿠킹 값이다. 이동으로 맞바꾸므로 값 되돌리기는 할당하지
 // 않는다.
 struct LevelCookValues {
@@ -317,8 +320,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         level_detail::LevelRecodeReport report;
         auto recoded = level_detail::RecodeLevelBodyCooked(
             allocator, registry, context.entry->id, editorBytes.Value(),
-            WorldBodyTables{values.types.View(), values.subobjects.View()}, "cooking", cooked,
-            report);
+            WorldBodyTables{values.types.View(), values.subobjects.View()},
+            LevelCookRegistryContext, "cooking", cooked, report);
         if (!recoded) {
             auto failed = LevelCookFail(context, report.code, recoded.Error());
             if (report.violations != 0 && context.failure != nullptr) {
