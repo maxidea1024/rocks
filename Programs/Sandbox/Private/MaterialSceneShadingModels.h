@@ -11,6 +11,7 @@
 #include <MaterialSchema/SubsurfaceProfileSettings.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/ScreenSpaceReflectionsTemporal.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 
@@ -440,7 +441,7 @@ struct ShadingModelSceneReadback {
           subsurfaceBurley(allocator), rectAtlas(allocator), lightProfile(allocator),
           lightFunctions{ReferenceLightFunction(allocator), ReferenceLightFunction(allocator)},
           ssr(allocator), ssrDepth(allocator), ssrVelocity(allocator), ssrHistory(allocator),
-          ssrHzb(allocator) {
+          ssrHzb(allocator), ssrTemporal(allocator), ssrTemporalHistory(allocator) {
     }
 
     bool present = false;
@@ -565,6 +566,18 @@ struct ShadingModelSceneReadback {
     rocks::Mat4d ssrClipToPrevClip = rocks::Mat4d::Identity();
     float ssrPreExposure = 1.0f;
     rocks::render::PostSettings ssrPost;
+    // SSR 시간 필터 판(34.4절 RS10c): Deferred view를 AA 없이 그리고(시간 필터가 돈다) 마지막
+    // 프레임 필터 출력(RGBA16Float)·그 상수, 직전 프레임 필터 출력(history — extent)·직전 노출
+    // x(1×1 RGBA32Float — 있을 때만)를 읽는다. 이 판은 TAA history를 읽지 않는다.
+    bool ssrTemporalView = false;
+    bool ssrTemporalPresent = false;
+    bool ssrTemporalHistoryPresent = false;
+    bool ssrExposurePresent = false;
+    rocks::Array<rocks::uint8> ssrTemporal;
+    rocks::Array<rocks::uint8> ssrTemporalHistory;
+    rocks::IntVec2 ssrTemporalHistoryExtent;
+    float ssrExposure = 1.0f;
+    rocks::render::ScreenSpaceReflectionTemporalSetup ssrTemporalSetup;
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).
@@ -672,6 +685,14 @@ void CheckScreenSpaceReflectionScene(const char* label, const ShadingModelSceneR
                                      const ShadingModelSceneReadback& off,
                                      rocks::Allocator& allocator,
                                      ShadingModelSceneCheck check) noexcept;
+
+// 장면 R 시간 필터 판(34.4절 RS10c)을 대조한다: 마지막 프레임 필터 출력이 readback한 SSR·직전
+// 출력·깊이·velocity·직전 노출로 돌린 CPU 참조(ComputeScreenSpaceReflectionTemporalReference)와
+// 허용 안이고, 반사가 남은 픽셀 ≥ 256, 필터가 SSR과 다르게 만든 픽셀 ≥ 256이다.
+void CheckScreenSpaceReflectionTemporalScene(const char* label,
+                                             const ShadingModelSceneReadback& run,
+                                             rocks::Allocator& allocator,
+                                             ShadingModelSceneCheck check) noexcept;
 
 // 면 광원 장면(32.14절 — N 캡슐 RS9e1, O rect·barn door RS9e2b: 장면 G 큐브에 point 자리만
 // 다르다)의 직접광 프레임 두 경로를 CPU 식과 대조하고, comparison(같은 큐브의 다른 광원 판 — 구

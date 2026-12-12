@@ -46,6 +46,11 @@ ROCKS_SHADER_TYPE_NAME(ReflectionEnvironmentPixelType, "ReflectionEnvironmentPix
 // 엔진 타입, Deferred 경로만, 퍼뮤테이션 SSR_QUALITY 1–4 = UE ESSRQuality Low–Epic): 파라미터 View·
 // ScreenSpaceReflections 상수·자원, 출력 RGBA16Float(blend 없음). VS는 FullscreenTriangleVertex다.
 ROCKS_SHADER_TYPE_NAME(ScreenSpaceReflectionsPixelType, "ScreenSpaceReflectionsPixel");
+// SSR 시간 필터 PS(34.2절 RS10c, 원문 /Engine/Private/Deferred/ScreenSpaceReflectionsTemporal.rsf —
+// 엔진 타입, Deferred 경로만, 퍼뮤테이션 없음): 파라미터 ScreenSpaceReflectionsTemporal 상수·자원,
+// 출력 RGBA16Float(blend 없음). VS는 FullscreenTriangleVertex다.
+ROCKS_SHADER_TYPE_NAME(ScreenSpaceReflectionsTemporalPixelType,
+                       "ScreenSpaceReflectionsTemporalPixel");
 // 물 반사 합성 PS(32.13절 RS9d3c, 원문 /Engine/Private/Deferred/SingleLayerWaterComposite.rsf —
 // Deferred 경로만, 파라미터 View·SingleLayerWaterComposite·SkyLight)다.
 ROCKS_SHADER_TYPE_NAME(SingleLayerWaterCompositePixelType, "SingleLayerWaterCompositePixel");

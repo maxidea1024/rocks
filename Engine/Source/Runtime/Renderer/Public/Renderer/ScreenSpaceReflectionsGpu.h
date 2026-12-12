@@ -13,6 +13,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/ScreenSpaceReflections.h>
+#include <Renderer/ScreenSpaceReflectionsTemporal.h>
 
 // screen-space 반사 pass다(Docs/Design/Renderer 34.2절 RS10b — UE RenderScreenSpaceReflections).
 // Deferred view의 직접 조명 pass 뒤, 반사 합성 pass(Renderer.ReflectionEnvironment) 앞에서 장면
@@ -68,5 +69,40 @@ AddScreenSpaceReflectionsPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
 // SSR이 없는 view의 1×1 0 텍스처다(반사 합성 PS 자리 — a 0이면 capture·sky만).
 ROCKS_RENDERER_API Result<GraphTexture>
 CreateScreenSpaceReflectionsEmptyTexture(RenderGraph& graph) noexcept;
+
+// SSR 시간 필터 PS와 VS·지도다(34.2절 RS10c).
+struct ScreenSpaceReflectionTemporalShaders {
+    uint32 vertexEntry = NoShaderSetEntry;
+    uint32 pixelEntry = NoShaderSetEntry;
+    SharedConstantSlotMap slotMap;
+    UniquePtr<ShaderResourceMap> resourceMap;
+};
+
+struct ScreenSpaceReflectionTemporalInputs {
+    ScreenSpaceReflectionTemporalSetup setup;
+    GraphTexture depth;
+    // velocity(없으면 setup 표지 — 자리는 reflections)·이번 프레임 SSR·이전 출력(cut이면 자리는
+    // reflections)·직전 노출(없으면 표지 — 자리는 reflections)이다.
+    GraphTexture velocity;
+    GraphTexture reflections;
+    GraphTexture history;
+    GraphTexture exposure;
+    IntVec2 bufferSize;
+    const SharedConstantBindings* bindings = nullptr;
+};
+
+// 엔진 집합에서 SSR 시간 필터 PS와 VS를 연다. Deferred를 쿠킹하지 않은 집합은 NotFound(로그 없음),
+// 지도 실패는 Error와 그 오류다.
+ROCKS_RENDERER_API Result<void>
+OpenScreenSpaceReflectionsTemporal(Allocator& allocator, ShaderSet& shaders,
+                                   const SharedConstantSlotTable& slots,
+                                   ScreenSpaceReflectionTemporalShaders& out) noexcept;
+
+// SSR 시간 필터 pass를 기록하고 결과 텍스처(bufferSize RGBA16Float, view 사각형 밖 0 — 반사 합성
+// 입력이자 다음 프레임 history)를 돌려준다. 빈 입력·열지 않은 셰이더는 InvalidArgument다.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddScreenSpaceReflectionsTemporalPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                      const ScreenSpaceReflectionTemporalShaders& opened,
+                                      const ScreenSpaceReflectionTemporalInputs& inputs) noexcept;
 
 } // namespace rocks::render

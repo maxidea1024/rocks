@@ -5059,6 +5059,9 @@ const SceneInstance ShadingModelCubes[ShadingModelCubeCount] = {
 // 오른쪽 M_LitConstant roughness 0.45 — Medium 품질 fade가 0.3에서 0)과 그 위 Unlit 큐브 셋,
 // 바닥 끝 뒤의 Unlit 벽이다(벽 반사는 짧은 ray라 Low 8 step도 맞는 픽셀이 많다).
 constexpr uint32 ScreenSpaceReflectionInstanceCount = 6;
+// 장면 R 마지막 프레임 export 수다(SSR·깊이·velocity — 시간 필터 출력은 렌더러가 history로 이미
+// export해 RendererGpu::LatestScreenSpaceReflectionHistory로 읽는다, 34.2절 RS10c).
+constexpr uint32 ScreenSpaceReflectionExportCount = 3;
 const SceneInstance ScreenSpaceReflectionInstances[ScreenSpaceReflectionInstanceCount] = {
     {Shape::Cube, TestMaterial::SsrMirror,
      Place(Vec3d(6.0, 2.0, 0.04), Rotator<double>(0.0, 0.0, 0.0), Vec3d(500.0, -100.0, -120.0))},
@@ -5703,14 +5706,40 @@ void ReadRecombinePassOrder(const render::RenderGraph& graph,
 }
 
 // 장면 R(34.2절 RS10b) 프레임 readback이다: 마지막 직전 프레임 뒤 TAA history(다음 프레임 SSR이
-// 추적), 마지막 프레임 뒤 SSR·깊이·velocity·HZB furthest·view 상수다.
-void ReadScreenSpaceReflectionFrame(graphics::Device& device, render::RenderHandleTable& handles,
-                                    const render::RendererGpu& gpu,
-                                    const render::Renderer& renderer, render::RenderSceneId scene,
-                                    render::ViewId view, uint64 frame, uint64 lastFrame,
-                                    const render::RenderHandle (&exported)[3],
-                                    ShadingModelSceneReadback& out) noexcept {
+// 추적 — 시간 필터 판은 그 대신 필터 출력 history와 직전 노출), 마지막 프레임 뒤 SSR·깊이·
+// velocity·(시간 필터 판) 필터 출력·HZB furthest·view 상수다.
+void ReadScreenSpaceReflectionFrame(
+    graphics::Device& device, render::RenderHandleTable& handles, const render::RendererGpu& gpu,
+    const render::Renderer& renderer, render::RenderSceneId scene, render::ViewId view,
+    uint64 frame, uint64 lastFrame,
+    const render::RenderHandle (&exported)[ScreenSpaceReflectionExportCount],
+    ShadingModelSceneReadback& out) noexcept {
     const usize pixels = static_cast<usize>(out.size.x) * out.size.y;
+    if (frame + 1 == lastFrame && out.ssrTemporalView) {
+        const render::RendererGpu::ScreenSpaceReflectionHistoryInfo history =
+            gpu.LatestScreenSpaceReflectionHistory(scene, view);
+        auto texture = handles.Texture(history.handle);
+        const usize bytes =
+            static_cast<usize>(history.extent.x) * history.extent.y * 4 * sizeof(uint16);
+        out.ssrTemporalHistoryExtent = history.extent;
+        out.ssrTemporalHistoryPresent =
+            !history.handle.IsNull() && texture && out.ssrTemporalHistory.TryResize(bytes) &&
+            device.ReadTexture(texture.Value(), 0, 0, out.ssrTemporalHistory.View()).IsOk();
+        Check(out.ssrTemporalHistoryPresent, "scene R SSR temporal history reads back");
+        // 직전 노출(29.3절 — 노출이 없는 view면 셰이더는 1을 쓴다)이다.
+        const render::RenderHandle exposureHandle = gpu.LatestExposure(scene, view);
+        auto exposure = handles.Texture(exposureHandle);
+        float texel[4] = {};
+        out.ssrExposurePresent =
+            !exposureHandle.IsNull() && exposure &&
+            device
+                .ReadTexture(exposure.Value(), 0, 0,
+                             Span<uint8>(reinterpret_cast<uint8*>(texel), sizeof(texel)))
+                .IsOk();
+        out.ssrExposure = texel[0];
+        return;
+    }
+
     if (frame + 1 == lastFrame) {
         const render::RendererGpu::TemporalHistoryInfo history =
             gpu.LatestTemporalHistory(scene, view);
@@ -5743,6 +5772,20 @@ void ReadScreenSpaceReflectionFrame(graphics::Device& device, render::RenderHand
     if (read && out.ssrVelocityPresent) {
         read = ReadExported(device, handles, exported[2], pixels * 2 * sizeof(uint16),
                             out.ssrVelocity);
+    }
+
+    // 시간 필터 출력(렌더러가 export한 이번 프레임 history)은 시간 필터 판에만 있다(TAA 판에
+    // 있으면 틀렸다 — 34.2절 RS10c).
+    const render::RendererGpu::ScreenSpaceReflectionHistoryInfo temporal =
+        gpu.LatestScreenSpaceReflectionHistory(scene, view);
+    out.ssrTemporalPresent = !temporal.handle.IsNull();
+    Check(out.ssrTemporalPresent == out.ssrTemporalView,
+          "scene R runs the SSR temporal filter exactly on the view without temporal AA");
+    if (read && out.ssrTemporalPresent) {
+        auto texture = handles.Texture(temporal.handle);
+        read = temporal.extent == out.size && texture &&
+               out.ssrTemporal.TryResize(pixels * 4 * sizeof(uint16)) &&
+               device.ReadTexture(texture.Value(), 0, 0, out.ssrTemporal.View()).IsOk();
     }
 
     const render::RendererHzbHandles hzb = gpu.LatestHzb(scene, view);
@@ -5993,7 +6036,10 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     views[ShadingModelDeferredView].renderPath = render::RenderPath::Deferred;
     // 장면 R은 Deferred view에 TAA를 켠다(SSR이 이전 프레임 history를 추적한다 — UE와 같다).
     if (out.kind == ShadingModelSceneKind::ScreenSpaceReflections) {
-        views[ShadingModelDeferredView].post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+        // 시간 필터 판(34.4절 RS10c)은 AA 없이 그린다(SSR 시간 필터가 돈다).
+        views[ShadingModelDeferredView].post.antiAliasing =
+            out.ssrTemporalView ? render::AntiAliasingMethod::None
+                                : render::AntiAliasingMethod::TemporalAA;
         views[ShadingModelDeferredView].post.screenSpaceReflectionQuality = out.ssrPostQuality;
     }
     views[ShadingModelLoneView] = views[ShadingModelDeferredView];
@@ -6196,7 +6242,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                  frame == ShadingModelShadowedFrame ||
                                  frame == ShadingModelIndirectFrame || transmissionFrame;
         // 장면 R 마지막 프레임의 SSR·깊이·velocity export다.
-        render::RenderHandle ssrExported[3] = {};
+        render::RenderHandle ssrExported[ScreenSpaceReflectionExportCount] = {};
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -6322,12 +6368,15 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 }
 
                 Check(ok, "scene G outputs export");
-                // 장면 R(34.2절 RS10b): 마지막 프레임 SSR·깊이·velocity(있으면)다.
+                // 장면 R(34.2절 RS10b·RS10c): 마지막 프레임 SSR·깊이·velocity(있으면)·시간 필터
+                // 출력(있으면)과 그 상수다.
                 if (ok && ssrScene && frame == lastFrame) {
-                    const render::GraphTexture ssrTextures[3] = {
+                    const render::GraphTexture ssrTextures[ScreenSpaceReflectionExportCount] = {
                         deferredOutput->screenSpaceReflections, deferredOutput->depth,
                         deferredOutput->velocity};
-                    for (uint32 index = 0; ok && index < 3; ++index) {
+                    out.ssrTemporalSetup = deferredOutput->screenSpaceReflectionTemporalSetup;
+                    for (uint32 index = 0; ok && index < ScreenSpaceReflectionExportCount;
+                         ++index) {
                         if (ssrTextures[index].IsNull()) {
                             continue;
                         }
@@ -10097,7 +10146,9 @@ void CheckScreenSpaceReflectionComposite(const char* label, const ShadingModelSc
                run.indirectGbufferC.Size() == pixelCount * 4 && !run.skyCube.IsEmpty() &&
                run.skyIrradiance.Size() == render::SkyIrradianceElementCount * 4 * sizeof(float);
     };
-    const bool ready = runReady(on) && runReady(off) && on.ssr.Size() == pixelCount * 8;
+    // 반사 합성 입력은 시간 필터 판이면 필터 출력, 아니면 SSR이다(34.2절 RS10c).
+    const Array<uint8>& ssrInput = on.ssrTemporalView ? on.ssrTemporal : on.ssr;
+    const bool ready = runReady(on) && runReady(off) && ssrInput.Size() == pixelCount * 8;
     Check(ready, "scene R indirect frame, its GBuffer, SSR and the sky capture read back");
     if (!ready) {
         return;
@@ -10177,7 +10228,7 @@ void CheckScreenSpaceReflectionComposite(const char* label, const ShadingModelSc
                     double channels[4] = {};
                     for (uint32 channel = 0; channel < 4; ++channel) {
                         uint16 half = 0;
-                        platform::MemoryCopy(&half, on.ssr.Data() + (index * 4 + channel) * 2, 2);
+                        platform::MemoryCopy(&half, ssrInput.Data() + (index * 4 + channel) * 2, 2);
                         channels[channel] = platform::PlatformMath::HalfToFloat(half);
                     }
 
@@ -11371,6 +11422,25 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                             CheckScreenSpaceReflectionScene(name, ssrOn, ssrOff, allocator, &Check);
                             CheckScreenSpaceReflectionComposite(name, ssrOn, ssrOff, allocator);
                         }
+
+                        // 시간 필터 판(34.4절 RS10c): AA 없는 Deferred view, Medium이다. 추적
+                        // 대조는 TAA 판들이 했다(이 판의 추적 색은 반사 합성 전 장면 색이라
+                        // readback이 없다) — 필터 출력과 그것을 입력으로 한 합성을 대조한다.
+                        ShadingModelSceneReadback ssrTemporalRun(allocator);
+                        ssrTemporalRun.kind = ShadingModelSceneKind::ScreenSpaceReflections;
+                        ssrTemporalRun.ssrCvarQuality = render::DefaultScreenSpaceReflectionQuality;
+                        ssrTemporalRun.ssrTemporalView = true;
+                        RunShadingModelScene(
+                            device, allocator, handles, *resources.Shaders(),
+                            *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                            content, cube,
+                            Span<const SceneInstance>(ScreenSpaceReflectionInstances,
+                                                      ScreenSpaceReflectionInstanceCount),
+                            false, false, removals, ssrTemporalRun);
+                        CheckScreenSpaceReflectionTemporalScene(name, ssrTemporalRun, allocator,
+                                                                &Check);
+                        CheckScreenSpaceReflectionComposite(name, ssrTemporalRun, ssrOff,
+                                                            allocator);
                     }
                 }
             }

@@ -256,6 +256,11 @@ struct RendererSceneOutput {
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
     GraphTexture screenSpaceReflectionTraced{};
+    // SSR 시간 필터 출력(34.2절 RS10c — 그 pass를 돌린 view만, 반사 합성 입력·다음 프레임
+    // history)이다.
+    GraphTexture screenSpaceReflectionsTemporal{};
+    // 그 pass의 상수 값(시험·진단 — 그 pass가 없으면 기본값)이다.
+    ScreenSpaceReflectionTemporalSetup screenSpaceReflectionTemporalSetup{};
     GraphTexture ambientOcclusionSetup[2] = {};
     GraphTexture ambientOcclusionStep[2] = {};
     // GTAO Combined·공간 필터·시간 필터 출력(30.4절 RS7c3 — 시험·진단, GTAO가 아니면 null)이다.
@@ -350,6 +355,9 @@ struct RendererGpuDesc {
     // screen-space 반사 품질 상한이다(34.2절 RS10b — UE r.SSR.Quality 기본 3, 0이면 끔). view
     // 후처리 품질과 함께 등급을 정한다(SelectScreenSpaceReflectionQuality).
     uint32 screenSpaceReflectionQuality = DefaultScreenSpaceReflectionQuality;
+    // SSR 시간 필터를 시간 AA view에도 돌리는가다(34.2절 RS10c — UE r.SSR.Temporal 기본 0: 시간
+    // AA가 아닌 view만).
+    bool screenSpaceReflectionTemporal = false;
     // 내장 자원 팩이다(RenderBase 11.4·11.5절 — 렌더러보다 오래 산다). 머티리얼 noise LUT 시스템
     // 텍스처(PerlinGradient2D·PerlinGradient3D)를 메시 pass에 묶는다(21.13절). 없거나 준비 전이면
     // InstallMaterialContext가 실패한다(머티리얼을 그리지 않는다 — 조용한 대체 없음).
@@ -499,14 +507,28 @@ public:
     // GraphTexture는 렌더러가 이미 export했다 — 다시 export하지 않는다).
     RenderHandle LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept;
 
-    // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절 RS10b)와
-    // 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단 readback용이다.
+    // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
+    // RS10b)와 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단
+    // readback용이다.
     struct TemporalHistoryInfo {
         RenderHandle handle;
         IntVec2 size;
         float preExposure = 1.0f;
     };
     TemporalHistoryInfo LatestTemporalHistory(RenderSceneId scene, ViewId view) const noexcept;
+
+    // 마지막 AddScenePasses가 export한 view의 SSR 시간 필터 출력(다음 프레임 history — 34.2절
+    // RS10c)과 그 extent·사각형·preExposure다. 그 pass를 돌리지 않은 view는 handle이 null이다.
+    // 시험·진단 readback용이다(렌더러가 이미 export했다 — 다시 export하지 않는다).
+    struct ScreenSpaceReflectionHistoryInfo {
+        RenderHandle handle;
+        IntVec2 extent;
+        IntVec2 rectMin;
+        IntVec2 rectSize;
+        float preExposure = 1.0f;
+    };
+    ScreenSpaceReflectionHistoryInfo LatestScreenSpaceReflectionHistory(RenderSceneId scene,
+                                                                        ViewId view) const noexcept;
 
     // 마지막 AddScenePasses가 export한 view의 Burley 품질 history(RGBA16Float, 산란 extent — 다음
     // 프레임 재투영 입력, 32.9.5절 RS9b4b2)다. Burley 갈래를 타지 않은 view는 null이다. 시험·진단
@@ -562,6 +584,17 @@ private:
         IntVec2 rectSize;
     };
 
+    // view 하나의 export한 SSR 시간 필터 출력이다(34.2절 RS10c — 이번 프레임에 그 pass를 돌린
+    // view만 이어 쓴다, historyReset이면 버린다. 크기가 바뀌어도 자기 extent·사각형으로 읽는다).
+    struct ScreenSpaceReflectionHistoryEntry {
+        ViewId view;
+        RenderHandle handle;
+        IntVec2 extent;
+        IntVec2 rectMin;
+        IntVec2 rectSize;
+        float preExposure = 1.0f;
+    };
+
     // view 하나의 export한 Burley 품질 history다(32.9.5절 RS9b4b2 — 산란 extent가 같을 때만 이어
     // 쓴다, UE처럼 historyReset에도 남긴다. 그 프레임 Burley 갈래를 타지 않으면 버린다).
     struct SubsurfaceHistoryEntry {
@@ -576,7 +609,8 @@ private:
               skyAtmosphereConstants(allocator), latestHzb(allocator), previousHzb(allocator),
               latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
               latestTemporal(allocator), previousTemporal(allocator), latestGtaoHistory(allocator),
-              previousGtaoHistory(allocator), latestSubsurfaceHistory(allocator),
+              previousGtaoHistory(allocator), latestSsrHistory(allocator),
+              previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
               previousSubsurfaceHistory(allocator), rectLightAtlasLayout(allocator),
               lightProfileAtlasLayout(allocator) {
         }
@@ -610,6 +644,10 @@ private:
         // 마지막 AddScenePasses가 export한 GTAO 이력과 이어 쓸 직전 이력이다(30.4절 RS7c3b).
         Array<GtaoHistoryEntry> latestGtaoHistory;
         Array<GtaoHistoryEntry> previousGtaoHistory;
+        // 마지막 AddScenePasses가 export한 SSR 시간 필터 출력과 이어 쓸 직전 출력이다(34.2절
+        // RS10c).
+        Array<ScreenSpaceReflectionHistoryEntry> latestSsrHistory;
+        Array<ScreenSpaceReflectionHistoryEntry> previousSsrHistory;
         // 마지막 AddScenePasses가 export한 Burley 품질 history와 이어 쓸 직전 history다(32.9.5절).
         Array<SubsurfaceHistoryEntry> latestSubsurfaceHistory;
         Array<SubsurfaceHistoryEntry> previousSubsurfaceHistory;
@@ -1028,6 +1066,9 @@ private:
     // screen-space 반사 PS(34.2절 RS10b — Deferred와 같이 쿠킹된다)다.
     ScreenSpaceReflectionShaders screenSpaceReflections_;
     bool screenSpaceReflectionsOpen_ = false;
+    // SSR 시간 필터 PS(34.2절 RS10c — SSR과 같이 쿠킹된다)다.
+    ScreenSpaceReflectionTemporalShaders screenSpaceReflectionsTemporal_;
+    bool screenSpaceReflectionsTemporalOpen_ = false;
     bool deferredLightingOpen_ = false;
     // 물 반사 합성(32.13절 RS9d3c — Deferred와 같이 쿠킹된다)이다. 열리지 않았는데 물이 있는
     // Deferred view를 만나면 Error 한 번이다.
