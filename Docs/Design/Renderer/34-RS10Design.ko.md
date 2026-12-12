@@ -56,7 +56,12 @@
   - **추적**(8 step): S = (P, 1)·TranslatedWorldToClip, E = S + (L × 길이, 0)·TranslatedWorldToClip, D = S + (0, 0, 길이, 0)·ViewToClip, 허용 = |D.z/D.w − S.z/S.w| / 8 × 2, 시작 깊이 = 재투영 S의 UV에서 다시 읽은 device Z, t = (IGN(SvPosition, 프레임 mod 8) − 0.5)/8 + 1/8부터 1/8씩 누적, 표본 device Z(점, clamp)가 시작과 정확히 다르거나(동적 그림자 없는 Hair면 늘) −2 허용 < 표본 z − 깊이 < 0이면 맞음: 화면 안이면 거리 길이 × t, 밖이면 −1로 끝.
   - **적용**: 맞은 거리 > 0이면 맞은 픽셀 GBuffer의 caster 비트로 시전·비시전 세기, Subsurface·PreintegratedSkin·TwoSidedFoliage는 × (1 − saturate(exp(−0.05 × −log(1 − min(opacity, 0.99)) × 거리)))(세기 > 0일 때), SurfaceShadow(GBuffer AO에서 시작)·TransmissionShadow × (1 − 세기)다.
   - **CPU 참조**: 같은 추적·적용을 readback 깊이·GBuffer로 한다(경계 표지 — 시작 깊이 정확 비교·허용 경계·texel 경계).
-- **반투명 contact shadow(RS10f).** UE `MATERIAL_CONTACT_SHADOWS`(반투명 머티리얼 `bContactShadows` — Deferred 렌더러의 반투명 forward 조명에서 0.2 × 화면 배율)를 머티리얼 traits 칸으로 옮긴다.
+- **반투명 contact shadow(RS10f).** UE `MATERIAL_CONTACT_SHADOWS`(반투명 머티리얼 `bContactShadows` — Deferred 렌더러의 반투명 forward 조명에서 0.2 × 화면 배율)를 머티리얼 traits 칸으로 옮긴다. 세부(UE MaterialShared.cpp:2886, ForwardLightingCommon.ush:8, DeferredLightingCommon.ush:183–185, LightData.ush:570–640·730–760):
+  - **번역**: traits `contactShadows`(이미 있는 칸 — 편집 Translucency) ∧ 반투명 blend(UE IsTranslucentBlendMode)면 번역이 `MATERIAL_CONTACT_SHADOWS 1`을 정의한다(그 밖은 정의하지 않고 엔진 셰이더 기본 0 — 다른 머티리얼 원문·쿠킹 키는 그대로).
+  - **view 표지**: 반투명 pass 셰이더는 Forward+·Deferred view가 같이 쓰므로 UE `!FORWARD_SHADING`을 View 상수 새 칸 `deferredShading`(Deferred view 1)으로 가른다. Forward+ view의 반투명은 contact가 없다(UE).
+  - **셰이더**: 반투명 pass(`TranslucentPass.rsf`)가 `MATERIAL_CONTACT_SHADOWS`면 `DIRECT_LIGHTING_CONTACT_SHADOWS`와 머티리얼 규칙 `DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS`를 켜고 장면 공급 자원(`sceneDepth`·`sceneGBufferA`·`sceneGBufferB` — Deferred view의 불투명 깊이·GBuffer)을 contact 자원으로 쓴다. 머티리얼 규칙은 모든 광원(평가 대상 표지·동적 그림자·광원 길이와 무관 — UE forward 경로는 광원별 pass 구분이 없다)에 길이 0.2 × 화면 배율(Eye 0.5보다 뒤 — UE 순서)이고, 추적 시작 깊이는 반투명 픽셀 뒤 불투명 깊이다(UE LookupDeviceZ). 직교 판정은 `CONTACT_SHADOW_ORTHOGRAPHIC()`로 받는다.
+  - **세기(UE와 다름 — 결정)**: UE 5.8 forward 광원 데이터 변환(ConvertToDeferredLight)은 `(FDeferredLightData)0`에서 시작하고 contact 세기를 채우지 않아 시전·비시전 세기가 0이다 — 반투명 `bContactShadows`는 추적만 하고 화면에 효과가 없다. Rocks 광원 데이터는 칸 9에 세기를 실으므로 Deferred 조명과 같은 광원 세기를 쓴다(설정의 의도 — UE 결과와 다르다는 것을 주의로 둔다).
+  - **CPU 참조**: `ComputeContactShadowReference`에 머티리얼 규칙 표지와 픽셀 위치 입력(반투명 표면 — 깊이에서 다시 만들지 않는다)을 더한다.
 - **결정 RN12(Forward+ 보조 출력).** 두지 않는다 — UE 데스크톱 forward는 screen-space 반사·contact shadow가 없고 SSAO는 깊이에서 법선을 다시 만든다(30.4절). 19절 RN12를 "없음"으로 닫는다.
 - **설정은 상수로 시작한다.** `render.ssr.*`·`render.contact_shadows`는 RS-T6(설정 묶음)에서 CVar가 되기 전까지 `RendererDesc` 값이다.
 
@@ -73,7 +78,7 @@
 | RS10d3 | 시간 AA가 아닌 view의 장면 색 history 추출(Forward SSR 추적 색) |
 | RS10e1 | contact shadow 자료(광원 컴포넌트·렌더 desc 세기 칸, GPU 광원 데이터 열째 float4·평가 대상, per-object 비트·GBuffer A.a, 설정) — 셰이더 평가 없음 |
 | RS10e2 | Deferred 조명 PS 평가(길이·추적·적용·모델별), CPU 참조, 장면 T |
-| RS10f | 반투명 머티리얼 contact shadow |
+| RS10f | 반투명 머티리얼 contact shadow(번역 정의, View `deferredShading`, 반투명 pass 셰이더, CPU 참조 머티리얼 규칙·위치 입력, 장면 T 반투명 판) |
 
 ### 34.4 완료 기준
 
@@ -86,7 +91,7 @@
 - **RS10d3**: AA 없는 Forward+ view에서 직전 프레임 장면 색이 추적 색이 되고(CPU 대조), 첫 프레임(history 없음)은 SSR 0.
 - **RS10e1**: 광원 데이터 열째 float4 묶기(길이 부호·세기·평가 대상 규칙 — 단위 시험), GBuffer A.a가 caster 프리미티브 1/3·끈 프리미티브 0(readback), 기존 장면 A–R 그대로.
 - **RS10e2**: 장면 T(그림자 directional — 화면 길이·WS 길이, caster 끈 프리미티브, Subsurface 감쇠)에서 contact 켬 판 장면 색 = 광원 끈 판 + (contact 끈 판 − 광원 끈 판) × (1 − CPU 세기)(경계 픽셀 제외 어긋남 0, 가려진 픽셀 ≥ 256), clustered 대상 광원(그림자 없는 point·길이 0)은 켬·끈 판이 byte 같음.
-- **RS10f**: contact shadow 반투명 머티리얼의 화면 대조.
+- **RS10f**: 번역이 반투명 ∧ contactShadows에만 정의를 낸다(불투명·끔은 원문이 전과 같다 — 단위 시험). 장면 T는 point 광원 배율을 0으로 둔다(머티리얼 규칙은 모든 광원을 추적하므로 directional 몫만 남긴다). 장면 T에 Additive DefaultLit 판(바닥 위 가로 판 — 그림자 맵 없는 큐브 앞, contact 켬 머티리얼·끈 머티리얼, 광원 contact 길이 0 — 불투명 배경은 contact가 없다)을 더한 세 판(켬, 끈, 광원 끈 + 끈 머티리얼)으로 Deferred view 그림자 프레임에서 켬 판 = 끈 판 − CPU 가림 × α·directional 몫(= (끈 판 − 판 없는 contact 끈 판) − (광원 끈 판 − 판 없는 광원 끈 판) — Additive라 배경에 더해질 뿐이다)이 경계 픽셀 제외 어긋남 0, 가려진 반투명 픽셀 ≥ 256, Forward+ view는 켬·끈 판이 byte 같다(contact 없음).
 
 ### 34.5 구현 기록
 
