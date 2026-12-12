@@ -85,7 +85,8 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 87);
+    // rect light atlas 채우기·필터 PS 둘(32.14.5절 RS9e2c — 두 경로)이 더해졌다.
+    REQUIRE(types.Size() == 89);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -320,13 +321,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 하나 × 표본 수 퍼뮤테이션 둘(31.9절 RS8b1·28.7절 RS5f·28.4.2절 RS5c3 — 기본 경로
         // Forward+)이다.
         constexpr usize MsaaPassCombinationCount = 5 * 2;
+        // rect light 텍스처 atlas 채움·축소 PS 둘(32.14절 RS9e2c)이다.
+        constexpr usize RectLightAtlasTypeCount = 2;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
-        REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
-                                           InstanceCullTypeCount + HeightFogTypeCount +
-                                           DistortionApplyTypeCount + SkyAtmosphereTypeCount +
-                                           PostChainTypeCount + SkyLightCaptureTypeCount +
-                                           DecalVertexTypeCount + SceneColorCopyTypeCount +
-                                           TranslucencyComposeTypeCount + MsaaPassCombinationCount);
+        REQUIRE(combinations.Size() ==
+                5 + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
+                    HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
+                    PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount +
+                    SceneColorCopyTypeCount + TranslucencyComposeTypeCount +
+                    MsaaPassCombinationCount + RectLightAtlasTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -348,7 +351,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                        combination.type == FindType("TranslucencyComposeMsaaPixel") ||
                        combination.type == FindType("PostTonemapPixel") ||
                        combination.type == FindType("PostFxaaPixel") ||
-                       combination.type == FindType("PostUpscalePixel")) {
+                       combination.type == FindType("PostUpscalePixel") ||
+                       combination.type == FindType("RectLightAtlasFillPixel") ||
+                       combination.type == FindType("RectLightAtlasFilterPixel")) {
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
             } else {
                 CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash);

@@ -25,20 +25,6 @@ constexpr double LtcF90Scale = 50.0;
 // UE RectGGXApproxLTC의 N·V 편향(saturate(|N·V| + 1e-5))이다.
 constexpr double LtcNoVBias = 1e-5;
 
-bool BuildHalfTexels(const float* source, uint32 channels, Span<uint8> out) noexcept {
-    const usize count = usize{LtcTableSize} * LtcTableSize * channels;
-    if (out.Size() != count * sizeof(uint16)) {
-        return false;
-    }
-
-    for (usize index = 0; index < count; ++index) {
-        const uint16 bits = Float16::FromFloat(source[index]).bits;
-        platform::MemoryCopy(out.Data() + index * sizeof(uint16), &bits, sizeof(uint16));
-    }
-
-    return true;
-}
-
 // 반정밀로 저장한 텍셀 값이다(GPU가 읽는 값).
 double StoredHalf(float value) noexcept {
     return static_cast<double>(Float16::FromFloat(value).ToFloat());
@@ -94,12 +80,33 @@ graphics::SamplerDesc LtcTableSampler() noexcept {
     return sampler;
 }
 
-bool BuildLtcMatrixTexels(Span<uint8> out) noexcept {
-    return BuildHalfTexels(LtcGgxInverseMatrixData, LtcMatrixChannels, out);
-}
+bool BuildLtcTableTexels(Span<uint8> out) noexcept {
+    const usize cells = usize{LtcTableSize} * LtcTableSize;
+    if (out.Size() != cells * 2 * LtcMatrixChannels * sizeof(uint16)) {
+        return false;
+    }
 
-bool BuildLtcAmplitudeTexels(Span<uint8> out) noexcept {
-    return BuildHalfTexels(LtcGgxAmplitudeData, LtcAmplitudeChannels, out);
+    uint16 texel[LtcMatrixChannels] = {};
+    for (usize cell = 0; cell < cells; ++cell) {
+        for (uint32 channel = 0; channel < LtcMatrixChannels; ++channel) {
+            texel[channel] =
+                Float16::FromFloat(LtcGgxInverseMatrixData[cell * LtcMatrixChannels + channel])
+                    .bits;
+        }
+
+        platform::MemoryCopy(out.Data() + cell * sizeof(texel), texel, sizeof(texel));
+        for (uint32 channel = 0; channel < LtcMatrixChannels; ++channel) {
+            texel[channel] =
+                channel < LtcAmplitudeChannels
+                    ? Float16::FromFloat(LtcGgxAmplitudeData[cell * LtcAmplitudeChannels + channel])
+                          .bits
+                    : uint16{0};
+        }
+
+        platform::MemoryCopy(out.Data() + (cells + cell) * sizeof(texel), texel, sizeof(texel));
+    }
+
+    return true;
 }
 
 LtcGgxSample SampleLtcGgx(double roughness, double noV) noexcept {
@@ -138,7 +145,7 @@ LtcGgxSample SampleLtcGgx(double roughness, double noV) noexcept {
 }
 
 Vec3d EvaluateRectLtc(const LtcGgxSample& sample, const Vec3d& f0, const Vec3d& N, const Vec3d& V,
-                      const RectLtcPolygon& rect) noexcept {
+                      const RectLtcPolygon& rect, Vec3d* outMeanDirection) noexcept {
     if (rect.extent[0] == 0.0 || rect.extent[1] == 0.0) {
         return Vec3d();
     }
@@ -178,6 +185,18 @@ Vec3d EvaluateRectLtc(const LtcGgxSample& sample, const Vec3d& f0, const Vec3d& 
     if (length > 0.0) {
         const double NoL = LtcSphereHorizonCosWrap(irradiance.z / length, length);
         value = math::Max(length * NoL, 0.0);
+        if (outMeanDirection != nullptr) {
+            // InvLTC 행 (w, 0, −z), (0, 1, 0), (−y, 0, x) ÷ det, 그 뒤 접선 틀의 전치(UE
+            // RectApproxLTC)다.
+            const Vec3d mean = irradiance * (1.0 / length);
+            const double determinant = x * w - y * z;
+            const double ix = x / determinant;
+            const double iy = y / determinant;
+            const double iz = z / determinant;
+            const double iw = w / determinant;
+            const Vec3d inverse(iw * mean.x - iz * mean.z, mean.y, -iy * mean.x + ix * mean.z);
+            *outMeanDirection = T1 * inverse.x + T2 * inverse.y + N * inverse.z;
+        }
     }
 
     double scale[3] = {};

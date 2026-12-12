@@ -400,6 +400,7 @@ Vec3d ExpectedTranslucentDirect(const ShadingModelSceneReadback& run,
     shaded.subsurfaceProfileDualLobe = dualLobe;
     ReferenceLightingInputs inputs;
     inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
+    inputs.rectAtlas = run.rectAtlasPresent ? &run.rectAtlas : nullptr;
     Vec3d total;
     for (uint32 light = 0; light < ShadingModelLightCount; ++light) {
         total =
@@ -419,6 +420,7 @@ Vec3d ExpectedDirectOf(const ShadingModelSceneReadback& run, const ShadingModelP
     Vec3d normal = pixel.normal;
     ReferenceLightingInputs inputs;
     inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
+    inputs.rectAtlas = run.rectAtlasPresent ? &run.rectAtlas : nullptr;
     if (path == 1) {
         shaded = QuantizedSurface(surface, pixel.normal, normal, inputs.gbufferAmbientOcclusion);
     }
@@ -456,6 +458,7 @@ ScatterDirectExpected ExpectedScatterDirect(const ShadingModelSceneReadback& run
     Vec3d normal = pixel.normal;
     ReferenceLightingInputs inputs;
     inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
+    inputs.rectAtlas = run.rectAtlasPresent ? &run.rectAtlas : nullptr;
     ReferenceSurface shaded =
         QuantizedSurface(surface, pixel.normal, normal, inputs.gbufferAmbientOcclusion);
     shaded.subsurfaceProfileDualLobe = true;
@@ -1181,7 +1184,9 @@ bool ShadingModelCubeUsesGBufferD(const ShadingModelSceneReadback& run, uint32 c
     const bool shadingModelCubes = run.kind == ShadingModelSceneKind::ShadingModels ||
                                    run.kind == ShadingModelSceneKind::Capsule ||
                                    run.kind == ShadingModelSceneKind::Rect ||
-                                   run.kind == ShadingModelSceneKind::RectBarnDoor;
+                                   run.kind == ShadingModelSceneKind::RectBarnDoor ||
+                                   run.kind == ShadingModelSceneKind::RectTexture ||
+                                   run.kind == ShadingModelSceneKind::RectTextureScaled;
     return !shadingModelCubes || cube < ShadingModelDModelCount;
 }
 
@@ -1211,6 +1216,10 @@ const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept
         return "scene O";
     case ShadingModelSceneKind::RectBarnDoor:
         return "scene O barn door";
+    case ShadingModelSceneKind::RectTexture:
+        return "scene O texture";
+    case ShadingModelSceneKind::RectTextureScaled:
+        return "scene O scaled texture";
     default:
         return "scene G";
     }
@@ -2485,6 +2494,24 @@ void CheckAreaLightScene(const char* label, const ShadingModelSceneReadback& com
     }
 
     CheckDirect(label, run, check);
+    // 텍스처 판인데 CPU atlas가 없으면 GLES 장치다(32.14.5절 — 셰이더가 source texture를 읽지
+    // 않는다): 두 경로 화면이 텍스처 없는 비교 판과 byte까지 같다.
+    const bool textured = run.kind == ShadingModelSceneKind::RectTexture ||
+                          run.kind == ShadingModelSceneKind::RectTextureScaled;
+    if (textured && !run.rectAtlasPresent) {
+        const bool same =
+            comparison.directForward.Size() == colorBytes &&
+            comparison.directDeferred.Size() == colorBytes &&
+            memcmp(run.directForward.Data(), comparison.directForward.Data(), colorBytes) == 0 &&
+            memcmp(run.directDeferred.Data(), comparison.directDeferred.Data(), colorBytes) == 0;
+        printf("    %s %s without the source texture matches %s: %u\n", label, scene,
+               ShadingModelSceneName(comparison), same ? 1u : 0u);
+        snprintf(message, sizeof(message),
+                 "%s without the source texture (GLES) matches the untextured frame", scene);
+        check(same, message);
+        return;
+    }
+
     // CPU 기대값이 comparison 판(같은 큐브·카메라·표면)의 CPU 기대값과 대조 허용보다 다른 픽셀
     // 수다: 이 광원 갈래를 비교 판처럼 그리는 구현이면 위 대조에서 이 픽셀들이 어긋난다.
     uint32 changed = 0;

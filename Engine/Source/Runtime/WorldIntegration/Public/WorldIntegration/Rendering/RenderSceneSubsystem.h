@@ -14,6 +14,7 @@
 namespace rocks {
 
 struct RenderLightRead;
+struct TextureRenderInfo;
 
 class RenderSceneConnection;
 
@@ -165,19 +166,19 @@ private:
         bool readReported = false;
         // 지정 cube(30.3절 RS7b5a): Prepare가 정한 에셋(cubemapUsed면 연결 사용자를 잡았다)과 그
         // 에셋을 다시 읽었는지·문제를 알렸는지다.
-        AssetId cubemap{};
-        bool cubemapUsed = false;
-        bool cubemapPrepared = false;
-        bool cubemapReported = false;
+        AssetId texture{};
+        bool textureUsed = false;
+        bool texturePrepared = false;
+        bool textureReported = false;
         // 반사 capture가 렌더러에 보낸 cubemap(사용자 하나를 따로 잡는다)과 이번 packet에 실은
         // 것이다(sky는 장면 몫 — skyCubemapSent_).
-        AssetId sentCubemap{};
-        AssetId inFlightCubemap{};
-        bool cubemapInFlight = false;
+        AssetId sentTexture{};
+        AssetId inFlightTexture{};
+        bool textureInFlight = false;
     };
 
     // 지정 cube 해석 결과다(30.3절 RS7b5a).
-    enum class CubemapState : uint8 {
+    enum class LightTextureState : uint8 {
         // 지정 cube를 쓰지 않는다.
         NotUsed,
         // Ready인 TextureCube다(handle을 채웠다).
@@ -195,11 +196,14 @@ private:
     Result<void> BuildLightChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     Result<void> BuildCaptureChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
-    void PrepareCubemaps() noexcept;
-    CubemapState ResolveCubemap(Light& light, const RenderLightRead& read,
-                                render::RenderTextureRef& out, uint32& outMips) noexcept;
-    void ReleaseCubemaps(Light& light) noexcept;
-    void ReplaceSentCubemap(AssetId& sent, AssetId next) noexcept;
+    void PrepareLightTextures() noexcept;
+    // 광원 texture를 푼다. Ready면 out·outMips(GPU mip 수)와 (outInfo가 있으면) 텍스처 정보를
+    // 채운다.
+    LightTextureState ResolveLightTexture(Light& light, const RenderLightRead& read,
+                                          render::RenderTextureRef& out, uint32& outMips,
+                                          TextureRenderInfo* outInfo = nullptr) noexcept;
+    void ReleaseLightTextures(Light& light) noexcept;
+    void ReplaceSentTexture(AssetId& sent, AssetId next) noexcept;
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
@@ -235,7 +239,7 @@ private:
     AssetId skyCubemapSent_{};
     AssetId skyCubemapInFlight_{};
     // 이번 BuildChanges의 적재 중 지정 cube 수다(pendingLoads에 더한다).
-    uint32 pendingCubemaps_ = 0;
+    uint32 pendingTextures_ = 0;
     // height fog 다시 보내기(28.2절 — sky와 같은 규칙)다.
     bool fogDirty_ = false;
     bool fogInFlight_ = false;

@@ -5,6 +5,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
@@ -252,7 +253,9 @@ TEST(LightGrid_PackForwardLightData) {
     CHECK(data[3].x == desc.cosOuterCone && data[3].y == 10.0f && data[3].z == 3.0f &&
           data[3].w == 1.0f);
     CHECK(data[4].w == 2.0f);
-    CHECK(data[5].x == 0.5f && data[5].y == 0.25f && data[5].z == 0.0f && data[5].w == 0.0f);
+    // w는 rect atlas 최대 mip — 기본은 무효 mip(32.14.5절 RS9e2c)이다.
+    CHECK(data[5].x == 0.5f && data[5].y == 0.25f && data[5].z == 0.0f &&
+          data[5].w == render::RectLightAtlasInvalidMip);
     // 그림자 표지(30.4절 개정 121 — 그림자 없는 광원만 Deferred 직접광에 화면 AO)다.
     // 투과 표지(32.6.19절)는 그림자 광원에서만 켠다.
     desc.transmission = true;
@@ -261,7 +264,8 @@ TEST(LightGrid_PackForwardLightData) {
     desc.castShadows = true;
     desc.transmission = false;
     render::PackForwardLightData(desc, Vec3d(1000.0, 0.0, 0.0), data);
-    CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows) && data[5].w == 0.0f);
+    CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows) &&
+          data[5].w == render::RectLightAtlasInvalidMip);
     desc.transmission = true;
     render::PackForwardLightData(desc, Vec3d(1000.0, 0.0, 0.0), data);
     CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows |

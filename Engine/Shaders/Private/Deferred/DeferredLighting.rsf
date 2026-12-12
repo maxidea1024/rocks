@@ -24,10 +24,10 @@
 #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
 #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
-#define DIRECT_LIGHTING_LTC_MATRIX forwardLight_ltcMatrix
-#define DIRECT_LIGHTING_LTC_AMPLITUDE forwardLight_ltcAmplitude
-#define DIRECT_LIGHTING_LTC_MATRIX_SAMPLER forwardLight_ltcMatrixSampler
-#define DIRECT_LIGHTING_LTC_AMPLITUDE_SAMPLER forwardLight_ltcAmplitudeSampler
+#define DIRECT_LIGHTING_LTC_TABLE forwardLight_ltcTable
+#define DIRECT_LIGHTING_LTC_TABLE_SAMPLER forwardLight_ltcTableSampler
+#define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
+#define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
 // UE Deferred 수신자 bias(26.7절 — Forward+는 쓰지 않는다).
 #define DIRECT_LIGHTING_RECEIVER_BIAS 1
 // UE USE_TRANSMISSION — profile 픽셀의 투과 광원 투과(32.6.19절 — Forward+는 UE FORWARD_SHADING처럼 쓰지 않는다).

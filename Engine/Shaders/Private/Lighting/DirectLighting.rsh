@@ -15,10 +15,10 @@
 //   #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 //   #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
 //   #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
-//   #define DIRECT_LIGHTING_LTC_MATRIX forwardLight_ltcMatrix        // rect light LTC 표(32.14절 RS9e2b)
-//   #define DIRECT_LIGHTING_LTC_AMPLITUDE forwardLight_ltcAmplitude
-//   #define DIRECT_LIGHTING_LTC_MATRIX_SAMPLER forwardLight_ltcMatrixSampler
-//   #define DIRECT_LIGHTING_LTC_AMPLITUDE_SAMPLER forwardLight_ltcAmplitudeSampler
+//   #define DIRECT_LIGHTING_LTC_TABLE forwardLight_ltcTable      // rect light LTC 표(32.14절 RS9e2b)
+//   #define DIRECT_LIGHTING_LTC_TABLE_SAMPLER forwardLight_ltcTableSampler
+//   #define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas  // rect source texture(32.14.5절 RS9e2c)
+//   #define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
 //   #define DIRECT_LIGHTING_RECEIVER_BIAS 1   // Deferred 조명만(UE Deferred 수신자 bias — 26.7절)
 //   #define DIRECT_LIGHTING_TRANSMISSION 1    // Deferred 조명만(UE USE_TRANSMISSION profile 투과 — 32.6.19절)
 //   #include "/Engine/Private/Lighting/DirectLighting.rsh"
@@ -143,9 +143,12 @@ struct ForwardLight {
     uint shadowCount;
     float shadowFade;
     float shadowSharpen;
-    // rect barn door(UE RectLightBarnCosAngle·RectLightBarnLength — 32.14절 RS9e2b)다. rect만 읽는다.
+    // rect barn door(UE RectLightBarnCosAngle·RectLightBarnLength — 32.14절 RS9e2b)와 source texture atlas
+    // 슬롯(UV offset xy·scale zw, 최대 mip — 무효면 texture 없음, 32.14.5절 RS9e2c)이다. rect만 읽는다.
     float rectBarnCosAngle;
     float rectBarnLength;
+    float4 rectAtlasUv;
+    float rectAtlasMaxMip;
 };
 
 ForwardLight LoadForwardLight(uint index) {
@@ -186,6 +189,8 @@ ForwardLight LoadForwardLight(uint index) {
     const float4 d7 = DIRECT_LIGHTING_LIGHT_DATA[base + 7u];
     light.rectBarnCosAngle = d7.x;
     light.rectBarnLength = d7.y;
+    light.rectAtlasUv = DIRECT_LIGHTING_LIGHT_DATA[base + 8u];
+    light.rectAtlasMaxMip = d5.w;
     return light;
 }
 
@@ -282,6 +287,9 @@ struct ForwardAreaLight {
     // 모델은 반사를 사각형 적분으로 바꾼다.
     bool isRect;
     RectLightRect rect;
+    // 확산·투과 몫에 곱하는 광원 색(UE FalloffColor — rect source texture, 아니면 1)이다. LTC 반사는 자기
+    // 방향으로 따로 읽는다.
+    float3 falloffColor;
 };
 
 // rect가 아닌 면 광원의 빈 사각형이다(FXC는 모든 칸이 초기화된 struct를 요구한다).
@@ -292,6 +300,11 @@ RectLightRect EmptyRectLightRect() {
     rect.axisY = float3(0.0, 1.0, 0.0);
     rect.axisZ = float3(0.0, 0.0, 1.0);
     rect.extent = float2(0.0, 0.0);
+    rect.fullExtent = float2(0.0, 0.0);
+    rect.offset = float2(0.0, 0.0);
+    rect.atlasUvOffset = float2(0.0, 0.0);
+    rect.atlasUvScale = float2(0.0, 0.0);
+    rect.atlasMaxMip = RectLightAtlasInvalidMip;
     return rect;
 }
 
@@ -315,6 +328,7 @@ ForwardAreaLight MakeForwardAreaLight(float3 toLight, ForwardLight light, float3
     area.lineCosSubtended = 1.0;
     area.isRect = false;
     area.rect = EmptyRectLightRect();
+    area.falloffColor = float3(1.0, 1.0, 1.0);
     if (length > 0.0) {
         // UE LineIrradiance(CapsuleLight.ush:60–72)다.
         const float invLength0 = rsqrt(dot(line0, line0));
@@ -360,7 +374,9 @@ ForwardAreaLight MakeForwardRectAreaLight(float3 toLight, ForwardLight light, fl
     ForwardAreaLight area;
     area.isRect = true;
     area.rect = MakeRectLightRect(toLight, light.direction, light.tangent, light.sourceRadius, light.sourceLength,
-                                  light.rectBarnCosAngle, light.rectBarnLength);
+                                  light.rectBarnCosAngle, light.rectBarnLength, light.rectAtlasUv,
+                                  light.rectAtlasMaxMip);
+    area.falloffColor = float3(1.0, 1.0, 1.0);
     area.lineCosSubtended = 1.0;
     area.sphereSinAlpha = 0.0;
     area.sphereSinAlphaSoft = 0.0;
@@ -375,6 +391,8 @@ ForwardAreaLight MakeForwardRectAreaLight(float3 toLight, ForwardLight light, fl
         area.specularL = area.diffuseL;
         area.falloff = baseIrradiance;
         area.NoL = NoL;
+        // 확산 몫의 source texture 색(UE CreateAreaLight FalloffColor — 확산 L 방향)이다.
+        area.falloffColor = SampleRectLightSource(area.diffuseL, area.rect);
     }
 
     return area;
@@ -791,8 +809,9 @@ ForwardDirectLightingTerms ForwardClothBxDF(ShadingParameters shading, float3 N,
                                      : weight * ForwardSpecularGgx(shading.roughness, shading.f0, context, area);
         const float distribution2 = ForwardDistributionInverseGgx(Pow4(shading.roughness), context.NoH);
         const float visibility2 = rcp(4.0 * (area.NoL + context.NoV - area.NoL * context.NoV));
-        const float3 specular2 =
-            weight * (distribution2 * visibility2) * ForwardFresnelSchlick(shading.subsurfaceColor, context.VoH);
+        // asperity 층은 FalloffColor를 곱한다(UE ClothBxDF Spec2 — rect source texture).
+        const float3 specular2 = area.falloffColor * weight * (distribution2 * visibility2) *
+                                 ForwardFresnelSchlick(shading.subsurfaceColor, context.VoH);
         terms.diffuse = weight * DiffuseLambert(shading.diffuseColor);
         terms.specular = lerp(specular1, specular2, shading.customData0);
     }
@@ -1326,6 +1345,9 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     }
 
     const float3 scale = light.color * mask;
+    // 확산·투과 몫은 FalloffColor를 곱한다(UE BxDF마다 AreaLight.FalloffColor — rect source texture).
+    terms.diffuse *= area.falloffColor;
+    terms.transmission *= area.falloffColor;
     result.diffuse = scale * (shadow.x * terms.diffuse + shadow.y * terms.transmission) * light.diffuseScale;
     result.specular = scale * shadow.x * terms.specular * light.specularScale;
     return result;

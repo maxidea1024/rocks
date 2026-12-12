@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/GBufferEncoding.h>
+#include <Renderer/RectLightAtlas.h>
 #include <Renderer/RectLightLtc.h>
 
 namespace sandbox {
@@ -196,6 +197,10 @@ struct AreaLight {
     // rect light와 그 보이는 사각형이다(셰이더 ForwardAreaLight isRect·rect — 32.14절 RS9e2b).
     bool isRect = false;
     render::RectLtcPolygon rect;
+    // 확산·투과 몫의 광원 색(셰이더 falloffColor — rect source texture, 아니면 1)과 rect가 읽는
+    // atlas(null이면 texture 없음)다(32.14.5절 RS9e2c).
+    Vec3d falloffColor = Vec3d(1.0, 1.0, 1.0);
+    const ReferenceRectAtlas* atlas = nullptr;
 };
 
 // 셰이더 RectLight.rsh 상수와 같다(UE RectLight.ush·RectLightIntegrate.ush).
@@ -221,6 +226,8 @@ render::RectLtcPolygon MakeRect(const Vec3d& toLight,
     rect.axis[0] = Cross(rect.axis[1], rect.axis[2]);
     rect.extent[0] = light.sourceRadius;
     rect.extent[1] = light.sourceLength;
+    rect.fullExtent[0] = rect.extent[0];
+    rect.fullExtent[1] = rect.extent[1];
     if (light.rectBarnCosAngle > RectBarnCosThreshold) {
         const double extent[2] = {light.sourceRadius, light.sourceLength};
         double point[3] = {Dot(rect.axis[0], toLight), Dot(rect.axis[1], toLight),
@@ -250,9 +257,97 @@ render::RectLtcPolygon MakeRect(const Vec3d& toLight,
         }
 
         rect.origin = rect.origin - rect.axis[0] * offset[0] - rect.axis[1] * offset[1];
+        rect.offset[0] = -offset[0];
+        rect.offset[1] = -offset[1];
     }
 
     return rect;
+}
+
+// 셰이더 RectLight.rsh 상수다(UE RectLight.ush SampleRectTexture·SampleSourceTexture).
+constexpr double RectAtlasLevelBias = 2.0;
+constexpr double RectSourcePushCos = 0.001;
+constexpr double RectSourceMinExtent = 0.0001;
+
+// atlas mip 하나의 bilinear clamp 표본이다(GPU sampler와 같은 texel 중심 규칙).
+Vec3d SampleRectAtlasMip(const ReferenceRectAtlas& atlas, uint32 mip, double u, double v) noexcept {
+    usize base = 0;
+    for (uint32 level = 0; level < mip; ++level) {
+        const usize side = atlas.resolution >> level;
+        base += side * side;
+    }
+
+    const int32 side = static_cast<int32>(atlas.resolution >> mip);
+    const double x = u * side - 0.5;
+    const double y = v * side - 0.5;
+    const double x0 = platform::PlatformMath::Floor(x);
+    const double y0 = platform::PlatformMath::Floor(y);
+    const double fx = x - x0;
+    const double fy = y - y0;
+    const auto texel = [&](double tx, double ty) noexcept {
+        const int32 cx = math::Clamp(static_cast<int32>(tx), 0, side - 1);
+        const int32 cy = math::Clamp(static_cast<int32>(ty), 0, side - 1);
+        return atlas.texels[base + static_cast<usize>(cy) * side + cx];
+    };
+    const Vec3d top = Lerp(texel(x0, y0), texel(x0 + 1.0, y0), fx);
+    const Vec3d bottom = Lerp(texel(x0, y0 + 1.0), texel(x0 + 1.0, y0 + 1.0), fx);
+    return Lerp(top, bottom, fy);
+}
+
+// 셰이더 SampleRectLightAtlas의 CPU 짝이다(trilinear clamp).
+Vec3d SampleRectAtlas(const ReferenceRectAtlas& atlas, double rectU, double rectV,
+                      double level) noexcept {
+    const double atlasSize = static_cast<double>(atlas.resolution);
+    const double slotMin = math::Min(atlas.uvScale[0] * atlasSize, atlas.uvScale[1] * atlasSize);
+    level += platform::PlatformMath::Log2(slotMin) - RectAtlasLevelBias;
+    level = math::Min(level, atlas.maxMip);
+    const uint32 mipShift =
+        static_cast<uint32>(math::Max(platform::PlatformMath::Ceil(level), 0.0));
+    const double mipped = static_cast<double>(atlas.resolution >> mipShift);
+    const double border = 0.5 / mipped;
+    const double rect[2] = {rectU, rectV};
+    double uv[2] = {};
+    for (uint32 axis = 0; axis < 2; ++axis) {
+        uv[axis] = Saturate(rect[axis]) * atlas.uvScale[axis] + atlas.uvOffset[axis];
+        uv[axis] = math::Clamp(uv[axis], border + atlas.uvOffset[axis],
+                               -border + atlas.uvOffset[axis] + atlas.uvScale[axis]);
+    }
+
+    level = math::Clamp(level, 0.0, static_cast<double>(atlas.mipCount - 1));
+    const double low = platform::PlatformMath::Floor(level);
+    const double blend = level - low;
+    const uint32 lowMip = static_cast<uint32>(low);
+    const Vec3d lowColor = SampleRectAtlasMip(atlas, lowMip, uv[0], uv[1]);
+    if (!(blend > 0.0)) {
+        return lowColor;
+    }
+
+    return Lerp(lowColor, SampleRectAtlasMip(atlas, lowMip + 1, uv[0], uv[1]), blend);
+}
+
+// 셰이더 SampleRectLightSource의 CPU 짝이다: 방향 L을 면 평면과 만나게 해 원래 사각형 UV와 거리
+// level로 atlas를 읽는다. atlas가 없으면 1이다.
+Vec3d SampleRectSource(Vec3d L, const render::RectLtcPolygon& rect,
+                       const ReferenceRectAtlas* atlas) noexcept {
+    if (atlas == nullptr) {
+        return Vec3d(1.0, 1.0, 1.0);
+    }
+
+    L = L + rect.axis[2] * Saturate(RectSourcePushCos - Dot(rect.axis[2], L));
+    const double distToPlane = Dot(rect.axis[2], rect.origin) / Dot(rect.axis[2], L);
+    const Vec3d onPlane = L * distToPlane;
+    const double pointInRect[2] = {Dot(rect.axis[0], onPlane - rect.origin),
+                                   Dot(rect.axis[1], onPlane - rect.origin)};
+    const double u = (pointInRect[0] + rect.offset[0]) /
+                         math::Max(RectSourceMinExtent, rect.fullExtent[0]) * 0.5 +
+                     0.5;
+    const double v = (pointInRect[1] + rect.offset[1]) /
+                         math::Max(RectSourceMinExtent, rect.fullExtent[1]) * -0.5 +
+                     0.5;
+    const double level = platform::PlatformMath::Log2(
+        distToPlane / platform::PlatformMath::Sqrt(
+                          math::Max(RectSourceMinExtent, rect.fullExtent[0] * rect.fullExtent[1])));
+    return SampleRectAtlas(*atlas, u, v, level);
 }
 
 bool RectVisible(const render::RectLtcPolygon& rect) noexcept {
@@ -298,10 +393,11 @@ Vec3d RectIrradianceLambert(const Vec3d& N, const render::RectLtcPolygon& rect,
 
 // 셰이더 MakeForwardRectAreaLight의 CPU 짝이다.
 AreaLight MakeRectAreaLight(const Vec3d& toLight, const render::RenderLightDesc& light,
-                            const Vec3d& N) noexcept {
+                            const Vec3d& N, const ReferenceRectAtlas* atlas) noexcept {
     AreaLight area;
     area.isRect = true;
     area.rect = MakeRect(toLight, light);
+    area.atlas = atlas;
     area.falloff = 0.0;
     area.NoL = 0.0;
     area.diffuseL = toLight / platform::PlatformMath::Sqrt(Dot(toLight, toLight));
@@ -313,16 +409,23 @@ AreaLight MakeRectAreaLight(const Vec3d& toLight, const render::RenderLightDesc&
         area.specularL = area.diffuseL;
         area.falloff = baseIrradiance;
         area.NoL = NoL;
+        // 확산 몫의 source texture 색(셰이더 — 확산 L 방향)이다.
+        area.falloffColor = SampleRectSource(area.diffuseL, area.rect, atlas);
     }
 
     return area;
 }
 
-// 셰이더 RectGgxApproxLtc의 CPU 짝이다(Renderer RectLightLtc — 같은 표·표본).
+// 셰이더 RectGgxApproxLtc의 CPU 짝이다(Renderer RectLightLtc — 같은 표·표본). atlas가 있으면 LTC
+// 평균 방향으로 source texture를 읽어 곱한다.
 Vec3d RectSpecular(double roughness, const Vec3d& f0, const Vec3d& N, const Vec3d& V,
-                   const render::RectLtcPolygon& rect) noexcept {
-    return render::EvaluateRectLtc(render::SampleLtcGgx(roughness, render::RectLtcNoV(N, V)), f0, N,
-                                   V, rect);
+                   const AreaLight& area) noexcept {
+    Vec3d mean = area.rect.axis[2] * -1.0;
+    const Vec3d value =
+        render::EvaluateRectLtc(render::SampleLtcGgx(roughness, render::RectLtcNoV(N, V)), f0, N, V,
+                                area.rect, area.atlas != nullptr ? &mean : nullptr);
+    return area.atlas != nullptr ? Multiply(value, SampleRectSource(mean, area.rect, area.atlas))
+                                 : value;
 }
 
 // UE ClosestPointLineToRay다.
@@ -496,7 +599,7 @@ Terms DefaultLitTerms(const Shading& shading, const Vec3d& N, const Vec3d& V,
     const double weight = area.falloff * area.NoL;
     terms.diffuse = shading.diffuseColor * (weight / Pi);
     terms.specular = area.isRect
-                         ? RectSpecular(shading.roughness, shading.f0, N, V, area.rect)
+                         ? RectSpecular(shading.roughness, shading.f0, N, V, area)
                          : SpecularGgx(shading.roughness, shading.f0, context, area) * weight;
     return terms;
 }
@@ -543,7 +646,7 @@ Terms ClearCoatTerms(const ReferenceSurface& surface, const Shading& shading, co
     const double coatFresnel = fc + (1.0 - fc) * ClearCoatF0;
     if (area.isRect) {
         terms.specular = RectSpecular(coatRoughness, Vec3d(ClearCoatF0, ClearCoatF0, ClearCoatF0),
-                                      Nspec, V, area.rect) *
+                                      Nspec, V, area) *
                          clearCoat;
     } else {
         double coatA2 = Pow2(coatAlpha);
@@ -586,7 +689,7 @@ Terms ClearCoatTerms(const ReferenceSurface& surface, const Shading& shading, co
         Lerp(defaultDiffuse, Multiply(transmission, defaultDiffuse) * fresnelCoeff, clearCoat);
 
     if (area.isRect) {
-        const Vec3d defaultSpecular = RectSpecular(shading.roughness, shading.f0, N, V, area.rect);
+        const Vec3d defaultSpecular = RectSpecular(shading.roughness, shading.f0, N, V, area);
         terms.specular = terms.specular +
                          Lerp(defaultSpecular,
                               Multiply(transmission, defaultSpecular) * fresnelCoeff, clearCoat);
@@ -666,12 +769,14 @@ Terms ClothTerms(const ReferenceSurface& surface, const Shading& shading, const 
     context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
     const double weight = area.falloff * area.NoL;
     const Vec3d specular1 =
-        area.isRect ? RectSpecular(shading.roughness, shading.f0, N, V, area.rect)
+        area.isRect ? RectSpecular(shading.roughness, shading.f0, N, V, area)
                     : SpecularGgx(shading.roughness, shading.f0, context, area) * weight;
     const double distribution2 = DistributionInverseGgx(Pow2(Pow2(shading.roughness)), context.NoH);
     const double visibility2 = 1.0 / (4.0 * (area.NoL + context.NoV - area.NoL * context.NoV));
-    const Vec3d specular2 = FresnelSchlick(surface.subsurfaceColor, context.VoH) *
-                            (weight * distribution2 * visibility2);
+    // asperity 층은 falloffColor를 곱한다(UE ClothBxDF Spec2 — rect source texture).
+    const Vec3d specular2 =
+        Multiply(area.falloffColor, FresnelSchlick(surface.subsurfaceColor, context.VoH)) *
+        (weight * distribution2 * visibility2);
     terms.diffuse = shading.diffuseColor * (weight / Pi);
     terms.specular = Lerp(specular1, specular2, surface.customData0);
     return terms;
@@ -771,8 +876,8 @@ Terms SubsurfaceProfileTerms(const ReferenceSurface& surface, const Shading& sha
     terms.diffuse = DiffuseBurley2012(shading.diffuseColor, shading.roughness, context.NoV,
                                       area.NoL, context.VoH) *
                     weight;
-    terms.specular = area.isRect ? Lerp(RectSpecular(roughness0, shading.f0, N, V, area.rect),
-                                        RectSpecular(roughness1, shading.f0, N, V, area.rect), mix)
+    terms.specular = area.isRect ? Lerp(RectSpecular(roughness0, shading.f0, N, V, area),
+                                        RectSpecular(roughness1, shading.f0, N, V, area), mix)
                                  : FresnelSchlick(shading.f0, context.VoH) *
                                        (distribution * visibility * weight);
     return terms;
@@ -844,7 +949,7 @@ Terms EyeTerms(const ReferenceSurface& surface, const Shading& shading, const Ve
     const double fc = Pow5(1.0 - context.VoH);
     const double fresnel = fc + (1.0 - fc) * f0;
     if (area.isRect) {
-        terms.specular = RectSpecular(shading.roughness, Vec3d(f0, f0, f0), N, V, area.rect);
+        terms.specular = RectSpecular(shading.roughness, Vec3d(f0, f0, f0), N, V, area);
     } else {
         double a2 = Pow2(Pow2(shading.roughness));
         const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft,
@@ -950,7 +1055,8 @@ ReferenceLightSplit ReferenceLightContributionSplit(
             ? surface.clearCoatBottomNormal
             : normal;
     const AreaLight area =
-        rect ? MakeRectAreaLight(toLight, light, bxdfNormal)
+        rect ? MakeRectAreaLight(toLight, light, bxdfNormal,
+                                 light.rectSourceTexture.IsNull() ? nullptr : inputs.rectAtlas)
              : MakeAreaLight(toLight, light, bxdfNormal, toCamera, areaRoughness, inverseSquared);
     Terms terms;
     switch (surface.shadingModel) {
@@ -989,6 +1095,9 @@ ReferenceLightSplit ReferenceLightContributionSplit(
         break;
     }
 
+    // 확산·투과 몫은 falloffColor를 곱한다(셰이더 ForwardLightContribution — UE FalloffColor).
+    terms.diffuse = Multiply(terms.diffuse, area.falloffColor);
+    terms.transmission = Multiply(terms.transmission, area.falloffColor);
     const Vec3d diffuse =
         (terms.diffuse * shadow.surface + terms.transmission * shadow.transmission) *
         light.diffuseScale;
@@ -1191,6 +1300,118 @@ Vec3d ReferenceDirectLighting(const ReferenceSurface& surface, const Vec3d& posi
     }
 
     return total;
+}
+
+bool BuildReferenceRectAtlas(Span<const Vec3d> source, uint32 width, uint32 height,
+                             const float scaleOffset[4], ReferenceRectAtlas& out) noexcept {
+    if (width == 0 || height == 0 || source.Size() != usize{width} * height) {
+        return false;
+    }
+
+    // 배치는 렌더러와 같다(원천 handle은 자리표 — 배치는 크기·배율만 본다).
+    render::RectLightAtlasSource atlasSource;
+    atlasSource.texture = render::RenderTextureRef{SlotHandle{0, 1}};
+    atlasSource.width = width;
+    atlasSource.height = height;
+    atlasSource.mips = 1;
+    for (uint32 index = 0; index < 4; ++index) {
+        atlasSource.scaleOffset[index] = scaleOffset[index];
+    }
+
+    render::RectLightAtlasLayout layout(out.texels.GetAllocator());
+    if (!render::BuildRectLightAtlasLayout(
+            Span<const render::RectLightAtlasSource>(&atlasSource, 1),
+            render::RectLightAtlasMaxResolution, layout) ||
+        layout.mipBias != 0 || layout.slots.Size() != 1) {
+        return false;
+    }
+
+    usize total = 0;
+    for (uint32 mip = 0; mip < layout.mipCount; ++mip) {
+        total += usize{layout.resolution >> mip} * (layout.resolution >> mip);
+    }
+
+    out.texels.Clear();
+    if (!out.texels.TryResize(total)) {
+        return false;
+    }
+
+    out.resolution = layout.resolution;
+    out.mipCount = layout.mipCount;
+    const render::RectLightAtlasSlotUv slotUv = render::RectLightAtlasSlotUvOf(layout, 0);
+    out.uvOffset[0] = slotUv.uvOffset[0];
+    out.uvOffset[1] = slotUv.uvOffset[1];
+    out.uvScale[0] = slotUv.uvScale[0];
+    out.uvScale[1] = slotUv.uvScale[1];
+    out.maxMip = slotUv.maxMip;
+    for (Vec3d& texel : out.texels) {
+        texel = Vec3d();
+    }
+
+    // mip 0: 채움 PS(슬롯 texel 중심 → 원 UV, bilinear clamp, 음수 0)다.
+    const render::RectLightAtlasSlot& slot = layout.slots[0];
+    const auto sourceAt = [&](int32 x, int32 y) noexcept {
+        const int32 cx = math::Clamp(x, 0, static_cast<int32>(width) - 1);
+        const int32 cy = math::Clamp(y, 0, static_cast<int32>(height) - 1);
+        return source[static_cast<usize>(cy) * width + cx];
+    };
+    for (int32 y = 0; y < slot.size.y; ++y) {
+        for (int32 x = 0; x < slot.size.x; ++x) {
+            const double u = (x + 0.5) / slot.size.x * scaleOffset[0] + scaleOffset[2];
+            const double v = (y + 0.5) / slot.size.y * scaleOffset[1] + scaleOffset[3];
+            const double sx = u * width - 0.5;
+            const double sy = v * height - 0.5;
+            const double x0 = platform::PlatformMath::Floor(sx);
+            const double y0 = platform::PlatformMath::Floor(sy);
+            const int32 ix = static_cast<int32>(x0);
+            const int32 iy = static_cast<int32>(y0);
+            const Vec3d top = Lerp(sourceAt(ix, iy), sourceAt(ix + 1, iy), sx - x0);
+            const Vec3d bottom = Lerp(sourceAt(ix, iy + 1), sourceAt(ix + 1, iy + 1), sx - x0);
+            const Vec3d color = Lerp(top, bottom, sy - y0);
+            out.texels[static_cast<usize>(slot.origin.y + y) * layout.resolution + slot.origin.x +
+                       x] =
+                Vec3d(math::Max(color.x, 0.0), math::Max(color.y, 0.0), math::Max(color.z, 0.0));
+        }
+    }
+
+    // 위 mip: 필터 PS(앞 mip 슬롯 안 2×2 평균, 슬롯 밖 무게 0)다.
+    usize previousBase = 0;
+    usize base = usize{layout.resolution} * layout.resolution;
+    for (uint32 mip = 1; mip < layout.mipCount; ++mip) {
+        const int32 previousSide = static_cast<int32>(layout.resolution >> (mip - 1));
+        const int32 side = static_cast<int32>(layout.resolution >> mip);
+        const IntVec2 sourceMin(slot.origin.x >> (mip - 1), slot.origin.y >> (mip - 1));
+        const IntVec2 sourceSize(slot.size.x >> (mip - 1), slot.size.y >> (mip - 1));
+        const IntVec2 targetMin(slot.origin.x >> mip, slot.origin.y >> mip);
+        const IntVec2 targetSize(slot.size.x >> mip, slot.size.y >> mip);
+        for (int32 y = 0; y < targetSize.y; ++y) {
+            for (int32 x = 0; x < targetSize.x; ++x) {
+                Vec3d sum;
+                double weight = 0.0;
+                for (int32 dy = 0; dy < 2; ++dy) {
+                    for (int32 dx = 0; dx < 2; ++dx) {
+                        const int32 sx = x * 2 + dx;
+                        const int32 sy = y * 2 + dy;
+                        if (sx < sourceSize.x && sy < sourceSize.y) {
+                            sum = sum +
+                                  out.texels[previousBase +
+                                             static_cast<usize>(sourceMin.y + sy) * previousSide +
+                                             sourceMin.x + sx];
+                            weight += 1.0;
+                        }
+                    }
+                }
+
+                out.texels[base + static_cast<usize>(targetMin.y + y) * side + targetMin.x + x] =
+                    weight > 0.0 ? sum / weight : Vec3d();
+            }
+        }
+
+        previousBase = base;
+        base += static_cast<usize>(side) * side;
+    }
+
+    return true;
 }
 
 } // namespace sandbox

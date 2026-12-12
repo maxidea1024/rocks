@@ -1092,6 +1092,105 @@ TEST(WorldIntegration_RenderSceneSkyLightCubemap) {
     CHECK(warnings.count == 4);
 }
 
+// rect source texture(Renderer 32.14.5절 RS9e2c): 텍스처가 올라오는 동안 rect 추가를 미루고(적재
+// 중으로 센다), Ready인 Texture2D면 handle·GPU mip 수·논리 크기·swizzle·scale/offset을 싣는다.
+// Texture2D가 아닌 텍스처로 바꾸면 Warning 뒤 텍스처 없이 보내고, 옛 텍스처는 그 packet이
+// 받아들여진 뒤 lane 표지가 도달해야 놓는다. [0, 1] 밖 scale·offset은 setter가 거부한다.
+TEST(WorldIntegration_RenderSceneRectLightSourceTexture) {
+    // sink는 LogSystem보다 먼저 선언한다(LogSystem이 먼저 소멸해야 한다).
+    RenderSceneWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    FakeResources::Entry& flat = rig.resources.Ensure(FlatAsset);
+    flat.dimension = graphics::TextureDimension::Texture2D;
+    flat.textureWidth = 64;
+    flat.textureHeight = 32;
+    flat.textureSwizzle.alpha = graphics::SwizzleSource::One;
+    const ObjectHandle rect = rig.AddLight<RectLightComponent>();
+    REQUIRE(!rect.IsNull());
+    const auto setTexture = [&rig, rect](AssetId asset) noexcept {
+        return IsTrue(rig.world->With<RectLightComponent>(
+            rect, [&rig, asset](RectLightComponent& value) noexcept {
+                SoftObjectRef<Object> texture(rig.allocator);
+                return texture.TryAssign(asset, {}).IsOk() &&
+                       value.SetSourceTexture(texture).IsOk();
+            }));
+    };
+
+    REQUIRE(
+        IsTrue(rig.world->With<RectLightComponent>(rect, [](RectLightComponent& value) noexcept {
+            return !value.SetSourceTextureScale(Vec2{1.5f, 0.5f}).IsOk() &&
+                   !value.SetSourceTextureOffset(Vec2{0.5f, -0.25f}).IsOk() &&
+                   value.SetSourceTextureScale(Vec2{0.5f, 0.25f}).IsOk() &&
+                   value.SetSourceTextureOffset(Vec2{0.5f, 0.75f}).IsOk();
+        })));
+    REQUIRE(setTexture(FlatAsset));
+
+    // 올라오는 중: rect를 보내지 않고 적재 중으로 센다.
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightAdds.Size() == 0 &&
+          frame.packets[0].changes.pendingLoads == 1);
+    CHECK(rig.resources.Find(FlatAsset)->users == 1);
+    rig.connection->Commit(true);
+
+    flat.textureState = TextureRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& ready = frame.packets[0].changes;
+    REQUIRE(ready.lightAdds.Size() == 1);
+    CHECK(ready.pendingLoads == 0);
+    const render::RenderLightDesc& added = ready.lightAdds[0].desc;
+    CHECK(added.kind == render::RenderLightKind::Rect);
+    CHECK(added.rectSourceTexture.slot == rig.resources.TextureSlot(FlatAsset));
+    // GPU mip 수 = 쿠킹 mip 3 − 건너뛴 1이다.
+    CHECK(added.rectSourceTextureMips == 2);
+    CHECK(added.rectSourceTextureSize[0] == 64 && added.rectSourceTextureSize[1] == 32);
+    CHECK(added.rectSourceTextureSwizzle == flat.textureSwizzle);
+    CHECK(added.rectSourceTextureScaleOffset[0] == 0.5f &&
+          added.rectSourceTextureScaleOffset[1] == 0.25f &&
+          added.rectSourceTextureScaleOffset[2] == 0.5f &&
+          added.rectSourceTextureScaleOffset[3] == 0.75f);
+    rig.connection->Commit(true);
+    CHECK(rig.connection->LiveTextures() == 1);
+
+    // Texture2D가 아닌 텍스처: Warning 뒤 텍스처 없이 값을 바꾼다. 옛 텍스처는 그 packet 뒤
+    // 표지에서 놓인다.
+    rig.resources.Ensure(CubeAsset).textureState = TextureRenderState::Ready;
+    REQUIRE(setTexture(CubeAsset));
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.rectSourceTexture.IsNull());
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.rectSourceTextureMips == 0);
+    CHECK(warnings.count == 1 && rig.connection->PendingReleases() == 0);
+    rig.connection->Commit(true);
+    CHECK(rig.connection->PendingReleases() == 1 && rig.resources.Find(FlatAsset)->users == 1);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(FlatAsset)->users == 0 &&
+          rig.resources.Find(FlatAsset)->releases == 1);
+    rig.connection->Commit(true);
+
+    // 빼면 남은 텍스처 사용자도 놓는다.
+    REQUIRE(rig.world->DestroyComponent(rect));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightRemoves.Size() == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(CubeAsset)->users == 0 && rig.connection->LiveTextures() == 0);
+    rig.connection->Commit(true);
+    (void)logs.Pump();
+    CHECK(warnings.count == 1);
+}
+
 // 지정 cube 반사 capture(Renderer 30.3절 RS7b5a): 텍스처가 올라오는 동안 추가를 미루고(적재 중으로
 // 센다), Ready면 원천·handle·각도를 실어 추가하며, 빼면 제거가 받아들여진 뒤 텍스처를 놓는다.
 TEST(WorldIntegration_RenderSceneReflectionCaptureCubemap) {

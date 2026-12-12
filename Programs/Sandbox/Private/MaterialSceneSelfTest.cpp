@@ -1205,6 +1205,9 @@ struct UploadedTexture {
     ObjectHandle object;
     render::RenderHandle handle;
     material::MaterialTextureExtent extent;
+    // GPU mip 수와 쿠킹 swizzle(rect source texture — 32.14.5절 RS9e2c)이다.
+    uint32 mips = 0;
+    graphics::ChannelSwizzle swizzle;
 };
 
 Result<Span<const uint8>> ReadBulk(void* context, const BulkDataRef& ref) noexcept {
@@ -1213,8 +1216,9 @@ Result<Span<const uint8>> ReadBulk(void* context, const BulkDataRef& ref) noexce
 
 Result<render::RenderHandle> UploadTexture(graphics::Device& device,
                                            render::RenderHandleTable& handles, Allocator& allocator,
-                                           const Texture& texture,
-                                           const Package& package) noexcept {
+                                           const Texture& texture, const Package& package,
+                                           uint32& outMips,
+                                           graphics::ChannelSwizzle& outSwizzle) noexcept {
     PlatformTextureSource converted(allocator);
     auto made = MakePlatformTextureSource(texture.platformData, &ReadBulk,
                                           const_cast<Package*>(&package), converted);
@@ -1237,6 +1241,8 @@ Result<render::RenderHandle> UploadTexture(graphics::Device& device,
         return Result<render::RenderHandle>::Failure(upload.Error());
     }
 
+    outMips = upload.Value().desc.mipLevels;
+    outSwizzle = converted.swizzle;
     auto created = device.CreateTexture(upload.Value().desc, upload.Value().pixels.View());
     if (!created || !handles.BindTexture(handle.Value(), created.Value())) {
         if (created) {
@@ -1357,6 +1363,8 @@ struct LoadedContent {
     Array<render::RenderTextureRef> textureRefs[TestMaterialCount];
     // 교체 텍스처(T_MaterialCheckerAlt)다 — 둘째 장면 packet이 M_UnlitTexture에 넣는다.
     render::RenderTextureRef swapTexture;
+    // 체커(T_MaterialChecker)다 — 장면 O 텍스처 판의 rect source texture(32.14.5절 RS9e2c)다.
+    UploadedTexture checkerTexture;
     // 머티리얼들이 쓰는 subsurface profile이다(Renderer 32.6.12절 — 에셋마다 하나, 머티리얼 순으로
     // 처음 나온 차례, 렌더러 id는 SlotHandle{위치, 1}). 월드 경로(MaterialRenderCache)와 같은
     // 규칙으로 푼다(ResolveMaterialReferenceTables·BuildMaterialProfileTable).
@@ -5139,7 +5147,9 @@ render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows,
             desc.tangent =
                 Vec3d(CapsuleSceneTangent[0], CapsuleSceneTangent[1], CapsuleSceneTangent[2]);
         } else if (kind == ShadingModelSceneKind::Rect ||
-                   kind == ShadingModelSceneKind::RectBarnDoor) {
+                   kind == ShadingModelSceneKind::RectBarnDoor ||
+                   kind == ShadingModelSceneKind::RectTexture ||
+                   kind == ShadingModelSceneKind::RectTextureScaled) {
             // 면이 큐브 중심을 비춘다(direction은 비추는 방향의 반대).
             const Vec3d target(RectSceneTarget[0], RectSceneTarget[1], RectSceneTarget[2]);
             desc.kind = render::RenderLightKind::Rect;
@@ -5161,6 +5171,67 @@ render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows,
     }
 
     return desc;
+}
+
+// 장면 O 텍스처 판(32.14.5절 RS9e2c)이면 rect 광원에 체커 source texture와 배율·offset을 싣는다.
+void ApplyRectSceneTexture(const LoadedContent& content, ShadingModelSceneKind kind,
+                           render::RenderLightDesc& desc) noexcept {
+    if ((kind != ShadingModelSceneKind::RectTexture &&
+         kind != ShadingModelSceneKind::RectTextureScaled) ||
+        desc.kind != render::RenderLightKind::Rect) {
+        return;
+    }
+
+    const UploadedTexture& texture = content.checkerTexture;
+    const float* scaleOffset = kind == ShadingModelSceneKind::RectTexture
+                                   ? RectSceneTextureScaleOffset
+                                   : RectSceneTextureScaledScaleOffset;
+    desc.rectSourceTexture = render::RenderTextureRef{texture.handle.slot};
+    desc.rectSourceTextureMips = texture.mips;
+    desc.rectSourceTextureSize[0] = texture.extent.x;
+    desc.rectSourceTextureSize[1] = texture.extent.y;
+    desc.rectSourceTextureSwizzle = texture.swizzle;
+    for (uint32 index = 0; index < 4; ++index) {
+        desc.rectSourceTextureScaleOffset[index] = scaleOffset[index];
+    }
+}
+
+// 장면 O 텍스처 판의 CPU atlas다: 체커(16 × 16 사분면, 선형 값 = sRGB 0·255)를 렌더러와 같은
+// 배치·채움·필터로 만든다. GLES 장치는 셰이더가 source texture를 읽지 않아 만들지 않는다.
+void BuildRectSceneAtlas(const graphics::Device& device, const LoadedContent& content,
+                         ShadingModelSceneReadback& out) noexcept {
+    out.rectAtlasPresent = false;
+    const bool textured = out.kind == ShadingModelSceneKind::RectTexture ||
+                          out.kind == ShadingModelSceneKind::RectTextureScaled;
+    if (!textured || device.Info().backend == graphics::Backend::OpenGL) {
+        return;
+    }
+
+    const UploadedTexture& texture = content.checkerTexture;
+    const graphics::ChannelSwizzle& swizzle = texture.swizzle;
+    const bool rgbIdentity = swizzle.red == graphics::SwizzleSource::Red &&
+                             swizzle.green == graphics::SwizzleSource::Green &&
+                             swizzle.blue == graphics::SwizzleSource::Blue;
+    Check(!texture.handle.IsNull() && texture.mips == 1 && rgbIdentity &&
+              texture.extent.x == static_cast<uint32>(TestTextureTexels) &&
+              texture.extent.y == static_cast<uint32>(TestTextureTexels),
+          "scene O checker source texture is the 16 x 16 quadrant texture without mips");
+    constexpr uint32 Side = static_cast<uint32>(TestTextureTexels);
+    Vec3d checker[Side * Side];
+    for (uint32 y = 0; y < Side; ++y) {
+        for (uint32 x = 0; x < Side; ++x) {
+            const float* color =
+                CheckerQuadrants[(x >= Side / 2 ? 1u : 0u) + (y >= Side / 2 ? 2u : 0u)];
+            checker[y * Side + x] = Vec3d(color[0], color[1], color[2]);
+        }
+    }
+
+    const float* scaleOffset = out.kind == ShadingModelSceneKind::RectTexture
+                                   ? RectSceneTextureScaleOffset
+                                   : RectSceneTextureScaledScaleOffset;
+    out.rectAtlasPresent = BuildReferenceRectAtlas(Span<const Vec3d>(checker, Side * Side), Side,
+                                                   Side, scaleOffset, out.rectAtlas);
+    Check(out.rectAtlasPresent, "scene O CPU source texture atlas builds");
 }
 
 // 장면 G view 순서다: Forward+, 같은 카메라 Deferred, DefaultLit만 보는 Deferred.
@@ -5492,7 +5563,10 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     out.irisNormal = content.irisNormal;
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
         out.lights[index] = ShadingModelLight(index, false, out.kind);
+        ApplyRectSceneTexture(content, out.kind, out.lights[index]);
     }
+
+    BuildRectSceneAtlas(device, content, out);
 
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     if (!out.pixels.TryResize(pixels)) {
@@ -5589,8 +5663,10 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
         lightIds[index] = render::RenderLightId{SlotHandle{index, 1}};
         lightAdds[index] = render::RenderLightAdd{lightIds[index], out.lights[index]};
-        lightUpdates[index] =
-            render::RenderLightUpdate{lightIds[index], ShadingModelLight(index, true, out.kind)};
+        // 그림자 프레임은 같은 광원(장면 O 텍스처 판의 source texture 포함)에 그림자만 켠다.
+        render::RenderLightDesc shadowed = out.lights[index];
+        shadowed.castShadows = true;
+        lightUpdates[index] = render::RenderLightUpdate{lightIds[index], shadowed};
     }
 
     // 장면 I 투과 프레임(32.6.19절 RS9b2c1·32.7절 RS9b2c2)의 판 instance(큐브 뒤 번호 — 경우마다
@@ -10331,6 +10407,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0001").Value(),
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0002").Value(),
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0003").Value()};
+            constexpr usize CheckerTextureIndex = 0;
             constexpr usize SwapTextureIndex = 2;
             bool loaded = leases.TryEnsureCapacity(TestMaterialCount + 4).IsOk();
             const usize textureCount = testContent ? sizeof(textureIds) / sizeof(textureIds[0]) : 0;
@@ -10356,15 +10433,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         return;
                     }
 
+                    uint32 mips = 0;
+                    graphics::ChannelSwizzle swizzle;
                     auto uploaded = UploadTexture(device, handles, allocator, *textureValue.Value(),
-                                                  *packageValue.Value());
+                                                  *packageValue.Value(), mips, swizzle);
                     loaded = loaded && uploaded.IsOk();
                     if (uploaded) {
                         const Texture& value = *textureValue.Value();
                         (void)content.textures.TryPushBack(UploadedTexture{
                             object, uploaded.Value(),
                             material::MaterialTextureExtent{value.platformData.sizeX,
-                                                            value.platformData.sizeY, 1}});
+                                                            value.platformData.sizeY, 1},
+                            mips, swizzle});
                     }
                 });
             }
@@ -10449,6 +10529,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             if (loaded && testContent) {
                 content.swapTexture =
                     render::RenderTextureRef{content.textures[SwapTextureIndex].handle.slot};
+                content.checkerTexture = content.textures[CheckerTextureIndex];
             }
 
             // 엔진 기본 머티리얼(고정 id)을 읽는다.
@@ -10629,6 +10710,24 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
                     false, removals, barnRun);
                 CheckAreaLightScene(name, rectRun, barnRun, &Check);
+                // 장면 O 텍스처 판(rect source texture 체커 — 32.14.5절 RS9e2c)과 그 배율·offset
+                // 판이다.
+                ShadingModelSceneReadback textureRun(allocator);
+                textureRun.kind = ShadingModelSceneKind::RectTexture;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
+                    false, removals, textureRun);
+                CheckAreaLightScene(name, rectRun, textureRun, &Check);
+                ShadingModelSceneReadback scaledRun(allocator);
+                scaledRun.kind = ShadingModelSceneKind::RectTextureScaled;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
+                    false, removals, scaledRun);
+                CheckAreaLightScene(name, textureRun, scaledRun, &Check);
             }
 
             // 장면 I(subsurface profile — GBuffer D 행·문턱·atlas)를 그려 대조한다(32.6.12절

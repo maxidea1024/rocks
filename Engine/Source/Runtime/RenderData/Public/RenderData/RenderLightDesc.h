@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Math/Vector3.h>
+#include <GraphicsTypes/ChannelSwizzle.h>
 #include <RenderData/RenderIds.h>
 
 // 장면 광원 기술이다(Docs/Design/Renderer 24.2절 — RS1). 게임 lane이 단위 변환·온도·밝기를 반영한
@@ -75,6 +76,15 @@ struct RenderLightDesc {
     // 쓴다(기본은 UE 기본 88°·20 cm).
     float rectBarnCosAngle = RenderRectLightMinBarnCosAngle;
     float rectBarnLength = 20.0f;
+    // rect source texture(UE SourceTexture — Renderer 32.14.5절 RS9e2c)다: 렌더 lane 텍스처
+    // handle(없으면 null — 게임 lane은 Ready Texture2D만 보내고 이 desc를 바꾼 packet이 끝날 때까지
+    // 잡는다), GPU mip 수, 논리 크기(쿠킹 mip 0), 쿠킹 swizzle(atlas 채우기가 적용), UV (배율 xy,
+    // offset xy)(UE SourceTextureScale·SourceTextureOffset — 각 [0, 1])다.
+    RenderTextureRef rectSourceTexture;
+    uint32 rectSourceTextureMips = 0;
+    uint32 rectSourceTextureSize[2] = {};
+    graphics::ChannelSwizzle rectSourceTextureSwizzle;
+    float rectSourceTextureScaleOffset[4] = {1.0f, 1.0f, 0.0f, 0.0f};
     float specularScale = 1.0f;
     float diffuseScale = 1.0f;
     // lighting channel 비트(RenderLightChannelMask 안)다.

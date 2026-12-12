@@ -167,9 +167,9 @@ void FillReflectionCapture(const ReflectionCaptureComponent& capture,
                            RenderLightRead& read) noexcept {
     render::RenderReflectionCaptureDesc& desc = read.capture;
     // 원천(30.3절 RS7b5a — UE ReflectionSourceType·Cubemap·SourceCubemapAngle)이다.
-    read.specifiedCubemap = capture.SourceType() == ReflectionSourceType::SpecifiedCubemap;
-    read.cubemap = read.specifiedCubemap ? capture.Cubemap().asset : AssetId{};
-    desc.source = read.specifiedCubemap ? render::RenderReflectionCaptureSource::SpecifiedCubemap
+    read.specifiedTexture = capture.SourceType() == ReflectionSourceType::SpecifiedCubemap;
+    read.texture = read.specifiedTexture ? capture.Cubemap().asset : AssetId{};
+    desc.source = read.specifiedTexture ? render::RenderReflectionCaptureSource::SpecifiedCubemap
                                         : render::RenderReflectionCaptureSource::CapturedScene;
     desc.sourceCubemapAngle = static_cast<double>(capture.SourceCubemapAngle());
     const Mat4d localToWorld = capture.WorldMatrix();
@@ -247,11 +247,11 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
             read.sky.cubemapResolution =
                 sky.CubemapResolution() > 0 ? static_cast<uint32>(sky.CubemapResolution()) : 0u;
             read.sky.skyDistanceThreshold = static_cast<double>(sky.SkyDistanceThreshold());
-            read.specifiedCubemap = sky.SourceType() == SkyLightSourceType::SpecifiedCubemap;
-            read.sky.source = read.specifiedCubemap ? render::RenderSkyLightSource::SpecifiedCubemap
+            read.specifiedTexture = sky.SourceType() == SkyLightSourceType::SpecifiedCubemap;
+            read.sky.source = read.specifiedTexture ? render::RenderSkyLightSource::SpecifiedCubemap
                                                     : render::RenderSkyLightSource::CapturedScene;
             // 지정 cube(30.3절 RS7b5a — handle은 장면 연결이 채운다)다.
-            read.cubemap = read.specifiedCubemap ? sky.Cubemap().asset : AssetId{};
+            read.texture = read.specifiedTexture ? sky.Cubemap().asset : AssetId{};
             read.sky.sourceCubemapAngle = static_cast<double>(sky.SourceCubemapAngle());
         })) {
         return read;
@@ -272,6 +272,16 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
             read.light.sourceLength = 0.5f * rect.SourceHeight();
             read.light.rectBarnCosAngle = math::Cos(math::DegreesToRadians(rect.BarnDoorAngle()));
             read.light.rectBarnLength = rect.BarnDoorLength();
+            // source texture(32.14.5절 RS9e2c — handle·크기는 장면 연결이 채운다).
+            read.texture = rect.SourceTexture().asset;
+            read.specifiedTexture = !read.texture.IsNull();
+            read.textureDimension = graphics::TextureDimension::Texture2D;
+            const Vec2 scale = rect.SourceTextureScale();
+            const Vec2 offset = rect.SourceTextureOffset();
+            read.light.rectSourceTextureScaleOffset[0] = scale.x;
+            read.light.rectSourceTextureScaleOffset[1] = scale.y;
+            read.light.rectSourceTextureScaleOffset[2] = offset.x;
+            read.light.rectSourceTextureScaleOffset[3] = offset.y;
         })) {
         return read;
     }

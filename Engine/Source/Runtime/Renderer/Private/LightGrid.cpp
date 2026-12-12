@@ -1,4 +1,5 @@
 #include <Renderer/LightGrid.h>
+#include <Renderer/RectLightAtlas.h>
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
@@ -214,8 +215,10 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
         }
     }
 
+    // w: rect source texture atlas 최대 mip(32.14.5절 RS9e2c — 기본은 무효 mip, 렌더러가 슬롯이
+    // 있는 rect만 고친다).
     out[5] = shader::ShaderFloat4{desc.specularScale, desc.diffuseScale, static_cast<float>(flags),
-                                  0.0f};
+                                  RectLightAtlasInvalidMip};
     // 6: 그림자(26.7절 — 렌더러가 그림자 프레임을 만든 뒤 채운다, 기본은 그림자 없음).
     out[6] = shader::ShaderFloat4{0.0f, 0.0f, 1.0f, 1.0f};
     // 7: rect barn door(32.14절 RS9e2b — rect가 아니면 셰이더가 읽지 않는다), IES slice·광원 함수
