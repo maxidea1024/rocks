@@ -117,11 +117,13 @@ Result<void> ShellAssetKinds::Register(AssetKindRegistry& kinds, TypeRegistry& t
             continue;
         }
 
+        // 조회 오류(없음 말고)와 등록 실패는 그 형식만 빠지고 Error다(33장 33.4절 2 — 나머지 종류는
+        // 남는다).
         if (!lease) {
-            Log::Warning(LogEditorFramework,
-                         "The asset kind '{Type}' is not registered because the type could not be "
-                         "found ({Error})",
-                         row.toolName, ErrorCodeName(lease.Error()));
+            Log::Error(LogEditorFramework,
+                       "The asset kind '{Type}' is not registered because the type could not be "
+                       "found ({Error})",
+                       row.toolName, ErrorCodeName(lease.Error()));
             continue;
         }
 
@@ -133,10 +135,13 @@ Result<void> ShellAssetKinds::Register(AssetKindRegistry& kinds, TypeRegistry& t
                                      .open = {},
                                      .lease = {}});
         if (!token) {
-            Reset();
-            return Result<void>::Failure(token.Error());
+            Log::Error(LogEditorFramework,
+                       "The asset kind '{Type}' could not be registered ({Error})", row.toolName,
+                       ErrorCodeName(token.Error()));
+            continue;
         }
 
+        // 칸은 위에서 표 크기만큼 잡았다.
         (void)tokens_.TryPushBack(Move(token.Value()));
     }
 

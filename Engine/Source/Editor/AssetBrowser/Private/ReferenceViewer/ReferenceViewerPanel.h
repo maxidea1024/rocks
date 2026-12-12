@@ -60,6 +60,12 @@ public:
         browsing_ = browsing;
     }
 
+    // 뿌리가 바뀔 때(SetRoots 성공 — 패널 안 Make Root·두 번 누르기 포함) 새 뿌리로 부른다. 모듈이
+    // 닫았다 다시 열 때 보일 마지막 뿌리를 기억한다(span은 부르는 동안만 유효).
+    void SetOnRootsChanged(Delegate<void(Span<const AssetId>)>&& callback) noexcept {
+        rootsChanged_ = Move(callback);
+    }
+
     // 부품을 만든다. 오류: 할당 실패, 두 번 부르면 AlreadyExists.
     Result<void> Initialize() noexcept;
 
@@ -106,9 +112,11 @@ private:
     void OnSelection(ReferenceViewerSide side) noexcept;
     // 행을 쓴다(More는 폭 늘리기, 에셋은 open이면 종류로 열기 아니면 뿌리로).
     void Activate(uint64 key, bool open) noexcept;
-    void MakeRoot(uint64 key) noexcept;
-    void OpenAsset(uint64 key) noexcept;
-    bool CanOpenAsset(uint64 key) const noexcept;
+    // 행 동작은 에셋 id로 한다 — 메뉴가 열린 동안 모델을 다시 만들면 행 키가 다른 마디를 가리킬
+    // 수 있다(동작할 때 색인에서 다시 찾는다).
+    void MakeRoot(AssetId asset) noexcept;
+    void OpenAsset(AssetId asset) noexcept;
+    bool CanOpenAsset(AssetId asset) const noexcept;
     void ToggleKind(uint32 bit) noexcept;
     Result<SharedPtr<ui::Element>> MakeFiltersMenu() noexcept;
     Result<SharedPtr<ui::Element>> MakeRowMenu() noexcept;
@@ -119,6 +127,7 @@ private:
     const AssetIndex& index_;
     SharedPtr<ui::TextShaper> shaper_;
     AssetKindRegistry* kinds_ = nullptr;
+    Delegate<void(Span<const AssetId>)> rootsChanged_;
     ShellAssetBrowsing* browsing_ = nullptr;
     ReferenceViewerModel model_;
     SharedPtr<ui::VerticalStack> stack_;

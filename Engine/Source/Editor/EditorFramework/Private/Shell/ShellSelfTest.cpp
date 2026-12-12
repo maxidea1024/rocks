@@ -116,9 +116,6 @@ constexpr StringView ProjectsWindowFileName = "ProjectsWindow.ppm";
 constexpr StringView AutosaveRestoreFileName = "AutosaveRestore.ppm";
 // Save Content 물음 캡처 파일과 단추 번호다(33.10절 10 — Save Selected·Don't Save·Cancel 순).
 constexpr StringView SaveContentFileName = "SaveContent.ppm";
-constexpr usize SaveContentSaveButton = 0;
-constexpr usize SaveContentDontSaveButton = 1;
-constexpr usize SaveContentCancelButton = 2;
 constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
 // Open Level 대화상자 캡처다(Docs/Design/RocksStrata 33.13절 4 ST8d5b).
 constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
@@ -1690,16 +1687,18 @@ void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
         expect(false, "the Save Content prompt is captured");
     }
 
-    expect(dialog != nullptr && choose(*dialog, SaveContentCancelButton) && continued == 0,
+    expect(dialog != nullptr && choose(*dialog, static_cast<usize>(SaveContentButton::Cancel)) &&
+               continued == 0,
            "Cancel stops the exit chain");
     dialog = ask();
     check = saveContent.RowCheck(0);
     const bool unchecked = check != nullptr && check->SetState(ui::CheckState::Unchecked).IsOk();
-    expect(dialog != nullptr && unchecked && choose(*dialog, SaveContentSaveButton) &&
-               continued == 1,
+    expect(dialog != nullptr && unchecked &&
+               choose(*dialog, static_cast<usize>(SaveContentButton::Save)) && continued == 1,
            "Save Selected with nothing chosen saves nothing and continues");
     dialog = ask();
-    expect(dialog != nullptr && choose(*dialog, SaveContentDontSaveButton) && continued == 2,
+    expect(dialog != nullptr && choose(*dialog, static_cast<usize>(SaveContentButton::DontSave)) &&
+               continued == 2,
            "Don't Save continues the exit chain");
     const EditorPackageInfo* info = packages.Find(id);
     expect(info != nullptr && info->dirty, "the unsaved package stays dirty");

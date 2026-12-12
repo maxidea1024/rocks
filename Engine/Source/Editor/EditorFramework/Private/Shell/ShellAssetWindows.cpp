@@ -159,6 +159,19 @@ Result<void> ShellAssetWindows::Open(AssetId id) noexcept {
         return Result<void>::Success();
     }
 
+    // 닫기를 요청했지만 아직 닫히지 않은 창(Close 뒤 Step 전)은 되살린다 — 새 창을 열면 같은 문서를
+    // 두 창이 쓰다가 옛 창이 문서를 닫아 새 창까지 닫힌다.
+    for (UniquePtr<Entry>& entry : entries_) {
+        if (entry->id == id && entry->closing && entry->document != nullptr) {
+            entry->closing = false;
+            if (!hidden_) {
+                entry->window->NativeWindow().ShowAndActivate();
+            }
+
+            return Result<void>::Success();
+        }
+    }
+
     return OpenNew(id);
 }
 
