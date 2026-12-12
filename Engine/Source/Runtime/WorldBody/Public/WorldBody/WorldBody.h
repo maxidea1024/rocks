@@ -220,7 +220,9 @@ struct WorldBodyTableCheck {
 // - 표 정렬·중복 위반, subobject 행의 소유 타입이 그 subobject를 선언하지 않음: CorruptData
 //   (CorruptPackage).
 // - 표의 타입이 등록되지 않음: NotFound(그 TypeId를 Log Error로 남긴다).
-// - 저장 스키마가 지금보다 낮음: Unsupported(UnsupportedVersion — 클래스 마이그레이션이 없다).
+// - 저장 스키마가 지금보다 낮음: Cooked는 Unsupported(UnsupportedVersion — 다시 쿠킹), Editor는
+//   그 타입 등록 migrate(RuntimeTypeOps::migrate)가 있으면 계속(graph 로드가 노드마다 올린다),
+//   없으면 Unsupported(UnsupportedVersion). 둘 다 원인을 Log Error로 남긴다.
 // - 저장 스키마가 지금보다 높음: Cooked는 Unsupported(UnsupportedVersion), Editor는
 //   allowNewerReadOnly면 읽기 전용으로 계속, 아니면 Unsupported(NewerVersion).
 // - 기본값 지문이 다름: Cooked는 Unsupported(UnsupportedVersion), Editor는 계속(changedDefaults와
