@@ -22,7 +22,8 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
     options.names = registry.Names();
     ObjectRegistry temporary(allocator, registry.Types(), context, options);
     const ObjectAccessContext access = temporary.OwnerAccess();
-    // 호출자가 다른 Registry의 접근 scope 안(예: Engine이 연 Tryout World의 populate)에서 불러도
+    // 호출자가 다른 Registry의 접근 scope 안(예: Tryout World populate 동안 열린 Engine Registry
+    // scope)에서 불러도
     // 임시 Registry의 객체 접근은 그 Registry 문맥으로 한다 — 바깥 scope가 남으면 WrongContext다.
     ObjectAccessScope scope(access);
     ErrorCode error = ErrorCode::None;

@@ -36,13 +36,14 @@ inline constexpr uint32 TryoutDefaultGcWorkers = 2;
 // 기본 맵 이름이다(편집 레벨 이름을 모를 때 — 로그와 GameDirector::InitGame).
 inline constexpr StringView TryoutDefaultMapName = "Tryout";
 
-// Tryout 시작 설정이다. 빌린 값(로더·설정 문맥·game의 Span·subsystems)은 세션이 끝날 때까지
-// 살아야 한다.
+// Tryout 시작 설정이다. 빌린 값(로더·설정 문맥·game의 Span·defaultMap.options·subsystems)은
+// 세션이 끝날 때까지 살아야 한다.
 struct TryoutStartArgs {
     // 필수 — 프로세스 모듈 로더다(EngineConfig::modules). 같은 로더의 엔진 묶음을 셸이 하나 쥐면
     // Stop마다 묶음 모듈이 내려가지 않는다(STD175).
     ModuleLoader* modules = nullptr;
-    // Tryout 설정 문맥이다(선택 — STD180 2: 셸 설정 문맥과 따로 만든 것을 넘긴다).
+    // Tryout 설정 문맥이다(선택, 빌림 — STD180 2: 셸 설정 문맥과 따로 만들어 셸이 쥔 것을
+    // 넘긴다).
     config::ConfigContext* settings = nullptr;
     // 게임 시작 설명이다(SP-GM1 전에는 호출자가 만든다). defaultMap의 kind·populate는 세션이
     // 덮어쓴다(Tryout World, 복제 본문 편입). defaultMap.name이 비면 mapName을 쓴다.
@@ -85,8 +86,10 @@ public:
 
     // 세션을 시작한다: Engine 초기화(엔진 묶음·타입 등록·GameInstance) → 기본 맵을 Tryout World로
     // 열고 body를 편입 → BeginPlay. 성공하면 Running이다. 실패하면 만든 것을 거꾸로 정리하고
-    // Failed다(Error 로그 한 번 — 편입 실패의 진단은 Diagnostic()). 오류: Idle이 아님 Busy, 로더
-    // 없음 InvalidArgument, Engine 초기화·맵 열기·편입의 오류, 할당 실패.
+    // Failed다. 원인 Error는 실패한 쪽(Engine·편입)이 남기고 세션은 다시 기록하지 않는다 — 세션
+    // 기록은 문맥 "Session=Tryout<n>"이 붙는다(편입 실패의 진단은 Diagnostic()). Engine 정리가
+    // Busy로 끝나지 않으면 Stopping에 남고 다음 Step이 마저 정리한 뒤 Failed다. 오류: Idle이 아님
+    // Busy, 로더 없음 InvalidArgument, Engine 초기화·맵 열기·편입의 오류, 할당 실패.
     Result<void> Start(TryoutStartArgs&& args, TryoutLevelBody&& body) noexcept;
 
     // 끝내기를 요청한다(표시만 — 다음 Step이 끝낸다, UE RequestEndPlayMap). Running이 아니면
@@ -94,22 +97,24 @@ public:
     void RequestStop() noexcept;
 
     // 셸 프레임 한 번이다: 끝내기 요청이 있거나 Stopping이면 Engine Shutdown(Busy면 Stopping에
-    // 남고 다음 Step에 다시 — Warning 한 번), 아니면 RunFrame 한 번. Stopped·Failed면 아무것도 하지
-    // 않는다. 오류: Idle InvalidArgument, RunFrame의 오류(Engine이 이미 기록했다 — 세션은 계속
-    // 돈다), Shutdown의 Busy 밖 오류.
+    // 남고 다음 Step에 다시 — Warning 한 번), 아니면 RunFrame 한 번. pause 중이면 RunFrame 전에
+    // 그 뒤 생긴 World에도 pause를 건다. 게임이 Engine::RequestExit를 부르면 끝내기 요청으로 본다
+    // (UE PIE quit → RequestEndPlayMap). Stopped·Failed면 아무것도 하지 않는다. 오류: Idle
+    // InvalidArgument, RunFrame 안에서 부름 Busy(호출 순서 오류 — STD180 4), RunFrame의 오류
+    // (Engine이 이미 기록했다 — 세션은 계속 돈다), Shutdown의 Busy 밖 오류.
     Result<void> Step() noexcept;
 
     // 세션 Engine의 모든 World를 pause·resume한다(UE bDebugPauseExecution — 35.5절 5). pause 중에도
-    // Step은 RunFrame을 돌린다. 오류: Running이 아님 InvalidArgument.
+    // Step은 RunFrame을 돌린다. 오류: Running이 아님 InvalidArgument, RunFrame 안 Busy.
     Result<void> SetPaused(bool paused) noexcept;
 
     bool IsPaused() const noexcept {
         return paused_;
     }
 
-    // pause 중 다음 RunFrame이 정확히 한 tick을 돌게 한다(UE bDebugFrameStepExecution). 오류:
-    // Running이 아님 InvalidArgument, pause 중이 아님 InvalidArgument(GameClock 규칙), World 시계의
-    // 오류.
+    // pause 중 다음 RunFrame이 정확히 한 tick을 돌게 한다(UE bDebugFrameStepExecution). 모든
+    // World가 pause인지 먼저 보고 건다(일부에만 걸리지 않는다). 오류: Running이 아님·pause 중이
+    // 아님 InvalidArgument(GameClock 규칙), RunFrame 안 Busy, World 시계의 오류.
     Result<void> RequestSingleStep() noexcept;
 
     TryoutState State() const noexcept {
@@ -144,8 +149,10 @@ private:
     // GameInstanceClient가 기본 맵을 열 때 부른다(MapPopulate) — 복제 본문을 편입한다.
     static Result<void> PopulateTryoutWorld(World& world, void* context) noexcept;
 
-    // Engine을 끝낸다(Busy면 Stopping에 남는다).
+    // Engine을 끝낸다(Busy면 Stopping에 남는다). 끝나면 시작 실패 정리면 Failed, 아니면 Stopped다.
     Result<void> FinishStop() noexcept;
+    // pause 중이면 pause가 아닌 World(그 뒤 열린 World)에 pause를 건다.
+    void KeepPaused() noexcept;
     // Engine·client를 놓는다.
     void ReleaseEngine() noexcept;
 
@@ -155,8 +162,12 @@ private:
     bool stopRequested_ = false;
     bool stopBusyNoted_ = false;
     bool paused_ = false;
+    // 시작 실패 뒤 Engine 정리가 Busy로 남아 Stopping이다(끝나면 Failed).
+    bool startFailed_ = false;
     uint64 frames_ = 0;
     String mapName_;
+    // 로그 문맥 값 "Tryout<n>"이다(LogContextScope "Session").
+    String contextName_;
     GameInstanceConfig game_{};
     TryoutLevelBody body_;
     TryoutLevelAdoption adoption_{};

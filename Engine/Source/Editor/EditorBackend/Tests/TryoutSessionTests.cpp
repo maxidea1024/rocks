@@ -39,6 +39,11 @@ constexpr double SessionFrameSeconds = 1.0 / 60.0;
 constexpr uint32 SessionFrames = 5;
 // Play/Stop 반복 수다(PI06).
 constexpr uint32 PlayStopRounds = 1000;
+// 편집 World 문맥이다("TRYSES").
+constexpr ContextId EditSceneContext{0x545259534553ull, 1};
+// 시험 World 시간 단계의 프레임 delta 상한(초)·최대 하위 단계 수다.
+constexpr double SessionMaxFrameSeconds = 0.25;
+constexpr uint32 SessionMaxSubsteps = 8;
 
 Result<void> RegisterSessionFixtures(ModuleRegistration& modules) noexcept {
     return generated::WorldTestFixtures::RegisterModuleTypes(modules);
@@ -55,8 +60,8 @@ struct EditScene {
         WorldDesc desc;
         desc.name = "TryoutSessionEdit";
         desc.kind = WorldKind::Editor;
-        desc.context = {0x545259534553ull, 1};
-        desc.timeStep = {SessionFrameSeconds, 0.25, 8};
+        desc.context = EditSceneContext;
+        desc.timeStep = {SessionFrameSeconds, SessionMaxFrameSeconds, SessionMaxSubsteps};
         auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
         if (!made || !made.Value()->Initialize()) {
             return;
@@ -111,7 +116,7 @@ TryoutStartArgs SessionArgs(uint32 id) noexcept {
     args.gcWorkers = 0;
     args.sessionId = id;
     args.mapName = "SessionMain";
-    args.game.timeStep = {SessionFrameSeconds, 0.25, 8};
+    args.game.timeStep = {SessionFrameSeconds, SessionMaxFrameSeconds, SessionMaxSubsteps};
     return args;
 }
 
@@ -174,6 +179,7 @@ TEST(TryoutSession_StartsStepsAndStops) {
     }
 
     CHECK(session.Frames() == SessionFrames);
+    CHECK(session.GetEngine()->Time().frameIndex == SessionFrames);
     // 편집 World는 그대로다(Tryout은 사본만 돌린다).
     CHECK(CountActors(*scene.edit) == SessionActors + 1);
 
@@ -212,12 +218,16 @@ TEST(TryoutSession_PauseAndSingleStep) {
     REQUIRE(session.Step());
     CHECK(world->Clock().GameTimeSeconds() == paused);
 
-    // 한 프레임 진행은 정확히 한 step이다.
+    CHECK(!world->LastStep().singleStep && world->LastStep().fixedSteps == 0);
+
+    // 한 프레임 진행은 정확히 한 step이다(그 프레임만 디버그 단일 스텝이고 고정 스텝 하나).
     REQUIRE(session.RequestSingleStep());
     REQUIRE(session.Step());
     const double stepped = world->Clock().GameTimeSeconds();
+    CHECK(world->LastStep().singleStep && world->LastStep().fixedSteps == 1);
     CHECK(stepped > paused);
     REQUIRE(session.Step());
+    CHECK(!world->LastStep().singleStep && world->LastStep().fixedSteps == 0);
     CHECK(world->Clock().GameTimeSeconds() == stepped);
 
     REQUIRE(session.SetPaused(false));
@@ -255,7 +265,7 @@ TEST(TryoutSession_StartFailuresClean) {
         args.registerModuleTypes = nullptr;
         TryoutLevelBody body(env.allocator);
         REQUIRE(scene.Copy(body));
-        CHECK(!session.Start(Move(args), Move(body)));
+        CHECK(session.Start(Move(args), Move(body)).Error() == ErrorCode::NotFound);
         CHECK(session.State() == TryoutState::Failed && session.GetEngine() == nullptr);
         CHECK(session.Step());
     }
@@ -266,11 +276,34 @@ TEST(TryoutSession_StartFailuresClean) {
         TryoutLevelBody body(env.allocator);
         REQUIRE(scene.Copy(body));
         REQUIRE(body.bytes.TryResize(body.bytes.Size() / 2));
-        CHECK(!session.Start(SessionArgs(5), Move(body)));
+        CHECK(session.Start(SessionArgs(5), Move(body)).Error() == ErrorCode::CorruptData);
+        CHECK(session.Diagnostic() == AssetDiagnosticCode::CorruptPackage);
         CHECK(session.State() == TryoutState::Failed && session.GetEngine() == nullptr);
     }
 
     CHECK(test::ProcessModules().EngineGroupUsers() == users);
+}
+
+// 게임이 Engine::RequestExit를 부르면 세션이 끝내기 요청으로 보고 다음 Step이 끝낸다(UE PIE
+// quit → RequestEndPlayMap).
+TEST(TryoutSession_GameExitStops) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+
+    TryoutSession session(env.allocator);
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(scene.Copy(body));
+    REQUIRE(session.Start(SessionArgs(6), Move(body)));
+    REQUIRE(session.Step());
+    session.GetEngine()->RequestExit();
+    REQUIRE(session.Step());
+    CHECK(session.State() == TryoutState::Running);
+    REQUIRE(session.Step());
+    CHECK(session.State() == TryoutState::Stopped && session.GetEngine() == nullptr);
 }
 
 TEST(TryoutSession_RepeatedPlayStopLeavesNothing) {
