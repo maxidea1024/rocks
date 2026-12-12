@@ -26,8 +26,9 @@ class ShellLevels;
 // 셸 Tryout 재료다(Docs/Design/RocksStrata 35.13절 — ST10b3, UE PlayLevel.cpp
 // RequestPlaySession·StartQueuedPlaySessionRequest·RequestEndPlayMap). Tryout 세션 하나(ST10d 전)와
 // 엔진 묶음 참조(STD175 — 첫 Play 때 쥐고 소멸 때 놓는다), 주 창 명령 목록(`Strata.PlayWorld`의
-// Play·Stop 매핑)을 소유하고 레벨 세션을 관찰한다. Play·Stop은 표시만 하고 셸 프레임 갱신의
-// Tick이 시작·RunFrame·끝을 한다(STD179·STD180 — 셸 프레임 경계).
+// Play·Stop·Toggle·Pause·Resume·Skip 매핑 — 35.14절)을 소유하고 레벨 세션을 관찰한다. Play·Stop은
+// 표시만 하고 셸 프레임 갱신의 Tick이 시작·RunFrame·끝을 한다(STD179·STD180 — 셸 프레임 경계).
+// Pause·Resume·Skip은 그 자리에서 한다(35.14절 3).
 //
 // 사용(셸 RunWindows):
 //   ShellTryout tryout(allocator, *args.modules, levels, notifications);
@@ -46,8 +47,8 @@ public:
     ShellTryout(const ShellTryout&) = delete;
     ShellTryout& operator=(const ShellTryout&) = delete;
 
-    // Play·Stop 명령 목록을 만들고 레벨 세션 관찰을 시작한다(단축키는 bindings의 지금 값). 셋·
-    // bindings는 이 객체보다 오래 산다. 두 번 부르면 AlreadyExists, 그 밖은 매핑·할당 오류다.
+    // Strata.PlayWorld 명령 목록을 만들고 레벨 세션 관찰을 시작한다(단축키는 bindings의 지금 값).
+    // 셋· bindings는 이 객체보다 오래 산다. 두 번 부르면 AlreadyExists, 그 밖은 매핑·할당 오류다.
     Result<void> Initialize(const ui::CommandSet& playWorld,
                             const ui::BindingManager& bindings) noexcept;
 
@@ -107,6 +108,8 @@ public:
 private:
     // Tick 본문이다(재진입 표지 안).
     void TickSession() noexcept;
+    // 세션이 없는 셸 프레임의 PendingWork 결과 적용이다(35.6절 — Engine이 없으면 셸 몫).
+    void ApplyPendingWork() noexcept;
     // 시작 요청을 처리한다(35.13절 3). 실패는 원인 로그 뒤 알림 하나다.
     void StartSession() noexcept;
     // 시작 실패 알림이다(Show Log).
@@ -131,6 +134,8 @@ private:
     bool engineGroupHeld_ = false;
     bool listening_ = false;
     bool ticking_ = false;
+    bool reentryReported_ = false;
+    bool pendingWorkFailing_ = false;
 };
 
 } // namespace rocks::editor

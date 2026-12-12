@@ -9,10 +9,12 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <Engine/PendingWorkRegistry.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <PlatformWindow/Window.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 
@@ -90,7 +92,8 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
         mapped = list.Value()->Map(
             PlayWorldTogglePauseCommand,
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->TogglePause(); }),
-             .canExecute = Delegate<bool()>::CreateLambda(running)});
+             .canExecute = Delegate<bool()>::CreateLambda(running),
+             .isVisible = Delegate<bool()>::CreateLambda(running)});
     }
 
     if (mapped) {
@@ -224,6 +227,8 @@ void ShellTryout::RequestPlay() noexcept {
     }
 
     playRequested_ = true;
+    // 이번 Step의 유휴 대기 상한은 입력 처리 전에 정해졌으므로 깨워 다음 셸 프레임을 바로 돈다.
+    platform::WakeMessageWait();
 }
 
 void ShellTryout::RequestStop() noexcept {
@@ -247,15 +252,21 @@ void ShellTryout::Tick() noexcept {
     // STD180 (5): Tick은 셸 프레임 갱신에서만 한 번 돈다. Tryout RunFrame 안에서 셸 펌프가 다시
     // 프레임 갱신을 부르면(막는 작업의 진행 창 등) 들어가지 않는다.
     if (ticking_) {
-        Log::Error(LogEditorFramework,
-                   "The Tryout tick was re-entered from inside a Tryout frame; the nested tick "
-                   "is skipped");
+        // 중첩 구간마다 한 번만 알린다(중첩 루프가 프레임마다 다시 부를 수 있다).
+        if (!reentryReported_) {
+            Log::Error(LogEditorFramework,
+                       "The Tryout tick was re-entered from a nested shell frame; nested ticks "
+                       "are skipped");
+            reentryReported_ = true;
+        }
+
         return;
     }
 
     ticking_ = true;
     TickSession();
     ticking_ = false;
+    reentryReported_ = false;
 }
 
 void ShellTryout::TickSession() noexcept {
@@ -265,6 +276,7 @@ void ShellTryout::TickSession() noexcept {
     }
 
     if (!session_) {
+        ApplyPendingWork();
         return;
     }
 
@@ -273,6 +285,25 @@ void ShellTryout::TickSession() noexcept {
     if (state == TryoutState::Stopped || state == TryoutState::Failed) {
         session_.Reset();
     }
+}
+
+void ShellTryout::ApplyPendingWork() noexcept {
+    // 등록소는 엔진 묶음이 올린다 — 묶음이 내려가 있으면 적용할 일도 없다.
+    PendingWorkRegistry* registry = modules_.Services().Find<PendingWorkRegistry>();
+    if (registry == nullptr) {
+        return;
+    }
+
+    PendingWorkPumpParams pump;
+    pump.timeBudgetNanoseconds = PendingWorkFrameBudgetNanoseconds;
+    auto applied = registry->ApplyCompleted(pump);
+    // 연속 실패는 첫 번째만 알린다(Engine 프레임과 같은 규칙).
+    if (!applied && !pendingWorkFailing_) {
+        Log::Warning(LogEditorFramework, "Pending work results could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
+
+    pendingWorkFailing_ = !applied;
 }
 
 void ShellTryout::StartSession() noexcept {

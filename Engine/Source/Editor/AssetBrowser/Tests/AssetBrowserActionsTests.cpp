@@ -11,6 +11,8 @@
 #include <Core/Text/NameComponent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Localization/TextContext.h>
+#include <Progress/ProgressHub.h>
+#include <Progress/ProgressSnapshot.h>
 #include <TestSupport/Test.h>
 
 #include <initializer_list>
@@ -114,6 +116,8 @@ public:
     void ResolveImportConflict(const AssetBrowserImportConflict& conflict,
                                ImportConflictCallback&& onAnswer) noexcept override {
         ++conflictAsked;
+        Delegate<void()> asked = Move(onConflict);
+        (void)asked.ExecuteIfBound();
         lastOverwrite = conflict.overwrite;
         lastMore = conflict.more;
         (void)conflictPath.TryAssign(conflict.path);
@@ -186,6 +190,8 @@ public:
     Delegate<void()> beforeDiscardAnswer;
     // 삭제 확인에 답하기 직전에 부른다(한 번 쓰고 지운다).
     Delegate<void()> beforeDeleteAnswer;
+    // 충돌 물음을 받자마자 부른다(물음이 열리는 바퀴 안 — 한 번 쓰고 지운다).
+    Delegate<void()> onConflict;
     Array<String> referencers;
     Array<AssetBrowserFailureKind> failures;
     Array<String> failurePaths;
@@ -295,6 +301,69 @@ struct ImportActionsScene {
     FakePrompter prompter;
     AssetBrowserActions actions;
     DoneProbe done;
+    bool ready = false;
+};
+
+// 시험 동안 진행 hub를 켜고 사건을 당긴다(23.9절 ST8c5 — 셸이 켜는 hub와 같다).
+struct ImportProgressHub {
+    explicit ImportProgressHub(Allocator& allocator) noexcept : snapshot(allocator) {
+        initialized = ProgressHub::Get().Initialize(allocator, {}).IsOk();
+        ready = initialized && Pull();
+    }
+
+    ~ImportProgressHub() noexcept {
+        if (initialized) {
+            ProgressHub::Get().Shutdown();
+        }
+    }
+
+    ImportProgressHub(const ImportProgressHub&) = delete;
+    ImportProgressHub& operator=(const ImportProgressHub&) = delete;
+
+    // 앞서 당긴 뒤의 사건과 살아 있는 작업을 당긴다.
+    bool Pull() noexcept {
+        return ProgressHub::Get().Snapshot(snapshot, cursor).IsOk();
+    }
+
+    usize Count(ProgressEventKind kind) const noexcept {
+        usize count = 0;
+        for (const ProgressEvent& event : snapshot.events) {
+            count += event.kind == kind ? 1 : 0;
+        }
+
+        return count;
+    }
+
+    const ProgressEvent* First(ProgressEventKind kind) const noexcept {
+        for (const ProgressEvent& event : snapshot.events) {
+            if (event.kind == kind) {
+                return &event;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // 살아 있는 Blocking 작업에 취소를 요청한다(진행 창 Cancel과 같다). 요청한 수다.
+    usize CancelBlocking() noexcept {
+        if (!Pull()) {
+            return 0;
+        }
+
+        usize cancelled = 0;
+        for (const ProgressTaskView& task : snapshot.tasks) {
+            if (task.presentation == ProgressPresentation::Blocking &&
+                ProgressHub::Get().RequestCancel(task.id).IsOk()) {
+                ++cancelled;
+            }
+        }
+
+        return cancelled;
+    }
+
+    ProgressSnapshot snapshot;
+    uint64 cursor = 0;
+    bool initialized = false;
     bool ready = false;
 };
 
@@ -961,6 +1030,88 @@ TEST(AssetBrowserActions_ImportDeferredAnswers) {
     REQUIRE(prompter.ReleaseDiscard());
     CHECK(!actions.IsBusy() && fixture.done.calls == calls + 3 &&
           fixture.fixture.ValueOf(rockId) == 9 && history.UndoCount() == records);
+}
+
+// 임포트·재임포트 진행 창(23.9절 ST8c5): 바퀴마다 Blocking 작업 하나(제목·취소 가능 여부),
+// 물음을 기다리기 직전 Cancel은 답한 파일 뒤 남은 파일을 건너뛰고 새 작업을 열지 않는다.
+TEST(AssetBrowserActions_ImportProgress) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportProgressHub hub(env.allocator);
+    REQUIRE(hub.ready);
+    ImportActionsScene fixture(env, "actions-import-progress", "actions-import-progress-engine",
+                               true);
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.fixture.scene;
+    FakePrompter& prompter = fixture.prompter;
+    AssetBrowserActions& actions = fixture.actions;
+
+    // 셋은 취소 가능한 "Importing" 작업 하나로 끝난다.
+    String first(env.allocator);
+    String second(env.allocator);
+    String third(env.allocator);
+    REQUIRE(fixture.Put("First.trock", "value=1\n", first) &&
+            fixture.Put("Second.trock", "value=2\n", second) &&
+            fixture.Put("Third.trock", "value=3\n", third));
+    const StringView triple[] = {first.View(), second.View(), third.View()};
+    REQUIRE(actions.Import(triple, "/Game", fixture.done.Callback()));
+    REQUIRE(hub.Pull());
+    const ProgressEvent* begun = hub.First(ProgressEventKind::Begin);
+    const ProgressEvent* ended = hub.First(ProgressEventKind::End);
+    CHECK(hub.Count(ProgressEventKind::Begin) == 1 && hub.Count(ProgressEventKind::End) == 1);
+    REQUIRE(begun != nullptr && ended != nullptr);
+    CHECK(ShowsAs(begun->title, "Importing") &&
+          begun->presentation == ProgressPresentation::Blocking &&
+          begun->cancel == ProgressCancel::UserCancellable && begun->parent == NoProgressTask);
+    CHECK(ended->id == begun->id && ended->outcome == ProgressOutcome::Succeeded);
+    CHECK(scene.Entry("/Game/First") != nullptr && scene.Entry("/Game/Second") != nullptr &&
+          scene.Entry("/Game/Third") != nullptr);
+
+    // 하나는 취소할 수 없다(UE — 임포터 정책, 기본 거짓).
+    String single(env.allocator);
+    REQUIRE(fixture.Put("Single.trock", "value=4\n", single));
+    const StringView one[] = {single.View()};
+    REQUIRE(actions.Import(one, "/Game", fixture.done.Callback()));
+    REQUIRE(hub.Pull());
+    begun = hub.First(ProgressEventKind::Begin);
+    REQUIRE(begun != nullptr);
+    CHECK(begun->cancel == ProgressCancel::NotCancellable);
+
+    // 첫 파일의 충돌 물음이 열리기 직전 Cancel: 그 바퀴는 Cancelled로 끝나고, 답한 첫 파일은
+    // 임포트되며(Keep Both) 남은 둘은 건너뛰고 새 작업은 없다.
+    String fourth(env.allocator);
+    String fifth(env.allocator);
+    REQUIRE(fixture.Put("Fourth.trock", "value=5\n", fourth) &&
+            fixture.Put("Fifth.trock", "value=6\n", fifth));
+    usize cancelled = 0;
+    prompter.defer = true;
+    prompter.onConflict = Delegate<void()>::CreateLambda(
+        [&hub, &cancelled]() noexcept { cancelled = hub.CancelBlocking(); });
+    prompter.Answer({{AssetBrowserImportChoice::KeepBoth, false}});
+    const StringView conflicted[] = {first.View(), fourth.View(), fifth.View()};
+    REQUIRE(actions.Import(conflicted, "/Game", fixture.done.Callback()));
+    CHECK(cancelled == 1 && actions.IsBusy());
+    REQUIRE(hub.Pull());
+    ended = hub.First(ProgressEventKind::End);
+    REQUIRE(ended != nullptr);
+    CHECK(ended->outcome == ProgressOutcome::Cancelled);
+    REQUIRE(prompter.ReleaseConflict());
+    REQUIRE(hub.Pull());
+    CHECK(!actions.IsBusy() && hub.Count(ProgressEventKind::Begin) == 0);
+    CHECK(scene.Entry("/Game/First1") != nullptr && scene.Entry("/Game/Fourth") == nullptr &&
+          scene.Entry("/Game/Fifth") == nullptr);
+    prompter.defer = false;
+
+    // 재임포트 둘은 취소 가능한 "Reimporting..." 작업 하나다.
+    const StringView reimport[] = {"/Game/First", "/Game/Second"};
+    REQUIRE(actions.Reimport(reimport, fixture.done.Callback()));
+    REQUIRE(hub.Pull());
+    begun = hub.First(ProgressEventKind::Begin);
+    ended = hub.First(ProgressEventKind::End);
+    REQUIRE(begun != nullptr && ended != nullptr);
+    CHECK(ShowsAs(begun->title, "Reimporting...") &&
+          begun->cancel == ProgressCancel::UserCancellable &&
+          ended->outcome == ProgressOutcome::Succeeded);
 }
 
 TEST(AssetBrowserActions_CountImportableFiles) {

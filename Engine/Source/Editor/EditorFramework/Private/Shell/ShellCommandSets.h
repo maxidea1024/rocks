@@ -28,10 +28,10 @@ inline constexpr ui::KeyChord PlayWorldTogglePauseChord{.key = input::Key::Pause
 // 셸 명령 셋 넷이다(Docs/Design/RocksStrata 26장 STD85·33.10절 8·35.13절 1): `Strata.Generic`(Undo·
 // Redo·Rename·Delete·Duplicate — UE FGenericCommands), `Strata.MainFrame`(Save Current Level·Open
 // Element Tree·서랍 둘 — UE FMainFrameCommands·FStatusBarCommands), `Strata.AssetEditor`(에셋 창
-// Save — UE FAssetEditorCommonCommands), `Strata.PlayWorld`(Tryout Play·Stop — UE
-// FPlayWorldCommands). 셸 모듈 Startup이 정의를 만들고 명령 등록부에 올린다(기능
-// 모듈 Startup보다 먼저 — 모듈이 Generic을 부모로 둘 수 있다). 소멸·Reset이 등록을 놓는다. 모듈
-// 수명 객체가 쥔다.
+// Save — UE FAssetEditorCommonCommands), `Strata.PlayWorld`(Tryout Play·Stop·Toggle Play/Pause·
+// Pause·Resume·Skip — UE FPlayWorldCommands). 셸 모듈 Startup이 정의를 만들고 명령 등록부에
+// 올린다(기능 모듈 Startup보다 먼저 — 모듈이 Generic을 부모로 둘 수 있다). 소멸·Reset이 등록을
+// 놓는다. 모듈 수명 객체가 쥔다.
 class ShellCommandSets {
 public:
     explicit ShellCommandSets(Allocator& allocator) noexcept;

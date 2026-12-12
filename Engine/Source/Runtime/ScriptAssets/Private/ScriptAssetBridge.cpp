@@ -151,6 +151,15 @@ AssetId ScriptAssetBridge::AssetOf(uint64 value) const noexcept {
     return slot != nullptr ? slot->id : AssetId{};
 }
 
+const AssetLease* ScriptAssetBridge::LeaseOf(uint64 value) const noexcept {
+    if (ScriptHostValueKindOf(value) != ScriptHostValueKind::Asset) {
+        return nullptr;
+    }
+
+    const AssetSlot* slot = FindAsset(ScriptHostValueIndexOf(value));
+    return slot != nullptr ? &slot->lease : nullptr;
+}
+
 Result<void> ScriptAssetBridge::Collect() noexcept {
     if (runtime_ == nullptr) {
         return Result<void>::Failure(ErrorCode::WrongContext);

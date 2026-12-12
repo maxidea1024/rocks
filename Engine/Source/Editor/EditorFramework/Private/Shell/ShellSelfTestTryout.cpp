@@ -36,20 +36,6 @@ constexpr double TryoutSelfTestFrameSeconds = 1.0 / 60.0;
 // 한 검사 단계에서 돌릴 셸 프레임 수다(Tick 한 번이면 되지만 RunFrame도 몇 번 돌린다).
 constexpr uint32 TryoutSelfTestFrames = 3;
 
-// 셸 프레임을 몇 번 돈다(프레임 갱신이 Tryout Tick을 부른다). 실패는 Error 로그와 거짓이다.
-bool StepTryoutFrames(ui::UiWindowSet& windows) noexcept {
-    for (uint32 frame = 0; frame < TryoutSelfTestFrames; ++frame) {
-        if (auto stepped = windows.Step(); !stepped) {
-            Log::Error(LogEditorFramework,
-                       "The shell frame failed during the Tryout checks ({Error})",
-                       ErrorCodeName(stepped.Error()));
-            return false;
-        }
-    }
-
-    return true;
-}
-
 // 주 창에 키를 누르고 뗀다(alt면 왼쪽 Alt를 함께 — 초점 경로·창 단위 명령을 거치는 실제 단축키
 // 경로다). 키 누름이 처리됐으면 참이다.
 bool PressTryoutKey(ui::Application& app, input::Key key, bool alt) noexcept {
@@ -74,6 +60,17 @@ bool StepTryoutFrame(ui::UiWindowSet& windows) noexcept {
         Log::Error(LogEditorFramework, "The shell frame failed during the Tryout checks ({Error})",
                    ErrorCodeName(stepped.Error()));
         return false;
+    }
+
+    return true;
+}
+
+// 셸 프레임을 몇 번 돈다(프레임 갱신이 Tryout Tick을 부른다). 실패는 Error 로그와 거짓이다.
+bool StepTryoutFrames(ui::UiWindowSet& windows) noexcept {
+    for (uint32 frame = 0; frame < TryoutSelfTestFrames; ++frame) {
+        if (!StepTryoutFrame(windows)) {
+            return false;
+        }
     }
 
     return true;

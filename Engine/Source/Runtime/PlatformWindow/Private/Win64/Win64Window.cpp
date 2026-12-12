@@ -190,6 +190,10 @@ Key BaseKey(uint32 scanCode) noexcept {
         return Key::F9;
     case 0x44:
         return Key::F10;
+    case 0x45:
+        // Pause다(WM_KEYDOWN은 E1 1D 45를 확장 플래그 없는 0x45로 준다 — 확장 0x45는 NumLock,
+        // UE WindowsPlatformInput.cpp 24행 VK_PAUSE).
+        return Key::Pause;
     case 0x47:
         return Key::Numpad7;
     case 0x48:
@@ -216,10 +220,6 @@ Key BaseKey(uint32 scanCode) noexcept {
         return Key::Numpad0;
     case 0x53:
         return Key::NumpadDecimal;
-    case 0x45:
-        // Pause다(WM_KEYDOWN은 E1 1D 45를 확장 플래그 없는 0x45로 준다 — 확장 0x45는 NumLock,
-        // UE WindowsPlatformInput.cpp 24행 VK_PAUSE).
-        return Key::Pause;
     case 0x57:
         return Key::F11;
     case 0x58:

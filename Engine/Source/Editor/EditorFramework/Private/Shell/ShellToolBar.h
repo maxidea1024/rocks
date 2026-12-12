@@ -26,8 +26,8 @@ class ShellTryout;
 // 메뉴 둘(왼쪽 `Shell.MainToolBar`, 오른쪽 `Shell.MainToolBar.Settings`)로 Slim 툴바 둘을 지어 독
 // 영역 위 고정 줄(셸 내용의 툴바 자리)에 [왼쪽 Fill, 오른쪽 Auto]로 놓는다. 툴바는 지을 때 한 번
 // 채우므로 등록부가 바뀌면 다음 프레임에 둘 다 다시 짓는다(실패하면 Error 뒤 앞 툴바를 둔다).
-// 셸 항목(File: Save Current Level 명령·Browse Level, Play: Tryout Play·Stop 명령 — 35.13절 5,
-// Settings 콤보)은 Register가 자기 소유자 토큰으로 더한다.
+// 셸 항목(File: Save Current Level 명령·Browse Level, Play: Tryout Play·Resume·Pause·Skip·Stop
+// 명령 — 35.13절 5·35.14절 4, Settings 콤보)은 Register가 자기 소유자 토큰으로 더한다.
 //
 // 사용(셸 RunWindows): Register는 주 메뉴 등록과 함께, Build는 주 창을 조립한 뒤 부른다.
 //   ShellToolBar toolBar(allocator, menus, levels, tryout, assetBrowsing, shaper);

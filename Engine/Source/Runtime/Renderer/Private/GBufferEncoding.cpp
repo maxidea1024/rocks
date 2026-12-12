@@ -112,6 +112,13 @@ void EncodeCustomData(const GBufferSurface& surface, bool clearCoatBottomNormal,
         // UE EncodeSubsurfaceProfile — (profile, 0, 0), a = opacity.
         d[0] = QuantizeByte(surface.subsurfaceProfile);
         d[3] = QuantizeByte(surface.opacity);
+    } else if (model == ShadingModel::Hair) {
+        // UE ShadingModelsMaterial.ush:132–137(32.11절 RS9c): xy = oct(법선) × 0.5 + 0.5, z =
+        // Backlit, w = 0.
+        const Octahedral code = EncodeOctahedral(surface.normal);
+        d[0] = QuantizeByte(code.x * 0.5f + 0.5f);
+        d[1] = QuantizeByte(code.y * 0.5f + 0.5f);
+        d[2] = QuantizeByte(surface.customData0);
     } else if (model == ShadingModel::Eye) {
         // UE ShadingModelsMaterial.ush:148–196(IRIS_NORMAL 0 — 32.10절 RS9b5a): (profile,
         // IrisPlaneNormal 팔면체 코드, 1 − IrisMask).
@@ -151,6 +158,9 @@ void DecodeCustomData(const uint8 (&d)[4], bool clearCoatBottomNormal,
     } else if (model == ShadingModel::SubsurfaceProfile) {
         surface.subsurfaceProfile = channel(0);
         surface.opacity = channel(3);
+    } else if (model == ShadingModel::Hair) {
+        // Backlit만 되돌린다(셰이더와 같다 — 조명은 GBuffer A 법선).
+        surface.customData0 = channel(2);
     } else if (model == ShadingModel::Eye) {
         // Eye 인코딩의 역이다: IrisMask = 1 − D.a, IrisDistance = 저장한 B r(셰이더
         // GBufferSurfaceAttributes와 같다).
@@ -203,6 +213,9 @@ GBufferSurface ApplyShadingModelSurfaceRules(GBufferSurface surface) noexcept {
         surface.customData1 = detail::HlslSaturate(surface.customData1);
         surface.roughness = detail::HlslClamp(surface.roughness, 0.0f, ClearCoatMaxBottomRoughness);
     } else if (model == ShadingModel::Cloth) {
+        surface.customData0 = detail::HlslSaturate(surface.customData0);
+    } else if (model == ShadingModel::Hair) {
+        // UE Backlit saturate(32.11절 RS9c).
         surface.customData0 = detail::HlslSaturate(surface.customData0);
     } else if (model == ShadingModel::Eye) {
         // UE IrisMask·IrisDistance saturate(32.10절 RS9b5a) — opacity 문턱 규칙은 없다.

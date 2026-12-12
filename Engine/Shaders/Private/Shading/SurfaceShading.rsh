@@ -74,7 +74,7 @@ bool IsShadingModelSupported(uint shadingModel) {
     return shadingModel == ShadingModelUnlit || shadingModel == ShadingModelDefaultLit ||
            shadingModel == ShadingModelSubsurface || shadingModel == ShadingModelClearCoat ||
            shadingModel == ShadingModelSubsurfaceProfile || shadingModel == ShadingModelTwoSidedFoliage ||
-           shadingModel == ShadingModelCloth || shadingModel == ShadingModelEye;
+           shadingModel == ShadingModelCloth || shadingModel == ShadingModelEye || shadingModel == ShadingModelHair;
 }
 
 // GBuffer에 담기는 값의 범위로 표면을 맞춘다(UE SetGBufferForShadingModel의 saturate·자름 — 두 경로가 같은 값을
@@ -89,6 +89,9 @@ SurfaceAttributes ApplyShadingModelSurfaceRules(SurfaceAttributes surface) {
         surface.customData1 = saturate(surface.customData1);
         surface.roughness = clamp(surface.roughness, 0.0, ClearCoatMaxBottomRoughness);
     } else if (surface.shadingModel == ShadingModelCloth) {
+        surface.customData0 = saturate(surface.customData0);
+    } else if (surface.shadingModel == ShadingModelHair) {
+        // UE Backlit = saturate(CustomData0)(32.11절 RS9c).
         surface.customData0 = saturate(surface.customData0);
     } else if (surface.shadingModel == ShadingModelEye) {
         // UE IrisMask = saturate(CustomData0), IrisDistance = saturate(CustomData1)(32.10절 RS9b5a). Eye에는
@@ -134,6 +137,11 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.clearCoatBottomNormal = surface.clearCoatBottomNormal;
     shading.irisPlaneNormalCode = surface.irisPlaneNormalCode;
     shading.irisCausticCode = surface.irisCausticCode;
+    if (surface.shadingModel == ShadingModelHair) {
+        // Hair BSDF는 roughness를 [1/255, 1]로 자른다(UE HairShading ClampedRoughness — GGX 하한이 아니다, 32.11절 RS9c).
+        shading.roughness = max(saturate(surface.roughness), 1.0 / 255.0);
+    }
+
     if (surface.shadingModel == ShadingModelEye) {
         // 조명은 metallic 0이다(UE DecodeGBufferData·base pass — 저장한 B r은 IrisDistance, 32.10절 RS9b5a).
         const float dielectric = DielectricSpecularScale * shading.specular;

@@ -718,6 +718,13 @@ class Graph:
     def object_position(self):
         return self.op("Material.ObjectPosition", "ObjectPositionProperties", {})
 
+    def camera_vector(self):
+        return self.op("Material.CameraVector")
+
+    def tangent_output(self, value):
+        node = self.add("Material.TangentOutput")
+        self.link(value, node, "Input")
+
     def reflection_vector(self):
         return self.op("Material.ReflectionVector", "ReflectionVectorProperties", {})
 
@@ -2011,6 +2018,64 @@ def m_circuit(g):
 
 
 # (이름, 생성 함수). 이름이 원천 파일·로직 경로·id를 정한다.
+# 눈 줄(20.16절): 눈은 메시 회전과 상관없이 월드 -X(카메라 쪽)를 본다.
+EYE_FORWARD = (-1.0, 0.0, 0.0)
+# 홍채 둘레·동공 경계의 smoothstep 반 폭과 둘레 고리 폭이다(구 반지름 1 기준).
+EYE_IRIS_EDGE = 0.015
+EYE_PUPIL_EDGE = 0.012
+EYE_LIMBAL_WIDTH = 0.07
+# 0으로 나누지 않게 홍채 각도 방향을 구할 때 쓰는 최소 반지름이다.
+EYE_MIN_RADIUS = 0.001
+
+
+def m_eye(g):
+    d = g.normalize(g.sub(g.world_position(), g.object_position()))
+    front = g.step(0.0, g.dot(d, EYE_FORWARD))
+    uv = g.mask(d, "gb")
+    r = g.lerp(1.0, g.length(uv), front)
+    iris_radius = g.scalar_param("IrisRadius", 0.47)
+    pupil_radius = g.scalar_param("PupilRadius", 0.16)
+    # 홍채 깊이 윤곽: 가운데 1, 둘레 0(IrisDistance와 시차가 같이 쓴다).
+    depth = g.saturate(g.one_minus(g.power(g.div(r, iris_radius), 2.0)))
+    # 홍채 시차: 보는 방향 쪽으로 각막 아래 평면을 읽는다.
+    shift = g.mul(g.mask(g.camera_vector(), "gb"), g.mul(g.scalar_param("IrisParallax", 0.08), depth))
+    uvi = g.sub(uv, shift)
+    ri = g.lerp(1.0, g.length(uvi), front)
+    # 홍채 결: 방향(cos, sin)으로 각도를 이음매 없이, 반지름으로 천천히 바뀐다.
+    direction = g.div(uvi, g.max_(ri, EYE_MIN_RADIUS))
+    fiber_position = g.append(g.mul(direction, 40.0), g.mul(ri, 3.0))
+    fibers = g.noise(fiber_position, "GradientALU", 1.0, levels=2)
+    t = g.smoothstep(pupil_radius, iris_radius, ri)
+    iris = g.lerp(g.vector_param("IrisInner", (0.25, 0.12, 0.04)),
+                  g.vector_param("IrisOuter", (0.12, 0.05, 0.02)), t)
+    iris = g.mul(iris, g.lerp(0.6, 1.3, fibers))
+    limbal = g.smoothstep(g.sub(iris_radius, EYE_LIMBAL_WIDTH), iris_radius, ri)
+    iris = g.mul(iris, g.lerp(1.0, 0.15, limbal))
+    stretch = g.append(g.scalar_param("PupilStretchY", 1.0), g.scalar_param("PupilStretchZ", 1.0))
+    rp = g.length(g.div(uvi, stretch))
+    pupil = g.one_minus(g.smoothstep(g.sub(pupil_radius, EYE_PUPIL_EDGE),
+                                     g.add_(pupil_radius, EYE_PUPIL_EDGE), rp))
+    iris = g.lerp(iris, (0.01, 0.01, 0.01), pupil)
+    # 공막 실핏줄: turbulence noise의 0 근처 선, 홍채에서 멀수록 보인다.
+    veins = g.one_minus(g.smoothstep(0.0, 0.06, g.noise(g.mul(d, 3.0), "GradientALU", 1.0,
+                                                          levels=4, turbulence=True)))
+    vein_weight = g.mul(veins, g.mul(0.35, g.smoothstep(g.add_(iris_radius, 0.1),
+                                                        g.add_(iris_radius, 0.5), r)))
+    sclera = g.lerp(g.vector_param("ScleraColor", (0.82, 0.78, 0.74)), (0.55, 0.12, 0.1),
+                    vein_weight)
+    iris_mask = g.one_minus(g.smoothstep(g.sub(iris_radius, EYE_IRIS_EDGE),
+                                         g.add_(iris_radius, EYE_IRIS_EDGE), r))
+    g.surface("Eye", profile=SKIN_PROFILE_ID,
+              BaseColor=g.lerp(sclera, iris, iris_mask),
+              Roughness=0.1,
+              ClearCoat=iris_mask,
+              ClearCoatRoughness=g.mul(depth, 0.6))
+    g.tangent_output(EYE_FORWARD)
+    return ("Showcase eye parent (row 13): Eye with SP_SkinDefault, procedural sclera, iris and "
+            "pupil facing world -X, iris parallax from CameraVector, IrisMask = iris disc, "
+            "IrisDistance = 0.6 x depth, TangentOutput = (-1, 0, 0) iris plane normal.", {})
+
+
 MATERIALS = [
     ("M_ShowcaseStandard", m_standard),
     ("M_ShowcaseLabel", m_label),
@@ -2104,6 +2169,7 @@ MATERIALS = [
     ("M_Terrazzo", m_terrazzo),
     ("M_Scales", m_scales),
     ("M_Circuit", m_circuit),
+    ("M_ShowcaseEye", m_eye),
 ]
 
 # M_ShowcaseStandard 인스턴스다: (이름, BaseColor, Metallic, Roughness, Specular).
@@ -2117,6 +2183,20 @@ STANDARD_INSTANCES = [
     ("MI_Brass", (0.91, 0.78, 0.42), 1.0, 0.32, 0.5),
     ("MI_Chrome", (0.55, 0.556, 0.554), 1.0, 0.04, 0.5),
     ("MI_Pedestal", (0.11, 0.11, 0.12), 0.0, 0.5, 0.4),
+]
+
+# M_ShowcaseEye 인스턴스다(20.16절): (이름, IrisInner, IrisOuter, scalar override).
+EYE_INSTANCES = [
+    ("MI_BrownEye", (0.22, 0.1, 0.035), (0.09, 0.04, 0.015), {}),
+    ("MI_BlueEye", (0.32, 0.45, 0.55), (0.1, 0.2, 0.38), {}),
+    ("MI_GreenEye", (0.45, 0.3, 0.06), (0.08, 0.3, 0.1), {}),
+    ("MI_HazelEye", (0.42, 0.24, 0.06), (0.17, 0.2, 0.07), {}),
+    ("MI_GrayEye", (0.5, 0.55, 0.58), (0.28, 0.33, 0.38), {"PupilRadius": 0.11}),
+    ("MI_DilatedEye", (0.22, 0.1, 0.035), (0.09, 0.04, 0.015), {"PupilRadius": 0.3}),
+    ("MI_CatEye", (0.6, 0.6, 0.08), (0.3, 0.42, 0.05),
+     {"IrisRadius": 0.7, "PupilStretchY": 0.22, "PupilStretchZ": 1.3}),
+    ("MI_GoatEye", (0.7, 0.42, 0.08), (0.45, 0.22, 0.04),
+     {"IrisRadius": 0.78, "PupilStretchY": 1.6, "PupilStretchZ": 0.35}),
 ]
 
 # 전시물(줄 순서 — MaterialShowcaseExhibits.h도 이 표로 만든다): (머티리얼, 제목, 부제).
@@ -2229,6 +2309,15 @@ EXHIBIT_ROWS = [
      ("M_Terrazzo", "Terrazzo", "Voronoi chips  |  Cellnoise"),
      ("M_Scales", "Scales", "offset rows  |  Fresnel hue"),
      ("M_Circuit", "Circuit Board", "random traces  |  pulse")],
+    # 줄 13: 눈(M_ShowcaseEye 인스턴스 — 20.16절).
+    [("MI_BrownEye", "Brown Eye", "Eye  |  iris parallax  |  instance"),
+     ("MI_BlueEye", "Blue Eye", "Eye  |  IrisMask  |  IrisDistance"),
+     ("MI_GreenEye", "Green Eye", "Eye  |  central heterochromia"),
+     ("MI_HazelEye", "Hazel Eye", "Eye  |  amber to green iris"),
+     ("MI_GrayEye", "Gray Eye", "Eye  |  small pupil"),
+     ("MI_DilatedEye", "Dilated Eye", "Eye  |  large pupil"),
+     ("MI_CatEye", "Cat Eye", "Eye  |  vertical slit pupil"),
+     ("MI_GoatEye", "Goat Eye", "Eye  |  horizontal bar pupil")],
 ]
 
 TEXTURES = [
@@ -2368,6 +2457,27 @@ def main():
         commands.append(f"run asset-new MaterialInstance {GAME_ROOT}/Materials/{name} " +
                         " ".join(args))
 
+    eye = asset_id("M_ShowcaseEye")
+
+    def eye_key(i, field, name):
+        return [f"'{field}[{i}]={{}}'",
+                f"'{field}[{i}].key.ownerAssetId={eye}'",
+                f"'{field}[{i}].key.parameterId={param_id('M_ShowcaseEye', name)}'"]
+
+    for name, inner, outer, scalars in EYE_INSTANCES:
+        args = [f"parent={GAME_ROOT}/Materials/M_ShowcaseEye"]
+        for i, (param, color) in enumerate((("IrisInner", inner), ("IrisOuter", outer))):
+            args += eye_key(i, "vectorOverrides", param)
+            args += [f"'vectorOverrides[{i}].value.r={color[0]}'",
+                     f"'vectorOverrides[{i}].value.g={color[1]}'",
+                     f"'vectorOverrides[{i}].value.b={color[2]}'",
+                     f"'vectorOverrides[{i}].value.a=1'"]
+        for i, (param, value) in enumerate(scalars.items()):
+            args += eye_key(i, "scalarOverrides", param)
+            args += [f"'scalarOverrides[{i}].value={value}'"]
+        commands.append(f"run asset-new MaterialInstance {GAME_ROOT}/Materials/{name} " +
+                        " ".join(args))
+
     label = asset_id("M_ShowcaseLabel")
     for entry in entries:
         col, row = entry["cell"]
@@ -2383,7 +2493,8 @@ def main():
     write_text(os.path.join(HERE, "import_showcase.sh"), import_script(commands))
     write_text(EXHIBITS_HEADER, exhibits_header())
     print(f"make_showcase.py: wrote {len(MESHES)} meshes, {len(TEXTURES) + 2} textures, "
-          f"{len(MATERIALS)} materials, {len(STANDARD_INSTANCES) + len(entries)} instances")
+          f"{len(MATERIALS)} materials, "
+          f"{len(STANDARD_INSTANCES) + len(EYE_INSTANCES) + len(entries)} instances")
 
 
 def exhibits_header():
