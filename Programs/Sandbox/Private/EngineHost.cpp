@@ -2199,16 +2199,16 @@ uint32 CheckWorldScreen() noexcept {
     return failures != 0 ? 1u : 0u;
 }
 
-// 머티리얼 쇼케이스 화면 시험(Docs/Design/MaterialSystem 20.6절)의 프레임 수다(쇼케이스 에셋이
-// 로드·업로드되고 첫 capture 뒤 화면이 자리 잡을 만큼).
-constexpr uint32 ShowcaseFrames = 120;
+// 머티리얼 쇼케이스 화면 시험(Docs/Design/MaterialSystem 20.6·20.20절)의 프레임 수다(쇼케이스
+// 에셋이 로드·업로드되고 HDRI 하늘에서 자동 노출이 맞춰질 만큼 — 2초에는 화면이 하얗게 날아 있다).
+constexpr uint32 ShowcaseFrames = 300;
 
-// 쇼케이스 capture에서 색을 보는 자리다: capture 크기에 대한 비율 위치(구체 중심 아래 20–25 cm —
-// 하이라이트를 피한다)를 중심으로 한 정사각형 평균에서 high 채널이 low 채널의 ratio배 이상이고
-// high가 minHigh 이상이어야 한다. 같은 부모 M_ShowcaseStandard의 인스턴스가 빨강·파랑·금색으로
-// 갈리면 인스턴스 override가 그려진 것이다(엔진 기본 머티리얼은 회색이다). 줄 7–10·12–14는
-// 줄마다 하나씩 본다(20.13·20.16·20.17절 — 줄 11은 모두 Time으로 변하는 전시물이라 없다). 문턱은
-// 잰 값의 약 80%다.
+// 쇼케이스 capture에서 색을 보는 자리다: capture 크기에 대한 비율 위치(구체 중심 22 cm 아래 —
+// 하이라이트를 피한다, 전경 카메라 투영으로 구한다)를 중심으로 한 정사각형 평균에서 high 채널이 low
+// 채널의 ratio배 이상이고 high가 minHigh 이상이어야 한다. 같은 부모 M_ShowcaseStandard의 인스턴스가
+// 빨강·파랑·금색으로 갈리면 인스턴스 override가 그려진 것이다(엔진 기본 머티리얼은 회색이다). 주제마다
+// 많아야 하나씩 본다(20.20절 — 줄 r·칸 c는 8줄 × 16칸 배치, 효과·애니메이션 주제는 모두 Time으로
+// 변해 없다). 문턱은 HDRI 하늘 300프레임에서 잰 값의 약 80%다.
 struct ShowcaseProbe {
     const char* name;
     double x;
@@ -2220,18 +2220,20 @@ struct ShowcaseProbe {
 };
 
 constexpr ShowcaseProbe ShowcaseProbes[] = {
-    {"MI_GlossyPlastic (red instance)", 0.238, 0.815, 0, 1, 1.7, 120},
-    {"MI_RoughPlastic (blue instance)", 0.313, 0.815, 2, 0, 1.3, 120},
-    {"MI_Gold (metal instance)", 0.537, 0.815, 0, 2, 1.6, 100},
-    {"M_CarPaint (clear coat)", 0.285, 0.642, 0, 1, 2.0, 60},
-    {"M_Leaf (two-sided foliage)", 0.715, 0.642, 1, 2, 1.2, 150},
-    {"M_HammeredCopper (row 7)", 0.419, 0.266, 0, 2, 1.4, 110},
-    {"M_Leather (row 8)", 0.545, 0.23, 0, 2, 1.4, 150},
-    {"M_LeafVeins (row 9)", 0.541, 0.199, 1, 2, 1.45, 170},
-    {"M_Blueprint (row 10)", 0.589, 0.173, 2, 0, 1.5, 170},
-    {"M_Scales (row 12)", 0.555, 0.131, 2, 0, 1.4, 125},
-    {"MI_GoatEye (row 13 eye instance)", 0.573, 0.110, 0, 2, 1.3, 190},
-    {"MI_RedHair (row 14 hair instance)", 0.490, 0.092, 0, 2, 1.4, 175},
+    {"MI_GlossyPlastic (red instance, row 7)", 0.523, 0.182, 0, 1, 2.3, 68},
+    {"MI_RoughPlastic (blue instance, row 7)", 0.549, 0.182, 2, 0, 6.0, 100},
+    {"MI_Gold (metal instance, row 7)", 0.628, 0.182, 0, 2, 1.25, 100},
+    {"M_CarPaint (clear coat, row 7)", 0.293, 0.182, 0, 1, 1.65, 45},
+    {"M_Leaf (two-sided foliage, row 7)", 0.477, 0.182, 1, 2, 1.4, 165},
+    {"M_HammeredCopper (row 4)", 0.562, 0.314, 0, 2, 1.15, 90},
+    {"M_Leather (row 4)", 0.404, 0.314, 0, 2, 1.15, 54},
+    {"M_LeafVeins (row 3)", 0.715, 0.375, 1, 2, 1.4, 163},
+    {"M_Blueprint (row 3)", 0.469, 0.375, 2, 0, 1.65, 168},
+    {"M_Scales (row 2)", 0.425, 0.449, 2, 0, 3.4, 86},
+    {"MI_GoatEye (row 1 eye instance)", 0.859, 0.541, 0, 2, 1.45, 95},
+    {"MI_RedHair (row 1 hair instance)", 0.278, 0.541, 0, 2, 1.75, 83},
+    {"MI_WaterOcean (row 0 water instance)", 0.196, 0.659, 2, 0, 2.5, 123},
+    {"MI_ThinAmber (row 0 thin translucent instance)", 0.648, 0.659, 0, 2, 1.2, 139},
 };
 
 // 평균을 내는 정사각형의 반 폭(pixel)이다. 먼 줄 구체가 지름 15–20 pixel이라 그 안에 든다.
@@ -2462,10 +2464,10 @@ uint32 CheckMaterialShowcaseTourIntro() noexcept {
     return passed ? 0u : 1u;
 }
 
-// 터널 노출 화면 시험(Docs/Design/MaterialSystem 20.14절)의 시점이다(고정 프레임 시간 1/60초):
-// 터널 안 6초, 출구에 닿는 12초.
-constexpr uint32 TunnelInsideFrames = 360;
-constexpr uint32 TunnelExitFrames = 720;
+// 터널 노출 화면 시험(Docs/Design/MaterialSystem 20.14·20.20절)의 시점이다(고정 프레임 시간
+// 1/60초): 터널 나아감(5초)의 가운데 2.5초와 출구에 닿는 5초.
+constexpr uint32 TunnelInsideFrames = 150;
+constexpr uint32 TunnelExitFrames = 300;
 
 // 밝기를 재는 자리(capture 크기에 대한 비율)와 정사각형 반 폭(pixel)이다: 터널 안 화면의 왼쪽 벽,
 // 출구 너머 하늘.
@@ -2559,7 +2561,7 @@ uint32 CaptureShowcaseTour(Allocator& allocator, StringView root, uint32 frames,
 }
 
 // 터널 노출 화면 시험이다(20.14절): 터널 노출 볼륨이 실제 view 노출을 바꾸는지 끝에서 끝까지 본다.
-// (가) 터널 안(6초) 벽이 어둡고 출구 너머 하늘이 날아가며, (나) 출구에 닿을 때(12초) 하늘이 6초보다
+// (가) 터널 안(2.5초) 벽이 어둡고 출구 너머 하늘이 날아가며, (나) 출구에 닿을 때(5초) 하늘이 안보다
 // 가라앉아 있다(출구가 화면을 채워 가는 동안 자동 노출이 따라 내려감 — 볼륨은 밝기 하한만 건다).
 // 쿠킹이 없거나 자식 프로세스를 띄울 수 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
 uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
@@ -2594,7 +2596,7 @@ uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
         wall <= TunnelWallMax && sky >= TunnelSkyMin && exitSky <= sky * TunnelSkySettleRatio;
     printf("  [%s] engine host: material showcase tunnel keeps its walls dark (%.1f, limit %.1f) "
            "with the exit blown out (%.1f, at least %.1f), and the exposure settles before the "
-           "exit (sky %.1f at 12 s, at most %.2f x) (D3D12)\n",
+           "exit (sky %.1f at 5 s, at most %.2f x) (D3D12)\n",
            passed ? "PASS" : "FAIL", wall, TunnelWallMax, sky, TunnelSkyMin, exitSky,
            TunnelSkySettleRatio);
     return passed ? 0u : 1u;
