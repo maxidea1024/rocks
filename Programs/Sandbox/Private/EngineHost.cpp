@@ -2220,26 +2220,28 @@ struct ShowcaseProbe {
 };
 
 constexpr ShowcaseProbe ShowcaseProbes[] = {
-    {"MI_GlossyPlastic (red instance)", "MI_GlossyPlastic", 0, 1, 3.0, 58},
-    {"MI_RoughPlastic (blue instance)", "MI_RoughPlastic", 2, 0, 3.8, 147},
-    {"MI_Gold (metal instance)", "MI_Gold", 0, 2, 1.35, 87},
-    {"M_CarPaint (clear coat)", "M_CarPaint", 0, 1, 2.15, 57},
-    {"M_Leaf (two-sided foliage)", "M_Leaf", 1, 2, 1.5, 162},
-    {"MI_GoatEye (eye instance)", "MI_GoatEye", 0, 2, 1.8, 42},
-    {"MI_RedHair (hair instance)", "MI_RedHair", 0, 2, 1.85, 33},
-    {"MI_WaterOcean (water instance)", "MI_WaterOcean", 2, 0, 1.35, 55},
+    {"MI_GlossyPlastic (red instance)", "MI_GlossyPlastic", 0, 1, 2.3, 37},
+    {"MI_RoughPlastic (blue instance)", "MI_RoughPlastic", 2, 0, 6.0, 66},
+    {"MI_Gold (metal instance)", "MI_Gold", 0, 2, 1.35, 75},
+    {"M_CarPaint (clear coat)", "M_CarPaint", 0, 1, 1.8, 37},
+    {"M_Leaf (two-sided foliage)", "M_Leaf", 1, 2, 1.65, 146},
+    {"MI_GoatEye (eye instance)", "MI_GoatEye", 0, 2, 1.65, 51},
+    {"MI_RedHair (hair instance)", "MI_RedHair", 0, 2, 1.3, 17},
+    {"MI_WaterOcean (water instance)", "MI_WaterOcean", 2, 0, 1.9, 23},
 };
 
 // 표본이 구체 중심에서 내려간 거리(cm)와 평균을 내는 정사각형의 반 폭(pixel)이다.
 constexpr double ShowcaseProbeDrop = 22.0;
 constexpr int32 ShowcaseProbeRadius = 6;
 
-// 바로 보기 화면에서 표본의 세로 비율 자리다: 카메라(레일 + 좌석 높이)에서 구체 중심까지 거리,
-// pawn 카메라 기본 수평 시야, capture 화면비로 투영한다(궤도 기울임은 무시 — 표본 반 폭 안).
+// 바로 보기 화면에서 표본의 세로 비율 자리다: 카메라(궤도에서 ExhibitFacingLead 앞, 레일 + 좌석
+// 높이)에서 구체 중심까지 거리, pawn 카메라 기본 수평 시야, capture 화면비로 투영한다(궤도 굽음·
+// 기울임은 무시 — 표본은 구체 반지름 안쪽 절반쯤이라 몇 pixel 어긋나도 구체 안이다).
 double ShowcaseProbeY(uint32 width, uint32 height) noexcept {
+    const double along = showcase_tour::ExhibitFacingLead;
     const double across = showcase_track::ExhibitSideOffset;
     const double drop = showcase_tour::SeatHeight - showcase_track::ExhibitSphereAboveRail;
-    const double distance = math::Sqrt(across * across + drop * drop);
+    const double distance = math::Sqrt(along * along + across * across + drop * drop);
     const double halfVertical =
         math::Tan(math::DegreesToRadians(CameraComponent::DefaultFieldOfView * 0.5)) *
         static_cast<double>(height) / static_cast<double>(width);

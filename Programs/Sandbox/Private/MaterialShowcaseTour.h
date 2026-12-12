@@ -25,6 +25,9 @@ inline constexpr double StationDwellSeconds = 2.0;
 // 레일 윗면에서 카메라까지 높이(궤도 up 방향)와 수평 시야(도)다.
 inline constexpr double SeatHeight = 140.0;
 inline constexpr double FieldOfView = 80.0;
+// 전시물이 바라보는 탑승 자리가 궤도에서 앞선(아직 오는 쪽) 거리다(20.24절 — 다가오는 열차를 본다.
+// 바로 보기 카메라도 이 자리다).
+inline constexpr double ExhibitFacingLead = 700.0;
 // 경로 시험: 표본 간격(초), 구체 겉면에서 떨어져야 할 여유(구체 반지름에 더한다), 전시물을
 // 지났다고 볼 구체 중심 거리, 한 바퀴 이음매 허용(cm).
 inline constexpr double SampleSeconds = 0.05;

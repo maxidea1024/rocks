@@ -56,7 +56,7 @@ constexpr double SphereRadius = showcase_layout::SphereRadius;
 constexpr double ExhibitPostMinGap = 5.0;
 constexpr double ExhibitPostSize = 40.0;
 // 이름표 판: 궤도 중심에서 전시물 쪽 옆 거리, 레일 위 높이, 위로 젖힌 각(음의 pitch가 앞면(−X)을
-// 위로 든다 — 앞면은 궤도를 본다).
+// 위로 든다 — 앞면은 다가오는 탑승 자리를 본다).
 constexpr double PlaqueSideOffset = 150.0;
 constexpr double PlaqueAboveRail = 60.0;
 constexpr double PlaqueTiltDegrees = -35.0;
@@ -174,12 +174,13 @@ rocks::Result<TrackFrame> FrameAt(rocks::World& world, rocks::ObjectHandle track
 }
 
 // 전시물 한 자리다(20.24절): 궤도 거리, 레일 윗면 궤도 점, 궤도에서 전시물 쪽 수평 단위 벡터,
-// 구체 중심이다.
+// 구체 중심, 전시물이 바라보는 탑승 자리(showcase_tour::ExhibitFacingLead 앞 — 레일 + 좌석 높이)다.
 struct ExhibitPlace {
     double distance = 0.0;
     rocks::Vec3d rail;
     rocks::Vec3d outward;
     rocks::Vec3d sphere;
+    rocks::Vec3d viewer;
 };
 
 // index번째 전시물 자리다: 역 구간(터널과 앞뒤 StationMargin) 밖 궤도를 같은 간격으로 나눈 칸의
@@ -208,6 +209,12 @@ rocks::Result<ExhibitPlace> ExhibitPlaceAt(rocks::World& world, rocks::ObjectHan
     place.outward = right.Value() * side;
     place.sphere = place.rail + place.outward * showcase_track::ExhibitSideOffset +
                    rocks::Vec3d(0.0, 0.0, showcase_track::ExhibitSphereAboveRail);
+    auto approach = FrameAt(world, track, place.distance - showcase_tour::ExhibitFacingLead);
+    if (!approach) {
+        return rocks::Result<ExhibitPlace>::Failure(approach.Error());
+    }
+
+    place.viewer = approach.Value().location + approach.Value().up * showcase_tour::SeatHeight;
     return rocks::Result<ExhibitPlace>::Success(place);
 }
 
@@ -288,8 +295,8 @@ rocks::Result<MaterialShowcaseRide> RideOf(rocks::World& world, rocks::ObjectHan
         });
 }
 
-// 카메라 시작점이다: focus가 없으면 코스 밖 위에서 코스 가운데를 내려다보고, 있으면 그 전시물의
-// 탑승 자리(레일 + 좌석 높이)에서 구체 중심을 본다(20.23·20.24절). 맵 표에 없는 이름은 Error 로그와
+// 카메라 시작점이다: focus가 없으면 코스 밖 위에서 코스 가운데를 내려다보고, 있으면 그 전시물이
+// 바라보는 탑승 자리(showcase_tour::ExhibitFacingLead 앞)에서 구체 중심을 본다(20.23·20.24절). 맵 표에 없는 이름은 Error 로그와
 // NotFound다.
 rocks::Result<rocks::Transform> CameraStart(rocks::World& world, rocks::ObjectHandle track,
                                             const MaterialShowcaseRide& ride,
@@ -315,13 +322,7 @@ rocks::Result<rocks::Transform> CameraStart(rocks::World& world, rocks::ObjectHa
             return rocks::Result<rocks::Transform>::Failure(place.Error());
         }
 
-        auto frame = FrameAt(world, track, place.Value().distance);
-        if (!frame) {
-            return rocks::Result<rocks::Transform>::Failure(frame.Error());
-        }
-
-        const rocks::Vec3d eye =
-            frame.Value().location + frame.Value().up * showcase_tour::SeatHeight;
+        const rocks::Vec3d eye = place.Value().viewer;
         return rocks::Result<rocks::Transform>::Success(
             At(eye, rocks::Rotator<double>::FromDirection(place.Value().sphere - eye),
                rocks::Vec3d::One()));
@@ -555,22 +556,24 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
             return spawned;
         }
 
-        // 구체 UV 이음매(u = 0, 메시 +Y)를 궤도 반대쪽으로 돌린다: yaw ψ가 +Y를 (−sin ψ, cos ψ)로
-        // 보낸다.
-        const double seamYaw = rocks::math::RadiansToDegrees(
-            rocks::math::Atan2(-place.outward.x, place.outward.y));
+        // 구체 로컬 −Y(눈의 앞 — UV 이음매 u = 0인 +Y의 반대)가 다가오는 탑승 자리를 보게 돌린다:
+        // yaw ψ가 −Y를 (sin ψ, −cos ψ)로 보낸다.
+        const rocks::Vec3d toViewer = place.viewer - place.sphere;
+        const double sphereYaw =
+            rocks::math::RadiansToDegrees(rocks::math::Atan2(toViewer.x, -toViewer.y));
         const rocks::Transform ball =
-            At(place.sphere, rocks::Rotator<double>(0.0, seamYaw, 0.0), one);
+            At(place.sphere, rocks::Rotator<double>(0.0, sphereYaw, 0.0), one);
         if (auto spawned = SpawnIfFound(world, sphere, ball, FindAsset(loader, exhibit.material));
             !spawned) {
             return spawned;
         }
 
-        // 이름표 판 앞면(−X)이 궤도를 보게 +X를 전시물 쪽으로 돌린다.
+        // 이름표 판 앞면(−X)이 다가오는 탑승 자리를 보게 +X를 그 반대쪽으로 돌린다.
         const rocks::Vec3d labelAt = place.rail + place.outward * PlaqueSideOffset +
                                      rocks::Vec3d(0.0, 0.0, PlaqueAboveRail);
-        const rocks::Transform label =
-            At(labelAt, rocks::Rotator<double>(PlaqueTiltDegrees, YawOf(place.outward), 0.0), one);
+        const rocks::Transform label = At(
+            labelAt, rocks::Rotator<double>(PlaqueTiltDegrees, YawOf(labelAt - place.viewer), 0.0),
+            one);
         if (auto spawned = SpawnIfFound(world, plaque, label, FindAsset(loader, exhibit.label));
             !spawned) {
             return spawned;
