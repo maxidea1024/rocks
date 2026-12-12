@@ -75,7 +75,8 @@ Quatd PathFollowingActorQuat(World& world, ObjectHandle actor) noexcept {
 
 PathFollowingComponent::PathFollowingComponent(Allocator& allocator) noexcept
     : PathFollowingAgentComponent(allocator), requestFinished(allocator), path_(allocator),
-      filter_(allocator), pendingPath_(allocator), locationSamples_(allocator) {
+      filter_(allocator), pendingPath_(allocator), locationSamples_(allocator),
+      lockAllocator_(&allocator) {
     // UE bTickComponentOnlyWhenMoving: Tick은 등록하되 Moving일 때만 켠다(SetStatus).
     PrimaryTick().tick = true;
     (void)SetTickEnabled(false);
@@ -410,6 +411,46 @@ void PathFollowingComponent::ResumeMove(AiRequestId id) noexcept {
     } else {
         OnPathFinished(PathFollowingResult::FromCode(PathFollowingResultCode::OffPath,
                                                      PathFollowingResultFlags::None));
+    }
+}
+
+void PathFollowingComponent::LockResource(AiRequestPriority priority) noexcept {
+    // UE LockResource(PFC:1936). UE 로그는 이름 enum에 Status를 넘긴다(잘못) — 잠긴 우선순위를
+    // 쓴다.
+    const bool wasLocked = resourceLock_.IsLocked();
+    resourceLock_.SetLock(priority);
+    if (wasLocked) {
+        return;
+    }
+
+    String names(*lockAllocator_);
+    if (auto described = resourceLock_.DescribeLockPriorities(names); !described) {
+        Log::Error(LogGameplay, "Path following can't describe its resource lock: {Error}",
+                   ErrorCodeName(described.Error()));
+    } else {
+        Log::Info(LogGameplay, "Locking Move by source {Names}", names.View());
+    }
+
+    PauseMove();
+}
+
+void PathFollowingComponent::ClearResourceLock(AiRequestPriority priority) noexcept {
+    // UE ClearResourceLock(PFC:1949).
+    const bool wasLocked = resourceLock_.IsLocked();
+    resourceLock_.ClearLock(priority);
+    if (wasLocked && !resourceLock_.IsLocked()) {
+        Log::Info(LogGameplay, "Unlocking Move");
+        ResumeMove();
+    }
+}
+
+void PathFollowingComponent::ForceUnlockResource() noexcept {
+    // UE ForceUnlockResource(PFC:1961).
+    const bool wasLocked = resourceLock_.IsLocked();
+    resourceLock_.ForceClearAllLocks();
+    if (wasLocked) {
+        Log::Info(LogGameplay, "Unlocking Move - forced");
+        ResumeMove();
     }
 }
 

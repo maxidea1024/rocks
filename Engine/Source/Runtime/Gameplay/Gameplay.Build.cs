@@ -17,5 +17,7 @@ public sealed class Gameplay : EngineModuleRules
     // InputActions: PlayerController owns the per-player action evaluator and the action bindings (Docs/Design/InputActions
     // section 5.1).
     // AssetRuntime: PlayerController holds the leases of the input context assets it applied (Docs/Design/InputActions section 5.4).
-    protected override string[] PublicDependencies => ["Engine", "World", "Input", "InputActions", "AssetRuntime"];
+    // GameplayTasks: AiController is a gameplay task owner and adds a GameplayTasksComponent to its pawn (Docs/Design/AiRuntime
+    // section 7.6).
+    protected override string[] PublicDependencies => ["Engine", "World", "Input", "InputActions", "AssetRuntime", "GameplayTasks"];
 }

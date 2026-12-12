@@ -2,8 +2,14 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Delegate.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
+#include <GameplayTasks/GameplayResourceSet.h>
+#include <GameplayTasks/GameplayTask.h>
+#include <GameplayTasks/GameplayTaskResourceId.h>
+#include <GameplayTasks/IGameplayTaskOwner.h>
 #include <Gameplay/Ai/AiFocusPriority.h>
 #include <Gameplay/Ai/AiRequestId.h>
 #include <Gameplay/Ai/PathFollowingComponent.h>
@@ -19,7 +25,9 @@ namespace rocks {
 // PlayerState를 만들지 않는다(파생 생성자에서 wantsPlayerState를 켤 수 있다). 경로 추종
 // 컴포넌트(pathFollowing)를 subobject로 가지고, 판단 컴포넌트(BrainComponent)가 있으면 Possess·
 // UnPossess 때 시작·정리한다. 매 Tick focus(우선순위 칸 — 높은 칸 먼저)를 바라보게 control
-// rotation을 정하고 Pawn을 돌린다(Pawn의 useControllerRotation* 규칙 — FaceRotation).
+// rotation을 정하고 Pawn을 돌린다(Pawn의 useControllerRotation* 규칙 — FaceRotation). gameplay
+// task owner다(Docs/Design/AiRuntime 7.6절): Possess가 Pawn의 GameplayTasksComponent를 찾거나
+// 붙이고, 그 component가 Logic 자원을 주장하면 brain을 잠근다.
 //
 // 사용 예:
 //   world.With<AiController>(ai, [&](AiController& value) noexcept {
@@ -29,7 +37,7 @@ namespace rocks {
 //
 // 스레드: World의 게임 스레드 전용이다. 객체 포인터는 World::With 범위에서만 쓴다.
 ROCKS_CLASS(WorldOnly)
-class ROCKS_GAMEPLAY_API AiController : public Controller {
+class ROCKS_GAMEPLAY_API AiController : public Controller, public IGameplayTaskOwner {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -235,6 +243,55 @@ public:
         return true;
     }
 
+    // --- gameplay task(UE IGameplayTaskOwnerInterface — Docs/Design/AiRuntime 7.6절) ---
+
+    // Pawn의 GameplayTasksComponent다(UE GetGameplayTasksComponent — OnPossess가 찾거나 붙이고
+    // OnUnPossess가 비운다, 없으면 null).
+    ObjectHandle TasksComponent() const noexcept {
+        return gameplayTasks_;
+    }
+
+    // 캐시 component다.
+    ObjectHandle GameplayTasksComponentFor(const GameplayTask& task) const noexcept override {
+        (void)task;
+        return gameplayTasks_;
+    }
+
+    // 이 Controller다.
+    ObjectHandle GameplayTaskOwnerActor(const GameplayTask* task) const noexcept override {
+        (void)task;
+        return Handle();
+    }
+
+    // 조종하는 Pawn이다(없으면 null).
+    ObjectHandle GameplayTaskAvatarActor(const GameplayTask* task) const noexcept override {
+        (void)task;
+        return PawnHandle();
+    }
+
+    // GameplayTaskPriority::Default − 1(126)이다(UE — 자율 AI task보다 한 칸 아래).
+    uint8 GameplayTaskDefaultPriority() const noexcept override {
+        return GameplayTaskPriority::Default - 1;
+    }
+
+    // id 자원을 스크립트로 주장한다(UE ClaimTaskResource): 캐시 component가 있고 아직 주장하지
+    // 않았으면 Info "ClaimTaskResource {Id}" 뒤 AiTaskPriority::High의 GameplayTaskClaimResource를
+    // 대기열에 넣는다. 만들지 못하면 Warning이다. 예: ai.ClaimTaskResource(AiResourceLogic);
+    void ClaimTaskResource(GameplayTaskResourceId id) noexcept;
+    // 스크립트 주장을 푼다(UE UnclaimTaskResource): 주장했으면 Info "UnclaimTaskResource {Id}" 뒤
+    // 그 주장 task를 끝낸다. task가 이미 없으면 Warning이다.
+    void UnclaimTaskResource(GameplayTaskResourceId id) noexcept;
+
+    // ClaimTaskResource로 주장한 자원이다(UE ScriptClaimedResources).
+    GameplayResourceSet ScriptClaimedResources() const noexcept {
+        return scriptClaimedResources_;
+    }
+
+    // 캐시 component의 주장 자원이 바뀌었다(UE OnGameplayTaskResourcesClaimed): brain이 있으면 새로
+    // Logic을 주장했을 때 LockResource(Logic), 아니고 Logic이 풀렸으면 ClearResourceLock(Logic).
+    virtual void OnGameplayTaskResourcesClaimed(GameplayResourceSet newlyClaimed,
+                                                GameplayResourceSet freshlyReleased) noexcept;
+
     // 이동 요청이 끝났다(UE ReceiveMoveCompleted — OnMoveCompleted hook 앞).
     ROCKS_PROPERTY(Category = "AI", Params = "requestId,result")
     Event<AiRequestId, PathFollowingResultCode> moveCompleted;
@@ -296,6 +353,12 @@ private:
     // 경로 추종 requestFinished 구독이 부른다: moveCompleted → OnMoveCompleted(AIC:985–989).
     void HandleMoveFinished(AiRequestId requestId, const PathFollowingResult& result) noexcept;
 
+    // Possess가 Pawn의 GameplayTasksComponent를 찾거나 붙이고 주장 Event를 구독한다(UE OnPossess
+    // AIC:514–529).
+    void AttachGameplayTasks(ObjectHandle pawn) noexcept;
+    // 주장 Event 구독을 풀고 캐시를 비운다(UE OnUnPossess AIC:566–571).
+    void DetachGameplayTasks() noexcept;
+
     ROCKS_NATIVE() Array<FocusItem> focus_;
     ROCKS_NATIVE() ObjectHandle brain_;
     ROCKS_NATIVE() ObjectHandle blackboard_;
@@ -303,6 +366,13 @@ private:
     ROCKS_NATIVE() Allocator* moveAllocator_ = nullptr;
     ROCKS_NATIVE() NavQueryFilter defaultNavigationFilter_;
     ROCKS_NATIVE() bool hasDefaultNavigationFilter_ = false;
+    // Pawn의 GameplayTasksComponent다(UE CachedGameplayTasksComponent).
+    ROCKS_NATIVE() ObjectHandle gameplayTasks_;
+    // gameplayTasks_의 claimedResourcesChanged 구독이다(비었으면 구독하지 않음).
+    ROCKS_NATIVE() DelegateHandle claimedSubscription_;
+    ROCKS_NATIVE() GameplayResourceSet scriptClaimedResources_;
+    // ClaimTaskResource가 만든 주장 task다(자원 id 칸 — UE는 클래스 이름 instance로 찾는다).
+    ROCKS_NATIVE() WeakPtr<GameplayTask> claimTasks_[GameplayTaskResourceId::MaxResources];
     ROCKS_PROPERTY(ReadOnly, Name = "startAiLogicOnPossess", Edit, Category = "AI",
                    Help = "Start the brain logic when a pawn is possessed.")
     bool startAiLogicOnPossess_ = false;

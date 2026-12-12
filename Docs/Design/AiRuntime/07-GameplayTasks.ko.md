@@ -162,3 +162,18 @@ Ai(`Ai/Tests/`, navmesh 시험 환경 — 39장 시험과 같은 것):
 - 외부 새 이동(`MoveToLocation` — ForcedScript)이 task를 끝냄, 비 ForcedScript 새 요청은 무시 Info, 다른 id Warning.
 - task 취소(`ExternalCancel`)가 이동을 `OwnerFinished`로 끝냄, `TaskOwnerEnded`(UnPossess).
 - `AutonomousAi` 우선순위 `AiTask`가 Logic을 필요 자원으로만 가짐.
+
+### 7.11 AI3a 구현 세부
+
+구현에서 정한 것이다(개정 15).
+
+- **task 할당기**: `GameplayTask::Create<T>(args...)`는 할당기 인자를 받지 않는다. 모듈 기본(`CurrentGameplayTaskAllocator()` — 시스템 할당기)을 쓰고, 시험은 `ScopedGameplayTaskAllocatorOverride`로 스레드 범위에서 바꾼다. T의 생성자는 `(Allocator&, args...)`다.
+- **component 수명**: component는 `InitTask`로 붙은 task를 약한 참조 목록(`attachedTasks_`)에 둔다. 목록이 찰 때 소멸한 항목을 거둔다. `OnUnregister`는 event lock 안에서 끝나지 않은 붙은 task를 모두 `TaskOwnerEnded`로 끝낸 뒤 모든 붙은 task를 끊는다(World·component를 비운다). 그래서 끝나지 않은 task는 늘 살아 있는 component와 World를 가진다. 끊긴 task의 `ReadyForActivation`·`EndTask`는 상태만 바꾼다.
+- **component 없는 owner**: owner가 component를 주지 않으면 `InitTask`는 성공하고 World를 기억하지 않는다. component에 닿지 못하면(빌림 실패) Warning 뒤 같다. `AttachTask` 실패(목록 늘리기)는 Error 뒤 되돌리고 그 오류다.
+- **Tick 단계**: component OnTick은 `PrePhysics`다. UE `TG_DuringPhysics`에 맞는 Rocks OnTick 단계가 없다.
+- **설명**: `DescribeTo(String&, NamePool* names = nullptr)` — instance 이름은 그 이름을 발급한 pool이 있을 때만 글자로 쓴다(없으면 `?`). owner는 handle `slot/generation`이다.
+- **자원 집합**: `GameplayResourceSet::All()`·`Of(id)`를 더했다.
+- **interface 표**: 리플렉션 클래스의 native 파생(`RegisterNativeClass`)이 조상 interface 구현 표를 싣지 않아 등록이 TypeMismatch였다. `NativeClass.h`가 표를 복사한다(InterfaceReflection 개정 13). AiController native 파생이 이것에 기댄다.
+- **AiController 이름**: component getter는 `TasksComponent()`다(`GameplayTasksComponent()`는 클래스 이름을 가린다). component를 붙이지 못한 Error는 `AI controller could not add a GameplayTasksComponent to its pawn: {Error}`, 구독 실패는 `AI controller could not subscribe to the claimed gameplay task resources: {Error}`다. 해제는 UE처럼 주장 task를 `EndTask`한다(이미 끝난 task는 못 찾은 것으로 Warning). 스크립트 주장 집합은 UnPossess가 비우지 않는다(UE와 같다).
+- **경로 추종 잠금 로그**: UE는 `Locking Move by source`에 이동 상태를 이름 enum으로 넘긴다(잘못). Rocks는 잠긴 우선순위 이름이다.
+- **시험**: owner hook이 event lock 안에서 실행 요청한 task는 lock을 풀 때 처리된다. 대기열 event 넣기 실패는 빈 component의 첫 할당 실패로 만든다.
