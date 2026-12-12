@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 209(2026-12-12): EI4b3 구현(25장 29.22절 — 새 모듈 `ScriptPrefab`(`ScriptPrefabBridge`·`World.Spawn(prefab, at): Result<Actor>`), `ScriptAssetBridge::LeaseOf`, `PrefabAsset` ScriptType, 반환 타입 `Result<Actor?>` → `Result<Actor>` 정정(S0401), 시험 `ScriptPrefab_*`).
 - 개정 208(2026-12-12): EI4b3 상세(25장 29.21절 — 모듈 `ScriptPrefab`·`ScriptPrefabBridge`, `ScriptAssetBridge::LeaseOf`, `World.Spawn(prefab, at)` 순서·결과, `PrefabAsset` ScriptType, 시험 장면).
 - 개정 207(2026-12-12): EI4b2 구현(25장 29.20절 — `ScriptHost::DefineHostFunction`, `ScriptRuntime::BeginSpawnScope`·`EndSpawnScope`와 Spawn 상한(조각 1,024·단계 8,192), spawn 범위 안 Awake·Enable 중첩 수명 통로, 시험 `ScriptWorldSpawn_*`).
 - 개정 206(2026-12-12): EI4b1 구현(25장 29.19절 — `VmExecution::CallNested`(예비 stack 묶음 교체), `VmSession::BeginSpawn`·`EndSpawn`, 범위 안 실행 중 진입, FakeHost `World.Spawn`·golden `Run/Spawn`).

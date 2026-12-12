@@ -109,6 +109,16 @@ public:
     // 에셋 값(host 값 `Asset`)의 AssetId다. 에셋 값이 아니거나 놓인 칸이면 null id다.
     AssetId AssetOf(uint64 value) const noexcept;
 
+    // 에셋 값(host 값 `Asset`)의 칸이 쥔 lease다(25장 29.21절 b3-D2 — 에셋을 엔진 API에 넘기는 host
+    // 정의 함수가 쓴다, 예 `World.Spawn(prefab, at)`). 에셋 값이 아니거나 놓인 칸이면 null이다.
+    // 포인터는 다음 표시 회수(Collect)·runtime 닫힘 전까지 유효하다 — 부름 안에서만 쓴다(스크립트가
+    // 그 값을 쥔 동안은 회수가 칸을 놓지 않는다).
+    //
+    // 사용 예(host 정의 함수 call 안):
+    //   const AssetLease* lease = assets.LeaseOf(call.Refs()[1]);
+    //   if (lease == nullptr) { return sparks::VmFaultKind::ContractViolation; }
+    const AssetLease* LeaseOf(uint64 value) const noexcept;
+
     // 표시 회수다: session이 쥔 값(VmSession::VisitRefValues)과 살아 있는 요청의 결과에 없는 에셋
     // 표 칸의 lease를 놓는다. 프레임 끝 통지가 부르고, 시험·메모리 압박 때도 부를 수 있다.
     // 실패: install 전·runtime이 닫힘 WrongContext, VM 실행 중(native 호출 안) WrongContext.
