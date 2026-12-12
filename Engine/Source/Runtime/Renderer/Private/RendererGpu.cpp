@@ -475,6 +475,16 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
 
     // rect light atlas 채우기·필터(32.14.5절 RS9e2c): NotFound(옛 쿠킹)면 texture 있는 rect를 만날
     // 때 Error 한 번이다.
+    // 광원 profile atlas 채우기(32.14.6절 RS9e3): NotFound(옛 쿠킹)면 IES 광원을 만날 때 Error 한
+    // 번이다(LTC slice는 CPU로 올린다).
+    LightProfileAtlasShaders lightProfileAtlas;
+    bool lightProfileAtlasOpen = false;
+    if (auto opened = OpenLightProfileAtlas(*allocator_, shaders, lightProfileAtlas); opened) {
+        lightProfileAtlasOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     RectLightAtlasShaders rectAtlas;
     bool rectAtlasOpen = false;
     if (auto opened = OpenRectLightAtlas(*allocator_, shaders, rectAtlas); opened) {
@@ -641,6 +651,9 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     rectAtlasOpen_ = rectAtlasOpen;
     rectAtlasMissingReported_ = false;
     rectAtlasGlesReported_ = false;
+    lightProfileAtlas_ = Move(lightProfileAtlas);
+    lightProfileAtlasOpen_ = lightProfileAtlasOpen;
+    lightProfileAtlasMissingReported_ = false;
     ambientOcclusion_ = Move(ambientOcclusion);
     ambientOcclusionOpen_ = ambientOcclusionOpen;
     ambientOcclusionMissingReported_ = false;
@@ -899,6 +912,19 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.rectLightAtlas = RenderHandle{};
     scene.rectLightAtlasLayout.slots.Clear();
     scene.rectLightAtlasLayout.resolution = 0;
+    // 광원 profile atlas(32.14.6절 RS9e3)다.
+    if (!scene.lightProfileAtlas.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.lightProfileAtlas); !pushed) {
+            Log::Error(LogRenderer,
+                       "Light profile atlas handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       scene.lightProfileAtlas.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.lightProfileAtlas = RenderHandle{};
+    scene.lightProfileAtlasLayout.sources.Clear();
+    scene.lightProfileAtlasLayout.resolution = 0;
     // 반사 capture cube array(30.3절 RS7b2)다.
     if (!scene.reflectionArray.IsNull()) {
         if (auto pushed = retired.TryPushBack(scene.reflectionArray); !pushed) {
@@ -1299,6 +1325,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     waterCompositeOpen_ = false;
     rectAtlas_ = RectLightAtlasShaders{};
     rectAtlasOpen_ = false;
+    lightProfileAtlas_ = LightProfileAtlasShaders{};
+    lightProfileAtlasOpen_ = false;
     ambientOcclusion_ = AmbientOcclusionShaders{};
     ambientOcclusionOpen_ = false;
     subsurfaceRecombine_ = SubsurfaceRecombineShaders{};
@@ -2391,35 +2419,13 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     }
 
     out.preintegratedGf = gf.Value();
-    // rect light GGX LTC 표(32.14절 RS9e2b — 64 KB, 64 × 128 RGBA16Float: 위 절반 역행렬(UE
-    // GGXLTCMat), 아래 절반 진폭(UE GGXLTCAmp — D3D11 텍스처 16개 한도에 맞춰 한 장)이다.
-    if (ltcTable_.IsEmpty()) {
-        const usize bytes = usize{LtcTableSize} * LtcTableTextureHeight *
-                            graphics::GetPixelFormatInfo(LtcTableFormat).blockBytes;
-        if (!ltcTable_.TryResize(bytes) || !BuildLtcTableTexels(ltcTable_.View())) {
-            ltcTable_.Clear();
-            Log::Error(LogRenderer, "Renderer could not build the rect light LTC table");
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
+    // 광원 profile atlas(32.14.6절 RS9e3 — slice 0 rect light LTC 표(32.14절 RS9e2b), 1부터 IES)다.
+    if (auto prepared = PrepareLightProfileAtlas(handles, graph, cache, buffers, retired,
+                                                 out.lightProfileAtlas);
+        !prepared) {
+        return prepared;
     }
 
-    graphics::TextureDesc ltcDesc;
-    ltcDesc.width = LtcTableSize;
-    ltcDesc.height = LtcTableTextureHeight;
-    ltcDesc.usage = graphics::TextureUsage::Sampled;
-    ltcDesc.format = LtcTableFormat;
-    auto ltcTable = graph.CreateTexture(ltcDesc, "RectLightLtcTable");
-    if (!ltcTable) {
-        return Result<void>::Failure(ltcTable.Error());
-    }
-
-    if (auto uploaded = graph.UploadTexture(ltcTable.Value(), 0,
-                                            Span<const uint8>(ltcTable_.Data(), ltcTable_.Size()));
-        !uploaded) {
-        return uploaded;
-    }
-
-    out.ltcTable = ltcTable.Value();
     out.constants = buffers.skyLightConstants.Get();
     const SkyLightFrame& frame = renderer_->SkyLight();
     SkyLightConstants constants;
@@ -4709,12 +4715,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SamplerOverride::Of(SkyLightCubeSampler());
             baseParameters->forwardLight.indirectOcclusion.texture = forwardIndirectOcclusion;
             baseParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
-            baseParameters->forwardLight.ltcTable.texture = sky.ltcTable;
-            baseParameters->forwardLight.ltcTable.sampler = SamplerOverride::Of(LtcTableSampler());
+            baseParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
+            baseParameters->forwardLight.lightProfileAtlas.sampler =
+                SamplerOverride::Of(LightProfileAtlasSampler());
             baseParameters->forwardLight.rectLightAtlas.texture = rectLightAtlas;
             baseParameters->forwardLight.rectLightAtlas.sampler =
                 SamplerOverride::Of(RectLightAtlasSampler());
-            baseAccesses.Texture(sky.ltcTable, graphics::ResourceAccess::SrvGraphics)
+            baseAccesses.Texture(sky.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
@@ -5003,7 +5010,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.skyLightCube = sky.cube;
             lighting.skyIrradiance = sky.irradiance;
             lighting.preintegratedGf = sky.preintegratedGf;
-            lighting.ltcTable = sky.ltcTable;
+            lighting.lightProfileAtlas = sky.lightProfileAtlas;
             lighting.rectLightAtlas = rectLightAtlas;
             lighting.reflectionCubeArray = reflectionArray;
             lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
@@ -5483,8 +5490,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 물은 화면 AO를 곱하지 않는다(흰 자리 — 반투명과 같다).
             waterParameters->forwardLight.indirectOcclusion.texture = aoWhite;
             waterParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
-            waterParameters->forwardLight.ltcTable.texture = sky.ltcTable;
-            waterParameters->forwardLight.ltcTable.sampler = SamplerOverride::Of(LtcTableSampler());
+            waterParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
+            waterParameters->forwardLight.lightProfileAtlas.sampler =
+                SamplerOverride::Of(LightProfileAtlasSampler());
             waterParameters->forwardLight.rectLightAtlas.texture = rectLightAtlas;
             waterParameters->forwardLight.rectLightAtlas.sampler =
                 SamplerOverride::Of(RectLightAtlasSampler());
@@ -5525,7 +5533,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics)
                 .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.preintegratedGf, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sky.ltcTable, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(colorTarget, graphics::ResourceAccess::SrvGraphics)
                 .Texture(depthTarget, graphics::ResourceAccess::SrvGraphics);
@@ -5568,7 +5576,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 lighting.skyLightCube = sky.cube;
                 lighting.skyIrradiance = sky.irradiance;
                 lighting.preintegratedGf = sky.preintegratedGf;
-                lighting.ltcTable = sky.ltcTable;
+                lighting.lightProfileAtlas = sky.lightProfileAtlas;
                 lighting.rectLightAtlas = rectLightAtlas;
                 lighting.reflectionCubeArray = reflectionArray;
                 lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
@@ -5817,9 +5825,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 투명은 화면 AO를 곱하지 않는다(30.4절 RS7c2 — 흰 자리).
             translucentParameters->forwardLight.indirectOcclusion.texture = aoWhite;
             translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
-            translucentParameters->forwardLight.ltcTable.texture = sky.ltcTable;
-            translucentParameters->forwardLight.ltcTable.sampler =
-                SamplerOverride::Of(LtcTableSampler());
+            translucentParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
+            translucentParameters->forwardLight.lightProfileAtlas.sampler =
+                SamplerOverride::Of(LightProfileAtlasSampler());
             translucentParameters->forwardLight.rectLightAtlas.texture = rectLightAtlas;
             translucentParameters->forwardLight.rectLightAtlas.sampler =
                 SamplerOverride::Of(RectLightAtlasSampler());
@@ -5844,7 +5852,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics)
                 .Texture(skyDistantLight, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sky.ltcTable, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)

@@ -15,8 +15,8 @@
 //   #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 //   #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
 //   #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
-//   #define DIRECT_LIGHTING_LTC_TABLE forwardLight_ltcTable      // rect light LTC 표(32.14절 RS9e2b)
-//   #define DIRECT_LIGHTING_LTC_TABLE_SAMPLER forwardLight_ltcTableSampler
+//   #define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas  // LTC 표 + IES(32.14.6절 RS9e3)
+//   #define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
 //   #define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas  // rect source texture(32.14.5절 RS9e2c)
 //   #define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
 //   #define DIRECT_LIGHTING_RECEIVER_BIAS 1   // Deferred 조명만(UE Deferred 수신자 bias — 26.7절)
@@ -38,6 +38,7 @@
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 #include "/Engine/Private/Shading/IrisNormal.rsh"
+#include "/Engine/Private/Lighting/IesProfile.rsh"
 #include "/Engine/Private/Shading/HairShading.rsh"
 #include "/Engine/Private/Shading/SubsurfaceProfileShading.rsh"
 #include "/Engine/Private/Lighting/RectLight.rsh"
@@ -149,6 +150,8 @@ struct ForwardLight {
     float rectBarnLength;
     float4 rectAtlasUv;
     float rectAtlasMaxMip;
+    // IES profile의 광원 profile atlas slice다(없으면 −1 — UE IESAtlasIndex, 32.14.6절 RS9e3). local만 읽는다.
+    float iesSlice;
 };
 
 ForwardLight LoadForwardLight(uint index) {
@@ -189,6 +192,7 @@ ForwardLight LoadForwardLight(uint index) {
     const float4 d7 = DIRECT_LIGHTING_LIGHT_DATA[base + 7u];
     light.rectBarnCosAngle = d7.x;
     light.rectBarnLength = d7.y;
+    light.iesSlice = d7.z;
     light.rectAtlasUv = DIRECT_LIGHTING_LIGHT_DATA[base + 8u];
     light.rectAtlasMaxMip = d5.w;
     return light;
@@ -1285,6 +1289,10 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         if (light.kind == ForwardLightKindRect && dot(light.direction, L) < 0.0) {
             mask = 0.0;
         }
+
+        // IES profile은 광원 색에 곱한다(UE ForwardLightingCommon·ClusteredDeferredShadingPixelShader·
+        // DeferredLightPixelShaders ComputeLightProfileMultiplier — Direction 인자는 −Direction, 32.14.6절 RS9e3).
+        mask *= ComputeLightProfileMultiplier(P, light.position, -light.direction, light.tangent, light.iesSlice);
     }
 
     if (!(mask > 0.0)) {

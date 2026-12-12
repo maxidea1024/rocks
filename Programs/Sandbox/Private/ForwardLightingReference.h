@@ -109,12 +109,29 @@ bool BuildReferenceRectAtlas(rocks::Span<const rocks::Vec3d> source, rocks::uint
                              rocks::uint32 height, const float scaleOffset[4],
                              ReferenceRectAtlas& out) noexcept;
 
+// IES light profile의 CPU 짝이다(Docs/Design/Renderer 32.14.6절 RS9e3 — 셰이더 IesProfile.rsh
+// ComputeLightProfileMultiplier가 읽는 atlas slice). values는 쿠킹 R16F texel(half → float, 행 우선
+// — 행 = 수평각, 열 = 수직각)이고 texture는 광원 iesTexture와 맞춰 찾는 handle이다. atlas 한 변이
+// 원 크기와 같으면 atlas 채우기(texel 중심 bilinear)가 원 texel 그대로라 이 값을 bilinear clamp로
+// 표본한다.
+struct ReferenceLightProfile {
+    explicit ReferenceLightProfile(rocks::Allocator& allocator) noexcept : values(allocator) {
+    }
+
+    rocks::render::RenderTextureRef texture;
+    rocks::uint32 width = 0;
+    rocks::uint32 height = 0;
+    rocks::Array<float> values;
+};
+
 struct ReferenceLightingInputs {
     double gbufferAmbientOcclusion = 1.0;
     double subsurfaceTransmittanceDistance = 0.15;
     // source texture가 있는 rect 광원(rectSourceTexture가 null이 아님)이 읽는 atlas다(null이면
     // texture 없음 — GLES 형식과 같다, 32.14.5절).
     const ReferenceRectAtlas* rectAtlas = nullptr;
+    // local 광원의 iesTexture가 가리키는 profile들이다(32.14.6절 — 없는 handle이면 IES 없음).
+    rocks::Span<const ReferenceLightProfile> lightProfiles{};
 };
 
 // shading model 범위 규칙을 적용한 표면이다(셰이더 SurfaceShading.rsh ApplyShadingModelSurfaceRules

@@ -35,9 +35,6 @@ inline constexpr double RectLightSafeThreshold = 1.0e-4;
 ROCKS_RENDERER_API Span<const float> LtcGgxInverseMatrixTable() noexcept;
 ROCKS_RENDERER_API Span<const float> LtcGgxAmplitudeTable() noexcept;
 
-// LTC 표의 sampler다(UE View.SharedBilinearClampedSampler — bilinear, clamp).
-ROCKS_RENDERER_API graphics::SamplerDesc LtcTableSampler() noexcept;
-
 // GPU 표 텍스처 byte(반정밀 RGBA, 행 우선 — 위 절반 역행렬, 아래 절반 진폭 x·y와 0·0)를 만든다. out
 // 크기는 64 × 128 × 8 byte여야 하고, 다르면 false다.
 ROCKS_RENDERER_API bool BuildLtcTableTexels(Span<uint8> out) noexcept;

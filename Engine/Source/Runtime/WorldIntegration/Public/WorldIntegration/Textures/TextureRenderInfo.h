@@ -55,6 +55,11 @@ struct TextureRenderInfo {
     // 여백을 더한 크기(contentSize + 2·spread)다. UI 유리 모양이 안쪽 uv를 잇는다(UiToolkit 43.8절
     // 16).
     TextureDistanceFieldMeta distanceField;
+    // IES light profile 메타다(Renderer 32.14.6절 RS9e3 — 에셋이 TextureLightProfile일 때만
+    // lightProfile이 참이고 밝기·배율은 그 에셋 값, UE Brightness·TextureMultiplier).
+    bool lightProfile = false;
+    float lightProfileBrightness = 0.0f;
+    float lightProfileTextureMultiplier = 0.0f;
 };
 
 } // namespace rocks

@@ -249,6 +249,12 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     // 장면 O 텍스처 판(rect source texture 체커 — 32.14.5절 RS9e2c)과 그 배율·offset 판이다.
     RectTexture = 10,
     RectTextureScaled = 11,
+    // 장면 P(장면 G 큐브, IES light profile — 32.14.6절 RS9e3): point 자리 광원이 IES
+    // point·spot·rect 이고(profile 셋이 서로 다르다), spot은 IES 없는 비교 판이 하나 있다.
+    IesPoint = 12,
+    Spot = 13,
+    IesSpot = 14,
+    IesRect = 15,
 };
 
 // 장면 O rect light다: 장면 G point 자리(카메라 쪽 위)에서 큐브 중심(400, 0, 0)을 비추는 120 × 80
@@ -264,6 +270,13 @@ inline constexpr float RectSceneBarnDoorLength = 60.0f;
 // 오른쪽 절반·세로 가운데(위 초록, 아래 흰색)를 써서 배율 없는 판(네 사분면)과 다르다.
 inline constexpr float RectSceneTextureScaleOffset[4] = {1.0f, 1.0f, 0.0f, 0.0f};
 inline constexpr float RectSceneTextureScaledScaleOffset[4] = {0.5f, 0.5f, 0.5f, 0.25f};
+// 장면 P spot의 안·바깥 반각(도)이다(큐브 중심을 비추고 바깥 큐브는 원뿔 가장자리에 걸린다).
+inline constexpr double IesSceneSpotInnerDegrees = 20.0;
+inline constexpr double IesSceneSpotOuterDegrees = 35.0;
+// 장면 P profile 셋(TestContent /Game/Ies — 축 대칭 고리·사분면 십자·대칭 없음)의 순서다.
+inline constexpr rocks::uint32 IesSceneProfileCount = 3;
+// IES profile 한 변(임포터 표본 텍스처 — UE FIESLoader 256)이다.
+inline constexpr rocks::uint32 IesSceneProfileSide = 256;
 
 // 장면 N point 광원의 캡슐 길이(cm)와 축이다(장면 G point 광원 — 큐브까지 거리 260–320이라 선이
 // 큐브 두 열(y ±110)을 지나 이루는 각이 크다).
@@ -404,7 +417,7 @@ struct ShadingModelSceneReadback {
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
           subsurfaceTiles{SubsurfaceTileReadback(allocator), SubsurfaceTileReadback(allocator)},
-          subsurfaceBurley(allocator), rectAtlas(allocator) {
+          subsurfaceBurley(allocator), rectAtlas(allocator), lightProfile(allocator) {
     }
 
     bool present = false;
@@ -501,6 +514,9 @@ struct ShadingModelSceneReadback {
     // 않는다)다.
     bool rectAtlasPresent = false;
     ReferenceRectAtlas rectAtlas;
+    // 장면 P의 IES profile(32.14.6절 RS9e3 — CPU 참조가 읽는 쿠킹 texel)이다.
+    bool lightProfilePresent = false;
+    ReferenceLightProfile lightProfile;
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).

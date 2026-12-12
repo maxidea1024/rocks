@@ -668,6 +668,52 @@ TEST(Light_UnitsAndBrightnessMatchUe) {
     REQUIRE(world.Shutdown());
 }
 
+// IES 밝기(Renderer 32.14.6절 — UE LightComponent.cpp:560–577): profile이 없으면 그대로, 있으면
+// useIesBrightness일 때 profile 밝기 × 배율, 그 뒤 × textureMultiplier, 그다음 단위 변환. EV는
+// 휘도로 바꿔 적용한 뒤 다시 EV다. 배율 setter는 음수·비유한을 거부한다.
+TEST(Light_IesBrightnessMatchesUe) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ObjectHandle actor;
+    const ObjectHandle point = fixture.AddLight<PointLightComponent>(actor);
+    const ObjectHandle rect = fixture.AddLight<RectLightComponent>(actor);
+    REQUIRE(!point.IsNull() && !rect.IsNull());
+    const LightProfileBrightness profile{true, 300.0f, 1.0f};
+    const LightProfileBrightness half{true, 300.0f, 0.5f};
+    auto pointChecked =
+        world.With<PointLightComponent>(point, [&](PointLightComponent& light) noexcept {
+            CHECK(!light.UsesIesBrightness() && light.IesBrightnessScale() == 1.0f &&
+                  light.IesTexture().IsNull());
+            CHECK(!light.SetIesBrightnessScale(-1.0f) && !light.SetIesBrightnessScale(INFINITY));
+            CHECK(light.SetIntensityUnits(LightUnits::Candelas) && light.SetIntensity(8.0f));
+            // 밝기를 쓰지 않으면 multiplier만 곱한다(× 1e4 candela 변환).
+            CHECK(NearFloat(light.ComputeLightBrightness(profile), 8.0e4f));
+            CHECK(NearFloat(light.ComputeLightBrightness(half), 4.0e4f));
+            // 밝기를 쓰면 300 × 2 × 1e4.
+            CHECK(light.SetUseIesBrightness(true) && light.SetIesBrightnessScale(2.0f));
+            CHECK(NearFloat(light.ComputeLightBrightness(profile), 6.0e6f));
+            CHECK(NearFloat(light.ComputeLightBrightness(), 8.0e4f));
+            // EV: 2^3 휘도를 profile 밝기로 바꾸고 다시 EV — log2(600) → 600 × 1e4.
+            CHECK(light.SetIntensityUnits(LightUnits::EV) && light.SetIntensity(3.0f));
+            CHECK(NearFloat(light.ComputeLightBrightness(profile), 6.0e6f));
+            CHECK(light.SetUseIesBrightness(false));
+            CHECK(NearFloat(light.ComputeLightBrightness(half), 4.0e4f));
+        });
+    CHECK(pointChecked);
+    auto rectChecked =
+        world.With<RectLightComponent>(rect, [&](RectLightComponent& light) noexcept {
+            CHECK(light.SetIntensityUnits(LightUnits::Lumens) && light.SetIntensity(1.0f));
+            CHECK(light.SetUseIesBrightness(true));
+            // Lumens 배율 1e4/π.
+            CHECK(NearFloat(light.ComputeLightBrightness(profile),
+                            300.0f * 1.0e4f / math::Pi<float>));
+        });
+    CHECK(rectChecked);
+    REQUIRE(world.Shutdown());
+}
+
 // 24.2.4절: 원뿔 각 clamp, cubemap 해상도 정리, 경계 구·AffectsBounds, Direction, 정적 판정.
 TEST(Light_GeometryAndSanitizing) {
     Fixture fixture;
@@ -883,19 +929,19 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
 
     // 필드 수는 상속분을 포함한다(SceneComponent 14 — 물리 볼륨 35.14절 포함, Actor 9 — 영속 Entity
     // ID·태그 ER 31.4절·hit·overlap 이벤트 PH4e 포함). 광원 클래스가 더하는 수는 LightComponentBase
-    // 11·LightComponent 14·LocalLight 3·Point 5·Spot 2·Rect 4·Directional 16·Sky 8, 광원 Actor
-    // 1(선언 root — Prefab 10.7절)이다.
-    // 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/
-    // 06-World.ko.md 6.1절 LP-W2).
+    // 11·LightComponent 17(IES 셋 — Renderer 32.14.6절)·LocalLight 3·Point 5·Spot 2·Rect
+    // 7(source texture 셋 — 32.14.5절)·Directional 16·Sky 8, 광원 Actor 1(선언 root —
+    // Prefab 10.7절)이다. 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더
+    // 있다(Docs/Design/LevelPackage/ 06-World.ko.md 6.1절 LP-W2).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(), 25, true},
-        {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 39, true},
-        {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 42, true},
-        {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 47, false},
-        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 49, false},
-        {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 46, false},
-        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 55, false},
+        {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 42, true},
+        {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 45, true},
+        {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 50, false},
+        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 52, false},
+        {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 52, false},
+        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 58, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 34, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields, true},
         {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 10 + ActorEditorFields, false},
