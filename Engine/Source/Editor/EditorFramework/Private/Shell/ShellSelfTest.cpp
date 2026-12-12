@@ -77,6 +77,8 @@ namespace {
 constexpr uint32 ShellCheckFrames = 3;
 // Sparks 사전 검사 글자의 처음 크기다(넘으면 늘어난다).
 constexpr usize SparksSelfTestTextBytes = 4096;
+// Sparks 사전 검사가 찾는 CVar 이름(따옴표 포함) 글자의 처음 크기다.
+constexpr usize SparksSelfTestCVarNameBytes = 128;
 // UI 펌프 검사가 진행 창을 열어 크기를 맞추고 보이기까지 펌프를 부르는 수다(모달 프레임 두 번).
 constexpr uint32 UiPumpSettleCount = 2;
 // 캡처가 NotReady(아이콘 atlas가 비워졌거나 크기 조절이 아직 반영되지 않음)면 한 프레임 더 그리고
@@ -2030,19 +2032,44 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
 }
 
 // Sparks 리터럴 사전 검사다(34장 34.4절): 사람 없는 실행은 파일을 쓰지 않고, 메모리에 지은 글자에
-// format·tags·actions 절(설정 문맥이 있으면 cvars 절)이 있다.
+// format·tags·actions 절이 있다. 설정 문맥이 있으면 cvars 절에 셸 CVar(내보내는 타입의 첫 변수)
+// 이름이 들어 있다.
 void CheckSparksDictionary(Allocator& allocator, ShellSparksDictionary& dictionary,
-                           bool hasSettings, const auto& expect) noexcept {
+                           const config::ConfigContext* settings, const auto& expect) noexcept {
     expect(dictionary.WriteCount() == 0, "a headless run does not write the Sparks dictionary");
     StringBuilder<SparksSelfTestTextBytes> text(allocator);
     const bool written = dictionary.WriteText(text).IsOk();
     expect(written && text.View().StartsWith("{\n  \"format\": 1") &&
                text.View().Contains("\"tags\": {") && text.View().Contains("\"actions\": {"),
            "the Sparks dictionary text has the format, tags and actions sections");
-    if (hasSettings) {
-        expect(written && text.View().Contains("\"cvars\""),
-               "the Sparks dictionary text has the cvars section");
+    if (settings == nullptr) {
+        return;
     }
+
+    // Name 변수는 내보내지 않으므로(SparksDictionaryExport) 그 밖의 첫 변수를 고른다.
+    StringBuilder<SparksSelfTestCVarNameBytes> quoted(allocator);
+    struct FirstCVar {
+        StringBuilderBase& quoted;
+        bool found = false;
+    } first{.quoted = quoted};
+    const bool visited =
+        settings
+            ->ForEachVariable(
+                [](void* context, const config::ConfigVariableInfo& variable) noexcept {
+                    auto& state = *static_cast<FirstCVar*>(context);
+                    if (state.found || variable.type == config::ConsoleValueType::Name) {
+                        return;
+                    }
+
+                    state.found = state.quoted.TryAppend("\"").IsOk() &&
+                                  state.quoted.TryAppend(variable.name).IsOk() &&
+                                  state.quoted.TryAppend("\"").IsOk();
+                },
+                &first)
+            .IsOk();
+    expect(visited && first.found && written && text.View().Contains("\"cvars\"") &&
+               text.View().Contains(quoted.View()),
+           "the Sparks dictionary cvars section names a shell CVar");
 }
 
 } // namespace
@@ -2089,7 +2116,7 @@ int32 RunShellSelfTest(
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
-    CheckSparksDictionary(allocator, sparksDictionary, settings != nullptr, expect);
+    CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
                 selfTestType, expect);
     CheckMenuRegistry(windows, menuBar, menus, allocator, expect);

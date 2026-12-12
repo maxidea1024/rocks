@@ -507,7 +507,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 실행은 파일을 쓰지 않는다(STD174 — self-test는 메모리 글자를 본다). 프레임 갱신이 가리키므로
     // 창 집합보다 먼저 만든다.
     ShellSparksDictionary sparksDictionary(allocator, assets.Session().Layout(), args.settings);
-    if (auto started = sparksDictionary.Start(!headless); !started) {
+    if (auto started = sparksDictionary.Start(headless ? SparksDictionaryOutput::Text
+                                                       : SparksDictionaryOutput::WatchedFile);
+        !started) {
         Log::Error(LogEditorFramework, "The Sparks dictionary export could not start ({Error})",
                    ErrorCodeName(started.Error()));
         return ExitCode(ShellExit::WindowFailed);
