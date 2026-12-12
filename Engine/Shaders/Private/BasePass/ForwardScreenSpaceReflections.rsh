@@ -30,7 +30,7 @@ float4 ForwardScreenSpaceReflection(float3 position, float3 normal, float3 camer
     const float a = roughness * roughness;
     const float3 mirror = 2.0 * dot(cameraVector, normal) * normal - cameraVector;
     const float3 direction = lerp(normal, mirror, (1.0 - a) * (sqrt(1.0 - a) + a));
-    const float stepOffset = SsrInterleavedGradientNoise(svPosition.xy, forwardSsrControl.x) - 0.5;
+    const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, forwardSsrControl.x) - 0.5;
     const float sceneDepth = mul(float4(position, 1.0), translatedWorldToView).z;
     float3 hitUvz;
     if (!SsrRayCast(position, direction, roughness, sceneDepth, ForwardSsrSteps, stepOffset, forwardSsrHzbUvFactor,

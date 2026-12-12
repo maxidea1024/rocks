@@ -1,5 +1,7 @@
 #include <Renderer/ScreenSpaceReflections.h>
 
+#include "ScreenRayNoise.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <Shared/VelocityLayout.h>
@@ -16,10 +18,6 @@ constexpr double SsrHitMargin = 1.0e-3;
 constexpr double SsrTexelMargin = 1.0e-3;
 // UE Luminance 계수다.
 constexpr double SsrLuminanceWeights[3] = {0.3, 0.59, 0.11};
-// UE IGN 상수(RandomInterleavedGradientNoise.ush)다.
-constexpr float SsrNoiseFrameStep[2] = {47.0f * 0.695f, 17.0f * 0.695f};
-constexpr float SsrNoiseWeights[2] = {0.06711056f, 0.00583715f};
-constexpr float SsrNoiseScale = 52.9829189f;
 
 struct SsrVec4 {
     double x = 0.0;
@@ -69,16 +67,6 @@ IntVec2 TexelOf(double u, double v, IntVec2 size, bool& nearEdge) noexcept {
     return IntVec2(
         math::Clamp(static_cast<int32>(platform::PlatformMath::Floor(x)), 0, size.x - 1),
         math::Clamp(static_cast<int32>(platform::PlatformMath::Floor(y)), 0, size.y - 1));
-}
-
-// UE IGN(float 연산 순서 그대로)이다.
-float InterleavedGradientNoise(float x, float y, uint32 frame) noexcept {
-    x += static_cast<float>(frame) * SsrNoiseFrameStep[0];
-    y += static_cast<float>(frame) * SsrNoiseFrameStep[1];
-    const float inner = x * SsrNoiseWeights[0] + y * SsrNoiseWeights[1];
-    const float fracInner = inner - platform::PlatformMath::Floor(inner);
-    const float outer = SsrNoiseScale * fracInner;
-    return outer - platform::PlatformMath::Floor(outer);
 }
 
 uint32 ReverseBits(uint32 value) noexcept {
@@ -457,7 +445,7 @@ bool ComputeScreenSpaceReflectionReference(const ScreenSpaceReflectionSetup& set
             const Vec3d n = surface.normal;
             const double alpha = roughness * roughness;
             const double stepOffset =
-                static_cast<double>(InterleavedGradientNoise(
+                static_cast<double>(detail::ScreenRayInterleavedGradientNoise(
                     static_cast<float>(svX), static_cast<float>(svY), inputs.frameIndexMod8)) -
                 0.5;
             const Vec3d mirror = n * (2.0 * Dot(v, n)) - v;
@@ -656,7 +644,7 @@ bool ComputeForwardScreenSpaceReflectionReference(
                 (1.0 - alpha) * (platform::PlatformMath::Sqrt(1.0 - alpha) + alpha);
             const Vec3d direction = n + (mirror - n) * weight;
             const double stepOffset =
-                static_cast<double>(InterleavedGradientNoise(
+                static_cast<double>(detail::ScreenRayInterleavedGradientNoise(
                     static_cast<float>(x + 0.5), static_cast<float>(y + 0.5), setup.noiseIndex)) -
                 0.5;
             const Vec3d& position = surface.position;

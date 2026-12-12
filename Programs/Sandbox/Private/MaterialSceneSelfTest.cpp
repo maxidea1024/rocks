@@ -26,6 +26,7 @@
 #include <Collision/CollisionSettings.h>
 #include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Math/Float16.h>
 #include <Renderer/ReflectionCapture.h>
@@ -374,6 +375,9 @@ struct SceneInstance {
     // contact shadow를 드리우지 않는가(34.2절 RS10e1 — RenderInstanceNoContactShadow, 장면 G류
     // 실행만 읽는다)다.
     bool noContactShadow = false;
+    // 그림자 맵에 그리지 않는가(RenderInstanceCastShadow 끔 — 34.2절 RS10e2 장면 T, contact shadow
+    // 시전 비트도 0이다, 장면 G류 실행만 읽는다)다.
+    bool noCastShadow = false;
 };
 
 Mat4d Place(const Vec3d& scale, const Rotator<double>& rotation, const Vec3d& offset) noexcept {
@@ -5088,6 +5092,34 @@ const SceneInstance ScreenSpaceReflectionInstances[ScreenSpaceReflectionInstance
      Place(Vec3d(0.5, 0.5, 1.2), Rotator<double>(0.0, 0.0, 0.0), Vec3d(700.0, -150.0, -60.0))},
     {Shape::Cube, TestMaterial::UnlitConstant,
      Place(Vec3d(0.2, 4.0, 1.6), Rotator<double>(0.0, 0.0, 0.0), Vec3d(820.0, 0.0, -40.0))}};
+// 장면 T(34.2절 RS10e2 — contact shadow)다: 바닥 둘(왼쪽 M_LitConstant, 오른쪽 M_Subsurface — 감쇠
+// 수신자), 그 위 M_LitConstant 큐브 셋(시전, contact 시전 끔, 그림자 맵 없음 — 그림자 맵이 가리지
+// 않아 비시전 세기의 가림이 보인다, 두 바닥에 걸친다)과 뒤 벽이다. 광원은 장면 G directional(먼 쪽
+// 위 — 그림자가 카메라 쪽으로 진다)이다.
+constexpr uint32 ContactShadowInstanceCount = 6;
+const SceneInstance ContactShadowInstances[ContactShadowInstanceCount] = {
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(6.0, 2.0, 0.04), Rotator<double>(0.0, 0.0, 0.0), Vec3d(500.0, -100.0, -120.0))},
+    {Shape::Cube, TestMaterial::Subsurface,
+     Place(Vec3d(6.0, 2.0, 0.04), Rotator<double>(0.0, 0.0, 0.0), Vec3d(500.0, 100.0, -120.0))},
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(0.5, 0.5, 0.5), Rotator<double>(0.0, 20.0, 0.0), Vec3d(450.0, -110.0, -95.0))},
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(0.5, 0.5, 0.5), Rotator<double>(0.0, -15.0, 0.0), Vec3d(620.0, -60.0, -95.0)),
+     false, true},
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(0.7, 0.7, 0.7), Rotator<double>(0.0, 0.0, 0.0), Vec3d(500.0, 20.0, -85.0)), false,
+     false, true},
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(0.2, 4.0, 1.6), Rotator<double>(0.0, 0.0, 0.0), Vec3d(820.0, 0.0, -40.0))}};
+// 장면 T 판의 contact 설정이다: 화면 길이 판(0.25, 시전 0.5·비시전 1)과 WS 길이 판(80 cm, 시전 1·
+// 비시전 0.6)이다.
+constexpr float ContactSceneScreenLength = 0.25f;
+constexpr float ContactSceneScreenCasting = 0.5f;
+constexpr float ContactSceneScreenNonCasting = 1.0f;
+constexpr float ContactSceneWorldLength = 80.0f;
+constexpr float ContactSceneWorldCasting = 1.0f;
+constexpr float ContactSceneWorldNonCasting = 0.6f;
 
 // DefaultLit만 보는 Deferred view(32.3절 (d))의 카메라 y와 그 앞 큐브다(장면 G 큐브는 그 view 밖).
 constexpr double ShadingModelLoneViewY = 5000.0;
@@ -5110,10 +5142,13 @@ const SceneInstance EyeCubes[EyeCubeCount] = {
     {Shape::Cube, TestMaterial::EyeNoTangent,
      ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
 // 장면 K 큐브다(32.11절 RS9c — 순서는 HairCube*): 장면 G ClearCoat·Subsurface 큐브 자리·회전.
+// contact shadow 시전을 끈다(그림자 없는 directional에도 Hair는 묵시 길이로 추적한다 — 34.2절
+// RS10e2, UE. 비시전 세기 0이라 Hair 조명 CPU 대조가 contact와 무관하다).
 const SceneInstance HairCubes[HairCubeCount] = {
-    {Shape::Cube, TestMaterial::Hair, ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
+    {Shape::Cube, TestMaterial::Hair, ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld,
+     false, true},
     {Shape::Cube, TestMaterial::HairRough,
-     ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
+     ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld, false, true}};
 // 장면 L 큐브다(32.12절 RS9d2 — 순서는 ThinCube*): 배경 LitConstant 둘은 ThinTranslucent 큐브와
 // 같은 카메라 광선 위 뒤쪽(거리 550 cm, 두 배 크기 — 앞 큐브를 덮는다)이다.
 const SceneInstance ThinCubes[ThinCubeCount] = {
@@ -5870,6 +5905,21 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         ApplyLightFunctionScene(out, out.lights[index]);
     }
 
+    // 장면 T(34.2절 RS10e2)는 directional에 contact 설정을 싣는다(광원 끈 판은 확산·반사 배율 0 —
+    // 그림자·광원 데이터 배치는 같다).
+    const bool contactScene = out.kind == ShadingModelSceneKind::ContactShadows;
+    if (contactScene) {
+        render::RenderLightDesc& directional = out.lights[ShadingModelLightDirectional];
+        directional.contactShadowLength = out.contactLength;
+        directional.contactShadowLengthInWorldSpace = out.contactWorldSpace;
+        directional.contactShadowCastingIntensity = out.contactCastingIntensity;
+        directional.contactShadowNonCastingIntensity = out.contactNonCastingIntensity;
+        if (out.contactLightOff) {
+            directional.diffuseScale = 0.0f;
+            directional.specularScale = 0.0f;
+        }
+    }
+
     BuildRectSceneAtlas(device, content, out);
 
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
@@ -5967,7 +6017,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         instanceDesc.localToWorld = instance.localToWorld;
         instanceDesc.actorWorldPosition = instance.localToWorld.GetTranslation();
         instanceDesc.flags =
-            render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+            render::RenderInstanceVisible |
+            (instance.noCastShadow ? 0u : render::RenderInstanceCastShadow) |
             (instance.noContactShadow ? render::RenderInstanceNoContactShadow : 0u);
         instanceDesc.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
     }
@@ -6275,6 +6326,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                  frame == ShadingModelIndirectFrame || transmissionFrame;
         // 장면 R 마지막 프레임의 SSR·깊이·velocity export다.
         render::RenderHandle ssrExported[ScreenSpaceReflectionExportCount] = {};
+        // 장면 T 그림자 프레임의 Deferred 깊이 export다(34.2절 RS10e2).
+        render::RenderHandle contactDepthExport;
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -6423,6 +6476,34 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
                     Check(ok, "scene R outputs export");
                 }
+
+                // 장면 T(34.2절 RS10e2): 그림자 프레임 Deferred 깊이와 셰이더가 읽은 광원
+                // 데이터·view 상수다.
+                if (ok && contactScene && frame == ShadingModelShadowedFrame) {
+                    auto handle =
+                        deferredOutput->depth.IsNull()
+                            ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                            : graph.ExportTexture(deferredOutput->depth);
+                    ok = handle.IsOk();
+                    contactDepthExport = handle ? handle.Value() : render::RenderHandle{};
+                    bool copied = false;
+                    for (const render::RenderViewResult& result : renderer.Views()) {
+                        if (result.view.id != views[ShadingModelDeferredView].id ||
+                            result.reflectionCapture) {
+                            continue;
+                        }
+
+                        out.contactConstants = result.constants;
+                        const auto& data = result.lightGrid.forwardLightData;
+                        copied = out.contactLightData.TryResize(data.Size()).IsOk();
+                        for (usize index = 0; copied && index < data.Size(); ++index) {
+                            out.contactLightData[index] = data[index];
+                        }
+                    }
+
+                    ok = ok && copied;
+                    Check(ok, "scene T shadowed frame depth, light data and view constants export");
+                }
                 // GBuffer D를 받지 못하는 형식은 Deferred view가 profile을 그리지 않아 타일이 없다.
                 if (ok && tileSlot < SubsurfaceTileFrameCount && out.deferredCustomData) {
                     const render::GraphBuffer tileBuffers[SubsurfaceTileBufferCount] = {
@@ -6544,6 +6625,17 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             if (!handle.IsNull()) {
                 RetireHandle(device, handles, handle, removals);
             }
+        }
+
+        if (ok && contactScene && frame == ShadingModelShadowedFrame) {
+            out.contactPresent = !contactDepthExport.IsNull() &&
+                                 ReadExported(device, handles, contactDepthExport,
+                                              pixels * sizeof(float), out.contactDepth);
+            Check(out.contactPresent, "scene T shadowed frame depth reads back");
+        }
+
+        if (!contactDepthExport.IsNull()) {
+            RetireHandle(device, handles, contactDepthExport, removals);
         }
 
         if (ok && frame == ShadingModelBurleyFirstFrame && out.deferredCustomData) {
@@ -11181,6 +11273,67 @@ constexpr bool ContentHasMaterial(SceneContent kind, uint32 index) noexcept {
     return false;
 }
 
+// 장면 G류 readback 한 판을 heap에 만든다. 구조체가 수십 KB라(그림자·투과·SSR·contact 칸) 판을
+// 여럿 두는 RunContentChecks의 스택 프레임에 두면(debug 빌드는 블록 지역을 겹치지 않는다) 드라이버·
+// validation layer가 쓸 주 스레드 스택이 모자라 넘친다(34.5절 RS10e2 — 0xC00000FD). 할당 실패는
+// 시험 도구라 Fatal이다.
+inline constexpr LogCategory LogSandboxMaterialScene{"Sandbox.MaterialScene"};
+
+UniquePtr<ShadingModelSceneReadback> NewSceneReadback(Allocator& allocator) noexcept {
+    auto made = UniquePtr<ShadingModelSceneReadback>::TryMake(allocator, allocator);
+    if (!made) {
+        Log::Fatal(LogSandboxMaterialScene, "scene readback allocation failed");
+    }
+
+    return Move(made.Value());
+}
+
+// 장면 T(contact shadow — 34.2절 RS10e2)를 그려 대조한다: 광원 끈 판·contact 끈 판(길이 0)과 화면
+// 길이·WS 길이 판이다(그림자 프레임 대조 — 판마다 세기가 다르다). readback 넷이 크므로
+// RunContentChecks의 스택 프레임에 얹지 않게 따로 둔다(그 프레임이 이미 크다 — 드라이버·validation
+// layer가 쓸 스택이 모자라 넘친 적이 있다).
+ROCKS_NOINLINE void RunContactShadowScenes(const char* name, graphics::Device& device,
+                                           Allocator& allocator, render::RenderHandleTable& handles,
+                                           render::ShaderSet& engineShaders,
+                                           render::ShaderSet& projectShaders,
+                                           const render::SharedConstantSlotTable& slots,
+                                           LoadedContent& content, const MaterialMesh& cube,
+                                           Array<render::RenderHandle>& removals) noexcept {
+    const auto runContact = [&](ShadingModelSceneReadback& run) noexcept {
+        run.kind = ShadingModelSceneKind::ContactShadows;
+        RunShadingModelScene(
+            device, allocator, handles, engineShaders, projectShaders, slots, content, cube,
+            Span<const SceneInstance>(ContactShadowInstances, ContactShadowInstanceCount), false,
+            true, removals, run);
+    };
+    const UniquePtr<ShadingModelSceneReadback> contactLightOffOwned = NewSceneReadback(allocator);
+    ShadingModelSceneReadback& contactLightOff = *contactLightOffOwned;
+    contactLightOff.contactLightOff = true;
+    runContact(contactLightOff);
+    const UniquePtr<ShadingModelSceneReadback> contactOffOwned = NewSceneReadback(allocator);
+    ShadingModelSceneReadback& contactOff = *contactOffOwned;
+    runContact(contactOff);
+    struct ContactSceneRun {
+        float length;
+        bool worldSpace;
+        float casting;
+        float nonCasting;
+    };
+    const ContactSceneRun contactRuns[] = {
+        {ContactSceneScreenLength, false, ContactSceneScreenCasting, ContactSceneScreenNonCasting},
+        {ContactSceneWorldLength, true, ContactSceneWorldCasting, ContactSceneWorldNonCasting}};
+    for (const ContactSceneRun& variant : contactRuns) {
+        const UniquePtr<ShadingModelSceneReadback> contactOnOwned = NewSceneReadback(allocator);
+        ShadingModelSceneReadback& contactOn = *contactOnOwned;
+        contactOn.contactLength = variant.length;
+        contactOn.contactWorldSpace = variant.worldSpace;
+        contactOn.contactCastingIntensity = variant.casting;
+        contactOn.contactNonCastingIntensity = variant.nonCasting;
+        runContact(contactOn);
+        CheckContactShadowScene(name, contactOn, contactOff, contactLightOff, allocator, &Check);
+    }
+}
+
 // 콘텐츠 하나의 쿠킹을 열어 그 장면들을 그리고 대조한다. 실패는 failures에 더하고 콘텐츠마다 결과
 // 한 줄을 출력한다. 쿠킹이 없거나 backend 형식이 없으면 [NOT RUN]과 원인을 출력한다.
 void RunContentChecks(const char* name, graphics::Device& device, Allocator& allocator,
@@ -11630,7 +11783,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckShadingModelReferenceGolden(&Check);
                 CheckSubsurfaceShrunkPositionGolden(&Check);
                 CheckPointCrossFaceGolden(&Check);
-                ShadingModelSceneReadback shadingRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> shadingRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& shadingRun = *shadingRunOwned;
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube,
@@ -11645,7 +11800,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckShadingModelOverlap(name, overlapRun, &Check);
                 // 장면 N(장면 G 큐브, point 광원이 캡슐 — 32.14절 RS9e1)이다. 그림자 프레임은
                 // 대조하지 않는다.
-                ShadingModelSceneReadback capsuleRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> capsuleRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& capsuleRun = *capsuleRunOwned;
                 capsuleRun.kind = ShadingModelSceneKind::Capsule;
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
@@ -11655,7 +11812,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckAreaLightScene(name, shadingRun, capsuleRun, &Check);
                 // 장면 O(point 자리에 rect light — 32.14절 RS9e2b, 그림자 프레임 포함)와 barn door
                 // 판이다.
-                ShadingModelSceneReadback rectRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> rectRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& rectRun = *rectRunOwned;
                 rectRun.kind = ShadingModelSceneKind::Rect;
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
@@ -11663,7 +11822,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
                     true, removals, rectRun);
                 CheckAreaLightScene(name, shadingRun, rectRun, &Check);
-                ShadingModelSceneReadback barnRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> barnRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& barnRun = *barnRunOwned;
                 barnRun.kind = ShadingModelSceneKind::RectBarnDoor;
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
@@ -11673,7 +11834,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckAreaLightScene(name, rectRun, barnRun, &Check);
                 // 장면 O 텍스처 판(rect source texture 체커 — 32.14.5절 RS9e2c)과 그 배율·offset
                 // 판이다.
-                ShadingModelSceneReadback textureRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> textureRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& textureRun = *textureRunOwned;
                 textureRun.kind = ShadingModelSceneKind::RectTexture;
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
@@ -11681,7 +11844,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
                     false, removals, textureRun);
                 CheckAreaLightScene(name, rectRun, textureRun, &Check);
-                ShadingModelSceneReadback scaledRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> scaledRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& scaledRun = *scaledRunOwned;
                 scaledRun.kind = ShadingModelSceneKind::RectTextureScaled;
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
@@ -11695,9 +11860,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     const ShadingModelSceneKind iesKinds[] = {
                         ShadingModelSceneKind::IesPoint, ShadingModelSceneKind::Spot,
                         ShadingModelSceneKind::IesSpot, ShadingModelSceneKind::IesRect};
-                    ShadingModelSceneReadback spotRun(allocator);
+                    const UniquePtr<ShadingModelSceneReadback> spotRunOwned =
+                        NewSceneReadback(allocator);
+                    ShadingModelSceneReadback& spotRun = *spotRunOwned;
                     for (const ShadingModelSceneKind iesKind : iesKinds) {
-                        ShadingModelSceneReadback iesRun(allocator);
+                        const UniquePtr<ShadingModelSceneReadback> iesRunOwned =
+                            NewSceneReadback(allocator);
+                        ShadingModelSceneReadback& iesRun = *iesRunOwned;
                         ShadingModelSceneReadback& run =
                             iesKind == ShadingModelSceneKind::Spot ? spotRun : iesRun;
                         run.kind = iesKind;
@@ -11718,7 +11887,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     if (content
                             .materials[static_cast<uint32>(TestMaterial::LightFunctionPattern)] !=
                         nullptr) {
-                        ShadingModelSceneReadback functionSpotRun(allocator);
+                        const UniquePtr<ShadingModelSceneReadback> functionSpotRunOwned =
+                            NewSceneReadback(allocator);
+                        ShadingModelSceneReadback& functionSpotRun = *functionSpotRunOwned;
                         const ShadingModelSceneKind functionKinds[] = {
                             ShadingModelSceneKind::LightFunctionPoint,
                             ShadingModelSceneKind::LightFunctionSpot,
@@ -11726,7 +11897,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                             ShadingModelSceneKind::LightFunctionFade,
                             ShadingModelSceneKind::LightFunctionIncompatible};
                         for (const ShadingModelSceneKind functionKind : functionKinds) {
-                            ShadingModelSceneReadback functionRun(allocator);
+                            const UniquePtr<ShadingModelSceneReadback> functionRunOwned =
+                                NewSceneReadback(allocator);
+                            ShadingModelSceneReadback& functionRun = *functionRunOwned;
                             ShadingModelSceneReadback& run =
                                 functionKind == ShadingModelSceneKind::LightFunctionSpot
                                     ? functionSpotRun
@@ -11754,7 +11927,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     // Epic(여러 ray GGX)이다.
                     if (content.materials[static_cast<uint32>(TestMaterial::SsrMirror)] !=
                         nullptr) {
-                        ShadingModelSceneReadback ssrOff(allocator);
+                        const UniquePtr<ShadingModelSceneReadback> ssrOffOwned =
+                            NewSceneReadback(allocator);
+                        ShadingModelSceneReadback& ssrOff = *ssrOffOwned;
                         ssrOff.kind = ShadingModelSceneKind::ScreenSpaceReflections;
                         ssrOff.ssrCvarQuality = 0;
                         RunShadingModelScene(
@@ -11778,7 +11953,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                             {render::MaxScreenSpaceReflectionQuality,
                              render::ScreenSpaceReflectionEpicThreshold}};
                         for (const SsrSceneRun& run : runs) {
-                            ShadingModelSceneReadback ssrOn(allocator);
+                            const UniquePtr<ShadingModelSceneReadback> ssrOnOwned =
+                                NewSceneReadback(allocator);
+                            ShadingModelSceneReadback& ssrOn = *ssrOnOwned;
                             ssrOn.kind = ShadingModelSceneKind::ScreenSpaceReflections;
                             ssrOn.ssrCvarQuality = run.cvar;
                             ssrOn.ssrPostQuality = run.post;
@@ -11796,7 +11973,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         // 시간 필터 판(34.4절 RS10c): AA 없는 Deferred view, Medium이다. 추적
                         // 대조는 TAA 판들이 했다(이 판의 추적 색은 반사 합성 전 장면 색이라
                         // readback이 없다) — 필터 출력과 그것을 입력으로 한 합성을 대조한다.
-                        ShadingModelSceneReadback ssrTemporalRun(allocator);
+                        const UniquePtr<ShadingModelSceneReadback> ssrTemporalRunOwned =
+                            NewSceneReadback(allocator);
+                        ShadingModelSceneReadback& ssrTemporalRun = *ssrTemporalRunOwned;
                         ssrTemporalRun.kind = ShadingModelSceneKind::ScreenSpaceReflections;
                         ssrTemporalRun.ssrCvarQuality = render::DefaultScreenSpaceReflectionQuality;
                         ssrTemporalRun.ssrTemporalView = true;
@@ -11812,13 +11991,24 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         CheckScreenSpaceReflectionComposite(name, ssrTemporalRun, ssrOff,
                                                             allocator);
                     }
+
+                    // 장면 T(contact shadow — 34.2절 RS10e2)다.
+                    if (content.materials[static_cast<uint32>(TestMaterial::Subsurface)] !=
+                        nullptr) {
+                        RunContactShadowScenes(name, device, allocator, handles,
+                                               *resources.Shaders(), *resources.ProjectShaders(),
+                                               cooked.Host().SharedConstantSlots(), content, cube,
+                                               removals);
+                    }
                 }
             }
 
             // 장면 I(subsurface profile — GBuffer D 행·문턱·atlas)를 그려 대조한다(32.6.12절
             // RS9b1b4b).
             if (meshes && testContent) {
-                ShadingModelSceneReadback profileRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> profileRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& profileRun = *profileRunOwned;
                 profileRun.kind = ShadingModelSceneKind::SubsurfaceProfile;
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
@@ -11836,7 +12026,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // 장면 J(Eye — TangentOutput 출력 큐브와 출력 없는 큐브, 그림자 프레임)를 그려 대조한다
             // (32.10절 RS9b5a).
             if (meshes && testContent) {
-                ShadingModelSceneReadback eyeRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> eyeRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& eyeRun = *eyeRunOwned;
                 eyeRun.kind = ShadingModelSceneKind::Eye;
                 RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
@@ -11846,7 +12038,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckEyeScene(name, eyeRun, &Check);
                 CheckShadingModelIndirect(name, eyeRun, allocator);
                 // 장면 K(Hair — 큐브 둘, 그림자 프레임, 32.11절 RS9c)다.
-                ShadingModelSceneReadback hairRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> hairRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& hairRun = *hairRunOwned;
                 hairRun.kind = ShadingModelSceneKind::Hair;
                 RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
@@ -11857,14 +12051,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckShadingModelIndirect(name, hairRun, allocator);
                 // 장면 L(ThinTranslucent — 배경만 한 번, 배경 + ThinTranslucent 큐브 한 번, 32.12절
                 // RS9d2)이다.
-                ShadingModelSceneReadback thinBackdrop(allocator);
+                const UniquePtr<ShadingModelSceneReadback> thinBackdropOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& thinBackdrop = *thinBackdropOwned;
                 thinBackdrop.kind = ShadingModelSceneKind::ThinTranslucent;
                 RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube,
                                      Span<const SceneInstance>(ThinCubes, ThinCubeBackdropCount),
                                      false, false, removals, thinBackdrop);
-                ShadingModelSceneReadback thinRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> thinRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& thinRun = *thinRunOwned;
                 thinRun.kind = ShadingModelSceneKind::ThinTranslucent;
                 RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
@@ -11875,14 +12073,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckThinTranslucentIndirect(name, thinBackdrop, thinRun, allocator);
                 // 장면 M(SingleLayerWater — 배경만 한 번, 배경 + 물 큐브 한 번, 32.13절
                 // RS9d3a)이다.
-                ShadingModelSceneReadback waterBackdrop(allocator);
+                const UniquePtr<ShadingModelSceneReadback> waterBackdropOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& waterBackdrop = *waterBackdropOwned;
                 waterBackdrop.kind = ShadingModelSceneKind::Water;
                 RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube,
                                      Span<const SceneInstance>(WaterCubes, WaterCubeBackdropCount),
                                      false, false, removals, waterBackdrop);
-                ShadingModelSceneReadback waterRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> waterRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& waterRun = *waterRunOwned;
                 waterRun.kind = ShadingModelSceneKind::Water;
                 RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
@@ -11898,7 +12100,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절
             // RS9a2b2).
             if (meshes && kind == SceneContent::ClearCoatNormal) {
-                ShadingModelSceneReadback normalRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> normalRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& normalRun = *normalRunOwned;
                 normalRun.kind = ShadingModelSceneKind::ClearCoatNormal;
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
@@ -11908,7 +12112,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckClearCoatNormalScene(name, normalRun, &Check);
                 CheckShadingModelIndirect(name, normalRun, allocator);
                 // 장면 J 켬 갈래(32.10.4절 RS9b5b — 같은 프로젝트가 Eye 홍채 법선도 켠다)다.
-                ShadingModelSceneReadback irisRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> irisRunOwned =
+                    NewSceneReadback(allocator);
+                ShadingModelSceneReadback& irisRun = *irisRunOwned;
                 irisRun.kind = ShadingModelSceneKind::Eye;
                 RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
@@ -11929,7 +12135,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     break;
                 }
 
-                ShadingModelSceneReadback forwardRun(allocator);
+                const UniquePtr<ShadingModelSceneReadback> forwardRunOwned =
+                    NewSceneReadback(allocator);
+
+                ShadingModelSceneReadback& forwardRun = *forwardRunOwned;
                 forwardRun.kind = ShadingModelSceneKind::ScreenSpaceReflections;
                 forwardRun.ssrCvarQuality = render::DefaultScreenSpaceReflectionQuality;
                 forwardRun.ssrForwardView = true;

@@ -268,6 +268,9 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     // 장면 R(34.2절 RS10b — screen-space 반사): 거울·거친 바닥과 Unlit 큐브, Deferred view TAA,
     // 마지막 프레임이 직전 history를 추적한다(ssrCvarQuality 0이면 끈 비교 판).
     ScreenSpaceReflections = 21,
+    // 장면 T(34.2절 RS10e2 — contact shadow): 바닥(DefaultLit·Subsurface 반씩)과 큐브 셋(시전·
+    // contact 끔·그림자 맵 없음)·뒤 벽, 그림자 directional의 contact 길이·세기는 contact* 칸이다.
+    ContactShadows = 22,
 };
 
 // 장면 O rect light다: 장면 G point 자리(카메라 쪽 위)에서 큐브 중심(400, 0, 0)을 비추는 120 × 80
@@ -441,7 +444,8 @@ struct ShadingModelSceneReadback {
           subsurfaceBurley(allocator), rectAtlas(allocator), lightProfile(allocator),
           lightFunctions{ReferenceLightFunction(allocator), ReferenceLightFunction(allocator)},
           ssr(allocator), ssrDepth(allocator), ssrVelocity(allocator), ssrHistory(allocator),
-          ssrHzb(allocator), ssrTemporal(allocator), ssrTemporalHistory(allocator) {
+          ssrHzb(allocator), ssrTemporal(allocator), ssrTemporalHistory(allocator),
+          contactDepth(allocator), contactLightData(allocator) {
     }
 
     bool present = false;
@@ -591,6 +595,19 @@ struct ShadingModelSceneReadback {
     bool ssrHistoryTemporalAA = true;
     // 콘텐츠 쿠킹 매니페스트의 Forward+ screen-space 반사 설정이다(34.2절 RS10d).
     bool forwardScreenSpaceReflections = false;
+    // 장면 T(34.2절 RS10e2)의 directional contact 설정(길이 — WS면 cm, 아니면 화면 배율, 시전·
+    // 비시전 세기)과 광원 끈 판(diffuse·specular 배율 0 — 그림자·광원 데이터 배치는 같다)이다.
+    float contactLength = 0.0f;
+    bool contactWorldSpace = false;
+    float contactCastingIntensity = 1.0f;
+    float contactNonCastingIntensity = 0.0f;
+    bool contactLightOff = false;
+    // 장면 T 그림자 프레임(ShadingModelShadowedFrame)의 Deferred 깊이(float)·광원 데이터(셰이더가
+    // 읽은 값)·view 상수다.
+    bool contactPresent = false;
+    rocks::Array<rocks::uint8> contactDepth;
+    rocks::Array<rocks::shader::ShaderFloat4> contactLightData;
+    rocks::render::ViewConstants contactConstants;
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).
@@ -706,6 +723,15 @@ void CheckScreenSpaceReflectionTemporalScene(const char* label,
                                              const ShadingModelSceneReadback& run,
                                              rocks::Allocator& allocator,
                                              ShadingModelSceneCheck check) noexcept;
+
+// 장면 T(34.2절 RS10e2 — contact shadow)를 대조한다: 그림자 프레임 Deferred 장면 색이 광원 끈 판 +
+// (contact 끈 판 − 광원 끈 판) × (1 − CPU 가림)(Renderer ComputeContactShadowReference — readback
+// 깊이·GBuffer·광원 데이터)과 허용 안(경계 픽셀 제외)이고 가림이 장면 색을 바꾼 픽셀 ≥ 256, 그림자
+// 없는 직접광 프레임과 Forward+ view(contact 없음 — UE)는 contact 끈 판과 byte 같다.
+void CheckContactShadowScene(const char* label, const ShadingModelSceneReadback& on,
+                             const ShadingModelSceneReadback& off,
+                             const ShadingModelSceneReadback& lightOff, rocks::Allocator& allocator,
+                             ShadingModelSceneCheck check) noexcept;
 
 // 면 광원 장면(32.14절 — N 캡슐 RS9e1, O rect·barn door RS9e2b: 장면 G 큐브에 point 자리만
 // 다르다)의 직접광 프레임 두 경로를 CPU 식과 대조하고, comparison(같은 큐브의 다른 광원 판 — 구

@@ -158,7 +158,7 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
 
     float4 color = float4(0.0, 0.0, 0.0, 0.0);
     if (rays > 1u) {
-        const float stepOffset = SsrInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
+        const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
         const uint2 random = SsrRand3DPcg16(int3(pixel, int(frameIndexMod8))).xy;
         const float3x3 basis = SsrTangentBasis(n);
         const float3 tangentV = mul(basis, v);
@@ -188,7 +188,7 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
         color /= max(float(rays), 0.0001);
         color.rgb *= 1.0 / (1.0 - SsrLuminance(color.rgb));
     } else {
-        const float stepOffset = SsrInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
+        const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
         float3 hitUvz;
         if (SsrRayCast(position, reflect(-v, n), roughness, sceneDepthValue, steps, stepOffset,
                        ScreenSpaceReflections.hzbUvFactor, hitUvz)) {

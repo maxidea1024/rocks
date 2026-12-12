@@ -72,7 +72,7 @@
 | RS10d2 | Forward+ SSR 셰이더·상수 블록·자원(TAA view), CPU 참조, 켬 시험 프로젝트 `TestContentForwardSsr`와 장면 R Forward 판 |
 | RS10d3 | 시간 AA가 아닌 view의 장면 색 history 추출(Forward SSR 추적 색) |
 | RS10e1 | contact shadow 자료(광원 컴포넌트·렌더 desc 세기 칸, GPU 광원 데이터 열째 float4·평가 대상, per-object 비트·GBuffer A.a, 설정) — 셰이더 평가 없음 |
-| RS10e2 | Deferred 조명 PS 평가(길이·추적·적용·모델별), CPU 참조, 장면 S |
+| RS10e2 | Deferred 조명 PS 평가(길이·추적·적용·모델별), CPU 참조, 장면 T |
 | RS10f | 반투명 머티리얼 contact shadow |
 
 ### 34.4 완료 기준
@@ -85,7 +85,7 @@
 - **RS10d2**: 켬 프로젝트로 쿠킹한 장면 R Forward+ 판(TAA view)의 거울 판 장면 색이 CPU 추적 + 합성과 같고(경계 픽셀 제외 어긋남 0), SSR이 바꾼 픽셀 ≥ 256, 끈 기본 프로젝트의 Forward+ 장면은 전과 byte 같다.
 - **RS10d3**: AA 없는 Forward+ view에서 직전 프레임 장면 색이 추적 색이 되고(CPU 대조), 첫 프레임(history 없음)은 SSR 0.
 - **RS10e1**: 광원 데이터 열째 float4 묶기(길이 부호·세기·평가 대상 규칙 — 단위 시험), GBuffer A.a가 caster 프리미티브 1/3·끈 프리미티브 0(readback), 기존 장면 A–R 그대로.
-- **RS10e2**: 장면 S(그림자 directional — 화면 길이·WS 길이, caster 끈 프리미티브, Subsurface 감쇠)에서 contact 켬 판 장면 색 = 광원 끈 판 + (contact 끈 판 − 광원 끈 판) × (1 − CPU 세기)(경계 픽셀 제외 어긋남 0, 가려진 픽셀 ≥ 256), clustered 대상 광원(그림자 없는 point·길이 0)은 켬·끈 판이 byte 같음.
+- **RS10e2**: 장면 T(그림자 directional — 화면 길이·WS 길이, caster 끈 프리미티브, Subsurface 감쇠)에서 contact 켬 판 장면 색 = 광원 끈 판 + (contact 끈 판 − 광원 끈 판) × (1 − CPU 세기)(경계 픽셀 제외 어긋남 0, 가려진 픽셀 ≥ 256), clustered 대상 광원(그림자 없는 point·길이 0)은 켬·끈 판이 byte 같음.
 - **RS10f**: contact shadow 반투명 머티리얼의 화면 대조.
 
 ### 34.5 구현 기록
@@ -150,3 +150,13 @@
 - **광원**: `LightComponent`에 `contactShadowCastingIntensity`(1)·`contactShadowNonCastingIntensity`(0)([0, 1], 안정 ID 등록), `RenderLightDesc`에 길이·WS·두 세기, `RenderLightReader`가 넷을 옮긴다. GPU 광원 데이터 칸 9(`ForwardLightFloat4Count` 10, 셰이더 `DirectLighting.rsh` stride 같이)는 (길이 — WS면 음수, 시전 세기, 비시전 세기, `ContactShadowEligible` — directional ∨ 동적 그림자 ∨ 원본 길이 > 0)이다. 설정은 CVar `render.contact_shadows`(기본 1 — UE r.ContactShadows, `LightGridSettings::contactShadows`)이고 끄면 길이 0·세기 1·0, 평가 대상 표지는 그대로다(34.2절의 `RendererGpuDesc` 칸 대신 — 묶기가 CPU `Renderer`의 light grid에서 일어난다).
 - **per-object**: `RenderInstanceNoContactShadow`(UE bCastContactShadow 거짓 — `PrimitiveComponent::CastsContactShadow`가 채운다)와 base pass 묶음 키(`InstanceBatch::castContactShadow` = 그림자 시전 ∧ 끔 아님, decal 수신 표지와 같은 bit 묶음), draw flag `MeshDrawFlagCastContactShadow`(HLSL `MESH_DRAW_FLAG_CAST_CONTACT_SHADOW` 2). GBuffer pass는 A.a에 시전이면 1/3, 아니면 0을 쓴다. Unlit은 A 전체가 0이라(UE SetGBufferForUnlit — B만) caster가 아니다.
 - **시험**: `LightGridTests` 칸 9(길이 부호·세기·평가 대상·설정 끔), `RenderMaterial_BasePassBatchesSplitByContactShadowCast`, self-test 장면 R GBuffer A.a — 시전 인스턴스 1·시전 끔 판(장면 R 거친 판)·Unlit 0, D3D12 시전 3878·아님 5694픽셀 불일치 0(D3D11·OpenGL ES·Vulkan 같은 값). 기존 장면 A–R 그대로(GBuffer 대조는 a 칸을 보지 않는다).
+
+**RS10e2(2026-12-13, 개정 291).**
+
+- **셰이더**: `Deferred/ContactShadows.rsh`(UE 고전 갈래 — 8 step, 시작 깊이 정확 비교, 허용 2 step, 화면 밖 −1, 맞은 texel A.a bit 0 ∧ Eye 아님이면 시전 세기, Subsurface·TwoSidedFoliage 감쇠)를 `DirectLighting.rsh`가 `DIRECT_LIGHTING_CONTACT_SHADOWS`(Deferred 조명 PS만 1 — 장면 텍스처 이름 `CONTACT_SHADOW_*`)일 때 include하고 광원 데이터 칸 9를 읽는다. 가림은 표면 그림자와 UE TransmissionShadow 자리(투과 몫 곱·Hair BxDF 입력)에만 곱하고 SSS 그림자 y(UE TransmittanceOrOpticalThickness 자리 — Subsurface·profile BxDF 입력)에는 곱하지 않는다. `ForwardLightContribution`이 `svPosition`(잡음)을 받는다. UE IGN(프레임 이동 (47, 17) × 0.695)은 `Lighting/ScreenRayNoise.rsh`(SSR과 공유 — 전의 `SsrInterleavedGradientNoise`)다.
+- **CPU 참조**: `Renderer/ContactShadows.h` — `ContactShadowLightFromPacked`(광원 데이터 칸 0·2·5·9), `ContactShadowCasts`, `ComputeContactShadowReference`(readback 깊이·GBuffer에서 위치를 다시 만들어 같은 추적, 경계 표지 — texel 소수·맞음 판정·화면 끝 여유). IGN CPU 짝은 `Renderer/Private/ScreenRayNoise.h`(SSR 참조와 공유).
+- **장면 이름**: 34.3·34.4절의 "장면 S"는 이미 scene supply 장면(28.7절)이라 contact shadow 장면을 **장면 T**로 바꾼다.
+- **장면 T**: 바닥 둘(DefaultLit·Subsurface), 큐브 셋(시전·contact 시전 끔·그림자 맵 없음 — 70 cm, 두 바닥에 걸침)·뒤 벽, 장면 G directional(먼 쪽 위). 판은 광원 끈 판(확산·반사 배율 0 — 그림자·광원 데이터 배치가 같다), contact 끈 판(길이 0), 화면 길이 판(0.25, 세기 0.5·1), WS 길이 판(80 cm, 세기 1·0.6)이다. 그림자 프레임 Deferred 장면 색 = 끈 판 기준 선형 식(CPU 가림)이고, 가림 0 픽셀·그림자 없는 직접광 프레임·Forward+ view는 끈 판과 byte 같다. 그림자 맵이 가리는 픽셀은 contact가 장면 색을 바꾸지 않으므로 "보이는 가림"은 그림자 맵 없는 큐브(비시전 세기)가 만든다.
+- **장면 K**: 그림자 없는 directional에도 Hair는 묵시 길이(0.2 × 화면 배율)로 추적한다(UE). 뒤로 빛을 받는 Hair 면은 ray가 표면 안으로 들어가 바로 맞으므로 Hair 큐브는 contact 시전을 끈다(비시전 세기 0 — Hair 조명 CPU 대조는 contact와 무관).
+- **시험**: `ContactShadowsTests` 6(묶은 데이터 읽기, caster 비트, 입력 거부, 합성 직교 view의 가림·자기 교차·길이 밖, 길이 규칙(평가 대상·동적 그림자·Eye 0.5·하늘·Unlit), Subsurface 감쇠). self-test 장면 T는 D3D12에서 화면 판 가림 1291·경계 335·보임 285, WS 판 가림 972·경계 344·보임 280이고 두 판 모두 어긋남 0이다(D3D12 WARP·D3D11 WARP·Vulkan software 같은 값 ±2, OpenGL ES 가림 1003·801·보임 173·128 — 어긋남 0). 완료 기준은 가림 ≥ 256이고 보임(끈 판과 허용 4배 넘게 다른 픽셀 — 그림자 맵 없는 큐브 둘레)은 민감도 하한 64다.
+- **스택**: 장면 G류 readback(`ShadingModelSceneReadback` — 수십 KB)을 판마다 `RunContentChecks` 지역에 두어 debug 빌드 프레임이 0.74 MB를 넘었고, 이 단계에서 구조체가 커지자 주 스레드 1 MB 스택이 넘쳤다(0xC00000FD — NVIDIA D3D12 드라이버·Vulkan validation layer 안에서 드러남). 판 readback을 heap(`NewSceneReadback` — `UniquePtr`, 할당 실패 Fatal)에 두고 장면 T는 따로 함수(`RunContactShadowScenes`)로 둔다.

@@ -1271,6 +1271,8 @@ const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept
         return "scene Q incompatible";
     case ShadingModelSceneKind::ScreenSpaceReflections:
         return "scene R";
+    case ShadingModelSceneKind::ContactShadows:
+        return "scene T";
     default:
         return "scene G";
     }

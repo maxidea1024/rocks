@@ -10,19 +10,14 @@
 #error "SSR_HZB_TEXTURE must name the HZB furthest texture before including ScreenSpaceRayCast.rsh"
 #endif
 
+#include "/Engine/Private/Lighting/ScreenRayNoise.rsh"
+
 // HZB 추적 상수다(UE RayCast — Renderer/ScreenSpaceReflections.h와 같은 값).
 static const float SsrStartMip = 1.0;
 static const float SsrSlopeTolerance = 4.0;
 static const float SsrEndDepthScale = 0.95;
 // 원평면 device Z(reversed-Z — UE FarDepthValue)다.
 static const float SsrFarDepth = 0.0;
-
-// UE InterleavedGradientNoise(uv, FrameId)다(RandomInterleavedGradientNoise.ush — 프레임마다 uv += FrameId ×
-// (47, 17) × 0.695, Rocks 공용 Math/ScreenNoise.rsh의 프레임 식과 다르다). uv는 SV_Position.xy 그대로다.
-float SsrInterleavedGradientNoise(float2 uv, uint frame) {
-    uv += float(frame) * (float2(47.0, 17.0) * 0.695);
-    return frac(52.9829189 * frac(dot(uv, float2(0.06711056, 0.00583715))));
-}
 
 // texel 좌표다(UV × 크기의 floor를 가장자리로 자른다 — UE point clamp).
 int2 SsrTexel(float2 uv, int2 size) {
