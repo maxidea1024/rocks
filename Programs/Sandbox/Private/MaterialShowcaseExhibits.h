@@ -12,7 +12,7 @@ struct MaterialShowcaseExhibit {
     const char* label;
 };
 
-inline constexpr rocks::uint32 MaterialShowcaseRows = 15;
+inline constexpr rocks::uint32 MaterialShowcaseRows = 16;
 inline constexpr rocks::uint32 MaterialShowcaseColumns = 8;
 
 inline constexpr MaterialShowcaseExhibit
@@ -196,6 +196,24 @@ inline constexpr MaterialShowcaseExhibit
              "/Game/Showcase/Materials/MI_Label_ThinFrosted"},
             {"/Game/Showcase/Materials/MI_ThinCoated",
              "/Game/Showcase/Materials/MI_Label_ThinCoated"},
+        },
+        {
+            {"/Game/Showcase/Materials/MI_WaterClear",
+             "/Game/Showcase/Materials/MI_Label_WaterClear"},
+            {"/Game/Showcase/Materials/MI_WaterTropical",
+             "/Game/Showcase/Materials/MI_Label_WaterTropical"},
+            {"/Game/Showcase/Materials/MI_WaterOcean",
+             "/Game/Showcase/Materials/MI_Label_WaterOcean"},
+            {"/Game/Showcase/Materials/MI_WaterGlacier",
+             "/Game/Showcase/Materials/MI_Label_WaterGlacier"},
+            {"/Game/Showcase/Materials/MI_WaterMurky",
+             "/Game/Showcase/Materials/MI_Label_WaterMurky"},
+            {"/Game/Showcase/Materials/MI_WaterSwamp",
+             "/Game/Showcase/Materials/MI_Label_WaterSwamp"},
+            {"/Game/Showcase/Materials/MI_WaterRipples",
+             "/Game/Showcase/Materials/MI_Label_WaterRipples"},
+            {"/Game/Showcase/Materials/MI_WaterNoRefraction",
+             "/Game/Showcase/Materials/MI_Label_WaterNoRefraction"},
         },
 };
 

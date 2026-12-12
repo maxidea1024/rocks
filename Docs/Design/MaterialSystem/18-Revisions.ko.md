@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 118(초안) | 2026-12-12 | 20.19절 SC19 물 줄 설계(부모 `M_ShowcaseWater` — SingleLayerWater·IOR 굴절·물결, 인스턴스 8, 16줄 × 8, 이름표 atlas 5 × 26, 투어 끝 구간 26초·한 바퀴 415초) |
 | 117(초안) | 2026-12-12 | 6.3절 진단 109 규칙을 Surface 영역 한정으로, SingleLayerWater 머티리얼의 Refraction 핀 활성(UE `Material.cpp:7979`) 기록(렌더 RS9d3b 252e29888) |
 | 116(초안) | 2026-12-12 | 6.3절 진단 109에 SingleLayerWater 규칙 둘(렌더 RS9d3a 295eea93c)과 SLW coverage = 표면 opacity 칸이 UE `Material.cpp:253`과 같은 값이라는 판단 기록 |
 | 115(초안) | 2026-12-12 | 20.18절 SC18 얇은 투명 줄 설계(부모 `M_ShowcaseThin` — ThinTranslucent·Surface ForwardShading·가장자리 막, 인스턴스 8, 15줄 × 8, 이름표 atlas 5 × 24, 투어 끝 구간 24초·한 바퀴 389초, Cobalt 색 표본), SC17 끝 |

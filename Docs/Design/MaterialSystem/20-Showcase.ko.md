@@ -25,7 +25,7 @@ Sandbox --engine --window --showcase materials
 ## 20.3 배치
 
 - 좌표·단위는 UE와 같다(cm, Z 위, 카메라 +X 방향). 수치는 `MaterialShowcase.cpp`의 이름 있는 상수다. 줄·칸 수와 전시물 표는 생성 스크립트가 만드는 `MaterialShowcaseExhibits.h`에서 온다(20.5절).
-- 전시대는 계단식 단 위 15줄 × 8개다(첫 판 4줄 × 6개를 사용자 요청 "훨씬 더 다양하게"로 6줄, 다시 12줄로 넓힘 — 2026-12-11, 20.13절. 렌더러가 Eye를 그리게 되어 눈 줄 13을 더함 — 2026-12-12, 20.16절. Hair를 그리게 되어 머리카락 줄 14를 더함 — 같은 날, 20.17절. ThinTranslucent를 그리게 되어 얇은 투명 줄 15를 더함 — 같은 날, 20.18절). 줄은 카메라에서 멀어지는 +X로 300 cm 간격(첫 줄 X 300), 줄마다 단이 60 cm씩 올라간다(뒷줄 이름표가 앞줄 구체에 가리지 않게 — 6줄 때는 120 cm였고, 12줄이 전경 화면에 들도록 낮췄다). 칸은 Y로 170 cm 간격이다(구체 지름 100 cm, 이름표 폭 120 cm). 단은 `SM_Cube`(한 변 100 cm)를 늘린 것이고 바닥과 같은 머티리얼을 입힌다.
+- 전시대는 계단식 단 위 16줄 × 8개다(첫 판 4줄 × 6개를 사용자 요청 "훨씬 더 다양하게"로 6줄, 다시 12줄로 넓힘 — 2026-12-11, 20.13절. 렌더러가 Eye를 그리게 되어 눈 줄 13을 더함 — 2026-12-12, 20.16절. Hair를 그리게 되어 머리카락 줄 14를 더함 — 같은 날, 20.17절. ThinTranslucent를 그리게 되어 얇은 투명 줄 15를 더함 — 같은 날, 20.18절. SingleLayerWater를 그리게 되어 물 줄 16을 더함 — 같은 날, 20.19절). 줄은 카메라에서 멀어지는 +X로 300 cm 간격(첫 줄 X 300), 줄마다 단이 60 cm씩 올라간다(뒷줄 이름표가 앞줄 구체에 가리지 않게 — 6줄 때는 120 cm였고, 12줄이 전경 화면에 들도록 낮췄다). 칸은 Y로 170 cm 간격이다(구체 지름 100 cm, 이름표 폭 120 cm). 단은 `SM_Cube`(한 변 100 cm)를 늘린 것이고 바닥과 같은 머티리얼을 입힌다.
 - 전시대 하나는 받침대(`SM_ShowcasePedestal`, 높이 30 cm, `MI_Pedestal`) 위 구체(`SM_ShowcaseSphere`, 반지름 50 cm — UV 이음매를 카메라 반대쪽으로 돌린다)와, 받침대 앞 80 cm에 위로 35° 젖힌 이름표 판(`SM_ShowcasePlaque`, 120 × 30 × 2 cm)이다.
 - 바닥은 `SM_Plane`(한 변 100 cm)을 1 km로 늘린 것이고, `M_ShowcaseFloor`(월드 XY 100 cm 격자 선과 어두운 바둑 명암)를 입힌다. 격자는 생성 텍스처 `T_ShowcaseFloor`(1024², 한 장이 2 × 2칸, RGB 명암·선 색, A 선 mask — roughness 선 0.4·칸 0.7)를 월드 XY ÷ 200 cm로 샘플한다. 처음에는 수식 격자(frac·smoothstep)였는데, 먼 곳에서 4 cm 선이 화소보다 가늘어져 자글거렸다(밉맵이 없음 — 사용자 발견 2026-12-11). 텍스처는 밉맵이 먼 곳을 평균 색으로 줄인다(UE 바닥 격자 머티리얼과 같은 방식).
 - 조명: 하늘 환경(height fog·sky atmosphere·real-time capture sky light — 기본 맵과 같은 도우미), directional 해 하나(Movable — 동적 그림자, 액터 기본 pitch −46°에 yaw 35°), 반사 capture.
@@ -93,7 +93,7 @@ Sandbox --engine --window --showcase materials
 - 글자 그림자를 UI 텍스트 그림자 기능으로 넣지 않은 까닭: 그 기능은 화면 UI(Slate식 위젯) 글자에 쓰이고, 이름표는 월드 안 메시 판의 텍스처다. 그래서 그림자를 atlas에 구워 넣는다.
 - 이름표 글자가 칸 폭(양옆 여백과 그림자 옮김을 뺀 691 pixel — 768 − 2 × 36 − 5)을 넘으면 생성 스크립트가 실패한다(옆 칸으로 번지지 않게).
 - 처음 설계의 `M_Frosted`(거친 굴절)는 블러 없는 지금 반투명에서 Glass와 구별되지 않아 `M_Smoke`로, `M_CheckerNormal`(기존 시험 텍스처)은 생성 텍스처를 쓰는 `M_Tiles`로 바꿨다.
-- 렌더러가 아직 그리지 않는 기능은 전시하지 않는다: SingleLayerWater, Substrate 여러 closure, scene depth·color를 읽는 노드(20.11절). 그 기능이 생기면 전시물을 더한다.
+- 렌더러가 아직 그리지 않는 기능은 전시하지 않는다: Substrate 여러 closure, scene depth·color를 읽는 노드(20.11절). 그 기능이 생기면 전시물을 더한다.
 
 ## 20.5 콘텐츠 원천과 생성
 
@@ -140,6 +140,7 @@ Sandbox --engine --window --showcase materials
 | SC16 | 눈 줄 13(20.16절) — 렌더 RS9b5a·RS9b5b로 Eye를 그리게 되어 20.4절 규칙("그 기능이 생기면 전시물을 더한다")대로 | 부모 하나 + 인스턴스 8 쿠킹 성공, 104 전시물·투어 경로 시험 통과, 눈 줄 투어 capture 자체 확인 | 끝(Brown·Blue·Green은 투어 capture, 나머지 다섯은 전경 capture로 확인 — 줄 13 뒤쪽 투어 capture는 창이 밖에서 닫혀 다음에) |
 | SC17 | 머리카락 줄 14(20.17절) — 렌더 RS9c(dd15ca999)로 Hair를 그리게 되어 20.4절 규칙대로 | 부모 하나 + 인스턴스 8 쿠킹 성공, 112 전시물·투어 경로 시험 통과, 머리카락 줄 capture 자체 확인 | 끝(투어 capture 셋으로 여덟 모두 확인 — 첫 색 값이 너무 밝아 겉보기 색의 제곱으로 고침) |
 | SC18 | 얇은 투명 줄 15(20.18절) — 렌더 RS9d2(e2f12fdf1)로 ThinTranslucent를 그리게 되어 20.4절 규칙대로 | 부모 하나 + 인스턴스 8 쿠킹 성공(ShadingModelRule 없음), 120 전시물·투어 경로 시험 통과, 얇은 투명 줄 capture 자체 확인 | 끝(근접 capture로 투과 색·하이라이트 확인, 가장자리 막 0.5 → 0.2) |
+| SC19 | 물 줄 16(20.19절) — 렌더 RS9d3a–c(295eea93c·252e29888·62a3392dc)로 SingleLayerWater를 그리게 되어 20.4절 규칙대로 | 부모 하나 + 인스턴스 8 쿠킹 성공, 128 전시물·투어 경로 시험 통과, 물 줄 capture 자체 확인 | 끝(시험 통과·전경 확인 — 물 줄 근접 capture와 색 표본은 SC20 배치 변경 뒤에) |
 | SC15 | 먼 곳 무늬 거르기(20.15절) — 사용자 보고(2026-12-12, "멀리 가면 Denim·Carbon Fiber에 깜빡임") | 오버뷰 연속 프레임 차이가 줄고 가까운 무늬는 그대로(capture 자체 확인), 시험 통과 | 끝(Carbon Fiber 자리 프레임 차이 1.22 → 0.71) |
 
 - 지평선 바로 위 검은 띠(바닥을 10 km로 넓혀도 그대로)는 안개에 SkyAtmosphere 기여(UE HeightFogCommon.ush:190 하늘 ambient·:334 대기 광원 방향성)가 없어 검은 기본 inscatter가 먼 하늘을 덮던 것이었다. 렌더 RS5g(ee221e781)로 해결됐다(투어 1200프레임 x = 100 열, 지평선 쪽 하늘 (1, 1, 1) → (110, 153, 191)).
@@ -366,3 +367,32 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 - **시험.** 로그 줄은 `Material showcase: 15 rows of 8 exhibits`, 투어 경로 시험은 120 전시물을 지난다. 줄 15에는 색 표본을 두지 않는다(줄 3–6·11처럼). 전경에서 줄 15는 약 47 m 떨어져 구 지름이 12 pixel쯤이고, 먼 안개와 뒤 하늘이 투과 색을 씻는다 — 잰 값 Amber R/B 1.04, Cobalt 0.74(하늘 자체가 B/R 1.55라 파랑은 갈리지 않는다). 근접 capture로 확인한다.
 - **확인.** 전경과 줄 15 투어 capture를 직접 본다(뒤 받침대·바닥이 투과 색으로 물드는지, 가장자리 막, Coated의 두 색).
 - **UE와 다른 점.** UE는 ThinTranslucent에 `ThinTranslucentMaterialOutput` 노드가 필요하다. Rocks preset은 투과·coverage 핀을 가져 그 규칙을 두지 않는다(진단 109 — 6.3절).
+
+## 20.19 물 줄(SC19)
+
+렌더러가 SingleLayerWater shading model을 그리게 되었다(Renderer 32.13절 RS9d3a 물 pass·부피 조명, RS9d3b 물 굴절, RS9d3c Deferred 반사 합성). 20.4절 규칙대로 줄 16을 더한다. 같은 틀로 부모 하나와 인스턴스 여덟이다.
+
+- **배치.** 줄 16(가장 뒤)이다. 이름표 atlas는 5 × 26 = 130칸(3840 × 4992)으로 늘린다. 반사 capture는 16개다. 전경 카메라에 줄 16이 들지 않으면 시작점·pitch를 고친다(capture로 확인).
+- **부모 `M_ShowcaseWater`.** 머티리얼 속성 `traits.shadingModel` SingleLayerWater(물 굴절은 머티리얼 칸이 SingleLayerWater여야 켜진다 — 6.3절 진단 109 뒤 문단), `traits.refractionMethod` IndexOfRefraction, 불투명(SLW 규칙 — 불투명·Masked만).
+  - preset 핀: BaseColor = `WaterColor`(물 표면 색 — coverage만큼 덮는다), Roughness = `Roughness`, Opacity = `Coverage`(물 위 덮임), WaterScatteringCoefficients = `Scattering`, WaterAbsorptionCoefficients = `Absorption`(cm당 — UE 단위), WaterPhaseG = `PhaseG`, ColorScaleBehindWater = `BehindScale`, Normal = 물결(아래).
+  - **물결.** tangent 공간 법선 normalize(`RippleStrength` × cos(월드 X × 0.05 + Time × 1.3), `RippleStrength` × cos(월드 Y × 0.04 + Time), 1)이다. 기본 0(잔잔함)이다.
+  - Output Refraction = (`IndexOfRefraction`, 0, 0)(UE IndexOfRefraction 방식은 x 성분이 IOR).
+  - 파라미터: `WaterColor`·`Scattering`·`Absorption`·`BehindScale`(vector), `Roughness`(0.05)·`Coverage`(0.1)·`PhaseG`(0.3)·`RippleStrength`(0)·`IndexOfRefraction`(1.33)(scalar). 기본 계수는 렌더 시험 머티리얼 `M_WaterRefract`과 같다(산란 (0.002, 0.004, 0.005), 흡수 (0.005, 0.002, 0.001)).
+- **전시물(인스턴스 8).**
+
+| 전시물 | 인스턴스 | 바꾸는 값 |
+|---|---|---|
+| Clear Water | `MI_WaterClear` | 기본 계수 |
+| Tropical | `MI_WaterTropical` | 산란 (0.001, 0.008, 0.009), 흡수 (0.008, 0.001, 0.0008) — 청록 |
+| Deep Ocean | `MI_WaterOcean` | 산란 (0.0005, 0.001, 0.002), 흡수 (0.02, 0.006, 0.003) — 짙은 남색 |
+| Glacier | `MI_WaterGlacier` | 산란 (0.004, 0.01, 0.012), 흡수 (0.006, 0.0015, 0.0005) — 옥빛 |
+| Murky Lake | `MI_WaterMurky` | 산란 (0.02, 0.025, 0.01), 흡수 (0.01, 0.008, 0.02) — 탁한 녹갈색 |
+| Swamp | `MI_WaterSwamp` | 산란 (0.03, 0.03, 0.008), 흡수 (0.012, 0.01, 0.03), 덮임 0.3, 표면 색 녹갈 |
+| Ripples | `MI_WaterRipples` | 기본 계수, 물결 0.15(Time으로 움직임) |
+| No Refraction | `MI_WaterNoRefraction` | 기본 계수, IOR 1.0(굴절 없음 — Clear Water와 비교) |
+
+- **투어.** 끝 구간이 약 4975 cm다. 24초면 최고 속도가 0.05초에 19.4 cm로 한계에 너무 가까워 26초로 늘린다(17.9 cm). 한 바퀴 = 3 + 6 + 15 × 4 + 16 × 20 + 26 = 415초다.
+- **시험.** 로그 줄은 `Material showcase: 16 rows of 8 exhibits`, 투어 경로 시험은 128 전시물을 지난다. 색 표본은 SC20(20.20절) 배치 변경 뒤 표본 전체를 다시 잴 때 정한다.
+- **확인.** 전경과 줄 16 투어 capture를 직접 본다(물 색이 뒤 거리만큼 짙어지는지, 굴절, 반사, 물결).
+- **생성 스크립트 검사.** 줄 16 builder를 처음 `m_water`로 지어 줄 5 `M_Water`(굴절 반투명)의 같은 이름 함수를 덮어썼다(Python이 뒤 def로 조용히 바꾼다 — 전경 capture에서 줄 5 Water 색이 바뀐 것으로 찾음). builder를 `m_showcase_water`로 바꾸고, `validate_exhibits`가 두 머티리얼이 같은 builder를 가리키면 멈추게 했다.
+- **UE와 다른 점.** UE 물은 평면·볼륨 메시(Water 플러그인)에 쓰인다. 쇼케이스는 같은 구에 SLW를 입혀 물 색(흡수·산란)·굴절·반사를 보여 준다. 구 뒤 장면까지 거리가 물 깊이 역할을 한다.

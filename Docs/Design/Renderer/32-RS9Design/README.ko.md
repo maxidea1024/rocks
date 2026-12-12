@@ -21,3 +21,4 @@
 - [32.11 RS9c 상세 — Hair(메시·카드)](32.11-Rs9c.ko.md)
 - [32.12 RS9d 상세 — ThinTranslucent·SingleLayerWater](32.12-Rs9d.ko.md)
 - [32.13 RS9d3 상세 — SingleLayerWater](32.13-Rs9d3.ko.md)
+- [32.14 RS9e 상세 — 캡슐·rect light, IES profile, 광원 함수 atlas](32.14-Rs9e.ko.md)
