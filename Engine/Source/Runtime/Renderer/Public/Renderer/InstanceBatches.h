@@ -50,6 +50,10 @@ struct InstanceBatch {
     // base pass 묶음의 인스턴스가 decal을 받는가다(RenderInstanceNoDecals가 아님 — 묶음 키에
     // 들어가 수신이 다른 인스턴스는 나뉜다, 30.5절 RS7d0). 다른 pass는 늘 참이다.
     bool receivesDecals = true;
+    // base pass 묶음의 인스턴스가 contact shadow를 드리우는가다(34.2절 RS10e1 —
+    // RenderInstanceCastShadow ∧ RenderInstanceNoContactShadow 아님, 묶음 키에 들어간다). 다른
+    // pass는 늘 거짓이다.
+    bool castContactShadow = false;
 };
 
 // visibleRows(오름차순 장면 행)를 pass의 그리기 항목 키로 묶어 indices·batches 끝에 붙인다.

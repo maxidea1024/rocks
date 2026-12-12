@@ -205,6 +205,14 @@ constinit cvar::BootCVar<float> LightCullingMaxDistanceVar =
         .Help("Farthest distance in cm the light grid covers.")
         .Range(1000.0f, 100000000.0f);
 
+// contact shadow(Renderer 34.2절 RS10e1 — UE r.ContactShadows 기본 1)다.
+constinit CVar<int32> ContactShadowsVar =
+    cvar::Var("render.contact_shadows", 1)
+        .Help("Screen space contact shadows of lights with a contact shadow length (UE "
+              "r.ContactShadows). 0 turns them off; eye surfaces still trace their implicit "
+              "length.")
+        .Range(0, 1);
+
 } // namespace renderer_settings_detail
 
 Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
@@ -237,7 +245,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::LightGridPixelSizeVar,
         renderer_settings_detail::LightGridSizeZVar,
         renderer_settings_detail::LightGridMaxLightsPerCellVar,
-        renderer_settings_detail::LightCullingMaxDistanceVar);
+        renderer_settings_detail::LightCullingMaxDistanceVar,
+        renderer_settings_detail::ContactShadowsVar);
 }
 
 LightGridSettings LightGridSettingsFromCVars() noexcept {
@@ -248,6 +257,7 @@ LightGridSettings LightGridSettingsFromCVars() noexcept {
         static_cast<uint32>(renderer_settings_detail::LightGridMaxLightsPerCellVar.Get());
     settings.maxCullingDistance =
         static_cast<double>(renderer_settings_detail::LightCullingMaxDistanceVar.Get());
+    settings.contactShadows = renderer_settings_detail::ContactShadowsVar.Get() != 0;
     return settings;
 }
 

@@ -208,6 +208,8 @@ struct DrawBatch {
     // 스텐실 기준 값이다(base pass — decal을 받으면 RendererStencilReceiveDecal, 30.5절 RS7d0).
     // 스텐실을 쓰지 않는 파이프라인은 무시한다.
     uint32 stencilReference = 0;
+    // base pass 묶음의 인스턴스가 contact shadow를 드리운다(34.2절 RS10e1 — 그리기 flag).
+    bool castContactShadow = false;
 };
 
 // pass 실행 상태다(그래프 arena — 묶기 실패를 pass마다 한 번 로그).
@@ -272,9 +274,10 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
         }
 
         // 수신 flag는 base pass 묶음의 스텐실 기준 값과 같은 조건이다(30.5절 RS7d3).
-        const uint32 drawFlags = (draw.stencilReference & RendererStencilReceiveDecal) != 0
-                                     ? MeshDrawFlagReceivesDecals
-                                     : 0u;
+        const uint32 drawFlags =
+            ((draw.stencilReference & RendererStencilReceiveDecal) != 0 ? MeshDrawFlagReceivesDecals
+                                                                        : 0u) |
+            (draw.castContactShadow ? MeshDrawFlagCastContactShadow : 0u);
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags, 0};
         (void)commands.SetDrawConstants(
             Span<const uint8>(reinterpret_cast<const uint8*>(&constants), sizeof(constants)));
@@ -3562,6 +3565,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.stencilReference = pass == MeshPass::BasePass && batch.receivesDecals
                                         ? RendererStencilReceiveDecal
                                         : 0u;
+            draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
             ++drawCount;
         }
 

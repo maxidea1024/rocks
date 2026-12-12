@@ -126,6 +126,13 @@ struct RenderLightDesc {
     float shadowSlopeBias = RenderLightDefaultShadowBias;
     float shadowResolutionScale = 1.0f;
     float shadowSharpen = 0.0f;
+    // contact shadow(Renderer 34.2절 RS10e — UE ContactShadowLength·LengthInWS·CastingIntensity·
+    // NonCastingIntensity): 길이(0이면 끔 — 화면 비율, WS면 cm), 맞은 표면이 caster일 때와 아닐
+    // 때의 가림 세기다.
+    float contactShadowLength = 0.0f;
+    bool contactShadowLengthInWorldSpace = false;
+    float contactShadowCastingIntensity = 1.0f;
+    float contactShadowNonCastingIntensity = 0.0f;
     // directional CSM(UE DynamicShadowDistanceMovableLight·DynamicShadowCascades·
     // CascadeDistributionExponent·CascadeTransitionFraction·ShadowCascadeBiasDistribution)이다.
     double dynamicShadowDistance = RenderLightDefaultDynamicShadowDistance;

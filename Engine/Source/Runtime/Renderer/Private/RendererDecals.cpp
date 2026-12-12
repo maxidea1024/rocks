@@ -23,6 +23,7 @@ namespace rocks::render {
 
 // base pass 수신 flag(HLSL Shared/DecalDefinitions.h)와 같은 값이다.
 static_assert(MeshDrawFlagReceivesDecals == MESH_DRAW_FLAG_RECEIVES_DECALS);
+static_assert(MeshDrawFlagCastContactShadow == MESH_DRAW_FLAG_CAST_CONTACT_SHADOW);
 
 namespace {
 

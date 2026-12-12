@@ -371,6 +371,9 @@ struct SceneInstance {
     Mat4d localToWorld;
     // 엔진 기본 머티리얼 벽 뒤에 숨은 인스턴스인가(occlusion 시험 — 27.8절, 화면에 안 보인다)다.
     bool behindWall = false;
+    // contact shadow를 드리우지 않는가(34.2절 RS10e1 — RenderInstanceNoContactShadow, 장면 G류
+    // 실행만 읽는다)다.
+    bool noContactShadow = false;
 };
 
 Mat4d Place(const Vec3d& scale, const Rotator<double>& rotation, const Vec3d& offset) noexcept {
@@ -5064,7 +5067,8 @@ const SceneInstance ShadingModelCubes[ShadingModelCubeCount] = {
      Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
            Rotator<double>(20.0, 45.0, 0.0), Vec3d(650.0, 0.0, 0.0))}};
 // 장면 R(34.2절 RS10b — screen-space 반사)이다: 바닥 둘(왼쪽 거울 M_SsrMirror roughness 0.05,
-// 오른쪽 M_LitConstant roughness 0.45 — Medium 품질 fade가 0.3에서 0)과 그 위 Unlit 큐브 셋,
+// 오른쪽 M_LitConstant roughness 0.45 — Medium 품질 fade가 0.3에서 0, contact shadow 시전 끔 —
+// 34.4절 RS10e1 GBuffer A.a 비트)과 그 위 Unlit 큐브 셋,
 // 바닥 끝 뒤의 Unlit 벽이다(벽 반사는 짧은 ray라 Low 8 step도 맞는 픽셀이 많다).
 constexpr uint32 ScreenSpaceReflectionInstanceCount = 6;
 // 장면 R 마지막 프레임 export 수다(SSR·깊이·velocity — 시간 필터 출력은 렌더러가 history로 이미
@@ -5074,7 +5078,8 @@ const SceneInstance ScreenSpaceReflectionInstances[ScreenSpaceReflectionInstance
     {Shape::Cube, TestMaterial::SsrMirror,
      Place(Vec3d(6.0, 2.0, 0.04), Rotator<double>(0.0, 0.0, 0.0), Vec3d(500.0, -100.0, -120.0))},
     {Shape::Cube, TestMaterial::LitConstant,
-     Place(Vec3d(6.0, 2.0, 0.04), Rotator<double>(0.0, 0.0, 0.0), Vec3d(500.0, 100.0, -120.0))},
+     Place(Vec3d(6.0, 2.0, 0.04), Rotator<double>(0.0, 0.0, 0.0), Vec3d(500.0, 100.0, -120.0)),
+     false, true},
     {Shape::Cube, TestMaterial::UnlitConstant,
      Place(Vec3d(0.6, 0.6, 0.6), Rotator<double>(0.0, 20.0, 0.0), Vec3d(450.0, -90.0, -80.0))},
     {Shape::Cube, TestMaterial::UnlitConstant,
@@ -5961,7 +5966,9 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         instanceDesc.mesh = meshAdd.id;
         instanceDesc.localToWorld = instance.localToWorld;
         instanceDesc.actorWorldPosition = instance.localToWorld.GetTranslation();
-        instanceDesc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        instanceDesc.flags =
+            render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+            (instance.noContactShadow ? render::RenderInstanceNoContactShadow : 0u);
         instanceDesc.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
     }
 
@@ -10324,6 +10331,61 @@ void CheckScreenSpaceReflectionComposite(const char* label, const ShadingModelSc
           "scene R SSR visibly changes the composited reflection");
 }
 
+// 장면 R GBuffer A.a per-object 비트(34.4절 RS10e1 — UE PerObjectGBufferData)다: contact shadow를
+// 드리우는 인스턴스의 내부 픽셀은 RGB10A2 a(2 bit)가 1(1/3), 시전을 끈 인스턴스(거친 판)와 Unlit은
+// 0이다.
+constexpr uint32 GBufferAAlphaShift = 30;
+constexpr uint32 ContactShadowObjectMinimumPixels = 256;
+
+void CheckContactShadowObjectBits(const char* label,
+                                  const ShadingModelSceneReadback& run) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const bool ready = run.pixels.Size() == pixelCount &&
+                       run.indirectGbufferA.Size() == pixelCount * sizeof(uint32);
+    Check(ready, "scene R GBuffer A reads back for the contact shadow object bit");
+    if (!ready) {
+        return;
+    }
+
+    uint32 casting = 0;
+    uint32 notCasting = 0;
+    uint32 mismatches = 0;
+    for (int32 y = 1; y + 1 < run.size.y; ++y) {
+        for (int32 x = 1; x + 1 < run.size.x; ++x) {
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const uint32 id = run.pixels[index].id;
+            bool interior = id != ShadingModelSceneMiss;
+            for (int32 dy = -1; dy <= 1 && interior; ++dy) {
+                for (int32 dx = -1; dx <= 1; ++dx) {
+                    interior = interior && run.pixels[index + dy * run.size.x + dx].id == id;
+                }
+            }
+
+            if (!interior || id / 8 >= ScreenSpaceReflectionInstanceCount) {
+                continue;
+            }
+
+            uint32 texel = 0;
+            platform::MemoryCopy(&texel, run.indirectGbufferA.Data() + index * sizeof(uint32),
+                                 sizeof(texel));
+            const uint32 alpha = texel >> GBufferAAlphaShift;
+            // Unlit은 GBuffer A가 0이다(UE SetGBufferForUnlit — B만 쓴다, caster가 아니다).
+            const SceneInstance& instance = ScreenSpaceReflectionInstances[id / 8];
+            const bool expectCast =
+                !instance.noContactShadow && instance.material != TestMaterial::UnlitConstant;
+            casting += expectCast ? 1u : 0u;
+            notCasting += expectCast ? 0u : 1u;
+            mismatches += alpha == (expectCast ? 1u : 0u) ? 0u : 1u;
+        }
+    }
+
+    printf("    %s scene R contact shadow object bit: casting %u, not casting %u, mismatches %u\n",
+           label, casting, notCasting, mismatches);
+    Check(casting >= ContactShadowObjectMinimumPixels &&
+              notCasting >= ContactShadowObjectMinimumPixels && mismatches == 0,
+          "scene R GBuffer A alpha carries the contact shadow cast bit per instance");
+}
+
 // M_SsrMirror 원본의 고전 표면 값이다(34.2절 RS10b — DefaultLit, base 0.9, metallic 1, roughness
 // 0.05).
 constexpr double SsrMirrorBaseColor = 0.9;
@@ -11702,6 +11764,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                             Span<const SceneInstance>(ScreenSpaceReflectionInstances,
                                                       ScreenSpaceReflectionInstanceCount),
                             false, false, removals, ssrOff);
+                        CheckContactShadowObjectBits(name, ssrOff);
                         struct SsrSceneRun {
                             uint32 cvar;
                             float post;

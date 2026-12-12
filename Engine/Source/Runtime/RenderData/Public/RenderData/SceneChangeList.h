@@ -38,7 +38,10 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceVisible = 1u << 2,
     // decal을 받지 않는다(UE bReceivesDecals 거짓 — 기본은 받는다, Renderer 30.5절 RS7d0). base
     // pass가 스텐실 수신 bit를 쓰지 않고 Forward+ base pass가 DBuffer를 읽지 않는다.
-    RenderInstanceNoDecals = 1u << 3
+    RenderInstanceNoDecals = 1u << 3,
+    // contact shadow를 드리우지 않는다(UE bCastContactShadow 거짓 — 기본은 그림자를 드리우면
+    // contact shadow도 드리운다, Renderer 34.2절 RS10e1). GBuffer per-object 비트가 0이 된다.
+    RenderInstanceNoContactShadow = 1u << 4
 };
 
 struct RenderInstanceDesc {

@@ -130,6 +130,20 @@ public:
 
     Result<void> SetContactShadowLengthInWorldSpace(bool worldSpace) noexcept;
 
+    // contact shadow가 맞은 표면이 그림자를 드리우는 프리미티브일 때·아닐 때의 가림 세기다(UE
+    // ContactShadowCastingIntensity 1·ContactShadowNonCastingIntensity 0 — Renderer 34.2절 RS10e).
+    float ContactShadowCastingIntensity() const noexcept {
+        return contactShadowCastingIntensity_;
+    }
+
+    float ContactShadowNonCastingIntensity() const noexcept {
+        return contactShadowNonCastingIntensity_;
+    }
+
+    // 오류: [0, 1] 밖·비유한, Mobility.
+    Result<void> SetContactShadowCastingIntensity(float intensity) noexcept;
+    Result<void> SetContactShadowNonCastingIntensity(float intensity) noexcept;
+
     bool CastsTranslucentShadows() const noexcept {
         return castTranslucentShadows_;
     }
@@ -276,6 +290,14 @@ protected:
         Help =
             "Treat the contact shadow length as world units instead of a fraction of the screen.")
     bool contactShadowLengthInWorldSpace_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "contactShadowCastingIntensity", Edit, Advanced,
+                   Category = "Light", EnableIf = "castDynamicShadows", Min = 0, Max = 1,
+                   Help = "Occlusion of contact shadows from surfaces that cast shadows.")
+    float contactShadowCastingIntensity_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "contactShadowNonCastingIntensity", Edit, Advanced,
+                   Category = "Light", EnableIf = "castDynamicShadows", Min = 0, Max = 1,
+                   Help = "Occlusion of contact shadows from surfaces that do not cast shadows.")
+    float contactShadowNonCastingIntensity_ = 0.0f;
     ROCKS_PROPERTY(ReadOnly, Name = "castTranslucentShadows", Edit, Advanced, Category = "Light",
                    Help = "Cast shadows from translucent surfaces.")
     bool castTranslucentShadows_ = false;

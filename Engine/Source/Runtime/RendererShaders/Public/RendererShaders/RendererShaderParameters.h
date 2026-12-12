@@ -336,6 +336,10 @@ struct alignas(16) SkyAtmosphereConstants {
 // PRIMITIVE_SCENE_DATA_FLAG_DECAL_RECEIVER, HLSL은 Shared/DecalDefinitions.h
 // MESH_DRAW_FLAG_RECEIVES_DECALS). Forward+ base pass가 DBuffer를 적용할지 정한다.
 inline constexpr uint32 MeshDrawFlagReceivesDecals = 1u << 0;
+// 그리기 flag bit: 이 base pass 묶음의 인스턴스가 contact shadow를 드리운다(Renderer 34.2절 RS10e1
+// — UE PRIMITIVE_SCENE_DATA_FLAG_HAS_CAST_CONTACT_SHADOW, HLSL MESH_DRAW_FLAG_CAST_CONTACT_SHADOW).
+// GBuffer pass가 GBuffer A.a per-object 값의 bit 0으로 싣는다.
+inline constexpr uint32 MeshDrawFlagCastContactShadow = 1u << 1;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.

@@ -98,7 +98,7 @@ static const float EyeSubsurfaceShadowDensity = 1.0;
 #endif
 
 // 광원 데이터의 광원당 float4 수, 종류, 칸 2 w의 channel 배수다(LightGrid.h와 같다).
-static const uint ForwardLightFloat4Count = 9u;
+static const uint ForwardLightFloat4Count = 10u;
 // 그림자 view 데이터의 view당 float4 수다(Renderer/ShadowSetup.h ShadowViewFloat4Count — 26.7절).
 static const uint ShadowViewFloat4Count = 9u;
 static const uint ForwardLightKindPoint = 1u;
