@@ -143,8 +143,9 @@ private:
 
 // blackboard 에셋(과 부모 사슬)의 실행 사본을 만든다(Docs/Design/AiRuntime 2.4절). 만드는 동안만
 // 에셋을 빌린다. 오류(앞에 원인 Error 로그와 "Blackboard asset ... has errors" Error 로그):
-// 사슬 순환·깊이 초과·자기 key 이름이 부모 사슬에 있음·key 수 초과 InvalidArgument, Struct key
-// Unsupported(AI1b), 없는 객체·Borrow 실패는 그 오류, 할당 실패.
+// 사슬 순환·깊이 초과·자기 key 이름이 부모 사슬에 있음·key 수 초과 InvalidArgument, Struct key의
+// struct를 복사할 수 없음 Unsupported(2.11.1절), 없는 객체·Borrow 실패는 그 오류, 할당 실패.
+// Struct key 기본값은 allocator로 복사한다(사본의 TypeLease가 그 struct 등록을 붙잡는다).
 ROCKS_AI_API Result<SharedPtr<const BlackboardLayout>>
 BuildBlackboardLayout(ObjectRegistry& assets, const ObjectAccessContext& access,
                       ObjectHandle blackboard, Allocator& allocator) noexcept;

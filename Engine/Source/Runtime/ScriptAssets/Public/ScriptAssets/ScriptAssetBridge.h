@@ -26,19 +26,30 @@ inline constexpr uint32 ScriptAssetSlotLimit = uint32(1) << ScriptAssetSlotBits;
 inline constexpr uint32 ScriptAssetGenerationMask = (uint32(1) << 24) - 1;
 // 프레임 끝 통지 몇 번마다 표시 회수(Collect)를 도는지다(a1-D7).
 inline constexpr uint32 ScriptAssetCollectInterval = 60;
+// 스크립트 instance 하나가 동시에 엔진에 낸 로드 요청 수 상한이다(SL 9장 표 — 넘는 요청은
+// 대기열에서 기다린다, 25장 29.11절 a3b-D1). `LoadAll`은 요청 하나로 센다.
+inline constexpr uint32 ScriptAssetMaxLoadsPerInstance = 32;
 
-// Sparks 에셋 bridge다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절 a1-D7): ScriptSession
-// 하나의 확장으로 runtime에 host 값 종류 `Asset`(로드한 에셋 값)·`LoadRequest`(로드 요청 handle),
-// host 언어 함수 `Soft.Load`(`Icon.Load()` — 수신자 `Soft<T>`의 T가 기대 타입), runtime 수명
-// 통지를 넣는다.
+// Sparks 에셋 bridge다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절 a1-D7·29.11절):
+// ScriptSession 하나의 확장으로 runtime에 host 값 종류 `Asset`(로드한 에셋 값)·`LoadRequest`(로드
+// 요청 handle), host 언어 함수 `Soft.Load`(`Icon.Load()` — 수신자 `Soft<T>`의 T가 기대
+// 타입)·`Assets.LoadAll`· `LoadRequest.Progress`, runtime 수명 통지를 넣는다.
 // - 로드: `Soft.Load`가 AssetManager에 요청(expectedType = T)을 내고 요청 handle을 돌려준다. 끝나면
 //   AssetManager Pump 안 callback이 결과를 VM에 알린다(`try await request` — 성공이면 에셋 값,
 //   없는 에셋은 `Error.NotFound`, 그 밖 실패(타입이 다름 포함)는 `Error.LoadFailed`이고 Warning을
 //   남긴다).
+// - 여러 에셋 로드: `Assets.LoadAll<T>(list)`는 원소마다 요청을 내는 요청 handle 하나다. 모두
+//   성공하면 결과는 목록 순서의 `Array<T>`이고, 처음 실패한 원소에서 그 오류로 끝난다(Warning —
+//   남은 원소의 요청은 놓는다, a3a-D2). 빈 목록은 바로 끝난 빈 배열이다.
+// - 진행: `request.Progress`는 끝난 원소 수 / 원소 수다(끝났거나 빈 요청은 1.0 — a3a-D3).
 // - 같은 에셋의 값은 같은 bit다(에셋 표 칸 하나 — `==`가 맞다).
 // - 상주: 에셋 값을 session이 쥔 동안(필드·지역·정지 실행·대기) 에셋 표 칸이 lease를 쥔다. 표시
 //   회수(Collect — 프레임 끝 ScriptAssetCollectInterval번마다)가 더 쥐지 않은 칸의 lease를 놓는다.
 // - 요청 handle을 놓으면(블록 끝·취소) 진행 중 요청의 관심도 놓는다.
+// - admission: 호출 instance의 진행 중 요청이 ScriptAssetMaxLoadsPerInstance면 새 요청은 handle만
+//   받고 대기열에서 기다린다(`IsDone` 거짓·`Progress` 0 — 요청 생성은 실패하지 않는다). 진행 중
+//   요청이 끝나면(Pump 안 완료 callback) 그 instance의, 프레임 끝 통지 때는 모든 instance의 가장
+//   오래된 대기 요청부터 낸다(a3b-D1 — handle을 놓은 자리는 다음 프레임 끝에 찬다).
 // - 에셋 타입 Sparks 필드·원소·멤버(`T?`·`Array<T>` 등)의 엔진 칸은 대상 T의 소프트 참조다(25장
 //   29.7절 a2-D2). 엔진 읽기는 그 에셋 id이고, 엔진 쓰기는 이미 상주한 에셋만 받는다(로드를
 //   시작하지 않는다 — 없는·상주가 아닌·타입이 다른 에셋은 Warning 뒤 거부, a2-D4).
@@ -85,6 +96,11 @@ public:
         return requestCount_;
     }
 
+    // admission 대기열에서 기다리는 요청 수다(시험·진단 — a3b-D1).
+    usize QueuedCount() const noexcept {
+        return queue_.Size();
+    }
+
     // 에셋 값(host 값 `Asset`)의 AssetId다. 에셋 값이 아니거나 놓인 칸이면 null id다.
     AssetId AssetOf(uint64 value) const noexcept;
 
@@ -115,16 +131,34 @@ private:
         bool marked = false;
     };
 
-    // 요청 표 칸이다. value는 끝난 성공 요청의 에셋 값, error는 VM 결과 코드(0 = 성공)다.
-    struct RequestSlot {
+    // 요청 원소다(에셋 하나 — `Soft.Load`는 하나, `Assets.LoadAll`은 목록 순서대로).
+    struct RequestElement {
         LoadTicket ticket;
         AssetId id;
+        uint64 value = 0; // 끝난 원소의 에셋 값(에셋 표 칸 — 회수가 표시한다)
+        bool done = false;
+    };
+
+    // 요청 표 칸이다. value는 끝난 성공 단일 요청의 에셋 값, buffer는 끝난 성공 `LoadAll`의 결과
+    // 배열(참조 하나를 쥔다 — 칸을 놓을 때 놓는다), error는 VM 결과 코드(0 = 성공)다. viewer는
+    // 요청을 낸 instance(admission 묶음 — 없으면 0), expected는 기대 타입(대기열 요청을 낼 때
+    // 쓴다)이다.
+    struct RequestSlot {
+        RequestSlot() noexcept;
+        Array<RequestElement> elements;
         uint64 value = 0;
+        sparks::VmBuffer* buffer = nullptr;
         uint64 error = 0;
+        uint64 viewer = 0;
+        TypeId expected;
+        uint32 finished = 0; // 끝난 원소 수(Progress)
         uint32 generation = 1;
+        bool all = false; // `Assets.LoadAll`(결과가 배열)
         bool used = false;
         bool done = false;
         bool taken = false;
+        bool queued = false; // admission 대기열에 있다(엔진에 내지 않았다)
+        bool flying = false; // 엔진에 냈고 아직 끝나지 않았다(viewer의 진행 수에 든다)
     };
 
     struct AssetIdHash {
@@ -140,18 +174,27 @@ private:
     static bool ClaimsAssetType(void* context, TypeId type) noexcept;
     static void ReleaseRequest(void* context, uint64 index) noexcept;
     static sparks::VmHost::LoadState WatchRequest(void* context, uint64 index, bool take,
-                                                  uint64& value, uint64& error) noexcept;
-    // `Soft.Load` 언어 함수(ScriptLanguageFunction)다.
+                                                  sparks::VmLoadOutcome& out) noexcept;
+    // `Soft.Load`·`Assets.LoadAll`·`LoadRequest.Progress` 언어 함수(ScriptLanguageFunction)다.
     static Result<uint64> BindLoad(void* context, StringView name, StringView descriptor,
                                    TypeId typeArgument, StringBuilderBase& reason) noexcept;
     static sparks::VmFaultKind CallLoad(void* context, uint64 value,
                                         sparks::VmHostCall& call) noexcept;
+    static Result<uint64> BindLoadAll(void* context, StringView name, StringView descriptor,
+                                      TypeId typeArgument, StringBuilderBase& reason) noexcept;
+    static sparks::VmFaultKind CallLoadAll(void* context, uint64 value,
+                                           sparks::VmHostCall& call) noexcept;
+    static Result<uint64> BindProgress(void* context, StringView name, StringView descriptor,
+                                       TypeId typeArgument, StringBuilderBase& reason) noexcept;
+    static sparks::VmFaultKind CallProgress(void* context, uint64 value,
+                                            sparks::VmHostCall& call) noexcept;
     // runtime 수명 통지(ScriptRuntimeListener)다.
     static void OnFrameEnd(void* context, ScriptRuntime& runtime) noexcept;
     static void OnClosed(void* context, ScriptRuntime& runtime) noexcept;
-    // 로드 callback 본문이다(AssetManager Pump 안).
+    // 로드 callback 본문이다(AssetManager Pump 안 — element는 요청 원소 번호).
     static void OnLoaded(const SharedPtr<Link>& link, uint32 slot, uint32 generation,
-                         Result<AssetLease>&& lease, const AssetDiagnostic& diagnostic) noexcept;
+                         uint32 element, Result<AssetLease>&& lease,
+                         const AssetDiagnostic& diagnostic) noexcept;
 
     // 번호의 칸이다(세대가 다르거나 쓰지 않는 칸이면 null).
     AssetSlot* FindAsset(uint64 index) noexcept;
@@ -161,12 +204,33 @@ private:
     bool IsAssetType(TypeId type) const noexcept;
     // lease의 대표 에셋이 target의 파생인지다(빈 target은 참).
     bool IsAssetOf(const AssetLease& lease, TypeId target) const noexcept;
-    // 요청을 내고 요청 표 칸 번호를 준다. 할당 실패는 OutOfMemory다(엔진 요청 실패는 끝난
-    // 요청이다).
-    Result<uint64> StartRequest(const AssetId& id, TypeId expected) noexcept;
-    // 끝난 요청의 결과를 둔다(a1-D7 완료).
-    void FinishRequest(uint32 slot, Result<AssetLease>&& lease,
+    // 기대 타입 typeArgument의 bind 값(loadTypes_ 번호)이다(에셋 클래스가 아니면 거부 — 사유).
+    Result<uint64> BindLoadType(TypeId typeArgument, StringBuilderBase& reason) noexcept;
+    // 요청을 만들고 요청 표 칸 번호를 준다(ids는 원소 — all이면 결과가 배열, viewer는 admission
+    // 묶음). viewer의 진행 중 요청이 상한이면 대기열에 둔다. 할당 실패는 OutOfMemory다(엔진 요청
+    // 실패는 끝난 요청이다).
+    Result<uint64> StartRequest(Span<const AssetId> ids, TypeId expected, bool all,
+                                uint64 viewer) noexcept;
+    // 칸의 원소 요청을 엔진에 낸다(진행 수는 부른 쪽이 이미 셌다). 받지 않은 원소·callback 할당
+    // 실패는 그 원소의 실패다(요청이 끝날 수 있다).
+    void IssueRequest(uint32 slot) noexcept;
+    // 진행 중 요청이 끝나거나 놓일 때 viewer의 진행 수를 내린다(진행 중이 아니면 아무것도 않는다).
+    void EndFlight(uint32 slot) noexcept;
+    // viewer의 진행 중 요청 수다.
+    uint32 FlightsOf(uint64 viewer) const noexcept;
+    // 대기열의 가장 오래된 요청부터 상한 안에서 낸다(everyViewer가 거짓이면 viewer의 것만).
+    // 내자마자 끝난 요청은 VM에 알린다.
+    void AdmitQueued(uint64 viewer, bool everyViewer) noexcept;
+    // 끝난 요청의 결과를 VM 대기에 알린다(runtime이 없으면 아무것도 않는다).
+    void NotifyDone(uint32 slot) noexcept;
+    // 원소 하나의 결과를 둔다(a1-D7·a3a-D2). 요청이 이번에 끝났으면 참이다(VM에 알릴 일).
+    bool FinishElement(uint32 slot, uint32 element, Result<AssetLease>&& lease,
                        const AssetDiagnostic& diagnostic) noexcept;
+    // 모든 원소가 성공한 요청을 끝낸다(LoadAll은 결과 배열을 만든다 — 실패는 LoadFailed).
+    void SucceedRequest(uint32 slot) noexcept;
+    // 원소 element의 오류로 요청을 끝낸다(남은 원소의 요청을 놓는다 — Warning).
+    void FailRequest(uint32 slot, uint32 element, ErrorCode error,
+                     const AssetDiagnostic& diagnostic) noexcept;
     // lease를 에셋 표 칸에 넣고(같은 AssetId면 그 칸 — 새 lease는 놓는다) 값을 준다. 할당 실패는
     // OutOfMemory다.
     Result<uint64> AdoptAsset(AssetLease&& lease) noexcept;
@@ -188,6 +252,13 @@ private:
     Array<uint32> freeRequests_;
     // `Soft.Load` bind가 본 기대 타입이다(bind 값 = 이 표의 번호 — TypeId는 64비트에 들지 않는다).
     Array<TypeId> loadTypes_;
+    // `LoadAll` 원소 목록·결과 배열을 만들 때 다시 쓰는 작업 표다.
+    Array<AssetId> loadIds_;
+    Array<uint64> elementValues_;
+    // instance(viewer)별 진행 중 요청 수다(0이 되면 항목을 지운다 — a3b-D1).
+    HashMap<uint64, uint32> flights_;
+    // admission 대기열이다(요청 번호 — 세대·칸, 들어온 순서).
+    Array<uint64> queue_;
     usize assetCount_ = 0;
     usize requestCount_ = 0;
     uint32 framesSinceCollect_ = 0;

@@ -110,6 +110,7 @@ Result<void> VmSession::VisitRefValues(RefVisitor visit, void* context) const no
     for (const Wait& wait : waits_) {
         if (wait.used && wait.kind == WaitKind::Load) {
             VisitRefValue(wait.loadValue, visit, context);
+            VisitBufferRefs(wait.loadBuffer, visit, context);
         }
     }
 

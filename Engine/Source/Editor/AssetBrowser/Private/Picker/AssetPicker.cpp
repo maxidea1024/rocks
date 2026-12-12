@@ -166,12 +166,13 @@ Result<void> AssetPicker::BuildParts() noexcept {
     list.SetSelectionMode(config_.selection == AssetPickerSelectionMode::Single
                               ? ui::ListSelectionMode::Single
                               : ui::ListSelectionMode::Multi);
-    list.SetOnSelectionChanged(Delegate<void()>::CreateLambda([self]() noexcept {
-        self->UpdateFooter();
-        if (!self->selecting_) {
-            self->Notify(self->config_.onSelected);
-        }
-    }));
+    list.SetOnSelectionChanged(
+        Delegate<void(ui::SelectionCause)>::CreateLambda([self](ui::SelectionCause) noexcept {
+            self->UpdateFooter();
+            if (!self->selecting_) {
+                self->Notify(self->config_.onSelected);
+            }
+        }));
     list.SetOnItemDoubleClicked(
         Delegate<void(uint64)>::CreateLambda([self](uint64) noexcept { self->Confirm(); }));
     footer.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));

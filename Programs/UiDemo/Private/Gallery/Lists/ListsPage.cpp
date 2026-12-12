@@ -252,8 +252,9 @@ Result<ListsPage> BuildListsPage(GalleryContext& context) noexcept {
             status.Take(sized, "Lists row height");
             // 세 보기 어디서 골라도 상태 글자를 맞춘다.
             for (usize i = 0; i < sample.ViewCount(); ++i) {
-                sample.ViewAt(i)->SetOnSelectionChanged(Delegate<void()>::CreateLambda(
-                    [ctx, self]() noexcept { UpdateStatus(*ctx, *self); }));
+                sample.ViewAt(i)->SetOnSelectionChanged(
+                    Delegate<void(SelectionCause)>::CreateLambda(
+                        [ctx, self](SelectionCause) noexcept { UpdateStatus(*ctx, *self); }));
             }
         }
     }

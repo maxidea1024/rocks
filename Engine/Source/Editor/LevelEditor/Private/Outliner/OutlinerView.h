@@ -10,6 +10,7 @@
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorFramework/DragDrop/EditorDropHint.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextCommitReason.h>
 #include <UiFramework/Lists/ColumnSortMode.h>
 
@@ -188,7 +189,8 @@ private:
     bool SelectedActors(Array<ObjectHandle>& out) const noexcept;
     // 문서 선택 중 트리에 보이는 항목의 키다. 할당 실패면 거짓(Warning).
     bool DocumentSelectionKeys(Array<uint64>& out) const noexcept;
-    void OnTreeSelectionChanged() noexcept;
+    // 트리 선택이 바뀌었다. 사용자 선택(Pointer·Navigation·Key)만 문서 선택 명령으로 보낸다.
+    void OnTreeSelectionChanged(ui::SelectionCause cause) noexcept;
     // 트리 선택을 문서 선택에 맞춘다(되부름 막는 표지 안에서).
     void SyncTreeSelection() noexcept;
     // 트리에서 key 행만 고르고 문서 선택 명령을 한 번 보낸다(오른쪽 누름 — Select 기록 하나).

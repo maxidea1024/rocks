@@ -112,6 +112,7 @@ void VmSession::FreeWaitTree(uint32 root) noexcept {
         const uint32 next = waits_[node].nextSibling;
         Wait& wait = waits_[node];
         const uint32 generation = wait.generation + 1;
+        execution_.Release(wait.loadBuffer);
         wait = Wait();
         wait.generation = generation;
         // 목록에 넣지 못하면 번호를 잃는다(할당 실패 — 표가 조금 자랄 뿐 안전하다).
@@ -330,9 +331,8 @@ uint64 VmSession::NewLoadWait(uint64 request, bool owned, bool take, ErrorCode& 
         return 0;
     }
 
-    uint64 value = 0;
-    uint64 failure = 0;
-    const VmHost::LoadState state = host_->WatchLoad(request, take, value, failure);
+    VmLoadOutcome outcome;
+    const VmHost::LoadState state = host_->WatchLoad(request, take, outcome);
     if (state == VmHost::LoadState::NotRequest || state == VmHost::LoadState::Taken) {
         return 0; // 요청이 아니거나 결과를 이미 꺼냈다(SL 7.3절 — ContractViolation)
     }
@@ -348,22 +348,38 @@ uint64 VmSession::NewLoadWait(uint64 request, bool owned, bool take, ErrorCode& 
     if (state == VmHost::LoadState::Ready) {
         // 이미 끝났어도 정지하고 다음 재개 단계에 재개한다(SL 6.1절 — 항상 정지).
         waits_[index].done = true;
-        waits_[index].loadValue = failure == 0 ? value : 0;
-        waits_[index].loadError = failure;
+        StoreLoadOutcome(waits_[index], outcome);
     }
 
     return handle;
 }
 
-void VmSession::CompleteLoad(uint64 request, uint64 value, uint64 error) noexcept {
+void VmSession::CompleteLoad(uint64 request, const VmLoadOutcome& outcome) noexcept {
     for (uint32 index = 0; index < waits_.Size(); ++index) {
         Wait& wait = waits_[index];
         if (wait.used && wait.kind == WaitKind::Load && wait.publisher == request && !wait.done &&
             !wait.cancelled) {
-            wait.loadValue = error == 0 ? value : 0;
-            wait.loadError = error;
+            StoreLoadOutcome(wait, outcome);
             CompleteWait(index);
         }
+    }
+}
+
+void VmSession::StoreLoadOutcome(Wait& wait, const VmLoadOutcome& outcome) noexcept {
+    // 실패 결과는 값을 싣지 않는다(host가 둘 다 주어도 오류가 이긴다).
+    const bool success = outcome.error == 0;
+    VmBuffer* const buffer = success ? outcome.buffer : nullptr;
+    execution_.Retain(buffer);
+    execution_.Release(wait.loadBuffer);
+    wait.loadBuffer = buffer;
+    wait.loadValue = success && buffer == nullptr ? outcome.value : 0;
+    wait.loadError = outcome.error;
+}
+
+void VmSession::ReleaseLoadBuffers() noexcept {
+    for (Wait& wait : waits_) {
+        execution_.Release(wait.loadBuffer);
+        wait.loadBuffer = nullptr;
     }
 }
 
@@ -917,13 +933,14 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     execution_.Unwind();
     execution_.ReleaseReturned();
 
-    // 로드 요청 대기의 결과(Result<T> — SparksRuntime 2.6절): `Soft<T>`의 T는 에셋(Ref)이라
-    // Result는 Buf다. 다른 모양은 손상이다(ContractViolation). 예산 초과는 BudgetExceeded
-    // fault다(LC6d5 리뷰 3).
+    // 로드 요청 대기의 결과(Result<T> — SparksRuntime 2.6절)는 Buf다: 값은 Ref 하나(`Soft<T>`의
+    // 에셋) 또는 버퍼 하나(`LoadAll`의 `Array<T>` — 25장 29.11절 a3a-D1)다. 다른 모양은
+    // 손상이다(ContractViolation). 예산 초과는 BudgetExceeded fault다(LC6d5 리뷰 3).
     uint32 resultWait = NoBytecodeIndex;
     const bool loaded =
         DecodeWait(entry.wait, resultWait) && waits_[resultWait].kind == WaitKind::Load;
     const uint64 loadValue = loaded ? waits_[resultWait].loadValue : 0;
+    VmBuffer* const loadBuffer = loaded ? waits_[resultWait].loadBuffer : nullptr;
     const uint64 loadError = loaded ? waits_[resultWait].loadError : 0;
     VmBuffer* loadResult = nullptr;
     if (loaded && entry.resultSlots != 0) {
@@ -946,11 +963,16 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
 
         loadResult = made.buffer;
         if (loadError == 0) {
+            // 버퍼 값은 Result가 참조 하나를 더 쥔다(대기의 참조는 대기를 놓을 때 놓는다).
+            const bool buffered = loadBuffer != nullptr;
             loadResult->count = 2;
-            loadResult->valueBank = static_cast<uint8>(BytecodeBank::Ref);
+            loadResult->valueBank =
+                static_cast<uint8>(buffered ? BytecodeBank::Buf : BytecodeBank::Ref);
             loadResult->valueSlots = 1;
             reinterpret_cast<uint64*>(loadResult->Bytes())[0] = 0;
-            reinterpret_cast<uint64*>(loadResult->Bytes())[1] = loadValue;
+            reinterpret_cast<uint64*>(loadResult->Bytes())[1] =
+                buffered ? static_cast<uint64>(reinterpret_cast<usize>(loadBuffer)) : loadValue;
+            execution_.Retain(loadBuffer);
         }
     }
 

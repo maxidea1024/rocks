@@ -51,6 +51,7 @@ VmSession::~VmSession() noexcept {
     }
 
     DetachAll();
+    ReleaseLoadBuffers();
 }
 
 Result<void> VmSession::AddModule(const VmLinkedModule& linked) noexcept {
@@ -1288,6 +1289,7 @@ Result<void> VmSession::ReleaseWorldState() noexcept {
         EndWaitNotice(wait);
     }
 
+    ReleaseLoadBuffers();
     waits_.Clear();
     freeWaits_.Clear();
     listeners_.Clear();

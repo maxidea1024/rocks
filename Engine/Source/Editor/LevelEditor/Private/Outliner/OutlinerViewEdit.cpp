@@ -104,16 +104,16 @@ bool OutlinerView::DocumentSelectionKeys(Array<uint64>& out) const noexcept {
     return true;
 }
 
-void OutlinerView::OnTreeSelectionChanged() noexcept {
+void OutlinerView::OnTreeSelectionChanged(ui::SelectionCause cause) noexcept {
     if (syncingSelection_) {
         return;
     }
 
     UpdateFooter();
-    // 다시 채움이 보이지 않게 된 행(접힌 부모 아래·검색에 빠짐)을 트리 선택에서 뺀 것은 사용자가
-    // 고른 것이 아니다 — 문서 선택은 그대로 둔다(UE SSceneOutliner::OnItemSelectionChanged가
-    // ESelectInfo::Direct를 무시하는 것과 같다).
-    if (tree_ && tree_->IsSelectionPruning()) {
+    // 프로그램 선택과 다시 채움 정리(접힌 부모 아래·검색에 빠진 행을 트리 선택에서 뺌)는 사용자가
+    // 고른 것이 아니다 — 문서 선택은 그대로 둔다(UE
+    // SSceneOutliner::OnOutlinerTreeSelectionChanged가 ESelectInfo::Direct를 무시하는 것과 같다).
+    if (cause == ui::SelectionCause::Direct) {
         return;
     }
 
@@ -146,7 +146,7 @@ void OutlinerView::SelectOnlyRow(uint64 key) noexcept {
     const Result<void> selected = tree_->SetItemSelection(key, true);
     syncingSelection_ = false;
     WarnOutlinerFailure(selected, "select the pressed actor");
-    OnTreeSelectionChanged();
+    OnTreeSelectionChanged(ui::SelectionCause::Pointer);
 }
 
 void OutlinerView::SyncTreeSelection() noexcept {
