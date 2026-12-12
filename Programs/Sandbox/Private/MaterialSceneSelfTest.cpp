@@ -1402,6 +1402,8 @@ struct LoadedContent {
     bool clearCoatBottomNormal = false;
     // 같은 매니페스트의 Eye 홍채 법선 설정이다(Renderer 32.10.4절 RS9b5b).
     bool irisNormal = false;
+    // 쿠킹 매니페스트 Forward+ screen-space 반사 설정이다(34.2절 RS10d).
+    bool forwardScreenSpaceReflections = false;
     // 내장 자원 팩(엔진 렌더 자원 — 렌더러 GPU desc의 noise 시스템 텍스처 출처,
     // Renderer 21.13절)이다.
     const render::BuiltinResources* builtins = nullptr;
@@ -2259,6 +2261,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = depthPrepass;
     gpuDesc.dbufferDecals = out.dbufferDecals;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -3625,6 +3628,7 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -3898,6 +3902,7 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -4397,6 +4402,7 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -4888,6 +4894,7 @@ void RunNoiseScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
@@ -5878,6 +5885,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
     // 장면 R(34.2절 RS10b)만 SSR 품질 상한을 쓴다(끈 비교 판은 0).
     const bool ssrScene = out.kind == ShadingModelSceneKind::ScreenSpaceReflections;
@@ -6881,6 +6889,7 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = false;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
@@ -11048,6 +11057,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 (manifest.shaderSettings & CookedManifestShaderSettingClearCoatBottomNormal) != 0;
             content.irisNormal =
                 (manifest.shaderSettings & CookedManifestShaderSettingIrisNormal) != 0;
+            content.forwardScreenSpaceReflections =
+                (manifest.shaderSettings &
+                 CookedManifestShaderSettingForwardScreenSpaceReflections) != 0;
             for (uint32 index = 0; index < TestMaterialCount; ++index) {
                 if (IsClearCoatNormalMaterial(index) == testContent) {
                     continue;

@@ -167,6 +167,7 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
         desc.domain == MaterialDomain::Surface ? desc.decalResponse : DecalResponse::None;
     out.clearCoatBottomNormal = translation.clearCoatBottomNormal;
     out.irisNormal = translation.irisNormal;
+    out.forwardScreenSpaceReflections = translation.forwardScreenSpaceReflections;
     if (auto collected = CollectSceneUse(module, out); !collected) {
         return collected;
     }

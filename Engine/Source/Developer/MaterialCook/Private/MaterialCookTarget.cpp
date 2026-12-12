@@ -55,7 +55,9 @@ bool SameConsultedTarget(const material::MaterialTranslationTarget& left,
             left.clearCoatBottomNormal == right.clearCoatBottomNormal) &&
            (!read(MaterialTargetField::IrisNormal) || left.irisNormal == right.irisNormal) &&
            (!read(MaterialTargetField::DualSourceBlending) ||
-            left.dualSourceBlending == right.dualSourceBlending);
+            left.dualSourceBlending == right.dualSourceBlending) &&
+           (!read(MaterialTargetField::ForwardScreenSpaceReflections) ||
+            left.forwardScreenSpaceReflections == right.forwardScreenSpaceReflections);
 }
 
 } // namespace rocks

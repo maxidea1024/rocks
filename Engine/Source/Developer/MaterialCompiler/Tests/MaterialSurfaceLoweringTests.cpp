@@ -173,6 +173,68 @@ TEST(MaterialSurface_ClearCoatBottomNormalSetting) {
     }
 }
 
+// Forward+ screen-space 반사 설정(Renderer 34.2절 RS10d — UE MOBILE_USE_SSR): Surface 불투명·
+// masked이고 fully rough가 아니며 Unlit 밖 모델을 내는 번역만 칸을 읽고 정의
+// FORWARD_SCREEN_SPACE_REFLECTIONS·traits(Off·On)를 낸다. Unlit·반투명·fully rough는 읽지 않는다
+// (traits None).
+TEST(MaterialSurface_ForwardScreenSpaceReflectionsSetting) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const MaterialTargetFieldMask field =
+        ToMask(MaterialTargetField::ForwardScreenSpaceReflections);
+    for (uint32 setting = 0; setting < 2; ++setting) {
+        MaterialTranslationTarget target;
+        target.forwardScreenSpaceReflections = setting == 1;
+        const BlendMode blends[] = {BlendMode::Opaque, BlendMode::Masked};
+        for (const BlendMode blend : blends) {
+            GraphFixture fixture(env);
+            const Guid preset = AddPreset(fixture, ShadingModelPreset::DefaultLit);
+            fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+            MaterialTranslation out(env.allocator);
+            REQUIRE(Translate(fixture, Traits(blend), out, target));
+            REQUIRE(out.succeeded);
+            CHECK((out.consultedTarget & field) != 0);
+            CHECK(out.forwardScreenSpaceReflections ==
+                  (setting == 1 ? ForwardScreenSpaceReflectionUse::On
+                                : ForwardScreenSpaceReflectionUse::Off));
+            MaterialGeneratedSource source(env.allocator);
+            REQUIRE(WriteMaterialSource(env.allocator, out.module, Traits(blend), TestAssetId,
+                                        MainGraphId, source));
+            CHECK(HasText(source.text.View(),
+                          setting == 1
+                              ? StringView("#define FORWARD_SCREEN_SPACE_REFLECTIONS 1\n")
+                              : StringView("#define FORWARD_SCREEN_SPACE_REFLECTIONS 0\n")));
+            MaterialShaderTraits traits(env.allocator);
+            REQUIRE(
+                MakeMaterialShaderTraits(out, Traits(blend), MaterialQualityLevel::None, traits));
+            CHECK(traits.forwardScreenSpaceReflections == out.forwardScreenSpaceReflections);
+        }
+
+        MaterialTraitsDesc rough = Traits();
+        rough.fullyRough = true;
+        const struct {
+            ShadingModelPreset preset;
+            MaterialTraitsDesc traits;
+        } skipped[] = {{ShadingModelPreset::Unlit, Traits()},
+                       {ShadingModelPreset::DefaultLit, Traits(BlendMode::Translucent)},
+                       {ShadingModelPreset::DefaultLit, rough}};
+        for (const auto& entry : skipped) {
+            GraphFixture fixture(env);
+            const Guid preset = AddPreset(fixture, entry.preset);
+            fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+            MaterialTranslation out(env.allocator);
+            REQUIRE(Translate(fixture, entry.traits, out, target));
+            REQUIRE(out.succeeded);
+            CHECK((out.consultedTarget & field) == 0);
+            CHECK(out.forwardScreenSpaceReflections == ForwardScreenSpaceReflectionUse::None);
+            MaterialGeneratedSource source(env.allocator);
+            REQUIRE(WriteMaterialSource(env.allocator, out.module, entry.traits, TestAssetId,
+                                        MainGraphId, source));
+            CHECK(!HasText(source.text.View(), "FORWARD_SCREEN_SPACE_REFLECTIONS"));
+        }
+    }
+}
+
 // ThinTranslucent 머티리얼 설정(Translucent·Surface ForwardShading — UE 규칙을 지킨다)이다.
 MaterialTraitsDesc ThinTranslucentTraits() noexcept {
     MaterialTraitsDesc traits = Traits(BlendMode::Translucent);

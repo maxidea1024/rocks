@@ -1982,6 +1982,7 @@ Result<void> Translator::Run() noexcept {
     out_.clearCoatBottomNormal = false;
     out_.irisNormal = false;
     out_.manipulatesTexCoords = false;
+    out_.forwardScreenSpaceReflections = ForwardScreenSpaceReflectionUse::None;
     out_.dependencies.Clear();
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
@@ -2152,6 +2153,27 @@ Result<void> Translator::Run() noexcept {
         if (auto added = defines_.TryPushBack(IrDefine{"IRIS_NORMAL", out_.irisNormal ? 1u : 0u});
             !added) {
             return added;
+        }
+    }
+
+    // Forward+ screen-space 반사 설정이다(Renderer 34.2절 RS10d — UE MOBILE_USE_SSR =
+    // MOBILE_SSR_ENABLED ∧ !MATERIAL_FULLY_ROUGH ∧ 불투명, MobileLightingCommon.ush:18–31). Surface
+    // 불투명·masked이고 fully rough가 아니며 Unlit 밖 모델을 내는 번역만 읽는다(다른 머티리얼은
+    // 설정으로 갈리지 않는다). 엔진 셰이더 기본은 0이다.
+    {
+        const MaterialTraitsDesc& traits = input_.traits;
+        const uint32 litModels = shadingModels_ & ~(1u << static_cast<uint32>(ShadingModel::Unlit));
+        if (traits.domain == MaterialDomain::Surface && !IsTranslucent(traits.blendMode) &&
+            !traits.fullyRough && litModels != 0) {
+            const bool enabled = Target(MaterialTargetField::ForwardScreenSpaceReflections)
+                                     .forwardScreenSpaceReflections;
+            out_.forwardScreenSpaceReflections = enabled ? ForwardScreenSpaceReflectionUse::On
+                                                         : ForwardScreenSpaceReflectionUse::Off;
+            if (auto added = defines_.TryPushBack(
+                    IrDefine{"FORWARD_SCREEN_SPACE_REFLECTIONS", enabled ? 1u : 0u});
+                !added) {
+                return added;
+            }
         }
     }
 

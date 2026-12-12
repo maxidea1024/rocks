@@ -158,7 +158,8 @@ enum class AudioCookFieldIndex : uint32 {
 // 셰이더 퍼뮤테이션을 고른다.
 //
 // 사용 예(프로젝트 `Config/TargetProfiles/Windows.json5`):
-//   {"shaderSettings": {"clearCoatBottomNormal": true, "irisNormal": true}}
+//   {"shaderSettings": {"clearCoatBottomNormal": true, "irisNormal": true,
+//                       "forwardScreenSpaceReflections": true}}
 ROCKS_STRUCT()
 struct ShaderSettings {
     ROCKS_GENERATED_BODY()
@@ -171,6 +172,10 @@ struct ShaderSettings {
     // 머티리얼의 ClearCoatBottomNormal 출력이 홍채 법선, TangentOutput이 caustic 평면 법선이 된다
     // (GBuffer B r·g와 D g·b에 픽셀 법선과의 oct 차, 조명 specular 0.25).
     ROCKS_PROPERTY() bool irisNormal = false;
+    // Forward+ screen-space 반사다(UE r.Mobile.ScreenSpaceReflections → MOBILE_SSR_ENABLED,
+    // Renderer 34.2절 RS10d). 켜면 Forward+ 불투명·masked base pass가 이전 프레임 장면 색에 거울
+    // 근처 ray 하나를 HZB로 추적해 반사 IBL 위에 합성한다(fully rough·Unlit 제외).
+    ROCKS_PROPERTY() bool forwardScreenSpaceReflections = false;
 };
 
 // 대상 프로파일이다(10.2절 결정 2). 텍스처 칸은 12.14절(A5j), 셰이더 칸은 10.3절 1항(A4f1), 오디오
@@ -356,7 +361,10 @@ inline uint32 CookedManifestShaderSettingsOf(const TargetProfile& profile) noexc
     return (profile.shaderSettings.clearCoatBottomNormal
                 ? CookedManifestShaderSettingClearCoatBottomNormal
                 : 0u) |
-           (profile.shaderSettings.irisNormal ? CookedManifestShaderSettingIrisNormal : 0u);
+           (profile.shaderSettings.irisNormal ? CookedManifestShaderSettingIrisNormal : 0u) |
+           (profile.shaderSettings.forwardScreenSpaceReflections
+                ? CookedManifestShaderSettingForwardScreenSpaceReflections
+                : 0u);
 }
 
 // 셰이더를 쿠킹하는 backend 수다(graphicsBackends + previewGraphicsBackends — 머티리얼 번역·셰이더

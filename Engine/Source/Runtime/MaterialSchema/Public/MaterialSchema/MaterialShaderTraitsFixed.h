@@ -61,6 +61,17 @@ inline constexpr uint8 MaterialDecalResponseMask(DecalResponse response) noexcep
     return 0;
 }
 
+// Forward+ screen-space 반사 설정을 읽었는가와 그 값이다(Docs/Design/Renderer 34.2절 RS10d — 번역
+// 대상 forwardScreenSpaceReflections, 생성 정의 FORWARD_SCREEN_SPACE_REFLECTIONS). Surface 도메인의
+// 불투명·masked이고 fully rough가 아니며 Unlit 밖 shading model을 내는 머티리얼만 읽는다(UE
+// MOBILE_USE_SSR). 렌더러는 None이 아닌 값이 자기 설정과 다르면 그리지 않는다.
+enum class ForwardScreenSpaceReflectionUse : uint8 {
+    None = 0,
+    Off = 1,
+    On = 2
+};
+inline constexpr uint8 LastForwardScreenSpaceReflectionUse = 2;
+
 struct MaterialShaderTraitsFixed {
     MaterialDomain domain = MaterialDomain::Surface;
     BlendMode blendMode = BlendMode::Opaque;
@@ -89,6 +100,8 @@ struct MaterialShaderTraitsFixed {
     uint32 usedSceneTextures = 0;
     bool usesDBufferLookup = false;
     bool lightFunctionAtlasCompatible = false;
+    ForwardScreenSpaceReflectionUse forwardScreenSpaceReflections =
+        ForwardScreenSpaceReflectionUse::None;
 };
 
 } // namespace rocks::material

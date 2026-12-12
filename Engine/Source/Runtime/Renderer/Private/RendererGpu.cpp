@@ -2156,6 +2156,15 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                         : "it was compiled with the iris normal setting the renderer does not use");
     }
 
+    // Forward+ screen-space 반사 설정이 렌더러와 다르면 그리지 않는다(34.2절 RS10d).
+    if (ForwardScreenSpaceReflectionsMismatch(found->traits, desc_.forwardScreenSpaceReflections)) {
+        return fail(desc_.forwardScreenSpaceReflections
+                        ? "it was compiled without the forward screen space reflection setting the "
+                          "renderer uses"
+                        : "it was compiled with the forward screen space reflection setting the "
+                          "renderer does not use");
+    }
+
     const material::MaterialArtifact& artifact = *found->artifact;
     const uint32 textureCount = static_cast<uint32>(artifact.textures.Size());
     // 경로별 base pass(25.4절 RS2b): Project 라이브러리의 쿠킹 렌더 경로마다 연다(묶음 판정이 경로

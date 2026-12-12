@@ -155,6 +155,13 @@ ClearCoatBottomNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
 // 같은 규칙).
 ROCKS_RENDERER_API bool IrisNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
                                            bool rendererIrisNormal) noexcept;
+
+// 머티리얼이 렌더러와 다른 Forward+ screen-space 반사 설정으로 컴파일됐는가(34.2절 RS10d — traits
+// forwardScreenSpaceReflections가 None이면 설정을 읽지 않은 머티리얼이라 늘 거짓). 참이면 그
+// 머티리얼을 그리지 않는다(ClearCoat와 같은 규칙 — base pass 자원 배치가 갈린다).
+ROCKS_RENDERER_API bool
+ForwardScreenSpaceReflectionsMismatch(const material::MaterialShaderTraitsFixed& traits,
+                                      bool rendererForwardScreenSpaceReflections) noexcept;
 // DBuffer A·B·C 형식과 clear 값이다(30.5절 DBuffer 자원 — UE DBufferTextures.cpp: A sRGB 색,
 // B 법선 × 0.5 + 128/255, C metallic·specular·roughness, alpha는 1 − 누적 opacity). clear 값은
 // 표면을 바꾸지 않는 값이다(alpha 1).
@@ -352,6 +359,12 @@ struct RendererGpuDesc {
     // DeferredLightingPixel 퍼뮤테이션 IRIS_NORMAL을 이 값으로 고르고, 다른 값으로 컴파일된 Eye
     // 머티리얼은 그리지 않는다(IrisNormalMismatch).
     bool irisNormal = false;
+    // 프로젝트 셰이더 설정 Forward+ screen-space 반사다(34.2절 RS10d — 매니페스트 shaderSettings,
+    // UE r.Mobile.ScreenSpaceReflections). 다른 값으로 컴파일된 머티리얼은 그리지 않는다
+    // (ForwardScreenSpaceReflectionsMismatch). 런타임 세기는 UE r.Mobile.ScreenSpaceReflections.
+    // Intensity(기본 −1 — 무시, 0이면 끔, 그 밖은 후처리 세기에 곱한다)다.
+    bool forwardScreenSpaceReflections = false;
+    float forwardScreenSpaceReflectionIntensity = -1.0f;
     // screen-space 반사 품질 상한이다(34.2절 RS10b — UE r.SSR.Quality 기본 3, 0이면 끔). view
     // 후처리 품질과 함께 등급을 정한다(SelectScreenSpaceReflectionQuality).
     uint32 screenSpaceReflectionQuality = DefaultScreenSpaceReflectionQuality;
