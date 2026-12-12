@@ -23,6 +23,8 @@ constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
+constexpr char SingleLayerWaterCompositeSource[] =
+    "/Engine/Private/Deferred/SingleLayerWaterComposite.rsf";
 constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
 constexpr char SubsurfaceTileMarkSource[] = "/Engine/Private/Deferred/SubsurfaceTileMark.rsf";
 constexpr char SubsurfaceTileListSource[] = "/Engine/Private/Deferred/SubsurfaceTileList.rsf";
@@ -375,6 +377,25 @@ constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc = MakeDeferredLightingPixel();
+
+// 물 반사 합성 PS(32.13절 RS9d3c — Deferred 경로만)다.
+constexpr shader::ShaderParameterLayout SingleLayerWaterCompositeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SingleLayerWaterCompositeParameters>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeSingleLayerWaterCompositePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SingleLayerWaterCompositePixelType, SingleLayerWaterCompositeSource,
+        "SingleLayerWaterCompositePixel", shader::ShaderStagePixel,
+        shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = SingleLayerWaterCompositeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SingleLayerWaterCompositePixelDesc =
+    MakeSingleLayerWaterCompositePixel();
 
 // SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b·32.8.5절 RS9b3c — 정점 입력 축·퍼뮤테이션 없음,
 // 모드는 draw 상수, 렌더 경로 Deferred일 때만).
@@ -931,6 +952,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridScanAddComputeDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
+                                                   &SingleLayerWaterCompositePixelDesc,
                                                    &SubsurfaceRecombinePixelDesc,
                                                    &SubsurfaceTileMarkComputeDesc,
                                                    &SubsurfaceTileListComputeDesc,

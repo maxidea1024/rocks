@@ -38,6 +38,9 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
 ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
+// 물 반사 합성 PS(32.13절 RS9d3c, 원문 /Engine/Private/Deferred/SingleLayerWaterComposite.rsf —
+// Deferred 경로만, 파라미터 View·SingleLayerWaterComposite·SkyLight)다.
+ROCKS_SHADER_TYPE_NAME(SingleLayerWaterCompositePixelType, "SingleLayerWaterCompositePixel");
 // DeferredLightingPixel의 퍼뮤테이션 id 비트다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL — 32.4절 RS9a2,
 // IRIS_NORMAL — 32.10.4절 RS9b5b, 선언 순 혼합 기수): 0은 둘 다 끔, 비트를 OR한다.
 inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;

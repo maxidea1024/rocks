@@ -461,6 +461,17 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // 물 반사 합성(32.13절 RS9d3c): Deferred와 같이 쿠킹된다(NotFound면 물이 있는 Deferred view에서
+    // 알린다).
+    SingleLayerWaterCompositeShaders waterComposite;
+    bool waterCompositeOpen = false;
+    if (auto opened = OpenSingleLayerWaterComposite(*allocator_, shaders, slots, waterComposite);
+        opened) {
+        waterCompositeOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 화면 AO CS(30.4절 RS7c1): Deferred와 같이 쿠킹된다. 없으면(NotFound — 옛 쿠킹) AO를 켠
     // Deferred view를 만날 때 Error 한 번이다.
     AmbientOcclusionShaders ambientOcclusion;
@@ -612,6 +623,9 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     translucencyCompose_ = Move(translucencyCompose);
     deferredLighting_ = Move(deferred);
     deferredLightingOpen_ = deferredOpen;
+    waterComposite_ = Move(waterComposite);
+    waterCompositeOpen_ = waterCompositeOpen;
+    waterCompositeMissingReported_ = false;
     ambientOcclusion_ = Move(ambientOcclusion);
     ambientOcclusionOpen_ = ambientOcclusionOpen;
     ambientOcclusionMissingReported_ = false;
@@ -1253,6 +1267,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     instanceCulling_ = InstanceCullingPipelines{};
     deferredLighting_ = DeferredLightingShaders{};
     deferredLightingOpen_ = false;
+    waterComposite_ = SingleLayerWaterCompositeShaders{};
+    waterCompositeOpen_ = false;
     ambientOcclusion_ = AmbientOcclusionShaders{};
     ambientOcclusionOpen_ = false;
     subsurfaceRecombine_ = SubsurfaceRecombineShaders{};
@@ -5442,6 +5458,43 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                            });
                 !added) {
                 return Result<void>::Failure(added.Error());
+            }
+
+            // Deferred 반사 합성(32.13절 RS9d3c — UE RenderSingleLayerWaterReflections, Forward+는
+            // 물 pass가 반사를 더했다)이다.
+            if (deferred && !waterCompositeOpen_) {
+                if (!waterCompositeMissingReported_) {
+                    waterCompositeMissingReported_ = true;
+                    Log::Error(
+                        LogRenderer,
+                        "SingleLayerWaterCompositePixel is missing from the engine shader set "
+                        "(recook the engine shaders); Deferred water has no reflection "
+                        "(reported once)");
+                }
+            } else if (deferred) {
+                DeferredLightingInputs lighting;
+                lighting.sceneColor = output.sceneColor;
+                lighting.depth = depth.Value();
+                lighting.gbufferA = output.gbufferA;
+                lighting.gbufferB = output.gbufferB;
+                lighting.gbufferC = output.gbufferC;
+                lighting.screenAmbientOcclusion = screenAo;
+                lighting.lightData = lightGridOutput.lightDataView;
+                lighting.lightGrid = lightGridOutput.gridView;
+                lighting.shadowAtlas = sampledAtlas;
+                lighting.skyLightCube = sky.cube;
+                lighting.skyIrradiance = sky.irradiance;
+                lighting.preintegratedGf = sky.preintegratedGf;
+                lighting.reflectionCubeArray = reflectionArray;
+                lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
+                lighting.viewRectMin = view.view.viewRectMin;
+                lighting.renderSize = view.view.renderSize;
+                lighting.bindings = &bindings;
+                if (auto added = AddSingleLayerWaterCompositePass(
+                        graph, cache, *shaders_, waterComposite_, lighting, depthTarget);
+                    !added) {
+                    return added;
+                }
             }
         }
 

@@ -1,0 +1,64 @@
+// 물 반사 합성 PS다(엔진 타입 SingleLayerWaterCompositePixel — Docs/Design/Renderer 32.13절 RS9d3c, UE
+// SingleLayerWaterComposite.usf SingleLayerWaterComposite의 고전 GBuffer 갈래, 물 위 카메라). Deferred view의 물 pass
+// 뒤에 FullscreenTriangleVertex와 짝으로 그린다. GBuffer 모델이 SingleLayerWater이고 물 없는 장면 깊이 − 물
+// 깊이 > 0인 픽셀에 반사(capture 합성 + 남은 알파 × sky — off-specular 방향, SSR 몫은 RS10) × EnvBRDF × 물가
+// 페이드(saturate(깊이 차 × 0.02))를 낸다. 블렌드는 (One, SrcAlpha)·RGB이고 α는 물 위 투과 평균 1이다.
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SingleLayerWaterCompositeParameters.rsh"
+
+#define SKY_LIGHTING_CUBE forwardLight_skyLightCube
+#define SKY_LIGHTING_CUBE_SAMPLER forwardLight_skyLightCubeSampler
+#define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance
+#define SKY_LIGHTING_PREINTEGRATED_GF forwardLight_preintegratedGf
+#define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
+#define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
+#define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
+#define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
+#define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
+#define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+#define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+#include "/Engine/Private/Lighting/DirectLighting.rsh"
+#include "/Engine/Private/Lighting/SkyLighting.rsh"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+
+// UE 물가 페이드 배율(saturate(DeltaDepth × 0.02))이다.
+static const float WaterShoreFadeScale = 0.02;
+
+float WaterCompositeViewDepth(float deviceZ) {
+    return deviceZ * invDeviceZToWorldZTransform.x + invDeviceZToWorldZTransform.y +
+           1.0 / (deviceZ * invDeviceZToWorldZTransform.z - invDeviceZToWorldZTransform.w);
+}
+
+float4 SingleLayerWaterCompositePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int3 pixel = int3(int2(svPosition.xy), 0);
+    const float4 encodedB = gbufferB.Load(pixel);
+    const float depth = sceneDepth.Load(pixel);
+    const uint shadingModel = DecodeGBufferShadingModel(encodedB.w);
+    const float waterDepth = WaterCompositeViewDepth(depth);
+    const float opaqueDepth = WaterCompositeViewDepth(sceneDepthWithoutWater.Load(pixel));
+    const float deltaDepth = opaqueDepth - waterDepth;
+    // 물 픽셀이 아니거나 물 뒤가 앞이면 그리지 않는다(UE Output.Clip = −1).
+    clip(shadingModel == ShadingModelSingleLayerWater && depth > 0.0 && deltaDepth > 0.0 ? 1.0 : -1.0);
+    const GBufferData gbuffer =
+        DecodeGBuffer(gbufferA.Load(pixel), encodedB, gbufferC.Load(pixel), float4(0.0, 0.0, 0.0, 0.0));
+    const SurfaceAttributes surface = GBufferSurfaceAttributes(gbuffer);
+    const ShadingParameters shading = MakeShadingParameters(surface);
+    const float roughness = saturate(surface.roughness);
+    // 픽셀 중심 → translated world(카메라 원점)이다.
+    const float2 viewUv = (svPosition.xy - viewRectMin) * invRenderSize;
+    const float4 clipPosition = float4(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0, depth, 1.0);
+    const float4 homogeneous = mul(clipPosition, clipToTranslatedWorld);
+    const float3 position = homogeneous.xyz / homogeneous.w;
+    const float3 N = gbuffer.normal;
+    const float3 V = normalize(-position);
+    const float3 mirror = 2.0 * dot(V, N) * N - V;
+    const float noV = saturate(dot(N, V));
+    const float3 R = SkyLightingOffSpecularPeak(N, mirror, roughness);
+    const float viewDepth = mul(float4(position, 1.0), translatedWorldToView).z;
+    const float3 skyReflection = SkyLightingPresent() ? SkyLightingReflection(R, roughness) : float3(0.0, 0.0, 0.0);
+    const float3 reflection =
+        ReflectionCaptureComposite(position, R, roughness, 1.0, skyReflection, svPosition, viewDepth) * preExposure;
+    const float3 envBrdf = SkyLightingEnvBrdf(shading.f0, roughness, noV);
+    const float shore = saturate(deltaDepth * WaterShoreFadeScale);
+    return float4(reflection * envBrdf * shore, 1.0);
+}
