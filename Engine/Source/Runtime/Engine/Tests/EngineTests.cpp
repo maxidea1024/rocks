@@ -6,6 +6,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <Engine/Engine.h>
+#include <Engine/EngineLog.h>
 #include <Platform/CrashReporting.h>
 #include <Platform/Fatal.h>
 #include <Platform/File.h>
@@ -1584,6 +1585,82 @@ TEST(Engine_MarksRunStagesForCrashRecords) {
     }
 
     platform::SetRunPhase(phase, stage);
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+namespace {
+
+// 호스트가 알린 크래시 기록 단계 이름이다(포인터로 비교하므로 정적 상수).
+constexpr char HostRunStageForProcessState[] = "Test.HostStage";
+// 호스트가 알린 로그 프레임 번호다.
+constexpr uint64 HostLogFrameForProcessState = 77;
+
+} // namespace
+
+// publishProcessState가 거짓인 Engine은 로그 프레임·크래시 기록 단계를 바꾸지 않는다(Docs/Design/
+// EngineRuntime 6장 끝 — 프레임·단계를 호스트가 알린다).
+TEST(Engine_ProcessStateOffKeepsHostFrameAndStage) {
+    const platform::RunPhase phase = platform::CurrentRunPhase();
+    const char* stage = platform::CurrentRunStage();
+    ManualLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    {
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.fixedFrameDeltaSeconds = 0.016;
+        config.publishProcessState = false;
+        Log::SetFrame(HostLogFrameForProcessState);
+        platform::SetRunPhase(platform::RunPhase::Running, HostRunStageForProcessState);
+        Engine engine(allocator);
+        REQUIRE(engine.Initialize(config));
+        REQUIRE(engine.RunFrame());
+        REQUIRE(engine.RunFrame());
+        CHECK(engine.Time().frameIndex == 2);
+        Log::Info(LogEngine, "Process state probe");
+        CHECK(SameStage(platform::CurrentRunStage(), HostRunStageForProcessState));
+        REQUIRE(engine.Shutdown());
+        CHECK(SameStage(platform::CurrentRunStage(), HostRunStageForProcessState));
+        CHECK(platform::CurrentRunPhase() == platform::RunPhase::Running);
+    }
+
+    logs.Pump();
+    const EngineLogCapture::Record* probe =
+        capturedLogs.Find(LogLevel::Info, "Process state probe");
+    REQUIRE(probe != nullptr);
+    CHECK(probe->frame == HostLogFrameForProcessState);
+    platform::SetRunPhase(phase, stage);
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// World 문맥 번호는 프로세스 전체에서 센다 — 한 프로세스의 Engine 둘이 만든 World는 문맥이 다르다
+// (ObjectAccessScope는 문맥이 같은지만 본다).
+TEST(Engine_WorldContextsDifferAcrossEngines) {
+    SystemAllocator allocator;
+    {
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        EngineConfig otherConfig = config;
+        otherConfig.context = {0x5445535445454e47ull, 2};
+        Engine first(allocator);
+        Engine second(allocator);
+        REQUIRE(first.Initialize(config));
+        REQUIRE(second.Initialize(otherConfig));
+        WorldCreateDesc desc;
+        desc.name = "Main";
+        auto firstWorld = first.CreateWorld(desc);
+        auto secondWorld = second.CreateWorld(desc);
+        REQUIRE(firstWorld);
+        REQUIRE(secondWorld);
+        CHECK(!(firstWorld.Value()->Access().context == secondWorld.Value()->Access().context));
+        auto thirdWorld = first.CreateWorld(desc);
+        REQUIRE(thirdWorld);
+        CHECK(!(thirdWorld.Value()->Access().context == secondWorld.Value()->Access().context));
+        CHECK(!(thirdWorld.Value()->Access().context == firstWorld.Value()->Access().context));
+        REQUIRE(second.Shutdown());
+        REQUIRE(first.Shutdown());
+    }
+
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 

@@ -321,7 +321,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         auto recoded = level_detail::RecodeLevelBodyCooked(
             allocator, registry, context.entry->id, editorBytes.Value(),
             WorldBodyTables{values.types.View(), values.subobjects.View()},
-            LevelCookRegistryContext, "cooking", cooked, report);
+            LevelCookRegistryContext, "cooking", cooked, report, context.hooks);
         if (!recoded) {
             auto failed = LevelCookFail(context, report.code, recoded.Error());
             if (report.violations != 0 && context.failure != nullptr) {
@@ -329,6 +329,16 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
             }
 
             return failed;
+        }
+
+        // Cooked 의존·Strip은 PF8이 스키마로 정한다. 그때까지 배치 override payload 안 Soft 값은
+        // 쿠킹 의존 표에 들지 않는다 — 조용히 놓치지 않게 흔적을 남긴다(Docs/Design/Prefab/
+        // 28-Pf7gOverrideMigration.ko.md 16.36.3절 N6).
+        if (report.placementSoftValues != 0) {
+            Log::Warning(LogLevelCook,
+                         "Level {Level} placements carry {Count} soft references inside override "
+                         "payloads; the cooked package does not list them as dependencies yet",
+                         context.entry->id.value, report.placementSoftValues);
         }
     }
 

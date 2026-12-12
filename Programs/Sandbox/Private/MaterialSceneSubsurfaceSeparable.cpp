@@ -182,7 +182,7 @@ bool BuildScene(const ShadingModelSceneReadback& run, const SubsurfaceTileReadba
         rocks::platform::MemoryCopy(texels.c, run.indirectGbufferC.Data() + index * 4, 4);
         rocks::platform::MemoryCopy(texels.d, run.indirectGbufferD.Data() + index * 4, 4);
         const rocks::render::GBufferSurface stored =
-            rocks::render::DecodeGBuffer(texels, run.clearCoatBottomNormal);
+            rocks::render::DecodeGBuffer(texels, {run.clearCoatBottomNormal});
         rocks::render::SubsurfaceSceneTexel& texel = frame.scene[index];
         texel.profile = stored.shadingModel ==
                         static_cast<rocks::uint32>(rocks::ShadingModel::SubsurfaceProfile);

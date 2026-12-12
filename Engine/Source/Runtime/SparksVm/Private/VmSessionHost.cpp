@@ -506,8 +506,8 @@ Result<uint32> VmSession::AttachInstance(uint64 handle, const VmLinkedModule& mo
 }
 
 Result<VmCallResult> VmSession::RunInit(uint32 instance) noexcept {
-    if (closed_ || execution_.running_ || instance >= instances_.Size() ||
-        !instances_[instance].attached) {
+    if (closed_ || instance >= instances_.Size() || !instances_[instance].attached ||
+        (execution_.running_ && !InOpenSpawn(instance))) {
         return Result<VmCallResult>::Failure(ErrorCode::InvalidArgument);
     }
 

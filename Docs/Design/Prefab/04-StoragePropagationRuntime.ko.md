@@ -47,7 +47,7 @@
 - **제자리 갱신**: 노드 집합이 같으면(추가·삭제 노드 없음, 노드 타입 같음) 노드마다 override하지 않았고 현재 값이 **옛 원형 값과 인코딩이 같은** 단위에 새 원형 값을 쓴다(UE `PropagatePropertyChange`의 "이전 값과 같을 때만" — 2.8절. override 집합이 있으므로 비교는 확인용이다). 쓰기는 World API·setter hook 경로를 지난다(CU5). 객체 정체성·handle·hook 상태가 유지된다.
 - **재생성**: 노드가 추가·삭제되었거나 노드 타입이 바뀌었으면 인스턴스를 같은 인스턴스 Guid로 다시 만든다 — 옛 객체 RequestDestroy(EndPlay 계열 hook) → 새 spawn. Actor는 Outer·이름이 없고(3.3절 4항) Component는 새 Actor 아래라서 옛 객체가 이름을 차지하고 있어도 충돌하지 않는다. 파생 ID가 같으므로 외부 바인딩·세이브 참조는 유지된다. BeginPlay 중복 방지는 EIP 1738행의 world session event 기록을 쓴다.
 
-**override 마이그레이션**(4절 D19): 노드 타입의 스키마 버전이 override 집합에 기록된 버전과 다르면, 그 노드의 값 override 항목을 **부분 Record**로 묶는다(누락 = 기준이 형식 규칙이므로 일부 필드만 담은 Record가 유효하다 — RCM 66행). 그 Record에 타입 migrate(Record 단위, 값의 존재 여부를 받는다 — RF 2.2절, RCM 67행)를 적용한 뒤 결과 Record에 있는 단위 경로를 다시 뽑아 새 항목으로 바꾼다. Map·Set key 항목은 부분 Record로 표현할 수 없으므로, 그 필드를 migrate가 바꾸면(전후 wire가 다르면) key 항목을 고아로 보존하고 진단한다. FieldId는 이름 변경에도 유지되므로 이름만 바꾼 필드는 마이그레이션 없이 그대로 맞는다.
+**override 마이그레이션**(4절 D19): 노드 타입의 스키마 버전이 override 집합에 기록된 버전과 다르면, 그 노드의 값 override 항목을 **부분 Record**로 묶는다(누락 = 기준이 형식 규칙이므로 일부 필드만 담은 Record가 유효하다 — RCM 66행). 그 Record에 타입 migrate(Record 단위, 값의 존재 여부를 받는다 — RF 2.2절, RCM 67행)를 적용한 뒤 결과 Record에 있는 단위 경로를 다시 뽑아 새 항목으로 바꾼다. Map·Set key 항목은 부분 Record로 표현할 수 없으므로, 그 필드를 migrate가 바꾸면(전후 wire가 다르면) key 항목을 고아로 보존하고 진단한다. FieldId는 이름 변경에도 유지되므로 이름만 바꾼 필드는 마이그레이션 없이 그대로 맞는다. 구현 세부는 [16.36절](28-Pf7gOverrideMigration.ko.md)이 정본이다: 집합은 계획 앞에서 한 번 올린다. `typeVersions`가 타입마다 한 행이라 key 필드를 migrate가 바꾸면 key 항목만 고아로 두지 않고 그 타입 전체를 검토로 둔다(M4·M5).
 
 **충돌 분류**(전파는 충돌이 있어도 멈추지 않는다 — 충돌 항목만 보존하고 진단한다):
 
@@ -56,7 +56,7 @@
 | override 대상 노드가 새 원형에 없다 | override 항목을 **고아로 보존**(적용하지 않음), 편집기에 표시, 사용자가 지우거나 다른 노드로 옮긴다 | `PrefabOverrideOrphaned` |
 | override 경로의 필드가 마이그레이션 뒤에도 없다 | 고아 | `PrefabOverrideOrphaned` |
 | override 값의 wire가 필드 종류와 맞지 않는다 | 고아 | `PrefabOverrideTypeMismatch` |
-| migrate가 key 단위 override가 있는 Map·Set 필드를 바꿨다 | key 항목 고아 | `PrefabOverrideNeedsReview` |
+| migrate가 key 단위 override가 있는 Map·Set 필드를 바꿨다 | 그 타입 전체를 올리지 않고 검토로 보존(16.36절 M5 — 타입마다 버전 행 하나) | `PrefabOverrideNeedsReview` |
 | 삭제 항목의 노드가 이미 원형에서 없어졌다 | 항목을 지운다(목적 달성) | 없음(정보) |
 | 추가 노드의 부모가 원형에서 없어졌다 | 최상위 Actor면 인스턴스 루트로, Component면 고아로 보존 | `PrefabAddedNodeParentMissing` |
 | 추가 노드 이름이 새 원형 노드 이름과 겹친다 | 추가 노드 이름에 결정적 번호 접미를 붙이고 진단(정체성은 NodeGuid라 영향 없음) | `PrefabNodeNameConflict` |

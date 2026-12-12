@@ -26,6 +26,11 @@ struct ScriptLifecycleEntry;
 // 등록한 WorldService 클래스 하나다(Docs/Design/ScriptRuntime/15-EI3f.ko.md 19.5절 f2b-D1 —
 // ScriptRuntime::ServiceClasses가 채운다). name은 모듈 문자열이라 runtime이 그 모듈을 쥔 동안
 // 유효하다.
+// Spawn 상한이다(SL 8.4절 — Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.18절 b-D6): 한 실행
+// 조각(중첩 진입 포함)과 한 스크립트 단계의 생성 수다. 넘는 생성은 부른 조각의 BudgetExceeded다.
+inline constexpr uint32 ScriptMaxSpawnsPerFragment = 1024;
+inline constexpr uint32 ScriptMaxSpawnsPerStage = 8192;
+
 struct ScriptServiceClass {
     TypeId type{};
     StringView name;
@@ -114,6 +119,28 @@ public:
     // 보므로 모듈을 더하기 전에 부른다. 결과는 정의 번호다(EmitHostEvent에 넘긴다). 실패: 모듈을
     // 이미 더했으면 WrongContext(원인 로그), 그 밖은 ScriptHost::DefineHostEvent와 같다.
     Result<uint32> DefineHostEvent(const ScriptHostEventDesc& desc) noexcept;
+
+    // host 정의 엔진 함수를 더한다(25장 29.18절 b-D6 — ScriptHost::DefineHostFunction, 예
+    // `World.Spawn`). 링크가 정의를 보므로 모듈을 더하기 전에 부른다. 실패: 모듈을 이미 더했으면
+    // WrongContext(원인 로그), 그 밖은 ScriptHost::DefineHostFunction과 같다.
+    Result<void> DefineHostFunction(const ScriptHostFunctionDesc& desc) noexcept;
+
+    // spawn 범위를 연다(25장 29.18절 b-D3·b-D6). host 정의 생성 함수가 host 호출 안에서 생성 동안
+    // 연다. 범위 안에서는 World 수명 통로(RunLifecycle)의 Awake·Enable이 부른 조각 안에서 중첩으로
+    // 돌고(예산·호출 깊이를 나누고 정지하지 않는다, 발행은 부른 조각 뒤에 전달된다), 새 스크립트
+    // 객체의 instance 붙이기·`$init`·떼기(생성 실패의 정리)가 된다. 여는 것이 생성 하나를 센다(조각
+    // ScriptMaxSpawnsPerFragment·단계 ScriptMaxSpawnsPerStage). 반환은 EndSpawnScope에 넘길 번호다.
+    // 사용 예(host 정의 함수 call 안):
+    //   auto scope = runtime.BeginSpawnScope();
+    //   if (!scope) { return sparks::VmFaultKind::BudgetExceeded; }  // 상한(원인 Error 로그)
+    //   auto actor = world.SpawnActor(type);
+    //   static_cast<void>(runtime.EndSpawnScope(scope.Value()));
+    // 오류: 실행 중이 아니면(host 호출 밖) WrongContext, 깊이(sparks::VmMaxSpawnNesting)·생성 수
+    // 상한을 넘으면 CapacityExceeded(원인 Error 로그).
+    Result<uint64> BeginSpawnScope() noexcept;
+
+    // scope(BeginSpawnScope의 반환)를 닫는다. 가장 안쪽 범위여야 한다(아니면 InvalidArgument).
+    Result<void> EndSpawnScope(uint64 scope) noexcept;
 
     // 리터럴 공급자·host 언어 함수를 더한다(18장 22절 a-D4 — 시스템 bridge가 `Loc`·`Action`·
     // `CVar` 등을 잇는다, 내장 Tag는 이미 있다). 링크가 표를 보므로 모듈을 더하기 전에 부른다.
@@ -548,6 +575,10 @@ private:
     EntryBoundary openEntryEnd_ = nullptr;
     void* openEntryContext_ = nullptr;
     uint32 lifecycleDepth_ = 0;
+    // 열린 spawn 범위 수와 생성 수(조각 — 조각 끝에 0, 단계 — 단계를 열 때 0)다(29.18절 b-D6).
+    uint32 spawnScopes_ = 0;
+    uint32 fragmentSpawns_ = 0;
+    uint32 stageSpawns_ = 0;
     struct StageKey {
         uint64 frameIndex = 0;
         uint8 phase = 0;

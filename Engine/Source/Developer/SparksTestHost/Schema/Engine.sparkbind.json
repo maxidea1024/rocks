@@ -390,7 +390,7 @@
         {
           "name": "Spawn",
           "id": "5a7e0000000000000000000000000262",
-          "returns": "Actor",
+          "returns": "Actor?",
           "effects": [
             "spawn"
           ]

@@ -26,7 +26,7 @@
 | D16 | Map·Set key 단위 추출 위치 | (a) prefab 기록기가 옛 값/새 값을 key로 비교 (b) RX 10.2절 `OverridePaths`를 key 단위로 바꿈 | **(a)**. RX를 쓰는 A5 패키지 차이는 통째가 맞으므로 RX를 바꾸지 않는다 |
 | D17 | 부분 그래프 사이 참조 | (a) 강한 = 같은 트랜잭션 import, weak = 그래프 사이 참조 표 + 사후 경로 쓰기 (b) graph v2에 같은 트랜잭션 weak import를 더한다 | **(a)**. graph v2 형식을 바꾸지 않는다. weak 사후 쓰기는 Commit 전 staged 쓰기라 원자성이 유지된다 |
 | D18 | 편집 World의 hook | (a) 등록과 `Validate`만, 게임 hook 없음 (b) Tryout처럼 모든 hook 실행 | **(a)**. UE 편집기 World도 BeginPlay를 하지 않는다. hook이 만든 객체가 원형·레벨에 섞이지 않는다 |
-| D19 | override 마이그레이션 | (a) 노드별 부분 Record로 묶어 migrate 후 경로로 다시 추출, key 항목은 그 필드가 바뀌면 고아 (b) 버전이 다르면 그 노드 override를 곧바로 고아로 | **(a)**. 부분 Record가 형식상 유효하고 migrate가 Record 단위라 그대로 쓸 수 있다. (b)는 버전 하나 올릴 때마다 모든 레벨의 override를 사람이 다시 손봐야 한다 |
+| D19 | override 마이그레이션 | (a) 노드별 부분 Record로 묶어 migrate 후 경로로 다시 추출, key 항목은 그 필드가 바뀌면 고아 (b) 버전이 다르면 그 노드 override를 곧바로 고아로 | **(a)**. 부분 Record가 형식상 유효하고 migrate가 Record 단위라 그대로 쓸 수 있다. (b)는 버전 하나 올릴 때마다 모든 레벨의 override를 사람이 다시 손봐야 한다. key 필드를 migrate가 바꾼 경우는 16.36절 M5가 정한다(그 타입 전체 검토) |
 | D20 | DuplicateTransient 계열 값 | (a) 원형 본문은 보존, spawn 복원이 제외 (b) 원형 저장 때 제외 | **(a)**. UE 템플릿도 값을 보존한다(2.3절). (b)는 다시 편집할 때 값이 사라진다 |
 | D21 | 인스턴스 장부 범위 | (a) 원형별 `PrefabUsage` + Actor별 칸은 늘, 인스턴스 항목·노드 대응표는 추적 인스턴스만(지연 생성) (b) 모든 인스턴스에 인스턴스 항목 | **(a)**. 1M 규모에서 실행 중 spawn의 장부 비용을 Actor당 고정 byte로 묶는다 |
 | D22 | 레벨에 저장하는 참조가 배치 인스턴스의 펼친 노드를 가리킬 때 | (a) Record는 null, Level 배치 노드 참조 표에 (instanceGuid + 노드 주소)로 저장하고 펼친 뒤 D6 규칙으로 해석 (b) 펼친 노드 참조 금지(Unpack 뒤에만 참조) | **(a)**. 펼친 Actor는 Transient 목록(D15)이라 직접 저장할 수 없다. 레벨 스크립트·직접 배치 Actor가 prefab으로 만든 문·트리거를 가리키는 흔한 경우를 Unpack 없이 지원하고, 파생 ID가 결정적이라(D6) 저장량이 주소뿐이다. LevelScript만이 아니라 레벨 저장 참조 일반 규칙이다(3.6절). 영속 Entity Guid가 생기면 그 표현으로 바꾼다 |

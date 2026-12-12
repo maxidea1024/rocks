@@ -17,5 +17,5 @@
 | [전체 계획](../EngineImplementationPlan.ko.md) | 2132행 Localization 행 | 이 설계로 연결 | 첫 병합 |
 | [에셋 시스템](../AssetSystem/README.ko.md) | 경로 해석·쿠킹 | 언어별 에셋 판(6.5절), 에셋 Text id 규칙(6.4절) | LZ5 |
 | [오디오 시스템](../AudioSystem/README.ko.md) | 대사·자막 | 언어별 음성 판, 자막 `Text`(6.5절) | LZ5 |
-| [설정 시스템](../ConfigSystem.ko.md) | 설정 키 | `Internationalization.culture`·`previewCulture`, 프로젝트 `Localization.cultures` | LZ3·LZ5 |
+| [설정 시스템](../ConfigSystem.ko.md) | 설정 키 | `internationalization.culture`·`internationalization.preview_culture`, 프로젝트 `Localization.cultures` | LZ3·LZ5 |
 | [전체 계획](../EngineImplementationPlan.ko.md) | 전용 서버·네트워크 단계 | 조합 문구 전송 형태 요구(8.6절) | 네트워크 단계 |

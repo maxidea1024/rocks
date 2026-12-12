@@ -1,0 +1,346 @@
+// 화면 공간 산란 Burley AFIS CS다(엔진 셰이더 타입 SubsurfaceBurleyProfileIdClearCompute·SubsurfaceBurleyMipCompute·
+// SubsurfaceBurleySampleCompute·SubsurfaceBurleyVarianceCompute — Docs/Design/Renderer 32.9절 RS9b4, UE
+// SubsurfaceBurleyNormalized.ush BurleyComputeMain PassOne·PassTwo, ComputeGenerateMips.usf). Sample·Variance는 AFIS
+// 타일 목록의 간접 dispatch로 돈다: 그룹 = 타일 하나(64 스레드 1차원), 픽셀 = 타일 × 8 + (i % 8, i ÷ 8) + 산란
+// viewport min, BufferUV = (픽셀 + 0.5) ÷ 산란 extent다. UE처럼 viewport 밖 픽셀도 쓰되(Burley는 viewport 검사가
+// 없다) 텍스처 밖은 쓰지 않는다(D3D는 버리지만 Vulkan·GL은 정의되지 않는다 — 텍스처 안 결과는 같다). point 표본은
+// 정수 Load다(32.9.2절). CPU 짝은 Renderer/SubsurfaceBurley.h다.
+//
+// 품질 history는 재투영으로 읽는다(UE GetHistoryState — 32.9.5절 RS9b4b). history가 없으면 1×1 검정이 묶인다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SubsurfaceBurleyConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SubsurfaceBurleyPassParameters.rsh"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Color/ColorSpaces.rsh"
+#include "/Engine/Shared/SubsurfaceTileLayout.h"
+#include "/Engine/Shared/SubsurfaceSeparableLayout.h"
+#include "/Engine/Shared/SubsurfaceBurleyLayout.h"
+#include "/Engine/Shared/VelocityLayout.h"
+
+#define SUBSURFACE_PROFILE_ATLAS subsurfaceProfileAtlas
+#include "/Engine/Private/Shading/SubsurfaceBurley.rsh"
+
+// 장면 해상도 GBuffer의 point texel이다(floor(uv × extent), 텍스처 안으로 자름 — 정수 extent는 GetDimensions).
+int2 BurleySceneTexel(float2 uv) {
+    uint width = 0u;
+    uint height = 0u;
+    gbufferB.GetDimensions(width, height);
+    const int2 extent = int2(width, height);
+    return clamp(int2(floor(uv * float2(extent))), int2(0, 0), extent - int2(1, 1));
+}
+
+bool BurleyIsProfileTexel(int2 texel) {
+    return ShadingModelUsesSubsurfaceProfile(DecodeGBufferShadingModel(gbufferB.Load(int3(texel, 0)).w));
+}
+
+uint BurleyProfileNumber(float encoded) {
+    return uint(encoded * 255.0 + 0.5);
+}
+
+float3 BurleyWorldNormal(int2 texel) {
+    return normalize(gbufferA.Load(int3(texel, 0)).xyz * 2.0 - 1.0);
+}
+
+// 이 그룹·스레드의 산란 픽셀이다(목록 원소 x | y << 12 — UE UnpackTileCoord12bits).
+int2 BurleyPixel(uint group, uint thread) {
+    const uint packed = tileList[SubsurfaceBurley.controls.x + group];
+    const uint2 tile = uint2(packed & SubsurfaceTileCoordMask, (packed >> SubsurfaceTileCoordBits) & SubsurfaceTileCoordMask);
+    const uint2 local = uint2(thread % SubsurfaceTileSize, thread / SubsurfaceTileSize);
+    return int2(tile * SubsurfaceTileSize + local) + SubsurfaceBurley.outputRect.xy;
+}
+
+// Setup mip level의 point texel(Load — floor(uv × mip 크기), 텍스처 안으로 자름)이다.
+float4 BurleyLoadSetup(float2 uv, uint level) {
+    uint width = 0u;
+    uint height = 0u;
+    uint levels = 0u;
+    burleySetup.GetDimensions(level, width, height, levels);
+    const int2 size = int2(width, height);
+    const int2 texel = clamp(int2(floor(uv * float2(size))), int2(0, 0), size - int2(1, 1));
+    return burleySetup.Load(int3(texel, int(level)));
+}
+
+// mip 0의 정확한 bilinear(uv × 크기 − 0.5의 2×2 가중 — Border는 쓰지 않는다: uv는 viewport 안쪽)다.
+float4 BurleyBilinear(Texture2D source, float2 uv) {
+    uint width = 0u;
+    uint height = 0u;
+    source.GetDimensions(width, height);
+    const int2 size = int2(width, height);
+    const float2 coordinate = uv * float2(size) - 0.5;
+    const float2 floored = floor(coordinate);
+    const float2 fraction = coordinate - floored;
+    const int2 base = int2(floored);
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    [unroll] for (int corner = 0; corner < 4; ++corner) {
+        const int2 offset = int2(corner & 1, corner >> 1);
+        const float weight = (offset.x != 0 ? fraction.x : 1.0 - fraction.x) * (offset.y != 0 ? fraction.y : 1.0 - fraction.y);
+        const int2 texel = clamp(base + offset, int2(0, 0), size - int2(1, 1));
+        sum += source.Load(int3(texel, 0)) * weight;
+    }
+
+    return sum;
+}
+
+// uv의 point texel(floor(uv × 크기), 텍스처 안으로 자름)이다.
+int2 BurleyPointTexel(float2 uv, int2 size) {
+    return clamp(int2(floor(uv * float2(size))), int2(0, 0), size - int2(1, 1));
+}
+
+// 산란 UV viewport min과 크기다(UE UVViewportMin·UVViewportSize — CPU 기준과 같은 float 곱).
+float2 BurleyViewportUvMin() {
+    return float2(SubsurfaceBurley.outputRect.xy) * SubsurfaceBurley.outputExtents.xy;
+}
+
+float2 BurleyViewportUvSize() {
+    return float2(SubsurfaceBurley.outputRect.zw - SubsurfaceBurley.outputRect.xy) * SubsurfaceBurley.outputExtents.xy;
+}
+
+// 직전 품질 history와 OffScreen이다(UE GetHistoryState — REPROJECTION 1·ENABLE_VELOCITY 1, 32.9.5절 RS9b4b).
+struct BurleyHistoryState {
+    float4 history;
+    bool offScreen;
+};
+
+BurleyHistoryState BurleyGetHistoryState(float2 bufferUv) {
+    const float2 uvMin = BurleyViewportUvMin();
+    const float2 uvSize = BurleyViewportUvSize();
+    const float2 viewportUv = (bufferUv - uvMin) * (1.0 / uvSize);
+    uint width = 0u;
+    uint height = 0u;
+    sceneDepth.GetDimensions(width, height);
+    const int2 sceneTexel = BurleyPointTexel(bufferUv, int2(width, height));
+    const float4 thisClip = float4(2.0 * viewportUv.x - 1.0, 1.0 - 2.0 * viewportUv.y, sceneDepth.Load(int3(sceneTexel, 0)), 1.0);
+    const float prevW = dot(thisClip, SubsurfaceBurley.prevClipW);
+    float2 backN = thisClip.xy - float2(dot(thisClip, SubsurfaceBurley.prevClipX), dot(thisClip, SubsurfaceBurley.prevClipY)) / prevW;
+    if ((SubsurfaceBurley.controls.y & SubsurfaceBurleyFlagVelocity) != 0u) {
+        sceneVelocity.GetDimensions(width, height);
+        const float4 encoded = sceneVelocity.Load(int3(BurleyPointTexel(bufferUv, int2(width, height)), 0));
+        // Rocks velocity = (이전 − 현재) viewport UV → UE BackN(현재 − 이전 screen)이다.
+        if (encoded.x < VelocityNotWrittenMarker) {
+            backN = float2(-2.0 * encoded.x, 2.0 * encoded.y);
+        }
+    }
+
+    const float2 historyScreen = thisClip.xy - backN;
+    BurleyHistoryState state;
+    state.offScreen = max(abs(historyScreen.x), abs(historyScreen.y)) >= SubsurfaceBurleyOffScreenLimit;
+    state.history = float4(0.0, 0.0, 0.0, 0.0);
+    if (!state.offScreen) {
+        const float2 historyUv = float2(0.5 + 0.5 * historyScreen.x, 0.5 - 0.5 * historyScreen.y);
+        burleyHistory.GetDimensions(width, height);
+        state.history = burleyHistory.Load(int3(BurleyPointTexel(historyUv * uvSize + uvMin, int2(width, height)), 0));
+    }
+
+    return state;
+}
+
+// profile id cache를 무효(255)로 지운다(8×8 그룹, 산란 extent를 덮는 dispatch — 32.9.2절).
+[numthreads(64, 1, 1)]
+void SubsurfaceBurleyProfileIdClearCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const int2 pixel = int2(groupId.xy) * int(SubsurfaceTileSize) +
+                       int2(groupIndex % SubsurfaceTileSize, groupIndex / SubsurfaceTileSize);
+    if (all(pixel < int2(SubsurfaceBurley.outputExtents.zw))) {
+        profileIdTarget[pixel] = SubsurfaceInvalidProfileRow;
+    }
+}
+
+// Setup mip k − 1 → k다(UE ComputeGenerateMips — 대상 texel 중심 UV의 원본 bilinear). burleySetup은 원본 mip 하나의
+// 읽기 view, burleyTarget은 대상 mip의 쓰기 view다. outputRect = (대상 폭·높이, 원본 폭·높이)다.
+[numthreads(64, 1, 1)]
+void SubsurfaceBurleyMipCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const int2 destination = int2(groupId.xy) * int(SubsurfaceTileSize) +
+                             int2(groupIndex % SubsurfaceTileSize, groupIndex / SubsurfaceTileSize);
+    const int2 destinationSize = SubsurfaceBurley.outputRect.xy;
+    const int2 sourceSize = SubsurfaceBurley.outputRect.zw;
+    if (any(destination >= destinationSize)) {
+        return;
+    }
+
+    const float2 coordinate = (float2(destination) + 0.5) / float2(destinationSize) * float2(sourceSize) - 0.5;
+    const float2 floored = floor(coordinate);
+    const float2 fraction = coordinate - floored;
+    const int2 base = int2(floored);
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    [unroll] for (int corner = 0; corner < 4; ++corner) {
+        const int2 offset = int2(corner & 1, corner >> 1);
+        const float weight = (offset.x != 0 ? fraction.x : 1.0 - fraction.x) * (offset.y != 0 ? fraction.y : 1.0 - fraction.y);
+        const int2 texel = clamp(base + offset, int2(0, 0), sourceSize - int2(1, 1));
+        // controls.x는 원본 view의 기준 mip이다(범위 view가 없는 장치는 텍스처 전체가 묶인다 — TextureViewBaseMip).
+        sum += burleySetup.Load(int3(texel, int(SubsurfaceBurley.controls.x))) * weight;
+    }
+
+    burleyTarget[destination] = sum;
+}
+
+// PassOne 한 픽셀이다(UE BurleyNormalizedSS — 텍스처 갈래).
+float4 BurleyNormalizedScattering(int2 pos, float2 bufferUv) {
+    const uint flags = SubsurfaceBurley.controls.y;
+    const bool halfRes = (flags & SubsurfaceBurleyFlagHalfRes) != 0u;
+    const float2 rangeMin = SubsurfaceBurley.inputBilinear.xy;
+    const float2 rangeMax = SubsurfaceBurley.inputBilinear.zw;
+    const float4 center = BurleyLoadSetup(clamp(bufferUv, rangeMin, rangeMax), 0u);
+    const float depthAtCenter = center.a;
+    if (!(depthAtCenter > 0.0)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    const float3 original = center.rgb;
+    const int2 centerTexel = BurleySceneTexel(bufferUv);
+    const float3 centerNormal = BurleyWorldNormal(centerTexel);
+    const float4 centerData = gbufferD.Load(int3(centerTexel, 0));
+    const uint profile = BurleyProfileNumber(centerData.r);
+    const float opacity = BurleyIsProfileTexel(centerTexel) ? centerData.a : 0.0;
+    // GBuffer 판 UE GetBurleyParameters(번호의 atlas 행 — 행 보호)다.
+    const SubsurfaceBurleyParameters burley = SubsurfaceBurleyParametersOf(SubsurfaceBurleyRow(profile), opacity);
+    const float3 bleedColor = SubsurfaceProfileTexel(SubsurfaceBoundaryColorBleedColumn, SubsurfaceBurleyRow(profile)).rgb;
+    const float dmfpSampling = burley.diffuseMeanFreePath.a;
+    const float scaling = SubsurfaceSearchLightScalingFactor(burley.surfaceAlbedo.a);
+    const float3 scaling3 = SubsurfaceSearchLightScalingFactor3(burley.surfaceAlbedo.rgb);
+    const uint numSamples =
+        SubsurfaceBurleySampleCount(BurleyGetHistoryState(bufferUv).history, halfRes, SubsurfaceBurley.controls.z);
+    const float inverseSamples = 1.0 / float(numSamples);
+    const uint seedStart = SubsurfaceBurleyPcg16(int3(pos, int(stateFrameIndex)));
+    const float2 extent = SubsurfaceBurley.outputExtents.zw;
+    const float2 inverse = SubsurfaceBurley.outputExtents.xy;
+    const float2 burleyScale = SubsurfaceBurleyScale(burley.worldUnitScale, depthAtCenter, SubsurfaceBurley.burley.x,
+                                                     SubsurfaceBurley.burley.y, extent, inverse);
+    // 중심 재가중(UE REWEIGHT_CENTER_SAMPLE)이다.
+    const float centerRadius = 0.5 * (inverse.x / burleyScale.x + inverse.y / burleyScale.y);
+    const float centerCdf = SubsurfaceBurleyCdf(dmfpSampling / scaling, centerRadius);
+    float3 centerWeight;
+    centerWeight.x = SubsurfaceBurleyCdf(dmfpSampling / scaling3.x, centerRadius);
+    centerWeight.y = SubsurfaceBurleyCdf(dmfpSampling / scaling3.y, centerRadius);
+    centerWeight.z = SubsurfaceBurleyCdf(dmfpSampling / scaling3.z, centerRadius);
+    // mip을 쓰는가(UE ShouldGenerateMipmaps — AFIS 타일 수 ≥ 문턱)다.
+    const bool useMips = tileCounts[SubsurfaceTileTypeAfis] >= SubsurfaceBurley.controls.w;
+    const float d = dmfpSampling / scaling;
+    const float2 viewportUvMin = BurleyViewportUvMin();
+    const float2 viewportUvMax = float2(SubsurfaceBurley.outputRect.zw) * inverse;
+    float3 radiance = float3(0.0, 0.0, 0.0);
+    float3 weighting = float3(0.0, 0.0, 0.0);
+    float3 bleedAccum = float3(0.0, 0.0, 0.0);
+    [loop] for (uint index = 0u; index < numSamples; ++index) {
+        float2 random = SubsurfaceBurleyR2(seedStart + index);
+        random.x = centerCdf + random.x * (1.0 - centerCdf);
+        const float radius = SubsurfaceBurleyRadius(d, random.x);
+        const float theta = random.y * 2.0 * Pi;
+        const float pdf = SubsurfaceBurleyPdf(radius, d);
+        float2 offset = burleyScale * radius;
+        offset.x *= cos(theta);
+        offset.y *= sin(theta);
+        float mip = 0.0;
+        if (useMips) {
+            const float textureSize = burleyScale.x * burleyScale.y;
+            mip = 0.5 * max(-log2(SubsurfaceBurleyMipConstant * float(numSamples) * pdf /
+                                  (dmfpSampling * dmfpSampling * textureSize)),
+                            0.0);
+            if (halfRes) {
+                mip -= 1.0;
+            }
+
+            mip = clamp(ceil(mip), 0.0, float(SubsurfaceBurleyMaxSampleMip));
+        }
+
+        const uint level = uint(mip);
+        // UE ClampUVLevel: mip > 0이면 텍스처 끝이 아닌 쪽을 (2^(1 + mip) − 2) texel만큼 더 안쪽으로.
+        const float correction = float((1u << (1u + level)) - 2u);
+        const float2 low = rangeMin + float2(viewportUvMin.x == 0.0 ? 0.0 : correction * inverse.x,
+                                             viewportUvMin.y == 0.0 ? 0.0 : correction * inverse.y);
+        const float2 high = rangeMax - float2(viewportUvMax.x == 1.0 ? 0.0 : correction * inverse.x,
+                                              viewportUvMax.y == 1.0 ? 0.0 : correction * inverse.y);
+        const float2 sampleUv = clamp(bufferUv + offset, low, high);
+        const float4 color = BurleyLoadSetup(sampleUv, level);
+        const int2 sampleTexel = BurleySceneTexel(sampleUv);
+        uint localProfile = SubsurfaceInvalidProfileRow;
+        if ((flags & SubsurfaceBurleyFlagProfileIdCache) != 0u) {
+            if (color.a > 0.0) {
+                const int2 cacheTexel = clamp(int2(floor(sampleUv * extent)), int2(0, 0), int2(extent) - int2(1, 1));
+                localProfile = burleyProfileIds.Load(int3(cacheTexel, 0));
+            }
+        } else if (BurleyIsProfileTexel(sampleTexel)) {
+            localProfile = BurleyProfileNumber(gbufferD.Load(int3(sampleTexel, 0)).r);
+        }
+
+        const float3 sampleNormal =
+            (flags & SubsurfaceBurleyFlagBilateralNormal) != 0u ? BurleyWorldNormal(sampleTexel) : float3(1.0, 0.0, 0.0);
+        const float normalWeight = sqrt(saturate(dot(sampleNormal, centerNormal) * 0.5 + 0.5));
+        const float deltaDepth = (color.a - depthAtCenter) * SubsurfaceBurleyCmToMm / burley.worldUnitScale;
+        const float sampledRadius = sqrt(radius * radius + deltaDepth * deltaDepth);
+        const bool sameOrInvalid = localProfile == profile || localProfile == SubsurfaceInvalidProfileRow;
+        bleedAccum += sameOrInvalid ? float3(1.0, 1.0, 1.0) : bleedColor;
+        const float mask = localProfile != SubsurfaceInvalidProfileRow ? 1.0 : 0.0;
+        const float3 profileValue =
+            SubsurfaceBurleyDiffuseProfile(burley.diffuseMeanFreePath.rgb, scaling3, sampledRadius);
+        const float3 weight = (profileValue / pdf) * mask * normalWeight;
+        radiance += weight * color.rgb;
+        weighting += weight;
+    }
+
+    const float energy = 1.0 / SubsurfaceBurleyEnergyNormalization;
+    float3 scattered = radiance;
+    scattered.x *= weighting.x == 0.0 ? 0.0 : 1.0 / weighting.x * energy;
+    scattered.y *= weighting.y == 0.0 ? 0.0 : 1.0 / weighting.y * energy;
+    scattered.z *= weighting.z == 0.0 ? 0.0 : 1.0 / weighting.z * energy;
+    scattered *= bleedAccum * inverseSamples;
+    scattered = lerp(scattered, original, centerWeight);
+    const float lerpOpacity =
+        saturate((burley.surfaceOpacity - SubsurfaceBurleyOpacityThreshold) / SubsurfaceBurleyOpacityThreshold);
+    return float4(lerp(original, scattered, lerpOpacity), float(numSamples));
+}
+
+// PassOne(AFIS 목록): Setup → SubpassOne(burleyTarget)이다.
+[numthreads(64, 1, 1)]
+void SubsurfaceBurleySampleCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const int2 pos = BurleyPixel(groupId.x, groupIndex);
+    if (any(pos >= int2(SubsurfaceBurley.outputExtents.zw))) {
+        return;
+    }
+
+    const float2 bufferUv = SubsurfaceBurley.outputExtents.xy * (float2(pos) + 0.5);
+    burleyTarget[pos] = BurleyNormalizedScattering(pos, bufferUv);
+}
+
+// gamma 휘도다(UE Luminance(pow(rgb, 1/2.2)) — 작업 색 공간 가중).
+float BurleyGammaLuminance(float3 color) {
+    // 입력은 음수가 아니다(조명 확산 몫) — max는 FXC pow 경고를 막을 뿐 값을 바꾸지 않는다.
+    return Luminance(pow(max(color, 0.0), 1.0 / SubsurfaceBurleyGamma));
+}
+
+// PassTwo(AFIS 목록): SubpassOne(burleyInput) → SubpassTwo(burleyTarget)·새 history(historyTarget)다. 픽셀 profile이
+// Burley 구현일 때만 쓴다(UE UpdateQualityVariance — 산란 픽셀이 아니어도 번호가 Burley면 쓴다).
+[numthreads(64, 1, 1)]
+void SubsurfaceBurleyVarianceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const int2 pos = BurleyPixel(groupId.x, groupIndex);
+    if (any(pos >= int2(SubsurfaceBurley.outputExtents.zw))) {
+        return;
+    }
+
+    const float2 bufferUv = SubsurfaceBurley.outputExtents.xy * (float2(pos) + 0.5);
+    const float2 rangeMin = SubsurfaceBurley.inputBilinear.xy;
+    const float2 rangeMax = SubsurfaceBurley.inputBilinear.zw;
+    const uint profile = BurleyProfileNumber(gbufferD.Load(int3(BurleySceneTexel(clamp(bufferUv, rangeMin, rangeMax)), 0)).r);
+    if (!SubsurfaceProfileUsesBurley(profile)) {
+        return;
+    }
+
+    // UE는 픽셀 중심 bilinear(= 그 texel)다.
+    const float4 surface = burleyInput.Load(int3(pos, 0));
+    // OffScreen이면 가중 1이다(UE UpdateQualityVariance).
+    const BurleyHistoryState state = BurleyGetHistoryState(bufferUv);
+    const float4 history = state.history;
+    const float weight = state.offScreen ? 1.0 : SubsurfaceBurleyExponentialWeight;
+    const float2 jitter = SubsurfaceBurley.burley.zw;
+    const float4 controlVariable = BurleyBilinear(burleySetup, clamp(bufferUv - jitter, rangeMin, rangeMax));
+    const float residual = BurleyGammaLuminance(surface.rgb) - BurleyGammaLuminance(controlVariable.rgb);
+    float4 updated;
+    updated.a = (1.0 - weight) * history.a + weight * residual;
+    const float delta = residual - history.a;
+    updated.b = (1.0 - weight) * history.b + weight * (1.0 - weight) * delta * delta;
+    updated.g = (SubsurfaceBurley.controls.y & SubsurfaceBurleyFlagHalfRes) != 0u
+                    ? (1.0 - weight) * history.g + weight * surface.a
+                    : history.b * surface.a;
+    updated.r = (1.0 - weight) * history.r + weight * surface.a / float(SubsurfaceBurleyMaxSamples);
+    historyTarget[pos] = surface.a > 0.0 ? updated : float4(0.0, 0.0, 0.0, 0.0);
+    burleyTarget[pos] = float4(surface.rgb, 1.0);
+}

@@ -56,6 +56,21 @@ TEST(RendererGBuffer_ClearCoatBottomNormalMismatch) {
     }
 }
 
+// Eye 홍채 법선 설정 불일치(32.10.4절 RS9b5b): Eye를 내는 머티리얼만 비교한다.
+TEST(RendererGBuffer_IrisNormalMismatch) {
+    material::MaterialShaderTraitsFixed traits;
+    const uint32 eye = 1u << static_cast<uint32>(ShadingModel::Eye);
+    const uint32 defaultLit = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    for (uint32 combination = 0; combination < 8; ++combination) {
+        const bool hasEye = (combination & 1u) != 0;
+        const bool compiled = (combination & 2u) != 0;
+        const bool renderer = (combination & 4u) != 0;
+        traits.shadingModels = hasEye ? eye | defaultLit : defaultLit;
+        traits.irisNormal = compiled;
+        CHECK(render::IrisNormalMismatch(traits, renderer) == (hasEye && compiled != renderer));
+    }
+}
+
 TEST(RendererGBuffer_BasePassColorTargets) {
     graphics::PipelineDesc forward;
     render::SetBasePassColorTargets(forward, false, false, false);

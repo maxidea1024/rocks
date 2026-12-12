@@ -24,6 +24,7 @@ float4 TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
     // ClearCoat 아래 법선(32.4절 RS9a2)은 직접광·sky가 같이 쓰도록 한 번 평가한다.
     surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
+    EvaluateMaterialEyeCodes(inputs, surface);
     const float opacity = saturate(EvaluateMaterialOpacity(inputs));
     const float3 surfaceColor =
         surface.emissive + ForwardDirectLighting(inputs, surface) + ForwardSkyLight(inputs, surface, 1.0);

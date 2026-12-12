@@ -47,21 +47,26 @@ struct DeferredLightingRecord {
 
 Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
                                   const SharedConstantSlotTable& slots, bool clearCoatBottomNormal,
-                                  DeferredLightingShaders& out) noexcept {
+                                  bool irisNormal, DeferredLightingShaders& out) noexcept {
     // Deferred를 쿠킹하지 않은 집합은 기본 퍼뮤테이션도 없다(NotFound — 로그 없음).
     if (auto present = shaders.FindEntry(DeferredLightingPixelType.hash, shader::NoVertexInputType);
         !present) {
         return Result<void>::Failure(present.Error());
     }
 
-    const uint32 permutation = clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u;
+    const uint32 permutation =
+        (clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u) |
+        (irisNormal ? DeferredLightingIrisNormal : 0u);
     auto pixel =
         shaders.FindEntry(DeferredLightingPixelType.hash, shader::NoVertexInputType, permutation);
     if (!pixel) {
-        Log::Error(LogRenderer,
-                   "Renderer deferred lighting needs the DeferredLightingPixel permutation "
-                   "CLEAR_COAT_BOTTOM_NORMAL={Value} in the engine shader set: {Error}",
-                   permutation, ErrorCodeName(pixel.Error()));
+        Log::Error(
+            LogRenderer,
+            "Renderer deferred lighting needs the DeferredLightingPixel permutation "
+            "{Permutation} (CLEAR_COAT_BOTTOM_NORMAL={ClearCoat}, IRIS_NORMAL={Iris}) in the "
+            "engine shader set: {Error}",
+            permutation, clearCoatBottomNormal ? 1u : 0u, irisNormal ? 1u : 0u,
+            ErrorCodeName(pixel.Error()));
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 

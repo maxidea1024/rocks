@@ -14,7 +14,7 @@
 | LD8 | C++ `TextLiteral` → `Text`만 intern(프로세스 수명 노드, 주소 빠른 길 + 모듈 내림 통지). 데이터·스크립트에서 온 문구는 보통 노드. `Text`는 포인터 하나 유지. `TextLiteral`은 `Loc`·`Invariant`만 생성 | 모듈 언로드·Sparks reload에도 dangling 없음, 신뢰할 수 없는 데이터가 intern을 키우지 않음(리뷰 차단 1·5, 2차 b-2) | 권장안 |
 | LD9 | pseudo 언어는 출시 빌드 제외 | UE `ENABLE_LOC_TESTING`과 같음 | 권장안 |
 | LD10 | 언어별 에셋 판은 마운트마다 `Localized/<언어>/` 같은 상대 경로, 언어를 바꾸면 새 로드부터 적용 | UE `L10N` 구조와 cache만 다시 만드는 동작 | 권장안 |
-| LD11 | 명령줄 `-culture=`의 catalog가 없으면 시작 실패, 설정·OS 값은 Warning 뒤 다음 | 명시 요청은 조용히 대체하지 않음(LR10) | 권장안 |
+| LD11 | 명령줄 `--culture=`의 catalog가 없으면 시작 실패, 설정·OS 값은 Warning 뒤 다음 | 명시 요청은 조용히 대체하지 않음(LR10) | 권장안 |
 | LD12 | 언어 규칙(복수형·서수·숫자·태그 정규화·부모 사슬)은 CLDR 데이터 생성 표로 Localization 안에. ICU 쓰지 않음 | vendored ICU에 i18n 없음, 전역 데이터 등록 충돌, 서버도 같은 규칙(리뷰 차단 4) | 권장안 |
 | LD13 | `LocalizedTextDesc`·`ResolveLocalizedText`·`ShellTexts` 삭제, `Text::Invariant` → `Text::FromValue`, 하위호환 없음 | 규칙 하나로, lexer 충돌 제거(리뷰 차단 2) | 권장안(하위호환 없음 원칙) |
 | LD14 | 에셋 Text: 코드 문구(CodeLiteral)·에셋 문구(무작위 Guid)·번역 안 함 셋. 재발급은 복제·다른 에셋 붙여 넣기·같은 id 다른 자리 편집, Tryout·spawn·undo는 유지, 다시 임포트하는 데이터는 결정적 id | 리플렉션 확장 20절 열린 문제, UE 재발급 효과(리뷰 차단 6·중요 22) | 권장안 |

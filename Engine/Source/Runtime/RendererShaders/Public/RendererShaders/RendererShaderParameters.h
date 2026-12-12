@@ -495,6 +495,9 @@ struct alignas(16) SubsurfaceTileParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> tileFlagsInput;
+    // 종류 목록 CS(SubsurfaceTileTypeListCompute — 32.9절 RS9b4)가 읽는 타일 종류 OR(Burley setup이
+    // 쓴다)다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> tileTypeFlagsInput;
     GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>> tileFlags;
     GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>> tileLists;
     GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>> tileCounts;
@@ -538,6 +541,67 @@ struct alignas(16) SubsurfaceSeparableParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         subsurfaceTarget;
+    // Burley setup(SubsurfaceBurleySetupCompute — 32.9절 RS9b4)만: 타일 종류 OR(타일 수 칸, 비트
+    // SubsurfacePixelType*)과 profile id cache(산란 extent, R32Uint)다.
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>> tileTypeFlags;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
+        burleyProfileIdTarget;
+};
+
+// 화면 공간 산란 Burley AFIS CS 넷의 dispatch별 상수다(128 byte, Renderer 32.9절 RS9b4 — 셰이더는
+// SubsurfaceBurley.<멤버>). Renderer SubsurfaceBurleyGpu가 채운다. 산란 viewport UV(UE
+// UVViewportMin·Max)는 셰이더가 outputRect × outputExtents.xy로 계산한다(32.9.5절 RS9b4b).
+ROCKS_SHADER_PARAMETERS(Name = "SubsurfaceBurley", RootConstants)
+struct alignas(16) SubsurfaceBurleyConstants {
+    // 산란 viewport(min x·y, max x·y — 픽셀)다. mip CS는 (대상 mip 폭·높이, 원본 mip 폭·높이)다.
+    shader::ShaderInt4 outputRect;
+    // (1 ÷ 산란 extent x·y, 산란 extent x·y)다.
+    shader::ShaderFloat4 outputExtents;
+    // 산란 viewport bilinear UV(min x·y, max x·y — UE UVViewportBilinearMin·Max)다.
+    shader::ShaderFloat4 inputBilinear;
+    // (SSSScaleX, 산란 viewport 폭, jitter 산란 UV x·y — UE BufferUVJitter)다.
+    shader::ShaderFloat4 burley;
+    // (목록 시작 원소 — 종류 × 타일 수, 표지 SubsurfaceBurleyFlag*, 표본 수 고정값(0이면 history),
+    // mip을 쓰는 최소 AFIS 타일 수)다.
+    shader::ShaderUint4 controls;
+    // 현재 jitter 없는 clip → 이전 clip(UE View.ClipToPrevClip, 행 벡터 p·M — historyReset이면
+    // 항등)의 열 0·1·3이다(이전 clip x·y·w).
+    shader::ShaderFloat4 prevClipX;
+    shader::ShaderFloat4 prevClipY;
+    shader::ShaderFloat4 prevClipW;
+};
+
+// 화면 공간 산란 Burley AFIS CS 넷의 자원이다(Renderer 32.9절 RS9b4 — 한 원문이라 구조체 하나,
+// CS마다 쓰는 멤버만 묶는다). 모두 정수 Load로 읽는다(짝 샘플러는 묶이지 않는다): 장면 GBuffer
+// A(법선)·B(shading model)·D(profile·opacity), profile atlas, Setup(burleySetup — PassOne은 mip
+// 사슬, mip CS는 원본 mip 하나, PassTwo는 control variate), PassTwo 입력 SubpassOne(burleyInput),
+// profile id cache(burleyProfileIds), AFIS 목록(tileList)·개수(tileCounts)다. 쓰기는
+// burleyTarget(PassOne SubpassOne·PassTwo SubpassTwo·mip CS 대상 mip), historyTarget(PassTwo 새
+// 품질 history), profileIdTarget(cache 지우기)이다. PassOne·PassTwo의 재투영(32.9.5절 RS9b4b)은
+// 장면 깊이(device Z)·velocity·직전 품질 history(없으면 1×1 검정 — UE와 같다)를 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "SubsurfaceBurleyResources")
+struct alignas(16) SubsurfaceBurleyPassParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneVelocity;
+    GraphTextureParameter<shader::ShaderTexture2D<>> burleyHistory;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
+    // Setup은 읽기 view다(mip CS가 같은 pass에서 mip k − 1을 읽고 mip k에 쓴다).
+    GraphTextureSrvParameter<shader::ShaderTexture2D<>> burleySetup;
+    GraphTextureParameter<shader::ShaderTexture2D<>> burleyInput;
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> burleyProfileIds;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> tileList;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> tileCounts;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        burleyTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        historyTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
+        profileIdTarget;
 };
 
 // height fog pass 파라미터 구조체다(Renderer 28.2절 RS5a — 엔진 타입 HeightFogPixel). 깊이는 Load로

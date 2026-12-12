@@ -20,6 +20,7 @@
 #include <WorldBody/WorldBody.h>
 
 #include "PrefabOverrideApply.h"
+#include "PrefabOverrideMigrate.h"
 #include "PrefabRowWrite.h"
 
 // 프리팹 실행 중 생성이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.4·12.5절 PF3c). 한 묶음(인스턴스
@@ -553,6 +554,9 @@ struct PrefabSpawnAccess {
         // + 1이고 0은 override 없음이다.
         // 집합 포인터 → plans 위치 + 1 색인이라 서로 다른 집합이 많아도 선형이다.
         Array<UniquePtr<prefab_override_apply::OverridePlan>> plans(allocator);
+        // plans 위치마다 올린 집합이다(올리지 않았으면 null — 그 계획은 인자 집합을 본다, 16.36.2절
+        // M7). 계획이 가리키므로 spawn 끝까지 산다. 올린 계획이 없으면 비었다.
+        Array<UniquePtr<PrefabOverrideSet>> migratedSets(allocator);
         Array<uint32> planOf(allocator);
         HashMap<uptr, uint32> planIndex(allocator);
         if (!planOf.TryResize(count)) {
@@ -577,12 +581,44 @@ struct PrefabSpawnAccess {
             }
 
             AssetDiagnosticCode rejection = AssetDiagnosticCode::None;
+            const bool cooked = prefabs.Configuration() != ClassDefaultsConfiguration::Editor;
+            prefab_override_apply::OverridePlan& plan = *plans[plans.Size() - 1];
             if (auto built = prefab_override_apply::BuildOverridePlan(
-                    archetype, world.Objects().Types(), *set,
-                    prefabs.Configuration() != ClassDefaultsConfiguration::Editor,
-                    *plans[plans.Size() - 1], rejection);
+                    archetype, world.Objects().Types(), *set, cooked, plan, rejection);
                 !built) {
                 return SpawnFail<void>(failure, built.Error(), asset, rejection);
+            }
+
+            // 옛 스키마 버전 항목을 계획 앞에서 올린다(Docs/Design/Prefab/
+            // 28-Pf7gOverrideMigration.ko.md 16.36.2절 M1 — 올렸으면 올린 집합으로 계획을 다시
+            // 만든다, 적용·추적 기록이 같은 집합을 본다).
+            auto migratedSet = UniquePtr<PrefabOverrideSet>::TryMake(allocator, allocator);
+            if (!migratedSet) {
+                return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
+            }
+
+            const prefab_override_apply::OverridePlanLayer layer{&archetype, Guid{}};
+            auto migrated = prefab_override_apply::MigrateOverrideSet(
+                allocator, world.Objects().Types(),
+                Span<const prefab_override_apply::OverridePlanLayer>(&layer, 1), plan, cooked,
+                *migratedSet.Value());
+            if (!migrated) {
+                return SpawnFail<void>(failure, migrated.Error(), asset);
+            }
+
+            if (migrated.Value()) {
+                if (auto built = prefab_override_apply::BuildOverridePlan(
+                        archetype, world.Objects().Types(), *migratedSet.Value(), cooked, plan,
+                        rejection);
+                    !built) {
+                    return SpawnFail<void>(failure, built.Error(), asset, rejection);
+                }
+
+                if (!migratedSets.TryResize(plans.Size())) {
+                    return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
+                }
+
+                migratedSets[plans.Size() - 1] = Move(migratedSet.Value());
             }
 
             planOf[instance] = static_cast<uint32>(plans.Size());
@@ -752,7 +788,8 @@ struct PrefabSpawnAccess {
         } issueLog{applies, asset};
         // 편집 열기 행 쓰기(15.29.10절 — 편집기 구성이라 Cooked 규칙은 꺼 둔다).
         PlaceRowIssues rowIssues(allocator, references, nodeInfo,
-                                 count == 1 ? params[0].overrides : nullptr, asset);
+                                 count == 1 && planOf[0] != 0 ? plans[planOf[0] - 1]->set : nullptr,
+                                 asset);
         prefab_row_write::RowWriter rowWriter(allocator, false, asset, failure,
                                               &PlaceRowIssues::Add, &rowIssues);
         prefab_override_apply::OverrideApply* current = nullptr;
@@ -996,6 +1033,41 @@ struct PrefabSpawnAccess {
                 }
             }
         };
+
+        // 올린 집합 출력(16.36.2절 M7)은 편입 전에 출력 allocator로 사본을 만들어 두고 그
+        // 인스턴스가 편입된 뒤 옮긴다(실패하면 출력을 건드리지 않는다).
+        auto migratedOf = [&](usize instance) noexcept -> const PrefabOverrideSet* {
+            const uint32 plan = planOf[instance];
+            return plan != 0 && plan <= migratedSets.Size() ? migratedSets[plan - 1].Get()
+                                                            : nullptr;
+        };
+        Array<UniquePtr<PrefabOverrideSet>> migratedOut(allocator);
+        if (!migratedSets.IsEmpty()) {
+            if (!migratedOut.TryResize(count)) {
+                return discard(ErrorCode::OutOfMemory);
+            }
+
+            for (usize instance = 0; instance < count; ++instance) {
+                PrefabOverrideSet* target = params[instance].migratedOverrides;
+                const PrefabOverrideSet* migrated = migratedOf(instance);
+                if (target == nullptr || migrated == nullptr) {
+                    continue;
+                }
+
+                auto staged = UniquePtr<PrefabOverrideSet>::TryMake(
+                    allocator, target->addresses.GetAllocator());
+                if (!staged) {
+                    return discard(staged.Error());
+                }
+
+                if (auto copied = CopyPrefabOverrideSet(*migrated, *staged.Value()); !copied) {
+                    return discard(copied.Error());
+                }
+
+                migratedOut[instance] = Move(staged.Value());
+            }
+        }
+
         for (usize instance = 0; instance < count; ++instance) {
             if (!params[instance].tracked) {
                 continue;
@@ -1014,8 +1086,10 @@ struct PrefabSpawnAccess {
             // 항목 Level은 실제로 들어간 Level이다(null이면 편입이 PersistentLevel에 넣는다).
             const ObjectHandle level =
                 params[instance].level.IsNull() ? world.PersistentLevel() : params[instance].level;
+            const PrefabOverrideSet* applied =
+                planOf[instance] != 0 ? plans[planOf[instance] - 1]->set : nullptr;
             auto record = MakeInstanceRecord(
-                allocator, shared, params[instance], level, results[instance].instanceGuid,
+                allocator, shared, params[instance], applied, level, results[instance].instanceGuid,
                 keys[instance], nodes.Slice(0, nodeInfo.Size()), added, unapplied,
                 roots.View().Slice(rootStart[instance], rootCountOf(instance)));
             if (!record) {
@@ -1097,6 +1171,10 @@ struct PrefabSpawnAccess {
                 (void)results[instance].actors.TryAppend(
                     Span<const ObjectHandle>(roots.View().Slice(first, instanceRoots)));
                 results[instance].instance = instanceIds[instance];
+                results[instance].overridesMigrated = migratedOf(instance) != nullptr;
+                if (!migratedOut.IsEmpty() && migratedOut[instance]) {
+                    *param.migratedOverrides = Move(*migratedOut[instance]);
+                }
             }
 
             chunkDone = instance + 1;
@@ -1126,12 +1204,14 @@ struct PrefabSpawnAccess {
 
     // 추적 인스턴스 하나의 항목을 만든다(14.5절 — override 사본·노드 대응표·Actor 목록).
     // nodes는 원형 노드 순서, added는 set.added 순서의 추가 노드 handle, unapplied는 적용하지 못한
-    // 항목(16.6절 — 정렬·중복 없음), actors는 실효 루트다.
+    // 항목(16.6절 — 정렬·중복 없음), actors는 실효 루트다. overrides는 적용한 집합이다(올렸으면
+    // 올린 집합 — Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.2절 M7, 없으면 null).
     static Result<UniquePtr<PrefabInstanceRecord>>
     MakeInstanceRecord(Allocator& allocator, const SharedPtr<const PrefabArchetype>& shared,
-                       const SpawnPrefabParams& param, ObjectHandle level, const Guid& instanceGuid,
-                       const Guid& key, Span<const ObjectHandle> nodes,
-                       Span<const ObjectHandle> added, Span<const PrefabOverrideEntryRef> unapplied,
+                       const SpawnPrefabParams& param, const PrefabOverrideSet* overrides,
+                       ObjectHandle level, const Guid& instanceGuid, const Guid& key,
+                       Span<const ObjectHandle> nodes, Span<const ObjectHandle> added,
+                       Span<const PrefabOverrideEntryRef> unapplied,
                        Span<const ObjectHandle> actors) noexcept {
         using Out = Result<UniquePtr<PrefabInstanceRecord>>;
         auto made = UniquePtr<PrefabInstanceRecord>::TryMake(allocator, allocator);
@@ -1148,8 +1228,8 @@ struct PrefabSpawnAccess {
         record.level = level;
         record.transform = param.transform;
         record.attachParent = param.attachParent;
-        if (param.overrides != nullptr) {
-            if (auto copied = CopyPrefabOverrideSet(*param.overrides, record.overrides); !copied) {
+        if (overrides != nullptr) {
+            if (auto copied = CopyPrefabOverrideSet(*overrides, record.overrides); !copied) {
                 return Out::Failure(copied.Error());
             }
         }
@@ -1160,8 +1240,8 @@ struct PrefabSpawnAccess {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
 
-        if (param.overrides != nullptr) {
-            const PrefabOverrideSet& set = *param.overrides;
+        if (overrides != nullptr) {
+            const PrefabOverrideSet& set = *overrides;
             for (usize index = 0; index < added.Size(); ++index) {
                 (void)record.added.TryPushBack(PrefabSpawnedNode{
                     added[index], set.addresses[set.archetypeNodes + index].node});
@@ -1256,6 +1336,15 @@ struct PrefabSpawnAccess {
 
         if (set == nullptr) {
             return Result<void>::Success();
+        }
+
+        // 올린 집합 출력은 입력 집합과 다른 객체여야 한다(spawn이 끝날 때까지 입력을 읽는다).
+        if (param.migratedOverrides == set) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab instance {Instance} migrated overrides output is the overrides "
+                       "input itself",
+                       param.instanceGuid);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         auto added = seen.Add(reinterpret_cast<uptr>(set));

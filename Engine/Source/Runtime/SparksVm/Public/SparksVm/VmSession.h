@@ -369,10 +369,30 @@ public:
     // Start의 완료를 판정한다(ScriptRuntime 11장 14절 EI3b1b). 붙지 않은 instance는 0이다.
     uint32 StartExecutions(uint32 instance) const noexcept;
 
-    // 진입을 실행 중(native 호출 안)인지다. host가 수명 통로 진입을 거른다(중첩 거부).
+    // 진입을 실행 중(native 호출 안)인지다. host가 수명 통로 진입을 거른다(중첩 거부 — spawn 범위
+    // 밖).
     bool Running() const noexcept {
         return execution_.running_;
     }
+
+    // spawn 범위를 연다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.18절 b-D3). 생성 host
+    // 함수(`World.Spawn` 등)가 host 호출 안에서 연다. 범위가 열려 있으면 실행 중이어도 다음을
+    // 받는다: NewInstance·AttachInstance(새 instance는 이 범위 것이다), 열린 범위들의 instance에
+    // 대한 RunInit·RunLifecycleHook/RunHook의 Awake·Enable(중첩 진입 — 부른 조각과 예산·호출 깊이를
+    // 나누고 정지하지 않는다, 발행은 부른 조각 뒤에 전달된다)·Detach. 그 밖의 실행 중 진입은
+    // 지금처럼 거부한다. 반환은 EndSpawn에 넘길 범위 번호다. 사용 예(host 생성 함수 안):
+    //   auto scope = session.BeginSpawn();
+    //   if (!scope) { return VmFaultKind::BudgetExceeded; }   // 깊이 상한
+    //   auto made = session.AttachInstance(handle, module, classIndex, nullptr);
+    //   ... RunInit · RunLifecycleHook(Awake, true) · RunLifecycleHook(Enable, true) ...
+    //   static_cast<void>(session.EndSpawn(scope.Value()));
+    // 오류: 실행 중이 아니면(host 호출 밖) WrongContext, VmMaxSpawnNesting 깊이를 넘으면
+    // CapacityExceeded, 닫힌 session InvalidArgument.
+    Result<uint64> BeginSpawn() noexcept;
+
+    // scope(BeginSpawn의 반환)를 닫는다. 가장 안쪽 범위여야 한다(아니면 InvalidArgument). 범위에서
+    // 붙인 instance는 그대로 남는다.
+    Result<void> EndSpawn(uint64 scope) noexcept;
 
     // instance를 this로 module의 function을 부른다(refs는 this 뒤 Ref 인자).
     Result<VmCallResult> Call(uint32 instance, const VmLinkedModule& module, uint32 function,
@@ -1137,6 +1157,7 @@ private:
         uint32 suspendedCount = 0; // 이 instance의 정지 실행 수(동시 실행 상한 — O(1))
         uint32 startCount = 0;     // 그중 Start 실행 수(StartExecutions — O(1))
         bool enabledOnce = false;  // 첫 Enable(spawn)이 끝났다 — 뒤 Enable은 재활성화
+        uint64 spawnScope = 0;     // 붙인 spawn 범위 번호(범위 밖에서 붙였으면 0 — 29.18절 b-D3)
         uint64 faultFrames[IsolationFaults] = {};
         uint32 faultCount = 0;
         Array<uint64> scalars;
@@ -1219,6 +1240,10 @@ private:
     uint32 currentHookFunction_ = NoBytecodeIndex;
     uint64 skippedWhileBusy_ = 0;
     uint64 nextSerial_ = 1;
+    // 열린 spawn 범위 번호(바깥부터)와 깊이, 다음 번호다(29.18절 b-D3).
+    uint64 spawnScopes_[VmMaxSpawnNesting] = {};
+    uint32 spawnDepth_ = 0;
+    uint64 nextSpawnScope_ = 1;
     // Gate G4 주입.
     uint32 injectAt_ = 0;
     bool injectCancel_ = false;
@@ -1416,6 +1441,12 @@ private:
                                bool requireAlive) noexcept;
     // instance 사슬의 `$init`을 기반 먼저 돌린다(첫 fault에서 멈춘다 — 결과는 init).
     Result<void> RunInitializers(uint32 instance, VmCallResult& init) noexcept;
+    // instance가 지금 열린 spawn 범위에서 붙었는지다(실행 중 진입 허용 — 29.18절 b-D3).
+    bool InOpenSpawn(uint32 instance) const noexcept;
+    // 실행 중이면 중첩 진입(CallNested), 아니면 Call이다(hook·`$init` 사슬이 쓴다).
+    Result<VmCallResult> Enter(const VmLinkedModule& module, uint32 function,
+                               Span<const uint64> scalars, Span<const uint64> refs,
+                               Span<VmBuffer* const> buffers, const VmLimits& limits) noexcept;
     // 캡처 한 번이다: 참이면 values에 캡처했고, 거짓이면 fault·막힌 호출(NeedsInit)이다.
     Result<bool> CaptureOnce(const VmLinkedModule& module, uint32 classIndex,
                              VmInitialValues& values) noexcept;

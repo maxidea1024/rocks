@@ -21,6 +21,7 @@
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/SubsurfaceRecombineGpu.h>
+#include <Renderer/SubsurfaceBurleyGpu.h>
 #include <Renderer/SubsurfaceSeparableGpu.h>
 #include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistortionGpu.h>
@@ -144,6 +145,12 @@ ROCKS_RENDERER_API void SetBasePassColorTargets(graphics::PipelineDesc& state, b
 ROCKS_RENDERER_API bool
 ClearCoatBottomNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
                               bool rendererClearCoatBottomNormal) noexcept;
+
+// 머티리얼이 렌더러와 다른 Eye 홍채 법선 설정으로 컴파일됐는가(32.10.4절 RS9b5b — traits
+// irisNormal은 Eye를 내는 머티리얼만 설정 값이다). 참이면 그 머티리얼을 그리지 않는다(ClearCoat와
+// 같은 규칙).
+ROCKS_RENDERER_API bool IrisNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
+                                           bool rendererIrisNormal) noexcept;
 // DBuffer A·B·C 형식과 clear 값이다(30.5절 DBuffer 자원 — UE DBufferTextures.cpp: A sRGB 색,
 // B 법선 × 0.5 + 128/255, C metallic·specular·roughness, alpha는 1 − 누적 opacity). clear 값은
 // 표면을 바꾸지 않는 값이다(alpha 1).
@@ -225,6 +232,14 @@ struct RendererSceneOutput {
     GraphTexture subsurfaceSetup{};
     GraphTexture subsurfaceSubpassOne{};
     GraphTexture subsurfaceSubpassTwo{};
+    // Burley AFIS 갈래 결과(32.9절 RS9b4 — 강제 분리형이 아닌 view만)다: Setup mip 수(강제 분리형은
+    // 1), 타일 종류 OR(R32Uint), profile id cache(R32Uint — cache 끔이면 1×1), 새 품질
+    // history(RGBA16Float — 렌더러가 다음 프레임 입력으로 export한다, 읽기는
+    // RendererGpu::LatestSubsurfaceHistory)다.
+    uint32 subsurfaceSetupMipCount = 1;
+    GraphBuffer subsurfaceTileTypeFlags{};
+    GraphTexture subsurfaceProfileIds{};
+    GraphTexture subsurfaceQualityHistory{};
     // Forward+ view의 DBuffer A·B·C다(30.5절 RS7d3 — DBuffer decal이 없으면 비어 있다).
     GraphTexture dbufferA{};
     GraphTexture dbufferB{};
@@ -320,6 +335,10 @@ struct RendererGpuDesc {
     // shaderSettings에서 준다). DeferredLightingPixel 퍼뮤테이션을 이 값으로 고르고, 다른 값으로
     // 컴파일된 ClearCoat 머티리얼은 그리지 않는다(ClearCoatBottomNormalMismatch).
     bool clearCoatBottomNormal = false;
+    // 프로젝트 셰이더 설정 Eye 홍채 법선이다(32.10.4절 RS9b5b — 매니페스트 shaderSettings).
+    // DeferredLightingPixel 퍼뮤테이션 IRIS_NORMAL을 이 값으로 고르고, 다른 값으로 컴파일된 Eye
+    // 머티리얼은 그리지 않는다(IrisNormalMismatch).
+    bool irisNormal = false;
     // 내장 자원 팩이다(RenderBase 11.4·11.5절 — 렌더러보다 오래 산다). 머티리얼 noise LUT 시스템
     // 텍스처(PerlinGradient2D·PerlinGradient3D)를 메시 pass에 묶는다(21.13절). 없거나 준비 전이면
     // InstallMaterialContext가 실패한다(머티리얼을 그리지 않는다 — 조용한 대체 없음).
@@ -469,6 +488,12 @@ public:
     // GraphTexture는 렌더러가 이미 export했다 — 다시 export하지 않는다).
     RenderHandle LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept;
 
+    // 마지막 AddScenePasses가 export한 view의 Burley 품질 history(RGBA16Float, 산란 extent — 다음
+    // 프레임 재투영 입력, 32.9.5절 RS9b4b2)다. Burley 갈래를 타지 않은 view는 null이다. 시험·진단
+    // readback용이다(출력 subsurfaceQualityHistory는 렌더러가 이미 export했다 — 다시 export하지
+    // 않는다).
+    RenderHandle LatestSubsurfaceHistory(RenderSceneId scene, ViewId view) const noexcept;
+
     // HZB 텍스처 형식이다(첫 AddScenePasses가 고른다 — 그 전은 Unknown, 22.9.1절 결정 RA6).
     // 장면 깊이 형식이다(첫 AddScenePasses가 RendererSceneDepthFormats에서 고른다 — 그 전은
     // Unknown, 30.5절 RS7d0).
@@ -517,13 +542,22 @@ private:
         IntVec2 rectSize;
     };
 
+    // view 하나의 export한 Burley 품질 history다(32.9.5절 RS9b4b2 — 산란 extent가 같을 때만 이어
+    // 쓴다, UE처럼 historyReset에도 남긴다. 그 프레임 Burley 갈래를 타지 않으면 버린다).
+    struct SubsurfaceHistoryEntry {
+        ViewId view;
+        RenderHandle handle;
+        IntVec2 extent;
+    };
+
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
             : viewConstants(allocator), shadowConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), latestHzb(allocator), previousHzb(allocator),
               latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
               latestTemporal(allocator), previousTemporal(allocator), latestGtaoHistory(allocator),
-              previousGtaoHistory(allocator) {
+              previousGtaoHistory(allocator), latestSubsurfaceHistory(allocator),
+              previousSubsurfaceHistory(allocator) {
         }
 
         RenderSceneId scene;
@@ -555,6 +589,9 @@ private:
         // 마지막 AddScenePasses가 export한 GTAO 이력과 이어 쓸 직전 이력이다(30.4절 RS7c3b).
         Array<GtaoHistoryEntry> latestGtaoHistory;
         Array<GtaoHistoryEntry> previousGtaoHistory;
+        // 마지막 AddScenePasses가 export한 Burley 품질 history와 이어 쓸 직전 history다(32.9.5절).
+        Array<SubsurfaceHistoryEntry> latestSubsurfaceHistory;
+        Array<SubsurfaceHistoryEntry> previousSubsurfaceHistory;
         // sky light(30.2절 RS7a2): 셰이딩 상수 블록(장면마다 하나), capture용
         // View(0)·SkyAtmosphere· Fog 상수 블록(capture 위치 값), 마지막 capture 결과(convolved
         // cube·SH — export handle)와 그 크기·찍은 desc다.
@@ -933,6 +970,12 @@ private:
     bool subsurfaceSeparableOpen_ = false;
     bool subsurfaceSeparableMissingReported_ = false;
     uint32 subsurfaceSeparableBindFailures_ = 0;
+    // 화면 공간 산란 Burley AFIS CS(32.9절 RS9b4 — Deferred와 같이 쿠킹)와 없음을 알렸는가(한 번),
+    // 묶기 실패 수다.
+    SubsurfaceBurleyShaders subsurfaceBurley_;
+    bool subsurfaceBurleyOpen_ = false;
+    bool subsurfaceBurleyMissingReported_ = false;
+    uint32 subsurfaceBurleyBindFailures_ = 0;
     // 화면 AO CS(30.4절 RS7c1 — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와 없음을 알렸는가(한
     // 번), 무작위 기저 텍스처 CPU 데이터(64×64 RG8 — 시작 때 한 번 만들고 프레임마다 올린다)다.
     AmbientOcclusionShaders ambientOcclusion_;

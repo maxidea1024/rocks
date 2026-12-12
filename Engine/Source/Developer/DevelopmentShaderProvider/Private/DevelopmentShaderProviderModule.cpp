@@ -35,8 +35,8 @@ constinit BootCVar<bool> ShaderSymbolsVar =
 // Docs/Design/ModuleLoader 3.12절). 호스트가 엔진 셰이더 호스트를 서비스로 올렸으면 공급자를 만들어
 // 붙이고, Shutdown에서 떼고 감시·워커를 멈춘다. 서비스가 없으면(셰이더를 쓰지 않는 호스트·도구)
 // 아무 일도 하지 않는다. 호스트가 이미 다른 공급자를 붙였으면 그것을 존중한다(Info만 남긴다).
-// 엔진 대기 작업 등록소 서비스가 있으면(Engine::Initialize의 엔진 묶음 — 진행 보고 8장 PG5)
-// 공급자의 대기 작업 "Shaders"를 등록하고, Shutdown에서 그 서비스가 여전히 같은 등록소일 때만 뗀다.
+// 엔진 대기 작업 등록소 서비스가 있으면(엔진 묶음의 Engine 모듈 — 진행 보고 8장 개정 8) 공급자의
+// 대기 작업 "Shaders"를 등록하고 Shutdown에서 뗀다(등록소는 이 모듈보다 오래 산다).
 // 공급자 할당자가 작은 블록용으로 예약하는 주소 범위다(도구처럼 작게 — BinnedAllocator 기본 예약은
 // 프로세스 범용 할당자 크기다).
 constexpr usize ProviderAllocatorReserveBytes = usize{256} << 20;
