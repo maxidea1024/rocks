@@ -1,15 +1,11 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/EditorBackendLog.h>
 #include <Meta/TypeSchema.h>
 #include <World/Actor.generated.h>
 
 namespace rocks::editor {
-
-namespace {
-
-// Actor 표시 이름 필드의 경로 이름이다(World/Actor.h ROCKS_PROPERTY Name = "label").
-constexpr StringView ActorLabelFieldName = "label";
-
-} // namespace
 
 // 기반은 아직 만들지 않은 editing_의 참조만 둔다(Start 전에는 쓰지 않는다).
 WorldDocument::WorldDocument(Allocator& allocator, World& world, TransactionLimits limits) noexcept
@@ -199,11 +195,15 @@ Result<void> WorldDocument::CheckEdit(Span<const ObjectHandle> targets, Property
         for (const FieldSchema& field : GeneratedType<Actor>::Schema().fields) {
             // 경로 이름은 도구 이름(Name = "…")이고 없으면 C++ 이름이다(StructuralEdits와 같다).
             const Span<const char> name = field.toolName.IsEmpty() ? field.name : field.toolName;
-            if (StringView(name.Data(), name.Size()) == ActorLabelFieldName) {
+            if (StringView(name.Data(), name.Size()) == Actor::LabelFieldName) {
                 return field.id;
             }
         }
 
+        // 계약 위반이다(필드 이름이 바뀜) — 상한 검사가 꺼지므로 크게 알린다.
+        Log::Error(LogEditorBackend,
+                   "The Actor schema has no field named {Name}; long labels are not rejected",
+                   Actor::LabelFieldName);
         return Guid{};
     }();
     if (labelId != Guid{} && path.steps[0].fieldId == labelId) {

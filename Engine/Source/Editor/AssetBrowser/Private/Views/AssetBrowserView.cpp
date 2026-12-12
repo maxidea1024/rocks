@@ -1175,6 +1175,7 @@ void AssetBrowserView::Rebuild() noexcept {
 }
 
 void AssetBrowserView::RebuildView() noexcept {
+    kindsRevision_ = kinds_ != nullptr ? kinds_->Revision() : 0;
     auto rebuilt = model_.Rebuild(session_, types_, kinds_);
     if (rebuilt) {
         RestorePendingCreate();

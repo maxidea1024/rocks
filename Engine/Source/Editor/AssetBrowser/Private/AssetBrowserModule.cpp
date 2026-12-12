@@ -296,6 +296,10 @@ private:
 
         panel.Value()->SetKinds(context.kinds);
         panel.Value()->SetBrowsing(context.assetBrowsing);
+        // 패널 안에서 뿌리를 바꿔도(Make Root·두 번 누르기) 다시 열 때 그 뿌리를 보인다.
+        auto* self = this;
+        panel.Value()->SetOnRootsChanged(Delegate<void(Span<const AssetId>)>::CreateLambda(
+            [self](Span<const AssetId> roots) noexcept { self->RememberRoots(roots); }));
         auto ready = panel.Value()->Initialize();
         // 닫았다가 다시 열면 마지막 뿌리를 다시 보인다.
         if (ready && !roots_.IsEmpty()) {
@@ -310,6 +314,22 @@ private:
 
         live_ = WeakPtr<ReferenceViewerPanel>(panel.Value());
         return Result<SharedPtr<ui::Element>>::Success(panel.Value());
+    }
+
+    // 다시 열 때 보일 뿌리를 기억한다(roots가 roots_ 자신일 수 있어 사본을 만든 뒤 바꾼다).
+    void RememberRoots(Span<const AssetId> roots) noexcept {
+        Array<AssetId> copy(allocator_);
+        for (const AssetId& asset : roots) {
+            if (auto pushed = copy.TryPushBack(asset); !pushed) {
+                Log::Warning(LogAssetBrowser,
+                             "The Reference Viewer roots could not be remembered ({Error}); the "
+                             "panel reopens with the previous roots",
+                             ErrorCodeName(pushed.Error()));
+                return;
+            }
+        }
+
+        roots_ = Move(copy);
     }
 
     // 패널을 열고(이미 열렸으면 앞으로) 살아 있는 패널에 뿌리를 준다.

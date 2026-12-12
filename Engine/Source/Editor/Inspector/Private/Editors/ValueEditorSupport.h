@@ -72,6 +72,10 @@ struct InspectorEnumOptions {
 // schema의 선택지를 out에 채운다. 오류: 할당 실패.
 Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& out) noexcept;
 
+// 콤보 선택지 index의 글이다(TextComboBox labelFor — 29장 ST6 리뷰): hasNone이고 0번이면 "None"
+// (번역한다 — UE LOCTEXT "None"), 나머지는 선택지 글자 그대로(형·객체 이름 — 번역하지 않는다).
+Text InspectorComboOptionText(Span<const StringView> options, usize index, bool hasNone) noexcept;
+
 // handle 호출 오류를 Warning 한 줄로 알린다(action은 "edit"·"drag" 같은 동사 — 필드 이름과 오류).
 void WarnHandleError(const FieldHandle& handle, StringView action, ErrorCode error) noexcept;
 

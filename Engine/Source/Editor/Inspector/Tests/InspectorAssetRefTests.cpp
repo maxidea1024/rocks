@@ -394,6 +394,17 @@ TEST(InspectorAssetRef_Menu) {
     menu.Paste();
     CHECK(scene.fixture.History().UndoCount() == before);
 
+    // 행 붙여넣기도 받는 형식을 검사한다: plainOnly는 EditableAsset을 받지 않으므로
+    // 복사한 Anchor 값이 쓰이지 않는다.
+    source.SetPlatform(
+        {.readClipboardText = &ReadTestClipboard, .writeClipboardText = &WriteTestClipboard});
+    source.OnCopy(source.FindKey(IconRow));
+    REQUIRE(!TestClipboard().View().IsEmpty());
+    const FieldValue plainBefore = ReadValue(source, PlainOnlyRow, allocator);
+    source.OnPaste(source.FindKey(PlainOnlyRow));
+    CHECK(ReadValue(source, PlainOnlyRow, allocator).guid == plainBefore.guid);
+    CHECK(scene.fixture.History().UndoCount() == before);
+
     // Edit: 종류 등록부가 없으면 꺼지고 NotReady, 있으면 값 에셋을 연다.
     CHECK(!menu.CanEdit() && icon.EditAsset().Error() == ErrorCode::NotReady);
     editor::AssetKindRegistry kinds(allocator);

@@ -450,6 +450,8 @@ private:
     ShellAssetEvents& events_;
     TypeRegistry* types_ = nullptr;
     AssetKindRegistry* kinds_ = nullptr;
+    // 마지막으로 다시 지을 때의 종류 등록부 Revision이다.
+    uint64 kindsRevision_ = 0;
     ShellAssetBrowsing* browsing_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     // 글자를 받는 부품(경로 막대)과 열 폭 재기에 쓰는 푼 문구다(ResolveLabels — 붙은 창의 언어).

@@ -1,5 +1,8 @@
 #include "OutlinerActions.h"
 
+#include "../LevelEditorLog.h"
+
+#include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
@@ -11,9 +14,6 @@
 namespace rocks::editor {
 
 namespace {
-
-// Actor 표시 이름 필드의 경로 글이다(World/Actor.h ROCKS_PROPERTY Name = "label").
-constexpr StringView ActorLabelPath = "label";
 
 CommandResult OutlinerRejected(const OutlinerEditTarget& target, CommandIssue issue) noexcept {
     CommandResult result;
@@ -43,7 +43,24 @@ CommandResult OutlinerFinishScope(const OutlinerEditTarget& target, uint64 trans
                                   CommandResult last) noexcept {
     CommandHeader header = OutlinerHeader(target, AnyRevision, transactionId);
     if (!last.IsSuccess()) {
-        (void)target.commands->CancelTransaction(header);
+        const CommandResult cancelled = target.commands->CancelTransaction(header);
+        if (!cancelled.IsSuccess()) {
+            // 취소가 안 되면(진행 중 끌기·적용 중 — Busy) 앞 대상의 바뀜은 남는다. 범위가 열린
+            // 채 남으면 뒤 명령이 모두 그 안에 들어가므로 닫는다(UE도 Transaction 안 바뀜은 되돌릴
+            // 수 없으면 기록으로 남는다).
+            Log::Error(LogLevelEditor,
+                       "The Outliner could not cancel a failed edit ({Status}, {Issue}); the "
+                       "changes made so far are kept",
+                       CommandStatusName(cancelled.status), CommandIssueName(cancelled.issue));
+            const CommandResult ended = target.commands->EndTransaction(header);
+            if (!ended.IsSuccess()) {
+                Log::Error(LogLevelEditor,
+                           "The Outliner could not close the failed edit either ({Status}, "
+                           "{Issue})",
+                           CommandStatusName(ended.status), CommandIssueName(ended.issue));
+            }
+        }
+
         return last;
     }
 
@@ -96,8 +113,8 @@ CommandResult OutlinerActions::Rename(const OutlinerEditTarget& target, uint64 r
     }
 
     PropertyPathBuffer path;
-    if (!ParsePropertyPath(target.world->Objects(), target.world->Access(), actor, ActorLabelPath,
-                           path)) {
+    if (!ParsePropertyPath(target.world->Objects(), target.world->Access(), actor,
+                           Actor::LabelFieldName, path)) {
         return OutlinerRejected(target, CommandIssue::UnknownField);
     }
 

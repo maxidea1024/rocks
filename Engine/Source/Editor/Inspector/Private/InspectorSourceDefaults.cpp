@@ -424,6 +424,20 @@ void InspectorSource::OnPaste(uint64 key) noexcept {
         return;
     }
 
+    // 에셋 id는 칸의 형 필터를 거친다(에셋 칸 붙여넣기 ParseAsset과 같다 — 경로 쓰기 층은 형을
+    // 보지 않는다). 빈 id(None)는 받는다.
+    if (value.kind == ValueKind::AssetId && value.guid != Guid{}) {
+        auto accepted = AcceptsAsset(key, AssetId{.value = value.guid});
+        if (!accepted || !accepted.Value()) {
+            Log::Warning(LogInspector,
+                         "The Inspector could not paste into {Field}: the asset is not accepted "
+                         "here ({Error})",
+                         node.persistId.View(),
+                         ErrorCodeName(accepted ? ErrorCode::TypeMismatch : accepted.Error()));
+            return;
+        }
+    }
+
     String title(allocator_);
     if (auto titled = PasteTitle(node, title); !titled) {
         Log::Warning(LogInspector, "The Inspector could not paste into {Field} ({Error})",

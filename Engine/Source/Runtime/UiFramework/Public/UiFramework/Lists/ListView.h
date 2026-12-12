@@ -145,6 +145,14 @@ public:
     //       }));
     void SetOnRowDragDetected(RowDragHandler&& handler) noexcept;
     void SetOnSelectionChanged(Delegate<void()>&& callback) noexcept;
+    // 지금 선택 바뀜 알림이 다시 채움 정리(항목 목록에서 빠진 키를 선택에서 뺌) 때문인지다 — 알림
+    // 안에서만 참이다. UE SListView::UpdateSelectionSet이 ESelectInfo::Direct로 알리는 경우와 같다:
+    // 사용자가 고른 것이 아니므로 바깥 선택(문서 선택)을 따라 바꾸지 않는 쪽이 이것을 본다(접힌
+    // 부모·검색으로 숨은 항목 — Docs/Design/RocksStrata 24장 세부 11).
+    bool IsSelectionPruning() const noexcept {
+        return pruningSelection_;
+    }
+
     void SetOnItemScrolledIntoView(Delegate<void(uint64)>&& callback) noexcept;
     void SetScrollIntoViewAlignment(ScrollIntoViewAlignment alignment) noexcept;
     void CancelScrollIntoView() noexcept;
@@ -277,6 +285,8 @@ private:
     double offset_ = 0;
     double maxOffset_ = 0;
     bool refresh_ = true;
+    // 다시 채움 정리로 선택 바뀜을 알리는 중이다(IsSelectionPruning).
+    bool pruningSelection_ = false;
     bool arranging_ = false;
     bool refreshDeferred_ = false;
     bool pointerScrolling_ = true;

@@ -1,4 +1,5 @@
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
+#include <Core/Optional.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 
@@ -25,6 +26,13 @@ bool ResolveActorRoot(World& world, ObjectHandle actor, ObjectHandle& root) noex
 
     root = resolved.Value()->RootComponent();
     return true;
+}
+
+// component의 Mobility다(풀 수 없으면 빈 값).
+Optional<ComponentMobility> AttachMobilityOf(World& world, ObjectHandle component) noexcept {
+    auto mobility = world.With<SceneComponent>(
+        component, [](SceneComponent& value) noexcept { return value.Mobility(); });
+    return mobility ? Optional<ComponentMobility>(mobility.Value()) : Optional<ComponentMobility>();
 }
 
 // component의 부착 부모 SceneComponent다(없거나 풀 수 없으면 null).
@@ -77,6 +85,14 @@ ActorAttachCheck CheckAttachActor(World& world, ObjectHandle child, ObjectHandle
 
     if (AttachParentActor(world, child) == parent) {
         return ActorAttachCheck::AlreadyAttached;
+    }
+
+    // Static은 Static 부모에만 붙는다(UE CanParentActors — 런타임 AttachTo와 같은 규칙).
+    const Optional<ComponentMobility> childMobility = AttachMobilityOf(world, childRoot);
+    const Optional<ComponentMobility> parentMobility = AttachMobilityOf(world, parentRoot);
+    if (childMobility && parentMobility && *childMobility == ComponentMobility::Static &&
+        *parentMobility != ComponentMobility::Static) {
+        return ActorAttachCheck::MobilityMismatch;
     }
 
     return ActorAttachCheck::Allowed;

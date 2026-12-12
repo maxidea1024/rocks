@@ -173,6 +173,16 @@ const ObjectAccessContext& InspectorSource::Access() const noexcept {
     return document_->History().Access();
 }
 
+void InspectorSource::ForgetDocument() noexcept {
+    if (dragKey_ != 0) {
+        Log::Warning(LogInspector, "The Inspector dropped a drag because its document was closed");
+    }
+
+    // 끌기를 먼저 지워 ClearTargets가 사라진 문서로 명령을 보내지 않게 한다.
+    ClearDrag();
+    ClearTargets();
+}
+
 void InspectorSource::ClearTargets() noexcept {
     AbandonDrag();
     table_.Clear();
@@ -728,10 +738,20 @@ Result<CommandResult> InspectorSource::StepDrag(uint64 key, const FieldValue& va
     const CommandHeader header = Header(AnyRevision, dragTransaction_);
     const CommandResult result = commit ? commands_->CommitInteractive(header, value)
                                         : commands_->UpdateInteractive(header, value);
-    // Commit이 끝났으면 끌기를 지운다(Rejected·Failed면 끌기가 남는다 — EditCommands 규칙).
+    // Commit이 끝났으면 끌기를 지운다. Rejected·Failed면 명령 끌기가 남을 수 있으므로 되돌려 지운다
+    // (남기면 원본과 같은 Registry의 다른 명령이 끌기 중 Busy에 갇힌다).
     if (commit && result.IsSuccess()) {
         dragKey_ = 0;
         dragTransaction_ = 0;
+    }
+
+    if (commit && !result.IsSuccess()) {
+        if (node != nullptr) {
+            AfterCommand(*node, result, "finish dragging");
+        }
+
+        DropFailedDrag();
+        return Result<CommandResult>::Success(result);
     }
 
     if (node == nullptr) {
@@ -739,7 +759,7 @@ Result<CommandResult> InspectorSource::StepDrag(uint64 key, const FieldValue& va
     }
 
     if (!result.IsSuccess()) {
-        AfterCommand(*node, result, commit ? "finish dragging" : "drag");
+        AfterCommand(*node, result, "drag");
     } else if (commit) {
         ReadValues();
     } else {
@@ -782,8 +802,17 @@ Result<CommandResult> InspectorSource::CancelDrag(uint64 key) noexcept {
 
         ClearDrag();
         ReadValues();
-    } else if (InspectorNode* node = table_.Find(key); node != nullptr) {
-        AfterCommand(*node, result, "cancel dragging");
+    } else {
+        if (InspectorNode* node = table_.Find(key); node != nullptr) {
+            AfterCommand(*node, result, "cancel dragging");
+        }
+
+        // CancelInteractive는 실패해도 끌기를 지운다(시작 값 되돌리기 실패도 끝낸다). Busy(끌기
+        // 단계 안 재진입)만 끌기가 남는다.
+        if (result.issue != CommandIssue::Busy) {
+            ClearDrag();
+            ReadValues();
+        }
     }
 
     return Result<CommandResult>::Success(result);
@@ -973,6 +1002,38 @@ void InspectorSource::AbandonDrag() noexcept {
     }
 
     ClearDrag();
+}
+
+void InspectorSource::DropFailedDrag() noexcept {
+    if (dragKey_ == 0) {
+        return;
+    }
+
+    const bool transaction = TransactionDrag();
+    const CommandHeader header = Header(AnyRevision, dragTransaction_);
+    const CommandResult canceled =
+        transaction ? commands_->CancelTransaction(header) : commands_->CancelInteractive(header);
+    // 명령 쪽이 이미 끌기를 끝냈으면(끝난 편집의 Failed) TransactionMismatch다 — 할 일이 없다.
+    if (!canceled.IsSuccess() && canceled.issue != CommandIssue::TransactionMismatch) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not revert the failed drag ({Status}, {Issue}, {Error})",
+                     CommandStatusName(canceled.status), CommandIssueName(canceled.issue),
+                     ErrorCodeName(canceled.error));
+        if (transaction) {
+            const CommandResult ended =
+                commands_->EndTransaction(Header(AnyRevision, dragTransaction_));
+            if (!ended.IsSuccess()) {
+                Log::Warning(LogInspector,
+                             "The Inspector could not close the failed member drag ({Status}, "
+                             "{Issue}, {Error})",
+                             CommandStatusName(ended.status), CommandIssueName(ended.issue),
+                             ErrorCodeName(ended.error));
+            }
+        }
+    }
+
+    ClearDrag();
+    ReadValues();
 }
 
 uint32 InspectorSource::RootCount() const noexcept {

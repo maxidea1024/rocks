@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 18(2026-12-11 — ST5g1–ST5g4 구현, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
 
 ### 31.1 확인한 사실
 
@@ -61,7 +61,7 @@ ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 �
 | STD129 | **대리 객체로 Inspector를 그대로 쓴다.** 설정 문서 `SettingsDocument`(EditDocument)가 자기 ObjectRegistry에 절마다 대리 객체 `SettingsSectionObject` 하나를 둔다. 그 객체의 필드 `value`(InstancedStruct, `Edit`·`FlattenStruct`)가 설정 struct 값 사본을 담는다. Inspector는 `FlattenStruct`를 InstancedStruct 필드까지 넓힌다(멤버가 자기 범주에 보인다 — UE에서 CDO를 디테일 보기에 넣는 것에 대응) | Inspector에 struct 값 대상(UE `SetStructureData`) 더하기 — 읽기·쓰기·Transaction 경로를 둘로 나눈다 | 확정(권장안) |
 | STD130 | **확정 변경마다 바로 쓰고 저장한다**(UE와 같다). 설정 문서가 Transaction 단계 기록을 받으면 다음을 한다. 바뀐 대리 객체마다 맨 위 필드 단위로 지금 config 값과 비교한다. 다른 필드만 대상 층에 쓴다. 이어 `Sync`하고 파일을 저장한다. 끌기 중(열린 끌기)은 쓰지 않는다(UE Interactive와 같다). undo·redo도 같은 길을 지난다(UE `HandleObjectTransacted`) | 패널에 Save 단추 두기(UE에 없다) | 확정(권장안) |
 | STD131 | **대상 층.** Editor Preferences는 사용자 층이다(`<UserData>/<Project>/Config/<Branch>.json` — UE `EditorPerProjectUserSettings`). `UserConfig`가 아닌 필드는 읽기 전용이다. Project Settings는 프로젝트 층 파일 `<Project>/Config/<Branch>.json5`다(UE `DefaultConfig` 파일). 이 파일은 사람이 고치는 JSON5이므로 바꾸는 필드의 값 글자만 바꾸고 주석·나머지 글자는 그대로 둔다(STD133). 프로젝트 없이 띄운 Strata는 두 패널 모두 읽기 전용이다. 절 머리에 "Open a project to change settings"를 보인다 | 프로젝트 없을 때 `<UserData>/RocksStrata/Config`에 쓰기(이름이 "RocksStrata"인 프로젝트와 겹친다) | 확정(권장안) |
-| STD132 | **필드 되돌리기는 층에서 지우기다.** 절 머리 Reset to Defaults와 행별 되돌리기는 그 필드를 대상 층에서 지운다. 그러면 아래 층 값이 드러난다(UE는 ini에서 키를 지운다). 코어에 `ConfigContext::ClearPath(layer, target)`를 더한다(그 층 모든 입력에서 그 경로를 빼는 큐 연산). 행의 "다름"은 그 필드 출처 스택 맨 위가 대상 층인지로 정한다(`GetSources`). Inspector 기본값 화살표는 이 판정을 원본 hook으로 받는다 | 대리 객체 class 기본값과 비교(설정에는 맞지 않다 — 아래 층 값이 기본이다) | 확정(권장안) |
+| STD132 | **필드 되돌리기는 층에서 지우기다.** 절 머리 Reset to Defaults와 행별 되돌리기는 그 필드를 대상 층에서 지운다. 그러면 아래 층 값이 드러난다(UE는 ini에서 키를 지운다). 코어에 `ConfigContext::ClearPath(layer, target)`를 더한다(그 층 모든 입력에서 그 경로를 빼는 큐 연산). 행의 "다름"은 그 필드가 대상 층에 값을 가지는지로 정한다(`GetSources`의 출처 가운데 대상 층이 있음 — 더 강한 층에 가려져도 다름이다, 세부 4). Inspector 기본값 화살표는 이 판정을 원본 hook으로 받는다 | 대리 객체 class 기본값과 비교(설정에는 맞지 않다 — 아래 층 값이 기본이다) | 확정(권장안) |
 | STD133 | **JSON5 부분 고치기는 Core 공용이다.** `Core/Text`에 `Json5Edit`를 둔다. 경로의 멤버 값 바꾸기·넣기·빼기를 하고, 나머지 byte(주석·공백·순서)는 그대로 둔다. 값 글자는 canonical JSON으로 쓴다. 고친 결과를 다시 읽어 검사한 뒤 원자 교체한다 | 파일 전체를 canonical JSON으로 다시 쓰기(주석이 사라진다 — JSON5 결정 위반) | 확정(권장안) |
 | STD134 | **자동 저장 복구 화면은 이 장 밖이다.** AutosaveService(ST4e4)는 있지만 셸 연결(주기·복구 표 읽기·고르기 창)은 따로 장을 연다(ST5h). ST5g 다음 차례다 | 이 장에 함께 넣기(장이 500줄을 넘는다) | 확정(권장안) |
 | STD135 | **Strata 셸 프레임마다 Sync.** 셸 갱신 hook이 프레임마다 `ConfigContext::Sync`를 부른다(sync 지점 — ConfigSystem 1절 "프레임 시작"). 프로젝트 `Config/`의 hot reload(`HostSettings::StartHotReload`)는 사람 실행에서 켠다. 바깥 변경이 들어오면 설정 문서가 대리 값을 새로 읽고 자기 편집 기록을 비운다(UE 패키지 다시 읽기와 같다) | 설정 화면만 Sync(다른 소비자가 바뀐 값을 못 본다) | 확정(권장안) |
@@ -115,11 +115,12 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
    - 다른 필드는 `{"<Section>": {"<field>": <값>}}` 입력으로 만들어 대상 층에 쓴다.
    - 사용자 층: `AddLayerText(User, UserChangeTag, …)` → `Sync` → `SaveUserConfig`.
    - 프로젝트 층: 파일을 `Json5Edit`로 고친다 → 원자 교체 → `ReplaceLayerText(Project, "<Branch>.json5", …)` → `Sync`.
-   - 쓰기나 저장에 실패하면 Fail 알림(Show Log)을 띄우고 대리 값을 config 값으로 되돌린다. 되돌리기는 기록 없이 하고 편집 기록을 비운다(조용한 대체 금지).
+   - 쓰기나 저장에 실패하면 Fail 알림(Show Log)을 띄우고 대리 값을 config 값으로 되돌린다. 되돌리기는 기록 없이 하고 편집 기록을 비운다(조용한 대체 금지). 비교 단계 실패(값 내보내기·기준 읽기·할당)도 같다 — Error를 남기고 대리 값을 다시 읽기 대기에 두며 Fail 알림을 띄운다(개정 19).
+   - undo·redo도 값 쓰기다: 아래 층에서 온 값으로 돌아가도 그 값을 대상 층에 명시해 쓴다. 프로젝트 층은 파일에 그 값이 남는다(UE 같음 — `HandleObjectTransacted`가 undo 뒤 다시 저장한다). 사용자 층은 `SaveUserConfig`가 아래 층과 같은 값을 파일에서 빼지만 메모리 사용자 층 입력은 남아, 재시작 전까지 행이 다름(되돌리기 화살표)으로 보인다(31.6절).
    - 새 입력이 더 강한 층에 가려졌으면(진단 `WeakWrite`) Warning 알림 "<field> is overridden by <층> (<출처>)"를 띄운다.
 4. **되돌리기(STD132).**
    - `ClearPath(layer, target)`는 그 층의 모든 입력에서 target 경로를 빼는 큐 연산이다. 다음 Sync에 적용된다. 빈 섹션은 입력에서 지운다.
-   - 사용자 층은 이어 `SaveUserConfig`가 파일에서도 뺀다. 프로젝트 층은 `Json5Edit`로 멤버를 뺀다.
+   - 사용자 층은 이어 `SaveUserConfig`가 파일에서도 뺀다. 프로젝트 층은 `Json5Edit`로 멤버를 뺀다. 파일이 없거나 공백뿐이면 뺄 것이 없어 성공이다(파일을 만들지 않는다 — 개정 19). 멤버가 빠져 빈 섹션은 섹션째 빼되, 섹션 안이나 키와 값 사이에 주석이 있으면 주석과 빈 객체를 남긴다(STD133 주석 보존 — 개정 19).
    - 절 Reset to Defaults는 확인 대화상자("Reset all settings in <절> to their defaults?") 뒤에 절의 모든 필드를 지운다. 이것은 편집 기록에 넣지 않는다(UE `ResetDefaults`도 transaction 밖이다). 그래서 문서 편집 기록을 비운다.
    - 행 되돌리기 화살표는 그 필드가 대상 층에 값을 가질 때만 보인다. 누르면 그 필드만 지운다(기록 밖, 편집 기록 비움).
 5. **Inspector 변경(ST5g2).**
@@ -145,12 +146,12 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
    - 쓰는 필드는 Editor Preferences면 UserConfig 멤버만, Project Settings면 모든 맨 위 멤버다. 다름·되돌리기 hook은 맨 위 멤버 단위다(안쪽 struct 행도 그 맨 위 멤버의 대상 층 값 유무를 쓴다).
    - Editor Preferences 대상 필드 판정은 `SettingsTypeInfo::schema`의 UserConfig 비트다. 재시작 표시는 RestartRequired 비트다.
    - 프로젝트 폴더는 `ConfigContext::ProjectDirectory()`(비면 프로젝트 없음)다. 사용자 층 폴더는 `UserConfigDirectory`다(Unsupported면 사용자 층 없음 — 읽기 전용).
-   - 대리 값 사본은 `InstancedStruct::Data()`(값 주소 — ReflectionExtensions 11절 추가)에 `RuntimeStructOps::copy`로 넣는다. 복사할 수 없는 struct(copy가 null)의 절은 읽기 전용이고 Warning을 남긴다.
+   - 대리 값 사본은 `InstancedStruct::Data()`(값 주소 — ReflectionExtensions 11절 추가)에 `RuntimeStructOps::copy`로 넣는다. 복사할 수 없는 struct(copy가 null)의 절은 열 수 없다(`Open` Unsupported — Warning "could not be shown", 보기는 "The settings could not be opened" 안내).
 10. **갱신 시점(ST5g3b).** 기록부는 통지 발행 중 `Reset`이 Busy다. 그래서 일을 둘로 나눈다.
     - 쓰기는 기록부 통지 콜백 안에서 바로 한다(층 입력·Sync·저장은 기록부 연산이 아니다).
     - 기록 비우기·화면 갱신은 세션 `Flush()`가 한다. 패널이 프레임마다 부르고(ST5g4), 시험은 직접 부른다. 쓰기 실패 뒤 되돌린 대리 값과 바깥 변경으로 다시 읽은 값은 `Flush`가 기록을 비우고 `NoteUnrecorded`로 문서 revision을 올려 Inspector가 다시 읽게 한다.
-    - 바깥 변경(`OnSynced`, 자기 쓰기 Sync가 아님)은 다시 읽기 대기로 둔다. 기록부가 한가하고 끌기가 없으면 그 자리에서 `Flush`한다. 자기 쓰기 Sync에 함께 들어온 다른 섹션 변경도 대기로 둔다.
-    - 다시 읽기 대기 중에 온 확정 통지는 쓰지 않는다(바깥 값이 이긴다 — 끌기 중 파일이 바뀌면 끌기 값을 버리고 Warning을 남긴다).
+    - 바깥 변경(`OnSynced`, 자기 쓰기 Sync가 아님)은 다시 읽기 대기로 둔다. 기록부가 한가하고 끌기가 없으면 그 자리에서 `Flush`한다. 자기 쓰기 Sync에 함께 들어온 다른 섹션 변경도 대기로 둔다. 같은 섹션의 바깥 변경은 쓰기 전·뒤 config 값을 견주어 찾는다: 쓰지 않은 멤버의 값이 바뀌었으면 그 섹션을 대기에 둔다(개정 19 — 프로젝트 층 쓰기는 디스크 원문을 읽어 아직 Sync되지 않은 바깥 고침이 함께 들어간다).
+    - 다시 읽기 대기 중에 온 확정 통지는 쓰지 않는다(바깥 값이 이긴다 — 끌기 중 파일이 바뀌면 끌기 값을 버리고 Warning을 남긴다). 버린 편집은 대기한 섹션이 아닌 다른 섹션에 있을 수 있으므로 쓸 수 있는 대리 객체를 모두 다시 읽기 대기에 둔다(개정 19 — 남기면 그 절의 다음 편집 때 버린 값이 함께 쓰인다).
     - 사용자 층 저장 실패는 Sync한 메모리 값을 두고 Error로 알린다(다음 저장이 다시 쓴다). 층 입력 거부·프로젝트 파일 쓰기 실패는 대리 값을 config 값으로 되돌린다.
     - 프로젝트 층 쓰기 순서: 파일 원문 읽기(없으면 빈 객체) → `Json5SetMember` → `ReplaceLayerText`(검사·큐) → 임시 파일 쓰기와 원자 교체 → `Sync`. 파일 교체가 실패하면 옛 원문으로 `ReplaceLayerText`(원문이 없었으면 `Unset`)해 큐를 되돌린다.
 11. **셸 재료·프레임 Sync·hot reload(ST5g3c).**
@@ -192,7 +193,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
     - Editor Preferences의 UserConfig 아닌 멤버 행 읽기 전용(세부 6)은 Inspector 행 단위 hook이 필요해 ST5g4c로 옮긴다(지금은 쓰기가 `CheckEdit` PermissionDenied로 거부되고 Warning이 남는다).
 14. **행 상태·절 머리·알림·재시작(ST5g4c).** 셋으로 나눈다.
     - **c1 행 hook(세부 6).** Inspector에 공개 hook `InspectorEditGate`(`EditState(target, path)` → `InspectorEditState{readOnly, note}`)를 더한다. `InspectorViewArgs::editGate`·`InspectorSinglePropertyArgs::editGate`로 준다.
-      - 원본은 값 읽기(`ReadValues`)마다 필드 마디(경로 단계 둘 이상)에 대상마다 hook을 부른다. 한 대상이라도 readOnly면 행이 읽기 전용이다. note는 첫 대상의 것을 마디에 복사한다(hook 글자는 다음 호출까지만 유효하다).
+      - 원본은 값 읽기(`ReadValues`)마다 필드 마디(경로 단계 하나 이상 — 설정 대리 객체의 필드는 둘 이상이고, 하나인 `value` 마디에는 세션이 빈 상태를 돌려준다)에 대상마다 hook을 부른다. 한 대상이라도 readOnly면 행이 읽기 전용이다. note는 첫 대상의 것을 마디에 복사한다(hook 글자는 다음 호출까지만 유효하다).
       - 격자 항목에 `toolTipNote`(Text)를 더한다. 행은 툴팁을 "도움말 + 빈 줄 + note"로 짓는다(서식 Text — 창 언어로 풀린다). 도움말이 없으면 note만이다.
       - 설정 세션이 hook을 구현한다. Editor Preferences의 UserConfig 아닌 맨 위 멤버(안쪽 행 포함)는 readOnly와 "Not a user setting"이다. 출처 맨 위 층이 대상 층보다 강하면 쓸 수 있고 note는 "Overridden by {Layer} ({Source})"다(`ConfigLayerName`·출처 이름).
       - 문서 `CheckEdit` 거부는 그대로 둔다(행이 막지만 명령 경로도 막는다 — 이중 방어).
@@ -200,7 +201,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
       - 저장 줄: "Saved to {Path}"(`SettingsTarget::FilePath`)와, 파일이 없으면 "(created on first change)". 링크 단추 Show in Explorer(UE "Navigate to file")가 파일(없으면 폴더)을 OS 파일 관리자에서 보인다. 층이 없는 절(프로젝트 없음)은 저장 줄을 숨긴다. 쓰기·되돌리기 뒤(세션 쓰기 수가 바뀐 프레임) 다시 본다.
       - OS 호출은 Platform 공용 `platform::RevealInFileManager(path)`다(UE `FPlatformProcess::ExploreFolder` — Windows `explorer.exe /select,`, macOS `open -R`, Linux `xdg-open` 폴더). 실패는 Warning이다. 지금은 Windows만 구현하고 Posix는 Unsupported다(Mac·Linux 빌드 확인 때 채운다 — 31.6).
       - 단추 Reset to Defaults: 쓸 수 있는 절에서만 켠다. 누르면 `MessageDialog`(YesNo, Warning) "Reset all settings in {Section} to their defaults?"를 묻고 Yes면 `ResetSection`이다. 묻기와 적용을 나눈다(`RequestReset`·`ApplyReset` — 시험은 적용을 바로 부른다). 실패는 Warning과 c3 Fail 알림이다.
-    - **c3 알림·재시작(STD136).** 세션이 층 쓰기·되돌리기마다 결과 대리자(`OnWritten` — 절 형식·`SettingsWriteReport`)를 부른다. 알림은 세션 수명 객체 `SettingsNotices`(host가 세션과 함께 만든다 — 패널 둘이 함께 써도 알림은 한 번)가 맡는다. 알림 서비스·셸 확장은 모듈 Startup이 `SettingsSessionHost::SetShellServices(셸 Notifications, 셸 Extensions)`로 준다(세션보다 먼저 있고 Shutdown에서 비운다). 없으면 알림 없이 로그만 남는다.
+    - **c3 알림·재시작(STD136).** 세션이 층 쓰기·되돌리기마다 결과 대리자(`OnWritten` — 절 형식·`SettingsWriteReport`)를 부른다. 알림은 세션 수명 객체 `SettingsNotices`(host가 세션과 함께 만든다 — 패널 둘이 함께 써도 알림은 한 번)가 맡는다. 재시작 알림만 모듈 수명 객체 `SettingsRestartNotice`(host 멤버)가 띄운다 — 마지막 설정 패널을 닫아 세션이 내려가도 남는다(UE 알림은 SettingsEditor 모듈이 쥔다 — 개정 19). 알림 서비스·셸 확장은 모듈 Startup이 `SettingsSessionHost::SetShellServices(셸 Notifications, 셸 Extensions)`로 준다(세션보다 먼저 있고 Shutdown에서 비운다). 없으면 알림 없이 로그만 남는다.
       - 쓰기 실패: Fail "The setting could not be changed" + 부제 오류 이름 + Show Log.
       - 저장 실패: Fail "The setting was applied but could not be saved" + 부제 파일 경로 + Show Log.
       - 가려진 쓰기: 알림 "{Field} is overridden by {Layer} ({Source})"(보고서가 첫 가린 필드·층·출처를 싣는다).
@@ -224,6 +225,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 - EditorTests:
   - 카탈로그 트리(컨테이너 규칙·범주 기본·덮어쓰기).
   - 설정 문서: 필드 쓰기가 config 값·사용자 파일에 반영, undo가 되돌려 파일 반영, 끌기 중 쓰지 않음, 프로젝트 층 파일 주석 보존, 되돌리기가 층에서 지움, 가려진 쓰기 Warning, 바깥 변경이 편집 기록을 비움, 재시작 대기 알림, 프로젝트 없음 읽기 전용.
+  - 개정 19: 프로젝트 층 Reset은 파일이 없어도 성공하고 파일을 만들지 않으며 주석 있는 섹션은 주석과 빈 객체를 남김(`SettingsSession_ProjectResetKeepsCommentsAndNeedsNoFile`), 다시 읽기 대기 중 버린 끌기 값이 다음 편집에 쓰이지 않음(`SettingsSession_DiscardedEditDoesNotLeak`), 자기 쓰기 Sync에 든 같은 섹션 바깥 변경을 다시 읽음(`SettingsSession_SelfWriteNoticesOutsideChange`), Json5Edit 빼기의 공백 원문·주석 있는 객체(`Json5Edit_RemoveMembers`).
   - Inspector: InstancedStruct FlattenStruct 행, 원본 hook 다름·되돌리기.
 - self-test(scratch 프로젝트에서만 — STD58):
   - Edit 메뉴에 두 항목이 있고, 셸이 같은 길(`Open`)로 패널을 연다(세부 15).
@@ -242,6 +244,11 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 - 쓰기·다름·되돌리기는 맨 위 멤버 단위다. struct 멤버 안 필드 하나를 바꿔도 그 멤버 전체를 층에 쓴다(UE도 `UpdateSinglePropertyInConfigFile`이 최상위 속성 단위다). 손으로 쓴 안쪽 경로 값(`Inner.x`)은 그 멤버의 다름으로 보이지 않는다.
 - 엔진 설정 struct 중 편집 메타(`Edit`·`Category`)가 없는 것(`CollisionSettings` 등)은 행이 없다. 각 모듈이 메타를 붙이면 보인다(EditorMetadata 이전 작업).
 - 재시작 대기 멤버는 config 값이 시작 때 값으로 남는다. 바깥 변경·실패로 절을 다시 읽으면 대리 값(행)이 쓴 값이 아니라 지금 적용된 값으로 돌아간다(파일에는 쓴 값이 있다). UE도 재시작 필요 속성은 CDO 값을 바로 바꾸고 다시 읽기가 없어 같은 상황이 없다 — 대기 값을 보일 길은 후속이다.
+- 사용자 층 undo로 아래 층 값에 돌아가면 메모리 사용자 층 입력이 남아 재시작 전까지 행이 다름으로 보인다(파일은 맞다 — 세부 3). 대상 층에 처음 값이 없던 멤버를 기억해 `ClearPath`로 바꾸는 것은 후속이다. 프로젝트 층은 UE 같음(파일에 값이 남는다).
+- 두 패널(Editor Preferences·Project Settings)이 편집 기록 하나를 함께 쓴다: 한 패널에서 Ctrl+Z를 누르면 보이지 않는 다른 패널의 편집이 되돌려질 수 있다(UE 같음 — 전역 transaction 버퍼).
+- hot reload가 꺼진 실행에서 디스크 값이 이미 편집 값과 같으면 프로젝트 층 쓰기는 파일·층 입력을 건드리지 않아 config 값이 옛 값으로 남는다(에디터는 hot reload를 켠다 — 후속으로 층 입력과 견줄 수 있다).
+- 가려짐 알림·행 안내의 `{Field}`는 도구 이름, `{Layer}`는 층 식별자(`Session` 등)다(번역 주석에 적었다). 표시 이름·번역 층 이름은 후속이다. 같은 `GetSources` 실패 Warning은 읽기마다 되풀이될 수 있다.
+- 사용자 층 되돌리기 중 OOM이면 앞서 큐에 넣은 `ClearPath`가 남아 다음 Sync가 적용한다(저장은 다음 쓰기 때). `ApplyClearPath`가 다시 쓸 수 없는 입력을 만나면 Error 진단만 남고 Reset은 성공으로 보인다. 원자 쓰기의 NotDurable(디렉터리 flush 실패)은 계약대로 무시한다.
 - `platform::RevealInFileManager`는 Windows만 구현했다. Mac·Linux는 Unsupported Warning이다(Mac 빌드 확인 때 `open -R`·`xdg-open`).
 
 ### 31.7 단계
@@ -282,3 +289,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 16 | 2026-12-11 | ST5g4c 구현 기록: c1 hook은 값 읽기 때 대상마다 부르고 행 툴팁에 note(`PropertyGridItem::toolTipNote`), c2 `RevealInFileManager`는 Windows만(Posix Unsupported), c3 알림 서비스는 모듈 Startup이 host에 줌(`SetShellServices`), 쓰기 비교 기준을 마지막 쓴 대리 값으로(가린·재시작 대기 멤버 되풀이 쓰기 막음), Config `ConfigLayerName` export, 재시작 대기 멤버 다시 읽기 한계(31.6) |
 | 17 | 2026-12-11 | 세부 15(ST5g4d self-test — 셸이 열지 않는 확장의 selfCheck를 열어 부르고 닫음, 설정 패널 selfCheck, 세션 `ExportConfigValue`) |
 | 18 | 2026-12-11 | ST5g4d 구현 기록: self-test 실행은 쓸 층이 없어(Sealed·프로젝트 전 시작) 설정 패널을 읽기 전용으로 확인하고 쓰기는 EditorTests에 맡김, 캡처 둘 직접 확인(절 머리·안내·꺼진 Reset·행 값), Physics Max Linear Velocity 기본값이 긴 소수로 보임(설정 기본값 표시 — 이 장 밖) |
+| 19 | 2026-12-12 | ST5g 교차 검증 반영: `Json5RemoveMember` 공백 원문은 빈 객체(파일 없는 프로젝트 Reset 실패 수정)·주석 있는 객체는 접지 않음, 다시 읽기 대기 중 버린 편집은 쓸 수 있는 대리 객체 모두 다시 읽기, 쓰기 비교 실패는 다시 읽기 + Fail 알림, 자기 쓰기 Sync에 든 같은 섹션 바깥 변경 감지, 재시작 알림 `SettingsRestartNotice`(모듈 수명), 기본 범주 글 Loc, `InspectorPreferences` 사용자 층 없음은 Info 한 번, STD132 다름 문구·세부 9 copy null·세부 14 c1 경로 단계 정정, 31.6절 주의, EditorTests 3 더함 |

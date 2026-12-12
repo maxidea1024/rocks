@@ -162,7 +162,9 @@ bool AssetBrowserView::SelectedAssetPaths(Array<StringView>& out) const noexcept
 }
 
 void AssetBrowserView::RebuildIfStale() noexcept {
-    if (model_.Revision() != session_.Revision()) {
+    // 색인이나 종류 등록부(만들 수 있는 형식 칸·이름·아이콘·Filters)가 바뀌었으면 다시 짓는다.
+    if (model_.Revision() != session_.Revision() ||
+        (kinds_ != nullptr && kinds_->Revision() != kindsRevision_)) {
         Rebuild();
     }
 }

@@ -113,10 +113,12 @@ void InspectorSinglePropertyView::ForgetDocument() noexcept {
     // 문서는 이미 사라졌다 — 구독을 풀지 않는다.
     watched_ = nullptr;
     rereadPending_ = false;
-    ClearRow();
+    // 원본을 먼저 비운다 — 값 칸 소멸이 끌기 취소로 사라진 문서에 명령을 보내지 않게.
     if (source_) {
-        source_->ClearTargets();
+        source_->ForgetDocument();
     }
+
+    ClearRow();
 }
 
 bool InspectorSinglePropertyView::HasValidProperty() const noexcept {

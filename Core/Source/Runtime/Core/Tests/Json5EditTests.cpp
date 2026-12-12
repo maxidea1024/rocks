@@ -163,6 +163,14 @@ TEST(Json5Edit_RemoveMembers) {
     CHECK(RemoveIs("{ a: 1, b: 2 }", last, "{ a: 1  }"));
     const StringView nested[] = {"R", "G", "x"};
     CHECK(RemoveIs("{\n  R: { G: { x: 1 } },\n  S: 2,\n}\n", nested, "{\n  S: 2,\n}\n"));
+    // 주석이 있는 객체는 접지 않는다(주석을 지키고 빈 객체를 남긴다): 객체 안 주석, 키와 값 사이
+    // 주석.
+    const StringView gravity[] = {"Physics", "g"};
+    CHECK(RemoveIs("{\n  Physics: {\n    // tuned\n    g: -980,\n  },\n}\n", gravity,
+                   "{\n  Physics: {\n    // tuned\n  },\n}\n"));
+    CHECK(RemoveIs("{ Physics: /* c */ { g: 1 } }", gravity, "{ Physics: /* c */ {  } }"));
+    CHECK(RemoveIs("{\n  R: {\n    // keep R\n    G: { x: 1 },\n  },\n}\n", nested,
+                   "{\n  R: {\n    // keep R\n  },\n}\n"));
 
     SystemAllocator allocator;
     String out(allocator);
@@ -173,7 +181,15 @@ TEST(Json5Edit_RemoveMembers) {
     const StringView throughValue[] = {"RenderGraph", "workers", "x"};
     auto through = Json5RemoveMember(SettingsText, throughValue, out, {});
     CHECK(through && !through.Value());
+    // 공백뿐인 원문(없는 파일)은 뺄 것이 없다 — 오류가 아니다.
+    auto blank = Json5RemoveMember("  \n", missing, out, {});
+    REQUIRE(blank);
+    CHECK(!blank.Value() && out.View() == "  \n");
+    auto empty = Json5RemoveMember("", missing, out, {});
+    REQUIRE(empty);
+    CHECK(!empty.Value() && out.View().IsEmpty());
     CHECK(!Json5RemoveMember("{ a: ", missing, out, {}));
+    CHECK(!Json5RemoveMember("// only a comment\n", missing, out, {}));
 }
 
 } // namespace json5_edit_tests_file

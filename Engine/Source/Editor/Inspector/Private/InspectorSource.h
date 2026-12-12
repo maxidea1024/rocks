@@ -62,6 +62,11 @@ public:
     // 대상과 표를 비운다(빈 Inspector).
     void ClearTargets() noexcept;
 
+    // 문서가 이미 사라졌을 때 대상과 표를 비운다(레벨 닫힘 통지 — 29장 ST6 리뷰). 명령·문서를
+    // 부르지 않는다: 진행 중인 끌기는 명령 쪽이 문서 닫기 때 취소했고(CancelDocumentDrags), 회전·
+    // 비율 끌기의 열린 Transaction은 문서 기록부와 함께 사라졌다. 끌기가 있었으면 Warning.
+    void ForgetDocument() noexcept;
+
     // 값 마디마다 모든 대상의 값을 다시 읽어 다름·읽기 실패를 고친다(표는 그대로 — STD113의 값
     // 몫). 읽기 실패는 한 번 읽기에 Warning 한 줄(첫 행·행 수 — 같은 첫 행·오류는 한 번만)이다.
     void ReadValues() noexcept;
@@ -172,6 +177,9 @@ public:
     Result<CommandResult> WriteMembers(uint64 key, Span<const InspectorMemberValue> values,
                                        StringView title = {}) noexcept;
     // quaternion 행 회전 편집이다(29장 ST6d2b — 규칙은 FieldHandle::SetRotationAxis 주석).
+    // quaternion 행의 축별 Euler 각이다(규칙은 FieldHandle::ReadRotationAxes 주석).
+    Result<void> ReadRotationAxes(uint64 key,
+                                  Optional<double> (&out)[InspectorRotationAxisCount]) noexcept;
     Result<CommandResult> SetRotationAxis(uint64 key, InspectorRotationAxis axis,
                                           double degrees) noexcept;
     Result<CommandResult> BeginRotationDrag(uint64 key) noexcept;
@@ -433,6 +441,10 @@ private:
                       StringView action) noexcept;
     // 진행 중인 끌기를 취소한다(대상을 바꾸거나 원본이 사라질 때 — Warning).
     void AbandonDrag() noexcept;
+    // 확정(Commit·End)이 거부·실패한 끌기를 시작 값으로 되돌리고 지운 뒤 값을 다시 읽는다(끌기에
+    // 갇히지 않게 — 29장 ST6 리뷰). 명령 쪽이 이미 끌기를 끝냈으면(TransactionMismatch) 지우기만
+    // 한다.
+    void DropFailedDrag() noexcept;
     // 멤버 쓰기 Transaction을 취소한다(멤버 쓰기가 Success가 아닐 때 — 실패는 Warning).
     void CancelMembers(const InspectorNode& node, uint64 transactionId) noexcept;
 
@@ -443,8 +455,9 @@ private:
         ValueKind kind = ValueKind::Opaque;
     };
 
-    // key가 쓸 수 있는 quaternion 행이면 그 행이다(오류는 FieldHandle::SetRotationAxis 주석).
-    Result<RotationRow> RotationNode(uint64 key) noexcept;
+    // key가 quaternion 행이면 그 행이다(오류는 FieldHandle::SetRotationAxis 주석). writable이면 쓸
+    // 수 있는 행만 받는다(읽기는 거짓).
+    Result<RotationRow> RotationNode(uint64 key, bool writable = true) noexcept;
     // 행 대상마다 지금 회전의 Euler를 out에 둔다(대상 순서). 오류는 멤버 읽기·변환 오류다.
     Result<void> ReadRotations(const RotationRow& row, Array<Rotator<double>>& out) const noexcept;
     // 열린 Transaction transaction 안에서 대상마다 starts[i]의 axis만 degrees로 바꾼 quaternion을
