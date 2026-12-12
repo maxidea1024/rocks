@@ -1,6 +1,5 @@
 #include "InspectorTestFixture.h"
 
-#include "../Private/Editors/InspectorQuatEuler.h"
 #include "../Private/InspectorActorLayout.h"
 
 #include <Core/Math/Quaternion.h>
@@ -187,12 +186,13 @@ TEST(InspectorRotation_CancelAndUnmovedDragLeaveNoRecord) {
     CHECK(fixture.History().UndoCount() == 0);
 
     // 시작 각(칸이 보이는 각 — 같은 변환)으로 놓은 끌기(제자리)도 기록이 없다.
-    auto shown = editor::ReadInspectorQuatEuler(rotation, fixture.allocator);
-    REQUIRE(shown.IsOk());
-    REQUIRE(shown.Value().HasValue());
+    Optional<double> shown[editor::InspectorRotationAxisCount];
+    REQUIRE(rotation.ReadRotationAxes(shown).IsOk());
+    REQUIRE(shown[static_cast<uint32>(InspectorRotationAxis::Roll)].HasValue());
     REQUIRE(rotation.BeginRotationDrag().IsOk());
     REQUIRE(rotation.UpdateRotationDrag(InspectorRotationAxis::Roll, 45.0).IsOk());
-    auto unmoved = rotation.CommitRotationDrag(InspectorRotationAxis::Roll, shown.Value()->roll);
+    auto unmoved = rotation.CommitRotationDrag(
+        InspectorRotationAxis::Roll, *shown[static_cast<uint32>(InspectorRotationAxis::Roll)]);
     REQUIRE(unmoved.IsOk());
     CHECK(!rotation.IsDragging());
     CHECK(SameRotation(RootRotation(fixture, root), start.ToQuaternion()));

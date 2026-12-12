@@ -239,7 +239,7 @@ void InspectorView::ForgetDocument() noexcept {
         return;
     }
 
-    source_->ClearTargets();
+    source_->ForgetDocument();
     if (auto refreshed = grid_->Refresh(); !refreshed) {
         Log::Warning(LogInspector, "The Inspector could not clear its rows ({Error})",
                      ErrorCodeName(refreshed.Error()));

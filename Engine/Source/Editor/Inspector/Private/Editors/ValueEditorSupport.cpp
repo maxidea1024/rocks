@@ -15,13 +15,16 @@ namespace rocks::editor {
 
 namespace {
 
-StringView ViewOf(Span<const char> text) noexcept {
+// 콤보 비우기 선택지 글이다(UE 클래스·struct·참조 고르기의 "None").
+constexpr TextLiteral InspectorComboNoneText = Loc("Inspector.Combo.None", "None");
+
+StringView EditorTextView(Span<const char> text) noexcept {
     return StringView(text.Data(), text.Size());
 }
 
 StringView FieldNameOf(const FieldHandle& handle) noexcept {
     const FieldSchema* field = handle.Field();
-    return field != nullptr ? ViewOf(field->name) : StringView("(gone)");
+    return field != nullptr ? EditorTextView(field->name) : StringView("(gone)");
 }
 
 // Core DisplayUnit은 맨 앞 None을 뺀 나머지가 UiFramework NumericUnit과 같은 순서다(둘 다 UE EUnit
@@ -54,6 +57,14 @@ ui::NumericUnitOptions FieldUnitOptions(const FieldSchema* field) noexcept {
     }
 
     return units;
+}
+
+Text InspectorComboOptionText(Span<const StringView> options, usize index, bool hasNone) noexcept {
+    if (hasNone && index == 0) {
+        return Text(InspectorComboNoneText);
+    }
+
+    return index < options.Size() ? Text::FromValue(options[index]) : Text{};
 }
 
 void WarnHandleError(const FieldHandle& handle, StringView action, ErrorCode error) noexcept {
@@ -181,12 +192,12 @@ Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& ou
         }
 
         String label(out.labels.GetAllocator());
-        auto named =
-            enumerator.displayName.Size() != 0
-                ? label.TryAssign(ViewOf(enumerator.displayName))
-                : DefaultDisplayName(ViewOf(enumerator.toolName.Size() != 0 ? enumerator.toolName
-                                                                            : enumerator.name),
-                                     label);
+        auto named = enumerator.displayName.Size() != 0
+                         ? label.TryAssign(EditorTextView(enumerator.displayName))
+                         : DefaultDisplayName(EditorTextView(enumerator.toolName.Size() != 0
+                                                                 ? enumerator.toolName
+                                                                 : enumerator.name),
+                                              label);
         if (!named) {
             return named;
         }
