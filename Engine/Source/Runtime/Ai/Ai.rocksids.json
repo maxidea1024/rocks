@@ -3,6 +3,20 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::BehaviorTree::blackboardAsset",
+      "id": "53ba3f9aff434103b40b44b80d793be7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BehaviorTree::rootNode",
+      "id": "a0f1deaa7cdf4be4a2920148d0008da3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BlackboardComponent::defaultBlackboardAsset_",
       "id": "26f8419cbc1d44479a49cffae47a7a16",
       "aliases": [],
@@ -170,6 +184,153 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::BtCompositeNode::applyDecoratorScope",
+      "id": "abeca2bc4c594edbb63b03c91c5c787d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtCompositeNode::children",
+      "id": "d99c2965cbe1416ea78382c30524504c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtCompositeNode::decoratorOps",
+      "id": "11fcbe324eed47bebb06f9a9bd9f608e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtCompositeNode::decorators",
+      "id": "a56e491f45054e1eab8bb3f89f87688e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtCompositeNode::services",
+      "id": "ab5b8d7982c04e4fad63cf2b0d461267",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecorator::flowAbortMode",
+      "id": "e5bb1c5644de4551af76f8d353990252",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecorator::inverseCondition",
+      "id": "66c326da9bf74fae91997947c02d39fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorLogic::number",
+      "id": "043b50a70aa342de8dffa72d342b303f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorLogic::operation",
+      "id": "14a1cd7c79c74899a9632710336a5cd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtNode::nodeName",
+      "id": "d6ba7fef6139437dba9ad0f00b1cee49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtService::callTickOnSearchStart",
+      "id": "beeea8311d444edf87e00794564ea7d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtService::interval",
+      "id": "830348dce66142b5a39ca2be510371ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtService::randomDeviation",
+      "id": "33806d582ebb4441a170b1c4378c45d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtService::restartTimerOnEachActivation",
+      "id": "cd063e8a6f024399b16a35e467594d11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskNode::decoratorOps",
+      "id": "ac5435564ef24225933baceeb9c15084",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskNode::decorators",
+      "id": "7b53f78ead574dcfbb60df1460a7e753",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskNode::ignoreRestartSelf",
+      "id": "7db10bb4940541e0b777f679a22e3fb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskNode::services",
+      "id": "a41a8aabd00a44e0ab1906621fc8352d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskRunBehavior::behaviorAsset",
+      "id": "95e23e16521a419ab9171d1b6069af16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskRunBehaviorDynamic::defaultBehaviorAsset",
+      "id": "fc04dedd8bc54d8f99c648fe86be0ac8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskRunBehaviorDynamic::injectionTag",
+      "id": "bff7e179d4234e6daf11ef2d79889614",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ArithmeticKeyOperation",
       "id": "1e25de55b06d49a0ba1a731d14da2f33",
@@ -180,6 +341,13 @@
       "kind": "type",
       "name": "rocks::BasicKeyOperation",
       "id": "fe2ce98b53d54d679053bdafe953bd7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BehaviorTree",
+      "id": "ed6681b5c13b4fbfa6664c9861349e34",
       "aliases": [],
       "retired": false
     },
@@ -222,6 +390,97 @@
       "kind": "type",
       "name": "rocks::BlackboardKeyType",
       "id": "1515dc7b1da74735b0db8488067a1005",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtAuxiliaryNode",
+      "id": "6d003560d3dd45ada4111bb5aa471c6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtCompositeNode",
+      "id": "eed53b1cb41645b1b2a0d75e34b4bd85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtDecorator",
+      "id": "730c03861b3d408eac3473d022c2bac9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtDecoratorLogic",
+      "id": "7a09c79a86cf4964aeca43e7c664fa68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtDecoratorLogicOp",
+      "id": "bb23edcadda74bd2b01e3e96f607c070",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtFlowAbortMode",
+      "id": "e0da1d082f284c95ba87aa3e21079c6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtNode",
+      "id": "e3c7e492358848669b9224bce0afa452",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtSelector",
+      "id": "582456de191a42458f879ef12efe658b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtSequence",
+      "id": "4c462a3e35354d72b2d7182b6ab3d3d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtService",
+      "id": "69c5f5a2b33e43c2ace1877493d23ddf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskNode",
+      "id": "97cec51881aa451085dcdb28fbd8a6d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskRunBehavior",
+      "id": "f6bd5a6893944d6e9652cab104defe11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskRunBehaviorDynamic",
+      "id": "ee5e9bfd8b4e45dabaa8f481dbf2045d",
       "aliases": [],
       "retired": false
     },

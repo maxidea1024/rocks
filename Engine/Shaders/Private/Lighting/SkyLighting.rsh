@@ -16,6 +16,7 @@
 #include "/Engine/Private/Shading/EnvironmentBrdf.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
+#include "/Engine/Private/Shading/HairShading.rsh"
 #include "/Engine/Private/Lighting/ReflectionCaptures.rsh"
 
 // mip ↔ roughness 휴리스틱(UE REFLECTION_CAPTURE_ROUGHEST_MIP 1·ROUGHNESS_MIP_SCALE 1.2)이다.
@@ -173,10 +174,11 @@ float3 SkyLightingBackfaceDiffuse(ShadingParameters shading, float3 normal) {
 // capture도 없으면 0이다. clearCoatLayers면 Deferred와 같은 두 층(위층 반사 + (1 − F) 바닥층)과 색 remap을 쓴다 —
 // UE forward 반사에는 없다(32.3절 차이, EnvBRDF는 Forward 근사). ClearCoat 아래 법선(32.4절 RS9a2)이 켜지면 확산 SH
 // 방향과 두 층의 바닥층 반사 방향이 아래 법선의 거울 방향이고, 위층·NoV는 위 법선이다.
-LightingSplit ForwardSkyLighting(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness, float ao,
-                          float indirectOcclusion, float3 P, float4 svPosition, float viewDepth,
-                          bool clearCoatLayers) {
+LightingSplit ForwardSkyLightingSurface(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness,
+                                        float ao, float indirectOcclusion, float3 P, float4 svPosition, float viewDepth,
+                                        bool clearCoatLayers) {
     const bool sky = SkyLightingPresent();
+
     const float noV = saturate(dot(normal, cameraVector));
     const SkyLightingColors colors = SkyLightingSurfaceColors(shading, roughness, noV, clearCoatLayers);
     const float3 diffuseColor = SkyLightingIndirectDiffuseColor(shading, colors.diffuse);
@@ -216,6 +218,27 @@ LightingSplit ForwardSkyLighting(ShadingParameters shading, float3 normal, float
     return MakeLightingSplit(diffuse, specular * indirectOcclusion * AmbientOcclusionMultiBounce(colors.specular, ao));
 }
 
+// Hair(32.11절 RS9c — UE forward BasePassPixelShader.usf:1345–1355·1499): sky 확산 색은 EvaluateEnvHair, SH 조회 방향은
+// 그 가상 반사 방향이고 반사는 더하지 않는다. 다른 모델은 ForwardSkyLightingSurface다(한 변수로 돌려준다 — FXC X4000).
+LightingSplit ForwardSkyLighting(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness, float ao,
+                          float indirectOcclusion, float3 P, float4 svPosition, float viewDepth,
+                          bool clearCoatLayers) {
+    LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
+    if (shading.shadingModel == ShadingModelHair) {
+        float3 lookup;
+        const float3 hairColor = HairEnvDiffuseColor(shading, cameraVector, normal, lookup);
+        if (SkyLightingPresent()) {
+            result.diffuse = SkyLightingShDiffuse(lookup) * skyLightColor.rgb * hairColor * indirectOcclusion *
+                             AmbientOcclusionMultiBounce(shading.baseColor, ao);
+        }
+    } else {
+        result = ForwardSkyLightingSurface(shading, normal, cameraVector, roughness, ao, indirectOcclusion, P, svPosition,
+                                           viewDepth, clearCoatLayers);
+    }
+
+    return result;
+}
+
 #ifdef SKY_LIGHTING_PREINTEGRATED_GF
 // UE EnvBRDF(PreintegratedGF bilinear clamp — Load 넷, texel 중심 (i + 0.5) ÷ 크기)다.
 float3 SkyLightingEnvBrdfF90(float3 specularColor, float f90, float roughness, float noV) {
@@ -248,9 +271,10 @@ float3 SkyLightingEnvBrdf(float3 specularColor, float roughness, float noV) {
 // occlusion, F = EnvBRDF(0.04, coat roughness).x × coat). ClearCoat 아래 법선(32.4절 RS9a2)이 켜지면 확산 SH 방향은
 // 아래 법선, 바닥층 반사 방향은 아래 법선의 거울 방향(off-specular 없음 — ReflectionEnvironmentPixelShader.usf:
 // 201–208)이고, 위층·NoV·specular occlusion은 위 법선이다.
-LightingSplit DeferredSkyLighting(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness,
-                           float gbufferAo, float screenAo, float3 P, float4 svPosition, float viewDepth) {
+LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness,
+                                         float gbufferAo, float screenAo, float3 P, float4 svPosition, float viewDepth) {
     const bool sky = SkyLightingPresent();
+
     const float ao = gbufferAo * screenAo;
     const float noV = saturate(dot(normal, cameraVector));
     const bool clearCoatLayers = SkyLightingUsesClearCoatLayers(shading);
@@ -295,6 +319,26 @@ LightingSplit DeferredSkyLighting(ShadingParameters shading, float3 normal, floa
     }
 
     return MakeLightingSplit(diffuse, specular);
+}
+
+// Hair(32.11절 RS9c — UE SkyLightingDiffuseShared.ush:113–120, ReflectionEnvironmentPixelShader.usf:650): sky 확산 색은
+// EvaluateEnvHair(가중 1), SH 조회 방향은 그 가상 반사 방향이고 반사 합성은 하지 않는다. 다른 모델은
+// DeferredSkyLightingSurface다(한 변수로 돌려준다 — FXC X4000).
+LightingSplit DeferredSkyLighting(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness,
+                           float gbufferAo, float screenAo, float3 P, float4 svPosition, float viewDepth) {
+    LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
+    if (shading.shadingModel == ShadingModelHair) {
+        float3 lookup;
+        const float3 hairColor = HairEnvDiffuseColor(shading, cameraVector, normal, lookup);
+        if (SkyLightingPresent()) {
+            result.diffuse = min(gbufferAo, screenAo) * SkyLightingShDiffuse(lookup) * skyLightColor.rgb * hairColor;
+        }
+    } else {
+        result = DeferredSkyLightingSurface(shading, normal, cameraVector, roughness, gbufferAo, screenAo, P, svPosition,
+                                            viewDepth);
+    }
+
+    return result;
 }
 #endif
 

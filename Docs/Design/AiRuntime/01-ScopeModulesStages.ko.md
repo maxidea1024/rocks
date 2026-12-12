@@ -99,6 +99,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 
 ### 1.7 개정 이력
 
+- 개정 6(2026-12-12): AI2a 구현 — 구현에서 정한 세부를 3장에 반영(실행 노드 view·`MakeNode`, 부모·깊이·가지 번호, 자식 수 상한, composite·task가 아닌 자식, 종류 불일치·정렬 오류, special memory 정렬, 시험 fixture 모듈 `AiTestFixtures`).
 - 개정 5(2026-12-12): AI2 나눔(AI2a–AI2d)과 AI2a 설계 — behavior tree 에셋·에셋 노드 클래스·실행 노드·template 묶음·template 만들기·패키지(3장), 결정 AID12(노드 형태)–AID15.
 - 개정 4(2026-12-12): AI1b 설계 — Struct key(2.11.1절), 기본 blackboard 에셋 로드(2.11.2절 — `ComponentBlackboardAssetSlot`), 패키지 왕복(2.11.3절), UE와 다른 점 16–18(2.9절), Ai private 의존.
 - 개정 3(2026-12-12): AI1a 구현 — 동기 등록을 UE처럼 부모 사슬 전체로(2.8절), 동기 초기 복사는 자기 에셋 key만(2.5절), key 선택자 `InitSelection`의 부모 덮어쓰기(2.7절), 중복 key 검사를 사슬 전체로(2.4절), 설명 문자열 세부(2.2절), component API 이름 `Brain()`·시험 함수(2.5절), UE와 다른 점 12–15(2.9절). 모듈 할당기를 두지 않는다.

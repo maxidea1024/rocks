@@ -39,6 +39,26 @@ constexpr double EyeCausticBase = 0.8;
 constexpr double EyeCausticScale = 0.2;
 // 홍채 법선 설정의 차이 코드 중심(UE 128/255)이다.
 constexpr double IrisNormalCodeCenter = 128.0 / 255.0;
+// Hair BSDF 상수(셰이더 Shading/HairShading.rsh와 같다 — 32.11절 RS9c)다.
+constexpr double HairIndexOfRefraction = 1.55;
+constexpr double HairMinGaussianWidth = 0.01;
+constexpr double HairMinRoughness = 1.0 / 255.0;
+constexpr double HairShift = 0.035;
+constexpr double HairCosPhiEpsilon = 1e-4;
+constexpr double HairRefractedScaleA = 1.19;
+constexpr double HairRefractedScaleB = 0.36;
+constexpr double HairTransmissionNpScale = -3.65;
+constexpr double HairTransmissionNpBias = -3.98;
+constexpr double HairTrtNpScale = 17.0;
+constexpr double HairTrtNpBias = -16.78;
+constexpr double HairTrtExponent = 0.8;
+constexpr double HairTransmissionHScale = 0.6;
+constexpr double HairTransmissionHCosPhi = 0.8;
+constexpr double HairKajiyaWrap = 1.0;
+constexpr double HairKajiyaBlend = 0.33;
+constexpr double HairKajiyaMinLuminance = 0.0001;
+constexpr double HairEnvironmentArea = 0.2;
+constexpr double HairAcosFastSlope = -0.156583;
 constexpr double HsvBranchlessEpsilon = 1.0e-10;
 // 이중 반사 해독 상수다(Shared/SubsurfaceProfileLayout.h SubsurfaceDualSpecular*·
 // SubsurfaceMaxDualSpecularRoughness — UE GetSubsurfaceProfileDualSpecular).
@@ -639,6 +659,8 @@ ReferenceSurface ApplyReferenceSurfaceRules(const ReferenceSurface& source) noex
         surface.roughness = math::Clamp(surface.roughness, 0.0, ClearCoatMaxBottomRoughness);
     } else if (surface.shadingModel == ShadingModel::Cloth) {
         surface.customData0 = Saturate(surface.customData0);
+    } else if (surface.shadingModel == ShadingModel::Hair) {
+        surface.customData0 = Saturate(surface.customData0);
     } else if (surface.shadingModel == ShadingModel::Eye) {
         surface.customData0 = Saturate(surface.customData0);
         surface.customData1 = Saturate(surface.customData1);
@@ -722,6 +744,12 @@ ReferenceLightSplit ReferenceLightContributionSplit(
     case ShadingModel::Eye:
         terms = EyeTerms(surface, shading, normal, toCamera, area);
         break;
+    case ShadingModel::Hair:
+        // UE HairBxDF — 투과 몫만, SSS 그림자를 BSDF 안에서도 읽고 Backlit 입력은 1이다(32.11절).
+        terms.transmission = ReferenceHairShading(surface, area.specularL, toCamera, normal,
+                                                  shadow.transmission, 1.0, 0.0) *
+                             area.falloff;
+        break;
     case ShadingModel::SubsurfaceProfile: {
         // 투과 광원(그림자 광원만 — 칸 5 표지)이다(32.6.19절, point는 32.7절).
         const bool transmissionActive =
@@ -780,6 +808,111 @@ Vec3d ReferenceOctahedralDecode(const Vec2d& code) noexcept {
     }
 
     return n.NormalizedOr(Vec3d(0.0, 0.0, 0.0));
+}
+
+namespace {
+
+// 셰이더 HairAcosFast(UE acosFast — Eberly 1차 다항식)다.
+double ReferenceHairAcosFast(double inX) noexcept {
+    const double x = math::Abs(inX);
+    double result = HairAcosFastSlope * x + 0.5 * Pi;
+    result *= platform::PlatformMath::Sqrt(1.0 - x);
+    return inX >= 0.0 ? result : Pi - result;
+}
+
+double ReferenceHairGaussian(double width, double theta) noexcept {
+    return platform::PlatformMath::Exp(-0.5 * Pow2(theta) / (width * width)) /
+           (platform::PlatformMath::Sqrt(2.0 * Pi) * math::Max(width, HairMinGaussianWidth));
+}
+
+double ReferenceHairFresnel(double cosTheta) noexcept {
+    const double f0 = Pow2((1.0 - HairIndexOfRefraction) / (1.0 + HairIndexOfRefraction));
+    return f0 + (1.0 - f0) * Pow5(1.0 - cosTheta);
+}
+
+Vec3d ReferenceHairPow(const Vec3d& base, double exponent) noexcept {
+    return Vec3d(platform::PlatformMath::Pow(math::Abs(base.x), exponent),
+                 platform::PlatformMath::Pow(math::Abs(base.y), exponent),
+                 platform::PlatformMath::Pow(math::Abs(base.z), exponent));
+}
+
+} // namespace
+
+Vec3d ReferenceHairShading(const ReferenceSurface& surface, const Vec3d& L, const Vec3d& V,
+                           const Vec3d& N, double shadow, double backlit, double area) noexcept {
+    // 셰이더 ShadingParameters 값이다(roughness는 Hair 하한 1/255, 다른 칸은 saturate).
+    const double roughness = math::Clamp(Saturate(surface.roughness), HairMinRoughness, 1.0);
+    const double metallic = Saturate(surface.metallic);
+    const double specular = Saturate(surface.specular);
+    const Vec3d& baseColor = surface.baseColor;
+    const double VoL = Dot(V, L);
+    const double sinThetaL = math::Clamp(Dot(N, L), -1.0, 1.0);
+    const double sinThetaV = math::Clamp(Dot(N, V), -1.0, 1.0);
+    const double asinV = 0.5 * Pi - ReferenceHairAcosFast(sinThetaV);
+    const double asinL = 0.5 * Pi - ReferenceHairAcosFast(sinThetaL);
+    const double cosThetaD = platform::PlatformMath::Cos(0.5 * math::Abs(asinV - asinL));
+    const Vec3d Lp = L - N * sinThetaL;
+    const Vec3d Vp = V - N * sinThetaV;
+    const double cosPhi =
+        Dot(Lp, Vp) / platform::PlatformMath::Sqrt(Dot(Lp, Lp) * Dot(Vp, Vp) + HairCosPhiEpsilon);
+    const double cosHalfPhi = platform::PlatformMath::Sqrt(Saturate(0.5 + 0.5 * cosPhi));
+    const double refracted = HairRefractedScaleA / cosThetaD + HairRefractedScaleB * cosThetaD;
+    const double alpha[3] = {-HairShift * 2.0, HairShift, HairShift * 4.0};
+    const double roughness2 = Pow2(roughness);
+    const double width[3] = {area + roughness2, area + roughness2 / 2.0, area + roughness2 * 2.0};
+
+    const double sa = platform::PlatformMath::Sin(alpha[0]);
+    const double ca = platform::PlatformMath::Cos(alpha[0]);
+    const double shiftR =
+        2.0 * sa *
+        (ca * cosHalfPhi * platform::PlatformMath::Sqrt(1.0 - sinThetaV * sinThetaV) +
+         sa * sinThetaV);
+    const double mpR = ReferenceHairGaussian(width[0] * platform::PlatformMath::Sqrt(2.0) * cosHalfPhi,
+                                             sinThetaL + sinThetaV - shiftR);
+    const double npR = 0.25 * cosHalfPhi;
+    const double fpR = ReferenceHairFresnel(platform::PlatformMath::Sqrt(Saturate(0.5 + 0.5 * VoL)));
+    const double r = mpR * npR * fpR * (specular * 2.0) * Lerp(1.0, backlit, Saturate(-VoL));
+    Vec3d S(r, r, r);
+
+    const double mpTt = ReferenceHairGaussian(width[1], sinThetaL + sinThetaV - alpha[1]);
+    const double a = 1.0 / refracted;
+    const double h = cosHalfPhi * (1.0 + a * (HairTransmissionHScale - HairTransmissionHCosPhi * cosPhi));
+    const double fTt =
+        ReferenceHairFresnel(cosThetaD * platform::PlatformMath::Sqrt(Saturate(1.0 - h * h)));
+    const double fpTt = Pow2(1.0 - fTt);
+    const Vec3d tpTt = ReferenceHairPow(
+        baseColor, 0.5 * platform::PlatformMath::Sqrt(1.0 - Pow2(h * a)) / cosThetaD);
+    const double npTt =
+        platform::PlatformMath::Exp(HairTransmissionNpScale * cosPhi + HairTransmissionNpBias);
+    S = S + tpTt * (mpTt * npTt * fpTt * backlit);
+
+    const double mpTrt = ReferenceHairGaussian(width[2], sinThetaL + sinThetaV - alpha[2]);
+    const double fTrt = ReferenceHairFresnel(cosThetaD * 0.5);
+    const double fpTrt = Pow2(1.0 - fTrt) * fTrt;
+    const Vec3d tpTrt = ReferenceHairPow(baseColor, HairTrtExponent / cosThetaD);
+    const double npTrt = platform::PlatformMath::Exp(HairTrtNpScale * cosPhi + HairTrtNpBias);
+    S = S + tpTrt * (mpTrt * npTrt * fpTrt);
+
+    // KajiyaKay 다중 산란 근사다.
+    const double kajiya = 1.0 - math::Abs(Dot(N, L));
+    const Vec3d fakeNormal = (V - N * Dot(V, N)).NormalizedOr(Vec3d(0.0, 0.0, 0.0));
+    const double fakeNoL = Saturate((Dot(fakeNormal, L) + HairKajiyaWrap) / Pow2(1.0 + HairKajiyaWrap));
+    const double scatter = (1.0 / Pi) * Lerp(fakeNoL, kajiya, HairKajiyaBlend) * metallic;
+    const double luminance = ReferenceLuminance(baseColor);
+    const double inverse = 1.0 / math::Max(luminance, HairKajiyaMinLuminance);
+    const Vec3d tint = shadow < 1.0 ? ReferenceHairPow(baseColor * inverse, 1.0 - shadow)
+                                    : Vec3d(1.0, 1.0, 1.0);
+    const Vec3d root = ReferenceHairPow(baseColor, 0.5);
+    S = S + Multiply(root, tint) * scatter;
+    return Vec3d(math::Max(S.x, 0.0), math::Max(S.y, 0.0), math::Max(S.z, 0.0));
+}
+
+Vec3d ReferenceHairEnvDiffuseColor(const ReferenceSurface& surface, const Vec3d& V, const Vec3d& N,
+                                   Vec3d& lookup) noexcept {
+    lookup = (V - N * Dot(V, N)).NormalizedOr(Vec3d(0.0, 0.0, 0.0));
+    const Vec3d value =
+        ReferenceHairShading(surface, lookup, V, N, 1.0, 0.0, HairEnvironmentArea) * (2.0 * Pi);
+    return Vec3d(math::Min(value.x, 1.0), math::Min(value.y, 1.0), math::Min(value.z, 1.0));
 }
 
 Vec2d ReferenceIrisNormalCode(const Vec3d& normal, const Vec3d& pixelNormal) noexcept {

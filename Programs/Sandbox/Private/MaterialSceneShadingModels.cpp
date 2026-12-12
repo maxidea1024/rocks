@@ -1025,6 +1025,17 @@ ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
         return surface;
     }
 
+    if (run.kind == ShadingModelSceneKind::Hair) {
+        // Hair 큐브(32.11절 RS9c)다: metallic = Scatter, customData0 = Backlit, specular 기본 0.5.
+        ReferenceSurface surface;
+        surface.baseColor = Vec3d(HairCubeBaseColor[0], HairCubeBaseColor[1], HairCubeBaseColor[2]);
+        surface.metallic = HairCubeScatter[cube];
+        surface.roughness = HairCubeRoughness[cube];
+        surface.shadingModel = ShadingModel::Hair;
+        surface.customData0 = HairCubeBacklit;
+        return surface;
+    }
+
     if (run.kind == ShadingModelSceneKind::Eye) {
         // Eye 큐브(32.10절 RS9b5a)다. TangentOutput 출력 큐브의 IrisPlaneNormal 코드는 정규화한
         // 출력의 팔면체 코드(Forward+ float 그대로, Deferred는 D 양자화 — QuantizedSurface)다.
@@ -1093,6 +1104,8 @@ uint32 ShadingModelSceneCubeCount(const ShadingModelSceneReadback& run) noexcept
         return SubsurfaceProfileCubeCount;
     case ShadingModelSceneKind::Eye:
         return EyeCubeCount;
+    case ShadingModelSceneKind::Hair:
+        return HairCubeCount;
     default:
         return ShadingModelCubeCount;
     }
@@ -1119,6 +1132,8 @@ const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept
         return "scene I";
     case ShadingModelSceneKind::Eye:
         return "scene J";
+    case ShadingModelSceneKind::Hair:
+        return "scene K";
     default:
         return "scene G";
     }
@@ -1286,6 +1301,141 @@ void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadbac
           "scene H bottom normal output visibly changes the direct lighting");
     check(offMismatches == 0, "scene H cube without a bottom normal output matches the CPU "
                               "reference without the setting within tolerance");
+}
+
+Vec3d ShadingModelPixelNormal(const ShadingModelSceneReadback& run,
+                              const ShadingModelPixel& pixel) noexcept {
+    const uint32 cube = pixel.id / 8;
+    if (run.kind != ShadingModelSceneKind::Hair || cube >= HairCubeCount) {
+        return pixel.normal;
+    }
+
+    const Vec3d bitangent = Cross(pixel.normal, pixel.tangent);
+    return (pixel.tangent * HairCubeTangent[cube][0] + bitangent * HairCubeTangent[cube][1] +
+            pixel.normal * HairCubeTangent[cube][2])
+        .NormalizedOr(pixel.normal);
+}
+
+void CheckHairScene(const char* label, const ShadingModelSceneReadback& run,
+                    ShadingModelSceneCheck check) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const usize colorBytes = pixelCount * 4 * sizeof(uint16);
+    const bool ready =
+        run.present && run.kind == ShadingModelSceneKind::Hair && run.pixels.Size() == pixelCount &&
+        run.directForward.Size() == colorBytes && run.directDeferred.Size() == colorBytes &&
+        run.shadowedForward.Size() == colorBytes && run.shadowedDeferred.Size() == colorBytes &&
+        (!run.deferredCustomData || run.gbufferD.Size() == pixelCount * 4);
+    check(ready, "scene K frames read back");
+    if (!ready) {
+        return;
+    }
+
+    check(run.deferredHasCustomData == run.deferredCustomData,
+          "scene K Deferred view creates GBuffer D when the format takes it");
+    uint32 compared[HairCubeCount] = {};
+    uint32 codeMismatches = 0;
+    uint32 mismatches[2] = {};
+    uint32 pathMismatches = 0;
+    uint32 shadowedPathMismatches = 0;
+    uint32 darkened = 0;
+    uint32 lit = 0;
+    const uint32 allLights = (1u << ShadingModelLightCount) - 1;
+    for (int32 y = 0; y < run.size.y; ++y) {
+        for (int32 x = 0; x < run.size.x; ++x) {
+            if (!Interior(run.pixels, run.size, x, y)) {
+                continue;
+            }
+
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            ShadingModelPixel pixel = run.pixels[index];
+            const uint32 cube = pixel.id / 8;
+            if (cube >= HairCubeCount) {
+                continue;
+            }
+
+            ++compared[cube];
+            // 셰이딩 법선은 hair tangent다(머티리얼 normal 입력 — GBuffer A·D xy가 이 값).
+            pixel.normal = ShadingModelPixelNormal(run, run.pixels[index]);
+            const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            if (run.deferredCustomData) {
+                const render::GBufferTexels texels =
+                    render::EncodeGBuffer(EncodedSurface(surface, pixel.normal), {});
+                const uint8* stored = run.gbufferD.Data() + index * 4;
+                bool same = true;
+                for (uint32 channel = 0; channel < 4; ++channel) {
+                    same = same && math::Abs(static_cast<double>(
+                                       static_cast<int32>(stored[channel]) - texels.d[channel])) <=
+                                       CustomDataByteTolerance;
+                }
+
+                if (!same && codeMismatches++ < PrintedMismatches) {
+                    printf("    %s scene K GBuffer D (%d, %d) cube %u = (%u, %u, %u, %u), expected "
+                           "(%u, %u, %u, %u)\n",
+                           label, x, y, cube, stored[0], stored[1], stored[2], stored[3],
+                           texels.d[0], texels.d[1], texels.d[2], texels.d[3]);
+                }
+            }
+
+            const Vec3d forward = ColorAt(run.directForward, index);
+            const Vec3d deferred = ColorAt(run.directDeferred, index);
+            const ReferenceLightShadow unshadowed;
+            const Vec3d expected[2] = {
+                ExpectedDirectOf(run, pixel, surface, 0, allLights, unshadowed),
+                ExpectedDirectOf(run, pixel, surface, 1, allLights, unshadowed)};
+            lit += ChannelSum(expected[0]) > EyeShadowDarkening ? 1u : 0u;
+            const Vec3d actual[2] = {forward, deferred};
+            for (uint32 path = 0; path < 2; ++path) {
+                if (path == 1 && !run.deferredCustomData) {
+                    continue;
+                }
+
+                if (!Within(actual[path], expected[path], ReferenceAbsoluteTolerance,
+                            ReferenceRelativeTolerance) &&
+                    mismatches[path]++ < PrintedMismatches) {
+                    printf("    %s scene K %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU (%.5f, "
+                           "%.5f, %.5f)\n",
+                           label, path == 0 ? "Forward+" : "Deferred", x, y, cube, actual[path].x,
+                           actual[path].y, actual[path].z, expected[path].x, expected[path].y,
+                           expected[path].z);
+                }
+            }
+
+            if (run.deferredCustomData) {
+                pathMismatches +=
+                    Within(deferred, forward, PathAbsoluteTolerance, PathRelativeTolerance) ? 0u
+                                                                                            : 1u;
+                shadowedPathMismatches += Within(ColorAt(run.shadowedDeferred, index),
+                                                 ColorAt(run.shadowedForward, index),
+                                                 PathAbsoluteTolerance, PathRelativeTolerance)
+                                              ? 0u
+                                              : 1u;
+            }
+
+            darkened += ChannelSum(forward) - ChannelSum(ColorAt(run.shadowedForward, index)) >
+                                EyeShadowDarkening
+                            ? 1u
+                            : 0u;
+        }
+    }
+
+    printf("    %s scene K direct: compared %u %u, lit %u, D code %u, mismatches %u/%u, path %u, "
+           "shadowed path %u, darkened %u\n",
+           label, compared[0], compared[1], lit, codeMismatches, mismatches[0], mismatches[1],
+           pathMismatches, shadowedPathMismatches, darkened);
+    check(compared[0] >= MinimumCubePixels && compared[1] >= MinimumCubePixels &&
+              lit >= MinimumFrontPixels,
+          "scene K compares lit pixels of both Hair cubes");
+    if (run.deferredCustomData) {
+        check(codeMismatches == 0, "scene K GBuffer D matches the CPU Hair encoding");
+        check(mismatches[1] == 0,
+              "scene K Deferred direct lighting matches the CPU Hair reference");
+        check(pathMismatches == 0, "scene K Forward+ and Deferred direct lighting match");
+        check(shadowedPathMismatches == 0,
+              "scene K Forward+ and Deferred shadowed lighting match (SSS shadow density 1)");
+    }
+
+    check(mismatches[0] == 0, "scene K Forward+ direct lighting matches the CPU Hair reference");
+    check(darkened >= MinimumFrontPixels, "scene K shadows darken the Hair lighting");
 }
 
 void CheckEyeScene(const char* label, const ShadingModelSceneReadback& run,

@@ -340,6 +340,7 @@ TEST(Input_TouchIndexAllocator) {
     allocator.EndFrame();
     CHECK(allocator.Acquire(1) == 0);
     CHECK(StringView(KeyName(Key::Back)) == StringView("Back"));
+    CHECK(StringView(KeyName(Key::Pause)) == StringView("Pause"));
 }
 
 } // namespace input_touch_tests_file

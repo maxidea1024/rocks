@@ -97,6 +97,11 @@ inline constexpr VectorImageKey Play = VectorImageKey::FromPath("Common/Play");
 // Tryout 끝내기다(UE "PlayWorld.StopPlaySession" — 주 툴바 Stop, Docs/Design/RocksStrata
 // 35.13절 5, Rocks가 그린 둥근 사각형 SVG).
 inline constexpr VectorImageKey Stop = VectorImageKey::FromPath("Common/Stop");
+// Tryout pause·한 프레임 진행이다(UE "PlayWorld.PausePlaySession"·"PlayWorld.SingleFrameAdvance" —
+// 주 툴바 Pause·Skip, 35.14절 4, Rocks가 그린 두 막대·삼각형과 막대 SVG). Resume은 Play 아이콘이다
+// (UE "PlayWorld.ResumePlaySession"도 재생 삼각형이다).
+inline constexpr VectorImageKey Pause = VectorImageKey::FromPath("Common/Pause");
+inline constexpr VectorImageKey Skip = VectorImageKey::FromPath("Common/Skip");
 inline constexpr VectorImageKey Settings = VectorImageKey::FromPath("Common/Settings");
 // 색 선택 아이콘이다(Docs/Design/UiToolkit 25.2절 — UE ColorPicker.EyeDropperLarge·ModeWheel·
 // ModeSpectrum·ColorThemes·ColorThemesSmall·ColorThemesOff, 사각형 모드는 Rocks 추가).

@@ -61,7 +61,8 @@ class ShellProjectSwitch;
 // 검사(20.11절)는 toolBar의 블록 순서·다시 짓기·그림을 본다. Save Content 검사(33.10절 10)는
 // exits 사슬로 saveContent 물음을 열어 Cancel·Save Selected·Don't Save를 본다(null이면 실패).
 // Sparks 사전 검사(34장)는 sparksDictionary가 파일을 쓰지 않았고 메모리 글자에 절이 있는지 본다.
-// Tryout 검사(35.13절 6)는 self-test 프로젝트에서 tryout으로 Play·Stop·레벨 닫기를 본다.
+// Tryout 검사(35.13절 6·35.14절 5)는 self-test 프로젝트에서 tryout으로 Play·Pause·Skip·Resume·
+// Stop·레벨 닫기를 본다.
 int32 RunShellSelfTest(
     Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
     const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
