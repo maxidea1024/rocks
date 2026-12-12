@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 203(2026-12-12): EI4a3c2 상세(25장 29.16절 — `Asset(...)` 리터럴 참조가 대상 에셋 TypeId를 싣는다, `ScriptLiteralRequest::target`, ScriptAssets `Soft` 리터럴 공급자, 하드 자리 사유 EI4c).
 - 개정 202(2026-12-12): EI4a3c1 구현(25장 29.15절 — `AssetLoader::AssetType`, ScriptAssets `Assets.Find<T>`).
 - 개정 201(2026-12-12): EI4a3c 상세(25장 29.14절 — a3c1 `Assets.Find<T>`·`AssetLoader::AssetType`, a3c2 런타임 Soft `Asset(...)`는 리터럴 참조의 타입 ID 형식 변경과 함께).
 - 개정 200(2026-12-12): EI4a3b 구현(25장 29.13절 — instance당 진행 중 로드 32 admission 대기열, 완료 callback·프레임 끝 admission, callback 할당 실패는 원소 실패 a3b-D2).
