@@ -865,7 +865,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase,
-                     options.showcaseTour, options.sky);
+                     options.showcaseTour, options.sky, options.showcaseFocus);
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;

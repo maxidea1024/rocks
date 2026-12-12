@@ -268,9 +268,9 @@
                 "parameterName": "Scattering",
                 "parameterId": "1e567cc5-7ea2-5213-82ff-6c09e0f248e0",
                 "defaultValue": {
-                  "r": 0.002,
-                  "g": 0.004,
-                  "b": 0.005,
+                  "r": 0.0001,
+                  "g": 0.0002,
+                  "b": 0.0002,
                   "a": 1.0
                 }
               }
@@ -286,9 +286,9 @@
                 "parameterName": "Absorption",
                 "parameterId": "d41933e7-0598-5f71-8577-65887a7f781c",
                 "defaultValue": {
-                  "r": 0.005,
-                  "g": 0.002,
-                  "b": 0.001,
+                  "r": 0.0015,
+                  "g": 0.0004,
+                  "b": 0.0002,
                   "a": 1.0
                 }
               }

@@ -2146,8 +2146,9 @@ def m_showcase_water(g):
               BaseColor=g.vector_param("WaterColor", (0.1, 0.2, 0.3)),
               Roughness=g.scalar_param("Roughness", 0.05),
               Opacity=g.scalar_param("Coverage", 0.1),
-              WaterScatteringCoefficients=g.vector_param("Scattering", (0.002, 0.004, 0.005)),
-              WaterAbsorptionCoefficients=g.vector_param("Absorption", (0.005, 0.002, 0.001)),
+              # 기본은 맑은 물(20.23절 — 뒷줄까지 300 cm 투과 약 0.62·0.88·0.92)이다.
+              WaterScatteringCoefficients=g.vector_param("Scattering", (0.0001, 0.0002, 0.0002)),
+              WaterAbsorptionCoefficients=g.vector_param("Absorption", (0.0015, 0.0004, 0.0002)),
               WaterPhaseG=g.scalar_param("PhaseG", 0.3),
               ColorScaleBehindWater=g.vector_param("BehindScale", (0.8, 0.9, 1.0)),
               Normal=normal)

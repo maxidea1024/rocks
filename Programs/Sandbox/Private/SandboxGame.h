@@ -23,7 +23,8 @@ struct SandboxGame {
 
     explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {},
                          SandboxShowcase selected = SandboxShowcase::None, bool startTour = false,
-                         SandboxSky selectedSky = SandboxSky::Atmosphere) noexcept;
+                         SandboxSky selectedSky = SandboxSky::Atmosphere,
+                         const char* focusExhibit = nullptr) noexcept;
 
     // config.worldSubsystems가 자기 멤버를 가리키므로 복사하지 않는다.
     SandboxGame(const SandboxGame&) = delete;
@@ -39,6 +40,8 @@ struct SandboxGame {
     bool showcaseTour = false;
     // 하늘 구성이다(`--sky` — Docs/Design/Renderer 28.10.2절).
     SandboxSky sky = SandboxSky::Atmosphere;
+    // 이 전시물 앞에서 시작한다(`--showcase-focus` — MaterialSystem 20.23절, null이면 전경).
+    const char* showcaseFocus = nullptr;
 };
 
 // SandboxPawn 등을 엔진 TypeRegistry에 등록한다(EngineConfig::registerTypes).

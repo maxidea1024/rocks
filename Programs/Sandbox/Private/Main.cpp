@@ -64,6 +64,9 @@
 //                                  쿠킹 규칙은 --showcase와 같다).
 //                                  --showcase-tour는 자동 투어(카메라 루프 — 20.12절)로 시작한다
 //                                  (T 키가 투어와 자유 이동을 바꾼다)
+//                                  --showcase-focus <name>은 그 전시물(머티리얼 이름 — 예
+//                                  MI_WaterClear) 앞에서 자유 이동으로 시작한다(20.23절 — 투어와
+//                                  같이 줄 수 없다)
 //                                  --export-sparks-dictionary <path>는 창 없이 엔진을 시작해 첫
 //                                  프레임 전에 Sparks 리터럴 사전(태그·액션·CVar 이름)을 path에
 //                                  쓰고 끝낸다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.6절
@@ -112,7 +115,8 @@ int Usage() noexcept {
                     "[--preview-placement x y z pitch yaw roll scale] "
                     "[--capture <png> [--capture-frame N]] [--export-sparks-dictionary <path>] "
                     "[--camera-path rotate|fast|cut|cut-reference] "
-                    "[--showcase materials [--showcase-tour]] [--sky hdri|atmosphere] "
+                    "[--showcase materials [--showcase-tour | --showcase-focus <name>]] "
+                    "[--sky hdri|atmosphere] "
                     "[--config <file>] "
                     "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
     return 2;
@@ -251,6 +255,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.fixedFrameDelta = true;
         } else if (Is(argument, "--showcase-tour")) {
             options.showcaseTour = true;
+        } else if (Is(argument, "--showcase-focus") && hasValue) {
+            options.showcaseFocus = arguments[++index].Data();
         } else if (Is(argument, "--no-render")) {
             options.render = false;
         } else if (Is(argument, "--graphics-validation")) {
@@ -359,6 +365,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     rocks::String showcaseCookedRoot(showcaseAllocator);
     // 자동 투어는 쇼케이스 맵에만 있다(20.12절).
     if (options.showcaseTour && options.showcase == sandbox::SandboxShowcase::None) {
+        return Usage();
+    }
+
+    // 전시물 바로 보기도 쇼케이스 맵에만 있고, 투어와 같이 줄 수 없다(20.23절).
+    if (options.showcaseFocus &&
+        (options.showcase == sandbox::SandboxShowcase::None || options.showcaseTour)) {
         return Usage();
     }
 

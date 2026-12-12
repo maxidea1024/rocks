@@ -124,6 +124,55 @@ double ColumnY(rocks::uint32 column) noexcept {
     return showcase_layout::ColumnY(column);
 }
 
+// 전시물 바로 보기(20.23절): 구체 중심에서 −X 거리·위 높이(cm)와 구체 중심을 보는 pitch(atan(30 ÷ 200))다.
+constexpr double FocusDistance = 200.0;
+constexpr double FocusHeight = 30.0;
+constexpr double FocusPitchDegrees = -8.5;
+
+// 경로의 마지막 마디(마지막 '/' 뒤)다.
+rocks::StringView LastPathSegment(const char* path) noexcept {
+    const char* segment = path;
+    for (const char* at = path; *at != '\0'; ++at) {
+        if (*at == '/') {
+            segment = at + 1;
+        }
+    }
+
+    return rocks::StringView(segment);
+}
+
+// 카메라 시작점이다: focus가 없으면 전경, 있으면 그 전시물 구체 앞(20.23절). 맵 표에 없는 이름은
+// Error 로그와 NotFound다.
+rocks::Result<rocks::Transform> CameraStart(const char* focus) noexcept {
+    if (focus == nullptr) {
+        return rocks::Result<rocks::Transform>::Success(
+            At(rocks::Vec3d(showcase_layout::CameraX, 0.0, showcase_layout::CameraZ),
+               rocks::Rotator<double>(showcase_layout::CameraPitchDegrees, 0.0, 0.0),
+               rocks::Vec3d::One()));
+    }
+
+    const rocks::StringView wanted(focus);
+    for (rocks::uint32 row = 0; row < ShowcaseRows; ++row) {
+        for (rocks::uint32 column = 0; column < ShowcaseColumns; ++column) {
+            if (LastPathSegment(MaterialShowcaseExhibits[row][column].material) != wanted) {
+                continue;
+            }
+
+            const double height =
+                RowBase(row) + showcase_layout::SphereCenterHeight + FocusHeight;
+            return rocks::Result<rocks::Transform>::Success(
+                At(rocks::Vec3d(RowX(row) - FocusDistance, ColumnY(column), height),
+                   rocks::Rotator<double>(FocusPitchDegrees, 0.0, 0.0), rocks::Vec3d::One()));
+        }
+    }
+
+    rocks::Log::Error(LogMaterialShowcase,
+                      "--showcase-focus {Name} is not a showcase exhibit; give a material name "
+                      "from the exhibit table such as MI_WaterClear",
+                      wanted);
+    return rocks::Result<rocks::Transform>::Failure(rocks::ErrorCode::NotFound);
+}
+
 // 자동 투어 카메라를 스폰한다(20.12절 — T 키로 켤 수 있게 늘 둔다). startActive면 시작부터 켠다.
 rocks::Result<void> SpawnTourCamera(rocks::World& world, bool startActive) noexcept {
     auto tour = world.SpawnActorDeferred<MaterialShowcaseTourCamera>();
@@ -305,8 +354,8 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
 
 } // namespace
 
-rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour,
-                                             SandboxSky sky) noexcept {
+rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour, SandboxSky sky,
+                                             const char* focus) noexcept {
     const auto* assets = world.GetSubsystem<rocks::ComponentAssetLoader>();
     rocks::AssetManager* manager = assets ? assets->Manager() : nullptr;
     if (!manager) {
@@ -316,10 +365,13 @@ rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour,
         return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
 
-    const rocks::Transform start = At(
-        rocks::Vec3d(showcase_layout::CameraX, 0.0, showcase_layout::CameraZ),
-        rocks::Rotator<double>(showcase_layout::CameraPitchDegrees, 0.0, 0.0), rocks::Vec3d::One());
-    if (auto spawned = world.SpawnActor<rocks::PlayerStart>(rocks::SpawnParams::At(start));
+    auto start = CameraStart(focus);
+    if (!start) {
+        return rocks::Result<void>::Failure(start.Error());
+    }
+
+    if (auto spawned =
+            world.SpawnActor<rocks::PlayerStart>(rocks::SpawnParams::At(start.Value()));
         !spawned) {
         return rocks::Result<void>::Failure(spawned.Error());
     }
