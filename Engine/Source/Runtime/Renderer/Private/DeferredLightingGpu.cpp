@@ -12,6 +12,7 @@
 #include <Renderer/SkyLightGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
+#include <Renderer/RectLightLtc.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
 // Deferred 조명 pass다(Docs/Design/Renderer 25.4절 RS2b).
@@ -160,6 +161,10 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     // 묶는다).
     parameters->forwardLight.indirectOcclusion.texture = inputs.screenAmbientOcclusion;
     parameters->forwardLight.subsurfaceProfileAtlas.texture = inputs.subsurfaceProfileAtlas;
+    parameters->forwardLight.ltcMatrix.texture = inputs.ltcMatrix;
+    parameters->forwardLight.ltcMatrix.sampler = SamplerOverride::Of(LtcTableSampler());
+    parameters->forwardLight.ltcAmplitude.texture = inputs.ltcAmplitude;
+    parameters->forwardLight.ltcAmplitude.sampler = SamplerOverride::Of(LtcTableSampler());
 
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
@@ -179,7 +184,9 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.skyIrradiance, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.reflectionCubeArray, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.preintegratedGf, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.subsurfaceProfileAtlas, graphics::ResourceAccess::SrvGraphics);
+        .Texture(inputs.subsurfaceProfileAtlas, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.ltcMatrix, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.ltcAmplitude, graphics::ResourceAccess::SrvGraphics);
 
     DeferredLightingRecord record{
         *inputs.bindings,

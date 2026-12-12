@@ -725,15 +725,11 @@ void RenderSceneSubsystem::ResolveLights() noexcept {
 }
 
 void RenderSceneSubsystem::ReportUnsupported(const RenderLightRead& read) noexcept {
-    const bool plane = read.planeReflectionCapture;
-    if (plane && !planeCaptureReported_) {
+    // 지금 받지 않는 것은 plane 반사 capture뿐이다(rect light는 Renderer 32.14절 RS9e2b).
+    if (read.planeReflectionCapture && !planeCaptureReported_) {
         planeCaptureReported_ = true;
         Log::Warning(LogRenderScene, "Plane reflection captures are not rendered yet (RS-T18); "
                                      "they are ignored by the render scene");
-    } else if (!plane && !rectReported_) {
-        rectReported_ = true;
-        Log::Info(LogRenderScene,
-                  "Rect lights are not rendered yet; they are ignored by the render scene");
     }
 }
 

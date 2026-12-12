@@ -85,6 +85,15 @@ Span<const float> LtcGgxAmplitudeTable() noexcept {
     return Span<const float>(LtcGgxAmplitudeData, sizeof(LtcGgxAmplitudeData) / sizeof(float));
 }
 
+graphics::SamplerDesc LtcTableSampler() noexcept {
+    graphics::SamplerDesc sampler;
+    sampler.filter = graphics::Filter::Bilinear;
+    sampler.addressU = graphics::AddressMode::Clamp;
+    sampler.addressV = graphics::AddressMode::Clamp;
+    sampler.addressW = graphics::AddressMode::Clamp;
+    return sampler;
+}
+
 bool BuildLtcMatrixTexels(Span<uint8> out) noexcept {
     return BuildHalfTexels(LtcGgxInverseMatrixData, LtcMatrixChannels, out);
 }

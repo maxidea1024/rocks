@@ -242,7 +242,6 @@ private:
     // 장면 대기를 다시 보낼지·보낸 packet이 아직 commit 전인지다(Renderer 28.5절).
     bool atmosphereDirty_ = false;
     bool atmosphereInFlight_ = false;
-    bool rectReported_ = false;
     bool planeCaptureReported_ = false;
     bool multipleSkyReported_ = false;
 };

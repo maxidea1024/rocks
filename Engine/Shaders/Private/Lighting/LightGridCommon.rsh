@@ -10,6 +10,8 @@ Buffer<float4> LightGridCulling;
 
 // 원뿔 축과 셀 중심이 거의 평행인지 보는 상대 하한이다(분리 평면이 없다 — 겹친다고 본다).
 static const float LightGridAxisEpsilon = 1e-12;
+// 판정 데이터 w의 rect light 표지다(Renderer/LightGrid.h LightGridRectLightMarker).
+static const float LightGridRectLightMarker = -1.0;
 
 struct LightGridCellBounds {
     float3 center;
@@ -83,6 +85,12 @@ bool LightGridOverlapsLight(LightGridCellBounds cell, uint light) {
     const float3 outside = max(abs(positionAndRadius.xyz - cell.center) - cell.extent, 0.0);
     if (!(dot(outside, outside) < positionAndRadius.w * positionAndRadius.w)) {
         return false;
+    }
+
+    // rect(32.14절 RS9e2b — UE IsAabbInFrontOfPlane): 셀 전체가 광원 면 뒤(비추는 방향 반대쪽)면 겹치지 않는다.
+    if (axisAndTan.w == LightGridRectLightMarker) {
+        const float3 d = cell.center - positionAndRadius.xyz;
+        return !(-dot(d, axisAndTan.xyz) > dot(cell.extent, abs(axisAndTan.xyz)));
     }
 
     if (!(axisAndTan.w > 0.0)) {
