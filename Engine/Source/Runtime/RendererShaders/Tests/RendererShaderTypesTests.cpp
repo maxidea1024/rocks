@@ -270,7 +270,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
               (shader::ShaderTypeMaterialShader | shader::ShaderTypeVertexInputAxis));
         CHECK(type->materialShouldCompile != nullptr);
         CHECK(type->shouldCompile == nullptr);
-        CHECK(type->parameterLayouts.Size() == 5);
+        // View·Scene·MeshPass·MeshDraw·SkyLight·ForwardScreenSpaceReflections(34.2절 RS10d)다.
+        CHECK(type->parameterLayouts.Size() == 6);
     }
 
     for (const StringView name : engineTypes) {
@@ -278,7 +279,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         REQUIRE(type != nullptr);
         CHECK(type->flags == shader::ShaderTypeVertexInputAxis);
         CHECK(type->shouldCompile != nullptr);
-        CHECK(type->parameterLayouts.Size() == 5);
+        // 엔진 mesh pass 타입도 같은 MeshPassLayouts(여섯)다.
+        CHECK(type->parameterLayouts.Size() == 6);
     }
 
     // 등록부가 받는다(이름·해시·표지·레이아웃 검증).
@@ -766,6 +768,9 @@ struct MaterialVariant {
     uint32 interpolants;
     // masked coverage(SV_Coverage 출력 — Renderer 31.10절 RS8c1)다.
     bool alphaToCoverage = false;
+    // Forward+ screen-space 반사 설정(FORWARD_SCREEN_SPACE_REFLECTIONS 1 — Renderer 34.2절
+    // RS10d)이다.
+    bool forwardScreenSpaceReflections = false;
 };
 
 constexpr MaterialVariant Variants[] = {
@@ -774,7 +779,8 @@ constexpr MaterialVariant Variants[] = {
     {"WpoPdoOddUv", false, false, true, true, 3, 1},
     {"MaskedWpoPdo", true, true, true, true, 1, 0},
     // coverage와 PDO SV_Depth를 함께 낸다.
-    {"MaskedCoveragePdo", true, false, false, true, 1, 0, true}};
+    {"MaskedCoveragePdo", true, false, false, true, 1, 0, true},
+    {"OpaqueForwardSsr", false, false, false, false, 1, 0, false, true}};
 
 // 함수형 값의 시험 인자다(표의 모든 인자 있는 함수 — 없으면 시험 실패).
 struct ArgumentRule {
@@ -863,6 +869,8 @@ bool BuildMaterialSource(const MaterialVariant& variant, String& out) noexcept {
          << "#define MATERIAL_USES_PIXEL_DEPTH_OFFSET " << (variant.pdo ? 1 : 0) << "\n"
          << "#define MATERIAL_USES_OPACITY_MASK " << (variant.masked ? 1 : 0) << "\n"
          << "#define MATERIAL_USE_ALPHA_TO_COVERAGE " << (variant.alphaToCoverage ? 1 : 0) << "\n"
+         << "#define FORWARD_SCREEN_SPACE_REFLECTIONS "
+         << (variant.forwardScreenSpaceReflections ? 1 : 0) << "\n"
          << "#define MATERIAL_SHADING_MODELS 1u\n#define MATERIAL_SINGLE_SHADING_MODEL 0\n"
          << "#define MATERIAL_NUM_TEXCOORDS " << variant.texCoords << "\n"
          << "#define MATERIAL_NUM_INTERPOLANT_VECTORS " << variant.interpolants << "\n"

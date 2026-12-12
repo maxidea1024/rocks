@@ -65,7 +65,7 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     TranslucentPixelOutput output;
 #if THIN_TRANSLUCENT_MATERIAL
     const LightingSplit direct = ForwardDirectLightingSplit(inputs, surface);
-    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0);
+    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
     float3 transmittanceColor;
     float surfaceCoverage;
     EvaluateMaterialThinTranslucent(inputs, transmittanceColor, surfaceCoverage);
@@ -83,7 +83,7 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
 #endif
 #else
     const float3 surfaceColor =
-        surface.emissive + ForwardDirectLighting(inputs, surface) + ForwardSkyLight(inputs, surface, 1.0);
+        surface.emissive + ForwardDirectLighting(inputs, surface) + ForwardSkyLight(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
     const float3 color = surfaceColor * preExposure;
 #if MATERIAL_BLEND_ADDITIVE
     output.target0 = float4(color * fog.a * opacity, 0.0);

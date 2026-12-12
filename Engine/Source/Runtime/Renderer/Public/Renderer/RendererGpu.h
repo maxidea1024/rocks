@@ -619,9 +619,10 @@ private:
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
             : viewConstants(allocator), shadowConstants(allocator), fogConstants(allocator),
-              skyAtmosphereConstants(allocator), latestHzb(allocator), previousHzb(allocator),
-              latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
-              latestTemporal(allocator), previousTemporal(allocator), latestGtaoHistory(allocator),
+              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
+              latestHzb(allocator), previousHzb(allocator), latestExposure(allocator),
+              previousExposure(allocator), temporalExposure(allocator), latestTemporal(allocator),
+              previousTemporal(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
               previousSubsurfaceHistory(allocator), rectLightAtlasLayout(allocator),
@@ -643,6 +644,9 @@ private:
         Array<UniquePtr<ConstantBlock>> fogConstants;
         // view 순번마다 SkyAtmosphere 상수 블록이다(28.5절 — 대기가 있는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> skyAtmosphereConstants;
+        // view 순번마다 Forward+ screen-space 반사 상수 블록이다(34.2절 RS10d — 설정이 켜진
+        // Forward+ view만 채운다).
+        Array<UniquePtr<ConstantBlock>> forwardSsrConstants;
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;
@@ -1046,6 +1050,7 @@ private:
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> FogConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> SkyAtmosphereConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> ForwardSsrConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // 장면 깊이 형식을 고른다(한 번 — 깊이·스텐실 attachment와 표본을 받는 첫 후보, 둘째 후보면 Log
     // Info). 후보가 없으면 Log Error와 Unsupported다.
     Result<void> PrepareSceneDepth(graphics::Device& device) noexcept;

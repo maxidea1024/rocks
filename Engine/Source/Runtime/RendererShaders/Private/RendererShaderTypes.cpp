@@ -185,7 +185,8 @@ constexpr shader::ShaderParameterLayout MeshPassLayouts[] = {
     shader::ShaderParameterLayoutOf<SceneConstants>(),
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
-    shader::ShaderParameterLayoutOf<SkyLightConstants>()};
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>()};
 
 // renderPaths는 ShaderRenderPathBits(0 — 두 경로가 같이 쓰는 depth pass)다.
 constexpr shader::ShaderTypeDesc
@@ -1344,6 +1345,9 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
         {"SkyAtmosphere", &shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"SkyLight", &shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"ForwardScreenSpaceReflections",
+         &shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

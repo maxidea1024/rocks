@@ -467,6 +467,30 @@ struct alignas(16) MeshPassParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> dbufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> dbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> dbufferC;
+    // Forward+ screen-space 반사의 HZB furthest(R — prepass면 이번 프레임, 아니면 이전 프레임)와
+    // 추적 색(그 view의 이전 프레임 history, 점 Load)이다(Renderer 34.2절 RS10d — Forward+ base
+    // pass만 묶는다, 없으면 1×1). 설정을 켜고 컴파일한 머티리얼만 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> forwardSsrHzb;
+    GraphTextureParameter<shader::ShaderTexture2D<>> forwardSsrColor;
+};
+
+// Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
+// 모바일 base pass SSR 상수 MobileSSR.cpp:78–138, view마다 블록 하나, HLSL 이름은 멤버 이름
+// 그대로).
+ROCKS_SHADER_PARAMETERS(Name = "ForwardScreenSpaceReflections")
+struct alignas(16) ForwardScreenSpaceReflectionConstants {
+    // 현재 jitter 없는 clip → 이전 jitter 없는 clip(행 벡터 p·M)이다.
+    shader::ShaderFloat4x4 forwardSsrClipToPrevClip;
+    // 이전 화면 → 추적 색 UV(UE PrevScreenPositionScaleBias)와 그 bilinear 자르기 min·max(UE
+    // PrevSceneColorBilinearUVMinMax)다.
+    shader::ShaderFloat4 forwardSsrPrevScaleBias;
+    shader::ShaderFloat4 forwardSsrPrevUvMinMax;
+    // viewport UV → HZB UV 배율 x·y와 그 역(UE HZBUvFactorAndInvFactor)이다.
+    shader::ShaderFloat4 forwardSsrHzbUvFactor;
+    // (세기 — 0이면 끔, 1/이전 preExposure, roughness 한계 Z, fade 배율 W = 2/Z)다.
+    shader::ShaderFloat4 forwardSsrIntensity;
+    // (noise 번호 — 시간 AA면 프레임 mod 8, 아니면 0, 0, 0, 0)이다.
+    shader::ShaderUint4 forwardSsrControl;
 };
 
 // Deferred 조명 pass 파라미터 구조체다(Renderer 25.4절 RS2b — 엔진 타입 DeferredLightingPixel).

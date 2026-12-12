@@ -70,6 +70,7 @@
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/ScreenSpaceReflections.h>
 #include <Renderer/SceneSupply.h>
 #include <Renderer/ShadowSetup.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -5772,10 +5773,14 @@ void ReadScreenSpaceReflectionFrame(
         return;
     }
 
-    bool read = !exported[0].IsNull() && !exported[1].IsNull() &&
-                ReadExported(device, handles, exported[0], pixels * 4 * sizeof(uint16), out.ssr) &&
+    // Forward+ SSR 판(34.4절 RS10d2)은 Deferred SSR export를 읽지 않는다(Forward+ view의 HZB·
+    // 상수만).
+    bool read = !exported[1].IsNull() &&
+                (out.ssrForwardView ||
+                 (!exported[0].IsNull() && ReadExported(device, handles, exported[0],
+                                                        pixels * 4 * sizeof(uint16), out.ssr))) &&
                 ReadExported(device, handles, exported[1], pixels * sizeof(float), out.ssrDepth);
-    out.ssrVelocityPresent = !exported[2].IsNull();
+    out.ssrVelocityPresent = !out.ssrForwardView && !exported[2].IsNull();
     if (read && out.ssrVelocityPresent) {
         read = ReadExported(device, handles, exported[2], pixels * 2 * sizeof(uint16),
                             out.ssrVelocity);
@@ -5808,6 +5813,7 @@ void ReadScreenSpaceReflectionFrame(
             out.ssrClipToPrevClip = result.clipToPrevClip;
             out.ssrPreExposure = result.view.preExposure;
             out.ssrPost = result.view.post;
+            out.ssrFrameIndex = result.view.frameIndex;
             found = true;
         }
     }
@@ -5848,6 +5854,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                              render::GBufferPassTargetsWithCustomData;
     out.clearCoatBottomNormal = content.clearCoatBottomNormal;
     out.irisNormal = content.irisNormal;
+    out.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
         out.lights[index] = ShadingModelLight(index, false, out.kind);
         ApplyRectSceneTexture(content, out.kind, out.lights[index]);
@@ -6049,6 +6056,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             out.ssrTemporalView ? render::AntiAliasingMethod::None
                                 : render::AntiAliasingMethod::TemporalAA;
         views[ShadingModelDeferredView].post.screenSpaceReflectionQuality = out.ssrPostQuality;
+        // Forward+ SSR 판(34.4절 RS10d2)은 Forward+ view도 TAA다(추적 색이 그 view의 TAA history).
+        if (out.ssrForwardView) {
+            views[ShadingModelForwardView].post.antiAliasing =
+                render::AntiAliasingMethod::TemporalAA;
+        }
     }
     views[ShadingModelLoneView] = views[ShadingModelDeferredView];
     views[ShadingModelLoneView].id = render::ViewId{SlotHandle{ShadingModelLoneView, 1}};
@@ -6379,9 +6391,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 // 장면 R(34.2절 RS10b·RS10c): 마지막 프레임 SSR·깊이·velocity(있으면)·시간 필터
                 // 출력(있으면)과 그 상수다.
                 if (ok && ssrScene && frame == lastFrame) {
+                    // Forward+ SSR 판(RS10d2)은 Forward+ view 깊이만이다(위치를 다시 만든다).
                     const render::GraphTexture ssrTextures[ScreenSpaceReflectionExportCount] = {
-                        deferredOutput->screenSpaceReflections, deferredOutput->depth,
-                        deferredOutput->velocity};
+                        out.ssrForwardView ? render::GraphTexture{}
+                                           : deferredOutput->screenSpaceReflections,
+                        out.ssrForwardView ? forwardOutput->depth : deferredOutput->depth,
+                        out.ssrForwardView ? render::GraphTexture{} : deferredOutput->velocity};
                     out.ssrTemporalSetup = deferredOutput->screenSpaceReflectionTemporalSetup;
                     for (uint32 index = 0; ok && index < ScreenSpaceReflectionExportCount;
                          ++index) {
@@ -6507,9 +6522,10 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
         Check(device.WaitIdle().IsOk(), "the device finishes the scene G frame");
         if (ok && ssrScene) {
-            ReadScreenSpaceReflectionFrame(device, handles, gpu, renderer, sceneId,
-                                           views[ShadingModelDeferredView].id, frame, lastFrame,
-                                           ssrExported, out);
+            ReadScreenSpaceReflectionFrame(
+                device, handles, gpu, renderer, sceneId,
+                views[out.ssrForwardView ? ShadingModelForwardView : ShadingModelDeferredView].id,
+                frame, lastFrame, ssrExported, out);
         }
 
         for (const render::RenderHandle handle : ssrExported) {
@@ -9700,11 +9716,13 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
 
     // screen-space 반사(34.2절 RS10b — Deferred만, ssr rgb는 preExposure 곱·a는 맞음 비율)가 위,
     // capture·sky가 (1 − a) 아래다. ClearCoat 바닥층은 SSR × (1 − coat), 시작 알파는 (1 − a)와 1을
-    // coat로 섞는다(셰이더 DeferredSkyLightingSurface, UE CompositeReflections).
-    const Vec3d ssrColor =
-        deferred ? Vec3d(ssr.x, ssr.y, ssr.z) * (1.0 / run.view.preExposure) : Vec3d(0.0, 0.0, 0.0);
-    const double ssrHit = deferred ? ssr.w : 0.0;
-    const double bottomCoat = clearCoat ? surface.customData0 : 0.0;
+    // coat로 섞는다(셰이더 DeferredSkyLightingSurface, UE CompositeReflections). Forward+
+    // SSR(34.2절 RS10d — 셰이더 ForwardSkyLightingSurface)은 rgb가 이미 preExposure를 뺀 값이고
+    // 바닥층에만 (1 − a) 위로 더한다(coat로 섞지 않는다, 윗층에는 없다).
+    const Vec3d ssrColor = deferred ? Vec3d(ssr.x, ssr.y, ssr.z) * (1.0 / run.view.preExposure)
+                                    : Vec3d(ssr.x, ssr.y, ssr.z);
+    const double ssrHit = ssr.w;
+    const double bottomCoat = clearCoat && deferred ? surface.customData0 : 0.0;
     const double bottomStart = ((1.0 - ssrHit) + ssrHit * bottomCoat) * occlusion;
     const Vec3d bottom =
         ssrColor * (1.0 - bottomCoat) + sample(reflection, roughness) * bottomStart;
@@ -9728,8 +9746,9 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
         scaleBias(coatRoughness, coatA, coatB);
         const double coatF90 = math::Clamp(SkyLightF90Scale * IndirectClearCoatF0, 0.0, 1.0);
         const double fresnel = (IndirectClearCoatF0 * coatA + coatF90 * coatB) * coat;
-        terms.top = ssrColor * fresnel +
-                    sample(mirror, coatRoughness) * (fresnel * (1.0 - ssrHit) * occlusion);
+        terms.top = deferred ? ssrColor * fresnel + sample(mirror, coatRoughness) *
+                                                        (fresnel * (1.0 - ssrHit) * occlusion)
+                             : sample(mirror, coatRoughness) * (fresnel * occlusion);
         const double bottomF90 = f90 * (1.0 - coat);
         specularTerm =
             Multiply(bottom, specularColor * a + Vec3d(bottomF90, bottomF90, bottomF90) * b) *
@@ -10300,6 +10319,246 @@ void CheckScreenSpaceReflectionComposite(const char* label, const ShadingModelSc
           "scene R SSR visibly changes the composited reflection");
 }
 
+// M_SsrMirror 원본의 고전 표면 값이다(34.2절 RS10b — DefaultLit, base 0.9, metallic 1, roughness
+// 0.05).
+constexpr double SsrMirrorBaseColor = 0.9;
+constexpr double SsrMirrorMetallic = 1.0;
+constexpr double SsrMirrorRoughness = 0.05;
+// Forward+ SSR 판에서 SSR이 간접광 색을 허용 두 배보다 바꾼 픽셀 하한이다(34.4절 RS10d2).
+constexpr uint32 ForwardSsrMinimumPixels = 128;
+
+// 장면 R Forward+ SSR 판(34.4절 RS10d2)이다: 간접광 프레임의 Forward+ 장면 색이 CPU forward 간접광
+// 항(머티리얼 표면 — ShadingModelIndirectTerm)에 CPU 추적 Forward+ SSR(Renderer
+// ComputeForwardScreenSpaceReflectionReference — readback한 HZB·이전 TAA history·깊이로 다시 만든
+// 위치)을 합성한 값과 같다(경계 픽셀·가장자리 제외). Unlit 큐브·벽은 SSR이 없다.
+void CheckForwardScreenSpaceReflectionScene(const char* label, const ShadingModelSceneReadback& run,
+                                            Allocator& allocator) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const usize historyCount = static_cast<usize>(run.ssrHistorySize.x) * run.ssrHistorySize.y;
+    const bool ready =
+        run.present && run.ssrPresent && run.ssrHistoryPresent && run.pixels.Size() == pixelCount &&
+        run.indirectForward.Size() == pixelCount * 8 &&
+        run.ssrDepth.Size() == pixelCount * sizeof(float) && historyCount > 0 &&
+        run.ssrHistory.Size() == historyCount * 8 && !run.skyCube.IsEmpty() &&
+        run.skyIrradiance.Size() == render::SkyIrradianceElementCount * 4 * sizeof(float);
+    Check(ready, "scene R forward frames, the forward HZB, TAA history and sky capture read back");
+    Check(run.forwardScreenSpaceReflections,
+          "the scene R forward cook enables the forward screen space reflection setting");
+    if (!ready) {
+        return;
+    }
+
+    Vec4d packed[render::SkyIrradianceElementCount];
+    for (uint32 index = 0; index < render::SkyIrradianceElementCount; ++index) {
+        float values[4];
+        platform::MemoryCopy(values, run.skyIrradiance.Data() + index * sizeof(values),
+                             sizeof(values));
+        packed[index] = Vec4d(values[0], values[1], values[2], values[3]);
+    }
+
+    Array<uint8> gf(allocator);
+    Array<float> depth(allocator);
+    Array<render::ForwardScreenSpaceReflectionSurface> surfaces(allocator);
+    Array<Vec3d> history(allocator);
+    Array<Vec4> expected(allocator);
+    Array<uint8> ambiguous(allocator);
+    bool built = gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight *
+                              graphics::GetPixelFormatInfo(run.preintegratedGfFormat).blockBytes) &&
+                 render::BuildPreintegratedGf(run.preintegratedGfFormat, gf.View()) &&
+                 depth.TryResize(pixelCount) && surfaces.TryResize(pixelCount) &&
+                 history.TryResize(historyCount) && expected.TryResize(pixelCount) &&
+                 ambiguous.TryResize(pixelCount);
+    if (built) {
+        platform::MemoryCopy(depth.Data(), run.ssrDepth.Data(), pixelCount * sizeof(float));
+        for (usize pixel = 0; pixel < historyCount; ++pixel) {
+            double channels[3] = {};
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                uint16 half = 0;
+                platform::MemoryCopy(&half, run.ssrHistory.Data() + (pixel * 4 + channel) * 2, 2);
+                channels[channel] = platform::PlatformMath::HalfToFloat(half);
+            }
+
+            history[pixel] = Vec3d(channels[0], channels[1], channels[2]);
+        }
+    }
+
+    // 위치는 깊이와 jitter 든 view 행렬로 다시 만든다(GPU는 보간 위치 — 경계 판정이 차이를 흡수).
+    const render::ViewConstants& constants = run.ssrConstants;
+    const auto matrixOf = [](const shader::ShaderFloat4x4& matrix) noexcept {
+        Mat4d out;
+        for (int32 row = 0; row < 4; ++row) {
+            for (int32 column = 0; column < 4; ++column) {
+                out.At(row, column) = matrix.m[row][column];
+            }
+        }
+
+        return out;
+    };
+    const Mat4d clipToTranslatedWorld = matrixOf(constants.clipToTranslatedWorld);
+    const auto materialOf = [&](usize pixel) noexcept {
+        const uint32 id = run.pixels[pixel].id;
+        return id == ShadingModelSceneMiss || id / 8 >= ScreenSpaceReflectionInstanceCount
+                   ? TestMaterial::UnlitConstant
+                   : ScreenSpaceReflectionInstances[id / 8].material;
+    };
+    for (int32 y = 0; built && y < run.size.y; ++y) {
+        for (int32 x = 0; x < run.size.x; ++x) {
+            const usize pixel = static_cast<usize>(y) * run.size.x + x;
+            render::ForwardScreenSpaceReflectionSurface& surface = surfaces[pixel];
+            const TestMaterial material = materialOf(pixel);
+            const double deviceZ = depth[pixel];
+            if (!(deviceZ > 0.0) || material == TestMaterial::UnlitConstant) {
+                continue;
+            }
+
+            const double u = (x + 0.5) / run.size.x;
+            const double v = (y + 0.5) / run.size.y;
+            const Vec4d clip = clipToTranslatedWorld.TransformVector4(
+                Vec4d(u * 2.0 - 1.0, 1.0 - v * 2.0, deviceZ, 1.0));
+            surface.position = Vec3d(clip.x / clip.w, clip.y / clip.w, clip.z / clip.w);
+            surface.normal = run.pixels[pixel].normal;
+            surface.cameraVector = (surface.position * -1.0).TryNormalize().Value();
+            surface.roughness =
+                material == TestMaterial::SsrMirror ? SsrMirrorRoughness : LitRoughness;
+            surface.valid = true;
+        }
+    }
+
+    render::ScreenSpaceReflectionHzbMip hzb[16];
+    const uint32 hzbMips = render::HzbMipCountFor(run.ssrHzbSize);
+    usize hzbOffset = 0;
+    for (uint32 mip = 0; built && mip < hzbMips && mip < 16; ++mip) {
+        const IntVec2 size(
+            static_cast<int32>(graphics::MipExtent(static_cast<uint32>(run.ssrHzbSize.x), mip)),
+            static_cast<int32>(graphics::MipExtent(static_cast<uint32>(run.ssrHzbSize.y), mip)));
+        const usize texels = static_cast<usize>(size.x) * size.y;
+        built = hzbOffset + texels <= run.ssrHzb.Size();
+        hzb[mip] = {size, built ? Span<const float>(run.ssrHzb.Data() + hzbOffset, texels)
+                                : Span<const float>()};
+        hzbOffset += texels;
+    }
+
+    built = built && hzbMips > 0 && hzbMips <= 16 && hzbOffset == run.ssrHzb.Size();
+    const render::ScreenSpaceReflectionQuality quality =
+        render::SelectScreenSpaceReflectionQuality(run.ssrPost, run.ssrCvarQuality);
+    render::ForwardScreenSpaceReflectionSetupInputs setupInputs;
+    setupInputs.intensity =
+        render::ForwardScreenSpaceReflectionIntensityOf(quality, run.ssrPost, -1.0f, true);
+    setupInputs.post = &run.ssrPost;
+    setupInputs.temporalAA = true;
+    setupInputs.frameIndex = run.ssrFrameIndex;
+    setupInputs.clipToPrevClip = run.ssrClipToPrevClip;
+    setupInputs.hzbViewSize = run.size;
+    setupInputs.hzbSize = run.ssrHzbSize;
+    setupInputs.historyExtent = run.ssrHistorySize;
+    setupInputs.historyRectSize = run.ssrHistorySize;
+    setupInputs.historyPreExposure = run.ssrHistoryPreExposure;
+    const render::ForwardScreenSpaceReflectionSetup setup =
+        render::ComputeForwardScreenSpaceReflectionSetup(setupInputs);
+    render::ForwardScreenSpaceReflectionReferenceInputs inputs;
+    inputs.bufferSize = run.size;
+    inputs.surfaces = surfaces.View();
+    inputs.hzb = Span<const render::ScreenSpaceReflectionHzbMip>(hzb, hzbMips);
+    inputs.historySize = run.ssrHistorySize;
+    inputs.history = history.View();
+    inputs.translatedWorldToView = matrixOf(constants.translatedWorldToView);
+    inputs.translatedWorldToClip = matrixOf(constants.translatedWorldToClip);
+    inputs.viewToClip = matrixOf(constants.viewToClip);
+    const bool computed = built && setup.intensity > 0.0f &&
+                          render::ComputeForwardScreenSpaceReflectionReference(
+                              setup, inputs, expected.View(), ambiguous.View());
+    Check(computed, "scene R forward CPU reference runs");
+    if (!computed) {
+        return;
+    }
+
+    const double preExposure = run.view.preExposure;
+    uint32 compared = 0;
+    uint32 skipped = 0;
+    uint32 mismatches = 0;
+    uint32 visible = 0;
+    for (int32 y = 1; y + 1 < run.size.y; ++y) {
+        for (int32 x = 1; x + 1 < run.size.x; ++x) {
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            bool interior = pixel.id != ShadingModelSceneMiss;
+            for (int32 dy = -1; dy <= 1 && interior; ++dy) {
+                for (int32 dx = -1; dx <= 1; ++dx) {
+                    interior = interior && run.pixels[index + dy * run.size.x + dx].id == pixel.id;
+                }
+            }
+
+            const TestMaterial material = materialOf(index);
+            if (!interior || !surfaces[index].valid) {
+                continue;
+            }
+
+            if (ambiguous[index] != 0) {
+                ++skipped;
+                continue;
+            }
+
+            ReferenceSurface surface;
+            if (material == TestMaterial::SsrMirror) {
+                surface.baseColor =
+                    Vec3d(SsrMirrorBaseColor, SsrMirrorBaseColor, SsrMirrorBaseColor);
+                surface.metallic = SsrMirrorMetallic;
+                surface.roughness = SsrMirrorRoughness;
+            } else {
+                surface.baseColor = Vec3d(LitBaseColor[0], LitBaseColor[1], LitBaseColor[2]);
+                surface.metallic = LitMetallic;
+                surface.roughness = LitRoughness;
+            }
+
+            surface.specular = LitSpecular;
+            surface.shadingModel = ShadingModel::DefaultLit;
+            const Vec4& ssr = expected[index];
+            const Vec4d ssrValue(ssr.x, ssr.y, ssr.z, ssr.w);
+            const IndirectTerms terms =
+                ShadingModelIndirectTerm(run, packed, gf.View(), surface, pixel.normal,
+                                         surfaces[index].cameraVector, 1.0, false, ssrValue);
+            const IndirectTerms without =
+                ShadingModelIndirectTerm(run, packed, gf.View(), surface, pixel.normal,
+                                         surfaces[index].cameraVector, 1.0, false);
+            if (!terms.valid || !without.valid) {
+                continue;
+            }
+
+            const float* emissive = ConstantEmissive[static_cast<uint32>(material)];
+            const Vec3d want =
+                (terms.total + Vec3d(emissive[0], emissive[1], emissive[2])) * preExposure;
+            const Vec3d actual = ShadingModelColorAt(run.indirectForward, index);
+            bool same = true;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                same = same && math::Abs(actual[channel] - want[channel]) <=
+                                   SkyLightAbsoluteTolerance +
+                                       SkyLightRelativeTolerance * math::Abs(want[channel]);
+            }
+
+            ++compared;
+            const Vec3d delta = terms.total - without.total;
+            visible +=
+                LargestChannel(Vec3d(math::Abs(delta.x), math::Abs(delta.y), math::Abs(delta.z))) *
+                            preExposure >
+                        2.0 * SkyLightAbsoluteTolerance
+                    ? 1u
+                    : 0u;
+            if (!same && mismatches++ < 3) {
+                printf("    %s scene R forward (%d, %d) = (%.5f, %.5f, %.5f), CPU (%.5f, %.5f, "
+                       "%.5f), SSR (%.5f, %.5f, %.5f, %.5f)\n",
+                       label, x, y, actual.x, actual.y, actual.z, want.x, want.y, want.z, ssr.x,
+                       ssr.y, ssr.z, ssr.w);
+            }
+        }
+    }
+
+    printf("    %s scene R forward SSR: compared %u, boundary %u, mismatches %u, SSR visible %u\n",
+           label, compared, skipped, mismatches, visible);
+    Check(compared >= 2 * IndirectMinimumCubePixels, "scene R forward compares the lit floors");
+    Check(mismatches == 0, "scene R forward SSR and its IBL composite match the CPU reference");
+    Check(visible >= ForwardSsrMinimumPixels, "scene R forward SSR visibly reflects the scene");
+}
+
 void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadback& run,
                                Allocator& allocator) noexcept {
     const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
@@ -10825,21 +11084,44 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
 }
 
 // 머티리얼 장면 콘텐츠다(32.4절 RS9a2b2): 시험 콘텐츠(TestContent — 텍스처, 장면 D–G)와 ClearCoat
-// 아래 법선 콘텐츠(TestContentClearCoatNormal — 셰이더 설정이 달라 따로 쿠킹한다, 장면 H)다.
+// 아래 법선 콘텐츠(TestContentClearCoatNormal — 셰이더 설정이 달라 따로 쿠킹한다, 장면 H), Forward+
+// screen-space 반사 콘텐츠(TestContentForwardSsr — 34.2절 RS10d, 장면 R Forward 판)다.
 enum class SceneContent : uint8 {
     TestContent,
-    ClearCoatNormal
+    ClearCoatNormal,
+    ForwardSsr
 };
+
+// 시험 머티리얼이 그 콘텐츠 쿠킹의 것인가다(쿠킹 콘텐츠마다 자기 머티리얼만 읽는다).
+constexpr bool ContentHasMaterial(SceneContent kind, uint32 index) noexcept {
+    switch (kind) {
+    case SceneContent::TestContent:
+        return !IsClearCoatNormalMaterial(index);
+    case SceneContent::ClearCoatNormal:
+        return IsClearCoatNormalMaterial(index);
+    case SceneContent::ForwardSsr:
+        return index == static_cast<uint32>(TestMaterial::SsrMirror) ||
+               index == static_cast<uint32>(TestMaterial::LitConstant) ||
+               index == static_cast<uint32>(TestMaterial::UnlitConstant);
+    }
+
+    return false;
+}
 
 // 콘텐츠 하나의 쿠킹을 열어 그 장면들을 그리고 대조한다. 실패는 failures에 더하고 콘텐츠마다 결과
 // 한 줄을 출력한다. 쿠킹이 없거나 backend 형식이 없으면 [NOT RUN]과 원인을 출력한다.
 void RunContentChecks(const char* name, graphics::Device& device, Allocator& allocator,
                       ModuleLoader& modules, SceneContent kind) noexcept {
     const bool testContent = kind == SceneContent::TestContent;
-    const char* contentName = testContent ? "material scene" : "clear coat normal scene";
+    const bool forwardSsrContent = kind == SceneContent::ForwardSsr;
+    const char* contentName = testContent         ? "material scene"
+                              : forwardSsrContent ? "forward ssr scene"
+                                                  : "clear coat normal scene";
     const uint32 failuresBefore = failures;
     CookedSelfTestShaders& cooked = testContent ? CookedSelfTestShaders::TestContent()
-                                                : CookedSelfTestShaders::ClearCoatNormalContent();
+                                    : forwardSsrContent
+                                        ? CookedSelfTestShaders::ForwardSsrContent()
+                                        : CookedSelfTestShaders::ClearCoatNormalContent();
     if (!cooked.IsReady()) {
         printf("  [NOT RUN] %s %s: %s\n", name, contentName, cooked.Reason());
         return;
@@ -10860,7 +11142,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
     String root(allocator);
     String assignment(allocator);
-    const bool found = (testContent ? FindTestContentCook(root) : FindClearCoatNormalCook(root)) &&
+    const bool found = (testContent         ? FindTestContentCook(root)
+                        : forwardSsrContent ? FindForwardSsrCook(root)
+                                            : FindClearCoatNormalCook(root)) &&
                        assignment.TryAppend("--set=asset.cooked_root=").IsOk() &&
                        assignment.TryAppend(root.View()).IsOk();
     HostSettings host(allocator);
@@ -11061,7 +11345,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 (manifest.shaderSettings &
                  CookedManifestShaderSettingForwardScreenSpaceReflections) != 0;
             for (uint32 index = 0; index < TestMaterialCount; ++index) {
-                if (IsClearCoatNormalMaterial(index) == testContent) {
+                if (!ContentHasMaterial(kind, index)) {
                     continue;
                 }
 
@@ -11539,7 +11823,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절
             // RS9a2b2).
-            if (meshes && !testContent) {
+            if (meshes && kind == SceneContent::ClearCoatNormal) {
                 ShadingModelSceneReadback normalRun(allocator);
                 normalRun.kind = ShadingModelSceneKind::ClearCoatNormal;
                 RunShadingModelScene(
@@ -11561,6 +11845,22 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                       "the scene J settings cook enables the iris normal setting");
                 CheckEyeScene(name, irisRun, &Check);
                 CheckShadingModelIndirect(name, irisRun, allocator);
+            }
+
+            // 장면 R Forward+ SSR 판(34.4절 RS10d2 — Forward+ SSR 켬 콘텐츠, Forward+ view
+            // TAA)이다.
+            if (meshes && forwardSsrContent) {
+                ShadingModelSceneReadback forwardRun(allocator);
+                forwardRun.kind = ShadingModelSceneKind::ScreenSpaceReflections;
+                forwardRun.ssrCvarQuality = render::DefaultScreenSpaceReflectionQuality;
+                forwardRun.ssrForwardView = true;
+                RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube,
+                                     Span<const SceneInstance>(ScreenSpaceReflectionInstances,
+                                                               ScreenSpaceReflectionInstanceCount),
+                                     false, false, removals, forwardRun);
+                CheckForwardScreenSpaceReflectionScene(name, forwardRun, allocator);
             }
 
             const render::RenderHandle meshHandles[] = {cube.vertices,  cube.basis,  cube.indices,
@@ -11602,6 +11902,7 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
     backendName = name;
     RunContentChecks(name, device, allocator, modules, SceneContent::TestContent);
     RunContentChecks(name, device, allocator, modules, SceneContent::ClearCoatNormal);
+    RunContentChecks(name, device, allocator, modules, SceneContent::ForwardSsr);
     return failures;
 }
 

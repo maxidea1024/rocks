@@ -578,6 +578,13 @@ struct ShadingModelSceneReadback {
     rocks::IntVec2 ssrTemporalHistoryExtent;
     float ssrExposure = 1.0f;
     rocks::render::ScreenSpaceReflectionTemporalSetup ssrTemporalSetup;
+    // Forward+ SSR 판(34.4절 RS10d2 — Forward+ SSR 켬 콘텐츠): Forward+ view를 TAA로 그리고 위 SSR
+    // 칸(history·HZB·view 상수·재투영·preExposure·후처리)을 Forward+ view 것으로 읽는다(Deferred
+    // SSR export는 읽지 않는다). ssrFrameIndex는 마지막 프레임 view 번호(noise 번호)다.
+    bool ssrForwardView = false;
+    rocks::uint64 ssrFrameIndex = 0;
+    // 콘텐츠 쿠킹 매니페스트의 Forward+ screen-space 반사 설정이다(34.2절 RS10d).
+    bool forwardScreenSpaceReflections = false;
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).

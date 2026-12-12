@@ -258,4 +258,68 @@ TEST(ScreenSpaceReflections_ReferenceSkipsUntracedPixels) {
     CHECK(data.out[0].x == 0.0f && data.out[5].w == 0.0f && data.out[15].x == 0.0f);
 }
 
+// Forward+ SSR 세기(34.2절 RS10d — UE MobileSSR.cpp:107–138): 품질 Off·런타임 0이면 0, 후처리 세기
+// × 런타임(음수면 1)을 [0, 1]로, 시간 AA가 아니고 런타임 < 0이면 0.4 이하다.
+TEST(ScreenSpaceReflections_ForwardIntensity) {
+    using render::ScreenSpaceReflectionQuality;
+    const render::PostSettings full = PostWith(50.0f, 100.0f);
+    const render::PostSettings half = PostWith(50.0f, 50.0f);
+    const auto of = [](ScreenSpaceReflectionQuality quality, const render::PostSettings& post,
+                       float runtime, bool temporal) noexcept {
+        return render::ForwardScreenSpaceReflectionIntensityOf(quality, post, runtime, temporal);
+    };
+    CHECK(of(ScreenSpaceReflectionQuality::Off, full, -1.0f, true) == 0.0f);
+    CHECK(of(ScreenSpaceReflectionQuality::Medium, full, 0.0f, true) == 0.0f);
+    CHECK(Near(of(ScreenSpaceReflectionQuality::Medium, full, -1.0f, true), 1.0f));
+    CHECK(Near(of(ScreenSpaceReflectionQuality::Medium, full, -1.0f, false), 0.4f));
+    CHECK(Near(of(ScreenSpaceReflectionQuality::Medium, full, 0.5f, false), 0.5f));
+    CHECK(Near(of(ScreenSpaceReflectionQuality::Medium, half, -1.0f, true), 0.5f));
+    CHECK(Near(of(ScreenSpaceReflectionQuality::Low, full, 3.0f, true), 1.0f));
+}
+
+// Forward+ SSR 상수(UE MobileSSR.cpp:78–138): 이전 화면 UV 배율·bilinear min·max·HZB 배율·1/이전
+// preExposure·roughness 한계 0.5 × clamp(MaxRoughness, 0.01, 0.6)·fade 배율 2/한계·noise 번호(시간
+// AA면 프레임 mod 8). 크기·preExposure가 없으면 세기 0이다.
+TEST(ScreenSpaceReflections_ForwardSetup) {
+    render::PostSettings post = PostWith(50.0f);
+    render::ForwardScreenSpaceReflectionSetupInputs inputs;
+    inputs.intensity = 0.75f;
+    inputs.post = &post;
+    inputs.temporalAA = true;
+    inputs.frameIndex = 13;
+    inputs.hzbViewSize = IntVec2(64, 32);
+    inputs.hzbSize = IntVec2(32, 16);
+    inputs.historyExtent = IntVec2(100, 60);
+    inputs.historyRectMin = IntVec2(4, 2);
+    inputs.historyRectSize = IntVec2(80, 50);
+    inputs.historyPreExposure = 2.0f;
+    render::ForwardScreenSpaceReflectionSetup setup =
+        render::ComputeForwardScreenSpaceReflectionSetup(inputs);
+    CHECK(Near(setup.intensity, 0.75f));
+    CHECK(Near(setup.inversePrevPreExposure, 0.5f));
+    CHECK(Near(setup.roughnessCutoff, 0.3f));
+    CHECK(Near(setup.fadeScale, 2.0f / 0.3f, 1e-4f));
+    CHECK(setup.noiseIndex == 5);
+    CHECK(Near(setup.prevScaleBias.x, 0.4f) && Near(setup.prevScaleBias.y, -25.0f / 60.0f) &&
+          Near(setup.prevScaleBias.z, 0.44f) && Near(setup.prevScaleBias.w, 27.0f / 60.0f));
+    CHECK(Near(setup.prevUvMinMax.x, 4.5f / 100.0f) && Near(setup.prevUvMinMax.y, 2.5f / 60.0f) &&
+          Near(setup.prevUvMinMax.z, 83.5f / 100.0f) && Near(setup.prevUvMinMax.w, 51.5f / 60.0f));
+    CHECK(Near(setup.hzbUvFactorAndInverse.x, 1.0f) && Near(setup.hzbUvFactorAndInverse.w, 1.0f));
+
+    post.screenSpaceReflectionMaxRoughness = 0.9f;
+    inputs.temporalAA = false;
+    setup = render::ComputeForwardScreenSpaceReflectionSetup(inputs);
+    CHECK(Near(setup.roughnessCutoff, 0.3f));
+    CHECK(setup.noiseIndex == 0);
+    post.screenSpaceReflectionMaxRoughness = 0.001f;
+    setup = render::ComputeForwardScreenSpaceReflectionSetup(inputs);
+    CHECK(Near(setup.roughnessCutoff, 0.005f));
+
+    inputs.historyPreExposure = 0.0f;
+    CHECK(render::ComputeForwardScreenSpaceReflectionSetup(inputs).intensity == 0.0f);
+    inputs.historyPreExposure = 2.0f;
+    inputs.hzbSize = IntVec2(0, 16);
+    CHECK(render::ComputeForwardScreenSpaceReflectionSetup(inputs).intensity == 0.0f);
+}
+
 } // namespace screen_space_reflections_tests_file

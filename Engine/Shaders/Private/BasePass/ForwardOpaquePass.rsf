@@ -17,6 +17,13 @@
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #include "/Engine/Shared/DecalDefinitions.h"
 #include "/Engine/Private/Decal/DBufferDecodeShared.rsh"
+// Forward+ screen-space 반사 설정(34.2절 RS10d — 생성 머티리얼 원문이 설정을 읽은 머티리얼만 정의, 기본 0)이다.
+#ifndef FORWARD_SCREEN_SPACE_REFLECTIONS
+#define FORWARD_SCREEN_SPACE_REFLECTIONS 0
+#endif
+#if FORWARD_SCREEN_SPACE_REFLECTIONS
+#include "/Engine/Private/BasePass/ForwardScreenSpaceReflections.rsh"
+#endif
 
 VertexInputVaryings ForwardOpaqueVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     return MeshPassMaterialVertex(input, instanceId);
@@ -82,6 +89,14 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     // alpha는 0이다(UE 불투명 base pass alpha는 SSS 분리용 확산 세기 — SSS 모델이 생길 때 채운다).
     const float3 direct = ForwardDirectLighting(inputs, surface);
     // sky light(30.2절 RS7a2)다. 화면 AO는 불투명·마스크만 곱한다(30.4절 RS7c2 — UE MATERIALBLENDING_SOLID·MASKED).
-    const float3 sky = ForwardSkyLight(inputs, surface, ForwardIndirectOcclusion(inputs.svPosition));
+    // Forward+ screen-space 반사(34.2절 RS10d — 설정을 켜고 컴파일한 머티리얼만)다.
+    float4 ssr = float4(0.0, 0.0, 0.0, 0.0);
+#if FORWARD_SCREEN_SPACE_REFLECTIONS
+    if (reflectionCaptureParameters.x == 0u) {
+        ssr = ForwardScreenSpaceReflection(inputs.translatedWorldPosition, inputs.pixelNormal, inputs.cameraVector,
+                                           saturate(surface.roughness), inputs.svPosition, surface.shadingModel);
+    }
+#endif
+    const float3 sky = ForwardSkyLight(inputs, surface, ForwardIndirectOcclusion(inputs.svPosition), ssr);
     sceneColor = float4((surface.emissive + direct + sky) * preExposure, 0.0);
 }

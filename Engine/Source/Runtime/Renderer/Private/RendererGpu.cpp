@@ -852,6 +852,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.forwardSsrConstants) {
+        block->Release(device);
+    }
+
     // sky light 상수 블록(30.2절 RS7a2)이다.
     ConstantBlock* skyBlocks[] = {scene.skyLightConstants.Get(), scene.skyCaptureView.Get(),
                                   scene.skyCaptureAtmosphere.Get(), scene.skyCaptureFog.Get()};
@@ -1758,6 +1762,22 @@ Result<ConstantBlock*> RendererGpu::FogConstantBlock(SceneBuffers& scene, usize 
     }
 
     return Result<ConstantBlock*>::Success(scene.fogConstants[index].Get());
+}
+
+Result<ConstantBlock*> RendererGpu::ForwardSsrConstantBlock(SceneBuffers& scene,
+                                                            usize index) noexcept {
+    while (scene.forwardSsrConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_,
+            shader::ShaderParameterLayoutOf<render::ForwardScreenSpaceReflectionConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.forwardSsrConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.forwardSsrConstants[index].Get());
 }
 
 Result<ConstantBlock*> RendererGpu::SkyAtmosphereConstantBlock(SceneBuffers& scene,
@@ -4791,6 +4811,126 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             return Result<void>::Success();
         };
+        // Forward+ screen-space 반사(34.2절 RS10d — UE MobileSSR forward 갈래): 설정이 켜진
+        // Forward+ base pass가 view 상수 블록과 HZB·추적 색을 묶는다. HZB는 prepass 켬이면 이번
+        // 프레임(base pass 앞), 끔이면 이전 프레임이다. 추적 색은 그 view의 이전 TAA history다. 그
+        // 둘이 없거나 세기가 0이면 세기 0과 1×1 자리다(UE dummy).
+        GraphTexture forwardSsrHzb{};
+        GraphTexture forwardSsrColor{};
+        ConstantBlock* forwardSsrBlock = nullptr;
+        const auto prepareForwardSsr = [&]() noexcept -> Result<void> {
+            const ScreenSpaceReflectionQuality quality = SelectScreenSpaceReflectionQuality(
+                view.view.post, desc_.screenSpaceReflectionQuality);
+            const float intensity =
+                view.reflectionCapture
+                    ? 0.0f
+                    : ForwardScreenSpaceReflectionIntensityOf(
+                          quality, view.view.post, desc_.forwardScreenSpaceReflectionIntensity,
+                          view.view.temporalAA);
+            ForwardScreenSpaceReflectionSetupInputs setupInputs;
+            setupInputs.intensity = intensity;
+            setupInputs.post = &view.view.post;
+            setupInputs.temporalAA = view.view.temporalAA;
+            setupInputs.frameIndex = view.view.frameIndex;
+            setupInputs.clipToPrevClip = view.clipToPrevClip;
+            if (intensity > 0.0f && !view.historyReset) {
+                // 이전 TAA history(후처리 TAA가 같은 그래프 텍스처를 쓴다).
+                for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
+                    if (!(entry.view == view.view.id)) {
+                        continue;
+                    }
+
+                    if (importedTemporalHistory.IsNull()) {
+                        auto history = graph.ImportTexture(entry.handle, "PostTemporalHistory");
+                        if (!history) {
+                            return Result<void>::Failure(history.Error());
+                        }
+
+                        importedTemporalHistory = history.Value();
+                    }
+
+                    forwardSsrColor = importedTemporalHistory;
+                    setupInputs.historyExtent = entry.size;
+                    setupInputs.historyRectMin = IntVec2(0, 0);
+                    setupInputs.historyRectSize = entry.size;
+                    setupInputs.historyPreExposure = entry.preExposure;
+                }
+
+                if (prepass && !finalHzb.furthest.IsNull()) {
+                    forwardSsrHzb = finalHzb.furthest;
+                    setupInputs.hzbSize = finalHzb.size;
+                    setupInputs.hzbViewSize = view.view.renderSize;
+                } else if (!prepass && !previousHzb.IsNull()) {
+                    // 이전 HZB는 크기가 같은 view에만 남는다(22.9.1절) — 이전 view 크기는 지금과
+                    // 같다.
+                    GraphImportOptions importOptions;
+                    importOptions.mipLevels = HzbMipCountFor(previousHzb.size);
+                    auto previous =
+                        graph.ImportTexture(previousHzb.furthest, "HzbPrevious", importOptions);
+                    if (!previous) {
+                        return Result<void>::Failure(previous.Error());
+                    }
+
+                    forwardSsrHzb = previous.Value();
+                    setupInputs.hzbSize = previousHzb.size;
+                    setupInputs.hzbViewSize = view.view.renderSize;
+                }
+            }
+
+            ForwardScreenSpaceReflectionSetup setup;
+            if (!forwardSsrColor.IsNull() && !forwardSsrHzb.IsNull()) {
+                setup = ComputeForwardScreenSpaceReflectionSetup(setupInputs);
+            } else {
+                forwardSsrColor = GraphTexture{};
+                forwardSsrHzb = GraphTexture{};
+            }
+
+            if (forwardSsrColor.IsNull()) {
+                auto empty = CreateScreenSpaceReflectionsEmptyTexture(graph);
+                if (!empty) {
+                    return Result<void>::Failure(empty.Error());
+                }
+
+                forwardSsrColor = empty.Value();
+            }
+
+            if (forwardSsrHzb.IsNull()) {
+                graphics::TextureDesc desc;
+                desc.width = 1;
+                desc.height = 1;
+                desc.format = graphics::PixelFormat::R32Float;
+                desc.usage = graphics::TextureUsage::Sampled;
+                auto empty = graph.CreateTexture(desc, "ForwardSsrHzbEmpty");
+                if (!empty) {
+                    return Result<void>::Failure(empty.Error());
+                }
+
+                const uint8 zero[4] = {};
+                if (auto uploaded =
+                        graph.UploadTexture(empty.Value(), 0, Span<const uint8>(zero, 4));
+                    !uploaded) {
+                    return uploaded;
+                }
+
+                forwardSsrHzb = empty.Value();
+            }
+
+            auto block = ForwardSsrConstantBlock(buffers, viewIndex);
+            if (!block) {
+                return Result<void>::Failure(block.Error());
+            }
+
+            if (auto set = block.Value()->SetStruct(ToShader(setup)); !set) {
+                return set;
+            }
+
+            if (auto committed = block.Value()->Commit(device); !committed) {
+                return committed;
+            }
+
+            forwardSsrBlock = block.Value();
+            return Result<void>::Success();
+        };
         // base pass(23.5절): 장면 색을 지우고 Draw section 전부를 머티리얼 셰이더로 그린다. prepass
         // 켬이면 깊이를 읽기만 하고(Load), 끔이면 깊이를 지우고 쓴다.
         // Deferred면 GBuffer base pass다(25.4절 — 색 타깃 SceneColor·A·B·C를 모두 0으로 지운다).
@@ -4930,6 +5070,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 for (const GraphTexture& texture : dbuffer) {
                     baseAccesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
                 }
+
+                // Forward+ screen-space 반사(34.2절 RS10d — 설정을 켜고 컴파일한 머티리얼만
+                // 읽는다).
+                if (desc_.forwardScreenSpaceReflections) {
+                    if (auto prepared = prepareForwardSsr(); !prepared) {
+                        return prepared;
+                    }
+
+                    baseParameters->forwardSsrHzb.texture = forwardSsrHzb;
+                    baseParameters->forwardSsrColor.texture = forwardSsrColor;
+                    baseAccesses.Texture(forwardSsrHzb, graphics::ResourceAccess::SrvGraphics)
+                        .Texture(forwardSsrColor, graphics::ResourceAccess::SrvGraphics);
+                }
             }
 
             baseAccesses.DepthTarget(depthTarget)
@@ -4947,6 +5100,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseRecord.draws = Span<const DrawBatch>(baseCopy.Value(), baseDraws.Value().Size());
             baseRecord.failures = baseFailures.Value();
             baseRecord.passLabel = "base pass";
+            if (forwardSsrBlock != nullptr &&
+                !baseRecord.bindings.Bind("ForwardScreenSpaceReflections", forwardSsrBlock)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
             if (auto added = graph.AddPass(BasePassName, GraphPassKind::Raster,
                                            GraphPassFlags::None, baseAccesses,
                                            [baseRecord](GraphPassContext& pass) noexcept {
