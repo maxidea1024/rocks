@@ -163,7 +163,8 @@ bool VmSession::RegionStart(const VmLinkedModule& module, uint32 classIndex,
 
 Result<uint32> VmSession::NewInstance(uint64 handle, const VmLinkedModule& module,
                                       uint32 classIndex, bool requireAlive) noexcept {
-    if (closed_ || execution_.running_) {
+    // 실행 중에는 spawn 범위 안에서만 붙인다(29.18절 b-D3).
+    if (closed_ || (execution_.running_ && spawnDepth_ == 0)) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument); // 종료 뒤 admission 없음
     }
 
@@ -189,6 +190,7 @@ Result<uint32> VmSession::NewInstance(uint64 handle, const VmLinkedModule& modul
     instance.module = &module;
     instance.classIndex = classIndex;
     instance.attached = true;
+    instance.spawnScope = spawnDepth_ == 0 ? 0 : spawnScopes_[spawnDepth_ - 1];
     if (auto resized = instance.scalars.TryResize(start[0] + entry.slots[0]); !resized) {
         return Result<uint32>::Failure(resized.Error());
     }
@@ -259,21 +261,34 @@ Result<void> VmSession::RunInitializers(uint32 number, VmCallResult& init) noexc
     const uint64 handle = instances_[number].handle;
 
     // 사슬의 모든 `$init` 기록·명령 수를 모은다(LC6a 리뷰 B4 — RunHook과 같은 규칙). 초기화의
-    // 쓰기는 Changed를 내지 않는다(SL 5.3절).
-    BeginEntry();
+    // 쓰기는 Changed를 내지 않는다(SL 5.3절). spawn 범위의 중첩 진입(실행 중 — 29.18절 b-D4)은 부른
+    // 진입의 기록을 잇고(진입·조각을 새로 열지 않는다) 끝나면 바깥 표지를 되돌린다.
+    const bool inner = execution_.running_;
+    if (!inner) {
+        BeginEntry();
+    }
+
+    struct KeepLogs {
+        VmSession& session;
+        bool inner;
+        bool keepLogs;
+        bool suppress;
+        bool initializing;
+        ~KeepLogs() noexcept {
+            // 시작 값 기록을 억제 중에 놓은 뒤 억제를 푼다(LC6b 리뷰 B1).
+            if (!inner) {
+                static_cast<void>(session.EndFragment());
+            }
+
+            session.execution_.keepLogs_ = keepLogs;
+            session.suppressChanged_ = suppress;
+            session.initializing_ = initializing;
+        }
+    } keepLogs{*this, inner, inner && execution_.keepLogs_, inner && suppressChanged_,
+               inner && initializing_};
     execution_.keepLogs_ = true;
     suppressChanged_ = true;
     initializing_ = true;
-    struct KeepLogs {
-        VmSession& session;
-        ~KeepLogs() noexcept {
-            // 시작 값 기록을 억제 중에 놓은 뒤 억제를 푼다(LC6b 리뷰 B1).
-            static_cast<void>(session.EndFragment());
-            session.execution_.keepLogs_ = false;
-            session.suppressChanged_ = false;
-            session.initializing_ = false;
-        }
-    } keepLogs{*this};
     // 기반 먼저 `$init`(사슬의 뒤에서부터).
     for (uint32 at = depth; at > 0; --at) {
         const BytecodeClass& link = chainModules[at - 1]->Module().classes[chainClasses[at - 1]];
@@ -282,8 +297,8 @@ Result<void> VmSession::RunInitializers(uint32 number, VmCallResult& init) noexc
         }
 
         const uint64 self[] = {handle};
-        auto called = execution_.Call(*chainModules[at - 1], link.initializer, {},
-                                      Span<const uint64>(self, 1), {}, FragmentLimits(false));
+        auto called = Enter(*chainModules[at - 1], link.initializer, {},
+                            Span<const uint64>(self, 1), {}, FragmentLimits(false));
         if (!called) {
             return Result<void>::Failure(called.Error());
         }
@@ -360,10 +375,13 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                                             const VmLinkedModule* onlyModule, uint32 onlyFunction,
                                             HookSpawn spawn, bool physics,
                                             uint64 publisher) noexcept {
-    if (closed_ || execution_.running_ || instance >= instances_.Size() ||
-        !instances_[instance].attached ||
+    // 실행 중 진입은 spawn 범위 instance의 Awake·Enable만이다(중첩 진입 — 29.18절 b-D3·b-D4).
+    const bool inner = execution_.running_;
+    if (closed_ || instance >= instances_.Size() || !instances_[instance].attached ||
         (instances_[instance].pendingDestroy && kind != BytecodeHookKind::Disable &&
-         kind != BytecodeHookKind::Destroy)) {
+         kind != BytecodeHookKind::Destroy) ||
+        (inner && (!InOpenSpawn(instance) || physics || onlyModule != nullptr ||
+                   (kind != BytecodeHookKind::Awake && kind != BytecodeHookKind::Enable)))) {
         return Result<VmCallResult>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -382,7 +400,10 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
     if ((target.isolated && (kind != BytecodeHookKind::Destroy || target.destroyRan)) ||
         (target.ticksStopped && tickKind) ||
         (kind == BytecodeHookKind::Disable && !target.enabled)) {
-        BeginEntry(); // 앞 진입의 기록을 남기지 않는다
+        if (!inner) {
+            BeginEntry(); // 앞 진입의 기록을 남기지 않는다
+        }
+
         VmCallResult skipped;
         skipped.skipped = true;
         return Result<VmCallResult>::Success(skipped);
@@ -414,15 +435,19 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
 
     VmCallResult result;
     // 사슬의 모든 호출 기록을 모은다. Awake·Enable·Disable·Destroy 문맥의 쓰기는 Changed를 내지
-    // 않는다(SL 5.3절). Disable은 연결을 끄고(항목 유지) Enable은 연결을 풀어 켠다(SL 5.5절).
-    BeginEntry();
-    execution_.keepLogs_ = true;
-    suppressChanged_ = kind == BytecodeHookKind::Awake || kind == BytecodeHookKind::Enable ||
-                       kind == BytecodeHookKind::Disable || kind == BytecodeHookKind::Destroy;
+    // 않는다(SL 5.3절). Disable은 연결을 끄고(항목 유지) Enable은 연결을 풀어 켠다(SL 5.5절). 중첩
+    // 진입은 부른 진입의 기록을 잇고(진입·조각 끝·전달 없음) 끝나면 바깥 표지를 되돌린다.
+    if (!inner) {
+        BeginEntry();
+    }
+
     struct KeepLogs {
         VmSession& session;
         uint32 instance;
         bool disable;
+        bool keepLogs;
+        bool suppress;
+        bool start;
         ~KeepLogs() noexcept {
             // 비활성화: Disable hook이 끝난 뒤(fault·ENDEXEC·예산·할당 실패여도) 유지 자원 필드를
             // 멈춘다(SL 9.2절 — LC6d1 리뷰 B3).
@@ -430,10 +455,21 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                 session.ReleaseHeldFields(instance);
             }
 
-            session.execution_.keepLogs_ = false;
-            session.suppressChanged_ = false;
+            session.execution_.keepLogs_ = keepLogs;
+            session.suppressChanged_ = suppress;
+            session.currentStart_ = start;
         }
-    } keepLogs{*this, instance, kind == BytecodeHookKind::Disable};
+    } keepLogs{*this,
+               instance,
+               kind == BytecodeHookKind::Disable,
+               inner && execution_.keepLogs_,
+               inner && suppressChanged_,
+               inner && currentStart_};
+    execution_.keepLogs_ = true;
+    suppressChanged_ = kind == BytecodeHookKind::Awake || kind == BytecodeHookKind::Enable ||
+                       kind == BytecodeHookKind::Disable || kind == BytecodeHookKind::Destroy;
+    // 중첩 진입이 큐에 넣는 발행의 시작 자리다(생성 실패면 그 뒤만 버린다).
+    const usize queueMark = queue_.Size();
     if (kind == BytecodeHookKind::Disable) {
         CancelExecutions(instance, false); // 정지 실행 취소(SL 6.1절)
         instances_[instance].enabled = false;
@@ -518,8 +554,7 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                                   : buffers;
             }
 
-            auto called =
-                execution_.Call(*chainModules[at - 1], bytecode.hooks[hook].function, hookScalars,
+            auto called = Enter(*chainModules[at - 1], bytecode.hooks[hook].function, hookScalars,
                                 Span<const uint64>(refArguments, hookRefs), hookBuffers, limits);
             currentStart_ = false;
             if (physics) {
@@ -529,7 +564,11 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
             }
 
             currentInstance_ = outerInstance;
-            SettleWaits(called);
+            // 조각이 만든 대기 정리는 바깥 조각의 것이다(중첩 진입은 정지하지 않는다).
+            if (!inner) {
+                SettleWaits(called);
+            }
+
             if (!called) {
                 return called;
             }
@@ -572,8 +611,16 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                             result.fault.module != nullptr ? result.fault.module->generation_ : 0;
                     } else if (spawning) {
                         // spawn 실패(host가 Detach): 이 진입이 낸 발행을 전달하지 않는다(SL 8.3절).
+                        // 중첩 진입은 그 진입이 넣은 발행만 버린다(부른 조각의 발행은 남는다).
                         RecordFault(result.fault, instance);
-                        for (usize at = queueHead_; currentRoot_ != 0 && at < queue_.Size(); ++at) {
+                        if (inner) {
+                            for (usize at = queueMark; at < queue_.Size(); ++at) {
+                                DiscardQueued(queue_[at]);
+                            }
+                        }
+
+                        for (usize at = queueHead_;
+                             !inner && currentRoot_ != 0 && at < queue_.Size(); ++at) {
                             if (queue_[at].root == currentRoot_) {
                                 DiscardQueued(queue_[at]);
                             }
@@ -587,7 +634,12 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                     }
                 }
 
-                // hook 쓰기의 기록을 억제 중에 정리한 뒤 전달은 억제 없이(LC6b 리뷰 B2).
+                // hook 쓰기의 기록을 억제 중에 정리한 뒤 전달은 억제 없이(LC6b 리뷰 B2). 중첩
+                // 진입은 부른 조각이 끝날 때 함께 한다.
+                if (inner) {
+                    return Result<VmCallResult>::Success(result);
+                }
+
                 if (auto ended = EndFragment(); !ended) {
                     return Result<VmCallResult>::Failure(ended.Error());
                 }
@@ -602,11 +654,14 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
         }
     }
 
-    if (auto ended = EndFragment(); !ended) {
-        return Result<VmCallResult>::Failure(ended.Error());
+    if (!inner) {
+        if (auto ended = EndFragment(); !ended) {
+            return Result<VmCallResult>::Failure(ended.Error());
+        }
+
+        suppressChanged_ = false;
     }
 
-    suppressChanged_ = false;
     if (kind == BytecodeHookKind::Enable) {
         instances_[instance].enabled = true;
         instances_[instance].enabledOnce = true;
@@ -626,11 +681,61 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
         }
     }
 
+    if (inner) {
+        return Result<VmCallResult>::Success(result);
+    }
+
     if (auto drained = Drain(); !drained) {
         return Result<VmCallResult>::Failure(drained.Error());
     }
 
     return Result<VmCallResult>::Success(result);
+}
+
+bool VmSession::InOpenSpawn(uint32 instance) const noexcept {
+    const uint64 scope = instances_[instance].spawnScope;
+    for (uint32 at = 0; scope != 0 && at < spawnDepth_; ++at) {
+        if (spawnScopes_[at] == scope) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<VmCallResult> VmSession::Enter(const VmLinkedModule& module, uint32 function,
+                                      Span<const uint64> scalars, Span<const uint64> refs,
+                                      Span<VmBuffer* const> buffers,
+                                      const VmLimits& limits) noexcept {
+    return execution_.running_ ? execution_.CallNested(module, function, scalars, refs, buffers)
+                               : execution_.Call(module, function, scalars, refs, buffers, limits);
+}
+
+Result<uint64> VmSession::BeginSpawn() noexcept {
+    if (closed_) {
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!execution_.running_) {
+        return Result<uint64>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (spawnDepth_ >= VmMaxSpawnNesting) {
+        return Result<uint64>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    const uint64 scope = nextSpawnScope_++;
+    spawnScopes_[spawnDepth_++] = scope;
+    return Result<uint64>::Success(scope);
+}
+
+Result<void> VmSession::EndSpawn(uint64 scope) noexcept {
+    if (spawnDepth_ == 0 || spawnScopes_[spawnDepth_ - 1] != scope) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    spawnScopes_[--spawnDepth_] = 0;
+    return Result<void>::Success();
 }
 
 Result<VmCallResult> VmSession::Call(uint32 instance, const VmLinkedModule& module, uint32 function,
@@ -797,8 +902,10 @@ void VmSession::ReleaseFields(Instance& instance) noexcept {
 }
 
 Result<void> VmSession::Detach(uint32 instance) noexcept {
-    if (execution_.running_) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument); // 실행 중(LC6b 리뷰 B4)
+    // 실행 중에는 열린 spawn 범위의 instance만(생성 실패의 정리 — 29.18절 b-D3, LC6b 리뷰 B4).
+    if (execution_.running_ && (instance >= instances_.Size() || !instances_[instance].attached ||
+                                !InOpenSpawn(instance))) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (instance >= instances_.Size() || !instances_[instance].attached) {

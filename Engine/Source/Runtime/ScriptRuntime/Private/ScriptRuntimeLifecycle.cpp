@@ -49,7 +49,15 @@ bool IsFault(const sparks::VmCallResult& result) noexcept {
 
 // 바깥 진입 하나의 범위다: 끝에서 필드 통지와 관찰자 대기열을 비운다(VM 실행 밖).
 struct ScriptLifecycleEntry {
-    explicit ScriptLifecycleEntry(ScriptRuntime& owner) noexcept : runtime(owner) {
+    explicit ScriptLifecycleEntry(ScriptRuntime& owner) noexcept
+        : runtime(owner), nested(owner.session_.Running()) {
+        // spawn 범위의 중첩 진입(29.18절 b-D6)은 깊이만 올린다: 경계·끝의 통지는 부른 조각을 연
+        // 바깥 진입의 것이다(VM 실행 중에 비우지 않는다).
+        if (nested) {
+            ++runtime.lifecycleDepth_;
+            return;
+        }
+
         // 가장 바깥 진입이 host 경계를 연다(EI3b2 D2 — World는 그 안의 파괴·활성 전환을 미룬다).
         if (runtime.lifecycleDepth_++ == 0 && runtime.entryBegin_ != nullptr) {
             runtime.openEntryEnd_ = runtime.entryEnd_;
@@ -59,6 +67,11 @@ struct ScriptLifecycleEntry {
     }
 
     ~ScriptLifecycleEntry() noexcept {
+        if (nested) {
+            --runtime.lifecycleDepth_;
+            return;
+        }
+
         runtime.EndLifecycleEntry();
     }
 
@@ -66,14 +79,17 @@ struct ScriptLifecycleEntry {
     ScriptLifecycleEntry& operator=(const ScriptLifecycleEntry&) = delete;
 
     ScriptRuntime& runtime;
+    bool nested;
 };
 
 Result<ExternalLifecycleOutcome>
 ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& call) noexcept {
     using Out = Result<ExternalLifecycleOutcome>;
-    // 중첩 거부: VM 실행 중(native 호출 안)의 수명 진입은 host 계약 밖이다(SL World.Spawn의 중첩은
-    // EI4 — World가 Warning·계수, 생성 hook이면 생성 실패, Enable이면 전달 안 됨).
-    if (session_.Running()) {
+    // 중첩 거부: VM 실행 중(native 호출 안)의 수명 진입은 spawn 범위의 Awake·Enable만이다(25장
+    // 29.18절 b-D6 — SL World.Spawn). 그 밖은 host 계약 밖이다(World가 Warning·계수, 생성 hook이면
+    // 생성 실패, Enable이면 전달 안 됨).
+    if (session_.Running() && (spawnScopes_ == 0 || (call.hook != ExternalLifecycleHook::Awake &&
+                                                     call.hook != ExternalLifecycleHook::Enable))) {
         return Out::Failure(ErrorCode::WrongContext);
     }
 

@@ -397,7 +397,7 @@ GameStarted 23 1GameStarted | event Rocks.World.GameStarted()
 Now 2 1Now | fn Rocks.World.Now(): float
 Prepare 2 1Prepare | async fn Rocks.World.Prepare()
 Service 2 1Service | fn Rocks.World.Service(): T
-Spawn 2 1Spawn | fn Rocks.World.Spawn(): Actor
+Spawn 2 1Spawn | fn Rocks.World.Spawn(): Actor?
 == engine enum
 Camera 20 1Camera | Rocks.CollisionChannel.Camera
 Visibility 20 1Visibility | Rocks.CollisionChannel.Visibility
