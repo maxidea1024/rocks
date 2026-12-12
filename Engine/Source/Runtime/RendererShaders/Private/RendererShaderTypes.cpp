@@ -25,6 +25,8 @@ constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
 constexpr char ScreenSpaceReflectionsSource[] =
     "/Engine/Private/Deferred/ScreenSpaceReflections.rsf";
+constexpr char ScreenSpaceReflectionsTemporalSource[] =
+    "/Engine/Private/Deferred/ScreenSpaceReflectionsTemporal.rsf";
 constexpr char RectLightAtlasSource[] = "/Engine/Private/Lighting/RectLightAtlas.rsf";
 constexpr char LightProfileAtlasSource[] = "/Engine/Private/Lighting/LightProfileAtlas.rsf";
 constexpr char SingleLayerWaterCompositeSource[] =
@@ -404,6 +406,23 @@ constexpr shader::ShaderTypeDesc MakeScreenSpaceReflectionsPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc ScreenSpaceReflectionsPixelDesc =
     MakeScreenSpaceReflectionsPixel();
+// SSR 시간 필터 PS(34.2절 RS10c — Deferred만, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout ScreenSpaceReflectionTemporalLayouts[] = {
+    shader::ShaderParameterLayoutOf<ScreenSpaceReflectionTemporalConstants>(),
+    shader::ShaderParameterLayoutOf<ScreenSpaceReflectionTemporalParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeScreenSpaceReflectionsTemporalPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        ScreenSpaceReflectionsTemporalPixelType, ScreenSpaceReflectionsTemporalSource,
+        "ScreenSpaceReflectionsTemporalPixel", shader::ShaderStagePixel,
+        shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = ScreenSpaceReflectionTemporalLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc ScreenSpaceReflectionsTemporalPixelDesc =
+    MakeScreenSpaceReflectionsTemporalPixel();
 
 // 반사 합성 PS(34.2절 RS10a — 같은 원문·파라미터·퍼뮤테이션)다.
 constexpr shader::ShaderTypeDesc ReflectionEnvironmentPixelDesc =
@@ -1051,6 +1070,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DeferredLightingPixelDesc,
                                                    &ReflectionEnvironmentPixelDesc,
                                                    &ScreenSpaceReflectionsPixelDesc,
+                                                   &ScreenSpaceReflectionsTemporalPixelDesc,
                                                    &SingleLayerWaterCompositePixelDesc,
                                                    &RectLightAtlasFillPixelDesc,
                                                    &RectLightAtlasFilterPixelDesc,

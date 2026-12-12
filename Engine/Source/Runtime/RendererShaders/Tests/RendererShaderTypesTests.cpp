@@ -86,8 +86,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
     // rect light atlas 채우기·필터 PS 둘(32.14.5절 RS9e2c — 두 경로)과 광원 profile atlas 채우기 PS
-    // 하나(32.14.6절 RS9e3), 광원 함수 atlas slot PS(32.14.7절 RS9e4)가 더해졌다.
-    REQUIRE(types.Size() == 93);
+    // 하나(32.14.6절 RS9e3), 광원 함수 atlas slot PS(32.14.7절 RS9e4), SSR PS·SSR 시간 필터
+    // PS(34.2절 RS10b·RS10c)가 더해졌다.
+    REQUIRE(types.Size() == 94);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -122,6 +123,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const shader::ShaderTypeDesc* screenSpaceReflections = FindType("ScreenSpaceReflectionsPixel");
     REQUIRE(screenSpaceReflections != nullptr);
     CHECK(screenSpaceReflections->renderPaths == shader::ShaderRenderPathDeferred);
+    // SSR 시간 필터 PS(34.2절 RS10c)도 Deferred 전용, 퍼뮤테이션 없음이다.
+    const shader::ShaderTypeDesc* ssrTemporal = FindType("ScreenSpaceReflectionsTemporalPixel");
+    REQUIRE(ssrTemporal != nullptr);
+    CHECK(ssrTemporal->renderPaths == shader::ShaderRenderPathDeferred);
+    CHECK(ssrTemporal->permutation.dimensions.Size() == 0);
     REQUIRE(reflectionEnvironment != nullptr);
     CHECK(reflectionEnvironment->renderPaths == shader::ShaderRenderPathDeferred);
     CHECK(reflectionEnvironment->permutation.dimensions.Size() == 2);
@@ -177,7 +183,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                                                 "SubsurfaceBurleyVarianceCompute"};
     const auto deferredOnly = [&](const shader::ShaderTypeDesc* type) noexcept {
         if (type == deferredLighting || type == reflectionEnvironment ||
-            type == screenSpaceReflections || type == recombine || type == waterComposite) {
+            type == screenSpaceReflections || type == ssrTemporal || type == recombine ||
+            type == waterComposite) {
             return true;
         }
 
@@ -379,14 +386,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // — 32.4절 RS9a2·32.10.4절 RS9b5b), SubsurfaceProfile 재합성 PS 하나(32.6.13절 RS9b2b),
         // 화면 AO CS 여섯, 산란 타일 분류 CS 둘(32.8.3절 RS9b3a)과 setup·분리형 CS 둘(32.8.4절
         // RS9b3b), SingleLayerWater 합성 PS 하나(32.13절 RS9d3c), 반사 합성 PS 퍼뮤테이션 넷(34.2절
-        // RS10a), SSR PS 품질 넷(34.2절 RS10b)이 더해진다(정점 입력 축 없음).
+        // RS10a), SSR PS 품질 넷(34.2절 RS10b)·SSR 시간 필터 PS 하나(RS10c)가 더해진다(정점 입력
+        // 축 없음).
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 30;
+        constexpr usize DeferredOnlyTypeCount = 31;
         CHECK(withDeferred.Size() == combinations.Size() + DeferredOnlyTypeCount);
     }
 

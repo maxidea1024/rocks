@@ -8,6 +8,7 @@
 #include <Renderer/GBufferEncoding.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/ScreenSpaceReflections.h>
+#include <Renderer/ScreenSpaceReflectionsTemporal.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -25,6 +26,10 @@ constexpr double SsrSceneRelativeTolerance = 0.02;
 constexpr double SsrSceneTracedAlpha = 0.05;
 constexpr rocks::uint32 SsrSceneMinTracedPixels = 256;
 constexpr rocks::uint32 SsrSceneMinChangedPixels = 256;
+// SSR 시간 필터 GPU(RGBA16Float)와 CPU 참조(float — 확률 양자화 재현)의 채널 허용 오차: 절대 +
+// 상대(half 반올림 2⁻¹¹·GPU exp·나눗셈 근사)다.
+constexpr double SsrTemporalAbsoluteTolerance = 1.0e-3;
+constexpr double SsrTemporalRelativeTolerance = 2.0e-3;
 // 처음 몇 어긋남만 출력한다.
 constexpr rocks::uint32 SsrScenePrintedMismatches = 4;
 
@@ -253,6 +258,135 @@ void CheckScreenSpaceReflectionScene(const char* label, const ShadingModelSceneR
     check(traced >= SsrSceneMinTracedPixels, "scene R SSR reflects enough pixels");
     check(changed >= SsrSceneMinChangedPixels, "scene R SSR changes the reflection pass output");
     check(zeroChanged == 0, "scene R pixels without SSR match the SSR-off run");
+}
+
+void CheckScreenSpaceReflectionTemporalScene(const char* label,
+                                             const ShadingModelSceneReadback& run,
+                                             rocks::Allocator& allocator,
+                                             ShadingModelSceneCheck check) noexcept {
+    using rocks::uint32;
+    using rocks::usize;
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const usize colorBytes = pixelCount * 4 * sizeof(rocks::uint16);
+    const rocks::render::ScreenSpaceReflectionTemporalSetup& setup = run.ssrTemporalSetup;
+    const bool cut = (setup.flags & rocks::render::ScreenSpaceReflectionTemporalFlagCut) != 0u;
+    const bool exposureFlag =
+        (setup.flags & rocks::render::ScreenSpaceReflectionTemporalFlagExposure) != 0u;
+    const bool velocityFlag =
+        (setup.flags & rocks::render::ScreenSpaceReflectionTemporalFlagNoVelocity) == 0u;
+    const usize historyCount =
+        static_cast<usize>(run.ssrTemporalHistoryExtent.x) * run.ssrTemporalHistoryExtent.y;
+    // 마지막 프레임은 직전 프레임 출력을 이어 쓰고(cut 아님), 노출·velocity 표지가 읽은 것과 같다.
+    const bool ready =
+        run.present && run.ssrPresent && run.ssrTemporalPresent && run.ssrTemporalHistoryPresent &&
+        !cut && exposureFlag == run.ssrExposurePresent && velocityFlag == run.ssrVelocityPresent &&
+        run.ssr.Size() == colorBytes && run.ssrTemporal.Size() == colorBytes &&
+        run.ssrDepth.Size() == pixelCount * sizeof(float) && historyCount > 0 &&
+        run.ssrTemporalHistory.Size() == historyCount * 4 * sizeof(rocks::uint16) &&
+        (!run.ssrVelocityPresent ||
+         run.ssrVelocity.Size() == pixelCount * 2 * sizeof(rocks::uint16));
+    check(ready, "scene R SSR temporal frames read back and continue the previous output");
+    if (!ready) {
+        return;
+    }
+
+    rocks::Array<rocks::Vec4> reflections(allocator);
+    rocks::Array<float> deviceZ(allocator);
+    rocks::Array<rocks::Vec2> velocity(allocator);
+    rocks::Array<rocks::Vec4> history(allocator);
+    rocks::Array<rocks::Vec4> expected(allocator);
+    const bool built = reflections.TryResize(pixelCount) && deviceZ.TryResize(pixelCount) &&
+                       history.TryResize(historyCount) && expected.TryResize(pixelCount) &&
+                       (!run.ssrVelocityPresent || velocity.TryResize(pixelCount));
+    check(built, "scene R SSR temporal CPU reference inputs are built");
+    if (!built) {
+        return;
+    }
+
+    rocks::platform::MemoryCopy(deviceZ.Data(), run.ssrDepth.Data(), pixelCount * sizeof(float));
+    for (usize pixel = 0; pixel < pixelCount; ++pixel) {
+        reflections[pixel] = rocks::Vec4(static_cast<float>(SsrSceneHalf(run.ssr, pixel, 4, 0)),
+                                         static_cast<float>(SsrSceneHalf(run.ssr, pixel, 4, 1)),
+                                         static_cast<float>(SsrSceneHalf(run.ssr, pixel, 4, 2)),
+                                         static_cast<float>(SsrSceneHalf(run.ssr, pixel, 4, 3)));
+        if (run.ssrVelocityPresent) {
+            velocity[pixel] =
+                rocks::Vec2(static_cast<float>(SsrSceneHalf(run.ssrVelocity, pixel, 2, 0)),
+                            static_cast<float>(SsrSceneHalf(run.ssrVelocity, pixel, 2, 1)));
+        }
+    }
+
+    for (usize pixel = 0; pixel < historyCount; ++pixel) {
+        history[pixel] =
+            rocks::Vec4(static_cast<float>(SsrSceneHalf(run.ssrTemporalHistory, pixel, 4, 0)),
+                        static_cast<float>(SsrSceneHalf(run.ssrTemporalHistory, pixel, 4, 1)),
+                        static_cast<float>(SsrSceneHalf(run.ssrTemporalHistory, pixel, 4, 2)),
+                        static_cast<float>(SsrSceneHalf(run.ssrTemporalHistory, pixel, 4, 3)));
+    }
+
+    rocks::render::ScreenSpaceReflectionTemporalReferenceInputs inputs;
+    inputs.extent = run.size;
+    inputs.reflections = reflections.View();
+    inputs.deviceZ = deviceZ.View();
+    inputs.velocity = velocity.View();
+    inputs.historyExtent = run.ssrTemporalHistoryExtent;
+    inputs.history = history.View();
+    inputs.exposure = run.ssrExposure;
+    const bool computed = rocks::render::ComputeScreenSpaceReflectionTemporalReference(
+        setup, inputs, expected.View());
+    check(computed, "scene R SSR temporal CPU reference runs");
+    if (!computed) {
+        return;
+    }
+
+    // GPU 필터 출력과 CPU 참조, 그리고 필터가 SSR과 다르게 만든 픽셀(history가 섞였다)이다.
+    uint32 mismatches = 0;
+    uint32 blended = 0;
+    uint32 reflected = 0;
+    double largest = 0.0;
+    for (usize pixel = 0; pixel < pixelCount; ++pixel) {
+        const rocks::Vec4& cpu = expected[pixel];
+        const double want[4] = {cpu.x, cpu.y, cpu.z, cpu.w};
+        bool same = true;
+        bool differs = false;
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            const double gpu = SsrSceneHalf(run.ssrTemporal, pixel, 4, channel);
+            const double difference = rocks::math::Abs(gpu - want[channel]);
+            const double tolerance = SsrTemporalAbsoluteTolerance +
+                                     SsrTemporalRelativeTolerance * rocks::math::Abs(want[channel]);
+            largest = rocks::math::Max(largest, difference);
+            same = same && difference <= tolerance;
+            const double raw = SsrSceneHalf(run.ssr, pixel, 4, channel);
+            differs = differs || rocks::math::Abs(gpu - raw) > 2.0 * tolerance;
+        }
+
+        reflected += want[3] > SsrSceneTracedAlpha ? 1u : 0u;
+        blended += differs ? 1u : 0u;
+        if (!same) {
+            if (mismatches < SsrScenePrintedMismatches) {
+                printf("    %s scene R temporal pixel (%zu, %zu): GPU (%.5f %.5f %.5f %.5f) CPU "
+                       "(%.5f %.5f %.5f %.5f)\n",
+                       label, pixel % static_cast<usize>(run.size.x),
+                       pixel / static_cast<usize>(run.size.x),
+                       SsrSceneHalf(run.ssrTemporal, pixel, 4, 0),
+                       SsrSceneHalf(run.ssrTemporal, pixel, 4, 1),
+                       SsrSceneHalf(run.ssrTemporal, pixel, 4, 2),
+                       SsrSceneHalf(run.ssrTemporal, pixel, 4, 3), want[0], want[1], want[2],
+                       want[3]);
+            }
+
+            ++mismatches;
+        }
+    }
+
+    printf("    %s scene R temporal: mismatches %u, largest %.6f, reflected %u, blended %u, "
+           "exposure %u (%.4f), velocity %u\n",
+           label, mismatches, largest, reflected, blended, run.ssrExposurePresent ? 1u : 0u,
+           static_cast<double>(run.ssrExposure), run.ssrVelocityPresent ? 1u : 0u);
+    check(mismatches == 0, "scene R SSR temporal filter matches the CPU reference");
+    check(reflected >= SsrSceneMinTracedPixels, "scene R SSR temporal filter keeps reflections");
+    check(blended >= SsrSceneMinChangedPixels,
+          "scene R SSR temporal filter blends the previous output");
 }
 
 } // namespace sandbox

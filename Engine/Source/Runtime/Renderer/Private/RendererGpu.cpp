@@ -494,6 +494,23 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
                    "draw without screen space reflections");
     }
 
+    // SSR 시간 필터(34.2절 RS10c): SSR과 같이 쿠킹된다. SSR이 열렸는데 없으면 옛 쿠킹 Error이고
+    // 시간 AA가 아닌 view는 SSR을 그리지 않는다(거친 SSR을 조용히 쓰지 않는다).
+    ScreenSpaceReflectionTemporalShaders ssrTemporal;
+    bool ssrTemporalOpen = false;
+    if (auto opened = OpenScreenSpaceReflectionsTemporal(*allocator_, shaders, slots, ssrTemporal);
+        opened) {
+        ssrTemporalOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    } else if (ssrOpen) {
+        Log::Error(LogRenderer,
+                   "Renderer has ScreenSpaceReflectionsPixel but no "
+                   "ScreenSpaceReflectionsTemporalPixel in the engine shader set (recook the "
+                   "engine shaders); views without temporal anti-aliasing draw without screen "
+                   "space reflections");
+    }
+
     // 물 반사 합성(32.13절 RS9d3c): Deferred와 같이 쿠킹된다(NotFound면 물이 있는 Deferred view에서
     // 알린다).
     SingleLayerWaterCompositeShaders waterComposite;
@@ -678,6 +695,8 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     reflectionEnvironment_ = Move(reflection);
     screenSpaceReflections_ = Move(ssr);
     screenSpaceReflectionsOpen_ = ssrOpen;
+    screenSpaceReflectionsTemporal_ = Move(ssrTemporal);
+    screenSpaceReflectionsTemporalOpen_ = ssrTemporalOpen;
     deferredLightingOpen_ = deferredOpen;
     waterComposite_ = Move(waterComposite);
     waterCompositeOpen_ = waterCompositeOpen;
@@ -893,6 +912,16 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestGtaoHistory.Clear();
     scene.previousGtaoHistory.Clear();
+    for (const ScreenSpaceReflectionHistoryEntry& entry : scene.latestSsrHistory) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "SSR history handle {Index} could not be handed back for retire: {Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.latestSsrHistory.Clear();
+    scene.previousSsrHistory.Clear();
     for (const SubsurfaceHistoryEntry& entry : scene.latestSubsurfaceHistory) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -1360,6 +1389,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     reflectionEnvironment_ = DeferredLightingShaders{};
     screenSpaceReflections_ = ScreenSpaceReflectionShaders{};
     screenSpaceReflectionsOpen_ = false;
+    screenSpaceReflectionsTemporal_ = ScreenSpaceReflectionTemporalShaders{};
+    screenSpaceReflectionsTemporalOpen_ = false;
     deferredLightingOpen_ = false;
     waterComposite_ = SingleLayerWaterCompositeShaders{};
     waterCompositeOpen_ = false;
@@ -1493,6 +1524,20 @@ RendererGpu::TemporalHistoryInfo RendererGpu::LatestTemporalHistory(RenderSceneI
     }
 
     return TemporalHistoryInfo{};
+}
+
+RendererGpu::ScreenSpaceReflectionHistoryInfo
+RendererGpu::LatestScreenSpaceReflectionHistory(RenderSceneId scene, ViewId view) const noexcept {
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        for (const ScreenSpaceReflectionHistoryEntry& entry : buffers->latestSsrHistory) {
+            if (entry.view == view) {
+                return ScreenSpaceReflectionHistoryInfo{entry.handle, entry.extent, entry.rectMin,
+                                                        entry.rectSize, entry.preExposure};
+            }
+        }
+    }
+
+    return ScreenSpaceReflectionHistoryInfo{};
 }
 
 RenderHandle RendererGpu::LatestSubsurfaceHistory(RenderSceneId scene, ViewId view) const noexcept {
@@ -2801,7 +2846,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 다시 retire되거나 import된다.
     if (auto reserved = retired.TryReserve(
             retired.Size() + buffers.latestExposure.Size() + buffers.latestTemporal.Size() +
-            buffers.latestGtaoHistory.Size() + buffers.latestSubsurfaceHistory.Size());
+            buffers.latestGtaoHistory.Size() + buffers.latestSsrHistory.Size() +
+            buffers.latestSubsurfaceHistory.Size());
         !reserved) {
         return reserved;
     }
@@ -2819,8 +2865,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            // TAA 노출 lookup은 cut에도 직전 노출이다(29.9절 — UE 노출 버퍼는 cut에 남는다).
-            if (ready && view.view.id == entry.view && view.view.temporalAA) {
+            // TAA·SSR 시간 필터 노출 lookup은 cut에도 직전 노출이다(29.9절 — UE 노출 버퍼는 cut에
+            // 남는다). SSR 시간 필터(34.2절 RS10c)는 시간 AA가 아닌 view에서도 읽으므로 이번
+            // 프레임의 모든 view에 둔다(쓰는 쪽이 view로 고른다).
+            if (ready && view.view.id == entry.view) {
                 if (auto pushed = buffers.temporalExposure.TryPushBack(entry); !pushed) {
                     Log::Error(LogRenderer,
                                "Temporal exposure lookup of view {Index} dropped (the list could "
@@ -2878,6 +2926,29 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestGtaoHistory.Clear();
+    // 직전 SSR 시간 필터 출력(34.2절 RS10c): 이번 프레임에도 있고 이어지며(historyReset 아님)
+    // handle이 Ready인 view만. 이번 프레임에 그 pass를 돌리지 않으면 import하지 않는다(UE
+    // PrevFrameViewInfo — 한 프레임이라도 건너뛰면 사라진다).
+    buffers.previousSsrHistory.Clear();
+    for (const ScreenSpaceReflectionHistoryEntry& entry : buffers.latestSsrHistory) {
+        auto state = handles.State(entry.handle);
+        const bool ready = state && state.Value() == RenderResourceState::Ready;
+        for (const RenderViewResult& view : frameViews) {
+            if (ready && view.view.id == entry.view && !view.historyReset) {
+                if (auto pushed = buffers.previousSsrHistory.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "SSR history of view {Index} dropped (the list could not grow): "
+                               "{Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        // 위에서 자리를 확보했다.
+        (void)retired.TryPushBack(entry.handle);
+    }
+
+    buffers.latestSsrHistory.Clear();
     // 직전 Burley 품질 history(32.9.5절 RS9b4b2): 이번 프레임에도 있고 handle이 Ready인 view만.
     // UE처럼 historyReset에도 남긴다(OffScreen 판정이 막는다). extent는 import 때 본다.
     buffers.previousSubsurfaceHistory.Clear();
@@ -3855,6 +3926,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 이 view의 이전 TAA history(34.2절 RS10b — SSR이 먼저 import하면 후처리 TAA가 같은 그래프
         // 텍스처를 쓴다)다.
         GraphTexture importedTemporalHistory{};
+        // SSR 시간 필터가 import한 직전 노출과 그 handle이다(34.2절 RS10c — 후처리가 같은 handle을
+        // 다시 import하지 않고 이 그래프 텍스처를 쓴다).
+        GraphTexture importedExposure{};
+        RenderHandle importedExposureHandle{};
 
         // view 렌더 경로(25.4절 RS2b): Project 라이브러리가 그 경로를 쿠킹했고(Deferred는 엔진
         // 집합의 조명 pass도) 있어야 머티리얼 pass를 그린다. 아니면 그 view는 머티리얼 pass
@@ -5137,8 +5212,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 앞): 추적 색은 이전 TAA history(historyReset·없음이면 현재 장면 색 — UE와 같다),
             // HZB는 이번 프레임 furthest다.
             lighting.screenSpaceReflections = GraphTexture{};
+            // 시간 AA가 아닌 view는 SSR 시간 필터를 거친다(34.2절 RS10c — 셰이더가 없으면 열 때
+            // Error를 남겼고 SSR을 그리지 않는다).
+            const bool ssrTemporal = ScreenSpaceReflectionTemporalRequired(
+                view.view.temporalAA, desc_.screenSpaceReflectionTemporal);
             const ScreenSpaceReflectionQuality ssrQuality =
-                screenSpaceReflectionsOpen_ && !finalHzb.furthest.IsNull()
+                screenSpaceReflectionsOpen_ && !finalHzb.furthest.IsNull() &&
+                        (!ssrTemporal || screenSpaceReflectionsTemporalOpen_)
                     ? SelectScreenSpaceReflectionQuality(view.view.post,
                                                          desc_.screenSpaceReflectionQuality)
                     : ScreenSpaceReflectionQuality::Off;
@@ -5196,6 +5276,92 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 lighting.screenSpaceReflections = traced2.Value();
                 output.screenSpaceReflections = traced2.Value();
                 output.screenSpaceReflectionTraced = traced;
+                if (ssrTemporal) {
+                    // SSR 시간 필터(34.2절 RS10c — UE ETAAPassConfig::ScreenSpaceReflections): 직전
+                    // 출력이 history, 노출은 직전 노출(cut에도 남는다)이다.
+                    ScreenSpaceReflectionTemporalSetupInputs setupInputs;
+                    setupInputs.clipToPrevClip = view.clipToPrevClip;
+                    setupInputs.rectMin = view.view.viewRectMin;
+                    setupInputs.rectSize = view.view.renderSize;
+                    setupInputs.jitter =
+                        view.view.temporalAA ? view.view.temporalJitter : Vec2(0.0f, 0.0f);
+                    setupInputs.frameIndex = view.view.frameIndex;
+                    setupInputs.preExposure = view.view.preExposure;
+                    setupInputs.velocityMissing = velocityMissing;
+                    ScreenSpaceReflectionTemporalInputs temporalInputs;
+                    temporalInputs.reflections = traced2.Value();
+                    temporalInputs.history = traced2.Value();
+                    temporalInputs.exposure = traced2.Value();
+                    for (const ScreenSpaceReflectionHistoryEntry& entry :
+                         buffers.previousSsrHistory) {
+                        if (!(entry.view == view.view.id) || view.historyReset) {
+                            continue;
+                        }
+
+                        auto history = graph.ImportTexture(entry.handle, "SsrHistory");
+                        if (!history) {
+                            return Result<void>::Failure(history.Error());
+                        }
+
+                        temporalInputs.history = history.Value();
+                        setupInputs.historyPresent = true;
+                        setupInputs.historyExtent = entry.extent;
+                        setupInputs.historyRectMin = entry.rectMin;
+                        setupInputs.historyRectSize = entry.rectSize;
+                        setupInputs.historyPreExposure = entry.preExposure;
+                    }
+
+                    for (const ExposureEntry& entry : buffers.temporalExposure) {
+                        if (!(entry.view == view.view.id)) {
+                            continue;
+                        }
+
+                        auto exposure = graph.ImportTexture(entry.handle, "SsrExposure");
+                        if (!exposure) {
+                            return Result<void>::Failure(exposure.Error());
+                        }
+
+                        importedExposure = exposure.Value();
+                        importedExposureHandle = entry.handle;
+                        temporalInputs.exposure = exposure.Value();
+                        setupInputs.exposurePresent = true;
+                    }
+
+                    temporalInputs.setup = ComputeScreenSpaceReflectionTemporalSetup(setupInputs);
+                    temporalInputs.depth = lighting.depth;
+                    temporalInputs.velocity = velocityMissing ? traced2.Value() : output.velocity;
+                    temporalInputs.bufferSize = view.view.bufferSize;
+                    temporalInputs.bindings = &bindings;
+                    auto filtered = AddScreenSpaceReflectionsTemporalPass(
+                        graph, cache, *shaders_, screenSpaceReflectionsTemporal_, temporalInputs);
+                    if (!filtered) {
+                        return Result<void>::Failure(filtered.Error());
+                    }
+
+                    lighting.screenSpaceReflections = filtered.Value();
+                    output.screenSpaceReflectionsTemporal = filtered.Value();
+                    output.screenSpaceReflectionTemporalSetup = temporalInputs.setup;
+                    // 목록이 자라지 못하면 export한 handle을 retire로 넘길 자리를 먼저 확보한다.
+                    if (auto reserved = retired.TryReserve(retired.Size() + 1); !reserved) {
+                        return reserved;
+                    }
+
+                    auto historyHandle = graph.ExportTexture(filtered.Value());
+                    if (!historyHandle) {
+                        return Result<void>::Failure(historyHandle.Error());
+                    }
+
+                    if (auto pushed =
+                            buffers.latestSsrHistory.TryPushBack(ScreenSpaceReflectionHistoryEntry{
+                                view.view.id, historyHandle.Value(), view.view.bufferSize,
+                                view.view.viewRectMin, view.view.renderSize,
+                                view.view.preExposure});
+                        !pushed) {
+                        // 위에서 자리를 확보했다.
+                        (void)retired.TryPushBack(historyHandle.Value());
+                        return pushed;
+                    }
+                }
             }
 
             if (lighting.screenSpaceReflections.IsNull()) {
@@ -6449,6 +6615,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             for (const ExposureEntry& entry : buffers.previousExposure) {
                 if (entry.view == view.view.id) {
+                    // SSR 시간 필터가 같은 handle을 이미 import했으면 그 텍스처다(34.2절 RS10c).
+                    if (!importedExposure.IsNull() && importedExposureHandle == entry.handle) {
+                        post.previousExposure = importedExposure;
+                        continue;
+                    }
+
                     auto previous = graph.ImportTexture(entry.handle, "PostExposurePrevious");
                     if (!previous) {
                         return Result<void>::Failure(previous.Error());
@@ -6469,6 +6641,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 post.temporal.exposure = post.previousExposure;
                 for (const ExposureEntry& entry : buffers.temporalExposure) {
                     if (entry.view == view.view.id && post.temporal.exposure.IsNull()) {
+                        // SSR 시간 필터가 같은 handle을 이미 import했으면 그 텍스처다(RS10c).
+                        if (!importedExposure.IsNull() && importedExposureHandle == entry.handle) {
+                            post.temporal.exposure = importedExposure;
+                            continue;
+                        }
+
                         auto exposure = graph.ImportTexture(entry.handle, "PostTemporalExposure");
                         if (!exposure) {
                             return Result<void>::Failure(exposure.Error());

@@ -967,6 +967,34 @@ struct alignas(16) ScreenSpaceReflectionParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
 };
 
+// SSR 시간 필터 상수다(Renderer 34.2절 RS10c — UE ETAAPassConfig::ScreenSpaceReflections, 128 byte
+// 루트 상수).
+ROCKS_SHADER_PARAMETERS(Name = "ScreenSpaceReflectionsTemporal", RootConstants)
+struct alignas(16) ScreenSpaceReflectionTemporalConstants {
+    // 현재 jitter 없는 clip → 이전 jitter 없는 clip(행 벡터 p·M)이다.
+    shader::ShaderFloat4x4 clipToPrevClip;
+    // 화면 위치 → 이전 history UV(UE ScreenPosToHistoryBufferUV)다.
+    shader::ShaderFloat4 historyUv;
+    // (화면 위치 자르기 한계 x·y(UE ScreenPosAbsMax), history 노출 보정, 1/preExposure)다.
+    shader::ShaderFloat4 parameters;
+    // (jitter x·y 픽셀, 프레임 번호 mod 8, 표지 bit)다.
+    shader::ShaderFloat4 control;
+    // view 사각형(min x·y, 크기 x·y)이다.
+    shader::ShaderInt4 rect;
+};
+
+// SSR 시간 필터 PS의 자원이다(34.2절 RS10c). 모두 Load로 읽는다. velocity·history·노출이 없으면
+// 표지 bit가 막고 그 자리는 reflections를 묶는다.
+ROCKS_SHADER_PARAMETERS(Name = "ScreenSpaceReflectionTemporalResources")
+struct alignas(16) ScreenSpaceReflectionTemporalParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneVelocity;
+    // 이번 프레임 SSR(장면 extent)·이전 출력(그 extent)·직전 노출(1×1 RGBA32Float)이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> reflections;
+    GraphTextureParameter<shader::ShaderTexture2D<>> historyTexture;
+    GraphTextureParameter<shader::ShaderTexture2D<>> exposure;
+};
+
 // 화면 AO CS 둘의 자원이다(Renderer 30.4절 RS7c1 — CS마다 쓰는 멤버만 묶는다). 모두 Load로
 // 읽는다(UE point 샘플러를 texel 계산으로 — HZB R32F는 GLES에서 필터 불가 형식).
 ROCKS_SHADER_PARAMETERS(Name = "AmbientOcclusionResources")
