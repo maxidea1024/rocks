@@ -25,7 +25,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | `Ai` | `Engine/Source/Runtime/Ai/` | `World`, `Gameplay`, `AssetRuntime`, `GameplayTasks`(AI3부터) | blackboard, behavior tree, 표준 노드, AI task, perception, `AiSystem` |
 | `GameplayTasks` | `Engine/Source/Runtime/GameplayTasks/` | `World` | gameplay task·component·자원(AI3) |
 
-- 이름공간은 `rocks`다(Gameplay·Navigation과 같다). 로그 범주는 `LogBlackboard`·`LogBehaviorTree`·`LogAiPerception`·`LogGameplayTasks`(UE 이름)다. 모듈 할당기 `AiAllocator()`.
+- 이름공간은 `rocks`다(Gameplay·Navigation과 같다). 로그 범주는 `LogBlackboard`·`LogBehaviorTree`·`LogAiPerception`·`LogGameplayTasks`(UE 이름 — AI1a는 `LogBlackboard`만 쓴다)다. 모듈 할당기는 두지 않는다(값·사본은 component와 사본을 만든 쪽 allocator를 쓴다 — 개정 3).
 - `Gameplay`(AiController·BrainComponent·PathFollowingComponent)는 `Ai`를 모른다(ERD122). 그래서 AiController가 blackboard·behavior tree를 부르는 UE 함수(`RunBehaviorTree`·`UseBlackboard`·`ShouldSyncBlackboardWith`)는 둘로 나뉜다: Gameplay에 남는 virtual 자리(타입은 Component 기반 — AID10)와 Ai 모듈의 함수(AI2). UE `AAIController`가 직접 하던 일을 결과가 같게 나눈다.
 - `GameplayTasks`는 UE처럼 AI와 따로다. 능력 체계(CR45 — UE GAS)가 그 위에 선다.
 
@@ -63,7 +63,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| AI1 | `Ai` 모듈 골격과 blackboard(2장). AI1a: key 종류(Struct 밖), `BlackboardData`, `BlackboardComponent`(값·관찰자·비교·복사·위치·설명), key 선택자, `AiSystem`(동기 key). AI1b: `BlackboardKeyStruct`, 기본 blackboard 에셋 로드(soft 참조 — 33장), 패키지 저장·로드 왕복 | CR39 |
+| AI1 | `Ai` 모듈 골격과 blackboard(2장). AI1a: key 종류(Struct 밖), `BlackboardData`, `BlackboardComponent`(값·관찰자·비교·복사·위치·설명), key 선택자, `AiSystem`(동기 key). AI1b: `BlackboardKeyStruct`, 기본 blackboard 에셋 로드(soft 참조 — 33장), 패키지 저장·로드 왕복. **AI1a 구현**(개정 3) | CR39 |
 | AI2 | behavior tree 핵심: 에셋, 노드 기반, template 준비(실행 순번·memory 배치), 실행기(탐색·결과·latent task·중단·decorator 관찰자 중단·service·보조 노드 Tick·하위 트리·동적 하위 트리·일시 정지·다시 시작), AI 메시지, 자원 잠금, AiController `RunBehaviorTree`·`UseBlackboard` | AI1 |
 | AI3 | gameplay task(`GameplayTasks` 모듈)와 AI task(`AiTask`·`AiTaskMoveTo`), AiController 자원 잠금·`MoveTo` task 연결 | AI2 |
 | AI4 | 표준 노드(1.1절 목록)와 값 또는 key | AI2, AI3 |
@@ -96,5 +96,6 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 
 ### 1.7 개정 이력
 
+- 개정 3(2026-12-12): AI1a 구현 — 동기 등록을 UE처럼 부모 사슬 전체로(2.8절), 동기 초기 복사는 자기 에셋 key만(2.5절), key 선택자 `InitSelection`의 부모 덮어쓰기(2.7절), 중복 key 검사를 사슬 전체로(2.4절), 설명 문자열 세부(2.2절), component API 이름 `Brain()`·시험 함수(2.5절), UE와 다른 점 12–15(2.9절). 모듈 할당기를 두지 않는다.
 - 개정 2(2026-12-12): AI1 구현 전 재설계 — 실행 사본(1.3절, AID2), key 종류를 닫힌 집합과 설정 struct로(AID3), `BlackboardLayout`(2.3절), 노드 실행 형태는 AI2(AID12).
 - 개정 1(2026-12-12): CR31 착수 — 범위, 모듈(`Ai`·`GameplayTasks`), 에셋과 World의 경계, 이름 대응, 단계 AI1–AI9, 결정 AID1–AID11, AI1 blackboard 세부(2장).

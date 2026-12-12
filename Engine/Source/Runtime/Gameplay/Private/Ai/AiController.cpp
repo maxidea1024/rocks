@@ -910,4 +910,25 @@ void AiController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
     Controller::OnFrameworkEndPlay(reason);
 }
 
+ObjectHandle BrainComponent::AiOwner() const noexcept {
+    if (!HasWorld() || GetOwner().IsNull()) {
+        return ObjectHandle{};
+    }
+
+    World& world = GetWorld();
+    const ObjectHandle owner = GetOwner();
+    if (world.Resolve<AiController>(owner)) {
+        return owner;
+    }
+
+    auto controller =
+        world.With<Pawn>(owner, [](Pawn& pawn) noexcept { return pawn.ControllerHandle(); });
+    if (!controller || controller.Value().IsNull() ||
+        !world.Resolve<AiController>(controller.Value())) {
+        return ObjectHandle{};
+    }
+
+    return controller.Value();
+}
+
 } // namespace rocks
