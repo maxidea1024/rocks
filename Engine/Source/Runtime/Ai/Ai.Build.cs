@@ -14,8 +14,9 @@ public sealed class Ai : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // World: components and the world subsystem. Gameplay: AiController and BrainComponent (the blackboard sync decision, section 2.5).
-    // AssetRuntime: the BlackboardData asset base. CoreTypeBindings: the reflected Vec3d and Rotator key defaults.
-    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "World", "Gameplay"];
+    // AssetRuntime: the BlackboardData asset base. CoreTypeBindings: the reflected Vec3d and Rotator key defaults. Tags: the dynamic
+    // subtree injection tag (section 6.3).
+    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "World", "Gameplay", "Tags"];
 
     // Not used by the public headers (Docs/Design/AiRuntime section 2.11): EngineAssets loads the default blackboard asset through the
     // ComponentAssetLoader, ObjectSerialization compares Struct key values by their struct Record bytes and ReflectionText describes them.

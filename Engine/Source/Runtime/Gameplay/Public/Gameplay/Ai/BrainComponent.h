@@ -3,7 +3,10 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
+#include <Gameplay/Ai/AiLogicResuming.h>
 #include <Gameplay/Ai/AiMessage.h>
+#include <Gameplay/Ai/AiRequestPriority.h>
+#include <Gameplay/Ai/AiResourceLock.h>
 #include <Meta/Annotations.h>
 #include <World/Component.h>
 
@@ -12,7 +15,8 @@ namespace rocks {
 // AI 판단 컴포넌트의 기반이다(UE UBrainComponent — Docs/Design/EngineRuntime 39.3절,
 // Docs/Design/AiRuntime 4.10절). AiController가 Possess 때 StartLogic(startAiLogicOnPossess),
 // UnPossess 때 Cleanup(stopAiLogicOnUnpossess)을 부른다. 기본은 아무것도 하지 않는다. behavior tree
-// 같은 구현은 파생이 한다(자원 잠금은 CR31 AI2d).
+// 같은 구현은 파생이 한다. 자원 잠금(LockResource)은 기반이 PauseLogic·ResumeLogic으로
+// 한다(Docs/Design/AiRuntime 6.5절).
 //
 // AI 메시지(AiMessage)는 HandleMessage가 대기열에 넣고 파생의 Tick이 ProcessMessages로 관찰자에
 // 보낸다(UE는 UBrainComponent::TickComponent가 처리한다 — Rocks BrainComponent는 Tick하지 않는다).
@@ -52,14 +56,16 @@ public:
     virtual void Cleanup() noexcept {
     }
 
-    // 잠시 멈춘다·다시 잇는다(UE PauseLogic·ResumeLogic).
+    // 잠시 멈춘다(UE PauseLogic). reason은 로그용 설명이다. 기반은 아무것도 하지 않는다.
     virtual void PauseLogic(StringView reason) noexcept {
         (void)reason;
     }
 
-    virtual void ResumeLogic(StringView reason) noexcept {
-        (void)reason;
-    }
+    // 다시 잇는다(UE ResumeLogic — Docs/Design/AiRuntime 6.4절). 기반은 Info 로그를 남기고,
+    // RequestLogicRestartOnUnlock 표지가 있으면 끄고 RestartLogic을 부른 뒤 RestartedInstead,
+    // 아니면 Continue를 돌려준다. 파생은 기반을 먼저 부르고 RestartedInstead면 잇는 처리를 하지
+    // 않는다.
+    virtual AiLogicResuming ResumeLogic(StringView reason) noexcept;
 
     virtual bool IsRunning() const noexcept {
         return false;
@@ -73,6 +79,31 @@ public:
     // AiController면 그것, Pawn이면 그 Controller가 AiController일 때 그것, 아니면 null이다. UE는
     // 등록 때 캐시하고 Rocks는 부를 때 계산한다(Possess 뒤에도 맞다). World 밖이면 null이다.
     ObjectHandle AiOwner() const noexcept;
+
+    // --- 자원 잠금(UE IAIResourceInterface 구현 — Docs/Design/AiRuntime 6.5절) ---
+
+    // priority로 판단을 잠근다(UE LockResource). 전에 잠기지 않았으면 PauseLogic("Locking Resource
+    // with source {우선순위}")을 부른다.
+    //   brain.LockResource(AiRequestPriority::HardScript);   // 스크립트 동작 동안 판단을 멈춘다
+    void LockResource(AiRequestPriority priority) noexcept;
+
+    // priority 잠금을 푼다(UE ClearResourceLock). 모두 풀리면 ResumeLogic("unlocked")이다.
+    void ClearResourceLock(AiRequestPriority priority) noexcept;
+
+    // 모든 잠금을 풀고 ResumeLogic("unlocked: forced")이다(UE ForceUnlockResource).
+    void ForceUnlockResource() noexcept;
+
+    bool IsResourceLocked() const noexcept {
+        return resourceLock_.IsLocked();
+    }
+
+    // 잠겨 있으면 다음 해제 때 이어 가지 않고 RestartLogic하게 한다(UE
+    // RequestLogicRestartOnUnlock). 잠겨 있지 않으면 무동작이다.
+    void RequestLogicRestartOnUnlock() noexcept;
+
+    const AiResourceLock& ResourceLock() const noexcept {
+        return resourceLock_;
+    }
 
     // --- AI 메시지(UE HandleMessage·FAIMessageObserver — AiRuntime 4.10절) ---
 
@@ -123,6 +154,8 @@ private:
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     ROCKS_NATIVE() AiMessageObserverHandle nextMessageObserverHandle_ = 1;
     ROCKS_NATIVE() uint32 dispatchDepth_ = 0;
+    ROCKS_NATIVE() AiResourceLock resourceLock_;
+    ROCKS_NATIVE() bool restartLogicOnUnlock_ = false;
 };
 
 } // namespace rocks

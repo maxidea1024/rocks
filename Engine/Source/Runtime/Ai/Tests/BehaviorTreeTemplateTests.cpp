@@ -62,6 +62,9 @@ namespace {
 // 상한 시험의 사슬 트리 id 시작이다.
 constexpr uint64 ChainIdBase = 0x7000;
 
+// 동적 하위 트리 태그의 안정 id다(사전 없이 값만 본다).
+constexpr Guid CombatTagId{0x636f6d626174ull, 0x1ull};
+
 constexpr const char* MissingServiceTemplate =
     "{Asset} has missing service node! (parent: {Parent})";
 constexpr const char* MissingDecoratorTemplate =
@@ -505,7 +508,7 @@ TEST(BehaviorTree_SubtreesCollected) {
     REQUIRE(scene.AddOp<BtTaskNode>(runNegated, BtDecoratorLogicOp::Test, 0));
     REQUIRE(scene.SetSubtree(runNegatedBare, negated));
     REQUIRE(scene.SetDefaultSubtree(runDynamic, dynamicTree));
-    scene.Get<BtTaskRunBehaviorDynamic>(runDynamic)->injectionTag = scene.N("Combat");
+    scene.Get<BtTaskRunBehaviorDynamic>(runDynamic)->injectionTag.id = CombatTagId;
 
     // plain: root Sequence(root decorator 둘, 연산 없음), 자식 RunBehavior → main(순환)과 task.
     const ObjectHandle plainRoot = scene.Node<BtSequence>(plain);
@@ -616,7 +619,7 @@ TEST(BehaviorTree_SubtreesCollected) {
     const auto* dynamicRun =
         static_cast<const BtRuntimeRunBehaviorDynamic*>(made.Node(root.Children()[5].node));
     CHECK(dynamicRun->DefaultSubtreeTemplate() == 4);
-    CHECK(dynamicRun->InjectionTag() == scene.N("Combat"));
+    CHECK(dynamicRun->InjectionTag() == CombatTagId);
 
     // main의 root decorator는 main template에 없다(직접 실행엔 무시): 노드 수 = 뿌리 1 + 가지
     // 6 + decorator(0: 2, 1: 1+2, 2: 2+2, 3: 1+1, 4: 1) = 19.
@@ -899,7 +902,7 @@ TEST(BehaviorTreeAsset_PackageRoundTrip) {
     scene.Get<BtService>(service)->interval = 1.5f;
     scene.Get<BtDecorator>(decorator)->flowAbortMode = BtFlowAbortMode::Both;
     scene.Get<BtDecorator>(decorator)->inverseCondition = true;
-    scene.Get<BtTaskRunBehaviorDynamic>(dynamicRun)->injectionTag = scene.N("Combat");
+    scene.Get<BtTaskRunBehaviorDynamic>(dynamicRun)->injectionTag.id = CombatTagId;
     const ObjectHandle subtreeRoot = scene.Node<BtSequence>(subtree);
     REQUIRE(scene.SetRoot(subtree, subtreeRoot));
     REQUIRE(scene.AddChild(subtreeRoot, scene.Node<ai_fixture::TestTask>(subtree)));
@@ -988,7 +991,7 @@ TEST(BehaviorTreeAsset_PackageRoundTrip) {
         asset_test::Pointer<BtTaskRunBehaviorDynamic>(target, loadedRoot->children[2]);
     REQUIRE(loadedDynamic != nullptr);
     CHECK(loadedDynamic->defaultBehaviorAsset.Handle() == loaded[1]);
-    CHECK(loadedDynamic->injectionTag == scene.N("Combat"));
+    CHECK(loadedDynamic->injectionTag.id == CombatTagId);
 
     // 재저장 byte가 같다.
     for (usize index = 0; index < 2; ++index) {

@@ -98,7 +98,7 @@ BtTaskRunBehavior::CreateRuntimeNode(BtBuildContext& context) const noexcept {
 Result<UniquePtr<BtRuntimeNode>>
 BtTaskRunBehaviorDynamic::CreateRuntimeNode(BtBuildContext& context) const noexcept {
     return context.MakeNode<BtRuntimeRunBehaviorDynamic>(
-        injectionTag, context.TemplateIndex(defaultBehaviorAsset.Handle()));
+        injectionTag.id, context.TemplateIndex(defaultBehaviorAsset.Handle()));
 }
 
 } // namespace rocks

@@ -118,6 +118,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 
 ### 1.7 개정 이력
 
+- 개정 12(2026-12-12): AI2d1 구현 — 구현에서 정한 세부를 6장에 반영(6.10절: 파일 배치, `AiLogicResuming` 일반 열거, `AsRunBehaviorDynamic`, `FindInstanceOwningMemory`, push 실패 보고, 시험 공용 환경 `BehaviorTreeRunSupport.h`), 시험 내용 조정(6.9절).
 - 개정 11(2026-12-12): AI2d 설계 — AI2d1·AI2d2 나눔, 하위 트리 push·pop, 동적 하위 트리(태그 `tags::Tag`·할당 표), 일시 정지·다시 시작, 자원 잠금, 기본 트리 에셋과 template 공유, AiController 함수와 `AiBlackboardBase`(6장), 결정 AID24–AID30, 이름 대응(`BehaviorTreeManager` 없음, 자원 잠금 형식).
 - 개정 10(2026-12-12): AI2c 구현 — 구현에서 정한 세부를 5장에 반영(5.9절: 파일 배치, 병렬 칸 수를 실행기가 셈, 자식 검사 순서, 탐색 밖 알림, SimpleParallel 설명, 병렬 main 중단 중 새 task 실행 순서, 시험 fixture), 시험 내용 조정(5.8절).
 - 개정 9(2026-12-12): AI2c 설계 — decorator 관찰자 중단 요청(평가·활성·비활성, `ConditionalFlowAbort`, 상대 우선순위), 대기열의 decorator action, 병렬 task(목록·등록·대기열 갱신·상태·정지·Tick·용량), `BtSimpleParallel`과 자식 검사(5장), 결정 AID21–AID23.

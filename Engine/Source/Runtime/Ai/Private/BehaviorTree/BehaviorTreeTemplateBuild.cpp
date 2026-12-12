@@ -388,6 +388,12 @@ Result<void> BehaviorTreeTemplateBuilder::BuildTemplate(usize index) noexcept {
             return Result<void>::Failure(root.Error());
         }
 
+        // 뿌리 decorator 수(빈 참조 포함 — UE RootDecorators.Num())는 동적 하위 트리 실행이 본다
+        // (6.3절). 이 template 안에는 들지 않는다(정적 하위 트리는 부모 가지에 주입한다).
+        if (const BtCompositeNode* rootComposite = root.Value()->AsComposite()) {
+            output.rootDecoratorCount_ = static_cast<uint32>(rootComposite->decorators.Size());
+        }
+
         const NodePlacement placement;
         auto added = AddBranchNode(build, rootHandle, *root.Value(), placement);
         if (!added) {

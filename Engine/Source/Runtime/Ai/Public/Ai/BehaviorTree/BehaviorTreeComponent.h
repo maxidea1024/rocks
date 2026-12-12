@@ -11,6 +11,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
 #include <Gameplay/Ai/BrainComponent.h>
+#include <Tags/TagId.h>
 #include <Meta/Annotations.h>
 
 namespace rocks {
@@ -18,6 +19,7 @@ namespace rocks {
 class BtRuntimeAuxiliary;
 class BtRuntimeComposite;
 class BtRuntimeDecorator;
+class BtRuntimeRunBehaviorDynamic;
 class BtRuntimeNode;
 class BtRuntimeTask;
 
@@ -60,6 +62,48 @@ public:
 
     // 다시 시작한다(UE RestartTree).
     void RestartTree(BtRestartMode mode = BtRestartMode::ForceReevaluateRootNode) noexcept;
+
+    // 멈춘다·다시 잇는다(UE PauseLogic·ResumeLogic — 6.4절). 멈춘 동안 실행 요청·Tick이 쉬고
+    // blackboard 관찰자 통지가 쌓인다. ResumeLogic은 기반 결과(다시 시작했으면 RestartedInstead)를
+    // 돌려준다.
+    void PauseLogic(StringView reason) noexcept override;
+    AiLogicResuming ResumeLogic(StringView reason) noexcept override;
+
+    // --- 하위 트리(6.2절·6.3절) ---
+
+    // instance stack 상한과 instance 기록 상한이다(AID30 — 넘으면 push가 Error 뒤 실패한다).
+    static constexpr usize MaxInstanceStackSize = 64;
+    static constexpr usize MaxKnownInstances = 1024;
+
+    // templates의 index번 트리를 새 instance로 올리고 그 뿌리부터 실행을 요청한다(UE
+    // PushInstance). deactivationNotify는 이 instance가 끝날 때 OnTaskFinished hook을 받을 task다
+    // (하위 트리 task가 자신을 넘긴다). 실패(원인 로그 뒤 false): null 묶음·범위 밖 번호, 맞지 않는
+    // blackboard, 실행할 수 없는 template, 부모 composite 거절(CanPushSubtree), 상한, 할당 실패.
+    //   if (!owner.PushInstance(owner.InstanceTemplates(instance), subtree, this)) { return Failed;
+    //   }
+    bool PushInstance(SharedPtr<const BehaviorTreeTemplateSet> templates, BtTemplateIndex index,
+                      const BtRuntimeTask* deactivationNotify = nullptr) noexcept;
+
+    // instance가 쓰는 template 묶음이다(범위 밖이면 null 묶음). 하위 트리 task가 자기 묶음 안
+    // 번호를 찾을 때 쓴다.
+    const SharedPtr<const BehaviorTreeTemplateSet>&
+    InstanceTemplates(int32 instanceIndex) const noexcept;
+
+    // injectTag와 맞는(노드 태그가 그것이거나 하위) 동적 하위 트리 task의 트리를 subtree 묶음의
+    // 0번으로 바꾼다(UE SetDynamicSubtree — 6.3절). startingNode가 있으면 그 composite 아래만,
+    // 없으면 stack의 모든 instance를 본다. 바뀐 task가 실행 중이면 다시 실행한다. null subtree는
+    // "트리 없음"이다. 바꾼 것이 있으면 true, 없으면 Info 로그 뒤 false다. 오류: World 태그 사전
+    // 없음 NotReady(Error 로그), 할당 실패.
+    //   auto changed = bt.SetDynamicSubtree(dictionary.Find("Combat.Melee"), meleeTemplates);
+    Result<bool> SetDynamicSubtree(tags::TagId injectTag,
+                                   SharedPtr<const BehaviorTreeTemplateSet> subtree,
+                                   const BtRuntimeComposite* startingNode = nullptr) noexcept;
+
+    // instance의 동적 하위 트리 task가 지금 쓸 트리다: 할당이 있으면 그 묶음 0번(null 묶음은 없음),
+    // 없으면 자기 묶음의 기본 번호다. 쓸 트리가 없으면 templates가 null이거나 index가 범위 밖이다.
+    void DynamicSubtree(const BtRuntimeRunBehaviorDynamic& node, int32 instanceIndex,
+                        SharedPtr<const BehaviorTreeTemplateSet>& templates,
+                        BtTemplateIndex& index) const noexcept;
 
     void StartLogic() noexcept override;
     void RestartLogic() noexcept override;
@@ -183,6 +227,10 @@ public:
 
     // node가 든 instance 번호다(없으면 -1 — UE FindInstanceContainingNode).
     int32 FindInstanceContainingNode(const BtRuntimeNode& node) const noexcept;
+
+    // node memory 포인터가 든 instance 번호다(없으면 -1). 같은 트리가 stack에 여러 번 있을 때
+    // 실행 노드 콜백이 자기 instance를 찾는다.
+    int32 FindInstanceOwningMemory(const uint8* memory) const noexcept;
 
     // instance의 node instance memory다(없으면 null — UE GetNodeMemory).
     uint8* NodeMemory(const BtRuntimeNode& node, int32 instanceIndex) const noexcept;
@@ -318,8 +366,18 @@ private:
     // UE 같은 이름 함수들(Private/BehaviorTree/BehaviorTreeComponent*.cpp).
     Result<void> ProcessPendingInitialize() noexcept;
     void ClearTaskMessageObservers() noexcept;
-    Result<void> PushRootInstance(const BehaviorTreeTemplate& tree) noexcept;
-    Result<uint16> UpdateInstanceId(const BehaviorTreeTemplate& tree,
+    // 동적 하위 트리 할당 한 칸이다(6.3절 — UE 노드 instance의 BehaviorAsset).
+    struct DynamicSubtreeEntry {
+        SharedPtr<const BehaviorTreeTemplateSet> templates;
+        uint16 instanceIdIndex = 0;
+        BtExecutionIndex node = InvalidBtExecutionIndex;
+    };
+
+    Result<void> TryPushInstance(const SharedPtr<const BehaviorTreeTemplateSet>& templates,
+                                 BtTemplateIndex index,
+                                 const BtRuntimeTask* deactivationNotify) noexcept;
+    Result<uint16> UpdateInstanceId(const SharedPtr<const BehaviorTreeTemplateSet>& templates,
+                                    const BehaviorTreeTemplate& tree,
                                     const BtRuntimeNode* originNode, int32 originInstance) noexcept;
     Result<void> ReserveInstanceCapacity(const BehaviorTreeTemplate& tree) noexcept;
     bool IsBlackboardCompatible(const BehaviorTreeTemplate& tree) noexcept;
@@ -403,6 +461,9 @@ private:
     ROCKS_NATIVE() TreeStartInfo treeStartInfo_;
     ROCKS_NATIVE() Array<BranchActionInfo> pendingBranchActions_;
     ROCKS_NATIVE() Array<TaskMessageObserver> taskMessageObservers_;
+    ROCKS_NATIVE() Array<DynamicSubtreeEntry> dynamicSubtrees_;
+    // InstanceTemplates의 범위 밖 결과다(빈 묶음 — 참조를 돌려주려고 둔다).
+    ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> noTemplates_;
     ROCKS_NATIVE() RandomStream random_;
     ROCKS_NATIVE() ObjectHandle blackboard_;
     ROCKS_NATIVE() BtBranchAction suspendedBranchActions_ = BtBranchAction::None;

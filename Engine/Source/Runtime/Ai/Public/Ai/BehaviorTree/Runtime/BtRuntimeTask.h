@@ -9,6 +9,8 @@
 
 namespace rocks {
 
+class BtRuntimeRunBehaviorDynamic;
+
 // task 실행 노드 기반이다(UE UBTTaskNode의 동작 몫 — Docs/Design/AiRuntime 3.5절). 기본 동작은
 // UE 기본 구현과 같다(ExecuteTask Succeeded, AbortTask Aborted). 부르는 쪽은 AI2b 실행기다.
 class ROCKS_AI_API BtRuntimeTask : public BtRuntimeNode {
@@ -102,6 +104,11 @@ public:
     // FinishLatentTask, Aborting이면 FinishLatentAbort다(UE).
     virtual void OnMessage(BehaviorTreeComponent& owner, uint8* memory, Name message,
                            AiRequestId requestId, bool success) const noexcept;
+
+    // 동적 하위 트리 task면 자신이다(SetDynamicSubtree가 task를 고른다 — UE Cast). 기본은 null이다.
+    virtual const BtRuntimeRunBehaviorDynamic* AsRunBehaviorDynamic() const noexcept {
+        return nullptr;
+    }
 
     // NotifyTaskFinished면 task가 끝났을 때 부른다(UE OnTaskFinished).
     virtual void OnTaskFinished(BehaviorTreeComponent& owner, uint8* memory,

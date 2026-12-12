@@ -819,7 +819,19 @@ void BehaviorTreeComponent::ApplySearchData(const BtRuntimeNode* newActiveNode) 
     searchData_.rollbackDeactivatedBranchStart = BtNodeIndex();
     searchData_.rollbackDeactivatedBranchEnd = BtNodeIndex();
 
-    // instance 비활성 알림(하위 트리 끝 delegate)은 AI2d가 보낸다.
+    // instance 비활성 알림을 보낸다(UE DeactivationNotify — 6.2절). 하위 트리를 올린 task의
+    // OnTaskFinished hook이다. 결과 전달은 탐색이 부모 composite로 이미 했다.
+    for (const BtSearchUpdateNotify& notify : searchData_.pendingNotifies) {
+        if (notify.instanceIndex >= instanceStack_.Size()) {
+            continue;
+        }
+
+        const BtRuntimeTask* task = instanceStack_[notify.instanceIndex].deactivationNotify;
+        if (task != nullptr) {
+            task->OnTaskFinished(*this, NodeMemory(*task, FindInstanceContainingNode(*task)),
+                                 notify.result);
+        }
+    }
 
     const int32 newNodeExecutionIndex =
         newActiveNode != nullptr ? newActiveNode->ExecutionIndex() : 0;

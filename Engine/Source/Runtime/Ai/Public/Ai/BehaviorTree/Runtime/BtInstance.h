@@ -12,6 +12,7 @@ class BehaviorTreeTemplate;
 class BtRuntimeAuxiliary;
 class BtRuntimeComposite;
 class BtRuntimeNode;
+class BtRuntimeTask;
 struct BtSearchData;
 
 // instance stack의 실행 instance 하나다(UE FBehaviorTreeInstance — Docs/Design/AiRuntime 4.2절).
@@ -93,6 +94,9 @@ struct ROCKS_AI_API BtInstance {
     // 배경에서 도는 병렬 task다(5.5절).
     Array<BtParallelTask> parallelTasks;
     BtMemoryBlock instanceMemory;
+    // 이 instance를 올린 하위 트리 task다(UE DeactivationNotify — 끝날 때 그 OnTaskFinished hook,
+    // 6.2절). 뿌리 instance는 null이다.
+    const BtRuntimeTask* deactivationNotify = nullptr;
     // BtInstanceId 기록 번호다.
     uint16 instanceIdIndex = 0;
     // 보조 노드 목록 순회 중이다(순회 중 변경 검사 — 계약 위반).

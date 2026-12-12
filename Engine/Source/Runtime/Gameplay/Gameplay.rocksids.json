@@ -1179,6 +1179,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AiRequestPriority",
+      "id": "eae23e82ae0443a5958f2a0569252f0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BrainComponent",
       "id": "be0d1a19529a4943837c1bf51ce6caaf",
       "aliases": [],

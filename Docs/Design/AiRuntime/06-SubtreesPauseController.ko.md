@@ -123,3 +123,15 @@ Gameplay는 Ai를 모른다(ERD122). UE `AAIController`의 blackboard·behavior 
 | `AiController_UseBlackboard` | AI2d2 | 없으면 만든다, `SelfActor`, 같은 에셋 값 유지, 다른 에셋 다시 초기화 Info, null 오류, `OnUsingBlackboard`, 남의 blackboard `InvalidArgument` |
 | `AiController_RunBehaviorTree` | AI2d2 | BT component를 만들고 brain으로 둔다, 트리 blackboard 사용, 반복 실행, null 오류 |
 | `AiController_PossessSetsSelfActor` | AI2d2 | Possess가 `SelfActor`를 고친다, 늦게 로드된 기본 blackboard도 |
+
+### 6.10 구현 세부(개정 12, AI2d1)
+
+- **파일**: 동적 하위 트리·instance 찾기·일시 정지는 `BehaviorTreeComponentSubtree.cpp`, 하위 트리 task 실행은 `BtRuntimeRunBehavior.cpp`·`BtRuntimeRunBehaviorDynamic.cpp`다. 자원 잠금 값은 Gameplay `AiResourceLock.h`·`AiRequestPriority.h`·`AiLogicResuming.h`다.
+- **`AiLogicResuming`**: `ResumeLogic`의 반환값일 뿐 저장·반영하지 않으므로 `ROCKS_ENUM`이 아닌 일반 `enum class`다. `AiRequestPriority`는 저장될 수 있어 `ROCKS_ENUM`이다(id 등록).
+- **동적 task 찾기**: 실행 task 기반에 가상 `AsRunBehaviorDynamic()`(기본 null)을 둬 `SetDynamicSubtree`가 형식 판별 없이 동적 task를 찾는다.
+- **설명 instance**: `DescribeRuntimeValues`는 memory 주소로 instance를 찾는다(`FindInstanceOwningMemory` — 같은 template이 stack에 여러 번 있을 때 맞는 instance). 못 찾으면 노드를 품은 첫 instance다.
+- **빈 묶음**: `InstanceTemplates`가 범위 밖 번호에 돌려줄 빈 `SharedPtr`을 component가 멤버(`noTemplates_`)로 쥔다(참조 반환).
+- **push 실패 보고**: 내부 `TryPushInstance`가 `Result<void>`로 원인을 돌려주고, 공개 `PushInstance`는 로그를 남긴 뒤 `bool`이다. 처음 트리 시작도 같은 길(`TryPushInstance(templates_, 0, nullptr)`)이다.
+- **알림 전달**: 내려간 instance의 `deactivationNotify`(하위 트리 task)는 `ApplySearchData`가 보류 알림을 보낼 때 `OnTaskFinished`로 받는다(UE와 같이 빈 hook).
+- **시험 공용 환경**: 실행 시험 공용 도우미(`BtWorld`·노드 만들기·사건 mask)를 `Ai/Tests/BehaviorTreeRunSupport.h`(`rocks::test::ai_bt_run`, inline)로 옮겼다. 실행 시험 파일마다 그 안의 파일 namespace를 쓴다(unity 이름 충돌 방지).
+- **시험 조정(6.9절)**: `SubtreePushPop`은 `DescribeActiveTrees` 대신 stack 크기와 `DescribeActiveTasks`를 본다. `PauseResume`은 통지 쌓임 대신 blackboard 통지 멈춤 상태(`AreObserverNotificationsPaused`)를 본다. 동적 하위 트리 태그는 `ROCKS_DEFINE_TAG`로 선언해 엔진 사전에서 찾는다. 정리는 `RemoveAllInstances`를 직접 부르지 않고 `Cleanup`으로 본다.

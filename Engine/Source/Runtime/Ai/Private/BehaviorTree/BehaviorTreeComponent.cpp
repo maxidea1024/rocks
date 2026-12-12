@@ -67,7 +67,7 @@ BehaviorTreeComponent::BehaviorTreeComponent(Allocator& allocator) noexcept
     : BrainComponent(allocator), allocator_(&allocator), instanceStack_(allocator),
       knownInstances_(allocator), searchData_(*this, allocator), detachedSearch_(*this, allocator),
       spareUpdates_(allocator), pendingBranchActions_(allocator), taskMessageObservers_(allocator),
-      random_(DefaultBehaviorTreeRandomSeed) {
+      dynamicSubtrees_(allocator), random_(DefaultBehaviorTreeRandomSeed) {
     // Tick은 ScheduleNextTick이 켜고 끈다(4.3절).
     PrimaryTick().tick = true;
     (void)SetTickEnabled(false);
@@ -154,7 +154,7 @@ Result<void> BehaviorTreeComponent::ProcessPendingInitialize() noexcept {
     loopExecution_ = treeStartInfo_.mode == BtExecutionMode::Looped;
     isRunning_ = true;
 
-    auto pushed = PushRootInstance(*templates_->Template(0));
+    auto pushed = TryPushInstance(templates_, 0, nullptr);
     treeStartInfo_.pendingInitialize = false;
     if (!pushed) {
         StopTree(BtStopMode::Forced);
@@ -430,11 +430,12 @@ BehaviorTreeComponent::ReserveInstanceCapacity(const BehaviorTreeTemplate& tree)
     return searchData_.pendingNotifies.TryEnsureCapacity(instances);
 }
 
-Result<uint16> BehaviorTreeComponent::UpdateInstanceId(const BehaviorTreeTemplate& tree,
-                                                       const BtRuntimeNode* originNode,
-                                                       int32 originInstance) noexcept {
+Result<uint16> BehaviorTreeComponent::UpdateInstanceId(
+    const SharedPtr<const BehaviorTreeTemplateSet>& templates, const BehaviorTreeTemplate& tree,
+    const BtRuntimeNode* originNode, int32 originInstance) noexcept {
     BtInstanceId id(*allocator_);
     id.tree = &tree;
+    id.templates = templates;
 
     // 출발 노드부터 뿌리까지의 경로다.
     if (auto reserved = id.path.TryReserve(static_cast<usize>(originInstance) + 1); !reserved) {
@@ -468,6 +469,14 @@ Result<uint16> BehaviorTreeComponent::UpdateInstanceId(const BehaviorTreeTemplat
         }
     }
 
+    if (knownInstances_.Size() >= MaxKnownInstances) {
+        Log::Error(LogBehaviorTree,
+                   "Behavior tree ({Asset}) can't run subtree ({Subtree}): known instance limit "
+                   "({Limit}) reached",
+                   CurrentAssetName(), tree.AssetName(), MaxKnownInstances);
+        return Result<uint16>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     // 용량은 ReserveInstanceCapacity가 잡았다.
     if (auto pushed = knownInstances_.TryPushBack(Move(id)); !pushed) {
         return Result<uint16>::Failure(pushed.Error());
@@ -476,12 +485,50 @@ Result<uint16> BehaviorTreeComponent::UpdateInstanceId(const BehaviorTreeTemplat
     return Result<uint16>::Success(static_cast<uint16>(knownInstances_.Size() - 1));
 }
 
-Result<void> BehaviorTreeComponent::PushRootInstance(const BehaviorTreeTemplate& tree) noexcept {
+bool BehaviorTreeComponent::PushInstance(SharedPtr<const BehaviorTreeTemplateSet> templates,
+                                         BtTemplateIndex index,
+                                         const BtRuntimeTask* deactivationNotify) noexcept {
+    return static_cast<bool>(TryPushInstance(templates, index, deactivationNotify));
+}
+
+const SharedPtr<const BehaviorTreeTemplateSet>&
+BehaviorTreeComponent::InstanceTemplates(int32 instanceIndex) const noexcept {
+    if (instanceIndex < 0 || static_cast<usize>(instanceIndex) >= instanceStack_.Size()) {
+        return noTemplates_;
+    }
+
+    return knownInstances_[instanceStack_[static_cast<usize>(instanceIndex)].instanceIdIndex]
+        .templates;
+}
+
+Result<void>
+BehaviorTreeComponent::TryPushInstance(const SharedPtr<const BehaviorTreeTemplateSet>& templates,
+                                       BtTemplateIndex index,
+                                       const BtRuntimeTask* deactivationNotify) noexcept {
+    const BehaviorTreeTemplate* subtree = templates ? templates->Template(index) : nullptr;
+    if (subtree == nullptr) {
+        Log::Error(LogBehaviorTree, "Behavior tree ({Asset}) can't push subtree: {Reason}",
+                   CurrentAssetName(),
+                   templates ? StringView("template index out of range")
+                             : StringView("no template set"));
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const BehaviorTreeTemplate& tree = *subtree;
     if (!IsBlackboardCompatible(tree)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 부모가 허락하는지 본다(하위 트리 push — AI2d).
+    // UE LoadTree false — 뿌리 없는 하위 트리(3.7절 5).
+    if (!tree.IsRunnable()) {
+        Log::Warning(LogBehaviorTree,
+                     "Behavior tree ({Asset}) can't run subtree ({Subtree}): the tree has no root "
+                     "node",
+                     CurrentAssetName(), tree.AssetName());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 부모가 허락하는지 본다(UE CanPushSubtree — 병렬 main 가지, 5.6절).
     const BtRuntimeNode* activeNode = ActiveNode();
     const BtRuntimeComposite* activeParent =
         activeNode != nullptr ? activeNode->ParentNode() : nullptr;
@@ -490,8 +537,20 @@ Result<void> BehaviorTreeComponent::PushRootInstance(const BehaviorTreeTemplate&
             NodeMemory(*activeParent, static_cast<int32>(instanceStack_.Size()) - 1);
         if (!activeParent->CanPushSubtree(*this, parentMemory,
                                           activeParent->GetChildIndex(*activeNode))) {
+            Log::Warning(LogBehaviorTree,
+                         "Behavior tree ({Asset}) can't run subtree ({Subtree}): parent of active "
+                         "node does not allow it ({Node})",
+                         CurrentAssetName(), tree.AssetName(), activeParent->NodeName());
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+    }
+
+    if (instanceStack_.Size() >= MaxInstanceStackSize) {
+        Log::Error(LogBehaviorTree,
+                   "Behavior tree ({Asset}) can't run subtree ({Subtree}): instance stack limit "
+                   "({Limit}) reached",
+                   CurrentAssetName(), tree.AssetName(), MaxInstanceStackSize);
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
     auto failed = [&](ErrorCode error) noexcept {
@@ -505,9 +564,13 @@ Result<void> BehaviorTreeComponent::PushRootInstance(const BehaviorTreeTemplate&
         return failed(reserved.Error());
     }
 
-    auto idIndex = UpdateInstanceId(tree, activeNode, static_cast<int32>(instanceStack_.Size()));
+    auto idIndex =
+        UpdateInstanceId(templates, tree, activeNode, static_cast<int32>(instanceStack_.Size()));
     if (!idIndex) {
-        return failed(idIndex.Error());
+        // 상한 초과는 UpdateInstanceId가 로그했다.
+        return idIndex.Error() == ErrorCode::CapacityExceeded
+                   ? Result<void>::Failure(idIndex.Error())
+                   : failed(idIndex.Error());
     }
 
     BtInstanceId& info = knownInstances_[idIndex.Value()];
@@ -549,6 +612,7 @@ Result<void> BehaviorTreeComponent::PushRootInstance(const BehaviorTreeTemplate&
     // 용량은 위에서 잡았다 — 여기부터는 실패하지 않는다.
     (void)instanceStack_.TryPushBack(Move(instance));
     BtInstance& pushed = instanceStack_[instanceStack_.Size() - 1];
+    pushed.deactivationNotify = deactivationNotify;
     InitializeNodes(*pushed.rootNode, pushed.instanceMemory.Data(),
                     firstTime ? BtMemoryInit::Initialize : BtMemoryInit::RestoreSubtree);
 
@@ -681,6 +745,9 @@ void BehaviorTreeComponent::RemoveAllInstances() noexcept {
     }
 
     knownInstances_.Clear();
+
+    // 동적 하위 트리 할당은 instance 기록마다다 — 기록과 함께 기본값으로 돌아간다(6.3절).
+    dynamicSubtrees_.Clear();
 }
 
 void BehaviorTreeComponent::CopyInstanceMemoryToPersistent() noexcept {
