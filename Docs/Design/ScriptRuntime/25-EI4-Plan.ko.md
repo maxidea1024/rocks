@@ -153,7 +153,7 @@
 - **지금 상태(코드 확인):** 스크립트에 노출된 엔진 함수 중 에셋을 받거나 돌려주는 것이 없다. World 쪽 엔진 API는 에셋을 `SoftObjectRef<T>`(Sparks `Soft<T>?`)로 받는다(컴포넌트의 메시·머티리얼·애니메이션 등). 에셋 객체 참조(`ObjectRef<T>` — T는 에셋 클래스)는 에셋 사이 참조(에셋 Registry 안)에만 있다.
 - **문제:** SparksBinding B4는 객체 참조를 대상 클래스 `T?`로 표기하므로 에셋 클래스의 객체 참조 멤버도 `T?`가 된다. Sparks에서 그 타입의 값은 에셋 값(host 값)이라, 그런 멤버에 넘기면 엔진은 null(host 값 → 객체 handle 거부, 원인 Error)을 받고 엔진이 돌려준 에셋 객체 handle은 World Registry 밖이라 변환이 실패한다(`ToVm` WrongContext). 링크는 통과하고 실행 때 엉뚱한 자리에서 실패한다.
 - **a2b-D1 링크 거부:** 엔진 함수 매개변수·반환, 엔진 필드(값·원소·키), 계산 속성, 엔진 struct 멤버, 엔진 이벤트 인자의 형식이 객체 참조(강·약)이고 대상을 host 값 종류가 맡으면(claimsType — 에셋 클래스) 그 참조의 묶기를 거부한다(Unsupported, 사유 "refers to an asset class by object reference; expose it as a soft reference (Soft<T>)"). ScriptAssets가 없는 runtime에서는 알 수 없다(a2-D7과 같다).
-- **a2b-D2 변환은 소비자가 생길 때:** 에셋 값 ↔ 에셋 객체 handle(에셋 Registry — `lease.Object()`) 변환은 그 handle을 받는 엔진 쪽이 에셋 Registry 접근(`With`)을 함께 써야 해서, 받을 엔진 함수가 생길 때 그 함수 계약과 함께 정한다(12절 EI2f6c와 같은 방침). 에셋을 엔진에 넘기는 길은 지금 셋이다: `Soft<T>` 값(엔진 `SoftObjectRef<T>` 인자 — 로드한 에셋의 Soft는 Sparks가 이미 쥔다), 에셋 타입 Sparks 필드(엔진 칸은 소프트 참조 — a2-D2), 에셋 값을 받는 host 언어 함수(`World.Spawn(prefab)` — EI4b).
+- **a2b-D2 변환은 소비자가 생길 때:** 에셋 값 ↔ 에셋 객체 handle(에셋 Registry — `lease.Object()`) 변환은 그 handle을 받는 엔진 쪽이 에셋 Registry 접근(`With`)을 함께 써야 해서, 받을 엔진 함수가 생길 때 그 함수 계약과 함께 정한다(12절 EI2f6c와 같은 방침). 에셋을 엔진에 넘기는 길은 지금 셋이다: `Soft<T>` 값(엔진 `SoftObjectRef<T>` 인자 — 로드한 에셋의 Soft는 Sparks가 이미 쥔다), 에셋 타입 Sparks 필드(엔진 칸은 소프트 참조 — a2-D2), 에셋 값을 받는 host 정의 엔진 함수(`World.Spawn(prefab, at)` — EI4b, 29.18절 b-D2).
 - **MetaCompiler(binding 생성):** 에셋 클래스 대상 객체 참조를 노출하는 선언을 binding 생성 때 RMC 오류로 막는 것이 맞다(UHT처럼 선언 자리에서). binding 생성기 개정(SparksBinding B4 표의 객체 참조 줄)은 소비자가 생기거나 MetaCompiler 작업 때 같이 한다 — runtime 거부(a2b-D1)가 그때까지 원인을 링크 사유로 보인다.
 - **EI4a2b 시험(ScriptAssets — 쿠킹 장면):** ScriptPack을 객체 참조로 받는 엔진 함수·필드(시험 fixture 타입)를 쓰는 Sparks 모듈의 링크 거부와 사유, 같은 멤버를 Soft로 받는 함수는 링크된다.
 
@@ -231,3 +231,98 @@
 - **ScriptHost:** `ScriptLiteralRequest::target`, `LiteralStage(kind, target)`(`Soft` — ScriptAssets bridge, id 있는 하드 참조 — "hard asset references come with EI4c; use a Soft<T> here").
 - **ScriptAssets:** 리터럴 공급자 `Soft`(`BindSoftLiteral` — 이름 지정 인자 거부, 대상 에셋 클래스·경로 조회·타입 검사, 값은 `literalAssets_` 번호·Scalar 2. `MakeSoftLiteral`), runtime이 닫히면 표를 비운다.
 - **시험:** SparksStableIds `AssetLiteralRefsCarryTargetType`(Soft·하드 리터럴 id, owner 거부), ScriptAssets `SoftLiteralBindsCookedPaths`(필드 기본값의 엔진 읽기, 지역 caseless, 둘 다 로드), `AssetLiteralRefusals`(없는 경로·타입 다름·규칙 위반·하드 자리 EI4c·AssetManager 없음). 비-optional `Soft<T>` Sparks 필드는 아직 엔진 대응이 없어(EI5 — 클래스 등록 거부) 시험 필드는 `Soft<T>?`다. EI4a3 끝 — 다음 EI4b.
+
+### 29.18 EI4b 상세(개정 205)
+
+- **지금 상태(코드 확인):**
+  - Prefab: `SpawnPrefab(PrefabWorld&, const AssetLease&, const SpawnPrefabParams&, AssetDiagnostic*)`(`Prefab/PrefabSpawn.h`)가 원형을 World에 편입하고(World::AdoptActors — 인스턴스 하나가 원자 hook 구간 하나) 그 구간 안에서 Awake·Enable을 돌린다. hook 구간이 실패하면 spawn이 실패하고(InvalidArgument — 원인은 hook 로그) 만든 객체는 장부 밖에서 파괴 요청된다. 게임 World의 PrefabWorld는 `PrefabSubsystem::Prefabs()`다.
+  - `PrefabAsset`은 `ROCKS_CLASS()`라 스크립트에 보이지 않는다(Sparks에서 prefab 타입을 쓸 수 없다).
+  - VM: 실행 중(`VmSession::Running()`)에는 `RunHook`·`RunLifecycleHook`·`NewInstance`(`AttachInstance`)·`RunInit`·`Detach`가 거부된다. 실행 문맥(`VmExecution`)은 stack 하나라 host 호출 안에서 다시 `Call`하면 바깥 frame이 무효가 된다(`running_`). ScriptRuntime `RunLifecycle`은 실행 중 진입을 `WrongContext`로 거부한다(11장 14절 — "VM 중첩 진입은 EI4에서 정한다").
+  - 컴파일러: 생성 문맥 검사는 schema 함수의 `effects`에 `spawn`이 있는지로 한다(SL 03.13 — Awake는 생성 금지, Enable은 await만 금지, Tick은 `World.Spawn` 금지). conformance schema의 `World.Spawn`은 인자 없는 자리표시(`returns: Actor`, effects spawn)다. 엔진 schema 생성기(MetaCompiler)는 아직 없고 runtime 시험은 손으로 쓴 schema fixture를 쓴다.
+- **b-D1 나눔:**
+
+  | 하위 단계 | 내용 |
+  |---|---|
+  | EI4b1 | VM 중첩 진입(SparksVm): host 호출 안의 spawn 범위, 범위 안 instance 붙이기·`$init`·Awake·Enable·떼기, 같은 stack 위 경계 frame, 예산·호출 깊이 공유, 발행·로그·Changed 규칙. 시험은 SparksTestHost(conformance `World.Spawn()`을 FakeHost가 구현)와 Run golden |
+  | EI4b2 | ScriptRuntime: host 정의 엔진 함수(`DefineHostFunction`), spawn 범위 안 수명 통로 중첩(Awake·Enable), 범위 안 instance 붙이기·떼기, Spawn 상한 계수(조각 1,024·단계 8,192) |
+  | EI4b3 | 새 모듈 `ScriptPrefab`: `World.Spawn(prefab: PrefabAsset, at: Transform): Result<Actor?>`, `PrefabAsset` 스크립트 노출 |
+  | EI4b4 | g4c2: 값으로 고른 클래스의 생성(`World::SpawnActorDeferred`) — 이름·시그니처는 b4 상세에서 |
+  | EI4b5 | g4b: `Class<T>.Create()`의 소유·수명 — b4와 같은 규칙으로 b5 상세에서 |
+
+- **b-D2 `World.Spawn`은 host 정의 엔진 함수다:** schema의 `World`(문맥 타입) 함수로 선언하고(`effects: ["spawn"]`, `returns: "Result<Actor?>"`, 매개변수 `prefab: PrefabAsset`·`at: Transform`, 안정 ID), runtime은 (주인 TypeId, 함수 ID)가 같은 host 정의가 있으면 reflection 함수 대신 그 정의로 묶는다 — 15장 19.14절 f3e-D1의 host 정의 이벤트와 같은 모양이다.
+  - 이유: SL은 생성 문맥을 schema `effects`로 정의하고(03.13) `World.Spawn`은 부록 B(언어 소유 API)에 없다. 그래서 언어 함수(prelude)로 두면 컴파일러가 이름으로 특례를 둬야 한다. `World` 문맥 객체(`ScriptWorldContext`, ScriptWorld)는 Prefab을 모르고, 다른 모듈 의존은 `Script<기능>` bridge에 둔다(EI4-D2). 그러니 reflection 함수로도 둘 수 없다. 컴파일러는 바꾸지 않는다.
+  - 29.9절의 "host 언어 함수" 표현은 이 결정으로 고친다.
+  - 엔진 schema 생성기가 생기면 host 정의 함수·이벤트도 schema에 실어야 한다(정의가 schema 조각을 낸다 — 그때 정한다).
+  - 에셋 값 → lease 변환은 함수 구현 안에서 한다(ScriptAssets 공개 접근). 일반 엔진 매개변수의 에셋 객체 참조 거부(a2b-D1)는 그대로다.
+- **b-D3 spawn 범위(EI4b1 — VM):**
+  - `VmSession::BeginSpawn()`·`EndSpawn()`은 host 호출 안(실행 문맥이 돌고 있음)에서만 연다. 밖이면 `WrongContext`다.
+  - 범위는 중첩된다(Enable이 다시 생성). 깊이 상한은 `VmMaxSpawnNesting = 16`이고, 넘으면 `CapacityExceeded`다. host는 그것을 부른 조각의 `BudgetExceeded` fault로 바꾼다(SL 8.4절 — native stack 보호와 같은 폭주 상한).
+  - 범위가 열려 있으면 실행 중이어도 다음을 받는다:
+    - `NewInstance`·`AttachInstance`
+    - `RunInit`
+    - `RunLifecycleHook`의 Awake·Enable(`spawning` 참)
+    - `Detach` — 지금 열린 범위들에서 붙인 instance만이다. 그 밖은 지금처럼 `InvalidArgument`다.
+  - 범위 밖의 실행 중 진입은 지금과 같이 거부한다. Start·Tick 계열·Disable·Destroy·물리 hook·`Call`·`RunHook`이 그렇다.
+  - `EndSpawn`은 연 순서의 역순이어야 한다(아니면 `InvalidArgument`).
+- **b-D4 중첩 실행(같은 stack):**
+  - 중첩 진입은 같은 `VmExecution`의 stack에서 바깥 맨 위 frame의 끝(bank별 frame 크기) 위에 경계 frame을 두고 돈다.
+    - 경계 frame이 반환하면 그 진입의 결과다.
+    - fault·`ENDEXEC`·할당 실패는 경계 위 frame만 풀고(held 구간은 그 frame들만 멈춘다) 바깥 frame·레지스터는 그대로다.
+    - 바깥 Run은 host 호출(`CALLN`·`CALLL`·`GETF`·`SETF`·`NEWLIT`·`CALLV` native)마다 돌아온 뒤 bank 포인터를 다시 잡는다(중첩 진입이 stack을 다시 할당했을 수 있다).
+  - 중첩 진입 안의 `AWAIT`·`CALLW`는 `ContractViolation` fault다. 컴파일러가 Awake·Enable 문맥의 await를 막으므로 실행 중 안전망이다.
+  - 예산은 부른 조각과 나눈다(SL 5.4절 "호출자의 실행 조각 안"):
+    - 명령 예산은 부른 조각이 남긴 수다. 중첩 진입이 쓴 명령은 돌아온 뒤 부른 조각의 수에 더한다.
+    - 메모리는 같은 ledger다.
+    - 호출 깊이는 같은 frame stack이라 바깥과 중첩 frame을 합쳐 상한(256)을 본다.
+    - 중첩 진입의 예산 초과는 그 진입의 fault(생성 실패)다. 부른 조각도 예산이 남지 않았으므로 다음 명령에서 `BudgetExceeded`다.
+  - 진입 기록:
+    - 중첩 진입은 진입 기록을 새로 열지 않는다(`BeginEntry`·조각 끝·전달 없음).
+    - `Log.*`는 부른 진입의 기록 뒤에 순서대로 붙는다.
+    - `emit`은 큐에 들어가 부른 조각이 반환하거나 정지한 뒤 전달된다(SL 5.4절).
+    - Awake·Enable의 쓰기는 Changed를 내지 않는다(SL 5.3절). 억제를 중첩 동안 켜고 끝나면 바깥 값으로 되돌린다.
+    - 지금 instance·Start·물리 상태는 중첩 동안 바꾸고 끝나면 되돌린다.
+    - 실행 조각 관찰(16장 20.6절)은 부른 조각 하나로 센다. 중첩 진입은 조각 시작·끝을 내지 않는다.
+  - fault:
+    - 중첩 진입의 fault는 생성 경로 fault다. 기록은 `RecordFault`로 지금과 같다.
+    - 그 진입이 큐에 넣은 발행만 버린다(진입 시작 때의 큐 길이부터 — 바깥 조각의 발행은 남는다).
+    - 부른 조각은 fault가 아니다. host가 생성 실패로 바꾼다.
+- **b-D5 EI4b1 시험(SparksTestHost):**
+  - conformance schema `World.Spawn`의 반환을 `Actor?`로 한다. 규칙 golden은 `_ =`로만 쓰므로 그대로다.
+  - FakeHost는 Run golden 명령 `spawns <Class>`로 정한 클래스를 `World.Spawn()`에서 만든다. 순서는 다음과 같다:
+    1. `BeginSpawn`
+    2. 새 객체·`NewInstance`·`RunInit`
+    3. Awake
+    4. Enable
+    5. `EndSpawn`
+  - 어느 단계든 fault면 `Detach`하고 null을 돌려준다.
+  - golden `Run/Spawn`:
+    - 중첩 hook 로그가 부른 함수 로그 사이에 순서대로 남는다.
+    - 생성된 객체 필드를 부른 쪽이 곧바로 읽는다.
+    - Awake fault → null이고 부른 쪽은 계속한다. 그 진입의 발행은 버리고 부른 쪽 발행은 남는다.
+    - Awake 무한 반복 → 중첩 fault와 부른 조각 `BudgetExceeded`가 함께 난다.
+    - Enable이 다시 생성한다(중첩 둘).
+    - 깊이 상한을 넘으면 부른 조각이 `BudgetExceeded`다.
+    - Enable의 `emit`은 부른 조각 뒤에 전달된다.
+    - 중첩 진입 안 쓰기는 Changed를 내지 않고, 부른 쪽 쓰기는 낸다.
+  - SparksVm 단위 시험: 범위 밖 `BeginSpawn` `WrongContext`, 범위 밖 실행 중 `NewInstance` 거부, 범위 안 다른 instance `Detach` 거부, `EndSpawn` 순서 위반.
+- **b-D6 ScriptRuntime(EI4b2):**
+  - `ScriptHost::DefineHostFunction(desc)`: owner(엔진 클래스 TypeId), id(schema 함수 ID), name(로그용), context, bind(서술자 확인 → 값 번호 또는 거부 사유), call(`VmHostCall` — 언어 함수 call과 같은 창)이다. 링크는 엔진 함수 참조의 (owner, id)가 같은 정의가 있으면 reflection 조회 전에 그 정의로 묶는다. 같은 (owner, id) 두 번은 `AlreadyExists`다. 모듈을 더하기 전에 등록한다(host 정의 이벤트와 같다).
+  - `ScriptRuntime::BeginSpawnScope()`·`EndSpawnScope()`: host 정의 함수 구현이 생성 동안 연다(VM `BeginSpawn` 위). 범위 안에서는:
+    - World 수명 통로(`RunLifecycle`)의 Awake·Enable이 중첩으로 돈다. 그 밖의 hook은 지금처럼 `WrongContext`다.
+    - 스크립트 객체의 instance 붙이기·`$init`·떼기(생성 실패의 정리)가 된다.
+  - Spawn 상한: `ScriptMaxSpawnsPerFragment = 1024`, `ScriptMaxSpawnsPerStage = 8192`(SL 8.4절). `ScriptRuntime::CountSpawn()`이 셈하고 넘으면 `BudgetExceeded` fault다. 조각 수는 바깥 조각이 시작할 때, 단계 수는 스크립트 단계가 열릴 때 0이 된다.
+  - 시험은 b2 상세에서 정한다.
+- **b-D7 ScriptPrefab(EI4b3):**
+  - 새 모듈 `ScriptPrefab`(ScriptRuntime·ScriptWorld·ScriptAssets·Prefab 의존)이 `World.Spawn`을 host 정의 함수로 등록한다.
+  - `PrefabAsset`에 `ScriptType`을 더한다(Prefab 세션에 알린다).
+  - 구현 순서:
+    1. 에셋 값에서 lease를 얻는다(ScriptAssets 공개 접근 — 이 runtime의 에셋 값이 아니거나 풀렸으면 계약 위반 fault).
+    2. 상한을 센다.
+    3. spawn 범위를 연다.
+    4. `SpawnPrefab(level = 지속 Level, transform = at)`.
+    5. 범위를 닫는다.
+  - 결과:
+    - 성공은 실효 루트 0번 Actor다. Awake에서 자기를 파괴 요청했으면 null이다(SL 05 — UE `SpawnActor`와 같다).
+    - 실패는 `Error.SpawnFailed` Result이고 원인 Warning 로그 한 줄을 남긴다. Awake·Enable fault도 hook 구간 실패라 같은 길이다.
+  - 생성된 Actor가 prefab lease를 쥐는지(SL 07 — "p가 사라져도 prefab이 해제되지 않는다")는 b3 상세에서 PrefabWorld 장부로 확인한다.
+- **b-D8 g4c2·g4b:** 클래스 값 생성과 `Class.Create`는 소유자(World Actor 장부 대 부른 객체의 소유 칸)·반환 null 여부·허용 T를 한 규칙으로 정해야 한다(27.9절 g4b-D1). b3이 끝난 뒤 b4 상세에서 SL 3.8절부터 정한다.

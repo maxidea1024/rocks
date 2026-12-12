@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 205(2026-12-12): EI4b 상세(25장 29.18절 — b1 VM 중첩 진입(spawn 범위·같은 stack 경계 frame·예산 공유), b2 host 정의 엔진 함수·수명 통로 중첩·Spawn 상한, b3 `ScriptPrefab` `World.Spawn`, b4·b5 g4c2·g4b).
 - 개정 204(2026-12-12): EI4a3c2 구현(25장 29.17절 — 리터럴 참조 대상 TypeId, `ScriptLiteralRequest::target`, ScriptAssets `Soft` 리터럴 공급자). EI4a3 끝.
 - 개정 203(2026-12-12): EI4a3c2 상세(25장 29.16절 — `Asset(...)` 리터럴 참조가 대상 에셋 TypeId를 싣는다, `ScriptLiteralRequest::target`, ScriptAssets `Soft` 리터럴 공급자, 하드 자리 사유 EI4c).
 - 개정 202(2026-12-12): EI4a3c1 구현(25장 29.15절 — `AssetLoader::AssetType`, ScriptAssets `Assets.Find<T>`).
