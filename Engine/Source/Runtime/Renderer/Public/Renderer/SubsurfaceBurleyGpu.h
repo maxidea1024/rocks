@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -43,14 +44,20 @@ struct SubsurfaceBurleyShaders {
 struct SubsurfaceBurleyPassInputs {
     SubsurfaceSeparableInputs separable;
     GraphTexture gbufferA;
-    // 표본 수 고정값(0이면 history — RS9b4a는 history 0의 8), mip을 쓰는 최소 AFIS 타일 수, profile
-    // id cache, bilateral 법선 가중이다(32.9.2절 설정).
+    // 표본 수 고정값(0이면 history), mip을 쓰는 최소 AFIS 타일 수, profile id cache, bilateral 법선
+    // 가중이다(32.9.2절 설정).
     uint32 numSamplesOverride = 0;
     uint32 minMipsTileCount = 0;
     bool profileIdCache = true;
     bool bilateralNormal = true;
     // control variate의 jitter(산란 UV — UE BufferUVJitter, TAA가 아니면 0)다.
     Vec2 jitterUv;
+    // 재투영(32.9.5절 RS9b4b): 직전 품질 history(산란 extent와 같을 때만 — null이면 없음, 1×1
+    // 검정을 묶는다), 장면 velocity(null이면 카메라 이동만), 현재 jitter 없는 clip → 이전 clip(UE
+    // View.ClipToPrevClip — historyReset이면 항등)이다. 깊이는 separable.depth다.
+    GraphTexture history;
+    GraphTexture velocity;
+    Mat4d clipToPrevClip = Mat4d::Identity();
 };
 
 // 결과다: Setup(mip 사슬)·SubpassOne·SubpassTwo·타일 종류 OR(SubsurfaceSeparableOutputs), profile

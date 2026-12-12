@@ -65,6 +65,11 @@ ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceBurleyFlagHalfRes = 1;
 ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceBurleyFlagProfileIdCache = 2;
 ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceBurleyFlagBilateralNormal = 4;
 ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceBurleyFlagPassthrough = 8;
+// PassOne·PassTwo가 velocity 텍스처를 읽는다(32.9.5절 RS9b4b — 없으면 카메라 이동만, GTAO 시간
+// 필터와 같다).
+ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceBurleyFlagVelocity = 16;
+// 과거 screen 위치가 이 값 이상이면 OffScreen이다(UE GetHistoryState max(|x|, |y|) >= 1).
+ROCKS_SUBSURFACE_BURLEY_FLOAT SubsurfaceBurleyOffScreenLimit = 1.0f;
 // 분리형 CS 표지 비트(SubsurfaceSeparableLayout.h SubsurfaceSeparableFlag*와 겹치지 않는 값):
 // 중심 profile이 Burley면 쓰지 않는다(강제 분리형이 아닐 때 — UE MainIndirectDispatchCS).
 ROCKS_SUBSURFACE_BURLEY_UINT SubsurfaceSeparableFlagSkipBurley = 8;

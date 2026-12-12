@@ -21,6 +21,7 @@ namespace {
 
 TraceScopeName SubsurfaceBurleyClearPassName("Renderer.SubsurfaceBurleyProfileIdClear");
 TraceScopeName SubsurfaceBurleyHistoryClearPassName("Renderer.SubsurfaceBurleyHistoryClear");
+TraceScopeName SubsurfaceBurleyNoHistoryClearPassName("Renderer.SubsurfaceBurleyNoHistoryClear");
 TraceScopeName SubsurfaceBurleyMipPassName("Renderer.SubsurfaceBurleyMip");
 TraceScopeName SubsurfaceBurleySamplePassName("Renderer.SubsurfaceBurleySample");
 TraceScopeName SubsurfaceBurleyVariancePassName("Renderer.SubsurfaceBurleyVariance");
@@ -220,9 +221,9 @@ Result<SubsurfaceBurleyOutputs> AddSubsurfaceBurleyPasses(
     const SubsurfaceBurleyShaders& opened, const SubsurfaceBurleyPassInputs& inputs) noexcept {
     const SubsurfaceSeparableInputs& separable = inputs.separable;
     if (opened.entries[BurleyClearIndex] == NoShaderSetEntry || inputs.gbufferA.IsNull() ||
-        separable.bindings == nullptr || separable.bindFailures == nullptr ||
-        separable.tiles.lists.IsNull() || separable.tiles.counts.IsNull() ||
-        separable.tiles.dispatch.IsNull()) {
+        separable.depth.IsNull() || separable.bindings == nullptr ||
+        separable.bindFailures == nullptr || separable.tiles.lists.IsNull() ||
+        separable.tiles.counts.IsNull() || separable.tiles.dispatch.IsNull()) {
         return Result<SubsurfaceBurleyOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -257,17 +258,66 @@ Result<SubsurfaceBurleyOutputs> AddSubsurfaceBurleyPasses(
     const Vec4d bilinearRange = SubsurfaceInputBilinearRange(viewport);
     base.inputBilinear = {static_cast<float>(bilinearRange.x), static_cast<float>(bilinearRange.y),
                           static_cast<float>(bilinearRange.z), static_cast<float>(bilinearRange.w)};
-    base.viewportUv = {static_cast<float>(viewport.rectMin.x) * inverseX,
-                       static_cast<float>(viewport.rectMin.y) * inverseY,
-                       static_cast<float>(viewport.rectMin.x + viewport.rectSize.x) * inverseX,
-                       static_cast<float>(viewport.rectMin.y + viewport.rectSize.y) * inverseY};
     base.burley = {static_cast<float>(separable.sssScaleX), static_cast<float>(viewport.rectSize.x),
                    inputs.jitterUv.x, inputs.jitterUv.y};
     const uint32 flags = (separable.halfRes ? SubsurfaceBurleyFlagHalfRes : 0u) |
                          (inputs.profileIdCache ? SubsurfaceBurleyFlagProfileIdCache : 0u) |
-                         (inputs.bilateralNormal ? SubsurfaceBurleyFlagBilateralNormal : 0u);
+                         (inputs.bilateralNormal ? SubsurfaceBurleyFlagBilateralNormal : 0u) |
+                         (inputs.velocity.IsNull() ? 0u : SubsurfaceBurleyFlagVelocity);
     base.controls = {SubsurfaceTileTypeAfis * tileCount, flags, inputs.numSamplesOverride,
                      inputs.minMipsTileCount};
+    // clipToPrevClip의 열 0·1·3(이전 clip x·y·w)이다.
+    shader::ShaderFloat4* const prevClipColumns[] = {&base.prevClipX, &base.prevClipY,
+                                                     &base.prevClipW};
+    const int32 prevClipColumnIndices[] = {0, 1, 3};
+    for (int32 column = 0; column < 3; ++column) {
+        const int32 source = prevClipColumnIndices[column];
+        *prevClipColumns[column] = {static_cast<float>(inputs.clipToPrevClip.At(0, source)),
+                                    static_cast<float>(inputs.clipToPrevClip.At(1, source)),
+                                    static_cast<float>(inputs.clipToPrevClip.At(2, source)),
+                                    static_cast<float>(inputs.clipToPrevClip.At(3, source))};
+    }
+
+    // history가 없으면 지운 1×1 검정을 묶는다(UE RegisterExternalRenderTarget — 32.9.5절).
+    // velocity가 없으면 같은 텍스처를 묶고 표지로 읽지 않는다.
+    GraphTexture historyBound = inputs.history;
+    GraphTexture noHistory;
+    if (historyBound.IsNull() || inputs.velocity.IsNull()) {
+        auto black = CreateBurleyTexture(graph, IntVec2(1, 1), BurleyTextureFormat, true,
+                                         "SubsurfaceBurleyNoHistory");
+        if (!black) {
+            return Result<SubsurfaceBurleyOutputs>::Failure(black.Error());
+        }
+
+        GraphPassAccesses accesses(graph);
+        accesses.RenderTarget(black.Value(), GraphLoadAction::Clear, {0, 0, 0, 0});
+        auto cleared =
+            graph.AddPass(SubsurfaceBurleyNoHistoryClearPassName, GraphPassKind::Raster,
+                          GraphPassFlags::None, accesses, [](GraphPassContext&) noexcept {});
+        if (!cleared) {
+            return Result<SubsurfaceBurleyOutputs>::Failure(cleared.Error());
+        }
+
+        if (historyBound.IsNull()) {
+            historyBound = black.Value();
+        }
+
+        noHistory = black.Value();
+    }
+
+    const GraphTexture velocityBound = inputs.velocity.IsNull() ? noHistory : inputs.velocity;
+    // PassOne·PassTwo의 재투영 입력을 묶는다(같은 텍스처는 한 번만 접근으로 적는다).
+    const auto bindReprojection = [&](SubsurfaceBurleyPassParameters& parameters,
+                                      GraphPassAccesses& accesses) noexcept {
+        parameters.sceneDepth.texture = separable.depth;
+        parameters.sceneVelocity.texture = velocityBound;
+        parameters.burleyHistory.texture = historyBound;
+        accesses.Texture(separable.depth, graphics::ResourceAccess::SrvCompute)
+            .Texture(historyBound, graphics::ResourceAccess::SrvCompute);
+        if (velocityBound != historyBound) {
+            accesses.Texture(velocityBound, graphics::ResourceAccess::SrvCompute);
+        }
+    };
 
     // 한 pass를 넣는 도우미다.
     const auto addPass = [&](uint32 index, TraceScopeName& name, SubsurfaceBurleyRecord& record,
@@ -426,6 +476,7 @@ Result<SubsurfaceBurleyOutputs> AddSubsurfaceBurleyPasses(
         record.dispatch = separable.tiles.dispatch;
         record.dispatchOffset = afisOffset;
         GraphPassAccesses accesses(graph);
+        bindReprojection(*parameters, accesses);
         accesses.Texture(inputs.gbufferA, graphics::ResourceAccess::SrvCompute)
             .Texture(separable.gbufferB, graphics::ResourceAccess::SrvCompute)
             .Texture(separable.gbufferD, graphics::ResourceAccess::SrvCompute)
@@ -489,6 +540,7 @@ Result<SubsurfaceBurleyOutputs> AddSubsurfaceBurleyPasses(
         record.dispatch = separable.tiles.dispatch;
         record.dispatchOffset = afisOffset;
         GraphPassAccesses accesses(graph);
+        bindReprojection(*parameters, accesses);
         accesses.Texture(separable.gbufferB, graphics::ResourceAccess::SrvCompute)
             .Texture(separable.gbufferD, graphics::ResourceAccess::SrvCompute)
             .Texture(separable.subsurfaceProfileAtlas, graphics::ResourceAccess::SrvCompute)

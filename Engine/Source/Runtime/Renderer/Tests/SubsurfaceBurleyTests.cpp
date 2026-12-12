@@ -299,4 +299,83 @@ TEST(Renderer_SubsurfaceBurleyVarianceHistory) {
                                                   false, false) == Vec4d());
 }
 
+// 재투영 시험 입력이다(RS9b4b 32.9.5절): 8×8 산란 = 장면, history texel 값 = x + 8y, 깊이 0.5, clip
+// 열은 항등에서 시작한다.
+constexpr int32 HistorySide = 8;
+constexpr usize HistoryTexels = static_cast<usize>(HistorySide) * HistorySide;
+
+struct HistoryFixture {
+    Vec4d history[HistoryTexels];
+    float deviceZ[HistoryTexels];
+    Vec4d velocity[HistoryTexels];
+    render::SubsurfaceBurleyHistoryInputs inputs;
+    render::SubsurfaceViewport viewport;
+
+    HistoryFixture() noexcept {
+        for (usize index = 0; index < HistoryTexels; ++index) {
+            history[index] = Vec4d(static_cast<double>(index), 0.0, 0.0, 0.0);
+            deviceZ[index] = 0.5f;
+            velocity[index] = Vec4d(65504.0, 0.0, 0.0, 0.0);
+        }
+
+        inputs.history.texels = Span<const Vec4d>(history, HistoryTexels);
+        inputs.history.extent = IntVec2(HistorySide, HistorySide);
+        inputs.deviceZ = Span<const float>(deviceZ, HistoryTexels);
+        inputs.sceneExtent = IntVec2(HistorySide, HistorySide);
+        inputs.prevClipX = Vec4(1.0f, 0.0f, 0.0f, 0.0f);
+        inputs.prevClipY = Vec4(0.0f, 1.0f, 0.0f, 0.0f);
+        inputs.prevClipW = Vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        viewport =
+            render::ComputeSubsurfaceViewport(IntVec2(0, 0), IntVec2(HistorySide, HistorySide),
+                                              IntVec2(HistorySide, HistorySide), false);
+    }
+};
+
+TEST(Renderer_SubsurfaceBurleyHistoryReprojection) {
+    HistoryFixture fixture;
+    // 항등: 자기 texel(2, 5)이다 — history uv = 0.3125·0.6875(× 8 = 2.5·5.5).
+    const render::SubsurfaceBurleyHistoryState still =
+        render::SubsurfaceBurleyHistoryOf(fixture.inputs, fixture.viewport, IntVec2(2, 5));
+    CHECK(!still.offScreen && still.historyTexel == IntVec2(2, 5) && still.history.x == 42.0);
+    CHECK(!still.texelBoundary && !still.offScreenBoundary && !still.velocityUsed);
+    // clip x 평행 이동 0.5: 과거 screen x = x + 0.5 — (1, 3)은 x −0.625 → −0.125(uv 0.4375, texel
+    // 3), (6, 3)은 0.625 → 1.125로 OffScreen(history 0)이다.
+    fixture.inputs.prevClipX = Vec4(1.0f, 0.0f, 0.0f, 0.5f);
+    const render::SubsurfaceBurleyHistoryState moved =
+        render::SubsurfaceBurleyHistoryOf(fixture.inputs, fixture.viewport, IntVec2(1, 3));
+    CHECK(!moved.offScreen && moved.historyTexel == IntVec2(3, 3) && moved.history.x == 27.0);
+    const render::SubsurfaceBurleyHistoryState away =
+        render::SubsurfaceBurleyHistoryOf(fixture.inputs, fixture.viewport, IntVec2(6, 3));
+    CHECK(away.offScreen && away.history == Vec4d() && away.historyTexel == IntVec2(-1, -1));
+    // velocity: (2, 4)에 (이전 − 현재) uv (0.125, −0.03125)를 쓰면 카메라 이동 대신 그 값이다 —
+    // 과거 uv (0.4375, 0.53125), texel (3, 4). 쓰지 않은 (5, 5)는 카메라 이동(x + 0.5 → uv
+    // 0.9375)이다.
+    fixture.velocity[4 * HistorySide + 2] = Vec4d(0.125, -0.03125, 0.0, 0.0);
+    fixture.inputs.velocity = Span<const Vec4d>(fixture.velocity, HistoryTexels);
+    const render::SubsurfaceBurleyHistoryState velocity =
+        render::SubsurfaceBurleyHistoryOf(fixture.inputs, fixture.viewport, IntVec2(2, 4));
+    CHECK(velocity.velocityUsed && velocity.historyTexel == IntVec2(3, 4) &&
+          velocity.history.x == 35.0);
+    const render::SubsurfaceBurleyHistoryState camera =
+        render::SubsurfaceBurleyHistoryOf(fixture.inputs, fixture.viewport, IntVec2(5, 5));
+    CHECK(!camera.velocityUsed && camera.historyTexel == IntVec2(7, 5) && !camera.offScreen);
+    // history가 없으면 1×1 검정(texel (0, 0), 값 0)이다.
+    fixture.inputs.history = render::SubsurfaceImage{};
+    const render::SubsurfaceBurleyHistoryState none =
+        render::SubsurfaceBurleyHistoryOf(fixture.inputs, fixture.viewport, IntVec2(5, 5));
+    CHECK(!none.offScreen && none.historyTexel == IntVec2(0, 0) && none.history == Vec4d());
+}
+
+TEST(Renderer_SubsurfaceBurleySampleCountValue) {
+    // FullRes 0.00325 ÷ 1e-4 = 32.5(자르면 32), HalfRes g 1·b 0.0005: E = 9, 45 − 9 = 36, 범위 밖은
+    // [8, 64]로 자른다.
+    CHECK(Near(render::SubsurfaceBurleySampleCountValue(Vec4d(0.0, 0.0, 0.00325, 0.0), false), 32.5,
+               1.0e-5));
+    CHECK(Near(render::SubsurfaceBurleySampleCountValue(Vec4d(0.0, 1.0, 0.0005, 0.0), true), 36.0,
+               1.0e-5));
+    CHECK(render::SubsurfaceBurleySampleCountValue(Vec4d(), false) == 8.0f);
+    CHECK(render::SubsurfaceBurleySampleCountValue(Vec4d(0.0, 0.0, 1.0, 0.0), true) == 8.0f);
+    CHECK(render::SubsurfaceBurleySampleCountValue(Vec4d(0.0, 0.0, 1.0, 0.0), false) == 64.0f);
+}
+
 } // namespace subsurface_burley_tests_file

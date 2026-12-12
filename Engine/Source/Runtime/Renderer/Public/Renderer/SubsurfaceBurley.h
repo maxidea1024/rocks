@@ -90,6 +90,44 @@ ROCKS_RENDERER_API float SubsurfaceBurleyPdf(float radius, float d) noexcept;
 ROCKS_RENDERER_API uint32 SubsurfaceBurleySampleCount(const Vec4d& history, bool halfRes,
                                                       uint32 numSamplesOverride) noexcept;
 
+// 자르기 전 표본 수(float — [8, 64]로 clamp한 값)다. 시험은 정수에서
+// SubsurfaceSceneTexelBoundaryEpsilon 안이면 모호로 본다.
+ROCKS_RENDERER_API float SubsurfaceBurleySampleCountValue(const Vec4d& history,
+                                                          bool halfRes) noexcept;
+
+// 재투영 입력이다(32.9.5절 RS9b4b — UE GetHistoryState): 직전 품질 history(texels가 비면 UE
+// 1×1 검정처럼 0), 장면 device Z(sceneExtent, 행 우선), velocity(sceneExtent — 비면 없음, 카메라
+// 이동만), clipToPrevClip의 열 0·1·3(셰이더 상수와 같은 float)이다.
+struct SubsurfaceBurleyHistoryInputs {
+    SubsurfaceImage history;
+    Span<const float> deviceZ;
+    Span<const Vec4d> velocity;
+    IntVec2 sceneExtent;
+    Vec4 prevClipX;
+    Vec4 prevClipY;
+    Vec4 prevClipW;
+};
+
+// 한 픽셀의 재투영 결과다: 읽은 history(OffScreen이면 0), OffScreen, 읽은 history
+// texel(OffScreen이면 (−1, −1)), velocity를 썼는가와 모호 판정(|과거 screen|이 1에서, history 좌표
+// × 크기가 정수에서 SubsurfaceSceneTexelBoundaryEpsilon 안)이다.
+struct SubsurfaceBurleyHistoryState {
+    Vec4d history;
+    bool offScreen = false;
+    IntVec2 historyTexel{-1, -1};
+    bool velocityUsed = false;
+    bool offScreenBoundary = false;
+    bool texelBoundary = false;
+    // 장면 깊이·velocity point 조회가 값이 다른 두 texel의 경계(같은 폭 안)였는가다.
+    bool sceneTexelBoundary = false;
+};
+
+// 산란 픽셀 pos(BufferUV = (pos + 0.5) ÷ extent)의 재투영이다(UE GetHistoryState — REPROJECTION
+// 1·ENABLE_VELOCITY 1). 식은 셰이더 BurleyGetHistoryState와 같다.
+ROCKS_RENDERER_API SubsurfaceBurleyHistoryState
+SubsurfaceBurleyHistoryOf(const SubsurfaceBurleyHistoryInputs& inputs,
+                          const SubsurfaceViewport& viewport, IntVec2 pos) noexcept;
+
 // PassOne 입력이다: Setup mip 사슬(mip 0부터), profile id cache(산란 extent — cache를 쓰는 판만),
 // 장면 GBuffer·profile atlas다.
 struct SubsurfaceBurleyInputs {

@@ -214,6 +214,40 @@ struct SubsurfaceTileReadback {
     rocks::Array<rocks::uint8> subpassTwo;
 };
 
+// 장면 I Burley 첫 프레임(32.9.5절 RS9b4b2 — FullRes Burley, history 없음)의 readback이다: 그
+// 프레임 Deferred view의 GBuffer A(RGB10A2)·B·C·D(RGBA8), 조명 뒤 장면
+// 색(sceneColorBeforeSubsurface — RGBA16Float), 장면 깊이(R32Float device Z), 타일 종류
+// OR·목록·개수(R32Uint), Setup mip 0과 SubpassOne(RGBA16Float), profile id cache(R32Uint)와 그
+// 프레임 설정이다.
+struct SubsurfaceBurleyReadback {
+    explicit SubsurfaceBurleyReadback(rocks::Allocator& allocator) noexcept
+        : gbufferA(allocator), gbufferB(allocator), gbufferC(allocator), gbufferD(allocator),
+          lit(allocator), depth(allocator), setup(allocator), subpassOne(allocator),
+          profileIds(allocator), typeFlags(allocator), lists(allocator), counts(allocator) {
+    }
+
+    bool present = false;
+    rocks::IntVec2 tileDimension;
+    rocks::uint32 frameNumber = 0;
+    rocks::uint32 frameIndexMod8 = 0;
+    float subsurfaceScale = 1.0f;
+    rocks::uint32 minMipsTileCount = 0;
+    bool profileIdCache = true;
+    bool bilateralNormal = true;
+    rocks::Array<rocks::uint8> gbufferA;
+    rocks::Array<rocks::uint8> gbufferB;
+    rocks::Array<rocks::uint8> gbufferC;
+    rocks::Array<rocks::uint8> gbufferD;
+    rocks::Array<rocks::uint8> lit;
+    rocks::Array<rocks::uint8> depth;
+    rocks::Array<rocks::uint8> setup;
+    rocks::Array<rocks::uint8> subpassOne;
+    rocks::Array<rocks::uint8> profileIds;
+    rocks::Array<rocks::uint32> typeFlags;
+    rocks::Array<rocks::uint32> lists;
+    rocks::Array<rocks::uint32> counts;
+};
+
 // 장면 G 실행 하나(depth prepass 켬)의 readback이다. 색은 RGBA16Float, GBuffer B·D는
 // RGBA8Unorm이다.
 struct ShadingModelSceneReadback {
@@ -233,7 +267,8 @@ struct ShadingModelSceneReadback {
           transmissionOff{
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
-          subsurfaceTiles{SubsurfaceTileReadback(allocator), SubsurfaceTileReadback(allocator)} {
+          subsurfaceTiles{SubsurfaceTileReadback(allocator), SubsurfaceTileReadback(allocator)},
+          subsurfaceBurley(allocator) {
     }
 
     bool present = false;
@@ -322,6 +357,8 @@ struct ShadingModelSceneReadback {
     rocks::Array<rocks::uint8> transmissionOff[TransmissionTargetCount];
     // 산란 타일 분류(SubsurfaceTileFrame* 순 — 32.8.3절 RS9b3a)다.
     SubsurfaceTileReadback subsurfaceTiles[SubsurfaceTileFrameCount];
+    // Burley 첫 프레임(32.9.5절 RS9b4b2)이다.
+    SubsurfaceBurleyReadback subsurfaceBurley;
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).

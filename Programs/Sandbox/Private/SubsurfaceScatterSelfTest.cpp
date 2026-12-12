@@ -32,6 +32,7 @@
 #include "../../../Engine/Shaders/Shared/SubsurfaceProfileLayout.h"
 #include "../../../Engine/Shaders/Shared/SubsurfaceSeparableLayout.h"
 #include "../../../Engine/Shaders/Shared/SubsurfaceTileLayout.h"
+#include "../../../Engine/Shaders/Shared/VelocityLayout.h"
 
 namespace sandbox {
 
@@ -995,6 +996,19 @@ constexpr double HistoryRelativeTolerance = 1.0e-3;
 constexpr double HistoryAbsoluteTolerance = 1.0e-4;
 constexpr double MipRelativeTolerance = 2.0e-3;
 constexpr double MipAbsoluteTolerance = 1.0e-4;
+// 재투영 프레임(32.9.5절 RS9b4b1): 비공허 문턱(FullRes 픽셀 — HalfRes는 ¼), 카메라 이동(이전 clip
+// x·y 평행 이동 — 오른쪽·아래 끝이 OffScreen), velocity 띠(장면 행)와 그 (이전 − 현재) viewport UV,
+// jitter(산란 픽셀)다. 표본 수가 8을 넘는 픽셀은 계단 경계 근처뿐이다(FullRes 측정 51 — 문턱은 그
+// 아래).
+constexpr uint32 BurleyMinimumAdaptivePixels = 32;
+constexpr uint32 BurleyMinimumOffScreenPixels = 16;
+constexpr uint32 BurleyMinimumMovedPixels = 64;
+constexpr uint32 BurleyMinimumVelocityPixels = 16;
+constexpr double BurleyCameraShift[2] = {0.25, -0.125};
+constexpr int32 BurleyVelocityFirstRow = 8;
+constexpr int32 BurleyVelocityEndRow = 16;
+constexpr double BurleyVelocityUv[2] = {-0.0625, 0.03125};
+constexpr float BurleyJitterPixels[2] = {0.3f, -0.2f};
 // 척도 단언: 행 평균 단면의 번짐 폭(가까운 쪽 끝 값과 1% 넘게 다른 가장 먼 거리)이 Burley CDF 99%
 // 반경(픽셀 — 표본열과 다른 해석 계산)의 [하한, 상한] 배 ± 1픽셀 안이다.
 constexpr double ScaleSpreadFraction = 0.01;
@@ -1036,6 +1050,49 @@ struct BurleyResult {
     IntVec2 tileDimension;
     render::SubsurfaceViewport viewport;
 };
+
+// 재투영 프레임 입력이다(32.9.5절 RS9b4b1): 직전 GPU history(historyExtent — null이면 없음),
+// velocity(장면 크기 — null이면 없음), clipToPrevClip, jitter(산란 UV)다.
+struct BurleyFrame {
+    const char* label = "first";
+    const Array<Vec4d>* history = nullptr;
+    IntVec2 historyExtent;
+    const Array<Vec4d>* velocity = nullptr;
+    Mat4d clipToPrevClip = Mat4d::Identity();
+    Vec2 jitterUv;
+};
+
+// 재투영 통계다(대조한 PassOne 픽셀만): 표본 수가 8이 아님, OffScreen, history texel이 자기
+// texel과 다름, velocity를 씀, history 쪽 모호다.
+struct BurleyHistoryStats {
+    uint32 adaptive = 0;
+    uint32 offScreen = 0;
+    uint32 moved = 0;
+    uint32 velocity = 0;
+    uint32 ambiguous = 0;
+};
+
+// Vec4d texel을 RGBA16Float 텍스처로 올린다(readback 값은 half라 그대로 돌아간다).
+render::RenderHandle CreateBurleyHalfTexture(ScatterRig& rig, const Array<Vec4d>& texels,
+                                             IntVec2 size) noexcept {
+    Array<uint16> halves(rig.allocator);
+    if (!halves.TryResize(texels.Size() * 4)) {
+        return render::RenderHandle{};
+    }
+
+    for (usize index = 0; index < texels.Size(); ++index) {
+        const double channels[4] = {texels[index].x, texels[index].y, texels[index].z,
+                                    texels[index].w};
+        for (usize channel = 0; channel < 4; ++channel) {
+            halves[index * 4 + channel] =
+                rocks::platform::PlatformMath::FloatToHalf(static_cast<float>(channels[channel]));
+        }
+    }
+
+    return rig.Create(SampledDesc(size, graphics::PixelFormat::RGBA16Float),
+                      Span<const uint8>(reinterpret_cast<const uint8*>(halves.Data()),
+                                        halves.Size() * sizeof(uint16)));
+}
 
 // 띠 둘과 GBuffer A를 더한다(BuildScene 뒤).
 bool AddBurleyBands(ScatterScene& scene, Array<uint8>& gbufferA) noexcept {
@@ -1119,7 +1176,7 @@ bool ReadUintTexture(ScatterRig& rig, render::RenderHandle handle, IntVec2 size,
 // Burley 갈래 그래프 한 번을 돌리고 결과를 읽는다.
 bool RunBurleyGraph(ScatterRig& rig, const ScatterScene& scene, const Array<uint8>& gbufferA,
                     const render::SharedConstantBindings& bindings, const BurleyVariant& variant,
-                    double sssScaleX, BurleyResult& result) noexcept {
+                    double sssScaleX, const BurleyFrame& frame, BurleyResult& result) noexcept {
     const IntVec2 size = scene.size;
     const usize pixels = static_cast<usize>(size.x) * size.y;
     render::RenderHandle inputs[6] = {
@@ -1143,6 +1200,18 @@ bool RunBurleyGraph(ScatterRig& rig, const ScatterScene& scene, const Array<uint
     bool ok = true;
     for (const render::RenderHandle handle : inputs) {
         ok = ok && !handle.IsNull();
+    }
+
+    // 재투영 입력(32.9.5절 RS9b4b1): 직전 history와 velocity다.
+    render::RenderHandle frameInputs[2] = {};
+    if (ok && frame.history != nullptr) {
+        frameInputs[0] = CreateBurleyHalfTexture(rig, *frame.history, frame.historyExtent);
+        ok = !frameInputs[0].IsNull();
+    }
+
+    if (ok && frame.velocity != nullptr) {
+        frameInputs[1] = CreateBurleyHalfTexture(rig, *frame.velocity, size);
+        ok = !frameInputs[1].IsNull();
     }
 
     ScatterCheck(ok, "the Burley synthetic inputs are created");
@@ -1207,6 +1276,17 @@ bool RunBurleyGraph(ScatterRig& rig, const ScatterScene& scene, const Array<uint
             burley.minMipsTileCount = variant.mips ? 0u : BurleyNoMipsTileCount;
             burley.profileIdCache = variant.profileIdCache;
             burley.bilateralNormal = true;
+            burley.clipToPrevClip = frame.clipToPrevClip;
+            burley.jitterUv = frame.jitterUv;
+            const char* frameNames[2] = {"BurleyTestHistory", "BurleyTestVelocity"};
+            render::GraphTexture* frameTargets[2] = {&burley.history, &burley.velocity};
+            for (uint32 index = 0; ok && index < 2; ++index) {
+                if (!frameInputs[index].IsNull()) {
+                    auto texture = graph.ImportTexture(frameInputs[index], frameNames[index]);
+                    ok = texture.IsOk();
+                    *frameTargets[index] = texture ? texture.Value() : render::GraphTexture{};
+                }
+            }
         }
 
         auto scattered =
@@ -1286,6 +1366,12 @@ bool RunBurleyGraph(ScatterRig& rig, const ScatterScene& scene, const Array<uint
         rig.Retire(handle);
     }
 
+    for (const render::RenderHandle handle : frameInputs) {
+        if (!handle.IsNull()) {
+            rig.Retire(handle);
+        }
+    }
+
     return ok;
 }
 
@@ -1333,7 +1419,8 @@ struct BurleyStats {
 };
 
 BurleyStats CheckBurleyResult(const ScatterScene& scene, const BurleyVariant& variant,
-                              double sssScaleX, const BurleyResult& result) noexcept {
+                              double sssScaleX, const BurleyResult& result,
+                              const BurleyFrame& frame, BurleyHistoryStats& historyStats) noexcept {
     BurleyStats stats;
     char what[160];
     const IntVec2 size = scene.size;
@@ -1484,6 +1571,30 @@ BurleyStats CheckBurleyResult(const ScatterScene& scene, const BurleyVariant& va
     burley.frameNumber = BurleyStateFrame;
     burley.numSamples =
         render::SubsurfaceBurleySampleCount(Vec4d(), variant.halfRes, variant.numSamplesOverride);
+    // 재투영 입력(32.9.5절 RS9b4b1 — 셰이더 상수와 같은 float 열)이다.
+    render::SubsurfaceBurleyHistoryInputs historyInputs;
+    if (frame.history != nullptr) {
+        historyInputs.history = render::SubsurfaceImage{frame.history->View(), frame.historyExtent};
+    }
+
+    historyInputs.deviceZ = scene.deviceZ.View();
+    if (frame.velocity != nullptr) {
+        historyInputs.velocity = frame.velocity->View();
+    }
+
+    historyInputs.sceneExtent = size;
+    Vec4* const columns[3] = {&historyInputs.prevClipX, &historyInputs.prevClipY,
+                              &historyInputs.prevClipW};
+    const int32 columnIndices[3] = {0, 1, 3};
+    for (int32 column = 0; column < 3; ++column) {
+        const int32 source = columnIndices[column];
+        *columns[column] = Vec4(static_cast<float>(frame.clipToPrevClip.At(0, source)),
+                                static_cast<float>(frame.clipToPrevClip.At(1, source)),
+                                static_cast<float>(frame.clipToPrevClip.At(2, source)),
+                                static_cast<float>(frame.clipToPrevClip.At(3, source)));
+    }
+
+    const render::SubsurfaceImage setupImage{result.mips[0].View(), extent};
     burley.useMips = variant.mips;
     burley.profileIdCache = variant.profileIdCache;
     burley.bilateralNormal = true;
@@ -1511,7 +1622,6 @@ BurleyStats CheckBurleyResult(const ScatterScene& scene, const BurleyVariant& va
             if (separableTiles[index] != 0 && !burleyCenter) {
                 // 분리형 가로가 덮었다(UE pass 순서) — RS9b3b CPU 분리형과 대조한다.
                 render::SubsurfaceSeparableTrace trace;
-                const render::SubsurfaceImage setupImage{result.mips[0].View(), extent};
                 const Vec4d cpu = render::SubsurfaceSeparablePixel(
                     setupImage, sceneView, atlas, settings, false, IntVec2(x, y), &trace);
                 if (!trace.sceneTexelBoundary && !trace.footprintMaskMixed &&
@@ -1527,11 +1637,37 @@ BurleyStats CheckBurleyResult(const ScatterScene& scene, const BurleyVariant& va
                 continue;
             }
 
+            // 표본 수는 재투영한 history에서 정한다(32.9.5절). 자르기 전 값이 정수 경계거나 history
+            // 조회가 경계면 모호다.
+            const render::SubsurfaceBurleyHistoryState state =
+                render::SubsurfaceBurleyHistoryOf(historyInputs, viewport, IntVec2(x, y));
+            burley.numSamples = render::SubsurfaceBurleySampleCount(state.history, variant.halfRes,
+                                                                    variant.numSamplesOverride);
+            const float countValue =
+                render::SubsurfaceBurleySampleCountValue(state.history, variant.halfRes);
+            const bool countBoundary =
+                variant.numSamplesOverride == 0 &&
+                countValue > static_cast<float>(render::SubsurfaceBurleyMinSamples) &&
+                math::Abs(countValue - math::Floor(countValue + 0.5f)) <
+                    static_cast<float>(render::SubsurfaceSceneTexelBoundaryEpsilon);
+            const bool historyAmbiguous =
+                state.offScreenBoundary || state.texelBoundary || state.sceneTexelBoundary;
             render::SubsurfaceBurleyTrace trace;
             const Vec4d cpu = render::SubsurfaceBurleyPixel(inputs, burley, IntVec2(x, y), &trace);
-            if (trace.texelBoundary || trace.mipBoundary || trace.sceneTexelBoundary) {
+            if (countBoundary || historyAmbiguous) {
+                ++historyStats.ambiguous;
+            }
+
+            if (trace.texelBoundary || trace.mipBoundary || trace.sceneTexelBoundary ||
+                countBoundary || historyAmbiguous) {
                 ++stats.ambiguous;
             } else if (cpu.w > 0.0) {
+                historyStats.adaptive +=
+                    burley.numSamples != render::SubsurfaceBurleyMinSamples ? 1u : 0u;
+                historyStats.offScreen += state.offScreen ? 1u : 0u;
+                historyStats.moved +=
+                    !state.offScreen && !(state.historyTexel == IntVec2(x, y)) ? 1u : 0u;
+                historyStats.velocity += state.velocityUsed ? 1u : 0u;
                 ++stats.compared;
                 const Vec4d gpu = result.one[index];
                 const bool match = ColorNear(gpu, cpu) && gpu.w == cpu.w;
@@ -1567,14 +1703,19 @@ BurleyStats CheckBurleyResult(const ScatterScene& scene, const BurleyVariant& va
                                  size.x +
                              static_cast<usize>(math::Clamp(static_cast<int32>(clamped.x * size.x),
                                                             0, size.x - 1))];
-            if (render::SubsurfaceProfileUsesBurley(
+            if (!historyAmbiguous &&
+                render::SubsurfaceProfileUsesBurley(
                     atlas, render::SubsurfaceProfileNumberOf(profileTexel.profileEncoded))) {
                 const Vec4d one = result.one[index];
                 const Vec4d two = result.two[index];
                 twoMismatches +=
                     two.x == one.x && two.y == one.y && two.z == one.z && two.w == 1.0 ? 0u : 1u;
+                // control variate = jitter를 뺀 UV의 Setup bilinear(UE BufferUVJitterRemoved)다.
+                const Vec2d jittered(math::Clamp(uv.x - frame.jitterUv.x, range.x, range.z),
+                                     math::Clamp(uv.y - frame.jitterUv.y, range.y, range.w));
+                const Vec4d control = render::SampleSubsurfaceImage(setupImage, jittered, true);
                 const Vec4d history = render::SubsurfaceBurleyVarianceHistory(
-                    one, result.mips[0][index], Vec4d(), false, variant.halfRes);
+                    one, control, state.history, state.offScreen, variant.halfRes);
                 const Vec4d gpu = result.history[index];
                 const double h[4] = {history.x, history.y, history.z, history.w};
                 const double g[4] = {gpu.x, gpu.y, gpu.z, gpu.w};
@@ -1590,13 +1731,13 @@ BurleyStats CheckBurleyResult(const ScatterScene& scene, const BurleyVariant& va
     }
 
     snprintf(what, sizeof(what),
-             "Burley %s PassOne matches the CPU sample sequence (%u compared, %u off, %u "
-             "ambiguous, %u samples)",
-             variant.label, stats.compared, oneMismatches, stats.ambiguous, burley.numSamples);
+             "Burley %s %s PassOne matches the CPU sample sequence (%u compared, %u off, %u "
+             "ambiguous)",
+             variant.label, frame.label, stats.compared, oneMismatches, stats.ambiguous);
     ScatterCheck(oneMismatches == 0 && stats.compared >= BurleyMinimumCompared, what);
     snprintf(what, sizeof(what),
-             "Burley %s PassTwo writes the Burley color and quality history (%u, %u off)",
-             variant.label, twoMismatches, historyMismatches);
+             "Burley %s %s PassTwo writes the Burley color and quality history (%u, %u off)",
+             variant.label, frame.label, twoMismatches, historyMismatches);
     ScatterCheck(twoMismatches == 0 && historyMismatches == 0, what);
     snprintf(what, sizeof(what),
              "Burley %s separable pixels match the CPU separable filter (%u compared, %u off)",
@@ -1617,6 +1758,81 @@ double BurleyCdfRadius(double d, double quantile) noexcept {
     }
 
     return 0.5 * (low + high);
+}
+
+// 재투영 프레임 둘이다(32.9.5절 RS9b4b1): 정지(첫 프레임 GPU history) → 카메라 이동·velocity 띠·
+// jitter(정지 프레임 GPU history). 프레임마다 직전 GPU history를 입력으로 CPU와 대조한다(단계
+// 분리).
+bool CheckBurleyHistoryFrames(ScatterRig& rig, const ScatterScene& scene,
+                              const Array<uint8>& gbufferA,
+                              const render::SharedConstantBindings& bindings,
+                              const BurleyVariant& variant, double sssScaleX,
+                              const BurleyResult& first) noexcept {
+    // HalfRes는 픽셀이 ¼이다.
+    const uint32 divisor = variant.halfRes ? 4u : 1u;
+    char what[192];
+    BurleyFrame still;
+    still.label = "still";
+    still.history = &first.history;
+    still.historyExtent = first.viewport.extent;
+    BurleyResult second(rig.allocator);
+    if (!RunBurleyGraph(rig, scene, gbufferA, bindings, variant, sssScaleX, still, second)) {
+        return false;
+    }
+
+    BurleyHistoryStats stillStats;
+    (void)CheckBurleyResult(scene, variant, sssScaleX, second, still, stillStats);
+    snprintf(what, sizeof(what),
+             "Burley %s still frame adapts the sample count from the history (%u adaptive, %u "
+             "history ambiguous)",
+             variant.label, stillStats.adaptive, stillStats.ambiguous);
+    ScatterCheck(stillStats.adaptive >= BurleyMinimumAdaptivePixels / divisor &&
+                     stillStats.offScreen == 0,
+                 what);
+
+    // velocity 띠: 장면 행 [BurleyVelocityFirstRow, BurleyVelocityEndRow)에 (이전 − 현재) viewport
+    // UV, 나머지는 쓰지 않음 표지다.
+    Array<Vec4d> velocity(rig.allocator);
+    const usize pixels = static_cast<usize>(scene.size.x) * scene.size.y;
+    if (!velocity.TryResize(pixels)) {
+        ScatterCheck(false, "the Burley velocity band is built");
+        return false;
+    }
+
+    for (usize index = 0; index < pixels; ++index) {
+        const int32 y = static_cast<int32>(index / static_cast<usize>(scene.size.x));
+        velocity[index] = y >= BurleyVelocityFirstRow && y < BurleyVelocityEndRow
+                              ? Vec4d(BurleyVelocityUv[0], BurleyVelocityUv[1], 0.0, 0.0)
+                              : Vec4d(render::VelocityNotWrittenMarker, 0.0, 0.0, 0.0);
+    }
+
+    BurleyFrame moving;
+    moving.label = "moving";
+    moving.history = &second.history;
+    moving.historyExtent = second.viewport.extent;
+    moving.velocity = &velocity;
+    moving.clipToPrevClip.At(3, 0) = BurleyCameraShift[0];
+    moving.clipToPrevClip.At(3, 1) = BurleyCameraShift[1];
+    const IntVec2 extent = second.viewport.extent;
+    moving.jitterUv = Vec2(BurleyJitterPixels[0] / static_cast<float>(extent.x),
+                           BurleyJitterPixels[1] / static_cast<float>(extent.y));
+    BurleyResult third(rig.allocator);
+    if (!RunBurleyGraph(rig, scene, gbufferA, bindings, variant, sssScaleX, moving, third)) {
+        return false;
+    }
+
+    BurleyHistoryStats movingStats;
+    (void)CheckBurleyResult(scene, variant, sssScaleX, third, moving, movingStats);
+    snprintf(what, sizeof(what),
+             "Burley %s moving frame reprojects the history (%u off screen, %u moved, %u from "
+             "velocity, %u history ambiguous)",
+             variant.label, movingStats.offScreen, movingStats.moved, movingStats.velocity,
+             movingStats.ambiguous);
+    ScatterCheck(movingStats.offScreen >= BurleyMinimumOffScreenPixels / divisor &&
+                     movingStats.moved >= BurleyMinimumMovedPixels / divisor &&
+                     movingStats.velocity >= BurleyMinimumVelocityPixels / divisor,
+                 what);
+    return true;
 }
 
 void CheckBurley(ScatterRig& rig, const render::SharedConstantBindings& bindings) noexcept {
@@ -1651,11 +1867,14 @@ void CheckBurley(ScatterRig& rig, const render::SharedConstantBindings& bindings
     BurleyResult withCache(rig.allocator);
     for (const BurleyVariant& variant : variants) {
         BurleyResult result(rig.allocator);
-        if (!RunBurleyGraph(rig, scene, gbufferA, bindings, variant, sssScaleX, result)) {
+        const BurleyFrame first;
+        if (!RunBurleyGraph(rig, scene, gbufferA, bindings, variant, sssScaleX, first, result)) {
             return;
         }
 
-        const BurleyStats stats = CheckBurleyResult(scene, variant, sssScaleX, result);
+        BurleyHistoryStats firstHistory;
+        const BurleyStats stats =
+            CheckBurleyResult(scene, variant, sssScaleX, result, first, firstHistory);
         char what[160];
         if (variant.mips) {
             snprintf(what, sizeof(what),
@@ -1669,6 +1888,10 @@ void CheckBurley(ScatterRig& rig, const render::SharedConstantBindings& bindings
             snprintf(what, sizeof(what), "Burley %s compares separable pixels in mixed tiles (%u)",
                      variant.label, stats.separable);
             ScatterCheck(stats.separable >= BurleyMinimumSeparablePixels, what);
+            if (!CheckBurleyHistoryFrames(rig, scene, gbufferA, bindings, variant, sssScaleX,
+                                          result)) {
+                return;
+            }
         }
 
         BurleyResult* keep = !variant.profileIdCache ? &noCache
@@ -1697,7 +1920,8 @@ void CheckBurley(ScatterRig& rig, const render::SharedConstantBindings& bindings
     // 단면의 번짐 폭이 Burley CDF 99% 반경(픽셀)과 맞는다.
     BurleyVariant scaleVariant{"FullRes scale", false, true, false, 2.0f, BurleyScaleSamples};
     BurleyResult scaleResult(rig.allocator);
-    if (!RunBurleyGraph(rig, scene, gbufferA, bindings, scaleVariant, sssScaleX, scaleResult)) {
+    if (!RunBurleyGraph(rig, scene, gbufferA, bindings, scaleVariant, sssScaleX, BurleyFrame{},
+                        scaleResult)) {
         return;
     }
 

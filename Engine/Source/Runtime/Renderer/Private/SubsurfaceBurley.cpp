@@ -6,6 +6,7 @@
 #include <Shared/SubsurfaceProfileLayout.h>
 #include <Shared/SubsurfaceSeparableLayout.h>
 #include <Shared/SubsurfaceTileLayout.h>
+#include <Shared/VelocityLayout.h>
 
 // 화면 공간 산란 Burley AFIS의 CPU 기준이다(Docs/Design/Renderer 32.9절 RS9b4). 식과 연산 순서는
 // 셰이더 Deferred/SubsurfaceBurley.rsf·Shading/SubsurfaceBurley.rsh와 같다(float).
@@ -392,6 +393,94 @@ uint32 SubsurfaceBurleySampleCount(const Vec4d& history, bool halfRes,
         return numSamplesOverride;
     }
 
+    return static_cast<uint32>(SubsurfaceBurleySampleCountValue(history, halfRes));
+}
+
+SubsurfaceBurleyHistoryState SubsurfaceBurleyHistoryOf(const SubsurfaceBurleyHistoryInputs& inputs,
+                                                       const SubsurfaceViewport& viewport,
+                                                       IntVec2 pos) noexcept {
+    const Vec2 inverse(1.0f / static_cast<float>(viewport.extent.x),
+                       1.0f / static_cast<float>(viewport.extent.y));
+    const Vec2 bufferUv(inverse.x * (static_cast<float>(pos.x) + 0.5f),
+                        inverse.y * (static_cast<float>(pos.y) + 0.5f));
+    // UV viewport min·크기(셰이더 BurleyViewportUvMin·Size와 같은 float 곱)다.
+    const Vec2 uvMin(static_cast<float>(viewport.rectMin.x) * inverse.x,
+                     static_cast<float>(viewport.rectMin.y) * inverse.y);
+    const Vec2 uvSize(static_cast<float>(viewport.rectSize.x) * inverse.x,
+                      static_cast<float>(viewport.rectSize.y) * inverse.y);
+    const Vec2 viewportUv((bufferUv.x - uvMin.x) * (1.0f / uvSize.x),
+                          (bufferUv.y - uvMin.y) * (1.0f / uvSize.y));
+    const IntVec2 sceneTexel = BurleySceneTexel(bufferUv, inputs.sceneExtent);
+    const usize sceneIndex = BurleyTexelIndex(sceneTexel, inputs.sceneExtent);
+    SubsurfaceBurleyHistoryState state;
+    // 장면 point 조회가 texel 경계에서 깊이·velocity가 다른 두 texel 사이인가다(시험 모호 판정).
+    const float scaled[2] = {bufferUv.x * static_cast<float>(inputs.sceneExtent.x),
+                             bufferUv.y * static_cast<float>(inputs.sceneExtent.y)};
+    for (int32 axis = 0; axis < 2; ++axis) {
+        if (!BurleyNearInteger(scaled[axis])) {
+            continue;
+        }
+
+        const int32 limit = axis == 0 ? inputs.sceneExtent.x - 1 : inputs.sceneExtent.y - 1;
+        const int32 boundary = static_cast<int32>(math::Floor(scaled[axis] + 0.5f));
+        IntVec2 low = sceneTexel;
+        IntVec2 high = sceneTexel;
+        (axis == 0 ? low.x : low.y) = math::Clamp(boundary - 1, 0, limit);
+        (axis == 0 ? high.x : high.y) = math::Clamp(boundary, 0, limit);
+        const usize lowIndex = BurleyTexelIndex(low, inputs.sceneExtent);
+        const usize highIndex = BurleyTexelIndex(high, inputs.sceneExtent);
+        const bool velocityDiffers = !inputs.velocity.IsEmpty() &&
+                                     !(inputs.velocity[lowIndex] == inputs.velocity[highIndex]);
+        state.sceneTexelBoundary = state.sceneTexelBoundary ||
+                                   inputs.deviceZ[lowIndex] != inputs.deviceZ[highIndex] ||
+                                   velocityDiffers;
+    }
+
+    const float clip[4] = {2.0f * viewportUv.x - 1.0f, 1.0f - 2.0f * viewportUv.y,
+                           inputs.deviceZ[sceneIndex], 1.0f};
+    const auto dot = [&clip](const Vec4& column) noexcept {
+        return clip[0] * column.x + clip[1] * column.y + clip[2] * column.z + clip[3] * column.w;
+    };
+    const float prevW = dot(inputs.prevClipW);
+    float backX = clip[0] - dot(inputs.prevClipX) / prevW;
+    float backY = clip[1] - dot(inputs.prevClipY) / prevW;
+    if (!inputs.velocity.IsEmpty()) {
+        const Vec4d& encoded = inputs.velocity[sceneIndex];
+        // Rocks velocity = (이전 − 현재) viewport UV → UE BackN(현재 − 이전 screen)이다.
+        if (static_cast<float>(encoded.x) < VelocityNotWrittenMarker) {
+            backX = -2.0f * static_cast<float>(encoded.x);
+            backY = 2.0f * static_cast<float>(encoded.y);
+            state.velocityUsed = true;
+        }
+    }
+
+    const float historyX = clip[0] - backX;
+    const float historyY = clip[1] - backY;
+    const float extremum = math::Max(math::Abs(historyX), math::Abs(historyY));
+    state.offScreen = extremum >= SubsurfaceBurleyOffScreenLimit;
+    state.offScreenBoundary = math::Abs(extremum - SubsurfaceBurleyOffScreenLimit) <
+                              static_cast<float>(SubsurfaceSceneTexelBoundaryEpsilon);
+    if (state.offScreen) {
+        return state;
+    }
+
+    const Vec2 historyUv(0.5f + 0.5f * historyX, 0.5f - 0.5f * historyY);
+    const Vec2 historyBufferUv(historyUv.x * uvSize.x + uvMin.x, historyUv.y * uvSize.y + uvMin.y);
+    // history가 없으면 1×1 검정(UE RegisterExternalRenderTarget)이다.
+    const IntVec2 historyExtent =
+        inputs.history.texels.IsEmpty() ? IntVec2(1, 1) : inputs.history.extent;
+    state.historyTexel = BurleySceneTexel(historyBufferUv, historyExtent);
+    state.texelBoundary =
+        BurleyNearInteger(historyBufferUv.x * static_cast<float>(historyExtent.x)) ||
+        BurleyNearInteger(historyBufferUv.y * static_cast<float>(historyExtent.y));
+    if (!inputs.history.texels.IsEmpty()) {
+        state.history = inputs.history.texels[BurleyTexelIndex(state.historyTexel, historyExtent)];
+    }
+
+    return state;
+}
+
+float SubsurfaceBurleySampleCountValue(const Vec4d& history, bool halfRes) noexcept {
     const float minimum = static_cast<float>(SubsurfaceBurleyMinSamples);
     const float maximum = static_cast<float>(SubsurfaceBurleyMaxSamples);
     const float variance = static_cast<float>(history.z);
@@ -405,7 +494,7 @@ uint32 SubsurfaceBurleySampleCount(const Vec4d& history, bool halfRes,
         count = math::Clamp(variance / SubsurfaceBurleyVarianceLevel, minimum, maximum);
     }
 
-    return static_cast<uint32>(count);
+    return count;
 }
 
 Vec4d SubsurfaceBurleyPixel(const SubsurfaceBurleyInputs& inputs,

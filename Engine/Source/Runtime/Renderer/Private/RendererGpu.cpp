@@ -831,6 +831,17 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestGtaoHistory.Clear();
     scene.previousGtaoHistory.Clear();
+    for (const SubsurfaceHistoryEntry& entry : scene.latestSubsurfaceHistory) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "Subsurface history handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.latestSubsurfaceHistory.Clear();
+    scene.previousSubsurfaceHistory.Clear();
     // sky light capture 결과(30.2절 RS7a2)다.
     const RenderHandle skyHandles[] = {scene.skyCube, scene.skyIrradiance};
     for (const RenderHandle handle : skyHandles) {
@@ -1363,6 +1374,18 @@ RendererHzbHandles RendererGpu::LatestHzb(RenderSceneId scene, ViewId view) cons
 RenderHandle RendererGpu::LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept {
     if (const SceneBuffers* buffers = FindScene(scene)) {
         for (const GtaoHistoryEntry& entry : buffers->latestGtaoHistory) {
+            if (entry.view == view) {
+                return entry.handle;
+            }
+        }
+    }
+
+    return RenderHandle{};
+}
+
+RenderHandle RendererGpu::LatestSubsurfaceHistory(RenderSceneId scene, ViewId view) const noexcept {
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        for (const SubsurfaceHistoryEntry& entry : buffers->latestSubsurfaceHistory) {
             if (entry.view == view) {
                 return entry.handle;
             }
@@ -2615,9 +2638,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     buffers.temporalExposure.Clear();
     // retired 자리를 먼저 확보한다 — 넘기는 도중 실패하면 넘긴 handle이 latest에 남아 다음 프레임에
     // 다시 retire되거나 import된다.
-    if (auto reserved =
-            retired.TryReserve(retired.Size() + buffers.latestExposure.Size() +
-                               buffers.latestTemporal.Size() + buffers.latestGtaoHistory.Size());
+    if (auto reserved = retired.TryReserve(
+            retired.Size() + buffers.latestExposure.Size() + buffers.latestTemporal.Size() +
+            buffers.latestGtaoHistory.Size() + buffers.latestSubsurfaceHistory.Size());
         !reserved) {
         return reserved;
     }
@@ -2694,6 +2717,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestGtaoHistory.Clear();
+    // 직전 Burley 품질 history(32.9.5절 RS9b4b2): 이번 프레임에도 있고 handle이 Ready인 view만.
+    // UE처럼 historyReset에도 남긴다(OffScreen 판정이 막는다). extent는 import 때 본다.
+    buffers.previousSubsurfaceHistory.Clear();
+    for (const SubsurfaceHistoryEntry& entry : buffers.latestSubsurfaceHistory) {
+        auto state = handles.State(entry.handle);
+        const bool ready = state && state.Value() == RenderResourceState::Ready;
+        for (const RenderViewResult& view : frameViews) {
+            if (ready && view.view.id == entry.view) {
+                if (auto pushed = buffers.previousSubsurfaceHistory.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Subsurface history of view {Index} dropped (the list could not "
+                               "grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        // 위에서 자리를 확보했다.
+        (void)retired.TryPushBack(entry.handle);
+    }
+
+    buffers.latestSubsurfaceHistory.Clear();
     // 장면 자원: GPU Scene(import, RGBA32Float typed SRV)과 InstanceIndices(그래프 버퍼, R32Uint
     // typed SRV). 모든 pass가 같은 값을 읽는다.
     auto instanceData = graph.ImportBuffer(buffers.instanceData, "GpuSceneInstanceData");
@@ -4948,6 +4993,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                     view.view.subsurfaceBurleyMinMipsTileCount;
                                 burley.profileIdCache = view.view.subsurfaceBurleyProfileIdCache;
                                 burley.bilateralNormal = view.view.subsurfaceBurleyBilateralNormal;
+                                // 재투영 입력(32.9.5절 — velocity는 historyReset view에 없다)이다.
+                                burley.velocity = output.velocity;
+                                burley.clipToPrevClip = view.clipToPrevClip;
+                                // 직전 품질 history는 산란 extent가 같을 때만 쓴다(UE
+                                // RegisterExternalRenderTarget — 다르면 1×1 검정).
+                                for (const SubsurfaceHistoryEntry& entry :
+                                     buffers.previousSubsurfaceHistory) {
+                                    if (entry.view == view.view.id &&
+                                        entry.extent == classified.Value().viewport.extent) {
+                                        auto history = graph.ImportTexture(
+                                            entry.handle, "SubsurfaceBurleyHistory");
+                                        if (!history) {
+                                            return Result<void>::Failure(history.Error());
+                                        }
+
+                                        burley.history = history.Value();
+                                    }
+                                }
                                 // UE BufferUVJitter = jitter(render 픽셀) ÷ render 크기 × 산란 UV
                                 // viewport 크기다(TAA가 아니면 0).
                                 const SubsurfaceViewport& scatter = classified.Value().viewport;
@@ -4975,6 +5038,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                     burleyResult.Value().scattered.tileTypeFlags;
                                 output.subsurfaceProfileIds = burleyResult.Value().profileIds;
                                 output.subsurfaceQualityHistory = burleyResult.Value().history;
+                                // 새 history를 다음 프레임 입력으로 export한다(32.9.5절). 목록이
+                                // 자라지 못하면 export한 handle을 retire로 넘길 자리를 먼저
+                                // 확보한다.
+                                if (auto reserved = retired.TryReserve(retired.Size() + 1);
+                                    !reserved) {
+                                    return reserved;
+                                }
+
+                                auto historyHandle =
+                                    graph.ExportTexture(burleyResult.Value().history);
+                                if (!historyHandle) {
+                                    return Result<void>::Failure(historyHandle.Error());
+                                }
+
+                                if (auto pushed = buffers.latestSubsurfaceHistory.TryPushBack(
+                                        SubsurfaceHistoryEntry{view.view.id, historyHandle.Value(),
+                                                               classified.Value().viewport.extent});
+                                    !pushed) {
+                                    // 위에서 자리를 확보했다.
+                                    (void)retired.TryPushBack(historyHandle.Value());
+                                    return pushed;
+                                }
                                 scattered = Result<SubsurfaceSeparableOutputs>::Success(
                                     burleyResult.Value().scattered);
                             } else {

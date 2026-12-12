@@ -7,6 +7,7 @@
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
 #include "MaterialSceneShadingModels.h"
+#include "MaterialSceneSubsurfaceBurley.h"
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneSupplyDBuffer.h"
@@ -5087,6 +5088,28 @@ constexpr uint64 ShadingModelPointEdgeFrame = FirstFrame + 20;
 // 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
 // 재합성 자리, 픽셀은 대조하지 않는다).
 constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 21;
+// 장면 I만: Burley 품질 history 수명 프레임(32.9.5절 RS9b4b2)이다 — FullRes Burley 둘(첫 프레임은
+// history 없음, 둘째는 이어 씀), 강제 분리형(history를 버린다), Burley(다시 없음), cut
+// Burley(UE처럼 이어 씀), HalfRes Burley(산란 extent가 달라 없음) 순이다.
+constexpr uint64 ShadingModelBurleyFirstFrame = FirstFrame + 22;
+constexpr uint64 ShadingModelBurleyContinueFrame = FirstFrame + 23;
+constexpr uint64 ShadingModelBurleySeparableFrame = FirstFrame + 24;
+constexpr uint64 ShadingModelBurleyRestartFrame = FirstFrame + 25;
+constexpr uint64 ShadingModelBurleyCutFrame = FirstFrame + 26;
+constexpr uint64 ShadingModelBurleyExtentFrame = FirstFrame + 27;
+// history r(이동 평균 표본 수 ÷ 64)로 이어 썼는지 본다: history 없이 8표본이면 0.2 × 8 ÷ 64 =
+// 0.025(RGBA16Float 허용 안), 직전 history(정지 카메라 — 같은 texel)를 이어 쓰면 0.8 × 직전 r + 0.2
+// × N ÷ 64 ≥ 0.045다. 이어 쓴 판정 문턱과 프레임마다 그런 픽셀의 최소 수다.
+constexpr double BurleyFreshHistoryR = 0.025;
+constexpr double BurleyFreshHistoryTolerance = 1.0e-3;
+constexpr double BurleyContinuedHistoryR = 0.04;
+constexpr uint32 BurleyMinimumHistoryPixels = 64;
+// HalfRes Burley 프레임의 subpixel 문턱이다(중심 CDF ≤ 1인 모든 산란 픽셀이 passthrough가 아니다).
+constexpr float BurleyExtentFrameThreshold = 2.0f;
+// Burley 첫 프레임 export 수(GBuffer A·B·C·D, 조명 뒤 색, 깊이, Setup, SubpassOne, profile id
+// cache와 타일 종류 OR·목록·개수)다.
+constexpr uint32 BurleyTextureExportCount = 9;
+constexpr uint32 BurleyBufferExportCount = 3;
 // 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
@@ -5185,6 +5208,72 @@ const render::RendererSceneOutput* FindOutput(const Array<render::RendererSceneO
 
 // export한 텍스처 하나를 읽는다(handle이 null이면 비운다). 실패하면 거짓이다.
 bool ReadExported(graphics::Device& device, render::RenderHandleTable& handles,
+                  render::RenderHandle handle, usize bytes, Array<uint8>& out) noexcept;
+
+// 장면 I Burley history 수명 프레임 하나를 대조한다(32.9.5절 RS9b4b2). history는 렌더러가 export한
+// 새 history다(LatestSubsurfaceHistory — 렌더러 소유, retire하지 않는다).
+void CheckBurleyHistoryLifetime(graphics::Device& device, render::RenderHandleTable& handles,
+                                render::RenderHandle history, uint64 frame, IntVec2 extent,
+                                const uint32 (&tileCounts)[3], Allocator& allocator) noexcept {
+    char what[192];
+    if (frame == ShadingModelBurleySeparableFrame) {
+        Check(history.IsNull(), "scene I forced separable frame drops the Burley quality history");
+        return;
+    }
+
+    const usize count = static_cast<usize>(extent.x) * static_cast<usize>(extent.y);
+    Array<uint8> bytes(allocator);
+    const bool read = !history.IsNull() &&
+                      ReadExported(device, handles, history, count * 4 * sizeof(uint16), bytes);
+    snprintf(what, sizeof(what), "scene I Burley frame %llu exports its quality history",
+             static_cast<unsigned long long>(frame - FirstFrame));
+    Check(read, what);
+    if (!read) {
+        return;
+    }
+
+    uint32 fresh = 0;
+    uint32 continued = 0;
+    uint32 written = 0;
+    double maximum = 0.0;
+    for (usize index = 0; index < count; ++index) {
+        // r 채널 half(little endian)다.
+        const usize offset = index * 4 * sizeof(uint16);
+        const uint16 value = static_cast<uint16>(bytes[offset] | (bytes[offset + 1] << 8));
+        const double r = Float16{value}.ToFloat();
+        fresh += math::Abs(r - BurleyFreshHistoryR) < BurleyFreshHistoryTolerance ? 1u : 0u;
+        continued += r >= BurleyContinuedHistoryR ? 1u : 0u;
+        written += r != 0.0 ? 1u : 0u;
+        maximum = math::Max(maximum, r);
+    }
+
+    printf("    %s scene I Burley frame %llu: tiles AFIS %u SEPARABLE %u passthrough %u, history "
+           "%u written (max r %.4f), %u fresh, %u continued\n",
+           backendName, static_cast<unsigned long long>(frame - FirstFrame), tileCounts[0],
+           tileCounts[1], tileCounts[2], written, maximum, fresh, continued);
+
+    // 첫 프레임·강제 분리형 뒤·extent가 바뀐 프레임은 새로 시작하고, 둘째·cut 프레임은 이어 쓴다.
+    const bool expectContinued =
+        frame == ShadingModelBurleyContinueFrame || frame == ShadingModelBurleyCutFrame;
+    const bool expectFresh = frame == ShadingModelBurleyFirstFrame ||
+                             frame == ShadingModelBurleyRestartFrame ||
+                             frame == ShadingModelBurleyExtentFrame;
+    if (expectContinued == expectFresh) {
+        Check(false, "scene I Burley history frame has one expected lifetime");
+        return;
+    }
+
+    snprintf(what, sizeof(what),
+             "scene I Burley frame %llu %s the previous quality history (%u fresh, %u continued "
+             "pixels)",
+             static_cast<unsigned long long>(frame - FirstFrame),
+             expectContinued ? "continues" : "starts without", fresh, continued);
+    Check(expectContinued ? continued >= BurleyMinimumHistoryPixels && continued > fresh
+                          : continued == 0 && fresh >= BurleyMinimumHistoryPixels,
+          what);
+}
+
+bool ReadExported(graphics::Device& device, render::RenderHandleTable& handles,
                   render::RenderHandle handle, usize bytes, Array<uint8>& out) noexcept {
     if (handle.IsNull()) {
         out.Clear();
@@ -5276,7 +5365,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     const bool profileScene = out.kind == ShadingModelSceneKind::SubsurfaceProfile;
     const bool thirdView = loneView || profileScene;
     const uint32 viewCount = thirdView ? ShadingModelViewCount : ShadingModelLoneView;
-    const uint64 lastFrame = profileScene ? ShadingModelPassOrderFrame : ShadingModelIndirectFrame;
+    const uint64 lastFrame =
+        profileScene ? ShadingModelBurleyExtentFrame : ShadingModelIndirectFrame;
     if (instanceCount > ShadingModelInstanceCount) {
         Check(false, "scene G cube list fits the instance table");
         return;
@@ -5534,8 +5624,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         // 타일이 생긴다), 나머지 프레임은 기본(HalfRes·문턱 1)이다.
         const bool fullResTiles = profileScene && frame == ShadingModelDirectFrame;
         views[ShadingModelDeferredView].subsurfaceHalfRes = !fullResTiles;
-        // 분리형 대조(32.8.4절)는 FullRes에서도 강제 분리형이다(32.9.4절 — burley.quality 0). Burley
-        // AFIS 대조는 합성 self-test가 한다.
+        // 분리형 대조(32.8.4절)는 FullRes에서도 강제 분리형이다(32.9.4절 — burley.quality 0).
+        // Burley AFIS 대조는 합성 self-test가 한다.
         views[ShadingModelDeferredView].subsurfaceBurleyQuality = fullResTiles ? 0u : 1u;
         // 간접광 프레임(HalfRes 대조)은 CDF 분포 가운데 문턱이다(리뷰 반영).
         views[ShadingModelDeferredView].subsurfaceSubpixelThreshold =
@@ -5543,6 +5633,22 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             : profileScene && frame == ShadingModelIndirectFrame
                 ? SubsurfaceTileHalfResThreshold
                 : render::DefaultSubsurfaceSubpixelThreshold;
+        // Burley history 수명 프레임(32.9.5절 RS9b4b2): 강제 분리형 프레임만 burley.quality 0,
+        // HalfRes 프레임은 half_res.force_separable 0으로 Burley를 탄다. cut 프레임만 카메라
+        // cut이다.
+        const bool burleyFrame = profileScene && frame >= ShadingModelBurleyFirstFrame;
+        if (burleyFrame) {
+            render::ViewDesc& deferred = views[ShadingModelDeferredView];
+            deferred.subsurfaceHalfRes = frame == ShadingModelBurleyExtentFrame;
+            deferred.subsurfaceHalfResForceSeparable = false;
+            deferred.subsurfaceBurleyQuality = frame == ShadingModelBurleySeparableFrame ? 0u : 1u;
+            deferred.cut = frame == ShadingModelBurleyCutFrame;
+            // HalfRes에서 장면 I Burley profile 픽셀은 중심 CDF가 1이다(산란이 반 픽셀 안 — 측정:
+            // 기본 문턱 1이면 AFIS 타일 0). 문턱을 1보다 크게 두어 AFIS 타일을 남긴다.
+            if (frame == ShadingModelBurleyExtentFrame) {
+                deferred.subsurfaceSubpixelThreshold = BurleyExtentFrameThreshold;
+            }
+        }
         packet.views = Span<const render::ViewDesc>(views, viewCount);
         if (frame == FirstFrame) {
             packet.changes.materialAdds =
@@ -5615,6 +5721,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         // 간접광 프레임 — 아니면 SubsurfaceTileFrameCount).
         render::RenderHandle tileExports[SubsurfaceTileBufferCount] = {};
         render::RenderHandle separableExports[SubsurfaceSeparableTextureCount] = {};
+        // Burley 첫 프레임(32.9.5절 RS9b4b2)의 텍스처·버퍼 export다.
+        render::RenderHandle burleyTextureExports[BurleyTextureExportCount] = {};
+        render::RenderHandle burleyBufferExports[BurleyBufferExportCount] = {};
+        // Burley 수명 프레임의 타일 종류 개수(AFIS·SEPARABLE·Passthrough — 진단 출력)다.
+        render::RenderHandle burleyCountsExport;
+        uint32 burleyTileCounts[3] = {};
         const uint32 tileSlot = !profileScene                        ? SubsurfaceTileFrameCount
                                 : frame == ShadingModelDirectFrame   ? SubsurfaceTileFrameFullRes
                                 : frame == ShadingModelIndirectFrame ? SubsurfaceTileFrameHalfRes
@@ -5804,6 +5916,60 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 }
             }
 
+            // 첫 프레임은 아래 대조 export가 개수 버퍼를 함께 export한다(한 버퍼는 한 번만).
+            if (ok && burleyFrame && frame != ShadingModelBurleyFirstFrame &&
+                out.deferredCustomData && !deferredOutput->subsurfaceTileCounts.IsNull()) {
+                auto counts = graph.ExportBuffer(deferredOutput->subsurfaceTileCounts,
+                                                 graphics::ResourceAccess::SrvCompute);
+                ok = counts.IsOk();
+                burleyCountsExport = counts ? counts.Value() : render::RenderHandle{};
+            }
+
+            if (ok && frame == ShadingModelBurleyFirstFrame && out.deferredCustomData) {
+                const render::GraphTexture textures[BurleyTextureExportCount] = {
+                    deferredOutput->gbufferA,
+                    deferredOutput->gbufferB,
+                    deferredOutput->gbufferC,
+                    deferredOutput->gbufferD,
+                    deferredOutput->sceneColorBeforeSubsurface,
+                    deferredOutput->depth,
+                    deferredOutput->subsurfaceSetup,
+                    deferredOutput->subsurfaceSubpassOne,
+                    deferredOutput->subsurfaceProfileIds};
+                for (uint32 index = 0; ok && index < BurleyTextureExportCount; ++index) {
+                    ok = !textures[index].IsNull();
+                    auto handle =
+                        ok ? graph.ExportTexture(textures[index])
+                           : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+                    ok = handle.IsOk();
+                    burleyTextureExports[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                const render::GraphBuffer buffers[BurleyBufferExportCount] = {
+                    deferredOutput->subsurfaceTileTypeFlags, deferredOutput->subsurfaceTileLists,
+                    deferredOutput->subsurfaceTileCounts};
+                for (uint32 index = 0; ok && index < BurleyBufferExportCount; ++index) {
+                    ok = !buffers[index].IsNull();
+                    auto handle =
+                        ok ? graph.ExportBuffer(buffers[index],
+                                                graphics::ResourceAccess::SrvCompute)
+                           : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+                    ok = handle.IsOk();
+                    burleyBufferExports[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                SubsurfaceBurleyReadback& burley = out.subsurfaceBurley;
+                const render::ViewDesc& deferred = views[ShadingModelDeferredView];
+                burley.tileDimension = deferredOutput->subsurfaceTileDimension;
+                burley.frameNumber = static_cast<uint32>(frame);
+                burley.frameIndexMod8 = static_cast<uint32>(frame % ViewFrameIndexModulus);
+                burley.subsurfaceScale = deferred.subsurfaceScale;
+                burley.minMipsTileCount = deferred.subsurfaceBurleyMinMipsTileCount;
+                burley.profileIdCache = deferred.subsurfaceBurleyProfileIdCache;
+                burley.bilateralNormal = deferred.subsurfaceBurleyBilateralNormal;
+                Check(ok, "scene I Burley frame outputs exist and export");
+            }
+
             auto executed =
                 ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
             Check(executed.IsOk(), "the scene G graph executes");
@@ -5816,6 +5982,85 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         }
 
         Check(device.WaitIdle().IsOk(), "the device finishes the scene G frame");
+        if (ok && frame == ShadingModelBurleyFirstFrame && out.deferredCustomData) {
+            SubsurfaceBurleyReadback& burley = out.subsurfaceBurley;
+            const usize tileCount = static_cast<usize>(burley.tileDimension.x) *
+                                    static_cast<usize>(burley.tileDimension.y);
+            const usize targetBytes = pixels * 4;
+            const usize halfBytes = pixels * 4 * sizeof(uint16);
+            Array<uint8>* targets[BurleyTextureExportCount] = {
+                &burley.gbufferA, &burley.gbufferB,   &burley.gbufferC,
+                &burley.gbufferD, &burley.lit,        &burley.depth,
+                &burley.setup,    &burley.subpassOne, &burley.profileIds};
+            const usize sizes[BurleyTextureExportCount] = {
+                targetBytes, targetBytes, targetBytes,
+                targetBytes, halfBytes,   pixels * sizeof(float),
+                halfBytes,   halfBytes,   pixels * sizeof(uint32)};
+            bool read = tileCount > 0;
+            for (uint32 index = 0; read && index < BurleyTextureExportCount; ++index) {
+                read = ReadExported(device, handles, burleyTextureExports[index], sizes[index],
+                                    *targets[index]);
+            }
+
+            const usize counts[BurleyBufferExportCount] = {
+                tileCount, tileCount * render::SubsurfaceTileTypeCount,
+                render::SubsurfaceTileTypeCount};
+            Array<uint32>* bufferTargets[BurleyBufferExportCount] = {&burley.typeFlags,
+                                                                     &burley.lists, &burley.counts};
+            for (uint32 index = 0; read && index < BurleyBufferExportCount; ++index) {
+                auto buffer = handles.Buffer(burleyBufferExports[index]);
+                read = buffer && bufferTargets[index]->TryResize(counts[index]) &&
+                       device
+                           .ReadBuffer(
+                               buffer.Value(), 0,
+                               Span<uint8>(reinterpret_cast<uint8*>(bufferTargets[index]->Data()),
+                                           counts[index] * sizeof(uint32)))
+                           .IsOk();
+            }
+
+            burley.present = read;
+            if (read) {
+                burleyTileCounts[0] = burley.counts[render::SubsurfaceTileTypeAfis];
+                burleyTileCounts[1] = burley.counts[render::SubsurfaceTileTypeSeparable];
+                burleyTileCounts[2] = burley.counts[render::SubsurfaceTileTypePassthrough];
+            }
+
+            Check(read, "scene I Burley frame outputs read back");
+        }
+
+        for (const render::RenderHandle handle : burleyTextureExports) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : burleyBufferExports) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (ok && !burleyCountsExport.IsNull()) {
+            uint32 counts[render::SubsurfaceTileTypeCount] = {};
+            auto buffer = handles.Buffer(burleyCountsExport);
+            if (buffer &&
+                device
+                    .ReadBuffer(buffer.Value(), 0,
+                                Span<uint8>(reinterpret_cast<uint8*>(counts), sizeof(counts)))
+                    .IsOk()) {
+                burleyTileCounts[0] = counts[render::SubsurfaceTileTypeAfis];
+                burleyTileCounts[1] = counts[render::SubsurfaceTileTypeSeparable];
+                burleyTileCounts[2] = counts[render::SubsurfaceTileTypePassthrough];
+            }
+        }
+
+        RetireHandle(device, handles, burleyCountsExport, removals);
+        if (ok && burleyFrame && out.deferredCustomData) {
+            const IntVec2 scatterExtent = frame == ShadingModelBurleyExtentFrame
+                                              ? IntVec2((out.size.x + 1) / 2, (out.size.y + 1) / 2)
+                                              : out.size;
+            CheckBurleyHistoryLifetime(
+                device, handles,
+                gpu.LatestSubsurfaceHistory(sceneId, views[ShadingModelDeferredView].id), frame,
+                scatterExtent, burleyTileCounts, allocator);
+        }
+
         if (ok && exportFrame) {
             const usize colorBytes = pixels * 4 * sizeof(uint16);
             const usize targetBytes = pixels * 4;
@@ -9820,6 +10065,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckSubsurfaceTransmission(name, profileRun, &Check);
                 CheckSubsurfaceTiles(name, profileRun, allocator, &Check);
                 CheckSubsurfaceSeparable(name, profileRun, allocator, &Check);
+                CheckSubsurfaceBurley(name, profileRun, allocator, &Check);
             }
 
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절
