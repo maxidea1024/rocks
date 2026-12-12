@@ -62,6 +62,7 @@
 #include <RenderBase/CookedTexture.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/PipelineCache.h>
+#include <RenderBase/RenderBufferUpload.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderData/RendererFramePacket.h>
@@ -1193,13 +1194,16 @@ Result<void> MakeMaterialMesh(graphics::Device& device, render::RenderHandleTabl
     }
 
     auto vertices =
-        MakeBuffer(device, handles, graphics::BufferUsage::Vertex,
+        MakeBuffer(device, handles, graphics::BufferUsage::Vertex | render::MeshBufferReadUsage,
                    Span<const uint8>(reinterpret_cast<const uint8*>(data.vertices.Data()),
                                      data.vertices.Size() * sizeof(render::BuiltinVertex)));
-    auto tangentBasis = MakeBuffer(device, handles, graphics::BufferUsage::Vertex, basis.View());
-    auto indices = MakeBuffer(device, handles, graphics::BufferUsage::Index,
-                              Span<const uint8>(reinterpret_cast<const uint8*>(data.indices.Data()),
-                                                data.indices.Size() * sizeof(uint16)));
+    // 메시 버퍼는 compute가 raw로 읽는다(36.2절 VC2 — voxel화).
+    auto tangentBasis = MakeBuffer(
+        device, handles, graphics::BufferUsage::Vertex | render::MeshBufferReadUsage, basis.View());
+    auto indices =
+        MakeBuffer(device, handles, graphics::BufferUsage::Index | render::MeshBufferReadUsage,
+                   Span<const uint8>(reinterpret_cast<const uint8*>(data.indices.Data()),
+                                     data.indices.Size() * sizeof(uint16)));
     if (!vertices || !tangentBasis || !indices) {
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }

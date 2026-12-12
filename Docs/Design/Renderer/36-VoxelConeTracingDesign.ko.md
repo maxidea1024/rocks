@@ -55,3 +55,8 @@
 - **clipmap**: `VoxelClipmap` — 단계마다 카메라 페이지 중심 P³ 창(toroidal 슬롯), 점유 경계와 겹친 페이지만 점유(새 점유는 dirty, 점유가 풀리면 brick 반환), 창을 떠난 페이지는 brick 반환, `MarkDirty`(인스턴스 변경 영역), `TakeUpdates`(단계·체비셰프 거리·좌표 순, brick free list — 모자라면 `BrickOverflow`).
 - **방식 결정**: `IndirectLightingCaps`에 `voxelConeTracingImplemented`(VC3부터 참)·`voxelConeTracingDevice`, 사유 `NoDeviceSupport`, GI 낮춤이 계획 14.3절 순서(RayTraced → Radia → VoxelConeTracing → None)를 따른다(지금은 구현 전이라 결과가 RS11a와 같다).
 - **시험**: `VoxelConeTracingTests` 5(설정·크기, 점유·예산 순서·MarkDirty·점유 해제, scroll, brick 부족, 낮춤 순서), `IndirectLighting` 5·`RendererSettings` 11·`CVar` 88 그대로. GPU 변경 없음(self-test 없음).
+
+**VC2a(2026-12-13, 개정 300).**
+
+- **메시 버퍼 용도**: `RenderBase/RenderBufferUpload.h` `MeshBufferReadUsage`(ShaderRead·Raw)·`MeshBufferSize`(4 byte 배수). 쿠킹 메시 업로드(`StaticMeshRenderCache` — 한 버퍼에 정점·index, 끝을 0으로 채움), 내장 메시(`BuiltinResources` — 큐브·판 index는 짝수 개라 채움 없음, 아니면 InvalidArgument), Sandbox 시험 메시가 compute raw 읽기 용도를 갖는다(VC2b voxel화·RS12 GPU skinning).
+- **시험**: StaticMeshRender 5·BuiltinResources 2·WorldIntegration 52, self-test D3D12·D3D11·OpenGL ES·Vulkan software PASS(기존 장면 그대로).
