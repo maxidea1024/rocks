@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-ST10(09장)의 기준이다. 편집 World를 복제해 에디터 안에서 게임을 돌리는 Tryout(UE Play In Editor — 전체 계획 22.6절, 이름은 같은 문서 1.15절)을 Strata에 단다. 상태: 개정 2(2026-12-12 — 설계와 교차 검증 반영).
+ST10(09장)의 기준이다. 편집 World를 복제해 에디터 안에서 게임을 돌리는 Tryout(UE Play In Editor — 전체 계획 22.6절, 이름은 같은 문서 1.15절)을 Strata에 단다. 상태: 개정 3(2026-12-12 — 설계와 교차 검증 반영, ST10b1 끝).
 
 ### 35.1 확인한 사실
 
@@ -59,8 +59,8 @@ Rocks:
 ### 35.4 구조
 
 - 레벨 복제(SP-WD3, 이 세션):
-  - Developer `LevelAssetsEditor` 공개 `LevelAssetsEditor/TryoutLevelCopy.h`: `EncodeLevelForTryout(World& editorWorld, ...) → Result<TryoutLevelBody>`(편집 World `Settle` 뒤 편집 구성 본문, 메모리)와 `AdoptTryoutLevel(World& tryoutWorld, const TryoutLevelBody&, ...) → Result<TryoutLevelAdoptResult>`(임시 Registry 읽기 → Strip → Cooked 본문 → 편입). `OpenLevel`·`LevelCook`과 같은 모듈이다.
-  - 런타임 `LevelLoader`의 본문 해석·편입 단계를 메모리 Cooked 본문 입력으로 쓸 수 있게 나눈다(런타임 `LevelAssets` — 같은 세션이 레벨 패키지 6장 World 몫을 맡는다).
+  - Developer `LevelAssetsEditor` 공개 `LevelAssetsEditor/TryoutLevelCopy.h`: `EncodeLevelForTryout(allocator, edit, level, TryoutLevelBody&)`(편집 구성 본문, 메모리)와 `AdoptTryoutLevel(allocator, tryout, const TryoutLevelBody&, diagnostic) → Result<TryoutLevelAdoption>`(임시 Registry 읽기 → Strip → Cooked 본문 → 편입). `OpenLevel`·`LevelCook`과 같은 모듈이다. 앞에 프리팹 세션의 `SyncLevelsForTryout`(배치 기록·안전 지점)을 부른다.
+  - 편입은 런타임 `LevelAssets`의 공개 함수 `BeginLevelBody`·`ValidateWorldBody`·`AdoptLevelBody(cookedLoad)`를 그대로 쓴다(LevelLoader와 같은 길 — 나눌 것이 없었다).
 - 세션(EditorBackend `Tryout/` — 04장이 `PlayLevel.cpp`를 EditorBackend에 대응시켰다):
   - `TryoutSession`: Engine·`GameInstanceClient` 소유, 상태 `Starting → Running ⇄ Paused → Stopping → Stopped`, `SessionId`, 시작 결과(편입한 Actor 수·빠진 EditorOnly 수). `Start(const TryoutStartArgs&)`·`RequestStop()`·`Step()`(셸 프레임 — RunFrame 또는 종료 진행)·`SetPaused`·`RequestSingleStep`.
   - `TryoutStartArgs`: 레벨 본문, 게임 시작 설명(SP-GM1), 모듈 로더, 설정 문맥, 고정 delta(선택).
@@ -82,6 +82,7 @@ Rocks:
 - 저장하지 않은 에셋 편집은 Tryout에 보이지 않는다(SP-AS5 첫 판 — UE는 메모리 UObject라 보인다). 후속으로 에셋 원천이 열린 `EditorPackageSet`의 메모리 상태를 읽게 넓힌다.
 - Tryout World 화면·입력은 ST9b(SP-RN1)·입력 scope 뒤다.
 - 스트리밍 하위 레벨은 없다(24장과 같다).
+- 레벨 navigation 데이터는 복제하지 않는다(편입 옵션 `navigationData`가 비어 있다 — Tryout World는 navmesh 없이 시작한다). 편집 World에 navigation 데이터가 붙는 길이 생기면 ST10b2에서 함께 넘긴다.
 - 동시 세션 수는 모듈 로더의 타입 등록기 상한(`ModuleLoader::MaxTypeRegistrars` = 4)에서 다른 사용자가 쥔 수를 뺀 만큼이다(ST10d에서 넘으면 Play가 이유와 함께 비활성).
 - Engine마다 GC 표식 scheduler를 따로 만든다(`EngineConfig::gcWorkers` 자동). 편집기 작업자와 CPU를 나눠 쓰므로 Tryout Engine은 자동 수의 절반으로 시작하고 ST10b2에서 잰다.
 - PendingWork 호스트 서비스는 같은 로더에서 먼저 올라온 Engine이 소유한다(`Engine.cpp` 1266–1275행). ST10d에서 소유 세션이 먼저 끝날 때 넘겨받는지 확인한다(위험).
@@ -110,15 +111,22 @@ Rocks:
 | 단계 | 내용 | 확인 |
 |---|---|---|
 | ST10a | 이 장과 교차 검증 | 리뷰어 |
-| ST10b1 | 레벨 복제(SP-WD3): `TryoutLevelCopy`, `LevelLoader` 본문 단계 나누기 | EditorTests PI01 |
+| ST10b1 | 레벨 복제(SP-WD3): `TryoutLevelCopy` — 끝(35.10절) | EngineTests PI01 |
 | ST10b2 | `TryoutSession`: Engine·GameInstance 수명, 시작·끝·실패 정리(SP-GM1 필요 — 그 전에는 시험이 손으로 만든 설명을 준다). 시작 전 확인: 두 Engine 동시 존재 때 로그·이름 pool·태그·물리·오디오 프로세스 전역 상태 점검(결과를 35.6절에) | EditorTests PI06 |
 | ST10b3 | 셸 `ShellTryout`: 명령·툴바·알림·셸 동작(35.5절 6) | self-test |
 | ST10c | Pause·Resume·Toggle·Skip(ST10b3 뒤 — 셸 명령이 있어야 self-test가 된다) | EditorTests PI02, self-test |
 | ST10d | 여러 세션·Apply Simulation Changes·Outliner Tryout World 보기, 입력 scope(SP-IN1), 렌더 세션 영역(SP-RN5) | PI03·PI04·PI05 |
 
-### 35.10 개정 이력
+### 35.10 ST10b1 구현 기록(개정 3)
+
+- `LevelAssetsEditor/TryoutLevelCopy.h`: `TryoutLevelBody`(AssetId·편집 구성 본문·타입 표·Actor 수 — 값만), `TryoutLevelAdoption`(편입 결과·뺀 EditorOnly Actor·Component 수), `EncodeLevelForTryout`(편집 World·안전 지점 확인 → `ValidateLevelForSave(EditorSave)`의 펼친 노드 참조 행 → `EncodeLevelBody(Editor)`), `AdoptTryoutLevel`(Tryout World 확인 → 다시 쓰기 → `BeginLevelBody(Cooked)`·`ValidateWorldBody` → `AdoptLevelBody(cookedLoad)`, Entity Guid 다시 매기지 않음). 실패는 함수 안에서 Error 로그 한 번이다.
+- 쿠커의 본문 다시 쓰기(`LevelCook.cpp` 익명 `RecodeBody`)를 private `LevelRecode.h/.cpp`의 `level_detail::RecodeLevelBodyCooked`(용도 이름 "cooking"·"tryout", 보고 `LevelRecodeReport` — 진단·위반 수·Strip 결과)로 옮겨 쿠커와 Tryout이 같이 쓴다.
+- 시험(EngineTests `TryoutLevelCopy_*` 2): 편집기 Registry와 다른 Registry(같은 모듈 집합)의 Tryout World로 복제 — Entity Guid·값(저장하지 않은 편집 포함) 옮김, EditorOnly Actor 1·Component 1 빠짐, Level 하나 늘어남, 편집 World Actor 수·값 그대로. 실패: 편집·Tryout World 아닌 World InvalidArgument, fixture 모듈 없는 Registry NotFound, 잘린 본문 CorruptData — Level·Actor가 늘지 않는다. 기존 `LevelCook_*` 4·`LevelEditing_*` 5·`LevelLoader_*` 15 통과.
+
+### 35.11 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-12 | 설계: UE PlayLevel 확인 사실, STD175–STD181, 구조·세부·한계, 선행 SP-WD3·SP-GM1·SP-AS5·SP-IN1, 시험·단계 ST10a–ST10d |
 | 2 | 2026-12-12 | 교차 검증 반영: UE 끝 시점(play World tick 뒤 같은 Tick)·`PostCreatePIEWorld` 호출처·시작 순서(허가·에셋 등록부 대기)·`FPlayWorldCommands` 키 정정, 셸이 엔진 묶음 하나 쥠(STD175), 안정 ID·모듈 집합 조건(STD176), `RunFrame` 호출 계약 다섯(STD180), 오류 기록 근거, 한계(세션 상한·GC worker·PendingWork 소유), 선행 SP-RN5, 시험 보강, ST10c 순서 |
+| 3 | 2026-12-12 | ST10b1 구현 기록(35.10절), 35.4절 편입은 런타임 공개 함수 그대로(LevelLoader 나누기 없음), navigation 데이터 한계 |
