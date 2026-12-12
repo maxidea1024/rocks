@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-ST10(09장)의 기준이다. 편집 World를 복제해 에디터 안에서 게임을 돌리는 Tryout(UE Play In Editor — 전체 계획 22.6절, 이름은 같은 문서 1.15절)을 Strata에 단다. 상태: 개정 5(2026-12-12 — 설계와 교차 검증 반영, ST10b1·ST10b2 끝, ST10b3 세부).
+ST10(09장)의 기준이다. 편집 World를 복제해 에디터 안에서 게임을 돌리는 Tryout(UE Play In Editor — 전체 계획 22.6절, 이름은 같은 문서 1.15절)을 Strata에 단다. 상태: 개정 6(2026-12-12 — 설계와 교차 검증 반영, ST10b1·ST10b2·ST10b3 끝).
 
 ### 35.1 확인한 사실
 
@@ -119,7 +119,7 @@ Rocks:
 | ST10a | 이 장과 교차 검증 | 리뷰어 |
 | ST10b1 | 레벨 복제(SP-WD3): `TryoutLevelCopy` — 끝(35.10절) | EngineTests PI01 |
 | ST10b2 | `TryoutSession`: Engine·GameInstance 수명, 시작·끝·실패 정리 — 끝(35.12절, 게임 시작 설명은 SP-GM1 전까지 호출자가 만든다). 두 Engine 동시 존재 때 프로세스 전역 상태 점검은 런타임 세션이 PF7g 뒤 회신(ST10d 전 필요) | EditorTests PI06 |
-| ST10b3 | 셸 `ShellTryout`: 명령·툴바·알림·셸 동작(35.5절 6) | self-test |
+| ST10b3 | 셸 `ShellTryout`: 명령·툴바·알림·셸 동작(35.5절 6) — 끝(35.13절 8) | self-test |
 | ST10c | Pause·Resume·Toggle·Skip(ST10b3 뒤 — 셸 명령이 있어야 self-test가 된다) | EditorTests PI02, self-test |
 | ST10d | 여러 세션·Apply Simulation Changes·Outliner Tryout World 보기, 입력 scope(SP-IN1), 렌더 세션 영역(SP-RN5) | PI03·PI04·PI05 |
 
@@ -153,6 +153,7 @@ Rocks:
 5. **툴바.** `Shell.MainToolBar` Play 묶음의 꺼진 자리 항목을 명령 항목 Play·Stop으로 바꾼다(`ShellToolBar` 채우기 문맥에 Tryout 명령 목록을 더한다). 둘 다 보이고 켜짐이 바뀐다(UE는 실행 중 Play 자리에 Pause·Stop을 보인다 — Pause는 ST10c, 숨김 전환은 ST10c에서 UE처럼 맞춘다).
 6. **self-test**(`ShellSelfTest` Tryout 검사): 레벨을 연 상태에서 Play 명령 → 다음 Tick 뒤 세션 Running·Stop 켜짐·Play 꺼짐·Tryout World Actor 수 = 편집 World 비EditorOnly 수 → Stop 명령 → 다음 Tick 뒤 세션 없음·Play 켜짐 → 다시 Play → 레벨 닫기 → 다음 Tick 뒤 세션 없음. self-test는 고정 delta를 준다.
 7. **한계(ST10b3).** Tryout 설정 문맥이 없다(`settings` null — STD180 2의 따로 만든 프로젝트 설정 층은 후속: 그 전에는 Tryout World가 CVar·프로젝트 설정 기본값으로 돈다). 상태 표시줄 세션 표시는 ST10d(세션 여럿일 때 의미가 있다 — 그 전에는 툴바 Stop 켜짐과 Output Log가 보인다). 로그 프레임 번호: 셸은 `Log::SetFrame`을 부르지 않으므로 세션 동안 로그 프레임 칸은 Tryout Engine 프레임 번호다(STD180 3 — 세션 여럿이면 섞이므로 ST10d 전에 Engine 설정으로 끌 수 있게 런타임 세션에 요청).
+8. **구현 기록(ST10b3).** `ShellCommandSets`에 `Strata.PlayWorld`(id·단축키는 `GenericCommandIds.h`·`ShellCommandSets.h`), `Shell/ShellTryout.h/.cpp`, RunWindows 연결(레벨 재료 뒤 생성·주 메뉴 조립 때 창 명령·프레임 갱신 맨 앞 `Tick`·툴바), `ShellLevels::LevelName` 공개(맵 이름), UiCore `icons::Stop`. 툴바 명령 항목은 채우기 문맥의 목록에서 찾는다: `ToolBarBuilder::AddCommand(id, commands, …)` 오버로드(UE ToolMenus가 항목마다 `GetActionForCommand`로 찾은 목록을 `PushCommandList`로 쓰는 것과 같다 — 빌더 생성자 목록 하나로는 Tryout 목록 명령을 넣지 못했다), `MenuRegistry::FillToolBar`가 문맥 → 빌더 목록 순으로 찾는다. 시험: EngineTests `ToolElements_ToolBarCommandFromGivenList`, 셸 self-test 툴바 검사(Save·Browse Level·구분선·Play·Stop, 레벨 없이 둘 다 꺼짐)와 Tryout 검사(`ShellSelfTestTryout.cpp` — Alt+P → Running·편입 Actor 2·Stop 켜짐, Esc → 세션 없음·Play 켜짐, 레벨 없을 때 Esc 지나감, 다시 Play 뒤 레벨 닫기 → 세션 끝). `ToolBar.ppm` 캡처에서 Play·Stop이 꺼진 모양으로 보이는 것을 확인했다. 함께 고친 것: World `WorldKindName`·`ComponentStateName` 내보내기(ST10b1 `TryoutLevelCopy`가 모듈 빌드에서 링크되지 않았다).
 
 ### 35.14 개정 이력
 
@@ -163,3 +164,4 @@ Rocks:
 | 3 | 2026-12-12 | ST10b1 구현 기록(35.10절), 35.4절 편입은 런타임 공개 함수 그대로(LevelLoader 나누기 없음), navigation 데이터 한계 |
 | 4 | 2026-12-12 | ST10b1 리뷰 반영(35.11절), ST10b2 구현 기록(35.12절), 35.4절 상태·인자 정정, 35.6절 GC worker 2·모르는 타입·`entityLevels`·점검 지점 이름·접근 scope |
 | 5 | 2026-12-12 | ST10b3 세부(35.13절): `Strata.PlayWorld` 셋·`ShellTryout`·시작·끝·툴바·self-test·한계(설정 문맥·상태 표시·로그 프레임 번호). ST10b2 리뷰 반영(35.12절): RunFrame 안 Busy, 로그 문맥, 다시 기록 없음, 시작 실패 Stopping, pause 유지, 게임 exit, STD180 2·3 문구, 35.6절 World 문맥 위험 |
+| 6 | 2026-12-12 | ST10b3 구현 기록(35.13절 8): 툴바 명령 항목은 채우기 문맥 목록(`ToolBarBuilder::AddCommand` 목록 오버로드), self-test 결과 |
