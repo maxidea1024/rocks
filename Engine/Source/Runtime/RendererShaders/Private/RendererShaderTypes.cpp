@@ -370,17 +370,21 @@ constexpr shader::ShaderPermutationDimension DeferredLightingDimensions[] = {
     shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL"),
     shader::ShaderPermutationDimension::Bool("IRIS_NORMAL")};
 
-constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
-    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
-        DeferredLightingPixelType, DeferredLightingSource, "DeferredLightingPixel",
-        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel(shader::ShaderTypeName name) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, DeferredLightingSource, name.name,
+                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
     desc.renderPaths = shader::ShaderRenderPathDeferred;
     desc.parameterLayouts = DeferredLightingLayouts;
     desc.permutation.dimensions = DeferredLightingDimensions;
     return desc;
 }
 
-constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc = MakeDeferredLightingPixel();
+constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc =
+    MakeDeferredLightingPixel(DeferredLightingPixelType);
+// 반사 합성 PS(34.2절 RS10a — 같은 원문·파라미터·퍼뮤테이션)다.
+constexpr shader::ShaderTypeDesc ReflectionEnvironmentPixelDesc =
+    MakeDeferredLightingPixel(ReflectionEnvironmentPixelType);
 
 // 물 반사 합성 PS(32.13절 RS9d3c — Deferred 경로만)다.
 constexpr shader::ShaderParameterLayout SingleLayerWaterCompositeLayouts[] = {
@@ -1022,6 +1026,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridScanAddComputeDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
+                                                   &ReflectionEnvironmentPixelDesc,
                                                    &SingleLayerWaterCompositePixelDesc,
                                                    &RectLightAtlasFillPixelDesc,
                                                    &RectLightAtlasFilterPixelDesc,

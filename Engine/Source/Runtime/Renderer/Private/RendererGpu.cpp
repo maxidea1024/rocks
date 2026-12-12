@@ -454,9 +454,26 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     // Deferred view를 만날 때 알린다).
     DeferredLightingShaders deferred;
     bool deferredOpen = false;
+    // 반사 합성 pass(34.2절 RS10a)는 같은 원문이라 함께 쿠킹된다(둘 다 있어야 Deferred가 열린다).
+    DeferredLightingShaders reflection;
     if (auto opened = OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
-                                           desc_.irisNormal, deferred);
+                                           desc_.irisNormal, deferred, DeferredLightingPixelType);
         opened) {
+        if (auto reflected =
+                OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
+                                     desc_.irisNormal, reflection, ReflectionEnvironmentPixelType);
+            !reflected) {
+            // 조명 PS가 있는데 반사 PS가 없으면 옛 쿠킹이다(Deferred view의 sky·반사가 빠진다).
+            if (reflected.Error() == ErrorCode::NotFound) {
+                Log::Error(LogRenderer, "Renderer has DeferredLightingPixel but no "
+                                        "ReflectionEnvironmentPixel in the engine shader set "
+                                        "(recook the engine shaders)");
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+
+            return Result<void>::Failure(reflected.Error());
+        }
+
         deferredOpen = true;
     } else if (opened.Error() != ErrorCode::NotFound) {
         return opened;
@@ -643,6 +660,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     sceneColorCopy_ = Move(sceneColorCopy);
     translucencyCompose_ = Move(translucencyCompose);
     deferredLighting_ = Move(deferred);
+    reflectionEnvironment_ = Move(reflection);
     deferredLightingOpen_ = deferredOpen;
     waterComposite_ = Move(waterComposite);
     waterCompositeOpen_ = waterCompositeOpen;
@@ -1322,6 +1340,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     lightGrid_ = LightGridPipelines{};
     instanceCulling_ = InstanceCullingPipelines{};
     deferredLighting_ = DeferredLightingShaders{};
+    reflectionEnvironment_ = DeferredLightingShaders{};
     deferredLightingOpen_ = false;
     waterComposite_ = SingleLayerWaterCompositeShaders{};
     waterCompositeOpen_ = false;
@@ -5072,6 +5091,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.bindings = &bindings;
             if (auto added =
                     AddDeferredLightingPass(graph, cache, *shaders_, deferredLighting_, lighting);
+                !added) {
+                return added;
+            }
+
+            // sky light·반사 capture 합성(34.2절 RS10a — UE ReflectionEnvironmentAndSky, 조명 뒤
+            // 가산)이다.
+            if (auto added = AddDeferredLightingPass(graph, cache, *shaders_,
+                                                     reflectionEnvironment_, lighting, true);
                 !added) {
                 return added;
             }
