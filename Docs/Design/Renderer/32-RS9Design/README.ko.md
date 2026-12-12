@@ -19,3 +19,4 @@
 - [32.9 RS9b4 상세 — Burley AFIS](32.09-Rs9b4.ko.md)
 - [32.10 RS9b5 상세 — Eye](32.10-Rs9b5.ko.md)
 - [32.11 RS9c 상세 — Hair(메시·카드)](32.11-Rs9c.ko.md)
+- [32.12 RS9d 상세 — ThinTranslucent·SingleLayerWater](32.12-Rs9d.ko.md)
