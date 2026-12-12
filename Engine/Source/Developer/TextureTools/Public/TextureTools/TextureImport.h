@@ -6,7 +6,8 @@
 #include <Texture/Texture.h>
 #include <Texture/TextureImportOptions.h>
 
-// 텍스처 임포트다(Docs/Design/AssetSystem 12.12절 — A5h): 임포터 9개(원본 구성 12.3절), 새 임포트
+// 텍스처 임포트다(Docs/Design/AssetSystem 12.12절 — A5h): 임포터 10개(원본 구성 12.3절, 열째는
+// IES light profile — Renderer 32.14.6절), 새 임포트
 // 기본값(UE UTextureFactory·ApplyDefaultsForNewlyImportedTextures), 설정 정규화(UE
 // UTexture::ValidateSettingsAfterImportOrEdit), 임포트 요청(TextureImportSpec)과 asset-import 예약
 // 인자 번역기. 원본 디코딩은 ImageCodec이 한다.
@@ -38,9 +39,11 @@ enum class TextureImportKind : uint8 {
     Volume,
     // 한 파일 Volume(`texture_volume_file` — DDS Volume 또는 타일).
     VolumeFile,
+    // IES light profile(`texture_light_profile` — .ies 기본, TextureLightProfile 출력, 옵션 없음).
+    LightProfile,
 };
 
-inline constexpr usize TextureImportKindCount = 9;
+inline constexpr usize TextureImportKindCount = 10;
 
 // 임포터 이름이다(`--importer=` 값·기록 importerName — kind 순서).
 inline constexpr StringView TextureImporterNames[TextureImportKindCount] = {
@@ -52,7 +55,8 @@ inline constexpr StringView TextureImporterNames[TextureImportKindCount] = {
     "texture_cube_array",
     "texture_cube_array_file",
     "texture_volume",
-    "texture_volume_file"};
+    "texture_volume_file",
+    "texture_light_profile"};
 
 // Cube 면 수와 면 역할 이름이다(D3D 순서 +X −X +Y −Y +Z −Z — 12.3절).
 inline constexpr uint32 TextureCubeFaces = 6;
@@ -97,7 +101,7 @@ private:
     AssetImporterInfo info_;
 };
 
-// 임포터 9개의 묶음이다(호스트가 명령 동안 쥔다 — RegisterTextureImporters의 state).
+// 임포터 10개의 묶음이다(호스트가 명령 동안 쥔다 — RegisterTextureImporters의 state).
 class ROCKS_TEXTURETOOLS_API TextureImporterSet {
 public:
     TextureImporterSet() noexcept;
@@ -110,7 +114,7 @@ private:
     TextureImporter importers_[TextureImportKindCount];
 };
 
-// state(TextureImporterSet*)의 임포터 9개를 table에 등록하고 토큰을 tokens에 둔다
+// state(TextureImporterSet*)의 임포터 10개를 table에 등록하고 토큰을 tokens에 둔다
 // (commandlet_host::AssetImporterSetup 모양). 오류: null state InvalidArgument, 등록 오류(타입이
 // 등록되지 않았으면 NotFound), 할당 실패.
 ROCKS_TEXTURETOOLS_API Result<void>

@@ -1,11 +1,15 @@
 #include "TextureImportInternal.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Memory.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/TextureImportOptions.generated.h>
+#include <Texture/TextureLightProfile.generated.h>
+#include <Texture/TextureLightProfile.h>
+#include <TextureTools/IesProfile.h>
 #include <TextureTools/TextureImport.h>
 
 // 텍스처 임포터 구현이다(Docs/Design/AssetSystem 12.12절 — 임포터 표·구성 규칙·원본 저장·새 임포트
@@ -23,7 +27,8 @@ constexpr Guid TextureImporterIds[TextureImportKindCount] = {
     Guid{0x7c1f4b2e9a3d4e51ull, 0x8b6a0d2c4f1e7a06ull},
     Guid{0x7c1f4b2e9a3d4e51ull, 0x8b6a0d2c4f1e7a07ull},
     Guid{0x7c1f4b2e9a3d4e51ull, 0x8b6a0d2c4f1e7a08ull},
-    Guid{0x7c1f4b2e9a3d4e51ull, 0x8b6a0d2c4f1e7a09ull}};
+    Guid{0x7c1f4b2e9a3d4e51ull, 0x8b6a0d2c4f1e7a09ull},
+    Guid{0x7c1f4b2e9a3d4e51ull, 0x8b6a0d2c4f1e7a0aull}};
 // 임포터 버전이다(2: DDS 원본 mip 사슬 보존·LeaveExistingMips — AssetSystem 12.18 TP5b).
 constexpr uint32 TextureImporterVersion = 2;
 
@@ -31,7 +36,10 @@ constexpr uint32 TextureImporterVersion = 2;
 constexpr StringView TextureExtensions[] = {"png", "bmp", "tga", "icb",  "vda",
                                             "vst", "psd", "dds", "tif",  "tiff",
                                             "hdr", "exr", "jpg", "jpeg", "webp"};
+// `texture_light_profile`의 기본 확장자다(UE 팩토리가 "ies" 형식으로 가른다).
+constexpr StringView LightProfileExtensions[] = {"ies"};
 constexpr StringView SlicePrefixes[] = {TextureSliceRolePrefix};
+constexpr LogCategory LogTextureImport{"TextureImport"};
 constexpr StringView CubePrefixes[] = {TextureCubeRolePrefix};
 
 // 새 임포트의 알파 커버리지 기본 임계다(UE SetModernSettingsForNewOrChangedTexture).
@@ -72,6 +80,8 @@ TypeId OutputTypeOf(TextureImportKind kind) noexcept {
     case TextureImportKind::Volume:
     case TextureImportKind::VolumeFile:
         return TypeIdOf<VolumeTexture>();
+    case TextureImportKind::LightProfile:
+        return TypeIdOf<TextureLightProfile>();
     }
 
     return TypeId{};
@@ -85,6 +95,7 @@ TypeId OptionsTypeOf(TextureImportKind kind) noexcept {
         return TypeIdOf<TextureVolumeFileOptions>();
     case TextureImportKind::ArrayFile:
     case TextureImportKind::CubeArrayFile:
+    case TextureImportKind::LightProfile:
         return TypeId{};
     default:
         return TypeIdOf<TextureImportOptions>();
@@ -241,6 +252,10 @@ TextureImporter::TextureImporter(TextureImportKind kind) noexcept : kind_(kind) 
     info_.optionsType = OptionsTypeOf(kind);
     if (kind == TextureImportKind::Texture2D) {
         info_.extensions = Span<const StringView>(TextureExtensions);
+    }
+
+    if (kind == TextureImportKind::LightProfile) {
+        info_.extensions = Span<const StringView>(LightProfileExtensions);
     }
 
     if (kind == TextureImportKind::Cube) {
@@ -625,7 +640,91 @@ static Result<void> ImportSources(AssetImportContext& context,
     return Result<void>::Success();
 }
 
+// IES light profile 임포트다(Renderer 32.14.6절 — UE UTextureFactory "ies" 갈래와 팩토리 뒤 LOD
+// 그룹). 원본은 R16F 256 × 256이고 설정은 UE 값(clamp, sRGB 끔, LOD 그룹 IESLightProfile) — 압축은
+// HalfFloat(UE TC_HDR의 RGBA16F와 같은 값). mip 설정은 새 임포트만 NoMipmaps다(UE는 다시 임포트에서
+// 기존 MipGenSettings를 되돌린다).
+static Result<void> ImportLightProfile(AssetImportContext& context, TypeId type) noexcept {
+    Allocator& allocator = context.Registry().ObjectAllocator();
+    const Span<const AssetImportSource> sources = context.Sources();
+    if (sources.Size() != 1) {
+        return context.Fail(AssetDiagnosticCode::InvalidImportOption, ErrorCode::InvalidArgument,
+                            sources.Size());
+    }
+
+    IesProfile profile(allocator);
+    StringView reason;
+    if (auto parsed = ParseIesProfile(sources[0].bytes, profile, reason); !parsed) {
+        if (parsed.Error() != ErrorCode::CorruptData) {
+            return parsed;
+        }
+
+        Log::Error(LogTextureImport, "IES import failed for {Path}: {Reason}", sources[0].path,
+                   reason);
+        return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData, 0);
+    }
+
+    Array<uint8> pixels(allocator);
+    if (auto sized = pixels.TryResize(IesProfileTextureTexels * sizeof(uint16)); !sized) {
+        return sized;
+    }
+
+    if (auto built =
+            BuildIesProfileTexels(profile, Span<uint16>(reinterpret_cast<uint16*>(pixels.Data()),
+                                                        IesProfileTextureTexels));
+        !built) {
+        return built;
+    }
+
+    auto made = context.Output({}, type);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const ObjectHandle main = made.Value();
+    auto bulk = context.AddBulk(main, rocks::Move(pixels));
+    if (!bulk) {
+        return Result<void>::Failure(bulk.Error());
+    }
+
+    auto borrowed = context.Registry().ResolveForWrite<TextureLightProfile>(context.Access(), main);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    TextureLightProfile& texture = *value.Value();
+    texture.source.format = TextureSourceFormat::R16F;
+    texture.source.sizeX = IesProfileTextureSize;
+    texture.source.sizeY = IesProfileTextureSize;
+    texture.source.numSlices = 1;
+    texture.source.numMips = 1;
+    texture.source.numLayers = 1;
+    texture.source.bulk = bulk.Value();
+    texture.addressX = TextureAddress::Clamp;
+    texture.addressY = TextureAddress::Clamp;
+    texture.compressionSettings = TextureCompressionSettings::HalfFloat;
+    texture.srgb = 0;
+    texture.lodGroup = TextureGroup::IESLightProfile;
+    if (!context.IsReimport()) {
+        texture.mipGenSettings = TextureMipGenSettings::NoMipmaps;
+    }
+
+    texture.brightness = profile.brightness;
+    // UE FIESConverter::GetMultiplier — ExtractInRGBA16F가 1을 돌려준다.
+    texture.textureMultiplier = 1.0f;
+    return Result<void>::Success();
+}
+
 Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
+    if (kind_ == TextureImportKind::LightProfile) {
+        return ImportLightProfile(context, info_.outputType);
+    }
+
     ObjectHandle output;
     return ImportSources(context, context.Sources(), kind_, info_.outputType, {}, context.Options(),
                          output);
@@ -668,7 +767,8 @@ TextureImporterSet::TextureImporterSet() noexcept
                  TextureImporter(TextureImportKind::CubeArray),
                  TextureImporter(TextureImportKind::CubeArrayFile),
                  TextureImporter(TextureImportKind::Volume),
-                 TextureImporter(TextureImportKind::VolumeFile)} {
+                 TextureImporter(TextureImportKind::VolumeFile),
+                 TextureImporter(TextureImportKind::LightProfile)} {
 }
 
 Result<void> RegisterTextureImporters(void* state, AssetImporterTable& table,
