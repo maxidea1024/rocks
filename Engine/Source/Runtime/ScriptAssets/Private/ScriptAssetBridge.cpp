@@ -8,6 +8,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/Memory.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
@@ -23,6 +24,15 @@ namespace {
 constexpr StringView SoftLoadName = "Soft.Load";
 // `Soft.Load<T>`의 서술자다(수신자 `Soft<T>` Scalar 2 — AssetLo·AssetHi, 결과 요청 handle Ref 1).
 constexpr StringView SoftLoadDescriptor = "zs2>x";
+constexpr StringView LoadAllName = "Assets.LoadAll";
+// `Assets.LoadAll<T>`의 서술자다(인자 `Array<Soft<T>>` Buf 1 — 원소 Scalar 2, 결과 요청 handle
+// Ref 1).
+constexpr StringView LoadAllDescriptor = "A<zs2>>x";
+constexpr StringView ProgressName = "LoadRequest.Progress";
+// `LoadRequest.Progress`의 서술자다(수신자 요청 handle Ref 1, 결과 float Scalar 1).
+constexpr StringView ProgressDescriptor = "x>f64";
+// `Soft<T>` 값의 Scalar slot 수다(AssetLo·AssetHi).
+constexpr uint32 SoftValueSlots = 2;
 constexpr StringView NoAssetManagerReason = "no asset manager is given to the script asset bridge";
 // 세대 폭(ScriptAssetGenerationMask)의 bit 수다 — 번호 = 세대 << 칸 bit | 칸.
 constexpr uint32 ScriptAssetGenerationBits = 24;
@@ -100,11 +110,15 @@ uint64 ScriptAssetBridge::AssetIdHash::operator()(const AssetId& id) const noexc
     return Hash<Guid>{}(id.value);
 }
 
+ScriptAssetBridge::RequestSlot::RequestSlot() noexcept : elements(detail::ScriptAssetsAllocator()) {
+}
+
 ScriptAssetBridge::ScriptAssetBridge(AssetManager* assets) noexcept
     : assets_(assets), assetSlots_(detail::ScriptAssetsAllocator()),
       freeAssets_(detail::ScriptAssetsAllocator()), assetIndex_(detail::ScriptAssetsAllocator()),
       requestSlots_(detail::ScriptAssetsAllocator()),
-      freeRequests_(detail::ScriptAssetsAllocator()), loadTypes_(detail::ScriptAssetsAllocator()) {
+      freeRequests_(detail::ScriptAssetsAllocator()), loadTypes_(detail::ScriptAssetsAllocator()),
+      loadIds_(detail::ScriptAssetsAllocator()), elementValues_(detail::ScriptAssetsAllocator()) {
 }
 
 ScriptAssetBridge::~ScriptAssetBridge() {
@@ -155,9 +169,18 @@ Result<void> ScriptAssetBridge::Collect() noexcept {
     }
 
     // 아직 꺼내지 않은(또는 꺼낸) 요청 결과도 쥔 값이다 — 요청 handle이 살아 있는 동안 유지한다.
+    // 진행 중인 `LoadAll`의 끝난 원소도 결과 배열에 들어갈 값이다(a3a-D4).
     for (const RequestSlot& request : requestSlots_) {
-        if (request.used && request.done && request.value != 0) {
-            if (AssetSlot* slot = FindAsset(ScriptHostValueIndexOf(request.value))) {
+        if (!request.used) {
+            continue;
+        }
+
+        for (const RequestElement& element : request.elements) {
+            if (element.value == 0) {
+                continue;
+            }
+
+            if (AssetSlot* slot = FindAsset(ScriptHostValueIndexOf(element.value))) {
                 slot->marked = true;
             }
         }
@@ -220,12 +243,17 @@ Result<void> ScriptAssetBridge::Install(void* context, ScriptSession& session,
         return registered;
     }
 
-    const ScriptLanguageFunction load{SoftLoadName, &bridge, &ScriptAssetBridge::BindLoad,
-                                      &ScriptAssetBridge::CallLoad};
-    if (auto registered = runtime.RegisterLanguageFunction(load); !registered) {
-        reason.AppendFormat("the host function '{}' could not be registered ({})", SoftLoadName,
-                            ErrorCodeName(registered.Error()));
-        return registered;
+    const ScriptLanguageFunction functions[] = {
+        {SoftLoadName, &bridge, &ScriptAssetBridge::BindLoad, &ScriptAssetBridge::CallLoad},
+        {LoadAllName, &bridge, &ScriptAssetBridge::BindLoadAll, &ScriptAssetBridge::CallLoadAll},
+        {ProgressName, &bridge, &ScriptAssetBridge::BindProgress,
+         &ScriptAssetBridge::CallProgress}};
+    for (const ScriptLanguageFunction& function : functions) {
+        if (auto registered = runtime.RegisterLanguageFunction(function); !registered) {
+            reason.AppendFormat("the host function '{}' could not be registered ({})",
+                                function.name, ErrorCodeName(registered.Error()));
+            return registered;
+        }
     }
 
     const ScriptRuntimeListener listener{&bridge, &ScriptAssetBridge::OnFrameEnd,
@@ -337,7 +365,7 @@ void ScriptAssetBridge::ReleaseRequest(void* context, uint64 index) noexcept {
 }
 
 sparks::VmHost::LoadState ScriptAssetBridge::WatchRequest(void* context, uint64 index, bool take,
-                                                          uint64& value, uint64& error) noexcept {
+                                                          sparks::VmLoadOutcome& out) noexcept {
     RequestSlot* request = static_cast<ScriptAssetBridge*>(context)->FindRequest(index);
     if (request == nullptr) {
         return sparks::VmHost::LoadState::NotRequest;
@@ -352,8 +380,9 @@ sparks::VmHost::LoadState ScriptAssetBridge::WatchRequest(void* context, uint64 
     }
 
     request->taken = request->taken || take;
-    value = request->value;
-    error = request->error;
+    out.value = request->value;
+    out.buffer = request->buffer;
+    out.error = request->error;
     return sparks::VmHost::LoadState::Ready;
 }
 
@@ -372,28 +401,7 @@ Result<uint64> ScriptAssetBridge::BindLoad(void* context, StringView name, Strin
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (bridge.assets_ == nullptr) {
-        reason.Append(NoAssetManagerReason);
-        return Result<uint64>::Failure(ErrorCode::WrongContext);
-    }
-
-    if (typeArgument == TypeId{} || !bridge.IsAssetType(typeArgument)) {
-        reason.Append(
-            "the load type argument is not a registered asset class (derived from Asset)");
-        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    for (usize index = 0; index < bridge.loadTypes_.Size(); ++index) {
-        if (bridge.loadTypes_[index] == typeArgument) {
-            return Result<uint64>::Success(index);
-        }
-    }
-
-    if (auto added = bridge.loadTypes_.TryPushBack(typeArgument); !added) {
-        return Result<uint64>::Failure(added.Error());
-    }
-
-    return Result<uint64>::Success(bridge.loadTypes_.Size() - 1);
+    return bridge.BindLoadType(typeArgument, reason);
 }
 
 sparks::VmFaultKind ScriptAssetBridge::CallLoad(void* context, uint64 value,
@@ -405,13 +413,117 @@ sparks::VmFaultKind ScriptAssetBridge::CallLoad(void* context, uint64 value,
     }
 
     const AssetId id{ScriptHost::AssetOfSlots(call.Scalars()[0], call.Scalars()[1])};
-    auto started = bridge.StartRequest(id, bridge.loadTypes_[value]);
+    auto started =
+        bridge.StartRequest(Span<const AssetId>(&id, 1), bridge.loadTypes_[value], false);
     if (!started) {
         call.Fail(started.Error());
         return sparks::VmFaultKind::None;
     }
 
     call.Refs()[0] = MakeScriptHostValue(ScriptHostValueKind::LoadRequest, started.Value());
+    return sparks::VmFaultKind::None;
+}
+
+Result<uint64> ScriptAssetBridge::BindLoadAll(void* context, StringView name, StringView descriptor,
+                                              TypeId typeArgument,
+                                              StringBuilderBase& reason) noexcept {
+    ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
+    if (ScriptAssetNameHead(name) != LoadAllName) {
+        reason.Append("the script asset bridge has no host function with this name");
+        return Result<uint64>::Failure(ErrorCode::NotFound);
+    }
+
+    if (descriptor != LoadAllDescriptor) {
+        reason.AppendFormat("descriptor '{}' does not match the host signature '{}'", descriptor,
+                            LoadAllDescriptor);
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return bridge.BindLoadType(typeArgument, reason);
+}
+
+sparks::VmFaultKind ScriptAssetBridge::CallLoadAll(void* context, uint64 value,
+                                                   sparks::VmHostCall& call) noexcept {
+    ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
+    if (bridge.assets_ == nullptr || value >= bridge.loadTypes_.Size() ||
+        call.Buffers().Size() < 1 || call.Refs().Size() < 1) {
+        return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다 — 계약 위반
+    }
+
+    // 목록은 `Soft<T>` 원소(Scalar 2)의 Array다 — null은 빈 목록이다. 원소 배치는 첫 원소를 넣을
+    // 때 정해지므로(빈 `[]` 리터럴은 배치가 비었다) 원소가 있을 때만 본다.
+    const sparks::VmBuffer* list = call.Buffers()[0];
+    const uint32 count = list == nullptr ? 0 : list->count;
+    if (list != nullptr &&
+        (list->kind != sparks::VmBufferKind::Array ||
+         (count != 0 && (list->valueBank != static_cast<uint8>(sparks::BytecodeBank::Scalar) ||
+                         list->valueSlots != SoftValueSlots)))) {
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    bridge.loadIds_.Clear();
+    if (auto reserved = bridge.loadIds_.TryEnsureCapacity(count); !reserved) {
+        call.Fail(reserved.Error());
+        return sparks::VmFaultKind::None;
+    }
+
+    const uint64* slots = count == 0 ? nullptr : reinterpret_cast<const uint64*>(list->Bytes());
+    for (uint32 element = 0; element < count; ++element) {
+        const uint64* soft = slots + uint64(element) * SoftValueSlots;
+        static_cast<void>(
+            bridge.loadIds_.TryPushBack(AssetId{ScriptHost::AssetOfSlots(soft[0], soft[1])}));
+    }
+
+    auto started = bridge.StartRequest(bridge.loadIds_.View(), bridge.loadTypes_[value], true);
+    if (!started) {
+        call.Fail(started.Error());
+        return sparks::VmFaultKind::None;
+    }
+
+    call.Refs()[0] = MakeScriptHostValue(ScriptHostValueKind::LoadRequest, started.Value());
+    return sparks::VmFaultKind::None;
+}
+
+Result<uint64> ScriptAssetBridge::BindProgress(void*, StringView name, StringView descriptor,
+                                               TypeId, StringBuilderBase& reason) noexcept {
+    if (name != ProgressName) {
+        reason.Append("the script asset bridge has no host function with this name");
+        return Result<uint64>::Failure(ErrorCode::NotFound);
+    }
+
+    if (descriptor != ProgressDescriptor) {
+        reason.AppendFormat("descriptor '{}' does not match the host signature '{}'", descriptor,
+                            ProgressDescriptor);
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<uint64>::Success(0);
+}
+
+sparks::VmFaultKind ScriptAssetBridge::CallProgress(void* context, uint64,
+                                                    sparks::VmHostCall& call) noexcept {
+    ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
+    if (call.Refs().Size() < 1 || call.Scalars().Size() < 1) {
+        return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다 — 계약 위반
+    }
+
+    const uint64 receiver = call.Refs()[0];
+    const RequestSlot* request = ScriptHostValueKindOf(receiver) == ScriptHostValueKind::LoadRequest
+                                     ? bridge.FindRequest(ScriptHostValueIndexOf(receiver))
+                                     : nullptr;
+    if (request == nullptr) {
+        Log::Error(LogScriptAssets,
+                   "LoadRequest.Progress got a receiver ({Value}) that is not a live load request",
+                   receiver);
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    // 끝났거나(실패 포함) 원소가 없으면 1이다(a3a-D3 — IsDone과 같다).
+    const usize count = request->elements.Size();
+    const double progress = request->done || count == 0 ? 1.0
+                                                        : static_cast<double>(request->finished) /
+                                                              static_cast<double>(count);
+    call.Scalars()[0] = platform::BitCast<uint64>(progress);
     return sparks::VmFaultKind::None;
 }
 
@@ -438,7 +550,7 @@ void ScriptAssetBridge::OnClosed(void* context, ScriptRuntime&) noexcept {
 }
 
 void ScriptAssetBridge::OnLoaded(const SharedPtr<Link>& link, uint32 slot, uint32 generation,
-                                 Result<AssetLease>&& lease,
+                                 uint32 element, Result<AssetLease>&& lease,
                                  const AssetDiagnostic& diagnostic) noexcept {
     ScriptAssetBridge* bridge = link ? link->bridge : nullptr;
     if (bridge == nullptr || slot >= bridge->requestSlots_.Size()) {
@@ -446,18 +558,25 @@ void ScriptAssetBridge::OnLoaded(const SharedPtr<Link>& link, uint32 slot, uint3
     }
 
     const RequestSlot& request = bridge->requestSlots_[slot];
-    if (!request.used || request.generation != generation || request.done) {
-        return; // 놓인 요청의 취소 통지다
+    if (!request.used || request.generation != generation || request.done ||
+        element >= request.elements.Size() || request.elements[element].done) {
+        return; // 놓인 요청(·실패로 끝난 요청의 남은 원소)의 취소 통지다
     }
 
-    bridge->FinishRequest(slot, Move(lease), diagnostic);
-    if (bridge->runtime_ != nullptr) {
-        const RequestSlot& done = bridge->requestSlots_[slot];
-        bridge->runtime_->Session().CompleteLoad(
-            MakeScriptHostValue(ScriptHostValueKind::LoadRequest,
-                                EncodeScriptAssetIndex(generation, slot)),
-            done.value, done.error);
+    if (!bridge->FinishElement(slot, element, Move(lease), diagnostic) ||
+        bridge->runtime_ == nullptr) {
+        return;
     }
+
+    const RequestSlot& done = bridge->requestSlots_[slot];
+    sparks::VmLoadOutcome outcome;
+    outcome.value = done.value;
+    outcome.buffer = done.buffer;
+    outcome.error = done.error;
+    bridge->runtime_->Session().CompleteLoad(
+        MakeScriptHostValue(ScriptHostValueKind::LoadRequest,
+                            EncodeScriptAssetIndex(generation, slot)),
+        outcome);
 }
 
 ScriptAssetBridge::AssetSlot* ScriptAssetBridge::FindAsset(uint64 index) noexcept {
@@ -507,81 +626,196 @@ bool ScriptAssetBridge::IsAssetOf(const AssetLease& lease, TypeId target) const 
     return opened && matched;
 }
 
-Result<uint64> ScriptAssetBridge::StartRequest(const AssetId& id, TypeId expected) noexcept {
+Result<uint64> ScriptAssetBridge::BindLoadType(TypeId typeArgument,
+                                               StringBuilderBase& reason) noexcept {
+    if (assets_ == nullptr) {
+        reason.Append(NoAssetManagerReason);
+        return Result<uint64>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (typeArgument == TypeId{} || !IsAssetType(typeArgument)) {
+        reason.Append(
+            "the load type argument is not a registered asset class (derived from Asset)");
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < loadTypes_.Size(); ++index) {
+        if (loadTypes_[index] == typeArgument) {
+            return Result<uint64>::Success(index);
+        }
+    }
+
+    if (auto added = loadTypes_.TryPushBack(typeArgument); !added) {
+        return Result<uint64>::Failure(added.Error());
+    }
+
+    return Result<uint64>::Success(loadTypes_.Size() - 1);
+}
+
+Result<uint64> ScriptAssetBridge::StartRequest(Span<const AssetId> ids, TypeId expected,
+                                               bool all) noexcept {
     auto acquired = AcquireScriptAssetSlot(requestSlots_, freeRequests_);
     if (!acquired) {
         return Result<uint64>::Failure(acquired.Error());
     }
 
     const uint32 slot = acquired.Value();
+    // 원소 자리는 요청을 내기 전에 모두 잡는다(callback이 칸을 옮겨진 원소로 보지 않게).
+    if (auto reserved = requestSlots_[slot].elements.TryEnsureCapacity(ids.Size()); !reserved) {
+        (void)freeRequests_.TryPushBack(slot); // 자리는 칸을 만들 때 잡았다
+        return Result<uint64>::Failure(reserved.Error());
+    }
+
     RequestSlot& request = requestSlots_[slot];
     request.used = true;
     request.done = false;
     request.taken = false;
+    request.all = all;
     request.value = 0;
+    request.buffer = nullptr;
     request.error = 0;
-    request.id = id;
+    request.finished = 0;
+    for (const AssetId& id : ids) {
+        RequestElement element;
+        element.id = id;
+        static_cast<void>(request.elements.TryPushBack(Move(element))); // 자리는 위에서 잡았다
+    }
+
     ++requestCount_;
     const uint32 generation = request.generation;
     const uint64 index = EncodeScriptAssetIndex(generation, slot);
-
-    AssetRequest asset;
-    asset.id = id;
-    asset.expectedType = expected;
-    AssetDiagnostic diagnostic;
-    auto ticket = assets_->RequestAsset(asset, &diagnostic);
-    if (!ticket) {
-        // 엔진이 요청을 받지 않았다: 이미 끝난 요청이다(VM은 기다리기 전이라 알릴 대기가 없다).
-        FinishRequest(slot, Result<AssetLease>::Failure(ticket.Error()), diagnostic);
+    if (ids.Size() == 0) {
+        SucceedRequest(slot); // 빈 목록은 바로 끝난 빈 배열이다(a3a-D2)
         return Result<uint64>::Success(index);
     }
 
-    request.ticket = Move(ticket.Value());
-    auto callback = AssetReadyCallback::TryCreate(
-        detail::ScriptAssetsAllocator(),
-        [link = link_, slot, generation](Result<AssetLease> lease,
-                                         const AssetDiagnostic& result) noexcept {
-            OnLoaded(link, slot, generation, Move(lease), result);
-        });
-    if (!callback) {
-        FreeRequest(slot);
-        return Result<uint64>::Failure(callback.Error());
-    }
+    // 엔진이 받지 않은 원소는 그 원소의 실패다: 요청은 이미 끝났다(VM은 기다리기 전이라 알릴 대기가
+    // 없다 — 남은 원소는 내지 않는다).
+    for (uint32 element = 0; element < ids.Size() && !requestSlots_[slot].done; ++element) {
+        AssetRequest asset;
+        asset.id = ids[element];
+        asset.expectedType = expected;
+        AssetDiagnostic diagnostic;
+        auto ticket = assets_->RequestAsset(asset, &diagnostic);
+        if (!ticket) {
+            FinishElement(slot, element, Result<AssetLease>::Failure(ticket.Error()), diagnostic);
+            continue;
+        }
 
-    if (auto registered =
-            assets_->OnReady(requestSlots_[slot].ticket, TaskLane::Game, Move(callback.Value()));
-        !registered) {
-        FinishRequest(slot, Result<AssetLease>::Failure(registered.Error()), AssetDiagnostic{});
+        requestSlots_[slot].elements[element].ticket = Move(ticket.Value());
+        auto callback = AssetReadyCallback::TryCreate(
+            detail::ScriptAssetsAllocator(),
+            [link = link_, slot, generation, element](Result<AssetLease> lease,
+                                                      const AssetDiagnostic& result) noexcept {
+                OnLoaded(link, slot, generation, element, Move(lease), result);
+            });
+        if (!callback) {
+            FreeRequest(slot);
+            return Result<uint64>::Failure(callback.Error());
+        }
+
+        if (auto registered = assets_->OnReady(requestSlots_[slot].elements[element].ticket,
+                                               TaskLane::Game, Move(callback.Value()));
+            !registered) {
+            FinishElement(slot, element, Result<AssetLease>::Failure(registered.Error()),
+                          AssetDiagnostic{});
+        }
     }
 
     return Result<uint64>::Success(index);
 }
 
-void ScriptAssetBridge::FinishRequest(uint32 slot, Result<AssetLease>&& lease,
+bool ScriptAssetBridge::FinishElement(uint32 slot, uint32 element, Result<AssetLease>&& lease,
                                       const AssetDiagnostic& diagnostic) noexcept {
-    RequestSlot& request = requestSlots_[slot];
-    request.done = true;
-    request.ticket = LoadTicket{}; // 결과는 에셋 표 칸의 lease가 쥔다
-    ErrorCode error = ErrorCode::None;
-    if (lease) {
-        auto adopted = AdoptAsset(Move(lease.Value()));
-        if (adopted) {
-            requestSlots_[slot].value =
-                MakeScriptHostValue(ScriptHostValueKind::Asset, adopted.Value());
-            requestSlots_[slot].error = 0;
-            return;
-        }
-
-        error = adopted.Error();
-    } else {
-        error = lease.Error();
+    if (!lease) {
+        FailRequest(slot, element, lease.Error(), diagnostic);
+        return true;
     }
 
-    RequestSlot& failed = requestSlots_[slot];
-    failed.value = 0;
-    failed.error = ScriptLoadErrorCode(error);
-    Log::Warning(LogScriptAssets, "Sparks load of asset {Asset} failed: {Error} ({Diagnostic})",
-                 failed.id, ErrorCodeName(error), AssetDiagnosticName(diagnostic.code));
+    auto adopted = AdoptAsset(Move(lease.Value()));
+    if (!adopted) {
+        FailRequest(slot, element, adopted.Error(), diagnostic);
+        return true;
+    }
+
+    RequestSlot& request = requestSlots_[slot];
+    RequestElement& done = request.elements[element];
+    done.ticket = LoadTicket{}; // 결과는 에셋 표 칸의 lease가 쥔다
+    done.value = MakeScriptHostValue(ScriptHostValueKind::Asset, adopted.Value());
+    done.done = true;
+    ++request.finished;
+    if (request.finished < request.elements.Size()) {
+        return false;
+    }
+
+    SucceedRequest(slot);
+    return true;
+}
+
+void ScriptAssetBridge::SucceedRequest(uint32 slot) noexcept {
+    RequestSlot& request = requestSlots_[slot];
+    request.done = true;
+    request.error = 0;
+    if (!request.all) {
+        request.value = request.elements[0].value;
+        return;
+    }
+
+    // 결과 배열은 원소 순서의 에셋 값(Ref 1)이다 — 같은 에셋은 같은 값이다(a3a-D2).
+    ErrorCode error = ErrorCode::WrongContext; // runtime이 없다(닫힌 뒤 — 안전장치)
+    if (runtime_ != nullptr) {
+        elementValues_.Clear();
+        auto reserved = elementValues_.TryEnsureCapacity(request.elements.Size());
+        error = reserved ? ErrorCode::None : reserved.Error();
+        if (reserved) {
+            for (const RequestElement& element : request.elements) {
+                static_cast<void>(elementValues_.TryPushBack(element.value));
+            }
+
+            auto made = runtime_->Session().Execution().NewContainer(
+                sparks::VmBufferKind::Array,
+                sparks::EncodeContainerMarker(static_cast<uint32>(sparks::BytecodeBank::Ref), 1, 0,
+                                              0),
+                elementValues_.View());
+            if (made) {
+                request.buffer = made.Value();
+                return;
+            }
+
+            error = made.Error();
+        }
+    }
+
+    request.error = ScriptLoadErrorCode(ErrorCode::OutOfMemory);
+    Log::Warning(LogScriptAssets,
+                 "Sparks LoadAll of {Count} assets loaded every asset but could not build its "
+                 "result array: {Error}",
+                 request.elements.Size(), ErrorCodeName(error));
+}
+
+void ScriptAssetBridge::FailRequest(uint32 slot, uint32 element, ErrorCode error,
+                                    const AssetDiagnostic& diagnostic) noexcept {
+    RequestSlot& request = requestSlots_[slot];
+    request.done = true;
+    request.value = 0;
+    request.error = ScriptLoadErrorCode(error);
+    // 남은 원소의 요청은 놓는다(전부 성공하거나 하나의 오류 — SL 7.3절).
+    for (RequestElement& other : request.elements) {
+        other.ticket = LoadTicket{};
+    }
+
+    const AssetId id = request.elements[element].id;
+    if (!request.all) {
+        Log::Warning(LogScriptAssets, "Sparks load of asset {Asset} failed: {Error} ({Diagnostic})",
+                     id, ErrorCodeName(error), AssetDiagnosticName(diagnostic.code));
+        return;
+    }
+
+    Log::Warning(LogScriptAssets,
+                 "Sparks LoadAll failed at element {Element} of {Count} (asset {Asset}): {Error} "
+                 "({Diagnostic}); the remaining loads are dropped",
+                 element, request.elements.Size(), id, ErrorCodeName(error),
+                 AssetDiagnosticName(diagnostic.code));
 }
 
 Result<uint64> ScriptAssetBridge::AdoptAsset(AssetLease&& lease) noexcept {
@@ -626,8 +860,21 @@ void ScriptAssetBridge::FreeAsset(uint32 index) noexcept {
 
 void ScriptAssetBridge::FreeRequest(uint32 index) noexcept {
     RequestSlot& request = requestSlots_[index];
-    request.ticket = LoadTicket{}; // 진행 중이면 관심을 놓는다(같은 에셋의 다른 요청은 그대로)
-    request.id = AssetId{};
+    // 진행 중이면 관심을 놓는다(같은 에셋의 다른 요청은 그대로 — 원소 자리는 다시 쓴다).
+    request.elements.Clear();
+    if (request.buffer != nullptr) {
+        if (runtime_ != nullptr) {
+            runtime_->Session().Execution().Release(request.buffer);
+        } else {
+            Log::Error(LogScriptAssets,
+                       "Script asset bridge freed a LoadAll result array after its runtime closed; "
+                       "the array is left to the session ledger");
+        }
+    }
+
+    request.buffer = nullptr;
+    request.all = false;
+    request.finished = 0;
     request.value = 0;
     request.error = 0;
     request.used = false;

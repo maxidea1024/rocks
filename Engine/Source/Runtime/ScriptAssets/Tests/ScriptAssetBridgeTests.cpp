@@ -50,6 +50,7 @@ constexpr uint32 MaxSettleRounds = 16;
 // 장면 패키지 id다(asset_test::FixedId 하위 값 — 매니페스트는 오름차순).
 constexpr uint64 PackPackage = 1;
 constexpr uint64 EditablePackage = 2;
+constexpr uint64 SparePackage = 3;
 constexpr uint64 MissingPackage = 99;
 
 constexpr StringView SchemaText =
@@ -310,6 +311,78 @@ constexpr StringView KeyManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Sorter.Packs", "id": "00000000000000000000000000000d51", "aliases": [], "retired": false }
 ] })json";
 
+// Batcher는 Start에서 Lead·Tail(있는 것만)을 `Assets.LoadAll`로 함께 로드한다(25장 29.11절 a3a).
+// 요청 직후 Progress를 Before에, 끝난 뒤를 After에 둔다. Mode 2는 Lead 단독 로드를 먼저 기다린 뒤
+// 진행 중 Progress를 Middle에 두고(Tail 로드를 worker가 붙잡은 동안), 3은 요청만 내고 기다리지
+// 않는다. 성공이면 결과 배열을 Got에 두고 Count에 센다. 첫 실패의 오류는 Missing·Failed에 센다.
+constexpr StringView BatchProgram = R"(class Batcher : ScriptableComponent {
+    var Lead: Soft<ScriptPack>? = null;
+    var Tail: Soft<ScriptPack>? = null;
+    var Mode: int = 0;
+    var Got: Array<ScriptPack> = [];
+    var Count: int = -1;
+    var Missing: int = 0;
+    var Failed: int = 0;
+    var Before = -1.0;
+    var Middle = -1.0;
+    var After = -1.0;
+    var Pending = false;
+
+    on Start() {
+        var list: Array<Soft<ScriptPack>> = [];
+        if (let first = Lead) {
+            list.Add(first);
+        }
+
+        if (let last = Tail) {
+            list.Add(last);
+        }
+
+        let request = Assets.LoadAll<ScriptPack>(list);
+        Before = request.Progress;
+        if (Mode == 3) {
+            Pending = !request.IsDone;
+            return;
+        }
+
+        if (Mode == 2) {
+            if (let first = Lead) {
+                let alone = await first.Load();
+                if (alone.Value != null) {
+                    Middle = request.Progress;
+                }
+            }
+        }
+
+        let result = await request;
+        After = request.Progress;
+        if (let packs = result.Value) {
+            Got = packs;
+            Count = packs.Count;
+        } else if (result.Error == Error.NotFound) {
+            Missing = Missing + 1;
+        } else if (result.Error == Error.LoadFailed) {
+            Failed = Failed + 1;
+        }
+    }
+}
+)";
+
+constexpr StringView BatchManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Batcher", "id": "00000000000000000000000000000d07", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Batcher.Lead", "id": "00000000000000000000000000000d71", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Batcher.Tail", "id": "00000000000000000000000000000d72", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Batcher.Mode", "id": "00000000000000000000000000000d73", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Batcher.Got", "id": "00000000000000000000000000000d74", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Batcher.Count", "id": "00000000000000000000000000000d75", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Batcher.Missing", "id": "00000000000000000000000000000d76", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Batcher.Failed", "id": "00000000000000000000000000000d77", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Batcher.Before", "id": "00000000000000000000000000000d78", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Batcher.Middle", "id": "00000000000000000000000000000d79", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Batcher.After", "id": "00000000000000000000000000000d7a", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Batcher.Pending", "id": "00000000000000000000000000000d7b", "aliases": [], "retired": false }
+] })json";
+
 constexpr StringView PlainPackage = R"({ name: "Game", sparks: 1, profile: "full" })";
 
 constexpr TypeId LoaderType{0, 0xd01};
@@ -332,6 +405,22 @@ constexpr Guid DropId{0, 0xd36};
 constexpr Guid SeenId{0, 0xd37};
 constexpr Guid ItemId{0, 0xd41};
 constexpr Guid PoolId{0, 0xd42};
+constexpr TypeId BatcherType{0, 0xd07};
+constexpr Guid LeadId{0, 0xd71};
+constexpr Guid TailId{0, 0xd72};
+constexpr Guid BatchModeId{0, 0xd73};
+constexpr Guid BatchGotId{0, 0xd74};
+constexpr Guid CountId{0, 0xd75};
+constexpr Guid BatchMissingId{0, 0xd76};
+constexpr Guid BatchFailedId{0, 0xd77};
+constexpr Guid BeforeId{0, 0xd78};
+constexpr Guid MiddleId{0, 0xd79};
+constexpr Guid AfterId{0, 0xd7a};
+constexpr Guid BatchPendingId{0, 0xd7b};
+// Batcher Mode 값이다(BatchProgram 주석).
+constexpr int64 BatchAwait = 0;
+constexpr int64 BatchProgress = 2;
+constexpr int64 BatchAbandon = 3;
 // Keeper가 Want를 모두 둔 뒤의 Seen이다(Got 1·List 2·ByName 1·Box.Item 1·Box.Pool 1).
 constexpr int64 KeeperHoldsAll = 6;
 
@@ -480,7 +569,8 @@ struct Fixture {
         }
 
         if (!scene.AddAsset<asset_fixture::ScriptPack>(PackPackage) ||
-            !scene.AddAsset<asset_fixture::EditableAsset>(EditablePackage) || !scene.Start()) {
+            !scene.AddAsset<asset_fixture::EditableAsset>(EditablePackage) ||
+            !scene.AddAsset<asset_fixture::ScriptPack>(SparePackage) || !scene.Start()) {
             return FailWith("scene", "cooked packages");
         }
 
@@ -623,6 +713,25 @@ struct Fixture {
                                                                                 : ObjectHandle{};
     }
 
+    // Batcher component를 붙이고 Start 전에 Lead·Tail(0이면 비움)·mode를 쓴다. 실패하면 null이다.
+    ObjectHandle AddBatcher(uint64 lead, uint64 tail, int64 mode) noexcept {
+        auto actor = world->SpawnActor<Actor>();
+        if (!actor) {
+            return ObjectHandle{};
+        }
+
+        auto batcher = world->AddComponent(actor.Value(), BatcherType);
+        if (!batcher) {
+            return ObjectHandle{};
+        }
+
+        return (lead == 0 || WriteSoft(batcher.Value(), LeadId, lead)) &&
+                       (tail == 0 || WriteSoft(batcher.Value(), TailId, tail)) &&
+                       WriteInt(batcher.Value(), BatchModeId, mode)
+                   ? batcher.Value()
+                   : ObjectHandle{};
+    }
+
     // 경로 값이 package 에셋의 경로 없는 소프트 참조인지다(0이면 빈 참조).
     bool PathHolds(ObjectHandle object, const PropertyPath& path, uint64 package) noexcept {
         FieldValue value(env.allocator);
@@ -733,6 +842,39 @@ struct Fixture {
         }
 
         return read.Value().boolean == expected ? true : FailWith("bool", "differs");
+    }
+
+    // 실수 필드 값이다(Sparks float는 f64 — 읽기 실패·다른 종류는 NaN 대신 -2.0으로 단언이
+    // 어긋난다).
+    double ReadFloat(ObjectHandle object, Guid id) noexcept {
+        auto read = Read(object, id);
+        return read && read.Value().kind == ValueKind::Float64 ? read.Value().float64 : -2.0;
+    }
+
+    bool FloatIs(ObjectHandle object, Guid id, double expected) noexcept {
+        const double actual = ReadFloat(object, id);
+        if (actual != expected) {
+            char text[64];
+            snprintf(text, sizeof(text), "actual %g", actual);
+            return FailWith("float", StringView(text));
+        }
+
+        return true;
+    }
+
+    // Pump·Tick 쌍을 실수 필드가 expected가 될 때까지 되풀이한다(MaxSettleRounds 안).
+    bool SettleFloat(ObjectHandle object, Guid id, double expected) noexcept {
+        for (uint32 round = 0; round < MaxSettleRounds; ++round) {
+            if (ReadFloat(object, id) == expected) {
+                return true;
+            }
+
+            if (!Pump() || !Tick()) {
+                return false;
+            }
+        }
+
+        return FloatIs(object, id, expected);
     }
 
     // Pump·Tick 쌍을 counter가 expected가 될 때까지 되풀이한다(MaxSettleRounds 안).
@@ -1169,6 +1311,163 @@ TEST(ScriptAssets_AssetKeysAreRejected) {
     CHECK(compiled.Build(schema.View(), KeyProgram, "Main.spark", KeyManifest, PlainPackage) ==
           nullptr);
     CHECK(compiled.FirstDiagnostic().Contains("cannot be a set element"));
+}
+
+// EI4a3a LoadAll: 결과 배열은 목록 순서의 에셋 값이다. Progress는 요청 직후 0, 끝난 뒤 1이다.
+// 필드가 배열을 쥔 동안 회수가 두 칸을 남기고, 요청이 놓이면 티켓이 남지 않는다.
+TEST(ScriptAssets_LoadAllKeepsListOrder) {
+    Logs logs;
+    Fixture fixture(BatchProgram, BatchManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle batcher = fixture.AddBatcher(SparePackage, PackPackage, BatchAwait);
+    REQUIRE(!batcher.IsNull());
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.FloatIs(batcher, BeforeId, 0.0));
+    REQUIRE(fixture.Settle(batcher, CountId, 2));
+    CHECK(fixture.FloatIs(batcher, AfterId, 1.0));
+    const PathStep got0[] = {PathStep{BatchGotId, 0, PathSelector::Index}};
+    const PathStep got1[] = {PathStep{BatchGotId, 1, PathSelector::Index}};
+    CHECK(fixture.StepsHold(batcher, got0, SparePackage));
+    CHECK(fixture.StepsHold(batcher, got1, PackPackage));
+    CHECK(fixture.bridge->AssetCount() == 2);
+
+    REQUIRE(fixture.SettleRequests());
+    REQUIRE(fixture.bridge->Collect());
+    CHECK(fixture.bridge->AssetCount() == 2);
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Tickets() == 0);
+    CHECK(fixture.scene.Leases(PackPackage) >= 1);
+    CHECK(fixture.scene.Leases(SparePackage) >= 1);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 같은 에셋이 두 번 있으면 두 원소가 같은 값이다(에셋 표 칸 하나 — a3a-D2).
+TEST(ScriptAssets_LoadAllSameAssetSharesValue) {
+    Logs logs;
+    Fixture fixture(BatchProgram, BatchManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle batcher = fixture.AddBatcher(PackPackage, PackPackage, BatchAwait);
+    REQUIRE(!batcher.IsNull());
+
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(batcher, CountId, 2));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 첫 실패가 요청 전체의 결과다: 없는 에셋은 `Error.NotFound`, 타입이 다른 에셋은
+// `Error.LoadFailed`. 실패는 원소 위치를 담은 Warning을 남기고 나머지 로드를 놓는다(티켓이 남지
+// 않는다). 먼저 끝난 원소의 칸은 쥔 값이 없어 회수가 놓는다.
+TEST(ScriptAssets_LoadAllFailsAtFirstError) {
+    Logs logs;
+    Fixture fixture(BatchProgram, BatchManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle missing = fixture.AddBatcher(MissingPackage, PackPackage, BatchAwait);
+    const ObjectHandle mismatched = fixture.AddBatcher(PackPackage, EditablePackage, BatchAwait);
+    REQUIRE(!missing.IsNull());
+    REQUIRE(!mismatched.IsNull());
+
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(missing, BatchMissingId, 1));
+    REQUIRE(fixture.Settle(mismatched, BatchFailedId, 1));
+    CHECK(fixture.IntIs(missing, CountId, -1));
+    CHECK(fixture.IntIs(mismatched, CountId, -1));
+    CHECK(fixture.IntIs(mismatched, BatchMissingId, 0));
+    REQUIRE(fixture.SettleRequests());
+    REQUIRE(fixture.bridge->Collect());
+    CHECK(fixture.bridge->AssetCount() == 0);
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Tickets() == 0);
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+    CHECK(fixture.scene.Leases(EditablePackage) == 0);
+    CHECK(LogHas(logs, "Sparks LoadAll failed at element 0 of 2"));
+    CHECK(LogHas(logs, "Sparks LoadAll failed at element 1 of 2"));
+    CHECK(logs.Warnings() == 2);
+}
+
+// 빈 목록은 곧바로 빈 배열로 성공한다(Progress는 처음부터 1 — a3a-D3).
+TEST(ScriptAssets_LoadAllEmptyListSucceeds) {
+    Logs logs;
+    Fixture fixture(BatchProgram, BatchManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle batcher = fixture.AddBatcher(0, 0, BatchAwait);
+    REQUIRE(!batcher.IsNull());
+
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(batcher, CountId, 0));
+    CHECK(fixture.FloatIs(batcher, BeforeId, 1.0));
+    CHECK(fixture.FloatIs(batcher, AfterId, 1.0));
+    CHECK(fixture.bridge->AssetCount() == 0);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 진행 중 Progress는 끝난 원소의 비율이다: Lead는 상주(엔진 티켓)라 곧 끝나고 Tail은 worker가
+// 붙잡은 동안 남는다 — 0.5. worker를 풀면 요청이 끝난다.
+TEST(ScriptAssets_LoadAllReportsProgress) {
+    Logs logs;
+    Fixture fixture(BatchProgram, BatchManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    auto ticket = fixture.Preload(PackPackage);
+    REQUIRE(ticket);
+    fixture.scene.worker.hold = true;
+    const ObjectHandle batcher = fixture.AddBatcher(PackPackage, SparePackage, BatchProgress);
+    REQUIRE(!batcher.IsNull());
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.FloatIs(batcher, BeforeId, 0.0));
+    REQUIRE(fixture.SettleFloat(batcher, MiddleId, 0.5));
+    CHECK(fixture.IntIs(batcher, CountId, -1));
+
+    fixture.scene.worker.hold = false;
+    fixture.scene.worker.RunAll();
+    REQUIRE(fixture.Settle(batcher, CountId, 2));
+    CHECK(fixture.FloatIs(batcher, AfterId, 1.0));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 결과를 기다리지 않고 요청 handle이 놓이면 모든 원소의 관심을 놓는다(요청 칸·티켓·칸이 남지
+// 않는다).
+TEST(ScriptAssets_LoadAllAbandonDropsTickets) {
+    Logs logs;
+    Fixture fixture(BatchProgram, BatchManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    fixture.scene.worker.hold = true;
+    const ObjectHandle batcher = fixture.AddBatcher(PackPackage, SparePackage, BatchAbandon);
+    REQUIRE(!batcher.IsNull());
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.BoolIs(batcher, BatchPendingId, true));
+    CHECK(fixture.bridge->RequestCount() == 0);
+    fixture.scene.worker.hold = false;
+    fixture.scene.worker.RunAll();
+    for (uint32 round = 0; round < MaxSettleRounds; ++round) {
+        REQUIRE(fixture.Pump());
+    }
+
+    CHECK(fixture.scene.Tickets() == 0);
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+    CHECK(fixture.scene.Leases(SparePackage) == 0);
+    CHECK(fixture.bridge->AssetCount() == 0);
+    CHECK(logs.Warnings() == 0);
+}
+
+// AssetManager가 없으면 `Assets.LoadAll`·`LoadRequest.Progress`를 쓰는 모듈의 링크가 실패한다.
+TEST(ScriptAssets_LoadAllNeedsAssetManager) {
+    Logs logs;
+    Fixture fixture(BatchProgram, BatchManifest, false);
+    REQUIRE(fixture.prepared);
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    CHECK(!fixture.world->Initialize());
+    CHECK(fixture.session.BoundWorld() == nullptr);
+    CHECK(LogHas(logs, "no asset manager is given to the script asset bridge"));
 }
 
 } // namespace script_asset_bridge_tests_file

@@ -680,9 +680,13 @@ public:
     // ---- 로드 요청(SparksRuntime 2.6절 — LC6d5) ----
 
     // host가 로드 요청의 끝을 알린다(언제든 — 실행 중이어도): 그 요청을 기다리는 대기를 끝내고
-    // 결과(value 객체 handle, error 0이면 성공·아니면 `Error` case + 1)를 둔다. 재개는 다음 재개
-    // 단계다(SL 5.4절 순서 5). 기다리는 대기가 없으면 할 일이 없다(host가 WatchLoad로 알린다).
-    void CompleteLoad(uint64 request, uint64 value, uint64 error) noexcept;
+    // 결과(VmLoadOutcome — 버퍼는 대기마다 Retain, host는 자기 참조를 그대로 쥔다)를 둔다. 재개는
+    // 다음 재개 단계다(SL 5.4절 순서 5). 기다리는 대기가 없으면 할 일이 없다(host가 WatchLoad로
+    // 알린다).
+    //   VmLoadOutcome done;
+    //   done.buffer = array; // 또는 done.value = asset, 실패면 done.error = code + 1
+    //   session.CompleteLoad(request, done);
+    void CompleteLoad(uint64 request, const VmLoadOutcome& outcome) noexcept;
 
     // ---- 값 방문(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절 a1-D5) ----
 
@@ -910,15 +914,21 @@ private:
         bool noticed = false;   // Event: host 연결 통지를 냈고 해제 통지 전이다
         bool listening = false; // Event: 발행자 청취 수(listeners_)에 들어 있다
         uint32 child =
-            NoBytecodeIndex;      // Child: 하위 정지 실행 번호(끝났거나 아직 정지 전이면 없음)
-        uint64 loadValue = 0;     // Load: 결과 객체 handle
-        uint64 loadError = 0;     // Load: 0 성공, 아니면 `Error` case + 1
-        bool ownsRequest = false; // Load: 돌려받을 때 요청을 멈춘다(ReleaseHeld)
+            NoBytecodeIndex;  // Child: 하위 정지 실행 번호(끝났거나 아직 정지 전이면 없음)
+        uint64 loadValue = 0; // Load: 결과 객체 handle(Ref 결과)
+        VmBuffer* loadBuffer = nullptr; // Load: 결과 버퍼(Buf 결과 — 참조 하나를 쥔다)
+        uint64 loadError = 0;           // Load: 0 성공, 아니면 `Error` case + 1
+        bool ownsRequest = false;       // Load: 돌려받을 때 요청을 멈춘다(ReleaseHeld)
         bool used = false;
         bool done = false;
         bool cancelled = false;
         bool awaited = false; // AWAIT가 한 번 기다렸다(다시 기다릴 수 없다)
     };
+
+    // 로드 결과를 대기에 둔다(버퍼는 Retain — 이전 버퍼는 놓는다).
+    void StoreLoadOutcome(Wait& wait, const VmLoadOutcome& outcome) noexcept;
+    // 모든 로드 대기의 결과 버퍼를 놓는다(대기 표를 비우기 전).
+    void ReleaseLoadBuffers() noexcept;
 
     // AWAIT(실행 중)이 부른다: 실행 문맥의 frame·레지스터를 옮겨 정지 실행을 만든다.
     VmFaultKind Suspend(uint64 wait, uint32 resultRegister, uint32 resultBank, uint32 resultSlots,

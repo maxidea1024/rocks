@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 199(2026-12-12): EI4a3a 구현(25장 29.12절 — `VmLoadOutcome` 버퍼 로드 결과, ScriptAssets `Assets.LoadAll`·`LoadRequest.Progress`, 가짜 host·golden `LoadAll`).
 - 개정 198(2026-12-12): EI4a3 상세(25장 29.11절 — a3a VM 버퍼 로드 결과·`LoadAll`·`Progress`, a3b instance당 32 admission 대기열, a3c `Assets.Find`·Soft 런타임 `Asset(...)`).
 - 개정 197(2026-12-12): EI4a2b 구현(25장 29.10절 — 에셋 클래스 대상 객체 참조 엔진 멤버의 링크 거부, fixture `ScriptSoftTarget::held`·`Takes`). EI4a2 끝.
 - 개정 196(2026-12-12): EI4a2b 상세(25장 29.9절 — 에셋 클래스 대상 객체 참조의 엔진 멤버는 링크 거부, 에셋 값 ↔ 에셋 객체 handle 변환은 소비자가 생길 때).

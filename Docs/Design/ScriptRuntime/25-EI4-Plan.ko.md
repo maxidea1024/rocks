@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3a 구현 199)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -188,3 +188,10 @@
   - a3a: `LoadAll` 성공(순서·같은 에셋 같은 값·결과 배열을 필드에 두면 회수가 남김), 원소 하나가 없음·타입 다름이면 그 오류와 Warning·남은 티켓 반환, 빈 목록, `Progress`(진행 중 0과 끝 1, 여러 원소의 중간 값), 끝나기 전 놓기의 티켓 반환. VM: 버퍼 결과 대기·방문(SparksVm 시험·가짜 host golden).
   - a3b: 33번째 요청이 대기열에서 기다렸다가 하나가 끝난 뒤 나감, 다른 instance는 막히지 않음, 대기열에서 놓은 요청은 엔진에 나가지 않음.
   - a3c: `Find` 성공·없음·타입 다름·경로 규칙 위반, `Asset("…")` Soft 리터럴 링크·없는 경로 링크 거부·하드 자리 링크 거부.
+
+### 29.12 EI4a3a 구현(개정 199)
+
+- **VM:** `VmLoadOutcome{value, buffer, error}`(`VmHost.h`), `WatchLoad(request, take, out)`·`CompleteLoad(request, outcome)`. 대기 항목 `loadBuffer`는 받은 버퍼에 참조 하나를 쥐고(`StoreLoadOutcome` — 실패면 버퍼를 받지 않는다) 대기를 놓을 때·session 소멸·World 상태 놓기(`ReleaseLoadBuffers`) 때 놓는다. 재개는 버퍼가 있으면 `Result`의 값 bank를 Buf로 두고 Result가 참조 하나를 더 쥔다. `VisitRefValues`는 대기 버퍼 안을 방문한다.
+- **ScriptAssets:** 요청 칸은 원소 배열(`RequestElement` — 티켓·id·값·끝남)과 끝난 수를 쥔다. `Assets.LoadAll`(`A<zs2>>x`)·`LoadRequest.Progress`(`x>f64`) host 언어 함수, `StartRequest(ids, expected, all)`·`FinishElement`·`SucceedRequest`(LoadAll 결과는 `Execution().NewContainer`의 Ref 1 배열)·`FailRequest`(남은 티켓을 놓고 Warning "Sparks LoadAll failed at element {i} of {n} …"). 목록 원소 배치는 원소가 있을 때만 본다(빈 `[]` 리터럴은 배치가 비었다 — 시험에서 찾음).
+- **가짜 host·golden:** `FakeHost`의 `Assets.LoadAll`·`LoadRequest.Progress`, golden `load #req [#a #b]` 지시(VM 배열 결과), `Run/LoadAll.spark`(성공·빈 목록·실패·놓기).
+- **시험:** ScriptAssets `LoadAllKeepsListOrder`·`LoadAllSameAssetSharesValue`·`LoadAllFailsAtFirstError`·`LoadAllEmptyListSucceeds`·`LoadAllReportsProgress`(worker hold로 0.5)·`LoadAllAbandonDropsTickets`·`LoadAllNeedsAssetManager`. EI4a3a 끝.
