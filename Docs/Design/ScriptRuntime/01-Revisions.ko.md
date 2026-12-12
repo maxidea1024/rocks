@@ -3,6 +3,13 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 211(2026-12-12): EI4b4 구현(25장 29.24절 — ScriptWorld 내장 `World.SpawnActor(type, at)`(`ScriptWorldSpawnActorFunctionId`, `InstallSpawnSupport`), 시험 `ScriptWorldSpawnActor_*`).
+- 개정 210(2026-12-12): EI4b4 상세(25장 29.23절 — `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`, ScriptWorld 내장 host 정의 함수, 순서·결과, `Create`의 Actor 거부 방향).
+- 개정 209(2026-12-12): EI4b3 구현(25장 29.22절 — 새 모듈 `ScriptPrefab`(`ScriptPrefabBridge`·`World.Spawn(prefab, at): Result<Actor>`), `ScriptAssetBridge::LeaseOf`, `PrefabAsset` ScriptType, 반환 타입 `Result<Actor?>` → `Result<Actor>` 정정(S0401), 시험 `ScriptPrefab_*`).
+- 개정 208(2026-12-12): EI4b3 상세(25장 29.21절 — 모듈 `ScriptPrefab`·`ScriptPrefabBridge`, `ScriptAssetBridge::LeaseOf`, `World.Spawn(prefab, at)` 순서·결과, `PrefabAsset` ScriptType, 시험 장면).
+- 개정 207(2026-12-12): EI4b2 구현(25장 29.20절 — `ScriptHost::DefineHostFunction`, `ScriptRuntime::BeginSpawnScope`·`EndSpawnScope`와 Spawn 상한(조각 1,024·단계 8,192), spawn 범위 안 Awake·Enable 중첩 수명 통로, 시험 `ScriptWorldSpawn_*`).
+- 개정 206(2026-12-12): EI4b1 구현(25장 29.19절 — `VmExecution::CallNested`(예비 stack 묶음 교체), `VmSession::BeginSpawn`·`EndSpawn`, 범위 안 실행 중 진입, FakeHost `World.Spawn`·golden `Run/Spawn`).
+- 개정 205(2026-12-12): EI4b 상세(25장 29.18절 — b1 VM 중첩 진입(spawn 범위·같은 stack 경계 frame·예산 공유), b2 host 정의 엔진 함수·수명 통로 중첩·Spawn 상한, b3 `ScriptPrefab` `World.Spawn`, b4·b5 g4c2·g4b).
 - 개정 204(2026-12-12): EI4a3c2 구현(25장 29.17절 — 리터럴 참조 대상 TypeId, `ScriptLiteralRequest::target`, ScriptAssets `Soft` 리터럴 공급자). EI4a3 끝.
 - 개정 203(2026-12-12): EI4a3c2 상세(25장 29.16절 — `Asset(...)` 리터럴 참조가 대상 에셋 TypeId를 싣는다, `ScriptLiteralRequest::target`, ScriptAssets `Soft` 리터럴 공급자, 하드 자리 사유 EI4c).
 - 개정 202(2026-12-12): EI4a3c1 구현(25장 29.15절 — `AssetLoader::AssetType`, ScriptAssets `Assets.Find<T>`).

@@ -878,6 +878,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabMigrateActor::count",
+      "id": "9c29e5e94975406d85688c0bb75c8ccf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabMigrateActor::editorMarkers",
+      "id": "0eb73733aeed417d8722e0a784d3a31e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabMigrateActor::markers",
+      "id": "8abd055d730b4eeb8bcd6de9b7c7e008",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabMigrateActor::note",
+      "id": "9e4b2bd1113d470282ca50992305dbc9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabMigrateActor::point",
+      "id": "099472d97dbe48cb84b27dfecfebca66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabMigrateStaleActor::value",
+      "id": "4f7f92fa2f964b5ca6aca4e2f298a196",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabOverrideActor::atom",
       "id": "03a4c3cf77b04d9986857306b2403d44",
       "aliases": [],
@@ -1785,6 +1827,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::PrefabLinkSlot",
       "id": "e856aacb86404dde9ee0d0d5231336b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabMigrateActor",
+      "id": "1d26abf7d57d4fab8b09ec9b6dddc77e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabMigrateStaleActor",
+      "id": "186683fa428b4efdbeee559428057b3a",
       "aliases": [],
       "retired": false
     },

@@ -145,6 +145,12 @@ ROCKS_RENDERER_API void SetBasePassColorTargets(graphics::PipelineDesc& state, b
 ROCKS_RENDERER_API bool
 ClearCoatBottomNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
                               bool rendererClearCoatBottomNormal) noexcept;
+
+// 머티리얼이 렌더러와 다른 Eye 홍채 법선 설정으로 컴파일됐는가(32.10.4절 RS9b5b — traits
+// irisNormal은 Eye를 내는 머티리얼만 설정 값이다). 참이면 그 머티리얼을 그리지 않는다(ClearCoat와
+// 같은 규칙).
+ROCKS_RENDERER_API bool IrisNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
+                                           bool rendererIrisNormal) noexcept;
 // DBuffer A·B·C 형식과 clear 값이다(30.5절 DBuffer 자원 — UE DBufferTextures.cpp: A sRGB 색,
 // B 법선 × 0.5 + 128/255, C metallic·specular·roughness, alpha는 1 − 누적 opacity). clear 값은
 // 표면을 바꾸지 않는 값이다(alpha 1).
@@ -329,6 +335,10 @@ struct RendererGpuDesc {
     // shaderSettings에서 준다). DeferredLightingPixel 퍼뮤테이션을 이 값으로 고르고, 다른 값으로
     // 컴파일된 ClearCoat 머티리얼은 그리지 않는다(ClearCoatBottomNormalMismatch).
     bool clearCoatBottomNormal = false;
+    // 프로젝트 셰이더 설정 Eye 홍채 법선이다(32.10.4절 RS9b5b — 매니페스트 shaderSettings).
+    // DeferredLightingPixel 퍼뮤테이션 IRIS_NORMAL을 이 값으로 고르고, 다른 값으로 컴파일된 Eye
+    // 머티리얼은 그리지 않는다(IrisNormalMismatch).
+    bool irisNormal = false;
     // 내장 자원 팩이다(RenderBase 11.4·11.5절 — 렌더러보다 오래 산다). 머티리얼 noise LUT 시스템
     // 텍스처(PerlinGradient2D·PerlinGradient3D)를 메시 pass에 묶는다(21.13절). 없거나 준비 전이면
     // InstallMaterialContext가 실패한다(머티리얼을 그리지 않는다 — 조용한 대체 없음).

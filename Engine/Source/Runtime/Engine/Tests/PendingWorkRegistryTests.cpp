@@ -678,22 +678,29 @@ TEST(PendingWork_ApplyCompletedPassesParams) {
     REQUIRE(registry.Unregister(shaders));
 }
 
-// 프레임 시작 hook 뒤 ApplyCompleted, 종료 시작 hook 전 등록소 Shutdown을 기록한다.
+// 프레임 시작 hook 뒤 ApplyCompleted, 종료 시작 hook 전 등록소 Shutdown을 기록한다. 종료 시작
+// hook에서 source를 뗀다(등록소는 엔진 묶음과 함께 파괴된다 — 모듈 Shutdown 대응).
 class JournalHooks final : public EngineLoopHooks {
 public:
-    explicit JournalHooks(Journal& journal) noexcept : journal_(journal) {
+    JournalHooks(Journal& journal, PendingWorkSource& source) noexcept
+        : journal_(journal), source_(source) {
     }
 
     void BeginFrame(Engine&) noexcept override {
         journal_.Note("hook", "BeginFrame");
     }
 
-    void BeginShutdown(Engine&) noexcept override {
+    void BeginShutdown(Engine& engine) noexcept override {
         journal_.Note("hook", "BeginShutdown");
+        unregistered = engine.PendingWork() != nullptr &&
+                       static_cast<bool>(engine.PendingWork()->Unregister(source_));
     }
+
+    bool unregistered = false;
 
 private:
     Journal& journal_;
+    PendingWorkSource& source_;
 };
 
 // Engine은 매 프레임 BeginFrame 뒤 프레임 예산으로 ApplyCompleted를 부르고, Shutdown 처음(종료
@@ -702,7 +709,7 @@ TEST(PendingWork_EngineAppliesEachFrameAndShutsDown) {
     SystemAllocator allocator;
     Journal journal;
     FakeSource shaders(journal, "Shaders", {}, 0);
-    JournalHooks hooks(journal);
+    JournalHooks hooks(journal, shaders);
     {
         EngineConfig config;
         config.modules = &test::ProcessModules();
@@ -711,7 +718,8 @@ TEST(PendingWork_EngineAppliesEachFrameAndShutsDown) {
         config.hooks = &hooks;
         Engine engine(allocator);
         REQUIRE(engine.Initialize(config));
-        REQUIRE(engine.PendingWork().Register(shaders));
+        REQUIRE(engine.PendingWork() != nullptr);
+        REQUIRE(engine.PendingWork()->Register(shaders));
         REQUIRE(engine.RunFrame());
         REQUIRE(engine.RunFrame());
         CHECK(shaders.applies == 2);
@@ -722,7 +730,8 @@ TEST(PendingWork_EngineAppliesEachFrameAndShutsDown) {
                                         "hook:BeginFrame",  "apply:Shaders",
                                         "shutdown:Shaders", "hook:BeginShutdown"};
         CHECK(journal.Is(expected));
-        REQUIRE(engine.PendingWork().Unregister(shaders));
+        CHECK(hooks.unregistered);
+        CHECK(engine.PendingWork() == nullptr);
     }
 }
 

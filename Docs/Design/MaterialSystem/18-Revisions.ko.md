@@ -4,6 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 112(초안) | 2026-12-12 | 20.16절 SC16 눈 줄 설계(부모 `M_ShowcaseEye` — Eye·IrisMask·IrisDistance·TangentOutput 평면 법선·홍채 시차, 인스턴스 8, 13줄 × 8, 투어 끝 구간 22초·한 바퀴 339초, Goat Eye 색 표본), 20.3·20.4·20.7절 갱신 |
+| 111(초안) | 2026-12-12 | 8.3절: `MaterialShaderTraits` 버전 7 — `irisNormal`(byte 40, 렌더 RS9b5b 294a2b0c7 구현 — 번역 대상 `irisNormal`·`MaterialTargetField::IrisNormal`, 번역 키 layout 7, 생성 정의 `IRIS_NORMAL`은 Eye 머티리얼만) 기록 |
 | 110(초안) | 2026-12-12 | 20.11절 자기 굴절 해결 기록(렌더 RS5c3 ff0751ffe, AfterDOF 굴절 뒤 합성), 20.14절 화면 공간 굴절 주의에 Water 비침 변화와 레이 트레이싱 반투명(UE `r.RayTracing.Translucency`) 덧붙임 |
 | 109(초안) | 2026-12-12 | 20.11절 자기 굴절 원인 정정: UE 기본 머티리얼 pass는 AfterDOF라 늘 분리 버퍼(`TranslucentRendering.cpp:276–295`)이고 굴절 뒤 합성되어 자기 굴절이 없다 — Rocks가 `translucencyPass`를 안 읽는 렌더 차이. 개정 108의 Ice·Honey 콘텐츠 변경(불투명도·Lerp 굴절)을 되돌리고 렌더에 AfterDOF 분리 요청 |
 | 108(초안) | 2026-12-12 | 20.15절 SC15 먼 곳 무늬 거르기(사용자 보고 — 멀리서 Denim·Carbon Fiber 깜빡임): 수식 반복 무늬 22 전시물이 무늬 좌표의 화면 미분(DDX·DDY)으로 pixel당 주기를 재어 2–4 pixel 사이에서 한 주기 평균으로 Lerp한다. 마스크·저주파 Noise·Custom은 뺀다. 바닥 이방성은 렌더 과제. 20.11절: 자기 굴절은 UE 기본(`r.Translucency.StandardSeparated` 0)과 같은 한계로 바로잡고, Ice·Honey 불투명도·색을 올리고 Refraction을 Lerp(1, IOR, Fresnel)로 해 뚫린 구멍처럼 보이지 않게 함(사용자 보고) |

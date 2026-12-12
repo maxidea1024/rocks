@@ -1,0 +1,261 @@
+# prefab 설계 — PF8 쿠킹 평탄화
+
+[목차](README.ko.md)
+
+### 16.37 PF8 상세(개정 140)
+
+3.6절 D8(쿠커가 평탄화)·P6-D6(4096 노드를 넘는 펼침의 부분 그래프 분할)·14.8절(쿠킹 레벨의 배치 원형 갱신 판정은 PF8)·16.36.3절 N6(배치 override payload 안 Soft 값은 PF8까지 Warning)을 구현 단위로 내린다.
+
+지금 상태는 다음과 같다.
+
+- `PrefabCookProcessor`는 쿠킹을 거부한다(`Unsupported`).
+- 게임 해석(`GetPrefabArchetypeById`·Cooked 구성)은 구성 칸(기준·중첩)을 실행 중에 펼칠 수 있다. 다만 본문 표가 Cooked 지문이어야 하므로 편집기 저장 본문은 Cooked 해석이 `UnsupportedVersion`으로 거부한다. 시험은 Cooked 지문 본문을 직접 쓴 패키지를 쓴다(14.8절).
+- 펼친 원형은 graph 하나(4096 노드 이하)다(P6-D6).
+
+세 묶음으로 나눈다.
+
+- **PF8a 쿠킹 평탄화(그래프 하나)**: 쿠커가 편집기 해석으로 기준 사슬·중첩을 펼친다. 고아·타입 진단은 쿠킹 오류다. EditorOnly 노드를 뺀 뒤 Cooked 구성으로 다시 인코딩하고, 경로 표·주소 별칭과 함께 쿠킹 `PrefabAsset`에 쓴다. 게임 해석은 그 칸을 그대로 원형으로 만든다(사슬을 걷지 않는다). 의존은 펼친 본문 Soft 값을 다시 분류해 정하고, Hard 닫힘 크기 예산을 검사한다.
+- **PF8b 레벨 쿠킹 연결**: 다음 셋을 한다.
+  - 레벨 쿠킹이 배치 기록 `baseRevision`을 그 prefab의 cooked revision으로 바꾸고, 게임 로드가 대조한다(다르면 `UnsupportedVersion`).
+  - 배치 override payload 안 Soft 값을 쿠킹 의존으로 넣는다(N6 Warning을 없앤다).
+  - 배치 override가 cooked 원형에 없는 노드를 가리키면 쿠킹 오류다. EditorOnly로 빠진 노드를 가리키는 항목은 쿠킹 집합에서 뺀다.
+  - 기준·중첩 변경이 쓰는 prefab과 배치 레벨을 다시 쿠킹하는지(cookKey 전이)를 시험으로 고정한다.
+- **PF8c 부분 그래프 분할**: 4096 노드를 넘는 펼침을 원래 원형 경계로 부분 그래프 여럿으로 나눈다(편집기·쿠킹 공통).
+  - 그래프 사이 강한 참조는 같은 트랜잭션 import, weak는 그래프 사이 참조 표로 둔다(D17).
+  - spawn은 부분 그래프마다 graph v2 복원을 하고 한 `ConstructionContext`에 모은다(3.3절 3항).
+
+순서는 PF8a → PF8b → PF8c다. PF8a만으로 편집기에서 만든 prefab·레벨이 게임에서 돈다. PF8b는 쿠킹 레벨과 쿠킹 prefab이 어긋나는 경우를 잡는다. PF8c는 큰 중첩 prefab을 연다.
+
+PF8a만 있을 때의 한계(PF8b가 푼다):
+- 배치 override가 EditorOnly로 빠진 노드를 가리키면 게임 spawn에서 고아 진단(Warning)이 난다.
+- 배치 override payload 안 Soft 값은 쿠킹 의존에 들지 않는다(N6 Warning 그대로).
+- 쿠킹 레벨 배치의 `baseRevision`은 대조하지 않는다(14.8절 그대로).
+
+#### 16.37.1 UE 근거
+
+- 블루프린트 쿠킹은 상속 사슬을 펼쳐 쿠킹 클래스마다 CDO와 컴포넌트 템플릿을 쓴다. 실행 중에는 사슬을 다시 해석하지 않는다(2.4절 cooked 빠른 경로). PF8a의 평탄화가 같은 목적이다.
+- Level Instance 쿠킹은 편집기 전용 정보(override 차이·편집 주소)를 버리고 펼친 결과만 남긴다(2.5절). Rocks는 D9 1차로 배치 기록을 남기므로(배치 override는 게임에서 적용한다), 원형 쪽만 펼치고 주소 표를 남긴다.
+- UE `AActor::IsEditorOnly`·`UObject::IsEditorOnly` 객체는 쿠킹에서 빠진다. 가리키던 weak는 null이 되고, 쿠킹 객체가 강하게 가리키면 저장 오류다. PF8a의 EditorOnly 노드 빼기가 같다(레벨 LP-W6과 같은 규칙).
+
+#### 16.37.2 PF8a 결정
+
+**C1 쿠킹 형식.** `PrefabAsset`에 쿠킹 칸을 더한다. 편집기 패키지에서는 비어 있다.
+
+- `ROCKS_STRUCT PrefabCookedPath { Array<Guid> path (MaxElements 16); Array<Guid> entityPath (MaxElements 64); Array<Transform> transforms (MaxElements 16); AssetId prefab; }`는 펼친 원형 경로 행(`PrefabArchetypePath`)과 같은 뜻이다.
+  - `prefab`은 AssetId 값(표지)이고 참조가 아니다. 의존 분류·참조 검사가 보지 않으므로 쿠킹 패키지는 기준·중첩 prefab을 import하지 않는다. 시험이 이를 확인한다.
+- `ROCKS_STRUCT PrefabCookedAlias { PrefabNodeAddress from; PrefabNodeAddress to; }`는 펼친 주소 별칭이다(대상은 정규 주소).
+- `ROCKS_STRUCT PrefabCookedPathAlias { Array<Guid> from (MaxElements 16); Array<Guid> to (MaxElements 16); }`는 펼친 접두 별칭이다.
+- `PrefabAsset` 칸은 모두 ReadOnly다.
+  - `ContentHash cookedRevision`: 쿠킹 원형의 해석 키다. 0이 아니면 쿠킹 원형이다.
+  - `Array<PrefabCookedPath> cookedPaths` (MaxElements 4096): 0번은 빈 경로다.
+  - `Array<uint32> cookedNodePaths` (MaxElements 4096): 노드마다 경로 번호다. 비면 모두 0이다.
+  - `Array<PrefabCookedAlias> cookedAliases` (MaxElements `MaxPrefabNodeAliases`)
+  - `Array<PrefabCookedPathAlias> cookedPathAliases` (MaxElements `MaxPrefabPathAliases`)
+  - 두 별칭 표는 from 순으로 정렬하고 from이 겹치지 않는다(쿠킹 결과가 결정적이다). 정렬은 원형 별칭 색인과 같은 비교다.
+- 쿠킹 원형의 나머지 칸은 다음과 같다.
+  - `body`·`nodeInfo`·`bodyTypes`·`bodySubobjects`·`objectCount`는 펼친 Cooked 본문의 값이다.
+  - `base`·`overrides`·`nested`·`crossReferences`·`aliases`·`pathAliases`는 비운다.
+  - `contentRevision`은 편집기 값을 그대로 둔다(출처 표지 — 해석 키로 쓰지 않는다).
+  - `assetReferences`·`softReferences`는 C6의 다시 분류 결과다.
+- 모양 규칙(`ValidatePrefabComposition`에 더함):
+  - 쿠킹 칸이 있으면(`cookedRevision` 0 아님) 구성 칸이 모두 비어야 한다.
+  - `cookedNodePaths`는 비었거나 노드 수와 같아야 한다.
+  - `cookedPaths`가 있으면 0번이 빈 경로여야 한다.
+  - `cookedRevision`이 0이면 다른 쿠킹 칸도 모두 비어야 한다.
+  - 위반은 Caller `InvalidArgument`·`PrefabUnsaveableNode`, Loaded `CorruptData`·`CorruptPackage`다.
+- 저장(`SavePrefab`)은 쿠킹 칸을 쓰지 않는다. 그래서 편집기 저장 검증에서 쿠킹 칸은 늘 비어 있다.
+
+**C2 패키지 종류 대조.** 대조는 `CopyPrefabArchetypeInput`이 한다.
+
+- 쿠킹 패키지(`PackageKind::Cooked`)의 PrefabAsset은 `cookedRevision`이 0이 아니어야 한다.
+- 편집기 패키지는 0이어야 한다.
+- 어기면 `CorruptData`·`CorruptPackage`와 Error 로그다. 예: `Prefab {Prefab} is a cooked package without cooked archetype fields`.
+- 그래서 지금 14.8절 시험처럼 Cooked 지문 본문과 구성 칸을 손으로 쓴 쿠킹 패키지는 거부된다. 그 시험은 PF8a 쿠커가 만든 패키지로 바꾼다.
+- 편집기 패키지를 Cooked 구성으로 해석하는 길(본문 지문이 Cooked라 지금도 `UnsupportedVersion`)은 그대로다. 키도 C5 6의 쿠킹 표지가 없어 쿠킹 원형 키와 갈린다.
+- 쿠킹 원형 해석은 Cooked 구성에서만 한다. Editor 구성으로 쿠킹 원형을 해석하면 계약 위반 `InvalidArgument`와 Error 로그다.
+
+**C3 게임 해석.**
+
+- `PrefabArchetypeInput`에 쿠킹 칸(`cookedRevision`·`cookedPaths`·`cookedNodePaths`·`cookedAliases`·`cookedPathAliases`)을 더한다. 쿠킹 입력은 `HasPrefabComposition`이 거짓이다(구성 칸이 비었다).
+- 해석 키:
+  - `GetPrefabArchetype`·`CollectPrefabResolveInput`는 쿠킹 입력의 키를 세지 않는다. `cookedRevision`을 그대로 키로 쓴다.
+  - 쿠커가 키를 구한 방법(C5)과 게임이 세는 방법이 갈라지지 않게 하려는 것이다.
+  - 구성 칸이 없어 걷기 깊이·자식이 없으므로 걷기 판정은 그대로다.
+- `ResolvePrefabArchetype`가 쿠킹 입력을 받으면 다음과 같이 원형을 만든다.
+  - 표 판정은 Cooked다.
+  - 부품(`PrefabArchetypeParts`)의 `nodePaths`·`paths`(경로 행 그대로)·`aliases`(from → to 주소)·`pathAliases`를 쿠킹 칸에서 채운다.
+  - `aliasTargetsRequired`를 참으로 두고(쿠커는 대상 있는 별칭만 쓴다) `FinishPrefabArchetype`에 넘긴다.
+  - 부품에 `pathAliasRowsRequired`를 더해 참으로 둔다. 지금 Finish는 대상 경로 행이 없는 접두 별칭을 조용히 버리는데, 쿠킹 입력은 C5가 행을 모두 남기므로 없으면 손상이다. 편집기 해석은 거짓이다(지금 동작).
+  - `VariantBase()`는 빈 id이고 `ResolveIssues()`는 비었다.
+  - 층 정보(`LayeredNested()`·`LayeredBase()`·층 기본값 바뀜 표)는 비었다. 게임에는 층 원형이 없다(쓰는 곳은 편집기 중첩 편집뿐이다).
+- 쿠킹 입력의 오류:
+  - Editor 구성: `InvalidArgument`와 Error 로그.
+  - Finish가 내는 `InvalidArgument`는 모두 `CorruptData`로 바꾸고, 진단 코드가 비었으면 `CorruptPackage`를 둔다(있으면 그대로 — 예: 노드 주소 Entity 겹침 `PrefabDuplicateNodeGuid`). 대상은 경로 행 모양, 별칭 from 빔·길이, 별칭이 서로 다른 노드로 감, 접두 별칭 길이·to 길이, 접두 별칭 충돌, 대상 없는 별칭·접두 별칭이다. 쿠킹 입력에서 이것들은 계약 위반이 아니라 패키지 손상이다.
+  - 그 밖은 `ResolvePrefabArchetype`과 같다.
+
+**C4 쿠커 흐름.** `PrefabCookProcessor::Cook`은 다음 순서로 간다.
+
+1. 문맥 검사: allocator·registry·entry·index·hooks·dependencies·bulkSource가 하나라도 없으면 `InvalidArgument`다.
+2. 편집기 해석: 쿠커 공급(`MakeCookPrefabResolveSources(context)`)으로 `GetPrefabArchetypeById(Editor)`를 부른다.
+   - 공급은 대상 자신은 열린 패키지를, 기준·중첩은 `context.dependencies->Open`을 쓴다. 기준·중첩은 편집기 Hard 의존이라 열린다.
+   - 원형 캐시(Editor 구성)는 처리기가 쥔다. 같은 명령의 다른 prefab이 같은 중첩을 다시 해석하지 않는다.
+     - 처리기 수명이 곧 명령 수명이다. 호스트가 명령마다 처리기를 만든다(`ProductAssetSetup`이 명령 동안 쥐는 처리기 묶음 — 레벨 처리기의 지문 기억과 같다). 그래서 명령 시작·끝 hook을 따로 두지 않는다.
+     - 처리기는 한 스레드에서 쓴다(쿠킹 실행기 계약 — 레벨 처리기와 같다). 캐시는 `mutable` 멤버이고 잠금이 없다. 실행기가 처리기를 여러 스레드에서 부르게 되면 그때 캐시를 대상별로 나누거나 잠근다.
+     - 공급의 `memoRevisionsMayChange`는 참이다. 캐시가 다른 명령까지 살아도 키(contentRevision 포함)가 낡은 원형을 막는다.
+     - 등록이 다른 TypeRegistry를 걸면 캐시를 비운다(레벨 처리기 지문 기억과 같다).
+   - Editor 구성이라 편집기 저장 본문 그대로 해석된다.
+3. 고아·타입 거부: `ResolveIssues()`가 비지 않으면 진단마다 Error 로그를 남기고 쿠킹 오류다. 오류는 `InvalidArgument`, 진단 코드는 첫 진단 코드다.
+   - Error 로그: `Prefab {Prefab} cannot be cooked: {Kind} {Code} at entry {Entry}`.
+   - 편집기는 Warning으로 열지만 쿠킹은 일관된 결과만 낸다(D8, UE 쿠킹이 깨진 상속을 거부하는 것과 같다).
+4. Cooked 다시 쓰기(C5).
+5. 쿠킹 키: `cookedRevision`을 구한다(C5 6).
+6. 의존 다시 분류(C6)와 Hard 예산(C7).
+7. 쓰기: 레벨 쿠커와 같이 에디터 객체의 칸을 잠깐 쿠킹 값으로 바꾸고 `WriteCookedPackage`로 쓴 뒤 되돌린다(성공·실패 모두).
+   - 본문 bulk는 쿠킹 byte다. 배치는 sidecar이고, 프로필이 sidecar를 만들지 않으면 패키지 안이다.
+   - 기준(`base`)·중첩(`nested`)을 비우므로 쿠킹 패키지는 기준·중첩 prefab을 import하지 않는다.
+8. 처리기 버전 Guid를 올린다(출력 의미가 바뀐다).
+
+**C5 Cooked 다시 쓰기**(`CookPrefabArchetype` — Prefab 모듈, `#if ROCKS_WITH_EDITOR_DATA`). World `StripEditorOnlyLevelObjects`처럼 쿠킹 전처리 몫이다. 입력은 편집기 원형(Editor, 펼친 것)이고 출력은 쿠킹 부품이다.
+
+1. 정책 없는 임시 Registry(공급 이름 pool, 문맥 `PrefabCookRegistryContext`)에 원형 본문을 Editor 구성으로 Stage하고 Commit한다(spawn·펼치기와 같은 `BeginWorldBody`).
+2. 쿠킹 EditorOnly 검증을 먼저 한다. 레벨 쿠킹 저장 검증(`ValidateLevelForSave(Cook)`의 EditorOnly 규칙 — LevelPackage 6.4절)과 같은 규칙·같은 진단이다. 이를 위해 World가 Level 없이 Actor 집합에 부르는 공용 함수 `ValidateEditorOnlyActors(registry, types, access, actors, found)`를 낸다. Level 검증의 EditorOnly 부분은 이 함수의 본체를 함께 쓴다. 규칙:
+   - `EditorOnlyRoot`: 비EditorOnly Actor의 `rootComponent`가 EditorOnly 클래스(또는 그 아래) 객체다.
+   - `EditorOnlyAttachment`: 비EditorOnly SceneComponent의 `attachParent`(weak)가 EditorOnly 클래스(또는 그 아래) 객체다. weak라 null이 되어 조용히 root로 옮겨지는 것을 막는다.
+   - `EditorOnlyStrongReference`: 소유 배열(Actor `components`) 밖의 강한 참조가 EditorOnly 클래스(또는 그 아래) 객체를 가리킨다. EditorOnly 필드의 참조는 위반이 아니다.
+   - 새 규칙 `EditorOnlySubobject`: 비EditorOnly owner가 EditorOnly 클래스인 선언 subobject를 가진다. owner의 Cooked 클래스 레코드가 그 subobject를 요구하므로 뺄 수 없다. 레벨 검증에도 같이 들어간다(같은 구멍이다).
+   - 위반이 있으면 위반마다 Error 로그(`Prefab {Prefab} node {Node} field {Field}: {Violation} {Target}`)와 쿠킹 오류 `InvalidArgument`다. 진단 코드는 첫 위반의 같은 이름 `AssetDiagnosticCode`이고 detail은 위반 수다(레벨 쿠커와 같다).
+3. 뺄 노드를 정한다. 노드의 Outer 사슬에 EditorOnly 클래스(`ROCKS_CLASS(EditorOnly)`) 객체가 있으면 뺀다(자신 포함). 그래서 EditorOnly Actor의 Component·선언 subobject와 EditorOnly Component 아래 객체도 빠진다. 남는 Actor의 `components`에서 뺄 Component를 순서를 지켜 뺀다. 빈 자리에 null을 남기지 않는다. 이 몫도 World 공용 함수(`StripEditorOnlyActorComponents`)로 두고 Level 빼기가 함께 쓴다.
+4. 남는 노드가 뺄 노드를 가리키는 자리는 검증을 지났으므로 weak(또는 EditorOnly 필드)뿐이다. weak는 null로 쓴다.
+   - 이를 위해 `EncodePrefabNodes`에 인자 `omitted`(뺀 노드 handle)를 더한다. 집합 밖 참조 가운데 `omitted`에 있는 대상은 weak면 null로 쓴다. 강한 참조면 계약 위반 `InvalidArgument`와 Error 로그다(검증이 먼저 막는다). 그 밖의 집합 밖 참조는 지금처럼 `PrefabExternalReference`다.
+5. 남은 노드를 원형 노드 순서 그대로 Cooked 구성으로 인코딩한다(`EncodePrefabNodes(Cooked)`). EditorOnly 필드는 빠지고 클래스 레코드는 Cooked다.
+   - `nodeInfo`·노드 Entity·노드 경로 번호는 남은 노드의 행이다.
+   - 경로 행은 모두 남긴다. 접두 별칭 대상이 빈 경로 행일 수 있다.
+   - 주소 별칭 가운데 대상이 빠진 노드인 것은 버린다(그 주소를 가리키던 게임 override는 PF8b가 쿠킹 집합에서 뺀다).
+6. 쿠킹 키 `cookedRevision` = BLAKE3(`PrefabCookedRevisionDomain`, `PrefabCookFlattenVersion`, W)다. 계산은 공개 함수 `ComputePrefabCookedRevision(sources, allocator, types, id)`가 한다.
+   - W는 대상의 걷기 키를 Cooked 구성으로 센 값이다(`CollectPrefabResolveInput` 1단계 머리 걷기만 — 입력 복사·캐시 없음, `CheckPrefabResolveChain`과 같은 걷기).
+   - W의 입력은 각 prefab의 contentRevision, 기준·중첩 키, 본문 타입의 (TypeId, 스키마 버전, Cooked 클래스 레코드·subobject 지문, EditorOnly 클래스 표지)다(3.5절).
+     - EditorOnly 클래스 표지는 새로 더한다. `WorldTypeFingerprint`에 `editorOnly`를 더하고 `ComputePrefabResolvedRevision`이 키에 섞는다(모든 구성). 클래스가 EditorOnly로 바뀌면 빠지는 노드가 달라지는데 스키마 버전·기본값 지문은 그대로일 수 있어서다. 레벨 유도 키(LevelCook `WriteDerivedKey`)도 같은 칸을 쓴다(레벨 빼기도 같은 구멍이다).
+   - `PrefabCookFlattenVersion`은 이름 있는 상수다. C5 규칙(빼기·별칭·경로 행)을 바꾸면 이 상수와 처리기 버전 Guid를 함께 올린다. 그래서 같은 원천에서 쿠킹 출력 의미가 바뀌면 키도 바뀐다(PF8b 배치 대조가 낡은 배치를 잡는다, 캐시 키 (AssetId, revision)에 다른 원형이 오지 않는다).
+   - 도메인 표지가 있으므로 편집기 패키지를 Cooked 구성으로 해석한 원형의 키(W 그대로)와 쿠킹 원형의 키는 갈린다.
+   - 편집기 원천과 코드 기본값이 같으면 같은 값이다. PF8b의 레벨 쿠커가 같은 함수로 같은 값을 얻는다. 쿠킹 결과 byte를 읽지 않는다.
+7. 결과: Cooked 본문 byte와 표, 남은 노드 정보·경로 번호, 경로 행, 남은 별칭(대상 정규 주소), 접두 별칭, 쿠킹 키, Soft 쓰임(인코딩 결과 `softUses`), 뺀 노드 수다.
+8. 끝나면 임시 Registry를 닫는다. 닫기 실패는 오류다.
+
+오류(진단):
+
+- Stage·Commit 오류(그 진단)
+- EditorOnly 검증 위반(C5 2)
+- 남은 노드 0개는 오류가 아니다. 노드 0개 원형(16.29.12절 빈 본문 놓기와 같다)으로 쿠킹하고 Warning `Prefab {Prefab} has only editor-only nodes; it is cooked empty`를 남긴다. 편집기 도우미만 담은 중첩 prefab은 바깥 prefab의 Hard 의존이라 쿠킹 대상으로 끌려오므로 오류로 하면 명령이 실패한다(UE도 편집기 전용 컴포넌트만 있는 블루프린트를 쿠킹한다).
+- `EncodePrefabNodes`의 오류
+- 키 걷기의 오류
+- 임시 Registry 닫기 오류
+- 할당 실패
+
+**C6 의존 다시 분류.**
+
+- 쿠킹 본문의 Soft 쓰임을 쿠킹 색인으로 다시 분류한다(`ClassifyWorldBodyReferences`, prefab 규칙 `PrefabReferenceRules(asset)`). Hard는 `assetReferences`(쿠커가 연 의존 패키지 객체 — import), Soft는 `softReferences`다. EditorOnly 쓰임은 Cooked 인코딩에 없으므로 빠진다.
+- 없는 대상은 쿠킹 경고 `MissingDependency`이고, Required 쓰임이면 오류다(레벨과 같다).
+- 부분집합 규칙: 펼친 본문은 기준·중첩 prefab 본문의 값을 담으므로 직접 의존만으로는 부족하다. 대상의 편집기 Hard 닫힘 C(색인 항목의 Hard 의존을 따라 걸은 에셋, 대상 자신 포함)로 판정한다.
+  - 쿠킹 Hard 대상 ⊆ C.
+  - 쿠킹 Soft 대상 ⊆ C ∪ (C 구성원들의 Soft 의존). 중첩 본문의 Soft 값은 그 중첩 prefab의 Soft 의존이고, Hard만 걷는 C에는 없기 때문이다.
+  - 걷는 수는 `MaxPrefabCookClosure` = 65536 이하이고, 넘으면 `CapacityExceeded`와 Error 로그다.
+  - 어긋난 대상은 `MissingDependency`와 Error 로그다(다시 저장하라는 안내 — 레벨 LP4d와 같은 문구).
+  - 색인 조회는 C7 걷기와 메모를 함께 쓴다.
+
+**C7 Hard 예산.**
+
+- 쿠킹 prefab의 Hard 닫힘(쿠킹 Hard 의존에서 색인 Hard 의존을 따라 걸은 에셋 수 — C의 부분집합)이 `PrefabCookHardDependencyBudget` = 1024를 넘으면 쿠킹 경고다(게시를 막지 않는다).
+  - 경고 진단은 `CookDiagnostic{warning, code = PrefabDependencyBudget, detail = 닫힘 수}`이다.
+  - Warning 로그는 `Prefab {Prefab} pulls {Count} assets through hard dependencies (budget {Budget}); the largest is {Dependency} with {DependencyCount}`다. 가장 큰 기여 직접 의존(그 의존의 닫힘 수)을 함께 적어 원인을 바로 보이게 한다.
+  - 같은 큰 중첩을 쓰는 prefab마다 경고가 난다. 대상별 진단이라 그대로 둔다.
+  - 근거: 4.3절 "prefab별 하드 의존 크기 예산은 쿡이 검사한다". prefab 하나를 spawn하면 그 닫힘 전체가 상주하므로, 큰 닫힘을 쿠킹 때 드러낸다.
+- 예산은 이름 있는 상수다. 프로젝트 설정은 필요가 생길 때 더한다.
+- 새 진단 코드 `PrefabDependencyBudget`을 `AssetDiagnosticCode`에 더한다.
+
+**C8 cookKey.**
+
+- 기준·중첩은 편집기 Hard 의존이다(PrefabEditing 저장의 구성 쓰임). 쿠커의 Hard SCC 전파로 그들의 cookKey가 대상 cookKey에 들어간다. 그래서 기준·중첩의 원천 내용이 바뀌면 대상이 다시 쿠킹된다.
+- 그러나 처리기 유도 키(`WriteDerivedKey`)는 Hard 전파가 끝난 뒤 대상 자신의 cookKey에만 섞인다(CookKeys — 참조자는 바뀌지 않는다). 중첩 prefab 본문 타입의 Cooked 기본값만 바뀌면 바깥 prefab은 전파로 다시 쿠킹되지 않는다.
+- 그래서 prefab 처리기의 `WriteDerivedKey`는 대상에서 색인을 걸어 구성 닫힘을 모은다.
+  - 걷기는 Hard 의존 가운데 대표 타입이 PrefabAsset인 항목만 따라간다. 대상 자신을 포함한다.
+  - 모은 prefab마다 `Prefab.BodyType` 태그 타입을 합집합으로 모은다(Guid 순, 중복 하나).
+  - 타입마다 레벨 처리기와 같은 행을 쓴다: 스키마 버전, Cooked 클래스 기본값 지문, subobject 지문, EditorOnly 표지. 지문은 명령 동안 타입별로 기억한다.
+  - 끝에 `PrefabCookFlattenVersion`을 쓴다.
+  - 색인은 프로젝트 전체라 결정적이다. 걷는 수는 `MaxPrefabCookClosure` 이하이고, 넘으면 `CapacityExceeded`다(키를 쓰지 못하면 쿠킹이 그 오류로 실패한다).
+- PF8b에서 레벨 처리기의 `WriteDerivedKey`도 배치 prefab(레벨의 Hard 의존 가운데 PrefabAsset)에서 같은 걷기로 모은 본문 타입을 더한다. 레벨에 쓰는 `baseRevision`(C5 6)이 그 입력으로 정해지므로, 입력이 바뀌면 레벨도 다시 쿠킹되어야 대조가 맞는다.
+- 걷기·지문 행 쓰기는 레벨과 prefab이 함께 쓰는 helper로 둔다(WorldBodyEditor — 지문 기억 포함).
+- 결과로 기준·중첩 prefab도 쿠킹 대상이 된다(쿠커가 Hard 의존을 대상으로 끌어온다). 게임은 이들을 열지 않으므로 패키지 크기에 주의가 필요하다. UE도 부모 블루프린트를 함께 싣는다. NeverCook 기준·중첩은 지금 쿠커 규칙대로 오류다.
+
+**C9 한계.**
+
+- 펼친 노드가 4096을 넘으면 편집기 해석이 이미 `PrefabNodeLimit`로 실패하므로 쿠킹도 실패한다(PF8c).
+- 쿠킹 레벨 배치 기록의 `baseRevision` 대조, 배치 payload Soft 의존, 배치 고아 거부는 PF8b다.
+
+#### 16.37.3 PF8b 결정(요지 — PF8a 뒤 상세)
+
+- 레벨 쿠커는 배치마다 그 prefab의 쿠킹 키(C5 6)를 구한다. 구한 값은 명령 동안 prefab마다 기억한다. 배치 기록 `baseRevision`을 그 값으로 바꿔 쓴다.
+- 게임 `PrefabWorld`(Cooked)는 spawn 전에 배치 `baseRevision`과 원형 `ResolvedRevision()`을 대조한다. 다르면 그 배치는 펼치지 않고 `UnsupportedVersion`과 Error `PrefabCookedRevisionMismatch`다(다시 쿠킹 안내 — 3.5절 cooked 검증). 지금의 "Cooked면 대조하지 않음"(14.8절)을 바꾼다.
+- 배치 override payload 안 Soft 값(16.36.3절 N6)을 쿠킹 본문 Soft 쓰임과 함께 분류해 의존에 넣는다. N6 Warning을 없앤다.
+- 배치 override의 고아 거부:
+  - 레벨 쿠커는 배치마다 cooked 원형(쿠커 공급으로 해석 — C4 2와 같은 길에 Cooked 다시 쓰기까지)에 계획을 세운다(`BuildOverridePlan`).
+  - EditorOnly로 빠진 노드를 가리키는 항목은 쿠킹 집합에서 뺀다. 편집기 원형에는 있고 cooked 원형에 없는 주소다.
+  - 그 밖의 고아·타입 진단은 쿠킹 오류다.
+- cookKey 전이 시험: 기준·중첩 prefab을 바꾸면 쓰는 prefab과 배치 레벨의 cookKey가 바뀐다. 아무것도 바꾸지 않으면 그대로다.
+
+#### 16.37.4 PF8c 결정(요지 — PF8b 뒤 상세)
+
+- 펼친 원형을 부분 그래프 목록으로 바꾼다. `PrefabArchetype::Graphs()`가 그래프마다 byte·노드 범위·표를 준다. `Body()`는 그래프 하나일 때만이다.
+- 나누는 경계는 원래 원형 경계(층)다. 한 층이 4096을 넘을 수는 없다(저장 한도).
+- 그래프 사이 강한 참조는 graph v2 외부 참조로 쓰고 같은 트랜잭션 import로 잇는다. weak는 그래프 사이 참조 표(referrer 노드·경로·대상 노드)로 두고 Commit 전 staged 쓰기로 채운다(D17).
+- 쿠킹 형식은 `cookedGraphs`(그래프마다 byte bulk·노드 수)와 그래프 사이 참조 표다. 펼친 노드 수 한도는 `MaxPrefabInstanceNodes`다.
+
+#### 16.37.5 시험
+
+PF8a(PrefabEditor `PrefabCookTests.cpp`, Prefab `PrefabCookedArchetypeTests.cpp`, World `EditorOnlyActorChecksTests.cpp`):
+
+- `PrefabCook_FlattenedEqualsCookedConfigResolved`: 기준·중첩 있는 prefab을 쿠킹한다. 쿠킹 패키지를 게임 해석한 원형과, 같은 편집기 원천의 편집기 원형에 C5를 직접 부른 결과가 같은 byte·같은 경로 행·같은 별칭·같은 키다.
+- `PrefabCook_IsDeterministic`: 같은 원천을 두 번 쿠킹하면 같은 byte·같은 키다.
+- `PrefabCook_EditorOnlyStripped`: EditorOnly Actor·Component와 그 아래 노드가 쿠킹 원형에 없다.
+  - 남은 노드의 weak 참조는 null이다.
+  - EditorOnly 필드 값은 없다.
+  - 남은 Actor `components`에 빈 자리가 없다.
+- `PrefabCook_EditorOnlyViolationsFail`: 다음 넷이 각각 쿠킹 오류이고 진단 코드가 그 위반이다.
+  - 강한 참조로 EditorOnly 노드를 가리킴(`EditorOnlyStrongReference`).
+  - 비EditorOnly Actor의 root가 EditorOnly Component(`EditorOnlyRoot`).
+  - 일반 Component가 EditorOnly Component에 붙음(`EditorOnlyAttachment`).
+  - 일반 owner의 EditorOnly 선언 subobject(`EditorOnlySubobject`).
+- `PrefabCook_OnlyEditorOnlyNodesCooksEmpty`: EditorOnly 노드만 있는 prefab은 노드 0개로 쿠킹되고 Warning이다. 그것을 중첩한 바깥 prefab도 쿠킹된다. 본문 없이 중첩만 담은 prefab도 경계로 본다.
+- `PrefabCook_OrphanOverrideFails`: variant override가 기준에 없는 노드를 가리키면 쿠킹 오류다(진단 코드 `PrefabOverrideOrphaned`).
+- `PrefabCook_HardDependencyBudget`: Hard 닫힘이 예산을 넘으면 경고 진단(detail = 닫힘 수)이고 게시된다. 예산 안이면 경고가 없다.
+- `PrefabCook_DependenciesFromFlattenedBody`: 다음을 본다.
+  - 중첩 prefab 본문의 강한 에셋 참조(plain 쓰임)는 쿠킹 prefab의 Hard 의존이다.
+  - 중첩 prefab 본문의 LazyLoad 값은 쿠킹 prefab의 Soft 의존이다(Soft 부분집합 규칙 통과).
+  - 쿠킹 패키지는 기준·중첩 prefab을 import하지 않는다(`PrefabCookedPath::prefab`은 참조가 아니다).
+  - EditorOnly 필드에만 있는 대상은 의존이 아니다.
+- `PrefabCook_StaleDependencyListFails`: 닫힘 밖 대상을 쓰는 본문(저장 의존 표가 낡음)은 `MissingDependency`다. 닫힘 걷기가 한도를 넘으면 `CapacityExceeded`다(한도를 시험용으로 낮추는 내부 인자).
+- `PrefabCook_SpawnsInGameWorld`: 쿠킹한 variant·중첩 prefab을 Game World(Cooked)에서 spawn한다.
+  - 펼친 Actor 수·값이 편집기 spawn과 같다(EditorOnly 노드 제외).
+  - 옛 주소 override(노드 별칭·접두 별칭)가 쿠킹 원형에서도 같은 노드로 간다.
+- `PrefabCook_SharedNestedResolvedOnce`: 같은 명령에서 같은 중첩을 쓰는 두 prefab을 쿠킹하면 중첩 원형을 한 번만 해석한다(처리기 캐시).
+- `PrefabCook_DerivedKeyFollowsBodyTypes`: 자기 본문 타입 기본값 지문이 바뀌면 유도 키가 바뀐다. 중첩 prefab 본문 타입의 기본값만 바뀌어도 바깥 prefab 유도 키가 바뀐다. 타입이 EditorOnly로 바뀌어도 바뀐다.
+- `PrefabCook_FlattenVersionChangesKeys`: `PrefabCookFlattenVersion`(시험용 내부 인자)만 바꾸면 `cookedRevision`과 유도 키가 바뀐다.
+- `PrefabCookedArchetype_RejectsWrongKindAndShape`: 다음을 본다.
+  - 쿠킹 패키지에 쿠킹 칸이 없거나 구성 칸이 있으면 `CorruptPackage`다.
+  - 편집기 패키지에 쿠킹 칸이 있으면 `CorruptPackage`다.
+  - 쿠킹 입력을 Editor 구성으로 해석하면 `InvalidArgument`다.
+  - 경로 행 모양 위반, 별칭 충돌, 대상 없는 별칭, 대상 경로 행 없는 접두 별칭, 별칭 정렬 위반은 `CorruptData`다.
+- `PrefabCookedArchetype_KeyIsStoredRevision`: 쿠킹 입력의 키는 `cookedRevision`이다(다시 세지 않는다). 편집기 패키지를 Cooked 구성으로 센 걷기 키와 다르다.
+- `World_EditorOnlyActorChecks`: `ValidateEditorOnlyActors`가 Level 검증과 같은 위반을 내고, Level 쿠킹 검증이 새 `EditorOnlySubobject`를 낸다.
+
+PF8b:
+
+- `PrefabCook_RevisionMismatchIsUnsupportedVersion`: 레벨을 쿠킹한 뒤 prefab만 다시 쿠킹해 키가 달라지면, 게임 로드에서 그 배치가 `UnsupportedVersion`·`PrefabCookedRevisionMismatch`다.
+- `PrefabCook_BaseChangeRecooksDependents`: 기준·중첩 원천을 바꾸면 쓰는 prefab과 배치 레벨의 cookKey가 바뀐다. 중첩 본문 타입 기본값만 바꿔도 레벨 cookKey가 바뀐다. 아무것도 바꾸지 않으면 그대로다.
+- `LevelCook_PlacementPayloadSoftValuesAreDependencies`
+- `LevelCook_PlacementOrphanOverrideFails`
+- `LevelCook_EditorOnlyNodeOverridesDropped`
+
+PF8c:
+
+- `PrefabCook_SplitsOver4096IntoPartialGraphs`
+- `PrefabSpawn_PartialGraphCrossReferences`(강한 import·weak 행)

@@ -45,7 +45,7 @@ TileTexel ClassifyTexel(const ShadingModelSceneReadback& run, rocks::IntVec2 tex
     }
 
     const rocks::render::GBufferSurface stored =
-        rocks::render::DecodeGBuffer(texels, run.clearCoatBottomNormal);
+        rocks::render::DecodeGBuffer(texels, {run.clearCoatBottomNormal});
     out.scatter =
         stored.shadingModel == static_cast<rocks::uint32>(rocks::ShadingModel::SubsurfaceProfile);
     if (!out.scatter) {

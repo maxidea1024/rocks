@@ -112,6 +112,13 @@ void EncodeCustomData(const GBufferSurface& surface, bool clearCoatBottomNormal,
         // UE EncodeSubsurfaceProfile — (profile, 0, 0), a = opacity.
         d[0] = QuantizeByte(surface.subsurfaceProfile);
         d[3] = QuantizeByte(surface.opacity);
+    } else if (model == ShadingModel::Hair) {
+        // UE ShadingModelsMaterial.ush:132–137(32.11절 RS9c): xy = oct(법선) × 0.5 + 0.5, z =
+        // Backlit, w = 0.
+        const Octahedral code = EncodeOctahedral(surface.normal);
+        d[0] = QuantizeByte(code.x * 0.5f + 0.5f);
+        d[1] = QuantizeByte(code.y * 0.5f + 0.5f);
+        d[2] = QuantizeByte(surface.customData0);
     } else if (model == ShadingModel::Eye) {
         // UE ShadingModelsMaterial.ush:148–196(IRIS_NORMAL 0 — 32.10절 RS9b5a): (profile,
         // IrisPlaneNormal 팔면체 코드, 1 − IrisMask).
@@ -151,6 +158,9 @@ void DecodeCustomData(const uint8 (&d)[4], bool clearCoatBottomNormal,
     } else if (model == ShadingModel::SubsurfaceProfile) {
         surface.subsurfaceProfile = channel(0);
         surface.opacity = channel(3);
+    } else if (model == ShadingModel::Hair) {
+        // Backlit만 되돌린다(셰이더와 같다 — 조명은 GBuffer A 법선).
+        surface.customData0 = channel(2);
     } else if (model == ShadingModel::Eye) {
         // Eye 인코딩의 역이다: IrisMask = 1 − D.a, IrisDistance = 저장한 B r(셰이더
         // GBufferSurfaceAttributes와 같다).
@@ -204,6 +214,9 @@ GBufferSurface ApplyShadingModelSurfaceRules(GBufferSurface surface) noexcept {
         surface.roughness = detail::HlslClamp(surface.roughness, 0.0f, ClearCoatMaxBottomRoughness);
     } else if (model == ShadingModel::Cloth) {
         surface.customData0 = detail::HlslSaturate(surface.customData0);
+    } else if (model == ShadingModel::Hair) {
+        // UE Backlit saturate(32.11절 RS9c).
+        surface.customData0 = detail::HlslSaturate(surface.customData0);
     } else if (model == ShadingModel::Eye) {
         // UE IrisMask·IrisDistance saturate(32.10절 RS9b5a) — opacity 문턱 규칙은 없다.
         surface.customData0 = detail::HlslSaturate(surface.customData0);
@@ -227,7 +240,10 @@ GBufferSurface ApplyShadingModelSurfaceRules(GBufferSurface surface) noexcept {
     return surface;
 }
 
-GBufferTexels EncodeGBuffer(const GBufferSurface& surface, bool clearCoatBottomNormal) noexcept {
+GBufferTexels EncodeGBuffer(const GBufferSurface& surface,
+                            const GBufferShaderSettings& settings) noexcept {
+    const bool clearCoatBottomNormal = settings.clearCoatBottomNormal;
+    const bool eye = surface.shadingModel == static_cast<uint32>(ShadingModel::Eye);
     GBufferTexels texels;
     if (surface.shadingModel == static_cast<uint32>(ShadingModel::Unlit)) {
         // UE SetGBufferForUnlit — B.a = Unlit 번호(0), 나머지 0.
@@ -242,11 +258,14 @@ GBufferTexels EncodeGBuffer(const GBufferSurface& surface, bool clearCoatBottomN
     texels.a = x | (y << GBufferGreenShift) | (z << GBufferBlueShift) | (w << GBufferAlphaShift);
 
     // Eye는 B r에 IrisDistance를 쓴다(UE GBuffer.Metallic = IrisDistance — 32.10절 RS9b5a).
-    const float storedMetallic = surface.shadingModel == static_cast<uint32>(ShadingModel::Eye)
-                                     ? surface.customData1
-                                     : surface.metallic;
+    // 홍채 법선 설정의 Eye는 B r·g에 caustic 법선 코드를 쓴다(32.10.4절 RS9b5b).
+    const float storedMetallic = !eye                  ? surface.metallic
+                                 : settings.irisNormal ? surface.irisCausticCode.x
+                                                       : surface.customData1;
+    const float storedSpecular =
+        eye && settings.irisNormal ? surface.irisCausticCode.y : surface.specular;
     const Color material =
-        LinearColor(storedMetallic, surface.specular, surface.roughness, 0.0f).QuantizeRound();
+        LinearColor(storedMetallic, storedSpecular, surface.roughness, 0.0f).QuantizeRound();
     texels.b[0] = material.r;
     texels.b[1] = material.g;
     texels.b[2] = material.b;
@@ -264,7 +283,9 @@ GBufferTexels EncodeGBuffer(const GBufferSurface& surface, bool clearCoatBottomN
     return texels;
 }
 
-GBufferSurface DecodeGBuffer(const GBufferTexels& texels, bool clearCoatBottomNormal) noexcept {
+GBufferSurface DecodeGBuffer(const GBufferTexels& texels,
+                             const GBufferShaderSettings& settings) noexcept {
+    const bool clearCoatBottomNormal = settings.clearCoatBottomNormal;
     GBufferSurface surface;
     const Vec3 encoded(
         DequantizeUnorm(texels.a & GBufferNormalMax, GBufferNormalMax),
@@ -284,6 +305,12 @@ GBufferSurface DecodeGBuffer(const GBufferTexels& texels, bool clearCoatBottomNo
     // D는 D 모델만 읽는다(UE HasCustomGBufferData ? D : 0 — 셰이더 DecodeGBuffer와 같다).
     if (ShadingModelUsesGBufferD(surface.shadingModel)) {
         DecodeCustomData(texels.d, clearCoatBottomNormal, surface);
+        if (settings.irisNormal && surface.shadingModel == static_cast<uint32>(ShadingModel::Eye)) {
+            // B r·g는 caustic 법선 코드, 조명 specular는 0.25다(32.10.4절 RS9b5b).
+            surface.irisCausticCode = Vec2(surface.metallic, surface.specular);
+            surface.specular = IrisNormalSpecular;
+            surface.customData1 = 0.0f;
+        }
     }
 
     return surface;

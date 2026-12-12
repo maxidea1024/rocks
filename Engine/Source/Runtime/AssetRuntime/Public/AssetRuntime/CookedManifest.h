@@ -93,7 +93,10 @@ inline constexpr uint32 CookedManifestFlagsMask = 1;
 // 헤더 셰이더 설정 비트다(v8 — 프로필 shaderSettings, Docs/Design/Renderer 32.4절 RS9a2). 런타임이
 // 렌더러 설정(RendererDesc)과 엔진 셰이더 퍼뮤테이션을 이 값으로 고른다. 그 밖의 bit는 손상이다.
 inline constexpr uint32 CookedManifestShaderSettingClearCoatBottomNormal = 1u << 0;
-inline constexpr uint32 CookedManifestShaderSettingsMask = 1u;
+// Eye 홍채 법선(32.10.4절 RS9b5b — UE r.IrisNormal)이다.
+inline constexpr uint32 CookedManifestShaderSettingIrisNormal = 1u << 1;
+inline constexpr uint32 CookedManifestShaderSettingsMask =
+    CookedManifestShaderSettingClearCoatBottomNormal | CookedManifestShaderSettingIrisNormal;
 
 // 진단의 위반 칸이다(AssetDiagnostic::section에 둔다 — AS 10.1절 2). 패키지 진단의 섹션 번호와
 // 겹치지 않게 100부터다.

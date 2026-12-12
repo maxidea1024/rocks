@@ -1010,6 +1010,11 @@ VmFaultKind FakeHost::CallNative(VmHostCall& call) noexcept {
         return VmFaultKind::ContractViolation; // async native(대기 — LC6), host 언어 함수(22절)
     }
 
+    // spawn 범위 생성(25장 29.18절 b-D5 — `.run` `spawns`가 클래스를 정했을 때).
+    if (spawnSession_ != nullptr && binding.name.View() == "World.Spawn") {
+        return Spawn(call);
+    }
+
     // 인자 표기: 서술자의 피연산자마다 창의 값을 읽는다.
     StringBuilder<256> text(*allocator_);
     text.Append(binding.name.View()).Append("(");
@@ -1138,6 +1143,79 @@ VmFaultKind FakeHost::CallNative(VmHostCall& call) noexcept {
     Record(text.View());
     if (outOfMemory_) {
         call.Fail(ErrorCode::OutOfMemory);
+    }
+
+    return VmFaultKind::None;
+}
+
+VmFaultKind FakeHost::Spawn(VmHostCall& call) noexcept {
+    if (call.Refs().IsEmpty()) {
+        return VmFaultKind::ContractViolation;
+    }
+
+    VmSession& session = *spawnSession_;
+    auto scope = session.BeginSpawn();
+    if (!scope) {
+        // 깊이 상한은 부른 조각의 예산 초과다(29.18절 b-D3).
+        Record("spawn -> nesting limit");
+        return scope.Error() == ErrorCode::CapacityExceeded ? VmFaultKind::BudgetExceeded
+                                                            : VmFaultKind::ContractViolation;
+    }
+
+    const uint64 handle = NewObject(spawnType_.View());
+    uint64 spawned = 0;
+    StringBuilder<128> text(*allocator_);
+    text.Append("spawn ");
+    FormatHandle(text, handle);
+    text.Append(" -> ");
+    if (handle == 0) {
+        call.Fail(ErrorCode::OutOfMemory);
+    } else if (auto attached = session.AttachInstance(handle, *spawnModule_, spawnClass_, nullptr);
+               !attached) {
+        call.Fail(attached.Error());
+    } else {
+        const uint32 instance = attached.Value();
+        // `$init` → Awake → Enable(spawning). 첫 fault에서 멈추고 뗀다.
+        const char* stage = "init";
+        auto ran = session.RunInit(instance);
+        if (ran && ran.Value().outcome == VmOutcome::Returned) {
+            stage = "awake";
+            ran = session.RunLifecycleHook(instance, BytecodeHookKind::Awake, true, {});
+        }
+
+        if (ran && ran.Value().outcome == VmOutcome::Returned) {
+            stage = "enable";
+            ran = session.RunLifecycleHook(instance, BytecodeHookKind::Enable, true, {});
+        }
+
+        if (!ran) {
+            call.Fail(ran.Error());
+            static_cast<void>(session.Detach(instance));
+        } else if (ran.Value().outcome != VmOutcome::Returned) {
+            text.AppendFormat("{} fault {} (null)", stage, VmFaultKindName(ran.Value().fault.kind));
+            if (auto detached = session.Detach(instance); !detached) {
+                call.Fail(detached.Error());
+            }
+
+            if (FakeObject* object = Find(handle)) {
+                object->alive = false;
+                ++object->generation;
+            }
+        } else {
+            spawned = handle;
+            text.Append("ok");
+        }
+    }
+
+    if (auto ended = session.EndSpawn(scope.Value()); !ended) {
+        call.Fail(ended.Error());
+    }
+
+    call.Refs()[0] = spawned;
+    if (text.HasFailed()) {
+        call.Fail(text.Status().Error());
+    } else if (call.Error() == ErrorCode::None) {
+        Record(text.View());
     }
 
     return VmFaultKind::None;

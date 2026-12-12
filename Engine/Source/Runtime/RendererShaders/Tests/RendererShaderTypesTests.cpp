@@ -118,13 +118,18 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(deferredLighting->renderPaths == shader::ShaderRenderPathDeferred);
     CHECK(deferredLighting->stage == shader::ShaderStagePixel && deferredLighting->flags == 0);
     CHECK(deferredLighting->parameterLayouts.Size() == 3);
-    // ClearCoat 아래 법선 Bool 차원 하나다(32.4절 RS9a2 — 두 값 모두 출시, 켬이 퍼뮤테이션 id 1).
-    REQUIRE(deferredLighting->permutation.dimensions.Size() == 1);
+    // ClearCoat 아래 법선·Eye 홍채 법선 Bool 차원 둘이다(32.4절 RS9a2·32.10.4절 RS9b5b — 모든 값
+    // 출시, 퍼뮤테이션 id 비트 1·2).
+    REQUIRE(deferredLighting->permutation.dimensions.Size() == 2);
     CHECK(deferredLighting->permutation.dimensions[0].kind == shader::ShaderPermutationKind::Bool &&
           deferredLighting->permutation.dimensions[0].defineName ==
               StringView("CLEAR_COAT_BOTTOM_NORMAL") &&
           !deferredLighting->permutation.dimensions[0].developmentOnly);
+    CHECK(deferredLighting->permutation.dimensions[1].kind == shader::ShaderPermutationKind::Bool &&
+          deferredLighting->permutation.dimensions[1].defineName == StringView("IRIS_NORMAL") &&
+          !deferredLighting->permutation.dimensions[1].developmentOnly);
     CHECK(render::DeferredLightingClearCoatBottomNormal == 1);
+    CHECK(render::DeferredLightingIrisNormal == 2);
     // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b, 산란 모드 32.8.5절 RS9b3c — 파라미터 셋(View·
     // SubsurfaceRecombine 상수·자원), 퍼뮤테이션 없음 — 모드는 draw 상수)다.
     const shader::ShaderTypeDesc* recombine = FindType("SubsurfaceRecombinePixel");
@@ -343,16 +348,17 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         }
 
         CHECK(hzbCombinations == expected.hzbPermutations);
-        // 두 경로를 쿠킹하면 Deferred 조명 PS 퍼뮤테이션 둘(ClearCoat 아래 법선 — 32.4절 RS9a2),
-        // SubsurfaceProfile 재합성 PS 하나(32.6.13절 RS9b2b), 화면 AO CS 여섯, 산란 타일 분류 CS
-        // 둘(32.8.3절 RS9b3a)과 setup·분리형 CS 둘(32.8.4절 RS9b3b)이 더해진다(정점 입력 축 없음).
+        // 두 경로를 쿠킹하면 Deferred 조명 PS 퍼뮤테이션 넷(ClearCoat 아래 법선·Eye 홍채 법선
+        // — 32.4절 RS9a2·32.10.4절 RS9b5b), SubsurfaceProfile 재합성 PS 하나(32.6.13절 RS9b2b),
+        // 화면 AO CS 여섯, 산란 타일 분류 CS 둘(32.8.3절 RS9b3a)과 setup·분리형 CS 둘(32.8.4절
+        // RS9b3b)이 더해진다(정점 입력 축 없음).
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 19;
+        constexpr usize DeferredOnlyTypeCount = 21;
         CHECK(withDeferred.Size() == combinations.Size() + DeferredOnlyTypeCount);
     }
 
@@ -481,9 +487,9 @@ TEST(RendererShaders_MaterialFilterTable) {
                                       MaterialDomain::DeferredDecal};
     const BlendMode blends[] = {BlendMode::Opaque, BlendMode::Masked, BlendMode::Translucent,
                                 BlendMode::Additive};
-    // RS1d(24.5절)부터 Unlit·DefaultLit, RS9a1(32.3절)부터 GBuffer D 모델 넷을 지원한다 — Hair가
-    // 섞이면 지원하지 않는다. GBuffer D 모델은 MRT 4 형식(GLES)에서 GBuffer 타입을 컴파일하지
-    // 않는다.
+    // RS1d(24.5절)부터 Unlit·DefaultLit, RS9a1(32.3절)부터 GBuffer D 모델(RS9b5a Eye·RS9c
+    // Hair까지)을 지원한다 — SingleLayerWater가 섞이면 지원하지 않는다. GBuffer D 모델은 MRT 4
+    // 형식(GLES)에서 GBuffer 타입을 컴파일하지 않는다.
     const uint32 shadingModels[] = {0u,
                                     Bit(ShadingModel::Unlit),
                                     Bit(ShadingModel::DefaultLit),
@@ -493,10 +499,13 @@ TEST(RendererShaders_MaterialFilterTable) {
                                     Bit(ShadingModel::ClearCoat) | Bit(ShadingModel::Cloth) |
                                         Bit(ShadingModel::TwoSidedFoliage),
                                     Bit(ShadingModel::Hair),
-                                    Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::Hair)};
+                                    Bit(ShadingModel::SingleLayerWater),
+                                    Bit(ShadingModel::DefaultLit) |
+                                        Bit(ShadingModel::SingleLayerWater)};
     const uint32 supportedModels = Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit) |
                                    Bit(ShadingModel::Subsurface) | Bit(ShadingModel::ClearCoat) |
-                                   Bit(ShadingModel::TwoSidedFoliage) | Bit(ShadingModel::Cloth);
+                                   Bit(ShadingModel::TwoSidedFoliage) | Bit(ShadingModel::Cloth) |
+                                   Bit(ShadingModel::Hair);
     const uint32 customDataModels =
         supportedModels & ~(Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit));
     const MaterialCapabilityTier tiers[] = {
@@ -609,7 +618,7 @@ TEST(RendererShaders_MaterialFilterTable) {
         }
     }
 
-    CHECK(checked == 5u * 3u * 4u * 9u * 3u * 32u);
+    CHECK(checked == 5u * 3u * 4u * 10u * 3u * 32u);
     // 형식 조건의 두 갈래가 모두 표에 있다: GLES는 MRT 4(D 모델 GBuffer 없음), 나머지는 MRT 8.
     CHECK(formats[4].limits.renderTargets < render::GBufferPassTargetsWithCustomData &&
           formats[0].limits.renderTargets >= render::GBufferPassTargetsWithCustomData);

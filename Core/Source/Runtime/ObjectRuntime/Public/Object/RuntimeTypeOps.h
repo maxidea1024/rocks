@@ -601,6 +601,13 @@ struct RuntimeStructFieldOps {
 // 함수이며 아무 스레드에서나 불린다(graph 1단계는 Validate 스레드). 실패는 그 로드의 실패이고,
 // 로드는 결과를 신뢰하지 않고 envelope·TLV를 다시 검사한다.
 //
+// prefab override 문맥(Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md M9)에서도 불린다. 그때
+// sourceRecord는 override 항목만 담은 부분 Record다.
+//   - 참조 값(U32)은 prefab 주소 번호다(graph 로드에서는 노드 번호). 값으로만 옮기고 해석하지
+//     않는다.
+//   - 없는 필드는 "모름"(원형 값)이다. 기본값이 아니다. 없는 필드에서 값을 만들지 않는다(만들면
+//     그 값이 원형의 올바른 값을 덮는다).
+//
 // 사용 예(v1의 옛 필드를 새 ID로 옮기는 클래스 — ROCKS_CLASS(Version = 2)):
 //   static Result<Array<uint8>> Migrate(Allocator& allocator, TypeId type, uint32 from,
 //                                       uint32 to, Span<const uint8> record) noexcept;

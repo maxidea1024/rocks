@@ -31,7 +31,7 @@ public:
         }
 
         head_ = &tag;
-        if (bound_ != nullptr) {
+        if (boundCount_ != 0) {
             Log::Error(LogNativeTags,
                        "C++ tag '{Tag}' from module '{Module}' was registered after the tag "
                        "dictionary was built; "
@@ -56,35 +56,78 @@ public:
         tag.next_ = nullptr;
     }
 
-    uint32 Bind(const TagDictionary& dictionary) noexcept {
+    NativeTagBindReport Bind(const TagDictionary& dictionary) noexcept {
         platform::LockGuard lock(mutex_);
-        bound_ = &dictionary;
-        uint32 missing = 0;
+        NativeTagBindReport report;
+        for (uint32 index = 0; index < boundCount_; ++index) {
+            if (bound_[index] == &dictionary) {
+                report.bound = true;
+                return report;
+            }
+        }
+
+        if (boundCount_ == MaxBoundTagDictionaries) {
+            Log::Error(LogNativeTags,
+                       "A tag dictionary was not bound: {Count} dictionaries are already bound "
+                       "(one per engine in this process)",
+                       boundCount_);
+            return report;
+        }
+
+        if (boundCount_ == 0) {
+            report.missing = AssignIds(dictionary);
+            report.bound = true;
+            bound_[boundCount_++] = &dictionary;
+            return report;
+        }
+
+        // 번호는 프로세스에 하나다. 둘째 사전은 같은 이름이 같은 번호인지 확인하고, 하나라도
+        // 다르면 결합하지 않는다(번호를 바꾸면 결합한 다른 사전의 Engine 비교가 틀린다).
         for (NativeTag* tag = head_; tag != nullptr; tag = tag->next_) {
-            const TagId found = dictionary.Find(tag->Name());
-            if (found.IsValid() && dictionary.Name(found) == tag->Name()) {
-                tag->id_ = found;
+            const TagId found = FindExact(dictionary, tag->Name());
+            if (found == tag->id_) {
                 continue;
             }
 
-            tag->id_ = TagId{};
-            ++missing;
+            ++report.mismatched;
             Log::Error(LogNativeTags,
-                       "C++ tag '{Tag}' from module '{Module}' is not in the tag dictionary; its "
-                       "id stays 0",
-                       tag->Name(), tag->Module());
+                       "C++ tag '{Tag}' from module '{Module}' has id {Id} in another engine's tag "
+                       "dictionary but {Other} in this one; tag dictionaries in one process must "
+                       "agree",
+                       tag->Name(), tag->Module(), tag->id_.value, found.value);
         }
 
-        return missing;
+        if (report.mismatched != 0) {
+            return report;
+        }
+
+        report.bound = true;
+        bound_[boundCount_++] = &dictionary;
+        return report;
     }
 
     void Unbind(const TagDictionary& dictionary) noexcept {
         platform::LockGuard lock(mutex_);
-        if (bound_ != &dictionary) {
+        uint32 index = 0;
+        while (index < boundCount_ && bound_[index] != &dictionary) {
+            ++index;
+        }
+
+        if (index == boundCount_) {
             return;
         }
 
-        bound_ = nullptr;
+        for (uint32 next = index + 1; next < boundCount_; ++next) {
+            bound_[next - 1] = bound_[next];
+        }
+
+        bound_[--boundCount_] = nullptr;
+        // 결합한 사전은 모두 같은 번호이므로 남은 사전이 있으면 번호를 그대로 둔다(다른 스레드의
+        // Id() 읽기와 겹치는 쓰기가 없다). 마지막 사전이 빠지면 0으로 되돌린다.
+        if (boundCount_ != 0) {
+            return;
+        }
+
         for (NativeTag* tag = head_; tag != nullptr; tag = tag->next_) {
             tag->id_ = TagId{};
         }
@@ -111,9 +154,35 @@ public:
 private:
     NativeTagRegistry() noexcept = default;
 
+    static TagId FindExact(const TagDictionary& dictionary, StringView name) noexcept {
+        const TagId found = dictionary.Find(name);
+        return found.IsValid() && dictionary.Name(found) == name ? found : TagId{};
+    }
+
+    // 모든 선언의 번호를 dictionary에서 채운다(잠금 안). 사전에 없는 선언 수를 돌려준다.
+    uint32 AssignIds(const TagDictionary& dictionary) noexcept {
+        uint32 missing = 0;
+        for (NativeTag* tag = head_; tag != nullptr; tag = tag->next_) {
+            tag->id_ = FindExact(dictionary, tag->Name());
+            if (tag->id_.IsValid()) {
+                continue;
+            }
+
+            ++missing;
+            Log::Error(LogNativeTags,
+                       "C++ tag '{Tag}' from module '{Module}' is not in the tag dictionary; its "
+                       "id stays 0",
+                       tag->Name(), tag->Module());
+        }
+
+        return missing;
+    }
+
     platform::Mutex mutex_;
     NativeTag* head_ = nullptr;
-    const TagDictionary* bound_ = nullptr;
+    // 결합한 사전이다(결합 순서). 첫 칸이 번호를 준 사전이다.
+    const TagDictionary* bound_[MaxBoundTagDictionaries] = {};
+    uint32 boundCount_ = 0;
 };
 
 NativeTag::NativeTag(const char* name, const char* module) noexcept : name_(name), module_(module) {
@@ -124,7 +193,7 @@ NativeTag::~NativeTag() {
     NativeTagRegistry::Get().Unlink(*this);
 }
 
-uint32 BindNativeTags(const TagDictionary& dictionary) noexcept {
+NativeTagBindReport BindNativeTags(const TagDictionary& dictionary) noexcept {
     return NativeTagRegistry::Get().Bind(dictionary);
 }
 

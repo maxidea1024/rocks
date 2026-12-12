@@ -1,0 +1,81 @@
+# Spawn scope (ScriptRuntime 25 29.18 b-D3-b-D5): `World.Spawn()` opens a spawn scope and runs the new
+# instance's `$init`, Awake and Enable nested inside the calling fragment (logs in order, fields visible at
+# once, budget and call depth shared). Nested writes raise no Changed and nested emits are delivered after
+# the calling fragment; a nested fault fails the spawn (null) and drops only that entry's emits; the
+# nesting limit faults the caller with BudgetExceeded.
+new #1 Maker -> ok (0 steps)
+new #2 Maker -> ok (0 steps)
+hook #1 Enable -> ok (0 steps)
+hook #2 Enable -> ok (0 steps)
+Maker.Watch(#2, #1) -> void (3 steps)
+spawns Child -> ok
+Maker.Make(#1) -> void (61 steps)
+  log info "before"
+  log info "child awake"
+  log info "child enable"
+  log info "after 11 AE"
+  log info "heard started"
+  log info "heard ready"
+  log info "value changed"
+  host spawn #4 -> ok
+  deliver #2 Maker.on Source.Started -> ok (4 steps)
+  deliver #1 Maker.on Kid.Ready -> ok (4 steps)
+  deliver #1 Maker.on Kid.Value.Changed -> ok (4 steps)
+Maker.Bump(#1) -> void (11 steps)
+  log info "value changed"
+  deliver #1 Maker.on Kid.Value.Changed -> ok (4 steps)
+spawns Broken -> ok
+Maker.Make(#1) -> void (25 steps)
+  log info "before"
+  log error "broken awake"
+  log info "after null"
+  log info "heard started"
+  log info "value changed"
+  host spawn #5 -> awake fault AssertFailed (null)
+  deliver #2 Maker.on Source.Started -> ok (4 steps)
+  deliver #1 Maker.on Kid.Value.Changed -> ok (4 steps)
+spawns Looper -> ok
+Maker.Make(#1) -> fault BudgetExceeded at 13:15 (1000000 steps)
+  log info "before"
+  log info "heard started"
+  host spawn #6 -> awake fault BudgetExceeded (null)
+  deliver #2 Maker.on Source.Started -> ok (4 steps)
+spawns Chain -> ok
+Maker.Make(#1) -> void (144 steps)
+  log info "before"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "chain enable"
+  log info "after null"
+  log info "heard started"
+  host spawn -> nesting limit
+  host spawn #22 -> enable fault BudgetExceeded (null)
+  host spawn #21 -> ok
+  host spawn #20 -> ok
+  host spawn #19 -> ok
+  host spawn #18 -> ok
+  host spawn #17 -> ok
+  host spawn #16 -> ok
+  host spawn #15 -> ok
+  host spawn #14 -> ok
+  host spawn #13 -> ok
+  host spawn #12 -> ok
+  host spawn #11 -> ok
+  host spawn #10 -> ok
+  host spawn #9 -> ok
+  host spawn #8 -> ok
+  host spawn #7 -> ok
+  deliver #2 Maker.on Source.Started -> ok (4 steps)

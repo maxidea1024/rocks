@@ -203,7 +203,7 @@ TEST(RenderMaterial_VerdictsAndSectionStates) {
     Bench bench;
     REQUIRE(bench.ready);
     renderer_test::TestMaterialOptions hair;
-    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::Hair);
+    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
     renderer_test::TestMaterialOptions collection;
     collection.usesCollection = true;
     renderer_test::TestMaterialOptions corrupt;
@@ -303,7 +303,7 @@ TEST(RenderMaterial_SkipSectionLeavesEveryPass) {
     REQUIRE(bench.ready);
     renderer_test::TestMaterial unlit(bench.allocator, {});
     renderer_test::TestMaterialOptions hair;
-    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::Hair);
+    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
     renderer_test::TestMaterial lit(bench.allocator, hair);
     REQUIRE(bench.AddMaterial(Material(0), unlit));
     REQUIRE(bench.AddMaterial(Material(1), lit));
@@ -742,7 +742,7 @@ TEST(RenderMaterial_EngineDefaultSubstitutes) {
     Bench bench;
     REQUIRE(bench.ready);
     renderer_test::TestMaterialOptions hair;
-    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::Hair);
+    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
     renderer_test::TestMaterial unsupported(bench.allocator, hair);
     renderer_test::TestMaterial fallback(bench.allocator, {});
     renderer_test::TestMaterial other(bench.allocator, {});

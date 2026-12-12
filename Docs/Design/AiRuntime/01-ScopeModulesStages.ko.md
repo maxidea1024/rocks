@@ -53,6 +53,8 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | `UBehaviorTree`·`UBTNode`·`UBTCompositeNode`·`UBTTaskNode`·`UBTDecorator`·`UBTService`·`UBTAuxiliaryNode` | `BehaviorTree`·`BtNode`·`BtCompositeNode`·`BtTaskNode`·`BtDecorator`·`BtService`·`BtAuxiliaryNode` |
 | `UBehaviorTreeComponent`·`UBehaviorTreeManager` | `BehaviorTreeComponent`·`BehaviorTreeManager` |
 | `UBTComposite_Selector` 등 | `BtSelector`·`BtSequence`·`BtSimpleParallel`, `BtDecoratorBlackboard`·…, `BtTaskMoveTo`·…, `BtServiceDefaultFocus`(접두 `Bt` + 종류 이름) |
+| `FBehaviorTreeInstance`·`FBehaviorTreeInstanceId`·`FBTNodeIndex`·`FBehaviorTreeSearchData`·`FBehaviorTreeSearchUpdate` | `BtInstance`·`BtInstanceId`·`BtNodeIndex`·`BtSearchData`·`BtSearchUpdate` |
+| `FAIMessage`·`FAIMessageObserver`·`UBrainComponent::AIMessage_*` | `AiMessage`·`AiMessageObserver`·`AiMessageNames::*`(Gameplay — AID18) |
 | `UGameplayTask`·`UGameplayTasksComponent` | `GameplayTask`·`GameplayTasksComponent` |
 | `UAITask`·`UAITask_MoveTo` | `AiTask`·`AiTaskMoveTo` |
 | `UAIPerceptionSystem`·`UAIPerceptionComponent`·`UAIPerceptionStimuliSourceComponent` | `AiPerceptionSystem`·`AiPerceptionComponent`·`AiPerceptionStimuliSourceComponent`(CD24) |
@@ -74,7 +76,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AI9 | gameplay debugger·디버그 표시(`GameplayDebugDrawComponent`·`EqsDrawComponent`), behavior tree 실행 기록 | CR23(렌더 RS13) |
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(AI1 = 2장).
-- AI2는 AI2a(에셋·노드·template — 3장), AI2b(실행기 핵심 — 4장), AI2c(관찰자 중단·병렬 — 5장), AI2d(하위 트리·일시 정지·자원 잠금·AiController — 6장)로 나눈다(UE `BehaviorTreeComponent.cpp` 3600줄).
+- AI2는 AI2a(에셋·노드·template — 3장), AI2b(실행기 핵심·AI 메시지 — 4장), AI2c(관찰자 중단·병렬 — 5장), AI2d(하위 트리·일시 정지·자원 잠금·AiController — 6장)로 나눈다(UE `BehaviorTreeComponent.cpp` 3600줄).
 - EIP 19절의 Rocks 확장(AI LOD 갱신 주기 60/20/5/1Hz 분산, AI worker, decision version)은 UE에 없는 몫이라 AI9 뒤 측정으로 정한다.
 
 ### 1.6 결정
@@ -96,9 +98,16 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID13 | template은 요청 트리와 정적 하위 트리를 함께 담은 묶음(`BehaviorTreeTemplateSet`)이다. 하위 트리는 묶음 안 번호로 가리킨다(3.6절) | 정적 하위 트리는 Hard 참조라 함께 로드된다. 번호로 가리키면 하위 트리 순환이 `SharedPtr` 순환이 되지 않는다 |
 | AID14 | composite 자식 연결의 decorator(UE `FBTCompositeChild::Decorators`·`DecoratorOps`)는 자식 노드(`BtCompositeNode`·`BtTaskNode`)에 둔다. 뿌리 노드의 decorator가 UE `RootDecorators`다(3.3·3.4절) | 노드의 부모는 하나라 뜻이 같다. Registry 컨테이너를 struct 배열 안에 겹치지 않는다 |
 | AID15 | node memory 배치는 정렬을 지킨다(정렬·크기 내림차순, offset 정렬 올림). 총 크기는 uint32다(3.7절 7) | UE는 4 byte 올림만 하고 정렬을 보지 않는다(구조체 정렬이 4를 넘으면 어긋난다). UE uint16 상한은 Rocks 할당에 필요 없다 |
+| AID16 | node memory 형식은 trivially copyable이다(`BtNodeMemory<T>` `static_assert` — 4.7절) | 실행기가 탐색 되돌림·하위 트리 저장에서 블록을 byte로 복사한다(UE와 같다). 소유 자원이 있으면 복사가 깨지므로 형식에서 막는다 |
+| AID17 | composite 기반 memory(지금·override 자식)는 composite special memory `BtCompositeMemory { int16, int16 }`다(4.7절) | 파생 composite memory가 기반 struct를 상속하지 않아도 된다. 가지 255(3.7절 3)를 담는다 |
+| AID18 | AI 메시지(`AiMessage`·관찰자·보내기)는 Gameplay `BrainComponent` 쪽에 둔다(4.10절) | Rocks `BrainComponent`는 Gameplay에 있고(ERD122) 경로 추종 컴포넌트가 이동 끝 메시지를 보낸다. Gameplay는 Ai를 모른다 |
+| AID19 | `BehaviorTreeComponent::StartTree`는 template 묶음을 받는다. 에셋에서 묶음을 만드는 관리자와 기본 트리 에셋은 AI2d다(4.4절) | World 객체는 에셋을 Borrow 밖에서 쥐지 않는다(1.3절). 실행기 시험은 에셋 로드 없이 묶음으로 한다 |
+| AID20 | 탐색 번호와 service 간격 난수는 component마다다(`RandomStream`, seed 지정 — 4.8절) | 전역 가변 상태를 두지 않고, 시험·재현이 결정적이다 |
 
 ### 1.7 개정 이력
 
+- 개정 7(2026-12-12): AI2b 설계 — 실행기 `BehaviorTreeComponent` 핵심(4장: 형식, 시작·정지, 실행 요청과 탐색, task 실행·중단, node memory, 보조 노드·Tick 일정, branch action 미루기, 실행 중 할당 실패), AI 메시지를 Gameplay에(4.10절), 가지 연산 수 상한(3.7절 3), 결정 AID16–AID20.
+- 개정 6(2026-12-12): AI2a 구현 — 구현에서 정한 세부를 3장에 반영(실행 노드 view·`MakeNode`, 부모·깊이·가지 번호, 자식 수 상한, composite·task가 아닌 자식, 종류 불일치·정렬 오류, special memory 정렬, 시험 fixture 모듈 `AiTestFixtures`).
 - 개정 5(2026-12-12): AI2 나눔(AI2a–AI2d)과 AI2a 설계 — behavior tree 에셋·에셋 노드 클래스·실행 노드·template 묶음·template 만들기·패키지(3장), 결정 AID12(노드 형태)–AID15.
 - 개정 4(2026-12-12): AI1b 설계 — Struct key(2.11.1절), 기본 blackboard 에셋 로드(2.11.2절 — `ComponentBlackboardAssetSlot`), 패키지 왕복(2.11.3절), UE와 다른 점 16–18(2.9절), Ai private 의존.
 - 개정 3(2026-12-12): AI1a 구현 — 동기 등록을 UE처럼 부모 사슬 전체로(2.8절), 동기 초기 복사는 자기 에셋 key만(2.5절), key 선택자 `InitSelection`의 부모 덮어쓰기(2.7절), 중복 key 검사를 사슬 전체로(2.4절), 설명 문자열 세부(2.2절), component API 이름 `Brain()`·시험 함수(2.5절), UE와 다른 점 12–15(2.9절). 모듈 할당기를 두지 않는다.

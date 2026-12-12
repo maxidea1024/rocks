@@ -66,6 +66,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ShaderSettings::irisNormal",
+      "id": "25411d2d621444d0996bb25e173964cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TargetProfile::audioCook",
       "id": "0b875976bfb241f3ae13df05a190fa30",
       "aliases": [],

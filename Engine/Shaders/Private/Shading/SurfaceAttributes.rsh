@@ -17,6 +17,7 @@ static const uint ShadingModelSubsurfaceProfile = SHADINGMODEL_SUBSURFACE_PROFIL
 static const uint ShadingModelTwoSidedFoliage = SHADINGMODEL_TWOSIDED_FOLIAGE;
 static const uint ShadingModelCloth = SHADINGMODEL_CLOTH;
 static const uint ShadingModelEye = SHADINGMODEL_EYE;
+static const uint ShadingModelHair = SHADINGMODEL_HAIR;
 // RenderData ShadingModel::SingleLayerWater(UE MSM_SingleLayerWater) — DBuffer를 받지 않는다(30.5절
 // RS7d3).
 static const uint ShadingModelSingleLayerWater = SHADINGMODEL_SINGLE_LAYER_WATER;
@@ -74,8 +75,11 @@ struct SurfaceAttributes {
     float subsurfaceProfile;
     // Eye IrisPlaneNormal의 팔면체 코드(GBuffer D yz 값 — 32.10절 RS9b5a, UE ShadingModelsMaterial.ush:191–194)다.
     // TangentOutput 출력이 있으면 octahedron(normalize(출력)) × 0.5 + 0.5, 없으면 0(UE CustomData 기본값 —
-    // 해독이 (0, 0, −1))이다. Eye만 읽는다(customData0 = IrisMask, customData1 = IrisDistance).
+    // 해독이 (0, 0, −1))이다. Eye만 읽는다(customData0 = IrisMask, customData1 = IrisDistance). IRIS_NORMAL이면
+    // 홍채 법선의 픽셀 법선 기준 차이 코드다(32.10.4절 RS9b5b — Shading/IrisNormal.rsh).
     float2 irisPlaneNormalCode;
+    // IRIS_NORMAL Eye의 caustic 법선 차이 코드(GBuffer B r·g 값 — 32.10.4절 RS9b5b)다. 끄면 읽지 않는다.
+    float2 irisCausticCode;
 };
 
 // 기본 표면(DefaultLit)이다. normal·tangent·clearCoatBottomNormal 기본값은 world 축이다 — 머티리얼
@@ -100,5 +104,6 @@ SurfaceAttributes DefaultSurfaceAttributes() {
     surface.clearCoatBottomNormal = float3(0.0, 0.0, 1.0);
     surface.subsurfaceProfile = 0.0;
     surface.irisPlaneNormalCode = float2(0.0, 0.0);
+    surface.irisCausticCode = float2(0.0, 0.0);
     return surface;
 }

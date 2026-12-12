@@ -375,6 +375,7 @@
     {symbol: "BlackboardKeyType", name: "stringDefault", reason: "default value of a String blackboard key: game data the decorators compare, not display text"},
     {symbol: "BodyCollisionDefaults", name: "profileName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "BoneInfo", name: "exportName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "BtNode", name: "nodeName", reason: "designer label of a behavior tree node used in logs and the debugger (UE FString NodeName), not translated"},
     {symbol: "ChannelResponse", name: "channel", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "CinematicCameraSettings", name: "defaultCropPresetName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "CinematicCameraSettings", name: "defaultFilmbackPreset", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},

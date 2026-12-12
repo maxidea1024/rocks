@@ -33,6 +33,8 @@
 #include "/Engine/Private/Shading/DiffuseTerms.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
+#include "/Engine/Private/Shading/IrisNormal.rsh"
+#include "/Engine/Private/Shading/HairShading.rsh"
 #include "/Engine/Private/Shading/SubsurfaceProfileShading.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 
@@ -671,8 +673,14 @@ ForwardDirectLightingTerms ForwardEyeBxDF(ShadingParameters shading, float3 N, f
     terms.diffuse = float3(0.0, 0.0, 0.0);
     const float irisMask = shading.customData0;
     const float irisDistance = shading.customData1;
-    const float3 irisNormal = shading.irisPlaneNormal;
+#if IRIS_NORMAL
+    // 두 법선은 픽셀 법선 기준 차이 코드다(32.10.4절 RS9b5b — UE ShadingModels.ush:962–968).
+    const float3 causticNormal = DecodeIrisNormalDelta(shading.irisCausticCode, N);
+    const float3 irisNormal = DecodeIrisNormalDelta(shading.irisPlaneNormalCode, N);
+#else
+    const float3 irisNormal = DecodeOctahedral(shading.irisPlaneNormalCode * 2.0 - 1.0);
     const float3 causticNormal = normalize(lerp(irisNormal, -N, irisMask * irisDistance));
+#endif
     ForwardBxDFContext context = InitForwardBxDFContext(N, V, area.specularL);
     ForwardSphereMaxNoH(context, area.sphereSinAlpha, false);
     context.NoV = saturate(abs(context.NoV) + 1e-5);
@@ -1066,8 +1074,8 @@ float ForwardSubsurfaceShadowDensity(ShadingParameters shading) {
         return ShadowNoSubsurfaceDensity;
     }
 
-    // Eye는 opacity와 무관하게 1이다(UE ShadowProjectionPixelShader.usf bIsEyeOrHair — 32.10절 RS9b5a).
-    if (shading.shadingModel == ShadingModelEye) {
+    // Eye·Hair는 opacity와 무관하게 1이다(UE ShadowProjectionPixelShader.usf bIsEyeOrHair — 32.10절 RS9b5a·32.11절 RS9c).
+    if (shading.shadingModel == ShadingModelEye || shading.shadingModel == ShadingModelHair) {
         return EyeSubsurfaceShadowDensity;
     }
 
@@ -1148,6 +1156,11 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         terms = ForwardClothBxDF(shading, N, V, area);
     } else if (shading.shadingModel == ShadingModelEye) {
         terms = ForwardEyeBxDF(shading, N, V, area);
+    } else if (shading.shadingModel == ShadingModelHair) {
+        // UE HairBxDF(ShadingModels.ush:110–119): 투과 몫만, SSS 그림자(shadow.y)를 받고 Backlit 입력은 1이다.
+        terms.diffuse = float3(0.0, 0.0, 0.0);
+        terms.specular = float3(0.0, 0.0, 0.0);
+        terms.transmission = area.falloff * HairShading(shading, area.specularL, V, N, shadow.y, 1.0, 0.0);
     } else {
         terms = ForwardDefaultLitTerms(shading, N, V, area);
     }

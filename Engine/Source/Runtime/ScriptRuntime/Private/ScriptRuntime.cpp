@@ -131,12 +131,14 @@ void ScriptRuntime::EventLinkDisconnected(void* context, uint64 publisher,
 
 void ScriptRuntime::FragmentEnded(void* context, bool suppressed) noexcept {
     auto* runtime = static_cast<ScriptRuntime*>(context);
+    runtime->fragmentSpawns_ = 0; // Spawn 상한의 조각 수(29.18절 b-D6)
     if (runtime->eventLinks_ != nullptr) {
         runtime->eventLinks_->EndFragment(suppressed);
     }
 }
 
 void ScriptRuntime::BeginEventStage() noexcept {
+    stageSpawns_ = 0; // Spawn 상한의 단계 수(29.18절 b-D6)
     if (eventLinks_ != nullptr) {
         eventLinks_->BeginStage();
     }
@@ -169,6 +171,59 @@ Result<uint32> ScriptRuntime::DefineHostEvent(const ScriptHostEventDesc& desc) n
     }
 
     return host_.DefineHostEvent(desc);
+}
+
+Result<void> ScriptRuntime::DefineHostFunction(const ScriptHostFunctionDesc& desc) noexcept {
+    // 링크가 정의를 본다(29.18절 b-D6 — DefineHostEvent와 같은 시점 규칙).
+    if (!modules_.IsEmpty()) {
+        Log::Error(LogScriptRuntime,
+                   "Sparks host function '{Function}' must be defined before any module is added",
+                   desc.name);
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return host_.DefineHostFunction(desc);
+}
+
+Result<uint64> ScriptRuntime::BeginSpawnScope() noexcept {
+    if (!session_.Running()) {
+        return Result<uint64>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (fragmentSpawns_ >= ScriptMaxSpawnsPerFragment || stageSpawns_ >= ScriptMaxSpawnsPerStage) {
+        const bool fragment = fragmentSpawns_ >= ScriptMaxSpawnsPerFragment;
+        Log::Error(LogScriptRuntime,
+                   "Sparks spawn refused: more than {Limit} spawns in one {Scope}",
+                   fragment ? ScriptMaxSpawnsPerFragment : ScriptMaxSpawnsPerStage,
+                   fragment ? "execution fragment" : "script stage");
+        return Result<uint64>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    auto scope = session_.BeginSpawn();
+    if (!scope) {
+        if (scope.Error() == ErrorCode::CapacityExceeded) {
+            Log::Error(LogScriptRuntime,
+                       "Sparks spawn refused: spawns nest deeper than {Limit} (an Enable that "
+                       "spawns again)",
+                       sparks::VmMaxSpawnNesting);
+        }
+
+        return scope;
+    }
+
+    ++fragmentSpawns_;
+    ++stageSpawns_;
+    ++spawnScopes_;
+    return scope;
+}
+
+Result<void> ScriptRuntime::EndSpawnScope(uint64 scope) noexcept {
+    if (auto ended = session_.EndSpawn(scope); !ended) {
+        return ended;
+    }
+
+    --spawnScopes_;
+    return Result<void>::Success();
 }
 
 Result<void>

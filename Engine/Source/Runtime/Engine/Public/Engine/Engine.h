@@ -225,6 +225,12 @@ struct EngineConfig {
     double fixedFrameDeltaSeconds = 0.0;
     // 0이 아니면 Run이 이 프레임 수를 실행한 뒤 스스로 종료 요청한다.
     uint64 maxFrames = 0;
+    // 프로세스에 하나인 진단 상태를 이 Engine이 알릴지다(Docs/Design/EngineRuntime 6장 끝). 참이면
+    // 프레임마다 Log::SetFrame(로그·캡처의 프레임 칸)을, 단계가 바뀔 때
+    // platform::SetRunPhase(크래시 기록 단계)를 부른다. 한 프로세스에 Engine이 여럿이고
+    // 프레임·단계를 호스트가 알리면 거짓으로 둔다(예: Rocks Strata Tryout 세션 Engine — 셸 프레임
+    // 번호를 덮어쓰지 않는다).
+    bool publishProcessState = true;
     // 프로세스 모듈 로더다(필수, Docs/Design/ModuleLoader 3.11절 — 보통
     // launch::ApplicationContext::Modules(), 시험은 test::ProcessModules()). Initialize가 엔진
     // TypeRegistry의 타입 등록기(ModuleTypeRegistrations)를 이 로더에 붙여 이미 시작한 모듈의
@@ -335,7 +341,8 @@ struct EngineStats {
 //   client.OnEngineReady. 어느 단계든 실패하면 이미 한 단계를 역순으로 정리하고 Failed가
 //   된다(PostEngineInit 실패는 client.OnEngineShutdown 뒤, OnEngineReady 실패는 Shutdown과 같은
 //   정상 종료 순서).
-// - 종료 순서(계획 3.2절): PendingWork().Shutdown -> BeginShutdown(Subsystem 역순 → hooks) ->
+// - 종료 순서(계획 3.2절): PendingWork()->Shutdown(엔진 묶음의 마지막 사용자일 때) ->
+//   BeginShutdown(Subsystem 역순 → hooks) ->
 //   client.OnEngineShutdown -> 모든
 //   World Shutdown·파괴 -> CompleteInFlightWork(Subsystem 역순 → hooks) -> Subsystem 역순 정리 ->
 //   [엔진 Registry 최종 GC -> hooks.DrainShutdownCleanup]을 둘 다 0이 될 때까지 반복(최대
@@ -352,7 +359,8 @@ struct EngineStats {
 // 로그(Docs/Design/LoggingSystem.ko.md 13절, 카테고리 LogEngine): 초기화 성공·단계별 실패, Run
 // 종료 사유, 종료 시작·완료·실패, World 생성 실패·Tick 실패(연속 실패는 첫 번째와 요약 한 번)·지연
 // 파괴(Debug → WorldDestroyWarnFrames 넘으면 Warning 한 번 → 해소 Info)를 남기고, 초기화 단계마다
-// "Stage", World Tick마다 "World" 문맥을 걸고, 프레임마다 Log::SetFrame을 부른다. LogSystem은
+// "Stage", World Tick마다 "World" 문맥을 걸고, 프레임마다 Log::SetFrame을 부른다
+// (EngineConfig::publishProcessState가 참일 때 — 크래시 기록 단계 SetRunPhase도 같다). LogSystem은
 // 만들거나 설치하지 않는다(호스트가 LogInstallScope로 설치한다). 실패는 여기서 한 번 기록하므로
 // 호스트는 반환된 오류를 다시 기록하지 않는다. 호출 순서 오류(InvalidArgument·Busy)는 기록하지
 // 않는다.
@@ -510,13 +518,16 @@ public:
         return subsystems_.Find(key);
     }
 
-    // 대기 작업 등록소다(Docs/Design/ProgressReporting 8장, UE FAssetCompilingManager). 엔진은 매
-    // 프레임 시작 hook 뒤 ApplyCompleted를 부르고, Shutdown 처음에 Shutdown(남은 일 취소)을
-    // 부른다. 비동기 빌드 모듈이 source를 등록한다. 소유 스레드는 Initialize를 부른 스레드다.
+    // 대기 작업 등록소다(Docs/Design/ProgressReporting 8장, UE FAssetCompilingManager). 엔진 묶음의
+    // Engine 모듈이 소유하는 호스트 서비스라 같은 로더의 Engine·호스트가 모두 같은 등록소를
+    // 본다. 엔진은 매 프레임 시작 hook 뒤 ApplyCompleted를 부르고, 엔진 묶음의 마지막 사용자이면
+    // Shutdown 처음에 Shutdown(남은 일 취소)을 부른다. 비동기 빌드 모듈이 source를 등록한다. 소유
+    // 스레드는 로더 스레드(= 엔진 스레드)다. Initialize가 엔진 묶음을 시작하기 전과 Shutdown이
+    // 묶음을 놓은 뒤에는 nullptr이다.
     //
     // 사용 예(저장 전):
-    //   (void)engine.PendingWork().FinishAll();
-    PendingWorkRegistry& PendingWork() noexcept {
+    //   if (PendingWorkRegistry* work = engine.PendingWork()) { (void)work->FinishAll(); }
+    PendingWorkRegistry* PendingWork() noexcept {
         return pendingWork_;
     }
 
@@ -593,8 +604,6 @@ private:
     ModuleLoader* attachedModules_ = nullptr;
     // 이 Engine이 로더의 엔진 묶음 사용자다(StartEngineGroup 성공).
     bool engineGroupStarted_ = false;
-    // 이 Engine이 등록소를 로더 호스트 서비스로 올렸다(Docs/Design/ProgressReporting 8장 PG5).
-    bool pendingWorkService_ = false;
     // 엔진 이름 pool이다(31.2절). Registry·World보다 먼저 선언해 나중에 소멸시킨다.
     UniquePtr<NamePool> names_;
     // 엔진 태그 사전이다(Tags — 엔진 Registry보다 먼저 빌드하고 이름 pool 다음에 버린다).
@@ -608,15 +617,14 @@ private:
     // GC 표식 scheduler다(17.4절). World보다 먼저 선언해 나중에 소멸시킨다 — Shutdown은 World를
     // 모두 파괴한 뒤 끝낸다.
     UniquePtr<WorkerScheduler> gcScheduler_;
-    // 대기 작업 등록소다(Docs/Design/ProgressReporting 8장). Subsystem보다 먼저 선언해 나중에
-    // 소멸시킨다(source를 등록한 Subsystem이 Deinitialize에서 Unregister한다).
-    PendingWorkRegistry pendingWork_;
+    // 대기 작업 등록소다(Docs/Design/ProgressReporting 8장 — 엔진 묶음의 Engine 모듈 소유, 빌림).
+    // 엔진 묶음을 시작한 뒤 찾고 묶음을 놓기 전에 비운다.
+    PendingWorkRegistry* pendingWork_ = nullptr;
     SubsystemCollection<EngineSubsystem, Engine> subsystems_;
     Array<WorldContext> worlds_;
     EngineTime time_;
     EngineState state_ = EngineState::Uninitialized;
     uint64 lastClock_ = 0;
-    uint64 nextWorldContext_ = 1;
     uint64 frameNanoseconds_ = 0;
     uint64 worldTickNanoseconds_ = 0;
     uint32 initializedSteps_ = 0;
@@ -640,6 +648,8 @@ private:
     bool maxFramesReached_ = false;
     // 설정 Sync가 실패하고 있는지다(연속 실패는 첫 번째만 Error로 남긴다).
     bool settingsSyncFailing_ = false;
+    // 앞 프레임의 대기 작업 적용이 실패했다(연속 실패는 첫 번째만 알린다).
+    bool pendingWorkFailing_ = false;
     // 진단 콘솔 명령을 이 Engine에 묶었다(BindConsoleCommands).
     bool consoleBound_ = false;
 };

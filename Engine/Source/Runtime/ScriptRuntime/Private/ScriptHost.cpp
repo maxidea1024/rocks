@@ -50,6 +50,8 @@ static_assert(sizeof(ContextNames) / sizeof(ContextNames[0]) ==
 
 // 서술자 글자를 만드는 임시 버퍼 크기다(함수 시그니처 하나 — 넘치면 builder가 늘린다).
 constexpr usize DescriptorBytes = 128;
+// host 정의 함수 bind의 거부 사유 inline 크기다(25장 29.18절 b-D6).
+constexpr usize HostFunctionReasonBytes = 256;
 
 Guid GuidOf(const sparks::BytecodeStableId& id) noexcept {
     return Guid{id.high, id.low};
@@ -389,9 +391,9 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
       structMembers_(allocator), images_(allocator), imageSlots_(allocator),
       imageChildren_(allocator), imageStrings_(allocator), imageTexts_(allocator),
       imageBoxes_(allocator), eventBindings_(allocator), hostEvents_(allocator),
-      literalProviders_(allocator), languageFunctions_(allocator), languageEvents_(allocator),
-      locPatterns_(allocator), locKeys_(allocator), locLiterals_(allocator), classNames_(allocator),
-      classNumbers_(allocator) {
+      hostFunctions_(allocator), literalProviders_(allocator), languageFunctions_(allocator),
+      languageEvents_(allocator), locPatterns_(allocator), locKeys_(allocator),
+      locLiterals_(allocator), classNames_(allocator), classNumbers_(allocator) {
 }
 
 void ScriptHost::BindRegistry(ObjectRegistry* registry,
@@ -534,6 +536,14 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         // 거부). 조회는 자기·기반 사슬·구현 interface다(FindFunction).
         if (request.id.IsZero() || request.owner.IsZero()) {
             return refuse(ErrorCode::InvalidArgument, "the engine function has no stable ID");
+        }
+
+        // host 정의 함수가 reflection 함수보다 먼저다(25장 29.18절 b-D2).
+        for (usize at = 0; at < hostFunctions_.Size(); ++at) {
+            if (hostFunctions_[at].owner == GuidOf(request.owner) &&
+                hostFunctions_[at].id == GuidOf(request.id)) {
+                return BindHostFunction(request, at, reason);
+            }
         }
 
         auto function = types.FindFunction(GuidOf(request.owner), GuidOf(request.id));
@@ -1308,6 +1318,79 @@ Result<sparks::VmHostBinding> ScriptHost::BindHostEvent(const sparks::VmBindRequ
     return Out::Success(out);
 }
 
+Result<void> ScriptHost::DefineHostFunction(const ScriptHostFunctionDesc& desc) noexcept {
+    const auto refuse = [&](ErrorCode error, const char* why) noexcept {
+        Log::Error(LogScriptHost, "Sparks host function '{Function}' was not defined: {Reason}",
+                   desc.name, why);
+        return Result<void>::Failure(error);
+    };
+
+    if (desc.owner == TypeId{} || desc.id == Guid{} || desc.bind == nullptr ||
+        desc.call == nullptr) {
+        return refuse(ErrorCode::InvalidArgument,
+                      "the owner type or the stable ID is zero, or a function is null");
+    }
+
+    for (const HostFunction& known : hostFunctions_) {
+        if (known.owner == desc.owner && known.id == desc.id) {
+            return refuse(ErrorCode::AlreadyExists,
+                          "another host function already has this owner and stable ID");
+        }
+    }
+
+    if (hostFunctions_.Size() >= MaxHostFunctions) {
+        return refuse(ErrorCode::CapacityExceeded, "the host function table is full");
+    }
+
+    HostFunction entry(*allocator_);
+    if (!entry.name.TryAssign(desc.name)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    entry.owner = desc.owner;
+    entry.id = desc.id;
+    entry.context = desc.context;
+    entry.bind = desc.bind;
+    entry.call = desc.call;
+    return hostFunctions_.TryPushBack(Move(entry));
+}
+
+Result<sparks::VmHostBinding> ScriptHost::BindHostFunction(const sparks::VmBindRequest& request,
+                                                           usize function,
+                                                           StringBuilderBase& reason) noexcept {
+    using Out = Result<sparks::VmHostBinding>;
+    const HostFunction& defined = hostFunctions_[function];
+    if (!request.typeArgument.IsEmpty()) {
+        reason.AppendFormat("'{}': a host function takes no type argument", request.name);
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    StringBuilder<HostFunctionReasonBytes> why(*allocator_);
+    auto bound = defined.bind(defined.context, request.name, request.descriptor, TypeId{}, why);
+    if (!bound) {
+        if (bound.Error() != ErrorCode::OutOfMemory) {
+            reason.AppendFormat("'{}': {}", request.name,
+                                why.IsEmpty() ? StringView("rejected by the host") : why.View());
+        }
+
+        return Out::Failure(bound.Error());
+    }
+
+    Binding binding;
+    binding.kind = request.kind;
+    binding.name = request.name;
+    binding.language = defined.call;
+    binding.provider = defined.context;
+    binding.providerValue = bound.Value();
+    if (auto pushed = bindings_.TryPushBack(Move(binding)); !pushed) {
+        return Out::Failure(pushed.Error());
+    }
+
+    sparks::VmHostBinding out;
+    out.id = bindings_.Size() - 1;
+    return Out::Success(out);
+}
+
 Result<uint32> ScriptHost::DefineHostEvent(const ScriptHostEventDesc& desc) noexcept {
     const auto refuse = [&](const char* why) noexcept {
         Log::Error(LogScriptHost, "Sparks host event '{Event}' was not defined: {Reason}",
@@ -2051,9 +2134,8 @@ sparks::VmFaultKind ScriptHost::WriteField(sparks::VmHostCall& call, const Bindi
 }
 
 sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
-    // host 언어 함수(22절 a-D3)는 공급자 함수로 간다(엔진 객체를 건드리지 않는다).
-    if (call.Binding() < bindings_.Size() &&
-        bindings_[call.Binding()].kind == sparks::BytecodeRefKind::LanguageFunction) {
+    // host 언어 함수(22절 a-D3)·host 정의 엔진 함수(25장 29.18절 b-D6)는 공급자 함수로 간다.
+    if (call.Binding() < bindings_.Size() && bindings_[call.Binding()].language != nullptr) {
         const Binding& language = bindings_[call.Binding()];
         return language.language(language.provider, language.providerValue, call);
     }

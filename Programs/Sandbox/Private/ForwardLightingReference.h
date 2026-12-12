@@ -60,6 +60,11 @@ struct ReferenceSurface {
     // Eye(32.10절 RS9b5a)의 IrisPlaneNormal 팔면체 코드(GBuffer D yz 값 — 0이면 (0, 0, −1))다.
     // Eye는 customData0 = IrisMask, customData1 = IrisDistance다.
     rocks::Vec2d irisPlaneNormalCode;
+    // Eye 홍채 법선 설정(32.10.4절 RS9b5b — 셰이더 IRIS_NORMAL)이다. 켜지면 irisPlaneNormalCode·
+    // irisCausticCode는 픽셀 법선 기준 차이 코드(ReferenceIrisNormalCode)이고 specular는 0.25여야
+    // 한다.
+    bool irisNormalEnabled = false;
+    rocks::Vec2d irisCausticCode;
     ReferenceTransmissionParams subsurfaceTransmissionParams;
     rocks::Vec3d subsurfaceTransmissionProfile[rocks::render::SubsurfaceTransmissionProfileSize];
 };
@@ -131,6 +136,23 @@ double ReferenceLuminance(const rocks::Vec3d& linearRgb) noexcept;
 // DecodeOctahedral(코드 × 2 − 1))이다(32.10절 RS9b5a Eye IrisPlaneNormal).
 rocks::Vec2d ReferenceOctahedralCode(const rocks::Vec3d& unit) noexcept;
 rocks::Vec3d ReferenceOctahedralDecode(const rocks::Vec2d& code) noexcept;
+
+// Hair BSDF(32.11절 RS9c — 셰이더 Shading/HairShading.rsh HairShading)다. N은 hair tangent, shadow는 SSS
+// 그림자, backlit은 입력 Backlit, area는 lobe 폭 더함이다. 표면은 표면 규칙을 거친 값이다.
+rocks::Vec3d ReferenceHairShading(const ReferenceSurface& surface, const rocks::Vec3d& L,
+                                  const rocks::Vec3d& V, const rocks::Vec3d& N, double shadow,
+                                  double backlit, double area) noexcept;
+
+// Hair sky 확산 색(셰이더 HairEnvDiffuseColor — UE EvaluateEnvHair)과 SH 조회 방향이다.
+rocks::Vec3d ReferenceHairEnvDiffuseColor(const ReferenceSurface& surface, const rocks::Vec3d& V,
+                                          const rocks::Vec3d& N, rocks::Vec3d& lookup) noexcept;
+
+// 홍채 법선 설정의 차이 코드((oct(법선) − oct(픽셀 법선)) × 0.5 + 128/255)와 해독(셰이더
+// IrisNormal.rsh)이다.
+rocks::Vec2d ReferenceIrisNormalCode(const rocks::Vec3d& normal,
+                                     const rocks::Vec3d& pixelNormal) noexcept;
+rocks::Vec3d ReferenceIrisNormalDecode(const rocks::Vec2d& code,
+                                       const rocks::Vec3d& pixelNormal) noexcept;
 
 // SubsurfaceProfile Bypass 재합성(셰이더 SubsurfaceRecombine.rsf — UE SubsurfaceRecombinePS의
 // NO_SCATTERING 갈래)이다: L = 휘도(color), DF = L > 0 ? saturate(alpha / L) : 0, 결과 = color × DF

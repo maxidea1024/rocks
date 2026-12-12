@@ -1,5 +1,6 @@
 // 소유 계층 Sparks 묶음(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1c).
 #include "ScriptSessionCVars.h"
+#include "ScriptSessionSpawn.h"
 #include "ScriptSessionTime.h"
 #include "ScriptWorldLog.h"
 
@@ -177,6 +178,17 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         runtime_.Reset();
         reason.Append("the built-in time support could not be installed");
         return timed;
+    }
+
+    // 내장 Actor 생성(25장 29.23절 b4-D2)도 링크가 보는 host 정의 함수다 — 모듈 등록 전이다.
+    if (auto spawning = detail::InstallSpawnSupport(*runtime_, *this); !spawning) {
+        Log::Error(LogScriptWorld,
+                   "Script session could not install the built-in spawn support for World "
+                   "{World} ({Error})",
+                   world.Name(), ErrorCodeName(spawning.Error()));
+        runtime_.Reset();
+        reason.Append("the built-in spawn support could not be installed");
+        return spawning;
     }
 
     // `on CVars.Changed()`의 Sync 관찰(25.6절 d3-D4)이다. 묶지 못하고 끝나면 푼다.

@@ -149,10 +149,17 @@ enum class TestMaterial : uint8 {
     // Eye 둘(RS9b5a 32.10절 — 장면 J만 쓴다): TangentOutput 출력(IrisPlaneNormal), 출력 없음.
     Eye,
     EyeNoTangent,
+    // Hair 둘(RS9c 32.11절 — 장면 K만 쓴다).
+    Hair,
+    HairRough,
     // ClearCoat 아래 법선 둘(RS9a2 32.4절 — Programs/Sandbox/TestContentClearCoatNormal 쿠킹에만
     // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
     ClearCoatBottomNormal,
     ClearCoatNoBottomNormal,
+    // Eye 홍채 법선 둘(RS9b5b 32.10.4절 — 같은 설정 켬 프로젝트에만 있다, 장면 J 켬 갈래만 쓴다):
+    // TangentOutput·ClearCoatNormalOutput 출력, 출력 없음.
+    EyeIrisNormal,
+    EyeIrisNormalNone,
     // noise LUT(MaterialSystem 6.13절 MS2f3 — Unlit, emissive = Noise LUT 함수 셋, noise LUT 장면만
     // 쓴다).
     NoiseLut,
@@ -194,7 +201,9 @@ constexpr uint32 TestMaterialCount = static_cast<uint32>(TestMaterial::Count);
 // 것인가다. 나머지는 모두 TestContent의 것이다(쿠킹 콘텐츠마다 자기 머티리얼만 읽는다).
 constexpr bool IsClearCoatNormalMaterial(uint32 index) noexcept {
     return index == static_cast<uint32>(TestMaterial::ClearCoatBottomNormal) ||
-           index == static_cast<uint32>(TestMaterial::ClearCoatNoBottomNormal);
+           index == static_cast<uint32>(TestMaterial::ClearCoatNoBottomNormal) ||
+           index == static_cast<uint32>(TestMaterial::EyeIrisNormal) ||
+           index == static_cast<uint32>(TestMaterial::EyeIrisNormalNone);
 }
 
 // 칸 수는 아래 static_assert가 강제한다(병합 때 한 칸이 빠지면 컴파일이 실패한다).
@@ -231,8 +240,12 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_ProfileTransmission",
                                          "/Game/Materials/M_Eye",
                                          "/Game/Materials/M_EyeNoTangent",
+                                         "/Game/Materials/M_Hair",
+                                         "/Game/Materials/M_HairRough",
                                          "/Game/Materials/M_ClearCoatBottomNormal",
                                          "/Game/Materials/M_ClearCoatNoBottomNormal",
+                                         "/Game/Materials/M_EyeIrisNormal",
+                                         "/Game/Materials/M_EyeIrisNormalNone",
                                          "/Game/Materials/M_NoiseLut",
                                          "/Game/Materials/M_SceneDepthFade",
                                          "/Game/Materials/M_SceneColorTint",
@@ -264,6 +277,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
@@ -1311,9 +1325,13 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 55, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 59, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -1338,6 +1356,8 @@ struct LoadedContent {
     // 프로젝트 쿠킹 매니페스트의 ClearCoat 아래 법선 설정이다(Renderer 32.4절 RS9a2 — 렌더러
     // RendererGpuDesc에 그대로 넘긴다).
     bool clearCoatBottomNormal = false;
+    // 같은 매니페스트의 Eye 홍채 법선 설정이다(Renderer 32.10.4절 RS9b5b).
+    bool irisNormal = false;
     // 내장 자원 팩(엔진 렌더 자원 — 렌더러 GPU desc의 noise 시스템 텍스처 출처,
     // Renderer 21.13절)이다.
     const render::BuiltinResources* builtins = nullptr;
@@ -2192,6 +2212,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.depthPrepass = depthPrepass;
     gpuDesc.dbufferDecals = out.dbufferDecals;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -3555,6 +3576,7 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.depthPrepass = true;
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -3825,6 +3847,7 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.depthPrepass = true;
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -4321,6 +4344,7 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.depthPrepass = true;
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -4809,6 +4833,7 @@ void RunNoiseScene(graphics::Device& device, Allocator& allocator,
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
@@ -4995,6 +5020,17 @@ const SceneInstance ClearCoatNormalCubes[ClearCoatNormalCubeCount] = {
 const SceneInstance EyeCubes[EyeCubeCount] = {
     {Shape::Cube, TestMaterial::Eye, ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
     {Shape::Cube, TestMaterial::EyeNoTangent,
+     ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
+// 장면 K 큐브다(32.11절 RS9c — 순서는 HairCube*): 장면 G ClearCoat·Subsurface 큐브 자리·회전.
+const SceneInstance HairCubes[HairCubeCount] = {
+    {Shape::Cube, TestMaterial::Hair, ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
+    {Shape::Cube, TestMaterial::HairRough,
+     ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
+// 장면 J 켬 갈래 큐브다(32.10.4절 RS9b5b — 설정 켬 프로젝트, 순서는 EyeCube*).
+const SceneInstance EyeIrisNormalCubes[EyeCubeCount] = {
+    {Shape::Cube, TestMaterial::EyeIrisNormal,
+     ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
+    {Shape::Cube, TestMaterial::EyeIrisNormalNone,
      ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
 // 장면 I 큐브다(32.6.12절 RS9b1b4b — 순서는 SubsurfaceProfileCube*): 장면 G D 모델 넷의 자리·회전.
 // 단 B 큐브(SP_SkinCustom)는 -X 면 법선이 카메라와 point 광원의 half vector가 되게 돌려(32.6.13절
@@ -5388,6 +5424,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     out.deferredCustomData = projectShaders.Library().Facts().limits.renderTargets >=
                              render::GBufferPassTargetsWithCustomData;
     out.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    out.irisNormal = content.irisNormal;
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
         out.lights[index] = ShadingModelLight(index, false);
     }
@@ -5417,6 +5454,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
@@ -6367,6 +6405,7 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.depthPrepass = false;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
@@ -6882,7 +6921,7 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
             encoded.specular = static_cast<float>(surface.specular);
             encoded.roughness = static_cast<float>(surface.roughness);
             const render::GBufferSurface stored = render::DecodeGBuffer(
-                render::EncodeGBuffer(encoded, DefaultLitBottomNormal), DefaultLitBottomNormal);
+                render::EncodeGBuffer(encoded, {DefaultLitBottomNormal}), {DefaultLitBottomNormal});
             ReferenceSurface quantized = surface;
             quantized.baseColor = Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
             quantized.metallic = stored.metallic;
@@ -7030,7 +7069,7 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
             }
 
             const render::GBufferTexels texels{gbufferA[pixel], {}, {}};
-            const Vec3 decoded = render::DecodeGBuffer(texels, DefaultLitBottomNormal).normal;
+            const Vec3 decoded = render::DecodeGBuffer(texels, {DefaultLitBottomNormal}).normal;
             const double cosine =
                 math::Clamp(decoded.x * normals[pixel].x + decoded.y * normals[pixel].y +
                                 decoded.z * normals[pixel].z,
@@ -8909,8 +8948,8 @@ void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator)
                     encoded.specular = static_cast<float>(specular);
                     encoded.roughness = static_cast<float>(roughness);
                     const render::GBufferSurface stored = render::DecodeGBuffer(
-                        render::EncodeGBuffer(encoded, DefaultLitBottomNormal),
-                        DefaultLitBottomNormal);
+                        render::EncodeGBuffer(encoded, {DefaultLitBottomNormal}),
+                        {DefaultLitBottomNormal});
                     normal = Vec3d(stored.normal.x, stored.normal.y, stored.normal.z);
                     base = Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
                     metallic = stored.metallic;
@@ -9063,6 +9102,19 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
                                        const Vec3d& normal, const Vec3d& v, double gbufferAo,
                                        bool deferred) noexcept {
     IndirectTerms terms;
+    // Hair(32.11절 RS9c — 셰이더 SkyLighting Hair 갈래): sky 확산 색은 EvaluateEnvHair, SH 조회
+    // 방향은 그 가상 반사 방향이고 반사는 없다. Deferred 확산은 min(GBuffer AO, 화면 AO 1)이다.
+    if (surface.shadingModel == ShadingModel::Hair) {
+        Vec3d lookup;
+        const Vec3d hairColor = ReferenceHairEnvDiffuseColor(surface, v, normal, lookup);
+        const double hairScale = deferred ? math::Min(gbufferAo, 1.0) : 1.0;
+        terms.diffuse =
+            Multiply(Multiply(render::SkyShDiffuse(packed, lookup), run.skyColor), hairColor) *
+            hairScale;
+        terms.total = terms.diffuse;
+        return terms;
+    }
+
     const double cubeMaxMip =
         static_cast<double>(render::SkyLightCubeMipCount(run.skyCubeSize) - 1);
     const double metallic = math::Clamp(surface.metallic, 0.0, 1.0);
@@ -9291,7 +9343,8 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
 
                 const bool gbufferPath = path == 1 && !translucent;
                 ReferenceSurface shaded = surface;
-                Vec3d normal = pixel.normal;
+                // 장면 K(Hair)의 Forward+ 법선은 머티리얼 normal 입력(hair tangent)이다.
+                Vec3d normal = ShadingModelPixelNormal(run, pixel);
                 double gbufferAo = 1.0;
                 uint32 storedModel = 0;
                 if (gbufferPath) {
@@ -9304,7 +9357,7 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                     }
 
                     const render::GBufferSurface stored =
-                        render::DecodeGBuffer(texels, run.clearCoatBottomNormal);
+                        render::DecodeGBuffer(texels, {run.clearCoatBottomNormal, run.irisNormal});
                     normal = Vec3d(stored.normal.x, stored.normal.y, stored.normal.z);
                     shaded.clearCoatBottomNormal =
                         Vec3d(stored.clearCoatBottomNormal.x, stored.clearCoatBottomNormal.y,
@@ -9485,6 +9538,15 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                   path == 0 ? "scene I Forward+ sky lighting matches the DefaultLit CPU reference"
                             : "scene I Deferred view without scattering matches the DefaultLit "
                               "sky CPU reference");
+            continue;
+        }
+
+        if (run.kind == ShadingModelSceneKind::Hair) {
+            Check(covered, "scene K indirect frame compares both Hair cubes");
+            Check(mismatches[path] == 0,
+                  path == 0 ? "scene K Forward+ sky lighting matches the CPU EvaluateEnvHair"
+                            : "scene K Deferred sky lighting matches the CPU EvaluateEnvHair with "
+                              "the decoded GBuffer");
             continue;
         }
 
@@ -9854,6 +9916,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             const CookedManifest& manifest = assets->Manifest();
             content.clearCoatBottomNormal =
                 (manifest.shaderSettings & CookedManifestShaderSettingClearCoatBottomNormal) != 0;
+            content.irisNormal =
+                (manifest.shaderSettings & CookedManifestShaderSettingIrisNormal) != 0;
             for (uint32 index = 0; index < TestMaterialCount; ++index) {
                 if (IsClearCoatNormalMaterial(index) == testContent) {
                     continue;
@@ -10111,6 +10175,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                      removals, eyeRun);
                 CheckEyeScene(name, eyeRun, &Check);
                 CheckShadingModelIndirect(name, eyeRun, allocator);
+                // 장면 K(Hair — 큐브 둘, 그림자 프레임, 32.11절 RS9c)다.
+                ShadingModelSceneReadback hairRun(allocator);
+                hairRun.kind = ShadingModelSceneKind::Hair;
+                RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube,
+                                     Span<const SceneInstance>(HairCubes, HairCubeCount), false,
+                                     true, removals, hairRun);
+                CheckHairScene(name, hairRun, &Check);
+                CheckShadingModelIndirect(name, hairRun, allocator);
             }
 
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절
@@ -10125,6 +10199,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     false, false, removals, normalRun);
                 CheckClearCoatNormalScene(name, normalRun, &Check);
                 CheckShadingModelIndirect(name, normalRun, allocator);
+                // 장면 J 켬 갈래(32.10.4절 RS9b5b — 같은 프로젝트가 Eye 홍채 법선도 켠다)다.
+                ShadingModelSceneReadback irisRun(allocator);
+                irisRun.kind = ShadingModelSceneKind::Eye;
+                RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube,
+                                     Span<const SceneInstance>(EyeIrisNormalCubes, EyeCubeCount),
+                                     false, true, removals, irisRun);
+                Check(irisRun.irisNormal,
+                      "the scene J settings cook enables the iris normal setting");
+                CheckEyeScene(name, irisRun, &Check);
+                CheckShadingModelIndirect(name, irisRun, allocator);
             }
 
             const render::RenderHandle meshHandles[] = {cube.vertices,  cube.basis,  cube.indices,

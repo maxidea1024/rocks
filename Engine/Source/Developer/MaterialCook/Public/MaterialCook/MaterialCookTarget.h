@@ -14,8 +14,9 @@ namespace rocks {
 
 // (품질, 형식 사실)의 번역 대상이다: isMobile·isPc·isConsole = 형식 platformClasses 비트(셋이 서로
 // 독립 — MSR18), maxSamplers = limits.samplers(0이면 기본값), 프로필 기능·굽기·모바일 흉내는 UE
-// 기본값(끔)이다(프로필 필드가 생길 때까지). 프로젝트 셰이더 설정(clearCoatBottomNormal)은 부르는
-// 쪽이 프로필에서 채운다(쿠킹 AddProfileTargets — Renderer 32.4절 RS9a2).
+// 기본값(끔)이다(프로필 필드가 생길 때까지). 프로젝트 셰이더
+// 설정(clearCoatBottomNormal·irisNormal)은 부르는 쪽이 프로필에서 채운다(쿠킹 AddProfileTargets —
+// Renderer 32.4절 RS9a2).
 ROCKS_MATERIALCOOK_API material::MaterialTranslationTarget
 MakeMaterialTranslationTarget(material::MaterialQualityLevel quality,
                               const shader::ShaderFormatFacts& facts) noexcept;

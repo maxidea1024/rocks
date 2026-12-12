@@ -25,7 +25,7 @@ Sandbox --engine --window --showcase materials
 ## 20.3 배치
 
 - 좌표·단위는 UE와 같다(cm, Z 위, 카메라 +X 방향). 수치는 `MaterialShowcase.cpp`의 이름 있는 상수다. 줄·칸 수와 전시물 표는 생성 스크립트가 만드는 `MaterialShowcaseExhibits.h`에서 온다(20.5절).
-- 전시대는 계단식 단 위 12줄 × 8개다(첫 판 4줄 × 6개를 사용자 요청 "훨씬 더 다양하게"로 6줄, 다시 12줄로 넓힘 — 2026-12-11, 20.13절). 줄은 카메라에서 멀어지는 +X로 300 cm 간격(첫 줄 X 300), 줄마다 단이 60 cm씩 올라간다(뒷줄 이름표가 앞줄 구체에 가리지 않게 — 6줄 때는 120 cm였고, 12줄이 전경 화면에 들도록 낮췄다). 칸은 Y로 170 cm 간격이다(구체 지름 100 cm, 이름표 폭 120 cm). 단은 `SM_Cube`(한 변 100 cm)를 늘린 것이고 바닥과 같은 머티리얼을 입힌다.
+- 전시대는 계단식 단 위 13줄 × 8개다(첫 판 4줄 × 6개를 사용자 요청 "훨씬 더 다양하게"로 6줄, 다시 12줄로 넓힘 — 2026-12-11, 20.13절. 렌더러가 Eye를 그리게 되어 눈 줄 13을 더함 — 2026-12-12, 20.16절). 줄은 카메라에서 멀어지는 +X로 300 cm 간격(첫 줄 X 300), 줄마다 단이 60 cm씩 올라간다(뒷줄 이름표가 앞줄 구체에 가리지 않게 — 6줄 때는 120 cm였고, 12줄이 전경 화면에 들도록 낮췄다). 칸은 Y로 170 cm 간격이다(구체 지름 100 cm, 이름표 폭 120 cm). 단은 `SM_Cube`(한 변 100 cm)를 늘린 것이고 바닥과 같은 머티리얼을 입힌다.
 - 전시대 하나는 받침대(`SM_ShowcasePedestal`, 높이 30 cm, `MI_Pedestal`) 위 구체(`SM_ShowcaseSphere`, 반지름 50 cm — UV 이음매를 카메라 반대쪽으로 돌린다)와, 받침대 앞 80 cm에 위로 35° 젖힌 이름표 판(`SM_ShowcasePlaque`, 120 × 30 × 2 cm)이다.
 - 바닥은 `SM_Plane`(한 변 100 cm)을 1 km로 늘린 것이고, `M_ShowcaseFloor`(월드 XY 100 cm 격자 선과 어두운 바둑 명암)를 입힌다. 격자는 생성 텍스처 `T_ShowcaseFloor`(1024², 한 장이 2 × 2칸, RGB 명암·선 색, A 선 mask — roughness 선 0.4·칸 0.7)를 월드 XY ÷ 200 cm로 샘플한다. 처음에는 수식 격자(frac·smoothstep)였는데, 먼 곳에서 4 cm 선이 화소보다 가늘어져 자글거렸다(밉맵이 없음 — 사용자 발견 2026-12-11). 텍스처는 밉맵이 먼 곳을 평균 색으로 줄인다(UE 바닥 격자 머티리얼과 같은 방식).
 - 조명: 하늘 환경(height fog·sky atmosphere·real-time capture sky light — 기본 맵과 같은 도우미), directional 해 하나(Movable — 동적 그림자, 액터 기본 pitch −46°에 yaw 35°), 반사 capture.
@@ -93,7 +93,7 @@ Sandbox --engine --window --showcase materials
 - 글자 그림자를 UI 텍스트 그림자 기능으로 넣지 않은 까닭: 그 기능은 화면 UI(Slate식 위젯) 글자에 쓰이고, 이름표는 월드 안 메시 판의 텍스처다. 그래서 그림자를 atlas에 구워 넣는다.
 - 이름표 글자가 칸 폭(양옆 여백과 그림자 옮김을 뺀 691 pixel — 768 − 2 × 36 − 5)을 넘으면 생성 스크립트가 실패한다(옆 칸으로 번지지 않게).
 - 처음 설계의 `M_Frosted`(거친 굴절)는 블러 없는 지금 반투명에서 Glass와 구별되지 않아 `M_Smoke`로, `M_CheckerNormal`(기존 시험 텍스처)은 생성 텍스처를 쓰는 `M_Tiles`로 바꿨다.
-- 렌더러가 아직 그리지 않는 기능은 전시하지 않는다: Hair·Eye(RS9b·RS9c), SingleLayerWater·ThinTranslucent, Substrate 여러 closure, scene depth·color를 읽는 노드(20.11절). 그 기능이 생기면 전시물을 더한다.
+- 렌더러가 아직 그리지 않는 기능은 전시하지 않는다: Hair(RS9c), SingleLayerWater·ThinTranslucent, Substrate 여러 closure, scene depth·color를 읽는 노드(20.11절). 그 기능이 생기면 전시물을 더한다.
 
 ## 20.5 콘텐츠 원천과 생성
 
@@ -115,7 +115,7 @@ Sandbox --engine --window --showcase materials
 ## 20.6 확인
 
 - **화면.** `--capture`로 찍은 화면을 직접 본다(사람 확인 대신 — 자체 확인 규칙). 전시물마다 의도한 모습인지 본다.
-- **자동 검사.** `Sandbox --showcase-self-test`(엔진 호스트 시험 `--self-test`에도 들어 있다)가 D3D12 창 엔진을 `--showcase materials --frames 120 --ignore-input --fixed-frame-delta --capture`로 자식 실행한다(`--ignore-input` — 창에 들어온 실제 키보드·마우스 입력을 pawn에 넘기지 않아 카메라가 시작점에 머문다. `--fixed-frame-delta` — 창 모드도 프레임마다 1/60초로 세어 120프레임 시점의 게임 시간·자동 노출이 기계 속도와 상관없이 같다). (가) 종료 코드 0이고 capture가 있으며, (나) 쇼케이스 로그 줄(`Material showcase: 12 rows of 8 exhibits`)이 있고 `[Error]` 줄이 없으며(찾지 못한 에셋·렌더 실패), (다) 열 전시물 자리(구체 중심 20–25 cm 아래, 7 × 7 pixel 평균 — 먼 줄 구체가 지름 15–20 pixel이라 그 안에 든다)의 색이 머티리얼대로인지 본다: 빨강·파랑 인스턴스(R ≥ 1.7G, B ≥ 1.3R — 같은 부모의 override가 그려짐), 금(R ≥ 1.6B), car paint(R ≥ 2G), leaf(G ≥ 1.2B, G ≥ 150), 그리고 줄 7–10·12에서 하나씩 Hammered Copper(R ≥ 1.4B), Leather(R ≥ 1.4B), Leaf Veins(G ≥ 1.45B), Blueprint(B ≥ 1.5R), Scales(B ≥ 1.4R)(줄 11은 여덟 전시물이 모두 Time으로 변해 표본이 없다). 문턱은 잰 값의 약 80%다. 엔진 기본 머티리얼은 회색이라 이 비율을 넘지 못한다. Time으로 변하는 전시물은 판정에 쓰지 않는다(시점이 프레임 시간에 달림). 종료 코드는 통과 0, 실패 1, TestContent 쿠킹이 없거나 이 플랫폼이 자식 프로세스를 띄우지 못하면 NOT RUN과 2다. 통과 문구는 "probed exhibits show their material colors"로 표본 수를 밝힌다(줄 3–6은 투명·Time 전시물이 많아 표본이 없다).
+- **자동 검사.** `Sandbox --showcase-self-test`(엔진 호스트 시험 `--self-test`에도 들어 있다)가 D3D12 창 엔진을 `--showcase materials --frames 120 --ignore-input --fixed-frame-delta --capture`로 자식 실행한다(`--ignore-input` — 창에 들어온 실제 키보드·마우스 입력을 pawn에 넘기지 않아 카메라가 시작점에 머문다. `--fixed-frame-delta` — 창 모드도 프레임마다 1/60초로 세어 120프레임 시점의 게임 시간·자동 노출이 기계 속도와 상관없이 같다). (가) 종료 코드 0이고 capture가 있으며, (나) 쇼케이스 로그 줄(`Material showcase: 13 rows of 8 exhibits`)이 있고 `[Error]` 줄이 없으며(찾지 못한 에셋·렌더 실패), (다) 열 전시물 자리(구체 중심 20–25 cm 아래, 7 × 7 pixel 평균 — 먼 줄 구체가 지름 15–20 pixel이라 그 안에 든다)의 색이 머티리얼대로인지 본다: 빨강·파랑 인스턴스(R ≥ 1.7G, B ≥ 1.3R — 같은 부모의 override가 그려짐), 금(R ≥ 1.6B), car paint(R ≥ 2G), leaf(G ≥ 1.2B, G ≥ 150), 그리고 줄 7–10·12·13에서 하나씩 Hammered Copper(R ≥ 1.4B), Leather(R ≥ 1.4B), Leaf Veins(G ≥ 1.45B), Blueprint(B ≥ 1.5R), Scales(B ≥ 1.4R), Goat Eye(R ≥ 1.3B, R ≥ 190 — 20.16절)(줄 11은 여덟 전시물이 모두 Time으로 변해 표본이 없다). 문턱은 잰 값의 약 80%다. 엔진 기본 머티리얼은 회색이라 이 비율을 넘지 못한다. Time으로 변하는 전시물은 판정에 쓰지 않는다(시점이 프레임 시간에 달림). 종료 코드는 통과 0, 실패 1, TestContent 쿠킹이 없거나 이 플랫폼이 자식 프로세스를 띄우지 못하면 NOT RUN과 2다. 통과 문구는 "probed exhibits show their material colors"로 표본 수를 밝힌다(줄 3–6은 투명·Time 전시물이 많아 표본이 없다).
 - 처음 설계의 "엔진 기본 머티리얼로 그림 경고 없음"은 렌더러에 그런 경고가 없어 색 판정으로 바꿨다.
 
 ## 20.7 단계
@@ -137,6 +137,7 @@ Sandbox --engine --window --showcase materials
 | SC12 | 자동 투어(20.12절) — 사용자 요청(2026-12-11, "카메라 워크로 루프를 돌며 살펴보게")으로 SC7보다 앞당김 | 경로 검사 통과, 투어 화면 자체 확인 | 끝 |
 | SC13 | 갤러리 12줄(20.13절) — 사용자 요청(2026-12-11, "훨씬 더 다양한 머티리얼")으로 SC7보다 앞당김 | 91 머티리얼 쿠킹 성공, 96 전시물 화면 자체 확인, 시험 통과 | 끝 |
 | SC14 | 터널 도입(20.14절) — 사용자 요청(2026-12-11, "어두운 터널을 지나 노출이 밝아지며") | 도입 경로 검사·터널 노출 화면 검사 통과, 노출 변화 capture 자체 확인 | 끝(후처리 볼륨 view 연결은 EngineRuntime 28.4.1절) |
+| SC16 | 눈 줄 13(20.16절) — 렌더 RS9b5a·RS9b5b로 Eye를 그리게 되어 20.4절 규칙("그 기능이 생기면 전시물을 더한다")대로 | 부모 하나 + 인스턴스 8 쿠킹 성공, 104 전시물·투어 경로 시험 통과, 눈 줄 투어 capture 자체 확인 | 끝(Brown·Blue·Green은 투어 capture, 나머지 다섯은 전경 capture로 확인 — 줄 13 뒤쪽 투어 capture는 창이 밖에서 닫혀 다음에) |
 | SC15 | 먼 곳 무늬 거르기(20.15절) — 사용자 보고(2026-12-12, "멀리 가면 Denim·Carbon Fiber에 깜빡임") | 오버뷰 연속 프레임 차이가 줄고 가까운 무늬는 그대로(capture 자체 확인), 시험 통과 | 끝(Carbon Fiber 자리 프레임 차이 1.22 → 0.71) |
 
 - 지평선 바로 위 검은 띠(바닥을 10 km로 넓혀도 그대로)는 안개에 SkyAtmosphere 기여(UE HeightFogCommon.ush:190 하늘 ambient·:334 대기 광원 방향성)가 없어 검은 기본 inscatter가 먼 하늘을 덮던 것이었다. 렌더 RS5g(ee221e781)로 해결됐다(투어 1200프레임 x = 100 열, 지평선 쪽 하늘 (1, 1, 1) → (110, 153, 191)).
@@ -276,3 +277,35 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 - **빼는 것.** 마스크 전시물(Perforated·Chainlink)은 opacity mask를 평균으로 바꾸면 덮는 면적이 달라진다. 그래서 거르지 않는다(Chainlink는 alpha to coverage로 가장자리를 부드럽게 한다). 주기가 수십 cm 이상인 Noise 무늬(Marble·Wood·Sand·Onyx·Damascus)와 화면에 큰 무늬(Plasma·Swirl·Portal·Pulse Rings), Custom 노드(Mandelbrot)도 뺀다.
 - **주의.** UV u 이음매에서는 미분이 튀어 1 pixel 폭 줄이 평균 색이 된다. 극 쪽은 u가 몰려 무늬가 먼저 평균이 된다(그 자리는 원래 앨리어싱이 가장 심하다). 바닥의 비스듬한 깜빡임은 텍스처 이방성 배율 문제라 렌더가 맡았다. 렌더 AN1·AN2(90020ee3b, f00f6ea2f)가 품질별 이방성(기본 8배)과 공유 샘플러의 전역 이방성을 넣은 뒤 화면에서 깜빡임이 사라졌다.
 - **확인.** 오버뷰 연속 프레임(1200·1201) 차이 이미지를 고치기 전후로 비교한다. 가까운 투어 capture에서 무늬가 그대로인지 본다. `--showcase-self-test`가 통과해야 한다(색 표본 Leaf Veins·Blueprint·Scales는 평균 쪽으로 가도 색 비율이 유지된다).
+
+## 20.16 눈 줄(SC16)
+
+렌더러가 Eye shading model을 그리게 되었다(Renderer 32.10절 RS9b5a — GBuffer D 배치·`EyeBxDF`, RS9b5b — 홍채 법선 설정). 20.4절 규칙대로 전시물을 더한다. 줄 하나를 통째로 눈으로 채워 Eye의 칸(IrisMask·IrisDistance·IrisPlaneNormal)과 인스턴스 파라미터로 만드는 변형을 함께 보여 준다.
+
+- **배치.** 줄 13(가장 뒤 — 단 높이 13 × 60 cm)이다. 줄·칸 수는 생성 스크립트 `EXHIBIT_ROWS`가 정하므로 맵 표·이름표 atlas(5 × 21 = 105칸 ≥ 104)·반사 capture(줄마다 하나 — 13개, 상한 341)는 그대로 따라온다. 전경 카메라(20.3절)에 줄 13이 들지 않으면 시작점·pitch를 고친다(capture로 확인).
+- **부모 `M_ShowcaseEye`.** `SurfaceFromShadingModel` Eye, profile `SP_SkinDefault`(공막·홍채 확산 — UE 눈 머티리얼도 SubsurfaceProfile을 쓴다). 눈은 메시 회전과 상관없이 월드 −X(카메라 쪽)를 본다.
+  - 구 방향 d = normalize(WorldPosition − ObjectPosition), 앞 반구 front = step(0, −d.x), 평면 좌표 (u, v) = (d.y, d.z)이고 반지름 r = lerp(1, length(u, v), front)(뒤 반구는 공막).
+  - **홍채 시차.** 홍채는 각막 아래 평면이라 보는 방향에 따라 밀려 보인다(UE 눈 예제는 머티리얼의 굴절 함수로 한다 — Eye shading model 몫이 아니다). (u, v)를 CameraVector의 (y, z) × `IrisParallax` × (1 − (r ÷ `IrisRadius`)²)만큼 옮긴 좌표 (uᵢ, vᵢ)·rᵢ로 홍채·동공을 그린다.
+  - **IrisMask**(ClearCoat 핀 = CustomData0) = 1 − smoothstep(`IrisRadius` − 0.015, `IrisRadius` + 0.015, r). **IrisDistance**(ClearCoatRoughness 핀 = CustomData1) = 0.6 × saturate(1 − (r ÷ `IrisRadius`)²)(가운데가 가장 깊다). **IrisPlaneNormal**(`TangentOutput` — world 방향, Renderer 32.10절) = (−1, 0, 0).
+  - **홍채 색.** t = smoothstep(`PupilRadius`, `IrisRadius`, rᵢ)로 `IrisInner` → `IrisOuter`를 섞고, 결(각도 atan2(vᵢ, uᵢ) × 6과 rᵢ × 24로 만든 noise — lerp(0.6, 1.3, 결))을 곱하고, 둘레 고리(smoothstep(`IrisRadius` − 0.07, `IrisRadius`, rᵢ))로 0.15배까지 어둡게 한다.
+  - **동공.** 거리 rₚ = length(uᵢ ÷ `PupilStretchY`, vᵢ ÷ `PupilStretchZ`)가 `PupilRadius` 안이면 검정(0.01, 경계 ±0.012 smoothstep). 늘임 (1, 1)은 원, Z로 늘이면 세로 틈(고양이), Y로 늘이면 가로 막대(염소)다.
+  - **공막.** `ScleraColor`에 turbulence noise의 0 근처 선으로 실핏줄(붉은 (0.55, 0.12, 0.1), 세기 0.35 × smoothstep(`IrisRadius` + 0.1, `IrisRadius` + 0.5, r) — 홍채에서 멀수록 보인다)을 더한다.
+  - BaseColor(DiffuseColor) = lerp(공막, 홍채·동공, IrisMask), Roughness 0.1(젖은 각막). Normal은 연결하지 않는다(각막 = 구 법선).
+  - 파라미터: `IrisInner`·`IrisOuter`·`ScleraColor`(vector), `IrisRadius`(0.47)·`PupilRadius`(0.16)·`PupilStretchY`(1)·`PupilStretchZ`(1)·`IrisParallax`(0.08)(scalar).
+- **전시물(인스턴스 8).**
+
+| 전시물 | 인스턴스 | 바꾸는 값 |
+|---|---|---|
+| Brown Eye | `MI_BrownEye` | 짙은 갈색 홍채 |
+| Blue Eye | `MI_BlueEye` | 회청색 홍채 |
+| Green Eye | `MI_GreenEye` | 초록 바깥·호박색 안쪽(중심 이색) |
+| Hazel Eye | `MI_HazelEye` | 호박색 안쪽·녹갈색 바깥 |
+| Gray Eye | `MI_GrayEye` | 옅은 회청색, 작은 동공(0.11 — 밝은 곳) |
+| Dilated Eye | `MI_DilatedEye` | 갈색, 큰 동공(0.3 — 어두운 곳) |
+| Cat Eye | `MI_CatEye` | 황록 홍채 0.7, 세로 틈 동공(늘임 0.22 × 1.3) |
+| Goat Eye | `MI_GoatEye` | 호박색 홍채 0.78, 가로 막대 동공(늘임 1.6 × 0.35) |
+
+- **투어.** 줄이 하나 늘어 끝 구간(마지막 줄 끝 → 전경)이 약 4075 cm다. 20초면 최고 속도가 0.05초에 19.1 cm로 시험 한계(20 cm)에 너무 가까워 22초로 늘린다(17.4 cm). 한 바퀴 = 3 + 6 + 12 × 4 + 13 × 20 + 22 = 339초다.
+- **시험.** `--showcase-self-test` 로그 줄은 `Material showcase: 13 rows of 8 exhibits`, 투어 경로 시험은 104 전시물을 지난다. 색 표본에 줄 13의 Goat Eye(구체 중심 20–25 cm 아래는 홍채 안 — 반지름 0.78 × 50 cm, 가로 막대 동공은 위아래 5.6% 폭이라 닿지 않는다 — 자리 (0.573, 0.110), 잰 값 R/B 1.65·R 237의 약 80%로 R ≥ 1.3B, R ≥ 190)를 더한다. 전경 카메라는 그대로다(줄 13이 화면 위쪽 y ≈ 0.1에 든다 — capture 확인).
+- **확인.** 줄 13 투어 capture를 직접 본다(홍채·동공 모양, 시차, 공막 실핏줄, 각막 반사).
+- **UE와 다른 점.** UE 눈 예제(`M_EyeRefractive` 류)는 각막·홍채를 따로 모델링한 눈 메시와 굴절 함수를 쓴다. 쇼케이스는 같은 구 메시에 절차 무늬와 단순 시차만 쓴다 — Eye shading model 칸과 조명을 보여 주는 것이 목적이다.
