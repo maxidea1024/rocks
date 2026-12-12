@@ -2208,7 +2208,8 @@ constexpr uint32 ShowcaseFrames = 300;
 // 채널의 ratio배 이상이고 high가 minHigh 이상이어야 한다. 같은 부모 M_ShowcaseStandard의 인스턴스가
 // 빨강·파랑·금색으로 갈리면 인스턴스 override가 그려진 것이다(엔진 기본 머티리얼은 회색이다). 주제마다
 // 많아야 하나씩 본다(20.20절 — 줄 r·칸 c는 8줄 × 16칸 배치, 효과·애니메이션 주제는 모두 Time으로
-// 변해 없다). 문턱은 HDRI 하늘 300프레임에서 잰 값의 약 80%다.
+// 변해 없다, 얇은 투명은 뒤 무늬 판(20.21절)과 섞여 색이 갈리지 않아 없다). 문턱은 HDRI 하늘
+// 300프레임에서 잰 값의 약 80%다.
 struct ShowcaseProbe {
     const char* name;
     double x;
@@ -2232,8 +2233,7 @@ constexpr ShowcaseProbe ShowcaseProbes[] = {
     {"M_Scales (row 2)", 0.425, 0.449, 2, 0, 3.4, 86},
     {"MI_GoatEye (row 1 eye instance)", 0.859, 0.541, 0, 2, 1.45, 95},
     {"MI_RedHair (row 1 hair instance)", 0.278, 0.541, 0, 2, 1.75, 83},
-    {"MI_WaterOcean (row 0 water instance)", 0.196, 0.659, 2, 0, 2.5, 123},
-    {"MI_ThinAmber (row 0 thin translucent instance)", 0.648, 0.659, 0, 2, 1.2, 139},
+    {"MI_WaterOcean (row 0 water instance)", 0.196, 0.659, 2, 0, 2.5, 115},
 };
 
 // 평균을 내는 정사각형의 반 폭(pixel)이다. 먼 줄 구체가 지름 15–20 pixel이라 그 안에 든다.
