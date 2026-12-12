@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -523,3 +523,45 @@
   - `ScriptWorldSpawnActor_AwakeFaultIsSpawnFailed`: Failed 1, Made null, fault 1, Warning이 남는다.
   - `ScriptWorldSpawnActor_DeclarationShapeChecked`: 다른 모양 선언은 World 초기화(링크)가 실패하고 사유를 남긴다.
 - **확인:** ScriptWorldSpawnActor 4, Script 288 — 모두 통과.
+
+### 29.25 EI4b5 상세(개정 212)
+
+- **지금 상태(코드 확인):**
+  - SL은 `Class<T>`에 `Create(): T`(full)를 둔다(03.08, 04 표). 컴파일러 prelude에 `Class.Create`가 있고, VM library는 그것을 미구현 목록에 둔다(부르면 로드가 거부한다). `.spark`·시험 사용처는 없다.
+  - Sparks class의 기반은 수명 타입(Actor 계열·`ScriptableComponent`·`WorldService`·`WidgetController`)이나 `DataAsset`(자리표시, 실행 중 읽기 전용)이다. 모두 소유자가 만든다:
+    - Actor는 World가 만든다(`World.Spawn`·`World.SpawnActor`).
+    - component는 owner Actor에 붙는다.
+    - service는 World 시작이, widget controller는 UI가 만든다.
+    - DataAsset은 에셋 로드로 얻는다.
+  - World는 `AddComponent(actor, TypeId)`를 가진다. 초기화된 Actor면 OnRegister·Awake·Enable을 바로 돌리고(Start는 다음 Tick), 실패하면 정리한다. 파괴 대기 Actor는 `Destroyed`, 죽은 handle은 `StaleHandle`이다.
+  - SL 01은 "실행 중 component 추가"를 full 기능으로 둔다. 03.11은 그것을 API 단위 full 기능으로 보고 binding schema에서 판정한다. 그 API는 아직 없다(component 생성 문법은 `let` 필드 초기값 자리뿐이다 — 4.5절).
+- **b5-D1 `Class<T>.Create()`를 뺀다:** 소유자 없이 만들 수 있는 T가 없다. UE도 같다 — `NewObject`는 Outer를 받고, Actor는 `SpawnActor`, component는 `AddComponentByClass`로 만든다.
+  - SL 03.08·04 표에서 빼고, 컴파일러 prelude와 VM 미구현 목록에서도 뺀다. 부르면 없는 멤버(S0326)다.
+  - 소유자 없는 Sparks 데이터 class가 생기면 그때 다시 정한다.
+- **b5-D2 `actor.AddComponent(type: Class<Component>): Result<Component>`:**
+  - UE `AActor::AddComponentByClass`와 Rocks `World::AddComponent`를 따른다. 수신자는 아무 Actor나 된다(자기 자신만이 아니다).
+  - 반환은 `Result<Component>`이고 부른 쪽은 `as?`로 좁힌다(b3-D3과 같은 이유 — `Result<T?>`는 S0401이다).
+  - `Class<T>` 매개변수라 core 패키지에서 부르면 S1113이다(03.11). 이것이 "실행 중 component 추가"의 full 판정이다.
+  - effects는 `spawn`이다(생성 — 03.13).
+  - 부착·root 규칙은 `World::AddComponent`를 그대로 따른다. scene component의 상대 위치·부착 인자는 이번에 두지 않는다.
+- **b5-D3 정의 자리:** b4-D2와 같다. ScriptWorld 내장 지원(`InstallSpawnSupport`)이 함께 정의한다.
+  - owner는 `Actor` TypeId이고, id는 공개 상수 `ScriptWorldAddComponentFunctionId`(`ScriptWorld/ScriptSession.h`)다.
+- **b5-D4 순서(b4-D3과 같은 모양):**
+  1. bind: 타입 인자를 거부한다. 서술자가 `x,zs1>R<x>`가 아니면 링크를 거부하고 사유를 남긴다.
+  2. 창에서 수신자(Ref 0)와 클래스 slot(Scalar 0)을 먼저 읽는다. `ClassOfSlots`가 실패하면 `ContractViolation` fault다.
+  3. session이 묶인 World가 없으면 `ContractViolation`이다.
+  4. spawn 범위를 연다. 상한(29.20절)을 넘으면 `BudgetExceeded`다.
+  5. `World::AddComponent(actor, type)`를 부른다.
+  6. 범위를 닫는다.
+  7. 결과를 쓴다:
+     - 실패는 `Error.SpawnFailed`이고 Warning 한 줄에 클래스·오류를 남긴다. 다음 경우가 모두 이 길이다:
+       - 죽은 Actor·파괴 대기 Actor(수신자 handle은 살아 있어도 엔진 상태가 다를 수 있다)
+       - abstract·미등록 클래스, 규칙 위반(`CheckComponentRules`)
+       - Awake·Enable fault
+     - 성공은 그 component다.
+- **b5-D5 시험(ScriptWorld `ScriptWorldAddComponentTests.cpp`):** 손 schema에 `Actor.AddComponent`, `Component`·`ScriptableComponent`·`Error`를 선언한다. Holder의 `Kind: Class<Component>?` 필드는 C++이 쓴다. 확인할 것:
+  1. 스크립트 component — Awake·Enable이 반환 전에 돈다(값 11). owner는 Holder다.
+  2. 엔진 component(`SceneComponent`) — owner가 Holder인 component가 생긴다.
+  3. Awake fault — `Error.SpawnFailed`이고 fault는 생성된 component의 것 하나다.
+  4. 서술자가 다른 선언 — 링크가 거부한다.
+  5. 컴파일러 conformance — `k.Create()`는 S0326이다.
