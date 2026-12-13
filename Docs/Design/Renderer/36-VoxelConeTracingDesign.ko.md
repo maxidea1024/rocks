@@ -78,6 +78,13 @@
 - **CPU 짝** `BounceVoxelRadianceReference`(readback R₀·Rₖ·재질·opacity로 voxel 하나).
 - **시험**: 장면 V bounces 2 — GPU R₁이 CPU 참조와 허용 안(이산 판정 비율 상한), R₁ ≥ R₀(전파는 더하기만), 더해진 voxel이 충분하다. 시험 readback을 위해 직접 주입 radiance(R₀)도 export한다(`VoxelConeTracingInfo::directRadianceAtlas`).
 
+### 36.4d VC6 세부(개정 313 — 모드 2 반사)
+
+- **반사 cone.** 모드 2 Deferred view의 voxel AO CS가 GBuffer B roughness로 반사 cone 하나를 더 추적한다: 방향 R = reflect(−V, N)(V는 translated world 원점 = 카메라 쪽), 원점 P + N × 최소 voxel, 반각은 CE lobe 지수 n = 2^(10 × (1 − roughness) + 1)의 반값 각 θ = acos(0.5^(1/n))(tan θ — 최소 voxel 지름 아래는 VC3 걸음 규칙대로 최소 voxel), 걸음·단계·누적은 VC4c와 같다(L += (1 − a)·α'·C/α, 가림 감쇠 없음). 출력 화면 반사(RGBA16Float — rgb = L × `specularAmplifier`, a = 누적 α — premultiplied).
+- **합성: SSR 층과 같은 자리.** Deferred sky·반사 합성 PS가 SSR(UE CompositeReflections — rgb·a premultiplied, 반사 capture·sky 반사는 (1 − a)만큼)에 voxel 반사를 SSR 뒤 층으로 얹는다: ssr' = ssr + (1 − ssr.a) × (voxel.rgb × preExposure, voxel.a). 그래서 voxel이 맞은 만큼 capture·sky 반사가 줄고 EnvBRDF·specular occlusion은 기존 식이 곱한다(CE 모드 2 "SVO 반사가 env probe를 대신").
+- **Forward+는 VC7.** Forward+ roughness는 base pass 안에서만 나온다(prepass는 깊이뿐) — 반사 cone은 base pass 안 추적(머티리얼 셰이더가 voxel 자원을 묶는다, Forward+ SSR(34.2절 RS10d)과 같은 자리)으로 VC7에서 반투명과 같이 넣는다. 그 전 Forward+ 모드 2 view는 모드 1과 같다(Info 한 번). UE Lumen은 forward를 지원하지 않는다(12.2절 — 이 한계는 UE보다 넓은 범위의 미룸이다).
+- **CPU 짝** `TraceVoxelSpecular`. **시험**: 장면 V 모드 2 run — Deferred 화면 반사가 CPU 참조(readback 깊이·GBuffer A 법선·B roughness·radiance)와 허용 안, 반사가 맞은 픽셀이 충분, 모드 1 run과 Deferred 장면 색이 반사 α가 있는 픽셀에서만 다르고 Forward+ 장면 색은 같다.
+
 ### 36.5 구현 기록
 
 **VC1(2026-12-13, 개정 298).**
