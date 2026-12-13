@@ -189,4 +189,16 @@ RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`D
   - WorldIntegration: World에 그린 선·점·메시가 그 프레임 packet의 집합(수집·깊이 그룹)이 되고, 일시 batcher는 다음 packet에 없으며 지속은 수명 동안 있다.
   - Sandbox 장면 X: 삼각형 하나(World 집합 — 상자 앞 일부·뒤 일부)의 가림을 CPU 참조와 대조(형식 넷).
 
+**RS13d1 구현 기록(개정 340).**
+
+- **일시 batcher 비우기(바로잡음).** 렌더 장면이 packet에 복사한 직후 비운다(`LineBatchSubsystem::FlushTransient` — UE가 view를 그린 뒤 비우는 것과 같다). 그래서 World tick 밖(호스트가 tick 뒤)에 그린 선도 다음 packet에 한 번 실린다. 렌더 장면이 가져가지 않으면(연결 없음·준비 전) `OnTick`이 그린 프레임 + `LineBatcherTransientKeepFrames`(1)보다 앞 항목을 뺀다. 39.5d절의 "OnTick이 지난 프레임 항목을 뺀다"는 tick 뒤에 그린 선을 잃어 이렇게 바꿨다.
+- **`ROCKS_DEBUG_DRAWING` 0.** `DrawDebug*`는 함수로 남고 batcher를 고르지 않아 아무것도 넣지 않는다(UE의 빈 inline과 달리 호출 비용은 남는다 — 주의).
+- **상한 Warning.** batcher마다 한 번이다(`Flush`가 표지를 풀지 않는다 — 일시 batcher는 프레임마다 비워 반복 경고가 된다).
+- **공용 수학.** UE `FVector::FindBestAxisVectors`를 Core `math::FindBestAxisVectors`(VectorUtility.h)로 더했다. UE `RotateAngleAxis`는 축-각 quaternion 회전(같은 회전, 반올림 차이)이다.
+- **메시.** `DrawMesh`는 셋으로 나누어지지 않는 index 수·범위 밖 index를 Error 뒤 넣지 않는다(UE는 검사하지 않는다). 메시는 삼각형으로 펼쳐 저장한다.
+- **삼각형 정점.** 근평면(w 하한)으로 자른 다각형(꼭짓점 3·4)을 부채꼴 삼각형으로 붙인다(뒤 꼭짓점 하나면 삼각형 둘, 둘이면 하나, 셋이면 없음).
+- **호스트.** Sandbox `SandboxGame`이 World Subsystem 목록에 `LineBatchSubsystem`을 넣는다. WorldIntegration 시험 rig도 넣는다.
+- **시험.** World `LineBatcher_BoxAndShapesMatchUe`·`LineBatcher_LifetimeBatchesAndFrames`·`DebugDraw_ChoosesBatchersAndExpires`, WorldIntegration `WorldIntegration_RenderSceneSendsDebugDraw`, Renderer `Renderer_SimpleElementTrianglesClipNearPlane`. 장면 X 삼각형(꼭짓점 (320, 0, 15)·(440, ∓70, 40) — 편집 합성의 가려진 빨간 선 표본을 덮지 않게 세로 +9..+15 픽셀)은 상자 앞 표본(무게 0.85)이 삼각형 색, 상자 안 표본(무게 0.2)은 아니다(일반·Debug·Editor, 게임 view는 없음).
+- **결과.** D3D12에서 두 경로 삼각형 앞·가림 ok, Debug·Editor 합성 triangle ok(편집 dither 3 유지), 게임 view 없음. 셰이더·backend 변경이 없어 다른 형식은 RS13c 결과(같은 파이프라인)로 갈음한다.
+
 **RS13d2(세부는 RS13d1 뒤에 덧붙인다).** `ArrowComponent`·`BillboardComponent`·`DrawFrustumComponent` 데이터·편집 수집 단순 요소(에디터 view만 — PC9a), billboard sprite는 RS13c sprite(텍스처 에셋 — 연결 `UseTexture`)다.
