@@ -132,6 +132,8 @@ void Host::Control(double seconds) noexcept {
         camera_.Seek(Hall);
     } else if (input_.WasPressed(Key::Digit4)) {
         camera_.Seek(OpenHall);
+    } else if (input_.WasPressed(Key::Digit5)) {
+        camera_.Seek(Duration);
     }
 
     if (input_.WasPressed(Key::G)) {
@@ -140,6 +142,15 @@ void Host::Control(double seconds) noexcept {
 
     if (input_.WasPressed(Key::F)) {
         fixedExposure_ = !fixedExposure_;
+    }
+
+    // 상대 이동은 화면 가장자리를 넘어서도 계속된다. 재생을 다시 시작할 때도 잠금을 푼다.
+    const bool looking = !camera_.Playing() && input_.IsDown(input::MouseButton::Right);
+    if (looking && !pointerLocked_) {
+        pointerLocked_ = window_->LockPointer(input_.MouseX(), input_.MouseY()).IsOk();
+    } else if (!looking && pointerLocked_) {
+        window_->UnlockPointer();
+        pointerLocked_ = false;
     }
 
     if (camera_.Playing()) {
@@ -156,7 +167,7 @@ void Host::Control(double seconds) noexcept {
     const Vec3d local(axis(Key::W, Key::S), axis(Key::D, Key::A), axis(Key::E, Key::Q));
     const double speed = input_.IsDown(Key::LeftShift) ? FastCmPerSecond : WalkCmPerSecond;
     const double scale = seconds * speed / math::Max(1.0, local.Length());
-    const double look = input_.IsDown(input::MouseButton::Right) ? DegreesPerPixel : 0;
+    const double look = looking ? DegreesPerPixel : 0;
     camera_.Fly(input_.MouseDeltaX() * look, -input_.MouseDeltaY() * look, local.x * scale,
                 local.y * scale, local.z * scale);
 }
@@ -215,7 +226,12 @@ uint32 Host::View(void* user, World&, Span<render::ViewDesc> views) noexcept {
     out.post.exposureMinEv100 = MinimumEv;
     if (host.fixedExposure_) {
         out.post.exposureMethod = render::AutoExposureMethod::Manual;
-        out.post.applyPhysicalCameraExposure = false;
+        // f/2, 1/64초, ISO 100으로 EV100 8을 고정해 문 개방 전후를 비교한다.
+        out.post.applyPhysicalCameraExposure = true;
+        out.post.cameraFstop = 2;
+        out.post.cameraShutterSpeed = 64;
+        out.post.cameraIso = 100;
+        out.post.exposureBias = 0;
     }
 
     return 1;
@@ -255,7 +271,7 @@ bool Host::Submit() noexcept {
         const auto* renderScene = world_->GetSubsystem<RenderSceneSubsystem>();
         if (!ready_ && renderScene && renderScene->PendingPrimitives() == 0) {
             ready_ = true;
-            Log::Info(LogHostLoop, "Tour started. 1-4 views, R replay, G GI, F exposure, Esc exit");
+            Log::Info(LogHostLoop, "Tour started. 1-5 views, R replay, G GI, F exposure, Esc exit");
         }
     }
 
@@ -271,6 +287,11 @@ void Host::EndFrame(Engine& engine) noexcept {
 }
 
 void Host::BeginShutdown(Engine&) noexcept {
+    if (pointerLocked_) {
+        window_->UnlockPointer();
+        pointerLocked_ = false;
+    }
+
     if (caches_) {
         caches_->Shutdown();
     }

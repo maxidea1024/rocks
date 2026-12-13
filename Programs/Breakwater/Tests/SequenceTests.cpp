@@ -26,7 +26,14 @@ void CheckSequence() {
     rig.Fly(127, -4, 250, 30, 0);
     assert(rig.View().forward == CameraAt(Threshold).forward + 250);
     assert(rig.View().right == CameraAt(Threshold).right + 30);
+    rig.Seek(Duration);
+    assert(!rig.Playing() && rig.Cut() && rig.Aperture() == 1);
+    assert(rig.View().yaw == end.yaw && rig.View().right == end.right);
+    rig.Fly(0, 180, 0, 0, 0);
+    assert(rig.View().pitch == 89);
     rig.Seek(0, true);
+    rig.Fly(30, 50, 200, 100, 10);
+    assert(rig.View().yaw == CameraAt(0).yaw && rig.View().height == CameraAt(0).height);
     assert(rig.Playing());
 
     const Shot fixed = CameraAt(Hall);

@@ -65,6 +65,7 @@ private:
     bool live_ = false;
     bool failed_ = false;
     bool ready_ = false;
+    bool pointerLocked_ = false;
     bool gi_ = true;
     bool fixedExposure_ = false;
 };
