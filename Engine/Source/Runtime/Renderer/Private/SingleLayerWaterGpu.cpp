@@ -155,6 +155,7 @@ Result<void> AddSingleLayerWaterCompositePass(RenderGraph& graph, PipelineCache&
         SamplerOverride::Of(SkyLightCubeSampler());
     parameters->forwardLight.preintegratedGf.texture = lighting.preintegratedGf;
     parameters->forwardLight.indirectOcclusion.texture = lighting.screenAmbientOcclusion;
+    parameters->forwardLight.indirectIrradiance.texture = lighting.screenIndirectIrradiance;
     parameters->forwardLight.subsurfaceProfileAtlas.texture = lighting.subsurfaceProfileAtlas;
     parameters->forwardLight.lightProfileAtlas.texture = lighting.lightProfileAtlas;
     parameters->forwardLight.lightProfileAtlas.sampler =
@@ -173,6 +174,7 @@ Result<void> AddSingleLayerWaterCompositePass(RenderGraph& graph, PipelineCache&
         .Texture(lighting.gbufferB, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.gbufferC, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.screenAmbientOcclusion, graphics::ResourceAccess::SrvGraphics)
+        .Texture(lighting.screenIndirectIrradiance, graphics::ResourceAccess::SrvGraphics)
         .BufferView(lighting.lightData, graphics::ResourceAccess::SrvGraphics)
         .BufferView(lighting.lightGrid, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.shadowAtlas, graphics::ResourceAccess::SrvGraphics)

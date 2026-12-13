@@ -6425,6 +6425,9 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         // 장면 V 마지막 프레임 export다(Forward+·Deferred 깊이, Forward+·Deferred 화면 AO — 36.4a절
         // VC3b, GBuffer A는 간접광 프레임 export가 읽는다).
         render::RenderHandle voxelExports[4] = {};
+        // 장면 V 직접광 프레임 export다(Forward+·Deferred 깊이, Deferred GBuffer A,
+        // Forward+·Deferred 화면 irradiance — 36.4b절 VC4c).
+        render::RenderHandle voxelDirectExports[5] = {};
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -6572,6 +6575,28 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     }
 
                     Check(ok, "scene R outputs export");
+                }
+
+                // 장면 V 직접광 프레임(36.4b절 VC4c): 깊이·GBuffer A·화면 irradiance다.
+                if (ok && voxelScene && frame == ShadingModelDirectFrame) {
+                    const render::GraphTexture directTextures[5] = {
+                        forwardOutput->depth, deferredOutput->depth, deferredOutput->gbufferA,
+                        forwardOutput->screenIndirectIrradiance,
+                        deferredOutput->screenIndirectIrradiance};
+                    // 모드 0은 irradiance가 두 view 공용 검은 1×1이라 export하지
+                    // 않는다(ReadExported는 null handle을 빈 값으로 둔다).
+                    const uint32 directCount = out.voxelSettings.integrationMode >= 1 ? 5u : 3u;
+                    for (uint32 index = 0; ok && index < directCount; ++index) {
+                        auto handle =
+                            directTextures[index].IsNull()
+                                ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                                : graph.ExportTexture(directTextures[index]);
+                        ok = handle.IsOk();
+                        voxelDirectExports[index] =
+                            handle ? handle.Value() : render::RenderHandle{};
+                    }
+
+                    Check(ok, "scene V direct frame depth, GBuffer A and irradiance export");
                 }
 
                 // 장면 V(36.4a절 VC3b): 마지막 프레임의 깊이·GBuffer A·화면 AO다.
@@ -6764,6 +6789,19 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         // 장면 V 직접광 프레임(36.4b절 VC4b): 광원이 있는 프레임의 radiance atlas와 그 장면
         // 광원이다 (radiance는 매 프레임 새로 만들고 다음 프레임에 retire — 그 프레임에 읽는다).
         if (ok && voxelScene && frame == ShadingModelDirectFrame) {
+            const usize directPixels = static_cast<usize>(out.size.x) * out.size.y;
+            const bool directRead =
+                ReadExported(device, handles, voxelDirectExports[0], directPixels * sizeof(float),
+                             out.voxel[VoxelSceneForwardPath].directDepth) &&
+                ReadExported(device, handles, voxelDirectExports[1], directPixels * sizeof(float),
+                             out.voxel[VoxelSceneDeferredPath].directDepth) &&
+                ReadExported(device, handles, voxelDirectExports[2], directPixels * sizeof(uint32),
+                             out.voxel[VoxelSceneDeferredPath].directGBufferA) &&
+                ReadExported(device, handles, voxelDirectExports[3], directPixels * 8,
+                             out.voxel[VoxelSceneForwardPath].irradiance) &&
+                ReadExported(device, handles, voxelDirectExports[4], directPixels * 8,
+                             out.voxel[VoxelSceneDeferredPath].irradiance);
+            Check(directRead, "scene V direct frame irradiance reads back");
             VoxelSceneViewReadback& voxel = out.voxel[VoxelSceneDeferredPath];
             const render::RendererGpu::VoxelConeTracingInfo info =
                 gpu.LatestVoxelConeTracing(sceneId, views[ShadingModelDeferredView].id);
@@ -6848,6 +6886,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         }
 
         for (const render::RenderHandle handle : voxelExports) {
+            if (!handle.IsNull()) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+
+        for (const render::RenderHandle handle : voxelDirectExports) {
             if (!handle.IsNull()) {
                 RetireHandle(device, handles, handle, removals);
             }
@@ -11560,12 +11604,25 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
     run->voxelSettings.minVoxelSize = 10.0f;
     run->voxelSettings.brickPoolResolution = 128;
     run->voxelSettings.brickUpdatesPerFrame = 512;
+    // 모드 1(확산 GI — 36.4b절 VC4c)이다.
+    run->voxelSettings.integrationMode = 1;
     RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
                          cube,
                          Span<const SceneInstance>(ContactShadowTranslucentInstances,
                                                    ContactShadowTranslucentBackgroundCount),
                          false, false, removals, *run);
     CheckVoxelConeTracingScene(name, *run, &Check);
+    // 합성 대조용 모드 0 run(같은 장면 — voxel AO만)이다.
+    UniquePtr<ShadingModelSceneReadback> occlusionOnly = NewSceneReadback(allocator);
+    occlusionOnly->kind = ShadingModelSceneKind::VoxelConeTracing;
+    occlusionOnly->voxelSettings = run->voxelSettings;
+    occlusionOnly->voxelSettings.integrationMode = 0;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount),
+                         false, false, removals, *occlusionOnly);
+    CheckVoxelIndirectComposite(name, *run, *occlusionOnly, &Check);
 }
 
 // 장면 T(contact shadow — 34.2절 RS10e2)를 그려 대조한다: 광원 끈 판·contact 끈 판(길이 0)과 화면

@@ -562,7 +562,8 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
 Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers, const RenderViewResult& view,
     bool deferred, bool prepass, const SharedConstantBindings& bindings, GraphTexture depth,
-    GraphTexture gbufferA, GraphTexture white, GraphTexture& screen) noexcept {
+    GraphTexture gbufferA, GraphTexture white, GraphTexture& screen,
+    GraphTexture& irradiance) noexcept {
     if (!RequestsVoxelConeTracing(view, renderer_->GetIndirectLightingCaps())) {
         return Result<void>::Success();
     }
@@ -608,6 +609,9 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     inputs.inputOcclusion = screen;
     inputs.atlas = state->frameAtlas;
     inputs.pageTable = state->framePageTable;
+    // 모드 ≥ 1이면 radiance를 추적해 화면 irradiance를 쓴다(36.4b절 VC4c).
+    inputs.radiance = state->frameRadiance;
+    inputs.traceRadiance = state->settings.integrationMode >= 1 && !state->frameRadiance.IsNull();
     inputs.clipmap = &state->clipmap;
     inputs.settings = state->settings;
     inputs.cameraLocation = view.view.cameraLocation;
@@ -622,7 +626,11 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
         return Result<void>::Failure(output.Error());
     }
 
-    screen = output.Value();
+    screen = output.Value().occlusion;
+    if (inputs.traceRadiance) {
+        irradiance = output.Value().irradiance;
+    }
+
     return Result<void>::Success();
 }
 

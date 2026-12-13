@@ -269,8 +269,31 @@ void VoxelConeDirections(const Vec3d& normal, Vec3d (&directions)[VoxelConeCount
     }
 }
 
+namespace {
+
+// radiance atlas(RGBA16Float) 한 texel의 rgb다.
+Vec3d VoxelRadianceAt(Span<const uint8> radiance, usize texel) noexcept {
+    double channels[3];
+    for (int channel = 0; channel < 3; ++channel) {
+        const usize at = texel * 8 + static_cast<usize>(channel) * 2;
+        channels[channel] =
+            Float16{static_cast<uint16>(radiance[at] | (radiance[at + 1] << 8))}.ToFloat();
+    }
+
+    return Vec3d(channels[0], channels[1], channels[2]);
+}
+
+} // namespace
+
 double SampleVoxelOpacity(const VoxelOpacitySource& source, uint32 level,
                           const Vec3d& position) noexcept {
+    Vec3d color;
+    return SampleVoxelOpacityColor(source, Span<const uint8>(), level, position, color);
+}
+
+double SampleVoxelOpacityColor(const VoxelOpacitySource& source, Span<const uint8> radiance,
+                               uint32 level, const Vec3d& position, Vec3d& color) noexcept {
+    color = Vec3d(0.0, 0.0, 0.0);
     const VoxelConeTracingSettings& settings = source.settings;
     if (level >= settings.levels || level >= source.windowOrigins.Size()) {
         return -1.0;
@@ -341,6 +364,9 @@ double SampleVoxelOpacity(const VoxelOpacitySource& source, uint32 level,
         }
 
         result += weight * static_cast<double>(source.atlas[offset]) / 255.0;
+        if (offset * 2 + 8 <= radiance.Size()) {
+            color = color + VoxelRadianceAt(radiance, offset / 4) * weight;
+        }
     }
 
     return result;
@@ -348,6 +374,13 @@ double SampleVoxelOpacity(const VoxelOpacitySource& source, uint32 level,
 
 double TraceVoxelCone(const VoxelOpacitySource& source, const Vec3d& origin,
                       const Vec3d& direction) noexcept {
+    Vec3d light;
+    return TraceVoxelConeLight(source, Span<const uint8>(), origin, direction, light);
+}
+
+double TraceVoxelConeLight(const VoxelOpacitySource& source, Span<const uint8> radiance,
+                           const Vec3d& origin, const Vec3d& direction, Vec3d& light) noexcept {
+    light = Vec3d(0.0, 0.0, 0.0);
     const VoxelConeTracingSettings& settings = source.settings;
     const double v0 = settings.minVoxelSize;
     double t = v0;
@@ -364,8 +397,9 @@ double TraceVoxelCone(const VoxelOpacitySource& source, const Vec3d& origin,
         level = math::Min(level, settings.levels - 1);
         const Vec3d position = origin + direction * t;
         double sampled = -1.0;
+        Vec3d color;
         for (; level < settings.levels; ++level) {
-            sampled = SampleVoxelOpacity(source, level, position);
+            sampled = SampleVoxelOpacityColor(source, radiance, level, position, color);
             if (sampled >= 0.0) {
                 break;
             }
@@ -380,6 +414,10 @@ double TraceVoxelCone(const VoxelOpacitySource& source, const Vec3d& origin,
             1.0 - platform::PlatformMath::Pow(1.0 - math::Min(sampled, 1.0),
                                               stride / VoxelSizeOfLevel(settings, level));
         occlusion += (1.0 - alpha) * corrected / (1.0 + VoxelConeDistanceFalloff * t);
+        if (sampled > 0.0) {
+            light = light + color * ((1.0 - alpha) * corrected / sampled);
+        }
+
         alpha += (1.0 - alpha) * corrected;
         if (alpha >= VoxelConeOpaqueAlpha) {
             break;
@@ -393,17 +431,29 @@ double TraceVoxelCone(const VoxelOpacitySource& source, const Vec3d& origin,
 
 double TraceVoxelAmbientOcclusion(const VoxelOpacitySource& source, const Vec3d& position,
                                   const Vec3d& normal) noexcept {
+    Vec3d irradiance;
+    return TraceVoxelIrradiance(source, Span<const uint8>(), position, normal, irradiance);
+}
+
+double TraceVoxelIrradiance(const VoxelOpacitySource& source, Span<const uint8> radiance,
+                            const Vec3d& position, const Vec3d& normal,
+                            Vec3d& irradiance) noexcept {
     Vec3d directions[VoxelConeCount];
     double weights[VoxelConeCount];
     VoxelConeDirections(normal, directions, weights);
     const Vec3d origin = position + normal * static_cast<double>(source.settings.minVoxelSize);
     double occluded = 0.0;
     double total = 0.0;
+    Vec3d gathered(0.0, 0.0, 0.0);
     for (uint32 cone = 0; cone < VoxelConeCount; ++cone) {
-        occluded += weights[cone] * TraceVoxelCone(source, origin, directions[cone]);
+        Vec3d light;
+        occluded +=
+            weights[cone] * TraceVoxelConeLight(source, radiance, origin, directions[cone], light);
+        gathered = gathered + light * weights[cone];
         total += weights[cone];
     }
 
+    irradiance = gathered * (math::Pi<double> / total);
     return 1.0 - occluded / total;
 }
 

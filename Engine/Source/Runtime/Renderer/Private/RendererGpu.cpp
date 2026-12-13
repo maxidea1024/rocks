@@ -4213,6 +4213,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 화면 AO 공용 텍스처(30.4절 RS7c1 — 처음 쓰는 view가 그래프에 만든다): 1×1 흰(꺼진 view의 화면
     // AO·쓰지 않는 자원 자리)과 무작위 기저다.
     GraphTexture aoWhite{};
+    // 화면 확산 irradiance 자리의 1×1 검은 텍스처(36.4b절 VC4c — 그래프마다 한 번)다.
+    GraphTexture irradianceBlack{};
     GraphTexture aoRandom{};
     // DBuffer decal이 없는 Forward+ view의 DBuffer 기본 셋(30.5절 RS7d3 — 처음 쓰는 view가
     // 만든다)이다.
@@ -4951,10 +4953,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             aoWhite = white.Value();
+            auto black = CreateVoxelIrradianceBlack(graph);
+            if (!black) {
+                return Result<void>::Failure(black.Error());
+            }
+
+            irradianceBlack = black.Value();
         }
 
         // Forward+ base pass가 읽는 화면 AO다(AO가 없으면 흰 1×1 — UE SystemTextures.White).
         GraphTexture forwardIndirectOcclusion = aoWhite;
+        // 화면 확산 irradiance(36.4b절 VC4c — VoxelConeTracing 모드 ≥ 1 view만, 아니면 검은 1×1)다.
+        GraphTexture viewIrradiance = irradianceBlack;
         // 화면 AO pass 사슬이다(30.4절 RS7c1·RS7c2). 꺼졌거나(capture face view 포함) 그리지 못하면
         // screen을 건드리지 않는다(호출자가 흰 1×1로 둔다). gbufferA는 Deferred만(Forward+는 깊이
         // 재구성 법선)이다.
@@ -5386,6 +5396,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseParameters->forwardLight.reflectionCubeArray.sampler =
                 SamplerOverride::Of(SkyLightCubeSampler());
             baseParameters->forwardLight.indirectOcclusion.texture = forwardIndirectOcclusion;
+            baseParameters->forwardLight.indirectIrradiance.texture = viewIrradiance;
+            baseAccesses.Texture(viewIrradiance, graphics::ResourceAccess::SrvGraphics);
             baseParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             baseParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
             baseParameters->forwardLight.lightProfileAtlas.sampler =
@@ -5624,13 +5636,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (!captureFaceView) {
                 if (auto added = AddVoxelAmbientOcclusion(
                         graph, cache, buffers, view, false, prepass, bindings, depth.Value(),
-                        GraphTexture{}, aoWhite, forwardIndirectOcclusion);
+                        GraphTexture{}, aoWhite, forwardIndirectOcclusion, viewIrradiance);
                     !added) {
                     return added;
                 }
             }
 
             output.screenAmbientOcclusion = forwardIndirectOcclusion;
+            output.screenIndirectIrradiance = viewIrradiance;
         }
 
         // prepass 켬: base pass는 velocity·HZB·Forward+ 화면 AO 뒤다(23.5절 순서 — prepass →
@@ -5674,15 +5687,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             // VoxelConeTracing voxel AO(36.4a절 VC3b — 화면 AO 자리를 바꾼다)다.
             if (!captureFaceView) {
-                if (auto added = AddVoxelAmbientOcclusion(graph, cache, buffers, view, true,
-                                                          prepass, bindings, depth.Value(),
-                                                          output.gbufferA, aoWhite, screenAo);
+                if (auto added = AddVoxelAmbientOcclusion(
+                        graph, cache, buffers, view, true, prepass, bindings, depth.Value(),
+                        output.gbufferA, aoWhite, screenAo, viewIrradiance);
                     !added) {
                     return added;
                 }
             }
 
             output.screenAmbientOcclusion = screenAo;
+            output.screenIndirectIrradiance = viewIrradiance;
         }
 
         // Deferred AO decal(30.5절 RS7d4 — UE ProcessAfterBasePass의 Levels > 0 갈래: 화면 AO가
@@ -5697,6 +5711,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (drawMaterials && deferred) {
             DeferredLightingInputs lighting;
             lighting.screenAmbientOcclusion = screenAo;
+            lighting.screenIndirectIrradiance = viewIrradiance;
             lighting.sceneColor = output.sceneColor;
             lighting.depth = depth.Value();
             lighting.gbufferA = output.gbufferA;
@@ -6377,6 +6392,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SamplerOverride::Of(SkyLightCubeSampler());
             // 물은 화면 AO를 곱하지 않는다(흰 자리 — 반투명과 같다).
             waterParameters->forwardLight.indirectOcclusion.texture = aoWhite;
+            // 물·투명은 voxel 확산 GI가 없다(VC7 — 검은 자리).
+            waterParameters->forwardLight.indirectIrradiance.texture = irradianceBlack;
+            waterAccesses.Texture(irradianceBlack, graphics::ResourceAccess::SrvGraphics);
             waterParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             waterParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
             waterParameters->forwardLight.lightProfileAtlas.sampler =
@@ -6458,6 +6476,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 lighting.gbufferB = output.gbufferB;
                 lighting.gbufferC = output.gbufferC;
                 lighting.screenAmbientOcclusion = screenAo;
+                lighting.screenIndirectIrradiance = viewIrradiance;
                 lighting.lightData = lightGridOutput.lightDataView;
                 lighting.lightGrid = lightGridOutput.gridView;
                 lighting.shadowAtlas = sampledAtlas;
@@ -6715,6 +6734,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SamplerOverride::Of(SkyLightCubeSampler());
             // 투명은 화면 AO를 곱하지 않는다(30.4절 RS7c2 — 흰 자리).
             translucentParameters->forwardLight.indirectOcclusion.texture = aoWhite;
+            translucentParameters->forwardLight.indirectIrradiance.texture = irradianceBlack;
+            translucentAccesses.Texture(irradianceBlack, graphics::ResourceAccess::SrvGraphics);
             translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             translucentParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
             translucentParameters->forwardLight.lightProfileAtlas.sampler =

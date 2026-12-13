@@ -98,5 +98,10 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     }
 #endif
     const float3 sky = ForwardSkyLight(inputs, surface, ForwardIndirectOcclusion(inputs.svPosition), ssr);
-    sceneColor = float4((surface.emissive + direct + sky) * preExposure, 0.0);
+    // VoxelConeTracing 확산 GI(36.4b절 VC4c — sky 확산과 같은 조건)다.
+    const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
+    const float3 voxelDiffuse = giShading.shadingModel != ShadingModelUnlit && giShading.supported
+                                    ? ForwardVoxelIndirectDiffuse(giShading.diffuseColor, inputs.svPosition)
+                                    : float3(0.0, 0.0, 0.0);
+    sceneColor = float4((surface.emissive + direct + sky + voxelDiffuse) * preExposure, 0.0);
 }

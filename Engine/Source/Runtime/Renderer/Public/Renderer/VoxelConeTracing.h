@@ -171,6 +171,22 @@ ROCKS_RENDERER_API double SampleVoxelOpacity(const VoxelOpacitySource& source, u
 ROCKS_RENDERER_API double TraceVoxelCone(const VoxelOpacitySource& source, const Vec3d& origin,
                                          const Vec3d& direction) noexcept;
 
+// opacity trilinear와 같은 꼭짓점의 radiance 가중 합(color — radiance는 RGBA16Float atlas byte,
+// 비어 있으면 0)이다(36.4b절 VC4c).
+ROCKS_RENDERER_API double SampleVoxelOpacityColor(const VoxelOpacitySource& source,
+                                                  Span<const uint8> radiance, uint32 level,
+                                                  const Vec3d& position, Vec3d& color) noexcept;
+
+// cone 하나의 가림과 radiance 누적(L += (1 − a)·α'·C/α — 36.4b절 VC4c)이다.
+ROCKS_RENDERER_API double TraceVoxelConeLight(const VoxelOpacitySource& source,
+                                              Span<const uint8> radiance, const Vec3d& origin,
+                                              const Vec3d& direction, Vec3d& light) noexcept;
+
+// voxel 가시도와 확산 irradiance(π × 가중 평균 radiance — 36.4b절 VC4c)다.
+ROCKS_RENDERER_API double TraceVoxelIrradiance(const VoxelOpacitySource& source,
+                                               Span<const uint8> radiance, const Vec3d& position,
+                                               const Vec3d& normal, Vec3d& irradiance) noexcept;
+
 // 표면 위치·단위 법선의 voxel 가시도 V(0 가림 – 1 열림 = 1 − 가중 평균 가림)다.
 ROCKS_RENDERER_API double TraceVoxelAmbientOcclusion(const VoxelOpacitySource& source,
                                                      const Vec3d& position,

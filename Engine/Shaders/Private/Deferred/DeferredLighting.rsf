@@ -53,6 +53,7 @@ bool DeferredIsOrthographicView() {
 #define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
+#include "/Engine/Private/Lighting/VoxelIndirectDiffuse.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 
@@ -182,6 +183,11 @@ float4 ReflectionEnvironmentPixel(float4 svPosition : SV_Position) : SV_Target0 
                             saturate(decoded.surface.roughness), decoded.gbuffer.ambientOcclusion, decoded.screenAo,
                             decoded.position, svPosition, viewDepth,
                             screenSpaceReflections.Load(int3(DeferredSsrTexel(svPosition), 0)));
-    const float scatter = decoded.scattering ? Luminance(sky.diffuse) * preExposure : 0.0;
-    return float4(LightingSplitSum(sky) * preExposure, scatter);
+    // VoxelConeTracing 확산 GI(36.4b절 VC4c — Forward+와 같은 함수, sky 확산과 같은 조건)다.
+    const float3 voxelDiffuse = decoded.lit.shading.shadingModel != ShadingModelUnlit && decoded.lit.shading.supported
+                                    ? ForwardVoxelIndirectDiffuse(decoded.lit.shading.diffuseColor, svPosition)
+                                    : float3(0.0, 0.0, 0.0);
+    const float3 diffuse = sky.diffuse + voxelDiffuse;
+    const float scatter = decoded.scattering ? Luminance(diffuse) * preExposure : 0.0;
+    return float4((diffuse + sky.specular) * preExposure, scatter);
 }

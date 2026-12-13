@@ -45,6 +45,8 @@ struct DeferredLightingInputs {
     GraphTexture gbufferD;
     // 화면 AO(30.4절 RS7c1 — 장면 크기 R, 꺼지면 1×1 흰 텍스처)다.
     GraphTexture screenAmbientOcclusion;
+    // 화면 확산 irradiance(36.4b절 VC4c — VoxelConeTracing 모드 ≥ 1, 아니면 1×1 검은 텍스처)다.
+    GraphTexture screenIndirectIrradiance;
     // screen-space 반사(34.2절 RS10b — 반사 합성 PS만 읽는다, 없으면 1×1 0)다.
     GraphTexture screenSpaceReflections;
     GraphBufferView lightData;

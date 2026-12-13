@@ -263,6 +263,8 @@ struct RendererSceneOutput {
     // 켜졌으면 RGBA8Unorm R 장면 extent, 꺼졌거나 Forward+ prepass 끔·capture face view면 1×1 흰
     // 텍스처)와 단계 결과(시험·진단 — setup·step [0] ½, [1] ¼, 없는 level은 null)다.
     GraphTexture screenAmbientOcclusion{};
+    // 화면 확산 irradiance(36.4b절 VC4c — 시험 readback, VoxelConeTracing 모드 ≥ 1 view만)다.
+    GraphTexture screenIndirectIrradiance{};
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
@@ -832,7 +834,8 @@ private:
                                           bool deferred, bool prepass,
                                           const SharedConstantBindings& bindings,
                                           GraphTexture depth, GraphTexture gbufferA,
-                                          GraphTexture white, GraphTexture& screen) noexcept;
+                                          GraphTexture white, GraphTexture& screen,
+                                          GraphTexture& irradiance) noexcept;
     // view 상태의 페이지 표 모든 brick에 직접광을 주입한다(36.4b절 VC4b — 매 프레임, radiance atlas
     // export·직전 것 retire). brick이 없으면 아무것도 하지 않는다.
     Result<void> AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,

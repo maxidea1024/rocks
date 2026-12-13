@@ -186,6 +186,10 @@ struct alignas(16) ForwardLightResources {
     // 불투명·마스크 base pass만 읽는다(정수 Load). AO가 없는 view와 투명 pass는 흰 1×1이다.
     // Deferred 조명 pass는 이 칸을 읽지 않고 이미 묶은 화면 AO를 그대로 둔다.
     GraphTextureParameter<shader::ShaderTexture2D<>> indirectOcclusion;
+    // 화면 간접 확산 irradiance(RGBA16Float — Renderer 36.4b절 VC4c, VoxelConeTracing 모드 ≥ 1
+    // view만, 아니면 1×1 검은 텍스처)다. Forward+ 불투명 base pass와 Deferred sky·반사 합성 PS가
+    // diffuse color에 곱해 더한다(정수 Load — 화면 AO와 같은 texel 규칙).
+    GraphTextureParameter<shader::ShaderTexture2D<>> indirectIrradiance;
     // subsurface profile atlas(Renderer 32.6.10절 배치 — Load, 32.6.13절 RS9b2a)다. 장면 atlas가
     // 아직 없으면 기본 profile 한 행 atlas다(범위 밖 Load를 막는다).
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
@@ -1105,6 +1109,8 @@ struct alignas(16) VoxelAmbientOcclusionConstants {
     shader::ShaderFloat4 trace;
     // view 사각형(최소 x, 최소 y, 크기 x, 크기 y — 픽셀)이다.
     shader::ShaderUint4 viewRect;
+    // (radiance 누적 — 1이면 화면 irradiance도 쓴다(모드 ≥ 1, 36.4b절 VC4c), 0, 0, 0)이다.
+    shader::ShaderUint4 options;
 };
 
 // VoxelConeTracing voxel AO CS의 자원이다(36.4a절 VC3b): 장면 깊이·GBuffer A(Forward+는 흰 1×1),
@@ -1122,6 +1128,12 @@ struct alignas(16) VoxelAmbientOcclusionParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
         voxelOcclusionTarget;
+    // radiance atlas(RGBA16Float 3D — 36.4b절 VC4c, 없으면 1×1×1 0)와 화면
+    // irradiance(RGBA16Float)다.
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelRadianceRead;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        voxelIrradianceTarget;
 };
 
 // SSR 시간 필터 상수다(Renderer 34.2절 RS10c — UE ETAAPassConfig::ScreenSpaceReflections, 128 byte

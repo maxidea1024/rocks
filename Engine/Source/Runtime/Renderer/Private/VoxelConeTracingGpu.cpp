@@ -174,6 +174,7 @@ graphics::PipelineBindingNames VoxelAmbientOcclusionBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = VoxelLevelsName;
     names.writableTextures[0] = VoxelOcclusionTargetName;
+    names.writableTextures[1] = "voxelIrradianceTarget";
     return names;
 }
 
@@ -704,7 +705,7 @@ Result<void> OpenVoxelAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
     return Result<void>::Success();
 }
 
-Result<GraphTexture>
+Result<VoxelAmbientOcclusionOutputs>
 AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                              const VoxelAmbientOcclusionShaders& opened,
                              const VoxelAmbientOcclusionInputs& inputs) noexcept {
@@ -713,7 +714,7 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         inputs.white.IsNull() || inputs.inputOcclusion.IsNull() || inputs.pageTable.IsNull() ||
         inputs.extent.x <= 0 || inputs.extent.y <= 0 || inputs.renderSize.x <= 0 ||
         inputs.renderSize.y <= 0) {
-        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+        return Result<VoxelAmbientOcclusionOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
     ComputePipelineRequest request;
@@ -727,7 +728,7 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
                    "Renderer voxel ambient occlusion pipeline could not be created: "
                    "{Error}",
                    ErrorCodeName(pipeline.Error()));
-        return Result<GraphTexture>::Failure(pipeline.Error());
+        return Result<VoxelAmbientOcclusionOutputs>::Failure(pipeline.Error());
     }
 
     // 점유가 없으면 atlas 자리에 빈 1×1×1을 묶는다(페이지 표가 모두 brick 없음이라 읽지 않는다).
@@ -740,12 +741,12 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         auto empty = graph.CreateTexture(emptyDesc, "VoxelBrickAtlasEmpty");
         const uint8 zero[4] = {};
         if (!empty) {
-            return empty;
+            return Result<VoxelAmbientOcclusionOutputs>::Failure(empty.Error());
         }
 
         if (auto uploaded = graph.UploadTexture(empty.Value(), 0, Span<const uint8>(zero, 4));
             !uploaded) {
-            return Result<GraphTexture>::Failure(uploaded.Error());
+            return Result<VoxelAmbientOcclusionOutputs>::Failure(uploaded.Error());
         }
 
         atlas = empty.Value();
@@ -756,8 +757,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     auto levelValues = graph.Arena().TryNewArray<float>(levelFloats);
     if (!levelValues ||
         !FillVoxelLevelTable(*inputs.clipmap, inputs.cameraLocation, levelValues.Value())) {
-        return Result<GraphTexture>::Failure(!levelValues ? levelValues.Error()
-                                                          : ErrorCode::InvalidArgument);
+        return Result<VoxelAmbientOcclusionOutputs>::Failure(
+            !levelValues ? levelValues.Error() : ErrorCode::InvalidArgument);
     }
 
     graphics::BufferDesc levelDesc;
@@ -765,7 +766,7 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     levelDesc.usage = graphics::BufferUsage::ShaderRead;
     auto levels = graph.CreateBuffer(levelDesc, "VoxelLevels");
     if (!levels) {
-        return Result<GraphTexture>::Failure(levels.Error());
+        return Result<VoxelAmbientOcclusionOutputs>::Failure(levels.Error());
     }
 
     if (auto uploaded = graph.UploadBuffer(
@@ -773,7 +774,7 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
             Span<const uint8>(reinterpret_cast<const uint8*>(levelValues.Value().Data()),
                               levelDesc.size));
         !uploaded) {
-        return Result<GraphTexture>::Failure(uploaded.Error());
+        return Result<VoxelAmbientOcclusionOutputs>::Failure(uploaded.Error());
     }
 
     graphics::BufferViewDesc levelView;
@@ -787,16 +788,54 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     outputDesc.usage = graphics::TextureUsage::Storage | graphics::TextureUsage::RenderTarget;
     auto output = graph.CreateTexture(outputDesc, "VoxelAmbientOcclusion");
     if (!levelsRead || !output) {
-        return Result<GraphTexture>::Failure(!levelsRead ? levelsRead.Error() : output.Error());
+        return Result<VoxelAmbientOcclusionOutputs>::Failure(!levelsRead ? levelsRead.Error()
+                                                                         : output.Error());
+    }
+
+    // 화면 irradiance(36.4b절 VC4c)와 radiance 자리(없으면 1×1×1 0)다.
+    graphics::TextureDesc irradianceDesc;
+    irradianceDesc.width = static_cast<uint32>(inputs.extent.x);
+    irradianceDesc.height = static_cast<uint32>(inputs.extent.y);
+    irradianceDesc.format = graphics::PixelFormat::RGBA16Float;
+    irradianceDesc.usage = graphics::TextureUsage::Storage;
+    auto irradiance = graph.CreateTexture(irradianceDesc, "VoxelIrradiance");
+    if (!irradiance) {
+        return Result<VoxelAmbientOcclusionOutputs>::Failure(irradiance.Error());
+    }
+
+    GraphTexture radiance = inputs.radiance;
+    const bool traceRadiance = inputs.traceRadiance && !radiance.IsNull();
+    if (radiance.IsNull()) {
+        graphics::TextureDesc emptyDesc;
+        emptyDesc.dimension = graphics::TextureDimension::Texture3D;
+        emptyDesc.format = VoxelRadianceFormat;
+        emptyDesc.usage = graphics::TextureUsage::Sampled;
+        auto empty = graph.CreateTexture(emptyDesc, "VoxelRadianceEmpty");
+        const uint8 zero[8] = {};
+        if (!empty) {
+            return Result<VoxelAmbientOcclusionOutputs>::Failure(empty.Error());
+        }
+
+        if (auto uploaded = graph.UploadTexture(empty.Value(), 0, Span<const uint8>(zero, 8));
+            !uploaded) {
+            return Result<VoxelAmbientOcclusionOutputs>::Failure(uploaded.Error());
+        }
+
+        radiance = empty.Value();
     }
 
     graphics::TextureViewDesc writeDesc;
     writeDesc.access = graphics::ViewAccess::ReadWrite;
     auto write = graph.CreateTextureView(output.Value(), writeDesc);
+    auto irradianceWrite = graph.CreateTextureView(irradiance.Value(), writeDesc);
+    if (!irradianceWrite) {
+        return Result<VoxelAmbientOcclusionOutputs>::Failure(irradianceWrite.Error());
+    }
     VoxelAmbientOcclusionParameters* parameters =
         graph.AllocateParameters<VoxelAmbientOcclusionParameters>();
     if (!write || parameters == nullptr) {
-        return Result<GraphTexture>::Failure(!write ? write.Error() : ErrorCode::OutOfMemory);
+        return Result<VoxelAmbientOcclusionOutputs>::Failure(!write ? write.Error()
+                                                                    : ErrorCode::OutOfMemory);
     }
 
     const bool gbuffer = !inputs.gbufferA.IsNull();
@@ -807,6 +846,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     parameters->voxelPageTable.texture = inputs.pageTable;
     parameters->voxelLevels.view = levelsRead.Value();
     parameters->voxelOcclusionTarget.view = write.Value();
+    parameters->voxelRadianceRead.texture = radiance;
+    parameters->voxelIrradianceTarget.view = irradianceWrite.Value();
 
     VoxelAmbientOcclusionRecord record(*inputs.bindings);
     record.slotMap = opened.slotMap;
@@ -822,6 +863,7 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     record.constants.viewRect = {
         static_cast<uint32>(inputs.viewRectMin.x), static_cast<uint32>(inputs.viewRectMin.y),
         static_cast<uint32>(inputs.renderSize.x), static_cast<uint32>(inputs.renderSize.y)};
+    record.constants.options = {traceRadiance ? 1u : 0u, 0u, 0u, 0u};
     record.groups = ComputeGroupCount{
         (static_cast<uint32>(inputs.renderSize.x) + VoxelAmbientOcclusionGroupSide - 1) /
             VoxelAmbientOcclusionGroupSide,
@@ -836,15 +878,38 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         .Texture(atlas, graphics::ResourceAccess::SrvCompute)
         .Texture(inputs.pageTable, graphics::ResourceAccess::SrvCompute)
         .BufferView(levelsRead.Value(), graphics::ResourceAccess::SrvCompute)
-        .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+        .TextureView(write.Value(), graphics::ResourceAccess::UavCompute)
+        .Texture(radiance, graphics::ResourceAccess::SrvCompute)
+        .TextureView(irradianceWrite.Value(), graphics::ResourceAccess::UavCompute);
     auto added = graph.AddPass(
         VoxelAmbientOcclusionPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
         [record](GraphPassContext& pass) noexcept { ExecuteVoxelAmbientOcclusion(pass, record); });
     if (!added) {
-        return Result<GraphTexture>::Failure(added.Error());
+        return Result<VoxelAmbientOcclusionOutputs>::Failure(added.Error());
     }
 
-    return output;
+    return Result<VoxelAmbientOcclusionOutputs>::Success(
+        VoxelAmbientOcclusionOutputs{output.Value(), irradiance.Value()});
+}
+
+Result<GraphTexture> CreateVoxelIrradianceBlack(RenderGraph& graph) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = graphics::PixelFormat::RGBA16Float;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "VoxelIrradianceBlack");
+    if (!texture) {
+        return texture;
+    }
+
+    const uint8 black[8] = {};
+    if (auto uploaded = graph.UploadTexture(texture.Value(), 0, Span<const uint8>(black, 8));
+        !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
 }
 
 bool VoxelConeTracingDeviceSupported(const graphics::Device& device) noexcept {

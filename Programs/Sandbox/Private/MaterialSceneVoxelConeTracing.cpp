@@ -360,7 +360,178 @@ void CheckVoxelRadiance(const char* label, const ShadingModelSceneReadback& run,
     check(lit >= VoxelSceneMinLitVoxels, "scene V voxel radiance lights enough voxels");
 }
 
+// 화면 irradiance 허용(RGBA16Float·float 대 double — 상대 + 최대값 비율 절대)과 이산 판정 비율
+// 상한, 빛을 받은 픽셀 하한이다.
+constexpr double VoxelSceneIrradianceRelative = 0.03;
+constexpr double VoxelSceneIrradianceAbsoluteFraction = 0.01;
+constexpr double VoxelSceneIrradianceMismatchFraction = 0.01;
+constexpr rocks::uint32 VoxelSceneMinIrradiancePixels = 500;
+constexpr double VoxelSceneIrradianceVisible = 1.0e-3;
+
+double VoxelSceneHalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
+    rocks::uint16 half = 0;
+    memcpy(&half, bytes.Data() + index * 2, sizeof(half));
+    return rocks::Float16{half}.ToFloat();
+}
+
+// 직접광 프레임 화면 irradiance를 CPU 추적(TraceVoxelIrradiance — readback 깊이·법선·radiance)과
+// 대조한다(36.4b절 VC4c).
+void CheckVoxelIrradiance(const char* label, const ShadingModelSceneReadback& run,
+                          rocks::uint32 path, ShadingModelSceneCheck check) noexcept {
+    const VoxelSceneViewReadback& voxel = run.voxel[path];
+    const VoxelSceneViewReadback& deferred = run.voxel[VoxelSceneDeferredPath];
+    const rocks::IntVec2 size = run.size;
+    const rocks::usize pixels = static_cast<rocks::usize>(size.x) * size.y;
+    const bool ready = voxel.irradiance.Size() == pixels * 8 &&
+                       voxel.directDepth.Size() == pixels * sizeof(float) &&
+                       !deferred.radiance.IsEmpty() &&
+                       (path != VoxelSceneDeferredPath ||
+                        deferred.directGBufferA.Size() == pixels * sizeof(rocks::uint32));
+    check(ready, "scene V irradiance frame reads back");
+    if (!ready) {
+        return;
+    }
+
+    const rocks::render::VoxelOpacitySource source{
+        run.voxelSettings, voxel.pageTable.View(), voxel.atlas.View(),
+        rocks::Span<const rocks::IntVec3>(voxel.origins, run.voxelSettings.levels)};
+    const rocks::render::RenderView& view = voxel.view;
+    // 가장 밝은 CPU irradiance(절대 허용의 기준)다.
+    double brightest = 0.0;
+    rocks::uint32 compared = 0;
+    rocks::uint32 mismatches = 0;
+    rocks::uint32 visible = 0;
+    double largest = 0.0;
+    // 두 번 돈다(첫째는 가장 밝은 값 — 절대 허용 기준).
+    for (int pass = 0; pass < 2; ++pass) {
+        for (rocks::int32 y = view.viewRectMin.y; y < view.viewRectMin.y + view.renderSize.y; ++y) {
+            for (rocks::int32 x = view.viewRectMin.x; x < view.viewRectMin.x + view.renderSize.x;
+                 ++x) {
+                const rocks::usize pixel = static_cast<rocks::usize>(y) * size.x + x;
+                const double deviceZ = VoxelSceneDepthAt(voxel.directDepth, pixel);
+                rocks::Vec3d reference(0.0, 0.0, 0.0);
+                if (deviceZ > 0.0) {
+                    const rocks::Vec3d normal =
+                        path == VoxelSceneDeferredPath
+                            ? VoxelSceneGBufferNormal(deferred.directGBufferA, pixel)
+                            : VoxelSceneDepthNormal(view, voxel.directDepth, size, x, y);
+                    const double lengthSquared = normal.LengthSquared();
+                    if (lengthSquared > 0.0) {
+                        const rocks::Vec3d world =
+                            VoxelSceneTranslated(view, x + 0.5, y + 0.5, deviceZ) +
+                            view.cameraLocation;
+                        (void)rocks::render::TraceVoxelIrradiance(
+                            source, deferred.radiance.View(), world,
+                            normal * (1.0 / rocks::math::Sqrt(lengthSquared)), reference);
+                    }
+                }
+
+                const double values[3] = {reference.x, reference.y, reference.z};
+                if (pass == 0) {
+                    for (const double value : values) {
+                        brightest = rocks::math::Max(brightest, value);
+                    }
+
+                    continue;
+                }
+
+                bool same = true;
+                bool lit = false;
+                for (int channel = 0; channel < 3; ++channel) {
+                    const double gpu = VoxelSceneHalfAt(voxel.irradiance, pixel * 4 + channel);
+                    const double error = rocks::math::Abs(gpu - values[channel]);
+                    largest = rocks::math::Max(largest, error);
+                    same = same && error <= VoxelSceneIrradianceAbsoluteFraction * brightest +
+                                                VoxelSceneIrradianceRelative *
+                                                    rocks::math::Abs(values[channel]);
+                    lit = lit || gpu > VoxelSceneIrradianceVisible;
+                }
+
+                ++compared;
+                visible += lit ? 1u : 0u;
+                if (!same) {
+                    if (mismatches < VoxelScenePrinted) {
+                        printf("    %s scene V irradiance pixel (%d, %d): gpu (%.4f, %.4f, %.4f) "
+                               "expected (%.4f, %.4f, %.4f)\n",
+                               label, x, y, VoxelSceneHalfAt(voxel.irradiance, pixel * 4),
+                               VoxelSceneHalfAt(voxel.irradiance, pixel * 4 + 1),
+                               VoxelSceneHalfAt(voxel.irradiance, pixel * 4 + 2), values[0],
+                               values[1], values[2]);
+                    }
+
+                    ++mismatches;
+                }
+            }
+        }
+    }
+
+    printf("    %s scene V %s irradiance: compared %u, lit %u, mismatches %u, largest %.4f "
+           "(brightest %.4f)\n",
+           label, path == VoxelSceneDeferredPath ? "Deferred" : "Forward+", compared, visible,
+           mismatches, largest, brightest);
+    check(compared > 0 && mismatches <= static_cast<rocks::uint32>(
+                                            compared * VoxelSceneIrradianceMismatchFraction),
+          "scene V irradiance matches the CPU cone trace reference");
+    check(visible >= VoxelSceneMinIrradiancePixels, "scene V irradiance reaches enough pixels");
+}
+
 } // namespace
+
+void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadback& withGi,
+                                 const ShadingModelSceneReadback& withoutGi,
+                                 ShadingModelSceneCheck check) noexcept {
+    const rocks::usize pixels = static_cast<rocks::usize>(withGi.size.x) * withGi.size.y;
+    const rocks::usize colorBytes = pixels * 4 * sizeof(rocks::uint16);
+    const bool ready = withGi.directDeferred.Size() == colorBytes &&
+                       withoutGi.directDeferred.Size() == colorBytes &&
+                       withGi.directForward.Size() == colorBytes &&
+                       withoutGi.directForward.Size() == colorBytes &&
+                       withGi.voxel[VoxelSceneForwardPath].irradiance.Size() == pixels * 8 &&
+                       withGi.voxel[VoxelSceneDeferredPath].irradiance.Size() == pixels * 8;
+    check(ready, "scene V composite frames read back");
+    if (!ready) {
+        return;
+    }
+
+    const char* const names[2] = {"Forward+", "Deferred"};
+    for (rocks::uint32 path = 0; path < 2; ++path) {
+        const rocks::Array<rocks::uint8>& lit =
+            path == VoxelSceneForwardPath ? withGi.directForward : withGi.directDeferred;
+        const rocks::Array<rocks::uint8>& unlit =
+            path == VoxelSceneForwardPath ? withoutGi.directForward : withoutGi.directDeferred;
+        const rocks::Array<rocks::uint8>& irradiance = withGi.voxel[path].irradiance;
+        rocks::uint32 brighter = 0;
+        rocks::uint32 darker = 0;
+        rocks::uint32 strayChange = 0;
+        for (rocks::usize pixel = 0; pixel < pixels; ++pixel) {
+            bool hasIrradiance = false;
+            for (int channel = 0; channel < 3; ++channel) {
+                hasIrradiance = hasIrradiance || VoxelSceneHalfAt(irradiance, pixel * 4 + channel) >
+                                                     VoxelSceneIrradianceVisible;
+            }
+
+            double difference = 0.0;
+            for (int channel = 0; channel < 3; ++channel) {
+                difference =
+                    rocks::math::Max(difference, VoxelSceneHalfAt(lit, pixel * 4 + channel) -
+                                                     VoxelSceneHalfAt(unlit, pixel * 4 + channel));
+                darker += VoxelSceneHalfAt(lit, pixel * 4 + channel) <
+                                  VoxelSceneHalfAt(unlit, pixel * 4 + channel) - 1.0e-3
+                              ? 1u
+                              : 0u;
+            }
+
+            brighter += difference > VoxelSceneIrradianceVisible ? 1u : 0u;
+            strayChange += !hasIrradiance && difference > VoxelSceneIrradianceVisible ? 1u : 0u;
+        }
+
+        printf("    %s scene V %s indirect diffuse: brighter %u, darker channels %u, changed "
+               "without irradiance %u\n",
+               label, names[path], brighter, darker, strayChange);
+        check(brighter >= VoxelSceneMinIrradiancePixels && darker == 0 && strayChange == 0,
+              "scene V adds voxel indirect diffuse only where irradiance exists");
+    }
+}
 
 void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadback& run,
                                 ShadingModelSceneCheck check) noexcept {
@@ -419,6 +590,8 @@ void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadba
 
     CheckVoxelMaterialAtlases(label, run, run.voxel[VoxelSceneDeferredPath], check);
     CheckVoxelRadiance(label, run, run.voxel[VoxelSceneDeferredPath], check);
+    CheckVoxelIrradiance(label, run, VoxelSceneForwardPath, check);
+    CheckVoxelIrradiance(label, run, VoxelSceneDeferredPath, check);
 
     // 두 경로: 같은 깊이·같은 법선(GBuffer 법선과 깊이 재구성 법선이 같다)인 픽셀은 같은 AO다.
     const VoxelSceneViewReadback& forward = run.voxel[VoxelSceneForwardPath];

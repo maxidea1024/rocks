@@ -211,6 +211,9 @@ struct VoxelAmbientOcclusionInputs {
     // brick atlas(null이면 점유 없음 — 1×1×1 빈 자리를 묶는다)와 페이지 표다.
     GraphTexture atlas;
     GraphTexture pageTable;
+    // radiance atlas(36.4b절 VC4c — null이거나 traceRadiance가 거짓이면 irradiance는 0)다.
+    GraphTexture radiance;
+    bool traceRadiance = false;
     // clipmap(창 원점)과 설정, view 카메라 위치(translated world 원점)다.
     const VoxelClipmap* clipmap = nullptr;
     VoxelConeTracingSettings settings;
@@ -237,9 +240,20 @@ OpenVoxelAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
                           const SharedConstantSlotTable& slots,
                           VoxelAmbientOcclusionShaders& out) noexcept;
 
-// voxel AO pass를 넣고 출력 화면 AO(RGBA8 R, 장면 extent — Storage·RenderTarget, view 사각형만
-// 쓴다)를 돌려준다. 실패: 열리지 않음·입력 없음 InvalidArgument, 그래프·파이프라인 오류.
-ROCKS_RENDERER_API Result<GraphTexture>
+// voxel AO pass 출력이다: 화면 AO(RGBA8 R, 장면 extent — Storage·RenderTarget)와 화면 확산
+// irradiance(RGBA16Float, 장면 extent — 36.4b절 VC4c, radiance를 추적하지 않으면 0)다. view
+// 사각형만 쓴다.
+struct VoxelAmbientOcclusionOutputs {
+    GraphTexture occlusion;
+    GraphTexture irradiance;
+};
+
+// 화면 irradiance 자리의 1×1 검은 텍스처(RGBA16Float — VoxelConeTracing 모드 ≥ 1이 아닌 view, 투명·
+// 물)를 만든다.
+ROCKS_RENDERER_API Result<GraphTexture> CreateVoxelIrradianceBlack(RenderGraph& graph) noexcept;
+
+// voxel AO pass를 넣는다. 실패: 열리지 않음·입력 없음 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<VoxelAmbientOcclusionOutputs>
 AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                              const VoxelAmbientOcclusionShaders& opened,
                              const VoxelAmbientOcclusionInputs& inputs) noexcept;

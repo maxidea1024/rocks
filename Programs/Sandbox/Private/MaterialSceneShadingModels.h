@@ -286,7 +286,8 @@ struct VoxelSceneViewReadback {
     explicit VoxelSceneViewReadback(rocks::Allocator& allocator) noexcept
         : depth(allocator), screen(allocator), atlas(allocator), pageTable(allocator),
           albedo(allocator), normal(allocator), emissive(allocator), radiance(allocator),
-          lights(allocator) {
+          lights(allocator), directDepth(allocator), directGBufferA(allocator),
+          irradiance(allocator) {
     }
 
     rocks::render::RenderView view;
@@ -303,6 +304,11 @@ struct VoxelSceneViewReadback {
     // 간접광 프레임은 광원을 뺀다)이다.
     rocks::Array<rocks::uint8> radiance;
     rocks::Array<rocks::render::VoxelInjectLight> lights;
+    // 직접광 프레임의 깊이(float)·GBuffer A(Deferred — RGB10A2)·화면 확산 irradiance(RGBA16Float —
+    // 36.4b절 VC4c)다.
+    rocks::Array<rocks::uint8> directDepth;
+    rocks::Array<rocks::uint8> directGBufferA;
+    rocks::Array<rocks::uint8> irradiance;
 };
 
 // 장면 V 두 view 자리다([0] Forward+, [1] Deferred).
@@ -796,6 +802,12 @@ void CheckIndirectLightingRequest(const char* label, const ShadingModelSceneRead
 // 출처가 달라 모서리를 스치는 cone이 갈린다).
 void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadback& run,
                                 ShadingModelSceneCheck check) noexcept;
+
+// 장면 V 확산 GI 합성(36.4b절 VC4c)을 본다: 모드 1 run과 모드 0 run의 직접광 프레임 장면 색 차가 두
+// 경로 모두 irradiance가 있는 픽셀에서만 양수(밝아짐)이고 그런 픽셀이 충분하다.
+void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadback& withGi,
+                                 const ShadingModelSceneReadback& withoutGi,
+                                 ShadingModelSceneCheck check) noexcept;
 
 // 장면 T(34.2절 RS10e2 — contact shadow)를 대조한다: 그림자 프레임 Deferred 장면 색이 광원 끈 판 +
 // (contact 끈 판 − 광원 끈 판) × (1 − CPU 가림)(Renderer ComputeContactShadowReference — readback

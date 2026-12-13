@@ -11,6 +11,7 @@
 #define VOXEL_TRACE_MIN_VOXEL VoxelAmbientOcclusionPass.trace.x
 #define VOXEL_TRACE_CONE_MAX VoxelAmbientOcclusionPass.trace.y
 #define VOXEL_TRACE_FALLOFF VoxelAmbientOcclusionPass.trace.z
+#define VOXEL_TRACE_RADIANCE 1
 #include "/Engine/Private/VoxelConeTracing/VoxelConeTrace.rsh"
 
 // 법선 출처 표지(VoxelAmbientOcclusionPass.grid.w)다.
@@ -69,6 +70,7 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
     const float inputOcclusion = voxelInputOcclusion.Load(int3(min(pixel, inputSize - int2(1, 1)), 0)).r;
     const float deviceZ = voxelSceneDepth.Load(int3(pixel, 0));
     float visibility = 1.0;
+    float3 irradiance = float3(0.0, 0.0, 0.0);
     if (deviceZ > 0.0) {
         const float3 position = VoxelSvPositionToTranslatedWorld(float2(pixel) + 0.5, deviceZ);
         float3 normal;
@@ -81,10 +83,15 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
 
         const float lengthSquared = dot(normal, normal);
         if (lengthSquared > 0.0) {
-            visibility = VoxelTraceAmbientOcclusion(position, normal * rsqrt(lengthSquared));
+            if (VoxelAmbientOcclusionPass.options.x != 0u) {
+                visibility = VoxelTraceAmbientOcclusionLight(position, normal * rsqrt(lengthSquared), irradiance);
+            } else {
+                visibility = VoxelTraceAmbientOcclusion(position, normal * rsqrt(lengthSquared));
+            }
         }
     }
 
     const float result = visibility * lerp(1.0, inputOcclusion, VoxelAmbientOcclusionPass.trace.w);
     voxelOcclusionTarget[pixel] = float4(result, 0.0, 0.0, 0.0);
+    voxelIrradianceTarget[pixel] = float4(irradiance, 0.0);
 }
