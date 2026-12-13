@@ -117,6 +117,12 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
                                                     Array<RenderHandle>& retired) noexcept {
     const Span<const RenderViewResult> views = renderer_->Views();
     const IndirectLightingCaps& caps = renderer_->GetIndirectLightingCaps();
+    // 이번 그래프 자원은 아래에서 다시 채운다(앞 그래프 값을 쓰지 않는다).
+    for (UniquePtr<VoxelConeTracingViewState>& state : buffers.voxelViews) {
+        state->frameAtlas = GraphTexture{};
+        state->framePageTable = GraphTexture{};
+    }
+
     // 이번 프레임에 요청하지 않은 view의 상태는 버린다(UE view 상태처럼 — 다시 요청하면 새로
     // 만든다).
     for (usize index = 0; index < buffers.voxelViews.Size();) {
@@ -462,6 +468,8 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
     // 위에서 자리를 잡았다.
     RetireVoxelHandle(state.pageTable, retired);
     state.pageTable = exportedTable.Value();
+    state.framePageTable = pageTable.Value();
+    state.frameAtlas = voxelize || !rebuild ? atlas : GraphTexture{};
     if (rebuild && voxelize) {
         auto exportedAtlas = graph.ExportTexture(atlas);
         if (!exportedAtlas) {
@@ -472,6 +480,73 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         state.atlas = exportedAtlas.Value();
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> RendererGpu::AddVoxelAmbientOcclusion(
+    RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers, const RenderViewResult& view,
+    bool deferred, bool prepass, const SharedConstantBindings& bindings, GraphTexture depth,
+    GraphTexture gbufferA, GraphTexture white, GraphTexture& screen) noexcept {
+    if (!RequestsVoxelConeTracing(view, renderer_->GetIndirectLightingCaps())) {
+        return Result<void>::Success();
+    }
+
+    const VoxelConeTracingViewState* state = nullptr;
+    for (const UniquePtr<VoxelConeTracingViewState>& entry : buffers.voxelViews) {
+        if (entry->view == view.view.id && !entry->framePageTable.IsNull()) {
+            state = entry.Get();
+        }
+    }
+
+    // voxel 자원이 없으면(장치 능력·셰이더·설정 — 그쪽이 이미 알렸다) 화면 AO를 그대로 둔다.
+    if (state == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (!deferred && !prepass) {
+        if (!voxelAmbientOcclusionPrepassReported_) {
+            voxelAmbientOcclusionPrepassReported_ = true;
+            Log::Info(LogRenderer, "A Forward+ view uses voxel cone tracing, but the depth prepass "
+                                   "is off; Forward+ screen AO needs the prepass depth, so the "
+                                   "view is drawn without voxel ambient occlusion");
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (!voxelAmbientOcclusionOpen_) {
+        if (!voxelAmbientOcclusionMissingReported_) {
+            voxelAmbientOcclusionMissingReported_ = true;
+            Log::Error(LogRenderer, "A view uses voxel cone tracing, but the engine shader set has "
+                                    "no voxel ambient occlusion shader (an old cook); the view is "
+                                    "drawn without voxel ambient occlusion");
+        }
+
+        return Result<void>::Success();
+    }
+
+    VoxelAmbientOcclusionInputs inputs;
+    inputs.depth = depth;
+    inputs.gbufferA = deferred ? gbufferA : GraphTexture{};
+    inputs.white = white;
+    inputs.inputOcclusion = screen;
+    inputs.atlas = state->frameAtlas;
+    inputs.pageTable = state->framePageTable;
+    inputs.clipmap = &state->clipmap;
+    inputs.settings = state->settings;
+    inputs.cameraLocation = view.view.cameraLocation;
+    inputs.extent = view.view.bufferSize;
+    inputs.viewRectMin = view.view.viewRectMin;
+    inputs.renderSize = view.view.renderSize;
+    inputs.bindings = &bindings;
+    inputs.bindFailures = &voxelAmbientOcclusionBindFailures_;
+    auto output =
+        AddVoxelAmbientOcclusionPass(graph, cache, *shaders_, voxelAmbientOcclusion_, inputs);
+    if (!output) {
+        return Result<void>::Failure(output.Error());
+    }
+
+    screen = output.Value();
     return Result<void>::Success();
 }
 

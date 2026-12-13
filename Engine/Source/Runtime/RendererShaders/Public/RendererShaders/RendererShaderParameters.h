@@ -1030,6 +1030,35 @@ struct alignas(16) VoxelizeParameters {
         voxelBrickAtlas;
 };
 
+// VoxelConeTracing voxel AO CS 상수다(Renderer 36.4a절 VC3b — 루트 상수 48 byte).
+ROCKS_SHADER_PARAMETERS(Name = "VoxelAmbientOcclusionPass", RootConstants)
+struct alignas(16) VoxelAmbientOcclusionConstants {
+    // (단계 수, 페이지 수 P, brick pool 한 변, 법선 출처 — 0 GBuffer A·1 깊이 재구성)다. 이름은
+    // GLSL 예약어(layout)를 피한다(GLES 상수 버퍼 emulation이 멤버 경로를 찾는다).
+    shader::ShaderUint4 grid;
+    // (최소 voxel cm, 원뿔 길이 cm, 거리 감쇠 λ 1/cm, ssaoAmount)다.
+    shader::ShaderFloat4 trace;
+    // view 사각형(최소 x, 최소 y, 크기 x, 크기 y — 픽셀)이다.
+    shader::ShaderUint4 viewRect;
+};
+
+// VoxelConeTracing voxel AO CS의 자원이다(36.4a절 VC3b): 장면 깊이·GBuffer A(Forward+는 흰 1×1),
+// 입력 화면 AO(SSAO·GTAO 결과 또는 흰 1×1), brick atlas(RGBA8 3D — Load만)·페이지 표(R32Uint 3D),
+// 단계 표(RGBA32Float typed — 단계마다 (창 최소 translated world, voxel 크기), (창 원점 mod P,
+// 페이지 크기)), 출력 화면 AO(RGBA8 R)다.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelAmbientOcclusionResources")
+struct alignas(16) VoxelAmbientOcclusionParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> voxelSceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelGBufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelInputOcclusion;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelBrickAtlasRead;
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> voxelPageTable;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> voxelLevels;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        voxelOcclusionTarget;
+};
+
 // SSR 시간 필터 상수다(Renderer 34.2절 RS10c — UE ETAAPassConfig::ScreenSpaceReflections, 128 byte
 // 루트 상수).
 ROCKS_SHADER_PARAMETERS(Name = "ScreenSpaceReflectionsTemporal", RootConstants)

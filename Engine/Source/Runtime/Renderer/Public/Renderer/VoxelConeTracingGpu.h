@@ -14,6 +14,9 @@
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/ShaderSet.h>
+#include <RenderBase/SharedConstantBindings.h>
+#include <RenderBase/SharedConstantSlotMap.h>
+#include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/VoxelConeTracing.h>
@@ -94,11 +97,66 @@ struct VoxelConeTracingViewState {
     // 이번 프레임에 voxel화한 페이지와 voxel화 section 수(페이지 × section)다.
     Array<VoxelPageUpdate> updates;
     uint64 sectionCount = 0;
+    // 이번 그래프의 atlas·페이지 표다(voxel AO가 읽는다 — atlas는 점유가 없으면 null, 다른 그래프의
+    // 값은 프레임 시작에 지운다).
+    GraphTexture frameAtlas;
+    GraphTexture framePageTable;
     // 프레임마다 다시 쓰는 작업 목록이다.
     Array<VoxelBounds> occupied;
     Array<VoxelizeSection> sections;
     Array<IntVec3> origins;
 };
+
+// 열린 voxel AO CS다(36.4a절 VC3b).
+struct VoxelAmbientOcclusionShaders {
+    uint32 entry = NoShaderSetEntry;
+    SharedConstantSlotMap slotMap;
+    UniquePtr<ShaderResourceMap> resources;
+};
+
+// voxel AO pass 하나의 입력이다(그래프 자원 — 같은 그래프의 것).
+struct VoxelAmbientOcclusionInputs {
+    // 장면 깊이(reversed-Z), GBuffer A(null이면 깊이 재구성 법선 — Forward+), 흰 1×1(쓰지 않는
+    // 자리), 입력 화면 AO(SSAO·GTAO 결과 또는 흰 1×1)다.
+    GraphTexture depth;
+    GraphTexture gbufferA;
+    GraphTexture white;
+    GraphTexture inputOcclusion;
+    // brick atlas(null이면 점유 없음 — 1×1×1 빈 자리를 묶는다)와 페이지 표다.
+    GraphTexture atlas;
+    GraphTexture pageTable;
+    // clipmap(창 원점)과 설정, view 카메라 위치(translated world 원점)다.
+    const VoxelClipmap* clipmap = nullptr;
+    VoxelConeTracingSettings settings;
+    Vec3d cameraLocation;
+    // 장면 extent와 view 사각형이다.
+    IntVec2 extent;
+    IntVec2 viewRectMin;
+    IntVec2 renderSize;
+    // View 상수가 묶인 공유 상수 묶음과 묶기 실패 수(그래프 실행 동안 살아 있어야 한다)다.
+    const SharedConstantBindings* bindings = nullptr;
+    uint32* bindFailures = nullptr;
+};
+
+// voxel AO의 단계 표 값이다(단계마다 float4 둘 — (창 최소 translated world, voxel 크기), (창 원점
+// mod P, 페이지 크기)). 창 위치는 double로 카메라 기준을 만든 뒤 float로 반올림한다. out 크기는
+// 단계 × 2 × 4다. 오류: 크기가 다르면 false.
+ROCKS_RENDERER_API bool FillVoxelLevelTable(const VoxelClipmap& clipmap,
+                                            const Vec3d& cameraLocation, Span<float> out) noexcept;
+
+// 엔진 집합에서 voxel AO CS를 연다. 실패: 셰이더가 없음(옛 쿠킹) NotFound — 로그 없음, 공유 상수·
+// 자원 지도를 만들 수 없음 — Log Error와 그 오류.
+ROCKS_RENDERER_API Result<void>
+OpenVoxelAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
+                          const SharedConstantSlotTable& slots,
+                          VoxelAmbientOcclusionShaders& out) noexcept;
+
+// voxel AO pass를 넣고 출력 화면 AO(RGBA8 R, 장면 extent — Storage·RenderTarget, view 사각형만
+// 쓴다)를 돌려준다. 실패: 열리지 않음·입력 없음 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                             const VoxelAmbientOcclusionShaders& opened,
+                             const VoxelAmbientOcclusionInputs& inputs) noexcept;
 
 // 장치가 voxel화 자원을 갖췄는가다(compute, RGBA8 storage 쓰기·표본, R32Uint 표본 — 36.2절 요구
 // 능력).

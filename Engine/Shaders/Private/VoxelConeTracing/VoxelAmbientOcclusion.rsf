@@ -1,0 +1,84 @@
+// VoxelConeTracing voxel AO CS다(Docs/Design/Renderer 36.4a절 VC3b — 모드 0). 픽셀마다 깊이로 translated world 위치를,
+// GBuffer A(Deferred) 또는 깊이 재구성(Forward+ — 30.4절 RS7c2와 같은 이웃 규칙)으로 법선을 얻어 cone 여섯을 추적하고,
+// 화면 AO = V × lerp(1, 입력 AO, ssaoAmount)를 쓴다(CE SSAOAmount). 하늘(깊이 0 — reversed-Z)은 V = 1이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelAmbientOcclusionConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelAmbientOcclusionParameters.rsh"
+#include "/Engine/Private/VoxelConeTracing/VoxelConeTrace.rsh"
+
+// 법선 출처 표지(VoxelAmbientOcclusionPass.grid.w)다.
+static const uint VoxelNormalFromDepth = 1u;
+
+int2 VoxelTextureSize(Texture2D<float4> source) {
+    uint width = 0u;
+    uint height = 0u;
+    source.GetDimensions(width, height);
+    return int2(width, height);
+}
+
+// UE SvPositionToTranslatedWorld다(View 상수).
+float3 VoxelSvPositionToTranslatedWorld(float2 sv, float deviceZ) {
+    const float2 ndc = ((sv - viewRectMin) * invRenderSize) * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    const float4 h = mul(float4(ndc, deviceZ, 1.0), clipToTranslatedWorld);
+    return h.xyz / h.w;
+}
+
+float VoxelTakeSmallerAbsDelta(float left, float mid, float right) {
+    const float a = mid - left;
+    const float b = right - mid;
+    return abs(a) < abs(b) ? a : b;
+}
+
+// 깊이 재구성 법선(UE ReconstructNormalFromDepthBuffer — 정규화 안 함)이다.
+float3 VoxelReconstructNormal(int2 pixel, int2 maximum) {
+    const float deviceZ = voxelSceneDepth.Load(int3(clamp(pixel, int2(0, 0), maximum), 0));
+    const float left = voxelSceneDepth.Load(int3(clamp(pixel + int2(-1, 0), int2(0, 0), maximum), 0));
+    const float top = voxelSceneDepth.Load(int3(clamp(pixel + int2(0, -1), int2(0, 0), maximum), 0));
+    const float right = voxelSceneDepth.Load(int3(clamp(pixel + int2(1, 0), int2(0, 0), maximum), 0));
+    const float bottom = voxelSceneDepth.Load(int3(clamp(pixel + int2(0, 1), int2(0, 0), maximum), 0));
+    const float ddx = VoxelTakeSmallerAbsDelta(left, deviceZ, right);
+    const float ddy = VoxelTakeSmallerAbsDelta(top, deviceZ, bottom);
+    const float2 sv = float2(pixel) + 0.5;
+    const float3 mid = VoxelSvPositionToTranslatedWorld(sv, deviceZ);
+    const float3 rightVector = VoxelSvPositionToTranslatedWorld(sv + float2(1.0, 0.0), deviceZ + ddx) - mid;
+    const float3 downVector = VoxelSvPositionToTranslatedWorld(sv + float2(0.0, 1.0), deviceZ + ddy) - mid;
+    return cross(rightVector, downVector);
+}
+
+[numthreads(8, 8, 1)]
+void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
+    const uint4 rect = VoxelAmbientOcclusionPass.viewRect;
+    if (id.x >= rect.z || id.y >= rect.w) {
+        return;
+    }
+
+    const int2 pixel = int2(rect.xy + id.xy);
+    uint depthWidth = 0u;
+    uint depthHeight = 0u;
+    voxelSceneDepth.GetDimensions(depthWidth, depthHeight);
+    const int2 maximum = int2(depthWidth, depthHeight) - int2(1, 1);
+    // 입력 AO는 장면 extent 또는 흰 1×1이다.
+    const int2 inputSize = VoxelTextureSize(voxelInputOcclusion);
+    const float inputOcclusion = voxelInputOcclusion.Load(int3(min(pixel, inputSize - int2(1, 1)), 0)).r;
+    const float deviceZ = voxelSceneDepth.Load(int3(pixel, 0));
+    float visibility = 1.0;
+    if (deviceZ > 0.0) {
+        const float3 position = VoxelSvPositionToTranslatedWorld(float2(pixel) + 0.5, deviceZ);
+        float3 normal;
+        if (VoxelAmbientOcclusionPass.grid.w == VoxelNormalFromDepth) {
+            normal = VoxelReconstructNormal(pixel, maximum);
+        } else {
+            const int2 gbufferSize = VoxelTextureSize(voxelGBufferA);
+            normal = voxelGBufferA.Load(int3(min(pixel, gbufferSize - int2(1, 1)), 0)).xyz * 2.0 - 1.0;
+        }
+
+        const float lengthSquared = dot(normal, normal);
+        if (lengthSquared > 0.0) {
+            visibility = VoxelTraceAmbientOcclusion(position, normal * rsqrt(lengthSquared));
+        }
+    }
+
+    const float result = visibility * lerp(1.0, inputOcclusion, VoxelAmbientOcclusionPass.trace.w);
+    voxelOcclusionTarget[pixel] = float4(result, 0.0, 0.0, 0.0);
+}

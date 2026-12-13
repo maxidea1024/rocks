@@ -6015,6 +6015,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     // 장면 R(34.2절 RS10b)만 SSR 품질 상한을 쓴다(끈 비교 판은 0).
     const bool ssrScene = out.kind == ShadingModelSceneKind::ScreenSpaceReflections;
+    // 장면 V(36.4a절 VC3b)는 그 run의 voxel 설정을 쓴다.
+    const bool voxelScene = out.kind == ShadingModelSceneKind::VoxelConeTracing;
+    if (voxelScene) {
+        gpuDesc.voxelConeTracing = out.voxelSettings;
+    }
     if (ssrScene) {
         gpuDesc.screenSpaceReflectionQuality = out.ssrCvarQuality;
     }
@@ -6023,6 +6028,10 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
     Check(opened, "the scene G renderer opens with its material context");
+    // 동적 GI 방식 능력은 이 장치의 것이다(36.4a절 — lane 없는 시험이 넣는다).
+    if (opened) {
+        renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    }
     // 머티리얼 noise 시스템 텍스처(Renderer 21.13절): 문맥이 팩 텍스처에 이은 handle을 갖고, 팩이
     // 없는 렌더러는 문맥 설치가 실패한다(음성 — 장면 G 실행에서 한 번).
     if (opened) {
@@ -6168,6 +6177,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     forward.bufferSize = out.size;
     forward.post.antiAliasing = render::AntiAliasingMethod::None;
     forward.post.ambientOcclusionIntensity = 0.0f;
+    // 장면 V(36.4a절 VC3b)는 두 view의 GI가 VoxelConeTracing이다(SSAO 끔 — 화면 AO = voxel 가시도).
+    if (out.kind == ShadingModelSceneKind::VoxelConeTracing) {
+        forward.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
+    }
+
     // 장면 U(35.2절 RS11a)는 간접광 세기와 GI 요청을 모든 view에 준다.
     if (out.kind == ShadingModelSceneKind::IndirectLighting) {
         forward.post.indirectLightingIntensity = out.indirectIntensity;
@@ -6192,6 +6206,9 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                          : render::AntiAliasingMethod::None;
         }
     }
+    // 장면 U 요청이 이 장치에서 결정된 방식이다(36.4a절 — CheckIndirectLightingRequest의 기대).
+    out.indirectGiResolved =
+        render::ResolveIndirectLightingMethods(forward.post, renderer.GetIndirectLightingCaps()).gi;
     views[ShadingModelLoneView] = views[ShadingModelDeferredView];
     views[ShadingModelLoneView].id = render::ViewId{SlotHandle{ShadingModelLoneView, 1}};
     views[ShadingModelLoneView].cameraLocation = Vec3d(CameraX, ShadingModelLoneViewY, 0.0);
@@ -6405,6 +6422,9 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         render::RenderHandle ssrExported[ScreenSpaceReflectionExportCount] = {};
         // 장면 T 그림자 프레임의 Deferred 깊이 export다(34.2절 RS10e2).
         render::RenderHandle contactDepthExport;
+        // 장면 V 마지막 프레임 export다(Forward+·Deferred 깊이, Forward+·Deferred 화면 AO — 36.4a절
+        // VC3b, GBuffer A는 간접광 프레임 export가 읽는다).
+        render::RenderHandle voxelExports[4] = {};
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -6552,6 +6572,36 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     }
 
                     Check(ok, "scene R outputs export");
+                }
+
+                // 장면 V(36.4a절 VC3b): 마지막 프레임의 깊이·GBuffer A·화면 AO다.
+                if (ok && voxelScene && frame == lastFrame) {
+                    const render::GraphTexture voxelTextures[4] = {
+                        forwardOutput->depth, deferredOutput->depth,
+                        forwardOutput->screenAmbientOcclusion,
+                        deferredOutput->screenAmbientOcclusion};
+                    for (uint32 index = 0; ok && index < 4; ++index) {
+                        auto handle =
+                            voxelTextures[index].IsNull()
+                                ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                                : graph.ExportTexture(voxelTextures[index]);
+                        ok = handle.IsOk();
+                        voxelExports[index] = handle ? handle.Value() : render::RenderHandle{};
+                    }
+
+                    Check(ok, "scene V depth and screen AO export");
+                    for (uint32 path = 0; ok && path < 2; ++path) {
+                        const render::ViewId id =
+                            views[path == VoxelSceneForwardPath ? ShadingModelForwardView
+                                                                : ShadingModelDeferredView]
+                                .id;
+                        for (const render::RenderViewResult& result : renderer.Views()) {
+                            if (result.view.id == id && !result.reflectionCapture &&
+                                !result.skyLightCapture) {
+                                out.voxel[path].view = result.view;
+                            }
+                        }
+                    }
                 }
 
                 // 장면 T(34.2절 RS10e2): 그림자 프레임 Deferred 깊이와 셰이더가 읽은 광원
@@ -6709,6 +6759,58 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                  ReadExported(device, handles, contactDepthExport,
                                               pixels * sizeof(float), out.contactDepth);
             Check(out.contactPresent, "scene T shadowed frame depth reads back");
+        }
+
+        if (ok && voxelScene && frame == lastFrame) {
+            const usize voxelPixels = static_cast<usize>(out.size.x) * out.size.y;
+            const bool depthFloat = gpu.SceneDepthFormat() == graphics::PixelFormat::D32FloatS8Uint;
+            bool read = depthFloat &&
+                        ReadExported(device, handles, voxelExports[0], voxelPixels * sizeof(float),
+                                     out.voxel[VoxelSceneForwardPath].depth) &&
+                        ReadExported(device, handles, voxelExports[1], voxelPixels * sizeof(float),
+                                     out.voxel[VoxelSceneDeferredPath].depth) &&
+                        ReadExported(device, handles, voxelExports[2], voxelPixels * 4,
+                                     out.voxel[VoxelSceneForwardPath].screen) &&
+                        ReadExported(device, handles, voxelExports[3], voxelPixels * 4,
+                                     out.voxel[VoxelSceneDeferredPath].screen);
+            // brick atlas·페이지 표·창 원점은 view마다 렌더러 상태다(렌더러 소유 handle).
+            for (uint32 path = 0; read && path < 2; ++path) {
+                const render::RendererGpu::VoxelConeTracingInfo info = gpu.LatestVoxelConeTracing(
+                    sceneId, views[path == VoxelSceneForwardPath ? ShadingModelForwardView
+                                                                 : ShadingModelDeferredView]
+                                 .id);
+                VoxelSceneViewReadback& voxel = out.voxel[path];
+                read = info.clipmap != nullptr && !info.atlas.IsNull() && !info.pageTable.IsNull();
+                if (!read) {
+                    break;
+                }
+
+                const usize resolution = out.voxelSettings.brickPoolResolution;
+                auto atlas = handles.Texture(info.atlas);
+                auto table = handles.Texture(info.pageTable);
+                read =
+                    atlas && table &&
+                    voxel.atlas.TryResize(resolution * resolution * resolution * 4) &&
+                    voxel.pageTable.TryResize(info.clipmap->PageTableTexelCount()) &&
+                    device.ReadTexture(atlas.Value(), 0, 0, voxel.atlas.View()).IsOk() &&
+                    device
+                        .ReadTexture(table.Value(), 0, 0,
+                                     Span<uint8>(reinterpret_cast<uint8*>(voxel.pageTable.Data()),
+                                                 voxel.pageTable.Size() * sizeof(uint32)))
+                        .IsOk();
+                for (uint32 level = 0; level < out.voxelSettings.levels && level < 8; ++level) {
+                    voxel.origins[level] = info.clipmap->WindowOrigin(level);
+                }
+            }
+
+            out.voxelPresent = read;
+            Check(out.voxelPresent, "scene V voxel frame reads back");
+        }
+
+        for (const render::RenderHandle handle : voxelExports) {
+            if (!handle.IsNull()) {
+                RetireHandle(device, handles, handle, removals);
+            }
         }
 
         if (!contactDepthExport.IsNull()) {
@@ -11402,6 +11504,30 @@ ROCKS_NOINLINE void RunIndirectLightingScenes(const char* name, graphics::Device
     }
 }
 
+// 장면 V(voxel AO — 36.4a절 VC3b)를 그려 대조한다: 장면 T 불투명 배경(바닥 판 둘·선반·벽)에
+// 두 view의 GI가 VoxelConeTracing이다. 설정은 voxel 10 cm·단계 셋·페이지 8³이고 한 프레임에 모든
+// 점유 페이지를 만든다.
+ROCKS_NOINLINE void
+RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& allocator,
+                         render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                         render::ShaderSet& projectShaders,
+                         const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                         const MaterialMesh& cube, Array<render::RenderHandle>& removals) noexcept {
+    UniquePtr<ShadingModelSceneReadback> run = NewSceneReadback(allocator);
+    run->kind = ShadingModelSceneKind::VoxelConeTracing;
+    run->voxelSettings.levels = 3;
+    run->voxelSettings.pagesPerAxis = 8;
+    run->voxelSettings.minVoxelSize = 10.0f;
+    run->voxelSettings.brickPoolResolution = 128;
+    run->voxelSettings.brickUpdatesPerFrame = 512;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount),
+                         false, false, removals, *run);
+    CheckVoxelConeTracingScene(name, *run, &Check);
+}
+
 // 장면 T(contact shadow — 34.2절 RS10e2)를 그려 대조한다: 광원 끈 판·contact 끈 판(길이 0)과 화면
 // 길이·WS 길이 판이다(그림자 프레임 대조 — 판마다 세기가 다르다). readback 넷이 크므로
 // RunContentChecks의 스택 프레임에 얹지 않게 따로 둔다(그 프레임이 이미 크다 — 드라이버·validation
@@ -12165,6 +12291,12 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                                cooked.Host().SharedConstantSlots(), content, cube,
                                                removals);
                     }
+
+                    // 장면 V(voxel AO — 36.4a절 VC3b)다.
+                    RunVoxelConeTracingScene(name, device, allocator, handles, *resources.Shaders(),
+                                             *resources.ProjectShaders(),
+                                             cooked.Host().SharedConstantSlots(), content, cube,
+                                             removals);
 
                     // 장면 U(간접광 배율·GI 요청 — 35.4절 RS11a)다.
                     RunIndirectLightingScenes(name, device, allocator, handles,

@@ -62,6 +62,8 @@ constexpr char DeferredDecalAmbientOcclusionSource[] =
     "/Engine/Private/Decal/DeferredDecalAmbientOcclusion.rsf";
 constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
 constexpr char VoxelizeSource[] = "/Engine/Private/VoxelConeTracing/Voxelize.rsf";
+constexpr char VoxelAmbientOcclusionSource[] =
+    "/Engine/Private/VoxelConeTracing/VoxelAmbientOcclusion.rsf";
 constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rsf";
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
 constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogram.rsf";
@@ -440,6 +442,24 @@ constexpr shader::ShaderTypeDesc VoxelClearBrickComputeDesc =
     MakeVoxelizeCompute(VoxelClearBrickComputeType, "VoxelClearBrickCompute");
 constexpr shader::ShaderTypeDesc VoxelizeOpacityComputeDesc =
     MakeVoxelizeCompute(VoxelizeOpacityComputeType, "VoxelizeOpacityCompute");
+
+// VoxelConeTracing voxel AO CS(36.4a절 VC3b — 퍼뮤테이션 없음, 모든 형식)다.
+constexpr shader::ShaderParameterLayout VoxelAmbientOcclusionLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelAmbientOcclusionConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelAmbientOcclusionParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeVoxelAmbientOcclusionCompute() noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(VoxelAmbientOcclusionComputeType, VoxelAmbientOcclusionSource,
+                                   "VoxelAmbientOcclusionCompute", shader::ShaderStageCompute,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VoxelAmbientOcclusionLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelAmbientOcclusionComputeDesc =
+    MakeVoxelAmbientOcclusionCompute();
 
 constexpr shader::ShaderTypeDesc ScreenSpaceReflectionsTemporalPixelDesc =
     MakeScreenSpaceReflectionsTemporalPixel();
@@ -1093,6 +1113,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &ScreenSpaceReflectionsTemporalPixelDesc,
                                                    &VoxelClearBrickComputeDesc,
                                                    &VoxelizeOpacityComputeDesc,
+                                                   &VoxelAmbientOcclusionComputeDesc,
                                                    &SingleLayerWaterCompositePixelDesc,
                                                    &RectLightAtlasFillPixelDesc,
                                                    &RectLightAtlasFilterPixelDesc,

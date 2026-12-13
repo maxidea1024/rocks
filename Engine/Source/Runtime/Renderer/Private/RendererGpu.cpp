@@ -530,6 +530,17 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // voxel AO CS(36.4a절 VC3b): NotFound(옛 쿠킹)면 결정 GI가 VoxelConeTracing인 view를 만날 때
+    // Error 한 번이다.
+    VoxelAmbientOcclusionShaders voxelAmbientOcclusion;
+    bool voxelAmbientOcclusionOpen = false;
+    if (auto opened = OpenVoxelAmbientOcclusion(*allocator_, shaders, slots, voxelAmbientOcclusion);
+        opened) {
+        voxelAmbientOcclusionOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 화면 AO CS(30.4절 RS7c1): Deferred와 같이 쿠킹된다. 없으면(NotFound — 옛 쿠킹) AO를 켠
     // Deferred view를 만날 때 Error 한 번이다.
     AmbientOcclusionShaders ambientOcclusion;
@@ -694,6 +705,11 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     rectAtlasMissingReported_ = false;
     rectAtlasGlesReported_ = false;
     voxelize_ = Move(voxelize);
+    voxelAmbientOcclusion_ = Move(voxelAmbientOcclusion);
+    voxelAmbientOcclusionOpen_ = voxelAmbientOcclusionOpen;
+    voxelAmbientOcclusionMissingReported_ = false;
+    voxelAmbientOcclusionPrepassReported_ = false;
+    platform::AtomicStore(&voxelAmbientOcclusionBindFailures_, 0u);
     voxelizeOpen_ = voxelizeOpen;
     voxelizeMissingReported_ = false;
     voxelDeviceReported_ = false;
@@ -1397,6 +1413,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     rectAtlas_ = RectLightAtlasShaders{};
     rectAtlasOpen_ = false;
     voxelize_ = VoxelizeShaders{};
+    voxelAmbientOcclusion_ = VoxelAmbientOcclusionShaders{};
+    voxelAmbientOcclusionOpen_ = false;
     voxelizeOpen_ = false;
     lightProfileAtlas_ = LightProfileAtlasShaders{};
     lightProfileAtlasOpen_ = false;
@@ -5291,6 +5309,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return added;
             }
 
+            // VoxelConeTracing voxel AO(36.4a절 VC3b — base pass가 읽는 화면 AO 자리)다.
+            if (!captureFaceView) {
+                if (auto added = AddVoxelAmbientOcclusion(
+                        graph, cache, buffers, view, false, prepass, bindings, depth.Value(),
+                        GraphTexture{}, aoWhite, forwardIndirectOcclusion);
+                    !added) {
+                    return added;
+                }
+            }
+
             output.screenAmbientOcclusion = forwardIndirectOcclusion;
         }
 
@@ -5331,6 +5359,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             screenAo = aoWhite;
             if (auto added = addScreenAo(output.gbufferA, screenAo); !added) {
                 return added;
+            }
+
+            // VoxelConeTracing voxel AO(36.4a절 VC3b — 화면 AO 자리를 바꾼다)다.
+            if (!captureFaceView) {
+                if (auto added = AddVoxelAmbientOcclusion(graph, cache, buffers, view, true,
+                                                          prepass, bindings, depth.Value(),
+                                                          output.gbufferA, aoWhite, screenAo);
+                    !added) {
+                    return added;
+                }
             }
 
             output.screenAmbientOcclusion = screenAo;

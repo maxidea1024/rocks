@@ -1,0 +1,139 @@
+// VoxelConeTracing 모드 0 cone 추적이다(Docs/Design/Renderer 36.4a절 VC3 — CPU 짝 Renderer/VoxelConeTracing.cpp
+// SampleVoxelOpacity·TraceVoxelCone·TraceVoxelAmbientOcclusion과 같은 규칙). 자원은 include하는 쪽이 둔다:
+// voxelBrickAtlasRead(RGBA8 3D — r = opacity), voxelPageTable(R32Uint 3D — P × P × (P × 단계)), voxelLevels(단계마다
+// float4 둘 — (창 최소 translated world, voxel 크기), (창 원점 mod P, 페이지 크기)), voxel AO 루트 상수 블록(단계 수·P·pool, 최소 voxel·원뿔 길이·감쇠).
+#pragma once
+
+// brick 한 변·brick 없음 표지·cone 상수(Renderer/VoxelConeTracing.h VoxelBrickSize·VoxelNoBrick·VoxelCone*)다.
+static const uint VoxelTraceBrickSize = 16u;
+static const uint VoxelTraceNoBrick = 0xFFFFFFFFu;
+static const uint VoxelTraceConeCount = 6u;
+static const float VoxelTraceHalfAngleTan = 0.57735026918962576;
+static const float VoxelTraceRingCos = 0.5;
+static const float VoxelTraceRingSin = 0.86602540378443865;
+static const float VoxelTraceOpaqueAlpha = 0.99;
+static const uint VoxelTraceMaxSteps = 64u;
+// 고리 다섯의 방위 cos·sin(2πk/5)이다.
+static const float VoxelTraceRingAzimuthCos[5] = {1.0, 0.30901699437494742, -0.80901699437494742,
+                                                  -0.80901699437494742, 0.30901699437494742};
+static const float VoxelTraceRingAzimuthSin[5] = {0.0, 0.95105651629515357, 0.58778525229247313,
+                                                  -0.58778525229247313, -0.95105651629515357};
+
+struct VoxelTraceLevel {
+    float3 windowMin;
+    float voxelSize;
+    uint3 originMod;
+    float pageSize;
+};
+
+VoxelTraceLevel VoxelTraceLoadLevel(uint level) {
+    const float4 first = voxelLevels.Load(int(level * 2u));
+    const float4 second = voxelLevels.Load(int(level * 2u + 1u));
+    VoxelTraceLevel result;
+    result.windowMin = first.xyz;
+    result.voxelSize = first.w;
+    result.originMod = uint3(second.xyz);
+    result.pageSize = second.w;
+    return result;
+}
+
+// 단계 level의 opacity trilinear다(꼭짓점마다 페이지 표 → brick → atlas). 반 voxel 줄인 창 밖이면 −1이다.
+float VoxelTraceOpacity(uint level, float3 position) {
+    const VoxelTraceLevel info = VoxelTraceLoadLevel(level);
+    const uint pages = VoxelAmbientOcclusionPass.grid.y;
+    const float extent = float(pages * VoxelTraceBrickSize) - 1.0;
+    const float3 v = (position - info.windowMin) / info.voxelSize - 0.5;
+    if (!(v.x >= 0.0 && v.y >= 0.0 && v.z >= 0.0 && v.x <= extent && v.y <= extent && v.z <= extent)) {
+        return -1.0;
+    }
+
+    const float3 baseFloor = floor(v);
+    const int3 base = int3(baseFloor);
+    const float3 fraction = v - baseFloor;
+    const int limit = int(extent);
+    const uint perAxis = VoxelAmbientOcclusionPass.grid.z / VoxelTraceBrickSize;
+    float result = 0.0;
+    [unroll] for (uint corner = 0u; corner < 8u; ++corner) {
+        const uint3 bits = uint3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
+        const uint3 c = uint3(min(base + int3(bits), int3(limit, limit, limit)));
+        const float wx = bits.x != 0u ? fraction.x : 1.0 - fraction.x;
+        const float wy = bits.y != 0u ? fraction.y : 1.0 - fraction.y;
+        const float wz = bits.z != 0u ? fraction.z : 1.0 - fraction.z;
+        const float weight = wx * wy * wz;
+        if (weight > 0.0) {
+            const uint3 slot = (info.originMod + c / VoxelTraceBrickSize) % pages;
+            const uint brick = voxelPageTable.Load(int4(slot.x, slot.y, slot.z + level * pages, 0));
+            if (brick != VoxelTraceNoBrick) {
+                const uint3 brickOrigin =
+                    uint3(brick % perAxis, (brick / perAxis) % perAxis, brick / (perAxis * perAxis)) *
+                    VoxelTraceBrickSize;
+                result += weight * voxelBrickAtlasRead.Load(int4(brickOrigin + c % VoxelTraceBrickSize, 0)).r;
+            }
+        }
+    }
+
+    return result;
+}
+
+// cone 하나의 가림(0–1)이다. origin은 법선 쪽으로 최소 voxel 하나 옮긴 시작점이다.
+float VoxelTraceCone(float3 origin, float3 direction) {
+    const uint levels = VoxelAmbientOcclusionPass.grid.x;
+    const float v0 = VoxelAmbientOcclusionPass.trace.x;
+    const float coneMaxLength = VoxelAmbientOcclusionPass.trace.y;
+    const float falloff = VoxelAmbientOcclusionPass.trace.z;
+    float t = v0;
+    float alpha = 0.0;
+    float occlusion = 0.0;
+    [loop] for (uint step = 0u; step < VoxelTraceMaxSteps; ++step) {
+        if (t > coneMaxLength) {
+            break;
+        }
+
+        const float diameter = max(v0, 2.0 * t * VoxelTraceHalfAngleTan);
+        uint level = min(uint(max(0.0, floor(log2(diameter / v0)))), levels - 1u);
+        const float3 position = origin + direction * t;
+        float sampled = -1.0;
+        [loop] for (; level < levels; ++level) {
+            sampled = VoxelTraceOpacity(level, position);
+            if (sampled >= 0.0) {
+                break;
+            }
+        }
+
+        if (sampled < 0.0) {
+            break;
+        }
+
+        const float stride = diameter * 0.5;
+        const float corrected = 1.0 - pow(1.0 - min(sampled, 1.0), stride / VoxelTraceLoadLevel(level).voxelSize);
+        occlusion += (1.0 - alpha) * corrected / (1.0 + falloff * t);
+        alpha += (1.0 - alpha) * corrected;
+        if (alpha >= VoxelTraceOpaqueAlpha) {
+            break;
+        }
+
+        t += stride;
+    }
+
+    return min(occlusion, 1.0);
+}
+
+// 표면의 voxel 가시도 V(0 가림 – 1 열림)다. normal은 단위 벡터다(Duff 2017 branchless ONB 접선 기저).
+float VoxelTraceAmbientOcclusion(float3 position, float3 normal) {
+    const float sign = normal.z >= 0.0 ? 1.0 : -1.0;
+    const float a = -1.0 / (sign + normal.z);
+    const float b = normal.x * normal.y * a;
+    const float3 tangent = float3(1.0 + sign * normal.x * normal.x * a, sign * b, -sign * normal.x);
+    const float3 bitangent = float3(b, sign + normal.y * normal.y * a, -normal.y);
+    const float3 origin = position + normal * VoxelAmbientOcclusionPass.trace.x;
+    float occluded = VoxelTraceCone(origin, normal);
+    float total = 1.0;
+    [unroll] for (uint ring = 0u; ring < VoxelTraceConeCount - 1u; ++ring) {
+        const float3 around = tangent * VoxelTraceRingAzimuthCos[ring] + bitangent * VoxelTraceRingAzimuthSin[ring];
+        const float3 direction = normal * VoxelTraceRingCos + around * VoxelTraceRingSin;
+        occluded += VoxelTraceRingCos * VoxelTraceCone(origin, direction);
+        total += VoxelTraceRingCos;
+    }
+
+    return 1.0 - occluded / total;
+}

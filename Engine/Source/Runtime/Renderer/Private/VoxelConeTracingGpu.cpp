@@ -18,6 +18,15 @@ namespace {
 
 TraceScopeName VoxelClearBricksPassName("Renderer.VoxelClearBricks");
 TraceScopeName VoxelizeOpacityPassName("Renderer.VoxelizeOpacity");
+TraceScopeName VoxelAmbientOcclusionPassName("Renderer.VoxelAmbientOcclusion");
+// voxel AO 자원 이름(VoxelAmbientOcclusionParameters 멤버)·group 한 변·법선 출처 표지다.
+constexpr char VoxelOcclusionTargetName[] = "voxelOcclusionTarget";
+constexpr char VoxelLevelsName[] = "voxelLevels";
+constexpr uint32 VoxelAmbientOcclusionGroupSide = 8;
+constexpr uint32 VoxelNormalFromGBuffer = 0;
+constexpr uint32 VoxelNormalFromDepth = 1;
+// 단계 표의 단계당 float 수(float4 둘)다.
+constexpr usize VoxelLevelFloats = 8;
 
 // CS 번호(VoxelizeShaders 배열 순)다.
 constexpr uint32 VoxelClearIndex = 0;
@@ -151,7 +160,268 @@ Result<GraphBufferView> RawViewOnce(RenderGraph& graph, Span<VoxelRawView> views
     return view;
 }
 
+graphics::PipelineBindingNames VoxelAmbientOcclusionBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = VoxelLevelsName;
+    names.writableTextures[0] = VoxelOcclusionTargetName;
+    return names;
+}
+
+// voxel AO pass 람다가 값으로 잡는 기록이다.
+struct VoxelAmbientOcclusionRecord {
+    explicit VoxelAmbientOcclusionRecord(const SharedConstantBindings& source) noexcept
+        : bindings(source) {
+    }
+
+    SharedConstantBindings bindings;
+    SharedConstantSlotMap slotMap;
+    const ShaderResourceMap* resourceMap = nullptr;
+    const VoxelAmbientOcclusionParameters* parameters = nullptr;
+    graphics::PipelineHandle pipeline;
+    VoxelAmbientOcclusionConstants constants{};
+    ComputeGroupCount groups;
+    uint32* failures = nullptr;
+};
+
+void ExecuteVoxelAmbientOcclusion(GraphPassContext& pass,
+                                  const VoxelAmbientOcclusionRecord& record) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetPipeline(record.pipeline);
+    const bool constants =
+        commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+    const bool bound = record.bindings.Apply(commands, record.slotMap) &&
+                       pass.SetParameters(*record.resourceMap, record.parameters).IsOk() &&
+                       constants;
+    if (!bound) {
+        if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+            Log::Error(LogRenderer, "Renderer voxel ambient occlusion could not bind its constants "
+                                    "or resources; this frame's screen AO is undefined");
+        }
+
+        return;
+    }
+
+    commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
+}
+
 } // namespace
+
+bool FillVoxelLevelTable(const VoxelClipmap& clipmap, const Vec3d& cameraLocation,
+                         Span<float> out) noexcept {
+    const VoxelConeTracingSettings& settings = clipmap.Settings();
+    if (out.Size() != static_cast<usize>(settings.levels) * VoxelLevelFloats) {
+        return false;
+    }
+
+    const int32 pages = static_cast<int32>(settings.pagesPerAxis);
+    const auto wrap = [pages](int32 value) noexcept {
+        const int32 r = value % pages;
+        return r < 0 ? r + pages : r;
+    };
+    for (uint32 level = 0; level < settings.levels; ++level) {
+        const double pageSize = VoxelPageSizeOfLevel(settings, level);
+        const IntVec3 origin = clipmap.WindowOrigin(level);
+        float* row = out.Data() + static_cast<usize>(level) * VoxelLevelFloats;
+        row[0] = static_cast<float>(origin.x * pageSize - cameraLocation.x);
+        row[1] = static_cast<float>(origin.y * pageSize - cameraLocation.y);
+        row[2] = static_cast<float>(origin.z * pageSize - cameraLocation.z);
+        row[3] = static_cast<float>(VoxelSizeOfLevel(settings, level));
+        row[4] = static_cast<float>(wrap(origin.x));
+        row[5] = static_cast<float>(wrap(origin.y));
+        row[6] = static_cast<float>(wrap(origin.z));
+        row[7] = static_cast<float>(pageSize);
+    }
+
+    return true;
+}
+
+Result<void> OpenVoxelAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
+                                       const SharedConstantSlotTable& slots,
+                                       VoxelAmbientOcclusionShaders& out) noexcept {
+    auto entry =
+        shaders.FindEntry(VoxelAmbientOcclusionComputeType.hash, shader::NoVertexInputType);
+    if (!entry) {
+        if (entry.Error() != ErrorCode::NotFound) {
+            Log::Error(LogRenderer, "Renderer voxel ambient occlusion entry failed: {Error}",
+                       ErrorCodeName(entry.Error()));
+        }
+
+        return Result<void>::Failure(entry.Error());
+    }
+
+    const char* reason = nullptr;
+    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
+    auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
+    if (!slotMap) {
+        Log::Error(LogRenderer,
+                   "Renderer voxel ambient occlusion shared constant map failed: "
+                   "{Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(slotMap.Error());
+    }
+
+    auto resourceMap = ShaderResourceMap::Build(
+        allocator, shader::ShaderParameterLayoutOf<VoxelAmbientOcclusionParameters>(), stages,
+        VoxelAmbientOcclusionBindingNames(), &reason);
+    if (!resourceMap) {
+        Log::Error(LogRenderer, "Renderer voxel ambient occlusion resource map failed: {Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(resourceMap.Error());
+    }
+
+    auto owned = UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(resourceMap.Value()));
+    if (!owned) {
+        return Result<void>::Failure(owned.Error());
+    }
+
+    out.entry = entry.Value();
+    out.slotMap = slotMap.Value();
+    out.resources = Move(owned.Value());
+    return Result<void>::Success();
+}
+
+Result<GraphTexture>
+AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                             const VoxelAmbientOcclusionShaders& opened,
+                             const VoxelAmbientOcclusionInputs& inputs) noexcept {
+    if (opened.entry == NoShaderSetEntry || inputs.clipmap == nullptr ||
+        inputs.bindings == nullptr || inputs.bindFailures == nullptr || inputs.depth.IsNull() ||
+        inputs.white.IsNull() || inputs.inputOcclusion.IsNull() || inputs.pageTable.IsNull() ||
+        inputs.extent.x <= 0 || inputs.extent.y <= 0 || inputs.renderSize.x <= 0 ||
+        inputs.renderSize.y <= 0) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ComputePipelineRequest request;
+    request.set = &shaders;
+    request.computeEntry = opened.entry;
+    request.state.bindings = VoxelAmbientOcclusionBindingNames();
+    request.state.drawConstantBytes = sizeof(VoxelAmbientOcclusionConstants);
+    auto pipeline = cache.FindOrCreate(request);
+    if (!pipeline) {
+        Log::Error(LogRenderer,
+                   "Renderer voxel ambient occlusion pipeline could not be created: "
+                   "{Error}",
+                   ErrorCodeName(pipeline.Error()));
+        return Result<GraphTexture>::Failure(pipeline.Error());
+    }
+
+    // 점유가 없으면 atlas 자리에 빈 1×1×1을 묶는다(페이지 표가 모두 brick 없음이라 읽지 않는다).
+    GraphTexture atlas = inputs.atlas;
+    if (atlas.IsNull()) {
+        graphics::TextureDesc emptyDesc;
+        emptyDesc.dimension = graphics::TextureDimension::Texture3D;
+        emptyDesc.format = VoxelBrickAtlasFormat;
+        emptyDesc.usage = graphics::TextureUsage::Sampled;
+        auto empty = graph.CreateTexture(emptyDesc, "VoxelBrickAtlasEmpty");
+        const uint8 zero[4] = {};
+        if (!empty) {
+            return empty;
+        }
+
+        if (auto uploaded = graph.UploadTexture(empty.Value(), 0, Span<const uint8>(zero, 4));
+            !uploaded) {
+            return Result<GraphTexture>::Failure(uploaded.Error());
+        }
+
+        atlas = empty.Value();
+    }
+
+    // 단계 표(RGBA32Float typed)다.
+    const usize levelFloats = static_cast<usize>(inputs.settings.levels) * VoxelLevelFloats;
+    auto levelValues = graph.Arena().TryNewArray<float>(levelFloats);
+    if (!levelValues ||
+        !FillVoxelLevelTable(*inputs.clipmap, inputs.cameraLocation, levelValues.Value())) {
+        return Result<GraphTexture>::Failure(!levelValues ? levelValues.Error()
+                                                          : ErrorCode::InvalidArgument);
+    }
+
+    graphics::BufferDesc levelDesc;
+    levelDesc.size = levelFloats * sizeof(float);
+    levelDesc.usage = graphics::BufferUsage::ShaderRead;
+    auto levels = graph.CreateBuffer(levelDesc, "VoxelLevels");
+    if (!levels) {
+        return Result<GraphTexture>::Failure(levels.Error());
+    }
+
+    if (auto uploaded = graph.UploadBuffer(
+            levels.Value(),
+            Span<const uint8>(reinterpret_cast<const uint8*>(levelValues.Value().Data()),
+                              levelDesc.size));
+        !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    graphics::BufferViewDesc levelView;
+    levelView.format = graphics::PixelFormat::RGBA32Float;
+    auto levelsRead = graph.CreateBufferView(levels.Value(), levelView);
+    graphics::TextureDesc outputDesc;
+    outputDesc.width = static_cast<uint32>(inputs.extent.x);
+    outputDesc.height = static_cast<uint32>(inputs.extent.y);
+    outputDesc.format = graphics::PixelFormat::RGBA8Unorm;
+    // AO decal stage가 색 대상으로 붙일 수 있다(30.5절 RS7d4 — 화면 AO와 같은 용도).
+    outputDesc.usage = graphics::TextureUsage::Storage | graphics::TextureUsage::RenderTarget;
+    auto output = graph.CreateTexture(outputDesc, "VoxelAmbientOcclusion");
+    if (!levelsRead || !output) {
+        return Result<GraphTexture>::Failure(!levelsRead ? levelsRead.Error() : output.Error());
+    }
+
+    graphics::TextureViewDesc writeDesc;
+    writeDesc.access = graphics::ViewAccess::ReadWrite;
+    auto write = graph.CreateTextureView(output.Value(), writeDesc);
+    VoxelAmbientOcclusionParameters* parameters =
+        graph.AllocateParameters<VoxelAmbientOcclusionParameters>();
+    if (!write || parameters == nullptr) {
+        return Result<GraphTexture>::Failure(!write ? write.Error() : ErrorCode::OutOfMemory);
+    }
+
+    const bool gbuffer = !inputs.gbufferA.IsNull();
+    parameters->voxelSceneDepth.texture = inputs.depth;
+    parameters->voxelGBufferA.texture = gbuffer ? inputs.gbufferA : inputs.white;
+    parameters->voxelInputOcclusion.texture = inputs.inputOcclusion;
+    parameters->voxelBrickAtlasRead.texture = atlas;
+    parameters->voxelPageTable.texture = inputs.pageTable;
+    parameters->voxelLevels.view = levelsRead.Value();
+    parameters->voxelOcclusionTarget.view = write.Value();
+
+    VoxelAmbientOcclusionRecord record(*inputs.bindings);
+    record.slotMap = opened.slotMap;
+    record.resourceMap = opened.resources.Get();
+    record.parameters = parameters;
+    record.pipeline = pipeline.Value();
+    record.constants.grid = {inputs.settings.levels, inputs.settings.pagesPerAxis,
+                             inputs.settings.brickPoolResolution,
+                             gbuffer ? VoxelNormalFromGBuffer : VoxelNormalFromDepth};
+    record.constants.trace = {inputs.settings.minVoxelSize, inputs.settings.coneMaxLength,
+                              static_cast<float>(VoxelConeDistanceFalloff),
+                              inputs.settings.ssaoAmount};
+    record.constants.viewRect = {
+        static_cast<uint32>(inputs.viewRectMin.x), static_cast<uint32>(inputs.viewRectMin.y),
+        static_cast<uint32>(inputs.renderSize.x), static_cast<uint32>(inputs.renderSize.y)};
+    record.groups = ComputeGroupCount{
+        (static_cast<uint32>(inputs.renderSize.x) + VoxelAmbientOcclusionGroupSide - 1) /
+            VoxelAmbientOcclusionGroupSide,
+        (static_cast<uint32>(inputs.renderSize.y) + VoxelAmbientOcclusionGroupSide - 1) /
+            VoxelAmbientOcclusionGroupSide,
+        1u};
+    record.failures = inputs.bindFailures;
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(inputs.depth, graphics::ResourceAccess::SrvCompute)
+        .Texture(parameters->voxelGBufferA.texture, graphics::ResourceAccess::SrvCompute)
+        .Texture(inputs.inputOcclusion, graphics::ResourceAccess::SrvCompute)
+        .Texture(atlas, graphics::ResourceAccess::SrvCompute)
+        .Texture(inputs.pageTable, graphics::ResourceAccess::SrvCompute)
+        .BufferView(levelsRead.Value(), graphics::ResourceAccess::SrvCompute)
+        .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+    auto added = graph.AddPass(
+        VoxelAmbientOcclusionPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& pass) noexcept { ExecuteVoxelAmbientOcclusion(pass, record); });
+    if (!added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return output;
+}
 
 bool VoxelConeTracingDeviceSupported(const graphics::Device& device) noexcept {
     const graphics::PixelFormatCaps atlas = device.GetPixelFormatCaps(VoxelBrickAtlasFormat);

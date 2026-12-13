@@ -13,6 +13,7 @@
 #include <Renderer/RenderView.h>
 #include <Renderer/ScreenSpaceReflectionsTemporal.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/VoxelConeTracing.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 
 // 머티리얼 장면 self-test의 shading model 몫이다(Docs/Design/Renderer 32.3절 RS9a1 장면 G). GBuffer
@@ -274,7 +275,29 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     // 장면 U(35.2절 RS11a — 간접광 배율·GI 방식 요청): 장면 G 큐브 + 반사 capture 하나, view 후처리
     // 간접광 세기·GI 요청은 indirect* 칸이다.
     IndirectLighting = 23,
+    // 장면 V(36.4a절 VC3b — voxel AO): 장면 T 불투명 배경(바닥 판 둘·선반·벽), 두 view의 결정 GI가
+    // VoxelConeTracing이고 화면 AO(SSAO 끔 — 입력 흰색)가 voxel 가시도다.
+    VoxelConeTracing = 24,
 };
+
+// 장면 V view 하나의 readback이다(마지막 프레임 — 깊이 float, 화면 AO RGBA8, brick atlas RGBA8 3D,
+// 페이지 표, 창 원점).
+struct VoxelSceneViewReadback {
+    explicit VoxelSceneViewReadback(rocks::Allocator& allocator) noexcept
+        : depth(allocator), screen(allocator), atlas(allocator), pageTable(allocator) {
+    }
+
+    rocks::render::RenderView view;
+    rocks::Array<rocks::uint8> depth;
+    rocks::Array<rocks::uint8> screen;
+    rocks::Array<rocks::uint8> atlas;
+    rocks::Array<rocks::uint32> pageTable;
+    rocks::IntVec3 origins[8];
+};
+
+// 장면 V 두 view 자리다([0] Forward+, [1] Deferred).
+inline constexpr rocks::uint32 VoxelSceneForwardPath = 0;
+inline constexpr rocks::uint32 VoxelSceneDeferredPath = 1;
 
 // 장면 O rect light다: 장면 G point 자리(카메라 쪽 위)에서 큐브 중심(400, 0, 0)을 비추는 120 × 80
 // cm 면, 색은 point 세기 ÷ (0.5 × 면적)(UE rect 단위 변환과 같은 꼴), barn door 판은 각 10°·길이 60
@@ -448,7 +471,8 @@ struct ShadingModelSceneReadback {
           lightFunctions{ReferenceLightFunction(allocator), ReferenceLightFunction(allocator)},
           ssr(allocator), ssrDepth(allocator), ssrVelocity(allocator), ssrHistory(allocator),
           ssrHzb(allocator), ssrTemporal(allocator), ssrTemporalHistory(allocator),
-          contactDepth(allocator), contactLightData(allocator) {
+          contactDepth(allocator), contactLightData(allocator),
+          voxel{VoxelSceneViewReadback(allocator), VoxelSceneViewReadback(allocator)} {
     }
 
     bool present = false;
@@ -610,12 +634,20 @@ struct ShadingModelSceneReadback {
     // 장면 U(35.2절 RS11a)의 view 후처리 간접광 세기와 동적 GI 요청이다.
     float indirectIntensity = 1.0f;
     rocks::render::DynamicGiMethod indirectGiRequest = rocks::render::DynamicGiMethod::None;
+    // 그 요청이 이 장치에서 결정된 방식이다(36.4a절 — VoxelConeTracing이 있으면 Radia·RayTraced도
+    // 그것으로 내려간다).
+    rocks::render::DynamicGiMethod indirectGiResolved = rocks::render::DynamicGiMethod::None;
     // 장면 T 그림자 프레임(ShadingModelShadowedFrame)의 Deferred 깊이(float)·광원 데이터(셰이더가
     // 읽은 값)·view 상수다.
     bool contactPresent = false;
     rocks::Array<rocks::uint8> contactDepth;
     rocks::Array<rocks::shader::ShaderFloat4> contactLightData;
     rocks::render::ViewConstants contactConstants;
+    // 장면 V(36.4a절 VC3b)의 voxel 설정과 마지막 프레임 readback(두 view — Deferred 법선은 같은
+    // 프레임의 indirectGbufferA)이다.
+    bool voxelPresent = false;
+    rocks::render::VoxelConeTracingSettings voxelSettings;
+    VoxelSceneViewReadback voxel[2];
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).
@@ -740,11 +772,20 @@ void CheckIndirectLightingScene(const char* label, const ShadingModelSceneReadba
                                 const ShadingModelSceneReadback& zero,
                                 ShadingModelSceneCheck check) noexcept;
 
-// 장면 U GI 요청 판(VoxelConeTracing·Radia·RayTraced — 지금은 낮춰 없음)의 직접광·그림자·간접광
-// 프레임이 GI 없음 판과 두 경로 모두 byte 같은가를 본다(17절 RS11).
+// 장면 U GI 요청 판(VoxelConeTracing·Radia·RayTraced)의 직접광·그림자·간접광 프레임을 GI 없음 판과
+// 비교한다(17절 RS11): 낮춘 요청(Radia·RayTraced — 지금 구현 없음)은 두 경로 모두 byte 같고,
+// VoxelConeTracing(36.4a절 VC3b — voxel AO가 sky·반사를 가린다)은 간접광 프레임이 다르다.
 void CheckIndirectLightingRequest(const char* label, const ShadingModelSceneReadback& none,
                                   const ShadingModelSceneReadback& requested,
                                   ShadingModelSceneCheck check) noexcept;
+
+// 장면 V(36.4a절 VC3b)를 대조한다: view마다 화면 AO가 readback 깊이·법선(Deferred GBuffer A,
+// Forward+ 깊이 재구성)·brick atlas·페이지 표로 같은 추적을 한 CPU
+// 참조(TraceVoxelAmbientOcclusion)와 허용 안(이산 판정이 갈리는 경계 픽셀 비율 상한)이고 가려진
+// 픽셀이 충분하다. 두 경로는 같은 함수로 각자 CPU 참조와 맞고, 경로 사이 값은 진단 출력이다(법선
+// 출처가 달라 모서리를 스치는 cone이 갈린다).
+void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadback& run,
+                                ShadingModelSceneCheck check) noexcept;
 
 // 장면 T(34.2절 RS10e2 — contact shadow)를 대조한다: 그림자 프레임 Deferred 장면 색이 광원 끈 판 +
 // (contact 끈 판 − 광원 끈 판) × (1 − CPU 가림)(Renderer ComputeContactShadowReference — readback

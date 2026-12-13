@@ -114,6 +114,18 @@ void CheckIndirectLightingRequest(const char* label, const ShadingModelSceneRead
         return;
     }
 
+    // VoxelConeTracing(36.4a절 VC3b)은 결정된 방식이라 voxel AO가 sky·반사 capture 몫을 가린다 —
+    // 간접광 프레임이 두 경로 모두 달라야 한다.
+    if (requested.indirectGiResolved == rocks::render::DynamicGiMethod::VoxelConeTracing) {
+        const bool changed =
+            !IndirectSceneSameBytes(none.indirectDeferred, requested.indirectDeferred) &&
+            !IndirectSceneSameBytes(none.indirectForward, requested.indirectForward);
+        printf("    %s scene U global illumination request %u: indirect frames changed %s\n", label,
+               static_cast<unsigned>(requested.indirectGiRequest), changed ? "yes" : "no");
+        check(changed, "scene U voxel cone tracing occludes the indirect lighting of both paths");
+        return;
+    }
+
     const bool same = IndirectSceneSameBytes(none.directDeferred, requested.directDeferred) &&
                       IndirectSceneSameBytes(none.directForward, requested.directForward) &&
                       IndirectSceneSameBytes(none.shadowedDeferred, requested.shadowedDeferred) &&

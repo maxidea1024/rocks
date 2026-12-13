@@ -815,6 +815,16 @@ private:
                                     const Vec3d& camera, VoxelConeTracingViewState& state,
                                     Array<ImportedBuffer>& imported,
                                     Array<RenderHandle>& retired) noexcept;
+    // 결정 GI가 VoxelConeTracing인 view의 화면 AO를 voxel AO로 바꾼다(36.4a절 VC3b — 화면 AO =
+    // V × lerp(1, screen, ssaoAmount)). capture face view, 그 view의 voxel 상태가 없음(장치 능력·
+    // 셰이더 없음 — 그쪽이 알린다)은 그대로 둔다. Forward+ prepass 끔은 Info 한 번, voxel AO
+    // 셰이더 없음은 Error 한 번이다.
+    Result<void> AddVoxelAmbientOcclusion(RenderGraph& graph, PipelineCache& cache,
+                                          SceneBuffers& buffers, const RenderViewResult& view,
+                                          bool deferred, bool prepass,
+                                          const SharedConstantBindings& bindings,
+                                          GraphTexture depth, GraphTexture gbufferA,
+                                          GraphTexture white, GraphTexture& screen) noexcept;
     // 장면의 VoxelConeTracing view 상태 handle을 retired로 넘기고 버린다.
     void ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
     Result<void> PrepareRectLightAtlas(graphics::Device& device, const RenderHandleTable& handles,
@@ -1155,6 +1165,12 @@ private:
     // 설정 오류·위치 stream 없는 메시 Error — 렌더러마다 한 번).
     VoxelizeShaders voxelize_;
     bool voxelizeOpen_ = false;
+    // voxel AO CS(36.4a절 VC3b)와 알림 표지·묶기 실패 수다.
+    VoxelAmbientOcclusionShaders voxelAmbientOcclusion_;
+    bool voxelAmbientOcclusionOpen_ = false;
+    bool voxelAmbientOcclusionMissingReported_ = false;
+    bool voxelAmbientOcclusionPrepassReported_ = false;
+    uint32 voxelAmbientOcclusionBindFailures_ = 0;
     bool voxelizeMissingReported_ = false;
     bool voxelDeviceReported_ = false;
     bool voxelSettingsReported_ = false;
