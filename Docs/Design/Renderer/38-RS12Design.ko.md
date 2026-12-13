@@ -175,6 +175,15 @@
   - **시험(단위).**
     - 가짜 자원 장면 시험: skinned 프리미티브 추가(메시 키 LOD·Skinned, 인스턴스 kind), pose는 skinning 프레임이 바뀔 때만, 본·가중치 수 다르면 싣지 않음, 예측 LOD 바뀜은 제거 + 새 키 추가, 받아들여지지 않은 packet 뒤 다시 실음.
     - 캐시 시험: 실제 쿠킹 skeletal LOD 업로드 크기·기술(가능한 범위 — 정적 캐시 시험과 같은 도구).
+- **RS12d2 구현 기록(개정 329).**
+  - 두 번에 나눴다.
+    - RS12d2a(f611b0cbd): 캐시·키 일반화와 skinned 업로드다. 연결의 `Use`·`Unuse`는 키 타입 템플릿, 해제 대기 항목은 `released` 표지다(메시는 키를 `mesh`에 둔다).
+    - RS12d2b: 컴포넌트·서브시스템이다.
+  - Render 상태 공통 몫(`CreateRenderPrimitive`·`DestroyRenderPrimitive`·`MarkRenderPrimitiveTransformDirty`와 프리미티브 id)은 `MeshComponent`로 올렸다. 정적·skinned 컴포넌트는 override에서 이것만 부른다(베끼지 않음).
+  - `SkinnedMeshComponent::RenderLod()`(예측 LOD를 LOD 수로 자름)를 skinning과 렌더 장면이 같이 쓴다. skinning frame·LOD 접근자(`HasSkinningFrame`·`SkinningFrame`·`SkinningLod`)를 더했다.
+  - 서브시스템은 공통 값(변환·플래그)을 `With<MeshComponent>`로 읽고, 메시 키·section 머티리얼은 종류별 `With`로 읽는다(generic lambda 하나). Live skinned 프리미티브의 `RenderLod`가 메시 키 LOD와 다르면 `RestartPrimitive`(제거 쌓기·자원 놓기·대기)다.
+  - pose는 `BuildSkinPose`가 싣는다. 조건은 새 skinning frame, 같은 LOD 배치, 본 수 = 메시 boneCount, 가중치 수 = 메시 morph 수다. `SkinningMatrix`→`RenderSkinBone`은 배치가 같아 복사한다(static_assert). 받아들여진 frame만 기억한다.
+  - 시험: `WorldIntegration_RenderSceneSendsSkinnedPoses`. 가짜 자원은 skinned 키에 LOD 기술(본 2, morph LOD + 1)을 주고, 시험 skinned 자산 도구(`SkinnedAssets`)는 시험 묶음 타입 템플릿이 됐다.
 - **RS12d3 세부는 그 단계 전에 덧붙인다.**
 
 #### 38.5e 이후
