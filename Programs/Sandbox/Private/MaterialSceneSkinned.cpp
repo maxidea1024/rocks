@@ -495,6 +495,56 @@ void CheckSkinnedScene(const char* label, const SkinnedSceneReadback& gpu,
     }
 }
 
+void CheckSkinnedTranslucent(const char* label, const SkinnedSceneReadback& gpu,
+                             const SkinnedSceneReadback& cpu, const SkinnedSceneReadback& opaque,
+                             SkinnedSceneCheck check) noexcept {
+    const bool ready = gpu.present && cpu.present && opaque.present;
+    check(ready, "scene W translucent runs read back");
+    if (!ready) {
+        return;
+    }
+
+    const rocks::usize pixels = static_cast<rocks::usize>(gpu.size.x) * gpu.size.y;
+    const char* const names[2] = {"Forward+", "Deferred"};
+    for (rocks::uint32 path = 0; path < 2; ++path) {
+        const bool deferred = path == 1;
+        const rocks::Array<rocks::uint8>& gpuColor =
+            deferred ? gpu.deferredColor : gpu.forwardColor;
+        const rocks::Array<rocks::uint8>& cpuColor =
+            deferred ? cpu.deferredColor : cpu.forwardColor;
+        const rocks::Array<rocks::uint8>& opaqueColor =
+            deferred ? opaque.deferredColor : opaque.forwardColor;
+        rocks::uint32 mismatches = 0;
+        rocks::uint32 tinted = 0;
+        double largest = 0.0;
+        const auto near = [](double value, double expected) noexcept {
+            return rocks::math::Abs(value - expected) <=
+                   SkinnedSceneColorAbsolute +
+                       SkinnedSceneColorRelative * rocks::math::Abs(expected);
+        };
+        for (rocks::usize pixel = 0; pixel < pixels; ++pixel) {
+            bool same = true;
+            bool sameAsOpaque = true;
+            for (int channel = 0; channel < 3; ++channel) {
+                const double got = HalfAt(gpuColor, pixel * 4 + channel);
+                const double expected = HalfAt(cpuColor, pixel * 4 + channel);
+                largest = rocks::math::Max(largest, rocks::math::Abs(got - expected));
+                same = same && near(got, expected);
+                sameAsOpaque = sameAsOpaque && near(got, HalfAt(opaqueColor, pixel * 4 + channel));
+            }
+
+            mismatches += same ? 0u : 1u;
+            tinted += sameAsOpaque ? 0u : 1u;
+        }
+
+        printf("    scene W %s %s: tinted %u, color mismatches %u (largest %.4f)\n", label,
+               names[path], tinted, mismatches, largest);
+        check(tinted >= SkinnedSceneMinMoved, "scene W draws the translucent skinned column");
+        check(mismatches <= static_cast<rocks::uint32>(tinted * SkinnedSceneMismatchFraction),
+              "scene W translucent GPU skinning matches the CPU skinned mesh");
+    }
+}
+
 void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
                           rocks::uint32 influences, double frontSign,
                           const rocks::Vec3d& columnOrigin, bool moving, bool morph,

@@ -4927,7 +4927,11 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     SkinnedScenePose(SkinnedScenePreviousFraction, previousPose);
     // 정점 stream: 위치, 기저(tangent·법선 Byte4Snorm — 한 버퍼), UV, 영향 번호·가중치(영향 8개면
     // 두 벌이 한 버퍼 — stride 8)다. CPU skinning run은 위치·기저를 CPU로 skin하고 영향이 없다.
-    const bool skinned = mode != SkinnedSceneMode::CpuPosed && mode != SkinnedSceneMode::CpuMorph;
+    const bool skinned = mode != SkinnedSceneMode::CpuPosed && mode != SkinnedSceneMode::CpuMorph &&
+                         mode != SkinnedSceneMode::CpuTranslucent;
+    // 투명 run(38.5d절 RS12d3)은 기둥 section 머티리얼이 M_Translucent다.
+    const bool translucentRun =
+        mode == SkinnedSceneMode::GpuTranslucent || mode == SkinnedSceneMode::CpuTranslucent;
     // morph run(38.5c절 RS12c)이다: GPU는 morph 메시, CPU는 morph·skin한 정적 메시다.
     const bool morphRun = mode == SkinnedSceneMode::GpuMorph ||
                           mode == SkinnedSceneMode::CpuMorph ||
@@ -5129,6 +5133,11 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&noMaterial, 1);
     }
 
+    const render::RenderMaterialId columnMaterial =
+        translucentRun ? MaterialIdOf(TestMaterial::Translucent) : noMaterial;
+    instanceAdds[0].desc.sectionMaterials =
+        Span<const render::RenderMaterialId>(&columnMaterial, 1);
+
     render::RenderLightAdd light;
     light.id = render::RenderLightId{SlotHandle{0, 1}};
     // 카메라 쪽 위에서 비추는 그림자 directional이다(기둥 그림자가 바닥에 진다).
@@ -5183,7 +5192,8 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instanceAdds, 2);
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
-            if (mode == SkinnedSceneMode::GpuPosed || mode == SkinnedSceneMode::GpuMorph) {
+            if (mode == SkinnedSceneMode::GpuPosed || mode == SkinnedSceneMode::GpuMorph ||
+                mode == SkinnedSceneMode::GpuTranslucent) {
                 packet.changes.skinPoses = Span<const render::RenderSkinPose>(poses, 1);
             } else if (velocityRun) {
                 packet.changes.skinPoses = Span<const render::RenderSkinPose>(previousPoses, 1);
@@ -12817,6 +12827,21 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     CheckSkinnedScene("4 influences morph", morphRun, cpuMorphRun, gpuRun, &Check);
                     CheckSkinnedScene("4 influences morph change", morphChangeRun, cpuMorphRun,
                                       gpuRun, &Check);
+                    // 투명 run 쌍(38.5d절 RS12d3 — 영향 4개).
+                    SkinnedSceneReadback translucentRun(allocator);
+                    SkinnedSceneReadback cpuTranslucentRun(allocator);
+                    RunSkinnedScene(device, allocator, handles, *resources.Shaders(),
+                                    *resources.ProjectShaders(),
+                                    cooked.Host().SharedConstantSlots(), content, plane,
+                                    skinnedInfluences[variant], SkinnedSceneMode::GpuTranslucent,
+                                    removals, translucentRun);
+                    RunSkinnedScene(device, allocator, handles, *resources.Shaders(),
+                                    *resources.ProjectShaders(),
+                                    cooked.Host().SharedConstantSlots(), content, plane,
+                                    skinnedInfluences[variant], SkinnedSceneMode::CpuTranslucent,
+                                    removals, cpuTranslucentRun);
+                    CheckSkinnedTranslucent("4 influences translucent", translucentRun,
+                                            cpuTranslucentRun, gpuRun, &Check);
                     CheckSkinnedVelocity("4 influences morph change", morphChangeRun,
                                          skinnedInfluences[variant], FrontSign(),
                                          Vec3d(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ), true,
