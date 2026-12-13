@@ -22,6 +22,7 @@ public sealed class GraphView : EngineModuleRules
         ["Core", "NodeGraph", "NodeGraphTools", "EditorBackend", "UiCore", "UiFramework", "Localization"];
 
     // ModuleLoader: the module entry. EditorFramework and EditorShellApi: the parts gallery page extension and its self-check context (section
-    // 11.4 NG5b3). PlatformWindow: the node creation menu search box clipboard (section 11.4.7 NG5e1).
-    protected override string[] PrivateDependencies => ["ModuleLoader", "EditorFramework", "EditorShellApi", "PlatformWindow"];
+    // 11.4 NG5b3). PlatformWindow: the clipboard of the node creation menu search box and the pin value text boxes (section 11.4.7 NG5e1,
+    // NG5e2). ToolElements: the color pin value picker button (section 11.4.7 NG5e2 GD-V54).
+    protected override string[] PrivateDependencies => ["ModuleLoader", "EditorFramework", "EditorShellApi", "PlatformWindow", "ToolElements"];
 }

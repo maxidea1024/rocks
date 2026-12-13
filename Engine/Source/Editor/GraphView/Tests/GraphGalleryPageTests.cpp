@@ -36,7 +36,7 @@ namespace {
 
 // 표본 노드·간선 수다(GraphGallerySample — 계산 줄·흐름 줄·자리 노드).
 constexpr usize GalleryNodeCount = 9;
-constexpr usize GalleryEdgeCount = 10;
+constexpr usize GalleryEdgeCount = 9;
 // 도메인 항목 시험의 창 크기다(400 × 400 메뉴가 들어간다).
 constexpr Vec2 GalleryMenuViewport{1000, 700};
 

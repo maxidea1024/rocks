@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
+#include <GraphView/GraphNodePinValue.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/GraphDocument.h>
@@ -24,6 +25,8 @@ struct GraphNodePinContent {
     // 종류의 통과 쌍(NodeTypeDescriptor::passThrough)에 든 핀이다. 비활성 노드에서도 이 핀에 닿은
     // 연결선은 흐리게 하지 않는다(UE BlueprintConnectionDrawingPolicy — 11.4절 NG5b2).
     bool passThrough = false;
+    // 값 편집기다(입력 Data 핀이고 연결이 없을 때만 — 11.4.7절 GD-V52, kind None이면 없음).
+    GraphNodePinValue value;
 };
 
 // 노드 핀 목록 문제다.

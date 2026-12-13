@@ -6,7 +6,6 @@
 #include <GraphView/GraphActionMenu.h>
 #include <Localization/Loc.h>
 #include <NodeGraphTools/GraphActions.h>
-#include <PlatformWindow/Clipboard.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
 // 캔버스의 노드 생성 메뉴다(Docs/Design/NodeGraph 11.4.7절 GD-V49 — UE SGraphEditorActionMenu를
@@ -15,12 +14,6 @@
 namespace rocks::editor {
 
 namespace {
-
-// 메뉴 검색 상자의 클립보드다(OS 클립보드).
-ui::Platform GraphCanvasMenuClipboard() noexcept {
-    return ui::Platform{.readClipboardText = &platform::ReadClipboardText,
-                        .writeClipboardText = &platform::WriteClipboardText};
-}
 
 Result<void> ToGraphMenuPins(Span<const GraphPinRef> pins,
                              Array<nodegraph::GraphMenuPin>& out) noexcept {
@@ -129,8 +122,7 @@ bool GraphCanvas::CanPlaceNode() const noexcept {
 }
 
 Result<SharedPtr<ui::Element>> GraphCanvas::MakeActionMenu() noexcept {
-    auto menu = SharedPtr<GraphActionMenu>::TryMake(allocator_, allocator_, shaper_,
-                                                    GraphCanvasMenuClipboard());
+    auto menu = SharedPtr<GraphActionMenu>::TryMake(allocator_, allocator_, shaper_, platform_);
     if (!menu) {
         return Result<SharedPtr<ui::Element>>::Failure(menu.Error());
     }

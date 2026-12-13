@@ -2,10 +2,16 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
+#include <CoreTypeBindings/CoreValueTypes.h>
+#include <Meta/GeneratedType.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphNameOrder.h>
+#include <NodeGraph/GraphPinValue.h>
 #include <NodeGraph/GraphSemantic.h>
 #include <NodeGraph/GraphValidation.h>
+#include <NodeGraph/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyWriter.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
@@ -102,10 +108,93 @@ enum class TestConnect : uint8 {
 inline constexpr uint32 TestDenyReasonCode = 7;
 inline constexpr StringView TestDenyReasonMessage = "Test pins refuse this link";
 
+// 핀 값 hook(pinValues — NG5e2 GD-V51)의 성분 상한·거부 사유와 Vec4 Record 필드 이름이다.
+inline constexpr double TestPinValueLimit = 100.0;
+inline constexpr uint32 TestPinValueReason = 9;
+inline constexpr StringView TestPinValueMessage = "Test pin values stay below 100";
+inline constexpr StringView TestPinValueFields[4] = {"x", "y", "z", "w"};
+
 class TestSchema final : public GraphSchema {
 public:
     Name Domain() const noexcept override {
         return domain;
+    }
+
+    // 핀 값 hook이다(pinValues일 때만 — 아니면 기본 None): Float 핀은 Float, Vector 핀은
+    // vectorKind(기본값 0, CoreTypeBindings Vec4 Record), TestPinValueLimit을 넘는 성분(x·y·z)은
+    // 거부한다.
+    Result<void> DescribePinValue(const GraphPinValueQuery& query,
+                                  GraphPinValueInfo& out) const noexcept override {
+        if (!pinValues) {
+            return GraphSchema::DescribePinValue(query, out);
+        }
+
+        const GraphPinValueKind kind = query.type == TestFloatType    ? GraphPinValueKind::Float
+                                       : query.type == TestVectorType ? vectorKind
+                                                                      : GraphPinValueKind::None;
+        out.kind = kind;
+        out.defaultValue.kind = kind;
+        return Result<void>::Success();
+    }
+
+    Result<void> DecodePinValue(const GraphPinValueQuery& query, Span<const uint8> record,
+                                GraphPinValue& out) const noexcept override {
+        if (!pinValues) {
+            return GraphSchema::DecodePinValue(query, record, out);
+        }
+
+        auto reader =
+            NodePropertyReader::Open(*query.allocator, record, GeneratedType<Vec4>::Schema());
+        if (!reader) {
+            return Result<void>::Failure(reader.Error() == ErrorCode::OutOfMemory
+                                             ? ErrorCode::OutOfMemory
+                                             : ErrorCode::CorruptData);
+        }
+
+        for (usize index = 0; index < 4; ++index) {
+            auto component = reader.Value().ReadFloat(TestPinValueFields[index], 0.0f);
+            if (!component) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            out.components[index] = static_cast<double>(component.Value());
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> EncodePinValue(const GraphPinValueQuery& query, const GraphPinValue& value,
+                                Array<uint8>& out,
+                                GraphPinValueReject& reject) const noexcept override {
+        if (!pinValues) {
+            return GraphSchema::EncodePinValue(query, value, out, reject);
+        }
+
+        for (usize index = 0; index < 3; ++index) {
+            if (value.components[index] > TestPinValueLimit) {
+                reject.reasonCode = TestPinValueReason;
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        NodePropertyWriter writer(*query.allocator, GeneratedType<Vec4>::Schema());
+        for (usize index = 0; index < 4; ++index) {
+            const float component = static_cast<float>(value.components[index]);
+            if (auto written = writer.WriteFloat(TestPinValueFields[index], component); !written) {
+                return written;
+            }
+        }
+
+        auto bytes = writer.Finish();
+        if (!bytes) {
+            return Result<void>::Failure(bytes.Error());
+        }
+
+        return out.TryAppend(bytes.Value().View());
+    }
+
+    StringView PinValueRejectMessage(uint32 reasonCode) const noexcept override {
+        return pinValues && reasonCode == TestPinValueReason ? TestPinValueMessage : StringView();
     }
 
     const PinTypeTable& PinTypes() const noexcept override {
@@ -182,6 +271,10 @@ public:
     }
 
     Name domain;
+    // 핀 값 hook을 켠다(기본 끔 — 값 편집기가 없는 노드 배치를 그대로 둔다). Vector 핀의 kind는
+    // vectorKind다(Color로 바꿔 색 bracket을 시험한다).
+    bool pinValues = false;
+    GraphPinValueKind vectorKind = GraphPinValueKind::Vector3;
     // 붙여넣기 판정 시험용이다(기본은 거부 없음·바깥 간선 끊기).
     Name deniedPasteType;
     bool reconnectExternal = false;

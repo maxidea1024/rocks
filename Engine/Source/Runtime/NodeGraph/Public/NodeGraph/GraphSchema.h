@@ -6,13 +6,14 @@
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphMenu.h>
 #include <NodeGraph/GraphMenuSink.h>
+#include <NodeGraph/GraphPinValue.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 
 // 도메인 그래프 schema다(Docs/Design/NodeGraph 7·8.6절). schema는 정책만 맡는다(GD9). 지금
 // 있는 것: 도메인 식별·핀 타입 표·의미 정규화(NG0), 연결 판정·기본 노드·검증(NG1), 붙여넣기
-// 허용(NG2), 노드 메뉴 항목·거부 사유 문구(NG5e1 — 11.4절 NG5e 세부). 자산 drop은 쓰는 단계에서
-// 더한다(14절).
+// 허용(NG2), 노드 메뉴 항목·거부 사유 문구(NG5e1 — 11.4절 NG5e 세부), 입력 핀 값 서술·읽기·쓰기
+// (NG5e2). 자산 drop은 쓰는 단계에서 더한다(14절).
 namespace rocks::nodegraph {
 
 class SemanticNodeWriter;
@@ -160,6 +161,45 @@ public:
     // 피드백). 모르는 코드면 빈 문구다(화면은 공통 근사 문구를 쓴다). 문구 data는 schema 등록
     // 동안 산다. 기본은 늘 빈 문구다.
     virtual StringView ConnectReasonMessage(uint32 reasonCode) const noexcept;
+
+    // 입력 핀 값 편집기 서술이다(11.4.7절 NG5e2 GD-V51 — UE 핀 factory·ShouldHidePinDefaultValue
+    // 대응). out은 기본 생성 값으로 들어온다. kind None은 편집기 없음이다. 동기·빠름(노드를 채울
+    // 때마다 부른다). 기본은 None이다.
+    //
+    // 사용 예:
+    //   Result<void> DescribePinValue(const GraphPinValueQuery& query,
+    //                                 GraphPinValueInfo& out) const noexcept override {
+    //       if (query.type != FloatType) { return Result<void>::Success(); }
+    //       out.kind = GraphPinValueKind::Float;
+    //       out.defaultValue.kind = GraphPinValueKind::Float;
+    //       return Result<void>::Success();
+    //   }
+    //
+    // 오류: 도메인 data 조회 실패(화면은 편집기를 두지 않고 Warning을 낸다).
+    virtual Result<void> DescribePinValue(const GraphPinValueQuery& query,
+                                          GraphPinValueInfo& out) const noexcept;
+
+    // 저장 값 Record(record — PinValueEntry.value.bytes)를 중립 값으로 읽는다. out.kind는
+    // DescribePinValue의 kind로 채운다. 임시 할당은 query.allocator다. 기본은
+    // Unsupported다(편집기를 두지 않는 schema).
+    //
+    // 오류: 형식·성분 수가 맞지 않으면 CorruptData(화면은 미정 값을 보인다), 할당 실패.
+    virtual Result<void> DecodePinValue(const GraphPinValueQuery& query, Span<const uint8> record,
+                                        GraphPinValue& out) const noexcept;
+
+    // 중립 값을 저장 값 Record로 쓴다(out은 비어 들어온다 — NodePropertyWriter를 쓴다). 같은 값은
+    // 같은 byte여야 한다(같음 비교가 byte로 본다). 성분은 이미 유한하다(공용 검사). 기본은
+    // Unsupported다.
+    //
+    // 오류: 도메인 검사 실패는 InvalidArgument(reject.reasonCode에 사유 — UE IsPinDefaultValid),
+    // 할당 실패.
+    virtual Result<void> EncodePinValue(const GraphPinValueQuery& query, const GraphPinValue& value,
+                                        Array<uint8>& out,
+                                        GraphPinValueReject& reject) const noexcept;
+
+    // EncodePinValue가 준 사유(reasonCode)의 영어 문구다. 모르는 코드면 빈 문구다(화면은
+    // GraphPinValueRejectedMessage를 쓴다). 기본은 늘 빈 문구다.
+    virtual StringView PinValueRejectMessage(uint32 reasonCode) const noexcept;
 };
 
 } // namespace rocks::nodegraph

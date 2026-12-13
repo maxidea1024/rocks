@@ -1,3 +1,4 @@
+#include "GraphPinValueEditor.h"
 #include "GraphViewLog.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -44,12 +45,115 @@ Text DisabledText() noexcept {
 GraphNodeElement::GraphNodeElement(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator),
       shaper_(static_cast<SharedPtr<ui::TextShaper>&&>(shaper)), content_(allocator),
-      pinDims_(allocator), layout_(allocator), pinLabels_(allocator) {
-    // 포인터는 캔버스가 받는다(자식 레이블도 — 오류 툴팁 레이블만 예외).
+      pinDims_(allocator), layout_(allocator), pinLabels_(allocator), editors_(allocator) {
+    // 포인터는 캔버스가 받는다(자식 레이블도 — 오류 툴팁 레이블과 값 편집기만 예외).
     SetVisibility(ui::Visibility::SelfHitTestInvisible);
 }
 
-GraphNodeElement::~GraphNodeElement() noexcept = default;
+GraphNodeElement::~GraphNodeElement() noexcept {
+    // 편집기 콜백이 sink(캔버스)를 부르지 않게 먼저 끊는다(GD-V54 수명).
+    for (const SharedPtr<GraphPinValueEditor>& editor : editors_) {
+        if (editor) {
+            editor->Detach();
+        }
+    }
+}
+
+void GraphNodeElement::SetPinValueHost(GraphPinValueSink* sink, ui::Platform platform) noexcept {
+    pinValueSink_ = sink;
+    platform_ = platform;
+}
+
+ui::Element* GraphNodeElement::PinValueEditorAt(usize index) const noexcept {
+    return index < editors_.Size() ? editors_[index].Get() : nullptr;
+}
+
+void GraphNodeElement::FlushPinValueEdits() noexcept {
+    for (const SharedPtr<GraphPinValueEditor>& editor : editors_) {
+        if (editor) {
+            editor->FlushEdit();
+        }
+    }
+}
+
+void GraphNodeElement::DetachPinValueEditors() noexcept {
+    for (const SharedPtr<GraphPinValueEditor>& editor : editors_) {
+        if (editor) {
+            editor->Detach();
+        }
+    }
+
+    pinValueSink_ = nullptr;
+}
+
+void GraphNodeElement::RemoveEditor(GraphPinValueEditor& editor) noexcept {
+    if (editor.Busy()) {
+        // 핀이 연결되거나 사라지면 편집 중 글은 버린다(GD-V56).
+        Log::Info(LogGraphView, "Graph node {Node} dropped an unfinished pin value edit",
+                  content_.node);
+    }
+
+    editor.Detach();
+    (void)RemoveChild(editor);
+}
+
+Result<void> GraphNodeElement::ReconcileEditors() noexcept {
+    Array<SharedPtr<GraphPinValueEditor>> previous(
+        static_cast<Array<SharedPtr<GraphPinValueEditor>>&&>(editors_));
+    editors_ = Array<SharedPtr<GraphPinValueEditor>>(allocator_);
+    Result<void> result = Result<void>::Success();
+    if (auto reserved = editors_.TryReserve(content_.inputs.Size()); !reserved) {
+        result = Move(reserved);
+    }
+
+    for (usize index = 0; result && index < content_.inputs.Size(); ++index) {
+        const GraphNodePinContent& pin = content_.inputs[index];
+        SharedPtr<GraphPinValueEditor> kept;
+        if (pin.value.info.kind != nodegraph::GraphPinValueKind::None) {
+            for (SharedPtr<GraphPinValueEditor>& candidate : previous) {
+                if (candidate && candidate->Reusable(pin.key, pin.value.info)) {
+                    kept = static_cast<SharedPtr<GraphPinValueEditor>&&>(candidate);
+                    candidate = {};
+                    break;
+                }
+            }
+
+            if (kept) {
+                kept->SetSink(pinValueSink_, content_.node);
+                result = kept->Refresh(pin.value);
+            } else {
+                auto made = SharedPtr<GraphPinValueEditor>::TryMake(allocator_, allocator_, shaper_,
+                                                                    platform_);
+                if (!made) {
+                    result = Result<void>::Failure(made.Error());
+                    break;
+                }
+
+                kept = made.Value();
+                kept->SetSink(pinValueSink_, content_.node);
+                result = kept->Initialize(pin.key, pin.value, style_);
+                if (result) {
+                    result = TryAddChild(kept);
+                }
+
+                if (!result) {
+                    kept->Detach();
+                    kept = {};
+                }
+            }
+        }
+
+        (void)editors_.TryPushBack(static_cast<SharedPtr<GraphPinValueEditor>&&>(kept));
+    }
+
+    for (const SharedPtr<GraphPinValueEditor>& stale : previous) {
+        if (stale) {
+            RemoveEditor(*stale);
+        }
+    }
+
+    return result;
+}
 
 Result<SharedPtr<ui::TextLabel>> GraphNodeElement::MakeLabel(const Text& text,
                                                              const ui::FontStyle& font,
@@ -69,13 +173,21 @@ Result<SharedPtr<ui::TextLabel>> GraphNodeElement::MakeLabel(const Text& text,
 }
 
 void GraphNodeElement::RemoveLabels() noexcept {
-    while (ChildCount() > 0) {
-        Element* child = ChildAt(ChildCount() - 1);
-        if (child == nullptr || !RemoveChild(*child)) {
-            break;
+    // 레이블만 뗀다(값 편집기는 ReconcileEditors가 다시 쓴다 — 초점·팝업 유지).
+    auto remove = [this](const SharedPtr<ui::TextLabel>& label) noexcept {
+        if (label) {
+            (void)RemoveChild(*label);
         }
+    };
+
+    remove(titleLabel_);
+    for (const SharedPtr<ui::TextLabel>& label : pinLabels_) {
+        remove(label);
     }
 
+    remove(bannerLabel_);
+    remove(errorLabel_);
+    remove(bubbleLabel_);
     titleLabel_ = {};
     pinLabels_.Clear();
     bannerLabel_ = {};
@@ -91,6 +203,11 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
     pinDims_.Clear();
     RemoveLabels();
     InvalidateLayout();
+    // 편집기를 먼저 맞춘다(레이블 실패로 일찍 돌아가도 편집기 칸이 새 핀 줄과 맞게).
+    if (auto editors = ReconcileEditors(); !editors) {
+        ApplyDetail();
+        return editors;
+    }
 
     const bool disabled = content_.disabled;
     if (!content_.title.IsEmpty()) {
@@ -294,6 +411,15 @@ void GraphNodeElement::ApplyDetail() noexcept {
         }
     }
 
+    // 값 편집기는 Medium 이상이다(GD-V52 — 크기는 그대로). 숨기기 전 확정은 캔버스가 보기를 바꿀
+    // 때(배치 전) 한다 — 여기는 배치 안에서도 불린다.
+    const bool editors = detail_ >= GraphDetail::Medium;
+    for (const SharedPtr<GraphPinValueEditor>& editor : editors_) {
+        if (editor) {
+            editor->SetVisibility(editors ? ui::Visibility::Visible : hidden);
+        }
+    }
+
     // 띠·오류 글자는 모든 등급에서 그린다(GD-V7 — Lowest는 제목 글자만 막대로 바꾼다). 진단 문구
     // tooltip이 있는 오류 레이블만 적중한다(GD-V19 예외).
     if (bannerLabel_) {
@@ -347,6 +473,10 @@ Vec2 GraphNodeElement::ComputeDesiredSize(float) const noexcept {
         row.kind = content_.inputs[index].kind;
         if (index < pinLabels_.Size()) {
             row.labelSize = LabelSize(pinLabels_[index]);
+        }
+
+        if (index < editors_.Size() && editors_[index]) {
+            row.editorSize = editors_[index]->GetDesiredSize();
         }
 
         (void)inputs.TryPushBack(row);
@@ -414,6 +544,16 @@ Result<void> GraphNodeElement::Arrange(const ui::Geometry& geometry) noexcept {
 
         if (auto placed = place(pinLabels_[index], row->label.min); !placed) {
             return placed;
+        }
+    }
+
+    for (usize index = 0; index < editors_.Size() && index < inputCount; ++index) {
+        if (editors_[index]) {
+            if (auto placed =
+                    editors_[index]->Arrange(BoxGeometry(geometry, layout_.inputs[index].editor));
+                !placed) {
+                return placed;
+            }
         }
     }
 

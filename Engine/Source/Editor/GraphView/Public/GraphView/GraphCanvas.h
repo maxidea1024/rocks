@@ -11,6 +11,7 @@
 #include <GraphView/GraphGrid.h>
 #include <GraphView/GraphHit.h>
 #include <GraphView/GraphNodeStyle.h>
+#include <GraphView/GraphPinValueSink.h>
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphPreviewWire.h>
 #include <GraphView/GraphViewModel.h>
@@ -24,6 +25,7 @@
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Application/Platform.h>
 
 namespace rocks::ui {
 
@@ -35,6 +37,7 @@ class TextShaper;
 namespace rocks::editor {
 
 class GraphActionMenu;
+struct GraphNodeContent;
 class GraphNodeElement;
 class GraphNodeLayer;
 class GraphOverlayLayer;
@@ -80,6 +83,13 @@ class GraphWireLayer;
 // 건너편 핀들에서 끈다(복사). Alt 연결선은 그 연결을 끊고(Break Pin Link), Ctrl 연결선은 커서에
 // 가까운 끝을 떼어 다른 끝 핀에서 끈다(옮기기).
 //
+// 핀 값(NG5e2 — Docs/Design/NodeGraph 11.4.7절 GD-V51–GD-V57): 노드 안 값 편집기의 반영을 받아
+// 도메인 schema로 명령을 만들고(BuildPinValueCommands) Execute 하나로 보낸다(제목은 kind별 "Change
+// … Pin Value"). 색은 실시간 bracket 하나다. Encode 거부는 Info 로그·편집기 사유, 모델 거부는
+// Warning이고 편집기는 모델 값으로 되돌린다. 저장 값을 읽지 못한 핀은 (노드, 핀)마다 Warning 한
+// 번이다. 키 초점이 캔버스 안 하위 요소(값 편집기)이면 캔버스 키를 받지 않는다(편집기 안 Delete·
+// Ctrl+A는 캔버스 명령이 아니다).
+//
 // 수명: 모델 구독을 쥐고, 소멸·SetModel에서 뗀다. 소유 스레드 전용이다.
 //
 // 사용 예:
@@ -87,7 +97,9 @@ class GraphWireLayer;
 //   (void)canvas.Value()->SetModel(model);
 //   canvas.Value()->SetOnViewChanged(GraphCanvas::ViewChangedHandler::CreateLambda(
 //       [](const GraphViewTransform& view) noexcept { UpdateZoomLabel(view); }));
-class ROCKS_GRAPHVIEW_API GraphCanvas final : public ui::Element, private GraphViewModelListener {
+class ROCKS_GRAPHVIEW_API GraphCanvas final : public ui::Element,
+                                              private GraphViewModelListener,
+                                              private GraphPinValueSink {
     ROCKS_UI_ELEMENT(GraphCanvas, Element)
 
 public:
@@ -500,6 +512,23 @@ private:
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
     void OnModelClosed() noexcept override;
 
+    // 핀 값 반영이다(GraphCanvasPinValues.cpp — GraphPinValueSink).
+    GraphPinValueCommit CommitPinValue(Guid node, Name pin,
+                                       const nodegraph::GraphPinValue& value) noexcept override;
+    bool BeginPinValueInteraction(Guid node, Name pin,
+                                  nodegraph::GraphPinValueKind kind) noexcept override;
+    GraphPinValueCommit
+    UpdatePinValueInteraction(Guid node, Name pin,
+                              const nodegraph::GraphPinValue& value) noexcept override;
+    void EndPinValueInteraction(bool commit) noexcept override;
+    bool ReturnPinValueFocus(uint32 user) noexcept override;
+    // 지금 그래프 node의 입력 pin 값 명령을 list에 만든다(거부면 accepted 거짓과 사유 — 원인 로그).
+    GraphPinValueCommit BuildPinValueList(const SharedPtr<GraphViewModel>& model, Guid node,
+                                          Name pin, const nodegraph::GraphPinValue& value,
+                                          nodegraph::GraphCommandList& list) noexcept;
+    // 읽지 못한 핀 값을 (노드, 핀)마다 Warning 한 번 남긴다.
+    void LogPinValueIssues(const GraphNodeContent& content) noexcept;
+
     // 내장 노드 생성 메뉴를 열 수 있는지다(anchor·편집 가능한 모델).
     bool ActionMenuAvailable() const noexcept;
     // 핀 밖 drop이 새 노드를 놓을 수 있는지다(drop 처리기 또는 내장 메뉴 — "Place a new node."
@@ -650,6 +679,12 @@ private:
     Vec2 menuGraphPoint_{};
     Array<GraphPinRef> menuPins_;
     Array<nodegraph::GraphActionEntry> menuEntries_;
+    // 핀 값(NG5e2)이다: 글 칸 clipboard, 읽기 실패를 남긴 핀, 색 bracket을 연 모델(SetModel 뒤에도
+    // 그 모델에 닫는다).
+    ui::Platform platform_{};
+    // 값을 읽지 못해 Warning을 남긴 핀이다(노드마다 핀 목록 — 같은 핀은 한 번).
+    HashMap<Guid, Array<Name>> loggedPinValues_;
+    SharedPtr<GraphViewModel> pinValueModel_;
 };
 
 } // namespace rocks::editor

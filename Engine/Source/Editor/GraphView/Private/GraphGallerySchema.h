@@ -19,6 +19,11 @@ inline constexpr uint32 GraphGalleryFlowMismatchReason = 1;
 inline constexpr uint32 GraphGalleryConstantClampAction = 1;
 // "Constant Clamp"의 Clamp 노드를 Constant 오른쪽으로 띄우는 거리다(그래프 단위 — 격자 16 배수).
 inline constexpr float GraphGalleryMacroNodeGap = 224.0f;
+// 핀 값 성분이 float 범위를 넘은 거부 사유다(11.4.7절 GD-V51 — PinValueRejectMessage가 문구를
+// 준다).
+inline constexpr uint32 GraphGalleryValueRangeReason = 1;
+// Clamp Max 핀의 기본값이다.
+inline constexpr double GraphGalleryClampMaxDefault = 1.0;
 
 // 갤러리 표본 도메인 schema다(핀 타입 표, 기본 의미 정규화, 흐름·값 핀 거부 사유, 도메인 메뉴 항목
 // "Constant Clamp" — 11.4.7절 NG5e1). 표본(GraphGallerySample)이 쥐고 이름을 채운 뒤 등록표에
@@ -47,6 +52,21 @@ public:
                                          nodegraph::GraphIdSource& ids,
                                          nodegraph::GraphCommandList& out) const noexcept override;
     StringView ConnectReasonMessage(uint32 reasonCode) const noexcept override;
+    // 입력 핀 값(11.4.7절 GD-V57): Float 핀 → Float, Vector 핀 → Vector3, 흐름 핀 → None. 기본값은
+    // Clamp Max가 1, 그 밖은 0이다. 저장 값은 CoreTypeBindings Vec4 Record(Float은 x만, Vector는
+    // x·y·z — 나머지 0)다.
+    Result<void> DescribePinValue(const nodegraph::GraphPinValueQuery& query,
+                                  nodegraph::GraphPinValueInfo& out) const noexcept override;
+    // 오류: Record 손상·비유한 성분 CorruptData, 할당 실패.
+    Result<void> DecodePinValue(const nodegraph::GraphPinValueQuery& query,
+                                Span<const uint8> record,
+                                nodegraph::GraphPinValue& out) const noexcept override;
+    // 오류: float 범위 밖 성분은 InvalidArgument(사유 GraphGalleryValueRangeReason), kind가 핀과
+    // 다르면 InvalidArgument, 할당 실패.
+    Result<void> EncodePinValue(const nodegraph::GraphPinValueQuery& query,
+                                const nodegraph::GraphPinValue& value, Array<uint8>& out,
+                                nodegraph::GraphPinValueReject& reject) const noexcept override;
+    StringView PinValueRejectMessage(uint32 reasonCode) const noexcept override;
 
     Name domain;
     // "Constant Clamp"가 만드는 종류와 잇는 핀이다(표본 Keys와 같은 이름).
@@ -54,6 +74,8 @@ public:
     Name clampType;
     Name valuePin;
     Name inPin;
+    // 기본값 1인 Clamp Max 핀 이름이다.
+    Name maxPin;
 };
 
 } // namespace rocks::editor

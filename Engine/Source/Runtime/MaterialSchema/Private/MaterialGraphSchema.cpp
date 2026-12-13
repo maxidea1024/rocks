@@ -100,7 +100,7 @@ bool CanConnectMaterialPinTypes(nodegraph::PinTypeId from, nodegraph::PinTypeId 
 
 MaterialGraphSchema::MaterialGraphSchema(MaterialGraphKind kind, const MaterialNodeCatalog& catalog,
                                          NamePool& names, Allocator& scratch) noexcept
-    : kind_(kind), catalog_(catalog), scratch_(scratch) {
+    : kind_(kind), catalog_(catalog), names_(names), scratch_(scratch) {
     const StringView domainName =
         kind == MaterialGraphKind::Material ? MaterialDomainName : MaterialFunctionDomainName;
     auto domain = names.TryIntern(domainName);

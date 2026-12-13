@@ -28,9 +28,27 @@ Vec2 IconSize(const GraphNodeStyle& style, nodegraph::PinKind kind) noexcept {
     return kind == nodegraph::PinKind::Flow ? style.flowPinIconSize : style.dataPinIconSize;
 }
 
+// 편집기를 이름 아래 줄로 내리는지다(11.4.7절 GD-V53 — UE SGraphPin SWrapBox: 이름 + 간격 +
+// 편집기가 원하는 폭을 넘으면).
+bool RowWraps(const GraphNodeStyle& style, const GraphPinRowInput& row) noexcept {
+    return row.editorSize.x > 0.0f &&
+           row.labelSize.x + style.pinLabelGap + row.editorSize.x > style.pinValueWrapWidth;
+}
+
+// 첫 줄(그림·이름) 높이다.
+float FirstLineHeight(const GraphNodeStyle& style, const GraphPinRowInput& row) noexcept {
+    return math::Max(IconSize(style, row.kind).y, row.labelSize.y);
+}
+
 // 핀 위젯 안 내용(그림·간격·이름·편집기)의 폭과 높이다.
 Vec2 RowContent(const GraphNodeStyle& style, const GraphPinRowInput& row) noexcept {
     const Vec2 icon = IconSize(style, row.kind);
+    if (RowWraps(style, row)) {
+        const float width =
+            icon.x + style.pinLabelGap + math::Max(row.labelSize.x, row.editorSize.x);
+        return {width, FirstLineHeight(style, row) + style.pinValueWrapGap + row.editorSize.y};
+    }
+
     float width = icon.x + style.pinLabelGap + row.labelSize.x;
     if (row.editorSize.x > 0.0f) {
         width += style.pinLabelGap + row.editorSize.x;
@@ -71,16 +89,39 @@ Result<void> PlaceColumn(const GraphNodeStyle& style, Span<const GraphPinRowInpu
         const float widgetHeight = style.pinWidgetInset * 2.0f + content.y;
         const float widgetLeft = input ? padding.left : nodeWidth - padding.right - widgetWidth;
         const float widgetTop = y + padding.top;
-        const float middle = widgetTop + widgetHeight * 0.5f;
         const float contentLeft = widgetLeft + style.pinWidgetInset;
         const float contentRight = widgetLeft + widgetWidth - style.pinWidgetInset;
+        const bool wraps = RowWraps(style, row);
+        // 내린 줄이면 그림·이름·끝점은 첫 줄 가운데다(UE는 줄 전체 가운데 — 선이 이름 줄에 닿는
+        // 편이 읽기 쉬워 바꾼다, GD-V53 구현).
+        const float middle =
+            wraps ? widgetTop + style.pinWidgetInset + FirstLineHeight(style, row) * 0.5f
+                  : widgetTop + widgetHeight * 0.5f;
 
         GraphPinRowLayout placed;
         placed.slot =
             Box2<float>({input ? 0.0f : nodeWidth - SlotWidth(style, padding, row), y},
                         {input ? SlotWidth(style, padding, row) : nodeWidth, y + slotHeight});
         placed.widget = BoxAt({widgetLeft, widgetTop}, {widgetWidth, widgetHeight});
-        if (input) {
+        placed.wrapped = wraps;
+        if (wraps) {
+            const float editorTop = widgetTop + style.pinWidgetInset + FirstLineHeight(style, row) +
+                                    style.pinValueWrapGap;
+            if (input) {
+                placed.icon = BoxAt({contentLeft, middle - icon.y * 0.5f}, icon);
+                const float labelLeft = contentLeft + icon.x + style.pinLabelGap;
+                placed.label = BoxAt({labelLeft, middle - row.labelSize.y * 0.5f}, row.labelSize);
+                placed.editor = BoxAt({labelLeft, editorTop}, row.editorSize);
+                placed.endpoint = {contentLeft, middle};
+            } else {
+                placed.icon = BoxAt({contentRight - icon.x, middle - icon.y * 0.5f}, icon);
+                const float labelRight = contentRight - icon.x - style.pinLabelGap;
+                placed.label = BoxAt(
+                    {labelRight - row.labelSize.x, middle - row.labelSize.y * 0.5f}, row.labelSize);
+                placed.editor = BoxAt({labelRight - row.editorSize.x, editorTop}, row.editorSize);
+                placed.endpoint = {contentRight, middle};
+            }
+        } else if (input) {
             // 그림 → 간격 → 이름 → 간격 → 편집기.
             placed.icon = BoxAt({contentLeft, middle - icon.y * 0.5f}, icon);
             const float labelLeft = contentLeft + icon.x + style.pinLabelGap;

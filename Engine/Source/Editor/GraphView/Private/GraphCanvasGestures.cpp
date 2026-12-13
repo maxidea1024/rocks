@@ -812,6 +812,17 @@ ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
         return Element::OnKeyEvent(key);
     }
 
+    // 키 초점이 캔버스 안 하위 요소(핀 값 편집기)면 캔버스 명령이 아니다(거기서 올라온 Delete·
+    // Ctrl+A — 11.4.7절 GD-V56).
+    if (const ui::Application* app = ui::Application::Find(*this); app != nullptr) {
+        const SharedPtr<ui::Element> focus = app->GetFocus(key.user);
+        for (const ui::Element* at = focus.Get(); at != nullptr && at != this; at = at->Parent()) {
+            if (at->Parent() == this) {
+                return Element::OnKeyEvent(key);
+            }
+        }
+    }
+
     const ui::KeyChord& chord = key.chord;
     const bool plain = !chord.control && !chord.shift && !chord.alt && !chord.super;
     const bool editable = model_.Get() != nullptr && !model_->IsReadOnly() &&

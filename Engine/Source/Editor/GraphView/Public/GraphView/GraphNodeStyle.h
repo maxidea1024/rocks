@@ -2,6 +2,7 @@
 
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector2.h>
+#include <Core/Math/Vector4.h>
 #include <UiCore/Styles/FontStyle.h>
 
 namespace rocks::editor {
@@ -103,6 +104,22 @@ struct GraphNodeStyle {
     float selectionOutlineGap = 2.0f;
     float selectionOutlineWidth = 2.0f;
     LinearColor selectionColor{0.854993f, 0.401978f, 0.0f, 1.0f};
+
+    // 핀 값 편집기(Docs/Design/NodeGraph 11.4.7절 GD-V53·GD-V54 — UE SGraphPinNum SNumericEntryBox
+    // MinDesiredValueWidth 18·원하는 폭 64·최대 400, SGraphPin SWrapBox PreferredSize 150,
+    // SGraphPinEnum 폭 150): 수·글 칸 폭 최소·원하는·최대, 이름 + 간격 + 편집기가 넘으면 편집기를
+    // 이름 아래로 내리는 폭, 내린 줄과 이름 줄 사이 간격, Enum 칸 폭, 색 견본 크기(테두리 1은 색
+    // 선택기 버튼이 두른다).
+    float pinValueMinWidth = 18.0f;
+    float pinValueDesiredWidth = 64.0f;
+    float pinValueWrapWidth = 150.0f;
+    float pinValueMaxWidth = 400.0f;
+    float pinValueWrapGap = 2.0f;
+    float pinValueEnumWidth = 150.0f;
+    Vec2 pinValueSwatchSize{16.0f, 16.0f};
+    // 핀 값 글 칸 안쪽 여백이다(왼쪽·위·오른쪽·아래 — 테마 "NormalEditableTextBox"의 (8, 3, 8, 4)는
+    // 노드 안에서 넓어 줄인다, 나머지 모양은 테마 그대로).
+    Vec4 pinValueTextPadding{3.0f, 1.0f, 3.0f, 1.0f};
 };
 
 } // namespace rocks::editor

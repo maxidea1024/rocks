@@ -8,6 +8,7 @@
 #include <GraphView/GraphNodeStyle.h>
 #include <GraphView/GraphZoomLevels.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Application/Platform.h>
 
 namespace rocks::ui {
 
@@ -17,6 +18,9 @@ class TextShaper;
 } // namespace rocks::ui
 
 namespace rocks::editor {
+
+class GraphPinValueEditor;
+class GraphPinValueSink;
 
 // 연결 drag 중 이을 수 없는 핀 색에 곱하는 값이다(Docs/Design/NodeGraph 11.4절 NG5d GD-V29 — UE
 // FKismetConnectionDrawingPolicy::SetIncompatiblePinDrawState ReleasedColor).
@@ -32,6 +36,12 @@ inline constexpr LinearColor GraphIncompatiblePinTint{0.25f, 0.25f, 0.25f, 0.5f}
 //
 // LOD(GD-V7): Low 이하는 핀 이름을 그리지 않고(자리는 남김), Lowest는 제목 글자 대신 제목 색
 // 막대다. 말풍선은 Medium 이상이다.
+//
+// 핀 값 편집기(11.4.7절 NG5e2 GD-V52–GD-V54): 내용의 입력 핀 값(kind None이 아님)마다 편집기 자식을
+// 핀 줄 editor 상자에 둔다. 편집기만 적중한다(누름이 캔버스보다 먼저 간다). 다시 채우면 (핀 key,
+// kind)가 같은 편집기는 다시 쓰고 값만 갱신한다. Medium 미만에서는 숨기되 배치 크기는 그대로이고,
+// 숨기기 전에 초점 있는 칸을 확정한다. 반영은 SetPinValueHost로 받은 sink로 간다(없으면 편집기가
+// 꺼진 채 보인다).
 //
 // 수명: 캔버스가 만들고 쥔다. 소유 스레드 전용이다.
 class ROCKS_GRAPHVIEW_API GraphNodeElement final : public ui::Element {
@@ -72,6 +82,16 @@ public:
         return content_;
     }
 
+    // 핀 값 편집기의 반영 곳(캔버스 — null이면 편집기를 끈다)과 글 칸 clipboard다. 다음
+    // SetContent부터 쓴다. sink는 이 Element보다 오래 살아야 한다.
+    void SetPinValueHost(GraphPinValueSink* sink, ui::Platform platform) noexcept;
+    // index번째 입력 핀의 값 편집기다(없으면 null — 시험·진단).
+    ui::Element* PinValueEditorAt(usize index) const noexcept;
+    // 초점 있는 값 편집기 칸을 확정한다(초점을 캔버스로 돌린다).
+    void FlushPinValueEdits() noexcept;
+    // 편집기를 sink에서 끊는다(열린 색 bracket은 되돌린다 — sink가 먼저 사라질 때, 캔버스 소멸).
+    void DetachPinValueEditors() noexcept;
+
     // 마지막 측정의 배치다(노드 로컬 — 측정 전이면 크기 0).
     const GraphNodeLayout& Layout() const noexcept {
         return layout_;
@@ -105,6 +125,9 @@ private:
     Result<SharedPtr<ui::TextLabel>> MakeLabel(const Text& text, const ui::FontStyle& font,
                                                LinearColor color) noexcept;
     void RemoveLabels() noexcept;
+    // 편집기를 내용에 맞춘다(같은 핀·kind는 다시 쓰고, 나머지는 끊고 뗀다).
+    Result<void> ReconcileEditors() noexcept;
+    void RemoveEditor(GraphPinValueEditor& editor) noexcept;
     void ApplyDetail() noexcept;
     bool BubbleShown() const noexcept;
     // 오류 줄이 경고(노랑) 모양인지다 — 핀 목록 문제 없이 오류 아닌 진단 표지만 있을 때다(GD-V34).
@@ -134,6 +157,10 @@ private:
     SharedPtr<ui::TextLabel> bannerLabel_;
     SharedPtr<ui::TextLabel> errorLabel_;
     SharedPtr<ui::TextLabel> bubbleLabel_;
+    // 입력 핀 줄마다의 값 편집기다(없으면 빈 칸 — 입력 핀 수만큼).
+    Array<SharedPtr<GraphPinValueEditor>> editors_;
+    GraphPinValueSink* pinValueSink_ = nullptr;
+    ui::Platform platform_{};
 };
 
 } // namespace rocks::editor

@@ -24,6 +24,8 @@ struct GraphNodeContentInput {
     // 도메인 진단 표지다(가장 높은 심각도와 그 문구 — Info면 표지 없음).
     nodegraph::GraphDiagnosticSeverity markSeverity = nodegraph::GraphDiagnosticSeverity::Info;
     StringView markMessage;
+    // 읽기 전용 모델인지다(값 편집기를 보이되 끈다 — 11.4.7절 GD-V52).
+    bool readOnly = false;
 };
 
 // 노드 하나의 그릴 내용을 만든다(Docs/Design/NodeGraph 11.4절 NG5b "보일 핀"). 핀 순서는 서술 핀
@@ -33,6 +35,11 @@ struct GraphNodeContentInput {
 // retainedPins로 핀 줄을 만들고 제목이 빨강이다 — 실패 로그는 부른 쪽이 노드마다 한 번 남긴다.
 // 제목은 서술 menu.displayName(비면 종류 Name 원문), 핀 이름은 displayName(비면 데이터 핀은 키
 // 원문, 흐름 핀은 이름 없음)이다.
+//
+// 핀 값(11.4.7절 NG5e2 GD-V51·GD-V52): 연결 없는 입력 Data 핀(정책 Hidden 아님)은 도메인 schema의
+// DescribePinValue로 편집기 kind를 정하고, 저장 값이 있으면 DecodePinValue로 읽는다(실패면
+// corrupt와 기본값, error CorruptData). 고아 입력 핀은 저장 값이 있을 때만 lastType으로 서술해 읽기
+// 전용으로 둔다. 편집 가능은 정책 Editable이고 읽기 전용 모델이 아닐 때다.
 //
 // 사용 예:
 //   GraphNodeContent content(allocator);

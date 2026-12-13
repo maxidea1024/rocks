@@ -1,5 +1,6 @@
 #include "GraphNodeLayer.h"
 #include "GraphOverlayLayer.h"
+#include "GraphViewClipboard.h"
 #include "GraphWireLayer.h"
 #include "GraphViewLog.h"
 
@@ -206,7 +207,8 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
       loggedPinFailures_(allocator), states_(allocator), gridLines_(allocator),
       selection_(allocator), preview_(allocator), dragNodes_(allocator), connectPins_(allocator),
       connectChecks_(allocator), connectMessages_(allocator), connectTexts_(allocator),
-      menuPins_(allocator), menuEntries_(allocator) {
+      menuPins_(allocator), menuEntries_(allocator), platform_(GraphViewClipboard()),
+      loggedPinValues_(allocator) {
     SetClipToBounds(true);
     // 연결선 층이 노드 층보다 먼저(아래)다(GD-V17).
     auto wires = SharedPtr<GraphWireLayer>::TryMake(allocator, allocator);
@@ -283,6 +285,13 @@ GraphCanvas::~GraphCanvas() noexcept {
         (void)CloseConnectMove(model_, false);
     }
 
+    // 노드 Element가 캔버스보다 오래 살 수 있어 값 편집기를 먼저 끊는다(열린 색 bracket은 되돌림).
+    nodes_.ForEach([](const Guid&, NodeEntry& entry) noexcept {
+        if (entry.element.Get() != nullptr) {
+            entry.element->DetachPinValueEditors();
+        }
+    });
+
     if (model_.Get() != nullptr) {
         model_->RemoveListener(*this);
     }
@@ -310,6 +319,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     graphCheckPending_ = false;
     panning_ = false;
     loggedPinFailures_.Clear();
+    loggedPinValues_.Clear();
     diagnostics_.Clear();
     RequestNodeRebuild();
     if (model.Get() == nullptr) {
@@ -794,6 +804,16 @@ bool GraphCanvas::ControlDown(uint32 user) const noexcept {
 }
 
 void GraphCanvas::ViewChanged() noexcept {
+    // 값 편집기가 숨는 등급이면 초점 있는 칸을 지금(배치 전) 확정한다(GD-V52 — 배치 안에서 Execute·
+    // 초점 이동을 하지 않는다. 반영 통지는 다음 배치의 SyncNodes가 받는다).
+    if (view_.Detail() < GraphDetail::Medium) {
+        nodes_.ForEach([](const Guid&, NodeEntry& entry) noexcept {
+            if (entry.element.Get() != nullptr) {
+                entry.element->FlushPinValueEdits();
+            }
+        });
+    }
+
     InvalidateArrangement();
     InvalidatePaint();
     onViewChanged_.ExecuteIfBound(view_);
@@ -976,6 +996,14 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
             const GraphNodeContent& content = node->Content();
             for (usize index = 0; index < layout.inputs.Size() && index < content.inputs.Size();
                  ++index) {
+                // 값 편집기 자리는 노드다(꺼진 편집기 누름은 노드 drag — 11.4.7절 GD-V56, 켜진
+                // 편집기는 누름을 먼저 받는다).
+                if (content.inputs[index].value.info.kind != nodegraph::GraphPinValueKind::None &&
+                    BoxContains(layout.inputs[index].editor, local)) {
+                    hit.kind = GraphHitKind::Node;
+                    return hit;
+                }
+
                 if (BoxContains(layout.inputs[index].widget, local)) {
                     hit.kind = GraphHitKind::Pin;
                     hit.pin = content.inputs[index].key;
@@ -1646,12 +1674,16 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
                                       entry.edgesOut.View(),
                                       mark != nullptr ? mark->severity
                                                       : nodegraph::GraphDiagnosticSeverity::Info,
-                                      mark != nullptr ? mark->message.View() : StringView()};
+                                      mark != nullptr ? mark->message.View() : StringView(),
+                                      model_.Get() == nullptr || model_->IsReadOnly()};
     GraphNodeContent content(allocator_);
     if (auto built = BuildGraphNodeContent(allocator_, input, content); !built) {
         // 부른 쪽(SyncNodes)이 로그를 남기고 다음 배치에서 전부 다시 만든다.
         return built;
     }
+
+    LogPinValueIssues(content);
+    entry.element->SetPinValueHost(this, platform_);
 
     if (content.issue == GraphNodeIssue::PinsFailed && !loggedPinFailures_.Contains(node.id)) {
         (void)loggedPinFailures_.Insert(Guid(node.id), true);

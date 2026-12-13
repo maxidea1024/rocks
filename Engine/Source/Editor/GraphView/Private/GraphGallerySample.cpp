@@ -159,6 +159,7 @@ Result<void> GraphGallerySample::InternKeys() noexcept {
     schema_.clampType = keys_.clampType;
     schema_.valuePin = keys_.value;
     schema_.inPin = keys_.in;
+    schema_.maxPin = keys_.max;
     return status;
 }
 
@@ -298,7 +299,6 @@ Result<void> GraphGallerySample::BuildDocument() noexcept {
         edge(GalleryAdd, k.result, GalleryMultiply, k.a),
         edge(GalleryConstantB, k.value, GalleryMultiply, k.b),
         edge(GalleryMultiply, k.result, GalleryClamp, k.in),
-        edge(GalleryConstantA, k.value, GalleryClamp, k.max),
         edge(GalleryClamp, k.out, GalleryOutput, k.value),
         edge(GalleryConstantA, k.value, GalleryLegacy, k.legacyInput),
         edge(GalleryFirstStep, k.thenFirst, GallerySecondStep, k.in)};

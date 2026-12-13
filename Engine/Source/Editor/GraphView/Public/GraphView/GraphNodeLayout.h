@@ -39,8 +39,10 @@ struct GraphPinRowLayout {
     Box2<float> icon;
     Box2<float> label;
     Box2<float> editor;
-    // 연결선 끝점이다(핀 그림 바깥 가장자리 세로 중앙).
+    // 연결선 끝점이다(핀 그림 바깥 가장자리 세로 중앙 — 내린 줄이면 첫 줄 가운데).
     Vec2 endpoint{};
+    // 편집기를 이름 아래 줄로 내렸는지다(11.4.7절 GD-V53).
+    bool wrapped = false;
 };
 
 // 노드 하나의 배치 결과다(노드 로컬 = 그래프 단위). 비어 있는 줄(띠·오류·화살표)은 has 값이
@@ -68,7 +70,9 @@ struct GraphNodeLayout {
 // 배치식). 위에서 아래로 제목, 핀 영역(왼쪽 열 입력·오른쪽 열 출력), 비활성 띠, 오류 줄, 고급
 // 화살표 줄이다. 핀 줄 높이 = slot 위 + 안쪽 + max(그림, 이름, 편집기) + 안쪽 + slot 아래, 노드 폭
 // = max(제목, 입력 열 + 출력 열, 띠·오류·화살표). 끝점은 입력 x = slot 왼쪽 + 안쪽, 출력 x = 폭 −
-// slot 오른쪽 − 안쪽이다. LOD와 무관하다(GD-V6).
+// slot 오른쪽 − 안쪽이다. LOD와 무관하다(GD-V6). 이름 + 간격 + 편집기 폭이 pinValueWrapWidth를
+// 넘으면 편집기를 이름 아래 줄(이름 왼쪽에 맞춤, 간격 pinValueWrapGap)로 내리고 그림·이름·끝점은 첫
+// 줄 가운데다(11.4.7절 GD-V53).
 //
 // 사용 예:
 //   GraphNodeLayout layout(allocator);
