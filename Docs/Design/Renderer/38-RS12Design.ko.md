@@ -118,6 +118,34 @@
   - 결과: 네 형식 모두 morph·morph 변경 run의 깊이·색·법선 어긋남 0, morph로 움직인 픽셀 353, velocity 어긋남 0(최대 3.1e-5 UV).
 - **RS12d로 미룸.** 쿠킹이 morph별 희소 목록을 정점 순으로 바꾸는 일, 컴포넌트의 morph 가중치 전달, 투명 skinned 대조.
 
-#### 38.5d 이후
+#### 38.5d RS12d 세부(개정 326)
 
-(RS12d부터 구현 전에 덧붙인다.)
+경로 약어: **WI/** = `Engine/Source/Runtime/WorldIntegration`, **MS/** = `Engine/Source/Runtime/Mesh/Public/Mesh/SkeletalMesh`.
+
+- **현재 상태(조사).**
+  - 쿠킹 LOD(MS/SkinnedRenderLod.h:35–67)는 한 blob 안 stream들이다: 위치 Float3, 기저 한 stream에 원소 둘(tangent·법선 Byte4/Short4Snorm), UV 쌍, 색(전부 흰색이면 없음), 영향 번호(bone map ≤ 256이면 UByte4, 아니면 UShort4), 가중치(합 255면 UByte4Unorm, 아니면 UShort4Unorm — 번호 폭과 따로), 영향 8개는 같은 stream에 원소 둘 interleave, index UInt16/32.
+  - 번호는 LOD 통합 bone map 순이고 section은 섹션 분할 없음(R18)이다.
+  - morph는 morph마다 희소 목록(`SkinnedMorphTarget` — 항목 20 byte: uint32 정점 + Half4 위치 + Half4 법선, 정점 오름차순, MS/SkinnedMorphTarget.h:13–26)이다.
+  - `SkinnedMeshComponent`는 `SkinningMatrixHistory`(현재 = LOD bone map 순 `SkinningMatrix` — `RenderSkinBone`과 같은 배치)와 `MorphWeights()`(예측 LOD morph 순)를 갖지만 render state가 없다(WI/Components/SkinnedMeshComponent.h:24 "렌더 proxy는 RS12").
+  - 렌더 장면 서브시스템은 `StaticMeshComponent` 전용이고 정적 메시 캐시는 LOD 0·stream 8자리다.
+- **나눔.**
+
+| 단계 | 내용 |
+|---|---|
+| RS12d1 | skinned 렌더 캐시: 쿠킹 LOD → `RenderMeshDesc`(stream 12자리, skin·morph 필드), morph 목록 → 정점 순 CSR 변환, LOD마다 메시 하나, 업로드·상태·해제. 위치 상수를 RenderData로 옮긴다 |
+| RS12d2 | 컴포넌트 render state: 서브시스템이 skinned 컴포넌트를 primitive로 다루고(종류 표지), 인스턴스 `SkinnedMesh` 추가, 프레임마다 pose·morph 가중치, LOD가 바뀌면 그 LOD 메시로 다시 추가 |
+| RS12d3 | 투명 skinned 대조(TestContent 투명 머티리얼에 `SkinnedMesh` 사용 대상 선언), Sandbox 장면 W에 컴포넌트 경로 run(같은 GPU 결과) |
+
+- **RS12d1 결정.**
+  - **CSR 변환은 업로드 때 렌더 캐시가 한다**(38.5c절의 "쿠킹이 바꾼다"를 바꿈). 메시 에셋 형식(메시 세션 소유)을 바꾸지 않고, 변환은 항목 수에 비례하는 CPU 한 번이다(정점마다 개수 → prefix → 채우기, morph 번호 오름차순은 morph 순서대로 채워서 저절로 맞다). 항목의 Half4 w(0)는 버린다.
+  - 메시 버퍼 하나에 LOD blob 그대로 + 정렬(16 byte) 뒤 offsets + entries를 붙여 올린다(정적 캐시와 같은 `RenderBufferUpload`, 용도 Vertex | Index | `MeshBufferReadUsage`).
+  - stream 배치: 기저 원소 둘 → location 1·2(같은 버퍼, offset·offset + 원소 크기, stride 원소 크기 × 2), UV 쌍 → 3–6, 색 → 7, 영향 번호·가중치 → 8·9, 영향 8개면 10·11(같은 stream, 두 번째 원소).
+  - 위치 상수(`RenderMeshBoneIndicesLocation` 등 8–11, 영향 수 4·8)를 `RenderData/RenderMeshDesc.h`로 옮긴다. WorldIntegration은 Renderer에 의존하지 않는다. Renderer는 그 이름을 그대로 쓴다.
+  - 캐시 키는 (에셋, LOD)다. 데이터가 빈 LOD(`vertexCount` 0)는 Failed다(조용히 다른 LOD로 바꾸지 않는다 — 요청자가 있는 LOD를 고른다).
+  - bounds는 메시 확장 bounds(`SkeletalMeshExtendedBounds`)다. 본이 움직여도 bounds가 고정이라 culling이 skinned 정점을 자르지 않게 한다. 인스턴스 bounds 갱신은 하지 않는다(UE도 컴포넌트 bounds는 물리 자산·고정 확장 — 주의만).
+  - 시험(단위): 쿠킹 LOD 시험 바이트(`Mesh/Tests/SkinnedLodTestBytes.h`)로 stream 배치(영향 4·8, 번호·가중치 폭 둘)와 CSR(정점별 항목·순서·half 값)을 대조하고, 빈 LOD Failed, 해제 뒤 handle 회수를 본다.
+- **RS12d2·d3 세부는 그 단계 전에 덧붙인다.**
+
+#### 38.5e 이후
+
+(RS13부터는 새 장.)
