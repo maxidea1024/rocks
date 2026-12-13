@@ -182,4 +182,18 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - (3) 볼륨 안개를 끈 run은 지금 안개 결과와 같다.
   - (4) 투명 판이 볼륨 안개를 받는다(판 픽셀이 안개 없는 판 색과 다르다).
 
+- **VF2 구현 기록(개정 351).**
+  - **permutation 대신 실행 표지.** 적용 여부는 안개 상수 `volumetricFogControls.x`(`VolumetricFogApplied()`)로 가른다. 볼륨이 꺼지면 fog pass·투명 pass에 빈 3D 볼륨(`AddSkyAtmosphereEmptyVolume`)을 묶는다. 그래서 투명 머티리얼 쿠킹 permutation이 늘지 않는다. 볼륨 상수는 root 상수 128 byte 한도 때문에 공유 slot Fog(`HeightFogConstants`의 `volumetricFog*` 칸)에 둔다.
+  - **광원.** 그림자 있는 local 광원도 별도 주입 없이 격자 루프 안에서 `ForwardLightShadow`로 평가한다. 셰이더는 `DIRECT_LIGHTING_VOLUMETRIC`이 켜진 `DirectLighting.rsh`의 광원 읽기를 쓴다.
+  - **3D 읽기.** 3D 텍스처 읽기는 샘플러 없이 `Common/TextureLoadFilter.rsh`의 `LoadTrilinear3D`(Load 여덟)로 한다. 하늘 LUT(`SkySampleLut3D`)도 같은 함수로 옮겼다.
+  - **셰이더가 없을 때.** 엔진 셰이더 라이브러리에 볼륨 안개 CS가 없으면(NotFound) `RendererGpu`는 처음 한 번 Error를 내고 그 view의 적용 표지를 0으로 내린다. 조용히 대체하지 않는다.
+  - **CPU 참조.** `EvaluateVolumetricFogColumnAtDepth`를 더했다. 셰이더처럼 slice 좌표 − 0.5에서 이웃 두 slice 누적 값을 보간한다. 전체 열(`EvaluateVolumetricFogColumn`)은 원평면 너머 깊이로 읽은 값이다.
+  - **CVar.** 호스트는 아직 `RendererDesc.volumetricFog`를 CVar에서 채우지 않는다(기본값). VF3과 함께 연결한다.
+  - **시험 장면 Y(Sandbox `MaterialSceneVolumetricFog`).**
+    - 밀도는 스펙의 2e-5 대신 2e-4(표시 0.2)를 쓴다. 2e-5면 원평면까지 광학 깊이가 0.03이라 RGBA16F에서 대조 폭이 작다. 2e-4면 0.3이다.
+    - 해석 안개 inscattering 색 (0.02, 0.03, 0.04)를 두어 (3)이 0과 0의 비교가 되지 않게 했다.
+    - 상자는 x 600–2400, |y| ≤ 100, z 300–500이다. 광원은 바로 위 directional(색 5, CSM 5000 cm)이다. 투명 판(M_Translucent, opacity 0.35)은 view 깊이 1200 cm다.
+    - (4)는 "다르다" 대신 참조식으로 대조한다: 판 픽셀 = opacity × (C·F.a + F.rgb) + (1 − opacity) × 뒤 하늘. 켠 run의 F는 판 깊이 볼륨 열 위에 해석 안개를 얹은 값이다.
+    - 형식 넷 PASS, 두 경로 같은 값(격자 16×16×64): 그림자 밖 하늘 0.1179(CPU 0.1178), 그림자 비 0.610, 끈 run 하늘 0.0200(CPU 0.0200), 판 파랑 켬 0.1212(CPU 0.1212)·끔 0.0585(CPU 0.0586).
+
 (그 뒤 단계는 구현 전에 덧붙인다.)
