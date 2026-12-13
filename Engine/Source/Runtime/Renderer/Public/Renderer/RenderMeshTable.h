@@ -19,27 +19,10 @@
 // 스레드: 렌더 lane 전용이다(동기화 없음).
 namespace rocks::render {
 
-// 정점 stream location 수다(21.5절 표 0–7, skin 메시 영향 8–11 — 38.5a절 RS12a).
-inline constexpr uint32 RenderMeshMaxStreams = 12;
-// skin 메시 영향 번호·가중치 location과 둘째 벌(영향 8개)이다.
-inline constexpr uint32 RenderMeshBoneIndicesLocation = 8;
-inline constexpr uint32 RenderMeshBoneWeightsLocation = 9;
-inline constexpr uint32 RenderMeshBoneIndicesExtraLocation = 10;
-inline constexpr uint32 RenderMeshBoneWeightsExtraLocation = 11;
-// skin 메시 정점당 영향 수(4·8)다.
-inline constexpr uint32 RenderMeshInfluencesLow = 4;
-inline constexpr uint32 RenderMeshInfluencesHigh = 8;
-// 위치 stream location이다(필수, Float3).
-inline constexpr uint32 RenderMeshPositionLocation = 0;
-// UV 채널 상한이다(MeshDrawConstants.texCoordCount).
-inline constexpr uint32 RenderMeshMaxTexCoords = 8;
+// 정점 location 표·영향 수·morph 원소 크기 상수는 RenderData/RenderMeshDesc.h다(38.5d절 RS12d1 —
+// WorldIntegration 렌더 캐시도 같은 값을 쓴다).
 
 // 표 안의 메시 하나다(desc의 복사본).
-// morph 자료 원소 크기다(38.5c절 RS12c — offsets uint32, entries uint4). 버퍼 안 시작 byte는 그
-// 배수다(typed view 원소 단위로 읽는다).
-inline constexpr uint64 RenderMorphOffsetBytes = 4;
-inline constexpr uint64 RenderMorphEntryBytes = 16;
-
 struct RenderMesh {
     explicit RenderMesh(Allocator& allocator) noexcept : streams(allocator), sections(allocator) {
     }

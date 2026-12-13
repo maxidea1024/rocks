@@ -16,6 +16,31 @@
 //   graphics::VertexFormat::Float3, 0}}; render::RenderMeshDesc mesh; mesh.streams = streams;
 namespace rocks::render {
 
+// 정점 stream location 표다(Renderer 21.5절 0–7, skin 메시 영향 8–11 — 38.5a절 RS12a). 렌더러와
+// 메시 렌더 캐시(WorldIntegration)가 같이 쓴다(38.5d절 RS12d1).
+inline constexpr uint32 RenderMeshMaxStreams = 12;
+// 위치(필수, Float3)·tangent·법선·첫 UV 쌍(3–6)·색 location이다.
+inline constexpr uint32 RenderMeshPositionLocation = 0;
+inline constexpr uint32 RenderMeshTangentLocation = 1;
+inline constexpr uint32 RenderMeshNormalLocation = 2;
+inline constexpr uint32 RenderMeshFirstTexCoordLocation = 3;
+inline constexpr uint32 RenderMeshColorLocation = 7;
+// UV 쌍 수(location 3–6)와 UV 채널 상한(MeshDrawConstants.texCoordCount)이다.
+inline constexpr uint32 RenderMeshTexCoordPairs = 4;
+inline constexpr uint32 RenderMeshMaxTexCoords = 8;
+// skin 메시 영향 번호·가중치 location과 둘째 벌(영향 8개)이다.
+inline constexpr uint32 RenderMeshBoneIndicesLocation = 8;
+inline constexpr uint32 RenderMeshBoneWeightsLocation = 9;
+inline constexpr uint32 RenderMeshBoneIndicesExtraLocation = 10;
+inline constexpr uint32 RenderMeshBoneWeightsExtraLocation = 11;
+// skin 메시 정점당 영향 수(4·8)다.
+inline constexpr uint32 RenderMeshInfluencesLow = 4;
+inline constexpr uint32 RenderMeshInfluencesHigh = 8;
+// morph 자료 원소 크기다(38.5c절 RS12c — offsets uint32, entries uint4). 버퍼 안 시작 byte는 그
+// 배수다(typed view 원소 단위로 읽는다).
+inline constexpr uint64 RenderMorphOffsetBytes = 4;
+inline constexpr uint64 RenderMorphEntryBytes = 16;
+
 // 정점 stream 하나다(버퍼 안 시작 byte·stride·형식·셰이더 location).
 struct RenderVertexStreamDesc {
     RenderBufferRef buffer;
