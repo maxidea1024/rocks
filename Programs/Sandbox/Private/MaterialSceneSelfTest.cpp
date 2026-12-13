@@ -13,6 +13,7 @@
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneViewportTarget.h"
+#include "SceneLaneSelfTest.h"
 #include "MaterialSceneVolumetricFog.h"
 #include "MaterialSceneSupplyDBuffer.h"
 #include "MaterialSceneSupplyGBuffer.h"
@@ -13531,6 +13532,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, removals, viewportRun);
                 CheckViewportTargetScene(viewportRun, &Check);
+                // 장면 lane 경로(41.6c절 RS14c): LaneSceneRenderer → SceneLaneRenderer = 직접 경로.
+                RunSceneLaneChecks(name, device, allocator, cooked.Host(), &Check);
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).
