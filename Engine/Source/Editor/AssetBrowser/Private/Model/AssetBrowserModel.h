@@ -130,6 +130,12 @@ public:
     // 지운다. 오류: 모르는 폴더·형식 칸 InvalidArgument, 경로 규칙 위반(ParseLogicalPath의 오류),
     // 같은 비교 키의 폴더·에셋이 있음 AlreadyExists, 할당 실패.
     Result<uint64> AddPendingItem(uint32 folder, StringView name, uint32 type) noexcept;
+    // 이름 짓는 중인 새 폴더 임시 항목을 parent 안에 더하고 그 폴더 번호를 돌려준다(36장 STD183 —
+    // UE SPathView·SAssetView NewFolderItemRequested의 임시 폴더). 경로는 parent 경로 + "/" +
+    // name이고 빈 폴더다. 다음 Rebuild가 지운다. 오류: 모르는 폴더·'/'가 든 이름
+    // InvalidArgument, 경로 규칙 위반(ParseLogicalPath의 오류), 같은 비교 키의 폴더·에셋이 있음
+    // AlreadyExists, 할당 실패.
+    Result<uint32> AddPendingFolder(uint32 parent, StringView name) noexcept;
 
     // folder가 ancestor이거나 그 아래인지다(ancestor가 AssetBrowserNoFolder — All — 면 늘 참).
     bool IsBelow(uint32 folder, uint32 ancestor) const noexcept;

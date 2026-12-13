@@ -267,9 +267,6 @@ TEST(TextService_RootFolderLimit) {
     const StringView roots[] = {engine.View()};
     UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
     REQUIRE(service->SetCulture("ko"));
-    // 태그가 아닌 폴더의 Warning을 비운다(capture 칸이 차 있으면 아래 Error를 담지 못한다).
-    (void)logs.logs.Pump();
-    logs.capture.count = 0;
 
     REQUIRE(folder.MakeFolders("Engine/_overflow"));
     CHECK(service->SetCulture("en").Error() == ErrorCode::CapacityExceeded);

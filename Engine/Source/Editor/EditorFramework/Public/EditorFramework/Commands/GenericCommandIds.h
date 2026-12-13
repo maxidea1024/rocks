@@ -24,6 +24,12 @@ inline constexpr Guid GenericRedoCommand{GenericCommandDomain, 2};
 inline constexpr Guid GenericRenameCommand{GenericCommandDomain, 3};
 inline constexpr Guid GenericDeleteCommand{GenericCommandDomain, 4};
 inline constexpr Guid GenericDuplicateCommand{GenericCommandDomain, 5};
+// 편집 명령이다(UE FGenericCommands Cut·Copy·Paste·SelectAll — Docs/Design/NodeGraph 11.4.8절
+// GD-V61).
+inline constexpr Guid GenericCutCommand{GenericCommandDomain, 6};
+inline constexpr Guid GenericCopyCommand{GenericCommandDomain, 7};
+inline constexpr Guid GenericPasteCommand{GenericCommandDomain, 8};
+inline constexpr Guid GenericSelectAllCommand{GenericCommandDomain, 9};
 
 // Strata.MainFrame 명령이다(UE FMainFrameCommands).
 inline constexpr Guid MainFrameSaveLevelCommand{MainFrameCommandDomain, 1};

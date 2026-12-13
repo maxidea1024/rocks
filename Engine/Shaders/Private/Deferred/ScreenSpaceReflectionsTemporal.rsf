@@ -1,0 +1,189 @@
+// SSR 시간 필터 PS다(엔진 셰이더 타입 ScreenSpaceReflectionsTemporalPixel — Docs/Design/Renderer 34.2절 RS10c, UE
+// TemporalAA.usf의 ETAAPassConfig::ScreenSpaceReflections — TAA_PASS_CONFIG 3, HISTORY_PAYLOAD_RGB_OPACITY,
+// AA_DYNAMIC·AA_FILTERED·AA_LERP 8·AA_MANUALLY_CLAMP_HISTORY_UV·AA_YCOCG, 기본 AA_SAMPLES 5·AA_CROSS 0·AA_TONE 0·
+// AA_BICUBIC 0·MIN_MAX 상자·AA_NAN·AA_CLAMP). 시간 AA가 아닌 Deferred view에서 SSR 결과를 이전 출력(history)과
+// 섞는다. FullscreenTriangleVertex와 짝, 대상은 장면 extent RGBA16Float(0으로 지움 — view 사각형만 그린다)이고
+// 반사 합성 pass 입력이자 다음 프레임 history다. 표본은 모두 Load다(UE point·bilinear clamp 샘플러를 texel
+// 계산으로). CPU 짝은 Renderer/ScreenSpaceReflectionsTemporal.h ComputeScreenSpaceReflectionTemporalReference다.
+
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ScreenSpaceReflectionTemporalConstants.rsh"
+#include "/Engine/Generated/RendererShaders/ScreenSpaceReflectionTemporalParameters.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+#include "/Engine/Shared/VelocityLayout.h"
+
+// AA_LERP 8의 고정 blend다.
+static const float SsrTemporalBlend = 1.0 / 8.0;
+// 필터 Gaussian 계수(UE SetupSampleWeightParameters exp(−2.29 d²), r.TemporalAAFilterSize 1)다.
+static const float SsrTemporalGaussianScale = 2.29;
+// HistoryBlur 배율(UE HistoryBlurAmp)과 선명화 대비 배율(UE LumaContrastFactor 32 × 4 — YCoCg Y는 4배 휘도)이다.
+static const float SsrTemporalHistoryBlurScale = 2.0;
+static const float SsrTemporalLumaContrastFactor = 128.0;
+// HDR 가중의 더하는 값(UE rcp(Y × 노출 + 4))이다.
+static const float SsrTemporalHdrWeightBias = 4.0;
+// 거의 불투명 알파 snap 문턱(UE 0.995)이다.
+static const float SsrTemporalOpaqueAlpha = 0.995;
+// half 최댓값과 RGBA16Float 양자화 오차(가수 10 bit)·Rand16ToFloat 배율·float 가수 bit다.
+static const float SsrTemporalMaxHalf = 65504.0;
+static const float SsrTemporalQuantizationError = 1.0 / 1024.0;
+static const float SsrTemporalRand16Scale = 1.0 / 65536.0;
+static const uint SsrTemporalMantissaMask = 0x007FFFFFu;
+// control.w 표지 bit다(Renderer/ScreenSpaceReflectionsTemporal.h와 같은 값).
+static const uint SsrTemporalFlagCut = 1u;
+static const uint SsrTemporalFlagNoVelocity = 2u;
+static const uint SsrTemporalFlagExposure = 4u;
+
+// + 모양 다섯 offset(UE kPlusIndexes3x3 순 — 위, 왼쪽, 가운데, 오른쪽, 아래)이다.
+static const int2 SsrTemporalPlus[5] = {int2(0, -1), int2(-1, 0), int2(0, 0), int2(1, 0), int2(0, 1)};
+
+// D3D saturate(NaN → 0)다.
+float SsrTemporalSaturate(float value) {
+    return value > 0.0 ? min(value, 1.0) : 0.0;
+}
+
+// UE TransformSceneColor(AA_YCOCG — 알파는 그대로)다.
+float4 SsrTemporalToYCoCg(float4 color) {
+    return float4(dot(color.rgb, float3(1.0, 2.0, 1.0)), dot(color.rgb, float3(2.0, 0.0, -2.0)),
+                  dot(color.rgb, float3(-1.0, 2.0, -1.0)), color.a);
+}
+
+float3 SsrTemporalToRgb(float3 ycocg) {
+    const float y = ycocg.x * 0.25;
+    const float co = ycocg.y * 0.25;
+    const float cg = ycocg.z * 0.25;
+    return float3(y + co - cg, y + cg, y - co - cg);
+}
+
+// UE RandomPCG.ush Rand3DPCG16이다.
+uint3 SsrTemporalRand3DPcg16(int3 position) {
+    uint3 v = uint3(position);
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return v >> 16u;
+}
+
+// AA_NAN의 −min(−x, 0)(NaN·음수 → 0)이다.
+float4 SsrTemporalPositive(float4 value) {
+    return float4(value.x > 0.0 ? value.x : 0.0, value.y > 0.0 ? value.y : 0.0, value.z > 0.0 ? value.z : 0.0,
+                  value.w > 0.0 ? value.w : 0.0);
+}
+
+float4 ScreenSpaceReflectionsTemporalPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int4 rect = ScreenSpaceReflectionsTemporal.rect;
+    const int2 rectMin = rect.xy;
+    const int2 rectMax = rect.xy + rect.zw - int2(1, 1);
+    const float2 rectSize = float2(rect.zw);
+    const int2 pixel = int2(svPosition.xy);
+    const uint flags = uint(ScreenSpaceReflectionsTemporal.control.w);
+    const bool cut = (flags & SsrTemporalFlagCut) != 0u;
+    const bool hasVelocity = (flags & SsrTemporalFlagNoVelocity) == 0u;
+    uint extentX = 0u;
+    uint extentY = 0u;
+    sceneDepth.GetDimensions(extentX, extentY);
+    const int2 extent = int2(int(extentX), int(extentY));
+
+    // 화면 위치(UE ScreenPos — view 사각형 UV)다.
+    const float2 viewportUv = (svPosition.xy - float2(rectMin)) / rectSize;
+    const float2 screenPos = float2(viewportUv.x * 2.0 - 1.0, 1.0 - viewportUv.y * 2.0);
+
+    // 재투영: 가운데 깊이의 카메라 이동분, velocity가 쓰였으면 그 값이다(AA_CROSS 0 — 이웃 깊이를 보지 않는다).
+    const int3 center = int3(clamp(pixel, int2(0, 0), extent - int2(1, 1)), 0);
+    const float depth = sceneDepth.Load(center);
+    const float4 prevClip = mul(float4(screenPos, depth, 1.0), ScreenSpaceReflectionsTemporal.clipToPrevClip);
+    float2 backN = screenPos - prevClip.xy / prevClip.w;
+    if (hasVelocity) {
+        const float4 encoded = sceneVelocity.Load(center);
+        if (encoded.x < VelocityNotWrittenMarker) {
+            backN = float2(-2.0 * encoded.x, 2.0 * encoded.y);
+        }
+    }
+
+    const float2 backTemp = backN * rectSize;
+    const float historyBlur =
+        SsrTemporalSaturate(abs(backTemp.x) * SsrTemporalHistoryBlurScale + abs(backTemp.y) * SsrTemporalHistoryBlurScale);
+    float2 historyScreenPos = screenPos - backN;
+    const bool offScreen = max(abs(historyScreenPos.x), abs(historyScreenPos.y)) >= 1.0;
+
+    // + 모양 다섯(view 사각형 clamp, YCoCg)의 필터와 상자다. 가중치는 exp(−2.29 |o − jitter|²)를 다섯으로
+    // 정규화한다(UE PlusWeights — AA_TONE 0이라 HDR 가중이 없다).
+    const float2 jitter = ScreenSpaceReflectionsTemporal.control.xy;
+    float weights[5];
+    float weightSum = 0.0;
+    for (uint tap = 0; tap < 5u; ++tap) {
+        const float2 delta = float2(SsrTemporalPlus[tap]) - jitter;
+        weights[tap] = exp(-SsrTemporalGaussianScale * dot(delta, delta));
+        weightSum += weights[tap];
+    }
+
+    float4 neighbors[5];
+    float4 filtered = float4(0.0, 0.0, 0.0, 0.0);
+    for (uint plus = 0; plus < 5u; ++plus) {
+        const int2 coord = clamp(pixel + SsrTemporalPlus[plus], rectMin, rectMax);
+        neighbors[plus] = SsrTemporalToYCoCg(reflections.Load(int3(coord, 0)));
+        filtered += (weights[plus] / weightSum) * neighbors[plus];
+    }
+
+    float4 neighborMin = min(min(neighbors[0], neighbors[1]), neighbors[2]);
+    neighborMin = min(min(neighborMin, neighbors[3]), neighbors[4]);
+    float4 neighborMax = max(max(neighbors[0], neighbors[1]), neighbors[2]);
+    neighborMax = max(max(neighborMax, neighbors[3]), neighbors[4]);
+
+    // history: 화면 위치를 view 안 texel 중심까지 자른 뒤 이전 사각형·extent의 UV로 bilinear(clamp)다.
+    float4 history = float4(0.0, 0.0, 0.0, 0.0);
+    if (!cut) {
+        uint historyX = 0u;
+        uint historyY = 0u;
+        historyTexture.GetDimensions(historyX, historyY);
+        const float2 absMax = ScreenSpaceReflectionsTemporal.parameters.xy;
+        historyScreenPos = clamp(historyScreenPos, -absMax, absMax);
+        const float4 mapping = ScreenSpaceReflectionsTemporal.historyUv;
+        const float2 historyUv = historyScreenPos * mapping.xy + mapping.zw;
+        history = PostLoadBilinear(historyTexture, float2(float(historyX), float(historyY)), historyUv);
+        history.rgb *= ScreenSpaceReflectionsTemporal.parameters.z;
+        history = SsrTemporalToYCoCg(history);
+        history = clamp(history, neighborMin, neighborMax);
+    }
+
+    // 선명화(AA_FILTERED && !AA_BICUBIC): 정지·낮은 대비면 가운데 표본 쪽이다.
+    const float addAliasing = SsrTemporalSaturate(
+        SsrTemporalSaturate(historyBlur) * 0.5 +
+        1.0 / (1.0 + (neighborMax.x - neighborMin.x) * SsrTemporalLumaContrastFactor));
+    filtered = lerp(filtered, neighbors[2], addAliasing);
+
+    const float blend = cut ? 1.0 : SsrTemporalBlend;
+    if (offScreen || cut) {
+        history = filtered;
+    }
+
+    // Y 가중 blend(UE WeightedLerpFactors)다. 노출은 직전 노출 lookup × 1/preExposure(없으면 1)다.
+    const float exposureLookup = (flags & SsrTemporalFlagExposure) != 0u ? exposure.Load(int3(0, 0, 0)).x : 1.0;
+    const float exposureScale = exposureLookup * ScreenSpaceReflectionsTemporal.parameters.w;
+    const float historyWeight = 1.0 / (history.x * exposureScale + SsrTemporalHdrWeightBias);
+    const float filterWeight = 1.0 / (filtered.x * exposureScale + SsrTemporalHdrWeightBias);
+    float blendA = (1.0 - blend) * historyWeight;
+    float blendB = blend * filterWeight;
+    const float rcpBlend = 1.0 / (blendA + blendB);
+    blendA *= rcpBlend;
+    blendB *= rcpBlend;
+    float4 result = history * blendA + filtered * blendB;
+    if (result.a > SsrTemporalOpaqueAlpha) {
+        result.a = 1.0;
+    }
+
+    result = SsrTemporalPositive(float4(SsrTemporalToRgb(result.rgb), result.a));
+    result = min(float4(SsrTemporalMaxHalf, SsrTemporalMaxHalf, SsrTemporalMaxHalf, SsrTemporalMaxHalf), result);
+
+    // 확률 양자화(UE QuantizeFloatColor — 절대 픽셀·프레임 번호 mod 8, 알파는 하지 않는다)다.
+    const uint random =
+        SsrTemporalRand3DPcg16(int3(pixel, int(ScreenSpaceReflectionsTemporal.control.z))).x;
+    const float grain = float(random) * SsrTemporalRand16Scale;
+    float3 error = result.rgb * SsrTemporalQuantizationError;
+    error = asfloat(asuint(error) & ~SsrTemporalMantissaMask);
+    result.rgb += error * grain;
+    return result;
+}

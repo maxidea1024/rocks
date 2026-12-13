@@ -1,5 +1,6 @@
 #include "AssetBrowserMenus.h"
 
+#include "AssetBrowserTexts.h"
 #include "AssetBrowserView.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
@@ -12,10 +13,11 @@ namespace {
 
 // Add 메뉴 묶음 머리글이다(33.12절 4 — UE NewAssetOrClassContextMenu·NewAssetContextMenu).
 constexpr TextLiteral AddFolderHeadingText = Loc("AssetBrowser.Menu.FolderHeading", "Folder");
-constexpr TextLiteral AddBasicHeadingText =
-    Loc("AssetBrowser.Menu.CreateBasicHeading", "Create Basic Asset");
-constexpr TextLiteral AddAdvancedHeadingText =
-    Loc("AssetBrowser.Menu.CreateAdvancedHeading", "Create Advanced Asset");
+// 폴더 메뉴 묶음 머리글이다(36장 STD182 — UE PathContextMenu).
+constexpr TextLiteral FolderOptionsHeadingText =
+    Loc("AssetBrowser.Menu.FolderOptionsHeading", "Folder Options");
+constexpr TextLiteral FolderBulkHeadingText =
+    Loc("AssetBrowser.Menu.BulkOperationsHeading", "Bulk Operations");
 
 } // namespace
 
@@ -42,6 +44,10 @@ Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
                                            {.parent = AssetBrowserAddNewContextMenuName});
     }
 
+    if (registered) {
+        registered = registry.RegisterMenu(owner.Value(), AssetBrowserFolderContextMenuName);
+    }
+
     // 묶음 순서가 메뉴 순서다(25.5절 7 — 묶음 사이 구분선은 BeginSection이 넣는다).
     const struct {
         StringView menu;
@@ -49,8 +55,6 @@ Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
         AssetBrowserMenuSection section;
         Text heading{};
     } sections[] = {
-        {AssetBrowserItemContextMenuName, AssetBrowserFolderSection,
-         AssetBrowserMenuSection::Folder},
         {AssetBrowserItemContextMenuName, AssetBrowserEditSection, AssetBrowserMenuSection::Edit},
         {AssetBrowserItemContextMenuName, AssetBrowserReimportSection,
          AssetBrowserMenuSection::Reimport},
@@ -61,11 +65,17 @@ Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
         {AssetBrowserAddNewContextMenuName, AssetBrowserGetContentSection,
          AssetBrowserMenuSection::GetContent},
         {AssetBrowserAddNewContextMenuName, AssetBrowserNewBasicAssetSection,
-         AssetBrowserMenuSection::NewBasicAsset, AddBasicHeadingText},
+         AssetBrowserMenuSection::NewBasicAsset, AssetBrowserCreateBasicHeadingText},
         {AssetBrowserAddNewContextMenuName, AssetBrowserNewAdvancedAssetSection,
-         AssetBrowserMenuSection::NewAdvancedAsset, AddAdvancedHeadingText},
+         AssetBrowserMenuSection::NewAdvancedAsset, AssetBrowserCreateAdvancedHeadingText},
         {AssetBrowserAreaContextMenuName, AssetBrowserHistorySection,
          AssetBrowserMenuSection::History},
+        {AssetBrowserFolderContextMenuName, AssetBrowserFolderNewSection,
+         AssetBrowserMenuSection::FolderNew},
+        {AssetBrowserFolderContextMenuName, AssetBrowserFolderOptionsSection,
+         AssetBrowserMenuSection::FolderOptions, FolderOptionsHeadingText},
+        {AssetBrowserFolderContextMenuName, AssetBrowserFolderBulkSection,
+         AssetBrowserMenuSection::FolderBulk, FolderBulkHeadingText},
     };
     for (const auto& item : sections) {
         if (!registered) {

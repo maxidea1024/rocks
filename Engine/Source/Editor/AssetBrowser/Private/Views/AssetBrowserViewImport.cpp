@@ -227,8 +227,10 @@ void AssetBrowserView::RequestFileDialog(AssetBrowserFileDialogPurpose purpose,
         return;
     }
 
+    // 고른 파일은 범위를 닫은 뒤 넘긴다(임포트 진행 창·Cancel — 23.9절 1, STD59 (6)).
     auto posted = service->Post(
-        ui::SystemModalTask::CreateWeak(importDialog_, &AssetBrowserImportDialog::Run));
+        ui::SystemModalTask::CreateWeak(importDialog_, &AssetBrowserImportDialog::Run),
+        ui::SystemModalDone::CreateWeak(importDialog_, &AssetBrowserImportDialog::Deliver));
     if (!posted) {
         importDialog_->Cancel();
         WarnImportStart(posted, "open the file dialog");

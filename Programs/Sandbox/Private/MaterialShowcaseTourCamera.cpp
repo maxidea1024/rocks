@@ -10,6 +10,8 @@
 #include <World/Camera/CameraComponent.generated.h>
 #include <World/Camera/CameraComponent.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Spline/SplineComponent.generated.h>
+#include <World/Spline/SplineComponent.h>
 
 namespace sandbox {
 
@@ -56,8 +58,11 @@ rocks::Result<void> MaterialShowcaseTourCamera::OnAwake() noexcept {
         return root;
     }
 
-    // 경로 첫 자세에 둔다(view target을 넘겨받기 전에도 같은 자리 — 첫 blend가 튀지 않는다).
-    MoveTo(CurrentPose());
+    // 역 정차 자세에 둔다(view target을 넘겨받기 전에도 같은 자리 — 첫 blend가 튀지 않는다).
+    if (auto pose = CurrentPose(); pose) {
+        MoveTo(pose.Value());
+    }
+
     return rocks::Result<void>::Success();
 }
 
@@ -98,22 +103,12 @@ void MaterialShowcaseTourCamera::OnTick(const rocks::TickContext& context) noexc
 
     if (active_) {
         if (!GetWorld().Clock().IsPaused()) {
-            if (introPlaying_) {
-                introSeconds_ += context.deltaSeconds;
-                const double introLength = MaterialShowcaseTourIntroSeconds();
-                if (introSeconds_ >= introLength) {
-                    // 넘친 시간은 되풀이로 넘긴다(도입 끝 자세 = 되풀이 시작 자세).
-                    tourSeconds_ += introSeconds_ - introLength;
-                    introPlaying_ = false;
-                    rocks::Log::Info(LogMaterialShowcaseTour,
-                                     "Material showcase tour intro done; the loop starts");
-                }
-            } else {
-                tourSeconds_ += context.deltaSeconds;
-            }
+            tourSeconds_ += context.deltaSeconds;
         }
 
-        MoveTo(CurrentPose());
+        if (auto pose = CurrentPose(); pose) {
+            MoveTo(pose.Value());
+        }
     }
 }
 
@@ -161,12 +156,17 @@ void MaterialShowcaseTourCamera::Activate(rocks::ObjectHandle controller,
 
     active_ = true;
     rocks::Log::Info(LogMaterialShowcaseTour,
-                     "Material showcase tour on at {Seconds} s of the {Phase}", CurrentSeconds(),
-                     CurrentPhase());
+                     "Material showcase ride on at {Seconds} s of the {Lap} s lap", tourSeconds_,
+                     MaterialShowcaseRideLapSeconds(ride_));
 }
 
 void MaterialShowcaseTourCamera::Deactivate(rocks::ObjectHandle controller) noexcept {
-    const MaterialShowcaseTourPose pose = CurrentPose();
+    auto current = CurrentPose();
+    if (!current) {
+        return;
+    }
+
+    const MaterialShowcaseTourPose pose = current.Value();
     rocks::World& world = GetWorld();
     auto pawn = world.With<rocks::PlayerController>(
         controller, [&pose](rocks::PlayerController& player) noexcept {
@@ -205,24 +205,29 @@ void MaterialShowcaseTourCamera::Deactivate(rocks::ObjectHandle controller) noex
         return;
     }
 
-    // 도입 중에 끄면 도입은 그 자리에서 멈추고 다시 켜면 이어 간다(20.14절).
+    // 끄면 탑승은 그 자리에서 멈추고 다시 켜면 이어 간다.
     active_ = false;
     rocks::Log::Info(LogMaterialShowcaseTour,
-                     "Material showcase tour off at {Seconds} s of the {Phase}", CurrentSeconds(),
-                     CurrentPhase());
+                     "Material showcase ride off at {Seconds} s of the {Lap} s lap", tourSeconds_,
+                     MaterialShowcaseRideLapSeconds(ride_));
 }
 
-MaterialShowcaseTourPose MaterialShowcaseTourCamera::CurrentPose() const noexcept {
-    return introPlaying_ ? MaterialShowcaseTourIntroPoseAt(introSeconds_)
-                         : MaterialShowcaseTourPoseAt(tourSeconds_);
-}
+rocks::Result<MaterialShowcaseTourPose> MaterialShowcaseTourCamera::CurrentPose() noexcept {
+    const double distance = MaterialShowcaseRideDistanceAt(ride_, tourSeconds_);
+    auto pose = GetWorld().With<rocks::SplineComponent>(
+        track_, [distance](rocks::SplineComponent& track) noexcept {
+            return MaterialShowcaseRidePoseAt(track, distance);
+        });
+    // 실패는 이어지는 동안 한 번만 남긴다(프레임마다 같은 줄을 쌓지 않는다).
+    if (!pose && !poseFailed_) {
+        rocks::Log::Error(LogMaterialShowcaseTour,
+                          "Material showcase ride could not read the coaster track at {Distance} cm "
+                          "({Error}); the camera stays where it is",
+                          distance, rocks::ErrorCodeName(pose.Error()));
+    }
 
-double MaterialShowcaseTourCamera::CurrentSeconds() const noexcept {
-    return introPlaying_ ? introSeconds_ : tourSeconds_;
-}
-
-const char* MaterialShowcaseTourCamera::CurrentPhase() const noexcept {
-    return introPlaying_ ? "tunnel intro" : "loop";
+    poseFailed_ = !pose;
+    return pose;
 }
 
 void MaterialShowcaseTourCamera::MoveTo(const MaterialShowcaseTourPose& pose) noexcept {

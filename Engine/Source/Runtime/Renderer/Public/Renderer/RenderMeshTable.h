@@ -19,12 +19,8 @@
 // 스레드: 렌더 lane 전용이다(동기화 없음).
 namespace rocks::render {
 
-// 정점 stream location 수다(21.5절 표 0–7).
-inline constexpr uint32 RenderMeshMaxStreams = 8;
-// 위치 stream location이다(필수, Float3).
-inline constexpr uint32 RenderMeshPositionLocation = 0;
-// UV 채널 상한이다(MeshDrawConstants.texCoordCount).
-inline constexpr uint32 RenderMeshMaxTexCoords = 8;
+// 정점 location 표·영향 수·morph 원소 크기 상수는 RenderData/RenderMeshDesc.h다(38.5d절 RS12d1 —
+// WorldIntegration 렌더 캐시도 같은 값을 쓴다).
 
 // 표 안의 메시 하나다(desc의 복사본).
 struct RenderMesh {
@@ -37,6 +33,13 @@ struct RenderMesh {
     RenderLocalBounds bounds;
     uint32 texCoordCount = 0;
     uint32 vertexCount = 0;
+    // skin 메시의 본 수·정점당 영향 수(정적 메시는 0 — 38.5a절 RS12a)다.
+    uint32 boneCount = 0;
+    uint32 influencesPerVertex = 0;
+    // morph target 수와 자료 버퍼다(38.5c절 RS12c — 없으면 0·비움).
+    uint32 morphTargetCount = 0;
+    RenderMorphBufferDesc morphOffsets;
+    RenderMorphBufferDesc morphEntries;
 };
 
 class ROCKS_RENDERER_API RenderMeshTable {

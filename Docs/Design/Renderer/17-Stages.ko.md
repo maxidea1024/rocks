@@ -36,9 +36,11 @@
 | RS8 | Forward+ MSAA 1·2·4, resolve(계획 11.1절) | RS1·RS6 | MSAA × temporal 조합의 resolve 대조(깊이·velocity 전경 선택), alpha-to-coverage |
 | RS9 | 고급 shading model(GBufferD), rect light·IES·광원 함수 atlas — 설계 [32절](32-RS9Design/README.ko.md) | RS2·RS3, 머티리얼 MS8(SF3) | 계획 14.2절 고급 직접 조명 검증, 모델별 Deferred 인코딩·Forward 평가 대조 |
 | RS10 | screen-space: SSR·contact shadow, Forward+ 보조 출력, 간접광 합성(F12) | RS2·RS6 | 순환 graph 거부(음성 대조), 두 경로 screen-space 영상 대조 |
-| RS11 | GI·RT 연결점: `IndirectLightingInputs`, `RayScene` 자리, `RenderMode::PathTracing` 골격(누적·리셋·후처리 연결) | RS10, 각 방식 스펙 | 방식 없음 view와 방식 있는 view의 직접광 동일, PathTracing 리셋 조건 시험, 미지원 장치 `Unsupported` |
+| RS11 | GI·RT 연결점: `IndirectLightingInputs`, `RayScene` 자리, `RenderMode::PathTracing` 골격(누적·리셋·후처리 연결) — 설계 [35절](35-RS11Design.ko.md)(입력 묶음·제품 합성은 첫 방식 단계와 같이) | RS10, 각 방식 스펙 | 방식 없음 view와 방식 있는 view의 직접광 동일, PathTracing 리셋 조건 시험, 미지원 장치 `Unsupported` |
 | RS12 | skinned 메시: 정점 입력 타입, 현재·이전 pose(velocity), 두 경로·그림자·투명. 본 행렬은 LOD 통합 bone map 기준으로 `RGBA32Float` typed buffer에 현재·이전 pose를 쓴다(섹션 분할 없음 — RenderBase 결정 R18), morph 희소 목록 적용(compute 또는 CPU)(MeshAnimationAssets MR2) | RS3·RS6, 애니메이션 skinning(계획 15절), MeshAnimationAssets MA5 | 계획 15절 "Deferred·Forward·shadow·picking에서 동일 pose", CPU skinning 기준 결과 대조, 계획 12.1절 U1 skinned motion(velocity) 시험 |
 | RS13 | 디버그·편집 표시(4.2절): view별 단순 요소 수집(일반·디버그·편집), 인스턴스 종류 "디버그 선 묶음"·"아이콘 sprite", PC9a·PC9b 합성, Shipping의 base pass·depth prepass 단순 요소 경로, 깊이 우선 그룹 World·Foreground | RS0(PC8 뒤에 붙임), RS6(PostChain 정식 자리) | (a) World 그룹은 장면 깊이로 가려지고 Foreground는 늘 위 (b) 디버그 그리기 빌드(합성 pass)와 Shipping(base pass)이 같은 선 집합을 그림(가림 결과 대조) (c) 에디터 view가 아니면 PC9a가 frame graph에 없음 (d) 표시 색이 tone map·FXAA 영향을 받지 않음 (e) 3 backend 기준 영상 |
+| RS14 | viewport 대상 — 설계 [41절](41-RS14ViewportTargetDesign.ko.md): view 출력 대상(UI 렌더 타깃), World당 view 목록, 장면 lane 렌더러(`LaneSceneRenderer`·`SceneLaneRenderer`) | RS6(PostChain 출력), RS13(단순 요소 합성) | (a) 장면 Z 형식 넷 (b) lane 경로 = 직접 경로 (c) Strata가 공개 API만으로 편집 World viewport를 그림 |
+| RN6 | 편집 보기 모드 — 설계 [42절](42-RN6ViewModesDesign.ko.md): `ViewDesc::viewMode`(Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections), View 재정의 상수(UE Diffuse·Specular·Normal·Roughness override), Unlit gamma 출력, wireframe fill mode | RS14, RS6(PostChain), RS13(합성) | (a) 형식 넷(Wireframe은 GLES 제외) (b) Lit byte 동일 (c) Strata View Modes 메뉴 |
 
 - 모든 GPU 시험은 검증 계층 오류 0(RenderBase 8절)과 렌더 lane·인라인 모드 결과 동일을 함께 요구한다.
 - 기준 영상은 계획 29.2절대로 장면 manifest·카메라 경로·seed·build hash를 고정한다. Vulkan·GLES가 CI에서 NOT RUN이면 로컬 결과를 기록한다(RenderBase 18.1절과 같다).

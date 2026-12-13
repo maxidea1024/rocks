@@ -1,0 +1,46 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Core/Text/StringView.h>
+
+// 그래프 편집기 명령 셋이다(Docs/Design/NodeGraph 11.4.8절 GD-V71 — UE FGraphEditorCommands, 문맥
+// "GraphEditor"). GraphView 모듈이 시작할 때 셸 명령 등록부에 올리고(부모는 Strata.Generic),
+// 그래프 캔버스를 쓰는 패널은 FindSet으로 찾아 GraphCanvas::SetCommands에 준다.
+//
+// 사용 예:
+//   const ui::CommandSet* generic = commands.FindSet(GenericCommandSetName);
+//   const ui::CommandSet* graph = commands.FindSet(GraphEditorCommandSetName);
+//   (void)canvas.SetCommands(generic, graph, &commands.Bindings());
+namespace rocks::editor {
+
+inline constexpr StringView GraphEditorCommandSetName = "Strata.GraphEditor";
+
+// 명령 id 영역이다("STRAGRED" — 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다).
+inline constexpr uint64 GraphEditorCommandDomain = 0x5354524147524544ull;
+
+// 선택 노드를 지우고 그 노드를 지나던 연결을 다시 잇는다(UE DeleteAndReconnectNodes —
+// Shift+Delete·Shift+BackSpace, GD-V75).
+inline constexpr Guid GraphDeleteAndReconnectCommand{GraphEditorCommandDomain, 1};
+
+// 노드 정렬이다(UE AlignNodesTop…AlignNodesRight — Shift+W·Shift+Alt+W·Shift+S·Shift+A·
+// Shift+Alt+S·Shift+D, 11.4.9절 GD-V81).
+inline constexpr Guid GraphAlignTopCommand{GraphEditorCommandDomain, 2};
+inline constexpr Guid GraphAlignMiddleCommand{GraphEditorCommandDomain, 3};
+inline constexpr Guid GraphAlignBottomCommand{GraphEditorCommandDomain, 4};
+inline constexpr Guid GraphAlignLeftCommand{GraphEditorCommandDomain, 5};
+inline constexpr Guid GraphAlignCenterCommand{GraphEditorCommandDomain, 6};
+inline constexpr Guid GraphAlignRightCommand{GraphEditorCommandDomain, 7};
+// 연결 곧게 펴기다(UE StraightenConnections — Q).
+inline constexpr Guid GraphStraightenCommand{GraphEditorCommandDomain, 8};
+// 분배·쌓기다(UE DistributeNodes*·StackNodes* — 단축키 없음).
+inline constexpr Guid GraphDistributeHorizontallyCommand{GraphEditorCommandDomain, 9};
+inline constexpr Guid GraphDistributeVerticallyCommand{GraphEditorCommandDomain, 10};
+inline constexpr Guid GraphStackHorizontallyCommand{GraphEditorCommandDomain, 11};
+inline constexpr Guid GraphStackVerticallyCommand{GraphEditorCommandDomain, 12};
+// 상하류 선택이다(UE FMaterialEditorCommands SelectDownstreamNodes·SelectUpstreamNodes — 공용 셋).
+inline constexpr Guid GraphSelectDownstreamCommand{GraphEditorCommandDomain, 13};
+inline constexpr Guid GraphSelectUpstreamCommand{GraphEditorCommandDomain, 14};
+// 자동 배치다(UE에 없음 — Shift+Q).
+inline constexpr Guid GraphAutoArrangeCommand{GraphEditorCommandDomain, 15};
+
+} // namespace rocks::editor

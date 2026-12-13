@@ -99,12 +99,15 @@ public:
 
     ui::CheckBox* RowCheck(usize index) const noexcept;
 
+    // 저장 실패 대화상자를 띄운다("Packages Failed To Save" — 창이 없으면 Error 로그만). 폴더 Save
+    // All(ShellFolderSaving)도 쓴다.
+    void ShowFailure(const SaveContentFailure& failure) noexcept;
+
 private:
     Result<SharedPtr<ui::Element>> BuildContent() noexcept;
     Result<void> AddRow(ui::VerticalStack& column, const SaveContentRow& row) noexcept;
     void HandleClosed(int32 result) noexcept;
     void SaveChosen(Continuation&& next) noexcept;
-    void ShowFailure(const SaveContentFailure& failure) noexcept;
 
     Allocator& allocator_;
     ShellAssetEditing& editing_;

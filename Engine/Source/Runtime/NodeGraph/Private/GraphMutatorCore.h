@@ -62,6 +62,10 @@ public:
         return interaction_;
     }
 
+    bool IsBroken() const noexcept {
+        return broken_;
+    }
+
     Result<void> AddListener(GraphChangeListener& listener) noexcept;
     void RemoveListener(GraphChangeListener& listener) noexcept;
 

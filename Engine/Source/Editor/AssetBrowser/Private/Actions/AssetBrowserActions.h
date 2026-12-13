@@ -31,8 +31,8 @@ inline constexpr usize AssetBrowserReferencerListLimit = 20;
 // 임포트 이름 정리 접두다(23장 STD52 — 정리한 첫 문자가 글자·숫자가 아니거나 예약 이름이면 앞에
 // 붙인다).
 inline constexpr StringView AssetBrowserImportNamePrefix = "Asset";
-// "New Folder"가 만드는 폴더의 기본 이름이다(33.12절 4 — UE SContentBrowser "NewFolder", 차 있으면
-// NewFolder1…).
+// "New Folder" 임시 항목의 기본 이름이다(33.12절 4·36장 STD183 — UE SContentBrowser "NewFolder",
+// 차 있으면 NewFolder1…).
 inline constexpr StringView AssetBrowserNewFolderName = "NewFolder";
 
 // Asset Browser 조작 흐름이다(Docs/Design/RocksStrata 22.5절 ST8a5b 1 — 창 없는 클래스,
@@ -84,15 +84,32 @@ public:
     // paths(에셋)를 하나씩 복제한다. 결과 select는 사본들이고, 하나면 renameFirst다. 오류는
     // Rename과 같다.
     Result<void> Duplicate(Span<const StringView> paths, DoneCallback&& onDone) noexcept;
-    // folder(`/Game` 아래 논리 폴더) 안에 빈 폴더를 만든다(33.12절 4 — 세션 AddFolder(<folder>/
-    // NewFolder), 차 있으면 복제 이름 규칙으로 NewFolder1…). 결과 select는 만든 폴더이고
-    // renameFirst다(되돌리기 기록 없음 — UE와 같다). 오류는 Rename과 같다 — `/Game` 밖은
-    // InvalidArgument 실패 알림이다.
-    Result<void> CreateFolder(StringView folder, DoneCallback&& onDone) noexcept;
+    // 빈 폴더 path(`/Game` 아래 논리 경로 — 이름은 New Folder 임시 항목에서 사람이 지은 것)를
+    // 만든다(Docs/Design/RocksStrata 36장 STD183 — 세션 AddFolder). 결과 select는 만든 폴더다
+    // (이름 편집은 이미 끝났다 — renameFirst 거짓, 되돌리기 기록 없음 — UE와 같다). 오류는
+    // Rename과 같다 — `/Game` 밖·마운트 뿌리는 InvalidArgument, 같은 이름이 있으면 AlreadyExists
+    // 실패 알림이다.
+    Result<void> CreateFolder(StringView path, DoneCallback&& onDone) noexcept;
     // paths(에셋)를 지운다(22.5절 ST8a5b 4): 열린 dirty가 있으면 편집 버리기를 한 번 묻고, 고른 것
     // 밖 참조자 목록과 함께 삭제를 확인한 뒤, 참조자 먼저 순서로 하나씩 세션 Delete(peers = 고른
     // id)를 부른다. 오류는 Rename과 같다.
     Result<void> Delete(Span<const StringView> paths, DoneCallback&& onDone) noexcept;
+    // folders(`/Game` 아래 논리 폴더 — 마운트 뿌리 아님)를 그 안 에셋·하위 폴더와 함께 지운다
+    // (Docs/Design/RocksStrata 36장 36.3절 12 — UE AssetViewUtils::DeleteFolders). 다른 대상의
+    // 자손인 대상은 뺀다. 안에 에셋이 있으면 ConfirmDeleteFolders로 묻고, 이어 Delete와 같은
+    // 물음(편집 버리기·삭제 확인)을 거쳐 묶음 하나 안에서 에셋을 지운 뒤 폴더를 깊은 것부터 세션
+    // RemoveFolder로 지운다. 에셋이 없으면 묻지 않는다. 에셋 지우기가 실패하면 폴더는 그대로다.
+    // 패키지가 아닌 파일이나 저장하지 않은 새 에셋이 남은 폴더(와 그 조상)는 남기고 Warning이다.
+    // 결과 select는 비어 있다(본체 Rebuild가 남은 가장 가까운 조상으로 간다).
+    //
+    // 사용 예:
+    //   StringView folders[] = {"/Game/Props"};
+    //   (void)actions.DeleteFolders(folders, DoneCallback::CreateRaw(this, &View::OnDone));
+    //
+    // 오류는 Rename과 같다. 대상이 비었거나 `/Game` 밖·마운트 뿌리면 실패 알림(InvalidArgument),
+    // 색인 폴더 기록에 없으면 실패 알림(NotFound)이다. folders는 부르는 동안만 읽는다(경로는
+    // 복사한다).
+    Result<void> DeleteFolders(Span<const StringView> folders, DoneCallback&& onDone) noexcept;
     // paths(에셋·폴더 카드 논리 경로)를 targetFolder 안으로 옮길 수 있는지다(22.5절 ST8a5c 2 — 끌기
     // 놓을 곳 판정): 대상이 모르는 폴더(All 포함)·다른 마운트이거나, 항목이 마운트 뿌리·대상 자신·
     // 대상의 조상(폴더)·이미 대상 안이면 거짓이다. 비교는 비교 키다.
@@ -153,8 +170,17 @@ private:
     Result<void> CopyPaths(Span<const StringView> paths) noexcept;
     // 지울 대상의 id·열린 dirty 수·고른 것 밖 참조자를 모으고 참조자 먼저 순서로 줄 세운다.
     Result<usize> PrepareDelete() noexcept;
+    // paths_를 지울 순서로 준비하고 편집 버리기를 물은 뒤 AskDelete로 간다(Delete·DeleteFolders).
+    void StartDelete() noexcept;
     void AskDelete() noexcept;
     void RunDelete() noexcept;
+    // 폴더 대상을 모은다: 조상 대상만 targets에, 그 아래 에셋 경로는 paths_에, 폴더 기록 경로는
+    // folders_에(깊은 것부터) 둔다. 오류: 경로 규칙·`/Game` 밖·마운트 뿌리 InvalidArgument, 할당
+    // 실패.
+    Result<void> CollectFolderDelete(Span<const StringView> folders,
+                                     Array<StringView>& targets) noexcept;
+    // folders_를 차례로 세션 RemoveFolder로 지운다(남은 폴더의 조상은 건너뛴다).
+    void RunFolderRemoval() noexcept;
     Result<void> CollectReplaySelect(bool undo) noexcept;
     void RunReplay() noexcept;
 
@@ -188,6 +214,8 @@ private:
     void LogImportWarnings(StringView source) noexcept;
     void FinishImports() noexcept;
     void RunReimports() noexcept;
+    // 지금 경로 하나를 재임포트한다. 다음으로 가면 참, 물음 답을 기다리면 거짓이다.
+    bool ReimportCurrent() noexcept;
 
     Allocator& allocator_;
     EditorAssetSession& session_;
@@ -200,6 +228,8 @@ private:
     Array<String> paths_;
     Array<AssetId> ids_;
     Array<String> referencers_;
+    // 폴더 삭제가 지울 폴더 경로다(깊은 것부터 — 36.3절 12).
+    Array<String> folders_;
     Array<AssetBrowserImportItem> imports_;
     Array<AssetBrowserImportFailure> importFailures_;
     // 재임포트의 새 원본이다(비면 기록 원본).
@@ -210,6 +240,15 @@ private:
     bool allOverwrite_ = false;
     // 이 동작에서 편집 버리기를 이미 물었는지다(답은 mode_ — 예면 DiscardChanges).
     bool discardAsked_ = false;
+    // 물음을 기다리기 직전 진행 창 Cancel이 눌렸는지다(답한 항목 뒤 남은 항목을 건너뛴다 —
+    // 23.9절 3).
+    bool importCancelRequested_ = false;
+    // 임포트·재임포트 바퀴가 도는 중인지와, 그동안 물음 콜백이 그 자리에서 답해 이어 돌 표시다
+    // (23.9절 1 — 다시 들어가지 않는다).
+    bool importRunning_ = false;
+    bool importResumePending_ = false;
+    // 이 동작에서 진행 작업 시작·계수 실패 Warning을 이미 냈는지다(23.9절 4 — 동작마다 한 번).
+    bool importProgressWarned_ = false;
     AssetBrowserActionKind action_ = AssetBrowserActionKind::Rename;
     AssetDeleteMode mode_ = AssetDeleteMode::Normal;
     // 지울 것에 /Engine 에셋이 있는지다(삭제는 Force만 — 22.5절 ST8a5b 4).

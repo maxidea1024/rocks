@@ -1165,6 +1165,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AiBlackboardBase",
+      "id": "654f474f930e4a6d9b3de0d54a595257",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AiController",
       "id": "48eb910cb4634ae38dc763bcb036262d",
       "aliases": [],
@@ -1174,6 +1181,13 @@
       "kind": "type",
       "name": "rocks::AiRequestId",
       "id": "66b1b6102ee446b1a2e8a1557f73ceb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiRequestPriority",
+      "id": "eae23e82ae0443a5958f2a0569252f0f",
       "aliases": [],
       "retired": false
     },

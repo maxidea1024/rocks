@@ -74,6 +74,7 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     features.alphaToCoverage = true;
     features.sampleRateShading = enabledFeatures_.sampleRateShading == VK_TRUE;
     features.independentBlend = enabledFeatures_.independentBlend == VK_TRUE;
+    features.dualSourceBlend = enabledFeatures_.dualSrcBlend == VK_TRUE;
     const bool multiViewport = enabledFeatures_.multiViewport == VK_TRUE;
     features.vertexViewportLayerOutput = viewportLayer_ && multiViewport;
     features.atomic64 = atomic64_;
@@ -104,7 +105,8 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     const uint32 apiVersion =
         properties_.apiVersion < RequestedApiVersion ? properties_.apiVersion : RequestedApiVersion;
     features.shaderDeviceRequirements =
-        apiVersion >= VK_API_VERSION_1_1 ? shader::DeviceRequiresVulkan1_1 : 0u;
+        (apiVersion >= VK_API_VERSION_1_1 ? shader::DeviceRequiresVulkan1_1 : 0u) |
+        (features.dualSourceBlend ? shader::DeviceRequiresVulkanDualSrcBlend : 0u);
 }
 
 const DeviceCaps& VulkanDevice::Caps() const noexcept {

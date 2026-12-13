@@ -8,6 +8,7 @@
 #include <MaterialCompiler/MaterialIrModule.h>
 #include <MaterialCompiler/MaterialTargetField.h>
 #include <MaterialCompiler/MaterialTranslationDependency.h>
+#include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <MaterialSchema/MaterialSurfaceLayout.h>
 #include <NodeGraph/GraphDiagnostic.h>
 
@@ -53,6 +54,16 @@ struct MaterialTranslation {
     // Eye 홍채 법선으로 번역했다(Renderer 32.10.4절 RS9b5b — Eye를 내면 번역 대상 값, 아니면
     // false). 생성 원문 IRIS_NORMAL·traits와 같은 값이다.
     bool irisNormal = false;
+    // texcoord를 조작할 수 있는 노드를 번역했다(UE bPotentiallyManipulateTexCoords —
+    // TextureCoordinate 노드, Coordinates를 이은 이름 있는 텍스처 parameter 표본. 광원 함수 atlas
+    // 호환 판정 재료 — Renderer 32.14.7절 RS9e4).
+    bool manipulatesTexCoords = false;
+    // Forward+ screen-space 반사 설정을 읽었는가와 그 값이다(Renderer 34.2절 RS10d — 읽으면 생성
+    // 원문 FORWARD_SCREEN_SPACE_REFLECTIONS·traits와 같은 값).
+    // 반투명 contact shadow 정의(MATERIAL_CONTACT_SHADOWS — Renderer 34.2절 RS10f)를 냈는가다.
+    bool contactShadows = false;
+    ForwardScreenSpaceReflectionUse forwardScreenSpaceReflections =
+        ForwardScreenSpaceReflectionUse::None;
     // 번역이 읽은 snapshot이다(6.12절 MS2e2 — 처음 읽은 순, 중복 없음).
     Array<MaterialTranslationDependency> dependencies;
     // 도달 판정 모드(입력 allStaticBranches)에서 결과에 닿는 자리 노드다(5.4절 V12 개정 65 — 값

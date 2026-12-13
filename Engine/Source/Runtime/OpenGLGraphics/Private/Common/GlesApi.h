@@ -407,6 +407,12 @@ inline constexpr GLenum GL_ONE_MINUS_DST_ALPHA = 0x0305;
 inline constexpr GLenum GL_DST_COLOR = 0x0306;
 inline constexpr GLenum GL_ONE_MINUS_DST_COLOR = 0x0307;
 inline constexpr GLenum GL_SRC_ALPHA_SATURATE = 0x0308;
+// dual-source 블렌드 계수(GL 3.3 core·GL_ARB_blend_func_extended, ES GL_EXT_blend_func_extended의
+// *_EXT와 같은 값)다.
+inline constexpr GLenum GL_SRC1_COLOR = 0x88F9;
+inline constexpr GLenum GL_ONE_MINUS_SRC1_COLOR = 0x88FA;
+inline constexpr GLenum GL_SRC1_ALPHA = 0x8589;
+inline constexpr GLenum GL_ONE_MINUS_SRC1_ALPHA = 0x88FB;
 inline constexpr GLenum GL_FUNC_ADD = 0x8006;
 inline constexpr GLenum GL_MIN = 0x8007;
 inline constexpr GLenum GL_MAX = 0x8008;

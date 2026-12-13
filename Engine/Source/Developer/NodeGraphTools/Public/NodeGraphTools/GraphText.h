@@ -16,6 +16,11 @@
 //   auto written = WriteGraphDocumentJson(context, document, &layout, {}, text);
 namespace rocks::nodegraph {
 
+// 조각·문서 JSON의 format 이름이다(9.4절). 클립보드 글이 조각인지 싸게 볼 때 이 글을 찾는다(예:
+// 그래프 캔버스의 Paste 켜짐 — 해석은 ReadGraphFragmentJson).
+inline constexpr char GraphFragmentFormatName[] = "rocks.graph-fragment";
+inline constexpr char GraphDocumentFormatName[] = "rocks.graph-document";
+
 // 레코드 값 텍스트화의 문맥이다: names는 문서 Name 토큰의 pool, objects는 속성 struct가 등록된
 // 리플렉션 Registry(그 TypeRegistry로 struct를 열고 그 ObjectAllocator로 임시 값을 만든다),
 // access는 그 Registry의 접근 문맥(값으로 보관한다)이다. allocator·names·objects는 이 문맥보다 오래

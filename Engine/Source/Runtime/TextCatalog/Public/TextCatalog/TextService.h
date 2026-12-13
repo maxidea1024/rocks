@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -23,6 +24,14 @@ inline constexpr usize MaxTextCatalogRoots = 64;
 // 루트 하나 바로 아래 폴더(원문 언어 폴더·언어 폴더와 그 밖의 폴더 모두)의 최대 수다. 넘으면
 // SetCulture가 Error 로그와 함께 CapacityExceeded다.
 inline constexpr usize MaxTextCatalogRootFolders = 256;
+
+// 언어 하나에서 번역 누락을 알리는 서로 다른 TextId의 최대 수다(8.7절). 넘으면 Warning 하나 뒤
+// 그 언어의 알림과 셈을 멈춘다.
+inline constexpr usize MaxReportedTranslationMisses = 4096;
+
+namespace textcatalog {
+class TranslationMissLog;
+} // namespace textcatalog
 
 // TextService가 catalog를 읽는 곳이다.
 struct TextServiceDesc {
@@ -75,6 +84,9 @@ public:
     // 고르고 폴더마다 ReadCultureCatalog로 읽어 새 문맥(새 revision)을 게시한 뒤
     // OnTextRevisionChanged를 부른다. 읽기 진단은 로그로 남긴다. 같은 언어로 다시 불러도 다시 읽어
     // 게시한다. 맞는 폴더가 없으면 확장형의 언어가 원문 언어(en — und 포함)일 때만 원문 문맥이다.
+    // 확장형의 언어가 원문 언어가 아니면 그 언어의 번역 누락 진단(8.7절)을 문맥에 붙이고 Trace
+    // 카운터(TextCatalogTrace.h)를 그 언어의 누계로 맞춘다. 원문 언어(폴더 있는 en-GB 포함)는
+    // 진단하지 않고 카운터를 0으로 맞춘다.
     // 정규화 표기가 아니거나 태그가 아니거나 CLDR 표에 없는 언어의 폴더는 Warning을 남기고 뺀다.
     // 정규화 표기와 대소문자만 다른 폴더(KO, EN)는 Error 로그와 함께 InvalidArgument다(대소문자를
     // 가리지 않는 파일 시스템에서는 그 폴더가 읽히므로 건너뛸 수 없다).
@@ -101,6 +113,8 @@ public:
 private:
     Result<void> FindCultureFolders(Array<CultureTag>& folders) const noexcept;
     Result<void> FindRootFolders(StringView root, Array<CultureTag>& folders) const noexcept;
+    SharedPtr<textcatalog::TranslationMissLog>
+    FindMissLog(const CultureTag& culture) const noexcept;
 
     platform::FileSystem& files_;
     TextCatalogReadMode mode_;
@@ -110,6 +124,10 @@ private:
     MulticastDelegate<void(uint64)> changed_;
     mutable platform::Mutex gate_;
     TextContextSnapshot current_;
+    // 언어마다 하나인 번역 누락 진단이다(8.7절 — 언어를 오가도 같은 것을 쓴다).
+    Array<SharedPtr<textcatalog::TranslationMissLog>> missLogs_;
+    // 지금 게시한 언어의 진단이다(원문 언어면 비어 있다).
+    SharedPtr<textcatalog::TranslationMissLog> activeMissLog_;
 };
 
 } // namespace rocks

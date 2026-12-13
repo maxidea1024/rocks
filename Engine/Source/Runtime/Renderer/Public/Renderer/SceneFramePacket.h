@@ -1,0 +1,35 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Meta/LaneTransfer.h>
+#include <RenderData/RendererFramePacket.h>
+#include <Renderer/SubsurfaceProfileAtlas.h>
+
+namespace rocks::render {
+
+class SceneLaneRenderer;
+
+// 장면 프레임 설정이다(Docs/Design/Renderer 41.6c절 RS14c — 렌더 lane은 설정을 읽지 않으므로
+// 게임 lane이 읽어 싣는다). maxAnisotropy가 0이면 장치 기본 이방성을 건드리지
+// 않는다(Renderer 33.2절).
+struct SceneFrameSettings {
+    SubsurfaceSamplingChannel subsurfaceSamplingChannel =
+        SubsurfaceSamplingChannel::MaxMeanFreePath;
+    uint32 maxAnisotropy = 0;
+};
+
+// 게임 lane이 RenderLane::SubmitFrame으로 넘기는 장면 프레임 packet이다(41.6c절 RS14c). 목록은
+// 그 프레임 slot의 arena 안이다(LaneSceneRenderer::Frame::Arena —
+// RenderSceneConnection::BuildFrame이 거기에 만든다). renderer는 렌더 lane 쪽 객체 주소다(게임
+// 주소가 아니다).
+struct SceneFramePacket {
+    SceneLaneRenderer* renderer = nullptr;
+    Span<const RendererFramePacket> scenes;
+    Span<const RenderSceneId> removedScenes;
+    SceneFrameSettings settings;
+};
+
+} // namespace rocks::render
+
+ROCKS_LANE_TRANSFERABLE(rocks::render::SceneFramePacket);

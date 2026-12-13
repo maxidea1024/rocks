@@ -46,6 +46,10 @@ public:
     // packages에 이 패키지가 있는지다(빈 목록은 모름 — 참).
     bool ConcernsPackages(Span<const AssetId> packages) const noexcept override;
 
+    AssetDocument* AsAssetDocument() noexcept override {
+        return this;
+    }
+
 private:
     const EditorPackageSet& set_;
     AssetId id_;

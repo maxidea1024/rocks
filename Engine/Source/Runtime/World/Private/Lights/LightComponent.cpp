@@ -19,10 +19,112 @@ bool LightComponent::ShouldAddToRenderScene() const noexcept {
            (intensity_ > 0.0f || IntensityUnits() == LightUnits::EV);
 }
 
+float LightComponent::ComputeLightBrightness(const LightProfileBrightness& profile) const noexcept {
+    float brightness = intensity_;
+    if (profile.present) {
+        // UE LightComponent.cpp:560–577: EV는 휘도로 바꿔 IES를 적용한 뒤 다시 EV로 둔다.
+        const bool ev = IntensityUnits() == LightUnits::EV;
+        if (ev) {
+            brightness = light_math::Ev100ToLuminance(brightness);
+        }
+
+        if (useIesBrightness_) {
+            brightness = profile.brightness * iesBrightnessScale_;
+        }
+
+        brightness *= profile.textureMultiplier;
+        if (ev) {
+            brightness = light_math::LuminanceToEv100(brightness);
+        }
+    }
+
+    return BrightnessFromIntensity(brightness);
+}
+
 Vec3d LightComponent::Direction() const noexcept {
     // UE GetComponentTransform().GetUnitAxis(X): 월드 행렬 0행(scale 포함)을 정규화한다.
     auto axis = WorldMatrix().GetScaledAxis(0).TryNormalize();
     return axis ? axis.Value() : Vec3d(1.0, 0.0, 0.0);
+}
+
+Result<void> LightComponent::SetIesTexture(const SoftObjectRef<Object>& texture) noexcept {
+    if (auto valid = texture.Validate(); !valid) {
+        return valid;
+    }
+
+    if (auto allowed = CheckDynamicDataChange("iesTexture", false); !allowed) {
+        return allowed;
+    }
+
+    if (iesTexture_ == texture) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = iesTexture_.TryAssign(texture); !assigned) {
+        return assigned;
+    }
+
+    MarkLightDataChanged();
+    return Result<void>::Success();
+}
+
+Result<void> LightComponent::SetUseIesBrightness(bool use) noexcept {
+    return ChangeLightData(useIesBrightness_, use, "useIesBrightness");
+}
+
+Result<void> LightComponent::SetIesBrightnessScale(float scale) noexcept {
+    if (!math::IsFinite(scale) || scale < 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(iesBrightnessScale_, scale, "iesBrightnessScale");
+}
+
+Result<void>
+LightComponent::SetLightFunctionMaterial(const SoftObjectRef<Object>& material) noexcept {
+    if (auto valid = material.Validate(); !valid) {
+        return valid;
+    }
+
+    if (auto allowed = CheckDynamicDataChange("lightFunctionMaterial", true); !allowed) {
+        return allowed;
+    }
+
+    if (lightFunctionMaterial_ == material) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = lightFunctionMaterial_.TryAssign(material); !assigned) {
+        return assigned;
+    }
+
+    MarkLightDataChanged();
+    return Result<void>::Success();
+}
+
+Result<void> LightComponent::SetLightFunctionScale(const Vec3d& scale) noexcept {
+    if (!math::IsFinite(scale.x) || !math::IsFinite(scale.y) || !math::IsFinite(scale.z) ||
+        !(scale.x > 0.0) || !(scale.y > 0.0) || !(scale.z > 0.0)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(lightFunctionScale_, scale, "lightFunctionScale", true);
+}
+
+Result<void> LightComponent::SetLightFunctionFadeDistance(float distance) noexcept {
+    if (!math::IsFinite(distance) || !(distance > 0.0f)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(lightFunctionFadeDistance_, distance, "lightFunctionFadeDistance", true);
+}
+
+Result<void> LightComponent::SetDisabledBrightness(float brightness) noexcept {
+    if (!math::IsFinite(brightness) || brightness < 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(disabledBrightness_, brightness, "disabledBrightness", true);
 }
 
 Result<void> LightComponent::SetTemperature(float kelvin) noexcept {
@@ -115,6 +217,24 @@ Result<void> LightComponent::SetContactShadowLength(float length) noexcept {
 Result<void> LightComponent::SetContactShadowLengthInWorldSpace(bool worldSpace) noexcept {
     return ChangeLightData(contactShadowLengthInWorldSpace_, worldSpace,
                            "contactShadowLengthInWorldSpace");
+}
+
+Result<void> LightComponent::SetContactShadowCastingIntensity(float intensity) noexcept {
+    if (!component_checks::NonNegative(intensity) || intensity > 1.0f) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(contactShadowCastingIntensity_, intensity,
+                           "contactShadowCastingIntensity");
+}
+
+Result<void> LightComponent::SetContactShadowNonCastingIntensity(float intensity) noexcept {
+    if (!component_checks::NonNegative(intensity) || intensity > 1.0f) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(contactShadowNonCastingIntensity_, intensity,
+                           "contactShadowNonCastingIntensity");
 }
 
 Result<void> LightComponent::SetCastTranslucentShadows(bool cast) noexcept {

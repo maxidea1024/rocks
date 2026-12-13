@@ -5,6 +5,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
@@ -185,6 +186,50 @@ TEST(LightGrid_OverlapsLight) {
     CHECK(!render::LightGridOverlapsLight(cell, light));
     light.tanConeAngle = 0.0;
     CHECK(render::LightGridOverlapsLight(cell, light));
+
+    // rect(32.14절 RS9e2b): 셀이 광원 면 앞(비추는 쪽)이면 남고, 셀 전체가 면 뒤면 빠진다. 셀이
+    // 면에 걸치면 남는다.
+    light.tanConeAngle = render::LightGridRectLightMarker;
+    light.viewAxis = Vec3d(0.0, 0.0, -1.0);
+    CHECK(render::LightGridOverlapsLight(cell, light));
+    light.viewAxis = Vec3d(0.0, 0.0, 1.0);
+    CHECK(!render::LightGridOverlapsLight(cell, light));
+    light.viewPosition = Vec3d(0.0, 0.0, 505.0);
+    CHECK(render::LightGridOverlapsLight(cell, light));
+}
+
+// rect 광원 데이터 칸 7(barn door, IES 없음 −1, 광원 함수 0)·8과 판정 표지(32.14절 RS9e2b)다.
+TEST(LightGrid_PackRectLightData) {
+    RenderLightDesc rect;
+    rect.kind = RenderLightKind::Rect;
+    rect.color = Vec3d(1.0, 1.0, 1.0);
+    rect.sourceRadius = 32.0f;
+    rect.sourceLength = 16.0f;
+    rect.rectBarnCosAngle = 0.5f;
+    rect.rectBarnLength = 12.0f;
+    shader::ShaderFloat4 data[render::ForwardLightFloat4Count];
+    render::PackForwardLightData(rect, Vec3d(), data);
+    CHECK(data[2].w == 3.0f + static_cast<float>(render::ForwardLightChannelScale));
+    CHECK(data[3].z == 32.0f && data[4].w == 16.0f);
+    CHECK(data[7].x == 0.5f && data[7].y == 12.0f && data[7].z == render::ForwardLightNoIesSlice &&
+          data[7].w == 0.0f);
+    CHECK(data[8].x == 0.0f && data[8].y == 0.0f && data[8].z == 0.0f && data[8].w == 0.0f);
+    CHECK(render::RenderLightTable::ValidateDesc(rect) == nullptr);
+    RenderLightDesc invalid = rect;
+    invalid.sourceLength = 0.25f;
+    CHECK(render::RenderLightTable::ValidateDesc(invalid) != nullptr);
+    invalid = rect;
+    invalid.rectBarnCosAngle = 0.01f;
+    CHECK(render::RenderLightTable::ValidateDesc(invalid) != nullptr);
+    invalid = rect;
+    invalid.rectBarnLength = 0.05f;
+    CHECK(render::RenderLightTable::ValidateDesc(invalid) != nullptr);
+    invalid = rect;
+    invalid.falloffExponent = 8.0f;
+    CHECK(render::RenderLightTable::ValidateDesc(invalid) != nullptr);
+    invalid = rect;
+    invalid.softSourceRadius = 1.0f;
+    CHECK(render::RenderLightTable::ValidateDesc(invalid) != nullptr);
 }
 
 // 시험 4: GPU 광원 데이터 묶기(24.4절 표) — 위치는 카메라 상대, 역반경, 종류·channel 비트.
@@ -208,7 +253,9 @@ TEST(LightGrid_PackForwardLightData) {
     CHECK(data[3].x == desc.cosOuterCone && data[3].y == 10.0f && data[3].z == 3.0f &&
           data[3].w == 1.0f);
     CHECK(data[4].w == 2.0f);
-    CHECK(data[5].x == 0.5f && data[5].y == 0.25f && data[5].z == 0.0f && data[5].w == 0.0f);
+    // w는 rect atlas 최대 mip — 기본은 무효 mip(32.14.5절 RS9e2c)이다.
+    CHECK(data[5].x == 0.5f && data[5].y == 0.25f && data[5].z == 0.0f &&
+          data[5].w == render::RectLightAtlasInvalidMip);
     // 그림자 표지(30.4절 개정 121 — 그림자 없는 광원만 Deferred 직접광에 화면 AO)다.
     // 투과 표지(32.6.19절)는 그림자 광원에서만 켠다.
     desc.transmission = true;
@@ -217,7 +264,8 @@ TEST(LightGrid_PackForwardLightData) {
     desc.castShadows = true;
     desc.transmission = false;
     render::PackForwardLightData(desc, Vec3d(1000.0, 0.0, 0.0), data);
-    CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows) && data[5].w == 0.0f);
+    CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows) &&
+          data[5].w == render::RectLightAtlasInvalidMip);
     desc.transmission = true;
     render::PackForwardLightData(desc, Vec3d(1000.0, 0.0, 0.0), data);
     CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows |
@@ -229,6 +277,33 @@ TEST(LightGrid_PackForwardLightData) {
     render::PackForwardLightData(sun, Vec3d(), data);
     CHECK(data[0].w == 0.0f);
     CHECK(data[2].w == static_cast<float>(render::ForwardLightChannelScale));
+
+    // 9: contact shadow(34.2절 RS10e1 — UE LightRendering.cpp:671–688·1492–1499): 길이(WS면 음수),
+    // 시전·비시전 세기, 평가 대상(directional·동적 그림자·원본 길이 > 0). 설정을 끄면 길이 0·세기
+    // 1·0이고 평가 대상은 그대로다.
+    sun.contactShadowLength = 0.05f;
+    sun.contactShadowCastingIntensity = 0.75f;
+    sun.contactShadowNonCastingIntensity = 0.25f;
+    render::PackForwardLightData(sun, Vec3d(), data);
+    CHECK(data[9].x == 0.05f && data[9].y == 0.75f && data[9].z == 0.25f && data[9].w == 1.0f);
+    sun.contactShadowLengthInWorldSpace = true;
+    render::PackForwardLightData(sun, Vec3d(), data);
+    CHECK(data[9].x == -0.05f);
+    render::PackForwardLightData(sun, Vec3d(), data, false);
+    CHECK(data[9].x == 0.0f && data[9].y == 1.0f && data[9].z == 0.0f && data[9].w == 1.0f);
+
+    RenderLightDesc point;
+    point.kind = RenderLightKind::Point;
+    point.attenuationRadius = 100.0f;
+    render::PackForwardLightData(point, Vec3d(), data);
+    CHECK(data[9].x == 0.0f && data[9].y == 1.0f && data[9].z == 0.0f && data[9].w == 0.0f);
+    CHECK(!render::ContactShadowEligible(point));
+    point.castShadows = true;
+    CHECK(render::ContactShadowEligible(point));
+    point.castShadows = false;
+    point.contactShadowLength = 0.1f;
+    render::PackForwardLightData(point, Vec3d(), data, false);
+    CHECK(data[9].x == 0.0f && data[9].w == 1.0f);
 }
 
 // 장면 광원 표와 가시 목록을 만든다.

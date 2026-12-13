@@ -2453,6 +2453,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::EditableGraphAsset::graph",
+      "id": "e7c7b14f6a0c4f7db12f89acde524874",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableGraphAsset::layout",
+      "id": "e9c72b828d344b3b8b8f391a41b55da4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableGraphAsset::level",
+      "id": "1285419b18704861b223f33e182888b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::EditableLinkAsset::any",
       "id": "5efa0099cb7f4130a5e803f9d6236f3b",
       "aliases": [],
@@ -3729,6 +3750,13 @@
       "kind": "type",
       "name": "rocks::asset_fixture::EditableAsset",
       "id": "867c51a4bf0b4fdc9754db2e27464a45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::EditableGraphAsset",
+      "id": "3fa5b3bb79b343e38c9ccf6bb98b8752",
       "aliases": [],
       "retired": false
     },

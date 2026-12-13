@@ -4,9 +4,10 @@
 #include "../AssetBrowserLog.h"
 #include "../Model/AssetBrowserModel.h"
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
-#include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Text/CommonText.h>
@@ -44,6 +45,8 @@ StringView ActionName(AssetBrowserActionKind action) noexcept {
         return "reimport";
     case AssetBrowserActionKind::CreateFolder:
         return "create a folder";
+    case AssetBrowserActionKind::DeleteFolder:
+        return "delete";
     }
 
     return "change";
@@ -65,6 +68,8 @@ constexpr TextLiteral DuplicateOperationText = Loc("AssetBrowser.Operation.Dupli
 constexpr TextLiteral DeleteOperationText = Loc("AssetBrowser.Operation.Delete", "Delete");
 constexpr TextLiteral ImportOperationText = Loc("AssetBrowser.Operation.Import", "Import");
 constexpr TextLiteral CreateOperationText = Loc("AssetBrowser.Operation.Create", "Create");
+constexpr TextLiteral DeleteFolderOperationText =
+    Loc("AssetBrowser.Operation.DeleteFolder", "Delete Folder");
 
 // 같은 부모 폴더 안 이동이면 Rename이다(UE 이름 바꾸기와 같은 동작).
 Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcept {
@@ -77,6 +82,8 @@ Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcep
         return ImportOperationText;
     case AssetOperationKind::Create:
         return CreateOperationText;
+    case AssetOperationKind::RemoveFolder:
+        return DeleteFolderOperationText;
     case AssetOperationKind::Move:
         break;
     }
@@ -85,6 +92,25 @@ Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcep
     auto after = ParseLogicalPath(allocator, step.after.View());
     const bool rename = before && after && before.Value().Directory() == after.Value().Directory();
     return rename ? Text(RenameOperationText) : Text(MoveOperationText);
+}
+
+// path가 folder(논리 경로 또는 비교 키) 아래(자신은 아님)인지다. 대소문자는 가리지 않는다.
+bool IsStrictlyBelowFolder(StringView folder, StringView path) noexcept {
+    return path.ByteCount() > folder.ByteCount() + 1 &&
+           path.StartsWith(folder, StringComparison::IgnoreAsciiCase) &&
+           path.Data()[folder.ByteCount()] == '/';
+}
+
+// path가 steps의 다른 폴더 지우기 단계 경로 아래인지다(기록 제목이 대상 폴더만 센다).
+bool IsUnderRemovedFolder(Span<const AssetOperationStep> steps, StringView path) noexcept {
+    for (const AssetOperationStep& step : steps) {
+        if (step.kind == AssetOperationKind::RemoveFolder &&
+            IsStrictlyBelowFolder(step.before.View(), path)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool ContainsId(Span<const AssetId> ids, AssetId id) noexcept {
@@ -103,7 +129,8 @@ AssetBrowserActions::AssetBrowserActions(Allocator& allocator, EditorAssetSessio
                                          AssetBrowserPrompter& prompter) noexcept
     : allocator_(allocator), session_(session), prompter_(prompter), report_(allocator),
       result_(allocator), paths_(allocator), ids_(allocator), referencers_(allocator),
-      imports_(allocator), importFailures_(allocator), reimportFile_(allocator) {
+      folders_(allocator), imports_(allocator), importFailures_(allocator),
+      reimportFile_(allocator) {
 }
 
 AssetBrowserActions::~AssetBrowserActions() noexcept = default;
@@ -177,11 +204,23 @@ Text AssetBrowserActions::HistoryLabel(Allocator& allocator, const AssetOperatio
         return undo ? Text(UndoText) : Text(RedoText);
     }
 
-    const AssetOperationStep& first = record->steps[0];
-    if (record->steps.Size() > 1) {
-        return Text::Format(
-            undo ? UndoManyText : RedoManyText,
-            {{"Operation", OperationText(allocator, first)}, {"Count", record->steps.Size()}});
+    // 폴더 지우기 단계가 있으면 기록은 "Delete Folder"이고 수는 대상 폴더(다른 폴더 단계 아래가
+    // 아닌 것) 수다. 대상이 하나면 그 이름이다(36장 36.3절 11 — 안의 에셋·하위 폴더는 세지 않는다).
+    const AssetOperationStep* folder = nullptr;
+    usize folderTargets = 0;
+    for (const AssetOperationStep& step : record->steps) {
+        if (step.kind == AssetOperationKind::RemoveFolder &&
+            !IsUnderRemovedFolder(record->steps.View(), step.before.View())) {
+            folder = &step;
+            ++folderTargets;
+        }
+    }
+
+    const AssetOperationStep& first = folder != nullptr ? *folder : record->steps[0];
+    const usize count = folder != nullptr ? folderTargets : record->steps.Size();
+    if (count > 1) {
+        return Text::Format(undo ? UndoManyText : RedoManyText,
+                            {{"Operation", OperationText(allocator, first)}, {"Count", count}});
     }
 
     // 이름은 원래 경로의 마지막 마디다(임포트는 before가 OS 경로라 만든 패키지 after — 23.3절 5).
@@ -210,6 +249,9 @@ Result<void> AssetBrowserActions::Begin(AssetBrowserActionKind action,
     }
 
     busy_ = true;
+    importCancelRequested_ = false;
+    importResumePending_ = false;
+    importProgressWarned_ = false;
     action_ = action;
     mode_ = AssetDeleteMode::Normal;
     engine_ = false;
@@ -221,6 +263,7 @@ Result<void> AssetBrowserActions::Begin(AssetBrowserActionKind action,
     paths_.Clear();
     ids_.Clear();
     referencers_.Clear();
+    folders_.Clear();
     imports_.Clear();
     importFailures_.Clear();
     reimportFile_.Clear();
@@ -331,57 +374,28 @@ Result<void> AssetBrowserActions::Duplicate(Span<const StringView> paths,
     return Result<void>::Success();
 }
 
-Result<void> AssetBrowserActions::CreateFolder(StringView folder, DoneCallback&& onDone) noexcept {
+Result<void> AssetBrowserActions::CreateFolder(StringView path, DoneCallback&& onDone) noexcept {
     if (auto begun = Begin(AssetBrowserActionKind::CreateFolder, rocks::Move(onDone)); !begun) {
         return begun;
     }
 
-    // 쓸 수 있는 곳은 임포트·New Level과 같은 `/Game` 아래다(33.12절 4 — 뿌리 포함).
-    if (!IsAssetBrowserGamePath(folder)) {
-        Fail(ErrorCode::InvalidArgument, folder);
+    // 쓸 수 있는 곳은 임포트·New Level과 같은 `/Game` 아래다(33.12절 4). 마운트 뿌리 자신은 만들
+    // 대상이 아니다.
+    if (!IsAssetBrowserGamePath(path) || path == GameMount) {
+        Fail(ErrorCode::InvalidArgument, path);
         return Result<void>::Success();
     }
 
-    // 폴더 + 기본 이름이다. 같은 이름의 폴더·파일이 있으면(AlreadyExists) 복제 이름 규칙의 다음
-    // 후보로 다시 한다(UE도 빈 이름을 찾아 만든다).
-    DuplicateNameSequence names(AssetBrowserNewFolderName);
-    String name(allocator_);
-    String path(allocator_);
-    Result<void> added = Result<void>::Failure(ErrorCode::AlreadyExists);
-    for (uint32 attempt = 0;
-         attempt < MaxDuplicateNameAttempts && !added && added.Error() == ErrorCode::AlreadyExists;
-         ++attempt) {
-        added = names.Next(name);
-        if (added) {
-            path.Clear();
-            added = path.TryAppend(folder);
-        }
-
-        if (added) {
-            added = path.TryAppend("/");
-        }
-
-        if (added) {
-            added = path.TryAppend(name.View());
-        }
-
-        if (added) {
-            added = session_.AddFolder(path.View());
-        }
-    }
-
-    if (!added) {
-        Fail(added.Error(), path.IsEmpty() ? folder : path.View());
+    if (auto added = session_.AddFolder(path); !added) {
+        Fail(added.Error(), path);
         return Result<void>::Success();
     }
 
     result_.changed = true;
-    if (!AddSelect(path.View())) {
-        Log::Warning(LogAssetBrowser, "The new folder '{Path}' could not be selected", path.View());
+    if (!AddSelect(path)) {
+        Log::Warning(LogAssetBrowser, "The new folder '{Path}' could not be selected", path);
     }
 
-    // 만든 폴더는 고르고 이름 편집을 시작한다(UE New Folder 뒤 이름 짓기).
-    result_.renameFirst = result_.select.Size() == 1;
     Finish();
     return Result<void>::Success();
 }
@@ -611,16 +625,25 @@ Result<void> AssetBrowserActions::Delete(Span<const StringView> paths,
         return begun;
     }
 
-    auto copied = CopyPaths(paths);
-    auto dirty = copied ? PrepareDelete() : Result<usize>::Failure(copied.Error());
-    if (!dirty) {
-        Fail(dirty.Error(), paths.IsEmpty() ? StringView() : paths[0]);
+    if (auto copied = CopyPaths(paths); !copied) {
+        Fail(copied.Error(), paths.IsEmpty() ? StringView() : paths[0]);
         return Result<void>::Success();
+    }
+
+    StartDelete();
+    return Result<void>::Success();
+}
+
+void AssetBrowserActions::StartDelete() noexcept {
+    auto dirty = PrepareDelete();
+    if (!dirty) {
+        Fail(dirty.Error(), paths_.IsEmpty() ? StringView() : paths_[0].View());
+        return;
     }
 
     if (dirty.Value() == 0) {
         AskDelete();
-        return Result<void>::Success();
+        return;
     }
 
     // 저장하지 않은 편집은 항목마다 묻지 않고 한 번 묻는다(22.5절 ST8a5b 4).
@@ -634,7 +657,194 @@ Result<void> AssetBrowserActions::Delete(Span<const StringView> paths,
                                                     mode_ = AssetDeleteMode::DiscardChanges;
                                                     AskDelete();
                                                 }));
+}
+
+Result<void> AssetBrowserActions::CollectFolderDelete(Span<const StringView> folders,
+                                                      Array<StringView>& targets) noexcept {
+    // 비교 키로 조상 대상만 남긴다(같은 폴더가 두 번이면 앞의 것).
+    Array<String> keys(allocator_);
+    if (auto reserved = keys.TryReserve(folders.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const StringView folder : folders) {
+        auto parsed = ParseLogicalPath(allocator_, folder);
+        if (!parsed || !IsAssetBrowserGamePath(folder) || folder == GameMount) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        String key(allocator_);
+        if (auto assigned = key.TryAssign(parsed.Value().Key()); !assigned) {
+            return assigned;
+        }
+
+        (void)keys.TryPushBack(rocks::Move(key));
+    }
+
+    Array<StringView> targetKeys(allocator_);
+    for (usize at = 0; at < folders.Size(); ++at) {
+        bool covered = false;
+        for (usize other = 0; other < folders.Size() && !covered; ++other) {
+            const StringView otherKey = keys[other].View();
+            covered = other != at && (IsStrictlyBelowFolder(otherKey, keys[at].View()) ||
+                                      (other < at && otherKey == keys[at].View()));
+        }
+
+        if (!covered &&
+            (!targets.TryPushBack(folders[at]) || !targetKeys.TryPushBack(keys[at].View()))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    const AssetIndex& index = session_.Service().Index();
+    Array<const AssetIndexEntry*> entries(allocator_);
+    for (const StringView target : targets) {
+        if (auto listed = index.ListUnder(target, true, entries); !listed) {
+            return listed;
+        }
+    }
+
+    for (const AssetIndexEntry* entry : entries) {
+        String path(allocator_);
+        if (!path.TryAssign(entry->path.View()) || !paths_.TryPushBack(rocks::Move(path))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 대상과 그 아래 폴더 기록을 깊은 것(긴 경로)부터 둔다 — 자손 경로는 늘 조상보다 길다.
+    Array<const AssetIndexFolder*> records(allocator_);
+    if (auto listed = index.Folders(AssetMount::Game, records); !listed) {
+        return listed;
+    }
+
+    for (const AssetIndexFolder* record : records) {
+        bool under = false;
+        for (const StringView key : targetKeys) {
+            under = under || record->key.View() == key ||
+                    IsStrictlyBelowFolder(key, record->key.View());
+        }
+
+        if (!under) {
+            continue;
+        }
+
+        usize at = 0;
+        while (at < folders_.Size() &&
+               folders_[at].View().ByteCount() >= record->path.View().ByteCount()) {
+            ++at;
+        }
+
+        String path(allocator_);
+        if (!path.TryAssign(record->path.View()) || !folders_.TryInsert(rocks::Move(path), at)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 대상마다 폴더 기록이 있어야 한다(없으면 지울 것이 없는 것처럼 조용히 끝내지 않는다).
+    for (usize at = 0; at < targets.Size(); ++at) {
+        bool recorded = false;
+        for (const String& folder : folders_) {
+            recorded = recorded ||
+                       (folder.View().ByteCount() == targets[at].ByteCount() &&
+                        folder.View().StartsWith(targets[at], StringComparison::IgnoreAsciiCase));
+        }
+
+        if (!recorded) {
+            Log::Warning(LogAssetBrowser, "The folder '{Path}' is not in the asset index",
+                         targets[at]);
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+    }
+
     return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::DeleteFolders(Span<const StringView> folders,
+                                                DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::DeleteFolder, rocks::Move(onDone)); !begun) {
+        return begun;
+    }
+
+    const StringView first = folders.IsEmpty() ? StringView() : folders[0];
+    Array<StringView> targets(allocator_);
+    auto collected = folders.IsEmpty() ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                                       : CollectFolderDelete(folders, targets);
+    if (!collected) {
+        Fail(collected.Error(), first);
+        return Result<void>::Success();
+    }
+
+    // 빈 폴더만이면 묻지 않는다(UE와 같다).
+    if (paths_.IsEmpty()) {
+        RunFolderRemoval();
+        return Result<void>::Success();
+    }
+
+    prompter_.ConfirmDeleteFolders({.count = targets.Size(), .path = targets[0]},
+                                   AssetBrowserPrompter::ConfirmCallback::CreateWeakLambda(
+                                       token_, [this](bool confirmed) noexcept {
+                                           if (!confirmed) {
+                                               Finish();
+                                               return;
+                                           }
+
+                                           StartDelete();
+                                       }));
+    return Result<void>::Success();
+}
+
+void AssetBrowserActions::RunFolderRemoval() noexcept {
+    if (!group_.IsActive()) {
+        auto group = session_.BeginGroup();
+        if (!group) {
+            Fail(group.Error(), folders_.IsEmpty() ? StringView() : folders_[0].View());
+            return;
+        }
+
+        group_ = rocks::Move(group.Value());
+    }
+
+    // 남긴 폴더의 조상은 비어 있지 않으므로 건너뛴다(깊은 것부터라 자손이 먼저 온다).
+    Array<StringView> kept(allocator_);
+    for (const String& folder : folders_) {
+        bool keep = false;
+        for (const StringView child : kept) {
+            keep = keep || IsStrictlyBelowFolder(folder.View(), child);
+        }
+
+        if (keep) {
+            continue;
+        }
+
+        report_.Clear();
+        auto removed = session_.RemoveFolder(folder.View(), report_);
+        if (removed) {
+            result_.changed = true;
+            continue;
+        }
+
+        if (removed.Error() != ErrorCode::AlreadyExists) {
+            Fail(removed.Error(), folder.View());
+            return;
+        }
+
+        if (report_.id.IsNull()) {
+            Log::Warning(LogAssetBrowser,
+                         "The folder '{Path}' still has files that are not assets; it was kept",
+                         folder.View());
+        } else {
+            Log::Warning(LogAssetBrowser,
+                         "The folder '{Path}' holds an unsaved new asset; it was kept",
+                         folder.View());
+        }
+
+        if (auto pushed = kept.TryPushBack(folder.View()); !pushed) {
+            Fail(pushed.Error(), folder.View());
+            return;
+        }
+    }
+
+    Finish();
 }
 
 void AssetBrowserActions::AskDelete() noexcept {
@@ -708,6 +918,12 @@ void AssetBrowserActions::RunDelete() noexcept {
         }
 
         Fail(deleted.Error(), path);
+        return;
+    }
+
+    // 폴더 삭제는 에셋을 모두 지운 뒤에만 폴더로 간다(36.3절 12 — UE와 같다).
+    if (action_ == AssetBrowserActionKind::DeleteFolder) {
+        RunFolderRemoval();
         return;
     }
 

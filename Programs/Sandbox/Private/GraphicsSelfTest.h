@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Memory/Allocator.h>
+#include <Core/Text/StringView.h>
 
 namespace rocks {
 
@@ -36,6 +37,12 @@ enum class GraphicsSelfTestScope : rocks::uint8 {
     // 렌더러 pass만(Sandbox --renderer-self-test, Renderer 22.9.2절 — RS0a2d).
     Renderer
 };
+
+// 다음 RunGraphicsSelfTest가 장치 하나만 돌게 한다(Sandbox --self-test-device=<이름>, Renderer
+// 22.11절). token은 장치 이름의 소문자·공백 '-' 표기(d3d12, d3d12-warp, d3d11, d3d11-warp,
+// opengl-es, opengl-es-on-gl-core, vulkan, vulkan-software, metal)다. 그 장치만 만들고 장치 사이
+// 대조·생성 실패 probe는 건너뛴다. 모르는 이름이면 false이고 고른 장치는 그대로다.
+bool SelectGraphicsSelfTestDevice(rocks::StringView token) noexcept;
 
 int RunGraphicsSelfTest(rocks::Allocator& allocator, rocks::ModuleLoader& modules,
                         bool gpuValidation,

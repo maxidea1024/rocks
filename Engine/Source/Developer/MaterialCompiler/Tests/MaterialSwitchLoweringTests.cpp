@@ -25,8 +25,11 @@ using namespace material_graph_fixture;
 namespace {
 
 // 스위치가 읽은 번역 대상 칸이다(표면 번역은 늘 저장 방식을 읽는다 — 6.11절 LS-G3, 그 비트는 뺀다).
+// 스위치가 읽은 칸이다: 표면 번역이 늘 읽는 저장 방식과 불투명 lit 표면이 늘 읽는 Forward+ SSR
+// 설정(Renderer 34.2절 RS10d)은 뺀다.
 MaterialTargetFieldMask SwitchConsulted(const MaterialTranslation& out) noexcept {
-    return out.consultedTarget & ~ToMask(MaterialTargetField::SurfaceStorage);
+    return out.consultedTarget & ~(ToMask(MaterialTargetField::SurfaceStorage) |
+                                   ToMask(MaterialTargetField::ForwardScreenSpaceReflections));
 }
 
 uint64 ContextIndex(StringView name) noexcept {

@@ -9,6 +9,8 @@
 #include <AssetRuntime/AssetManager.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
+#include <Core/Text/NamePool.h>
+#include <Gameplay/Ai/AiBlackboardBase.generated.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Ai/BrainComponent.generated.h>
@@ -89,7 +91,7 @@ bool BlackboardTextLessIgnoringCase(StringView left, StringView right) noexcept 
 } // namespace
 
 BlackboardComponent::BlackboardComponent(Allocator& allocator) noexcept
-    : Component(allocator), defaultBlackboardAsset_(allocator), allocator_(&allocator),
+    : AiBlackboardBase(allocator), defaultBlackboardAsset_(allocator), allocator_(&allocator),
       observers_(allocator), queuedUpdates_(allocator) {
 }
 
@@ -467,6 +469,40 @@ void BlackboardComponent::ApplyLoadedDefaultBlackboard(
     if (auto initialized = InitializeBlackboard(Move(layout)); !initialized) {
         Log::Warning(LogBlackboard, "Blackboard {Asset} can't initialize the component: {Error}",
                      requested, ErrorCodeName(initialized.Error()));
+        return;
+    }
+
+    // UE는 하드 참조라 Possess(SetPawn) 전에 사본이 있다. 늦게 왔으면 주인 AiController의 Pawn을
+    // SelfActor에 넣어 결과를 같게 한다(6.7절).
+    if (!HasWorld() || GetOwner().IsNull()) {
+        return;
+    }
+
+    auto pawn = GetWorld().With<AiController>(
+        GetOwner(), [](AiController& controller) noexcept { return controller.PawnHandle(); });
+    if (pawn && !pawn.Value().IsNull()) {
+        SetSelfActor(pawn.Value());
+    }
+}
+
+void BlackboardComponent::SetSelfActor(ObjectHandle actor) noexcept {
+    if (!layout_) {
+        return;
+    }
+
+    // key 이름은 에셋 Registry pool의 Name이다. 그 pool에 없으면 SelfActor key도 없다.
+    NamePool* names = layout_->Names();
+    auto selfName = names != nullptr ? names->TryFind(BlackboardData::SelfKeyName)
+                                     : Result<Name>::Failure(ErrorCode::NotFound);
+    const BlackboardKey key = selfName ? layout_->KeyId(selfName.Value()) : InvalidBlackboardKey;
+    if (key == InvalidBlackboardKey) {
+        return;
+    }
+
+    if (auto written = SetValueAsObject(key, actor); !written) {
+        Log::Warning(LogBlackboard, "Blackboard ({Asset}) can't set {Key}: {Error}",
+                     layout_->AssetName(), BlackboardData::SelfKeyName,
+                     ErrorCodeName(written.Error()));
     }
 }
 

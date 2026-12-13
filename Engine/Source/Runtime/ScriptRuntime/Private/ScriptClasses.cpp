@@ -243,6 +243,31 @@ bool IsOptionalNotation(StringView type) noexcept {
     return type.EndsWith("?");
 }
 
+// 필드·멤버에 지연 표지(`FieldFlags::LazyLoad`)를 다는지다(25장 29.27절 c-D2): 칸이 담은 소프트
+// 참조가 있고 모두 Sparks `Soft<…>`다. 에셋 `T`(host 값 Asset)가 섞이면 Hard가 이긴다 — 지연으로
+// 두면 하드 값을 담는 패키지가 그 에셋을 읽지 않는다.
+bool LazySoftSlots(const ValueType& value, const ValueType& element, const ValueType& key,
+                   const HostValueSlot& valueHost, const HostValueSlot& elementHost,
+                   const HostValueSlot& keyHost) noexcept {
+    bool soft = false;
+    bool hard = false;
+    const auto note = [&](const ValueType& type, const HostValueSlot& host) noexcept {
+        if (type.kind != ValueKind::SoftObjectReference) {
+            return;
+        }
+
+        if (host.kind == ScriptHostValueKind::Asset) {
+            hard = true;
+        } else {
+            soft = true;
+        }
+    };
+    note(value, valueHost);
+    note(element, elementHost);
+    note(key, keyHost);
+    return soft && !hard;
+}
+
 // CLAS 필드 타입 표기가 `Class<…>`(Scalar 1)·`Class<…>?`(Scalar 2)인지다(23장 27.7절 g4a-D2).
 bool IsClassFieldType(StringView type, uint32 slots) noexcept {
     return type.StartsWith("Class<") &&
@@ -5143,10 +5168,14 @@ struct ScriptClassOps {
             FieldSchema schema;
             schema.id = GuidOf(field.id);
             schema.kind = FieldKind::Value;
-            // Sparks 노출 표지(10장 g-D3 — `let`은 읽기, `var`는 읽기·쓰기 노출).
+            // Sparks 노출 표지(10장 g-D3 — `let`은 읽기, `var`는 읽기·쓰기 노출)와 `Soft<…>`의
+            // 지연 표지(25장 29.27절 c-D2).
             schema.flags =
-                readOnly ? FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly)
-                         : FlagBits(FieldFlags::ScriptWritable);
+                (readOnly ? FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly)
+                          : FlagBits(FieldFlags::ScriptWritable)) |
+                (LazySoftSlots(value, element, key, valueHost, elementHost, keyHost)
+                     ? FlagBits(FieldFlags::LazyLoad)
+                     : 0u);
             schema.name = Span<const char>(owner.member.Data(), owner.member.ByteCount());
             schema.value = value;
             schema.element = element;
@@ -6006,7 +6035,7 @@ struct ScriptClassOps {
             script.ops = OpsFor(script, nativeType);
             script.ops.context = &script;
             // FieldFlags(10절): 모두 Notify, `@edit`·`@save`가 없으면 Transient, `@save`는
-            // SaveGame, `let`은 ReadOnly.
+            // SaveGame, `let`은 ReadOnly, `Soft<…>`만 담으면 LazyLoad(25장 29.27절 c-D2).
             const bool stored =
                 (field.attributes & (sparks::BytecodeFieldEdit | sparks::BytecodeFieldSave)) != 0;
             FieldSchema schema;
@@ -6020,7 +6049,10 @@ struct ScriptClassOps {
                 // Sparks 노출 표지(10장 g-D3 — `let`은 읽기, `var`는 읽기·쓰기 노출).
                 ((field.attributes & sparks::BytecodeFieldLet) != 0
                      ? FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly)
-                     : FlagBits(FieldFlags::ScriptWritable));
+                     : FlagBits(FieldFlags::ScriptWritable)) |
+                (LazySoftSlots(value, element, key, fieldHost, elementHost, keyHost)
+                     ? FlagBits(FieldFlags::LazyLoad)
+                     : 0u);
             const StringView name = bytecode.String(field.name);
             schema.name = Span<const char>(name.Data(), name.ByteCount());
             schema.value = value;

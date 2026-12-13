@@ -18,6 +18,10 @@ inline constexpr StringView AssetBrowserAreaContextMenuName = "AssetBrowser.Area
 // 자리 메뉴가 이것을 부모로 물려받는다. 묶음은 Folder·GetContent·NewBasicAsset·NewAdvancedAsset
 // 차례다.
 inline constexpr StringView AssetBrowserAddNewContextMenuName = "AssetBrowser.AddNewContextMenu";
+// 폴더 메뉴다(Docs/Design/RocksStrata 36장 STD182 — UE ContentBrowser.FolderContextMenu). 폴더
+// 트리 행과 자산 보기의 폴더 카드(고른 것이 모두 폴더일 때)가 연다. 묶음은 AssetFolderNew·
+// AssetFolderOptions("Folder Options")·AssetFolderBulk("Bulk Operations") 차례다.
+inline constexpr StringView AssetBrowserFolderContextMenuName = "AssetBrowser.FolderContextMenu";
 // Reference Viewer 패널 ID다(Docs/Design/RocksStrata 33.14절 4).
 inline constexpr StringView ReferenceViewerPanelId = "ReferenceViewer";
 

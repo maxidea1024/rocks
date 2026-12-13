@@ -113,6 +113,14 @@ VkBlendFactor BlendOf(BlendFactor factor) noexcept {
         return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
     case BlendFactor::SourceAlphaSaturate:
         return VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
+    case BlendFactor::Source1Color:
+        return VK_BLEND_FACTOR_SRC1_COLOR;
+    case BlendFactor::InverseSource1Color:
+        return VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR;
+    case BlendFactor::Source1Alpha:
+        return VK_BLEND_FACTOR_SRC1_ALPHA;
+    case BlendFactor::InverseSource1Alpha:
+        return VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA;
     }
 
     return VK_BLEND_FACTOR_ONE;
@@ -129,6 +137,10 @@ VkBlendFactor AlphaBlendOf(BlendFactor factor) noexcept {
         return VK_BLEND_FACTOR_DST_ALPHA;
     case BlendFactor::InverseDestinationColor:
         return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+    case BlendFactor::Source1Color:
+        return VK_BLEND_FACTOR_SRC1_ALPHA;
+    case BlendFactor::InverseSource1Color:
+        return VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA;
     default:
         return BlendOf(factor);
     }

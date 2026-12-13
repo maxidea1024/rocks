@@ -5,6 +5,7 @@
 #pragma once
 
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Generated/RendererShaders/AmbientOcclusionParameters.rsh"
 
 // setup 깊이 배율(UE Constant_Float16F_Scale 4096 × 32)·역수와 0 나눗셈 방지 초기값(UE 0.0001)이다.
@@ -16,8 +17,7 @@ static const float AoWeightEpsilon = 0.0001;
 
 // device Z → view 깊이다(UE ConvertFromDeviceZ — View.invDeviceZToWorldZTransform).
 float AoConvertFromDeviceZ(float deviceZ) {
-    return deviceZ * invDeviceZToWorldZTransform.x + invDeviceZToWorldZTransform.y +
-           1.0 / (deviceZ * invDeviceZToWorldZTransform.z - invDeviceZToWorldZTransform.w);
+    return ConvertFromDeviceZ(deviceZ);
 }
 
 // point·clamp 표본의 texel이다.

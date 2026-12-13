@@ -117,6 +117,8 @@ struct TextContextData {
     uint64 revision = 0;
     usize count = 0;
     CatalogSnapshot chain[MaxTextCultureChain];
+    // 못 찾은 번역을 알릴 쪽이다(8.7절 — 비어 있으면 알리지 않는다).
+    SharedPtr<TextTranslationObserver> observer;
 };
 
 // 기본 문구 allocator다(프로세스 수명, 실패는 Fatal). intern 노드는 시험 override와 무관하게 늘

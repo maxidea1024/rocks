@@ -25,7 +25,10 @@ namespace rocks::render {
 
 // 인스턴스 종류다(종류마다 렌더러 처리기 — 4.2절). RS0은 정적 메시만이다.
 enum class RenderInstanceKind : uint8 {
-    StaticMesh = 0
+    StaticMesh = 0,
+    // skinned 메시다(Docs/Design/Renderer 38.5a절 RS12a — 메시가 skin 메시여야 한다, pose는
+    // skinPoses).
+    SkinnedMesh = 1
 };
 
 // 인스턴스 플래그 비트다.
@@ -38,7 +41,10 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceVisible = 1u << 2,
     // decal을 받지 않는다(UE bReceivesDecals 거짓 — 기본은 받는다, Renderer 30.5절 RS7d0). base
     // pass가 스텐실 수신 bit를 쓰지 않고 Forward+ base pass가 DBuffer를 읽지 않는다.
-    RenderInstanceNoDecals = 1u << 3
+    RenderInstanceNoDecals = 1u << 3,
+    // contact shadow를 드리우지 않는다(UE bCastContactShadow 거짓 — 기본은 그림자를 드리우면
+    // contact shadow도 드리운다, Renderer 34.2절 RS10e1). GBuffer per-object 비트가 0이 된다.
+    RenderInstanceNoContactShadow = 1u << 4
 };
 
 struct RenderInstanceDesc {
@@ -66,6 +72,24 @@ struct RenderInstanceAdd {
     RenderInstanceDesc desc;
 };
 
+// skinning 행렬 하나다(행 벡터 p·M 4×3 affine의 열 셋 — RenderBase 결정 R18, AnimationRuntime
+// SkinningMatrix와 같은 배치). 셰이더는 성분 i를 dot(float4(p, 1), columns[i])로 구한다.
+struct RenderSkinBone {
+    float columns[3][4] = {};
+};
+
+// skinned 인스턴스 pose 갱신이다(Docs/Design/Renderer 38.5a절 RS12a). bones는 메시 bone map 순이고
+// 수가 메시 boneCount와 같아야 한다(다르면 그 갱신을 거부 — Error). teleport면 이전 pose도 이
+// 값이다 (velocity 0). 장면이 복사한다(packet arena 수명).
+// morphWeights는 메시 morph 수와 같은 수다(morph 없는 메시는 비움 — 38.5c절 RS12c, 다르거나
+// 유한하지 않으면 그 갱신을 거부). 음수·1 넘는 값도 그대로 쓴다(UE와 같다).
+struct RenderSkinPose {
+    RenderInstanceId id;
+    Span<const RenderSkinBone> bones;
+    bool teleport = false;
+    Span<const float> morphWeights;
+};
+
 // 변환 갱신이다. teleport면 이전 변환을 새 값으로 리셋한다(velocity 0 — 4.2절).
 struct RenderInstanceTransform {
     RenderInstanceId id;
@@ -91,6 +115,8 @@ struct SceneChangeList {
     Span<const RenderInstanceAdd> adds;
     Span<const RenderInstanceTransform> transforms;
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
+    // skinned 인스턴스 pose(38.5a절 RS12a — 인스턴스 추가·변환 뒤에 적용)다.
+    Span<const RenderSkinPose> skinPoses;
     Span<const RenderMaterialAssignment> materialAssignments;
     Span<const RenderMeshId> meshRemoves;
     Span<const RenderMaterialId> materialRemoves;

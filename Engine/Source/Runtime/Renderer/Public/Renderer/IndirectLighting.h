@@ -1,0 +1,73 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/Vector3.h>
+#include <RenderData/PostSettings.h>
+
+// 동적 GI·반사 방식 선택과 간접광 배율이다(Docs/Design/Renderer 35.2절 RS11a — UE
+// CommitIndirectLightingState(R/IndirectLightRendering.cpp:570–655), View
+// IndirectLightingColorScale· PrecomputedIndirect*ColorScale(R/SceneRendering.cpp:2047–2067)).
+// 후처리 요청을 view마다 실제 방식으로 정하고, 쓸 수 없는 방식은 profile 순서로 낮춰 사유를
+// 남긴다(렌더러가 조합마다 Warning을 한 번 남긴다 — UE는 조용히 내린다).
+//
+// 사용 예:
+//   const render::IndirectLightingResolution resolved =
+//       render::ResolveIndirectLightingMethods(view.post, render::IndirectLightingCaps{});
+//   const render::IndirectLightingScales scales =
+//       render::ComputeIndirectLightingScales(view.post, resolved);
+namespace rocks::render {
+
+// 낮춘 사유다.
+enum class IndirectLightingLowering : uint8 {
+    // 요청 그대로다.
+    None = 0,
+    // 방식이 아직 구현되지 않았다(VoxelConeTracing·Radia — 방식 스펙 단계 전).
+    NotImplemented = 1,
+    // ray tracing 장면(RayScene — 계획 14.4절)이 없다(RayTraced).
+    NoRayScene = 2,
+    // 장치가 방식의 요구 능력을 갖추지 못했다(VoxelConeTracing — compute·RGBA8 3D storage 텍스처).
+    NoDeviceSupport = 3
+};
+
+// 장치·렌더러 능력이다. rayScene은 RHI ray tracing API와 RayScene이 생길 때까지 거짓이다.
+// voxelConeTracingImplemented는 VoxelConeTracing 추적이 들어오는 단계(36.3절 VC3)부터 참이고,
+// voxelConeTracingDevice는 장치가 compute·3D storage 텍스처(RGBA8 typed store)를 갖췄는가다(36.2절
+// — voxel화는 compute).
+struct IndirectLightingCaps {
+    bool rayScene = false;
+    bool voxelConeTracingImplemented = false;
+    bool voxelConeTracingDevice = false;
+};
+
+// view 하나의 결정이다(요청·결정·낮춘 사유 — GI와 반사 축마다).
+struct IndirectLightingResolution {
+    DynamicGiMethod requestedGi = DynamicGiMethod::None;
+    DynamicGiMethod gi = DynamicGiMethod::None;
+    IndirectLightingLowering giLowering = IndirectLightingLowering::None;
+    ReflectionMethod requestedReflection = ReflectionMethod::ScreenSpace;
+    ReflectionMethod reflection = ReflectionMethod::ScreenSpace;
+    IndirectLightingLowering reflectionLowering = IndirectLightingLowering::None;
+};
+
+// 요청을 정한다: GI는 계획 14.3절 순서(RayTraced → Radia → VoxelConeTracing → None)에서 요청 다음의
+// 쓸 수 있는 첫 방식으로, 반사는 요청 → ScreenSpace로 낮춘다(None 요청은 그대로). 낮춘 사유는 요청
+// 방식의 사유다.
+ROCKS_RENDERER_API IndirectLightingResolution
+ResolveIndirectLightingMethods(const PostSettings& post, const IndirectLightingCaps& caps) noexcept;
+
+// View 간접광 배율 셋이다(선형 RGB): 후처리 색 × 세기, 결정 GI가 Radia면 정적 diffuse 0, 결정
+// 반사가 Radia면 정적 반사(반사 capture) 0이다.
+struct IndirectLightingScales {
+    Vec3 indirect{1.0f, 1.0f, 1.0f};
+    Vec3 precomputedDiffuse{1.0f, 1.0f, 1.0f};
+    Vec3 precomputedSpecular{1.0f, 1.0f, 1.0f};
+};
+
+ROCKS_RENDERER_API IndirectLightingScales ComputeIndirectLightingScales(
+    const PostSettings& post, const IndirectLightingResolution& resolution) noexcept;
+
+// 낮춘 사유의 영어 설명이다(경고 문구).
+ROCKS_RENDERER_API const char*
+IndirectLightingLoweringText(IndirectLightingLowering reason) noexcept;
+
+} // namespace rocks::render

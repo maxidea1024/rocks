@@ -295,8 +295,9 @@ Result<bool> MakeTextureImportRequest(const TextureImportSpec& spec,
         break;
     }
 
-    const bool noOptions =
-        spec.kind == TextureImportKind::ArrayFile || spec.kind == TextureImportKind::CubeArrayFile;
+    const bool noOptions = spec.kind == TextureImportKind::ArrayFile ||
+                           spec.kind == TextureImportKind::CubeArrayFile ||
+                           spec.kind == TextureImportKind::LightProfile;
     const bool defaultInfill = spec.pngInfill == TextureImportPngInfill::OnlyOnBinaryTransparency;
     valid =
         valid && (spec.volumeTileX == 0) == (spec.volumeTileY == 0) &&

@@ -11,40 +11,84 @@
 // TextService·처음 언어 고르기 시험이 나눠 쓰는 도우미다(Docs/Design/Localization 8.2·8.3절).
 namespace rocks::textcatalogtest {
 
-// 로그 기록의 무게와 템플릿을 모은다.
+// 로그 기록을 (무게, 템플릿)마다 센다. 서로 다른 (무게, 템플릿)은 MaxTemplates까지 담고, 넘으면
+// 시험이 바로 알 수 있게 overflowed를 세운다.
 class ServiceLogCapture final : public RuntimeLogSink {
 public:
-    static constexpr uint32 MaxRecords = 64;
+    static constexpr uint32 MaxTemplates = 64;
     static constexpr usize TextBytes = 160;
 
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (count < MaxRecords) {
-            levels[count] = event.level;
-            const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
-                                    ? event.messageTemplate.ByteCount()
-                                    : TextBytes - 1;
-            memcpy(templates[count], event.messageTemplate.Data(), bytes);
-            templates[count][bytes] = 0;
-            ++count;
+    // 렌더한 메시지에 text(정적 수명)가 든 기록을 세기 시작한다(MaxWatched까지 — 넘으면 Fatal).
+    void Watch(const char* text) noexcept {
+        if (watchedCount == MaxWatched) {
+            platform::Fatal("Too many watched log texts");
         }
 
+        watched[watchedCount++] = text;
+    }
+
+    // Watch한 text가 든 기록 수다(Watch하지 않았으면 0).
+    uint32 Containing(const char* text) const noexcept {
+        for (uint32 index = 0; index < watchedCount; ++index) {
+            if (strcmp(watched[index], text) == 0) {
+                return watchedRecords[index];
+            }
+        }
+
+        return 0;
+    }
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        for (uint32 index = 0; index < watchedCount; ++index) {
+            if (event.message.Contains(StringView(watched[index]),
+                                       StringComparison::CaseSensitive)) {
+                ++watchedRecords[index];
+            }
+        }
+
+        const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
+                                ? event.messageTemplate.ByteCount()
+                                : TextBytes - 1;
+        for (uint32 index = 0; index < count; ++index) {
+            if (levels[index] == event.level && strlen(templates[index]) == bytes &&
+                memcmp(templates[index], event.messageTemplate.Data(), bytes) == 0) {
+                ++records[index];
+                return Result<void>::Success();
+            }
+        }
+
+        if (count == MaxTemplates) {
+            overflowed = true;
+            return Result<void>::Success();
+        }
+
+        levels[count] = event.level;
+        memcpy(templates[count], event.messageTemplate.Data(), bytes);
+        templates[count][bytes] = 0;
+        records[count] = 1;
+        ++count;
         return Result<void>::Success();
     }
 
     uint32 Count(LogLevel level, const char* text) const noexcept {
-        uint32 matches = 0;
         for (uint32 index = 0; index < count; ++index) {
             if (levels[index] == level && strcmp(templates[index], text) == 0) {
-                ++matches;
+                return records[index];
             }
         }
 
-        return matches;
+        return 0;
     }
 
-    LogLevel levels[MaxRecords]{};
-    char templates[MaxRecords][TextBytes]{};
+    LogLevel levels[MaxTemplates]{};
+    char templates[MaxTemplates][TextBytes]{};
+    uint32 records[MaxTemplates]{};
     uint32 count = 0;
+    bool overflowed = false;
+    static constexpr uint32 MaxWatched = 4;
+    const char* watched[MaxWatched]{};
+    uint32 watchedRecords[MaxWatched]{};
+    uint32 watchedCount = 0;
 };
 
 // 시험 동안 Manual LogSystem에 capture를 붙인다. 앞 시험이 설치 밖에서 버린 기록의 알림은 버리는

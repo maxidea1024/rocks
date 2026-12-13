@@ -6,6 +6,7 @@
 #include "MaterialShowcaseExhibits.h"
 #include "MaterialShowcaseLayout.h"
 #include "MaterialShowcaseTour.h"
+#include "MaterialShowcaseTrack.h"
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
 #include "ScreenHost.h"
@@ -13,6 +14,7 @@
 #include <Platform/File.h>
 #include <RasterCodec/RasterDecode.h>
 #include <RasterCodec/RasterEncode.h>
+#include <World/Camera/CameraComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
@@ -865,7 +867,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase,
-                     options.showcaseTour, options.sky);
+                     options.showcaseTour, options.sky, options.showcaseFocus);
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
@@ -2199,19 +2201,18 @@ uint32 CheckWorldScreen() noexcept {
     return failures != 0 ? 1u : 0u;
 }
 
-// 머티리얼 쇼케이스 화면 시험(Docs/Design/MaterialSystem 20.6절)의 프레임 수다(쇼케이스 에셋이
-// 로드·업로드되고 첫 capture 뒤 화면이 자리 잡을 만큼).
-constexpr uint32 ShowcaseFrames = 120;
+// 머티리얼 쇼케이스 화면 시험(Docs/Design/MaterialSystem 20.6·20.24절)의 프레임 수다(쇼케이스
+// 에셋이 로드·업로드되고 HDRI 하늘에서 자동 노출이 맞춰질 만큼 — 2초에는 화면이 하얗게 날아 있다).
+constexpr uint32 ShowcaseFrames = 300;
 
-// 쇼케이스 capture에서 색을 보는 자리다: capture 크기에 대한 비율 위치(구체 중심 아래 20–25 cm —
-// 하이라이트를 피한다)를 중심으로 한 정사각형 평균에서 high 채널이 low 채널의 ratio배 이상이고
-// high가 minHigh 이상이어야 한다. 같은 부모 M_ShowcaseStandard의 인스턴스가 빨강·파랑·금색으로
-// 갈리면 인스턴스 override가 그려진 것이다(엔진 기본 머티리얼은 회색이다). 줄 7–10·12는 줄마다
-// 하나씩 본다(20.13절 — 줄 11은 모두 Time으로 변하는 전시물이라 없다). 문턱은 잰 값의 약 80%다.
+// 쇼케이스 색 표본이다(20.24절): 전시물 하나를 `--showcase-focus`로 바로 보고(구체 중심이 화면
+// 가운데), 구체 중심 ShowcaseProbeDrop 아래(하이라이트를 피한다)를 바로 보기 카메라로 투영한 자리의
+// 정사각형 평균에서 high 채널이 low 채널의 ratio배 이상이고 high가 minHigh 이상이어야 한다. 같은 부모
+// M_ShowcaseStandard의 인스턴스가 빨강·파랑·금색으로 갈리면 인스턴스 override가 그려진 것이다(엔진 기본
+// 머티리얼은 회색이다). 문턱은 HDRI 하늘 300프레임에서 잰 값의 약 80%다.
 struct ShowcaseProbe {
     const char* name;
-    double x;
-    double y;
+    const char* focus;
     uint32 high;
     uint32 low;
     double ratio;
@@ -2219,25 +2220,117 @@ struct ShowcaseProbe {
 };
 
 constexpr ShowcaseProbe ShowcaseProbes[] = {
-    {"MI_GlossyPlastic (red instance)", 0.238, 0.815, 0, 1, 1.7, 120},
-    {"MI_RoughPlastic (blue instance)", 0.313, 0.815, 2, 0, 1.3, 120},
-    {"MI_Gold (metal instance)", 0.537, 0.815, 0, 2, 1.6, 100},
-    {"M_CarPaint (clear coat)", 0.285, 0.642, 0, 1, 2.0, 60},
-    {"M_Leaf (two-sided foliage)", 0.715, 0.642, 1, 2, 1.2, 150},
-    {"M_HammeredCopper (row 7)", 0.419, 0.266, 0, 2, 1.4, 110},
-    {"M_Leather (row 8)", 0.545, 0.23, 0, 2, 1.4, 150},
-    {"M_LeafVeins (row 9)", 0.541, 0.199, 1, 2, 1.45, 170},
-    {"M_Blueprint (row 10)", 0.589, 0.173, 2, 0, 1.5, 170},
-    {"M_Scales (row 12)", 0.555, 0.131, 2, 0, 1.4, 125},
+    {"MI_GlossyPlastic (red instance)", "MI_GlossyPlastic", 0, 1, 2.3, 37},
+    {"MI_RoughPlastic (blue instance)", "MI_RoughPlastic", 2, 0, 6.0, 66},
+    {"MI_Gold (metal instance)", "MI_Gold", 0, 2, 1.35, 75},
+    {"M_CarPaint (clear coat)", "M_CarPaint", 0, 1, 1.8, 37},
+    {"M_Leaf (two-sided foliage)", "M_Leaf", 1, 2, 1.65, 146},
+    {"MI_GoatEye (eye instance)", "MI_GoatEye", 0, 2, 1.65, 51},
+    {"MI_RedHair (hair instance)", "MI_RedHair", 0, 2, 1.3, 17},
+    {"MI_WaterOcean (water instance)", "MI_WaterOcean", 2, 0, 1.9, 23},
 };
 
-// 평균을 내는 정사각형의 반 폭(pixel)이다. 먼 줄 구체가 지름 15–20 pixel이라 그 안에 든다.
-constexpr int32 ShowcaseProbeRadius = 3;
+// 표본이 구체 중심에서 내려간 거리(cm)와 평균을 내는 정사각형의 반 폭(pixel)이다.
+constexpr double ShowcaseProbeDrop = 22.0;
+constexpr int32 ShowcaseProbeRadius = 6;
 
-// 쇼케이스 화면 시험이다(20.6절): TestContent 쿠킹으로 D3D12 창 엔진을 `--showcase materials`로
-// 자식 실행해 capture하고, 쇼케이스 로그 줄이 있고 Error 줄이 없는지(찾지 못한 에셋·렌더 실패 —
-// 쿠킹 루트는 Sandbox가 TestContent 쿠킹으로 채운다), 정해진 전시물 자리의 색이 머티리얼대로인지
-// 본다. 쿠킹이 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
+// 바로 보기 화면에서 표본의 세로 비율 자리다: 카메라(궤도에서 ExhibitFacingLead 앞, 레일 + 좌석
+// 높이)에서 구체 중심까지 거리, pawn 카메라 기본 수평 시야, capture 화면비로 투영한다(궤도 굽음·
+// 기울임은 무시 — 표본은 구체 반지름 안쪽 절반쯤이라 몇 pixel 어긋나도 구체 안이다).
+double ShowcaseProbeY(uint32 width, uint32 height) noexcept {
+    const double along = showcase_tour::ExhibitFacingLead;
+    const double across = showcase_track::ExhibitSideOffset;
+    const double drop = showcase_tour::SeatHeight - showcase_track::ExhibitSphereAboveRail;
+    const double distance = math::Sqrt(along * along + across * across + drop * drop);
+    const double halfVertical =
+        math::Tan(math::DegreesToRadians(CameraComponent::DefaultFieldOfView * 0.5)) *
+        static_cast<double>(height) / static_cast<double>(width);
+    return 0.5 + (ShowcaseProbeDrop / distance) / halfVertical * 0.5;
+}
+
+// 쇼케이스를 frames 프레임 자식 실행해 capture를 읽는다(focus가 있으면 그 전시물 바로 보기, tour면
+// 역 정차부터 탑승). Error 줄이 없어야 하고, 자식 로그는 log에 복사한다(잘리면 앞부분). 통과 0,
+// 실패 1(원인을 출력한다), 자식 프로세스를 띄울 수 없으면 2다.
+uint32 CaptureShowcase(Allocator& allocator, StringView root, StringView captureName,
+                       const char* focus, bool tour, uint32 frames, raster::DecodeResult& decoded,
+                       String& log) noexcept {
+    String capture(allocator);
+    if (!capture.TryAppend(root) || !capture.TryAppend("/../../") ||
+        !capture.TryAppend(captureName)) {
+        printf("  [FAIL] engine host: material showcase (could not build the capture path)\n");
+        return 1;
+    }
+
+    char framesBuffer[24];
+    FixedStringBuilder framesText{Span<char>(framesBuffer)};
+    (void)framesText.TryAppendFormat("{}", frames);
+    platform::ProcessArgument arguments[16] = {{"--engine", 8},
+                                               {"--window", 8},
+                                               {"--no-splash", 11},
+                                               {"--frames", 8},
+                                               {framesBuffer, framesText.ByteCount()},
+                                               {"--graphics=d3d12", 16},
+                                               {"--showcase", 10},
+                                               {"materials", 9},
+                                               {"--ignore-input", 14},
+                                               {"--fixed-frame-delta", 19},
+                                               {"--capture", 9},
+                                               {capture.CStr(), capture.View().ByteCount()}};
+    usize count = 12;
+    if (focus != nullptr) {
+        arguments[count++] = {"--showcase-focus", 16};
+        arguments[count++] = {focus, StringView(focus).ByteCount()};
+    }
+
+    if (tour) {
+        arguments[count++] = {"--showcase-tour", 15};
+    }
+
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun child = RunChild(Span<const platform::ProcessArgument>(arguments, count),
+                                    errorText, sizeof(errorText));
+    if (child.unsupported) {
+        return 2;
+    }
+
+    log.Clear();
+    (void)log.TryAppend(child.stderrText);
+    const bool captured =
+        child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), decoded);
+    const bool clean =
+        !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    if (!captured || !clean) {
+        printf("  [FAIL] engine host: material showcase run %.*s (exit %u, captured %d, no error "
+               "lines %d)\n%.*s\n",
+               static_cast<int>(captureName.ByteCount()), captureName.Data(), child.code,
+               captured ? 1 : 0, clean ? 1 : 0, static_cast<int>(child.stderrText.ByteCount()),
+               child.stderrText.Data());
+        return 1;
+    }
+
+    return 0;
+}
+
+// 로그에서 prefix로 시작하는 줄의 나머지(줄 끝까지)다. 없으면 빈 view다.
+StringView LogLineAfter(StringView log, StringView prefix) noexcept {
+    const usize at = log.Find(prefix, StringComparison::CaseSensitive);
+    if (at == StringView::NotFound) {
+        return StringView();
+    }
+
+    const usize begin = at + prefix.ByteCount();
+    usize end = begin;
+    while (end < log.ByteCount() && log.Data()[end] != '\n' && log.Data()[end] != '\r') {
+        ++end;
+    }
+
+    return log.SliceBytes(begin, end - begin);
+}
+
+// 쇼케이스 화면 시험이다(20.6·20.24절): TestContent 쿠킹으로 D3D12 창 엔진을 표본마다
+// `--showcase materials --showcase-focus <전시물>`로 자식 실행해 capture하고, 쇼케이스 로그 줄이
+// 있고 Error 줄이 없는지(찾지 못한 에셋·렌더 실패·탑승 경로 한계 넘음), 탑승 경로 검사 줄이 한계
+// 안인지, 전시물 색이 머티리얼대로인지 본다. 쿠킹이 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
 uint32 CheckMaterialShowcase() noexcept {
     SystemAllocator allocator;
     String root(allocator);
@@ -2247,61 +2340,54 @@ uint32 CheckMaterialShowcase() noexcept {
         return 2;
     }
 
-    String capture(allocator);
-    if (!capture.TryAppend(root.View()) || !capture.TryAppend("/../../MaterialShowcase.png")) {
-        printf("  [FAIL] engine host: material showcase (could not build the capture path)\n");
-        return 1;
-    }
-
-    char frames[24];
-    FixedStringBuilder framesText{Span<char>(frames)};
-    (void)framesText.TryAppendFormat("{}", ShowcaseFrames);
-    const platform::ProcessArgument arguments[] = {{"--engine", 8},
-                                                   {"--window", 8},
-                                                   {"--no-splash", 11},
-                                                   {"--frames", 8},
-                                                   {frames, framesText.ByteCount()},
-                                                   {"--graphics=d3d12", 16},
-                                                   {"--showcase", 10},
-                                                   {"materials", 9},
-                                                   {"--ignore-input", 14},
-                                                   {"--fixed-frame-delta", 19},
-                                                   {"--capture", 9},
-                                                   {capture.CStr(), capture.View().ByteCount()}};
-    static char errorText[SelfTestOutputBytes];
-    const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
-    // 자식 프로세스를 띄울 수 없는 플랫폼에서는 실패가 아니라 실행하지 않은 검사다.
-    if (child.unsupported) {
-        printf("  [NOT RUN] engine host: material showcase (this platform cannot start "
-               "processes)\n");
-        return 2;
-    }
-
-    raster::DecodeResult decoded(allocator);
-    const bool captured =
-        child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), decoded);
-    // 기대 줄은 맵 표(MaterialShowcaseExhibits.h)의 줄·칸 수로 만든다.
     char expected[96];
     snprintf(expected, sizeof(expected),
-             "[Info][Sandbox.Showcase] Material showcase: %u rows of %u exhibits",
-             sandbox::MaterialShowcaseRows, sandbox::MaterialShowcaseColumns);
-    const bool logged =
-        child.stderrText.Contains(StringView(expected), StringComparison::CaseSensitive);
-    const bool clean =
-        !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
-    if (!captured || !logged || !clean) {
-        printf("  [FAIL] engine host: material showcase run (exit %u, captured %d, showcase log "
-               "%d, no error lines %d)\n%.*s\n",
-               child.code, captured ? 1 : 0, logged ? 1 : 0, clean ? 1 : 0,
-               static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
-        return 1;
-    }
-
-    const raster::RasterImage& image = decoded.image;
+             "[Info][Sandbox.Showcase] Material showcase: %u exhibits along a ",
+             sandbox::MaterialShowcaseExhibitCount);
     uint32 failures = 0;
+    bool rideChecked = false;
+    String log(allocator);
     for (const ShowcaseProbe& probe : ShowcaseProbes) {
-        const int32 cx = static_cast<int32>(probe.x * image.width);
-        const int32 cy = static_cast<int32>(probe.y * image.height);
+        char nameBuffer[96];
+        FixedStringBuilder name{Span<char>(nameBuffer)};
+        (void)name.TryAppendFormat("MaterialShowcase_{}.png", probe.focus);
+        raster::DecodeResult decoded(allocator);
+        const uint32 run = CaptureShowcase(allocator, root.View(), name.View(), probe.focus, false,
+                                           ShowcaseFrames, decoded, log);
+        if (run == 2) {
+            printf("  [NOT RUN] engine host: material showcase (this platform cannot start "
+                   "processes)\n");
+            return 2;
+        }
+
+        if (run != 0) {
+            ++failures;
+            continue;
+        }
+
+        if (!log.View().Contains(StringView(expected), StringComparison::CaseSensitive)) {
+            printf("  [FAIL] engine host: material showcase %s run has no showcase log line\n",
+                   probe.focus);
+            ++failures;
+            continue;
+        }
+
+        // 탑승 경로 검사(20.24절)는 맵을 채울 때마다 같은 줄을 남긴다 — 첫 실행에서 본다(한계를 넘으면
+        // Error 줄이라 위에서 이미 실패다).
+        if (!rideChecked) {
+            rideChecked = true;
+            const StringView ride = LogLineAfter(
+                log.View(), StringView("[Info][Sandbox.Showcase] Material showcase ride check: "));
+            const bool within =
+                ride.Contains(StringView("within limits"), StringComparison::CaseSensitive);
+            printf("  [%s] engine host: material showcase coaster ride %.*s\n",
+                   within ? "PASS" : "FAIL", static_cast<int>(ride.ByteCount()), ride.Data());
+            failures += within ? 0u : 1u;
+        }
+
+        const raster::RasterImage& image = decoded.image;
+        const int32 cx = static_cast<int32>(0.5 * image.width);
+        const int32 cy = static_cast<int32>(ShowcaseProbeY(image.width, image.height) * image.height);
         uint64 sums[3]{};
         uint64 count = 0;
         for (int32 y = cy - ShowcaseProbeRadius; y <= cy + ShowcaseProbeRadius; ++y) {
@@ -2324,145 +2410,30 @@ uint32 CheckMaterialShowcase() noexcept {
         const double high = count ? static_cast<double>(sums[probe.high]) / count : 0.0;
         const double low = count ? static_cast<double>(sums[probe.low]) / count : 0.0;
         const bool matched = high >= probe.minHigh && high >= low * probe.ratio;
-        if (!matched) {
-            printf("  [FAIL] engine host: material showcase %s color at (%d, %d): channel %u "
-                   "%.1f, channel %u %.1f (wanted >= %.1f x and >= %u)\n",
-                   probe.name, cx, cy, probe.high, high, probe.low, low, probe.ratio,
-                   probe.minHigh);
-            ++failures;
-        }
-    }
-
-    if (failures == 0) {
-        printf("  [PASS] engine host: material showcase runs clean and %u probed exhibits show "
-               "their material colors (D3D12)\n",
-               static_cast<uint32>(sizeof(ShowcaseProbes) / sizeof(ShowcaseProbes[0])));
+        printf("  [%s] engine host: material showcase %s color at (%d, %d): channel %u %.1f, "
+               "channel %u %.1f (wanted >= %.2f x and >= %u) (D3D12)\n",
+               matched ? "PASS" : "FAIL", probe.name, cx, cy, probe.high, high, probe.low, low,
+               probe.ratio, probe.minHigh);
+        failures += matched ? 0u : 1u;
     }
 
     return failures == 0 ? 0 : 1;
 }
 
-// 자동 투어 경로 검사(Docs/Design/MaterialSystem 20.12절)의 표본 간격(초)·이웃 표본 사이 최대
-// 거리(cm — 설계 최고 속도)·구체 중심에서 떨어져야 할 거리(cm — 반지름 + 설계 여유)다.
-constexpr double TourSampleSeconds = 0.05;
-constexpr double TourMaxStep = showcase_tour::MaxSpeed * TourSampleSeconds;
-constexpr double TourSphereClearance =
-    showcase_layout::SphereRadius + showcase_tour::SphereClearance;
-// 줄 지나감 자세(줄 앞 거리·높이)로 볼 허용 오차(cm)와, 칸 Y가 화면 가운데 쪽에 들어왔다고 볼
-// 거리(cm — 지나감이 끝 칸에서 안쪽으로 들어온 거리 + 여유)다.
-constexpr double TourRowPoseTolerance = 1.0;
-constexpr double TourColumnReach = showcase_tour::RowPassInset + 10.0;
-// 되풀이 이음매(0초와 한 바퀴)의 허용 오차(cm·도)다.
-constexpr double TourSeamTolerance = 1e-6;
-
-// 자동 투어 경로 검사다(20.12절 — 프로세스 안, 시간 의존 없음): 되풀이 이음매, 순간 이동 없음,
-// 전시물을 뚫지 않음, 줄마다 모든 칸 앞을 지남. 실패 수(0·1)를 돌려준다.
-uint32 CheckMaterialShowcaseTour() noexcept {
-    const double length = MaterialShowcaseTourSeconds();
-    const MaterialShowcaseTourPose first = MaterialShowcaseTourPoseAt(0.0);
-    const MaterialShowcaseTourPose wrapped = MaterialShowcaseTourPoseAt(length);
-    const bool seam =
-        (first.location - wrapped.location).Length() <= TourSeamTolerance &&
-        math::Abs(first.rotation.pitch - wrapped.rotation.pitch) <= TourSeamTolerance &&
-        math::Abs(first.rotation.yaw - wrapped.rotation.yaw) <= TourSeamTolerance &&
-        math::Abs(first.fieldOfView - wrapped.fieldOfView) <= TourSeamTolerance;
-    double longestStep = 0.0;
-    double nearestSphere = NumericLimits<double>::Max();
-    bool visited[showcase_layout::Rows][showcase_layout::Columns]{};
-    const uint32 samples = static_cast<uint32>(length / TourSampleSeconds);
-    Vec3d previous = first.location;
-    for (uint32 sample = 0; sample <= samples; ++sample) {
-        const Vec3d at = MaterialShowcaseTourPoseAt(sample * TourSampleSeconds).location;
-        longestStep = math::Max(longestStep, (at - previous).Length());
-        previous = at;
-        for (uint32 row = 0; row < showcase_layout::Rows; ++row) {
-            // 그 줄 지나감 자세(줄 앞 거리·높이가 같음)인 표본만 센다(들어감·돌아옴 구간이 칸 Y를
-            // 스쳐도 방문이 아니다).
-            const bool inFront =
-                math::Abs(at.x - (showcase_layout::RowX(row) - showcase_tour::RowViewDistance)) <=
-                    TourRowPoseTolerance &&
-                math::Abs(at.z -
-                          (showcase_layout::RowBase(row) + showcase_layout::SphereCenterHeight +
-                           showcase_tour::RowViewHeight)) <= TourRowPoseTolerance;
-            for (uint32 column = 0; column < showcase_layout::Columns; ++column) {
-                const Vec3d sphere(showcase_layout::RowX(row), showcase_layout::ColumnY(column),
-                                   showcase_layout::RowBase(row) +
-                                       showcase_layout::SphereCenterHeight);
-                nearestSphere = math::Min(nearestSphere, (at - sphere).Length());
-                if (inFront &&
-                    math::Abs(at.y - showcase_layout::ColumnY(column)) <= TourColumnReach) {
-                    visited[row][column] = true;
-                }
-            }
-        }
-    }
-
-    uint32 missed = 0;
-    for (uint32 row = 0; row < showcase_layout::Rows; ++row) {
-        for (uint32 column = 0; column < showcase_layout::Columns; ++column) {
-            missed += visited[row][column] ? 0u : 1u;
-        }
-    }
-
-    const bool passed =
-        seam && longestStep <= TourMaxStep && nearestSphere > TourSphereClearance && missed == 0;
-    printf("  [%s] engine host: material showcase tour loops seamlessly, moves at most %.1f cm per "
-           "%.2f s (limit %.1f), stays %.1f cm from every sphere center (limit %.1f) and passes "
-           "%u of %u exhibits\n",
-           passed ? "PASS" : "FAIL", longestStep, TourSampleSeconds, TourMaxStep, nearestSphere,
-           TourSphereClearance, showcase_layout::Rows * showcase_layout::Columns - missed,
-           showcase_layout::Rows * showcase_layout::Columns);
-    return passed ? 0u : 1u;
-}
-
-// 터널 도입 경로 검사다(20.14절 — 프로세스 안, 시간 의존 없음): 터널 안에서 시작, 순간 이동
-// 없음, 터널 안에서 벽·천장·바닥·안쪽 끝 막음과 떨어짐, 끝 자세 = 되풀이 시작 자세(이음매).
-// 실패 수(0·1)를 돌려준다.
-uint32 CheckMaterialShowcaseTourIntro() noexcept {
-    const double length = MaterialShowcaseTourIntroSeconds();
-    const MaterialShowcaseTourPose last = MaterialShowcaseTourIntroPoseAt(length);
-    const MaterialShowcaseTourPose loop = MaterialShowcaseTourPoseAt(0.0);
-    const bool seam = (last.location - loop.location).Length() <= TourSeamTolerance &&
-                      math::Abs(last.rotation.pitch - loop.rotation.pitch) <= TourSeamTolerance &&
-                      math::Abs(last.rotation.yaw - loop.rotation.yaw) <= TourSeamTolerance &&
-                      math::Abs(last.fieldOfView - loop.fieldOfView) <= TourSeamTolerance;
-    const Vec3d start = MaterialShowcaseTourIntroPoseAt(0.0).location;
-    const bool startsInside =
-        start.x > showcase_layout::TunnelInnerEndX && start.x < showcase_layout::TunnelExitX;
-    double longestStep = 0.0;
-    double nearestTunnel = NumericLimits<double>::Max();
-    const uint32 samples = static_cast<uint32>(length / TourSampleSeconds);
-    Vec3d previous = start;
-    for (uint32 sample = 0; sample <= samples; ++sample) {
-        const Vec3d at = MaterialShowcaseTourIntroPoseAt(sample * TourSampleSeconds).location;
-        longestStep = math::Max(longestStep, (at - previous).Length());
-        previous = at;
-        // 터널 안(출구 면 포함) 표본만 벽·천장·바닥·안쪽 끝 거리를 잰다(안쪽 끝 밖 표본은 음수로
-        // 실패한다).
-        if (at.x <= showcase_layout::TunnelExitX) {
-            const double walls = math::Min(showcase_layout::TunnelWidth * 0.5 - math::Abs(at.y),
-                                           at.x - showcase_layout::TunnelInnerEndX);
-            const double floorAndCeiling = math::Min(at.z - showcase_layout::TunnelFloorThickness,
-                                                     showcase_layout::TunnelHeight - at.z);
-            nearestTunnel = math::Min(nearestTunnel, math::Min(walls, floorAndCeiling));
-        }
-    }
-
-    const bool passed = seam && startsInside && longestStep <= TourMaxStep &&
-                        nearestTunnel >= showcase_tour::TunnelClearance;
-    printf(
-        "  [%s] engine host: material showcase tour intro starts in the tunnel, ends on the loop "
-        "start, moves at most %.1f cm per %.2f s (limit %.1f) and stays %.1f cm from the tunnel "
-        "walls and end (limit %.1f)\n",
-        passed ? "PASS" : "FAIL", longestStep, TourSampleSeconds, TourMaxStep, nearestTunnel,
-        showcase_tour::TunnelClearance);
-    return passed ? 0u : 1u;
-}
-
-// 터널 노출 화면 시험(Docs/Design/MaterialSystem 20.14절)의 시점이다(고정 프레임 시간 1/60초):
-// 터널 안 6초, 출구에 닿는 12초.
-constexpr uint32 TunnelInsideFrames = 360;
-constexpr uint32 TunnelExitFrames = 720;
+// 역 노출 화면 시험(Docs/Design/MaterialSystem 20.14·20.24절)의 시점이다(고정 프레임 시간
+// 1/60초): 터널 안(정차 + 가속 시간의 TunnelInsideLaunchFraction — 출구에서 약 950 cm 안쪽, HDRI
+// 첫 2초 자동 노출이 맞춰진 뒤)과 터널 출구에 닿을 때(정차 + 정차점에서 출구까지 가속 시간). 가속은
+// smootherstep이라 평균 속도가 순항의 반이다.
+constexpr double ShowcaseFrameRate = 60.0;
+constexpr double StationLaunchDistance = showcase_track::TunnelExitX - showcase_track::Points[0][0];
+constexpr double StationLaunchSeconds = 2.0 * StationLaunchDistance / showcase_tour::CruiseSpeed;
+constexpr double TunnelInsideLaunchFraction = 0.6;
+constexpr uint32 TunnelInsideFrames = static_cast<uint32>(
+    (showcase_tour::StationDwellSeconds + StationLaunchSeconds * TunnelInsideLaunchFraction) *
+        ShowcaseFrameRate +
+    0.5);
+constexpr uint32 TunnelExitFrames = static_cast<uint32>(
+    (showcase_tour::StationDwellSeconds + StationLaunchSeconds) * ShowcaseFrameRate + 0.5);
 
 // 밝기를 재는 자리(capture 크기에 대한 비율)와 정사각형 반 폭(pixel)이다: 터널 안 화면의 왼쪽 벽,
 // 출구 너머 하늘.
@@ -2472,9 +2443,10 @@ constexpr double TunnelSkyX = 0.5;
 constexpr double TunnelSkyY = 0.33;
 constexpr int32 TunnelRegionRadius = 24;
 
-// 문턱(RGB 평균 0–255)이다. 잰 값은 벽 31·하늘 243(노출 볼륨이 없으면 벽이 약 120으로 열린다),
-// 12초 하늘 204(6초 대비 0.84 — 출구에 닿기 전에 노출이 따라 내려간다)다.
-constexpr double TunnelWallMax = 64.0;
+// 문턱(RGB 평균 0–255)이다. 잰 값(20.24절 역, 출구에서 약 950 cm 안쪽)은 벽 68·하늘 254·출구 하늘
+// 211(노출 볼륨이 없으면 벽이 약 120으로 열린다)이다. 벽 문턱은 잰 값의 1.25배, 출구에 닿을 때 하늘은
+// 터널 안의 0.9배 이하로 가라앉는다(노출이 따라 내려간다).
+constexpr double TunnelWallMax = 85.0;
 constexpr double TunnelSkyMin = 200.0;
 constexpr double TunnelSkySettleRatio = 0.9;
 
@@ -2504,59 +2476,8 @@ double RegionBrightness(const raster::RasterImage& image, double fx, double fy) 
     return count ? static_cast<double>(sum) / static_cast<double>(count) : 0.0;
 }
 
-// 투어를 켠 쇼케이스를 frames 프레임 자식 실행해 capture를 읽는다. 통과 0, 실패 1(원인을
-// 출력한다), 자식 프로세스를 띄울 수 없으면 2다.
-uint32 CaptureShowcaseTour(Allocator& allocator, StringView root, uint32 frames,
-                           raster::DecodeResult& decoded) noexcept {
-    char nameBuffer[64];
-    FixedStringBuilder name{Span<char>(nameBuffer)};
-    (void)name.TryAppendFormat("/../../MaterialShowcaseTour{}.png", frames);
-    String capture(allocator);
-    if (!capture.TryAppend(root) || !capture.TryAppend(name.View())) {
-        printf(
-            "  [FAIL] engine host: material showcase tunnel (could not build the capture path)\n");
-        return 1;
-    }
-
-    char framesBuffer[24];
-    FixedStringBuilder framesText{Span<char>(framesBuffer)};
-    (void)framesText.TryAppendFormat("{}", frames);
-    const platform::ProcessArgument arguments[] = {{"--engine", 8},
-                                                   {"--window", 8},
-                                                   {"--no-splash", 11},
-                                                   {"--frames", 8},
-                                                   {framesBuffer, framesText.ByteCount()},
-                                                   {"--graphics=d3d12", 16},
-                                                   {"--showcase", 10},
-                                                   {"materials", 9},
-                                                   {"--showcase-tour", 15},
-                                                   {"--ignore-input", 14},
-                                                   {"--fixed-frame-delta", 19},
-                                                   {"--capture", 9},
-                                                   {capture.CStr(), capture.View().ByteCount()}};
-    static char errorText[SelfTestOutputBytes];
-    const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
-    if (child.unsupported) {
-        return 2;
-    }
-
-    const bool captured =
-        child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), decoded);
-    const bool clean =
-        !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
-    if (!captured || !clean) {
-        printf("  [FAIL] engine host: material showcase tunnel run at frame %u (exit %u, captured "
-               "%d, no error lines %d)\n%.*s\n",
-               frames, child.code, captured ? 1 : 0, clean ? 1 : 0,
-               static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
-        return 1;
-    }
-
-    return 0;
-}
-
-// 터널 노출 화면 시험이다(20.14절): 터널 노출 볼륨이 실제 view 노출을 바꾸는지 끝에서 끝까지 본다.
-// (가) 터널 안(6초) 벽이 어둡고 출구 너머 하늘이 날아가며, (나) 출구에 닿을 때(12초) 하늘이 6초보다
+// 역 노출 화면 시험이다(20.14·20.24절): 터널 노출 볼륨이 실제 view 노출을 바꾸는지 끝에서 끝까지
+// 본다. (가) 정차 중 벽이 어둡고 출구 너머 하늘이 날아가며, (나) 출구에 닿을 때 하늘이 정차 중보다
 // 가라앉아 있다(출구가 화면을 채워 가는 동안 자동 노출이 따라 내려감 — 볼륨은 밝기 하한만 건다).
 // 쿠킹이 없거나 자식 프로세스를 띄울 수 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
 uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
@@ -2570,8 +2491,12 @@ uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
 
     raster::DecodeResult inside(allocator);
     raster::DecodeResult atExit(allocator);
-    const uint32 runs[] = {CaptureShowcaseTour(allocator, root.View(), TunnelInsideFrames, inside),
-                           CaptureShowcaseTour(allocator, root.View(), TunnelExitFrames, atExit)};
+    String log(allocator);
+    const uint32 runs[] = {
+        CaptureShowcase(allocator, root.View(), StringView("MaterialShowcaseStation.png"), nullptr,
+                        true, TunnelInsideFrames, inside, log),
+        CaptureShowcase(allocator, root.View(), StringView("MaterialShowcaseStationExit.png"),
+                        nullptr, true, TunnelExitFrames, atExit, log)};
     for (const uint32 run : runs) {
         if (run == 2) {
             printf("  [NOT RUN] engine host: material showcase tunnel exposure (this platform "
@@ -2589,11 +2514,11 @@ uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
     const double exitSky = RegionBrightness(atExit.image, TunnelSkyX, TunnelSkyY);
     const bool passed =
         wall <= TunnelWallMax && sky >= TunnelSkyMin && exitSky <= sky * TunnelSkySettleRatio;
-    printf("  [%s] engine host: material showcase tunnel keeps its walls dark (%.1f, limit %.1f) "
-           "with the exit blown out (%.1f, at least %.1f), and the exposure settles before the "
-           "exit (sky %.1f at 12 s, at most %.2f x) (D3D12)\n",
+    printf("  [%s] engine host: material showcase station keeps its tunnel walls dark (%.1f, limit "
+           "%.1f) with the exit blown out (%.1f, at least %.1f), and the exposure settles by the "
+           "exit (sky %.1f at frame %u, at most %.2f x) (D3D12)\n",
            passed ? "PASS" : "FAIL", wall, TunnelWallMax, sky, TunnelSkyMin, exitSky,
-           TunnelSkySettleRatio);
+           TunnelExitFrames, TunnelSkySettleRatio);
     return passed ? 0u : 1u;
 }
 
@@ -2720,11 +2645,10 @@ uint32 CheckHdriSky() noexcept {
 }
 
 uint32 RunMaterialShowcaseSelfTest() noexcept {
-    const uint32 tour = CheckMaterialShowcaseTour() + CheckMaterialShowcaseTourIntro();
     const uint32 showcase = CheckMaterialShowcase();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
     const uint32 hdri = CheckHdriSky();
-    return showcase == 1 || tunnel == 1 || hdri == 1 || tour != 0 ? 1u : showcase;
+    return showcase == 1 || tunnel == 1 || hdri == 1 ? 1u : showcase;
 }
 
 uint32 RunEngineHostSelfTest() noexcept {
@@ -2804,10 +2728,9 @@ uint32 RunEngineHostSelfTest() noexcept {
                              : "FAIL");
     const uint32 worldScreen = CheckWorldScreen();
     const uint32 showcase = CheckMaterialShowcase();
-    const uint32 tour = CheckMaterialShowcaseTour() + CheckMaterialShowcaseTourIntro();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
     const uint32 hdri = CheckHdriSky();
-    return (showcase == 1 ? 1u : 0u) + (tunnel == 1 ? 1u : 0u) + (hdri == 1 ? 1u : 0u) + tour +
+    return (showcase == 1 ? 1u : 0u) + (tunnel == 1 ? 1u : 0u) + (hdri == 1 ? 1u : 0u) +
            (passed ? 0u : 1u) + (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
            (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
            (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u);

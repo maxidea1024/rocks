@@ -35,5 +35,6 @@
   "deviceRequirements": ["OPENGL_ES_3_2"],
   "platformClass": ["Mobile"],
   "capabilityTier": "Mobile",
+  "dualSourceBlending": false,
   "producers": [{ "host": "windows-x64" }, { "host": "macos-arm64" }]
 }

@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 7;
+inline constexpr uint32 MaterialShaderTraitsVersion = 10;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -81,6 +81,19 @@ struct MaterialShaderTraits {
     uint32 usedSceneTextures = 0;
     // 결과에서 닿는 DBuffer 조회가 있다(UE bUsesDBufferTextureLookup — Deferred view 경고, 버전 6).
     bool usesDBufferLookup = false;
+    // 광원 함수 atlas에 그릴 수 있다(UE bIsLightFunctionAtlasCompatible — 월드 위치·장면 깊이·
+    // 장면 텍스처·texcoord 조작이 없거나 설정 lightFunctionAtlasCompatible, Renderer 32.14.7절
+    // RS9e4). LightFunction 영역만 값이 있다(다른 영역 false — 버전 8).
+    bool lightFunctionAtlasCompatible = false;
+    // Forward+ screen-space 반사 설정을 읽었는가와 그 값이다(Renderer 34.2절 RS10d — 번역 대상
+    // forwardScreenSpaceReflections, 생성 정의 FORWARD_SCREEN_SPACE_REFLECTIONS, 버전 9). 읽지
+    // 않는 머티리얼은 None이다(ForwardScreenSpaceReflectionUse 규칙).
+    ForwardScreenSpaceReflectionUse forwardScreenSpaceReflections =
+        ForwardScreenSpaceReflectionUse::None;
+    // 반투명 contact shadow를 추적한다(Renderer 34.2절 RS10f — traits contactShadows ∧ 반투명
+    // blend, 생성 정의 MATERIAL_CONTACT_SHADOWS, 버전 10). 렌더러는 반투명 pass에 장면
+    // 깊이·GBuffer를 묶는다.
+    bool contactShadows = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

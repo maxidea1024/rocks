@@ -35,6 +35,7 @@ float3 DecalTransformTangentNormalToWorld(float3 tangentNormal) {
 }
 
 #include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
+#include "/Engine/Private/Common/DeviceDepth.rsh"
 
 // decal 노드 공급이다(UE MaterialTemplate.ush:1340–1415·1482–1497).
 static float2 DecalPassUv;
@@ -137,8 +138,7 @@ struct DecalPixelOutput {
 
 // device Z → view 깊이다(UE ConvertFromDeviceZ — View.invDeviceZToWorldZTransform).
 float DecalViewDepth(float deviceZ) {
-    return deviceZ * invDeviceZToWorldZTransform.x + invDeviceZToWorldZTransform.y +
-           1.0 / (deviceZ * invDeviceZToWorldZTransform.z - invDeviceZToWorldZTransform.w);
+    return ConvertFromDeviceZ(deviceZ);
 }
 
 // decal 상수로 인스턴스를 만든다(30.5절 — UE GIdentityPrimitiveUniformBuffer + DecalToWorld: 경계 0).

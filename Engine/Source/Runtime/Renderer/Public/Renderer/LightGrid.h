@@ -26,8 +26,16 @@ struct ViewLights;
 
 // GPU 광원 데이터의 광원당 float4 수다(24.4절 표, 26.7절 — 6: 그림자 칸 (첫 그림자 view 데이터의
 // float4 위치 — 광원들 뒤에 붙는다, 그림자 view 수(0이면 그림자 없음), 해상도 fade alpha, sharpen
-// 배율)).
-inline constexpr uint32 ForwardLightFloat4Count = 7;
+// 배율), 32.14절 RS9e — 7: (rect barn door cos, 길이, IES slice(없으면 −1), 광원 함수 번호(없으면
+// 0)), 8: rect source texture atlas (UV offset, UV scale)), 34.2절 RS10e1 — 9: contact shadow (길이
+// — WS면 음수, 시전 세기, 비시전 세기, 평가 대상 1·0)), 40.5a절 VF1 — 10: 볼륨 안개 (산란 배율, 0,
+// 0, 0).
+inline constexpr uint32 ForwardLightFloat4Count = 11;
+// 광원 데이터 칸 7의 IES slice 없음 표지(UE IESAtlasIndex INDEX_NONE)다.
+inline constexpr float ForwardLightNoIesSlice = -1.0f;
+// 판정 데이터 칸 1의 w가 이 값이면 rect light다(32.14절 RS9e2b — 축은 비추는 방향, 셀이 광원 면
+// 뒤 반공간이면 뺀다 — UE LightGridInjection REFINE_RECTLIGHT_BOUNDS).
+inline constexpr double LightGridRectLightMarker = -1.0;
 // grid 버퍼(R32Uint)의 셀 머리 uint 수(시작, 개수 | 넘침 bit)와 넘침 bit다(24.4절 RS1c2 — 머리
 // 2·셀 수 뒤에 index 목록).
 inline constexpr uint32 LightGridHeaderUints = 2;
@@ -41,6 +49,8 @@ inline constexpr uint32 ForwardLightChannelScale = 4;
 // ShadowedBits), bit 1 투과(UE Transmission() — 그림자 광원만).
 inline constexpr uint32 ForwardLightFlagShadows = 1u << 0;
 inline constexpr uint32 ForwardLightFlagTransmission = 1u << 1;
+// 볼륨 안개 그림자(UE bCastVolumetricShadow — 40.5a절 VF1)다.
+inline constexpr uint32 ForwardLightFlagVolumetricShadow = 1u << 2;
 // CPU 참조 판정의 상대 여유다(GPU float 경계 차이 — 24.4절).
 inline constexpr double LightGridReferenceMargin = 1.0 / 65536.0;
 // 역반경의 반경 하한이다(UE 1/max(1e-5, R)).
@@ -74,6 +84,9 @@ struct LightGridSettings {
     // 셀당 반사 capture 목록 용량(30.3절 RS7b3 — UE MaxCulledLightsPerCell와 같은 몫)이다.
     uint32 maxReflectionCapturesPerCell = LightGridDefaultMaxReflectionCapturesPerCell;
     double maxCullingDistance = LightCullingDefaultMaxDistance;
+    // contact shadow 설정(34.2절 RS10e1 — UE r.ContactShadows 기본 1)이다. 끄면 광원 데이터 칸 9가
+    // 길이 0·세기 1·0이다(평가 대상 표지는 그대로 — UE도 원본 길이로 묶음을 정한다).
+    bool contactShadows = true;
 };
 
 // slice = log2(z·b + o)·s다(UE CalculateGridZParams).
@@ -146,7 +159,8 @@ ROCKS_RENDERER_API LightGridCellBounds ComputeLightGridCellBounds(const RenderVi
 struct LightGridLight {
     Vec3d viewPosition;
     double radius = 0.0;
-    // spot이 비추는 방향(view 공간 단위)과 tan(outer) — 0이면 원뿔 판정 없음(point·둔각)이다.
+    // spot·rect가 비추는 방향(view 공간 단위)과 tan(outer) — 0이면 원뿔 판정 없음(point·둔각),
+    // LightGridRectLightMarker면 rect 면 뒤 반공간 판정이다.
     Vec3d viewAxis{0.0, 0.0, 1.0};
     double tanConeAngle = 0.0;
 };
@@ -234,9 +248,15 @@ struct LightGridProjection {
 ROCKS_RENDERER_API LightGridProjection LightGridProjectionOf(const RenderView& view) noexcept;
 
 // GPU 광원 데이터 한 광원(ForwardLightFloat4Count개)을 묶는다(24.4절 표 — 위치는 카메라 상대).
+// contactShadows는 LightGridSettings::contactShadows다.
 ROCKS_RENDERER_API void PackForwardLightData(const RenderLightDesc& desc,
-                                             const Vec3d& cameraLocation,
-                                             shader::ShaderFloat4* out) noexcept;
+                                             const Vec3d& cameraLocation, shader::ShaderFloat4* out,
+                                             bool contactShadows = true) noexcept;
+
+// contact shadow 평가 대상 광원인가다(34.2절 RS10e1 — UE가 clustered 묶음에서 빼는 광원,
+// LightRendering.cpp:1492–1499: directional, 동적 그림자, 원본 길이 > 0). Rocks 광원 함수는 모두
+// atlas라 그 조건은 없다.
+ROCKS_RENDERER_API bool ContactShadowEligible(const RenderLightDesc& desc) noexcept;
 
 // CPU 참조 grid다(셀마다 개수와 시작, local index 목록 — 셀 순·광원 순). 넘침 처리는 하지 않는다
 // (용량과 무관한 전체 목록). 오류: 할당 실패.

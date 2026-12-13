@@ -26,8 +26,23 @@ struct RenderSceneFrame {
     Span<const render::RenderSceneId> removedScenes;
 };
 
-// 월드의 view를 채우는 함수다(참이면 view 하나 — 호스트가 플레이어 카메라를 넘긴다).
-using RenderSceneViewSource = bool (*)(void* user, World& world, render::ViewDesc& out) noexcept;
+// 한 World packet에 싣는 view 상한이다(Docs/Design/Renderer 41.6b절 RS14b — UE 에디터 4분할 +
+// 여유).
+inline constexpr uint32 RenderSceneMaxViewsPerWorld = 8;
+
+// 월드의 view를 채우는 함수다(Docs/Design/Renderer 41.6b절 RS14b). out은
+// RenderSceneMaxViewsPerWorld 칸이고 칸마다 월드 시계 시간(time·realTime·deltaTime)이 이미 채워져
+// 있다. 앞에서부터 채운 view 수를 돌려준다(0이면 view 없음 — 칸 수를 넘으면 계약 위반: BuildFrame이
+// Error·InvalidArgument). 같은 World의 viewport 여러 개는 view 여럿이다(ViewId는 장면 안에서 유일).
+//
+// 사용 예(호스트 — 플레이어 카메라 하나):
+//   static uint32 ViewsOf(void* user, World& world, Span<render::ViewDesc> out) noexcept {
+//       out[0].id = render::ViewId{SlotHandle{0, 1}};
+//       out[0].cameraLocation = camera.location;   // 크기·화각·출력 대상도 채운다
+//       return 1;
+//   }
+using RenderSceneViewSource = uint32 (*)(void* user, World& world,
+                                         Span<render::ViewDesc> out) noexcept;
 
 // 게임 lane과 렌더러 사이의 장면 연결이다(Docs/Design/Renderer 23.7절 RS0b4b). 렌더러 전역 메시·
 // 머티리얼·subsurface profile id 표(모든 월드의 사용자 수)를 갖고, 월드마다 RenderSceneSubsystem의
@@ -77,15 +92,16 @@ public:
     void RemoveWorld(RenderSceneSubsystem& world) noexcept;
 
     // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---
-    Result<render::RenderMeshId> UseMesh(AssetId mesh) noexcept;
-    void UnuseMesh(AssetId mesh) noexcept;
+    // 메시는 (에셋, LOD, 종류) 키마다 렌더 메시 하나다(Renderer 38.5d절 RS12d2).
+    Result<render::RenderMeshId> UseMesh(const RenderMeshKey& mesh) noexcept;
+    void UnuseMesh(const RenderMeshKey& mesh) noexcept;
     // material이 null이면 null id다(머티리얼 없음 — 기본 머티리얼로 대체).
     Result<render::RenderMaterialId> UseMaterial(AssetId material) noexcept;
     void UnuseMaterial(AssetId material) noexcept;
-    bool FindMesh(AssetId mesh, StaticMeshRenderInfo& out) const noexcept;
+    bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept;
     // 메시·머티리얼 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다(인스턴스 추가 조건 — null
     // 머티리얼은 참).
-    bool IsMeshSendable(AssetId mesh) const noexcept;
+    bool IsMeshSendable(const RenderMeshKey& mesh) const noexcept;
     bool IsMaterialSendable(AssetId material) const noexcept;
 
     // BuildFrame 뒤 Commit 전이다(그 사이 프리미티브·자원을 놓으면 Fatal — 계약).
@@ -191,7 +207,9 @@ private:
 
     // 사용자가 0이 된 뒤 렌더러 제거·자원 Release를 기다리는 항목이다.
     struct Retiring {
+        // 메시는 mesh, 나머지는 asset이다.
         AssetId asset{};
+        RenderMeshKey mesh{};
         SlotHandle slot;
         RetiringKind kind = RetiringKind::Mesh;
         // 렌더러에 제거를 실어야 한다(추가를 보냈던 것).
@@ -201,6 +219,8 @@ private:
         // 제거가 받아들여진 뒤의 lane 표지다(markerSet이 거짓이면 아직).
         render::LaneMarker marker;
         bool markerSet = false;
+        // 자원을 이미 놓았다(목록에서 지울 항목 — lane이 멈춘 종료 경로).
+        bool released = false;
     };
 
     // index 할당기다(index는 제거가 받아들여진 뒤 다시 쓴다 — generation을 올린다).
@@ -214,9 +234,19 @@ private:
 
     Result<SlotHandle> Allocate(SlotPool& pool) noexcept;
     void Free(SlotPool& pool, SlotHandle slot) noexcept;
-    Result<void> Use(HashMap<AssetId, Shared, AssetIdHash>& table, SlotPool& pool, AssetId asset,
-                     bool mesh, SlotHandle& out) noexcept;
-    void Unuse(HashMap<AssetId, Shared, AssetIdHash>& table, AssetId asset, bool mesh) noexcept;
+    // 공유 자원 사용자 규칙이다(메시 키·머티리얼 에셋 — 아래 키별 overload로 자원을 잡고 놓는다).
+    template <class Key, class KeyHash>
+    Result<void> Use(HashMap<Key, Shared, KeyHash>& table, SlotPool& pool, const Key& key,
+                     SlotHandle& out) noexcept;
+    template <class Key, class KeyHash>
+    void Unuse(HashMap<Key, Shared, KeyHash>& table, const Key& key) noexcept;
+    Result<void> AcquireShared(const RenderMeshKey& mesh) noexcept;
+    Result<void> AcquireShared(AssetId material) noexcept;
+    void ReleaseShared(const RenderMeshKey& mesh) noexcept;
+    void ReleaseShared(AssetId material) noexcept;
+    // 마지막 사용자를 놓을 때의 키별 일이다(머티리얼은 profile 사용자를 놓는다).
+    void OnLastUnuse(const RenderMeshKey& mesh, Retiring& entry) noexcept;
+    void OnLastUnuse(AssetId material, Retiring& entry) noexcept;
     void ReleaseResource(const Retiring& entry) noexcept;
     SlotPool& PoolOf(RetiringKind kind) noexcept;
     // 머티리얼의 profile 칸·override마다 사용자를 잡고 목록을 기록한다. 원자적이다(실패하면 이번에
@@ -238,7 +268,7 @@ private:
     RenderSceneResources& resources_;
     render::RenderLane& lane_;
     Array<RenderSceneSubsystem*> worlds_;
-    HashMap<AssetId, Shared, AssetIdHash> meshes_;
+    HashMap<RenderMeshKey, Shared, RenderMeshKeyHash> meshes_;
     HashMap<AssetId, Shared, AssetIdHash> materials_;
     // 텍스처 사용자 수다(Shared::users만 쓴다).
     HashMap<AssetId, Shared, AssetIdHash> textures_;

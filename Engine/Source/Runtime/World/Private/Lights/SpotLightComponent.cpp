@@ -19,8 +19,8 @@
 // 단계다.
 namespace rocks {
 
-float SpotLightComponent::ComputeLightBrightness() const noexcept {
-    return BrightnessWithUnits(light_math::InverseConeSolidAngle(CosHalfConeAngle()));
+float SpotLightComponent::BrightnessFromIntensity(float intensity) const noexcept {
+    return BrightnessWithUnits(intensity, light_math::InverseConeSolidAngle(CosHalfConeAngle()));
 }
 
 Result<void> SpotLightComponent::SetInnerConeAngle(float degrees) noexcept {

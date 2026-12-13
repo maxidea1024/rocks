@@ -20,6 +20,27 @@ Result<void> ShapeComponent::SetLineThickness(float thickness) noexcept {
     return Result<void>::Success();
 }
 
+bool ShapeComponent::WantsSystemState(SystemStateKind kind) const noexcept {
+    return kind == SystemStateKind::Render || PrimitiveComponent::WantsSystemState(kind);
+}
+
+Result<void> ShapeComponent::CreateSystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        return PrimitiveComponent::CreateSystemState(kind);
+    }
+
+    return visualizer_.Create(GetWorld(), Handle(), VisualizerKind());
+}
+
+void ShapeComponent::DestroySystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        PrimitiveComponent::DestroySystemState(kind);
+        return;
+    }
+
+    visualizer_.Destroy(HasWorld() ? &GetWorld() : nullptr);
+}
+
 ComponentBounds ShapeComponent::CalcBounds(const Transform& world) const noexcept {
     ComponentBounds local;
     (void)TryLocalBounds(local);

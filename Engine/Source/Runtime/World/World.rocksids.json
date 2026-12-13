@@ -1067,6 +1067,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LightComponent::contactShadowCastingIntensity_",
+      "id": "ab8d9ec85b524827aacdda5ad75420d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LightComponent::contactShadowLengthInWorldSpace_",
       "id": "1db6a14fb52f415395e483fa45bcf3e7",
       "aliases": [],
@@ -1081,8 +1088,57 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LightComponent::contactShadowNonCastingIntensity_",
+      "id": "c67fd8e8091940d9afffb4461705d6b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LightComponent::diffuseScale_",
       "id": "fa32f7bd3fe748708be0016157e4cc9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::disabledBrightness_",
+      "id": "906fb35e21114ccfb8bc18ca7a7c018a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::iesBrightnessScale_",
+      "id": "bd3827bed898486ab9a09ddd7e5b7868",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::iesTexture_",
+      "id": "c5bdc75406134635bf08156d5288bd87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::lightFunctionFadeDistance_",
+      "id": "373128f347d04716ad276ed839303328",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::lightFunctionMaterial_",
+      "id": "f59c3092c75a496cb9b7cb9dfc74b875",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::lightFunctionScale_",
+      "id": "b4dbfd1c50894005a2b290e6f9047869",
       "aliases": [],
       "retired": false
     },
@@ -1146,6 +1202,13 @@
       "kind": "field",
       "name": "rocks::LightComponent::temperature_",
       "id": "866814b10b3445c289974a1dd9d1f918",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::useIesBrightness_",
+      "id": "833e9e12bb0845d994c78a6856cf27f2",
       "aliases": [],
       "retired": false
     },
@@ -3265,8 +3328,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RectLightComponent::lightFunctionConeAngle_",
+      "id": "97e69e2de9db4eaeab5c07087b0f563d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RectLightComponent::sourceHeight_",
       "id": "f18c6eddbd544d91b3c0c03d6f3579f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RectLightComponent::sourceTextureOffset_",
+      "id": "9233c323014645e9846a73b64f3945e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RectLightComponent::sourceTextureScale_",
+      "id": "0fe1375393d14b26938d1ffd3695cc9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RectLightComponent::sourceTexture_",
+      "id": "b2a4fae8b0b04547a78964c08579a5ad",
       "aliases": [],
       "retired": false
     },

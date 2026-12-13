@@ -18,12 +18,12 @@ namespace rocks::editor {
 
 // Asset Browser 물음을 ToolElements 대화상자로 묻는다(Docs/Design/RocksStrata 22.5절 ST8a5b 1·4·6):
 // 삭제 확인은 CustomDialog(개수 + 고른 것 밖 참조자 목록 + 경고, [Delete|Force Delete][Cancel]),
-// 편집 버리기는 MessageDialog(YesNo), 실패는 MessageDialog(Ok, Error 범주)다. 임포트 충돌은
-// CustomDialog([Overwrite|Replace][Keep Both][Skip][Cancel] + 남은 파일이 있으면 "Apply to all
-// remaining" 체크), 임포트 실패 목록은 CustomDialog(Error 아이콘, [OK])다(23장 23.4절 세부 8). 한
-// 번에 대화상자 하나다(동작이 한 번에 하나라서 — 열린 채 또 물으면 Warning과 함께 앞 물음을
-// Cancel로 닫는다). 대화상자를 열지 못하면(모달 서비스 없음 등) Warning을 남기고 Cancel·아니오로
-// 답한다.
+// 편집 버리기와 폴더 삭제 확인(36장 36.3절 12)은 MessageDialog(YesNo), 실패는 MessageDialog(Ok,
+// Error 범주)다. 임포트 충돌은 CustomDialog([Overwrite|Replace][Keep Both][Skip][Cancel] + 남은
+// 파일이 있으면 "Apply to all remaining" 체크), 임포트 실패 목록은 CustomDialog(Error 아이콘,
+// [OK])다(23장 23.4절 세부 8). 한 번에 대화상자 하나다(동작이 한 번에 하나라서 — 열린 채 또 물으면
+// Warning과 함께 앞 물음을 Cancel로 닫는다). 대화상자를 열지 못하면(모달 서비스 없음 등) Warning을
+// 남기고 Cancel·아니오로 답한다.
 //
 // 사용 예(본체):
 //   auto prompter = SharedPtr<AssetBrowserDialogPrompter>::TryMake(allocator, allocator, shaper,
@@ -44,6 +44,8 @@ public:
     void ConfirmDelete(const AssetBrowserDeletePrompt& prompt,
                        DeleteCallback&& onAnswer) noexcept override;
     void ConfirmDiscard(usize dirtyCount, ConfirmCallback&& onAnswer) noexcept override;
+    void ConfirmDeleteFolders(const AssetBrowserFolderDeletePrompt& prompt,
+                              ConfirmCallback&& onAnswer) noexcept override;
     void ShowFailure(const AssetBrowserFailure& failure) noexcept override;
     void ResolveImportConflict(const AssetBrowserImportConflict& conflict,
                                ImportConflictCallback&& onAnswer) noexcept override;

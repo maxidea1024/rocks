@@ -13,8 +13,9 @@
 #include <UiFramework/Lists/ListView.h>
 
 // Asset Browser 본체의 열기·만들기 부분이다(Docs/Design/RocksStrata 24.5절 세부 9 — ST9a2b): 에셋
-// 두 번 누르기를 셸 종류 등록부(33장 STD146)로 넘기고, "New Folder"로 빈 폴더를 만든다(33.12절
-// 4 — 새 에셋은 AssetBrowserViewCreate.cpp).
+// 두 번 누르기를 셸 종류 등록부(33장 STD146)로 넘기고, Add 메뉴·자산 보기 New Folder를 검사한다
+// (33.12절 4 — 새 에셋은 AssetBrowserViewCreate.cpp, 임시 새 폴더·폴더 메뉴는
+// AssetBrowserViewFolders.cpp).
 namespace rocks::editor {
 
 namespace {
@@ -71,29 +72,6 @@ StringView AssetBrowserView::FolderPathAt(uint64 key) const noexcept {
     return entry.IsValid() && entry.folder ? model_.Folder(entry.index)->path.View() : StringView();
 }
 
-bool AssetBrowserView::CanCreateFolderAt(uint64 key) const noexcept {
-    const StringView path = FolderPathAt(key);
-    return !path.IsEmpty() && CanImportInto(path);
-}
-
-void AssetBrowserView::CreateFolderAt(uint64 key, uint32 user) noexcept {
-    RebuildIfStale();
-    if (!CanCreateFolderAt(key)) {
-        return;
-    }
-
-    // 모델 경로는 다음 Rebuild까지만 유효하다 — 동작이 복사한다.
-    actionUser_ = user;
-    auto started = actions_->CreateFolder(
-        FolderPathAt(key),
-        AssetBrowserActions::DoneCallback::CreateRaw(this, &AssetBrowserView::OnActionDone));
-    if (!started) {
-        Log::Warning(LogAssetBrowser,
-                     "The Asset Browser could not start to create a folder ({Error})",
-                     ErrorCodeName(started.Error()));
-    }
-}
-
 bool AssetBrowserView::CheckNewFolder(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView check) noexcept {
@@ -129,7 +107,8 @@ bool AssetBrowserView::CheckNewFolder(const PanelSelfCheckContext& context) noex
 
     add_->Close();
 
-    // 만들기: /Game/NewFolder, 다음은 NewFolder1 — 만든 카드를 고르고 이름 편집을 기다린다.
+    // 자산 보기 New Folder(36장 STD183): 디스크를 건드리지 않는 임시 카드가 골라지고 이름 편집을
+    // 연다. 기본 이름으로 확정하면 /Game/NewFolder, 다음 임시 카드는 NewFolder1이다.
     String first(allocator_);
     String second(allocator_);
     String renamed(allocator_);
@@ -142,30 +121,48 @@ bool AssetBrowserView::CheckNewFolder(const PanelSelfCheckContext& context) noex
         return passed;
     }
 
-    CreateFolderAt(0, 0);
-    const uint64 firstKey = model_.FindViewKeyByPath(first.View());
-    expect(firstKey != 0 && AssetView()->IsSelected(firstKey) && pendingKey_ == firstKey &&
-               pendingRename_,
-           "New Folder makes /Game/NewFolder, selects it and starts renaming");
-    CreateFolderAt(0, 0);
-    const uint64 secondKey = model_.FindViewKeyByPath(second.View());
-    expect(secondKey != 0 && pendingKey_ == secondKey &&
-               model_.FindViewKeyByPath(first.View()) != 0,
-           "a second New Folder makes /Game/NewFolder1");
-
-    // 배치하면 이름 편집이 열리고, 확정하면 그 폴더 이름이 바뀐다(빈 폴더 이동).
+    const AssetOperationHistory& history = session_.History();
+    const usize undoCount = history.UndoCount();
+    CreateFolderAt(0, false, 0);
+    const uint64 firstKey = folderCreateKey_;
+    const uint32 firstFolder = model_.FindFolderByPath(first.View());
+    expect(firstKey != 0 && !folderCreateInTree_ && firstFolder != AssetBrowserNoFolder &&
+               model_.Folder(firstFolder)->pending && AssetView()->IsSelected(firstKey) &&
+               pendingKey_ == firstKey && pendingRename_ && !CanCreateFolderAt(0),
+           "New Folder adds a selected temporary /Game/NewFolder card and starts naming it");
     ArrangePendingForSelfTest();
-    AssetBrowserAssetRow* row = AssetRowFor(secondKey);
+    AssetBrowserAssetRow* row = AssetRowFor(firstKey);
     ui::InlineEditableText* editor = row ? row->NameEditor() : nullptr;
     if (expect(editor != nullptr && editor->IsInEditMode(),
-               "the new folder card is in name editing")) {
+               "the temporary folder card is in name editing")) {
+        editor->ExitEditingMode();
+        CommitRename(firstKey, AssetBrowserNewFolderName, ui::TextCommitReason::Enter);
+    }
+
+    const uint64 madeKey = model_.FindViewKeyByPath(first.View());
+    const uint32 madeFolder = model_.FindFolderByPath(first.View());
+    expect(folderCreateKey_ == 0 && madeKey != 0 && madeFolder != AssetBrowserNoFolder &&
+               !model_.Folder(madeFolder)->pending && AssetView()->IsSelected(madeKey) &&
+               CurrentFolder() == game && history.UndoCount() == undoCount,
+           "Enter creates /Game/NewFolder, selects it and records no undo step");
+
+    // 다음 임시 카드는 NewFolder1이고, 다른 이름으로 확정하면 그 이름으로 만든다.
+    CreateFolderAt(0, false, 0);
+    const uint64 secondKey = folderCreateKey_;
+    expect(secondKey != 0 && secondKey == model_.FindViewKeyByPath(second.View()),
+           "a second New Folder is named NewFolder1");
+    ArrangePendingForSelfTest();
+    row = AssetRowFor(secondKey);
+    editor = row ? row->NameEditor() : nullptr;
+    if (expect(editor != nullptr && editor->IsInEditMode(),
+               "the second temporary folder card is in name editing")) {
         editor->ExitEditingMode();
         CommitRename(secondKey, SelfTestFolderName, ui::TextCommitReason::Enter);
     }
 
     expect(model_.FindViewKeyByPath(renamed.View()) != 0 &&
                model_.FindViewKeyByPath(second.View()) == 0,
-           "committing the name renames the new folder");
+           "committing a typed name creates the folder with that name");
     return passed;
 }
 

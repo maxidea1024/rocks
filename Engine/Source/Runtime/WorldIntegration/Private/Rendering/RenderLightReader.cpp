@@ -66,8 +66,9 @@ void FillFrame(const LightComponent& light, render::RenderLightDesc& desc) noexc
 }
 
 // 세 종류가 같이 쓰는 값이다(색 × 밝기 × 온도, scale, channel).
-void FillCommon(const LightComponent& light, render::RenderLightDesc& desc) noexcept {
-    LinearColor color = light.LinearLightColor() * light.ComputeLightBrightness();
+void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
+                const LightProfileBrightness& profile) noexcept {
+    LinearColor color = light.LinearLightColor() * light.ComputeLightBrightness(profile);
     if (light.UsesTemperature()) {
         color = color * LinearColor::FromColorTemperature(light.Temperature());
     }
@@ -83,15 +84,28 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc) noex
     desc.castShadows = light.CastsShadows() && light.CastsDynamicShadows() &&
                        light.Mobility() != ComponentMobility::Static;
     desc.transmission = light.HasTransmission();
+    // 볼륨 안개(Renderer 40.5a절 VF1 — UE LightComponent.cpp:1714 ≥ 0)다.
+    desc.volumetricScatteringIntensity = math::Max(light.VolumetricScatteringIntensity(), 0.0f);
+    desc.castVolumetricShadow = light.CastsVolumetricShadow();
     desc.shadowBias = light.ShadowBias();
     desc.shadowSlopeBias = light.ShadowSlopeBias();
     desc.shadowResolutionScale = light.ShadowResolutionScale();
     desc.shadowSharpen = light.ShadowSharpen();
+    // contact shadow(Renderer 34.2절 RS10e)다.
+    desc.contactShadowLength = light.ContactShadowLength();
+    desc.contactShadowLengthInWorldSpace = light.ContactShadowLengthInWorldSpace();
+    desc.contactShadowCastingIntensity = light.ContactShadowCastingIntensity();
+    desc.contactShadowNonCastingIntensity = light.ContactShadowNonCastingIntensity();
+    // 광원 함수 값(32.14.7절 RS9e4 — 머티리얼 handle은 장면 연결이 채운다)이다.
+    desc.lightFunctionScale = light.LightFunctionScale();
+    desc.lightFunctionFadeDistance = light.LightFunctionFadeDistance();
+    desc.lightFunctionDisabledBrightness = light.DisabledBrightness();
 }
 
 // point·spot 공통(반경, falloff, source 크기)이다.
-void FillPoint(const PointLightComponent& light, render::RenderLightDesc& desc) noexcept {
-    FillCommon(light, desc);
+void FillPoint(const PointLightComponent& light, render::RenderLightDesc& desc,
+               const LightProfileBrightness& profile) noexcept {
+    FillCommon(light, desc, profile);
     desc.attenuationRadius = light.AttenuationRadius();
     desc.falloffExponent = light.UsesInverseSquaredFalloff() ? 0.0f : light.LightFalloffExponent();
     desc.sourceRadius = light.SourceRadius();
@@ -167,9 +181,9 @@ void FillReflectionCapture(const ReflectionCaptureComponent& capture,
                            RenderLightRead& read) noexcept {
     render::RenderReflectionCaptureDesc& desc = read.capture;
     // 원천(30.3절 RS7b5a — UE ReflectionSourceType·Cubemap·SourceCubemapAngle)이다.
-    read.specifiedCubemap = capture.SourceType() == ReflectionSourceType::SpecifiedCubemap;
-    read.cubemap = read.specifiedCubemap ? capture.Cubemap().asset : AssetId{};
-    desc.source = read.specifiedCubemap ? render::RenderReflectionCaptureSource::SpecifiedCubemap
+    read.specifiedTexture = capture.SourceType() == ReflectionSourceType::SpecifiedCubemap;
+    read.texture = read.specifiedTexture ? capture.Cubemap().asset : AssetId{};
+    desc.source = read.specifiedTexture ? render::RenderReflectionCaptureSource::SpecifiedCubemap
                                         : render::RenderReflectionCaptureSource::CapturedScene;
     desc.sourceCubemapAngle = static_cast<double>(capture.SourceCubemapAngle());
     const Mat4d localToWorld = capture.WorldMatrix();
@@ -191,7 +205,8 @@ void FillReflectionCapture(const ReflectionCaptureComponent& capture,
 
 } // namespace
 
-RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
+RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
+                                const LightProfileBrightness& profile) noexcept {
     RenderLightRead read;
     // height fog(Renderer 28.2절 — UE FExponentialHeightFogSceneInfo 변환, SceneCore.cpp:399–407).
     if (TryRead<HeightFogComponent>(world, component, [&](HeightFogComponent& fog) noexcept {
@@ -220,6 +235,26 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
             desc.endDistance = settings.endDistance;
             desc.cutoffDistance = settings.fogCutoffDistance;
             desc.volumetricFog = settings.enableVolumetricFog;
+            // 볼륨 안개 값(Renderer 40.5a절 VF1 — UE SceneCore.cpp:404–430)이다.
+            desc.volumetricFogScatteringDistribution = math::Clamp(
+                settings.volumetricFogScatteringDistribution, -render::RenderVolumetricFogMaxPhaseG,
+                render::RenderVolumetricFogMaxPhaseG);
+            const LinearColor albedo = LinearColor::FromSRGB(settings.volumetricFogAlbedo);
+            desc.volumetricFogAlbedo = Vec3d(albedo.r, albedo.g, albedo.b);
+            desc.volumetricFogEmissive =
+                ToVector(settings.volumetricFogEmissive) * render::RenderVolumetricFogEmissiveScale;
+            desc.volumetricFogExtinctionScale = settings.volumetricFogExtinctionScale;
+            desc.volumetricFogDistance = math::Max(
+                settings.volumetricFogStartDistance + settings.volumetricFogDistance, 0.0f);
+            desc.volumetricFogStartDistance = settings.volumetricFogStartDistance;
+            desc.volumetricFogNearFadeInDistanceInv =
+                settings.volumetricFogNearFadeInDistance > 0.0f
+                    ? 1.0f / settings.volumetricFogNearFadeInDistance
+                    : render::RenderVolumetricFogNoNearFadeInv;
+            desc.volumetricFogStaticLightingScatteringIntensity =
+                settings.volumetricFogStaticLightingScatteringIntensity;
+            desc.overrideLightColorsWithFogInscatteringColors =
+                settings.overrideLightColorsWithFogInscatteringColors;
         })) {
         return read;
     }
@@ -236,6 +271,8 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
             read.role = RenderLightRole::Sky;
             read.sky.present = true;
             read.sky.color = ToVector(sky.LinearLightColor() * sky.Intensity());
+            read.sky.volumetricScatteringIntensity =
+                math::Max(sky.VolumetricScatteringIntensity(), 0.0f);
             read.sky.lowerHemisphereIsBlack = sky.IsLowerHemisphereBlack();
             read.sky.lowerHemisphereColor = ToVector(sky.LowerHemisphereColor());
             read.sky.lowerHemisphereCoverage = sky.LowerHemisphereColor().a;
@@ -247,18 +284,48 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
             read.sky.cubemapResolution =
                 sky.CubemapResolution() > 0 ? static_cast<uint32>(sky.CubemapResolution()) : 0u;
             read.sky.skyDistanceThreshold = static_cast<double>(sky.SkyDistanceThreshold());
-            read.specifiedCubemap = sky.SourceType() == SkyLightSourceType::SpecifiedCubemap;
-            read.sky.source = read.specifiedCubemap ? render::RenderSkyLightSource::SpecifiedCubemap
+            read.specifiedTexture = sky.SourceType() == SkyLightSourceType::SpecifiedCubemap;
+            read.sky.source = read.specifiedTexture ? render::RenderSkyLightSource::SpecifiedCubemap
                                                     : render::RenderSkyLightSource::CapturedScene;
             // 지정 cube(30.3절 RS7b5a — handle은 장면 연결이 채운다)다.
-            read.cubemap = read.specifiedCubemap ? sky.Cubemap().asset : AssetId{};
+            read.texture = read.specifiedTexture ? sky.Cubemap().asset : AssetId{};
             read.sky.sourceCubemapAngle = static_cast<double>(sky.SourceCubemapAngle());
         })) {
         return read;
     }
 
-    if (TryRead<RectLightComponent>(world, component, [&](RectLightComponent&) noexcept {
-            read.role = RenderLightRole::Unsupported;
+    // rect light(Renderer 32.14절 RS9e2b — UE FRectLightSceneProxy::GetLightShaderParameters): 색 ÷
+    // (0.5 × 너비 × 높이), 반 크기 = (너비, 높이) × 0.5, 역제곱, barn door는 cos(각)·길이다. 범위는
+    // setter가 지킨다(너비·높이 1 이상, 각 0–88, 길이 0.1 이상).
+    if (TryRead<RectLightComponent>(world, component, [&](RectLightComponent& rect) noexcept {
+            read.role = RenderLightRole::Light;
+            read.light.kind = render::RenderLightKind::Rect;
+            FillCommon(rect, read.light, profile);
+            read.profileTexture = rect.IesTexture().asset;
+            read.lightFunctionMaterial = rect.LightFunctionMaterial().asset;
+            // UE FRectLightSceneProxy LightFunctionConeAngleTangent(RectLightSceneProxy.cpp:25).
+            read.light.lightFunctionConeTan =
+                rect.LightFunctionConeAngle() > 0.0f
+                    ? math::Tan(math::DegreesToRadians(rect.LightFunctionConeAngle()))
+                    : 0.0f;
+            const double area = 0.5 * rect.SourceWidth() * rect.SourceHeight();
+            read.light.color = read.light.color * (1.0 / area);
+            read.light.attenuationRadius = rect.AttenuationRadius();
+            read.light.falloffExponent = 0.0f;
+            read.light.sourceRadius = 0.5f * rect.SourceWidth();
+            read.light.sourceLength = 0.5f * rect.SourceHeight();
+            read.light.rectBarnCosAngle = math::Cos(math::DegreesToRadians(rect.BarnDoorAngle()));
+            read.light.rectBarnLength = rect.BarnDoorLength();
+            // source texture(32.14.5절 RS9e2c — handle·크기는 장면 연결이 채운다).
+            read.texture = rect.SourceTexture().asset;
+            read.specifiedTexture = !read.texture.IsNull();
+            read.textureDimension = graphics::TextureDimension::Texture2D;
+            const Vec2 scale = rect.SourceTextureScale();
+            const Vec2 offset = rect.SourceTextureOffset();
+            read.light.rectSourceTextureScaleOffset[0] = scale.x;
+            read.light.rectSourceTextureScaleOffset[1] = scale.y;
+            read.light.rectSourceTextureScaleOffset[2] = offset.x;
+            read.light.rectSourceTextureScaleOffset[3] = offset.y;
         })) {
         return read;
     }
@@ -297,7 +364,9 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
     if (TryRead<SpotLightComponent>(world, component, [&](SpotLightComponent& spot) noexcept {
             read.role = RenderLightRole::Light;
             read.light.kind = render::RenderLightKind::Spot;
-            FillPoint(spot, read.light);
+            FillPoint(spot, read.light, profile);
+            read.profileTexture = spot.IesTexture().asset;
+            read.lightFunctionMaterial = spot.LightFunctionMaterial().asset;
             const SpotLightComponent::ConeAngles cone = spot.ClampedConeAngles();
             const float cosOuter = math::Cos(cone.outerRadians);
             const float cosInner = math::Cos(cone.innerRadians);
@@ -310,7 +379,9 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
     if (TryRead<PointLightComponent>(world, component, [&](PointLightComponent& point) noexcept {
             read.role = RenderLightRole::Light;
             read.light.kind = render::RenderLightKind::Point;
-            FillPoint(point, read.light);
+            FillPoint(point, read.light, profile);
+            read.profileTexture = point.IesTexture().asset;
+            read.lightFunctionMaterial = point.LightFunctionMaterial().asset;
         })) {
         return read;
     }
@@ -319,7 +390,9 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
         world, component, [&](DirectionalLightComponent& sun) noexcept {
             read.role = RenderLightRole::Light;
             read.light.kind = render::RenderLightKind::Directional;
-            FillCommon(sun, read.light);
+            // directional은 IES를 쓰지 않는다(UE와 같다 — profile 밝기도 넣지 않는다).
+            FillCommon(sun, read.light, LightProfileBrightness{});
+            read.lightFunctionMaterial = sun.LightFunctionMaterial().asset;
             // source 각은 반각의 sin이다(UE DirectionalLightComponent.cpp:402–403).
             read.light.sourceRadius =
                 math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceAngle()));

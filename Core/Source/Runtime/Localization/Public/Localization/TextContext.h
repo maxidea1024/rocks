@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Delegate.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Localization/Catalog.h>
 #include <Localization/Text.h>
 
@@ -18,6 +19,42 @@ inline constexpr usize MaxTextCultureChain = 8;
 
 // 원문 언어 문맥(TextContextSnapshot::Source)의 revision이다. 새로 만든 문맥은 2부터 받는다.
 inline constexpr uint64 SourceTextContextRevision = 1;
+
+// 해석이 맞는 번역을 찾지 못한 문구 하나다(Docs/Design/Localization 8.7절).
+struct TextTranslationMiss {
+    TextId id;
+    // 코드 문구(Loc)의 키다. 에셋 문구는 비어 있다. 알림을 받는 동안만 유효하다.
+    StringView key;
+    // 사슬 어느 단계에 같은 TextId가 있었으나 원문 revision이 달랐으면 참(낡은 번역), 어디에도
+    // 없었으면 거짓(없는 번역)이다.
+    bool stale = false;
+};
+
+// 해석이 번역을 찾지 못할 때마다 알림을 받는 쪽이다(8.7절 — TextService가 진단 로그와 Trace
+// 카운터에 쓴다). 문맥에 붙여 두면(TextContextSnapshot::Create) 그 문맥으로 푸는 모든 해석이
+// 부른다. 빈 사슬(원문 언어)과 맞는 번역을 찾은 문구는 부르지 않는다.
+//
+// - 여러 스레드의 해석이 동시에 부른다(구현이 스스로 동기화한다).
+// - 해석을 붙잡고 있으므로 짧게 끝내고, 안에서 ResolveText를 다시 부르지 않는다.
+// - 실패를 돌려주지 않는다 — 진단이 해석을 실패시키지 않는다.
+// - 번역을 고를 때 부르므로 그 뒤 해석 전체가 한도 등으로 실패해도 알림은 이미 갔다.
+// - 수명: 문맥이 SharedPtr로 공유해 쥐므로 공급자보다 오래 살아도 된다.
+//
+// 사용 예:
+//   class MissCounter final : public TextTranslationObserver {
+//       void OnTranslationMissing(const TextTranslationMiss& miss) noexcept override { ... }
+//   };
+class ROCKS_LOCALIZATION_API TextTranslationObserver {
+public:
+    virtual ~TextTranslationObserver() noexcept;
+
+    virtual void OnTranslationMissing(const TextTranslationMiss& miss) noexcept = 0;
+
+protected:
+    TextTranslationObserver() noexcept = default;
+    TextTranslationObserver(const TextTranslationObserver&) = delete;
+    TextTranslationObserver& operator=(const TextTranslationObserver&) = delete;
+};
 
 // 해석에 쓸 상태 한 묶음이다: 언어 사슬 순서의 catalog와 revision. 불변 데이터의 공유 핸들이라
 // 복사가 싸고(원자 참조 계수 하나, 실패하지 않는다) 여러 스레드에서 같이 읽어도 된다. 같은 핸들
@@ -42,10 +79,13 @@ public:
 
     // chain(앞이 먼저 보는 언어)을 붙잡은 새 문맥이다. 입력 snapshot은 이 호출 동안만 빌리고
     // 문맥이 각각 Clone해 쥔다. revision은 프로세스 전역 계수에서 새로 받는다(게시마다 새 문맥을
-    // 만든다 — 같은 값이 두 번 나오지 않는다). 빈 chain은 원문 언어다. 오류: chain이
-    // MaxTextCultureChain보다 길거나 무효 catalog가 있음 InvalidArgument, catalog Clone 실패는 그
-    // 오류, 문구 allocator 실패는 그 오류(기본 allocator면 Fatal — 4.8절).
-    static Result<TextContextSnapshot> Create(Span<const CatalogSnapshot> chain) noexcept;
+    // 만든다 — 같은 값이 두 번 나오지 않는다). 빈 chain은 원문 언어다. observer가 있으면 문맥이
+    // 공유해 쥐고 이 문맥의 해석이 못 찾은 번역마다 부른다(비어 있으면 알리지 않는다). 오류:
+    // chain이 MaxTextCultureChain보다 길거나 무효 catalog가 있음 InvalidArgument, catalog Clone
+    // 실패는 그 오류, 문구 allocator 실패는 그 오류(기본 allocator면 Fatal — 4.8절).
+    static Result<TextContextSnapshot>
+    Create(Span<const CatalogSnapshot> chain,
+           SharedPtr<TextTranslationObserver> observer = {}) noexcept;
 
     // 원문 언어 문맥이다(빈 chain, revision SourceTextContextRevision). 정적 저장소의 프로세스 수명
     // 객체라 할당하지 않고 늘 같은 문맥이다.
@@ -69,8 +109,9 @@ private:
 // text를 context의 언어로 푼 문자열과 진단이다(5.6절).
 //
 // - 번역: Localized 노드마다 사슬 앞에서부터 보며 같은 TextId이고 sourceRevision이 맞는 첫 번역을
-//   쓴다. 맞는 번역이 없으면 원문이다. 어느 단계에 같은 TextId가 있었으면 staleTranslations, 없었으면
-//   missingTranslations를 방문 횟수대로 센다. 빈 사슬(원문 언어)은 찾지 않고 세지 않는다.
+//   쓴다. 맞는 번역이 없으면 원문이다. 어느 단계에 같은 TextId가 있었으면 staleTranslations,
+//   없었으면 missingTranslations를 방문 횟수대로 센다. 문맥에 관찰자가 있으면 그때마다
+//   알린다(방문마다 — 거르기는 관찰자 몫). 빈 사슬(원문 언어)은 찾지 않고 세지도 알리지도 않는다.
 // - 읽기: Localized(코드·에셋 문구)와 그 번역은 서식 문법(Localization/TextPattern.h)으로 읽는다 —
 //   인자가 없어도 그렇다('{' 는 { ). Invariant·FromValue·Integer는 글자 그대로다. 숫자 인자와
 //   복수형은 임시 영어 규칙이다(묶음 , 3자리, 소수점 ., 실수는 소수 3자리까지 — 5.5절, LZ4가 언어별

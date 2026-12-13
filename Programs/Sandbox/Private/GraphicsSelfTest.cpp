@@ -128,6 +128,47 @@ bool rendererOnly = false;
 uint32 reloadDevices = 0;
 // 렌더 lane 검사의 엔진이 쓰는 프로세스 모듈 로더다(RunGraphicsSelfTest 동안 유효).
 ModuleLoader* selfTestModules = nullptr;
+// self-test 장치 이름이다(RunBackend 이름 — --self-test-device 표기는 소문자·공백 '-').
+constexpr const char* SelfTestDeviceNames[] = {
+    "D3D12",  "D3D12 WARP",      "D3D11", "D3D11 WARP", "OpenGL ES", "OpenGL ES on GL core",
+    "Vulkan", "Vulkan software", "Metal"};
+// --self-test-device로 고른 장치 이름이다(nullptr이면 모든 장치 — Renderer 22.11절).
+const char* selectedDevice = nullptr;
+
+// 장치 이름의 명령줄 표기(소문자, 공백은 '-')가 token과 같은가.
+bool GraphicsSelfTestDeviceTokenMatches(const char* name, StringView token) noexcept {
+    usize index = 0;
+    for (; name[index] != '\0'; ++index) {
+        if (index >= token.ByteCount()) {
+            return false;
+        }
+
+        char expected = name[index];
+        if (expected == ' ') {
+            expected = '-';
+        } else if (expected >= 'A' && expected <= 'Z') {
+            expected = static_cast<char>(expected - 'A' + 'a');
+        }
+        if (token.Data()[index] != expected) {
+            return false;
+        }
+    }
+    return index == token.ByteCount();
+}
+
+// 고른 장치가 없거나 name이 그 장치인가.
+bool GraphicsSelfTestDeviceSelected(const char* name) noexcept {
+    if (selectedDevice == nullptr) {
+        return true;
+    }
+
+    for (usize index = 0; selectedDevice[index] != '\0' || name[index] != '\0'; ++index) {
+        if (selectedDevice[index] != name[index]) {
+            return false;
+        }
+    }
+    return true;
+}
 
 void Check(bool condition, const char* backend, const char* what) noexcept {
     if (!condition) {
@@ -1004,14 +1045,30 @@ void Compare(const BackendResult& left, const BackendResult& right, const char* 
 void RunVulkan(Allocator& allocator, const graphics::DeviceDesc& base, BackendResult& hardware,
                BackendResult& software) noexcept {
     graphics::DeviceCreateReport report;
-    RunBackend("Vulkan", graphics::CreateVulkanDevice(allocator, base, &report), hardware, &report);
+    if (GraphicsSelfTestDeviceSelected("Vulkan")) {
+        RunBackend("Vulkan", graphics::CreateVulkanDevice(allocator, base, &report), hardware,
+                   &report);
+    }
+
     graphics::DeviceDesc desc = base;
     desc.preferSoftware = true;
-    RunBackend("Vulkan software", graphics::CreateVulkanDevice(allocator, desc, &report), software,
-               &report);
+    if (GraphicsSelfTestDeviceSelected("Vulkan software")) {
+        RunBackend("Vulkan software", graphics::CreateVulkanDevice(allocator, desc, &report),
+                   software, &report);
+    }
 }
 
 } // namespace
+
+bool SelectGraphicsSelfTestDevice(StringView token) noexcept {
+    for (const char* name : SelfTestDeviceNames) {
+        if (GraphicsSelfTestDeviceTokenMatches(name, token)) {
+            selectedDevice = name;
+            return true;
+        }
+    }
+    return false;
+}
 
 int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuValidation,
                         GraphicsSelfTestScope scope) noexcept {
@@ -1052,19 +1109,33 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     BackendResult vulkanSoftware(allocator);
     BackendResult metal(allocator);
     graphics::DeviceCreateReport report;
-    RunBackend("D3D12", graphics::CreateD3D12Device(allocator, desc, &report), d3d12, &report);
+    if (GraphicsSelfTestDeviceSelected("D3D12")) {
+        RunBackend("D3D12", graphics::CreateD3D12Device(allocator, desc, &report), d3d12, &report);
+    }
+
     graphics::DeviceDesc software = desc;
     software.preferSoftware = true;
-    RunBackend("D3D12 WARP", graphics::CreateD3D12Device(allocator, software, &report), warp,
-               &report);
-    if (!engineShadersOnly && !texturesOnly) {
+    if (GraphicsSelfTestDeviceSelected("D3D12 WARP")) {
+        RunBackend("D3D12 WARP", graphics::CreateD3D12Device(allocator, software, &report), warp,
+                   &report);
+    }
+
+    // 생성 실패·검증 계층 probe는 장치 하나만 고른 실행에서는 건너뛴다(Renderer 22.11절).
+    const bool probes = !engineShadersOnly && !texturesOnly && selectedDevice == nullptr;
+    if (probes) {
         RunD3D12CreateReportProbe(allocator);
     }
 
-    RunBackend("D3D11", graphics::CreateD3D11Device(allocator, desc, &report), d3d11, &report);
-    RunBackend("D3D11 WARP", graphics::CreateD3D11Device(allocator, software, &report), d3d11Warp,
-               &report);
-    if (!engineShadersOnly && !texturesOnly) {
+    if (GraphicsSelfTestDeviceSelected("D3D11")) {
+        RunBackend("D3D11", graphics::CreateD3D11Device(allocator, desc, &report), d3d11, &report);
+    }
+
+    if (GraphicsSelfTestDeviceSelected("D3D11 WARP")) {
+        RunBackend("D3D11 WARP", graphics::CreateD3D11Device(allocator, software, &report),
+                   d3d11Warp, &report);
+    }
+
+    if (probes) {
         RunD3D11ValidationProbe("D3D11", graphics::CreateD3D11Device(allocator, desc));
         RunD3D11ValidationProbe("D3D11 WARP", graphics::CreateD3D11Device(allocator, software));
     }
@@ -1074,20 +1145,28 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
 #if SANDBOX_OPENGL
     graphics::OpenGLDeviceOptions esProfile;
     esProfile.contextProfile = graphics::OpenGLContextProfile::EsProfile;
-    RunBackend("OpenGL ES", graphics::CreateOpenGLDevice(allocator, desc, esProfile, &report),
-               glesProfile, &report);
+    if (GraphicsSelfTestDeviceSelected("OpenGL ES")) {
+        RunBackend("OpenGL ES", graphics::CreateOpenGLDevice(allocator, desc, esProfile, &report),
+                   glesProfile, &report);
+    }
+
     graphics::OpenGLDeviceOptions desktopCore;
     desktopCore.contextProfile = graphics::OpenGLContextProfile::DesktopCore;
-    RunBackend("OpenGL ES on GL core",
-               graphics::CreateOpenGLDevice(allocator, desc, desktopCore, &report), glesDesktop,
-               &report);
+    if (GraphicsSelfTestDeviceSelected("OpenGL ES on GL core")) {
+        RunBackend("OpenGL ES on GL core",
+                   graphics::CreateOpenGLDevice(allocator, desc, desktopCore, &report), glesDesktop,
+                   &report);
+    }
 #else
     printf("  [NOT RUN] OpenGL ES: the GLES31_PC preview is kept out of Release Windows "
            "executables\n");
 #endif
     RunVulkan(allocator, desc, vulkan, vulkanSoftware);
     // macOS Apple silicon의 Metal이다(다른 OS에서는 Unsupported로 NOT RUN).
-    RunBackend("Metal", graphics::CreateMetalDevice(allocator, desc, &report), metal, &report);
+    if (GraphicsSelfTestDeviceSelected("Metal")) {
+        RunBackend("Metal", graphics::CreateMetalDevice(allocator, desc, &report), metal, &report);
+    }
+
     // 엔진 셰이더 probe의 장치 사이 대조(Docs/Design/EngineShaders 8.5절)와 coverage 사유.
     failures += ReportEngineShaderCrossDevice();
     if (engineShadersOnly || cookedShadersOnly || texturesOnly || shaderReloadOnly ||

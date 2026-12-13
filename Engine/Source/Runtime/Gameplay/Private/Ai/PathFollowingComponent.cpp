@@ -1,8 +1,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
+#include <Gameplay/Ai/AiMessage.h>
 #include <Gameplay/Ai/PathFollowingComponent.generated.h>
 #include <Gameplay/Ai/PathFollowingComponent.h>
 #include <Gameplay/Controller.generated.h>
@@ -73,7 +75,8 @@ Quatd PathFollowingActorQuat(World& world, ObjectHandle actor) noexcept {
 
 PathFollowingComponent::PathFollowingComponent(Allocator& allocator) noexcept
     : PathFollowingAgentComponent(allocator), requestFinished(allocator), path_(allocator),
-      filter_(allocator), pendingPath_(allocator), locationSamples_(allocator) {
+      filter_(allocator), pendingPath_(allocator), locationSamples_(allocator),
+      lockAllocator_(&allocator) {
     // UE bTickComponentOnlyWhenMoving: Tick은 등록하되 Moving일 때만 켠다(SetStatus).
     PrimaryTick().tick = true;
     (void)SetTickEnabled(false);
@@ -411,6 +414,46 @@ void PathFollowingComponent::ResumeMove(AiRequestId id) noexcept {
     }
 }
 
+void PathFollowingComponent::LockResource(AiRequestPriority priority) noexcept {
+    // UE LockResource(PFC:1936). UE 로그는 이름 enum에 Status를 넘긴다(잘못) — 잠긴 우선순위를
+    // 쓴다.
+    const bool wasLocked = resourceLock_.IsLocked();
+    resourceLock_.SetLock(priority);
+    if (wasLocked) {
+        return;
+    }
+
+    String names(*lockAllocator_);
+    if (auto described = resourceLock_.DescribeLockPriorities(names); !described) {
+        Log::Error(LogGameplay, "Path following can't describe its resource lock: {Error}",
+                   ErrorCodeName(described.Error()));
+    } else {
+        Log::Info(LogGameplay, "Locking Move by source {Names}", names.View());
+    }
+
+    PauseMove();
+}
+
+void PathFollowingComponent::ClearResourceLock(AiRequestPriority priority) noexcept {
+    // UE ClearResourceLock(PFC:1949).
+    const bool wasLocked = resourceLock_.IsLocked();
+    resourceLock_.ClearLock(priority);
+    if (wasLocked && !resourceLock_.IsLocked()) {
+        Log::Info(LogGameplay, "Unlocking Move");
+        ResumeMove();
+    }
+}
+
+void PathFollowingComponent::ForceUnlockResource() noexcept {
+    // UE ForceUnlockResource(PFC:1961).
+    const bool wasLocked = resourceLock_.IsLocked();
+    resourceLock_.ForceClearAllLocks();
+    if (wasLocked) {
+        Log::Info(LogGameplay, "Unlocking Move - forced");
+        ResumeMove();
+    }
+}
+
 bool PathFollowingComponent::IsOnPath() const noexcept {
     // UE IsOnPath(PFC:1536): 통로가 빈 직선 경로는 늘 경로 위다.
     if (!HasValidPath()) {
@@ -488,7 +531,33 @@ void PathFollowingComponent::OnPathFinished(const PathFollowingResult& result) n
     if (HasWorld()) {
         World& world = GetWorld();
         requestFinished.Broadcast({world.Objects(), world.Access(), Handle()}, finished, result);
+        SendMoveFinishedMessage(world, finished, result);
     }
+}
+
+void PathFollowingComponent::SendMoveFinishedMessage(World& world, AiRequestId finished,
+                                                     const PathFollowingResult& result) noexcept {
+    // UE OnPathFinished: 주인 Controller의 brain에 MoveFinished 메시지(flag는 결과 flag 하위 8
+    // bit)를 보낸다(Docs/Design/AiRuntime 4.10절). 주인이 Controller가 아니면 보내지 않는다(UE
+    // Cast<AController>).
+    const ObjectHandle owner = GetOwner();
+    if (owner.IsNull() || !world.Resolve<Controller>(owner)) {
+        return;
+    }
+
+    NamePool* names = world.Objects().Names();
+    auto name = names ? names->TryIntern(AiMessageNames::MoveFinished)
+                      : Result<Name>::Failure(ErrorCode::NotReady);
+    if (!name) {
+        Log::Warning(LogGameplay, "Path following can't name the move finished message: {Error}",
+                     ErrorCodeName(name.Error()));
+        return;
+    }
+
+    AiMessage message(name.Value(), Handle(), finished,
+                      result.IsSuccess() ? AiMessageStatus::Success : AiMessageStatus::Failure);
+    message.SetFlags(static_cast<uint8>(result.flags & NumericLimits<uint8>::Max()));
+    SendAiMessage(world, owner, message);
 }
 
 bool PathFollowingComponent::ShouldStopMovementOnPathFinished() const noexcept {

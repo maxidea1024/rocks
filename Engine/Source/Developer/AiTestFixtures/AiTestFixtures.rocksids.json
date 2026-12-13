@@ -59,6 +59,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ai_fixture::TestDecorator::notify",
+      "id": "da2dab2ec4484ccf8cdbb937d18bed91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ai_fixture::TestDecorator::tickIntervals",
       "id": "e75788c169a140e79cd6b6149082ab13",
       "aliases": [],
@@ -87,6 +94,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ai_fixture::TestService::notify",
+      "id": "20537e4a01174e229bfe0ada03936584",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ai_fixture::TestTask::failCreate",
       "id": "117af90355744717995d1ec1afa43b3f",
       "aliases": [],
@@ -103,6 +117,13 @@
       "kind": "field",
       "name": "rocks::ai_fixture::TestTask::memorySize",
       "id": "2a1b2fcb2b5b455c9d7632ce96f798bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestTask::notify",
+      "id": "9b9a7acf6367416890ce37e5943164f9",
       "aliases": [],
       "retired": false
     },

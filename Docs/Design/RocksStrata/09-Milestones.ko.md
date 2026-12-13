@@ -16,8 +16,8 @@
 | ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(끝 — 25장), ST5d 명령·단축키(끝 — 26장), ST5e 알림·대화상자(끝 — 27장), ST5f 진행 표시·Element Tree(ST5f1–ST5f6 끝 — 28장, 설정 화면 ST5g — 31장 설계, 자동 저장 복구 ST5h) | SP-AP3(ST5f 진행 표시) |
 | ST6 | Inspector | 끝 | 설계 29장(ST6b1–ST6e), ST6b1·ST6b2a·ST6b2b·ST6b2c·ST6b3a·ST6b3b1·ST6b3b2·ST6b3b3·ST6b3c1·ST6b3c2·ST6b3c3·ST6b3d1·ST6b3d2·ST6b3d3·ST6b3d4·ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2·ST6d3a·ST6d3b·ST6d3c·ST6e1·ST6e2·ST6e3·ST6b3b4 끝(2026-12-12 — ST6b3b4는 Core PathDuplicateElement 포함) | SP-UI6·SP-RF3·SP-WD2·ST4b 풀림(2026-12-11 확인), SP-RF9 풀림(ST6c2에서 더함) |
 | ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 끝 | 설계 30장(ST7a1–ST7e 끝, 2026-12-11) | SP-B3·SP-B4(ST7a·ST7b가 그 일이다) |
-| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(진행 표시 제외 — 설계 23장, ST8c1–ST8c4, 끝), ST8d 종류 등록·선택기·참조 보기(설계 33장 — ST8d1–ST8d6, 끝) | SP-RN4(b), SP-AP3(c의 진행 표시) |
-| ST9 | Level 편집: Outliner, viewport, gizmo | 일부 가능 | ST9a Outliner·Level 열기·저장(끝 — 24장) | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
+| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(설계 23장, ST8c1–ST8c4 끝, ST8c5 진행 창·취소), ST8d 종류 등록·선택기·참조 보기(설계 33장 — ST8d1–ST8d6, 끝) | SP-RN4(b), SP-AP3(c의 진행 표시) |
+| ST9 | Level 편집: Outliner, viewport, gizmo | 일부 가능 | ST9a Outliner·Level 열기·저장(끝 — 24장), PA 폴더 트리 메뉴·Actor 배치·Outliner 메뉴(36장 — PA1–PA4 막힘 없음, PA5–PA7 뒤) | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
 | ST10 | Tryout | 일부 가능 | ST10a 설계(35장) 끝, ST10b1 레벨 복제·ST10b2 세션·ST10b3 셸 Play·Stop·ST10c Pause·Skip 끝, 다음 ST10d(세션 여럿·화면 — SP-IN1·SP-RN5 대기) | SP-WD3(이 세션), SP-GM1·SP-AS5(ST10b2), SP-IN1·SP-RN1(화면·입력) |
 | ST11 | 통합 gate: import → edit → save → cook → run | 대기 | — | SP-B6, ST5–ST10 |
 | ST12 | 에셋 편집기(머티리얼·Widget·곡선·스크립트 등) | 대기 | — | 종류별(묶음 F) |
@@ -54,7 +54,7 @@ ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ───────────�
 
 | 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
 |---|---|---|---|
-| ST4 편집 기반 | **ST4a** 상세 스펙(이 폴더에 장 추가, 교차 검증): Transaction 기록 형식, 묶음, 메모리 예산, 문서·revision, 저장과 자동 저장·journal 복구 — 가능. **ST4b** `Engine/Source/Editor/EditorBackend` 모듈과 값 변경 Transaction(속성 경로 + 이전·새 값, undo/redo, drag 묶음), 정책 `editor-backend-headless` — 가능(리플렉션 시험 객체와 에셋 객체로 검증). **ST4c** 구조 변경 patch(생성·삭제·부모 바꾸기·컴포넌트 추가·프리팹 구조 override) — 대기(SP-WD1). **ST4d** 선택 집합, typed 명령과 검증기(revision 충돌 응답) — 가능(SP-WD1 풀림, 상세 설계 18장). **ST4e** 편집 문서(열기·수정 표시·원자 저장·외부 변경 감지·자동 저장) — 에셋 문서는 가능, World 문서는 대기(SP-AS2). **ST4f** 노드 그래프 patch 연결 — 대기(노드 그래프 NG4와 함께) | 일부 가능 | `EditorTests`에서 창·장치 없이: 값·구조 변경의 undo/redo 왕복 뒤 객체 그래프가 원래와 같다(직렬화 비교), 묶음은 undo 하나, 예산 초과 때 오래된 기록부터 버린다, 삭제 객체가 예산 밖에서 root로 남지 않는다, revision 충돌이 `Conflict`로 돌아온다 |
+| ST4 편집 기반 | **ST4a** 상세 스펙(이 폴더에 장 추가, 교차 검증): Transaction 기록 형식, 묶음, 메모리 예산, 문서·revision, 저장과 자동 저장·journal 복구 — 가능. **ST4b** `Engine/Source/Editor/EditorBackend` 모듈과 값 변경 Transaction(속성 경로 + 이전·새 값, undo/redo, drag 묶음), 정책 `editor-backend-headless` — 가능(리플렉션 시험 객체와 에셋 객체로 검증). **ST4c** 구조 변경 patch(생성·삭제·부모 바꾸기·컴포넌트 추가·프리팹 구조 override) — 대기(SP-WD1). **ST4d** 선택 집합, typed 명령과 검증기(revision 충돌 응답) — 가능(SP-WD1 풀림, 상세 설계 18장). **ST4e** 편집 문서(열기·수정 표시·원자 저장·외부 변경 감지·자동 저장) — 에셋 문서는 가능, World 문서는 대기(SP-AS2). **ST4f** 노드 그래프 patch 연결 — 완료([노드 그래프](../NodeGraph/08-ChangesUndo.ko.md) 8.7절 NG4와 같은 단계) | 일부 가능 | `EditorTests`에서 창·장치 없이: 값·구조 변경의 undo/redo 왕복 뒤 객체 그래프가 원래와 같다(직렬화 비교), 묶음은 undo 하나, 예산 초과 때 오래된 기록부터 버린다, 삭제 객체가 예산 밖에서 root로 남지 않는다, revision 충돌이 `Conflict`로 돌아온다 |
 
 #### 묶음 C — 셸과 속성 편집
 
@@ -74,7 +74,7 @@ ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ───────────�
 
 | 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
 |---|---|---|---|
-| ST9 Level 편집 | **ST9a** `Engine/Source/Editor/LevelEditor` 모듈의 Outliner(실제 World 연결, 선택·이름 바꾸기·부모 바꾸기·삭제를 backend 명령으로, UiDemo 견본 이전)와 Level 열기·저장 — 완료(ST9a5까지 — SP-AS2·SP-WD1·SP-WD2·ST4c·d 끝 — ST4c4 프리팹 구조 명령만 PF3 대기, 설계 24장 — ST9a1–ST9a5). **ST9b** `Engine/Source/Editor/EditorViewport` 모듈: viewport Element, 편집 카메라, 장면 그리기 — 대기(SP-RN1·SP-RN3). **ST9c** picking, gizmo, 격자, 선택 외곽선, 끌어서 배치 — 대기(SP-RN2 스펙부터) | 대기 | Level을 열어 객체를 고르고 옮기고 저장한 뒤 다시 열면 같다. viewport와 Outliner·Inspector의 선택이 같다. gizmo drag는 undo 하나다 |
+| ST9 Level 편집 | **ST9a** `Engine/Source/Editor/LevelEditor` 모듈의 Outliner(실제 World 연결, 선택·이름 바꾸기·부모 바꾸기·삭제를 backend 명령으로, UiDemo 견본 이전)와 Level 열기·저장 — 완료(ST9a5까지 — SP-AS2·SP-WD1·SP-WD2·ST4c·d 끝 — ST4c4 프리팹 구조 명령만 PF3 대기, 설계 24장 — ST9a1–ST9a5). **ST9b** `Engine/Source/Editor/EditorViewport` 모듈: viewport Element, 편집 카메라, 장면 그리기 — 설계 37장(ST9b1–ST9b3 막힘 없음, ST9b4는 SP-AS5 대기 — SP-RN1·SP-RN3은 RS14로 풀림). **ST9c** picking, gizmo, 격자, 선택 외곽선, 끌어서 배치 — 대기(SP-RN2 스펙부터) | 대기 | Level을 열어 객체를 고르고 옮기고 저장한 뒤 다시 열면 같다. viewport와 Outliner·Inspector의 선택이 같다. gizmo drag는 undo 하나다 |
 | ST10 Tryout | **ST10a** 상세 스펙(전체 계획 22.6절 배정). **ST10b** World 복제와 session, Play·Stop. **ST10c** Pause·Resume·SingleStep, 입력 초점 전환. **ST10d** 복수 session 격리, 변경 반영 | 대기 | 전체 계획 PI01–PI06 |
 | ST11 통합 gate | Windows·macOS에서 import → edit → save → cook → run 한 줄 흐름. 쿠킹은 Strata가 쿠커 프로그램(Commandlet)을 별도 프로세스로 띄운다([빌드 타깃](../BuildTargets/03-Design/03.10-CookerModuleSet.ko.md) 3.10절). macOS 창·IME·DPI 확인 | 대기 | 전체 계획 M3 gate, UI 툴킷 UT4 완료 판정 |
 

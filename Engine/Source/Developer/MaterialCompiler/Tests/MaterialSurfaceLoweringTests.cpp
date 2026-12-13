@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialSchema/MaterialContextValue.h>
@@ -169,6 +170,208 @@ TEST(MaterialSurface_ClearCoatBottomNormalSetting) {
         REQUIRE(WriteMaterialSource(env.allocator, out.module, Traits(), TestAssetId, MainGraphId,
                                     source));
         CHECK(!HasText(source.text.View(), "CLEAR_COAT_BOTTOM_NORMAL"));
+    }
+}
+
+// Forward+ screen-space 반사 설정(Renderer 34.2절 RS10d — UE MOBILE_USE_SSR): Surface 불투명·
+// masked이고 fully rough가 아니며 Unlit 밖 모델을 내는 번역만 칸을 읽고 정의
+// FORWARD_SCREEN_SPACE_REFLECTIONS·traits(Off·On)를 낸다. Unlit·반투명·fully rough는 읽지 않는다
+// (traits None).
+TEST(MaterialSurface_ForwardScreenSpaceReflectionsSetting) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const MaterialTargetFieldMask field =
+        ToMask(MaterialTargetField::ForwardScreenSpaceReflections);
+    for (uint32 setting = 0; setting < 2; ++setting) {
+        MaterialTranslationTarget target;
+        target.forwardScreenSpaceReflections = setting == 1;
+        const BlendMode blends[] = {BlendMode::Opaque, BlendMode::Masked};
+        for (const BlendMode blend : blends) {
+            GraphFixture fixture(env);
+            const Guid preset = AddPreset(fixture, ShadingModelPreset::DefaultLit);
+            fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+            MaterialTranslation out(env.allocator);
+            REQUIRE(Translate(fixture, Traits(blend), out, target));
+            REQUIRE(out.succeeded);
+            CHECK((out.consultedTarget & field) != 0);
+            CHECK(out.forwardScreenSpaceReflections ==
+                  (setting == 1 ? ForwardScreenSpaceReflectionUse::On
+                                : ForwardScreenSpaceReflectionUse::Off));
+            MaterialGeneratedSource source(env.allocator);
+            REQUIRE(WriteMaterialSource(env.allocator, out.module, Traits(blend), TestAssetId,
+                                        MainGraphId, source));
+            CHECK(HasText(source.text.View(),
+                          setting == 1
+                              ? StringView("#define FORWARD_SCREEN_SPACE_REFLECTIONS 1\n")
+                              : StringView("#define FORWARD_SCREEN_SPACE_REFLECTIONS 0\n")));
+            MaterialShaderTraits traits(env.allocator);
+            REQUIRE(
+                MakeMaterialShaderTraits(out, Traits(blend), MaterialQualityLevel::None, traits));
+            CHECK(traits.forwardScreenSpaceReflections == out.forwardScreenSpaceReflections);
+        }
+
+        MaterialTraitsDesc rough = Traits();
+        rough.fullyRough = true;
+        const struct {
+            ShadingModelPreset preset;
+            MaterialTraitsDesc traits;
+        } skipped[] = {{ShadingModelPreset::Unlit, Traits()},
+                       {ShadingModelPreset::DefaultLit, Traits(BlendMode::Translucent)},
+                       {ShadingModelPreset::DefaultLit, rough}};
+        for (const auto& entry : skipped) {
+            GraphFixture fixture(env);
+            const Guid preset = AddPreset(fixture, entry.preset);
+            fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+            MaterialTranslation out(env.allocator);
+            REQUIRE(Translate(fixture, entry.traits, out, target));
+            REQUIRE(out.succeeded);
+            CHECK((out.consultedTarget & field) == 0);
+            CHECK(out.forwardScreenSpaceReflections == ForwardScreenSpaceReflectionUse::None);
+            MaterialGeneratedSource source(env.allocator);
+            REQUIRE(WriteMaterialSource(env.allocator, out.module, entry.traits, TestAssetId,
+                                        MainGraphId, source));
+            CHECK(!HasText(source.text.View(), "FORWARD_SCREEN_SPACE_REFLECTIONS"));
+        }
+    }
+}
+
+// 반투명 contact shadow(Renderer 34.2절 RS10f — UE MATERIAL_CONTACT_SHADOWS): traits
+// contactShadows인 반투명 blend(Translucent·Additive·Modulate)만 정의 MATERIAL_CONTACT_SHADOWS 1을
+// 내고, 불투명·masked나 끈 반투명은 정의하지 않는다(원문이 전과 같다).
+TEST(MaterialSurface_TranslucentContactShadowsDefine) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        BlendMode blend;
+        bool contactShadows;
+        bool defined;
+    } cases[] = {{BlendMode::Translucent, true, true}, {BlendMode::Additive, true, true},
+                 {BlendMode::Modulate, true, true},    {BlendMode::Translucent, false, false},
+                 {BlendMode::Opaque, true, false},     {BlendMode::Masked, true, false}};
+    for (const auto& entry : cases) {
+        MaterialTraitsDesc traits = Traits(entry.blend);
+        traits.contactShadows = entry.contactShadows;
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, ShadingModelPreset::DefaultLit);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, traits, out, MaterialTranslationTarget{}));
+        REQUIRE(out.succeeded);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(WriteMaterialSource(env.allocator, out.module, traits, TestAssetId, MainGraphId,
+                                    source));
+        CHECK(HasText(source.text.View(), "#define MATERIAL_CONTACT_SHADOWS 1\n") == entry.defined);
+        CHECK(entry.defined || !HasText(source.text.View(), "MATERIAL_CONTACT_SHADOWS"));
+        CHECK(out.contactShadows == entry.defined);
+        MaterialShaderTraits shaderTraits(env.allocator);
+        REQUIRE(MakeMaterialShaderTraits(out, traits, MaterialQualityLevel::None, shaderTraits));
+        CHECK(shaderTraits.contactShadows == entry.defined);
+    }
+}
+
+// ThinTranslucent 머티리얼 설정(Translucent·Surface ForwardShading — UE 규칙을 지킨다)이다.
+MaterialTraitsDesc ThinTranslucentTraits() noexcept {
+    MaterialTraitsDesc traits = Traits(BlendMode::Translucent);
+    traits.translucency.lightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
+    return traits;
+}
+
+// 형식 dual-source 블렌드(Renderer 32.12절 RS9d2): ThinTranslucent를 내는 번역만 번역 대상 칸을
+// 읽고 생성 정의 DUAL_SOURCE_COLOR_BLENDING_ENABLED로 낸다. 다른 모델은 칸을 읽지 않는다.
+TEST(MaterialSurface_ThinTranslucentDualSourceSetting) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const MaterialTargetFieldMask field = ToMask(MaterialTargetField::DualSourceBlending);
+    for (uint32 setting = 0; setting < 2; ++setting) {
+        MaterialTranslationTarget target;
+        target.dualSourceBlending = setting == 1;
+        {
+            GraphFixture fixture(env);
+            const Guid preset = AddPreset(fixture, ShadingModelPreset::ThinTranslucent);
+            fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+            MaterialTranslation out(env.allocator);
+            REQUIRE(Translate(fixture, ThinTranslucentTraits(), out, target));
+            REQUIRE(out.succeeded);
+            CHECK((out.consultedTarget & field) != 0);
+            MaterialGeneratedSource source(env.allocator);
+            REQUIRE(WriteMaterialSource(env.allocator, out.module, ThinTranslucentTraits(),
+                                        TestAssetId, MainGraphId, source));
+            CHECK(HasText(source.text.View(),
+                          setting == 1
+                              ? StringView("#define DUAL_SOURCE_COLOR_BLENDING_ENABLED 1\n")
+                              : StringView("#define DUAL_SOURCE_COLOR_BLENDING_ENABLED 0\n")));
+        }
+
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, ShadingModelPreset::DefaultLit);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(Translate(fixture, Traits(BlendMode::Translucent), out, target));
+        REQUIRE(out.succeeded);
+        CHECK((out.consultedTarget & field) == 0);
+        REQUIRE(WriteMaterialSource(env.allocator, out.module, Traits(BlendMode::Translucent),
+                                    TestAssetId, MainGraphId, source));
+        CHECK(!HasText(source.text.View(), "DUAL_SOURCE_COLOR_BLENDING_ENABLED"));
+    }
+}
+
+// ThinTranslucent 규칙(Renderer 32.12절 RS9d2 — UE MaterialShared.cpp:6451–6475): 불투명 블렌드,
+// Surface ForwardShading이 아닌 조명 방식, AfterMotionBlur pass는 출력 노드 위치의 오류 하나다.
+// Substrate thin slab(thinSurface)은 고전 규칙 밖이다.
+TEST(MaterialSurface_ThinTranslucentRules) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto translate = [&](const MaterialTraitsDesc& traits,
+                               MaterialTranslation& out) noexcept {
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, ShadingModelPreset::ThinTranslucent);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        return Translate(fixture, traits, out).IsOk();
+    };
+
+    {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(ThinTranslucentTraits(), out));
+        CHECK(out.succeeded && CountErrors(out) == 0);
+    }
+
+    MaterialTraitsDesc broken[3] = {ThinTranslucentTraits(), ThinTranslucentTraits(),
+                                    ThinTranslucentTraits()};
+    broken[0].blendMode = BlendMode::Masked;
+    broken[1].translucency.lightingMode = TranslucencyLightingMode::VolumetricNonDirectional;
+    broken[2].translucency.pass = TranslucencyPass::AfterMotionBlur;
+    for (const MaterialTraitsDesc& traits : broken) {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(traits, out));
+        CHECK(!out.succeeded);
+        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::ShadingModelRule, OutputNodeId));
+    }
+}
+
+// SingleLayerWater 규칙(Renderer 32.13절 RS9d3a — UE MaterialShared.cpp:6433–6448): 불투명·Masked는
+// 통과하고 투명 블렌드는 출력 노드 위치의 오류 하나다.
+TEST(MaterialSurface_SingleLayerWaterRules) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto translate = [&](BlendMode blend, MaterialTranslation& out) noexcept {
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, ShadingModelPreset::SingleLayerWater);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        return Translate(fixture, Traits(blend), out).IsOk();
+    };
+
+    for (BlendMode blend : {BlendMode::Opaque, BlendMode::Masked}) {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(blend, out));
+        CHECK(out.succeeded && CountErrors(out) == 0);
+    }
+
+    for (BlendMode blend : {BlendMode::Translucent, BlendMode::Additive}) {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(blend, out));
+        CHECK(!out.succeeded);
+        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::ShadingModelRule, OutputNodeId));
     }
 }
 

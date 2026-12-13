@@ -8,6 +8,8 @@
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <Texture/TextureLightProfile.generated.h>
+#include <Texture/TextureLightProfile.h>
 
 namespace rocks {
 
@@ -25,7 +27,8 @@ Result<Span<const uint8>> ReadCachePackageBulk(void* context, const BulkDataRef&
     return reader->package->BulkBytes(ref);
 }
 
-// lease의 대표 텍스처와 그 패키지를 열어 fn(texture, reader)을 부른다(With 범위 안).
+// lease의 대표 텍스처와 그 패키지를 열어 fn(texture, reader, profile)을 부른다(With 범위 안 —
+// profile은 대표 객체가 TextureLightProfile일 때만 null이 아니다).
 template <class Fn>
 Result<void> WithLeasedTexture(AssetManager& manager, const AssetLease& lease, Fn&& fn) noexcept {
     Result<void> result = Result<void>::Success();
@@ -33,6 +36,7 @@ Result<void> WithLeasedTexture(AssetManager& manager, const AssetLease& lease, F
         ObjectRegistry& registry = manager.Registry();
         const ObjectAccessContext access = registry.OwnerAccess();
         auto texture = registry.Resolve<Texture>(access, object);
+        auto profile = registry.Resolve<TextureLightProfile>(access, object);
         auto package = registry.Resolve<Package>(access, lease.Package());
         if (!texture || !package) {
             result = Result<void>::Failure(!texture ? texture.Error() : package.Error());
@@ -49,7 +53,15 @@ Result<void> WithLeasedTexture(AssetManager& manager, const AssetLease& lease, F
 
         CachePackageReader reader;
         reader.package = packageValue.Value();
-        fn(*textureValue.Value(), reader);
+        // TextureLightProfile이 아니면 Resolve가 형식 불일치로 실패한다(profile 없음).
+        const TextureLightProfile* profileValue = nullptr;
+        if (profile) {
+            if (auto borrowed = profile.Value().Get(); borrowed) {
+                profileValue = borrowed.Value();
+            }
+        }
+
+        fn(*textureValue.Value(), reader, profileValue);
     });
     if (!opened) {
         return opened;
@@ -200,7 +212,9 @@ void TextureRenderCache::Upload(AssetId texture, Entry& entry) noexcept {
     render::CookedTextureIssue issue = render::CookedTextureIssue::None;
     ErrorCode error = ErrorCode::None;
     auto opened = WithLeasedTexture(
-        manager_, entry.lease, [&](const Texture& asset, CachePackageReader& reader) noexcept {
+        manager_, entry.lease,
+        [&](const Texture& asset, CachePackageReader& reader,
+            const TextureLightProfile* profile) noexcept {
             // UE와 같이 CPU Availability는 GPU에 쿠킹 mip을 두지 않는다(RenderBase 6.5절 — 그리는
             // 쪽이 Black2D로 대체한다).
             if (asset.availability == TextureAvailability::CPU) {
@@ -257,6 +271,10 @@ void TextureRenderCache::Upload(AssetId texture, Entry& entry) noexcept {
             info.mips = data.numMips;
             info.baseMip = data.streaming.numOptionalMips;
             info.distanceField = data.distanceField;
+            info.lightProfile = profile != nullptr;
+            info.lightProfileBrightness = profile != nullptr ? profile->brightness : 0.0f;
+            info.lightProfileTextureMultiplier =
+                profile != nullptr ? profile->textureMultiplier : 0.0f;
         });
     if (!opened) {
         error = opened.Error();
@@ -344,10 +362,11 @@ Result<void> TextureRenderCache::WithPlatformData(AssetId texture, PlatformDataV
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return WithLeasedTexture(manager_, entry->lease,
-                             [&](const Texture& asset, CachePackageReader& reader) noexcept {
-                                 visit(context, asset.platformData, &ReadCachePackageBulk, &reader);
-                             });
+    return WithLeasedTexture(
+        manager_, entry->lease,
+        [&](const Texture& asset, CachePackageReader& reader, const TextureLightProfile*) noexcept {
+            visit(context, asset.platformData, &ReadCachePackageBulk, &reader);
+        });
 }
 
 void TextureRenderCache::Shutdown() noexcept {

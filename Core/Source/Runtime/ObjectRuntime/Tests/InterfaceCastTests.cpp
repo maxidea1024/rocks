@@ -1,6 +1,7 @@
 #include <ReflectionTestFixtures/InterfaceFixture.generated.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/Interface.h>
+#include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
@@ -50,6 +51,20 @@ struct Fixture {
     TypeRegistry types;
     ObjectRegistry registry;
     ObjectAccessContext access = registry.OwnerAccess();
+};
+
+// 리플렉션 interface 구현 클래스의 native 파생이다(Use를 다시 정의한다).
+class NativeInterfaceUser final : public InterfaceUser {
+    ROCKS_NATIVE_TYPE(NativeInterfaceUser, InterfaceUser, 0x2f8d4c61a07b3e95ull,
+                      0xc4a19e7d5b2f0368ull)
+
+public:
+    static constexpr int32 UseStep = 100;
+
+    int32 Use() noexcept override {
+        uses += UseStep;
+        return uses;
+    }
 };
 
 // 두 포인터의 byte 차(to - from)다.
@@ -205,6 +220,50 @@ TEST(InterfaceCast_MarkerUnimplementedAndDestroyed) {
         // 빈 Borrow는 InvalidArgument다(Borrow::Get과 같다).
         Borrow<InterfaceUser> empty;
         CHECK(ObjectCast<IFixtureUsable>(empty).Error() == ErrorCode::InvalidArgument);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 리플렉션 클래스의 native 파생은 조상의 구현 표를 그대로 싣고(등록이 base 표를 앞부분으로
+// 요구한다) ObjectCast가 파생 객체에서 interface를 찾아 파생 재정의를 부른다.
+TEST(InterfaceCast_NativeDerivedInheritsTable) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        auto token = RegisterNativeClass<NativeInterfaceUser>(fixture.types);
+        REQUIRE(token);
+        auto base = fixture.types.Acquire(TypeIdOf<InterfaceUser>());
+        auto lease = fixture.types.Acquire(NativeTypeIdOf<NativeInterfaceUser>());
+        REQUIRE(base);
+        REQUIRE(lease);
+        const Span<const InterfaceImplSchema> table = lease.Value().Schema().interfaces;
+        const Span<const InterfaceImplSchema> inherited = base.Value().Schema().interfaces;
+        REQUIRE(table.Size() == inherited.Size());
+        for (usize index = 0; index < table.Size(); ++index) {
+            CHECK(table[index].interfaceType == inherited[index].interfaceType);
+            CHECK(table[index].thisOffset == inherited[index].thisOffset);
+        }
+
+        {
+            auto created = fixture.registry.NewObject<NativeInterfaceUser>(
+                fixture.access, NativeTypeIdOf<NativeInterfaceUser>(), {}, {});
+            REQUIRE(created);
+            RootRef<NativeInterfaceUser> root = Move(created.Value());
+            auto borrow = fixture.registry.Resolve<Object>(fixture.access, root.Handle());
+            REQUIRE(borrow);
+            auto typed =
+                fixture.registry.Resolve<NativeInterfaceUser>(fixture.access, root.Handle());
+            REQUIRE(typed);
+            auto object = typed.Value().Get();
+            REQUIRE(object);
+            auto usable = ObjectCast<IFixtureUsable>(borrow.Value());
+            REQUIRE(usable);
+            CHECK(usable.Value() == static_cast<IFixtureUsable*>(object.Value()));
+            CHECK(usable.Value()->Use() == NativeInterfaceUser::UseStep);
+        }
+
+        // 등록은 fixture의 TypeRegistry와 함께 사라진다(객체 저장소가 아직 형식을 쥔다).
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
