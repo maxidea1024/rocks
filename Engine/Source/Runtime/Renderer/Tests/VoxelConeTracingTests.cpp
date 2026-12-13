@@ -658,4 +658,32 @@ TEST(VoxelConeTracing_TranslucencyVolume) {
     CHECK(dark.x == 0.0 && dark.y == 0.0 && dark.z == 0.0);
 }
 
+// VC7b(36.4e절): 회전각은 n × golden angle mod 2π이고, 고리 한 칸(2π / 5)만큼 돌리면 고리 cone이 한
+// 칸씩 밀린다(법선 cone·가중은 그대로).
+TEST(VoxelConeTracing_TemporalRotation) {
+    const double turn = 2.0 * math::Pi<double>;
+    CHECK(render::VoxelTemporalRotation(0) == 0.0);
+    CHECK(math::Abs(render::VoxelTemporalRotation(1) - render::VoxelTemporalGoldenAngle) < 1.0e-12);
+    for (uint32 frame = 0; frame < 64; ++frame) {
+        const double angle = render::VoxelTemporalRotation(frame);
+        CHECK(angle >= 0.0 && angle < turn);
+    }
+
+    const Vec3d raw(0.3, -0.4, 0.866);
+    const Vec3d normal = raw * (1.0 / raw.Length());
+    Vec3d base[render::VoxelConeCount];
+    Vec3d rotated[render::VoxelConeCount];
+    double baseWeights[render::VoxelConeCount];
+    double rotatedWeights[render::VoxelConeCount];
+    render::VoxelConeDirections(normal, base, baseWeights);
+    render::VoxelConeDirections(normal, rotated, rotatedWeights,
+                                turn / static_cast<double>(render::VoxelConeCount - 1));
+    CHECK((rotated[0] - base[0]).Length() < 1.0e-12);
+    for (uint32 ring = 1; ring < render::VoxelConeCount; ++ring) {
+        const uint32 next = ring + 1 < render::VoxelConeCount ? ring + 1 : 1;
+        CHECK((rotated[ring] - base[next]).Length() < 1.0e-9);
+        CHECK(rotatedWeights[ring] == baseWeights[ring]);
+    }
+}
+
 } // namespace voxel_cone_tracing_tests_file

@@ -779,6 +779,189 @@ void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadb
     }
 }
 
+// 시간 필터 대조의 섞인 픽셀·새로 들어온 픽셀 하한과 V 허용이다.
+constexpr rocks::uint32 VoxelSceneMinTemporalBlended = 10000;
+constexpr rocks::uint32 VoxelSceneMinTemporalFresh = 50;
+
+void CheckVoxelTemporalScene(const char* label, const ShadingModelSceneReadback& run,
+                             ShadingModelSceneCheck check) noexcept {
+    const rocks::IntVec2 size = run.size;
+    const rocks::usize pixels = static_cast<rocks::usize>(size.x) * size.y;
+    const VoxelSceneViewReadback& deferred = run.voxel[VoxelSceneDeferredPath];
+    const char* const names[2] = {"Forward+", "Deferred"};
+    for (rocks::uint32 path = 0; path < 2; ++path) {
+        const VoxelSceneViewReadback& voxel = run.voxel[path];
+        const bool deferredPath = path == VoxelSceneDeferredPath;
+        const bool ready =
+            run.voxelPresent && voxel.irradiance.Size() == pixels * 8 &&
+            voxel.specular.Size() == pixels * 8 &&
+            voxel.temporalFirstLighting.Size() == pixels * 8 &&
+            voxel.temporalFirstSpecular.Size() == pixels * 8 &&
+            voxel.temporalFirstDepth.Size() == pixels * sizeof(float) &&
+            voxel.directDepth.Size() == pixels * sizeof(float) && !deferred.radiance.IsEmpty() &&
+            (!deferredPath || (deferred.directGBufferA.Size() == pixels * sizeof(rocks::uint32) &&
+                               deferred.directGBufferB.Size() == pixels * 4));
+        check(ready, "scene V temporal frames read back");
+        if (!ready) {
+            return;
+        }
+
+        const rocks::render::VoxelOpacitySource source{
+            run.voxelSettings, voxel.pageTable.View(), voxel.atlas.View(),
+            rocks::Span<const rocks::IntVec3>(voxel.origins, run.voxelSettings.levels)};
+        const rocks::render::RenderView& view = voxel.view;
+        const double rotation = rocks::render::VoxelTemporalRotation(voxel.temporalFrame);
+        const double blend = rocks::render::VoxelTemporalBlend;
+        rocks::uint32 compared = 0;
+        rocks::uint32 mismatches = 0;
+        rocks::uint32 blended = 0;
+        rocks::uint32 fresh = 0;
+        double largest = 0.0;
+        double brightest = 0.0;
+        // 두 번 돈다(첫째는 가장 밝은 기대 — 절대 허용 기준).
+        for (int pass = 0; pass < 2; ++pass) {
+            for (rocks::int32 y = view.viewRectMin.y; y < view.viewRectMin.y + view.renderSize.y;
+                 ++y) {
+                for (rocks::int32 x = view.viewRectMin.x;
+                     x < view.viewRectMin.x + view.renderSize.x; ++x) {
+                    const rocks::usize pixel = static_cast<rocks::usize>(y) * size.x + x;
+                    const double deviceZ = VoxelSceneDepthAt(voxel.directDepth, pixel);
+                    // 이번 값(CPU — 하늘·법선 0은 V 1·irradiance 0·반사 0)이다.
+                    double current[8] = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0};
+                    bool valid = false;
+                    rocks::usize historyPixel = 0;
+                    if (deviceZ > 0.0) {
+                        const rocks::Vec3d normal =
+                            deferredPath
+                                ? VoxelSceneGBufferNormal(deferred.directGBufferA, pixel)
+                                : VoxelSceneDepthNormal(view, voxel.directDepth, size, x, y);
+                        const double lengthSquared = normal.LengthSquared();
+                        const rocks::Vec3d world =
+                            VoxelSceneTranslated(view, x + 0.5, y + 0.5, deviceZ) +
+                            view.cameraLocation;
+                        if (lengthSquared > 0.0) {
+                            const rocks::Vec3d unit =
+                                normal * (1.0 / rocks::math::Sqrt(lengthSquared));
+                            rocks::Vec3d irradiance;
+                            current[3] = rocks::render::TraceVoxelIrradiance(
+                                source, deferred.radiance.View(), world, unit, irradiance,
+                                rotation);
+                            current[0] = irradiance.x;
+                            current[1] = irradiance.y;
+                            current[2] = irradiance.z;
+                            if (deferredPath) {
+                                rocks::Vec3d light;
+                                current[7] = rocks::render::TraceVoxelSpecular(
+                                    source, deferred.radiance.View(), world, unit,
+                                    view.cameraLocation,
+                                    deferred.directGBufferB[pixel * 4 + 2] / 255.0, light);
+                                current[4] = light.x;
+                                current[5] = light.y;
+                                current[6] = light.z;
+                            }
+                        }
+
+                        // 셰이더 VoxelTemporalHistoryTexel과 같은 재투영(nearest)이다.
+                        const double ndcX =
+                            (x + 0.5 - view.viewRectMin.x) / view.renderSize.x * 2.0 - 1.0;
+                        const double ndcY =
+                            1.0 - (y + 0.5 - view.viewRectMin.y) / view.renderSize.y * 2.0;
+                        const rocks::Vec4d prevClip =
+                            rocks::Vec4d(ndcX, ndcY, deviceZ, 1.0) * voxel.temporalClipToPrevClip;
+                        if (prevClip.w > 0.0) {
+                            const double prevX = prevClip.x / prevClip.w;
+                            const double prevY = prevClip.y / prevClip.w;
+                            const double prevZ = prevClip.z / prevClip.w;
+                            const double texelX = rocks::math::Floor(
+                                view.viewRectMin.x + (prevX * 0.5 + 0.5) * view.renderSize.x);
+                            const double texelY = rocks::math::Floor(
+                                view.viewRectMin.y + (0.5 - prevY * 0.5) * view.renderSize.y);
+                            if (texelX >= view.viewRectMin.x && texelY >= view.viewRectMin.y &&
+                                texelX < view.viewRectMin.x + view.renderSize.x &&
+                                texelY < view.viewRectMin.y + view.renderSize.y) {
+                                historyPixel = static_cast<rocks::usize>(texelY) * size.x +
+                                               static_cast<rocks::usize>(texelX);
+                                const double stored =
+                                    VoxelSceneDepthAt(voxel.temporalFirstDepth, historyPixel);
+                                valid =
+                                    stored > 0.0 && rocks::math::Abs(stored - prevZ) <=
+                                                        rocks::render::VoxelTemporalDepthTolerance *
+                                                            rocks::math::Max(stored, prevZ);
+                            }
+                        }
+                    }
+
+                    double expected[8];
+                    for (int channel = 0; channel < 8; ++channel) {
+                        const rocks::Array<rocks::uint8>& history =
+                            channel < 4 ? voxel.temporalFirstLighting : voxel.temporalFirstSpecular;
+                        const double previous =
+                            valid ? VoxelSceneHalfAt(history, historyPixel * 4 + (channel & 3))
+                                  : 0.0;
+                        expected[channel] = valid ? previous + (current[channel] - previous) * blend
+                                                  : current[channel];
+                    }
+
+                    if (pass == 0) {
+                        for (int channel = 0; channel < 8; ++channel) {
+                            if ((channel & 3) != 3) {
+                                brightest = rocks::math::Max(brightest, expected[channel]);
+                            }
+                        }
+
+                        continue;
+                    }
+
+                    bool same = true;
+                    const int channels = deferredPath ? 8 : 4;
+                    for (int channel = 0; channel < channels; ++channel) {
+                        const rocks::Array<rocks::uint8>& output =
+                            channel < 4 ? voxel.irradiance : voxel.specular;
+                        const double gpu = VoxelSceneHalfAt(output, pixel * 4 + (channel & 3));
+                        const double error = rocks::math::Abs(gpu - expected[channel]);
+                        const bool alpha = (channel & 3) == 3;
+                        largest = rocks::math::Max(largest, alpha ? 0.0 : error);
+                        same = same &&
+                               (alpha ? error <= VoxelSceneTolerance
+                                      : error <= VoxelSceneIrradianceAbsoluteFraction * brightest +
+                                                     VoxelSceneIrradianceRelative *
+                                                         rocks::math::Abs(expected[channel]));
+                    }
+
+                    ++compared;
+                    blended += valid ? 1u : 0u;
+                    fresh += !valid && deviceZ > 0.0 ? 1u : 0u;
+                    if (!same) {
+                        if (mismatches < VoxelScenePrinted) {
+                            printf("    %s scene V %s temporal pixel (%d, %d)%s: gpu (%.4f, %.4f, "
+                                   "%.4f, V %.4f) expected (%.4f, %.4f, %.4f, V %.4f)\n",
+                                   label, names[path], x, y, valid ? " blended" : "",
+                                   VoxelSceneHalfAt(voxel.irradiance, pixel * 4),
+                                   VoxelSceneHalfAt(voxel.irradiance, pixel * 4 + 1),
+                                   VoxelSceneHalfAt(voxel.irradiance, pixel * 4 + 2),
+                                   VoxelSceneHalfAt(voxel.irradiance, pixel * 4 + 3), expected[0],
+                                   expected[1], expected[2], expected[3]);
+                        }
+
+                        ++mismatches;
+                    }
+                }
+            }
+        }
+
+        printf("    %s scene V %s temporal filter: frame %u, compared %u, blended %u, fresh %u, "
+               "mismatches %u, largest %.4f (brightest %.4f)\n",
+               label, names[path], voxel.temporalFrame, compared, blended, fresh, mismatches,
+               largest, brightest);
+        check(voxel.temporalFrame == 1, "scene V temporal second frame continues the history");
+        check(compared > 0 && mismatches <= static_cast<rocks::uint32>(
+                                                compared * VoxelSceneIrradianceMismatchFraction),
+              "scene V temporal filter matches the reprojected CPU blend");
+        check(blended >= VoxelSceneMinTemporalBlended && fresh >= VoxelSceneMinTemporalFresh,
+              "scene V temporal filter blends reprojected pixels and keeps new ones");
+    }
+}
+
 // 반투명 볼륨 대조의 빛을 받은 셀 하한과 판 합성의 밝아진 픽셀 하한, 판이 덮었다고 보는 색 차다.
 constexpr rocks::uint32 VoxelSceneMinTranslucencyCells = 100;
 constexpr rocks::uint32 VoxelSceneMinTranslucentPixels = 200;

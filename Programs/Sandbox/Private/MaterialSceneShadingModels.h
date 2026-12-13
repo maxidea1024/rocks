@@ -288,7 +288,8 @@ struct VoxelSceneViewReadback {
           albedo(allocator), normal(allocator), emissive(allocator), radiance(allocator),
           lights(allocator), directDepth(allocator), directGBufferA(allocator),
           irradiance(allocator), directRadiance(allocator), directGBufferB(allocator),
-          specular(allocator), translucencyVolume(allocator) {
+          specular(allocator), translucencyVolume(allocator), temporalFirstLighting(allocator),
+          temporalFirstSpecular(allocator), temporalFirstDepth(allocator) {
     }
 
     rocks::render::RenderView view;
@@ -320,11 +321,21 @@ struct VoxelSceneViewReadback {
     // 격자 X·Y다.
     rocks::Array<rocks::uint8> translucencyVolume;
     rocks::IntVec2 translucencyGrid;
+    // 시간 필터 run(36.4e절 VC7b)의 첫 프레임 history(irradiance(rgb, a = V)·반사
+    // RGBA16Float·device Z float)와 둘째(직접광) 프레임의 clipToPrevClip·회전 n이다. 둘째 프레임
+    // 출력은 irradiance·specular에 담는다(렌더러 history handle에서 읽는다).
+    rocks::Array<rocks::uint8> temporalFirstLighting;
+    rocks::Array<rocks::uint8> temporalFirstSpecular;
+    rocks::Array<rocks::uint8> temporalFirstDepth;
+    rocks::Mat4d temporalClipToPrevClip;
+    rocks::uint32 temporalFrame = 0;
 };
 
 // 장면 V 두 view 자리다([0] Forward+, [1] Deferred).
 inline constexpr rocks::uint32 VoxelSceneForwardPath = 0;
 inline constexpr rocks::uint32 VoxelSceneDeferredPath = 1;
+// 장면 V 시간 필터 run(36.4e절 VC7b)의 카메라 옆 이동(cm — 화면 몇 픽셀)이다.
+inline constexpr double VoxelSceneTemporalShift = 40.0;
 
 // 장면 O rect light다: 장면 G point 자리(카메라 쪽 위)에서 큐브 중심(400, 0, 0)을 비추는 120 × 80
 // cm 면, 색은 point 세기 ÷ (0.5 × 면적)(UE rect 단위 변환과 같은 꼴), barn door 판은 각 10°·길이 60
@@ -674,6 +685,8 @@ struct ShadingModelSceneReadback {
     // 프레임의 indirectGbufferA)이다.
     bool voxelPresent = false;
     rocks::render::VoxelConeTracingSettings voxelSettings;
+    // 시간 필터 run(36.4e절 VC7b)이 직접광 프레임부터 두 view 카메라에 더하는 이동(cm)이다.
+    rocks::Vec3d voxelTemporalShift;
     VoxelSceneViewReadback voxel[2];
 };
 
@@ -826,6 +839,12 @@ void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback&
 void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadback& withGi,
                                  const ShadingModelSceneReadback& withoutGi,
                                  ShadingModelSceneCheck check) noexcept;
+
+// 장면 V 시간 필터(36.4e절 VC7b)를 본다: 둘째 프레임(카메라 이동)의 두 경로 irradiance(rgb, a =
+// V)와 Deferred 반사가 픽셀마다 같은 재투영의 기대 — 유효 ? 0.9 × 첫 프레임 GPU history + 0.1 × CPU
+// 추적(회전 n) : CPU 추적 — 와 허용 안이고, 섞인 픽셀과 새로 들어온 픽셀이 모두 충분하다.
+void CheckVoxelTemporalScene(const char* label, const ShadingModelSceneReadback& run,
+                             ShadingModelSceneCheck check) noexcept;
 
 // 장면 V 반투명 GI 볼륨(36.4e절 VC7a)을 본다: 판 run(볼륨 켬)의 직접광 프레임 Deferred 볼륨이 CPU
 // 셀 추적(TraceVoxelTranslucencyIrradiance — 셰이더와 같은 셀 중심)과 허용 안이고 빛을 받은 셀이

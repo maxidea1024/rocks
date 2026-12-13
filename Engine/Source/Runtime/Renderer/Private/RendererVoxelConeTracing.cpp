@@ -110,6 +110,9 @@ void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& 
 
         RetireVoxelHandle(state->radianceAtlas, retired);
         RetireVoxelHandle(state->directRadianceAtlas, retired);
+        RetireVoxelHandle(state->historyLighting, retired);
+        RetireVoxelHandle(state->historySpecular, retired);
+        RetireVoxelHandle(state->historyDepth, retired);
     }
 
     buffers.voxelViews.Clear();
@@ -156,6 +159,9 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
 
         RetireVoxelHandle(state.radianceAtlas, retired);
         RetireVoxelHandle(state.directRadianceAtlas, retired);
+        RetireVoxelHandle(state.historyLighting, retired);
+        RetireVoxelHandle(state.historySpecular, retired);
+        RetireVoxelHandle(state.historyDepth, retired);
         (void)buffers.voxelViews.TryRemoveAt(index);
     }
 
@@ -565,13 +571,14 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers, const RenderViewResult& view,
     bool deferred, bool prepass, const SharedConstantBindings& bindings, GraphTexture depth,
     GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture white, GraphTexture& screen,
-    GraphTexture& irradiance, GraphTexture& specular, GraphTexture& translucencyVolume) noexcept {
+    GraphTexture& irradiance, GraphTexture& specular, GraphTexture& translucencyVolume,
+    Array<RenderHandle>& retired) noexcept {
     if (!RequestsVoxelConeTracing(view, renderer_->GetIndirectLightingCaps())) {
         return Result<void>::Success();
     }
 
-    const VoxelConeTracingViewState* state = nullptr;
-    for (const UniquePtr<VoxelConeTracingViewState>& entry : buffers.voxelViews) {
+    VoxelConeTracingViewState* state = nullptr;
+    for (UniquePtr<VoxelConeTracingViewState>& entry : buffers.voxelViews) {
         if (entry->view == view.view.id && !entry->framePageTable.IsNull()) {
             state = entry.Get();
         }
@@ -620,6 +627,36 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     inputs.gbufferB = deferred ? gbufferB : GraphTexture{};
     // 반투명 GI 볼륨(36.4e절 VC7a — 모드 ≥ 1, 두 경로)이다.
     inputs.translucencyVolume = state->settings.translucencyVolume;
+    // 시간 필터(36.4e절 VC7b): 직전 view 프레임의 같은 extent·사각형·모드 history만 이어
+    // 쓴다(historyReset이면 끊는다). 이어 쓴 프레임 수가 회전 kernel의 n이다.
+    const bool temporalOn = state->settings.temporalFilter;
+    const bool continues = temporalOn && !state->historyLighting.IsNull() &&
+                           !state->historySpecular.IsNull() && !state->historyDepth.IsNull() &&
+                           !view.historyReset && state->historyFrame + 1 == state->seenSceneFrame &&
+                           state->historyExtent == view.view.bufferSize &&
+                           state->historyRectMin == view.view.viewRectMin &&
+                           state->historyRectSize == view.view.renderSize &&
+                           state->historyMode == state->settings.integrationMode;
+    const uint32 temporalFrame = continues ? state->temporalFrame + 1 : 0u;
+    inputs.rotation = temporalOn ? VoxelTemporalRotation(temporalFrame) : 0.0;
+    inputs.temporal = continues;
+    if (continues) {
+        auto lighting = graph.ImportTexture(state->historyLighting, "VoxelHistoryLighting");
+        auto historySpecular = graph.ImportTexture(state->historySpecular, "VoxelHistorySpecular");
+        auto historyDepth = graph.ImportTexture(state->historyDepth, "VoxelHistoryDepth");
+        if (!lighting || !historySpecular || !historyDepth) {
+            return Result<void>::Failure(
+                !lighting ? lighting.Error()
+                          : (!historySpecular ? historySpecular.Error() : historyDepth.Error()));
+        }
+
+        inputs.historyLighting = lighting.Value();
+        inputs.historySpecular = historySpecular.Value();
+        inputs.historyDepth = historyDepth.Value();
+        inputs.clipToPrevClip = view.clipToPrevClip;
+        inputs.historyRectMin = state->historyRectMin;
+        inputs.historyRectSize = state->historyRectSize;
+    }
     if (!deferred && state->settings.integrationMode >= SpecularIntegrationMode &&
         !voxelForwardSpecularReported_) {
         voxelForwardSpecularReported_ = true;
@@ -651,6 +688,38 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
 
     if (!output.Value().translucencyVolume.IsNull()) {
         translucencyVolume = output.Value().translucencyVolume;
+    }
+
+    // 다음 프레임 history(36.4e절 VC7b — irradiance(a = V)·반사·device Z export, 직전 것 retire)다.
+    if (auto reserved = retired.TryReserve(retired.Size() + 6); !reserved) {
+        return reserved;
+    }
+
+    RetireVoxelHandle(state->historyLighting, retired);
+    RetireVoxelHandle(state->historySpecular, retired);
+    RetireVoxelHandle(state->historyDepth, retired);
+    if (temporalOn) {
+        auto lighting = graph.ExportTexture(output.Value().irradiance);
+        auto historySpecular = graph.ExportTexture(output.Value().specular);
+        auto historyDepth = graph.ExportTexture(output.Value().depth);
+        state->historyLighting = lighting ? lighting.Value() : RenderHandle{};
+        state->historySpecular = historySpecular ? historySpecular.Value() : RenderHandle{};
+        state->historyDepth = historyDepth ? historyDepth.Value() : RenderHandle{};
+        if (!lighting || !historySpecular || !historyDepth) {
+            RetireVoxelHandle(state->historyLighting, retired);
+            RetireVoxelHandle(state->historySpecular, retired);
+            RetireVoxelHandle(state->historyDepth, retired);
+            return Result<void>::Failure(
+                !lighting ? lighting.Error()
+                          : (!historySpecular ? historySpecular.Error() : historyDepth.Error()));
+        }
+
+        state->historyExtent = view.view.bufferSize;
+        state->historyRectMin = view.view.viewRectMin;
+        state->historyRectSize = view.view.renderSize;
+        state->historyMode = state->settings.integrationMode;
+        state->historyFrame = state->seenSceneFrame;
+        state->temporalFrame = temporalFrame;
     }
 
     return Result<void>::Success();
@@ -829,6 +898,10 @@ RendererGpu::VoxelConeTracingInfo RendererGpu::LatestVoxelConeTracing(RenderScen
 
                 info.radianceAtlas = state->radianceAtlas;
                 info.directRadianceAtlas = state->directRadianceAtlas;
+                info.historyLighting = state->historyLighting;
+                info.historySpecular = state->historySpecular;
+                info.historyDepth = state->historyDepth;
+                info.temporalFrame = state->temporalFrame;
 
                 info.clipmap = &state->clipmap;
                 info.updates = state->updates.View();

@@ -48,6 +48,9 @@ struct VoxelConeTracingSettings {
     float ssaoAmount = 0.7f;
     // 반투명 GI 볼륨(36.4e절 VC7a — 모드 ≥ 1, UE r.Lumen.TranslucencyVolume.Enable)이다.
     bool translucencyVolume = true;
+    // 회전 kernel·시간 필터(36.4e절 VC7b — CE e_svoTI_TemporalFilteringBase)다. 끄면 고리 방위를
+    // 돌리지 않고 history를 쓰지 않는다.
+    bool temporalFilter = true;
 };
 
 // 설정이 쓸 수 있는가다(단계 1–8, 페이지 2–32 짝수, pool 128·256, 크기·길이 양수 유한, 모드 0–2,
@@ -150,9 +153,20 @@ inline constexpr uint32 VoxelConeMaxSteps = 64;
 
 // cone 방향과 가중치다(중심 = 법선, 가중치 cos(기울기) — 중심 1, 고리 0.5). 접선 기저는 Duff 2017
 // branchless ONB다. normal은 단위 벡터다.
+// rotation은 고리 방위에 더하는 각(rad — 36.4e절 VC7b 회전 kernel, 0이면 돌리지 않는다)이다.
 ROCKS_RENDERER_API void VoxelConeDirections(const Vec3d& normal,
                                             Vec3d (&directions)[VoxelConeCount],
-                                            double (&weights)[VoxelConeCount]) noexcept;
+                                            double (&weights)[VoxelConeCount],
+                                            double rotation = 0.0) noexcept;
+
+// 회전 kernel·시간 필터 상수(36.4e절 VC7b)다: golden angle(rad), history 섞기 가중(이번 값 몫 —
+// CE 지수 평균), 재투영 device Z 상대 허용이다.
+inline constexpr double VoxelTemporalGoldenAngle = 2.39996322972865332;
+inline constexpr double VoxelTemporalBlend = 0.1;
+inline constexpr double VoxelTemporalDepthTolerance = 0.05;
+
+// history를 이어 쓴 프레임 수 frame의 회전각 frame × golden angle mod 2π다.
+ROCKS_RENDERER_API double VoxelTemporalRotation(uint32 frame) noexcept;
 
 // GPU와 같은 voxel 자료다(36.4a절): 페이지 표(VoxelClipmap::FillPageTable 순서), brick atlas
 // RGBA8 byte(pool³ × 4, x 먼저 — r = opacity), 단계마다 창 최소 페이지(WindowOrigin)다.
@@ -201,10 +215,12 @@ ROCKS_RENDERER_API double TraceVoxelSpecular(const VoxelOpacitySource& source,
                                              const Vec3d& normal, const Vec3d& viewOrigin,
                                              double roughness, Vec3d& light) noexcept;
 
-// voxel 가시도와 확산 irradiance(π × 가중 평균 radiance — 36.4b절 VC4c)다.
+// voxel 가시도와 확산 irradiance(π × 가중 평균 radiance — 36.4b절 VC4c)다. rotation은 고리 방위
+// 회전각(36.4e절 VC7b)이다.
 ROCKS_RENDERER_API double TraceVoxelIrradiance(const VoxelOpacitySource& source,
                                                Span<const uint8> radiance, const Vec3d& position,
-                                               const Vec3d& normal, Vec3d& irradiance) noexcept;
+                                               const Vec3d& normal, Vec3d& irradiance,
+                                               double rotation = 0.0) noexcept;
 
 // 표면 위치·단위 법선의 voxel 가시도 V(0 가림 – 1 열림 = 1 − 가중 평균 가림)다.
 ROCKS_RENDERER_API double TraceVoxelAmbientOcclusion(const VoxelOpacitySource& source,

@@ -247,7 +247,7 @@ Mat4d VoxelSliceTranslatedWorldToClip(const VoxelConeTracingSettings& settings, 
 }
 
 void VoxelConeDirections(const Vec3d& normal, Vec3d (&directions)[VoxelConeCount],
-                         double (&weights)[VoxelConeCount]) noexcept {
+                         double (&weights)[VoxelConeCount], double rotation) noexcept {
     // Duff 2017 branchless ONB(셰이더와 같은 식)다.
     const double sign = normal.z >= 0.0 ? 1.0 : -1.0;
     const double a = -1.0 / (sign + normal.z);
@@ -261,7 +261,8 @@ void VoxelConeDirections(const Vec3d& normal, Vec3d (&directions)[VoxelConeCount
     weights[0] = 1.0;
     for (uint32 ring = 1; ring < VoxelConeCount; ++ring) {
         const double azimuth = 2.0 * math::Pi<double> * static_cast<double>(ring - 1) /
-                               static_cast<double>(VoxelConeCount - 1);
+                                   static_cast<double>(VoxelConeCount - 1) +
+                               rotation;
         const Vec3d around = tangent * platform::PlatformMath::Cos(azimuth) +
                              bitangent * platform::PlatformMath::Sin(azimuth);
         directions[ring] = normal * cosTilt + around * sinTilt;
@@ -468,6 +469,12 @@ double TraceVoxelAmbientOcclusion(const VoxelOpacitySource& source, const Vec3d&
     return TraceVoxelIrradiance(source, Span<const uint8>(), position, normal, irradiance);
 }
 
+double VoxelTemporalRotation(uint32 frame) noexcept {
+    const double turn = 2.0 * math::Pi<double>;
+    const double angle = static_cast<double>(frame) * VoxelTemporalGoldenAngle;
+    return angle - platform::PlatformMath::Floor(angle / turn) * turn;
+}
+
 double VoxelTranslucencySliceOf(double viewDepth) noexcept {
     return platform::PlatformMath::Log2(math::Max(viewDepth, 0.0) * VoxelTranslucencyDepthScale +
                                         1.0) *
@@ -502,11 +509,11 @@ Vec3d TraceVoxelTranslucencyIrradiance(const VoxelOpacitySource& source, Span<co
 }
 
 double TraceVoxelIrradiance(const VoxelOpacitySource& source, Span<const uint8> radiance,
-                            const Vec3d& position, const Vec3d& normal,
-                            Vec3d& irradiance) noexcept {
+                            const Vec3d& position, const Vec3d& normal, Vec3d& irradiance,
+                            double rotation) noexcept {
     Vec3d directions[VoxelConeCount];
     double weights[VoxelConeCount];
-    VoxelConeDirections(normal, directions, weights);
+    VoxelConeDirections(normal, directions, weights, rotation);
     const Vec3d origin = position + normal * static_cast<double>(source.settings.minVoxelSize);
     double occluded = 0.0;
     double total = 0.0;

@@ -6316,6 +6316,15 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 deferred.subsurfaceSubpixelThreshold = BurleyExtentFrameThreshold;
             }
         }
+        // 장면 V 시간 필터 run(36.4e절 VC7b)은 직접광 프레임부터 두 view 카메라를 옮긴다.
+        if (voxelScene && out.voxelSettings.temporalFilter) {
+            const Vec3d location = frame >= ShadingModelDirectFrame
+                                       ? Vec3d(CameraX, 0.0, 0.0) + out.voxelTemporalShift
+                                       : Vec3d(CameraX, 0.0, 0.0);
+            views[ShadingModelForwardView].cameraLocation = location;
+            views[ShadingModelDeferredView].cameraLocation = location;
+        }
+
         packet.views = Span<const render::ViewDesc>(views, viewCount);
         if (frame == FirstFrame) {
             packet.changes.materialAdds =
@@ -6596,6 +6605,13 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                                : out.voxelSettings.integrationMode >= 1 ? 5u
                                                                                         : 3u;
                     for (uint32 index = 0; ok && index < directCount; ++index) {
+                        // 시간 필터 run(36.4e절 VC7b)은 렌더러가 irradiance·반사를 history로
+                        // export한다(그 handle에서 읽는다).
+                        if (out.voxelSettings.temporalFilter &&
+                            (index == 3 || index == 4 || index == 6)) {
+                            continue;
+                        }
+
                         auto handle =
                             directTextures[index].IsNull()
                                 ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
@@ -6807,6 +6823,28 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             Check(out.contactPresent, "scene T shadowed frame depth reads back");
         }
 
+        // 장면 V 시간 필터 run(36.4e절 VC7b)의 첫 프레임 history(irradiance·반사·device Z)다.
+        if (ok && voxelScene && out.voxelSettings.temporalFilter && frame == FirstFrame) {
+            const usize temporalPixels = static_cast<usize>(out.size.x) * out.size.y;
+            for (uint32 path = 0; path < 2; ++path) {
+                const render::RendererGpu::VoxelConeTracingInfo info = gpu.LatestVoxelConeTracing(
+                    sceneId, views[path == VoxelSceneForwardPath ? ShadingModelForwardView
+                                                                 : ShadingModelDeferredView]
+                                 .id);
+                VoxelSceneViewReadback& voxel = out.voxel[path];
+                const bool read =
+                    !info.historyLighting.IsNull() && !info.historySpecular.IsNull() &&
+                    !info.historyDepth.IsNull() &&
+                    ReadExported(device, handles, info.historyLighting, temporalPixels * 8,
+                                 voxel.temporalFirstLighting) &&
+                    ReadExported(device, handles, info.historySpecular, temporalPixels * 8,
+                                 voxel.temporalFirstSpecular) &&
+                    ReadExported(device, handles, info.historyDepth, temporalPixels * sizeof(float),
+                                 voxel.temporalFirstDepth);
+                Check(read, "scene V temporal first frame history reads back");
+            }
+        }
+
         // 장면 V 직접광 프레임(36.4b절 VC4b): 광원이 있는 프레임의 radiance atlas와 그 장면
         // 광원이다 (radiance는 매 프레임 새로 만들고 다음 프레임에 retire — 그 프레임에 읽는다).
         if (ok && voxelScene && frame == ShadingModelDirectFrame) {
@@ -6827,6 +6865,34 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 ReadExported(device, handles, voxelDirectExports[6], directPixels * 8,
                              out.voxel[VoxelSceneDeferredPath].specular);
             Check(directRead, "scene V direct frame irradiance reads back");
+            // 시간 필터 run(36.4e절 VC7b): 둘째 프레임 출력은 렌더러 history handle에서, 재투영
+            // 행렬은 그 프레임 view 결과에서 읽는다.
+            if (out.voxelSettings.temporalFilter) {
+                for (uint32 path = 0; path < 2; ++path) {
+                    const render::ViewId id =
+                        views[path == VoxelSceneForwardPath ? ShadingModelForwardView
+                                                            : ShadingModelDeferredView]
+                            .id;
+                    const render::RendererGpu::VoxelConeTracingInfo info =
+                        gpu.LatestVoxelConeTracing(sceneId, id);
+                    VoxelSceneViewReadback& temporal = out.voxel[path];
+                    const bool read = !info.historyLighting.IsNull() &&
+                                      !info.historySpecular.IsNull() &&
+                                      ReadExported(device, handles, info.historyLighting,
+                                                   directPixels * 8, temporal.irradiance) &&
+                                      ReadExported(device, handles, info.historySpecular,
+                                                   directPixels * 8, temporal.specular);
+                    temporal.temporalFrame = info.temporalFrame;
+                    for (const render::RenderViewResult& result : renderer.Views()) {
+                        if (result.view.id == id && !result.reflectionCapture &&
+                            !result.skyLightCapture) {
+                            temporal.temporalClipToPrevClip = result.clipToPrevClip;
+                        }
+                    }
+
+                    Check(read, "scene V temporal second frame output reads back");
+                }
+            }
             VoxelSceneViewReadback& voxel = out.voxel[VoxelSceneDeferredPath];
             if (!voxelTranslucencyExport.IsNull()) {
                 voxel.translucencyGrid = IntVec2(0, 0);
@@ -11663,6 +11729,8 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
     // 모드 1(확산 GI — 36.4b절 VC4c), bounce 2(전파 한 번 — 36.4c절 VC5)다.
     run->voxelSettings.integrationMode = 1;
     run->voxelSettings.bounces = 2;
+    // 시간 필터(36.4e절 VC7b)는 따로 run이 본다(아래 run들은 한 프레임 참조와 대조한다).
+    run->voxelSettings.temporalFilter = false;
     RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
                          cube,
                          Span<const SceneInstance>(ContactShadowTranslucentInstances,
@@ -11717,6 +11785,19 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
                                                    ContactShadowTranslucentBackgroundCount + 1),
                          false, false, removals, *volumeOff);
     CheckVoxelTranslucencyVolume(name, *volumeOn, *volumeOff, *run, &Check);
+    // 시간 필터(36.4e절 VC7b): 모드 2·필터 켬, 직접광 프레임부터 카메라를 옆으로 옮긴다.
+    UniquePtr<ShadingModelSceneReadback> temporal = NewSceneReadback(allocator);
+    temporal->kind = ShadingModelSceneKind::VoxelConeTracing;
+    temporal->voxelSettings = run->voxelSettings;
+    temporal->voxelSettings.integrationMode = 2;
+    temporal->voxelSettings.temporalFilter = true;
+    temporal->voxelTemporalShift = Vec3d(0.0, VoxelSceneTemporalShift, 0.0);
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount),
+                         false, false, removals, *temporal);
+    CheckVoxelTemporalScene(name, *temporal, &Check);
 }
 
 // 장면 T(contact shadow — 34.2절 RS10e2)를 그려 대조한다: 광원 끈 판·contact 끈 판(길이 0)과 화면

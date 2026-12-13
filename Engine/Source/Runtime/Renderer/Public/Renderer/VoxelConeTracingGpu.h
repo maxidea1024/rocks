@@ -114,6 +114,20 @@ struct VoxelConeTracingViewState {
     RenderHandle directRadianceAtlas;
     // 이번 프레임 clipmap 갱신에 쓴 카메라 위치(translated world 원점 — 주입·추적이 같이 쓴다)다.
     Vec3d camera;
+    // 시간 필터 history(36.4e절 VC7b — 직전 프레임 irradiance(rgb, a = V)·반사·device Z export
+    // handle, 없으면 null)와 그 extent·view 사각형·모드, history를 이어 쓴 프레임 수(회전 kernel
+    // n)다.
+    RenderHandle historyLighting;
+    RenderHandle historySpecular;
+    RenderHandle historyDepth;
+    IntVec2 historyExtent;
+    IntVec2 historyRectMin;
+    IntVec2 historyRectSize;
+    uint32 historyMode = 0;
+    uint32 temporalFrame = 0;
+    // history를 쓴 장면 적용 프레임(seenSceneFrame — 바로 다음 프레임만 이어 쓴다, 그 사이 voxel AO를
+    // 건너뛴 프레임이 있으면 끊는다)이다.
+    uint64 historyFrame = 0;
     Array<VoxelRowState> rows;
     // 마지막으로 본 장면 적용 프레임(RenderScene::LastFrame)이다.
     uint64 seenSceneFrame = 0;
@@ -227,6 +241,17 @@ struct VoxelAmbientOcclusionInputs {
     bool traceSpecular = false;
     // 반투명 GI 볼륨(36.4e절 VC7a — radiance를 추적할 때만, 같은 CS의 볼륨 모드 dispatch)이다.
     bool translucencyVolume = false;
+    // 시간 필터(36.4e절 VC7b): 고리 방위 회전각(rad — 끄면 0), history와 섞는가, 현재 jitter 없는
+    // clip → 직전 clip, 직전 irradiance(rgb, a = V)·반사·device Z와 그 view 사각형이다. temporal이
+    // 거짓이면 history는 읽지 않는다(null 허용).
+    double rotation = 0.0;
+    bool temporal = false;
+    Mat4d clipToPrevClip;
+    GraphTexture historyLighting;
+    GraphTexture historySpecular;
+    GraphTexture historyDepth;
+    IntVec2 historyRectMin;
+    IntVec2 historyRectSize;
     // clipmap(창 원점)과 설정, view 카메라 위치(translated world 원점)다.
     const VoxelClipmap* clipmap = nullptr;
     VoxelConeTracingSettings settings;
@@ -264,6 +289,9 @@ struct VoxelAmbientOcclusionOutputs {
     // 반투명 GI 볼륨(RGBA16Float 2D — 폭 격자 X × 26, 높이 격자 Y, 36.4e절 VC7a)이다. 만들지 않으면
     // null이다.
     GraphTexture translucencyVolume;
+    // 이번 device Z(R32Float, 장면 extent — 36.4e절 VC7b 다음 프레임 history)다. irradiance a는
+    // V다.
+    GraphTexture depth;
 };
 
 // 화면 irradiance 자리의 1×1 검은 텍스처(RGBA16Float — VoxelConeTracing 모드 ≥ 1이 아닌 view, 투명·

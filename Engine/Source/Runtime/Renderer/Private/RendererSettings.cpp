@@ -292,6 +292,12 @@ constinit CVar<int32> VoxelGiTranslucencyVolumeVar =
               "integration modes 1 and 2 (UE r.Lumen.TranslucencyVolume.Enable).")
         .Range(0, 1);
 
+constinit CVar<int32> VoxelGiTemporalFilterVar =
+    cvar::Var("render.voxel_gi.temporal_filter", 1)
+        .Help("Rotate the voxel cone kernel every frame and blend the screen voxel lighting with "
+              "the reprojected history (CRYENGINE e_svoTI_TemporalFilteringBase).")
+        .Range(0, 1);
+
 } // namespace renderer_settings_detail
 
 Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
@@ -340,7 +346,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VoxelGiSpecularAmplifierVar,
         renderer_settings_detail::VoxelGiDiffuseBiasVar,
         renderer_settings_detail::VoxelGiSsaoAmountVar,
-        renderer_settings_detail::VoxelGiTranslucencyVolumeVar);
+        renderer_settings_detail::VoxelGiTranslucencyVolumeVar,
+        renderer_settings_detail::VoxelGiTemporalFilterVar);
 }
 
 VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept {
@@ -361,6 +368,7 @@ VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept {
     settings.diffuseBias = VoxelGiDiffuseBiasVar.Get();
     settings.ssaoAmount = VoxelGiSsaoAmountVar.Get();
     settings.translucencyVolume = VoxelGiTranslucencyVolumeVar.Get() != 0;
+    settings.temporalFilter = VoxelGiTemporalFilterVar.Get() != 0;
     return settings;
 }
 

@@ -546,6 +546,12 @@ public:
         // bounce)와 직접 주입 R₀(36.4c절 VC5 — 전파가 있을 때만)다.
         RenderHandle radianceAtlas;
         RenderHandle directRadianceAtlas;
+        // 시간 필터 history(36.4e절 VC7b — 마지막 프레임 irradiance(rgb, a = V)·반사·device Z,
+        // 필터를 끄면 null)와 그 프레임의 회전 kernel n이다.
+        RenderHandle historyLighting;
+        RenderHandle historySpecular;
+        RenderHandle historyDepth;
+        uint32 temporalFrame = 0;
         const VoxelClipmap* clipmap = nullptr;
         Span<const VoxelPageUpdate> updates;
         uint64 sectionCount = 0;
@@ -835,13 +841,15 @@ private:
     // V × lerp(1, screen, ssaoAmount)). capture face view, 그 view의 voxel 상태가 없음(장치 능력·
     // 셰이더 없음 — 그쪽이 알린다)은 그대로 둔다. Forward+ prepass 끔은 Info 한 번, voxel AO
     // 셰이더 없음은 Error 한 번이다.
-    Result<void>
-    AddVoxelAmbientOcclusion(RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers,
-                             const RenderViewResult& view, bool deferred, bool prepass,
-                             const SharedConstantBindings& bindings, GraphTexture depth,
-                             GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture white,
-                             GraphTexture& screen, GraphTexture& irradiance, GraphTexture& specular,
-                             GraphTexture& translucencyVolume) noexcept;
+    Result<void> AddVoxelAmbientOcclusion(RenderGraph& graph, PipelineCache& cache,
+                                          SceneBuffers& buffers, const RenderViewResult& view,
+                                          bool deferred, bool prepass,
+                                          const SharedConstantBindings& bindings,
+                                          GraphTexture depth, GraphTexture gbufferA,
+                                          GraphTexture gbufferB, GraphTexture white,
+                                          GraphTexture& screen, GraphTexture& irradiance,
+                                          GraphTexture& specular, GraphTexture& translucencyVolume,
+                                          Array<RenderHandle>& retired) noexcept;
     // view 상태의 페이지 표 모든 brick에 직접광을 주입한다(36.4b절 VC4b — 매 프레임, radiance atlas
     // export·직전 것 retire). brick이 없으면 아무것도 하지 않는다.
     Result<void> AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,

@@ -162,8 +162,8 @@ float VoxelTraceCone(float3 origin, float3 direction) {
 }
 
 // 표면의 voxel 가시도 V(0 가림 – 1 열림)와 확산 irradiance(π × 가중 평균 radiance — VOXEL_TRACE_RADIANCE)다. normal은
-// 단위 벡터다(Duff 2017 branchless ONB 접선 기저).
-float VoxelTraceAmbientOcclusionLight(float3 position, float3 normal, out float3 irradiance) {
+// 단위 벡터다(Duff 2017 branchless ONB 접선 기저). rotation은 고리 방위 회전(cos θ, sin θ — 36.4e절 VC7b, (1, 0)이면 그대로)이다.
+float VoxelTraceAmbientOcclusionLightRotated(float3 position, float3 normal, float2 rotation, out float3 irradiance) {
     const float sign = normal.z >= 0.0 ? 1.0 : -1.0;
     const float a = -1.0 / (sign + normal.z);
     const float b = normal.x * normal.y * a;
@@ -175,7 +175,10 @@ float VoxelTraceAmbientOcclusionLight(float3 position, float3 normal, out float3
     float3 gathered = light;
     float total = 1.0;
     [unroll] for (uint ring = 0u; ring < VoxelTraceConeCount - 1u; ++ring) {
-        const float3 around = tangent * VoxelTraceRingAzimuthCos[ring] + bitangent * VoxelTraceRingAzimuthSin[ring];
+        const float c = VoxelTraceRingAzimuthCos[ring];
+        const float s = VoxelTraceRingAzimuthSin[ring];
+        const float3 around =
+            tangent * (c * rotation.x - s * rotation.y) + bitangent * (s * rotation.x + c * rotation.y);
         const float3 direction = normal * VoxelTraceRingCos + around * VoxelTraceRingSin;
         occluded += VoxelTraceRingCos * VoxelTraceConeLight(origin, direction, light);
         gathered += VoxelTraceRingCos * light;
@@ -186,9 +189,17 @@ float VoxelTraceAmbientOcclusionLight(float3 position, float3 normal, out float3
     return 1.0 - occluded / total;
 }
 
-float VoxelTraceAmbientOcclusion(float3 position, float3 normal) {
+float VoxelTraceAmbientOcclusionLight(float3 position, float3 normal, out float3 irradiance) {
+    return VoxelTraceAmbientOcclusionLightRotated(position, normal, float2(1.0, 0.0), irradiance);
+}
+
+float VoxelTraceAmbientOcclusionRotated(float3 position, float3 normal, float2 rotation) {
     float3 irradiance;
-    return VoxelTraceAmbientOcclusionLight(position, normal, irradiance);
+    return VoxelTraceAmbientOcclusionLightRotated(position, normal, rotation, irradiance);
+}
+
+float VoxelTraceAmbientOcclusion(float3 position, float3 normal) {
+    return VoxelTraceAmbientOcclusionRotated(position, normal, float2(1.0, 0.0));
 }
 
 // 반투명 볼륨 셀의 확산 irradiance다(36.4e절 VC7a — CPU TraceVoxelTranslucencyIrradiance): 축 cone 여섯(+X, −X, +Y,

@@ -1116,9 +1116,10 @@ struct alignas(16) VoxelAmbientOcclusionConstants {
     // view 사각형(최소 x, 최소 y, 크기 x, 크기 y — 픽셀)이다.
     shader::ShaderUint4 viewRect;
     // (radiance 누적 — 1이면 화면 irradiance도 쓴다(모드 ≥ 1, 36.4b절 VC4c), 반사 cone — 1이면
-    // 화면 반사도 쓴다(모드 2 Deferred, 36.4d절 VC6), 0, 0)이다.
+    // 화면 반사도 쓴다(모드 2 Deferred, 36.4d절 VC6), 반투명 볼륨 격자 X — 0이 아니면 볼륨
+    // 모드(36.4e절 VC7a), history — 1이면 시간 필터가 history와 섞는다(36.4e절 VC7b))다.
     shader::ShaderUint4 options;
-    // (specularAmplifier, 0, 0, 0)이다(36.4d절 VC6).
+    // (specularAmplifier, 회전 cos θ, 회전 sin θ, history 섞기 가중)이다(36.4d절 VC6·36.4e절 VC7b).
     shader::ShaderFloat4 shading;
 };
 
@@ -1149,6 +1150,13 @@ struct alignas(16) VoxelAmbientOcclusionParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         voxelSpecularTarget;
+    // 시간 필터 history(36.4e절 VC7b — 직전 프레임 irradiance(rgb, a = V)·반사·device Z, 없으면
+    // 검은 1×1)와 이번 device Z 대상(R32Float — 다음 프레임 history)이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelHistoryLighting;
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelHistorySpecular;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> voxelHistoryDepth;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        voxelDepthTarget;
 };
 
 // SSR 시간 필터 상수다(Renderer 34.2절 RS10c — UE ETAAPassConfig::ScreenSpaceReflections, 128 byte
