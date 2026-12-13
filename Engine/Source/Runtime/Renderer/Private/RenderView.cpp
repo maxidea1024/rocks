@@ -206,6 +206,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.subsurfaceBurleyProfileIdCache = desc.subsurfaceBurleyProfileIdCache;
     view.subsurfaceBurleyBilateralNormal = desc.subsurfaceBurleyBilateralNormal;
     view.translucencyStandardSeparated = desc.translucencyStandardSeparated;
+    view.editorView = desc.editorView;
     view.translucencySeparate = desc.translucencySeparate;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = translatedWorldToView;

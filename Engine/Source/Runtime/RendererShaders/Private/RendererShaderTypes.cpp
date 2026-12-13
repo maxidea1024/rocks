@@ -103,6 +103,8 @@ constexpr char SkinnedMeshMorphVertexInputSource[] =
     "/Engine/Private/VertexInput/SkinnedMeshMorphVertexInput.rsh";
 constexpr char MorphGatherSource[] = "/Engine/Private/Skinning/MorphGather.rsf";
 constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
+constexpr char SimpleElementCompositeSource[] =
+    "/Engine/Private/Utility/SimpleElementComposite.rsf";
 
 // traits 바이트의 고정 부분을 할당 없이 읽는다(머티리얼 MSR20 — 조합마다 불린다, 21.4절). 묶음
 // 원천(MaterialCook)이 묶음을 넣기 전에 traits를 읽기로 검사하므로(MaterialShaderBundle.traits
@@ -433,6 +435,21 @@ constexpr shader::ShaderTypeDesc MakeSimpleElementPixel() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc SimpleElementPixelDesc = MakeSimpleElementPixel();
+
+// 단순 요소 합성 PS다(39.5b절 RS13b — 모든 경로, 퍼뮤테이션 없음).
+constexpr shader::ShaderParameterLayout SimpleElementCompositeLayouts[] = {
+    shader::ShaderParameterLayoutOf<SimpleElementCompositeConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeSimpleElementCompositePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SimpleElementCompositePixelType, SimpleElementCompositeSource,
+        "SimpleElementCompositePixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SimpleElementCompositeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SimpleElementCompositePixelDesc =
+    MakeSimpleElementCompositePixel();
 
 // Deferred 조명 PS다(25.4절 RS2b — 정점 입력 축 없음, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
@@ -1299,7 +1316,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &IndirectArgsBuildComputeDesc,
                                                    &MorphGatherComputeDesc,
                                                    &SimpleElementVertexDesc,
-                                                   &SimpleElementPixelDesc};
+                                                   &SimpleElementPixelDesc,
+                                                   &SimpleElementCompositePixelDesc};
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {
     shader::MakeMaterialVertexInputType(StaticMeshVertexInputName, StaticMeshVertexInputSource,

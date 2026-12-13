@@ -366,6 +366,10 @@ ROCKS_SHADER_TYPE_NAME(SimpleElementVertexType, "SimpleElementVertex");
 ROCKS_SHADER_TYPE_NAME(SimpleElementPixelType, "SimpleElementPixel");
 inline constexpr uint32 SimpleElementLinearOutputPermutation = 1;
 inline constexpr uint32 SimpleElementEncodedOutputPermutation = 0;
+// 단순 요소 합성 PS다(39.5b절 RS13b, 원문 /Engine/Private/Utility/SimpleElementComposite.rsf —
+// SimpleElementCompositeConstants, 장면 깊이 텍스처 SimpleElementSceneDepth, 퍼뮤테이션 없음).
+ROCKS_SHADER_TYPE_NAME(SimpleElementCompositePixelType, "SimpleElementCompositePixel");
+inline constexpr char SimpleElementSceneDepthName[] = "SimpleElementSceneDepth";
 inline constexpr char MorphOffsetsName[] = "MorphOffsets";
 inline constexpr char MorphEntriesName[] = "MorphEntries";
 inline constexpr char MorphWeightsName[] = "MorphWeights";

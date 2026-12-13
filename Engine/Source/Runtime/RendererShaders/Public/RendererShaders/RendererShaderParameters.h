@@ -424,6 +424,18 @@ struct alignas(16) LightGridConstants {
     shader::ShaderUint4 counts;
 };
 
+// 단순 요소 합성 PS의 그리기별 상수다(48 byte, Renderer 39.5b절 RS13b — 셰이더는
+// SimpleElementComposite.<멤버>로 읽는다).
+ROCKS_SHADER_PARAMETERS(Name = "SimpleElementComposite", RootConstants)
+struct alignas(16) SimpleElementCompositeConstants {
+    // 표시 대상 출력 사각형(min x·y, 크기 x·y)과 장면 깊이의 render 사각형(min x·y, 크기 x·y)이다.
+    shader::ShaderInt4 outputRect;
+    shader::ShaderInt4 sceneRect;
+    // x: 장면 깊이 판정(World 1, Foreground 0), y: 가림 표시(PC9a 1 — 어둡게 dither, PC9b 0 —
+    // 버림), 예약 0 둘이다.
+    shader::ShaderUint4 flags;
+};
+
 // morph gather CS의 dispatch별 상수다(32 byte, Renderer 38.5c절 RS12c — 셰이더는
 // MorphGather.<멤버>로 읽는다).
 //

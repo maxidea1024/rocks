@@ -528,6 +528,15 @@ public:
     // 아니면(직전 그래프 실패) null이다.
     RendererHzbHandles PreviousHzb(RenderSceneId scene, ViewId view) const noexcept;
 
+    // 마지막 AddScenePasses의 PC9a(편집)·PC9b(디버그) 합성 pass 수다(39.5b절 RS13b — 시험·진단).
+    uint32 LastFrameEditorCompositePasses() const noexcept {
+        return lastFrameEditorComposites_;
+    }
+
+    uint32 LastFrameDebugCompositePasses() const noexcept {
+        return lastFrameDebugComposites_;
+    }
+
     // 마지막 AddScenePasses가 export한 view의 HZB다(시험·진단 readback, 다음 프레임의 PreviousHzb).
     RendererHzbHandles LatestHzb(RenderSceneId scene, ViewId view) const noexcept;
 
@@ -1226,6 +1235,9 @@ private:
     bool morphGatherFailureReported_ = false;
     // 단순 요소 셰이더가 없다고 알렸는가(한 번 — 39.5a절 RS13a)다.
     bool simpleElementShadersMissingReported_ = false;
+    // 마지막 장면 기록의 PC9a·PC9b 합성 pass 수다(39.5b절 RS13b — 시험용).
+    uint32 lastFrameEditorComposites_ = 0;
+    uint32 lastFrameDebugComposites_ = 0;
     // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.
     bool skinCapacityReported_ = false;
     // 이번 장면 기록의 skin 레코드(장면 행 → 머리 원소 번호, 그래프 arena — 38.5a절 RS12a)다.
