@@ -146,6 +146,11 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - 광원 칸 10과 표지.
   - CVar 기본값.
 
+- **VF1 구현 기록(개정 350).**
+  - CVar 값을 읽는 `VolumetricFogSettingsFromCVars`는 snapshot binding이 있어야 한다. 그래서 단위 시험은 `VolumetricFogSettings` 기본값(UE 기본)만 본다.
+  - 3D 최대 크기는 상수 2048이다(UE GMaxVolumeTextureDimensions). GLES 3.1의 보장값은 256이지만 기본 격자(1920×1080 → 120×68×64)는 그 안이다. 장치 한도 조회는 VF2에서 자원을 만들 때 본다.
+  - 광원 칸 11개 전환은 형식 넷 self-test PASS로 확인했다.
+
 #### 40.5b VF2 세부(개정 349)
 
 - **자리.** 두 경로 모두 불투명 조명 뒤, height fog pass 앞이다(그림자 atlas·light grid가 준비된 뒤 — UE Deferred 순서). Forward+ opaque는 fog pass에서 볼륨 안개를 받는다(UE forward는 base pass 안 — 결과가 같다).
