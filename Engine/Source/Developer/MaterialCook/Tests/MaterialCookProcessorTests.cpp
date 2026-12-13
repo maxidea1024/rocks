@@ -3825,9 +3825,10 @@ TEST(MaterialCook_UsageDerivationRealMeshes) {
     CHECK(derived[0].View() == material::StaticMeshVertexInputName);
     REQUIRE(DeriveMaterialVertexInputs(project.index, asset_test::FixedId(MeshInstanceIdValue),
                                        derived));
-    REQUIRE(derived.Size() == 2);
+    REQUIRE(derived.Size() == 3);
     CHECK(derived[0].View() == material::SkinnedMeshVertexInputName);
     CHECK(derived[1].View() == material::SkinnedMeshMorphVertexInputName);
+    CHECK(derived[2].View() == material::StaticMeshVertexInputName);
     const auto variantTag = [&](uint64 id) noexcept {
         auto entry = project.index.FindById(asset_test::FixedId(id));
         if (!entry) {

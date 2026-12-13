@@ -16,6 +16,8 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
     const uint32 hard = DependencyKindBit(PackageDependencyKind::Hard);
     Array<AssetId> pending(allocator);
     Array<AssetId> visited(allocator);
+    bool needsStaticInput = false;
+    bool hasStaticInput = false;
     if (auto pushed = pending.TryPushBack(material); !pushed) {
         return pushed;
     }
@@ -71,6 +73,11 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
                     continue;
                 }
 
+                const StringView input = tag.value.View();
+                needsStaticInput = needsStaticInput ||
+                                   input == material::SkinnedMeshVertexInputName ||
+                                   input == material::SkinnedMeshMorphVertexInputName;
+                hasStaticInput = hasStaticInput || input == material::StaticMeshVertexInputName;
                 bool known = false;
                 for (const String& name : out) {
                     known = known || name.View() == tag.value.View();
@@ -89,6 +96,19 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
                     return pushed;
                 }
             }
+        }
+    }
+
+    // RendererGpu는 스킨 전용 패스를 열기 전에 기본 StaticMesh 패스의 완전성을 검사한다.
+    // 쿠킹 키와 실제 셰이더 묶음에 같은 입력이 들어가도록 여기서 함께 유도한다.
+    if (needsStaticInput && !hasStaticInput) {
+        String base(allocator);
+        if (auto assigned = base.TryAssign(material::StaticMeshVertexInputName); !assigned) {
+            return assigned;
+        }
+
+        if (auto pushed = out.TryPushBack(Move(base)); !pushed) {
+            return pushed;
         }
     }
 

@@ -17,7 +17,7 @@
 namespace rocks {
 
 // out을 비우고 유도한 정점 입력 타입 이름을 byte 순·중복 없이 담는다(out의 allocator). 오류: 할당
-// 실패.
+// 실패. 스킨 메시에는 렌더러의 기본 패스가 요구하는 StaticMesh 입력도 포함한다.
 ROCKS_MATERIALCOOK_API Result<void>
 DeriveMaterialVertexInputs(const AssetIndex& index, AssetId material, Array<String>& out) noexcept;
 
