@@ -8,6 +8,7 @@
 #include <Graphics/Device.h>
 #include <RenderData/SceneChangeList.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
@@ -20,9 +21,11 @@ namespace rocks::render {
 
 namespace {
 
-// view가 VoxelConeTracing을 요청했는가다(결정 GI는 VC3까지 None — voxel 자원만 미리 만든다).
-bool RequestsVoxelConeTracing(const RenderViewResult& view) noexcept {
-    return view.view.post.dynamicGlobalIlluminationMethod == DynamicGiMethod::VoxelConeTracing;
+// view의 결정 GI가 VoxelConeTracing인가다(36.4a절 — 낮춤 경고와 같은 능력으로 결정한다).
+bool RequestsVoxelConeTracing(const RenderViewResult& view,
+                              const IndirectLightingCaps& caps) noexcept {
+    return ResolveIndirectLightingMethods(view.view.post, caps).gi ==
+           DynamicGiMethod::VoxelConeTracing;
 }
 
 // voxel화하는 depth pass 항목(불투명·마스크 section)인가다.
@@ -113,13 +116,14 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
                                                     Array<ImportedBuffer>& imported,
                                                     Array<RenderHandle>& retired) noexcept {
     const Span<const RenderViewResult> views = renderer_->Views();
+    const IndirectLightingCaps& caps = renderer_->GetIndirectLightingCaps();
     // 이번 프레임에 요청하지 않은 view의 상태는 버린다(UE view 상태처럼 — 다시 요청하면 새로
     // 만든다).
     for (usize index = 0; index < buffers.voxelViews.Size();) {
         VoxelConeTracingViewState& state = *buffers.voxelViews[index];
         bool wanted = false;
         for (const RenderViewResult& view : views) {
-            wanted = wanted || (view.view.id == state.view && RequestsVoxelConeTracing(view));
+            wanted = wanted || (view.view.id == state.view && RequestsVoxelConeTracing(view, caps));
         }
 
         if (wanted) {
@@ -134,7 +138,7 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
 
     bool requested = false;
     for (const RenderViewResult& view : views) {
-        requested = requested || RequestsVoxelConeTracing(view);
+        requested = requested || RequestsVoxelConeTracing(view, caps);
     }
 
     if (!requested) {
@@ -177,7 +181,7 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
     }
 
     for (const RenderViewResult& view : views) {
-        if (!RequestsVoxelConeTracing(view)) {
+        if (!RequestsVoxelConeTracing(view, caps)) {
             continue;
         }
 
@@ -469,6 +473,14 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
     }
 
     return Result<void>::Success();
+}
+
+IndirectLightingCaps
+RendererGpu::IndirectLightingCapsFor(const graphics::Device& device) const noexcept {
+    IndirectLightingCaps caps;
+    caps.voxelConeTracingImplemented = true;
+    caps.voxelConeTracingDevice = VoxelConeTracingDeviceSupported(device);
+    return caps;
 }
 
 RendererGpu::VoxelConeTracingInfo RendererGpu::LatestVoxelConeTracing(RenderSceneId scene,

@@ -30,6 +30,7 @@
 #include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLightGpu.h>
@@ -539,6 +540,10 @@ public:
     };
 
     VoxelConeTracingInfo LatestVoxelConeTracing(RenderSceneId scene, ViewId view) const noexcept;
+
+    // 이 렌더러가 장치에서 쓸 수 있는 동적 GI 방식 능력이다(36.4a절 — VoxelConeTracing 구현 참,
+    // 장치는 VoxelConeTracingDeviceSupported). 호스트가 Renderer::SetIndirectLightingCaps로 넣는다.
+    IndirectLightingCaps IndirectLightingCapsFor(const graphics::Device& device) const noexcept;
 
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
     // RS10b)와 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단

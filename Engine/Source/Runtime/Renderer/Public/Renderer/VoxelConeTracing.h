@@ -121,6 +121,46 @@ ROCKS_RENDERER_API IntVec3 VoxelBrickOrigin(const VoxelConeTracingSettings& sett
 ROCKS_RENDERER_API bool SameVoxelClipmapLayout(const VoxelConeTracingSettings& a,
                                                const VoxelConeTracingSettings& b) noexcept;
 
+// 모드 0 cone 추적 상수다(36.4a절 VC3 — GPU VoxelConeTrace.rsh와 같은 값). cone 여섯: 법선 하나와
+// 법선에서 60° 기운 고리 다섯, 모두 aperture 60°(반각 tan 30°)다.
+inline constexpr uint32 VoxelConeCount = 6;
+inline constexpr double VoxelConeRingTiltDegrees = 60.0;
+inline constexpr double VoxelConeHalfAngleTan = 0.57735026918962576;
+// 가림 거리 감쇠 1/(1 + λt)의 λ(1/cm — C11)와 불투명으로 보고 멈추는 누적 α, 걸음 상한이다.
+inline constexpr double VoxelConeDistanceFalloff = 1.0 / 200.0;
+inline constexpr double VoxelConeOpaqueAlpha = 0.99;
+inline constexpr uint32 VoxelConeMaxSteps = 64;
+
+// cone 방향과 가중치다(중심 = 법선, 가중치 cos(기울기) — 중심 1, 고리 0.5). 접선 기저는 Duff 2017
+// branchless ONB다. normal은 단위 벡터다.
+ROCKS_RENDERER_API void VoxelConeDirections(const Vec3d& normal,
+                                            Vec3d (&directions)[VoxelConeCount],
+                                            double (&weights)[VoxelConeCount]) noexcept;
+
+// GPU와 같은 voxel 자료다(36.4a절): 페이지 표(VoxelClipmap::FillPageTable 순서), brick atlas
+// RGBA8 byte(pool³ × 4, x 먼저 — r = opacity), 단계마다 창 최소 페이지(WindowOrigin)다.
+struct VoxelOpacitySource {
+    VoxelConeTracingSettings settings;
+    Span<const uint32> pageTable;
+    Span<const uint8> atlas;
+    Span<const IntVec3> windowOrigins;
+};
+
+// 단계 level의 world 위치 opacity trilinear다(꼭짓점 여덟을 페이지 표 → brick → atlas로 읽는다 —
+// brick 없는 페이지는 0). 위치가 반 voxel 줄인 창 밖이면 −1이다.
+ROCKS_RENDERER_API double SampleVoxelOpacity(const VoxelOpacitySource& source, uint32 level,
+                                             const Vec3d& position) noexcept;
+
+// cone 하나의 가림(0–1, 거리 감쇠 합 — 36.4a절 걸음 규칙)이다. origin은 이미 법선 쪽으로 최소 voxel
+// 하나 옮긴 시작점이다.
+ROCKS_RENDERER_API double TraceVoxelCone(const VoxelOpacitySource& source, const Vec3d& origin,
+                                         const Vec3d& direction) noexcept;
+
+// 표면 위치·단위 법선의 voxel 가시도 V(0 가림 – 1 열림 = 1 − 가중 평균 가림)다.
+ROCKS_RENDERER_API double TraceVoxelAmbientOcclusion(const VoxelOpacitySource& source,
+                                                     const Vec3d& position,
+                                                     const Vec3d& normal) noexcept;
+
 class ROCKS_RENDERER_API VoxelClipmap {
 public:
     explicit VoxelClipmap(Allocator& allocator) noexcept;

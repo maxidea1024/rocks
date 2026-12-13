@@ -15,6 +15,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
@@ -349,6 +350,18 @@ public:
         return subsurfaceSamplingChannel_;
     }
 
+    // 동적 GI·반사 방식 능력이다(35.2절·36.4a절 — BuildViews의 낮춤·경고와 RendererGpu의 방식별
+    // pass가 같은 값으로 결정한다). 렌더 lane은 적용 전에 매 프레임
+    // RendererGpu::IndirectLightingCapsFor(장치)를 넣고, lane 없는 도구·시험은 Open 뒤에 넣는다.
+    // 넣지 않으면 기본(구현 없음)이라 모든 동적 방식이 낮춰진다(Warning).
+    void SetIndirectLightingCaps(const IndirectLightingCaps& caps) noexcept {
+        indirectLightingCaps_ = caps;
+    }
+
+    const IndirectLightingCaps& GetIndirectLightingCaps() const noexcept {
+        return indirectLightingCaps_;
+    }
+
     // 장치 기본 이방성으로 줄 값이다(33.2절 — 설정 render.max_anisotropy, UE r.MaxAnisotropy).
     // 호스트가 프레임마다 준다(RendererLaneScenes::SetMaxAnisotropy). RendererGpu가 장면 pass
     // 앞에서 장치에 준다. 0(시작 값 — 주지 않음)이면 장치 값을 건드리지 않는다. 그래서 설정을
@@ -560,6 +573,7 @@ private:
     // 동적 GI·반사 방식을 낮춘 (축, 요청) 조합을 알렸는가(bit — 축 × 8 + 요청, 렌더러마다 Warning
     // 한 번 — 35.2절 RS11a)다.
     uint32 indirectLoweringReported_ = 0;
+    IndirectLightingCaps indirectLightingCaps_{};
     // 장면 무효화 값과 그리지 않은 PathTracing view 수, 그것을 알렸는가(Error 한 번)다(35.2절
     // RS11b).
     uint64 pathTracingInvalidation_ = 0;

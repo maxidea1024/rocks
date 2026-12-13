@@ -32,6 +32,18 @@ render::VoxelBounds Box(double x0, double y0, double z0, double x1, double y1, d
     return render::VoxelBounds{Vec3d(x0, y0, z0), Vec3d(x1, y1, z1)};
 }
 
+// atlas 한 brick(번호)의 voxel(x, y, z)에 opacity byte를 둔다(pool 128 RGBA8).
+void SetAtlasVoxel(Array<uint8>& atlas, const render::VoxelConeTracingSettings& settings,
+                   uint32 brick, uint32 x, uint32 y, uint32 z, uint8 value) noexcept {
+    const IntVec3 origin = render::VoxelBrickOrigin(settings, brick);
+    const usize resolution = settings.brickPoolResolution;
+    const usize offset =
+        ((static_cast<usize>(origin.z + z) * resolution + (origin.y + y)) * resolution +
+         (origin.x + x)) *
+        4;
+    atlas[offset] = value;
+}
+
 } // namespace
 
 TEST(VoxelConeTracing_SettingsAndSizes) {
@@ -299,6 +311,125 @@ TEST(VoxelConeTracing_GpuHelpers) {
     clipmap.TakeUpdates(8, updates);
     REQUIRE(updates.Size() == 2);
     CHECK(updates[0].level == 0 && updates[0].brick == 0 && updates[1].level == 1);
+}
+
+// VC3a(36.4a절): cone 여섯은 단위 벡터이고 중심은 법선, 고리는 법선과 60°(가중치 cos 60° = 0.5)다
+// — 법선이 −Z여도(ONB 부호 갈래) 같다.
+TEST(VoxelConeTracing_ConeDirections) {
+    const Vec3d normals[] = {Vec3d(0.0, 0.0, 1.0), Vec3d(0.0, 0.0, -1.0),
+                             Vec3d(0.3, -0.5, 0.81).TryNormalize().Value()};
+    for (const Vec3d& normal : normals) {
+        Vec3d directions[render::VoxelConeCount];
+        double weights[render::VoxelConeCount];
+        render::VoxelConeDirections(normal, directions, weights);
+        CHECK(math::Abs(Dot(directions[0], normal) - 1.0) < 1.0e-12 && weights[0] == 1.0);
+        double total = 0.0;
+        for (uint32 cone = 0; cone < render::VoxelConeCount; ++cone) {
+            CHECK(math::Abs(directions[cone].Length() - 1.0) < 1.0e-12);
+            total += weights[cone];
+            if (cone > 0) {
+                CHECK(math::Abs(Dot(directions[cone], normal) - 0.5) < 1.0e-12);
+                CHECK(math::Abs(weights[cone] - 0.5) < 1.0e-12);
+                // 이웃 고리 방향은 방위 72° 떨어진다(같은 방향이 없다).
+                const Vec3d& next = directions[cone == render::VoxelConeCount - 1 ? 1 : cone + 1];
+                CHECK(Dot(directions[cone], next) < 0.9);
+            }
+        }
+
+        CHECK(math::Abs(total - 3.5) < 1.0e-12);
+    }
+}
+
+// opacity trilinear는 꼭짓점마다 페이지 표 → brick → atlas로 읽는다: brick 안 voxel 중심은 그 값,
+// brick 경계(서로 다른 brick의 두 voxel 사이)는 평균, brick 없는 페이지는 0, 반 voxel 줄인 창 밖은
+// −1이다. 창 원점이 음수여도 toroidal 칸(원점 mod P)으로 찾는다.
+TEST(VoxelConeTracing_OpacitySampling) {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 1;
+    settings.pagesPerAxis = 2;
+    settings.minVoxelSize = 10.0f;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    REQUIRE(atlas.TryResize(128u * 128u * 128u * 4u));
+    for (usize index = 0; index < atlas.Size(); ++index) {
+        atlas[index] = 0;
+    }
+
+    for (uint32 z = 0; z < 16; ++z) {
+        for (uint32 y = 0; y < 16; ++y) {
+            for (uint32 x = 0; x < 16; ++x) {
+                SetAtlasVoxel(atlas, settings, 0, x, y, z, 255);
+            }
+        }
+    }
+
+    // 칸 (0, 0, 0)은 brick 0(꽉 참), 칸 (1, 0, 0)은 brick 1(빔), 나머지는 없음이다.
+    uint32 table[8];
+    for (uint32& texel : table) {
+        texel = render::VoxelNoBrick;
+    }
+
+    table[0] = 0;
+    table[1] = 1;
+    IntVec3 origins[1] = {IntVec3(0, 0, 0)};
+    render::VoxelOpacitySource source{settings, Span<const uint32>(table, 8), atlas.View(),
+                                      Span<const IntVec3>(origins, 1)};
+    CHECK(render::SampleVoxelOpacity(source, 0, Vec3d(5.0, 5.0, 5.0)) == 1.0);
+    CHECK(math::Abs(render::SampleVoxelOpacity(source, 0, Vec3d(160.0, 5.0, 5.0)) - 0.5) < 1.0e-12);
+    CHECK(render::SampleVoxelOpacity(source, 0, Vec3d(165.0, 5.0, 5.0)) == 0.0);
+    CHECK(render::SampleVoxelOpacity(source, 0, Vec3d(5.0, 165.0, 5.0)) == 0.0);
+    CHECK(render::SampleVoxelOpacity(source, 0, Vec3d(4.0, 5.0, 5.0)) == -1.0);
+    CHECK(render::SampleVoxelOpacity(source, 0, Vec3d(316.0, 5.0, 5.0)) == -1.0);
+    CHECK(render::SampleVoxelOpacity(source, 1, Vec3d(5.0, 5.0, 5.0)) == -1.0);
+    // 창 원점 x = −1: 페이지 −1은 칸 1(brick 1 — 빔), 페이지 0은 칸 0(brick 0 — 꽉 참)이다.
+    origins[0] = IntVec3(-1, 0, 0);
+    CHECK(render::SampleVoxelOpacity(source, 0, Vec3d(-155.0, 5.0, 5.0)) == 0.0);
+    CHECK(render::SampleVoxelOpacity(source, 0, Vec3d(5.0, 5.0, 5.0)) == 1.0);
+}
+
+// 바닥(z < 100 cm가 불투명)에서 위를 보는 표면은 열려 있고(V = 1), 바닥 안을 보는 표면은 거의
+// 가려지며, 옆을 보는 표면은 아래로 기운 cone만 가려 그 사이다.
+TEST(VoxelConeTracing_AmbientOcclusionTrace) {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 1;
+    settings.pagesPerAxis = 4;
+    settings.minVoxelSize = 10.0f;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    REQUIRE(atlas.TryResize(128u * 128u * 128u * 4u));
+    for (usize index = 0; index < atlas.Size(); ++index) {
+        atlas[index] = 0;
+    }
+
+    uint32 table[64];
+    for (uint32& texel : table) {
+        texel = render::VoxelNoBrick;
+    }
+
+    // z 페이지 0의 열여섯 페이지가 brick 0–15이고 voxel z 0–9(z < 100 cm)가 불투명이다.
+    for (uint32 page = 0; page < 16; ++page) {
+        table[page] = page;
+        for (uint32 z = 0; z < 10; ++z) {
+            for (uint32 y = 0; y < 16; ++y) {
+                for (uint32 x = 0; x < 16; ++x) {
+                    SetAtlasVoxel(atlas, settings, page, x, y, z, 255);
+                }
+            }
+        }
+    }
+
+    const IntVec3 origins[1] = {IntVec3(0, 0, 0)};
+    const render::VoxelOpacitySource source{settings, Span<const uint32>(table, 64), atlas.View(),
+                                            Span<const IntVec3>(origins, 1)};
+    const double up =
+        render::TraceVoxelAmbientOcclusion(source, Vec3d(320.0, 320.0, 100.0), Vec3d(0, 0, 1));
+    const double down =
+        render::TraceVoxelAmbientOcclusion(source, Vec3d(320.0, 320.0, 100.0), Vec3d(0, 0, -1));
+    const double side =
+        render::TraceVoxelAmbientOcclusion(source, Vec3d(320.0, 320.0, 110.0), Vec3d(1, 0, 0));
+    CHECK(up == 1.0);
+    CHECK(down < 0.1);
+    CHECK(side > down && side < up && side > 0.3);
 }
 
 // GI 요청은 계획 14.3절 순서에서 다음 쓸 수 있는 방식으로 내려간다: VoxelConeTracing을 쓸 수 있으면

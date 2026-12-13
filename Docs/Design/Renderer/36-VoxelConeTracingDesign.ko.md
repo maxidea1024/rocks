@@ -89,3 +89,9 @@
 - **범위**: 결정 GI는 VC3까지 None이다(RS11a 낮춤 경고 그대로) — voxel 자원만 미리 만들고 추적·화면 변화는 없다. 마스크 section은 마스크 없이 불투명으로, WPO는 없이 voxel화한다(재질 결과는 VC4 slice 래스터). 메시 계약: `RenderMeshDesc` 버퍼는 `MeshBufferReadUsage`를 갖는다(VC2a — 없으면 raw view 생성이 그래프 실행 오류).
 - **시험 accessor**: `RendererGpu::LatestVoxelConeTracing(scene, view)` — atlas·페이지 표 handle, clipmap, 이번 프레임 update 페이지, voxel화 section 수(페이지 × section).
 - **시험**: `VoxelConeTracingTests` 8(새 `GpuHelpers` — 큰 world 좌표의 local → voxel 행렬, brick 원점, 배치 비교, 페이지 표·`MarkPageDirty`), `RendererShaders` 12(타입 96)·`IndirectLighting` 5·`Renderer_` 101·`RenderMaterial` 18 그대로. 렌더러 self-test 5부(단계 둘 voxel 10·20 cm, 페이지 4³, 2^30 cm 카메라): 회전·비균일 cube, 세운 Plane, 페이지 경계를 걸친 작은 cube, 단계 1에만 드는 cube — 첫 프레임 점유 페이지 21개를 모두 만들고(section 25) brick opacity가 CPU 참조와 어긋남 0(경계 여유 1e-3 voxel 안 판정 제외), 페이지 표 = clipmap, 변화 없는 프레임은 다시 만드는 페이지 0, 작은 cube 이동은 옛·새 경계에 닿은 점유 페이지 3개만 다시 만들고 다시 어긋남 0. D3D12·D3D11·OpenGL ES·Vulkan software PASS(장면 U의 VoxelConeTracing 요청 판은 voxel화가 돌아도 화면이 None과 같다).
+
+**VC3a(2026-12-13, 개정 303).**
+
+- **CPU 추적**: `VoxelConeDirections`(Duff ONB, 중심 1·고리 0.5), `VoxelOpacitySource`(페이지 표·atlas byte·창 원점 — GPU readback과 같은 자료), `SampleVoxelOpacity`(꼭짓점별 페이지 표 → brick trilinear, 창 밖 −1), `TraceVoxelCone`·`TraceVoxelAmbientOcclusion`(36.4a절 걸음 규칙), 상수 `VoxelCone*`.
+- **방식 결정**: `Renderer::SetIndirectLightingCaps`·`GetIndirectLightingCaps`(BuildViews 낮춤·경고), `RendererGpu::IndirectLightingCapsFor(device)`, 렌더 lane `RendererLaneScenes::Record`가 적용 전에 매 프레임 넣는다. VC2b voxel 자원은 이제 결정 GI가 VoxelConeTracing인 view만 만든다(lane 없는 시험은 Open 뒤에 넣는다 — 렌더러 self-test 5부). 정적 간접광 배율은 모드 0에서 None과 같아 `RenderView` 상수 계산은 그대로다(모드 1부터 결정 능력이 필요하다).
+- **시험**: `VoxelConeTracingTests` 11(새 `ConeDirections`·`OpacitySampling` — brick 경계 trilinear·toroidal 칸·창 밖, `AmbientOcclusionTrace` — 바닥 위·안·옆), `IndirectLighting` 5·`Renderer_` 101 그대로, 렌더러 self-test D3D12 PASS(5부 그대로, 장면 U의 VoxelConeTracing 요청은 캡을 넣지 않은 시험이라 아직 낮춰진다 — VC3b에서 바꾼다).

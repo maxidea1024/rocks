@@ -731,7 +731,7 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;
             // 낮춘 방식은 (축, 요청)마다 한 번 알린다(35.2절 RS11a — 조용한 대체 금지).
             const IndirectLightingResolution resolved =
-                ResolveIndirectLightingMethods(made.Value().post, IndirectLightingCaps{});
+                ResolveIndirectLightingMethods(made.Value().post, indirectLightingCaps_);
             const uint32 giBit = 1u << static_cast<uint32>(resolved.requestedGi);
             if (resolved.giLowering != IndirectLightingLowering::None &&
                 (indirectLoweringReported_ & giBit) == 0) {

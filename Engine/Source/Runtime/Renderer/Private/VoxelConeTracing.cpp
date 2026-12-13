@@ -214,6 +214,167 @@ bool SameVoxelClipmapLayout(const VoxelConeTracingSettings& a,
            a.pagesPerAxis == b.pagesPerAxis && a.brickPoolResolution == b.brickPoolResolution;
 }
 
+void VoxelConeDirections(const Vec3d& normal, Vec3d (&directions)[VoxelConeCount],
+                         double (&weights)[VoxelConeCount]) noexcept {
+    // Duff 2017 branchless ONB(셰이더와 같은 식)다.
+    const double sign = normal.z >= 0.0 ? 1.0 : -1.0;
+    const double a = -1.0 / (sign + normal.z);
+    const double b = normal.x * normal.y * a;
+    const Vec3d tangent(1.0 + sign * normal.x * normal.x * a, sign * b, -sign * normal.x);
+    const Vec3d bitangent(b, sign + normal.y * normal.y * a, -normal.y);
+    const double tilt = VoxelConeRingTiltDegrees * math::Pi<double> / 180.0;
+    const double cosTilt = platform::PlatformMath::Cos(tilt);
+    const double sinTilt = platform::PlatformMath::Sin(tilt);
+    directions[0] = normal;
+    weights[0] = 1.0;
+    for (uint32 ring = 1; ring < VoxelConeCount; ++ring) {
+        const double azimuth = 2.0 * math::Pi<double> * static_cast<double>(ring - 1) /
+                               static_cast<double>(VoxelConeCount - 1);
+        const Vec3d around = tangent * platform::PlatformMath::Cos(azimuth) +
+                             bitangent * platform::PlatformMath::Sin(azimuth);
+        directions[ring] = normal * cosTilt + around * sinTilt;
+        weights[ring] = cosTilt;
+    }
+}
+
+double SampleVoxelOpacity(const VoxelOpacitySource& source, uint32 level,
+                          const Vec3d& position) noexcept {
+    const VoxelConeTracingSettings& settings = source.settings;
+    if (level >= settings.levels || level >= source.windowOrigins.Size()) {
+        return -1.0;
+    }
+
+    const double voxel = VoxelSizeOfLevel(settings, level);
+    const double pageSize = VoxelPageSizeOfLevel(settings, level);
+    const IntVec3& origin = source.windowOrigins[level];
+    const int32 pages = static_cast<int32>(settings.pagesPerAxis);
+    const double extent = static_cast<double>(pages * static_cast<int32>(VoxelBrickSize)) - 1.0;
+    // 창 최소 모서리 기준 voxel 좌표(voxel 중심이 정수)다.
+    const double v[3] = {(position.x - origin.x * pageSize) / voxel - 0.5,
+                         (position.y - origin.y * pageSize) / voxel - 0.5,
+                         (position.z - origin.z * pageSize) / voxel - 0.5};
+    for (const double component : v) {
+        if (!(component >= 0.0 && component <= extent)) {
+            return -1.0;
+        }
+    }
+
+    const int32 base[3] = {static_cast<int32>(platform::PlatformMath::Floor(v[0])),
+                           static_cast<int32>(platform::PlatformMath::Floor(v[1])),
+                           static_cast<int32>(platform::PlatformMath::Floor(v[2]))};
+    const double fraction[3] = {v[0] - base[0], v[1] - base[1], v[2] - base[2]};
+    const int32 originMod[3] = {VoxelWrap(origin.x, pages), VoxelWrap(origin.y, pages),
+                                VoxelWrap(origin.z, pages)};
+    const int32 brickSize = static_cast<int32>(VoxelBrickSize);
+    const int32 limit = static_cast<int32>(extent);
+    double result = 0.0;
+    for (int32 corner = 0; corner < 8; ++corner) {
+        int32 c[3];
+        double weight = 1.0;
+        for (int32 axis = 0; axis < 3; ++axis) {
+            const int32 bit = (corner >> axis) & 1;
+            c[axis] = math::Min(base[axis] + bit, limit);
+            weight *= bit != 0 ? fraction[axis] : 1.0 - fraction[axis];
+        }
+
+        if (weight == 0.0) {
+            continue;
+        }
+
+        int32 slot[3];
+        for (int32 axis = 0; axis < 3; ++axis) {
+            slot[axis] = (originMod[axis] + c[axis] / brickSize) % pages;
+        }
+
+        const usize texel =
+            ((static_cast<usize>(level) * pages + slot[2]) * pages + slot[1]) * pages + slot[0];
+        if (texel >= source.pageTable.Size()) {
+            return -1.0;
+        }
+
+        const uint32 brick = source.pageTable[texel];
+        if (brick == VoxelNoBrick) {
+            continue;
+        }
+
+        const IntVec3 brickOrigin = VoxelBrickOrigin(settings, brick);
+        const usize resolution = settings.brickPoolResolution;
+        const usize offset = ((static_cast<usize>(brickOrigin.z + c[2] % brickSize) * resolution +
+                               static_cast<usize>(brickOrigin.y + c[1] % brickSize)) *
+                                  resolution +
+                              static_cast<usize>(brickOrigin.x + c[0] % brickSize)) *
+                             4;
+        if (offset >= source.atlas.Size()) {
+            return -1.0;
+        }
+
+        result += weight * static_cast<double>(source.atlas[offset]) / 255.0;
+    }
+
+    return result;
+}
+
+double TraceVoxelCone(const VoxelOpacitySource& source, const Vec3d& origin,
+                      const Vec3d& direction) noexcept {
+    const VoxelConeTracingSettings& settings = source.settings;
+    const double v0 = settings.minVoxelSize;
+    double t = v0;
+    double alpha = 0.0;
+    double occlusion = 0.0;
+    for (uint32 step = 0; step < VoxelConeMaxSteps; ++step) {
+        if (t > settings.coneMaxLength) {
+            break;
+        }
+
+        const double diameter = math::Max(v0, 2.0 * t * VoxelConeHalfAngleTan);
+        uint32 level = static_cast<uint32>(math::Max(
+            0.0, platform::PlatformMath::Floor(platform::PlatformMath::Log2(diameter / v0))));
+        level = math::Min(level, settings.levels - 1);
+        const Vec3d position = origin + direction * t;
+        double sampled = -1.0;
+        for (; level < settings.levels; ++level) {
+            sampled = SampleVoxelOpacity(source, level, position);
+            if (sampled >= 0.0) {
+                break;
+            }
+        }
+
+        if (sampled < 0.0) {
+            break;
+        }
+
+        const double stride = diameter * 0.5;
+        const double corrected =
+            1.0 - platform::PlatformMath::Pow(1.0 - math::Min(sampled, 1.0),
+                                              stride / VoxelSizeOfLevel(settings, level));
+        occlusion += (1.0 - alpha) * corrected / (1.0 + VoxelConeDistanceFalloff * t);
+        alpha += (1.0 - alpha) * corrected;
+        if (alpha >= VoxelConeOpaqueAlpha) {
+            break;
+        }
+
+        t += stride;
+    }
+
+    return math::Min(occlusion, 1.0);
+}
+
+double TraceVoxelAmbientOcclusion(const VoxelOpacitySource& source, const Vec3d& position,
+                                  const Vec3d& normal) noexcept {
+    Vec3d directions[VoxelConeCount];
+    double weights[VoxelConeCount];
+    VoxelConeDirections(normal, directions, weights);
+    const Vec3d origin = position + normal * static_cast<double>(source.settings.minVoxelSize);
+    double occluded = 0.0;
+    double total = 0.0;
+    for (uint32 cone = 0; cone < VoxelConeCount; ++cone) {
+        occluded += weights[cone] * TraceVoxelCone(source, origin, directions[cone]);
+        total += weights[cone];
+    }
+
+    return 1.0 - occluded / total;
+}
+
 VoxelClipmap::VoxelClipmap(Allocator& allocator) noexcept
     : pages_(allocator), origins_(allocator), freeBricks_(allocator), occupiedScratch_(allocator) {
 }
