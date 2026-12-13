@@ -144,6 +144,12 @@
   - 캐시 키는 (에셋, LOD)다. 데이터가 빈 LOD(`vertexCount` 0)는 Failed다(조용히 다른 LOD로 바꾸지 않는다 — 요청자가 있는 LOD를 고른다).
   - bounds는 메시 확장 bounds(`SkeletalMeshExtendedBounds`)다. 본이 움직여도 bounds가 고정이라 culling이 skinned 정점을 자르지 않게 한다. 인스턴스 bounds 갱신은 하지 않는다(UE도 컴포넌트 bounds는 물리 자산·고정 확장 — 주의만).
   - 시험(단위): 쿠킹 LOD 시험 바이트(`Mesh/Tests/SkinnedLodTestBytes.h`)로 stream 배치(영향 4·8, 번호·가중치 폭 둘)와 CSR(정점별 항목·순서·half 값)을 대조하고, 빈 LOD Failed, 해제 뒤 handle 회수를 본다.
+- **RS12d1 구현 기록(개정 327).**
+  - 범위를 순수 변환으로 줄였다: `MakeSkinnedMeshRenderDesc`·`BuildSkinnedMorphCsr`·`SkinnedMeshUploadLayoutOf`(WI/Meshes/SkinnedMeshRenderDesc.h)와 단위 시험이다.
+  - 캐시(에셋·LOD별 업로드·상태·해제)는 RS12d2로 옮긴다. 정적 메시 캐시를 베끼면 수명·통지 코드가 둘이 되므로, 정적 캐시를 (에셋, LOD, 종류) 키로 일반화하는 쪽을 그 단계에서 정한다.
+  - 정적·skinned 공통 stream·index·section 변환은 WI 내부 헤더 `MeshRenderDescCommon.h`(템플릿 `FillCommon`)로 뺐다. 정적 변환도 이것을 쓴다(동작 같음 — 기존 시험 통과).
+  - location 상수(0–11, UV 쌍 수, 영향 수 4·8, morph 원소 크기)는 `RenderData/RenderMeshDesc.h`로 옮겼다.
+  - CSR은 정점마다 개수 → prefix → morph 순서대로 채우고, offsets를 cursor로 썼다가 한 칸씩 되돌린다(추가 배열 없음).
 - **RS12d2·d3 세부는 그 단계 전에 덧붙인다.**
 
 #### 38.5e 이후
