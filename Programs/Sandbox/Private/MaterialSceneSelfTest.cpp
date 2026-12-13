@@ -5529,6 +5529,8 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
 // mode가 Off면 같은 장면에서 볼륨 안개만 끄고, Cut이면 네 프레임 중 넷째가 cut(frameIndex는 첫
 // 프레임과 같다), NoConservativeDepth면 보수 깊이만 끈다. view frameIndex는 프레임 번호다(jitter).
 constexpr render::RenderSceneId VolumetricFogSceneId{14, 1, 0};
+// 장면 Q 상수 광원 함수 머티리얼 emissive(아래 정의)다.
+Vec3d LightFunctionConstantEmissive(const Vec3d&) noexcept;
 
 void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
@@ -5605,8 +5607,17 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
     instances[1].desc.actorWorldPosition = VolumetricFogScenePlateCenter;
     instances[1].desc.flags = render::RenderInstanceVisible;
     instances[1].desc.sectionMaterials = Span<const render::RenderMaterialId>(&plateMaterial, 1);
-    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
-                                       VolumetricFogSceneLight()};
+    render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                 VolumetricFogSceneLight()};
+    // 광원 함수 run(40.5d절 VF4)은 directional에 상수 광원 함수를 건다. atlas 값은 √회색값의 R8
+    // 양자화이고 셰이더가 제곱한다(32.14.7절 — fade는 이 거리에서 1).
+    if (mode == VolumetricFogSceneMode::LightFunction) {
+        light.desc.lightFunctionMaterial = MaterialIdOf(TestMaterial::LightFunctionConstant);
+        const double stored =
+            math::Round(math::Sqrt(LightFunctionConstantEmissive(Vec3d()).x) * 255.0) / 255.0;
+        out.lightFunctionScale = stored * stored;
+    }
+
     render::ViewDesc views[VolumetricFogSceneViewCount];
     views[0].id = render::ViewId{SlotHandle{0, 1}};
     views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -13543,11 +13554,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             if (meshes && testContent) {
                 VolumetricFogSceneReadback fogRuns[] = {
                     VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
-                    VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator)};
+                    VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
+                    VolumetricFogSceneReadback(allocator)};
                 const VolumetricFogSceneMode fogModes[] = {
                     VolumetricFogSceneMode::On, VolumetricFogSceneMode::Off,
-                    VolumetricFogSceneMode::Cut, VolumetricFogSceneMode::NoConservativeDepth};
-                for (uint32 index = 0; index < 4; ++index) {
+                    VolumetricFogSceneMode::Cut, VolumetricFogSceneMode::NoConservativeDepth,
+                    VolumetricFogSceneMode::LightFunction};
+                for (uint32 index = 0; index < 5; ++index) {
                     RunVolumetricFogScene(device, allocator, handles, *resources.Shaders(),
                                           *resources.ProjectShaders(),
                                           cooked.Host().SharedConstantSlots(), content, cube, plane,
@@ -13557,6 +13570,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumetricFogScene(fogRuns[0], fogRuns[1], &Check);
                 // 시간 재투영·보수 깊이(40.5c절 VF3).
                 CheckVolumetricFogTemporal(fogRuns[0], fogRuns[2], fogRuns[3], &Check);
+                // 광원 함수(40.5d절 VF4).
+                CheckVolumetricFogLightFunction(fogRuns[0], fogRuns[4], &Check);
             }
 
             // 장면 Z(view 출력 대상 — 41.6a절 RS14a): 전체·분할·지우기.

@@ -5026,6 +5026,13 @@
       "id": "6ebfb23671bf45fa9c112a60e4e21d16",
       "aliases": [],
       "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Volume",
+      "id": "31d00a092a0a4d08a20eda2e254b0c48",
+      "aliases": [],
+      "retired": false
     }
   ]
 }
