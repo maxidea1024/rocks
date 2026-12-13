@@ -128,6 +128,12 @@
 13. **폴더 Save All(PA1c — UE `FPathContextMenu::ExecuteSaveFolder`).**
     - 셸이 공개 서비스 `ShellContentSaving`(EditorFramework 공개, `PanelContext::saving`)을 준다. `SaveUnder(Span<StringView> folders)`는 그 폴더들 아래 dirty 에셋 패키지(ShellAssetEditing)와 dirty 레벨(EditorLevelSession — 레벨 패키지 경로가 그 아래)을 저장한다. 첫 실패에서 멈추고 오류 대화상자를 띄운다(Save Content 물음의 실패 표시와 같다).
     - 켜짐: 대상 아래 dirty 패키지가 하나라도 있을 때다(`HasDirtyUnder`). 없으면 꺼짐 — UE는 늘 켜 두지만 할 일이 없는 항목을 끈다(36.6절 8).
+    - 모양(PA1c2): 공개 머리 `EditorFramework/Shell/ShellContentSaving.h`는 추상 클래스다(셸 비공개 `ShellFolderSaving`이 Save Content 물음 `ShellSaveContent`, 편집 레벨 세션, 레벨 저장 콜백 `ShellLevels::SaveLevel`로 구현한다 — 시험은 레벨 세션 `Save`를 콜백으로 준다). `SaveUnder`는 모두 저장하면 참이고, 실패는 대화상자를 띄우고 거짓이다(`ShellLevels::SaveLevel`과 같은 꼴).
+    - 순서: 에셋 패키지(Save Content 행 순서) 다음 레벨이다. 에셋 저장이 실패하면 레벨은 저장하지 않는다. 아래인지는 논리 경로가 `<폴더>/`로 시작하는지다(대소문자 무시 — 폴더 자신과 같은 경로는 아래가 아니다). 에셋 편집이 시작되지 않았으면 에셋 패키지는 없다(레벨만).
+    - 읽기 전용 레벨(`EditorLevelSession::IsReadOnly`)은 대상이 아니다(주 메뉴 Save가 꺼지는 `ShellLevels::CanSave`와 같다). 켜짐에 들지 않고, 저장하면 Warning을 남기고 건너뛴다.
+    - 목록을 얻지 못하면 HasDirtyUnder는 참이다(Warning — 눌러서 오류를 보게 한다). SaveUnder는 Error와 거짓이다. 열린 레벨의 경로를 찾지 못하면 NotFound다. Asset Browser가 폴더 경로 목록을 만들지 못하면 Save All은 꺼진다(Warning).
+    - 메뉴: Bulk Operations 맨 앞 "Save All"(툴팁 UE "Saves all modified assets in this folder."), 폴더 메뉴 대상 전부(All 행에는 없다). 셸 서비스가 없으면(셸 밖 시험) 항목이 없다. 동작(이동·이름 바꾸기·삭제)이 도는 동안은 꺼진다(Delete와 같다).
+    - 쓸 수 없는 폴더(`/Engine` 아래 — UE `bCanBeModified`가 거짓)에는 Save All·Delete 항목이 없다. UE는 Bulk Operations 묶음을 만들지 않고, Reference Viewer는 `FindOrAddSection`으로 그 묶음을 다시 만들어 남는다(`PathContextMenu.cpp` 282행, `AssetManagerEditorModule.cpp` 1412–1424행). Rocks도 Reference Viewer만 남긴다.
 
 ### 36.4 시험
 
@@ -138,6 +144,8 @@
   - `AssetIndex_RemoveFolder*`
   - `EditorAssetSession_DeleteFolderUndoRedo`
   - `AssetBrowserActions_DeleteFolder`: 에셋 둘 든 폴더, 참조자 확인, 하위 폴더, 패키지가 아닌 파일, 열린 dirty 패키지, 중간 실패면 폴더를 남김, undo로 에셋·디렉터리 되살림, 빈 폴더 바로 삭제, `/Engine` 거부.
+- **EditorTests — 폴더 Save All(PA1c2):**
+  - `ShellFolderSaving_SavesUnderFolders`: 깨끗하면 꺼짐·참, 폴더 아래 둘만 저장(이름 앞부분만 같은 형제·폴더 자신과 같은 경로는 남음, 대소문자 무시), 레벨은 그 아래일 때만 콜백, 에셋 편집 없이 레벨만, 레벨 저장 실패·콜백 없음은 거짓, 에셋이 레벨보다 먼저, 읽기 전용 레벨은 대상이 아님. 에셋 저장 실패(첫 실패에서 멈춤·그 id)는 `ShellSaveContent_CollectsAndSavesSelected`가 본다.
 - **EditorTests — 배치(PA2):**
   - `PlacementCatalog_*`: 분류 항목 순서, 없는 타입 빠짐과 Info, 빈 분류 숨김, Volumes 판정(`Volume` 파생), All에서 Abstract·NotPlaceable·HiddenInPicker 빠짐, Recent 20개 자르기·중복 제거·설정 왕복.
   - `OutlinerActions_PlaceActor`: label 규칙(`PointLight`·`PointLight2`, `Light5` → `Light6`), Empty Actor 루트, undo 하나, 레벨 없으면 거부, Tryout 중 거부.
@@ -150,6 +158,7 @@
   - 자산 보기 New Folder: 카드 이름 편집, Enter면 만들고 고른다.
   - 트리 기존 폴더 이름 바꾸기(Move)와 undo.
   - 트리 Delete(PA1c1): `/Game` 뿌리는 꺼짐, 빈 폴더는 묻지 않고 지워지고 남은 조상으로 간다, Undo로 되살아남.
+  - Save All(PA1c2): 바뀐 것이 없는 새 폴더에서는 꺼짐, `/Engine`은 쓸 수 없는 폴더(Save All·Delete 없음).
   - 캡처 `AssetBrowserFolderMenu.ppm`(뿌리 — Delete·Rename 꺼짐), `AssetBrowserFolderDeleteMenu.ppm`(지울 수 있는 폴더 — Delete 켜짐).
 - **Outliner self-check:**
   - 빈 자리·Actor 메뉴 묶음 순서.
@@ -193,12 +202,13 @@
 8. **할 일이 없는 Save All은 꺼진다.** UE는 폴더 Save All을 늘 켜 둔다.
 9. **폴더 삭제 확인의 수는 조상 대상 수다.** UE는 고른 폴더 전부(`PathsToDelete.Num()`)를 센다. Rocks는 다른 대상의 자손을 뺀 수다(실제로 지울 대상).
 10. **저장하지 않은 새 에셋이 든 폴더는 남긴다.** UE `GetAssetsInPaths`는 메모리에만 있는 새 에셋도 지운다. Rocks는 폴더를 남기고 Warning이다(색인에 없는 열린 패키지는 휴지통 단계가 없어 되돌릴 수 없다).
+11. **폴더 Save All은 첫 실패에서 멈춘다.** UE `BulkSaveItems`(`PromptForCheckoutAndSave`)는 전부 저장해 보고 실패한 것을 모아 보인다. Rocks는 Save Content 물음과 같은 저장 길(`ShellSaveContent::SaveSelected` — 첫 실패의 id와 진단을 대화상자로)을 쓴다. 여러 실패를 모아 보이는 일은 Save Content 물음과 함께 바꾼다.
 
 ### 36.7 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 4 | 2026-12-14 | PA1c를 PA1c1(Delete)·PA1c2(Save All)로 나눔. 폴더 기록 없음 NotFound, self-check 트리 Delete·캡처 둘, 36.6절 9·10. 36.3절 12와 STD185 확인 문구를 UE `AssetViewUtils::DeleteFolders`에 맞춤: 제목 "Delete", 하나면 전체 경로, 지어낸 본문 문구 뺌, 이어 에셋 삭제 확인(물음 둘). 에셋 실패는 삭제 흐름 실패 처리. 폴더 단계 Warning 문구를 원인마다 나눔 |
+| 4 | 2026-12-14 | PA1c2 리뷰 반영: 읽기 전용 레벨 제외, 에셋 실패면 레벨 저장 안 함, 레벨 경로 없음 NotFound, 동작 중·목록 실패면 꺼짐, `/Engine`에는 Save All·Delete 없음(UE `bCanBeModified`), 36.4절 Save All 시험·self-check, 36.6절 11. 36.3절 13에 PA1c2 모양(추상 `ShellContentSaving`·`ShellFolderSaving`, 순서, 목록 실패, 메뉴). PA1c를 PA1c1(Delete)·PA1c2(Save All)로 나눔. 폴더 기록 없음 NotFound, self-check 트리 Delete·캡처 둘, 36.6절 9·10. 36.3절 12와 STD185 확인 문구를 UE `AssetViewUtils::DeleteFolders`에 맞춤: 제목 "Delete", 하나면 전체 경로, 지어낸 본문 문구 뺌, 이어 에셋 삭제 확인(물음 둘). 에셋 실패는 삭제 흐름 실패 처리. 폴더 단계 Warning 문구를 원인마다 나눔 |
 | 3 | 2026-12-14 | 36.3절 11–13: 폴더 지우기 백엔드(`AssetIndex::RemoveFolder`·세션 `RemoveFolder`·단계 종류 `RemoveFolder`, 폴더마다 단계 하나), 폴더 삭제 흐름(조상만·확인·모두 지웠을 때만 폴더·패키지 아닌 파일이면 남김), 폴더 Save All 셸 서비스 `ShellContentSaving`. 36.6절 8 |
 | 2 | 2026-12-13 | 설계 리뷰 반영. 폴더 메뉴: 맨 위 New Folder, Add/Import에서 Folder 묶음 뺌, Reference Viewer는 Bulk로, 폴더 카드도 같은 메뉴. 새 폴더의 잘못된 이름·Enter 규칙. 배치: 분류 이름 Recent·All, Basic도 하위 메뉴, Panel이 Recent 앞, 추상 `Volume` 기반, label은 타입 이름과 끝 숫자 규칙, Empty Actor 루트, Tryout 중 꺼짐. Add 메뉴 이름 `Shell.MainToolBar.AddQuickMenu`, Import Content는 경로 고르기 먼저. 선택 명령은 주 메뉴 Select로. 폴더 삭제에 확인·백엔드 단계 PA1c0. Save All은 PA1c(셸 확장). PA7을 PA7a–c로 나눔. 시험 보강 |
 | 1 | 2026-12-13 | 설계: 폴더 트리 메뉴·임시 새 폴더·폴더 삭제·배치 목록·배치 진입점·Outliner Actor 메뉴(STD182–STD188), 단계 PA1–PA7 |

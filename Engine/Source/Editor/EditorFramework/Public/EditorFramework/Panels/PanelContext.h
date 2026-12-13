@@ -34,6 +34,7 @@ class MenuRegistry;
 class PanelHost;
 class ShellAssetBrowsing;
 class ShellAssetEvents;
+class ShellContentSaving;
 
 // 패널 내용 함수가 받는 셸 재료다(Docs/Design/RocksStrata 22.2절 STD46). 탭을 열 때마다 셸이
 // 만들어 넘긴다 — 참조·포인터는 그 호출 동안 유효하고, 패널이 쥐려면 아래 수명을 따른다.
@@ -67,6 +68,9 @@ struct PanelContext {
     // 셸 에셋 브라우저 연결이다(29장 ST6b3d 세부 5 — Asset Browser가 걸고 Inspector가 선택을
     // 읽는다, 셸 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
     ShellAssetBrowsing* assetBrowsing = nullptr;
+    // 셸 폴더 저장 서비스다(36장 36.3절 13 — Asset Browser 폴더 Save All, 셸 수명). 패널보다 오래
+    // 산다. 없을 수 있다(셸 밖 시험 패널 — 그때 Save All 항목이 없다).
+    ShellContentSaving* saving = nullptr;
     // 호스트 설정 문맥이다(엔진·프로젝트·사용자 층 — Docs/Design/RocksStrata 31장 STD139·세부 11,
     // EditorShellArgs::settings 그대로). 셸 프레임이 Sync한다. 패널보다 오래 산다. 없을 수
     // 있다(시험 셸·부품 갤러리).

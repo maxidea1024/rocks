@@ -61,6 +61,7 @@ class MenuRegistry;
 enum class AssetBrowserMenuSection : uint8;
 class PanelHost;
 class ShellAssetBrowsing;
+class ShellContentSaving;
 class ShellAssetEvents;
 struct AssetBrowserActionResult;
 
@@ -133,6 +134,11 @@ public:
     // 누를 때마다 다시 주 브라우저가 된다(20.10절 STD162). null이면 걸지 않는다. 걸기 실패는
     // Warning이다.
     void SetBrowsing(ShellAssetBrowsing* browsing, PanelHost* host, StringView panel) noexcept;
+    // 폴더 Save All이 쓰는 셸 저장 서비스다(36장 36.3절 13 — null이면 Save All 항목이 없다).
+    // saving은 이 보기보다 오래 산다.
+    void SetSaving(ShellContentSaving* saving) noexcept {
+        saving_ = saving;
+    }
 
     // 검색 칸이다(Content Drawer가 열릴 때 초점을 준다 — Initialize 전이면 null).
     SharedPtr<ui::Element> SearchField() const noexcept;
@@ -429,6 +435,12 @@ private:
     Result<void> MenuFolderAssets(Array<AssetId>& out) noexcept;
     bool CanShowFolderReferences() noexcept;
     void ShowFolderReferences() noexcept;
+    // folders 아래 저장할 것이 있는지와 저장이다(36.3절 13 — 셸 저장 서비스로).
+    // 폴더가 모두 쓸 수 있는 곳(`/Game` 아래 — UE bCanBeModified)인지다. 아니면 폴더 메뉴에
+    // Save All·Delete가 없다(36.3절 13).
+    bool AreFoldersModifiable(Span<const uint32> folders) const noexcept;
+    bool CanSaveFolders(Span<const uint32> folders) const noexcept;
+    void SaveFolders(Span<const uint32> folders) noexcept;
     // folders를 지울 수 있는지다(36.3절 12 — 동작이 쉬고, 모두 `/Game` 아래이며 마운트 뿌리·임시
     // 폴더가 아니다).
     bool CanDeleteFolders(Span<const uint32> folders) const noexcept;
@@ -523,6 +535,7 @@ private:
     // 마지막으로 다시 지을 때의 종류 등록부 Revision이다.
     uint64 kindsRevision_ = 0;
     ShellAssetBrowsing* browsing_ = nullptr;
+    ShellContentSaving* saving_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     // 글자를 받는 부품(경로 막대)과 열 폭 재기에 쓰는 푼 문구다(ResolveLabels — 붙은 창의 언어).
     String allLabel_;

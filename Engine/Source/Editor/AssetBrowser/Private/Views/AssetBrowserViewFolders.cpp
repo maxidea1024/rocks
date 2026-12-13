@@ -20,6 +20,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <EditorFramework/Shell/ShellContentSaving.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
 #include <Platform/RevealInFileManager.h>
@@ -52,6 +53,10 @@ constexpr TextLiteral FolderRenameToolTipText =
 constexpr TextLiteral FolderReferenceToolTipText =
     Loc("AssetBrowser.Menu.FolderReferenceViewerToolTip",
         "Shows the references of all assets in the selected folders.");
+// UE FPathContextMenu Save All 문구다.
+constexpr TextLiteral FolderSaveAllText = Loc("AssetBrowser.Menu.SaveFolder", "Save All");
+constexpr TextLiteral FolderSaveAllToolTipText =
+    Loc("AssetBrowser.Menu.SaveFolderToolTip", "Saves all modified assets in this folder.");
 // UE FPathContextMenu Delete 툴팁이다.
 constexpr TextLiteral FolderDeleteToolTipText =
     Loc("AssetBrowser.Menu.DeleteFolderToolTip", "Removes this folder and all assets it contains.");
@@ -629,10 +634,26 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
         }
         break;
     }
-    case AssetBrowserMenuSection::FolderBulk:
-        // Delete는 폴더와 그 안 전부를 지운다(36장 STD185 — All 행에는 없다). Reference Viewer는
-        // 폴더 아래 에셋 전부를 뿌리로 연다(UE Bulk Operations).
-        if (!folders.IsEmpty()) {
+    case AssetBrowserMenuSection::FolderBulk: {
+        // Save All은 폴더 아래 바뀐 에셋·레벨을 저장한다(36.3절 13). Delete는 폴더와 그 안 전부를
+        // 지운다(36장 STD185). 둘 다 All 행과 쓸 수 없는 폴더(`/Engine` — UE bCanBeModified)에는
+        // 없다. Reference Viewer는 폴더 아래 에셋 전부를 뿌리로 연다(UE Bulk Operations 순서 —
+        // 쓸 수 없는 폴더에도 있다).
+        const bool modifiable = !folders.IsEmpty() && AreFoldersModifiable(folders.View());
+        if (modifiable && saving_ != nullptr) {
+            menu.AddEntry(FolderSaveAllText,
+                          {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                               self->RebuildIfStale();
+                               Array<uint32> targets(self->allocator_);
+                               if (self->MenuFolders(targets)) {
+                                   self->SaveFolders(targets.View());
+                               }
+                           }),
+                           .canExecute = FolderMenuEnabled(CanSaveFolders(folders.View())),
+                           .toolTip = FolderSaveAllToolTipText});
+        }
+
+        if (modifiable) {
             menu.AddEntry(ui::CommonText::Delete,
                           {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
                                // 폴더 번호를 정하기 전에 다시 짓는다(Rebuild가 번호를 바꾼다 —
@@ -654,6 +675,7 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
                        .canExecute = FolderMenuEnabled(CanShowFolderReferences()),
                        .toolTip = FolderReferenceToolTipText});
         break;
+    }
     default:
         break;
     }
@@ -751,6 +773,70 @@ void AssetBrowserView::CopyFolderPaths() noexcept {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not copy the folder paths ({Error})",
                      ErrorCodeName(written.Error()));
     }
+}
+
+bool AssetBrowserView::CanSaveFolders(Span<const uint32> folders) const noexcept {
+    // 이동·이름 바꾸기·삭제가 도는 동안은 끈다(Delete와 같다 — 끝난 뒤 색인 경로로 다시 본다).
+    if (saving_ == nullptr || folders.IsEmpty() || (actions_ && actions_->IsBusy())) {
+        return false;
+    }
+
+    Array<StringView> paths(allocator_);
+    if (!paths.TryReserve(folders.Size())) {
+        // 눌러도 저장할 목록을 만들 수 없으므로 끈다.
+        Log::Warning(LogAssetBrowser, "The Asset Browser could not list the folders to save; Save "
+                                      "All is disabled");
+        return false;
+    }
+
+    for (const uint32 folder : folders) {
+        const AssetBrowserFolder* found = model_.Folder(folder);
+        if (found == nullptr || found->pending) {
+            return false;
+        }
+
+        (void)paths.TryPushBack(found->path.View());
+    }
+
+    return saving_->HasDirtyUnder(paths.View());
+}
+
+void AssetBrowserView::SaveFolders(Span<const uint32> folders) noexcept {
+    // 부르는 쪽이 RebuildIfStale 뒤에 번호를 정했다.
+    if (!CanSaveFolders(folders)) {
+        return;
+    }
+
+    Array<StringView> paths(allocator_);
+    if (!paths.TryReserve(folders.Size())) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser could not list the folders to save");
+        return;
+    }
+
+    for (const uint32 folder : folders) {
+        const AssetBrowserFolder* found = model_.Folder(folder);
+        if (found == nullptr || found->pending) {
+            Log::Warning(LogAssetBrowser, "The folder {Folder} to save is no longer listed",
+                         folder);
+            return;
+        }
+
+        (void)paths.TryPushBack(found->path.View());
+    }
+
+    // 실패는 서비스가 대화상자로 알린다.
+    (void)saving_->SaveUnder(paths.View());
+}
+
+bool AssetBrowserView::AreFoldersModifiable(Span<const uint32> folders) const noexcept {
+    for (const uint32 folder : folders) {
+        const AssetBrowserFolder* found = model_.Folder(folder);
+        if (found == nullptr || !IsAssetBrowserGamePath(found->path.View())) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool AssetBrowserView::CanDeleteFolders(Span<const uint32> folders) const noexcept {
@@ -1044,6 +1130,14 @@ bool AssetBrowserView::CheckFolderTree(const PanelSelfCheckContext& context) noe
     // 트리 Delete(36.3절 12): 마운트 뿌리는 꺼지고, 빈 폴더는 묻지 않고 지워져 남은 조상으로 간다.
     // Undo가 되살린다.
     expect(!CanDeleteFolders(Span<const uint32>(&game, 1)), "the /Game root cannot be deleted");
+    // Save All(36.3절 13): 바뀐 것이 없는 새 폴더에서는 꺼지고, `/Engine`은 쓸 수 없는 폴더다.
+    const uint32 savable = model_.FindFolderByPath(made.View());
+    expect(saving_ == nullptr || savable == AssetBrowserNoFolder ||
+               !CanSaveFolders(Span<const uint32>(&savable, 1)),
+           "Save All is disabled for a folder with nothing modified");
+    const uint32 engine = model_.FindFolderByPath(EngineMount);
+    expect(engine == AssetBrowserNoFolder || !AreFoldersModifiable(Span<const uint32>(&engine, 1)),
+           "the /Engine folder has no Save All or Delete");
     const uint32 target = model_.FindFolderByPath(made.View());
     if (target == AssetBrowserNoFolder) {
         return passed;
