@@ -243,4 +243,15 @@ RS13d2는 둘이다: **RS13d2a** 틀(렌더 장면의 시각화 컴포넌트 목
   - 생성자 절대 scale은 SceneComponent `InitializeAbsoluteScale`(생성자 기본값 — `InitializeHiddenInGame`과 같은 형태)이다.
   - 주의: 단순 요소 셰이더는 쿠킹 swizzle을 적용하지 않는다(아이콘 RGBA 텍스처 전제 — 단일 채널 형식 sprite는 색이 다르다).
   - 시험: `WorldIntegration_RenderSceneSendsBillboard`(Uploading 동안 없음·사용자 1, Ready면 sprite 하나 — 반 크기 8, UV 0.25–0.75·0–1, 흰색, 기준 0.5, Failed 없음, 지운 뒤 lane 표지 지나 사용자 0).
-  - 후속 **RS13d2c**: World 모양 컴포넌트(Box·Sphere·Capsule — UE FDrawBox·Sphere·CapsuleSceneProxy 선)도 같은 시각화 목록에 넣는다(ShapeComponent 주석의 "디버그 표시 연결 전" 해소 — World 모듈이라 RenderLightScene 같은 접점이 필요하다).
+- **RS13d2c 세부(개정 345) — World 모양 컴포넌트 선.**
+  - 근거(UE 5.8): `UShapeComponent`는 기본 hiddenInGame·색 (223, 149, 157)이고, proxy가 선을 그린다(PDI 깊이 그룹 World, 두께 `LineThickness`).
+    - Box: `DrawOrientedWireBox(원점, 크기 포함 축 X·Y·Z, BoxExtent)` — 모서리 12(UE/Private/Components/BoxComponent.cpp:200–207, PrimitiveDrawingUtils.cpp:1376–1410).
+    - Sphere: 변 수 clamp(반경/4, 16, 64), 축은 단위 축 × 가장 작은 축 scale, 원 셋(XY·XZ·YZ, 반경 = 크기 없는 SphereRadius)(SphereComponent.cpp:154–166).
+    - Capsule: `DrawWireCapsule(원점, 단위 축, 크기 반영 반경·반 높이, 변 clamp(반경/4, 16, 64))` — 반경은 반 높이로 자르고 원기둥 반 높이 = 반 높이 − 반경, 원 둘·반원 넷(변 수/2)·세로 선 넷(PrimitiveDrawingUtils.cpp:1223–1284, CapsuleComponent.cpp:59–71).
+    - `bDrawOnlyIfSelected`·선택·hover 색·show flag(Collision)는 에디터 몫이다(주의 — Strata).
+  - 결정:
+    - **접점.** World 모듈이 렌더 장면을 모르므로 광원과 같이 접점 `RenderVisualizerScene`(World/Primitives — `AddVisualizer(component, kind)`·`RemoveVisualizer(slot)`)을 두고 `World::SetRenderVisualizerScene`으로 꽂는다(RenderSceneSubsystem이 구현 — Initialize에서 꽂고 Deinitialize에서 뗀다).
+    - `RenderVisualizerKind`·`RenderVisualizerSlot`을 World/Primitives로 옮긴다(슬롯은 접점을 쓴다 — WorldIntegration 컴포넌트도 같은 슬롯). 종류에 Box·Sphere·Capsule을 더한다.
+    - `ShapeComponent`가 Render 상태를 원하고(`WantsSystemState(Render)`) 종류는 파생이 정한다(가상 `VisualizerKind`).
+    - 선은 렌더 장면이 UE 식으로 만든다(시각화 집합 — 수집은 다른 시각화와 같다: 게임·Tryout World면 Normal, 아니면 Editor). 두께는 `LineThickness`다.
+  - 시험: 게임 World 기본 숨김은 없고, 보이면 Box 선 12(원점 ± extent × scale 축), Sphere 원 셋 × 변(반경 32 → 16), Capsule 원 2 × 변 + 반원 4 × 변/2 + 세로 4(반경 34·반 높이 88 → 변 16: 32 + 32 + 4 = 68), 색 기본값·두께. ShapeComponent 주석("디버그 표시 연결 전에는 그리지 않는다")을 바로잡는다.
