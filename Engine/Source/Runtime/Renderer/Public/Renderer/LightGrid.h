@@ -28,8 +28,9 @@ struct ViewLights;
 // float4 위치 — 광원들 뒤에 붙는다, 그림자 view 수(0이면 그림자 없음), 해상도 fade alpha, sharpen
 // 배율), 32.14절 RS9e — 7: (rect barn door cos, 길이, IES slice(없으면 −1), 광원 함수 번호(없으면
 // 0)), 8: rect source texture atlas (UV offset, UV scale)), 34.2절 RS10e1 — 9: contact shadow (길이
-// — WS면 음수, 시전 세기, 비시전 세기, 평가 대상 1·0)).
-inline constexpr uint32 ForwardLightFloat4Count = 10;
+// — WS면 음수, 시전 세기, 비시전 세기, 평가 대상 1·0)), 40.5a절 VF1 — 10: 볼륨 안개 (산란 배율, 0,
+// 0, 0).
+inline constexpr uint32 ForwardLightFloat4Count = 11;
 // 광원 데이터 칸 7의 IES slice 없음 표지(UE IESAtlasIndex INDEX_NONE)다.
 inline constexpr float ForwardLightNoIesSlice = -1.0f;
 // 판정 데이터 칸 1의 w가 이 값이면 rect light다(32.14절 RS9e2b — 축은 비추는 방향, 셀이 광원 면
@@ -48,6 +49,8 @@ inline constexpr uint32 ForwardLightChannelScale = 4;
 // ShadowedBits), bit 1 투과(UE Transmission() — 그림자 광원만).
 inline constexpr uint32 ForwardLightFlagShadows = 1u << 0;
 inline constexpr uint32 ForwardLightFlagTransmission = 1u << 1;
+// 볼륨 안개 그림자(UE bCastVolumetricShadow — 40.5a절 VF1)다.
+inline constexpr uint32 ForwardLightFlagVolumetricShadow = 1u << 2;
 // CPU 참조 판정의 상대 여유다(GPU float 경계 차이 — 24.4절).
 inline constexpr double LightGridReferenceMargin = 1.0 / 65536.0;
 // 역반경의 반경 하한이다(UE 1/max(1e-5, R)).

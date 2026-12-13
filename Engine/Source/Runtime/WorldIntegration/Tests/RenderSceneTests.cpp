@@ -608,12 +608,34 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
         HeightFogSettings settings = value.Settings();
         settings.fogMaxOpacity = 0.5f;
         settings.enableVolumetricFog = true;
+        // 볼륨 안개 값(Renderer 40.5a절 VF1): g는 ±0.99로 자르고, albedo는 sRGB decode, 발광은
+        // × 1e-4, 원평면 = 시작 + 거리, fade 역수다.
+        settings.volumetricFogScatteringDistribution = 1.5f;
+        settings.volumetricFogAlbedo = Color(128, 255, 0);
+        settings.volumetricFogEmissive = LinearColor(2.0f, 0.0f, 0.0f, 1.0f);
+        settings.volumetricFogExtinctionScale = 3.0f;
+        settings.volumetricFogStartDistance = 500.0f;
+        settings.volumetricFogDistance = 4000.0f;
+        settings.volumetricFogNearFadeInDistance = 200.0f;
+        settings.overrideLightColorsWithFogInscatteringColors = true;
         return value.SetSettings(settings).IsOk();
     }));
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.fogChanged);
     CHECK(Near(frame.packets[0].changes.fog.maxOpacity, 0.5));
     CHECK(frame.packets[0].changes.fog.volumetricFog);
+    const render::RenderHeightFogDesc& volumetric = frame.packets[0].changes.fog;
+    CHECK(Near(volumetric.volumetricFogScatteringDistribution, 0.99, 1.0e-6));
+    CHECK(
+        Near(volumetric.volumetricFogAlbedo.x, LinearColor::FromSRGB(Color(128, 0, 0)).r, 1.0e-6) &&
+        Near(volumetric.volumetricFogAlbedo.y, 1.0, 1.0e-6) &&
+        Near(volumetric.volumetricFogAlbedo.z, 0.0, 1.0e-6));
+    CHECK(Near(volumetric.volumetricFogEmissive.x, 2.0e-4, 1.0e-9));
+    CHECK(Near(volumetric.volumetricFogExtinctionScale, 3.0));
+    CHECK(Near(volumetric.volumetricFogDistance, 4500.0));
+    CHECK(Near(volumetric.volumetricFogStartDistance, 500.0));
+    CHECK(Near(volumetric.volumetricFogNearFadeInDistanceInv, 1.0 / 200.0, 1.0e-6));
+    CHECK(volumetric.overrideLightColorsWithFogInscatteringColors);
     rig.connection->Commit(true);
 
     REQUIRE(rig.world->DestroyComponent(fog));

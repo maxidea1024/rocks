@@ -212,7 +212,7 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
     // 5: scale 둘, 표지(정수 값 float — bit 0 동적 그림자, UE ShadowedBits: 그림자 없는 광원은
     // Deferred 직접광에 화면 AO를 곱한다, Renderer 30.4절 개정 121. bit 1 투과, 그림자 광원만 —
     // 32.6.19절)와 예약(RS5 volumetric — 24.4절 표).
-    uint32 flags = 0;
+    uint32 flags = desc.castVolumetricShadow ? ForwardLightFlagVolumetricShadow : 0u;
     if (desc.castShadows) {
         flags |= ForwardLightFlagShadows;
         if (desc.transmission) {
@@ -239,6 +239,8 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
                                   contactShadows ? desc.contactShadowCastingIntensity : 1.0f,
                                   contactShadows ? desc.contactShadowNonCastingIntensity : 0.0f,
                                   ContactShadowEligible(desc) ? 1.0f : 0.0f};
+    // 10: 볼륨 안개 산란 배율(40.5a절 VF1)이다.
+    out[10] = shader::ShaderFloat4{desc.volumetricScatteringIntensity, 0.0f, 0.0f, 0.0f};
 }
 
 void PackReflectionCaptureData(const RenderReflectionCaptureDesc& desc, uint32 slot,
