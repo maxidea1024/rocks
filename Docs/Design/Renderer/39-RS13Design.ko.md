@@ -117,6 +117,12 @@
 - **진단.** `RendererGpu::LastFrameEditorCompositePasses()`·`LastFrameDebugCompositePasses()`(마지막 장면 기록의 PC9a·PC9b pass 수 — 시험용)다.
 - **시험(장면 X 확장, 형식 넷).**
   - (b) 같은 선 집합을 Debug 수집으로 그린 run: 표시 대상 readback에서 선 표본의 보임·가림 판정이 Normal run의 장면 색 판정과 같다.
-  - (d) Debug run의 보이는 선 픽셀이 입력 sRGB 바이트와 같다(채널 ±1). Normal run의 같은 선 픽셀은 tone map을 받아 다르다.
+  - (d) Debug run의 보이는 선 픽셀이 입력 sRGB 바이트와 같다(채널 ±1). Normal run의 같은 선 픽셀은 tone map을 받아 절반 이상 다르다(tone map이 거의 항등인 색은 같을 수 있다 — D3D12 17개 중 15개).
   - (c) 에디터 아닌 view는 PC9a pass 0, `editorView` view는 1 이상이다.
   - PC9a 가림 dither: Editor run에서 가려진 표본 주변 2×2에 어두운 선 색(선형 × 0.5 → 다시 sRGB, ±2)과 상자 색이 섞인다.
+- **구현 기록(개정 336).**
+  - `ROCKS_RENDER_DEBUG_DRAWING`은 `Renderer/SimpleElementVertices.h` 매크로다. `Renderer::BuildSimpleElements`가 일반 수집(render 크기)과 합성 수집(출력 크기)을 따로 만들고, `BuildSimpleElementVertices`는 픽셀 크기·수집 mask를 받아 붙인다.
+  - 합성은 `AddPostChainPasses` 바로 뒤 `AddSimpleElementComposite`(UR/RendererSimpleElements.cpp — pass 이름 `Renderer.CompositeEditorPrimitives`·`Renderer.CompositeDebugPrimitives`)다. World·Foreground 선·삼각형을 그리기마다 root constant로 그린다.
+  - FXC는 부호 있는 정수 나눗셈 경고(X3556)를 -WX로 막아, 출력 → render 픽셀 대응을 uint로 나눈다(출력 사각형 안은 음수 없음).
+  - 결과: 형식 넷 × 두 경로에서 디버그·편집 합성 보이는 표본 17 모두 입력 sRGB 그대로, 가림 판정 어긋남 0, 편집 가림 dither 3, PC9a·PC9b pass 2(view 둘), 게임 view 편집 pass 0. 일반 경로는 tone map으로 15–16개가 달랐다.
+
