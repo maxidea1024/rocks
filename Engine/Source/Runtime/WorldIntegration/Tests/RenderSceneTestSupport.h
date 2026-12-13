@@ -85,6 +85,7 @@ struct FakeResources final : public RenderSceneResources {
     };
 
     Result<void> AcquireMesh(const RenderMeshKey& mesh) noexcept override {
+        lastMeshKey = mesh;
         return Acquire(mesh.asset);
     }
 
@@ -100,6 +101,16 @@ struct FakeResources final : public RenderSceneResources {
 
         out.state = MeshRenderState::Ready;
         out.desc = &meshDesc;
+        // skinned 메시는 그 LOD 기술이다(본 skinnedBoneCount, morph LOD + 1 — Renderer 38.5d절
+        // RS12d2).
+        if (mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods) {
+            render::RenderMeshDesc& skinned = skinnedDescs[mesh.lod];
+            skinned = meshDesc;
+            skinned.boneCount = skinnedBoneCount;
+            skinned.influencesPerVertex = render::RenderMeshInfluencesLow;
+            skinned.morphTargetCount = mesh.lod + 1;
+            out.desc = &skinned;
+        }
         out.sectionMaterialIndices = Span<const uint32>(sectionSlots, 1);
         return true;
     }
@@ -210,6 +221,11 @@ struct FakeResources final : public RenderSceneResources {
     bool meshReady = true;
     uint32 sectionSlots[1] = {0};
     render::RenderMeshDesc meshDesc;
+    // skinned 메시 기술(LOD마다)과 마지막으로 잡은 메시 키다.
+    static constexpr uint32 MaxSkinnedLods = 4;
+    uint32 skinnedBoneCount = 2;
+    mutable render::RenderMeshDesc skinnedDescs[MaxSkinnedLods];
+    RenderMeshKey lastMeshKey{};
     render::RenderMaterialDesc materialDesc;
 };
 

@@ -9,7 +9,6 @@
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialBase.h>
 #include <Material/MaterialPhysicalMaterial.h>
-#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
 #include <Meta/GeneratedType.h>
 #include <Platform/Atomics.h>
@@ -676,23 +675,7 @@ Result<void> StaticMeshComponent::CreateSystemState(SystemStateKind kind) noexce
         return MeshComponent::CreateSystemState(kind);
     }
 
-    // 숨은 컴포넌트는 장면에 넣지 않는다 — 숨은 그림자 caster(castHiddenShadow)는 그림자만 그리게
-    // 넣는다(UE ShouldComponentAddToScene, Renderer 26.7절). 가시성이 바뀌면 Render 상태를 다시
-    // 만든다.
-    auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
-    const bool hiddenCaster = CastsHiddenShadow() && CastsShadow() && CastsDynamicShadow();
-    if (scene == nullptr || !(IsVisible() || hiddenCaster) || staticMesh_.IsNull()) {
-        return Result<void>::Success();
-    }
-
-    auto added = scene->AddPrimitive(Handle());
-    if (!added) {
-        return Result<void>::Failure(added.Error());
-    }
-
-    renderPrimitiveIndex_ = added.Value().slot.index;
-    renderPrimitiveGeneration_ = added.Value().slot.generation;
-    return Result<void>::Success();
+    return CreateRenderPrimitive(!staticMesh_.IsNull());
 }
 
 void StaticMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
@@ -701,25 +684,12 @@ void StaticMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
         return;
     }
 
-    if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
-        if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {
-            scene->RemovePrimitive(
-                RenderPrimitiveId{SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_}});
-        }
-    }
-
-    renderPrimitiveIndex_ = 0;
-    renderPrimitiveGeneration_ = 0;
+    DestroyRenderPrimitive();
 }
 
 void StaticMeshComponent::OnTransformUpdated() noexcept {
     MeshComponent::OnTransformUpdated();
-    if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
-        if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {
-            scene->MarkTransformDirty(
-                RenderPrimitiveId{SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_}});
-        }
-    }
+    MarkRenderPrimitiveTransformDirty();
 }
 
 Result<void> StaticMeshComponent::OnRegister() noexcept {
