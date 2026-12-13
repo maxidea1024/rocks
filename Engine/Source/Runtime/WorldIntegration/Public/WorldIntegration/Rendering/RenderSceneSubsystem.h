@@ -10,6 +10,7 @@
 #include <RenderData/SceneChangeList.h>
 #include <World/Lights/RenderLightScene.h>
 #include <World/World.h>
+#include <WorldIntegration/Meshes/MeshRenderInfo.h>
 
 namespace rocks {
 
@@ -130,7 +131,7 @@ private:
         PrimitiveState state = PrimitiveState::Free;
         uint32 generation = 0;
         ObjectHandle component{};
-        AssetId mesh{};
+        RenderMeshKey mesh{};
         bool meshUsed = false;
         render::RenderMeshId meshId;
         // section 순 머티리얼 에셋과 렌더 id다(정해지면 채운다).

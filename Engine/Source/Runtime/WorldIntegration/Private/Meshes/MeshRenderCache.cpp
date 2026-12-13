@@ -1,0 +1,472 @@
+#include <WorldIntegration/Meshes/MeshRenderCache.h>
+
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <Mesh/StaticMesh/StaticMeshValidation.h>
+#include <Meta/GeneratedType.h>
+#include <Object/ObjectRegistry.h>
+#include <Platform/Memory.h>
+#include <RenderBase/RenderBufferUpload.h>
+
+namespace rocks {
+
+namespace {
+
+inline constexpr LogCategory LogMeshRenderCache{"WorldIntegration.Meshes"};
+
+const char* MeshKindName(RenderMeshKind kind) noexcept {
+    return kind == RenderMeshKind::Skinned ? "Skinned" : "Static";
+}
+
+} // namespace
+
+const char* MeshRenderStateName(MeshRenderState state) noexcept {
+    switch (state) {
+    case MeshRenderState::Loading:
+        return "Loading";
+    case MeshRenderState::Uploading:
+        return "Uploading";
+    case MeshRenderState::Ready:
+        return "Ready";
+    case MeshRenderState::Failed:
+        return "Failed";
+    }
+
+    return "Unknown";
+}
+
+MeshRenderCache::MeshRenderCache(Allocator& allocator, AssetManager& manager,
+                                 render::RenderLane& lane) noexcept
+    : allocator_(allocator), manager_(manager), lane_(lane), entries_(allocator),
+      handles_(allocator) {
+}
+
+MeshRenderCache::~MeshRenderCache() noexcept {
+    Shutdown();
+}
+
+Result<void> MeshRenderCache::Acquire(const RenderMeshKey& key) noexcept {
+    if (key.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (shutDown_) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (Entry* existing = entries_.Find(key)) {
+        ++existing->users;
+        return Result<void>::Success();
+    }
+
+    AssetRequest request;
+    request.id = key.asset;
+    request.expectedType = key.kind == RenderMeshKind::Skinned ? GeneratedType<SkeletalMesh>::Id()
+                                                               : GeneratedType<StaticMesh>::Id();
+    auto ticket = manager_.RequestAsset(request);
+    if (!ticket) {
+        return Result<void>::Failure(ticket.Error());
+    }
+
+    Entry entry;
+    entry.serial = nextSerial_++;
+    entry.users = 1;
+    entry.ticket = Move(ticket.Value());
+    const uint64 serial = entry.serial;
+    if (auto inserted = entries_.Insert(key, Move(entry)); !inserted) {
+        return Result<void>::Failure(inserted.Error());
+    }
+
+    Entry* stored = entries_.Find(key);
+    auto callback = AssetReadyCallback::TryCreate(
+        allocator_, [this, key, serial](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+            OnReady(key, serial, Move(lease));
+        });
+    if (!callback) {
+        (void)entries_.Erase(key);
+        return Result<void>::Failure(callback.Error());
+    }
+
+    // 등록이 실패하면 callback은 등록되지 않으므로 항목(티켓)을 지워도 늦은 통지가 없다.
+    if (auto registered = manager_.OnReady(stored->ticket, TaskLane::Game, Move(callback.Value()));
+        !registered) {
+        (void)entries_.Erase(key);
+        return registered;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> MeshRenderCache::Release(const RenderMeshKey& key) noexcept {
+    Entry* entry = entries_.Find(key);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (--entry->users != 0) {
+        return Result<void>::Success();
+    }
+
+    // handle Retire → lease·티켓 놓기 순서다(RenderBase 6.5절).
+    RetireHandle(key, *entry);
+    (void)entries_.Erase(key);
+    return Result<void>::Success();
+}
+
+void MeshRenderCache::OnReady(const RenderMeshKey& key, uint64 serial,
+                              Result<AssetLease> lease) noexcept {
+    // Release·Shutdown 뒤 늦게 온 callback은 무시한다.
+    if (shutDown_) {
+        return;
+    }
+
+    Entry* entry = entries_.Find(key);
+    if (entry == nullptr || entry->serial != serial) {
+        return;
+    }
+
+    if (!lease) {
+        entry->info.state = MeshRenderState::Failed;
+        entry->info.error = lease.Error();
+        Log::Warning(LogMeshRenderCache, "{Kind} mesh {Asset} could not be loaded: {Error}",
+                     MeshKindName(key.kind), key.asset, ErrorCodeName(lease.Error()));
+        return;
+    }
+
+    entry->lease = Move(lease.Value());
+}
+
+uint32 MeshRenderCache::Update() noexcept {
+    if (shutDown_) {
+        return 0;
+    }
+
+    uint32 processed = 0;
+    entries_.ForEach([this, &processed](const RenderMeshKey& key, Entry& entry) noexcept {
+        if (entry.info.state != MeshRenderState::Loading || !entry.lease.IsValid()) {
+            return;
+        }
+
+        Upload(key, entry);
+        ++processed;
+    });
+    return processed;
+}
+
+void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
+    ErrorCode error = ErrorCode::None;
+    // 덩어리를 읽어 기술을 만들고 올린다. extra는 덩어리 뒤에 붙일 구간(skinned morph CSR)이다.
+    const auto upload = [&](Span<const uint8> bytes, uint64 totalBytes,
+                            const auto& fillExtra) noexcept {
+        auto blob = render::RenderBlob::TryAllocate(
+            allocator_, static_cast<usize>(render::MeshBufferSize(totalBytes)));
+        if (!blob) {
+            error = blob.Error();
+            return;
+        }
+
+        // raw view(36.2절 VC2)는 4 byte 배수라 끝과 정렬 틈을 0으로 채운다.
+        uint8* data = blob.Value().MutableView().Data();
+        platform::MemoryZero(data, blob.Value().MutableView().Size());
+        platform::MemoryCopy(data, bytes.Data(), bytes.Size());
+        fillExtra(data);
+        if (auto mapped = handles_.Insert(HandleKey(entry.info.buffer), key); !mapped) {
+            error = mapped.Error();
+            return;
+        }
+
+        render::RenderBufferUpload request;
+        request.handle = entry.info.buffer;
+        request.desc.size = render::MeshBufferSize(totalBytes);
+        request.desc.usage = graphics::BufferUsage::Vertex | graphics::BufferUsage::Index |
+                             render::MeshBufferReadUsage;
+        request.bytes = Move(blob.Value());
+        if (auto posted = lane_.PostResource(Move(request), &render::CreateRenderBufferOnLane);
+            !posted) {
+            error = posted.Error();
+            return;
+        }
+
+        entry.info.state = MeshRenderState::Uploading;
+    };
+    const auto reserve = [&]() noexcept {
+        auto handle = lane_.ReserveHandle(render::RenderResourceKind::Buffer);
+        if (!handle) {
+            error = handle.Error();
+            return false;
+        }
+
+        // 뒤 단계가 실패하면 Fail이 이 handle을 Retire한다.
+        entry.info.buffer = handle.Value();
+        return true;
+    };
+
+    auto opened = manager_.With(entry.lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = manager_.Registry();
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = registry.Resolve<Package>(access, entry.lease.Package());
+        if (!package) {
+            error = package.Error();
+            return;
+        }
+
+        auto packageValue = package.Value().Get();
+        if (!packageValue) {
+            error = packageValue.Error();
+            return;
+        }
+
+        if (key.kind == RenderMeshKind::Static) {
+            auto resolved = registry.Resolve<StaticMesh>(access, object);
+            if (!resolved) {
+                error = resolved.Error();
+                return;
+            }
+
+            auto meshValue = resolved.Value().Get();
+            if (!meshValue) {
+                error = meshValue.Error();
+                return;
+            }
+
+            const StaticMesh& asset = *meshValue.Value();
+            if (asset.renderData.lods.IsEmpty()) {
+                error = ErrorCode::CorruptData;
+                return;
+            }
+
+            const StaticMeshRenderLod& lod = asset.renderData.lods[0];
+            auto bytes = packageValue.Value()->BulkBytes(lod.data);
+            if (!bytes) {
+                error = bytes.Error();
+                return;
+            }
+
+            if (bytes.Value().Size() != lod.data.rawBytes || bytes.Value().IsEmpty()) {
+                error = ErrorCode::CorruptData;
+                return;
+            }
+
+            if (!entry.staticStreams) {
+                auto made = UniquePtr<StaticMeshRenderStreams>::TryMake(allocator_, allocator_);
+                if (!made) {
+                    error = made.Error();
+                    return;
+                }
+
+                entry.staticStreams = Move(made.Value());
+            }
+
+            if (!reserve()) {
+                return;
+            }
+
+            if (auto made =
+                    MakeStaticMeshRenderDesc(lod, render::RenderBufferRef{entry.info.buffer.slot},
+                                             StaticMeshExtendedBounds(asset), *entry.staticStreams);
+                !made) {
+                error = made.Error();
+                return;
+            }
+
+            upload(bytes.Value(), lod.data.rawBytes, [](uint8*) noexcept {});
+            if (error == ErrorCode::None) {
+                entry.info.desc = &entry.staticStreams->desc;
+                entry.info.sectionMaterialIndices =
+                    entry.staticStreams->sectionMaterialIndices.View();
+            }
+
+            return;
+        }
+
+        // skinned(38.5d절 RS12d2): 그 LOD 덩어리 뒤에 morph CSR을 붙인다.
+        auto resolved = registry.Resolve<SkeletalMesh>(access, object);
+        if (!resolved) {
+            error = resolved.Error();
+            return;
+        }
+
+        auto meshValue = resolved.Value().Get();
+        if (!meshValue) {
+            error = meshValue.Error();
+            return;
+        }
+
+        const SkeletalMesh& asset = *meshValue.Value();
+        if (key.lod >= asset.renderData.lods.Size()) {
+            error = ErrorCode::CorruptData;
+            return;
+        }
+
+        const SkinnedRenderLod& lod = asset.renderData.lods[key.lod];
+        // 데이터가 빈 LOD(장치 없는 프로파일)는 그릴 수 없다(다른 LOD로 조용히 바꾸지 않는다).
+        if (lod.vertexCount == 0 || lod.data.rawBytes == 0) {
+            error = ErrorCode::CorruptData;
+            return;
+        }
+
+        auto bytes = packageValue.Value()->BulkBytes(lod.data);
+        if (!bytes) {
+            error = bytes.Error();
+            return;
+        }
+
+        if (bytes.Value().Size() != lod.data.rawBytes) {
+            error = ErrorCode::CorruptData;
+            return;
+        }
+
+        SkinnedMorphCsr csr(allocator_);
+        if (auto built = BuildSkinnedMorphCsr(lod, bytes.Value(), csr); !built) {
+            error = built.Error();
+            return;
+        }
+
+        const SkinnedMeshUploadLayout layout = SkinnedMeshUploadLayoutOf(lod.data.rawBytes, csr);
+        if (!entry.skinnedStreams) {
+            auto made = UniquePtr<SkinnedMeshRenderStreams>::TryMake(allocator_, allocator_);
+            if (!made) {
+                error = made.Error();
+                return;
+            }
+
+            entry.skinnedStreams = Move(made.Value());
+        }
+
+        if (!reserve()) {
+            return;
+        }
+
+        if (auto made = MakeSkinnedMeshRenderDesc(
+                lod, render::RenderBufferRef{entry.info.buffer.slot}, layout,
+                SkeletalMeshExtendedBounds(asset), *entry.skinnedStreams);
+            !made) {
+            error = made.Error();
+            return;
+        }
+
+        upload(bytes.Value(), layout.totalBytes, [&](uint8* data) noexcept {
+            if (csr.offsets.IsEmpty()) {
+                return;
+            }
+
+            platform::MemoryCopy(data + layout.offsetsByte, csr.offsets.Data(),
+                                 csr.offsets.Size() * sizeof(uint32));
+            platform::MemoryCopy(data + layout.entriesByte, csr.entries.Data(),
+                                 csr.entries.Size() * sizeof(uint32));
+        });
+        if (error == ErrorCode::None) {
+            entry.info.desc = &entry.skinnedStreams->desc;
+            entry.info.sectionMaterialIndices = entry.skinnedStreams->sectionMaterialIndices.View();
+        }
+    });
+    if (!opened) {
+        error = opened.Error();
+    }
+
+    if (error != ErrorCode::None) {
+        Fail(key, entry, error);
+    }
+}
+
+void MeshRenderCache::Fail(const RenderMeshKey& key, Entry& entry, ErrorCode error) noexcept {
+    RetireHandle(key, entry);
+    entry.info.state = MeshRenderState::Failed;
+    entry.info.error = error;
+    entry.info.desc = nullptr;
+    entry.info.sectionMaterialIndices = {};
+    Log::Warning(LogMeshRenderCache, "{Kind} mesh {Asset} LOD {Lod} could not be uploaded: {Error}",
+                 MeshKindName(key.kind), key.asset, key.lod, ErrorCodeName(error));
+}
+
+void MeshRenderCache::RetireHandle(const RenderMeshKey& key, Entry& entry) noexcept {
+    if (entry.info.buffer.IsNull()) {
+        return;
+    }
+
+    (void)handles_.Erase(HandleKey(entry.info.buffer));
+    if (auto retired = lane_.Retire(entry.info.buffer); !retired) {
+        Log::Warning(LogMeshRenderCache,
+                     "{Kind} mesh {Asset} buffer handle could not be retired: {Error}",
+                     MeshKindName(key.kind), key.asset, ErrorCodeName(retired.Error()));
+    }
+
+    entry.info.buffer = render::RenderHandle{};
+}
+
+uint32 MeshRenderCache::HandleNotices(Span<const render::RenderNotice> notices) noexcept {
+    uint32 changed = 0;
+    for (const render::RenderNotice& notice : notices) {
+        if (notice.kind != render::RenderNoticeKind::ResourceReady &&
+            notice.kind != render::RenderNoticeKind::ResourceFailed) {
+            continue;
+        }
+
+        const RenderMeshKey* key = handles_.Find(HandleKey(notice.handle));
+        Entry* entry = key != nullptr ? entries_.Find(*key) : nullptr;
+        if (entry == nullptr || !(entry->info.buffer == notice.handle) ||
+            entry->info.state != MeshRenderState::Uploading) {
+            continue;
+        }
+
+        ++changed;
+        if (notice.kind == render::RenderNoticeKind::ResourceReady) {
+            entry->info.state = MeshRenderState::Ready;
+            continue;
+        }
+
+        // handle은 그대로 둔다(렌더러는 Failed 버퍼의 그리기를 건너뛴다 — 마지막 Release가
+        // Retire한다).
+        entry->info.state = MeshRenderState::Failed;
+        entry->info.error = notice.error;
+        Log::Warning(LogMeshRenderCache,
+                     "{Kind} mesh {Asset} device buffer could not be created: {Error}",
+                     MeshKindName(key->kind), key->asset, ErrorCodeName(notice.error));
+    }
+
+    return changed;
+}
+
+bool MeshRenderCache::Find(const RenderMeshKey& key, MeshRenderInfo& out) const noexcept {
+    const Entry* entry = entries_.Find(key);
+    if (entry == nullptr) {
+        return false;
+    }
+
+    out = entry->info;
+    return true;
+}
+
+void MeshRenderCache::Shutdown() noexcept {
+    if (shutDown_) {
+        return;
+    }
+
+    shutDown_ = true;
+    entries_.ForEach(
+        [this](const RenderMeshKey& key, Entry& entry) noexcept { RetireHandle(key, entry); });
+    entries_.Clear();
+    handles_.Clear();
+}
+
+uint32 MeshRenderCache::CountIn(MeshRenderState state) const noexcept {
+    uint32 count = 0;
+    entries_.ForEach([state, &count](const RenderMeshKey&, const Entry& entry) noexcept {
+        count += entry.info.state == state ? 1u : 0u;
+    });
+    return count;
+}
+
+uint32 MeshRenderCache::UsersOf(const RenderMeshKey& key) const noexcept {
+    const Entry* entry = entries_.Find(key);
+    return entry != nullptr ? entry->users : 0u;
+}
+
+} // namespace rocks

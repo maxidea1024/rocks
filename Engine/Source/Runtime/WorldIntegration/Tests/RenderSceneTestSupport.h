@@ -84,21 +84,21 @@ struct FakeResources final : public RenderSceneResources {
         material::SubsurfaceProfileSettings overrideSettings{};
     };
 
-    Result<void> AcquireMesh(AssetId mesh) noexcept override {
-        return Acquire(mesh);
+    Result<void> AcquireMesh(const RenderMeshKey& mesh) noexcept override {
+        return Acquire(mesh.asset);
     }
 
-    void ReleaseMesh(AssetId mesh) noexcept override {
-        Release(mesh);
+    void ReleaseMesh(const RenderMeshKey& mesh) noexcept override {
+        Release(mesh.asset);
     }
 
-    bool FindMesh(AssetId mesh, StaticMeshRenderInfo& out) const noexcept override {
-        const Entry* entry = Find(mesh);
+    bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override {
+        const Entry* entry = Find(mesh.asset);
         if (entry == nullptr || !meshReady) {
             return entry != nullptr;
         }
 
-        out.state = StaticMeshRenderState::Ready;
+        out.state = MeshRenderState::Ready;
         out.desc = &meshDesc;
         out.sectionMaterialIndices = Span<const uint32>(sectionSlots, 1);
         return true;

@@ -42,7 +42,7 @@ RenderSceneConnection::~RenderSceneConnection() noexcept {
 
     releases_.Clear();
     meshes_.ForEach(
-        [this](const AssetId& asset, Shared&) noexcept { resources_.ReleaseMesh(asset); });
+        [this](const RenderMeshKey& mesh, Shared&) noexcept { resources_.ReleaseMesh(mesh); });
     materials_.ForEach(
         [this](const AssetId& asset, Shared&) noexcept { resources_.ReleaseMaterial(asset); });
     textures_.ForEach(
@@ -132,32 +132,61 @@ RenderSceneConnection::SlotPool& RenderSceneConnection::PoolOf(RetiringKind kind
     return materialSlots_;
 }
 
-Result<void> RenderSceneConnection::Use(HashMap<AssetId, Shared, AssetIdHash>& table,
-                                        SlotPool& pool, AssetId asset, bool mesh,
-                                        SlotHandle& out) noexcept {
-    if (Shared* existing = table.Find(asset)) {
+Result<void> RenderSceneConnection::AcquireShared(const RenderMeshKey& mesh) noexcept {
+    return resources_.AcquireMesh(mesh);
+}
+
+Result<void> RenderSceneConnection::AcquireShared(AssetId material) noexcept {
+    return resources_.AcquireMaterial(material);
+}
+
+void RenderSceneConnection::ReleaseShared(const RenderMeshKey& mesh) noexcept {
+    resources_.ReleaseMesh(mesh);
+}
+
+void RenderSceneConnection::ReleaseShared(AssetId material) noexcept {
+    resources_.ReleaseMaterial(material);
+}
+
+void RenderSceneConnection::OnLastUnuse(const RenderMeshKey& mesh, Retiring& entry) noexcept {
+    entry.mesh = mesh;
+    entry.kind = RetiringKind::Mesh;
+}
+
+void RenderSceneConnection::OnLastUnuse(AssetId material, Retiring& entry) noexcept {
+    // 머티리얼이 잡은 profile 사용자를 놓는다(자원을 놓기 전, 잡을 때 기록한 목록으로). profile
+    // 제거는 이 머티리얼 제거와 같은 BuildFrame이거나(마지막 사용자) 그 뒤에 실린다.
+    UnuseProfiles(material);
+    entry.asset = material;
+    entry.kind = RetiringKind::Material;
+}
+
+template <class Key, class KeyHash>
+Result<void> RenderSceneConnection::Use(HashMap<Key, Shared, KeyHash>& table, SlotPool& pool,
+                                        const Key& key, SlotHandle& out) noexcept {
+    if (Shared* existing = table.Find(key)) {
         ++existing->users;
         out = existing->slot;
         return Result<void>::Success();
     }
 
-    auto acquired = mesh ? resources_.AcquireMesh(asset) : resources_.AcquireMaterial(asset);
+    auto acquired = AcquireShared(key);
     if (!acquired) {
         return acquired;
     }
 
     auto slot = Allocate(pool);
     if (!slot) {
-        mesh ? resources_.ReleaseMesh(asset) : resources_.ReleaseMaterial(asset);
+        ReleaseShared(key);
         return Result<void>::Failure(slot.Error());
     }
 
     Shared shared;
     shared.slot = slot.Value();
     shared.users = 1;
-    if (auto inserted = table.Insert(asset, shared); !inserted) {
+    if (auto inserted = table.Insert(key, shared); !inserted) {
         Free(pool, slot.Value());
-        mesh ? resources_.ReleaseMesh(asset) : resources_.ReleaseMaterial(asset);
+        ReleaseShared(key);
         return Result<void>::Failure(inserted.Error());
     }
 
@@ -165,31 +194,24 @@ Result<void> RenderSceneConnection::Use(HashMap<AssetId, Shared, AssetIdHash>& t
     return Result<void>::Success();
 }
 
-void RenderSceneConnection::Unuse(HashMap<AssetId, Shared, AssetIdHash>& table, AssetId asset,
-                                  bool mesh) noexcept {
+template <class Key, class KeyHash>
+void RenderSceneConnection::Unuse(HashMap<Key, Shared, KeyHash>& table, const Key& key) noexcept {
     // BuildFrame과 Commit 사이에는 게임 코드가 돌지 않는다(실은 추가의 받아들여짐을 모른다 — 계약).
     if (buildOpen_) {
         Log::Fatal(LogRenderSceneConnection,
                    "A render resource was released between BuildFrame and Commit");
     }
 
-    Shared* shared = table.Find(asset);
+    Shared* shared = table.Find(key);
     if (shared == nullptr || --shared->users != 0) {
         return;
     }
 
-    // 머티리얼이 잡은 profile 사용자를 놓는다(자원을 놓기 전, 잡을 때 기록한 목록으로). profile
-    // 제거는 이 머티리얼 제거와 같은 BuildFrame이거나(마지막 사용자) 그 뒤에 실린다.
-    if (!mesh) {
-        UnuseProfiles(asset);
-    }
-
     Retiring entry;
-    entry.asset = asset;
+    OnLastUnuse(key, entry);
     entry.slot = shared->slot;
-    entry.kind = mesh ? RetiringKind::Mesh : RetiringKind::Material;
     entry.removeNeeded = shared->added;
-    (void)table.Erase(asset);
+    (void)table.Erase(key);
     if (!entry.removeNeeded) {
         // 렌더러에 보낸 적이 없다 — 바로 놓는다.
         Free(PoolOf(entry.kind), entry.slot);
@@ -202,17 +224,17 @@ void RenderSceneConnection::Unuse(HashMap<AssetId, Shared, AssetIdHash>& table, 
     }
 }
 
-Result<render::RenderMeshId> RenderSceneConnection::UseMesh(AssetId mesh) noexcept {
+Result<render::RenderMeshId> RenderSceneConnection::UseMesh(const RenderMeshKey& mesh) noexcept {
     SlotHandle slot;
-    if (auto used = Use(meshes_, meshSlots_, mesh, true, slot); !used) {
+    if (auto used = Use(meshes_, meshSlots_, mesh, slot); !used) {
         return Result<render::RenderMeshId>::Failure(used.Error());
     }
 
     return Result<render::RenderMeshId>::Success(render::RenderMeshId{slot});
 }
 
-void RenderSceneConnection::UnuseMesh(AssetId mesh) noexcept {
-    Unuse(meshes_, mesh, true);
+void RenderSceneConnection::UnuseMesh(const RenderMeshKey& mesh) noexcept {
+    Unuse(meshes_, mesh);
 }
 
 Result<render::RenderMaterialId> RenderSceneConnection::UseMaterial(AssetId material) noexcept {
@@ -221,7 +243,7 @@ Result<render::RenderMaterialId> RenderSceneConnection::UseMaterial(AssetId mate
     }
 
     SlotHandle slot;
-    if (auto used = Use(materials_, materialSlots_, material, false, slot); !used) {
+    if (auto used = Use(materials_, materialSlots_, material, slot); !used) {
         return Result<render::RenderMaterialId>::Failure(used.Error());
     }
 
@@ -230,7 +252,7 @@ Result<render::RenderMaterialId> RenderSceneConnection::UseMaterial(AssetId mate
 
 void RenderSceneConnection::UnuseMaterial(AssetId material) noexcept {
     if (!material.IsNull()) {
-        Unuse(materials_, material, false);
+        Unuse(materials_, material);
     }
 }
 
@@ -283,7 +305,8 @@ bool RenderSceneConnection::FindTexture(AssetId texture, TextureRenderInfo& out)
     return resources_.FindTexture(texture, out);
 }
 
-bool RenderSceneConnection::FindMesh(AssetId mesh, StaticMeshRenderInfo& out) const noexcept {
+bool RenderSceneConnection::FindMesh(const RenderMeshKey& mesh,
+                                     MeshRenderInfo& out) const noexcept {
     return resources_.FindMesh(mesh, out);
 }
 
@@ -297,7 +320,7 @@ void RenderSceneConnection::ReleaseResource(const Retiring& entry) noexcept {
         resources_.ReleaseTexture(entry.asset);
         break;
     case RetiringKind::Mesh:
-        resources_.ReleaseMesh(entry.asset);
+        resources_.ReleaseMesh(entry.mesh);
         break;
     case RetiringKind::Material:
         resources_.ReleaseMaterial(entry.asset);
@@ -457,7 +480,8 @@ RenderSceneConnection::FillProfileIds(FrameArena& arena, AssetId material,
 }
 
 void RenderSceneConnection::ClearAddsInFlight() noexcept {
-    meshes_.ForEach([](const AssetId&, Shared& shared) noexcept { shared.addInFlight = false; });
+    meshes_.ForEach(
+        [](const RenderMeshKey&, Shared& shared) noexcept { shared.addInFlight = false; });
     materials_.ForEach([](const AssetId&, Shared& shared) noexcept { shared.addInFlight = false; });
     profiles_.ForEach(
         [](const AssetId&, ProfileShared& entry) noexcept { entry.shared.addInFlight = false; });
@@ -540,10 +564,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     // 전역 추가(준비된 것만 — 인스턴스는 준비된 메시·머티리얼만 쓴다)와 제거다.
     usize meshAdds = 0;
     usize materialAdds = 0;
-    meshes_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
-        StaticMeshRenderInfo info;
+    meshes_.ForEach([&](const RenderMeshKey& key, Shared& shared) noexcept {
+        MeshRenderInfo info;
         shared.addInFlight =
-            !shared.added && resources_.FindMesh(asset, info) && info.desc != nullptr;
+            !shared.added && resources_.FindMesh(key, info) && info.desc != nullptr;
         meshAdds += shared.addInFlight ? 1u : 0u;
     });
     materials_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
@@ -616,9 +640,9 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     }
 
     usize mesh = 0;
-    meshes_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
-        StaticMeshRenderInfo info;
-        if (shared.addInFlight && resources_.FindMesh(asset, info)) {
+    meshes_.ForEach([&](const RenderMeshKey& key, Shared& shared) noexcept {
+        MeshRenderInfo info;
+        if (shared.addInFlight && resources_.FindMesh(key, info)) {
             meshAddArray.Value()[mesh++] =
                 render::RenderMeshAdd{render::RenderMeshId{shared.slot}, *info.desc};
         }
@@ -756,7 +780,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     return Result<void>::Success();
 }
 
-bool RenderSceneConnection::IsMeshSendable(AssetId mesh) const noexcept {
+bool RenderSceneConnection::IsMeshSendable(const RenderMeshKey& mesh) const noexcept {
     const Shared* shared = meshes_.Find(mesh);
     return shared != nullptr && (shared->added || shared->addInFlight);
 }
@@ -776,7 +800,7 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
         world->Commit(accepted);
     }
 
-    meshes_.ForEach([accepted](const AssetId&, Shared& shared) noexcept {
+    meshes_.ForEach([accepted](const RenderMeshKey&, Shared& shared) noexcept {
         shared.added = shared.added || (accepted && shared.addInFlight);
         shared.addInFlight = false;
     });
@@ -829,13 +853,13 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
             } else {
                 // lane이 멈췄다(종료) — 그 뒤로 렌더 작업이 없으므로 바로 놓는다.
                 ReleaseResource(entry);
-                entry.asset = AssetId{};
+                entry.released = true;
             }
         }
 
         usize kept = 0;
         for (usize index = 0; index < releases_.Size(); ++index) {
-            if (!releases_[index].asset.IsNull()) {
+            if (!releases_[index].released) {
                 releases_[kept++] = releases_[index];
             }
         }

@@ -296,7 +296,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     bool ready = false;
     (void)world_->With<StaticMeshComponent>(
         primitive.component, [&](StaticMeshComponent& component) noexcept {
-            const AssetId mesh = component.GetStaticMesh().asset;
+            const RenderMeshKey mesh{component.GetStaticMesh().asset, 0, RenderMeshKind::Static};
             if (mesh.IsNull()) {
                 return;
             }
@@ -312,7 +312,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                 primitive.meshUsed = true;
             }
 
-            StaticMeshRenderInfo info;
+            MeshRenderInfo info;
             if (!connection_->FindMesh(mesh, info) || info.desc == nullptr ||
                 !component.HasLoadedMeshInfo()) {
                 return;
@@ -383,7 +383,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             Log::Info(LogRenderScene,
                       "A static mesh primitive has waited {Frames} frames for its mesh or "
                       "materials (mesh {Asset})",
-                      static_cast<uint64>(primitive.waitFrames), primitive.mesh);
+                      static_cast<uint64>(primitive.waitFrames), primitive.mesh.asset);
         }
 
         return;
