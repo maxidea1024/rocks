@@ -17,7 +17,9 @@
 #include <World/Lights/SkyLight.generated.h>
 #include <World/Lights/SkyLightComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 
 namespace breakwater {
@@ -53,6 +55,35 @@ Result<void> Spawn(World& world, Vec3d position, Setup setup,
     }
 
     return world.FinishSpawning(actor.Value());
+}
+
+// 단일 클립의 본 변환은 월드 틱이 평가한다. 투어 종료 뒤에도 대기 동작을 유지한다.
+Result<void> Keeper(World& world, const AssetLoader& loader) noexcept {
+    auto mesh = loader.FindByPath("/Game/Breakwater/SK_Keeper");
+    auto clip = loader.FindByPath("/Game/Breakwater/SK_Keeper_Animation_0");
+    if (!mesh || !clip) {
+        Log::Error(LogStation, "Keeper mesh or idle animation missing from cook");
+        return Result<void>::Failure(!mesh ? mesh.Error() : clip.Error());
+    }
+
+    SystemAllocator allocator;
+    SoftObjectRef<SkinnedAsset> suit(allocator);
+    SoftObjectRef<AnimationAsset> idle(allocator);
+    suit.asset = mesh.Value();
+    idle.asset = clip.Value();
+    const Vec3d console(1475, 440, 0);
+    return Spawn<SkeletalMeshActor, SkeletalMeshComponent>(
+        world, console, [&](SkeletalMeshComponent& component) noexcept {
+            component.SetMobility(ComponentMobility::Movable);
+            if (auto assigned = component.SetSkinnedAsset(suit); !assigned) {
+                return assigned;
+            }
+
+            component.SetAnimationMode(AnimationMode::AnimationSingleNode);
+            component.SetInitialLooping(true);
+            component.SetInitialPlaying(true);
+            return component.SetAnimationToPlay(idle);
+        });
 }
 
 Result<void> Lamp(World& world, Vec3d position, LinearColor color, float lumens,
@@ -183,6 +214,10 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader) noexcept
         if (!spawned) {
             return spawned;
         }
+    }
+
+    if (auto keeper = Keeper(world, loader); !keeper) {
+        return keeper;
     }
 
     return Lighting(world);

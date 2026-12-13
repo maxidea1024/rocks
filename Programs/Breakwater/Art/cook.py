@@ -28,6 +28,7 @@ def cook(commandlet):
         "Atlantic",
     )
     sources = [project / "Sources" / f"SM_{part}.glb" for part in assets]
+    sources.append(project / "Sources" / "SK_Keeper.glb")
     for path in sources:
         if not path.is_file():
             raise FileNotFoundError(path)
@@ -36,7 +37,8 @@ def cook(commandlet):
         if (content / (path.stem + ".rasset")).is_file():
             run("asset-reimport", asset)
         else:
-            run("asset-import", asset, str(path))
+            options = ["--importer=gltf_skeletal_mesh"] if path.stem.startswith("SK_") else []
+            run("asset-import", asset, str(path), *options)
     run("asset-cook", "--profile=Windows")
 
 

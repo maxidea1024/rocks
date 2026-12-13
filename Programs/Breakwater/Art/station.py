@@ -496,4 +496,8 @@ if __name__ == "__main__":
     equipment()
     landscape()
     export()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from keeper import keeper
+
+    keeper(Batch, material, OUTPUT)
     bpy.ops.wm.save_as_mainfile(filepath=str(OUTPUT.parent / "Station.blend"))
