@@ -330,6 +330,15 @@ public:
     // 지운다(제목 Delete Node·Delete Nodes — undo 하나). 지울 것이 없으면 빈 성공이다. 오류: 모델
     // 없음 Failed·NotReady, 모델 거부(읽기 전용·Busy 등)는 그 결과다.
     GraphEditResult DeleteSelection() noexcept;
+    // DeleteSelection과 같은 노드를 지우고 그 노드를 지나던 연결의 바깥 끝끼리 다시 잇는다(11.4.8절
+    // GD-V75 — UE Delete and Reconnect, Shift+Delete). 통과 핀은 schema FindPassThroughPins(재경유·
+    // Flow 한 쌍)이고 schema 판정 Make인 쌍만 잇는다(NodeGraphTools
+    // BuildDeleteAndReconnectCommands). 지우기와 다시 잇기는 명령 하나다(제목 "Delete and
+    // Reconnect" — undo 하나). 잇지 못한 쌍은 편집이 된 뒤 진단마다 Info다. 통과 핀 노드가 없어도
+    // 지우기는 한다. 반환·오류는 DeleteSelection과 같고, 읽기 전용(Info)·몸짓 중이면 사본 계산 전에
+    // Rejected(ReadOnly·Busy — 모델과 같은 모양), 다시 잇기 계산 실패는 Failed와 그 오류(Warning),
+    // 모델 거부는 그 결과(Warning)다.
+    GraphEditResult DeleteSelectionAndReconnect() noexcept;
     // 선택 노드 측정 상자가 보이게 한다(선택이 없으면 FitAll — UE ZoomToFit(bOnlySelection)).
     // 상자가 없거나 크기가 0이면 거짓이다.
     bool FitSelection() noexcept;
@@ -341,24 +350,33 @@ public:
     // capture는 버튼을 뗄 때 놓는다.
     bool CancelInteraction() noexcept;
 
-    // 편집 명령 목록을 generic 셋(셸 Strata.Generic — EditorFramework GenericCommandIds)과
-    // bindings로 다시 만든다(Docs/Design/NodeGraph 11.4.8절 GD-V61). 매핑하는 명령은
-    // Undo·Redo·Delete·Duplicate·Cut·Copy·Paste·Select All이다. 키 초점이 캔버스(하위 값 편집기가
-    // 아님)일 때 OnKeyEvent가 목록에 묻고, 꺼진 명령은 키를 위로 넘긴다. 다만 몸짓·bracket 중의
-    // Undo·Redo는 받아서 버린다(Info — 창 목록의 다른 문서 Undo로 넘기지 않는다). 둘 중 하나라도
-    // null이면 목록을 지운다(편집 키를 받지 않는다 — 같은 동작은 아래 공개 함수).
-    // generic·bindings는 캔버스보다 오래 살거나 다시 부를 때까지 산다. 오류: generic에 없는 명령은
-    // 그 명령만 빼고 Warning(성공), 할당 실패는 목록을 지우고 그 오류다.
+    // 편집 명령 목록 둘을 다시 만든다(Docs/Design/NodeGraph 11.4.8절 GD-V61·GD-V72): generic 셋
+    // (셸 Strata.Generic — EditorFramework GenericCommandIds)에 Undo·Redo·Delete·Duplicate·Cut·
+    // Copy·Paste·Select All을, graphEditor 셋(Strata.GraphEditor — GraphEditorCommandIds)에 Delete
+    // and Reconnect를 매핑한다. 키 초점이 캔버스(하위 값 편집기가 아님)일 때 OnKeyEvent가
+    // GraphEditor 목록, Generic 목록 차례로 묻고, 꺼진 명령은 키를 위로 넘긴다. 다만 몸짓·bracket
+    // 중의 Undo·Redo는 받아서 버린다(Info — 창 목록의 다른 문서 Undo로 넘기지 않는다).
+    //
+    // 인자: generic이나 bindings가 null이면 두 목록을 모두 지운다(편집 키를 받지 않는다 — 같은
+    // 동작은 아래 공개 함수). graphEditor만 null이면 Generic 목록만 만들고 Info를 남긴다. 셋과
+    // bindings는 캔버스보다 오래 살거나 다시 부를 때까지 산다. 오류: 셋에 없는 명령은 그 명령만
+    // 빼고 Warning(성공), 할당 실패는 목록을 지우고 그 오류다.
     //
     // 사용 예(패널):
     //   const ui::CommandSet* generic = context.commands->FindSet(GenericCommandSetName);
-    //   (void)canvas->SetCommands(generic, &context.commands->Bindings());
-    Result<void> SetCommands(const ui::CommandSet* generic,
+    //   const ui::CommandSet* graph = context.commands->FindSet(GraphEditorCommandSetName);
+    //   (void)canvas->SetCommands(generic, graph, &context.commands->Bindings());
+    Result<void> SetCommands(const ui::CommandSet* generic, const ui::CommandSet* graphEditor,
                              const ui::BindingManager* bindings) noexcept;
-    // 범위 명령 목록이다(없으면 null). 호스트 메뉴가 같은 목록으로 항목을
+    // Generic 범위 명령 목록이다(없으면 null). 호스트 메뉴가 같은 목록으로 항목을
     // 만든다(CommandMenuAction). 다음 SetCommands까지 유효하다.
     const ui::CommandList* Commands() const noexcept {
         return commands_.Get();
+    }
+
+    // GraphEditor 범위 명령 목록이다(없으면 null — 수명은 Commands와 같다).
+    const ui::CommandList* GraphEditorCommands() const noexcept {
+        return graphEditorCommands_.Get();
     }
 
     // 복사·붙여넣기 문맥을 둔다(GD-V62 — 값으로 쥔다, 수명은 GraphCanvasClipboard). text가 null이면
@@ -720,6 +738,9 @@ private:
     //
     // 캔버스 몸짓 중이거나 모델 bracket(누구의 것이든)이 열려 있는지다.
     bool EditBusy() const noexcept;
+    // 선택 노드 가운데 지울 수 있는 것(등록 종류는 CanDelete, 자리 노드는 지운다)을 그래프 순서로
+    // out 끝에 더한다(모델이 있어야 한다). 오류: 모델 읽기·할당 실패.
+    Result<void> CollectDeletableSelection(Array<Guid>& out) const noexcept;
     // 모델이 편집 가능하고 EditBusy가 아닌지다.
     bool EditIdle() const noexcept;
     // 선택에 copyable(복제할 수 있는) 노드, cuttable(복제할 수 있고 지울 수 있는) 노드,
@@ -908,6 +929,7 @@ private:
     // 편집 명령(NG5f1)이다: 범위 명령 목록, 복사·붙여넣기 문맥, 붙이는 자리(그래프 좌표 — 비면
     // 패널 가운데), Paste 켜짐 질의가 마지막으로 남긴 클립보드 읽기 오류(같은 오류는 한 번만).
     SharedPtr<ui::CommandList> commands_;
+    SharedPtr<ui::CommandList> graphEditorCommands_;
     GraphCanvasClipboard clipboard_;
     Optional<Vec2> pastePoint_;
     mutable Optional<ErrorCode> pasteProbeError_;

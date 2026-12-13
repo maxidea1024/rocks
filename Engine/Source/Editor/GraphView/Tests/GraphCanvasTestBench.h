@@ -49,7 +49,7 @@ struct CanvasBench {
         model = made.Value();
         canvas = element.Value();
         if (!canvas->SetModel(model) || !commands.ok ||
-            !canvas->SetCommands(&commands.generic, &commands.bindings)) {
+            !canvas->SetCommands(&commands.generic, &commands.graphEditor, &commands.bindings)) {
             return false;
         }
 

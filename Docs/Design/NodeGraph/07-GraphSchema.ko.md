@@ -33,7 +33,7 @@ public:
     // Delete and Reconnect의 통과 핀 한 쌍(재경유·Flow 한 쌍 — 11.4.8절 GD-V73). 기본은
     // DefaultPassThroughPins
     virtual Result<bool> FindPassThroughPins(const GraphReadView&, const Graph&, const GraphNode&,
-                                             PassThroughPair&) const;
+                                             Allocator& scratch, PassThroughPair&) const;
 };
 
 // NG0은 Domain·PinTypes·NormalizeSemanticNode만 둔다. 나머지는 쓰는 단계에서 더한다

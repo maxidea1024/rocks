@@ -200,6 +200,25 @@ public:
     // EncodePinValue가 준 사유(reasonCode)의 영어 문구다. 모르는 코드면 빈 문구다(화면은
     // GraphPinValueRejectedMessage를 쓴다). 기본은 늘 빈 문구다.
     virtual StringView PinValueRejectMessage(uint32 reasonCode) const noexcept;
+
+    // Delete and Reconnect가 node를 지울 때 들어오는 연결과 나가는 연결을 이을 통과 핀 한 쌍이다
+    // (11.4.8절 GD-V73 — UE ReconnectExecPins). 기본은 DefaultPassThroughPins(재경유·Flow 한 쌍)다.
+    // 도메인이 다른 쌍을 쓰려면 덮어쓴다.
+    //
+    // 사용 예:
+    //   Result<bool> FindPassThroughPins(const GraphReadView& view, const Graph& graph,
+    //                                    const GraphNode& node, Allocator& scratch,
+    //                                    PassThroughPair& out) const noexcept override {
+    //       if (node.type == passType_) { out = {inKey_, outKey_}; return
+    //       Result<bool>::Success(true); } return DefaultPassThroughPins(view, graph, node,
+    //       scratch, out);
+    //   }
+    //
+    // 인자: scratch는 핀 목록 임시 할당이다. 반환: 있으면 true와 out, 없으면 false. 오류: 핀 수집
+    // 실패(할당·동적 핀 함수 — 등록되지 않은 종류는 오류가 아니라 없음).
+    virtual Result<bool> FindPassThroughPins(const GraphReadView& view, const Graph& graph,
+                                             const GraphNode& node, Allocator& scratch,
+                                             PassThroughPair& out) const noexcept;
 };
 
 } // namespace rocks::nodegraph

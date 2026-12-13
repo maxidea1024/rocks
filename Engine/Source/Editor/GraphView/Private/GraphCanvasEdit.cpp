@@ -7,12 +7,14 @@
 #include <Core/Text/StringBuilder.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphEditorCommandIds.h>
 #include <Localization/Loc.h>
 #include <NodeGraphTools/GraphPaste.h>
+#include <NodeGraphTools/GraphReconnect.h>
 #include <NodeGraphTools/GraphText.h>
 
 // 캔버스 편집 명령이다(Docs/Design/NodeGraph 11.4.8절 NG5f1 GD-V61–GD-V68 — 범위 명령 목록,
-// 조각 JSON 클립보드의 Copy·Cut·Paste·Duplicate, Undo·Redo).
+// 조각 JSON 클립보드의 Copy·Cut·Paste·Duplicate, Undo·Redo, NG5f2 GD-V72 GraphEditor 목록).
 
 namespace rocks::editor {
 
@@ -21,6 +23,8 @@ namespace {
 constexpr TextLiteral EditPasteTitle = Loc("GraphView.Edit.Paste", "Paste");
 constexpr TextLiteral EditCutTitle = Loc("GraphView.Edit.Cut", "Cut");
 constexpr TextLiteral EditDuplicateTitle = Loc("GraphView.Edit.Duplicate", "Duplicate");
+constexpr TextLiteral EditDeleteAndReconnectTitle =
+    Loc("GraphView.Edit.DeleteAndReconnect", "Delete and Reconnect");
 
 // 조각 JSON 형식 이름이다(켜짐 질의는 이 글만 찾는다, GD-V64).
 constexpr StringView EditFragmentMarker = nodegraph::GraphFragmentFormatName;
@@ -33,11 +37,20 @@ bool EditAllows(const nodegraph::NodeTypeRegistry& registry, Name domain,
     return type == nullptr || nodegraph::HasCapability(type->descriptor.capabilities, capability);
 }
 
+GraphEditResult EditFailure(ErrorCode error) noexcept {
+    GraphEditResult result;
+    result.status = CommandStatus::Failed;
+    result.error = error;
+    return result;
+}
+
 } // namespace
 
 Result<void> GraphCanvas::SetCommands(const ui::CommandSet* generic,
+                                      const ui::CommandSet* graphEditor,
                                       const ui::BindingManager* bindings) noexcept {
     commands_ = SharedPtr<ui::CommandList>();
+    graphEditorCommands_ = SharedPtr<ui::CommandList>();
     if (generic == nullptr || bindings == nullptr) {
         return Result<void>::Success();
     }
@@ -142,6 +155,34 @@ Result<void> GraphCanvas::SetCommands(const ui::CommandSet* generic,
     }
 
     commands_ = Move(list.Value());
+    if (graphEditor == nullptr) {
+        Log::Info(LogGraphView, "A graph canvas has no graph editor command set; Delete and "
+                                "Reconnect keys are unavailable");
+        return Result<void>::Success();
+    }
+
+    auto graphList =
+        SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *graphEditor, *bindings);
+    if (!graphList) {
+        commands_ = SharedPtr<ui::CommandList>();
+        return Result<void>::Failure(graphList.Error());
+    }
+
+    if (graphEditor->Find(GraphDeleteAndReconnectCommand) == nullptr) {
+        Log::Warning(LogGraphView, "A graph canvas found no graph editor command {Command} to map",
+                     GraphDeleteAndReconnectCommand);
+    } else if (auto reconnect = graphList.Value()->Map(
+                   GraphDeleteAndReconnectCommand,
+                   {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { (void)self->DeleteSelectionAndReconnect(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->CanDeleteSelection(); })});
+               !reconnect) {
+        commands_ = SharedPtr<ui::CommandList>();
+        return reconnect;
+    }
+
+    graphEditorCommands_ = Move(graphList.Value());
     return Result<void>::Success();
 }
 
@@ -698,6 +739,79 @@ bool GraphCanvas::RedoEdit() noexcept {
     }
 
     return true;
+}
+
+GraphEditResult GraphCanvas::DeleteSelectionAndReconnect() noexcept {
+    if (model_.Get() == nullptr) {
+        return EditFailure(ErrorCode::NotReady);
+    }
+
+    // 읽기 전용·몸짓 중이면 사본 시험 실행 전에 멈춘다(읽기 전용은 Info).
+    if (!EditReady("delete and reconnect", true, false)) {
+        // 모델과 같은 거부 모양이다(읽기 전용 ReadOnly·DependencyFailed, 몸짓 중 Busy·Busy).
+        GraphEditResult refused;
+        refused.status = CommandStatus::Rejected;
+        const bool readOnly = model_->IsReadOnly();
+        refused.issue = readOnly ? CommandIssue::ReadOnly : CommandIssue::Busy;
+        refused.error = readOnly ? ErrorCode::DependencyFailed : ErrorCode::Busy;
+        return refused;
+    }
+
+    if (selection_.IsEmpty()) {
+        return {};
+    }
+
+    Array<Guid> doomed(allocator_);
+    if (auto collected = CollectDeletableSelection(doomed); !collected) {
+        return EditFailure(collected.Error());
+    }
+
+    if (doomed.IsEmpty()) {
+        return {};
+    }
+
+    // 다시 잇기 계산은 지금 문서 사본으로 시험 실행한다(GD-V74 — 켜짐 질의에서는 하지 않는다).
+    nodegraph::GraphReconnectResult result(allocator_);
+    {
+        auto read = model_->Read();
+        if (!read) {
+            return EditFailure(read.Error());
+        }
+
+        if (auto built = nodegraph::BuildDeleteAndReconnectCommands(
+                read.Value().Document(), read.Value().Layout(), read.Value().Registry(), graph_,
+                doomed.View(), allocator_, result);
+            !built) {
+            Log::Warning(LogGraphView,
+                         "A graph canvas could not work out how to reconnect {Count} deleted nodes "
+                         "({Error})",
+                         static_cast<uint64>(doomed.Size()), ErrorCodeName(built.Error()));
+            return EditFailure(built.Error());
+        }
+    }
+
+    // 실행 중 통지가 모델을 바꿀 수 있어 지역 참조로 쥔다.
+    const SharedPtr<GraphViewModel> model = model_;
+    const GraphEditResult executed =
+        model->Execute(result.commands, Text(EditDeleteAndReconnectTitle));
+    if (!executed.IsSuccess()) {
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not delete and reconnect its selection ({Error}, "
+                     "issue {Issue})",
+                     ErrorCodeName(executed.error), static_cast<uint32>(executed.issue));
+        return executed;
+    }
+
+    // 잇지 못한 쌍은 정상 결과라 Info다(schema 거부·순환·고아 핀·자리 노드). 편집이 된 뒤에만
+    // 남긴다.
+    for (const nodegraph::GraphDiagnostic& diagnostic : result.diagnostics.items) {
+        Log::Info(LogGraphView,
+                  "A graph canvas did not reconnect a link into graph node {Node} (code {Code}): "
+                  "{Message}",
+                  diagnostic.node, diagnostic.code, diagnostic.message.View());
+    }
+
+    return executed;
 }
 
 } // namespace rocks::editor

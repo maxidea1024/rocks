@@ -270,6 +270,23 @@ public:
         return reconnectExternal;
     }
 
+    // 통과 핀 hook(NG5f2 GD-V73): passThroughType 종류는 passThroughPins를, passThroughError가
+    // 있으면 그 오류를 돌려준다. 그 밖은 기본 규칙이다.
+    Result<bool> FindPassThroughPins(const GraphReadView& view, const Graph& graph,
+                                     const GraphNode& node, Allocator& scratch,
+                                     PassThroughPair& out) const noexcept override {
+        if (passThroughError != ErrorCode::None) {
+            return Result<bool>::Failure(passThroughError);
+        }
+
+        if (passThroughType.IsValid() && node.type == passThroughType) {
+            out = passThroughPins;
+            return Result<bool>::Success(true);
+        }
+
+        return GraphSchema::FindPassThroughPins(view, graph, node, scratch, out);
+    }
+
     Name domain;
     // 핀 값 hook을 켠다(기본 끔 — 값 편집기가 없는 노드 배치를 그대로 둔다). Vector 핀의 kind는
     // vectorKind다(Color로 바꿔 색 bracket을 시험한다).
@@ -282,6 +299,10 @@ public:
     TestNormalize mode = TestNormalize::Default;
     TestConnect connect = TestConnect::Default;
     Name conversionType;
+    // 통과 핀 hook 시험용이다(기본은 기본 규칙만).
+    Name passThroughType;
+    PassThroughPair passThroughPins;
+    ErrorCode passThroughError = ErrorCode::None;
     // IgnoreFailure가 넘기는 바이트다(시험이 MaxPropertyRecordBytes보다 크게 채운다).
     Span<const uint8> oversized;
 };

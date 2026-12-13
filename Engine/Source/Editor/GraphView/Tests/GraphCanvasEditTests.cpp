@@ -884,7 +884,7 @@ TEST(GraphView_EditReadOnlyGestureAndCommands) {
     }
 
     // 명령 목록이 없으면 편집 키를 넘긴다.
-    REQUIRE(canvas.SetCommands(nullptr, nullptr));
+    REQUIRE(canvas.SetCommands(nullptr, nullptr, nullptr));
     CHECK(canvas.Commands() == nullptr);
     CHECK(!edit.Key(input::Key::C, true));
     CHECK(canvas.CopySelection());
@@ -898,13 +898,13 @@ TEST(GraphView_EditReadOnlyGestureAndCommands) {
                         {.primary = EditControl(input::Key::Z), .secondary = {}}));
     ui::BindingManager bindings(edit.bench.env.allocator);
     REQUIRE(bindings.Register(partial));
-    REQUIRE(canvas.SetCommands(&partial, &bindings));
+    REQUIRE(canvas.SetCommands(&partial, nullptr, &bindings));
     CHECK(canvas.Commands() != nullptr);
     CHECK(logs.Count(LogLevel::Warning,
                      "A graph canvas found no generic command {Command} to map") == 7);
     CHECK(edit.Key(input::Key::Z, true));
     CHECK(!edit.Key(input::Key::C, true));
-    REQUIRE(canvas.SetCommands(nullptr, nullptr));
+    REQUIRE(canvas.SetCommands(nullptr, nullptr, nullptr));
     bindings.Unregister(partial);
 }
 

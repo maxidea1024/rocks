@@ -137,7 +137,7 @@ struct PinValueBench {
         root = overlay.Value();
         canvas = element.Value();
         if (!canvas->SetModel(model) || !commands.ok ||
-            !canvas->SetCommands(&commands.generic, &commands.bindings)) {
+            !canvas->SetCommands(&commands.generic, &commands.graphEditor, &commands.bindings)) {
             return false;
         }
 
@@ -468,7 +468,8 @@ TEST(GraphView_PinValueEditorColorBracketClosedOutside) {
     CHECK(bench.Stored(ValuesNode, bench.pinV, 1).ValueOr(0.0) > 0.99);
 }
 
-// 편집기 안 Esc는 친 글을 되돌리고 초점을 캔버스로 돌린다. 편집기 안 Delete는 캔버스 명령이 아니다.
+// 편집기 안 Esc는 친 글을 되돌리고 초점을 캔버스로 돌린다. 편집기 안 Delete·Shift+BackSpace는
+// 캔버스 명령이 아니다.
 TEST(GraphView_PinValueEditorKeys) {
     PinValueBench bench;
     REQUIRE(bench.Make());
@@ -506,6 +507,12 @@ TEST(GraphView_PinValueEditorKeys) {
     CHECK(objects.Shutdown(objects.OwnerAccess()));
     CHECK(types.Shutdown());
     REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Delete)));
+    REQUIRE(bench.Paint());
+    CHECK(bench.Node(ValuesNode) != nullptr);
+    // Shift+BackSpace(Delete and Reconnect 보조 키)도 글 상자가 받는다(NG5f2).
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Backspace)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
     REQUIRE(bench.Paint());
     CHECK(bench.Node(ValuesNode) != nullptr);
     REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));

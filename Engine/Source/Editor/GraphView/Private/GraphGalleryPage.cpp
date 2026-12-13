@@ -9,6 +9,7 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphNodeElement.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Controls/TextComboBox.h>
@@ -119,12 +120,16 @@ Result<void> GraphGalleryPage::Initialize(const EditorCommands* commands) noexce
 
     // 편집 명령과 복사·붙여넣기다(11.4.8절 NG5f1 — 패널 범위 명령 목록, OS 클립보드).
     canvas_->SetClipboard({.text = sample_.TextContext(), .sourceAsset = sample_.Asset()});
+    // GraphEditor 셋이 없으면 캔버스가 Info를 남긴다(GD-V72 — 갤러리는 따로 남기지 않는다).
     const ui::CommandSet* generic =
         commands != nullptr ? commands->FindSet(GenericCommandSetName) : nullptr;
+    const ui::CommandSet* graphEditor =
+        commands != nullptr ? commands->FindSet(GraphEditorCommandSetName) : nullptr;
     if (generic == nullptr) {
         Log::Warning(LogGraphView, "The node graph gallery page has no Generic command set; edit "
                                    "keys are unavailable");
-    } else if (auto bound = canvas_->SetCommands(generic, &commands->Bindings()); !bound) {
+    } else if (auto bound = canvas_->SetCommands(generic, graphEditor, &commands->Bindings());
+               !bound) {
         return bound;
     }
 

@@ -282,6 +282,41 @@ Result<void> GraphCanvas::AppendMoves(const GraphViewRead& read, Span<const Drag
     return Result<void>::Success();
 }
 
+Result<void> GraphCanvas::CollectDeletableSelection(Array<Guid>& out) const noexcept {
+    auto read = model_->Read();
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    const nodegraph::GraphDocument& document = read.Value().Document();
+    const nodegraph::NodeTypeRegistry& registry = read.Value().Registry();
+    const nodegraph::Graph* graph = read.Value().View().FindGraph(graph_);
+    if (graph == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 그래프 순서로 모은다(결정적). 등록 종류는 CanDelete를 보고, 자리 노드는 지운다(mutator
+    // 규칙과 같다).
+    for (const nodegraph::GraphNode& node : graph->nodes) {
+        if (!selection_.Contains(node.id)) {
+            continue;
+        }
+
+        const nodegraph::RegisteredNodeType* type =
+            registry.FindNodeType(document.domain, node.type);
+        if (type != nullptr && !nodegraph::HasCapability(type->descriptor.capabilities,
+                                                         nodegraph::NodeCapabilities::CanDelete)) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(Guid(node.id)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 GraphEditResult GraphCanvas::DeleteSelection() noexcept {
     if (model_.Get() == nullptr) {
         return GestureFailure(ErrorCode::NotReady);
@@ -292,41 +327,8 @@ GraphEditResult GraphCanvas::DeleteSelection() noexcept {
     }
 
     Array<Guid> doomed(allocator_);
-    {
-        auto read = model_->Read();
-        if (!read) {
-            return GestureFailure(read.Error());
-        }
-
-        const nodegraph::GraphDocument& document = read.Value().Document();
-        const nodegraph::NodeTypeRegistry& registry = read.Value().Registry();
-        for (const nodegraph::Graph& graph : document.graphs) {
-            if (!(graph.id == graph_)) {
-                continue;
-            }
-
-            // 그래프 순서로 모은다(결정적). 등록 종류는 CanDelete를 보고, 자리 노드는
-            // 지운다(mutator 규칙과 같다).
-            for (const nodegraph::GraphNode& node : graph.nodes) {
-                if (!selection_.Contains(node.id)) {
-                    continue;
-                }
-
-                const nodegraph::RegisteredNodeType* type =
-                    registry.FindNodeType(document.domain, node.type);
-                if (type != nullptr &&
-                    !nodegraph::HasCapability(type->descriptor.capabilities,
-                                              nodegraph::NodeCapabilities::CanDelete)) {
-                    continue;
-                }
-
-                if (auto pushed = doomed.TryPushBack(Guid(node.id)); !pushed) {
-                    return GestureFailure(pushed.Error());
-                }
-            }
-
-            break;
-        }
+    if (auto collected = CollectDeletableSelection(doomed); !collected) {
+        return GestureFailure(collected.Error());
     }
 
     if (doomed.IsEmpty()) {
@@ -826,7 +828,14 @@ ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 
     // 편집 명령은 범위 목록이 정한다(바인딩이 키를 정하고 꺼진 명령은 키를 위로 넘긴다 — UE
     // SGraphEditorImpl::OnKeyDown ProcessCommandBindings, 11.4.8절 GD-V61).
+    // GraphEditor 목록, Generic 목록 차례다(GD-V72 — 두 셋은 부모·자식이라 chord가 겹치지 않는다).
     // 실행이 SetCommands를 부르거나 캔버스를 내려도 목록이 Process 도중 부서지지 않게 쥔다.
+    if (const SharedPtr<ui::CommandList> graphEditorCommands = graphEditorCommands_;
+        graphEditorCommands.Get() != nullptr &&
+        graphEditorCommands->Process(key.chord, key.input.repeat)) {
+        return ui::KeyReply::Handled();
+    }
+
     if (const SharedPtr<ui::CommandList> commands = commands_;
         commands.Get() != nullptr && commands->Process(key.chord, key.input.repeat)) {
         return ui::KeyReply::Handled();
