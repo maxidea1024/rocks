@@ -749,29 +749,40 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             world.SetEngineDefaultInFlight(true);
         }
 
-        render::ViewDesc view;
         World* host = world.GetWorldOrNull();
-        if (host != nullptr) {
+        if (views != nullptr && host != nullptr) {
             // view 시간은 월드 시계다(Docs/Design/Renderer 23장 RS0b 송신 — UE UWorld::GetTime()).
             // deltaTime은 UE DeltaTimeSeconds처럼 시간 배율을 곱한 delta이고 pause에도 흐른다(UE
             // LevelTick.cpp — pause는 TimeSeconds만 멈춘다). 그래서 pause 중에도 자동 노출 적응이
-            // 이어진다. 공급 함수는 카메라 칸만 채우고, 시간을 고정하려는 시험만 덮어쓴다.
-            const GameClock& clock = host->Clock();
-            view.time = static_cast<float>(clock.GameTimeSeconds());
-            view.realTime = static_cast<float>(clock.UnscaledTimeSeconds());
-            view.deltaTime =
-                static_cast<float>(host->LastStep().unscaledDeltaSeconds * clock.TimeScale());
-        }
-
-        if (views != nullptr && host != nullptr && views(user, *host, view)) {
-            auto copied = arena.TryNewArray<render::ViewDesc>(1);
-            if (!copied) {
+            // 이어진다. 공급 함수는 카메라 칸만 채우고, 시간을 고정하려는 시험만 덮어쓴다. 칸마다
+            // 같은 시간을 먼저 채운다(41.6b절 RS14b — World당 view 목록).
+            auto slots = arena.TryNewArray<render::ViewDesc>(RenderSceneMaxViewsPerWorld);
+            if (!slots) {
                 ClearAddsInFlight();
-                return Result<void>::Failure(copied.Error());
+                return Result<void>::Failure(slots.Error());
             }
 
-            copied.Value()[0] = view;
-            packet.views = Span<const render::ViewDesc>(copied.Value().Data(), 1);
+            const GameClock& clock = host->Clock();
+            for (render::ViewDesc& slot : slots.Value()) {
+                slot.time = static_cast<float>(clock.GameTimeSeconds());
+                slot.realTime = static_cast<float>(clock.UnscaledTimeSeconds());
+                slot.deltaTime =
+                    static_cast<float>(host->LastStep().unscaledDeltaSeconds * clock.TimeScale());
+            }
+
+            const uint32 filled =
+                views(user, *host,
+                      Span<render::ViewDesc>(slots.Value().Data(), RenderSceneMaxViewsPerWorld));
+            if (filled > RenderSceneMaxViewsPerWorld) {
+                Log::Error(LogRenderSceneConnection,
+                           "The view source returned {Count} views for a world; at most {Limit} "
+                           "fit",
+                           filled, RenderSceneMaxViewsPerWorld);
+                ClearAddsInFlight();
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            packet.views = Span<const render::ViewDesc>(slots.Value().Data(), filled);
         }
 
         // World 디버그 그리기·시각화 컴포넌트(Renderer 39.5d·39.5e절)는 프레임마다 싣는다(화면 크기
