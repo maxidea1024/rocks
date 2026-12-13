@@ -64,6 +64,8 @@ constexpr TextLiteral DuplicateOperationText = Loc("AssetBrowser.Operation.Dupli
 constexpr TextLiteral DeleteOperationText = Loc("AssetBrowser.Operation.Delete", "Delete");
 constexpr TextLiteral ImportOperationText = Loc("AssetBrowser.Operation.Import", "Import");
 constexpr TextLiteral CreateOperationText = Loc("AssetBrowser.Operation.Create", "Create");
+constexpr TextLiteral DeleteFolderOperationText =
+    Loc("AssetBrowser.Operation.DeleteFolder", "Delete Folder");
 
 // 같은 부모 폴더 안 이동이면 Rename이다(UE 이름 바꾸기와 같은 동작).
 Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcept {
@@ -76,6 +78,8 @@ Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcep
         return ImportOperationText;
     case AssetOperationKind::Create:
         return CreateOperationText;
+    case AssetOperationKind::RemoveFolder:
+        return DeleteFolderOperationText;
     case AssetOperationKind::Move:
         break;
     }
@@ -84,6 +88,21 @@ Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcep
     auto after = ParseLogicalPath(allocator, step.after.View());
     const bool rename = before && after && before.Value().Directory() == after.Value().Directory();
     return rename ? Text(RenameOperationText) : Text(MoveOperationText);
+}
+
+// path가 steps의 다른 폴더 지우기 단계 경로 아래인지다(기록 제목이 대상 폴더만 센다).
+bool IsUnderRemovedFolder(Span<const AssetOperationStep> steps, StringView path) noexcept {
+    for (const AssetOperationStep& step : steps) {
+        const StringView folder = step.before.View();
+        if (step.kind == AssetOperationKind::RemoveFolder &&
+            path.ByteCount() > folder.ByteCount() + 1 &&
+            path.StartsWith(folder, StringComparison::IgnoreAsciiCase) &&
+            path.Data()[folder.ByteCount()] == '/') {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool ContainsId(Span<const AssetId> ids, AssetId id) noexcept {
@@ -176,11 +195,23 @@ Text AssetBrowserActions::HistoryLabel(Allocator& allocator, const AssetOperatio
         return undo ? Text(UndoText) : Text(RedoText);
     }
 
-    const AssetOperationStep& first = record->steps[0];
-    if (record->steps.Size() > 1) {
-        return Text::Format(
-            undo ? UndoManyText : RedoManyText,
-            {{"Operation", OperationText(allocator, first)}, {"Count", record->steps.Size()}});
+    // 폴더 지우기 단계가 있으면 기록은 "Delete Folder"이고 수는 대상 폴더(다른 폴더 단계 아래가
+    // 아닌 것) 수다. 대상이 하나면 그 이름이다(36장 36.3절 11 — 안의 에셋·하위 폴더는 세지 않는다).
+    const AssetOperationStep* folder = nullptr;
+    usize folderTargets = 0;
+    for (const AssetOperationStep& step : record->steps) {
+        if (step.kind == AssetOperationKind::RemoveFolder &&
+            !IsUnderRemovedFolder(record->steps.View(), step.before.View())) {
+            folder = &step;
+            ++folderTargets;
+        }
+    }
+
+    const AssetOperationStep& first = folder != nullptr ? *folder : record->steps[0];
+    const usize count = folder != nullptr ? folderTargets : record->steps.Size();
+    if (count > 1) {
+        return Text::Format(undo ? UndoManyText : RedoManyText,
+                            {{"Operation", OperationText(allocator, first)}, {"Count", count}});
     }
 
     // 이름은 원래 경로의 마지막 마디다(임포트는 before가 OS 경로라 만든 패키지 after — 23.3절 5).

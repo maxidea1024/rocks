@@ -1274,6 +1274,28 @@ TEST(AssetBrowserActions_CountImportableFiles) {
     CHECK(count({"D:/Art.v2/Rocks", "D:/Art.trock/Rocks"}) == 0);
 }
 
+// 폴더 삭제 기록 제목(36장 36.3절 11): 대상 폴더(다른 폴더 단계 아래가 아닌 것)만 센다. 대상이
+// 하나면 그 이름, 여럿이면 수다(안의 에셋·하위 폴더 단계와 이름 접두만 같은 형제는 대상이다).
+TEST(AssetBrowserActions_DeleteFolderLabel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Allocator& allocator = env.allocator;
+    editor::AssetOperationRecord record(allocator);
+    const auto add = [&](editor::AssetOperationKind kind, StringView path) noexcept {
+        editor::AssetOperationStep step(allocator);
+        step.kind = kind;
+        return step.before.TryAssign(path) && record.steps.TryPushBack(Move(step));
+    };
+    REQUIRE(add(editor::AssetOperationKind::Delete, "/Game/Box/Leaf"));
+    REQUIRE(add(editor::AssetOperationKind::RemoveFolder, "/Game/Box/Inner"));
+    REQUIRE(add(editor::AssetOperationKind::RemoveFolder, "/Game/Box"));
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(allocator, &record, true),
+                  "Undo Delete Folder 'Box'"));
+    REQUIRE(add(editor::AssetOperationKind::RemoveFolder, "/Game/Boxes"));
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(allocator, &record, false),
+                  "Redo Delete Folder 2 Items"));
+}
+
 } // namespace asset_browser_actions_tests_file
 
 #endif

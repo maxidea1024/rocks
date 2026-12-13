@@ -15,6 +15,7 @@ namespace rocks::editor {
 // - Import: before = 원본 OS 경로(표시용 — 논리 경로가 아니다), after = 만든 패키지 경로(주 출력·
 //   추가 출력마다 단계 하나), id = 그 패키지 id(Docs/Design/RocksStrata 23장 STD51).
 // - Create: before = after = 만든 패키지 경로, id = 그 패키지 id(24장 STD68 — 새 레벨).
+// - RemoveFolder: before = 지운 빈 폴더 경로, after는 비고, id는 null(36장 36.3절 11).
 //
 // trashFile은 그 단계의 파일이 지금 이 실행 휴지통에 있을 때의 경로다: 적용된 삭제 단계와 되돌린
 // 복제·임포트·만들기 단계(만든 패키지를 휴지통에 넣은 것)가 쥔다. 그 밖에는 비어 있다.

@@ -12,7 +12,7 @@
 - 새 폴더가 이름 편집 없이 만들어진다.
 - Outliner 우클릭이나 추가 단추로 Actor를 더할 길이 없다.
 
-상태: 개정 2(2026-12-13 — 설계 리뷰 반영).
+상태: 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
 
 ### 36.1 확인한 사실
 
@@ -96,6 +96,33 @@
 10. **폴더 카드 메뉴(PA1a).**
     - 자산 보기에서 오른쪽 누른 항목이 폴더 카드이고, 고른 것이 모두 폴더 카드면 폴더 메뉴를 연다.
     - 에셋이 섞였으면 항목 메뉴다(폴더는 대상에서 빠진다 — UE와 같다).
+11. **폴더 지우기 백엔드(PA1c0 — UE `AssetViewUtils::DeleteEmptyFolderFromDisk`·`RemovePath`).**
+    - `AssetIndex::RemoveFolder(files, path)`: 빈 폴더 하나를 디스크와 폴더 표에서 지운다.
+      - 조건: 폴더 기록이 있다(없으면 NotFound). 그 아래 색인 항목이 없고 하위 폴더 기록도 없다(있으면 AlreadyExists — 파일 오류 `DirectoryNotEmpty`의 대응과 같다). 마운트 뿌리·배치에 없는 마운트는 InvalidArgument다.
+      - 디스크는 `DeleteDirectory`(비어 있어야 지운다 — 패키지가 아닌 파일이 남았으면 `DirectoryNotEmpty` → AlreadyExists, 기록은 남긴다)다. 디스크에 이미 없으면 기록만 지운다.
+      - 성공하면 Revision이 오른다. 준비한 게시와 그 확정 사이에 부르지 않는다(AddFolder와 같다).
+      - 이름 대조는 비교 키(대소문자 무시)이고, 디스크 이름과 단계에 남는 이름은 폴더 기록의 이름이다(`removedPath` — 대소문자만 다른 path로 지워도 undo가 원래 이름으로 다시 만든다).
+    - `EditorAssetSession::RemoveFolder(path, report)`: 쓰기 구간 안에서 색인 `RemoveFolder`를 부르고 단계 하나(`AssetOperationKind::RemoveFolder`, before = 지운 폴더 기록의 경로)를 남긴다. 묶음 안이면 묶음 기록에 붙는다.
+      - 색인에 없는 열린 패키지(저장하지 않은 새 패키지·missing — `FindPathOwner(path, {}, true)`)가 그 아래에 있으면 AlreadyExists(report.id = 그 id)다. 디렉터리 이동의 점유 검사와 같다.
+      - 되돌리기는 `AssetIndex::AddFolder`(디스크 폴더와 기록을 다시 만든다)다. AlreadyExists는 그 자리가 디스크 디렉터리일 때만 성공이다. 파일이 그 이름이나 조상 자리를 차지했으면 Warning과 AlreadyExists다(폴더가 되살아나지 않았다).
+      - 다시 하기는 같은 `RemoveFolder`다(기록을 새로 남기지 않는다). 기록이 이미 없으면(NotFound — 밖에서 지워 감시가 뺐다) 목표가 이뤄졌으므로 Info와 성공이다(되돌리기의 AlreadyExists와 대칭).
+      - 단계 본체는 스스로 쓰기 구간을 연다(묶음 되돌리기 `RevertGroupStep`도 부른다 — 구간은 겹쳐도 된다).
+      - 폴더 하나만 지운다. 하위 폴더는 부르는 쪽이 깊은 것부터 하나씩 지운다 — 단계가 폴더마다 하나라 undo가 거꾸로(얕은 것부터) 다시 만든다.
+      - 마운트 제한은 부르는 쪽 몫이다(Asset Browser는 `/Game`만 — 12).
+      - 오류: 열리지 않음 InvalidArgument, 경로 규칙 InvalidPath(마운트뿐인 "/Game"도), 열린 패키지 점유 AlreadyExists, BeginWrite·색인의 오류.
+    - 기록 제목: 폴더 단계가 하나라도 있으면 "Delete Folder"다. 수는 대상 폴더(다른 폴더 단계 아래가 아닌 것) 수다 — 안의 에셋·하위 폴더 단계는 세지 않는다. 대상이 하나면 그 이름("Undo Delete Folder 'Box'"), 여럿이면 "Undo Delete Folder 2 Items"다.
+    - 주의(UE와 같은 한계): 탐색기가 만든 숨은 파일(desktop.ini·Thumbs.db)이나 이름 규칙에 어긋난 빈 하위 디렉터리가 있으면 화면에는 비어 보여도 AlreadyExists로 남는다. 12의 Warning이 알린다.
+12. **폴더 삭제 흐름(PA1c — UE `AssetViewUtils::DeleteFolders`).**
+    - 대상: 폴더 메뉴의 대상 폴더들(STD182). 한 폴더가 다른 대상의 자손이면 조상만 남긴다.
+    - 모으기: 대상 아래(하위 폴더 포함) 에셋 전부와 폴더 전부(대상 포함 — 깊은 것부터)를 모은다.
+    - 확인: 에셋이 있으면 YesNo "Delete folder '{Name}'?"(여럿이면 "Delete {Count} folders?" — 본문 "This will permanently delete the folder and the {Assets} assets in it." 대응 문구)를 묻는다. No면 아무것도 하지 않는다. 빈 폴더만이면 묻지 않는다.
+    - 지우기: 묶음 하나 안에서 에셋을 22.5절 삭제 흐름으로 지운다(peers = 모은 에셋 전부 — 서로 참조는 막지 않는다, 바깥 참조자면 그 흐름의 확인·Force를 쓴다). 모두 지워졌을 때만 폴더를 깊은 것부터 `RemoveFolder`로 지운다. 에셋 하나라도 남았으면 폴더는 그대로 두고 Warning이다(UE와 같다).
+    - 폴더 단계가 실패하면(패키지가 아닌 파일 — AlreadyExists) 그 폴더와 조상은 남기고 Warning("The folder '{Path}' still has files that are not assets; it was kept")이다. 이미 지운 것은 기록에 남는다.
+    - 끝나면 모델을 다시 만든다. 지운 폴더가 지금 폴더(또는 조상)면 남은 가장 가까운 조상으로 간다(지금 Rebuild 규칙 — 22.5절 ST8a4 10).
+    - 켜짐: 동작이 쉬고, 대상이 모두 `/Game` 아래이며 마운트 뿌리가 아니다. 단축키는 Generic Delete(트리를 마지막으로 눌렀으면 지금 폴더 — F2와 같은 규칙).
+13. **폴더 Save All(PA1c — UE `FPathContextMenu::ExecuteSaveFolder`).**
+    - 셸이 공개 서비스 `ShellContentSaving`(EditorFramework 공개, `PanelContext::saving`)을 준다. `SaveUnder(Span<StringView> folders)`는 그 폴더들 아래 dirty 에셋 패키지(ShellAssetEditing)와 dirty 레벨(EditorLevelSession — 레벨 패키지 경로가 그 아래)을 저장한다. 첫 실패에서 멈추고 오류 대화상자를 띄운다(Save Content 물음의 실패 표시와 같다).
+    - 켜짐: 대상 아래 dirty 패키지가 하나라도 있을 때다(`HasDirtyUnder`). 없으면 꺼짐 — UE는 늘 켜 두지만 할 일이 없는 항목을 끈다(36.6절 8).
 
 ### 36.4 시험
 
@@ -156,10 +183,12 @@
 5. **Tryout 중에는 배치가 꺼진다.** UE는 PIE 중에도 편집 World에 놓을 수 있다. Rocks는 Tryout 중 편집 World 변경과 Tryout 복제 사이의 규칙이 정해질 때까지(ST10d) 배치를 꺼 둔다.
 6. **All 분류는 HiddenInPicker도 거른다.** UE는 Deprecated만 거른다.
 7. **Add 콤보 자리.** UE는 별도 `AssetsToolBar`(EditorModes 뒤, Blueprints·Cinematics와 같은 묶음)에 두고, Rocks는 주 툴바 Browse Level 뒤에 둔다. Blueprints·Cinematics 대응이 생기면 같은 묶음에 더한다.
+8. **할 일이 없는 Save All은 꺼진다.** UE는 폴더 Save All을 늘 켜 둔다.
 
 ### 36.7 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 3 | 2026-12-14 | 36.3절 11–13: 폴더 지우기 백엔드(`AssetIndex::RemoveFolder`·세션 `RemoveFolder`·단계 종류 `RemoveFolder`, 폴더마다 단계 하나), 폴더 삭제 흐름(조상만·확인·모두 지웠을 때만 폴더·패키지 아닌 파일이면 남김), 폴더 Save All 셸 서비스 `ShellContentSaving`. 36.6절 8 |
 | 2 | 2026-12-13 | 설계 리뷰 반영. 폴더 메뉴: 맨 위 New Folder, Add/Import에서 Folder 묶음 뺌, Reference Viewer는 Bulk로, 폴더 카드도 같은 메뉴. 새 폴더의 잘못된 이름·Enter 규칙. 배치: 분류 이름 Recent·All, Basic도 하위 메뉴, Panel이 Recent 앞, 추상 `Volume` 기반, label은 타입 이름과 끝 숫자 규칙, Empty Actor 루트, Tryout 중 꺼짐. Add 메뉴 이름 `Shell.MainToolBar.AddQuickMenu`, Import Content는 경로 고르기 먼저. 선택 명령은 주 메뉴 Select로. 폴더 삭제에 확인·백엔드 단계 PA1c0. Save All은 PA1c(셸 확장). PA7을 PA7a–c로 나눔. 시험 보강 |
 | 1 | 2026-12-13 | 설계: 폴더 트리 메뉴·임시 새 폴더·폴더 삭제·배치 목록·배치 진입점·Outliner Actor 메뉴(STD182–STD188), 단계 PA1–PA7 |
