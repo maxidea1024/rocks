@@ -8,10 +8,12 @@
 #include <Object/ObjectHandle.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderSimpleElements.h>
+#include <RenderData/ViewDesc.h>
 #include <RenderData/SceneChangeList.h>
 #include <World/Lights/RenderLightScene.h>
 #include <World/World.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
+#include <WorldIntegration/Rendering/RenderVisualizerSlot.h>
 
 namespace rocks {
 
@@ -92,13 +94,25 @@ public:
     Result<void> Prepare() noexcept;
     // 쌓인 인스턴스 변경(추가·변환·제거)을 arena에 담아 out에 쓴다(전역 메시·머티리얼은 연결 몫).
     Result<void> BuildChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
-    // World line batcher(LineBatchSubsystem — 없으면 빈 값)의 이번 프레임 항목을 단순 요소 집합으로
-    // arena에 복사한다(Renderer 39.5d절 RS13d1 — 깊이 그룹마다 집합 하나, 수집은
-    // ROCKS_DEBUG_DRAWING 이면 Debug, 아니면 Normal: UE line batch proxy 규칙). 프레임마다 다시
-    // 만든다(변경이 아니다). 복사한 뒤 일시 batcher를 비운다(LineBatchSubsystem::FlushTransient).
-    // 오류: arena 할당 실패.
-    Result<void> BuildSimpleElements(FrameArena& arena,
+    // 이번 프레임 단순 요소 집합을 arena에 만든다. 프레임마다 다시 만든다(변경이 아니다).
+    // - World line batcher(LineBatchSubsystem — 없으면 빈 값, Renderer 39.5d절 RS13d1): 깊이
+    // 그룹마다
+    //   집합 하나, 수집은 ROCKS_DEBUG_DRAWING이면 Debug, 아니면 Normal(UE line batch proxy 규칙).
+    //   복사한 뒤 일시 batcher를 비운다(LineBatchSubsystem::FlushTransient).
+    // - 보이는 시각화 컴포넌트(39.5e절 RS13d2): World 깊이 그룹 집합 하나, 수집은 게임·Tryout
+    // World면
+    //   Normal, 아니면 Editor. view(없으면 null — 화면 크기 배율 1)는 이 World의 view다.
+    // 오류: arena·작업 목록 할당 실패.
+    Result<void> BuildSimpleElements(FrameArena& arena, const render::ViewDesc* view,
                                      Span<const render::RenderSimpleElementSet>& out) noexcept;
+
+    // --- 시각화 컴포넌트(39.5e절 RS13d2 — RenderVisualizerSlot이 부른다) ---
+    // 목록에 넣는다(연결이 없으면 null id). 오류: 할당 실패.
+    Result<RenderPrimitiveId> AddVisualizer(ObjectHandle component,
+                                            RenderVisualizerKind kind) noexcept;
+    // 목록에서 뺀다(모르는 id는 무동작).
+    void RemoveVisualizer(RenderPrimitiveId visualizer) noexcept;
+    uint32 LiveVisualizers() const noexcept;
     // 마지막 BuildChanges가 받아들여졌는지다(참이면 실은 변경을 지운다).
     void Commit(bool accepted) noexcept;
 
@@ -125,6 +139,10 @@ public:
     uint32 LiveLights() const noexcept;
 
 private:
+    // 보이는 시각화 컴포넌트의 선·삼각형을 작업 목록에 만든다. 오류: 할당 실패.
+    Result<void> BuildVisualizerElements(const render::ViewDesc* view) noexcept;
+    render::RenderSimpleElementCollection VisualizerCollection() const noexcept;
+
     enum class PrimitiveState : uint8 {
         Free,
         Pending,
@@ -287,6 +305,18 @@ private:
     usize lightRemovesInFlight_ = 0;
     // 반사 capture 제거다(Renderer 30.3절 RS7b — id는 광원 id 공간에서 받는다, 렌더러 표는 따로).
     Array<render::RenderReflectionCaptureId> captureRemoves_;
+    // 시각화 컴포넌트 목록(39.5e절 RS13d2)과 프레임 작업 목록이다.
+    struct Visualizer {
+        ObjectHandle component;
+        RenderVisualizerKind kind = RenderVisualizerKind::Arrow;
+        uint32 generation = 0;
+        bool live = false;
+    };
+
+    Array<Visualizer> visualizers_;
+    Array<uint32> freeVisualizers_;
+    Array<render::RenderSimpleLine> visualizerLines_;
+    Array<render::RenderSimpleTriangle> visualizerTriangles_;
     usize captureRemovesInFlight_ = 0;
     uint64 nextLightOrder_ = 0;
     // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).

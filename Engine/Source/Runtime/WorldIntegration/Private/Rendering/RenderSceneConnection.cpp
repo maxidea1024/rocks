@@ -725,12 +725,6 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             return built;
         }
 
-        // World 디버그 그리기(Renderer 39.5d절 RS13d1)는 프레임마다 싣는다.
-        if (auto simple = world.BuildSimpleElements(arena, packet.simpleElements); !simple) {
-            ClearAddsInFlight();
-            return simple;
-        }
-
         packet.scene = world.SceneId();
         if (index == 0) {
             packet.changes.subsurfaceProfileAdds = Span<const render::RenderSubsurfaceProfileAdd>(
@@ -778,6 +772,15 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
 
             copied.Value()[0] = view;
             packet.views = Span<const render::ViewDesc>(copied.Value().Data(), 1);
+        }
+
+        // World 디버그 그리기·시각화 컴포넌트(Renderer 39.5d·39.5e절)는 프레임마다 싣는다(화면 크기
+        // 배율은 이 World의 view로).
+        if (auto simple = world.BuildSimpleElements(
+                arena, packet.views.IsEmpty() ? nullptr : &packet.views[0], packet.simpleElements);
+            !simple) {
+            ClearAddsInFlight();
+            return simple;
         }
     }
 

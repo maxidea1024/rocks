@@ -344,10 +344,6 @@ void LineBatcher::DrawCone(const Vec3d& origin, const Vec3d& direction, float le
     const double small = math::KindaSmallNumber<double>;
     const double angle1 = math::Clamp<double>(angleHeight, small, math::Pi<double> - small);
     const double angle2 = math::Clamp<double>(angleWidth, small, math::Pi<double> - small);
-    const double sinX = math::Sin(0.5 * angle1);
-    const double sinY = math::Sin(0.5 * angle2);
-    const double sinSqX = sinX * sinX;
-    const double sinSqY = sinY * sinY;
     const Vec3d axisX = direction.NormalizedOr(Vec3d());
     Vec3d axisY;
     Vec3d axisZ;
@@ -360,14 +356,8 @@ void LineBatcher::DrawCone(const Vec3d& origin, const Vec3d& direction, float le
     Vec3d previous;
     Vec3d current;
     for (int32 side = 0; side < sides; ++side) {
-        const double theta = math::TwoPi<double> * side / sides;
-        const double phi = math::Atan2(math::Sin(theta) * sinY, math::Cos(theta) * sinX);
-        const double sinPhi = math::Sin(phi);
-        const double cosPhi = math::Cos(phi);
-        const double rSq = sinSqX * sinSqY / (sinSqX * sinPhi * sinPhi + sinSqY * cosPhi * cosPhi);
-        const double r = math::Sqrt(rSq);
-        const double sqr = math::Sqrt(1.0 - rSq);
-        current = toWorld(Vec3d(1.0 - 2.0 * rSq, 2.0 * sqr * r * cosPhi, 2.0 * sqr * r * sinPhi));
+        const double azimuth = math::TwoPi<double> * side / sides;
+        current = toWorld(math::ConeVertex(angle1, angle2, azimuth));
         DrawLine(origin, current, color, depthGroup, thickness, lifeTime, batchId);
         if (side > 0) {
             DrawLine(previous, current, color, depthGroup, thickness, lifeTime, batchId);

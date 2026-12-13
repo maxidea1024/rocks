@@ -3,6 +3,90 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::ArrowComponent::arrowColor_",
+      "id": "4f1d92f7517b4e8d8ac9f655d135372e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ArrowComponent::arrowLength_",
+      "id": "1b278acaa3214ac493fa94a06e5bcb67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ArrowComponent::arrowSize_",
+      "id": "edaec6536a1742b9a925e5e814600244",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ArrowComponent::screenSizeScaled_",
+      "id": "230cb23f07b9429f9d693e09bd1cd25a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ArrowComponent::screenSize_",
+      "id": "bd7f3698f25c4f28bc3ea50d39fd4c4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DrawFrustumComponent::frustumAngle_",
+      "id": "7bd971825d9a4b4abe5a16c31cbe1679",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DrawFrustumComponent::frustumAspectRatio_",
+      "id": "7a47c9c382d94725baba71a751e3946b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DrawFrustumComponent::frustumColor_",
+      "id": "5b6642a528c0458085a58a1df3fc0014",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DrawFrustumComponent::frustumEnabled_",
+      "id": "9a783fd424de41f5a068664fdafddd76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DrawFrustumComponent::frustumEndDistance_",
+      "id": "cd2a8d0dafed42948e471ae92f7337c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DrawFrustumComponent::frustumStartDistance_",
+      "id": "6e9ba2c737b949e98df9eb5c05dcb6db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DrawFrustumComponent::texture_",
+      "id": "b0d216569c7d45c7a89383758fec18ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LodSyncComponent::componentsToSync_",
       "id": "617c39918faa4e699e8996d62d5cc828",
       "aliases": [],
@@ -1018,8 +1102,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ArrowComponent",
+      "id": "f251ec43ba394844bb38ef157c8a1702",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ClipEventPhase",
       "id": "a2395cfa9732483080884bfaeee601ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::DrawFrustumComponent",
+      "id": "949867f14994430d9cf59b5afff30aab",
       "aliases": [],
       "retired": false
     },
