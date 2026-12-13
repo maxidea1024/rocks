@@ -51,4 +51,27 @@
 
 ### 41.6 단계 세부
 
-(구현 전에 덧붙인다.)
+#### 41.6a RS14a 세부(개정 353)
+
+- **ViewDesc 칸.** `outputTarget`(`RenderTextureRef`), `outputTargetSize`(`IntVec2` — 대상 텍스처 크기), `outputClear`(`LinearColor`, 기본 (0, 0, 0, 1))를 둔다. `RenderView`가 그대로 옮긴다.
+  - 장치에는 텍스처 desc 조회가 없다. 그래서 크기는 호출자가 알린다. UI 렌더 타깃이면 `CreateRenderTarget`·`ResizeRenderTarget`에 준 크기다.
+  - 형식은 계약이다(`RendererDisplayFormat`). 다르면 장치 검증 계층이 잡는다.
+- **검사(`ValidateViewDesc`에 더한다 — CPU 단위 시험).** 대상이 있으면 다음을 모두 만족해야 한다. 아니면 렌더러가 그 view를 버리고 Error를 남긴다(기존 view 계약 위반 경로 — 조용한 대체 없음).
+  - 크기 > 0.
+  - 출력 사각형(`outputSize`가 (0, 0)이면 `viewRectMin`·`renderSize`)이 [0, 크기] 안.
+- **RendererGpu.** 표시 단계에서 대상이 있으면 다음 순서로 그린다.
+  - `graph.ImportTexture(handle, "ViewOutputTarget", {finalAccess = SrvGraphics})`로 들인다(그래프 끝에 UI가 읽을 상태). import 쓰기는 culling root라 export가 필요 없다.
+  - `post.outputTexture`·단순 요소 합성 대상·`RendererSceneOutput::displayColor`를 그 import로 둔다. `displayed`는 거짓이다(스왑체인 아님).
+  - 대상마다 import 한 번: 그래프는 같은 handle의 import를 합치지 않는다. 두 번 들이면 두 import의 끝 상태 전이가 겹쳐 장치 검증 오류가 난다. 그래서 `RendererGpu`가 (렌더러 프레임 번호, 그래프 주소) 쌍마다 (대상 slot, import) 목록을 갖고 재사용한다.
+  - 첫 writer 지우기: 목록에 없던 대상을 처음 들인 view가 `clearOutput` + `outputClear` 색으로 지운다. 뒤 view는 Load로 이어 쓴다. 같은 `Record` 안 여러 장면의 view가 같은 대상을 나눠도 한 번만 지운다.
+  - 대상과 스왑체인 display를 함께 주면 대상이 우선이다. 그 view는 스왑체인에 쓰지 않는다.
+- **시험.**
+  - 단위: `ValidateViewOutputTarget` 양성(대상 없음·전체·분할 사각형)과 음성(크기 0·사각형 넘침 — 오른쪽·아래·음수 시작).
+  - Sandbox 장면 Z(형식 넷): 장면 X의 상자 장면을 view 일곱으로 그린다.
+    - 기준 view 셋(대상 없음): 전체 256², 왼쪽 반, 오른쪽 반(출력 사각형 (128, 0) 128×256).
+    - 대상 A에 전체 view 하나: A는 기준 전체 `displayColor`와 byte가 같다.
+    - 대상 B에 왼쪽·오른쪽 view: 각 반은 기준 반 view의 같은 사각형과 byte가 같다(한 번만 지움 — 왼쪽 view가 오른쪽을 덮지 않음).
+    - 대상 C에 가운데 128² view 하나(`outputClear` 빨강): 사각형 밖은 빨강이고 안은 빨강이 아니다(장면이 그려졌다).
+- **RS14a 구현 기록(개정 354).**
+  - 첫 구현은 view마다 대상을 import했다. 분할 대상 B(view 둘)에서 D3D12 검증 오류가 났다(대조 값은 맞았다). 그래서 대상마다 import 한 번으로 바꿨다(위 항목).
+  - 장면 Z는 형식 넷(D3D12·D3D11·GL ES·Vulkan)에서 PASS다: 전체·분할 불일치 0, 지우기 밖 누락 0, 안 빨강 0.
