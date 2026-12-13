@@ -71,6 +71,13 @@
 - **합성(개정 309 세부).** 화면 AO와 같은 자리로 두 경로가 같은 텍스처를 읽는다: Deferred는 sky·반사 합성 PS(`ReflectionEnvironmentPixel` — 조명 뒤 가산 pass, 34.2절)가 `screenIndirectIrradiance`를, Forward+는 불투명 base pass sky 몫(`ForwardSkyLightSplit`)이 `forwardLight.indirectIrradiance`를 읽어 diffuse color × irradiance × `indirectLightingColorScale`(× preExposure)를 확산에 더한다(Unlit·지원 밖 모델 0 — sky 확산과 같은 조건, 머티리얼 AO는 곱하지 않는다: voxel 가림이 이미 들어 있다). 결정 GI가 VoxelConeTracing이 아니거나 모드 0이면 1×1 검은 텍스처다. 투명·물은 검은 자리(VC7). 엔진 셰이더 include 변경이라 머티리얼 재쿠킹. 정적 간접 확산 배율(35.2절 — 라이트맵 몫)은 Rocks에 라이트맵이 아직 없어 그대로 둔다(정적 간접광이 생기는 단계에서 모드 ≥ 1이면 0 — 이중 가산 금지, UE Lumen 규칙). 반사 capture·sky 반사는 그대로(모드 2가 대신한다).
 - **나눔.** VC4a 재질 voxel화(pass 타입·slice 래스터·모으기 — self-test: 상수 머티리얼 장면의 brick albedo·법선이 머티리얼 값·면 법선과 허용 안), VC4b 주입(CPU 참조 — readback brick·광원 표로 같은 주입), VC4c 확산 GI 추적·두 경로 합성(CPU 참조 — 화면 irradiance, 합성 전후 차 = diffuse color × irradiance).
 
+### 36.4c VC5 세부(개정 311 — bounce 전파)
+
+- **bounce 수.** `bounces` N(0–3)은 화면이 모으는 한 번을 뺀 voxel 사이 전파 횟수 + 1이다: N ≤ 1이면 전파 없음(직접 주입 radiance R₀를 화면이 모은다 — VC4c), N = 2·3이면 전파 pass N − 1번(R₁, R₂). CE `NumberOfBounces`와 같은 뜻(화면 한 번 포함)이다.
+- **전파 CS `VoxelBounceCompute`.** 주입과 같은 brick 목록·같은 파일(`VoxelInjectLight.rsf` — 같은 루트 상수·자원 묶음에 직전 radiance 읽기 `voxelRadianceRead`를 더한다)이다. opacity > 0이고 법선이 있는 voxel마다 Rₖ₊₁ = R₀ + albedo × Eₖ × `injectionMultiplier`, Eₖ = π × 가중 평균 radiance(VC4c cone 집합·걸음 — 화면 irradiance와 같은 함수)이고 cone 원점은 voxel 중심 + 법선 × 그 단계 voxel 크기다(자기 voxel 밖에서 시작 — 화면 표면의 최소 voxel 하나와 같은 역할). 법선 없는 voxel은 Rₖ₊₁ = R₀(방향 없는 표면은 모으지 않는다). 출력 a = opacity. 전파는 매 프레임 직접 주입 뒤 N − 1번 돈다(ping-pong — 결정적).
+- **CPU 짝** `BounceVoxelRadianceReference`(readback R₀·Rₖ·재질·opacity로 voxel 하나).
+- **시험**: 장면 V bounces 2 — GPU R₁이 CPU 참조와 허용 안(이산 판정 비율 상한), R₁ ≥ R₀(전파는 더하기만), 더해진 voxel이 충분하다. 시험 readback을 위해 직접 주입 radiance(R₀)도 export한다(`VoxelConeTracingInfo::directRadianceAtlas`).
+
 ### 36.5 구현 기록
 
 **VC1(2026-12-13, 개정 298).**
