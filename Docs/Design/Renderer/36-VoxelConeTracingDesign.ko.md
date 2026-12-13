@@ -85,6 +85,12 @@
 - **Forward+는 VC7.** Forward+ roughness는 base pass 안에서만 나온다(prepass는 깊이뿐) — 반사 cone은 base pass 안 추적(머티리얼 셰이더가 voxel 자원을 묶는다, Forward+ SSR(34.2절 RS10d)과 같은 자리)으로 VC7에서 반투명과 같이 넣는다. 그 전 Forward+ 모드 2 view는 모드 1과 같다(Info 한 번). UE Lumen은 forward를 지원하지 않는다(12.2절 — 이 한계는 UE보다 넓은 범위의 미룸이다).
 - **CPU 짝** `TraceVoxelSpecular`. **시험**: 장면 V 모드 2 run — Deferred 화면 반사가 CPU 참조(readback 깊이·GBuffer A 법선·B roughness·radiance)와 허용 안, 반사가 맞은 픽셀이 충분, 모드 1 run과 Deferred 장면 색이 반사 α가 있는 픽셀에서만 다르고 Forward+ 장면 색은 같다.
 
+### 36.4e VC7 세부(개정 315 — 반투명·Forward+ 반사·비용)
+
+- **VC7a 반투명 GI 볼륨(UE Lumen translucency volume 구조).** 모드 ≥ 1 view마다 froxel 격자(UE `r.Lumen.TranslucencyVolume.*` 기본: 격자 픽셀 32, 깊이 분포 log2(z × 0.01 + 1) × 4, 끝 거리 8000 cm — 슬라이스 수 trunc(log2((끝 − near) × 0.01) × 4) + 1)의 셀 중심(translated world)에서 축 cone 여섯(±X·±Y·±Z, aperture 60° — VC4c 걸음·누적)의 radiance 평균 × π를 확산 irradiance로 RGBA16Float 3D 텍스처(격자 크기)에 쓴다(`VoxelTranslucencyVolumeCompute`). 반투명 pass(`TranslucentPass.rsf` — forward 확산 sky 몫과 같은 자리)가 픽셀의 froxel 좌표(화면 UV, view 깊이 → 슬라이스)로 trilinear 표본해 diffuse color × irradiance × `indirectLightingColorScale`를 더한다(`ForwardLightResources::voxelTranslucencyVolume` + 격자 상수 — 볼륨이 없으면 검은 1×1×1). UE는 SH L1(방향 있음)을 저장하지만 Rocks는 방향 없는 평균만 저장한다(반투명 법선 방향성 없음 — 주의, 방향 SH는 비용 단계와 같이). 물(SingleLayerWater)은 검은 자리(UE도 물은 반사·굴절 경로가 따로다).
+- **Forward+ 반사(VC6에서 미룸)는 하지 않는다.** UE Lumen은 forward 경로를 지원하지 않는다(12.2절 — `RU:2622`). Rocks Forward+는 확산 GI·AO까지 같은 결과를 내고 반사는 반사 capture·sky·Forward+ SSR(34.2절)로 그린다 — 같은 한계라 주의로 남긴다(모드 2 Forward+ view는 Info 한 번, VC6 그대로).
+- **VC7b 비용(CE 회전 kernel·시간 필터).** 화면 voxel AO·irradiance·반사 pass에 (1) 회전 kernel — 고리 cone 방위를 프레임마다 golden angle(2.39996 rad)씩 돌린다(`frameIndex` — 정지 장면 결정적 순열), (2) 시간 필터 — view history(직전 출력 텍스처, view 상태가 소유)를 `clipToPrevClip`으로 재투영해 깊이 차가 5% 안이면 지수 평균(가중 0.1 — CE `SvoTemporalFilteringBase`와 같은 꼴), 아니면 이번 값(historyReset·cut이면 재투영 없음)을 더한다. half-res는 VC7b에 넣지 않는다(UE·CE 모두 반해상도 + bilateral upsample을 쓰지만, 장면 V 대조가 픽셀마다 결정적 참조를 요구하므로 반해상도 upsample 대조 규칙을 정한 뒤 — 후속). 완료 기준: 정지 카메라에서 N 프레임 뒤 결과가 회전 집합 평균(CPU — 같은 방위 순열의 평균)과 허용 안, 카메라 이동 프레임은 history가 재투영된다.
+
 ### 36.5 구현 기록
 
 **VC1(2026-12-13, 개정 298).**
