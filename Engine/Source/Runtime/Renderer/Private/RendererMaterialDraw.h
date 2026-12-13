@@ -21,6 +21,8 @@ inline constexpr uint32 InstanceIndicesSlot = 1;
 // Forward+ 광원 자원 slot이다(24.5절 RS1d — base pass만 읽는다).
 inline constexpr uint32 ForwardLightDataSlot = 2;
 inline constexpr uint32 ForwardLightGridSlot = 3;
+// skin 레코드(SceneResources::skinData — 38.5a절 RS12a)다.
+inline constexpr uint32 SkinDataSlot = 4;
 
 // 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
 // 공유 — MaterialSystem 7.4절 9항).

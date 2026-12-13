@@ -1,0 +1,90 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <RenderData/SceneChangeList.h>
+
+// 장면 W(skinned 메시 — Docs/Design/Renderer 38.5a절 RS12a)다. 세로 기둥(local z 0–120 cm, 단면 40
+// cm, 6 마디) 하나를 본 셋(마디 중심 z 20·60·100)으로 skin한다. 같은 pose를 GPU
+// skinning(SkinnedMesh)과 CPU skinning(정적 메시)으로 각각 그린 run을 대조한다(두 경로 깊이·장면
+// 색, Deferred GBuffer A 법선 — 바닥 판의 그림자 포함). 머티리얼은 둘 다 엔진 기본 머티리얼(섹션
+// 머티리얼 없음)이다.
+namespace sandbox {
+
+inline constexpr rocks::uint32 SkinnedSceneBones = 3;
+inline constexpr rocks::uint32 SkinnedSceneSegments = 6;
+inline constexpr double SkinnedSceneHeight = 120.0;
+inline constexpr double SkinnedSceneHalfWidth = 20.0;
+
+// run 종류다: GPU skinning(pose), CPU skinning 정적 메시(같은 pose), GPU skinning(pose 없음 —
+// bind).
+enum class SkinnedSceneMode : rocks::uint8 {
+    GpuPosed,
+    CpuPosed,
+    GpuBind
+};
+
+// 기둥 정점(bind)이다. 영향은 칸 8개(영향 4개 메시는 앞 4칸만 쓴다), 가중치는 byte(합 255)다.
+struct SkinnedSceneVertex {
+    rocks::Vec3d position;
+    rocks::Vec3d normal;
+    rocks::Vec3d tangent;
+    double u = 0.0;
+    double v = 0.0;
+    rocks::uint8 bones[8] = {};
+    rocks::uint8 weights[8] = {};
+};
+
+// 기둥 기하다(삼각형 index는 FrontSign 감김).
+struct SkinnedSceneGeometry {
+    explicit SkinnedSceneGeometry(rocks::Allocator& allocator) noexcept
+        : vertices(allocator), indices(allocator) {
+    }
+
+    rocks::Array<SkinnedSceneVertex> vertices;
+    rocks::Array<rocks::uint16> indices;
+};
+
+// 기둥 기하를 만든다. influences가 8이면 영향마다 가중치를 두 칸(앞·둘째 벌)으로 나눈다.
+// frontSign은 앞면 감김 부호다(MaterialSceneSelfTest FrontSign). 오류: 할당 실패면 false.
+bool BuildSkinnedSceneGeometry(rocks::uint32 influences, double frontSign,
+                               SkinnedSceneGeometry& out) noexcept;
+
+// 시험 pose의 skinning 행렬이다(본 0 단위, 본 1 z 40 축 X 25°, 본 2 그 위에 z 80 축 X 30° + y 5
+// cm).
+void SkinnedScenePose(rocks::render::RenderSkinBone (&bones)[SkinnedSceneBones]) noexcept;
+
+// CPU skinning이다(행렬은 float 값 그대로 double로 — GPU와 같은 입력). 법선·tangent는 정규화한다(UE
+// SkinTangents).
+void SkinSkinnedSceneVertex(const SkinnedSceneVertex& vertex,
+                            const rocks::render::RenderSkinBone (&bones)[SkinnedSceneBones],
+                            rocks::Vec3d& position, rocks::Vec3d& normal,
+                            rocks::Vec3d& tangent) noexcept;
+
+// run readback이다(장면 색 RGBA16Float, 깊이 float, GBuffer A RGB10A2).
+struct SkinnedSceneReadback {
+    explicit SkinnedSceneReadback(rocks::Allocator& allocator) noexcept
+        : forwardColor(allocator), deferredColor(allocator), forwardDepth(allocator),
+          deferredDepth(allocator), gbufferA(allocator) {
+    }
+
+    bool present = false;
+    rocks::IntVec2 size;
+    rocks::Array<rocks::uint8> forwardColor;
+    rocks::Array<rocks::uint8> deferredColor;
+    rocks::Array<rocks::uint8> forwardDepth;
+    rocks::Array<rocks::uint8> deferredDepth;
+    rocks::Array<rocks::uint8> gbufferA;
+};
+
+using SkinnedSceneCheck = void (*)(bool, const char*) noexcept;
+
+// GPU posed와 CPU posed run이 허용 안이고(이산 판정 경계 비율 상한), 기둥 픽셀과 bind run과 다른
+// 픽셀(본이 움직인 자리)이 충분한가를 본다. label은 영향 수 표지다.
+void CheckSkinnedScene(const char* label, const SkinnedSceneReadback& gpu,
+                       const SkinnedSceneReadback& cpu, const SkinnedSceneReadback& bind,
+                       SkinnedSceneCheck check) noexcept;
+
+} // namespace sandbox

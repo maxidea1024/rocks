@@ -159,6 +159,9 @@ struct alignas(16) SceneResources {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> instanceData;
     // 그리기 항목마다의 인스턴스 번호 목록이다(RenderBase 10.5절).
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> instanceIndices;
+    // skinned 인스턴스 skin 레코드(머리 + 현재·이전 본 — Renderer 38.5a절 RS12a, RenderBase 결정
+    // R18)다. skinned 그리기가 없으면 1원소 0이다. SkinnedMesh 정점 입력만 읽는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> skinData;
 };
 
 // Forward+ 광원 공유 자원 구조체다(Renderer 24.5절 RS1d — 상수 없음). 메시 pass 파라미터가 멤버
@@ -375,7 +378,8 @@ struct alignas(16) MeshDrawConstants {
     uint32 texCoordCount = 0;
     // MeshDrawFlag* bit다(base pass 밖은 0).
     uint32 drawFlags = 0;
-    uint32 reserved0 = 0;
+    // skinned 그리기의 skin 레코드 머리 원소 번호다(38.5a절 RS12a — 정적 메시는 0, 읽지 않는다).
+    uint32 skinRecord = 0;
 };
 
 // HZB 생성 CS의 dispatch별 상수다(32 byte, Renderer 22.9.1절 개정 30 — 생성 HLSL

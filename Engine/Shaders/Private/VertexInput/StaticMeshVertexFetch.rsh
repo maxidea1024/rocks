@@ -8,7 +8,14 @@
 // include 전에 정의해야 한다:
 //   STATIC_MESH_POSITION_ONLY  1이면 location 0만 선언한다(위치 전용 depth·velocity).
 //   STATIC_MESH_TEXCOORD_PAIRS 선언할 UV 쌍 수(0–4, 위치 전용이 아닐 때).
+// 선택:
+//   STATIC_MESH_SKINNED        1이면 영향 번호·가중치(location 8–11)를 더하고 위치·기저를 skin한다(SkinnedMesh —
+//                              38.5a절 RS12a, 위치 전용 갈래 포함).
 #pragma once
+
+#ifndef STATIC_MESH_SKINNED
+#define STATIC_MESH_SKINNED 0
+#endif
 
 #include "/Engine/Private/Scene/GpuSceneRead.rsh"
 
@@ -44,11 +51,35 @@ struct VertexInputAttributes {
 #endif
     float4 color : ATTRIBUTE7;
 #endif
+#if STATIC_MESH_SKINNED
+    // 영향 번호(LOD bone map 위치)·가중치(합 1 — Unorm)와 둘째 벌(영향 8개, 4개 메시는 공용 0 stream)이다.
+    uint4 boneIndices : ATTRIBUTE8;
+    float4 boneWeights : ATTRIBUTE9;
+    uint4 boneIndicesExtra : ATTRIBUTE10;
+    float4 boneWeightsExtra : ATTRIBUTE11;
+#endif
 };
 
-// local 위치(cm)다.
+#if STATIC_MESH_SKINNED
+#include "/Engine/Private/VertexInput/SkinnedMeshSkinning.rsh"
+#endif
+
+// local 위치(cm)다(skinned는 현재 pose로 skin한 값).
 float3 GetVertexInputLocalPosition(VertexInputAttributes input) {
+#if STATIC_MESH_SKINNED
+    return SkinApplyPosition(SkinBlendOf(input, false), input.position);
+#else
     return input.position;
+#endif
+}
+
+// 이전 프레임 local 위치다(velocity — skinned는 이전 pose, 정적 메시는 위치 그대로).
+float3 GetVertexInputPreviousLocalPosition(VertexInputAttributes input) {
+#if STATIC_MESH_SKINNED
+    return SkinApplyPosition(SkinBlendOf(input, true), input.position);
+#else
+    return input.position;
+#endif
 }
 
 #if !STATIC_MESH_POSITION_ONLY
@@ -94,6 +125,16 @@ struct StaticMeshTangentBasis {
 StaticMeshTangentBasis GetVertexInputTangentBasis(VertexInputAttributes input, float3x3 localToWorld3x3,
                                                   float determinantSign) {
     const float tangentSign = input.normal.w;
+#if STATIC_MESH_SKINNED
+    // skin한 T·N을 정규화한다(UE SkinTangents — 재직교화 없음).
+    const SkinBlendColumns blend = SkinBlendOf(input, false);
+    const float3x3 skinnedNoScale = GpuSceneLocalToWorldNoScale(localToWorld3x3);
+    StaticMeshTangentBasis skinned;
+    skinned.tangent = mul(normalize(SkinApplyVector(blend, input.tangent.xyz)), skinnedNoScale);
+    skinned.normal = mul(normalize(SkinApplyVector(blend, input.normal.xyz)), skinnedNoScale);
+    skinned.sign = tangentSign * determinantSign;
+    return skinned;
+#else
     const float3 bitangent = cross(input.normal.xyz, input.tangent.xyz) * tangentSign;
     const float3 tangent = cross(bitangent, input.normal.xyz) * tangentSign;
     const float3x3 noScale = GpuSceneLocalToWorldNoScale(localToWorld3x3);
@@ -102,6 +143,7 @@ StaticMeshTangentBasis GetVertexInputTangentBasis(VertexInputAttributes input, f
     basis.normal = mul(input.normal.xyz, noScale);
     basis.sign = tangentSign * determinantSign;
     return basis;
+#endif
 }
 
 // [T′, B′, N′] 행렬이다. B′ = cross(N′, T′) × 부호(UE AssembleTangentToWorld).

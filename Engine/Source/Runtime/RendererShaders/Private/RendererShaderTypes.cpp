@@ -97,6 +97,8 @@ constexpr char InstanceListWriteSource[] = "/Engine/Private/Scene/InstanceListWr
 constexpr char IndirectArgsBuildSource[] = "/Engine/Private/Scene/IndirectArgsBuild.rsf";
 constexpr char StaticMeshVertexInputSource[] =
     "/Engine/Private/VertexInput/StaticMeshVertexInput.rsh";
+constexpr char SkinnedMeshVertexInputSource[] =
+    "/Engine/Private/VertexInput/SkinnedMeshVertexInput.rsh";
 
 // traits 바이트의 고정 부분을 할당 없이 읽는다(머티리얼 MSR20 — 조합마다 불린다, 21.4절). 묶음
 // 원천(MaterialCook)이 묶음을 넣기 전에 traits를 읽기로 검사하므로(MaterialShaderBundle.traits
@@ -117,17 +119,19 @@ bool ReadTraits(Span<const uint8> bytes, material::MaterialShaderTraitsFixed& tr
     return true;
 }
 
-bool IsStaticMesh(shader::VertexInputTypeId vertexInputType) noexcept {
-    return vertexInputType == StaticMeshVertexInputName.hash;
+// 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a)인가다.
+bool IsMeshVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
+    return vertexInputType == StaticMeshVertexInputName.hash ||
+           vertexInputType == SkinnedMeshVertexInputName.hash;
 }
 
-// 머티리얼 pass 타입의 공통 거르기: 정점 입력 StaticMesh·지원 머티리얼, 그리고 pass 조건. 렌더 경로
+// 머티리얼 pass 타입의 공통 거르기: 메시 정점 입력·지원 머티리얼, 그리고 pass 조건. 렌더 경로
 // 조건은 desc의 renderPaths다(열거가 거르기 전에 본다 — ShaderTypeAvailableInFormat).
 template <bool (*PassCondition)(const material::MaterialShaderTraitsFixed&)>
 bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
                                shader::VertexInputTypeId vertexInputType, uint32,
                                const shader::ShaderFormatFacts& format) noexcept {
-    if (!IsStaticMesh(vertexInputType)) {
+    if (!IsMeshVertexInput(vertexInputType)) {
         return false;
     }
 
@@ -181,10 +185,10 @@ bool GBufferPassShouldCompile(Span<const uint8> traitsBytes,
     return ReadTraits(traitsBytes, traits) && GBufferPassFitsFormat(traits, format);
 }
 
-// 엔진 타입의 거르기: 정점 입력 StaticMesh만.
-bool StaticMeshOnly(shader::VertexInputTypeId vertexInputType, uint32,
-                    const shader::ShaderFormatFacts&) noexcept {
-    return IsStaticMesh(vertexInputType);
+// 엔진 메시 타입의 거르기: 메시 정점 입력(StaticMesh·SkinnedMesh)만.
+bool MeshVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
+                         const shader::ShaderFormatFacts&) noexcept {
+    return IsMeshVertexInput(vertexInputType);
 }
 
 constexpr shader::ShaderParameterLayout MeshPassLayouts[] = {
@@ -213,7 +217,7 @@ constexpr shader::ShaderTypeDesc MakeEngineMeshPass(shader::ShaderTypeName name,
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(name, source, entry, stage, shader::ShaderTypeOwner::Engine);
     desc.flags = shader::ShaderTypeVertexInputAxis;
-    desc.shouldCompile = &StaticMeshOnly;
+    desc.shouldCompile = &MeshVertexInputOnly;
     desc.parameterLayouts = MeshPassLayouts;
     return desc;
 }
@@ -1257,8 +1261,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &InstanceListWriteComputeDesc,
                                                    &IndirectArgsBuildComputeDesc};
 
-constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVertexInputType(
-    StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine)};
+constexpr shader::ShaderVertexInputType VertexInputs[] = {
+    shader::MakeMaterialVertexInputType(StaticMeshVertexInputName, StaticMeshVertexInputSource,
+                                        shader::ShaderTypeOwner::Engine),
+    shader::MakeMaterialVertexInputType(SkinnedMeshVertexInputName, SkinnedMeshVertexInputSource,
+                                        shader::ShaderTypeOwner::Engine)};
 
 } // namespace
 

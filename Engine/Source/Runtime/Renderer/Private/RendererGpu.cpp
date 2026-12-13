@@ -23,6 +23,7 @@
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/MaterialVertexLayout.h>
+#include <Renderer/SkinRecords.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/MsaaResolve.h>
@@ -185,6 +186,12 @@ struct DrawBatch {
     uint32 stencilReference = 0;
     // base pass 묶음의 인스턴스가 contact shadow를 드리운다(34.2절 RS10e1 — 그리기 flag).
     bool castContactShadow = false;
+    // skinned 그리기의 skin 레코드 머리 원소 번호다(38.5a절 RS12a — 정적은 0).
+    uint32 skinRecord = 0;
+    // 머티리얼 없는 그리기의 상수 자리·자원 지도다(38.5a절 RS12a — skinned 위치 전용 셰이더는
+    // skin 자료 때문에 정적 셰이더와 자리가 다르다). 없으면 pass 값이다.
+    const SharedConstantSlotMap* slotMap = nullptr;
+    const ShaderResourceMap* resourceMap = nullptr;
 };
 
 // pass 실행 상태다(그래프 arena — 묶기 실패를 pass마다 한 번 로그).
@@ -228,10 +235,12 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
         }
 
         const MaterialDraw* material = draw.material;
-        const SharedConstantSlotMap& slotMap =
-            material != nullptr ? material->slotMap : record.slotMap;
-        const ShaderResourceMap& resources =
-            material != nullptr ? *material->resourceMap : *record.resourceMap;
+        const SharedConstantSlotMap& slotMap = material != nullptr       ? material->slotMap
+                                               : draw.slotMap != nullptr ? *draw.slotMap
+                                                                         : record.slotMap;
+        const ShaderResourceMap& resources = material != nullptr           ? *material->resourceMap
+                                             : draw.resourceMap != nullptr ? *draw.resourceMap
+                                                                           : *record.resourceMap;
         // 상수·자원 묶기가 실패한 그리기는 건너뛴다(틀린 값을 조용히 쓰지 않는다).
         const SharedConstantBindings& bindings =
             draw.bindings != nullptr ? *draw.bindings : record.bindings;
@@ -253,7 +262,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             ((draw.stencilReference & RendererStencilReceiveDecal) != 0 ? MeshDrawFlagReceivesDecals
                                                                         : 0u) |
             (draw.castContactShadow ? MeshDrawFlagCastContactShadow : 0u);
-        const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags, 0};
+        const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags,
+                                          draw.skinRecord};
         (void)commands.SetDrawConstants(
             Span<const uint8>(reinterpret_cast<const uint8*>(&constants), sizeof(constants)));
         graphics::VertexBufferBinding streams[graphics::MaxVertexStreams];
@@ -360,9 +370,9 @@ RendererGpu::~RendererGpu() = default;
 Result<void> RendererGpu::OpenPass(ShaderSet& shaders, const SharedConstantSlotTable& slots,
                                    const shader::ShaderTypeName& vertexType,
                                    const shader::ShaderTypeName& pixelType,
-                                   shader::VertexInputTypeId pixelVertexInput,
-                                   PassShaders& out) noexcept {
-    auto vertex = shaders.FindEntry(vertexType.hash, StaticMeshVertexInputName.hash);
+                                   shader::VertexInputTypeId pixelVertexInput, PassShaders& out,
+                                   shader::VertexInputTypeId vertexInput) noexcept {
+    auto vertex = shaders.FindEntry(vertexType.hash, vertexInput);
     auto pixel = shaders.FindEntry(pixelType.hash, pixelVertexInput);
     if (!vertex || !pixel) {
         const ErrorCode error = !vertex ? vertex.Error() : pixel.Error();
@@ -398,6 +408,7 @@ Result<void> RendererGpu::OpenPass(ShaderSet& shaders, const SharedConstantSlotT
 
     out.vertexEntry = vertex.Value();
     out.pixelEntry = pixel.Value();
+    out.attributeMask = stages[0]->attributeMask;
     out.slotMap = slotMap.Value();
     out.resourceMap = Move(map.Value());
     return Result<void>::Success();
@@ -409,22 +420,23 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     PassShaders depth;
     PassShaders velocity;
     if (auto opened = OpenPass(shaders, slots, DepthPositionOnlyVertexType, DepthOnlyPixelType,
-                               shader::NoVertexInputType, depth);
+                               shader::NoVertexInputType, depth, StaticMeshVertexInputName.hash);
         !opened) {
         return opened;
     }
 
     if (auto opened =
             OpenPass(shaders, slots, VelocityPositionOnlyVertexType, VelocityPositionOnlyPixelType,
-                     StaticMeshVertexInputName.hash, velocity);
+                     StaticMeshVertexInputName.hash, velocity, StaticMeshVertexInputName.hash);
         !opened) {
         return opened;
     }
 
     // 위치 전용 그림자 depth(26.6절 RS3b — VS·PS 모두 정점 입력 축의 메시 pass 타입)다.
     PassShaders shadow;
-    if (auto opened = OpenPass(shaders, slots, ShadowDepthPositionOnlyVertexType,
-                               ShadowDepthLinearPixelType, StaticMeshVertexInputName.hash, shadow);
+    if (auto opened =
+            OpenPass(shaders, slots, ShadowDepthPositionOnlyVertexType, ShadowDepthLinearPixelType,
+                     StaticMeshVertexInputName.hash, shadow, StaticMeshVertexInputName.hash);
         !opened) {
         return opened;
     }
@@ -776,6 +788,20 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     depthShaders_ = Move(depth);
     velocityShaders_ = Move(velocity);
     shadowShaders_ = Move(shadow);
+    // skinned 위치 전용 pass(38.5a절 RS12a)다. 엔진 집합에 없으면(옛 쿠킹) skinned 그리기 때 Error
+    // 한 번이다.
+    skinnedPositionOpen_ =
+        OpenPass(shaders, slots, DepthPositionOnlyVertexType, DepthOnlyPixelType,
+                 shader::NoVertexInputType, depthSkinnedShaders_, SkinnedMeshVertexInputName.hash)
+            .IsOk() &&
+        OpenPass(shaders, slots, VelocityPositionOnlyVertexType, VelocityPositionOnlyPixelType,
+                 SkinnedMeshVertexInputName.hash, velocitySkinnedShaders_,
+                 SkinnedMeshVertexInputName.hash)
+            .IsOk() &&
+        OpenPass(shaders, slots, ShadowDepthPositionOnlyVertexType, ShadowDepthLinearPixelType,
+                 SkinnedMeshVertexInputName.hash, shadowSkinnedShaders_,
+                 SkinnedMeshVertexInputName.hash)
+            .IsOk();
     shadowAtlasLimitReported_ = false;
     pipelines_.Clear();
     hzb_ = HzbPipeline{};
@@ -2007,6 +2033,61 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
     return pipeline;
 }
 
+Result<graphics::PipelineHandle>
+RendererGpu::SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
+                                        graphics::CullMode cull, const MaterialVertexLayout& layout,
+                                        uint32 sampleCount) noexcept {
+    const bool velocity = pass == MeshPass::Velocity;
+    const bool shadowDepth = pass == MeshPass::ShadowDepth;
+    const PassShaders& shaders = velocity      ? velocitySkinnedShaders_
+                                 : shadowDepth ? shadowSkinnedShaders_
+                                               : depthSkinnedShaders_;
+    GraphicsPipelineRequest request;
+    request.set = shaders_;
+    request.vertexEntry = shaders.vertexEntry;
+    request.pixelEntry = shaders.pixelEntry;
+    request.state.layout.attributes =
+        Span<const graphics::VertexAttribute>(layout.attributes, layout.attributeCount);
+    request.state.layout.streams =
+        Span<const graphics::VertexStream>(layout.streams, layout.streamCount);
+    // 정적 위치 전용 pass(PipelineFor)와 같은 타깃·깊이 상태다.
+    if (velocity) {
+        request.state.colorTargetCount = 1;
+        request.state.colorFormats[0] = RendererSceneVelocityFormat;
+        request.state.depthStencil = DepthRead();
+    } else if (shadowDepth) {
+        request.state.colorTargetCount = 0;
+        request.state.depthStencil = ShadowDepthState();
+    } else {
+        request.state.colorTargetCount = 0;
+        request.state.depthStencil = DepthReadWrite();
+    }
+
+    request.state.depthFormat = shadowDepth ? RendererShadowAtlasFormat : sceneDepthFormat_;
+    request.state.sampleCount = sampleCount;
+    request.state.raster = RasterFor(cull);
+    request.state.drawConstantBytes = sizeof(MeshDrawConstants);
+    request.state.bindings = MeshPassBindingNames();
+    auto pipeline = cache.FindOrCreate(request);
+    if (!pipeline) {
+        Log::Error(LogRenderer, "Renderer skinned {Pass} pipeline could not be created: {Error}",
+                   velocity      ? "velocity pass"
+                   : shadowDepth ? "shadow depth pass"
+                                 : "depth prepass",
+                   ErrorCodeName(pipeline.Error()));
+    }
+
+    return pipeline;
+}
+
+uint32 RendererGpu::SkinRecordOf(uint32 row) const noexcept {
+    if (row == NoSkinRow) {
+        return 0u;
+    }
+
+    return row < frameSkinRecords_.Size() ? frameSkinRecords_[row] : NoSkinRecord;
+}
+
 void RendererGpu::ReportMeshState(RenderMeshId mesh, RenderResourceState state) noexcept {
     MeshState* known = nullptr;
     for (MeshState& entry : meshStates_) {
@@ -2259,13 +2340,15 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     // 경로별 base pass(25.4절 RS2b): Project 라이브러리의 쿠킹 렌더 경로마다 연다(묶음 판정이 경로
     // 안 타입을 모두 요구한다 — RS2a).
     const uint32 renderPaths = project_->Library().Facts().renderPaths;
+    // 메시 pass를 여는 정점 입력과 대상이다(38.5a절 RS12a — StaticMesh는 entry, SkinnedMesh는
+    // entry->skinned).
+    shader::VertexInputTypeId meshInput = StaticMeshVertexInputName.hash;
+    MaterialGpu* target = entry;
     const auto openBase = [&](const shader::ShaderTypeName& vertexType,
                               const shader::ShaderTypeName& pixelType,
                               MaterialPassShaders& out) noexcept -> const char* {
-        auto vertex = project_->FindMaterialEntry(found->bundleId, vertexType.hash,
-                                                  StaticMeshVertexInputName.hash);
-        auto pixel = project_->FindMaterialEntry(found->bundleId, pixelType.hash,
-                                                 StaticMeshVertexInputName.hash);
+        auto vertex = project_->FindMaterialEntry(found->bundleId, vertexType.hash, meshInput);
+        auto pixel = project_->FindMaterialEntry(found->bundleId, pixelType.hash, meshInput);
         if (!vertex || !pixel) {
             return "base pass shaders are missing from the project shader set";
         }
@@ -2313,127 +2396,162 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     // 메시 pass가 없는 영역이다.
     const bool meshless = decal || lightFunction;
 
-    // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
-    const bool translucent = !meshless && TranslucentPassNeeded(found->traits);
-    if (translucent) {
-        if (const char* reason =
-                openBase(TranslucentVertexType, TranslucentPixelType, entry->translucent)) {
-            return fail(reason);
-        }
-
-        entry->hasTranslucent = true;
-        // 굴절 머티리얼(28.4절)은 굴절 누적 pass도 연다.
-        if (DistortionPassNeeded(found->traits)) {
+    // 메시 pass(투명·물·base·GBuffer·머티리얼 depth·그림자·voxel)를 meshInput으로 target에 연다.
+    // 실패 원인 또는 nullptr이다.
+    const auto openMeshPasses = [&]() noexcept -> const char* {
+        // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
+        const bool translucent = !meshless && TranslucentPassNeeded(found->traits);
+        if (translucent) {
             if (const char* reason =
-                    openBase(DistortionVertexType, DistortionPixelType, entry->distortion)) {
-                return fail(reason);
+                    openBase(TranslucentVertexType, TranslucentPixelType, target->translucent)) {
+                return reason;
             }
 
-            entry->hasDistortion = true;
-        }
-    }
+            target->hasTranslucent = true;
+            // 굴절 머티리얼(28.4절)은 굴절 누적 pass도 연다.
+            if (DistortionPassNeeded(found->traits)) {
+                if (const char* reason =
+                        openBase(DistortionVertexType, DistortionPixelType, target->distortion)) {
+                    return reason;
+                }
 
-    // 물 머티리얼(32.13절 RS9d3a)은 경로마다 물 pass만 연다(base·GBuffer·depth 타입이 없다).
-    const bool water = !meshless && !translucent && SingleLayerWaterPassNeeded(found->traits);
-    if (water) {
-        if ((renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
-            if (const char* reason = openBase(SingleLayerWaterVertexType,
-                                              SingleLayerWaterForwardPixelType, entry->water)) {
-                return fail(reason);
+                target->hasDistortion = true;
             }
         }
 
-        if ((renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+        // 물 머티리얼(32.13절 RS9d3a)은 경로마다 물 pass만 연다(base·GBuffer·depth 타입이 없다).
+        const bool water = !meshless && !translucent && SingleLayerWaterPassNeeded(found->traits);
+        if (water) {
+            if ((renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
+                if (const char* reason =
+                        openBase(SingleLayerWaterVertexType, SingleLayerWaterForwardPixelType,
+                                 target->water)) {
+                    return reason;
+                }
+            }
+
+            if ((renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+                if (const char* reason =
+                        openBase(SingleLayerWaterVertexType, SingleLayerWaterGBufferPixelType,
+                                 target->waterGBuffer)) {
+                    return reason;
+                }
+            }
+
+            target->hasWater = true;
+        }
+
+        if (!meshless && !translucent && !water &&
+            (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
             if (const char* reason =
-                    openBase(SingleLayerWaterVertexType, SingleLayerWaterGBufferPixelType,
-                             entry->waterGBuffer)) {
-                return fail(reason);
+                    openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType, target->base)) {
+                return reason;
             }
         }
 
-        entry->hasWater = true;
-    }
-
-    if (!meshless && !translucent && !water &&
-        (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
-        if (const char* reason =
-                openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType, entry->base)) {
-            return fail(reason);
-        }
-    }
-
-    if (!meshless && !translucent && !water &&
-        (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
-        // GBuffer D 모델 머티리얼은 MRT 4 형식(GLES)에 GBuffer pass가 없다(32.3절 RS9a1 — 결정 RN4:
-        // Forward+ view에서만 그리고 Deferred view는 기록 때 Error와 함께 뺀다).
-        if (!GBufferPassFitsFormat(found->traits, project_->Library().Facts())) {
-            entry->gbufferUnsupported = true;
-        } else if (const char* reason =
-                       openBase(GBufferVertexType, GBufferPixelType, entry->gbuffer)) {
-            return fail(reason);
-        }
-    }
-
-    // 머티리얼 depth(21.4절): WPO·마스크·PDO면 머티리얼 VS, 마스크·PDO면 머티리얼 PS, 아니면 엔진
-    // DepthOnlyPixel(엔진 집합 — 파이프라인 요청의 pixelSet)이다.
-    if (!meshless && DepthPassVertexNeeded(found->traits)) {
-        auto depthVertex = project_->FindMaterialEntry(found->bundleId, DepthPassVertexType.hash,
-                                                       StaticMeshVertexInputName.hash);
-        const bool materialPixel = DepthPassPixelNeeded(found->traits);
-        ShaderSet& pixelSet = materialPixel ? *project_ : *shaders_;
-        auto depthPixel =
-            materialPixel ? project_->FindMaterialEntry(found->bundleId, DepthPassPixelType.hash,
-                                                        StaticMeshVertexInputName.hash)
-                          : shaders_->FindEntry(DepthOnlyPixelType.hash, shader::NoVertexInputType);
-        if (!depthVertex || !depthPixel) {
-            return fail("material depth shaders are missing");
+        if (!meshless && !translucent && !water &&
+            (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+            // GBuffer D 모델 머티리얼은 MRT 4 형식(GLES)에 GBuffer pass가 없다(32.3절 RS9a1 — 결정
+            // RN4: Forward+ view에서만 그리고 Deferred view는 기록 때 Error와 함께 뺀다).
+            if (!GBufferPassFitsFormat(found->traits, project_->Library().Facts())) {
+                target->gbufferUnsupported = true;
+            } else if (const char* reason =
+                           openBase(GBufferVertexType, GBufferPixelType, target->gbuffer)) {
+                return reason;
+            }
         }
 
-        if (!OpenMaterialPass(*project_, depthVertex.Value(), pixelSet, depthPixel.Value(),
-                              textureCount, entry->depth)) {
-            return fail("material depth binding maps could not be built");
-        }
-
-        entry->hasDepth = true;
-    }
-
-    // 머티리얼 그림자 depth(26.5절): WPO·마스크와 엔진 기본 머티리얼이다(VS·PS 모두 Project 집합).
-    if (!meshless &&
-        (found->traits.engineDefaultMaterial || ShadowDepthMaterialNeeded(found->traits))) {
-        auto shadowVertex = project_->FindMaterialEntry(found->bundleId, ShadowDepthVertexType.hash,
-                                                        StaticMeshVertexInputName.hash);
-        auto shadowPixel = project_->FindMaterialEntry(found->bundleId, ShadowDepthPixelType.hash,
-                                                       StaticMeshVertexInputName.hash);
-        if (!shadowVertex || !shadowPixel) {
-            return fail("material shadow depth shaders are missing");
-        }
-
-        if (!OpenMaterialPass(*project_, shadowVertex.Value(), *project_, shadowPixel.Value(),
-                              textureCount, entry->shadow)) {
-            return fail("material shadow depth binding maps could not be built");
-        }
-
-        entry->hasShadow = true;
-    }
-
-    // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크와 엔진 기본 머티리얼, VS·PS 모두
-    // Project 집합)다. 묶음 필수 pass가 아니라 셰이더가 없으면(옛 쿠킹) hasVoxel 거짓 — 그릴 때
-    // Warning 한 번이다.
-    if (!meshless &&
-        (found->traits.engineDefaultMaterial ||
-         (!TranslucentPassNeeded(found->traits) && !SingleLayerWaterPassNeeded(found->traits)))) {
-        auto voxelVertex = project_->FindMaterialEntry(
-            found->bundleId, VoxelMaterialVertexType.hash, StaticMeshVertexInputName.hash);
-        auto voxelPixel = project_->FindMaterialEntry(found->bundleId, VoxelMaterialPixelType.hash,
-                                                      StaticMeshVertexInputName.hash);
-        if (voxelVertex && voxelPixel) {
-            if (!OpenMaterialPass(*project_, voxelVertex.Value(), *project_, voxelPixel.Value(),
-                                  textureCount, entry->voxel)) {
-                return fail("material voxel binding maps could not be built");
+        // 머티리얼 depth(21.4절): WPO·마스크·PDO면 머티리얼 VS, 마스크·PDO면 머티리얼 PS, 아니면
+        // 엔진 DepthOnlyPixel(엔진 집합 — 파이프라인 요청의 pixelSet)이다.
+        if (!meshless && DepthPassVertexNeeded(found->traits)) {
+            auto depthVertex =
+                project_->FindMaterialEntry(found->bundleId, DepthPassVertexType.hash, meshInput);
+            const bool materialPixel = DepthPassPixelNeeded(found->traits);
+            ShaderSet& pixelSet = materialPixel ? *project_ : *shaders_;
+            auto depthPixel =
+                materialPixel
+                    ? project_->FindMaterialEntry(found->bundleId, DepthPassPixelType.hash,
+                                                  meshInput)
+                    : shaders_->FindEntry(DepthOnlyPixelType.hash, shader::NoVertexInputType);
+            if (!depthVertex || !depthPixel) {
+                return "material depth shaders are missing";
             }
 
-            entry->hasVoxel = true;
+            if (!OpenMaterialPass(*project_, depthVertex.Value(), pixelSet, depthPixel.Value(),
+                                  textureCount, target->depth)) {
+                return "material depth binding maps could not be built";
+            }
+
+            target->hasDepth = true;
         }
+
+        // 머티리얼 그림자 depth(26.5절): WPO·마스크와 엔진 기본 머티리얼이다(VS·PS 모두 Project
+        // 집합).
+        if (!meshless &&
+            (found->traits.engineDefaultMaterial || ShadowDepthMaterialNeeded(found->traits))) {
+            auto shadowVertex =
+                project_->FindMaterialEntry(found->bundleId, ShadowDepthVertexType.hash, meshInput);
+            auto shadowPixel =
+                project_->FindMaterialEntry(found->bundleId, ShadowDepthPixelType.hash, meshInput);
+            if (!shadowVertex || !shadowPixel) {
+                return "material shadow depth shaders are missing";
+            }
+
+            if (!OpenMaterialPass(*project_, shadowVertex.Value(), *project_, shadowPixel.Value(),
+                                  textureCount, target->shadow)) {
+                return "material shadow depth binding maps could not be built";
+            }
+
+            target->hasShadow = true;
+        }
+
+        // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크와 엔진 기본 머티리얼, VS·PS
+        // 모두 Project 집합)다. 묶음 필수 pass가 아니라 셰이더가 없으면(옛 쿠킹) hasVoxel 거짓 —
+        // 그릴 때 Warning 한 번이다.
+        if (!meshless &&
+            (found->traits.engineDefaultMaterial || (!TranslucentPassNeeded(found->traits) &&
+                                                     !SingleLayerWaterPassNeeded(found->traits)))) {
+            auto voxelVertex = project_->FindMaterialEntry(found->bundleId,
+                                                           VoxelMaterialVertexType.hash, meshInput);
+            auto voxelPixel = project_->FindMaterialEntry(found->bundleId,
+                                                          VoxelMaterialPixelType.hash, meshInput);
+            if (voxelVertex && voxelPixel) {
+                if (!OpenMaterialPass(*project_, voxelVertex.Value(), *project_, voxelPixel.Value(),
+                                      textureCount, target->voxel)) {
+                    return "material voxel binding maps could not be built";
+                }
+
+                target->hasVoxel = true;
+            }
+        }
+
+        return nullptr;
+    };
+
+    if (const char* reason = openMeshPasses(); reason != nullptr) {
+        return fail(reason);
+    }
+
+    // skin 메시용 pass(38.5a절 RS12a): 묶음이 SkinnedMesh pass를 모두 가질 때만 연다(그 머티리얼이
+    // skinned 메시 사용 대상일 때 — 없으면 skinned 그리기가 엔진 기본 머티리얼로 대체한다).
+    if (!meshless &&
+        MaterialBundlePasses(*project_, found->bundleId, SkinnedMeshVertexInputName.hash,
+                             found->traits) == MaterialBundleState::Complete) {
+        auto skinned = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
+        if (!skinned) {
+            return fail("out of memory");
+        }
+
+        meshInput = SkinnedMeshVertexInputName.hash;
+        target = skinned.Value().Get();
+        target->id = id;
+        target->revision = found->revision;
+        target->shadingModels = found->traits.shadingModels;
+        if (const char* reason = openMeshPasses(); reason != nullptr) {
+            return fail(reason);
+        }
+
+        entry->skinned = Move(skinned.Value());
     }
 
     if (!entry->textures.TryResize(textureCount)) {
@@ -3150,6 +3268,65 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     if (renderScene == nullptr || gpuScene == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
+
+    // skin 레코드(38.5a절 RS12a — skinned 행마다 머리 + 현재·이전 본, RGBA32Float typed)다. 원소가
+    // 장치 typed buffer 상한을 넘으면 skinned를 그리지 않는다(Error 한 번 — 조용히 빼지 않는다,
+    // RenderBase 결정 R18). 비면 0 하나를 올린다(view는 0원소일 수 없다).
+    Array<float> skinValues(*allocator_);
+    Array<uint32> skinRows(*allocator_);
+    frameSkinRecords_ = Span<const uint32>();
+    if (auto built =
+            BuildSkinRecords(*renderScene, renderer_->Meshes(), renderScene->LastFrame(),
+                             device.Caps().limits.texelBufferElements, skinValues, skinRows);
+        !built) {
+        if (built.Error() != ErrorCode::Unsupported) {
+            return built;
+        }
+
+        if (!skinCapacityReported_) {
+            skinCapacityReported_ = true;
+            Log::Error(LogRenderer,
+                       "Skinned mesh bone matrices exceed the device typed buffer limit "
+                       "({Limit} elements); skinned meshes are not drawn (reported once)",
+                       device.Caps().limits.texelBufferElements);
+        }
+    }
+
+    auto skinRecords = graph.Arena().TryNewArray<uint32>(skinRows.Size());
+    if (!skinRecords) {
+        return Result<void>::Failure(skinRecords.Error());
+    }
+
+    for (usize row = 0; row < skinRows.Size(); ++row) {
+        skinRecords.Value()[row] = skinRows[row];
+    }
+
+    frameSkinRecords_ = Span<const uint32>(skinRecords.Value().Data(), skinRows.Size());
+    const float zeroSkin[SkinRecordElementFloats] = {};
+    const Span<const float> uploadSkin = skinValues.IsEmpty()
+                                             ? Span<const float>(zeroSkin, SkinRecordElementFloats)
+                                             : skinValues.View();
+    graphics::BufferDesc skinDesc;
+    skinDesc.size = uploadSkin.Size() * sizeof(float);
+    skinDesc.usage = graphics::BufferUsage::ShaderRead;
+    auto skinData = graph.CreateBuffer(skinDesc, "SkinData");
+    if (!skinData) {
+        return Result<void>::Failure(skinData.Error());
+    }
+
+    if (auto uploaded = graph.UploadBuffer(
+            skinData.Value(),
+            Span<const uint8>(reinterpret_cast<const uint8*>(uploadSkin.Data()), skinDesc.size));
+        !uploaded) {
+        return uploaded;
+    }
+
+    auto skinDataView = graph.CreateBufferView(skinData.Value(), dataView);
+    if (!skinDataView) {
+        return Result<void>::Failure(skinDataView.Error());
+    }
+
+    parameters->sceneResources.skinData.view = skinDataView.Value();
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
     Array<ImportedTexture> importedTextures(*allocator_);
@@ -3273,6 +3450,143 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const RenderMesh* mesh = meshes.Find(batch.mesh);
+            // skinned 묶음(38.5a절 RS12a)은 SkinnedMesh 위치 전용 셰이더와 VS attributeMask의 메시
+            // 배치(위치·영향 — 영향 4개면 둘째 벌은 공용 기본 stream)로 그린다.
+            // skin 레코드를 쓰지 못한 skinned 행(넘침 — 위에서 알렸다)은 그리지 않는다.
+            if (batch.skinRow != NoSkinRow && SkinRecordOf(batch.skinRow) == NoSkinRecord) {
+                continue;
+            }
+
+            if (batch.skinRow != NoSkinRow) {
+                if (!skinnedPositionOpen_) {
+                    if (!skinnedPositionMissingReported_) {
+                        skinnedPositionMissingReported_ = true;
+                        Log::Error(LogRenderer,
+                                   "The engine shader set has no SkinnedMesh position-only "
+                                   "shaders (an old cook); skinned meshes are not drawn in "
+                                   "depth, velocity and shadow passes");
+                    }
+
+                    continue;
+                }
+
+                const PassShaders& skinnedShaders =
+                    pass == MeshPass::Velocity      ? velocitySkinnedShaders_
+                    : pass == MeshPass::ShadowDepth ? shadowSkinnedShaders_
+                                                    : depthSkinnedShaders_;
+                MaterialVertexLayout layout;
+                const MaterialLayoutResult laid =
+                    BuildMaterialVertexLayout(*mesh, skinnedShaders.attributeMask, layout);
+                if (laid != MaterialLayoutResult::Ready) {
+                    MeshState* meshState = MeshStateOf(batch.mesh);
+                    if (meshState == nullptr || !meshState->materialLayoutReported) {
+                        Log::Warning(LogRenderer,
+                                     "Render mesh {Index}:{Generation} is not drawn by skinned "
+                                     "position passes: {Reason}",
+                                     batch.mesh.slot.index, batch.mesh.slot.generation,
+                                     MaterialLayoutResultName(laid));
+                        if (meshState != nullptr) {
+                            meshState->materialLayoutReported = true;
+                        }
+                    }
+
+                    continue;
+                }
+
+                RenderHandle streamHandles[graphics::MaxVertexStreams];
+                bool streamsReady = true;
+                for (uint32 index = 0; streamsReady && index < layout.streamCount; ++index) {
+                    if (layout.sources[index] == DefaultStreamSource) {
+                        auto stream = DefaultStream(device, handles, mesh->vertexCount, retired);
+                        streamsReady = stream.IsOk();
+                        streamHandles[index] = stream ? stream.Value() : RenderHandle{};
+                    } else {
+                        streamHandles[index] =
+                            RenderHandle{mesh->streams[layout.sources[index]].buffer.slot};
+                    }
+                }
+
+                const RenderHandle skinnedIndexHandle{mesh->indices.buffer.slot};
+                RenderResourceState skinnedState = RenderResourceState::Ready;
+                for (uint32 index = 0; streamsReady && index < layout.streamCount; ++index) {
+                    auto streamState = handles.State(streamHandles[index]);
+                    if (!streamState || streamState.Value() != RenderResourceState::Ready) {
+                        skinnedState =
+                            !streamState ? RenderResourceState::Failed : streamState.Value();
+                    }
+                }
+
+                auto skinnedIndexState = handles.State(skinnedIndexHandle);
+                if (skinnedState == RenderResourceState::Ready &&
+                    (!skinnedIndexState ||
+                     skinnedIndexState.Value() != RenderResourceState::Ready)) {
+                    skinnedState = !skinnedIndexState ? RenderResourceState::Failed
+                                                      : skinnedIndexState.Value();
+                }
+
+                ReportMeshState(batch.mesh, skinnedState);
+                if (!streamsReady || skinnedState != RenderResourceState::Ready) {
+                    notePending(streamsReady ? skinnedState : RenderResourceState::Failed);
+                    continue;
+                }
+
+                auto skinnedIndices =
+                    ImportBufferOnce(graph, imported, skinnedIndexHandle, "MeshIndices");
+                auto skinnedPipeline =
+                    SkinnedPositionPipelineFor(cache, pass, batch.cull, layout,
+                                               pass == MeshPass::ShadowDepth ? 1u : viewSamples);
+                auto skinnedSections = graph.Arena().TryNewArray<RenderMeshSection>(1);
+                if (!skinnedIndices || !skinnedPipeline || !skinnedSections) {
+                    Log::Error(LogRenderer,
+                               "Render mesh {Index}:{Generation} skinned draw could not be "
+                               "recorded; skipped",
+                               batch.mesh.slot.index, batch.mesh.slot.generation);
+                    continue;
+                }
+
+                DrawBatch& skinnedDraw = draws.Value()[drawCount];
+                bool imports = true;
+                for (uint32 index = 0; imports && index < layout.streamCount; ++index) {
+                    auto buffer =
+                        ImportBufferOnce(graph, imported, streamHandles[index], "MeshVertices");
+                    imports = buffer.IsOk();
+                    if (imports) {
+                        accesses.Buffer(buffer.Value(), graphics::ResourceAccess::VertexOrIndex);
+                        skinnedDraw.streams[index] = buffer.Value();
+                        skinnedDraw.streamOffsets[index] =
+                            layout.sources[index] == DefaultStreamSource
+                                ? 0
+                                : mesh->streams[layout.sources[index]].offset;
+                    }
+                }
+
+                if (!imports) {
+                    Log::Error(LogRenderer,
+                               "Render mesh {Index}:{Generation} skinned vertex streams could not "
+                               "be imported; skipped",
+                               batch.mesh.slot.index, batch.mesh.slot.generation);
+                    continue;
+                }
+
+                skinnedSections.Value()[0] = mesh->sections[batch.section];
+                accesses.Buffer(skinnedIndices.Value(), graphics::ResourceAccess::VertexOrIndex);
+                skinnedDraw.pipeline = skinnedPipeline.Value();
+                skinnedDraw.streamCount = layout.streamCount;
+                skinnedDraw.indexBuffer = skinnedIndices.Value();
+                skinnedDraw.indexOffset = mesh->indices.offset;
+                skinnedDraw.indexFormat = mesh->indices.format;
+                skinnedDraw.texCoordCount = mesh->texCoordCount;
+                skinnedDraw.sections = skinnedSections.Value().Data();
+                skinnedDraw.sectionCount = 1;
+                skinnedDraw.instanceOffset = batch.offset;
+                skinnedDraw.instanceCount = batch.count;
+                skinnedDraw.skinRecord = SkinRecordOf(batch.skinRow);
+                skinnedDraw.slotMap = &skinnedShaders.slotMap;
+                skinnedDraw.resourceMap = skinnedShaders.resourceMap.Get();
+                ++drawCount;
+                continue;
+            }
+
             const RenderVertexStreamDesc* position = nullptr;
             for (const RenderVertexStreamDesc& stream : mesh->streams) {
                 if (stream.location == RenderMeshPositionLocation) {
@@ -3360,15 +3674,46 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         for (const InstanceBatch& batch : batches) {
             const RenderMesh* mesh = meshes.Find(batch.mesh);
             MaterialGpu* material = PrepareMaterial(device, batch.material);
-            if (mesh == nullptr || material == nullptr ||
-                (pass == MeshPass::MaterialDepth && !material->hasDepth) ||
-                (pass == MeshPass::ShadowMaterial && !material->hasShadow) ||
-                (pass == MeshPass::VoxelMaterial && !material->hasVoxel) ||
-                (pass == MeshPass::Translucent && !material->hasTranslucent) ||
-                (pass == MeshPass::Distortion && !material->hasDistortion) ||
+            // skinned 그리기(38.5a절 RS12a)는 머티리얼의 SkinnedMesh pass로 그린다. 없으면 엔진
+            // 기본 머티리얼(Warning 한 번 — 23.6절 대체와 같은 규칙)이고 그것도 없으면 그리지
+            // 않는다. VoxelConeTracing 재질 voxel화는 skinned를 넣지 않는다(voxel opacity도 정적
+            // 메시만).
+            MaterialGpu* passes = material;
+            // skin 레코드를 쓰지 못한 skinned 행(넘침 — 위에서 알렸다)은 그리지 않는다.
+            if (batch.skinRow != NoSkinRow && SkinRecordOf(batch.skinRow) == NoSkinRecord) {
+                continue;
+            }
+
+            if (batch.skinRow != NoSkinRow) {
+                if (pass == MeshPass::VoxelMaterial) {
+                    continue;
+                }
+
+                if (material != nullptr && !material->skinned) {
+                    if (!material->skinnedFallbackReported) {
+                        material->skinnedFallbackReported = true;
+                        Log::Warning(LogRenderer,
+                                     "Render material {Index}:{Generation} has no SkinnedMesh "
+                                     "shaders; skinned meshes using it are drawn with the engine "
+                                     "default material",
+                                     batch.material.slot.index, batch.material.slot.generation);
+                    }
+
+                    material = PrepareMaterial(device, renderer_->Materials().EngineDefault());
+                }
+
+                passes = material != nullptr ? material->skinned.Get() : nullptr;
+            }
+
+            if (mesh == nullptr || material == nullptr || passes == nullptr ||
+                (pass == MeshPass::MaterialDepth && !passes->hasDepth) ||
+                (pass == MeshPass::ShadowMaterial && !passes->hasShadow) ||
+                (pass == MeshPass::VoxelMaterial && !passes->hasVoxel) ||
+                (pass == MeshPass::Translucent && !passes->hasTranslucent) ||
+                (pass == MeshPass::Distortion && !passes->hasDistortion) ||
                 (pass == MeshPass::SingleLayerWater &&
-                 (!material->hasWater ||
-                  !(gbuffer ? material->waterGBuffer.ready : material->water.ready)))) {
+                 (!passes->hasWater ||
+                  !(gbuffer ? passes->waterGBuffer.ready : passes->water.ready)))) {
                 continue;
             }
 
@@ -3376,14 +3721,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // Error 한 번). Deferred view의 머티리얼 depth(gbuffer = Deferred view)도 같이 뺀다.
             bool writesGBufferD = false;
             if (pass == MeshPass::MaterialDepth && gbuffer &&
-                GBufferDrawFailure(*material, true, device.Caps().features) != 0) {
+                GBufferDrawFailure(*passes, true, device.Caps().features) != 0) {
                 continue;
             }
 
             if (pass == MeshPass::BasePass && gbuffer) {
-                const uint8 failure =
-                    GBufferDrawFailure(*material, gbufferD, device.Caps().features);
-                writesGBufferD = WritesGBufferD(material->gbuffer);
+                const uint8 failure = GBufferDrawFailure(*passes, gbufferD, device.Caps().features);
+                writesGBufferD = WritesGBufferD(passes->gbuffer);
                 if (failure != 0) {
                     ReportGBufferDrawFailure(*material, failure);
                     continue;
@@ -3391,15 +3735,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const MaterialPassShaders& shaders =
-                pass == MeshPass::ShadowMaterial  ? material->shadow
-                : pass == MeshPass::VoxelMaterial ? material->voxel
+                pass == MeshPass::ShadowMaterial  ? passes->shadow
+                : pass == MeshPass::VoxelMaterial ? passes->voxel
                 : pass == MeshPass::SingleLayerWater
-                    ? (gbuffer ? material->waterGBuffer : material->water)
-                : pass == MeshPass::Translucent ? material->translucent
-                : pass == MeshPass::Distortion  ? material->distortion
-                : pass != MeshPass::BasePass    ? material->depth
-                : gbuffer                       ? material->gbuffer
-                                                : material->base;
+                    ? (gbuffer ? passes->waterGBuffer : passes->water)
+                : pass == MeshPass::Translucent ? passes->translucent
+                : pass == MeshPass::Distortion  ? passes->distortion
+                : pass != MeshPass::BasePass    ? passes->depth
+                : gbuffer                       ? passes->gbuffer
+                                                : passes->base;
             MaterialVertexLayout layout;
             const MaterialLayoutResult laid =
                 BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
@@ -3680,6 +4024,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         ? RendererStencilReceiveDecal
                                         : 0u;
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
+            draw.skinRecord = SkinRecordOf(batch.skinRow);
             ++drawCount;
         }
 
@@ -3844,6 +4189,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         atlasTarget.clearDepth = 1.0f;
         shadowAccesses.DepthTarget(atlasTarget)
             .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+            .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
             .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
         SharedConstantBindings passBindings(*slots_);
         const MeshPassRecord shadowRecord{
@@ -3990,6 +4336,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             voxelParameters->sceneResources.instanceIndices.view = voxelIndexRead.Value();
             sliceAccesses
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(voxelIndexRead.Value(), graphics::ResourceAccess::SrvGraphics);
             for (uint32 update = 0; update < updateCount; ++update) {
                 const uint32 begin = voxelRanges[update * 2];
@@ -4837,6 +5184,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             depthAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(list.listRead, graphics::ResourceAccess::SrvGraphics);
             if (!args.Value().IsNull()) {
                 depthAccesses.Buffer(args.Value(), graphics::ResourceAccess::IndirectArgs);
@@ -5442,6 +5790,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             baseAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
@@ -5541,6 +5890,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             velocityAccesses.ColorTarget(colorTarget)
                 .DepthTarget(readDepth)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics);
             if (!velocityArgs.Value().IsNull()) {
                 velocityAccesses.Buffer(velocityArgs.Value(),
@@ -6444,6 +6794,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             waterDepth.stencilLoad = GraphLoadAction::Load;
             waterAccesses.DepthTarget(waterDepth)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
@@ -6776,6 +7127,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             translucentAccesses.ColorTarget(translucentColor)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
@@ -6985,6 +7337,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             distortionAccesses.ColorTarget(distortionColor)
                 .Texture(depth.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord distortionRecord = record;

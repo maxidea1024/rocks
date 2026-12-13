@@ -19,8 +19,16 @@
 // 스레드: 렌더 lane 전용이다(동기화 없음).
 namespace rocks::render {
 
-// 정점 stream location 수다(21.5절 표 0–7).
-inline constexpr uint32 RenderMeshMaxStreams = 8;
+// 정점 stream location 수다(21.5절 표 0–7, skin 메시 영향 8–11 — 38.5a절 RS12a).
+inline constexpr uint32 RenderMeshMaxStreams = 12;
+// skin 메시 영향 번호·가중치 location과 둘째 벌(영향 8개)이다.
+inline constexpr uint32 RenderMeshBoneIndicesLocation = 8;
+inline constexpr uint32 RenderMeshBoneWeightsLocation = 9;
+inline constexpr uint32 RenderMeshBoneIndicesExtraLocation = 10;
+inline constexpr uint32 RenderMeshBoneWeightsExtraLocation = 11;
+// skin 메시 정점당 영향 수(4·8)다.
+inline constexpr uint32 RenderMeshInfluencesLow = 4;
+inline constexpr uint32 RenderMeshInfluencesHigh = 8;
 // 위치 stream location이다(필수, Float3).
 inline constexpr uint32 RenderMeshPositionLocation = 0;
 // UV 채널 상한이다(MeshDrawConstants.texCoordCount).
@@ -37,6 +45,9 @@ struct RenderMesh {
     RenderLocalBounds bounds;
     uint32 texCoordCount = 0;
     uint32 vertexCount = 0;
+    // skin 메시의 본 수·정점당 영향 수(정적 메시는 0 — 38.5a절 RS12a)다.
+    uint32 boneCount = 0;
+    uint32 influencesPerVertex = 0;
 };
 
 class ROCKS_RENDERER_API RenderMeshTable {

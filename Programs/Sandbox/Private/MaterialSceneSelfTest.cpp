@@ -7,6 +7,7 @@
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
 #include "MaterialSceneShadingModels.h"
+#include "MaterialSceneSkinned.h"
 #include "MaterialSceneSubsurfaceBurley.h"
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
@@ -4889,6 +4890,342 @@ void ReferenceNoiseUv(const render::RenderView& view, Array<double>& out) noexce
 // noise LUT 장면을 그려 마지막 프레임의 두 view 장면 색을 읽는다(6.13절 MS2f3). view는 Forward+와
 // 같은 카메라 Deferred이고(AA 없음) 광원이 없다(Unlit). 렌더러 GPU desc가 내장 팩을 받아 메시
 // pass가 noise 시스템 텍스처를 묶는다(Renderer 21.13절).
+// 장면 W(skinned 메시 — 38.5a절 RS12a)다: 기둥 하나(바닥 판 위, 그림자 directional)를 mode대로
+// GPU skinning(pose·bind) 또는 CPU skinning 정적 메시로 그리고 두 경로 장면 색·깊이와 Deferred
+// GBuffer A를 읽는다.
+bool ReadExported(graphics::Device& device, render::RenderHandleTable& handles,
+                  render::RenderHandle handle, usize bytes, Array<uint8>& out) noexcept;
+
+constexpr uint64 SkinnedSceneExportFrame = FirstFrame + 1;
+constexpr render::RenderSceneId SkinnedSceneId{12, 1, 0};
+constexpr uint32 SkinnedSceneForwardView = 0;
+constexpr uint32 SkinnedSceneDeferredView = 1;
+constexpr uint32 SkinnedSceneViewCount = 2;
+constexpr uint32 SkinnedSceneExports = 5;
+// 기둥·바닥 자리(cm)와 바닥 배율이다.
+constexpr double SkinnedSceneColumnX = 400.0;
+constexpr double SkinnedSceneFloorZ = -60.0;
+constexpr double SkinnedSceneFloorScale = 4.0;
+
+void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
+                     render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                     render::ShaderSet& projectShaders,
+                     const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                     const MaterialMesh& plane, uint32 influences, SkinnedSceneMode mode,
+                     Array<render::RenderHandle>& removals, SkinnedSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    SkinnedSceneGeometry geometry(allocator);
+    if (!BuildSkinnedSceneGeometry(influences, FrontSign(), geometry)) {
+        Check(false, "scene W builds its column");
+        return;
+    }
+
+    render::RenderSkinBone pose[SkinnedSceneBones];
+    SkinnedScenePose(pose);
+    // 정점 stream: 위치, 기저(tangent·법선 Byte4Snorm — 한 버퍼), UV, 영향 번호·가중치(영향 8개면
+    // 두 벌이 한 버퍼 — stride 8)다. CPU skinning run은 위치·기저를 CPU로 skin하고 영향이 없다.
+    const bool skinned = mode != SkinnedSceneMode::CpuPosed;
+    const usize vertexCount = geometry.vertices.Size();
+    const uint32 influenceStride = influences > 4 ? 8u : 4u;
+    Array<float> positions(allocator);
+    Array<int8> basis(allocator);
+    Array<float> uvs(allocator);
+    Array<uint8> boneIndices(allocator);
+    Array<uint8> boneWeights(allocator);
+    if (!positions.TryResize(vertexCount * 3) || !basis.TryResize(vertexCount * 8) ||
+        !uvs.TryResize(vertexCount * 2) || !boneIndices.TryResize(vertexCount * influenceStride) ||
+        !boneWeights.TryResize(vertexCount * influenceStride)) {
+        Check(false, "scene W allocates its vertex streams");
+        return;
+    }
+
+    for (usize index = 0; index < vertexCount; ++index) {
+        const SkinnedSceneVertex& vertex = geometry.vertices[index];
+        Vec3d position = vertex.position;
+        Vec3d normal = vertex.normal;
+        Vec3d tangent = vertex.tangent;
+        if (!skinned) {
+            SkinSkinnedSceneVertex(vertex, pose, position, normal, tangent);
+        }
+
+        positions[index * 3] = static_cast<float>(position.x);
+        positions[index * 3 + 1] = static_cast<float>(position.y);
+        positions[index * 3 + 2] = static_cast<float>(position.z);
+        const int8 values[8] = {SnormByte(tangent.x), SnormByte(tangent.y), SnormByte(tangent.z),
+                                SnormByte(1.0),       SnormByte(normal.x),  SnormByte(normal.y),
+                                SnormByte(normal.z),  SnormByte(1.0)};
+        memcpy(basis.Data() + index * 8, values, sizeof(values));
+        uvs[index * 2] = static_cast<float>(vertex.u);
+        uvs[index * 2 + 1] = static_cast<float>(vertex.v);
+        for (uint32 slot = 0; slot < influenceStride; ++slot) {
+            boneIndices[index * influenceStride + slot] = vertex.bones[slot];
+            boneWeights[index * influenceStride + slot] = vertex.weights[slot];
+        }
+    }
+
+    const auto bytesOf = [](const auto& values) noexcept {
+        return Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()),
+                                 values.Size() * sizeof(values[0]));
+    };
+    const graphics::BufferUsage vertexUsage =
+        graphics::BufferUsage::Vertex | render::MeshBufferReadUsage;
+    auto positionBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(positions));
+    auto basisBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(basis));
+    auto uvBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(uvs));
+    auto indicesBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(boneIndices));
+    auto weightsBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(boneWeights));
+    auto indexBuffer =
+        MakeBuffer(device, handles, graphics::BufferUsage::Index | render::MeshBufferReadUsage,
+                   bytesOf(geometry.indices));
+    const auto retireBuffers = [&]() noexcept {
+        const Result<render::RenderHandle>* buffers[] = {
+            &positionBuffer, &basisBuffer, &uvBuffer, &indicesBuffer, &weightsBuffer, &indexBuffer};
+        for (const Result<render::RenderHandle>* buffer : buffers) {
+            if (*buffer) {
+                RetireHandle(device, handles, buffer->Value(), removals);
+            }
+        }
+    };
+    if (!positionBuffer || !basisBuffer || !uvBuffer || !indicesBuffer || !weightsBuffer ||
+        !indexBuffer) {
+        Check(false, "scene W uploads its column buffers");
+        retireBuffers();
+        return;
+    }
+
+    const render::RenderBufferRef positionRef{positionBuffer.Value().slot};
+    const render::RenderBufferRef basisRef{basisBuffer.Value().slot};
+    const render::RenderBufferRef uvRef{uvBuffer.Value().slot};
+    const render::RenderBufferRef indicesRef{indicesBuffer.Value().slot};
+    const render::RenderBufferRef weightsRef{weightsBuffer.Value().slot};
+    render::RenderVertexStreamDesc streams[8];
+    uint32 streamCount = 0;
+    streams[streamCount++] = {positionRef, 0, 12, graphics::VertexFormat::Float3, 0};
+    streams[streamCount++] = {basisRef, 0, 8, graphics::VertexFormat::Byte4Snorm, 1};
+    streams[streamCount++] = {basisRef, 4, 8, graphics::VertexFormat::Byte4Snorm, 2};
+    streams[streamCount++] = {uvRef, 0, 8, graphics::VertexFormat::Float2, 3};
+    if (skinned) {
+        streams[streamCount++] = {indicesRef, 0, influenceStride, graphics::VertexFormat::UByte4,
+                                  render::RenderMeshBoneIndicesLocation};
+        streams[streamCount++] = {weightsRef, 0, influenceStride,
+                                  graphics::VertexFormat::UByte4Unorm,
+                                  render::RenderMeshBoneWeightsLocation};
+        if (influences > 4) {
+            streams[streamCount++] = {indicesRef, 4, influenceStride,
+                                      graphics::VertexFormat::UByte4,
+                                      render::RenderMeshBoneIndicesExtraLocation};
+            streams[streamCount++] = {weightsRef, 4, influenceStride,
+                                      graphics::VertexFormat::UByte4Unorm,
+                                      render::RenderMeshBoneWeightsExtraLocation};
+        }
+    }
+
+    const render::RenderMeshSection section{0, static_cast<uint32>(geometry.indices.Size())};
+    render::RenderMeshDesc columnDesc;
+    columnDesc.streams = Span<const render::RenderVertexStreamDesc>(streams, streamCount);
+    columnDesc.indices.buffer = render::RenderBufferRef{indexBuffer.Value().slot};
+    columnDesc.sections = Span<const render::RenderMeshSection>(&section, 1);
+    columnDesc.bounds.center = Vec3d(0.0, 0.0, SkinnedSceneHeight * 0.5);
+    columnDesc.bounds.extent = Vec3d(SkinnedSceneHeight, SkinnedSceneHeight, SkinnedSceneHeight);
+    columnDesc.bounds.sphereRadius = SkinnedSceneHeight * 2.0;
+    columnDesc.texCoordCount = 1;
+    columnDesc.vertexCount = static_cast<uint32>(vertexCount);
+    columnDesc.boneCount = skinned ? SkinnedSceneBones : 0u;
+    columnDesc.influencesPerVertex = skinned ? influences : 0u;
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene W renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        retireBuffers();
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, columnDesc},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    // 섹션 머티리얼 없음 — 엔진 기본 머티리얼(두 run이 같은 머티리얼)이다.
+    const render::RenderMaterialId noMaterial{};
+    render::RenderInstanceAdd instanceAdds[2];
+    instanceAdds[0].id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instanceAdds[0].desc.kind =
+        skinned ? render::RenderInstanceKind::SkinnedMesh : render::RenderInstanceKind::StaticMesh;
+    instanceAdds[0].desc.mesh = meshAdds[0].id;
+    instanceAdds[0].desc.localToWorld =
+        Mat4d::Translation(Vec3d(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ));
+    instanceAdds[1].id = render::RenderInstanceId{SlotHandle{1, 1}};
+    instanceAdds[1].desc.mesh = meshAdds[1].id;
+    instanceAdds[1].desc.localToWorld =
+        Mat4d::Scale(Vec3d(SkinnedSceneFloorScale, SkinnedSceneFloorScale, 1.0)) *
+        Mat4d::Translation(Vec3d(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ));
+    for (render::RenderInstanceAdd& add : instanceAdds) {
+        add.desc.actorWorldPosition = add.desc.localToWorld.GetTranslation();
+        add.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&noMaterial, 1);
+    }
+
+    render::RenderLightAdd light;
+    light.id = render::RenderLightId{SlotHandle{0, 1}};
+    // 카메라 쪽 위에서 비추는 그림자 directional이다(기둥 그림자가 바닥에 진다).
+    light.desc.kind = render::RenderLightKind::Directional;
+    light.desc.castShadows = true;
+    light.desc.direction = Vec3d(1.0, 0.35, 0.45).TryNormalize().Value();
+    light.desc.tangent = (Vec3d(0.0, 0.0, 1.0) -
+                          light.desc.direction * Dot(Vec3d(0.0, 0.0, 1.0), light.desc.direction))
+                             .TryNormalize()
+                             .Value();
+    light.desc.color = Vec3d(2.0, 1.9, 1.7);
+    const render::RenderSkinPose poses[] = {
+        {instanceAdds[0].id, Span<const render::RenderSkinBone>(pose, SkinnedSceneBones), true}};
+    render::ViewDesc views[SkinnedSceneViewCount];
+    render::ViewDesc& forward = views[SkinnedSceneForwardView];
+    forward.id = render::ViewId{SlotHandle{SkinnedSceneForwardView, 1}};
+    forward.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    forward.renderSize = out.size;
+    forward.bufferSize = out.size;
+    forward.post.antiAliasing = render::AntiAliasingMethod::None;
+    forward.post.ambientOcclusionIntensity = 0.0f;
+    views[SkinnedSceneDeferredView] = forward;
+    views[SkinnedSceneDeferredView].id = render::ViewId{SlotHandle{SkinnedSceneDeferredView, 1}};
+    views[SkinnedSceneDeferredView].renderPath = render::RenderPath::Deferred;
+    for (uint64 frame = FirstFrame; frame <= SkinnedSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = SkinnedSceneId;
+        packet.views = Span<const render::ViewDesc>(views, SkinnedSceneViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instanceAdds, 2);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+            if (mode == SkinnedSceneMode::GpuPosed) {
+                packet.changes.skinPoses = Span<const render::RenderSkinPose>(poses, 1);
+            }
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[SkinnedSceneExports] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, SkinnedSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, SkinnedSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == SkinnedSceneViewCount;
+            Check(ok, "scene W applies, uploads and adds the scene passes of two views");
+            if (!ok) {
+                printf("    scene W frame %llu: graph '%.*s'\n",
+                       static_cast<unsigned long long>(frame),
+                       static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
+            }
+
+            if (ok && frame == SkinnedSceneExportFrame) {
+                const render::RendererSceneOutput& forwardOut = outputs[SkinnedSceneForwardView];
+                const render::RendererSceneOutput& deferredOut = outputs[SkinnedSceneDeferredView];
+                const render::GraphTexture textures[SkinnedSceneExports] = {
+                    forwardOut.sceneColor, deferredOut.sceneColor, forwardOut.depth,
+                    deferredOut.depth, deferredOut.gbufferA};
+                for (uint32 index = 0; ok && index < SkinnedSceneExports; ++index) {
+                    auto handle =
+                        textures[index].IsNull()
+                            ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                            : graph.ExportTexture(textures[index]);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene W outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene W graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene W frame");
+        if (ok && frame == SkinnedSceneExportFrame) {
+            const usize pixels = static_cast<usize>(out.size.x) * out.size.y;
+            Array<uint8>* targets[SkinnedSceneExports] = {&out.forwardColor, &out.deferredColor,
+                                                          &out.forwardDepth, &out.deferredDepth,
+                                                          &out.gbufferA};
+            const usize sizes[SkinnedSceneExports] = {
+                pixels * 8, pixels * 8, pixels * sizeof(float), pixels * sizeof(float), pixels * 4};
+            out.present = true;
+            for (uint32 index = 0; index < SkinnedSceneExports; ++index) {
+                out.present =
+                    out.present &&
+                    ReadExported(device, handles, exported[index], sizes[index], *targets[index]) &&
+                    !exported[index].IsNull();
+            }
+
+            Check(out.present, "scene W outputs read back");
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
 void RunNoiseScene(graphics::Device& device, Allocator& allocator,
                    render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                    render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
@@ -12329,6 +12666,33 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                         cooked.Host().SharedConstantSlots(), content, cube, plane,
                                         supplySampleCount, removals, supplyRun);
                     CheckSceneSupplyScene(name, supplyRun, &Check);
+                }
+            }
+
+            // 장면 W(skinned 메시 — 38.5a절 RS12a): 영향 4·8 메시를 GPU skinning(pose·bind)과 CPU
+            // skinning 정적 메시로 그려 대조한다.
+            if (meshes && testContent) {
+                const uint32 skinnedInfluences[] = {4, 8};
+                const char* const skinnedLabels[] = {"4 influences", "8 influences"};
+                for (uint32 variant = 0; variant < 2; ++variant) {
+                    SkinnedSceneReadback gpuRun(allocator);
+                    SkinnedSceneReadback cpuRun(allocator);
+                    SkinnedSceneReadback bindRun(allocator);
+                    const struct {
+                        SkinnedSceneMode mode;
+                        SkinnedSceneReadback* readback;
+                    } skinnedRuns[] = {{SkinnedSceneMode::GpuPosed, &gpuRun},
+                                       {SkinnedSceneMode::CpuPosed, &cpuRun},
+                                       {SkinnedSceneMode::GpuBind, &bindRun}};
+                    for (const auto& skinnedRun : skinnedRuns) {
+                        RunSkinnedScene(device, allocator, handles, *resources.Shaders(),
+                                        *resources.ProjectShaders(),
+                                        cooked.Host().SharedConstantSlots(), content, plane,
+                                        skinnedInfluences[variant], skinnedRun.mode, removals,
+                                        *skinnedRun.readback);
+                    }
+
+                    CheckSkinnedScene(skinnedLabels[variant], gpuRun, cpuRun, bindRun, &Check);
                 }
             }
 

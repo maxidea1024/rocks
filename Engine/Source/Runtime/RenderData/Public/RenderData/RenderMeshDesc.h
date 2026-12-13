@@ -55,6 +55,10 @@ struct RenderMeshDesc {
     // 정점 수다(Renderer 21.5절 공용 기본 stream의 크기 — 색·UV stream이 없는 메시를 머티리얼
     // pass로 그릴 때 쓴다). 0이면 그런 메시의 머티리얼 pass를 그리지 않는다(Warning 한 번).
     uint32 vertexCount = 0;
+    // skin 메시면 LOD bone map 크기(본 수 — 1 이상)와 정점당 영향 수(4·8)다(Renderer 38.5a절 RS12a
+    // — 영향 번호 location 8·가중치 9, 영향 8개면 + 10·11). 정적 메시는 둘 다 0이다.
+    uint32 boneCount = 0;
+    uint32 influencesPerVertex = 0;
 };
 
 } // namespace rocks::render

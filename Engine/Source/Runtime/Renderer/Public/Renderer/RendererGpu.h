@@ -72,6 +72,8 @@ class Device;
 
 namespace rocks::render {
 
+struct MaterialVertexLayout;
+
 class BuiltinResources;
 class Renderer;
 struct RenderViewResult;
@@ -898,6 +900,8 @@ private:
     struct PassShaders {
         uint32 vertexEntry = 0;
         uint32 pixelEntry = 0;
+        // VS가 읽는 정점 location 비트다(skinned 위치 전용 배치 — 38.5a절 RS12a).
+        uint32 attributeMask = 0;
         SharedConstantSlotMap slotMap;
         UniquePtr<ShaderResourceMap> resourceMap;
     };
@@ -1014,6 +1018,11 @@ private:
         // 머티리얼 shading model 비트 집합이다(MaterialShaderTraitsFixed::shadingModels — view
         // shading model mask, 32.6.13절 RS9b2b).
         uint32 shadingModels = 0;
+        // SkinnedMesh 정점 입력의 메시 pass다(38.5a절 RS12a — 메시 pass 셰이더만 채운다,
+        // 텍스처·상수는 이 항목 것). 묶음에 SkinnedMesh pass가 없으면 null이다.
+        UniquePtr<MaterialGpu> skinned;
+        // skinned 그리기를 엔진 기본 머티리얼로 대체한다고 알렸는가(revision마다 한 번)다.
+        bool skinnedFallbackReported = false;
     };
 
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
@@ -1038,7 +1047,17 @@ private:
     Result<void> OpenPass(ShaderSet& shaders, const SharedConstantSlotTable& slots,
                           const shader::ShaderTypeName& vertexType,
                           const shader::ShaderTypeName& pixelType,
-                          shader::VertexInputTypeId pixelVertexInput, PassShaders& out) noexcept;
+                          shader::VertexInputTypeId pixelVertexInput, PassShaders& out,
+                          shader::VertexInputTypeId vertexInput) noexcept;
+    // skinned 위치 전용 pass(depth·velocity·그림자 — 38.5a절 RS12a)의 파이프라인이다(배치는 VS
+    // attributeMask로 만든 메시 배치).
+    Result<graphics::PipelineHandle> SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
+                                                                graphics::CullMode cull,
+                                                                const MaterialVertexLayout& layout,
+                                                                uint32 sampleCount) noexcept;
+    // 이번 장면 기록의 skinned 행 skin 레코드 머리 원소 번호다(38.5a절 RS12a — NoSkinRow는 0,
+    // 레코드가 없는 행은 NoSkinRecord).
+    uint32 SkinRecordOf(uint32 row) const noexcept;
     // 렌더러 MSAA 표본 수를 한 번 정한다(31.9절 RS8b2 — 장면 깊이 형식을 고른 뒤, msaaSamples_).
     void DecideMsaaSampleCount(const graphics::Device& device) noexcept;
     // Renderer::GetMaxAnisotropy(호스트가 준 render.max_anisotropy)를 장치 기본 이방성으로
@@ -1176,6 +1195,17 @@ private:
     const SharedConstantSlotTable* slots_ = nullptr;
     PassShaders depthShaders_;
     PassShaders velocityShaders_;
+    // skinned 위치 전용 pass(38.5a절 RS12a — 엔진 집합에 SkinnedMesh 조합이 있을 때만 열린다)와
+    // 없다고 알렸는가(한 번)다.
+    PassShaders depthSkinnedShaders_;
+    PassShaders velocitySkinnedShaders_;
+    PassShaders shadowSkinnedShaders_;
+    bool skinnedPositionOpen_ = false;
+    bool skinnedPositionMissingReported_ = false;
+    // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.
+    bool skinCapacityReported_ = false;
+    // 이번 장면 기록의 skin 레코드(장면 행 → 머리 원소 번호, 그래프 arena — 38.5a절 RS12a)다.
+    Span<const uint32> frameSkinRecords_;
     // 위치 전용 그림자 depth(26.6절)다.
     PassShaders shadowShaders_;
     // 그림자 atlas가 장치 텍스처 한도를 넘음을 알렸는가(한 번)다.

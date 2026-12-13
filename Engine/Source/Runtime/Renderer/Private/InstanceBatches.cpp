@@ -19,6 +19,8 @@ struct BatchEntry {
     uint32 materialGeneration = 0;
     uint32 section = 0;
     uint32 baseFlags = 0;
+    // skinned 행(38.5a절 RS12a — 정적은 NoSkinRow, 키에 들어가 skinned는 행마다 나뉜다)이다.
+    uint32 skinRow = NoSkinRow;
     uint32 sceneRow = 0;
     uint32 gpuRow = 0;
     // 그 행 그리기 항목 목록 안 번호다(묶음 키를 다시 읽는다).
@@ -35,16 +37,28 @@ bool SameKey(const BatchEntry& left, const BatchEntry& right) noexcept {
     return left.meshIndex == right.meshIndex && left.meshGeneration == right.meshGeneration &&
            left.cull == right.cull && left.materialIndex == right.materialIndex &&
            left.materialGeneration == right.materialGeneration && left.section == right.section &&
-           left.baseFlags == right.baseFlags;
+           left.baseFlags == right.baseFlags && left.skinRow == right.skinRow;
 }
 
 bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
-    const uint32 leftKey[] = {
-        left.meshIndex,          left.meshGeneration, left.cull,      left.materialIndex,
-        left.materialGeneration, left.section,        left.baseFlags, left.sceneRow};
-    const uint32 rightKey[] = {
-        right.meshIndex,          right.meshGeneration, right.cull,      right.materialIndex,
-        right.materialGeneration, right.section,        right.baseFlags, right.sceneRow};
+    const uint32 leftKey[] = {left.meshIndex,
+                              left.meshGeneration,
+                              left.cull,
+                              left.materialIndex,
+                              left.materialGeneration,
+                              left.section,
+                              left.baseFlags,
+                              left.skinRow,
+                              left.sceneRow};
+    const uint32 rightKey[] = {right.meshIndex,
+                               right.meshGeneration,
+                               right.cull,
+                               right.materialIndex,
+                               right.materialGeneration,
+                               right.section,
+                               right.baseFlags,
+                               right.skinRow,
+                               right.sceneRow};
     for (usize index = 0; index < sizeof(leftKey) / sizeof(leftKey[0]); ++index) {
         if (leftKey[index] != rightKey[index]) {
             return leftKey[index] < rightKey[index];
@@ -121,10 +135,17 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
         }
 
         const DrawItemKey& key = scene.DrawItems(entry.sceneRow)[entry.item];
-        if (auto pushed = batches.TryPushBack(
-                InstanceBatch{pass, key.mesh, key.cull, key.material, key.section,
-                              static_cast<uint32>(indices.Size()), 1});
-            !pushed) {
+        InstanceBatch batch{pass,
+                            key.mesh,
+                            key.cull,
+                            key.material,
+                            key.section,
+                            static_cast<uint32>(indices.Size()),
+                            1};
+        batch.skinRow = scene.Kind(entry.sceneRow) == RenderInstanceKind::SkinnedMesh
+                            ? entry.sceneRow
+                            : NoSkinRow;
+        if (auto pushed = batches.TryPushBack(batch); !pushed) {
             return Result<uint32>::Failure(pushed.Error());
         }
 
@@ -176,10 +197,13 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                  ? BatchFlagCastContactShadow
                                  : 0u;
             }
-            if (auto pushed = entries.TryPushBack(BatchEntry{
-                    key.mesh.slot.index, key.mesh.slot.generation, static_cast<uint32>(key.cull),
-                    key.material.slot.index, key.material.slot.generation, key.section, baseFlags,
-                    row, gpuRow, static_cast<uint32>(item), static_cast<uint32>(candidate)});
+            const uint32 skinRow =
+                scene.Kind(row) == RenderInstanceKind::SkinnedMesh ? row : NoSkinRow;
+            if (auto pushed = entries.TryPushBack(
+                    BatchEntry{key.mesh.slot.index, key.mesh.slot.generation,
+                               static_cast<uint32>(key.cull), key.material.slot.index,
+                               key.material.slot.generation, key.section, baseFlags, skinRow, row,
+                               gpuRow, static_cast<uint32>(item), static_cast<uint32>(candidate)});
                 !pushed) {
                 return Result<uint32>::Failure(pushed.Error());
             }
@@ -221,7 +245,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                 InstanceBatch{pass, key.mesh, key.cull, key.material, key.section,
                               static_cast<uint32>(indices.Size()), static_cast<uint32>(count),
                               (entries[begin].baseFlags & BatchFlagNoDecals) == 0,
-                              (entries[begin].baseFlags & BatchFlagCastContactShadow) != 0});
+                              (entries[begin].baseFlags & BatchFlagCastContactShadow) != 0,
+                              entries[begin].skinRow});
             !pushed) {
             return Result<uint32>::Failure(pushed.Error());
         }

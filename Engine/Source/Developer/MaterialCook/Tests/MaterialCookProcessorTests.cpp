@@ -3135,20 +3135,21 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
     REQUIRE(report.formats.Size() == 1);
     CHECK(report.formats[0].materialBundles == 1);
 
-    // 4. (묶음 id, pass 타입, StaticMesh, 0) 항목이 여섯이다(Renderer 21.4절 거르기 표 — depth
+    // 4. (묶음 id, pass 타입, StaticMesh, 0) 항목이 여덟이다(Renderer 21.4절 거르기 표 — depth
     // pass 둘·Forward+ 둘, 26.5절 그림자 머티리얼 둘: depth pass 타입이 필요한 머티리얼은
-    // 그림자 pass도 머티리얼로 그린다 — ShadowDepthMaterialNeeded. 형식에 Deferred가 없어 GBuffer
-    // 타입은 없다).
+    // 그림자 pass도 머티리얼로 그린다 — ShadowDepthMaterialNeeded, 36.4b절 VC4a voxel 재질 둘 —
+    // 불투명. 형식에 Deferred가 없어 GBuffer 타입은 없다. 사용 대상이 StaticMesh뿐이라 SkinnedMesh
+    // 조합은 없다 — 38.5a절 RS12a).
     shader::ShaderLibraryView view;
     REQUIRE(view.Open(library.View()));
     CHECK(view.Kind() == shader::ShaderLibraryKind::Project);
-    CHECK(view.EntryCount() == 6);
+    CHECK(view.EntryCount() == 8);
     // MS3e: 묶음 원천이 센 job 수가 라이브러리 단계가 컴파일한 항목 수와 같다.
     CHECK(jobs[0].jobs == view.EntryCount());
     const uint64 bundleId = shader::MaterialShaderBundleId(sink.bundles[0].shaderSetId);
-    const StringView passTypes[] = {"DepthPassVertex",     "DepthPassPixel",
-                                    "ForwardOpaqueVertex", "ForwardOpaquePixel",
-                                    "ShadowDepthVertex",   "ShadowDepthPixel"};
+    const StringView passTypes[] = {
+        "DepthPassVertex",   "DepthPassPixel",   "ForwardOpaqueVertex", "ForwardOpaquePixel",
+        "ShadowDepthVertex", "ShadowDepthPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"};
     for (const StringView name : passTypes) {
         shader::ShaderLibraryEntry found;
         CHECK(view.Find(shader::ShaderLibraryKey{bundleId, shader::ShaderTypeNameHash(name),
@@ -4041,7 +4042,8 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
             CHECK(StringView(failure.formatId) == one.format);
             CHECK(failure.asset == asset_test::FixedId(MaterialIdValue));
             CHECK(failure.vertexInputType == render::StaticMeshVertexInputName.hash);
-            CHECK(type == "ForwardOpaquePixel" || type == "DepthPassPixel");
+            CHECK(type == "ForwardOpaquePixel" || type == "DepthPassPixel" ||
+                  type == "VoxelMaterialPixel");
             CHECK(mentions(failure.diagnostics.View(), "sampled texture count"));
         }
 
@@ -4213,8 +4215,12 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         // MS3e: 기본 머티리얼의 job은 사용 대상이 비어도 등록부 머티리얼 정점 입력 전부로 센다.
         REQUIRE(jobs.Size() == 1);
         CHECK(jobs[0].vertexInputs == render::RendererVertexInputTypes().Size());
-        REQUIRE(sink.inputs.Size() == 1);
-        CHECK(sink.inputs[0] == render::StaticMeshVertexInputName.hash);
+        // 기본 머티리얼은 머티리얼 정점 입력 전부(StaticMesh·SkinnedMesh — 38.5a절 RS12a)다.
+        REQUIRE(sink.inputs.Size() == render::RendererVertexInputTypes().Size());
+        // 묶음 입력은 id 순이다.
+        const bool staticFirst = sink.inputs[0] == render::StaticMeshVertexInputName.hash;
+        CHECK(sink.inputs[staticFirst ? 0 : 1] == render::StaticMeshVertexInputName.hash);
+        CHECK(sink.inputs[staticFirst ? 1 : 0] == render::SkinnedMeshVertexInputName.hash);
     }
 
     // UI 머티리얼 pass 두 타입(UiMaterialVertex·Pixel)도 머티리얼 셰이더 타입이라 완결 검사가

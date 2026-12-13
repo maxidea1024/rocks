@@ -12,6 +12,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/SkinRecords.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 #include <string.h>
@@ -39,6 +40,17 @@ using render::RenderMeshSection;
 using render::RenderScene;
 using render::RenderSceneId;
 using render::RenderVertexStreamDesc;
+using render::BuildSkinRecords;
+using render::RenderInstanceKind;
+using render::RenderMeshBoneIndicesLocation;
+using render::RenderMeshBoneWeightsLocation;
+using render::RenderMeshInfluencesLow;
+using render::RenderSkinBone;
+using render::RenderSkinPose;
+using render::SkinNoMorph;
+using render::SkinRecordBoneElements;
+using render::SkinRecordElementFloats;
+using render::SkinRecordHeaderElements;
 
 // 로그 템플릿을 남기는 sink다(Manual 모드에서 Pump로 받는다).
 class TemplateCapture final : public RuntimeLogSink {
@@ -368,6 +380,121 @@ TEST(RenderScene_PreviousTransformFollowsMovedList) {
     CHECK(scene->PreviousLocalToWorld(0) == step3);
     REQUIRE(renderer.ApplyFrame(Packet(SceneA), renderer.FrameNumber() + 1));
     CHECK(scene->DirtyRows().IsEmpty());
+}
+
+// skin 메시(38.5a절 RS12a): 정적 TestMesh에 영향 번호·가중치(location 8·9, 영향 4개)와 본 둘을
+// 더한다.
+struct SkinnedTestMesh {
+    SkinnedTestMesh() noexcept {
+        streams[0] = base.streams[0];
+        streams[1].buffer = RenderBufferRef{SlotHandle{2, 1}};
+        streams[1].stride = 4;
+        streams[1].format = graphics::VertexFormat::UByte4;
+        streams[1].location = RenderMeshBoneIndicesLocation;
+        streams[2].buffer = RenderBufferRef{SlotHandle{3, 1}};
+        streams[2].stride = 4;
+        streams[2].format = graphics::VertexFormat::UByte4Unorm;
+        streams[2].location = RenderMeshBoneWeightsLocation;
+        desc = base.desc;
+        desc.streams = Span<const RenderVertexStreamDesc>(streams, 3);
+        desc.boneCount = 2;
+        desc.influencesPerVertex = RenderMeshInfluencesLow;
+    }
+
+    TestMesh base;
+    RenderVertexStreamDesc streams[3];
+    RenderMeshDesc desc;
+};
+
+RenderSkinBone SkinBoneWithTranslation(float x) noexcept {
+    RenderSkinBone bone;
+    bone.columns[0][0] = 1.0f;
+    bone.columns[1][1] = 1.0f;
+    bone.columns[2][2] = 1.0f;
+    bone.columns[0][3] = x;
+    return bone;
+}
+
+// 시험: skinned 인스턴스(38.5a절 RS12a)는 skin 메시에만 붙고 pose는 본 수가 같아야 한다. 이번
+// 프레임 갱신이면 이전 = 직전 현재(처음은 새 값), 갱신이 없는 프레임은 이전 = 현재, teleport는
+// 이전 = 새 값이다. skin 레코드는 머리(정수값 float — 현재·이전 첫 원소, 본 수, morph 없음)와 본
+// 열 셋을 잇고, 원소가 상한을 넘으면 Unsupported다.
+TEST(RenderScene_SkinnedPosesAndRecords) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    TestMesh staticMesh;
+    SkinnedTestMesh skinnedMesh;
+    const Mat4d place = Mat4d::Translation(Vec3d(0.0, 0.0, 0.0));
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), staticMesh.desc}, {MeshId(1), skinnedMesh.desc}};
+    render::RenderInstanceDesc skinned = InstanceDesc(MeshId(1), place);
+    skinned.kind = RenderInstanceKind::SkinnedMesh;
+    render::RenderInstanceDesc wrongMesh = InstanceDesc(MeshId(0), place);
+    wrongMesh.kind = RenderInstanceKind::SkinnedMesh;
+    const render::RenderInstanceDesc wrongKind = InstanceDesc(MeshId(1), place);
+    const RenderInstanceAdd adds[] = {
+        {Instance(0), skinned}, {Instance(1), wrongMesh}, {Instance(2), wrongKind}};
+    RendererFramePacket added = Packet(SceneA);
+    added.changes.meshAdds = meshAdds;
+    added.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(added, renderer.FrameNumber() + 1));
+    const RenderScene* scene = renderer.FindScene(SceneA);
+    REQUIRE(scene != nullptr);
+    CHECK(scene->IsRowAlive(0) && !scene->IsRowAlive(1) && !scene->IsRowAlive(2));
+    CHECK(scene->ContractViolations() == 2);
+    CHECK(scene->Kind(0) == RenderInstanceKind::SkinnedMesh);
+    CHECK(scene->SkinBones(0).IsEmpty());
+
+    const RenderSkinBone poseA[] = {SkinBoneWithTranslation(1.0f), SkinBoneWithTranslation(2.0f)};
+    const RenderSkinBone poseB[] = {SkinBoneWithTranslation(3.0f), SkinBoneWithTranslation(4.0f)};
+    const RenderSkinBone poseC[] = {SkinBoneWithTranslation(5.0f), SkinBoneWithTranslation(6.0f)};
+    const RenderSkinBone threeBones[] = {SkinBoneWithTranslation(7.0f),
+                                         SkinBoneWithTranslation(8.0f),
+                                         SkinBoneWithTranslation(9.0f)};
+    const auto applyPose = [&](Span<const RenderSkinBone> bones, bool teleport) noexcept {
+        const RenderSkinPose poses[] = {{Instance(0), bones, teleport}};
+        RendererFramePacket packet = Packet(SceneA);
+        packet.changes.skinPoses = poses;
+        return renderer.ApplyFrame(packet, renderer.FrameNumber() + 1).IsOk();
+    };
+
+    // 첫 pose: 이전 = 새 값(velocity 0).
+    REQUIRE(applyPose(poseA, false));
+    CHECK(scene->SkinBones(0)[1].columns[0][3] == 2.0f);
+    CHECK(scene->PreviousSkinBones(0, scene->LastFrame())[1].columns[0][3] == 2.0f);
+    // 둘째 pose: 이전 = 직전 현재.
+    REQUIRE(applyPose(poseB, false));
+    CHECK(scene->SkinBones(0)[0].columns[0][3] == 3.0f);
+    CHECK(scene->PreviousSkinBones(0, scene->LastFrame())[0].columns[0][3] == 1.0f);
+    // 갱신 없는 프레임: 이전 = 현재.
+    REQUIRE(renderer.ApplyFrame(Packet(SceneA), renderer.FrameNumber() + 1));
+    CHECK(scene->PreviousSkinBones(0, scene->LastFrame())[0].columns[0][3] == 3.0f);
+    // 본 수가 다른 pose는 거부한다(현재는 그대로).
+    REQUIRE(applyPose(threeBones, false));
+    CHECK(scene->ContractViolations() == 3);
+    CHECK(scene->SkinBones(0)[0].columns[0][3] == 3.0f);
+    // teleport: 이전 = 새 값.
+    REQUIRE(applyPose(poseC, true));
+    CHECK(scene->PreviousSkinBones(0, scene->LastFrame())[1].columns[0][3] == 6.0f);
+
+    // 레코드: 행 0 머리 원소 0, 현재 본 첫 원소 1, 이전 본 첫 원소 1 + 2 × 3 = 7, 본 2, morph 없음.
+    Array<float> data(allocator);
+    Array<uint32> records(allocator);
+    REQUIRE(
+        BuildSkinRecords(*scene, renderer.Meshes(), scene->LastFrame(), 1u << 16, data, records));
+    REQUIRE(records.Size() == scene->RowCount());
+    CHECK(records[0] == 0);
+    const uint32 elements = SkinRecordHeaderElements + 2 * 2 * SkinRecordBoneElements;
+    REQUIRE(data.Size() == elements * SkinRecordElementFloats);
+    CHECK(data[0] == 1.0f && data[1] == 7.0f && data[2] == 2.0f && data[3] == SkinNoMorph);
+    // 현재 본 1의 첫 열 w(원소 1 + 3, 성분 3)와 이전 본 1(teleport — 같은 값)이다.
+    CHECK(data[(1 + 3) * SkinRecordElementFloats + 3] == 6.0f);
+    CHECK(data[(7 + 3) * SkinRecordElementFloats + 3] == 6.0f);
+    // 상한을 넘으면 Unsupported(비운다).
+    auto overflow = BuildSkinRecords(*scene, renderer.Meshes(), scene->LastFrame(), elements - 1,
+                                     data, records);
+    CHECK(!overflow && overflow.Error() == ErrorCode::Unsupported && data.IsEmpty() &&
+          records.IsEmpty());
 }
 
 // 시험 5: 그리기 항목 키는 추가·행렬식 부호가 바뀔 때만 다시 만든다(음수면 Front 컬). world

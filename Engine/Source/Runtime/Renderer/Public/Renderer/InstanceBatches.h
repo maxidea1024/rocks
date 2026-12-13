@@ -37,6 +37,9 @@ inline constexpr uint32 InstanceCandidateDepthGroup = 1u << InstanceCandidateInd
 inline constexpr uint32 InstanceCandidateFinalGroup = 1u << (InstanceCandidateIndexBits + 1);
 
 // 묶음 하나다(메시 section 하나를 그린다 — instanceListOffset = offset).
+// skinned가 아닌 묶음의 skinRow 값이다(38.5a절 RS12a).
+inline constexpr uint32 NoSkinRow = 0xFFFF'FFFFu;
+
 struct InstanceBatch {
     MeshPass pass = MeshPass::PositionDepth;
     RenderMeshId mesh;
@@ -54,6 +57,9 @@ struct InstanceBatch {
     // RenderInstanceCastShadow ∧ RenderInstanceNoContactShadow 아님, 묶음 키에 들어간다). 다른
     // pass는 늘 거짓이다.
     bool castContactShadow = false;
+    // skinned 인스턴스의 장면 행이다(38.5a절 RS12a — skinned는 인스턴스마다 묶음 하나, 정적은
+    // NoSkinRow). 렌더러가 그 행의 skin 레코드를 그리기 상수로 묶는다.
+    uint32 skinRow = NoSkinRow;
 };
 
 // visibleRows(오름차순 장면 행)를 pass의 그리기 항목 키로 묶어 indices·batches 끝에 붙인다.

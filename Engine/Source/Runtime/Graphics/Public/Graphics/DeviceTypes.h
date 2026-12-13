@@ -292,7 +292,7 @@ ROCKS_GRAPHICS_API Result<void> CheckBufferViewLimits(const DeviceLimits& limits
 // 그리기에 묶는 버퍼 view slot 수다(GX6 파라미터 바인딩 전의 개발 경로 고정 slot, PipelineDesc
 // 주석). slot과 셰이더 자원은 이름 표(PipelineBindingNames)로 잇고 backend 위치는 셰이더 layout이
 // 정한다.
-inline constexpr uint32 MaxDrawBufferViews = 4;
+inline constexpr uint32 MaxDrawBufferViews = 8;
 static_assert(MaxDrawBufferViews == MaxPipelineNamedSlots,
               "named pipeline slots must cover every draw buffer view slot");
 

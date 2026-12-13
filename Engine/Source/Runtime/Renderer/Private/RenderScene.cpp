@@ -31,9 +31,9 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       localToWorld_(allocator), previousLocalToWorld_(allocator), actorWorldPosition_(allocator),
       flags_(allocator), maxDrawDistance_(allocator), worldBounds_(allocator),
       negativeDeterminant_(allocator), dirtyFrame_(allocator), transformFrame_(allocator),
-      teleportFrame_(allocator), rows_(allocator), dirtyRows_(allocator), removedRows_(allocator),
-      movedThisFrame_(allocator), movedLastFrame_(allocator), lights_(allocator),
-      captures_(allocator), decals_(allocator) {
+      teleportFrame_(allocator), rows_(allocator), kind_(allocator), skins_(allocator),
+      dirtyRows_(allocator), removedRows_(allocator), movedThisFrame_(allocator),
+      movedLastFrame_(allocator), lights_(allocator), captures_(allocator), decals_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -79,6 +79,8 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(transformFrame_, rows);
     ensure(teleportFrame_, rows);
     ensure(rows_, rows);
+    ensure(kind_, rows);
+    ensure(skins_, rows);
     ensure(dirtyRows_, rows);
     ensure(removedRows_, rows);
     ensure(movedThisFrame_, rows);
@@ -100,8 +102,29 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(dirtyFrame_, rows);
     ResizeReserved(transformFrame_, rows);
     ResizeReserved(teleportFrame_, rows);
+    ResizeReserved(kind_, rows);
     while (rows_.Size() < rows) {
         (void)rows_.TryEmplaceBack(*allocator_);
+    }
+
+    while (skins_.Size() < rows) {
+        (void)skins_.TryEmplaceBack(*allocator_);
+    }
+
+    // pose 복사 용량이다(38.5a절 RS12a — 적용은 실패하지 않는다).
+    for (const RenderSkinPose& pose : changes.skinPoses) {
+        if (pose.id.IsNull() || pose.id.slot.index >= rows) {
+            continue;
+        }
+
+        RowSkin& skin = skins_[pose.id.slot.index];
+        if (auto grown = skin.current.TryEnsureCapacity(pose.bones.Size()); !grown) {
+            return grown;
+        }
+
+        if (auto grown = skin.previous.TryEnsureCapacity(pose.bones.Size()); !grown) {
+            return grown;
+        }
     }
 
     // 추가 행의 section 목록 용량이다(빈 행만 늘어나는 것은 무해하다 — 적용은 실패하지 않는다).
@@ -174,7 +197,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             continue;
         }
 
-        if (desc.kind != RenderInstanceKind::StaticMesh) {
+        if (desc.kind != RenderInstanceKind::StaticMesh &&
+            desc.kind != RenderInstanceKind::SkinnedMesh) {
             Violation("add", add.id, "unknown instance kind");
             continue;
         }
@@ -182,6 +206,12 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         const RenderMesh* mesh = meshes.Find(desc.mesh);
         if (mesh == nullptr) {
             Violation("add", add.id, "mesh id is not live");
+            continue;
+        }
+
+        // 종류와 메시가 맞아야 한다(38.5a절 RS12a — skinned는 skin 메시, 정적은 정적 메시).
+        if ((desc.kind == RenderInstanceKind::SkinnedMesh) != (mesh->boneCount != 0)) {
+            Violation("add", add.id, "instance kind does not match the mesh (skinned needs bones)");
             continue;
         }
 
@@ -216,6 +246,10 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         maxDrawDistance_[row] = desc.maxDrawDistance;
         transformFrame_[row] = 0;
         teleportFrame_[row] = 0;
+        kind_[row] = desc.kind;
+        skins_[row].current.Clear();
+        skins_[row].previous.Clear();
+        skins_[row].poseFrame = 0;
         RowSections& sections = rows_[row];
         sections.materials.Clear();
         (void)sections.materials.TryAppend(desc.sectionMaterials);
@@ -271,6 +305,54 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         UpdateWorldState(row, meshes);
         if (negativeDeterminant_[row] != wasNegative) {
             RebuildDrawItems(row, materials);
+        }
+
+        MarkDirty(row, frame);
+    }
+
+    // skinned pose(38.5a절 RS12a — 추가·변환 뒤)다. 이 프레임 첫 갱신이면 이전 = 직전 현재,
+    // teleport면 이전 = 새 값(그 프레임 velocity 0)이다.
+    for (const RenderSkinPose& pose : changes.skinPoses) {
+        if (!CheckLive(pose.id, "skin pose")) {
+            continue;
+        }
+
+        const uint32 row = pose.id.slot.index;
+        const RenderMesh* mesh = meshes.Find(mesh_[row]);
+        if (kind_[row] != RenderInstanceKind::SkinnedMesh || mesh == nullptr ||
+            pose.bones.Size() != mesh->boneCount) {
+            Violation("skin pose", pose.id,
+                      "the instance is not skinned or the bone count differs from the mesh");
+            continue;
+        }
+
+        bool finite = true;
+        for (const RenderSkinBone& bone : pose.bones) {
+            for (const auto& column : bone.columns) {
+                for (const float value : column) {
+                    finite = finite && math::IsFinite(value);
+                }
+            }
+        }
+
+        if (!finite) {
+            Violation("skin pose", pose.id, "a bone matrix is not finite");
+            continue;
+        }
+
+        RowSkin& skin = skins_[row];
+        if (skin.poseFrame != frame) {
+            skin.previous.Clear();
+            (void)skin.previous.TryAppend(skin.current.IsEmpty() ? pose.bones
+                                                                 : skin.current.View());
+            skin.poseFrame = frame;
+        }
+
+        skin.current.Clear();
+        (void)skin.current.TryAppend(pose.bones);
+        if (pose.teleport) {
+            skin.previous.Clear();
+            (void)skin.previous.TryAppend(pose.bones);
         }
 
         MarkDirty(row, frame);
@@ -580,6 +662,8 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
     sections.materials.Clear();
     sections.states.Clear();
     sections.items.Clear();
+    skins_[row].current.Clear();
+    skins_[row].previous.Clear();
     --liveCount_;
     PushReserved(removedRows_, row);
 }

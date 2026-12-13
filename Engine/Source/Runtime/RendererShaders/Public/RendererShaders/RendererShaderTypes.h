@@ -392,6 +392,8 @@ inline constexpr uint32 HzbFormatCount = 2;
 // 정적 메시 정점 입력 타입이다(21.5절). 이름은 머티리얼 사용 대상 이름(MaterialSchema
 // VertexInputUsage "StaticMesh")과 같아 이름 해시가 곧 정점 입력 id다.
 ROCKS_SHADER_TYPE_NAME(StaticMeshVertexInputName, "StaticMesh");
+// skinned 메시 정점 입력 타입이다(38.5a절 RS12a — 머티리얼 사용 대상 "SkinnedMesh"와 같은 이름).
+ROCKS_SHADER_TYPE_NAME(SkinnedMeshVertexInputName, "SkinnedMesh");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -514,7 +516,7 @@ ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
 // 등록할 셰이더 타입 desc 목록이다(정적 수명).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;
 
-// 등록할 정점 입력 타입 목록이다(정적 수명 — StaticMesh 하나).
+// 등록할 정점 입력 타입 목록이다(정적 수명 — StaticMesh·SkinnedMesh).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderVertexInputType>
 RendererVertexInputTypes() noexcept;
 

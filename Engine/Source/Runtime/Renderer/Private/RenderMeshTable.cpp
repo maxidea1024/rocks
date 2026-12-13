@@ -53,6 +53,42 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
         }
     }
 
+    // skin 메시(38.5a절 RS12a): 본 1개 이상·영향 4·8, 영향 번호는 uint 형식·가중치는 Unorm 형식이고
+    // 영향 8개만 둘째 벌을 갖는다. 정적 메시는 영향 location을 쓰지 않는다.
+    const uint32 skinLocations =
+        (1u << RenderMeshBoneIndicesLocation) | (1u << RenderMeshBoneWeightsLocation) |
+        (1u << RenderMeshBoneIndicesExtraLocation) | (1u << RenderMeshBoneWeightsExtraLocation);
+    if (desc.boneCount == 0) {
+        if (desc.influencesPerVertex != 0 || (usedLocations & skinLocations) != 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    } else {
+        const bool high = desc.influencesPerVertex == RenderMeshInfluencesHigh;
+        if (desc.influencesPerVertex != RenderMeshInfluencesLow && !high) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const uint32 expected =
+            high ? skinLocations
+                 : (1u << RenderMeshBoneIndicesLocation) | (1u << RenderMeshBoneWeightsLocation);
+        if ((usedLocations & skinLocations) != expected) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (const RenderVertexStreamDesc& stream : desc.streams) {
+            const bool indices = stream.location == RenderMeshBoneIndicesLocation ||
+                                 stream.location == RenderMeshBoneIndicesExtraLocation;
+            const bool weights = stream.location == RenderMeshBoneWeightsLocation ||
+                                 stream.location == RenderMeshBoneWeightsExtraLocation;
+            if ((indices && stream.format != graphics::VertexFormat::UByte4 &&
+                 stream.format != graphics::VertexFormat::UShort4) ||
+                (weights && stream.format != graphics::VertexFormat::UByte4Unorm &&
+                 stream.format != graphics::VertexFormat::UShort4Unorm)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
     const RenderLocalBounds& bounds = desc.bounds;
     if (!bounds.center.IsFinite() || !bounds.extent.IsFinite() ||
         !IsNonNegativeVector(bounds.extent) || !math::IsFinite(bounds.sphereRadius) ||
@@ -153,6 +189,8 @@ Result<void> RenderMeshTable::Add(RenderMeshId id, const RenderMeshDesc& desc) n
     mesh.bounds = desc.bounds;
     mesh.texCoordCount = desc.texCoordCount;
     mesh.vertexCount = desc.vertexCount;
+    mesh.boneCount = desc.boneCount;
+    mesh.influencesPerVertex = desc.influencesPerVertex;
     generations_[index] = id.slot.generation;
     alive_[index] = true;
     users_[index] = 0;

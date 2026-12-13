@@ -7,7 +7,10 @@
 // 메시마다 VS가 읽는 location(바인딩 layout attributeMask)으로 장치 배치를 만든다: 메시 stream이
 // 있으면 그것, 셰이더가 메시보다 많은 UV 쌍을 읽으면 마지막 UV stream을 되풀이, 색·UV가 없으면
 // 공용 기본 stream(흰색 UByte4Unorm·0 Float4 — stride 0을 장치 배치 검사가 받지 않아 정점 수만큼의
-// 버퍼다), 위치·tangent·법선이 없으면 그리지 않는다.
+// 버퍼다), 위치·tangent·법선이 없으면 그리지 않는다. skin 메시(38.5a절 RS12a)는 영향 8–11을 읽고
+// 영향 4개 메시의 둘째 벌(10·11)은 공용 기본 stream의 0이다. 같은 버퍼·같은 stride의 메시 stream이
+// 한 정점 안에 겹쳐 있으면(interleave — 쿠킹 영향 8개는 번호·가중치가 각각 한 버퍼에 두 벌) 장치
+// stream 하나로 묶는다.
 //
 // 사용 예:
 //   render::MaterialVertexLayout layout;
@@ -17,17 +20,23 @@ namespace rocks::render {
 
 struct RenderMesh;
 
-// StaticMesh 정점 location 표다(21.5절): 0 위치, 1 tangent, 2 법선, 3–6 UV 쌍, 7 색.
+// StaticMesh 정점 location 표다(21.5절): 0 위치, 1 tangent, 2 법선, 3–6 UV 쌍, 7 색, skin 메시 8–11
+// 영향(번호·가중치·둘째 벌 — 38.5a절 RS12a).
 inline constexpr uint32 MaterialTangentLocation = 1;
 inline constexpr uint32 MaterialNormalLocation = 2;
 inline constexpr uint32 MaterialFirstTexCoordLocation = 3;
 inline constexpr uint32 MaterialLastTexCoordLocation = 6;
 inline constexpr uint32 MaterialColorLocation = 7;
-inline constexpr uint32 MaterialLocationCount = 8;
+inline constexpr uint32 MaterialBoneIndicesExtraLocation = 10;
+inline constexpr uint32 MaterialBoneWeightsExtraLocation = 11;
+inline constexpr uint32 MaterialLocationCount = 12;
 
-// 공용 기본 stream의 정점 배치다: 색 UByte4Unorm 흰색(offset 0), UV Float4 0(offset 4).
+// 공용 기본 stream의 정점 배치다: 색 UByte4Unorm 흰색(offset 0), UV Float4 0(offset 4). 영향
+// 둘째 벌의 번호 UByte4·가중치 UByte4Unorm은 UV의 0 byte(offset 4·8)를 읽는다.
 inline constexpr uint32 DefaultStreamColorOffset = 0;
 inline constexpr uint32 DefaultStreamTexCoordOffset = 4;
+inline constexpr uint32 DefaultStreamBoneIndicesOffset = 4;
+inline constexpr uint32 DefaultStreamBoneWeightsOffset = 8;
 inline constexpr uint32 DefaultStreamStride = 20;
 // 정점 배치의 공용 기본 stream 표지다(메시 stream 번호 대신).
 inline constexpr uint32 DefaultStreamSource = 0xFFFF'FFFFu;
@@ -38,7 +47,8 @@ inline constexpr uint32 DefaultStreamSource = 0xFFFF'FFFFu;
 struct MaterialVertexLayout {
     graphics::VertexAttribute attributes[MaterialLocationCount];
     graphics::VertexStream streams[graphics::MaxVertexStreams];
-    // 장치 stream i의 원천(메시 stream 번호, 또는 DefaultStreamSource)이다.
+    // 장치 stream i의 원천(메시 stream 번호 — interleave로 묶으면 그 가운데 가장 앞 offset의 것,
+    // 또는 DefaultStreamSource)이다. 묶을 때 이 stream의 desc offset을 준다.
     uint32 sources[graphics::MaxVertexStreams] = {};
     uint32 attributeCount = 0;
     uint32 streamCount = 0;

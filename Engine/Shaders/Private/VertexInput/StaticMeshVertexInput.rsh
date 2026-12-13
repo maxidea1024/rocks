@@ -101,6 +101,9 @@ struct VertexInputVaryings {
 struct VertexInputIntermediates {
     uint instanceIndex;
     GpuSceneInstance instance;
+    // local 위치(skinned는 skin한 값)·이전 프레임 local 위치다.
+    float3 localPosition;
+    float3 previousLocalPosition;
     // 카메라 상대 위치(WPO 전)·이전 프레임 위치다.
     float3 translatedWorldPosition;
     float3 previousTranslatedWorldPosition;
@@ -111,10 +114,12 @@ VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes input
     VertexInputIntermediates intermediates;
     intermediates.instanceIndex = GpuSceneInstanceIndex(instanceId);
     intermediates.instance = LoadGpuSceneInstance(intermediates.instanceIndex);
+    intermediates.localPosition = GetVertexInputLocalPosition(input);
+    intermediates.previousLocalPosition = GetVertexInputPreviousLocalPosition(input);
     intermediates.translatedWorldPosition =
-        GpuSceneTranslatedWorldPosition(intermediates.instance, input.position);
+        GpuSceneTranslatedWorldPosition(intermediates.instance, intermediates.localPosition);
     intermediates.previousTranslatedWorldPosition =
-        GpuScenePreviousTranslatedWorldPosition(intermediates.instance, input.position);
+        GpuScenePreviousTranslatedWorldPosition(intermediates.instance, intermediates.previousLocalPosition);
     intermediates.basis =
         GetVertexInputTangentBasis(input, GpuSceneLocalToWorldLinear(intermediates.instance),
                                    GpuSceneDeterminantSign(intermediates.instance));
@@ -140,10 +145,10 @@ MaterialVertexInputs VertexInputGetMaterialVertexInputs(VertexInputAttributes in
 
     const GpuSceneInstance instance = intermediates.instance;
     const float3 relative = GpuSceneRelativePosition(instance.localToRelative0, instance.localToRelative1,
-                                                     instance.localToRelative2, input.position);
+                                                     instance.localToRelative2, intermediates.localPosition);
     const float3 previousRelative =
         GpuSceneRelativePosition(instance.previousLocalToRelative0, instance.previousLocalToRelative1,
-                                 instance.previousLocalToRelative2, input.position);
+                                 instance.previousLocalToRelative2, intermediates.previousLocalPosition);
     const float3 previousActor = StaticMeshPreviousActorRelative(instance);
 
     MaterialVertexInputs inputs = (MaterialVertexInputs)0;
@@ -163,10 +168,10 @@ MaterialVertexInputs VertexInputGetMaterialVertexInputs(VertexInputAttributes in
     inputs.worldPosition = MaterialPassDoubleFromParts(instance.positionHigh, relative);
     inputs.previousWorldPosition = MaterialPassDoubleFromParts(instance.previousPositionHigh, previousRelative);
     inputs.worldPositionNoShaderOffsets = inputs.worldPosition;
-    inputs.localPosition = input.position;
-    inputs.previousLocalPosition = input.position;
-    inputs.primitivePosition = input.position;
-    inputs.previousPrimitivePosition = input.position;
+    inputs.localPosition = intermediates.localPosition;
+    inputs.previousLocalPosition = intermediates.previousLocalPosition;
+    inputs.primitivePosition = intermediates.localPosition;
+    inputs.previousPrimitivePosition = intermediates.previousLocalPosition;
     inputs.screenPosition = GpuSceneClipPosition(intermediates.translatedWorldPosition);
     return inputs;
 }
