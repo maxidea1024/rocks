@@ -24,6 +24,7 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/SimpleElementVertices.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -161,6 +162,8 @@ struct RendererDesc {
     uint32 maxReflectionCaptures = DefaultMaxReflectionCaptures;
     uint32 reflectionCaptureResolution = DefaultReflectionCaptureResolution;
     uint32 reflectionCapturesPerFrame = DefaultReflectionCapturesPerFrame;
+    // view당 단순 요소 정점 상한(39.5a절 RS13a — 넘으면 뒤 요소를 빼고 Warning 한 번)이다.
+    uint32 maxSimpleElementVertices = DefaultMaxSimpleElementVertices;
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다.
@@ -194,7 +197,7 @@ struct RenderViewResult {
         : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
           materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
           distortionBatches(allocator), waterBatches(allocator), lights(allocator),
-          lightGrid(allocator) {
+          lightGrid(allocator), simpleElements(allocator) {
     }
 
     RenderView view;
@@ -244,6 +247,8 @@ struct RenderViewResult {
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
     ViewLightGrid lightGrid;
+    // 이 view의 단순 요소 정점([수집][깊이 그룹] — 39.5a절 RS13a, capture view는 비었다)이다.
+    SimpleElementViewVertices simpleElements;
 };
 
 class ROCKS_RENDERER_API Renderer {
@@ -503,6 +508,8 @@ private:
     Result<void> AddSkyLightCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
                                          uint64 frame, uint32& skipped) noexcept;
     // 그림자 프레임을 만든다(26.2–26.5절 — RendererShadows.cpp).
+    // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
+    void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     // view 하나의 결과(광원·grid·안개·대기·가시성·묶음)를 만든다 — packet view와 capture view가
@@ -551,6 +558,12 @@ private:
     SceneConstants sceneConstants_;
     uint32 gpuSceneCapacity_;
     uint32 maxInstanceIndices_;
+    // 단순 요소(39.5a절 RS13a): view당 정점 상한과 알렸는가(거부한 집합·모르는 view·뺀 요소 —
+    // 한 번씩)다.
+    uint32 maxSimpleElementVertices_ = DefaultMaxSimpleElementVertices;
+    bool simpleElementInvalidReported_ = false;
+    bool simpleElementViewReported_ = false;
+    bool simpleElementDroppedReported_ = false;
     LightGridSettings lightGrid_;
     uint32 maxLightGridEntries_;
     // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).

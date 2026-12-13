@@ -44,8 +44,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       meshes_(allocator), subsurfaceProfiles_(allocator), materials_(allocator), scenes_(allocator),
       gpuScenes_(allocator), instanceIndices_(allocator), instanceCandidates_(allocator),
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
-      lightGrid_(desc.lightGrid), maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator),
-      history_(allocator), shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
+      maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
+      maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator), history_(allocator),
+      shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
       reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
       rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
@@ -229,6 +230,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return built;
     }
 
+    BuildSimpleElements(packet);
     if (auto shadows = BuildShadows(scene, gpuScene); !shadows) {
         viewCount_ = 0;
         instanceIndices_.Clear();
@@ -699,6 +701,48 @@ Renderer::ViewHistoryEntry* Renderer::FindHistory(RenderSceneId scene, ViewId vi
     }
 
     return nullptr;
+}
+
+void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
+    // 거부할 집합(유한하지 않은 값·음수 두께·크기 < 1)과 packet에 없는 view를 가리키는 집합을
+    // 알린다(한 번씩 — 그 집합은 그리지 않는다, 39.5a절 RS13a).
+    for (const RenderSimpleElementSet& set : packet.simpleElements) {
+        if (!IsValidSimpleElementSet(set) && !simpleElementInvalidReported_) {
+            simpleElementInvalidReported_ = true;
+            Log::Error(LogRenderer, "A simple element set has a non-finite position, a negative "
+                                    "thickness or a point size below 1; the set is not drawn");
+        }
+
+        bool known = set.view.IsNull();
+        for (const ViewDesc& view : packet.views) {
+            known = known || (view.id.slot.index == set.view.slot.index &&
+                              view.id.slot.generation == set.view.slot.generation);
+        }
+
+        if (!known && !simpleElementViewReported_) {
+            simpleElementViewReported_ = true;
+            Log::Error(LogRenderer, "A simple element set names a view that is not in the frame "
+                                    "packet; the set is not drawn");
+        }
+    }
+
+    for (uint32 index = 0; index < viewCount_; ++index) {
+        RenderViewResult& result = views_[index];
+        if (result.reflectionCapture) {
+            result.simpleElements.Clear();
+            continue;
+        }
+
+        const uint32 dropped = BuildSimpleElementVertices(
+            result.view, packet.simpleElements, maxSimpleElementVertices_, result.simpleElements);
+        if (dropped != 0 && !simpleElementDroppedReported_) {
+            simpleElementDroppedReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Simple elements exceed the per-view vertex limit ({Limit}); {Count} "
+                         "elements are not drawn (reported once)",
+                         maxSimpleElementVertices_, dropped);
+        }
+    }
 }
 
 Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const RenderScene& scene,

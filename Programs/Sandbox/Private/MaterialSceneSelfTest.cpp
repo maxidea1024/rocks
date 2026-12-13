@@ -7,6 +7,7 @@
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
 #include "MaterialSceneShadingModels.h"
+#include "MaterialSceneSimpleElements.h"
 #include "MaterialSceneSkinned.h"
 #include "MaterialSceneSubsurfaceBurley.h"
 #include "MaterialSceneSubsurfaceSeparable.h"
@@ -5288,6 +5289,165 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
             }
 
             Check(out.present, "scene W outputs read back");
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 X(단순 요소 일반 경로 — 39.5a절 RS13a)다: 상자 하나(엔진 기본 머티리얼)와 World·Foreground
+// 단순 요소 집합을 Forward+·Deferred view로 그리고 두 장면 색을 읽는다.
+constexpr render::RenderSceneId SimpleSceneId{13, 1, 0};
+constexpr uint64 SimpleSceneExportFrame = FirstFrame + 1;
+constexpr uint32 SimpleSceneViewCount = 2;
+
+void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
+                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                           render::ShaderSet& projectShaders,
+                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                           const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                           SimpleSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene X renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId noMaterial{};
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Translation(SimpleSceneCubeCenter);
+    instance.desc.actorWorldPosition = SimpleSceneCubeCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&noMaterial, 1);
+    render::RenderSimpleElementSet sets[2];
+    sets[0].lines = SimpleSceneWorldLines();
+    sets[0].points = SimpleSceneWorldPoints();
+    sets[1].group = render::RenderDepthGroup::Foreground;
+    sets[1].lines = SimpleSceneForegroundLines();
+    render::ViewDesc views[SimpleSceneViewCount];
+    views[0].id = render::ViewId{SlotHandle{0, 1}};
+    views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[0].renderSize = out.size;
+    views[0].bufferSize = out.size;
+    views[0].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[0].post.ambientOcclusionIntensity = 0.0f;
+    views[1] = views[0];
+    views[1].id = render::ViewId{SlotHandle{1, 1}};
+    views[1].renderPath = render::RenderPath::Deferred;
+    for (uint64 frame = FirstFrame; frame <= SimpleSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = SimpleSceneId;
+        packet.views = Span<const render::ViewDesc>(views, SimpleSceneViewCount);
+        packet.simpleElements = Span<const render::RenderSimpleElementSet>(sets, 2);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[SimpleSceneViewCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, SimpleSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, SimpleSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == SimpleSceneViewCount;
+            Check(ok, "scene X applies, uploads and adds the scene passes of two views");
+            if (ok && frame == SimpleSceneExportFrame) {
+                out.forwardView = renderer.Views()[0].view;
+                out.deferredView = renderer.Views()[1].view;
+                for (uint32 index = 0; ok && index < SimpleSceneViewCount; ++index) {
+                    auto handle =
+                        outputs[index].sceneColor.IsNull()
+                            ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                            : graph.ExportTexture(outputs[index].sceneColor);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene X outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene X graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene X frame");
+        if (ok && frame == SimpleSceneExportFrame) {
+            const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
+            out.present = ReadExported(device, handles, exported[0], bytes, out.forwardColor) &&
+                          ReadExported(device, handles, exported[1], bytes, out.deferredColor);
+            Check(out.present, "scene X outputs read back");
         }
 
         for (const render::RenderHandle handle : exported) {
@@ -12847,6 +13007,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                          Vec3d(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ), true,
                                          true, allocator, &Check);
                 }
+            }
+
+            // 장면 X(단순 요소 일반 경로 — 39.5a절 RS13a): 가림·Foreground·두께·점 크기.
+            if (meshes && testContent) {
+                SimpleSceneReadback simpleRun(allocator);
+                RunSimpleElementScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals, simpleRun);
+                CheckSimpleScene(simpleRun, &Check);
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).

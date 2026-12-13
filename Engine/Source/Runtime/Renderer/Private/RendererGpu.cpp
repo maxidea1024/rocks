@@ -1,6 +1,7 @@
 #include <Renderer/RendererGpu.h>
 
 #include "RendererMaterialDraw.h"
+#include "RendererSimpleElements.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
@@ -6914,6 +6915,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             skyDistantLight = black.Value();
+        }
+
+        // 단순 요소 일반 경로(39.5a절 RS13a — 불투명 장면·하늘 뒤, 안개 앞: UE base pass 단순
+        // 요소처럼 안개를 받는다)다. 셰이더가 없으면(옛 쿠킹) 그리지 않고 Error 한 번이다.
+        if (!view.simpleElements.IsEmpty()) {
+            SimpleElementPassInputs simpleInputs;
+            simpleInputs.vertices = &view.simpleElements;
+            simpleInputs.sceneColor = output.sceneColor;
+            simpleInputs.depth = depthAttachment;
+            simpleInputs.depthFormat = sceneDepthFormat_;
+            simpleInputs.sampleCount = viewSamples;
+            simpleInputs.viewRectMin = view.view.viewRectMin;
+            simpleInputs.renderSize = view.view.renderSize;
+            if (auto added = AddSimpleElementPass(graph, cache, *shaders_, simpleInputs); !added) {
+                if (added.Error() != ErrorCode::NotFound) {
+                    return added;
+                }
+
+                if (!simpleElementShadersMissingReported_) {
+                    simpleElementShadersMissingReported_ = true;
+                    Log::Error(LogRenderer, "The engine shader set has no SimpleElement shaders "
+                                            "(an old cook); simple elements are not drawn");
+                }
+            }
         }
 
         // Fog 상수 묶음(28.2절 — 안개 pass와 투명 pass가 쓴다, 안개 없는 view는
