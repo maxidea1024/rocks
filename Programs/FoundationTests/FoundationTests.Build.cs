@@ -199,6 +199,9 @@ public abstract class TestsModule : ModuleRules
         // The Inspector row tests show the world fixture components in an editor world document (Docs/Design/RocksStrata section 29.5); the asset reference
         // tests pick editable fixture assets from an editor asset session (section 29.8, ST6b3d detail 5).
         ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves"],
+        // The placement catalog tests list the world, gameplay and navigation actor types and the world fixture placement actors
+        // (Docs/Design/RocksStrata section 36.4).
+        ["LevelEditor"] = ["WorldTestFixtures", "Gameplay", "Navigation"],
         // The settings screen tests register the world fixture settings structs in their own config context (Docs/Design/RocksStrata section 31.5).
         ["SettingsEditor"] = ["WorldTestFixtures"],
         // MemoryFileSystem.h(AssetDatabase Tests — header only): the profile tests read layered JSON from memory.

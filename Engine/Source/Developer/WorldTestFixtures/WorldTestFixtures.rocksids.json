@@ -1776,6 +1776,48 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::PlacementFixtureBaseActor",
+      "id": "8a85924e66f4461e93897e22fa5b869c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacementFixtureFixedActor",
+      "id": "9f736d9ed77d4fcf83547d3e03a55f03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacementFixtureHiddenActor",
+      "id": "40b9f9a4cd504ec08ffadac5b7f02527",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacementFixtureOldActor",
+      "id": "dabf6fae776748a3ac38a259e2a51830",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacementFixturePlainActor",
+      "id": "5ef7992dac854556a7392e8cb6c92a9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacementFixtureZoneVolume",
+      "id": "8a5939f5189346f2ba83c5b2d3cab183",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::PrefabCacheActor",
       "id": "91fa04428f6d46358fb133c17461a329",
       "aliases": [],
