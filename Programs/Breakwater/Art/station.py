@@ -288,8 +288,13 @@ def station():
                 g.box((center, depth + face * 0.1, z), (width - 0.04, 0.045, 2.01), iron)
                 for edge in (-1, 1):
                     x = center + edge * (width / 2 - 0.18)
-                    g.tube((x, depth + face * 0.12, z + 0.85),
-                           (x, depth + face * 0.16, z + 0.85), 0.056, steel, 6)
+                    g.tube(
+                        (x, depth + face * 0.12, z + 0.85),
+                        (x, depth + face * 0.16, z + 0.85),
+                        0.056,
+                        steel,
+                        6,
+                    )
             for z in (4.3, 8.4, 12.5):
                 g.box((center, depth + face * 0.15, z), (width, 0.06, 0.19), rubber)
             if index == 0:
@@ -326,9 +331,34 @@ def equipment():
             g.box((x, 0.89, z), (0.42, 0.065, 0.33), gold)
     g.box((13.5, 0, 7.5), (4.96, 1.74, 0.39), iron)
     g.box((13.5, -0.91, 7.5), (2.4, 0.08, 0.13), ice)
+    # 관측소 정면의 패널 줄눈, 콘크리트 긴결재, 수직 리브와 상부 점검로.
+    for side in (-1, 1):
+        for x in (10.5, 16.5, 19.5, 22.5):
+            g.box((x * side, -0.89, 9.23), (0.39, 0.53, 18.46), wall)
+            g.box((x * side, -1.18, 9.23), (0.145, 0.08, 18.46), iron)
+            for h in range(1, 19, 3):
+                g.box((x * side, -1.22, h), (0.28, 0.10, 0.11), steel)
+        for h in range(1, 19, 2):
+            start = 15.8 if side > 0 and h < 8 else 9.2
+            g.box((side * (23 + start) / 2, -0.733, h), (23 - start, 0.028, 0.024), iron)
+            for x in range(10, 23, 2):
+                if x >= start:
+                    g.tube(
+                        (side * x, -0.722, h - 0.22), (side * x, -0.748, h - 0.22), 0.058, iron, 12
+                    )
+        rail(g, (side * 9.1, -1.6), (side * 22.9, -1.6), 17.63)
+        g.box((side * 16, -1.07, 17.55), (13.95, 1.36, 0.16), iron)
+        for h in (8.15, 8.45, 8.75):
+            g.tube((side * 9.45, -1.42, h), (side * 23, -1.42, h), 0.105, iron, 18)
+            for x in range(10, 23, 2):
+                g.tube((side * x, -1.42, h), (side * (x + 0.08), -1.42, h), 0.135, steel)
+        for x in (10, 16, 20, 22):
+            g.box((x * side, -1.15, 8.45), (0.11, 0.88, 1.04), primer)
+    g.box((0, -0.92, 18.49), (46, 0.36, 0.22), iron)
+    rail(g, (-22.9, -0.61), (22.9, -0.61), 19.4)
     # 벽면 숫자는 실제 돌출된 법랑 판으로 양쪽에서 읽게 둔다.
     for face in (-1, 1):
-        for segment, x in [("abcdef", -14.6), ("abc", -12.2)]:
+        for segment, x in [("abcdef", -12.2), ("abc", -14.6)]:
             for key, z in [("a", 12.7), ("d", 9.3)]:
                 if key in segment:
                     g.box((x * face, 0.76 * face, z), (1.84, 0.062, 0.31), ivory)
@@ -365,15 +395,26 @@ def equipment():
 def landscape():
     g = Batch("SM_Causeway")
     path = [(-25, -42), (-13, -31), (7.6, -14.6), (13.5, -5), (13.5, 0)]
-    for a, b in zip(path, path[1:]):
-        v = Vector(b) - Vector(a)
-        center = (Vector(a) + Vector(b)) * 0.5
-        g.box((*center, -0.27), (v.length + 0.12, 4.2, 0.52), slab, math.atan2(v.y, v.x))
+    # 굴절점의 좌우 가장자리와 난간이 같은 각의 이등분선에서 만나도록 자른다.
+    points = [Vector(p) for p in path]
+    normals = []
+    for a, b in zip(points, points[1:]):
+        tangent = (b - a).normalized()
+        normals.append(Vector((-tangent.y, tangent.x)))
+    joints = [normals[0]]
+    for a, b in zip(normals, normals[1:]):
+        joints.append((a + b) / (1 + a.dot(b)))
+    joints.append(normals[-1])
+    for i, (a, b) in enumerate(zip(points, points[1:])):
+        left, right = joints[i], joints[i + 1]
+        corners = [a - 2.1 * left, b - 2.1 * right, b + 2.1 * right, a + 2.1 * left]
+        g.loft([(*v, -0.53) for v in corners], [(*v, -0.01) for v in corners], slab)
         for side in (-1, 1):
-            offset = Vector((-v.y, v.x)).normalized() * (side * 1.92)
-            rail(g, Vector(a) + offset, Vector(b) + offset, 0)
-            for j in range(math.ceil(v.length / 4)):
-                x, y = Vector(a) + v.normalized() * (j * 4) + offset
+            start, end = a + left * (side * 1.92), b + right * (side * 1.92)
+            rail(g, start, end, 0)
+            spans = math.ceil((end - start).length / 4)
+            for j in range(spans):
+                x, y = start.lerp(end, j / spans)
                 g.tube((x, y, -12), (x, y, -0.28), 0.22, iron)
                 g.box((x, y, 1.1), (0.13, 0.13, 0.11), amber)
     g.finish()
