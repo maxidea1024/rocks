@@ -7,6 +7,7 @@
 #include <GraphView/GraphViewModelListener.h>
 #include <GraphView/GraphViewRead.h>
 #include <Localization/Text.h>
+#include <NodeGraph/GraphIdSource.h>
 
 namespace rocks::editor {
 
@@ -67,6 +68,11 @@ public:
     // 문서를 바꿀 수 없는지다: 문서 읽기 전용, 세션·mutator 고장, 닫힌 모델. 변경 통지가 없으므로
     // 화면은 몸짓을 시작할 때마다 묻는다.
     virtual bool IsReadOnly() const noexcept = 0;
+
+    // 새 노드·edge id를 내는 공급자다(노드 생성 메뉴의 AddNode — 11.4.7절 NG5e1). 문서의 mutator가
+    // 쓰는 것과 같은 공급자라 시험·template의 결정적 id가 메뉴에서도 이어진다. 닫힌 모델은
+    // null이다. 반환 참조는 다음 변경 호출·닫힘 전까지만 쓴다.
+    virtual nodegraph::GraphIdSource* Ids() noexcept = 0;
 
     // 통지 구독이다. 발행 중 추가는 다음 발행부터, 제거는 즉시다. 오류: 이미 있음 AlreadyExists,
     // 할당 실패 OutOfMemory.

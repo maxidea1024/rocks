@@ -1,0 +1,98 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <NodeGraph/GraphCommand.h>
+#include <NodeGraph/GraphIdSource.h>
+#include <NodeGraph/GraphSchema.h>
+
+// 노드 생성 메뉴의 항목 모으기·명령 만들기다(Docs/Design/NodeGraph 11.4절 NG5e 세부 GD-V44–GD-V48,
+// UE GetGraphContextActions·FEdGraphSchemaAction_NewNode). 화면 없이 돈다: 화면은 모은 항목을
+// 보이고(검색 점수는 GraphActionSearch.h), 고른 항목의 명령을 모델에 Execute 하나로 보낸다.
+//
+// 사용 예(빈 곳 오른쪽 클릭):
+//   GraphMenuQuery query;
+//   query.view = &view;
+//   query.graph = graphId;
+//   query.position = clickPoint;
+//   Array<GraphActionEntry> actions(scratch);
+//   if (auto collected = CollectGraphActions(query, scratch, actions); !collected) { ... }
+//   GraphCommandList commands(scratch);
+//   auto built = BuildGraphActionCommands(query, actions[chosen], ids, scratch, commands);
+//
+// 수명: 항목의 문자열은 등록 서술·schema 정적 data를 빌린다 — 등록표가 바뀌기 전까지만 쓴다.
+namespace rocks::nodegraph {
+
+// 메뉴 항목 종류다.
+enum class GraphActionKind : uint8 {
+    // 등록 노드 종류 하나를 더한다(공통 층이 명령을 만든다).
+    NodeType,
+    // 도메인 항목이다(schema BuildMenuActionCommands가 명령을 만든다).
+    Domain
+};
+
+// 메뉴 항목 하나다(UE FEdGraphSchemaAction).
+struct GraphActionEntry {
+    GraphActionKind kind = GraphActionKind::NodeType;
+    StringView displayName;
+    // 분류 경로다("A|B").
+    StringView category;
+    StringView keywords;
+    StringView tooltip;
+    // 정렬 묶음이다(큰 값이 먼저). 노드 종류 항목은 0이다.
+    int32 grouping = 0;
+    // NodeType 항목의 종류다.
+    Name nodeType;
+    // Domain 항목의 schema 번호다.
+    uint32 domainAction = 0;
+    // 모은 순서다(정렬의 마지막 기준 — 결정적 순서).
+    uint32 order = 0;
+};
+
+// 메뉴 거르기 판정에 쓰는 시험 노드 id다(문서에 넣지 않는다 — 무작위 v4·seed 발급 id와 겹치지
+// 않는 값).
+inline constexpr Guid GraphActionProbeNodeId{0xffffffffffffffffull, 0xffffffffffffffffull};
+
+// 입력 핀에서 끈 메뉴의 새 노드를 그 노드 왼쪽으로 미는 거리다(UE FEdGraphSchemaAction_NewNode
+// NodeDistance 60).
+inline constexpr float GraphActionPushDistance = 60.0f;
+
+// 새 노드 자리의 격자 맞춤 크기다(GD-V5 맞춤 크기 16 — UE SnapToGrid(GridSnapSize)).
+inline constexpr float GraphActionSnap = 16.0f;
+
+// query 문맥의 메뉴 항목을 정렬해 out에 담는다(out은 먼저 비운다 — GD-V45·GD-V46). 담는 것:
+// 문서 도메인의 등록 종류와 공통 재경유 가운데 menu.displayName이 비지 않은 것(하위 그래프 경계·
+// 접기 종류, 문서에 이미 있는 SinglePerDocument 종류는 뺀다 — fromPins가 있으면 첫 핀과 이을 수
+// 있는 핀이 있는 종류만 — 기준은 자동 잇기가 받는 판정과 같다), 그리고 schema CollectMenuActions의
+// 도메인 항목. 시험 노드 판정의 할당 밖 실패(동적 핀 함수 실패 등)는 그 종류를 빼고 Warning 하나로
+// 모아 남긴다.
+//
+// 인자: query.view는 이 호출 동안만 읽는다. scratch는 핀 목록·판정 임시 할당과 out 저장에 쓴다.
+// 오류: query.view가 null이거나 그래프가 없으면 InvalidArgument, 할당 실패, schema hook의 오류.
+// 실패하면 out은 빈다.
+ROCKS_NODEGRAPHTOOLS_API Result<void> CollectGraphActions(const GraphMenuQuery& query,
+                                                          Allocator& scratch,
+                                                          Array<GraphActionEntry>& out) noexcept;
+
+// 항목을 메뉴 순서로 정렬한다(grouping 내림차순 → 분류 경로 → 이름, 문자열은 ASCII 대소문자 무시
+// 뒤 byte 비교 → 모은 순서 — UE AlphabeticalNodeCompare).
+ROCKS_NODEGRAPHTOOLS_API void SortGraphActions(Span<GraphActionEntry> entries) noexcept;
+
+// 고른 항목의 명령을 out에 덧붙인다(GD-V48). NodeType: 새 id 하나로 AddNode(서술 버전·빈 속성, 자리
+// = query.position — 첫 끈 핀이 입력 핀이고 그 노드와 가로 거리가 GraphActionPushDistance 미만이면
+// 그 노드 x − GraphActionPushDistance, 그다음 GraphActionSnap 맞춤)와 끈 핀마다 자동 잇기(새 노드
+// 핀을 순서대로 보며 막힘 없이 이을 수 있는 첫 핀과 잇는다. 판정이 끈 핀 쪽 기존 간선을 바꾸는
+// 것이면 사이에 끼운다 — 끈 입력 핀이면 기존 출처 → 새 노드 입력, 끈 출력 핀이면 새 노드 출력 →
+// 기존 첫 대상을 먼저 잇는다. 변환 노드 판정은 쓰지 않는다 — UE AutowireNewNode·InsertNewNode).
+// 잇지 못한 끈 핀은 Info, 핀 목록을 모르는 종류(노드만 더함)는 Warning으로 남긴다. Domain: schema
+// BuildMenuActionCommands.
+//
+// 오류: query.view null·그래프 없음 InvalidArgument, 항목 종류가 등록되어 있지 않으면 NotFound,
+// ids·out·할당 오류, schema hook의 오류. 실패하면 out에 이미 더한 명령이 남을 수 있다(호출자는
+// 목록을 버린다).
+ROCKS_NODEGRAPHTOOLS_API Result<void>
+BuildGraphActionCommands(const GraphMenuQuery& query, const GraphActionEntry& entry,
+                         GraphIdSource& ids, Allocator& scratch, GraphCommandList& out) noexcept;
+
+} // namespace rocks::nodegraph

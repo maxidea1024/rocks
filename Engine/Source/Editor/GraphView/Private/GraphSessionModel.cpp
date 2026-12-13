@@ -338,6 +338,10 @@ bool GraphSessionModel::IsReadOnly() const noexcept {
     return document == nullptr || document->IsReadOnly();
 }
 
+nodegraph::GraphIdSource* GraphSessionModel::Ids() noexcept {
+    return session_ != nullptr ? &session_->Ids() : nullptr;
+}
+
 void GraphSessionModel::OnGraphEdited(const GraphEditSession& session,
                                       const nodegraph::GraphChangeBatch& batch) noexcept {
     (void)session;

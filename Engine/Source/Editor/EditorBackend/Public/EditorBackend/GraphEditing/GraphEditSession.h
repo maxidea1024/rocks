@@ -59,6 +59,12 @@ public:
         return binding_;
     }
 
+    // mutator가 쓰는 id 공급자다(binding.ids, 없으면 세션의 RandomGraphIdSource). 화면의 노드 생성
+    // 메뉴가 새 노드 id를 여기서 받는다. 세션 수명 동안 유효하다.
+    nodegraph::GraphIdSource& Ids() noexcept {
+        return binding_.ids != nullptr ? *binding_.ids : randomIds_;
+    }
+
     // 그래프 문서 revision이다(mutator — 문서 revision과 다르다. 명령의 expected revision은 문서
     // revision이다).
     uint64 GraphRevision() const noexcept {

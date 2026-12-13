@@ -22,16 +22,19 @@
 #include <Localization/Text.h>
 #include <NodeGraph/GraphConnectCheck.h>
 #include <NodeGraph/GraphDiagnostic.h>
+#include <NodeGraphTools/GraphActions.h>
 #include <UiCore/Element.h>
 
 namespace rocks::ui {
 
+class MenuAnchor;
 class TextShaper;
 
 } // namespace rocks::ui
 
 namespace rocks::editor {
 
+class GraphActionMenu;
 class GraphNodeElement;
 class GraphNodeLayer;
 class GraphOverlayLayer;
@@ -44,8 +47,9 @@ class GraphWireLayer;
 // 보기. 그래프를 바꾸면 그래프별 보기 상태(GraphViewStates)를 저장하고 꺼낸다(처음이면 크기가
 // 정해진 뒤 전체 보기). 지금 그래프가 문서에서 사라지면 부모 또는 주 그래프로 돌아간다.
 //
-// 오른쪽 버튼을 움직임 문턱(PointerDragThreshold, 창 px) 안에서 떼면 문맥 메뉴 요청
-// (SetOnContextMenu — NG5e 노드 메뉴)이다. 끈 뒤 떼면 커서를 누른 그래프 점의 지금 자리(패널 안으로
+// 오른쪽 버튼을 움직임 문턱(PointerDragThreshold, 창 px) 안에서 떼면 문맥 메뉴 요청이다 — 처리기
+// (SetOnContextMenu)가 있으면 처리기, 없으면 빈 곳·연결선 위에서 노드 생성 메뉴(OpenActionMenu —
+// NG5e)를 연다. 끈 뒤 떼면 커서를 누른 그래프 점의 지금 자리(패널 안으로
 // 자름)에 둔다(UE SoftwareCursorPosition).
 //
 // 노드(NG5b): 지금 그래프의 노드마다 GraphNodeElement를 노드 층에 둔다(GD-V17). 통지 콜백은 바뀐
@@ -67,9 +71,9 @@ class GraphWireLayer;
 // 연결 drag(NG5d1): 핀을 누르면(수식키 없음·편집 가능) 그 핀에서 바로 연결 drag다. 미리보기 선이
 // 커서를 따르고, 커서 아래 핀을 대상으로 판정(NodeGraph CheckConnection)해 피드백
 // 상자(아이콘·문구)를 커서 옆에 띄우며, 이을 수 없는 핀을 흐리게 그린다. 대상 핀에 놓으면 Execute
-// 하나(Create Pin Link)로 잇고, 핀 밖에 놓으면 drop 처리기(SetOnConnectionDrop — NG5e 노드 메뉴)를
-// 부른다. Esc·capture 상실·모델 닫힘은 버린다(문서는 끌기 전 그대로 — 옮기기는 누를 때 끊은 것을
-// 되돌린다).
+// 하나(Create Pin Link)로 잇고, 핀 밖에 놓으면 drop 처리기(SetOnConnectionDrop)를, 처리기가 없으면
+// 끈 핀으로 노드 생성 메뉴(NG5e)를 부른다. Esc·capture 상실·모델 닫힘은 버린다(문서는 끌기 전
+// 그대로 — 옮기기는 누를 때 끊은 것을 되돌린다).
 //
 // 수식키(NG5d2): Alt 핀은 그 핀의 연결을 모두 끊고(Break Pin Links), Ctrl 핀은 연결을 끊어 건너편
 // 핀들에서 끌며(옮기기 — bracket, 놓으면 undo 하나, 취소하면 원래대로), Shift 핀은 끊지 않고
@@ -136,6 +140,8 @@ public:
     // 보기 변경 알림이다. 첫 전체 보기는 배치(Arrange) 안에서 알린다 — 처리기는 이 캔버스를 다시
     // 배치하지 말고 표시만 갱신한다(다른 요소의 무효화는 된다).
     void SetOnViewChanged(ViewChangedHandler&& handler) noexcept;
+    // 오른쪽 클릭(drag 없이 뗌) 처리기다. 처리기가 있으면 내장 노드 생성 메뉴 대신 처리기를
+    // 부른다(호스트 대체 — GD-V49). 빈 처리기를 넣으면 내장 메뉴로 돌아간다. 캔버스가 쥔다.
     void SetOnContextMenu(ContextMenuHandler&& handler) noexcept;
 
     // 오른쪽 버튼 pan 중인지다.
@@ -243,8 +249,8 @@ public:
     //   canvas->SetOnSelectionChanged(GraphCanvas::SelectionChangedHandler::CreateLambda(
     //       [this]() noexcept { RefreshDetails(); }));
     void SetOnSelectionChanged(SelectionChangedHandler&& handler) noexcept;
-    // 연결 drag를 핀 밖에 놓을 때의 처리기다(GD-V30 — NG5e가 노드 메뉴를 띄운다). 처리기가 없으면
-    // 그런 drop은 아무것도 하지 않고 "새 노드" 피드백도 없다. 처리기는 연결 drag 상태를 비운 뒤
+    // 연결 drag를 핀 밖에 놓을 때의 처리기다(GD-V30). 처리기가 있으면 내장 노드 생성 메뉴 대신
+    // 처리기를 부른다(호스트 대체 — GD-V49). 처리기는 연결 drag 상태를 비운 뒤
     // 불린다 — 캔버스를 바꿔도 된다. 캔버스가 쥔다.
     //
     // 사용 예:
@@ -253,6 +259,26 @@ public:
     //           OpenNodeMenu(graphPoint, pins);
     //       }));
     void SetOnConnectionDrop(ConnectionDropHandler&& handler) noexcept;
+
+    // 노드 생성 메뉴(Docs/Design/NodeGraph 11.4.7절 GD-V49 — UE SGraphEditorActionMenu)를
+    // graphPoint의 패널 자리에 연다. 항목은 지금 그래프·끈 핀(fromPins — 빈 곳이면 빈 목록)으로
+    // 모은다 (CollectGraphActions). 고르면 메뉴를 닫고 명령을 Execute 하나(제목 "Add Node" — 도메인
+    // 항목은 항목 이름)로 보내 새 노드를 선택한다. 오른쪽 클릭(처리기 없음)·핀 밖 연결 drop(처리기
+    // 없음)이 부르고, 호스트가 직접 불러도 된다. 열려 있으면 닫고 다시 연다. 메뉴가 열린 동안 모델
+    // 통지(자기 변경 포함)가 오거나 그래프가 바뀌면 닫는다. 오류: 모델·anchor 없음 NotReady, 읽기
+    // 전용 Unsupported(Info 로그), 읽기·모으기·열기 오류(Warning 로그).
+    //
+    // 사용 예(도구 막대 "Add Node" 단추 — 보기 가운데에 연다):
+    //   (void)canvas->OpenActionMenu(canvas->View().PanelToGraph(size * 0.5f), {});
+    Result<void> OpenActionMenu(Vec2 graphPoint, Span<const GraphPinRef> fromPins,
+                                uint32 user = 0) noexcept;
+    // 노드 생성 메뉴를 닫는다(열려 있지 않으면 아무것도 하지 않는다). SetModel·SetGraph·모델 통지·
+    // 모델 닫힘도 부른다.
+    void CloseActionMenu() noexcept;
+    // 노드 생성 메뉴가 열려 있는지다.
+    bool ActionMenuOpen() const noexcept;
+    // 열린 노드 생성 메뉴다(닫혀 있으면 null — 시험·진단).
+    GraphActionMenu* OpenedActionMenu() const noexcept;
 
     // 연결 drag 중인지다(진단·시험).
     bool ConnectDragOpen() const noexcept {
@@ -474,6 +500,16 @@ private:
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
     void OnModelClosed() noexcept override;
 
+    // 내장 노드 생성 메뉴를 열 수 있는지다(anchor·편집 가능한 모델).
+    bool ActionMenuAvailable() const noexcept;
+    // 핀 밖 drop이 새 노드를 놓을 수 있는지다(drop 처리기 또는 내장 메뉴 — "Place a new node."
+    // 피드백).
+    bool CanPlaceNode() const noexcept;
+    // 메뉴 anchor factory다(menuEntries_를 복사한 GraphActionMenu).
+    Result<SharedPtr<ui::Element>> MakeActionMenu() noexcept;
+    // 메뉴 항목을 실행한다(메뉴를 닫고 명령을 만들어 Execute — 실패는 Warning).
+    void ChooseAction(const nodegraph::GraphActionEntry& entry) noexcept;
+
     // 창 좌표 점의 로컬 좌표다(역변환이 없으면 비어 있다).
     Optional<Vec2> Local(Vec2 windowPoint) const noexcept;
     bool ControlDown(uint32 user) const noexcept;
@@ -596,6 +632,8 @@ private:
     Optional<GraphPinRef> connectTarget_;
     Array<nodegraph::ConnectCheck> connectChecks_;
     Array<uint8> connectMessages_;
+    // connectMessages_와 같은 차례의 표시 문구다(도메인 사유는 schema 문구 원문 — GD-V50).
+    Array<Text> connectTexts_;
     bool connectStale_ = false;
     // 연결 drag가 옮기기 bracket을 쥐었다(놓으면 commit, 그 밖의 끝은 되돌림 — GD-V41·GD-V42).
     bool connectMove_ = false;
@@ -606,6 +644,12 @@ private:
     // 이 drag에서 피드백 상자 만들기 실패 Warning을 이미 남겼다.
     bool connectFeedbackWarned_ = false;
     ConnectionDropHandler onConnectionDrop_;
+    // 노드 생성 메뉴(NG5e1)다: 문맥 메뉴 자리 anchor(원점에 크기 0), 연 그래프 점, 끈 핀, 열기
+    // 직전에 모아 factory가 복사해 가는 항목.
+    SharedPtr<ui::MenuAnchor> actionAnchor_;
+    Vec2 menuGraphPoint_{};
+    Array<GraphPinRef> menuPins_;
+    Array<nodegraph::GraphActionEntry> menuEntries_;
 };
 
 } // namespace rocks::editor

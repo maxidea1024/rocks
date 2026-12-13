@@ -54,6 +54,7 @@ public:
     bool CanUndo() const noexcept override;
     bool CanRedo() const noexcept override;
     bool IsReadOnly() const noexcept override;
+    nodegraph::GraphIdSource* Ids() noexcept override;
 
     // undo 쪽·redo 쪽 patch 수다(시험·진단).
     usize UndoCount() const noexcept {

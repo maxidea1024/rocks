@@ -1,4 +1,5 @@
 #include "../Private/GraphConnectFeedback.h"
+#include "../Private/GraphGallerySchema.h"
 
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
@@ -16,6 +17,7 @@ using editor::ConnectMessageFor;
 using editor::ConnectMessageIcon;
 using editor::ConnectMessageText;
 using editor::GraphConnectIcon;
+using editor::GraphConnectLine;
 using editor::GraphConnectMessage;
 using nodegraph::ConnectAction;
 using nodegraph::ConnectBlock;
@@ -93,27 +95,61 @@ TEST(GraphView_ConnectFeedbackMessages) {
 
 TEST(GraphView_ConnectFeedbackRows) {
     SystemAllocator allocator;
-    Array<GraphConnectMessage> rows(allocator);
+    Array<GraphConnectLine> rows(allocator);
 
     // 같은 문구는 한 줄이고 처음 나온 순서다. MissingEnd는 줄이 없다.
     const ConnectCheck checks[] = {Verdict(ConnectAction::Make), Blocked(ConnectBlock::MissingEnd),
                                    Verdict(ConnectAction::Deny, false),
                                    Verdict(ConnectAction::Make)};
-    REQUIRE(BuildConnectFeedback(checks, true, false, rows));
+    REQUIRE(BuildConnectFeedback(checks, true, false, nullptr, rows));
     REQUIRE(rows.Size() == 2);
-    CHECK(rows[0] == GraphConnectMessage::Connect);
-    CHECK(rows[1] == GraphConnectMessage::Incompatible);
+    CHECK(rows[0].message == GraphConnectMessage::Connect);
+    CHECK(rows[0].text.SourcePattern() == "Connect");
+    CHECK(rows[1].message == GraphConnectMessage::Incompatible);
 
     // 대상 핀이 있는데 판정이 없으면(시작 핀 자신) 줄이 없다 — 처리기가 있어도.
-    REQUIRE(BuildConnectFeedback({}, true, true, rows));
+    REQUIRE(BuildConnectFeedback({}, true, true, nullptr, rows));
     CHECK(rows.IsEmpty());
 
     // 대상이 없으면 처리기가 있을 때만 "새 노드" 한 줄이다(판정은 보지 않는다).
-    REQUIRE(BuildConnectFeedback(checks, false, true, rows));
+    REQUIRE(BuildConnectFeedback(checks, false, true, nullptr, rows));
     REQUIRE(rows.Size() == 1);
-    CHECK(rows[0] == GraphConnectMessage::PlaceNode);
-    REQUIRE(BuildConnectFeedback(checks, false, false, rows));
+    CHECK(rows[0].message == GraphConnectMessage::PlaceNode);
+    CHECK(rows[0].text.SourcePattern() == "Place a new node.");
+    REQUIRE(BuildConnectFeedback(checks, false, false, nullptr, rows));
     CHECK(rows.IsEmpty());
+}
+
+TEST(GraphView_ConnectFeedbackDomainReason) {
+    // 도메인 거부 사유(11.4.7절 GD-V50): schema 문구가 있으면 그 원문 줄, 없으면 근사 문구다.
+    SystemAllocator allocator;
+    editor::GraphGallerySchema schema;
+    Array<GraphConnectLine> rows(allocator);
+    ConnectCheck reasoned = Verdict(ConnectAction::Deny, false);
+    reasoned.verdict.reasonCode = editor::GraphGalleryFlowMismatchReason;
+    ConnectCheck unknown = Verdict(ConnectAction::Deny, true);
+    unknown.verdict.reasonCode = 77;
+    ConnectCheck sameNode = reasoned;
+    sameNode.sameNode = true;
+    const ConnectCheck checks[] = {reasoned, reasoned, unknown, sameNode};
+    REQUIRE(BuildConnectFeedback(checks, true, false, &schema, rows));
+    REQUIRE(rows.Size() == 3);
+    // 같은 사유는 한 줄이다.
+    CHECK(rows[0].message == GraphConnectMessage::DomainReason);
+    CHECK(rows[0].reasonCode == editor::GraphGalleryFlowMismatchReason);
+    CHECK(rows[0].text.SourcePattern() == "Flow pins only connect to flow pins");
+    CHECK(ConnectMessageIcon(rows[0].message) == GraphConnectIcon::Denied);
+    // schema가 모르는 사유는 근사 문구다.
+    CHECK(rows[1].message == GraphConnectMessage::Denied);
+    CHECK(rows[1].text.SourcePattern() == "Cannot connect these pins");
+    // 같은 노드는 기본 규칙 문구가 앞선다.
+    CHECK(rows[2].message == GraphConnectMessage::SameNode);
+
+    // schema가 없으면 사유를 풀지 않는다.
+    REQUIRE(
+        BuildConnectFeedback(Span<const ConnectCheck>(&reasoned, 1), true, false, nullptr, rows));
+    REQUIRE(rows.Size() == 1);
+    CHECK(rows[0].message == GraphConnectMessage::Incompatible);
 }
 
 } // namespace graph_connect_feedback_tests_file

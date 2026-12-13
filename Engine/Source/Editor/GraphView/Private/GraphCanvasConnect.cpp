@@ -86,7 +86,7 @@ Text GraphCanvas::ConnectFeedbackText(usize index) const noexcept {
         return Text();
     }
 
-    return ConnectMessageText(static_cast<GraphConnectMessage>(connectMessages_[index]));
+    return index < connectTexts_.Size() ? connectTexts_[index].Clone() : Text();
 }
 
 bool GraphCanvas::IsPinDimmed(const GraphPinRef& pin) const noexcept {
@@ -407,6 +407,10 @@ void GraphCanvas::UpdateConnectTarget(const Optional<GraphPinRef>& target, bool 
 
     connectTarget_ = target;
     connectChecks_.Clear();
+    Array<GraphConnectLine> lines(allocator_);
+    Result<void> built = Result<void>::Success();
+    // 도메인 거부 사유는 읽기 안에서 schema로 푼다(GD-V50 — 읽지 못하면 근사 문구).
+    bool builtInRead = false;
     if (target && model_.Get() != nullptr) {
         auto read = model_->Read();
         if (!read) {
@@ -444,26 +448,39 @@ void GraphCanvas::UpdateConnectTarget(const Optional<GraphPinRef>& target, bool 
                     break;
                 }
             }
+
+            const nodegraph::GraphSchema* schema =
+                read.Value().Registry().FindSchema(read.Value().Document().domain);
+            built =
+                BuildConnectFeedback(connectChecks_.View(), true, CanPlaceNode(), schema, lines);
+            builtInRead = true;
         }
     }
 
-    Array<GraphConnectMessage> messages(allocator_);
-    if (auto built = BuildConnectFeedback(connectChecks_.View(), static_cast<bool>(target),
-                                          onConnectionDrop_.IsBound(), messages);
-        !built) {
+    if (!builtInRead) {
+        built = BuildConnectFeedback(connectChecks_.View(), static_cast<bool>(target),
+                                     CanPlaceNode(), nullptr, lines);
+    }
+
+    if (!built) {
         Log::Warning(LogGraphView,
                      "A graph canvas could not build its connection feedback ({Error})",
                      ErrorCodeName(built.Error()));
     }
 
     connectMessages_.Clear();
-    if (auto reserved = connectMessages_.TryReserve(messages.Size()); !reserved) {
+    connectTexts_.Clear();
+    const bool reserved =
+        connectMessages_.TryReserve(lines.Size()) && connectTexts_.TryReserve(lines.Size());
+    if (!reserved) {
         Log::Warning(LogGraphView,
-                     "A graph canvas could not keep its connection feedback ({Error})",
-                     ErrorCodeName(reserved.Error()));
+                     "A graph canvas could not keep its connection feedback (OutOfMemory)");
+        connectMessages_.Clear();
+        connectTexts_.Clear();
     } else {
-        for (const GraphConnectMessage message : messages) {
-            (void)connectMessages_.TryPushBack(static_cast<uint8>(message));
+        for (GraphConnectLine& line : lines) {
+            (void)connectMessages_.TryPushBack(static_cast<uint8>(line.message));
+            (void)connectTexts_.TryPushBack(Move(line.text));
         }
     }
 
@@ -493,8 +510,8 @@ void GraphCanvas::RebuildConnectFeedback() noexcept {
         }
 
         const float textSize = ui::ToolTipTextSize(*this);
-        for (const uint8 value : connectMessages_) {
-            const auto message = static_cast<GraphConnectMessage>(value);
+        for (usize index = 0; index < connectMessages_.Size(); ++index) {
+            const auto message = static_cast<GraphConnectMessage>(connectMessages_[index]);
             auto row = SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_,
                                                           ui::StackDirection::Horizontal);
             auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
@@ -509,8 +526,7 @@ void GraphCanvas::RebuildConnectFeedback() noexcept {
             }
 
             icon.Value()->SetDesiredSize(ui::icons::Icon16);
-            auto label =
-                ui::MakePlainLabel(allocator_, shaper_, ConnectMessageText(message), textSize);
+            auto label = ui::MakePlainLabel(allocator_, shaper_, connectTexts_[index], textSize);
             if (!label) {
                 return Result<SharedPtr<ui::Element>>::Failure(label.Error());
             }
@@ -648,6 +664,7 @@ void GraphCanvas::DiscardConnect() noexcept {
     connectTarget_.Reset();
     connectChecks_.Clear();
     connectMessages_.Clear();
+    connectTexts_.Clear();
     connectStale_ = false;
     if (!had) {
         return;
@@ -704,7 +721,7 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
     }
 
     if (hit.kind != GraphHitKind::Pin) {
-        // 핀 밖이다: drop 처리기(노드 메뉴 — NG5e)다. 처리기가 없으면 아무것도 하지 않는다.
+        // 핀 밖이다: drop 처리기가 있으면 처리기, 없으면 끈 핀으로 노드 생성 메뉴다(NG5e).
         // 옮기기는 끊기를 commit한 뒤 부른다(GD-V41 — UE도 끊긴 뒤 메뉴).
         const Vec2 graphPoint = view_.PanelToGraph(local);
         const bool stale = connectStale_;
@@ -716,7 +733,7 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
             return;
         }
 
-        if (!onConnectionDrop_.IsBound()) {
+        if (!CanPlaceNode()) {
             return;
         }
 
@@ -725,7 +742,13 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
             return;
         }
 
-        onConnectionDrop_.Execute(graphPoint, pins.View());
+        // 처리기가 있으면 그것(호스트 대체), 없으면 노드 생성 메뉴다(11.4.7절 GD-V49).
+        if (onConnectionDrop_.IsBound()) {
+            onConnectionDrop_.Execute(graphPoint, pins.View());
+            return;
+        }
+
+        (void)OpenActionMenu(graphPoint, pins.View(), pressUser_);
         return;
     }
 

@@ -4,12 +4,15 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <NodeGraph/GraphDocument.h>
+#include <NodeGraph/GraphMenu.h>
+#include <NodeGraph/GraphMenuSink.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 
 // 도메인 그래프 schema다(Docs/Design/NodeGraph 7·8.6절). schema는 정책만 맡는다(GD9). 지금
-// 있는 것: 도메인 식별·핀 타입 표·의미 정규화(NG0), 연결 판정·기본 노드·검증(NG1). 붙여넣기 허용은
-// NG2, 메뉴·drop은 NG5에서 더한다(14절).
+// 있는 것: 도메인 식별·핀 타입 표·의미 정규화(NG0), 연결 판정·기본 노드·검증(NG1), 붙여넣기
+// 허용(NG2), 노드 메뉴 항목·거부 사유 문구(NG5e1 — 11.4절 NG5e 세부). 자산 drop은 쓰는 단계에서
+// 더한다(14절).
 namespace rocks::nodegraph {
 
 class SemanticNodeWriter;
@@ -127,6 +130,36 @@ public:
     // 같은 문서 붙여넣기에서 바깥 간선(조각 노드와 밖 노드 사이)을 다시 이을지다. 기본은 거짓(끊기
     // — UE와 같다)이다.
     virtual bool AllowExternalEdgeReconnect() const noexcept;
+
+    // 노드 메뉴에 도메인 항목을 더한다(11.4절 NG5e 세부 GD-V45 — 예: 머티리얼 "Promote to
+    // Parameter"). 등록 노드 종류 항목은 공통 층(NodeGraphTools CollectGraphActions)이 모으므로
+    // 여기서 더하지 않는다. 기본은 아무것도 더하지 않는다.
+    //
+    // 사용 예:
+    //   Result<void> CollectMenuActions(const GraphMenuQuery& query,
+    //                                   GraphMenuSink& sink) const noexcept override {
+    //       if (query.fromPins.Size() != 1) { return Result<void>::Success(); }
+    //       return sink.Add({.displayName = "Promote to Parameter", .grouping = 1,
+    //                        .action = PromoteAction});
+    //   }
+    //
+    // 오류: sink의 오류를 그대로 돌려준다(메뉴는 열지 않는다).
+    virtual Result<void> CollectMenuActions(const GraphMenuQuery& query,
+                                            GraphMenuSink& sink) const noexcept;
+
+    // 고른 도메인 항목(action — CollectMenuActions가 준 번호)의 명령을 out에 덧붙인다. 새 노드 id는
+    // ids에서 받는다. 명령은 화면이 Execute 하나로 보낸다(undo 하나). 기본은 NotFound다(항목을
+    // 더하지 않는 schema).
+    //
+    // 오류: 모르는 action NotFound, ids·out의 오류.
+    virtual Result<void> BuildMenuActionCommands(const GraphMenuQuery& query, uint32 action,
+                                                 GraphIdSource& ids,
+                                                 GraphCommandList& out) const noexcept;
+
+    // CanConnect가 준 거부·경고 사유(reasonCode)의 영어 문구다(11.4절 NG5e 세부 GD-V50 — 연결 drag
+    // 피드백). 모르는 코드면 빈 문구다(화면은 공통 근사 문구를 쓴다). 문구 data는 schema 등록
+    // 동안 산다. 기본은 늘 빈 문구다.
+    virtual StringView ConnectReasonMessage(uint32 reasonCode) const noexcept;
 };
 
 } // namespace rocks::nodegraph

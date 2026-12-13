@@ -4,10 +4,12 @@
 #include <Core/Optional.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphConnectCheck.h>
+#include <NodeGraph/GraphSchema.h>
 
 // 연결 drag 피드백 줄 고르기다(Docs/Design/NodeGraph 11.4절 NG5d GD-V28 — UE
 // FDragConnection::HoverTargetChanged). 글꼴 없이 시험하도록 문구는 열거값으로 고르고 Text·아이콘은
-// 따로 푼다.
+// 따로 푼다. 도메인 거부 사유(schema ConnectReasonMessage — NG5e GD-V50)는 그 문구를 Text 원문으로
+// 쥔다.
 namespace rocks::editor {
 
 // 피드백 줄 하나의 문구다.
@@ -42,8 +44,18 @@ enum class GraphConnectMessage : uint8 {
     ConversionExists,
     // 막힘 GraphFull — "The graph is full".
     GraphFull,
-    // 대상 핀 없음·drop 처리기 있음 — "Place a new node.".
-    PlaceNode
+    // 대상 핀 없음·새 노드를 놓을 수 있음(drop 처리기 또는 노드 생성 메뉴) — "Place a new node.".
+    PlaceNode,
+    // Deny이고 schema가 사유 문구를 준다(GD-V50 — 문구는 GraphConnectLine::text).
+    DomainReason
+};
+
+// 피드백 줄 하나다. text는 표시 문구다(DomainReason이면 schema 문구 원문, 아니면
+// ConnectMessageText). reasonCode는 DomainReason의 사유 번호다(그 밖은 0 — 같은 사유는 한 줄).
+struct GraphConnectLine {
+    GraphConnectMessage message = GraphConnectMessage::Connect;
+    uint32 reasonCode = 0;
+    Text text;
 };
 
 // 피드백 줄의 아이콘 종류다(캔버스가 SVG·tint로 푼다).
@@ -65,9 +77,11 @@ GraphConnectIcon ConnectMessageIcon(GraphConnectMessage message) noexcept;
 Text ConnectMessageText(GraphConnectMessage message) noexcept;
 
 // 피드백 줄을 out에 만든다. 대상 핀이 있으면(hasTarget) 판정마다 문구(같은 문구는 한 줄 — 처음 나온
-// 순서), 없으면 drop 처리기가 있을 때 PlaceNode 한 줄, 아니면 빈 목록이다. 오류: 할당 실패(out은
-// 비운 채다).
+// 순서), 없으면 새 노드를 놓을 수 있을 때(placeNode) PlaceNode 한 줄, 아니면 빈 목록이다. schema가
+// 있으면 같은 노드가 아닌 Deny의 reasonCode를 ConnectReasonMessage로 풀어 문구가 있으면
+// DomainReason 줄로 보인다(같은 사유 번호는 한 줄). 오류: 할당 실패(out은 비운 채다).
 Result<void> BuildConnectFeedback(Span<const nodegraph::ConnectCheck> checks, bool hasTarget,
-                                  bool dropHandler, Array<GraphConnectMessage>& out) noexcept;
+                                  bool placeNode, const nodegraph::GraphSchema* schema,
+                                  Array<GraphConnectLine>& out) noexcept;
 
 } // namespace rocks::editor

@@ -60,6 +60,7 @@ GraphConnectIcon ConnectMessageIcon(GraphConnectMessage message) noexcept {
         return GraphConnectIcon::Conversion;
     case GraphConnectMessage::PlaceNode:
         return GraphConnectIcon::PlaceNode;
+    case GraphConnectMessage::DomainReason:
     case GraphConnectMessage::SameNode:
     case GraphConnectMessage::Incompatible:
     case GraphConnectMessage::Denied:
@@ -115,6 +116,9 @@ Text ConnectMessageText(GraphConnectMessage message) noexcept {
                         "The conversion node already exists in this document"));
     case GraphConnectMessage::GraphFull:
         return Text(Loc("GraphView.ConnectFeedback.GraphFull", "The graph is full"));
+    case GraphConnectMessage::DomainReason:
+        // 사유 문구는 줄이 쥔다(GraphConnectLine::text) — 열거값만으로는 근사 문구다.
+        return Text(Loc("GraphView.ConnectFeedback.Denied", "Cannot connect these pins"));
     case GraphConnectMessage::PlaceNode:
         break;
     }
@@ -123,19 +127,30 @@ Text ConnectMessageText(GraphConnectMessage message) noexcept {
 }
 
 Result<void> BuildConnectFeedback(Span<const nodegraph::ConnectCheck> checks, bool hasTarget,
-                                  bool dropHandler, Array<GraphConnectMessage>& out) noexcept {
+                                  bool placeNode, const nodegraph::GraphSchema* schema,
+                                  Array<GraphConnectLine>& out) noexcept {
     out.Clear();
-    if (!hasTarget) {
-        if (!dropHandler) {
-            return Result<void>::Success();
+    const auto push = [&out](GraphConnectMessage message, uint32 reasonCode,
+                             Text&& text) noexcept -> Result<void> {
+        for (const GraphConnectLine& existing : out) {
+            if (existing.message == message && existing.reasonCode == reasonCode) {
+                return Result<void>::Success();
+            }
         }
 
-        if (auto pushed = out.TryPushBack(GraphConnectMessage::PlaceNode); !pushed) {
+        if (auto pushed = out.TryPushBack(GraphConnectLine{message, reasonCode, Move(text)});
+            !pushed) {
             out.Clear();
             return pushed;
         }
 
         return Result<void>::Success();
+    };
+
+    if (!hasTarget) {
+        return placeNode ? push(GraphConnectMessage::PlaceNode, 0,
+                                ConnectMessageText(GraphConnectMessage::PlaceNode))
+                         : Result<void>::Success();
     }
 
     for (const nodegraph::ConnectCheck& check : checks) {
@@ -144,20 +159,23 @@ Result<void> BuildConnectFeedback(Span<const nodegraph::ConnectCheck> checks, bo
             continue;
         }
 
-        bool seen = false;
-        for (const GraphConnectMessage existing : out) {
-            if (existing == *message) {
-                seen = true;
-                break;
+        // 도메인 거부 사유다(같은 노드는 기본 규칙 문구가 더 정확하다 — schema 판정 전 거부).
+        if (schema != nullptr && check.block == nodegraph::ConnectBlock::None &&
+            check.verdict.action == nodegraph::ConnectAction::Deny && !check.sameNode &&
+            check.verdict.reasonCode != 0) {
+            const StringView reason = schema->ConnectReasonMessage(check.verdict.reasonCode);
+            if (!reason.IsEmpty()) {
+                if (auto pushed = push(GraphConnectMessage::DomainReason, check.verdict.reasonCode,
+                                       Text::FromValue(reason));
+                    !pushed) {
+                    return pushed;
+                }
+
+                continue;
             }
         }
 
-        if (seen) {
-            continue;
-        }
-
-        if (auto pushed = out.TryPushBack(*message); !pushed) {
-            out.Clear();
+        if (auto pushed = push(*message, 0, ConnectMessageText(*message)); !pushed) {
             return pushed;
         }
     }

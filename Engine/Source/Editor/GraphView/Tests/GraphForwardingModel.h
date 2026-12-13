@@ -12,7 +12,7 @@ namespace rocks::editor::test {
 class GraphForwardingModel final : public GraphViewModel, public GraphViewModelListener {
 public:
     GraphForwardingModel(Allocator& allocator, const SharedPtr<GraphMutatorModel>& inner) noexcept
-        : GraphViewModel(allocator), inner_(inner) {
+        : GraphViewModel(allocator), lastTitle(allocator), inner_(inner) {
     }
 
     ~GraphForwardingModel() noexcept override {
@@ -38,6 +38,13 @@ public:
 
     GraphEditResult Execute(const nodegraph::GraphCommandList& commands,
                             const Text& title) noexcept override {
+        ++executes;
+        lastTitle.Clear();
+        (void)lastTitle.TryAppend(title.SourcePattern());
+        if (refuseExecutes) {
+            return RejectedResult(CommandIssue::NotPermitted);
+        }
+
         return inner_->Execute(commands, title);
     }
 
@@ -84,7 +91,11 @@ public:
     }
 
     bool IsReadOnly() const noexcept override {
-        return inner_->IsReadOnly();
+        return readOnly || inner_->IsReadOnly();
+    }
+
+    nodegraph::GraphIdSource* Ids() noexcept override {
+        return inner_->Ids();
     }
 
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override {
@@ -98,6 +109,13 @@ public:
     // commit을 거부한다(bracket은 열어 둔다).
     bool refuseCommits = false;
     uint32 commits = 0;
+    // Execute를 거부한다(NotPermitted — 노드 생성 메뉴 실행 실패 시험).
+    bool refuseExecutes = false;
+    uint32 executes = 0;
+    // 마지막 Execute 제목 원문이다.
+    String lastTitle;
+    // 읽기 전용으로 보인다(안 모델은 그대로).
+    bool readOnly = false;
 
 private:
     SharedPtr<GraphMutatorModel> inner_;

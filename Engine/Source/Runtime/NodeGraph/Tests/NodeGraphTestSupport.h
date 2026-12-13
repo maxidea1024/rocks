@@ -93,8 +93,14 @@ enum class TestConnect : uint8 {
     ReplaceOutput,
     ReplaceBoth,
     // conversionType으로 MakeWithConversion.
-    Convert
+    Convert,
+    // 사유 TestDenyReasonCode와 함께 거부한다(연결 피드백 사유 문구 — NG5e GD-V50).
+    DenyWithReason
 };
+
+// DenyWithReason의 사유 번호와 문구다.
+inline constexpr uint32 TestDenyReasonCode = 7;
+inline constexpr StringView TestDenyReasonMessage = "Test pins refuse this link";
 
 class TestSchema final : public GraphSchema {
 public:
@@ -152,9 +158,16 @@ public:
             verdict.action = ConnectAction::MakeWithConversion;
             verdict.conversionNodeType = conversionType;
             return verdict;
+        case TestConnect::DenyWithReason:
+            verdict.reasonCode = TestDenyReasonCode;
+            return verdict;
         }
 
         return verdict;
+    }
+
+    StringView ConnectReasonMessage(uint32 reasonCode) const noexcept override {
+        return reasonCode == TestDenyReasonCode ? TestDenyReasonMessage : StringView();
     }
 
     // 붙여넣기 판정(NG2c): deniedPasteType 종류의 노드는 거부한다.

@@ -401,10 +401,17 @@ TEST(GraphView_SessionModelPackageClose) {
     SessionModelRecorder recorder(scene.allocator);
     REQUIRE(model->AddListener(recorder));
     REQUIRE(model->Execute(scene.AddAndConnect(), Title()).IsSuccess());
+    // 열린 모델의 id 발급기는 세션 것이다(노드 메뉴 — 11.4.7절 GD-V49). 닫히면 null이다.
+    nodegraph::GraphIdSource* ids = model->Ids();
+    REQUIRE(ids != nullptr);
+    auto issued = ids->Next();
+    REQUIRE(issued);
+    CHECK(!(issued.Value() == Guid{}));
 
     REQUIRE(scene.editing->ClosePackage(FixedId(HeroGraphId), true));
     CHECK(recorder.closed == 1);
     CHECK(model->IsClosed() && model->IsReadOnly());
+    CHECK(model->Ids() == nullptr);
     CHECK(!model->CanUndo() && !model->CanRedo() && !model->InteractionOpen());
     auto read = model->Read();
     CHECK(!read && read.Error() == ErrorCode::NotFound);

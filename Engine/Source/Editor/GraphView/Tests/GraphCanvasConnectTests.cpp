@@ -459,14 +459,19 @@ TEST(GraphView_CanvasConnectDrops) {
     CHECK(connect.EdgeCount() == edges);
     CHECK(!connect.bench.model->CanUndo());
 
-    // 처리기가 없으면 빈 곳 drop은 불변이고 "새 노드" 피드백도 없다.
+    // 처리기가 없으면 빈 곳 drop은 내장 노드 생성 메뉴다(NG5e1 GD-V49 — 문서는 그대로, 메뉴 시험은
+    // GraphCanvasMenuTests). "새 노드" 피드백이 보인다.
     REQUIRE(connect.Down(from));
     REQUIRE(connect.Move(EmptyPoint));
     CHECK(!canvas.ConnectTarget());
-    CHECK(canvas.ConnectFeedbackCount() == 0);
+    CHECK(canvas.ConnectFeedbackCount() == 1);
+    CHECK(connect.FeedbackSays("Place a new node."));
     REQUIRE(connect.Up(EmptyPoint));
     CHECK(connect.drops == 0);
+    CHECK(canvas.ActionMenuOpen());
     CHECK(connect.EdgeCount() == edges);
+    canvas.CloseActionMenu();
+    REQUIRE(connect.bench.Paint());
 
     // 처리기가 있으면 빈 곳·노드 몸통 drop은 처리기다(그래프 점·시작 핀).
     connect.BindDrop();

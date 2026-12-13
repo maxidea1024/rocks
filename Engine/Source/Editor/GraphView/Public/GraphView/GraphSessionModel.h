@@ -62,6 +62,7 @@ public:
     bool CanUndo() const noexcept override;
     bool CanRedo() const noexcept override;
     bool IsReadOnly() const noexcept override;
+    nodegraph::GraphIdSource* Ids() noexcept override;
 
 private:
     Result<void> Start() noexcept;

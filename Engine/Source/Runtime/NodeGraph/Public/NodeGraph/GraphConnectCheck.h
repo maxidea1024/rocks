@@ -71,13 +71,15 @@ struct ConnectCheck {
 //                                {hoveredPin, PinDirection::Input}, scratch);
 //   if (check && check.Value().Allowed()) { list.Connect(graphId, check.Value().edge); }
 //
-// 인자: view는 판정 동안만 읽는다. scratch는 핀 목록·간선 임시 할당에 쓴다.
+// 인자: view는 판정 동안만 읽는다. scratch는 핀 목록·간선 임시 할당에 쓴다. pendingNode는 아직
+// 문서에 없는 노드다(노드 메뉴가 더하려는 새 노드 — 11.4절 NG5e 세부 GD-V45·GD-V48). 끝의 노드
+// id가 문서에 없고 pendingNode의 id와 같으면 그 노드의 핀 목록으로 판정한다(간선은 없다고 본다).
 // 오류: 할당 실패, 등록표 핀 수집의 NotFound 밖 오류(동적 핀 함수 실패 등). 끝을 못 찾는 것은
 // 오류가 아니라 MissingEnd다.
-ROCKS_NODEGRAPH_API Result<ConnectCheck> CheckConnection(const GraphReadView& view, Guid graph,
-                                                         const ConnectEnd& first,
-                                                         const ConnectEnd& second,
-                                                         Allocator& scratch) noexcept;
+ROCKS_NODEGRAPH_API Result<ConnectCheck>
+CheckConnection(const GraphReadView& view, Guid graph, const ConnectEnd& first,
+                const ConnectEnd& second, Allocator& scratch,
+                const GraphNode* pendingNode = nullptr) noexcept;
 
 // 기본 연결 판정 조건이다(종류가 같고 타입이 같거나 한쪽이 UnresolvedPinType).
 ROCKS_NODEGRAPH_API bool DefaultPinsCompatible(const PinDescriptor& from,

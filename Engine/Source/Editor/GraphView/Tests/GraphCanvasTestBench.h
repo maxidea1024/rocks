@@ -8,10 +8,11 @@
 #include <GraphView/GraphMutatorModel.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Overlay.h>
 
 // 그래프 캔버스 시험 대역이다(Docs/Design/NodeGraph 11.4절 NG5a·NG5b): 시험 도메인 표본 문서를
-// GraphMutatorModel로 열고 창 없는 Application의 루트 캔버스로 그린다(800 × 600, 글꼴 대역, 0초에서
-// 시작하는 수동 시계 — 연결선 hover fade).
+// GraphMutatorModel로 열고 창 없는 Application의 루트 Overlay(팝업 층 — 노드 생성 메뉴) 안 캔버스로
+// 그린다(800 × 600, 글꼴 대역, 0초에서 시작하는 수동 시계 — 연결선 hover fade).
 namespace rocks::editor::test {
 
 inline constexpr Vec2 CanvasViewport{800, 600};
@@ -36,9 +37,12 @@ struct CanvasBench {
 
         auto element = SharedPtr<GraphCanvas>::TryMake(env.allocator, env.allocator,
                                                        SharedPtr<ui::TextShaper>(shaper.Value()));
-        if (!made || !element) {
+        auto overlay = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+        if (!made || !element || !overlay || !overlay.Value()->TryAddChild(element.Value())) {
             return false;
         }
+
+        root = overlay.Value();
 
         model = made.Value();
         canvas = element.Value();
@@ -57,7 +61,7 @@ struct CanvasBench {
                 menuPoint = graphPoint;
             }));
         app.SetClock(clock.Function());
-        app.SetRoot(canvas);
+        app.SetRoot(root);
         return Paint();
     }
 
@@ -119,6 +123,7 @@ struct CanvasBench {
     ui::ManualClock clock;
     SharedPtr<GraphMutatorModel> model;
     SharedPtr<GraphCanvas> canvas;
+    SharedPtr<ui::Overlay> root;
     ui::Application app;
     uint32 viewChanges = 0;
     uint32 menus = 0;

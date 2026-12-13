@@ -355,6 +355,10 @@ bool GraphMutatorModel::IsReadOnly() const noexcept {
     return mutator_.Get() == nullptr || mutator_->IsBroken();
 }
 
+nodegraph::GraphIdSource* GraphMutatorModel::Ids() noexcept {
+    return &ids_;
+}
+
 void GraphMutatorModel::Record(nodegraph::GraphPatch&& patch) noexcept {
     if (patches_.Size() > applied_) {
         (void)patches_.TryRemoveAt(applied_, patches_.Size() - applied_);

@@ -16,10 +16,12 @@ public sealed class GraphView : EngineModuleRules
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
     // Public: the model reads and edits graph documents (NodeGraph) through the editor session and commands (EditorBackend); the canvas is a UI
-    // element (UiCore, UiFramework); command titles are Text (Localization).
-    protected override string[] PublicDependencies => ["Core", "NodeGraph", "EditorBackend", "UiCore", "UiFramework", "Localization"];
+    // element (UiCore, UiFramework); command titles are Text (Localization); the node creation menu collects, searches and builds actions
+    // with NodeGraphTools (section 11.4.7 NG5e1).
+    protected override string[] PublicDependencies =>
+        ["Core", "NodeGraph", "NodeGraphTools", "EditorBackend", "UiCore", "UiFramework", "Localization"];
 
     // ModuleLoader: the module entry. EditorFramework and EditorShellApi: the parts gallery page extension and its self-check context (section
-    // 11.4 NG5b3).
-    protected override string[] PrivateDependencies => ["ModuleLoader", "EditorFramework", "EditorShellApi"];
+    // 11.4 NG5b3). PlatformWindow: the node creation menu search box clipboard (section 11.4.7 NG5e1).
+    protected override string[] PrivateDependencies => ["ModuleLoader", "EditorFramework", "EditorShellApi", "PlatformWindow"];
 }

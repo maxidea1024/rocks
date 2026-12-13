@@ -1,13 +1,17 @@
 #include "../Private/GraphGalleryPage.h"
+#include "GraphForwardingModel.h"
 #include "GraphViewTestLogs.h"
 #include "GraphViewTestShaper.h"
 
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNodeElement.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/TextComboBox.h>
+#include <UiFramework/Layout/Overlay.h>
 
 // 갤러리 "Node Graph" 쪽 시험이다(Docs/Design/NodeGraph 11.4절 NG5b3 — 창 없이): 셰이퍼 없으면
 // NotReady와 Error 로그 하나, 쪽이 표본을 세워 캔버스에 붙이고 자가 검사(캡처 없이)가 노드·연결선
@@ -18,11 +22,13 @@ using namespace rocks;
 
 namespace graph_gallery_page_tests_file {
 
+using editor::GraphActionMenu;
 using editor::GraphCanvas;
 using editor::GraphGalleryPage;
 using editor::GraphNodeContent;
 using editor::GraphNodeElement;
 using editor::GraphNodeIssue;
+using editor::test::GraphForwardingModel;
 using editor::test::GraphViewTestLogs;
 using editor::test::GraphViewTestShaper;
 
@@ -31,6 +37,8 @@ namespace {
 // 표본 노드·간선 수다(GraphGallerySample — 계산 줄·흐름 줄·자리 노드).
 constexpr usize GalleryNodeCount = 9;
 constexpr usize GalleryEdgeCount = 10;
+// 도메인 항목 시험의 창 크기다(400 × 400 메뉴가 들어간다).
+constexpr Vec2 GalleryMenuViewport{1000, 700};
 
 // 셰이퍼 없음 Error 로그 문구다(GraphGalleryPage::Initialize).
 constexpr const char* NeedsShaperTemplate =
@@ -160,6 +168,60 @@ TEST(GraphView_GalleryPageReleasesModel) {
 
     REQUIRE(canvas.Get() != nullptr);
     CHECK(canvas->Model().Get() == nullptr);
+}
+
+// 갤러리 도메인 항목 "Constant Clamp"(schema BuildMenuActionCommands)를 캔버스 메뉴로 고르면 두
+// 노드와 간선 하나가 Execute 하나(제목 = 항목 이름)로 들어오고 두 노드가 선택된다(GD-V48).
+TEST(GraphView_GalleryPageDomainMenuEntry) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<GraphViewTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<GraphGalleryPage>::TryMake(
+        allocator, allocator, SharedPtr<ui::TextShaper>(shaper.Value()), ModuleLease());
+    REQUIRE(made);
+    GraphGalleryPage& page = *made.Value();
+    REQUIRE(page.Initialize());
+    // 메뉴는 팝업 층이 있어야 열린다 — 쪽을 Overlay 뿌리에 두고 한 번 그린다.
+    auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    REQUIRE(overlay);
+    REQUIRE(overlay.Value()->TryAddChild(made.Value()));
+    ui::Application app(allocator);
+    app.SetRoot(overlay.Value());
+    REQUIRE(app.UpdatePaintCache(ui::Geometry::Root(GalleryMenuViewport, {}), 1));
+    GraphCanvas& canvas = *page.Canvas();
+    auto wrapped =
+        SharedPtr<GraphForwardingModel>::TryMake(allocator, allocator, page.Sample().Model());
+    REQUIRE(wrapped);
+    REQUIRE(wrapped.Value()->Listen());
+    REQUIRE(canvas.SetModel(SharedPtr<editor::GraphViewModel>(wrapped.Value())));
+
+    const usize nodes = page.Sample().NodeCount();
+    const usize edges = page.Sample().EdgeCount();
+    REQUIRE(canvas.OpenActionMenu(Vec2(0, 0), {}));
+    GraphActionMenu* opened = canvas.OpenedActionMenu();
+    REQUIRE(opened != nullptr);
+    REQUIRE(opened->SetSearch("constant clamp"));
+    REQUIRE(opened->SelectedEntry());
+    CHECK(opened->EntryAt(*opened->SelectedEntry()).displayName == "Constant Clamp");
+    REQUIRE(opened->Confirm());
+    CHECK(!canvas.ActionMenuOpen());
+    CHECK(wrapped.Value()->executes == 1);
+    CHECK(wrapped.Value()->lastTitle.View() == "Constant Clamp");
+    {
+        auto read = wrapped.Value()->Read();
+        REQUIRE(read);
+        usize nodeCount = 0;
+        usize edgeCount = 0;
+        for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+            nodeCount += graph.nodes.Size();
+            edgeCount += graph.edges.Size();
+        }
+
+        CHECK(nodeCount == nodes + 2);
+        CHECK(edgeCount == edges + 1);
+    }
+
+    CHECK(canvas.Selection().Count() == 2);
 }
 
 } // namespace graph_gallery_page_tests_file

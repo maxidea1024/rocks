@@ -74,6 +74,28 @@ bool GraphSchema::AllowExternalEdgeReconnect() const noexcept {
     return false;
 }
 
+Result<void> GraphSchema::CollectMenuActions(const GraphMenuQuery& query,
+                                             GraphMenuSink& sink) const noexcept {
+    static_cast<void>(query);
+    static_cast<void>(sink);
+    return Result<void>::Success();
+}
+
+Result<void> GraphSchema::BuildMenuActionCommands(const GraphMenuQuery& query, uint32 action,
+                                                  GraphIdSource& ids,
+                                                  GraphCommandList& out) const noexcept {
+    static_cast<void>(query);
+    static_cast<void>(action);
+    static_cast<void>(ids);
+    static_cast<void>(out);
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+StringView GraphSchema::ConnectReasonMessage(uint32 reasonCode) const noexcept {
+    static_cast<void>(reasonCode);
+    return StringView();
+}
+
 Result<void> PinList::Add(const PinDescriptor& pin) noexcept {
     if (!pin.key.IsValid() || pin.key.IsNone()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -585,6 +607,33 @@ const RegisteredNodeType* NodeTypeRegistry::FindNodeType(Name domain, Name type)
     }
 
     return domain.IsNone() ? nullptr : LookupNodeType(domain, type);
+}
+
+Result<void> NodeTypeRegistry::ListNodeTypes(Name domain, bool includeCommon,
+                                             Array<const RegisteredNodeType*>& out) const noexcept {
+    out.Clear();
+    // 공통 종류가 먼저다(두 바퀴 — 공통, 그다음 도메인).
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        const bool common = pass == 0;
+        if (common ? !includeCommon : domain.IsNone()) {
+            continue;
+        }
+
+        for (const NodeTypeEntry& entry : nodeTypes_) {
+            const bool matches =
+                common ? entry.registered.domain.IsNone() : entry.registered.domain == domain;
+            if (!matches) {
+                continue;
+            }
+
+            if (auto added = out.TryPushBack(&entry.registered); !added) {
+                out.Clear();
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> NodeTypeRegistry::CollectPins(const GraphDocument& document, const Graph& graph,

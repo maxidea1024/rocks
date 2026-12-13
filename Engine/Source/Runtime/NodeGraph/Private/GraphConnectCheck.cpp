@@ -11,9 +11,14 @@ namespace {
 
 // 끝 핀을 찾는다. 핀 목록을 모르는 노드·없는 핀·다른 방향이면 found가 nullptr이다.
 Result<void> ResolveConnectEnd(const GraphReadView& view, const Graph& graph, const ConnectEnd& end,
-                               PinList& pins, const PinDescriptor*& found) noexcept {
+                               const GraphNode* pending, PinList& pins,
+                               const PinDescriptor*& found) noexcept {
     found = nullptr;
     const GraphNode* node = view.FindNode(graph, end.pin.node);
+    if (node == nullptr && pending != nullptr && pending->id == end.pin.node) {
+        node = pending;
+    }
+
     if (node == nullptr) {
         return Result<void>::Success();
     }
@@ -126,7 +131,7 @@ bool DefaultPinsCompatible(const PinDescriptor& from, const PinDescriptor& to) n
 
 Result<ConnectCheck> CheckConnection(const GraphReadView& view, Guid graphId,
                                      const ConnectEnd& first, const ConnectEnd& second,
-                                     Allocator& scratch) noexcept {
+                                     Allocator& scratch, const GraphNode* pendingNode) noexcept {
     ConnectCheck check;
     const bool firstIsOutput = first.direction == PinDirection::Output;
     const ConnectEnd& output =
@@ -152,11 +157,13 @@ Result<ConnectCheck> CheckConnection(const GraphReadView& view, Guid graphId,
     PinList toPins(scratch);
     const PinDescriptor* fromPin = nullptr;
     const PinDescriptor* toPin = nullptr;
-    if (auto resolved = ResolveConnectEnd(view, *graph, output, fromPins, fromPin); !resolved) {
+    if (auto resolved = ResolveConnectEnd(view, *graph, output, pendingNode, fromPins, fromPin);
+        !resolved) {
         return Result<ConnectCheck>::Failure(resolved.Error());
     }
 
-    if (auto resolved = ResolveConnectEnd(view, *graph, input, toPins, toPin); !resolved) {
+    if (auto resolved = ResolveConnectEnd(view, *graph, input, pendingNode, toPins, toPin);
+        !resolved) {
         return Result<ConnectCheck>::Failure(resolved.Error());
     }
 

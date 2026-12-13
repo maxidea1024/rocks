@@ -21,7 +21,7 @@ GraphEditSession::~GraphEditSession() noexcept {
 }
 
 Result<void> GraphEditSession::Start() noexcept {
-    nodegraph::GraphIdSource& ids = binding_.ids != nullptr ? *binding_.ids : randomIds_;
+    nodegraph::GraphIdSource& ids = Ids();
     auto made = UniquePtr<nodegraph::GraphMutator>::TryMake(
         allocator_, *fields_.document, *fields_.layout, *binding_.registry, ids);
     if (!made) {

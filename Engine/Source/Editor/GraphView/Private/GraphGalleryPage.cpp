@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNodeElement.h>
 #include <Localization/Loc.h>
@@ -17,6 +18,12 @@ namespace {
 // self-test 캡처 파일이다(Saved/RocksStrata — 곡선·꺾은선).
 constexpr StringView GalleryCaptureFileName = "GalleryNodeGraph.ppm";
 constexpr StringView GalleryLineCaptureFileName = "GalleryNodeGraphLine.ppm";
+constexpr StringView GalleryMenuCaptureFileName = "GalleryNodeGraphMenu.ppm";
+// 노드 생성 메뉴 캡처의 검색어와 그때 보일 항목 수다(Clamp·Constant Clamp — 11.4.7절 NG5e1).
+constexpr StringView GalleryMenuSearch = "cl";
+constexpr usize GalleryMenuSearchShown = 2;
+// 메뉴를 여는 캔버스 패널 점이다(왼쪽 위 — 400×400 메뉴가 창 안에 들어간다).
+constexpr Vec2 GalleryMenuPanelPoint{48.0f, 48.0f};
 // 위 줄 여백(패널 px)이다.
 constexpr float GalleryToolbarPadding = 6.0f;
 // 연결선 모양 고르기 선택지다(GraphWireShape 순서 — 칸 번호가 enum 값이다).
@@ -155,6 +162,22 @@ bool GraphGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexcept 
 
         expect(canvas_->WireShape() == GraphWireShape::Curve,
                "the node graph gallery switches back to curve wires");
+        // 노드 생성 메뉴를 열어 검색한 채로 남기고 닫는다(GD-V49 — 메뉴 모양을 눈으로 확인).
+        const Vec2 menuPoint = canvas_->View().PanelToGraph(GalleryMenuPanelPoint);
+        const bool opened = static_cast<bool>(canvas_->OpenActionMenu(menuPoint, {}));
+        GraphActionMenu* menu = canvas_->OpenedActionMenu();
+        const bool searched =
+            opened && menu != nullptr && static_cast<bool>(menu->SetSearch(GalleryMenuSearch));
+        if (expect(searched && menu->ShownEntryCount() == GalleryMenuSearchShown &&
+                       menu->SelectedEntry() &&
+                       menu->EntryAt(*menu->SelectedEntry()).displayName == "Clamp",
+                   "the node graph gallery menu finds Clamp first for 'cl'")) {
+            expect(context.capture.Execute(GalleryMenuCaptureFileName),
+                   "the node graph gallery page is captured with its node menu");
+        }
+
+        canvas_->CloseActionMenu();
+        expect(!canvas_->ActionMenuOpen(), "the node graph gallery menu closes");
     } else if (sized) {
         expect(static_cast<bool>(Arrange(geometry)), "the node graph gallery page is arranged");
     } else {

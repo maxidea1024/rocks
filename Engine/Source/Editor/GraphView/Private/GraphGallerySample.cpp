@@ -154,6 +154,11 @@ Result<void> GraphGallerySample::InternKeys() noexcept {
     keys_.sequenceType = Intern("Gallery.Sequence", status);
     // 등록하지 않은 종류다(자리 노드 — GD14).
     keys_.legacyType = Intern("Gallery.Legacy", status);
+    // 도메인 메뉴 항목 "Constant Clamp"가 쓰는 이름이다(11.4.7절 NG5e1).
+    schema_.constantType = keys_.constantType;
+    schema_.clampType = keys_.clampType;
+    schema_.valuePin = keys_.value;
+    schema_.inPin = keys_.in;
     return status;
 }
 
@@ -187,25 +192,39 @@ Result<void> GraphGallerySample::RegisterTypes() noexcept {
         OutputPin(k.thenFirst, GraphGalleryFlowType, "Then 0", nodegraph::PinKind::Flow),
         OutputPin(k.thenSecond, GraphGalleryFlowType, "Then 1", nodegraph::PinKind::Flow)};
 
+    // 메뉴 서술은 노드 생성 메뉴(11.4.7절 NG5e1)의 분류·검색 키워드·tooltip이다.
     struct TypeEntry {
         Name type;
         Span<const nodegraph::PinDescriptor> pins;
-        StringView displayName;
+        nodegraph::NodeMenuInfo menu;
         Span<const nodegraph::PassThroughPair> passThrough;
     };
 
-    const TypeEntry types[] = {{k.constantType, constantPins, "Constant", {}},
-                               {k.addType, addPins, "Add", {}},
-                               {k.multiplyType, multiplyPins, "Multiply", {}},
-                               {k.clampType, clampPins, "Clamp", clampPass},
-                               {k.outputType, outputPins, "Output", {}},
-                               {k.sequenceType, sequencePins, "Sequence", {}}};
+    const TypeEntry types[] = {
+        {k.constantType,
+         constantPins,
+         {"Constant", "Constants", "value number scalar", "Outputs a constant float value."},
+         {}},
+        {k.addType, addPins, {"Add", "Math", "plus sum +", "Adds B to A."}, {}},
+        {k.multiplyType,
+         multiplyPins,
+         {"Multiply", "Math", "times product *", "Multiplies A by B, then by Scale."},
+         {}},
+        {k.clampType,
+         clampPins,
+         {"Clamp", "Math", "limit min max range", "Limits In to at most Max."},
+         clampPass},
+        {k.outputType, outputPins, {"Output", "", "result final", "The graph result."}, {}},
+        {k.sequenceType,
+         sequencePins,
+         {"Sequence", "Flow Control", "then order", "Runs its outputs in order."},
+         {}}};
     for (const TypeEntry& entry : types) {
         nodegraph::NodeTypeDescriptor descriptor;
         descriptor.type = entry.type;
         descriptor.schemaVersion = GraphGalleryTypeSchemaVersion;
         descriptor.staticPins = entry.pins;
-        descriptor.menu.displayName = entry.displayName;
+        descriptor.menu = entry.menu;
         descriptor.passThrough = entry.passThrough;
         if (!entry.passThrough.IsEmpty()) {
             descriptor.capabilities =
