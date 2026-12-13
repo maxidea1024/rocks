@@ -65,6 +65,7 @@ constexpr char VoxelizeSource[] = "/Engine/Private/VoxelConeTracing/Voxelize.rsf
 constexpr char VoxelizeMaterialSource[] = "/Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf";
 constexpr char VoxelGatherMaterialSource[] =
     "/Engine/Private/VoxelConeTracing/VoxelGatherMaterial.rsf";
+constexpr char VoxelInjectLightSource[] = "/Engine/Private/VoxelConeTracing/VoxelInjectLight.rsf";
 constexpr char VoxelAmbientOcclusionSource[] =
     "/Engine/Private/VoxelConeTracing/VoxelAmbientOcclusion.rsf";
 constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rsf";
@@ -501,6 +502,21 @@ constexpr shader::ShaderTypeDesc MakeVoxelGatherMaterialCompute() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc VoxelGatherMaterialComputeDesc = MakeVoxelGatherMaterialCompute();
+
+// 직접광 주입 CS(36.4b절 VC4b — 퍼뮤테이션 없음, 모든 형식)다.
+constexpr shader::ShaderParameterLayout VoxelInjectLightLayouts[] = {
+    shader::ShaderParameterLayoutOf<VoxelInjectConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelInjectParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeVoxelInjectLightCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        VoxelInjectLightComputeType, VoxelInjectLightSource, "VoxelInjectLightCompute",
+        shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VoxelInjectLightLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelInjectLightComputeDesc = MakeVoxelInjectLightCompute();
 
 constexpr shader::ShaderTypeDesc ScreenSpaceReflectionsTemporalPixelDesc =
     MakeScreenSpaceReflectionsTemporalPixel();
@@ -1156,6 +1172,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VoxelizeOpacityComputeDesc,
                                                    &VoxelAmbientOcclusionComputeDesc,
                                                    &VoxelGatherMaterialComputeDesc,
+                                                   &VoxelInjectLightComputeDesc,
                                                    &VoxelMaterialVertexDesc,
                                                    &VoxelMaterialPixelDesc,
                                                    &SingleLayerWaterCompositePixelDesc,

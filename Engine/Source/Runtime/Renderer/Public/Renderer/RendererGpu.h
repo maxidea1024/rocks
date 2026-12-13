@@ -536,6 +536,8 @@ public:
         RenderHandle pageTable;
         // 재질 atlas 셋(albedo·법선·emissive — 36.4b절 VC4a, 재질 voxel화가 없으면 null)이다.
         RenderHandle materialAtlases[VoxelMaterialAtlasCount];
+        // radiance atlas(RGBA16Float — 36.4b절 VC4b, 주입이 없으면 null)다.
+        RenderHandle radianceAtlas;
         const VoxelClipmap* clipmap = nullptr;
         Span<const VoxelPageUpdate> updates;
         uint64 sectionCount = 0;
@@ -831,6 +833,11 @@ private:
                                           const SharedConstantBindings& bindings,
                                           GraphTexture depth, GraphTexture gbufferA,
                                           GraphTexture white, GraphTexture& screen) noexcept;
+    // view 상태의 페이지 표 모든 brick에 직접광을 주입한다(36.4b절 VC4b — 매 프레임, radiance atlas
+    // export·직전 것 retire). brick이 없으면 아무것도 하지 않는다.
+    Result<void> AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,
+                                   const RenderScene& scene, VoxelConeTracingViewState& state,
+                                   Array<RenderHandle>& retired) noexcept;
     // 장면의 VoxelConeTracing view 상태 handle을 retired로 넘기고 버린다.
     void ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
     Result<void> PrepareRectLightAtlas(graphics::Device& device, const RenderHandleTable& handles,
@@ -1191,6 +1198,10 @@ private:
     // 재질 모으기 CS(36.4b절 VC4a)와 묶기 실패 수, 재질 voxel 셰이더 없는 머티리얼 알림 표지다.
     VoxelGatherShaders voxelGather_;
     bool voxelGatherOpen_ = false;
+    // 직접광 주입 CS(36.4b절 VC4b)와 묶기 실패 수다.
+    VoxelInjectShaders voxelInject_;
+    bool voxelInjectOpen_ = false;
+    uint32 voxelInjectBindFailures_ = 0;
     uint32 voxelGatherBindFailures_ = 0;
     bool voxelMaterialMissingReported_ = false;
     bool voxelBatchLimitReported_ = false;

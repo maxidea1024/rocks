@@ -6761,6 +6761,33 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             Check(out.contactPresent, "scene T shadowed frame depth reads back");
         }
 
+        // 장면 V 직접광 프레임(36.4b절 VC4b): 광원이 있는 프레임의 radiance atlas와 그 장면
+        // 광원이다 (radiance는 매 프레임 새로 만들고 다음 프레임에 retire — 그 프레임에 읽는다).
+        if (ok && voxelScene && frame == ShadingModelDirectFrame) {
+            VoxelSceneViewReadback& voxel = out.voxel[VoxelSceneDeferredPath];
+            const render::RendererGpu::VoxelConeTracingInfo info =
+                gpu.LatestVoxelConeTracing(sceneId, views[ShadingModelDeferredView].id);
+            const usize resolution = out.voxelSettings.brickPoolResolution;
+            auto radiance = handles.Texture(info.radianceAtlas);
+            const bool read =
+                !info.radianceAtlas.IsNull() && radiance &&
+                voxel.radiance.TryResize(resolution * resolution * resolution * 8) &&
+                device.ReadTexture(radiance.Value(), 0, 0, voxel.radiance.View()).IsOk();
+            voxel.lights.Clear();
+            if (const render::RenderScene* lit = renderer.FindScene(sceneId)) {
+                const render::RenderLightTable& table = lit->Lights();
+                for (uint32 row = 0; row < table.RowCount(); ++row) {
+                    if (table.IsRowAlive(row)) {
+                        (void)voxel.lights.TryPushBack(render::VoxelInjectLightFrom(
+                            table.Desc(row), table.LightingColor(row)));
+                    }
+                }
+            }
+
+            Check(read && !voxel.lights.IsEmpty(),
+                  "scene V direct frame voxel radiance reads back");
+        }
+
         if (ok && voxelScene && frame == lastFrame) {
             const usize voxelPixels = static_cast<usize>(out.size.x) * out.size.y;
             const bool depthFloat = gpu.SceneDepthFormat() == graphics::PixelFormat::D32FloatS8Uint;

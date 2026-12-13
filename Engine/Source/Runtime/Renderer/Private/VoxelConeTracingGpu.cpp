@@ -20,6 +20,11 @@ TraceScopeName VoxelClearBricksPassName("Renderer.VoxelClearBricks");
 TraceScopeName VoxelizeOpacityPassName("Renderer.VoxelizeOpacity");
 TraceScopeName VoxelAmbientOcclusionPassName("Renderer.VoxelAmbientOcclusion");
 TraceScopeName VoxelGatherMaterialPassName("Renderer.VoxelGatherMaterial");
+TraceScopeName VoxelInjectLightPassName("Renderer.VoxelInjectLight");
+constexpr char VoxelRadianceTargetName[] = "voxelRadianceAtlas";
+constexpr char VoxelLightsName[] = "voxelLights";
+// 광원 하나의 float4 수(셰이더 VoxelInjectLightFloat4s)다.
+constexpr usize VoxelInjectLightFloat4s = 4;
 // 모으기 CS 자원 이름(VoxelGatherParameters 쓰기 멤버)이다.
 constexpr const char* VoxelGatherTargetNames[VoxelMaterialAtlasCount] = {
     "voxelAlbedoAtlas", "voxelNormalAtlas", "voxelEmissiveAtlas"};
@@ -261,7 +266,245 @@ void ExecuteVoxelGather(GraphPassContext& pass, const VoxelGatherRecord& record)
     }
 }
 
+graphics::PipelineBindingNames VoxelInjectBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = VoxelLevelsName;
+    names.bufferViews[1] = VoxelLightsName;
+    names.writableTextures[0] = VoxelRadianceTargetName;
+    return names;
+}
+
+struct VoxelInjectRecord {
+    const ShaderResourceMap* resourceMap = nullptr;
+    const VoxelInjectParameters* parameters = nullptr;
+    graphics::PipelineHandle pipeline;
+    const VoxelInjectConstants* commands = nullptr;
+    usize commandCount = 0;
+    uint32* failures = nullptr;
+};
+
+void ExecuteVoxelInject(GraphPassContext& pass, const VoxelInjectRecord& record) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetPipeline(record.pipeline);
+    if (!pass.SetParameters(*record.resourceMap, record.parameters).IsOk()) {
+        if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+            Log::Error(LogRenderer, "Renderer voxel light injection could not bind its resources; "
+                                    "this frame's voxel radiance is undefined");
+        }
+
+        return;
+    }
+
+    for (usize index = 0; index < record.commandCount; ++index) {
+        if (!commands.SetDrawConstants(graphics::DrawConstantBytes(record.commands[index]))
+                 .IsOk()) {
+            if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+                Log::Error(LogRenderer, "Renderer voxel light injection constants could not be "
+                                        "set; that brick is skipped");
+            }
+
+            continue;
+        }
+
+        commands.Dispatch(VoxelGatherGroupsPerAxis, VoxelGatherGroupsPerAxis,
+                          VoxelGatherGroupsPerAxis);
+    }
+}
+
 } // namespace
+
+Result<void> OpenVoxelInject(Allocator& allocator, ShaderSet& shaders,
+                             VoxelInjectShaders& out) noexcept {
+    auto entry = shaders.FindEntry(VoxelInjectLightComputeType.hash, shader::NoVertexInputType);
+    if (!entry) {
+        if (entry.Error() != ErrorCode::NotFound) {
+            Log::Error(LogRenderer, "Renderer voxel light injection entry failed: {Error}",
+                       ErrorCodeName(entry.Error()));
+        }
+
+        return Result<void>::Failure(entry.Error());
+    }
+
+    const char* reason = nullptr;
+    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
+    auto resourceMap = ShaderResourceMap::Build(
+        allocator, shader::ShaderParameterLayoutOf<VoxelInjectParameters>(), stages,
+        VoxelInjectBindingNames(), &reason);
+    if (!resourceMap) {
+        Log::Error(LogRenderer, "Renderer voxel light injection resource map failed: {Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(resourceMap.Error());
+    }
+
+    auto owned = UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(resourceMap.Value()));
+    if (!owned) {
+        return Result<void>::Failure(owned.Error());
+    }
+
+    out.entry = entry.Value();
+    out.resources = Move(owned.Value());
+    return Result<void>::Success();
+}
+
+Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& cache,
+                                             ShaderSet& shaders, const VoxelInjectShaders& opened,
+                                             const VoxelInjectInputs& inputs) noexcept {
+    bool valid = opened.entry != NoShaderSetEntry && inputs.clipmap != nullptr &&
+                 !inputs.opacity.IsNull() && !inputs.pageTable.IsNull() &&
+                 !inputs.bricks.IsEmpty() && inputs.bindFailures != nullptr;
+    for (const GraphTexture& material : inputs.materials) {
+        valid = valid && !material.IsNull();
+    }
+
+    if (!valid) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ComputePipelineRequest request;
+    request.set = &shaders;
+    request.computeEntry = opened.entry;
+    request.state.bindings = VoxelInjectBindingNames();
+    request.state.drawConstantBytes = sizeof(VoxelInjectConstants);
+    auto pipeline = cache.FindOrCreate(request);
+    if (!pipeline) {
+        Log::Error(LogRenderer,
+                   "Renderer voxel light injection pipeline could not be created: "
+                   "{Error}",
+                   ErrorCodeName(pipeline.Error()));
+        return Result<GraphTexture>::Failure(pipeline.Error());
+    }
+
+    // 단계 표·광원 표(RGBA32Float typed — 광원이 없으면 0 한 줄)다.
+    const VoxelConeTracingSettings& settings = inputs.settings;
+    const usize levelFloats = static_cast<usize>(settings.levels) * VoxelLevelFloats;
+    const usize lightFloats =
+        math::Max<usize>(inputs.lights.Size(), 1) * VoxelInjectLightFloat4s * 4;
+    auto levelValues = graph.Arena().TryNewArray<float>(levelFloats);
+    auto lightValues = graph.Arena().TryNewArray<float>(lightFloats);
+    if (!levelValues || !lightValues ||
+        !FillVoxelLevelTable(*inputs.clipmap, inputs.camera, levelValues.Value())) {
+        return Result<GraphTexture>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < lightFloats; ++index) {
+        lightValues.Value()[index] = 0.0f;
+    }
+
+    for (usize index = 0; index < inputs.lights.Size(); ++index) {
+        const VoxelInjectLight& light = inputs.lights[index];
+        float* row = lightValues.Value().Data() + index * VoxelInjectLightFloat4s * 4;
+        const Vec3d translated = light.position - inputs.camera;
+        const float values[16] = {static_cast<float>(translated.x),
+                                  static_cast<float>(translated.y),
+                                  static_cast<float>(translated.z),
+                                  static_cast<float>(light.kind),
+                                  static_cast<float>(light.direction.x),
+                                  static_cast<float>(light.direction.y),
+                                  static_cast<float>(light.direction.z),
+                                  static_cast<float>(light.invRadius),
+                                  static_cast<float>(light.color.x),
+                                  static_cast<float>(light.color.y),
+                                  static_cast<float>(light.color.z),
+                                  static_cast<float>(light.falloffExponent),
+                                  static_cast<float>(light.cosOuterCone),
+                                  static_cast<float>(light.invCosConeDifference),
+                                  0.0f,
+                                  0.0f};
+        for (usize value = 0; value < 16; ++value) {
+            row[value] = values[value];
+        }
+    }
+
+    const auto uploadTable = [&](Span<float> values,
+                                 const char* name) noexcept -> Result<GraphBufferView> {
+        graphics::BufferDesc desc;
+        desc.size = values.Size() * sizeof(float);
+        desc.usage = graphics::BufferUsage::ShaderRead;
+        auto buffer = graph.CreateBuffer(desc, name);
+        if (!buffer) {
+            return Result<GraphBufferView>::Failure(buffer.Error());
+        }
+
+        if (auto uploaded = graph.UploadBuffer(
+                buffer.Value(),
+                Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()), desc.size));
+            !uploaded) {
+            return Result<GraphBufferView>::Failure(uploaded.Error());
+        }
+
+        graphics::BufferViewDesc view;
+        view.format = graphics::PixelFormat::RGBA32Float;
+        return graph.CreateBufferView(buffer.Value(), view);
+    };
+    auto levels = uploadTable(levelValues.Value(), "VoxelInjectLevels");
+    auto lights = uploadTable(lightValues.Value(), "VoxelInjectLights");
+    graphics::TextureDesc radianceDesc = VoxelBrickAtlasDesc(settings);
+    radianceDesc.format = VoxelRadianceFormat;
+    auto radiance = graph.CreateTexture(radianceDesc, "VoxelRadianceAtlas");
+    if (!levels || !lights || !radiance) {
+        return Result<GraphTexture>::Failure(!levels   ? levels.Error()
+                                             : !lights ? lights.Error()
+                                                       : radiance.Error());
+    }
+
+    graphics::TextureViewDesc writeDesc;
+    writeDesc.access = graphics::ViewAccess::ReadWrite;
+    auto write = graph.CreateTextureView(radiance.Value(), writeDesc);
+    VoxelInjectParameters* parameters = graph.AllocateParameters<VoxelInjectParameters>();
+    auto commands = graph.Arena().TryNewArray<VoxelInjectConstants>(inputs.bricks.Size());
+    if (!write || parameters == nullptr || !commands) {
+        return Result<GraphTexture>::Failure(!write ? write.Error() : ErrorCode::OutOfMemory);
+    }
+
+    parameters->voxelBrickAtlasRead.texture = inputs.opacity;
+    parameters->voxelAlbedoRead.texture = inputs.materials[VoxelAlbedoAtlas];
+    parameters->voxelNormalRead.texture = inputs.materials[VoxelNormalAtlas];
+    parameters->voxelEmissiveRead.texture = inputs.materials[VoxelEmissiveAtlas];
+    parameters->voxelPageTable.texture = inputs.pageTable;
+    parameters->voxelLevels.view = levels.Value();
+    parameters->voxelLights.view = lights.Value();
+    parameters->voxelRadianceAtlas.view = write.Value();
+    for (usize index = 0; index < inputs.bricks.Size(); ++index) {
+        const VoxelInjectBrick& brick = inputs.bricks[index];
+        const IntVec3 origin = VoxelBrickOrigin(settings, brick.brick);
+        const double pageSize = VoxelPageSizeOfLevel(settings, brick.level);
+        VoxelInjectConstants& constants = commands.Value()[index];
+        constants.grid = {settings.levels, settings.pagesPerAxis, settings.brickPoolResolution,
+                          static_cast<uint32>(inputs.lights.Size())};
+        constants.trace = {settings.minVoxelSize, settings.coneMaxLength,
+                           settings.injectionMultiplier, settings.emissiveMultiplier};
+        constants.brick = {static_cast<uint32>(origin.x), static_cast<uint32>(origin.y),
+                           static_cast<uint32>(origin.z), brick.level};
+        constants.pageMin = {static_cast<float>(brick.page.x * pageSize - inputs.camera.x),
+                             static_cast<float>(brick.page.y * pageSize - inputs.camera.y),
+                             static_cast<float>(brick.page.z * pageSize - inputs.camera.z), 0.0f};
+    }
+
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(inputs.opacity, graphics::ResourceAccess::SrvCompute)
+        .Texture(inputs.materials[0], graphics::ResourceAccess::SrvCompute)
+        .Texture(inputs.materials[1], graphics::ResourceAccess::SrvCompute)
+        .Texture(inputs.materials[2], graphics::ResourceAccess::SrvCompute)
+        .Texture(inputs.pageTable, graphics::ResourceAccess::SrvCompute)
+        .BufferView(levels.Value(), graphics::ResourceAccess::SrvCompute)
+        .BufferView(lights.Value(), graphics::ResourceAccess::SrvCompute)
+        .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+    VoxelInjectRecord record;
+    record.resourceMap = opened.resources.Get();
+    record.parameters = parameters;
+    record.pipeline = pipeline.Value();
+    record.commands = commands.Value().Data();
+    record.commandCount = inputs.bricks.Size();
+    record.failures = inputs.bindFailures;
+    auto added = graph.AddPass(
+        VoxelInjectLightPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& pass) noexcept { ExecuteVoxelInject(pass, record); });
+    if (!added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return radiance;
+}
 
 graphics::TextureDesc VoxelMaterialAtlasDesc(const VoxelConeTracingSettings& settings,
                                              uint32 index) noexcept {

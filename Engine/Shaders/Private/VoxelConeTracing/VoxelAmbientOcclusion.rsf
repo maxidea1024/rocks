@@ -5,6 +5,12 @@
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VoxelAmbientOcclusionConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VoxelAmbientOcclusionParameters.rsh"
+#define VOXEL_TRACE_LEVELS VoxelAmbientOcclusionPass.grid.x
+#define VOXEL_TRACE_PAGES VoxelAmbientOcclusionPass.grid.y
+#define VOXEL_TRACE_POOL VoxelAmbientOcclusionPass.grid.z
+#define VOXEL_TRACE_MIN_VOXEL VoxelAmbientOcclusionPass.trace.x
+#define VOXEL_TRACE_CONE_MAX VoxelAmbientOcclusionPass.trace.y
+#define VOXEL_TRACE_FALLOFF VoxelAmbientOcclusionPass.trace.z
 #include "/Engine/Private/VoxelConeTracing/VoxelConeTrace.rsh"
 
 // 법선 출처 표지(VoxelAmbientOcclusionPass.grid.w)다.

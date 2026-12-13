@@ -463,6 +463,74 @@ TEST(VoxelConeTracing_MaterialSliceMatrix) {
     CHECK(same);
 }
 
+// VC4b(36.4b절): 바닥 voxel(albedo 128/255, 법선 위)에 위에서 오는 directional(색 2)의 주입
+// radiance는 albedo × 2 × N·L이고, 그 위 지붕 voxel 층에 가린 바닥은 voxel 광선 가시성이 0이라
+// 0이다. opacity가 없는 voxel은 0이다.
+TEST(VoxelConeTracing_InjectionReference) {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 1;
+    settings.pagesPerAxis = 2;
+    settings.minVoxelSize = 10.0f;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    Array<uint8> albedo(allocator);
+    Array<uint8> normal(allocator);
+    Array<uint8> emissive(allocator);
+    const usize texels = 128u * 128u * 128u;
+    REQUIRE(atlas.TryResize(texels * 4) && albedo.TryResize(texels * 4) &&
+            normal.TryResize(texels * 4) && emissive.TryResize(texels * 8));
+    for (usize index = 0; index < texels * 4; ++index) {
+        atlas[index] = 0;
+        albedo[index] = 128;
+        normal[index] = (index % 4) == 2 || (index % 4) == 3 ? 255 : 128;
+    }
+
+    for (usize index = 0; index < texels * 8; ++index) {
+        emissive[index] = 0;
+    }
+
+    // brick 0: 바닥 층 z = 0 전체, 지붕 층 z = 10의 x 0–7이다.
+    for (uint32 y = 0; y < 16; ++y) {
+        for (uint32 x = 0; x < 16; ++x) {
+            SetAtlasVoxel(atlas, settings, 0, x, y, 0, 255);
+            if (x < 8) {
+                SetAtlasVoxel(atlas, settings, 0, x, y, 10, 255);
+            }
+        }
+    }
+
+    uint32 table[8];
+    for (uint32& texel : table) {
+        texel = render::VoxelNoBrick;
+    }
+
+    table[0] = 0;
+    const IntVec3 origins[1] = {IntVec3(0, 0, 0)};
+    const render::VoxelOpacitySource source{settings, Span<const uint32>(table, 8), atlas.View(),
+                                            Span<const IntVec3>(origins, 1)};
+    const render::VoxelMaterialSource material{albedo.View(), normal.View(), emissive.View()};
+    render::VoxelInjectLight sun;
+    sun.kind = render::VoxelInjectKindDirectional;
+    sun.direction = Vec3d(0.0, 0.0, 1.0);
+    sun.color = Vec3d(2.0, 2.0, 2.0);
+    const Span<const render::VoxelInjectLight> lights(&sun, 1);
+    const Vec3d open = render::InjectVoxelRadianceReference(
+        source, material, lights, 0, IntVec3(0, 0, 0), 0, IntVec3(12, 12, 0));
+    const Vec3d covered = render::InjectVoxelRadianceReference(
+        source, material, lights, 0, IntVec3(0, 0, 0), 0, IntVec3(2, 12, 0));
+    const Vec3d empty = render::InjectVoxelRadianceReference(
+        source, material, lights, 0, IntVec3(0, 0, 0), 0, IntVec3(12, 12, 5));
+    const double expected = 128.0 / 255.0 * 2.0;
+    CHECK(math::Abs(open.x - expected) < 1.0e-3 && math::Abs(open.z - expected) < 1.0e-3);
+    CHECK(covered.x == 0.0 && covered.y == 0.0 && covered.z == 0.0);
+    CHECK(empty.x == 0.0 && empty.y == 0.0 && empty.z == 0.0);
+    // 가시성 자체: 지붕 아래는 0, 열린 곳은 1이다.
+    CHECK(render::VoxelLightVisibility(source, 0, Vec3d(25.0, 125.0, 5.0), Vec3d(0, 0, 1),
+                                       1200.0) == 0.0);
+    CHECK(render::VoxelLightVisibility(source, 0, Vec3d(125.0, 125.0, 5.0), Vec3d(0, 0, 1),
+                                       1200.0) == 1.0);
+}
+
 // GI 요청은 계획 14.3절 순서에서 다음 쓸 수 있는 방식으로 내려간다: VoxelConeTracing을 쓸 수 있으면
 // Radia·RayTraced 요청이 그것이 되고, 장치가 못 하면 사유 NoDeviceSupport로 None이 된다.
 TEST(VoxelConeTracing_LoweringOrder) {

@@ -285,7 +285,8 @@ enum class ShadingModelSceneKind : rocks::uint8 {
 struct VoxelSceneViewReadback {
     explicit VoxelSceneViewReadback(rocks::Allocator& allocator) noexcept
         : depth(allocator), screen(allocator), atlas(allocator), pageTable(allocator),
-          albedo(allocator), normal(allocator), emissive(allocator) {
+          albedo(allocator), normal(allocator), emissive(allocator), radiance(allocator),
+          lights(allocator) {
     }
 
     rocks::render::RenderView view;
@@ -298,6 +299,10 @@ struct VoxelSceneViewReadback {
     rocks::Array<rocks::uint8> albedo;
     rocks::Array<rocks::uint8> normal;
     rocks::Array<rocks::uint8> emissive;
+    // radiance atlas(36.4b절 VC4b — RGBA16Float)와 그 프레임 장면 광원(주입 광원 — 직접광 프레임,
+    // 간접광 프레임은 광원을 뺀다)이다.
+    rocks::Array<rocks::uint8> radiance;
+    rocks::Array<rocks::render::VoxelInjectLight> lights;
 };
 
 // 장면 V 두 view 자리다([0] Forward+, [1] Deferred).

@@ -68,6 +68,9 @@ ROCKS_SHADER_TYPE_NAME(VoxelAmbientOcclusionComputeType, "VoxelAmbientOcclusionC
 ROCKS_SHADER_TYPE_NAME(VoxelMaterialVertexType, "VoxelMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(VoxelMaterialPixelType, "VoxelMaterialPixel");
 ROCKS_SHADER_TYPE_NAME(VoxelGatherMaterialComputeType, "VoxelGatherMaterialCompute");
+// VoxelConeTracing 직접광 주입 CS(36.4b절 VC4b, 원문
+// /Engine/Private/VoxelConeTracing/VoxelInjectLight.rsf — 엔진 타입, 모든 형식, group 4³)다.
+ROCKS_SHADER_TYPE_NAME(VoxelInjectLightComputeType, "VoxelInjectLightCompute");
 // 물 반사 합성 PS(32.13절 RS9d3c, 원문 /Engine/Private/Deferred/SingleLayerWaterComposite.rsf —
 // Deferred 경로만, 파라미터 View·SingleLayerWaterComposite·SkyLight)다.
 ROCKS_SHADER_TYPE_NAME(SingleLayerWaterCompositePixelType, "SingleLayerWaterCompositePixel");

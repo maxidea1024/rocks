@@ -107,6 +107,8 @@ void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& 
         for (RenderHandle& material : state->materialAtlases) {
             RetireVoxelHandle(material, retired);
         }
+
+        RetireVoxelHandle(state->radianceAtlas, retired);
     }
 
     buffers.voxelViews.Clear();
@@ -127,6 +129,8 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
         for (GraphTexture& material : state->frameMaterial) {
             material = GraphTexture{};
         }
+
+        state->frameRadiance = GraphTexture{};
     }
 
     // 이번 프레임에 요청하지 않은 view의 상태는 버린다(UE view 상태처럼 — 다시 요청하면 새로
@@ -149,6 +153,7 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
             RetireVoxelHandle(material, retired);
         }
 
+        RetireVoxelHandle(state.radianceAtlas, retired);
         (void)buffers.voxelViews.TryRemoveAt(index);
     }
 
@@ -245,6 +250,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
                                              Array<RenderHandle>& retired) noexcept {
     const VoxelConeTracingSettings& settings = desc_.voxelConeTracing;
     const bool materialVoxels = materialUpdateLimit > 0;
+    state.camera = camera;
     // atlas가 없거나(처음·장치 자원이 끊김) 배치가 바뀌면 새로 만들고 clipmap을 다시 설정한다(점유
     // 페이지가 모두 dirty가 된다 — 새 atlas 내용은 voxel화 전에 읽히지 않는다).
     // 재질 atlas가 있는가가 지금 재질 voxel화와 다르면(머티리얼 집합이 붙거나 떨어짐) 다시 만든다.
@@ -620,6 +626,86 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     return Result<void>::Success();
 }
 
+Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,
+                                            const RenderScene& scene,
+                                            VoxelConeTracingViewState& state,
+                                            Array<RenderHandle>& retired) noexcept {
+    const VoxelConeTracingSettings& settings = state.settings;
+    Array<VoxelInjectBrick> bricks(*allocator_);
+    const int32 pages = static_cast<int32>(settings.pagesPerAxis);
+    for (uint32 level = 0; level < settings.levels; ++level) {
+        const IntVec3 origin = state.clipmap.WindowOrigin(level);
+        for (int32 z = 0; z < pages; ++z) {
+            for (int32 y = 0; y < pages; ++y) {
+                for (int32 x = 0; x < pages; ++x) {
+                    const IntVec3 page(origin.x + x, origin.y + y, origin.z + z);
+                    const uint32 brick = state.clipmap.BrickOf(level, page);
+                    if (brick == VoxelNoBrick || !state.clipmap.IsOccupied(level, page)) {
+                        continue;
+                    }
+
+                    if (auto pushed = bricks.TryPushBack(VoxelInjectBrick{level, page, brick});
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+        }
+    }
+
+    if (bricks.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 장면 광원(살아 있는 행 — 조명 색은 대기 transmittance 뒤)이다.
+    Array<VoxelInjectLight> lights(*allocator_);
+    const RenderLightTable& table = scene.Lights();
+    for (uint32 row = 0; row < table.RowCount(); ++row) {
+        if (!table.IsRowAlive(row)) {
+            continue;
+        }
+
+        if (auto pushed =
+                lights.TryPushBack(VoxelInjectLightFrom(table.Desc(row), table.LightingColor(row)));
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto reserved = retired.TryEnsureCapacity(retired.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    VoxelInjectInputs inputs;
+    inputs.opacity = state.frameAtlas;
+    for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
+        inputs.materials[index] = state.frameMaterial[index];
+    }
+
+    inputs.pageTable = state.framePageTable;
+    inputs.clipmap = &state.clipmap;
+    inputs.settings = settings;
+    inputs.camera = state.camera;
+    inputs.lights = lights.View();
+    inputs.bricks = bricks.View();
+    inputs.bindFailures = &voxelInjectBindFailures_;
+    auto radiance = AddVoxelInjectLightPass(graph, cache, *shaders_, voxelInject_, inputs);
+    if (!radiance) {
+        return Result<void>::Failure(radiance.Error());
+    }
+
+    auto exported = graph.ExportTexture(radiance.Value());
+    if (!exported) {
+        return Result<void>::Failure(exported.Error());
+    }
+
+    // 위에서 자리를 잡았다.
+    RetireVoxelHandle(state.radianceAtlas, retired);
+    state.radianceAtlas = exported.Value();
+    state.frameRadiance = radiance.Value();
+    return Result<void>::Success();
+}
+
 Result<void> RendererGpu::BuildVoxelMaterialBatches(
     const RenderScene& scene, const GpuScene& gpuScene, const VoxelConeTracingViewState& state,
     Array<uint32>& indices, Array<InstanceBatch>& batches, Array<uint32>& ranges) noexcept {
@@ -680,6 +766,8 @@ RendererGpu::VoxelConeTracingInfo RendererGpu::LatestVoxelConeTracing(RenderScen
                 for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
                     info.materialAtlases[index] = state->materialAtlases[index];
                 }
+
+                info.radianceAtlas = state->radianceAtlas;
 
                 info.clipmap = &state->clipmap;
                 info.updates = state->updates.View();

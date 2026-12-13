@@ -88,7 +88,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // rect light atlas 채우기·필터 PS 둘(32.14.5절 RS9e2c — 두 경로)과 광원 profile atlas 채우기 PS
     // 하나(32.14.6절 RS9e3), 광원 함수 atlas slot PS(32.14.7절 RS9e4), SSR PS·SSR 시간 필터
     // PS(34.2절 RS10b·RS10c)가 더해졌다.
-    REQUIRE(types.Size() == 100);
+    REQUIRE(types.Size() == 101);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -345,7 +345,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize RectLightAtlasTypeCount = 2;
         constexpr usize LightProfileAtlasTypeCount = 1;
         // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
-        constexpr usize VoxelizeTypeCount = 4;
+        constexpr usize VoxelizeTypeCount = 5;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
         REQUIRE(combinations.Size() ==
                 5 + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +

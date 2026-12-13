@@ -1,5 +1,6 @@
 #include <Renderer/VoxelConeTracing.h>
 
+#include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 
@@ -404,6 +405,140 @@ double TraceVoxelAmbientOcclusion(const VoxelOpacitySource& source, const Vec3d&
     }
 
     return 1.0 - occluded / total;
+}
+
+VoxelInjectLight VoxelInjectLightFrom(const RenderLightDesc& desc,
+                                      const Vec3d& lightingColor) noexcept {
+    VoxelInjectLight light;
+    light.kind = desc.kind == RenderLightKind::Directional ? VoxelInjectKindDirectional
+                 : desc.kind == RenderLightKind::Spot      ? VoxelInjectKindSpot
+                 : desc.kind == RenderLightKind::Rect      ? VoxelInjectKindRect
+                                                           : VoxelInjectKindPoint;
+    light.position = desc.position;
+    light.direction = desc.direction;
+    light.color = lightingColor * static_cast<double>(desc.diffuseScale);
+    light.invRadius = desc.attenuationRadius > 0.0 ? 1.0 / desc.attenuationRadius : 0.0;
+    light.falloffExponent = desc.falloffExponent;
+    light.cosOuterCone = desc.cosOuterCone;
+    light.invCosConeDifference = desc.invCosConeDifference;
+    return light;
+}
+
+double VoxelLightVisibility(const VoxelOpacitySource& source, uint32 level, const Vec3d& position,
+                            const Vec3d& direction, double distance) noexcept {
+    constexpr double StartVoxels = 1.0;
+    const double voxel = VoxelSizeOfLevel(source.settings, level);
+    double t = StartVoxels * voxel;
+    double alpha = 0.0;
+    for (uint32 step = 0; step < VoxelConeMaxSteps; ++step) {
+        if (t > distance) {
+            break;
+        }
+
+        const double sampled = SampleVoxelOpacity(source, level, position + direction * t);
+        if (sampled < 0.0) {
+            break;
+        }
+
+        alpha += (1.0 - alpha) * math::Min(sampled, 1.0);
+        if (alpha >= VoxelConeOpaqueAlpha) {
+            break;
+        }
+
+        t += voxel;
+    }
+
+    return 1.0 - alpha;
+}
+
+Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& source,
+                                   const VoxelMaterialSource& material,
+                                   Span<const VoxelInjectLight> lights, uint32 level,
+                                   const IntVec3& page, uint32 brick,
+                                   const IntVec3& voxel) noexcept {
+    const VoxelConeTracingSettings& settings = source.settings;
+    const IntVec3 origin = VoxelBrickOrigin(settings, brick);
+    const usize resolution = settings.brickPoolResolution;
+    const usize texel = (static_cast<usize>(origin.z + voxel.z) * resolution +
+                         static_cast<usize>(origin.y + voxel.y)) *
+                            resolution +
+                        static_cast<usize>(origin.x + voxel.x);
+    if (texel * 4 >= source.atlas.Size() || source.atlas[texel * 4] == 0 ||
+        texel * 4 >= material.albedo.Size() || texel * 4 >= material.normal.Size() ||
+        texel * 8 >= material.emissive.Size()) {
+        return Vec3d(0.0, 0.0, 0.0);
+    }
+
+    const double voxelSize = VoxelSizeOfLevel(settings, level);
+    const double pageSize = VoxelPageSizeOfLevel(settings, level);
+    const Vec3d position(page.x * pageSize + (voxel.x + 0.5) * voxelSize,
+                         page.y * pageSize + (voxel.y + 0.5) * voxelSize,
+                         page.z * pageSize + (voxel.z + 0.5) * voxelSize);
+    const uint8* albedoBytes = material.albedo.Data() + texel * 4;
+    const Vec3d albedo(albedoBytes[0] / 255.0, albedoBytes[1] / 255.0, albedoBytes[2] / 255.0);
+    const uint8* normalBytes = material.normal.Data() + texel * 4;
+    const bool directed = normalBytes[3] >= 128;
+    Vec3d normal(normalBytes[0] / 255.0 * 2.0 - 1.0, normalBytes[1] / 255.0 * 2.0 - 1.0,
+                 normalBytes[2] / 255.0 * 2.0 - 1.0);
+    const double normalLength = normal.Length();
+    if (normalLength > 0.0) {
+        normal = normal * (1.0 / normalLength);
+    }
+
+    Vec3d irradiance(0.0, 0.0, 0.0);
+    for (const VoxelInjectLight& light : lights) {
+        Vec3d toLight = light.direction;
+        double distance = settings.coneMaxLength;
+        double mask = 1.0;
+        if (light.kind != VoxelInjectKindDirectional) {
+            const Vec3d offset = light.position - position;
+            const double distSqr = offset.LengthSquared();
+            distance = platform::PlatformMath::Sqrt(distSqr);
+            toLight = distance > 0.0 ? offset * (1.0 / distance) : light.direction;
+            const double scaled = distSqr * light.invRadius * light.invRadius;
+            if (light.falloffExponent == 0.0) {
+                const double window = math::Min(math::Max(1.0 - scaled * scaled, 0.0), 1.0);
+                mask = window * window / (distSqr + 1.0);
+            } else {
+                mask = platform::PlatformMath::Pow(1.0 - math::Min(math::Max(scaled, 0.0), 1.0),
+                                                   light.falloffExponent);
+            }
+
+            if (light.kind == VoxelInjectKindSpot) {
+                const double cone =
+                    math::Min(math::Max((Dot(toLight, light.direction) - light.cosOuterCone) *
+                                            light.invCosConeDifference,
+                                        0.0),
+                              1.0);
+                mask *= cone * cone;
+            }
+
+            if (light.kind == VoxelInjectKindRect && Dot(light.direction, toLight) < 0.0) {
+                mask = 0.0;
+            }
+        }
+
+        const double lambert = directed ? math::Max(Dot(normal, toLight), 0.0)
+                                        : VoxelInjectUndirectedLambertPercent / 100.0;
+        if (mask * lambert > 0.0) {
+            irradiance = irradiance + light.color * (mask * lambert *
+                                                     VoxelLightVisibility(source, level, position,
+                                                                          toLight, distance));
+        }
+    }
+
+    uint16 halves[4];
+    for (int channel = 0; channel < 4; ++channel) {
+        halves[channel] =
+            static_cast<uint16>(material.emissive[texel * 8 + channel * 2] |
+                                (material.emissive[texel * 8 + channel * 2 + 1] << 8));
+    }
+
+    const Vec3d emissive(Float16{halves[0]}.ToFloat(), Float16{halves[1]}.ToFloat(),
+                         Float16{halves[2]}.ToFloat());
+    return Vec3d(albedo.x * irradiance.x, albedo.y * irradiance.y, albedo.z * irradiance.z) *
+               static_cast<double>(settings.injectionMultiplier) +
+           emissive * static_cast<double>(settings.emissiveMultiplier);
 }
 
 VoxelClipmap::VoxelClipmap(Allocator& allocator) noexcept

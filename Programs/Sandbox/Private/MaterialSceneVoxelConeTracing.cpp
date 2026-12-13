@@ -247,6 +247,119 @@ void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadbac
     check(emissiveWrong == 0, "scene V voxel emissive is the scene material emissive");
 }
 
+// 주입 radiance 허용(RGBA16Float 반올림·float 대 double — 상대 + 절대)과 이산 판정(가시성 걸음
+// 끝)이 갈리는 voxel 비율 상한, 빛을 받은 voxel 하한(공허 방지)이다.
+constexpr double VoxelSceneRadianceRelative = 0.02;
+constexpr double VoxelSceneRadianceAbsolute = 2.0e-3;
+constexpr double VoxelSceneRadianceMismatchFraction = 0.01;
+constexpr rocks::uint32 VoxelSceneMinLitVoxels = 1000;
+constexpr double VoxelSceneLitRadiance = 1.0e-3;
+
+// radiance atlas를 CPU 주입 참조(InjectVoxelRadianceReference — readback opacity·재질 atlas·페이지
+// 표, run 광원)와 대조한다(36.4b절 VC4b). 페이지 표 brick의 voxel만 본다.
+void CheckVoxelRadiance(const char* label, const ShadingModelSceneReadback& run,
+                        const VoxelSceneViewReadback& voxel,
+                        ShadingModelSceneCheck check) noexcept {
+    const rocks::render::VoxelConeTracingSettings& settings = run.voxelSettings;
+    const rocks::usize resolution = settings.brickPoolResolution;
+    const rocks::usize texels = resolution * resolution * resolution;
+    check(voxel.radiance.Size() == texels * 8, "scene V voxel radiance reads back");
+    if (voxel.radiance.Size() != texels * 8) {
+        return;
+    }
+
+    // 직접광 프레임 장면 광원이다(readback이 그 프레임 광원 표에서 만들었다).
+    const rocks::Span<const rocks::render::VoxelInjectLight> lights = voxel.lights.View();
+
+    const rocks::render::VoxelOpacitySource source{
+        settings, voxel.pageTable.View(), voxel.atlas.View(),
+        rocks::Span<const rocks::IntVec3>(voxel.origins, settings.levels)};
+    const rocks::render::VoxelMaterialSource material{voxel.albedo.View(), voxel.normal.View(),
+                                                      voxel.emissive.View()};
+    const rocks::int32 pages = static_cast<rocks::int32>(settings.pagesPerAxis);
+    rocks::uint32 compared = 0;
+    rocks::uint32 mismatches = 0;
+    rocks::uint32 lit = 0;
+    double largest = 0.0;
+    for (rocks::uint32 level = 0; level < settings.levels; ++level) {
+        const rocks::IntVec3 origin = voxel.origins[level];
+        for (rocks::int32 z = 0; z < pages; ++z) {
+            for (rocks::int32 y = 0; y < pages; ++y) {
+                for (rocks::int32 x = 0; x < pages; ++x) {
+                    const rocks::IntVec3 page(origin.x + x, origin.y + y, origin.z + z);
+                    const auto wrap = [pages](rocks::int32 value) noexcept {
+                        const rocks::int32 r = value % pages;
+                        return r < 0 ? r + pages : r;
+                    };
+                    const rocks::usize slot =
+                        ((static_cast<rocks::usize>(level) * pages + wrap(page.z)) * pages +
+                         wrap(page.y)) *
+                            pages +
+                        wrap(page.x);
+                    const rocks::uint32 brick = voxel.pageTable[slot];
+                    if (brick == rocks::render::VoxelNoBrick) {
+                        continue;
+                    }
+
+                    const rocks::IntVec3 brickOrigin =
+                        rocks::render::VoxelBrickOrigin(settings, brick);
+                    for (rocks::uint32 index = 0; index < 4096; ++index) {
+                        const rocks::IntVec3 cell(index % 16, (index / 16) % 16, index / 256);
+                        const rocks::usize texel =
+                            ((static_cast<rocks::usize>(brickOrigin.z + cell.z) * resolution +
+                              (brickOrigin.y + cell.y)) *
+                                 resolution +
+                             (brickOrigin.x + cell.x));
+                        if (voxel.atlas[texel * 4] == 0) {
+                            continue;
+                        }
+
+                        const rocks::Vec3d expected = rocks::render::InjectVoxelRadianceReference(
+                            source, material, lights, level, page, brick, cell);
+                        rocks::uint16 halves[4];
+                        memcpy(halves, voxel.radiance.Data() + texel * 8, sizeof(halves));
+                        const double gpu[3] = {rocks::Float16{halves[0]}.ToFloat(),
+                                               rocks::Float16{halves[1]}.ToFloat(),
+                                               rocks::Float16{halves[2]}.ToFloat()};
+                        const double reference[3] = {expected.x, expected.y, expected.z};
+                        bool same = true;
+                        double brightest = 0.0;
+                        for (int channel = 0; channel < 3; ++channel) {
+                            const double error =
+                                rocks::math::Abs(gpu[channel] - reference[channel]);
+                            largest = rocks::math::Max(largest, error);
+                            same = same && error <= VoxelSceneRadianceAbsolute +
+                                                        VoxelSceneRadianceRelative *
+                                                            rocks::math::Abs(reference[channel]);
+                            brightest = rocks::math::Max(brightest, reference[channel]);
+                        }
+
+                        ++compared;
+                        lit += brightest > VoxelSceneLitRadiance ? 1u : 0u;
+                        if (!same) {
+                            if (mismatches < 4) {
+                                printf("    %s scene V radiance level %u cell (%d, %d, %d): gpu "
+                                       "(%.4f, %.4f, %.4f) expected (%.4f, %.4f, %.4f)\n",
+                                       label, level, cell.x, cell.y, cell.z, gpu[0], gpu[1], gpu[2],
+                                       reference[0], reference[1], reference[2]);
+                            }
+
+                            ++mismatches;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    printf("    %s scene V voxel radiance: compared %u, lit %u, mismatches %u, largest %.4f\n",
+           label, compared, lit, mismatches, largest);
+    check(compared > 0 && mismatches <= static_cast<rocks::uint32>(
+                                            compared * VoxelSceneRadianceMismatchFraction),
+          "scene V voxel radiance matches the CPU injection reference");
+    check(lit >= VoxelSceneMinLitVoxels, "scene V voxel radiance lights enough voxels");
+}
+
 } // namespace
 
 void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadback& run,
@@ -305,6 +418,7 @@ void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadba
     }
 
     CheckVoxelMaterialAtlases(label, run, run.voxel[VoxelSceneDeferredPath], check);
+    CheckVoxelRadiance(label, run, run.voxel[VoxelSceneDeferredPath], check);
 
     // 두 경로: 같은 깊이·같은 법선(GBuffer 법선과 깊이 재구성 법선이 같다)인 픽셀은 같은 AO다.
     const VoxelSceneViewReadback& forward = run.voxel[VoxelSceneForwardPath];

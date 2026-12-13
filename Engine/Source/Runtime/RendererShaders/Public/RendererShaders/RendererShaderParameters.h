@@ -1066,6 +1066,35 @@ struct alignas(16) VoxelGatherParameters {
         voxelEmissiveAtlas;
 };
 
+// VoxelConeTracing 직접광 주입 CS 상수다(Renderer 36.4b절 VC4b — 루트 상수 64 byte).
+ROCKS_SHADER_PARAMETERS(Name = "VoxelInjectPass", RootConstants)
+struct alignas(16) VoxelInjectConstants {
+    // (단계 수, 페이지 수 P, brick pool 한 변, 광원 수)다.
+    shader::ShaderUint4 grid;
+    // (최소 voxel cm, directional 가시성 길이 cm, injectionMultiplier, emissiveMultiplier)다.
+    shader::ShaderFloat4 trace;
+    // atlas 안 brick 원점 texel(xyz)과 단계(w)다.
+    shader::ShaderUint4 brick;
+    // 페이지 최소 모서리(translated world xyz)다.
+    shader::ShaderFloat4 pageMin;
+};
+
+// 직접광 주입 CS의 자원이다(36.4b절 VC4b): opacity·albedo·법선·emissive atlas(읽기), 페이지 표,
+// 단계 표, 광원 표(RGBA32Float typed — 광원마다 float4 넷), radiance atlas(RGBA16Float 쓰기)다.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelInjectResources")
+struct alignas(16) VoxelInjectParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelBrickAtlasRead;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelAlbedoRead;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelNormalRead;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelEmissiveRead;
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> voxelPageTable;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> voxelLevels;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> voxelLights;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        voxelRadianceAtlas;
+};
+
 // VoxelConeTracing voxel AO CS 상수다(Renderer 36.4a절 VC3b — 루트 상수 48 byte).
 ROCKS_SHADER_PARAMETERS(Name = "VoxelAmbientOcclusionPass", RootConstants)
 struct alignas(16) VoxelAmbientOcclusionConstants {

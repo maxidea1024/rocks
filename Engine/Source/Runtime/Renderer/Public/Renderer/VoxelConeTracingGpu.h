@@ -50,6 +50,8 @@ inline constexpr graphics::PixelFormat VoxelMaterialAtlasFormats[VoxelMaterialAt
     graphics::PixelFormat::RGBA8Unorm, graphics::PixelFormat::RGBA8Unorm,
     graphics::PixelFormat::RGBA16Float};
 inline constexpr graphics::PixelFormat VoxelSliceFormat = graphics::PixelFormat::RGBA16Float;
+// radiance atlas(36.4b절 VC4b — rgb radiance, a = opacity)다.
+inline constexpr graphics::PixelFormat VoxelRadianceFormat = graphics::PixelFormat::RGBA16Float;
 // slice 대상 한 변의 타일 수(slice 16개 — 열)와 갱신 하나의 타일 행 수(축 셋)다.
 inline constexpr uint32 VoxelSliceRowsPerUpdate = 3;
 
@@ -105,6 +107,11 @@ struct VoxelConeTracingViewState {
     RenderHandle pageTable;
     // 재질 atlas 셋(36.4b절 VC4a — 머티리얼 집합과 모으기 셰이더가 있을 때만, 아니면 null)이다.
     RenderHandle materialAtlases[VoxelMaterialAtlasCount];
+    // 마지막 프레임 radiance atlas(36.4b절 VC4b — 매 프레임 새로 주입해 export, 직전 것은
+    // retire)다.
+    RenderHandle radianceAtlas;
+    // 이번 프레임 clipmap 갱신에 쓴 카메라 위치(translated world 원점 — 주입·추적이 같이 쓴다)다.
+    Vec3d camera;
     Array<VoxelRowState> rows;
     // 마지막으로 본 장면 적용 프레임(RenderScene::LastFrame)이다.
     uint64 seenSceneFrame = 0;
@@ -116,6 +123,7 @@ struct VoxelConeTracingViewState {
     GraphTexture frameAtlas;
     GraphTexture framePageTable;
     GraphTexture frameMaterial[VoxelMaterialAtlasCount];
+    GraphTexture frameRadiance;
     // 프레임마다 다시 쓰는 작업 목록이다.
     Array<VoxelBounds> occupied;
     Array<VoxelizeSection> sections;
@@ -146,6 +154,44 @@ AddVoxelGatherMaterialPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
                            GraphTexture opacity,
                            const GraphTexture (&materials)[VoxelMaterialAtlasCount],
                            Span<const IntVec3> brickOrigins, uint32* bindFailures) noexcept;
+
+// 열린 직접광 주입 CS다(36.4b절 VC4b).
+struct VoxelInjectShaders {
+    uint32 entry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> resources;
+};
+
+// 주입할 brick 하나다(단계·world 페이지·atlas brick 번호).
+struct VoxelInjectBrick {
+    uint32 level = 0;
+    IntVec3 page;
+    uint32 brick = 0;
+};
+
+// 주입 pass 입력이다(그래프 자원 — 같은 그래프의 것).
+struct VoxelInjectInputs {
+    GraphTexture opacity;
+    GraphTexture materials[VoxelMaterialAtlasCount];
+    GraphTexture pageTable;
+    const VoxelClipmap* clipmap = nullptr;
+    VoxelConeTracingSettings settings;
+    // translated world 원점(world)이다.
+    Vec3d camera;
+    Span<const VoxelInjectLight> lights;
+    Span<const VoxelInjectBrick> bricks;
+    uint32* bindFailures = nullptr;
+};
+
+// 엔진 집합에서 직접광 주입 CS를 연다. 실패: 셰이더가 없음 NotFound — 로그 없음, 자원 지도 실패 —
+// Log Error와 그 오류.
+ROCKS_RENDERER_API Result<void> OpenVoxelInject(Allocator& allocator, ShaderSet& shaders,
+                                                VoxelInjectShaders& out) noexcept;
+
+// 직접광 주입 pass를 넣고 radiance atlas(RGBA16Float 3D pool³ — 넘긴 brick만 쓴다)를 돌려준다.
+// 실패: 열리지 않음·빈 brick 목록 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                        const VoxelInjectShaders& opened, const VoxelInjectInputs& inputs) noexcept;
 
 // 열린 voxel AO CS다(36.4a절 VC3b).
 struct VoxelAmbientOcclusionShaders {

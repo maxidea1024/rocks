@@ -9,6 +9,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <RenderData/RenderLightDesc.h>
 
 // VoxelConeTracing(SVOTI 형태 동적 GI)의 설정과 sparse brick
 // clipmap이다(Docs/Design/Renderer 36.2절 VC1 — CRYENGINE SVOTI의 16³ brick·거리 LOD·프레임당 brick
@@ -174,6 +175,52 @@ ROCKS_RENDERER_API double TraceVoxelCone(const VoxelOpacitySource& source, const
 ROCKS_RENDERER_API double TraceVoxelAmbientOcclusion(const VoxelOpacitySource& source,
                                                      const Vec3d& position,
                                                      const Vec3d& normal) noexcept;
+
+// 직접광 주입 광원 하나다(36.4b절 VC4b — world, CPU 참조와 GPU 광원 표가 같은 값을 쓴다).
+inline constexpr uint32 VoxelInjectKindDirectional = 0;
+inline constexpr uint32 VoxelInjectKindPoint = 1;
+inline constexpr uint32 VoxelInjectKindSpot = 2;
+inline constexpr uint32 VoxelInjectKindRect = 3;
+inline constexpr uint32 VoxelInjectUndirectedLambertPercent = 50;
+
+struct VoxelInjectLight {
+    uint32 kind = VoxelInjectKindDirectional;
+    // world 위치(local)와 광원 쪽 방향(directional — 단위 벡터, spot·rect는 축 — RenderLightDesc
+    // direction)이다.
+    Vec3d position;
+    Vec3d direction{0.0, 0.0, 1.0};
+    // 조명 색 × diffuseScale이다.
+    Vec3d color;
+    double invRadius = 0.0;
+    double falloffExponent = 0.0;
+    double cosOuterCone = 0.0;
+    double invCosConeDifference = 0.0;
+};
+
+// 광원 기술과 그 행의 조명 색(RenderLightTable::LightingColor)으로 주입 광원을 만든다.
+ROCKS_RENDERER_API VoxelInjectLight VoxelInjectLightFrom(const RenderLightDesc& desc,
+                                                         const Vec3d& lightingColor) noexcept;
+
+// voxel 광선 가시성이다(셰이더 VoxelLightVisibility와 같은 규칙 — 1 voxel부터 voxel 하나씩, 같은
+// 단계 opacity 누적, distance·창 밖·0.99·64 걸음에서 끝). 1 − 누적 α다.
+ROCKS_RENDERER_API double VoxelLightVisibility(const VoxelOpacitySource& source, uint32 level,
+                                               const Vec3d& position, const Vec3d& direction,
+                                               double distance) noexcept;
+
+// 재질 atlas byte다(albedo·법선 RGBA8, emissive RGBA16Float — opacity atlas와 같은 배치).
+struct VoxelMaterialSource {
+    Span<const uint8> albedo;
+    Span<const uint8> normal;
+    Span<const uint8> emissive;
+};
+
+// voxel 하나의 주입 radiance CPU 참조다(셰이더 VoxelInjectLightCompute와 같은 식 — 36.4b절 VC4b).
+// level·page·brick의 voxel(0–15)이고 opacity가 0이면 0이다.
+ROCKS_RENDERER_API Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& source,
+                                                      const VoxelMaterialSource& material,
+                                                      Span<const VoxelInjectLight> lights,
+                                                      uint32 level, const IntVec3& page,
+                                                      uint32 brick, const IntVec3& voxel) noexcept;
 
 class ROCKS_RENDERER_API VoxelClipmap {
 public:

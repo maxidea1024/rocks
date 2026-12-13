@@ -1,8 +1,15 @@
 // VoxelConeTracing 모드 0 cone 추적이다(Docs/Design/Renderer 36.4a절 VC3 — CPU 짝 Renderer/VoxelConeTracing.cpp
 // SampleVoxelOpacity·TraceVoxelCone·TraceVoxelAmbientOcclusion과 같은 규칙). 자원은 include하는 쪽이 둔다:
 // voxelBrickAtlasRead(RGBA8 3D — r = opacity), voxelPageTable(R32Uint 3D — P × P × (P × 단계)), voxelLevels(단계마다
-// float4 둘 — (창 최소 translated world, voxel 크기), (창 원점 mod P, 페이지 크기)), voxel AO 루트 상수 블록(단계 수·P·pool, 최소 voxel·원뿔 길이·감쇠).
+// float4 둘 — (창 최소 translated world, voxel 크기), (창 원점 mod P, 페이지 크기)), 단계 수 등은 아래 매크로.
 #pragma once
+
+// 상수는 include하는 쪽이 매크로로 준다(그 pass의 루트 상수 멤버 — GLES 상수 버퍼 emulation이 멤버 경로를 찾는다):
+// VOXEL_TRACE_LEVELS·PAGES·POOL(단계 수·페이지 수·pool 한 변), VOXEL_TRACE_MIN_VOXEL·CONE_MAX·FALLOFF(최소 voxel·원뿔 길이·
+// 거리 감쇠 — cone 추적만).
+#if !defined(VOXEL_TRACE_LEVELS) || !defined(VOXEL_TRACE_PAGES) || !defined(VOXEL_TRACE_POOL) || !defined(VOXEL_TRACE_MIN_VOXEL)
+#error "VoxelConeTrace.rsh needs VOXEL_TRACE_LEVELS, VOXEL_TRACE_PAGES, VOXEL_TRACE_POOL and VOXEL_TRACE_MIN_VOXEL"
+#endif
 
 // brick 한 변·brick 없음 표지·cone 상수(Renderer/VoxelConeTracing.h VoxelBrickSize·VoxelNoBrick·VoxelCone*)다.
 static const uint VoxelTraceBrickSize = 16u;
@@ -40,7 +47,7 @@ VoxelTraceLevel VoxelTraceLoadLevel(uint level) {
 // 단계 level의 opacity trilinear다(꼭짓점마다 페이지 표 → brick → atlas). 반 voxel 줄인 창 밖이면 −1이다.
 float VoxelTraceOpacity(uint level, float3 position) {
     const VoxelTraceLevel info = VoxelTraceLoadLevel(level);
-    const uint pages = VoxelAmbientOcclusionPass.grid.y;
+    const uint pages = VOXEL_TRACE_PAGES;
     const float extent = float(pages * VoxelTraceBrickSize) - 1.0;
     const float3 v = (position - info.windowMin) / info.voxelSize - 0.5;
     if (!(v.x >= 0.0 && v.y >= 0.0 && v.z >= 0.0 && v.x <= extent && v.y <= extent && v.z <= extent)) {
@@ -51,7 +58,7 @@ float VoxelTraceOpacity(uint level, float3 position) {
     const int3 base = int3(baseFloor);
     const float3 fraction = v - baseFloor;
     const int limit = int(extent);
-    const uint perAxis = VoxelAmbientOcclusionPass.grid.z / VoxelTraceBrickSize;
+    const uint perAxis = VOXEL_TRACE_POOL / VoxelTraceBrickSize;
     float result = 0.0;
     [unroll] for (uint corner = 0u; corner < 8u; ++corner) {
         const uint3 bits = uint3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
@@ -77,10 +84,10 @@ float VoxelTraceOpacity(uint level, float3 position) {
 
 // cone 하나의 가림(0–1)이다. origin은 법선 쪽으로 최소 voxel 하나 옮긴 시작점이다.
 float VoxelTraceCone(float3 origin, float3 direction) {
-    const uint levels = VoxelAmbientOcclusionPass.grid.x;
-    const float v0 = VoxelAmbientOcclusionPass.trace.x;
-    const float coneMaxLength = VoxelAmbientOcclusionPass.trace.y;
-    const float falloff = VoxelAmbientOcclusionPass.trace.z;
+    const uint levels = VOXEL_TRACE_LEVELS;
+    const float v0 = VOXEL_TRACE_MIN_VOXEL;
+    const float coneMaxLength = VOXEL_TRACE_CONE_MAX;
+    const float falloff = VOXEL_TRACE_FALLOFF;
     float t = v0;
     float alpha = 0.0;
     float occlusion = 0.0;
@@ -125,7 +132,7 @@ float VoxelTraceAmbientOcclusion(float3 position, float3 normal) {
     const float b = normal.x * normal.y * a;
     const float3 tangent = float3(1.0 + sign * normal.x * normal.x * a, sign * b, -sign * normal.x);
     const float3 bitangent = float3(b, sign + normal.y * normal.y * a, -normal.y);
-    const float3 origin = position + normal * VoxelAmbientOcclusionPass.trace.x;
+    const float3 origin = position + normal * VOXEL_TRACE_MIN_VOXEL;
     float occluded = VoxelTraceCone(origin, normal);
     float total = 1.0;
     [unroll] for (uint ring = 0u; ring < VoxelTraceConeCount - 1u; ++ring) {
@@ -136,4 +143,34 @@ float VoxelTraceAmbientOcclusion(float3 position, float3 normal) {
     }
 
     return 1.0 - occluded / total;
+}
+
+// voxel 광선 가시성이다(36.4b절 VC4b — CPU VoxelLightVisibility와 같은 규칙): position(voxel 중심)에서 방향 direction(광원
+// 쪽 단위 벡터)으로 1 voxel부터(축 방향은 voxel 중심을 표본 — 한 겹 가림도 막힌다) voxel 하나씩 같은 단계 opacity를 누적하고, distance를 넘거나 창 밖이거나 불투명(0.99)이면
+// 끝난다(64 걸음 상한). 1 − 누적 α다.
+static const float VoxelVisibilityStartVoxels = 1.0;
+
+float VoxelLightVisibility(uint level, float3 position, float3 direction, float distance) {
+    const float voxel = VoxelTraceLoadLevel(level).voxelSize;
+    float t = VoxelVisibilityStartVoxels * voxel;
+    float alpha = 0.0;
+    [loop] for (uint step = 0u; step < VoxelTraceMaxSteps; ++step) {
+        if (t > distance) {
+            break;
+        }
+
+        const float sampled = VoxelTraceOpacity(level, position + direction * t);
+        if (sampled < 0.0) {
+            break;
+        }
+
+        alpha += (1.0 - alpha) * min(sampled, 1.0);
+        if (alpha >= VoxelTraceOpaqueAlpha) {
+            break;
+        }
+
+        t += voxel;
+    }
+
+    return 1.0 - alpha;
 }

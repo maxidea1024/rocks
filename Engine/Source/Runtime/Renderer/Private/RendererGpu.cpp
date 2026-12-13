@@ -543,6 +543,16 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // 직접광 주입 CS(36.4b절 VC4b): NotFound(옛 쿠킹)면 radiance 없이 그린다(재질 voxel화와 같이
+    // 쿠킹된다).
+    VoxelInjectShaders voxelInject;
+    bool voxelInjectOpen = false;
+    if (auto opened = OpenVoxelInject(*allocator_, shaders, voxelInject); opened) {
+        voxelInjectOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     VoxelAmbientOcclusionShaders voxelAmbientOcclusion;
     bool voxelAmbientOcclusionOpen = false;
     if (auto opened = OpenVoxelAmbientOcclusion(*allocator_, shaders, slots, voxelAmbientOcclusion);
@@ -719,6 +729,9 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     voxelAmbientOcclusion_ = Move(voxelAmbientOcclusion);
     voxelGather_ = Move(voxelGather);
     voxelGatherOpen_ = voxelGatherOpen;
+    voxelInject_ = Move(voxelInject);
+    voxelInjectOpen_ = voxelInjectOpen;
+    platform::AtomicStore(&voxelInjectBindFailures_, 0u);
     voxelMaterialMissingReported_ = false;
     voxelBatchLimitReported_ = false;
     platform::AtomicStore(&voxelGatherBindFailures_, 0u);
@@ -1436,6 +1449,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     voxelAmbientOcclusion_ = VoxelAmbientOcclusionShaders{};
     voxelGather_ = VoxelGatherShaders{};
     voxelGatherOpen_ = false;
+    voxelInject_ = VoxelInjectShaders{};
+    voxelInjectOpen_ = false;
     voxelAmbientOcclusionOpen_ = false;
     voxelizeOpen_ = false;
     lightProfileAtlas_ = LightProfileAtlasShaders{};
@@ -4090,6 +4105,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 voxelState.frameMaterial, voxelOrigins.View(), &voxelGatherBindFailures_);
             !gathered) {
             return gathered;
+        }
+    }
+
+    // VoxelConeTracing 직접광 주입(36.4b절 VC4b — 재질 atlas가 있는 view 상태마다 모든 brick, 매
+    // 프레임)이다. 재질 모으기 뒤다.
+    if (voxelInjectOpen_) {
+        for (UniquePtr<VoxelConeTracingViewState>& voxelEntry : buffers.voxelViews) {
+            VoxelConeTracingViewState& voxelState = *voxelEntry;
+            if (voxelState.frameAtlas.IsNull() || voxelState.framePageTable.IsNull() ||
+                voxelState.frameMaterial[0].IsNull()) {
+                continue;
+            }
+
+            if (auto injected = AddVoxelInjection(graph, cache, *renderScene, voxelState, retired);
+                !injected) {
+                return injected;
+            }
         }
     }
 
