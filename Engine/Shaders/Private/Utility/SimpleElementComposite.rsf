@@ -3,11 +3,21 @@
 // 입력 sRGB 색 그대로, tone map·FXAA를 거치지 않는다). 깊이 attachment 없이 장면 깊이(1표본, reversed Z)를 읽어 조각
 // 깊이와 비교한다: 출력 픽셀 → render 픽셀은 최근접 대응이다. 상수 flags.x가 0이면(Foreground) 판정하지 않는다. 가려진
 // 조각은 flags.y가 0이면(PC9b) 버리고, 1이면(PC9a) 2×2 체커 한 칸 걸러 버린 뒤 색 × 0.5로 그린다(UE 가림 dither).
+// SIMPLE_ELEMENT_TEXTURED이면 sprite다(39.5c절 RS13c — SimpleElement.rsf와 같은 masked 판정, 출력 알파 1).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
 #include "/Engine/Generated/RendererShaders/SimpleElementCompositeConstants.rsh"
 
+#ifndef SIMPLE_ELEMENT_TEXTURED
+#define SIMPLE_ELEMENT_TEXTURED 0
+#endif
+
 Texture2D<float> SimpleElementSceneDepth;
+
+#if SIMPLE_ELEMENT_TEXTURED
+Texture2D SimpleElementTexture;
+SamplerState SimpleElementTextureSampler;
+#endif
 
 // 가려진 조각의 밝기 배율이다(UE 합성 셰이더의 가림 표시).
 static const float SimpleElementOccludedScale = 0.5;
@@ -16,10 +26,21 @@ static const float SimpleElementOccludedScale = 0.5;
 struct SimpleElementCompositeVaryings {
     float4 position : SV_Position;
     float4 color : TEXCOORD0;
+    float4 texcoord : TEXCOORD1;
 };
 
 float4 SimpleElementCompositePixel(SimpleElementCompositeVaryings input) : SV_Target0 {
     float3 color = SrgbToLinear(input.color.rgb);
+    float alpha = input.color.a;
+#if SIMPLE_ELEMENT_TEXTURED
+    const float4 texel = SimpleElementTexture.Sample(SimpleElementTextureSampler, input.texcoord.xy);
+    if (texel.a * alpha < input.texcoord.z) {
+        discard;
+    }
+
+    color *= texel.rgb;
+    alpha = 1.0;
+#endif
     if (SimpleElementComposite.flags.x != 0u) {
         // 출력 사각형 안 픽셀은 음수가 아니다(viewport·scissor) — FXC 정수 나눗셈 경고를 피해 uint로 나눈다.
         const uint2 outputPixel = uint2(int2(input.position.xy) - SimpleElementComposite.outputRect.xy);
@@ -37,5 +58,5 @@ float4 SimpleElementCompositePixel(SimpleElementCompositeVaryings input) : SV_Ta
         }
     }
 
-    return float4(color, input.color.a);
+    return float4(color, alpha);
 }

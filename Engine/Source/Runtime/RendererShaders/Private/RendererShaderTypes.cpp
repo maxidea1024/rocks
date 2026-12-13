@@ -418,9 +418,11 @@ constexpr shader::ShaderTypeDesc MakeMorphGatherCompute() noexcept {
 
 constexpr shader::ShaderTypeDesc MorphGatherComputeDesc = MakeMorphGatherCompute();
 
-// 단순 요소 VS·PS다(39.5a절 RS13a — 모든 경로, PS는 출력 부호화 Bool 차원).
+// 단순 요소 VS·PS다(39.5a절 RS13a — 모든 경로, PS는 출력 부호화·sprite 텍스처 Bool 차원 — 39.5c절
+// RS13c).
 constexpr shader::ShaderPermutationDimension SimpleElementDimensions[] = {
-    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_LINEAR_OUTPUT")};
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_LINEAR_OUTPUT"),
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_TEXTURED")};
 
 constexpr shader::ShaderTypeDesc SimpleElementVertexDesc =
     shader::MakeShaderTypeDesc(SimpleElementVertexType, SimpleElementSource, "SimpleElementVertex",
@@ -436,15 +438,18 @@ constexpr shader::ShaderTypeDesc MakeSimpleElementPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc SimpleElementPixelDesc = MakeSimpleElementPixel();
 
-// 단순 요소 합성 PS다(39.5b절 RS13b — 모든 경로, 퍼뮤테이션 없음).
+// 단순 요소 합성 PS다(39.5b절 RS13b — 모든 경로, sprite 텍스처 Bool 차원 — 39.5c절 RS13c).
 constexpr shader::ShaderParameterLayout SimpleElementCompositeLayouts[] = {
     shader::ShaderParameterLayoutOf<SimpleElementCompositeConstants>()};
+constexpr shader::ShaderPermutationDimension SimpleElementCompositeDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_TEXTURED")};
 
 constexpr shader::ShaderTypeDesc MakeSimpleElementCompositePixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         SimpleElementCompositePixelType, SimpleElementCompositeSource,
         "SimpleElementCompositePixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = SimpleElementCompositeLayouts;
+    desc.permutation.dimensions = SimpleElementCompositeDimensions;
     return desc;
 }
 

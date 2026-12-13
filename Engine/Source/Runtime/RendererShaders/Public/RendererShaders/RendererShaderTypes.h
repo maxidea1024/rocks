@@ -359,17 +359,23 @@ ROCKS_SHADER_TYPE_NAME(IndirectArgsBuildComputeType, "IndirectArgsBuildCompute")
 ROCKS_SHADER_TYPE_NAME(MorphGatherComputeType, "MorphGatherCompute");
 
 // 단순 요소 VS·PS다(Renderer 39.5a절 RS13a, 원문 /Engine/Private/Utility/SimpleElement.rsf — 정점
-// 입력 축 없음, 상수·자원 없음, 모든 경로). PS는 Bool 차원 SIMPLE_ELEMENT_LINEAR_OUTPUT(퍼뮤테이션
-// 1 = 장면 색 선형 출력, 0 = sRGB 값 그대로 — RS13b 합성)이다. 정점 속성은 location 0 Float4 clip,
-// 1 UByte4Unorm 색이다.
+// 입력 축 없음, 모든 경로). PS는 Bool 차원 둘이다: SIMPLE_ELEMENT_LINEAR_OUTPUT(bit 0 — 1 = 장면 색
+// 선형 출력, 0 = sRGB 부호화 값), SIMPLE_ELEMENT_TEXTURED(bit 1 — sprite, 39.5c절 RS13c:
+// SimpleElementTexture·SimpleElementTextureSampler, masked 판정). 정점 속성은 location 0 Float4
+// clip, 1 UByte4Unorm 색, 2 Float4 texcoord(u, v, masked 기준, 0)다.
 ROCKS_SHADER_TYPE_NAME(SimpleElementVertexType, "SimpleElementVertex");
 ROCKS_SHADER_TYPE_NAME(SimpleElementPixelType, "SimpleElementPixel");
 inline constexpr uint32 SimpleElementLinearOutputPermutation = 1;
 inline constexpr uint32 SimpleElementEncodedOutputPermutation = 0;
+inline constexpr uint32 SimpleElementTexturedPermutationBit = 2;
 // 단순 요소 합성 PS다(39.5b절 RS13b, 원문 /Engine/Private/Utility/SimpleElementComposite.rsf —
-// SimpleElementCompositeConstants, 장면 깊이 텍스처 SimpleElementSceneDepth, 퍼뮤테이션 없음).
+// SimpleElementCompositeConstants, 장면 깊이 텍스처 SimpleElementSceneDepth). Bool 차원
+// SIMPLE_ELEMENT_TEXTURED(퍼뮤테이션 1 = sprite)다.
 ROCKS_SHADER_TYPE_NAME(SimpleElementCompositePixelType, "SimpleElementCompositePixel");
+inline constexpr uint32 SimpleElementCompositeTexturedPermutation = 1;
 inline constexpr char SimpleElementSceneDepthName[] = "SimpleElementSceneDepth";
+inline constexpr char SimpleElementTextureName[] = "SimpleElementTexture";
+inline constexpr char SimpleElementTextureSamplerName[] = "SimpleElementTextureSampler";
 inline constexpr char MorphOffsetsName[] = "MorphOffsets";
 inline constexpr char MorphEntriesName[] = "MorphEntries";
 inline constexpr char MorphWeightsName[] = "MorphWeights";

@@ -26,13 +26,25 @@ namespace rocks::render {
 
 struct RenderView;
 
-// 정점 하나다(clip 좌표 float4, 색 sRGB RGBA8 — 장치 속성 Float4·UByte4Unorm).
+// 정점 하나다(clip 좌표 float4, texcoord float4 — u·v·masked 기준·0(선·점은 0), 색 sRGB RGBA8 —
+// 장치 속성 Float4·Float4·UByte4Unorm, 39.5c절 RS13c).
 struct SimpleElementVertex {
     float clip[4] = {};
+    float texcoord[4] = {};
     uint32 color = 0;
 };
 
-static_assert(sizeof(SimpleElementVertex) == 20, "SimpleElement vertex stride");
+static_assert(sizeof(SimpleElementVertex) == 36, "SimpleElement vertex stride");
+// 정점 안 texcoord·색 byte offset이다.
+inline constexpr uint32 SimpleElementTexcoordOffset = 16;
+inline constexpr uint32 SimpleElementColorOffset = 32;
+
+// 같은 텍스처가 이어진 sprite 정점 구간이다(넣은 순서 그대로 — 39.5c절 RS13c).
+struct SimpleSpriteRun {
+    RenderTextureRef texture;
+    uint32 firstVertex = 0;
+    uint32 vertexCount = 0;
+};
 inline constexpr uint32 SimpleElementVertexStride = sizeof(SimpleElementVertex);
 // 두꺼운 선을 자르는 근평면 w 하한(clip — 그보다 작으면 화면 펼침이 뜻이 없다)이다.
 inline constexpr double SimpleElementMinClipW = 1.0e-4;
@@ -42,11 +54,14 @@ inline constexpr uint32 DefaultMaxSimpleElementVertices = 1u << 20;
 // (수집, 깊이 그룹) 하나의 정점 목록이다(선은 LineList, 삼각형은 TriangleList).
 struct SimpleElementBatch {
     explicit SimpleElementBatch(Allocator& allocator) noexcept
-        : lines(allocator), triangles(allocator) {
+        : lines(allocator), triangles(allocator), sprites(allocator), spriteRuns(allocator) {
     }
 
     Array<SimpleElementVertex> lines;
     Array<SimpleElementVertex> triangles;
+    // sprite 사각형 정점(TriangleList)과 텍스처 run이다.
+    Array<SimpleElementVertex> sprites;
+    Array<SimpleSpriteRun> spriteRuns;
 };
 
 // view 하나의 정점이다([수집][깊이 그룹]).
@@ -74,8 +89,8 @@ struct SimpleElementViewVertices {
     SimpleElementBatch batches[RenderSimpleElementCollectionCount][RenderDepthGroupCount];
 };
 
-// 집합이 그릴 수 있는 값인가다(유한한 좌표·두께·크기, 두께 ≥ 0, 크기 ≥ 1). 모르는 view는
-// 호출자가 본다.
+// 집합이 그릴 수 있는 값인가다(유한한 좌표·두께·크기, 두께 ≥ 0, 크기 ≥ 1, sprite 텍스처 있음·
+// 기준값 [0, 1]). 모르는 view는 호출자가 본다.
 ROCKS_RENDERER_API bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept;
 
 // 수집 bit(collectionMask에 쓴다)다.

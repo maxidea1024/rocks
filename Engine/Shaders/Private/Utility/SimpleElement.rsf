@@ -1,7 +1,8 @@
-// 단순 요소(디버그·편집 표시의 선·점 — Docs/Design/Renderer 39.5a절 RS13a, UE FBatchedElements·SimpleElementShaders)다.
-// 정점은 CPU가 view마다 만든 clip 좌표와 sRGB RGBA8 색이다(정점 입력 축 없음 — 속성 구조체를 직접 쓴다). 상수·자원이
-// 없다. SIMPLE_ELEMENT_LINEAR_OUTPUT이면 색을 sRGB → 선형으로 바꿔 장면 색(일반 경로)에 쓰고, 아니면 sRGB 값을 그대로
-// 쓴다(LDR 부호화 합성 대상 — RS13b).
+// 단순 요소(디버그·편집 표시의 선·점·sprite — Docs/Design/Renderer 39.5a절 RS13a·39.5c절 RS13c, UE FBatchedElements·
+// SimpleElementShaders)다. 정점은 CPU가 view마다 만든 clip 좌표, texcoord(u, v, masked 기준, 0 — 선·점은 0), sRGB
+// RGBA8 색이다(정점 입력 축 없음 — 속성 구조체를 직접 쓴다). SIMPLE_ELEMENT_LINEAR_OUTPUT이면 색을 sRGB → 선형으로
+// 바꿔 장면 색(일반 경로)에 쓰고, 아니면 sRGB 값을 쓴다(LDR 부호화 대상). SIMPLE_ELEMENT_TEXTURED이면 sprite다:
+// SimpleElementTexture × 색이고, 알파가 masked 기준보다 작으면 버리며 출력 알파는 1이다(UE SE_BLEND_Masked).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
 
@@ -9,27 +10,54 @@
 #define SIMPLE_ELEMENT_LINEAR_OUTPUT 0
 #endif
 
+#ifndef SIMPLE_ELEMENT_TEXTURED
+#define SIMPLE_ELEMENT_TEXTURED 0
+#endif
+
+#if SIMPLE_ELEMENT_TEXTURED
+Texture2D SimpleElementTexture;
+SamplerState SimpleElementTextureSampler;
+#endif
+
 struct SimpleElementAttributes {
     float4 clip : ATTRIBUTE0;
     float4 color : ATTRIBUTE1;
+    float4 texcoord : ATTRIBUTE2;
 };
 
 struct SimpleElementVaryings {
     float4 position : SV_Position;
     float4 color : TEXCOORD0;
+    float4 texcoord : TEXCOORD1;
 };
 
 SimpleElementVaryings SimpleElementVertex(SimpleElementAttributes input) {
     SimpleElementVaryings output;
     output.position = input.clip;
     output.color = input.color;
+    output.texcoord = input.texcoord;
     return output;
 }
 
 float4 SimpleElementPixel(SimpleElementVaryings input) : SV_Target0 {
+#if SIMPLE_ELEMENT_TEXTURED
+    const float4 texel = SimpleElementTexture.Sample(SimpleElementTextureSampler, input.texcoord.xy);
+    const float alpha = texel.a * input.color.a;
+    if (alpha < input.texcoord.z) {
+        discard;
+    }
+
+    const float3 color = SrgbToLinear(input.color.rgb) * texel.rgb;
+#if SIMPLE_ELEMENT_LINEAR_OUTPUT
+    return float4(color, 1.0);
+#else
+    return float4(LinearToSrgb(color), 1.0);
+#endif
+#else
 #if SIMPLE_ELEMENT_LINEAR_OUTPUT
     return float4(SrgbToLinear(input.color.rgb), input.color.a);
 #else
     return input.color;
+#endif
 #endif
 }

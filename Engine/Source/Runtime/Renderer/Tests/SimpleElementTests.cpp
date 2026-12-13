@@ -195,4 +195,65 @@ TEST(Renderer_SimpleElementCollectionMaskAndPixelSize) {
     CHECK(out.VertexCount() == 12);
 }
 
+// sprite(39.5c절 RS13c)는 화면 사각형(가로 20·세로 10 픽셀 → NDC x ±0.1, y ±0.1)이고 위(+y)가 v0인
+// UV와 masked 기준을 texcoord에 담는다. 같은 텍스처가 이어지면 run 하나, 바뀌면 새 run이다. null
+// 텍스처·크기 < 1·기준 밖 집합은 거부한다. 선·점 정점의 texcoord는 0이다.
+TEST(Renderer_SimpleElementSpritesAndRuns) {
+    SystemAllocator allocator;
+    const render::RenderView view = IdentityView();
+    const render::RenderTextureRef first{SlotHandle{4, 1}};
+    const render::RenderTextureRef second{SlotHandle{5, 1}};
+    render::RenderSimpleSprite sprites[3];
+    sprites[0].position = Vec3d(0.0, 0.0, 0.5);
+    sprites[0].texture = first;
+    sprites[0].u0 = 0.25f;
+    sprites[0].v0 = 0.5f;
+    sprites[0].u1 = 0.75f;
+    sprites[0].v1 = 1.0f;
+    sprites[0].width = 20.0f;
+    sprites[0].height = 10.0f;
+    sprites[0].color = Red;
+    sprites[0].maskReference = 0.25f;
+    sprites[1] = sprites[0];
+    sprites[2] = sprites[0];
+    sprites[2].texture = second;
+    const RenderSimplePoint points[] = {{Vec3d(0.0, 0.0, 0.5), Red, 2.0f}};
+    RenderSimpleElementSet set;
+    set.points = points;
+    set.sprites = sprites;
+    SimpleElementViewVertices out(allocator);
+    CHECK(BuildAll(view, Span<const RenderSimpleElementSet>(&set, 1), 1u << 10, out) == 0);
+    const render::SimpleElementBatch& world = WorldNormal(out);
+    REQUIRE(world.sprites.Size() == 18 && world.spriteRuns.Size() == 2);
+    CHECK(world.spriteRuns[0].texture == first && world.spriteRuns[0].firstVertex == 0 &&
+          world.spriteRuns[0].vertexCount == 12);
+    CHECK(world.spriteRuns[1].texture == second && world.spriteRuns[1].firstVertex == 12 &&
+          world.spriteRuns[1].vertexCount == 6);
+    for (usize index = 0; index < 6; ++index) {
+        const render::SimpleElementVertex& vertex = world.sprites[index];
+        const bool top = vertex.clip[1] > 0.0f;
+        const bool right = vertex.clip[0] > 0.0f;
+        CHECK(Near(math::Abs(vertex.clip[0]), 0.1) && Near(math::Abs(vertex.clip[1]), 0.1));
+        CHECK(Near(vertex.texcoord[0], right ? 0.75 : 0.25) &&
+              Near(vertex.texcoord[1], top ? 0.5 : 1.0) && Near(vertex.texcoord[2], 0.25) &&
+              vertex.color == Red);
+    }
+
+    for (const render::SimpleElementVertex& vertex : world.triangles) {
+        CHECK(vertex.texcoord[0] == 0.0f && vertex.texcoord[2] == 0.0f);
+    }
+
+    CHECK(out.VertexCount() == 24);
+
+    render::RenderSimpleSprite bad[3] = {sprites[0], sprites[0], sprites[0]};
+    bad[0].texture = render::RenderTextureRef{};
+    bad[1].height = 0.5f;
+    bad[2].maskReference = 1.5f;
+    for (const render::RenderSimpleSprite& sprite : bad) {
+        RenderSimpleElementSet invalid;
+        invalid.sprites = Span<const render::RenderSimpleSprite>(&sprite, 1);
+        CHECK(!render::IsValidSimpleElementSet(invalid));
+    }
+}
+
 } // namespace rocks::test::simple_element_tests_file

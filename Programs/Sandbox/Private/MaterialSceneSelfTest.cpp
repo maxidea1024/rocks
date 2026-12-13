@@ -5374,11 +5374,43 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
         mode == SimpleSceneMode::Debug    ? render::RenderSimpleElementCollection::Debug
         : mode == SimpleSceneMode::Normal ? render::RenderSimpleElementCollection::Normal
                                           : render::RenderSimpleElementCollection::Editor;
+    // sprite 시험 텍스처(39.5c절 RS13c — RGBA8 Unorm 4×4)를 올린다.
+    uint8 texels[SimpleSceneSpriteTextureBytes] = {};
+    FillSimpleSceneSpriteTexels(texels);
+    graphics::TextureDesc spriteTextureDesc;
+    spriteTextureDesc.width = SimpleSceneSpriteTextureSize;
+    spriteTextureDesc.height = SimpleSceneSpriteTextureSize;
+    spriteTextureDesc.format = graphics::PixelFormat::RGBA8Unorm;
+    auto spriteHandle = handles.Reserve(render::RenderResourceKind::Texture);
+    auto spriteTexture =
+        spriteHandle
+            ? device.CreateTexture(spriteTextureDesc,
+                                   Span<const uint8>(texels, SimpleSceneSpriteTextureBytes))
+            : Result<graphics::TextureHandle>::Failure(spriteHandle.Error());
+    const bool spriteReady = spriteHandle && spriteTexture &&
+                             handles.BindTexture(spriteHandle.Value(), spriteTexture.Value());
+    Check(spriteReady, "scene X uploads its sprite texture");
+    if (!spriteReady) {
+        if (spriteTexture) {
+            device.Retire(spriteTexture.Value());
+        }
+
+        if (spriteHandle) {
+            AbandonHandle(handles, spriteHandle.Value());
+        }
+
+        close();
+        return;
+    }
+
+    const render::RenderSimpleSprite sprite =
+        SimpleSceneSprite(render::RenderTextureRef{spriteHandle.Value().slot});
     render::RenderSimpleElementSet sets[2];
     sets[0].collection = collection;
     sets[1].collection = collection;
     sets[0].lines = SimpleSceneWorldLines();
     sets[0].points = SimpleSceneWorldPoints();
+    sets[0].sprites = Span<const render::RenderSimpleSprite>(&sprite, 1);
     sets[1].group = render::RenderDepthGroup::Foreground;
     sets[1].lines = SimpleSceneForegroundLines();
     render::ViewDesc views[SimpleSceneViewCount];
@@ -5484,6 +5516,7 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
         }
     }
 
+    RetireHandle(device, handles, spriteHandle.Value(), removals);
     close();
 }
 
