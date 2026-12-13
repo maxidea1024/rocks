@@ -196,4 +196,26 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - (4)는 "다르다" 대신 참조식으로 대조한다: 판 픽셀 = opacity × (C·F.a + F.rgb) + (1 − opacity) × 뒤 하늘. 켠 run의 F는 판 깊이 볼륨 열 위에 해석 안개를 얹은 값이다.
     - 형식 넷 PASS, 두 경로 같은 값(격자 16×16×64): 그림자 밖 하늘 0.1179(CPU 0.1178), 그림자 비 0.610, 끈 run 하늘 0.0200(CPU 0.0200), 판 파랑 켬 0.1212(CPU 0.1212)·끔 0.0585(CPU 0.0586).
 
+#### 40.5c VF3 세부(개정 358)
+
+근거(UE 5.8): S/VolumetricFog.usf:60–115(`ComputeCellTranslatedWorldPosition`·`ApplyDepthConstraintsToOffset`), :777–842(`FixupHistoryUV`), :844–1200(`LightScatteringCS` 시간 경로), S/HeightFogCommon.ush:635–648(history UV), R/VolumetricFog.cpp:270–300(Halton jitter·supersample 수), :1600–1650(history 유효·보수 깊이), :1798–1850·2038(history 등록·extract), S/GenerateConservativeDepth.usf.
+
+- **셀 위치는 jitter 없는 행렬.** 셀 world 위치는 jitter 없는 clip → translated world 행렬로 푼다(UE `UnjitteredClipToTranslatedWorld`). TAA jitter가 froxel을 흔들지 않는다. VF2는 jitter 있는 행렬을 썼다(이 단계에서 바로잡는다).
+- **jitter.** 표본 i의 셀 안 위치는 Halton((frame − i) & 1023, 2·3·5)다. frame은 view `frameIndex`다(UE `Family->FrameNumber` — Rocks는 view마다 호스트가 늘린다). jitter나 시간 재투영이 꺼지면 (0.5, 0.5, 0.5)다. 셰이더가 Halton을 계산하고 CPU 짝(`VolumetricFogJitterOffset`)이 단위 시험 기준이다. `LightScatteringSampleJitterMultiplier`는 UE 기본 0이라 두지 않는다.
+- **깊이 제약(`GridCenterOffsetFromDepthBuffer` 0.5, 문턱 1).** MaterialSetup·LightScattering 표본은 그 위치의 장면 깊이 slice − 0.5보다 뒤이고 그 차가 1 slice 안이면 앞으로 당긴다(벽을 넘는 빛 새기 줄임). 장면 깊이 텍스처를 두 CS가 읽는다.
+- **보수 깊이(2D R16F, 격자 XY).** `VolumetricFogConservativeDepthCompute`(8×8)가 셀마다 화면 사각형(반 셀 여유)의 가장 먼 장치 깊이(reversed-Z 최소)를 쓴다. UE는 furthest HZB로 같은 값을 근사한다. Rocks는 장면 깊이를 직접 읽는다(더 정확 — 결과가 HZB보다 덜 보수적일 수 있다, 주의). LightScattering은 셀 뒤 반 칸 위치가 그 깊이 뒤면 (0, 0, 0, 0)을 쓰고 끝낸다. `render.volumetric_fog.conservative_depth` 0이면 이 pass와 판정이 없다.
+- **시간 재투영(`temporal_reprojection`).**
+  - history는 view마다 지난 프레임 LightScattering(3D)과 보수 깊이(2D)다. 그래프 export로 넘기고 다음 프레임 import한다. 그 프레임의 노출 전 배율과 격자 크기·Z 분포도 함께 둔다.
+  - history UV: 셀 중심(0.5) → 이전 jitter 없는 clip(= 이전 jitter 없는 translated world → clip에 카메라 이동 delta) → NDC → (uv × 화면/격자 덮음 비, slice/Z)다.
+  - 쓰지 않는 조건(UE와 같다): view history reset(cut·큰 이동·크기 바뀜 — 렌더러 기존 판정), 격자 크기나 Z 분포가 바뀜, 지난 프레임에 볼륨 안개가 없었음, 설정 꺼짐. UE는 격자 크기가 바뀌어도 UV 비로 보정한다. Rocks는 버린다(동적 해상도 후속 — 주의).
+  - 셀마다 거부: UV가 [0, 덮음 비) × [0, 1) 밖이거나, 보수 깊이 켬일 때 `FixupHistoryUV`(이전 보수 깊이 넷 gather — UE 그대로)가 유효 표본을 못 찾음. 그러면 가중치 0이고 supersample(설정 1·4·8·16, 격자 안 셀만)을 한다. 표본은 산술 평균이다.
+  - 섞기: 결과 = lerp(이번, history × (지금 노출 전 배율 / history 노출 전 배율 — rgb만), `history_weight` 0.9)다. history 읽기는 삼선형(Load — `LoadTrilinear3D`), UV는 덮음 상한으로 자른다.
+- **상수.** jitter 없는 현재 clip → translated world·이전 translated world → clip 행렬 둘, (frame, supersample 수, 표지, 0)·(history 가중치, 노출 비, 깊이 제약 offset, 문턱)을 안개 상수 칸에 더한다. 호스트 설정 연결(`VolumetricFogSettingsFromCVars` → `RendererDesc.volumetricFog`)도 이 단계다(Sandbox ScreenHost — 프레임마다 snapshot이 아닌 시작 때 한 번, 렌더러 설정과 같은 규칙).
+- **시험.**
+  - 단위: Halton jitter 값(frame 0·1·1024 순환, 끄면 0.5), history 사용 판정(reset·격자·Z·지난 프레임 없음·설정).
+  - Sandbox 장면 Y(기본 설정 — 시간·jitter·보수 깊이 켬): 기존 대조 넷이 그대로 통과(2 프레임 — 첫 프레임 supersample, 둘째 history).
+  - 장면 Y cut: 정지 카메라 3 프레임 뒤 cut 프레임(frameIndex를 새 run 첫 프레임과 같게)의 장면 색 = 새 run 첫 프레임 장면 색(byte — history를 버림).
+  - 장면 Y history: 둘째 프레임 장면 색 ≠ 같은 frameIndex의 history 없는 프레임(섞임 확인), 그림자 밖 하늘 대조는 여전히 5% 안.
+  - 보수 깊이: 끈 run과 켠 run의 보이는 픽셀(하늘·판·상자)이 같다(허용 1e-3 — 보이는 froxel을 잘못 버리지 않음).
+
 (그 뒤 단계는 구현 전에 덧붙인다.)
