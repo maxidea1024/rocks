@@ -219,6 +219,24 @@ Result<void> LightComponent::SetContactShadowLengthInWorldSpace(bool worldSpace)
                            "contactShadowLengthInWorldSpace");
 }
 
+Result<void> LightComponent::SetContactShadowCastingIntensity(float intensity) noexcept {
+    if (!component_checks::NonNegative(intensity) || intensity > 1.0f) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(contactShadowCastingIntensity_, intensity,
+                           "contactShadowCastingIntensity");
+}
+
+Result<void> LightComponent::SetContactShadowNonCastingIntensity(float intensity) noexcept {
+    if (!component_checks::NonNegative(intensity) || intensity > 1.0f) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(contactShadowNonCastingIntensity_, intensity,
+                           "contactShadowNonCastingIntensity");
+}
+
 Result<void> LightComponent::SetCastTranslucentShadows(bool cast) noexcept {
     return ChangeLightData(castTranslucentShadows_, cast, "castTranslucentShadows");
 }

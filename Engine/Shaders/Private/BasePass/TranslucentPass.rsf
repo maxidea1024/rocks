@@ -9,11 +9,24 @@
 // ThinTranslucent(32.12절 RS9d2 — 머티리얼 규칙이 단일 모델·투명 블렌드를 보장한다)는 확산·반사를 따로 모아
 // AccumulateThinTranslucent로 합성하고, 형식이 dual-source면 원본 둘(더하는 색, 곱하는 투과 — UE
 // BasePassPixelShader.usf:2259–2275), 아니면 회색 투과 α 하나를 낸다. 블렌드는 렌더러가 pass별로 고른다.
+// contact shadow를 켠 머티리얼(번역 정의 MATERIAL_CONTACT_SHADOWS — 34.2절 RS10f)은 Deferred view에서 직접광이 장면
+// 공급 깊이·GBuffer로 contact shadow를 추적한다(UE MATERIAL_CONTACT_SHADOWS ∧ !FORWARD_SHADING).
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
 #define MATERIAL_SUPPLY_SCENE 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#ifndef MATERIAL_CONTACT_SHADOWS
+#define MATERIAL_CONTACT_SHADOWS 0
+#endif
+#if MATERIAL_CONTACT_SHADOWS
+#define DIRECT_LIGHTING_CONTACT_SHADOWS 1
+#define DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS 1
+#define CONTACT_SHADOW_DEPTH sceneDepth
+#define CONTACT_SHADOW_GBUFFER_A sceneGBufferA
+#define CONTACT_SHADOW_GBUFFER_B sceneGBufferB
+#define CONTACT_SHADOW_ORTHOGRAPHIC() MaterialPassIsOrthographicView()
+#endif
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #include "/Engine/Private/Fog/HeightFog.rsh"
 #include "/Engine/Private/Sky/SkyAtmosphereBase.rsh"
@@ -62,15 +75,21 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     EvaluateMaterialEyeCodes(inputs, surface);
     const float opacity = saturate(EvaluateMaterialOpacity(inputs));
     const float4 fog = TranslucentFog(inputs);
+    // VoxelConeTracing 반투명 GI 볼륨(36.4e절 VC7a — sky 확산과 같은 조건, 볼륨이 없으면 0)이다.
+    const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
+    const float3 voxelDiffuse = giShading.shadingModel != ShadingModelUnlit && giShading.supported
+                                    ? ForwardVoxelTranslucencyDiffuse(giShading.diffuseColor, inputs.svPosition,
+                                                                      inputs.translatedWorldPosition)
+                                    : float3(0.0, 0.0, 0.0);
     TranslucentPixelOutput output;
 #if THIN_TRANSLUCENT_MATERIAL
     const LightingSplit direct = ForwardDirectLightingSplit(inputs, surface);
-    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0);
+    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
     float3 transmittanceColor;
     float surfaceCoverage;
     EvaluateMaterialThinTranslucent(inputs, transmittanceColor, surfaceCoverage);
     const ThinTranslucentSurface thin = AccumulateThinTranslucent(
-        inputs.pixelNormal, inputs.cameraVector, MakeShadingParameters(surface).f0, direct.diffuse + sky.diffuse,
+        inputs.pixelNormal, inputs.cameraVector, MakeShadingParameters(surface).f0, direct.diffuse + sky.diffuse + voxelDiffuse,
         direct.specular + sky.specular, surface.emissive, opacity, transmittanceColor, saturate(surfaceCoverage));
     // 안개를 coverage만큼 더하고 표면 휘도를 안개 투과로 줄인다(UE :2262–2264).
     const float3 add = thin.coverage * fog.rgb + fog.a * thin.luminance * preExposure;
@@ -82,8 +101,8 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     output.target0 = float4(add, saturate(1.0 - dot(mul, float3(1.0, 1.0, 1.0) / 3.0)));
 #endif
 #else
-    const float3 surfaceColor =
-        surface.emissive + ForwardDirectLighting(inputs, surface) + ForwardSkyLight(inputs, surface, 1.0);
+    const float3 surfaceColor = surface.emissive + ForwardDirectLighting(inputs, surface) +
+                                ForwardSkyLight(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0)) + voxelDiffuse;
     const float3 color = surfaceColor * preExposure;
 #if MATERIAL_BLEND_ADDITIVE
     output.target0 = float4(color * fog.a * opacity, 0.0);

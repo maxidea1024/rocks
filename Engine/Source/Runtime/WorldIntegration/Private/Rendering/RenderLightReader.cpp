@@ -88,6 +88,11 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
     desc.shadowSlopeBias = light.ShadowSlopeBias();
     desc.shadowResolutionScale = light.ShadowResolutionScale();
     desc.shadowSharpen = light.ShadowSharpen();
+    // contact shadow(Renderer 34.2절 RS10e)다.
+    desc.contactShadowLength = light.ContactShadowLength();
+    desc.contactShadowLengthInWorldSpace = light.ContactShadowLengthInWorldSpace();
+    desc.contactShadowCastingIntensity = light.ContactShadowCastingIntensity();
+    desc.contactShadowNonCastingIntensity = light.ContactShadowNonCastingIntensity();
     // 광원 함수 값(32.14.7절 RS9e4 — 머티리얼 handle은 장면 연결이 채운다)이다.
     desc.lightFunctionScale = light.LightFunctionScale();
     desc.lightFunctionFadeDistance = light.LightFunctionFadeDistance();

@@ -172,6 +172,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     // Forward+ 화면 AO 칸은 읽지 않는다(Deferred는 screenAmbientOcclusion — 이미 읽는 자원을
     // 묶는다).
     parameters->forwardLight.indirectOcclusion.texture = inputs.screenAmbientOcclusion;
+    parameters->forwardLight.indirectIrradiance.texture = inputs.screenIndirectIrradiance;
+    parameters->screenVoxelSpecular.texture = inputs.screenVoxelSpecular;
     parameters->forwardLight.subsurfaceProfileAtlas.texture = inputs.subsurfaceProfileAtlas;
     parameters->forwardLight.lightProfileAtlas.texture = inputs.lightProfileAtlas;
     parameters->forwardLight.lightProfileAtlas.sampler =
@@ -190,6 +192,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.gbufferC, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.gbufferD, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.screenAmbientOcclusion, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.screenIndirectIrradiance, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.screenVoxelSpecular, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightData, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightGrid, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.shadowAtlas, graphics::ResourceAccess::SrvGraphics)

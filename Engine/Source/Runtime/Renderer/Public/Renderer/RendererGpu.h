@@ -30,11 +30,13 @@
 #include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
 #include <Renderer/TranslucencyComposeGpu.h>
+#include <Renderer/VoxelConeTracingGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceCullingGpu.h>
@@ -70,12 +72,16 @@ class Device;
 
 namespace rocks::render {
 
+struct MaterialVertexLayout;
+
 class BuiltinResources;
 class Renderer;
 struct RenderViewResult;
 class RenderGraph;
 class RenderHandleTable;
 struct ImportedTexture;
+struct ImportedBuffer;
+class RenderScene;
 struct MeshPassParameters;
 struct SystemTextureResources;
 class SharedConstantBindings;
@@ -155,6 +161,13 @@ ClearCoatBottomNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
 // 같은 규칙).
 ROCKS_RENDERER_API bool IrisNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
                                            bool rendererIrisNormal) noexcept;
+
+// 머티리얼이 렌더러와 다른 Forward+ screen-space 반사 설정으로 컴파일됐는가(34.2절 RS10d — traits
+// forwardScreenSpaceReflections가 None이면 설정을 읽지 않은 머티리얼이라 늘 거짓). 참이면 그
+// 머티리얼을 그리지 않는다(ClearCoat와 같은 규칙 — base pass 자원 배치가 갈린다).
+ROCKS_RENDERER_API bool
+ForwardScreenSpaceReflectionsMismatch(const material::MaterialShaderTraitsFixed& traits,
+                                      bool rendererForwardScreenSpaceReflections) noexcept;
 // DBuffer A·B·C 형식과 clear 값이다(30.5절 DBuffer 자원 — UE DBufferTextures.cpp: A sRGB 색,
 // B 법선 × 0.5 + 128/255, C metallic·specular·roughness, alpha는 1 − 누적 opacity). clear 값은
 // 표면을 바꾸지 않는 값이다(alpha 1).
@@ -252,6 +265,12 @@ struct RendererSceneOutput {
     // 켜졌으면 RGBA8Unorm R 장면 extent, 꺼졌거나 Forward+ prepass 끔·capture face view면 1×1 흰
     // 텍스처)와 단계 결과(시험·진단 — setup·step [0] ½, [1] ¼, 없는 level은 null)다.
     GraphTexture screenAmbientOcclusion{};
+    // 화면 확산 irradiance(36.4b절 VC4c — 시험 readback, VoxelConeTracing 모드 ≥ 1 view만)다.
+    GraphTexture screenIndirectIrradiance{};
+    // voxel 반사(36.4d절 VC6 — 시험 readback, 모드 2 Deferred view만)다.
+    GraphTexture screenVoxelSpecular{};
+    // 반투명 GI 볼륨(36.4e절 VC7a — 시험 readback, 모드 ≥ 1·볼륨 켬 view만, 아니면 null)이다.
+    GraphTexture voxelTranslucencyVolume{};
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
@@ -352,12 +371,21 @@ struct RendererGpuDesc {
     // DeferredLightingPixel 퍼뮤테이션 IRIS_NORMAL을 이 값으로 고르고, 다른 값으로 컴파일된 Eye
     // 머티리얼은 그리지 않는다(IrisNormalMismatch).
     bool irisNormal = false;
+    // 프로젝트 셰이더 설정 Forward+ screen-space 반사다(34.2절 RS10d — 매니페스트 shaderSettings,
+    // UE r.Mobile.ScreenSpaceReflections). 다른 값으로 컴파일된 머티리얼은 그리지 않는다
+    // (ForwardScreenSpaceReflectionsMismatch). 런타임 세기는 UE r.Mobile.ScreenSpaceReflections.
+    // Intensity(기본 −1 — 무시, 0이면 끔, 그 밖은 후처리 세기에 곱한다)다.
+    bool forwardScreenSpaceReflections = false;
+    float forwardScreenSpaceReflectionIntensity = -1.0f;
     // screen-space 반사 품질 상한이다(34.2절 RS10b — UE r.SSR.Quality 기본 3, 0이면 끔). view
     // 후처리 품질과 함께 등급을 정한다(SelectScreenSpaceReflectionQuality).
     uint32 screenSpaceReflectionQuality = DefaultScreenSpaceReflectionQuality;
     // SSR 시간 필터를 시간 AA view에도 돌리는가다(34.2절 RS10c — UE r.SSR.Temporal 기본 0: 시간
     // AA가 아닌 view만).
     bool screenSpaceReflectionTemporal = false;
+    // VoxelConeTracing 설정이다(36.5절 VC2b — 호스트가 VoxelConeTracingSettingsFromCVars로 채운다).
+    // view가 GI VoxelConeTracing을 요청하면 이 배치로 voxel화한다.
+    VoxelConeTracingSettings voxelConeTracing{};
     // 내장 자원 팩이다(RenderBase 11.4·11.5절 — 렌더러보다 오래 산다). 머티리얼 noise LUT 시스템
     // 텍스처(PerlinGradient2D·PerlinGradient3D)를 메시 pass에 묶는다(21.13절). 없거나 준비 전이면
     // InstallMaterialContext가 실패한다(머티리얼을 그리지 않는다 — 조용한 대체 없음).
@@ -507,13 +535,48 @@ public:
     // GraphTexture는 렌더러가 이미 export했다 — 다시 export하지 않는다).
     RenderHandle LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept;
 
+    // 마지막 AddScenePasses의 view VoxelConeTracing 상태다(36.5절 VC2b — 시험·진단 readback).
+    // atlas(RGBA8 3D, r = opacity)·페이지 표(R32Uint 3D) export handle, clipmap, 이번 프레임에
+    // voxel화한 페이지와 voxel화 section 수(페이지 × section)다. 요청이 없던 view는 모두 비어 있다.
+    // clipmap·updates는 다음 AddScenePasses까지 유효하다.
+    struct VoxelConeTracingInfo {
+        RenderHandle atlas;
+        RenderHandle pageTable;
+        // 재질 atlas 셋(albedo·법선·emissive — 36.4b절 VC4a, 재질 voxel화가 없으면 null)이다.
+        RenderHandle materialAtlases[VoxelMaterialAtlasCount];
+        // radiance atlas(RGBA16Float — 36.4b절 VC4b, 주입이 없으면 null — 전파가 있으면 마지막
+        // bounce)와 직접 주입 R₀(36.4c절 VC5 — 전파가 있을 때만)다.
+        RenderHandle radianceAtlas;
+        RenderHandle directRadianceAtlas;
+        // 시간 필터 history(36.4e절 VC7b — 마지막 프레임 irradiance(rgb, a = V)·반사·device Z,
+        // 필터를 끄면 null)와 그 프레임의 회전 kernel n이다.
+        RenderHandle historyLighting;
+        RenderHandle historySpecular;
+        RenderHandle historyDepth;
+        uint32 temporalFrame = 0;
+        const VoxelClipmap* clipmap = nullptr;
+        Span<const VoxelPageUpdate> updates;
+        uint64 sectionCount = 0;
+    };
+
+    VoxelConeTracingInfo LatestVoxelConeTracing(RenderSceneId scene, ViewId view) const noexcept;
+
+    // 이 렌더러가 장치에서 쓸 수 있는 동적 GI 방식 능력이다(36.4a절 — VoxelConeTracing 구현 참,
+    // 장치는 VoxelConeTracingDeviceSupported). 호스트가 Renderer::SetIndirectLightingCaps로 넣는다.
+    IndirectLightingCaps IndirectLightingCapsFor(const graphics::Device& device) const noexcept;
+
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
     // RS10b)와 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단
     // readback용이다.
+    // temporalAA가 거짓이면 시간 AA가 아닌 Forward+ SSR view의 장면 색 추출(34.2절 RS10d3)이고
+    // rectMin·rectSize는 extent(size) 안 view 사각형이다.
     struct TemporalHistoryInfo {
         RenderHandle handle;
         IntVec2 size;
         float preExposure = 1.0f;
+        IntVec2 rectMin;
+        IntVec2 rectSize;
+        bool temporalAA = true;
     };
     TemporalHistoryInfo LatestTemporalHistory(RenderSceneId scene, ViewId view) const noexcept;
 
@@ -567,11 +630,17 @@ private:
 
     // view 하나의 export한 TAA history다(29.9절 — 크기가 바뀌어도 이어 쓴다, render path 바뀜은
     // historyReset이 덮는다).
+    // temporalAA가 거짓이면 시간 AA가 아닌 Forward+ view의 장면 색 추출(34.2절 RS10d3 — UE
+    // PostProcessing.cpp:3484–3499, Forward+ SSR 추적 색만 읽는다)이고 size는 그 extent, rectMin·
+    // rectSize는 그 안 view 사각형이다(TAA history는 원점·size).
     struct TemporalHistoryEntry {
         ViewId view;
         RenderHandle handle;
         IntVec2 size;
         float preExposure = 1.0f;
+        IntVec2 rectMin;
+        IntVec2 rectSize;
+        bool temporalAA = true;
     };
 
     // view 하나의 export한 GTAO 시간 필터 출력이다(30.4절 RS7c3b — TAA history와 같은 수명, 크기가
@@ -605,14 +674,16 @@ private:
 
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : viewConstants(allocator), shadowConstants(allocator), fogConstants(allocator),
-              skyAtmosphereConstants(allocator), latestHzb(allocator), previousHzb(allocator),
-              latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
-              latestTemporal(allocator), previousTemporal(allocator), latestGtaoHistory(allocator),
+            : viewConstants(allocator), shadowConstants(allocator),
+              voxelMaterialConstants(allocator), fogConstants(allocator),
+              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
+              latestHzb(allocator), previousHzb(allocator), latestExposure(allocator),
+              previousExposure(allocator), temporalExposure(allocator), latestTemporal(allocator),
+              previousTemporal(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
               previousSubsurfaceHistory(allocator), rectLightAtlasLayout(allocator),
-              lightProfileAtlasLayout(allocator) {
+              lightProfileAtlasLayout(allocator), voxelViews(allocator) {
         }
 
         RenderSceneId scene;
@@ -626,10 +697,15 @@ private:
         Array<UniquePtr<ConstantBlock>> viewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
+        // 재질 voxel화 slice마다 VoxelMaterial 상수 블록이다(36.4b절 VC4a).
+        Array<UniquePtr<ConstantBlock>> voxelMaterialConstants;
         // view 순번마다 Fog 상수 블록이다(28.2절 — 안개가 있는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> fogConstants;
         // view 순번마다 SkyAtmosphere 상수 블록이다(28.5절 — 대기가 있는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> skyAtmosphereConstants;
+        // view 순번마다 Forward+ screen-space 반사 상수 블록이다(34.2절 RS10d — 설정이 켜진
+        // Forward+ view만 채운다).
+        Array<UniquePtr<ConstantBlock>> forwardSsrConstants;
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;
@@ -683,6 +759,8 @@ private:
         // 배열이 RenderTarget 용도인가다(채우기 pass로 만들었다 — 광원 함수 slot을 그릴 수 있다,
         // 32.14.7절 RS9e4).
         bool lightProfileAtlasRenderTarget = false;
+        // VoxelConeTracing을 요청한 view 상태(36.5절 VC2b — 그 프레임에 요청이 없으면 버린다)다.
+        Array<UniquePtr<VoxelConeTracingViewState>> voxelViews;
     };
 
     // 한 장면 프레임의 sky light 셰이딩 자원이다(30.2절 RS7a2 — 그래프 자원).
@@ -746,6 +824,41 @@ private:
     // 장면의 rect light source texture atlas를 이번 프레임 셰이딩 자원으로 둔다(32.14.5절 RS9e2c).
     // texture 있는 rect가 없거나 OpenGL ES 장치면(UE 모바일 — 셰이더가 읽지 않는다) 1×1 검은
     // 텍스처다. 채우기 셰이더가 없으면 Error 한 번 뒤 같은 검은 텍스처다.
+    // VoxelConeTracing을 요청한 view마다 clipmap 갱신 페이지를 voxel화하고 페이지 표를
+    // 올린다(36.5절 VC2b). 장치 능력·셰이더·설정이 없으면 렌더러마다 Warning·Error 한 번이고
+    // 아무것도 넣지 않는다. imported는 같은 그래프의 메시 버퍼 import 목록이다(handle마다 한 번).
+    Result<void> AddVoxelConeTracingPasses(graphics::Device& device,
+                                           const RenderHandleTable& handles, RenderGraph& graph,
+                                           PipelineCache& cache, SceneBuffers& buffers,
+                                           const RenderScene& scene,
+                                           Array<ImportedBuffer>& imported,
+                                           Array<RenderHandle>& retired) noexcept;
+    Result<void> AddVoxelViewPasses(const RenderHandleTable& handles, RenderGraph& graph,
+                                    PipelineCache& cache, const RenderScene& scene,
+                                    const Vec3d& camera, uint32 materialUpdateLimit,
+                                    VoxelConeTracingViewState& state,
+                                    Array<ImportedBuffer>& imported,
+                                    Array<RenderHandle>& retired) noexcept;
+    // 결정 GI가 VoxelConeTracing인 view의 화면 AO를 voxel AO로 바꾼다(36.4a절 VC3b — 화면 AO =
+    // V × lerp(1, screen, ssaoAmount)). capture face view, 그 view의 voxel 상태가 없음(장치 능력·
+    // 셰이더 없음 — 그쪽이 알린다)은 그대로 둔다. Forward+ prepass 끔은 Info 한 번, voxel AO
+    // 셰이더 없음은 Error 한 번이다.
+    Result<void> AddVoxelAmbientOcclusion(RenderGraph& graph, PipelineCache& cache,
+                                          SceneBuffers& buffers, const RenderViewResult& view,
+                                          bool deferred, bool prepass,
+                                          const SharedConstantBindings& bindings,
+                                          GraphTexture depth, GraphTexture gbufferA,
+                                          GraphTexture gbufferB, GraphTexture white,
+                                          GraphTexture& screen, GraphTexture& irradiance,
+                                          GraphTexture& specular, GraphTexture& translucencyVolume,
+                                          Array<RenderHandle>& retired) noexcept;
+    // view 상태의 페이지 표 모든 brick에 직접광을 주입한다(36.4b절 VC4b — 매 프레임, radiance atlas
+    // export·직전 것 retire). brick이 없으면 아무것도 하지 않는다.
+    Result<void> AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,
+                                   const RenderScene& scene, VoxelConeTracingViewState& state,
+                                   Array<RenderHandle>& retired) noexcept;
+    // 장면의 VoxelConeTracing view 상태 handle을 retired로 넘기고 버린다.
+    void ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
     Result<void> PrepareRectLightAtlas(graphics::Device& device, const RenderHandleTable& handles,
                                        RenderGraph& graph, PipelineCache& cache,
                                        SceneBuffers& buffers, Array<RenderHandle>& retired,
@@ -787,6 +900,8 @@ private:
     struct PassShaders {
         uint32 vertexEntry = 0;
         uint32 pixelEntry = 0;
+        // VS가 읽는 정점 location 비트다(skinned 위치 전용 배치 — 38.5a절 RS12a).
+        uint32 attributeMask = 0;
         SharedConstantSlotMap slotMap;
         UniquePtr<ShaderResourceMap> resourceMap;
     };
@@ -839,7 +954,7 @@ private:
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              translucent(allocator), distortion(allocator), water(allocator),
+              voxel(allocator), translucent(allocator), distortion(allocator), water(allocator),
               waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
               decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
               textures(allocator) {
@@ -862,6 +977,9 @@ private:
         // 머티리얼 그림자 depth(26.5절 — WPO·마스크, 엔진 기본 머티리얼)다.
         MaterialPassShaders shadow;
         bool hasShadow = false;
+        // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크, 묶음 필수 pass 아님)다.
+        MaterialPassShaders voxel;
+        bool hasVoxel = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
@@ -900,6 +1018,11 @@ private:
         // 머티리얼 shading model 비트 집합이다(MaterialShaderTraitsFixed::shadingModels — view
         // shading model mask, 32.6.13절 RS9b2b).
         uint32 shadingModels = 0;
+        // SkinnedMesh 정점 입력의 메시 pass다(38.5a절 RS12a — 메시 pass 셰이더만 채운다,
+        // 텍스처·상수는 이 항목 것). 묶음에 SkinnedMesh pass가 없으면 null이다.
+        UniquePtr<MaterialGpu> skinned;
+        // skinned 그리기를 엔진 기본 머티리얼로 대체한다고 알렸는가(revision마다 한 번)다.
+        bool skinnedFallbackReported = false;
     };
 
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
@@ -924,7 +1047,17 @@ private:
     Result<void> OpenPass(ShaderSet& shaders, const SharedConstantSlotTable& slots,
                           const shader::ShaderTypeName& vertexType,
                           const shader::ShaderTypeName& pixelType,
-                          shader::VertexInputTypeId pixelVertexInput, PassShaders& out) noexcept;
+                          shader::VertexInputTypeId pixelVertexInput, PassShaders& out,
+                          shader::VertexInputTypeId vertexInput) noexcept;
+    // skinned 위치 전용 pass(depth·velocity·그림자 — 38.5a절 RS12a)의 파이프라인이다(배치는 VS
+    // attributeMask로 만든 메시 배치).
+    Result<graphics::PipelineHandle> SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
+                                                                graphics::CullMode cull,
+                                                                const MaterialVertexLayout& layout,
+                                                                uint32 sampleCount) noexcept;
+    // 이번 장면 기록의 skinned 행 skin 레코드 머리 원소 번호다(38.5a절 RS12a — NoSkinRow는 0,
+    // 레코드가 없는 행은 NoSkinRecord).
+    uint32 SkinRecordOf(uint32 row) const noexcept;
     // 렌더러 MSAA 표본 수를 한 번 정한다(31.9절 RS8b2 — 장면 깊이 형식을 고른 뒤, msaaSamples_).
     void DecideMsaaSampleCount(const graphics::Device& device) noexcept;
     // Renderer::GetMaxAnisotropy(호스트가 준 render.max_anisotropy)를 장치 기본 이방성으로
@@ -1031,8 +1164,17 @@ private:
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> VoxelMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
+    // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
+    // 올린다)이다.
+    Result<void> BuildVoxelMaterialBatches(const RenderScene& scene, const GpuScene& gpuScene,
+                                           const VoxelConeTracingViewState& state,
+                                           Array<uint32>& indices, Array<InstanceBatch>& batches,
+                                           Array<uint32>& ranges) noexcept;
     Result<ConstantBlock*> FogConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> SkyAtmosphereConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> ForwardSsrConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // 장면 깊이 형식을 고른다(한 번 — 깊이·스텐실 attachment와 표본을 받는 첫 후보, 둘째 후보면 Log
     // Info). 후보가 없으면 Log Error와 Unsupported다.
     Result<void> PrepareSceneDepth(graphics::Device& device) noexcept;
@@ -1053,6 +1195,17 @@ private:
     const SharedConstantSlotTable* slots_ = nullptr;
     PassShaders depthShaders_;
     PassShaders velocityShaders_;
+    // skinned 위치 전용 pass(38.5a절 RS12a — 엔진 집합에 SkinnedMesh 조합이 있을 때만 열린다)와
+    // 없다고 알렸는가(한 번)다.
+    PassShaders depthSkinnedShaders_;
+    PassShaders velocitySkinnedShaders_;
+    PassShaders shadowSkinnedShaders_;
+    bool skinnedPositionOpen_ = false;
+    bool skinnedPositionMissingReported_ = false;
+    // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.
+    bool skinCapacityReported_ = false;
+    // 이번 장면 기록의 skin 레코드(장면 행 → 머리 원소 번호, 그래프 arena — 38.5a절 RS12a)다.
+    Span<const uint32> frameSkinRecords_;
     // 위치 전용 그림자 depth(26.6절)다.
     PassShaders shadowShaders_;
     // 그림자 atlas가 장치 텍스처 한도를 넘음을 알렸는가(한 번)다.
@@ -1079,6 +1232,32 @@ private:
     bool rectAtlasOpen_ = false;
     bool rectAtlasMissingReported_ = false;
     bool rectAtlasGlesReported_ = false;
+    // VoxelConeTracing voxel화 CS(36.5절 VC2b)와 알림 표지다(장치 능력 없음 Warning, 셰이더 없음·
+    // 설정 오류·위치 stream 없는 메시 Error — 렌더러마다 한 번).
+    VoxelizeShaders voxelize_;
+    bool voxelizeOpen_ = false;
+    // voxel AO CS(36.4a절 VC3b)와 알림 표지·묶기 실패 수다.
+    VoxelAmbientOcclusionShaders voxelAmbientOcclusion_;
+    bool voxelAmbientOcclusionOpen_ = false;
+    bool voxelAmbientOcclusionMissingReported_ = false;
+    bool voxelAmbientOcclusionPrepassReported_ = false;
+    uint32 voxelAmbientOcclusionBindFailures_ = 0;
+    // 재질 모으기 CS(36.4b절 VC4a)와 묶기 실패 수, 재질 voxel 셰이더 없는 머티리얼 알림 표지다.
+    VoxelGatherShaders voxelGather_;
+    bool voxelGatherOpen_ = false;
+    // 직접광 주입 CS(36.4b절 VC4b)와 묶기 실패 수다.
+    VoxelInjectShaders voxelInject_;
+    bool voxelInjectOpen_ = false;
+    bool voxelBounceMissingReported_ = false;
+    bool voxelForwardSpecularReported_ = false;
+    uint32 voxelInjectBindFailures_ = 0;
+    uint32 voxelGatherBindFailures_ = 0;
+    bool voxelMaterialMissingReported_ = false;
+    bool voxelBatchLimitReported_ = false;
+    bool voxelizeMissingReported_ = false;
+    bool voxelDeviceReported_ = false;
+    bool voxelSettingsReported_ = false;
+    bool voxelMeshReported_ = false;
     // 광원 profile atlas 채우기(32.14.6절 RS9e3)와 알림 표지다.
     LightProfileAtlasShaders lightProfileAtlas_;
     bool lightProfileAtlasOpen_ = false;

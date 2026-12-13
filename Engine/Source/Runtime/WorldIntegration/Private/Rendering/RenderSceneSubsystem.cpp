@@ -473,6 +473,11 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 if (!component.ReceivesDecals()) {
                     flags |= render::RenderInstanceNoDecals;
                 }
+
+                // contact shadow 시전(Renderer 34.2절 RS10e1 — UE bCastContactShadow, 기본 참)이다.
+                if (!component.CastsContactShadow()) {
+                    flags |= render::RenderInstanceNoContactShadow;
+                }
             });
         if (needsAdd) {
             auto materials =

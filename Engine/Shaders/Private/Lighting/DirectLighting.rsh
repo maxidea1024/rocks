@@ -21,6 +21,8 @@
 //   #define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
 //   #define DIRECT_LIGHTING_RECEIVER_BIAS 1   // Deferred 조명만(UE Deferred 수신자 bias — 26.7절)
 //   #define DIRECT_LIGHTING_TRANSMISSION 1    // Deferred 조명만(UE USE_TRANSMISSION profile 투과 — 32.6.19절)
+//   #define DIRECT_LIGHTING_CONTACT_SHADOWS 1 // Deferred 조명만(UE SUPPORT_CONTACT_SHADOWS — 34.2절 RS10e, 장면
+//                                             // 텍스처 이름 CONTACT_SHADOW_*는 Deferred/ContactShadows.rsh)
 //   #include "/Engine/Private/Lighting/DirectLighting.rsh"
 //
 // 사용 예(Deferred 조명 pass — 해독한 GBuffer 표면):
@@ -50,6 +52,10 @@
 
 #ifndef DIRECT_LIGHTING_TRANSMISSION
 #define DIRECT_LIGHTING_TRANSMISSION 0
+#endif
+
+#ifndef DIRECT_LIGHTING_CONTACT_SHADOWS
+#define DIRECT_LIGHTING_CONTACT_SHADOWS 0
 #endif
 
 // 수신자 깊이 상한이다(UE LightSpacePixelDepthForOpaque — clear 1로 남은 atlas 영역은 늘 빛).
@@ -98,7 +104,7 @@ static const float EyeSubsurfaceShadowDensity = 1.0;
 #endif
 
 // 광원 데이터의 광원당 float4 수, 종류, 칸 2 w의 channel 배수다(LightGrid.h와 같다).
-static const uint ForwardLightFloat4Count = 9u;
+static const uint ForwardLightFloat4Count = 10u;
 // 그림자 view 데이터의 view당 float4 수다(Renderer/ShadowSetup.h ShadowViewFloat4Count — 26.7절).
 static const uint ShadowViewFloat4Count = 9u;
 static const uint ForwardLightKindPoint = 1u;
@@ -158,7 +164,18 @@ struct ForwardLight {
     float iesSlice;
     // 광원 함수 정보의 시작 float4 번호다(0이면 없음 — 32.14.7절 RS9e4). 모든 광원 종류가 읽는다.
     float lightFunctionRow;
+#if DIRECT_LIGHTING_CONTACT_SHADOWS
+    // contact shadow 칸 9(34.2절 RS10e — 길이(WS면 음수), 시전·비시전 세기, 평가 대상)다. Deferred 조명만 읽는다.
+    float contactShadowLength;
+    float contactShadowCastingIntensity;
+    float contactShadowNonCastingIntensity;
+    bool contactShadowEligible;
+#endif
 };
+
+#if DIRECT_LIGHTING_CONTACT_SHADOWS
+#include "/Engine/Private/Deferred/ContactShadows.rsh"
+#endif
 
 ForwardLight LoadForwardLight(uint index) {
     const uint base = index * ForwardLightFloat4Count;
@@ -202,6 +219,13 @@ ForwardLight LoadForwardLight(uint index) {
     light.lightFunctionRow = d7.w;
     light.rectAtlasUv = DIRECT_LIGHTING_LIGHT_DATA[base + 8u];
     light.rectAtlasMaxMip = d5.w;
+#if DIRECT_LIGHTING_CONTACT_SHADOWS
+    const float4 d9 = DIRECT_LIGHTING_LIGHT_DATA[base + 9u];
+    light.contactShadowLength = d9.x;
+    light.contactShadowCastingIntensity = d9.y;
+    light.contactShadowNonCastingIntensity = d9.z;
+    light.contactShadowEligible = d9.w > 0.5;
+#endif
     return light;
 }
 
@@ -1263,10 +1287,11 @@ float ForwardSubsurfaceShadowDensity(ShadingParameters shading) {
 // 1이다. gbufferAo는 GBuffer AO(Subsurface back scatter)다. profileLobes는 SubsurfaceProfile 반사 lobe
 // (ForwardSubsurfaceProfileLobes — 픽셀마다 한 번), profileTransmission은 profile 투과 값
 // (ForwardSubsurfaceProfileTransmission — 픽셀마다 한 번)이다. 투과는 투과 광원(32.6.19절, point는 32.7절)일 때만
-// 그림자 y를 부호화 광학 깊이로 바꾸고 투과 항을 만든다.
+// 그림자 y를 부호화 광학 깊이로 바꾸고 투과 항을 만든다. svPosition은 픽셀 좌표(contact shadow 잡음 — 34.2절 RS10e)다.
 LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters shading, float3 P, float3 N, float3 V,
                                 float viewDepth, float ambientOcclusion, float gbufferAo,
-                                SubsurfaceProfileLobes profileLobes, ForwardProfileTransmission profileTransmission) {
+                                SubsurfaceProfileLobes profileLobes, ForwardProfileTransmission profileTransmission,
+                                float4 svPosition) {
     // 모든 return이 같은 변수다(FXC는 갈래마다 다른 struct 값을 return하면 초기화되지 않은 값으로 본다 — X4000).
     LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
     if ((light.channels & ForwardPrimitiveLightingChannels) == 0u) {
@@ -1340,6 +1365,19 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
                                     ForwardSubsurfaceShadowDensity(shading), profileTransmission, transmissionActive);
     }
 
+    // UE TransmissionShadow(투과 몫 곱 — Hair BxDF 입력)다. 그림자 y는 SSS 그림자(UE TransmittanceOrOpticalThickness
+    // 자리 — Subsurface·profile BxDF 입력)이고 둘은 contact shadow 전에는 같다.
+    float transmissionShadow = shadow.y;
+#if DIRECT_LIGHTING_CONTACT_SHADOWS
+    // contact shadow는 SurfaceShadow·TransmissionShadow에만 곱한다(UE ApplyContactShadowWithShadowTerms — 34.2절 RS10e).
+    const float contactOcclusion =
+        ContactShadowOcclusion(light.contactShadowLength, light.contactShadowCastingIntensity,
+                               light.contactShadowNonCastingIntensity, light.contactShadowEligible, light.castsShadows,
+                               shading.shadingModel, shading.opacity, P, normalize(toLight), viewDepth, svPosition);
+    shadow.x *= 1.0 - contactOcclusion;
+    transmissionShadow *= 1.0 - contactOcclusion;
+#endif
+
     ForwardDirectLightingTerms terms;
     if (shading.shadingModel == ShadingModelClearCoat) {
         terms = ForwardClearCoatBxDF(bxdfShading, bxdfNormal, N, V, area);
@@ -1358,7 +1396,7 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         // UE HairBxDF(ShadingModels.ush:110–119): 투과 몫만, SSS 그림자(shadow.y)를 받고 Backlit 입력은 1이다.
         terms.diffuse = float3(0.0, 0.0, 0.0);
         terms.specular = float3(0.0, 0.0, 0.0);
-        terms.transmission = area.falloff * HairShading(bxdfShading, area.diffuseL, V, N, shadow.y, 1.0, 0.0);
+        terms.transmission = area.falloff * HairShading(bxdfShading, area.diffuseL, V, N, transmissionShadow, 1.0, 0.0);
     } else {
         terms = ForwardDefaultLitTerms(bxdfShading, N, V, area);
     }
@@ -1367,7 +1405,7 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     // 확산·투과 몫은 FalloffColor를 곱한다(UE BxDF마다 AreaLight.FalloffColor — rect source texture).
     terms.diffuse *= area.falloffColor;
     terms.transmission *= area.falloffColor;
-    result.diffuse = scale * (shadow.x * terms.diffuse + shadow.y * terms.transmission) * light.diffuseScale;
+    result.diffuse = scale * (shadow.x * terms.diffuse + transmissionShadow * terms.transmission) * light.diffuseScale;
     result.specular = scale * shadow.x * terms.specular * light.specularScale;
     return result;
 }
@@ -1457,7 +1495,7 @@ LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
         AccumulateLightingSplit(lighting, ForwardLightContribution(LoadForwardLight(lightIndex), shading, P, N, V,
                                                                    viewDepth, surface.ambientOcclusion,
                                                                    surface.gbufferAmbientOcclusion, profileLobes,
-                                                                   profileTransmission));
+                                                                   profileTransmission, surface.svPosition));
     }
 
     return lighting;

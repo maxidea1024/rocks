@@ -9,6 +9,7 @@
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Memory.h>
 #include <RenderBase/RenderBufferUpload.h>
 
 namespace rocks {
@@ -214,11 +215,16 @@ void StaticMeshRenderCache::Upload(AssetId mesh, Entry& entry) noexcept {
             return;
         }
 
-        auto blob = render::RenderBlob::TryCopy(allocator_, bytes.Value());
+        // raw view(36.2절 VC2)는 4 byte 배수라 끝을 0으로 채운다.
+        auto blob = render::RenderBlob::TryAllocate(
+            allocator_, static_cast<usize>(render::MeshBufferSize(lod.data.rawBytes)));
         if (!blob) {
             error = blob.Error();
             return;
         }
+
+        platform::MemoryCopy(blob.Value().MutableView().Data(), bytes.Value().Data(),
+                             bytes.Value().Size());
 
         if (auto mapped = handles_.Insert(HandleKey(handle.Value()), mesh); !mapped) {
             error = mapped.Error();
@@ -227,8 +233,9 @@ void StaticMeshRenderCache::Upload(AssetId mesh, Entry& entry) noexcept {
 
         render::RenderBufferUpload upload;
         upload.handle = handle.Value();
-        upload.desc.size = lod.data.rawBytes;
-        upload.desc.usage = graphics::BufferUsage::Vertex | graphics::BufferUsage::Index;
+        upload.desc.size = render::MeshBufferSize(lod.data.rawBytes);
+        upload.desc.usage = graphics::BufferUsage::Vertex | graphics::BufferUsage::Index |
+                            render::MeshBufferReadUsage;
         upload.bytes = Move(blob.Value());
         if (auto posted = lane_.PostResource(Move(upload), &render::CreateRenderBufferOnLane);
             !posted) {

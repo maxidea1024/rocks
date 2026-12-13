@@ -1,0 +1,112 @@
+// VoxelConeTracing voxel화 CS다(Docs/Design/Renderer 36.2절 VC2b — CRYENGINE SVOTI 모드 0처럼 opacity만, 셰이더
+// 형식에 PS storage 쓰기가 없어 compute가 메시 버퍼를 raw로 읽는다).
+// - VoxelClearBrickCompute: brick 하나(16³)를 0으로 지운다(그룹 4³ × 4³).
+// - VoxelizeOpacityCompute: 스레드마다 삼각형 하나를 brick voxel 좌표로 옮겨(local → voxel 행렬 — CPU가 double로
+//   만든 float 행렬) 삼각형 AABB 안 voxel마다 분리축 판정(Akenine-Möller 삼각형 × 상자 — 닿음은 겹침)으로 겹치면
+//   opacity 1을 쓴다(r = 1, 나머지 0 — 같은 값만 쓰므로 스레드 사이 경쟁은 무해하다).
+// CPU 짝은 Renderer/VoxelConeTracing.cpp VoxelTriangleOverlapsBox·ComputeVoxelizeReference다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelizeConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelizeParameters.rsh"
+
+// brick 한 변의 voxel 수(Renderer/VoxelConeTracing.h VoxelBrickSize)와 index 크기 표지다.
+static const uint VoxelBrickSize = 16u;
+static const uint VoxelIndexBytes32 = 4u;
+
+[numthreads(4, 4, 4)]
+void VoxelClearBrickCompute(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= VoxelBrickSize || id.y >= VoxelBrickSize || id.z >= VoxelBrickSize) {
+        return;
+    }
+
+    voxelBrickAtlas[VoxelizePass.brick.xyz + id] = float4(0.0, 0.0, 0.0, 0.0);
+}
+
+uint VoxelLoadIndex(uint index) {
+    const uint size = VoxelizePass.mesh.w;
+    const uint address = VoxelizePass.mesh.z + index * size;
+    if (size == VoxelIndexBytes32) {
+        return voxelIndices.Load(address);
+    }
+
+    // 16-bit index는 4 byte 단어의 아래·위 절반이다(little-endian).
+    const uint word = voxelIndices.Load(address & ~3u);
+    return (address & 2u) != 0u ? (word >> 16) : (word & 0xFFFFu);
+}
+
+float3 VoxelLoadPosition(uint vertex) {
+    const uint address = VoxelizePass.mesh.x + vertex * VoxelizePass.mesh.y;
+    return asfloat(voxelPositions.Load3(address));
+}
+
+float3 VoxelFromLocal(float3 position) {
+    const float4 p = float4(position, 1.0);
+    return float3(dot(VoxelizePass.localToVoxel0, p), dot(VoxelizePass.localToVoxel1, p),
+                  dot(VoxelizePass.localToVoxel2, p));
+}
+
+// 축 하나에 세 꼭짓점을 투영한 범위가 상자 투영 반지름 r 밖이면 분리된다.
+bool VoxelSeparated(float p0, float p1, float p2, float r) {
+    return min(p0, min(p1, p2)) > r || max(p0, max(p1, p2)) < -r;
+}
+
+// 상자(중심 center, 반 크기 half — 모든 축 같다)와 삼각형이 겹치는가(Akenine-Möller 분리축 13개)다.
+bool VoxelTriangleOverlapsBox(float3 a, float3 b, float3 c, float3 center, float half) {
+    const float3 v0 = a - center;
+    const float3 v1 = b - center;
+    const float3 v2 = c - center;
+    const float3 edges[3] = {v1 - v0, v2 - v1, v0 - v2};
+    [unroll] for (uint e = 0u; e < 3u; ++e) {
+        const float3 edge = edges[e];
+        // 축 X × edge, Y × edge, Z × edge다.
+        const float3 axes[3] = {float3(0.0, -edge.z, edge.y), float3(edge.z, 0.0, -edge.x),
+                                float3(-edge.y, edge.x, 0.0)};
+        [unroll] for (uint k = 0u; k < 3u; ++k) {
+            const float3 axis = axes[k];
+            const float r = half * (abs(axis.x) + abs(axis.y) + abs(axis.z));
+            if (VoxelSeparated(dot(axis, v0), dot(axis, v1), dot(axis, v2), r)) {
+                return false;
+            }
+        }
+    }
+
+    // 상자 면 축 셋이다.
+    if (VoxelSeparated(v0.x, v1.x, v2.x, half) || VoxelSeparated(v0.y, v1.y, v2.y, half) ||
+        VoxelSeparated(v0.z, v1.z, v2.z, half)) {
+        return false;
+    }
+
+    // 삼각형 평면이다.
+    const float3 normal = cross(edges[0], edges[1]);
+    const float r = half * (abs(normal.x) + abs(normal.y) + abs(normal.z));
+    return abs(dot(normal, v0)) <= r;
+}
+
+[numthreads(64, 1, 1)]
+void VoxelizeOpacityCompute(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= VoxelizePass.range.y) {
+        return;
+    }
+
+    const uint first = VoxelizePass.range.x + id.x * 3u;
+    const float3 a = VoxelFromLocal(VoxelLoadPosition(VoxelLoadIndex(first)));
+    const float3 b = VoxelFromLocal(VoxelLoadPosition(VoxelLoadIndex(first + 1u)));
+    const float3 c = VoxelFromLocal(VoxelLoadPosition(VoxelLoadIndex(first + 2u)));
+    const float limit = float(VoxelBrickSize - 1u);
+    const float3 lo = max(floor(min(a, min(b, c))), float3(0.0, 0.0, 0.0));
+    const float3 hi = min(floor(max(a, max(b, c))), float3(limit, limit, limit));
+    if (lo.x > hi.x || lo.y > hi.y || lo.z > hi.z) {
+        return;
+    }
+
+    for (uint z = uint(lo.z); z <= uint(hi.z); ++z) {
+        for (uint y = uint(lo.y); y <= uint(hi.y); ++y) {
+            for (uint x = uint(lo.x); x <= uint(hi.x); ++x) {
+                const float3 center = float3(float(x), float(y), float(z)) + 0.5;
+                if (VoxelTriangleOverlapsBox(a, b, c, center, 0.5)) {
+                    voxelBrickAtlas[VoxelizePass.brick.xyz + uint3(x, y, z)] = float4(1.0, 0.0, 0.0, 0.0);
+                }
+            }
+        }
+    }
+}

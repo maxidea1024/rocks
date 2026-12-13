@@ -56,7 +56,7 @@ WaterShadedSurface ShadeWater(MaterialInputs inputs) {
     // opacity 칸을 읽는다.
     const float coverage = saturate(surface.opacity);
     const LightingSplit direct = ForwardDirectLightingSplit(inputs, surface);
-    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0);
+    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
     const ShadingParameters shading = MakeShadingParameters(surface);
     const float3 N = inputs.pixelNormal;
     const float3 V = inputs.cameraVector;

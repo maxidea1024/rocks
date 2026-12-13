@@ -71,6 +71,23 @@ TEST(RendererGBuffer_IrisNormalMismatch) {
     }
 }
 
+// Forward+ screen-space 반사 설정 불일치(34.2절 RS10d): 설정을 읽은 머티리얼(None 아님)만 비교한다.
+TEST(RendererGBuffer_ForwardScreenSpaceReflectionsMismatch) {
+    using material::ForwardScreenSpaceReflectionUse;
+    material::MaterialShaderTraitsFixed traits;
+    const ForwardScreenSpaceReflectionUse uses[] = {ForwardScreenSpaceReflectionUse::None,
+                                                    ForwardScreenSpaceReflectionUse::Off,
+                                                    ForwardScreenSpaceReflectionUse::On};
+    for (const ForwardScreenSpaceReflectionUse use : uses) {
+        for (uint32 renderer = 0; renderer < 2; ++renderer) {
+            traits.forwardScreenSpaceReflections = use;
+            const bool expected = use != ForwardScreenSpaceReflectionUse::None &&
+                                  (use == ForwardScreenSpaceReflectionUse::On) != (renderer == 1);
+            CHECK(render::ForwardScreenSpaceReflectionsMismatch(traits, renderer == 1) == expected);
+        }
+    }
+}
+
 TEST(RendererGBuffer_BasePassColorTargets) {
     graphics::PipelineDesc forward;
     render::SetBasePassColorTargets(forward, false, false, false);

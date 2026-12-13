@@ -15,6 +15,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
@@ -349,6 +350,18 @@ public:
         return subsurfaceSamplingChannel_;
     }
 
+    // 동적 GI·반사 방식 능력이다(35.2절·36.4a절 — BuildViews의 낮춤·경고와 RendererGpu의 방식별
+    // pass가 같은 값으로 결정한다). 렌더 lane은 적용 전에 매 프레임
+    // RendererGpu::IndirectLightingCapsFor(장치)를 넣고, lane 없는 도구·시험은 Open 뒤에 넣는다.
+    // 넣지 않으면 기본(구현 없음)이라 모든 동적 방식이 낮춰진다(Warning).
+    void SetIndirectLightingCaps(const IndirectLightingCaps& caps) noexcept {
+        indirectLightingCaps_ = caps;
+    }
+
+    const IndirectLightingCaps& GetIndirectLightingCaps() const noexcept {
+        return indirectLightingCaps_;
+    }
+
     // 장치 기본 이방성으로 줄 값이다(33.2절 — 설정 render.max_anisotropy, UE r.MaxAnisotropy).
     // 호스트가 프레임마다 준다(RendererLaneScenes::SetMaxAnisotropy). RendererGpu가 장면 pass
     // 앞에서 장치에 준다. 0(시작 값 — 주지 않음)이면 장치 값을 건드리지 않는다. 그래서 설정을
@@ -449,6 +462,18 @@ public:
         return viewContractViolations_;
     }
 
+    // 장면 무효화 값이다(35.2절 RS11b — UE FScene::PathTracingInvalidationCounter): 장면
+    // 변경(인스턴스· 메시·머티리얼·profile·광원·반사 capture·decal·sky·안개·대기·엔진 기본
+    // 머티리얼)이 있는 packet마다 하나 오른다. PathTracing 누적이 view마다 기억해 다르면 리셋한다.
+    uint64 PathTracingInvalidation() const noexcept {
+        return pathTracingInvalidation_;
+    }
+
+    // 그리지 않은 PathTracing view 수(누적 — path tracer가 없어 Unsupported, 35.2절 RS11b)다.
+    uint64 UnsupportedViewCount() const noexcept {
+        return unsupportedViews_;
+    }
+
 private:
     struct ViewHistoryEntry {
         RenderSceneId scene;
@@ -545,6 +570,15 @@ private:
     // capture face view(sky·반사)의 Subsurface 투과 기준 거리다(호스트가 준 마지막 packet view 값 —
     // UE는 모든 view가 같은 CVar, 32.3절 RS9a1).
     float captureSubsurfaceTransmittanceDistance_ = DefaultSubsurfaceTransmittanceDistance;
+    // 동적 GI·반사 방식을 낮춘 (축, 요청) 조합을 알렸는가(bit — 축 × 8 + 요청, 렌더러마다 Warning
+    // 한 번 — 35.2절 RS11a)다.
+    uint32 indirectLoweringReported_ = 0;
+    IndirectLightingCaps indirectLightingCaps_{};
+    // 장면 무효화 값과 그리지 않은 PathTracing view 수, 그것을 알렸는가(Error 한 번)다(35.2절
+    // RS11b).
+    uint64 pathTracingInvalidation_ = 0;
+    uint64 unsupportedViews_ = 0;
+    bool pathTracingUnsupportedReported_ = false;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
     bool velocityExclusionLogged_ = false;
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).

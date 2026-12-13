@@ -110,6 +110,26 @@ public:
     }
 
     // 행 칸이다(row < RowCount() 전제 — 죽은 행은 마지막 값이 남는다).
+    // 인스턴스 종류다(38.5a절 RS12a).
+    RenderInstanceKind Kind(uint32 row) const noexcept {
+        return kind_[row];
+    }
+
+    // skinned 인스턴스의 현재·이전 pose다(메시 bone map 순 — 38.5a절 RS12a). pose가 한 번도 오지
+    // 않았으면 비었다(렌더러가 단위 행렬로 그린다). frame에 pose 갱신이 없었으면 이전 = 현재다.
+    Span<const RenderSkinBone> SkinBones(uint32 row) const noexcept {
+        return skins_[row].current.View();
+    }
+
+    Span<const RenderSkinBone> PreviousSkinBones(uint32 row, uint64 frame) const noexcept {
+        const RowSkin& skin = skins_[row];
+        return skin.poseFrame == frame ? skin.previous.View() : skin.current.View();
+    }
+
+    // skinned 행의 pose가 이번 프레임(LastFrame)에 바뀌었는가다(38.5b절 RS12b — 이전 본과 현재 본이
+    // 한 값이라도 다름). 첫 pose·teleport·pose 없는 프레임은 거짓이다. 정적 행은 거짓이다.
+    bool IsSkinMoving(uint32 row) const noexcept;
+
     RenderMeshId Mesh(uint32 row) const noexcept {
         return mesh_[row];
     }
@@ -287,6 +307,17 @@ private:
         bool occlusionExempt = false;
     };
 
+    // 행 하나의 skin pose다(38.5a절 RS12a — skinned 인스턴스만 채운다).
+    struct RowSkin {
+        explicit RowSkin(Allocator& allocator) noexcept : current(allocator), previous(allocator) {
+        }
+
+        Array<RenderSkinBone> current;
+        Array<RenderSkinBone> previous;
+        // pose 갱신을 받은 마지막 프레임이다(그 프레임에만 이전이 따로 있다).
+        uint64 poseFrame = 0;
+    };
+
     Allocator* allocator_;
     RenderSceneId id_;
     Array<uint32> generation_;
@@ -305,6 +336,8 @@ private:
     // teleport 갱신을 받은 마지막 프레임이다(그 프레임 동안 이전 = 현재).
     Array<uint64> teleportFrame_;
     Array<RowSections> rows_;
+    Array<RenderInstanceKind> kind_;
+    Array<RowSkin> skins_;
     Array<uint32> dirtyRows_;
     Array<uint32> removedRows_;
     Array<uint32> movedThisFrame_;

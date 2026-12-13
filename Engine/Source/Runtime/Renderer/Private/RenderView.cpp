@@ -1,5 +1,7 @@
 #include <Renderer/RenderView.h>
 
+#include <Renderer/IndirectLighting.h>
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Platform/PlatformMath.h>
@@ -120,6 +122,28 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
 
     if (!math::IsFinite(desc.subsurfaceScale)) {
         return "subsurface scale is not finite";
+    }
+
+    // 동적 GI·반사 방식 요청과 간접광 색·세기(35.2절 RS11a)다.
+    if (static_cast<uint8>(desc.post.dynamicGlobalIlluminationMethod) > LastDynamicGiMethod ||
+        static_cast<uint8>(desc.post.reflectionMethod) > LastReflectionMethod) {
+        return "unknown dynamic global illumination or reflection method";
+    }
+
+    if (!math::IsFinite(desc.post.indirectLightingIntensity) ||
+        !math::IsFinite(desc.post.indirectLightingColor[0]) ||
+        !math::IsFinite(desc.post.indirectLightingColor[1]) ||
+        !math::IsFinite(desc.post.indirectLightingColor[2])) {
+        return "indirect lighting color or intensity is not finite";
+    }
+
+    // 렌더 모드와 PathTracing 표본 수(35.2절 RS11b)다.
+    if (static_cast<uint8>(desc.renderMode) > LastRenderMode) {
+        return "unknown render mode";
+    }
+
+    if (desc.post.pathTracingSamplesPerPixel == 0) {
+        return "path tracing samples per pixel is zero";
     }
 
     if (desc.projection == ViewProjection::Perspective) {
@@ -373,6 +397,19 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.subsurfaceViewFlags =
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u) |
         (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
+    out.deferredShading = current.renderPath == RenderPath::Deferred ? 1u : 0u;
+    // 간접광 배율 셋(35.2절 RS11a — UE
+    // IndirectLightingColorScale·PrecomputedIndirect*ColorScale)이다.
+    const IndirectLightingScales scales = ComputeIndirectLightingScales(
+        current.post, ResolveIndirectLightingMethods(current.post, IndirectLightingCaps{}));
+    out.indirectLightingColorScale = {scales.indirect.x, scales.indirect.y, scales.indirect.z,
+                                      0.0f};
+    out.precomputedIndirectLightingColorScale = {scales.precomputedDiffuse.x,
+                                                 scales.precomputedDiffuse.y,
+                                                 scales.precomputedDiffuse.z, 0.0f};
+    out.precomputedIndirectSpecularColorScale = {scales.precomputedSpecular.x,
+                                                 scales.precomputedSpecular.y,
+                                                 scales.precomputedSpecular.z, 0.0f};
     out.stateFrameIndex = static_cast<uint32>(frame);
     out.frameIndexMod8 = static_cast<uint32>(frame % FrameIndexModulus);
     out.postVolumeUserFlags = 0;

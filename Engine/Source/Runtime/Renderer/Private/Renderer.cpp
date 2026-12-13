@@ -7,12 +7,37 @@
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
 #include <Renderer/SkyLightGpu.h>
 
 namespace rocks::render {
+
+namespace {
+
+// packet이 장면을 바꾸는가다(PathTracing 장면 무효화 — 35.2절 RS11b, UE
+// InvalidatePathTracedOutput을 부르는 변경들). 로드 대기 수만 있는 packet은 바꾸지 않는다.
+// skinned pose도 장면을 바꾼다(38.5b절 RS12b — UE는 skinned 컴포넌트 bounds·morph 갱신).
+bool HasSceneChanges(const SceneChangeList& changes) noexcept {
+    return !changes.subsurfaceProfileAdds.IsEmpty() ||
+           !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.materialAdds.IsEmpty() ||
+           !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
+           !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
+           !changes.flagUpdates.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
+           !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
+           !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
+           !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
+           !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
+           !changes.reflectionCaptureAdds.IsEmpty() ||
+           !changes.reflectionCaptureUpdates.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
+           !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
+           !changes.skinPoses.IsEmpty() || changes.skyLightChanged || changes.fogChanged ||
+           changes.skyAtmosphereChanged || !changes.engineDefaultMaterial.IsNull();
+}
+
+} // namespace
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
@@ -188,6 +213,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto functions = BuildLightFunctionAtlas(packet, scene); !functions) {
         viewCount_ = 0;
         return functions;
+    }
+
+    if (HasSceneChanges(packet.changes)) {
+        ++pathTracingInvalidation_;
     }
 
     if (auto built = BuildViews(packet, scene, gpuScene, frame); !built) {
@@ -485,6 +514,8 @@ namespace {
 
 // sky light capture 노출의 2 지수(UE r.EyeAdaptation.CachedLightingPreExposure 4 — real-time만)와
 // capture 근평면(UE GReflectionCaptureNearPlane 5 cm)이다.
+// 반사 축 낮춤 표지의 bit 시작(GI 축은 0부터 — 35.2절 RS11a)이다.
+constexpr uint32 IndirectLoweringReflectionShift = 8;
 constexpr int32 SkyLightCaptureExposureLog2 = 4;
 constexpr double SkyLightCaptureNearPlane = 5.0;
 
@@ -680,9 +711,52 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         }
 
         const ViewDesc& desc = packet.views[index];
+        // PathTracing view는 path tracer가 생기기 전까지 그리지 않는다(35.2절 RS11b — Raster로 몰래
+        // 바꾸지 않는다, 다른 view는 그대로).
+        if (desc.renderMode == RenderMode::PathTracing) {
+            ++unsupportedViews_;
+            if (!pathTracingUnsupportedReported_) {
+                pathTracingUnsupportedReported_ = true;
+                Log::Error(
+                    LogRenderer,
+                    "Path traced view {Index}:{Generation} is not rendered: no path tracer is "
+                    "available (hardware ray tracing or compute fallback)",
+                    desc.id.slot.index, desc.id.slot.generation);
+            }
+
+            continue;
+        }
+
         auto made = MakeRenderView(desc);
         if (made) {
             captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;
+            // 낮춘 방식은 (축, 요청)마다 한 번 알린다(35.2절 RS11a — 조용한 대체 금지).
+            const IndirectLightingResolution resolved =
+                ResolveIndirectLightingMethods(made.Value().post, indirectLightingCaps_);
+            const uint32 giBit = 1u << static_cast<uint32>(resolved.requestedGi);
+            if (resolved.giLowering != IndirectLightingLowering::None &&
+                (indirectLoweringReported_ & giBit) == 0) {
+                indirectLoweringReported_ |= giBit;
+                Log::Warning(
+                    LogRenderer,
+                    "Dynamic global illumination method {Method} is not available ({Reason}); "
+                    "views render without dynamic global illumination",
+                    static_cast<uint32>(resolved.requestedGi),
+                    IndirectLightingLoweringText(resolved.giLowering));
+            }
+
+            const uint32 reflectionBit = 1u << (IndirectLoweringReflectionShift +
+                                                static_cast<uint32>(resolved.requestedReflection));
+            if (resolved.reflectionLowering != IndirectLightingLowering::None &&
+                (indirectLoweringReported_ & reflectionBit) == 0) {
+                indirectLoweringReported_ |= reflectionBit;
+                Log::Warning(
+                    LogRenderer,
+                    "Reflection method {Method} is not available ({Reason}); views use screen "
+                    "space reflections",
+                    static_cast<uint32>(resolved.requestedReflection),
+                    IndirectLightingLoweringText(resolved.reflectionLowering));
+            }
         }
 
         if (!made) {

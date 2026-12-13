@@ -44,10 +44,26 @@ MaterialLayoutResult BuildMaterialVertexLayout(const RenderMesh& mesh, uint32 at
         }
     }
 
-    const auto streamFor = [&out](uint32 source, uint32 stride) noexcept -> int64 {
+    // 메시 stream source의 장치 stream과 그 안 offset이다(같은 버퍼·stride이고 이미 있는 stream의
+    // offset 뒤 한 정점 안이면 그 stream에 묶는다 — interleave, 38.5a절 RS12a).
+    const auto streamFor = [&out, &mesh](uint32 source, uint32 stride,
+                                         uint32& attributeOffset) noexcept -> int64 {
+        attributeOffset = 0;
         for (uint32 index = 0; index < out.streamCount; ++index) {
             if (out.sources[index] == source) {
                 return index;
+            }
+
+            if (source != DefaultStreamSource && out.sources[index] != DefaultStreamSource) {
+                const RenderVertexStreamDesc& base = mesh.streams[out.sources[index]];
+                const RenderVertexStreamDesc& stream = mesh.streams[source];
+                if (base.buffer.slot.index == stream.buffer.slot.index &&
+                    base.buffer.slot.generation == stream.buffer.slot.generation &&
+                    base.stride == stream.stride && stream.offset > base.offset &&
+                    stream.offset - base.offset < base.stride) {
+                    attributeOffset = static_cast<uint32>(stream.offset - base.offset);
+                    return index;
+                }
             }
         }
 
@@ -74,29 +90,45 @@ MaterialLayoutResult BuildMaterialVertexLayout(const RenderMesh& mesh, uint32 at
 
         graphics::VertexAttribute attribute;
         attribute.location = location;
+        const bool extraInfluence = location == MaterialBoneIndicesExtraLocation ||
+                                    location == MaterialBoneWeightsExtraLocation;
         if (source >= 0) {
             const RenderVertexStreamDesc& stream = mesh.streams[static_cast<usize>(source)];
-            const int64 index = streamFor(static_cast<uint32>(source), stream.stride);
+            uint32 attributeOffset = 0;
+            const int64 index =
+                streamFor(static_cast<uint32>(source), stream.stride, attributeOffset);
             if (index < 0) {
                 return MaterialLayoutResult::Unsupported;
             }
 
             attribute.format = stream.format;
+            attribute.offset = attributeOffset;
             attribute.stream = static_cast<uint32>(index);
-        } else if (location == MaterialColorLocation || texCoord) {
+        } else if (location == MaterialColorLocation || texCoord || extraInfluence) {
             if (mesh.vertexCount == 0) {
                 return MaterialLayoutResult::MissingVertexCount;
             }
 
-            const int64 index = streamFor(DefaultStreamSource, DefaultStreamStride);
+            uint32 unused = 0;
+            const int64 index = streamFor(DefaultStreamSource, DefaultStreamStride, unused);
             if (index < 0) {
                 return MaterialLayoutResult::Unsupported;
             }
 
             const bool color = location == MaterialColorLocation;
-            attribute.format =
-                color ? graphics::VertexFormat::UByte4Unorm : graphics::VertexFormat::Float4;
-            attribute.offset = color ? DefaultStreamColorOffset : DefaultStreamTexCoordOffset;
+            if (extraInfluence) {
+                // 영향 4개 메시의 둘째 벌은 0 번호·0 가중이다(38.5a절 RS12a).
+                const bool indices = location == MaterialBoneIndicesExtraLocation;
+                attribute.format =
+                    indices ? graphics::VertexFormat::UByte4 : graphics::VertexFormat::UByte4Unorm;
+                attribute.offset =
+                    indices ? DefaultStreamBoneIndicesOffset : DefaultStreamBoneWeightsOffset;
+            } else {
+                attribute.format =
+                    color ? graphics::VertexFormat::UByte4Unorm : graphics::VertexFormat::Float4;
+                attribute.offset = color ? DefaultStreamColorOffset : DefaultStreamTexCoordOffset;
+            }
+
             attribute.stream = static_cast<uint32>(index);
         } else {
             // 위치(0)·tangent(1)·법선(2)는 대신할 것이 없다.

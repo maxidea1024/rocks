@@ -70,6 +70,14 @@ ROCKS_RENDERER_API Mat4d ComputeClipToPrevClip(const RenderView& current,
 ROCKS_RENDERER_API bool IsLargeCameraMovement(const RenderView& current,
                                               const RenderView& previous) noexcept;
 
+// 문턱을 받는 판이다(회전 각 도·이동 cm — PathTracing 리셋은 0.18°·0.001 cm, Renderer 35.2절
+// RS11b). 회전은 translated world → view 행렬의 열 셋이다.
+ROCKS_RENDERER_API bool IsLargeCameraMovement(const Mat4d& currentWorldToView,
+                                              const Vec3d& currentLocation,
+                                              const Mat4d& previousWorldToView,
+                                              const Vec3d& previousLocation, double rotationDegrees,
+                                              double translation) noexcept;
+
 // Main + 모양 필터 가중이다(UE SetupSampleWeightParameters — 3×3 Gaussian exp(−2.29 |offset −
 // jitter|²)을 9개 합으로 나눈 뒤 + 다섯(offset (0, −1)·(−1, 0)·(0, 0)·(1, 0)·(0, 1))을 그 합으로
 // 다시 나눈다 — 합은 1). jitter는 render 픽셀이다. 셰이더는 정규화 없이 같은 exp를 쓴다(필터

@@ -54,6 +54,29 @@ enum class AmbientOcclusionMethod : uint8 {
     Gtao = 1
 };
 
+// 동적 GI 방식 요청이다(UE EDynamicGlobalIlluminationMethod — Docs/Design/Renderer 35.2절 RS11a,
+// 계획 14.3절). 렌더러가 view마다 실제 방식으로 정한다(Renderer/IndirectLighting.h).
+enum class DynamicGiMethod : uint8 {
+    None = 0,
+    // voxel cone tracing(SVOTI 형태)이다.
+    VoxelConeTracing = 1,
+    // Rocks 동적 GI(UE Lumen 대응)다.
+    Radia = 2,
+    // ray tracing GI(RayScene 필요)다.
+    RayTraced = 3
+};
+inline constexpr uint8 LastDynamicGiMethod = 3;
+
+// 반사 방식 요청이다(UE EReflectionMethod — 35.2절 RS11a). None이면 SSR을 그리지 않는다(반사
+// capture·sky만).
+enum class ReflectionMethod : uint8 {
+    None = 0,
+    ScreenSpace = 1,
+    Radia = 2,
+    RayTraced = 3
+};
+inline constexpr uint8 LastReflectionMethod = 3;
+
 struct PostSettings {
     // UE r.DefaultFeature.AutoExposure.Bias 기본값이다.
     static constexpr float DefaultExposureBias = 1.0f;
@@ -218,6 +241,25 @@ struct PostSettings {
     float screenSpaceReflectionIntensity = DefaultScreenSpaceReflectionIntensity;
     float screenSpaceReflectionQuality = DefaultScreenSpaceReflectionQuality;
     float screenSpaceReflectionMaxRoughness = DefaultScreenSpaceReflectionMaxRoughness;
+
+    // 동적 GI·반사 방식 요청(UE DynamicGlobalIlluminationMethod·ReflectionMethod — 35.2절
+    // RS11a)이다. 기본은 지금 동작(GI 없음, SSR)이다 — UE 새 프로젝트 기본은 Lumen 둘이고 Radia
+    // 단계에서 다시 정한다.
+    DynamicGiMethod dynamicGlobalIlluminationMethod = DynamicGiMethod::None;
+    ReflectionMethod reflectionMethod = ReflectionMethod::ScreenSpace;
+    // 간접광 색(선형 RGB)과 세기(UE IndirectLightingColor·IndirectLightingIntensity — 기본 흰색·1,
+    // 세기 [0, ∞))다. 곱이 View 간접광 배율이다(정적 간접광·반사 capture 몫에 곱한다).
+    float indirectLightingColor[3] = {1.0f, 1.0f, 1.0f};
+    float indirectLightingIntensity = 1.0f;
+
+    // PathTracing 설정 기본값(UE FPostProcessSettings
+    // PathTracingSamplesPerPixel·PathTracingMaxBounces — Scene.cpp:677–678)이다.
+    static constexpr uint32 DefaultPathTracingSamplesPerPixel = 2048;
+    static constexpr uint32 DefaultPathTracingMaxBounces = 32;
+    // PathTracing 누적 목표 표본 수(≥ 1)와 최대 bounce다(35.2절 RS11b — 바뀌면 누적을 다시
+    // 시작한다).
+    uint32 pathTracingSamplesPerPixel = DefaultPathTracingSamplesPerPixel;
+    uint32 pathTracingMaxBounces = DefaultPathTracingMaxBounces;
 };
 
 } // namespace rocks::render

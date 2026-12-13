@@ -119,6 +119,15 @@ struct alignas(16) ViewConstants {
     // Renderer 32.6.13절 RS9b2a)다: Deferred view는 SubsurfaceViewDualSpecular(profile 이중 반사
     // lobe — UE FORWARD_SHADING 0)다.
     uint32 subsurfaceViewFlags = 0;
+    // Deferred view면 1이다(UE FORWARD_SHADING 0 — Renderer 34.2절 RS10f: Forward+·Deferred view가
+    // 같이 쓰는 반투명 pass가 Deferred view에서만 머티리얼 contact shadow를 추적한다).
+    uint32 deferredShading = 0;
+    // 간접광 배율(선형 RGB, w 0 — Renderer 35.2절 RS11a, UE IndirectLightingColorScale·
+    // PrecomputedIndirectLightingColorScale·PrecomputedIndirectSpecularColorScale)이다: 후처리
+    // 간접광 색 × 세기, 정적 간접 diffuse 몫(Radia GI면 0), 반사 capture 몫(Radia 반사면 0).
+    shader::ShaderFloat4 indirectLightingColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
+    shader::ShaderFloat4 precomputedIndirectLightingColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
+    shader::ShaderFloat4 precomputedIndirectSpecularColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
     // Forward+ 광원(Renderer 24.5절 RS1d): directional 수, local 수(0이면 grid를 읽지 않는다),
     // light grid pixel size, 예약 0이다(UE ForwardLightStruct NumDirectionalLights·NumLocalLights·
     // LightGridPixelSizeShift — 셀 좌표는 나눗셈).
@@ -150,6 +159,9 @@ struct alignas(16) SceneResources {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> instanceData;
     // 그리기 항목마다의 인스턴스 번호 목록이다(RenderBase 10.5절).
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> instanceIndices;
+    // skinned 인스턴스 skin 레코드(머리 + 현재·이전 본 — Renderer 38.5a절 RS12a, RenderBase 결정
+    // R18)다. skinned 그리기가 없으면 1원소 0이다. SkinnedMesh 정점 입력만 읽는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> skinData;
 };
 
 // Forward+ 광원 공유 자원 구조체다(Renderer 24.5절 RS1d — 상수 없음). 메시 pass 파라미터가 멤버
@@ -177,6 +189,10 @@ struct alignas(16) ForwardLightResources {
     // 불투명·마스크 base pass만 읽는다(정수 Load). AO가 없는 view와 투명 pass는 흰 1×1이다.
     // Deferred 조명 pass는 이 칸을 읽지 않고 이미 묶은 화면 AO를 그대로 둔다.
     GraphTextureParameter<shader::ShaderTexture2D<>> indirectOcclusion;
+    // 화면 간접 확산 irradiance(RGBA16Float — Renderer 36.4b절 VC4c, VoxelConeTracing 모드 ≥ 1
+    // view만, 아니면 1×1 검은 텍스처)다. Forward+ 불투명 base pass와 Deferred sky·반사 합성 PS가
+    // diffuse color에 곱해 더한다(정수 Load — 화면 AO와 같은 texel 규칙).
+    GraphTextureParameter<shader::ShaderTexture2D<>> indirectIrradiance;
     // subsurface profile atlas(Renderer 32.6.10절 배치 — Load, 32.6.13절 RS9b2a)다. 장면 atlas가
     // 아직 없으면 기본 profile 한 행 atlas다(범위 밖 Load를 막는다).
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
@@ -255,6 +271,16 @@ struct alignas(16) ShadowDepthConstants {
     shader::ShaderFloat4 shadowDepthBias;
     // local 선형 깊이: (near, 1/(far − near), 0, 0)이다.
     shader::ShaderFloat4 shadowLinearDepth;
+};
+
+// VoxelConeTracing 재질 voxel화 slice 상수 slot `VoxelMaterial`이다(Renderer 36.4b절 VC4a —
+// slice마다 블록 하나, 수명 PerFrame). 셰이더
+// /Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelMaterial")
+struct alignas(16) VoxelMaterialConstants {
+    // view 0 translated world → slice clip이다(x·y: brick 면 16 voxel이 [−1, 1], z: slice 두께가
+    // [0, 1] — 행 벡터 p·M).
+    shader::ShaderFloat4x4 voxelTranslatedWorldToClip;
 };
 
 // height fog 상수 slot `Fog`다(Renderer 28.2절 RS5a — view마다 블록 하나, 수명 PerFrame, UE
@@ -336,6 +362,10 @@ struct alignas(16) SkyAtmosphereConstants {
 // PRIMITIVE_SCENE_DATA_FLAG_DECAL_RECEIVER, HLSL은 Shared/DecalDefinitions.h
 // MESH_DRAW_FLAG_RECEIVES_DECALS). Forward+ base pass가 DBuffer를 적용할지 정한다.
 inline constexpr uint32 MeshDrawFlagReceivesDecals = 1u << 0;
+// 그리기 flag bit: 이 base pass 묶음의 인스턴스가 contact shadow를 드리운다(Renderer 34.2절 RS10e1
+// — UE PRIMITIVE_SCENE_DATA_FLAG_HAS_CAST_CONTACT_SHADOW, HLSL MESH_DRAW_FLAG_CAST_CONTACT_SHADOW).
+// GBuffer pass가 GBuffer A.a per-object 값의 bit 0으로 싣는다.
+inline constexpr uint32 MeshDrawFlagCastContactShadow = 1u << 1;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
@@ -348,7 +378,8 @@ struct alignas(16) MeshDrawConstants {
     uint32 texCoordCount = 0;
     // MeshDrawFlag* bit다(base pass 밖은 0).
     uint32 drawFlags = 0;
-    uint32 reserved0 = 0;
+    // skinned 그리기의 skin 레코드 머리 원소 번호다(38.5a절 RS12a — 정적 메시는 0, 읽지 않는다).
+    uint32 skinRecord = 0;
 };
 
 // HZB 생성 CS의 dispatch별 상수다(32 byte, Renderer 22.9.1절 개정 30 — 생성 HLSL
@@ -467,6 +498,30 @@ struct alignas(16) MeshPassParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> dbufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> dbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> dbufferC;
+    // Forward+ screen-space 반사의 HZB furthest(R — prepass면 이번 프레임, 아니면 이전 프레임)와
+    // 추적 색(그 view의 이전 프레임 history, 점 Load)이다(Renderer 34.2절 RS10d — Forward+ base
+    // pass만 묶는다, 없으면 1×1). 설정을 켜고 컴파일한 머티리얼만 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> forwardSsrHzb;
+    GraphTextureParameter<shader::ShaderTexture2D<>> forwardSsrColor;
+};
+
+// Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
+// 모바일 base pass SSR 상수 MobileSSR.cpp:78–138, view마다 블록 하나, HLSL 이름은 멤버 이름
+// 그대로).
+ROCKS_SHADER_PARAMETERS(Name = "ForwardScreenSpaceReflections")
+struct alignas(16) ForwardScreenSpaceReflectionConstants {
+    // 현재 jitter 없는 clip → 이전 jitter 없는 clip(행 벡터 p·M)이다.
+    shader::ShaderFloat4x4 forwardSsrClipToPrevClip;
+    // 이전 화면 → 추적 색 UV(UE PrevScreenPositionScaleBias)와 그 bilinear 자르기 min·max(UE
+    // PrevSceneColorBilinearUVMinMax)다.
+    shader::ShaderFloat4 forwardSsrPrevScaleBias;
+    shader::ShaderFloat4 forwardSsrPrevUvMinMax;
+    // viewport UV → HZB UV 배율 x·y와 그 역(UE HZBUvFactorAndInvFactor)이다.
+    shader::ShaderFloat4 forwardSsrHzbUvFactor;
+    // (세기 — 0이면 끔, 1/이전 preExposure, roughness 한계 Z, fade 배율 W = 2/Z)다.
+    shader::ShaderFloat4 forwardSsrIntensity;
+    // (noise 번호 — 시간 AA면 프레임 mod 8, 아니면 0, 0, 0, 0)이다.
+    shader::ShaderUint4 forwardSsrControl;
 };
 
 // Deferred 조명 pass 파라미터 구조체다(Renderer 25.4절 RS2b — 엔진 타입 DeferredLightingPixel).
@@ -486,6 +541,9 @@ struct alignas(16) DeferredLightingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
     // screen-space 반사(34.2절 RS10b — 반사 합성 PS만 읽는다, 없으면 1×1 0)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> screenSpaceReflections;
+    // voxel 반사(36.4d절 VC6 — RGBA16Float premultiplied, 모드 2가 아니면 1×1 0)다. 반사 합성 PS가
+    // SSR 뒤 층으로 얹는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> screenVoxelSpecular;
     ForwardLightResources forwardLight;
 };
 
@@ -965,6 +1023,144 @@ struct alignas(16) ScreenSpaceReflectionParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> hzb;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneVelocity;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
+};
+
+// VoxelConeTracing voxel화 CS 상수다(Renderer 36.2절 VC2b — dispatch마다 루트 상수 96 byte).
+ROCKS_SHADER_PARAMETERS(Name = "VoxelizePass", RootConstants)
+struct alignas(16) VoxelizeConstants {
+    // local 위치 → brick voxel 좌표 행렬의 세 행이다(voxel = (dot(행, (p, 1)))).
+    shader::ShaderFloat4 localToVoxel0;
+    shader::ShaderFloat4 localToVoxel1;
+    shader::ShaderFloat4 localToVoxel2;
+    // (위치 stream byte offset, 위치 stride, index byte offset, index 크기 2·4)다.
+    shader::ShaderUint4 mesh;
+    // (첫 index, 삼각형 수, 0, 0)다.
+    shader::ShaderUint4 range;
+    // brick atlas 안 brick 원점 texel(x, y, z)과 0이다.
+    shader::ShaderUint4 brick;
+};
+
+// VoxelConeTracing voxel화 CS의 자원이다(36.2절 VC2b): 메시 정점·index 버퍼 raw
+// view(MeshBufferReadUsage), brick atlas(RGBA8 3D storage — r = opacity).
+ROCKS_SHADER_PARAMETERS(Name = "VoxelizeResources")
+struct alignas(16) VoxelizeParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> voxelPositions;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> voxelIndices;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        voxelBrickAtlas;
+};
+
+// VoxelConeTracing 재질 모으기 CS 상수다(Renderer 36.4b절 VC4a — 루트 상수 16 byte): atlas 안 brick
+// 원점 texel(xyz)과 slice 대상 안 갱신 번호(w — 타일 행 3w·3w + 1·3w + 2)다.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelGatherPass", RootConstants)
+struct alignas(16) VoxelGatherConstants {
+    shader::ShaderUint4 brick;
+};
+
+// 재질 모으기 CS의 자원이다(36.4b절 VC4a): slice 대상 셋(RGBA16Float — 기본색 × 덮음·덮음, 법선
+// 합, emissive 합), opacity atlas(읽기), albedo·법선(RGBA8)·emissive(RGBA16Float) atlas(쓰기)다.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelGatherResources")
+struct alignas(16) VoxelGatherParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelSliceBaseColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelSliceNormal;
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelSliceEmissive;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelOpacityRead;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        voxelAlbedoAtlas;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        voxelNormalAtlas;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        voxelEmissiveAtlas;
+};
+
+// VoxelConeTracing 직접광 주입 CS 상수다(Renderer 36.4b절 VC4b — 루트 상수 64 byte).
+ROCKS_SHADER_PARAMETERS(Name = "VoxelInjectPass", RootConstants)
+struct alignas(16) VoxelInjectConstants {
+    // (단계 수, 페이지 수 P, brick pool 한 변, 광원 수)다.
+    shader::ShaderUint4 grid;
+    // (최소 voxel cm, directional 가시성 길이 cm, injectionMultiplier, emissiveMultiplier)다.
+    shader::ShaderFloat4 trace;
+    // atlas 안 brick 원점 texel(xyz)과 단계(w)다.
+    shader::ShaderUint4 brick;
+    // 페이지 최소 모서리(translated world xyz)다.
+    shader::ShaderFloat4 pageMin;
+};
+
+// 직접광 주입 CS의 자원이다(36.4b절 VC4b): opacity·albedo·법선·emissive atlas(읽기), 페이지 표,
+// 단계 표, 광원 표(RGBA32Float typed — 광원마다 float4 넷), radiance atlas(RGBA16Float 쓰기)다.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelInjectResources")
+struct alignas(16) VoxelInjectParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelBrickAtlasRead;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelAlbedoRead;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelNormalRead;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelEmissiveRead;
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> voxelPageTable;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> voxelLevels;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> voxelLights;
+    // 전파(36.4c절 VC5): 직전 radiance(cone 추적 — 주입 entry는 자리만)와 직접 주입 radiance R₀다.
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelRadianceRead;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelDirectRadianceRead;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        voxelRadianceAtlas;
+};
+
+// VoxelConeTracing voxel AO CS 상수다(Renderer 36.4a절 VC3b — 루트 상수 48 byte).
+ROCKS_SHADER_PARAMETERS(Name = "VoxelAmbientOcclusionPass", RootConstants)
+struct alignas(16) VoxelAmbientOcclusionConstants {
+    // (단계 수, 페이지 수 P, brick pool 한 변, 법선 출처 — 0 GBuffer A·1 깊이 재구성)다. 이름은
+    // GLSL 예약어(layout)를 피한다(GLES 상수 버퍼 emulation이 멤버 경로를 찾는다).
+    shader::ShaderUint4 grid;
+    // (최소 voxel cm, 원뿔 길이 cm, 거리 감쇠 λ 1/cm, ssaoAmount)다.
+    shader::ShaderFloat4 trace;
+    // view 사각형(최소 x, 최소 y, 크기 x, 크기 y — 픽셀)이다.
+    shader::ShaderUint4 viewRect;
+    // (radiance 누적 — 1이면 화면 irradiance도 쓴다(모드 ≥ 1, 36.4b절 VC4c), 반사 cone — 1이면
+    // 화면 반사도 쓴다(모드 2 Deferred, 36.4d절 VC6), 반투명 볼륨 격자 X — 0이 아니면 볼륨
+    // 모드(36.4e절 VC7a), history — 1이면 시간 필터가 history와 섞는다(36.4e절 VC7b))다.
+    shader::ShaderUint4 options;
+    // (specularAmplifier, 회전 cos θ, 회전 sin θ, history 섞기 가중)이다(36.4d절 VC6·36.4e절 VC7b).
+    shader::ShaderFloat4 shading;
+};
+
+// VoxelConeTracing voxel AO CS의 자원이다(36.4a절 VC3b): 장면 깊이·GBuffer A(Forward+는 흰 1×1),
+// 입력 화면 AO(SSAO·GTAO 결과 또는 흰 1×1), brick atlas(RGBA8 3D — Load만)·페이지 표(R32Uint 3D),
+// 단계 표(RGBA32Float typed — 단계마다 (창 최소 translated world, voxel 크기), (창 원점 mod P,
+// 페이지 크기)), 출력 화면 AO(RGBA8 R)다.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelAmbientOcclusionResources")
+struct alignas(16) VoxelAmbientOcclusionParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> voxelSceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelGBufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelInputOcclusion;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelBrickAtlasRead;
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> voxelPageTable;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> voxelLevels;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        voxelOcclusionTarget;
+    // radiance atlas(RGBA16Float 3D — 36.4b절 VC4c, 없으면 1×1×1 0)와 화면
+    // irradiance(RGBA16Float)다.
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelRadianceRead;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        voxelIrradianceTarget;
+    // GBuffer B(roughness — Deferred, Forward+는 흰 1×1)와 화면 반사(RGBA16Float premultiplied —
+    // 36.4d절 VC6)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelGBufferB;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        voxelSpecularTarget;
+    // 시간 필터 history(36.4e절 VC7b — 직전 프레임 irradiance(rgb, a = V)·반사·device Z, 없으면
+    // 검은 1×1)와 이번 device Z 대상(R32Float — 다음 프레임 history)이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelHistoryLighting;
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelHistorySpecular;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> voxelHistoryDepth;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        voxelDepthTarget;
 };
 
 // SSR 시간 필터 상수다(Renderer 34.2절 RS10c — UE ETAAPassConfig::ScreenSpaceReflections, 128 byte

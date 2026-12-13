@@ -205,6 +205,99 @@ constinit cvar::BootCVar<float> LightCullingMaxDistanceVar =
         .Help("Farthest distance in cm the light grid covers.")
         .Range(1000.0f, 100000000.0f);
 
+// contact shadow(Renderer 34.2절 RS10e1 — UE r.ContactShadows 기본 1)다.
+constinit CVar<int32> ContactShadowsVar =
+    cvar::Var("render.contact_shadows", 1)
+        .Help("Screen space contact shadows of lights with a contact shadow length (UE "
+              "r.ContactShadows). 0 turns them off; eye surfaces still trace their implicit "
+              "length.")
+        .Range(0, 1);
+
+// VoxelConeTracing(36.2절 — CRYENGINE SVOTI e_svoTI_* 기본을 cm로 옮김)다.
+constinit CVar<int32> VoxelGiIntegrationModeVar =
+    cvar::Var("render.voxel_gi.integration_mode", 0)
+        .Help("Voxel cone tracing integration mode (CRYENGINE e_svoTI_IntegrationMode): 0 ambient "
+              "occlusion and sky occlusion, 1 diffuse global illumination, 2 diffuse and specular.")
+        .Range(0, 2);
+
+constinit CVar<int32> VoxelGiBouncesVar =
+    cvar::Var("render.voxel_gi.bounces", 1)
+        .Help("Light bounces cached in the voxels (e_svoTI_NumberOfBounces).")
+        .Range(0, 3);
+
+constinit CVar<float> VoxelGiConeMaxLengthVar =
+    cvar::Var("render.voxel_gi.cone_max_length", 1200.0f)
+        .Help("Longest cone trace in cm (e_svoTI_ConeMaxLength 12 m).")
+        .Range(100.0f, 10000.0f);
+
+constinit CVar<float> VoxelGiMinVoxelSizeVar =
+    cvar::Var("render.voxel_gi.min_voxel_size", 50.0f)
+        .Help("Voxel size in cm of the nearest clipmap level (e_svoMinNodeSize 8 m / 16).")
+        .Range(1.0f, 3200.0f);
+
+constinit CVar<int32> VoxelGiLevelsVar =
+    cvar::Var("render.voxel_gi.levels", 4)
+        .Help("Clipmap levels around the camera; each level doubles the voxel size.")
+        .Range(1, 8);
+
+constinit CVar<int32> VoxelGiPagesPerAxisVar =
+    cvar::Var("render.voxel_gi.pages_per_axis", 8)
+        .Help("Brick pages per axis of every clipmap level (even).")
+        .Range(2, 32);
+
+constinit CVar<int32> VoxelGiBrickPoolVar =
+    cvar::Var("render.voxel_gi.brick_pool", 128)
+        .Help("Brick atlas resolution in voxels, 128 or 256 (e_svoVoxelPoolResolution).")
+        .Range(128, 256);
+
+constinit CVar<int32> VoxelGiBrickUpdatesVar =
+    cvar::Var("render.voxel_gi.brick_updates_per_frame", 8)
+        .Help("Bricks voxelized per frame (e_svoMaxBrickUpdates).")
+        .Range(1, 1024);
+
+constinit CVar<float> VoxelGiInjectionMultiplierVar =
+    cvar::Var("render.voxel_gi.injection_multiplier", 1.0f)
+        .Help("Direct light injected into the voxels (e_svoTI_InjectionMultiplier).")
+        .Range(0.0f, 32.0f);
+
+constinit CVar<float> VoxelGiEmissiveMultiplierVar =
+    cvar::Var("render.voxel_gi.emissive_multiplier", 4.0f)
+        .Help("Emissive light injected into the voxels (e_svoTI_EmissiveMultiplier).")
+        .Range(0.0f, 32.0f);
+
+constinit CVar<float> VoxelGiSkyColorMultiplierVar =
+    cvar::Var("render.voxel_gi.sky_color_multiplier", 1.0f)
+        .Help("Sky light seen through the voxels (e_svoTI_SkyColorMultiplier).")
+        .Range(0.0f, 32.0f);
+
+constinit CVar<float> VoxelGiSpecularAmplifierVar =
+    cvar::Var("render.voxel_gi.specular_amplifier", 1.0f)
+        .Help("Specular voxel lighting scale (e_svoTI_SpecularAmplifier).")
+        .Range(0.0f, 10.0f);
+
+constinit CVar<float> VoxelGiDiffuseBiasVar =
+    cvar::Var("render.voxel_gi.diffuse_bias", 0.05f)
+        .Help("Constant ambient added to the diffuse voxel lighting (e_svoTI_DiffuseBias).")
+        .Range(-4.0f, 4.0f);
+
+constinit CVar<float> VoxelGiSsaoAmountVar =
+    cvar::Var("render.voxel_gi.ssao_amount", 0.7f)
+        .Help(
+            "Screen space ambient occlusion kept while voxel lighting is on (e_svoTI_SSAOAmount).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<int32> VoxelGiTranslucencyVolumeVar =
+    cvar::Var("render.voxel_gi.translucency_volume", 1)
+        .Help("Voxel diffuse lighting of translucent surfaces through a froxel volume in "
+              "integration modes 1 and 2 (UE r.Lumen.TranslucencyVolume.Enable).")
+        .Range(0, 1);
+
+constinit CVar<int32> VoxelGiTemporalFilterVar =
+    cvar::Var("render.voxel_gi.temporal_filter", 1)
+        .Help("Rotate the voxel cone kernel every frame and blend the screen voxel lighting with "
+              "the reprojected history (CRYENGINE e_svoTI_TemporalFilteringBase).")
+        .Range(0, 1);
+
 } // namespace renderer_settings_detail
 
 Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
@@ -237,7 +330,46 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::LightGridPixelSizeVar,
         renderer_settings_detail::LightGridSizeZVar,
         renderer_settings_detail::LightGridMaxLightsPerCellVar,
-        renderer_settings_detail::LightCullingMaxDistanceVar);
+        renderer_settings_detail::LightCullingMaxDistanceVar,
+        renderer_settings_detail::ContactShadowsVar,
+        renderer_settings_detail::VoxelGiIntegrationModeVar,
+        renderer_settings_detail::VoxelGiBouncesVar,
+        renderer_settings_detail::VoxelGiConeMaxLengthVar,
+        renderer_settings_detail::VoxelGiMinVoxelSizeVar,
+        renderer_settings_detail::VoxelGiLevelsVar,
+        renderer_settings_detail::VoxelGiPagesPerAxisVar,
+        renderer_settings_detail::VoxelGiBrickPoolVar,
+        renderer_settings_detail::VoxelGiBrickUpdatesVar,
+        renderer_settings_detail::VoxelGiInjectionMultiplierVar,
+        renderer_settings_detail::VoxelGiEmissiveMultiplierVar,
+        renderer_settings_detail::VoxelGiSkyColorMultiplierVar,
+        renderer_settings_detail::VoxelGiSpecularAmplifierVar,
+        renderer_settings_detail::VoxelGiDiffuseBiasVar,
+        renderer_settings_detail::VoxelGiSsaoAmountVar,
+        renderer_settings_detail::VoxelGiTranslucencyVolumeVar,
+        renderer_settings_detail::VoxelGiTemporalFilterVar);
+}
+
+VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    VoxelConeTracingSettings settings;
+    settings.integrationMode = static_cast<uint32>(VoxelGiIntegrationModeVar.Get());
+    settings.bounces = static_cast<uint32>(VoxelGiBouncesVar.Get());
+    settings.coneMaxLength = VoxelGiConeMaxLengthVar.Get();
+    settings.minVoxelSize = VoxelGiMinVoxelSizeVar.Get();
+    settings.levels = static_cast<uint32>(VoxelGiLevelsVar.Get());
+    settings.pagesPerAxis = static_cast<uint32>(VoxelGiPagesPerAxisVar.Get());
+    settings.brickPoolResolution = static_cast<uint32>(VoxelGiBrickPoolVar.Get());
+    settings.brickUpdatesPerFrame = static_cast<uint32>(VoxelGiBrickUpdatesVar.Get());
+    settings.injectionMultiplier = VoxelGiInjectionMultiplierVar.Get();
+    settings.emissiveMultiplier = VoxelGiEmissiveMultiplierVar.Get();
+    settings.skyColorMultiplier = VoxelGiSkyColorMultiplierVar.Get();
+    settings.specularAmplifier = VoxelGiSpecularAmplifierVar.Get();
+    settings.diffuseBias = VoxelGiDiffuseBiasVar.Get();
+    settings.ssaoAmount = VoxelGiSsaoAmountVar.Get();
+    settings.translucencyVolume = VoxelGiTranslucencyVolumeVar.Get() != 0;
+    settings.temporalFilter = VoxelGiTemporalFilterVar.Get() != 0;
+    return settings;
 }
 
 LightGridSettings LightGridSettingsFromCVars() noexcept {
@@ -248,6 +380,7 @@ LightGridSettings LightGridSettingsFromCVars() noexcept {
         static_cast<uint32>(renderer_settings_detail::LightGridMaxLightsPerCellVar.Get());
     settings.maxCullingDistance =
         static_cast<double>(renderer_settings_detail::LightCullingMaxDistanceVar.Get());
+    settings.contactShadows = renderer_settings_detail::ContactShadowsVar.Get() != 0;
     return settings;
 }
 

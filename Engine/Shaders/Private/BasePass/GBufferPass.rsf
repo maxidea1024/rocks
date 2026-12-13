@@ -15,6 +15,7 @@
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Shared/DecalDefinitions.h"
 
 #if (MATERIAL_SHADING_MODELS & SHADINGMODEL_CUSTOM_DATA_MASK) != 0
 #define GBUFFER_PASS_WRITES_D 1
@@ -62,7 +63,9 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     // UE GBufferAO(30.2절 RS7a2 — 반사색 휘도로 다중 반사를 넣은 AO, Deferred sky diffuse·specular가 읽는다)다.
     data.ambientOcclusion = GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
     data.shadingModel = surface.shadingModel;
-    data.perObjectData = 0.0;
+    // per-object 값(UE PerObjectGBufferData = (2 × capsule + cast contact shadow)/3 — 34.2절 RS10e1, Rocks에
+    // capsule 그림자가 없어 bit 1은 0)이다. RGB10A2 A.a(2 bit)에 정확히 담긴다.
+    data.perObjectData = (MeshDraw.drawFlags & MESH_DRAW_FLAG_CAST_CONTACT_SHADOW) != 0u ? 1.0 / 3.0 : 0.0;
     data.customData = EncodeGBufferCustomData(surface, inputs.pixelNormal);
     const GBufferTargets targets = EncodeGBuffer(data);
     gbufferA = targets.a;

@@ -1067,6 +1067,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LightComponent::contactShadowCastingIntensity_",
+      "id": "ab8d9ec85b524827aacdda5ad75420d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LightComponent::contactShadowLengthInWorldSpace_",
       "id": "1db6a14fb52f415395e483fa45bcf3e7",
       "aliases": [],
@@ -1076,6 +1083,13 @@
       "kind": "field",
       "name": "rocks::LightComponent::contactShadowLength_",
       "id": "02dac288e897465abaa0cbbdaa944427",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::contactShadowNonCastingIntensity_",
+      "id": "c67fd8e8091940d9afffb4461705d6b9",
       "aliases": [],
       "retired": false
     },

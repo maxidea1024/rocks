@@ -88,12 +88,16 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // rect light atlas 채우기·필터 PS 둘(32.14.5절 RS9e2c — 두 경로)과 광원 profile atlas 채우기 PS
     // 하나(32.14.6절 RS9e3), 광원 함수 atlas slot PS(32.14.7절 RS9e4), SSR PS·SSR 시간 필터
     // PS(34.2절 RS10b·RS10c)가 더해졌다.
-    REQUIRE(types.Size() == 94);
-    REQUIRE(inputs.Size() == 1);
+    REQUIRE(types.Size() == 102);
+    // StaticMesh·SkinnedMesh(38.5a절 RS12a)다.
+    REQUIRE(inputs.Size() == 2);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
     CHECK(inputs[0].id == shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
     CHECK(inputs[0].id == render::StaticMeshVertexInputName.hash);
+    CHECK(inputs[1].id == shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName));
+    CHECK(inputs[1].id == render::SkinnedMeshVertexInputName.hash);
+    CHECK(inputs[0].usedWithMaterials && inputs[1].usedWithMaterials);
 
     const StringView materialTypes[] = {"DepthPassVertex",     "DepthPassPixel",
                                         "ForwardOpaqueVertex", "ForwardOpaquePixel",
@@ -270,7 +274,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
               (shader::ShaderTypeMaterialShader | shader::ShaderTypeVertexInputAxis));
         CHECK(type->materialShouldCompile != nullptr);
         CHECK(type->shouldCompile == nullptr);
-        CHECK(type->parameterLayouts.Size() == 5);
+        // View·Scene·MeshPass·MeshDraw·SkyLight·ForwardScreenSpaceReflections(34.2절 RS10d)다.
+        CHECK(type->parameterLayouts.Size() == 6);
     }
 
     for (const StringView name : engineTypes) {
@@ -278,7 +283,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         REQUIRE(type != nullptr);
         CHECK(type->flags == shader::ShaderTypeVertexInputAxis);
         CHECK(type->shouldCompile != nullptr);
-        CHECK(type->parameterLayouts.Size() == 5);
+        // 엔진 mesh pass 타입도 같은 MeshPassLayouts(여섯)다.
+        CHECK(type->parameterLayouts.Size() == 6);
     }
 
     // 등록부가 받는다(이름·해시·표지·레이아웃 검증).
@@ -342,14 +348,18 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // rect light 텍스처 atlas 채움·축소 PS 둘(32.14절 RS9e2c)이다.
         constexpr usize RectLightAtlasTypeCount = 2;
         constexpr usize LightProfileAtlasTypeCount = 1;
-        // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
-        REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
-                                           InstanceCullTypeCount + HeightFogTypeCount +
-                                           DistortionApplyTypeCount + SkyAtmosphereTypeCount +
-                                           PostChainTypeCount + SkyLightCaptureTypeCount +
-                                           DecalVertexTypeCount + SceneColorCopyTypeCount +
-                                           TranslucencyComposeTypeCount + MsaaPassCombinationCount +
-                                           RectLightAtlasTypeCount + LightProfileAtlasTypeCount);
+        // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
+        constexpr usize VoxelizeTypeCount = 6;
+        // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘 × 메시 정점 입력 둘(StaticMesh·SkinnedMesh —
+        // 38.5a절 RS12a).
+        constexpr usize MeshVertexInputCount = 2;
+        REQUIRE(combinations.Size() ==
+                5 * MeshVertexInputCount + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
+                    HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
+                    PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount +
+                    SceneColorCopyTypeCount + TranslucencyComposeTypeCount +
+                    MsaaPassCombinationCount + RectLightAtlasTypeCount +
+                    LightProfileAtlasTypeCount + VoxelizeTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -377,7 +387,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                        combination.type == FindType("LightProfileAtlasFillPixel")) {
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
             } else {
-                CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash);
+                CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash ||
+                      combination.vertexInputType == render::SkinnedMeshVertexInputName.hash);
             }
         }
 
@@ -398,12 +409,14 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(withDeferred.Size() == combinations.Size() + DeferredOnlyTypeCount);
     }
 
-    // 다른 정점 입력 타입은 엔진 타입 거르기에서 빠진다.
+    // 엔진 메시 타입은 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a)만 컴파일하고 다른
+    // 정점 입력 타입은 빠진다.
     const shader::ShaderFormatFacts d3d12 = FormatFacts("D3D12_SM6");
     for (const StringView name : engineTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         CHECK(type->shouldCompile(render::StaticMeshVertexInputName.hash, 0, d3d12));
-        CHECK(!type->shouldCompile(shader::ShaderTypeNameHash("SkinnedMesh"), 0, d3d12));
+        CHECK(type->shouldCompile(render::SkinnedMeshVertexInputName.hash, 0, d3d12));
+        CHECK(!type->shouldCompile(shader::ShaderTypeNameHash("ParticleSprite"), 0, d3d12));
     }
 }
 
@@ -553,7 +566,10 @@ TEST(RendererShaders_MaterialFilterTable) {
     const MaterialCapabilityTier tiers[] = {
         MaterialCapabilityTier::Mobile, MaterialCapabilityTier::Sm5, MaterialCapabilityTier::Sm6};
     const uint64 staticMesh = render::StaticMeshVertexInputName.hash;
-    const uint64 otherInput = shader::ShaderTypeNameHash("SkinnedMesh");
+    // 메시가 아닌 정점 입력(이름만 — 등록되지 않은 타입)은 늘 빠지고 SkinnedMesh는 StaticMesh와
+    // 같다(38.5a절 RS12a).
+    const uint64 otherInput = shader::ShaderTypeNameHash("ParticleSprite");
+    const uint64 skinnedMesh = render::SkinnedMeshVertexInputName.hash;
     usize checked = 0;
     for (const shader::ShaderFormatFacts& facts : formats) {
         const MaterialCapabilityTier formatTier = material::MaterialCapabilityTierOf(facts);
@@ -662,9 +678,13 @@ TEST(RendererShaders_MaterialFilterTable) {
                                                                       facts) == expectShadow);
                             CHECK(shadowPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                      facts) == expectShadow);
-                            // StaticMesh가 아닌 정점 입력은 늘 빠진다.
+                            // 메시가 아닌 정점 입력은 늘 빠지고 SkinnedMesh는 StaticMesh와 같다.
                             CHECK(!forwardVertex->materialShouldCompile(bytes.View(), otherInput, 0,
                                                                         facts));
+                            CHECK(forwardVertex->materialShouldCompile(bytes.View(), skinnedMesh, 0,
+                                                                       facts) ==
+                                  forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                       facts));
                             ++checked;
                         }
                     }
@@ -694,7 +714,8 @@ TEST(RendererShaders_MaterialFilterTable) {
 
 // 쿠킹 렌더 경로 집합(형식 사실 renderPaths — 25.2절)이 base pass 타입을 고른다: ForwardPlus면
 // ForwardOpaque 둘, Deferred면 GBuffer 둘, 둘 다면 넷이고 depth pass는 경로와 무관하게 traits가
-// 정한다. 엔진 기본 머티리얼은 집합 안 경로의 타입 전부(투명 둘 포함 — 28.3절)다.
+// 정한다. 경로와 무관한 voxel 재질 둘(36.4b절 VC4a — 불투명·마스크)이 더해진다. 엔진 기본
+// 머티리얼은 집합 안 경로의 타입 전부(투명 둘 포함 — 28.3절)다.
 // ShaderTypeAvailableInFormat이 같은 판정이다.
 TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
     MaterialShaderTraits unlit(manager_test::TestAllocator());
@@ -707,16 +728,25 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
 
     const struct {
         uint32 renderPaths;
-        const char* unlitTypes[4];
+        const char* unlitTypes[6];
         usize unlitCount;
         usize defaultCount;
     } cases[] = {
-        {shader::ShaderRenderPathForwardPlus, {"ForwardOpaqueVertex", "ForwardOpaquePixel"}, 2, 10},
-        {shader::ShaderRenderPathDeferred, {"GBufferVertex", "GBufferPixel"}, 2, 10},
-        {shader::AllShaderRenderPaths,
-         {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel"},
+        {shader::ShaderRenderPathForwardPlus,
+         {"ForwardOpaqueVertex", "ForwardOpaquePixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         12}};
+         12},
+        {shader::ShaderRenderPathDeferred,
+         {"GBufferVertex", "GBufferPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
+         4,
+         12},
+        {shader::AllShaderRenderPaths,
+         {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
+          "VoxelMaterialVertex", "VoxelMaterialPixel"},
+         6,
+         14}};
+    // 메시 정점 입력 둘(StaticMesh·SkinnedMesh — 38.5a절 RS12a)마다 같은 조합이다.
+    const usize meshInputs = render::RendererVertexInputTypes().Size();
     constexpr uint64 Bundle = 7;
     for (const auto& expected : cases) {
         shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
@@ -725,7 +755,7 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         REQUIRE(shader::EnumerateMaterialShaderCombinations(
             render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
             unlitBytes.View(), Bundle, false, plans));
-        REQUIRE(plans.Size() == expected.unlitCount);
+        REQUIRE(plans.Size() == expected.unlitCount * meshInputs);
         for (usize index = 0; index < expected.unlitCount; ++index) {
             bool found = false;
             for (const shader::ShaderLibraryCombination& plan : plans) {
@@ -739,7 +769,7 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         REQUIRE(shader::EnumerateMaterialShaderCombinations(
             render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
             defaultBytes.View(), Bundle, false, defaults));
-        CHECK(defaults.Size() == expected.defaultCount);
+        CHECK(defaults.Size() == expected.defaultCount * meshInputs);
         for (const shader::ShaderLibraryCombination& plan : defaults) {
             CHECK(shader::ShaderTypeAvailableInFormat(*plan.type, facts));
         }
@@ -766,6 +796,9 @@ struct MaterialVariant {
     uint32 interpolants;
     // masked coverage(SV_Coverage 출력 — Renderer 31.10절 RS8c1)다.
     bool alphaToCoverage = false;
+    // Forward+ screen-space 반사 설정(FORWARD_SCREEN_SPACE_REFLECTIONS 1 — Renderer 34.2절
+    // RS10d)이다.
+    bool forwardScreenSpaceReflections = false;
 };
 
 constexpr MaterialVariant Variants[] = {
@@ -774,7 +807,8 @@ constexpr MaterialVariant Variants[] = {
     {"WpoPdoOddUv", false, false, true, true, 3, 1},
     {"MaskedWpoPdo", true, true, true, true, 1, 0},
     // coverage와 PDO SV_Depth를 함께 낸다.
-    {"MaskedCoveragePdo", true, false, false, true, 1, 0, true}};
+    {"MaskedCoveragePdo", true, false, false, true, 1, 0, true},
+    {"OpaqueForwardSsr", false, false, false, false, 1, 0, false, true}};
 
 // 함수형 값의 시험 인자다(표의 모든 인자 있는 함수 — 없으면 시험 실패).
 struct ArgumentRule {
@@ -863,6 +897,8 @@ bool BuildMaterialSource(const MaterialVariant& variant, String& out) noexcept {
          << "#define MATERIAL_USES_PIXEL_DEPTH_OFFSET " << (variant.pdo ? 1 : 0) << "\n"
          << "#define MATERIAL_USES_OPACITY_MASK " << (variant.masked ? 1 : 0) << "\n"
          << "#define MATERIAL_USE_ALPHA_TO_COVERAGE " << (variant.alphaToCoverage ? 1 : 0) << "\n"
+         << "#define FORWARD_SCREEN_SPACE_REFLECTIONS "
+         << (variant.forwardScreenSpaceReflections ? 1 : 0) << "\n"
          << "#define MATERIAL_SHADING_MODELS 1u\n#define MATERIAL_SINGLE_SHADING_MODEL 0\n"
          << "#define MATERIAL_NUM_TEXCOORDS " << variant.texCoords << "\n"
          << "#define MATERIAL_NUM_INTERPOLANT_VECTORS " << variant.interpolants << "\n"

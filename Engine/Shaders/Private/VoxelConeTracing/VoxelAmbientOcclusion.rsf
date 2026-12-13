@@ -1,0 +1,182 @@
+// VoxelConeTracing voxel AO CS다(Docs/Design/Renderer 36.4a절 VC3b — 모드 0). 픽셀마다 깊이로 translated world 위치를,
+// GBuffer A(Deferred) 또는 깊이 재구성(Forward+ — 30.4절 RS7c2와 같은 이웃 규칙)으로 법선을 얻어 cone 여섯을 추적하고,
+// 화면 AO = V × lerp(1, 입력 AO, ssaoAmount)를 쓴다(CE SSAOAmount). 하늘(깊이 0 — reversed-Z)은 V = 1이다.
+// 볼륨 모드(options.z = 격자 X — 36.4e절 VC7a)는 반투명 GI 볼륨 셀마다 축 cone 여섯의 irradiance를 irradiance 대상에 쓴다.
+// 시간 필터(options.w — 36.4e절 VC7b)는 고리 방위를 shading.yz만큼 돌리고, clipToPrevClip(단계 표 뒤 float4 넷)으로 옮긴
+// history 픽셀(nearest)의 device Z가 5% 안이면 irradiance·V·반사를 lerp(history, 이번, shading.w)로 섞는다. irradiance
+// 대상 a는 섞은 V, 깊이 대상은 이번 device Z다(다음 프레임 history).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelAmbientOcclusionConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelAmbientOcclusionParameters.rsh"
+#define VOXEL_TRACE_LEVELS VoxelAmbientOcclusionPass.grid.x
+#define VOXEL_TRACE_PAGES VoxelAmbientOcclusionPass.grid.y
+#define VOXEL_TRACE_POOL VoxelAmbientOcclusionPass.grid.z
+#define VOXEL_TRACE_MIN_VOXEL VoxelAmbientOcclusionPass.trace.x
+#define VOXEL_TRACE_CONE_MAX VoxelAmbientOcclusionPass.trace.y
+#define VOXEL_TRACE_FALLOFF VoxelAmbientOcclusionPass.trace.z
+#define VOXEL_TRACE_RADIANCE 1
+#include "/Engine/Private/VoxelConeTracing/VoxelConeTrace.rsh"
+#include "/Engine/Private/VoxelConeTracing/VoxelTranslucencyVolume.rsh"
+
+// 법선 출처 표지(VoxelAmbientOcclusionPass.grid.w)다.
+static const uint VoxelNormalFromDepth = 1u;
+// 재투영 device Z 상대 허용(CPU VoxelTemporalDepthTolerance)과 단계 표 뒤 시간 필터 행 수(clipToPrevClip 넷)다.
+static const float VoxelTemporalDepthTolerance = 0.05;
+static const uint VoxelTemporalMatrixRows = 4u;
+
+int2 VoxelTextureSize(Texture2D<float4> source) {
+    uint width = 0u;
+    uint height = 0u;
+    source.GetDimensions(width, height);
+    return int2(width, height);
+}
+
+// UE SvPositionToTranslatedWorld다(View 상수).
+float3 VoxelSvPositionToTranslatedWorld(float2 sv, float deviceZ) {
+    const float2 ndc = ((sv - viewRectMin) * invRenderSize) * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    const float4 h = mul(float4(ndc, deviceZ, 1.0), clipToTranslatedWorld);
+    return h.xyz / h.w;
+}
+
+float VoxelTakeSmallerAbsDelta(float left, float mid, float right) {
+    const float a = mid - left;
+    const float b = right - mid;
+    return abs(a) < abs(b) ? a : b;
+}
+
+// 깊이 재구성 법선(UE ReconstructNormalFromDepthBuffer — 정규화 안 함)이다.
+float3 VoxelReconstructNormal(int2 pixel, int2 maximum) {
+    const float deviceZ = voxelSceneDepth.Load(int3(clamp(pixel, int2(0, 0), maximum), 0));
+    const float left = voxelSceneDepth.Load(int3(clamp(pixel + int2(-1, 0), int2(0, 0), maximum), 0));
+    const float top = voxelSceneDepth.Load(int3(clamp(pixel + int2(0, -1), int2(0, 0), maximum), 0));
+    const float right = voxelSceneDepth.Load(int3(clamp(pixel + int2(1, 0), int2(0, 0), maximum), 0));
+    const float bottom = voxelSceneDepth.Load(int3(clamp(pixel + int2(0, 1), int2(0, 0), maximum), 0));
+    const float ddx = VoxelTakeSmallerAbsDelta(left, deviceZ, right);
+    const float ddy = VoxelTakeSmallerAbsDelta(top, deviceZ, bottom);
+    const float2 sv = float2(pixel) + 0.5;
+    const float3 mid = VoxelSvPositionToTranslatedWorld(sv, deviceZ);
+    const float3 rightVector = VoxelSvPositionToTranslatedWorld(sv + float2(1.0, 0.0), deviceZ + ddx) - mid;
+    const float3 downVector = VoxelSvPositionToTranslatedWorld(sv + float2(0.0, 1.0), deviceZ + ddy) - mid;
+    return cross(rightVector, downVector);
+}
+
+// 반투명 볼륨 셀 하나(36.4e절 VC7a)다: 셀 중심은 화면 픽셀 viewRectMin + (x + ½, y + ½) × 32를 지나는 view 광선 위 깊이
+// sliceDepth(s + ½)의 점(device Z 1과 0.5 두 점을 view 깊이로 보간 — 원근·직교 공용)이다.
+void VoxelTranslucencyVolumeCell(uint2 id, uint gridX) {
+    const uint slice = id.x / gridX;
+    const float2 cell = float2(float(id.x - slice * gridX), float(id.y));
+    const float2 sv = viewRectMin + (cell + 0.5) * VoxelTranslucencyPixelSize;
+    const float depth = VoxelTranslucencySliceDepth(float(slice) + 0.5);
+    const float3 nearPoint = VoxelSvPositionToTranslatedWorld(sv, 1.0);
+    const float3 farPoint = VoxelSvPositionToTranslatedWorld(sv, 0.5);
+    const float nearDepth = mul(float4(nearPoint, 1.0), translatedWorldToView).z;
+    const float farDepth = mul(float4(farPoint, 1.0), translatedWorldToView).z;
+    const float3 position = nearPoint + (farPoint - nearPoint) * ((depth - nearDepth) / (farDepth - nearDepth));
+    voxelIrradianceTarget[int2(id)] = float4(VoxelTraceTranslucencyIrradiance(position), 0.0);
+}
+
+// 시간 필터 history 픽셀이다(36.4e절 VC7b): 픽셀 중심 (ndc, device Z)를 clipToPrevClip으로 옮겨 history 사각형(단계 표
+// 다섯째 행 — 최소 x·y, 크기 x·y)의 픽셀을 floor로 잡는다. 사각형 밖, w ≤ 0, 저장 device Z ≤ 0, device Z 차가 5% 밖이면
+// 거짓이다.
+bool VoxelTemporalHistoryTexel(int2 pixel, float deviceZ, out int2 texel) {
+    texel = int2(0, 0);
+    const uint tableRow = VOXEL_TRACE_LEVELS * 2u;
+    const float4x4 clipToPrevClip = float4x4(voxelLevels.Load(int(tableRow)), voxelLevels.Load(int(tableRow + 1u)),
+                                             voxelLevels.Load(int(tableRow + 2u)), voxelLevels.Load(int(tableRow + 3u)));
+    const float4 rect = voxelLevels.Load(int(tableRow + VoxelTemporalMatrixRows));
+    const float2 ndc = ((float2(pixel) + 0.5 - viewRectMin) * invRenderSize) * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    const float4 prevClip = mul(float4(ndc, deviceZ, 1.0), clipToPrevClip);
+    if (!(prevClip.w > 0.0)) {
+        return false;
+    }
+
+    const float3 prev = prevClip.xyz / prevClip.w;
+    const float2 prevPixel = rect.xy + (prev.xy * float2(0.5, -0.5) + 0.5) * rect.zw;
+    const float2 texelFloor = floor(prevPixel);
+    if (!(texelFloor.x >= rect.x && texelFloor.y >= rect.y && texelFloor.x < rect.x + rect.z &&
+          texelFloor.y < rect.y + rect.w)) {
+        return false;
+    }
+
+    texel = int2(texelFloor);
+    const float stored = voxelHistoryDepth.Load(int3(texel, 0));
+    return stored > 0.0 && abs(stored - prev.z) <= VoxelTemporalDepthTolerance * max(stored, prev.z);
+}
+
+[numthreads(8, 8, 1)]
+void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
+    const uint4 rect = VoxelAmbientOcclusionPass.viewRect;
+    if (id.x >= rect.z || id.y >= rect.w) {
+        return;
+    }
+
+    if (VoxelAmbientOcclusionPass.options.z != 0u) {
+        VoxelTranslucencyVolumeCell(id.xy, VoxelAmbientOcclusionPass.options.z);
+        return;
+    }
+
+    const int2 pixel = int2(rect.xy + id.xy);
+    uint depthWidth = 0u;
+    uint depthHeight = 0u;
+    voxelSceneDepth.GetDimensions(depthWidth, depthHeight);
+    const int2 maximum = int2(depthWidth, depthHeight) - int2(1, 1);
+    // 입력 AO는 장면 extent 또는 흰 1×1이다.
+    const int2 inputSize = VoxelTextureSize(voxelInputOcclusion);
+    const float inputOcclusion = voxelInputOcclusion.Load(int3(min(pixel, inputSize - int2(1, 1)), 0)).r;
+    const float deviceZ = voxelSceneDepth.Load(int3(pixel, 0));
+    float visibility = 1.0;
+    float3 irradiance = float3(0.0, 0.0, 0.0);
+    float4 specular = float4(0.0, 0.0, 0.0, 0.0);
+    if (deviceZ > 0.0) {
+        const float3 position = VoxelSvPositionToTranslatedWorld(float2(pixel) + 0.5, deviceZ);
+        float3 normal;
+        if (VoxelAmbientOcclusionPass.grid.w == VoxelNormalFromDepth) {
+            normal = VoxelReconstructNormal(pixel, maximum);
+        } else {
+            const int2 gbufferSize = VoxelTextureSize(voxelGBufferA);
+            normal = voxelGBufferA.Load(int3(min(pixel, gbufferSize - int2(1, 1)), 0)).xyz * 2.0 - 1.0;
+        }
+
+        const float lengthSquared = dot(normal, normal);
+        if (lengthSquared > 0.0) {
+            const float3 unitNormal = normal * rsqrt(lengthSquared);
+            const float2 rotation = VoxelAmbientOcclusionPass.shading.yz;
+            if (VoxelAmbientOcclusionPass.options.x != 0u) {
+                visibility = VoxelTraceAmbientOcclusionLightRotated(position, unitNormal, rotation, irradiance);
+            } else {
+                visibility = VoxelTraceAmbientOcclusionRotated(position, unitNormal, rotation);
+            }
+
+            // 반사 cone(36.4d절 VC6 — 모드 2 Deferred): V는 카메라(translated world 원점) 쪽이다.
+            if (VoxelAmbientOcclusionPass.options.y != 0u) {
+                const int2 gbufferBSize = VoxelTextureSize(voxelGBufferB);
+                const float roughness = voxelGBufferB.Load(int3(min(pixel, gbufferBSize - int2(1, 1)), 0)).z;
+                const float3 view = normalize(-position);
+                const float3 reflected = 2.0 * dot(view, unitNormal) * unitNormal - view;
+                float3 light = float3(0.0, 0.0, 0.0);
+                float coneAlpha = 0.0;
+                VoxelTraceConeApertureLight(position + unitNormal * VOXEL_TRACE_MIN_VOXEL, reflected,
+                                            VoxelSpecularHalfAngleTan(roughness), light, coneAlpha);
+                specular = float4(light * VoxelAmbientOcclusionPass.shading.x, coneAlpha);
+            }
+        }
+    }
+
+    // 시간 필터(36.4e절 VC7b — 하늘은 섞지 않는다)다.
+    int2 historyTexel = int2(0, 0);
+    if (VoxelAmbientOcclusionPass.options.w != 0u && deviceZ > 0.0 &&
+        VoxelTemporalHistoryTexel(pixel, deviceZ, historyTexel)) {
+        const float blend = VoxelAmbientOcclusionPass.shading.w;
+        const float4 history = voxelHistoryLighting.Load(int3(historyTexel, 0));
+        irradiance = lerp(history.rgb, irradiance, blend);
+        visibility = lerp(history.a, visibility, blend);
+        specular = lerp(voxelHistorySpecular.Load(int3(historyTexel, 0)), specular, blend);
+    }
+
+    const float result = visibility * lerp(1.0, inputOcclusion, VoxelAmbientOcclusionPass.trace.w);
+    voxelOcclusionTarget[pixel] = float4(result, 0.0, 0.0, 0.0);
+    voxelIrradianceTarget[pixel] = float4(irradiance, visibility);
+    voxelSpecularTarget[pixel] = specular;
+    voxelDepthTarget[pixel] = deviceZ;
+}

@@ -9,7 +9,8 @@
 //      — 분할 화면 offset 포함), V는 카메라 쪽 단위 벡터(직교면 −view 전방)다.
 //   4. Forward+와 같은 직접광 함수(EvaluateDirectLighting — directional 전부 + light grid 셀의 local, 그림자 없는
 //      광원은 화면 AO를 곱한다 — UE SurfaceShadow 시작값)다. SubsurfaceProfile 픽셀은 투과 광원의 투과를 더한다
-//      (DIRECT_LIGHTING_TRANSMISSION — 32.6.19절).
+//      (DIRECT_LIGHTING_TRANSMISSION — 32.6.19절). UE가 clustered 묶음에서 빼는 광원은 contact shadow를 평가한다
+//      (DIRECT_LIGHTING_CONTACT_SHADOWS — 34.2절 RS10e).
 //   5. sky light(Lighting/SkyLighting.rsh DeferredSkyLighting — UE movable 경로)를 더한다.
 //   6. 산란 켬 view(View subsurfaceViewFlags SubsurfaceViewScattering — 32.6.13절 RS9b2b)의 SubsurfaceProfile 픽셀은
 //      F0를 실제 base color로 만든 뒤 base color 1(확산 색 1 − metallic)로 조명하고, 알파에 확산 몫의 휘도(직접광 +
@@ -32,6 +33,18 @@
 #define DIRECT_LIGHTING_RECEIVER_BIAS 1
 // UE USE_TRANSMISSION — profile 픽셀의 투과 광원 투과(32.6.19절 — Forward+는 UE FORWARD_SHADING처럼 쓰지 않는다).
 #define DIRECT_LIGHTING_TRANSMISSION 1
+// UE SUPPORT_CONTACT_SHADOWS — 광원별 pass 광원의 contact shadow(34.2절 RS10e — Forward+·반투명은 없다, UE).
+#define DIRECT_LIGHTING_CONTACT_SHADOWS 1
+#define CONTACT_SHADOW_DEPTH sceneDepth
+#define CONTACT_SHADOW_GBUFFER_A gbufferA
+#define CONTACT_SHADOW_GBUFFER_B gbufferB
+#define CONTACT_SHADOW_ORTHOGRAPHIC() DeferredIsOrthographicView()
+
+// 직교 투영인가(UE IsOrthoProjection — viewToClip._44 ≥ 1)다. contact shadow 길이도 읽는다.
+bool DeferredIsOrthographicView() {
+    return viewToClip._44 >= 1.0;
+}
+
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 #define SKY_LIGHTING_CUBE forwardLight_skyLightCube
 #define SKY_LIGHTING_CUBE_SAMPLER forwardLight_skyLightCubeSampler
@@ -40,13 +53,9 @@
 #define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
+#include "/Engine/Private/Lighting/VoxelIndirectDiffuse.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
-
-// 직교 투영인가(UE IsOrthoProjection — viewToClip._44 ≥ 1)다.
-bool DeferredIsOrthographicView() {
-    return viewToClip._44 >= 1.0;
-}
 
 // 화면 AO(30.4절 RS7c1 — R, 장면 크기. 꺼지면 1×1 흰 텍스처라 좌표를 크기 안으로 자른다 — UE는 bilinear
 // BufferUV 표본이지만 같은 크기 1:1이라 Load와 같다)다.
@@ -169,11 +178,24 @@ float4 ReflectionEnvironmentPixel(float4 svPosition : SV_Position) : SV_Target0 
 
     const DeferredPixel decoded = DecodeDeferredPixel(svPosition);
     const float viewDepth = mul(float4(decoded.position, 1.0), translatedWorldToView).z;
+    // voxel 반사(36.4d절 VC6 — premultiplied, 모드 2가 아니면 0)를 SSR 뒤 층으로 얹는다(UE CompositeReflections 꼴 —
+    // 반사 capture·sky 반사는 남은 (1 − a)만큼).
+    float4 ssr = screenSpaceReflections.Load(int3(DeferredSsrTexel(svPosition), 0));
+    uint voxelWidth = 0u;
+    uint voxelHeight = 0u;
+    screenVoxelSpecular.GetDimensions(voxelWidth, voxelHeight);
+    const float4 voxelSpecular =
+        screenVoxelSpecular.Load(int3(min(int2(svPosition.xy), int2(voxelWidth, voxelHeight) - int2(1, 1)), 0));
+    ssr += (1.0 - ssr.a) * float4(voxelSpecular.rgb * preExposure, voxelSpecular.a);
     const LightingSplit sky =
         DeferredSkyLighting(decoded.lit.shading, decoded.gbuffer.normal, decoded.cameraVector,
                             saturate(decoded.surface.roughness), decoded.gbuffer.ambientOcclusion, decoded.screenAo,
-                            decoded.position, svPosition, viewDepth,
-                            screenSpaceReflections.Load(int3(DeferredSsrTexel(svPosition), 0)));
-    const float scatter = decoded.scattering ? Luminance(sky.diffuse) * preExposure : 0.0;
-    return float4(LightingSplitSum(sky) * preExposure, scatter);
+                            decoded.position, svPosition, viewDepth, ssr);
+    // VoxelConeTracing 확산 GI(36.4b절 VC4c — Forward+와 같은 함수, sky 확산과 같은 조건)다.
+    const float3 voxelDiffuse = decoded.lit.shading.shadingModel != ShadingModelUnlit && decoded.lit.shading.supported
+                                    ? ForwardVoxelIndirectDiffuse(decoded.lit.shading.diffuseColor, svPosition)
+                                    : float3(0.0, 0.0, 0.0);
+    const float3 diffuse = sky.diffuse + voxelDiffuse;
+    const float scatter = decoded.scattering ? Luminance(diffuse) * preExposure : 0.0;
+    return float4((diffuse + sky.specular) * preExposure, scatter);
 }

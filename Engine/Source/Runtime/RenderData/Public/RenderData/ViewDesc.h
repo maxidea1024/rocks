@@ -24,6 +24,15 @@ enum class RenderPath : uint8 {
     Deferred = 1
 };
 
+// view 렌더 모드다(Docs/Design/Renderer 12.3절·35.2절 RS11b — UE PathTracing show flag).
+// PathTracing은 path tracer(하드웨어 RT 또는 compute fallback — 계획 14.3절)가 생기기 전까지
+// Unsupported다(렌더러가 그 view를 그리지 않고 Error를 한 번 남긴다 — Raster로 몰래 바꾸지 않는다).
+enum class RenderMode : uint8 {
+    Raster = 0,
+    PathTracing = 1
+};
+inline constexpr uint8 LastRenderMode = 1;
+
 // 직교 기본 near·far(cm — UE OrthoNearClipPlane·OrthoFarClipPlane 기본값)다.
 inline constexpr double DefaultOrthoNearPlane = 0.0;
 inline constexpr double DefaultOrthoFarPlane = 2097152.0;
@@ -90,6 +99,8 @@ struct ViewDesc {
     float preExposure = 1.0f;
     // 렌더 경로다(기본 Forward+ — 기존 호스트·기준 영상 유지, 25.2절).
     RenderPath renderPath = RenderPath::ForwardPlus;
+    // 렌더 모드다(35.2절 RS11b — 기본 Raster).
+    RenderMode renderMode = RenderMode::Raster;
     // 후처리 설정이다(29.2절 RS6a — 기본은 UE 기본값).
     PostSettings post;
     // Subsurface 모델의 subsurface 색을 투과율로 보는 거리(m — 32.3절 RS9a1)다. 호스트가 설정

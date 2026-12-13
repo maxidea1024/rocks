@@ -1,0 +1,60 @@
+// skinned 메시 정점 skin 계산이다(Docs/Design/Renderer 38.5a절 RS12a — UE GpuSkinVertexFactory.ush CalcBoneMatrix·
+// SkinPosition·SkinTangents). StaticMeshVertexFetch.rsh가 STATIC_MESH_SKINNED일 때 include한다(VertexInputAttributes 뒤).
+//
+// skin 자료(sceneResources_skinData — RGBA32Float typed buffer)의 인스턴스 레코드: 머리 float4 하나(정수값 float — 현재
+// 본 첫 원소, 이전 본 첫 원소, 본 수, morph 자리)와 본마다 float4 셋(행 벡터 4×3 affine의 열 — RenderBase 결정 R18).
+// 그리기는 머리 위치를 MeshDraw.skinRecord로 받는다.
+#pragma once
+
+// 본 하나의 float4 수다.
+static const uint SkinBoneElements = 3u;
+
+// 가중 합 본 행렬의 열 셋이다.
+struct SkinBlendColumns {
+    float4 column0;
+    float4 column1;
+    float4 column2;
+};
+
+float4 SkinDataLoad(uint element) {
+    return sceneResources_skinData.Load(int(element));
+}
+
+// 영향 하나를 더한 값이다(가중 0도 그대로 곱한다 — FXC가 조건부 inout 쓰기를 미초기화로 본다).
+SkinBlendColumns SkinAccumulate(SkinBlendColumns blend, uint first, uint bone, float weight) {
+    const uint element = first + bone * SkinBoneElements;
+    SkinBlendColumns result;
+    result.column0 = blend.column0 + weight * SkinDataLoad(element);
+    result.column1 = blend.column1 + weight * SkinDataLoad(element + 1u);
+    result.column2 = blend.column2 + weight * SkinDataLoad(element + 2u);
+    return result;
+}
+
+// 영향 여덟(둘째 벌은 영향 4개 메시면 공용 0 stream — 번호 0·가중 0)의 가중 합이다. previous면 이전
+// pose다. 반복문 대신 펼친다(FXC 단일 반복 경고를 피한다 — 엔진 셰이더 -WX).
+SkinBlendColumns SkinBlendOf(VertexInputAttributes input, bool previous) {
+    const float4 header = SkinDataLoad(MeshDraw.skinRecord);
+    const uint first = uint(previous ? header.y : header.x);
+    SkinBlendColumns blend;
+    blend.column0 = float4(0.0, 0.0, 0.0, 0.0);
+    blend.column1 = float4(0.0, 0.0, 0.0, 0.0);
+    blend.column2 = float4(0.0, 0.0, 0.0, 0.0);
+    blend = SkinAccumulate(blend, first, input.boneIndices.x, input.boneWeights.x);
+    blend = SkinAccumulate(blend, first, input.boneIndices.y, input.boneWeights.y);
+    blend = SkinAccumulate(blend, first, input.boneIndices.z, input.boneWeights.z);
+    blend = SkinAccumulate(blend, first, input.boneIndices.w, input.boneWeights.w);
+    blend = SkinAccumulate(blend, first, input.boneIndicesExtra.x, input.boneWeightsExtra.x);
+    blend = SkinAccumulate(blend, first, input.boneIndicesExtra.y, input.boneWeightsExtra.y);
+    blend = SkinAccumulate(blend, first, input.boneIndicesExtra.z, input.boneWeightsExtra.z);
+    blend = SkinAccumulate(blend, first, input.boneIndicesExtra.w, input.boneWeightsExtra.w);
+    return blend;
+}
+
+float3 SkinApplyPosition(SkinBlendColumns blend, float3 position) {
+    const float4 homogeneous = float4(position, 1.0);
+    return float3(dot(homogeneous, blend.column0), dot(homogeneous, blend.column1), dot(homogeneous, blend.column2));
+}
+
+float3 SkinApplyVector(SkinBlendColumns blend, float3 value) {
+    return float3(dot(value, blend.column0.xyz), dot(value, blend.column1.xyz), dot(value, blend.column2.xyz));
+}

@@ -51,6 +51,28 @@ ROCKS_SHADER_TYPE_NAME(ScreenSpaceReflectionsPixelType, "ScreenSpaceReflectionsP
 // 출력 RGBA16Float(blend 없음). VS는 FullscreenTriangleVertex다.
 ROCKS_SHADER_TYPE_NAME(ScreenSpaceReflectionsTemporalPixelType,
                        "ScreenSpaceReflectionsTemporalPixel");
+// VoxelConeTracing voxel화 CS 둘(36.2절 VC2b, 원문 /Engine/Private/VoxelConeTracing/Voxelize.rsf —
+// 엔진 타입, 퍼뮤테이션 없음, 모든 형식): brick 지우기와 삼각형 opacity voxel화다. 파라미터
+// VoxelizePass 루트 상수·자원.
+ROCKS_SHADER_TYPE_NAME(VoxelClearBrickComputeType, "VoxelClearBrickCompute");
+ROCKS_SHADER_TYPE_NAME(VoxelizeOpacityComputeType, "VoxelizeOpacityCompute");
+// VoxelConeTracing voxel AO CS(36.4a절 VC3b, 원문
+// /Engine/Private/VoxelConeTracing/VoxelAmbientOcclusion.rsf — 엔진 타입, 퍼뮤테이션 없음, 모든
+// 형식): 픽셀마다 cone 여섯을 추적해 화면 AO를 쓴다. 파라미터 View·VoxelAmbientOcclusionPass·
+// VoxelAmbientOcclusionResources, group 8×8.
+ROCKS_SHADER_TYPE_NAME(VoxelAmbientOcclusionComputeType, "VoxelAmbientOcclusionCompute");
+// VoxelConeTracing 재질 voxel화(36.4b절 VC4a, 원문
+// /Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf): 머티리얼 타입 VS·PS(불투명·마스크 Surface
+// 머티리얼과 엔진 기본 머티리얼 — 파라미터 메시 pass 넷 + VoxelMaterial, 묶음 필수 pass 아님)와
+// 엔진 모으기 CS(VoxelGatherMaterial.rsf — group 4³)다.
+ROCKS_SHADER_TYPE_NAME(VoxelMaterialVertexType, "VoxelMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(VoxelMaterialPixelType, "VoxelMaterialPixel");
+ROCKS_SHADER_TYPE_NAME(VoxelGatherMaterialComputeType, "VoxelGatherMaterialCompute");
+// VoxelConeTracing 직접광 주입 CS(36.4b절 VC4b, 원문
+// /Engine/Private/VoxelConeTracing/VoxelInjectLight.rsf — 엔진 타입, 모든 형식, group 4³)다.
+ROCKS_SHADER_TYPE_NAME(VoxelInjectLightComputeType, "VoxelInjectLightCompute");
+// VoxelConeTracing bounce 전파 CS(36.4c절 VC5 — 같은 원문·파라미터)다.
+ROCKS_SHADER_TYPE_NAME(VoxelBounceComputeType, "VoxelBounceCompute");
 // 물 반사 합성 PS(32.13절 RS9d3c, 원문 /Engine/Private/Deferred/SingleLayerWaterComposite.rsf —
 // Deferred 경로만, 파라미터 View·SingleLayerWaterComposite·SkyLight)다.
 ROCKS_SHADER_TYPE_NAME(SingleLayerWaterCompositePixelType, "SingleLayerWaterCompositePixel");
@@ -370,6 +392,8 @@ inline constexpr uint32 HzbFormatCount = 2;
 // 정적 메시 정점 입력 타입이다(21.5절). 이름은 머티리얼 사용 대상 이름(MaterialSchema
 // VertexInputUsage "StaticMesh")과 같아 이름 해시가 곧 정점 입력 id다.
 ROCKS_SHADER_TYPE_NAME(StaticMeshVertexInputName, "StaticMesh");
+// skinned 메시 정점 입력 타입이다(38.5a절 RS12a — 머티리얼 사용 대상 "SkinnedMesh"와 같은 이름).
+ROCKS_SHADER_TYPE_NAME(SkinnedMeshVertexInputName, "SkinnedMesh");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -492,7 +516,7 @@ ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
 // 등록할 셰이더 타입 desc 목록이다(정적 수명).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;
 
-// 등록할 정점 입력 타입 목록이다(정적 수명 — StaticMesh 하나).
+// 등록할 정점 입력 타입 목록이다(정적 수명 — StaticMesh·SkinnedMesh).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderVertexInputType>
 RendererVertexInputTypes() noexcept;
 

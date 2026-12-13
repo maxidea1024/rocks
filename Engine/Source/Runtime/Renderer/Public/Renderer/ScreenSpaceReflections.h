@@ -152,4 +152,88 @@ ComputeScreenSpaceReflectionReference(const ScreenSpaceReflectionSetup& paramete
                                       const ScreenSpaceReflectionReferenceInputs& inputs,
                                       Span<Vec4> out, Span<uint8> ambiguous) noexcept;
 
+// ---- Forward+ screen-space 반사(34.2절 RS10d — UE MobileSSR forward 갈래) ----
+
+// forward 갈래 step 수(UE MOBILE_SSR_QUALITY 0 → 8)·roughness 한계 배율(UE 0.5 × MaxRoughness)·
+// MaxRoughness 상한(UE clamp(·, 0.01, 0.6))·시간 AA가 아닐 때 세기 상한(UE 0.4)이다.
+inline constexpr uint32 ForwardScreenSpaceReflectionSteps = 8;
+inline constexpr float ForwardScreenSpaceReflectionCutoffScale = 0.5f;
+inline constexpr float ForwardScreenSpaceReflectionMaxRoughnessLimit = 0.6f;
+inline constexpr float ForwardScreenSpaceReflectionNonTemporalIntensity = 0.4f;
+inline constexpr uint32 ForwardScreenSpaceReflectionNoiseCycle = 8;
+
+// view 하나의 세기다(UE MobileSSR.cpp:107–138): 품질이 Off이거나 런타임 세기가 0이면 0, 그 밖은
+// clamp(후처리 세기 × 0.01 × (런타임 세기 ≥ 0 ? 런타임 : 1), 0, 1)이고 시간 AA가 아니며 런타임
+// 세기 < 0이면 0.4 이하다.
+ROCKS_RENDERER_API float
+ForwardScreenSpaceReflectionIntensityOf(ScreenSpaceReflectionQuality quality,
+                                        const PostSettings& post, float runtimeIntensity,
+                                        bool temporalAA) noexcept;
+
+struct ForwardScreenSpaceReflectionSetupInputs {
+    float intensity = 0.0f;
+    const PostSettings* post = nullptr;
+    bool temporalAA = false;
+    uint64 frameIndex = 0;
+    Mat4d clipToPrevClip = Mat4d::Identity();
+    // HZB UV 배율의 view 크기(prepass 끔이면 이전 view 크기)와 HZB mip 0 크기다.
+    IntVec2 hzbViewSize;
+    IntVec2 hzbSize;
+    // 추적 색(이전 history — extent·그 안 사각형·preExposure)이다.
+    IntVec2 historyExtent;
+    IntVec2 historyRectMin;
+    IntVec2 historyRectSize;
+    float historyPreExposure = 1.0f;
+};
+
+// 셰이더 상수의 CPU 값이다(ForwardScreenSpaceReflectionConstants 칸과 같다).
+struct ForwardScreenSpaceReflectionSetup {
+    Mat4d clipToPrevClip = Mat4d::Identity();
+    Vec4 prevScaleBias;
+    Vec4 prevUvMinMax;
+    Vec4 hzbUvFactorAndInverse;
+    float intensity = 0.0f;
+    float inversePrevPreExposure = 1.0f;
+    float roughnessCutoff = 0.0f;
+    float fadeScale = 0.0f;
+    uint32 noiseIndex = 0;
+};
+
+// UE MobileSSR.cpp:78–138 상수다. 크기가 양수가 아니거나 preExposure가 양수가 아니거나 post가
+// 없으면 세기 0이다(그 view는 SSR이 없다).
+ROCKS_RENDERER_API ForwardScreenSpaceReflectionSetup ComputeForwardScreenSpaceReflectionSetup(
+    const ForwardScreenSpaceReflectionSetupInputs& inputs) noexcept;
+
+ROCKS_RENDERER_API ForwardScreenSpaceReflectionConstants
+ToShader(const ForwardScreenSpaceReflectionSetup& setup) noexcept;
+
+// 픽셀 하나의 forward 셰이딩 표면이다(translated world 위치, 조명 법선, 카메라 쪽 단위 벡터, 바닥층
+// roughness, valid = 설정을 읽은 lit 픽셀).
+struct ForwardScreenSpaceReflectionSurface {
+    Vec3d position;
+    Vec3d normal;
+    Vec3d cameraVector;
+    double roughness = 1.0;
+    bool valid = false;
+};
+
+struct ForwardScreenSpaceReflectionReferenceInputs {
+    IntVec2 bufferSize;
+    Span<const ForwardScreenSpaceReflectionSurface> surfaces;
+    Span<const ScreenSpaceReflectionHzbMip> hzb;
+    IntVec2 historySize;
+    Span<const Vec3d> history;
+    Mat4d translatedWorldToView;
+    Mat4d translatedWorldToClip;
+    Mat4d viewToClip;
+};
+
+// 픽셀마다 Forward+ SSR(rgb — 이전 preExposure를 뺀 값, a)과 경계 픽셀 표지를 쓴다(셰이더
+// BasePass/ForwardScreenSpaceReflections.rsh와 같은 식). out·ambiguous는 bufferSize 크기다.
+// 오류: 크기가 맞지 않으면 false.
+ROCKS_RENDERER_API bool ComputeForwardScreenSpaceReflectionReference(
+    const ForwardScreenSpaceReflectionSetup& setup,
+    const ForwardScreenSpaceReflectionReferenceInputs& inputs, Span<Vec4> out,
+    Span<uint8> ambiguous) noexcept;
+
 } // namespace rocks::render

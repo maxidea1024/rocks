@@ -1,5 +1,7 @@
 #include <Renderer/ScreenSpaceReflections.h>
 
+#include "ScreenRayNoise.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <Shared/VelocityLayout.h>
@@ -16,10 +18,6 @@ constexpr double SsrHitMargin = 1.0e-3;
 constexpr double SsrTexelMargin = 1.0e-3;
 // UE Luminance 계수다.
 constexpr double SsrLuminanceWeights[3] = {0.3, 0.59, 0.11};
-// UE IGN 상수(RandomInterleavedGradientNoise.ush)다.
-constexpr float SsrNoiseFrameStep[2] = {47.0f * 0.695f, 17.0f * 0.695f};
-constexpr float SsrNoiseWeights[2] = {0.06711056f, 0.00583715f};
-constexpr float SsrNoiseScale = 52.9829189f;
 
 struct SsrVec4 {
     double x = 0.0;
@@ -69,16 +67,6 @@ IntVec2 TexelOf(double u, double v, IntVec2 size, bool& nearEdge) noexcept {
     return IntVec2(
         math::Clamp(static_cast<int32>(platform::PlatformMath::Floor(x)), 0, size.x - 1),
         math::Clamp(static_cast<int32>(platform::PlatformMath::Floor(y)), 0, size.y - 1));
-}
-
-// UE IGN(float 연산 순서 그대로)이다.
-float InterleavedGradientNoise(float x, float y, uint32 frame) noexcept {
-    x += static_cast<float>(frame) * SsrNoiseFrameStep[0];
-    y += static_cast<float>(frame) * SsrNoiseFrameStep[1];
-    const float inner = x * SsrNoiseWeights[0] + y * SsrNoiseWeights[1];
-    const float fracInner = inner - platform::PlatformMath::Floor(inner);
-    const float outer = SsrNoiseScale * fracInner;
-    return outer - platform::PlatformMath::Floor(outer);
 }
 
 uint32 ReverseBits(uint32 value) noexcept {
@@ -308,7 +296,8 @@ void HitColor(SsrContext& context, const Vec3d& hit, Vec3d& rgb, double& alpha) 
 
 ScreenSpaceReflectionQuality SelectScreenSpaceReflectionQuality(const PostSettings& post,
                                                                 uint32 cvarQuality) noexcept {
-    if (cvarQuality == 0 ||
+    // 반사 방식 None이면 SSR이 없다(UE ReflectionMethod != None — 35.2절 RS11a).
+    if (cvarQuality == 0 || post.reflectionMethod == ReflectionMethod::None ||
         !(post.screenSpaceReflectionIntensity >= ScreenSpaceReflectionMinIntensity)) {
         return ScreenSpaceReflectionQuality::Off;
     }
@@ -457,7 +446,7 @@ bool ComputeScreenSpaceReflectionReference(const ScreenSpaceReflectionSetup& set
             const Vec3d n = surface.normal;
             const double alpha = roughness * roughness;
             const double stepOffset =
-                static_cast<double>(InterleavedGradientNoise(
+                static_cast<double>(detail::ScreenRayInterleavedGradientNoise(
                     static_cast<float>(svX), static_cast<float>(svY), inputs.frameIndexMod8)) -
                 0.5;
             const Vec3d mirror = n * (2.0 * Dot(v, n)) - v;
@@ -517,6 +506,181 @@ bool ComputeScreenSpaceReflectionReference(const ScreenSpaceReflectionSetup& set
             a *= scale;
             out[index] = Vec4(static_cast<float>(rgb.x), static_cast<float>(rgb.y),
                               static_cast<float>(rgb.z), static_cast<float>(a));
+            ambiguous[index] = context.ambiguous ? 1 : 0;
+        }
+    }
+
+    return true;
+}
+
+float ForwardScreenSpaceReflectionIntensityOf(ScreenSpaceReflectionQuality quality,
+                                              const PostSettings& post, float runtimeIntensity,
+                                              bool temporalAA) noexcept {
+    if (quality == ScreenSpaceReflectionQuality::Off || runtimeIntensity == 0.0f) {
+        return 0.0f;
+    }
+
+    const float scale = runtimeIntensity >= 0.0f ? runtimeIntensity : 1.0f;
+    float intensity = static_cast<float>(
+        SsrSaturate(static_cast<double>(post.screenSpaceReflectionIntensity * 0.01f * scale)));
+    if (!temporalAA && runtimeIntensity < 0.0f) {
+        intensity = math::Min(intensity, ForwardScreenSpaceReflectionNonTemporalIntensity);
+    }
+
+    return intensity;
+}
+
+ForwardScreenSpaceReflectionSetup ComputeForwardScreenSpaceReflectionSetup(
+    const ForwardScreenSpaceReflectionSetupInputs& inputs) noexcept {
+    ForwardScreenSpaceReflectionSetup setup;
+    setup.clipToPrevClip = inputs.clipToPrevClip;
+    const bool sized = inputs.hzbViewSize.x > 0 && inputs.hzbViewSize.y > 0 &&
+                       inputs.hzbSize.x > 0 && inputs.hzbSize.y > 0 && inputs.historyExtent.x > 0 &&
+                       inputs.historyExtent.y > 0 && inputs.historyRectSize.x > 0 &&
+                       inputs.historyRectSize.y > 0 && inputs.historyPreExposure > 0.0f &&
+                       inputs.post != nullptr;
+    if (!sized) {
+        return setup;
+    }
+
+    setup.intensity = inputs.intensity;
+    setup.inversePrevPreExposure = 1.0f / inputs.historyPreExposure;
+    setup.roughnessCutoff = ForwardScreenSpaceReflectionCutoffScale *
+                            math::Clamp(inputs.post->screenSpaceReflectionMaxRoughness,
+                                        ScreenSpaceReflectionMinMaxRoughness,
+                                        ForwardScreenSpaceReflectionMaxRoughnessLimit);
+    setup.fadeScale = 2.0f / setup.roughnessCutoff;
+    setup.noiseIndex =
+        inputs.temporalAA
+            ? static_cast<uint32>(inputs.frameIndex % ForwardScreenSpaceReflectionNoiseCycle)
+            : 0u;
+    const float extentX = static_cast<float>(inputs.historyExtent.x);
+    const float extentY = static_cast<float>(inputs.historyExtent.y);
+    const float halfX = static_cast<float>(inputs.historyRectSize.x) * 0.5f;
+    const float halfY = static_cast<float>(inputs.historyRectSize.y) * 0.5f;
+    const float minX = static_cast<float>(inputs.historyRectMin.x);
+    const float minY = static_cast<float>(inputs.historyRectMin.y);
+    setup.prevScaleBias =
+        Vec4(halfX / extentX, -halfY / extentY, (halfX + minX) / extentX, (halfY + minY) / extentY);
+    setup.prevUvMinMax =
+        Vec4((minX + 0.5f) / extentX, (minY + 0.5f) / extentY,
+             (minX + static_cast<float>(inputs.historyRectSize.x) - 0.5f) / extentX,
+             (minY + static_cast<float>(inputs.historyRectSize.y) - 0.5f) / extentY);
+    const float factorX =
+        static_cast<float>(inputs.hzbViewSize.x) / (2.0f * static_cast<float>(inputs.hzbSize.x));
+    const float factorY =
+        static_cast<float>(inputs.hzbViewSize.y) / (2.0f * static_cast<float>(inputs.hzbSize.y));
+    setup.hzbUvFactorAndInverse = Vec4(factorX, factorY, 1.0f / factorX, 1.0f / factorY);
+    return setup;
+}
+
+ForwardScreenSpaceReflectionConstants
+ToShader(const ForwardScreenSpaceReflectionSetup& setup) noexcept {
+    ForwardScreenSpaceReflectionConstants constants;
+    for (int32 row = 0; row < 4; ++row) {
+        for (int32 column = 0; column < 4; ++column) {
+            constants.forwardSsrClipToPrevClip.m[row][column] =
+                static_cast<float>(setup.clipToPrevClip.At(row, column));
+        }
+    }
+
+    constants.forwardSsrPrevScaleBias = {setup.prevScaleBias.x, setup.prevScaleBias.y,
+                                         setup.prevScaleBias.z, setup.prevScaleBias.w};
+    constants.forwardSsrPrevUvMinMax = {setup.prevUvMinMax.x, setup.prevUvMinMax.y,
+                                        setup.prevUvMinMax.z, setup.prevUvMinMax.w};
+    constants.forwardSsrHzbUvFactor = {setup.hzbUvFactorAndInverse.x, setup.hzbUvFactorAndInverse.y,
+                                       setup.hzbUvFactorAndInverse.z,
+                                       setup.hzbUvFactorAndInverse.w};
+    constants.forwardSsrIntensity = {setup.intensity, setup.inversePrevPreExposure,
+                                     setup.roughnessCutoff, setup.fadeScale};
+    constants.forwardSsrControl = {setup.noiseIndex, 0u, 0u, 0u};
+    return constants;
+}
+
+bool ComputeForwardScreenSpaceReflectionReference(
+    const ForwardScreenSpaceReflectionSetup& setup,
+    const ForwardScreenSpaceReflectionReferenceInputs& inputs, Span<Vec4> out,
+    Span<uint8> ambiguous) noexcept {
+    const usize count = static_cast<usize>(inputs.bufferSize.x) * inputs.bufferSize.y;
+    const usize historyCount = static_cast<usize>(inputs.historySize.x) * inputs.historySize.y;
+    if (count == 0 || out.Size() != count || ambiguous.Size() != count ||
+        inputs.surfaces.Size() != count || inputs.history.Size() != historyCount ||
+        historyCount == 0 || inputs.hzb.IsEmpty()) {
+        return false;
+    }
+
+    for (const ScreenSpaceReflectionHzbMip& mip : inputs.hzb) {
+        if (mip.values.Size() != static_cast<usize>(mip.size.x) * mip.size.y) {
+            return false;
+        }
+    }
+
+    // RS10b 추적(RayCast)을 그대로 쓴다: HZB 배율만 담은 setup과 행렬·HZB·history만 담은 입력이다.
+    ScreenSpaceReflectionSetup traceSetup;
+    traceSetup.hzbUvFactorAndInverse = setup.hzbUvFactorAndInverse;
+    ScreenSpaceReflectionReferenceInputs traceInputs;
+    traceInputs.bufferSize = inputs.bufferSize;
+    traceInputs.hzb = inputs.hzb;
+    traceInputs.historySize = inputs.historySize;
+    traceInputs.translatedWorldToView = inputs.translatedWorldToView;
+    traceInputs.translatedWorldToClip = inputs.translatedWorldToClip;
+    traceInputs.viewToClip = inputs.viewToClip;
+    for (int32 y = 0; y < inputs.bufferSize.y; ++y) {
+        for (int32 x = 0; x < inputs.bufferSize.x; ++x) {
+            const usize index = static_cast<usize>(y) * inputs.bufferSize.x + x;
+            out[index] = Vec4();
+            ambiguous[index] = 0;
+            const ForwardScreenSpaceReflectionSurface& surface = inputs.surfaces[index];
+            const double roughness = surface.roughness;
+            if (!surface.valid || !(setup.intensity > 0.0f) || roughness > setup.roughnessCutoff) {
+                continue;
+            }
+
+            SsrContext context{traceSetup, traceInputs};
+            const double alpha = roughness * roughness;
+            const Vec3d n = surface.normal;
+            const Vec3d v = surface.cameraVector;
+            const Vec3d mirror = n * (2.0 * Dot(v, n)) - v;
+            const double weight =
+                (1.0 - alpha) * (platform::PlatformMath::Sqrt(1.0 - alpha) + alpha);
+            const Vec3d direction = n + (mirror - n) * weight;
+            const double stepOffset =
+                static_cast<double>(detail::ScreenRayInterleavedGradientNoise(
+                    static_cast<float>(x + 0.5), static_cast<float>(y + 0.5), setup.noiseIndex)) -
+                0.5;
+            const Vec3d& position = surface.position;
+            const double sceneDepth =
+                Mul(SsrVec4{position.x, position.y, position.z, 1.0}, inputs.translatedWorldToView)
+                    .z;
+            Vec3d hit;
+            if (RayCast(context, position, direction, roughness, sceneDepth,
+                        ForwardScreenSpaceReflectionSteps, stepOffset, hit)) {
+                const double screenX = hit.x * 2.0 - 1.0;
+                const double screenY = 1.0 - hit.y * 2.0;
+                const SsrVec4 prevClip =
+                    Mul(SsrVec4{screenX, screenY, hit.z, 1.0}, setup.clipToPrevClip);
+                const double prevX = prevClip.x / prevClip.w;
+                const double prevY = prevClip.y / prevClip.w;
+                const double vignette =
+                    math::Min(Vignette(screenX, screenY), Vignette(prevX, prevY));
+                const double u = math::Clamp(prevX * setup.prevScaleBias.x + setup.prevScaleBias.z,
+                                             static_cast<double>(setup.prevUvMinMax.x),
+                                             static_cast<double>(setup.prevUvMinMax.z));
+                const double v2 = math::Clamp(prevY * setup.prevScaleBias.y + setup.prevScaleBias.w,
+                                              static_cast<double>(setup.prevUvMinMax.y),
+                                              static_cast<double>(setup.prevUvMinMax.w));
+                const IntVec2 texel = TexelOf(u, v2, inputs.historySize, context.ambiguous);
+                const Vec3d color =
+                    inputs.history[static_cast<usize>(texel.y) * inputs.historySize.x + texel.x];
+                const double fade = SsrSaturate(2.0 - setup.fadeScale * roughness);
+                const double scale = vignette * setup.intensity * fade;
+                const Vec3d rgb = Vec3d(math::Max(color.x, 0.0), math::Max(color.y, 0.0),
+                                        math::Max(color.z, 0.0)) *
+                                  (scale * setup.inversePrevPreExposure);
+                out[index] = Vec4(static_cast<float>(rgb.x), static_cast<float>(rgb.y),
+                                  static_cast<float>(rgb.z), static_cast<float>(scale));
+            }
+
             ambiguous[index] = context.ambiguous ? 1 : 0;
         }
     }

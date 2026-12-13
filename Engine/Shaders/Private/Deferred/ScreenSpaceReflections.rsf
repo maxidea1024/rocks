@@ -17,139 +17,11 @@
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 
 static const float SsrPi = 3.14159265358979323846;
-// HZB 추적 상수다(UE RayCast — Renderer/ScreenSpaceReflections.h와 같은 값).
-static const float SsrStartMip = 1.0;
-static const float SsrSlopeTolerance = 4.0;
-static const float SsrEndDepthScale = 0.95;
 static const float SsrMirrorRoughness = 0.1;
 static const uint SsrMaxMirrorSteps = 24u;
-// 원평면 device Z(reversed-Z — UE FarDepthValue)다.
-static const float SsrFarDepth = 0.0;
 
-// UE InterleavedGradientNoise(uv, FrameId)다(RandomInterleavedGradientNoise.ush — 프레임마다 uv += FrameId ×
-// (47, 17) × 0.695, Rocks 공용 Math/ScreenNoise.rsh의 프레임 식과 다르다). uv는 SV_Position.xy 그대로다.
-float SsrInterleavedGradientNoise(float2 uv, uint frame) {
-    uv += float(frame) * (float2(47.0, 17.0) * 0.695);
-    return frac(52.9829189 * frac(dot(uv, float2(0.06711056, 0.00583715))));
-}
-
-// texel 좌표다(UV × 크기의 floor를 가장자리로 자른다 — UE point clamp).
-int2 SsrTexel(float2 uv, int2 size) {
-    return clamp(int2(floor(uv * float2(size))), int2(0, 0), size - int2(1, 1));
-}
-
-// HZB furthest 표본이다(UE HZBTexture.SampleLevel(point, uv, level) — mip은 가장 가까운 정수).
-float SsrHzb(float2 uv, float level) {
-    // mip 수는 mip 0 크기에서 Renderer HzbMipCountFor와 같은 식으로 구한다(GLES는 mip 수를 묻지 못한다 —
-    // textureQueryLevels 없음), mip 크기는 max(크기 >> mip, 1)이다.
-    uint width = 0u;
-    uint height = 0u;
-    hzb.GetDimensions(width, height);
-    const int levels = max(int(floor(log2(float(max(width, height))))), 1);
-    const int mip = clamp(int(floor(level + 0.5)), 0, levels - 1);
-    const int2 size = max(int2(int(width) >> mip, int(height) >> mip), int2(1, 1));
-    return hzb.Load(int3(SsrTexel(uv, size), mip));
-}
-
-// UE GetStepScreenFactorToClipAtScreenEdge다.
-float SsrStepFactorToScreenEdge(float2 start, float2 step) {
-    const float inverseFactor = 0.5 * length(step);
-    const float2 s = 1.0 - max(abs(step + start * inverseFactor) - inverseFactor, 0.0) / abs(step);
-    return min(s.x, s.y) / inverseFactor;
-}
-
-// UE RayCast(InitScreenSpaceRayFromWorldSpace + CastScreenSpaceRay — SSR 갈래, 화면 끝까지 늘림)다. 맞으면 hitUvz는
-// (viewport UV, device Z)다.
-bool SsrRayCast(float3 origin, float3 direction, float roughness, float sceneDepth, uint steps, float stepOffset,
-                out float3 hitUvz) {
-    const float3 viewDirection = mul(float4(direction, 0.0), translatedWorldToView).xyz;
-    const float endDistance =
-        viewDirection.z < 0.0 ? min(-SsrEndDepthScale * sceneDepth / viewDirection.z, sceneDepth) : sceneDepth;
-    const float3 end = origin + direction * endDistance;
-    const float4 startClip = mul(float4(origin, 1.0), translatedWorldToClip);
-    const float4 endClip = mul(float4(end, 1.0), translatedWorldToClip);
-    const float3 startScreen = startClip.xyz / startClip.w;
-    const float3 endScreen = endClip.xyz / endClip.w;
-    const float4 depthClip = startClip + mul(float4(0.0, 0.0, endDistance, 0.0), viewToClip);
-    const float3 depthScreen = depthClip.xyz / depthClip.w;
-    float3 stepScreen = endScreen - startScreen;
-    stepScreen *= SsrStepFactorToScreenEdge(startScreen.xy, stepScreen.xy);
-    const bool orthographic = viewToClip[3][3] >= 1.0;
-    const float tolerance = orthographic ? max(0.0, (startScreen.z - depthScreen.z) * SsrSlopeTolerance)
-                                         : max(abs(stepScreen.z), (startScreen.z - depthScreen.z) * SsrSlopeTolerance);
-
-    const float2 factor = ScreenSpaceReflections.hzbUvFactor.xy;
-    const float3 startUvz = float3((startScreen.xy * float2(0.5, -0.5) + 0.5) * factor, startScreen.z);
-    float3 stepUvz = float3(stepScreen.xy * float2(0.5, -0.5) * factor, stepScreen.z);
-    const float stepSize = 1.0 / float(steps);
-    const float compareTolerance = tolerance * stepSize;
-    stepUvz *= stepSize;
-    const float3 rayUvz = startUvz + stepUvz * stepOffset;
-    float level = SsrStartMip;
-    float lastDiff = 0.0;
-    bool found = false;
-    float4 diffs = float4(0.0, 0.0, 0.0, 0.0);
-    bool4 hits = bool4(false, false, false, false);
-    uint i = 0u;
-    [loop] for (i = 0u; i < steps; i += 4u) {
-        float4 depths;
-        float4 samplesZ;
-        [unroll] for (uint j = 0u; j < 4u; ++j) {
-            const float t = float(i) + float(j + 1u);
-            const float2 uv = rayUvz.xy + t * stepUvz.xy;
-            samplesZ[j] = rayUvz.z + t * stepUvz.z;
-            depths[j] = SsrHzb(uv, j < 2u ? level : level + (8.0 / float(steps)) * roughness);
-        }
-
-        level += 2.0 * (8.0 / float(steps)) * roughness;
-        diffs = samplesZ - depths;
-        [unroll] for (uint k = 0u; k < 4u; ++k) {
-            hits[k] = abs(diffs[k] + compareTolerance) < compareTolerance && depths[k] != SsrFarDepth;
-            found = found || hits[k];
-        }
-
-        [branch] if (found) {
-            break;
-        }
-
-        lastDiff = diffs.w;
-    }
-
-    hitUvz = rayUvz + stepUvz * float(i);
-    if (found) {
-        float diff0 = diffs[2];
-        float diff1 = diffs[3];
-        float time0 = 3.0;
-        [flatten] if (hits[2]) {
-            diff0 = diffs[1];
-            diff1 = diffs[2];
-            time0 = 2.0;
-        }
-        [flatten] if (hits[1]) {
-            diff0 = diffs[0];
-            diff1 = diffs[1];
-            time0 = 1.0;
-        }
-        [flatten] if (hits[0]) {
-            diff0 = lastDiff;
-            diff1 = diffs[0];
-            time0 = 0.0;
-        }
-
-        const float intersect = float(i) + time0 + saturate(diff0 / (diff0 - diff1));
-        hitUvz = rayUvz + stepUvz * intersect;
-    }
-
-    hitUvz.xy *= ScreenSpaceReflections.hzbUvFactor.zw;
-    return found;
-}
-
-// 화면 가장자리 20 %를 끄는 비율이다(UE ComputeHitVignetteFromScreenPos — SafeSaturate).
-float SsrVignette(float2 screen) {
-    const float2 vignette = saturate(abs(screen) * 5.0 - 4.0);
-    const float value = 1.0 - dot(vignette, vignette);
-    return value == value ? saturate(value) : 0.0;
-}
+#define SSR_HZB_TEXTURE hzb
+#include "/Engine/Private/Lighting/ScreenSpaceRayCast.rsh"
 
 // 버퍼 UV다(viewport UV → 장면 사각형).
 float2 SsrBufferUv(float2 viewportUv) {
@@ -286,7 +158,7 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
 
     float4 color = float4(0.0, 0.0, 0.0, 0.0);
     if (rays > 1u) {
-        const float stepOffset = SsrInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
+        const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
         const uint2 random = SsrRand3DPcg16(int3(pixel, int(frameIndexMod8))).xy;
         const float3x3 basis = SsrTangentBasis(n);
         const float3 tangentV = mul(basis, v);
@@ -305,7 +177,8 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
             }
 
             float3 hitUvz;
-            if (SsrRayCast(position, l, roughness, sceneDepthValue, steps, stepOffset, hitUvz)) {
+            if (SsrRayCast(position, l, roughness, sceneDepthValue, steps, stepOffset,
+                           ScreenSpaceReflections.hzbUvFactor, hitUvz)) {
                 float4 sampleColor = SsrHitColor(hitUvz);
                 sampleColor.rgb *= 1.0 / (1.0 + SsrLuminance(sampleColor.rgb));
                 color += sampleColor;
@@ -315,9 +188,10 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
         color /= max(float(rays), 0.0001);
         color.rgb *= 1.0 / (1.0 - SsrLuminance(color.rgb));
     } else {
-        const float stepOffset = SsrInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
+        const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
         float3 hitUvz;
-        if (SsrRayCast(position, reflect(-v, n), roughness, sceneDepthValue, steps, stepOffset, hitUvz)) {
+        if (SsrRayCast(position, reflect(-v, n), roughness, sceneDepthValue, steps, stepOffset,
+                       ScreenSpaceReflections.hzbUvFactor, hitUvz)) {
             color = SsrHitColor(hitUvz);
         }
     }
