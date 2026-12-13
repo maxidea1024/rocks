@@ -1,0 +1,113 @@
+# 렌더러(Renderer) 설계 — 40. A25 볼륨 렌더링 설계
+
+[목차](README.ko.md)
+
+## 40. A25 볼륨 렌더링 설계(2026-12-13, 개정 347)
+
+엔진 셰이더 4.24절 A25(볼륨 렌더링)를 들인다. 볼륨 안개(froxel), 지역 안개 볼륨, 광선 축, 볼륨 구름, 이종 볼륨이 대상이다. 단계마다 구현 전에 세부 절을 덧붙인다.
+
+경로 약어: **R/** = `Engine/Source/Runtime/Renderer/Private`, **S/** = `Engine/Shaders/Private`, **E/** = `Engine/Source/Runtime/Engine`, **RC/** = `Engine/Source/Runtime/RenderCore`(UE 5.8 로컬 클론).
+
+### 40.1 근거(UE 5.8)
+
+#### 40.1.1 볼륨 안개
+
+- **켜는 조건.** 안개를 그리고, `r.VolumetricFog`(1)가 켜져 있고, 장면 첫 height fog의 `bEnableVolumetricFog`가 참이며 거리 > 0이어야 한다(R/VolumetricFog.cpp:1353–1362).
+- **격자.**
+  - XY는 `ceil(해상도 / GridPixelSize)`다(16 px — `r.VolumetricFog.GridPixelSize`). Z는 `GridSizeZ` 64다(R/Froxel/FroxelGridUtils.cpp:20–31).
+  - Z 분포는 slice = log2(z·B + O)·S(S = `DepthDistributionScale` 32)다. 여기서 N = 근평면 + 9.5, O = (F − N·2^(Z/S))/(F − N), B = (1 − O)/N이다(RC/Public/RenderUtils.h:721–740, S/Common.ush:2427–2441).
+  - 근평면은 max(view 근평면, 시작 거리), 원평면은 시작 + view 거리다(R/VolumetricFog.cpp:1364–1370, R/SceneCore.cpp:430).
+  - scalability: 그림자 품질 2는 16/64, 3은 8/128, Cine는 4/128이다.
+- **자원(모두 3D RGBA16F).**
+  - VBufferA = (산란 rgb, 소멸 σt), VBufferB = 발광, LightScattering(시간 history 겸), IntegratedLightScattering = (pre-exposed 내산란, 투과율)이다.
+  - 그 밖에 conservative depth(2D R16F)를 쓴다(R/VolumetricFog.cpp:1401–1408, 1633–1715).
+- **pass 순서(`ComputeVolumetricFog` — R/VolumetricFog.cpp:1497–2067).**
+  1. conservative depth를 만든다.
+  2. directional 광원 함수를 만든다.
+  3. 그림자 있는 local 광원은 따로 주입한다(광원마다 slice raster + GS, 가산). 그 광원은 light grid에서 volumetric 세기를 0으로 둔다(R/LightGridInjection.cpp:1380–1385).
+  4. `MaterialSetupCS`가 height fog 매질을 froxel마다 계산한다(S/VolumetricFog.usf:153–298).
+     - 밀도 = Σ 밀도ᵢ·2^(−falloffᵢ·(z − 높이ᵢ))에 0.5를 곱한다.
+     - 소멸 = 밀도 × ExtinctionScale, 산란 = albedo × 소멸이다.
+     - 컴포넌트 밀도·falloff는 /1000이고, 발광은 ×1e-4다(R/SceneCore.cpp:404–428).
+  5. 볼륨 머티리얼(MD_Volume)을 voxel화한다(GS slice, 가산).
+  6. `LightScatteringCS`(4³)가 각 froxel의 산란을 계산한다(S/VolumetricFog.usf:844–1200).
+     - conservative depth 뒤 froxel은 0이다.
+     - history는 이전 프레임으로 재투영하고, `HistoryWeight` 0.9, 놓치면 4번 supersample한다. jitter는 Halton(2,3,5)이다.
+     - directional 광원: `색 × VolumetricScatteringIntensity × 그림자(bCastVolumetricShadow면 CSM·광원 함수·구름 그림자)`.
+     - sky light: SH 확산 × `SkyLightVolumetricScatteringIntensity`.
+     - 정적 GI: VLM × `StaticLightingScatteringIntensity/π`.
+     - 그림자 없는 local 광원: light grid 셀을 쓰고, 역제곱 bias는 froxel 반경이다.
+     - 위상 함수는 Henyey–Greenstein, g = `VolumetricFogScatteringDistribution`(±0.99 clamp)이다.
+     - 출력 = (pre-exposed (산란광 × VBufferA.rgb + VBufferB.rgb), σt)이고, history와 lerp한다.
+  7. `FinalIntegrationCS`(8×8, Z 순차)가 Frostbite 에너지 보존 적분으로 내산란을 누적한다: T = exp(−σt·Δs), L += fade·(S − S·T)/max(σt, 1e-5)·Tacc다. fade = saturate(누적 깊이 × 근접 fade-in 역수)다.
+- **적용.**
+  - 불투명: height fog 전체 화면 PS가 해석 안개(볼륨 끝 거리부터만 — `ExcludeDistance`)를 계산한 뒤 `CombineVolumetricFog`(삼선형)로 (VF.rgb + Fog.rgb·VF.a, VF.a·Fog.a)를 만든다(S/HeightFogPixelShader.usf:141–216, S/HeightFogCommon.ush:427–585).
+  - 투명·forward: base pass가 픽셀마다 같은 함수를 부른다(S/BasePassPixelShader.usf:1525–1561).
+- **틀 위치.** Deferred는 조명 뒤(그림자 깊이 뒤), forward는 base pass 앞에서 돈다(R/DeferredShadingRenderer.cpp:2943, 3661).
+
+#### 40.1.2 지역 안개 볼륨
+
+- **모양.** 단위 구(반경 = 최대 축 scale × 500 cm, 균일 scale)에 해석 밀도 둘을 얹는다(E/Classes/Components/LocalFogVolumeComponent.h:20–77, S/LocalFogVolumes/LocalFogVolumeCommon.ush:175–290).
+  - 반경 밀도는 σ(1 − d²/r²)의 닫힌 적분이다.
+  - 높이 밀도는 σ·exp(−falloff·(z − offset))의 닫힌 적분이다.
+  - 둘은 coverage로 합친다.
+- **기본값.** 반경 소멸 1, 높이 소멸 1, falloff 1000(렌더러에서 ×0.01), g 0.2, albedo 흰색, 발광 검정, 우선순위 [−127, 127]이다.
+- **그리기.**
+  1. CPU가 우선순위·거리로 정렬하고 가까운 32개를 남긴다.
+  2. 128 px tile 컬링 CS가 tile마다 index 목록을 만든다.
+  3. 픽셀마다 tile 목록을 "over"로 합성한다. 그림자는 없고 sky SH를 쓴다(R/LocalFogVolumeRendering.cpp:408–716).
+- **볼륨 안개와의 관계.** 볼륨 안개가 켜져 있으면 `MaterialSetupCS`가 froxel에 voxel화한다(밀도 상한 0.01, 볼륨 안개 조명을 받는다). 그 너머는 해석으로 계산한다. height fog PS 안 합성 순서는 HeightFog → LFV → VF다.
+
+#### 40.1.3 광선 축
+
+directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader.usf).
+
+- **설정과 기본값.**
+  - 가림: 끄기 기본(occlusion), 깊이 범위 100000, 어둡기 0.05다.
+  - bloom: 끄기 기본, scale 0.2, threshold 0, 최대 밝기 100, tint 흰색이다.
+- **과정.** 1/2 다운샘플 → (TAA) → 방사 흐림 3 pass × 12 tap이다.
+- **결과 사용.** 가림 결과는 height fog 내산란에만 곱한다. bloom은 투명 뒤 장면 색에 가산한다.
+
+#### 40.1.4 볼륨 구름·이종 볼륨(범위만)
+
+- **구름.** 머티리얼 구동 ray march(MD_Volume, 다중 산란 octave, 이중 HG)다.
+  - 추적은 1/4 해상도이고, 시간 재구성 → 1/2 → 업샘플한다.
+  - 구름 그림자 맵(R11G11B10, 최대 2048)이 볼륨 안개의 directional 항에 들어간다.
+- **이종 볼륨.** sparse volume texture·Niagara 유체를 다룬다. live shading·preshaded voxel·AVSM 그림자를 쓴다. 약 15,000줄이다.
+
+### 40.2 Rocks 결정(권장안)
+
+- **나눔.** 볼륨 안개(VF)를 먼저 들인다(height fog 데이터가 이미 있다). 그 뒤 지역 안개 볼륨(LFV), 광선 축(LS)이다. 구름(VC)과 이종 볼륨(HV)은 각자 설계 장을 따로 둔다(머티리얼 볼륨 domain·sparse volume texture가 먼저 필요하다).
+- **볼륨 안개 자원.** 3D RGBA16F 넷(A·B·산란·적분)과 history 하나다. 형식 넷 모두 compute UAV로 쓴다(GLES 3.1 image rgba16f, D3D11 UAV 3D).
+- **UE와 다른 점(주의만).**
+  - 그림자 있는 local 광원 주입은 GS raster 대신 그 광원 slice 범위의 compute다. GLES에 GS가 없다. 결과는 같다.
+  - 볼륨 머티리얼 voxel화는 머티리얼 볼륨 domain이 들어온 뒤다(VF5 — 그 전에는 height fog·LFV 매질만).
+  - VLM 정적 GI 항은 Rocks에 lightmap이 없어 빠진다(Radia 후 Radia 볼륨으로 대체 — 주의).
+- **CVar.** 이름은 `render.volumetric_fog`(1), `.grid_pixel_size`(16), `.grid_size_z`(64), `.depth_distribution_scale`(32), `.temporal_reprojection`(1), `.jitter`(1), `.history_weight`(0.9), `.history_miss_supersample_count`(4), `.inverse_squared_light_distance_bias_scale`(1), `.emissive`(1), `.conservative_depth`(1)이다. 값과 범위는 UE와 같다. 품질 묶음(CVarGroup)은 그림자 품질 묶음에 넣는다.
+- **적용.** height fog pass(28.2절)가 해석 안개의 제외 거리와 `CombineVolumetricFog`를 갖는다. 투명·forward 머티리얼은 픽셀마다 같은 함수를 부른다. 안개가 꺼졌거나 VF가 꺼졌으면 지금 경로와 결과가 같다.
+
+### 40.3 단계
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| VF1 | 데이터: 안개 볼륨 설정 전부(`RenderHeightFogDesc`)·광원 volumetric 세기·volumetric 그림자(광원 데이터 칸), CVar, 격자 크기·Z 분포(CPU·셰이더 함수, CPU 참조 시험) | — |
+| VF2 | MaterialSetup(height fog 매질)·LightScattering(directional + CSM 그림자, 그림자 없는 local 광원 — light grid, sky light SH)·FinalIntegration, height fog pass 결합·투명 적용, 장면 시험(형식 넷) | VF1 |
+| VF3 | 시간 재투영·jitter·history miss supersample·conservative depth | VF2 |
+| VF4 | 그림자 있는 local 광원 따로 주입(compute), 광원 함수 | VF3 |
+| LFV1 | `LocalFogVolumeComponent`(CM11)·렌더 데이터·해석 평가(height fog pass 안 합성)·tile 컬링 | VF2 |
+| LFV2 | 볼륨 안개 안 voxel화 | LFV1·VF3 |
+| LS1 | 광선 축 가림(안개 내산란 곱)·bloom(가산) | VF2 |
+| VF5 | 볼륨 머티리얼 voxel화(머티리얼 볼륨 domain 뒤) | 머티리얼 볼륨 domain |
+| VC·HV | 볼륨 구름·이종 볼륨(각자 설계 장) | — |
+
+### 40.4 완료 기준
+
+- (a) 볼륨 안개가 꺼져 있으면 기존 안개 결과와 같다(회귀 없음).
+- (b) 격자·Z 분포·적분이 CPU 참조와 같다(단위 시험).
+- (c) 장면에서 빛기둥 방향의 내산란이 위상 함수대로 밝고, 그림자 속 froxel은 어둡다(형식 넷 — CPU 참조 대조).
+- (d) 투명 물체가 같은 볼륨 안개를 받는다.
+- (e) 시간 재투영이 정지 카메라에서 수렴하고 카메라 cut에서 버려진다.
+
+### 40.5 단계 세부
+
+(단계마다 구현 전에 덧붙인다.)

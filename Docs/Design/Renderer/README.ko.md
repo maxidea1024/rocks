@@ -69,3 +69,4 @@
 - [37. Radia 설계(UE Lumen 대응 동적 GI·반사)](37-RadiaDesign.ko.md)
 - [38. RS12 설계(skinned 메시)](38-RS12Design.ko.md)
 - [39. RS13 설계(디버그·편집 표시)](39-RS13Design.ko.md)
+- [40. A25 볼륨 렌더링 설계(볼륨 안개·지역 안개 볼륨·광선 축)](40-A25VolumeDesign.ko.md)
