@@ -487,10 +487,10 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
 }
 
 // 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight·
-// ForwardScreenSpaceReflections 일곱(26.6절·28장·30.2절·34.2절 RS10d), 다시 부르면 같은 선언이라
-// 그대로(재시작), Freeze 뒤 빈 표는 실패, 같은 이름 다른 선언은 실패다.
+// ForwardScreenSpaceReflections·VoxelMaterial 여덟(26.6절·28장·30.2절·34.2절 RS10d·36.4b절 VC4a),
+// 다시 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈 표는 실패, 같은 이름 다른 선언은 실패다.
 TEST(Renderer_SharedConstantSlotRegistration) {
-    constexpr usize RendererSlotCount = 7;
+    constexpr usize RendererSlotCount = 8;
     render::SharedConstantSlotTable table;
     REQUIRE(render::RegisterRendererSharedConstantSlots(table));
     CHECK(table.Count() == RendererSlotCount);

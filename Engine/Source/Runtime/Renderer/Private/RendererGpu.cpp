@@ -57,6 +57,7 @@ TraceScopeName TranslucentPassName("Renderer.Translucent");
 TraceScopeName SingleLayerWaterPassName("Renderer.SingleLayerWater");
 TraceScopeName SingleLayerWaterCopyPassName("Renderer.SingleLayerWaterCopy");
 TraceScopeName ForwardSsrHistoryCopyPassName("Renderer.ForwardScreenSpaceReflectionHistory");
+TraceScopeName VoxelMaterialPassName("Renderer.VoxelMaterial");
 TraceScopeName TranslucentModulatePassName("Renderer.TranslucentModulate");
 TraceScopeName TranslucentAfterDofPassName("Renderer.TranslucentAfterDOF");
 TraceScopeName TranslucentAfterDofModulatePassName("Renderer.TranslucentAfterDOFModulate");
@@ -532,6 +533,16 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
 
     // voxel AO CS(36.4a절 VC3b): NotFound(옛 쿠킹)면 결정 GI가 VoxelConeTracing인 view를 만날 때
     // Error 한 번이다.
+    // 재질 모으기 CS(36.4b절 VC4a): NotFound(옛 쿠킹)면 재질 voxel화를 하지 않는다(그때 재질 atlas
+    // 없음 — 모드 1 단계에서 알린다).
+    VoxelGatherShaders voxelGather;
+    bool voxelGatherOpen = false;
+    if (auto opened = OpenVoxelGather(*allocator_, shaders, voxelGather); opened) {
+        voxelGatherOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     VoxelAmbientOcclusionShaders voxelAmbientOcclusion;
     bool voxelAmbientOcclusionOpen = false;
     if (auto opened = OpenVoxelAmbientOcclusion(*allocator_, shaders, slots, voxelAmbientOcclusion);
@@ -706,6 +717,11 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     rectAtlasGlesReported_ = false;
     voxelize_ = Move(voxelize);
     voxelAmbientOcclusion_ = Move(voxelAmbientOcclusion);
+    voxelGather_ = Move(voxelGather);
+    voxelGatherOpen_ = voxelGatherOpen;
+    voxelMaterialMissingReported_ = false;
+    voxelBatchLimitReported_ = false;
+    platform::AtomicStore(&voxelGatherBindFailures_, 0u);
     voxelAmbientOcclusionOpen_ = voxelAmbientOcclusionOpen;
     voxelAmbientOcclusionMissingReported_ = false;
     voxelAmbientOcclusionPrepassReported_ = false;
@@ -851,6 +867,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     }
 
     for (UniquePtr<ConstantBlock>& block : scene.shadowConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.voxelMaterialConstants) {
         block->Release(device);
     }
 
@@ -1414,6 +1434,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     rectAtlasOpen_ = false;
     voxelize_ = VoxelizeShaders{};
     voxelAmbientOcclusion_ = VoxelAmbientOcclusionShaders{};
+    voxelGather_ = VoxelGatherShaders{};
+    voxelGatherOpen_ = false;
     voxelAmbientOcclusionOpen_ = false;
     voxelizeOpen_ = false;
     lightProfileAtlas_ = LightProfileAtlasShaders{};
@@ -1765,6 +1787,21 @@ Result<ConstantBlock*> RendererGpu::ShadowConstantBlock(SceneBuffers& scene, usi
     }
 
     return Result<ConstantBlock*>::Success(scene.shadowConstants[index].Get());
+}
+
+Result<ConstantBlock*> RendererGpu::VoxelMaterialConstantBlock(SceneBuffers& scene,
+                                                               usize index) noexcept {
+    while (scene.voxelMaterialConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_, shader::ShaderParameterLayoutOf<VoxelMaterialConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.voxelMaterialConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.voxelMaterialConstants[index].Get());
 }
 
 Result<ConstantBlock*> RendererGpu::FogConstantBlock(SceneBuffers& scene, usize index) noexcept {
@@ -2362,6 +2399,26 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
 
         entry->hasShadow = true;
+    }
+
+    // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크와 엔진 기본 머티리얼, VS·PS 모두
+    // Project 집합)다. 묶음 필수 pass가 아니라 셰이더가 없으면(옛 쿠킹) hasVoxel 거짓 — 그릴 때
+    // Warning 한 번이다.
+    if (!meshless &&
+        (found->traits.engineDefaultMaterial ||
+         (!TranslucentPassNeeded(found->traits) && !SingleLayerWaterPassNeeded(found->traits)))) {
+        auto voxelVertex = project_->FindMaterialEntry(
+            found->bundleId, VoxelMaterialVertexType.hash, StaticMeshVertexInputName.hash);
+        auto voxelPixel = project_->FindMaterialEntry(found->bundleId, VoxelMaterialPixelType.hash,
+                                                      StaticMeshVertexInputName.hash);
+        if (voxelVertex && voxelPixel) {
+            if (!OpenMaterialPass(*project_, voxelVertex.Value(), *project_, voxelPixel.Value(),
+                                  textureCount, entry->voxel)) {
+                return fail("material voxel binding maps could not be built");
+            }
+
+            entry->hasVoxel = true;
+        }
     }
 
     if (!entry->textures.TryResize(textureCount)) {
@@ -3291,6 +3348,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (mesh == nullptr || material == nullptr ||
                 (pass == MeshPass::MaterialDepth && !material->hasDepth) ||
                 (pass == MeshPass::ShadowMaterial && !material->hasShadow) ||
+                (pass == MeshPass::VoxelMaterial && !material->hasVoxel) ||
                 (pass == MeshPass::Translucent && !material->hasTranslucent) ||
                 (pass == MeshPass::Distortion && !material->hasDistortion) ||
                 (pass == MeshPass::SingleLayerWater &&
@@ -3318,7 +3376,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const MaterialPassShaders& shaders =
-                pass == MeshPass::ShadowMaterial ? material->shadow
+                pass == MeshPass::ShadowMaterial  ? material->shadow
+                : pass == MeshPass::VoxelMaterial ? material->voxel
                 : pass == MeshPass::SingleLayerWater
                     ? (gbuffer ? material->waterGBuffer : material->water)
                 : pass == MeshPass::Translucent ? material->translucent
@@ -3449,18 +3508,39 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             } else if (pass == MeshPass::ShadowMaterial) {
                 request.state.colorTargetCount = 0;
                 request.state.depthStencil = ShadowDepthState();
+            } else if (pass == MeshPass::VoxelMaterial) {
+                // 재질 voxel화 slice(36.4b절 VC4a): RGBA16Float 셋 가산(겹친 조각 합 — 모으기가
+                // 덮음으로 나눈다), 깊이 없음.
+                request.state.colorTargetCount = VoxelMaterialAtlasCount;
+                graphics::ColorTargetBlend additive;
+                additive.enable = true;
+                additive.sourceColor = graphics::BlendFactor::One;
+                additive.destinationColor = graphics::BlendFactor::One;
+                additive.sourceAlpha = graphics::BlendFactor::One;
+                additive.destinationAlpha = graphics::BlendFactor::One;
+                for (uint32 target = 0; target < VoxelMaterialAtlasCount; ++target) {
+                    request.state.colorFormats[target] = VoxelSliceFormat;
+                    request.state.blend[target] = additive;
+                }
+
+                request.state.depthStencil = graphics::DepthStencilState{};
             } else {
                 request.state.colorTargetCount = 0;
                 request.state.depthStencil = DepthReadWrite();
             }
 
-            request.state.depthFormat =
-                pass == MeshPass::ShadowMaterial ? RendererShadowAtlasFormat
-                : pass == MeshPass::Distortion || (pass == MeshPass::Translucent && withoutDepth)
-                    ? graphics::PixelFormat::Unknown
-                    : sceneDepthFormat_;
-            request.state.sampleCount = pass == MeshPass::ShadowMaterial ? 1u : viewSamples;
-            request.state.raster = RasterFor(batch.cull);
+            request.state.depthFormat = pass == MeshPass::ShadowMaterial ? RendererShadowAtlasFormat
+                                        : pass == MeshPass::Distortion ||
+                                                pass == MeshPass::VoxelMaterial ||
+                                                (pass == MeshPass::Translucent && withoutDepth)
+                                            ? graphics::PixelFormat::Unknown
+                                            : sceneDepthFormat_;
+            request.state.sampleCount =
+                pass == MeshPass::ShadowMaterial || pass == MeshPass::VoxelMaterial ? 1u
+                                                                                    : viewSamples;
+            // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
+            request.state.raster =
+                RasterFor(pass == MeshPass::VoxelMaterial ? graphics::CullMode::None : batch.cull);
             request.state.drawConstantBytes = sizeof(MeshDrawConstants);
             request.state.bindings = MeshPassBindingNames();
             auto pipeline = cache.FindOrCreate(request);
@@ -3479,7 +3559,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                    : ErrorCode::OutOfMemory;
             // View 상수 표본 수가 대상 표본 수와 다르면 masked coverage가 틀린다(31.10절 RS8c1 —
             // 14장 계약 위반, 그림자 depth는 clip만 쓰고 view 0 View 블록을 함께 쓴다).
-            if (recorded && pass != MeshPass::ShadowMaterial &&
+            if (recorded && pass != MeshPass::ShadowMaterial && pass != MeshPass::VoxelMaterial &&
                 viewConstantSamples != request.state.sampleCount) {
                 recorded = false;
                 failedStep = "View msaaSampleCount differs from the target sample count";
@@ -3812,6 +3892,205 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         skySceneLuts, skySceneLutsReady, sky);
         !prepared) {
         return prepared;
+    }
+
+    // VoxelConeTracing 재질 voxel화(36.4b절 VC4a): view마다 이번 프레임 갱신 brick을 세 축 × 16
+    // slice로 그리고(view 0 View 블록 — 그림자 pass와 같다, slice마다 VoxelMaterial 블록과 타일
+    // viewport) 모으기 CS가 재질 atlas에 쓴다. 재질 atlas가 있으면 그리기가 없어도 모으기는 돈다(새
+    // atlas를 채운다 — 회색 albedo).
+    usize voxelBlockIndex = 0;
+    for (UniquePtr<VoxelConeTracingViewState>& voxelEntry : buffers.voxelViews) {
+        VoxelConeTracingViewState& voxelState = *voxelEntry;
+        if (voxelState.updates.IsEmpty() || voxelState.frameAtlas.IsNull() ||
+            voxelState.frameMaterial[0].IsNull() || views.IsEmpty()) {
+            continue;
+        }
+
+        auto voxelViewBlock = ViewConstantBlock(buffers, 0);
+        auto voxelFailures = graph.Arena().TryNew<PassFailures>();
+        if (!voxelViewBlock || !voxelFailures) {
+            return Result<void>::Failure(!voxelViewBlock ? voxelViewBlock.Error()
+                                                         : voxelFailures.Error());
+        }
+
+        if (!viewZeroCommitted) {
+            ViewConstants viewZero = views[0].constants;
+            viewZero.msaaSampleCount = viewSampleCount(views[0]);
+            viewZeroSamples = viewZero.msaaSampleCount;
+            viewConstantSamples = viewZeroSamples;
+            if (auto set = voxelViewBlock.Value()->SetStruct(viewZero); !set) {
+                return set;
+            }
+
+            if (auto committed = voxelViewBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
+
+            viewZeroCommitted = true;
+        }
+
+        Array<uint32> voxelIndices(*allocator_);
+        Array<InstanceBatch> voxelBatches(*allocator_);
+        Array<uint32> voxelRanges(*allocator_);
+        if (auto built = BuildVoxelMaterialBatches(*renderScene, *gpuScene, voxelState,
+                                                   voxelIndices, voxelBatches, voxelRanges);
+            !built) {
+            return built;
+        }
+
+        const uint32 updateCount = static_cast<uint32>(voxelState.updates.Size());
+        GraphTexture slices[VoxelMaterialAtlasCount];
+        static constexpr const char* SliceNames[VoxelMaterialAtlasCount] = {
+            "VoxelSliceBaseColor", "VoxelSliceNormal", "VoxelSliceEmissive"};
+        GraphPassAccesses sliceAccesses(graph);
+        for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
+            graphics::TextureDesc sliceDesc;
+            sliceDesc.width = VoxelBrickSize * VoxelBrickSize;
+            sliceDesc.height = VoxelBrickSize * VoxelSliceRowsPerUpdate * updateCount;
+            sliceDesc.format = VoxelSliceFormat;
+            sliceDesc.usage = graphics::TextureUsage::RenderTarget;
+            auto slice = graph.CreateTexture(sliceDesc, SliceNames[index]);
+            if (!slice) {
+                return Result<void>::Failure(slice.Error());
+            }
+
+            slices[index] = slice.Value();
+            sliceAccesses.RenderTarget(slices[index], GraphLoadAction::Clear,
+                                       graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f});
+        }
+
+        MeshPassParameters* voxelParameters = parameters;
+        Array<DrawBatch> sliceDraws(*allocator_);
+        if (!voxelIndices.IsEmpty()) {
+            // R32Uint 읽기 view(InstanceIndices와 같은 형식)다.
+            auto voxelIndexRead =
+                UploadUintBuffer(graph, voxelIndices.View(), "VoxelInstanceIndices");
+            voxelParameters = graph.AllocateParameters<MeshPassParameters>();
+            if (!voxelIndexRead || voxelParameters == nullptr) {
+                return Result<void>::Failure(!voxelIndexRead ? voxelIndexRead.Error()
+                                                             : ErrorCode::OutOfMemory);
+            }
+
+            *voxelParameters = *parameters;
+            voxelParameters->sceneResources.instanceIndices.view = voxelIndexRead.Value();
+            sliceAccesses
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(voxelIndexRead.Value(), graphics::ResourceAccess::SrvGraphics);
+            for (uint32 update = 0; update < updateCount; ++update) {
+                const uint32 begin = voxelRanges[update * 2];
+                const uint32 end = voxelRanges[update * 2 + 1];
+                if (begin == end) {
+                    continue;
+                }
+
+                auto updateDraws = recordMaterialDraws(
+                    MeshPass::VoxelMaterial, voxelBatches.View().Slice(begin, end - begin),
+                    sliceAccesses);
+                if (!updateDraws) {
+                    return Result<void>::Failure(updateDraws.Error());
+                }
+
+                const VoxelPageUpdate& page = voxelState.updates[update];
+                for (uint32 axis = 0; axis < VoxelMaterialAxisCount; ++axis) {
+                    for (uint32 slice = 0; slice < VoxelBrickSize; ++slice) {
+                        auto block = VoxelMaterialConstantBlock(buffers, voxelBlockIndex++);
+                        auto tileBindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
+                        const int32 tileX = static_cast<int32>(slice * VoxelBrickSize);
+                        const int32 tileY = static_cast<int32>(
+                            (update * VoxelSliceRowsPerUpdate + axis) * VoxelBrickSize);
+                        auto tileViewport = graph.Arena().TryNew<graphics::Viewport>(
+                            graphics::Viewport{static_cast<float>(tileX), static_cast<float>(tileY),
+                                               static_cast<float>(VoxelBrickSize),
+                                               static_cast<float>(VoxelBrickSize), 0.0f, 1.0f});
+                        auto tileScissor =
+                            graph.Arena().TryNew<graphics::ScissorRect>(graphics::ScissorRect{
+                                static_cast<uint32>(tileX), static_cast<uint32>(tileY),
+                                VoxelBrickSize, VoxelBrickSize});
+                        if (!block || !tileBindings || !tileViewport || !tileScissor) {
+                            return Result<void>::Failure(!block ? block.Error()
+                                                                : ErrorCode::OutOfMemory);
+                        }
+
+                        VoxelMaterialConstants sliceConstants;
+                        sliceConstants.voxelTranslatedWorldToClip =
+                            ToShaderMatrix(VoxelSliceTranslatedWorldToClip(
+                                voxelState.settings, page.level, page.page, axis, slice,
+                                views[0].view.cameraLocation));
+                        if (auto set = block.Value()->SetStruct(sliceConstants); !set) {
+                            return set;
+                        }
+
+                        if (auto committed = block.Value()->Commit(device); !committed) {
+                            return committed;
+                        }
+
+                        SharedConstantBindings& tile = *tileBindings.Value();
+                        if (!tile.Bind("View", voxelViewBlock.Value()) ||
+                            !tile.Bind("Scene", buffers.sceneConstants.Get()) ||
+                            !tile.Bind("VoxelMaterial", block.Value())) {
+                            return Result<void>::Failure(ErrorCode::InvalidArgument);
+                        }
+
+                        for (DrawBatch draw : updateDraws.Value()) {
+                            draw.viewport = tileViewport.Value();
+                            draw.scissor = tileScissor.Value();
+                            draw.bindings = tileBindings.Value();
+                            if (auto pushed = sliceDraws.TryPushBack(draw); !pushed) {
+                                return pushed;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        auto combinedSlices = graph.Arena().TryNewArray<DrawBatch>(sliceDraws.Size());
+        if (!combinedSlices) {
+            return Result<void>::Failure(combinedSlices.Error());
+        }
+
+        for (usize index = 0; index < sliceDraws.Size(); ++index) {
+            combinedSlices.Value()[index] = sliceDraws[index];
+        }
+
+        SharedConstantBindings slicePassBindings(*slots_);
+        const uint32 sliceWidth = VoxelBrickSize * VoxelBrickSize;
+        const uint32 sliceHeight = VoxelBrickSize * VoxelSliceRowsPerUpdate * updateCount;
+        const MeshPassRecord sliceRecord{
+            Span<const DrawBatch>(combinedSlices.Value().Data(), sliceDraws.Size()),
+            slicePassBindings,
+            shadowShaders_.slotMap,
+            shadowShaders_.resourceMap.Get(),
+            voxelParameters,
+            graphics::Viewport{0.0f, 0.0f, static_cast<float>(sliceWidth),
+                               static_cast<float>(sliceHeight), 0.0f, 1.0f},
+            graphics::ScissorRect{0, 0, sliceWidth, sliceHeight},
+            voxelFailures.Value(),
+            "voxel material pass"};
+        if (auto added = graph.AddPass(VoxelMaterialPassName, GraphPassKind::Raster,
+                                       GraphPassFlags::None, sliceAccesses,
+                                       [sliceRecord](GraphPassContext& pass) noexcept {
+                                           ExecuteMeshPass(pass, sliceRecord);
+                                       });
+            !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        Array<IntVec3> voxelOrigins(*allocator_);
+        for (const VoxelPageUpdate& page : voxelState.updates) {
+            if (auto pushed =
+                    voxelOrigins.TryPushBack(VoxelBrickOrigin(voxelState.settings, page.brick));
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        if (auto gathered = AddVoxelGatherMaterialPass(
+                graph, cache, *shaders_, voxelGather_, slices, voxelState.frameAtlas,
+                voxelState.frameMaterial, voxelOrigins.View(), &voxelGatherBindFailures_);
+            !gathered) {
+            return gathered;
+        }
     }
 
     // 광원 함수 atlas slot(32.14.7절 RS9e4 — 광원 profile atlas slice, 셰이딩 전)이다. UE처럼 첫

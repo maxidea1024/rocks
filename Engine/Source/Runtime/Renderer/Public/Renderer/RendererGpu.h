@@ -534,6 +534,8 @@ public:
     struct VoxelConeTracingInfo {
         RenderHandle atlas;
         RenderHandle pageTable;
+        // 재질 atlas 셋(albedo·법선·emissive — 36.4b절 VC4a, 재질 voxel화가 없으면 null)이다.
+        RenderHandle materialAtlases[VoxelMaterialAtlasCount];
         const VoxelClipmap* clipmap = nullptr;
         Span<const VoxelPageUpdate> updates;
         uint64 sectionCount = 0;
@@ -654,7 +656,8 @@ private:
 
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : viewConstants(allocator), shadowConstants(allocator), fogConstants(allocator),
+            : viewConstants(allocator), shadowConstants(allocator),
+              voxelMaterialConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
               latestHzb(allocator), previousHzb(allocator), latestExposure(allocator),
               previousExposure(allocator), temporalExposure(allocator), latestTemporal(allocator),
@@ -676,6 +679,8 @@ private:
         Array<UniquePtr<ConstantBlock>> viewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
+        // 재질 voxel화 slice마다 VoxelMaterial 상수 블록이다(36.4b절 VC4a).
+        Array<UniquePtr<ConstantBlock>> voxelMaterialConstants;
         // view 순번마다 Fog 상수 블록이다(28.2절 — 안개가 있는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> fogConstants;
         // view 순번마다 SkyAtmosphere 상수 블록이다(28.5절 — 대기가 있는 view만 채운다).
@@ -812,7 +817,8 @@ private:
                                            Array<RenderHandle>& retired) noexcept;
     Result<void> AddVoxelViewPasses(const RenderHandleTable& handles, RenderGraph& graph,
                                     PipelineCache& cache, const RenderScene& scene,
-                                    const Vec3d& camera, VoxelConeTracingViewState& state,
+                                    const Vec3d& camera, uint32 materialUpdateLimit,
+                                    VoxelConeTracingViewState& state,
                                     Array<ImportedBuffer>& imported,
                                     Array<RenderHandle>& retired) noexcept;
     // 결정 GI가 VoxelConeTracing인 view의 화면 AO를 voxel AO로 바꾼다(36.4a절 VC3b — 화면 AO =
@@ -920,7 +926,7 @@ private:
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              translucent(allocator), distortion(allocator), water(allocator),
+              voxel(allocator), translucent(allocator), distortion(allocator), water(allocator),
               waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
               decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
               textures(allocator) {
@@ -943,6 +949,9 @@ private:
         // 머티리얼 그림자 depth(26.5절 — WPO·마스크, 엔진 기본 머티리얼)다.
         MaterialPassShaders shadow;
         bool hasShadow = false;
+        // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크, 묶음 필수 pass 아님)다.
+        MaterialPassShaders voxel;
+        bool hasVoxel = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
@@ -1112,6 +1121,14 @@ private:
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> VoxelMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
+    // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
+    // 올린다)이다.
+    Result<void> BuildVoxelMaterialBatches(const RenderScene& scene, const GpuScene& gpuScene,
+                                           const VoxelConeTracingViewState& state,
+                                           Array<uint32>& indices, Array<InstanceBatch>& batches,
+                                           Array<uint32>& ranges) noexcept;
     Result<ConstantBlock*> FogConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> SkyAtmosphereConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> ForwardSsrConstantBlock(SceneBuffers& scene, usize index) noexcept;
@@ -1171,6 +1188,12 @@ private:
     bool voxelAmbientOcclusionMissingReported_ = false;
     bool voxelAmbientOcclusionPrepassReported_ = false;
     uint32 voxelAmbientOcclusionBindFailures_ = 0;
+    // 재질 모으기 CS(36.4b절 VC4a)와 묶기 실패 수, 재질 voxel 셰이더 없는 머티리얼 알림 표지다.
+    VoxelGatherShaders voxelGather_;
+    bool voxelGatherOpen_ = false;
+    uint32 voxelGatherBindFailures_ = 0;
+    bool voxelMaterialMissingReported_ = false;
+    bool voxelBatchLimitReported_ = false;
     bool voxelizeMissingReported_ = false;
     bool voxelDeviceReported_ = false;
     bool voxelSettingsReported_ = false;

@@ -6786,8 +6786,21 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 }
 
                 const usize resolution = out.voxelSettings.brickPoolResolution;
+                const usize texels = resolution * resolution * resolution;
                 auto atlas = handles.Texture(info.atlas);
                 auto table = handles.Texture(info.pageTable);
+                // 재질 atlas 셋(36.4b절 VC4a)이다.
+                Array<uint8>* const materialBytes[3] = {&voxel.albedo, &voxel.normal,
+                                                        &voxel.emissive};
+                const usize materialTexelBytes[3] = {4, 4, 8};
+                for (uint32 index = 0; read && index < 3; ++index) {
+                    auto material = handles.Texture(info.materialAtlases[index]);
+                    read = !info.materialAtlases[index].IsNull() && material &&
+                           materialBytes[index]->TryResize(texels * materialTexelBytes[index]) &&
+                           device.ReadTexture(material.Value(), 0, 0, materialBytes[index]->View())
+                               .IsOk();
+                }
+
                 read =
                     atlas && table &&
                     voxel.atlas.TryResize(resolution * resolution * resolution * 4) &&

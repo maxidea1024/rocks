@@ -19,6 +19,11 @@ namespace {
 TraceScopeName VoxelClearBricksPassName("Renderer.VoxelClearBricks");
 TraceScopeName VoxelizeOpacityPassName("Renderer.VoxelizeOpacity");
 TraceScopeName VoxelAmbientOcclusionPassName("Renderer.VoxelAmbientOcclusion");
+TraceScopeName VoxelGatherMaterialPassName("Renderer.VoxelGatherMaterial");
+// 모으기 CS 자원 이름(VoxelGatherParameters 쓰기 멤버)이다.
+constexpr const char* VoxelGatherTargetNames[VoxelMaterialAtlasCount] = {
+    "voxelAlbedoAtlas", "voxelNormalAtlas", "voxelEmissiveAtlas"};
+constexpr uint32 VoxelGatherGroupsPerAxis = VoxelBrickSize / 4;
 // voxel AO 자원 이름(VoxelAmbientOcclusionParameters 멤버)·group 한 변·법선 출처 표지다.
 constexpr char VoxelOcclusionTargetName[] = "voxelOcclusionTarget";
 constexpr char VoxelLevelsName[] = "voxelLevels";
@@ -204,7 +209,183 @@ void ExecuteVoxelAmbientOcclusion(GraphPassContext& pass,
     commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
 }
 
+graphics::PipelineBindingNames VoxelGatherBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
+        names.writableTextures[index] = VoxelGatherTargetNames[index];
+    }
+
+    return names;
+}
+
+// 모으기 dispatch 하나다.
+struct VoxelGatherCommand {
+    VoxelGatherConstants constants{};
+};
+
+struct VoxelGatherRecord {
+    const ShaderResourceMap* resourceMap = nullptr;
+    const VoxelGatherParameters* parameters = nullptr;
+    graphics::PipelineHandle pipeline;
+    const VoxelGatherCommand* commands = nullptr;
+    usize commandCount = 0;
+    uint32* failures = nullptr;
+};
+
+void ExecuteVoxelGather(GraphPassContext& pass, const VoxelGatherRecord& record) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetPipeline(record.pipeline);
+    if (!pass.SetParameters(*record.resourceMap, record.parameters).IsOk()) {
+        if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+            Log::Error(LogRenderer, "Renderer voxel material gather could not bind its resources; "
+                                    "those voxel material bricks are undefined this frame");
+        }
+
+        return;
+    }
+
+    for (usize index = 0; index < record.commandCount; ++index) {
+        if (!commands
+                 .SetDrawConstants(graphics::DrawConstantBytes(record.commands[index].constants))
+                 .IsOk()) {
+            if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+                Log::Error(LogRenderer, "Renderer voxel material gather constants could not be "
+                                        "set; that brick is skipped");
+            }
+
+            continue;
+        }
+
+        commands.Dispatch(VoxelGatherGroupsPerAxis, VoxelGatherGroupsPerAxis,
+                          VoxelGatherGroupsPerAxis);
+    }
+}
+
 } // namespace
+
+graphics::TextureDesc VoxelMaterialAtlasDesc(const VoxelConeTracingSettings& settings,
+                                             uint32 index) noexcept {
+    graphics::TextureDesc desc = VoxelBrickAtlasDesc(settings);
+    desc.format = VoxelMaterialAtlasFormats[index < VoxelMaterialAtlasCount ? index : 0];
+    return desc;
+}
+
+Result<void> OpenVoxelGather(Allocator& allocator, ShaderSet& shaders,
+                             VoxelGatherShaders& out) noexcept {
+    auto entry = shaders.FindEntry(VoxelGatherMaterialComputeType.hash, shader::NoVertexInputType);
+    if (!entry) {
+        if (entry.Error() != ErrorCode::NotFound) {
+            Log::Error(LogRenderer, "Renderer voxel material gather entry failed: {Error}",
+                       ErrorCodeName(entry.Error()));
+        }
+
+        return Result<void>::Failure(entry.Error());
+    }
+
+    const char* reason = nullptr;
+    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
+    auto resourceMap = ShaderResourceMap::Build(
+        allocator, shader::ShaderParameterLayoutOf<VoxelGatherParameters>(), stages,
+        VoxelGatherBindingNames(), &reason);
+    if (!resourceMap) {
+        Log::Error(LogRenderer, "Renderer voxel material gather resource map failed: {Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(resourceMap.Error());
+    }
+
+    auto owned = UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(resourceMap.Value()));
+    if (!owned) {
+        return Result<void>::Failure(owned.Error());
+    }
+
+    out.entry = entry.Value();
+    out.resources = Move(owned.Value());
+    return Result<void>::Success();
+}
+
+Result<void> AddVoxelGatherMaterialPass(RenderGraph& graph, PipelineCache& cache,
+                                        ShaderSet& shaders, const VoxelGatherShaders& opened,
+                                        const GraphTexture (&slices)[3], GraphTexture opacity,
+                                        const GraphTexture (&materials)[VoxelMaterialAtlasCount],
+                                        Span<const IntVec3> brickOrigins,
+                                        uint32* bindFailures) noexcept {
+    bool valid = opened.entry != NoShaderSetEntry && !opacity.IsNull() && !brickOrigins.IsEmpty() &&
+                 bindFailures != nullptr;
+    for (uint32 index = 0; index < 3; ++index) {
+        valid = valid && !slices[index].IsNull() && !materials[index].IsNull();
+    }
+
+    if (!valid) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ComputePipelineRequest request;
+    request.set = &shaders;
+    request.computeEntry = opened.entry;
+    request.state.bindings = VoxelGatherBindingNames();
+    request.state.drawConstantBytes = sizeof(VoxelGatherConstants);
+    auto pipeline = cache.FindOrCreate(request);
+    if (!pipeline) {
+        Log::Error(LogRenderer,
+                   "Renderer voxel material gather pipeline could not be created: "
+                   "{Error}",
+                   ErrorCodeName(pipeline.Error()));
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    VoxelGatherParameters* parameters = graph.AllocateParameters<VoxelGatherParameters>();
+    auto commands = graph.Arena().TryNewArray<VoxelGatherCommand>(brickOrigins.Size());
+    if (parameters == nullptr || !commands) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    GraphPassAccesses accesses(graph);
+    parameters->voxelSliceBaseColor.texture = slices[0];
+    parameters->voxelSliceNormal.texture = slices[1];
+    parameters->voxelSliceEmissive.texture = slices[2];
+    parameters->voxelOpacityRead.texture = opacity;
+    accesses.Texture(slices[0], graphics::ResourceAccess::SrvCompute)
+        .Texture(slices[1], graphics::ResourceAccess::SrvCompute)
+        .Texture(slices[2], graphics::ResourceAccess::SrvCompute)
+        .Texture(opacity, graphics::ResourceAccess::SrvCompute);
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba8>>* rgba8Targets[] =
+        {&parameters->voxelAlbedoAtlas, &parameters->voxelNormalAtlas};
+    graphics::TextureViewDesc writeDesc;
+    writeDesc.access = graphics::ViewAccess::ReadWrite;
+    for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
+        auto write = graph.CreateTextureView(materials[index], writeDesc);
+        if (!write) {
+            return Result<void>::Failure(write.Error());
+        }
+
+        accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+        if (index < 2) {
+            rgba8Targets[index]->view = write.Value();
+        } else {
+            parameters->voxelEmissiveAtlas.view = write.Value();
+        }
+    }
+
+    for (usize index = 0; index < brickOrigins.Size(); ++index) {
+        const IntVec3& origin = brickOrigins[index];
+        commands.Value()[index].constants.brick = {
+            static_cast<uint32>(origin.x), static_cast<uint32>(origin.y),
+            static_cast<uint32>(origin.z), static_cast<uint32>(index)};
+    }
+
+    VoxelGatherRecord record;
+    record.resourceMap = opened.resources.Get();
+    record.parameters = parameters;
+    record.pipeline = pipeline.Value();
+    record.commands = commands.Value().Data();
+    record.commandCount = brickOrigins.Size();
+    record.failures = bindFailures;
+    auto added = graph.AddPass(
+        VoxelGatherMaterialPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& pass) noexcept { ExecuteVoxelGather(pass, record); });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
 
 bool FillVoxelLevelTable(const VoxelClipmap& clipmap, const Vec3d& cameraLocation,
                          Span<float> out) noexcept {
@@ -426,7 +607,13 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
 bool VoxelConeTracingDeviceSupported(const graphics::Device& device) noexcept {
     const graphics::PixelFormatCaps atlas = device.GetPixelFormatCaps(VoxelBrickAtlasFormat);
     const graphics::PixelFormatCaps table = device.GetPixelFormatCaps(VoxelPageTableFormat);
+    // 재질 emissive atlas·slice 대상(RGBA16Float — storage 쓰기·렌더 타깃)이다(36.4b절 VC4a).
+    const graphics::PixelFormatCaps half =
+        device.GetPixelFormatCaps(graphics::PixelFormat::RGBA16Float);
     return device.Caps().features.computeShaders &&
+           graphics::HasPixelFormatCaps(half, graphics::PixelFormatCaps::Sampled |
+                                                  graphics::PixelFormatCaps::StorageWrite |
+                                                  graphics::PixelFormatCaps::RenderTarget) &&
            graphics::HasPixelFormatCaps(atlas, graphics::PixelFormatCaps::Sampled |
                                                    graphics::PixelFormatCaps::StorageWrite) &&
            graphics::HasPixelFormatCaps(table, graphics::PixelFormatCaps::Sampled);

@@ -121,6 +121,20 @@ ROCKS_RENDERER_API IntVec3 VoxelBrickOrigin(const VoxelConeTracingSettings& sett
 ROCKS_RENDERER_API bool SameVoxelClipmapLayout(const VoxelConeTracingSettings& a,
                                                const VoxelConeTracingSettings& b) noexcept;
 
+// 재질 voxel화의 축 수(X·Y·Z — slice 대상에서 갱신 하나가 축마다 타일 한 행을 쓴다, 36.4b절
+// VC4a)다. 축마다 slice는 brick 한 변(VoxelBrickSize)개다.
+inline constexpr uint32 VoxelMaterialAxisCount = 3;
+
+// 재질 voxel화 slice의 translated world → clip 행렬(행 벡터 p·M — 36.4b절 VC4a)이다. translated
+// world 원점은 translatedOrigin(world — view 0 카메라)이고, 단계 level·world 페이지 page의 brick을
+// 축 axis(0 X·1 Y·2 Z) 방향 slice slice(0–15)로 자른다. 면 좌표 (u, v)는 축 X: (y, z), Y: (z, x),
+// Z: (x, y)이고 clip x = u / 8 − 1, clip y = 1 − v / 8(타일 픽셀 행 = v), clip z = w − slice(slice
+// 두께가 [0, 1])다.
+ROCKS_RENDERER_API Mat4d VoxelSliceTranslatedWorldToClip(const VoxelConeTracingSettings& settings,
+                                                         uint32 level, const IntVec3& page,
+                                                         uint32 axis, uint32 slice,
+                                                         const Vec3d& translatedOrigin) noexcept;
+
 // 모드 0 cone 추적 상수다(36.4a절 VC3 — GPU VoxelConeTrace.rsh와 같은 값). cone 여섯: 법선 하나와
 // 법선에서 60° 기운 고리 다섯, 모두 aperture 60°(반각 tan 30°)다.
 inline constexpr uint32 VoxelConeCount = 6;

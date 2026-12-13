@@ -266,6 +266,16 @@ struct alignas(16) ShadowDepthConstants {
     shader::ShaderFloat4 shadowLinearDepth;
 };
 
+// VoxelConeTracing 재질 voxel화 slice 상수 slot `VoxelMaterial`이다(Renderer 36.4b절 VC4a —
+// slice마다 블록 하나, 수명 PerFrame). 셰이더
+// /Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelMaterial")
+struct alignas(16) VoxelMaterialConstants {
+    // view 0 translated world → slice clip이다(x·y: brick 면 16 voxel이 [−1, 1], z: slice 두께가
+    // [0, 1] — 행 벡터 p·M).
+    shader::ShaderFloat4x4 voxelTranslatedWorldToClip;
+};
+
 // height fog 상수 slot `Fog`다(Renderer 28.2절 RS5a — view마다 블록 하나, 수명 PerFrame, UE
 // FFogUniformParameters). 값은 UE InitFogConstants(FogRendering.cpp:371–445)와 같은 뜻이고
 // Renderer/HeightFog.h ComputeHeightFogConstants가 채운다. HLSL 이름은 멤버 이름 그대로다(셰이더
@@ -1028,6 +1038,32 @@ struct alignas(16) VoxelizeParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
         voxelBrickAtlas;
+};
+
+// VoxelConeTracing 재질 모으기 CS 상수다(Renderer 36.4b절 VC4a — 루트 상수 16 byte): atlas 안 brick
+// 원점 texel(xyz)과 slice 대상 안 갱신 번호(w — 타일 행 3w·3w + 1·3w + 2)다.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelGatherPass", RootConstants)
+struct alignas(16) VoxelGatherConstants {
+    shader::ShaderUint4 brick;
+};
+
+// 재질 모으기 CS의 자원이다(36.4b절 VC4a): slice 대상 셋(RGBA16Float — 기본색 × 덮음·덮음, 법선
+// 합, emissive 합), opacity atlas(읽기), albedo·법선(RGBA8)·emissive(RGBA16Float) atlas(쓰기)다.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelGatherResources")
+struct alignas(16) VoxelGatherParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelSliceBaseColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelSliceNormal;
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelSliceEmissive;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelOpacityRead;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        voxelAlbedoAtlas;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        voxelNormalAtlas;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        voxelEmissiveAtlas;
 };
 
 // VoxelConeTracing voxel AO CS 상수다(Renderer 36.4a절 VC3b — 루트 상수 48 byte).

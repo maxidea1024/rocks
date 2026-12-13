@@ -1,8 +1,10 @@
 #include "MaterialSceneShadingModels.h"
 
+#include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector4.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Renderer/VoxelConeTracing.h>
 #include <stdio.h>
 #include <string.h>
@@ -102,6 +104,149 @@ double VoxelSceneReference(const rocks::render::VoxelOpacitySource& source,
         source, world, normal * (1.0 / rocks::math::Sqrt(lengthSquared)));
 }
 
+// 장면 V 머티리얼 기본색이다(M_LitConstant·M_Subsurface — 둘이 맞닿은 voxel은 둘의 사이 값)와
+// 회색 대체(덮음 없음)·허용(RGBA8 반올림 + 가산 평균 반올림)이다.
+constexpr double VoxelSceneLitAlbedo[3] = {0.8, 0.5, 0.3};
+constexpr double VoxelSceneSubsurfaceAlbedo[3] = {0.7, 0.6, 0.5};
+constexpr double VoxelSceneFallbackAlbedo = 0.5;
+constexpr double VoxelSceneAlbedoTolerance = 3.0 / 255.0;
+// 재질 voxel 하한(공허 방지)과 축 정렬 법선(면 법선 — 장면은 축 정렬 상자뿐) 비율 하한, emissive
+// 상한(M_LitConstant 0.01 — 다른 머티리얼은 0)이다.
+constexpr rocks::uint32 VoxelSceneMinMaterialVoxels = 1000;
+constexpr double VoxelSceneAxisAlignedFraction = 0.9;
+constexpr double VoxelSceneAxisComponent = 0.99;
+constexpr double VoxelSceneMaxEmissive = 0.011;
+
+// 두 머티리얼 사이 선분까지 거리다(맞닿은 voxel의 평균 — 끝점이면 그 머티리얼).
+double VoxelSceneAlbedoDistance(const double (&albedo)[3]) noexcept {
+    double direction[3];
+    double lengthSquared = 0.0;
+    double along = 0.0;
+    for (int axis = 0; axis < 3; ++axis) {
+        direction[axis] = VoxelSceneSubsurfaceAlbedo[axis] - VoxelSceneLitAlbedo[axis];
+        lengthSquared += direction[axis] * direction[axis];
+        along += (albedo[axis] - VoxelSceneLitAlbedo[axis]) * direction[axis];
+    }
+
+    const double t = rocks::math::Min(rocks::math::Max(along / lengthSquared, 0.0), 1.0);
+    double distance = 0.0;
+    for (int axis = 0; axis < 3; ++axis) {
+        distance = rocks::math::Max(
+            distance,
+            rocks::math::Abs(albedo[axis] - (VoxelSceneLitAlbedo[axis] + t * direction[axis])));
+    }
+
+    return distance;
+}
+
+// 재질 atlas를 대조한다(36.4b절 VC4a): opacity가 있는 voxel의 albedo는 장면 머티리얼 기본색(또는
+// 둘 사이·회색 대체)이고 a는 opacity, 방향 있는 법선은 대부분 축 정렬(상자 면), emissive는
+// 머티리얼 값 안이다.
+void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadback& run,
+                               const VoxelSceneViewReadback& voxel,
+                               ShadingModelSceneCheck check) noexcept {
+    const rocks::usize resolution = run.voxelSettings.brickPoolResolution;
+    const rocks::usize texels = resolution * resolution * resolution;
+    const bool sized = voxel.atlas.Size() == texels * 4 && voxel.albedo.Size() == texels * 4 &&
+                       voxel.normal.Size() == texels * 4 && voxel.emissive.Size() == texels * 8;
+    check(sized, "scene V voxel material atlases read back");
+    if (!sized) {
+        return;
+    }
+
+    // 페이지 표가 가리키는 brick만 본다(나머지 atlas 내용은 정해지지 않았다 — 장치가 0으로 채우지
+    // 않을 수 있다).
+    rocks::SystemAllocator allocator;
+    rocks::Array<rocks::uint8> assigned(allocator);
+    if (!assigned.TryResize(texels)) {
+        check(false, "scene V voxel brick mask allocates");
+        return;
+    }
+
+    for (rocks::usize texel = 0; texel < texels; ++texel) {
+        assigned[texel] = 0;
+    }
+
+    for (const rocks::uint32 brick : voxel.pageTable) {
+        if (brick == rocks::render::VoxelNoBrick) {
+            continue;
+        }
+
+        const rocks::IntVec3 origin = rocks::render::VoxelBrickOrigin(run.voxelSettings, brick);
+        for (rocks::uint32 z = 0; z < rocks::render::VoxelBrickSize; ++z) {
+            for (rocks::uint32 y = 0; y < rocks::render::VoxelBrickSize; ++y) {
+                for (rocks::uint32 x = 0; x < rocks::render::VoxelBrickSize; ++x) {
+                    assigned[((origin.z + z) * resolution + (origin.y + y)) * resolution +
+                             (origin.x + x)] = 1;
+                }
+            }
+        }
+    }
+
+    rocks::uint32 opaque = 0;
+    rocks::uint32 matched = 0;
+    rocks::uint32 fallback = 0;
+    rocks::uint32 wrong = 0;
+    rocks::uint32 directed = 0;
+    rocks::uint32 axisAligned = 0;
+    rocks::uint32 emissiveWrong = 0;
+    for (rocks::usize texel = 0; texel < texels; ++texel) {
+        if (assigned[texel] == 0 || voxel.atlas[texel * 4] == 0) {
+            continue;
+        }
+
+        ++opaque;
+        const rocks::uint8* albedo = voxel.albedo.Data() + texel * 4;
+        const double value[3] = {albedo[0] / 255.0, albedo[1] / 255.0, albedo[2] / 255.0};
+        const bool gray =
+            rocks::math::Abs(value[0] - VoxelSceneFallbackAlbedo) <= VoxelSceneAlbedoTolerance &&
+            rocks::math::Abs(value[1] - VoxelSceneFallbackAlbedo) <= VoxelSceneAlbedoTolerance &&
+            rocks::math::Abs(value[2] - VoxelSceneFallbackAlbedo) <= VoxelSceneAlbedoTolerance;
+        if (VoxelSceneAlbedoDistance(value) <= VoxelSceneAlbedoTolerance) {
+            ++matched;
+        } else if (gray) {
+            ++fallback;
+        } else {
+            if (wrong < 4) {
+                printf("    %s scene V voxel albedo texel %llu: (%u, %u, %u, %u)\n", label,
+                       static_cast<unsigned long long>(texel), albedo[0], albedo[1], albedo[2],
+                       albedo[3]);
+            }
+
+            ++wrong;
+        }
+
+        wrong += albedo[3] != voxel.atlas[texel * 4] ? 1u : 0u;
+        const rocks::uint8* normal = voxel.normal.Data() + texel * 4;
+        if (normal[3] != 0) {
+            ++directed;
+            const double n[3] = {normal[0] / 255.0 * 2.0 - 1.0, normal[1] / 255.0 * 2.0 - 1.0,
+                                 normal[2] / 255.0 * 2.0 - 1.0};
+            const double largest =
+                rocks::math::Max(rocks::math::Abs(n[0]),
+                                 rocks::math::Max(rocks::math::Abs(n[1]), rocks::math::Abs(n[2])));
+            axisAligned += largest >= VoxelSceneAxisComponent ? 1u : 0u;
+        }
+
+        rocks::uint16 halves[4];
+        memcpy(halves, voxel.emissive.Data() + texel * 8, sizeof(halves));
+        for (int channel = 0; channel < 3; ++channel) {
+            const double e = rocks::Float16{halves[channel]}.ToFloat();
+            emissiveWrong += !(e >= 0.0 && e <= VoxelSceneMaxEmissive) ? 1u : 0u;
+        }
+    }
+
+    printf("    %s scene V voxel material: opaque %u, albedo matched %u, gray %u, wrong %u, "
+           "directed normals %u (axis aligned %u), emissive out of range %u\n",
+           label, opaque, matched, fallback, wrong, directed, axisAligned, emissiveWrong);
+    check(matched >= VoxelSceneMinMaterialVoxels && wrong == 0,
+          "scene V voxel albedo is the scene material base color");
+    check(directed > 0 &&
+              axisAligned >= static_cast<rocks::uint32>(directed * VoxelSceneAxisAlignedFraction),
+          "scene V voxel normals follow the box faces");
+    check(emissiveWrong == 0, "scene V voxel emissive is the scene material emissive");
+}
+
 } // namespace
 
 void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadback& run,
@@ -158,6 +303,8 @@ void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadba
               "scene V voxel AO matches the CPU cone trace reference");
         check(occluded >= VoxelSceneMinOccluded, "scene V voxel AO occludes enough pixels");
     }
+
+    CheckVoxelMaterialAtlases(label, run, run.voxel[VoxelSceneDeferredPath], check);
 
     // 두 경로: 같은 깊이·같은 법선(GBuffer 법선과 깊이 재구성 법선이 같다)인 픽셀은 같은 AO다.
     const VoxelSceneViewReadback& forward = run.voxel[VoxelSceneForwardPath];

@@ -432,6 +432,37 @@ TEST(VoxelConeTracing_AmbientOcclusionTrace) {
     CHECK(side > down && side < up && side > 0.3);
 }
 
+// VC4a(36.4b절): slice 행렬은 brick voxel (x, y, z)의 중심을 축마다 타일 픽셀 (u, v) 중심과 slice
+// 안 깊이 0.5로 보낸다(축 X: (y, z), Y: (z, x), Z: (x, y)) — translated world 원점이 멀어도 같다.
+TEST(VoxelConeTracing_MaterialSliceMatrix) {
+    const render::VoxelConeTracingSettings settings = SmallSettings();
+    const Vec3d origin(1073741824.5, -300.0, 40.0);
+    const IntVec3 page = render::VoxelPageOf(settings, 1, origin + Vec3d(10.0, 20.0, 30.0));
+    const double voxel = render::VoxelSizeOfLevel(settings, 1);
+    const double pageSize = render::VoxelPageSizeOfLevel(settings, 1);
+    const uint32 voxelCoords[3] = {3, 7, 12};
+    bool same = true;
+    for (uint32 axis = 0; axis < render::VoxelMaterialAxisCount; ++axis) {
+        const uint32 u = voxelCoords[(axis + 1) % 3];
+        const uint32 v = voxelCoords[(axis + 2) % 3];
+        const uint32 w = voxelCoords[axis];
+        const Mat4d matrix =
+            render::VoxelSliceTranslatedWorldToClip(settings, 1, page, axis, w, origin);
+        const Vec3d world(page.x * pageSize + (voxelCoords[0] + 0.5) * voxel,
+                          page.y * pageSize + (voxelCoords[1] + 0.5) * voxel,
+                          page.z * pageSize + (voxelCoords[2] + 0.5) * voxel);
+        const Vec4d clip = Vec4d::Point(world - origin) * matrix;
+        // 픽셀 = (clip x + 1) × 8, (1 − clip y) × 8이다(16 픽셀 타일).
+        const double pixelU = (clip.x + 1.0) * 8.0;
+        const double pixelV = (1.0 - clip.y) * 8.0;
+        same = same && math::Abs(pixelU - (u + 0.5)) < 1.0e-6 &&
+               math::Abs(pixelV - (v + 0.5)) < 1.0e-6 && math::Abs(clip.z - 0.5) < 1.0e-6 &&
+               clip.w == 1.0;
+    }
+
+    CHECK(same);
+}
+
 // GI 요청은 계획 14.3절 순서에서 다음 쓸 수 있는 방식으로 내려간다: VoxelConeTracing을 쓸 수 있으면
 // Radia·RayTraced 요청이 그것이 되고, 장치가 못 하면 사유 NoDeviceSupport로 None이 된다.
 TEST(VoxelConeTracing_LoweringOrder) {

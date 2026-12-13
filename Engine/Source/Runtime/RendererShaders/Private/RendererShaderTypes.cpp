@@ -62,6 +62,9 @@ constexpr char DeferredDecalAmbientOcclusionSource[] =
     "/Engine/Private/Decal/DeferredDecalAmbientOcclusion.rsf";
 constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
 constexpr char VoxelizeSource[] = "/Engine/Private/VoxelConeTracing/Voxelize.rsf";
+constexpr char VoxelizeMaterialSource[] = "/Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf";
+constexpr char VoxelGatherMaterialSource[] =
+    "/Engine/Private/VoxelConeTracing/VoxelGatherMaterial.rsf";
 constexpr char VoxelAmbientOcclusionSource[] =
     "/Engine/Private/VoxelConeTracing/VoxelAmbientOcclusion.rsf";
 constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rsf";
@@ -273,6 +276,29 @@ constexpr shader::ShaderTypeDesc ShadowDepthVertexDesc =
     ShadowMaterialPass(ShadowDepthVertexType, "ShadowDepthVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc ShadowDepthPixelDesc =
     ShadowMaterialPass(ShadowDepthPixelType, "ShadowDepthPixel", shader::ShaderStagePixel);
+// VoxelConeTracing 재질 voxel화 타입(36.4b절 VC4a): 메시 pass 파라미터 넷 + VoxelMaterial이다.
+// 불투명· 마스크 Surface 머티리얼(기본 머티리얼 포함)이 컴파일한다.
+constexpr shader::ShaderParameterLayout VoxelMaterialPassLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelMaterialConstants>()};
+
+constexpr shader::ShaderTypeDesc VoxelMaterialPass(shader::ShaderTypeName name, StringView entry,
+                                                   uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, VoxelizeMaterialSource, entry, stage,
+                         &MaterialPassShouldCompile<&OpaquePassNeeded>, 0);
+    desc.parameterLayouts = VoxelMaterialPassLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelMaterialVertexDesc =
+    VoxelMaterialPass(VoxelMaterialVertexType, "VoxelMaterialVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc VoxelMaterialPixelDesc =
+    VoxelMaterialPass(VoxelMaterialPixelType, "VoxelMaterialPixel", shader::ShaderStagePixel);
+
 constexpr shader::ShaderTypeDesc ShadowDepthPositionOnlyVertexDesc = ShadowEnginePass(
     ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc ShadowDepthLinearPixelDesc = ShadowEnginePass(
@@ -460,6 +486,21 @@ constexpr shader::ShaderTypeDesc MakeVoxelAmbientOcclusionCompute() noexcept {
 
 constexpr shader::ShaderTypeDesc VoxelAmbientOcclusionComputeDesc =
     MakeVoxelAmbientOcclusionCompute();
+
+// 재질 모으기 CS(36.4b절 VC4a — 퍼뮤테이션 없음, 모든 형식)다.
+constexpr shader::ShaderParameterLayout VoxelGatherMaterialLayouts[] = {
+    shader::ShaderParameterLayoutOf<VoxelGatherConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelGatherParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeVoxelGatherMaterialCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        VoxelGatherMaterialComputeType, VoxelGatherMaterialSource, "VoxelGatherMaterialCompute",
+        shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VoxelGatherMaterialLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelGatherMaterialComputeDesc = MakeVoxelGatherMaterialCompute();
 
 constexpr shader::ShaderTypeDesc ScreenSpaceReflectionsTemporalPixelDesc =
     MakeScreenSpaceReflectionsTemporalPixel();
@@ -1114,6 +1155,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VoxelClearBrickComputeDesc,
                                                    &VoxelizeOpacityComputeDesc,
                                                    &VoxelAmbientOcclusionComputeDesc,
+                                                   &VoxelGatherMaterialComputeDesc,
+                                                   &VoxelMaterialVertexDesc,
+                                                   &VoxelMaterialPixelDesc,
                                                    &SingleLayerWaterCompositePixelDesc,
                                                    &RectLightAtlasFillPixelDesc,
                                                    &RectLightAtlasFilterPixelDesc,
@@ -1390,6 +1434,8 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
          ConstantBlockLifetime::PerFrame},
         {"ForwardScreenSpaceReflections",
          &shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"VoxelMaterial", &shader::ShaderParameterLayoutOf<VoxelMaterialConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

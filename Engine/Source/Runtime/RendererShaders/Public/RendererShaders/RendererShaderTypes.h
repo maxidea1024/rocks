@@ -61,6 +61,13 @@ ROCKS_SHADER_TYPE_NAME(VoxelizeOpacityComputeType, "VoxelizeOpacityCompute");
 // 형식): 픽셀마다 cone 여섯을 추적해 화면 AO를 쓴다. 파라미터 View·VoxelAmbientOcclusionPass·
 // VoxelAmbientOcclusionResources, group 8×8.
 ROCKS_SHADER_TYPE_NAME(VoxelAmbientOcclusionComputeType, "VoxelAmbientOcclusionCompute");
+// VoxelConeTracing 재질 voxel화(36.4b절 VC4a, 원문
+// /Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf): 머티리얼 타입 VS·PS(불투명·마스크 Surface
+// 머티리얼과 엔진 기본 머티리얼 — 파라미터 메시 pass 넷 + VoxelMaterial, 묶음 필수 pass 아님)와
+// 엔진 모으기 CS(VoxelGatherMaterial.rsf — group 4³)다.
+ROCKS_SHADER_TYPE_NAME(VoxelMaterialVertexType, "VoxelMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(VoxelMaterialPixelType, "VoxelMaterialPixel");
+ROCKS_SHADER_TYPE_NAME(VoxelGatherMaterialComputeType, "VoxelGatherMaterialCompute");
 // 물 반사 합성 PS(32.13절 RS9d3c, 원문 /Engine/Private/Deferred/SingleLayerWaterComposite.rsf —
 // Deferred 경로만, 파라미터 View·SingleLayerWaterComposite·SkyLight)다.
 ROCKS_SHADER_TYPE_NAME(SingleLayerWaterCompositePixelType, "SingleLayerWaterCompositePixel");

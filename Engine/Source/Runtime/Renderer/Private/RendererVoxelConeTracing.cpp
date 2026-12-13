@@ -104,6 +104,9 @@ void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& 
     for (UniquePtr<VoxelConeTracingViewState>& state : buffers.voxelViews) {
         RetireVoxelHandle(state->atlas, retired);
         RetireVoxelHandle(state->pageTable, retired);
+        for (RenderHandle& material : state->materialAtlases) {
+            RetireVoxelHandle(material, retired);
+        }
     }
 
     buffers.voxelViews.Clear();
@@ -121,6 +124,9 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
     for (UniquePtr<VoxelConeTracingViewState>& state : buffers.voxelViews) {
         state->frameAtlas = GraphTexture{};
         state->framePageTable = GraphTexture{};
+        for (GraphTexture& material : state->frameMaterial) {
+            material = GraphTexture{};
+        }
     }
 
     // 이번 프레임에 요청하지 않은 view의 상태는 버린다(UE view 상태처럼 — 다시 요청하면 새로
@@ -139,6 +145,10 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
 
         RetireVoxelHandle(state.atlas, retired);
         RetireVoxelHandle(state.pageTable, retired);
+        for (RenderHandle& material : state.materialAtlases) {
+            RetireVoxelHandle(material, retired);
+        }
+
         (void)buffers.voxelViews.TryRemoveAt(index);
     }
 
@@ -211,8 +221,14 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
             }
         }
 
+        // 재질 voxel화(36.4b절 VC4a)는 머티리얼 집합과 모으기 셰이더가 있을 때다. 한 프레임 갱신
+        // 수는 slice 대상 높이(갱신마다 타일 행 셋 × 16)가 장치 2D 한도 안이어야 한다.
+        const uint32 materialUpdateLimit =
+            voxelGatherOpen_ && project_ != nullptr
+                ? device.Caps().limits.textureSize2D / (VoxelBrickSize * VoxelSliceRowsPerUpdate)
+                : 0u;
         if (auto added = AddVoxelViewPasses(handles, graph, cache, scene, view.view.cameraLocation,
-                                            *state, imported, retired);
+                                            materialUpdateLimit, *state, imported, retired);
             !added) {
             return added;
         }
@@ -223,20 +239,31 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
 
 Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, RenderGraph& graph,
                                              PipelineCache& cache, const RenderScene& scene,
-                                             const Vec3d& camera, VoxelConeTracingViewState& state,
+                                             const Vec3d& camera, uint32 materialUpdateLimit,
+                                             VoxelConeTracingViewState& state,
                                              Array<ImportedBuffer>& imported,
                                              Array<RenderHandle>& retired) noexcept {
     const VoxelConeTracingSettings& settings = desc_.voxelConeTracing;
+    const bool materialVoxels = materialUpdateLimit > 0;
     // atlas가 없거나(처음·장치 자원이 끊김) 배치가 바뀌면 새로 만들고 clipmap을 다시 설정한다(점유
     // 페이지가 모두 dirty가 된다 — 새 atlas 내용은 voxel화 전에 읽히지 않는다).
-    bool rebuild = state.atlas.IsNull() || !SameVoxelClipmapLayout(state.settings, settings);
+    // 재질 atlas가 있는가가 지금 재질 voxel화와 다르면(머티리얼 집합이 붙거나 떨어짐) 다시 만든다.
+    bool rebuild = state.atlas.IsNull() || !SameVoxelClipmapLayout(state.settings, settings) ||
+                   state.materialAtlases[0].IsNull() == materialVoxels;
     if (!rebuild) {
         auto atlasState = handles.State(state.atlas);
         rebuild = !atlasState || atlasState.Value() != RenderResourceState::Ready;
+        for (const RenderHandle material : state.materialAtlases) {
+            if (!rebuild && !material.IsNull()) {
+                auto materialState = handles.State(material);
+                rebuild = !materialState || materialState.Value() != RenderResourceState::Ready;
+            }
+        }
     }
 
-    // 옛 handle 둘을 넘길 자리를 그래프에 무엇을 더하기 전에 잡는다.
-    if (auto reserved = retired.TryEnsureCapacity(retired.Size() + 2); !reserved) {
+    // 옛 handle(atlas·페이지 표·재질 셋)을 넘길 자리를 그래프에 무엇을 더하기 전에 잡는다.
+    if (auto reserved = retired.TryEnsureCapacity(retired.Size() + 2 + VoxelMaterialAtlasCount);
+        !reserved) {
         return reserved;
     }
 
@@ -302,14 +329,23 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
     }
 
     state.seenSceneFrame = scene.LastFrame();
-    state.clipmap.TakeUpdates(settings.brickUpdatesPerFrame, state.updates);
+    state.clipmap.TakeUpdates(materialVoxels
+                                  ? math::Min(settings.brickUpdatesPerFrame, materialUpdateLimit)
+                                  : settings.brickUpdatesPerFrame,
+                              state.updates);
     // 이번 프레임 atlas(처음이면 새로 만들어 끝에 export, 아니면 import해 이어 쓴다)다. 새로 만들
     // 차례인데 voxel화할 페이지가 없으면(점유 없음) 만들지 않는다(쓰지 않은 텍스처를 내보내지
     // 않는다 — 다음 프레임에 다시 본다).
     GraphTexture atlas;
     const bool voxelize = !state.updates.IsEmpty();
+    GraphTexture materials[VoxelMaterialAtlasCount] = {};
+    static constexpr const char* MaterialAtlasNames[VoxelMaterialAtlasCount] = {
+        "VoxelAlbedoAtlas", "VoxelNormalAtlas", "VoxelEmissiveAtlas"};
     if (rebuild && !voxelize) {
         RetireVoxelHandle(state.atlas, retired);
+        for (RenderHandle& material : state.materialAtlases) {
+            RetireVoxelHandle(material, retired);
+        }
     } else if (rebuild) {
         auto created = graph.CreateTexture(VoxelBrickAtlasDesc(settings), "VoxelBrickAtlas");
         if (!created) {
@@ -317,6 +353,15 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
 
         atlas = created.Value();
+        for (uint32 index = 0; materialVoxels && index < VoxelMaterialAtlasCount; ++index) {
+            auto material = graph.CreateTexture(VoxelMaterialAtlasDesc(settings, index),
+                                                MaterialAtlasNames[index]);
+            if (!material) {
+                return Result<void>::Failure(material.Error());
+            }
+
+            materials[index] = material.Value();
+        }
     } else {
         auto importedAtlas = graph.ImportTexture(state.atlas, "VoxelBrickAtlas");
         if (!importedAtlas) {
@@ -324,6 +369,15 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
 
         atlas = importedAtlas.Value();
+        for (uint32 index = 0; materialVoxels && index < VoxelMaterialAtlasCount; ++index) {
+            auto material =
+                graph.ImportTexture(state.materialAtlases[index], MaterialAtlasNames[index]);
+            if (!material) {
+                return Result<void>::Failure(material.Error());
+            }
+
+            materials[index] = material.Value();
+        }
     }
 
     // 갱신 페이지마다 brick clear와 겹친 행의 voxel화 section이다.
@@ -470,6 +524,10 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
     state.pageTable = exportedTable.Value();
     state.framePageTable = pageTable.Value();
     state.frameAtlas = voxelize || !rebuild ? atlas : GraphTexture{};
+    for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
+        state.frameMaterial[index] = materials[index];
+    }
+
     if (rebuild && voxelize) {
         auto exportedAtlas = graph.ExportTexture(atlas);
         if (!exportedAtlas) {
@@ -478,6 +536,18 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
 
         RetireVoxelHandle(state.atlas, retired);
         state.atlas = exportedAtlas.Value();
+        // 재질 atlas는 같은 그래프의 모으기 pass가 쓴다(AddScenePasses — 머티리얼 pass 기록 뒤).
+        for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
+            RetireVoxelHandle(state.materialAtlases[index], retired);
+            if (materialVoxels) {
+                auto exportedMaterial = graph.ExportTexture(materials[index]);
+                if (!exportedMaterial) {
+                    return Result<void>::Failure(exportedMaterial.Error());
+                }
+
+                state.materialAtlases[index] = exportedMaterial.Value();
+            }
+        }
     }
 
     return Result<void>::Success();
@@ -550,6 +620,47 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     return Result<void>::Success();
 }
 
+Result<void> RendererGpu::BuildVoxelMaterialBatches(
+    const RenderScene& scene, const GpuScene& gpuScene, const VoxelConeTracingViewState& state,
+    Array<uint32>& indices, Array<InstanceBatch>& batches, Array<uint32>& ranges) noexcept {
+    Array<uint32> rows(*allocator_);
+    const uint32 rowCount = scene.RowCount();
+    for (const VoxelPageUpdate& update : state.updates) {
+        rows.Clear();
+        const VoxelBounds page = VoxelPageBounds(state.settings, update.level, update.page);
+        for (uint32 row = 0; row < rowCount && row < state.rows.Size(); ++row) {
+            if (state.rows[row].tracked && VoxelBoundsOverlap(state.rows[row].bounds, page)) {
+                if (auto pushed = rows.TryPushBack(row); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        const uint32 begin = static_cast<uint32>(batches.Size());
+        auto appended =
+            AppendInstanceBatches(scene, gpuScene, rows.View(), MeshPass::BasePass,
+                                  DefaultMaxInstanceIndices, *allocator_, indices, batches);
+        if (!appended) {
+            return Result<void>::Failure(appended.Error());
+        }
+
+        if (appended.Value() != 0 && !voxelBatchLimitReported_) {
+            voxelBatchLimitReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Voxel material batches skipped {Count} draws over the instance index "
+                         "limit; those voxels use gray albedo",
+                         appended.Value());
+        }
+
+        if (!ranges.TryPushBack(begin) ||
+            !ranges.TryPushBack(static_cast<uint32>(batches.Size()))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 IndirectLightingCaps
 RendererGpu::IndirectLightingCapsFor(const graphics::Device& device) const noexcept {
     IndirectLightingCaps caps;
@@ -566,6 +677,10 @@ RendererGpu::VoxelConeTracingInfo RendererGpu::LatestVoxelConeTracing(RenderScen
             if (state->view == view) {
                 info.atlas = state->atlas;
                 info.pageTable = state->pageTable;
+                for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
+                    info.materialAtlases[index] = state->materialAtlases[index];
+                }
+
                 info.clipmap = &state->clipmap;
                 info.updates = state->updates.View();
                 info.sectionCount = state->sectionCount;

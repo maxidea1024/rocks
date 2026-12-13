@@ -214,6 +214,37 @@ bool SameVoxelClipmapLayout(const VoxelConeTracingSettings& a,
            a.pagesPerAxis == b.pagesPerAxis && a.brickPoolResolution == b.brickPoolResolution;
 }
 
+Mat4d VoxelSliceTranslatedWorldToClip(const VoxelConeTracingSettings& settings, uint32 level,
+                                      const IntVec3& page, uint32 axis, uint32 slice,
+                                      const Vec3d& translatedOrigin) noexcept {
+    const double voxel = VoxelSizeOfLevel(settings, level);
+    const double pageSize = VoxelPageSizeOfLevel(settings, level);
+    // brick voxel 좌표 q = (translated + 원점 − 페이지 최소) / voxel 크기다.
+    const double offset[3] = {(translatedOrigin.x - page.x * pageSize) / voxel,
+                              (translatedOrigin.y - page.y * pageSize) / voxel,
+                              (translatedOrigin.z - page.z * pageSize) / voxel};
+    // (u, v, w) 축 번호다.
+    const int32 u = static_cast<int32>((axis + 1) % VoxelMaterialAxisCount);
+    const int32 v = static_cast<int32>((axis + 2) % VoxelMaterialAxisCount);
+    const int32 w = static_cast<int32>(axis % VoxelMaterialAxisCount);
+    const double half = static_cast<double>(VoxelBrickSize) * 0.5;
+    Mat4d result;
+    for (int32 row = 0; row < 4; ++row) {
+        for (int32 column = 0; column < 4; ++column) {
+            result.At(row, column) = 0.0;
+        }
+    }
+
+    result.At(u, 0) = 1.0 / (half * voxel);
+    result.At(3, 0) = offset[u] / half - 1.0;
+    result.At(v, 1) = -1.0 / (half * voxel);
+    result.At(3, 1) = 1.0 - offset[v] / half;
+    result.At(w, 2) = 1.0 / voxel;
+    result.At(3, 2) = offset[w] - static_cast<double>(slice);
+    result.At(3, 3) = 1.0;
+    return result;
+}
+
 void VoxelConeDirections(const Vec3d& normal, Vec3d (&directions)[VoxelConeCount],
                          double (&weights)[VoxelConeCount]) noexcept {
     // Duff 2017 branchless ONB(셰이더와 같은 식)다.

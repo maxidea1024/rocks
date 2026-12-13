@@ -40,6 +40,18 @@ namespace rocks::render {
 // brick atlas(r = opacity — 36.2절)와 페이지 표(brick 번호 또는 VoxelNoBrick)의 형식이다.
 inline constexpr graphics::PixelFormat VoxelBrickAtlasFormat = graphics::PixelFormat::RGBA8Unorm;
 inline constexpr graphics::PixelFormat VoxelPageTableFormat = graphics::PixelFormat::R32Uint;
+// 재질 atlas 셋(36.4b절 VC4a — 같은 pool 배치·brick 번호): albedo(rgb, a = opacity)·법선(xyz × 0.5
+// + 0.5, a = 방향 있음)·emissive와 slice 대상(가산 합) 형식이다.
+inline constexpr uint32 VoxelMaterialAtlasCount = 3;
+inline constexpr uint32 VoxelAlbedoAtlas = 0;
+inline constexpr uint32 VoxelNormalAtlas = 1;
+inline constexpr uint32 VoxelEmissiveAtlas = 2;
+inline constexpr graphics::PixelFormat VoxelMaterialAtlasFormats[VoxelMaterialAtlasCount] = {
+    graphics::PixelFormat::RGBA8Unorm, graphics::PixelFormat::RGBA8Unorm,
+    graphics::PixelFormat::RGBA16Float};
+inline constexpr graphics::PixelFormat VoxelSliceFormat = graphics::PixelFormat::RGBA16Float;
+// slice 대상 한 변의 타일 수(slice 16개 — 열)와 갱신 하나의 타일 행 수(축 셋)다.
+inline constexpr uint32 VoxelSliceRowsPerUpdate = 3;
 
 // 열린 voxel화 CS 둘(clear·opacity)이다.
 struct VoxelizeShaders {
@@ -91,6 +103,8 @@ struct VoxelConeTracingViewState {
     VoxelClipmap clipmap;
     RenderHandle atlas;
     RenderHandle pageTable;
+    // 재질 atlas 셋(36.4b절 VC4a — 머티리얼 집합과 모으기 셰이더가 있을 때만, 아니면 null)이다.
+    RenderHandle materialAtlases[VoxelMaterialAtlasCount];
     Array<VoxelRowState> rows;
     // 마지막으로 본 장면 적용 프레임(RenderScene::LastFrame)이다.
     uint64 seenSceneFrame = 0;
@@ -101,11 +115,37 @@ struct VoxelConeTracingViewState {
     // 값은 프레임 시작에 지운다).
     GraphTexture frameAtlas;
     GraphTexture framePageTable;
+    GraphTexture frameMaterial[VoxelMaterialAtlasCount];
     // 프레임마다 다시 쓰는 작업 목록이다.
     Array<VoxelBounds> occupied;
     Array<VoxelizeSection> sections;
     Array<IntVec3> origins;
 };
+
+// 열린 재질 모으기 CS다(36.4b절 VC4a).
+struct VoxelGatherShaders {
+    uint32 entry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> resources;
+};
+
+// 재질 atlas 하나의 텍스처 기술이다(3D pool³, Storage).
+ROCKS_RENDERER_API graphics::TextureDesc
+VoxelMaterialAtlasDesc(const VoxelConeTracingSettings& settings, uint32 index) noexcept;
+
+// 엔진 집합에서 재질 모으기 CS를 연다. 실패: 셰이더가 없음(옛 쿠킹) NotFound — 로그 없음, 자원
+// 지도를 만들 수 없음 — Log Error와 그 오류.
+ROCKS_RENDERER_API Result<void> OpenVoxelGather(Allocator& allocator, ShaderSet& shaders,
+                                                VoxelGatherShaders& out) noexcept;
+
+// 재질 모으기 pass 하나를 넣는다(갱신 u마다 dispatch — brick 원점 brickOrigins[u], slice 대상 행
+// 3u·3u + 1·3u + 2). slices는 VoxelizeMaterial MRT 셋, opacity는 brick atlas, materials는 재질
+// atlas 셋이다. 실패: 열리지 않음·빈 목록 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<void>
+AddVoxelGatherMaterialPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                           const VoxelGatherShaders& opened, const GraphTexture (&slices)[3],
+                           GraphTexture opacity,
+                           const GraphTexture (&materials)[VoxelMaterialAtlasCount],
+                           Span<const IntVec3> brickOrigins, uint32* bindFailures) noexcept;
 
 // 열린 voxel AO CS다(36.4a절 VC3b).
 struct VoxelAmbientOcclusionShaders {

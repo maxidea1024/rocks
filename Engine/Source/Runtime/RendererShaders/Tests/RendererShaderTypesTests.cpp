@@ -88,7 +88,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // rect light atlas 채우기·필터 PS 둘(32.14.5절 RS9e2c — 두 경로)과 광원 profile atlas 채우기 PS
     // 하나(32.14.6절 RS9e3), 광원 함수 atlas slot PS(32.14.7절 RS9e4), SSR PS·SSR 시간 필터
     // PS(34.2절 RS10b·RS10c)가 더해졌다.
-    REQUIRE(types.Size() == 97);
+    REQUIRE(types.Size() == 100);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -345,7 +345,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize RectLightAtlasTypeCount = 2;
         constexpr usize LightProfileAtlasTypeCount = 1;
         // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
-        constexpr usize VoxelizeTypeCount = 3;
+        constexpr usize VoxelizeTypeCount = 4;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
         REQUIRE(combinations.Size() ==
                 5 + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
@@ -698,7 +698,8 @@ TEST(RendererShaders_MaterialFilterTable) {
 
 // 쿠킹 렌더 경로 집합(형식 사실 renderPaths — 25.2절)이 base pass 타입을 고른다: ForwardPlus면
 // ForwardOpaque 둘, Deferred면 GBuffer 둘, 둘 다면 넷이고 depth pass는 경로와 무관하게 traits가
-// 정한다. 엔진 기본 머티리얼은 집합 안 경로의 타입 전부(투명 둘 포함 — 28.3절)다.
+// 정한다. 경로와 무관한 voxel 재질 둘(36.4b절 VC4a — 불투명·마스크)이 더해진다. 엔진 기본
+// 머티리얼은 집합 안 경로의 타입 전부(투명 둘 포함 — 28.3절)다.
 // ShaderTypeAvailableInFormat이 같은 판정이다.
 TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
     MaterialShaderTraits unlit(manager_test::TestAllocator());
@@ -711,16 +712,23 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
 
     const struct {
         uint32 renderPaths;
-        const char* unlitTypes[4];
+        const char* unlitTypes[6];
         usize unlitCount;
         usize defaultCount;
     } cases[] = {
-        {shader::ShaderRenderPathForwardPlus, {"ForwardOpaqueVertex", "ForwardOpaquePixel"}, 2, 10},
-        {shader::ShaderRenderPathDeferred, {"GBufferVertex", "GBufferPixel"}, 2, 10},
-        {shader::AllShaderRenderPaths,
-         {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel"},
+        {shader::ShaderRenderPathForwardPlus,
+         {"ForwardOpaqueVertex", "ForwardOpaquePixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         12}};
+         12},
+        {shader::ShaderRenderPathDeferred,
+         {"GBufferVertex", "GBufferPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
+         4,
+         12},
+        {shader::AllShaderRenderPaths,
+         {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
+          "VoxelMaterialVertex", "VoxelMaterialPixel"},
+         6,
+         14}};
     constexpr uint64 Bundle = 7;
     for (const auto& expected : cases) {
         shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
