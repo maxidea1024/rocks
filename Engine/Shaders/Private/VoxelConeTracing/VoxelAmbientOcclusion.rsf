@@ -1,6 +1,7 @@
 // VoxelConeTracing voxel AO CS다(Docs/Design/Renderer 36.4a절 VC3b — 모드 0). 픽셀마다 깊이로 translated world 위치를,
 // GBuffer A(Deferred) 또는 깊이 재구성(Forward+ — 30.4절 RS7c2와 같은 이웃 규칙)으로 법선을 얻어 cone 여섯을 추적하고,
 // 화면 AO = V × lerp(1, 입력 AO, ssaoAmount)를 쓴다(CE SSAOAmount). 하늘(깊이 0 — reversed-Z)은 V = 1이다.
+// 볼륨 모드(options.z = 격자 X — 36.4e절 VC7a)는 반투명 GI 볼륨 셀마다 축 cone 여섯의 irradiance를 irradiance 대상에 쓴다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VoxelAmbientOcclusionConstants.rsh"
@@ -13,6 +14,7 @@
 #define VOXEL_TRACE_FALLOFF VoxelAmbientOcclusionPass.trace.z
 #define VOXEL_TRACE_RADIANCE 1
 #include "/Engine/Private/VoxelConeTracing/VoxelConeTrace.rsh"
+#include "/Engine/Private/VoxelConeTracing/VoxelTranslucencyVolume.rsh"
 
 // 법선 출처 표지(VoxelAmbientOcclusionPass.grid.w)다.
 static const uint VoxelNormalFromDepth = 1u;
@@ -53,10 +55,30 @@ float3 VoxelReconstructNormal(int2 pixel, int2 maximum) {
     return cross(rightVector, downVector);
 }
 
+// 반투명 볼륨 셀 하나(36.4e절 VC7a)다: 셀 중심은 화면 픽셀 viewRectMin + (x + ½, y + ½) × 32를 지나는 view 광선 위 깊이
+// sliceDepth(s + ½)의 점(device Z 1과 0.5 두 점을 view 깊이로 보간 — 원근·직교 공용)이다.
+void VoxelTranslucencyVolumeCell(uint2 id, uint gridX) {
+    const uint slice = id.x / gridX;
+    const float2 cell = float2(float(id.x - slice * gridX), float(id.y));
+    const float2 sv = viewRectMin + (cell + 0.5) * VoxelTranslucencyPixelSize;
+    const float depth = VoxelTranslucencySliceDepth(float(slice) + 0.5);
+    const float3 nearPoint = VoxelSvPositionToTranslatedWorld(sv, 1.0);
+    const float3 farPoint = VoxelSvPositionToTranslatedWorld(sv, 0.5);
+    const float nearDepth = mul(float4(nearPoint, 1.0), translatedWorldToView).z;
+    const float farDepth = mul(float4(farPoint, 1.0), translatedWorldToView).z;
+    const float3 position = nearPoint + (farPoint - nearPoint) * ((depth - nearDepth) / (farDepth - nearDepth));
+    voxelIrradianceTarget[int2(id)] = float4(VoxelTraceTranslucencyIrradiance(position), 0.0);
+}
+
 [numthreads(8, 8, 1)]
 void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
     const uint4 rect = VoxelAmbientOcclusionPass.viewRect;
     if (id.x >= rect.z || id.y >= rect.w) {
+        return;
+    }
+
+    if (VoxelAmbientOcclusionPass.options.z != 0u) {
+        VoxelTranslucencyVolumeCell(id.xy, VoxelAmbientOcclusionPass.options.z);
         return;
     }
 

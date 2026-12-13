@@ -19,6 +19,7 @@ namespace {
 TraceScopeName VoxelClearBricksPassName("Renderer.VoxelClearBricks");
 TraceScopeName VoxelizeOpacityPassName("Renderer.VoxelizeOpacity");
 TraceScopeName VoxelAmbientOcclusionPassName("Renderer.VoxelAmbientOcclusion");
+TraceScopeName VoxelTranslucencyVolumePassName("Renderer.VoxelTranslucencyVolume");
 TraceScopeName VoxelGatherMaterialPassName("Renderer.VoxelGatherMaterial");
 TraceScopeName VoxelInjectLightPassName("Renderer.VoxelInjectLight");
 constexpr char VoxelRadianceTargetName[] = "voxelRadianceAtlas";
@@ -936,8 +937,87 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         return Result<VoxelAmbientOcclusionOutputs>::Failure(added.Error());
     }
 
-    return Result<VoxelAmbientOcclusionOutputs>::Success(
-        VoxelAmbientOcclusionOutputs{output.Value(), irradiance.Value(), specular.Value()});
+    VoxelAmbientOcclusionOutputs outputs{output.Value(), irradiance.Value(), specular.Value(),
+                                         GraphTexture{}};
+    // 반투명 GI 볼륨(36.4e절 VC7a)은 같은 pipeline의 볼륨 모드(options.z = 격자 X) dispatch다.
+    // AO·반사 대상은 쓰지 않는 1×1 자리다.
+    const IntVec2 grid = VoxelTranslucencyGridSize(inputs.renderSize);
+    if (inputs.translucencyVolume && traceRadiance && grid.x > 0 && grid.y > 0) {
+        graphics::TextureDesc volumeDesc;
+        volumeDesc.width = static_cast<uint32>(grid.x) * VoxelTranslucencySliceCount;
+        volumeDesc.height = static_cast<uint32>(grid.y);
+        volumeDesc.format = graphics::PixelFormat::RGBA16Float;
+        volumeDesc.usage = graphics::TextureUsage::Storage;
+        graphics::TextureDesc unusedDesc;
+        unusedDesc.width = 1;
+        unusedDesc.height = 1;
+        unusedDesc.format = graphics::PixelFormat::RGBA8Unorm;
+        unusedDesc.usage = graphics::TextureUsage::Storage;
+        graphics::TextureDesc unusedHalfDesc = unusedDesc;
+        unusedHalfDesc.format = graphics::PixelFormat::RGBA16Float;
+        auto volume = graph.CreateTexture(volumeDesc, "VoxelTranslucencyVolume");
+        auto unusedOcclusion = graph.CreateTexture(unusedDesc, "VoxelTranslucencyUnusedOcclusion");
+        auto unusedSpecular =
+            graph.CreateTexture(unusedHalfDesc, "VoxelTranslucencyUnusedSpecular");
+        if (!volume || !unusedOcclusion || !unusedSpecular) {
+            return Result<VoxelAmbientOcclusionOutputs>::Failure(
+                !volume ? volume.Error()
+                        : (!unusedOcclusion ? unusedOcclusion.Error() : unusedSpecular.Error()));
+        }
+
+        auto volumeWrite = graph.CreateTextureView(volume.Value(), writeDesc);
+        auto occlusionWrite = graph.CreateTextureView(unusedOcclusion.Value(), writeDesc);
+        auto unusedSpecularWrite = graph.CreateTextureView(unusedSpecular.Value(), writeDesc);
+        VoxelAmbientOcclusionParameters* volumeParameters =
+            graph.AllocateParameters<VoxelAmbientOcclusionParameters>();
+        if (!volumeWrite || !occlusionWrite || !unusedSpecularWrite ||
+            volumeParameters == nullptr) {
+            return Result<VoxelAmbientOcclusionOutputs>::Failure(
+                !volumeWrite           ? volumeWrite.Error()
+                : !occlusionWrite      ? occlusionWrite.Error()
+                : !unusedSpecularWrite ? unusedSpecularWrite.Error()
+                                       : ErrorCode::OutOfMemory);
+        }
+
+        *volumeParameters = *parameters;
+        volumeParameters->voxelOcclusionTarget.view = occlusionWrite.Value();
+        volumeParameters->voxelIrradianceTarget.view = volumeWrite.Value();
+        volumeParameters->voxelSpecularTarget.view = unusedSpecularWrite.Value();
+        VoxelAmbientOcclusionRecord volumeRecord = record;
+        volumeRecord.parameters = volumeParameters;
+        volumeRecord.constants.viewRect = {0u, 0u, volumeDesc.width, volumeDesc.height};
+        volumeRecord.constants.options = {1u, 0u, static_cast<uint32>(grid.x), 0u};
+        volumeRecord.groups =
+            ComputeGroupCount{(volumeDesc.width + VoxelAmbientOcclusionGroupSide - 1) /
+                                  VoxelAmbientOcclusionGroupSide,
+                              (volumeDesc.height + VoxelAmbientOcclusionGroupSide - 1) /
+                                  VoxelAmbientOcclusionGroupSide,
+                              1u};
+        GraphPassAccesses volumeAccesses(graph);
+        volumeAccesses.Texture(inputs.depth, graphics::ResourceAccess::SrvCompute)
+            .Texture(parameters->voxelGBufferA.texture, graphics::ResourceAccess::SrvCompute)
+            .Texture(inputs.inputOcclusion, graphics::ResourceAccess::SrvCompute)
+            .Texture(atlas, graphics::ResourceAccess::SrvCompute)
+            .Texture(inputs.pageTable, graphics::ResourceAccess::SrvCompute)
+            .BufferView(levelsRead.Value(), graphics::ResourceAccess::SrvCompute)
+            .TextureView(occlusionWrite.Value(), graphics::ResourceAccess::UavCompute)
+            .Texture(radiance, graphics::ResourceAccess::SrvCompute)
+            .TextureView(volumeWrite.Value(), graphics::ResourceAccess::UavCompute)
+            .Texture(parameters->voxelGBufferB.texture, graphics::ResourceAccess::SrvCompute)
+            .TextureView(unusedSpecularWrite.Value(), graphics::ResourceAccess::UavCompute);
+        auto volumeAdded = graph.AddPass(VoxelTranslucencyVolumePassName, GraphPassKind::Compute,
+                                         GraphPassFlags::None, volumeAccesses,
+                                         [volumeRecord](GraphPassContext& pass) noexcept {
+                                             ExecuteVoxelAmbientOcclusion(pass, volumeRecord);
+                                         });
+        if (!volumeAdded) {
+            return Result<VoxelAmbientOcclusionOutputs>::Failure(volumeAdded.Error());
+        }
+
+        outputs.translucencyVolume = volume.Value();
+    }
+
+    return Result<VoxelAmbientOcclusionOutputs>::Success(outputs);
 }
 
 Result<GraphTexture> CreateVoxelIrradianceBlack(RenderGraph& graph) noexcept {

@@ -191,6 +191,23 @@ float VoxelTraceAmbientOcclusion(float3 position, float3 normal) {
     return VoxelTraceAmbientOcclusionLight(position, normal, irradiance);
 }
 
+// 반투명 볼륨 셀의 확산 irradiance다(36.4e절 VC7a — CPU TraceVoxelTranslucencyIrradiance): 축 cone 여섯(+X, −X, +Y,
+// −Y, +Z, −Z — 원점 이동 없음)의 radiance 합 × π / 6이다.
+float3 VoxelTraceTranslucencyIrradiance(float3 position) {
+    float3 gathered = float3(0.0, 0.0, 0.0);
+    [unroll] for (uint axis = 0u; axis < VoxelTraceConeCount; ++axis) {
+        const float sign = (axis & 1u) != 0u ? -1.0 : 1.0;
+        const uint component = axis >> 1;
+        const float3 direction =
+            float3(component == 0u ? sign : 0.0, component == 1u ? sign : 0.0, component == 2u ? sign : 0.0);
+        float3 light = float3(0.0, 0.0, 0.0);
+        VoxelTraceConeLight(position, direction, light);
+        gathered += light;
+    }
+
+    return gathered * (Pi / float(VoxelTraceConeCount));
+}
+
 // voxel 광선 가시성이다(36.4b절 VC4b — CPU VoxelLightVisibility와 같은 규칙): position(voxel 중심)에서 방향 direction(광원
 // 쪽 단위 벡터)으로 1 voxel부터(축 방향은 voxel 중심을 표본 — 한 겹 가림도 막힌다) voxel 하나씩 같은 단계 opacity를 누적하고, distance를 넘거나 창 밖이거나 불투명(0.99)이면
 // 끝난다(64 걸음 상한). 1 − 누적 α다.

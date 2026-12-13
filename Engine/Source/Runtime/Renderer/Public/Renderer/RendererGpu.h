@@ -267,6 +267,8 @@ struct RendererSceneOutput {
     GraphTexture screenIndirectIrradiance{};
     // voxel 반사(36.4d절 VC6 — 시험 readback, 모드 2 Deferred view만)다.
     GraphTexture screenVoxelSpecular{};
+    // 반투명 GI 볼륨(36.4e절 VC7a — 시험 readback, 모드 ≥ 1·볼륨 켬 view만, 아니면 null)이다.
+    GraphTexture voxelTranslucencyVolume{};
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
@@ -833,14 +835,13 @@ private:
     // V × lerp(1, screen, ssaoAmount)). capture face view, 그 view의 voxel 상태가 없음(장치 능력·
     // 셰이더 없음 — 그쪽이 알린다)은 그대로 둔다. Forward+ prepass 끔은 Info 한 번, voxel AO
     // 셰이더 없음은 Error 한 번이다.
-    Result<void> AddVoxelAmbientOcclusion(RenderGraph& graph, PipelineCache& cache,
-                                          SceneBuffers& buffers, const RenderViewResult& view,
-                                          bool deferred, bool prepass,
-                                          const SharedConstantBindings& bindings,
-                                          GraphTexture depth, GraphTexture gbufferA,
-                                          GraphTexture gbufferB, GraphTexture white,
-                                          GraphTexture& screen, GraphTexture& irradiance,
-                                          GraphTexture& specular) noexcept;
+    Result<void>
+    AddVoxelAmbientOcclusion(RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers,
+                             const RenderViewResult& view, bool deferred, bool prepass,
+                             const SharedConstantBindings& bindings, GraphTexture depth,
+                             GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture white,
+                             GraphTexture& screen, GraphTexture& irradiance, GraphTexture& specular,
+                             GraphTexture& translucencyVolume) noexcept;
     // view 상태의 페이지 표 모든 brick에 직접광을 주입한다(36.4b절 VC4b — 매 프레임, radiance atlas
     // export·직전 것 retire). brick이 없으면 아무것도 하지 않는다.
     Result<void> AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,

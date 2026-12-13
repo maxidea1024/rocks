@@ -6428,6 +6428,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         // 장면 V 직접광 프레임 export다(Forward+·Deferred 깊이, Deferred GBuffer A,
         // Forward+·Deferred 화면 irradiance — 36.4b절 VC4c).
         render::RenderHandle voxelDirectExports[7] = {};
+        // 장면 V 직접광 프레임 Deferred 반투명 GI 볼륨(36.4e절 VC7a)이다.
+        render::RenderHandle voxelTranslucencyExport{};
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -6604,6 +6606,18 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     }
 
                     Check(ok, "scene V direct frame depth, GBuffer A and irradiance export");
+                    // 반투명 GI 볼륨(36.4e절 VC7a)은 모드 ≥ 1·볼륨 켬일 때만 있다.
+                    const bool volumeExpected = out.voxelSettings.integrationMode >= 1 &&
+                                                out.voxelSettings.translucencyVolume;
+                    const render::GraphTexture volume = deferredOutput->voxelTranslucencyVolume;
+                    Check(volume.IsNull() != volumeExpected,
+                          "scene V translucency volume exists only when it is turned on");
+                    if (ok && !volume.IsNull()) {
+                        auto handle = graph.ExportTexture(volume);
+                        ok = handle.IsOk();
+                        voxelTranslucencyExport = handle ? handle.Value() : render::RenderHandle{};
+                        Check(ok, "scene V translucency volume export");
+                    }
                 }
 
                 // 장면 V(36.4a절 VC3b): 마지막 프레임의 깊이·GBuffer A·화면 AO다.
@@ -6814,6 +6828,25 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                              out.voxel[VoxelSceneDeferredPath].specular);
             Check(directRead, "scene V direct frame irradiance reads back");
             VoxelSceneViewReadback& voxel = out.voxel[VoxelSceneDeferredPath];
+            if (!voxelTranslucencyExport.IsNull()) {
+                voxel.translucencyGrid = IntVec2(0, 0);
+                for (const render::RenderViewResult& result : renderer.Views()) {
+                    if (result.view.id == views[ShadingModelDeferredView].id &&
+                        !result.reflectionCapture && !result.skyLightCapture) {
+                        voxel.translucencyGrid =
+                            render::VoxelTranslucencyGridSize(result.view.renderSize);
+                    }
+                }
+
+                const usize volumeBytes = static_cast<usize>(voxel.translucencyGrid.x) *
+                                          render::VoxelTranslucencySliceCount *
+                                          voxel.translucencyGrid.y * 8;
+                const bool volumeRead =
+                    volumeBytes != 0 && ReadExported(device, handles, voxelTranslucencyExport,
+                                                     volumeBytes, voxel.translucencyVolume);
+                Check(volumeRead, "scene V translucency volume reads back");
+            }
+
             const render::RendererGpu::VoxelConeTracingInfo info =
                 gpu.LatestVoxelConeTracing(sceneId, views[ShadingModelDeferredView].id);
             const usize resolution = out.voxelSettings.brickPoolResolution;
@@ -6917,6 +6950,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 RetireHandle(device, handles, handle, removals);
             }
         }
+
+        RetireHandle(device, handles, voxelTranslucencyExport, removals);
 
         if (!contactDepthExport.IsNull()) {
             RetireHandle(device, handles, contactDepthExport, removals);
@@ -11656,6 +11691,32 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
                                                    ContactShadowTranslucentBackgroundCount),
                          false, false, removals, *reflections);
     CheckVoxelSpecularScene(name, *reflections, *run, &Check);
+    // 반투명 GI 볼륨(36.4e절 VC7a): 장면 T 반투명 판(카메라를 보는 Additive 세로 판)을 더한 모드 1
+    // run을 볼륨 켬·끔으로 그린다.
+    if (content.materials[static_cast<uint32>(TestMaterial::TranslucentContactOff)] == nullptr) {
+        Check(false, "the test content has the scene V translucent slab material");
+        return;
+    }
+
+    UniquePtr<ShadingModelSceneReadback> volumeOn = NewSceneReadback(allocator);
+    volumeOn->kind = ShadingModelSceneKind::VoxelConeTracing;
+    volumeOn->voxelSettings = run->voxelSettings;
+    volumeOn->voxelSettings.translucencyVolume = true;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount + 1),
+                         false, false, removals, *volumeOn);
+    UniquePtr<ShadingModelSceneReadback> volumeOff = NewSceneReadback(allocator);
+    volumeOff->kind = ShadingModelSceneKind::VoxelConeTracing;
+    volumeOff->voxelSettings = run->voxelSettings;
+    volumeOff->voxelSettings.translucencyVolume = false;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount + 1),
+                         false, false, removals, *volumeOff);
+    CheckVoxelTranslucencyVolume(name, *volumeOn, *volumeOff, *run, &Check);
 }
 
 // 장면 T(contact shadow — 34.2절 RS10e2)를 그려 대조한다: 광원 끈 판·contact 끈 판(길이 0)과 화면

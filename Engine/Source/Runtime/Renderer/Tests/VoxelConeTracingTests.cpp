@@ -1,4 +1,5 @@
 #include <Core/Containers/Array.h>
+#include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/MatrixFactory.h>
@@ -8,6 +9,7 @@
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/VoxelConeTracing.h>
 #include <TestSupport/Test.h>
+#include <string.h>
 
 // VC1 VoxelConeTracing 시험이다(Docs/Design/Renderer 36.2절 — CRYENGINE SVOTI 16³ brick·거리 LOD·
 // 프레임당 brick 갱신 예산을 카메라 중심 clipmap으로): 설정 검사, brick 수·단계 크기·페이지 좌표,
@@ -561,6 +563,99 @@ TEST(VoxelConeTracing_LoweringOrder) {
     resolved = render::ResolveIndirectLightingMethods(post, render::IndirectLightingCaps{});
     CHECK(resolved.gi == DynamicGiMethod::None &&
           resolved.giLowering == IndirectLightingLowering::NotImplemented);
+}
+
+// VC7a(36.4e절): 반투명 볼륨 froxel 격자는 slice(z) = log2(z × 0.01 + 1) × 4(끝 거리 8000 cm →
+// 26)이고 역함수와 왕복한다. 격자는 ceil(크기 / 32)다. 셀 irradiance는 축 cone 여섯의 radiance 합 ×
+// π / 6이라 아래만 radiance 바닥이면 −Z cone 하나의 몫이다.
+TEST(VoxelConeTracing_TranslucencyVolume) {
+    CHECK(render::VoxelTranslucencySliceOf(0.0) == 0.0);
+    CHECK(math::Abs(render::VoxelTranslucencySliceDepth(4.0) - 100.0) < 1.0e-9);
+    const double endSlice = render::VoxelTranslucencySliceOf(render::VoxelTranslucencyEndDistance);
+    CHECK(endSlice > render::VoxelTranslucencySliceCount - 1.0 &&
+          endSlice <= static_cast<double>(render::VoxelTranslucencySliceCount));
+    const double depths[] = {0.0, 9.0, 100.0, 1234.5, 8000.0};
+    for (const double depth : depths) {
+        CHECK(
+            math::Abs(render::VoxelTranslucencySliceDepth(render::VoxelTranslucencySliceOf(depth)) -
+                      depth) < 1.0e-6 * (1.0 + depth));
+    }
+
+    CHECK(render::VoxelTranslucencyGridSize(IntVec2(1280, 720)) == IntVec2(40, 23));
+    CHECK(render::VoxelTranslucencyGridSize(IntVec2(33, 1)) == IntVec2(2, 1));
+    CHECK(render::VoxelTranslucencyGridSize(IntVec2(0, 64)) == IntVec2(0, 2));
+
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 1;
+    settings.pagesPerAxis = 4;
+    settings.minVoxelSize = 10.0f;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    Array<uint8> radiance(allocator);
+    REQUIRE(atlas.TryResize(128u * 128u * 128u * 4u));
+    REQUIRE(radiance.TryResize(128u * 128u * 128u * 8u));
+    for (usize index = 0; index < atlas.Size(); ++index) {
+        atlas[index] = 0;
+    }
+
+    for (usize index = 0; index < radiance.Size(); ++index) {
+        radiance[index] = 0;
+    }
+
+    uint32 table[64];
+    for (uint32& texel : table) {
+        texel = render::VoxelNoBrick;
+    }
+
+    // z 페이지 0의 열여섯 페이지가 brick 0–15이고 voxel z 0–9(z < 100 cm)가 불투명·radiance (2, 1,
+    // 0.5)다.
+    const uint16 color[3] = {Float16::FromFloat(2.0f).bits, Float16::FromFloat(1.0f).bits,
+                             Float16::FromFloat(0.5f).bits};
+    for (uint32 page = 0; page < 16; ++page) {
+        table[page] = page;
+        const IntVec3 origin = render::VoxelBrickOrigin(settings, page);
+        for (uint32 z = 0; z < 10; ++z) {
+            for (uint32 y = 0; y < 16; ++y) {
+                for (uint32 x = 0; x < 16; ++x) {
+                    SetAtlasVoxel(atlas, settings, page, x, y, z, 255);
+                    const usize texel =
+                        (static_cast<usize>(origin.z + z) * 128u + (origin.y + y)) * 128u +
+                        (origin.x + x);
+                    for (usize channel = 0; channel < 3; ++channel) {
+                        memcpy(radiance.Data() + texel * 8 + channel * 2, &color[channel], 2);
+                    }
+                }
+            }
+        }
+    }
+
+    const IntVec3 origins[1] = {IntVec3(0, 0, 0)};
+    const render::VoxelOpacitySource source{settings, Span<const uint32>(table, 64), atlas.View(),
+                                            Span<const IntVec3>(origins, 1)};
+    const Vec3d position(320.0, 320.0, 150.0);
+    Vec3d down;
+    Vec3d up;
+    (void)render::TraceVoxelConeLight(source, radiance.View(), position, Vec3d(0, 0, -1), down);
+    (void)render::TraceVoxelConeLight(source, radiance.View(), position, Vec3d(0, 0, 1), up);
+    const Vec3d irradiance =
+        render::TraceVoxelTranslucencyIrradiance(source, radiance.View(), position);
+    CHECK(down.x > 1.0 && up.x == 0.0);
+    CHECK(irradiance.x > 0.0 && irradiance.x < down.x);
+    CHECK(math::Abs(irradiance.x * 2.0 - irradiance.y * 4.0) < 1.0e-9 * irradiance.x);
+    // 옆 cone 넷은 축 위만 표본해 바닥에 닿지 않는다(높이 300 — −Z cone 걸음이 z 57에서 바닥을
+    // 표본한다). 그러면 −Z 몫만이다.
+    const Vec3d high(320.0, 320.0, 300.0);
+    Vec3d highDown;
+    (void)render::TraceVoxelConeLight(source, radiance.View(), high, Vec3d(0, 0, -1), highDown);
+    const Vec3d highIrradiance =
+        render::TraceVoxelTranslucencyIrradiance(source, radiance.View(), high);
+    CHECK(highDown.x > 0.0);
+    CHECK(math::Abs(highIrradiance.x - highDown.x * math::Pi<double> / 6.0) <=
+          1.0e-12 + 1.0e-9 * highDown.x);
+    // radiance가 없으면 0이다.
+    const Vec3d dark =
+        render::TraceVoxelTranslucencyIrradiance(source, Span<const uint8>(), position);
+    CHECK(dark.x == 0.0 && dark.y == 0.0 && dark.z == 0.0);
 }
 
 } // namespace voxel_cone_tracing_tests_file

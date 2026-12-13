@@ -288,7 +288,7 @@ struct VoxelSceneViewReadback {
           albedo(allocator), normal(allocator), emissive(allocator), radiance(allocator),
           lights(allocator), directDepth(allocator), directGBufferA(allocator),
           irradiance(allocator), directRadiance(allocator), directGBufferB(allocator),
-          specular(allocator) {
+          specular(allocator), translucencyVolume(allocator) {
     }
 
     rocks::render::RenderView view;
@@ -316,6 +316,10 @@ struct VoxelSceneViewReadback {
     // premultiplied — 36.4d절 VC6)다.
     rocks::Array<rocks::uint8> directGBufferB;
     rocks::Array<rocks::uint8> specular;
+    // 직접광 프레임의 반투명 GI 볼륨(RGBA16Float 2D — 36.4e절 VC7a, 볼륨이 없으면 비어 있다)과 그
+    // 격자 X·Y다.
+    rocks::Array<rocks::uint8> translucencyVolume;
+    rocks::IntVec2 translucencyGrid;
 };
 
 // 장면 V 두 view 자리다([0] Forward+, [1] Deferred).
@@ -822,6 +826,15 @@ void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback&
 void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadback& withGi,
                                  const ShadingModelSceneReadback& withoutGi,
                                  ShadingModelSceneCheck check) noexcept;
+
+// 장면 V 반투명 GI 볼륨(36.4e절 VC7a)을 본다: 판 run(볼륨 켬)의 직접광 프레임 Deferred 볼륨이 CPU
+// 셀 추적(TraceVoxelTranslucencyIrradiance — 셰이더와 같은 셀 중심)과 허용 안이고 빛을 받은 셀이
+// 충분하며, 볼륨 끔 run과 비교해 두 경로 장면 색이 판이 덮은 픽셀(판 없는 run과 다른 픽셀) 안에서만
+// 밝아진다.
+void CheckVoxelTranslucencyVolume(const char* label, const ShadingModelSceneReadback& volumeOn,
+                                  const ShadingModelSceneReadback& volumeOff,
+                                  const ShadingModelSceneReadback& withoutSlab,
+                                  ShadingModelSceneCheck check) noexcept;
 
 // 장면 T(34.2절 RS10e2 — contact shadow)를 대조한다: 그림자 프레임 Deferred 장면 색이 광원 끈 판 +
 // (contact 끈 판 − 광원 끈 판) × (1 − CPU 가림)(Renderer ComputeContactShadowReference — readback

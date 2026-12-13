@@ -4967,6 +4967,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         GraphTexture viewIrradiance = irradianceBlack;
         // voxel 반사(36.4d절 VC6 — 모드 2 Deferred view만, 아니면 검은(α 0) 1×1)다.
         GraphTexture viewSpecular = irradianceBlack;
+        // 반투명 GI 볼륨(36.4e절 VC7a — 모드 ≥ 1·볼륨 켬 view만, 아니면 검은 1×1 — 반투명 pass가
+        // indirectIrradiance 칸으로 읽는다)이다.
+        GraphTexture viewTranslucencyVolume = irradianceBlack;
         // 화면 AO pass 사슬이다(30.4절 RS7c1·RS7c2). 꺼졌거나(capture face view 포함) 그리지 못하면
         // screen을 건드리지 않는다(호출자가 흰 1×1로 둔다). gbufferA는 Deferred만(Forward+는 깊이
         // 재구성 법선)이다.
@@ -5639,7 +5642,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (auto added = AddVoxelAmbientOcclusion(
                         graph, cache, buffers, view, false, prepass, bindings, depth.Value(),
                         GraphTexture{}, GraphTexture{}, aoWhite, forwardIndirectOcclusion,
-                        viewIrradiance, viewSpecular);
+                        viewIrradiance, viewSpecular, viewTranslucencyVolume);
                     !added) {
                     return added;
                 }
@@ -5648,6 +5651,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.screenAmbientOcclusion = forwardIndirectOcclusion;
             output.screenIndirectIrradiance = viewIrradiance;
             output.screenVoxelSpecular = viewSpecular;
+            if (viewTranslucencyVolume != irradianceBlack) {
+                output.voxelTranslucencyVolume = viewTranslucencyVolume;
+            }
         }
 
         // prepass 켬: base pass는 velocity·HZB·Forward+ 화면 AO 뒤다(23.5절 순서 — prepass →
@@ -5691,10 +5697,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             // VoxelConeTracing voxel AO(36.4a절 VC3b — 화면 AO 자리를 바꾼다)다.
             if (!captureFaceView) {
-                if (auto added = AddVoxelAmbientOcclusion(graph, cache, buffers, view, true,
-                                                          prepass, bindings, depth.Value(),
-                                                          output.gbufferA, output.gbufferB, aoWhite,
-                                                          screenAo, viewIrradiance, viewSpecular);
+                if (auto added = AddVoxelAmbientOcclusion(
+                        graph, cache, buffers, view, true, prepass, bindings, depth.Value(),
+                        output.gbufferA, output.gbufferB, aoWhite, screenAo, viewIrradiance,
+                        viewSpecular, viewTranslucencyVolume);
                     !added) {
                     return added;
                 }
@@ -5703,6 +5709,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.screenAmbientOcclusion = screenAo;
             output.screenIndirectIrradiance = viewIrradiance;
             output.screenVoxelSpecular = viewSpecular;
+            if (viewTranslucencyVolume != irradianceBlack) {
+                output.voxelTranslucencyVolume = viewTranslucencyVolume;
+            }
         }
 
         // Deferred AO decal(30.5절 RS7d4 — UE ProcessAfterBasePass의 Levels > 0 갈래: 화면 AO가
@@ -6742,8 +6751,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SamplerOverride::Of(SkyLightCubeSampler());
             // 투명은 화면 AO를 곱하지 않는다(30.4절 RS7c2 — 흰 자리).
             translucentParameters->forwardLight.indirectOcclusion.texture = aoWhite;
-            translucentParameters->forwardLight.indirectIrradiance.texture = irradianceBlack;
-            translucentAccesses.Texture(irradianceBlack, graphics::ResourceAccess::SrvGraphics);
+            // 반투명 GI 볼륨(36.4e절 VC7a — 없으면 검은 1×1)을 irradiance 칸으로 읽는다.
+            translucentParameters->forwardLight.indirectIrradiance.texture = viewTranslucencyVolume;
+            translucentAccesses.Texture(viewTranslucencyVolume,
+                                        graphics::ResourceAccess::SrvGraphics);
             translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             translucentParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
             translucentParameters->forwardLight.lightProfileAtlas.sampler =

@@ -286,6 +286,12 @@ constinit CVar<float> VoxelGiSsaoAmountVar =
             "Screen space ambient occlusion kept while voxel lighting is on (e_svoTI_SSAOAmount).")
         .Range(0.0f, 1.0f);
 
+constinit CVar<int32> VoxelGiTranslucencyVolumeVar =
+    cvar::Var("render.voxel_gi.translucency_volume", 1)
+        .Help("Voxel diffuse lighting of translucent surfaces through a froxel volume in "
+              "integration modes 1 and 2 (UE r.Lumen.TranslucencyVolume.Enable).")
+        .Range(0, 1);
+
 } // namespace renderer_settings_detail
 
 Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
@@ -333,7 +339,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VoxelGiSkyColorMultiplierVar,
         renderer_settings_detail::VoxelGiSpecularAmplifierVar,
         renderer_settings_detail::VoxelGiDiffuseBiasVar,
-        renderer_settings_detail::VoxelGiSsaoAmountVar);
+        renderer_settings_detail::VoxelGiSsaoAmountVar,
+        renderer_settings_detail::VoxelGiTranslucencyVolumeVar);
 }
 
 VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept {
@@ -353,6 +360,7 @@ VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept {
     settings.specularAmplifier = VoxelGiSpecularAmplifierVar.Get();
     settings.diffuseBias = VoxelGiDiffuseBiasVar.Get();
     settings.ssaoAmount = VoxelGiSsaoAmountVar.Get();
+    settings.translucencyVolume = VoxelGiTranslucencyVolumeVar.Get() != 0;
     return settings;
 }
 

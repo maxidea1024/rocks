@@ -75,6 +75,12 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     EvaluateMaterialEyeCodes(inputs, surface);
     const float opacity = saturate(EvaluateMaterialOpacity(inputs));
     const float4 fog = TranslucentFog(inputs);
+    // VoxelConeTracing 반투명 GI 볼륨(36.4e절 VC7a — sky 확산과 같은 조건, 볼륨이 없으면 0)이다.
+    const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
+    const float3 voxelDiffuse = giShading.shadingModel != ShadingModelUnlit && giShading.supported
+                                    ? ForwardVoxelTranslucencyDiffuse(giShading.diffuseColor, inputs.svPosition,
+                                                                      inputs.translatedWorldPosition)
+                                    : float3(0.0, 0.0, 0.0);
     TranslucentPixelOutput output;
 #if THIN_TRANSLUCENT_MATERIAL
     const LightingSplit direct = ForwardDirectLightingSplit(inputs, surface);
@@ -83,7 +89,7 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     float surfaceCoverage;
     EvaluateMaterialThinTranslucent(inputs, transmittanceColor, surfaceCoverage);
     const ThinTranslucentSurface thin = AccumulateThinTranslucent(
-        inputs.pixelNormal, inputs.cameraVector, MakeShadingParameters(surface).f0, direct.diffuse + sky.diffuse,
+        inputs.pixelNormal, inputs.cameraVector, MakeShadingParameters(surface).f0, direct.diffuse + sky.diffuse + voxelDiffuse,
         direct.specular + sky.specular, surface.emissive, opacity, transmittanceColor, saturate(surfaceCoverage));
     // 안개를 coverage만큼 더하고 표면 휘도를 안개 투과로 줄인다(UE :2262–2264).
     const float3 add = thin.coverage * fog.rgb + fog.a * thin.luminance * preExposure;
@@ -95,8 +101,8 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     output.target0 = float4(add, saturate(1.0 - dot(mul, float3(1.0, 1.0, 1.0) / 3.0)));
 #endif
 #else
-    const float3 surfaceColor =
-        surface.emissive + ForwardDirectLighting(inputs, surface) + ForwardSkyLight(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
+    const float3 surfaceColor = surface.emissive + ForwardDirectLighting(inputs, surface) +
+                                ForwardSkyLight(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0)) + voxelDiffuse;
     const float3 color = surfaceColor * preExposure;
 #if MATERIAL_BLEND_ADDITIVE
     output.target0 = float4(color * fog.a * opacity, 0.0);

@@ -165,3 +165,10 @@
 - **CPU**: `TraceVoxelConeApertureLight`·`VoxelSpecularHalfAngleTan`·`TraceVoxelSpecular`.
 - **렌더러**: `VoxelAmbientOcclusionOutputs::specular`, `AddVoxelAmbientOcclusion`이 Deferred 모드 2면 GBuffer B로 반사를 추적하고 view 루프가 `DeferredLightingInputs::screenVoxelSpecular`에 묶는다(기본 α 0 검은 1×1). Forward+ 모드 2는 Info 한 번 뒤 모드 1과 같다(VC7). `RendererSceneOutput::screenVoxelSpecular`.
 - **시험**: 장면 V 모드 2 run(셋째): Deferred 화면 반사가 CPU 반사 cone과 65536 픽셀 어긋남 0(최대 0.0009–0.0046), 반사가 맞은 픽셀 6070(OpenGL ES 8115 — Subsurface 바닥을 GBuffer D 제약으로 그리지 않아 그 자리가 다른 면, Vulkan 6016), 모드 1 run과 Deferred 장면 색은 반사 α가 있는 픽셀만 다르고(5095, OpenGL ES 2913, Vulkan 5008 — 반사 없이 바뀐 픽셀 0) Forward+ 장면 색은 byte 같다. D3D12·D3D11·OpenGL ES·Vulkan software PASS.
+
+**VC7a(2026-12-13, 개정 316).**
+
+- **셰이더**: `VoxelConeTracing/VoxelTranslucencyVolume.rsh`(격자 상수·슬라이스 함수), `VoxelConeTrace.rsh` `VoxelTraceTranslucencyIrradiance`(축 cone 여섯), voxel AO CS 볼륨 모드(`options.z` = 격자 X — 셀 중심을 device Z 1·0.5 두 점의 view 깊이 보간으로 얻어 irradiance 대상에 쓴다), `VoxelIndirectDiffuse.rsh` `ForwardVoxelTranslucencyDiffuse`(정수 Load 여덟 trilinear — 폭 / 26 = 0이면 0), `TranslucentPass.rsf`가 확산 몫에 더한다(Thin은 확산 lighting에).
+- **CPU**: `VoxelTranslucency*` 상수, `VoxelTranslucencySliceOf`·`VoxelTranslucencySliceDepth`·`VoxelTranslucencyGridSize`·`TraceVoxelTranslucencyIrradiance`, 설정 `translucencyVolume`(CVar `render.voxel_gi.translucency_volume`).
+- **렌더러**: `VoxelAmbientOcclusionInputs::translucencyVolume`·`VoxelAmbientOcclusionOutputs::translucencyVolume` — 같은 pipeline의 둘째 dispatch(`Renderer.VoxelTranslucencyVolume`, AO·반사 대상은 1×1 자리), view 루프가 반투명 pass `forwardLight.indirectIrradiance`에 묶는다(없으면 검은 1×1). `RendererSceneOutput::voxelTranslucencyVolume`.
+- **시험**: 단위 `VoxelConeTracing_TranslucencyVolume`(슬라이스 왕복·26·격자·−Z cone 몫). 장면 V 반투명 판 run 둘(장면 T Additive 세로 판 — 볼륨 켬·끔): 볼륨 끔 run은 볼륨이 없고, 켬 run 직접광 프레임 Deferred 볼륨 8 × 8 × 26 셀이 CPU 셀 추적과 어긋남 0(최대 0.0017, Vulkan 0.0030), 빛을 받은 셀 570, 두 경로 장면 색은 판 픽셀 950에서만 밝아지고(판 밖 변화 0, 어두워진 채널 0). D3D12·D3D11·OpenGL ES·Vulkan software PASS.

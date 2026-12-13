@@ -779,6 +779,164 @@ void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadb
     }
 }
 
+// 반투명 볼륨 대조의 빛을 받은 셀 하한과 판 합성의 밝아진 픽셀 하한, 판이 덮었다고 보는 색 차다.
+constexpr rocks::uint32 VoxelSceneMinTranslucencyCells = 100;
+constexpr rocks::uint32 VoxelSceneMinTranslucentPixels = 200;
+constexpr double VoxelSceneSlabCoverage = 1.0e-3;
+
+void CheckVoxelTranslucencyVolume(const char* label, const ShadingModelSceneReadback& volumeOn,
+                                  const ShadingModelSceneReadback& volumeOff,
+                                  const ShadingModelSceneReadback& withoutSlab,
+                                  ShadingModelSceneCheck check) noexcept {
+    const VoxelSceneViewReadback& voxel = volumeOn.voxel[VoxelSceneDeferredPath];
+    const rocks::IntVec2 grid = voxel.translucencyGrid;
+    const rocks::uint32 slices = rocks::render::VoxelTranslucencySliceCount;
+    const rocks::usize cells = static_cast<rocks::usize>(grid.x) * slices * grid.y;
+    const bool ready = cells != 0 && voxel.translucencyVolume.Size() == cells * 8 &&
+                       !voxel.radiance.IsEmpty() &&
+                       volumeOff.voxel[VoxelSceneDeferredPath].translucencyVolume.IsEmpty();
+    check(ready, "scene V translucency volume frame reads back");
+    if (!ready) {
+        return;
+    }
+
+    const rocks::render::VoxelOpacitySource source{
+        volumeOn.voxelSettings, voxel.pageTable.View(), voxel.atlas.View(),
+        rocks::Span<const rocks::IntVec3>(voxel.origins, volumeOn.voxelSettings.levels)};
+    const rocks::render::RenderView& view = voxel.view;
+    const double pixelSize = rocks::render::VoxelTranslucencyPixelSize;
+    double brightest = 0.0;
+    rocks::uint32 compared = 0;
+    rocks::uint32 mismatches = 0;
+    rocks::uint32 lit = 0;
+    double largest = 0.0;
+    // 두 번 돈다(첫째는 가장 밝은 값 — 절대 허용 기준).
+    for (int pass = 0; pass < 2; ++pass) {
+        for (rocks::uint32 slice = 0; slice < slices; ++slice) {
+            for (rocks::int32 y = 0; y < grid.y; ++y) {
+                for (rocks::int32 x = 0; x < grid.x; ++x) {
+                    // 셰이더 VoxelTranslucencyVolumeCell과 같은 셀 중심이다.
+                    const double svX = view.viewRectMin.x + (x + 0.5) * pixelSize;
+                    const double svY = view.viewRectMin.y + (y + 0.5) * pixelSize;
+                    const double depth = rocks::render::VoxelTranslucencySliceDepth(slice + 0.5);
+                    const rocks::Vec3d nearPoint = VoxelSceneTranslated(view, svX, svY, 1.0);
+                    const rocks::Vec3d farPoint = VoxelSceneTranslated(view, svX, svY, 0.5);
+                    const double nearDepth =
+                        (rocks::Vec4d(nearPoint, 1.0) * view.translatedWorldToView).z;
+                    const double farDepth =
+                        (rocks::Vec4d(farPoint, 1.0) * view.translatedWorldToView).z;
+                    const rocks::Vec3d translated =
+                        nearPoint +
+                        (farPoint - nearPoint) * ((depth - nearDepth) / (farDepth - nearDepth));
+                    const rocks::Vec3d reference = rocks::render::TraceVoxelTranslucencyIrradiance(
+                        source, voxel.radiance.View(), translated + view.cameraLocation);
+                    const double values[3] = {reference.x, reference.y, reference.z};
+                    if (pass == 0) {
+                        for (const double value : values) {
+                            brightest = rocks::math::Max(brightest, value);
+                        }
+
+                        continue;
+                    }
+
+                    const rocks::usize texel =
+                        static_cast<rocks::usize>(y) * grid.x * slices + slice * grid.x + x;
+                    bool same = true;
+                    bool visible = false;
+                    for (int channel = 0; channel < 3; ++channel) {
+                        const double gpu =
+                            VoxelSceneHalfAt(voxel.translucencyVolume, texel * 4 + channel);
+                        const double error = rocks::math::Abs(gpu - values[channel]);
+                        largest = rocks::math::Max(largest, error);
+                        same = same && error <= VoxelSceneIrradianceAbsoluteFraction * brightest +
+                                                    VoxelSceneIrradianceRelative *
+                                                        rocks::math::Abs(values[channel]);
+                        visible = visible || gpu > VoxelSceneIrradianceVisible;
+                    }
+
+                    ++compared;
+                    lit += visible ? 1u : 0u;
+                    if (!same) {
+                        if (mismatches < VoxelScenePrinted) {
+                            printf("    %s scene V translucency cell (%d, %d, %u): gpu (%.4f, "
+                                   "%.4f, %.4f) expected (%.4f, %.4f, %.4f)\n",
+                                   label, x, y, slice,
+                                   VoxelSceneHalfAt(voxel.translucencyVolume, texel * 4),
+                                   VoxelSceneHalfAt(voxel.translucencyVolume, texel * 4 + 1),
+                                   VoxelSceneHalfAt(voxel.translucencyVolume, texel * 4 + 2),
+                                   values[0], values[1], values[2]);
+                        }
+
+                        ++mismatches;
+                    }
+                }
+            }
+        }
+    }
+
+    printf("    %s scene V translucency volume: grid %d x %d x %u, compared %u, lit %u, "
+           "mismatches %u, largest %.4f (brightest %.4f)\n",
+           label, grid.x, grid.y, slices, compared, lit, mismatches, largest, brightest);
+    check(compared == cells && mismatches <= static_cast<rocks::uint32>(
+                                                 compared * VoxelSceneIrradianceMismatchFraction),
+          "scene V translucency volume matches the CPU cone trace reference");
+    check(lit >= VoxelSceneMinTranslucencyCells, "scene V translucency volume lights enough cells");
+
+    // 합성: 볼륨 켬과 끔 run 차는 판이 덮은 픽셀(판 없는 run과 다른 픽셀) 안에서만, 밝아지기만
+    // 한다.
+    const rocks::usize pixels = static_cast<rocks::usize>(volumeOn.size.x) * volumeOn.size.y;
+    const rocks::usize colorBytes = pixels * 4 * sizeof(rocks::uint16);
+    const bool colorReady = volumeOn.directForward.Size() == colorBytes &&
+                            volumeOn.directDeferred.Size() == colorBytes &&
+                            volumeOff.directForward.Size() == colorBytes &&
+                            volumeOff.directDeferred.Size() == colorBytes &&
+                            withoutSlab.directForward.Size() == colorBytes &&
+                            withoutSlab.directDeferred.Size() == colorBytes;
+    check(colorReady, "scene V translucent composite frames read back");
+    if (!colorReady) {
+        return;
+    }
+
+    const char* const names[2] = {"Forward+", "Deferred"};
+    for (rocks::uint32 path = 0; path < 2; ++path) {
+        const bool forward = path == VoxelSceneForwardPath;
+        const rocks::Array<rocks::uint8>& on =
+            forward ? volumeOn.directForward : volumeOn.directDeferred;
+        const rocks::Array<rocks::uint8>& off =
+            forward ? volumeOff.directForward : volumeOff.directDeferred;
+        const rocks::Array<rocks::uint8>& background =
+            forward ? withoutSlab.directForward : withoutSlab.directDeferred;
+        rocks::uint32 brighter = 0;
+        rocks::uint32 darker = 0;
+        rocks::uint32 stray = 0;
+        rocks::uint32 covered = 0;
+        for (rocks::usize pixel = 0; pixel < pixels; ++pixel) {
+            double difference = 0.0;
+            double coverage = 0.0;
+            for (int channel = 0; channel < 3; ++channel) {
+                const double withVolume = VoxelSceneHalfAt(on, pixel * 4 + channel);
+                const double withoutVolume = VoxelSceneHalfAt(off, pixel * 4 + channel);
+                difference = rocks::math::Max(difference, withVolume - withoutVolume);
+                darker += withVolume < withoutVolume - 1.0e-3 ? 1u : 0u;
+                coverage = rocks::math::Max(
+                    coverage, rocks::math::Abs(withoutVolume -
+                                               VoxelSceneHalfAt(background, pixel * 4 + channel)));
+            }
+
+            const bool slab = coverage > VoxelSceneSlabCoverage;
+            covered += slab ? 1u : 0u;
+            brighter += difference > VoxelSceneIrradianceVisible ? 1u : 0u;
+            stray += !slab && difference > VoxelSceneIrradianceVisible ? 1u : 0u;
+        }
+
+        printf("    %s scene V %s translucent voxel diffuse: slab pixels %u, brighter %u, darker "
+               "channels %u, changed outside the slab %u\n",
+               label, names[path], covered, brighter, darker, stray);
+        check(brighter >= VoxelSceneMinTranslucentPixels && darker == 0 && stray == 0,
+              "scene V adds translucent voxel diffuse only on the translucent slab");
+    }
+}
+
 void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadback& run,
                                 ShadingModelSceneCheck check) noexcept {
     check(run.voxelPresent, "scene V voxel frame reads back");

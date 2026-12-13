@@ -468,6 +468,39 @@ double TraceVoxelAmbientOcclusion(const VoxelOpacitySource& source, const Vec3d&
     return TraceVoxelIrradiance(source, Span<const uint8>(), position, normal, irradiance);
 }
 
+double VoxelTranslucencySliceOf(double viewDepth) noexcept {
+    return platform::PlatformMath::Log2(math::Max(viewDepth, 0.0) * VoxelTranslucencyDepthScale +
+                                        1.0) *
+           VoxelTranslucencySlicesPerOctave;
+}
+
+double VoxelTranslucencySliceDepth(double slice) noexcept {
+    return (platform::PlatformMath::Pow(2.0, slice / VoxelTranslucencySlicesPerOctave) - 1.0) /
+           VoxelTranslucencyDepthScale;
+}
+
+IntVec2 VoxelTranslucencyGridSize(const IntVec2& renderSize) noexcept {
+    const int32 pixel = static_cast<int32>(VoxelTranslucencyPixelSize);
+    return IntVec2(renderSize.x > 0 ? (renderSize.x + pixel - 1) / pixel : 0,
+                   renderSize.y > 0 ? (renderSize.y + pixel - 1) / pixel : 0);
+}
+
+Vec3d TraceVoxelTranslucencyIrradiance(const VoxelOpacitySource& source, Span<const uint8> radiance,
+                                       const Vec3d& position) noexcept {
+    Vec3d gathered(0.0, 0.0, 0.0);
+    for (uint32 axis = 0; axis < VoxelConeCount; ++axis) {
+        const double sign = (axis & 1u) != 0 ? -1.0 : 1.0;
+        const uint32 component = axis >> 1;
+        const Vec3d direction(component == 0 ? sign : 0.0, component == 1 ? sign : 0.0,
+                              component == 2 ? sign : 0.0);
+        Vec3d light;
+        (void)TraceVoxelConeLight(source, radiance, position, direction, light);
+        gathered = gathered + light;
+    }
+
+    return gathered * (math::Pi<double> / static_cast<double>(VoxelConeCount));
+}
+
 double TraceVoxelIrradiance(const VoxelOpacitySource& source, Span<const uint8> radiance,
                             const Vec3d& position, const Vec3d& normal,
                             Vec3d& irradiance) noexcept {

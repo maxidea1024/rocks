@@ -565,7 +565,7 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers, const RenderViewResult& view,
     bool deferred, bool prepass, const SharedConstantBindings& bindings, GraphTexture depth,
     GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture white, GraphTexture& screen,
-    GraphTexture& irradiance, GraphTexture& specular) noexcept {
+    GraphTexture& irradiance, GraphTexture& specular, GraphTexture& translucencyVolume) noexcept {
     if (!RequestsVoxelConeTracing(view, renderer_->GetIndirectLightingCaps())) {
         return Result<void>::Success();
     }
@@ -618,6 +618,8 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     constexpr uint32 SpecularIntegrationMode = 2;
     inputs.traceSpecular = deferred && state->settings.integrationMode >= SpecularIntegrationMode;
     inputs.gbufferB = deferred ? gbufferB : GraphTexture{};
+    // 반투명 GI 볼륨(36.4e절 VC7a — 모드 ≥ 1, 두 경로)이다.
+    inputs.translucencyVolume = state->settings.translucencyVolume;
     if (!deferred && state->settings.integrationMode >= SpecularIntegrationMode &&
         !voxelForwardSpecularReported_) {
         voxelForwardSpecularReported_ = true;
@@ -645,6 +647,10 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
 
     if (inputs.traceSpecular && inputs.traceRadiance) {
         specular = output.Value().specular;
+    }
+
+    if (!output.Value().translucencyVolume.IsNull()) {
+        translucencyVolume = output.Value().translucencyVolume;
     }
 
     return Result<void>::Success();

@@ -46,6 +46,8 @@ struct VoxelConeTracingSettings {
     float specularAmplifier = 1.0f;
     float diffuseBias = 0.05f;
     float ssaoAmount = 0.7f;
+    // 반투명 GI 볼륨(36.4e절 VC7a — 모드 ≥ 1, UE r.Lumen.TranslucencyVolume.Enable)이다.
+    bool translucencyVolume = true;
 };
 
 // 설정이 쓸 수 있는가다(단계 1–8, 페이지 2–32 짝수, pool 128·256, 크기·길이 양수 유한, 모드 0–2,
@@ -208,6 +210,29 @@ ROCKS_RENDERER_API double TraceVoxelIrradiance(const VoxelOpacitySource& source,
 ROCKS_RENDERER_API double TraceVoxelAmbientOcclusion(const VoxelOpacitySource& source,
                                                      const Vec3d& position,
                                                      const Vec3d& normal) noexcept;
+
+// 반투명 GI 볼륨 froxel 격자다(36.4e절 VC7a — UE r.Lumen.TranslucencyVolume.GridPixelSize 32, 깊이
+// 분포 slice(z) = log2(z × 0.01 + 1) × 4, 끝 거리 8000 cm → 슬라이스 26). 볼륨은 슬라이스를 가로로
+// 붙인 2D(폭 격자 X × 26, 높이 격자 Y — texel (s × 격자 X + x, y))다.
+inline constexpr uint32 VoxelTranslucencyPixelSize = 32;
+inline constexpr uint32 VoxelTranslucencySliceCount = 26;
+inline constexpr double VoxelTranslucencyDepthScale = 0.01;
+inline constexpr double VoxelTranslucencySlicesPerOctave = 4.0;
+inline constexpr double VoxelTranslucencyEndDistance = 8000.0;
+
+// view 깊이 z(cm)의 연속 슬라이스 좌표 log2(z × 0.01 + 1) × 4와 그 역(슬라이스 좌표 → view
+// 깊이)이다. 셀 s의 중심 깊이는 VoxelTranslucencySliceDepth(s + 0.5)다.
+ROCKS_RENDERER_API double VoxelTranslucencySliceOf(double viewDepth) noexcept;
+ROCKS_RENDERER_API double VoxelTranslucencySliceDepth(double slice) noexcept;
+
+// render 크기(픽셀)의 격자 X·Y(ceil(크기 / 32))다. 크기가 0 이하면 0이다.
+ROCKS_RENDERER_API IntVec2 VoxelTranslucencyGridSize(const IntVec2& renderSize) noexcept;
+
+// 셀 중심 world 위치의 확산 irradiance다: 축 cone 여섯(+X, −X, +Y, −Y, +Z, −Z — 원점 이동 없음)의
+// radiance 합 × π / 6(셰이더 VoxelTraceTranslucencyIrradiance와 같은 규칙).
+ROCKS_RENDERER_API Vec3d TraceVoxelTranslucencyIrradiance(const VoxelOpacitySource& source,
+                                                          Span<const uint8> radiance,
+                                                          const Vec3d& position) noexcept;
 
 // 직접광 주입 광원 하나다(36.4b절 VC4b — world, CPU 참조와 GPU 광원 표가 같은 값을 쓴다).
 inline constexpr uint32 VoxelInjectKindDirectional = 0;

@@ -225,6 +225,8 @@ struct VoxelAmbientOcclusionInputs {
     // 반사 cone(36.4d절 VC6 — Deferred 모드 2: GBuffer B roughness)이다.
     GraphTexture gbufferB;
     bool traceSpecular = false;
+    // 반투명 GI 볼륨(36.4e절 VC7a — radiance를 추적할 때만, 같은 CS의 볼륨 모드 dispatch)이다.
+    bool translucencyVolume = false;
     // clipmap(창 원점)과 설정, view 카메라 위치(translated world 원점)다.
     const VoxelClipmap* clipmap = nullptr;
     VoxelConeTracingSettings settings;
@@ -259,6 +261,9 @@ struct VoxelAmbientOcclusionOutputs {
     GraphTexture irradiance;
     // 화면 반사(RGBA16Float premultiplied — 36.4d절 VC6, 추적하지 않으면 0)다.
     GraphTexture specular;
+    // 반투명 GI 볼륨(RGBA16Float 2D — 폭 격자 X × 26, 높이 격자 Y, 36.4e절 VC7a)이다. 만들지 않으면
+    // null이다.
+    GraphTexture translucencyVolume;
 };
 
 // 화면 irradiance 자리의 1×1 검은 텍스처(RGBA16Float — VoxelConeTracing 모드 ≥ 1이 아닌 view, 투명·
