@@ -50,6 +50,36 @@ SkinBlendColumns SkinBlendOf(VertexInputAttributes input, bool previous) {
     return blend;
 }
 
+#if STATIC_MESH_MORPH
+// 정점 하나의 morph 변화량 uint 수다(Renderer SkinRecords.h MorphDeltaUintsPerVertex — 위치 xyz·0, 법선 xyz·0).
+static const uint MorphDeltaUintsPerVertex = 8u;
+
+// morph 변화량 합이다(38.5c절 RS12c).
+struct MorphDelta {
+    float3 position;
+    float3 normal;
+};
+
+float3 MorphDeltaLoad3(uint element) {
+    return asfloat(uint3(sceneResources_morphDeltas.Load(int(element)),
+                         sceneResources_morphDeltas.Load(int(element + 1u)),
+                         sceneResources_morphDeltas.Load(int(element + 2u))));
+}
+
+// 이 정점의 변화량이다(previous면 이전). 레코드 머리 w가 음수면(가중치가 모두 0) 0이다. morph 머리(정수값
+// float)는 현재 변화량 첫 uint 원소, 이전 변화량 첫 uint 원소, 정점 수다.
+MorphDelta MorphDeltaOf(VertexInputAttributes input, bool previous) {
+    const float4 header = SkinDataLoad(MeshDraw.skinRecord);
+    const float4 morph = SkinDataLoad(uint(max(header.w, 0.0)));
+    const uint base = uint(previous ? morph.y : morph.x) + input.vertexId * MorphDeltaUintsPerVertex;
+    const float scale = header.w >= 0.0 ? 1.0 : 0.0;
+    MorphDelta delta;
+    delta.position = MorphDeltaLoad3(base) * scale;
+    delta.normal = MorphDeltaLoad3(base + 4u) * scale;
+    return delta;
+}
+#endif
+
 float3 SkinApplyPosition(SkinBlendColumns blend, float3 position) {
     const float4 homogeneous = float4(position, 1.0);
     return float3(dot(homogeneous, blend.column0), dot(homogeneous, blend.column1), dot(homogeneous, blend.column2));

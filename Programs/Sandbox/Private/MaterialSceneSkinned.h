@@ -30,7 +30,34 @@ enum class SkinnedSceneMode : rocks::uint8 {
     GpuBind,
     GpuPoseChange,
     GpuPoseTeleport,
-    GpuPoseHeld
+    GpuPoseHeld,
+    // morph run(38.5c절 RS12c): morph 메시를 결정 가중치·결정 pose로(GPU), 같은 값을 CPU로
+    // morph·skin한 정적 메시, 첫 프레임 이전 가중치·이전 pose → 내보내는 프레임 결정 가중치·결정
+    // pose(velocity)다.
+    GpuMorph,
+    CpuMorph,
+    GpuMorphChange
+};
+
+// morph 수와 결정·이전 가중치다(38.5c절 RS12c — morph A 가운데 고리 부풂, B 윗면 y 이동).
+inline constexpr rocks::uint32 SkinnedSceneMorphCount = 2;
+inline constexpr float SkinnedSceneMorphWeights[SkinnedSceneMorphCount] = {0.75f, -0.4f};
+inline constexpr float SkinnedScenePreviousMorphWeights[SkinnedSceneMorphCount] = {0.25f, 0.2f};
+
+// morph 항목 하나다(렌더러 RenderMeshDesc::morphEntries 배치 — x morph 번호, y half2(위치 x·y), z
+// half2(위치 z·법선 x), w half2(법선 y·z)).
+struct SkinnedSceneMorphEntry {
+    rocks::uint32 words[4] = {};
+};
+
+// 기둥 morph 자료다(정점 순 CSR — offsets는 정점 수 + 1개 prefix).
+struct SkinnedSceneMorphData {
+    explicit SkinnedSceneMorphData(rocks::Allocator& allocator) noexcept
+        : offsets(allocator), entries(allocator) {
+    }
+
+    rocks::Array<rocks::uint32> offsets;
+    rocks::Array<SkinnedSceneMorphEntry> entries;
 };
 
 // velocity run 이전 pose의 결정 pose 대비 비율(각도·이동)이다.
@@ -62,10 +89,20 @@ struct SkinnedSceneGeometry {
 bool BuildSkinnedSceneGeometry(rocks::uint32 influences, double frontSign,
                                SkinnedSceneGeometry& out) noexcept;
 
+// 기둥 morph 자료를 만든다(geometry 정점 순). 오류: 할당 실패면 false.
+bool BuildSkinnedSceneMorphs(const SkinnedSceneGeometry& geometry,
+                             SkinnedSceneMorphData& out) noexcept;
+
 // 시험 pose의 skinning 행렬이다(본 0 단위, 본 1 z 40 축 X 25°, 본 2 그 위에 z 80 축 X 30° + y 5
 // cm). fraction은 각도·이동 비율이다(1이 결정 pose).
 void SkinnedScenePose(double fraction,
                       rocks::render::RenderSkinBone (&bones)[SkinnedSceneBones]) noexcept;
+
+// 정점 index에 morph를 가중 합해 더한 정점이다(위치 += Σ w·d, 법선 = normalize(N + Σ w·dN),
+// tangent는 새 법선에 직교화 — 렌더러 SkinnedMeshMorph와 같은 식, half 변화량 그대로).
+SkinnedSceneVertex MorphSkinnedSceneVertex(const SkinnedSceneVertex& vertex,
+                                           const SkinnedSceneMorphData& morphs, rocks::usize index,
+                                           const float (&weights)[SkinnedSceneMorphCount]) noexcept;
 
 // CPU skinning이다(행렬은 float 값 그대로 double로 — GPU와 같은 입력). 법선·tangent는 정규화한다(UE
 // SkinTangents).
@@ -109,9 +146,10 @@ void CheckSkinnedScene(const char* label, const SkinnedSceneReadback& gpu,
 // 점의 UV가 참조다(moving이 거짓이면 표지). 기둥이 아닌 픽셀은 표지다. 경계(이웃 8 픽셀의 기둥
 // 여부가 다름)는 뺀다. columnOrigin은 기둥 인스턴스 위치(world)다. 오류: 기하 할당 실패면 check
 // 실패.
+// morph면 현재·이전 정점에 결정·이전 morph 가중치를 더한다(38.5c절 RS12c).
 void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
                           rocks::uint32 influences, double frontSign,
-                          const rocks::Vec3d& columnOrigin, bool moving,
+                          const rocks::Vec3d& columnOrigin, bool moving, bool morph,
                           rocks::Allocator& allocator, SkinnedSceneCheck check) noexcept;
 
 } // namespace sandbox

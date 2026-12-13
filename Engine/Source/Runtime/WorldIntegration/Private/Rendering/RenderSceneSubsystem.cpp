@@ -10,6 +10,12 @@
 #include <World/Lights/LightComponentBase.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <AnimationRuntime/SkinningMatrix.h>
+#include <Platform/Memory.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/MeshComponent.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
@@ -183,6 +189,11 @@ Result<RenderPrimitiveId> RenderSceneSubsystem::AddPrimitive(ObjectHandle compon
     primitive.generation = generation;
     primitive.state = PrimitiveState::Pending;
     primitive.component = component;
+    // skinned 컴포넌트면 skinned 프리미티브다(38.5d절 RS12d2 — 인스턴스 SkinnedMesh).
+    primitive.kind = world_ != nullptr && world_->With<SkinnedMeshComponent>(
+                                              component, [](SkinnedMeshComponent&) noexcept {})
+                         ? RenderMeshKind::Skinned
+                         : RenderMeshKind::Static;
     return Result<RenderPrimitiveId>::Success(RenderPrimitiveId{SlotHandle{index, generation}});
 }
 
@@ -251,6 +262,23 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
     }
 }
 
+void RenderSceneSubsystem::RestartPrimitive(Primitive& primitive) noexcept {
+    if (primitive.addSent && !removes_.TryPushBack(primitive.instance)) {
+        // 제거를 잃으면 렌더러에 인스턴스가 남는다 — 계약을 지킬 수 없다.
+        Log::Fatal(LogRenderScene, "Render scene could not queue an instance removal");
+    }
+
+    (void)freeInstances_.TryPushBack(primitive.instance.slot.index);
+    ReleaseUses(primitive);
+    primitive.state = PrimitiveState::Pending;
+    primitive.instance = render::RenderInstanceId{};
+    primitive.addSent = false;
+    primitive.transformDirty = false;
+    primitive.poseSent = false;
+    primitive.waitFrames = 0;
+    primitive.waitReported = false;
+}
+
 Result<render::RenderInstanceId> RenderSceneSubsystem::AllocateInstance() noexcept {
     uint32 index = 0;
     if (!freeInstances_.IsEmpty()) {
@@ -279,6 +307,22 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     }
 
     for (Primitive& primitive : primitives_) {
+        // skinned LOD가 바뀌면 인스턴스를 빼고 새 LOD 메시로 다시 기다린다(38.5d절 RS12d2 — 새
+        // 인스턴스의 첫 pose는 teleport).
+        if (primitive.state == PrimitiveState::Live && primitive.kind == RenderMeshKind::Skinned) {
+            int32 lod = 0;
+            const bool resolved =
+                world_
+                    ->With<SkinnedMeshComponent>(primitive.component,
+                                                 [&](SkinnedMeshComponent& component) noexcept {
+                                                     lod = component.RenderLod();
+                                                 })
+                    .IsOk();
+            if (resolved && static_cast<uint32>(lod) != primitive.mesh.lod) {
+                RestartPrimitive(primitive);
+            }
+        }
+
         if (primitive.state == PrimitiveState::Pending) {
             PreparePrimitive(primitive);
         }
@@ -294,96 +338,112 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
 void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     ++primitive.waitFrames;
     bool ready = false;
-    (void)world_->With<StaticMeshComponent>(
-        primitive.component, [&](StaticMeshComponent& component) noexcept {
-            const AssetId mesh = component.GetStaticMesh().asset;
-            if (mesh.IsNull()) {
+    // 메시·section 머티리얼을 잡고 준비됐는지 본다(정적·skinned 공통 — 38.5d절 RS12d2). loaded는
+    // 컴포넌트의 메시 사본(section 머티리얼 slot)이 왔는지다.
+    const auto prepare = [&](auto& component, const RenderMeshKey& mesh, bool loaded) noexcept {
+        if (mesh.IsNull()) {
+            return;
+        }
+
+        if (!primitive.meshUsed) {
+            auto used = connection_->UseMesh(mesh);
+            if (!used) {
                 return;
             }
 
-            if (!primitive.meshUsed) {
-                auto used = connection_->UseMesh(mesh);
+            primitive.mesh = mesh;
+            primitive.meshId = used.Value();
+            primitive.meshUsed = true;
+        }
+
+        MeshRenderInfo info;
+        if (!connection_->FindMesh(mesh, info) || info.desc == nullptr || !loaded) {
+            return;
+        }
+
+        // section 머티리얼(override 또는 메시 슬롯 — UE GetMaterial 순서)을 정한다.
+        if (!primitive.materialsUsed) {
+            const usize sections = info.sectionMaterialIndices.Size();
+            if (!primitive.materials.TryResize(sections) ||
+                !primitive.materialIds.TryResize(sections)) {
+                return;
+            }
+
+            for (usize section = 0; section < sections; ++section) {
+                const AssetId material =
+                    component.RenderMaterialAsset(info.sectionMaterialIndices[section]);
+                auto used = connection_->UseMaterial(material);
                 if (!used) {
-                    return;
+                    Log::Warning(LogRenderScene,
+                                 "Material {Asset} could not be requested for rendering "
+                                 "({Error}); the section is drawn with the engine default "
+                                 "material",
+                                 material, ErrorCodeName(used.Error()));
                 }
 
-                primitive.mesh = mesh;
-                primitive.meshId = used.Value();
-                primitive.meshUsed = true;
+                primitive.materials[section] = used ? material : AssetId{};
+                primitive.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
             }
 
-            StaticMeshRenderInfo info;
-            if (!connection_->FindMesh(mesh, info) || info.desc == nullptr ||
-                !component.HasLoadedMeshInfo()) {
+            primitive.materialsUsed = true;
+        }
+
+        for (usize section = 0; section < primitive.materials.Size(); ++section) {
+            const AssetId material = primitive.materials[section];
+            if (material.IsNull()) {
+                continue;
+            }
+
+            MaterialRenderInfo materialInfo;
+            if (!connection_->FindMaterial(material, materialInfo)) {
                 return;
             }
 
-            // section 머티리얼(override 또는 메시 슬롯 — UE GetMaterial 순서)을 정한다.
-            if (!primitive.materialsUsed) {
-                const usize sections = info.sectionMaterialIndices.Size();
-                if (!primitive.materials.TryResize(sections) ||
-                    !primitive.materialIds.TryResize(sections)) {
-                    return;
-                }
-
-                for (usize section = 0; section < sections; ++section) {
-                    const AssetId material =
-                        component.RenderMaterialAsset(info.sectionMaterialIndices[section]);
-                    auto used = connection_->UseMaterial(material);
-                    if (!used) {
-                        Log::Warning(LogRenderScene,
-                                     "Material {Asset} could not be requested for rendering "
-                                     "({Error}); the section is drawn with the engine default "
-                                     "material",
-                                     material, ErrorCodeName(used.Error()));
-                    }
-
-                    primitive.materials[section] = used ? material : AssetId{};
-                    primitive.materialIds[section] =
-                        used ? used.Value() : render::RenderMaterialId{};
-                }
-
-                primitive.materialsUsed = true;
+            if (materialInfo.state == MaterialRenderState::Failed) {
+                // 실패한 머티리얼은 null로 바꾼다(렌더러가 기본 머티리얼로 그린다).
+                Log::Warning(LogRenderScene,
+                             "Material {Asset} could not be used for rendering; the section "
+                             "is drawn with the engine default material",
+                             material);
+                connection_->UnuseMaterial(material);
+                primitive.materials[section] = AssetId{};
+                primitive.materialIds[section] = render::RenderMaterialId{};
+                continue;
             }
 
-            for (usize section = 0; section < primitive.materials.Size(); ++section) {
-                const AssetId material = primitive.materials[section];
-                if (material.IsNull()) {
-                    continue;
-                }
-
-                MaterialRenderInfo materialInfo;
-                if (!connection_->FindMaterial(material, materialInfo)) {
-                    return;
-                }
-
-                if (materialInfo.state == MaterialRenderState::Failed) {
-                    // 실패한 머티리얼은 null로 바꾼다(렌더러가 기본 머티리얼로 그린다).
-                    Log::Warning(LogRenderScene,
-                                 "Material {Asset} could not be used for rendering; the section "
-                                 "is drawn with the engine default material",
-                                 material);
-                    connection_->UnuseMaterial(material);
-                    primitive.materials[section] = AssetId{};
-                    primitive.materialIds[section] = render::RenderMaterialId{};
-                    continue;
-                }
-
-                if (materialInfo.state != MaterialRenderState::Ready) {
-                    return;
-                }
+            if (materialInfo.state != MaterialRenderState::Ready) {
+                return;
             }
+        }
 
-            ready = true;
-        });
+        ready = true;
+    };
+    if (primitive.kind == RenderMeshKind::Skinned) {
+        (void)world_->With<SkinnedMeshComponent>(
+            primitive.component, [&](SkinnedMeshComponent& component) noexcept {
+                prepare(component,
+                        RenderMeshKey{component.GetSkinnedAsset().asset,
+                                      static_cast<uint32>(component.RenderLod()),
+                                      RenderMeshKind::Skinned},
+                        component.LoadedSkinnedMesh() != nullptr);
+            });
+    } else {
+        (void)world_->With<StaticMeshComponent>(
+            primitive.component, [&](StaticMeshComponent& component) noexcept {
+                prepare(component,
+                        RenderMeshKey{component.GetStaticMesh().asset, 0, RenderMeshKind::Static},
+                        component.HasLoadedMeshInfo());
+            });
+    }
 
     if (!ready) {
         if (primitive.waitFrames > RenderSceneLongWaitFrames && !primitive.waitReported) {
             primitive.waitReported = true;
             Log::Info(LogRenderScene,
-                      "A static mesh primitive has waited {Frames} frames for its mesh or "
-                      "materials (mesh {Asset})",
-                      static_cast<uint64>(primitive.waitFrames), primitive.mesh);
+                      "A mesh primitive has waited {Frames} frames for its mesh or "
+                      "materials (mesh {Asset} LOD {Lod})",
+                      static_cast<uint64>(primitive.waitFrames), primitive.mesh.asset,
+                      primitive.mesh.lod);
         }
 
         return;
@@ -426,6 +486,20 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
     usize add = 0;
     usize move = 0;
+    usize skinnedCount = 0;
+    for (const Primitive& primitive : primitives_) {
+        skinnedCount +=
+            primitive.state == PrimitiveState::Live && primitive.kind == RenderMeshKind::Skinned
+                ? 1u
+                : 0u;
+    }
+
+    auto poses = arena.TryNewArray<render::RenderSkinPose>(skinnedCount);
+    if (!poses) {
+        return Result<void>::Failure(poses.Error());
+    }
+
+    usize pose = 0;
     for (Primitive& primitive : primitives_) {
         if (primitive.state != PrimitiveState::Live) {
             continue;
@@ -440,6 +514,16 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         const bool needsAdd = !primitive.addSent && sendable;
         const bool needsMove = primitive.addSent && primitive.transformDirty;
+        // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
+        // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
+        if (primitive.kind == RenderMeshKind::Skinned && (primitive.addSent || needsAdd)) {
+            if (auto built = BuildSkinPose(arena, primitive, poses.Value()[pose]); !built) {
+                return Result<void>::Failure(built.Error());
+            } else if (built.Value()) {
+                ++pose;
+            }
+        }
+
         if (!needsAdd && !needsMove) {
             continue;
         }
@@ -447,8 +531,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Mat4d matrix;
         Vec3d location;
         uint32 flags = 0;
-        (void)world_->With<StaticMeshComponent>(
-            primitive.component, [&](StaticMeshComponent& component) noexcept {
+        (void)world_->With<MeshComponent>(
+            primitive.component, [&](MeshComponent& component) noexcept {
                 matrix = component.WorldMatrix();
                 location = component.WorldLocation();
                 // 인스턴스 플래그(Renderer 26.3·26.7절): 동적 그림자 caster는 UE 프록시처럼
@@ -488,6 +572,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
             render::RenderInstanceAdd& entry = adds.Value()[add++];
             entry.id = primitive.instance;
+            entry.desc.kind = primitive.kind == RenderMeshKind::Skinned
+                                  ? render::RenderInstanceKind::SkinnedMesh
+                                  : render::RenderInstanceKind::StaticMesh;
             entry.desc.mesh = primitive.meshId;
             entry.desc.localToWorld = matrix;
             entry.desc.actorWorldPosition = location;
@@ -512,10 +599,58 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.adds = Span<const render::RenderInstanceAdd>(adds.Value().Data(), add);
     out.transforms = Span<const render::RenderInstanceTransform>(moves.Value().Data(), moveCount);
     out.removes = removes.Value();
+    out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
     out.pendingLoads = PendingPrimitives();
     return BuildLightChanges(arena, out);
+}
+
+Result<bool> RenderSceneSubsystem::BuildSkinPose(FrameArena& arena, Primitive& primitive,
+                                                 render::RenderSkinPose& out) noexcept {
+    MeshRenderInfo info;
+    if (connection_ == nullptr || !connection_->FindMesh(primitive.mesh, info) ||
+        info.desc == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    Result<bool> built = Result<bool>::Success(false);
+    (void)world_->With<SkinnedMeshComponent>(
+        primitive.component, [&](SkinnedMeshComponent& component) noexcept {
+            // 새 skinning frame이고 이 LOD 배치일 때만이다(skinning이 아직 옛 LOD면 싣지 않는다 —
+            // 본·가중치 수가 메시와 달라 렌더러가 거부한다).
+            const Span<const SkinningMatrix> bones = component.SkinningHistory().Current();
+            const Span<const float> weights = component.MorphWeights();
+            if (!component.HasSkinningFrame() ||
+                (primitive.poseSent && component.SkinningFrame() == primitive.poseFrameSent) ||
+                static_cast<uint32>(component.SkinningLod()) != primitive.mesh.lod ||
+                bones.Size() != info.desc->boneCount ||
+                weights.Size() != info.desc->morphTargetCount) {
+                return;
+            }
+
+            static_assert(sizeof(SkinningMatrix) == sizeof(render::RenderSkinBone),
+                          "SkinningMatrix and RenderSkinBone share the column layout");
+            auto copiedBones = arena.TryNewArray<render::RenderSkinBone>(bones.Size());
+            auto copiedWeights = CopyToArena<float>(arena, weights);
+            if (!copiedBones || !copiedWeights) {
+                built = Result<bool>::Failure(!copiedBones ? copiedBones.Error()
+                                                           : copiedWeights.Error());
+                return;
+            }
+
+            platform::MemoryCopy(copiedBones.Value().Data(), bones.Data(),
+                                 bones.Size() * sizeof(render::RenderSkinBone));
+            out.id = primitive.instance;
+            out.bones =
+                Span<const render::RenderSkinBone>(copiedBones.Value().Data(), bones.Size());
+            out.teleport = false;
+            out.morphWeights = copiedWeights.Value();
+            primitive.poseInFlight = true;
+            primitive.poseFrameInFlight = component.SkinningFrame();
+            built = Result<bool>::Success(true);
+        });
+    return built;
 }
 
 void RenderSceneSubsystem::Commit(bool accepted) noexcept {
@@ -529,8 +664,14 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
             primitive.transformDirty = false;
         }
 
+        if (accepted && primitive.poseInFlight) {
+            primitive.poseSent = true;
+            primitive.poseFrameSent = primitive.poseFrameInFlight;
+        }
+
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
+        primitive.poseInFlight = false;
     }
 
     if (accepted) {

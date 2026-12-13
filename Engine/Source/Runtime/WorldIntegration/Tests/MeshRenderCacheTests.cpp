@@ -15,7 +15,7 @@
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
-#include <WorldIntegration/Meshes/StaticMeshRenderCache.h>
+#include <WorldIntegration/Meshes/MeshRenderCache.h>
 
 // 정적 메시 렌더 캐시 시험이다(Docs/Design/Renderer 23.7절 RS0b4a). 쿠킹 StaticMesh 패키지를 쓰고
 // 손으로 돌리는 로더 IO·worker 위의 AssetManager로 읽고, Inline 렌더 lane과 기록 장치에 올린다.
@@ -24,7 +24,7 @@ using namespace rocks;
 using namespace rocks::asset_test;
 using rocks::render::testing::RecordingDevice;
 
-namespace static_mesh_render_cache_tests_file {
+namespace mesh_render_cache_tests_file {
 
 // 시험 메시 LOD 덩어리다(정점 4: 위치 48, Byte4Snorm 기저 32, Half4 UV 32, index UInt16 6개 12 —
 // 16 byte 정렬, 모두 144 byte).
@@ -44,6 +44,11 @@ struct MeshNode {
     // 참이면 위치 형식이 Float4다(기술 계약 위반 InvalidArgument — 예약한 handle을 Retire).
     bool badPositions = false;
 };
+
+// 정적 메시 키다(LOD 0 — Renderer 38.5d절 RS12d2).
+RenderMeshKey StaticKey(AssetId mesh) noexcept {
+    return RenderMeshKey{mesh, 0, RenderMeshKind::Static};
+}
 
 MeshRenderStream Stream(graphics::VertexFormat format, uint64 offset, uint64 bytes) noexcept {
     MeshRenderStream stream;
@@ -194,8 +199,7 @@ struct MeshRig {
         }
 
         laneStarted = true;
-        auto cacheMade =
-            UniquePtr<StaticMeshRenderCache>::TryMake(allocator, allocator, *manager, lane);
+        auto cacheMade = UniquePtr<MeshRenderCache>::TryMake(allocator, allocator, *manager, lane);
         if (!cacheMade) {
             return false;
         }
@@ -258,10 +262,10 @@ struct MeshRig {
         return count;
     }
 
-    StaticMeshRenderInfo InfoOf(uint64 id) const noexcept {
-        StaticMeshRenderInfo info;
-        info.state = static_cast<StaticMeshRenderState>(0xff);
-        (void)cache->Find(FixedId(id), info);
+    MeshRenderInfo InfoOf(uint64 id) const noexcept {
+        MeshRenderInfo info;
+        info.state = static_cast<MeshRenderState>(0xff);
+        (void)cache->Find(StaticKey(FixedId(id)), info);
         return info;
     }
 
@@ -300,7 +304,7 @@ struct MeshRig {
     RecordingDevice device;
     render::RenderLane lane;
     bool laneStarted = false;
-    UniquePtr<StaticMeshRenderCache> cache;
+    UniquePtr<MeshRenderCache> cache;
     Array<render::RenderNotice> notices{allocator};
     bool ready = false;
 };
@@ -310,21 +314,21 @@ constexpr uint64 MeshB = 22;
 
 // 양성: 로드 → Update(Uploading, 버퍼 handle·기술) → 통지(Ready), 기술이 버퍼 handle을 가리키고
 // section 머티리얼 slot을 옮긴다. 사용자 둘, 마지막 Release가 Retire 뒤 lease를 놓는다.
-TEST(WorldIntegration_StaticMeshRenderCacheUploadsAndReleases) {
+TEST(WorldIntegration_MeshRenderCacheUploadsAndReleases) {
     MeshRig rig;
     REQUIRE(rig.ready);
     REQUIRE(rig.AddMesh({MeshA}));
     REQUIRE(rig.Start());
-    StaticMeshRenderCache& cache = *rig.cache;
-    REQUIRE(cache.Acquire(FixedId(MeshA)));
-    REQUIRE(cache.Acquire(FixedId(MeshA)));
-    CHECK(cache.Count() == 1 && cache.UsersOf(FixedId(MeshA)) == 2);
-    CHECK(rig.InfoOf(MeshA).state == StaticMeshRenderState::Loading);
+    MeshRenderCache& cache = *rig.cache;
+    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshA))));
+    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshA))));
+    CHECK(cache.Count() == 1 && cache.UsersOf(StaticKey(FixedId(MeshA))) == 2);
+    CHECK(rig.InfoOf(MeshA).state == MeshRenderState::Loading);
     CHECK(cache.Update() == 0);
     REQUIRE(rig.Settle());
     CHECK(cache.Update() == 1);
-    const StaticMeshRenderInfo uploading = rig.InfoOf(MeshA);
-    REQUIRE(uploading.state == StaticMeshRenderState::Uploading && !uploading.buffer.IsNull());
+    const MeshRenderInfo uploading = rig.InfoOf(MeshA);
+    REQUIRE(uploading.state == MeshRenderState::Uploading && !uploading.buffer.IsNull());
     REQUIRE(uploading.desc != nullptr);
     const render::RenderMeshDesc& desc = *uploading.desc;
     CHECK(desc.streams.Size() == 4);
@@ -338,15 +342,15 @@ TEST(WorldIntegration_StaticMeshRenderCacheUploadsAndReleases) {
     REQUIRE(desc.sections.Size() == 1 && uploading.sectionMaterialIndices.Size() == 1);
     CHECK(desc.sections[0].indexCount == 6 && uploading.sectionMaterialIndices[0] == 2);
     CHECK(rig.DeliverNotices() == 1);
-    CHECK(rig.InfoOf(MeshA).state == StaticMeshRenderState::Ready);
+    CHECK(rig.InfoOf(MeshA).state == MeshRenderState::Ready);
     CHECK(rig.CountOps(RecordingDevice::Op::CreateBuffer) == 1);
     CHECK(rig.lane.Handles().Buffer(uploading.buffer));
-    CHECK(cache.CountIn(StaticMeshRenderState::Ready) == 1);
-    REQUIRE(cache.Release(FixedId(MeshA)));
+    CHECK(cache.CountIn(MeshRenderState::Ready) == 1);
+    REQUIRE(cache.Release(StaticKey(FixedId(MeshA))));
     CHECK(rig.lane.Handles().Count() == 1);
-    REQUIRE(cache.Release(FixedId(MeshA)));
+    REQUIRE(cache.Release(StaticKey(FixedId(MeshA))));
     CHECK(cache.Count() == 0);
-    auto again = cache.Release(FixedId(MeshA));
+    auto again = cache.Release(StaticKey(FixedId(MeshA)));
     CHECK(!again && again.Error() == ErrorCode::NotFound);
     REQUIRE(rig.lane.DrainRetires());
     CHECK(rig.lane.Handles().Count() == 0);
@@ -356,7 +360,7 @@ TEST(WorldIntegration_StaticMeshRenderCacheUploadsAndReleases) {
 
 // 실패: LOD 없음은 Failed(CorruptData, handle 없음), 기술 계약 위반은 Failed(InvalidArgument —
 // 예약한 handle을 Retire), 장치 생성 실패는 통지로 Failed다. null·모르는 id는 항목을 만들지 않는다.
-TEST(WorldIntegration_StaticMeshRenderCacheFailures) {
+TEST(WorldIntegration_MeshRenderCacheFailures) {
     MeshRig rig;
     REQUIRE(rig.ready);
     MeshNode noLods{MeshA};
@@ -366,52 +370,51 @@ TEST(WorldIntegration_StaticMeshRenderCacheFailures) {
     REQUIRE(rig.AddMesh(noLods));
     REQUIRE(rig.AddMesh(bad));
     REQUIRE(rig.Start());
-    StaticMeshRenderCache& cache = *rig.cache;
-    auto null = cache.Acquire(AssetId{});
+    MeshRenderCache& cache = *rig.cache;
+    auto null = cache.Acquire(RenderMeshKey{});
     CHECK(!null && null.Error() == ErrorCode::InvalidArgument);
     constexpr uint64 UnknownMesh = 99;
-    auto unknown = cache.Acquire(FixedId(UnknownMesh));
+    auto unknown = cache.Acquire(StaticKey(FixedId(UnknownMesh)));
     CHECK(!unknown && unknown.Error() == ErrorCode::NotFound);
-    REQUIRE(cache.Acquire(FixedId(MeshA)));
-    REQUIRE(cache.Acquire(FixedId(MeshB)));
+    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshA))));
+    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshB))));
     REQUIRE(rig.Settle());
     CHECK(cache.Update() == 2);
-    const StaticMeshRenderInfo missing = rig.InfoOf(MeshA);
-    CHECK(missing.state == StaticMeshRenderState::Failed &&
-          missing.error == ErrorCode::CorruptData);
+    const MeshRenderInfo missing = rig.InfoOf(MeshA);
+    CHECK(missing.state == MeshRenderState::Failed && missing.error == ErrorCode::CorruptData);
     CHECK(missing.buffer.IsNull() && missing.desc == nullptr);
-    const StaticMeshRenderInfo invalid = rig.InfoOf(MeshB);
-    CHECK(invalid.state == StaticMeshRenderState::Failed &&
-          invalid.error == ErrorCode::InvalidArgument && invalid.buffer.IsNull());
+    const MeshRenderInfo invalid = rig.InfoOf(MeshB);
+    CHECK(invalid.state == MeshRenderState::Failed && invalid.error == ErrorCode::InvalidArgument &&
+          invalid.buffer.IsNull());
     CHECK(rig.CountOps(RecordingDevice::Op::CreateBuffer) == 0);
     REQUIRE(rig.lane.DrainRetires());
     CHECK(rig.lane.Handles().Count() == 0);
-    REQUIRE(cache.Release(FixedId(MeshA)));
-    REQUIRE(cache.Release(FixedId(MeshB)));
+    REQUIRE(cache.Release(StaticKey(FixedId(MeshA))));
+    REQUIRE(cache.Release(StaticKey(FixedId(MeshB))));
 }
 
-TEST(WorldIntegration_StaticMeshRenderCacheDeviceFailureAndShutdown) {
+TEST(WorldIntegration_MeshRenderCacheDeviceFailureAndShutdown) {
     MeshRig rig;
     REQUIRE(rig.ready);
     REQUIRE(rig.AddMesh({MeshA}));
     REQUIRE(rig.Start());
-    StaticMeshRenderCache& cache = *rig.cache;
+    MeshRenderCache& cache = *rig.cache;
     rig.device.SetCreateBufferError(ErrorCode::OutOfMemory);
-    REQUIRE(cache.Acquire(FixedId(MeshA)));
+    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshA))));
     REQUIRE(rig.Settle());
     CHECK(cache.Update() == 1);
     CHECK(rig.DeliverNotices() == 1);
-    const StaticMeshRenderInfo failed = rig.InfoOf(MeshA);
-    CHECK(failed.state == StaticMeshRenderState::Failed && failed.error == ErrorCode::OutOfMemory);
+    const MeshRenderInfo failed = rig.InfoOf(MeshA);
+    CHECK(failed.state == MeshRenderState::Failed && failed.error == ErrorCode::OutOfMemory);
     // handle은 남는다(마지막 Release·Shutdown이 Retire한다).
     CHECK(!failed.buffer.IsNull());
     cache.Shutdown();
     CHECK(cache.IsShutDown() && cache.Count() == 0);
-    auto late = cache.Acquire(FixedId(MeshA));
+    auto late = cache.Acquire(StaticKey(FixedId(MeshA)));
     CHECK(!late && late.Error() == ErrorCode::ShuttingDown);
     CHECK(cache.Update() == 0);
     REQUIRE(rig.lane.DrainRetires());
     CHECK(rig.lane.Handles().Count() == 0);
 }
 
-} // namespace static_mesh_render_cache_tests_file
+} // namespace mesh_render_cache_tests_file

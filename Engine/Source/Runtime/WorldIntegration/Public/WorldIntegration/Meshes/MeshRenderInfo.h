@@ -1,0 +1,66 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Core/Hash/TypeHash.h>
+#include <Core/Result.h>
+#include <Object/AssetId.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderData/RenderMeshDesc.h>
+
+// 메시 렌더 캐시 항목의 키·상태·표시 값이다(Docs/Design/Renderer 23.7절 RS0b4a — MeshRenderCache,
+// 38.5d절 RS12d2 — 정적·skinned).
+namespace rocks {
+
+// 렌더 메시 종류다(정적 메시 LOD, skinned 메시 LOD — bone map이 LOD마다 달라 LOD마다 렌더 메시
+// 하나).
+enum class RenderMeshKind : uint8 {
+    Static,
+    Skinned
+};
+
+// 렌더 메시 키다(에셋, LOD, 종류). 정적 메시는 LOD 0이다(정적 LOD 선택은 RS 후속).
+struct RenderMeshKey {
+    AssetId asset;
+    uint32 lod = 0;
+    RenderMeshKind kind = RenderMeshKind::Static;
+
+    bool IsNull() const noexcept {
+        return asset.IsNull();
+    }
+
+    bool operator==(const RenderMeshKey&) const noexcept = default;
+};
+
+struct RenderMeshKeyHash {
+    uint64 operator()(const RenderMeshKey& key) const noexcept {
+        return HashCombine(HashCombine(Hash<Guid>{}(key.asset.value), MixHash(key.lod)),
+                           MixHash(static_cast<uint64>(key.kind)));
+    }
+};
+
+// 메시 렌더 항목의 상태다(TextureRenderState와 같은 흐름).
+enum class MeshRenderState : uint8 {
+    // 에셋을 기다린다.
+    Loading,
+    // 버퍼 생성 작업을 게시했다(렌더 통지를 기다린다).
+    Uploading,
+    // 장치 버퍼가 handle에 이어졌다.
+    Ready,
+    // 로드·변환·생성 실패다(error).
+    Failed
+};
+
+ROCKS_WORLDINTEGRATION_API const char* MeshRenderStateName(MeshRenderState state) noexcept;
+
+// 메시 렌더 항목의 표시 값이다. desc·sectionMaterialIndices는 Uploading·Ready일 때만 있고 그 항목이
+// 지워질 때까지(마지막 Release·Shutdown) 유효하다.
+struct MeshRenderInfo {
+    MeshRenderState state = MeshRenderState::Loading;
+    ErrorCode error = ErrorCode::None;
+    // LOD 덩어리 버퍼(Vertex|Index — skinned는 뒤에 morph CSR)다.
+    render::RenderHandle buffer;
+    const render::RenderMeshDesc* desc = nullptr;
+    Span<const uint32> sectionMaterialIndices;
+};
+
+} // namespace rocks

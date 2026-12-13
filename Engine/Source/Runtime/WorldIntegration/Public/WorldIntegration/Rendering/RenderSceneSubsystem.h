@@ -10,6 +10,7 @@
 #include <RenderData/SceneChangeList.h>
 #include <World/Lights/RenderLightScene.h>
 #include <World/World.h>
+#include <WorldIntegration/Meshes/MeshRenderInfo.h>
 
 namespace rocks {
 
@@ -130,7 +131,9 @@ private:
         PrimitiveState state = PrimitiveState::Free;
         uint32 generation = 0;
         ObjectHandle component{};
-        AssetId mesh{};
+        // 정적·skinned 컴포넌트다(38.5d절 RS12d2 — AddPrimitive가 정한다).
+        RenderMeshKind kind = RenderMeshKind::Static;
+        RenderMeshKey mesh{};
         bool meshUsed = false;
         render::RenderMeshId meshId;
         // section 순 머티리얼 에셋과 렌더 id다(정해지면 채운다).
@@ -144,6 +147,12 @@ private:
         bool transformInFlight = false;
         uint32 waitFrames = 0;
         bool waitReported = false;
+        // skinned pose 전송(38.5d절 RS12d2): 받아들여진 마지막 skinning frame과 이번 packet에 실은
+        // frame이다.
+        bool poseSent = false;
+        uint64 poseFrameSent = 0;
+        bool poseInFlight = false;
+        uint64 poseFrameInFlight = 0;
     };
 
     // 광원이 잡는 텍스처 자리다: Primary = 지정 cube(sky·반사 capture — 30.3절 RS7b5a)·rect source
@@ -241,6 +250,13 @@ private:
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
     void ReleaseUses(Primitive& primitive) noexcept;
+    // Live 프리미티브의 인스턴스를 빼고 자원을 놓은 뒤 대기로 돌린다(skinned LOD 바뀜 — 38.5d절
+    // RS12d2).
+    void RestartPrimitive(Primitive& primitive) noexcept;
+    // skinned 프리미티브의 새 skinning frame을 out에 arena 복사로 채운다(실었으면 참 — 같은
+    // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
+    Result<bool> BuildSkinPose(FrameArena& arena, Primitive& primitive,
+                               render::RenderSkinPose& out) noexcept;
     Result<render::RenderInstanceId> AllocateInstance() noexcept;
 
     Allocator& allocator_;

@@ -6,6 +6,7 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderData/RenderIdAllocator.h>
 #include <RenderData/RendererFramePacket.h>
@@ -407,6 +408,9 @@ struct SkinnedTestMesh {
     RenderMeshDesc desc;
 };
 
+// float 양의 무한대 비트다.
+constexpr uint32 FloatInfinityBits = 0x7F80'0000u;
+
 RenderSkinBone SkinBoneWithTranslation(float x) noexcept {
     RenderSkinBone bone;
     bone.columns[0][0] = 1.0f;
@@ -453,7 +457,7 @@ TEST(RenderScene_SkinnedPosesAndRecords) {
                                          SkinBoneWithTranslation(8.0f),
                                          SkinBoneWithTranslation(9.0f)};
     const auto applyPose = [&](Span<const RenderSkinBone> bones, bool teleport) noexcept {
-        const RenderSkinPose poses[] = {{Instance(0), bones, teleport}};
+        const RenderSkinPose poses[] = {{Instance(0), bones, teleport, {}}};
         RendererFramePacket packet = Packet(SceneA);
         packet.changes.skinPoses = poses;
         return renderer.ApplyFrame(packet, renderer.FrameNumber() + 1).IsOk();
@@ -490,8 +494,10 @@ TEST(RenderScene_SkinnedPosesAndRecords) {
     // 레코드: 행 0 머리 원소 0, 현재 본 첫 원소 1, 이전 본 첫 원소 1 + 2 × 3 = 7, 본 2, morph 없음.
     Array<float> data(allocator);
     Array<uint32> records(allocator);
-    REQUIRE(
-        BuildSkinRecords(*scene, renderer.Meshes(), scene->LastFrame(), 1u << 16, data, records));
+    render::MorphFrameData morph(allocator);
+    REQUIRE(BuildSkinRecords(*scene, renderer.Meshes(), scene->LastFrame(), 1u << 16, 1u << 16,
+                             data, records, morph));
+    CHECK(morph.jobs.IsEmpty() && morph.weights.IsEmpty() && morph.deltaElements == 0);
     REQUIRE(records.Size() == scene->RowCount());
     CHECK(records[0] == 0);
     const uint32 elements = SkinRecordHeaderElements + 2 * 2 * SkinRecordBoneElements;
@@ -502,9 +508,119 @@ TEST(RenderScene_SkinnedPosesAndRecords) {
     CHECK(data[(7 + 3) * SkinRecordElementFloats + 3] == 6.0f);
     // 상한을 넘으면 Unsupported(비운다).
     auto overflow = BuildSkinRecords(*scene, renderer.Meshes(), scene->LastFrame(), elements - 1,
-                                     data, records);
+                                     1u << 16, data, records, morph);
     CHECK(!overflow && overflow.Error() == ErrorCode::Unsupported && data.IsEmpty() &&
           records.IsEmpty());
+}
+
+// 시험 4c(38.5c절 RS12c): morph 메시 검사, 가중치 적용·거부, 가중치만 바뀐 움직임, 레코드 morph
+// 머리·gather 작업, 변화량 상한.
+TEST(RenderScene_MorphWeightsAndRecords) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    SkinnedTestMesh morphMesh;
+    morphMesh.desc.vertexCount = 4;
+    morphMesh.desc.morphTargetCount = 2;
+    morphMesh.desc.morphOffsets.buffer = RenderBufferRef{SlotHandle{5, 1}};
+    morphMesh.desc.morphEntries.buffer = RenderBufferRef{SlotHandle{6, 1}};
+    morphMesh.desc.morphEntries.offset = render::RenderMorphEntryBytes;
+    // 정적 메시의 morph, 버퍼 없는 morph 수, 정렬 어긋난 entries 시작은 거부한다.
+    TestMesh staticMorph;
+    staticMorph.desc.vertexCount = 4;
+    staticMorph.desc.morphTargetCount = 1;
+    staticMorph.desc.morphOffsets = morphMesh.desc.morphOffsets;
+    staticMorph.desc.morphEntries = morphMesh.desc.morphEntries;
+    SkinnedTestMesh noBuffers;
+    noBuffers.desc.vertexCount = 4;
+    noBuffers.desc.morphTargetCount = 1;
+    SkinnedTestMesh misaligned;
+    misaligned.desc = morphMesh.desc;
+    misaligned.desc.streams = Span<const RenderVertexStreamDesc>(misaligned.streams, 3);
+    misaligned.desc.morphEntries.offset = 4;
+    CHECK(!render::ValidateRenderMeshDesc(staticMorph.desc));
+    CHECK(!render::ValidateRenderMeshDesc(noBuffers.desc));
+    CHECK(!render::ValidateRenderMeshDesc(misaligned.desc));
+    REQUIRE(render::ValidateRenderMeshDesc(morphMesh.desc));
+
+    const Mat4d place = Mat4d::Translation(Vec3d(0.0, 0.0, 0.0));
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), morphMesh.desc}};
+    render::RenderInstanceDesc skinned = InstanceDesc(MeshId(0), place);
+    skinned.kind = RenderInstanceKind::SkinnedMesh;
+    const RenderInstanceAdd adds[] = {{Instance(0), skinned}};
+    RendererFramePacket added = Packet(SceneA);
+    added.changes.meshAdds = meshAdds;
+    added.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(added, renderer.FrameNumber() + 1));
+    const RenderScene* scene = renderer.FindScene(SceneA);
+    REQUIRE(scene != nullptr && scene->IsRowAlive(0));
+    REQUIRE(renderer.Meshes().Find(MeshId(0))->morphTargetCount == 2);
+
+    const RenderSkinBone pose[] = {SkinBoneWithTranslation(1.0f), SkinBoneWithTranslation(2.0f)};
+    const auto applyPose = [&](Span<const float> weights, bool teleport) noexcept {
+        const RenderSkinPose poses[] = {{Instance(0), pose, teleport, weights}};
+        RendererFramePacket packet = Packet(SceneA);
+        packet.changes.skinPoses = poses;
+        return renderer.ApplyFrame(packet, renderer.FrameNumber() + 1).IsOk();
+    };
+    Array<float> data(allocator);
+    Array<uint32> records(allocator);
+    render::MorphFrameData morph(allocator);
+    const auto build = [&](uint64 maxMorph) noexcept {
+        return BuildSkinRecords(*scene, renderer.Meshes(), scene->LastFrame(), 1u << 16, maxMorph,
+                                data, records, morph)
+            .IsOk();
+    };
+
+    // pose가 없으면 가중치는 모두 0 — morph 머리가 없다.
+    REQUIRE(build(1u << 16));
+    CHECK(data[3] == SkinNoMorph && morph.jobs.IsEmpty());
+
+    // 가중치 수가 다르거나 유한하지 않으면 거부한다.
+    const float oneWeight[] = {0.5f};
+    const float infinite[] = {0.5f, platform::BitCast<float>(FloatInfinityBits)};
+    REQUIRE(applyPose(oneWeight, false));
+    REQUIRE(applyPose(infinite, false));
+    CHECK(scene->ContractViolations() == 2);
+    CHECK(scene->SkinMorphWeights(0).IsEmpty());
+
+    // 첫 pose(0.5, −0.25): 움직이지 않음, gather 작업 하나(현재 = 이전 구간).
+    const float first[] = {0.5f, -0.25f};
+    REQUIRE(applyPose(first, false));
+    CHECK(!scene->IsSkinMoving(0));
+    REQUIRE(build(1u << 16));
+    // 머리: 현재 본 첫 원소 2(머리 + morph 머리 뒤), 이전 본 2 + 6, 본 2, morph 머리 원소 1.
+    CHECK(data[0] == 2.0f && data[1] == 8.0f && data[2] == 2.0f && data[3] == 1.0f);
+    // morph 머리: 현재·이전 변화량 첫 uint 0, 정점 수 4.
+    CHECK(data[4] == 0.0f && data[5] == 0.0f && data[6] == 4.0f && data[7] == 0.0f);
+    REQUIRE(morph.jobs.Size() == 1);
+    CHECK(morph.jobs[0].row == 0 && morph.jobs[0].vertexCount == 4 &&
+          morph.jobs[0].morphCount == 2 && morph.jobs[0].weightFirst == 0 &&
+          morph.jobs[0].deltaFirst == 0);
+    CHECK(morph.deltaElements == 4u * render::MorphDeltaUintsPerVertex);
+    REQUIRE(morph.weights.Size() == 2);
+    CHECK(morph.weights[0] == 0.5f && morph.weights[1] == -0.25f);
+
+    // 가중치만 바꾸면 움직임이고 작업이 둘(이전 구간 따로)이다.
+    const float second[] = {0.75f, -0.25f};
+    REQUIRE(applyPose(second, false));
+    CHECK(scene->IsSkinMoving(0) && render::IsInstanceMoving(*scene, 0));
+    REQUIRE(build(1u << 16));
+    const uint32 set = 4u * render::MorphDeltaUintsPerVertex;
+    CHECK(data[4] == 0.0f && data[5] == static_cast<float>(set));
+    REQUIRE(morph.jobs.Size() == 2 && morph.weights.Size() == 4);
+    CHECK(morph.weights[0] == 0.75f && morph.weights[2] == 0.5f);
+    CHECK(morph.jobs[1].weightFirst == 2 && morph.jobs[1].deltaFirst == set);
+    CHECK(morph.deltaElements == 2u * set);
+    // 변화량 상한을 넘으면 Unsupported(모두 비운다).
+    CHECK(!build(2u * set - 1u) && data.IsEmpty() && records.IsEmpty() && morph.jobs.IsEmpty());
+
+    // teleport면 움직이지 않는다. 0 가중치 둘이면(현재·이전 모두 0) morph 머리가 없다.
+    const float zero[] = {0.0f, 0.0f};
+    REQUIRE(applyPose(zero, true));
+    CHECK(!scene->IsSkinMoving(0));
+    REQUIRE(build(1u << 16));
+    CHECK(data[3] == SkinNoMorph && morph.jobs.IsEmpty());
 }
 
 // 시험 5: 그리기 항목 키는 추가·행렬식 부호가 바뀔 때만 다시 만든다(음수면 Front 컬). world

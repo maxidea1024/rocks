@@ -125,6 +125,14 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
         if (auto grown = skin.previous.TryEnsureCapacity(pose.bones.Size()); !grown) {
             return grown;
         }
+
+        if (auto grown = skin.currentWeights.TryEnsureCapacity(pose.morphWeights.Size()); !grown) {
+            return grown;
+        }
+
+        if (auto grown = skin.previousWeights.TryEnsureCapacity(pose.morphWeights.Size()); !grown) {
+            return grown;
+        }
     }
 
     // 추가 행의 section 목록 용량이다(빈 행만 늘어나는 것은 무해하다 — 적용은 실패하지 않는다).
@@ -249,6 +257,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         kind_[row] = desc.kind;
         skins_[row].current.Clear();
         skins_[row].previous.Clear();
+        skins_[row].currentWeights.Clear();
+        skins_[row].previousWeights.Clear();
         skins_[row].poseFrame = 0;
         RowSections& sections = rows_[row];
         sections.materials.Clear();
@@ -340,19 +350,38 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             continue;
         }
 
+        // morph 가중치(38.5c절 RS12c): 메시 morph 수와 같은 수, 유한한 값이다.
+        bool finiteWeights = pose.morphWeights.Size() == mesh->morphTargetCount;
+        for (const float weight : pose.morphWeights) {
+            finiteWeights = finiteWeights && math::IsFinite(weight);
+        }
+
+        if (!finiteWeights) {
+            Violation("skin pose", pose.id,
+                      "the morph weight count differs from the mesh or a weight is not finite");
+            continue;
+        }
+
         RowSkin& skin = skins_[row];
         if (skin.poseFrame != frame) {
             skin.previous.Clear();
             (void)skin.previous.TryAppend(skin.current.IsEmpty() ? pose.bones
                                                                  : skin.current.View());
+            skin.previousWeights.Clear();
+            (void)skin.previousWeights.TryAppend(
+                skin.current.IsEmpty() ? pose.morphWeights : skin.currentWeights.View());
             skin.poseFrame = frame;
         }
 
         skin.current.Clear();
         (void)skin.current.TryAppend(pose.bones);
+        skin.currentWeights.Clear();
+        (void)skin.currentWeights.TryAppend(pose.morphWeights);
         if (pose.teleport) {
             skin.previous.Clear();
             (void)skin.previous.TryAppend(pose.bones);
+            skin.previousWeights.Clear();
+            (void)skin.previousWeights.TryAppend(pose.morphWeights);
         }
 
         MarkDirty(row, frame);
@@ -488,8 +517,15 @@ bool RenderScene::IsSkinMoving(uint32 row) const noexcept {
     }
 
     const RowSkin& skin = skins_[row];
-    if (skin.poseFrame != lastFrame_ || skin.previous.Size() != skin.current.Size()) {
+    if (skin.poseFrame != lastFrame_ || skin.previous.Size() != skin.current.Size() ||
+        skin.previousWeights.Size() != skin.currentWeights.Size()) {
         return false;
+    }
+
+    for (usize index = 0; index < skin.currentWeights.Size(); ++index) {
+        if (skin.currentWeights[index] != skin.previousWeights[index]) {
+            return true;
+        }
     }
 
     for (usize bone = 0; bone < skin.current.Size(); ++bone) {
@@ -688,6 +724,8 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
     sections.items.Clear();
     skins_[row].current.Clear();
     skins_[row].previous.Clear();
+    skins_[row].currentWeights.Clear();
+    skins_[row].previousWeights.Clear();
     --liveCount_;
     PushReserved(removedRows_, row);
 }

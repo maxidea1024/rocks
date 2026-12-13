@@ -183,6 +183,9 @@ public:
 
     // 렌더 몫 LOD 수다(렌더 몫이 없으면 0 — UE GetNumLODs).
     int32 NumLods() const noexcept;
+    // skinning·렌더가 쓰는 LOD다(예측 LOD를 [0, NumLods − 1]로 자른 값 — 렌더 몫이 없으면 0,
+    // Renderer 38.5d절 RS12d2).
+    int32 RenderLod() const noexcept;
 
     // 최소 LOD다(UE ComputeMinLOD — override·메시 최소·데이터 있는 첫 LOD, 38.7절).
     int32 ComputeMinLod() const noexcept;
@@ -240,6 +243,20 @@ public:
     // Tick이 skinning을 다시 계산할 차례가 남았는지다.
     bool IsSkinningRefreshPending() const noexcept {
         return skinningRefreshes_ != 0;
+    }
+
+    // 마지막 skinning 갱신이 있었는지, 그 frame과 그 배치의 LOD다(렌더 장면이 새 skinning frame만
+    // pose로 보낸다 — Renderer 38.5d절 RS12d2).
+    bool HasSkinningFrame() const noexcept {
+        return hasSkinningFrame_;
+    }
+
+    uint64 SkinningFrame() const noexcept {
+        return skinningFrame_;
+    }
+
+    int32 SkinningLod() const noexcept {
+        return static_cast<int32>(skinningLayout_ & SkinningLayoutLodMask);
     }
 
     // 예측 LOD morph target 순서의 가중치다(채우는 쪽은 SkeletalMeshComponent — CM7e). LOD가
@@ -590,8 +607,18 @@ public:
     static constexpr uint32 MaxLeaderPoseChain = 8;
     // 바뀐 뒤 Tick이 skinning을 다시 계산하는 횟수다(바뀐 프레임 + 다음 프레임에 이전을 맞춘다).
     static constexpr uint8 SkinningRefreshesPerChange = 2;
+    // skinning 배치 키(ERD109 — 공유 값 세대 << 8 | LOD)의 LOD 비트 수와 mask다.
+    static constexpr uint32 SkinningLayoutLodBits = 8;
+    static constexpr uint64 SkinningLayoutLodMask = (uint64{1} << SkinningLayoutLodBits) - 1;
 
 protected:
+    // Render 상태(Renderer 38.5d절 RS12d2 — 정적 메시 컴포넌트와 같다): 렌더 몫이 있는 skinned
+    // 에셋이면 월드 렌더 장면에 프리미티브로 넣고(인스턴스 SkinnedMesh), 변환은 표지만 세운다.
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+    void OnTransformUpdated() noexcept override;
+
     // morph 가중치를 채우는 쪽(CM7e)이 쓴다. 길이는 MorphWeights와 같다.
     Span<float> MutableMorphWeights() noexcept {
         return morphWeights_.View();

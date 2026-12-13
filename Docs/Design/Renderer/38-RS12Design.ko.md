@@ -22,7 +22,7 @@
 - **본 자료 버퍼(장면 공유 자원).** `SceneResources::skinData`(`RGBA32Float` typed buffer, 프레임마다 업로드 — RenderBase 10.5절 경로)다. skinned 인스턴스마다 레코드 하나: 머리 float4 1개(uint 비트 — 현재 본 첫 원소, 이전 본 첫 원소, 본 수, morph 변화량 첫 원소 또는 없음 표지) + 현재 본 × 3 + 이전 본 × 3(본 하나 float4 3개 = 행 벡터 4×3 affine 열 셋, `dot(float4(p, 1), c_i)` — R18). 그리기는 레코드 머리 위치를 `MeshDrawConstants::reserved0` 자리(이름 `skinRecord`)로 받는다(R18). 그래서 skinned 인스턴스는 그리기 하나에 하나다(UE GPU skin 컴포넌트도 컴포넌트마다 그린다). 정적 메시 그리기는 0이고 읽지 않는다.
 - **장면 API.** `RenderInstanceKind::SkinnedMesh`, `RenderMeshDesc`에 skin 필드(영향 stream 위치 8·9(+10·11), bone map 크기 `boneCount`, 영향 수 4·8), `SceneChangeList::skinPoses`(`RenderSkinPose` — 인스턴스, 현재 skinning 행렬 bone map 순 `Span<const SkinningMatrix>`(AnimationRuntime 형식 그대로), teleport). 렌더러가 인스턴스마다 직전 pose를 갖고(처음·teleport면 이전 = 현재 — 변환 teleport와 같은 규칙, 22.9절) 프레임마다 레코드를 쓴다. pose가 오지 않은 프레임은 직전 pose를 현재·이전 둘 다로 쓴다(움직임 없음 — UE `BoneUpdatedFrameNumber` 비교 SH/GpuSkinVertexFactory.ush:614와 같은 뜻).
 - **용량.** 레코드 합이 `texelBufferElements`를 넘으면 R18 넘침 규칙(조각 view, 그래도 안 되면 `Unsupported` + `RenderNotices`) — 조용히 빼지 않는다.
-- **morph(RS12c).** 정점 입력 타입 `SkinnedMeshMorph`(이미 정한 이름 — `SkinnedMesh` + 변화량 더하기). compute가 활성 morph마다 dispatch 하나로 희소 목록(렌더 정점 번호, 위치·법선 변화량 `Half4` — MR2)을 가중치 곱해 인스턴스 변화량 구간(`RGBA32Float` 정점당 float4 2개 — 위치·법선)에 더한다. 한 morph 안 정점 번호는 겹치지 않아 원자 연산 없이 결정적이다(UE `InterlockedAdd` 양자화 대신 — GLES 3.1에 image atomic이 기본 없고 순서 무관 결과를 얻는다). 이전 변화량은 직전 프레임 구간(두 벌)이다. VS는 `SV_VertexID`로 읽는다.
+- **morph(RS12c — 38.5c절이 누적 방식을 정점 기준 gather로 바로잡았다).** 정점 입력 타입 `SkinnedMeshMorph`(이미 정한 이름 — `SkinnedMesh` + 변화량 더하기). compute가 활성 morph마다 dispatch 하나로 희소 목록(렌더 정점 번호, 위치·법선 변화량 `Half4` — MR2)을 가중치 곱해 인스턴스 변화량 구간(`RGBA32Float` 정점당 float4 2개 — 위치·법선)에 더한다. 한 morph 안 정점 번호는 겹치지 않아 원자 연산 없이 결정적이다(UE `InterlockedAdd` 양자화 대신 — GLES 3.1에 image atomic이 기본 없고 순서 무관 결과를 얻는다). 이전 변화량은 직전 프레임 구간(두 벌)이다. VS는 `SV_VertexID`로 읽는다.
 - **월드 연결(RS12d).** `SkinnedMeshComponent`가 render 상태에서 skinned 렌더 캐시(쿠킹 `SkinnedRenderLod` 업로드 — 정적 메시 캐시와 같은 방식, LOD별 bone map)와 인스턴스를 만들고, 프레임마다 `SkinningMatrixHistory::Current()`와 morph 가중치를 `skinPoses`로 보낸다(LOD가 바뀌면 그 LOD bone map 순). codex/usd-gltf-import 브랜치의 CPU skinning(정점 버퍼 갱신)은 병합하지 않는다 — 시연 장면만 RS12d 뒤 이 경로로 옮긴다.
 - **시험(CPU skinning 기준).** Sandbox 장면 W(skinned): 절차 skinned 상자(본 둘, 영향 4·8 두 메시)를 같은 pose로 CPU skin한 정적 메시와 나란히 그려 두 경로 깊이·GBuffer·장면 색이 허용 안(float 합 순서 차 — 경계 픽셀 비율 상한), 그림자 맵 깊이, 투명 pass, 위치 전용 pass를 대조한다. RS12b는 pose를 바꾼 프레임의 velocity를 CPU skin한 이전·현재 위치의 투영 차와 대조, RS12c는 morph + skin CPU 참조, RS12d는 컴포넌트 경로가 같은 GPU 결과를 내는지 본다.
 
@@ -78,6 +78,114 @@
   - pose 바뀜 run은 깊이·색이 결정 pose CPU run과 같아야 하고, 기둥 velocity 픽셀 하한(300)을 둔다.
   - 단위 시험: `IsSkinMoving`·`IsInstanceMoving`(첫 pose·변경·유지·teleport·같은 값 다시 보냄)과 PathTracing 무효화(pose만 있는 packet)를 본다.
 
-#### 38.5c 이후
+#### 38.5c RS12c 세부(개정 324)
 
-(RS12c부터 구현 전에 덧붙인다.)
+- **누적 방식 바로잡음(38.2절·EngineShaders SLD17 대신).** UE는 활성 morph 항목을 정점에 흩어 정수 고정소수점 `InterlockedAdd`로 더한다(SH/MorphTargets.usf:113–157). Rocks의 `RWBuffer`는 GLES에서 image buffer이고 GLES 3.1은 image atomic이 core가 아니다. 엔진 compute도 모두 atomic 없이 결정적으로 짰다(빛 격자·간접 인자·SSS 타일). 38.2절의 morph마다 dispatch하는 안은 dispatch 사이 쓰기 barrier가 morph 수만큼 든다. 그래서 **정점 기준 gather**로 한다: 스레드 하나가 정점 하나를 맡아 그 정점에 닿는 morph 항목을 고정 순서(morph 번호 오름차순)로 `가중치 × 변화량` 더한다. 원자 연산·barrier가 없고 dispatch 하나이며 순서가 고정이라 모든 형식에서 결정적이다. 결과(정점마다 위치·법선 변화량 합)는 UE normalize pass 뒤 버퍼와 같은 뜻이다. 정수 배율이 없으니 UE의 프레임마다 배율 계산(EP/SkeletalRenderGPUSkin.cpp:1409–1484)도 없다.
+- **메시 자료(`RenderMeshDesc`).** morph가 있는 skinned 메시는 다음을 준다(정적 메시·morph 없는 skinned는 비움). 모두 `MeshBufferReadUsage` 버퍼다.
+  - `morphTargetCount`: morph 수.
+  - `morphOffsets`: 정점마다 uint32, 정점 수 + 1개 prefix(정점 v의 항목은 `[offsets[v], offsets[v + 1])`). `R32Uint`로 읽는다.
+  - `morphEntries`: 항목마다 16 byte `uint4`(x morph 번호, y half2(위치 x·y), z half2(위치 z·법선 x), w half2(법선 y·z)). 정점 순, 한 정점 안은 morph 번호 오름차순이다. `R32G32B32A32Uint`로 읽는다.
+  - MR2의 morph별 희소 목록(렌더 정점 번호, 위치·법선 `Half4`)과 같은 값을 정점 순으로 다시 놓은 것이다. 바꾸는 일은 skinned 렌더 캐시 쿠킹(RS12d)이 한다.
+  - 검사(메시 추가 거부, Error): skinned가 아닌 메시의 morph, `morphTargetCount` 0인데 버퍼가 있음 또는 그 반대, 정점 수 0.
+- **장면 API.** `RenderSkinPose::morphWeights`(`Span<const float>`)는 메시 morph 수와 같은 수다(morph 없는 메시는 0개). 다르거나 유한하지 않으면 그 갱신을 거부한다(Error). 장면은 가중치도 본처럼 현재·이전을 갖는다(첫 갱신·teleport·갱신 없는 프레임 규칙 같음). `IsSkinMoving`은 가중치가 바뀌어도 참이다. 음수·1 넘는 가중치도 그대로 쓴다(UE와 같다).
+- **프레임 자료.** 그리는 morph skinned 행마다:
+  - 가중치를 `MorphWeights`(`R32Float` typed, 행마다 현재 morph 수 + 이전 morph 수)에 올린다.
+  - gather CS(`MorphGatherCompute`, 64 스레드, 정점마다 하나)가 `MorphDeltas`(`R32Uint` RW, 정점마다 uint 8 = 위치 xyz·0·법선 xyz·0의 float 비트)의 현재 구간에 쓴다.
+  - 가중치가 이번 프레임에 바뀌었으면(이전 ≠ 현재) 이전 가중치로 한 번 더 dispatch해 이전 구간에 쓴다. 아니면 이전 구간 = 현재 구간이다.
+  - 현재·이전 가중치가 모두 0이면 dispatch하지 않고 morph 없음으로 그린다.
+  - 넘침(`MorphDeltas` 원소가 `texelBufferElements` 초과)은 skin 레코드와 같은 규칙이다(`Unsupported` 알림, 그 행은 그리지 않는다 — Error 한 번).
+- **skin 레코드.** 머리 w(morph 자리)는 morph 머리 원소 번호다(없으면 -1). morph 머리는 레코드 머리 바로 다음 float4 하나(정수값 float: 현재 변화량 첫 uint 원소, 이전 변화량 첫 uint 원소, 정점 수, 0)이고 본 열은 그 뒤다.
+- **셰이더.** `SkinnedMeshMorphVertexInput.rsh`는 `STATIC_MESH_SKINNED 1`·`STATIC_MESH_MORPH 1`로 같은 원문을 include한다. 입력에 `uint vertexId : SV_VertexID`를 더한다(그리기는 base vertex 0 — index 값이 정점 번호). skin 전에:
+  - 위치에 변화량을 더한다(이전 위치는 이전 변화량).
+  - 법선은 `normalize(N + dN)`이다.
+  - tangent는 새 법선에 대해 직교화한 `normalize(T − dot(T, N′)N′)`이다(UE GpuSkinVertexFactory.ush:742–747).
+  - 머리 w가 -1이면 더하지 않는다.
+  - `SceneResources`에 `morphDeltas`(`ShaderBuffer<uint>`)를 더한다(메시 pass 자원 이름 자리 하나 — 8 안).
+- **셰이더 타입·머티리얼.** 메시 정점 입력이 셋(StaticMesh·SkinnedMesh·SkinnedMeshMorph)이 된다. 엔진 기본 머티리얼과 엔진 위치 전용 pass는 셋 다 연다. 프로젝트 머티리얼은 쿠커의 사용 대상에 있을 때만 갖는다. morph 메시를 그 퍼뮤테이션이 없는 머티리얼로 그리면 엔진 기본 머티리얼로 대체한다(Warning 한 번 — 38.4절 규칙).
+- **시험.**
+  - 장면 W morph: 기둥에 morph 둘을 더한다.
+    - A: 가운데 고리(z 60) 정점이 바깥으로 10 cm 부풀고 법선이 기운다.
+    - B: 윗면 정점이 y로 14 cm 옮겨진다.
+  - 가중치 (0.75, −0.4)와 결정 pose로 GPU run을 그린다. CPU 참조는 같은 half 변화량을 가중 합해 skin한 정적 메시다. 깊이·색·법선 대조(영향 4, 두 경로)와, morph가 실제로 움직인 픽셀 하한(morph 없는 결정 pose run 대비)을 본다.
+  - velocity run: 첫 프레임 (0.25, 0.2)·이전 pose → 내보내는 프레임 (0.75, −0.4)·결정 pose. CPU 참조는 이전 가중치·이전 pose로 만든 이전 정점을 광선 무게중심으로 보간한다(38.5b절 방식).
+  - 단위: 메시 morph 검사·가중치 적용·거부·`IsSkinMoving`(가중치만 바뀜)·레코드 morph 머리·셰이더 타입 열거(정점 입력 셋).
+- **구현 기록(개정 325).**
+  - 메시 morph 버퍼 시작 byte는 원소 크기 배수다(offsets 4, entries 16 — `RenderMorphOffsetBytes`·`RenderMorphEntryBytes`, 아니면 메시 추가 거부). gather CS는 시작 원소를 상수(`MorphGatherConstants::sources`)로 받는다.
+  - gather pass가 하나도 없는 프레임(작업 없음·모두 준비 안 됨)은 0 하나를 올린 읽기 버퍼를 `morphDeltas`에 묶는다. 그래프는 만든 pass 없는 버퍼 읽기를 거부한다.
+  - morph 자료 버퍼가 아직 준비되지 않았거나 gather 파이프라인이 없으면, 그 행의 skin 레코드를 지워 이번 프레임 그리지 않는다(Error 한 번 — morph 없이 조용히 그리지 않는다).
+  - 위치 전용 pass·머티리얼 pass는 메시 morph 수로 SkinnedMesh·SkinnedMeshMorph 셰이더를 고른다. 이름 자리는 `MorphDeltasSlot` 5다.
+  - 장면 W morph 수치는 부풂 10 cm·윗면 이동 14 cm다(6·8 cm는 morph로 움직인 픽셀이 293개로 하한 300 아래).
+  - 결과: 네 형식 모두 morph·morph 변경 run의 깊이·색·법선 어긋남 0, morph로 움직인 픽셀 353, velocity 어긋남 0(최대 3.1e-5 UV).
+- **RS12d로 미룸.** 쿠킹이 morph별 희소 목록을 정점 순으로 바꾸는 일, 컴포넌트의 morph 가중치 전달, 투명 skinned 대조.
+
+#### 38.5d RS12d 세부(개정 326)
+
+경로 약어: **WI/** = `Engine/Source/Runtime/WorldIntegration`, **MS/** = `Engine/Source/Runtime/Mesh/Public/Mesh/SkeletalMesh`.
+
+- **현재 상태(조사).**
+  - 쿠킹 LOD(MS/SkinnedRenderLod.h:35–67)는 한 blob 안 stream들이다: 위치 Float3, 기저 한 stream에 원소 둘(tangent·법선 Byte4/Short4Snorm), UV 쌍, 색(전부 흰색이면 없음), 영향 번호(bone map ≤ 256이면 UByte4, 아니면 UShort4), 가중치(합 255면 UByte4Unorm, 아니면 UShort4Unorm — 번호 폭과 따로), 영향 8개는 같은 stream에 원소 둘 interleave, index UInt16/32.
+  - 번호는 LOD 통합 bone map 순이고 section은 섹션 분할 없음(R18)이다.
+  - morph는 morph마다 희소 목록(`SkinnedMorphTarget` — 항목 20 byte: uint32 정점 + Half4 위치 + Half4 법선, 정점 오름차순, MS/SkinnedMorphTarget.h:13–26)이다.
+  - `SkinnedMeshComponent`는 `SkinningMatrixHistory`(현재 = LOD bone map 순 `SkinningMatrix` — `RenderSkinBone`과 같은 배치)와 `MorphWeights()`(예측 LOD morph 순)를 갖지만 render state가 없다(WI/Components/SkinnedMeshComponent.h:24 "렌더 proxy는 RS12").
+  - 렌더 장면 서브시스템은 `StaticMeshComponent` 전용이고 정적 메시 캐시는 LOD 0·stream 8자리다.
+- **나눔.**
+
+| 단계 | 내용 |
+|---|---|
+| RS12d1 | skinned 렌더 캐시: 쿠킹 LOD → `RenderMeshDesc`(stream 12자리, skin·morph 필드), morph 목록 → 정점 순 CSR 변환, LOD마다 메시 하나, 업로드·상태·해제. 위치 상수를 RenderData로 옮긴다 |
+| RS12d2 | 컴포넌트 render state: 서브시스템이 skinned 컴포넌트를 primitive로 다루고(종류 표지), 인스턴스 `SkinnedMesh` 추가, 프레임마다 pose·morph 가중치, LOD가 바뀌면 그 LOD 메시로 다시 추가 |
+| RS12d3 | 투명 skinned 대조(TestContent 투명 머티리얼에 `SkinnedMesh` 사용 대상 선언), Sandbox 장면 W에 컴포넌트 경로 run(같은 GPU 결과) |
+
+- **RS12d1 결정.**
+  - **CSR 변환은 업로드 때 렌더 캐시가 한다**(38.5c절의 "쿠킹이 바꾼다"를 바꿈). 메시 에셋 형식(메시 세션 소유)을 바꾸지 않고, 변환은 항목 수에 비례하는 CPU 한 번이다(정점마다 개수 → prefix → 채우기, morph 번호 오름차순은 morph 순서대로 채워서 저절로 맞다). 항목의 Half4 w(0)는 버린다.
+  - 메시 버퍼 하나에 LOD blob 그대로 + 정렬(16 byte) 뒤 offsets + entries를 붙여 올린다(정적 캐시와 같은 `RenderBufferUpload`, 용도 Vertex | Index | `MeshBufferReadUsage`).
+  - stream 배치: 기저 원소 둘 → location 1·2(같은 버퍼, offset·offset + 원소 크기, stride 원소 크기 × 2), UV 쌍 → 3–6, 색 → 7, 영향 번호·가중치 → 8·9, 영향 8개면 10·11(같은 stream, 두 번째 원소).
+  - 위치 상수(`RenderMeshBoneIndicesLocation` 등 8–11, 영향 수 4·8)를 `RenderData/RenderMeshDesc.h`로 옮긴다. WorldIntegration은 Renderer에 의존하지 않는다. Renderer는 그 이름을 그대로 쓴다.
+  - 캐시 키는 (에셋, LOD)다. 데이터가 빈 LOD(`vertexCount` 0)는 Failed다(조용히 다른 LOD로 바꾸지 않는다 — 요청자가 있는 LOD를 고른다).
+  - bounds는 메시 확장 bounds(`SkeletalMeshExtendedBounds`)다. 본이 움직여도 bounds가 고정이라 culling이 skinned 정점을 자르지 않게 한다. 인스턴스 bounds 갱신은 하지 않는다(UE도 컴포넌트 bounds는 물리 자산·고정 확장 — 주의만).
+  - 시험(단위): 쿠킹 LOD 시험 바이트(`Mesh/Tests/SkinnedLodTestBytes.h`)로 stream 배치(영향 4·8, 번호·가중치 폭 둘)와 CSR(정점별 항목·순서·half 값)을 대조하고, 빈 LOD Failed, 해제 뒤 handle 회수를 본다.
+- **RS12d1 구현 기록(개정 327).**
+  - 범위를 순수 변환으로 줄였다: `MakeSkinnedMeshRenderDesc`·`BuildSkinnedMorphCsr`·`SkinnedMeshUploadLayoutOf`(WI/Meshes/SkinnedMeshRenderDesc.h)와 단위 시험이다.
+  - 캐시(에셋·LOD별 업로드·상태·해제)는 RS12d2로 옮긴다. 정적 메시 캐시를 베끼면 수명·통지 코드가 둘이 되므로, 정적 캐시를 (에셋, LOD, 종류) 키로 일반화하는 쪽을 그 단계에서 정한다.
+  - 정적·skinned 공통 stream·index·section 변환은 WI 내부 헤더 `MeshRenderDescCommon.h`(템플릿 `FillCommon`)로 뺐다. 정적 변환도 이것을 쓴다(동작 같음 — 기존 시험 통과).
+  - location 상수(0–11, UV 쌍 수, 영향 수 4·8, morph 원소 크기)는 `RenderData/RenderMeshDesc.h`로 옮겼다.
+  - CSR은 정점마다 개수 → prefix → morph 순서대로 채우고, offsets를 cursor로 썼다가 한 칸씩 되돌린다(추가 배열 없음).
+- **RS12d2 세부(개정 328).**
+  - **메시 키.** 렌더 메시는 `RenderMeshKey{asset, lod, kind}`(kind `Static`·`Skinned`)로 찾는다. 정적 메시는 lod 0이다(정적 LOD 선택은 RS 후속 — 지금과 같다). skinned는 LOD마다 bone map이 달라 LOD마다 렌더 메시 하나다.
+  - **캐시 일반화.**
+    - `StaticMeshRenderCache` → `MeshRenderCache`, `StaticMeshRenderInfo`·`StaticMeshRenderState` → `MeshRenderInfo`·`MeshRenderState`(하위호환 없이 이름을 바꾼다).
+    - 수명·통지·Retire 규칙은 그대로이고, `Upload`만 종류로 갈린다. 정적은 StaticMesh LOD 0 → `MakeStaticMeshRenderDesc`이다. skinned는 SkeletalMesh LOD → `BuildSkinnedMorphCsr` → `SkinnedMeshUploadLayoutOf`(버퍼 크기 = layout 전체) → `MakeSkinnedMeshRenderDesc`, bounds `SkeletalMeshExtendedBounds`이다.
+    - 요청 타입은 종류마다 StaticMesh·SkeletalMesh다.
+    - `RenderSceneResources`·`RenderSceneConnection`(메시 표·slot·sendable·retire)도 키를 `RenderMeshKey`로 바꾼다.
+  - **서브시스템.**
+    - `AddPrimitive`는 컴포넌트 종류(정적·skinned)를 프리미티브에 적는다.
+    - 공통 값(변환·visible·그림자·decal·contact shadow 플래그, section 머티리얼 `RenderMaterialAsset`)은 `MeshComponent` 공통 접근으로 읽는다.
+    - skinned 프리미티브는 다음을 따른다.
+      - 메시 = (skinned 에셋, 컴포넌트 `PredictedLod()`, Skinned), 인스턴스 kind `SkinnedMesh`다.
+      - Live 중 예측 LOD가 바뀌면 인스턴스 제거를 쌓고 옛 메시를 놓은 뒤 새 LOD로 대기에 돌아간다. 새 인스턴스의 첫 pose는 렌더러 규칙상 teleport(velocity 0 한 프레임)다. UE도 LOD가 바뀐 프레임은 이전 본이 새 LOD 배치가 아니어서 이전 위치를 쓰지 못한다 — 주의만.
+  - **pose 전송.**
+    - Live skinned 프리미티브(추가가 갔거나 이번 packet에 실림)는 컴포넌트 skinning이 새 프레임을 만들었을 때만(컴포넌트 skinning 프레임 번호가 마지막으로 보낸 값과 다름) `skinPoses`에 싣는다. 내용은 `SkinningHistory().Current()`(LOD bone map 순 — `RenderSkinBone`과 같은 배치)와 `MorphWeights()`의 arena 복사본이다.
+    - 매 프레임 보내지 않는 까닭은 pose 목록이 PathTracing 누적을 지우기 때문이다(38.5b절).
+    - 본 수가 그 LOD bone map 크기와 다르거나 가중치 수가 그 LOD morph 수와 다르면(skinning이 아직 옛 LOD 배치) 그 프레임은 싣지 않는다.
+    - 받아들여지지 않은 packet이면 다음 프레임에 다시 싣는다.
+  - **컴포넌트.**
+    - `SkinnedMeshComponent`가 Render 상태를 원하고(`WantsSystemState(Render)`), 만들기·없애기·변환 표지·메시 바뀜은 정적 메시 컴포넌트와 같다.
+    - `SkeletalMeshComponent`의 Physics 상태 override는 base를 이어 부른다.
+    - 컴포넌트는 skinning 프레임 번호 접근자를 준다.
+  - **시험(단위).**
+    - 가짜 자원 장면 시험: skinned 프리미티브 추가(메시 키 LOD·Skinned, 인스턴스 kind), pose는 skinning 프레임이 바뀔 때만, 본·가중치 수 다르면 싣지 않음, 예측 LOD 바뀜은 제거 + 새 키 추가, 받아들여지지 않은 packet 뒤 다시 실음.
+    - 캐시 시험: 실제 쿠킹 skeletal LOD 업로드 크기·기술(가능한 범위 — 정적 캐시 시험과 같은 도구).
+- **RS12d2 구현 기록(개정 329).**
+  - 두 번에 나눴다.
+    - RS12d2a(f611b0cbd): 캐시·키 일반화와 skinned 업로드다. 연결의 `Use`·`Unuse`는 키 타입 템플릿, 해제 대기 항목은 `released` 표지다(메시는 키를 `mesh`에 둔다).
+    - RS12d2b: 컴포넌트·서브시스템이다.
+  - Render 상태 공통 몫(`CreateRenderPrimitive`·`DestroyRenderPrimitive`·`MarkRenderPrimitiveTransformDirty`와 프리미티브 id)은 `MeshComponent`로 올렸다. 정적·skinned 컴포넌트는 override에서 이것만 부른다(베끼지 않음).
+  - `SkinnedMeshComponent::RenderLod()`(예측 LOD를 LOD 수로 자름)를 skinning과 렌더 장면이 같이 쓴다. skinning frame·LOD 접근자(`HasSkinningFrame`·`SkinningFrame`·`SkinningLod`)를 더했다.
+  - 서브시스템은 공통 값(변환·플래그)을 `With<MeshComponent>`로 읽고, 메시 키·section 머티리얼은 종류별 `With`로 읽는다(generic lambda 하나). Live skinned 프리미티브의 `RenderLod`가 메시 키 LOD와 다르면 `RestartPrimitive`(제거 쌓기·자원 놓기·대기)다.
+  - pose는 `BuildSkinPose`가 싣는다. 조건은 새 skinning frame, 같은 LOD 배치, 본 수 = 메시 boneCount, 가중치 수 = 메시 morph 수다. `SkinningMatrix`→`RenderSkinBone`은 배치가 같아 복사한다(static_assert). 받아들여진 frame만 기억한다.
+  - 시험: `WorldIntegration_RenderSceneSendsSkinnedPoses`. 가짜 자원은 skinned 키에 LOD 기술(본 2, morph LOD + 1)을 주고, 시험 skinned 자산 도구(`SkinnedAssets`)는 시험 묶음 타입 템플릿이 됐다.
+- **RS12d3 세부는 그 단계 전에 덧붙인다.**
+
+#### 38.5e 이후
+
+(RS13부터는 새 장.)

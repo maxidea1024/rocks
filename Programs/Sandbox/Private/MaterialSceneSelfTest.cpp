@@ -4927,7 +4927,16 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     SkinnedScenePose(SkinnedScenePreviousFraction, previousPose);
     // 정점 stream: 위치, 기저(tangent·법선 Byte4Snorm — 한 버퍼), UV, 영향 번호·가중치(영향 8개면
     // 두 벌이 한 버퍼 — stride 8)다. CPU skinning run은 위치·기저를 CPU로 skin하고 영향이 없다.
-    const bool skinned = mode != SkinnedSceneMode::CpuPosed;
+    const bool skinned = mode != SkinnedSceneMode::CpuPosed && mode != SkinnedSceneMode::CpuMorph;
+    // morph run(38.5c절 RS12c)이다: GPU는 morph 메시, CPU는 morph·skin한 정적 메시다.
+    const bool morphRun = mode == SkinnedSceneMode::GpuMorph ||
+                          mode == SkinnedSceneMode::CpuMorph ||
+                          mode == SkinnedSceneMode::GpuMorphChange;
+    SkinnedSceneMorphData morphs(allocator);
+    if (morphRun && !BuildSkinnedSceneMorphs(geometry, morphs)) {
+        Check(false, "scene W builds its morph targets");
+        return;
+    }
     const usize vertexCount = geometry.vertices.Size();
     const uint32 influenceStride = influences > 4 ? 8u : 4u;
     Array<float> positions(allocator);
@@ -4943,7 +4952,11 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     }
 
     for (usize index = 0; index < vertexCount; ++index) {
-        const SkinnedSceneVertex& vertex = geometry.vertices[index];
+        const SkinnedSceneVertex vertex =
+            mode == SkinnedSceneMode::CpuMorph
+                ? MorphSkinnedSceneVertex(geometry.vertices[index], morphs, index,
+                                          SkinnedSceneMorphWeights)
+                : geometry.vertices[index];
         Vec3d position = vertex.position;
         Vec3d normal = vertex.normal;
         Vec3d tangent = vertex.tangent;
@@ -4980,9 +4993,21 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     auto indexBuffer =
         MakeBuffer(device, handles, graphics::BufferUsage::Index | render::MeshBufferReadUsage,
                    bytesOf(geometry.indices));
+    // morph 자료 버퍼(GPU morph run만 — 없으면 4 byte 자리)다.
+    const uint32 morphPlaceholder = 0;
+    const bool gpuMorph = morphRun && skinned;
+    auto morphOffsetsBuffer = MakeBuffer(
+        device, handles, render::MeshBufferReadUsage,
+        gpuMorph ? bytesOf(morphs.offsets)
+                 : Span<const uint8>(reinterpret_cast<const uint8*>(&morphPlaceholder), 4));
+    auto morphEntriesBuffer = MakeBuffer(
+        device, handles, render::MeshBufferReadUsage,
+        gpuMorph ? bytesOf(morphs.entries)
+                 : Span<const uint8>(reinterpret_cast<const uint8*>(&morphPlaceholder), 4));
     const auto retireBuffers = [&]() noexcept {
         const Result<render::RenderHandle>* buffers[] = {
-            &positionBuffer, &basisBuffer, &uvBuffer, &indicesBuffer, &weightsBuffer, &indexBuffer};
+            &positionBuffer, &basisBuffer, &uvBuffer,           &indicesBuffer,
+            &weightsBuffer,  &indexBuffer, &morphOffsetsBuffer, &morphEntriesBuffer};
         for (const Result<render::RenderHandle>* buffer : buffers) {
             if (*buffer) {
                 RetireHandle(device, handles, buffer->Value(), removals);
@@ -4990,7 +5015,7 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         }
     };
     if (!positionBuffer || !basisBuffer || !uvBuffer || !indicesBuffer || !weightsBuffer ||
-        !indexBuffer) {
+        !indexBuffer || !morphOffsetsBuffer || !morphEntriesBuffer) {
         Check(false, "scene W uploads its column buffers");
         retireBuffers();
         return;
@@ -5035,6 +5060,11 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     columnDesc.vertexCount = static_cast<uint32>(vertexCount);
     columnDesc.boneCount = skinned ? SkinnedSceneBones : 0u;
     columnDesc.influencesPerVertex = skinned ? influences : 0u;
+    if (gpuMorph) {
+        columnDesc.morphTargetCount = SkinnedSceneMorphCount;
+        columnDesc.morphOffsets.buffer = render::RenderBufferRef{morphOffsetsBuffer.Value().slot};
+        columnDesc.morphEntries.buffer = render::RenderBufferRef{morphEntriesBuffer.Value().slot};
+    }
 
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
@@ -5110,17 +5140,26 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
                              .TryNormalize()
                              .Value();
     light.desc.color = Vec3d(2.0, 1.9, 1.7);
+    // morph 메시의 결정·이전 가중치다(38.5c절 RS12c — 아니면 비움).
+    const Span<const float> morphWeights =
+        gpuMorph ? Span<const float>(SkinnedSceneMorphWeights, SkinnedSceneMorphCount)
+                 : Span<const float>();
+    const Span<const float> previousMorphWeights =
+        gpuMorph ? Span<const float>(SkinnedScenePreviousMorphWeights, SkinnedSceneMorphCount)
+                 : Span<const float>();
     const render::RenderSkinPose poses[] = {
-        {instanceAdds[0].id, Span<const render::RenderSkinBone>(pose, SkinnedSceneBones), true}};
+        {instanceAdds[0].id, Span<const render::RenderSkinBone>(pose, SkinnedSceneBones), true,
+         morphWeights}};
     // velocity run의 이전 pose(첫 프레임 — teleport)와 결정 pose(teleport 아님)다(38.5b절 RS12b).
     const render::RenderSkinPose previousPoses[] = {
         {instanceAdds[0].id, Span<const render::RenderSkinBone>(previousPose, SkinnedSceneBones),
-         true}};
+         true, previousMorphWeights}};
     const render::RenderSkinPose movedPoses[] = {
-        {instanceAdds[0].id, Span<const render::RenderSkinBone>(pose, SkinnedSceneBones), false}};
-    const bool velocityRun = mode == SkinnedSceneMode::GpuPoseChange ||
-                             mode == SkinnedSceneMode::GpuPoseTeleport ||
-                             mode == SkinnedSceneMode::GpuPoseHeld;
+        {instanceAdds[0].id, Span<const render::RenderSkinBone>(pose, SkinnedSceneBones), false,
+         morphWeights}};
+    const bool velocityRun =
+        mode == SkinnedSceneMode::GpuPoseChange || mode == SkinnedSceneMode::GpuPoseTeleport ||
+        mode == SkinnedSceneMode::GpuPoseHeld || mode == SkinnedSceneMode::GpuMorphChange;
     render::ViewDesc views[SkinnedSceneViewCount];
     render::ViewDesc& forward = views[SkinnedSceneForwardView];
     forward.id = render::ViewId{SlotHandle{SkinnedSceneForwardView, 1}};
@@ -5144,7 +5183,7 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instanceAdds, 2);
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
-            if (mode == SkinnedSceneMode::GpuPosed) {
+            if (mode == SkinnedSceneMode::GpuPosed || mode == SkinnedSceneMode::GpuMorph) {
                 packet.changes.skinPoses = Span<const render::RenderSkinPose>(poses, 1);
             } else if (velocityRun) {
                 packet.changes.skinPoses = Span<const render::RenderSkinPose>(previousPoses, 1);
@@ -5155,7 +5194,8 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
             packet.changes.skinPoses = Span<const render::RenderSkinPose>(movedPoses, 1);
         }
 
-        if (frame == SkinnedSceneExportFrame && mode == SkinnedSceneMode::GpuPoseChange) {
+        if (frame == SkinnedSceneExportFrame &&
+            (mode == SkinnedSceneMode::GpuPoseChange || mode == SkinnedSceneMode::GpuMorphChange)) {
             packet.changes.skinPoses = Span<const render::RenderSkinPose>(movedPoses, 1);
         }
 
@@ -12751,8 +12791,36 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         CheckSkinnedVelocity(velocityRun.label, run, skinnedInfluences[variant],
                                              FrontSign(),
                                              Vec3d(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ),
-                                             velocityRun.moving, allocator, &Check);
+                                             velocityRun.moving, false, allocator, &Check);
                     }
+
+                    // morph run(38.5c절 RS12c — 영향 4개): GPU morph·skin이 CPU morph·skin 정적
+                    // 메시와 같고 morph 없는 결정 pose run과 다른 픽셀이 충분하다. 가중치·pose가
+                    // 바뀐 run은 velocity도 본다.
+                    SkinnedSceneReadback morphRun(allocator);
+                    SkinnedSceneReadback cpuMorphRun(allocator);
+                    SkinnedSceneReadback morphChangeRun(allocator);
+                    const struct {
+                        SkinnedSceneMode mode;
+                        SkinnedSceneReadback* readback;
+                    } morphRuns[] = {{SkinnedSceneMode::GpuMorph, &morphRun},
+                                     {SkinnedSceneMode::CpuMorph, &cpuMorphRun},
+                                     {SkinnedSceneMode::GpuMorphChange, &morphChangeRun}};
+                    for (const auto& run : morphRuns) {
+                        RunSkinnedScene(device, allocator, handles, *resources.Shaders(),
+                                        *resources.ProjectShaders(),
+                                        cooked.Host().SharedConstantSlots(), content, plane,
+                                        skinnedInfluences[variant], run.mode, removals,
+                                        *run.readback);
+                    }
+
+                    CheckSkinnedScene("4 influences morph", morphRun, cpuMorphRun, gpuRun, &Check);
+                    CheckSkinnedScene("4 influences morph change", morphChangeRun, cpuMorphRun,
+                                      gpuRun, &Check);
+                    CheckSkinnedVelocity("4 influences morph change", morphChangeRun,
+                                         skinnedInfluences[variant], FrontSign(),
+                                         Vec3d(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ), true,
+                                         true, allocator, &Check);
                 }
             }
 

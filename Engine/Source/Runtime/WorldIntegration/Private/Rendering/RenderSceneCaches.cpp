@@ -9,15 +9,15 @@ RenderSceneCaches::RenderSceneCaches(Allocator& allocator, AssetManager& manager
       textures_(textures) {
 }
 
-Result<void> RenderSceneCaches::AcquireMesh(AssetId mesh) noexcept {
+Result<void> RenderSceneCaches::AcquireMesh(const RenderMeshKey& mesh) noexcept {
     return meshes_.Acquire(mesh);
 }
 
-void RenderSceneCaches::ReleaseMesh(AssetId mesh) noexcept {
+void RenderSceneCaches::ReleaseMesh(const RenderMeshKey& mesh) noexcept {
     (void)meshes_.Release(mesh);
 }
 
-bool RenderSceneCaches::FindMesh(AssetId mesh, StaticMeshRenderInfo& out) const noexcept {
+bool RenderSceneCaches::FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept {
     return meshes_.Find(mesh, out);
 }
 

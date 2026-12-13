@@ -81,10 +81,13 @@ struct RenderSkinBone {
 // skinned 인스턴스 pose 갱신이다(Docs/Design/Renderer 38.5a절 RS12a). bones는 메시 bone map 순이고
 // 수가 메시 boneCount와 같아야 한다(다르면 그 갱신을 거부 — Error). teleport면 이전 pose도 이
 // 값이다 (velocity 0). 장면이 복사한다(packet arena 수명).
+// morphWeights는 메시 morph 수와 같은 수다(morph 없는 메시는 비움 — 38.5c절 RS12c, 다르거나
+// 유한하지 않으면 그 갱신을 거부). 음수·1 넘는 값도 그대로 쓴다(UE와 같다).
 struct RenderSkinPose {
     RenderInstanceId id;
     Span<const RenderSkinBone> bones;
     bool teleport = false;
+    Span<const float> morphWeights;
 };
 
 // 변환 갱신이다. teleport면 이전 변환을 새 값으로 리셋한다(velocity 0 — 4.2절).

@@ -53,6 +53,7 @@ namespace {
 TraceScopeName DepthPrepassName("Renderer.DepthPrepass");
 TraceScopeName VelocityPassName("Renderer.Velocity");
 TraceScopeName HzbPassName("Renderer.Hzb");
+TraceScopeName MorphGatherPassName("Renderer.MorphGather");
 TraceScopeName BasePassName("Renderer.BasePass");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
 TraceScopeName SingleLayerWaterPassName("Renderer.SingleLayerWater");
@@ -193,6 +194,39 @@ struct DrawBatch {
     const SharedConstantSlotMap* slotMap = nullptr;
     const ShaderResourceMap* resourceMap = nullptr;
 };
+
+// morph gather dispatch 하나다(38.5c절 RS12c — pass 람다가 값으로 잡는다).
+struct MorphGatherDispatch {
+    graphics::PipelineHandle pipeline;
+    GraphBufferView offsets;
+    GraphBufferView entries;
+    GraphBufferView weights;
+    GraphBufferView deltas;
+    MorphGatherConstants constants;
+    ComputeGroupCount groups;
+};
+
+// gather 파이프라인 이름 자리다(읽기 offsets·entries·weights, 쓰기 deltas).
+constexpr uint32 MorphGatherOffsetsSlot = 0;
+constexpr uint32 MorphGatherEntriesSlot = 1;
+constexpr uint32 MorphGatherWeightsSlot = 2;
+constexpr uint32 MorphGatherDeltasSlot = 0;
+
+void ExecuteMorphGather(GraphPassContext& pass, const MorphGatherDispatch& dispatch) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetPipeline(dispatch.pipeline);
+    commands.SetBufferView(MorphGatherOffsetsSlot, pass.View(dispatch.offsets));
+    commands.SetBufferView(MorphGatherEntriesSlot, pass.View(dispatch.entries));
+    commands.SetBufferView(MorphGatherWeightsSlot, pass.View(dispatch.weights));
+    commands.SetWritableBufferView(MorphGatherDeltasSlot, pass.View(dispatch.deltas));
+    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.constants))) {
+        Log::Error(LogRenderer, "Renderer morph gather constants could not be set; the dispatch "
+                                "is skipped");
+        return;
+    }
+
+    commands.Dispatch(dispatch.groups.x, dispatch.groups.y, dispatch.groups.z);
+}
 
 // pass 실행 상태다(그래프 arena — 묶기 실패를 pass마다 한 번 로그).
 struct PassFailures {
@@ -802,6 +836,21 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
                  SkinnedMeshVertexInputName.hash, shadowSkinnedShaders_,
                  SkinnedMeshVertexInputName.hash)
             .IsOk();
+    // morph 위치 전용 pass(38.5c절 RS12c)다. 없으면 morph 그리기 때 Error 한 번이다.
+    morphPositionOpen_ =
+        OpenPass(shaders, slots, DepthPositionOnlyVertexType, DepthOnlyPixelType,
+                 shader::NoVertexInputType, depthMorphShaders_,
+                 SkinnedMeshMorphVertexInputName.hash)
+            .IsOk() &&
+        OpenPass(shaders, slots, VelocityPositionOnlyVertexType, VelocityPositionOnlyPixelType,
+                 SkinnedMeshMorphVertexInputName.hash, velocityMorphShaders_,
+                 SkinnedMeshMorphVertexInputName.hash)
+            .IsOk() &&
+        OpenPass(shaders, slots, ShadowDepthPositionOnlyVertexType, ShadowDepthLinearPixelType,
+                 SkinnedMeshMorphVertexInputName.hash, shadowMorphShaders_,
+                 SkinnedMeshMorphVertexInputName.hash)
+            .IsOk();
+    morphGatherFailureReported_ = false;
     shadowAtlasLimitReported_ = false;
     pipelines_.Clear();
     hzb_ = HzbPipeline{};
@@ -2036,12 +2085,9 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
 Result<graphics::PipelineHandle>
 RendererGpu::SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
                                         graphics::CullMode cull, const MaterialVertexLayout& layout,
-                                        uint32 sampleCount) noexcept {
+                                        uint32 sampleCount, const PassShaders& shaders) noexcept {
     const bool velocity = pass == MeshPass::Velocity;
     const bool shadowDepth = pass == MeshPass::ShadowDepth;
-    const PassShaders& shaders = velocity      ? velocitySkinnedShaders_
-                                 : shadowDepth ? shadowSkinnedShaders_
-                                               : depthSkinnedShaders_;
     GraphicsPipelineRequest request;
     request.set = shaders_;
     request.vertexEntry = shaders.vertexEntry;
@@ -2078,6 +2124,144 @@ RendererGpu::SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
     }
 
     return pipeline;
+}
+
+Result<uint32> RendererGpu::AddMorphGatherPasses(graphics::Device& device,
+                                                 RenderHandleTable& handles, RenderGraph& graph,
+                                                 PipelineCache& cache, const MorphFrameData& morph,
+                                                 GraphBufferView deltas,
+                                                 Array<ImportedBuffer>& imported,
+                                                 Span<uint32> skinRecords) noexcept {
+    (void)device;
+    // 그리지 않을 행이다(레코드를 지운다 — 그리기가 건너뛴다).
+    const auto dropRow = [&](uint32 row) noexcept {
+        if (row < skinRecords.Size()) {
+            skinRecords[row] = NoSkinRecord;
+        }
+    };
+    graphics::PipelineHandle pipeline;
+    if (shaders_ != nullptr) {
+        if (auto entry =
+                shaders_->FindEntry(MorphGatherComputeType.hash, shader::NoVertexInputType, 0)) {
+            ComputePipelineRequest request;
+            request.set = shaders_;
+            request.computeEntry = entry.Value();
+            request.state.drawConstantBytes = sizeof(MorphGatherConstants);
+            request.state.bindings.bufferViews[MorphGatherOffsetsSlot] = MorphOffsetsName;
+            request.state.bindings.bufferViews[MorphGatherEntriesSlot] = MorphEntriesName;
+            request.state.bindings.bufferViews[MorphGatherWeightsSlot] = MorphWeightsName;
+            request.state.bindings.writableBuffers[MorphGatherDeltasSlot] = MorphDeltasOutName;
+            if (auto created = cache.FindOrCreate(request)) {
+                pipeline = created.Value();
+            }
+        }
+    }
+
+    if (pipeline.IsNull()) {
+        if (!morphGatherFailureReported_) {
+            morphGatherFailureReported_ = true;
+            Log::Error(LogRenderer, "The morph gather shader is missing from the engine shader set "
+                                    "or its pipeline could not be created; morph meshes are not "
+                                    "drawn (reported once)");
+        }
+
+        for (const MorphGatherJob& job : morph.jobs) {
+            dropRow(job.row);
+        }
+
+        return Result<uint32>::Success(0u);
+    }
+
+    graphics::BufferDesc weightsDesc;
+    weightsDesc.size = morph.weights.Size() * sizeof(float);
+    weightsDesc.usage = graphics::BufferUsage::ShaderRead;
+    auto weights = graph.CreateBuffer(weightsDesc, "MorphWeights");
+    if (!weights) {
+        return Result<uint32>::Failure(weights.Error());
+    }
+
+    if (auto uploaded = graph.UploadBuffer(
+            weights.Value(), Span<const uint8>(reinterpret_cast<const uint8*>(morph.weights.Data()),
+                                               weightsDesc.size));
+        !uploaded) {
+        return Result<uint32>::Failure(uploaded.Error());
+    }
+
+    graphics::BufferViewDesc weightsView;
+    weightsView.format = graphics::PixelFormat::R32Float;
+    auto weightsRead = graph.CreateBufferView(weights.Value(), weightsView);
+    if (!weightsRead) {
+        return Result<uint32>::Failure(weightsRead.Error());
+    }
+
+    const RenderMeshTable& meshes = renderer_->Meshes();
+    uint32 passes = 0;
+    for (const MorphGatherJob& job : morph.jobs) {
+        const RenderMesh* mesh = meshes.Find(job.mesh);
+        if (mesh == nullptr) {
+            dropRow(job.row);
+            continue;
+        }
+
+        const RenderHandle offsetsHandle{mesh->morphOffsets.buffer.slot};
+        const RenderHandle entriesHandle{mesh->morphEntries.buffer.slot};
+        auto offsetsState = handles.State(offsetsHandle);
+        auto entriesState = handles.State(entriesHandle);
+        if (!offsetsState || !entriesState || offsetsState.Value() != RenderResourceState::Ready ||
+            entriesState.Value() != RenderResourceState::Ready) {
+            ReportMeshState(job.mesh, !offsetsState || !entriesState ? RenderResourceState::Failed
+                                      : offsetsState.Value() != RenderResourceState::Ready
+                                          ? offsetsState.Value()
+                                          : entriesState.Value());
+            dropRow(job.row);
+            continue;
+        }
+
+        auto offsets = ImportBufferOnce(graph, imported, offsetsHandle, "MorphOffsets");
+        auto entries = ImportBufferOnce(graph, imported, entriesHandle, "MorphEntries");
+        if (!offsets || !entries) {
+            return Result<uint32>::Failure(!offsets ? offsets.Error() : entries.Error());
+        }
+
+        graphics::BufferViewDesc offsetsDesc;
+        offsetsDesc.format = graphics::PixelFormat::R32Uint;
+        graphics::BufferViewDesc entriesDesc;
+        entriesDesc.format = graphics::PixelFormat::RGBA32Uint;
+        auto offsetsView = graph.CreateBufferView(offsets.Value(), offsetsDesc);
+        auto entriesView = graph.CreateBufferView(entries.Value(), entriesDesc);
+        if (!offsetsView || !entriesView) {
+            return Result<uint32>::Failure(!offsetsView ? offsetsView.Error()
+                                                        : entriesView.Error());
+        }
+
+        MorphGatherDispatch dispatch;
+        dispatch.pipeline = pipeline;
+        dispatch.offsets = offsetsView.Value();
+        dispatch.entries = entriesView.Value();
+        dispatch.weights = weightsRead.Value();
+        dispatch.deltas = deltas;
+        dispatch.constants.counts = {job.vertexCount, job.morphCount, job.weightFirst,
+                                     job.deltaFirst};
+        dispatch.constants.sources = {
+            static_cast<uint32>(mesh->morphOffsets.offset / RenderMorphOffsetBytes),
+            static_cast<uint32>(mesh->morphEntries.offset / RenderMorphEntryBytes), 0u, 0u};
+        dispatch.groups = WrapGroupCount(GroupsFor(job.vertexCount, MorphGatherGroupSize));
+        GraphPassAccesses accesses(graph);
+        accesses.BufferView(dispatch.offsets, graphics::ResourceAccess::SrvCompute)
+            .BufferView(dispatch.entries, graphics::ResourceAccess::SrvCompute)
+            .BufferView(dispatch.weights, graphics::ResourceAccess::SrvCompute)
+            .BufferView(dispatch.deltas, graphics::ResourceAccess::UavCompute);
+        auto added = graph.AddPass(
+            MorphGatherPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+            [dispatch](GraphPassContext& pass) noexcept { ExecuteMorphGather(pass, dispatch); });
+        if (!added) {
+            return Result<uint32>::Failure(added.Error());
+        }
+
+        ++passes;
+    }
+
+    return Result<uint32>::Success(passes);
 }
 
 uint32 RendererGpu::SkinRecordOf(uint32 row) const noexcept {
@@ -2552,6 +2736,27 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
 
         entry->skinned = Move(skinned.Value());
+    }
+
+    // morph 메시용 pass(38.5c절 RS12c): 묶음이 SkinnedMeshMorph pass를 모두 가질 때만 연다.
+    if (!meshless &&
+        MaterialBundlePasses(*project_, found->bundleId, SkinnedMeshMorphVertexInputName.hash,
+                             found->traits) == MaterialBundleState::Complete) {
+        auto morph = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
+        if (!morph) {
+            return fail("out of memory");
+        }
+
+        meshInput = SkinnedMeshMorphVertexInputName.hash;
+        target = morph.Value().Get();
+        target->id = id;
+        target->revision = found->revision;
+        target->shadingModels = found->traits.shadingModels;
+        if (const char* reason = openMeshPasses(); reason != nullptr) {
+            return fail(reason);
+        }
+
+        entry->morph = Move(morph.Value());
     }
 
     if (!entry->textures.TryResize(textureCount)) {
@@ -3274,10 +3479,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // RenderBase 결정 R18). 비면 0 하나를 올린다(view는 0원소일 수 없다).
     Array<float> skinValues(*allocator_);
     Array<uint32> skinRows(*allocator_);
+    MorphFrameData morphFrame(*allocator_);
     frameSkinRecords_ = Span<const uint32>();
-    if (auto built =
-            BuildSkinRecords(*renderScene, renderer_->Meshes(), renderScene->LastFrame(),
-                             device.Caps().limits.texelBufferElements, skinValues, skinRows);
+    if (auto built = BuildSkinRecords(*renderScene, renderer_->Meshes(), renderScene->LastFrame(),
+                                      device.Caps().limits.texelBufferElements,
+                                      device.Caps().limits.texelBufferElements, skinValues,
+                                      skinRows, morphFrame);
         !built) {
         if (built.Error() != ErrorCode::Unsupported) {
             return built;
@@ -3286,8 +3493,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!skinCapacityReported_) {
             skinCapacityReported_ = true;
             Log::Error(LogRenderer,
-                       "Skinned mesh bone matrices exceed the device typed buffer limit "
-                       "({Limit} elements); skinned meshes are not drawn (reported once)",
+                       "Skinned mesh bone matrices or morph deltas exceed the device typed buffer "
+                       "limit ({Limit} elements); skinned meshes are not drawn (reported once)",
                        device.Caps().limits.texelBufferElements);
         }
     }
@@ -3330,6 +3537,59 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
     Array<ImportedTexture> importedTextures(*allocator_);
+    // morph 변화량(38.5c절 RS12c): gather 작업마다 CS dispatch 하나(정점마다 고정 순서 가중 합 —
+    // atomic 없음)가 MorphDeltas에 쓴다. 메시 morph 자료가 아직 준비되지 않았거나 파이프라인이
+    // 없으면 그 행을 이번 프레임 그리지 않는다(조용히 morph 없이 그리지 않는다).
+    // gather pass가 하나도 없으면(작업 없음·모두 준비 안 됨) 0 하나를 올린 읽기 버퍼를
+    // 묶는다(그래프는 만든 pass 없는 버퍼 읽기를 거부한다 — skinData와 같다).
+    GraphBufferView morphDeltasView;
+    uint32 gatherPasses = 0;
+    if (!morphFrame.jobs.IsEmpty()) {
+        auto morphDeltas =
+            CreateUintBuffer(graph, static_cast<uint32>(morphFrame.deltaElements), "MorphDeltas");
+        if (!morphDeltas) {
+            return Result<void>::Failure(morphDeltas.Error());
+        }
+
+        auto gathered =
+            AddMorphGatherPasses(device, handles, graph, cache, morphFrame,
+                                 morphDeltas.Value().write, imported, skinRecords.Value());
+        if (!gathered) {
+            return Result<void>::Failure(gathered.Error());
+        }
+
+        gatherPasses = gathered.Value();
+        morphDeltasView = morphDeltas.Value().read;
+    }
+
+    if (gatherPasses == 0) {
+        const uint32 zeroDelta = 0;
+        graphics::BufferDesc zeroDesc;
+        zeroDesc.size = sizeof(zeroDelta);
+        zeroDesc.usage = graphics::BufferUsage::ShaderRead;
+        auto zeroDeltas = graph.CreateBuffer(zeroDesc, "MorphDeltas");
+        if (!zeroDeltas) {
+            return Result<void>::Failure(zeroDeltas.Error());
+        }
+
+        if (auto uploaded = graph.UploadBuffer(
+                zeroDeltas.Value(),
+                Span<const uint8>(reinterpret_cast<const uint8*>(&zeroDelta), sizeof(zeroDelta)));
+            !uploaded) {
+            return uploaded;
+        }
+
+        graphics::BufferViewDesc zeroView;
+        zeroView.format = graphics::PixelFormat::R32Uint;
+        auto zeroRead = graph.CreateBufferView(zeroDeltas.Value(), zeroView);
+        if (!zeroRead) {
+            return Result<void>::Failure(zeroRead.Error());
+        }
+
+        morphDeltasView = zeroRead.Value();
+    }
+
+    parameters->sceneResources.morphDeltas.view = morphDeltasView;
     // VoxelConeTracing voxel화(36.5절 VC2b — 화면 pass와 독립, 메시 버퍼 import를 같이 쓴다)다.
     if (auto added = AddVoxelConeTracingPasses(device, handles, graph, cache, buffers, *renderScene,
                                                imported, retired);
@@ -3458,22 +3718,29 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (batch.skinRow != NoSkinRow) {
-                if (!skinnedPositionOpen_) {
-                    if (!skinnedPositionMissingReported_) {
-                        skinnedPositionMissingReported_ = true;
+                // morph 메시는 SkinnedMeshMorph 위치 전용 셰이더다(38.5c절 RS12c).
+                const bool morphMesh = mesh != nullptr && mesh->morphTargetCount != 0;
+                if (!(morphMesh ? morphPositionOpen_ : skinnedPositionOpen_)) {
+                    bool& reported =
+                        morphMesh ? morphPositionMissingReported_ : skinnedPositionMissingReported_;
+                    if (!reported) {
+                        reported = true;
                         Log::Error(LogRenderer,
-                                   "The engine shader set has no SkinnedMesh position-only "
-                                   "shaders (an old cook); skinned meshes are not drawn in "
-                                   "depth, velocity and shadow passes");
+                                   "The engine shader set has no {Input} position-only shaders "
+                                   "(an old cook); those meshes are not drawn in depth, velocity "
+                                   "and shadow passes",
+                                   morphMesh ? "SkinnedMeshMorph" : "SkinnedMesh");
                     }
 
                     continue;
                 }
 
                 const PassShaders& skinnedShaders =
-                    pass == MeshPass::Velocity      ? velocitySkinnedShaders_
-                    : pass == MeshPass::ShadowDepth ? shadowSkinnedShaders_
-                                                    : depthSkinnedShaders_;
+                    pass == MeshPass::Velocity
+                        ? (morphMesh ? velocityMorphShaders_ : velocitySkinnedShaders_)
+                    : pass == MeshPass::ShadowDepth
+                        ? (morphMesh ? shadowMorphShaders_ : shadowSkinnedShaders_)
+                        : (morphMesh ? depthMorphShaders_ : depthSkinnedShaders_);
                 MaterialVertexLayout layout;
                 const MaterialLayoutResult laid =
                     BuildMaterialVertexLayout(*mesh, skinnedShaders.attributeMask, layout);
@@ -3532,9 +3799,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 auto skinnedIndices =
                     ImportBufferOnce(graph, imported, skinnedIndexHandle, "MeshIndices");
-                auto skinnedPipeline =
-                    SkinnedPositionPipelineFor(cache, pass, batch.cull, layout,
-                                               pass == MeshPass::ShadowDepth ? 1u : viewSamples);
+                auto skinnedPipeline = SkinnedPositionPipelineFor(
+                    cache, pass, batch.cull, layout,
+                    pass == MeshPass::ShadowDepth ? 1u : viewSamples, skinnedShaders);
                 auto skinnedSections = graph.Arena().TryNewArray<RenderMeshSection>(1);
                 if (!skinnedIndices || !skinnedPipeline || !skinnedSections) {
                     Log::Error(LogRenderer,
@@ -3689,20 +3956,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     continue;
                 }
 
-                if (material != nullptr && !material->skinned) {
-                    if (!material->skinnedFallbackReported) {
-                        material->skinnedFallbackReported = true;
+                // morph 메시는 SkinnedMeshMorph pass다(38.5c절 RS12c — 같은 대체 규칙).
+                const bool morphMesh = mesh != nullptr && mesh->morphTargetCount != 0;
+                const auto inputPasses = [morphMesh](MaterialGpu* owner) noexcept -> MaterialGpu* {
+                    return owner == nullptr ? nullptr
+                           : morphMesh      ? owner->morph.Get()
+                                            : owner->skinned.Get();
+                };
+                if (material != nullptr && inputPasses(material) == nullptr) {
+                    bool& reported = morphMesh ? material->morphFallbackReported
+                                               : material->skinnedFallbackReported;
+                    if (!reported) {
+                        reported = true;
                         Log::Warning(LogRenderer,
-                                     "Render material {Index}:{Generation} has no SkinnedMesh "
-                                     "shaders; skinned meshes using it are drawn with the engine "
+                                     "Render material {Index}:{Generation} has no {Input} "
+                                     "shaders; meshes using it are drawn with the engine "
                                      "default material",
-                                     batch.material.slot.index, batch.material.slot.generation);
+                                     batch.material.slot.index, batch.material.slot.generation,
+                                     morphMesh ? "SkinnedMeshMorph" : "SkinnedMesh");
                     }
 
                     material = PrepareMaterial(device, renderer_->Materials().EngineDefault());
                 }
 
-                passes = material != nullptr ? material->skinned.Get() : nullptr;
+                passes = inputPasses(material);
             }
 
             if (mesh == nullptr || material == nullptr || passes == nullptr ||
@@ -4190,6 +4467,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         shadowAccesses.DepthTarget(atlasTarget)
             .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
             .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+            .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
             .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
         SharedConstantBindings passBindings(*slots_);
         const MeshPassRecord shadowRecord{
@@ -4337,6 +4615,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             sliceAccesses
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(voxelIndexRead.Value(), graphics::ResourceAccess::SrvGraphics);
             for (uint32 update = 0; update < updateCount; ++update) {
                 const uint32 begin = voxelRanges[update * 2];
@@ -5185,6 +5464,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             depthAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(list.listRead, graphics::ResourceAccess::SrvGraphics);
             if (!args.Value().IsNull()) {
                 depthAccesses.Buffer(args.Value(), graphics::ResourceAccess::IndirectArgs);
@@ -5791,6 +6071,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
@@ -5891,6 +6172,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .DepthTarget(readDepth)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics);
             if (!velocityArgs.Value().IsNull()) {
                 velocityAccesses.Buffer(velocityArgs.Value(),
@@ -6795,6 +7077,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             waterAccesses.DepthTarget(waterDepth)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
@@ -7128,6 +7411,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentAccesses.ColorTarget(translucentColor)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
@@ -7338,6 +7622,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(depth.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord distortionRecord = record;

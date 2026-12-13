@@ -99,6 +99,9 @@ constexpr char StaticMeshVertexInputSource[] =
     "/Engine/Private/VertexInput/StaticMeshVertexInput.rsh";
 constexpr char SkinnedMeshVertexInputSource[] =
     "/Engine/Private/VertexInput/SkinnedMeshVertexInput.rsh";
+constexpr char SkinnedMeshMorphVertexInputSource[] =
+    "/Engine/Private/VertexInput/SkinnedMeshMorphVertexInput.rsh";
+constexpr char MorphGatherSource[] = "/Engine/Private/Skinning/MorphGather.rsf";
 
 // traits 바이트의 고정 부분을 할당 없이 읽는다(머티리얼 MSR20 — 조합마다 불린다, 21.4절). 묶음
 // 원천(MaterialCook)이 묶음을 넣기 전에 traits를 읽기로 검사하므로(MaterialShaderBundle.traits
@@ -119,10 +122,11 @@ bool ReadTraits(Span<const uint8> bytes, material::MaterialShaderTraitsFixed& tr
     return true;
 }
 
-// 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a)인가다.
+// 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절 RS12c)인가다.
 bool IsMeshVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return vertexInputType == StaticMeshVertexInputName.hash ||
-           vertexInputType == SkinnedMeshVertexInputName.hash;
+           vertexInputType == SkinnedMeshVertexInputName.hash ||
+           vertexInputType == SkinnedMeshMorphVertexInputName.hash;
 }
 
 // 머티리얼 pass 타입의 공통 거르기: 메시 정점 입력·지원 머티리얼, 그리고 pass 조건. 렌더 경로
@@ -185,7 +189,7 @@ bool GBufferPassShouldCompile(Span<const uint8> traitsBytes,
     return ReadTraits(traitsBytes, traits) && GBufferPassFitsFormat(traits, format);
 }
 
-// 엔진 메시 타입의 거르기: 메시 정점 입력(StaticMesh·SkinnedMesh)만.
+// 엔진 메시 타입의 거르기: 메시 정점 입력(StaticMesh·SkinnedMesh·SkinnedMeshMorph)만.
 bool MeshVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
                          const shader::ShaderFormatFacts&) noexcept {
     return IsMeshVertexInput(vertexInputType);
@@ -396,6 +400,20 @@ constexpr shader::ShaderTypeDesc InstanceListWriteComputeDesc = MakeInstanceComp
     InstanceListWriteComputeType, InstanceListWriteSource, "InstanceListWriteCompute", false);
 constexpr shader::ShaderTypeDesc IndirectArgsBuildComputeDesc = MakeInstanceCompute(
     IndirectArgsBuildComputeType, IndirectArgsBuildSource, "IndirectArgsBuildCompute", false);
+
+// morph gather CS다(38.5c절 RS12c — 퍼뮤테이션 없음, 모든 형식).
+constexpr shader::ShaderParameterLayout MorphGatherLayouts[] = {
+    shader::ShaderParameterLayoutOf<MorphGatherConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeMorphGatherCompute() noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(MorphGatherComputeType, MorphGatherSource, "MorphGatherCompute",
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = MorphGatherLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MorphGatherComputeDesc = MakeMorphGatherCompute();
 
 // Deferred 조명 PS다(25.4절 RS2b — 정점 입력 축 없음, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
@@ -1259,12 +1277,16 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &InstanceOcclusionCullComputeDesc,
                                                    &InstanceListSelectComputeDesc,
                                                    &InstanceListWriteComputeDesc,
-                                                   &IndirectArgsBuildComputeDesc};
+                                                   &IndirectArgsBuildComputeDesc,
+                                                   &MorphGatherComputeDesc};
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {
     shader::MakeMaterialVertexInputType(StaticMeshVertexInputName, StaticMeshVertexInputSource,
                                         shader::ShaderTypeOwner::Engine),
     shader::MakeMaterialVertexInputType(SkinnedMeshVertexInputName, SkinnedMeshVertexInputSource,
+                                        shader::ShaderTypeOwner::Engine),
+    shader::MakeMaterialVertexInputType(SkinnedMeshMorphVertexInputName,
+                                        SkinnedMeshMorphVertexInputSource,
                                         shader::ShaderTypeOwner::Engine)};
 
 } // namespace
