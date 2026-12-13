@@ -21,16 +21,30 @@ rocks::Span<const rocks::render::RenderSimpleLine> SimpleSceneWorldLines() noexc
 rocks::Span<const rocks::render::RenderSimplePoint> SimpleSceneWorldPoints() noexcept;
 rocks::Span<const rocks::render::RenderSimpleLine> SimpleSceneForegroundLines() noexcept;
 
-// run readback이다(두 경로 장면 색 RGBA16Float, 그 프레임 view).
+// run 종류다(39.5b절 RS13b): 집합의 수집(Normal·Debug·Editor)과 view가 에디터 view인가다.
+// EditorOnGameView는 Editor 수집을 에디터가 아닌 view로 그린다(PC9a가 없어야 한다).
+enum class SimpleSceneMode : rocks::uint8 {
+    Normal,
+    Debug,
+    Editor,
+    EditorOnGameView
+};
+
+// run readback이다(두 경로 장면 색 RGBA16Float·표시 RGBA8 sRGB, 그 프레임 view, PC9a·PC9b pass 수).
 struct SimpleSceneReadback {
     explicit SimpleSceneReadback(rocks::Allocator& allocator) noexcept
-        : forwardColor(allocator), deferredColor(allocator) {
+        : forwardColor(allocator), deferredColor(allocator), forwardDisplay(allocator),
+          deferredDisplay(allocator) {
     }
 
     bool present = false;
     rocks::IntVec2 size;
     rocks::Array<rocks::uint8> forwardColor;
     rocks::Array<rocks::uint8> deferredColor;
+    rocks::Array<rocks::uint8> forwardDisplay;
+    rocks::Array<rocks::uint8> deferredDisplay;
+    rocks::uint32 editorPasses = 0;
+    rocks::uint32 debugPasses = 0;
     rocks::render::RenderView forwardView;
     rocks::render::RenderView deferredView;
 };
@@ -39,5 +53,13 @@ using SimpleSceneCheck = void (*)(bool, const char*) noexcept;
 
 // 두 경로마다 선 표본(가려짐·보임·Foreground), 두께 5 선의 폭, 점 크기를 CPU 참조와 대조한다.
 void CheckSimpleScene(const SimpleSceneReadback& run, SimpleSceneCheck check) noexcept;
+
+// 합성 run을 대조한다(39.5b절 RS13b — 39.4절 (b)·(c)·(d)): 표시 대상에서 선 표본의 보임·가림이 일반
+// run의 판정과 같고(Debug는 가림이면 없음, Editor는 가림이면 어둡게 dither), 보이는 선 픽셀이 입력
+// sRGB 바이트와 같으며(±1) 일반 run의 같은 픽셀은 tone map을 받아 다르다. pass 수: Debug run은
+// PC9b 2(view 둘), Editor run은 PC9a 2, EditorOnGameView는 PC9a 0이고 선이 없다.
+void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
+                               const SimpleSceneReadback& composite, SimpleSceneMode mode,
+                               SimpleSceneCheck check) noexcept;
 
 } // namespace sandbox

@@ -64,6 +64,9 @@ inline constexpr uint32 DefaultSubsurfaceBurleyMinMipsTileCount = 4000;
 
 struct ViewDesc {
     ViewId id;
+    // 에디터 view인가다(Renderer 39.5b절 RS13b — 참이면 편집 단순 요소를 PC9a로 합성한다, UE
+    // ShouldCompositeEditorPrimitives).
+    bool editorView = false;
     Vec3d cameraLocation;
     // UE pitch·yaw·roll(도)이다.
     Rotator<double> cameraRotation;

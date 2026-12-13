@@ -3225,6 +3225,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    lastFrameEditorComposites_ = 0;
+    lastFrameDebugComposites_ = 0;
+
     // view·묶음은 마지막 ApplyFrame 것이다(다른 장면의 버퍼에 쓰지 않게 장면을 맞춘다).
     SceneBuffers* found = FindScene(scene);
     if (!(renderer_->LastScene() == scene) || found == nullptr ||
@@ -6928,6 +6931,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             simpleInputs.sampleCount = viewSamples;
             simpleInputs.viewRectMin = view.view.viewRectMin;
             simpleInputs.renderSize = view.view.renderSize;
+            simpleInputs.collectionMask =
+                SimpleElementCollectionBit(RenderSimpleElementCollection::Normal) |
+                (ROCKS_RENDER_DEBUG_DRAWING
+                     ? 0u
+                     : SimpleElementCollectionBit(RenderSimpleElementCollection::Debug));
             if (auto added = AddSimpleElementPass(graph, cache, *shaders_, simpleInputs); !added) {
                 if (added.Error() != ErrorCode::NotFound) {
                     return added;
@@ -7945,6 +7953,59 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             auto chain = AddPostChainPasses(graph, cache, post_, post);
             if (!chain) {
                 return Result<void>::Failure(chain.Error());
+            }
+
+            // 단순 요소 합성(39.5b절 RS13b): PC9a(에디터 view의 편집 수집 — 가려진 World는 어둡게
+            // dither) → PC9b(디버그 그리기 빌드의 디버그 수집 — 가려진 World는 버림), PostChain 뒤
+            // 표시 대상의 출력 사각형이다.
+            const auto composite = [&](RenderSimpleElementCollection collection, bool dither,
+                                       uint32& passes) noexcept -> Result<void> {
+                SimpleElementCompositeInputs compositeInputs;
+                compositeInputs.vertices = &view.simpleElements;
+                compositeInputs.collection = collection;
+                compositeInputs.sceneDepth = output.depth;
+                compositeInputs.swapChain = post.swapChain;
+                compositeInputs.outputTexture = post.outputTexture;
+                compositeInputs.outputRectMin = view.view.outputRectMin;
+                compositeInputs.outputSize =
+                    view.view.outputSize.x > 0 && view.view.outputSize.y > 0 ? view.view.outputSize
+                                                                             : view.view.renderSize;
+                compositeInputs.viewRectMin = view.view.viewRectMin;
+                compositeInputs.renderSize = view.view.renderSize;
+                compositeInputs.occludedDither = dither;
+                auto added = AddSimpleElementComposite(graph, cache, *shaders_, compositeInputs);
+                if (!added) {
+                    if (added.Error() != ErrorCode::NotFound) {
+                        return Result<void>::Failure(added.Error());
+                    }
+
+                    if (!simpleElementShadersMissingReported_) {
+                        simpleElementShadersMissingReported_ = true;
+                        Log::Error(LogRenderer, "The engine shader set has no SimpleElement "
+                                                "composite shaders (an old cook); composited "
+                                                "simple elements are not drawn");
+                    }
+
+                    return Result<void>::Success();
+                }
+
+                passes += added.Value() ? 1u : 0u;
+                return Result<void>::Success();
+            };
+            if (view.view.editorView) {
+                if (auto added = composite(RenderSimpleElementCollection::Editor, true,
+                                           lastFrameEditorComposites_);
+                    !added) {
+                    return added;
+                }
+            }
+
+            if (ROCKS_RENDER_DEBUG_DRAWING) {
+                if (auto added = composite(RenderSimpleElementCollection::Debug, false,
+                                           lastFrameDebugComposites_);
+                    !added) {
+                    return added;
+                }
             }
 
             // 시간 AA가 아닌 Forward+ view에서 Forward+ SSR이 켜졌는가(34.2절 RS10d3 — UE

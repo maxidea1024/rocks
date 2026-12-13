@@ -230,4 +230,152 @@ void CheckSimpleScene(const SimpleSceneReadback& run, SimpleSceneCheck check) no
     }
 }
 
+namespace {
+
+// 표시 바이트(sRGB) 차 허용이다(장치 부호화 반올림 — 채널 ±1, 어두운 색은 두 번 반올림 ±2).
+constexpr rocks::int32 DisplayExactTolerance = 1;
+constexpr rocks::int32 DisplayDarkTolerance = 2;
+constexpr float OccludedScale = 0.5f;
+
+bool DisplayIs(const rocks::Array<rocks::uint8>& image, rocks::IntVec2 size, rocks::int32 x,
+               rocks::int32 y, rocks::uint8 r, rocks::uint8 g, rocks::uint8 b,
+               rocks::int32 tolerance) noexcept {
+    if (x < 0 || y < 0 || x >= size.x || y >= size.y) {
+        return false;
+    }
+
+    const rocks::uint8* pixel = image.Data() + (static_cast<rocks::usize>(y) * size.x + x) * 4;
+    return rocks::math::Abs(static_cast<rocks::int32>(pixel[0]) - r) <= tolerance &&
+           rocks::math::Abs(static_cast<rocks::int32>(pixel[1]) - g) <= tolerance &&
+           rocks::math::Abs(static_cast<rocks::int32>(pixel[2]) - b) <= tolerance;
+}
+
+bool DisplayNeighborhoodHas(const rocks::Array<rocks::uint8>& image, rocks::IntVec2 size,
+                            rocks::IntVec2 center, rocks::Color color,
+                            rocks::int32 tolerance) noexcept {
+    for (rocks::int32 dy = -SimpleNeighborhood; dy <= SimpleNeighborhood; ++dy) {
+        for (rocks::int32 dx = -SimpleNeighborhood; dx <= SimpleNeighborhood; ++dx) {
+            if (DisplayIs(image, size, center.x + dx, center.y + dy, color.r, color.g, color.b,
+                          tolerance)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+rocks::Color ColorOf(rocks::uint32 packed) noexcept {
+    return rocks::Color(static_cast<rocks::uint8>(packed & 0xFFu),
+                        static_cast<rocks::uint8>((packed >> ChannelBits) & 0xFFu),
+                        static_cast<rocks::uint8>((packed >> (2 * ChannelBits)) & 0xFFu));
+}
+
+// 가려진 편집 선의 표시 색(선형 × 0.5 → sRGB)이다.
+rocks::Color DarkOf(rocks::uint32 packed) noexcept {
+    const rocks::LinearColor linear = rocks::LinearColor::FromSRGB(ColorOf(packed));
+    return rocks::LinearColor(linear.r * OccludedScale, linear.g * OccludedScale,
+                              linear.b * OccludedScale, 1.0f)
+        .ToSRGB();
+}
+
+} // namespace
+
+void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
+                               const SimpleSceneReadback& composite, SimpleSceneMode mode,
+                               SimpleSceneCheck check) noexcept {
+    check(normal.present && composite.present, "scene X composite runs read back");
+    if (!normal.present || !composite.present) {
+        return;
+    }
+
+    const bool editor = mode == SimpleSceneMode::Editor;
+    const bool gameView = mode == SimpleSceneMode::EditorOnGameView;
+    const char* const label = editor ? "editor" : gameView ? "editor on game view" : "debug";
+    if (gameView) {
+        check(composite.editorPasses == 0 && composite.debugPasses == 0,
+              "scene X has no editor composite pass in a game view");
+    } else {
+        check(editor ? composite.editorPasses == 2 : composite.debugPasses == 2,
+              "scene X composites the simple elements once per view");
+    }
+
+    const char* const names[2] = {"Forward+", "Deferred"};
+    for (rocks::uint32 path = 0; path < 2; ++path) {
+        const rocks::render::RenderView& view =
+            path == 0 ? composite.forwardView : composite.deferredView;
+        const rocks::Array<rocks::uint8>& display =
+            path == 0 ? composite.forwardDisplay : composite.deferredDisplay;
+        const rocks::Array<rocks::uint8>& normalDisplay =
+            path == 0 ? normal.forwardDisplay : normal.deferredDisplay;
+        rocks::uint32 exact = 0;
+        rocks::uint32 dithered = 0;
+        rocks::uint32 mismatches = 0;
+        rocks::uint32 toneMapped = 0;
+        const auto checkLine = [&](const RenderSimpleLine& line, bool foreground) noexcept {
+            const rocks::Color color = ColorOf(line.color);
+            for (const double t : SampleParameters) {
+                const rocks::Vec3d point = line.start + (line.end - line.start) * t;
+                const rocks::IntVec2 pixel = PixelOf(view, point);
+                const bool hidden = !foreground && OccludedByCube(view.cameraLocation, point);
+                const bool drawn = DisplayNeighborhoodHas(display, composite.size, pixel, color,
+                                                          DisplayExactTolerance);
+                bool ok = false;
+                if (gameView) {
+                    ok = !drawn;
+                } else if (!hidden) {
+                    ok = drawn;
+                    exact += drawn ? 1u : 0u;
+                    // 일반 run의 같은 자리는 tone map을 받아 입력 sRGB와 다르다(39.4절 (d)).
+                    toneMapped += !DisplayNeighborhoodHas(normalDisplay, normal.size, pixel, color,
+                                                          DisplayExactTolerance)
+                                      ? 1u
+                                      : 0u;
+                } else if (editor) {
+                    const bool dark = DisplayNeighborhoodHas(
+                        display, composite.size, pixel, DarkOf(line.color), DisplayDarkTolerance);
+                    ok = dark && !drawn;
+                    dithered += ok ? 1u : 0u;
+                } else {
+                    ok = !drawn;
+                }
+
+                if (!ok) {
+                    if (mismatches < 4) {
+                        printf("    scene X %s %s sample (%.0f, %.0f, %.0f) at (%d, %d) %s\n",
+                               label, names[path], point.x, point.y, point.z, pixel.x, pixel.y,
+                               hidden ? "(occluded)" : "(visible)");
+                    }
+
+                    ++mismatches;
+                }
+            }
+        };
+        for (const RenderSimpleLine& line : WorldLines) {
+            checkLine(line, false);
+        }
+
+        for (const RenderSimpleLine& line : ForegroundLines) {
+            checkLine(line, true);
+        }
+
+        printf("    scene X %s %s: exact %u, tone mapped in normal %u, dithered %u, mismatches %u, "
+               "passes editor %u debug %u\n",
+               label, names[path], exact, toneMapped, dithered, mismatches, composite.editorPasses,
+               composite.debugPasses);
+        check(mismatches == 0, gameView ? "scene X draws no editor simple element in a game view"
+                                        : "scene X composite matches the scene depth occlusion");
+        if (!gameView) {
+            // 합성은 모든 보이는 표본이 입력 그대로다. 일반 경로는 tone map이 거의 항등인 색(밝은
+            // 채도 색 일부)을 빼면 다르다 — 절반 이상 달라야 합성이 tone map을 우회한 것이다.
+            check(exact >= 15 && toneMapped * 2 >= exact,
+                  "scene X composite colors bypass tone mapping");
+        }
+
+        if (editor) {
+            check(dithered >= 3, "scene X editor composite dithers occluded lines");
+        }
+    }
+}
+
 } // namespace sandbox

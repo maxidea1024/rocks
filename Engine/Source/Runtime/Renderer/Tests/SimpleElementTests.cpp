@@ -31,6 +31,17 @@ render::RenderView IdentityView() noexcept {
     return view;
 }
 
+// 모든 수집 bit다.
+constexpr uint32 AllCollections = 7;
+
+// out을 비우고 render 크기·모든 수집으로 만든다.
+uint32 BuildAll(const render::RenderView& view, Span<const RenderSimpleElementSet> sets,
+                uint32 maxVertices, SimpleElementViewVertices& out) noexcept {
+    out.Clear();
+    return render::BuildSimpleElementVertices(view, sets, view.renderSize, AllCollections,
+                                              maxVertices, out);
+}
+
 bool Near(float value, double expected) noexcept {
     return math::Abs(static_cast<double>(value) - expected) <= Tolerance;
 }
@@ -50,7 +61,7 @@ TEST(Renderer_SimpleElementLinesAndGroups) {
     sets[1].collection = RenderSimpleElementCollection::Debug;
     sets[1].group = RenderDepthGroup::Foreground;
     SimpleElementViewVertices out(allocator);
-    CHECK(render::BuildSimpleElementVertices(view, sets, 1u << 10, out) == 0);
+    CHECK(BuildAll(view, sets, 1u << 10, out) == 0);
     const render::SimpleElementBatch& world = WorldNormal(out);
     REQUIRE(world.lines.Size() == 2 && world.triangles.IsEmpty());
     CHECK(Near(world.lines[0].clip[0], -0.5) && Near(world.lines[0].clip[1], 0.25) &&
@@ -72,8 +83,7 @@ TEST(Renderer_SimpleElementThickLinesAndPoints) {
     set.lines = lines;
     set.points = points;
     SimpleElementViewVertices out(allocator);
-    CHECK(render::BuildSimpleElementVertices(view, Span<const RenderSimpleElementSet>(&set, 1),
-                                             1u << 10, out) == 0);
+    CHECK(BuildAll(view, Span<const RenderSimpleElementSet>(&set, 1), 1u << 10, out) == 0);
     const render::SimpleElementBatch& world = WorldNormal(out);
     REQUIRE(world.lines.IsEmpty() && world.triangles.Size() == 12);
     double lineMinY = 1.0;
@@ -111,8 +121,7 @@ TEST(Renderer_SimpleElementNearPlaneClip) {
     set.lines = lines;
     set.points = points;
     SimpleElementViewVertices out(allocator);
-    CHECK(render::BuildSimpleElementVertices(view, Span<const RenderSimpleElementSet>(&set, 1),
-                                             1u << 10, out) == 0);
+    CHECK(BuildAll(view, Span<const RenderSimpleElementSet>(&set, 1), 1u << 10, out) == 0);
     const render::SimpleElementBatch& world = WorldNormal(out);
     REQUIRE(world.triangles.Size() == 6);
     for (const render::SimpleElementVertex& vertex : world.triangles) {
@@ -130,8 +139,7 @@ TEST(Renderer_SimpleElementLimitsAndFilters) {
     RenderSimpleElementSet set;
     set.lines = lines;
     SimpleElementViewVertices out(allocator);
-    CHECK(render::BuildSimpleElementVertices(view, Span<const RenderSimpleElementSet>(&set, 1), 7,
-                                             out) == 1);
+    CHECK(BuildAll(view, Span<const RenderSimpleElementSet>(&set, 1), 7, out) == 1);
     CHECK(WorldNormal(out).triangles.Size() == 6);
 
     float infinite = 0.0f;
@@ -143,14 +151,48 @@ TEST(Renderer_SimpleElementLimitsAndFilters) {
     invalid[1].points = small;
     CHECK(!render::IsValidSimpleElementSet(invalid[0]) &&
           !render::IsValidSimpleElementSet(invalid[1]));
-    CHECK(render::BuildSimpleElementVertices(view, invalid, 1u << 10, out) == 0);
+    CHECK(BuildAll(view, invalid, 1u << 10, out) == 0);
     CHECK(out.IsEmpty());
 
     RenderSimpleElementSet other = set;
     other.view = render::ViewId{SlotHandle{3, 1}};
-    CHECK(render::BuildSimpleElementVertices(view, Span<const RenderSimpleElementSet>(&other, 1),
-                                             1u << 10, out) == 0);
+    CHECK(BuildAll(view, Span<const RenderSimpleElementSet>(&other, 1), 1u << 10, out) == 0);
     CHECK(out.IsEmpty());
+}
+
+// 수집 mask 밖 집합은 건너뛰고, 픽셀 크기 기준(39.5b절 RS13b — 합성은 출력 크기)이 두께를 정한다.
+// 이미 있는 정점 뒤에 붙인다.
+TEST(Renderer_SimpleElementCollectionMaskAndPixelSize) {
+    SystemAllocator allocator;
+    const render::RenderView view = IdentityView();
+    const RenderSimpleLine lines[] = {{Vec3d(-0.5, 0.0, 0.5), Vec3d(0.5, 0.0, 0.5), Red, 10.0f}};
+    RenderSimpleElementSet sets[2];
+    sets[0].lines = lines;
+    sets[1].lines = lines;
+    sets[1].collection = RenderSimpleElementCollection::Editor;
+    SimpleElementViewVertices out(allocator);
+    const uint32 normalOnly =
+        render::SimpleElementCollectionBit(RenderSimpleElementCollection::Normal);
+    CHECK(render::BuildSimpleElementVertices(view, sets, view.renderSize, normalOnly, 1u << 10,
+                                             out) == 0);
+    CHECK(
+        WorldNormal(out).triangles.Size() == 6 &&
+        out.At(RenderSimpleElementCollection::Editor, RenderDepthGroup::World).triangles.IsEmpty());
+    // 출력 크기가 두 배면 같은 두께 10이 NDC로 반이다(±5 픽셀 / 100 → ±0.05).
+    const uint32 editorOnly =
+        render::SimpleElementCollectionBit(RenderSimpleElementCollection::Editor);
+    CHECK(render::BuildSimpleElementVertices(view, sets, IntVec2(400, 200), editorOnly, 1u << 10,
+                                             out) == 0);
+    const render::SimpleElementBatch& editor =
+        out.At(RenderSimpleElementCollection::Editor, RenderDepthGroup::World);
+    REQUIRE(editor.triangles.Size() == 6);
+    double maxY = 0.0;
+    for (const render::SimpleElementVertex& vertex : editor.triangles) {
+        maxY = math::Max(maxY, static_cast<double>(vertex.clip[1]));
+    }
+
+    CHECK(math::Abs(maxY - 0.05) <= Tolerance);
+    CHECK(out.VertexCount() == 12);
 }
 
 } // namespace rocks::test::simple_element_tests_file

@@ -733,8 +733,31 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
             continue;
         }
 
-        const uint32 dropped = BuildSimpleElementVertices(
-            result.view, packet.simpleElements, maxSimpleElementVertices_, result.simpleElements);
+        // 일반 경로(Normal, 디버그 그리기 빌드가 아니면 Debug도)는 render 크기, 합성(PC9b
+        // Debug·PC9a Editor — 39.5b절 RS13b)은 출력 크기 기준이다.
+        const uint32 normalMask =
+            SimpleElementCollectionBit(RenderSimpleElementCollection::Normal) |
+            (ROCKS_RENDER_DEBUG_DRAWING
+                 ? 0u
+                 : SimpleElementCollectionBit(RenderSimpleElementCollection::Debug));
+        const uint32 compositeMask =
+            (ROCKS_RENDER_DEBUG_DRAWING
+                 ? SimpleElementCollectionBit(RenderSimpleElementCollection::Debug)
+                 : 0u) |
+            (result.view.editorView
+                 ? SimpleElementCollectionBit(RenderSimpleElementCollection::Editor)
+                 : 0u);
+        const IntVec2 outputSize = result.view.outputSize.x > 0 && result.view.outputSize.y > 0
+                                       ? result.view.outputSize
+                                       : result.view.renderSize;
+        result.simpleElements.Clear();
+        const uint32 dropped =
+            BuildSimpleElementVertices(result.view, packet.simpleElements, result.view.renderSize,
+                                       normalMask, maxSimpleElementVertices_,
+                                       result.simpleElements) +
+            BuildSimpleElementVertices(result.view, packet.simpleElements, outputSize,
+                                       compositeMask, maxSimpleElementVertices_,
+                                       result.simpleElements);
         if (dropped != 0 && !simpleElementDroppedReported_) {
             simpleElementDroppedReported_ = true;
             Log::Warning(LogRenderer,

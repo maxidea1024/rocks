@@ -1,10 +1,16 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <RenderData/RenderSimpleElements.h>
+
+// 디버그 그리기 빌드인가다(39.5b절 RS13b — UE UE_ENABLE_DEBUG_DRAWING과 같은 식: Release가 아니거나
+// 에디터). 0이면 Debug 수집을 일반 경로로 그린다.
+#define ROCKS_RENDER_DEBUG_DRAWING (!ROCKS_BUILD_RELEASE || ROCKS_WITH_EDITOR)
 
 // 단순 요소 → view별 clip 정점이다(Docs/Design/Renderer 39.5a절 RS13a — UE FBatchedElements가
 // 두꺼운 선·sprite를 CPU 사각형으로 만드는 것과 같다). 1픽셀 선은 LineList 정점 둘, 두꺼운 선·점은
@@ -72,12 +78,19 @@ struct SimpleElementViewVertices {
 // 호출자가 본다.
 ROCKS_RENDERER_API bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept;
 
-// view에 그릴 집합(view가 null이거나 그 view)의 정점을 out에 다시 만든다. 유효하지 않은 집합은
-// 건너뛴다(호출자가 IsValidSimpleElementSet으로 알린다). 정점 수가 maxVertices를 넘으면 그 요소부터
-// 빼고 뺀 요소 수를 돌려준다(호출자가 Warning — 조용히 자르지 않는다). 할당 실패도 그 요소부터 뺀
-// 것으로 센다.
+// 수집 bit(collectionMask에 쓴다)다.
+constexpr uint32 SimpleElementCollectionBit(RenderSimpleElementCollection collection) noexcept {
+    return 1u << static_cast<uint32>(collection);
+}
+
+// view에 그릴 집합(view가 null이거나 그 view, 수집이 collectionMask 안)의 정점을 out 뒤에
+// 붙인다(호출자가 먼저 Clear한다). pixelSize는 두께·점 크기의 픽셀 기준(일반 경로 render 크기, 합성
+// 출력 크기 — 39.5b절)이다. 유효하지 않은 집합은 건너뛴다(호출자가 IsValidSimpleElementSet으로
+// 알린다). out 정점 수가 maxVertices를 넘으면 그 요소부터 빼고 뺀 요소 수를 돌려준다(호출자가
+// Warning — 조용히 자르지 않는다). 할당 실패도 그 요소부터 뺀 것으로 센다.
 ROCKS_RENDERER_API uint32 BuildSimpleElementVertices(const RenderView& view,
                                                      Span<const RenderSimpleElementSet> sets,
+                                                     IntVec2 pixelSize, uint32 collectionMask,
                                                      uint32 maxVertices,
                                                      SimpleElementViewVertices& out) noexcept;
 

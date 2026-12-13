@@ -114,17 +114,18 @@ bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept {
 }
 
 uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpleElementSet> sets,
-                                  uint32 maxVertices, SimpleElementViewVertices& out) noexcept {
-    out.Clear();
-    const double halfWidth = view.renderSize.x * 0.5;
-    const double halfHeight = view.renderSize.y * 0.5;
-    uint32 total = 0;
+                                  IntVec2 pixelSize, uint32 collectionMask, uint32 maxVertices,
+                                  SimpleElementViewVertices& out) noexcept {
+    const double halfWidth = pixelSize.x * 0.5;
+    const double halfHeight = pixelSize.y * 0.5;
+    uint32 total = out.VertexCount();
     uint32 dropped = 0;
     for (const RenderSimpleElementSet& set : sets) {
         const bool forView =
             set.view.IsNull() || (set.view.slot.index == view.id.slot.index &&
                                   set.view.slot.generation == view.id.slot.generation);
-        if (!forView || !IsValidSimpleElementSet(set) || halfWidth <= 0.0 || halfHeight <= 0.0) {
+        if (!forView || (collectionMask & SimpleElementCollectionBit(set.collection)) == 0 ||
+            !IsValidSimpleElementSet(set) || halfWidth <= 0.0 || halfHeight <= 0.0) {
             continue;
         }
 

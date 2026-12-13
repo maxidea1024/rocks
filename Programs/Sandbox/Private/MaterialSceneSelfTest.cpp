@@ -5317,7 +5317,8 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                            render::ShaderSet& projectShaders,
                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                           const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                           const MaterialMesh& cube, SimpleSceneMode mode,
+                           Array<render::RenderHandle>& removals,
                            SimpleSceneReadback& out) noexcept {
     out.size = IntVec2(SceneSize, SceneSize);
     render::GraphResourcePool pool(allocator, device);
@@ -5368,7 +5369,14 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
     instance.desc.actorWorldPosition = SimpleSceneCubeCenter;
     instance.desc.flags = render::RenderInstanceVisible;
     instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&noMaterial, 1);
+    // 수집은 run 종류다(39.5b절 RS13b — Debug는 PC9b, Editor는 에디터 view면 PC9a).
+    const render::RenderSimpleElementCollection collection =
+        mode == SimpleSceneMode::Debug    ? render::RenderSimpleElementCollection::Debug
+        : mode == SimpleSceneMode::Normal ? render::RenderSimpleElementCollection::Normal
+                                          : render::RenderSimpleElementCollection::Editor;
     render::RenderSimpleElementSet sets[2];
+    sets[0].collection = collection;
+    sets[1].collection = collection;
     sets[0].lines = SimpleSceneWorldLines();
     sets[0].points = SimpleSceneWorldPoints();
     sets[1].group = render::RenderDepthGroup::Foreground;
@@ -5380,6 +5388,7 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
     views[0].bufferSize = out.size;
     views[0].post.antiAliasing = render::AntiAliasingMethod::None;
     views[0].post.ambientOcclusionIntensity = 0.0f;
+    views[0].editorView = mode == SimpleSceneMode::Editor;
     views[1] = views[0];
     views[1].id = render::ViewId{SlotHandle{1, 1}};
     views[1].renderPath = render::RenderPath::Deferred;
@@ -5404,7 +5413,7 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
         graphDesc.arena = &arena;
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
-        render::RenderHandle exported[SimpleSceneViewCount] = {};
+        render::RenderHandle exported[SimpleSceneViewCount * 2] = {};
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -5419,14 +5428,22 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
             if (ok && frame == SimpleSceneExportFrame) {
                 out.forwardView = renderer.Views()[0].view;
                 out.deferredView = renderer.Views()[1].view;
-                for (uint32 index = 0; ok && index < SimpleSceneViewCount; ++index) {
+                for (uint32 index = 0; ok && index < SimpleSceneViewCount * 2; ++index) {
+                    const render::RendererSceneOutput& viewOutput =
+                        outputs[index % SimpleSceneViewCount];
+                    const render::GraphTexture texture = index < SimpleSceneViewCount
+                                                             ? viewOutput.sceneColor
+                                                             : viewOutput.displayColor;
                     auto handle =
-                        outputs[index].sceneColor.IsNull()
+                        texture.IsNull()
                             ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
-                            : graph.ExportTexture(outputs[index].sceneColor);
+                            : graph.ExportTexture(texture);
                     ok = handle.IsOk();
                     exported[index] = handle ? handle.Value() : render::RenderHandle{};
                 }
+
+                out.editorPasses = gpu.LastFrameEditorCompositePasses();
+                out.debugPasses = gpu.LastFrameDebugCompositePasses();
 
                 Check(ok, "scene X outputs export");
             }
@@ -5445,8 +5462,12 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
         Check(device.WaitIdle().IsOk(), "the device finishes the scene X frame");
         if (ok && frame == SimpleSceneExportFrame) {
             const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
-            out.present = ReadExported(device, handles, exported[0], bytes, out.forwardColor) &&
-                          ReadExported(device, handles, exported[1], bytes, out.deferredColor);
+            const usize displayBytes = static_cast<usize>(out.size.x) * out.size.y * 4;
+            out.present =
+                ReadExported(device, handles, exported[0], bytes, out.forwardColor) &&
+                ReadExported(device, handles, exported[1], bytes, out.deferredColor) &&
+                ReadExported(device, handles, exported[2], displayBytes, out.forwardDisplay) &&
+                ReadExported(device, handles, exported[3], displayBytes, out.deferredDisplay);
             Check(out.present, "scene X outputs read back");
         }
 
@@ -13012,10 +13033,28 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // 장면 X(단순 요소 일반 경로 — 39.5a절 RS13a): 가림·Foreground·두께·점 크기.
             if (meshes && testContent) {
                 SimpleSceneReadback simpleRun(allocator);
-                RunSimpleElementScene(
-                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
-                    cooked.Host().SharedConstantSlots(), content, cube, removals, simpleRun);
+                RunSimpleElementScene(device, allocator, handles, *resources.Shaders(),
+                                      *resources.ProjectShaders(),
+                                      cooked.Host().SharedConstantSlots(), content, cube,
+                                      SimpleSceneMode::Normal, removals, simpleRun);
                 CheckSimpleScene(simpleRun, &Check);
+                // 합성 run(39.5b절 RS13b): PC9b 디버그(디버그 그리기 빌드), PC9a 편집(에디터 view),
+                // 에디터가 아닌 view의 편집 수집(PC9a 없음).
+                const SimpleSceneMode compositeModes[] = {SimpleSceneMode::Debug,
+                                                          SimpleSceneMode::Editor,
+                                                          SimpleSceneMode::EditorOnGameView};
+                for (const SimpleSceneMode compositeMode : compositeModes) {
+                    if (compositeMode == SimpleSceneMode::Debug && !ROCKS_RENDER_DEBUG_DRAWING) {
+                        continue;
+                    }
+
+                    SimpleSceneReadback compositeRun(allocator);
+                    RunSimpleElementScene(device, allocator, handles, *resources.Shaders(),
+                                          *resources.ProjectShaders(),
+                                          cooked.Host().SharedConstantSlots(), content, cube,
+                                          compositeMode, removals, compositeRun);
+                    CheckSimpleSceneComposite(simpleRun, compositeRun, compositeMode, &Check);
+                }
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).
