@@ -1,0 +1,436 @@
+"""Blender 4.3+. 해안 관측소를 미터 단위로 생성하고 Rocks의 단일 메시 GLB로 나눈다."""
+
+import json
+import math
+import random
+import struct
+import sys
+from math import cos, pi, sin, tau
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "Station" / "Sources"
+OUTPUT.mkdir(parents=True, exist_ok=True)
+rng = random.Random(710)
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.unit_settings.system = "METRIC"
+scene.unit_settings.scale_length = 1
+scene.view_settings.view_transform = "AgX"
+
+
+def material(name, rgb, rough, metal=0, glow=False):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    mat.diffuse_color = (*rgb, 1)
+    node = mat.node_tree.nodes.get("Principled BSDF")
+    node.inputs["Base Color"].default_value = (*rgb, 1)
+    node.inputs["Metallic"].default_value = metal
+    node.inputs["Roughness"].default_value = rough
+    if glow:
+        node.inputs["Emission Color"].default_value = (*rgb, 1)
+        node.inputs["Emission Strength"].default_value = 1
+    return mat
+
+
+def weather(mat, seed, strength):
+    # 타일 경계가 이어지는 주기 노이즈로 표면 색의 얼룩과 거칠기를 서로 다르게 만든다.
+    rand = np.random.default_rng(seed)
+    size = 512
+
+    def layer(w, h):
+        grid = rand.standard_normal((h, w))
+        x = np.arange(size) * w / size
+        y = (np.arange(size) * h / size)[:, None]
+        i, j = x.astype(int), y.astype(int)
+        dx, dy = x - i, y - j
+        low = grid[j, i] * (1 - dx) + grid[j, (i + 1) % w] * dx
+        high = grid[(j + 1) % h, i] * (1 - dx) + grid[(j + 1) % h, (i + 1) % w] * dx
+        return low * (1 - dy) + high * dy
+
+    noise = layer(6, 6) * 0.55 + layer(42, 6) * 0.28 + layer(96, 96) * 0.25 + layer(512, 512) * 0.16
+    node = mat.node_tree.nodes.get("Principled BSDF")
+    rgba = np.ones((size, size, 4), dtype=np.float32)
+    base = np.array(mat.diffuse_color[:3])
+    for channel in ("Base Color", "Roughness"):
+        image = bpy.data.images.new(mat.name + "_" + channel, size, size, alpha=False)
+        if channel == "Base Color":
+            color = np.clip(base * np.maximum(0.18, 1 + strength * noise[:, :, None]), 0, 1)
+            rgba[:, :, :3] = np.where(
+                color < 0.0031308, 12.92 * color, 1.055 * color ** (1 / 2.4) - 0.055
+            )
+        else:
+            image.colorspace_settings.name = "Non-Color"
+            rough = node.inputs[channel].default_value
+            rgba[:, :, :3] = np.clip(rough + 0.11 * noise[:, :, None], 0.065, 0.95)
+        image.pixels.foreach_set(rgba.ravel())
+        image.pack()
+        tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+        tex.image = image
+        mat.node_tree.links.new(tex.outputs["Color"], node.inputs[channel])
+
+
+wall = material("Formwork", (0.26, 0.28, 0.28), 0.71)
+slab = material("Rainwashed", (0.085, 0.098, 0.106), 0.26)
+iron = material("BluedSteel", (0.062, 0.079, 0.09), 0.36, 0.76)
+steel = material("Machined", (0.31, 0.34, 0.35), 0.27, 0.84)
+primer = material("Oxide", (0.77, 0.108, 0.021), 0.39, 0.27)
+gold = material("Ochre", (0.95, 0.48, 0.032), 0.34, 0.21)
+rubber = material("EPDM", (0.012, 0.015, 0.019), 0.59)
+ivory = material("Enamel", (0.78, 0.81, 0.76), 0.41)
+ice = material("ColdLamp", (0.67, 0.88, 1), 0.25, glow=True)
+amber = material("Pilot", (1, 0.105, 0.014), 0.26, glow=True)
+stone = material("Basalt", (0.047, 0.053, 0.057), 0.37)
+sea = material("Atlantic", (0.012, 0.066, 0.08), 0.14, 0.27)
+for i, mat in enumerate([wall, slab, iron, primer, stone]):
+    weather(mat, i, [0.38, 0.62, 0.34, 0.29, 0.58][i])
+
+
+class Batch:
+    def __init__(self, name):
+        self.name = name
+        self.verts = []
+        self.faces = []
+        self.slots = []
+        self.materials = []
+
+    def poly(self, indices, mat):
+        if mat not in self.materials:
+            self.materials.append(mat)
+        self.slots.append(self.materials.index(mat))
+        self.faces.append(indices)
+
+    def loft(self, a, b, mat, caps=True):
+        start, n = len(self.verts), len(a)
+        self.verts.extend(a)
+        self.verts.extend(b)
+        if caps:
+            self.poly(list(range(start + n - 1, start - 1, -1)), mat)
+            self.poly(list(range(start + n, start + 2 * n)), mat)
+        for i in range(n):
+            j = start + (i + 1) % n
+            self.poly((start + i, j, j + n, start + i + n), mat)
+
+    def box(self, center, size, mat, angle=0):
+        x, y, z = center
+        a, b, c = (s * 0.5 for s in size)
+
+        def quad(h):
+            return [
+                (x + u * cos(angle) - v * sin(angle), y + v * cos(angle) + u * sin(angle), z + h)
+                for u, v in ((-a, -b), (a, -b), (a, b), (-a, b))
+            ]
+
+        self.loft(quad(-c), quad(c), mat)
+
+    def tube(self, a, b, radius, mat, n=12):
+        axis = Vector(b) - Vector(a)
+        x = axis.orthogonal().normalized() * radius
+        y = axis.normalized().cross(x)
+        ring = [x * cos(t * tau / n) + y * sin(t * tau / n) for t in range(n)]
+        self.loft([Vector(a) + v for v in ring], [Vector(b) + v for v in ring], mat)
+
+    def finish(self, bevel=0):
+        data = bpy.data.meshes.new(self.name)
+        data.from_pydata(self.verts, [], self.faces)
+        for mat in self.materials:
+            data.materials.append(mat)
+        data.polygons.foreach_set("material_index", np.array(self.slots, dtype=np.int32))
+        data.update()
+        assert not data.validate(), self.name
+        obj = bpy.data.objects.new(self.name, data)
+        scene.collection.objects.link(obj)
+        bpy.context.view_layer.objects.active = obj
+        if bevel:
+            mod = obj.modifiers.new("Rolled edges", "BEVEL")
+            mod.width = bevel
+            mod.segments = 2
+            mod.use_clamp_overlap = False
+            mod.angle_limit = 0.65
+            bpy.ops.object.modifier_apply(modifier=mod.name)
+        # glTF 접선은 삼각형과 사각형에 대해서만 계산된다. 원형 부품의 양 끝을 먼저 나눈다.
+        triangles = obj.modifiers.new("Caps", "TRIANGULATE")
+        triangles.min_vertices = 5
+        bpy.ops.object.modifier_apply(modifier=triangles.name)
+
+        # 주축별 미터 단위 UV 투영. 입구를 가로지르는 바닥판의 표면 밀도를 통일한다.
+        data = obj.data
+        uv = data.uv_layers.new()
+        for face in data.polygons:
+            a = max(range(3), key=lambda i: abs(face.normal[i]))
+            for idx in face.loop_indices:
+                co = data.vertices[data.loops[idx].vertex_index].co
+                uv.data[idx].uv = (co[(a + 1) % 3] / 4, co[(a + 2) % 3] / 4)
+        return obj
+
+
+def rail(g, a, b, z):
+    length = (Vector(b) - Vector(a)).length
+    count = math.ceil(length / 1.65)
+    for i in range(count + 1):
+        x, y = Vector(a).lerp(Vector(b), i / count)
+        g.tube((x, y, z), (x, y, z + 1.08), 0.031, iron, 8)
+        g.box((x, y, z + 0.04), (0.16, 0.16, 0.08), steel)
+    for h in (0.52, 1.08):
+        g.tube((*a, z + h), (*b, z + h), 0.035, gold)
+
+
+def portal(g, outer, inner, depth, width, mat, square=False):
+    # 원형 개구부에 실제 두께를 주어 GI 가림과 문턱 그림자를 검사한다.
+    def point(i, r, y, expand=False):
+        angle = tau * i / 128
+        x, z = cos(angle), sin(angle)
+        radius = r / max(abs(x), abs(z)) if expand else r
+        return (x * radius, y, 8.4 + z * radius)
+
+    for i in range(128):
+
+        def edge(y):
+            return [
+                point(i, inner, y),
+                point(i, outer, y, square),
+                point(i + 1, outer, y, square),
+                point(i + 1, inner, y),
+            ]
+
+        g.loft(edge(depth + width / 2), edge(depth - width / 2), mat)
+
+
+def station():
+    g = Batch("SM_Shell")
+    portal(g, 8.4, 8, 0, 1.45, wall, True)
+    for x, w in [(-15.7, 14.6), (9.95, 3.1), (19.25, 7.5)]:
+        g.box((x, 0, 8.4), (w, 1.45, 16.8), wall)
+    g.box((13.5, 0, 12.15), (4, 1.45, 9.3), wall)
+    g.box((0, 0, 17.65), (46, 1.45, 1.7), wall)
+    g.box((0, 14.6, 18.95), (46, 31, 0.9), wall)
+    g.box((0, 30, 9.25), (46, 1, 18.5), wall)
+    g.box((0, 14, -0.57), (46, 32, 1.1), wall)
+    for side in (-1, 1):
+        g.box((side * 22.55, 15, 9.25), (0.9, 30, 18.5), wall)
+        for y in range(3, 30, 5):
+            g.box((side * 20, y, 9.25), (1, 1.4, 18.5), wall)
+            g.box((side * 20, y, 0.65), (1.6, 1.85, 1.3), iron)
+        g.box((side * 19, 15, 6.8), (4.5, 28, 0.4), iron)
+    for y in range(3, 30, 5):
+        g.box((0, y, 17.75), (44, 0.7, 1.5), iron)
+    g.finish(0.027)
+
+    g = Batch("SM_Deck")
+    for x in range(-22, 22, 2):
+        for y in range(0, 30, 3):
+            g.box((x + 1, y + 1.5, -0.04), (1.994, 2.994, 0.08), slab)
+    for side in (-1, 1):
+        for y in range(1, 30, 2):
+            g.box((side * 3, y, 0.002), (0.075, 1.38, 0.003), gold)
+        for y in range(30):
+            g.box((side * 10, y + 0.5, 0.002), (0.45, 0.99, 0.003), iron)
+            for k in range(8):
+                g.box((side * 10, y + 0.06 + k * 0.12, 0.005), (0.38, 0.05, 0.004), rubber)
+    g.finish()
+
+    g = Batch("SM_Collar")
+    for side in (-1, 1):
+        portal(g, 9.0, 7.96, side * 0.8, 0.29, primer)
+        portal(g, 8.05, 7.91, side * 0.97, 0.12, steel)
+        portal(g, 8.97, 8.91, side * 0.965, 0.09, iron)
+        for i in range(96):
+            t = tau * i / 96
+            x, z = 8.68 * cos(t), 8.4 + 8.68 * sin(t)
+            g.tube((x, side * 0.93, z), (x, side * 1.05, z), 0.082, iron, 6)
+            if i % 12 == 0:
+                g.box((x, side * 1.03, z), (0.52, 0.28, 0.52), primer)
+                g.tube((x, side * 1.14, z), (x, side * 1.28, z), 0.16, steel)
+        for x in (-9.45, 9.45):
+            g.box((x, side * 0.87, 3), (0.45, 0.25, 0.98), iron)
+            g.box((x, side * 1.025, 3), (0.28, 0.1, 0.75), amber)
+            for z in (2.73, 3.0, 3.27):
+                g.box((x, side * 1.09, z), (0.32, 0.05, 0.025), rubber)
+    rail(g, (-5, -1.28), (5, -1.28), 0.05)
+    g.finish()
+    for side, name in [(-1, "West"), (1, "East")]:
+        g = Batch("SM_Shutter" + name)
+        g.box((side * 4.1, 0, 8.4), (8.2, 0.51, 16.4), iron)
+        for i in range(4):
+            for j in range(8):
+                x, z = side * (1.03 + i * 2.04), 1.26 + j * 2.04
+                for face in (-1, 1):
+                    g.box((x, face * 0.286, z), (2.01, 0.065, 2.01), iron)
+                    for k in (-0.84, 0.84):
+                        g.tube(
+                            (x + k, face * 0.31, z + 0.85),
+                            (x + k, face * 0.358, z + 0.85),
+                            0.056,
+                            steel,
+                            6,
+                        )
+        for face in (-1, 1):
+            g.box((side * 0.12, face * 0.37, 8.4), (0.23, 0.17, 16.4), steel)
+            g.box((side * 0.29, face * 0.34, 8.4), (0.085, 0.06, 16.4), gold)
+            for h in (4.3, 8.4, 12.5):
+                g.box((side * 4.1, face * 0.36, h), (8, 0.18, 0.19), rubber)
+        g.finish(0.009)
+
+
+def equipment():
+    g = Batch("SM_Gantry")
+    for side in (-1, 1):
+        rail(g, (side * 16.85, 1.2), (side * 16.85, 29), 7)
+        for z, r in [(2, 0.38), (3.2, 0.29), (4.05, 0.21), (5.4, 0.09)]:
+            x = 18.2 * side
+            g.tube((x, 1, z), (x, 29, z), r, iron, 24)
+            for y in range(2, 29, 3):
+                g.tube((x, y, z), (x, y + 0.135, z), r + 0.078, steel, 24)
+                g.tube((x, y + 0.14, z), (x, y + 0.215, z), r + 0.05, primer, 24)
+        for y in range(3, 30, 5):
+            x = side * 13
+            g.box((x, y, 12.38), (2.45, 0.63, 0.32), iron)
+            g.box((x, y, 12.20), (2.26, 0.51, 0.063), ice)
+            for end in (-1, 1):
+                g.tube((x + end, y, 12.45), (x + end, y, 17.41), 0.031, steel)
+        g.box((side * 14.5, 15, 14), (0.25, 28, 0.75), gold)
+    for y in (10, 11.25):
+        g.box((0, y, 14.8), (30, 0.53, 0.89), gold)
+        g.box((0, y, 14.31), (30, 0.72, 0.1), iron)
+    for z in (3.6, 4, 4.4):
+        g.tube((-20, 1, z), (-10, 1, z), 0.096, steel)
+    for x in (11.26, 15.74):
+        g.box((x, 0, 3.75), (0.43, 1.73, 7.5), iron)
+        for z in (0.4, 1.36, 2.32, 3.28):
+            g.box((x, 0.89, z), (0.42, 0.065, 0.33), gold)
+    g.box((13.5, 0, 7.5), (4.96, 1.74, 0.39), iron)
+    g.box((13.5, -0.91, 7.5), (2.4, 0.08, 0.13), ice)
+    # 벽면 숫자는 실제 돌출된 법랑 판으로 양쪽에서 읽게 둔다.
+    for face in (-1, 1):
+        for segment, x in [("abcdef", -14.6), ("abc", -12.2)]:
+            for key, z in [("a", 12.7), ("d", 9.3)]:
+                if key in segment:
+                    g.box((x * face, 0.76 * face, z), (1.84, 0.062, 0.31), ivory)
+            for key, dx, z in [
+                ("b", 0.78, 11.85),
+                ("c", 0.78, 10.15),
+                ("e", -0.78, 10.15),
+                ("f", -0.78, 11.85),
+            ]:
+                if key in segment:
+                    g.box(((x - dx) * face, 0.76 * face, z), (0.29, 0.062, 1.42), ivory)
+    g.finish()
+
+    g = Batch("SM_Console")
+    g.box((4.4, 14, 0.52), (0.9, 0.59, 1.04), iron)
+    g.box((4.4, 14, 1.05), (1.14, 0.75, 0.18), gold)
+    g.box((4.23, 14, 1.15), (0.65, 0.45, 0.03), rubber)
+    g.box((4.23, 14, 1.172), (0.57, 0.39, 0.021), ice)
+    for i in range(4):
+        g.tube((4.7, 13.78 + i * 0.14, 1.14), (4.7, 13.78 + i * 0.14, 1.18), 0.045, amber)
+    path = [
+        (13.95, -8, 0.05),
+        (13.95, 1, 0.05),
+        (13, 4, 0.05),
+        (8, 7, 0.05),
+        (6, 11, 0.05),
+        (4.4, 14, 0.05),
+    ]
+    for a, b in zip(path, path[1:]):
+        g.tube(a, b, 0.047, primer)
+    g.finish()
+
+
+def landscape():
+    g = Batch("SM_Causeway")
+    path = [(-25, -42), (-13, -31), (7.6, -14.6), (13.5, -5), (13.5, 0)]
+    for a, b in zip(path, path[1:]):
+        v = Vector(b) - Vector(a)
+        center = (Vector(a) + Vector(b)) * 0.5
+        g.box((*center, -0.27), (v.length + 0.12, 4.2, 0.52), slab, math.atan2(v.y, v.x))
+        for side in (-1, 1):
+            offset = Vector((-v.y, v.x)).normalized() * (side * 1.92)
+            rail(g, Vector(a) + offset, Vector(b) + offset, 0)
+            for j in range(math.ceil(v.length / 4)):
+                x, y = Vector(a) + v.normalized() * (j * 4) + offset
+                g.tube((x, y, -12), (x, y, -0.28), 0.22, iron)
+                g.box((x, y, 1.1), (0.13, 0.13, 0.11), amber)
+    g.finish()
+
+    g = Batch("SM_Headland")
+    g.box((0, 14, -6), (46, 31, 10), stone)
+    for side in (-1, 1):
+        for i in range(145):
+            x = rng.uniform(24, 63)
+            y = rng.uniform(-6, 48)
+            high = min(33, (x - 23) * 0.7 + y * 0.39) + rng.uniform(-1, 3)
+            g.tube((side * x, y, -14), (side * x, y, high), rng.uniform(1, 2.3), stone, 6)
+    for cx, cy, h in [(-32, -43, 3), (31, -60, 6), (-37, -93, 13), (55, -144, 18), (-80, -210, 23)]:
+        for i in range(84):
+            r = rng.uniform(0, 12)
+            t = rng.random() * tau
+            x, y = cx + r * cos(t), cy + r * sin(t)
+            g.tube(
+                (x, y, -14),
+                (x + 0.6, y, h - r * 1.2 + rng.uniform(-2, 1)),
+                rng.uniform(0.8, 1.9),
+                stone,
+                6,
+            )
+    g.finish(0.042)
+
+    g = Batch("SM_Atlantic")
+    # 근경 파형은 더 촘촘하게 표본화하고 수평선 방향으로 간격을 넓힌다.
+    count = 160
+    for j in range(count + 1):
+        y = 36 - 3200 * (j / count) ** 3 - 72 * j / count
+        for i in range(-count, count + 1):
+            x = 3200 * (i / count) ** 3 + 66 * i / count
+            fade = min(1, 200 / max(1, abs(x), abs(y)))
+            z = -8 + fade * (
+                0.15 * sin(2 * x + y) + 0.29 * sin(0.44 * y - 0.24 * x) + 0.07 * sin(3 * y)
+            )
+            g.verts.append((x, y, z))
+            if j and i > -count:
+                k = len(g.verts) - 1
+                n = count * 2 + 1
+                g.poly((k - 1, k, k - n, k - 1 - n), sea)
+    ocean = g.finish()
+    for poly in ocean.data.polygons:
+        poly.use_smooth = True
+
+
+def export():
+    for obj in list(scene.objects):
+        if obj.type != "MESH":
+            continue
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        path = OUTPUT / (obj.name + ".glb")
+        bpy.ops.export_scene.gltf(
+            filepath=str(path),
+            export_format="GLB",
+            use_selection=True,
+            export_yup=True,
+            export_tangents=True,
+            export_animations=False,
+        )
+        with path.open("rb") as f:
+            magic, version, size, length, kind = struct.unpack("<4sIIII", f.read(20))
+            doc = json.loads(f.read(length))
+        assert magic == b"glTF" and version == 2 and size == path.stat().st_size
+        assert not doc.get("extensionsRequired") and len(doc["meshes"]) == 1
+        assert not any(k in doc["nodes"][0] for k in ["matrix", "translation", "scale", "rotation"])
+        for prim in doc["meshes"][0]["primitives"]:
+            assert prim.get("mode", 4) == 4 and "NORMAL" in prim["attributes"]
+            assert "TANGENT" in prim["attributes"] and "TEXCOORD_0" in prim["attributes"]
+            assert doc["accessors"][prim["indices"]]["count"] % 3 == 0
+        print("Verified", obj.name, len(obj.data.polygons), size)
+
+
+if __name__ == "__main__":
+    station()
+    equipment()
+    landscape()
+    export()
+    bpy.ops.wm.save_as_mainfile(filepath=str(OUTPUT.parent / "Station.blend"))
