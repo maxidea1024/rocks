@@ -98,6 +98,24 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
                "output size";
     }
 
+    // view 출력 대상(41.6a절 RS14a): 출력 사각형이 대상 안이고 지우기 색이 유한하다.
+    if (!desc.outputTarget.IsNull()) {
+        const bool nativeOutput = desc.outputSize.x == 0 && desc.outputSize.y == 0;
+        const IntVec2 outputMin = nativeOutput ? desc.viewRectMin : desc.outputRectMin;
+        const IntVec2 outputExtent = nativeOutput ? desc.renderSize : desc.outputSize;
+        if (desc.outputTargetSize.x <= 0 || desc.outputTargetSize.y <= 0 || outputMin.x < 0 ||
+            outputMin.y < 0 ||
+            static_cast<int64>(outputMin.x) + outputExtent.x > desc.outputTargetSize.x ||
+            static_cast<int64>(outputMin.y) + outputExtent.y > desc.outputTargetSize.y) {
+            return "output target size is not positive or the output rectangle does not fit in it";
+        }
+
+        if (!math::IsFinite(desc.outputClear.r) || !math::IsFinite(desc.outputClear.g) ||
+            !math::IsFinite(desc.outputClear.b) || !math::IsFinite(desc.outputClear.a)) {
+            return "output target clear color is not finite";
+        }
+    }
+
     if (!desc.cameraLocation.IsFinite() || !IsFiniteRotator(desc.cameraRotation) ||
         !math::IsFinite(desc.time) || !math::IsFinite(desc.realTime) ||
         !math::IsFinite(desc.deltaTime)) {
@@ -269,6 +287,9 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     const bool native = desc.outputSize.x == 0 && desc.outputSize.y == 0;
     view.outputRectMin = native ? desc.viewRectMin : desc.outputRectMin;
     view.outputSize = native ? desc.renderSize : desc.outputSize;
+    view.outputTarget = desc.outputTarget;
+    view.outputTargetSize = desc.outputTargetSize;
+    view.outputClear = desc.outputClear;
     view.frameIndex = desc.frameIndex;
     view.time = desc.time;
     view.realTime = desc.realTime;

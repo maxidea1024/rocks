@@ -1357,6 +1357,16 @@ private:
     // 볼륨 안개 CS 셋(40.5b절 VF2 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)이다.
     VolumetricFogShaders volumetricFog_;
     bool volumetricFogMissingReported_ = false;
+    // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그
+    // import다. 그래프는 같은 handle의 import를 합치지 않으므로(두 import의 끝 상태 전이가 겹친다)
+    // 대상마다 한 번만 들이고 재사용하며, 처음 들인 view가 지운다. 쌍이 바뀌면 비운다.
+    struct OutputTargetImport {
+        SlotHandle slot;
+        GraphTexture texture;
+    };
+    Array<OutputTargetImport> outputTargetsWritten_;
+    uint64 outputTargetsFrame_ = 0;
+    const RenderGraph* outputTargetsGraph_ = nullptr;
     // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.
     SkyAtmosphereShaders skyAtmosphere_;
     // sky light capture CS(30.2절 RS7a1)와 PreintegratedGF CPU 데이터(128×32, 형식은 장치 능력으로

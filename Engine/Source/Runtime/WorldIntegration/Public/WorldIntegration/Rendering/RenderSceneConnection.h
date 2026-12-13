@@ -26,8 +26,23 @@ struct RenderSceneFrame {
     Span<const render::RenderSceneId> removedScenes;
 };
 
-// 월드의 view를 채우는 함수다(참이면 view 하나 — 호스트가 플레이어 카메라를 넘긴다).
-using RenderSceneViewSource = bool (*)(void* user, World& world, render::ViewDesc& out) noexcept;
+// 한 World packet에 싣는 view 상한이다(Docs/Design/Renderer 41.6b절 RS14b — UE 에디터 4분할 +
+// 여유).
+inline constexpr uint32 RenderSceneMaxViewsPerWorld = 8;
+
+// 월드의 view를 채우는 함수다(Docs/Design/Renderer 41.6b절 RS14b). out은
+// RenderSceneMaxViewsPerWorld 칸이고 칸마다 월드 시계 시간(time·realTime·deltaTime)이 이미 채워져
+// 있다. 앞에서부터 채운 view 수를 돌려준다(0이면 view 없음 — 칸 수를 넘으면 계약 위반: BuildFrame이
+// Error·InvalidArgument). 같은 World의 viewport 여러 개는 view 여럿이다(ViewId는 장면 안에서 유일).
+//
+// 사용 예(호스트 — 플레이어 카메라 하나):
+//   static uint32 ViewsOf(void* user, World& world, Span<render::ViewDesc> out) noexcept {
+//       out[0].id = render::ViewId{SlotHandle{0, 1}};
+//       out[0].cameraLocation = camera.location;   // 크기·화각·출력 대상도 채운다
+//       return 1;
+//   }
+using RenderSceneViewSource = uint32 (*)(void* user, World& world,
+                                         Span<render::ViewDesc> out) noexcept;
 
 // 게임 lane과 렌더러 사이의 장면 연결이다(Docs/Design/Renderer 23.7절 RS0b4b). 렌더러 전역 메시·
 // 머티리얼·subsurface profile id 표(모든 월드의 사용자 수)를 갖고, 월드마다 RenderSceneSubsystem의

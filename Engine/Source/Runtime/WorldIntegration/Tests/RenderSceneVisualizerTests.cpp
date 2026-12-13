@@ -37,10 +37,10 @@ double MaxTriangleX(const render::RenderSimpleElementSet& set) noexcept {
 }
 
 // 가까운 카메라(원점 뒤 100 cm, +X를 봄, 90° 시야)다.
-bool NearView(void*, World&, render::ViewDesc& view) noexcept {
-    view.cameraLocation = Vec3d(-100.0, 0.0, 0.0);
-    view.renderSize = IntVec2(256, 256);
-    return true;
+uint32 NearView(void*, World&, Span<render::ViewDesc> views) noexcept {
+    views[0].cameraLocation = Vec3d(-100.0, 0.0, 0.0);
+    views[0].renderSize = IntVec2(256, 256);
+    return 1;
 }
 
 TEST(WorldIntegration_RenderSceneSendsVisualizers) {

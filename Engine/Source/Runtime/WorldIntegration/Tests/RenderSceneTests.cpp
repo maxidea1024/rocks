@@ -259,21 +259,46 @@ TEST(WorldIntegration_RenderSceneWaitsForEngineDefault) {
 }
 
 // 카메라 칸만 채우는 view 공급 함수다(시간은 연결이 월드 시계로 미리 채운다).
-bool CameraOnlyView(void* user, World& world, render::ViewDesc& out) noexcept {
+uint32 CameraOnlyView(void* user, World& world, Span<render::ViewDesc> out) noexcept {
     (void)user;
     (void)world;
-    out.cameraLocation = Vec3d(0.0, 0.0, 100.0);
-    return true;
+    out[0].cameraLocation = Vec3d(0.0, 0.0, 100.0);
+    return 1;
+}
+
+// view 둘(41.6b절 RS14b — 같은 World의 viewport 둘)이다.
+uint32 TwoViews(void* user, World& world, Span<render::ViewDesc> out) noexcept {
+    (void)user;
+    (void)world;
+    out[0].id = render::ViewId{SlotHandle{0, 1}};
+    out[0].cameraLocation = Vec3d(0.0, 0.0, 100.0);
+    out[1].id = render::ViewId{SlotHandle{1, 1}};
+    out[1].cameraLocation = Vec3d(0.0, 0.0, 200.0);
+    return 2;
+}
+
+uint32 NoViews(void* user, World& world, Span<render::ViewDesc> out) noexcept {
+    (void)user;
+    (void)world;
+    (void)out;
+    return 0;
+}
+
+// 칸 수를 넘겨 돌려주는 계약 위반 공급 함수다.
+uint32 TooManyViews(void* user, World& world, Span<render::ViewDesc> out) noexcept {
+    (void)user;
+    (void)world;
+    return static_cast<uint32>(out.Size()) + 1;
 }
 
 // 시간을 고정하는 view 공급 함수다(시험·캡처가 덮어쓰는 경우).
 constexpr float PinnedViewTime = 42.0f;
 
-bool PinnedTimeView(void* user, World& world, render::ViewDesc& out) noexcept {
+uint32 PinnedTimeView(void* user, World& world, Span<render::ViewDesc> out) noexcept {
     (void)user;
     (void)world;
-    out.time = PinnedViewTime;
-    return true;
+    out[0].time = PinnedViewTime;
+    return 1;
 }
 
 constexpr double ViewTimeTolerance = 1e-5;
@@ -343,6 +368,46 @@ TEST(WorldIntegration_RenderSceneFillsViewTimeFromWorldClock) {
     REQUIRE(rig.connection->BuildFrame(rig.arena, &PinnedTimeView, nullptr, frame));
     REQUIRE(frame.packets[0].views.Size() == 1);
     CHECK(frame.packets[0].views[0].time == PinnedViewTime);
+    rig.connection->Commit(true);
+}
+
+// World당 view 목록(Docs/Design/Renderer 41.6b절 RS14b): view 둘은 순서대로 실리고 둘 다 월드
+// 시간을 받는다. 0개면 view가 없다. 칸 수를 넘기면 BuildFrame이 InvalidArgument이고, 다음 프레임은
+// 다시 만들어진다.
+TEST(WorldIntegration_RenderSceneViewListPerWorld) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    constexpr double Step = 1.0 / 60.0;
+    REQUIRE(rig.world->Tick(Step));
+
+    RenderSceneFrame frame;
+    rig.connection->Update();
+    REQUIRE(rig.connection->BuildFrame(rig.arena, &TwoViews, nullptr, frame));
+    REQUIRE(frame.packets.Size() == 1);
+    REQUIRE(frame.packets[0].views.Size() == 2);
+    CHECK((frame.packets[0].views[0].id == render::ViewId{SlotHandle{0, 1}}));
+    CHECK((frame.packets[0].views[1].id == render::ViewId{SlotHandle{1, 1}}));
+    CHECK(frame.packets[0].views[1].cameraLocation.z == 200.0);
+    CHECK(NearSeconds(frame.packets[0].views[1].time, rig.world->Clock().GameTimeSeconds()));
+    CHECK(NearSeconds(frame.packets[0].views[1].deltaTime, Step));
+    rig.connection->Commit(true);
+
+    (void)rig.arena.Reset();
+    rig.connection->Update();
+    REQUIRE(rig.connection->BuildFrame(rig.arena, &NoViews, nullptr, frame));
+    CHECK(frame.packets[0].views.IsEmpty());
+    rig.connection->Commit(true);
+
+    (void)rig.arena.Reset();
+    rig.connection->Update();
+    CHECK(rig.connection->BuildFrame(rig.arena, &TooManyViews, nullptr, frame).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(!rig.connection->IsBuildOpen());
+
+    (void)rig.arena.Reset();
+    rig.connection->Update();
+    REQUIRE(rig.connection->BuildFrame(rig.arena, &TwoViews, nullptr, frame));
+    CHECK(frame.packets[0].views.Size() == 2);
     rig.connection->Commit(true);
 }
 

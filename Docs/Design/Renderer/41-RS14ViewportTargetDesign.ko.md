@@ -51,4 +51,56 @@
 
 ### 41.6 단계 세부
 
-(구현 전에 덧붙인다.)
+#### 41.6a RS14a 세부(개정 353)
+
+- **ViewDesc 칸.** `outputTarget`(`RenderTextureRef`), `outputTargetSize`(`IntVec2` — 대상 텍스처 크기), `outputClear`(`LinearColor`, 기본 (0, 0, 0, 1))를 둔다. `RenderView`가 그대로 옮긴다.
+  - 장치에는 텍스처 desc 조회가 없다. 그래서 크기는 호출자가 알린다. UI 렌더 타깃이면 `CreateRenderTarget`·`ResizeRenderTarget`에 준 크기다.
+  - 형식은 계약이다(`RendererDisplayFormat`). 다르면 장치 검증 계층이 잡는다.
+- **검사(`ValidateViewDesc`에 더한다 — CPU 단위 시험).** 대상이 있으면 다음을 모두 만족해야 한다. 아니면 렌더러가 그 view를 버리고 Error를 남긴다(기존 view 계약 위반 경로 — 조용한 대체 없음).
+  - 크기 > 0.
+  - 출력 사각형(`outputSize`가 (0, 0)이면 `viewRectMin`·`renderSize`)이 [0, 크기] 안.
+- **RendererGpu.** 표시 단계에서 대상이 있으면 다음 순서로 그린다.
+  - `graph.ImportTexture(handle, "ViewOutputTarget", {finalAccess = SrvGraphics})`로 들인다(그래프 끝에 UI가 읽을 상태). import 쓰기는 culling root라 export가 필요 없다.
+  - `post.outputTexture`·단순 요소 합성 대상·`RendererSceneOutput::displayColor`를 그 import로 둔다. `displayed`는 거짓이다(스왑체인 아님).
+  - 대상마다 import 한 번: 그래프는 같은 handle의 import를 합치지 않는다. 두 번 들이면 두 import의 끝 상태 전이가 겹쳐 장치 검증 오류가 난다. 그래서 `RendererGpu`가 (렌더러 프레임 번호, 그래프 주소) 쌍마다 (대상 slot, import) 목록을 갖고 재사용한다.
+  - 첫 writer 지우기: 목록에 없던 대상을 처음 들인 view가 `clearOutput` + `outputClear` 색으로 지운다. 뒤 view는 Load로 이어 쓴다. 같은 `Record` 안 여러 장면의 view가 같은 대상을 나눠도 한 번만 지운다.
+  - 대상과 스왑체인 display를 함께 주면 대상이 우선이다. 그 view는 스왑체인에 쓰지 않는다.
+- **시험.**
+  - 단위: `ValidateViewOutputTarget` 양성(대상 없음·전체·분할 사각형)과 음성(크기 0·사각형 넘침 — 오른쪽·아래·음수 시작).
+  - Sandbox 장면 Z(형식 넷): 장면 X의 상자 장면을 view 일곱으로 그린다.
+    - 기준 view 셋(대상 없음): 전체 256², 왼쪽 반, 오른쪽 반(출력 사각형 (128, 0) 128×256).
+    - 대상 A에 전체 view 하나: A는 기준 전체 `displayColor`와 byte가 같다.
+    - 대상 B에 왼쪽·오른쪽 view: 각 반은 기준 반 view의 같은 사각형과 byte가 같다(한 번만 지움 — 왼쪽 view가 오른쪽을 덮지 않음).
+    - 대상 C에 가운데 128² view 하나(`outputClear` 빨강): 사각형 밖은 빨강이고 안은 빨강이 아니다(장면이 그려졌다).
+- **RS14a 구현 기록(개정 354).**
+  - 첫 구현은 view마다 대상을 import했다. 분할 대상 B(view 둘)에서 D3D12 검증 오류가 났다(대조 값은 맞았다). 그래서 대상마다 import 한 번으로 바꿨다(위 항목).
+  - 장면 Z는 형식 넷(D3D12·D3D11·GL ES·Vulkan)에서 PASS다: 전체·분할 불일치 0, 지우기 밖 누락 0, 안 빨강 0.
+
+#### 41.6b RS14b 세부(개정 355)
+
+- **공급 함수.** `RenderSceneViewSource = uint32 (*)(void* user, World& world, Span<render::ViewDesc> out) noexcept`다. 반환은 채운 view 수다.
+  - 연결은 `RenderSceneMaxViewsPerWorld`(8)칸을 arena에 잡는다. 칸마다 월드 시계 시간(time·realTime·deltaTime — 지금 규칙)을 먼저 채운 뒤 부른다. 공급 함수는 카메라·크기·대상 칸만 채우면 된다.
+  - 반환이 칸 수를 넘으면 계약 위반이다. Log Error를 내고 `BuildFrame`이 `InvalidArgument`로 실패한다. 0이면 그 World packet에 view가 없다.
+  - packet `views`는 앞에서 반환 수만큼이다(순서 유지).
+- **단순 요소 화면 크기 배율.** World 디버그 그리기·시각화의 화면 크기 배율은 첫 view로 정한다(지금 규칙). view마다 다른 배율은 view별 수집이 필요하다. UE 에디터는 viewport마다 요소를 다시 모은다(주의 — 에디터 viewport 여러 개에서 아이콘 크기가 첫 view 기준이다. ST9c와 함께 다시 본다).
+- **시험(WorldIntegration).** view 둘이 순서대로 실리고 둘 다 월드 시간을 받는다. 0개면 view 없음. 칸 수 초과면 실패하고 Error. 기존 시간 시험은 새 서명으로 옮긴다.
+
+#### 41.6c RS14c 세부(개정 356)
+
+- **`render::SceneLaneRenderer`(렌더 lane 객체 — Renderer/SceneLaneRenderer.h).**
+  - 생성은 `(allocator, RendererDesc, RendererGpuDesc)`다. `RendererLaneScenes`를 갖는다.
+  - `Open(context, shaders, projectShaders, slots, hooks)`: 처리기의 `OnLaneStart`에서 부른다. `PipelineCache`·`GraphResourcePool`을 만들고 `RendererLaneScenes::Open`을 한다. 실패하면 그 오류이고 열린 것은 되돌린다.
+  - `Close(context)`: `OnLaneStop`에서 부른다. 캐시 → 장면(회수 handle은 lane Retire) → 풀 순서다(Sandbox `ScreenRenderer`와 같다).
+  - `Render(context, packet)`: 장면 프레임 함수 본문이다. 자기 그래프(`MakeRenderGraphDesc(context, pool)`)에 `Record`(display 없음 — view 출력 대상만)를 하고 실행한 뒤, 회수 handle을 lane Retire한다. 그래프 실패는 Log Error와 `context.ReportFailure`다. 장면 하나의 Record 실패는 `RendererLaneScenes`처럼 Error를 남기고 나머지를 그린다.
+  - 프레임 설정(subsurface 표본 채널·이방성)은 packet에서 받아 `Record` 전에 적용한다.
+  - 통계: 그린 프레임 수, 실패 수, 마지막 프레임 출력 view 수.
+- **`render::SceneFramePacket`(lane 전송).** 렌더 lane 객체 주소, `Span<const RendererFramePacket>` 장면, `Span<const RenderSceneId>` 제거 장면, `SceneFrameSettings`(표본 채널·이방성)를 담는다. span은 그 lane 프레임 arena 안이다(UI `UiFramePacket`과 같은 규칙).
+- **`render::LaneSceneRenderer`(게임 lane 객체).**
+  - 생성은 `(RenderLane&, SceneLaneRenderer&)`다. lane 객체는 lane 쪽 짝이고 주소만 packet에 싣는다.
+  - `BeginFrame()`은 `Result<SceneFrame>`이다. `SceneFrame`은 lane `FrameTicket`을 갖고(이동 전용), `Arena()`가 그 프레임 arena다. 호출자는 이 arena로 `RenderSceneConnection::BuildFrame`을 부른다.
+  - `Submit(SceneFrame&&, scenes, removedScenes, settings)`는 `SubmitFrame`이다. 실패하면 ticket을 버리고 그 오류를 돌려준다. 호출자는 결과로 연결 `Commit(accepted)`를 한다.
+  - `Abandon(SceneFrame&&)`도 둔다.
+- **시험(Sandbox, 형식 넷).** Inline 모드 lane에 시험 처리기(`SceneLaneRenderer`를 연다)를 건다.
+  - 장면 Z의 대상 A view(전체)만 담은 장면 프레임을 `LaneSceneRenderer`로 두 프레임 보낸다.
+  - `RequestReadback`으로 대상을 읽는다. 장면 Z 직접 경로의 기준 전체 `displayColor`와 byte가 같아야 한다(lane 경로 = 직접 경로).
+  - 처리기 통계: 그린 프레임 2, 실패 0.

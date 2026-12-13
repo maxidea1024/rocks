@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
@@ -87,6 +88,17 @@ struct ViewDesc {
     // 결과를 이 사각형으로 upscale한다(render ÷ 출력 비는 축마다 [0.01, 4] — ViewResolution.h).
     IntVec2 outputRectMin;
     IntVec2 outputSize;
+    // view 출력 대상이다(Renderer 41.6a절 RS14a — UE FSceneViewport의 별도 렌더 타깃). 비어 있지
+    // 않으면 후처리 사슬과 단순 요소 합성이 스왑체인·일시 표시 텍스처 대신 이 텍스처
+    // (RendererDisplayFormat 렌더 타깃 — UI 렌더 타깃)의 출력 사각형에 쓰고, 그래프 끝에 셰이더
+    // 읽기 상태로 둔다. outputTargetSize는 그 텍스처 크기(호출자가 안다 — 장치에 desc 조회가
+    // 없다)이고 출력 사각형이 그 안이어야 한다(아니면 view를 버리고 Error). 한 프레임에 같은 대상에
+    // 처음 쓰는 view가 outputClear로 지우고, 뒤 view는 이어 쓴다(분할 viewport). 예(에디터
+    // viewport): view.outputTarget = RenderTextureRef{laneUi.HandleOf(id).slot};
+    //                      view.outputTargetSize = IntVec2(width, height);
+    RenderTextureRef outputTarget;
+    IntVec2 outputTargetSize;
+    LinearColor outputClear{0.0f, 0.0f, 0.0f, 1.0f};
     // 게임 시간·실시간·프레임 간격(초)이다.
     float time = 0.0f;
     float realTime = 0.0f;
