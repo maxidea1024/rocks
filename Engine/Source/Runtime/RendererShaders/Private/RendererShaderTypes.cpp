@@ -102,6 +102,7 @@ constexpr char SkinnedMeshVertexInputSource[] =
 constexpr char SkinnedMeshMorphVertexInputSource[] =
     "/Engine/Private/VertexInput/SkinnedMeshMorphVertexInput.rsh";
 constexpr char MorphGatherSource[] = "/Engine/Private/Skinning/MorphGather.rsf";
+constexpr char VolumetricFogSource[] = "/Engine/Private/Fog/VolumetricFog.rsf";
 constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
 constexpr char SimpleElementCompositeSource[] =
     "/Engine/Private/Utility/SimpleElementComposite.rsf";
@@ -417,6 +418,28 @@ constexpr shader::ShaderTypeDesc MakeMorphGatherCompute() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc MorphGatherComputeDesc = MakeMorphGatherCompute();
+
+// 볼륨 안개 CS 셋(40.5b절 VF2 — 퍼뮤테이션 없음, 모든 경로)이다.
+constexpr shader::ShaderParameterLayout VolumetricFogLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricFogParameters>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeVolumetricFogCompute(shader::ShaderTypeName name) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, VolumetricFogSource, name.name, shader::ShaderStageCompute,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VolumetricFogLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VolumetricFogMaterialSetupComputeDesc =
+    MakeVolumetricFogCompute(VolumetricFogMaterialSetupComputeType);
+constexpr shader::ShaderTypeDesc VolumetricFogLightScatteringComputeDesc =
+    MakeVolumetricFogCompute(VolumetricFogLightScatteringComputeType);
+constexpr shader::ShaderTypeDesc VolumetricFogFinalIntegrationComputeDesc =
+    MakeVolumetricFogCompute(VolumetricFogFinalIntegrationComputeType);
 
 // 단순 요소 VS·PS다(39.5a절 RS13a — 모든 경로, PS는 출력 부호화·sprite 텍스처 Bool 차원 — 39.5c절
 // RS13c).
@@ -1320,6 +1343,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &InstanceListWriteComputeDesc,
                                                    &IndirectArgsBuildComputeDesc,
                                                    &MorphGatherComputeDesc,
+                                                   &VolumetricFogMaterialSetupComputeDesc,
+                                                   &VolumetricFogLightScatteringComputeDesc,
+                                                   &VolumetricFogFinalIntegrationComputeDesc,
                                                    &SimpleElementVertexDesc,
                                                    &SimpleElementPixelDesc,
                                                    &SimpleElementCompositePixelDesc};

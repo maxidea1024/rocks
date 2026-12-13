@@ -19,6 +19,7 @@
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderScene.h>
@@ -164,6 +165,8 @@ struct RendererDesc {
     uint32 reflectionCapturesPerFrame = DefaultReflectionCapturesPerFrame;
     // view당 단순 요소 정점 상한(39.5a절 RS13a — 넘으면 뒤 요소를 빼고 Warning 한 번)이다.
     uint32 maxSimpleElementVertices = DefaultMaxSimpleElementVertices;
+    // 볼륨 안개 설정(40.5a절 VF1 — VolumetricFogSettingsFromCVars)이다.
+    VolumetricFogSettings volumetricFog{};
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다.
@@ -213,6 +216,8 @@ struct RenderViewResult {
     // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 NoHeightFogConstants)다.
     bool fog = false;
     HeightFogConstants fogConstants = NoHeightFogConstants();
+    // 볼륨 안개(40.5b절 VF2 — 켜졌으면 격자, 상수는 fogConstants의 volumetricFog* 칸)다.
+    VolumetricFogView volumetricFog;
     // 장면에 sky atmosphere가 있는가와 그 view 값·상수(28.5절 RS5d2 — 없으면 0)다.
     bool skyAtmosphere = false;
     // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.
@@ -566,6 +571,7 @@ private:
     bool simpleElementDroppedReported_ = false;
     LightGridSettings lightGrid_;
     uint32 maxLightGridEntries_;
+    VolumetricFogSettings volumetricFog_;
     // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).
     bool lightGridRaiseLogged_ = false;
     // local 광원을 상한으로 잘랐음을 알렸는가(Warning 한 번 — 24.4절)다.

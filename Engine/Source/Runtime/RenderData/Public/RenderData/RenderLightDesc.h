@@ -210,8 +210,9 @@ struct RenderHeightFogDesc {
     float volumetricFogNearFadeInDistanceInv = 1.0e8f;
     float volumetricFogStaticLightingScatteringIntensity = 1.0f;
     bool overrideLightColorsWithFogInscatteringColors = false;
-    // 볼륨 안개를 켰는가다(UE bEnableVolumetricFog). 볼륨 안개는 A25 볼륨 렌더링 후속이라 렌더러가
-    // 그리지 않고 처음 한 번 Warning을 낸다(28.2절 — height fog는 그대로 그린다).
+    // 볼륨 안개를 켰는가다(UE bEnableVolumetricFog — 40.5b절 VF2: 렌더러 설정
+    // render.volumetric_fog도 켜졌고 거리 > 0이면 froxel 격자를 그리고 height fog는 볼륨 원평면
+    // 뒤만 그린다).
     bool volumetricFog = false;
 };
 

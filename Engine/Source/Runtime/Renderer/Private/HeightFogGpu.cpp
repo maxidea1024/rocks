@@ -83,6 +83,12 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (inputs.volumetricFogIntegrated.IsNull()) {
+        Log::Error(LogRenderer, "Renderer height fog needs the volumetric fog volume (or the empty "
+                                "volume when it is off); the pass adds no fog");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (inputs.distantSkyLightLut.IsNull()) {
         Log::Error(LogRenderer, "Renderer height fog needs the distant sky light LUT (or the "
                                 "black LUT without an atmosphere); the pass adds no fog");
@@ -123,6 +129,7 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
         if (single != nullptr) {
             single->sceneDepth.texture = inputs.depth;
             single->skyDistantLightLut.texture = inputs.distantSkyLightLut;
+            single->volumetricFogIntegrated.texture = inputs.volumetricFogIntegrated;
         }
 
         parameters = single;
@@ -131,6 +138,7 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
         if (msaa != nullptr) {
             msaa->sceneDepth.texture = inputs.depth;
             msaa->skyDistantLightLut.texture = inputs.distantSkyLightLut;
+            msaa->volumetricFogIntegrated.texture = inputs.volumetricFogIntegrated;
         }
 
         parameters = msaa;
@@ -147,7 +155,8 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
     GraphPassAccesses accesses(graph);
     accesses.ColorTarget(color)
         .Texture(inputs.depth, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics);
+        .Texture(inputs.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.volumetricFogIntegrated, graphics::ResourceAccess::SrvGraphics);
 
     HeightFogRecord record{*inputs.bindings,
                            pixel->slotMap,

@@ -316,6 +316,21 @@ struct alignas(16) HeightFogConstants {
     shader::ShaderFloat4 atmosphereLightInscattering1;
     // 대기 광원 1 쪽 단위 벡터(xyz)다(광원 0은 inscatteringLightDirection).
     shader::ShaderFloat4 atmosphereLightDirection1;
+    // 볼륨 안개(Renderer 40.5b절 VF2 — UE FVolumetricFogGlobalData·FogStruct)다. 적용
+    // 표지(controls.x)가 0이면 나머지는 읽지 않는다. 격자 크기(xyz)와 grid pixel 크기(w)다.
+    shader::ShaderUint4 volumetricFogGridSize;
+    // Z 분포 (B, O, S)와 원평면(w — cm, UE VolumetricFogMaxDistance)이다.
+    shader::ShaderFloat4 volumetricFogGridZParams;
+    // view 사각형 기준 SV 위치 → 볼륨 UV 배율(xy)과 UV 상한(zw — 격자가 view 밖으로 넘친 몫)이다.
+    shader::ShaderFloat4 volumetricFogSvPosToVolumeUv;
+    // albedo(rgb, 선형)와 소멸 배율(w)이다.
+    shader::ShaderFloat4 volumetricFogAlbedo;
+    // 발광(rgb — 발광 끔이면 0)과 위상 g(w)다.
+    shader::ShaderFloat4 volumetricFogEmissive;
+    // (적용 1·0, 시작 거리 cm, 근접 fade 역수, sky 산란 배율)이다.
+    shader::ShaderFloat4 volumetricFogControls;
+    // (역제곱 거리 bias 배율, 광원 색을 안개 inscattering 색으로 바꿈 1·0, 0, 0)이다.
+    shader::ShaderFloat4 volumetricFogLighting;
 };
 
 // sky atmosphere 상수 slot `SkyAtmosphere`다(Renderer 28.5절 RS5d2 — view마다 블록 하나, 수명
@@ -522,6 +537,8 @@ struct alignas(16) MeshPassParameters {
     // 먼 하늘빛 LUT(투명 pass만 묶는다 — Renderer 28.8절 RS5g, 대기가 없는 view는 1×1 검정)다. 투명
     // 안개(Fog/HeightFog.rsh)가 Load로 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
+    // 볼륨 안개 적분 볼륨(투명 pass만 묶는다 — Renderer 40.5b절 VF2, 꺼지면 1×1×1)이다.
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
     // DBuffer A·B·C(Forward+ base pass만 묶는다, Renderer 30.5절 RS7d3 — 정수 Load, DBuffer decal이
     // 없는 view는 clear 값의 1×1). decal에 응답하는 머티리얼 셰이더만 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> dbufferA;
@@ -768,6 +785,8 @@ struct alignas(16) HeightFogParameters {
     // 먼 하늘빛 LUT(1×1 RGBA16Float — Renderer 28.8절 RS5g, UE DistantSkyLightLutBufferSRV)다.
     // 대기가 없는 view는 1×1 검정이다. 안개 평가(Fog/HeightFog.rsh)가 Load로 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
+    // 볼륨 안개 적분 볼륨(RGBA16Float 3D — Renderer 40.5b절 VF2, 꺼지면 1×1×1)이다. Load로 읽는다.
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
 };
 
 // height fog pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
@@ -779,6 +798,33 @@ struct alignas(16) HeightFogMsaaParameters {
     // 먼 하늘빛 LUT(1×1 RGBA16Float — Renderer 28.8절 RS5g, UE DistantSkyLightLutBufferSRV)다.
     // 대기가 없는 view는 1×1 검정이다. 안개 평가(Fog/HeightFog.rsh)가 Load로 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
+    // 볼륨 안개 적분 볼륨(1표본 판과 같다)이다.
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
+};
+
+// 볼륨 안개 CS 셋의 자원이다(Renderer 40.5b절 VF2 — 엔진 타입 VolumetricFogMaterialSetupCompute·
+// VolumetricFogLightScatteringCompute·VolumetricFogFinalIntegrationCompute). 모두 3D
+// RGBA16Float이다: VBufferA(산란, 소멸)·VBufferB(발광)를 MaterialSetup이 쓰고 LightScattering이
+// 읽으며, LightScattering이 쓴 산란을 FinalIntegration이 읽어 적분 볼륨을 쓴다. 광원 자원은
+// Deferred 조명과 같은 구조체다.
+ROCKS_SHADER_PARAMETERS(Name = "VolumetricFog")
+struct alignas(16) VolumetricFogParameters {
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        vBufferATarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        vBufferBTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        lightScatteringTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        integratedTarget;
+    GraphTextureParameter<shader::ShaderTexture3D<>> vBufferA;
+    GraphTextureParameter<shader::ShaderTexture3D<>> vBufferB;
+    GraphTextureParameter<shader::ShaderTexture3D<>> lightScattering;
+    ForwardLightResources forwardLight;
 };
 
 // sky atmosphere LUT CS 다섯의 파라미터 구조체다(Renderer 28.5절 RS5d2·28.8절 RS5g — 엔진 타입

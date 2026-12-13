@@ -689,6 +689,14 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // 볼륨 안개(40.5b절 VF2): 없으면(옛 쿠킹) 볼륨 안개를 그리지 않는다 — 쓰려는 view에서 Error 한
+    // 번.
+    VolumetricFogShaders volumetricFog;
+    if (auto opened = OpenVolumetricFog(*allocator_, shaders, slots, volumetricFog);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -754,6 +762,8 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     forwardGBufferReadsReported_ = false;
     deferredDBufferLookupReported_ = false;
     heightFog_ = Move(fog);
+    volumetricFog_ = Move(volumetricFog);
+    volumetricFogMissingReported_ = false;
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
     distortion_ = Move(distortion);
@@ -1543,6 +1553,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     subsurfaceBurley_ = SubsurfaceBurleyShaders{};
     subsurfaceBurleyOpen_ = false;
     heightFog_ = HeightFogShaders{};
+    volumetricFog_ = VolumetricFogShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -6955,13 +6966,29 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // Fog 상수 묶음(28.2절 — 안개 pass와 투명 pass가 쓴다, 안개 없는 view는
         // NoHeightFogConstants)이다. 투명 pass용으로 SkyAtmosphere도 묶는다.
         SharedConstantBindings* fogBindings = nullptr;
+        // 볼륨 안개(40.5b절 VF2)는 셰이더가 열렸을 때만 적용한다(아니면 적용 표지를 끈 상수 — Error
+        // 한 번).
+        const bool volumetricFogDrawn =
+            drawMaterials && view.fog && view.volumetricFog.enabled && volumetricFog_.IsOpen();
+        if (drawMaterials && view.fog && view.volumetricFog.enabled && !volumetricFog_.IsOpen() &&
+            !volumetricFogMissingReported_) {
+            volumetricFogMissingReported_ = true;
+            Log::Error(LogRenderer, "The engine shader set has no volumetric fog shaders (an old "
+                                    "cook); volumetric fog is not drawn");
+        }
+
         if (drawMaterials && (view.fog || translucentDraws)) {
             auto fogBlock = FogConstantBlock(buffers, viewIndex);
             if (!fogBlock) {
                 return Result<void>::Failure(fogBlock.Error());
             }
 
-            if (auto set = fogBlock.Value()->SetStruct(view.fogConstants); !set) {
+            HeightFogConstants fogConstants = view.fogConstants;
+            if (!volumetricFogDrawn) {
+                fogConstants.volumetricFogControls.x = 0.0f;
+            }
+
+            if (auto set = fogBlock.Value()->SetStruct(fogConstants); !set) {
                 return set;
             }
 
@@ -6982,6 +7009,45 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             fogBindings = fogCopy.Value();
         }
 
+        // 볼륨 안개(40.5b절 VF2 — UE ComputeVolumetricFog: 조명·그림자 뒤, 안개 pass 앞)다. 안개
+        // pass· 투명 pass가 적분 볼륨을 읽는다(끄면 1×1×1 — 적용 표지 0이라 읽지 않는다).
+        GraphTexture volumetricFogIntegrated;
+        if (volumetricFogDrawn) {
+            DeferredLightingInputs fogLighting;
+            fogLighting.screenAmbientOcclusion = aoWhite;
+            fogLighting.screenIndirectIrradiance = viewTranslucencyVolume;
+            fogLighting.lightData = lightGridOutput.lightDataView;
+            fogLighting.lightGrid = lightGridOutput.gridView;
+            fogLighting.shadowAtlas = sampledAtlas;
+            fogLighting.skyLightCube = sky.cube;
+            fogLighting.skyIrradiance = sky.irradiance;
+            fogLighting.preintegratedGf = sky.preintegratedGf;
+            fogLighting.lightProfileAtlas = sky.lightProfileAtlas;
+            fogLighting.rectLightAtlas = rectLightAtlas;
+            fogLighting.reflectionCubeArray = reflectionArray;
+            fogLighting.subsurfaceProfileAtlas = subsurfaceAtlas;
+            fogLighting.viewRectMin = view.view.viewRectMin;
+            fogLighting.renderSize = view.view.renderSize;
+            VolumetricFogInputs volumeInputs;
+            volumeInputs.grid = view.volumetricFog.grid;
+            volumeInputs.lighting = &fogLighting;
+            volumeInputs.bindings = fogBindings;
+            auto integrated =
+                AddVolumetricFogPasses(graph, cache, *shaders_, volumetricFog_, volumeInputs);
+            if (!integrated) {
+                return Result<void>::Failure(integrated.Error());
+            }
+
+            volumetricFogIntegrated = integrated.Value();
+        } else if (drawMaterials && (view.fog || translucentDraws)) {
+            auto empty = AddSkyAtmosphereEmptyVolume(graph);
+            if (!empty) {
+                return Result<void>::Failure(empty.Error());
+            }
+
+            volumetricFogIntegrated = empty.Value();
+        }
+
         // height fog(28.2절 RS5a — 불투명 조명 뒤, 두 경로)다.
         if (drawMaterials && view.fog) {
             HeightFogInputs fogInputs;
@@ -6992,6 +7058,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             fogInputs.renderSize = view.view.renderSize;
             fogInputs.bindings = fogBindings;
             fogInputs.distantSkyLightLut = skyDistantLight;
+            fogInputs.volumetricFogIntegrated = volumetricFogIntegrated;
             if (auto added = AddHeightFogPass(graph, cache, *shaders_, heightFog_, fogInputs);
                 !added) {
                 return added;
@@ -7434,6 +7501,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SamplerOverride::Of(RectLightAtlasSampler());
             translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
             translucentParameters->skyDistantLightLut.texture = skyDistantLight;
+            translucentParameters->volumetricFogIntegrated.texture = volumetricFogIntegrated;
+            translucentAccesses.Texture(volumetricFogIntegrated,
+                                        graphics::ResourceAccess::SrvGraphics);
             // AfterMotionBlur는 depth target을 묶지 않는다(28.4.2절 — 깊이 시험 없음).
             if (depthTest) {
                 GraphDepthTarget translucentDepth;

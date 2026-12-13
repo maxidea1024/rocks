@@ -29,6 +29,9 @@
 #endif
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #include "/Engine/Private/Fog/HeightFog.rsh"
+// 볼륨 안개 적분 볼륨(Renderer 40.5b절 VF2)이다.
+#define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
+#include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
 #include "/Engine/Private/Sky/SkyAtmosphereBase.rsh"
 #include "/Engine/Private/Shading/ThinTranslucent.rsh"
 #include "/Engine/Private/Common/StageOutputs.rsh"
@@ -54,7 +57,12 @@ VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instance
 // 안개와 대기 원근(rgb 노출 전 배율 곱, a 투과율)이다.
 float4 TranslucentFog(MaterialInputs inputs) {
     // translated world 원점이 카메라라 위치가 곧 카메라 → 수신점 벡터다.
-    float4 fog = EvaluateHeightFog(inputs.translatedWorldPosition);
+    // 볼륨 안개(Renderer 40.5b절 VF2 — UE BasePassPixelShader.usf:1525–1561)는 해석 안개를 볼륨 원평면 뒤만
+    // 계산하고 AP 뒤에 얹는다.
+    const float3 viewForward =
+        float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+    float4 fog = EvaluateHeightFogExcluding(inputs.translatedWorldPosition,
+                                            VolumetricFogExcludeDistance(inputs.translatedWorldPosition, viewForward));
     if (SkyAtmospherePresent()) {
         // 안개를 AP 위에(AP가 보통 더 옅다): rgb = 안개 + AP × 안개 투과율, 투과율은 곱이다.
         const float2 viewUv = (inputs.svPosition.xy - viewRectMin) * invRenderSize;
@@ -63,6 +71,8 @@ float4 TranslucentFog(MaterialInputs inputs) {
         fog = float4(fog.rgb + ap.rgb * fog.a, fog.a * ap.a);
     }
 
+    fog = CombineVolumetricFog(fog, inputs.svPosition.xy - viewRectMin, dot(inputs.translatedWorldPosition, viewForward),
+                               length(inputs.translatedWorldPosition));
     fog.rgb *= preExposure;
     return fog;
 }

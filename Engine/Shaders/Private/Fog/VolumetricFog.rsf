@@ -1,0 +1,203 @@
+// 볼륨 안개 CS 셋이다(엔진 셰이더 타입 VolumetricFogMaterialSetupCompute·VolumetricFogLightScatteringCompute·
+// VolumetricFogFinalIntegrationCompute — Docs/Design/Renderer 40.5b절 VF2, UE VolumetricFog.usf MaterialSetupCS·
+// LightScatteringCS·FinalIntegrationCS). froxel 격자는 공유 slot Fog의 volumetricFog* 칸이다.
+//   1. MaterialSetup(4³): froxel 중심 world 높이의 height fog 매질 — 밀도 Σ 밀도ᵢ·2^(−falloffᵢ·(z − 높이ᵢ)) × 0.5,
+//      소멸 = 밀도 × 소멸 배율, 산란 = albedo × 소멸, 발광은 상수다(VBufferA = (산란, 소멸), VBufferB = 발광).
+//   2. LightScattering(4³): directional 전부 + froxel의 light grid 셀 local 광원의 색 × volumetric 배율 × 감쇠(역제곱은
+//      froxel 반경 bias) × 그림자(볼륨 그림자 광원만 — 그림자 atlas) × HG 위상, sky SH(−g·V) × sky 배율. 출력은
+//      (preExposure·(산란광 × 산란 + 발광), 소멸)이다.
+//   3. FinalIntegration(8×8): 열마다 Z 순서로 에너지 보존 적분(Frostbite)한다 — (내산란, 투과율).
+// UE와 다른 점: 그림자 있는 local 광원은 따로 주입하지 않고 셀 루프에서 그림자를 바로 곱한다(40.2절), jitter·시간
+// 재투영·conservative depth는 VF3, 광원 함수는 VF4, sky 가림(DFAO)·정적 GI 볼륨은 없다.
+
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricFogParameters.rsh"
+#include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+
+#define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
+#define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
+#define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
+#define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+#define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
+#define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
+#define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
+#define DIRECT_LIGHTING_VOLUMETRIC 1
+#include "/Engine/Private/Lighting/DirectLighting.rsh"
+#define SKY_LIGHTING_CUBE forwardLight_skyLightCube
+#define SKY_LIGHTING_CUBE_SAMPLER forwardLight_skyLightCubeSampler
+#define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance
+#define SKY_LIGHTING_PREINTEGRATED_GF forwardLight_preintegratedGf
+#define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
+#define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
+#include "/Engine/Private/Lighting/SkyLighting.rsh"
+
+// height fog 밀도를 볼륨 안개 소멸에 맞추는 배율(UE MatchHeightFogFactor)과 적분 σt 하한이다.
+static const float VolumetricFogHeightFogMatchFactor = 0.5;
+static const float VolumetricFogMinExtinction = 0.00001;
+static const float VolumetricFogInvFourPi = 1.0 / (4.0 * 3.14159265358979);
+
+// froxel의 translated world 위치다(xy는 cell + 0.5, slice는 cell.z + sliceOffset — UE
+// ComputeCellTranslatedWorldPosition, view 사각형 기준 픽셀 → NDC, 깊이 → device Z).
+float3 VolumetricFogCellPosition(uint3 cell, float sliceOffset, out float viewDepth) {
+    const float2 pixel = (float2(cell.xy) + 0.5) * float(volumetricFogGridSize.w);
+    const float2 uv = pixel * invRenderSize;
+    const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    viewDepth = VolumetricFogDepthFromSlice(float(cell.z) + sliceOffset);
+    const float4 clip = mul(float4(0.0, 0.0, viewDepth, 1.0), viewToClip);
+    const float4 position = mul(float4(ndc, clip.z / clip.w, 1.0), clipToTranslatedWorld);
+    return position.xyz / position.w;
+}
+
+bool VolumetricFogInGrid(uint3 cell) {
+    return all(cell < volumetricFogGridSize.xyz);
+}
+
+[numthreads(4, 4, 4)]
+void VolumetricFogMaterialSetupCompute(uint3 cell : SV_DispatchThreadID) {
+    if (!VolumetricFogInGrid(cell)) {
+        return;
+    }
+
+    float viewDepth;
+    const float3 position = VolumetricFogCellPosition(cell, 0.5, viewDepth);
+    const float worldZ = position.z + fogDistances.z;
+    const float density =
+        exponentialFogParameters3.x * exp2(-exponentialFogParameters.y * (worldZ - exponentialFogParameters3.y)) +
+        exponentialFogParameters2.z * exp2(-exponentialFogParameters2.y * (worldZ - exponentialFogParameters2.w));
+    const float extinction = density * VolumetricFogHeightFogMatchFactor * volumetricFogAlbedo.w;
+    vBufferATarget[cell] = float4(volumetricFogAlbedo.rgb * extinction, extinction);
+    vBufferBTarget[cell] = float4(volumetricFogEmissive.rgb, 0.0);
+}
+
+// UE HenyeyGreensteinPhase다: (1 − g²)/(4π(1 + g² + 2g·cosθ)^1.5).
+float VolumetricFogPhase(float g, float cosTheta) {
+    const float numerator = 1.0 - g * g;
+    const float denominator = 1.0 + g * g + 2.0 * g * cosTheta;
+    return numerator * VolumetricFogInvFourPi / pow(max(denominator, 1.0e-6), 1.5);
+}
+
+[numthreads(4, 4, 4)]
+void VolumetricFogLightScatteringCompute(uint3 cell : SV_DispatchThreadID) {
+    if (!VolumetricFogInGrid(cell)) {
+        return;
+    }
+
+    float viewDepth;
+    const float3 P = VolumetricFogCellPosition(cell, 0.5, viewDepth);
+    float neighborDepth;
+    const float3 neighbor = VolumetricFogCellPosition(cell + uint3(1u, 1u, 1u), 0.5, neighborDepth);
+    // froxel 반경(대각 반)으로 역제곱 거리를 bias한다(UE DistanceBiasSqr — 1 cm 하한).
+    const float cellRadius = length(neighbor - P) * 0.5;
+    const float biasSqr = Pow2(max(cellRadius * volumetricFogLighting.x, 1.0));
+    const float3 V = normalize(P);
+    const float g = volumetricFogEmissive.w;
+    const float4 svPosition = float4(viewRectMin + (float2(cell.xy) + 0.5) * float(volumetricFogGridSize.w), 0.0, 1.0);
+    const ForwardProfileTransmission noTransmission = (ForwardProfileTransmission)0;
+
+    const uint directionalCount = forwardLightCounts.x;
+    const uint localCount = forwardLightCounts.y;
+    uint localIterations = 0u;
+    uint listBase = 0u;
+    bool overflow = false;
+    if (localCount > 0u) {
+        const uint gridCell = ForwardLightGridCell(svPosition, viewDepth);
+        const uint cellCount = lightGridSize.x * lightGridSize.y * lightGridSize.z;
+        const uint start = DIRECT_LIGHTING_LIGHT_GRID[gridCell * ForwardLightGridHeaderUints];
+        const uint packed = DIRECT_LIGHTING_LIGHT_GRID[gridCell * ForwardLightGridHeaderUints + 1u];
+        overflow = (packed & ForwardLightGridOverflowBit) != 0u;
+        localIterations = overflow ? localCount : packed;
+        const uint headerCells = cellCount * (reflectionCaptureParameters.y > 0u ? 2u : 1u);
+        listBase = headerCells * ForwardLightGridHeaderUints + start;
+    }
+
+    float3 lighting = float3(0.0, 0.0, 0.0);
+    const uint lightIterations = directionalCount + localIterations;
+    [loop] for (uint item = 0u; item < lightIterations; ++item) {
+        uint lightIndex = item;
+        if (item >= directionalCount) {
+            const uint entry = item - directionalCount;
+            lightIndex = directionalCount + (overflow ? entry : DIRECT_LIGHTING_LIGHT_GRID[listBase + entry]);
+        }
+
+        const ForwardLight light = LoadForwardLight(lightIndex);
+        if (!(light.volumetricScatteringIntensity > 0.0)) {
+            continue;
+        }
+
+        float3 L = light.direction;
+        float attenuation = 1.0;
+        float3 color = light.color;
+        if (light.kind != ForwardLightKindDirectional) {
+            const float3 toLight = light.position - P;
+            const float distSqr = dot(toLight, toLight);
+            L = toLight * rsqrt(max(distSqr, 1.0e-8));
+            if (light.falloffExponent == 0.0) {
+                attenuation = Pow2(saturate(1.0 - Pow2(distSqr * Pow2(light.invRadius)))) / max(distSqr, biasSqr);
+            } else {
+                attenuation = pow(1.0 - saturate(distSqr * Pow2(light.invRadius)), light.falloffExponent);
+            }
+
+            if (light.kind == ForwardLightKindSpot) {
+                attenuation *= Pow2(saturate((dot(L, light.direction) - light.cosOuterCone) * light.invCosConeDifference));
+            }
+
+            if (light.kind == ForwardLightKindRect && dot(light.direction, L) < 0.0) {
+                attenuation = 0.0;
+            }
+        } else if (volumetricFogLighting.y > 0.0) {
+            // 광원 색을 안개 방향성 inscattering 색으로 바꾼다(UE bOverrideLightColorsWithFogInscatteringColors).
+            color = directionalInscatteringColor.xyz;
+        }
+
+        if (!(attenuation > 0.0)) {
+            continue;
+        }
+
+        float shadow = 1.0;
+        if (light.castsVolumetricShadow && light.castsShadows) {
+            shadow = ForwardLightShadow(light, P, L, viewDepth, 1.0, ShadowNoSubsurfaceDensity, noTransmission, false).x;
+        }
+
+        lighting += color * (light.volumetricScatteringIntensity * attenuation * shadow *
+                             VolumetricFogPhase(g, dot(L, -V)));
+    }
+
+    // sky(UE GetSkySHDiffuseSimple(CameraVector × −g) × SkyLightVolumetricScatteringIntensity — 가림 없음).
+    if (SkyLightingPresent()) {
+        const float3 sky = volumetricFogLighting.y > 0.0 ? exponentialFogColorParameter.xyz : SkyLightingShDiffuse(V * -g);
+        lighting += sky * volumetricFogControls.w;
+    }
+
+    const float4 media = vBufferA[cell];
+    const float3 emissive = vBufferB[cell].rgb;
+    lightScatteringTarget[cell] = float4(preExposure * (lighting * media.rgb + emissive), media.a);
+}
+
+[numthreads(8, 8, 1)]
+void VolumetricFogFinalIntegrationCompute(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= volumetricFogGridSize.xy)) {
+        return;
+    }
+
+    float unused;
+    float3 previous = VolumetricFogCellPosition(uint3(id.xy, 0u), 0.0, unused);
+    float3 accumulated = float3(0.0, 0.0, 0.0);
+    float transmittance = 1.0;
+    float accumulatedDepth = 0.0;
+    [loop] for (uint slice = 0u; slice < volumetricFogGridSize.z; ++slice) {
+        const uint3 cell = uint3(id.xy, slice);
+        const float4 scatteringExtinction = lightScattering[cell];
+        const float3 position = VolumetricFogCellPosition(cell, 0.5, unused);
+        const float stepLength = length(position - previous);
+        previous = position;
+        const float sliceTransmittance = exp(-scatteringExtinction.a * stepLength);
+        accumulatedDepth += stepLength;
+        const float fade = saturate(accumulatedDepth * volumetricFogControls.z);
+        accumulated += fade * (scatteringExtinction.rgb - scatteringExtinction.rgb * sliceTransmittance) /
+                       max(scatteringExtinction.a, VolumetricFogMinExtinction) * transmittance;
+        transmittance *= lerp(1.0, sliceTransmittance, fade);
+        integratedTarget[cell] = float4(accumulated, transmittance);
+    }
+}

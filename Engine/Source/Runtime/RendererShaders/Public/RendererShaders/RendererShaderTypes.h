@@ -357,6 +357,13 @@ ROCKS_SHADER_TYPE_NAME(IndirectArgsBuildComputeType, "IndirectArgsBuildCompute")
 // MorphGatherConstants, 퍼뮤테이션 없음, 모든 형식). 읽기 셋은 typed, 쓰기는 typed r32ui이고 원자
 // 연산은 없다(정점마다 고정 순서 gather).
 ROCKS_SHADER_TYPE_NAME(MorphGatherComputeType, "MorphGatherCompute");
+// 볼륨 안개 CS 셋이다(Renderer 40.5b절 VF2, 원문 /Engine/Private/Fog/VolumetricFog.rsf —
+// View·Fog·SkyLight 상수와 VolumetricFogParameters, 퍼뮤테이션 없음, 모든 경로).
+ROCKS_SHADER_TYPE_NAME(VolumetricFogMaterialSetupComputeType, "VolumetricFogMaterialSetupCompute");
+ROCKS_SHADER_TYPE_NAME(VolumetricFogLightScatteringComputeType,
+                       "VolumetricFogLightScatteringCompute");
+ROCKS_SHADER_TYPE_NAME(VolumetricFogFinalIntegrationComputeType,
+                       "VolumetricFogFinalIntegrationCompute");
 
 // 단순 요소 VS·PS다(Renderer 39.5a절 RS13a, 원문 /Engine/Private/Utility/SimpleElement.rsf — 정점
 // 입력 축 없음, 모든 경로). PS는 Bool 차원 둘이다: SIMPLE_ELEMENT_LINEAR_OUTPUT(bit 0 — 1 = 장면 색

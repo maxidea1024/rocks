@@ -58,6 +58,11 @@
 #define DIRECT_LIGHTING_CONTACT_SHADOWS 0
 #endif
 
+// 볼륨 안개 광원 칸(10 — Renderer 40.5b절 VF2)을 읽는가다(볼륨 안개 산란 CS만 켠다).
+#ifndef DIRECT_LIGHTING_VOLUMETRIC
+#define DIRECT_LIGHTING_VOLUMETRIC 0
+#endif
+
 // 수신자 깊이 상한이다(UE LightSpacePixelDepthForOpaque — clear 1로 남은 atlas 영역은 늘 빛).
 static const float ShadowMaxReceiverDepth = 0.99999;
 // SSS 그림자 표본에서 쓰지 않은 깊이로 보는 문턱이다(UE CalculateShadowVisibilityTransmittanceFactor
@@ -172,6 +177,11 @@ struct ForwardLight {
     float contactShadowNonCastingIntensity;
     bool contactShadowEligible;
 #endif
+#if DIRECT_LIGHTING_VOLUMETRIC
+    // 볼륨 안개 산란 배율(칸 10.x)과 볼륨 안개 그림자(표지 bit 2 — Renderer 40.5b절 VF2)다.
+    float volumetricScatteringIntensity;
+    bool castsVolumetricShadow;
+#endif
 };
 
 #if DIRECT_LIGHTING_CONTACT_SHADOWS
@@ -226,6 +236,10 @@ ForwardLight LoadForwardLight(uint index) {
     light.contactShadowCastingIntensity = d9.y;
     light.contactShadowNonCastingIntensity = d9.z;
     light.contactShadowEligible = d9.w > 0.5;
+#endif
+#if DIRECT_LIGHTING_VOLUMETRIC
+    light.volumetricScatteringIntensity = DIRECT_LIGHTING_LIGHT_DATA[base + 10u].x;
+    light.castsVolumetricShadow = (flags & ForwardLightFlagVolumetricShadow) != 0u;
 #endif
     return light;
 }
