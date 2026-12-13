@@ -104,11 +104,18 @@
 - **셰이더 타입·머티리얼.** 메시 정점 입력이 셋(StaticMesh·SkinnedMesh·SkinnedMeshMorph)이 된다. 엔진 기본 머티리얼과 엔진 위치 전용 pass는 셋 다 연다. 프로젝트 머티리얼은 쿠커의 사용 대상에 있을 때만 갖는다. morph 메시를 그 퍼뮤테이션이 없는 머티리얼로 그리면 엔진 기본 머티리얼로 대체한다(Warning 한 번 — 38.4절 규칙).
 - **시험.**
   - 장면 W morph: 기둥에 morph 둘을 더한다.
-    - A: 가운데 고리(z 60) 정점이 바깥으로 6 cm 부풀고 법선이 기운다.
-    - B: 윗면 정점이 y로 8 cm 옮겨진다.
+    - A: 가운데 고리(z 60) 정점이 바깥으로 10 cm 부풀고 법선이 기운다.
+    - B: 윗면 정점이 y로 14 cm 옮겨진다.
   - 가중치 (0.75, −0.4)와 결정 pose로 GPU run을 그린다. CPU 참조는 같은 half 변화량을 가중 합해 skin한 정적 메시다. 깊이·색·법선 대조(영향 4, 두 경로)와, morph가 실제로 움직인 픽셀 하한(morph 없는 결정 pose run 대비)을 본다.
   - velocity run: 첫 프레임 (0.25, 0.2)·이전 pose → 내보내는 프레임 (0.75, −0.4)·결정 pose. CPU 참조는 이전 가중치·이전 pose로 만든 이전 정점을 광선 무게중심으로 보간한다(38.5b절 방식).
   - 단위: 메시 morph 검사·가중치 적용·거부·`IsSkinMoving`(가중치만 바뀜)·레코드 morph 머리·셰이더 타입 열거(정점 입력 셋).
+- **구현 기록(개정 325).**
+  - 메시 morph 버퍼 시작 byte는 원소 크기 배수다(offsets 4, entries 16 — `RenderMorphOffsetBytes`·`RenderMorphEntryBytes`, 아니면 메시 추가 거부). gather CS는 시작 원소를 상수(`MorphGatherConstants::sources`)로 받는다.
+  - gather pass가 하나도 없는 프레임(작업 없음·모두 준비 안 됨)은 0 하나를 올린 읽기 버퍼를 `morphDeltas`에 묶는다. 그래프는 만든 pass 없는 버퍼 읽기를 거부한다.
+  - morph 자료 버퍼가 아직 준비되지 않았거나 gather 파이프라인이 없으면, 그 행의 skin 레코드를 지워 이번 프레임 그리지 않는다(Error 한 번 — morph 없이 조용히 그리지 않는다).
+  - 위치 전용 pass·머티리얼 pass는 메시 morph 수로 SkinnedMesh·SkinnedMeshMorph 셰이더를 고른다. 이름 자리는 `MorphDeltasSlot` 5다.
+  - 장면 W morph 수치는 부풂 10 cm·윗면 이동 14 cm다(6·8 cm는 morph로 움직인 픽셀이 293개로 하한 300 아래).
+  - 결과: 네 형식 모두 morph·morph 변경 run의 깊이·색·법선 어긋남 0, morph로 움직인 픽셀 353, velocity 어긋남 0(최대 3.1e-5 UV).
 - **RS12d로 미룸.** 쿠킹이 morph별 희소 목록을 정점 순으로 바꾸는 일, 컴포넌트의 morph 가중치 전달, 투명 skinned 대조.
 
 #### 38.5d 이후
