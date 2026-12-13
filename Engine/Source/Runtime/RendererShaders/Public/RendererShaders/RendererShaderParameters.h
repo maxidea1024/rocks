@@ -162,6 +162,9 @@ struct alignas(16) SceneResources {
     // skinned 인스턴스 skin 레코드(머리 + 현재·이전 본 — Renderer 38.5a절 RS12a, RenderBase 결정
     // R18)다. skinned 그리기가 없으면 1원소 0이다. SkinnedMesh 정점 입력만 읽는다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> skinData;
+    // morph 변화량 합(R32Uint — 정점마다 위치 xyz·0·법선 xyz·0의 float 비트, Renderer 38.5c절
+    // RS12c)이다. morph 그리기가 없으면 1원소 0이다. SkinnedMeshMorph 정점 입력만 읽는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> morphDeltas;
 };
 
 // Forward+ 광원 공유 자원 구조체다(Renderer 24.5절 RS1d — 상수 없음). 메시 pass 파라미터가 멤버
@@ -419,6 +422,20 @@ struct alignas(16) LightGridConstants {
     // local 광원 수, 목록 용량, 셀 수, 반사 capture 수(30.3절 RS7b3 — 0보다 크면 머리가 두 벌: 가상
     // 셀 c ≥ 셀 수는 셀 c − 셀 수의 capture 목록, culling 항목은 local 뒤)다.
     shader::ShaderUint4 counts;
+};
+
+// morph gather CS의 dispatch별 상수다(32 byte, Renderer 38.5c절 RS12c — 셰이더는
+// MorphGather.<멤버>로 읽는다).
+//
+// 사용 예:
+//   render::MorphGatherConstants constants;
+//   constants.counts = {job.vertexCount, job.morphCount, job.weightFirst, job.deltaFirst};
+ROCKS_SHADER_PARAMETERS(Name = "MorphGather", RootConstants)
+struct alignas(16) MorphGatherConstants {
+    // 정점 수, morph 수, 가중치 첫 원소(MorphWeights), 변화량 첫 uint 원소(MorphDeltasOut)다.
+    shader::ShaderUint4 counts;
+    // 메시 morphOffsets·morphEntries 버퍼 안 시작 원소(byte offset / 원소 크기)와 예약 0 둘이다.
+    shader::ShaderUint4 sources;
 };
 
 // light grid 다단계 scan CS(그룹 prefix·그룹 합 더하기)의 dispatch별 상수다(16 byte, 24.4절 RS1c2 —

@@ -126,8 +126,20 @@ public:
         return skin.poseFrame == frame ? skin.previous.View() : skin.current.View();
     }
 
-    // skinned 행의 pose가 이번 프레임(LastFrame)에 바뀌었는가다(38.5b절 RS12b — 이전 본과 현재 본이
-    // 한 값이라도 다름). 첫 pose·teleport·pose 없는 프레임은 거짓이다. 정적 행은 거짓이다.
+    // skinned 행의 현재·이전 morph 가중치다(메시 morph 순 — 38.5c절 RS12c). 규칙은 본과 같다(pose가
+    // 한 번도 오지 않았으면 비었다 — 모두 0으로 본다).
+    Span<const float> SkinMorphWeights(uint32 row) const noexcept {
+        return skins_[row].currentWeights.View();
+    }
+
+    Span<const float> PreviousSkinMorphWeights(uint32 row, uint64 frame) const noexcept {
+        const RowSkin& skin = skins_[row];
+        return skin.poseFrame == frame ? skin.previousWeights.View() : skin.currentWeights.View();
+    }
+
+    // skinned 행의 pose가 이번 프레임(LastFrame)에 바뀌었는가다(38.5b절 RS12b — 이전 본·morph
+    // 가중치와 현재가 한 값이라도 다름, 38.5c절). 첫 pose·teleport·pose 없는 프레임은 거짓이다.
+    // 정적 행은 거짓이다.
     bool IsSkinMoving(uint32 row) const noexcept;
 
     RenderMeshId Mesh(uint32 row) const noexcept {
@@ -309,11 +321,15 @@ private:
 
     // 행 하나의 skin pose다(38.5a절 RS12a — skinned 인스턴스만 채운다).
     struct RowSkin {
-        explicit RowSkin(Allocator& allocator) noexcept : current(allocator), previous(allocator) {
+        explicit RowSkin(Allocator& allocator) noexcept
+            : current(allocator), previous(allocator), currentWeights(allocator),
+              previousWeights(allocator) {
         }
 
         Array<RenderSkinBone> current;
         Array<RenderSkinBone> previous;
+        Array<float> currentWeights;
+        Array<float> previousWeights;
         // pose 갱신을 받은 마지막 프레임이다(그 프레임에만 이전이 따로 있다).
         uint64 poseFrame = 0;
     };

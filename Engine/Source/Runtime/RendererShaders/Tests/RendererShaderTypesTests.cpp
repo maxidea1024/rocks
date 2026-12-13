@@ -87,17 +87,26 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
     // rect light atlas 채우기·필터 PS 둘(32.14.5절 RS9e2c — 두 경로)과 광원 profile atlas 채우기 PS
     // 하나(32.14.6절 RS9e3), 광원 함수 atlas slot PS(32.14.7절 RS9e4), SSR PS·SSR 시간 필터
-    // PS(34.2절 RS10b·RS10c)가 더해졌다.
-    REQUIRE(types.Size() == 102);
-    // StaticMesh·SkinnedMesh(38.5a절 RS12a)다.
-    REQUIRE(inputs.Size() == 2);
+    // PS(34.2절 RS10b·RS10c)가 더해졌다. morph gather CS(38.5c절 RS12c)가 더해졌다.
+    REQUIRE(types.Size() == 103);
+    // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절 RS12c)다.
+    REQUIRE(inputs.Size() == 3);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
     CHECK(inputs[0].id == shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
     CHECK(inputs[0].id == render::StaticMeshVertexInputName.hash);
     CHECK(inputs[1].id == shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName));
     CHECK(inputs[1].id == render::SkinnedMeshVertexInputName.hash);
-    CHECK(inputs[0].usedWithMaterials && inputs[1].usedWithMaterials);
+    CHECK(inputs[2].id == shader::ShaderTypeNameHash(material::SkinnedMeshMorphVertexInputName));
+    CHECK(inputs[2].id == render::SkinnedMeshMorphVertexInputName.hash);
+    CHECK(inputs[0].usedWithMaterials && inputs[1].usedWithMaterials &&
+          inputs[2].usedWithMaterials);
+    // morph gather CS는 퍼뮤테이션 없는 엔진 compute 타입이다.
+    const shader::ShaderTypeDesc* morphGather = FindType("MorphGatherCompute");
+    REQUIRE(morphGather != nullptr);
+    CHECK(morphGather->stage == shader::ShaderStageCompute &&
+          morphGather->permutation.dimensions.Size() == 0 &&
+          morphGather->parameterLayouts.Size() == 1);
 
     const StringView materialTypes[] = {"DepthPassVertex",     "DepthPassPixel",
                                         "ForwardOpaqueVertex", "ForwardOpaquePixel",
@@ -350,16 +359,18 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize LightProfileAtlasTypeCount = 1;
         // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
         constexpr usize VoxelizeTypeCount = 6;
-        // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘 × 메시 정점 입력 둘(StaticMesh·SkinnedMesh —
-        // 38.5a절 RS12a).
-        constexpr usize MeshVertexInputCount = 2;
+        // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘 × 메시 정점 입력 셋(StaticMesh·SkinnedMesh —
+        // 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절 RS12c).
+        constexpr usize MeshVertexInputCount = 3;
+        // morph gather CS(38.5c절 RS12c — 모든 경로)다.
+        constexpr usize MorphGatherTypeCount = 1;
         REQUIRE(combinations.Size() ==
-                5 * MeshVertexInputCount + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
-                    HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
-                    PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount +
-                    SceneColorCopyTypeCount + TranslucencyComposeTypeCount +
-                    MsaaPassCombinationCount + RectLightAtlasTypeCount +
-                    LightProfileAtlasTypeCount + VoxelizeTypeCount);
+                5 * MeshVertexInputCount + MorphGatherTypeCount + expected.hzbPermutations +
+                    LightGridTypeCount + InstanceCullTypeCount + HeightFogTypeCount +
+                    DistortionApplyTypeCount + SkyAtmosphereTypeCount + PostChainTypeCount +
+                    SkyLightCaptureTypeCount + DecalVertexTypeCount + SceneColorCopyTypeCount +
+                    TranslucencyComposeTypeCount + MsaaPassCombinationCount +
+                    RectLightAtlasTypeCount + LightProfileAtlasTypeCount + VoxelizeTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -388,7 +399,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
             } else {
                 CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash ||
-                      combination.vertexInputType == render::SkinnedMeshVertexInputName.hash);
+                      combination.vertexInputType == render::SkinnedMeshVertexInputName.hash ||
+                      combination.vertexInputType == render::SkinnedMeshMorphVertexInputName.hash);
             }
         }
 
@@ -409,13 +421,14 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(withDeferred.Size() == combinations.Size() + DeferredOnlyTypeCount);
     }
 
-    // 엔진 메시 타입은 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a)만 컴파일하고 다른
-    // 정점 입력 타입은 빠진다.
+    // 엔진 메시 타입은 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph —
+    // 38.5c절 RS12c)만 컴파일하고 다른 정점 입력 타입은 빠진다.
     const shader::ShaderFormatFacts d3d12 = FormatFacts("D3D12_SM6");
     for (const StringView name : engineTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         CHECK(type->shouldCompile(render::StaticMeshVertexInputName.hash, 0, d3d12));
         CHECK(type->shouldCompile(render::SkinnedMeshVertexInputName.hash, 0, d3d12));
+        CHECK(type->shouldCompile(render::SkinnedMeshMorphVertexInputName.hash, 0, d3d12));
         CHECK(!type->shouldCompile(shader::ShaderTypeNameHash("ParticleSprite"), 0, d3d12));
     }
 }
@@ -570,6 +583,7 @@ TEST(RendererShaders_MaterialFilterTable) {
     // 같다(38.5a절 RS12a).
     const uint64 otherInput = shader::ShaderTypeNameHash("ParticleSprite");
     const uint64 skinnedMesh = render::SkinnedMeshVertexInputName.hash;
+    const uint64 morphMesh = render::SkinnedMeshMorphVertexInputName.hash;
     usize checked = 0;
     for (const shader::ShaderFormatFacts& facts : formats) {
         const MaterialCapabilityTier formatTier = material::MaterialCapabilityTierOf(facts);
@@ -682,6 +696,10 @@ TEST(RendererShaders_MaterialFilterTable) {
                             CHECK(!forwardVertex->materialShouldCompile(bytes.View(), otherInput, 0,
                                                                         facts));
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), skinnedMesh, 0,
+                                                                       facts) ==
+                                  forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                       facts));
+                            CHECK(forwardVertex->materialShouldCompile(bytes.View(), morphMesh, 0,
                                                                        facts) ==
                                   forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                        facts));

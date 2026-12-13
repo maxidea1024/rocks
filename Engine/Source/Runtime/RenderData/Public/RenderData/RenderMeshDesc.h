@@ -45,6 +45,12 @@ struct RenderLocalBounds {
     double sphereRadius = 0.0;
 };
 
+// morph 자료 버퍼 하나다(버퍼와 그 안 시작 byte — 38.5c절 RS12c).
+struct RenderMorphBufferDesc {
+    RenderBufferRef buffer;
+    uint64 offset = 0;
+};
+
 struct RenderMeshDesc {
     Span<const RenderVertexStreamDesc> streams;
     RenderIndexBufferDesc indices;
@@ -59,6 +65,14 @@ struct RenderMeshDesc {
     // — 영향 번호 location 8·가중치 9, 영향 8개면 + 10·11). 정적 메시는 둘 다 0이다.
     uint32 boneCount = 0;
     uint32 influencesPerVertex = 0;
+    // morph target 자료다(Renderer 38.5c절 RS12c — morph가 있는 skinned 메시만, 아니면 0·비움).
+    // morphOffsets는 정점마다 uint32 하나씩 정점 수 + 1개 prefix(정점 v의 항목은 [offsets[v],
+    // offsets[v + 1]))이고, morphEntries는 항목마다 16 byte uint4(x morph 번호, y half2(위치 x·y),
+    // z half2(위치 z·법선 x), w half2(법선 y·z) — 정점 순, 한 정점 안은 morph 번호 오름차순)다. 둘
+    // 다 MeshBufferReadUsage 버퍼다.
+    uint32 morphTargetCount = 0;
+    RenderMorphBufferDesc morphOffsets;
+    RenderMorphBufferDesc morphEntries;
 };
 
 } // namespace rocks::render

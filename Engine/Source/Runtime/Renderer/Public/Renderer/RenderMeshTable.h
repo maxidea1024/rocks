@@ -35,6 +35,11 @@ inline constexpr uint32 RenderMeshPositionLocation = 0;
 inline constexpr uint32 RenderMeshMaxTexCoords = 8;
 
 // 표 안의 메시 하나다(desc의 복사본).
+// morph 자료 원소 크기다(38.5c절 RS12c — offsets uint32, entries uint4). 버퍼 안 시작 byte는 그
+// 배수다(typed view 원소 단위로 읽는다).
+inline constexpr uint64 RenderMorphOffsetBytes = 4;
+inline constexpr uint64 RenderMorphEntryBytes = 16;
+
 struct RenderMesh {
     explicit RenderMesh(Allocator& allocator) noexcept : streams(allocator), sections(allocator) {
     }
@@ -48,6 +53,10 @@ struct RenderMesh {
     // skin 메시의 본 수·정점당 영향 수(정적 메시는 0 — 38.5a절 RS12a)다.
     uint32 boneCount = 0;
     uint32 influencesPerVertex = 0;
+    // morph target 수와 자료 버퍼다(38.5c절 RS12c — 없으면 0·비움).
+    uint32 morphTargetCount = 0;
+    RenderMorphBufferDesc morphOffsets;
+    RenderMorphBufferDesc morphEntries;
 };
 
 class ROCKS_RENDERER_API RenderMeshTable {

@@ -353,6 +353,17 @@ ROCKS_SHADER_TYPE_NAME(InstanceListSelectComputeType, "InstanceListSelectCompute
 ROCKS_SHADER_TYPE_NAME(InstanceListWriteComputeType, "InstanceListWriteCompute");
 ROCKS_SHADER_TYPE_NAME(IndirectArgsBuildComputeType, "IndirectArgsBuildCompute");
 
+// morph gather CS다(Renderer 38.5c절 RS12c, 원문 /Engine/Private/Skinning/MorphGather.rsf —
+// MorphGatherConstants, 퍼뮤테이션 없음, 모든 형식). 읽기 셋은 typed, 쓰기는 typed r32ui이고 원자
+// 연산은 없다(정점마다 고정 순서 gather).
+ROCKS_SHADER_TYPE_NAME(MorphGatherComputeType, "MorphGatherCompute");
+inline constexpr char MorphOffsetsName[] = "MorphOffsets";
+inline constexpr char MorphEntriesName[] = "MorphEntries";
+inline constexpr char MorphWeightsName[] = "MorphWeights";
+inline constexpr char MorphDeltasOutName[] = "MorphDeltasOut";
+// gather CS의 그룹 스레드 수다([numthreads(64, 1, 1)]).
+inline constexpr uint32 MorphGatherGroupSize = 64;
+
 inline constexpr char InstanceCullSceneDataName[] = "InstanceCullSceneData";
 inline constexpr char InstanceCullCandidatesName[] = "InstanceCullCandidates";
 inline constexpr char InstanceCullViewName[] = "InstanceCullView";
@@ -394,6 +405,9 @@ inline constexpr uint32 HzbFormatCount = 2;
 ROCKS_SHADER_TYPE_NAME(StaticMeshVertexInputName, "StaticMesh");
 // skinned 메시 정점 입력 타입이다(38.5a절 RS12a — 머티리얼 사용 대상 "SkinnedMesh"와 같은 이름).
 ROCKS_SHADER_TYPE_NAME(SkinnedMeshVertexInputName, "SkinnedMesh");
+// morph target이 있는 skinned 메시 정점 입력 타입이다(38.5c절 RS12c — 사용 대상
+// "SkinnedMeshMorph").
+ROCKS_SHADER_TYPE_NAME(SkinnedMeshMorphVertexInputName, "SkinnedMeshMorph");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -516,7 +530,7 @@ ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
 // 등록할 셰이더 타입 desc 목록이다(정적 수명).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;
 
-// 등록할 정점 입력 타입 목록이다(정적 수명 — StaticMesh·SkinnedMesh).
+// 등록할 정점 입력 타입 목록이다(정적 수명 — StaticMesh·SkinnedMesh·SkinnedMeshMorph).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderVertexInputType>
 RendererVertexInputTypes() noexcept;
 

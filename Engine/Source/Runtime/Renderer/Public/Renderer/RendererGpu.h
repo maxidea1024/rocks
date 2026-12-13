@@ -81,6 +81,7 @@ class RenderGraph;
 class RenderHandleTable;
 struct ImportedTexture;
 struct ImportedBuffer;
+struct MorphFrameData;
 class RenderScene;
 struct MeshPassParameters;
 struct SystemTextureResources;
@@ -1023,6 +1024,10 @@ private:
         UniquePtr<MaterialGpu> skinned;
         // skinned 그리기를 엔진 기본 머티리얼로 대체한다고 알렸는가(revision마다 한 번)다.
         bool skinnedFallbackReported = false;
+        // SkinnedMeshMorph 정점 입력의 메시 pass와 대체 알림이다(38.5c절 RS12c — skinned와 같은
+        // 규칙).
+        UniquePtr<MaterialGpu> morph;
+        bool morphFallbackReported = false;
     };
 
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
@@ -1051,10 +1056,19 @@ private:
                           shader::VertexInputTypeId vertexInput) noexcept;
     // skinned 위치 전용 pass(depth·velocity·그림자 — 38.5a절 RS12a)의 파이프라인이다(배치는 VS
     // attributeMask로 만든 메시 배치).
-    Result<graphics::PipelineHandle> SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
-                                                                graphics::CullMode cull,
-                                                                const MaterialVertexLayout& layout,
-                                                                uint32 sampleCount) noexcept;
+    // shaders는 그 pass의 skinned(또는 morph — 38.5c절 RS12c) 위치 전용 셰이더다.
+    Result<graphics::PipelineHandle>
+    SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
+                               const MaterialVertexLayout& layout, uint32 sampleCount,
+                               const PassShaders& shaders) noexcept;
+    // morph gather pass(38.5c절 RS12c — 작업마다 CS dispatch 하나)를 더하고 더한 pass 수를 준다.
+    // 자료가 준비되지 않은 메시·파이프라인 없음이면 그 행의 skinRecords를 NoSkinRecord로
+    // 바꾼다(그리지 않음). 오류: 그래프 실패.
+    Result<uint32> AddMorphGatherPasses(graphics::Device& device, RenderHandleTable& handles,
+                                        RenderGraph& graph, PipelineCache& cache,
+                                        const MorphFrameData& morph, GraphBufferView deltas,
+                                        Array<ImportedBuffer>& imported,
+                                        Span<uint32> skinRecords) noexcept;
     // 이번 장면 기록의 skinned 행 skin 레코드 머리 원소 번호다(38.5a절 RS12a — NoSkinRow는 0,
     // 레코드가 없는 행은 NoSkinRecord).
     uint32 SkinRecordOf(uint32 row) const noexcept;
@@ -1202,6 +1216,14 @@ private:
     PassShaders shadowSkinnedShaders_;
     bool skinnedPositionOpen_ = false;
     bool skinnedPositionMissingReported_ = false;
+    // morph 위치 전용 pass(38.5c절 RS12c — SkinnedMeshMorph 조합)와 없다고 알렸는가(한 번)다.
+    PassShaders depthMorphShaders_;
+    PassShaders velocityMorphShaders_;
+    PassShaders shadowMorphShaders_;
+    bool morphPositionOpen_ = false;
+    bool morphPositionMissingReported_ = false;
+    // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
+    bool morphGatherFailureReported_ = false;
     // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.
     bool skinCapacityReported_ = false;
     // 이번 장면 기록의 skin 레코드(장면 행 → 머리 원소 번호, 그래프 arena — 38.5a절 RS12a)다.

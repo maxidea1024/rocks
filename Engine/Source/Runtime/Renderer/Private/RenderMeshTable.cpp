@@ -89,6 +89,20 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
         }
     }
 
+    // morph(38.5c절 RS12c): skinned 메시만, 수와 두 버퍼가 함께 있고 정점 수가 있어야 한다.
+    const bool morphBuffers =
+        !desc.morphOffsets.buffer.IsNull() || !desc.morphEntries.buffer.IsNull();
+    if (desc.morphTargetCount == 0) {
+        if (morphBuffers) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    } else if (desc.boneCount == 0 || desc.vertexCount == 0 || desc.morphOffsets.buffer.IsNull() ||
+               desc.morphEntries.buffer.IsNull() ||
+               desc.morphOffsets.offset % RenderMorphOffsetBytes != 0 ||
+               desc.morphEntries.offset % RenderMorphEntryBytes != 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const RenderLocalBounds& bounds = desc.bounds;
     if (!bounds.center.IsFinite() || !bounds.extent.IsFinite() ||
         !IsNonNegativeVector(bounds.extent) || !math::IsFinite(bounds.sphereRadius) ||
@@ -191,6 +205,9 @@ Result<void> RenderMeshTable::Add(RenderMeshId id, const RenderMeshDesc& desc) n
     mesh.vertexCount = desc.vertexCount;
     mesh.boneCount = desc.boneCount;
     mesh.influencesPerVertex = desc.influencesPerVertex;
+    mesh.morphTargetCount = desc.morphTargetCount;
+    mesh.morphOffsets = desc.morphOffsets;
+    mesh.morphEntries = desc.morphEntries;
     generations_[index] = id.slot.generation;
     alive_[index] = true;
     users_[index] = 0;

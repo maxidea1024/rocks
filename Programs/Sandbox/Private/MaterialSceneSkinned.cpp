@@ -45,6 +45,15 @@ constexpr double SkinnedSceneVelocityTolerance = 1.0e-3;
 constexpr rocks::uint32 SkinnedSceneMinVelocityPixels = 300;
 // 광선·삼각형 교차의 평행 판정 문턱이다.
 constexpr double SkinnedSceneRayParallel = 1.0e-12;
+// morph 자료(38.5c절 RS12c): A는 가운데 고리(z 60) 정점을 축에서 바깥으로 10 cm 부풀리고 법선을 z로
+// −0.4 기울인다, B는 윗면(z 120) 정점을 y로 14 cm 옮긴다.
+constexpr double SkinnedSceneMorphRingZ = 60.0;
+constexpr double SkinnedSceneMorphBulge = 10.0;
+constexpr double SkinnedSceneMorphNormalTilt = -0.4;
+constexpr double SkinnedSceneMorphTopShiftY = 14.0;
+constexpr double SkinnedSceneMorphMatch = 1.0e-6;
+constexpr rocks::uint32 SkinnedSceneHalfBits = 16;
+constexpr rocks::uint32 SkinnedSceneHalfMask = 0xFFFFu;
 
 // 행 벡터(p·M) affine이다: 선형 3×3(행 0–2)과 이동(행 3).
 struct SkinnedAffine {
@@ -186,6 +195,19 @@ bool IntersectTriangle(const rocks::Vec3d& origin, const rocks::Vec3d& direction
     return t > 0.0;
 }
 
+// half 둘을 한 word로(아래 16 bit가 첫째)다.
+rocks::uint32 PackHalf2(double first, double second) noexcept {
+    const rocks::uint32 low = rocks::Float16::FromFloat(static_cast<float>(first)).bits;
+    const rocks::uint32 high = rocks::Float16::FromFloat(static_cast<float>(second)).bits;
+    return low | (high << SkinnedSceneHalfBits);
+}
+
+double UnpackHalf(rocks::uint32 word, rocks::uint32 which) noexcept {
+    const rocks::uint16 bits =
+        static_cast<rocks::uint16>((word >> (which * SkinnedSceneHalfBits)) & SkinnedSceneHalfMask);
+    return rocks::Float16::FromBits(bits).ToFloat();
+}
+
 } // namespace
 
 bool BuildSkinnedSceneGeometry(rocks::uint32 influences, double frontSign,
@@ -286,6 +308,72 @@ bool BuildSkinnedSceneGeometry(rocks::uint32 influences, double frontSign,
     }
 
     return true;
+}
+
+bool BuildSkinnedSceneMorphs(const SkinnedSceneGeometry& geometry,
+                             SkinnedSceneMorphData& out) noexcept {
+    out.offsets.Clear();
+    out.entries.Clear();
+    if (!out.offsets.TryEnsureCapacity(geometry.vertices.Size() + 1)) {
+        return false;
+    }
+
+    for (const SkinnedSceneVertex& vertex : geometry.vertices) {
+        (void)out.offsets.TryPushBack(static_cast<rocks::uint32>(out.entries.Size()));
+        const rocks::Vec3d& p = vertex.position;
+        if (rocks::math::Abs(p.z - SkinnedSceneMorphRingZ) < SkinnedSceneMorphMatch) {
+            const double radius = rocks::math::Sqrt(p.x * p.x + p.y * p.y);
+            SkinnedSceneMorphEntry entry;
+            entry.words[0] = 0;
+            entry.words[1] = PackHalf2(p.x / radius * SkinnedSceneMorphBulge,
+                                       p.y / radius * SkinnedSceneMorphBulge);
+            entry.words[2] = PackHalf2(0.0, 0.0);
+            entry.words[3] = PackHalf2(0.0, SkinnedSceneMorphNormalTilt);
+            if (!out.entries.TryPushBack(entry)) {
+                return false;
+            }
+        }
+
+        if (rocks::math::Abs(p.z - SkinnedSceneHeight) < SkinnedSceneMorphMatch) {
+            SkinnedSceneMorphEntry entry;
+            entry.words[0] = 1;
+            entry.words[1] = PackHalf2(0.0, SkinnedSceneMorphTopShiftY);
+            entry.words[2] = PackHalf2(0.0, 0.0);
+            entry.words[3] = PackHalf2(0.0, 0.0);
+            if (!out.entries.TryPushBack(entry)) {
+                return false;
+            }
+        }
+    }
+
+    (void)out.offsets.TryPushBack(static_cast<rocks::uint32>(out.entries.Size()));
+    return true;
+}
+
+SkinnedSceneVertex
+MorphSkinnedSceneVertex(const SkinnedSceneVertex& vertex, const SkinnedSceneMorphData& morphs,
+                        rocks::usize index,
+                        const float (&weights)[SkinnedSceneMorphCount]) noexcept {
+    SkinnedSceneVertex result = vertex;
+    rocks::Vec3d deltaPosition;
+    rocks::Vec3d deltaNormal;
+    for (rocks::uint32 entry = morphs.offsets[index]; entry < morphs.offsets[index + 1]; ++entry) {
+        const SkinnedSceneMorphEntry& item = morphs.entries[entry];
+        const double weight = weights[item.words[0]];
+        deltaPosition += rocks::Vec3d(UnpackHalf(item.words[1], 0), UnpackHalf(item.words[1], 1),
+                                      UnpackHalf(item.words[2], 0)) *
+                         weight;
+        deltaNormal += rocks::Vec3d(UnpackHalf(item.words[2], 1), UnpackHalf(item.words[3], 0),
+                                    UnpackHalf(item.words[3], 1)) *
+                       weight;
+    }
+
+    result.position = vertex.position + deltaPosition;
+    const rocks::Vec3d n = vertex.normal + deltaNormal;
+    result.normal = n * (1.0 / n.Length());
+    const rocks::Vec3d t = vertex.tangent - result.normal * Dot(vertex.tangent, result.normal);
+    result.tangent = t * (1.0 / t.Length());
+    return result;
 }
 
 void SkinnedScenePose(double fraction,
@@ -409,7 +497,7 @@ void CheckSkinnedScene(const char* label, const SkinnedSceneReadback& gpu,
 
 void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
                           rocks::uint32 influences, double frontSign,
-                          const rocks::Vec3d& columnOrigin, bool moving,
+                          const rocks::Vec3d& columnOrigin, bool moving, bool morph,
                           rocks::Allocator& allocator, SkinnedSceneCheck check) noexcept {
     check(run.present, "scene W velocity run reads back");
     if (!run.present) {
@@ -421,7 +509,9 @@ void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
     rocks::Array<rocks::Vec3d> previous(allocator);
     rocks::Array<rocks::uint8> column(allocator);
     const rocks::usize pixels = static_cast<rocks::usize>(run.size.x) * run.size.y;
+    SkinnedSceneMorphData morphs(allocator);
     const bool built = BuildSkinnedSceneGeometry(influences, frontSign, geometry) &&
+                       BuildSkinnedSceneMorphs(geometry, morphs) &&
                        current.TryResize(geometry.vertices.Size()) &&
                        previous.TryResize(geometry.vertices.Size()) && column.TryResize(pixels);
     check(built, "scene W velocity reference allocates");
@@ -436,8 +526,16 @@ void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
     for (rocks::usize index = 0; index < geometry.vertices.Size(); ++index) {
         rocks::Vec3d normal;
         rocks::Vec3d tangent;
-        SkinSkinnedSceneVertex(geometry.vertices[index], pose, current[index], normal, tangent);
-        SkinSkinnedSceneVertex(geometry.vertices[index], before, previous[index], normal, tangent);
+        const SkinnedSceneVertex now =
+            morph ? MorphSkinnedSceneVertex(geometry.vertices[index], morphs, index,
+                                            SkinnedSceneMorphWeights)
+                  : geometry.vertices[index];
+        const SkinnedSceneVertex then =
+            morph ? MorphSkinnedSceneVertex(geometry.vertices[index], morphs, index,
+                                            SkinnedScenePreviousMorphWeights)
+                  : geometry.vertices[index];
+        SkinSkinnedSceneVertex(now, pose, current[index], normal, tangent);
+        SkinSkinnedSceneVertex(then, before, previous[index], normal, tangent);
     }
 
     const char* const names[2] = {"Forward+", "Deferred"};
