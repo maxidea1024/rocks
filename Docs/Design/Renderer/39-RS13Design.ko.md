@@ -231,3 +231,10 @@ RS13d2는 둘이다: **RS13d2a** 틀(렌더 장면의 시각화 컴포넌트 목
 - **DrawFrustum.** 선 12개(`RenderSimpleLine`, 두께 0)다. `Texture`는 데이터만 둔다(UE proxy도 그리지 않는다).
 - **Billboard(RS13d2b).** `Sprite`가 바뀌거나 Render 상태가 생기면 연결 `UseTexture`, 없어지면 `UnuseTexture`(옛 handle을 실은 packet이 받아들여진 뒤 — 지정 cube와 같은 규칙)다. 텍스처가 Ready일 때만 sprite를 싣는다(Failed는 Warning 한 번). UV는 U/폭·(U+UL)/폭이다. 기본 Sprite는 없음(null — Rocks 엔진 콘텐츠에 S_Actor 대응이 아직 없다, 주의)이다.
 - **시험.** WorldIntegration: 게임 World에서 기본(hiddenInGame)은 아무것도 없고, SetHiddenInGame(false)면 Normal 집합에 Arrow 삼각형 94(원뿔 꼭짓점 (TotalLength, 0, 0) — 변환 적용)·DrawFrustum 선 12(원평면 모서리 (1000, ±1000·tan45°, ±…/1.333333))이다. Editor World(BeginPlay 없음)는 hiddenInGame이어도 Editor 집합이다. 화면 크기 배율은 먼 원점에서 Radius < 1 배율, 가까우면 1이다. 제거 뒤 없다. Billboard: Fake 텍스처 Ready 뒤 sprite 하나(반 크기 0.25 × 64, UV), Ready 전·Failed는 없음. Sandbox 화면은 마지막 화면 단계(RS12 컴포넌트 데모와 함께)에서 본다.
+- **RS13d2a 구현 기록(개정 343).**
+  - 렌더 장면 항목은 `RenderVisualizerSlot`(Render 상태 — Create·Destroy)이 맡는다(세 컴포넌트가 같은 코드를 반복하지 않는다). 목록은 연결이 없으면 null id다(프리미티브와 같다). 보임(`IsVisible`)은 매 프레임 본다(가시성 바뀜에 다시 등록하지 않는다).
+  - 단순 요소 만들기는 `RenderSceneSimpleElements.cpp`로 옮겼다(line batcher + 시각화). 연결은 view를 정한 뒤 `BuildSimpleElements(arena, view, out)`을 부른다.
+  - UE `CalcConeVert`는 Core `math::ConeVertex`(VectorUtility.h)로 두고 line batcher `DrawCone`도 쓴다(같은 식 — 각 자르기는 호출자 몫).
+  - 시험: `WorldIntegration_RenderSceneSendsVisualizers`(숨김 기본 없음, 보이면 삼각형 94·선 12, 화살표 끝 x 80, 원평면 모서리, 가까운 view 배율 0.25 → 끝 x 20, 지우기·끄기), `WorldIntegration_RenderSceneEditorVisualizers`(편집 World Editor 수집).
+  - 같이 바로잡음: RS10e1이 `LightComponent`에 contact shadow 세기 필드 둘을 더하면서 `Light_ReflectionAndSaveRoundTrip`의 필드 수를 고치지 않았다(LightComponent 계열 여섯 +2).
+  - 후속 **RS13d2c**: World 모양 컴포넌트(Box·Sphere·Capsule — UE FDrawBox·Sphere·CapsuleSceneProxy 선)도 같은 시각화 목록에 넣는다(ShapeComponent 주석의 "디버그 표시 연결 전" 해소 — World 모듈이라 RenderLightScene 같은 접점이 필요하다).
