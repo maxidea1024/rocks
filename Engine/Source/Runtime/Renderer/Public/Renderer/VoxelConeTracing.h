@@ -238,6 +238,17 @@ ROCKS_RENDERER_API Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& 
                                                       uint32 level, const IntVec3& page,
                                                       uint32 brick, const IntVec3& voxel) noexcept;
 
+// bounce 전파 voxel 하나의 CPU 참조다(36.4c절 VC5 — 셰이더 VoxelBounceCompute와 같은 식): R₀ +
+// albedo × E × injectionMultiplier, E는 previous radiance의 cone 모으기(원점 voxel 중심 + 법선 × 그
+// 단계 voxel 크기). direct·previous는 radiance atlas byte(RGBA16Float)다. opacity 0이면 0, 법선
+// 없으면 R₀다.
+ROCKS_RENDERER_API Vec3d BounceVoxelRadianceReference(const VoxelOpacitySource& source,
+                                                      const VoxelMaterialSource& material,
+                                                      Span<const uint8> direct,
+                                                      Span<const uint8> previous, uint32 level,
+                                                      const IntVec3& page, uint32 brick,
+                                                      const IntVec3& voxel) noexcept;
+
 class ROCKS_RENDERER_API VoxelClipmap {
 public:
     explicit VoxelClipmap(Allocator& allocator) noexcept;

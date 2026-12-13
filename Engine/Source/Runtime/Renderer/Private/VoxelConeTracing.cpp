@@ -591,6 +591,48 @@ Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& source,
            emissive * static_cast<double>(settings.emissiveMultiplier);
 }
 
+Vec3d BounceVoxelRadianceReference(const VoxelOpacitySource& source,
+                                   const VoxelMaterialSource& material, Span<const uint8> direct,
+                                   Span<const uint8> previous, uint32 level, const IntVec3& page,
+                                   uint32 brick, const IntVec3& voxel) noexcept {
+    const VoxelConeTracingSettings& settings = source.settings;
+    const IntVec3 origin = VoxelBrickOrigin(settings, brick);
+    const usize resolution = settings.brickPoolResolution;
+    const usize texel = (static_cast<usize>(origin.z + voxel.z) * resolution +
+                         static_cast<usize>(origin.y + voxel.y)) *
+                            resolution +
+                        static_cast<usize>(origin.x + voxel.x);
+    if (texel * 4 >= source.atlas.Size() || source.atlas[texel * 4] == 0 ||
+        texel * 8 + 8 > direct.Size() || texel * 4 + 4 > material.normal.Size() ||
+        texel * 4 + 4 > material.albedo.Size()) {
+        return Vec3d(0.0, 0.0, 0.0);
+    }
+
+    const Vec3d r0 = VoxelRadianceAt(direct, texel);
+    const uint8* normalBytes = material.normal.Data() + texel * 4;
+    if (normalBytes[3] < 128) {
+        return r0;
+    }
+
+    Vec3d normal(normalBytes[0] / 255.0 * 2.0 - 1.0, normalBytes[1] / 255.0 * 2.0 - 1.0,
+                 normalBytes[2] / 255.0 * 2.0 - 1.0);
+    const double length = normal.Length();
+    normal = length > 0.0 ? normal * (1.0 / length) : Vec3d(0.0, 0.0, 1.0);
+    const double voxelSize = VoxelSizeOfLevel(settings, level);
+    const double pageSize = VoxelPageSizeOfLevel(settings, level);
+    const Vec3d center(page.x * pageSize + (voxel.x + 0.5) * voxelSize,
+                       page.y * pageSize + (voxel.y + 0.5) * voxelSize,
+                       page.z * pageSize + (voxel.z + 0.5) * voxelSize);
+    const Vec3d position =
+        center + normal * (voxelSize - static_cast<double>(settings.minVoxelSize));
+    Vec3d irradiance;
+    (void)TraceVoxelIrradiance(source, previous, position, normal, irradiance);
+    const uint8* albedoBytes = material.albedo.Data() + texel * 4;
+    const Vec3d albedo(albedoBytes[0] / 255.0, albedoBytes[1] / 255.0, albedoBytes[2] / 255.0);
+    return r0 + Vec3d(albedo.x * irradiance.x, albedo.y * irradiance.y, albedo.z * irradiance.z) *
+                    static_cast<double>(settings.injectionMultiplier);
+}
+
 VoxelClipmap::VoxelClipmap(Allocator& allocator) noexcept
     : pages_(allocator), origins_(allocator), freeBricks_(allocator), occupiedScratch_(allocator) {
 }

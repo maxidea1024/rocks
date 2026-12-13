@@ -109,6 +109,7 @@ void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& 
         }
 
         RetireVoxelHandle(state->radianceAtlas, retired);
+        RetireVoxelHandle(state->directRadianceAtlas, retired);
     }
 
     buffers.voxelViews.Clear();
@@ -154,6 +155,7 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
         }
 
         RetireVoxelHandle(state.radianceAtlas, retired);
+        RetireVoxelHandle(state.directRadianceAtlas, retired);
         (void)buffers.voxelViews.TryRemoveAt(index);
     }
 
@@ -680,7 +682,7 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         }
     }
 
-    if (auto reserved = retired.TryEnsureCapacity(retired.Size() + 1); !reserved) {
+    if (auto reserved = retired.TryEnsureCapacity(retired.Size() + 2); !reserved) {
         return reserved;
     }
 
@@ -702,15 +704,45 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         return Result<void>::Failure(radiance.Error());
     }
 
-    auto exported = graph.ExportTexture(radiance.Value());
+    // bounce 전파(36.4c절 VC5 — bounces − 1번, ping-pong)다.
+    GraphTexture latest = radiance.Value();
+    const bool propagate = settings.bounces >= 2 && voxelInject_.bounceEntry != NoShaderSetEntry;
+    if (settings.bounces >= 2 && !propagate && !voxelBounceMissingReported_) {
+        voxelBounceMissingReported_ = true;
+        Log::Error(LogRenderer, "Voxel cone tracing bounces need the voxel bounce shader (an old "
+                                "cook); voxel radiance is drawn without bounces");
+    }
+
+    for (uint32 bounce = 1; propagate && bounce < settings.bounces; ++bounce) {
+        inputs.directRadiance = radiance.Value();
+        inputs.previousRadiance = latest;
+        auto next = AddVoxelInjectLightPass(graph, cache, *shaders_, voxelInject_, inputs);
+        if (!next) {
+            return Result<void>::Failure(next.Error());
+        }
+
+        latest = next.Value();
+    }
+
+    auto exported = graph.ExportTexture(latest);
     if (!exported) {
         return Result<void>::Failure(exported.Error());
     }
 
     // 위에서 자리를 잡았다.
     RetireVoxelHandle(state.radianceAtlas, retired);
+    RetireVoxelHandle(state.directRadianceAtlas, retired);
     state.radianceAtlas = exported.Value();
-    state.frameRadiance = radiance.Value();
+    if (propagate) {
+        auto exportedDirect = graph.ExportTexture(radiance.Value());
+        if (!exportedDirect) {
+            return Result<void>::Failure(exportedDirect.Error());
+        }
+
+        state.directRadianceAtlas = exportedDirect.Value();
+    }
+
+    state.frameRadiance = latest;
     return Result<void>::Success();
 }
 
@@ -776,6 +808,7 @@ RendererGpu::VoxelConeTracingInfo RendererGpu::LatestVoxelConeTracing(RenderScen
                 }
 
                 info.radianceAtlas = state->radianceAtlas;
+                info.directRadianceAtlas = state->directRadianceAtlas;
 
                 info.clipmap = &state->clipmap;
                 info.updates = state->updates.View();

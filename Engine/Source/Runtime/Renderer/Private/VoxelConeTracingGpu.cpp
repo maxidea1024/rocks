@@ -316,6 +316,32 @@ void ExecuteVoxelInject(GraphPassContext& pass, const VoxelInjectRecord& record)
 
 Result<void> OpenVoxelInject(Allocator& allocator, ShaderSet& shaders,
                              VoxelInjectShaders& out) noexcept {
+    // bounce 전파 entry(36.4c절 VC5)는 주입과 같은 원문이다 — 없으면(옛 쿠킹) 전파 없이 그린다.
+    if (auto bounce = shaders.FindEntry(VoxelBounceComputeType.hash, shader::NoVertexInputType);
+        bounce) {
+        const char* bounceReason = nullptr;
+        const shader::ShaderBindingLayout* bounceStages[] = {shaders.BindingLayout(bounce.Value())};
+        auto bounceMap = ShaderResourceMap::Build(
+            allocator, shader::ShaderParameterLayoutOf<VoxelInjectParameters>(), bounceStages,
+            VoxelInjectBindingNames(), &bounceReason);
+        if (!bounceMap) {
+            Log::Error(LogRenderer, "Renderer voxel bounce resource map failed: {Reason}",
+                       bounceReason != nullptr ? bounceReason : "no reason");
+            return Result<void>::Failure(bounceMap.Error());
+        }
+
+        auto ownedBounce =
+            UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(bounceMap.Value()));
+        if (!ownedBounce) {
+            return Result<void>::Failure(ownedBounce.Error());
+        }
+
+        out.bounceEntry = bounce.Value();
+        out.bounceResources = Move(ownedBounce.Value());
+    } else if (bounce.Error() != ErrorCode::NotFound) {
+        return Result<void>::Failure(bounce.Error());
+    }
+
     auto entry = shaders.FindEntry(VoxelInjectLightComputeType.hash, shader::NoVertexInputType);
     if (!entry) {
         if (entry.Error() != ErrorCode::NotFound) {
@@ -350,7 +376,9 @@ Result<void> OpenVoxelInject(Allocator& allocator, ShaderSet& shaders,
 Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& cache,
                                              ShaderSet& shaders, const VoxelInjectShaders& opened,
                                              const VoxelInjectInputs& inputs) noexcept {
-    bool valid = opened.entry != NoShaderSetEntry && inputs.clipmap != nullptr &&
+    const bool bounce = !inputs.previousRadiance.IsNull();
+    bool valid = (bounce ? opened.bounceEntry : opened.entry) != NoShaderSetEntry &&
+                 (!bounce || !inputs.directRadiance.IsNull()) && inputs.clipmap != nullptr &&
                  !inputs.opacity.IsNull() && !inputs.pageTable.IsNull() &&
                  !inputs.bricks.IsEmpty() && inputs.bindFailures != nullptr;
     for (const GraphTexture& material : inputs.materials) {
@@ -363,7 +391,7 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
 
     ComputePipelineRequest request;
     request.set = &shaders;
-    request.computeEntry = opened.entry;
+    request.computeEntry = bounce ? opened.bounceEntry : opened.entry;
     request.state.bindings = VoxelInjectBindingNames();
     request.state.drawConstantBytes = sizeof(VoxelInjectConstants);
     auto pipeline = cache.FindOrCreate(request);
@@ -441,7 +469,8 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
     auto lights = uploadTable(lightValues.Value(), "VoxelInjectLights");
     graphics::TextureDesc radianceDesc = VoxelBrickAtlasDesc(settings);
     radianceDesc.format = VoxelRadianceFormat;
-    auto radiance = graph.CreateTexture(radianceDesc, "VoxelRadianceAtlas");
+    auto radiance =
+        graph.CreateTexture(radianceDesc, bounce ? "VoxelBounceRadiance" : "VoxelRadianceAtlas");
     if (!levels || !lights || !radiance) {
         return Result<GraphTexture>::Failure(!levels   ? levels.Error()
                                              : !lights ? lights.Error()
@@ -465,6 +494,9 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
     parameters->voxelLevels.view = levels.Value();
     parameters->voxelLights.view = lights.Value();
     parameters->voxelRadianceAtlas.view = write.Value();
+    // 주입 entry도 radiance 읽기 자리를 묶는다(cone 함수가 같은 원문 — 값은 쓰지 않는다).
+    parameters->voxelRadianceRead.texture = bounce ? inputs.previousRadiance : inputs.opacity;
+    parameters->voxelDirectRadianceRead.texture = bounce ? inputs.directRadiance : inputs.opacity;
     for (usize index = 0; index < inputs.bricks.Size(); ++index) {
         const VoxelInjectBrick& brick = inputs.bricks[index];
         const IntVec3 origin = VoxelBrickOrigin(settings, brick.brick);
@@ -490,8 +522,13 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
         .BufferView(levels.Value(), graphics::ResourceAccess::SrvCompute)
         .BufferView(lights.Value(), graphics::ResourceAccess::SrvCompute)
         .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+    if (bounce) {
+        accesses.Texture(inputs.previousRadiance, graphics::ResourceAccess::SrvCompute)
+            .Texture(inputs.directRadiance, graphics::ResourceAccess::SrvCompute);
+    }
+
     VoxelInjectRecord record;
-    record.resourceMap = opened.resources.Get();
+    record.resourceMap = bounce ? opened.bounceResources.Get() : opened.resources.Get();
     record.parameters = parameters;
     record.pipeline = pipeline.Value();
     record.commands = commands.Value().Data();

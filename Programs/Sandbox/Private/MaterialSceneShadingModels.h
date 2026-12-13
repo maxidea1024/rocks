@@ -287,7 +287,7 @@ struct VoxelSceneViewReadback {
         : depth(allocator), screen(allocator), atlas(allocator), pageTable(allocator),
           albedo(allocator), normal(allocator), emissive(allocator), radiance(allocator),
           lights(allocator), directDepth(allocator), directGBufferA(allocator),
-          irradiance(allocator) {
+          irradiance(allocator), directRadiance(allocator) {
     }
 
     rocks::render::RenderView view;
@@ -309,6 +309,8 @@ struct VoxelSceneViewReadback {
     rocks::Array<rocks::uint8> directDepth;
     rocks::Array<rocks::uint8> directGBufferA;
     rocks::Array<rocks::uint8> irradiance;
+    // 전파가 있을 때 직접 주입 radiance R₀(36.4c절 VC5 — radiance는 마지막 bounce)다.
+    rocks::Array<rocks::uint8> directRadiance;
 };
 
 // 장면 V 두 view 자리다([0] Forward+, [1] Deferred).

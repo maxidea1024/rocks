@@ -6806,6 +6806,16 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             const render::RendererGpu::VoxelConeTracingInfo info =
                 gpu.LatestVoxelConeTracing(sceneId, views[ShadingModelDeferredView].id);
             const usize resolution = out.voxelSettings.brickPoolResolution;
+            // 전파가 있으면 직접 주입 R₀도 읽는다(36.4c절 VC5).
+            if (!info.directRadianceAtlas.IsNull()) {
+                auto direct = handles.Texture(info.directRadianceAtlas);
+                const usize directBytes = resolution * resolution * resolution * 8;
+                const bool directRadianceRead =
+                    direct && voxel.directRadiance.TryResize(directBytes) &&
+                    device.ReadTexture(direct.Value(), 0, 0, voxel.directRadiance.View()).IsOk();
+                Check(directRadianceRead, "scene V direct voxel radiance reads back");
+            }
+
             auto radiance = handles.Texture(info.radianceAtlas);
             const bool read =
                 !info.radianceAtlas.IsNull() && radiance &&
@@ -11604,8 +11614,9 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
     run->voxelSettings.minVoxelSize = 10.0f;
     run->voxelSettings.brickPoolResolution = 128;
     run->voxelSettings.brickUpdatesPerFrame = 512;
-    // 모드 1(확산 GI — 36.4b절 VC4c)이다.
+    // 모드 1(확산 GI — 36.4b절 VC4c), bounce 2(전파 한 번 — 36.4c절 VC5)다.
     run->voxelSettings.integrationMode = 1;
+    run->voxelSettings.bounces = 2;
     RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
                          cube,
                          Span<const SceneInstance>(ContactShadowTranslucentInstances,

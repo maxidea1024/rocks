@@ -508,15 +508,19 @@ constexpr shader::ShaderParameterLayout VoxelInjectLightLayouts[] = {
     shader::ShaderParameterLayoutOf<VoxelInjectConstants>(),
     shader::ShaderParameterLayoutOf<VoxelInjectParameters>()};
 
-constexpr shader::ShaderTypeDesc MakeVoxelInjectLightCompute() noexcept {
-    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
-        VoxelInjectLightComputeType, VoxelInjectLightSource, "VoxelInjectLightCompute",
-        shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+constexpr shader::ShaderTypeDesc MakeVoxelInjectLightCompute(shader::ShaderTypeName name,
+                                                             StringView entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, VoxelInjectLightSource, entry, shader::ShaderStageCompute,
+                                   shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = VoxelInjectLightLayouts;
     return desc;
 }
 
-constexpr shader::ShaderTypeDesc VoxelInjectLightComputeDesc = MakeVoxelInjectLightCompute();
+constexpr shader::ShaderTypeDesc VoxelInjectLightComputeDesc =
+    MakeVoxelInjectLightCompute(VoxelInjectLightComputeType, "VoxelInjectLightCompute");
+constexpr shader::ShaderTypeDesc VoxelBounceComputeDesc =
+    MakeVoxelInjectLightCompute(VoxelBounceComputeType, "VoxelBounceCompute");
 
 constexpr shader::ShaderTypeDesc ScreenSpaceReflectionsTemporalPixelDesc =
     MakeScreenSpaceReflectionsTemporalPixel();
@@ -1173,6 +1177,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VoxelAmbientOcclusionComputeDesc,
                                                    &VoxelGatherMaterialComputeDesc,
                                                    &VoxelInjectLightComputeDesc,
+                                                   &VoxelBounceComputeDesc,
                                                    &VoxelMaterialVertexDesc,
                                                    &VoxelMaterialPixelDesc,
                                                    &SingleLayerWaterCompositePixelDesc,

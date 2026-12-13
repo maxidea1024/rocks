@@ -138,3 +138,10 @@
 - **CPU**: `SampleVoxelOpacityColor`·`TraceVoxelConeLight`·`TraceVoxelIrradiance`(radiance atlas byte — RGBA16Float).
 - **렌더러**: `AddVoxelAmbientOcclusionPass`가 `VoxelAmbientOcclusionOutputs`(AO·irradiance)를 돌려주고, view 루프가 `viewIrradiance`(기본 `CreateVoxelIrradianceBlack`)를 base pass·Deferred 조명에 묶는다. `RendererSceneOutput::screenIndirectIrradiance`(시험 readback).
 - **시험**: self-test 장면 V(모드 1): 직접광 프레임 화면 irradiance가 두 경로 모두 CPU 추적(readback 깊이·법선·radiance)과 65536 픽셀 어긋남 0(최대 0.0020, 가장 밝은 값 약 2.01), 빛 받은 픽셀 11290. 합성: 같은 장면 모드 0 run과 비교해 irradiance가 있는 픽셀만 밝아진다(Forward+ 11290, Deferred 11290 — OpenGL ES Deferred는 GBuffer D 모델 Subsurface 바닥을 그리지 않아 6473, 어두워진 채널 0, irradiance 없이 바뀐 픽셀 0). 합성 값을 diffuse color × irradiance와 픽셀마다 수치 대조하지는 않는다(readback에 픽셀 diffuse color가 없다 — 이 기록이 완료 기준의 축소다). 모드 0 run은 두 view irradiance가 같은 검은 1×1이라 export하지 않는다. D3D12·D3D11·OpenGL ES·Vulkan software PASS.
+
+**VC5(2026-12-13, 개정 312).**
+
+- **셰이더**: `VoxelInjectLight.rsf`에 `VoxelBounceCompute`(같은 루트 상수·자원 — 자원에 직전 radiance `voxelRadianceRead`·직접 주입 `voxelDirectRadianceRead`, 주입 entry는 그 자리에 opacity를 묶는다; 원문이 `VOXEL_TRACE_RADIANCE`를 켠다). 엔진 타입 102.
+- **CPU**: `BounceVoxelRadianceReference`(원점 = voxel 중심 + 법선 × 그 단계 voxel 크기 — 모으기 함수의 최소 voxel 이동을 빼서 맞춘다).
+- **렌더러**: `AddVoxelInjection`이 주입 뒤 `bounces − 1`번 전파(ping-pong — `VoxelInjectInputs::directRadiance`·`previousRadiance`), 마지막 radiance를 화면이 모으고 직접 주입 R₀도 export한다(`directRadianceAtlas`). 전파 셰이더가 없으면 Error 한 번 뒤 전파 없이 그린다.
+- **시험**: 장면 V(모드 1, bounces 2): 주입 대조는 R₀ readback으로(어긋남 0), 전파 R₁은 CPU 참조와 5210 voxel 어긋남 0(최대 0.0019), 더해진 voxel 4061(Vulkan 4062), 어두워진 채널 0. 화면 irradiance(R₁을 모음 — 가장 밝은 값 약 3.99)·합성 대조 그대로 어긋남 0. D3D12·D3D11·OpenGL ES·Vulkan software PASS.

@@ -1094,6 +1094,9 @@ struct alignas(16) VoxelInjectParameters {
     GraphTextureParameter<shader::ShaderTexture3D<uint32>> voxelPageTable;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> voxelLevels;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> voxelLights;
+    // 전파(36.4c절 VC5): 직전 radiance(cone 추적 — 주입 entry는 자리만)와 직접 주입 radiance R₀다.
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelRadianceRead;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelDirectRadianceRead;
     GraphTextureUavParameter<
         shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         voxelRadianceAtlas;

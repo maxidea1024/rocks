@@ -268,6 +268,10 @@ void CheckVoxelRadiance(const char* label, const ShadingModelSceneReadback& run,
         return;
     }
 
+    // 직접 주입 radiance다(전파가 있으면 R₀ readback, 없으면 마지막 radiance가 R₀).
+    const rocks::Array<rocks::uint8>& injected =
+        voxel.directRadiance.IsEmpty() ? voxel.radiance : voxel.directRadiance;
+
     // 직접광 프레임 장면 광원이다(readback이 그 프레임 광원 표에서 만들었다).
     const rocks::Span<const rocks::render::VoxelInjectLight> lights = voxel.lights.View();
 
@@ -317,7 +321,7 @@ void CheckVoxelRadiance(const char* label, const ShadingModelSceneReadback& run,
                         const rocks::Vec3d expected = rocks::render::InjectVoxelRadianceReference(
                             source, material, lights, level, page, brick, cell);
                         rocks::uint16 halves[4];
-                        memcpy(halves, voxel.radiance.Data() + texel * 8, sizeof(halves));
+                        memcpy(halves, injected.Data() + texel * 8, sizeof(halves));
                         const double gpu[3] = {rocks::Float16{halves[0]}.ToFloat(),
                                                rocks::Float16{halves[1]}.ToFloat(),
                                                rocks::Float16{halves[2]}.ToFloat()};
@@ -475,6 +479,115 @@ void CheckVoxelIrradiance(const char* label, const ShadingModelSceneReadback& ru
     check(visible >= VoxelSceneMinIrradiancePixels, "scene V irradiance reaches enough pixels");
 }
 
+// bounce 전파(36.4c절 VC5)를 대조한다: 마지막 radiance R₁이 CPU 참조(BounceVoxelRadianceReference —
+// readback R₀·재질)와 허용 안이고, R₀보다 작지 않으며 더해진 voxel이 충분하다.
+void CheckVoxelBounce(const char* label, const ShadingModelSceneReadback& run,
+                      const VoxelSceneViewReadback& voxel, ShadingModelSceneCheck check) noexcept {
+    const rocks::render::VoxelConeTracingSettings& settings = run.voxelSettings;
+    const rocks::usize resolution = settings.brickPoolResolution;
+    const rocks::usize texels = resolution * resolution * resolution;
+    const bool ready =
+        voxel.directRadiance.Size() == texels * 8 && voxel.radiance.Size() == texels * 8;
+    check(ready, "scene V bounce radiance reads back");
+    if (!ready) {
+        return;
+    }
+
+    const rocks::render::VoxelOpacitySource source{
+        settings, voxel.pageTable.View(), voxel.atlas.View(),
+        rocks::Span<const rocks::IntVec3>(voxel.origins, settings.levels)};
+    const rocks::render::VoxelMaterialSource material{voxel.albedo.View(), voxel.normal.View(),
+                                                      voxel.emissive.View()};
+    const rocks::int32 pages = static_cast<rocks::int32>(settings.pagesPerAxis);
+    rocks::uint32 compared = 0;
+    rocks::uint32 mismatches = 0;
+    rocks::uint32 added = 0;
+    rocks::uint32 dimmer = 0;
+    double largest = 0.0;
+    const auto wrap = [pages](rocks::int32 value) noexcept {
+        const rocks::int32 r = value % pages;
+        return r < 0 ? r + pages : r;
+    };
+    for (rocks::uint32 level = 0; level < settings.levels; ++level) {
+        const rocks::IntVec3 origin = voxel.origins[level];
+        for (rocks::int32 z = 0; z < pages; ++z) {
+            for (rocks::int32 y = 0; y < pages; ++y) {
+                for (rocks::int32 x = 0; x < pages; ++x) {
+                    const rocks::IntVec3 page(origin.x + x, origin.y + y, origin.z + z);
+                    const rocks::usize slot =
+                        ((static_cast<rocks::usize>(level) * pages + wrap(page.z)) * pages +
+                         wrap(page.y)) *
+                            pages +
+                        wrap(page.x);
+                    const rocks::uint32 brick = voxel.pageTable[slot];
+                    if (brick == rocks::render::VoxelNoBrick) {
+                        continue;
+                    }
+
+                    const rocks::IntVec3 brickOrigin =
+                        rocks::render::VoxelBrickOrigin(settings, brick);
+                    for (rocks::uint32 index = 0; index < 4096; ++index) {
+                        const rocks::IntVec3 cell(index % 16, (index / 16) % 16, index / 256);
+                        const rocks::usize texel =
+                            ((static_cast<rocks::usize>(brickOrigin.z + cell.z) * resolution +
+                              (brickOrigin.y + cell.y)) *
+                                 resolution +
+                             (brickOrigin.x + cell.x));
+                        if (voxel.atlas[texel * 4] == 0) {
+                            continue;
+                        }
+
+                        const rocks::Vec3d expected = rocks::render::BounceVoxelRadianceReference(
+                            source, material, voxel.directRadiance.View(),
+                            voxel.directRadiance.View(), level, page, brick, cell);
+                        const double reference[3] = {expected.x, expected.y, expected.z};
+                        bool same = true;
+                        bool grew = false;
+                        for (int channel = 0; channel < 3; ++channel) {
+                            const double gpu =
+                                VoxelSceneHalfAt(voxel.radiance, texel * 4 + channel);
+                            const double direct =
+                                VoxelSceneHalfAt(voxel.directRadiance, texel * 4 + channel);
+                            const double error = rocks::math::Abs(gpu - reference[channel]);
+                            largest = rocks::math::Max(largest, error);
+                            same = same && error <= VoxelSceneRadianceAbsolute +
+                                                        VoxelSceneRadianceRelative *
+                                                            rocks::math::Abs(reference[channel]);
+                            grew = grew || gpu > direct + VoxelSceneRadianceAbsolute;
+                            dimmer += gpu < direct - VoxelSceneRadianceAbsolute ? 1u : 0u;
+                        }
+
+                        ++compared;
+                        added += grew ? 1u : 0u;
+                        if (!same) {
+                            if (mismatches < VoxelScenePrinted) {
+                                printf("    %s scene V bounce level %u cell (%d, %d, %d): gpu "
+                                       "(%.4f, %.4f, %.4f) expected (%.4f, %.4f, %.4f)\n",
+                                       label, level, cell.x, cell.y, cell.z,
+                                       VoxelSceneHalfAt(voxel.radiance, texel * 4),
+                                       VoxelSceneHalfAt(voxel.radiance, texel * 4 + 1),
+                                       VoxelSceneHalfAt(voxel.radiance, texel * 4 + 2),
+                                       reference[0], reference[1], reference[2]);
+                            }
+
+                            ++mismatches;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    printf("    %s scene V voxel bounce: compared %u, added %u, dimmer channels %u, mismatches "
+           "%u, largest %.4f\n",
+           label, compared, added, dimmer, mismatches, largest);
+    check(compared > 0 && mismatches <= static_cast<rocks::uint32>(
+                                            compared * VoxelSceneRadianceMismatchFraction),
+          "scene V voxel bounce matches the CPU propagation reference");
+    check(dimmer == 0 && added >= VoxelSceneMinLitVoxels,
+          "scene V voxel bounce only adds indirect radiance");
+}
+
 } // namespace
 
 void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadback& withGi,
@@ -590,6 +703,9 @@ void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadba
 
     CheckVoxelMaterialAtlases(label, run, run.voxel[VoxelSceneDeferredPath], check);
     CheckVoxelRadiance(label, run, run.voxel[VoxelSceneDeferredPath], check);
+    if (run.voxelSettings.bounces >= 2) {
+        CheckVoxelBounce(label, run, run.voxel[VoxelSceneDeferredPath], check);
+    }
     CheckVoxelIrradiance(label, run, VoxelSceneForwardPath, check);
     CheckVoxelIrradiance(label, run, VoxelSceneDeferredPath, check);
 

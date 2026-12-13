@@ -538,8 +538,10 @@ public:
         RenderHandle pageTable;
         // 재질 atlas 셋(albedo·법선·emissive — 36.4b절 VC4a, 재질 voxel화가 없으면 null)이다.
         RenderHandle materialAtlases[VoxelMaterialAtlasCount];
-        // radiance atlas(RGBA16Float — 36.4b절 VC4b, 주입이 없으면 null)다.
+        // radiance atlas(RGBA16Float — 36.4b절 VC4b, 주입이 없으면 null — 전파가 있으면 마지막
+        // bounce)와 직접 주입 R₀(36.4c절 VC5 — 전파가 있을 때만)다.
         RenderHandle radianceAtlas;
+        RenderHandle directRadianceAtlas;
         const VoxelClipmap* clipmap = nullptr;
         Span<const VoxelPageUpdate> updates;
         uint64 sectionCount = 0;
@@ -1204,6 +1206,7 @@ private:
     // 직접광 주입 CS(36.4b절 VC4b)와 묶기 실패 수다.
     VoxelInjectShaders voxelInject_;
     bool voxelInjectOpen_ = false;
+    bool voxelBounceMissingReported_ = false;
     uint32 voxelInjectBindFailures_ = 0;
     uint32 voxelGatherBindFailures_ = 0;
     bool voxelMaterialMissingReported_ = false;

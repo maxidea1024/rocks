@@ -110,6 +110,8 @@ struct VoxelConeTracingViewState {
     // 마지막 프레임 radiance atlas(36.4b절 VC4b — 매 프레임 새로 주입해 export, 직전 것은
     // retire)다.
     RenderHandle radianceAtlas;
+    // 전파가 있으면 그 프레임 직접 주입 radiance R₀(36.4c절 VC5 — 시험 readback)다.
+    RenderHandle directRadianceAtlas;
     // 이번 프레임 clipmap 갱신에 쓴 카메라 위치(translated world 원점 — 주입·추적이 같이 쓴다)다.
     Vec3d camera;
     Array<VoxelRowState> rows;
@@ -159,6 +161,9 @@ AddVoxelGatherMaterialPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
 struct VoxelInjectShaders {
     uint32 entry = NoShaderSetEntry;
     UniquePtr<ShaderResourceMap> resources;
+    // bounce 전파 CS(36.4c절 VC5 — 같은 원문, 없으면 NoShaderSetEntry)다.
+    uint32 bounceEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> bounceResources;
 };
 
 // 주입할 brick 하나다(단계·world 페이지·atlas brick 번호).
@@ -180,6 +185,9 @@ struct VoxelInjectInputs {
     Span<const VoxelInjectLight> lights;
     Span<const VoxelInjectBrick> bricks;
     uint32* bindFailures = nullptr;
+    // bounce 전파(36.4c절 VC5)면 직접 주입 radiance R₀와 직전 radiance를 준다(주입이면 null).
+    GraphTexture directRadiance;
+    GraphTexture previousRadiance;
 };
 
 // 엔진 집합에서 직접광 주입 CS를 연다. 실패: 셰이더가 없음 NotFound — 로그 없음, 자원 지도 실패 —
