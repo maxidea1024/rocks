@@ -85,10 +85,18 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
         return set;
     }
 
+    // 시각화 컴포넌트의 접점이다(39.5e절 RS13d2c — 연결이 없으면 AddVisualizer가 null handle).
+    if (auto set = world.SetRenderVisualizerScene(this); !set) {
+        (void)world.SetRenderLightScene(nullptr);
+        world_ = nullptr;
+        return set;
+    }
+
     // 엔진 연결은 Initialize에서만 찾을 수 있다(조회 창 — Deinitialize에서는 닫혀 있다).
     if (auto* engine = GetEngineSubsystem<RenderSceneEngineSubsystem>(world)) {
         if (auto attached = AttachConnection(engine->Connection()); !attached) {
             (void)world.SetRenderLightScene(nullptr);
+            (void)world.SetRenderVisualizerScene(nullptr);
             world_ = nullptr;
             return attached;
         }
@@ -100,6 +108,7 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
 void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
     (void)AttachConnection(nullptr);
     (void)world.SetRenderLightScene(nullptr);
+    (void)world.SetRenderVisualizerScene(nullptr);
     world_ = nullptr;
 }
 

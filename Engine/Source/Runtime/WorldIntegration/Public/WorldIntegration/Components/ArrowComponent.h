@@ -6,7 +6,7 @@
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
 #include <World/Primitives/PrimitiveComponent.h>
-#include <WorldIntegration/Rendering/RenderVisualizerSlot.h>
+#include <World/Primitives/RenderVisualizerSlot.h>
 
 namespace rocks {
 

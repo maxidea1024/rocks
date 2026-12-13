@@ -21,6 +21,10 @@ public:
     explicit BoxComponent(Allocator& allocator) noexcept : ShapeComponent(allocator) {
     }
 
+    RenderVisualizerKind VisualizerKind() const noexcept override {
+        return RenderVisualizerKind::Box;
+    }
+
     const Vec3d& UnscaledBoxExtent() const noexcept {
         return boxExtent_;
     }

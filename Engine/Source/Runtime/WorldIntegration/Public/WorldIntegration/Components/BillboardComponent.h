@@ -7,7 +7,7 @@
 #include <Object/SoftObjectRef.h>
 #include <Texture/Texture.h>
 #include <World/Primitives/PrimitiveComponent.h>
-#include <WorldIntegration/Rendering/RenderVisualizerSlot.h>
+#include <World/Primitives/RenderVisualizerSlot.h>
 
 namespace rocks {
 

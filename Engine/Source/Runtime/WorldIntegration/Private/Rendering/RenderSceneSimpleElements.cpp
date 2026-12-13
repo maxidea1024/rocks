@@ -6,7 +6,14 @@
 #include <Platform/Memory.h>
 #include <World/Component.generated.h>
 #include <World/Debug/LineBatchSubsystem.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/CapsuleComponent.generated.h>
+#include <World/Primitives/CapsuleComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/ShapeComponent.generated.h>
+#include <World/Primitives/SphereComponent.generated.h>
+#include <World/Primitives/SphereComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ArrowComponent.generated.h>
@@ -16,7 +23,6 @@
 #include <WorldIntegration/Components/DrawFrustumComponent.generated.h>
 #include <WorldIntegration/Components/DrawFrustumComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
-#include <WorldIntegration/Rendering/RenderVisualizerSlot.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 
 // 렌더 장면의 단순 요소다(Docs/Design/Renderer 39.5d절 RS13d1 World 디버그 그리기, 39.5e절 RS13d2
@@ -37,6 +43,12 @@ constexpr uint32 VisualizerArrowShaftSides = 16;
 constexpr double VisualizerConeAngleMargin = 0.01;
 // 절두체 꼭짓점 수다.
 constexpr uint32 VisualizerFrustumCorners = 8;
+// 모양 원 변 수: 반경 / 4를 [16, 64]로 자른다(UE Sphere·Capsule proxy).
+constexpr double VisualizerShapeSideLength = 4.0;
+constexpr int32 VisualizerShapeMinSides = 16;
+constexpr int32 VisualizerShapeMaxSides = 64;
+// capsule 원기둥 세로 선 수다(UE DrawWireCapsule NumCylinderLines).
+constexpr int32 VisualizerCapsuleCylinderLines = 4;
 
 uint32 VisualizerPacked(Color color) noexcept {
     return render::RenderSimpleColor(color.r, color.g, color.b, color.a);
@@ -227,39 +239,147 @@ render::RenderSimpleSprite VisualizerBillboardSprite(const BillboardComponent& b
     return sprite;
 }
 
+// 원·반원 선이다(UE DrawCircle·DrawHalfCircle — PrimitiveDrawingUtils.cpp:1074, 1223). 반원은
+// 변마다 π/sides다.
+void VisualizerArc(Array<render::RenderSimpleLine>& out, const Vec3d& base, const Vec3d& x,
+                   const Vec3d& y, double radius, int32 sides, double span, uint32 color,
+                   float thickness, bool& ok) noexcept {
+    const double step = span / sides;
+    Vec3d last = base + x * radius;
+    for (int32 side = 0; side < sides; ++side) {
+        const double angle = step * (side + 1);
+        const Vec3d vertex = base + (x * math::Cos(angle) + y * math::Sin(angle)) * radius;
+        ok = ok && out.TryPushBack(render::RenderSimpleLine{last, vertex, color, thickness}).IsOk();
+        last = vertex;
+    }
+}
+
+// 모양 원 변 수다(UE FMath::Clamp<int32>(Radius / 4, 16, 64)).
+int32 VisualizerShapeSides(double radius) noexcept {
+    return math::Clamp(static_cast<int32>(radius / VisualizerShapeSideLength),
+                       VisualizerShapeMinSides, VisualizerShapeMaxSides);
+}
+
+Vec3d VisualizerUnitAxis(const Mat4d& matrix, int axis) noexcept {
+    return matrix.GetScaledAxis(axis).NormalizedOr(Vec3d());
+}
+
+// 모양 선(UE DrawOrientedWireBox·원 셋·DrawWireCapsule)이다. 오류: 할당 실패.
+Result<void> VisualizerAppendShape(World& world, ObjectHandle component, RenderVisualizerKind kind,
+                                   Array<render::RenderSimpleLine>& out) noexcept {
+    bool ok = true;
+    const auto common = [&](const ShapeComponent& shape, uint32& color, float& thickness) noexcept {
+        color = VisualizerPacked(shape.ShapeColor());
+        thickness = shape.LineThickness();
+        return shape.IsVisible();
+    };
+    if (kind == RenderVisualizerKind::Box) {
+        (void)world.With<BoxComponent>(component, [&](BoxComponent& box) noexcept {
+            uint32 color = 0;
+            float thickness = 0.0f;
+            if (!common(box, color, thickness)) {
+                return;
+            }
+
+            const Mat4d matrix = box.WorldMatrix();
+            const Vec3d extent = box.UnscaledBoxExtent();
+            const Vec3d bounds[2] = {-extent, extent};
+            const auto edge = [&](const Vec3d& p, const Vec3d& q) noexcept {
+                ok = ok && out.TryPushBack(render::RenderSimpleLine{matrix.TransformPoint(p),
+                                                                    matrix.TransformPoint(q), color,
+                                                                    thickness})
+                               .IsOk();
+            };
+            for (int32 i = 0; i < 2; ++i) {
+                for (int32 j = 0; j < 2; ++j) {
+                    edge(Vec3d(bounds[i].x, bounds[j].y, bounds[0].z),
+                         Vec3d(bounds[i].x, bounds[j].y, bounds[1].z));
+                    edge(Vec3d(bounds[0].x, bounds[i].y, bounds[j].z),
+                         Vec3d(bounds[1].x, bounds[i].y, bounds[j].z));
+                    edge(Vec3d(bounds[j].x, bounds[0].y, bounds[i].z),
+                         Vec3d(bounds[j].x, bounds[1].y, bounds[i].z));
+                }
+            }
+        });
+    } else if (kind == RenderVisualizerKind::Sphere) {
+        (void)world.With<SphereComponent>(component, [&](SphereComponent& sphere) noexcept {
+            uint32 color = 0;
+            float thickness = 0.0f;
+            if (!common(sphere, color, thickness)) {
+                return;
+            }
+
+            const Mat4d matrix = sphere.WorldMatrix();
+            const double minScale = math::Min(
+                matrix.GetScaledAxis(0).Length(),
+                math::Min(matrix.GetScaledAxis(1).Length(), matrix.GetScaledAxis(2).Length()));
+            const Vec3d x = VisualizerUnitAxis(matrix, 0) * minScale;
+            const Vec3d y = VisualizerUnitAxis(matrix, 1) * minScale;
+            const Vec3d z = VisualizerUnitAxis(matrix, 2) * minScale;
+            const Vec3d origin = matrix.TransformPoint(Vec3d());
+            const double radius = sphere.UnscaledSphereRadius();
+            const int32 sides = VisualizerShapeSides(radius);
+            VisualizerArc(out, origin, x, y, radius, sides, math::TwoPi<double>, color, thickness,
+                          ok);
+            VisualizerArc(out, origin, x, z, radius, sides, math::TwoPi<double>, color, thickness,
+                          ok);
+            VisualizerArc(out, origin, y, z, radius, sides, math::TwoPi<double>, color, thickness,
+                          ok);
+        });
+    } else if (kind == RenderVisualizerKind::Capsule) {
+        (void)world.With<CapsuleComponent>(component, [&](CapsuleComponent& capsule) noexcept {
+            uint32 color = 0;
+            float thickness = 0.0f;
+            if (!common(capsule, color, thickness)) {
+                return;
+            }
+
+            const Mat4d matrix = capsule.WorldMatrix();
+            const Vec3d x = VisualizerUnitAxis(matrix, 0);
+            const Vec3d y = VisualizerUnitAxis(matrix, 1);
+            const Vec3d z = VisualizerUnitAxis(matrix, 2);
+            const Vec3d origin = matrix.TransformPoint(Vec3d());
+            const double scaledRadius = capsule.ScaledCapsuleRadius();
+            const int32 sides = VisualizerShapeSides(scaledRadius);
+            // UE DrawWireCapsule: 단위 축이라 반경·반 높이는 그대로, 반경은 반 높이로 자르고 원기둥
+            // 반 높이 = 반 높이 − 반경이다.
+            double halfHeight = capsule.ScaledCapsuleHalfHeight();
+            const double radius = math::Clamp(scaledRadius, 0.0, halfHeight);
+            halfHeight = math::Max(0.0, halfHeight - radius);
+            const Vec3d top = origin + z * halfHeight;
+            const Vec3d bottom = origin - z * halfHeight;
+            const double half = math::Pi<double>;
+            VisualizerArc(out, top, x, y, radius, sides, math::TwoPi<double>, color, thickness, ok);
+            VisualizerArc(out, bottom, x, y, radius, sides, math::TwoPi<double>, color, thickness,
+                          ok);
+            VisualizerArc(out, top, y, z, radius, sides / 2, half, color, thickness, ok);
+            VisualizerArc(out, top, x, z, radius, sides / 2, half, color, thickness, ok);
+            VisualizerArc(out, bottom, y, -z, radius, sides / 2, half, color, thickness, ok);
+            VisualizerArc(out, bottom, x, -z, radius, sides / 2, half, color, thickness, ok);
+            const double step = math::TwoPi<double> / VisualizerCapsuleCylinderLines;
+            Vec3d last = origin + x * radius;
+            for (int32 line = 0; line < VisualizerCapsuleCylinderLines; ++line) {
+                const double angle = step * (line + 1);
+                const Vec3d vertex =
+                    origin + (x * math::Cos(angle) + y * math::Sin(angle)) * radius;
+                ok = ok && out.TryPushBack(render::RenderSimpleLine{last - z * halfHeight,
+                                                                    last + z * halfHeight, color,
+                                                                    thickness})
+                               .IsOk();
+                last = vertex;
+            }
+        });
+    }
+
+    return ok ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
+}
+
 } // namespace
 
-Result<void> RenderVisualizerSlot::Create(World& world, ObjectHandle component,
-                                          RenderVisualizerKind kind) noexcept {
-    slot_ = SlotHandle{};
-    auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
-    if (scene == nullptr) {
-        return Result<void>::Success();
-    }
-
-    auto added = scene->AddVisualizer(component, kind);
-    if (!added) {
-        return Result<void>::Failure(added.Error());
-    }
-
-    slot_ = added.Value().slot;
-    return Result<void>::Success();
-}
-
-void RenderVisualizerSlot::Destroy(World* world) noexcept {
-    if (!slot_.IsNull() && world != nullptr) {
-        if (auto* scene = world->GetSubsystem<RenderSceneSubsystem>()) {
-            scene->RemoveVisualizer(RenderPrimitiveId{slot_});
-        }
-    }
-
-    slot_ = SlotHandle{};
-}
-
-Result<RenderPrimitiveId> RenderSceneSubsystem::AddVisualizer(ObjectHandle component,
-                                                              RenderVisualizerKind kind) noexcept {
+Result<SlotHandle> RenderSceneSubsystem::AddVisualizer(ObjectHandle component,
+                                                       RenderVisualizerKind kind) noexcept {
     if (connection_ == nullptr) {
-        return Result<RenderPrimitiveId>::Success(RenderPrimitiveId{});
+        return Result<SlotHandle>::Success(SlotHandle{});
     }
 
     uint32 index = 0;
@@ -268,7 +388,7 @@ Result<RenderPrimitiveId> RenderSceneSubsystem::AddVisualizer(ObjectHandle compo
         (void)freeVisualizers_.TryPopBack();
     } else {
         if (auto added = visualizers_.TryPushBack(Visualizer{}); !added) {
-            return Result<RenderPrimitiveId>::Failure(added.Error());
+            return Result<SlotHandle>::Failure(added.Error());
         }
 
         index = static_cast<uint32>(visualizers_.Size() - 1);
@@ -279,17 +399,16 @@ Result<RenderPrimitiveId> RenderSceneSubsystem::AddVisualizer(ObjectHandle compo
     visualizer.kind = kind;
     visualizer.live = true;
     ++visualizer.generation;
-    return Result<RenderPrimitiveId>::Success(
-        RenderPrimitiveId{SlotHandle{index, visualizer.generation}});
+    return Result<SlotHandle>::Success(SlotHandle{index, visualizer.generation});
 }
 
-void RenderSceneSubsystem::RemoveVisualizer(RenderPrimitiveId visualizer) noexcept {
-    if (visualizer.IsNull() || visualizer.slot.index >= visualizers_.Size()) {
+void RenderSceneSubsystem::RemoveVisualizer(SlotHandle visualizer) noexcept {
+    if (visualizer.IsNull() || visualizer.index >= visualizers_.Size()) {
         return;
     }
 
-    Visualizer& entry = visualizers_[visualizer.slot.index];
-    if (!entry.live || entry.generation != visualizer.slot.generation) {
+    Visualizer& entry = visualizers_[visualizer.index];
+    if (!entry.live || entry.generation != visualizer.generation) {
         return;
     }
 
@@ -297,7 +416,7 @@ void RenderSceneSubsystem::RemoveVisualizer(RenderPrimitiveId visualizer) noexce
     entry.live = false;
     entry.component = ObjectHandle{};
     // 빈 칸 목록 할당이 실패하면 그 칸은 다시 쓰지 않는다(새 칸을 늘린다 — 동작은 같다).
-    (void)freeVisualizers_.TryPushBack(visualizer.slot.index);
+    (void)freeVisualizers_.TryPushBack(visualizer.index);
 }
 
 uint32 RenderSceneSubsystem::LiveVisualizers() const noexcept {
@@ -403,6 +522,11 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
                                                          visualizerLines_);
                     }
                 });
+        } else if (visualizer.kind == RenderVisualizerKind::Box ||
+                   visualizer.kind == RenderVisualizerKind::Sphere ||
+                   visualizer.kind == RenderVisualizerKind::Capsule) {
+            result = VisualizerAppendShape(*world_, visualizer.component, visualizer.kind,
+                                           visualizerLines_);
         } else if (visualizer.kind == RenderVisualizerKind::Billboard) {
             (void)world_->With<BillboardComponent>(
                 visualizer.component, [&](BillboardComponent& billboard) noexcept {

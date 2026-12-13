@@ -24,6 +24,10 @@ public:
     explicit CapsuleComponent(Allocator& allocator) noexcept : ShapeComponent(allocator) {
     }
 
+    RenderVisualizerKind VisualizerKind() const noexcept override {
+        return RenderVisualizerKind::Capsule;
+    }
+
     float UnscaledCapsuleRadius() const noexcept {
         return capsuleRadius_;
     }

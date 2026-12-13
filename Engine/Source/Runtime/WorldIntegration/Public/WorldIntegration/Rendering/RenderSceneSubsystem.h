@@ -11,9 +11,9 @@
 #include <RenderData/ViewDesc.h>
 #include <RenderData/SceneChangeList.h>
 #include <World/Lights/RenderLightScene.h>
+#include <World/Primitives/RenderVisualizerScene.h>
 #include <World/World.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
-#include <WorldIntegration/Rendering/RenderVisualizerSlot.h>
 
 namespace rocks {
 
@@ -60,7 +60,8 @@ struct RenderPrimitiveId {
 //
 // 스레드: 게임 lane 전용이다.
 class ROCKS_WORLDINTEGRATION_API RenderSceneSubsystem final : public WorldSubsystem,
-                                                              public RenderLightScene {
+                                                              public RenderLightScene,
+                                                              public RenderVisualizerScene {
 public:
     explicit RenderSceneSubsystem(Allocator& allocator) noexcept;
     ~RenderSceneSubsystem() noexcept override;
@@ -106,12 +107,12 @@ public:
     Result<void> BuildSimpleElements(FrameArena& arena, const render::ViewDesc* view,
                                      Span<const render::RenderSimpleElementSet>& out) noexcept;
 
-    // --- 시각화 컴포넌트(39.5e절 RS13d2 — RenderVisualizerSlot이 부른다) ---
-    // 목록에 넣는다(연결이 없으면 null id). 오류: 할당 실패.
-    Result<RenderPrimitiveId> AddVisualizer(ObjectHandle component,
-                                            RenderVisualizerKind kind) noexcept;
-    // 목록에서 뺀다(모르는 id는 무동작).
-    void RemoveVisualizer(RenderPrimitiveId visualizer) noexcept;
+    // --- 시각화 컴포넌트(RenderVisualizerScene — 39.5e절 RS13d2, RenderVisualizerSlot이 부른다)
+    // --- 목록에 넣는다(연결이 없으면 null handle). 오류: 할당 실패.
+    Result<SlotHandle> AddVisualizer(ObjectHandle component,
+                                     RenderVisualizerKind kind) noexcept override;
+    // 목록에서 뺀다(모르는 handle은 무동작).
+    void RemoveVisualizer(SlotHandle visualizer) noexcept override;
     uint32 LiveVisualizers() const noexcept;
     // 마지막 BuildChanges가 받아들여졌는지다(참이면 실은 변경을 지운다).
     void Commit(bool accepted) noexcept;

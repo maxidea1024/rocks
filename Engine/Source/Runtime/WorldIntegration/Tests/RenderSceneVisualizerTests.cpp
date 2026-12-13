@@ -1,6 +1,13 @@
 #include "RenderSceneTestSupport.h"
 
 #include <Core/Math/MathUtility.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/CapsuleComponent.generated.h>
+#include <World/Primitives/CapsuleComponent.h>
+#include <World/Primitives/ShapeComponent.generated.h>
+#include <World/Primitives/SphereComponent.generated.h>
+#include <World/Primitives/SphereComponent.h>
 #include <WorldIntegration/Components/ArrowComponent.generated.h>
 #include <WorldIntegration/Components/BillboardComponent.generated.h>
 #include <WorldIntegration/Components/BillboardComponent.h>
@@ -169,6 +176,71 @@ TEST(WorldIntegration_RenderSceneSendsBillboard) {
     REQUIRE(rig.Frame(frame));
     CHECK(icon.users == 0);
     rig.connection->Commit(true);
+}
+
+// World 모양(39.5e절 RS13d2c): 기본 숨김은 없고, 보이면 Box 선 12(원점 ± extent), Sphere 원 셋 × 변
+// 16(반경 32), Capsule 원 둘 × 16 + 반원 넷 × 8 + 세로 넷(반경 34·반 높이 88)이다. 색은 모양 색,
+// 두께는 lineThickness다.
+template <typename Shape>
+usize ShapeLines(SceneRig& rig, ObjectHandle shape) noexcept {
+    World& world = *rig.world;
+    (void)world.With<Shape>(shape, [](Shape& value) noexcept { value.SetHiddenInGame(false); });
+    RenderSceneFrame frame;
+    usize lines = 0;
+    if (rig.Frame(frame) && frame.packets[0].simpleElements.Size() == 1) {
+        lines = frame.packets[0].simpleElements[0].lines.Size();
+    }
+
+    rig.connection->Commit(true);
+    (void)world.With<Shape>(shape, [](Shape& value) noexcept { value.SetHiddenInGame(true); });
+    return lines;
+}
+
+TEST(WorldIntegration_RenderSceneSendsShapes) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    World& world = *rig.world;
+    auto actor = world.SpawnActor<SceneActor>();
+    REQUIRE(actor);
+    auto box = world.AddComponent<BoxComponent>(actor.Value());
+    auto sphere = world.AddComponent<SphereComponent>(actor.Value());
+    auto capsule = world.AddComponent<CapsuleComponent>(actor.Value());
+    REQUIRE(box && sphere && capsule);
+    REQUIRE(rig.scene->LiveVisualizers() == 3);
+    REQUIRE(world.With<CapsuleComponent>(capsule.Value(), [](CapsuleComponent& value) noexcept {
+        REQUIRE(value.SetCapsuleRadius(34.0f));
+        REQUIRE(value.SetCapsuleHalfHeight(88.0f));
+    }));
+    REQUIRE(world.With<BoxComponent>(
+        box.Value(), [](BoxComponent& value) noexcept { REQUIRE(value.SetLineThickness(2.0f)); }));
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].simpleElements.IsEmpty());
+    rig.connection->Commit(true);
+
+    REQUIRE(world.With<BoxComponent>(
+        box.Value(), [](BoxComponent& value) noexcept { value.SetHiddenInGame(false); }));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+    const render::RenderSimpleElementSet& set = frame.packets[0].simpleElements[0];
+    REQUIRE(set.lines.Size() == 12);
+    double maxX = 0.0;
+    for (const render::RenderSimpleLine& line : set.lines) {
+        maxX = math::Max(maxX, math::Max(math::Abs(line.start.x), math::Abs(line.end.x)));
+        CHECK(line.thickness == 2.0f);
+    }
+
+    CHECK(math::Abs(maxX - BoxComponent::DefaultBoxHalfExtent) <= VisualizerTolerance);
+    const Color shapeColor = ShapeComponent::DefaultShapeColor;
+    CHECK(set.lines[0].color ==
+          render::RenderSimpleColor(shapeColor.r, shapeColor.g, shapeColor.b, shapeColor.a));
+    rig.connection->Commit(true);
+    REQUIRE(world.With<BoxComponent>(
+        box.Value(), [](BoxComponent& value) noexcept { value.SetHiddenInGame(true); }));
+
+    CHECK(ShapeLines<SphereComponent>(rig, sphere.Value()) == 3 * 16);
+    CHECK(ShapeLines<CapsuleComponent>(rig, capsule.Value()) == 2 * 16 + 4 * 8 + 4);
 }
 
 // 편집 World는 hiddenInGame이어도 보이고 편집 수집(PC9a)이다.
