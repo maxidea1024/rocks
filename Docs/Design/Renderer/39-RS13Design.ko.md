@@ -1,0 +1,63 @@
+# 렌더러(Renderer) 설계 — 39. RS13 설계(디버그·편집 표시)
+
+[목차](README.ko.md)
+
+## 39. RS13 설계(2026-12-13, 개정 332)
+
+17절 RS13 행(디버그·편집 표시 — 4.2절 결정 CD12·CR23, PC9a·PC9b 11절)의 세부다. 단계마다 구현 전에 세부 절을 덧붙인다.
+
+경로 약어: **UR/** = `Engine/Source/Runtime/Renderer/Private`, **UE/** = `Engine/Source/Runtime/Engine`(UE 5.8 로컬 클론).
+
+### 39.1 근거(UE 5.8)
+
+- **수집.** view마다 단순 요소 수집 셋이 있다: 일반 `SimpleElementCollector`, 편집 `EditorSimpleElementCollector`, 디버그 `DebugSimpleElementCollector`(UR/SceneRendering.h:1398–1405). 수집은 선·두꺼운 선·점·sprite를 깊이 그룹별 `FBatchedElements` 둘(World → `BatchedElements`, Foreground → `TopBatchedElements`)에 쌓는다(UE/Public/SceneManagement.h:1300–1432).
+- **수집 경로.** line batch proxy는 디버그 그리기 빌드(`UE_ENABLE_DEBUG_DRAWING` = Shipping·Test가 아니거나 에디터 — UE/Public/EngineDefines.h:15)면 디버그 수집, 아니면 일반 수집에 그린다(UE/Private/Components/LineBatchComponent.cpp:70–75). 에디터 합성 proxy(billboard·arrow·frustum)는 에디터의 게임 아닌 view에서만 편집 수집이다(UE/Private/PrimitiveSceneProxy.cpp:1001–1004). proxy는 모두 동적이라 매 프레임 다시 모은다.
+- **일반 수집(모든 빌드).** base pass가 깊이 그룹마다 불투명 단순 요소로 그린다(UR/BasePassRendering.cpp:1211, 1279). Foreground는 깊이를 지우지 않고 먼저 `Always` + 깊이 쓰기, 다시 보통 깊이 시험으로 그린다(:1290–1306). depth prepass에도 두 그룹이 들어간다(UR/DepthRendering.cpp:454–455).
+- **합성 자리.** `EPass` 순서는 Tonemap → FXAA → … → EditorPrimitive → DebugPrimitive → … → PrimaryUpscale이다(UR/PostProcess/PostProcessing.cpp:507–550). 합성은 tone map·FXAA 뒤라 표시 색이 그것들의 영향을 받지 않는다.
+- **디버그 합성.** 장면 깊이를 출력 해상도로 올린 사본이 쓰인다(TAA·TSR면 시간 upscale). World는 입력 장면 색 위에 `DepthNearOrEqual`, Foreground는 지운 별도 색·깊이에 `Always`로 그린 뒤 합성한다(UR/PostProcess/PostProcessCompositeDebugPrimitives.cpp:49–167).
+- **편집 합성.** 깊이 사본(`PopulateDepthPass`)에 World를 `DepthNearOrEqual`로, Foreground를 두 번(`Always`, 깊이 시험) 그린다. 전체 화면 합성이 장면 깊이에 가려진 부분을 dither·어둡게 섞는다(UR/PostProcess/PostProcessCompositeEditorPrimitives.cpp:39–181, 405–491; PostProcessCompositePrimitives.usf:305–310, 478–497). MSAA는 기본 4(`r.MSAA.CompositingSampleCount`)다.
+- **sprite.** billboard는 메시 배치가 아니라 `DrawSprite`(masked 사각형)다(UE/Private/Components/BillboardComponent.cpp:185–196). 사각형은 CPU에서 카메라를 보게 만든다(UE/Private/BatchedElements.cpp:1302–1400). 두꺼운 선도 CPU 사각형이다(:974–1030).
+
+### 39.2 Rocks 설계(결정 — 권장안)
+
+- **4.2절 바로잡음 — 인스턴스 종류 대신 프레임 단순 요소.** 4.2절은 "디버그 선 묶음"·"아이콘 sprite" 장면 인스턴스 종류를 두기로 했다. 그러나 UE의 해당 proxy는 모두 동적이라 매 프레임 다시 모으고(39.1절), 장면 상주 표현은 갱신·제거 규칙만 늘린다. 그래서 단순 요소는 `RendererFramePacket`에 프레임마다 싣는 집합(`RenderSimpleElementSet`)이고 장면 상태가 아니다. 지속 선(UE `WorldPersistent`)은 보내는 쪽(World line batcher)이 매 프레임 다시 싣는다.
+- **집합.** 집합 하나 = (수집 `Normal`·`Debug`·`Editor`, 깊이 그룹 `World`·`Foreground`, 대상 view — 모든 view 또는 view id 하나, 선·점·sprite 목록)다.
+  - 선: 끝점 둘(world cm, double), 색(sRGB 8비트 RGBA — UE `FColor`), 두께(화면 픽셀, 0이면 1픽셀 선 primitive)다.
+  - 점: 위치, 색, 크기(화면 픽셀 — 정사각형)다.
+  - sprite(RS13c): 위치, 텍스처, UV 사각형, 크기(화면 픽셀), 색, masked 기준값이다.
+  - 상한은 렌더러 설정(정점 수)이고, 넘으면 뒤 요소를 그리지 않고 Warning 한 번이다(조용히 자르지 않는다).
+- **정점 만들기(CPU, view마다).** 렌더러가 view마다 카메라 상대(translated world) float 정점으로 바꾼다. 1픽셀 선은 `LineList`, 두꺼운 선·점·sprite는 화면 공간에서 펼친 사각형 삼각형이다(UE와 같다 — 깊이는 끝점 깊이를 쓴다). 결과는 그래프 업로드 버퍼다.
+- **세 경로.**
+  - **일반(모든 빌드, 두 렌더 경로).** 불투명 장면 다음(Forward+ base pass 끝·Deferred 조명 뒤), 투명 앞에 장면 색·장면 깊이로 그린다: World는 깊이 시험·쓰기, Foreground는 `Always` + 깊이 쓰기 다음 보통 깊이 시험(UE 순서). 색은 sRGB → 선형으로 바꿔 장면 색에 쓴다(tone map을 받는다 — UE 일반 경로와 같다).
+    - UE와 다른 점(주의만): depth prepass·GBuffer에 넣지 않는다. 단순 요소는 unlit이라 화면 결과가 같다. HZB·velocity·SSAO 입력에서 빠진다.
+  - **디버그(PC9b — 디버그 그리기 빌드만).** 디버그 그리기 빌드는 Shipping이 아닌 구성 또는 에디터다(렌더러 컴파일 정의 `ROCKS_RENDER_DEBUG_DRAWING`). FXAA 뒤 출력 해상도 pass다.
+    - 깊이 사본 준비: 장면 깊이를 출력 해상도로 최근접 표본 복사한다(render size ≠ 출력 size면 올린다 — TAA 시간 upscale은 하지 않는다, 주의). GLES는 attachment를 표본으로 읽을 수 없어 사본이 필요하다(RS-T23과 같은 까닭).
+    - 그리기: World는 사본에 깊이 시험(쓰기 없음), Foreground는 `Always`로 출력 대상에 바로 그린다.
+    - 색은 그 대상의 부호화 그대로 쓴다(display sRGB 대상이면 선형 값, LDR 부호화 대상이면 sRGB 값 — 결과 표시 색이 입력 sRGB와 같다).
+    - Shipping은 디버그 집합을 일반 경로로 그린다(UE처럼 처리기를 빼지 않는다).
+  - **편집(PC9a — 에디터 view만).** `ViewDesc::editorView`가 참인 view만이다(아니면 PC9a가 frame graph에 없다 — 17절 (c)). 디버그와 같이 그리되 World의 가려진 부분을 버리지 않고 어둡게(0.5) dither(2×2)로 그린다(UE 합성 셰이더의 가림 표시). PC9a가 PC9b 앞이다(UE 순서).
+- **MSAA.** 합성은 표본 1이다(UE 기본 4는 후속 — 주의만). 선 가장자리는 계단이다.
+- **빈 경우.** 집합이 없으면 pass를 더하지 않는다(PostChain 마지막 단계가 그대로 display를 쓴다).
+
+### 39.3 나눔
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| RS13a | 단순 요소 API(`RenderSimpleElementSet` — 선·점, 수집·깊이 그룹·view), view별 정점 만들기, 일반 경로 pass(두 렌더 경로), 시험 장면 X(가림·Foreground·두께) | — |
+| RS13b | PC9b·PC9a 합성(깊이 사본·upscale, 대상 부호화, editorView, `ROCKS_RENDER_DEBUG_DRAWING`), 같은 선 집합의 일반 경로·PC9b 가림 결과 대조, 표시 색 정확성 | RS13a |
+| RS13c | sprite(텍스처·masked·UV — 일반·합성 경로) | RS13b |
+| RS13d | World 디버그 그리기 API(line batcher — 일시·지속·Foreground), WorldIntegration packet 연결, 컴포넌트 최소(Arrow·Billboard·DrawFrustum — 컴포넌트 카탈로그 CR23) | RS13c |
+
+### 39.4 완료 기준(17절 RS13 행)
+
+- (a) World는 장면 깊이로 가려지고 Foreground는 늘 위다.
+- (b) 디버그 그리기 빌드(PC9b)와 Shipping(일반 경로)이 같은 선 집합을 그린다(가림 결과 대조).
+- (c) 에디터 view가 아니면 PC9a가 frame graph에 없다.
+- (d) 합성 표시 색이 tone map·FXAA 영향을 받지 않는다(입력 sRGB와 출력 같음).
+- (e) 형식 넷(D3D12·D3D11·OpenGL ES·Vulkan software)에서 CPU 참조 대조. 선 래스터는 장치마다 끝 픽셀이 다를 수 있어 기준은 선 중심 표본 픽셀과 가림 판정이다(기준 영상 대신 — 결정적 대조).
+
+### 39.5 단계 세부
+
+#### 39.5a RS13a 세부
+
+(구현 전에 덧붙인다.)
