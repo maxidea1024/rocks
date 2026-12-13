@@ -2,7 +2,7 @@
 #include "../Private/Sequence.h"
 
 #include <cassert>
-#include <cmath>
+#include <math.h>
 
 void CheckSequence() {
     using namespace breakwater;
@@ -16,6 +16,8 @@ void CheckSequence() {
     assert(!rig.Playing() && !rig.Cut() && rig.Aperture() == 1);
     const Shot end = CameraAt(Duration);
     assert(rig.View().yaw == end.yaw && rig.View().forward == end.forward);
+    rig.Fly(0, 0, 0, 0, 0);
+    assert(rig.View().yaw == end.yaw && rig.View().pitch == end.pitch);
     rig.Fly(10, 0, 0, 0, 100);
     rig.Advance(5);
     assert(rig.View().height == end.height + 100 && rig.Aperture() == 1);
@@ -34,10 +36,10 @@ void CheckSequence() {
         const double time = i / 120.0;
         const Shot shot = CameraAt(time);
         assert(shot.height >= 160 && shot.fov >= 70 && shot.fov < 100);
-        assert(std::abs(shot.yaw - previous.yaw) < 0.75);
-        assert(std::abs(shot.forward - previous.forward) < 5);
-        if (std::abs(shot.forward) < 120) {
-            assert(std::abs(shot.right - 1350) < 150 && shot.height < 400);
+        assert(fabs(shot.yaw - previous.yaw) < 0.75);
+        assert(fabs(shot.forward - previous.forward) < 5);
+        if (fabs(shot.forward) < 120) {
+            assert(fabs(shot.right - 1350) < 150 && shot.height < 400);
         }
 
         if (time >= Hall && time <= OpenHall) {

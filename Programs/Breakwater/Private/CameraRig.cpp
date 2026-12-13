@@ -33,7 +33,10 @@ void CameraRig::Fly(double yawDegrees, double pitchDegrees, double forwardCm, do
 
     constexpr double PitchLimit = 89.0;
     constexpr double RadiansPerDegree = 0.017453292519943295;
-    view_.yaw = remainder(view_.yaw + yawDegrees, 360.0);
+    if (yawDegrees != 0) {
+        view_.yaw = remainder(view_.yaw + yawDegrees, 360.0);
+    }
+
     view_.pitch = fmax(-PitchLimit, fmin(PitchLimit, view_.pitch + pitchDegrees));
 
     // 앞뒤는 시선 방향, 좌우는 수평, 승강은 월드 Z다.
