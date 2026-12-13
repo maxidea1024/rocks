@@ -110,4 +110,40 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 
 ### 40.5 단계 세부
 
-(단계마다 구현 전에 덧붙인다.)
+#### 40.5a VF1 세부(개정 348)
+
+- **안개 데이터.** `RenderHeightFogDesc`에 볼륨 안개 값을 더한다(UE `FExponentialHeightFogSceneInfo` 변환 — R/SceneCore.cpp:404–430).
+  - `volumetricFogScatteringDistribution`: g, [−0.99, 0.99]로 자른다.
+  - `volumetricFogAlbedo`: 선형. sRGB Color를 decode한다 — UE `FLinearColor(FColor)`.
+  - `volumetricFogEmissive`: 선형 × 1e-4. UE `r.SupportExpFogMatchesVolumetricFog` 0의 배율이다. 맞춤 모드는 없다(주의).
+  - `volumetricFogExtinctionScale`.
+  - `volumetricFogDistance`: max(시작 + view 거리, 0) — 원평면.
+  - `volumetricFogStartDistance`.
+  - `volumetricFogNearFadeInDistanceInv`: 근접 fade 거리 > 0이면 1/거리, 아니면 1e8.
+  - `volumetricFogStaticLightingScatteringIntensity`: 데이터만 둔다. Rocks에 정적 GI 볼륨이 없다.
+  - `overrideLightColorsWithFogInscatteringColors`.
+  - 읽기는 `RenderLightReader`(HeightFogSettings)다.
+- **광원 데이터.**
+  - `RenderLightDesc`에 `volumetricScatteringIntensity`(≥ 0, 기본 1)와 `castVolumetricShadow`를 더한다.
+  - `RenderSkyLightDesc`에 `volumetricScatteringIntensity`를 더한다.
+  - 값은 컴포넌트 `VolumetricScatteringIntensity`·`CastsVolumetricShadow`다(UE 기본: directional·sky는 그림자 참, local은 거짓 — 컴포넌트가 이미 그 기본값을 갖는다).
+- **GPU 광원 데이터 칸 10.** `ForwardLightFloat4Count`를 10에서 11로 올린다.
+  - 칸 10 = (volumetric 세기, 0, 0, 0)이다.
+  - 칸 5의 표지에 bit 2 `ForwardLightFlagVolumetricShadow`를 더한다.
+  - 셰이더 `DirectLighting.rsh`의 같은 상수도 11로 바꾼다. 형식 넷 회귀 확인이 필요하다.
+- **CVar.** `render.volumetric_fog`, `.grid_pixel_size`, `.grid_size_z`, `.depth_distribution_scale`, `.temporal_reprojection`, `.jitter`, `.history_weight`, `.history_miss_supersample_count`, `.inverse_squared_light_distance_bias_scale`, `.emissive`, `.conservative_depth`다(40.2절 값, Renderer 설정 파일).
+  - 범위: 크기 > 0, Z 1–256, 배율 > 0, 가중치 [0, 1), supersample {1, 4, 8, 16} — UE처럼 가까운 값으로 snap한다.
+- **격자.** `Renderer/VolumetricFogGrid.h`를 둔다.
+  - `VolumetricFogGridSize(renderSize, pixelSize, sizeZ, maxDimension)`: XY는 ceil(크기/pixel)이고, 3D 최대 크기를 넘으면 pixel 크기를 키운다(UE FroxelGridUtils).
+  - `VolumetricFogGridZParams(near, far, sizeZ, scale)`: (B, O, S)이고 근평면은 near + 9.5다.
+  - `ZSliceFromDepth`·`DepthFromZSlice`: CPU 식이다. 셰이더 짝은 VF2가 같은 식으로 둔다.
+  - 근평면 = max(view 근평면, 시작 거리), 원평면 = `volumetricFogDistance`다.
+- **경고.** 28.2절의 "볼륨 안개는 그리지 않는다" Warning은 VF2까지 둔다.
+- **시험.**
+  - 격자 크기: 1920×1080, 16 px → 120×68×64. 최대 크기 초과면 pixel을 키운다.
+  - Z 분포: 왕복 slice↔깊이, 근평면 slice 0, 원평면 slice = Z.
+  - 안개 데이터 읽기: g 자르기, albedo 선형, 발광 배율, 원평면 = 시작 + 거리, fade 역수.
+  - 광원 칸 10과 표지.
+  - CVar 기본값.
+
+(그 뒤 단계는 구현 전에 덧붙인다.)
