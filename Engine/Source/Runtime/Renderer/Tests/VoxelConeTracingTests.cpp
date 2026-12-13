@@ -1,4 +1,9 @@
 #include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/MatrixFactory.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/VoxelConeTracing.h>
@@ -175,6 +180,125 @@ TEST(VoxelConeTracing_BrickOverflow) {
     clipmap.TakeUpdates(2000, updates);
     CHECK(updates.Size() == 512 && clipmap.FreeBrickCount() == 0);
     CHECK(clipmap.BrickOverflow() == 1);
+}
+
+// 분리축 판정: 상자를 지나는 삼각형은 겹치고, 평면이 상자 밖이거나 모서리 축으로 떨어진 삼각형은
+// 겹치지 않으며, 면에 닿는 삼각형은 겹침이지만 경계 표지가 선다.
+TEST(VoxelConeTracing_TriangleBoxOverlap) {
+    const Vec3d center(0.5, 0.5, 0.5);
+    render::VoxelOverlap overlap = render::VoxelTriangleOverlapsBox(
+        Vec3d(-1.0, -1.0, 0.5), Vec3d(2.0, -1.0, 0.5), Vec3d(0.5, 2.0, 0.5), center, 0.5, 1.0e-4);
+    CHECK(overlap.overlaps && !overlap.ambiguous);
+    overlap = render::VoxelTriangleOverlapsBox(Vec3d(-1.0, -1.0, 1.5), Vec3d(2.0, -1.0, 1.5),
+                                               Vec3d(0.5, 2.0, 1.5), center, 0.5, 1.0e-4);
+    CHECK(!overlap.overlaps && !overlap.ambiguous);
+    // 모서리 쪽으로 비껴간 기운 삼각형(AABB는 상자와 겹치지만 모서리 축이 가른다)이다.
+    overlap = render::VoxelTriangleOverlapsBox(Vec3d(1.2, -0.5, 0.5), Vec3d(1.6, 0.1, 0.5),
+                                               Vec3d(1.6, -0.5, 0.5), center, 0.5, 1.0e-4);
+    CHECK(!overlap.overlaps);
+    overlap = render::VoxelTriangleOverlapsBox(Vec3d(-1.0, -1.0, 1.0), Vec3d(2.0, -1.0, 1.0),
+                                               Vec3d(0.5, 2.0, 1.0), center, 0.5, 1.0e-4);
+    CHECK(overlap.overlaps && overlap.ambiguous);
+}
+
+// brick 참조 voxel화: z = 3.5 평면의 큰 삼각형 둘(사각형)은 z 층 3의 voxel을 모두 채우고 다른 층은
+// 비운다.
+TEST(VoxelConeTracing_VoxelizeReference) {
+    SystemAllocator allocator;
+    const Vec3d quad[6] = {Vec3d(-1.0, -1.0, 3.5), Vec3d(17.0, -1.0, 3.5), Vec3d(17.0, 17.0, 3.5),
+                           Vec3d(-1.0, -1.0, 3.5), Vec3d(17.0, 17.0, 3.5), Vec3d(-1.0, 17.0, 3.5)};
+    Array<uint8> opacity(allocator);
+    Array<uint8> ambiguous(allocator);
+    REQUIRE(opacity.TryResize(4096) && ambiguous.TryResize(4096));
+    REQUIRE(render::ComputeVoxelizeReference(quad, 1.0e-4, opacity.View(), ambiguous.View()));
+    uint32 filled = 0;
+    bool onlyLayer3 = true;
+    for (usize index = 0; index < 4096; ++index) {
+        filled += opacity[index];
+        onlyLayer3 = onlyLayer3 && (opacity[index] == 0 || index / 256 == 3);
+    }
+
+    CHECK(filled == 256 && onlyLayer3);
+    CHECK(!render::ComputeVoxelizeReference(Span<const Vec3d>(quad, 4), 1.0e-4, opacity.View(),
+                                            ambiguous.View()));
+}
+
+// VC2b 보조(36.5절): local → brick voxel 행렬은 world 변환을 페이지 최소 모서리 기준·voxel 크기
+// 단위로 옮기고(큰 world 좌표에서도 값이 작다), brick 원점은 x 먼저 16 texel씩, 페이지 표는 점유
+// 페이지만 brick을 갖고 toroidal 칸 순서다, MarkPageDirty는 창 안 점유 페이지만, 배치 비교는
+// 예산·배율을 보지 않는다.
+TEST(VoxelConeTracing_GpuHelpers) {
+    const render::VoxelConeTracingSettings settings = SmallSettings();
+    // 크기 2·z축 90° 회전·큰 이동(2^30 cm)이다. 단계 1(voxel 20 cm, 페이지 320 cm)의 페이지 p.
+    const double far = 1073741824.0;
+    const Mat4d localToWorld = Mat4d::Scale(Vec3d(2.0, 2.0, 2.0)) *
+                               MakeRotation(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion()) *
+                               Mat4d::Translation(Vec3d(far + 100.0, 50.0, -30.0));
+    const IntVec3 page = render::VoxelPageOf(settings, 1, Vec3d(far + 100.0, 50.0, -30.0));
+    const render::VoxelLocalToVoxel rows =
+        render::ComputeVoxelLocalToVoxel(settings, 1, page, localToWorld);
+    const Vec3d points[] = {Vec3d(0.0, 0.0, 0.0), Vec3d(10.0, -5.0, 3.0), Vec3d(-7.0, 2.0, 9.0)};
+    bool same = true;
+    for (const Vec3d& point : points) {
+        const Vec3d world = localToWorld.TransformPoint(point);
+        const double pageSize = render::VoxelPageSizeOfLevel(settings, 1);
+        const Vec3d expected((world.x - page.x * pageSize) / 20.0,
+                             (world.y - page.y * pageSize) / 20.0,
+                             (world.z - page.z * pageSize) / 20.0);
+        const Vec4d p(point.x, point.y, point.z, 1.0);
+        const Vec3d actual(Dot(rows.rows[0], p), Dot(rows.rows[1], p), Dot(rows.rows[2], p));
+        same = same && math::Abs(actual.x - expected.x) < 1.0e-6 &&
+               math::Abs(actual.y - expected.y) < 1.0e-6 &&
+               math::Abs(actual.z - expected.z) < 1.0e-6;
+        // 페이지 안 점이라 brick 좌표는 [0, 16)이다.
+        same = same && actual.x >= 0.0 && actual.x < 16.0 && actual.y >= 0.0 && actual.y < 16.0 &&
+               actual.z >= 0.0 && actual.z < 16.0;
+    }
+
+    CHECK(same);
+
+    // pool 128 = 한 변 brick 8개.
+    CHECK(render::VoxelBrickOrigin(settings, 0) == IntVec3(0, 0, 0));
+    CHECK(render::VoxelBrickOrigin(settings, 9) == IntVec3(16, 16, 0));
+    CHECK(render::VoxelBrickOrigin(settings, 511) == IntVec3(112, 112, 112));
+
+    render::VoxelConeTracingSettings other = settings;
+    other.brickUpdatesPerFrame = 64;
+    other.emissiveMultiplier = 2.0f;
+    CHECK(render::SameVoxelClipmapLayout(settings, other));
+    other.pagesPerAxis = 6;
+    CHECK(!render::SameVoxelClipmapLayout(settings, other));
+
+    SystemAllocator allocator;
+    render::VoxelClipmap clipmap(allocator);
+    REQUIRE(clipmap.Configure(settings));
+    CHECK(clipmap.PageTableTexelCount() == 2 * 64);
+    const render::VoxelBounds occupied[] = {Box(10.0, 10.0, 10.0, 20.0, 20.0, 20.0)};
+    clipmap.Update(Vec3d(0.0, 0.0, 0.0), occupied);
+    Array<render::VoxelPageUpdate> updates(allocator);
+    clipmap.TakeUpdates(1, updates);
+    REQUIRE(updates.Size() == 1 && updates[0].level == 0);
+    Array<uint32> table(allocator);
+    REQUIRE(table.TryResize(clipmap.PageTableTexelCount()));
+    REQUIRE(clipmap.FillPageTable(table.View()));
+    // 페이지 (0, 0, 0)은 칸 0(toroidal — 0 mod 4)이고 brick 0, 단계 1 같은 페이지는 점유됐지만
+    // 아직 brick이 없다.
+    CHECK(table[0] == 0 && table[64] == render::VoxelNoBrick);
+    uint32 bricks = 0;
+    for (const uint32 texel : table) {
+        bricks += texel != render::VoxelNoBrick ? 1u : 0u;
+    }
+
+    CHECK(bricks == 1);
+    CHECK(!clipmap.FillPageTable(Span<uint32>(table.Data(), 3)));
+    // 다시 dirty로 둔 페이지는 다음 갱신에 같은 brick으로 나온다. 비점유·창 밖은 그대로다.
+    clipmap.MarkPageDirty(0, IntVec3(0, 0, 0));
+    clipmap.MarkPageDirty(0, IntVec3(-1, 0, 0));
+    clipmap.MarkPageDirty(0, IntVec3(50, 0, 0));
+    CHECK(clipmap.IsDirty(0, IntVec3(0, 0, 0)) && !clipmap.IsDirty(0, IntVec3(-1, 0, 0)));
+    clipmap.TakeUpdates(8, updates);
+    REQUIRE(updates.Size() == 2);
+    CHECK(updates[0].level == 0 && updates[0].brick == 0 && updates[1].level == 1);
 }
 
 // GI 요청은 계획 14.3절 순서에서 다음 쓸 수 있는 방식으로 내려간다: VoxelConeTracing을 쓸 수 있으면

@@ -37,6 +37,13 @@ struct ImportedTexture {
     GraphTexture texture;
 };
 
+// 한 그래프 안 메시 버퍼 import는 handle마다 한 번이다(view·묶음·pass·voxel화가 같은 메시를 다시
+// 쓴다).
+struct ImportedBuffer {
+    RenderHandle handle;
+    GraphBuffer buffer;
+};
+
 // 머티리얼 텍스처 묶기 하나다(단계·자리·그래프 텍스처).
 struct MaterialTextureBinding {
     graphics::ShaderStage stage = graphics::ShaderStage::Pixel;
@@ -71,5 +78,8 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
 Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
                                        RenderGraph& graph, Array<ImportedTexture>& imported,
                                        RenderHandle handle) noexcept;
+
+Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& imported,
+                                     RenderHandle handle, const char* name) noexcept;
 
 } // namespace rocks::render

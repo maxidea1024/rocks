@@ -1,0 +1,492 @@
+#include <Renderer/RendererGpu.h>
+
+#include "RendererMaterialDraw.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <Graphics/Device.h>
+#include <RenderData/SceneChangeList.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/RenderMeshTable.h>
+#include <Renderer/RenderScene.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererLog.h>
+#include <Renderer/VoxelConeTracingGpu.h>
+
+// VoxelConeTracing voxel 자원의 렌더러 쪽이다(Docs/Design/Renderer 36.5절 VC2b): view마다 clipmap
+// 갱신 페이지를 brick atlas에 voxel화하고 페이지 표를 올린다.
+namespace rocks::render {
+
+namespace {
+
+// view가 VoxelConeTracing을 요청했는가다(결정 GI는 VC3까지 None — voxel 자원만 미리 만든다).
+bool RequestsVoxelConeTracing(const RenderViewResult& view) noexcept {
+    return view.view.post.dynamicGlobalIlluminationMethod == DynamicGiMethod::VoxelConeTracing;
+}
+
+// voxel화하는 depth pass 항목(불투명·마스크 section)인가다.
+bool IsVoxelizedItem(const DrawItemKey& item) noexcept {
+    return item.pass == MeshPass::PositionDepth || item.pass == MeshPass::MaterialDepth;
+}
+
+// voxel화하는 행인가(살아 있고 보이며 depth pass 항목이 있다)다.
+bool IsVoxelizedRow(const RenderScene& scene, uint32 row) noexcept {
+    if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceVisible) == 0) {
+        return false;
+    }
+
+    for (const DrawItemKey& item : scene.DrawItems(row)) {
+        if (IsVoxelizedItem(item)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 행의 voxel화 section 번호 해시(FNV-1a — 재질 변경으로 depth 항목이 바뀌면 달라진다)다.
+uint64 VoxelSectionKey(const RenderScene& scene, uint32 row) noexcept {
+    constexpr uint64 FnvOffset = 0xCBF2'9CE4'8422'2325ull;
+    constexpr uint64 FnvPrime = 0x0000'0100'0000'01B3ull;
+    uint64 key = FnvOffset;
+    for (const DrawItemKey& item : scene.DrawItems(row)) {
+        if (IsVoxelizedItem(item)) {
+            key =
+                (key ^ (static_cast<uint64>(item.section) * 2u + static_cast<uint64>(item.pass))) *
+                FnvPrime;
+        }
+    }
+
+    return key;
+}
+
+VoxelBounds VoxelRowBounds(const RenderScene& scene, uint32 row) noexcept {
+    const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+    return VoxelBounds{bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent};
+}
+
+// 경계를 포함한 상자 겹침이다(닿은 삼각형도 그 페이지의 경계 voxel에 든다).
+bool VoxelBoundsOverlap(const VoxelBounds& a, const VoxelBounds& b) noexcept {
+    return a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y &&
+           a.min.z <= b.max.z && b.min.z <= a.max.z;
+}
+
+VoxelBounds VoxelPageBounds(const VoxelConeTracingSettings& settings, uint32 level,
+                            const IntVec3& page) noexcept {
+    const double size = VoxelPageSizeOfLevel(settings, level);
+    const Vec3d min(static_cast<double>(page.x) * size, static_cast<double>(page.y) * size,
+                    static_cast<double>(page.z) * size);
+    return VoxelBounds{min, min + Vec3d(size, size, size)};
+}
+
+void RetireVoxelHandle(RenderHandle& handle, Array<RenderHandle>& retired) noexcept {
+    if (handle.IsNull()) {
+        return;
+    }
+
+    if (auto pushed = retired.TryPushBack(handle); !pushed) {
+        Log::Error(LogRenderer,
+                   "Voxel cone tracing handle {Index} could not be handed back for retire: "
+                   "{Error}",
+                   handle.slot.index, ErrorCodeName(pushed.Error()));
+    }
+
+    handle = RenderHandle{};
+}
+
+} // namespace
+
+void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept {
+    for (UniquePtr<VoxelConeTracingViewState>& state : buffers.voxelViews) {
+        RetireVoxelHandle(state->atlas, retired);
+        RetireVoxelHandle(state->pageTable, retired);
+    }
+
+    buffers.voxelViews.Clear();
+}
+
+Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
+                                                    const RenderHandleTable& handles,
+                                                    RenderGraph& graph, PipelineCache& cache,
+                                                    SceneBuffers& buffers, const RenderScene& scene,
+                                                    Array<ImportedBuffer>& imported,
+                                                    Array<RenderHandle>& retired) noexcept {
+    const Span<const RenderViewResult> views = renderer_->Views();
+    // 이번 프레임에 요청하지 않은 view의 상태는 버린다(UE view 상태처럼 — 다시 요청하면 새로
+    // 만든다).
+    for (usize index = 0; index < buffers.voxelViews.Size();) {
+        VoxelConeTracingViewState& state = *buffers.voxelViews[index];
+        bool wanted = false;
+        for (const RenderViewResult& view : views) {
+            wanted = wanted || (view.view.id == state.view && RequestsVoxelConeTracing(view));
+        }
+
+        if (wanted) {
+            ++index;
+            continue;
+        }
+
+        RetireVoxelHandle(state.atlas, retired);
+        RetireVoxelHandle(state.pageTable, retired);
+        (void)buffers.voxelViews.TryRemoveAt(index);
+    }
+
+    bool requested = false;
+    for (const RenderViewResult& view : views) {
+        requested = requested || RequestsVoxelConeTracing(view);
+    }
+
+    if (!requested) {
+        return Result<void>::Success();
+    }
+
+    if (!VoxelConeTracingDeviceSupported(device)) {
+        if (!voxelDeviceReported_) {
+            voxelDeviceReported_ = true;
+            Log::Warning(LogRenderer, "Voxel cone tracing is requested but this device has no "
+                                      "compute shaders or RGBA8 3D storage textures; scenes are "
+                                      "not voxelized");
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (!voxelizeOpen_) {
+        if (!voxelizeMissingReported_) {
+            voxelizeMissingReported_ = true;
+            Log::Error(LogRenderer, "Voxel cone tracing is requested but the engine shader set "
+                                    "has no voxelization shaders (an old cook); scenes are not "
+                                    "voxelized");
+        }
+
+        return Result<void>::Success();
+    }
+
+    const VoxelConeTracingSettings& settings = desc_.voxelConeTracing;
+    if (const char* invalid = ValidateVoxelConeTracingSettings(settings); invalid != nullptr) {
+        if (!voxelSettingsReported_) {
+            voxelSettingsReported_ = true;
+            Log::Error(LogRenderer,
+                       "Voxel cone tracing settings are invalid ({Reason}); scenes are not "
+                       "voxelized",
+                       invalid);
+        }
+
+        return Result<void>::Success();
+    }
+
+    for (const RenderViewResult& view : views) {
+        if (!RequestsVoxelConeTracing(view)) {
+            continue;
+        }
+
+        VoxelConeTracingViewState* state = nullptr;
+        for (UniquePtr<VoxelConeTracingViewState>& entry : buffers.voxelViews) {
+            if (entry->view == view.view.id) {
+                state = entry.Get();
+            }
+        }
+
+        if (state == nullptr) {
+            auto made = UniquePtr<VoxelConeTracingViewState>::TryMake(*allocator_, *allocator_);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            made.Value()->view = view.view.id;
+            state = made.Value().Get();
+            if (auto pushed = buffers.voxelViews.TryPushBack(Move(made.Value())); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (auto added = AddVoxelViewPasses(handles, graph, cache, scene, view.view.cameraLocation,
+                                            *state, imported, retired);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, RenderGraph& graph,
+                                             PipelineCache& cache, const RenderScene& scene,
+                                             const Vec3d& camera, VoxelConeTracingViewState& state,
+                                             Array<ImportedBuffer>& imported,
+                                             Array<RenderHandle>& retired) noexcept {
+    const VoxelConeTracingSettings& settings = desc_.voxelConeTracing;
+    // atlas가 없거나(처음·장치 자원이 끊김) 배치가 바뀌면 새로 만들고 clipmap을 다시 설정한다(점유
+    // 페이지가 모두 dirty가 된다 — 새 atlas 내용은 voxel화 전에 읽히지 않는다).
+    bool rebuild = state.atlas.IsNull() || !SameVoxelClipmapLayout(state.settings, settings);
+    if (!rebuild) {
+        auto atlasState = handles.State(state.atlas);
+        rebuild = !atlasState || atlasState.Value() != RenderResourceState::Ready;
+    }
+
+    // 옛 handle 둘을 넘길 자리를 그래프에 무엇을 더하기 전에 잡는다.
+    if (auto reserved = retired.TryEnsureCapacity(retired.Size() + 2); !reserved) {
+        return reserved;
+    }
+
+    if (rebuild) {
+        if (auto configured = state.clipmap.Configure(settings); !configured) {
+            return configured;
+        }
+    }
+
+    state.settings = settings;
+    if (rebuild) {
+        state.rows.Clear();
+    }
+
+    // 행 경계를 모아 점유를 정한다.
+    const uint32 rowCount = scene.RowCount();
+    const usize trackedCount = math::Max(static_cast<usize>(rowCount), state.rows.Size());
+    if (auto sized = state.rows.TryResize(trackedCount); !sized) {
+        return sized;
+    }
+
+    state.occupied.Clear();
+    for (uint32 row = 0; row < rowCount; ++row) {
+        if (IsVoxelizedRow(scene, row)) {
+            if (auto pushed = state.occupied.TryPushBack(VoxelRowBounds(scene, row)); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    state.clipmap.Update(camera, state.occupied.View());
+    // 바뀐 행(추가·이동·삭제·재질로 voxel화 section이 바뀜)의 옛·새 상자를 dirty로 둔다. 다시 만든
+    // clipmap은 점유 페이지가 이미 모두 dirty다.
+    for (usize row = 0; row < trackedCount; ++row) {
+        const uint32 index = static_cast<uint32>(row);
+        VoxelRowState& remembered = state.rows[row];
+        const bool now = row < rowCount && IsVoxelizedRow(scene, index);
+        VoxelRowState current;
+        if (now) {
+            current.bounds = VoxelRowBounds(scene, index);
+            current.localToWorld = scene.LocalToWorld(index);
+            current.mesh = scene.Mesh(index);
+            current.sectionKey = VoxelSectionKey(scene, index);
+            current.tracked = true;
+        }
+
+        const bool same =
+            remembered.tracked == now &&
+            (!now || (row < rowCount && scene.DirtyFrame(index) <= state.seenSceneFrame) ||
+             (remembered.localToWorld == current.localToWorld && remembered.mesh == current.mesh &&
+              remembered.sectionKey == current.sectionKey));
+        if (!same) {
+            if (remembered.tracked) {
+                state.clipmap.MarkDirty(remembered.bounds.min, remembered.bounds.max);
+            }
+
+            if (now) {
+                state.clipmap.MarkDirty(current.bounds.min, current.bounds.max);
+            }
+        }
+
+        remembered = current;
+    }
+
+    state.seenSceneFrame = scene.LastFrame();
+    state.clipmap.TakeUpdates(settings.brickUpdatesPerFrame, state.updates);
+    // 이번 프레임 atlas(처음이면 새로 만들어 끝에 export, 아니면 import해 이어 쓴다)다. 새로 만들
+    // 차례인데 voxel화할 페이지가 없으면(점유 없음) 만들지 않는다(쓰지 않은 텍스처를 내보내지
+    // 않는다 — 다음 프레임에 다시 본다).
+    GraphTexture atlas;
+    const bool voxelize = !state.updates.IsEmpty();
+    if (rebuild && !voxelize) {
+        RetireVoxelHandle(state.atlas, retired);
+    } else if (rebuild) {
+        auto created = graph.CreateTexture(VoxelBrickAtlasDesc(settings), "VoxelBrickAtlas");
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        atlas = created.Value();
+    } else {
+        auto importedAtlas = graph.ImportTexture(state.atlas, "VoxelBrickAtlas");
+        if (!importedAtlas) {
+            return Result<void>::Failure(importedAtlas.Error());
+        }
+
+        atlas = importedAtlas.Value();
+    }
+
+    // 갱신 페이지마다 brick clear와 겹친 행의 voxel화 section이다.
+    state.sections.Clear();
+    state.origins.Clear();
+    const RenderMeshTable& meshes = renderer_->Meshes();
+    for (const VoxelPageUpdate& update : state.updates) {
+        const IntVec3 origin = VoxelBrickOrigin(settings, update.brick);
+        if (auto pushed = state.origins.TryPushBack(origin); !pushed) {
+            return pushed;
+        }
+
+        const VoxelBounds page = VoxelPageBounds(settings, update.level, update.page);
+        bool pending = false;
+        for (uint32 row = 0; row < rowCount; ++row) {
+            if (!state.rows[row].tracked || !VoxelBoundsOverlap(state.rows[row].bounds, page)) {
+                continue;
+            }
+
+            const RenderMesh* mesh = meshes.Find(scene.Mesh(row));
+            const RenderVertexStreamDesc* position = nullptr;
+            if (mesh != nullptr) {
+                for (const RenderVertexStreamDesc& stream : mesh->streams) {
+                    if (stream.location == RenderMeshPositionLocation) {
+                        position = &stream;
+                    }
+                }
+            }
+
+            if (position == nullptr || position->format != graphics::VertexFormat::Float3) {
+                if (!voxelMeshReported_) {
+                    voxelMeshReported_ = true;
+                    Log::Error(LogRenderer,
+                               "Voxel cone tracing skips render mesh {Index}:{Generation}: it has "
+                               "no Float3 position stream",
+                               scene.Mesh(row).slot.index, scene.Mesh(row).slot.generation);
+                }
+
+                continue;
+            }
+
+            const RenderHandle vertexHandle{position->buffer.slot};
+            const RenderHandle indexHandle{mesh->indices.buffer.slot};
+            auto vertexState = handles.State(vertexHandle);
+            auto indexState = handles.State(indexHandle);
+            if (!vertexState || !indexState || vertexState.Value() != RenderResourceState::Ready ||
+                indexState.Value() != RenderResourceState::Ready) {
+                // 메시가 준비되면 이 페이지를 다시 만든다.
+                pending = true;
+                continue;
+            }
+
+            auto vertices = ImportBufferOnce(graph, imported, vertexHandle, "MeshVertices");
+            auto indices = ImportBufferOnce(graph, imported, indexHandle, "MeshIndices");
+            if (!vertices || !indices) {
+                return Result<void>::Failure(!vertices ? vertices.Error() : indices.Error());
+            }
+
+            const VoxelLocalToVoxel localToVoxel = ComputeVoxelLocalToVoxel(
+                settings, update.level, update.page, scene.LocalToWorld(row));
+            // 항목은 section 순이다(같은 section의 depth 항목은 하나만 쓴다).
+            uint32 lastSection = 0xFFFF'FFFFu;
+            for (const DrawItemKey& item : scene.DrawItems(row)) {
+                if (!IsVoxelizedItem(item) || item.section == lastSection ||
+                    item.section >= mesh->sections.Size()) {
+                    continue;
+                }
+
+                lastSection = item.section;
+                const RenderMeshSection& range = mesh->sections[item.section];
+                VoxelizeSection section;
+                section.vertices = vertices.Value();
+                section.indices = indices.Value();
+                section.positionOffset = position->offset;
+                section.positionStride = position->stride;
+                section.indexOffset = mesh->indices.offset;
+                section.indexBytes =
+                    mesh->indices.format == graphics::IndexFormat::UInt32 ? 4u : 2u;
+                section.firstIndex = range.firstIndex;
+                section.triangleCount = range.indexCount / 3;
+                section.localToVoxel = localToVoxel;
+                section.brickOrigin = origin;
+                if (auto pushed = state.sections.TryPushBack(section); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        if (pending) {
+            state.clipmap.MarkPageDirty(update.level, update.page);
+        }
+    }
+
+    state.sectionCount = state.sections.Size();
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (!failures) {
+        return Result<void>::Failure(failures.Error());
+    }
+
+    if (!state.origins.IsEmpty()) {
+        if (auto added = AddVoxelClearBricksPass(graph, cache, *shaders_, voxelize_, atlas,
+                                                 state.origins.View(), failures.Value());
+            !added) {
+            return added;
+        }
+    }
+
+    if (!state.sections.IsEmpty()) {
+        if (auto added = AddVoxelizeOpacityPass(graph, cache, *shaders_, voxelize_, atlas,
+                                                state.sections.View(), failures.Value());
+            !added) {
+            return added;
+        }
+    }
+
+    // 페이지 표를 올리고 export한다(VC3 추적이 읽는다 — 시험은 export handle을 읽는다).
+    const usize texels = state.clipmap.PageTableTexelCount();
+    auto table = graph.Arena().TryNewArray<uint32>(texels);
+    if (!table) {
+        return Result<void>::Failure(table.Error());
+    }
+
+    (void)state.clipmap.FillPageTable(table.Value());
+    auto pageTable = graph.CreateTexture(VoxelPageTableDesc(settings), "VoxelPageTable");
+    if (!pageTable) {
+        return Result<void>::Failure(pageTable.Error());
+    }
+
+    if (auto uploaded = graph.UploadTexture(
+            pageTable.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(table.Value().Data()),
+                              texels * sizeof(uint32)));
+        !uploaded) {
+        return uploaded;
+    }
+
+    auto exportedTable = graph.ExportTexture(pageTable.Value());
+    if (!exportedTable) {
+        return Result<void>::Failure(exportedTable.Error());
+    }
+
+    // 위에서 자리를 잡았다.
+    RetireVoxelHandle(state.pageTable, retired);
+    state.pageTable = exportedTable.Value();
+    if (rebuild && voxelize) {
+        auto exportedAtlas = graph.ExportTexture(atlas);
+        if (!exportedAtlas) {
+            return Result<void>::Failure(exportedAtlas.Error());
+        }
+
+        RetireVoxelHandle(state.atlas, retired);
+        state.atlas = exportedAtlas.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+RendererGpu::VoxelConeTracingInfo RendererGpu::LatestVoxelConeTracing(RenderSceneId scene,
+                                                                      ViewId view) const noexcept {
+    VoxelConeTracingInfo info;
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        for (const UniquePtr<VoxelConeTracingViewState>& state : buffers->voxelViews) {
+            if (state->view == view) {
+                info.atlas = state->atlas;
+                info.pageTable = state->pageTable;
+                info.clipmap = &state->clipmap;
+                info.updates = state->updates.View();
+                info.sectionCount = state->sectionCount;
+            }
+        }
+    }
+
+    return info;
+}
+
+} // namespace rocks::render

@@ -127,32 +127,6 @@ constexpr uint8 DefaultStreamWhite = 0xFF;
 // 공용 기본 stream의 처음 정점 수다(그 뒤 2의 거듭제곱으로 늘린다).
 constexpr uint32 MinDefaultStreamVertices = 1024;
 
-// 한 그래프 안 메시 버퍼 import는 handle마다 한 번이다(view·묶음·pass가 같은 메시를 다시 쓴다).
-struct ImportedBuffer {
-    RenderHandle handle;
-    GraphBuffer buffer;
-};
-
-Result<GraphBuffer> ImportOnce(RenderGraph& graph, Array<ImportedBuffer>& imported,
-                               RenderHandle handle, const char* name) noexcept {
-    for (const ImportedBuffer& entry : imported) {
-        if (entry.handle == handle) {
-            return Result<GraphBuffer>::Success(entry.buffer);
-        }
-    }
-
-    auto buffer = graph.ImportBuffer(handle, name);
-    if (!buffer) {
-        return buffer;
-    }
-
-    if (auto pushed = imported.TryPushBack(ImportedBuffer{handle, buffer.Value()}); !pushed) {
-        return Result<GraphBuffer>::Failure(pushed.Error());
-    }
-
-    return buffer;
-}
-
 // base pass 깊이 상태에 decal 수신 스텐실 쓰기를 더한다(UE SetDepthStencilStateForBasePass —
 // 스텐실 Always·통과 Replace, 쓰기 mask는 수신 bit만, 기준 값은 그리기마다, 30.5절 RS7d0).
 graphics::DepthStencilState WithReceiveDecalStencil(graphics::DepthStencilState state) noexcept {
@@ -546,6 +520,16 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // VoxelConeTracing voxel화 CS(36.5절 VC2b): NotFound(옛 쿠킹)면 요청한 view를 만날 때 Error 한
+    // 번이다.
+    VoxelizeShaders voxelize;
+    bool voxelizeOpen = false;
+    if (auto opened = OpenVoxelize(*allocator_, shaders, voxelize); opened) {
+        voxelizeOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 화면 AO CS(30.4절 RS7c1): Deferred와 같이 쿠킹된다. 없으면(NotFound — 옛 쿠킹) AO를 켠
     // Deferred view를 만날 때 Error 한 번이다.
     AmbientOcclusionShaders ambientOcclusion;
@@ -709,6 +693,12 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     rectAtlasOpen_ = rectAtlasOpen;
     rectAtlasMissingReported_ = false;
     rectAtlasGlesReported_ = false;
+    voxelize_ = Move(voxelize);
+    voxelizeOpen_ = voxelizeOpen;
+    voxelizeMissingReported_ = false;
+    voxelDeviceReported_ = false;
+    voxelSettingsReported_ = false;
+    voxelMeshReported_ = false;
     lightProfileAtlas_ = Move(lightProfileAtlas);
     lightProfileAtlasOpen_ = lightProfileAtlasOpen;
     lightProfileAtlasMissingReported_ = false;
@@ -983,6 +973,8 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.rectLightAtlas = RenderHandle{};
     scene.rectLightAtlasLayout.slots.Clear();
+    // VoxelConeTracing view 상태(36.5절 VC2b)다.
+    ReleaseVoxelViews(scene, retired);
     scene.rectLightAtlasLayout.resolution = 0;
     // 광원 profile atlas(32.14.6절 RS9e3)다.
     if (!scene.lightProfileAtlas.IsNull()) {
@@ -1404,6 +1396,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     waterCompositeOpen_ = false;
     rectAtlas_ = RectLightAtlasShaders{};
     rectAtlasOpen_ = false;
+    voxelize_ = VoxelizeShaders{};
+    voxelizeOpen_ = false;
     lightProfileAtlas_ = LightProfileAtlasShaders{};
     lightProfileAtlasOpen_ = false;
     ambientOcclusion_ = AmbientOcclusionShaders{};
@@ -3069,6 +3063,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
     Array<ImportedTexture> importedTextures(*allocator_);
+    // VoxelConeTracing voxel화(36.5절 VC2b — 화면 pass와 독립, 메시 버퍼 import를 같이 쓴다)다.
+    if (auto added = AddVoxelConeTracingPasses(device, handles, graph, cache, buffers, *renderScene,
+                                               imported, retired);
+        !added) {
+        return added;
+    }
     // 머티리얼 noise LUT 시스템 텍스처(21.13절)다. 모든 메시 pass 파라미터(decal 포함)가 이
     // 구조체를 복사한다. 문맥 전이면 머티리얼을 그리지 않으므로 비워 둔다.
     if (!systemTextures_.perlinNoiseGradient.IsNull()) {
@@ -3204,8 +3204,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 continue;
             }
 
-            auto vertices = ImportOnce(graph, imported, vertexHandle, "MeshVertices");
-            auto indexBuffer = ImportOnce(graph, imported, indexHandle, "MeshIndices");
+            auto vertices = ImportBufferOnce(graph, imported, vertexHandle, "MeshVertices");
+            auto indexBuffer = ImportBufferOnce(graph, imported, indexHandle, "MeshIndices");
             auto pipeline = PipelineFor(cache, pass, batch.cull, position->stride,
                                         pass == MeshPass::ShadowDepth ? 1u : viewSamples);
             // 묶음은 메시 section 하나다(23.4절 개정 32 — section 단위 항목).
@@ -3446,7 +3446,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             request.state.drawConstantBytes = sizeof(MeshDrawConstants);
             request.state.bindings = MeshPassBindingNames();
             auto pipeline = cache.FindOrCreate(request);
-            auto indexBuffer = ImportOnce(graph, imported, indexHandle, "MeshIndices");
+            auto indexBuffer = ImportBufferOnce(graph, imported, indexHandle, "MeshIndices");
             auto sections = graph.Arena().TryNewArray<RenderMeshSection>(1);
             auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
             auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
@@ -3470,7 +3470,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             DrawBatch& draw = draws.Value()[drawCount];
             for (uint32 index = 0; recorded && index < layout.streamCount; ++index) {
-                auto buffer = ImportOnce(graph, imported, streamHandles[index], "MeshVertices");
+                auto buffer =
+                    ImportBufferOnce(graph, imported, streamHandles[index], "MeshVertices");
                 recorded = buffer.IsOk();
                 if (!recorded) {
                     failedStep = "vertex buffer import";

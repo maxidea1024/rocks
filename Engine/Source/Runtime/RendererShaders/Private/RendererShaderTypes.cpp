@@ -61,6 +61,7 @@ constexpr char DeferredDecalEmissiveSource[] = "/Engine/Private/Decal/DeferredDe
 constexpr char DeferredDecalAmbientOcclusionSource[] =
     "/Engine/Private/Decal/DeferredDecalAmbientOcclusion.rsf";
 constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
+constexpr char VoxelizeSource[] = "/Engine/Private/VoxelConeTracing/Voxelize.rsf";
 constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rsf";
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
 constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogram.rsf";
@@ -421,6 +422,24 @@ constexpr shader::ShaderTypeDesc MakeScreenSpaceReflectionsTemporalPixel() noexc
     desc.parameterLayouts = ScreenSpaceReflectionTemporalLayouts;
     return desc;
 }
+
+// VoxelConeTracing voxel화 CS 둘(36.2절 VC2b — 퍼뮤테이션 없음, 모든 형식)이다.
+constexpr shader::ShaderParameterLayout VoxelizeLayouts[] = {
+    shader::ShaderParameterLayoutOf<VoxelizeConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelizeParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeVoxelizeCompute(shader::ShaderTypeName name,
+                                                     StringView entry) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, VoxelizeSource, entry, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VoxelizeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelClearBrickComputeDesc =
+    MakeVoxelizeCompute(VoxelClearBrickComputeType, "VoxelClearBrickCompute");
+constexpr shader::ShaderTypeDesc VoxelizeOpacityComputeDesc =
+    MakeVoxelizeCompute(VoxelizeOpacityComputeType, "VoxelizeOpacityCompute");
 
 constexpr shader::ShaderTypeDesc ScreenSpaceReflectionsTemporalPixelDesc =
     MakeScreenSpaceReflectionsTemporalPixel();
@@ -1072,6 +1091,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &ReflectionEnvironmentPixelDesc,
                                                    &ScreenSpaceReflectionsPixelDesc,
                                                    &ScreenSpaceReflectionsTemporalPixelDesc,
+                                                   &VoxelClearBrickComputeDesc,
+                                                   &VoxelizeOpacityComputeDesc,
                                                    &SingleLayerWaterCompositePixelDesc,
                                                    &RectLightAtlasFillPixelDesc,
                                                    &RectLightAtlasFilterPixelDesc,

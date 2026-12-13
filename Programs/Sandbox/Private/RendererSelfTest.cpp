@@ -17,13 +17,16 @@
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
+#include <RenderBase/RenderBufferUpload.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/OcclusionCull.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/RenderScene.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/VoxelConeTracing.h>
 #include <Task/WorkerScheduler.h>
 #include <math.h>
 #include <stdio.h>
@@ -100,12 +103,14 @@ Result<MeshBuffers> MakeMesh(graphics::Device& device, render::RenderHandleTable
                              render::BuiltinMesh mesh) noexcept {
     const render::BuiltinMeshData data = render::GetBuiltinMeshData(mesh);
     auto vertices =
-        MakeBuffer(device, handles, graphics::BufferUsage::Vertex,
+        MakeBuffer(device, handles, graphics::BufferUsage::Vertex | render::MeshBufferReadUsage,
                    Span<const uint8>(reinterpret_cast<const uint8*>(data.vertices.Data()),
                                      data.vertices.Size() * sizeof(render::BuiltinVertex)));
-    auto indices = MakeBuffer(device, handles, graphics::BufferUsage::Index,
-                              Span<const uint8>(reinterpret_cast<const uint8*>(data.indices.Data()),
-                                                data.indices.Size() * sizeof(uint16)));
+    // 메시 버퍼는 compute raw 읽기 용도를 갖는다(Renderer 36.5절 VC2a — voxel화가 읽는다).
+    auto indices =
+        MakeBuffer(device, handles, graphics::BufferUsage::Index | render::MeshBufferReadUsage,
+                   Span<const uint8>(reinterpret_cast<const uint8*>(data.indices.Data()),
+                                     data.indices.Size() * sizeof(uint16)));
     if (!vertices || !indices) {
         return Result<MeshBuffers>::Failure(ErrorCode::DependencyFailed);
     }
@@ -1439,6 +1444,401 @@ void RunOcclusionChecks(graphics::Device& device, Allocator& allocator,
     }
 }
 
+namespace {
+
+// 5부(VC2b — Renderer 36.5절): VoxelConeTracing voxel화. 단계 둘(voxel 10·20 cm, 페이지 4³)의
+// clipmap으로 회전·비균일 cube, 세운 Plane, 페이지 경계를 걸친 작은 cube, 단계 1에만 드는 cube를
+// voxel화해 brick atlas readback이 CPU 참조 voxel화(같은 13축 분리축 판정 — 경계 여유 안 판정은
+// 제외)와 같은지, 페이지 표가 clipmap과 같은지 본다. 둘째 프레임(변화 없음)은 아무 페이지도 다시
+// 만들지 않고, 셋째 프레임(작은 cube 이동)은 옛·새 경계와 겹친 점유 페이지만 다시 만든다.
+constexpr uint32 VoxelCheckInstanceCount = 4;
+constexpr uint32 VoxelMovedInstance = 2;
+// CPU 참조 판정 여유(brick voxel 단위 — GPU float 행렬·위치 반올림보다 넉넉하다)다.
+constexpr double VoxelCheckMargin = 1.0e-3;
+// 채워진 voxel 하한(공허 방지 — 네 물체가 두 단계에 걸쳐 수천 voxel을 채운다)이다.
+constexpr uint32 VoxelCheckMinFilled = 1000;
+// voxel화가 쓰는 opacity 값(RGBA8 r)이다.
+constexpr uint8 VoxelOpaqueByte = 0xFF;
+constexpr uint32 VoxelTexelBytes = 4;
+constexpr uint32 VoxelPrintedMismatches = 4;
+
+render::VoxelConeTracingSettings VoxelCheckSettings() noexcept {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 2;
+    settings.pagesPerAxis = 4;
+    settings.minVoxelSize = 10.0f;
+    settings.brickPoolResolution = 128;
+    // 한 프레임에 모든 점유 페이지를 만든다(예산 순서는 단위 시험이 본다).
+    settings.brickUpdatesPerFrame = 64;
+    return settings;
+}
+
+struct VoxelCheckInstance {
+    Shape shape = Shape::Cube;
+    Mat4d localToWorld;
+};
+
+// 인스턴스 삼각형을 그 페이지 brick voxel 좌표로 옮겨 붙인다(렌더러와 같은 행렬 — double).
+bool AppendVoxelTriangles(const render::VoxelConeTracingSettings& settings, uint32 level,
+                          const IntVec3& page, const VoxelCheckInstance& instance,
+                          Array<Vec3d>& out) noexcept {
+    const render::BuiltinMeshData data = render::GetBuiltinMeshData(
+        instance.shape == Shape::Cube ? render::BuiltinMesh::Cube : render::BuiltinMesh::Plane);
+    const render::VoxelLocalToVoxel rows =
+        render::ComputeVoxelLocalToVoxel(settings, level, page, instance.localToWorld);
+    for (const uint16 index : data.indices) {
+        const float* position = data.vertices[index].position;
+        const Vec4d local(position[0], position[1], position[2], 1.0);
+        if (!out.TryPushBack(Vec3d(Dot(rows.rows[0], local), Dot(rows.rows[1], local),
+                                   Dot(rows.rows[2], local)))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// atlas·페이지 표 readback을 clipmap·CPU 참조와 대조한다. 채워진 voxel 수를 filled에 더한다.
+void CompareVoxelBricks(const char* step, graphics::Device& device,
+                        render::RenderHandleTable& handles, Allocator& allocator,
+                        const render::RendererGpu::VoxelConeTracingInfo& info,
+                        const render::VoxelConeTracingSettings& settings,
+                        Span<const VoxelCheckInstance> instances, uint32& filled) noexcept {
+    Check(info.clipmap != nullptr && !info.atlas.IsNull() && !info.pageTable.IsNull(),
+          "the voxel cone tracing view has its brick atlas, page table and clipmap");
+    if (info.clipmap == nullptr || info.atlas.IsNull() || info.pageTable.IsNull()) {
+        return;
+    }
+
+    const render::VoxelClipmap& clipmap = *info.clipmap;
+    const uint32 resolution = settings.brickPoolResolution;
+    Array<uint8> atlas(allocator);
+    Array<uint32> table(allocator);
+    Array<uint32> expectedTable(allocator);
+    auto atlasTexture = handles.Texture(info.atlas);
+    auto tableTexture = handles.Texture(info.pageTable);
+    const usize atlasBytes =
+        static_cast<usize>(resolution) * resolution * resolution * VoxelTexelBytes;
+    const bool read = atlasTexture && tableTexture && atlas.TryResize(atlasBytes) &&
+                      table.TryResize(clipmap.PageTableTexelCount()) &&
+                      expectedTable.TryResize(clipmap.PageTableTexelCount()) &&
+                      device.ReadTexture(atlasTexture.Value(), 0, 0, atlas.View()).IsOk() &&
+                      device
+                          .ReadTexture(tableTexture.Value(), 0, 0,
+                                       Span<uint8>(reinterpret_cast<uint8*>(table.Data()),
+                                                   table.Size() * sizeof(uint32)))
+                          .IsOk() &&
+                      clipmap.FillPageTable(expectedTable.View());
+    Check(read, "the voxel brick atlas and page table read back");
+    if (!read) {
+        return;
+    }
+
+    Check(memcmp(table.Data(), expectedTable.Data(), table.Size() * sizeof(uint32)) == 0,
+          "the voxel page table matches the clipmap bricks");
+    Array<Vec3d> triangles(allocator);
+    Array<uint8> opacity(allocator);
+    Array<uint8> ambiguous(allocator);
+    constexpr uint32 brickVoxels =
+        render::VoxelBrickSize * render::VoxelBrickSize * render::VoxelBrickSize;
+    if (!opacity.TryResize(brickVoxels) || !ambiguous.TryResize(brickVoxels)) {
+        Check(false, "voxel reference storage allocates");
+        return;
+    }
+
+    uint32 mismatches = 0;
+    uint32 skipped = 0;
+    uint32 bricks = 0;
+    const int32 pages = static_cast<int32>(settings.pagesPerAxis);
+    for (uint32 level = 0; level < settings.levels; ++level) {
+        const IntVec3 origin = clipmap.WindowOrigin(level);
+        for (int32 z = 0; z < pages; ++z) {
+            for (int32 y = 0; y < pages; ++y) {
+                for (int32 x = 0; x < pages; ++x) {
+                    const IntVec3 page(origin.x + x, origin.y + y, origin.z + z);
+                    const uint32 brick = clipmap.BrickOf(level, page);
+                    if (brick == render::VoxelNoBrick || !clipmap.IsOccupied(level, page)) {
+                        continue;
+                    }
+
+                    ++bricks;
+                    triangles.Clear();
+                    bool built = true;
+                    for (const VoxelCheckInstance& instance : instances) {
+                        built = built &&
+                                AppendVoxelTriangles(settings, level, page, instance, triangles);
+                    }
+
+                    built = built &&
+                            render::ComputeVoxelizeReference(triangles.View(), VoxelCheckMargin,
+                                                             opacity.View(), ambiguous.View());
+                    if (!built) {
+                        Check(false, "the voxel CPU reference is built");
+                        return;
+                    }
+
+                    const IntVec3 texel = render::VoxelBrickOrigin(settings, brick);
+                    for (uint32 voxel = 0; voxel < brickVoxels; ++voxel) {
+                        const uint32 vx = voxel % render::VoxelBrickSize;
+                        const uint32 vy = (voxel / render::VoxelBrickSize) % render::VoxelBrickSize;
+                        const uint32 vz = voxel / (render::VoxelBrickSize * render::VoxelBrickSize);
+                        const usize offset =
+                            ((static_cast<usize>(texel.z + vz) * resolution + (texel.y + vy)) *
+                                 resolution +
+                             (texel.x + vx)) *
+                            VoxelTexelBytes;
+                        const uint8* gpu = atlas.Data() + offset;
+                        const bool gpuOpaque = gpu[0] == VoxelOpaqueByte;
+                        const bool clean =
+                            (gpu[0] == 0 || gpuOpaque) && gpu[1] == 0 && gpu[2] == 0 && gpu[3] == 0;
+                        filled += gpuOpaque ? 1u : 0u;
+                        if (ambiguous[voxel] != 0 && clean) {
+                            ++skipped;
+                            continue;
+                        }
+
+                        if (!clean || gpuOpaque != (opacity[voxel] != 0)) {
+                            if (mismatches < VoxelPrintedMismatches) {
+                                printf("    %s voxel %s level %u page (%d, %d, %d) voxel (%u, %u, "
+                                       "%u): gpu (%u, %u, %u, %u) expected opacity %u\n",
+                                       backendName, step, static_cast<unsigned>(level), page.x,
+                                       page.y, page.z, static_cast<unsigned>(vx),
+                                       static_cast<unsigned>(vy), static_cast<unsigned>(vz),
+                                       static_cast<unsigned>(gpu[0]), static_cast<unsigned>(gpu[1]),
+                                       static_cast<unsigned>(gpu[2]), static_cast<unsigned>(gpu[3]),
+                                       static_cast<unsigned>(opacity[voxel]));
+                            }
+
+                            ++mismatches;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    printf("    %s voxel %s: bricks %u, mismatches %u, ambiguous skipped %u\n", backendName, step,
+           static_cast<unsigned>(bricks), static_cast<unsigned>(mismatches),
+           static_cast<unsigned>(skipped));
+    Check(bricks > 0 && mismatches == 0,
+          "voxel brick opacity matches the CPU reference voxelization");
+}
+
+// 상자와 겹친 창 안 점유 페이지(단계, 페이지)를 모은다(clipmap MarkDirty와 같은 floor 범위).
+void CollectVoxelPages(const render::VoxelClipmap& clipmap,
+                       const render::VoxelConeTracingSettings& settings, const Vec3d& min,
+                       const Vec3d& max, Array<render::VoxelPageUpdate>& out) noexcept {
+    const int32 pages = static_cast<int32>(settings.pagesPerAxis);
+    for (uint32 level = 0; level < settings.levels; ++level) {
+        const double size = render::VoxelPageSizeOfLevel(settings, level);
+        const IntVec3 origin = clipmap.WindowOrigin(level);
+        const IntVec3 lo(static_cast<int32>(floor(min.x / size)),
+                         static_cast<int32>(floor(min.y / size)),
+                         static_cast<int32>(floor(min.z / size)));
+        const IntVec3 hi(static_cast<int32>(floor(max.x / size)),
+                         static_cast<int32>(floor(max.y / size)),
+                         static_cast<int32>(floor(max.z / size)));
+        for (int32 z = math::Max(lo.z, origin.z); z <= math::Min(hi.z, origin.z + pages - 1); ++z) {
+            for (int32 y = math::Max(lo.y, origin.y); y <= math::Min(hi.y, origin.y + pages - 1);
+                 ++y) {
+                for (int32 x = math::Max(lo.x, origin.x);
+                     x <= math::Min(hi.x, origin.x + pages - 1); ++x) {
+                    const IntVec3 page(x, y, z);
+                    if (!clipmap.IsOccupied(level, page)) {
+                        continue;
+                    }
+
+                    bool present = false;
+                    for (const render::VoxelPageUpdate& entry : out) {
+                        present = present || (entry.level == level && entry.page == page);
+                    }
+
+                    if (!present) {
+                        (void)out.TryPushBack(render::VoxelPageUpdate{level, page, 0});
+                    }
+                }
+            }
+        }
+    }
+}
+
+void RunVoxelConeTracingChecks(graphics::Device& device, Allocator& allocator,
+                               render::RenderHandleTable& handles, render::GraphResourcePool& pool,
+                               FrameArena& arena, render::PipelineCache& cache,
+                               WorkerScheduler& scheduler, render::ShaderSet& set,
+                               SelfTestMaterial& material, Span<const render::RenderMeshAdd> meshes,
+                               Array<render::RenderHandle>& removals) noexcept {
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetMaterialContext(&material.context);
+    render::RendererGpuDesc gpuDesc;
+    const render::VoxelConeTracingSettings settings = VoxelCheckSettings();
+    gpuDesc.voxelConeTracing = settings;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    Check(gpu.Open(set, nullptr, shaders::Host().SharedConstantSlots()).IsOk(),
+          "the voxel cone tracing renderer opens with the engine shader set");
+
+    // 카메라 (CameraX, 0, 0): 단계 0 창은 x [CameraX − 384.5, CameraX + 255.5), y·z [−320, 320),
+    // 단계 1 창은 x [CameraX − 704.5, CameraX + 575.5), y·z [−640, 640)이다.
+    VoxelCheckInstance instances[VoxelCheckInstanceCount] = {
+        {Shape::Cube,
+         Place(Vec3d(1.0, 0.5, 1.5), Rotator<double>(20.0, 30.0, 0.0), Vec3d(150.0, 40.0, 20.0))},
+        {Shape::Plane,
+         Place(Vec3d(2.0, 2.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(100.0, -150.0, -50.0))},
+        // 페이지 경계 x = CameraX − 224.5를 걸친다.
+        {Shape::Cube, Place(Vec3d(0.5, 0.5, 0.5), Rotator<double>(0.0, 15.0, 0.0),
+                            Vec3d(-200.0, 100.0, -100.0))},
+        // 단계 0 창 밖, 단계 1 창 안이다.
+        {Shape::Cube,
+         Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(0.0, 0.0, 30.0), Vec3d(450.0, 0.0, 0.0))}};
+    render::RenderInstanceAdd adds[VoxelCheckInstanceCount];
+    for (uint32 index = 0; index < VoxelCheckInstanceCount; ++index) {
+        adds[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        adds[index].desc =
+            InstanceDesc(instances[index].shape == Shape::Cube ? meshes[0].id : meshes[1].id,
+                         instances[index].localToWorld);
+    }
+
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(64, 64);
+    view.bufferSize = IntVec2(64, 64);
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
+    const render::RenderSceneId scene{11, 1, 0};
+    const render::RenderMaterialAdd materialAdd = material.Add();
+    const Mat4d moved =
+        Place(Vec3d(0.5, 0.5, 0.5), Rotator<double>(0.0, 15.0, 0.0), Vec3d(-200.0, 100.0, -40.0));
+    Vec3d movedOldMin;
+    Vec3d movedOldMax;
+    uint32 filled = 0;
+    for (uint64 frame = 1; frame <= 3; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = scene;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        render::RenderInstanceTransform move{adds[VoxelMovedInstance].id, moved,
+                                             moved.GetTranslation(), false};
+        if (frame == 1) {
+            packet.changes.materialAdds = Span<const render::RenderMaterialAdd>(&materialAdd, 1);
+            packet.changes.meshAdds = meshes;
+            packet.changes.adds = adds;
+        } else if (frame == 3) {
+            const render::RenderScene* before = renderer.FindScene(scene);
+            if (before != nullptr) {
+                const BoxSphereBounds<double>& bounds = before->WorldBounds(VoxelMovedInstance);
+                movedOldMin = bounds.origin - bounds.boxExtent;
+                movedOldMax = bounds.origin + bounds.boxExtent;
+            }
+
+            packet.changes.transforms = Span<const render::RenderInstanceTransform>(&move, 1);
+            instances[VoxelMovedInstance].localToWorld = moved;
+        }
+
+        Array<render::RenderHandle> retired(allocator);
+        bool ok = false;
+        {
+            render::RenderGraphDesc graphDesc;
+            graphDesc.device = &device;
+            graphDesc.handles = &handles;
+            graphDesc.pool = &pool;
+            graphDesc.arena = &arena;
+            graphDesc.frame = frame;
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, scene).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, scene, outputs, retired).IsOk();
+            Check(ok, "the voxel scene applies, uploads and adds its scene passes");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the voxel graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = ok && executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the voxel frame");
+        (void)arena.Reset();
+        const render::RendererGpu::VoxelConeTracingInfo info =
+            gpu.LatestVoxelConeTracing(scene, view.id);
+        if (ok && info.clipmap != nullptr) {
+            const char* step = frame == 1 ? "first" : frame == 2 ? "static" : "moved";
+            if (frame == 1) {
+                // 첫 프레임은 모든 점유 페이지를 만든다.
+                uint32 occupied = 0;
+                Array<uint32> table(allocator);
+                if (table.TryResize(info.clipmap->PageTableTexelCount()) &&
+                    info.clipmap->FillPageTable(table.View())) {
+                    for (const uint32 texel : table) {
+                        occupied += texel != render::VoxelNoBrick ? 1u : 0u;
+                    }
+                }
+
+                printf("    %s voxel first: updates %u, sections %llu\n", backendName,
+                       static_cast<unsigned>(info.updates.Size()),
+                       static_cast<unsigned long long>(info.sectionCount));
+                Check(info.updates.Size() == occupied && occupied > 0 &&
+                          info.sectionCount >= occupied,
+                      "the first voxel frame builds every occupied page");
+            } else if (frame == 2) {
+                Check(info.updates.IsEmpty() && info.sectionCount == 0,
+                      "an unchanged voxel frame rebuilds no page");
+            } else {
+                // 옮긴 cube의 옛·새 경계와 겹친 점유 페이지만 다시 만든다.
+                Array<render::VoxelPageUpdate> expected(allocator);
+                const render::RenderScene* after = renderer.FindScene(scene);
+                if (after != nullptr) {
+                    const BoxSphereBounds<double>& bounds = after->WorldBounds(VoxelMovedInstance);
+                    CollectVoxelPages(*info.clipmap, settings, movedOldMin, movedOldMax, expected);
+                    CollectVoxelPages(*info.clipmap, settings, bounds.origin - bounds.boxExtent,
+                                      bounds.origin + bounds.boxExtent, expected);
+                }
+
+                bool same = !expected.IsEmpty() && expected.Size() == info.updates.Size();
+                for (const render::VoxelPageUpdate& update : info.updates) {
+                    bool found = false;
+                    for (const render::VoxelPageUpdate& entry : expected) {
+                        found = found || (entry.level == update.level && entry.page == update.page);
+                    }
+
+                    same = same && found;
+                }
+
+                printf("    %s voxel moved: updates %u, expected %u\n", backendName,
+                       static_cast<unsigned>(info.updates.Size()),
+                       static_cast<unsigned>(expected.Size()));
+                Check(same, "a moved instance rebuilds exactly the occupied pages its old and new "
+                            "bounds touch");
+            }
+
+            uint32 stepFilled = 0;
+            CompareVoxelBricks(step, device, handles, allocator, info, settings, instances,
+                               stepFilled);
+            filled = math::Max(filled, stepFilled);
+        }
+
+        for (const render::RenderHandle handle : retired) {
+            BeginRetireHandle(device, handles, handle, removals);
+        }
+    }
+
+    Check(filled >= VoxelCheckMinFilled, "the voxel scene fills enough voxels");
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        BeginRetireHandle(device, handles, handle, removals);
+    }
+}
+
+} // namespace
+
 uint32 RunRendererChecks(const char* name, graphics::Device& device,
                          Allocator& allocator) noexcept {
     failures = 0;
@@ -1768,6 +2168,10 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
         RunOcclusionChecks(device, allocator, handles, pool, arena, cache, scheduler, *set,
                            selfTestMaterial, Span<const render::RenderMeshAdd>(meshAdds, 2),
                            removals);
+        // 5부(VC2b): VoxelConeTracing voxel화(따로 만든 렌더러 — voxel 설정).
+        RunVoxelConeTracingChecks(device, allocator, handles, pool, arena, cache, scheduler, *set,
+                                  selfTestMaterial, Span<const render::RenderMeshAdd>(meshAdds, 2),
+                                  removals);
 
         // 정리: GPU Scene 버퍼, subsurface profile atlas, 광원 profile atlas(32.14.6절 RS9e3b),
         // 마지막 HZB handle은 RendererGpu가 돌려주고 여기서 회수한다(장면 셋의 버퍼 셋 + 장면마다

@@ -88,7 +88,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // rect light atlas 채우기·필터 PS 둘(32.14.5절 RS9e2c — 두 경로)과 광원 profile atlas 채우기 PS
     // 하나(32.14.6절 RS9e3), 광원 함수 atlas slot PS(32.14.7절 RS9e4), SSR PS·SSR 시간 필터
     // PS(34.2절 RS10b·RS10c)가 더해졌다.
-    REQUIRE(types.Size() == 94);
+    REQUIRE(types.Size() == 96);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -344,14 +344,16 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // rect light 텍스처 atlas 채움·축소 PS 둘(32.14절 RS9e2c)이다.
         constexpr usize RectLightAtlasTypeCount = 2;
         constexpr usize LightProfileAtlasTypeCount = 1;
+        // VoxelConeTracing voxel화 CS 둘(36.2절 VC2b — 모든 경로)이다.
+        constexpr usize VoxelizeTypeCount = 2;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
-        REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
-                                           InstanceCullTypeCount + HeightFogTypeCount +
-                                           DistortionApplyTypeCount + SkyAtmosphereTypeCount +
-                                           PostChainTypeCount + SkyLightCaptureTypeCount +
-                                           DecalVertexTypeCount + SceneColorCopyTypeCount +
-                                           TranslucencyComposeTypeCount + MsaaPassCombinationCount +
-                                           RectLightAtlasTypeCount + LightProfileAtlasTypeCount);
+        REQUIRE(combinations.Size() ==
+                5 + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
+                    HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
+                    PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount +
+                    SceneColorCopyTypeCount + TranslucencyComposeTypeCount +
+                    MsaaPassCombinationCount + RectLightAtlasTypeCount +
+                    LightProfileAtlasTypeCount + VoxelizeTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);

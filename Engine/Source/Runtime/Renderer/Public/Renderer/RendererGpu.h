@@ -35,6 +35,7 @@
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
 #include <Renderer/TranslucencyComposeGpu.h>
+#include <Renderer/VoxelConeTracingGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceCullingGpu.h>
@@ -76,6 +77,8 @@ struct RenderViewResult;
 class RenderGraph;
 class RenderHandleTable;
 struct ImportedTexture;
+struct ImportedBuffer;
+class RenderScene;
 struct MeshPassParameters;
 struct SystemTextureResources;
 class SharedConstantBindings;
@@ -371,6 +374,9 @@ struct RendererGpuDesc {
     // SSR 시간 필터를 시간 AA view에도 돌리는가다(34.2절 RS10c — UE r.SSR.Temporal 기본 0: 시간
     // AA가 아닌 view만).
     bool screenSpaceReflectionTemporal = false;
+    // VoxelConeTracing 설정이다(36.5절 VC2b — 호스트가 VoxelConeTracingSettingsFromCVars로 채운다).
+    // view가 GI VoxelConeTracing을 요청하면 이 배치로 voxel화한다.
+    VoxelConeTracingSettings voxelConeTracing{};
     // 내장 자원 팩이다(RenderBase 11.4·11.5절 — 렌더러보다 오래 산다). 머티리얼 noise LUT 시스템
     // 텍스처(PerlinGradient2D·PerlinGradient3D)를 메시 pass에 묶는다(21.13절). 없거나 준비 전이면
     // InstallMaterialContext가 실패한다(머티리얼을 그리지 않는다 — 조용한 대체 없음).
@@ -520,6 +526,20 @@ public:
     // GraphTexture는 렌더러가 이미 export했다 — 다시 export하지 않는다).
     RenderHandle LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept;
 
+    // 마지막 AddScenePasses의 view VoxelConeTracing 상태다(36.5절 VC2b — 시험·진단 readback).
+    // atlas(RGBA8 3D, r = opacity)·페이지 표(R32Uint 3D) export handle, clipmap, 이번 프레임에
+    // voxel화한 페이지와 voxel화 section 수(페이지 × section)다. 요청이 없던 view는 모두 비어 있다.
+    // clipmap·updates는 다음 AddScenePasses까지 유효하다.
+    struct VoxelConeTracingInfo {
+        RenderHandle atlas;
+        RenderHandle pageTable;
+        const VoxelClipmap* clipmap = nullptr;
+        Span<const VoxelPageUpdate> updates;
+        uint64 sectionCount = 0;
+    };
+
+    VoxelConeTracingInfo LatestVoxelConeTracing(RenderSceneId scene, ViewId view) const noexcept;
+
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
     // RS10b)와 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단
     // readback용이다.
@@ -637,7 +657,7 @@ private:
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
               previousSubsurfaceHistory(allocator), rectLightAtlasLayout(allocator),
-              lightProfileAtlasLayout(allocator) {
+              lightProfileAtlasLayout(allocator), voxelViews(allocator) {
         }
 
         RenderSceneId scene;
@@ -711,6 +731,8 @@ private:
         // 배열이 RenderTarget 용도인가다(채우기 pass로 만들었다 — 광원 함수 slot을 그릴 수 있다,
         // 32.14.7절 RS9e4).
         bool lightProfileAtlasRenderTarget = false;
+        // VoxelConeTracing을 요청한 view 상태(36.5절 VC2b — 그 프레임에 요청이 없으면 버린다)다.
+        Array<UniquePtr<VoxelConeTracingViewState>> voxelViews;
     };
 
     // 한 장면 프레임의 sky light 셰이딩 자원이다(30.2절 RS7a2 — 그래프 자원).
@@ -774,6 +796,22 @@ private:
     // 장면의 rect light source texture atlas를 이번 프레임 셰이딩 자원으로 둔다(32.14.5절 RS9e2c).
     // texture 있는 rect가 없거나 OpenGL ES 장치면(UE 모바일 — 셰이더가 읽지 않는다) 1×1 검은
     // 텍스처다. 채우기 셰이더가 없으면 Error 한 번 뒤 같은 검은 텍스처다.
+    // VoxelConeTracing을 요청한 view마다 clipmap 갱신 페이지를 voxel화하고 페이지 표를
+    // 올린다(36.5절 VC2b). 장치 능력·셰이더·설정이 없으면 렌더러마다 Warning·Error 한 번이고
+    // 아무것도 넣지 않는다. imported는 같은 그래프의 메시 버퍼 import 목록이다(handle마다 한 번).
+    Result<void> AddVoxelConeTracingPasses(graphics::Device& device,
+                                           const RenderHandleTable& handles, RenderGraph& graph,
+                                           PipelineCache& cache, SceneBuffers& buffers,
+                                           const RenderScene& scene,
+                                           Array<ImportedBuffer>& imported,
+                                           Array<RenderHandle>& retired) noexcept;
+    Result<void> AddVoxelViewPasses(const RenderHandleTable& handles, RenderGraph& graph,
+                                    PipelineCache& cache, const RenderScene& scene,
+                                    const Vec3d& camera, VoxelConeTracingViewState& state,
+                                    Array<ImportedBuffer>& imported,
+                                    Array<RenderHandle>& retired) noexcept;
+    // 장면의 VoxelConeTracing view 상태 handle을 retired로 넘기고 버린다.
+    void ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
     Result<void> PrepareRectLightAtlas(graphics::Device& device, const RenderHandleTable& handles,
                                        RenderGraph& graph, PipelineCache& cache,
                                        SceneBuffers& buffers, Array<RenderHandle>& retired,
@@ -1108,6 +1146,14 @@ private:
     bool rectAtlasOpen_ = false;
     bool rectAtlasMissingReported_ = false;
     bool rectAtlasGlesReported_ = false;
+    // VoxelConeTracing voxel화 CS(36.5절 VC2b)와 알림 표지다(장치 능력 없음 Warning, 셰이더 없음·
+    // 설정 오류·위치 stream 없는 메시 Error — 렌더러마다 한 번).
+    VoxelizeShaders voxelize_;
+    bool voxelizeOpen_ = false;
+    bool voxelizeMissingReported_ = false;
+    bool voxelDeviceReported_ = false;
+    bool voxelSettingsReported_ = false;
+    bool voxelMeshReported_ = false;
     // 광원 profile atlas 채우기(32.14.6절 RS9e3)와 알림 표지다.
     LightProfileAtlasShaders lightProfileAtlas_;
     bool lightProfileAtlasOpen_ = false;

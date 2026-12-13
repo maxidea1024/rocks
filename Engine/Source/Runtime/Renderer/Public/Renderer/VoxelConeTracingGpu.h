@@ -1,0 +1,136 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Graphics/DeviceTypes.h>
+#include <GraphicsTypes/PixelFormat.h>
+#include <Core/Containers/Array.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderBase/ShaderResourceMap.h>
+#include <RenderBase/ShaderSet.h>
+#include <RenderData/RenderIds.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/VoxelConeTracing.h>
+
+namespace rocks::graphics {
+class Device;
+}
+
+// VoxelConeTracing voxel화의 그래프 쪽이다(Docs/Design/Renderer 36.5절 VC2b). 엔진 셰이더
+// VoxelClearBrickCompute(brick 16³을 0으로)와 VoxelizeOpacityCompute(삼각형마다 brick voxel
+// 상자와의 분리축 판정 — 겹치면 opacity 1)를 brick atlas(RGBA8 3D storage)에 넣는다. RendererGpu가
+// VoxelConeTracing을 요청한 view의 clipmap 갱신 페이지마다 부른다.
+//
+// 사용 예(엔진 집합을 열 때 한 번, 프레임마다 clear pass 하나와 voxel화 pass 하나):
+//   render::VoxelizeShaders shaders;
+//   (void)render::OpenVoxelize(allocator, engineSet, shaders);
+//   render::AddVoxelClearBricksPass(graph, cache, engineSet, shaders, atlas, origins, &failures);
+//   render::AddVoxelizeOpacityPass(graph, cache, engineSet, shaders, atlas, sections, &failures);
+namespace rocks::render {
+
+// brick atlas(r = opacity — 36.2절)와 페이지 표(brick 번호 또는 VoxelNoBrick)의 형식이다.
+inline constexpr graphics::PixelFormat VoxelBrickAtlasFormat = graphics::PixelFormat::RGBA8Unorm;
+inline constexpr graphics::PixelFormat VoxelPageTableFormat = graphics::PixelFormat::R32Uint;
+
+// 열린 voxel화 CS 둘(clear·opacity)이다.
+struct VoxelizeShaders {
+    static constexpr uint32 Count = 2;
+    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry};
+    UniquePtr<ShaderResourceMap> resources[Count];
+};
+
+// voxel화할 메시 section 하나 × 페이지 하나다(그래프 버퍼는 같은 그래프의 import 메시 버퍼 —
+// MeshBufferReadUsage).
+struct VoxelizeSection {
+    GraphBuffer vertices;
+    GraphBuffer indices;
+    // 위치 stream(float3)의 byte offset·stride와 index 버퍼 byte offset·index 크기(2·4)다.
+    uint64 positionOffset = 0;
+    uint32 positionStride = 0;
+    uint64 indexOffset = 0;
+    uint32 indexBytes = 2;
+    // section의 첫 index와 삼각형 수다.
+    uint32 firstIndex = 0;
+    uint32 triangleCount = 0;
+    // local → 그 페이지 brick voxel 행렬(ComputeVoxelLocalToVoxel)과 atlas 안 brick 원점이다.
+    VoxelLocalToVoxel localToVoxel;
+    IntVec3 brickOrigin;
+};
+
+// 장면 행 하나를 마지막으로 voxel화 대상에 넣은 값이다(36.5절 VC2b — 이동·삭제·재질 변경 때 옛
+// 상자를 dirty로 둔다). 행의 DirtyFrame이 올라도 이 값이 같으면(직전 이동의 이전 변환 맞춤 등) 다시
+// 만들지 않는다.
+struct VoxelRowState {
+    VoxelBounds bounds;
+    Mat4d localToWorld;
+    RenderMeshId mesh;
+    // voxel화 section 번호의 해시(FNV-1a)다.
+    uint64 sectionKey = 0;
+    bool tracked = false;
+};
+
+// VoxelConeTracing을 요청한 view 하나의 렌더러 상태다(36.5절 VC2b — RendererGpu가 장면마다 둔다).
+// atlas·페이지 표는 export handle이다(다음 프레임에 import해 이어 쓴다).
+struct VoxelConeTracingViewState {
+    explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
+        : clipmap(allocator), rows(allocator), updates(allocator), occupied(allocator),
+          sections(allocator), origins(allocator) {
+    }
+
+    ViewId view;
+    VoxelConeTracingSettings settings;
+    VoxelClipmap clipmap;
+    RenderHandle atlas;
+    RenderHandle pageTable;
+    Array<VoxelRowState> rows;
+    // 마지막으로 본 장면 적용 프레임(RenderScene::LastFrame)이다.
+    uint64 seenSceneFrame = 0;
+    // 이번 프레임에 voxel화한 페이지와 voxel화 section 수(페이지 × section)다.
+    Array<VoxelPageUpdate> updates;
+    uint64 sectionCount = 0;
+    // 프레임마다 다시 쓰는 작업 목록이다.
+    Array<VoxelBounds> occupied;
+    Array<VoxelizeSection> sections;
+    Array<IntVec3> origins;
+};
+
+// 장치가 voxel화 자원을 갖췄는가다(compute, RGBA8 storage 쓰기·표본, R32Uint 표본 — 36.2절 요구
+// 능력).
+ROCKS_RENDERER_API bool VoxelConeTracingDeviceSupported(const graphics::Device& device) noexcept;
+
+// brick atlas(3D pool³, Storage — 읽기 포함)와 페이지 표(3D P × P × (P × 단계), Sampled — 업로드)의
+// 텍스처 기술이다.
+ROCKS_RENDERER_API graphics::TextureDesc
+VoxelBrickAtlasDesc(const VoxelConeTracingSettings& settings) noexcept;
+ROCKS_RENDERER_API graphics::TextureDesc
+VoxelPageTableDesc(const VoxelConeTracingSettings& settings) noexcept;
+
+// 엔진 집합에서 voxel화 CS 둘을 연다. 실패: 셰이더가 없음(옛 쿠킹) NotFound — 로그 없음(쓰는
+// 자리가 Error 한 번), 자원 지도를 만들 수 없음 — Log Error와 그 오류.
+ROCKS_RENDERER_API Result<void> OpenVoxelize(Allocator& allocator, ShaderSet& shaders,
+                                             VoxelizeShaders& out) noexcept;
+
+// brick들(atlas 원점 texel)을 0으로 지우는 compute pass 하나를 넣는다(brick마다 dispatch 하나 —
+// 서로 겹치지 않는다). bindFailures는 묶기 실패 수(그래프 수명 — 첫 실패만 Error)다. 실패: 열리지
+// 않음·빈 목록 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<void>
+AddVoxelClearBricksPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                        const VoxelizeShaders& opened, GraphTexture atlas,
+                        Span<const IntVec3> brickOrigins, uint32* bindFailures) noexcept;
+
+// section들을 voxel화하는 compute pass 하나를 넣는다(section마다 dispatch — 삼각형 64개씩 한 그룹,
+// 그룹 수가 축 한도를 넘으면 나눈다). 모두 같은 값(opacity 1)만 쓰므로 dispatch 순서와 겹침은
+// 결과를 바꾸지 않는다. 실패: 열리지 않음·빈 목록·index 크기 2·4 밖·위치 stride 12 미만
+// InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<void>
+AddVoxelizeOpacityPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                       const VoxelizeShaders& opened, GraphTexture atlas,
+                       Span<const VoxelizeSection> sections, uint32* bindFailures) noexcept;
+
+} // namespace rocks::render

@@ -83,6 +83,137 @@ IntVec3 VoxelPageOf(const VoxelConeTracingSettings& settings, uint32 level,
                    VoxelFloorDiv(position.z, size));
 }
 
+VoxelOverlap VoxelTriangleOverlapsBox(const Vec3d& a, const Vec3d& b, const Vec3d& c,
+                                      const Vec3d& center, double half, double margin) noexcept {
+    const Vec3d v[3] = {a - center, b - center, c - center};
+    const Vec3d edges[3] = {v[1] - v[0], v[2] - v[1], v[0] - v[2]};
+    VoxelOverlap out;
+    bool separated = false;
+    // 축 하나: 투영 범위가 r 밖이면 분리, 간격이 여유 안이면 경계 표지다.
+    const auto test = [&](const Vec3d& axis, double r) noexcept {
+        // 영벡터 축(축에 나란한 모서리)은 가르지 못한다(셰이더도 투영이 모두 0이라 분리되지
+        // 않는다).
+        if (axis.LengthSquared() == 0.0) {
+            return;
+        }
+
+        const double p0 = Dot(axis, v[0]);
+        const double p1 = Dot(axis, v[1]);
+        const double p2 = Dot(axis, v[2]);
+        const double low = math::Min(p0, math::Min(p1, p2));
+        const double high = math::Max(p0, math::Max(p1, p2));
+        const double gap = math::Max(low - r, -r - high);
+        out.ambiguous = out.ambiguous || math::Abs(gap) <= margin * (1.0 + r);
+        separated = separated || gap > 0.0;
+    };
+    for (const Vec3d& edge : edges) {
+        const Vec3d axes[3] = {Vec3d(0.0, -edge.z, edge.y), Vec3d(edge.z, 0.0, -edge.x),
+                               Vec3d(-edge.y, edge.x, 0.0)};
+        for (const Vec3d& axis : axes) {
+            test(axis, half * (math::Abs(axis.x) + math::Abs(axis.y) + math::Abs(axis.z)));
+        }
+    }
+
+    test(Vec3d(1.0, 0.0, 0.0), half);
+    test(Vec3d(0.0, 1.0, 0.0), half);
+    test(Vec3d(0.0, 0.0, 1.0), half);
+    const Vec3d normal = Cross(edges[0], edges[1]);
+    const double r = half * (math::Abs(normal.x) + math::Abs(normal.y) + math::Abs(normal.z));
+    const double distance = math::Abs(Dot(normal, v[0]));
+    out.ambiguous = out.ambiguous || math::Abs(distance - r) <= margin * (1.0 + r);
+    separated = separated || distance > r;
+    out.overlaps = !separated;
+    return out;
+}
+
+bool ComputeVoxelizeReference(Span<const Vec3d> triangles, double margin, Span<uint8> opacity,
+                              Span<uint8> ambiguous) noexcept {
+    constexpr usize voxels = static_cast<usize>(VoxelBrickSize) * VoxelBrickSize * VoxelBrickSize;
+    if (triangles.Size() % 3 != 0 || opacity.Size() != voxels || ambiguous.Size() != voxels) {
+        return false;
+    }
+
+    for (usize index = 0; index < voxels; ++index) {
+        opacity[index] = 0;
+        ambiguous[index] = 0;
+    }
+
+    constexpr double half = 0.5;
+    for (usize first = 0; first < triangles.Size(); first += 3) {
+        const Vec3d& a = triangles[first];
+        const Vec3d& b = triangles[first + 1];
+        const Vec3d& c = triangles[first + 2];
+        // 셰이더처럼 AABB 안만 본다(밖 voxel은 면 축으로 분리된다 — 경계는 그 축 표지가 잡는다).
+        const double limit = static_cast<double>(VoxelBrickSize - 1);
+        int32 lo[3];
+        int32 hi[3];
+        for (int axis = 0; axis < 3; ++axis) {
+            const double low = math::Min(a[axis], math::Min(b[axis], c[axis]));
+            const double high = math::Max(a[axis], math::Max(b[axis], c[axis]));
+            lo[axis] = static_cast<int32>(math::Max(platform::PlatformMath::Floor(low) - 1.0, 0.0));
+            hi[axis] =
+                static_cast<int32>(math::Min(platform::PlatformMath::Floor(high) + 1.0, limit));
+        }
+
+        for (int32 z = lo[2]; z <= hi[2]; ++z) {
+            for (int32 y = lo[1]; y <= hi[1]; ++y) {
+                for (int32 x = lo[0]; x <= hi[0]; ++x) {
+                    const Vec3d center(x + half, y + half, z + half);
+                    const VoxelOverlap overlap =
+                        VoxelTriangleOverlapsBox(a, b, c, center, half, margin);
+                    const usize index =
+                        (static_cast<usize>(z) * VoxelBrickSize + static_cast<usize>(y)) *
+                            VoxelBrickSize +
+                        static_cast<usize>(x);
+                    opacity[index] = overlap.overlaps ? 1u : opacity[index];
+                    ambiguous[index] = overlap.ambiguous ? 1u : ambiguous[index];
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+VoxelLocalToVoxel ComputeVoxelLocalToVoxel(const VoxelConeTracingSettings& settings, uint32 level,
+                                           const IntVec3& page,
+                                           const Mat4d& localToWorld) noexcept {
+    // world 점 = 원점 이동 + local 축 셋의 선형 결합이다(행렬 규약과 무관하게 변환으로 얻는다).
+    const double voxel = VoxelSizeOfLevel(settings, level);
+    const double pageSize = VoxelPageSizeOfLevel(settings, level);
+    const Vec3d origin = localToWorld.TransformPoint(Vec3d(0.0, 0.0, 0.0));
+    const Vec3d axes[3] = {localToWorld.TransformVector(Vec3d(1.0, 0.0, 0.0)),
+                           localToWorld.TransformVector(Vec3d(0.0, 1.0, 0.0)),
+                           localToWorld.TransformVector(Vec3d(0.0, 0.0, 1.0))};
+    const double pageMin[3] = {static_cast<double>(page.x) * pageSize,
+                               static_cast<double>(page.y) * pageSize,
+                               static_cast<double>(page.z) * pageSize};
+    const auto component = [](const Vec3d& value, int axis) noexcept {
+        return axis == 0 ? value.x : axis == 1 ? value.y : value.z;
+    };
+    VoxelLocalToVoxel result;
+    for (int row = 0; row < 3; ++row) {
+        result.rows[row] =
+            Vec4d(component(axes[0], row) / voxel, component(axes[1], row) / voxel,
+                  component(axes[2], row) / voxel, (component(origin, row) - pageMin[row]) / voxel);
+    }
+
+    return result;
+}
+
+IntVec3 VoxelBrickOrigin(const VoxelConeTracingSettings& settings, uint32 brick) noexcept {
+    const uint32 perAxis = settings.brickPoolResolution / VoxelBrickSize;
+    return IntVec3(static_cast<int32>((brick % perAxis) * VoxelBrickSize),
+                   static_cast<int32>(((brick / perAxis) % perAxis) * VoxelBrickSize),
+                   static_cast<int32>((brick / (perAxis * perAxis)) * VoxelBrickSize));
+}
+
+bool SameVoxelClipmapLayout(const VoxelConeTracingSettings& a,
+                            const VoxelConeTracingSettings& b) noexcept {
+    return a.minVoxelSize == b.minVoxelSize && a.levels == b.levels &&
+           a.pagesPerAxis == b.pagesPerAxis && a.brickPoolResolution == b.brickPoolResolution;
+}
+
 VoxelClipmap::VoxelClipmap(Allocator& allocator) noexcept
     : pages_(allocator), origins_(allocator), freeBricks_(allocator), occupiedScratch_(allocator) {
 }
@@ -331,6 +462,34 @@ bool VoxelClipmap::IsDirty(uint32 level, const IntVec3& page) const noexcept {
 
 uint32 VoxelClipmap::FreeBrickCount() const noexcept {
     return static_cast<uint32>(freeBricks_.Size());
+}
+
+void VoxelClipmap::MarkPageDirty(uint32 level, const IntVec3& page) noexcept {
+    if (!configured_ || level >= settings_.levels || !InWindow(level, page)) {
+        return;
+    }
+
+    Page& entry = pages_[SlotOf(level, page)];
+    if (entry.live && entry.page == page && entry.occupied) {
+        entry.dirty = true;
+    }
+}
+
+usize VoxelClipmap::PageTableTexelCount() const noexcept {
+    return configured_ ? pages_.Size() : 0;
+}
+
+bool VoxelClipmap::FillPageTable(Span<uint32> out) const noexcept {
+    if (!configured_ || out.Size() != pages_.Size()) {
+        return false;
+    }
+
+    for (usize slot = 0; slot < pages_.Size(); ++slot) {
+        const Page& page = pages_[slot];
+        out[slot] = page.live && page.occupied ? page.brick : VoxelNoBrick;
+    }
+
+    return true;
 }
 
 } // namespace rocks::render

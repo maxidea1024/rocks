@@ -51,6 +51,11 @@ ROCKS_SHADER_TYPE_NAME(ScreenSpaceReflectionsPixelType, "ScreenSpaceReflectionsP
 // 출력 RGBA16Float(blend 없음). VS는 FullscreenTriangleVertex다.
 ROCKS_SHADER_TYPE_NAME(ScreenSpaceReflectionsTemporalPixelType,
                        "ScreenSpaceReflectionsTemporalPixel");
+// VoxelConeTracing voxel화 CS 둘(36.2절 VC2b, 원문 /Engine/Private/VoxelConeTracing/Voxelize.rsf —
+// 엔진 타입, 퍼뮤테이션 없음, 모든 형식): brick 지우기와 삼각형 opacity voxel화다. 파라미터
+// VoxelizePass 루트 상수·자원.
+ROCKS_SHADER_TYPE_NAME(VoxelClearBrickComputeType, "VoxelClearBrickCompute");
+ROCKS_SHADER_TYPE_NAME(VoxelizeOpacityComputeType, "VoxelizeOpacityCompute");
 // 물 반사 합성 PS(32.13절 RS9d3c, 원문 /Engine/Private/Deferred/SingleLayerWaterComposite.rsf —
 // Deferred 경로만, 파라미터 View·SingleLayerWaterComposite·SkyLight)다.
 ROCKS_SHADER_TYPE_NAME(SingleLayerWaterCompositePixelType, "SingleLayerWaterCompositePixel");

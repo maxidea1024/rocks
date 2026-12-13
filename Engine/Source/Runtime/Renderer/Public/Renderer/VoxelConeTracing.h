@@ -4,7 +4,9 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 
@@ -77,6 +79,48 @@ struct VoxelPageUpdate {
 // 없는 brick 표지다.
 inline constexpr uint32 VoxelNoBrick = 0xFFFF'FFFFu;
 
+// 삼각형 × 상자 분리축 판정(셰이더 VoxelTriangleOverlapsBox — Akenine-Möller 13축, 닿음은
+// 겹침)이다. ambiguous는 어떤 축의 간격이 margin × (1 + 그 축 상자 반지름) 안이라 GPU float와 갈릴
+// 수 있다는 표지다.
+struct VoxelOverlap {
+    bool overlaps = false;
+    bool ambiguous = false;
+};
+
+ROCKS_RENDERER_API VoxelOverlap VoxelTriangleOverlapsBox(const Vec3d& a, const Vec3d& b,
+                                                         const Vec3d& c, const Vec3d& center,
+                                                         double half, double margin) noexcept;
+
+// brick 하나의 CPU 참조 voxel화다(셰이더 VoxelizeOpacityCompute와 같은 규칙): triangles는 brick
+// voxel 좌표의 꼭짓점 셋씩, opacity·ambiguous는 16³(x 먼저 — index = (z × 16 + y) × 16 + x)이다.
+// 겹친 voxel은 opacity 1, 판정이 경계에 걸린 voxel은 ambiguous 1이다. 오류: 크기가 맞지 않으면
+// false.
+ROCKS_RENDERER_API bool ComputeVoxelizeReference(Span<const Vec3d> triangles, double margin,
+                                                 Span<uint8> opacity,
+                                                 Span<uint8> ambiguous) noexcept;
+
+// local 위치 → brick voxel 좌표 변환의 세 행이다(voxel_i = dot(rows[i], (p, 1)) — 셰이더
+// VoxelizePass.localToVoxel0–2).
+struct VoxelLocalToVoxel {
+    Vec4d rows[3];
+};
+
+// localToWorld로 local 점을 단계 level의 world 페이지 page brick voxel 좌표(페이지 최소 모서리가
+// 원점, voxel 크기 단위 — brick 안은 [0, 16)³)로 옮기는 행렬이다(36.5절 VC2b). double로 만들고
+// GPU는 float로 반올림한다(페이지 기준이라 큰 world 좌표에서도 값이 작다).
+ROCKS_RENDERER_API VoxelLocalToVoxel
+ComputeVoxelLocalToVoxel(const VoxelConeTracingSettings& settings, uint32 level,
+                         const IntVec3& page, const Mat4d& localToWorld) noexcept;
+
+// brick 번호의 atlas 원점 texel이다(한 변 pool ÷ 16 brick — x 먼저, 그다음 y, z).
+ROCKS_RENDERER_API IntVec3 VoxelBrickOrigin(const VoxelConeTracingSettings& settings,
+                                            uint32 brick) noexcept;
+
+// atlas·clipmap 배치(최소 voxel·단계·페이지·pool)가 같은가다. 다르면 렌더러가 atlas와 clipmap을
+// 다시 만든다(다른 설정 — 예산·배율은 배치가 아니다).
+ROCKS_RENDERER_API bool SameVoxelClipmapLayout(const VoxelConeTracingSettings& a,
+                                               const VoxelConeTracingSettings& b) noexcept;
+
 class ROCKS_RENDERER_API VoxelClipmap {
 public:
     explicit VoxelClipmap(Allocator& allocator) noexcept;
@@ -105,6 +149,16 @@ public:
     bool IsOccupied(uint32 level, const IntVec3& page) const noexcept;
     bool IsDirty(uint32 level, const IntVec3& page) const noexcept;
     uint32 FreeBrickCount() const noexcept;
+    // 창 안 점유 페이지 하나를 dirty로 둔다(그 프레임에 메시가 준비되지 않아 다시 만들 페이지 —
+    // 창 밖·비점유면 아무것도 하지 않는다).
+    void MarkPageDirty(uint32 level, const IntVec3& page) noexcept;
+    // 페이지 표 칸 수(단계 × P³)다.
+    usize PageTableTexelCount() const noexcept;
+    // 페이지 표를 채운다(36.5절 VC2b — 칸 = 단계 × P³ + (z × P + y) × P + x, x·y·z는 toroidal
+    // 칸, 곧 R32Uint 3D 텍스처 P × P × (P × 단계)의 texel 순서): 점유된 페이지는 그 brick(아직
+    // 없으면 VoxelNoBrick), 나머지는 VoxelNoBrick. 오류: out 크기가 PageTableTexelCount가 아니면
+    // false.
+    bool FillPageTable(Span<uint32> out) const noexcept;
     // brick이 모자라 고르지 못한 누적 수다.
     uint64 BrickOverflow() const noexcept {
         return brickOverflow_;
