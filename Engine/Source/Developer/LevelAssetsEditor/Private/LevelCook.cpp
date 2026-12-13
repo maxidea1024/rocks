@@ -356,6 +356,11 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
 
     for (const WorldBodyReferenceRow& row : rows) {
         if (row.issue == WorldBodyReferenceIssue::Missing) {
+            Log::Warning(LogLevelCook,
+                         "Level {Level} references asset {Target} that is not in the cook index; "
+                         "it is left out of the dependencies",
+                         context.entry != nullptr ? context.entry->id.value : Guid{},
+                         row.value.asset.value);
             if (context.warnings != nullptr) {
                 CookDiagnostic warning;
                 warning.code = AssetDiagnosticCode::MissingDependency;
@@ -603,40 +608,6 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     return Result<void>::Success();
 }
 
-Result<const LevelCookProcessor::CachedFingerprint*>
-LevelCookProcessor::Fingerprint(TypeId type) const noexcept {
-    usize low = 0;
-    usize high = fingerprints_.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        if (level_entity_order::Less(fingerprints_[middle].type, type)) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    if (low == fingerprints_.Size() || fingerprints_[low].type != type) {
-        CachedFingerprint row(*allocator_);
-        row.type = type;
-        auto made = WorldTypeFingerprints(*allocator_, *types_, type,
-                                          ClassDefaultsConfiguration::Cooked, row.value);
-        if (!made) {
-            if (made.Error() == ErrorCode::OutOfMemory) {
-                return Result<const CachedFingerprint*>::Failure(made.Error());
-            }
-
-            row.error = made.Error();
-        }
-
-        if (auto inserted = fingerprints_.TryInsert(Move(row), low); !inserted) {
-            return Result<const CachedFingerprint*>::Failure(inserted.Error());
-        }
-    }
-
-    return Result<const CachedFingerprint*>::Success(&fingerprints_[low]);
-}
-
 Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
                                                  const AssetIndexEntry& entry,
                                                  const AssetIndex& index) const noexcept {
@@ -646,56 +617,16 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
     }
 
     Array<TypeId> bodyTypes(*allocator_);
-    uint32 invalid = 0;
-    for (const PackageTag& tag : entry.tags) {
-        if (tag.key.View() != LevelBodyTypeTagKey) {
-            continue;
-        }
-
-        auto parsed = TryParseGuid(tag.value.View());
-        if (!parsed) {
-            ++invalid;
-            continue;
-        }
-
-        if (auto pushed = bodyTypes.TryPushBack(parsed.Value()); !pushed) {
-            return Result<bool>::Failure(pushed.Error());
-        }
+    auto invalid = AppendWorldBodyTagTypes(entry, LevelBodyTypeTagKey, bodyTypes);
+    if (!invalid) {
+        return Result<bool>::Failure(invalid.Error());
     }
 
-    algo::Sort(bodyTypes.View(), &level_entity_order::Less);
-    usize unique = 0;
-    for (usize at = 0; at < bodyTypes.Size(); ++at) {
-        if (unique == 0 || bodyTypes[unique - 1] != bodyTypes[at]) {
-            bodyTypes[unique++] = bodyTypes[at];
-        }
+    if (auto written = rows_.Write(writer, bodyTypes); !written) {
+        return Result<bool>::Failure(written.Error());
     }
 
-    writer.WriteList(unique);
-    for (usize at = 0; at < unique; ++at) {
-        auto cached = Fingerprint(bodyTypes[at]);
-        if (!cached) {
-            return Result<bool>::Failure(cached.Error());
-        }
-
-        const CachedFingerprint& row = *cached.Value();
-        writer.WriteGuid(row.type);
-        if (row.error != ErrorCode::None) {
-            writer.WriteU32(1);
-            writer.WriteU32(static_cast<uint32>(row.error));
-            continue;
-        }
-
-        writer.WriteU32(0);
-        writer.WriteU32(row.value.schemaVersion);
-        writer.WriteDigest(row.value.classDefaults);
-        writer.WriteList(row.value.subobjects.Size());
-        for (const ContentHash& subobject : row.value.subobjects) {
-            writer.WriteDigest(subobject);
-        }
-    }
-
-    writer.WriteU32(invalid);
+    writer.WriteU32(invalid.Value());
     return Result<bool>::Success(true);
 }
 
@@ -747,8 +678,8 @@ Result<void> RegisterLevelCookProcessor(void* state, CookProcessorTable& table) 
     }
 
     if (processor.types_ != &table.Types()) {
-        processor.fingerprints_.Clear();
         processor.types_ = &table.Types();
+        processor.rows_.Bind(processor.types_);
     }
 
     return Result<void>::Success();

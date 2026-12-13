@@ -101,15 +101,34 @@ struct PrefabResolveKeyInput {
     // 참조 prefab의 해석 키다(nested 순 → overrides.added NestedInstance 순 →
     // nested[i].overrides.added NestedInstance(i 순, 그 안 순)).
     Span<const ContentHash> referencedKeys{};
+    // override 집합이 더한 Object 노드의 타입이다(AppendPrefabAddedTypes — TypeId 순, 중복 없음).
+    Span<const TypeId> addedTypes{};
 };
+
+// overrides.added와 nested[i].overrides.added의 Object 노드 타입을 out에 더하고 out을 TypeId 순·
+// 중복 없이 맞춘다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C5 6 — 그 prefab 본문 표에는
+// 없지만 펼친 본문 표에 드는 타입이다). 선언 subobject·중첩 인스턴스 추가 노드는 보지 않는다(소유
+// 클래스 지문·참조 키가 덮는다). 어느 스레드에서나 부른다.
+//
+// 사용 예(걷기 머리 — 키 입력):
+//   if (auto added = AppendPrefabAddedTypes(asset.overrides, asset.nested.View(), head.addedTypes);
+//       !added) { return added; }
+//
+// 오류: 할당 실패.
+ROCKS_PREFAB_API Result<void> AppendPrefabAddedTypes(const PrefabOverrideSet& overrides,
+                                                     Span<const PrefabPlacement> nested,
+                                                     Array<TypeId>& out) noexcept;
 
 // 해석 키 resolvedRevision이다(11.5절·15.5절): 해시(도메인 길이(u32 LE) + byte, 구성 byte(Editor 0·
 // Cooked 1), contentRevision 32 byte, 기준 자리(없으면 0 1 byte, 있으면 1 1 byte + 기준 키 32
 // byte), 참조 prefab 수 u32 LE + 참조 키 32 byte씩,
 // objectCount u32 LE, 본문 타입 수 u32 LE, bodyTypes 순서대로 타입마다 TypeId 16 byte(GuidBytes)·
 // 저장 스키마 버전 u32 LE·저장 클래스 기본값 지문 32 byte·현재 스키마 버전 u32 LE·현재 클래스
-// 기본값 지문 32 byte·현재 선언 subobject 기본값 지문 수 u32 LE + 지문들, subobject 행 수 u32 LE,
-// bodySubobjects 순서대로 행마다 소유 TypeId 16 byte·SubobjectGuid 16 byte·저장 기본값 지문 32
+// 기본값 지문 32 byte·현재 선언 subobject 기본값 지문 수 u32 LE + 지문들·EditorOnly 타입 표지 1
+// byte (Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C5 6), subobject 행 수 u32 LE, bodySubobjects
+// 순서대로 행마다 소유 TypeId 16 byte·SubobjectGuid 16 byte·저장 기본값 지문 32 byte, 추가 노드
+// 타입 수 u32 LE, addedTypes 순서대로 타입마다 TypeId 16 byte·현재 스키마 버전 u32 LE·현재 클래스
+// 기본값 지문 32 byte·현재 선언 subobject 기본값 지문 수 u32 LE + 지문들·EditorOnly 타입 표지 1
 // byte). 해석 결과를 정하는 입력(본문·노드 정보는 contentRevision으로, 표 판정 입력은 저장 표와
 // 지금 등록으로)을 모두 담으므로 같은 키는 같은 해석 결과다 — 다시 저장해 표만 바뀌어도 키가
 // 바뀐다. 지금 등록 지문은 WorldTypeFingerprints라 코드 기본값이 바뀌면 키가 바뀐다. 본문 byte를
@@ -125,12 +144,25 @@ struct PrefabResolveKeyInput {
 //                                            MakePrefabResolveKeyInput(asset));
 //   if (!key) { return key.Error(); }   // 키 전 실패 — 캐시가 기억하지 않는다
 //
-// 오류: bodyTypes 타입·subobject 소유 타입이 등록되지 않음 NotFound(TypeRegistry Acquire 오류
-// 그대로), 기본값 레코드 실패(그 진단 오류), 할당 실패.
+// 오류: bodyTypes 타입·subobject 소유 타입·추가 노드 타입이 등록되지 않음 NotFound(TypeRegistry
+// Acquire 오류 그대로), 기본값 레코드 실패(그 진단 오류), 할당 실패.
 ROCKS_PREFAB_API Result<ContentHash>
 ComputePrefabResolvedRevision(Allocator& allocator, TypeRegistry& types,
                               ClassDefaultsConfiguration configuration,
                               const PrefabResolveKeyInput& input) noexcept;
+
+// 쿠킹 원형 키 cookedRevision 해시 도메인이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C5 6).
+inline constexpr char PrefabCookedRevisionDomain[] = "Rocks.Prefab.Cooked.v1";
+
+// 쿠킹 평탄화 규칙 판이다(EditorOnly 빼기·약한 참조 끊기 같은 쿠커 규칙이 바뀌면 올린다 — 쿠킹
+// 원형 키와 쿠커 파생 키에 든다).
+inline constexpr uint32 PrefabCookFlattenVersion = 1;
+
+// 쿠킹 원형 키다(16.37.2절 C5 6): 해시(도메인 길이(u32 LE) + byte, flattenVersion u32 LE, Cooked
+// 구성 걷기 키 walked 32 byte). walked는 ComputePrefabCookedRevision이 센 뿌리 키다. 0 해시가 되지
+// 않는다(해시 결과 — 0은 편집 패키지 표지라 우연한 충돌은 무시한다).
+ROCKS_PREFAB_API ContentHash MakePrefabCookedRevision(const ContentHash& walked,
+                                                      uint32 flattenVersion) noexcept;
 
 // asset의 키 입력이다(asset이 살아 있는 동안 쓴다 — 기준·참조 키는 비어 있다: 기준·중첩 없는
 // prefab의 키, 아니면 호출자가 채운다).

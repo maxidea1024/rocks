@@ -12,6 +12,7 @@
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabAsset.h>
+#include <Prefab/PrefabRevision.h>
 
 // 기준·중첩 있는 prefab의 해석 입력 모으기다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.5절·
 // 15.13절 PF6b). 걷기는 Game 스레드에서 prefab 사슬을 따라가며 순환·깊이·노드 수를 판정하고 해석
@@ -272,6 +273,23 @@ GetPrefabArchetypeById(PrefabArchetypeCache& cache, const PrefabResolveSources& 
                        Allocator& allocator, TypeRegistry& types,
                        ClassDefaultsConfiguration configuration, AssetId id,
                        AssetDiagnostic* failure = nullptr) noexcept;
+
+// id의 쿠킹 원형 키 cookedRevision을 센다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C5 6 —
+// 쿠커와 레벨 쿠커가 같은 값을 얻는다): Cooked 구성으로 머리 걷기(CollectPrefabResolveInput 1단계만
+// — 입력 복사·펼치기 없음)를 해 뿌리 걷기 키 W를 구하고 MakePrefabCookedRevision(W,
+// flattenVersion)을 돌려준다. 원형 캐시를 쓰지 않는다(부를 때마다 임시 키 메모로 걷는다).
+// flattenVersion은 시험만 바꾼다(기본 PrefabCookFlattenVersion). 공급 소유 스레드 전용이다.
+// failure는 들어올 때 비운다.
+//
+// 사용 예(쿠커):
+//   auto revision = ComputePrefabCookedRevision(sources, allocator, types, id, &diagnostic);
+//
+// 오류(failure 진단): sources.with null·id 빔 InvalidArgument, CollectPrefabResolveInput 1단계의
+// 오류(공급 실패·순환·깊이·노드 추정·키 계산 — Error 로그 한 번), 할당 실패.
+ROCKS_PREFAB_API Result<ContentHash>
+ComputePrefabCookedRevision(const PrefabResolveSources& sources, Allocator& allocator,
+                            TypeRegistry& types, AssetId id, AssetDiagnostic* failure = nullptr,
+                            uint32 flattenVersion = PrefabCookFlattenVersion) noexcept;
 
 // 게임 형태 공급이다(15.13절): with는 prefabs의 AssetManager에서 상주 lease를
 // 얻어(AcquireResidentLease — 기준·중첩은 바깥의 Hard 의존이라 상주다) AssetManager::With 안에서

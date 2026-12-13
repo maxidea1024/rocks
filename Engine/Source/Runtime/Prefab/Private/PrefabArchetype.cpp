@@ -264,12 +264,73 @@ struct PrefabArchetypeAccess {
 
 } // namespace detail
 
+namespace {
+
+// 쿠킹 입력의 경로 행·노드 경로 번호·별칭을 원형 부품으로 옮긴다(16.37.2절 C3 — 모양은 Finish가
+// 본다). 오류: 할당 실패.
+Result<void> FillCookedArchetypeParts(PrefabArchetypeInput& input,
+                                      PrefabArchetypeParts& parts) noexcept {
+    Allocator& allocator = parts.paths.GetAllocator();
+    if (!parts.paths.TryReserve(input.cookedPaths.Size()) ||
+        !parts.nodePaths.TryAppend(input.cookedNodePaths.View()) ||
+        !parts.aliases.TryReserve(input.cookedAliases.Size()) ||
+        !parts.pathAliases.TryReserve(input.cookedPathAliases.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (PrefabCookedPath& cooked : input.cookedPaths) {
+        PrefabArchetypePath row(allocator);
+        row.path = Move(cooked.path);
+        row.entityPath = Move(cooked.entityPath);
+        row.transforms = Move(cooked.transforms);
+        row.prefab = cooked.prefab;
+        (void)parts.paths.TryPushBack(Move(row));
+    }
+
+    for (PrefabCookedAlias& cooked : input.cookedAliases) {
+        PrefabArchetypePartAlias alias(allocator);
+        alias.from = Move(cooked.from);
+        alias.to = Move(cooked.to);
+        (void)parts.aliases.TryPushBack(Move(alias));
+    }
+
+    for (PrefabCookedPathAlias& cooked : input.cookedPathAliases) {
+        PrefabArchetypePartPathAlias alias(allocator);
+        alias.from = Move(cooked.from);
+        alias.to = Move(cooked.to);
+        (void)parts.pathAliases.TryPushBack(Move(alias));
+    }
+
+    parts.pathAliasRowsRequired = true;
+    return Result<void>::Success();
+}
+
+} // namespace
+
 Result<void> CopyPrefabArchetypeInput(const Package& package, const PrefabAsset& asset, AssetId id,
                                       const ContentHash& resolvedRevision,
                                       PrefabArchetypeInput& out,
                                       AssetDiagnostic* failure) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
+    }
+
+    // 패키지 종류와 쿠킹 칸이 맞아야 한다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C2 — 쿠킹
+    // 패키지는 펼친 원형만, 편집기 패키지는 구성 원천만 담는다).
+    const bool cooked = !(asset.cookedRevision == ContentHash{});
+    if (cooked != (package.Kind() == PackageKind::Cooked)) {
+        if (cooked) {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} is an editor package with cooked archetype fields",
+                       id.value);
+        } else {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} is a cooked package without cooked archetype fields",
+                       id.value);
+        }
+
+        return ArchetypeFail<void>(failure, AssetDiagnosticCode::CorruptPackage,
+                                   ErrorCode::CorruptData, id);
     }
 
     // 본문 없는 prefab(variant·중첩만 — 노드 0)은 bulk가 없다(15.3절). 노드가 있는데 참조가 비면
@@ -292,6 +353,10 @@ Result<void> CopyPrefabArchetypeInput(const Package& package, const PrefabAsset&
     out.crossReferences.Clear();
     out.aliases.Clear();
     out.pathAliases.Clear();
+    out.cookedPaths.Clear();
+    out.cookedNodePaths.Clear();
+    out.cookedAliases.Clear();
+    out.cookedPathAliases.Clear();
     Allocator& allocator = out.nested.GetAllocator();
     bool copied = out.body.TryAppend(body) && out.nodeInfo.TryAppend(asset.nodeInfo.View()) &&
                   out.bodyTypes.TryAppend(asset.bodyTypes.View()) &&
@@ -300,7 +365,11 @@ Result<void> CopyPrefabArchetypeInput(const Package& package, const PrefabAsset&
                   out.nested.TryReserve(asset.nested.Size()) &&
                   out.crossReferences.TryReserve(asset.crossReferences.Size()) &&
                   out.aliases.TryReserve(asset.aliases.Size()) &&
-                  out.pathAliases.TryReserve(asset.pathAliases.Size());
+                  out.pathAliases.TryReserve(asset.pathAliases.Size()) &&
+                  out.cookedPaths.TryReserve(asset.cookedPaths.Size()) &&
+                  out.cookedNodePaths.TryAppend(asset.cookedNodePaths.View()) &&
+                  out.cookedAliases.TryReserve(asset.cookedAliases.Size()) &&
+                  out.cookedPathAliases.TryReserve(asset.cookedPathAliases.Size());
     for (usize index = 0; copied && index < asset.nested.Size(); ++index) {
         PrefabPlacement placement(allocator);
         copied =
@@ -329,11 +398,33 @@ Result<void> CopyPrefabArchetypeInput(const Package& package, const PrefabAsset&
             out.pathAliases.TryPushBack(Move(alias));
     }
 
+    for (usize index = 0; copied && index < asset.cookedPaths.Size(); ++index) {
+        PrefabCookedPath row(allocator);
+        copied =
+            GeneratedType<PrefabCookedPath>::CopyValue(row, asset.cookedPaths[index], allocator) &&
+            out.cookedPaths.TryPushBack(Move(row));
+    }
+
+    for (usize index = 0; copied && index < asset.cookedAliases.Size(); ++index) {
+        PrefabCookedAlias alias(allocator);
+        copied = GeneratedType<PrefabCookedAlias>::CopyValue(alias, asset.cookedAliases[index],
+                                                             allocator) &&
+                 out.cookedAliases.TryPushBack(Move(alias));
+    }
+
+    for (usize index = 0; copied && index < asset.cookedPathAliases.Size(); ++index) {
+        PrefabCookedPathAlias alias(allocator);
+        copied = GeneratedType<PrefabCookedPathAlias>::CopyValue(
+                     alias, asset.cookedPathAliases[index], allocator) &&
+                 out.cookedPathAliases.TryPushBack(Move(alias));
+    }
+
     if (!copied) {
         return ArchetypeFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory, id);
     }
 
     out.base = asset.base.asset;
+    out.cookedRevision = asset.cookedRevision;
 
     out.asset = id;
     out.contentRevision = asset.contentRevision;
@@ -361,6 +452,34 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
                    asset.value);
         return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
                                   asset);
+    }
+
+    // 쿠킹 입력은 Cooked 구성에서만 받는다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C2·C3 —
+    // 쿠킹 본문은 Cooked 지문이고 EditorOnly 노드가 빠졌다).
+    const bool cooked = IsCookedPrefabInput(input);
+    if (cooked) {
+        if (configuration != ClassDefaultsConfiguration::Cooked) {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} archetype input is a cooked archetype; it resolves only in "
+                       "the cooked configuration",
+                       asset.value);
+            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None,
+                                      ErrorCode::InvalidArgument, asset);
+        }
+
+        if (!input.aliases.IsEmpty() || !input.pathAliases.IsEmpty()) {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} is a cooked archetype that still holds editor aliases",
+                       asset.value);
+            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::CorruptPackage,
+                                      ErrorCode::CorruptData, asset);
+        }
+
+        if (auto checked = CheckPrefabCookedAliases(asset, input.cookedAliases.View(),
+                                                    input.cookedPathAliases.View(), failure);
+            !checked) {
+            return Result<Out>::Failure(checked.Error());
+        }
     }
 
     // 1. 표 판정(11.2절 — 해석된 원형은 spawn용이라 읽기 전용 열기가 없다).
@@ -419,9 +538,24 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
     }
 
     if (!input.body.IsEmpty()) {
-        if (auto checked = ValidatePrefabNodeInfo(allocator, input.body.View(),
-                                                  input.nodeInfo.View(), failure);
+        // 쿠킹 본문은 같은 프리팹 두 중첩이 NodeGuid를 함께 쓴다(주소 겹침은 마무리가 본다).
+        AssetDiagnostic checkedFailure;
+        if (auto checked = ValidatePrefabNodeInfo(
+                allocator, input.body.View(), input.nodeInfo.View(), &checkedFailure,
+                cooked ? PrefabNodeGuidScope::Address : PrefabNodeGuidScope::Body);
             !checked) {
+            if (checked.Error() != ErrorCode::OutOfMemory) {
+                Log::Error(LogPrefabArchetype,
+                           "Prefab {Prefab} node info does not match its body: {Error} "
+                           "(diagnostic {Code})",
+                           asset.value, ErrorCodeName(checked.Error()),
+                           static_cast<uint32>(checkedFailure.code));
+            }
+
+            if (failure != nullptr) {
+                *failure = checkedFailure;
+            }
+
             return ArchetypeForward<Out>(failure, checked.Error(), asset);
         }
     }
@@ -483,7 +617,32 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
     parts.nodeInfo = Move(input.nodeInfo);
     parts.bodyTypes = Move(input.bodyTypes);
     parts.bodySubobjects = Move(input.bodySubobjects);
-    return FinishPrefabArchetype(allocator, types, Move(parts), table.View(), failure);
+    if (!cooked) {
+        return FinishPrefabArchetype(allocator, types, Move(parts), table.View(), failure);
+    }
+
+    // 쿠킹 입력: 경로 행·노드 경로 번호·별칭을 쿠킹 칸에서 채운다(16.37.2절 C3).
+    if (auto filled = FillCookedArchetypeParts(input, parts); !filled) {
+        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, filled.Error(), asset);
+    }
+
+    auto finished = FinishPrefabArchetype(allocator, types, Move(parts), table.View(), failure);
+    // 마무리의 계약 위반(경로 행 모양·별칭 충돌)은 쿠킹 패키지 값에서 왔으므로 손상이다.
+    if (!finished && finished.Error() == ErrorCode::InvalidArgument) {
+        Log::Error(LogPrefabArchetype,
+                   "Prefab {Prefab} cooked archetype fields are malformed; recook the prefab",
+                   asset.value);
+        if (failure != nullptr) {
+            failure->error = ErrorCode::CorruptData;
+            if (failure->code == AssetDiagnosticCode::None) {
+                failure->code = AssetDiagnosticCode::CorruptPackage;
+            }
+        }
+
+        return Result<Out>::Failure(ErrorCode::CorruptData);
+    }
+
+    return finished;
 }
 
 Result<SharedPtr<const PrefabArchetype>>
@@ -927,6 +1086,15 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
                                               asset);
                 }
             }
+        }
+
+        // 쿠킹 입력은 이어지는 별칭만 담는다 — 끊긴 별칭은 손상이다(16.37.2절 C3).
+        if (parts.pathAliasRowsRequired && kept != candidates.Size()) {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} has {Count} path aliases whose targets lead nowhere",
+                       asset.value, candidates.Size() - kept);
+            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
+                                      ErrorCode::CorruptData, asset);
         }
 
         if (!archetype.pathAliases_.TryReserve(kept) ||

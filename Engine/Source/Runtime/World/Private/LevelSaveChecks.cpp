@@ -470,6 +470,32 @@ Result<bool> AddExpandedRow(ObjectRegistry& registry, const ObjectAccessContext&
     return Result<bool>::Success(true);
 }
 
+// EditorOnly 부분 트리 대상(target이 editorOnly 집합)을 가리키는 참조 하나의 EditorOnly 규칙
+// 판정이다: weak는 부착 부모 자리만 EditorOnlyAttachment, 강한 참조는 소유 배열(Level actors·Actor
+// components) 자리가 아니면 root 자리 EditorOnlyRoot·그 밖 EditorOnlyStrongReference다. 위반이면
+// 참이고 code에 종류를 둔다.
+bool JudgeEditorOnlyReference(const OwnershipFields& fields, const OutsideReference& reference,
+                              Span<const PathStep> path, LevelDiagnosticCode& code) noexcept {
+    const Guid top = path.IsEmpty() ? Guid{} : path[0].fieldId;
+    if (reference.weak) {
+        // weak는 쿠킹에서 null이 될 뿐이다 — 부착 부모만 위치 기준이 사라진다.
+        if (top == fields.attachParent) {
+            code = LevelDiagnosticCode::EditorOnlyAttachment;
+            return true;
+        }
+
+        return false;
+    }
+
+    if (top == fields.levelActors || top == fields.actorComponents) {
+        return false;
+    }
+
+    code = top == fields.actorRoot ? LevelDiagnosticCode::EditorOnlyRoot
+                                   : LevelDiagnosticCode::EditorOnlyStrongReference;
+    return true;
+}
+
 // 모은 참조를 소속으로 판정해 위반을 더한다. crossLevel이면 LD6을, editorOnlyRules면 EditorOnly
 // 규칙을 본다. rows가 있으면 담을 수 있는 자리의 펼친 노드 weak를 행으로 더한다(14.8절).
 Result<void> JudgeReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -496,24 +522,7 @@ Result<void> JudgeReferences(ObjectRegistry& registry, const ObjectAccessContext
                 break;
             }
 
-            const Guid top = path.IsEmpty() ? Guid{} : path[0].fieldId;
-            if (reference.weak) {
-                // weak는 쿠킹에서 null이 될 뿐이다 — 부착 부모만 위치 기준이 사라진다.
-                if (top == fields.attachParent) {
-                    violated = true;
-                    code = LevelDiagnosticCode::EditorOnlyAttachment;
-                }
-
-                break;
-            }
-
-            if (top == fields.levelActors || top == fields.actorComponents) {
-                break;
-            }
-
-            violated = true;
-            code = top == fields.actorRoot ? LevelDiagnosticCode::EditorOnlyRoot
-                                           : LevelDiagnosticCode::EditorOnlyStrongReference;
+            violated = JudgeEditorOnlyReference(fields, reference, path, code);
             break;
         }
         case LevelMembership::ExpandedPrefab: {
@@ -657,6 +666,77 @@ Result<void> ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
                                point == LevelCheckPoint::Cook, nullptr, allocator, out);
         !checked) {
         return checked;
+    }
+
+    return out.Size() == before ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> ValidateEditorOnlyObjects(ObjectRegistry& registry, TypeRegistry& types,
+                                       const ObjectAccessContext& access,
+                                       Span<const ObjectHandle> roots,
+                                       Array<LevelDiagnostic>& out) noexcept {
+    ObjectAccessScope scope(access);
+    Allocator& allocator = out.GetAllocator();
+    for (const ObjectHandle root : roots) {
+        if (root.IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto outer = registry.GetOuter(access, root);
+        if (!outer) {
+            return Result<void>::Failure(outer.Error());
+        }
+
+        if (!outer.Value().IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    LevelNodes levelNodes(allocator);
+    HashSet<ObjectHandle> seen(allocator);
+    for (const ObjectHandle root : roots) {
+        if (auto added = AddSubtree(registry, access, root, allocator, levelNodes, seen); !added) {
+            return added;
+        }
+    }
+
+    // EditorOnly 부분 트리가 없거나 쿠킹에 남는 노드가 없으면(모두 EditorOnly) 규칙의 대상이
+    // 없다.
+    if (levelNodes.editorOnly.IsEmpty() || levelNodes.cookedNodes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto fields = FindOwnershipFields(types);
+    if (!fields) {
+        return Result<void>::Failure(fields.Error());
+    }
+
+    const usize before = out.Size();
+    OutsideReferenceCollector collector(allocator);
+    if (auto collected = CollectOutsideReferences(registry, access, levelNodes.cookedNodes.View(),
+                                                  true, allocator, collector);
+        !collected) {
+        return collected;
+    }
+
+    for (const OutsideReference& reference : collector.references) {
+        if (!levelNodes.editorOnly.Contains(reference.target)) {
+            continue;
+        }
+
+        const Span<const PathStep> path = collector.PathOf(reference);
+        LevelDiagnosticCode code = LevelDiagnosticCode::EditorOnlyStrongReference;
+        if (!JudgeEditorOnlyReference(fields.Value(), reference, path, code)) {
+            continue;
+        }
+
+        if (auto added =
+                AddDiagnostic(registry, access, code, levelNodes.cookedNodes[reference.objectIndex],
+                              reference.target, path, out);
+            !added) {
+            return added;
+        }
     }
 
     return out.Size() == before ? Result<void>::Success()

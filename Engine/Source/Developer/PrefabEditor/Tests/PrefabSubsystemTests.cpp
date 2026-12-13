@@ -31,6 +31,9 @@ namespace {
 
 constexpr uint64 CookedPrefabContextHigh = 0x50465343ull;
 constexpr uint32 BodyBulkId = 1;
+// 손으로 쓴 쿠킹 패키지의 쿠킹 키 표지다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1 — 구성
+// 칸과 EditorOnly 노드가 없는 평범한 prefab은 평탄화해도 같은 본문이라 쿠킹 칸은 키만 둔다).
+constexpr uint8 CookedRevisionMark = 0x43;
 // 로드할 레벨 인스턴스 Guid다.
 constexpr Guid NorthInstance{0x4e4f5254ull, 1};
 constexpr Guid SouthInstance{0x534f5554ull, 1};
@@ -233,6 +236,7 @@ bool WriteCookedPrefab(PlacementScene& scene, Array<uint8>& out) noexcept {
     prefab->body = bulk.Add(BodyBulkId, bytes.View(), PackageBulkPlacement::Package);
     prefab->objectCount = description.objectCount;
     prefab->contentRevision = source->contentRevision;
+    prefab->cookedRevision.bytes[0] = CookedRevisionMark;
     if (!prefab->nodeInfo.TryAppend(source->nodeInfo.View()) ||
         !prefab->bodyTypes.TryAppend(description.types.View()) ||
         !prefab->bodySubobjects.TryAppend(description.subobjects.View())) {

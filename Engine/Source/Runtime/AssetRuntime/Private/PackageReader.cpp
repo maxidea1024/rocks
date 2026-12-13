@@ -1349,6 +1349,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PrefabApplySkipped";
     case AssetDiagnosticCode::PrefabAliasCollision:
         return "PrefabAliasCollision";
+    case AssetDiagnosticCode::PrefabDependencyBudget:
+        return "PrefabDependencyBudget";
+    case AssetDiagnosticCode::PrefabCookedRevisionMismatch:
+        return "PrefabCookedRevisionMismatch";
     }
 
     return "Unknown";

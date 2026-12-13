@@ -109,6 +109,55 @@ struct PrefabPathAlias {
     ROCKS_PROPERTY() Guid to;
 };
 
+// 쿠킹 원형의 경로 행 하나다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1 — 펼친 원형 경로
+// 행 PrefabArchetypePath와 같은 뜻). 0번 행은 빈 경로다.
+//
+// 필드:
+// - path: 중첩 인스턴스 NodeGuid 사슬(바깥부터, MaxPrefabNestingDepth 이하)이다.
+// - entityPath: Entity 경로다(비면 path와 같다, MaxPrefabEntityPathDepth 이하).
+// - transforms: path 원소마다 그 중첩 노드의 transform이다(path와 같은 길이).
+// - prefab: 경로 끝 중첩 배치의 prefab이다(빈 경로는 빈 id). AssetId 값(표지)이라 의존이 아니다 —
+//   쿠킹 패키지는 기준·중첩 prefab을 import하지 않는다.
+ROCKS_STRUCT()
+struct PrefabCookedPath {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabCookedPath(Allocator& allocator) noexcept
+        : path(allocator), entityPath(allocator), transforms(allocator) {
+    }
+
+    ROCKS_PROPERTY(MaxElements = 16) Array<Guid> path;
+    ROCKS_PROPERTY(MaxElements = 64) Array<Guid> entityPath;
+    ROCKS_PROPERTY(MaxElements = 16) Array<Transform> transforms;
+    ROCKS_PROPERTY() AssetId prefab;
+};
+
+// 쿠킹 원형의 주소 별칭 하나다(16.37.2절 C1): 옛 주소 from → 정규 주소 to. 펼친 원형의 별칭을
+// 쿠커가 그대로 쓴다(대상이 있는 것만).
+ROCKS_STRUCT()
+struct PrefabCookedAlias {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabCookedAlias(Allocator& allocator) noexcept : from(allocator), to(allocator) {
+    }
+
+    ROCKS_PROPERTY() PrefabNodeAddress from;
+    ROCKS_PROPERTY() PrefabNodeAddress to;
+};
+
+// 쿠킹 원형의 접두 별칭 하나다(16.37.2절 C1): 옛 경로 접두 from(2..MaxPrefabNestingDepth) → 경로
+// to(from보다 짧다).
+ROCKS_STRUCT()
+struct PrefabCookedPathAlias {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabCookedPathAlias(Allocator& allocator) noexcept : from(allocator), to(allocator) {
+    }
+
+    ROCKS_PROPERTY(MaxElements = 16) Array<Guid> from;
+    ROCKS_PROPERTY(MaxElements = 16) Array<Guid> to;
+};
+
 // 프리팹 패키지의 대표 에셋이다. Sparks에 타입으로 보인다(필드는 노출하지 않는다 —
 // Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.21절 b3-D4: `World.Spawn(prefab: PrefabAsset,
 // at)`). 사용 예(해석 — PF2d):
@@ -126,7 +175,9 @@ public:
           editorAssetReferences(allocator),
 #endif
           softReferences(allocator), base(allocator), overrides(allocator), nested(allocator),
-          crossReferences(allocator), aliases(allocator), pathAliases(allocator) {
+          crossReferences(allocator), aliases(allocator), pathAliases(allocator),
+          cookedPaths(allocator), cookedNodePaths(allocator), cookedAliases(allocator),
+          cookedPathAliases(allocator) {
     }
 
     // 원형 본문 — graph v2 byte(NodeTable 있음, BaseOuter 없음, 외부 참조 0). 패키지 안 bulk다
@@ -170,6 +221,21 @@ public:
     // to는 nested의 instanceGuid이거나, 그 중첩을 뒤에 풀어 남은 노드 별칭·다른 접두 별칭 from의
     // 머리다(variant는 빈다). MaxElements는 MaxPrefabPathAliases와 같다.
     ROCKS_PROPERTY(ReadOnly, MaxElements = 4096) Array<PrefabPathAlias> pathAliases;
+
+    // 쿠킹 원형 칸이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1 — 쿠커만 쓴다, 편집기
+    // 패키지에서는 모두 빈다). cookedRevision이 0이 아니면 쿠킹 원형이다: 본문(body·nodeInfo·
+    // bodyTypes·bodySubobjects·objectCount)은 펼친 Cooked 본문이고 구성 칸(base·overrides·nested·
+    // crossReferences)과 aliases·pathAliases는 빈다. 게임 해석은 사슬을 걷지 않고 이 칸으로 원형을
+    // 만든다(해석 키 = cookedRevision).
+    ROCKS_PROPERTY(ReadOnly) ContentHash cookedRevision;
+    // 경로 행이다(0번은 빈 경로 — 비면 빈 경로 하나). MaxElements는 MaxPrefabNodes와 같다.
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 4096) Array<PrefabCookedPath> cookedPaths;
+    // 노드마다 경로 번호다(비면 모두 0 — 있으면 nodeInfo와 같은 길이).
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 4096) Array<uint32> cookedNodePaths;
+    // 주소 별칭이다(from 순 정렬·같은 from 하나 — MaxElements는 MaxPrefabNodeAliases와 같다).
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 65536) Array<PrefabCookedAlias> cookedAliases;
+    // 접두 별칭이다(from 순 정렬·같은 from 하나 — MaxElements는 MaxPrefabPathAliases와 같다).
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 4096) Array<PrefabCookedPathAlias> cookedPathAliases;
 };
 
 // asset의 variant·중첩 모양 규칙을 본다(15.3절 — 로드 뒤 해석과 저장 전). 본문 byte·nodeInfo 대조
@@ -187,6 +253,13 @@ public:
 // 경로 1..MaxPropertyPathSteps·필드 ID 0 없음·indexed 아닌 단계 index 0, 대상
 // instancePath 1..MaxPrefabNestingDepth·원소 0 없음·첫 원소가 nested NodeGuid, 대상 NodeGuid 0
 // 아님, (referrer, path) 순·중복 없음).
+//
+// 쿠킹 칸(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1): cookedRevision이 0이 아니면(쿠킹 원형)
+// 구성 칸(base·overrides·nested·crossReferences·aliases·pathAliases)이 모두 비고, cookedNodePaths는
+// 비었거나 nodeInfo 수와 같고, cookedPaths가 있으면 0번이 빈 경로(path·entityPath·transforms
+// 빔)이고, objectCount 0이면 본문 칸이 모두 빈다(EditorOnly만 담은 prefab의 빈 원형) — 위 구성
+// 규칙은 보지 않는다. cookedRevision이 0이면 다른 쿠킹 칸도 모두 비어야 한다. 위반은 그 밖의 모양
+// 위반과 같다.
 //
 // 오류(failure 진단): nested 수 CapacityExceeded·PrefabNodeLimit, 참조 행 수 CapacityExceeded·
 // PrefabCrossReferenceLimit, nested NodeGuid 0·중복·nodeInfo와 겹침은 Caller InvalidArgument·

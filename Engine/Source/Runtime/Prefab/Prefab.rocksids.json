@@ -115,6 +115,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabAsset::cookedAliases",
+      "id": "ce72a7485a8b4f29bc438ad667bc8b9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::cookedNodePaths",
+      "id": "553e789c36754a41beb7d075bb1034e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::cookedPathAliases",
+      "id": "8eacc154159649f2967002e542fdddfb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::cookedPaths",
+      "id": "8ea0a2266a48474aae37023a62c06402",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::cookedRevision",
+      "id": "8954a203faac43f99a05da8d63a0e0d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabAsset::crossReferences",
       "id": "03a7e9dd3d4145b2bebef23c57aecd73",
       "aliases": [],
@@ -166,6 +201,62 @@
       "kind": "field",
       "name": "rocks::PrefabAsset::softReferences",
       "id": "62beb29d02a148eca185beb288b12780",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedAlias::from",
+      "id": "e677e9bbd6ae440e8b5b832aaf742494",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedAlias::to",
+      "id": "d0fa16201a2c4ca19109eed81b987539",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedPath::entityPath",
+      "id": "421a5173a0ed4742acd7eafe3b2983e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedPath::path",
+      "id": "e4b8eda645b243269bc363d6e3781bb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedPath::prefab",
+      "id": "e98a8380b9f3484d89879f2bd08bfd46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedPath::transforms",
+      "id": "7c25308d95d340ce8997cfc0d31dd597",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedPathAlias::from",
+      "id": "07e58de1c37a42dbacc1e27d33d63881",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedPathAlias::to",
+      "id": "e67e026eed1b4f8c9693a67f6b5541f4",
       "aliases": [],
       "retired": false
     },
@@ -460,6 +551,27 @@
       "kind": "type",
       "name": "rocks::PrefabAsset",
       "id": "45d2cb6416c943abab4d08a52a29d063",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrefabCookedAlias",
+      "id": "a5582f69045e46119ed0a4101f80fde1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrefabCookedPath",
+      "id": "0790eea8500b407184fb8887e2d6fd97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrefabCookedPathAlias",
+      "id": "56af0274aa264654b3f782b8eaa4757c",
       "aliases": [],
       "retired": false
     },

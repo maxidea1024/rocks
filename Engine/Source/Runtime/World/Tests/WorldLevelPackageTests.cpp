@@ -133,6 +133,19 @@ struct CheckOutcome {
     }
 };
 
+// found에 expected와 코드·객체·대상·필드가 같은 진단이 있는지다.
+bool HasDiagnostic(const Array<LevelDiagnostic>& found, const LevelDiagnostic& expected) noexcept {
+    for (const LevelDiagnostic& diagnostic : found) {
+        if (diagnostic.code == expected.code && diagnostic.object == expected.object &&
+            diagnostic.target == expected.target &&
+            diagnostic.fieldPath.View() == expected.fieldPath.View()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 CheckOutcome RunCheck(PackageFixture& fixture, ObjectHandle level, LevelCheckPoint point) noexcept {
     CheckOutcome outcome(fixture.allocator);
     World& world = *fixture.world;
@@ -585,6 +598,60 @@ TEST(LevelPackage_SaveChecksReportEditorOnlyRules) {
         StripEditorOnlyLevelObjects(scratchAgain, againAccess, clean.Value().Handle(), stripFound);
     REQUIRE(strippedAgain);
     CHECK(strippedAgain.Value().removedComponents == 2);
+    REQUIRE(world.Shutdown());
+}
+
+// prefab 본문 검사(ValidateEditorOnlyObjects — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C5)는
+// Level 쿠킹 검증과 같은 EditorOnly 위반(코드·객체·대상·필드)을 낸다(World의 Actor는 Outer가 없어
+// root가 된다). Outer 있는 root(Component)는 InvalidArgument이고 out은 그대로다. 모든 노드가
+// EditorOnly면 남는 노드가 없어 볼 대상이 없다.
+TEST(LevelPackage_EditorOnlyObjectsMatchLevelCheck) {
+    PackageFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto markerScene = world.AddComponent<world_fixture::EditorMarkerScene>(actor.Value());
+    auto child = world.AddComponent<SceneComponent>(actor.Value());
+    auto editorOnly = world.AddComponent<world_fixture::EditorMarkerComponent>(actor.Value());
+    auto probe = world.AddComponent<world_fixture::ReferenceProbeComponent>(actor.Value());
+    REQUIRE(markerScene && child && editorOnly && probe);
+    REQUIRE(world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(markerScene.Value());
+    }));
+    REQUIRE(world.With<SceneComponent>(child.Value(), [&](SceneComponent& value) noexcept {
+        return value.AttachTo(markerScene.Value());
+    }));
+    REQUIRE(SetProbeStrong(world, probe.Value(), editorOnly.Value()));
+    const CheckOutcome levelOutcome = RunCheck(fixture, level, LevelCheckPoint::Cook);
+    REQUIRE(levelOutcome.found.Size() == 3);
+
+    Array<LevelDiagnostic> found(fixture.allocator);
+    const ObjectHandle inner[] = {probe.Value()};
+    auto outerRoot = ValidateEditorOnlyObjects(world.Objects(), fixture.types, world.Access(),
+                                               Span<const ObjectHandle>(inner), found);
+    CHECK(!outerRoot && outerRoot.Error() == ErrorCode::InvalidArgument);
+    CHECK(found.IsEmpty());
+
+    const ObjectHandle roots[] = {actor.Value()};
+    auto checked = ValidateEditorOnlyObjects(world.Objects(), fixture.types, world.Access(),
+                                             Span<const ObjectHandle>(roots), found);
+    CHECK(!checked && checked.Error() == ErrorCode::InvalidArgument);
+    REQUIRE(found.Size() == levelOutcome.found.Size());
+    for (const LevelDiagnostic& expected : levelOutcome.found) {
+        CHECK(HasDiagnostic(found, expected));
+    }
+
+    // EditorOnly Actor 하나뿐이면 볼 대상이 없다.
+    auto marker = world.SpawnActor<world_fixture::EditorMarkerActor>();
+    REQUIRE(marker);
+    found.Clear();
+    const ObjectHandle onlyEditor[] = {marker.Value()};
+    CHECK(ValidateEditorOnlyObjects(world.Objects(), fixture.types, world.Access(),
+                                    Span<const ObjectHandle>(onlyEditor), found));
+    CHECK(found.IsEmpty());
     REQUIRE(world.Shutdown());
 }
 
