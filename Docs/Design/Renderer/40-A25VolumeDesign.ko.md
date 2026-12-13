@@ -227,4 +227,13 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - **호스트 연결.** 호스트 CVar 연결(`VolumetricFogSettingsFromCVars` → `RendererDesc`)은 다른 렌더러 설정과 같이 RS-T6 묶음에서 한다. 렌더러 생성 스레드에 CVar snapshot binding이 없다(Sandbox `MakeRendererDesc` 주석과 같은 사정).
   - **시험 결과(형식 넷 PASS — D3D12·D3D11·GL ES·Vulkan software).** 장면 Y 대조 넷이 그대로 PASS다(그림자 밖 하늘 0.1184, CPU 0.1178). history view 0/2, cut 0/2/2/0, cut 프레임 = 새 run 첫 프레임(byte), 보수 깊이 끔 첫 프레임 차 0이다(history 섞인 둘째 프레임 0.0053–0.0057).
 
+#### 40.5d VF4 세부(개정 360)
+
+근거(UE 5.8): S/VolumetricFog.usf:546–554(그림자 있는 local 주입 — 광원 함수 atlas), :737–760(`GetDirectionalLightFunction` — atlas 또는 별도 2D 광원 함수 텍스처), :978–988(directional), :1130–1139(light grid local — `GetLocalLightFunctionCommon`). IES profile은 볼륨 안개 산란에 곱하지 않는다(UE에 없음).
+
+- **적용.** LightScattering의 광원 루프가 광원마다 `ComputeLightFunctionMultiplier(P, kind, lightFunctionRow)`(LightFunction.rsh — 표면 조명과 같은 atlas·fade)를 곱한다. directional도 atlas slot이다(Rocks atlas는 directional을 담는다 — 32.14.7절). 그래서 UE의 directional 전용 2D 광원 함수 pass(`RenderLightFunctionForVolumetricFog`)는 두지 않는다. 결과는 같은 광원 함수 값이다(UE도 atlas가 켜지면 같은 길).
+- **IES.** IES는 곱하지 않는다(UE와 같다 — 주의: 표면과 볼륨의 빛 무늬가 다를 수 있다).
+- **시험.** 장면 Y 광원 함수 run: directional에 상수 광원 함수(M_LightFunctionConstant 0.25 — atlas 값 round(√0.25 × 255)/255의 제곱)를 건다. 그림자 밖 하늘 = CPU 열(광원 색 × 광원 함수 값) + 해석 안개 꼬리(5%)다.
+- **VF4 구현 기록(개정 362).** 셰이더는 산란 루프의 곱 하나이고, 상수·자원 추가는 없다(광원 함수 atlas는 VF2부터 묶여 있다). 형식 넷 PASS다: 광원 함수 run의 그림자 밖 하늘은 0.0404(CPU 0.0404, 광원 함수 값 0.2520, 없을 때 0.1184)다.
+
 (그 뒤 단계는 구현 전에 덧붙인다.)
