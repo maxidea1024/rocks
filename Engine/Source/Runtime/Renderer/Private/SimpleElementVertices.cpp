@@ -1,0 +1,206 @@
+#include <Renderer/SimpleElementVertices.h>
+
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector4.h>
+#include <Renderer/RenderView.h>
+
+// 단순 요소 → view별 clip 정점이다(Docs/Design/Renderer 39.5a절 RS13a).
+namespace rocks::render {
+
+namespace {
+
+// 정점 수(1픽셀 선 둘, 사각형 여섯 — 삼각형 둘)다.
+constexpr uint32 SimpleLineVertices = 2;
+constexpr uint32 SimpleQuadVertices = 6;
+// 화면 길이가 이보다 짧은 두꺼운 선은 가로 방향으로 펼친다(방향이 없다).
+constexpr double SimpleElementMinScreenLength = 1.0e-9;
+
+struct ClipPoint {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double w = 0.0;
+};
+
+ClipPoint Project(const RenderView& view, const Vec3d& world) noexcept {
+    const Vec3d relative = world - view.cameraLocation;
+    const Vec4d clip =
+        view.translatedWorldToClip.TransformVector4(Vec4d(relative.x, relative.y, relative.z, 1.0));
+    return ClipPoint{clip.x, clip.y, clip.z, clip.w};
+}
+
+ClipPoint Lerp(const ClipPoint& a, const ClipPoint& b, double t) noexcept {
+    return ClipPoint{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t,
+                     a.w + (b.w - a.w) * t};
+}
+
+SimpleElementVertex VertexOf(const ClipPoint& point, uint32 color) noexcept {
+    SimpleElementVertex vertex;
+    vertex.clip[0] = static_cast<float>(point.x);
+    vertex.clip[1] = static_cast<float>(point.y);
+    vertex.clip[2] = static_cast<float>(point.z);
+    vertex.clip[3] = static_cast<float>(point.w);
+    vertex.color = color;
+    return vertex;
+}
+
+// point를 화면에서 (dx, dy) 픽셀 옮긴 clip 좌표다(깊이 z·w는 그대로 — UE와 같다).
+ClipPoint Offset(const ClipPoint& point, double dx, double dy, double halfWidth,
+                 double halfHeight) noexcept {
+    return ClipPoint{point.x + dx / halfWidth * point.w, point.y + dy / halfHeight * point.w,
+                     point.z, point.w};
+}
+
+// 사각형(꼭짓점 넷 — 둘레 순)을 삼각형 둘로 붙인다. 할당 실패면 false다.
+bool PushQuad(Array<SimpleElementVertex>& out, const ClipPoint (&corners)[4],
+              uint32 color) noexcept {
+    const uint32 order[SimpleQuadVertices] = {0, 1, 2, 0, 2, 3};
+    if (!out.TryEnsureCapacity(out.Size() + SimpleQuadVertices)) {
+        return false;
+    }
+
+    for (const uint32 corner : order) {
+        (void)out.TryPushBack(VertexOf(corners[corner], color));
+    }
+
+    return true;
+}
+
+bool IsFiniteVector(const Vec3d& value) noexcept {
+    return value.IsFinite();
+}
+
+} // namespace
+
+void SimpleElementViewVertices::Clear() noexcept {
+    for (auto& collection : batches) {
+        for (SimpleElementBatch& batch : collection) {
+            batch.lines.Clear();
+            batch.triangles.Clear();
+        }
+    }
+}
+
+bool SimpleElementViewVertices::IsEmpty() const noexcept {
+    return VertexCount() == 0;
+}
+
+uint32 SimpleElementViewVertices::VertexCount() const noexcept {
+    usize count = 0;
+    for (const auto& collection : batches) {
+        for (const SimpleElementBatch& batch : collection) {
+            count += batch.lines.Size() + batch.triangles.Size();
+        }
+    }
+
+    return static_cast<uint32>(count);
+}
+
+bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept {
+    for (const RenderSimpleLine& line : set.lines) {
+        if (!IsFiniteVector(line.start) || !IsFiniteVector(line.end) ||
+            !math::IsFinite(line.thickness) || line.thickness < 0.0f) {
+            return false;
+        }
+    }
+
+    for (const RenderSimplePoint& point : set.points) {
+        if (!IsFiniteVector(point.position) || !math::IsFinite(point.size) || point.size < 1.0f) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpleElementSet> sets,
+                                  uint32 maxVertices, SimpleElementViewVertices& out) noexcept {
+    out.Clear();
+    const double halfWidth = view.renderSize.x * 0.5;
+    const double halfHeight = view.renderSize.y * 0.5;
+    uint32 total = 0;
+    uint32 dropped = 0;
+    for (const RenderSimpleElementSet& set : sets) {
+        const bool forView =
+            set.view.IsNull() || (set.view.slot.index == view.id.slot.index &&
+                                  set.view.slot.generation == view.id.slot.generation);
+        if (!forView || !IsValidSimpleElementSet(set) || halfWidth <= 0.0 || halfHeight <= 0.0) {
+            continue;
+        }
+
+        SimpleElementBatch& batch = out.At(set.collection, set.group);
+        for (const RenderSimpleLine& line : set.lines) {
+            ClipPoint a = Project(view, line.start);
+            ClipPoint b = Project(view, line.end);
+            if (line.thickness <= 0.0f) {
+                if (total + SimpleLineVertices > maxVertices ||
+                    !batch.lines.TryEnsureCapacity(batch.lines.Size() + SimpleLineVertices)) {
+                    ++dropped;
+                    continue;
+                }
+
+                (void)batch.lines.TryPushBack(VertexOf(a, line.color));
+                (void)batch.lines.TryPushBack(VertexOf(b, line.color));
+                total += SimpleLineVertices;
+                continue;
+            }
+
+            // 근평면으로 자른 뒤 화면 수직 방향으로 반 두께씩 펼친다.
+            if (a.w < SimpleElementMinClipW && b.w < SimpleElementMinClipW) {
+                continue;
+            }
+
+            if (a.w < SimpleElementMinClipW) {
+                a = Lerp(a, b, (SimpleElementMinClipW - a.w) / (b.w - a.w));
+            } else if (b.w < SimpleElementMinClipW) {
+                b = Lerp(b, a, (SimpleElementMinClipW - b.w) / (a.w - b.w));
+            }
+
+            const double ax = a.x / a.w * halfWidth;
+            const double ay = a.y / a.w * halfHeight;
+            const double bx = b.x / b.w * halfWidth;
+            const double by = b.y / b.w * halfHeight;
+            const double length = math::Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+            const double dirX = length < SimpleElementMinScreenLength ? 1.0 : (bx - ax) / length;
+            const double dirY = length < SimpleElementMinScreenLength ? 0.0 : (by - ay) / length;
+            const double half = line.thickness * 0.5;
+            const double px = -dirY * half;
+            const double py = dirX * half;
+            const ClipPoint corners[4] = {Offset(a, px, py, halfWidth, halfHeight),
+                                          Offset(b, px, py, halfWidth, halfHeight),
+                                          Offset(b, -px, -py, halfWidth, halfHeight),
+                                          Offset(a, -px, -py, halfWidth, halfHeight)};
+            if (total + SimpleQuadVertices > maxVertices ||
+                !PushQuad(batch.triangles, corners, line.color)) {
+                ++dropped;
+                continue;
+            }
+
+            total += SimpleQuadVertices;
+        }
+
+        for (const RenderSimplePoint& point : set.points) {
+            const ClipPoint center = Project(view, point.position);
+            if (center.w < SimpleElementMinClipW) {
+                continue;
+            }
+
+            const double half = point.size * 0.5;
+            const ClipPoint corners[4] = {Offset(center, -half, -half, halfWidth, halfHeight),
+                                          Offset(center, half, -half, halfWidth, halfHeight),
+                                          Offset(center, half, half, halfWidth, halfHeight),
+                                          Offset(center, -half, half, halfWidth, halfHeight)};
+            if (total + SimpleQuadVertices > maxVertices ||
+                !PushQuad(batch.triangles, corners, point.color)) {
+                ++dropped;
+                continue;
+            }
+
+            total += SimpleQuadVertices;
+        }
+    }
+
+    return dropped;
+}
+
+} // namespace rocks::render

@@ -357,6 +357,15 @@ ROCKS_SHADER_TYPE_NAME(IndirectArgsBuildComputeType, "IndirectArgsBuildCompute")
 // MorphGatherConstants, 퍼뮤테이션 없음, 모든 형식). 읽기 셋은 typed, 쓰기는 typed r32ui이고 원자
 // 연산은 없다(정점마다 고정 순서 gather).
 ROCKS_SHADER_TYPE_NAME(MorphGatherComputeType, "MorphGatherCompute");
+
+// 단순 요소 VS·PS다(Renderer 39.5a절 RS13a, 원문 /Engine/Private/Utility/SimpleElement.rsf — 정점
+// 입력 축 없음, 상수·자원 없음, 모든 경로). PS는 Bool 차원 SIMPLE_ELEMENT_LINEAR_OUTPUT(퍼뮤테이션
+// 1 = 장면 색 선형 출력, 0 = sRGB 값 그대로 — RS13b 합성)이다. 정점 속성은 location 0 Float4 clip,
+// 1 UByte4Unorm 색이다.
+ROCKS_SHADER_TYPE_NAME(SimpleElementVertexType, "SimpleElementVertex");
+ROCKS_SHADER_TYPE_NAME(SimpleElementPixelType, "SimpleElementPixel");
+inline constexpr uint32 SimpleElementLinearOutputPermutation = 1;
+inline constexpr uint32 SimpleElementEncodedOutputPermutation = 0;
 inline constexpr char MorphOffsetsName[] = "MorphOffsets";
 inline constexpr char MorphEntriesName[] = "MorphEntries";
 inline constexpr char MorphWeightsName[] = "MorphWeights";

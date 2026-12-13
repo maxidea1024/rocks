@@ -1,0 +1,35 @@
+// 단순 요소(디버그·편집 표시의 선·점 — Docs/Design/Renderer 39.5a절 RS13a, UE FBatchedElements·SimpleElementShaders)다.
+// 정점은 CPU가 view마다 만든 clip 좌표와 sRGB RGBA8 색이다(정점 입력 축 없음 — 속성 구조체를 직접 쓴다). 상수·자원이
+// 없다. SIMPLE_ELEMENT_LINEAR_OUTPUT이면 색을 sRGB → 선형으로 바꿔 장면 색(일반 경로)에 쓰고, 아니면 sRGB 값을 그대로
+// 쓴다(LDR 부호화 합성 대상 — RS13b).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+
+#ifndef SIMPLE_ELEMENT_LINEAR_OUTPUT
+#define SIMPLE_ELEMENT_LINEAR_OUTPUT 0
+#endif
+
+struct SimpleElementAttributes {
+    float4 clip : ATTRIBUTE0;
+    float4 color : ATTRIBUTE1;
+};
+
+struct SimpleElementVaryings {
+    float4 position : SV_Position;
+    float4 color : TEXCOORD0;
+};
+
+SimpleElementVaryings SimpleElementVertex(SimpleElementAttributes input) {
+    SimpleElementVaryings output;
+    output.position = input.clip;
+    output.color = input.color;
+    return output;
+}
+
+float4 SimpleElementPixel(SimpleElementVaryings input) : SV_Target0 {
+#if SIMPLE_ELEMENT_LINEAR_OUTPUT
+    return float4(SrgbToLinear(input.color.rgb), input.color.a);
+#else
+    return input.color;
+#endif
+}

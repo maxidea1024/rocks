@@ -1,0 +1,68 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
+#include <RenderData/RenderIds.h>
+
+// 프레임 단순 요소(디버그·편집 표시 — Docs/Design/Renderer 39장 RS13, UE FSimpleElementCollector·
+// FBatchedElements)다. 장면 상태가 아니라 RendererFramePacket에 프레임마다 싣는 집합이다(지속 선은
+// 보내는 쪽이 매 프레임 다시 싣는다 — 39.2절).
+//
+// 사용 예(게임 lane — packet arena에 담는다):
+//   const render::RenderSimpleLine lines[] = {{Vec3d(0, 0, 0), Vec3d(100, 0, 0),
+//                                              render::RenderSimpleColor(255, 0, 0), 0.0f}};
+//   render::RenderSimpleElementSet set;
+//   set.lines = lines;
+//   packet.simpleElements = Span<const render::RenderSimpleElementSet>(&set, 1);
+namespace rocks::render {
+
+// 수집이다(39.2절): 일반(모든 빌드 — 장면 pass), 디버그(디버그 그리기 빌드 — PC9b, Shipping은 일반
+// 경로), 편집(에디터 view만 — PC9a).
+enum class RenderSimpleElementCollection : uint8 {
+    Normal,
+    Debug,
+    Editor
+};
+
+// 깊이 우선 그룹이다(UE SDPG_World·SDPG_Foreground): World는 장면 깊이로 가려지고 Foreground는 늘
+// 위다.
+enum class RenderDepthGroup : uint8 {
+    World,
+    Foreground
+};
+
+inline constexpr uint32 RenderSimpleElementCollectionCount = 3;
+inline constexpr uint32 RenderDepthGroupCount = 2;
+
+// sRGB 8비트 RGBA 색(UE FColor 값 — r | g << 8 | b << 16 | a << 24)이다.
+constexpr uint32 RenderSimpleColor(uint8 r, uint8 g, uint8 b, uint8 a = 255) noexcept {
+    return static_cast<uint32>(r) | (static_cast<uint32>(g) << 8) | (static_cast<uint32>(b) << 16) |
+           (static_cast<uint32>(a) << 24);
+}
+
+// 선 하나다(끝점 world cm, 색, 두께 — 화면 픽셀, 0이면 1픽셀 선 primitive).
+struct RenderSimpleLine {
+    Vec3d start;
+    Vec3d end;
+    uint32 color = 0;
+    float thickness = 0.0f;
+};
+
+// 점 하나다(위치 world cm, 색, 크기 — 화면 픽셀 정사각형 한 변, 1 이상).
+struct RenderSimplePoint {
+    Vec3d position;
+    uint32 color = 0;
+    float size = 1.0f;
+};
+
+// 집합 하나다. view가 null이면 packet의 모든 view에 그린다.
+struct RenderSimpleElementSet {
+    RenderSimpleElementCollection collection = RenderSimpleElementCollection::Normal;
+    RenderDepthGroup group = RenderDepthGroup::World;
+    ViewId view;
+    Span<const RenderSimpleLine> lines;
+    Span<const RenderSimplePoint> points;
+};
+
+} // namespace rocks::render

@@ -1224,6 +1224,8 @@ private:
     bool morphPositionMissingReported_ = false;
     // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
     bool morphGatherFailureReported_ = false;
+    // 단순 요소 셰이더가 없다고 알렸는가(한 번 — 39.5a절 RS13a)다.
+    bool simpleElementShadersMissingReported_ = false;
     // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.
     bool skinCapacityReported_ = false;
     // 이번 장면 기록의 skin 레코드(장면 행 → 머리 원소 번호, 그래프 arena — 38.5a절 RS12a)다.
