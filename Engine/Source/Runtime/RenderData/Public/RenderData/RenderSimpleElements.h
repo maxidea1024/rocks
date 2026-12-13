@@ -56,6 +56,15 @@ struct RenderSimplePoint {
     float size = 1.0f;
 };
 
+// 삼각형 하나다(39.5d절 RS13d1 — 디버그 메시, UE DrawDebugMesh·DrawDebugSolidBox): world 꼭짓점
+// 셋(cm), 색(sRGB — unlit 불투명, 양면)이다.
+struct RenderSimpleTriangle {
+    Vec3d a;
+    Vec3d b;
+    Vec3d c;
+    uint32 color = 0;
+};
+
 // sprite 하나다(39.5c절 RS13c — UE DrawSprite·SE_BLEND_Masked): 위치 world cm, 텍스처(렌더 lane
 // handle), UV 사각형, 화면 크기(가로·세로 픽셀, 1 이상), 색(sRGB — 텍스처에 곱함), masked
 // 기준값([0, 1] — 텍스처 알파 × 색 알파가 그보다 작으면 버림)이다.
@@ -80,6 +89,7 @@ struct RenderSimpleElementSet {
     Span<const RenderSimpleLine> lines;
     Span<const RenderSimplePoint> points;
     Span<const RenderSimpleSprite> sprites;
+    Span<const RenderSimpleTriangle> triangles;
 };
 
 } // namespace rocks::render

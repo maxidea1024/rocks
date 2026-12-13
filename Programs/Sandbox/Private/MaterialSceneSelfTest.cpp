@@ -5411,6 +5411,7 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
     sets[0].lines = SimpleSceneWorldLines();
     sets[0].points = SimpleSceneWorldPoints();
     sets[0].sprites = Span<const render::RenderSimpleSprite>(&sprite, 1);
+    sets[0].triangles = SimpleSceneWorldTriangles();
     sets[1].group = render::RenderDepthGroup::Foreground;
     sets[1].lines = SimpleSceneForegroundLines();
     render::ViewDesc views[SimpleSceneViewCount];
@@ -13077,7 +13078,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                                           SimpleSceneMode::Editor,
                                                           SimpleSceneMode::EditorOnGameView};
                 for (const SimpleSceneMode compositeMode : compositeModes) {
-                    if (compositeMode == SimpleSceneMode::Debug && !ROCKS_RENDER_DEBUG_DRAWING) {
+                    if (compositeMode == SimpleSceneMode::Debug && !ROCKS_DEBUG_DRAWING) {
                         continue;
                     }
 

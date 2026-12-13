@@ -6936,7 +6936,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                                &simpleSpriteFailedReports_};
             simpleInputs.collectionMask =
                 SimpleElementCollectionBit(RenderSimpleElementCollection::Normal) |
-                (ROCKS_RENDER_DEBUG_DRAWING
+                (ROCKS_DEBUG_DRAWING
                      ? 0u
                      : SimpleElementCollectionBit(RenderSimpleElementCollection::Debug));
             if (auto added = AddSimpleElementPass(graph, cache, *shaders_, simpleInputs); !added) {
@@ -8005,7 +8005,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            if (ROCKS_RENDER_DEBUG_DRAWING) {
+            if (ROCKS_DEBUG_DRAWING) {
                 if (auto added = composite(RenderSimpleElementCollection::Debug, false,
                                            lastFrameDebugComposites_);
                     !added) {

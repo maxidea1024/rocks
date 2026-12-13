@@ -737,13 +737,12 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
         // Debug·PC9a Editor — 39.5b절 RS13b)은 출력 크기 기준이다.
         const uint32 normalMask =
             SimpleElementCollectionBit(RenderSimpleElementCollection::Normal) |
-            (ROCKS_RENDER_DEBUG_DRAWING
+            (ROCKS_DEBUG_DRAWING
                  ? 0u
                  : SimpleElementCollectionBit(RenderSimpleElementCollection::Debug));
         const uint32 compositeMask =
-            (ROCKS_RENDER_DEBUG_DRAWING
-                 ? SimpleElementCollectionBit(RenderSimpleElementCollection::Debug)
-                 : 0u) |
+            (ROCKS_DEBUG_DRAWING ? SimpleElementCollectionBit(RenderSimpleElementCollection::Debug)
+                                 : 0u) |
             (result.view.editorView
                  ? SimpleElementCollectionBit(RenderSimpleElementCollection::Editor)
                  : 0u);

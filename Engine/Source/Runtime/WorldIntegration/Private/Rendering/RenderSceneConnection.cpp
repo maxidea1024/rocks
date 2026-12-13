@@ -725,6 +725,12 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             return built;
         }
 
+        // World 디버그 그리기(Renderer 39.5d절 RS13d1)는 프레임마다 싣는다.
+        if (auto simple = world.BuildSimpleElements(arena, packet.simpleElements); !simple) {
+            ClearAddsInFlight();
+            return simple;
+        }
+
         packet.scene = world.SceneId();
         if (index == 0) {
             packet.changes.subsurfaceProfileAdds = Span<const render::RenderSubsurfaceProfileAdd>(

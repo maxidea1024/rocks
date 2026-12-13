@@ -24,6 +24,7 @@
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
@@ -502,6 +503,8 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowca
     worldSubsystems[4] = rocks::RenderSceneSubsystem::Type();
     // 내비게이션(Docs/Design/Navigation 4.6절 NV2e — BeginPlay에 NavMeshBoundsVolume 안을 짓는다).
     worldSubsystems[5] = rocks::NavigationWorldSubsystem::Type();
+    // World 디버그 그리기(Docs/Design/Renderer 39.5d절 RS13d1 — DrawDebug*)다.
+    worldSubsystems[6] = rocks::LineBatchSubsystem::Type();
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";

@@ -198,6 +198,11 @@
 #error "A target needs server code, client code or both."
 #endif
 
+// 디버그 그리기 빌드인가다(Docs/Design/Renderer 39.5d절 RS13d1 — UE UE_ENABLE_DEBUG_DRAWING과 같은
+// 식: Release가 아니거나 에디터). 1이면 World DrawDebug* 함수가 line batcher에 그리고 렌더러가
+// 디버그 수집을 PC9b로 합성한다. 0이면 DrawDebug*는 빈 함수이고 디버그 수집은 일반 경로로 그린다.
+#define ROCKS_DEBUG_DRAWING (!ROCKS_BUILD_RELEASE || ROCKS_WITH_EDITOR)
+
 // 공유 라이브러리 export·import 철자다(BuildTargets 3.8절 BD27). 모듈 API 매크로
 // ROCKS_<MODULE>_API는 빌드가 모듈 정의 헤더에 넣고(Monolithic이면 빈 값), 같은 철자를 쓴다. 모듈
 // API 매크로가 아닌 곳(Modular 진입점 등)이 직접 쓴다.

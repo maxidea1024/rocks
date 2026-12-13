@@ -36,6 +36,27 @@ constexpr Vector3<T> VectorPlaneProject(const Vector3<T>& vector,
     return vector - unitNormal * Dot(vector, unitNormal);
 }
 
+// direction(단위 벡터)에 수직인 축 둘을 찾는다(UE FVector::FindBestAxisVectors — Vector.h:2278).
+// axis1은 direction의 z 성분이 가장 크면 +X, 아니면 +Z에서 direction 성분을 뺀 단위 벡터(정규화
+// 실패면 0)이고 axis2 = Cross(axis1, direction)이다.
+//
+// 사용 예:
+//   Vec3d up;
+//   Vec3d right;
+//   math::FindBestAxisVectors(Vec3d(1.0, 0.0, 0.0), up, right); // up = +Z, right = Cross(+Z, +X)
+template <typename T>
+void FindBestAxisVectors(const Vector3<T>& direction, Vector3<T>& axis1,
+                         Vector3<T>& axis2) noexcept {
+    const T nx = Abs(direction.x);
+    const T ny = Abs(direction.y);
+    const T nz = Abs(direction.z);
+    const Vector3<T> basis =
+        nz > nx && nz > ny ? Vector3<T>(static_cast<T>(1), static_cast<T>(0), static_cast<T>(0))
+                           : Vector3<T>(static_cast<T>(0), static_cast<T>(0), static_cast<T>(1));
+    axis1 = (basis - direction * Dot(basis, direction)).NormalizedOr(Vector3<T>());
+    axis2 = Cross(axis1, direction);
+}
+
 // 점을 (origin, unitNormal) 평면 위로 투영한다: p − ((p − origin)·n)n(UE FVector::PointPlaneProject
 // — Vector.h:1408).
 template <typename T>

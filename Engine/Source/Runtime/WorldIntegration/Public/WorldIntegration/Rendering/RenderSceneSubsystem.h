@@ -7,6 +7,7 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderSimpleElements.h>
 #include <RenderData/SceneChangeList.h>
 #include <World/Lights/RenderLightScene.h>
 #include <World/World.h>
@@ -91,6 +92,13 @@ public:
     Result<void> Prepare() noexcept;
     // 쌓인 인스턴스 변경(추가·변환·제거)을 arena에 담아 out에 쓴다(전역 메시·머티리얼은 연결 몫).
     Result<void> BuildChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // World line batcher(LineBatchSubsystem — 없으면 빈 값)의 이번 프레임 항목을 단순 요소 집합으로
+    // arena에 복사한다(Renderer 39.5d절 RS13d1 — 깊이 그룹마다 집합 하나, 수집은
+    // ROCKS_DEBUG_DRAWING 이면 Debug, 아니면 Normal: UE line batch proxy 규칙). 프레임마다 다시
+    // 만든다(변경이 아니다). 복사한 뒤 일시 batcher를 비운다(LineBatchSubsystem::FlushTransient).
+    // 오류: arena 할당 실패.
+    Result<void> BuildSimpleElements(FrameArena& arena,
+                                     Span<const render::RenderSimpleElementSet>& out) noexcept;
     // 마지막 BuildChanges가 받아들여졌는지다(참이면 실은 변경을 지운다).
     void Commit(bool accepted) noexcept;
 

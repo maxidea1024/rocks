@@ -6,6 +6,7 @@
 #include <Engine/Engine.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/Lights/LightComponentBase.generated.h>
 #include <World/Lights/LightComponentBase.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
@@ -458,6 +459,113 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     primitive.state = PrimitiveState::Live;
     primitive.addSent = false;
     primitive.transformDirty = false;
+}
+
+Result<void> RenderSceneSubsystem::BuildSimpleElements(
+    FrameArena& arena, Span<const render::RenderSimpleElementSet>& out) noexcept {
+    out = Span<const render::RenderSimpleElementSet>();
+    LineBatchSubsystem* lines =
+        world_ != nullptr ? world_->GetSubsystem<LineBatchSubsystem>() : nullptr;
+    if (lines == nullptr || lines->IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    constexpr uint32 groupCount = render::RenderDepthGroupCount;
+    const auto groupOf = [](DebugDepthGroup group) noexcept {
+        return static_cast<uint32>(group == DebugDepthGroup::Foreground
+                                       ? render::RenderDepthGroup::Foreground
+                                       : render::RenderDepthGroup::World);
+    };
+    const auto packed = [](Color color) noexcept {
+        return render::RenderSimpleColor(color.r, color.g, color.b, color.a);
+    };
+    usize lineCounts[groupCount] = {};
+    usize pointCounts[groupCount] = {};
+    usize triangleCounts[groupCount] = {};
+    for (uint32 type = 0; type < LineBatcherTypeCount; ++type) {
+        const LineBatcher& batcher = lines->Batcher(static_cast<LineBatcherType>(type));
+        for (const BatchedLine& line : batcher.Lines()) {
+            ++lineCounts[groupOf(line.depthGroup)];
+        }
+
+        for (const BatchedPoint& point : batcher.Points()) {
+            ++pointCounts[groupOf(point.depthGroup)];
+        }
+
+        for (const BatchedTriangle& triangle : batcher.Triangles()) {
+            ++triangleCounts[groupOf(triangle.depthGroup)];
+        }
+    }
+
+    auto sets = arena.TryNewArray<render::RenderSimpleElementSet>(groupCount);
+    if (!sets) {
+        return Result<void>::Failure(sets.Error());
+    }
+
+    Span<render::RenderSimpleLine> lineItems[groupCount];
+    Span<render::RenderSimplePoint> pointItems[groupCount];
+    Span<render::RenderSimpleTriangle> triangleItems[groupCount];
+    for (uint32 group = 0; group < groupCount; ++group) {
+        auto groupLines = arena.TryNewArray<render::RenderSimpleLine>(lineCounts[group]);
+        auto groupPoints = arena.TryNewArray<render::RenderSimplePoint>(pointCounts[group]);
+        auto groupTriangles =
+            arena.TryNewArray<render::RenderSimpleTriangle>(triangleCounts[group]);
+        if (!groupLines || !groupPoints || !groupTriangles) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        lineItems[group] = groupLines.Value();
+        pointItems[group] = groupPoints.Value();
+        triangleItems[group] = groupTriangles.Value();
+    }
+
+    usize lineFill[groupCount] = {};
+    usize pointFill[groupCount] = {};
+    usize triangleFill[groupCount] = {};
+    for (uint32 type = 0; type < LineBatcherTypeCount; ++type) {
+        const LineBatcher& batcher = lines->Batcher(static_cast<LineBatcherType>(type));
+        for (const BatchedLine& line : batcher.Lines()) {
+            const uint32 group = groupOf(line.depthGroup);
+            lineItems[group][lineFill[group]++] =
+                render::RenderSimpleLine{line.start, line.end, packed(line.color), line.thickness};
+        }
+
+        for (const BatchedPoint& point : batcher.Points()) {
+            const uint32 group = groupOf(point.depthGroup);
+            pointItems[group][pointFill[group]++] =
+                render::RenderSimplePoint{point.position, packed(point.color), point.size};
+        }
+
+        for (const BatchedTriangle& triangle : batcher.Triangles()) {
+            const uint32 group = groupOf(triangle.depthGroup);
+            triangleItems[group][triangleFill[group]++] = render::RenderSimpleTriangle{
+                triangle.a, triangle.b, triangle.c, packed(triangle.color)};
+        }
+    }
+
+    // 디버그 그리기 빌드면 디버그 수집(PC9b 합성), 아니면 일반 수집이다(UE LineBatchComponent.cpp
+    // GetDynamicMeshElements).
+    const render::RenderSimpleElementCollection collection =
+        ROCKS_DEBUG_DRAWING ? render::RenderSimpleElementCollection::Debug
+                            : render::RenderSimpleElementCollection::Normal;
+    usize setCount = 0;
+    for (uint32 group = 0; group < groupCount; ++group) {
+        if (lineCounts[group] + pointCounts[group] + triangleCounts[group] == 0) {
+            continue;
+        }
+
+        render::RenderSimpleElementSet& set = sets.Value()[setCount++];
+        set.collection = collection;
+        set.group = static_cast<render::RenderDepthGroup>(group);
+        set.lines = lineItems[group];
+        set.points = pointItems[group];
+        set.triangles = triangleItems[group];
+    }
+
+    out = Span<const render::RenderSimpleElementSet>(sets.Value().Data(), setCount);
+    // 일시 항목은 이 packet에 한 번 실린다(UE는 view를 그린 뒤 일시 batcher를 비운다).
+    lines->FlushTransient();
+    return Result<void>::Success();
 }
 
 Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,

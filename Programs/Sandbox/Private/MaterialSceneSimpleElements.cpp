@@ -52,6 +52,23 @@ constexpr rocks::int32 SpriteSampleX = 8;
 constexpr rocks::int32 SpriteSampleUp = 12;
 constexpr rocks::int32 SpriteReferenceX = 22;
 constexpr rocks::uint8 TexelOpaque = 255;
+
+// 삼각형(39.5d절 RS13d1): 꼭짓점 하나는 상자 앞(x 320), 둘은 상자 안(x 440)이다. 화면에서 선 표본·
+// 점·sprite, 상자 뒤 빨간 선의 가려진 표본(세로 +3)과 겹치지 않는다(가로 ±27 픽셀, 세로 +9..+15
+// 픽셀). 표본은 무게 중심 좌표로 고른 앞 점 (x 338)과 상자 안 점(x 416)이다.
+constexpr rocks::uint32 SimpleOrange = RenderSimpleColor(250, 140, 20);
+const rocks::render::RenderSimpleTriangle WorldTriangles[] = {
+    {rocks::Vec3d(320.0, 0.0, 15.0), rocks::Vec3d(440.0, -70.0, 40.0),
+     rocks::Vec3d(440.0, 70.0, 40.0), SimpleOrange}};
+constexpr double TriangleFrontWeight = 0.85;
+constexpr double TriangleHiddenWeight = 0.2;
+
+// 삼각형 위 점(첫 꼭짓점 무게 weight, 나머지 둘은 같은 무게)이다.
+rocks::Vec3d TrianglePoint(double weight) noexcept {
+    const rocks::render::RenderSimpleTriangle& triangle = WorldTriangles[0];
+    const double other = (1.0 - weight) * 0.5;
+    return triangle.a * weight + triangle.b * other + triangle.c * other;
+}
 constexpr rocks::uint32 TexelChannels = 4;
 
 // 선 위 표본 매개변수다(가림 경계 |y| = 80에서 6 픽셀 넘게 떨어진다).
@@ -173,6 +190,10 @@ rocks::Span<const rocks::render::RenderSimpleLine> SimpleSceneForegroundLines() 
     return ForegroundLines;
 }
 
+rocks::Span<const rocks::render::RenderSimpleTriangle> SimpleSceneWorldTriangles() noexcept {
+    return WorldTriangles;
+}
+
 void FillSimpleSceneSpriteTexels(rocks::uint8 (&texels)[SimpleSceneSpriteTextureBytes]) noexcept {
     for (rocks::uint32 y = 0; y < SimpleSceneSpriteTextureSize; ++y) {
         for (rocks::uint32 x = 0; x < SimpleSceneSpriteTextureSize; ++x) {
@@ -287,6 +308,22 @@ void CheckSimpleScene(const SimpleSceneReadback& run, SimpleSceneCheck check) no
                spriteLeft ? "ok" : "wrong", spriteRight ? "ok" : "wrong");
         check(spriteLeft, "scene X sprite draws its opaque texels with the sprite color");
         check(spriteRight, "scene X sprite discards its texels below the mask reference");
+
+        // 삼각형: 상자 앞 표본은 삼각형 색, 상자 안 표본은 가려진다.
+        const rocks::Vec3d front = TrianglePoint(TriangleFrontWeight);
+        const rocks::Vec3d hidden = TrianglePoint(TriangleHiddenWeight);
+        const bool frontOk = !OccludedByCube(view.cameraLocation, front) &&
+                             OccludedByCube(view.cameraLocation, hidden);
+        const rocks::IntVec2 frontPixel = PixelOf(view, front);
+        const rocks::IntVec2 hiddenPixel = PixelOf(view, hidden);
+        const bool triangleFront =
+            frontOk && PixelIs(image, run.size, frontPixel.x, frontPixel.y, SimpleOrange);
+        const bool triangleHidden =
+            !NeighborhoodHas(image, run.size, hiddenPixel.x, hiddenPixel.y, SimpleOrange);
+        printf("    scene X %s triangle: front %s, hidden %s\n", names[path],
+               triangleFront ? "ok" : "wrong", triangleHidden ? "ok" : "wrong");
+        check(triangleFront && triangleHidden,
+              "scene X simple element triangle is occluded by scene depth where it is behind");
     }
 }
 
@@ -437,10 +474,21 @@ void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
         }
 
         const bool spriteOk = gameView ? !spriteLeft && spriteRight : spriteLeft && spriteRight;
+        // 삼각형: 앞 표본은 입력 sRGB 그대로(게임 view는 없음), 가려진 표본은 그 색이 아니다.
+        const rocks::Color orange = ColorOf(SimpleOrange);
+        const rocks::IntVec2 frontPixel = PixelOf(view, TrianglePoint(TriangleFrontWeight));
+        const rocks::IntVec2 hiddenPixel = PixelOf(view, TrianglePoint(TriangleHiddenWeight));
+        const bool triangleFront = DisplayIs(display, composite.size, frontPixel.x, frontPixel.y,
+                                             orange.r, orange.g, orange.b, DisplayExactTolerance);
+        const bool triangleHidden = !DisplayNeighborhoodHas(display, composite.size, hiddenPixel,
+                                                            orange, DisplayExactTolerance);
+        const bool triangleOk = (gameView ? !triangleFront : triangleFront) && triangleHidden;
+        check(triangleOk, gameView ? "scene X draws no editor triangle in a game view"
+                                   : "scene X composites the triangle with scene depth occlusion");
         printf("    scene X %s %s: exact %u, tone mapped in normal %u, dithered %u, mismatches %u, "
-               "passes editor %u debug %u, sprite %s\n",
+               "passes editor %u debug %u, sprite %s, triangle %s\n",
                label, names[path], exact, toneMapped, dithered, mismatches, composite.editorPasses,
-               composite.debugPasses, spriteOk ? "ok" : "wrong");
+               composite.debugPasses, spriteOk ? "ok" : "wrong", triangleOk ? "ok" : "wrong");
         check(spriteOk, gameView ? "scene X draws no editor sprite in a game view"
                                  : "scene X composites the sprite with its mask");
         check(mismatches == 0, gameView ? "scene X draws no editor simple element in a game view"

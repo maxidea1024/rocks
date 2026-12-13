@@ -33,6 +33,8 @@ SimpleSceneSprite(rocks::render::RenderTextureRef texture) noexcept;
 rocks::Span<const rocks::render::RenderSimpleLine> SimpleSceneWorldLines() noexcept;
 rocks::Span<const rocks::render::RenderSimplePoint> SimpleSceneWorldPoints() noexcept;
 rocks::Span<const rocks::render::RenderSimpleLine> SimpleSceneForegroundLines() noexcept;
+// World 삼각형 하나(39.5d절 RS13d1 — 꼭짓점 하나는 상자 앞, 둘은 상자 안이라 일부가 가려진다)다.
+rocks::Span<const rocks::render::RenderSimpleTriangle> SimpleSceneWorldTriangles() noexcept;
 
 // run 종류다(39.5b절 RS13b): 집합의 수집(Normal·Debug·Editor)과 view가 에디터 view인가다.
 // EditorOnGameView는 Editor 수집을 에디터가 아닌 view로 그린다(PC9a가 없어야 한다).
@@ -66,7 +68,7 @@ using SimpleSceneCheck = void (*)(bool, const char*) noexcept;
 
 // 두 경로마다 선 표본(가려짐·보임·Foreground), 두께 5 선의 폭, 점 크기를 CPU 참조와 대조한다.
 // sprite는 왼쪽 반 안쪽이 sprite 색(선형)이고 오른쪽 반 안쪽이 버려져 sprite 밖 같은 줄 상자 픽셀과
-// 같다.
+// 같다. 삼각형은 상자 앞 표본이 삼각형 색이고 상자 안 표본은 아니다.
 void CheckSimpleScene(const SimpleSceneReadback& run, SimpleSceneCheck check) noexcept;
 
 // 합성 run을 대조한다(39.5b절 RS13b — 39.4절 (b)·(c)·(d)): 표시 대상에서 선 표본의 보임·가림이 일반
@@ -74,7 +76,8 @@ void CheckSimpleScene(const SimpleSceneReadback& run, SimpleSceneCheck check) no
 // sRGB 바이트와 같으며(±1) 일반 run의 같은 픽셀은 tone map을 받아 다르다. pass 수: Debug run은
 // PC9b 2(view 둘), Editor run은 PC9a 2, EditorOnGameView는 PC9a 0이고 선이 없다. sprite는 왼쪽 반
 // 안쪽이 입력 sRGB 바이트(±1), 오른쪽 반 안쪽은 sprite 밖 같은 줄 픽셀과 같다(EditorOnGameView는
-// sprite가 없다).
+// sprite가 없다). 삼각형은 앞 표본이 입력 sRGB(±1), 가려진 표본은 그 색이 아니다(게임 view는 앞
+// 표본도 아니다).
 void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
                                const SimpleSceneReadback& composite, SimpleSceneMode mode,
                                SimpleSceneCheck check) noexcept;
