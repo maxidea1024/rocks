@@ -2,7 +2,7 @@
 
 ## 14. 에디터 요구
 
-그래프 편집 화면은 범위 밖이다. 아래는 에디터가 쓰도록 이 문서의 모듈이 제공해야 하는 기능이다. 그래프 데이터·편집 명령·undo는 공통 `NodeGraph`, 화면은 `GraphView` 모듈을 쓴다([노드 그래프](../NodeGraph/11-ModulesAndView.ko.md) 11절, UiToolkit 6절 "그래프 편집" 행).
+그래프 편집 화면은 범위 밖이다. 아래는 에디터가 쓰도록 이 문서의 모듈이 제공해야 하는 기능이다. 그래프 데이터·편집 명령·undo는 공통 `NodeGraph`, 화면은 `GraphView` 모듈을 쓴다([노드 그래프](../NodeGraph/11-ModulesAndView/11.1-Modules.ko.md) 11절, UiToolkit 6절 "그래프 편집" 행).
 
 | ID | 기능 | 제공 모듈 | 계획 대응 |
 |---|---|---|---|

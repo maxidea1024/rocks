@@ -30,7 +30,7 @@ UE는 번역기·에셋·실행 상태를 한 모듈에 두어 쿠커와 게임�
 - **MaterialSchema가 특성 타입을 가진다.** pass 셰이더 거르기 함수가 머티리얼 특성을 받아야 하는데, 이 거르기는 쿠커(Developer)와 게임(Runtime) 모두에서 실행된다. 그래서 장치 없는 MaterialSchema에 둔다.
 - **MaterialCompiler는 셰이더를 컴파일하지 않는다.** 그래프 → 원문까지만 하고, job 제출은 MaterialCook·CompileCoordinator가 ShaderCompiler(셰이더 시스템 3절)로 한다. 그래서 MaterialCompiler는 프로세스·도구 없이 시험된다(계획 MT08 headless).
 - **계획의 ShaderWorker**는 셰이더 시스템 이름 ShaderCompileWorker(셰이더 시스템 14절)다.
-- **그래프 공통 층.** 그래프 데이터 모델·변경·undo·복사·노드 등록표는 공통 모듈 `NodeGraph`([노드 그래프](../NodeGraph/11-ModulesAndView.ko.md) 11절)에 있고, MaterialSchema는 그 위의 도메인 schema다. NodeGraph도 Runtime 계층이라 MaterialSchema의 Runtime 배치가 유지된다. 리플렉션 struct의 생성 codec이 ObjectRuntime 헤더를 쓰므로 둘 다 ObjectRuntime 모듈에 의존한다. 객체 포인터는 금지 그대로다(노드 그래프 개정 4). 그래프 편집 화면은 `GraphView`(Editor)다.
+- **그래프 공통 층.** 그래프 데이터 모델·변경·undo·복사·노드 등록표는 공통 모듈 `NodeGraph`([노드 그래프](../NodeGraph/11-ModulesAndView/11.1-Modules.ko.md) 11절)에 있고, MaterialSchema는 그 위의 도메인 schema다. NodeGraph도 Runtime 계층이라 MaterialSchema의 Runtime 배치가 유지된다. 리플렉션 struct의 생성 codec이 ObjectRuntime 헤더를 쓰므로 둘 다 ObjectRuntime 모듈에 의존한다. 객체 포인터는 금지 그대로다(노드 그래프 개정 4). 그래프 편집 화면은 `GraphView`(Editor)다.
 
 의존 방향(→는 의존):
 
