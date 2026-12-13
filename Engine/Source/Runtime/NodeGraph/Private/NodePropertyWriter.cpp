@@ -103,7 +103,7 @@ Result<void> NodePropertyWriter::WriteInteger(StringView field, int64 value) noe
             return Store(index.Value(), static_cast<uint32>(WireType::U64), payload.View());
         }
 
-        if (unsignedValue > detail::UnsignedLimit(kind)) {
+        if (unsignedValue > ::rocks::detail::UnsignedLimit(kind)) {
             return Result<void>::Failure(ErrorCode::Overflow);
         }
 
@@ -118,7 +118,7 @@ Result<void> NodePropertyWriter::WriteInteger(StringView field, int64 value) noe
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
-    if (!detail::FitsSignedLimit(kind, value)) {
+    if (!::rocks::detail::FitsSignedLimit(kind, value)) {
         return Result<void>::Failure(ErrorCode::Overflow);
     }
 

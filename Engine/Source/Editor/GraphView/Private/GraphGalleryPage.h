@@ -58,7 +58,8 @@ public:
     }
 
     // 셸 self-test(11.4절 NG5b3·NG5b4): 캡처가 있으면 GalleryNodeGraph.ppm(곡선)과
-    // GalleryNodeGraphLine.ppm(꺾은선 — 고르기로 바꾼 뒤 되돌린다)을 남기고(창 그리기가 배치),
+    // GalleryNodeGraphLine.ppm(꺾은선 — 고르기로 바꾼 뒤 되돌린다), GalleryNodeGraphMenu.ppm(노드
+    // 생성 메뉴), GalleryNodeGraphPinMenu.ppm(핀 문맥 메뉴)을 남기고(창 그리기가 배치),
     // 없으면 배치를 한 번 강제한 뒤 캔버스가 있고 노드 Element 수가 표본 노드 수와 같고 연결선 표가
     // 표본 간선 수와 같다. 실패마다 Error다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;

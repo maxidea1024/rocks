@@ -55,10 +55,11 @@ struct CanvasBench {
                 (void)view;
                 ++viewChanges;
             }));
-        canvas->SetOnContextMenu(
-            GraphCanvas::ContextMenuHandler::CreateLambda([this](Vec2 graphPoint) noexcept {
+        canvas->SetOnContextMenu(GraphCanvas::ContextMenuHandler::CreateLambda(
+            [this](const GraphContextMenuContext& context) noexcept {
                 ++menus;
-                menuPoint = graphPoint;
+                menuPoint = context.graphPoint;
+                menuKind = context.kind;
             }));
         app.SetClock(clock.Function());
         app.SetRoot(root);
@@ -128,6 +129,7 @@ struct CanvasBench {
     uint32 viewChanges = 0;
     uint32 menus = 0;
     Vec2 menuPoint{};
+    GraphContextMenuKind menuKind = GraphContextMenuKind::Empty;
 };
 
 } // namespace rocks::editor::test

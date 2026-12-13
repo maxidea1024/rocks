@@ -207,8 +207,9 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
       loggedPinFailures_(allocator), states_(allocator), gridLines_(allocator),
       selection_(allocator), preview_(allocator), dragNodes_(allocator), connectPins_(allocator),
       connectChecks_(allocator), connectMessages_(allocator), connectTexts_(allocator),
-      menuPins_(allocator), menuEntries_(allocator), platform_(GraphViewClipboard()),
-      loggedPinValues_(allocator) {
+      menuPins_(allocator), menuEntries_(allocator), contextLinks_(allocator),
+      contextLinkNodes_(allocator), contextBreakLabels_(allocator), contextJumpLabels_(allocator),
+      selectionScratch_(allocator), platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
     SetClipToBounds(true);
     // 연결선 층이 노드 층보다 먼저(아래)다(GD-V17).
     auto wires = SharedPtr<GraphWireLayer>::TryMake(allocator, allocator);
@@ -272,6 +273,25 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
     }
 
     actionAnchor_ = anchor.Value();
+    // 노드·핀 문맥 메뉴 자리 anchor다(노드 생성 메뉴와 따로 — 11.4.7절 NG5e2b).
+    auto context = ui::MenuAnchor::MakeContextAnchor(allocator);
+    if (!context) {
+        Log::Error(LogGraphView,
+                   "A graph canvas could not create its context menu anchor ({Error})",
+                   ErrorCodeName(context.Error()));
+        return;
+    }
+
+    context.Value()->SetMenuFactory(
+        ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphCanvas::MakeContextMenu));
+    if (auto added = TryAddChild(context.Value()); !added) {
+        Log::Error(LogGraphView,
+                   "A graph canvas could not attach its context menu anchor ({Error})",
+                   ErrorCodeName(added.Error()));
+        return;
+    }
+
+    contextAnchor_ = context.Value();
 }
 
 GraphCanvas::~GraphCanvas() noexcept {
@@ -299,6 +319,10 @@ GraphCanvas::~GraphCanvas() noexcept {
     if (actionAnchor_.Get() != nullptr) {
         actionAnchor_->DisconnectMenu();
     }
+
+    if (contextAnchor_.Get() != nullptr) {
+        contextAnchor_->DisconnectMenu();
+    }
 }
 
 Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexcept {
@@ -307,6 +331,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     ClearSelection();
     // 메뉴 항목은 옛 문서·등록표를 빌린다.
     CloseActionMenu();
+    CloseContextMenu();
     if (model_.Get() != nullptr) {
         model_->RemoveListener(*this);
     }
@@ -316,6 +341,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     graph_ = Guid{};
     view_ = GraphViewTransform{};
     fitPending_ = false;
+    jumpPending_.Reset();
     graphCheckPending_ = false;
     panning_ = false;
     loggedPinFailures_.Clear();
@@ -342,6 +368,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
 
     graph_ = read.Value().Document().mainGraph;
     fitPending_ = true;
+    jumpPending_.Reset();
     return Result<void>::Success();
 }
 
@@ -377,6 +404,8 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
     (void)CancelInteraction();
     ClearSelection();
     CloseActionMenu();
+    CloseContextMenu();
+    jumpPending_.Reset();
     // 아직 맞추지 않은 보기는 저장하지 않는다(다시 오면 처음처럼 전체 보기).
     if (!(graph_ == Guid{}) && !fitPending_) {
         if (auto stored = states_.Store(graph_, view_); !stored) {
@@ -404,8 +433,9 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
 }
 
 void GraphCanvas::SetView(const GraphViewTransform& view) noexcept {
-    // 사용자가 정한 보기가 대기 중인 첫 전체 보기보다 앞선다.
+    // 사용자가 정한 보기가 대기 중인 첫 전체 보기·점프보다 앞선다.
     fitPending_ = false;
+    jumpPending_.Reset();
     view_ = view;
     ViewChanged();
 }
@@ -444,6 +474,10 @@ void GraphCanvas::SetOnContextMenu(ContextMenuHandler&& handler) noexcept {
     onContextMenu_ = Move(handler);
 }
 
+void GraphCanvas::SetOnExtendContextMenu(ExtendContextMenuHandler&& handler) noexcept {
+    onExtendContextMenu_ = Move(handler);
+}
+
 Vec2 GraphCanvas::ComputeDesiredSize(float) const noexcept {
     return GraphCanvasDefaultSize;
 }
@@ -454,6 +488,14 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
     if (actionAnchor_.Get() != nullptr) {
         if (auto placed =
                 actionAnchor_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
+            !placed) {
+            return placed;
+        }
+    }
+
+    if (contextAnchor_.Get() != nullptr) {
+        if (auto placed =
+                contextAnchor_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
             !placed) {
             return placed;
         }
@@ -500,6 +542,10 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
             InvalidatePaint();
             onViewChanged_.ExecuteIfBound(view_);
         }
+    }
+
+    if (jumpPending_ && geometry.size.x > 0.0f && geometry.size.y > 0.0f) {
+        ApplyPendingJump(geometry.size);
     }
 
     if (auto grid = ComputeGraphGridLines(view_, geometry.size, gridLines_); !grid) {
@@ -597,6 +643,7 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
         }
 
         fitPending_ = false;
+        jumpPending_.Reset();
         (void)view_.ZoomAbout(*local, steps, ControlDown(event.userId));
         ViewChanged();
         return {.handled = true};
@@ -636,6 +683,7 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
         const Optional<Vec2> to = Local(event.position + windowDelta);
         if (from && to && !(windowDelta.x == 0.0f && windowDelta.y == 0.0f)) {
             fitPending_ = false;
+            jumpPending_.Reset();
             view_.Pan(*to - *from);
             ViewChanged();
         }
@@ -650,15 +698,39 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
         panning_ = false;
         ui::PointerReply reply{.handled = true, .releaseCapture = true};
         if (panTravel_ <= ui::PointerDragThreshold) {
-            // 움직이지 않은 오른쪽 클릭은 문맥 메뉴다(UE SGraphPanel dead zone). 처리기가 있으면
-            // 그것, 없으면 빈 곳·연결선에서 노드 생성 메뉴다(노드·핀 문맥 메뉴는 NG5e2).
+            // 움직이지 않은 오른쪽 클릭은 문맥 메뉴다(UE SGraphPanel dead zone). 노드·핀이면 그
+            // 노드가 선택에 없을 때 그 노드 하나로 바꾼다. 처리기가 있으면 그것, 없으면 핀 메뉴·
+            // 노드 메뉴·노드 생성 메뉴다(11.4.7절 GD-V58–GD-V60).
+            const GraphHit hit = HitTestGraph(view_.GraphToPanel(panGraphPoint_));
+            const GraphPinRef pin{hit.node, hit.pin, hit.direction};
+            if (hit.kind == GraphHitKind::Node || hit.kind == GraphHitKind::Pin) {
+                SelectForContextMenu(hit.node);
+            }
+
             if (onContextMenu_.IsBound()) {
-                onContextMenu_.Execute(panGraphPoint_);
+                const GraphContextMenuKind kind =
+                    hit.kind == GraphHitKind::Pin    ? GraphContextMenuKind::Pin
+                    : hit.kind == GraphHitKind::Node ? GraphContextMenuKind::Node
+                    : hit.kind == GraphHitKind::Wire ? GraphContextMenuKind::Wire
+                                                     : GraphContextMenuKind::Empty;
+                const nodegraph::GraphEdge wire =
+                    hit.kind == GraphHitKind::Wire ? hit.edge : nodegraph::GraphEdge{};
+                // 노드·핀이 아니면 노드·핀은 빈 값이다(GraphContextMenuContext 주석).
+                const bool onNode = hit.kind == GraphHitKind::Node || hit.kind == GraphHitKind::Pin;
+                const Guid node = onNode ? hit.node : Guid{};
+                const GraphPinRef target =
+                    hit.kind == GraphHitKind::Pin ? pin : GraphPinRef{node, Name(), {}};
+                const GraphContextMenuContext context =
+                    MakeContextMenuContext(kind, node, target, wire, panGraphPoint_, event.userId);
+                onContextMenu_.Execute(context);
                 return reply;
             }
 
-            const GraphHit hit = HitTestGraph(view_.GraphToPanel(panGraphPoint_));
-            if (hit.kind == GraphHitKind::None || hit.kind == GraphHitKind::Wire) {
+            if (hit.kind == GraphHitKind::Pin) {
+                (void)OpenPinContextMenu(pin, panGraphPoint_, event.userId);
+            } else if (hit.kind == GraphHitKind::Node) {
+                (void)OpenNodeContextMenu(hit.node, panGraphPoint_, event.userId);
+            } else {
                 (void)OpenActionMenu(panGraphPoint_, {}, event.userId);
             }
 
@@ -703,6 +775,7 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
     // 메뉴가 열린 동안 모델이 바뀌면 닫는다 — 같은 모델을 거친 호스트 Undo 같은 자기 변경도 항목·끈
     // 핀을 낡게 한다(GD-V12, 11.4.7절 GD-V49). 메뉴 항목 실행은 Execute 전에 이미 닫았다.
     CloseActionMenu();
+    CloseContextMenu();
     // 연결 drag 중이면 다음 배치에서 시작 핀·판정을 다시 본다(통지 안에서는 읽지 않는다).
     if (leftGesture_ == LeftGesture::Connect) {
         connectStale_ = true;
@@ -771,6 +844,7 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
 
 void GraphCanvas::OnModelClosed() noexcept {
     CloseActionMenu();
+    CloseContextMenu();
     // 연결 drag는 끝낸다(이을 문서가 없다 — capture는 버튼을 뗄 때 놓는다).
     if (leftGesture_ == LeftGesture::Connect) {
         Log::Info(LogGraphView,
@@ -845,6 +919,7 @@ void GraphCanvas::ResolveGraph() noexcept {
     // 사라진 그래프의 보기는 버린다(같은 id가 다시 생기면 처음처럼 전체 보기). 그 그래프에 연 노드
     // 메뉴도 닫는다.
     CloseActionMenu();
+    CloseContextMenu();
     states_.Remove(graph_);
     graph_ = Guid{};
     if (next == Guid{}) {

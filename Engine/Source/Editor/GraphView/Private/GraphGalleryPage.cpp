@@ -19,6 +19,7 @@ namespace {
 constexpr StringView GalleryCaptureFileName = "GalleryNodeGraph.ppm";
 constexpr StringView GalleryLineCaptureFileName = "GalleryNodeGraphLine.ppm";
 constexpr StringView GalleryMenuCaptureFileName = "GalleryNodeGraphMenu.ppm";
+constexpr StringView GalleryPinMenuCaptureFileName = "GalleryNodeGraphPinMenu.ppm";
 // 노드 생성 메뉴 캡처의 검색어와 그때 보일 항목 수다(Clamp·Constant Clamp — 11.4.7절 NG5e1).
 constexpr StringView GalleryMenuSearch = "cl";
 constexpr usize GalleryMenuSearchShown = 2;
@@ -178,6 +179,24 @@ bool GraphGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexcept 
 
         canvas_->CloseActionMenu();
         expect(!canvas_->ActionMenuOpen(), "the node graph gallery menu closes");
+        // 핀 문맥 메뉴(연결 셋인 출력 핀)를 그 핀 끝에 열어 남기고 닫는다(GD-V58 — 항목 모양을
+        // 눈으로 확인). 여는 일이 그 노드 하나로 선택을 바꾸므로 닫은 뒤 표본 선택으로 되돌린다.
+        const GraphPinRef menuPin = sample_.MenuPin();
+        // PinEndpoint는 패널 좌표다 — 메뉴는 그래프 좌표 점을 받는다.
+        const Optional<Vec2> pinPoint = canvas_->PinEndpoint(menuPin);
+        const bool pinOpened =
+            pinPoint && static_cast<bool>(canvas_->OpenPinContextMenu(
+                            menuPin, canvas_->View().PanelToGraph(*pinPoint), {}));
+        if (expect(pinOpened && canvas_->OpenedContextMenu() != nullptr,
+                   "the node graph gallery opens a pin context menu")) {
+            expect(context.capture.Execute(GalleryPinMenuCaptureFileName),
+                   "the node graph gallery page is captured with its pin context menu");
+        }
+
+        canvas_->CloseContextMenu();
+        expect(!canvas_->ContextMenuOpen(), "the node graph gallery pin context menu closes");
+        const Guid restored[] = {sample_.SelectedNode()};
+        canvas_->SetSelection(restored);
     } else if (sized) {
         expect(static_cast<bool>(Arrange(geometry)), "the node graph gallery page is arranged");
     } else {

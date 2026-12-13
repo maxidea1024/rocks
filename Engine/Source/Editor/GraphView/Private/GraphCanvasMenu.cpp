@@ -44,6 +44,7 @@ Result<void> GraphCanvas::OpenActionMenu(Vec2 graphPoint, Span<const GraphPinRef
     }
 
     CloseActionMenu();
+    CloseContextMenu();
     menuPins_.Clear();
     if (auto copied = menuPins_.TryAppend(fromPins); !copied) {
         Log::Warning(LogGraphView, "A graph canvas could not open its node menu ({Error})",

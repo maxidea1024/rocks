@@ -4,6 +4,7 @@
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/NamePool.h>
+#include <GraphView/GraphHit.h>
 #include <GraphView/GraphMutatorModel.h>
 #include <GraphView/GraphVisualRegistry.h>
 #include <NodeGraph/GraphDiagnostic.h>
@@ -66,6 +67,8 @@ public:
 
     // 갤러리가 처음 선택해 보이는 노드다(Multiply — 선택 그림 표본).
     Guid SelectedNode() const noexcept;
+    // 갤러리 self-test가 핀 문맥 메뉴를 여는 핀이다(ConstantB Value 출력 — 연결 셋).
+    GraphPinRef MenuPin() const noexcept;
 
 private:
     // 등록과 문서가 함께 쓰는 이름이다(한 번 intern — 두 쪽이 어긋나지 않게).

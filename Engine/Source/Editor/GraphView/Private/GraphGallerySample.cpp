@@ -67,6 +67,10 @@ Guid GraphGallerySample::SelectedNode() const noexcept {
     return GalleryMultiply;
 }
 
+GraphPinRef GraphGallerySample::MenuPin() const noexcept {
+    return GraphPinRef{GalleryConstantB, keys_.value, nodegraph::PinDirection::Output};
+}
+
 Name GraphGallerySample::Intern(StringView text, Result<void>& status) noexcept {
     if (!status) {
         return Name();

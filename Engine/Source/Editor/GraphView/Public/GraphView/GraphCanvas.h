@@ -8,6 +8,7 @@
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <GraphView/GraphCanvasStyle.h>
+#include <GraphView/GraphContextMenuContext.h>
 #include <GraphView/GraphGrid.h>
 #include <GraphView/GraphHit.h>
 #include <GraphView/GraphNodeStyle.h>
@@ -30,6 +31,8 @@
 namespace rocks::ui {
 
 class MenuAnchor;
+class MenuBuilder;
+class MenuPanel;
 class TextShaper;
 
 } // namespace rocks::ui
@@ -51,8 +54,9 @@ class GraphWireLayer;
 // 정해진 뒤 전체 보기). 지금 그래프가 문서에서 사라지면 부모 또는 주 그래프로 돌아간다.
 //
 // 오른쪽 버튼을 움직임 문턱(PointerDragThreshold, 창 px) 안에서 떼면 문맥 메뉴 요청이다 — 처리기
-// (SetOnContextMenu)가 있으면 처리기, 없으면 빈 곳·연결선 위에서 노드 생성 메뉴(OpenActionMenu —
-// NG5e)를 연다. 끈 뒤 떼면 커서를 누른 그래프 점의 지금 자리(패널 안으로
+// (SetOnContextMenu)가 있으면 처리기, 없으면 핀 위면 핀 문맥 메뉴, 노드 위면 노드 문맥 메뉴
+// (NG5e2b — OpenPinContextMenu·OpenNodeContextMenu), 빈 곳·연결선 위면 노드 생성
+// 메뉴(OpenActionMenu — NG5e)를 연다. 끈 뒤 떼면 커서를 누른 그래프 점의 지금 자리(패널 안으로
 // 자름)에 둔다(UE SoftwareCursorPosition).
 //
 // 노드(NG5b): 지금 그래프의 노드마다 GraphNodeElement를 노드 층에 둔다(GD-V17). 통지 콜백은 바뀐
@@ -104,8 +108,11 @@ class ROCKS_GRAPHVIEW_API GraphCanvas final : public ui::Element,
 
 public:
     using ViewChangedHandler = Delegate<void(const GraphViewTransform&)>;
-    // 문맥 메뉴 요청이다(인자는 누른 자리의 그래프 좌표).
-    using ContextMenuHandler = Delegate<void(Vec2)>;
+    // 문맥 메뉴 요청이다(인자는 누른 대상·자리·선택 — 처리기 안에서만 유효하다).
+    using ContextMenuHandler = Delegate<void(const GraphContextMenuContext&)>;
+    // 기본 문맥 메뉴 확장이다(묶음마다 그 묶음 끝·마지막에 section 빈 값으로 한 번 — GD-V60).
+    using ExtendContextMenuHandler =
+        Delegate<void(const GraphContextMenuContext&, ui::MenuBuilder&)>;
     // 선택 변경 알림이다(같은 집합이면 부르지 않는다).
     using SelectionChangedHandler = Delegate<void()>;
     // 연결 drag를 핀 밖(노드 몸통·빈 곳·연결선)에 놓았다(인자는 놓은 그래프 점과 시작 핀 목록 —
@@ -152,9 +159,75 @@ public:
     // 보기 변경 알림이다. 첫 전체 보기는 배치(Arrange) 안에서 알린다 — 처리기는 이 캔버스를 다시
     // 배치하지 말고 표시만 갱신한다(다른 요소의 무효화는 된다).
     void SetOnViewChanged(ViewChangedHandler&& handler) noexcept;
-    // 오른쪽 클릭(drag 없이 뗌) 처리기다. 처리기가 있으면 내장 노드 생성 메뉴 대신 처리기를
-    // 부른다(호스트 대체 — GD-V49). 빈 처리기를 넣으면 내장 메뉴로 돌아간다. 캔버스가 쥔다.
+    // 오른쪽 클릭(drag 없이 뗌) 처리기다. 처리기가 있으면 모든 오른쪽 클릭(빈 곳·연결선·노드·핀)에
+    // 내장 메뉴 대신 처리기를 부른다(호스트 대체 — GD-V60, UE OnCreateNodeOrPinMenu 대체). 노드·핀
+    // 오른쪽 클릭의 선택 규칙(그 노드가 선택에 없으면 그 노드 하나)은 처리기 앞에 적용한다. 빈
+    // 처리기를 넣으면 내장 메뉴로 돌아간다. 캔버스가 쥔다.
+    //
+    // 사용 예:
+    //   canvas->SetOnContextMenu(GraphCanvas::ContextMenuHandler::CreateLambda(
+    //       [](const GraphContextMenuContext& context) noexcept { ShowHostMenu(context); }));
     void SetOnContextMenu(ContextMenuHandler&& handler) noexcept;
+    // 내장 노드·핀 문맥 메뉴 확장이다(GD-V60 — UE AddGraphEditorPinActionsToContextMenu·도메인
+    // 노드 명령 자리). 기본 묶음마다 그 묶음 끝에서(문맥 section이 그 묶음 이름 —
+    // GraphContextMenuSections), 마지막에 section 빈 값으로 한 번 부른다. 처리기 안에서 메뉴에
+    // 항목· 묶음을 더한다. 빈 처리기를 넣으면 확장을 끈다. 캔버스가 쥔다(예는
+    // GraphContextMenuContext).
+    void SetOnExtendContextMenu(ExtendContextMenuHandler&& handler) noexcept;
+
+    // 노드 문맥 메뉴(Docs/Design/NodeGraph 11.4.7절 GD-V59 — UE MaterialGraphNode
+    // GetNodeContextMenuActions)를 graphPoint의 패널 자리에 연다. 그 노드가 선택에 없으면 그 노드
+    // 하나로 선택을 바꾼다. 묶음 "Node Actions"(Break Node Link(s)·Enable/Disable Nodes)·"General"
+    // (Delete)·"Organization"(NG6·NG7이 더함)과 확장이다. 읽기 전용 모델이면 편집 항목을 숨기고,
+    // 남는 항목이 없으면 열지 않는다(Info, NotFound). 모델 통지·SetModel·SetGraph·닫힘에 닫힌다.
+    // 노드 생성 메뉴가 열려 있으면 닫는다. 대상을 먼저 확인하고 선택을 바꾼다(실패한 열기는 선택을
+    // 바꾸지 않는다). 오류: 모델·anchor 없음 NotReady(Warning), 지금 그래프에 노드가 없음
+    // NotFound(Warning), 남는 항목 없음 NotFound(Info), 읽기·열기 오류(Warning).
+    //
+    // 사용 예(호스트 키 Shift+F10):
+    //   (void)canvas->OpenNodeContextMenu(node, canvas->NodeBounds(node)->Center());
+    Result<void> OpenNodeContextMenu(Guid node, Vec2 graphPoint, uint32 user = 0) noexcept;
+    // 핀 문맥 메뉴(GD-V58 — UE SGraphEditorImpl 묶음 "Pin Actions")를 연다. 항목은 쓸 수 없으면
+    // 숨긴다: Select All Input/Output Nodes(연결 있음)·Break All Pin Links와 Break Link To…(연결
+    // 둘 이상)·Break This Link(하나)·Jump to Connection…(하나 이상)·Reset to Default Value(저장된
+    // 입력 값)·Delete Orphaned Pin(고아 핀). 고아 핀은 끊기·건너뛰기·삭제만이다. 선택·닫힘·오류
+    // 규칙은 OpenNodeContextMenu와 같다(그 방향의 핀이 노드 서술·고아 핀에 없으면 Warning과
+    // NotFound).
+    Result<void> OpenPinContextMenu(const GraphPinRef& pin, Vec2 graphPoint,
+                                    uint32 user = 0) noexcept;
+    // 문맥 메뉴를 닫는다(열려 있지 않으면 아무것도 하지 않는다).
+    void CloseContextMenu() noexcept;
+    // 문맥 메뉴가 열려 있는지다.
+    bool ContextMenuOpen() const noexcept;
+    // 열린 문맥 메뉴 판이다(닫혀 있으면 null — 시험·진단).
+    ui::MenuPanel* OpenedContextMenu() const noexcept;
+
+    // 문맥 메뉴 명령이다(Docs/Design/NodeGraph 11.4.7절 GD-V58·GD-V59 — 메뉴와 호스트·시험이 같이
+    // 쓴다). 바뀐 것이 있으면 true(Execute 하나 — undo 하나), 할 것이 없으면 false(로그 없음),
+    // 읽기 전용·닫힌 모델이면 Info와 false, 읽기·명령 실패(낡은 상태 포함)는 Warning과 false다.
+    // 지금 그래프 안에서만 본다.
+    //
+    // nodes의 모든 간선을 끊는다(nodes 사이 간선은 한 번 — 제목 "Break Node Links").
+    bool BreakNodeLinks(Span<const Guid> nodes) noexcept;
+    // 선택의 AllowDisable 노드를 켜거나 끈다(이미 그 상태면 건너뜀 — 제목 "Set Node Enabled
+    // State").
+    bool SetSelectionEnabled(bool enabled) noexcept;
+    // pin의 모든 간선을 끊는다(제목 "Break Pin Links").
+    bool BreakPinLinks(const GraphPinRef& pin) noexcept;
+    // pin의 간선 edge 하나를 끊는다(끝이 pin이 아니거나 이미 없으면 Warning — 제목 "Break Pin
+    // Link").
+    bool BreakPinLink(const GraphPinRef& pin, const nodegraph::GraphEdge& edge) noexcept;
+    // 입력 pin의 저장 값을 지운다(기본값으로 — 제목 "Reset Pin Value").
+    bool ResetPinValue(const GraphPinRef& pin) noexcept;
+    // 고아 pin과 그 간선을 지운다(제목 "Delete Orphaned Pin").
+    bool DeleteOrphanedPin(const GraphPinRef& pin) noexcept;
+    // node 하나만 선택하고 확대를 그대로 둔 채 그 노드가 패널 가운데에 오게 옮긴다(모델 변경
+    // 없음 — 노드가 없으면 Warning과 false). 측정·배치 전이면 다음 배치에서 그 노드 측정 상자
+    // 가운데로 옮긴다(UE DeferredMovementTargetObject — 그 사이 보기를 정하면 취소된다).
+    bool JumpToNode(Guid node) noexcept;
+    // pin 너머 노드(입력이면 위쪽, 출력이면 아래쪽 — 끝까지)를 선택에 더한다(Select All
+    // Input/Output Nodes — 모델 변경 없음, 더한 것이 있으면 true).
+    bool SelectLinkedNodes(const GraphPinRef& pin) noexcept;
 
     // 오른쪽 버튼 pan 중인지다.
     bool Panning() const noexcept {
@@ -536,6 +609,31 @@ private:
     bool CanPlaceNode() const noexcept;
     // 메뉴 anchor factory다(menuEntries_를 복사한 GraphActionMenu).
     Result<SharedPtr<ui::Element>> MakeActionMenu() noexcept;
+    // 문맥 메뉴를 연다(상태를 두고 anchor를 연다 — 선택 규칙은 부른 쪽).
+    Result<void> OpenContextMenuAt(GraphContextMenuKind kind, Guid node, const GraphPinRef& pin,
+                                   Vec2 graphPoint, uint32 user) noexcept;
+    // 문맥 메뉴 anchor factory다(열 때 모델을 한 번 읽어 항목을 짓는다 — 항목이 없으면 NotFound).
+    Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
+    Result<void> BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept;
+    Result<void> BuildPinContextMenu(ui::MenuBuilder& menu) noexcept;
+    // 확장 처리기를 section으로 부른다.
+    void ExtendContextMenu(ui::MenuBuilder& menu, StringView section) noexcept;
+    // 문맥 메뉴의 문맥이다(selection은 selectionScratch_를 빌린다).
+    GraphContextMenuContext MakeContextMenuContext(GraphContextMenuKind kind, Guid node,
+                                                   const GraphPinRef& pin,
+                                                   const nodegraph::GraphEdge& wire,
+                                                   Vec2 graphPoint, uint32 user) noexcept;
+    // 노드·핀 오른쪽 클릭의 선택 규칙이다(노드가 선택에 없으면 그 노드 하나 — UE SGraphPanel).
+    void SelectForContextMenu(Guid node) noexcept;
+    // 문맥 메뉴 대상(노드, kind가 Pin이면 그 방향의 핀)이 지금 그래프에 있는지 본다. 없으면 원인을
+    // Warning으로 남긴다(NotReady·NotFound·읽기 오류).
+    Result<void> CheckContextTarget(GraphContextMenuKind kind, const GraphPinRef& pin) noexcept;
+    // 배치 전에 부른 JumpToNode를 측정 뒤 옮긴다(Arrange — size는 패널 크기).
+    void ApplyPendingJump(Vec2 size) noexcept;
+    // 문맥 메뉴 편집 명령을 Execute 하나로 보낸다(빈 목록 false, 실패 Warning).
+    bool RunContextCommand(const nodegraph::GraphCommandList& list, const Text& title) noexcept;
+    // 문맥 메뉴 편집 명령을 낼 수 있는지다(없으면 Info).
+    bool ContextEditable() const noexcept;
     // 메뉴 항목을 실행한다(메뉴를 닫고 명령을 만들어 Execute — 실패는 Warning).
     void ChooseAction(const nodegraph::GraphActionEntry& entry) noexcept;
 
@@ -620,8 +718,11 @@ private:
     Array<GraphGridLine> gridLines_;
     ViewChangedHandler onViewChanged_;
     ContextMenuHandler onContextMenu_;
+    ExtendContextMenuHandler onExtendContextMenu_;
     // 크기가 정해지면 전체 보기를 한다(처음 보는 그래프).
     bool fitPending_ = false;
+    // 배치 전에 부른 JumpToNode 대상이다(다음 배치에서 옮긴다 — 보기를 정하면 지운다).
+    Optional<Guid> jumpPending_;
     // 다음 배치에서 지금 그래프가 아직 있는지 본다(GraphRemoved·Reload).
     bool graphCheckPending_ = false;
     // 오른쪽 버튼 pan 상태다: 누른 그래프 점, 움직인 창 거리 합, 직전 창 위치.
@@ -679,6 +780,22 @@ private:
     Vec2 menuGraphPoint_{};
     Array<GraphPinRef> menuPins_;
     Array<nodegraph::GraphActionEntry> menuEntries_;
+    // 노드·핀 문맥 메뉴(NG5e2b)다: 자리 anchor, 연 대상·자리·사용자, 핀 메뉴의 간선과 하위 메뉴
+    // 이름 (열 때 짓는다 — 메뉴가 열린 동안 하위 메뉴 채우기·항목 실행이 쓴다), 확장 문맥의 선택
+    // 사본.
+    SharedPtr<ui::MenuAnchor> contextAnchor_;
+    GraphContextMenuKind contextKind_ = GraphContextMenuKind::Empty;
+    Guid contextNode_;
+    GraphPinRef contextPin_;
+    Vec2 contextPoint_{};
+    uint32 contextUser_ = 0;
+    Array<nodegraph::GraphEdge> contextLinks_;
+    Array<Guid> contextLinkNodes_;
+    Array<Text> contextBreakLabels_;
+    Array<Text> contextJumpLabels_;
+    // 마지막 메뉴 만들기가 남는 항목 없음으로 끝났는지다(열기의 NotFound 원인 구분).
+    bool contextEmpty_ = false;
+    Array<Guid> selectionScratch_;
     // 핀 값(NG5e2)이다: 글 칸 clipboard, 읽기 실패를 남긴 핀, 색 bracket을 연 모델(SetModel 뒤에도
     // 그 모델에 닫는다).
     ui::Platform platform_{};

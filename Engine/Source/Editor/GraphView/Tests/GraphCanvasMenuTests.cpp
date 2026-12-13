@@ -19,6 +19,7 @@ using namespace rocks::nodegraph;
 using namespace rocks::nodegraph_test;
 using editor::GraphActionMenu;
 using editor::GraphCanvas;
+using editor::GraphContextMenuContext;
 using editor::GraphHitKind;
 using editor::GraphNodeElement;
 using editor::GraphPinRef;
@@ -338,9 +339,9 @@ TEST(GraphView_CanvasMenuReadOnlyAndHandlers) {
     // 처리기가 있으면 메뉴 대신 처리기다(호스트 대체).
     uint32 contexts = 0;
     uint32 drops = 0;
-    canvas.SetOnContextMenu(
-        GraphCanvas::ContextMenuHandler::CreateLambda([&contexts](Vec2 graphPoint) noexcept {
-            (void)graphPoint;
+    canvas.SetOnContextMenu(GraphCanvas::ContextMenuHandler::CreateLambda(
+        [&contexts](const GraphContextMenuContext& context) noexcept {
+            (void)context;
             ++contexts;
         }));
     canvas.SetOnConnectionDrop(GraphCanvas::ConnectionDropHandler::CreateLambda(
