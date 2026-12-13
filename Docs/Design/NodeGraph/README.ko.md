@@ -95,6 +95,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`, commit 
     - [NG5d2 세부](11-ModulesAndView/11.4.5-NG5d2.ko.md)
     - [NG5b4 세부](11-ModulesAndView/11.4.6-NG5b4.ko.md)
     - [NG5e 세부](11-ModulesAndView/11.4.7-NG5e.ko.md)
+    - [NG5f 세부](11-ModulesAndView/11.4.8-NG5f.ko.md)
 - [12. 도메인 적용](12-DomainUse.ko.md)
 - [13. 검증](13-Verification.ko.md)
 - [14. 단계](14-Stages.ko.md)
