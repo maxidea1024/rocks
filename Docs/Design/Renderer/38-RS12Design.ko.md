@@ -150,7 +150,32 @@
   - 정적·skinned 공통 stream·index·section 변환은 WI 내부 헤더 `MeshRenderDescCommon.h`(템플릿 `FillCommon`)로 뺐다. 정적 변환도 이것을 쓴다(동작 같음 — 기존 시험 통과).
   - location 상수(0–11, UV 쌍 수, 영향 수 4·8, morph 원소 크기)는 `RenderData/RenderMeshDesc.h`로 옮겼다.
   - CSR은 정점마다 개수 → prefix → morph 순서대로 채우고, offsets를 cursor로 썼다가 한 칸씩 되돌린다(추가 배열 없음).
-- **RS12d2·d3 세부는 그 단계 전에 덧붙인다.**
+- **RS12d2 세부(개정 328).**
+  - **메시 키.** 렌더 메시는 `RenderMeshKey{asset, lod, kind}`(kind `Static`·`Skinned`)로 찾는다. 정적 메시는 lod 0이다(정적 LOD 선택은 RS 후속 — 지금과 같다). skinned는 LOD마다 bone map이 달라 LOD마다 렌더 메시 하나다.
+  - **캐시 일반화.**
+    - `StaticMeshRenderCache` → `MeshRenderCache`, `StaticMeshRenderInfo`·`StaticMeshRenderState` → `MeshRenderInfo`·`MeshRenderState`(하위호환 없이 이름을 바꾼다).
+    - 수명·통지·Retire 규칙은 그대로이고, `Upload`만 종류로 갈린다. 정적은 StaticMesh LOD 0 → `MakeStaticMeshRenderDesc`이다. skinned는 SkeletalMesh LOD → `BuildSkinnedMorphCsr` → `SkinnedMeshUploadLayoutOf`(버퍼 크기 = layout 전체) → `MakeSkinnedMeshRenderDesc`, bounds `SkeletalMeshExtendedBounds`이다.
+    - 요청 타입은 종류마다 StaticMesh·SkeletalMesh다.
+    - `RenderSceneResources`·`RenderSceneConnection`(메시 표·slot·sendable·retire)도 키를 `RenderMeshKey`로 바꾼다.
+  - **서브시스템.**
+    - `AddPrimitive`는 컴포넌트 종류(정적·skinned)를 프리미티브에 적는다.
+    - 공통 값(변환·visible·그림자·decal·contact shadow 플래그, section 머티리얼 `RenderMaterialAsset`)은 `MeshComponent` 공통 접근으로 읽는다.
+    - skinned 프리미티브는 다음을 따른다.
+      - 메시 = (skinned 에셋, 컴포넌트 `PredictedLod()`, Skinned), 인스턴스 kind `SkinnedMesh`다.
+      - Live 중 예측 LOD가 바뀌면 인스턴스 제거를 쌓고 옛 메시를 놓은 뒤 새 LOD로 대기에 돌아간다. 새 인스턴스의 첫 pose는 렌더러 규칙상 teleport(velocity 0 한 프레임)다. UE도 LOD가 바뀐 프레임은 이전 본이 새 LOD 배치가 아니어서 이전 위치를 쓰지 못한다 — 주의만.
+  - **pose 전송.**
+    - Live skinned 프리미티브(추가가 갔거나 이번 packet에 실림)는 컴포넌트 skinning이 새 프레임을 만들었을 때만(컴포넌트 skinning 프레임 번호가 마지막으로 보낸 값과 다름) `skinPoses`에 싣는다. 내용은 `SkinningHistory().Current()`(LOD bone map 순 — `RenderSkinBone`과 같은 배치)와 `MorphWeights()`의 arena 복사본이다.
+    - 매 프레임 보내지 않는 까닭은 pose 목록이 PathTracing 누적을 지우기 때문이다(38.5b절).
+    - 본 수가 그 LOD bone map 크기와 다르거나 가중치 수가 그 LOD morph 수와 다르면(skinning이 아직 옛 LOD 배치) 그 프레임은 싣지 않는다.
+    - 받아들여지지 않은 packet이면 다음 프레임에 다시 싣는다.
+  - **컴포넌트.**
+    - `SkinnedMeshComponent`가 Render 상태를 원하고(`WantsSystemState(Render)`), 만들기·없애기·변환 표지·메시 바뀜은 정적 메시 컴포넌트와 같다.
+    - `SkeletalMeshComponent`의 Physics 상태 override는 base를 이어 부른다.
+    - 컴포넌트는 skinning 프레임 번호 접근자를 준다.
+  - **시험(단위).**
+    - 가짜 자원 장면 시험: skinned 프리미티브 추가(메시 키 LOD·Skinned, 인스턴스 kind), pose는 skinning 프레임이 바뀔 때만, 본·가중치 수 다르면 싣지 않음, 예측 LOD 바뀜은 제거 + 새 키 추가, 받아들여지지 않은 packet 뒤 다시 실음.
+    - 캐시 시험: 실제 쿠킹 skeletal LOD 업로드 크기·기술(가능한 범위 — 정적 캐시 시험과 같은 도구).
+- **RS12d3 세부는 그 단계 전에 덧붙인다.**
 
 #### 38.5e 이후
 
