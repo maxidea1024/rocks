@@ -18,3 +18,47 @@ echo "void CheckSequence(); int main() { CheckSequence(); }" > /tmp/bw-runner.cp
 c++ -std=c++23 -Wall -Wextra -Werror Private/Sequence.cpp Private/CameraRig.cpp Tests/SequenceTests.cpp /tmp/bw-runner.cpp -o /tmp/bw-test
 /tmp/bw-test
 ```
+
+## Windows에서 실행
+
+저장소 루트에서 실행한다. Rocks의 Windows 빌드 환경, PATH에 등록한 Blender(제작 시험은 4.3.2), Python 3이 필요하다. Commandlet 대상이 쿠킹에 필요한 ShaderCompileWorker도 빌드한다.
+
+```powershell
+dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=Commandlet /p:Configuration=Development
+dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=Breakwater /p:Configuration=Development
+blender -b --factory-startup --python-exit-code 1 -P Programs/Breakwater/Art/station.py
+python Programs/Breakwater/Art/cook.py out/dotnet-windows-commandlet-development/bin/RocksCommandlet.exe
+./out/dotnet-windows-breakwater-development/bin/Breakwater.exe
+```
+
+모델이나 재질을 바꾸면 생성과 쿠킹을 다시 한다. 생성기는 Station 아래의 Station.blend와 Sources에 있는 같은 이름의 GLB를 덮어쓴다. 직접 편집한 모델은 먼저 다른 이름으로 보관한다. 정적 메시 12개와 근무자의 스켈레탈 메시 1개를 임포트한다. 근무자는 조작반에 서서 3본 리그로 호흡하고 고개를 돌리는 8초짜리 클립을 반복한다.
+
+기본 쿠킹 루트는 Programs/Breakwater/Station/Saved/Cooked/Windows다. 다른 위치는 실행 인자 `--set=asset.cooked_root=<절대경로>`로 지정한다. D3D12 장치, Deferred 경로의 쿠킹 셰이더, 프로젝트 콘텐츠가 필요하다. 창이 열린 뒤에는 메시 로딩을 기다렸다가 투어를 시작한다.
+
+## 조작과 비교
+
+90초가 끝나면 현재 자세와 셔터 개방률을 유지한 채 자유 비행으로 전환한다. 종점에서 왼쪽으로 틀어 조작반과 전면 벽 사이를 지나면 동쪽 출입구가 나온다. 충돌 판정과 지면 추종이 없어 벽이나 바닥을 통과할 수 있다.
+
+| 입력 | 동작 |
+| --- | --- |
+| 1 / 2 | 실외 진입교 / 문턱으로 이동 |
+| 3 / 4 | 동일한 실내 구도에서 셔터 개방 전 / 후로 이동 |
+| 5 | 종점으로 즉시 이동 |
+| 마우스 오른쪽 버튼을 누르고 이동 | 자유 비행 시 시선 회전 |
+| W / A / S / D | 시선 방향 전진·후진과 수평 좌우 이동 |
+| Q / E / 왼쪽 Shift | 하강 / 상승 / 가속 |
+| G | 복셀 콘 트레이싱 GI 켜기·끄기 |
+| F | 히스토그램 눈순응과 수동 EV100 8 전환 |
+| R / Esc | 처음부터 재생 / 종료 |
+
+숫자 키는 즉시 자유 비행으로 전환하고 시간 이력을 초기화한다. 눈순응은 R로 다시 재생해 문턱 통과와 셔터 개방을 연속으로 본다. GI는 4에서 F로 노출을 고정한 뒤 G를 전환하고 복셀 갱신이 안정됐을 때 직사광이 닿지 않는 면을 비교한다. 재생을 다시 시작해도 F와 G 설정은 유지된다.
+
+대기는 SkyAtmosphere와 실시간 SkyLight, 볼류메트릭 포그를 켠 HeightFog로 구성했다. 볼류메트릭 클라우드는 연결하지 않았다. 수면은 고정 메시다.
+
+## Blender 구도 확인
+
+```powershell
+blender -b Programs/Breakwater/Station/Station.blend --python-exit-code 1 -P Programs/Breakwater/Art/review.py -- 960 12 16 32 57 70 90
+```
+
+인자는 가로 픽셀, 샘플 수, 촬영 시점 목록이다. 결과는 Station/Saved/Review에 남긴다. Cycles의 광원과 숏별 수동 노출을 사용한다. Rocks의 눈순응, GI, 안개, 프레임 성능은 Windows 실행 화면에서 별도로 판정한다.
