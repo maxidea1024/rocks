@@ -25,8 +25,8 @@ constexpr TextLiteral DragItemsText =
 
 ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerEvent&) noexcept {
     const ui::ListView* view = AssetView();
-    // 새 에셋 이름 짓는 중엔 끌지 않는다(임시 항목은 아직 없는 에셋이다 — 33.12절 5).
-    if (!view || !actions_ || actions_->IsBusy() || createKey_ != 0) {
+    // 새 에셋·새 폴더 이름 짓는 중엔 끌지 않는다(임시 항목은 아직 없다 — 33.12절 5, 36.3절 3).
+    if (!view || !actions_ || actions_->IsBusy() || createKey_ != 0 || folderCreateKey_ != 0) {
         return {};
     }
 
@@ -109,7 +109,10 @@ ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerE
 uint32 AssetBrowserView::DropFolderOfKey(uint64 key, bool& asset) const noexcept {
     const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
     asset = entry.IsValid() && !entry.folder;
-    return entry.IsValid() && entry.folder ? entry.index : AssetBrowserNoFolder;
+    // 이름 짓는 중인 임시 폴더는 아직 없다 — 놓을 곳이 아니다(36장 36.3절 3).
+    return entry.IsValid() && entry.folder && !model_.Folder(entry.index)->pending
+               ? entry.index
+               : AssetBrowserNoFolder;
 }
 
 ui::DragOverReply AssetBrowserView::DragOverFolder(uint64 key,

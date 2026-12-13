@@ -8,6 +8,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Controls/SearchBox.h>
 
 // Asset Browser의 셸 에셋 브라우저 연결 몫이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5 — UE
@@ -45,6 +46,9 @@ ui::PointerReply AssetBrowserView::OnPreviewPointerDown(const ui::PointerEvent& 
         browsing_->NoteActive(*this);
     }
 
+    // F2가 이름을 바꿀 쪽이다(마지막으로 누른 곳이 폴더 트리면 지금 폴더 — 36장 36.3절 1). 메뉴
+    // 항목은 이 표지를 보지 않고 대상을 직접 받는다.
+    pointerInTree_ = folders_ && folders_->GetGeometry().Contains(event.position);
     return Element::OnPreviewPointerDown(event);
 }
 

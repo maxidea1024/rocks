@@ -25,6 +25,7 @@
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TileView.h>
+#include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
 // Asset Browser 본체의 조작 부분이다(Docs/Design/RocksStrata 22.5절 ST8a5b 2·3·4·5·7·8): 단축키,
@@ -101,7 +102,7 @@ AssetBrowserMenuState AssetBrowserView::MenuState() const noexcept {
     for (const uint64 key : keys) {
         const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
         // 이름 짓는 중인 새 에셋 임시 항목은 아직 없는 에셋이다(조작 없음).
-        if (!entry.IsValid() || IsPendingCreate(key)) {
+        if (!entry.IsValid() || IsPendingCreate(key) || IsPendingFolder(key)) {
             return {};
         }
 
@@ -250,6 +251,33 @@ void AssetBrowserView::CommitRename(uint64 key, StringView name,
         return;
     }
 
+    // 새 폴더 임시 항목도 같은 규칙이다(36장 STD183 — Enter만 만든다).
+    if (IsPendingFolder(key)) {
+        if (arranging_) {
+            if (reason != ui::TextCommitReason::Enter) {
+                reopenFolder_ = true;
+                return;
+            }
+
+            if (!commitName_.TryAssign(name)) {
+                Log::Warning(LogAssetBrowser, "The Asset Browser could not keep the new folder "
+                                              "name during layout; naming continues");
+                commitName_.Clear();
+                reopenFolder_ = true;
+                return;
+            }
+
+            commitKey_ = key;
+            return;
+        }
+
+        FinishCreateFolder(name, reason == ui::TextCommitReason::Enter);
+        return;
+    }
+
+    // 트리에서 연 이름 바꾸기는 끝나면 바뀐 폴더로 간다(UE SPathView 이름 바꾸기 뒤 고름).
+    const bool fromTree = key != 0 && key == treeRenameKey_;
+    treeRenameKey_ = 0;
     if (reason == ui::TextCommitReason::Cleared) {
         return;
     }
@@ -267,6 +295,8 @@ void AssetBrowserView::CommitRename(uint64 key, StringView name,
     if (name == current) {
         return;
     }
+
+    renameNavigate_ = fromTree && entry.folder;
 
     // 목록 배치 중 행 회수가 편집기 초점을 뺏어 확정하면 배치 끝으로 미룬다(배치 안에서 모델을
     // 다시 만들면 목록이 미룬 Refresh가 보이기 요청을 지운다 — ST8a5b 리뷰 권장 2).
@@ -292,16 +322,35 @@ void AssetBrowserView::StartRename(uint64 key, StringView name) noexcept {
     }
 
     actionUser_ = 0;
-    WarnStart(actions_->Rename(PathOfKey(key), name,
-                               AssetBrowserActions::DoneCallback::CreateRaw(
-                                   this, &AssetBrowserView::OnActionDone)),
-              "rename");
+    const Result<void> started = actions_->Rename(
+        PathOfKey(key), name,
+        AssetBrowserActions::DoneCallback::CreateRaw(this, &AssetBrowserView::OnActionDone));
+    if (!started) {
+        renameNavigate_ = false;
+    }
+
+    WarnStart(started, "rename");
 }
 
 void AssetBrowserView::OnActionDone(const AssetBrowserActionResult& result) noexcept {
     // 알림을 기다리지 않고 바로 다시 만든다(같은 revision 알림은 건너뛴다 — 22.5절 ST8a5b 7).
     if (result.changed) {
         Rebuild();
+    }
+
+    // 트리에서 바꾼 폴더 이름이면 바뀐 폴더로 간다(36장 36.3절 1).
+    const bool navigate = renameNavigate_;
+    renameNavigate_ = false;
+    if (navigate && !result.select.IsEmpty()) {
+        const uint32 folder = model_.FindFolderByPath(result.select[0].View());
+        if (folder == AssetBrowserNoFolder) {
+            Log::Warning(LogAssetBrowser, "The renamed folder '{Path}' is not in the Asset Browser",
+                         result.select[0].View());
+        } else {
+            Navigate(folder, true);
+        }
+
+        return;
     }
 
     ui::ListView* view = AssetView();
@@ -559,6 +608,7 @@ void AssetBrowserView::CopyReferences() noexcept {
 }
 
 Result<void> AssetBrowserView::OpenContextMenu(Vec2 local, uint64 key, uint32 user) noexcept {
+    menuFromTree_ = false;
     menuKey_ = key;
     menuUser_ = user;
     return contextMenu_->OpenAt(local, user, ui::FocusCause::Pointer);
@@ -594,9 +644,9 @@ Result<void> AssetBrowserView::BuildCommands() noexcept {
     Mapping mappings[] = {
         {.id = GenericRenameCommand,
          .action = {.execute = Delegate<void()>::CreateLambda(
-                        [self]() noexcept { self->BeginRename(self->CommandUser()); }),
+                        [self]() noexcept { self->RenameFocused(self->CommandUser()); }),
                     .canExecute = Delegate<bool()>::CreateLambda(
-                        [self]() noexcept { return self->MenuState().rename; })}},
+                        [self]() noexcept { return self->CanRenameFocused(); })}},
         {.id = GenericDuplicateCommand,
          .action = {.execute = Delegate<void()>::CreateLambda(
                         [self]() noexcept { self->DuplicateSelection(self->CommandUser()); }),
@@ -715,8 +765,20 @@ ui::PointerReply AssetBrowserView::OnPointerEvent(const ui::PointerEvent& event)
     ui::ListView* view = AssetView();
     if (!view || !contextMenu_ || event.source != ui::PointerSource::Mouse ||
         event.button != input::MouseButton::Right ||
-        (event.type != ui::PointerEventType::Down && event.type != ui::PointerEventType::Up) ||
-        !view->GetGeometry().Contains(event.position)) {
+        (event.type != ui::PointerEventType::Down && event.type != ui::PointerEventType::Up)) {
+        return Element::OnPointerEvent(event);
+    }
+
+    // 폴더 트리: 누른 행으로 가서 폴더 메뉴를 연다(36장 36.3절 2 — 행 아래 빈 자리는 지금 폴더).
+    if (folders_ && folders_->GetGeometry().Contains(event.position)) {
+        if (event.type == ui::PointerEventType::Up) {
+            OpenTreeMenu(event.position, event.userId);
+        }
+
+        return {.handled = true};
+    }
+
+    if (!view->GetGeometry().Contains(event.position)) {
         return Element::OnPointerEvent(event);
     }
 
@@ -755,7 +817,9 @@ void AssetBrowserView::ArrangePendingForSelfTest() noexcept {
         placed.size.x > 0 && placed.size.y > 0
             ? placed
             : ui::Geometry::Root(SelfTestArrangeSize, ui::AffineTransform2D{1, 0, 0, 1, 0, 0});
-    for (uint32 pass = 0; pendingKey_ != 0 && pass <= AssetBrowserRevealMaxArranges; ++pass) {
+    for (uint32 pass = 0;
+         (pendingKey_ != 0 || treePendingKey_ != 0) && pass <= AssetBrowserRevealMaxArranges;
+         ++pass) {
         InvalidateLayout();
         if (auto arranged = Arrange(geometry); !arranged) {
             Log::Warning(LogAssetBrowser, "The Asset Browser self-test layout failed ({Error})",

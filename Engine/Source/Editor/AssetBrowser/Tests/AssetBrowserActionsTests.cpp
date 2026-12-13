@@ -455,9 +455,10 @@ TEST(AssetBrowserActions_Duplicate) {
           fixture.scene.Entry("/Game/Derived1") != nullptr);
 }
 
-// "New Folder"(33.12절 4): <폴더>/NewFolder를 만들고 고른 뒤 이름 편집(renameFirst)이다. 차
-// 있으면 NewFolder1이고, 폴더 만들기는 되돌리기 기록에 남지 않는다(UE와 같다). `/Game` 밖은 실패
-// 알림(General)이고 아무것도 바뀌지 않는다.
+// "New Folder" 확정(36장 STD183): 사람이 지은 경로 그대로 빈 폴더를 만들고 고른다(이름 편집은
+// 이미 끝났다 — renameFirst 거짓). 폴더 만들기는 되돌리기 기록에 남지 않는다(UE와 같다). 같은
+// 이름이 있으면 실패 알림이고, `/Game` 밖·마운트 뿌리도 실패 알림(General)이며 아무것도 바뀌지
+// 않는다.
 TEST(AssetBrowserActions_CreateFolder) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -466,26 +467,74 @@ TEST(AssetBrowserActions_CreateFolder) {
     const editor::AssetOperationHistory& history = fixture.scene.session.History();
     const usize undoCount = history.UndoCount();
 
-    REQUIRE(fixture.actions.CreateFolder("/Game", fixture.done.Callback()));
-    CHECK(fixture.done.calls == 1 && fixture.done.changed && fixture.done.renameFirst &&
-          fixture.done.select.Size() == 1 && fixture.done.Selected(0, "/Game/NewFolder"));
-    REQUIRE(fixture.actions.CreateFolder("/Game", fixture.done.Callback()));
-    CHECK(fixture.done.calls == 2 && fixture.done.renameFirst &&
-          fixture.done.Selected(0, "/Game/NewFolder1"));
+    REQUIRE(fixture.actions.CreateFolder("/Game/Props", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 1 && fixture.done.changed && !fixture.done.renameFirst &&
+          fixture.done.select.Size() == 1 && fixture.done.Selected(0, "/Game/Props"));
+    REQUIRE(fixture.actions.CreateFolder("/Game/Props/Rocks", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 2 && fixture.done.Selected(0, "/Game/Props/Rocks"));
     CHECK(history.UndoCount() == undoCount);
 
     AssetBrowserModel model(env.allocator);
     REQUIRE(model.Rebuild(fixture.scene.session, nullptr));
-    CHECK(model.FindFolderByPath("/Game/NewFolder") != editor::AssetBrowserNoFolder);
-    CHECK(model.FindFolderByPath("/Game/NewFolder1") != editor::AssetBrowserNoFolder);
+    CHECK(model.FindFolderByPath("/Game/Props") != editor::AssetBrowserNoFolder);
+    CHECK(model.FindFolderByPath("/Game/Props/Rocks") != editor::AssetBrowserNoFolder);
 
-    REQUIRE(fixture.actions.CreateFolder("/Engine", fixture.done.Callback()));
+    // 같은 이름은 실패 알림이다(그 사이 생긴 폴더 — 검사 글을 지나온 경우).
+    REQUIRE(fixture.actions.CreateFolder("/Game/Props", fixture.done.Callback()));
     CHECK(fixture.done.calls == 3 && !fixture.done.changed && fixture.done.select.IsEmpty());
     REQUIRE(fixture.prompter.failures.Size() == 1);
-    CHECK(fixture.prompter.failures[0] == AssetBrowserFailureKind::General);
+
+    REQUIRE(fixture.actions.CreateFolder("/Engine/NewFolder", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 4 && !fixture.done.changed && fixture.done.select.IsEmpty());
+    REQUIRE(fixture.actions.CreateFolder("/Game", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 5 && !fixture.done.changed);
+    REQUIRE(fixture.prompter.failures.Size() == 3);
+    CHECK(fixture.prompter.failures[1] == AssetBrowserFailureKind::General);
+    CHECK(fixture.prompter.failures[2] == AssetBrowserFailureKind::General);
     REQUIRE(model.Rebuild(fixture.scene.session, nullptr));
     CHECK(model.FindFolderByPath("/Engine/NewFolder") == editor::AssetBrowserNoFolder);
     CHECK(!fixture.actions.IsBusy());
+}
+
+// 새 폴더 임시 항목(36장 STD183): 모델에만 빈 폴더로 들어가고(트리 자식·자산 보기 폴더 카드),
+// 같은 이름은 AlreadyExists, 다시 만들면 사라진다. 디스크에는 없다.
+TEST(AssetBrowserModel_PendingFolder) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionsScene fixture(env, "model-pending-folder", "model-pending-folder-engine");
+    REQUIRE(fixture.ready);
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(fixture.scene.session, nullptr));
+    const uint32 game = model.FindFolderByPath("/Game");
+    REQUIRE(game != editor::AssetBrowserNoFolder);
+
+    auto added = model.AddPendingFolder(game, "NewFolder");
+    REQUIRE(added);
+    const editor::AssetBrowserFolder* folder = model.Folder(added.Value());
+    REQUIRE(folder != nullptr);
+    CHECK(folder->pending && folder->parent == game && folder->Name() == "NewFolder");
+    CHECK(model.FindFolderByPath("/Game/NewFolder") == added.Value());
+    bool child = false;
+    for (const uint32 at : model.Folder(game)->children) {
+        child = child || at == added.Value();
+    }
+
+    CHECK(child);
+    Array<uint64> shown(env.allocator);
+    REQUIRE(model.Collect({.folder = game}, shown));
+    bool card = false;
+    for (const uint64 key : shown) {
+        card = card || key == folder->viewKey;
+    }
+
+    CHECK(card);
+    auto again = model.AddPendingFolder(game, "newfolder");
+    CHECK(!again && again.Error() == ErrorCode::AlreadyExists);
+    auto invalid = model.AddPendingFolder(game, "Bad/Name");
+    CHECK(!invalid && invalid.Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(model.Rebuild(fixture.scene.session, nullptr));
+    CHECK(model.FindFolderByPath("/Game/NewFolder") == editor::AssetBrowserNoFolder);
 }
 
 TEST(AssetBrowserActions_DeleteFlow) {

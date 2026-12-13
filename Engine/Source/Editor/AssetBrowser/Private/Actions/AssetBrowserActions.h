@@ -31,8 +31,8 @@ inline constexpr usize AssetBrowserReferencerListLimit = 20;
 // 임포트 이름 정리 접두다(23장 STD52 — 정리한 첫 문자가 글자·숫자가 아니거나 예약 이름이면 앞에
 // 붙인다).
 inline constexpr StringView AssetBrowserImportNamePrefix = "Asset";
-// "New Folder"가 만드는 폴더의 기본 이름이다(33.12절 4 — UE SContentBrowser "NewFolder", 차 있으면
-// NewFolder1…).
+// "New Folder" 임시 항목의 기본 이름이다(33.12절 4·36장 STD183 — UE SContentBrowser "NewFolder",
+// 차 있으면 NewFolder1…).
 inline constexpr StringView AssetBrowserNewFolderName = "NewFolder";
 
 // Asset Browser 조작 흐름이다(Docs/Design/RocksStrata 22.5절 ST8a5b 1 — 창 없는 클래스,
@@ -84,11 +84,12 @@ public:
     // paths(에셋)를 하나씩 복제한다. 결과 select는 사본들이고, 하나면 renameFirst다. 오류는
     // Rename과 같다.
     Result<void> Duplicate(Span<const StringView> paths, DoneCallback&& onDone) noexcept;
-    // folder(`/Game` 아래 논리 폴더) 안에 빈 폴더를 만든다(33.12절 4 — 세션 AddFolder(<folder>/
-    // NewFolder), 차 있으면 복제 이름 규칙으로 NewFolder1…). 결과 select는 만든 폴더이고
-    // renameFirst다(되돌리기 기록 없음 — UE와 같다). 오류는 Rename과 같다 — `/Game` 밖은
-    // InvalidArgument 실패 알림이다.
-    Result<void> CreateFolder(StringView folder, DoneCallback&& onDone) noexcept;
+    // 빈 폴더 path(`/Game` 아래 논리 경로 — 이름은 New Folder 임시 항목에서 사람이 지은 것)를
+    // 만든다(Docs/Design/RocksStrata 36장 STD183 — 세션 AddFolder). 결과 select는 만든 폴더다
+    // (이름 편집은 이미 끝났다 — renameFirst 거짓, 되돌리기 기록 없음 — UE와 같다). 오류는
+    // Rename과 같다 — `/Game` 밖·마운트 뿌리는 InvalidArgument, 같은 이름이 있으면 AlreadyExists
+    // 실패 알림이다.
+    Result<void> CreateFolder(StringView path, DoneCallback&& onDone) noexcept;
     // paths(에셋)를 지운다(22.5절 ST8a5b 4): 열린 dirty가 있으면 편집 버리기를 한 번 묻고, 고른 것
     // 밖 참조자 목록과 함께 삭제를 확인한 뒤, 참조자 먼저 순서로 하나씩 세션 Delete(peers = 고른
     // id)를 부른다. 오류는 Rename과 같다.
