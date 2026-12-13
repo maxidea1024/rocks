@@ -63,6 +63,21 @@
   - 장면 W는 기둥(120 cm, 6마디, 본 셋, z에 따른 가중 — 영향 8개는 같은 가중을 두 벌로 나눔) 한 개를 run 셋(GPU pose, CPU skin 정적 메시, GPU bind)으로 그려 Forward+·Deferred 깊이·장면 색·GBuffer A 법선을 대조한다. 그림자는 directional 그림자가 바닥에 지는 장면 색으로 함께 본다. 투명 skinned 대조는 TestContent에 skinned 사용 투명 머티리얼이 필요해 RS12d로 미룬다.
   - 같이 고친 것: `MaterialCookProcessorTests`가 VC4a(VoxelMaterial 짝) 뒤 맞지 않던 항목 수·텍스처 예산·기본 머티리얼 정점 입력 수를 바로잡았다.
 
-#### 38.5b 이후
+#### 38.5b RS12b 세부(개정 323)
 
-(RS12b부터 구현 전에 덧붙인다.)
+- **움직임 판정.** `IsInstanceMoving(scene, row)`는 변환이 바뀐 행에 더해 **이번 프레임에 pose가 바뀐 skinned 행**도 참이다. `RenderScene::IsSkinMoving(row)`는 이번 프레임(`LastFrame`)에 pose 갱신이 있고, 이전 본과 현재 본이 한 값이라도 다르면 참이다. 그래서 첫 pose·teleport(이전 = 새 값)와 pose가 오지 않은 프레임(이전 = 현재)은 움직이지 않는다. velocity pass는 이 행을 SkinnedMesh 위치 전용 velocity 셰이더로 그린다. 셰이더는 `GetVertexInputPreviousLocalPosition`(이전 본)과 이전 변환을 쓴다. 움직이지 않는 skinned 행은 정적 행처럼 velocity를 쓰지 않는다(카메라 움직임은 depth 재구성). UE와 같다: UE도 본 갱신 프레임 번호(`BoneUpdatedFrameNumber`)가 이번 프레임이 아니면 이전 = 현재를 쓴다(SH/GpuSkinVertexFactory.ush:614).
+- **PathTracing 무효화.** `skinPoses`가 비지 않은 packet은 장면을 바꾼다(`HasSceneChanges`). UE는 morph 갱신(EP/SkeletalRenderGPUSkin.cpp:418–421)과 skinned 컴포넌트의 bounds·변환 갱신(`UpdatePrimitiveTransform`)으로 누적을 버린다. Rocks는 pose가 bounds를 바꾸지 않으므로 pose 목록 자체를 변경으로 본다.
+- **시험.**
+  - Sandbox 장면 W에 velocity run 셋을 더한다(영향 4개, 두 경로). 이전 pose는 결정 pose의 절반 각도·이동이다.
+    - **pose 바뀜**: 첫 프레임에 이전 pose, 내보내는 프레임에 결정 pose를 보낸다.
+    - **teleport**: 내보내는 프레임의 pose가 teleport다.
+    - **pose 유지**: 내보내기 한 프레임 전에 결정 pose를 보내고 내보내는 프레임에는 보내지 않는다.
+  - velocity CPU 참조는 픽셀 중심 광선을 CPU skin한 현재 삼각형에 쏴서 맞은 삼각형과 world 무게중심을 구한다. 같은 무게중심으로 이전 pose skin 정점을 보간한 점의 이전 view UV에서 현재 UV를 뺀다. GPU가 원근 보정 보간한 이전 clip 위치와 같은 값이다(선형이라).
+  - 경계(이웃 8 픽셀의 맞은 삼각형 쪽 — 기둥·바닥·빈 곳이 다름)는 뺀다. 허용 오차는 장면 C와 같은 1e-3 UV다.
+  - 바닥과 빈 곳은 표지(65504, 0)다. teleport·pose 유지 run은 기둥도 표지다.
+  - pose 바뀜 run은 깊이·색이 결정 pose CPU run과 같아야 하고, 기둥 velocity 픽셀 하한(300)을 둔다.
+  - 단위 시험: `IsSkinMoving`·`IsInstanceMoving`(첫 pose·변경·유지·teleport·같은 값 다시 보냄)과 PathTracing 무효화(pose만 있는 packet)를 본다.
+
+#### 38.5c 이후
+
+(RS12c부터 구현 전에 덧붙인다.)
