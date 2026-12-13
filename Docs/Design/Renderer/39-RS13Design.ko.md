@@ -90,3 +90,31 @@
   - pass(`UR/RendererSimpleElements.cpp`)는 하늘 뒤·안개 앞이다(UE base pass 단순 요소처럼 안개를 받는다). 정점은 한 버퍼에 그리기 순(World → Foreground Always → Foreground 시험)으로 잇고, Foreground 두 번 그리기는 같은 구간을 쓴다. 셰이더가 없으면(옛 쿠킹) Error 한 번이다.
   - 장면 X CPU 참조의 sRGB 해석은 Core `LinearColor::FromSRGB`(정확 decode)다. 1픽셀 선은 래스터 규칙 차를 덮으려 반경 1 이웃을 본다.
   - 결과: 형식 넷 × 두 경로에서 선 표본 20(보임 17·가림 3) 어긋남 0, 두께·점 크기 맞음.
+
+#### 39.5b RS13b 세부(개정 335)
+
+- **자리 — PostChain 뒤 표시 대상.**
+  - Rocks PostChain은 FXAA까지 render 크기이고 마지막 단계(업스케일, 없으면 FXAA·tone map)만 표시 대상의 출력 사각형에 쓴다. 그래서 합성은 PostChain 마지막 pass 뒤에 표시 대상(스왑체인 또는 표시 텍스처, `RGBA8UnormSrgb`)의 출력 사각형에 바로 그린다. 11장 PC9a·PC9b의 "출력 해상도"와 같다.
+  - UE는 primary upscale 앞(render 해상도)에서 합성한다. Rocks는 업스케일 뒤라 선이 출력 픽셀로 또렷하다 — 주의만.
+  - 표시 대상은 sRGB 형식이라 PS가 선형 값(`SIMPLE_ELEMENT_LINEAR_OUTPUT` 1)을 쓰면 장치가 부호화해 입력 sRGB 색 그대로 표시된다. tone map·FXAA·업스케일을 거치지 않는다(39.4절 (d)).
+  - 블렌드는 불투명이다(UE 디버그 합성의 직접 그리기와 같은 결과).
+- **깊이 사본(`SimpleElementDepthCopyPixel`).** 표시 크기 `D32Float` 깊이 텍스처를 만들어 출력 사각형에 전체 화면 pass로 장면 깊이(1표본 `SceneDepth` — MSAA는 resolve된 것)를 옮긴다.
+  - 출력 픽셀 → render 픽셀은 최근접 대응이다(`viewRectMin + floor((출력 − outputRectMin) × renderSize / outputSize)`). TAA 시간 upscale은 하지 않는다 — 주의.
+  - PS는 SV_Depth를 쓴다(깊이 `Always`·쓰기).
+- **정점.** 합성 수집(Debug·Editor)은 출력 크기 기준으로 만든다(두께·점 크기가 출력 픽셀). Normal은 render 크기 그대로다. `BuildSimpleElementVertices`가 픽셀 크기와 수집 mask를 받는다.
+- **PC9b(디버그 그리기 빌드).**
+  - 컴파일 정의 `ROCKS_RENDER_DEBUG_DRAWING`(Shipping이 아닌 구성 또는 에디터 데이터 빌드 1, 아니면 0 — Renderer 모듈 빌드 설정)이다.
+  - 1이면 Debug 수집을 PC9b로 그린다: World는 깊이 사본에 GreaterEqual(쓰기 없음), Foreground는 `Always`.
+  - 0이면 Debug 수집은 Normal과 같이 일반 경로다(UE Shipping과 같다 — 39.2절).
+- **PC9a(에디터 view).** `ViewDesc::editorView`가 참이면 Editor 수집을 PC9b와 같이 그리되, World는 두 번 그린다.
+  - 보이는 부분: GreaterEqual, 원래 색.
+  - 가려진 부분: Less, `SIMPLE_ELEMENT_OCCLUDED` 퍼뮤테이션 — 색 × 0.5, 2×2 체커의 한 칸 걸러 discard. UE 합성 셰이더의 가림 dither와 같은 뜻이다.
+  - `editorView`가 거짓이면 Editor 수집은 그리지 않고 PC9a pass가 frame graph에 없다(39.4절 (c)). UE도 게임 view에서 편집 primitive를 합성하지 않는다.
+  - 순서: PC9a → PC9b(UE 순서).
+- **셰이더 퍼뮤테이션.** PS 차원 둘(LINEAR_OUTPUT, OCCLUDED — 넷 중 쓰는 것만)과 깊이 사본 PS(퍼뮤테이션 없음)다.
+- **진단.** `RendererGpu::LastFrameCompositePasses()`(PC9a·PC9b·깊이 사본 pass 수 — 시험용)다.
+- **시험(장면 X 확장, 형식 넷).**
+  - (b) 같은 선 집합을 Debug 수집으로 그린 run: 표시 대상 readback에서 선 표본의 보임·가림 판정이 Normal run의 장면 색 판정과 같다.
+  - (d) Debug run의 보이는 선 픽셀이 입력 sRGB 바이트와 같다(채널 ±1). Normal run의 같은 선 픽셀은 tone map을 받아 다르다.
+  - (c) 에디터 아닌 view는 PC9a pass 0, `editorView` view는 1 이상이다.
+  - PC9a 가림 dither: Editor run에서 가려진 표본 주변 2×2에 어두운 선 색(선형 × 0.5 → 다시 sRGB, ±2)과 상자 색이 섞인다.
