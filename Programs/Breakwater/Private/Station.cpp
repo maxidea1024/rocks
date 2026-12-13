@@ -1,0 +1,220 @@
+#include "Station.h"
+
+#include "Sequence.h"
+
+#include <AssetRuntime/AssetLoader.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <World/Actor.generated.h>
+#include <World/Environment/HeightFog.generated.h>
+#include <World/Environment/HeightFogComponent.generated.h>
+#include <World/Environment/SkyAtmosphere.generated.h>
+#include <World/Lights/DirectionalLight.generated.h>
+#include <World/Lights/DirectionalLightComponent.generated.h>
+#include <World/Lights/PointLight.generated.h>
+#include <World/Lights/PointLightComponent.generated.h>
+#include <World/Lights/SkyLight.generated.h>
+#include <World/Lights/SkyLightComponent.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+
+namespace breakwater {
+
+using namespace rocks;
+
+namespace {
+
+constexpr LogCategory LogStation{"Breakwater.Station"};
+
+// 컴포넌트 등록 전에 초기 속성을 채워 첫 프레임부터 같은 이동성과 재질을 쓴다.
+template <class ActorType, class ComponentType, class Setup>
+Result<void> Spawn(World& world, Vec3d position, Setup setup,
+                   ObjectHandle* handle = nullptr) noexcept {
+    Transform at = Transform::Identity();
+    at.translation = position;
+    auto actor = world.SpawnActorDeferred<ActorType>(SpawnParams::At(at));
+    if (!actor) {
+        return Result<void>::Failure(actor.Error());
+    }
+
+    auto root = world.With<Actor>(actor.Value(),
+                                  [](Actor& value) noexcept { return value.RootComponent(); });
+    auto configured =
+        root ? world.With<ComponentType>(root.Value(), setup) : Result<void>::Failure(root.Error());
+    if (!configured) {
+        (void)world.DestroyActor(actor.Value());
+        return configured;
+    }
+
+    if (handle) {
+        *handle = root.Value();
+    }
+
+    return world.FinishSpawning(actor.Value());
+}
+
+Result<void> Lamp(World& world, Vec3d position, LinearColor color, float lumens,
+                  float radius) noexcept {
+    return Spawn<PointLight, PointLightComponent>(
+        world, position, [&](PointLightComponent& light) noexcept {
+            light.SetMobility(ComponentMobility::Movable);
+            if (auto units = light.SetIntensityUnits(LightUnits::Lumens); !units) {
+                return units;
+            }
+
+            if (auto tint = light.SetLightColor(color); !tint) {
+                return tint;
+            }
+
+            if (auto range = light.SetAttenuationRadius(radius); !range) {
+                return range;
+            }
+
+            if (auto shadow = light.SetCastShadows(false); !shadow) {
+                return shadow;
+            }
+
+            return light.SetIntensity(lumens);
+        });
+}
+
+Result<void> Lighting(World& world) noexcept {
+    auto atmosphere = world.SpawnActor<SkyAtmosphere>(SpawnParams::At(Transform::Identity()));
+    if (!atmosphere) {
+        return Result<void>::Failure(atmosphere.Error());
+    }
+
+    auto fog = Spawn<HeightFog, HeightFogComponent>(world, Vec3d{},
+                                                    [](HeightFogComponent& value) noexcept {
+                                                        HeightFogSettings settings;
+                                                        settings.enableVolumetricFog = true;
+                                                        settings.fogDensity = 0.012f;
+                                                        return value.SetSettings(settings);
+                                                    });
+    if (!fog) {
+        return fog;
+    }
+
+    auto sky =
+        Spawn<SkyLight, SkyLightComponent>(world, Vec3d{}, [](SkyLightComponent& value) noexcept {
+            return value.SetRealTimeCapture(true);
+        });
+    if (!sky) {
+        return sky;
+    }
+
+    auto sun = Spawn<DirectionalLight, DirectionalLightComponent>(
+        world, Vec3d(0, 0, 2000), [](DirectionalLightComponent& value) noexcept {
+            value.SetMobility(ComponentMobility::Movable);
+            const auto rotation = Rotator<double>(-11, 10, 0).ToQuaternion();
+            if (auto turned = value.SetRelativeRotation(rotation); !turned) {
+                return turned;
+            }
+
+            return value.SetIntensity(18000.0f);
+        });
+    if (!sun) {
+        return sun;
+    }
+
+    // 낮은 색온도의 경고등과 천장 작업등을 분리한다. 태양만 그림자를 만든다.
+    const LinearColor amber(1.0f, 0.22f, 0.04f);
+    const LinearColor cool(0.57f, 0.76f, 1.0f);
+    for (int side = -1; side <= 1; side += 2) {
+        for (int face = -1; face <= 1; face += 2) {
+            if (auto lamp = Lamp(world, Vec3d(face * 145, side * 945, 300), amber, 850, 420);
+                !lamp) {
+                return lamp;
+            }
+        }
+
+        for (int x = 300; x < 3000; x += 500) {
+            if (auto lamp = Lamp(world, Vec3d(x, side * 1300, 1190), cool, 14500, 1530); !lamp) {
+                return lamp;
+            }
+        }
+    }
+
+    return Lamp(world, Vec3d(1415, 423, 131), cool, 155, 180);
+}
+
+} // namespace
+
+Result<void> Station::Populate(World& world, const AssetLoader& loader) noexcept {
+    struct Part {
+        StringView path;
+        ObjectHandle* moving = nullptr;
+    };
+
+    const Part parts[] = {{"/Game/Breakwater/SM_Shell"},
+                          {"/Game/Breakwater/SM_Deck"},
+                          {"/Game/Breakwater/SM_Collar"},
+                          {"/Game/Breakwater/SM_Console"},
+                          {"/Game/Breakwater/SM_Gantry"},
+                          {"/Game/Breakwater/SM_Causeway"},
+                          {"/Game/Breakwater/SM_Headland"},
+                          {"/Game/Breakwater/SM_Atlantic"},
+                          {"/Game/Breakwater/SM_ShutterWest", &west_},
+                          {"/Game/Breakwater/SM_ShutterEast", &east_[0]},
+                          {"/Game/Breakwater/SM_ShutterMiddle", &east_[1]},
+                          {"/Game/Breakwater/SM_ShutterOuter", &east_[2]}};
+    SystemAllocator allocator;
+    for (const auto& part : parts) {
+        auto asset = loader.FindByPath(part.path);
+        if (!asset) {
+            Log::Error(LogStation, "Missing station mesh {Path}", part.path);
+            return Result<void>::Failure(asset.Error());
+        }
+
+        SoftObjectRef<StaticMesh> mesh(allocator);
+        mesh.asset = asset.Value();
+        auto spawned = Spawn<StaticMeshActor, StaticMeshComponent>(
+            world, Vec3d{},
+            [&](StaticMeshComponent& component) noexcept {
+                if (part.moving) {
+                    component.SetMobility(ComponentMobility::Movable);
+                }
+
+                return component.SetStaticMesh(mesh);
+            },
+            part.moving);
+        if (!spawned) {
+            return spawned;
+        }
+    }
+
+    return Lighting(world);
+}
+
+Result<void> Station::MoveShutters(World& world, double opening) noexcept {
+    if (applied_ == opening) {
+        return Result<void>::Success();
+    }
+
+    const auto move = [&](ObjectHandle handle, double offset) noexcept {
+        return world.With<SceneComponent>(handle, [&](SceneComponent& component) noexcept {
+            return component.SetRelativeLocation(Vec3d(0, offset * opening, 0));
+        });
+    };
+    if (auto moved = move(west_, -LeafTravel); !moved) {
+        return moved;
+    }
+
+    // 동쪽 세 장의 왼쪽 끝이 모두 825cm에 닿는다. 출입구는 1150cm에서 시작한다.
+    constexpr double PanelWidth = 820.0 / 3.0;
+    double travel = LeafTravel;
+    for (auto handle : east_) {
+        if (auto moved = move(handle, travel); !moved) {
+            return moved;
+        }
+
+        travel -= PanelWidth;
+    }
+
+    applied_ = opening;
+    return Result<void>::Success();
+}
+
+} // namespace breakwater

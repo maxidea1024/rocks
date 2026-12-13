@@ -1,0 +1,157 @@
+#include "Host.h"
+
+#include <Collision/CollisionSettings.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/String.h>
+#include <D3D12Graphics/D3D12Device.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
+#include <HostConfig/HostSettings.h>
+#include <Launch/Application.h>
+#include <Launch/EntryPoint.h>
+#include <LogHost/LogHost.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleLoader.h>
+#include <Physics/PhysicsSettings.h>
+#include <Platform/File.h>
+#include <RenderBase/CookedManifestShaderLibraries.h>
+#include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
+
+namespace {
+
+using namespace rocks;
+
+constexpr LogCategory LogBreakwater{"Breakwater"};
+
+Result<void> RegisterSettingsTypes(ModuleRegistration& registration) noexcept {
+    if (auto collision = RegisterCollisionTypes(registration); !collision) {
+        return collision;
+    }
+
+    return RegisterPhysicsTypes(registration);
+}
+
+bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& settings,
+                render::EngineShaderHost& shaders) noexcept {
+    platform::WindowDesc desc;
+    desc.title = "Rocks | Breakwater 07";
+    desc.width = 1920;
+    desc.height = 1080;
+    auto window = platform::Window::Create(allocator, desc);
+    if (!window) {
+        Log::Error(LogBreakwater, "Window creation failed: {Error}", ErrorCodeName(window.Error()));
+        return false;
+    }
+
+    auto device = graphics::CreateD3D12Device(allocator, graphics::DeviceDesc{});
+    if (!device) {
+        Log::Error(LogBreakwater, "D3D12 device creation failed: {Error}",
+                   ErrorCodeName(device.Error()));
+        return false;
+    }
+
+    breakwater::Host host(allocator);
+    Engine engine(allocator);
+    const EngineSubsystemType systems[] = {EngineAssetsSubsystemType(),
+                                           RenderSceneEngineSubsystemType()};
+    EngineConfig config;
+    config.hooks = &host;
+    config.modules = &modules;
+    config.settings = &settings.Context();
+    config.subsystems = Span<const EngineSubsystemType>(systems);
+    if (!engine.Initialize(config)) {
+        return false;
+    }
+
+    auto* assets = engine.GetSubsystem<EngineAssetsSubsystem>();
+    if (!assets) {
+        (void)engine.Shutdown();
+        return false;
+    }
+
+    // 엔진 종료 중에도 렌더 스레드가 라이브러리를 참조할 수 있다.
+    auto source = render::CookedManifestShaderLibraries::TryCreate(
+        allocator, platform::PhysicalFileSystem(), assets->Manifest(), assets->CookedRoot());
+    if (!source || !shaders.AttachCookedLibraries(*source.Value())) {
+        Log::Error(LogBreakwater, "Missing shader libraries in {Root}", assets->CookedRoot());
+        (void)engine.Shutdown();
+        return false;
+    }
+
+    const bool ran = shaders.Freeze() &&
+                     host.Start(engine, *window.Value(), *device.Value(), shaders) &&
+                     engine.Run().IsOk() && !host.Failed();
+    const auto stopped = engine.Shutdown();
+    shaders.DetachCookedLibraries(*source.Value());
+    return ran && stopped.IsOk();
+}
+
+int Run(launch::ApplicationContext& context) noexcept {
+    auto& allocator = context.DefaultAllocator();
+    auto& modules = context.Modules();
+    HostSettings settings(allocator);
+    char directory[4096]{};
+    auto found = FindEngineDirectory(Span<char>(directory));
+    if (!found || !context.ToolLog()) {
+        return 1;
+    }
+
+    HostSettingsOptions boot;
+    boot.modules = &modules;
+    boot.registerModuleTypes = &RegisterSettingsTypes;
+    boot.engineDir = StringView(directory, found.Value());
+    EngineAssetsSubsystem::SetEngineOnlyDirectory(boot.engineDir);
+    String root(allocator);
+    if (!root.TryAppend("--set=asset.cooked_root=") || !root.TryAppend(boot.engineDir) ||
+        !root.TryAppend("/../Programs/Breakwater/Station/Saved/Cooked/Windows")) {
+        return 1;
+    }
+
+    // 일광이 실내로 들어올 때 확산 간접광이 실제로 계산되도록 한다. 사용자 지정값이 우선한다.
+    const StringView defaults[] = {root.View(), "--set=render.voxel_gi.integration_mode=1",
+                                   "--set=render.voxel_gi.min_voxel_size=25",
+                                   "--set=render.voxel_gi.cone_max_length=2400",
+                                   "--set=render.voxel_gi.brick_updates_per_frame=24"};
+    if (!settings.Initialize(boot) || !settings.LoadFiles() ||
+        !settings.ApplyCommandLine(Span<const StringView>(defaults)) ||
+        !settings.ApplyCommandLine(context.Arguments()) || !settings.CompleteStartup()) {
+        return 1;
+    }
+
+    auto& services = modules.Services();
+    render::EngineShaderHost shaders(allocator);
+    if (!services.Register(settings.Context())) {
+        return 1;
+    }
+
+    if (!services.Register(*context.ToolLog())) {
+        (void)services.Unregister(settings.Context());
+        return 1;
+    }
+
+    bool success = false;
+    if (shaders.Attach(services)) {
+        if (modules.StartPhase(LoadingPhase::PostConfigInit).IsOk()) {
+            success = RunStation(allocator, modules, settings, shaders);
+        }
+
+        modules.ShutdownGroup(ModuleGroup::Host);
+        shaders.Detach(services);
+    }
+
+    (void)services.Unregister(*context.ToolLog());
+    (void)services.Unregister(settings.Context());
+    return success ? 0 : 1;
+}
+
+const launch::ApplicationDescription& Describe() noexcept {
+    static constexpr launch::ApplicationDescription Description{
+        .name = "Breakwater",
+        .kind = launch::ApplicationKind::EngineHost,
+        .settings = {.toolLogging = launch::ToolLogging::Stderr},
+        .run = &Run};
+    return Description;
+}
+
+} // namespace
+
+ROCKS_IMPLEMENT_APPLICATION(Describe)

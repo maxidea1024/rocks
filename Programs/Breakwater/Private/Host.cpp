@@ -1,0 +1,314 @@
+#include "Host.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
+#include <Launch/Application.h>
+#include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
+
+namespace breakwater {
+
+using namespace rocks;
+
+namespace {
+
+constexpr LogCategory LogHostLoop{"Breakwater.Host"};
+
+template <class T, class... Args>
+bool Make(Allocator& allocator, UniquePtr<T>& out, Args&&... args) noexcept {
+    auto made = UniquePtr<T>::TryMake(allocator, Forward<Args>(args)...);
+    if (!made) {
+        return false;
+    }
+
+    out = Move(made.Value());
+    return true;
+}
+
+} // namespace
+
+Host::Host(Allocator& allocator) noexcept
+    : allocator_(allocator), queue_(allocator), notices_(allocator) {
+}
+
+bool Host::Start(Engine& engine, platform::Window& window, graphics::Device& device,
+                 render::EngineShaderHost& shaders) noexcept {
+    constexpr uint32 InputCapacity = 512;
+    window_ = &window;
+    if (!queue_.TryInitialize(InputCapacity) || !Make(allocator_, display_, allocator_, shaders) ||
+        !Make(allocator_, lane_, allocator_, device)) {
+        return false;
+    }
+
+    render::RenderLaneConfig config;
+    config.mode = render::RenderLaneMode::Thread;
+    config.processor = display_.Get();
+    config.pump = {&PumpWindow, this};
+    if (!lane_->Start(config)) {
+        return false;
+    }
+
+    live_ = true;
+    if (!Make(allocator_, surfaces_, allocator_, *lane_, display_->SurfaceOwner())) {
+        return false;
+    }
+
+    const auto native = window.NativeHandle();
+    ui::UiWindowSurfaceDesc desc;
+    desc.nativeWindow = native.window;
+    desc.nativeInstance = native.instance;
+    desc.width = window.Width();
+    desc.height = window.Height();
+    desc.vsync = true;
+    auto surface = surfaces_->CreateWindowSurface(desc);
+    if (!surface) {
+        return false;
+    }
+
+    surface_ = surface.Value();
+    return OpenWorld(engine, device);
+}
+
+bool Host::OpenWorld(Engine& engine, graphics::Device& device) noexcept {
+    auto* assets = engine.GetSubsystem<EngineAssetsSubsystem>();
+    auto* scenes = engine.GetSubsystem<RenderSceneEngineSubsystem>();
+    if (!assets || !scenes ||
+        !Make(allocator_, textures_, allocator_, assets->Manager(), *lane_, device) ||
+        !Make(allocator_, caches_, allocator_, assets->Manager(), *lane_, *textures_) ||
+        !Make(allocator_, connection_, allocator_, *caches_, *lane_) || !connection_->Start()) {
+        return false;
+    }
+
+    // 월드를 만들기 전에 연결을 붙여 첫 스폰부터 메시와 광원 등록을 받는다.
+    scenes->Attach(connection_.Get());
+    const WorldSubsystemType systems[] = {ComponentAssetLoader::Type(),
+                                          RenderSceneSubsystem::Type()};
+    WorldCreateDesc desc;
+    desc.name = "Station07";
+    desc.subsystems = Span<const WorldSubsystemType>(systems);
+    desc.beginPlay = false;
+    auto created = engine.CreateWorld(desc);
+    if (!created) {
+        return false;
+    }
+
+    world_ = created.Value();
+    if (auto result = station_.Populate(*world_, assets->Manager().Loader()); !result) {
+        Log::Error(LogHostLoop, "Station load failed: {Error}", ErrorCodeName(result.Error()));
+        return false;
+    }
+
+    return world_->BeginPlay().IsOk();
+}
+
+void Host::PumpWindow(void* user) noexcept {
+    auto& host = *static_cast<Host*>(user);
+    host.window_->PumpEvents(host.queue_);
+}
+
+void Host::PumpEvents(Engine& engine) noexcept {
+    PumpWindow(this);
+    input_.BeginFrame(queue_.Events(), dropped_ != queue_.DroppedCount());
+    dropped_ = queue_.DroppedCount();
+    queue_.Clear();
+    if (launch::IsTerminationRequested() || window_->IsCloseRequested() ||
+        input_.WasPressed(input::Key::Escape)) {
+        engine.RequestExit();
+    }
+}
+
+void Host::Control(double seconds) noexcept {
+    using input::Key;
+    if (input_.WasPressed(Key::R)) {
+        camera_.Seek(0, true);
+    } else if (input_.WasPressed(Key::Digit1)) {
+        camera_.Seek(Coast);
+    } else if (input_.WasPressed(Key::Digit2)) {
+        camera_.Seek(Threshold);
+    } else if (input_.WasPressed(Key::Digit3)) {
+        camera_.Seek(Hall);
+    } else if (input_.WasPressed(Key::Digit4)) {
+        camera_.Seek(OpenHall);
+    }
+
+    if (input_.WasPressed(Key::G)) {
+        gi_ = !gi_;
+    }
+
+    if (input_.WasPressed(Key::F)) {
+        fixedExposure_ = !fixedExposure_;
+    }
+
+    if (camera_.Playing()) {
+        camera_.Advance(seconds);
+        return;
+    }
+
+    constexpr double WalkCmPerSecond = 230;
+    constexpr double FastCmPerSecond = 860;
+    constexpr double DegreesPerPixel = 0.14;
+    const auto axis = [&](Key positive, Key negative) noexcept {
+        return (input_.IsDown(positive) ? 1.0 : 0.0) - (input_.IsDown(negative) ? 1.0 : 0.0);
+    };
+    const Vec3d local(axis(Key::W, Key::S), axis(Key::D, Key::A), axis(Key::E, Key::Q));
+    const double speed = input_.IsDown(Key::LeftShift) ? FastCmPerSecond : WalkCmPerSecond;
+    const double scale = seconds * speed / math::Max(1.0, local.Length());
+    const double look = input_.IsDown(input::MouseButton::Right) ? DegreesPerPixel : 0;
+    camera_.Fly(input_.MouseDeltaX() * look, -input_.MouseDeltaY() * look, local.x * scale,
+                local.y * scale, local.z * scale);
+}
+
+void Host::BeginFrame(Engine& engine) noexcept {
+    if (!window_->Width() || !window_->Height()) {
+        return;
+    }
+
+    if (!ready_) {
+        constexpr double LoadingTimeout = 120;
+        loadingSeconds_ += engine.Time().deltaSeconds;
+        if (loadingSeconds_ >= LoadingTimeout) {
+            Log::Error(LogHostLoop, "Timed out waiting for the station meshes");
+            failed_ = true;
+            engine.RequestExit();
+        }
+
+        return;
+    }
+
+    const bool touring = camera_.Playing();
+    Control(engine.Time().deltaSeconds);
+    if (touring && !camera_.Playing()) {
+        Log::Info(LogHostLoop,
+                  "Free camera: WASD move, right drag look, Q/E descend/ascend, Shift fast");
+    }
+
+    if (!station_.MoveShutters(*world_, camera_.Aperture())) {
+        failed_ = true;
+        engine.RequestExit();
+    }
+}
+
+uint32 Host::View(void* user, World&, Span<render::ViewDesc> views) noexcept {
+    auto& host = *static_cast<Host*>(user);
+    if (views.IsEmpty()) {
+        return 0;
+    }
+
+    const Shot& shot = host.camera_.View();
+    auto& out = views[0];
+    out.id = render::ViewId{SlotHandle{0, 1}};
+    out.cameraLocation = Vec3d(shot.forward, shot.right, shot.height);
+    out.cameraRotation = Rotator<double>(shot.pitch, shot.yaw, 0);
+    out.horizontalFov = math::DegreesToRadians(shot.fov);
+    out.outputSize = IntVec2(static_cast<int32>(host.window_->Width()),
+                             static_cast<int32>(host.window_->Height()));
+    out.bufferSize = out.renderSize = out.outputSize;
+    out.frameIndex = host.frame_;
+    out.cut = host.camera_.Cut();
+    out.renderPath = render::RenderPath::Deferred;
+    out.post.dynamicGlobalIlluminationMethod =
+        host.gi_ ? render::DynamicGiMethod::VoxelConeTracing : render::DynamicGiMethod::None;
+    constexpr float MinimumEv = -2.0f;
+    out.post.exposureMinEv100 = MinimumEv;
+    if (host.fixedExposure_) {
+        out.post.exposureMethod = render::AutoExposureMethod::Manual;
+        out.post.applyPhysicalCameraExposure = false;
+    }
+
+    return 1;
+}
+
+bool Host::Submit() noexcept {
+    notices_.Clear();
+    if (!lane_->Notices().TakeAll(notices_)) {
+        return false;
+    }
+
+    (void)textures_->HandleNotices(notices_.View());
+    (void)caches_->HandleNotices(notices_.View());
+    (void)textures_->Update();
+    caches_->Update();
+    connection_->Update();
+
+    auto ticket = lane_->BeginFrame();
+    if (!ticket) {
+        return false;
+    }
+
+    RenderSceneFrame scene;
+    if (!connection_->BuildFrame(lane_->Arena(ticket.Value()), &View, this, scene)) {
+        connection_->Commit(false);
+        lane_->AbandonFrame(Move(ticket.Value()));
+        return false;
+    }
+
+    Frame packet{surface_, window_->Width(), window_->Height(), scene.packets, scene.removedScenes};
+    const bool accepted =
+        lane_->SubmitFrame(Move(ticket.Value()), Move(packet), &Display::Draw).IsOk();
+    connection_->Commit(accepted);
+    if (accepted && !scene.packets.IsEmpty()) {
+        ++frame_;
+        camera_.Submitted();
+        const auto* renderScene = world_->GetSubsystem<RenderSceneSubsystem>();
+        if (!ready_ && renderScene && renderScene->PendingPrimitives() == 0) {
+            ready_ = true;
+            Log::Info(LogHostLoop, "Tour started. 1-4 views, R replay, G GI, F exposure, Esc exit");
+        }
+    }
+
+    return accepted;
+}
+
+void Host::EndFrame(Engine& engine) noexcept {
+    if (window_->Width() && window_->Height() && !Submit()) {
+        Log::Error(LogHostLoop, "Frame submission failed");
+        failed_ = true;
+        engine.RequestExit();
+    }
+}
+
+void Host::BeginShutdown(Engine&) noexcept {
+    if (caches_) {
+        caches_->Shutdown();
+    }
+    if (textures_) {
+        textures_->Shutdown();
+    }
+    if (live_) {
+        lane_->BlockFrames();
+    }
+}
+
+Result<void> Host::CompleteInFlightWork(Engine&) noexcept {
+    if (!live_) {
+        return Result<void>::Success();
+    }
+
+    if (auto idle = lane_->WaitFramesIdle(); !idle) {
+        return idle;
+    }
+
+    if (auto posted = lane_->PostResource(CloseDisplay{}, &Display::Close); !posted) {
+        return posted;
+    }
+
+    auto marker = lane_->PostMarker();
+    return marker ? lane_->WaitMarker(marker.Value()) : Result<void>::Failure(marker.Error());
+}
+
+Result<uint64> Host::DrainShutdownCleanup(Engine&) noexcept {
+    return live_ ? lane_->DrainRetires() : Result<uint64>::Success(0);
+}
+
+Result<void> Host::VerifyShutdownClosure(Engine&) noexcept {
+    return live_ ? lane_->CloseResources() : Result<void>::Success();
+}
+
+Result<void> Host::StopExecutors(Engine&) noexcept {
+    return live_ ? lane_->Stop() : Result<void>::Success();
+}
+
+} // namespace breakwater
