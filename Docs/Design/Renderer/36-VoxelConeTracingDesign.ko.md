@@ -47,6 +47,20 @@
 - **VC4–VC6**: 주입·bounce·반사 CPU 참조 대조, 이중 가산 없음(정적 배율 규칙 — 35.2절).
 - **VC7**: 시간 필터 수렴(정지 장면 N프레임 뒤 결정적 결과와 허용 안).
 
+### 36.4a VC3 세부(개정 302 — 모드 0)
+
+- **소비 자리: 화면 AO.** 모드 0의 결과(가림·하늘 가시도)는 한 값 — voxel 가시도 V(0 가림 – 1 열림)다. 렌더러의 화면 AO 텍스처(30.4절 — Deferred 조명·반사 합성과 Forward+ base pass가 이미 같은 텍스처를 sky 확산·반사 가림에 곱한다)를 voxel AO compute pass 결과로 바꾼다. 그래서 두 경로가 같은 함수·같은 텍스처로 같은 결과를 쓰고(12.2절 계약), 머티리얼 셰이더는 바뀌지 않는다(재쿠킹 없음). 이는 12.2절 world-space 제품을 화면 AO 자리에서 표본하는 것이고, 모드 1–2의 확산·반사 radiance(VC4–VC6)는 같은 추적 함수를 조명 합성에서 부른다.
+- **합성.** 화면 AO = V × lerp(1, SSAO, `ssaoAmount`)(CE `SSAOAmount` 0.7 — CE는 SVOTI AO와 SSAO를 곱해 섞는다). view의 SSAO·GTAO가 켜져 있으면 그 결과를 입력으로 받고, 꺼져 있으면 SSAO = 1이다. 결정 GI가 VoxelConeTracing인 view만이고, 정적 간접광 배율(35.2절)은 모드 0에서 None과 같다(확산 GI가 없다).
+- **추적(결정적 — GPU `VoxelConeTrace.rsh`와 CPU `TraceVoxelAmbientOcclusion`이 같은 규칙).**
+  - 위치 P(translated world)와 법선 N. cone 여섯: N 하나와 N에서 60° 기운 고리 다섯(방위 2πk/5 — 접선 기저는 Duff 2017 branchless ONB), 모두 aperture 60°(반각 tan 30°), 가중치 cos(기울기) — 중심 1, 고리 0.5.
+  - cone마다 시작 P + N × v₀(v₀ = 최소 voxel — 자기 차폐 방지), t = v₀부터: 지름 d = max(v₀, 2t·tan 30°), 단계 k = clamp(⌊log₂(d / v₀)⌋, 0, L − 1), 표본 위치가 단계 창(반 voxel 줄인 범위) 밖이면 다음 단계, 모두 밖이면 끝. α = 단계 k opacity의 trilinear(꼭짓점 여덟을 페이지 표 → brick → atlas로 각각 읽는다 — brick 경계를 넘는 보간도 정확, brick 없는 페이지는 0), 걸음 s = d / 2, 보정 α' = 1 − (1 − α)^(s / voxel 크기 k)(C11 step 보정), 가림 += (1 − a)·α'·1/(1 + λt)(λ = 1/200 cm — C11 거리 감쇠), a += (1 − a)·α', a ≥ 0.99 또는 t > `coneMaxLength` 또는 64 걸음이면 끝, t += s.
+  - V = 1 − Σ 가중치 × min(가림, 1) / Σ 가중치.
+- **단계 사이 MIP 없음(VC3).** 단계마다 자기 voxel 크기로 따로 voxel화하므로(VC2) 거친 단계는 겹친 상자 전체를 불투명으로 본다(보수적 — 먼 가림이 조금 진하다). 아래 단계 2³ 평균 MIP은 VC4(주입과 같이)다.
+- **자원·상수.** voxel AO CS(`VoxelAmbientOcclusionCompute`, 8×8 픽셀): View(공유 상수), 깊이, GBuffer A(Deferred — Forward+는 깊이 법선: 30.4절 normalFromDepth와 같은 이웃 규칙), 입력 화면 AO(없으면 흰 1×1), brick atlas(`Texture3D<float4>` — Load만), 페이지 표(`Texture3D<uint>`), 출력 화면 AO(RGBA8 R — 기존 형식). 상수 블록 `VoxelConeTracing`(그래프 상수 버퍼 — 단계마다 창 최소 모서리 translated world·voxel 크기, 창 원점 mod P, P·L·pool, 원뿔 길이·λ·ssaoAmount): 창 위치는 CPU가 double로 view 원점 기준(translated)을 만든 float이다.
+- **방식 결정 연결.** `Renderer::SetIndirectLightingCaps`(BuildViews 낮춤·경고가 쓴다)와 `RendererGpu::IndirectLightingCapsFor(device)`(구현 참, 장치는 `VoxelConeTracingDeviceSupported`)다. 렌더 lane(`RendererLaneScenes::Record`)은 적용 전에 매 프레임 넣고, lane 없는 도구·시험은 Open 뒤에 넣는다. VoxelConeTracing 자원(VC2)과 voxel AO는 결정 GI가 VoxelConeTracing인 view만 만든다(요청이 아니라 결정 — 낮춤 경고와 같은 판단).
+- **Forward+ prepass 끔.** base pass 앞 깊이가 없으므로(UE forward와 같이 화면 AO가 없다) voxel AO도 없다 — Info 한 번(기존 AO 규칙과 같은 문구 자리).
+- **나눔.** VC3a: CPU 추적 참조·캡 연결(`Renderer`·lane)·단위 시험. VC3b: 셰이더(`VoxelConeTrace.rsh`·`VoxelAmbientOcclusion.rsf`)·pass·화면 AO 대체·self-test(장면 V — voxel 장면의 화면 AO가 readback 깊이·법선·brick으로 같은 추적을 한 CPU 참조와 허용 안, Deferred·Forward+ 같은 결과, 장면 U의 VoxelConeTracing 요청 판은 이제 None과 다르다).
+
 ### 36.5 구현 기록
 
 **VC1(2026-12-13, 개정 298).**
