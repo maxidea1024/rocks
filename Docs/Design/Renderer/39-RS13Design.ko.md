@@ -46,7 +46,8 @@
 | RS13a | 단순 요소 API(`RenderSimpleElementSet` — 선·점, 수집·깊이 그룹·view), view별 정점 만들기, 일반 경로 pass(두 렌더 경로), 시험 장면 X(가림·Foreground·두께) | — |
 | RS13b | PC9b·PC9a 합성(깊이 사본·upscale, 대상 부호화, editorView, `ROCKS_RENDER_DEBUG_DRAWING`), 같은 선 집합의 일반 경로·PC9b 가림 결과 대조, 표시 색 정확성 | RS13a |
 | RS13c | sprite(텍스처·masked·UV — 일반·합성 경로) | RS13b |
-| RS13d | World 디버그 그리기 API(line batcher — 일시·지속·Foreground), WorldIntegration packet 연결, 컴포넌트 최소(Arrow·Billboard·DrawFrustum — 컴포넌트 카탈로그 CR23) | RS13c |
+| RS13d1 | World 디버그 그리기(line batcher 넷 — 일시·지속·Foreground, `DrawDebug*` 함수), 단순 요소 삼각형, WorldIntegration packet 연결 | RS13c |
+| RS13d2 | 시각화 컴포넌트(Arrow·Billboard·DrawFrustum — 컴포넌트 카탈로그 CR23, 편집 수집) | RS13d1 |
 
 ### 39.4 완료 기준(17절 RS13 행)
 
@@ -151,3 +152,41 @@
   - 장면 X sprite는 (300, 0, −48)이다(상자 앞면 아래쪽 — 선 표본과 겹치지 않는다). 표본은 sprite 가운데에서 가로 ±8·세로 12 픽셀 위, 버려진 쪽의 비교 기준은 같은 줄 sprite 밖 22 픽셀(상자 앞면)이다. EditorOnGameView는 sprite가 없어야 한다.
   - 결과(형식 넷): 두 경로 모두 불투명 반·masked 반 ok, Debug·Editor 합성 sprite ok, 게임 view sprite 없음.
 
+#### 39.5d RS13d 세부(개정 339)
+
+RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`DebugDraw` 함수·packet 연결), **RS13d2** 시각화 컴포넌트(`ArrowComponent`·`BillboardComponent`·`DrawFrustumComponent` — 편집 수집).
+
+**근거(UE 5.8).**
+
+- `UWorld`는 line batcher 넷을 갖는다: `World`·`WorldPersistent`·`Foreground`·`ForegroundPersistent`(UE/Classes/Engine/World.h:1011–1023, 1171). 각각 `ULineBatchComponent`(선·점·메시 목록, 항목마다 남은 수명·깊이 그룹·batch id — UE/Classes/Components/LineBatchComponent.h:15–216)다.
+- `DrawDebug*`(UE/Public/DrawDebugHelpers.h)는 `ENABLE_DRAW_DEBUG`(= `UE_ENABLE_DEBUG_DRAWING`)가 아니면 빈 inline이다. 고르는 규칙(UE/Private/DrawDebugHelpers.cpp:125–145): 지속(`bPersistentLines`)이거나 수명 > 0이면 Persistent batcher, 아니면 일시 batcher이고, 깊이 그룹이 Foreground면 Foreground 쪽이다. 수명은 지속이면 −1(영구), 아니면 수명 > 0이면 그 값, 아니면 batcher 기본(1초)이다. 전용 서버는 그리지 않는다(클라이언트로 보낸다).
+- 일시 batcher(`World`·`Foreground`)는 view를 그린 뒤 지운다(UE/Private/GameViewportClient.cpp:2105–2107). 지속 batcher는 tick마다 수명 > 0 항목의 수명을 줄여 0 이하면 뺀다(UE/Private/Components/LineBatchComponent.cpp:613–660). `FlushPersistentDebugLines`가 지속 batcher 둘을 비운다(UE/Private/World.cpp:5749–5750). `ClearBatch(id)`는 그 batch id 항목만 뺀다.
+- proxy는 디버그 그리기 빌드면 디버그 수집, 아니면 일반 수집에 선(`DrawTranslucentLine`)·점을 그리고, 메시는 `DebugMeshMaterial` 색 프록시로 메시 배치를 만든다(UE/Private/Components/LineBatchComponent.cpp:60–110).
+
+**RS13d1 결정.**
+
+- **매크로.** `ROCKS_RENDER_DEBUG_DRAWING`을 Core `Base/Compiler.h`의 `ROCKS_DEBUG_DRAWING`(= `!ROCKS_BUILD_RELEASE || ROCKS_WITH_EDITOR` — UE `UE_ENABLE_DEBUG_DRAWING`)으로 옮긴다. Renderer·World·Sandbox가 같은 매크로를 쓴다(이름 바꿈, 하위호환 없음).
+- **자리.** line batcher와 `DebugDraw` 함수는 World 모듈(`World/Debug/`)이다. 렌더 형식(RenderData)을 모른다. WorldIntegration의 `RenderSceneSubsystem`이 packet을 만들 때 단순 요소 집합으로 바꾼다(UE proxy 짝).
+- **`LineBatcher`(UE `ULineBatchComponent` 대응 — 컴포넌트가 아니라 World 서브시스템이 갖는 객체).**
+  - 항목: 선(시작·끝 world cm, 색 sRGB RGBA8, 두께 픽셀, 남은 수명, batch id), 점(위치, 색, 크기, 남은 수명, batch id), 메시(world 정점·삼각형 index, 색, 남은 수명, batch id).
+  - 기본 수명 1초(`LineBatcherDefaultLifeTime`)다. 남은 수명 ≤ 0은 "시간으로 빼지 않음"(일시 batcher의 매 프레임 비움, 지속 −1 영구)이다.
+  - `DrawLine`·`DrawLines`·`DrawPoint`·`DrawMesh`, 도형(`DrawBox`·`DrawSolidBox`·`DrawDirectionalArrow`·`DrawCircle`·`DrawSphere`·`DrawCone`·`DrawCapsule`), `Flush`, `ClearBatch(id)`, `Tick(seconds)`(수명 줄임 — 0 이하가 된 항목 제거, 순서 유지).
+  - 상한은 batcher마다 선·점·메시 정점 수(`LineBatcherMax*`)이고, 넘으면 그 항목을 넣지 않고 Warning 한 번이다(조용히 자르지 않는다).
+- **`LineBatchSubsystem`(World 서브시스템).** batcher 넷(`LineBatcherType` World·WorldPersistent·Foreground·ForegroundPersistent)을 갖는다. `IsTickable`·`TickWhenPaused` 참이다.
+  - 일시 batcher 둘의 항목은 그린 World 프레임 번호(`GameClock::FrameIndex`)를 단다. `OnTick`(LateUpdate 시작)이 지금 프레임보다 앞 프레임 항목을 뺀다 — 한 프레임에 그린 선은 그 프레임 끝 packet에 한 번 실린다(UE는 view를 그린 뒤 비운다 — 결과가 같다). 렌더 장면·연결 준비와 무관하다(연결이 없어도 쌓이지 않는다).
+  - 지속 batcher 둘은 pause가 아닐 때만 `OnTick`의 게임 delta로 수명을 줄인다(UE line batch 컴포넌트는 pause 중 tick하지 않는다).
+  - `FlushPersistent`는 지속 둘을 비운다. `Batcher(type)`이 batcher를 준다(UE `GetLineBatcher`).
+- **`DebugDraw` 함수(UE `DrawDebug*` 대응).** `World/Debug/DebugDraw.h` 자유 함수다: `DrawDebugLine`·`DrawDebugPoint`·`DrawDebugDirectionalArrow`·`DrawDebugBox`(축·회전)·`DrawDebugCoordinateSystem`·`DrawDebugCrosshairs`·`DrawDebugCircle`·`DrawDebugCircleArc`·`DrawDebugSphere`·`DrawDebugCylinder`·`DrawDebugCone`·`DrawDebugCapsule`·`DrawDebugFrustum`·`DrawDebugCamera`·`DrawDebugSolidBox`·`DrawDebugMesh`·`DrawDebugSolidPlane`·`FlushPersistentDebugLines`.
+  - 인자 순서·기본값은 UE와 같다(`persistent = false`, `lifeTime = -1`, `depthGroup = World`, `thickness = 0`). batcher 고르기·수명은 UE 규칙 그대로다.
+  - `ROCKS_DEBUG_DRAWING`이 0이면 빈 inline이다(UE와 같다). World에 `LineBatchSubsystem`이 없으면 무동작이다.
+  - 문자열(`DrawDebugString`)·canvas·float history·spline은 뒤다(글꼴 FT3·canvas가 필요 — 주의). 전용 서버의 클라이언트 전달은 네트워크 단계다(지금은 그리기만 — 전용 서버 World에는 렌더 장면이 없어 결과가 같다).
+- **packet 연결.** `RenderSceneSubsystem::BuildChanges`가 batcher 넷을 단순 요소 집합(수집: `ROCKS_DEBUG_DRAWING`이면 Debug, 아니면 Normal — UE proxy 규칙, 깊이 그룹: batcher 쪽, view: 모든 view)으로 arena에 복사해 packet `simpleElements`에 싣는다. 비었으면 싣지 않는다. 메시는 새 단순 요소 `RenderSimpleTriangle`(world 꼭짓점 셋·색)로 싣는다.
+  - UE와 다른 점(주의만): UE 메시는 `DebugMeshMaterial` 메시 배치라 디버그 빌드에서도 장면에 그린다. Rocks는 같은 수집의 unlit 삼각형이다(디버그 빌드면 PC9b 합성 — 결과는 tone map을 받지 않는다).
+  - 단순 요소 삼각형은 일반·합성 경로에서 기존 삼각형 목록(두꺼운 선·점)과 같은 그리기에 든다(정점 = clip 좌표, 근평면 자르기는 삼각형 단위 — 꼭짓점 중 하나라도 근평면 뒤면 그 삼각형을 다각형으로 잘라 붙인다).
+- **시험.**
+  - World 단위: batcher 고르기(지속·수명·Foreground 네 조합), 수명 감소·제거, `Flush`·`ClearBatch`, 상한 Warning, `ROCKS_DEBUG_DRAWING` 0 빌드의 빈 함수(컴파일만), 도형 선 수(상자 12, 원 n, 구 …)와 꼭짓점 위치.
+  - Renderer 단위: 삼각형 정점(근평면 자르기 — 꼭짓점 하나·둘 뒤).
+  - WorldIntegration: World에 그린 선·점·메시가 그 프레임 packet의 집합(수집·깊이 그룹)이 되고, 일시 batcher는 다음 packet에 없으며 지속은 수명 동안 있다.
+  - Sandbox 장면 X: 삼각형 하나(World 집합 — 상자 앞 일부·뒤 일부)의 가림을 CPU 참조와 대조(형식 넷).
+
+**RS13d2(세부는 RS13d1 뒤에 덧붙인다).** `ArrowComponent`·`BillboardComponent`·`DrawFrustumComponent` 데이터·편집 수집 단순 요소(에디터 view만 — PC9a), billboard sprite는 RS13c sprite(텍스처 에셋 — 연결 `UseTexture`)다.
