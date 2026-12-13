@@ -68,6 +68,10 @@ struct RenderView {
     // 표시 출력 사각형이다(29.8절 — ViewDesc::outputSize가 (0, 0)이면 render 사각형과 같다).
     IntVec2 outputRectMin;
     IntVec2 outputSize;
+    // view 출력 대상·그 크기·첫 writer 지우기 색이다(ViewDesc 같은 이름 — 41.6a절 RS14a).
+    RenderTextureRef outputTarget;
+    IntVec2 outputTargetSize;
+    LinearColor outputClear{0.0f, 0.0f, 0.0f, 1.0f};
     uint32 frameIndex = 0;
     float time = 0.0f;
     float realTime = 0.0f;

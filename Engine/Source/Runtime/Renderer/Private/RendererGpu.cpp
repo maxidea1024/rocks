@@ -395,8 +395,8 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), decalSkipReports_(allocator),
-      aoRandom_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
-      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      aoRandom_(allocator), outputTargetsWritten_(allocator), preintegratedGf_(allocator),
+      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator) {
 }
@@ -7989,7 +7989,53 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            if (display != nullptr && !display->swapChain.IsNull()) {
+            if (!view.view.outputTarget.IsNull()) {
+                // view 출력 대상(41.6a절 RS14a — UE FSceneViewport 별도 렌더 타깃): import해 그
+                // 출력 사각형에 쓰고 그래프 끝에 셰이더 읽기로 둔다(UI가 이어 읽는다). import
+                // 쓰기는 culling root다. 이번 (프레임, 그래프)에 처음 쓰는 view가 지운다.
+                if (outputTargetsFrame_ != renderer_->FrameNumber() ||
+                    outputTargetsGraph_ != &graph) {
+                    outputTargetsWritten_.Clear();
+                    outputTargetsFrame_ = renderer_->FrameNumber();
+                    outputTargetsGraph_ = &graph;
+                }
+
+                GraphTexture targetTexture{};
+                for (const OutputTargetImport& entry : outputTargetsWritten_) {
+                    if (entry.slot == view.view.outputTarget.slot) {
+                        targetTexture = entry.texture;
+                    }
+                }
+
+                const bool written = !targetTexture.IsNull();
+                if (!written) {
+                    GraphImportOptions targetImport;
+                    targetImport.finalAccess = graphics::ResourceAccess::SrvGraphics;
+                    auto target = graph.ImportTexture(RenderHandle{view.view.outputTarget.slot},
+                                                      "ViewOutputTarget", targetImport);
+                    if (!target) {
+                        Log::Error(LogRenderer,
+                                   "View {Index}:{Generation} output target could not be "
+                                   "imported: {Error}",
+                                   view.view.id.slot.index, view.view.id.slot.generation,
+                                   ErrorCodeName(target.Error()));
+                        return Result<void>::Failure(target.Error());
+                    }
+
+                    targetTexture = target.Value();
+                    if (auto pushed = outputTargetsWritten_.TryPushBack(
+                            OutputTargetImport{view.view.outputTarget.slot, targetTexture});
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+
+                post.outputTexture = targetTexture;
+                post.clearOutput = !written;
+                post.clear = graphics::ClearColor{view.view.outputClear.r, view.view.outputClear.g,
+                                                  view.view.outputClear.b, view.view.outputClear.a};
+                output.displayColor = targetTexture;
+            } else if (display != nullptr && !display->swapChain.IsNull()) {
                 if (display->format != RendererDisplayFormat) {
                     Log::Error(LogRenderer,
                                "Renderer display target format {Format} is not the "

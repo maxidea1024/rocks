@@ -12,6 +12,7 @@
 #include "MaterialSceneSubsurfaceBurley.h"
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
+#include "MaterialSceneViewportTarget.h"
 #include "MaterialSceneVolumetricFog.h"
 #include "MaterialSceneSupplyDBuffer.h"
 #include "MaterialSceneSupplyGBuffer.h"
@@ -5681,6 +5682,245 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
             out.present = ReadExported(device, handles, exported[0], bytes, out.colors[0]) &&
                           ReadExported(device, handles, exported[1], bytes, out.colors[1]);
             Check(out.present, "scene Y outputs read back");
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 Z(view 출력 대상 — 41.6a절 RS14a)다: 장면 X의 상자(엔진 기본 머티리얼)를 view 일곱으로
+// 그린다. 기준 view 셋은 렌더러의 표시 텍스처를 export하고, 대상 셋(RGBA8 sRGB 렌더 타깃 — UI 렌더
+// 타깃과 같은 형식)은 그래프 밖 handle로 바로 읽는다.
+constexpr render::RenderSceneId ViewportTargetSceneId{15, 1, 0};
+constexpr uint64 ViewportTargetExportFrame = FirstFrame + 1;
+constexpr uint32 ViewportTargetViewCount = 7;
+constexpr uint32 ViewportTargetCount = 3;
+// view 순서다: 기준 전체·왼쪽·오른쪽, 대상 A 전체, 대상 B 왼쪽·오른쪽, 대상 C 가운데.
+constexpr uint32 ViewportReferenceFull = 0;
+constexpr uint32 ViewportReferenceLeft = 1;
+constexpr uint32 ViewportReferenceRight = 2;
+constexpr uint32 ViewportTargetFull = 3;
+constexpr uint32 ViewportTargetLeft = 4;
+constexpr uint32 ViewportTargetRight = 5;
+constexpr uint32 ViewportTargetCenter = 6;
+
+void RunViewportTargetScene(graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                            render::ShaderSet& projectShaders,
+                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                            const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                            ViewportTargetReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    // 대상 셋을 만든다(렌더 타깃 — 초기 픽셀 없음).
+    render::RenderHandle targets[ViewportTargetCount] = {};
+    bool targetsReady = true;
+    for (render::RenderHandle& target : targets) {
+        graphics::TextureDesc targetDesc;
+        targetDesc.width = SceneSize;
+        targetDesc.height = SceneSize;
+        targetDesc.format = render::RendererDisplayFormat;
+        targetDesc.usage = graphics::TextureUsage::RenderTarget;
+        auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
+        auto created = reserved ? device.CreateTexture(targetDesc, Span<const uint8>())
+                                : Result<graphics::TextureHandle>::Failure(reserved.Error());
+        if (reserved && created && handles.BindTexture(reserved.Value(), created.Value())) {
+            target = reserved.Value();
+            continue;
+        }
+
+        if (created) {
+            device.Retire(created.Value());
+        }
+
+        if (reserved) {
+            AbandonHandle(handles, reserved.Value());
+        }
+
+        targetsReady = false;
+    }
+
+    const auto retireTargets = [&]() noexcept {
+        for (const render::RenderHandle target : targets) {
+            if (!target.IsNull()) {
+                RetireHandle(device, handles, target, removals);
+            }
+        }
+    };
+    Check(targetsReady, "scene Z creates its output targets");
+    if (!targetsReady) {
+        retireTargets();
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene Z renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        retireTargets();
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId noMaterial{};
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Translation(SimpleSceneCubeCenter);
+    instance.desc.actorWorldPosition = SimpleSceneCubeCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&noMaterial, 1);
+    const IntVec2 half(ViewportTargetHalf, SceneSize);
+    render::ViewDesc views[ViewportTargetViewCount];
+    views[ViewportReferenceFull].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[ViewportReferenceFull].renderSize = out.size;
+    views[ViewportReferenceFull].bufferSize = out.size;
+    views[ViewportReferenceFull].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[ViewportReferenceFull].post.ambientOcclusionIntensity = 0.0f;
+    views[ViewportReferenceLeft] = views[ViewportReferenceFull];
+    views[ViewportReferenceLeft].renderSize = half;
+    views[ViewportReferenceLeft].bufferSize = half;
+    views[ViewportReferenceRight] = views[ViewportReferenceLeft];
+    views[ViewportReferenceRight].outputRectMin = IntVec2(ViewportTargetHalf, 0);
+    views[ViewportReferenceRight].outputSize = half;
+    views[ViewportTargetFull] = views[ViewportReferenceFull];
+    views[ViewportTargetFull].outputTarget = render::RenderTextureRef{targets[0].slot};
+    views[ViewportTargetFull].outputTargetSize = out.size;
+    views[ViewportTargetLeft] = views[ViewportReferenceLeft];
+    views[ViewportTargetLeft].outputTarget = render::RenderTextureRef{targets[1].slot};
+    views[ViewportTargetLeft].outputTargetSize = out.size;
+    views[ViewportTargetRight] = views[ViewportReferenceRight];
+    views[ViewportTargetRight].outputTarget = render::RenderTextureRef{targets[1].slot};
+    views[ViewportTargetRight].outputTargetSize = out.size;
+    views[ViewportTargetCenter] = views[ViewportReferenceFull];
+    views[ViewportTargetCenter].renderSize = IntVec2(ViewportTargetHalf, ViewportTargetHalf);
+    views[ViewportTargetCenter].bufferSize = views[ViewportTargetCenter].renderSize;
+    views[ViewportTargetCenter].outputRectMin =
+        IntVec2(ViewportTargetCenterMin, ViewportTargetCenterMin);
+    views[ViewportTargetCenter].outputSize = views[ViewportTargetCenter].renderSize;
+    views[ViewportTargetCenter].outputTarget = render::RenderTextureRef{targets[2].slot};
+    views[ViewportTargetCenter].outputTargetSize = out.size;
+    views[ViewportTargetCenter].outputClear = LinearColor(1.0f, 0.0f, 0.0f, 1.0f);
+    for (uint32 index = 0; index < ViewportTargetViewCount; ++index) {
+        views[index].id = render::ViewId{SlotHandle{index, 1}};
+    }
+
+    const uint32 referenceViews[] = {ViewportReferenceFull, ViewportReferenceLeft,
+                                     ViewportReferenceRight};
+    for (uint64 frame = FirstFrame; frame <= ViewportTargetExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = ViewportTargetSceneId;
+        packet.views = Span<const render::ViewDesc>(views, ViewportTargetViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[3] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, ViewportTargetSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, ViewportTargetSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == ViewportTargetViewCount;
+            Check(ok, "scene Z applies, uploads and adds the scene passes of seven views");
+            if (ok && frame == ViewportTargetExportFrame) {
+                for (uint32 index = 0; ok && index < 3; ++index) {
+                    const render::GraphTexture texture =
+                        outputs[referenceViews[index]].displayColor;
+                    auto handle =
+                        texture.IsNull()
+                            ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                            : graph.ExportTexture(texture);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene Z reference outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene Z graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene Z frame");
+        if (ok && frame == ViewportTargetExportFrame) {
+            const usize fullBytes = static_cast<usize>(SceneSize) * SceneSize * 4;
+            const usize halfBytes = static_cast<usize>(ViewportTargetHalf) * SceneSize * 4;
+            out.present =
+                ReadExported(device, handles, exported[0], fullBytes, out.referenceFull) &&
+                ReadExported(device, handles, exported[1], halfBytes, out.referenceLeft) &&
+                ReadExported(device, handles, exported[2], fullBytes, out.referenceRight) &&
+                ReadExported(device, handles, targets[0], fullBytes, out.targetA) &&
+                ReadExported(device, handles, targets[1], fullBytes, out.targetB) &&
+                ReadExported(device, handles, targets[2], fullBytes, out.targetC);
+            Check(out.present, "scene Z outputs read back");
         }
 
         for (const render::RenderHandle handle : exported) {
@@ -13282,6 +13522,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                       cooked.Host().SharedConstantSlots(), content, cube, plane,
                                       false, removals, fogOffRun);
                 CheckVolumetricFogScene(fogOnRun, fogOffRun, &Check);
+            }
+
+            // 장면 Z(view 출력 대상 — 41.6a절 RS14a): 전체·분할·지우기.
+            if (meshes && testContent) {
+                ViewportTargetReadback viewportRun(allocator);
+                RunViewportTargetScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals, viewportRun);
+                CheckViewportTargetScene(viewportRun, &Check);
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).
