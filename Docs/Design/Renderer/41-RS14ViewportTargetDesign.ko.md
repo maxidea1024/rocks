@@ -100,7 +100,12 @@
   - `BeginFrame()`은 `Result<SceneFrame>`이다. `SceneFrame`은 lane `FrameTicket`을 갖고(이동 전용), `Arena()`가 그 프레임 arena다. 호출자는 이 arena로 `RenderSceneConnection::BuildFrame`을 부른다.
   - `Submit(SceneFrame&&, scenes, removedScenes, settings)`는 `SubmitFrame`이다. 실패하면 ticket을 버리고 그 오류를 돌려준다. 호출자는 결과로 연결 `Commit(accepted)`를 한다.
   - `Abandon(SceneFrame&&)`도 둔다.
-- **시험(Sandbox, 형식 넷).** Inline 모드 lane에 시험 처리기(`SceneLaneRenderer`를 연다)를 건다.
-  - 장면 Z의 대상 A view(전체)만 담은 장면 프레임을 `LaneSceneRenderer`로 두 프레임 보낸다.
-  - `RequestReadback`으로 대상을 읽는다. 장면 Z 직접 경로의 기준 전체 `displayColor`와 byte가 같아야 한다(lane 경로 = 직접 경로).
-  - 처리기 통계: 그린 프레임 2, 실패 0.
+- **시험(Sandbox `SceneLaneSelfTest`, 형식 넷).** Inline 모드 lane에 시험 처리기(엔진 렌더 자원 + `SceneLaneRenderer` — Sandbox `ScreenRenderer` 순서)를 건다.
+  - lane은 자기 handle 표를 가진다. 그래서 재료 장면 콘텐츠(다른 표의 메시·머티리얼)를 쓰지 않는다. 대신 기하 없는 안개 장면(하늘 = 안개 색)을 그린다.
+  - view 둘(같은 카메라, 각자 대상)을 담은 장면 프레임을 `LaneSceneRenderer`로 두 프레임 보낸다.
+  - 직접 경로: lane을 비운 뒤(`Drain`) 같은 장치·lane handle 표로 `RendererGpu`를 직접 돌려 다른 대상 둘에 같은 두 프레임을 그린다. Inline 모드라 장치는 호출 스레드 것이다.
+  - 단언: 처리기 통계(그린 프레임 2·실패 0·view 결과 2), 대상이 지우기 색이 아님, lane view 둘이 같음, lane 대상 = 직접 경로 대상(byte), 종료 뒤 남은 handle 0.
+- **RS14c 구현 기록(개정 357).**
+  - 첫 시험은 직접 경로 루프에서 그래프가 살아 있는 동안 arena를 Reset해 그래프 소멸에서 접근 위반이 났다. 그래프를 블록으로 묶어 Reset 전에 소멸하게 고쳤다(시험 코드 — 렌더러 수정 없음).
+  - 형식 넷 PASS: view 둘 같음, lane = 직접. 가운데 픽셀은 D3D12·D3D11·GL ES (160, 174, 185), Vulkan software (160, 174, 184)다(형식 사이 1 차이는 장치 수치 — 같은 형식 안 lane·직접은 byte 동일).
+- **RS14 끝.** Strata는 `ViewDesc::outputTarget`·`outputTargetSize`, `RenderSceneViewSource` 목록, `LaneSceneRenderer`·`SceneLaneRenderer`로 편집 World viewport를 그린다(41.5절 (c)는 Strata ST9b 구현으로 확인).
