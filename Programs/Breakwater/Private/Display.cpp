@@ -1,0 +1,130 @@
+#include "Display.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/RendererSettings.h>
+
+namespace breakwater {
+
+using namespace rocks;
+
+namespace {
+
+constexpr auto OutputFormat = graphics::PixelFormat::RGBA8UnormSrgb;
+constexpr LogCategory LogDisplay{"Breakwater.Display"};
+
+// 설정 스냅샷은 게임 스레드에서만 읽는다. 렌더 lane에서 CVar를 다시 조회하지 않는다.
+render::RendererDesc DescribeRenderer(WorkerScheduler& scheduler) noexcept {
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.volumetricFog = render::VolumetricFogSettingsFromCVars();
+    return desc;
+}
+
+render::RendererGpuDesc DescribeGpu(render::EngineRenderResources& resources) noexcept {
+    render::RendererGpuDesc desc;
+    desc.builtinResources = &resources.Builtins();
+    desc.voxelConeTracing = render::VoxelConeTracingSettingsFromCVars();
+    return desc;
+}
+
+} // namespace
+
+Display::Display(Allocator& allocator, const render::EngineShaderHost& host) noexcept
+    : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
+      scheduler_(allocator),
+      scenes_(allocator, DescribeRenderer(scheduler_), DescribeGpu(resources_)),
+      retired_(allocator), outputs_(allocator) {
+}
+
+Result<void> Display::OnLaneStart(render::RenderLaneContext& context) noexcept {
+    auto& device = context.Device();
+    if (auto opened = resources_.Open(device, host_); !opened) {
+        return opened;
+    }
+
+    auto cache = UniquePtr<render::PipelineCache>::TryMake(allocator_, allocator_, device);
+    auto pool = UniquePtr<render::GraphResourcePool>::TryMake(allocator_, allocator_, device);
+    if (!cache || !pool) {
+        return Result<void>::Failure(!cache ? cache.Error() : pool.Error());
+    }
+
+    cache_ = Move(cache.Value());
+    pool_ = Move(pool.Value());
+    if (auto opened = scenes_.Open(context.Handles(), *resources_.Shaders(),
+                                   resources_.ProjectShaders(), host_.SharedConstantSlots());
+        !opened) {
+        return opened;
+    }
+
+    return ui_.Open(device, *resources_.Shaders(), OutputFormat);
+}
+
+void Display::Retire(render::RenderLaneContext& context) noexcept {
+    for (const auto handle : retired_) {
+        (void)context.Lane().Retire(handle);
+    }
+
+    retired_.Clear();
+}
+
+void Display::Close(render::RenderLaneContext& context, CloseDisplay&) noexcept {
+    auto& display = *static_cast<Display*>(context.Processor());
+    if (display.scenes_.IsOpen()) {
+        display.scenes_.Close(context.Device(), display.retired_);
+        display.Retire(context);
+    }
+}
+
+void Display::OnLaneStop(render::RenderLaneContext& context) noexcept {
+    if (cache_) {
+        cache_->Clear();
+        cache_.Reset();
+    }
+
+    CloseDisplay close;
+    Close(context, close);
+    if (pool_) {
+        pool_->Clear();
+        pool_.Reset();
+    }
+
+    ui_.Close(context.Device());
+    resources_.Retire(context.Device());
+}
+
+void Display::Draw(render::RenderFrameContext& context, Frame& frame) noexcept {
+    auto& display = *static_cast<Display*>(context.Processor());
+    auto& device = context.Device();
+    if (auto resized =
+            display.ui_.ResizeWindowSurface(frame.surface, frame.width, frame.height, device);
+        !resized) {
+        context.ReportFailure(resized.Error());
+        return;
+    }
+
+    render::RendererDisplayTarget target;
+    target.swapChain = display.ui_.WindowSwapChain(frame.surface);
+    target.format = OutputFormat;
+    render::RenderGraph graph(render::MakeRenderGraphDesc(context, *display.pool_));
+    display.outputs_.Clear();
+    auto recorded = display.scenes_.Record(device, context.Handles(), graph, *display.cache_,
+                                           context.FrameNumber(), frame.scenes, frame.removed,
+                                           display.outputs_, display.retired_, &target);
+    if (!recorded) {
+        Log::Error(LogDisplay, "Scene recording failed: {Error}", ErrorCodeName(recorded.Error()));
+        context.ReportFailure(recorded.Error());
+    } else if (target.written) {
+        if (auto executed = graph.Execute(); !executed) {
+            Log::Error(LogDisplay, "Frame graph failed: {Detail}", graph.LastError());
+            context.ReportFailure(executed.Error());
+        }
+    }
+
+    // 이전 프레임의 깊이 피라미드와 이력을 이번 그래프가 모두 읽은 뒤 회수한다.
+    display.Retire(context);
+}
+
+} // namespace breakwater

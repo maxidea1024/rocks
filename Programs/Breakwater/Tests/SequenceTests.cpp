@@ -4,7 +4,7 @@
 #include <cassert>
 #include <cmath>
 
-int main() {
+void CheckSequence() {
     using namespace breakwater;
     assert(ApertureAt(-1) == 0 && ApertureAt(63) == 0.5 && ApertureAt(100) == 1);
     assert(CameraAt(-1).forward == CameraAt(0).forward);
