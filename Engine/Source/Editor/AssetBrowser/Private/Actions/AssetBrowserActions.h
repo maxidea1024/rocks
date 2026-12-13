@@ -94,6 +94,22 @@ public:
     // 밖 참조자 목록과 함께 삭제를 확인한 뒤, 참조자 먼저 순서로 하나씩 세션 Delete(peers = 고른
     // id)를 부른다. 오류는 Rename과 같다.
     Result<void> Delete(Span<const StringView> paths, DoneCallback&& onDone) noexcept;
+    // folders(`/Game` 아래 논리 폴더 — 마운트 뿌리 아님)를 그 안 에셋·하위 폴더와 함께 지운다
+    // (Docs/Design/RocksStrata 36장 36.3절 12 — UE AssetViewUtils::DeleteFolders). 다른 대상의
+    // 자손인 대상은 뺀다. 안에 에셋이 있으면 ConfirmDeleteFolders로 묻고, 이어 Delete와 같은
+    // 물음(편집 버리기·삭제 확인)을 거쳐 묶음 하나 안에서 에셋을 지운 뒤 폴더를 깊은 것부터 세션
+    // RemoveFolder로 지운다. 에셋이 없으면 묻지 않는다. 에셋 지우기가 실패하면 폴더는 그대로다.
+    // 패키지가 아닌 파일이나 저장하지 않은 새 에셋이 남은 폴더(와 그 조상)는 남기고 Warning이다.
+    // 결과 select는 비어 있다(본체 Rebuild가 남은 가장 가까운 조상으로 간다).
+    //
+    // 사용 예:
+    //   StringView folders[] = {"/Game/Props"};
+    //   (void)actions.DeleteFolders(folders, DoneCallback::CreateRaw(this, &View::OnDone));
+    //
+    // 오류는 Rename과 같다. 대상이 비었거나 `/Game` 밖·마운트 뿌리면 실패 알림(InvalidArgument),
+    // 색인 폴더 기록에 없으면 실패 알림(NotFound)이다. folders는 부르는 동안만 읽는다(경로는
+    // 복사한다).
+    Result<void> DeleteFolders(Span<const StringView> folders, DoneCallback&& onDone) noexcept;
     // paths(에셋·폴더 카드 논리 경로)를 targetFolder 안으로 옮길 수 있는지다(22.5절 ST8a5c 2 — 끌기
     // 놓을 곳 판정): 대상이 모르는 폴더(All 포함)·다른 마운트이거나, 항목이 마운트 뿌리·대상 자신·
     // 대상의 조상(폴더)·이미 대상 안이면 거짓이다. 비교는 비교 키다.
@@ -154,8 +170,17 @@ private:
     Result<void> CopyPaths(Span<const StringView> paths) noexcept;
     // 지울 대상의 id·열린 dirty 수·고른 것 밖 참조자를 모으고 참조자 먼저 순서로 줄 세운다.
     Result<usize> PrepareDelete() noexcept;
+    // paths_를 지울 순서로 준비하고 편집 버리기를 물은 뒤 AskDelete로 간다(Delete·DeleteFolders).
+    void StartDelete() noexcept;
     void AskDelete() noexcept;
     void RunDelete() noexcept;
+    // 폴더 대상을 모은다: 조상 대상만 targets에, 그 아래 에셋 경로는 paths_에, 폴더 기록 경로는
+    // folders_에(깊은 것부터) 둔다. 오류: 경로 규칙·`/Game` 밖·마운트 뿌리 InvalidArgument, 할당
+    // 실패.
+    Result<void> CollectFolderDelete(Span<const StringView> folders,
+                                     Array<StringView>& targets) noexcept;
+    // folders_를 차례로 세션 RemoveFolder로 지운다(남은 폴더의 조상은 건너뛴다).
+    void RunFolderRemoval() noexcept;
     Result<void> CollectReplaySelect(bool undo) noexcept;
     void RunReplay() noexcept;
 
@@ -203,6 +228,8 @@ private:
     Array<String> paths_;
     Array<AssetId> ids_;
     Array<String> referencers_;
+    // 폴더 삭제가 지울 폴더 경로다(깊은 것부터 — 36.3절 12).
+    Array<String> folders_;
     Array<AssetBrowserImportItem> imports_;
     Array<AssetBrowserImportFailure> importFailures_;
     // 재임포트의 새 원본이다(비면 기록 원본).

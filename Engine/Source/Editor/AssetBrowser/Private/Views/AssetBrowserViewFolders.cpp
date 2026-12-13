@@ -52,11 +52,16 @@ constexpr TextLiteral FolderRenameToolTipText =
 constexpr TextLiteral FolderReferenceToolTipText =
     Loc("AssetBrowser.Menu.FolderReferenceViewerToolTip",
         "Shows the references of all assets in the selected folders.");
+// UE FPathContextMenu Delete 툴팁이다.
+constexpr TextLiteral FolderDeleteToolTipText =
+    Loc("AssetBrowser.Menu.DeleteFolderToolTip", "Removes this folder and all assets it contains.");
 
 // Copy Path 줄 사이 구분이다(UE처럼 폴더마다 한 줄).
 constexpr StringView FolderPathLineBreak = "\n";
 // self-test 폴더 메뉴 캡처 파일 이름과 트리 쪽 여는 자리다(36.4절).
 constexpr StringView FolderMenuCaptureFileName = "AssetBrowserFolderMenu.ppm";
+// 지울 수 있는 폴더(마운트 뿌리 아님)에서 연 폴더 메뉴 캡처다(Delete가 켜진 모양).
+constexpr StringView FolderDeleteMenuCaptureFileName = "AssetBrowserFolderDeleteMenu.ppm";
 constexpr Vec2 FolderMenuCaptureOffset{60.0f, 90.0f};
 // self-test가 트리 새 폴더·이름 바꾸기에 붙이는 이름이다.
 constexpr StringView SelfTestTreeFolderName = "SelfTestTreeFolder";
@@ -498,6 +503,10 @@ bool AssetBrowserView::MenuFolders(Array<uint32>& out) const noexcept {
         return !out.IsEmpty();
     }
 
+    return SelectedFolders(out);
+}
+
+bool AssetBrowserView::SelectedFolders(Array<uint32>& out) const noexcept {
     const ui::ListView* view = AssetView();
     if (!view || !SelectionIsFolders()) {
         return false;
@@ -621,8 +630,24 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
         break;
     }
     case AssetBrowserMenuSection::FolderBulk:
-        // 폴더 아래 에셋 전부를 뿌리로 연다(UE Bulk Operations Reference Viewer). Save All·Delete는
-        // PA1c다.
+        // Delete는 폴더와 그 안 전부를 지운다(36장 STD185 — All 행에는 없다). Reference Viewer는
+        // 폴더 아래 에셋 전부를 뿌리로 연다(UE Bulk Operations).
+        if (!folders.IsEmpty()) {
+            menu.AddEntry(ui::CommonText::Delete,
+                          {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                               // 폴더 번호를 정하기 전에 다시 짓는다(Rebuild가 번호를 바꾼다 —
+                               // 메뉴 키는 그대로다).
+                               self->RebuildIfStale();
+                               Array<uint32> targets(self->allocator_);
+                               if (self->MenuFolders(targets)) {
+                                   self->DeleteFolders(targets.View());
+                               }
+                           }),
+                           .canExecute = FolderMenuEnabled(CanDeleteFolders(folders.View())),
+                           .toolTip = FolderDeleteToolTipText},
+                          ShortcutOf(GenericDeleteCommand));
+        }
+
         menu.AddEntry(AssetBrowserReferenceViewerCommandText,
                       {.execute = Delegate<void()>::CreateLambda(
                            [self]() noexcept { self->ShowFolderReferences(); }),
@@ -726,6 +751,83 @@ void AssetBrowserView::CopyFolderPaths() noexcept {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not copy the folder paths ({Error})",
                      ErrorCodeName(written.Error()));
     }
+}
+
+bool AssetBrowserView::CanDeleteFolders(Span<const uint32> folders) const noexcept {
+    if (folders.IsEmpty() || !actions_ || actions_->IsBusy() || createKey_ != 0 ||
+        folderCreateKey_ != 0) {
+        return false;
+    }
+
+    // 마운트 뿌리·임시 폴더·`/Engine`은 지우지 않는다(36.3절 12).
+    for (const uint32 folder : folders) {
+        const AssetBrowserFolder* found = model_.Folder(folder);
+        if (found == nullptr || found->pending || found->parent == AssetBrowserNoFolder ||
+            !IsAssetBrowserGamePath(found->path.View())) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void AssetBrowserView::DeleteFolders(Span<const uint32> folders) noexcept {
+    // 부르는 쪽이 RebuildIfStale 뒤에 번호를 정했다(여기서 다시 지으면 번호가 다른 폴더를
+    // 가리킨다).
+    if (!CanDeleteFolders(folders)) {
+        return;
+    }
+
+    Array<StringView> paths(allocator_);
+    if (!paths.TryReserve(folders.Size())) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser could not list the folders to delete");
+        return;
+    }
+
+    for (const uint32 folder : folders) {
+        (void)paths.TryPushBack(model_.Folder(folder)->path.View());
+    }
+
+    if (auto started = actions_->DeleteFolders(
+            paths.View(),
+            AssetBrowserActions::DoneCallback::CreateRaw(this, &AssetBrowserView::OnActionDone));
+        !started) {
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser could not start to delete the folders ({Error})",
+                     ErrorCodeName(started.Error()));
+    }
+}
+
+bool AssetBrowserView::CanDeleteFocused() const noexcept {
+    if (pointerInTree_) {
+        const uint32 current = CurrentFolder();
+        return CanDeleteFolders(Span<const uint32>(&current, 1));
+    }
+
+    Array<uint32> folders(allocator_);
+    if (SelectedFolders(folders)) {
+        return CanDeleteFolders(folders.View());
+    }
+
+    return MenuState().remove;
+}
+
+void AssetBrowserView::DeleteFocused() noexcept {
+    // 폴더 번호를 정하기 전에 다시 짓는다(지금 폴더·고른 카드는 키로 남는다).
+    RebuildIfStale();
+    if (pointerInTree_) {
+        const uint32 current = CurrentFolder();
+        DeleteFolders(Span<const uint32>(&current, 1));
+        return;
+    }
+
+    Array<uint32> folders(allocator_);
+    if (SelectedFolders(folders)) {
+        DeleteFolders(folders.View());
+        return;
+    }
+
+    DeleteSelection();
 }
 
 Result<void> AssetBrowserView::MenuFolderAssets(Array<AssetId>& out) noexcept {
@@ -938,6 +1040,49 @@ bool AssetBrowserView::CheckFolderTree(const PanelSelfCheckContext& context) noe
     expect(model_.FindFolderByPath(made.View()) != AssetBrowserNoFolder &&
                model_.FindFolderByPath(renamed.View()) == AssetBrowserNoFolder,
            "the undone tree rename restores the folder name");
+
+    // 트리 Delete(36.3절 12): 마운트 뿌리는 꺼지고, 빈 폴더는 묻지 않고 지워져 남은 조상으로 간다.
+    // Undo가 되살린다.
+    expect(!CanDeleteFolders(Span<const uint32>(&game, 1)), "the /Game root cannot be deleted");
+    const uint32 target = model_.FindFolderByPath(made.View());
+    if (target == AssetBrowserNoFolder) {
+        return passed;
+    }
+
+    Navigate(target, true);
+    menuFromTree_ = true;
+    menuKey_ = model_.Folder(target)->viewKey;
+    expect(MakeContextMenu().IsOk(), "the folder menu is built for a deletable folder");
+    if (context.capture.IsBound()) {
+        expect(contextMenu_->OpenAt(FolderMenuCaptureOffset, 0, ui::FocusCause::Pointer).IsOk(),
+               "the deletable folder menu opens");
+        expect(context.capture.Execute(FolderDeleteMenuCaptureFileName),
+               "the Asset Browser deletable folder menu is captured");
+        contextMenu_->Close();
+    }
+
+    menuFromTree_ = false;
+    menuKey_ = 0;
+    const bool pointerInTree = pointerInTree_;
+    pointerInTree_ = true;
+    const usize deleteUndoCount = history.UndoCount();
+    expect(CanDeleteFocused(), "Delete is enabled for the current tree folder");
+    DeleteFocused();
+    pointerInTree_ = pointerInTree;
+    RebuildIfStale();
+    expect(!actions_->IsBusy() && model_.FindFolderByPath(made.View()) == AssetBrowserNoFolder &&
+               CurrentFolder() == game && history.UndoCount() == deleteUndoCount + 1,
+           "Delete removes the empty tree folder without asking and opens its parent");
+    finished = 0;
+    expect(
+        actions_->Undo(AssetBrowserActions::DoneCallback::CreateLambda(
+                           [&finished](const AssetBrowserActionResult&) noexcept { ++finished; }))
+                .IsOk() &&
+            finished == 1 && !actions_->IsBusy(),
+        "Undo reverts the folder delete");
+    RebuildIfStale();
+    expect(model_.FindFolderByPath(made.View()) != AssetBrowserNoFolder,
+           "the undone folder delete restores the folder");
     Navigate(game, true);
     return passed;
 }

@@ -109,7 +109,8 @@ AssetBrowserMenuState AssetBrowserView::MenuState() const noexcept {
         assets = assets && !entry.folder;
     }
 
-    // 폴더 삭제·복제는 ST8a에 없다(STD48). 마운트 뿌리 카드는 이름을 바꾸지 않는다.
+    // 에셋 메뉴 상태다: 폴더 복제는 없고(STD48), 폴더 삭제는 폴더 메뉴·DeleteFocused가 맡는다(36장
+    // STD185 — 에셋과 폴더를 섞어 고르면 꺼진다). 마운트 뿌리 카드는 이름을 바꾸지 않는다.
     AssetBrowserMenuState state{.rename = false, .duplicate = assets, .remove = assets};
     // 재임포트는 고른 에셋이 모두 소유 기록일 때다(23.5절 세부 4 — 색인 요약).
     state.reimport = assets && session_.CanImport();
@@ -654,9 +655,9 @@ Result<void> AssetBrowserView::BuildCommands() noexcept {
                         [self]() noexcept { return self->MenuState().duplicate; })}},
         {.id = GenericDeleteCommand,
          .action = {.execute = Delegate<void()>::CreateLambda(
-                        [self]() noexcept { self->DeleteSelection(); }),
+                        [self]() noexcept { self->DeleteFocused(); }),
                     .canExecute = Delegate<bool()>::CreateLambda(
-                        [self]() noexcept { return self->MenuState().remove; })}},
+                        [self]() noexcept { return self->CanDeleteFocused(); })}},
         {.id = GenericUndoCommand,
          .action = {.execute =
                         Delegate<void()>::CreateLambda([self]() noexcept { self->UndoChange(); }),

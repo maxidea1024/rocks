@@ -47,6 +47,13 @@ constexpr TextLiteral DiscardMessageText =
     Loc("AssetBrowser.Discard.Message",
         "{Count, plural, one {# open asset has unsaved edits.} other {# open assets have unsaved "
         "edits.}} Discard the edits and continue?");
+// 폴더 삭제 확인 문구다(UE AssetViewUtils::DeleteFolders — 하나면 전체 경로, 여럿이면 수).
+constexpr TextLiteral DeleteFolderTitleText = Loc("AssetBrowser.DeleteFolder.Title", "Delete");
+constexpr TextLiteral DeleteFolderOneText =
+    Loc("AssetBrowser.DeleteFolder.One", "Delete folder ''{Path}''?");
+constexpr TextLiteral DeleteFolderManyText =
+    Loc("AssetBrowser.DeleteFolder.Many",
+        "{Count, plural, one {Delete # folder?} other {Delete # folders?}}");
 constexpr TextLiteral FailureTitleText = Loc("AssetBrowser.Failure.Title", "Asset Browser");
 constexpr TextLiteral LockedText =
     Loc("AssetBrowser.Failure.Locked",
@@ -147,6 +154,9 @@ Text ActionText(AssetBrowserActionKind action) noexcept {
         return ReimportActionText;
     case AssetBrowserActionKind::CreateFolder:
         return CreateFolderActionText;
+    case AssetBrowserActionKind::DeleteFolder:
+        // 폴더 삭제 흐름의 실패는 안의 에셋이나 폴더 하나를 지우다 난다(경로가 그것이다).
+        return DeleteActionText;
     }
 
     return MoveActionText;
@@ -423,6 +433,22 @@ void AssetBrowserDialogPrompter::ConfirmDiscard(usize dirtyCount,
         Text::Format(DiscardMessageText, {{"Count", static_cast<int64>(dirtyCount)}});
     if (!ShowMessage(false, true, DiscardTitleText, message)) {
         // 묻지 못한 편집은 버리지 않는다.
+        ConfirmCallback answer = Move(pendingConfirm_);
+        (void)answer.ExecuteIfBound(false);
+    }
+}
+
+void AssetBrowserDialogPrompter::ConfirmDeleteFolders(const AssetBrowserFolderDeletePrompt& prompt,
+                                                      ConfirmCallback&& onAnswer) noexcept {
+    // 앞 대화상자를 먼저 닫는다(ConfirmDiscard와 같다).
+    CloseOpen();
+    pendingConfirm_ = Move(onAnswer);
+    const Text message =
+        prompt.count == 1
+            ? Text::Format(DeleteFolderOneText, {{"Path", Text::FromValue(prompt.path)}})
+            : Text::Format(DeleteFolderManyText, {{"Count", static_cast<int64>(prompt.count)}});
+    if (!ShowMessage(false, true, DeleteFolderTitleText, message)) {
+        // 묻지 못한 삭제는 하지 않는다.
         ConfirmCallback answer = Move(pendingConfirm_);
         (void)answer.ExecuteIfBound(false);
     }

@@ -429,8 +429,20 @@ private:
     Result<void> MenuFolderAssets(Array<AssetId>& out) noexcept;
     bool CanShowFolderReferences() noexcept;
     void ShowFolderReferences() noexcept;
+    // folders를 지울 수 있는지다(36.3절 12 — 동작이 쉬고, 모두 `/Game` 아래이며 마운트 뿌리·임시
+    // 폴더가 아니다).
+    bool CanDeleteFolders(Span<const uint32> folders) const noexcept;
+    // folders와 그 안 에셋·하위 폴더를 지운다(AssetBrowserActions::DeleteFolders). folders는
+    // RebuildIfStale 뒤에 정한 모델 번호여야 한다(이 함수는 다시 짓지 않는다).
+    void DeleteFolders(Span<const uint32> folders) noexcept;
+    // Delete(Generic Delete)다: 마지막으로 누른 곳이 폴더 트리면 지금 폴더, 자산 보기에서 폴더
+    // 카드만 골랐으면 그 폴더들, 아니면 고른 에셋이다(F2와 같은 규칙).
+    bool CanDeleteFocused() const noexcept;
+    void DeleteFocused() noexcept;
+    // 자산 보기에서 고른 폴더 카드들이다(보기 순서 — 폴더 카드만 골랐을 때만).
+    bool SelectedFolders(Array<uint32>& out) const noexcept;
     // self-test 폴더 트리 검사다(36.4절 — 메뉴 켜짐, 트리 임시 폴더 Esc·Enter, 트리 이름 바꾸기,
-    // 폴더 메뉴 캡처).
+    // 트리 Delete(뿌리 꺼짐·빈 폴더 바로 삭제 → 조상으로·Undo), 폴더 메뉴 캡처 둘).
     bool CheckFolderTree(const PanelSelfCheckContext& context) noexcept;
     // 모델을 다시 만들고 보기를 맞춘다(Rebuild 본체 — 임시 항목은 Rebuild가 이어 붙인다).
     void RebuildView() noexcept;
