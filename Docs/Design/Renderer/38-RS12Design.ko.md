@@ -24,20 +24,20 @@
 - **용량.** 레코드 합이 `texelBufferElements`를 넘으면 R18 넘침 규칙(조각 view, 그래도 안 되면 `Unsupported` + `RenderNotices`) — 조용히 빼지 않는다.
 - **morph(RS12c).** 정점 입력 타입 `SkinnedMeshMorph`(이미 정한 이름 — `SkinnedMesh` + 변화량 더하기). compute가 활성 morph마다 dispatch 하나로 희소 목록(렌더 정점 번호, 위치·법선 변화량 `Half4` — MR2)을 가중치 곱해 인스턴스 변화량 구간(`RGBA32Float` 정점당 float4 2개 — 위치·법선)에 더한다. 한 morph 안 정점 번호는 겹치지 않아 원자 연산 없이 결정적이다(UE `InterlockedAdd` 양자화 대신 — GLES 3.1에 image atomic이 기본 없고 순서 무관 결과를 얻는다). 이전 변화량은 직전 프레임 구간(두 벌)이다. VS는 `SV_VertexID`로 읽는다.
 - **월드 연결(RS12d).** `SkinnedMeshComponent`가 render 상태에서 skinned 렌더 캐시(쿠킹 `SkinnedRenderLod` 업로드 — 정적 메시 캐시와 같은 방식, LOD별 bone map)와 인스턴스를 만들고, 프레임마다 `SkinningMatrixHistory::Current()`와 morph 가중치를 `skinPoses`로 보낸다(LOD가 바뀌면 그 LOD bone map 순). codex/usd-gltf-import 브랜치의 CPU skinning(정점 버퍼 갱신)은 병합하지 않는다 — 시연 장면만 RS12d 뒤 이 경로로 옮긴다.
-- **시험(CPU skinning 기준).** Sandbox 장면 K(skinned): 절차 skinned 상자(본 둘, 영향 4·8 두 메시)를 같은 pose로 CPU skin한 정적 메시와 나란히 그려 두 경로 깊이·GBuffer·장면 색이 허용 안(float 합 순서 차 — 경계 픽셀 비율 상한), 그림자 맵 깊이, 투명 pass, 위치 전용 pass를 대조한다. RS12b는 pose를 바꾼 프레임의 velocity를 CPU skin한 이전·현재 위치의 투영 차와 대조, RS12c는 morph + skin CPU 참조, RS12d는 컴포넌트 경로가 같은 GPU 결과를 내는지 본다.
+- **시험(CPU skinning 기준).** Sandbox 장면 W(skinned): 절차 skinned 상자(본 둘, 영향 4·8 두 메시)를 같은 pose로 CPU skin한 정적 메시와 나란히 그려 두 경로 깊이·GBuffer·장면 색이 허용 안(float 합 순서 차 — 경계 픽셀 비율 상한), 그림자 맵 깊이, 투명 pass, 위치 전용 pass를 대조한다. RS12b는 pose를 바꾼 프레임의 velocity를 CPU skin한 이전·현재 위치의 투영 차와 대조, RS12c는 morph + skin CPU 참조, RS12d는 컴포넌트 경로가 같은 GPU 결과를 내는지 본다.
 
 ### 38.3 나눔
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| RS12a | `SkinnedMesh` 정점 입력(위치·기저·위치 전용, 영향 4·8), `skinData` 버퍼·레코드, `RenderInstanceKind::SkinnedMesh`·메시 skin 필드·`skinPoses`, 그리기 분리(`skinRecord`), 넘침 규칙, 장면 K CPU skinning 대조(두 경로·그림자·투명) | — |
+| RS12a | `SkinnedMesh` 정점 입력(위치·기저·위치 전용, 영향 4·8), `skinData` 버퍼·레코드, `RenderInstanceKind::SkinnedMesh`·메시 skin 필드·`skinPoses`, 그리기 분리(`skinRecord`), 넘침 규칙, 장면 W CPU skinning 대조(두 경로·그림자·투명) | — |
 | RS12b | 이전 pose·velocity(teleport·pose 없는 프레임), velocity 대조 | RS12a |
 | RS12c | `SkinnedMeshMorph` — morph compute·이전 변화량·velocity, CPU 참조 | RS12b |
 | RS12d | `SkinnedMeshComponent` 연결(렌더 캐시·LOD bone map·pose·morph 가중치), 시연 장면 이관 | RS12c |
 
 ### 38.4 완료 기준
 
-- 형식 넷(D3D12·D3D11·OpenGL ES·Vulkan software)에서 장면 K 대조 어긋남 0(경계 비율 상한 안)과 공허 방지(skinned 픽셀 하한, 본이 실제로 움직인 픽셀 하한).
+- 형식 넷(D3D12·D3D11·OpenGL ES·Vulkan software)에서 장면 W 대조 어긋남 0(경계 비율 상한 안)과 공허 방지(skinned 픽셀 하한, 본이 실제로 움직인 픽셀 하한).
 - `skinData` 넘침은 단위 시험(작은 상한)으로 Unsupported·알림을 본다.
 - 머티리얼 쿠킹이 `SkinnedMesh` 사용 대상 머티리얼만 그 퍼뮤테이션을 만들고, 없는 머티리얼로 skinned 메시를 그리면 기본 머티리얼(23.6절)로 그린다(Warning 한 번 — 조용한 대체 금지).
 
@@ -51,7 +51,17 @@
 - **셰이더 타입 거르기.** 머티리얼 pass·엔진 메시 pass의 `IsStaticMesh`를 "메시 정점 입력(StaticMesh·SkinnedMesh)"으로 넓힌다. 머티리얼 쪽은 쿠커가 사용 대상(`VertexInputUsage`)에 있는 정점 입력만 열거하므로 skinned 메시를 쓰는 머티리얼만 그 퍼뮤테이션을 갖는다(엔진 기본 머티리얼은 모든 머티리얼 정점 입력 — 21.4절 규칙). `SceneResources::skinData`(`ShaderBuffer<ShaderFloat4>`)를 더하고 정적 메시 원문은 읽지 않는다(컴파일러가 바인딩을 뺀다). `MeshDrawConstants::reserved0` → `skinRecord`.
 - **장면 API.** `RenderInstanceKind::SkinnedMesh`(메시가 skin 메시여야 — 아니면 그 추가를 거부, 계약 위반 Error), `RenderMeshDesc::boneCount`(0이면 정적 메시)·`influencesPerVertex`(4·8), `RenderSkinBone`(열 셋 × float4 — AnimationRuntime `SkinningMatrix`와 같은 배치), `SceneChangeList::skinPoses`(`RenderSkinPose` — 인스턴스, 본 `Span<const RenderSkinBone>`(메시 boneCount와 같은 수 — 다르면 그 갱신 거부, Error), teleport)는 인스턴스 추가·변환 뒤에 적용한다. pose가 한 번도 오지 않은 skinned 인스턴스는 본 단위 행렬로 그린다(bind pose).
 - **렌더러.** `MaterialGpu`의 메시 pass를 정점 입력마다 둔다(`skinned` — 같은 머티리얼의 SkinnedMesh pass, 묶음에 없으면 비고 그 머티리얼로 그린 skinned 그리기는 엔진 기본 머티리얼로 대체 + Warning 한 번, 38.4절). 엔진 위치 전용 pass(depth·velocity·그림자)도 SkinnedMesh로 한 벌 더 연다. 프레임마다 장면의 skinned 인스턴스(그리는 것)마다 레코드를 `skinData`(`RGBA32Float` typed — 비면 1원소 0)에 올리고, 그리기 항목은 skinned 인스턴스를 묶지 않는다(`DrawItemKey`에 인스턴스 행 — 그리기 하나에 인스턴스 하나, `skinRecord` 루트 상수). 넘침은 R18 규칙(이번은 조각 없이 `Unsupported` 알림 — 조각은 RS12d 측정 뒤).
-- **시험.** Sandbox 장면 K: 절차 skinned 상자 메시 둘(영향 4·영향 8, 본 셋 — 위쪽 본이 회전·이동한 pose)과 같은 pose로 CPU skin한 정적 메시를 같은 자리에 따로 그린 run을 비교한다. 두 경로 깊이·GBuffer A(법선)·장면 색, 그림자 맵(그림자 frame), 투명 머티리얼 하나가 허용 안(float 순서 차 — 경계 픽셀 비율 상한)이고 skinned 픽셀·움직인 픽셀 하한. 단위: `RenderScene` skin pose 적용·거부(본 수 다름, 정적 메시에 SkinnedMesh), 레코드 배치(머리·열), 셰이더 타입 열거(SkinnedMesh 조합 수).
+- **시험.** Sandbox 장면 W: 절차 skinned 상자 메시 둘(영향 4·영향 8, 본 셋 — 위쪽 본이 회전·이동한 pose)과 같은 pose로 CPU skin한 정적 메시를 같은 자리에 따로 그린 run을 비교한다. 두 경로 깊이·GBuffer A(법선)·장면 색, 그림자 맵(그림자 frame), 투명 머티리얼 하나가 허용 안(float 순서 차 — 경계 픽셀 비율 상한)이고 skinned 픽셀·움직인 픽셀 하한. 단위: `RenderScene` skin pose 적용·거부(본 수 다름, 정적 메시에 SkinnedMesh), 레코드 배치(머리·열), 셰이더 타입 열거(SkinnedMesh 조합 수).
+
+- **구현 기록(개정 322).** 위 세부와 다르게 정한 것:
+  - 레코드 머리는 uint 비트가 아니라 **정수값 float**이다(typed buffer float의 비트 패턴은 장치가 denormal을 0으로 내릴 수 있다). morph 없음은 -1이다.
+  - 영향 4개 메시의 둘째 벌(location 10·11)은 공용 기본 stream의 `UByte4`(offset 4)·`UByte4Unorm`(offset 8) 0 바이트다. 같은 버퍼·stride이고 offset이 한 정점 안인 메시 stream(영향 8개의 두 벌)은 장치 stream 하나에 attribute offset으로 묶는다(interleave).
+  - 머티리얼 정점 location은 12개(`MaterialLocationCount`), 파이프라인 이름 자리(`MaxPipelineNamedSlots`)·그리기 buffer view(`MaxDrawBufferViews`)는 8이다(skin 자료 자리 `SkinDataSlot` 4 — 위치 전용 pass 자원 지도가 4자리로 넘쳤다).
+  - 머티리얼 없는 위치 전용 그리기는 그리기마다 상수 자리·자원 지도를 가질 수 있다(`DrawBatch::slotMap`·`resourceMap`). skinned 위치 전용 셰이더는 skin 자료 때문에 정적 셰이더와 자리가 달라, pass 지도(정적 셰이더 것)로 묶으면 view 상수가 엇갈려 아무것도 그리지 않았다.
+  - skin 셰이더는 영향 여덟을 펼친 비-inout 함수다. FXC(D3D11)가 조건부 inout 구조체 쓰기를 미초기화(X4000)로, 한 번 도는 반복문을 X3557로 보고 엔진 셰이더 -WX가 쿠킹을 막았다.
+  - 이전 pose는 이미 장면이 갖는다(이 프레임 첫 갱신이면 이전 = 직전 현재, teleport·첫 pose면 이전 = 새 값). velocity pass는 `GetVertexInputPreviousLocalPosition`으로 읽는다. 움직임 판정(`IsInstanceMoving`·`HasSceneChanges`에 pose 넣기)과 velocity 대조는 RS12b다.
+  - 장면 W는 기둥(120 cm, 6마디, 본 셋, z에 따른 가중 — 영향 8개는 같은 가중을 두 벌로 나눔) 한 개를 run 셋(GPU pose, CPU skin 정적 메시, GPU bind)으로 그려 Forward+·Deferred 깊이·장면 색·GBuffer A 법선을 대조한다. 그림자는 directional 그림자가 바닥에 지는 장면 색으로 함께 본다. 투명 skinned 대조는 TestContent에 skinned 사용 투명 머티리얼이 필요해 RS12d로 미룬다.
+  - 같이 고친 것: `MaterialCookProcessorTests`가 VC4a(VoxelMaterial 짝) 뒤 맞지 않던 항목 수·텍스처 예산·기본 머티리얼 정점 입력 수를 바로잡았다.
 
 #### 38.5b 이후
 
