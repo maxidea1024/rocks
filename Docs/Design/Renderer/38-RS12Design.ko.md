@@ -43,4 +43,16 @@
 
 ### 38.5 단계 세부
 
-(단계마다 구현 전에 38.5a…로 덧붙인다.)
+#### 38.5a RS12a 세부(개정 321)
+
+- **셰이더.** 정적 메시 원문에 `STATIC_MESH_SKINNED`(기본 0)를 둔다. `SkinnedMeshVertexInput.rsh`는 이것을 1로 정의하고 `StaticMeshVertexInput.rsh`를 include한다(한 원문 — 정적 메시 계약 함수가 같다). skinned면 `VertexInputAttributes`에 `uint4 boneIndices : ATTRIBUTE8`·`float4 boneWeights : ATTRIBUTE9`·`uint4 boneIndicesExtra : ATTRIBUTE10`·`float4 boneWeightsExtra : ATTRIBUTE11`을 위치 전용 갈래에도 더한다. 영향 4개 메시는 10·11에 공용 0 stream(빈 UV·색과 같은 장치)을 묶어 가중 0이 된다 — 셰이더 갈래·draw bit 없음(38.2절의 bit 대신 — 더 단순하다).
+- **skin 계산**(`VertexInput/SkinnedMeshSkinning.rsh`): 레코드 머리 `sceneResources_skinData[MeshDraw.skinRecord]`(uint 비트: x 현재 본 첫 원소, y 이전 본 첫 원소, z 본 수, w morph 자리 — RS12c 전 0xFFFFFFFF), 본 k 열 = `skinData[first + k × 3 + i]`. 가중 합 열 셋 `c_i = Σ w_j × C_i(idx_j)`(UE `CalcBoneMatrix`), 위치 `p′_i = dot(float4(p, 1), c_i)`, tangent·법선은 열의 xyz로 옮겨 정규화(UE `SkinTangents` — T′ = normalize(B·T), N′ = normalize(B·N), 재직교화 없음), 부호는 정적 메시와 같다(N.w × 행렬식 부호). 이전 위치는 같은 가중으로 이전 본(RS12a는 레코드에 이전 = 현재를 써서 velocity 0 — RS12b가 채운다).
+- **계약 추가.** `GetVertexInputPreviousLocalPosition(input)`(정적 메시는 위치 그대로) — 위치 전용 velocity pass가 이전 위치에 쓴다. 머티리얼 pass의 local·이전 local 위치(`localPosition`·`previousLocalPosition`·`primitivePosition`)도 skin한 값이다(UE도 skin 뒤 위치를 머티리얼 local로 준다).
+- **셰이더 타입 거르기.** 머티리얼 pass·엔진 메시 pass의 `IsStaticMesh`를 "메시 정점 입력(StaticMesh·SkinnedMesh)"으로 넓힌다. 머티리얼 쪽은 쿠커가 사용 대상(`VertexInputUsage`)에 있는 정점 입력만 열거하므로 skinned 메시를 쓰는 머티리얼만 그 퍼뮤테이션을 갖는다(엔진 기본 머티리얼은 모든 머티리얼 정점 입력 — 21.4절 규칙). `SceneResources::skinData`(`ShaderBuffer<ShaderFloat4>`)를 더하고 정적 메시 원문은 읽지 않는다(컴파일러가 바인딩을 뺀다). `MeshDrawConstants::reserved0` → `skinRecord`.
+- **장면 API.** `RenderInstanceKind::SkinnedMesh`(메시가 skin 메시여야 — 아니면 그 추가를 거부, 계약 위반 Error), `RenderMeshDesc::boneCount`(0이면 정적 메시)·`influencesPerVertex`(4·8), `RenderSkinBone`(열 셋 × float4 — AnimationRuntime `SkinningMatrix`와 같은 배치), `SceneChangeList::skinPoses`(`RenderSkinPose` — 인스턴스, 본 `Span<const RenderSkinBone>`(메시 boneCount와 같은 수 — 다르면 그 갱신 거부, Error), teleport)는 인스턴스 추가·변환 뒤에 적용한다. pose가 한 번도 오지 않은 skinned 인스턴스는 본 단위 행렬로 그린다(bind pose).
+- **렌더러.** `MaterialGpu`의 메시 pass를 정점 입력마다 둔다(`skinned` — 같은 머티리얼의 SkinnedMesh pass, 묶음에 없으면 비고 그 머티리얼로 그린 skinned 그리기는 엔진 기본 머티리얼로 대체 + Warning 한 번, 38.4절). 엔진 위치 전용 pass(depth·velocity·그림자)도 SkinnedMesh로 한 벌 더 연다. 프레임마다 장면의 skinned 인스턴스(그리는 것)마다 레코드를 `skinData`(`RGBA32Float` typed — 비면 1원소 0)에 올리고, 그리기 항목은 skinned 인스턴스를 묶지 않는다(`DrawItemKey`에 인스턴스 행 — 그리기 하나에 인스턴스 하나, `skinRecord` 루트 상수). 넘침은 R18 규칙(이번은 조각 없이 `Unsupported` 알림 — 조각은 RS12d 측정 뒤).
+- **시험.** Sandbox 장면 K: 절차 skinned 상자 메시 둘(영향 4·영향 8, 본 셋 — 위쪽 본이 회전·이동한 pose)과 같은 pose로 CPU skin한 정적 메시를 같은 자리에 따로 그린 run을 비교한다. 두 경로 깊이·GBuffer A(법선)·장면 색, 그림자 맵(그림자 frame), 투명 머티리얼 하나가 허용 안(float 순서 차 — 경계 픽셀 비율 상한)이고 skinned 픽셀·움직인 픽셀 하한. 단위: `RenderScene` skin pose 적용·거부(본 수 다름, 정적 메시에 SkinnedMesh), 레코드 배치(머리·열), 셰이더 타입 열거(SkinnedMesh 조합 수).
+
+#### 38.5b 이후
+
+(RS12b부터 구현 전에 덧붙인다.)
