@@ -152,6 +152,13 @@
   - 장면 X sprite는 (300, 0, −48)이다(상자 앞면 아래쪽 — 선 표본과 겹치지 않는다). 표본은 sprite 가운데에서 가로 ±8·세로 12 픽셀 위, 버려진 쪽의 비교 기준은 같은 줄 sprite 밖 22 픽셀(상자 앞면)이다. EditorOnGameView는 sprite가 없어야 한다.
   - 결과(형식 넷): 두 경로 모두 불투명 반·masked 반 ok, Debug·Editor 합성 sprite ok, 게임 view sprite 없음.
 
+#### 39.5c2 RS13c2 sprite 크기 바로잡음(개정 341)
+
+- **근거.** UE `DrawSprite`의 SizeX·SizeY는 화면 픽셀이 아니라 world 반 크기다: 사각형은 위치 ± 카메라 오른쪽 × SizeX ± 카메라 위 × SizeY(카메라 축은 clip → world로 바꾼 (1, 0, 0)·(0, 1, 0)의 단위 벡터)이다(UE/Private/BatchedElements.cpp:916–917, 1364–1378). billboard는 그 크기를 `Scale × UL`(텍스처 픽셀)로 주고, 화면 크기 배율은 컴포넌트 몫이다(UE/Private/Components/BillboardComponent.cpp:128–150).
+- **바로잡음.** 39.5c절의 "화면 크기(가로·세로 픽셀)"는 틀렸다. `RenderSimpleSprite`는 `sizeX`·`sizeY`(world 반 크기 cm, 0보다 큼 — UE와 같은 이름)를 갖고 `width`·`height`를 뺀다(하위호환 없음).
+- **정점.** 카메라 축은 view의 `clipToTranslatedWorld`로 (1, 0, 0)·(0, 1, 0)을 방향 변환한 단위 벡터다. 네 꼭짓점은 실제 3D 점이라 clip 좌표를 그대로 쓴다(근평면은 장치 clip — 화면 펼침 사각형과 달리 CPU 자르기가 없다). 위(카메라 위)가 v0다.
+- **시험.** 단위 시험은 항등 view에서 반 크기 0.1이 NDC ±0.1인지 본다. 장면 X sprite는 반 크기 25 cm(x 300 — 거리 200 cm, 90° 시야 256 픽셀에서 32 × 32 픽셀)로 같은 표본을 쓴다.
+
 #### 39.5d RS13d 세부(개정 339)
 
 RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`DebugDraw` 함수·packet 연결), **RS13d2** 시각화 컴포넌트(`ArrowComponent`·`BillboardComponent`·`DrawFrustumComponent` — 편집 수집).
