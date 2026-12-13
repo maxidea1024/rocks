@@ -249,7 +249,6 @@ TEST(RenderLightTable_VolumetricFogWarnsOnce) {
     }
 
     CHECK(table.HeightFog().present && !table.HeightFog().volumetricFog);
-    CHECK(!table.VolumetricFogReported());
     CHECK(logs.Count(LogLevel::Warning, VolumetricFogTemplate) == 0);
     for (int repeat = 0; repeat < 2; ++repeat) {
         SceneChangeList changes;
@@ -260,9 +259,9 @@ TEST(RenderLightTable_VolumetricFogWarnsOnce) {
         Apply(table, changes);
     }
 
+    // 볼륨 안개는 그린다(Renderer 40.5b절 VF2) — Warning이 없다.
     CHECK(table.HeightFog().volumetricFog && table.HeightFog().maxOpacity == 0.25f);
-    CHECK(table.VolumetricFogReported());
-    CHECK(logs.Count(LogLevel::Warning, VolumetricFogTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Warning, VolumetricFogTemplate) == 0);
 }
 
 // 시험 2: 계약 위반 명령은 그 명령만 무시하고 센다(죽은 id 제거·교체·변환, 살아 있는 index 추가,

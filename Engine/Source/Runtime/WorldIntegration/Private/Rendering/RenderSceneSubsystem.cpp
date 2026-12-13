@@ -54,7 +54,9 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), primitives_(allocator), freePrimitives_(allocator),
       instanceGenerations_(allocator), freeInstances_(allocator), removes_(allocator),
       lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
-      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator) {
+      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
+      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
+      visualizerTriangles_(allocator), visualizerSprites_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -83,10 +85,18 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
         return set;
     }
 
+    // 시각화 컴포넌트의 접점이다(39.5e절 RS13d2c — 연결이 없으면 AddVisualizer가 null handle).
+    if (auto set = world.SetRenderVisualizerScene(this); !set) {
+        (void)world.SetRenderLightScene(nullptr);
+        world_ = nullptr;
+        return set;
+    }
+
     // 엔진 연결은 Initialize에서만 찾을 수 있다(조회 창 — Deinitialize에서는 닫혀 있다).
     if (auto* engine = GetEngineSubsystem<RenderSceneEngineSubsystem>(world)) {
         if (auto attached = AttachConnection(engine->Connection()); !attached) {
             (void)world.SetRenderLightScene(nullptr);
+            (void)world.SetRenderVisualizerScene(nullptr);
             world_ = nullptr;
             return attached;
         }
@@ -98,6 +108,7 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
 void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
     (void)AttachConnection(nullptr);
     (void)world.SetRenderLightScene(nullptr);
+    (void)world.SetRenderVisualizerScene(nullptr);
     world_ = nullptr;
 }
 
@@ -118,6 +129,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         removes_.Clear();
         removesInFlight_ = 0;
         ClearLights();
+        ReleaseVisualizers();
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
     }

@@ -233,6 +233,20 @@ Result<void> World::SetRenderLightScene(RenderLightScene* scene) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> World::SetRenderVisualizerScene(RenderVisualizerScene* scene) noexcept {
+    // 광원 접점과 같은 규칙이다(Renderer 39.5e절 RS13d2c).
+    if (state_ != WorldState::Initialized && state_ != WorldState::TearingDown) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (scene != nullptr && renderVisualizerScene_ != nullptr && renderVisualizerScene_ != scene) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    renderVisualizerScene_ = scene;
+    return Result<void>::Success();
+}
+
 Result<void> World::BuildWorldCollisionProfiles() noexcept {
     if (settings_ == nullptr) {
         collisionProfiles_ = CollisionProfileTable(allocator_);

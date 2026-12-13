@@ -133,6 +133,10 @@ struct RenderLightDesc {
     bool contactShadowLengthInWorldSpace = false;
     float contactShadowCastingIntensity = 1.0f;
     float contactShadowNonCastingIntensity = 0.0f;
+    // 볼륨 안개 산란 배율(UE VolumetricScatteringIntensity — ≥ 0)과 볼륨 안개 그림자(UE
+    // bCastVolumetricShadow)다(Renderer 40.5a절 VF1).
+    float volumetricScatteringIntensity = 1.0f;
+    bool castVolumetricShadow = false;
     // directional CSM(UE DynamicShadowDistanceMovableLight·DynamicShadowCascades·
     // CascadeDistributionExponent·CascadeTransitionFraction·ShadowCascadeBiasDistribution)이다.
     double dynamicShadowDistance = RenderLightDefaultDynamicShadowDistance;
@@ -165,6 +169,12 @@ struct RenderLightTransform {
     Vec3d tangent;
 };
 
+// 볼륨 안개 변환 상수다(Renderer 40.5a절 VF1 — UE SceneCore.cpp:418·422–428): 위상 g 상한, 발광
+// 배율(UE r.SupportExpFogMatchesVolumetricFog 0), 근접 fade가 없을 때의 역수다.
+inline constexpr float RenderVolumetricFogMaxPhaseG = 0.99f;
+inline constexpr double RenderVolumetricFogEmissiveScale = 1.0e-4;
+inline constexpr float RenderVolumetricFogNoNearFadeInv = 1.0e8f;
+
 // 장면 height fog 값이다(Renderer 28.2절 — UE FExponentialHeightFogSceneInfo 변환 뒤 값,
 // SceneCore.cpp:399–407: 밀도·falloff는 표시 배율 ÷ 1000, 둘째 층 높이 = 높이 + offset). 층은
 // 둘이다.
@@ -187,8 +197,22 @@ struct RenderHeightFogDesc {
     float startDistance = 0.0f;
     float endDistance = 0.0f;
     float cutoffDistance = 0.0f;
-    // 볼륨 안개를 켰는가다(UE bEnableVolumetricFog). 볼륨 안개는 A25 볼륨 렌더링 후속이라 렌더러가
-    // 그리지 않고 처음 한 번 Warning을 낸다(28.2절 — height fog는 그대로 그린다).
+    // 볼륨 안개 값이다(Renderer 40.5a절 VF1 — UE FExponentialHeightFogSceneInfo,
+    // SceneCore.cpp:404–430): 위상 g([−0.99, 0.99]), albedo(선형), 발광(선형 × 1e-4), 소멸 배율,
+    // 원평면(시작 + view 거리 — cm), 시작 거리, 근접 fade 거리 역수(0이면 1e8), 정적 조명 산란
+    // 배율(데이터만), 광원 색을 안개 inscattering 색으로 바꾸는가다.
+    float volumetricFogScatteringDistribution = 0.2f;
+    Vec3d volumetricFogAlbedo{1.0, 1.0, 1.0};
+    Vec3d volumetricFogEmissive;
+    float volumetricFogExtinctionScale = 1.0f;
+    float volumetricFogDistance = 6000.0f;
+    float volumetricFogStartDistance = 0.0f;
+    float volumetricFogNearFadeInDistanceInv = 1.0e8f;
+    float volumetricFogStaticLightingScatteringIntensity = 1.0f;
+    bool overrideLightColorsWithFogInscatteringColors = false;
+    // 볼륨 안개를 켰는가다(UE bEnableVolumetricFog — 40.5b절 VF2: 렌더러 설정
+    // render.volumetric_fog도 켜졌고 거리 > 0이면 froxel 격자를 그리고 height fog는 볼륨 원평면
+    // 뒤만 그린다).
     bool volumetricFog = false;
 };
 
@@ -279,6 +303,8 @@ struct RenderSkyLightDesc {
     uint32 cubemapMips = 0;
     // 지정 cube의 Z축 회전(도 — UE SourceCubemapAngle, 범위를 자르지 않는다)이다.
     double sourceCubemapAngle = 0.0;
+    // 볼륨 안개 sky 산란 배율(UE SkyLight VolumetricScatteringIntensity — ≥ 0, 40.5a절 VF1)이다.
+    float volumetricScatteringIntensity = 1.0f;
 };
 
 } // namespace rocks::render

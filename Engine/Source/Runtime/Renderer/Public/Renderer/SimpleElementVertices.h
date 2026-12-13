@@ -8,10 +8,6 @@
 #include <Core/Memory/Allocator.h>
 #include <RenderData/RenderSimpleElements.h>
 
-// 디버그 그리기 빌드인가다(39.5b절 RS13b — UE UE_ENABLE_DEBUG_DRAWING과 같은 식: Release가 아니거나
-// 에디터). 0이면 Debug 수집을 일반 경로로 그린다.
-#define ROCKS_RENDER_DEBUG_DRAWING (!ROCKS_BUILD_RELEASE || ROCKS_WITH_EDITOR)
-
 // 단순 요소 → view별 clip 정점이다(Docs/Design/Renderer 39.5a절 RS13a — UE FBatchedElements가
 // 두꺼운 선·sprite를 CPU 사각형으로 만드는 것과 같다). 1픽셀 선은 LineList 정점 둘, 두꺼운 선·점은
 // 화면 공간에서 펼친 삼각형 둘이다. clip 좌표는 view의 translatedWorldToClip(jitter 포함)이다.
@@ -90,7 +86,7 @@ struct SimpleElementViewVertices {
 };
 
 // 집합이 그릴 수 있는 값인가다(유한한 좌표·두께·크기, 두께 ≥ 0, 크기 ≥ 1, sprite 텍스처 있음·
-// 기준값 [0, 1]). 모르는 view는 호출자가 본다.
+// 기준값 [0, 1], 삼각형 꼭짓점 유한). 모르는 view는 호출자가 본다.
 ROCKS_RENDERER_API bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept;
 
 // 수집 bit(collectionMask에 쓴다)다.

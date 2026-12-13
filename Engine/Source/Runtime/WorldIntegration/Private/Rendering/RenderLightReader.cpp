@@ -84,6 +84,9 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
     desc.castShadows = light.CastsShadows() && light.CastsDynamicShadows() &&
                        light.Mobility() != ComponentMobility::Static;
     desc.transmission = light.HasTransmission();
+    // 볼륨 안개(Renderer 40.5a절 VF1 — UE LightComponent.cpp:1714 ≥ 0)다.
+    desc.volumetricScatteringIntensity = math::Max(light.VolumetricScatteringIntensity(), 0.0f);
+    desc.castVolumetricShadow = light.CastsVolumetricShadow();
     desc.shadowBias = light.ShadowBias();
     desc.shadowSlopeBias = light.ShadowSlopeBias();
     desc.shadowResolutionScale = light.ShadowResolutionScale();
@@ -232,6 +235,26 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             desc.endDistance = settings.endDistance;
             desc.cutoffDistance = settings.fogCutoffDistance;
             desc.volumetricFog = settings.enableVolumetricFog;
+            // 볼륨 안개 값(Renderer 40.5a절 VF1 — UE SceneCore.cpp:404–430)이다.
+            desc.volumetricFogScatteringDistribution = math::Clamp(
+                settings.volumetricFogScatteringDistribution, -render::RenderVolumetricFogMaxPhaseG,
+                render::RenderVolumetricFogMaxPhaseG);
+            const LinearColor albedo = LinearColor::FromSRGB(settings.volumetricFogAlbedo);
+            desc.volumetricFogAlbedo = Vec3d(albedo.r, albedo.g, albedo.b);
+            desc.volumetricFogEmissive =
+                ToVector(settings.volumetricFogEmissive) * render::RenderVolumetricFogEmissiveScale;
+            desc.volumetricFogExtinctionScale = settings.volumetricFogExtinctionScale;
+            desc.volumetricFogDistance = math::Max(
+                settings.volumetricFogStartDistance + settings.volumetricFogDistance, 0.0f);
+            desc.volumetricFogStartDistance = settings.volumetricFogStartDistance;
+            desc.volumetricFogNearFadeInDistanceInv =
+                settings.volumetricFogNearFadeInDistance > 0.0f
+                    ? 1.0f / settings.volumetricFogNearFadeInDistance
+                    : render::RenderVolumetricFogNoNearFadeInv;
+            desc.volumetricFogStaticLightingScatteringIntensity =
+                settings.volumetricFogStaticLightingScatteringIntensity;
+            desc.overrideLightColorsWithFogInscatteringColors =
+                settings.overrideLightColorsWithFogInscatteringColors;
         })) {
         return read;
     }
@@ -248,6 +271,8 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.role = RenderLightRole::Sky;
             read.sky.present = true;
             read.sky.color = ToVector(sky.LinearLightColor() * sky.Intensity());
+            read.sky.volumetricScatteringIntensity =
+                math::Max(sky.VolumetricScatteringIntensity(), 0.0f);
             read.sky.lowerHemisphereIsBlack = sky.IsLowerHemisphereBlack();
             read.sky.lowerHemisphereColor = ToVector(sky.LowerHemisphereColor());
             read.sky.lowerHemisphereCoverage = sky.LowerHemisphereColor().a;

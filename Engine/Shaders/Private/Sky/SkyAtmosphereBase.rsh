@@ -5,6 +5,7 @@
 #define ROCKS_SKY_ATMOSPHERE_BASE_RSH
 
 #include "/Engine/Generated/RendererShaders/SkyAtmosphereConstants.rsh"
+#include "/Engine/Private/Common/TextureLoadFilter.rsh"
 
 // LUT 크기다(C++ Renderer/SkyAtmosphere.h와 같다).
 static const uint2 SkyTransmittanceLutSize = uint2(256u, 64u);
@@ -165,23 +166,9 @@ float4 SkySampleLut2D(Texture2D<float4> lut, uint2 size, float2 uv) {
     return lerp(top, bottom, fraction.y);
 }
 
-// LUT trilinear 표본이다(Load 여덟 — CPU SampleSkyLut3D와 같다).
+// LUT trilinear 표본이다(Load 여덟 — CPU SampleSkyLut3D와 같다, Common/TextureLoadFilter.rsh).
 float4 SkySampleLut3D(Texture3D<float4> lut, uint3 size, float3 uvw) {
-    const float3 position = uvw * float3(size) - 0.5;
-    const float3 base = floor(position);
-    const float3 fraction = position - base;
-    const int3 maximum = int3(size) - 1;
-    const int3 p0 = clamp(int3(base), int3(0, 0, 0), maximum);
-    const int3 p1 = clamp(int3(base) + 1, int3(0, 0, 0), maximum);
-    const float4 front =
-        lerp(lerp(lut.Load(int4(p0.x, p0.y, p0.z, 0)), lut.Load(int4(p1.x, p0.y, p0.z, 0)), fraction.x),
-             lerp(lut.Load(int4(p0.x, p1.y, p0.z, 0)), lut.Load(int4(p1.x, p1.y, p0.z, 0)), fraction.x),
-             fraction.y);
-    const float4 back =
-        lerp(lerp(lut.Load(int4(p0.x, p0.y, p1.z, 0)), lut.Load(int4(p1.x, p0.y, p1.z, 0)), fraction.x),
-             lerp(lut.Load(int4(p0.x, p1.y, p1.z, 0)), lut.Load(int4(p1.x, p1.y, p1.z, 0)), fraction.x),
-             fraction.y);
-    return lerp(front, back, fraction.z);
+    return LoadTrilinear3D(lut, size, uvw);
 }
 
 // 카메라 AP 볼륨 조회다(UE GetAerialPerspectiveLuminanceTransmittance — 노출 전 배율은 부르는 쪽이 곱한다).

@@ -1,0 +1,54 @@
+# 렌더러(Renderer) 설계 — 41. RS14 설계(viewport 대상)
+
+[목차](README.ko.md)
+
+## 41. RS14 설계(2026-12-13, 개정 352)
+
+에디터 레벨 viewport(Rocks Strata ST9b — Strata 8장 SP-RN1·SP-RN3)의 렌더 쪽 경로다. 편집 World를 화면 밖 렌더 타깃(viewport 크기, 리사이즈 가능)에 그리고, UI는 그 텍스처를 이미지로 그린다. 한 프레임에 viewport 여러 개(같은 World의 여러 viewport, 머티리얼 미리보기 같은 다른 World)를 그린다. 단계마다 구현 전에 세부 절을 덧붙인다.
+
+경로 약어: **UE/** = `Engine/Source`(UE 5.8 로컬 클론).
+
+### 41.1 근거(UE 5.8)
+
+- **viewport는 자기 렌더 타깃을 갖는다.** `FSceneViewport`는 위젯이 직접 그리지 않으면(`ShouldRenderDirectly` 거짓 — 에디터 viewport) 별도 렌더 타깃을 쓴다(`bUseSeparateRenderTarget`, UE/Runtime/Engine/Private/Slate/SceneViewport.cpp:76). 크기가 바뀌면 `ResizeViewport`(같은 파일 :1946)가 타깃을 다시 만든다. 렌더 스레드 쪽 타깃은 `RenderTargetTextureRHI = BufferedFrames[...].RenderTarget`(:2267)이다.
+- **Slate는 그 텍스처를 그린다.** `GetViewportRenderTargetTexture`(:1595)가 Slate 텍스처 handle을 주고, viewport 위젯은 이것을 그리기 요소로 합성한다. 장면 렌더러와 UI 렌더러는 텍스처 하나로만 만난다.
+- **viewport마다 view family 하나.** `FEditorViewportClient::Draw`가 viewport와 장면(`GetScene()`)으로 `FSceneViewFamilyContext`를 만들고(UE/Editor/UnrealEd/Private/EditorViewportClient.cpp:3714), `BeginRenderingViewFamily`(:4979)로 그 viewport 타깃에 그린다. 미리보기 장면(`FPreviewScene`)은 자기 World·장면을 가진다. 그래서 한 프레임에 viewport 수만큼 view family가 각자 타깃에 그려진다.
+
+### 41.2 Rocks 지금 상태
+
+- **게임 lane.** `RenderSceneConnection::BuildFrame`이 World마다 장면 packet을 만든다. `WorldKind::Editor`도 같다. view는 `RenderSceneViewSource`(`bool (*)(void*, World&, ViewDesc&)`)가 World당 하나만 채운다.
+- **렌더 lane.** `RendererLaneScenes::Record`가 packet마다 장면을 그린다. 장면마다 view 여럿을 그릴 수 있다. 표시 대상은 스왑체인(`RendererDisplayTarget`) 하나다. 없으면 view마다 그래프 안 일시 텍스처 `displayColor`에 쓴다.
+- **처리기.** 장면과 UI를 한 lane 프레임에 그리는 처리기는 Sandbox `ScreenRenderer`(프로그램 코드)뿐이다. 엔진에는 장면 프레임을 lane에 보내는 공개 경로가 없다. 에디터(`EditorFramework`)는 UI 전용 처리기 `StandaloneUiLaneProcessor`를 쓴다.
+- **UI.** UI 렌더 타깃(`UiRenderer::CreateRenderTarget` — `Rgba8Srgb`, `ResizeRenderTarget`은 id를 유지하고 handle만 바꾼다)과 `LaneUiRenderer::HandleOf(id)`가 있다. 형식은 렌더러 표시 형식 `RendererDisplayFormat`(RGBA8 sRGB)과 같다.
+
+### 41.3 Rocks 설계(결정 — 권장안)
+
+- **VT1 view 출력 대상.** `ViewDesc`에 `outputTarget`(`RenderTextureRef` — lane handle slot)을 둔다. 비어 있지 않으면 그 view의 후처리 사슬과 단순 요소 합성(PC9a·PC9b)은 이 텍스처의 출력 사각형(`outputRectMin`·`outputSize`)에 쓴다. 스왑체인과 일시 `displayColor`는 쓰지 않는다.
+  - 한 `Record` 안에서 같은 대상에 처음 쓰는 view가 지운다(`outputClear` 색, 기본 검정 불투명). 뒤 view는 이어 쓴다. 같은 대상의 사각형 나누기(분할 viewport)가 된다.
+  - 텍스처는 `RendererDisplayFormat`·렌더 타깃 사용이고, 출력 사각형을 덮는 크기여야 한다. 아니면 Log Error와 `InvalidArgument`다(계약 위반 — 조용한 대체 없음).
+  - 그래프는 대상을 import해 쓰고, 끝 상태는 셰이더 읽기다(UI가 같은 lane에서 이어 읽는다).
+- **VT2 World당 view 목록.** `RenderSceneViewSource`를 `uint32 (*)(void* user, World& world, Span<render::ViewDesc> out)`로 바꾼다. 반환값은 채운 수(≤ `out.Size()`)다. 용량은 `RenderSceneMaxViewsPerWorld`(8 — UE 4분할 + 여유)다. 넘치면 Error다. `ViewId`는 장면 안에서 유일해야 한다(렌더러 기존 규칙).
+- **VT3 장면 lane 렌더러.** UI의 `LaneUiRenderer`(게임 lane)·`UiLaneRenderer`(렌더 lane) 짝과 같은 모양으로 Renderer 모듈에 둔다.
+  - `render::SceneLaneRenderer`(렌더 lane 객체): `RendererLaneScenes`·`PipelineCache`·`GraphResourcePool`을 갖는다. 처리기가 `OnLaneStart`에서 `Open`, `OnLaneStop`에서 `Close`한다. 장면 프레임 하나를 자기 그래프에 기록·실행하고, 회수 handle을 lane Retire한다.
+  - `render::LaneSceneRenderer`(게임 lane 객체): `BeginFrame()`이 lane 프레임 ticket과 arena를 준다. 호출자는 그 arena로 `RenderSceneConnection::BuildFrame`을 부른다. `Submit(frame, packets, removedScenes, settings)`가 장면 프레임 packet(lane 객체 주소 + packet 목록 + 프레임 설정 — subsurface 표본 채널·이방성)을 lane에 보낸다. 실패면 ticket을 버린다. 호출자는 결과로 `Commit(accepted)`한다.
+  - 같은 게임 프레임에서 장면 프레임을 UI 프레임보다 먼저 보낸다. lane은 FIFO라 UI가 이번 프레임 장면 결과를 읽는다(지연 0).
+- **VT4 UI 쪽.** 새 UI API는 없다. viewport는 UI 렌더 타깃 id를 이미지 brush로 그린다. 렌더 타깃 handle(`HandleOf`)을 view `outputTarget`에 넣는다. 리사이즈는 `ResizeRenderTarget`(id 유지·새 handle)과 view `renderSize`·`bufferSize`를 같은 게임 프레임에 바꾼다. `ViewportSource` 장면 pass 경로는 렌더러를 거치지 않는 장면용으로 그대로 둔다.
+- **VT5 미리보기 World.** 다른 World(머티리얼 미리보기 등)는 자기 `RenderSceneSubsystem`으로 같은 연결에 붙어 장면 packet 하나가 된다. 그 view의 `outputTarget`이 자기 UI 렌더 타깃이다. 렌더러는 이미 한 프레임에 장면 여럿을 그린다.
+
+### 41.4 나눔
+
+| 단계 | 내용 | 시험 |
+|---|---|---|
+| RS14a | VT1: `ViewDesc::outputTarget`·`outputClear`, `RendererGpu`가 대상 import·첫 writer clear·검사 | Sandbox 장면 Z: 한 장면 view 둘이 각자 대상에 쓰고 일반 run `displayColor`와 byte가 같다. 분할: 한 대상의 왼쪽·오른쪽 사각형에 view 둘. 음성: 형식·크기 위반은 Error |
+| RS14b | VT2: World당 view 목록 | WorldIntegration 시험: view 둘이 packet에 순서대로 실린다, 0개면 view 없음, 용량 초과 Error |
+| RS14c | VT3: `SceneLaneRenderer`·`LaneSceneRenderer` | Sandbox: 렌더 lane(인라인·스레드)으로 장면 프레임을 보내 UI 렌더 타깃에 그린 결과가 RS14a 직접 기록과 같다. 장면 프레임 → UI 프레임 순서에서 UI가 같은 프레임 결과를 읽는다 |
+
+### 41.5 완료 기준
+
+- (a) 형식 넷에서 장면 Z 대조 PASS.
+- (b) lane 경로와 직접 경로가 같은 byte.
+- (c) Strata가 API(`ViewDesc::outputTarget`, `RenderSceneViewSource` 목록, `LaneSceneRenderer`·`SceneLaneRenderer`)만으로 편집 World viewport를 그린다. EditorViewport 모듈 구현은 Strata ST9b 몫이다.
+
+### 41.6 단계 세부
+
+(구현 전에 덧붙인다.)

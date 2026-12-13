@@ -9,9 +9,12 @@ namespace rocks::render {
 
 namespace {
 
-// 정점 수(1픽셀 선 둘, 사각형 여섯 — 삼각형 둘)다.
+// 정점 수(1픽셀 선 둘, 사각형 여섯 — 삼각형 둘, 삼각형 셋)다.
 constexpr uint32 SimpleLineVertices = 2;
 constexpr uint32 SimpleQuadVertices = 6;
+constexpr uint32 SimpleTriangleVertices = 3;
+// 근평면으로 자른 삼각형의 꼭짓점 상한(삼각형 꼭짓점 셋 + 잘린 변 하나가 더하는 하나)이다.
+constexpr uint32 SimpleClippedPolygonMax = 4;
 // 화면 길이가 이보다 짧은 두꺼운 선은 가로 방향으로 펼친다(방향이 없다).
 constexpr double SimpleElementMinScreenLength = 1.0e-9;
 
@@ -68,6 +71,29 @@ bool PushQuad(Array<SimpleElementVertex>& out, const ClipPoint (&corners)[4],
 
 bool IsFiniteVector(const Vec3d& value) noexcept {
     return value.IsFinite();
+}
+
+// 삼각형(clip 좌표)을 w ≥ SimpleElementMinClipW 쪽으로 자른다(Sutherland–Hodgman — 평면 하나).
+// 결과 꼭짓점 수(0, 3, 4)다.
+uint32 ClipTriangleToNear(const ClipPoint (&input)[SimpleTriangleVertices],
+                          ClipPoint (&output)[SimpleClippedPolygonMax]) noexcept {
+    uint32 count = 0;
+    for (uint32 index = 0; index < SimpleTriangleVertices; ++index) {
+        const ClipPoint& current = input[index];
+        const ClipPoint& next = input[(index + 1) % SimpleTriangleVertices];
+        const bool currentInside = current.w >= SimpleElementMinClipW;
+        const bool nextInside = next.w >= SimpleElementMinClipW;
+        if (currentInside) {
+            output[count++] = current;
+        }
+
+        if (currentInside != nextInside) {
+            output[count++] =
+                Lerp(current, next, (SimpleElementMinClipW - current.w) / (next.w - current.w));
+        }
+    }
+
+    return count;
 }
 
 // sprite 사각형(꼭짓점 넷 — 둘레 순, UV 넷)을 삼각형 둘로 붙인다. 할당 실패면 false다.
@@ -131,13 +157,20 @@ bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept {
         }
     }
 
+    for (const RenderSimpleTriangle& triangle : set.triangles) {
+        if (!IsFiniteVector(triangle.a) || !IsFiniteVector(triangle.b) ||
+            !IsFiniteVector(triangle.c)) {
+            return false;
+        }
+    }
+
     for (const RenderSimpleSprite& sprite : set.sprites) {
         const bool finite = math::IsFinite(sprite.u0) && math::IsFinite(sprite.v0) &&
                             math::IsFinite(sprite.u1) && math::IsFinite(sprite.v1) &&
-                            math::IsFinite(sprite.width) && math::IsFinite(sprite.height) &&
+                            math::IsFinite(sprite.sizeX) && math::IsFinite(sprite.sizeY) &&
                             math::IsFinite(sprite.maskReference);
         if (sprite.texture.IsNull() || !IsFiniteVector(sprite.position) || !finite ||
-            sprite.width < 1.0f || sprite.height < 1.0f || sprite.maskReference < 0.0f ||
+            !(sprite.sizeX > 0.0f) || !(sprite.sizeY > 0.0f) || sprite.maskReference < 0.0f ||
             sprite.maskReference > 1.0f) {
             return false;
         }
@@ -151,6 +184,11 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
                                   SimpleElementViewVertices& out) noexcept {
     const double halfWidth = pixelSize.x * 0.5;
     const double halfHeight = pixelSize.y * 0.5;
+    // 카메라 축(UE ClipToWorld.TransformVector((1, 0, 0)·(0, 1, 0)).GetSafeNormal())이다.
+    const Vec3d cameraRight =
+        view.clipToTranslatedWorld.TransformVector(Vec3d(1.0, 0.0, 0.0)).NormalizedOr(Vec3d());
+    const Vec3d cameraUp =
+        view.clipToTranslatedWorld.TransformVector(Vec3d(0.0, 1.0, 0.0)).NormalizedOr(Vec3d());
     uint32 total = out.VertexCount();
     uint32 dropped = 0;
     for (const RenderSimpleElementSet& set : sets) {
@@ -233,20 +271,43 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
             total += SimpleQuadVertices;
         }
 
-        // sprite(39.5c절 RS13c): 화면 사각형, UV는 위(+y NDC)가 v0다. 같은 텍스처가 이어지면 run을
-        // 늘린다.
-        for (const RenderSimpleSprite& sprite : set.sprites) {
-            const ClipPoint center = Project(view, sprite.position);
-            if (center.w < SimpleElementMinClipW) {
+        // 삼각형(39.5d절 RS13d1): 근평면으로 자른 다각형을 부채꼴 삼각형으로 붙인다(전부 뒤면
+        // 없음).
+        for (const RenderSimpleTriangle& triangle : set.triangles) {
+            const ClipPoint corners[SimpleTriangleVertices] = {
+                Project(view, triangle.a), Project(view, triangle.b), Project(view, triangle.c)};
+            ClipPoint polygon[SimpleClippedPolygonMax];
+            const uint32 count = ClipTriangleToNear(corners, polygon);
+            if (count < SimpleTriangleVertices) {
                 continue;
             }
 
-            const double halfX = sprite.width * 0.5;
-            const double halfY = sprite.height * 0.5;
-            const ClipPoint corners[4] = {Offset(center, -halfX, -halfY, halfWidth, halfHeight),
-                                          Offset(center, halfX, -halfY, halfWidth, halfHeight),
-                                          Offset(center, halfX, halfY, halfWidth, halfHeight),
-                                          Offset(center, -halfX, halfY, halfWidth, halfHeight)};
+            const uint32 vertices = (count - 2) * SimpleTriangleVertices;
+            if (total + vertices > maxVertices ||
+                !batch.triangles.TryEnsureCapacity(batch.triangles.Size() + vertices)) {
+                ++dropped;
+                continue;
+            }
+
+            for (uint32 fan = 1; fan + 1 < count; ++fan) {
+                (void)batch.triangles.TryPushBack(VertexOf(polygon[0], triangle.color));
+                (void)batch.triangles.TryPushBack(VertexOf(polygon[fan], triangle.color));
+                (void)batch.triangles.TryPushBack(VertexOf(polygon[fan + 1], triangle.color));
+            }
+
+            total += vertices;
+        }
+
+        // sprite(39.5c2절 RS13c2 — UE BatchedElements): 카메라를 보는 world 사각형(위치 ± 카메라
+        // 오른쪽 × sizeX ± 카메라 위 × sizeY), UV는 위가 v0다. 꼭짓점이 실제 3D 점이라 근평면은
+        // 장치 clip이다. 같은 텍스처가 이어지면 run을 늘린다.
+        for (const RenderSimpleSprite& sprite : set.sprites) {
+            const Vec3d right = cameraRight * static_cast<double>(sprite.sizeX);
+            const Vec3d up = cameraUp * static_cast<double>(sprite.sizeY);
+            const ClipPoint corners[4] = {Project(view, sprite.position - right - up),
+                                          Project(view, sprite.position + right - up),
+                                          Project(view, sprite.position + right + up),
+                                          Project(view, sprite.position - right + up)};
             const float uvs[4][2] = {{sprite.u0, sprite.v1},
                                      {sprite.u1, sprite.v1},
                                      {sprite.u1, sprite.v0},

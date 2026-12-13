@@ -30,6 +30,7 @@
 #include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
+#include <Renderer/VolumetricFogGpu.h>
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -1353,6 +1354,9 @@ private:
     bool ambientOcclusionForwardPrepassReported_ = false;
     Array<uint8> aoRandom_;
     HeightFogShaders heightFog_;
+    // 볼륨 안개 CS 셋(40.5b절 VF2 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)이다.
+    VolumetricFogShaders volumetricFog_;
+    bool volumetricFogMissingReported_ = false;
     // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.
     SkyAtmosphereShaders skyAtmosphere_;
     // sky light capture CS(30.2절 RS7a1)와 PreintegratedGF CPU 데이터(128×32, 형식은 장치 능력으로

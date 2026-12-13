@@ -6,6 +6,7 @@
 #include <RenderData/ViewDesc.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
+#include <Renderer/VolumetricFogGrid.h>
 #include <Renderer/VoxelConeTracing.h>
 
 // 렌더러 설정이다(Docs/Design/Renderer 22.7절 결정 RA4·22.9.2절). Renderer 모듈의
@@ -183,6 +184,9 @@ ROCKS_RENDERER_API LightGridSettings LightGridSettingsFromCVars() noexcept;
 // VoxelConeTracing 설정을 CVar render.voxel_gi.*에서 읽는다(36.2절 — 짝수·128/256 검사는
 // ValidateVoxelConeTracingSettings가 한다).
 ROCKS_RENDERER_API VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept;
+
+// 볼륨 안개 설정(render.volumetric_fog.* — Renderer 40.5a절 VF1)이다.
+ROCKS_RENDERER_API VolumetricFogSettings VolumetricFogSettingsFromCVars() noexcept;
 
 // 장면마다 GPU Scene 용량이다: min(texelBufferElements ÷ 11, 설정). texelBufferElements가 11보다
 // 작으면 0이다(GPU Scene을 만들 수 없는 장치 — 렌더러 생성자가 거부한다).

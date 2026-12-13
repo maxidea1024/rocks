@@ -58,6 +58,11 @@
 #define DIRECT_LIGHTING_CONTACT_SHADOWS 0
 #endif
 
+// 볼륨 안개 광원 칸(10 — Renderer 40.5b절 VF2)을 읽는가다(볼륨 안개 산란 CS만 켠다).
+#ifndef DIRECT_LIGHTING_VOLUMETRIC
+#define DIRECT_LIGHTING_VOLUMETRIC 0
+#endif
+
 // 수신자 깊이 상한이다(UE LightSpacePixelDepthForOpaque — clear 1로 남은 atlas 영역은 늘 빛).
 static const float ShadowMaxReceiverDepth = 0.99999;
 // SSS 그림자 표본에서 쓰지 않은 깊이로 보는 문턱이다(UE CalculateShadowVisibilityTransmittanceFactor
@@ -104,7 +109,7 @@ static const float EyeSubsurfaceShadowDensity = 1.0;
 #endif
 
 // 광원 데이터의 광원당 float4 수, 종류, 칸 2 w의 channel 배수다(LightGrid.h와 같다).
-static const uint ForwardLightFloat4Count = 10u;
+static const uint ForwardLightFloat4Count = 11u;
 // 그림자 view 데이터의 view당 float4 수다(Renderer/ShadowSetup.h ShadowViewFloat4Count — 26.7절).
 static const uint ShadowViewFloat4Count = 9u;
 static const uint ForwardLightKindPoint = 1u;
@@ -119,6 +124,7 @@ static const uint ForwardLightChannelScale = 4u;
 // 칸 5 z의 표지 bit다(LightGrid.h와 같다 — 32.6.19절).
 static const uint ForwardLightFlagShadows = 1u;
 static const uint ForwardLightFlagTransmission = 2u;
+static const uint ForwardLightFlagVolumetricShadow = 4u;
 // UE ApproximateHG(ShadingModels.ush:568–577)의 등방 위상 정규화 값과 분모 하한이다.
 static const float ApproximateHgIsotropicPhase = 0.5;
 static const float ApproximateHgMinDenominator = 1e-5;
@@ -170,6 +176,11 @@ struct ForwardLight {
     float contactShadowCastingIntensity;
     float contactShadowNonCastingIntensity;
     bool contactShadowEligible;
+#endif
+#if DIRECT_LIGHTING_VOLUMETRIC
+    // 볼륨 안개 산란 배율(칸 10.x)과 볼륨 안개 그림자(표지 bit 2 — Renderer 40.5b절 VF2)다.
+    float volumetricScatteringIntensity;
+    bool castsVolumetricShadow;
 #endif
 };
 
@@ -225,6 +236,10 @@ ForwardLight LoadForwardLight(uint index) {
     light.contactShadowCastingIntensity = d9.y;
     light.contactShadowNonCastingIntensity = d9.z;
     light.contactShadowEligible = d9.w > 0.5;
+#endif
+#if DIRECT_LIGHTING_VOLUMETRIC
+    light.volumetricScatteringIntensity = DIRECT_LIGHTING_LIGHT_DATA[base + 10u].x;
+    light.castsVolumetricShadow = (flags & ForwardLightFlagVolumetricShadow) != 0u;
 #endif
     return light;
 }

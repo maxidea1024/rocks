@@ -45,10 +45,11 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       gpuScenes_(allocator), instanceIndices_(allocator), instanceCandidates_(allocator),
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
-      maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator), history_(allocator),
-      shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
-      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
-      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
+      maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
+      views_(allocator), history_(allocator), shadowSettings_(desc.shadows),
+      occlusion_(desc.occlusion), shadowAtlasMaxSize_(desc.shadows.atlasMaxSize),
+      shadows_(allocator), capturePlan_(allocator), reflectionCaptures_(allocator),
+      rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
       rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
       lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
       lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
@@ -737,13 +738,12 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
         // Debug·PC9a Editor — 39.5b절 RS13b)은 출력 크기 기준이다.
         const uint32 normalMask =
             SimpleElementCollectionBit(RenderSimpleElementCollection::Normal) |
-            (ROCKS_RENDER_DEBUG_DRAWING
+            (ROCKS_DEBUG_DRAWING
                  ? 0u
                  : SimpleElementCollectionBit(RenderSimpleElementCollection::Debug));
         const uint32 compositeMask =
-            (ROCKS_RENDER_DEBUG_DRAWING
-                 ? SimpleElementCollectionBit(RenderSimpleElementCollection::Debug)
-                 : 0u) |
+            (ROCKS_DEBUG_DRAWING ? SimpleElementCollectionBit(RenderSimpleElementCollection::Debug)
+                                 : 0u) |
             (result.view.editorView
                  ? SimpleElementCollectionBit(RenderSimpleElementCollection::Editor)
                  : 0u);
@@ -1040,6 +1040,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                                         HeightFogSunOf(scene.Lights()),
                                                         HeightFogAtmosphereOf(scene.Lights()));
     }
+
+    // 볼륨 안개(40.5b절 VF2 — UE ShouldRenderVolumetricFog·SetupVolumetricFogGlobalData)다.
+    result.volumetricFog = ComputeVolumetricFogView(fog, volumetricFog_, result.view);
+    ApplyVolumetricFogConstants(fog, volumetricFog_, result.volumetricFog,
+                                scene.Lights().SkyLight().volumetricScatteringIntensity,
+                                result.fogConstants);
 
     // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 표가 고른다)다.
     const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();

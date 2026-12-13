@@ -27,6 +27,7 @@ render::RenderView IdentityView() noexcept {
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.cameraLocation = Vec3d(0.0, 0.0, 0.0);
     view.translatedWorldToClip = Mat4d::Identity();
+    view.clipToTranslatedWorld = Mat4d::Identity();
     view.renderSize = IntVec2(200, 100);
     return view;
 }
@@ -195,9 +196,46 @@ TEST(Renderer_SimpleElementCollectionMaskAndPixelSize) {
     CHECK(out.VertexCount() == 12);
 }
 
-// sprite(39.5c절 RS13c)는 화면 사각형(가로 20·세로 10 픽셀 → NDC x ±0.1, y ±0.1)이고 위(+y)가 v0인
-// UV와 masked 기준을 texcoord에 담는다. 같은 텍스처가 이어지면 run 하나, 바뀌면 새 run이다. null
-// 텍스처·크기 < 1·기준 밖 집합은 거부한다. 선·점 정점의 texcoord는 0이다.
+// 삼각형(39.5d절 RS13d1)은 앞에 있으면 정점 셋이고, 근평면 뒤 꼭짓점이 하나면 사각형(삼각형 둘),
+// 둘이면 삼각형 하나, 셋이면 없다. 잘린 정점의 w는 하한이다. 유한하지 않은 꼭짓점은 거부한다.
+TEST(Renderer_SimpleElementTrianglesClipNearPlane) {
+    SystemAllocator allocator;
+    render::RenderView view = IdentityView();
+    Mat4d perspective = Mat4d::Identity();
+    perspective.At(2, 3) = 1.0;
+    perspective.At(3, 3) = 0.0;
+    view.translatedWorldToClip = perspective;
+    const render::RenderSimpleTriangle triangles[] = {
+        {Vec3d(0.0, 0.0, 1.0), Vec3d(1.0, 0.0, 1.0), Vec3d(0.0, 1.0, 1.0), Red},
+        {Vec3d(0.0, 0.0, -1.0), Vec3d(1.0, 0.0, 1.0), Vec3d(0.0, 1.0, 1.0), Red},
+        {Vec3d(0.0, 0.0, -1.0), Vec3d(1.0, 0.0, -1.0), Vec3d(0.0, 1.0, 1.0), Red},
+        {Vec3d(0.0, 0.0, -1.0), Vec3d(1.0, 0.0, -1.0), Vec3d(0.0, 1.0, -1.0), Red}};
+    const usize expected[] = {3, 6, 3, 0};
+    for (usize index = 0; index < 4; ++index) {
+        RenderSimpleElementSet set;
+        set.triangles = Span<const render::RenderSimpleTriangle>(&triangles[index], 1);
+        SimpleElementViewVertices out(allocator);
+        CHECK(BuildAll(view, Span<const RenderSimpleElementSet>(&set, 1), 1u << 10, out) == 0);
+        const render::SimpleElementBatch& world = WorldNormal(out);
+        CHECK(world.triangles.Size() == expected[index]);
+        for (const render::SimpleElementVertex& vertex : world.triangles) {
+            CHECK(static_cast<double>(vertex.clip[3]) >= render::SimpleElementMinClipW - Tolerance);
+            CHECK(vertex.color == Red);
+        }
+    }
+
+    float infinite = 0.0f;
+    platform::MemoryCopy(&infinite, &FloatInfinityBits, sizeof(infinite));
+    const render::RenderSimpleTriangle bad[] = {{Vec3d(0.0, 0.0, static_cast<double>(infinite)),
+                                                 Vec3d(1.0, 0.0, 1.0), Vec3d(0.0, 1.0, 1.0), Red}};
+    RenderSimpleElementSet invalid;
+    invalid.triangles = bad;
+    CHECK(!render::IsValidSimpleElementSet(invalid));
+}
+
+// sprite(39.5c2절 RS13c2)는 카메라를 보는 사각형(항등 view 반 크기 0.1 → NDC ±0.1)이고 위(+y)가
+// v0인 UV와 masked 기준을 texcoord에 담는다. 같은 텍스처가 이어지면 run 하나, 바뀌면 새 run이다.
+// null 텍스처·크기 ≤ 0·기준 밖 집합은 거부한다. 선·점 정점의 texcoord는 0이다.
 TEST(Renderer_SimpleElementSpritesAndRuns) {
     SystemAllocator allocator;
     const render::RenderView view = IdentityView();
@@ -210,8 +248,8 @@ TEST(Renderer_SimpleElementSpritesAndRuns) {
     sprites[0].v0 = 0.5f;
     sprites[0].u1 = 0.75f;
     sprites[0].v1 = 1.0f;
-    sprites[0].width = 20.0f;
-    sprites[0].height = 10.0f;
+    sprites[0].sizeX = 0.1f;
+    sprites[0].sizeY = 0.1f;
     sprites[0].color = Red;
     sprites[0].maskReference = 0.25f;
     sprites[1] = sprites[0];
@@ -247,7 +285,7 @@ TEST(Renderer_SimpleElementSpritesAndRuns) {
 
     render::RenderSimpleSprite bad[3] = {sprites[0], sprites[0], sprites[0]};
     bad[0].texture = render::RenderTextureRef{};
-    bad[1].height = 0.5f;
+    bad[1].sizeY = 0.0f;
     bad[2].maskReference = 1.5f;
     for (const render::RenderSimpleSprite& sprite : bad) {
         RenderSimpleElementSet invalid;

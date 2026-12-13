@@ -47,6 +47,8 @@ struct HeightFogInputs {
     // 먼 하늘빛 LUT(28.8절 RS5g — 장면 LUT의 distantSkyLight, 대기가 없으면
     // CreateSkyAtmosphereBlackLut의 1×1 검정)다. 필수다.
     GraphTexture distantSkyLightLut;
+    // 볼륨 안개 적분 볼륨(40.5b절 VF2 — 끄면 1×1×1 빈 볼륨, Fog 상수 적용 표지가 0)이다. 필수다.
+    GraphTexture volumetricFogIntegrated;
 };
 
 // 엔진 집합에서 안개 pass 셰이더를 연다(표본별 판은 장치에 표본 빈도 shading이 있을 때만 —

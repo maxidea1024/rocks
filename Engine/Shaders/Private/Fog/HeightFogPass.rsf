@@ -17,6 +17,9 @@
 #include "/Engine/Generated/RendererShaders/HeightFogParameters.rsh"
 #endif
 #include "/Engine/Private/Fog/HeightFog.rsh"
+// 볼륨 안개 적분 볼륨(Renderer 40.5b절 VF2 — 끄면 1×1×1, 적용 표지 0)이다.
+#define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
+#include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
 
 // 근평면 device 깊이(reversed-Z)다.
 #define HEIGHT_FOG_NEAR_DEVICE_DEPTH 1.0
@@ -44,7 +47,13 @@ float4 HeightFogShade(float2 pixelCenter, float depth) {
         }
     }
 
-    const float4 fog = EvaluateHeightFog(cameraToReceiver);
+    // 볼륨 안개(40.5b절 VF2 — UE HeightFogPixelShader.usf:141–216): 해석 안개는 볼륨 원평면 뒤만, 그 위에
+    // 볼륨 적분을 얹는다.
+    const float3 viewForward =
+        float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+    float4 fog = EvaluateHeightFogExcluding(cameraToReceiver, VolumetricFogExcludeDistance(cameraToReceiver, viewForward));
+    fog = CombineVolumetricFog(fog, pixelCenter - viewRectMin, dot(cameraToReceiver, viewForward),
+                               length(cameraToReceiver));
     return float4(fog.rgb * preExposure, fog.a);
 }
 

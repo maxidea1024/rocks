@@ -12,6 +12,7 @@
 #include "MaterialSceneSubsurfaceBurley.h"
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
+#include "MaterialSceneVolumetricFog.h"
 #include "MaterialSceneSupplyDBuffer.h"
 #include "MaterialSceneSupplyGBuffer.h"
 #include "MaterialSceneSubsurfaceTiles.h"
@@ -5411,6 +5412,7 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
     sets[0].lines = SimpleSceneWorldLines();
     sets[0].points = SimpleSceneWorldPoints();
     sets[0].sprites = Span<const render::RenderSimpleSprite>(&sprite, 1);
+    sets[0].triangles = SimpleSceneWorldTriangles();
     sets[1].group = render::RenderDepthGroup::Foreground;
     sets[1].lines = SimpleSceneForegroundLines();
     render::ViewDesc views[SimpleSceneViewCount];
@@ -5517,6 +5519,183 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
     }
 
     RetireHandle(device, handles, spriteHandle.Value(), removals);
+    close();
+}
+
+// 장면 Y(볼륨 안개 — 40.5b절 VF2)다: 긴 상자(엔진 기본 머티리얼, 그림자 드리움)와 투명 판을 균일
+// 안개·그림자 directional 아래 Forward+·Deferred view로 그리고 두 장면 색을 읽는다. volumetric이
+// 거짓이면 같은 장면에서 볼륨 안개만 끈다.
+constexpr render::RenderSceneId VolumetricFogSceneId{14, 1, 0};
+constexpr uint64 VolumetricFogSceneExportFrame = FirstFrame + 1;
+
+void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
+                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                           render::ShaderSet& projectShaders,
+                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                           const MaterialMesh& cube, const MaterialMesh& plane, bool volumetric,
+                           Array<render::RenderHandle>& removals,
+                           VolumetricFogSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.volumetric = volumetric;
+    const float* plateEmissive = ConstantEmissive[static_cast<uint32>(TestMaterial::Translucent)];
+    out.plateEmissive = Vec3d(plateEmissive[0], plateEmissive[1], plateEmissive[2]);
+    out.plateOpacity = TranslucentOpacity[0];
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene Y renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    const render::RenderMaterialId noMaterial{};
+    const render::RenderMaterialId plateMaterial = MaterialIdOf(TestMaterial::Translucent);
+    render::RenderInstanceAdd instances[2];
+    instances[0].id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instances[0].desc.mesh = meshAdds[0].id;
+    instances[0].desc.localToWorld =
+        Mat4d::Scale(VolumetricFogSceneBoxScale) * Mat4d::Translation(VolumetricFogSceneBoxCenter);
+    instances[0].desc.actorWorldPosition = VolumetricFogSceneBoxCenter;
+    instances[0].desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    instances[0].desc.sectionMaterials = Span<const render::RenderMaterialId>(&noMaterial, 1);
+    // 판은 앞면이 카메라를 본다(Rotator(90, 0, 0) — 장면 D와 같다).
+    instances[1].id = render::RenderInstanceId{SlotHandle{1, 1}};
+    instances[1].desc.mesh = meshAdds[1].id;
+    instances[1].desc.localToWorld = MakeRotation(Rotator<double>(90.0, 0.0, 0.0).ToQuaternion()) *
+                                     Mat4d::Translation(VolumetricFogScenePlateCenter);
+    instances[1].desc.actorWorldPosition = VolumetricFogScenePlateCenter;
+    instances[1].desc.flags = render::RenderInstanceVisible;
+    instances[1].desc.sectionMaterials = Span<const render::RenderMaterialId>(&plateMaterial, 1);
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       VolumetricFogSceneLight()};
+    render::ViewDesc views[VolumetricFogSceneViewCount];
+    views[0].id = render::ViewId{SlotHandle{0, 1}};
+    views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[0].renderSize = out.size;
+    views[0].bufferSize = out.size;
+    views[0].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[0].post.ambientOcclusionIntensity = 0.0f;
+    views[1] = views[0];
+    views[1].id = render::ViewId{SlotHandle{1, 1}};
+    views[1].renderPath = render::RenderPath::Deferred;
+    for (uint64 frame = FirstFrame; frame <= VolumetricFogSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = VolumetricFogSceneId;
+        packet.views = Span<const render::ViewDesc>(views, VolumetricFogSceneViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, 2);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+            packet.changes.fogChanged = true;
+            packet.changes.fog = VolumetricFogSceneFog(volumetric);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[VolumetricFogSceneViewCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, VolumetricFogSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, VolumetricFogSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == VolumetricFogSceneViewCount;
+            Check(ok, "scene Y applies, uploads and adds the scene passes of two views");
+            if (ok && frame == VolumetricFogSceneExportFrame) {
+                for (uint32 index = 0; ok && index < VolumetricFogSceneViewCount; ++index) {
+                    const render::RenderViewResult& result = renderer.Views()[index];
+                    out.views[index] = result.view;
+                    out.fogConstants[index] = result.fogConstants;
+                    out.volumes[index] = result.volumetricFog;
+                    const render::GraphTexture texture = outputs[index].sceneColor;
+                    auto handle =
+                        texture.IsNull()
+                            ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                            : graph.ExportTexture(texture);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene Y outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene Y graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene Y frame");
+        if (ok && frame == VolumetricFogSceneExportFrame) {
+            const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
+            out.present = ReadExported(device, handles, exported[0], bytes, out.colors[0]) &&
+                          ReadExported(device, handles, exported[1], bytes, out.colors[1]);
+            Check(out.present, "scene Y outputs read back");
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
     close();
 }
 
@@ -13077,7 +13256,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                                           SimpleSceneMode::Editor,
                                                           SimpleSceneMode::EditorOnGameView};
                 for (const SimpleSceneMode compositeMode : compositeModes) {
-                    if (compositeMode == SimpleSceneMode::Debug && !ROCKS_RENDER_DEBUG_DRAWING) {
+                    if (compositeMode == SimpleSceneMode::Debug && !ROCKS_DEBUG_DRAWING) {
                         continue;
                     }
 
@@ -13088,6 +13267,21 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                           compositeMode, removals, compositeRun);
                     CheckSimpleSceneComposite(simpleRun, compositeRun, compositeMode, &Check);
                 }
+            }
+
+            // 장면 Y(볼륨 안개 — 40.5b절 VF2): 그림자 밖 열·그림자 속 열·끈 run·투명 판.
+            if (meshes && testContent) {
+                VolumetricFogSceneReadback fogOnRun(allocator);
+                VolumetricFogSceneReadback fogOffRun(allocator);
+                RunVolumetricFogScene(device, allocator, handles, *resources.Shaders(),
+                                      *resources.ProjectShaders(),
+                                      cooked.Host().SharedConstantSlots(), content, cube, plane,
+                                      true, removals, fogOnRun);
+                RunVolumetricFogScene(device, allocator, handles, *resources.Shaders(),
+                                      *resources.ProjectShaders(),
+                                      cooked.Host().SharedConstantSlots(), content, cube, plane,
+                                      false, removals, fogOffRun);
+                CheckVolumetricFogScene(fogOnRun, fogOffRun, &Check);
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).

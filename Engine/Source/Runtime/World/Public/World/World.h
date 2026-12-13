@@ -41,6 +41,7 @@ class PhysicsScene;
 class NavigationSystem;
 class BodyMaterialResolver;
 class RenderLightScene;
+class RenderVisualizerScene;
 class World;
 
 // World 수명과 같이하는 Subsystem의 기반이다(SubsystemCollection 참고).
@@ -649,6 +650,15 @@ public:
     // TearingDown에서만 받고 다른 상태는 InvalidArgument, 다른 접점이 꽂혀 있으면 AlreadyExists다.
     // 접점은 뗄 때까지 살아 있어야 한다.
     Result<void> SetRenderLightScene(RenderLightScene* scene) noexcept;
+
+    // 시각화 컴포넌트 렌더 장면 접점이다(Docs/Design/Renderer 39.5e절 RS13d2c — 모양·Arrow·
+    // Billboard·DrawFrustum). WorldIntegration의 RenderSceneSubsystem이 꽂고, 없으면 nullptr이다.
+    RenderVisualizerScene* GetRenderVisualizerScene() const noexcept {
+        return renderVisualizerScene_;
+    }
+
+    // 접점을 꽂거나(scene) 뗀다(nullptr). 규칙은 SetRenderLightScene과 같다.
+    Result<void> SetRenderVisualizerScene(RenderVisualizerScene* scene) noexcept;
 
     WorldState State() const noexcept {
         return state_;
@@ -2401,6 +2411,7 @@ private:
     BodyMaterialResolver* bodyMaterialResolver_ = nullptr;
     // 광원 렌더 장면 접점이다(빌림 — RenderSceneSubsystem이 소유).
     RenderLightScene* renderLightScene_ = nullptr;
+    RenderVisualizerScene* renderVisualizerScene_ = nullptr;
     // Physics 단계의 고정 스텝 루프 안이다(InFixedSteps).
     bool inFixedSteps_ = false;
     // 이번 Tick의 Physics 고정 스텝 루프가 끝났다(FramePhysicsPending).

@@ -213,6 +213,70 @@ constinit CVar<int32> ContactShadowsVar =
               "length.")
         .Range(0, 1);
 
+// 볼륨 안개(Renderer 40.5a절 VF1 — UE r.VolumetricFog.* 기본값, VolumetricFog.cpp:94–197)다.
+constinit CVar<int32> VolumetricFogVar =
+    cvar::Var("render.volumetric_fog", 1)
+        .Help("Volumetric fog of height fogs that enable it (UE r.VolumetricFog).")
+        .Range(0, 1);
+
+constinit CVar<int32> VolumetricFogGridPixelSizeVar =
+    cvar::Var("render.volumetric_fog.grid_pixel_size",
+              static_cast<int32>(VolumetricFogDefaultGridPixelSize))
+        .Help("Volumetric fog froxel size in pixels (UE r.VolumetricFog.GridPixelSize).")
+        .Range(1, 256);
+
+constinit CVar<int32> VolumetricFogGridSizeZVar =
+    cvar::Var("render.volumetric_fog.grid_size_z",
+              static_cast<int32>(VolumetricFogDefaultGridSizeZ))
+        .Help("Volumetric fog froxel slice count (UE r.VolumetricFog.GridSizeZ).")
+        .Range(1, static_cast<int32>(VolumetricFogMaxGridSizeZ));
+
+constinit CVar<float> VolumetricFogDepthDistributionScaleVar =
+    cvar::Var("render.volumetric_fog.depth_distribution_scale",
+              VolumetricFogDefaultDepthDistributionScale)
+        .Help(
+            "Volumetric fog slice distribution scale (UE r.VolumetricFog.DepthDistributionScale).")
+        .Range(0.01f, 1000.0f);
+
+constinit CVar<int32> VolumetricFogTemporalReprojectionVar =
+    cvar::Var("render.volumetric_fog.temporal_reprojection", 1)
+        .Help("Blend volumetric fog with the reprojected previous frame (UE "
+              "r.VolumetricFog.TemporalReprojection).")
+        .Range(0, 1);
+
+constinit CVar<int32> VolumetricFogJitterVar =
+    cvar::Var("render.volumetric_fog.jitter", 1)
+        .Help("Jitter volumetric fog samples every frame (UE r.VolumetricFog.Jitter).")
+        .Range(0, 1);
+
+constinit CVar<float> VolumetricFogHistoryWeightVar =
+    cvar::Var("render.volumetric_fog.history_weight", VolumetricFogDefaultHistoryWeight)
+        .Help("Weight of the reprojected history (UE r.VolumetricFog.HistoryWeight).")
+        .Range(0.0f, 0.999f);
+
+constinit CVar<int32> VolumetricFogHistoryMissSupersampleCountVar =
+    cvar::Var("render.volumetric_fog.history_miss_supersample_count",
+              static_cast<int32>(VolumetricFogDefaultHistoryMissSupersampleCount))
+        .Help("Samples of a froxel without history, snapped to 1, 4, 8 or 16 (UE "
+              "r.VolumetricFog.HistoryMissSupersampleCount).")
+        .Range(1, 16);
+
+constinit CVar<float> VolumetricFogInverseSquaredLightDistanceBiasScaleVar =
+    cvar::Var("render.volumetric_fog.inverse_squared_light_distance_bias_scale", 1.0f)
+        .Help("Scale of the froxel size bias of local light falloff (UE "
+              "r.VolumetricFog.InverseSquaredLightDistanceBiasScale).")
+        .Range(0.0f, 100.0f);
+
+constinit CVar<int32> VolumetricFogEmissiveVar =
+    cvar::Var("render.volumetric_fog.emissive", 1)
+        .Help("Emissive volumetric fog media (UE r.VolumetricFog.Emissive).")
+        .Range(0, 1);
+
+constinit CVar<int32> VolumetricFogConservativeDepthVar =
+    cvar::Var("render.volumetric_fog.conservative_depth", 1)
+        .Help("Skip froxels behind opaque surfaces (UE r.VolumetricFog.ConservativeDepth).")
+        .Range(0, 1);
+
 // VoxelConeTracing(36.2절 — CRYENGINE SVOTI e_svoTI_* 기본을 cm로 옮김)다.
 constinit CVar<int32> VoxelGiIntegrationModeVar =
     cvar::Var("render.voxel_gi.integration_mode", 0)
@@ -347,7 +411,37 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VoxelGiDiffuseBiasVar,
         renderer_settings_detail::VoxelGiSsaoAmountVar,
         renderer_settings_detail::VoxelGiTranslucencyVolumeVar,
-        renderer_settings_detail::VoxelGiTemporalFilterVar);
+        renderer_settings_detail::VoxelGiTemporalFilterVar,
+        renderer_settings_detail::VolumetricFogVar,
+        renderer_settings_detail::VolumetricFogGridPixelSizeVar,
+        renderer_settings_detail::VolumetricFogGridSizeZVar,
+        renderer_settings_detail::VolumetricFogDepthDistributionScaleVar,
+        renderer_settings_detail::VolumetricFogTemporalReprojectionVar,
+        renderer_settings_detail::VolumetricFogJitterVar,
+        renderer_settings_detail::VolumetricFogHistoryWeightVar,
+        renderer_settings_detail::VolumetricFogHistoryMissSupersampleCountVar,
+        renderer_settings_detail::VolumetricFogInverseSquaredLightDistanceBiasScaleVar,
+        renderer_settings_detail::VolumetricFogEmissiveVar,
+        renderer_settings_detail::VolumetricFogConservativeDepthVar);
+}
+
+VolumetricFogSettings VolumetricFogSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    VolumetricFogSettings settings;
+    settings.enabled = VolumetricFogVar.Get() != 0;
+    settings.gridPixelSize = static_cast<uint32>(VolumetricFogGridPixelSizeVar.Get());
+    settings.gridSizeZ = static_cast<uint32>(VolumetricFogGridSizeZVar.Get());
+    settings.depthDistributionScale = VolumetricFogDepthDistributionScaleVar.Get();
+    settings.temporalReprojection = VolumetricFogTemporalReprojectionVar.Get() != 0;
+    settings.jitter = VolumetricFogJitterVar.Get() != 0;
+    settings.historyWeight = VolumetricFogHistoryWeightVar.Get();
+    settings.historyMissSupersampleCount = SnapVolumetricFogSupersampleCount(
+        static_cast<uint32>(VolumetricFogHistoryMissSupersampleCountVar.Get()));
+    settings.inverseSquaredLightDistanceBiasScale =
+        VolumetricFogInverseSquaredLightDistanceBiasScaleVar.Get();
+    settings.emissive = VolumetricFogEmissiveVar.Get() != 0;
+    settings.conservativeDepth = VolumetricFogConservativeDepthVar.Get() != 0;
+    return settings;
 }
 
 VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept {

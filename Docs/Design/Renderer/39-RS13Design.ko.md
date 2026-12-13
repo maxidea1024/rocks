@@ -46,7 +46,8 @@
 | RS13a | 단순 요소 API(`RenderSimpleElementSet` — 선·점, 수집·깊이 그룹·view), view별 정점 만들기, 일반 경로 pass(두 렌더 경로), 시험 장면 X(가림·Foreground·두께) | — |
 | RS13b | PC9b·PC9a 합성(깊이 사본·upscale, 대상 부호화, editorView, `ROCKS_RENDER_DEBUG_DRAWING`), 같은 선 집합의 일반 경로·PC9b 가림 결과 대조, 표시 색 정확성 | RS13a |
 | RS13c | sprite(텍스처·masked·UV — 일반·합성 경로) | RS13b |
-| RS13d | World 디버그 그리기 API(line batcher — 일시·지속·Foreground), WorldIntegration packet 연결, 컴포넌트 최소(Arrow·Billboard·DrawFrustum — 컴포넌트 카탈로그 CR23) | RS13c |
+| RS13d1 | World 디버그 그리기(line batcher 넷 — 일시·지속·Foreground, `DrawDebug*` 함수), 단순 요소 삼각형, WorldIntegration packet 연결 | RS13c |
+| RS13d2 | 시각화 컴포넌트(Arrow·Billboard·DrawFrustum — 컴포넌트 카탈로그 CR23, 편집 수집) | RS13d1 |
 
 ### 39.4 완료 기준(17절 RS13 행)
 
@@ -151,3 +152,110 @@
   - 장면 X sprite는 (300, 0, −48)이다(상자 앞면 아래쪽 — 선 표본과 겹치지 않는다). 표본은 sprite 가운데에서 가로 ±8·세로 12 픽셀 위, 버려진 쪽의 비교 기준은 같은 줄 sprite 밖 22 픽셀(상자 앞면)이다. EditorOnGameView는 sprite가 없어야 한다.
   - 결과(형식 넷): 두 경로 모두 불투명 반·masked 반 ok, Debug·Editor 합성 sprite ok, 게임 view sprite 없음.
 
+#### 39.5c2 RS13c2 sprite 크기 바로잡음(개정 341)
+
+- **근거.** UE `DrawSprite`의 SizeX·SizeY는 화면 픽셀이 아니라 world 반 크기다: 사각형은 위치 ± 카메라 오른쪽 × SizeX ± 카메라 위 × SizeY(카메라 축은 clip → world로 바꾼 (1, 0, 0)·(0, 1, 0)의 단위 벡터)이다(UE/Private/BatchedElements.cpp:916–917, 1364–1378). billboard는 그 크기를 `Scale × UL`(텍스처 픽셀)로 주고, 화면 크기 배율은 컴포넌트 몫이다(UE/Private/Components/BillboardComponent.cpp:128–150).
+- **바로잡음.** 39.5c절의 "화면 크기(가로·세로 픽셀)"는 틀렸다. `RenderSimpleSprite`는 `sizeX`·`sizeY`(world 반 크기 cm, 0보다 큼 — UE와 같은 이름)를 갖고 `width`·`height`를 뺀다(하위호환 없음).
+- **정점.** 카메라 축은 view의 `clipToTranslatedWorld`로 (1, 0, 0)·(0, 1, 0)을 방향 변환한 단위 벡터다. 네 꼭짓점은 실제 3D 점이라 clip 좌표를 그대로 쓴다(근평면은 장치 clip — 화면 펼침 사각형과 달리 CPU 자르기가 없다). 위(카메라 위)가 v0다.
+- **시험.** 단위 시험은 항등 view에서 반 크기 0.1이 NDC ±0.1인지 본다. 장면 X sprite는 반 크기 25 cm(x 300 — 거리 200 cm, 90° 시야 256 픽셀에서 32 × 32 픽셀)로 같은 표본을 쓴다.
+
+#### 39.5d RS13d 세부(개정 339)
+
+RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`DebugDraw` 함수·packet 연결), **RS13d2** 시각화 컴포넌트(`ArrowComponent`·`BillboardComponent`·`DrawFrustumComponent` — 편집 수집).
+
+**근거(UE 5.8).**
+
+- `UWorld`는 line batcher 넷을 갖는다: `World`·`WorldPersistent`·`Foreground`·`ForegroundPersistent`(UE/Classes/Engine/World.h:1011–1023, 1171). 각각 `ULineBatchComponent`(선·점·메시 목록, 항목마다 남은 수명·깊이 그룹·batch id — UE/Classes/Components/LineBatchComponent.h:15–216)다.
+- `DrawDebug*`(UE/Public/DrawDebugHelpers.h)는 `ENABLE_DRAW_DEBUG`(= `UE_ENABLE_DEBUG_DRAWING`)가 아니면 빈 inline이다. 고르는 규칙(UE/Private/DrawDebugHelpers.cpp:125–145): 지속(`bPersistentLines`)이거나 수명 > 0이면 Persistent batcher, 아니면 일시 batcher이고, 깊이 그룹이 Foreground면 Foreground 쪽이다. 수명은 지속이면 −1(영구), 아니면 수명 > 0이면 그 값, 아니면 batcher 기본(1초)이다. 전용 서버는 그리지 않는다(클라이언트로 보낸다).
+- 일시 batcher(`World`·`Foreground`)는 view를 그린 뒤 지운다(UE/Private/GameViewportClient.cpp:2105–2107). 지속 batcher는 tick마다 수명 > 0 항목의 수명을 줄여 0 이하면 뺀다(UE/Private/Components/LineBatchComponent.cpp:613–660). `FlushPersistentDebugLines`가 지속 batcher 둘을 비운다(UE/Private/World.cpp:5749–5750). `ClearBatch(id)`는 그 batch id 항목만 뺀다.
+- proxy는 디버그 그리기 빌드면 디버그 수집, 아니면 일반 수집에 선(`DrawTranslucentLine`)·점을 그리고, 메시는 `DebugMeshMaterial` 색 프록시로 메시 배치를 만든다(UE/Private/Components/LineBatchComponent.cpp:60–110).
+
+**RS13d1 결정.**
+
+- **매크로.** `ROCKS_RENDER_DEBUG_DRAWING`을 Core `Base/Compiler.h`의 `ROCKS_DEBUG_DRAWING`(= `!ROCKS_BUILD_RELEASE || ROCKS_WITH_EDITOR` — UE `UE_ENABLE_DEBUG_DRAWING`)으로 옮긴다. Renderer·World·Sandbox가 같은 매크로를 쓴다(이름 바꿈, 하위호환 없음).
+- **자리.** line batcher와 `DebugDraw` 함수는 World 모듈(`World/Debug/`)이다. 렌더 형식(RenderData)을 모른다. WorldIntegration의 `RenderSceneSubsystem`이 packet을 만들 때 단순 요소 집합으로 바꾼다(UE proxy 짝).
+- **`LineBatcher`(UE `ULineBatchComponent` 대응 — 컴포넌트가 아니라 World 서브시스템이 갖는 객체).**
+  - 항목: 선(시작·끝 world cm, 색 sRGB RGBA8, 두께 픽셀, 남은 수명, batch id), 점(위치, 색, 크기, 남은 수명, batch id), 메시(world 정점·삼각형 index, 색, 남은 수명, batch id).
+  - 기본 수명 1초(`LineBatcherDefaultLifeTime`)다. 남은 수명 ≤ 0은 "시간으로 빼지 않음"(일시 batcher의 매 프레임 비움, 지속 −1 영구)이다.
+  - `DrawLine`·`DrawLines`·`DrawPoint`·`DrawMesh`, 도형(`DrawBox`·`DrawSolidBox`·`DrawDirectionalArrow`·`DrawCircle`·`DrawSphere`·`DrawCone`·`DrawCapsule`), `Flush`, `ClearBatch(id)`, `Tick(seconds)`(수명 줄임 — 0 이하가 된 항목 제거, 순서 유지).
+  - 상한은 batcher마다 선·점·메시 정점 수(`LineBatcherMax*`)이고, 넘으면 그 항목을 넣지 않고 Warning 한 번이다(조용히 자르지 않는다).
+- **`LineBatchSubsystem`(World 서브시스템).** batcher 넷(`LineBatcherType` World·WorldPersistent·Foreground·ForegroundPersistent)을 갖는다. `IsTickable`·`TickWhenPaused` 참이다.
+  - 일시 batcher 둘의 항목은 그린 World 프레임 번호(`GameClock::FrameIndex`)를 단다. `OnTick`(LateUpdate 시작)이 지금 프레임보다 앞 프레임 항목을 뺀다 — 한 프레임에 그린 선은 그 프레임 끝 packet에 한 번 실린다(UE는 view를 그린 뒤 비운다 — 결과가 같다). 렌더 장면·연결 준비와 무관하다(연결이 없어도 쌓이지 않는다).
+  - 지속 batcher 둘은 pause가 아닐 때만 `OnTick`의 게임 delta로 수명을 줄인다(UE line batch 컴포넌트는 pause 중 tick하지 않는다).
+  - `FlushPersistent`는 지속 둘을 비운다. `Batcher(type)`이 batcher를 준다(UE `GetLineBatcher`).
+- **`DebugDraw` 함수(UE `DrawDebug*` 대응).** `World/Debug/DebugDraw.h` 자유 함수다: `DrawDebugLine`·`DrawDebugPoint`·`DrawDebugDirectionalArrow`·`DrawDebugBox`(축·회전)·`DrawDebugCoordinateSystem`·`DrawDebugCrosshairs`·`DrawDebugCircle`·`DrawDebugCircleArc`·`DrawDebugSphere`·`DrawDebugCylinder`·`DrawDebugCone`·`DrawDebugCapsule`·`DrawDebugFrustum`·`DrawDebugCamera`·`DrawDebugSolidBox`·`DrawDebugMesh`·`DrawDebugSolidPlane`·`FlushPersistentDebugLines`.
+  - 인자 순서·기본값은 UE와 같다(`persistent = false`, `lifeTime = -1`, `depthGroup = World`, `thickness = 0`). batcher 고르기·수명은 UE 규칙 그대로다.
+  - `ROCKS_DEBUG_DRAWING`이 0이면 빈 inline이다(UE와 같다). World에 `LineBatchSubsystem`이 없으면 무동작이다.
+  - 문자열(`DrawDebugString`)·canvas·float history·spline은 뒤다(글꼴 FT3·canvas가 필요 — 주의). 전용 서버의 클라이언트 전달은 네트워크 단계다(지금은 그리기만 — 전용 서버 World에는 렌더 장면이 없어 결과가 같다).
+- **packet 연결.** `RenderSceneSubsystem::BuildChanges`가 batcher 넷을 단순 요소 집합(수집: `ROCKS_DEBUG_DRAWING`이면 Debug, 아니면 Normal — UE proxy 규칙, 깊이 그룹: batcher 쪽, view: 모든 view)으로 arena에 복사해 packet `simpleElements`에 싣는다. 비었으면 싣지 않는다. 메시는 새 단순 요소 `RenderSimpleTriangle`(world 꼭짓점 셋·색)로 싣는다.
+  - UE와 다른 점(주의만): UE 메시는 `DebugMeshMaterial` 메시 배치라 디버그 빌드에서도 장면에 그린다. Rocks는 같은 수집의 unlit 삼각형이다(디버그 빌드면 PC9b 합성 — 결과는 tone map을 받지 않는다).
+  - 단순 요소 삼각형은 일반·합성 경로에서 기존 삼각형 목록(두꺼운 선·점)과 같은 그리기에 든다(정점 = clip 좌표, 근평면 자르기는 삼각형 단위 — 꼭짓점 중 하나라도 근평면 뒤면 그 삼각형을 다각형으로 잘라 붙인다).
+- **시험.**
+  - World 단위: batcher 고르기(지속·수명·Foreground 네 조합), 수명 감소·제거, `Flush`·`ClearBatch`, 상한 Warning, `ROCKS_DEBUG_DRAWING` 0 빌드의 빈 함수(컴파일만), 도형 선 수(상자 12, 원 n, 구 …)와 꼭짓점 위치.
+  - Renderer 단위: 삼각형 정점(근평면 자르기 — 꼭짓점 하나·둘 뒤).
+  - WorldIntegration: World에 그린 선·점·메시가 그 프레임 packet의 집합(수집·깊이 그룹)이 되고, 일시 batcher는 다음 packet에 없으며 지속은 수명 동안 있다.
+  - Sandbox 장면 X: 삼각형 하나(World 집합 — 상자 앞 일부·뒤 일부)의 가림을 CPU 참조와 대조(형식 넷).
+
+**RS13d1 구현 기록(개정 340).**
+
+- **일시 batcher 비우기(바로잡음).** 렌더 장면이 packet에 복사한 직후 비운다(`LineBatchSubsystem::FlushTransient` — UE가 view를 그린 뒤 비우는 것과 같다). 그래서 World tick 밖(호스트가 tick 뒤)에 그린 선도 다음 packet에 한 번 실린다. 렌더 장면이 가져가지 않으면(연결 없음·준비 전) `OnTick`이 그린 프레임 + `LineBatcherTransientKeepFrames`(1)보다 앞 항목을 뺀다. 39.5d절의 "OnTick이 지난 프레임 항목을 뺀다"는 tick 뒤에 그린 선을 잃어 이렇게 바꿨다.
+- **`ROCKS_DEBUG_DRAWING` 0.** `DrawDebug*`는 함수로 남고 batcher를 고르지 않아 아무것도 넣지 않는다(UE의 빈 inline과 달리 호출 비용은 남는다 — 주의).
+- **상한 Warning.** batcher마다 한 번이다(`Flush`가 표지를 풀지 않는다 — 일시 batcher는 프레임마다 비워 반복 경고가 된다).
+- **공용 수학.** UE `FVector::FindBestAxisVectors`를 Core `math::FindBestAxisVectors`(VectorUtility.h)로 더했다. UE `RotateAngleAxis`는 축-각 quaternion 회전(같은 회전, 반올림 차이)이다.
+- **메시.** `DrawMesh`는 셋으로 나누어지지 않는 index 수·범위 밖 index를 Error 뒤 넣지 않는다(UE는 검사하지 않는다). 메시는 삼각형으로 펼쳐 저장한다.
+- **삼각형 정점.** 근평면(w 하한)으로 자른 다각형(꼭짓점 3·4)을 부채꼴 삼각형으로 붙인다(뒤 꼭짓점 하나면 삼각형 둘, 둘이면 하나, 셋이면 없음).
+- **호스트.** Sandbox `SandboxGame`이 World Subsystem 목록에 `LineBatchSubsystem`을 넣는다. WorldIntegration 시험 rig도 넣는다.
+- **시험.** World `LineBatcher_BoxAndShapesMatchUe`·`LineBatcher_LifetimeBatchesAndFrames`·`DebugDraw_ChoosesBatchersAndExpires`, WorldIntegration `WorldIntegration_RenderSceneSendsDebugDraw`, Renderer `Renderer_SimpleElementTrianglesClipNearPlane`. 장면 X 삼각형(꼭짓점 (320, 0, 15)·(440, ∓70, 40) — 편집 합성의 가려진 빨간 선 표본을 덮지 않게 세로 +9..+15 픽셀)은 상자 앞 표본(무게 0.85)이 삼각형 색, 상자 안 표본(무게 0.2)은 아니다(일반·Debug·Editor, 게임 view는 없음).
+- **결과.** D3D12에서 두 경로 삼각형 앞·가림 ok, Debug·Editor 합성 triangle ok(편집 dither 3 유지), 게임 view 없음. 셰이더·backend 변경이 없어 다른 형식은 RS13c 결과(같은 파이프라인)로 갈음한다.
+
+#### 39.5e RS13d2 세부(개정 342)
+
+RS13d2는 둘이다: **RS13d2a** 틀(렌더 장면의 시각화 컴포넌트 목록·수집 고르기·화면 크기 배율)과 `ArrowComponent`·`DrawFrustumComponent`, **RS13d2b** `BillboardComponent`(텍스처 sprite).
+
+**근거(UE 5.8).**
+
+- 세 컴포넌트는 `UPrimitiveComponent`이고 proxy가 동적(매 프레임 다시 모음)이다. 기본 `bHiddenInGame = true`, `bUseEditorCompositing = true`, 충돌 없음이다(UE/Private/Components/ArrowComponent.cpp:231–240, DrawFrustumComponent.cpp:145–158, BillboardComponent.cpp:279–292).
+- 편집 합성은 `UseEditorCompositing(View)` = 에디터 && `bUseEditorCompositing` && 게임 view가 아님이다. 그때 편집 수집(PC9a)이고, 아니면 장면 pass다.
+- **Arrow.** 기본 색 (255, 0, 0), `ArrowSize` 1, `ArrowLength` 80, `bIsScreenSizeScaled` 거짓, `ScreenSize` 0.0025다. 메시(색 프록시 `ArrowMaterial`): 머리 원뿔 `BuildConeVerts(20°, 20°, −HeadLength, TotalLength, 32)`, 몸통 원기둥 `BuildCylinderVerts(ShaftCenter, (0,0,1), (0,1,0), (1,0,0), ShaftRadius, ShaftLength / 2, 16)`이다. 길이는 DefaultLength = ArrowSize × 80, TotalLength = ArrowSize × ArrowLength, HeadLength = DefaultLength × 0.2, ShaftRadius = DefaultLength × 0.03, ShaftLength = TotalLength − HeadLength / 2다(ArrowComponent.cpp:20–23, 62–74; PrimitiveDrawingUtils.cpp:385–470, 576–660).
+- **화면 크기 배율**(Arrow·Billboard, 원근 view만): ZoomFactor = min(투영 [0][0], [1][1]), Radius = |W(원점의 clip w)| × ScreenSize / ZoomFactor, Radius < 1이면 크기 × Radius다(ArrowComponent.cpp:122–136, BillboardComponent.cpp:131–145).
+- **DrawFrustum.** 기본 색 (255, 0, 255), 각 90°, 종횡비 1.333333, 시작 100, 끝 1000이다. 각 > 0이면 근·원 사각형 반폭 = 거리 × tan(각/2), 반높이 = 반폭/종횡비, 각 ≤ 0이면 직교(폭 = 각이 0이면 1000, 아니면 −각)이다. 모서리 12개 선(컴포넌트 변환)이다(DrawFrustumComponent.cpp:50–118). `bFrustumEnabled`가 거짓이면 그리지 않는다.
+- **Billboard.** `Sprite` 텍스처(UE 기본은 에디터 자원 S_Actor), `U`·`UL`·`V`·`VL`(텍셀, UL·VL 0이면 텍스처 크기), `OpacityMaskRefVal` 0.5, `bIsScreenSizeScaled` 거짓, `ScreenSize` 0.0025, 절대 scale이다. world 반 크기 = 최대 축 scale × 0.25 × UL(VL)이다(Actor SpriteScale 1). 색은 흰색(선택·hover 색은 에디터 몫)이다(BillboardComponent.cpp:60–110, 111–195).
+
+**결정.**
+
+- **자리.** 세 컴포넌트는 WorldIntegration `Components/`다(Billboard는 텍스처 에셋, 렌더 연결이 필요하다). 생성자 기본값은 UE와 같다(`InitializeHiddenInGame(true)` — SceneComponent 생성자 기본값 함수).
+- **렌더 장면 목록.** 컴포넌트는 Render 상태(Create/DestroySystemState(Render))에서 `RenderSceneSubsystem::AddVisualizer(handle, kind)`·`RemoveVisualizer(id)`를 부른다. kind는 Arrow·DrawFrustum·Billboard다. 렌더 장면은 `BuildSimpleElements`에서 그 목록의 보이는(`IsVisible` — 게임·Tryout World면 hiddenInGame 제외) 컴포넌트마다 단순 요소를 만든다(매 프레임 — UE 동적 proxy).
+- **수집.** World 종류가 Game·Tryout이면 Normal(장면 pass), 그 밖(Editor·Preview)이면 Editor(PC9a — 호스트가 그 view를 `editorView`로 둔다)다. 컴포넌트마다 깊이 그룹 World다. (UE `bUseEditorCompositing` 거짓인 컴포넌트는 없다 — 세 컴포넌트 기본값만 지원, 주의.)
+- **view.** 화면 크기 배율은 그 World view(연결의 view 공급 — `ViewDesc` 카메라 위치·회전·수평 시야·render 크기)로 계산한다. 그래서 `BuildSimpleElements`는 view를 받는다(view 없으면 배율 1). 직교 view는 배율이 없다.
+- **Arrow 메시.** UE 식으로 원뿔(삼각형 32)과 원기둥(뚜껑 15 × 2 + 옆 32)을 local에 만들고 컴포넌트 변환(화면 크기 배율이면 원점 기준 scale 뒤)으로 옮긴 `RenderSimpleTriangle`이다(unlit 불투명 — UE ArrowMaterial 색 프록시). `bLightAttachment`·`EditorScale`·`bTreatAsASprite`는 에디터(Strata) 몫이다(주의).
+- **DrawFrustum.** 선 12개(`RenderSimpleLine`, 두께 0)다. `Texture`는 데이터만 둔다(UE proxy도 그리지 않는다).
+- **Billboard(RS13d2b).** `Sprite`가 바뀌거나 Render 상태가 생기면 연결 `UseTexture`, 없어지면 `UnuseTexture`(옛 handle을 실은 packet이 받아들여진 뒤 — 지정 cube와 같은 규칙)다. 텍스처가 Ready일 때만 sprite를 싣는다(Failed는 Warning 한 번). UV는 U/폭·(U+UL)/폭이다. 기본 Sprite는 없음(null — Rocks 엔진 콘텐츠에 S_Actor 대응이 아직 없다, 주의)이다.
+- **시험.** WorldIntegration: 게임 World에서 기본(hiddenInGame)은 아무것도 없고, SetHiddenInGame(false)면 Normal 집합에 Arrow 삼각형 94(원뿔 꼭짓점 (TotalLength, 0, 0) — 변환 적용)·DrawFrustum 선 12(원평면 모서리 (1000, ±1000·tan45°, ±…/1.333333))이다. Editor World(BeginPlay 없음)는 hiddenInGame이어도 Editor 집합이다. 화면 크기 배율은 먼 원점에서 Radius < 1 배율, 가까우면 1이다. 제거 뒤 없다. Billboard: Fake 텍스처 Ready 뒤 sprite 하나(반 크기 0.25 × 64, UV), Ready 전·Failed는 없음. Sandbox 화면은 마지막 화면 단계(RS12 컴포넌트 데모와 함께)에서 본다.
+- **RS13d2a 구현 기록(개정 343).**
+  - 렌더 장면 항목은 `RenderVisualizerSlot`(Render 상태 — Create·Destroy)이 맡는다(세 컴포넌트가 같은 코드를 반복하지 않는다). 목록은 연결이 없으면 null id다(프리미티브와 같다). 보임(`IsVisible`)은 매 프레임 본다(가시성 바뀜에 다시 등록하지 않는다).
+  - 단순 요소 만들기는 `RenderSceneSimpleElements.cpp`로 옮겼다(line batcher + 시각화). 연결은 view를 정한 뒤 `BuildSimpleElements(arena, view, out)`을 부른다.
+  - UE `CalcConeVert`는 Core `math::ConeVertex`(VectorUtility.h)로 두고 line batcher `DrawCone`도 쓴다(같은 식 — 각 자르기는 호출자 몫).
+  - 시험: `WorldIntegration_RenderSceneSendsVisualizers`(숨김 기본 없음, 보이면 삼각형 94·선 12, 화살표 끝 x 80, 원평면 모서리, 가까운 view 배율 0.25 → 끝 x 20, 지우기·끄기), `WorldIntegration_RenderSceneEditorVisualizers`(편집 World Editor 수집).
+  - 같이 바로잡음: RS10e1이 `LightComponent`에 contact shadow 세기 필드 둘을 더하면서 `Light_ReflectionAndSaveRoundTrip`의 필드 수를 고치지 않았다(LightComponent 계열 여섯 +2).
+- **RS13d2b 구현 기록(개정 344).**
+  - 텍스처 놓기(바로잡음): sprite는 프레임마다 싣는 값이라 렌더러가 handle을 붙잡지 않는다. 그래서 sprite가 바뀌거나 컴포넌트가 빠지면 바로 `UnuseTexture`한다 — 연결이 사용자 0인 텍스처를 다음 받아들여진 packet의 lane 표지 뒤에 놓으므로 이미 만든 packet은 안전하다(지정 cube는 렌더러 장면 상태라 sent 사용자를 따로 둔다 — 규칙이 다르다).
+  - 숨어 있어도 텍스처는 미리 잡는다(보이면 바로 그린다). Failed·CpuPlaceholder는 Warning 한 번(그 sprite asset마다 — 바뀌면 다시)이다. 연결을 떼면 모든 시각화 항목과 텍스처 사용을 놓는다.
+  - 생성자 절대 scale은 SceneComponent `InitializeAbsoluteScale`(생성자 기본값 — `InitializeHiddenInGame`과 같은 형태)이다.
+  - 주의: 단순 요소 셰이더는 쿠킹 swizzle을 적용하지 않는다(아이콘 RGBA 텍스처 전제 — 단일 채널 형식 sprite는 색이 다르다).
+  - 시험: `WorldIntegration_RenderSceneSendsBillboard`(Uploading 동안 없음·사용자 1, Ready면 sprite 하나 — 반 크기 8, UV 0.25–0.75·0–1, 흰색, 기준 0.5, Failed 없음, 지운 뒤 lane 표지 지나 사용자 0).
+- **RS13d2c 세부(개정 345) — World 모양 컴포넌트 선.**
+  - 근거(UE 5.8): `UShapeComponent`는 기본 hiddenInGame·색 (223, 149, 157)이고, proxy가 선을 그린다(PDI 깊이 그룹 World, 두께 `LineThickness`).
+    - Box: `DrawOrientedWireBox(원점, 크기 포함 축 X·Y·Z, BoxExtent)` — 모서리 12(UE/Private/Components/BoxComponent.cpp:200–207, PrimitiveDrawingUtils.cpp:1376–1410).
+    - Sphere: 변 수 clamp(반경/4, 16, 64), 축은 단위 축 × 가장 작은 축 scale, 원 셋(XY·XZ·YZ, 반경 = 크기 없는 SphereRadius)(SphereComponent.cpp:154–166).
+    - Capsule: `DrawWireCapsule(원점, 단위 축, 크기 반영 반경·반 높이, 변 clamp(반경/4, 16, 64))` — 반경은 반 높이로 자르고 원기둥 반 높이 = 반 높이 − 반경, 원 둘·반원 넷(변 수/2)·세로 선 넷(PrimitiveDrawingUtils.cpp:1223–1284, CapsuleComponent.cpp:59–71).
+    - `bDrawOnlyIfSelected`·선택·hover 색·show flag(Collision)는 에디터 몫이다(주의 — Strata).
+  - 결정:
+    - **접점.** World 모듈이 렌더 장면을 모르므로 광원과 같이 접점 `RenderVisualizerScene`(World/Primitives — `AddVisualizer(component, kind)`·`RemoveVisualizer(slot)`)을 두고 `World::SetRenderVisualizerScene`으로 꽂는다(RenderSceneSubsystem이 구현 — Initialize에서 꽂고 Deinitialize에서 뗀다).
+    - `RenderVisualizerKind`·`RenderVisualizerSlot`을 World/Primitives로 옮긴다(슬롯은 접점을 쓴다 — WorldIntegration 컴포넌트도 같은 슬롯). 종류에 Box·Sphere·Capsule을 더한다.
+    - `ShapeComponent`가 Render 상태를 원하고(`WantsSystemState(Render)`) 종류는 파생이 정한다(가상 `VisualizerKind`).
+    - 선은 렌더 장면이 UE 식으로 만든다(시각화 집합 — 수집은 다른 시각화와 같다: 게임·Tryout World면 Normal, 아니면 Editor). 두께는 `LineThickness`다.
+  - 시험: 게임 World 기본 숨김은 없고, 보이면 Box 선 12(원점 ± extent × scale 축), Sphere 원 셋 × 변(반경 32 → 16), Capsule 원 2 × 변 + 반원 4 × 변/2 + 세로 4(반경 34·반 높이 88 → 변 16: 32 + 32 + 4 = 68), 색 기본값·두께. ShapeComponent 주석("디버그 표시 연결 전에는 그리지 않는다")을 바로잡는다.
+- **RS13d2c 구현 기록(개정 346).**
+  - `RenderVisualizerScene`·`RenderVisualizerSlot`·`RenderVisualizerKind`는 World/Primitives다(슬롯이 `World::GetRenderVisualizerScene`을 쓴다 — WorldIntegration 컴포넌트도 같은 슬롯). RenderSceneSubsystem이 접점을 구현해 Initialize에서 꽂는다(광원 접점 뒤, 실패하면 광원 접점도 뗀다).
+  - 모양 선은 `RenderSceneSimpleElements.cpp`의 UE 식(DrawOrientedWireBox·원 셋·DrawWireCapsule)이다. 변 수는 UE처럼 반경/4를 정수로 자른 뒤 [16, 64]다.
+  - 시험: `WorldIntegration_RenderSceneSendsShapes`(기본 숨김 없음, Box 선 12·원점 ± 32·두께 2·모양 색, Sphere 48, Capsule 68). RS13 단계(RS13a–RS13d2c)가 끝났다 — Sandbox 컴포넌트 화면은 마지막 화면 단계에서 본다.

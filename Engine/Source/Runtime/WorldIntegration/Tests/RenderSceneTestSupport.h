@@ -15,6 +15,7 @@
 #include <World/Component.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -248,6 +249,9 @@ public:
     uint32 count = 0;
 };
 
+// 시험 월드의 Subsystem 수(렌더 장면·line batch)다.
+inline constexpr usize SceneRigSubsystemCount = 2;
+
 struct SceneRig {
     SceneRig() noexcept : types(allocator), modules(types, allocator) {
         registered = RegisterWorldIntegrationTypes(modules).IsOk();
@@ -264,12 +268,14 @@ struct SceneRig {
         config.hangTimeoutMs = 0;
         laneStarted = lane.Start(config).IsOk();
         subsystems[0] = RenderSceneSubsystem::Type();
+        // World 디버그 그리기(Renderer 39.5d절 RS13d1)다.
+        subsystems[1] = LineBatchSubsystem::Type();
         WorldDesc desc;
         desc.name = "RenderScene";
         desc.context = {0x52534345ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = WorldKind::Game;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, SceneRigSubsystemCount);
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
@@ -325,7 +331,7 @@ struct SceneRig {
         desc.context = {0x52534345ull, 2};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = WorldKind::Game;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, SceneRigSubsystemCount);
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created || !created.Value()->Initialize()) {
             return false;
@@ -413,7 +419,7 @@ struct SceneRig {
     bool laneStarted = false;
     FakeResources resources;
     FrameArena arena{allocator};
-    WorldSubsystemType subsystems[1];
+    WorldSubsystemType subsystems[SceneRigSubsystemCount];
     // 연결의 allocator다(null이면 allocator — StartConnection 전에 정한다).
     Allocator* connectionAllocator = nullptr;
     UniquePtr<RenderSceneConnection> connection;
