@@ -255,3 +255,7 @@ RS13d2는 둘이다: **RS13d2a** 틀(렌더 장면의 시각화 컴포넌트 목
     - `ShapeComponent`가 Render 상태를 원하고(`WantsSystemState(Render)`) 종류는 파생이 정한다(가상 `VisualizerKind`).
     - 선은 렌더 장면이 UE 식으로 만든다(시각화 집합 — 수집은 다른 시각화와 같다: 게임·Tryout World면 Normal, 아니면 Editor). 두께는 `LineThickness`다.
   - 시험: 게임 World 기본 숨김은 없고, 보이면 Box 선 12(원점 ± extent × scale 축), Sphere 원 셋 × 변(반경 32 → 16), Capsule 원 2 × 변 + 반원 4 × 변/2 + 세로 4(반경 34·반 높이 88 → 변 16: 32 + 32 + 4 = 68), 색 기본값·두께. ShapeComponent 주석("디버그 표시 연결 전에는 그리지 않는다")을 바로잡는다.
+- **RS13d2c 구현 기록(개정 346).**
+  - `RenderVisualizerScene`·`RenderVisualizerSlot`·`RenderVisualizerKind`는 World/Primitives다(슬롯이 `World::GetRenderVisualizerScene`을 쓴다 — WorldIntegration 컴포넌트도 같은 슬롯). RenderSceneSubsystem이 접점을 구현해 Initialize에서 꽂는다(광원 접점 뒤, 실패하면 광원 접점도 뗀다).
+  - 모양 선은 `RenderSceneSimpleElements.cpp`의 UE 식(DrawOrientedWireBox·원 셋·DrawWireCapsule)이다. 변 수는 UE처럼 반경/4를 정수로 자른 뒤 [16, 64]다.
+  - 시험: `WorldIntegration_RenderSceneSendsShapes`(기본 숨김 없음, Box 선 12·원점 ± 32·두께 2·모양 색, Sphere 48, Capsule 68). RS13 단계(RS13a–RS13d2c)가 끝났다 — Sandbox 컴포넌트 화면은 마지막 화면 단계에서 본다.
