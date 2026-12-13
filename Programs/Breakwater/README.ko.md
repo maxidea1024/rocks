@@ -63,3 +63,15 @@ blender -b Programs/Breakwater/Station/Station.blend --python-exit-code 1 -P Pro
 ```
 
 인자는 가로 픽셀, 샘플 수, 촬영 시점 목록이다. 결과는 Station/Saved/Review에 남긴다. Cycles의 광원과 숏별 수동 노출을 사용한다. Rocks의 눈순응, GI, 안개, 프레임 성능은 Windows 실행 화면에서 별도로 판정한다.
+
+## D3D12 화면을 GIF로 촬영
+
+Windows Development 빌드와 쿠킹이 끝났고 FFmpeg가 PATH에 있으면 저장소 루트에서 다음 명령을 실행한다.
+
+```powershell
+python Programs/Breakwater/Art/capture.py
+```
+
+Breakwater를 `--capture-shutter`로 실행한다. 메시 로딩 뒤 57초 구도에서 48틱 동안 노출과 렌더 이력을 준비한다. 이후 24Hz 고정 시간으로 57초부터 69초 직전까지 진행한다. 스왑체인의 최종 화면을 2틱마다 한 번 복사한다. 촬영 중에는 창을 최소화하지 않는다. GPU 읽기와 파일 쓰기가 포함되므로 실시간 성능 측정에는 사용할 수 없다.
+
+960×540 RGBA8 원본 144장에 필요한 임시 공간은 약 285MiB다. 프레임 수를 확인한 뒤 640×360, 초당 12프레임 GIF를 Station/Saved/Review/Breakwater_Shutter.gif에 저장한다. 기존 파일을 보존하려면 다음 촬영 시 `--output`으로 새 파일명을 지정한다.
