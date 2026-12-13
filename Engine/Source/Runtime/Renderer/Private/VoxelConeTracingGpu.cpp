@@ -175,6 +175,7 @@ graphics::PipelineBindingNames VoxelAmbientOcclusionBindingNames() noexcept {
     names.bufferViews[0] = VoxelLevelsName;
     names.writableTextures[0] = VoxelOcclusionTargetName;
     names.writableTextures[1] = "voxelIrradianceTarget";
+    names.writableTextures[2] = "voxelSpecularTarget";
     return names;
 }
 
@@ -836,8 +837,10 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     irradianceDesc.format = graphics::PixelFormat::RGBA16Float;
     irradianceDesc.usage = graphics::TextureUsage::Storage;
     auto irradiance = graph.CreateTexture(irradianceDesc, "VoxelIrradiance");
-    if (!irradiance) {
-        return Result<VoxelAmbientOcclusionOutputs>::Failure(irradiance.Error());
+    auto specular = graph.CreateTexture(irradianceDesc, "VoxelSpecular");
+    if (!irradiance || !specular) {
+        return Result<VoxelAmbientOcclusionOutputs>::Failure(!irradiance ? irradiance.Error()
+                                                                         : specular.Error());
     }
 
     GraphTexture radiance = inputs.radiance;
@@ -865,8 +868,10 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     writeDesc.access = graphics::ViewAccess::ReadWrite;
     auto write = graph.CreateTextureView(output.Value(), writeDesc);
     auto irradianceWrite = graph.CreateTextureView(irradiance.Value(), writeDesc);
-    if (!irradianceWrite) {
-        return Result<VoxelAmbientOcclusionOutputs>::Failure(irradianceWrite.Error());
+    auto specularWrite = graph.CreateTextureView(specular.Value(), writeDesc);
+    if (!irradianceWrite || !specularWrite) {
+        return Result<VoxelAmbientOcclusionOutputs>::Failure(
+            !irradianceWrite ? irradianceWrite.Error() : specularWrite.Error());
     }
     VoxelAmbientOcclusionParameters* parameters =
         graph.AllocateParameters<VoxelAmbientOcclusionParameters>();
@@ -885,6 +890,9 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     parameters->voxelOcclusionTarget.view = write.Value();
     parameters->voxelRadianceRead.texture = radiance;
     parameters->voxelIrradianceTarget.view = irradianceWrite.Value();
+    const bool traceSpecular = inputs.traceSpecular && !inputs.gbufferB.IsNull() && traceRadiance;
+    parameters->voxelGBufferB.texture = inputs.gbufferB.IsNull() ? inputs.white : inputs.gbufferB;
+    parameters->voxelSpecularTarget.view = specularWrite.Value();
 
     VoxelAmbientOcclusionRecord record(*inputs.bindings);
     record.slotMap = opened.slotMap;
@@ -900,7 +908,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     record.constants.viewRect = {
         static_cast<uint32>(inputs.viewRectMin.x), static_cast<uint32>(inputs.viewRectMin.y),
         static_cast<uint32>(inputs.renderSize.x), static_cast<uint32>(inputs.renderSize.y)};
-    record.constants.options = {traceRadiance ? 1u : 0u, 0u, 0u, 0u};
+    record.constants.options = {traceRadiance ? 1u : 0u, traceSpecular ? 1u : 0u, 0u, 0u};
+    record.constants.shading = {inputs.settings.specularAmplifier, 0.0f, 0.0f, 0.0f};
     record.groups = ComputeGroupCount{
         (static_cast<uint32>(inputs.renderSize.x) + VoxelAmbientOcclusionGroupSide - 1) /
             VoxelAmbientOcclusionGroupSide,
@@ -917,7 +926,9 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         .BufferView(levelsRead.Value(), graphics::ResourceAccess::SrvCompute)
         .TextureView(write.Value(), graphics::ResourceAccess::UavCompute)
         .Texture(radiance, graphics::ResourceAccess::SrvCompute)
-        .TextureView(irradianceWrite.Value(), graphics::ResourceAccess::UavCompute);
+        .TextureView(irradianceWrite.Value(), graphics::ResourceAccess::UavCompute)
+        .Texture(parameters->voxelGBufferB.texture, graphics::ResourceAccess::SrvCompute)
+        .TextureView(specularWrite.Value(), graphics::ResourceAccess::UavCompute);
     auto added = graph.AddPass(
         VoxelAmbientOcclusionPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
         [record](GraphPassContext& pass) noexcept { ExecuteVoxelAmbientOcclusion(pass, record); });
@@ -926,7 +937,7 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     }
 
     return Result<VoxelAmbientOcclusionOutputs>::Success(
-        VoxelAmbientOcclusionOutputs{output.Value(), irradiance.Value()});
+        VoxelAmbientOcclusionOutputs{output.Value(), irradiance.Value(), specular.Value()});
 }
 
 Result<GraphTexture> CreateVoxelIrradianceBlack(RenderGraph& graph) noexcept {

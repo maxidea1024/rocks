@@ -6427,7 +6427,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         render::RenderHandle voxelExports[4] = {};
         // 장면 V 직접광 프레임 export다(Forward+·Deferred 깊이, Deferred GBuffer A,
         // Forward+·Deferred 화면 irradiance — 36.4b절 VC4c).
-        render::RenderHandle voxelDirectExports[5] = {};
+        render::RenderHandle voxelDirectExports[7] = {};
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -6579,13 +6579,20 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
                 // 장면 V 직접광 프레임(36.4b절 VC4c): 깊이·GBuffer A·화면 irradiance다.
                 if (ok && voxelScene && frame == ShadingModelDirectFrame) {
-                    const render::GraphTexture directTextures[5] = {
-                        forwardOutput->depth, deferredOutput->depth, deferredOutput->gbufferA,
+                    const render::GraphTexture directTextures[7] = {
+                        forwardOutput->depth,
+                        deferredOutput->depth,
+                        deferredOutput->gbufferA,
                         forwardOutput->screenIndirectIrradiance,
-                        deferredOutput->screenIndirectIrradiance};
+                        deferredOutput->screenIndirectIrradiance,
+                        deferredOutput->gbufferB,
+                        deferredOutput->screenVoxelSpecular};
                     // 모드 0은 irradiance가 두 view 공용 검은 1×1이라 export하지
                     // 않는다(ReadExported는 null handle을 빈 값으로 둔다).
-                    const uint32 directCount = out.voxelSettings.integrationMode >= 1 ? 5u : 3u;
+                    // 모드 2는 GBuffer B·화면 반사(36.4d절 VC6)도 읽는다.
+                    const uint32 directCount = out.voxelSettings.integrationMode >= 2   ? 7u
+                                               : out.voxelSettings.integrationMode >= 1 ? 5u
+                                                                                        : 3u;
                     for (uint32 index = 0; ok && index < directCount; ++index) {
                         auto handle =
                             directTextures[index].IsNull()
@@ -6800,7 +6807,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 ReadExported(device, handles, voxelDirectExports[3], directPixels * 8,
                              out.voxel[VoxelSceneForwardPath].irradiance) &&
                 ReadExported(device, handles, voxelDirectExports[4], directPixels * 8,
-                             out.voxel[VoxelSceneDeferredPath].irradiance);
+                             out.voxel[VoxelSceneDeferredPath].irradiance) &&
+                ReadExported(device, handles, voxelDirectExports[5], directPixels * 4,
+                             out.voxel[VoxelSceneDeferredPath].directGBufferB) &&
+                ReadExported(device, handles, voxelDirectExports[6], directPixels * 8,
+                             out.voxel[VoxelSceneDeferredPath].specular);
             Check(directRead, "scene V direct frame irradiance reads back");
             VoxelSceneViewReadback& voxel = out.voxel[VoxelSceneDeferredPath];
             const render::RendererGpu::VoxelConeTracingInfo info =
@@ -11634,6 +11645,17 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
                                                    ContactShadowTranslucentBackgroundCount),
                          false, false, removals, *occlusionOnly);
     CheckVoxelIndirectComposite(name, *run, *occlusionOnly, &Check);
+    // 모드 2(반사 cone — 36.4d절 VC6) run이다.
+    UniquePtr<ShadingModelSceneReadback> reflections = NewSceneReadback(allocator);
+    reflections->kind = ShadingModelSceneKind::VoxelConeTracing;
+    reflections->voxelSettings = run->voxelSettings;
+    reflections->voxelSettings.integrationMode = 2;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount),
+                         false, false, removals, *reflections);
+    CheckVoxelSpecularScene(name, *reflections, *run, &Check);
 }
 
 // 장면 T(contact shadow — 34.2절 RS10e2)를 그려 대조한다: 광원 끈 판·contact 끈 판(길이 0)과 화면

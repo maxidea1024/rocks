@@ -178,11 +178,19 @@ float4 ReflectionEnvironmentPixel(float4 svPosition : SV_Position) : SV_Target0 
 
     const DeferredPixel decoded = DecodeDeferredPixel(svPosition);
     const float viewDepth = mul(float4(decoded.position, 1.0), translatedWorldToView).z;
+    // voxel 반사(36.4d절 VC6 — premultiplied, 모드 2가 아니면 0)를 SSR 뒤 층으로 얹는다(UE CompositeReflections 꼴 —
+    // 반사 capture·sky 반사는 남은 (1 − a)만큼).
+    float4 ssr = screenSpaceReflections.Load(int3(DeferredSsrTexel(svPosition), 0));
+    uint voxelWidth = 0u;
+    uint voxelHeight = 0u;
+    screenVoxelSpecular.GetDimensions(voxelWidth, voxelHeight);
+    const float4 voxelSpecular =
+        screenVoxelSpecular.Load(int3(min(int2(svPosition.xy), int2(voxelWidth, voxelHeight) - int2(1, 1)), 0));
+    ssr += (1.0 - ssr.a) * float4(voxelSpecular.rgb * preExposure, voxelSpecular.a);
     const LightingSplit sky =
         DeferredSkyLighting(decoded.lit.shading, decoded.gbuffer.normal, decoded.cameraVector,
                             saturate(decoded.surface.roughness), decoded.gbuffer.ambientOcclusion, decoded.screenAo,
-                            decoded.position, svPosition, viewDepth,
-                            screenSpaceReflections.Load(int3(DeferredSsrTexel(svPosition), 0)));
+                            decoded.position, svPosition, viewDepth, ssr);
     // VoxelConeTracing 확산 GI(36.4b절 VC4c — Forward+와 같은 함수, sky 확산과 같은 조건)다.
     const float3 voxelDiffuse = decoded.lit.shading.shadingModel != ShadingModelUnlit && decoded.lit.shading.supported
                                     ? ForwardVoxelIndirectDiffuse(decoded.lit.shading.diffuseColor, svPosition)

@@ -4965,6 +4965,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         GraphTexture forwardIndirectOcclusion = aoWhite;
         // 화면 확산 irradiance(36.4b절 VC4c — VoxelConeTracing 모드 ≥ 1 view만, 아니면 검은 1×1)다.
         GraphTexture viewIrradiance = irradianceBlack;
+        // voxel 반사(36.4d절 VC6 — 모드 2 Deferred view만, 아니면 검은(α 0) 1×1)다.
+        GraphTexture viewSpecular = irradianceBlack;
         // 화면 AO pass 사슬이다(30.4절 RS7c1·RS7c2). 꺼졌거나(capture face view 포함) 그리지 못하면
         // screen을 건드리지 않는다(호출자가 흰 1×1로 둔다). gbufferA는 Deferred만(Forward+는 깊이
         // 재구성 법선)이다.
@@ -5636,7 +5638,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (!captureFaceView) {
                 if (auto added = AddVoxelAmbientOcclusion(
                         graph, cache, buffers, view, false, prepass, bindings, depth.Value(),
-                        GraphTexture{}, aoWhite, forwardIndirectOcclusion, viewIrradiance);
+                        GraphTexture{}, GraphTexture{}, aoWhite, forwardIndirectOcclusion,
+                        viewIrradiance, viewSpecular);
                     !added) {
                     return added;
                 }
@@ -5644,6 +5647,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             output.screenAmbientOcclusion = forwardIndirectOcclusion;
             output.screenIndirectIrradiance = viewIrradiance;
+            output.screenVoxelSpecular = viewSpecular;
         }
 
         // prepass 켬: base pass는 velocity·HZB·Forward+ 화면 AO 뒤다(23.5절 순서 — prepass →
@@ -5687,9 +5691,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             // VoxelConeTracing voxel AO(36.4a절 VC3b — 화면 AO 자리를 바꾼다)다.
             if (!captureFaceView) {
-                if (auto added = AddVoxelAmbientOcclusion(
-                        graph, cache, buffers, view, true, prepass, bindings, depth.Value(),
-                        output.gbufferA, aoWhite, screenAo, viewIrradiance);
+                if (auto added = AddVoxelAmbientOcclusion(graph, cache, buffers, view, true,
+                                                          prepass, bindings, depth.Value(),
+                                                          output.gbufferA, output.gbufferB, aoWhite,
+                                                          screenAo, viewIrradiance, viewSpecular);
                     !added) {
                     return added;
                 }
@@ -5697,6 +5702,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             output.screenAmbientOcclusion = screenAo;
             output.screenIndirectIrradiance = viewIrradiance;
+            output.screenVoxelSpecular = viewSpecular;
         }
 
         // Deferred AO decal(30.5절 RS7d4 — UE ProcessAfterBasePass의 Levels > 0 갈래: 화면 AO가
@@ -5712,6 +5718,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             DeferredLightingInputs lighting;
             lighting.screenAmbientOcclusion = screenAo;
             lighting.screenIndirectIrradiance = viewIrradiance;
+            lighting.screenVoxelSpecular = viewSpecular;
             lighting.sceneColor = output.sceneColor;
             lighting.depth = depth.Value();
             lighting.gbufferA = output.gbufferA;
@@ -6477,6 +6484,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 lighting.gbufferC = output.gbufferC;
                 lighting.screenAmbientOcclusion = screenAo;
                 lighting.screenIndirectIrradiance = viewIrradiance;
+                lighting.screenVoxelSpecular = viewSpecular;
                 lighting.lightData = lightGridOutput.lightDataView;
                 lighting.lightGrid = lightGridOutput.gridView;
                 lighting.shadowAtlas = sampledAtlas;

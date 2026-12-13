@@ -182,6 +182,23 @@ ROCKS_RENDERER_API double TraceVoxelConeLight(const VoxelOpacitySource& source,
                                               Span<const uint8> radiance, const Vec3d& origin,
                                               const Vec3d& direction, Vec3d& light) noexcept;
 
+// 반각 tan을 받는 cone(36.4d절 VC6 — 반사)이다. coneAlpha는 누적 α다.
+ROCKS_RENDERER_API double TraceVoxelConeApertureLight(const VoxelOpacitySource& source,
+                                                      Span<const uint8> radiance,
+                                                      const Vec3d& origin, const Vec3d& direction,
+                                                      double halfAngleTan, Vec3d& light,
+                                                      double& coneAlpha) noexcept;
+
+// 반사 cone 반각 tan(CE lobe 지수 n = 2^(10 × (1 − roughness) + 1)의 반값 각)이다.
+ROCKS_RENDERER_API double VoxelSpecularHalfAngleTan(double roughness) noexcept;
+
+// 반사 cone 하나(36.4d절 VC6): 방향 reflect(−V, N)(V는 viewOrigin 쪽), 원점 position + N × 최소
+// voxel, light = 누적 × specularAmplifier, 돌려주는 값은 누적 α(premultiplied)다.
+ROCKS_RENDERER_API double TraceVoxelSpecular(const VoxelOpacitySource& source,
+                                             Span<const uint8> radiance, const Vec3d& position,
+                                             const Vec3d& normal, const Vec3d& viewOrigin,
+                                             double roughness, Vec3d& light) noexcept;
+
 // voxel 가시도와 확산 irradiance(π × 가중 평균 radiance — 36.4b절 VC4c)다.
 ROCKS_RENDERER_API double TraceVoxelIrradiance(const VoxelOpacitySource& source,
                                                Span<const uint8> radiance, const Vec3d& position,

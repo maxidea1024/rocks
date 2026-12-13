@@ -94,8 +94,10 @@ float VoxelTraceOpacity(uint level, float3 position) {
 
 // cone 하나의 가림(0–1)이다. origin은 법선 쪽으로 최소 voxel 하나 옮긴 시작점이다. light는 radiance 누적(L += (1 − a)·
 // α'·C/α — VOXEL_TRACE_RADIANCE일 때, 36.4b절 VC4c)이다.
-float VoxelTraceConeLight(float3 origin, float3 direction, out float3 light) {
+float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAngleTan, out float3 light,
+                                  out float coneAlpha) {
     light = float3(0.0, 0.0, 0.0);
+    coneAlpha = 0.0;
     const uint levels = VOXEL_TRACE_LEVELS;
     const float v0 = VOXEL_TRACE_MIN_VOXEL;
     const float coneMaxLength = VOXEL_TRACE_CONE_MAX;
@@ -108,7 +110,7 @@ float VoxelTraceConeLight(float3 origin, float3 direction, out float3 light) {
             break;
         }
 
-        const float diameter = max(v0, 2.0 * t * VoxelTraceHalfAngleTan);
+        const float diameter = max(v0, 2.0 * t * halfAngleTan);
         uint level = min(uint(max(0.0, floor(log2(diameter / v0)))), levels - 1u);
         const float3 position = origin + direction * t;
         float sampled = -1.0;
@@ -139,7 +141,19 @@ float VoxelTraceConeLight(float3 origin, float3 direction, out float3 light) {
         t += stride;
     }
 
+    coneAlpha = alpha;
     return min(occlusion, 1.0);
+}
+
+float VoxelTraceConeLight(float3 origin, float3 direction, out float3 light) {
+    float coneAlpha;
+    return VoxelTraceConeApertureLight(origin, direction, VoxelTraceHalfAngleTan, light, coneAlpha);
+}
+
+// 반사 cone 반각 tan이다(36.4d절 VC6 — CE lobe 지수 n = 2^(10 × (1 − roughness) + 1)의 반값 각 acos(0.5^(1/n))).
+float VoxelSpecularHalfAngleTan(float roughness) {
+    const float exponent = exp2(10.0 * (1.0 - saturate(roughness)) + 1.0);
+    return tan(acos(pow(0.5, 1.0 / exponent)));
 }
 
 float VoxelTraceCone(float3 origin, float3 direction) {

@@ -287,7 +287,8 @@ struct VoxelSceneViewReadback {
         : depth(allocator), screen(allocator), atlas(allocator), pageTable(allocator),
           albedo(allocator), normal(allocator), emissive(allocator), radiance(allocator),
           lights(allocator), directDepth(allocator), directGBufferA(allocator),
-          irradiance(allocator), directRadiance(allocator) {
+          irradiance(allocator), directRadiance(allocator), directGBufferB(allocator),
+          specular(allocator) {
     }
 
     rocks::render::RenderView view;
@@ -311,6 +312,10 @@ struct VoxelSceneViewReadback {
     rocks::Array<rocks::uint8> irradiance;
     // 전파가 있을 때 직접 주입 radiance R₀(36.4c절 VC5 — radiance는 마지막 bounce)다.
     rocks::Array<rocks::uint8> directRadiance;
+    // 모드 2 직접광 프레임의 GBuffer B(Deferred — RGBA8, roughness z)와 화면 반사(RGBA16Float
+    // premultiplied — 36.4d절 VC6)다.
+    rocks::Array<rocks::uint8> directGBufferB;
+    rocks::Array<rocks::uint8> specular;
 };
 
 // 장면 V 두 view 자리다([0] Forward+, [1] Deferred).
@@ -807,6 +812,13 @@ void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadba
 
 // 장면 V 확산 GI 합성(36.4b절 VC4c)을 본다: 모드 1 run과 모드 0 run의 직접광 프레임 장면 색 차가 두
 // 경로 모두 irradiance가 있는 픽셀에서만 양수(밝아짐)이고 그런 픽셀이 충분하다.
+// 장면 V 모드 2 반사(36.4d절 VC6)를 본다: Deferred 화면 반사가 CPU 반사 cone(readback 깊이·법선·
+// roughness·radiance)과 허용 안이고 맞은 픽셀이 충분하며, 모드 1 run과 Deferred 장면 색은 반사 α가
+// 있는 픽셀에서만, Forward+ 장면 색은 하나도 다르지 않다.
+void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback& reflections,
+                             const ShadingModelSceneReadback& diffuseOnly,
+                             ShadingModelSceneCheck check) noexcept;
+
 void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadback& withGi,
                                  const ShadingModelSceneReadback& withoutGi,
                                  ShadingModelSceneCheck check) noexcept;

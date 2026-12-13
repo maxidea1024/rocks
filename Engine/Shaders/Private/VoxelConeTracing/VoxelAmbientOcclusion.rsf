@@ -71,6 +71,7 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
     const float deviceZ = voxelSceneDepth.Load(int3(pixel, 0));
     float visibility = 1.0;
     float3 irradiance = float3(0.0, 0.0, 0.0);
+    float4 specular = float4(0.0, 0.0, 0.0, 0.0);
     if (deviceZ > 0.0) {
         const float3 position = VoxelSvPositionToTranslatedWorld(float2(pixel) + 0.5, deviceZ);
         float3 normal;
@@ -83,10 +84,24 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
 
         const float lengthSquared = dot(normal, normal);
         if (lengthSquared > 0.0) {
+            const float3 unitNormal = normal * rsqrt(lengthSquared);
             if (VoxelAmbientOcclusionPass.options.x != 0u) {
-                visibility = VoxelTraceAmbientOcclusionLight(position, normal * rsqrt(lengthSquared), irradiance);
+                visibility = VoxelTraceAmbientOcclusionLight(position, unitNormal, irradiance);
             } else {
-                visibility = VoxelTraceAmbientOcclusion(position, normal * rsqrt(lengthSquared));
+                visibility = VoxelTraceAmbientOcclusion(position, unitNormal);
+            }
+
+            // 반사 cone(36.4d절 VC6 — 모드 2 Deferred): V는 카메라(translated world 원점) 쪽이다.
+            if (VoxelAmbientOcclusionPass.options.y != 0u) {
+                const int2 gbufferBSize = VoxelTextureSize(voxelGBufferB);
+                const float roughness = voxelGBufferB.Load(int3(min(pixel, gbufferBSize - int2(1, 1)), 0)).z;
+                const float3 view = normalize(-position);
+                const float3 reflected = 2.0 * dot(view, unitNormal) * unitNormal - view;
+                float3 light = float3(0.0, 0.0, 0.0);
+                float coneAlpha = 0.0;
+                VoxelTraceConeApertureLight(position + unitNormal * VOXEL_TRACE_MIN_VOXEL, reflected,
+                                            VoxelSpecularHalfAngleTan(roughness), light, coneAlpha);
+                specular = float4(light * VoxelAmbientOcclusionPass.shading.x, coneAlpha);
             }
         }
     }
@@ -94,4 +109,5 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
     const float result = visibility * lerp(1.0, inputOcclusion, VoxelAmbientOcclusionPass.trace.w);
     voxelOcclusionTarget[pixel] = float4(result, 0.0, 0.0, 0.0);
     voxelIrradianceTarget[pixel] = float4(irradiance, 0.0);
+    voxelSpecularTarget[pixel] = specular;
 }

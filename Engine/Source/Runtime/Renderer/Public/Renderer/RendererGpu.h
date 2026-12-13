@@ -265,6 +265,8 @@ struct RendererSceneOutput {
     GraphTexture screenAmbientOcclusion{};
     // 화면 확산 irradiance(36.4b절 VC4c — 시험 readback, VoxelConeTracing 모드 ≥ 1 view만)다.
     GraphTexture screenIndirectIrradiance{};
+    // voxel 반사(36.4d절 VC6 — 시험 readback, 모드 2 Deferred view만)다.
+    GraphTexture screenVoxelSpecular{};
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
@@ -836,8 +838,9 @@ private:
                                           bool deferred, bool prepass,
                                           const SharedConstantBindings& bindings,
                                           GraphTexture depth, GraphTexture gbufferA,
-                                          GraphTexture white, GraphTexture& screen,
-                                          GraphTexture& irradiance) noexcept;
+                                          GraphTexture gbufferB, GraphTexture white,
+                                          GraphTexture& screen, GraphTexture& irradiance,
+                                          GraphTexture& specular) noexcept;
     // view 상태의 페이지 표 모든 brick에 직접광을 주입한다(36.4b절 VC4b — 매 프레임, radiance atlas
     // export·직전 것 retire). brick이 없으면 아무것도 하지 않는다.
     Result<void> AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,
@@ -1207,6 +1210,7 @@ private:
     VoxelInjectShaders voxelInject_;
     bool voxelInjectOpen_ = false;
     bool voxelBounceMissingReported_ = false;
+    bool voxelForwardSpecularReported_ = false;
     uint32 voxelInjectBindFailures_ = 0;
     uint32 voxelGatherBindFailures_ = 0;
     bool voxelMaterialMissingReported_ = false;

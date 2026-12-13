@@ -564,8 +564,8 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
 Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers, const RenderViewResult& view,
     bool deferred, bool prepass, const SharedConstantBindings& bindings, GraphTexture depth,
-    GraphTexture gbufferA, GraphTexture white, GraphTexture& screen,
-    GraphTexture& irradiance) noexcept {
+    GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture white, GraphTexture& screen,
+    GraphTexture& irradiance, GraphTexture& specular) noexcept {
     if (!RequestsVoxelConeTracing(view, renderer_->GetIndirectLightingCaps())) {
         return Result<void>::Success();
     }
@@ -614,6 +614,16 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     // 모드 ≥ 1이면 radiance를 추적해 화면 irradiance를 쓴다(36.4b절 VC4c).
     inputs.radiance = state->frameRadiance;
     inputs.traceRadiance = state->settings.integrationMode >= 1 && !state->frameRadiance.IsNull();
+    // 반사 cone(36.4d절 VC6)은 모드 2 Deferred만이다(Forward+는 VC7 — base pass 안 추적).
+    constexpr uint32 SpecularIntegrationMode = 2;
+    inputs.traceSpecular = deferred && state->settings.integrationMode >= SpecularIntegrationMode;
+    inputs.gbufferB = deferred ? gbufferB : GraphTexture{};
+    if (!deferred && state->settings.integrationMode >= SpecularIntegrationMode &&
+        !voxelForwardSpecularReported_) {
+        voxelForwardSpecularReported_ = true;
+        Log::Info(LogRenderer, "Voxel cone tracing reflections (integration mode 2) are drawn in "
+                               "Deferred views only for now; Forward+ views use mode 1");
+    }
     inputs.clipmap = &state->clipmap;
     inputs.settings = state->settings;
     inputs.cameraLocation = view.view.cameraLocation;
@@ -631,6 +641,10 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     screen = output.Value().occlusion;
     if (inputs.traceRadiance) {
         irradiance = output.Value().irradiance;
+    }
+
+    if (inputs.traceSpecular && inputs.traceRadiance) {
+        specular = output.Value().specular;
     }
 
     return Result<void>::Success();

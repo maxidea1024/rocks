@@ -222,6 +222,9 @@ struct VoxelAmbientOcclusionInputs {
     // radiance atlas(36.4b절 VC4c — null이거나 traceRadiance가 거짓이면 irradiance는 0)다.
     GraphTexture radiance;
     bool traceRadiance = false;
+    // 반사 cone(36.4d절 VC6 — Deferred 모드 2: GBuffer B roughness)이다.
+    GraphTexture gbufferB;
+    bool traceSpecular = false;
     // clipmap(창 원점)과 설정, view 카메라 위치(translated world 원점)다.
     const VoxelClipmap* clipmap = nullptr;
     VoxelConeTracingSettings settings;
@@ -254,6 +257,8 @@ OpenVoxelAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
 struct VoxelAmbientOcclusionOutputs {
     GraphTexture occlusion;
     GraphTexture irradiance;
+    // 화면 반사(RGBA16Float premultiplied — 36.4d절 VC6, 추적하지 않으면 0)다.
+    GraphTexture specular;
 };
 
 // 화면 irradiance 자리의 1×1 검은 텍스처(RGBA16Float — VoxelConeTracing 모드 ≥ 1이 아닌 view, 투명·

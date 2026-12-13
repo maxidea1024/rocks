@@ -380,7 +380,39 @@ double TraceVoxelCone(const VoxelOpacitySource& source, const Vec3d& origin,
 
 double TraceVoxelConeLight(const VoxelOpacitySource& source, Span<const uint8> radiance,
                            const Vec3d& origin, const Vec3d& direction, Vec3d& light) noexcept {
+    double coneAlpha = 0.0;
+    return TraceVoxelConeApertureLight(source, radiance, origin, direction, VoxelConeHalfAngleTan,
+                                       light, coneAlpha);
+}
+
+double VoxelSpecularHalfAngleTan(double roughness) noexcept {
+    const double clamped = math::Min(math::Max(roughness, 0.0), 1.0);
+    const double exponent = platform::PlatformMath::Pow(2.0, 10.0 * (1.0 - clamped) + 1.0);
+    const double angle =
+        platform::PlatformMath::Acos(platform::PlatformMath::Pow(0.5, 1.0 / exponent));
+    return platform::PlatformMath::Tan(angle);
+}
+
+double TraceVoxelSpecular(const VoxelOpacitySource& source, Span<const uint8> radiance,
+                          const Vec3d& position, const Vec3d& normal, const Vec3d& viewOrigin,
+                          double roughness, Vec3d& light) noexcept {
+    const Vec3d toView = viewOrigin - position;
+    const double length = toView.Length();
+    const Vec3d view = length > 0.0 ? toView * (1.0 / length) : normal;
+    const Vec3d reflected = normal * (2.0 * Dot(view, normal)) - view;
+    double coneAlpha = 0.0;
+    (void)TraceVoxelConeApertureLight(
+        source, radiance, position + normal * static_cast<double>(source.settings.minVoxelSize),
+        reflected, VoxelSpecularHalfAngleTan(roughness), light, coneAlpha);
+    light = light * static_cast<double>(source.settings.specularAmplifier);
+    return coneAlpha;
+}
+
+double TraceVoxelConeApertureLight(const VoxelOpacitySource& source, Span<const uint8> radiance,
+                                   const Vec3d& origin, const Vec3d& direction, double halfAngleTan,
+                                   Vec3d& light, double& coneAlpha) noexcept {
     light = Vec3d(0.0, 0.0, 0.0);
+    coneAlpha = 0.0;
     const VoxelConeTracingSettings& settings = source.settings;
     const double v0 = settings.minVoxelSize;
     double t = v0;
@@ -391,7 +423,7 @@ double TraceVoxelConeLight(const VoxelOpacitySource& source, Span<const uint8> r
             break;
         }
 
-        const double diameter = math::Max(v0, 2.0 * t * VoxelConeHalfAngleTan);
+        const double diameter = math::Max(v0, 2.0 * t * halfAngleTan);
         uint32 level = static_cast<uint32>(math::Max(
             0.0, platform::PlatformMath::Floor(platform::PlatformMath::Log2(diameter / v0))));
         level = math::Min(level, settings.levels - 1);
@@ -426,6 +458,7 @@ double TraceVoxelConeLight(const VoxelOpacitySource& source, Span<const uint8> r
         t += stride;
     }
 
+    coneAlpha = alpha;
     return math::Min(occlusion, 1.0);
 }
 

@@ -590,6 +590,139 @@ void CheckVoxelBounce(const char* label, const ShadingModelSceneReadback& run,
 
 } // namespace
 
+void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback& reflections,
+                             const ShadingModelSceneReadback& diffuseOnly,
+                             ShadingModelSceneCheck check) noexcept {
+    const VoxelSceneViewReadback& voxel = reflections.voxel[VoxelSceneDeferredPath];
+    const rocks::IntVec2 size = reflections.size;
+    const rocks::usize pixels = static_cast<rocks::usize>(size.x) * size.y;
+    const rocks::usize colorBytes = pixels * 4 * sizeof(rocks::uint16);
+    const bool ready =
+        voxel.specular.Size() == pixels * 8 && voxel.directGBufferB.Size() == pixels * 4 &&
+        voxel.directGBufferA.Size() == pixels * 4 &&
+        voxel.directDepth.Size() == pixels * sizeof(float) && !voxel.radiance.IsEmpty() &&
+        reflections.directDeferred.Size() == colorBytes &&
+        diffuseOnly.directDeferred.Size() == colorBytes &&
+        reflections.directForward.Size() == colorBytes &&
+        diffuseOnly.directForward.Size() == colorBytes;
+    check(ready, "scene V reflection frames read back");
+    if (!ready) {
+        return;
+    }
+
+    const rocks::render::VoxelOpacitySource source{
+        reflections.voxelSettings, voxel.pageTable.View(), voxel.atlas.View(),
+        rocks::Span<const rocks::IntVec3>(voxel.origins, reflections.voxelSettings.levels)};
+    const rocks::render::RenderView& view = voxel.view;
+    rocks::uint32 compared = 0;
+    rocks::uint32 mismatches = 0;
+    rocks::uint32 hit = 0;
+    double largest = 0.0;
+    double brightest = 0.0;
+    rocks::Array<double> references(voxel.specular.GetAllocator());
+    if (!references.TryResize(pixels * 4)) {
+        check(false, "scene V reflection reference allocates");
+        return;
+    }
+
+    for (rocks::usize pixel = 0; pixel < pixels * 4; ++pixel) {
+        references[pixel] = 0.0;
+    }
+
+    for (rocks::int32 y = view.viewRectMin.y; y < view.viewRectMin.y + view.renderSize.y; ++y) {
+        for (rocks::int32 x = view.viewRectMin.x; x < view.viewRectMin.x + view.renderSize.x; ++x) {
+            const rocks::usize pixel = static_cast<rocks::usize>(y) * size.x + x;
+            const double deviceZ = VoxelSceneDepthAt(voxel.directDepth, pixel);
+            if (!(deviceZ > 0.0)) {
+                continue;
+            }
+
+            const rocks::Vec3d normal = VoxelSceneGBufferNormal(voxel.directGBufferA, pixel);
+            const double lengthSquared = normal.LengthSquared();
+            if (!(lengthSquared > 0.0)) {
+                continue;
+            }
+
+            const double roughness = voxel.directGBufferB[pixel * 4 + 2] / 255.0;
+            const rocks::Vec3d world =
+                VoxelSceneTranslated(view, x + 0.5, y + 0.5, deviceZ) + view.cameraLocation;
+            rocks::Vec3d light;
+            const double alpha =
+                rocks::render::TraceVoxelSpecular(source, voxel.radiance.View(), world,
+                                                  normal * (1.0 / rocks::math::Sqrt(lengthSquared)),
+                                                  view.cameraLocation, roughness, light);
+            references[pixel * 4] = light.x;
+            references[pixel * 4 + 1] = light.y;
+            references[pixel * 4 + 2] = light.z;
+            references[pixel * 4 + 3] = alpha;
+            brightest = rocks::math::Max(
+                brightest, rocks::math::Max(light.x, rocks::math::Max(light.y, light.z)));
+        }
+    }
+
+    for (rocks::usize pixel = 0; pixel < pixels; ++pixel) {
+        bool same = true;
+        for (int channel = 0; channel < 4; ++channel) {
+            const double gpu = VoxelSceneHalfAt(voxel.specular, pixel * 4 + channel);
+            const double expected = references[pixel * 4 + channel];
+            const double scale = channel == 3 ? 1.0 : brightest;
+            const double error = rocks::math::Abs(gpu - expected);
+            largest = rocks::math::Max(largest, channel == 3 ? 0.0 : error);
+            same = same && error <= VoxelSceneIrradianceAbsoluteFraction * scale +
+                                        VoxelSceneIrradianceRelative * rocks::math::Abs(expected);
+        }
+
+        ++compared;
+        hit +=
+            VoxelSceneHalfAt(voxel.specular, pixel * 4 + 3) > VoxelSceneIrradianceVisible ? 1u : 0u;
+        if (!same) {
+            if (mismatches < VoxelScenePrinted) {
+                printf("    %s scene V reflection pixel %u: gpu (%.4f, %.4f, %.4f, %.4f) expected "
+                       "(%.4f, %.4f, %.4f, %.4f)\n",
+                       label, static_cast<unsigned>(pixel),
+                       VoxelSceneHalfAt(voxel.specular, pixel * 4),
+                       VoxelSceneHalfAt(voxel.specular, pixel * 4 + 1),
+                       VoxelSceneHalfAt(voxel.specular, pixel * 4 + 2),
+                       VoxelSceneHalfAt(voxel.specular, pixel * 4 + 3), references[pixel * 4],
+                       references[pixel * 4 + 1], references[pixel * 4 + 2],
+                       references[pixel * 4 + 3]);
+            }
+
+            ++mismatches;
+        }
+    }
+
+    // 합성: Deferred는 반사 α가 있는 픽셀만, Forward+는 하나도 다르지 않다.
+    rocks::uint32 changed = 0;
+    rocks::uint32 strayChange = 0;
+    for (rocks::usize pixel = 0; pixel < pixels; ++pixel) {
+        bool differs = false;
+        for (int channel = 0; channel < 3; ++channel) {
+            differs =
+                differs ||
+                rocks::math::Abs(
+                    VoxelSceneHalfAt(reflections.directDeferred, pixel * 4 + channel) -
+                    VoxelSceneHalfAt(diffuseOnly.directDeferred, pixel * 4 + channel)) > 1.0e-3;
+        }
+
+        changed += differs ? 1u : 0u;
+        strayChange +=
+            differs && !(VoxelSceneHalfAt(voxel.specular, pixel * 4 + 3) > 0.0) ? 1u : 0u;
+    }
+
+    const bool forwardSame =
+        memcmp(reflections.directForward.Data(), diffuseOnly.directForward.Data(), colorBytes) == 0;
+    printf("    %s scene V reflection: compared %u, hit %u, mismatches %u, largest %.4f "
+           "(brightest %.4f), Deferred changed %u (without reflection %u), Forward+ same %s\n",
+           label, compared, hit, mismatches, largest, brightest, changed, strayChange,
+           forwardSame ? "yes" : "no");
+    check(mismatches <= static_cast<rocks::uint32>(compared * VoxelSceneIrradianceMismatchFraction),
+          "scene V reflection matches the CPU reflection cone reference");
+    check(hit >= VoxelSceneMinIrradiancePixels, "scene V reflection cones hit enough pixels");
+    check(changed > 0 && strayChange == 0 && forwardSame,
+          "scene V reflections change only Deferred pixels with a reflection hit");
+}
+
 void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadback& withGi,
                                  const ShadingModelSceneReadback& withoutGi,
                                  ShadingModelSceneCheck check) noexcept {

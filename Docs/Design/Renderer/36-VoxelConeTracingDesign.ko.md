@@ -152,3 +152,10 @@
 - **CPU**: `BounceVoxelRadianceReference`(원점 = voxel 중심 + 법선 × 그 단계 voxel 크기 — 모으기 함수의 최소 voxel 이동을 빼서 맞춘다).
 - **렌더러**: `AddVoxelInjection`이 주입 뒤 `bounces − 1`번 전파(ping-pong — `VoxelInjectInputs::directRadiance`·`previousRadiance`), 마지막 radiance를 화면이 모으고 직접 주입 R₀도 export한다(`directRadianceAtlas`). 전파 셰이더가 없으면 Error 한 번 뒤 전파 없이 그린다.
 - **시험**: 장면 V(모드 1, bounces 2): 주입 대조는 R₀ readback으로(어긋남 0), 전파 R₁은 CPU 참조와 5210 voxel 어긋남 0(최대 0.0019), 더해진 voxel 4061(Vulkan 4062), 어두워진 채널 0. 화면 irradiance(R₁을 모음 — 가장 밝은 값 약 3.99)·합성 대조 그대로 어긋남 0. D3D12·D3D11·OpenGL ES·Vulkan software PASS.
+
+**VC6(2026-12-13, 개정 314).**
+
+- **셰이더**: `VoxelConeTrace.rsh`에 반각을 받는 `VoxelTraceConeApertureLight`(누적 α도 돌려준다)·`VoxelSpecularHalfAngleTan`, voxel AO CS가 `options.y`(모드 2 Deferred)면 GBuffer B roughness로 반사 cone을 추적해 `voxelSpecularTarget`(RGBA16Float premultiplied — rgb × `shading.x` specularAmplifier, a = 누적 α)을 쓴다(루트 상수 80 byte). Deferred `ReflectionEnvironmentPixel`이 SSR 뒤 층으로 얹는다(`DeferredLightingParameters::screenVoxelSpecular`).
+- **CPU**: `TraceVoxelConeApertureLight`·`VoxelSpecularHalfAngleTan`·`TraceVoxelSpecular`.
+- **렌더러**: `VoxelAmbientOcclusionOutputs::specular`, `AddVoxelAmbientOcclusion`이 Deferred 모드 2면 GBuffer B로 반사를 추적하고 view 루프가 `DeferredLightingInputs::screenVoxelSpecular`에 묶는다(기본 α 0 검은 1×1). Forward+ 모드 2는 Info 한 번 뒤 모드 1과 같다(VC7). `RendererSceneOutput::screenVoxelSpecular`.
+- **시험**: 장면 V 모드 2 run(셋째): Deferred 화면 반사가 CPU 반사 cone과 65536 픽셀 어긋남 0(최대 0.0009–0.0046), 반사가 맞은 픽셀 6070(OpenGL ES 8115 — Subsurface 바닥을 GBuffer D 제약으로 그리지 않아 그 자리가 다른 면, Vulkan 6016), 모드 1 run과 Deferred 장면 색은 반사 α가 있는 픽셀만 다르고(5095, OpenGL ES 2913, Vulkan 5008 — 반사 없이 바뀐 픽셀 0) Forward+ 장면 색은 byte 같다. D3D12·D3D11·OpenGL ES·Vulkan software PASS.

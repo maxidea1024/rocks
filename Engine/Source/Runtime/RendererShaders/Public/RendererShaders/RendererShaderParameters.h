@@ -537,6 +537,9 @@ struct alignas(16) DeferredLightingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
     // screen-space 반사(34.2절 RS10b — 반사 합성 PS만 읽는다, 없으면 1×1 0)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> screenSpaceReflections;
+    // voxel 반사(36.4d절 VC6 — RGBA16Float premultiplied, 모드 2가 아니면 1×1 0)다. 반사 합성 PS가
+    // SSR 뒤 층으로 얹는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> screenVoxelSpecular;
     ForwardLightResources forwardLight;
 };
 
@@ -1112,8 +1115,11 @@ struct alignas(16) VoxelAmbientOcclusionConstants {
     shader::ShaderFloat4 trace;
     // view 사각형(최소 x, 최소 y, 크기 x, 크기 y — 픽셀)이다.
     shader::ShaderUint4 viewRect;
-    // (radiance 누적 — 1이면 화면 irradiance도 쓴다(모드 ≥ 1, 36.4b절 VC4c), 0, 0, 0)이다.
+    // (radiance 누적 — 1이면 화면 irradiance도 쓴다(모드 ≥ 1, 36.4b절 VC4c), 반사 cone — 1이면
+    // 화면 반사도 쓴다(모드 2 Deferred, 36.4d절 VC6), 0, 0)이다.
     shader::ShaderUint4 options;
+    // (specularAmplifier, 0, 0, 0)이다(36.4d절 VC6).
+    shader::ShaderFloat4 shading;
 };
 
 // VoxelConeTracing voxel AO CS의 자원이다(36.4a절 VC3b): 장면 깊이·GBuffer A(Forward+는 흰 1×1),
@@ -1137,6 +1143,12 @@ struct alignas(16) VoxelAmbientOcclusionParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         voxelIrradianceTarget;
+    // GBuffer B(roughness — Deferred, Forward+는 흰 1×1)와 화면 반사(RGBA16Float premultiplied —
+    // 36.4d절 VC6)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelGBufferB;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        voxelSpecularTarget;
 };
 
 // SSR 시간 필터 상수다(Renderer 34.2절 RS10c — UE ETAAPassConfig::ScreenSpaceReflections, 128 byte
