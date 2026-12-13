@@ -252,27 +252,49 @@ def station():
                 g.box((x, side * 1.09, z), (0.32, 0.05, 0.025), rubber)
     rail(g, (-5, -1.28), (5, -1.28), 0.05)
     g.finish()
-    for side, name in [(-1, "West"), (1, "East")]:
+    side = -1
+    g = Batch("SM_ShutterWest")
+    g.box((side * 4.1, 0, 8.4), (8.2, 0.51, 16.4), iron)
+    for i in range(4):
+        for j in range(8):
+            x, z = side * (1.03 + i * 2.04), 1.26 + j * 2.04
+            for face in (-1, 1):
+                g.box((x, face * 0.286, z), (2.01, 0.065, 2.01), iron)
+                for k in (-0.84, 0.84):
+                    g.tube(
+                        (x + k, face * 0.31, z + 0.85),
+                        (x + k, face * 0.358, z + 0.85),
+                        0.056,
+                        steel,
+                        6,
+                    )
+    for face in (-1, 1):
+        g.box((side * 0.12, face * 0.37, 8.4), (0.23, 0.17, 16.4), steel)
+        g.box((side * 0.29, face * 0.34, 8.4), (0.085, 0.06, 16.4), gold)
+        for h in (4.3, 8.4, 12.5):
+            g.box((side * 4.1, face * 0.36, h), (8, 0.18, 0.19), rubber)
+    g.finish(0.009)
+
+    # 동쪽은 통행구 앞의 3m 벽체 안에서 세 장이 서로 다른 레일을 따라 포개진다.
+    width = 8.2 / 3
+    for index, name in enumerate(("East", "Middle", "Outer")):
         g = Batch("SM_Shutter" + name)
-        g.box((side * 4.1, 0, 8.4), (8.2, 0.51, 16.4), iron)
-        for i in range(4):
-            for j in range(8):
-                x, z = side * (1.03 + i * 2.04), 1.26 + j * 2.04
-                for face in (-1, 1):
-                    g.box((x, face * 0.286, z), (2.01, 0.065, 2.01), iron)
-                    for k in (-0.84, 0.84):
-                        g.tube(
-                            (x + k, face * 0.31, z + 0.85),
-                            (x + k, face * 0.358, z + 0.85),
-                            0.056,
-                            steel,
-                            6,
-                        )
+        center = width * (index + 0.5)
+        depth = (1 - index) * 0.40
+        g.box((center, depth, 8.4), (width, 0.16, 16.4), iron)
         for face in (-1, 1):
-            g.box((side * 0.12, face * 0.37, 8.4), (0.23, 0.17, 16.4), steel)
-            g.box((side * 0.29, face * 0.34, 8.4), (0.085, 0.06, 16.4), gold)
-            for h in (4.3, 8.4, 12.5):
-                g.box((side * 4.1, face * 0.36, h), (8, 0.18, 0.19), rubber)
+            for j in range(8):
+                z = 1.26 + j * 2.04
+                g.box((center, depth + face * 0.1, z), (width - 0.04, 0.045, 2.01), iron)
+                for edge in (-1, 1):
+                    x = center + edge * (width / 2 - 0.18)
+                    g.tube((x, depth + face * 0.12, z + 0.85),
+                           (x, depth + face * 0.16, z + 0.85), 0.056, steel, 6)
+            for z in (4.3, 8.4, 12.5):
+                g.box((center, depth + face * 0.15, z), (width, 0.06, 0.19), rubber)
+            if index == 0:
+                g.box((0.12, depth + face * 0.14, 8.4), (0.23, 0.08, 16.4), steel)
+                g.box((0.29, depth + face * 0.13, 8.4), (0.085, 0.06, 16.4), gold)
         g.finish(0.009)
 
 
