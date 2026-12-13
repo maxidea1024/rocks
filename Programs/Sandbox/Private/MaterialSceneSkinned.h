@@ -36,7 +36,11 @@ enum class SkinnedSceneMode : rocks::uint8 {
     // pose(velocity)다.
     GpuMorph,
     CpuMorph,
-    GpuMorphChange
+    GpuMorphChange,
+    // 투명 run(38.5d절 RS12d3): 기둥 section 머티리얼이 M_Translucent인 GPU skinning(결정 pose)과
+    // CPU skin 정적 메시다.
+    GpuTranslucent,
+    CpuTranslucent
 };
 
 // morph 수와 결정·이전 가중치다(38.5c절 RS12c — morph A 가운데 고리 부풂, B 윗면 y 이동).
@@ -146,6 +150,12 @@ void CheckSkinnedScene(const char* label, const SkinnedSceneReadback& gpu,
 // 점의 UV가 참조다(moving이 거짓이면 표지). 기둥이 아닌 픽셀은 표지다. 경계(이웃 8 픽셀의 기둥
 // 여부가 다름)는 뺀다. columnOrigin은 기둥 인스턴스 위치(world)다. 오류: 기하 할당 실패면 check
 // 실패.
+// 투명 run 쌍을 대조한다(38.5d절 RS12d3): 두 경로 장면 색이 허용 안(경계 비율 상한)이고, 같은
+// pose의 불투명 GPU run(opaque)과 색이 다른 픽셀(투명 기둥이 그려진 자리)이 하한 이상이다.
+void CheckSkinnedTranslucent(const char* label, const SkinnedSceneReadback& gpu,
+                             const SkinnedSceneReadback& cpu, const SkinnedSceneReadback& opaque,
+                             SkinnedSceneCheck check) noexcept;
+
 // morph면 현재·이전 정점에 결정·이전 morph 가중치를 더한다(38.5c절 RS12c).
 void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
                           rocks::uint32 influences, double frontSign,

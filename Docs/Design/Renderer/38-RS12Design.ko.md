@@ -184,7 +184,15 @@
   - 서브시스템은 공통 값(변환·플래그)을 `With<MeshComponent>`로 읽고, 메시 키·section 머티리얼은 종류별 `With`로 읽는다(generic lambda 하나). Live skinned 프리미티브의 `RenderLod`가 메시 키 LOD와 다르면 `RestartPrimitive`(제거 쌓기·자원 놓기·대기)다.
   - pose는 `BuildSkinPose`가 싣는다. 조건은 새 skinning frame, 같은 LOD 배치, 본 수 = 메시 boneCount, 가중치 수 = 메시 morph 수다. `SkinningMatrix`→`RenderSkinBone`은 배치가 같아 복사한다(static_assert). 받아들여진 frame만 기억한다.
   - 시험: `WorldIntegration_RenderSceneSendsSkinnedPoses`. 가짜 자원은 skinned 키에 LOD 기술(본 2, morph LOD + 1)을 주고, 시험 skinned 자산 도구(`SkinnedAssets`)는 시험 묶음 타입 템플릿이 됐다.
-- **RS12d3 세부는 그 단계 전에 덧붙인다.**
+- **RS12d3 세부(개정 330).**
+  - **투명 skinned 대조.**
+    - TestContent `M_Translucent`(Unlit 투명, emissive 0.9·0.2·0.1, opacity 0.35)의 사용 대상에 `SkinnedMesh`를 더한다(`usage.vertexInputs` — 그 퍼뮤테이션을 쿠킹한다, 기존 시험은 그대로).
+    - 장면 W에 투명 run 쌍을 더한다. 기둥 section 머티리얼이 `M_Translucent`이고, GPU skinning(결정 pose)과 CPU skin 정적 메시를 그린다.
+    - 투명은 깊이를 쓰지 않으므로 두 경로 장면 색만 대조한다(허용·경계 비율 상한은 불투명과 같다).
+    - 공허 방지: 같은 pose의 불투명 GPU run과 색이 다른 픽셀(투명 기둥이 실제로 그려진 자리)이 하한(300) 이상이다.
+  - **Sandbox 컴포넌트 경로 run은 미룬다.** TestContent에 쿠킹 skeletal 메시 자산이 없다(가져오기·쿠킹 경로는 메시 세션 몫이고 시연 자산은 최종 화면 단계에서 정한다). 컴포넌트 → 렌더러 경로는 RS12d2 단위 시험(메시 키·인스턴스 kind·pose 전송·LOD 재추가)과 RS12a–c 장면 W(같은 렌더러 API)로 덮는다.
+  - **구현 기록(개정 331).** 머티리얼 원문의 목록 값은 쉼표 목록 텍스트(`"usage.vertexInputs": "StaticMesh,SkinnedMesh"`)다. JSON 배열은 값 텍스트가 아니라 거부되고, 괄호는 이름에 들어가 등록되지 않은 정점 입력이 된다. 결과: 네 형식 모두 투명 기둥 픽셀 967, 두 경로 색 어긋남 0.
+  - **RS12 끝.** 남은 후속: 조각 view(skin 레코드 넘침 — RS12d 측정 뒤), skin cache(compute), 컴포넌트 경로 시연(최종 화면).
 
 #### 38.5e 이후
 
