@@ -1,18 +1,24 @@
-// 볼륨 안개 CS 셋이다(엔진 셰이더 타입 VolumetricFogMaterialSetupCompute·VolumetricFogLightScatteringCompute·
-// VolumetricFogFinalIntegrationCompute — Docs/Design/Renderer 40.5b절 VF2, UE VolumetricFog.usf MaterialSetupCS·
-// LightScatteringCS·FinalIntegrationCS). froxel 격자는 공유 slot Fog의 volumetricFog* 칸이다.
+// 볼륨 안개 CS 넷이다(엔진 셰이더 타입 VolumetricFogConservativeDepthCompute·VolumetricFogMaterialSetupCompute·
+// VolumetricFogLightScatteringCompute·VolumetricFogFinalIntegrationCompute — Docs/Design/Renderer 40.5b·40.5c절
+// VF2·VF3, UE GenerateConservativeDepth.usf·VolumetricFog.usf MaterialSetupCS·LightScatteringCS·FinalIntegrationCS).
+// froxel 격자는 공유 slot Fog의 volumetricFog* 칸이다.
+//   0. ConservativeDepth(8×8): 셀 화면 사각형(반 셀 여유)의 가장 먼 장치 깊이(보수 깊이 켬일 때만).
 //   1. MaterialSetup(4³): froxel 중심 world 높이의 height fog 매질 — 밀도 Σ 밀도ᵢ·2^(−falloffᵢ·(z − 높이ᵢ)) × 0.5,
 //      소멸 = 밀도 × 소멸 배율, 산란 = albedo × 소멸, 발광은 상수다(VBufferA = (산란, 소멸), VBufferB = 발광).
 //   2. LightScattering(4³): directional 전부 + froxel의 light grid 셀 local 광원의 색 × volumetric 배율 × 감쇠(역제곱은
 //      froxel 반경 bias) × 그림자(볼륨 그림자 광원만 — 그림자 atlas) × HG 위상, sky SH(−g·V) × sky 배율. 출력은
 //      (preExposure·(산란광 × 산란 + 발광), 소멸)이다.
 //   3. FinalIntegration(8×8): 열마다 Z 순서로 에너지 보존 적분(Frostbite)한다 — (내산란, 투과율).
-// UE와 다른 점: 그림자 있는 local 광원은 따로 주입하지 않고 셀 루프에서 그림자를 바로 곱한다(40.2절), jitter·시간
-// 재투영·conservative depth는 VF3, 광원 함수는 VF4, sky 가림(DFAO)·정적 GI 볼륨은 없다.
+//   LightScattering은 보수 깊이 뒤 셀을 0으로 두고, 지난 프레임 산란을 재투영해 섞으며(history 가중치), history가
+//   없는 셀은 Halton jitter 표본 여럿(supersample)의 평균이다(40.5c절 VF3).
+// UE와 다른 점: 그림자 있는 local 광원은 따로 주입하지 않고 셀 루프에서 그림자를 바로 곱한다(40.2절), 보수 깊이는
+// HZB 대신 장면 깊이를 직접 읽는다(40.5c절), 광원 함수는 VF4, sky 가림(DFAO)·정적 GI 볼륨은 없다.
 
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricFogParameters.rsh"
 #include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+#include "/Engine/Private/Common/DeviceDepth.rsh"
+#include "/Engine/Private/Math/LowDiscrepancy.rsh"
 
 #define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
 #define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
@@ -37,17 +43,66 @@
 static const float VolumetricFogHeightFogMatchFactor = 0.5;
 static const float VolumetricFogMinExtinction = 0.00001;
 static const float VolumetricFogInvFourPi = 1.0 / (4.0 * 3.14159265358979);
+// 시간 표지 bit(C++ VolumetricFogFlag* — RendererShaderParameters.h)·jitter frame 순환(UE FrameNumber & 1023)·history
+// 거부 문턱(UE HistoryAlpha < .001)이다(40.5c절 VF3).
+static const uint VolumetricFogFlagJitterBit = 1u;
+static const uint VolumetricFogFlagTemporalBit = 2u;
+static const uint VolumetricFogFlagConservativeDepthBit = 4u;
+static const uint VolumetricFogFlagPrevConservativeDepthBit = 8u;
+static const uint VolumetricFogJitterFrameMask = 1023u;
+static const float VolumetricFogHistoryMissAlpha = 0.001;
 
-// froxel의 translated world 위치다(xy는 cell + 0.5, slice는 cell.z + sliceOffset — UE
-// ComputeCellTranslatedWorldPosition, view 사각형 기준 픽셀 → NDC, 깊이 → device Z).
-float3 VolumetricFogCellPosition(uint3 cell, float sliceOffset, out float viewDepth) {
-    const float2 pixel = (float2(cell.xy) + 0.5) * float(volumetricFogGridSize.w);
+// froxel 안 위치 offset(셀 단위 0–1)의 translated world 위치다(UE ComputeCellTranslatedWorldPosition — view 사각형
+// 기준 픽셀 → NDC, 깊이 → device Z, jitter 없는 clip → translated world 40.5c절).
+float3 VolumetricFogCellPositionAt(uint3 cell, float3 offset, out float viewDepth) {
+    const float2 pixel = (float2(cell.xy) + offset.xy) * float(volumetricFogGridSize.w);
     const float2 uv = pixel * invRenderSize;
     const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    viewDepth = VolumetricFogDepthFromSlice(float(cell.z) + sliceOffset);
+    viewDepth = VolumetricFogDepthFromSlice(max(float(cell.z) + offset.z, 0.0));
     const float4 clip = mul(float4(0.0, 0.0, viewDepth, 1.0), viewToClip);
-    const float4 position = mul(float4(ndc, clip.z / clip.w, 1.0), clipToTranslatedWorld);
+    const float4 position = mul(float4(ndc, clip.z / clip.w, 1.0), volumetricFogClipToTranslatedWorld);
     return position.xyz / position.w;
+}
+
+// xy는 셀 중심, slice는 cell.z + sliceOffset이다.
+float3 VolumetricFogCellPosition(uint3 cell, float sliceOffset, out float viewDepth) {
+    return VolumetricFogCellPositionAt(cell, float3(0.5, 0.5, sliceOffset), viewDepth);
+}
+
+// 표본 sampleIndex의 셀 안 위치다(UE VolumetricFogTemporalRandom — jitter면 Halton((frame − i) & 1023, 2·3·5), CPU 짝
+// VolumetricFogJitterOffset).
+float3 VolumetricFogJitterOffset(uint sampleIndex) {
+    if ((volumetricFogTemporal.z & VolumetricFogFlagJitterBit) == 0u) {
+        return float3(0.5, 0.5, 0.5);
+    }
+
+    const uint index = (volumetricFogTemporal.x - sampleIndex) & VolumetricFogJitterFrameMask;
+    return float3(Halton2(index), Halton3(index), Halton5(index));
+}
+
+// 장면 깊이 texel(view 사각형 안으로 자름)의 view 깊이다.
+float VolumetricFogSceneViewDepth(float2 pixel) {
+    const int2 texel = int2(clamp(pixel, float2(0.0, 0.0), renderSize - 1.0) + viewRectMin);
+    return ConvertFromDeviceZ(sceneDepth.Load(int3(texel, 0)));
+}
+
+// 표본이 장면 깊이 slice − offset보다 뒤이고 그 차가 문턱 안이면 앞으로 당긴다(UE ApplyDepthConstraintsToOffset —
+// 벽을 넘어 새는 빛을 줄인다). offset이 음수면 끈다.
+void VolumetricFogApplyDepthConstraint(uint3 cell, inout float3 offset) {
+    const float centerOffset = volumetricFogHistory.z;
+    if (centerOffset < 0.0) {
+        return;
+    }
+
+    float unused;
+    const float3 position = VolumetricFogCellPositionAt(cell, offset, unused);
+    const float4 clip = mul(float4(position, 1.0), translatedWorldToClip);
+    const float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
+    const float depthSlice = VolumetricFogSliceFromDepth(VolumetricFogSceneViewDepth(uv * renderSize)) - centerOffset;
+    const float delta = depthSlice - (float(cell.z) + offset.z);
+    if (delta < 0.0 && -delta < volumetricFogHistory.w) {
+        offset.z += delta;
+    }
 }
 
 bool VolumetricFogInGrid(uint3 cell) {
@@ -60,8 +115,10 @@ void VolumetricFogMaterialSetupCompute(uint3 cell : SV_DispatchThreadID) {
         return;
     }
 
+    float3 offset = float3(0.5, 0.5, 0.5);
+    VolumetricFogApplyDepthConstraint(cell, offset);
     float viewDepth;
-    const float3 position = VolumetricFogCellPosition(cell, 0.5, viewDepth);
+    const float3 position = VolumetricFogCellPositionAt(cell, offset, viewDepth);
     const float worldZ = position.z + fogDistances.z;
     const float density =
         exponentialFogParameters3.x * exp2(-exponentialFogParameters.y * (worldZ - exponentialFogParameters3.y)) +
@@ -78,19 +135,9 @@ float VolumetricFogPhase(float g, float cosTheta) {
     return numerator * VolumetricFogInvFourPi / pow(max(denominator, 1.0e-6), 1.5);
 }
 
-[numthreads(4, 4, 4)]
-void VolumetricFogLightScatteringCompute(uint3 cell : SV_DispatchThreadID) {
-    if (!VolumetricFogInGrid(cell)) {
-        return;
-    }
-
-    float viewDepth;
-    const float3 P = VolumetricFogCellPosition(cell, 0.5, viewDepth);
-    float neighborDepth;
-    const float3 neighbor = VolumetricFogCellPosition(cell + uint3(1u, 1u, 1u), 0.5, neighborDepth);
-    // froxel 반경(대각 반)으로 역제곱 거리를 bias한다(UE DistanceBiasSqr — 1 cm 하한).
-    const float cellRadius = length(neighbor - P) * 0.5;
-    const float biasSqr = Pow2(max(cellRadius * volumetricFogLighting.x, 1.0));
+// froxel 위치 P(view 깊이 viewDepth)의 산란광이다(광원 색 × volumetric 배율 × 감쇠 × 그림자 × 위상 + sky — 노출 전
+// 배율 없음).
+float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float biasSqr) {
     const float3 V = normalize(P);
     const float g = volumetricFogEmissive.w;
     const float4 svPosition = float4(viewRectMin + (float2(cell.xy) + 0.5) * float(volumetricFogGridSize.w), 0.0, 1.0);
@@ -170,9 +217,145 @@ void VolumetricFogLightScatteringCompute(uint3 cell : SV_DispatchThreadID) {
         lighting += sky * volumetricFogControls.w;
     }
 
+    return lighting;
+}
+
+// 이전 보수 깊이로 지난 프레임에 가려졌던 셀을 피해 history UV를 고친다(UE FixupHistoryUV — gather 넷: x (0, 1),
+// y (1, 1), z (1, 0), w (0, 0)). 유효 표본이 없으면 valid 거짓이다.
+float2 VolumetricFogFixupHistoryUv(float2 uv, float prevNdcZ, out bool valid) {
+    const float2 size = float2(volumetricFogGridSize.xy);
+    const float2 fullUv = uv * size;
+    const int2 screenCoord = int2(floor(fullUv - 0.5));
+    const float2 fullOffset = fullUv - float2(screenCoord);
+    const int2 maxCoord = int2(volumetricFogGridSize.xy) - 1;
+    const float4 depths = float4(prevConservativeDepth.Load(int3(clamp(screenCoord + int2(0, 1), int2(0, 0), maxCoord), 0)),
+                                 prevConservativeDepth.Load(int3(clamp(screenCoord + int2(1, 1), int2(0, 0), maxCoord), 0)),
+                                 prevConservativeDepth.Load(int3(clamp(screenCoord + int2(1, 0), int2(0, 0), maxCoord), 0)),
+                                 prevConservativeDepth.Load(int3(clamp(screenCoord, int2(0, 0), maxCoord), 0)));
+    const bool4 ok = depths < prevNdcZ;
+    valid = true;
+    if (all(ok)) {
+        return uv;
+    }
+
+    const float2 base = float2(screenCoord);
+    if (ok.w && ok.z) {
+        return (base + float2(fullOffset.x, 0.5)) / size;
+    }
+
+    if (ok.x && ok.y) {
+        return (base + float2(fullOffset.x, 1.5)) / size;
+    }
+
+    if (ok.w && ok.x) {
+        return (base + float2(0.5, fullOffset.y)) / size;
+    }
+
+    if (ok.z && ok.y) {
+        return (base + float2(1.5, fullOffset.y)) / size;
+    }
+
+    if (ok.x) {
+        return (base + float2(0.5, 1.5)) / size;
+    }
+
+    if (ok.y) {
+        return (base + float2(1.5, 1.5)) / size;
+    }
+
+    if (ok.w) {
+        return (base + float2(0.5, 0.5)) / size;
+    }
+
+    if (ok.z) {
+        return (base + float2(1.5, 0.5)) / size;
+    }
+
+    valid = false;
+    return uv;
+}
+
+// translated world 위치의 이전 프레임 jitter 없는 clip이다(UE UnjitteredPrevTranslatedWorldToClip — 이전 translated
+// world = 지금 + (지금 카메라 − 이전 카메라), double-float 상·하위 차).
+float4 VolumetricFogPrevClip(float3 translatedWorldPosition) {
+    const float3 cameraDelta =
+        (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
+    return mul(float4(translatedWorldPosition + cameraDelta, 1.0), prevTranslatedWorldToClipNoJitter);
+}
+
+// 이전 jitter 없는 clip 위치의 history 볼륨 UV다(UE ComputeHistoryVolumeUVFromTranslatedPos — 화면 uv × 덮음 비,
+// slice / Z).
+float3 VolumetricFogHistoryUv(float4 prevClip) {
+    const float2 screenUv = prevClip.xy / prevClip.w * float2(0.5, -0.5) + 0.5;
+    return float3(screenUv * volumetricFogHistoryUv.xy,
+                  VolumetricFogSliceFromDepth(prevClip.w) / float(volumetricFogGridSize.z));
+}
+
+[numthreads(4, 4, 4)]
+void VolumetricFogLightScatteringCompute(uint3 cell : SV_DispatchThreadID) {
+    if (!VolumetricFogInGrid(cell)) {
+        return;
+    }
+
+    const uint flags = volumetricFogTemporal.z;
+    const bool temporal = (flags & VolumetricFogFlagTemporalBit) != 0u;
+    float centerDepth;
+    float3 historyUv = VolumetricFogHistoryUv(VolumetricFogPrevClip(VolumetricFogCellPosition(cell, 0.5, centerDepth)));
+    bool historyValid = true;
+    // 보수 깊이 뒤 셀은 조명하지 않는다(반 칸 카메라 쪽 — 삼선형 표본을 위해, UE FarDepthOffset).
+    if ((flags & VolumetricFogFlagConservativeDepthBit) != 0u) {
+        float unused;
+        const float3 farPosition = VolumetricFogCellPositionAt(cell, float3(0.5, 0.5, -0.5), unused);
+        const float4 cellClip = mul(float4(farPosition, 1.0), translatedWorldToClip);
+        if (conservativeDepth.Load(int3(cell.xy, 0)) > cellClip.z / cellClip.w) {
+            lightScatteringTarget[cell] = float4(0.0, 0.0, 0.0, 0.0);
+            return;
+        }
+
+        if (temporal && (flags & VolumetricFogFlagPrevConservativeDepthBit) != 0u) {
+            const float4 prevClip = VolumetricFogPrevClip(farPosition);
+            historyUv.xy = VolumetricFogFixupHistoryUv(historyUv.xy, prevClip.z / prevClip.w, historyValid);
+        }
+    }
+
+    float historyAlpha = 0.0;
+    uint sampleCount = 1u;
+    if (temporal) {
+        historyAlpha = volumetricFogHistory.x;
+        if (any(historyUv < 0.0) || any(historyUv >= float3(volumetricFogHistoryUv.xy, 1.0)) || !historyValid) {
+            historyAlpha = 0.0;
+        }
+
+        sampleCount = historyAlpha < VolumetricFogHistoryMissAlpha ? volumetricFogTemporal.y : 1u;
+    }
+
+    float3 lighting = float3(0.0, 0.0, 0.0);
+    [loop] for (uint sampleIndex = 0u; sampleIndex < sampleCount; ++sampleIndex) {
+        float3 offset = VolumetricFogJitterOffset(sampleIndex);
+        VolumetricFogApplyDepthConstraint(cell, offset);
+        float viewDepth;
+        const float3 P = VolumetricFogCellPositionAt(cell, offset, viewDepth);
+        float neighborDepth;
+        const float3 neighbor = VolumetricFogCellPositionAt(cell + uint3(1u, 1u, 1u), offset, neighborDepth);
+        // froxel 반경(대각 반)으로 역제곱 거리를 bias한다(UE DistanceBiasSqr — 1 cm 하한).
+        const float cellRadius = length(neighbor - P) * 0.5;
+        const float biasSqr = Pow2(max(cellRadius * volumetricFogLighting.x, 1.0));
+        lighting += VolumetricFogInscattering(cell, P, viewDepth, biasSqr);
+    }
+
+    lighting /= float(sampleCount);
     const float4 media = vBufferA[cell];
     const float3 emissive = vBufferB[cell].rgb;
-    lightScatteringTarget[cell] = float4(preExposure * (lighting * media.rgb + emissive), media.a);
+    float4 result = float4(preExposure * (lighting * media.rgb + emissive), media.a);
+    if (historyAlpha > 0.0) {
+        // 지난 프레임 산란(노출 전 배율 비로 지금 배율에 맞춤 — 소멸은 그대로)과 섞는다(UE lerp(이번, history, α)).
+        float4 history = LoadTrilinear3D(lightScatteringHistory, volumetricFogGridSize.xyz,
+                                         min(historyUv, float3(volumetricFogSvPosToVolumeUv.zw, 1.0)));
+        history.rgb *= volumetricFogHistory.y;
+        result = lerp(result, history, historyAlpha);
+    }
+
+    lightScatteringTarget[cell] = result;
 }
 
 [numthreads(8, 8, 1)]
@@ -200,4 +383,28 @@ void VolumetricFogFinalIntegrationCompute(uint3 id : SV_DispatchThreadID) {
         transmittance *= lerp(1.0, sliceTransmittance, fade);
         integratedTarget[cell] = float4(accumulated, transmittance);
     }
+}
+
+// 셀 화면 사각형 ± 반 셀(UE ComputeFroxelCullRect 여유 0.5)의 가장 먼 장치 깊이(reversed-Z 최소)다. 화면 밖 셀은 0(가장
+// 먼 깊이 — 가리지 않는다)이다. UE는 furthest HZB로 근사하고 Rocks는 장면 깊이를 직접 읽는다(40.5c절).
+[numthreads(8, 8, 1)]
+void VolumetricFogConservativeDepthCompute(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= volumetricFogGridSize.xy)) {
+        return;
+    }
+
+    const float pixelSize = float(volumetricFogGridSize.w);
+    const int2 limit = int2(renderSize);
+    const int2 first = max(int2(floor((float2(id.xy) - 0.5) * pixelSize)), int2(0, 0));
+    const int2 last = min(int2(ceil((float2(id.xy) + 1.5) * pixelSize)), limit);
+    float farthest = 1.0;
+    bool covered = false;
+    [loop] for (int y = first.y; y < last.y; ++y) {
+        [loop] for (int x = first.x; x < last.x; ++x) {
+            farthest = min(farthest, sceneDepth.Load(int3(int2(x, y) + int2(viewRectMin), 0)));
+            covered = true;
+        }
+    }
+
+    conservativeDepthTarget[id.xy] = covered ? farthest : 0.0;
 }

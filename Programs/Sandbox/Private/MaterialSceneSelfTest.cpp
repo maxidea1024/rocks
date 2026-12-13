@@ -5524,21 +5524,24 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
-// 장면 Y(볼륨 안개 — 40.5b절 VF2)다: 긴 상자(엔진 기본 머티리얼, 그림자 드리움)와 투명 판을 균일
-// 안개·그림자 directional 아래 Forward+·Deferred view로 그리고 두 장면 색을 읽는다. volumetric이
-// 거짓이면 같은 장면에서 볼륨 안개만 끈다.
+// 장면 Y(볼륨 안개 — 40.5b·40.5c절 VF2·VF3)다: 긴 상자(엔진 기본 머티리얼, 그림자 드리움)와 투명
+// 판을 균일 안개·그림자 directional 아래 Forward+·Deferred view로 그리고 두 장면 색을 읽는다.
+// mode가 Off면 같은 장면에서 볼륨 안개만 끄고, Cut이면 네 프레임 중 넷째가 cut(frameIndex는 첫
+// 프레임과 같다), NoConservativeDepth면 보수 깊이만 끈다. view frameIndex는 프레임 번호다(jitter).
 constexpr render::RenderSceneId VolumetricFogSceneId{14, 1, 0};
-constexpr uint64 VolumetricFogSceneExportFrame = FirstFrame + 1;
 
 void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                            render::ShaderSet& projectShaders,
                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                           const MaterialMesh& cube, const MaterialMesh& plane, bool volumetric,
-                           Array<render::RenderHandle>& removals,
+                           const MaterialMesh& cube, const MaterialMesh& plane,
+                           VolumetricFogSceneMode mode, Array<render::RenderHandle>& removals,
                            VolumetricFogSceneReadback& out) noexcept {
     out.size = IntVec2(SceneSize, SceneSize);
-    out.volumetric = volumetric;
+    out.mode = mode;
+    const bool volumetric = mode != VolumetricFogSceneMode::Off;
+    const uint64 lastFrame =
+        FirstFrame + (mode == VolumetricFogSceneMode::Cut ? VolumetricFogSceneMaxFrames : 2) - 1;
     const float* plateEmissive = ConstantEmissive[static_cast<uint32>(TestMaterial::Translucent)];
     out.plateEmissive = Vec3d(plateEmissive[0], plateEmissive[1], plateEmissive[2]);
     out.plateOpacity = TranslucentOpacity[0];
@@ -5554,6 +5557,7 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.csmResolution = TestShadowCsmResolution;
     desc.shadows.maxResolution = TestShadowMaxResolution;
     desc.shadows.fadeResolution = TestShadowFadeResolution;
+    desc.volumetricFog.conservativeDepth = mode != VolumetricFogSceneMode::NoConservativeDepth;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -5613,7 +5617,20 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
     views[1] = views[0];
     views[1].id = render::ViewId{SlotHandle{1, 1}};
     views[1].renderPath = render::RenderPath::Deferred;
-    for (uint64 frame = FirstFrame; frame <= VolumetricFogSceneExportFrame; ++frame) {
+    for (uint64 frame = FirstFrame; frame <= lastFrame; ++frame) {
+        // jitter frame은 프레임 번호다. cut run의 마지막 프레임은 cut이고 첫 프레임과 같은
+        // frameIndex다.
+        const bool cutFrame = mode == VolumetricFogSceneMode::Cut && frame == lastFrame;
+        for (render::ViewDesc& view : views) {
+            view.frameIndex = static_cast<uint32>(cutFrame ? FirstFrame : frame);
+            view.cut = cutFrame;
+        }
+
+        // 켬·보수 깊이 끔 run은 첫 프레임 장면 색도 읽는다(cut 대조 기준, history 없는 보수 깊이
+        // 대조).
+        const bool exportFirst = (mode == VolumetricFogSceneMode::On ||
+                                  mode == VolumetricFogSceneMode::NoConservativeDepth) &&
+                                 frame == FirstFrame;
         render::RendererFramePacket packet;
         packet.scene = VolumetricFogSceneId;
         packet.views = Span<const render::ViewDesc>(views, VolumetricFogSceneViewCount);
@@ -5648,12 +5665,20 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
                      .IsOk() &&
                  outputs.Size() == VolumetricFogSceneViewCount;
             Check(ok, "scene Y applies, uploads and adds the scene passes of two views");
-            if (ok && frame == VolumetricFogSceneExportFrame) {
+            if (ok) {
+                out.historyViews[frame - FirstFrame] = gpu.LastFrameVolumetricFogHistoryViews();
+                out.frames = static_cast<uint32>(frame - FirstFrame + 1);
+            }
+
+            if (ok && (frame == lastFrame || exportFirst)) {
                 for (uint32 index = 0; ok && index < VolumetricFogSceneViewCount; ++index) {
                     const render::RenderViewResult& result = renderer.Views()[index];
-                    out.views[index] = result.view;
-                    out.fogConstants[index] = result.fogConstants;
-                    out.volumes[index] = result.volumetricFog;
+                    if (frame == lastFrame) {
+                        out.views[index] = result.view;
+                        out.fogConstants[index] = result.fogConstants;
+                        out.volumes[index] = result.volumetricFog;
+                    }
+
                     const render::GraphTexture texture = outputs[index].sceneColor;
                     auto handle =
                         texture.IsNull()
@@ -5678,11 +5703,15 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
         }
 
         Check(device.WaitIdle().IsOk(), "the device finishes the scene Y frame");
-        if (ok && frame == VolumetricFogSceneExportFrame) {
+        if (ok && (frame == lastFrame || exportFirst)) {
             const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
-            out.present = ReadExported(device, handles, exported[0], bytes, out.colors[0]) &&
-                          ReadExported(device, handles, exported[1], bytes, out.colors[1]);
-            Check(out.present, "scene Y outputs read back");
+            Array<uint8>* targets = frame == lastFrame ? out.colors : out.firstColors;
+            const bool read = ReadExported(device, handles, exported[0], bytes, targets[0]) &&
+                              ReadExported(device, handles, exported[1], bytes, targets[1]);
+            Check(read, "scene Y outputs read back");
+            if (frame == lastFrame) {
+                out.present = read;
+            }
         }
 
         for (const render::RenderHandle handle : exported) {
@@ -13512,17 +13541,22 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 Y(볼륨 안개 — 40.5b절 VF2): 그림자 밖 열·그림자 속 열·끈 run·투명 판.
             if (meshes && testContent) {
-                VolumetricFogSceneReadback fogOnRun(allocator);
-                VolumetricFogSceneReadback fogOffRun(allocator);
-                RunVolumetricFogScene(device, allocator, handles, *resources.Shaders(),
-                                      *resources.ProjectShaders(),
-                                      cooked.Host().SharedConstantSlots(), content, cube, plane,
-                                      true, removals, fogOnRun);
-                RunVolumetricFogScene(device, allocator, handles, *resources.Shaders(),
-                                      *resources.ProjectShaders(),
-                                      cooked.Host().SharedConstantSlots(), content, cube, plane,
-                                      false, removals, fogOffRun);
-                CheckVolumetricFogScene(fogOnRun, fogOffRun, &Check);
+                VolumetricFogSceneReadback fogRuns[] = {
+                    VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
+                    VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator)};
+                const VolumetricFogSceneMode fogModes[] = {
+                    VolumetricFogSceneMode::On, VolumetricFogSceneMode::Off,
+                    VolumetricFogSceneMode::Cut, VolumetricFogSceneMode::NoConservativeDepth};
+                for (uint32 index = 0; index < 4; ++index) {
+                    RunVolumetricFogScene(device, allocator, handles, *resources.Shaders(),
+                                          *resources.ProjectShaders(),
+                                          cooked.Host().SharedConstantSlots(), content, cube, plane,
+                                          fogModes[index], removals, fogRuns[index]);
+                }
+
+                CheckVolumetricFogScene(fogRuns[0], fogRuns[1], &Check);
+                // 시간 재투영·보수 깊이(40.5c절 VF3).
+                CheckVolumetricFogTemporal(fogRuns[0], fogRuns[2], fogRuns[3], &Check);
             }
 
             // 장면 Z(view 출력 대상 — 41.6a절 RS14a): 전체·분할·지우기.

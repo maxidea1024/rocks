@@ -331,7 +331,25 @@ struct alignas(16) HeightFogConstants {
     shader::ShaderFloat4 volumetricFogControls;
     // (역제곱 거리 bias 배율, 광원 색을 안개 inscattering 색으로 바꿈 1·0, 0, 0)이다.
     shader::ShaderFloat4 volumetricFogLighting;
+    // 볼륨 안개 시간 재투영(40.5c절 VF3 — UE UnjitteredClipToTranslatedWorld)이다: jitter 없는 현재
+    // clip → translated world다. 이전 프레임 clip은 View 상수의 이전 jitter 없는 행렬에 카메라
+    // 이동을 더해 셰이더가 만든다(GLES uniform 벡터 상한 128 때문에 행렬을 더 두지 않는다).
+    shader::ShaderFloat4x4 volumetricFogClipToTranslatedWorld;
+    // (jitter frame, history miss supersample 수, 표지 — VolumetricFogFlag*, 0)이다.
+    shader::ShaderUint4 volumetricFogTemporal;
+    // (history 가중치, 노출 비 — 지금 / history, 깊이 제약 offset slice — 음수면 끔, 깊이 제약
+    // 문턱 slice)이다.
+    shader::ShaderFloat4 volumetricFogHistory;
+    // 화면이 덮는 격자 UV 비(xy — history 거부 상한, UE VolumetricFogPrevUVMaxForTemporalBlend)다.
+    shader::ShaderFloat4 volumetricFogHistoryUv;
 };
+
+// 볼륨 안개 시간 표지(volumetricFogTemporal.z — 40.5c절 VF3)다: jitter, 시간 재투영 켬(history가
+// 없으면 가중치 0 — 그 셀은 supersample, UE와 같다), 보수 깊이, 이전 보수 깊이 있음.
+inline constexpr uint32 VolumetricFogFlagJitter = 1u << 0;
+inline constexpr uint32 VolumetricFogFlagTemporal = 1u << 1;
+inline constexpr uint32 VolumetricFogFlagConservativeDepth = 1u << 2;
+inline constexpr uint32 VolumetricFogFlagPrevConservativeDepth = 1u << 3;
 
 // sky atmosphere 상수 slot `SkyAtmosphere`다(Renderer 28.5절 RS5d2 — view마다 블록 하나, 수명
 // PerFrame, UE FAtmosphereUniformShaderParameters·FSkyAtmosphereInternalCommonParameters·view 몫을
@@ -824,6 +842,15 @@ struct alignas(16) VolumetricFogParameters {
     GraphTextureParameter<shader::ShaderTexture3D<>> vBufferA;
     GraphTextureParameter<shader::ShaderTexture3D<>> vBufferB;
     GraphTextureParameter<shader::ShaderTexture3D<>> lightScattering;
+    // 시간 재투영·보수 깊이(40.5c절 VF3)다: 보수 깊이 쓰기 대상(격자 XY, R32Float — GLES 3.1 image
+    // 형식에 r16f가 없어 UE R16F 대신), 이번·이전 보수 깊이, 장면 깊이(깊이 제약), 이전 산란
+    // history.
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        conservativeDepthTarget;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> conservativeDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> prevConservativeDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture3D<>> lightScatteringHistory;
     ForwardLightResources forwardLight;
 };
 

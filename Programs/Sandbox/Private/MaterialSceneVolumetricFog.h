@@ -27,18 +27,36 @@ rocks::render::RenderLightDesc VolumetricFogSceneLight() noexcept;
 
 // view 수(Forward+·Deferred)다.
 inline constexpr rocks::uint32 VolumetricFogSceneViewCount = 2;
+// run 종류다(40.5c절 VF3): 볼륨 켬(2 프레임 — 첫 프레임 supersample, 둘째 history), 끔, cut(3
+// 프레임 뒤 넷째가 cut이고 frameIndex를 첫 프레임과 같게), 보수 깊이 끔(켬과 같은 2 프레임).
+enum class VolumetricFogSceneMode : rocks::uint8 {
+    On,
+    Off,
+    Cut,
+    NoConservativeDepth
+};
+// run 프레임 수 상한(cut run)이다.
+inline constexpr rocks::uint32 VolumetricFogSceneMaxFrames = 4;
 
 // run readback이다: 두 경로 장면 색(RGBA16Float), 그 프레임 view·안개 상수·볼륨 안개 view, 투명 판
 // 머티리얼 상수(emissive 선형·opacity — 원본 값).
 struct VolumetricFogSceneReadback {
     explicit VolumetricFogSceneReadback(rocks::Allocator& allocator) noexcept
-        : colors{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
+        : colors{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
+          firstColors{rocks::Array<rocks::uint8>(allocator),
+                      rocks::Array<rocks::uint8>(allocator)} {
     }
 
     bool present = false;
-    bool volumetric = false;
+    VolumetricFogSceneMode mode = VolumetricFogSceneMode::On;
     rocks::IntVec2 size;
+    // 마지막 프레임 장면 색과 켬 run의 첫 프레임 장면 색(cut 대조 기준)이다.
     rocks::Array<rocks::uint8> colors[VolumetricFogSceneViewCount];
+    rocks::Array<rocks::uint8> firstColors[VolumetricFogSceneViewCount];
+    // 프레임마다 볼륨 안개 history를 이어 쓴 view
+    // 수(RendererGpu::LastFrameVolumetricFogHistoryViews)와 프레임 수다.
+    rocks::uint32 historyViews[VolumetricFogSceneMaxFrames] = {};
+    rocks::uint32 frames = 0;
     rocks::render::RenderView views[VolumetricFogSceneViewCount];
     rocks::render::HeightFogConstants fogConstants[VolumetricFogSceneViewCount];
     rocks::render::VolumetricFogView volumes[VolumetricFogSceneViewCount];
@@ -58,5 +76,14 @@ using VolumetricFogSceneCheck = void (*)(bool, const char*) noexcept;
 void CheckVolumetricFogScene(const VolumetricFogSceneReadback& on,
                              const VolumetricFogSceneReadback& off,
                              VolumetricFogSceneCheck check) noexcept;
+
+// 시간 재투영·보수 깊이(40.5c절 VF3)를 대조한다: history 사용 view 수(켬 0·2, cut 0·2·2·0), cut
+// 프레임 장면 색 = 켬 run 첫 프레임(byte — history를 버림), 보수 깊이 끈 run의 첫 프레임 장면 색 =
+// 켬 run 첫 프레임(허용 오차 — 보이는 froxel을 잘못 버리지 않음). history가 섞인 둘째 프레임은 UE
+// FixupHistoryUV가 보수 깊이 켬에서만 history UV를 고쳐 다를 수 있어 차를 출력만 한다.
+void CheckVolumetricFogTemporal(const VolumetricFogSceneReadback& on,
+                                const VolumetricFogSceneReadback& cut,
+                                const VolumetricFogSceneReadback& noConservative,
+                                VolumetricFogSceneCheck check) noexcept;
 
 } // namespace sandbox

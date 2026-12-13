@@ -538,6 +538,11 @@ public:
         return lastFrameDebugComposites_;
     }
 
+    // 마지막 AddScenePasses에서 볼륨 안개 history를 이어 쓴 view 수다(40.5c절 VF3 — 시험·진단).
+    uint32 LastFrameVolumetricFogHistoryViews() const noexcept {
+        return lastFrameVolumetricFogHistoryViews_;
+    }
+
     // 마지막 AddScenePasses가 export한 view의 HZB다(시험·진단 readback, 다음 프레임의 PreviousHzb).
     RendererHzbHandles LatestHzb(RenderSceneId scene, ViewId view) const noexcept;
 
@@ -675,6 +680,17 @@ private:
         float preExposure = 1.0f;
     };
 
+    // view 하나의 export한 볼륨 안개 history다(40.5c절 VF3 — 산란 볼륨·보수 깊이(없으면 null)와 그
+    // 프레임 격자·Z 분포·노출 전 배율. historyReset이면 버리고, 격자·Z가 바뀌면 쓰지 않는다).
+    struct VolumetricFogHistoryEntry {
+        ViewId view;
+        RenderHandle scattering;
+        RenderHandle conservativeDepth;
+        IntVec3 grid;
+        Vec3d zParams;
+        float preExposure = 1.0f;
+    };
+
     // view 하나의 export한 Burley 품질 history다(32.9.5절 RS9b4b2 — 산란 extent가 같을 때만 이어
     // 쓴다, UE처럼 historyReset에도 남긴다. 그 프레임 Burley 갈래를 타지 않으면 버린다).
     struct SubsurfaceHistoryEntry {
@@ -693,7 +709,8 @@ private:
               previousTemporal(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
-              previousSubsurfaceHistory(allocator), rectLightAtlasLayout(allocator),
+              previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
+              previousVolumetricFog(allocator), rectLightAtlasLayout(allocator),
               lightProfileAtlasLayout(allocator), voxelViews(allocator) {
         }
 
@@ -738,6 +755,9 @@ private:
         // 마지막 AddScenePasses가 export한 Burley 품질 history와 이어 쓸 직전 history다(32.9.5절).
         Array<SubsurfaceHistoryEntry> latestSubsurfaceHistory;
         Array<SubsurfaceHistoryEntry> previousSubsurfaceHistory;
+        // 마지막 AddScenePasses가 export한 볼륨 안개 history와 이어 쓸 직전 history다(40.5c절 VF3).
+        Array<VolumetricFogHistoryEntry> latestVolumetricFog;
+        Array<VolumetricFogHistoryEntry> previousVolumetricFog;
         // sky light(30.2절 RS7a2): 셰이딩 상수 블록(장면마다 하나), capture용
         // View(0)·SkyAtmosphere· Fog 상수 블록(capture 위치 값), 마지막 capture 결과(convolved
         // cube·SH — export handle)와 그 크기·찍은 desc다.
@@ -1239,6 +1259,7 @@ private:
     // 마지막 장면 기록의 PC9a·PC9b 합성 pass 수다(39.5b절 RS13b — 시험용).
     uint32 lastFrameEditorComposites_ = 0;
     uint32 lastFrameDebugComposites_ = 0;
+    uint32 lastFrameVolumetricFogHistoryViews_ = 0;
     // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.
     bool skinCapacityReported_ = false;
     // 이번 장면 기록의 skin 레코드(장면 행 → 머리 원소 번호, 그래프 arena — 38.5a절 RS12a)다.

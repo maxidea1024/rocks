@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/PostUpscale.h>
 #include <Renderer/RenderView.h>
 
 // 볼륨 안개 view 값·상수·CPU 참조다(Docs/Design/Renderer 40.5b절 VF2).
@@ -82,6 +83,55 @@ void ApplyVolumetricFogConstants(const RenderHeightFogDesc& fog,
     constants.volumetricFogLighting = shader::ShaderFloat4{
         settings.inverseSquaredLightDistanceBiasScale,
         fog.overrideLightColorsWithFogInscatteringColors ? 1.0f : 0.0f, 0.0f, 0.0f};
+}
+
+Vec3d VolumetricFogJitterOffset(uint32 frame, uint32 sampleIndex, bool jitter) noexcept {
+    if (!jitter) {
+        return Vec3d(0.5, 0.5, 0.5);
+    }
+
+    const uint32 index = (frame - sampleIndex) & VolumetricFogJitterFrameMask;
+    return Vec3d(PostHalton(index, VolumetricFogJitterBaseX),
+                 PostHalton(index, VolumetricFogJitterBaseY),
+                 PostHalton(index, VolumetricFogJitterBaseZ));
+}
+
+bool VolumetricFogHistoryUsable(const VolumetricFogSettings& settings,
+                                const VolumetricFogView& volume, bool historyReset,
+                                const VolumetricFogHistoryState& history) noexcept {
+    return settings.temporalReprojection && volume.enabled && !historyReset && history.present &&
+           history.grid == volume.grid && history.zParams == volume.zParams;
+}
+
+void ApplyVolumetricFogTemporalConstants(const VolumetricFogSettings& settings,
+                                         const VolumetricFogView& volume, const RenderView& view,
+                                         bool historyUsable, float historyPreExposure,
+                                         bool prevConservativeDepth,
+                                         HeightFogConstants& constants) noexcept {
+    constants.volumetricFogClipToTranslatedWorld =
+        ToShaderMatrix(view.clipToTranslatedWorldNoJitter);
+    // UE: jitter는 시간 재투영과 함께만, supersample permutation도 시간 재투영일 때만이다.
+    const bool temporal = settings.temporalReprojection;
+    uint32 flags = 0;
+    flags |= temporal ? VolumetricFogFlagTemporal : 0u;
+    flags |= temporal && settings.jitter ? VolumetricFogFlagJitter : 0u;
+    flags |= settings.conservativeDepth ? VolumetricFogFlagConservativeDepth : 0u;
+    flags |= settings.conservativeDepth && historyUsable && prevConservativeDepth
+                 ? VolumetricFogFlagPrevConservativeDepth
+                 : 0u;
+    const uint32 supersamples =
+        temporal ? SnapVolumetricFogSupersampleCount(settings.historyMissSupersampleCount) : 1u;
+    constants.volumetricFogTemporal = shader::ShaderUint4{view.frameIndex, supersamples, flags, 0u};
+    const float exposureRatio =
+        historyUsable && historyPreExposure > 0.0f ? view.preExposure / historyPreExposure : 1.0f;
+    constants.volumetricFogHistory = shader::ShaderFloat4{
+        historyUsable ? settings.historyWeight : 0.0f, exposureRatio,
+        VolumetricFogGridCenterOffsetFromDepth, VolumetricFogDepthOffsetThreshold};
+    const double coveredX = static_cast<double>(volume.grid.x) * volume.pixelSize;
+    const double coveredY = static_cast<double>(volume.grid.y) * volume.pixelSize;
+    constants.volumetricFogHistoryUv =
+        shader::ShaderFloat4{static_cast<float>(view.renderSize.x / coveredX),
+                             static_cast<float>(view.renderSize.y / coveredY), 0.0f, 0.0f};
 }
 
 double VolumetricFogPhase(double g, double cosTheta) noexcept {
