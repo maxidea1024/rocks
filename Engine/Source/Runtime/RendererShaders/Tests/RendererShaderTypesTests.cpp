@@ -365,8 +365,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize MeshVertexInputCount = 3;
         // morph gather CS(38.5c절 RS12c — 모든 경로)다.
         constexpr usize MorphGatherTypeCount = 1;
-        // 단순 요소 VS 하나와 PS 퍼뮤테이션 둘(39.5a절 RS13a — 모든 경로)이다.
-        constexpr usize SimpleElementTypeCount = 4;
+        // 단순 요소 VS 하나, PS 퍼뮤테이션 넷(출력 부호화 × sprite — 39.5a절 RS13a·39.5c절 RS13c),
+        // 합성 PS 퍼뮤테이션 둘(sprite — 모든 경로)이다.
+        constexpr usize SimpleElementTypeCount = 7;
         REQUIRE(combinations.Size() ==
                 5 * MeshVertexInputCount + MorphGatherTypeCount + SimpleElementTypeCount +
                     expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +

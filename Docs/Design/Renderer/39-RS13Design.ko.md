@@ -126,3 +126,28 @@
   - FXC는 부호 있는 정수 나눗셈 경고(X3556)를 -WX로 막아, 출력 → render 픽셀 대응을 uint로 나눈다(출력 사각형 안은 음수 없음).
   - 결과: 형식 넷 × 두 경로에서 디버그·편집 합성 보이는 표본 17 모두 입력 sRGB 그대로, 가림 판정 어긋남 0, 편집 가림 dither 3, PC9a·PC9b pass 2(view 둘), 게임 view 편집 pass 0. 일반 경로는 tone map으로 15–16개가 달랐다.
 
+#### 39.5c RS13c 세부(개정 337)
+
+- **API.** `RenderSimpleSprite`는 다음을 담는다(UE `FPrimitiveDrawInterface::DrawSprite` — `SE_BLEND_Masked`, `OpacityMaskRefVal`).
+  - 위치(world cm)와 텍스처(`RenderTextureRef` — 렌더 lane handle)다.
+  - UV 사각형(u0·v0·u1·v1)과 화면 크기(가로·세로 픽셀, 1 이상)다.
+  - 색(sRGB RGBA8 — 텍스처에 곱함)과 masked 기준값([0, 1], 기본 0.5 — 텍스처 알파 × 색 알파가 그보다 작으면 버림)이다.
+  - `RenderSimpleElementSet::sprites`에 담고, 깊이 그룹·수집 규칙은 선과 같다.
+  - 검사(그 집합 거부, Error 한 번): null 텍스처, 유한하지 않은 값, 크기 < 1, 기준값이 [0, 1] 밖.
+- **정점.** 모든 단순 요소 정점에 texcoord float4(u, v, masked 기준, 0)를 더한다(stride 36 — 선·점은 0). sprite는 화면 사각형(삼각형 둘, 점과 같은 펼침)이다.
+  - 수집·깊이 그룹 묶음마다 sprite 정점 목록과 텍스처 run(같은 텍스처가 이어진 구간 — 넣은 순서 그대로, 정렬하지 않는다)을 둔다.
+- **셰이더.** 일반 PS·합성 PS에 Bool 차원 `SIMPLE_ELEMENT_TEXTURED`를 더한다.
+  - 참이면 `SimpleElementTexture`를 linear clamp 샘플러(`SimpleElementTextureSampler` — 그리기에서 `SetSampler`)로 읽는다.
+  - 값은 텍스처 × 색(색은 sRGB → 선형, 텍스처는 그 형식대로 — sRGB 텍스처는 장치가 선형으로 읽는다)이다.
+  - 알파가 기준보다 작으면 discard한다. 출력 알파는 1(불투명)이다.
+- **그리기.** 선·삼각형 다음에 텍스처 run마다 그리기 하나(텍스처 import·묶기)다. 텍스처가 아직 Ready가 아니면 그 run을 이번 프레임 그리지 않는다(메시·머티리얼 대기와 같다). 실패한 텍스처는 Warning 한 번이다.
+- **시험(장면 X 확장, 형식 넷).**
+  - 4×4 시험 텍스처(왼쪽 반 알파 1 흰색, 오른쪽 반 알파 0)를 장면에 올리고, 상자 앞에 sprite 하나(32×32 픽셀, 색 파랑, 기준 0.5)를 일반·디버그 합성 둘로 그린다.
+  - 왼쪽 반 안쪽 픽셀은 파랑(일반은 장면 색 선형, 합성은 표시 sRGB)이다. 오른쪽 반 안쪽 픽셀은 버려져 상자 색이다.
+- **구현 기록(개정 338).**
+  - 셰이더 묶음 규칙상 샘플러 이름은 텍스처 이름 + `Sampler`라 `SimpleElementTextureSampler`다. 정점 속성은 location 0 clip, 1 색, 2 texcoord(offset 32·16 — stride 36)다.
+  - 퍼뮤테이션: 일반 PS는 bit 0 `SIMPLE_ELEMENT_LINEAR_OUTPUT`·bit 1 `SIMPLE_ELEMENT_TEXTURED`(넷), 합성 PS는 `SIMPLE_ELEMENT_TEXTURED`(둘)다. 엔진 조합은 단순 요소 4 → 7이다.
+  - 텍스처 해석은 `SimpleElementTextureSource`(장치·handle 표·장면 pass의 import 목록·실패 보고 목록)다. Pending은 그 run을 건너뛰고, Failed·Retired·모르는 handle은 텍스처마다 Warning 한 번이다. 합성에서 모든 sprite run이 건너뛰어 그리기가 없으면 pass가 없다.
+  - 장면 X sprite는 (300, 0, −48)이다(상자 앞면 아래쪽 — 선 표본과 겹치지 않는다). 표본은 sprite 가운데에서 가로 ±8·세로 12 픽셀 위, 버려진 쪽의 비교 기준은 같은 줄 sprite 밖 22 픽셀(상자 앞면)이다. EditorOnGameView는 sprite가 없어야 한다.
+  - 결과(형식 넷): 두 경로 모두 불투명 반·masked 반 ok, Debug·Editor 합성 sprite ok, 게임 view sprite 없음.
+

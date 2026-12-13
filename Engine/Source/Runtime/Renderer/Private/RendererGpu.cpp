@@ -397,7 +397,8 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), decalSkipReports_(allocator),
       aoRandom_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
       subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
-      meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator) {
+      meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
+      simpleSpriteFailedReports_(allocator) {
 }
 
 RendererGpu::~RendererGpu() = default;
@@ -6931,6 +6932,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             simpleInputs.sampleCount = viewSamples;
             simpleInputs.viewRectMin = view.view.viewRectMin;
             simpleInputs.renderSize = view.view.renderSize;
+            simpleInputs.textures = SimpleElementTextureSource{&device, &handles, &importedTextures,
+                                                               &simpleSpriteFailedReports_};
             simpleInputs.collectionMask =
                 SimpleElementCollectionBit(RenderSimpleElementCollection::Normal) |
                 (ROCKS_RENDER_DEBUG_DRAWING
@@ -7973,6 +7976,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 compositeInputs.viewRectMin = view.view.viewRectMin;
                 compositeInputs.renderSize = view.view.renderSize;
                 compositeInputs.occludedDither = dither;
+                compositeInputs.textures = SimpleElementTextureSource{
+                    &device, &handles, &importedTextures, &simpleSpriteFailedReports_};
                 auto added = AddSimpleElementComposite(graph, cache, *shaders_, compositeInputs);
                 if (!added) {
                     if (added.Error() != ErrorCode::NotFound) {

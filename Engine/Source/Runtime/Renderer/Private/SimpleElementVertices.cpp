@@ -70,6 +70,25 @@ bool IsFiniteVector(const Vec3d& value) noexcept {
     return value.IsFinite();
 }
 
+// sprite 사각형(꼭짓점 넷 — 둘레 순, UV 넷)을 삼각형 둘로 붙인다. 할당 실패면 false다.
+bool PushSpriteQuad(Array<SimpleElementVertex>& out, const ClipPoint (&corners)[4],
+                    const float (&uvs)[4][2], float maskReference, uint32 color) noexcept {
+    const uint32 order[SimpleQuadVertices] = {0, 1, 2, 0, 2, 3};
+    if (!out.TryEnsureCapacity(out.Size() + SimpleQuadVertices)) {
+        return false;
+    }
+
+    for (const uint32 corner : order) {
+        SimpleElementVertex vertex = VertexOf(corners[corner], color);
+        vertex.texcoord[0] = uvs[corner][0];
+        vertex.texcoord[1] = uvs[corner][1];
+        vertex.texcoord[2] = maskReference;
+        (void)out.TryPushBack(vertex);
+    }
+
+    return true;
+}
+
 } // namespace
 
 void SimpleElementViewVertices::Clear() noexcept {
@@ -77,6 +96,8 @@ void SimpleElementViewVertices::Clear() noexcept {
         for (SimpleElementBatch& batch : collection) {
             batch.lines.Clear();
             batch.triangles.Clear();
+            batch.sprites.Clear();
+            batch.spriteRuns.Clear();
         }
     }
 }
@@ -89,7 +110,7 @@ uint32 SimpleElementViewVertices::VertexCount() const noexcept {
     usize count = 0;
     for (const auto& collection : batches) {
         for (const SimpleElementBatch& batch : collection) {
-            count += batch.lines.Size() + batch.triangles.Size();
+            count += batch.lines.Size() + batch.triangles.Size() + batch.sprites.Size();
         }
     }
 
@@ -106,6 +127,18 @@ bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept {
 
     for (const RenderSimplePoint& point : set.points) {
         if (!IsFiniteVector(point.position) || !math::IsFinite(point.size) || point.size < 1.0f) {
+            return false;
+        }
+    }
+
+    for (const RenderSimpleSprite& sprite : set.sprites) {
+        const bool finite = math::IsFinite(sprite.u0) && math::IsFinite(sprite.v0) &&
+                            math::IsFinite(sprite.u1) && math::IsFinite(sprite.v1) &&
+                            math::IsFinite(sprite.width) && math::IsFinite(sprite.height) &&
+                            math::IsFinite(sprite.maskReference);
+        if (sprite.texture.IsNull() || !IsFiniteVector(sprite.position) || !finite ||
+            sprite.width < 1.0f || sprite.height < 1.0f || sprite.maskReference < 0.0f ||
+            sprite.maskReference > 1.0f) {
             return false;
         }
     }
@@ -195,6 +228,46 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
                 !PushQuad(batch.triangles, corners, point.color)) {
                 ++dropped;
                 continue;
+            }
+
+            total += SimpleQuadVertices;
+        }
+
+        // sprite(39.5c절 RS13c): 화면 사각형, UV는 위(+y NDC)가 v0다. 같은 텍스처가 이어지면 run을
+        // 늘린다.
+        for (const RenderSimpleSprite& sprite : set.sprites) {
+            const ClipPoint center = Project(view, sprite.position);
+            if (center.w < SimpleElementMinClipW) {
+                continue;
+            }
+
+            const double halfX = sprite.width * 0.5;
+            const double halfY = sprite.height * 0.5;
+            const ClipPoint corners[4] = {Offset(center, -halfX, -halfY, halfWidth, halfHeight),
+                                          Offset(center, halfX, -halfY, halfWidth, halfHeight),
+                                          Offset(center, halfX, halfY, halfWidth, halfHeight),
+                                          Offset(center, -halfX, halfY, halfWidth, halfHeight)};
+            const float uvs[4][2] = {{sprite.u0, sprite.v1},
+                                     {sprite.u1, sprite.v1},
+                                     {sprite.u1, sprite.v0},
+                                     {sprite.u0, sprite.v0}};
+            const uint32 first = static_cast<uint32>(batch.sprites.Size());
+            if (total + SimpleQuadVertices > maxVertices ||
+                !batch.spriteRuns.TryEnsureCapacity(batch.spriteRuns.Size() + 1) ||
+                !PushSpriteQuad(batch.sprites, corners, uvs, sprite.maskReference, sprite.color)) {
+                ++dropped;
+                continue;
+            }
+
+            SimpleSpriteRun* last = batch.spriteRuns.IsEmpty()
+                                        ? nullptr
+                                        : &batch.spriteRuns[batch.spriteRuns.Size() - 1];
+            if (last != nullptr && last->texture == sprite.texture &&
+                last->firstVertex + last->vertexCount == first) {
+                last->vertexCount += SimpleQuadVertices;
+            } else {
+                (void)batch.spriteRuns.TryPushBack(
+                    SimpleSpriteRun{sprite.texture, first, SimpleQuadVertices});
             }
 
             total += SimpleQuadVertices;

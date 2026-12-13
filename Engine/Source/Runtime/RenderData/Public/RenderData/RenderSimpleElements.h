@@ -56,6 +56,22 @@ struct RenderSimplePoint {
     float size = 1.0f;
 };
 
+// sprite 하나다(39.5c절 RS13c — UE DrawSprite·SE_BLEND_Masked): 위치 world cm, 텍스처(렌더 lane
+// handle), UV 사각형, 화면 크기(가로·세로 픽셀, 1 이상), 색(sRGB — 텍스처에 곱함), masked
+// 기준값([0, 1] — 텍스처 알파 × 색 알파가 그보다 작으면 버림)이다.
+struct RenderSimpleSprite {
+    Vec3d position;
+    RenderTextureRef texture;
+    float u0 = 0.0f;
+    float v0 = 0.0f;
+    float u1 = 1.0f;
+    float v1 = 1.0f;
+    float width = 1.0f;
+    float height = 1.0f;
+    uint32 color = 0xFFFF'FFFFu;
+    float maskReference = 0.5f;
+};
+
 // 집합 하나다. view가 null이면 packet의 모든 view에 그린다.
 struct RenderSimpleElementSet {
     RenderSimpleElementCollection collection = RenderSimpleElementCollection::Normal;
@@ -63,6 +79,7 @@ struct RenderSimpleElementSet {
     ViewId view;
     Span<const RenderSimpleLine> lines;
     Span<const RenderSimplePoint> points;
+    Span<const RenderSimpleSprite> sprites;
 };
 
 } // namespace rocks::render

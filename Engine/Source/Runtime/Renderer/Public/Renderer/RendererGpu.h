@@ -1418,6 +1418,8 @@ private:
     Array<MeshState> meshStates_;
     Array<UniquePtr<MaterialGpu>> materials_;
     Array<RetiringMaterial> retiringMaterials_;
+    // Warning을 남긴 실패 sprite 텍스처다(텍스처마다 한 번 — 39.5c절 RS13c).
+    Array<RenderTextureRef> simpleSpriteFailedReports_;
     // 실패 로그를 한 번만 내는 표지다(성공하면 다시 낸다).
     bool defaultStreamFailureReported_ = false;
     bool materialAllocationReported_ = false;

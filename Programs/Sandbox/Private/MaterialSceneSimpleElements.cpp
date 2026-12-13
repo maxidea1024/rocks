@@ -40,6 +40,20 @@ const RenderSimpleLine ForegroundLines[] = {
     // 상자 뒤지만 Foreground라 늘 보인다.
     {rocks::Vec3d(500.0, -120.0, -10.0), rocks::Vec3d(500.0, 120.0, -10.0), SimpleYellow, 0.0f}};
 
+// sprite(39.5c절 RS13c): 상자 앞(x 300) 아래쪽이라 위쪽 절반이 상자 앞면에 걸치고 선 표본과 겹치지
+// 않는다. 색은 선 파랑과 다른 파랑이다.
+const rocks::Vec3d SpritePosition(300.0, 0.0, -48.0);
+constexpr float SpriteSize = 32.0f;
+constexpr rocks::uint32 SpriteBlue = RenderSimpleColor(30, 90, 250);
+constexpr float SpriteMaskReference = 0.5f;
+// 표본은 sprite 가운데에서 가로 ±8 픽셀(텍셀 경계 안쪽), 세로 12 픽셀 위(상자 앞면)다. 비교 기준은
+// 같은 줄 sprite 오른쪽 밖 22 픽셀(상자 앞면 안)이다.
+constexpr rocks::int32 SpriteSampleX = 8;
+constexpr rocks::int32 SpriteSampleUp = 12;
+constexpr rocks::int32 SpriteReferenceX = 22;
+constexpr rocks::uint8 TexelOpaque = 255;
+constexpr rocks::uint32 TexelChannels = 4;
+
 // 선 위 표본 매개변수다(가림 경계 |y| = 80에서 6 픽셀 넘게 떨어진다).
 constexpr double SampleParameters[] = {0.05, 0.25, 0.5, 0.75, 0.95};
 // 장면 색 허용 오차(선형)다.
@@ -159,6 +173,30 @@ rocks::Span<const rocks::render::RenderSimpleLine> SimpleSceneForegroundLines() 
     return ForegroundLines;
 }
 
+void FillSimpleSceneSpriteTexels(rocks::uint8 (&texels)[SimpleSceneSpriteTextureBytes]) noexcept {
+    for (rocks::uint32 y = 0; y < SimpleSceneSpriteTextureSize; ++y) {
+        for (rocks::uint32 x = 0; x < SimpleSceneSpriteTextureSize; ++x) {
+            rocks::uint8* texel = texels + (y * SimpleSceneSpriteTextureSize + x) * TexelChannels;
+            texel[0] = TexelOpaque;
+            texel[1] = TexelOpaque;
+            texel[2] = TexelOpaque;
+            texel[3] = x < SimpleSceneSpriteTextureSize / 2 ? TexelOpaque : 0;
+        }
+    }
+}
+
+rocks::render::RenderSimpleSprite
+SimpleSceneSprite(rocks::render::RenderTextureRef texture) noexcept {
+    rocks::render::RenderSimpleSprite sprite;
+    sprite.position = SpritePosition;
+    sprite.texture = texture;
+    sprite.width = SpriteSize;
+    sprite.height = SpriteSize;
+    sprite.color = SpriteBlue;
+    sprite.maskReference = SpriteMaskReference;
+    return sprite;
+}
+
 void CheckSimpleScene(const SimpleSceneReadback& run, SimpleSceneCheck check) noexcept {
     check(run.present, "scene X reads back");
     if (!run.present) {
@@ -227,6 +265,28 @@ void CheckSimpleScene(const SimpleSceneReadback& run, SimpleSceneCheck check) no
               "(Foreground)");
         check(thickInside && thickOutside, "scene X thick simple element line has its width");
         check(pointInside && pointOutside, "scene X simple element point has its size");
+
+        // sprite: 왼쪽 반은 sprite 색, 오른쪽 반은 버려져 밖 상자 픽셀과 같다.
+        const rocks::IntVec2 sprite = PixelOf(view, SpritePosition);
+        const rocks::int32 row = sprite.y - SpriteSampleUp;
+        const bool spriteLeft = PixelIs(image, run.size, sprite.x - SpriteSampleX, row, SpriteBlue);
+        bool spriteRight = row >= 0 && sprite.x + SpriteReferenceX < run.size.x;
+        for (rocks::uint32 channel = 0; spriteRight && channel < 3; ++channel) {
+            const rocks::usize inside =
+                static_cast<rocks::usize>(row) * run.size.x + sprite.x + SpriteSampleX;
+            const rocks::usize outside =
+                static_cast<rocks::usize>(row) * run.size.x + sprite.x + SpriteReferenceX;
+            spriteRight =
+                rocks::math::Abs(HalfAt(image, inside * 4 + channel) -
+                                 HalfAt(image, outside * 4 + channel)) <= SimpleColorTolerance;
+        }
+
+        spriteRight =
+            spriteRight && !PixelIs(image, run.size, sprite.x + SpriteSampleX, row, SpriteBlue);
+        printf("    scene X %s sprite: opaque half %s, masked half %s\n", names[path],
+               spriteLeft ? "ok" : "wrong", spriteRight ? "ok" : "wrong");
+        check(spriteLeft, "scene X sprite draws its opaque texels with the sprite color");
+        check(spriteRight, "scene X sprite discards its texels below the mask reference");
     }
 }
 
@@ -359,10 +419,30 @@ void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
             checkLine(line, true);
         }
 
+        // sprite: 합성은 왼쪽 반이 입력 sRGB 그대로, 오른쪽 반은 버려져 밖 픽셀과 같다.
+        const rocks::IntVec2 sprite = PixelOf(view, SpritePosition);
+        const rocks::int32 row = sprite.y - SpriteSampleUp;
+        const rocks::Color spriteColor = ColorOf(SpriteBlue);
+        const bool spriteLeft =
+            DisplayIs(display, composite.size, sprite.x - SpriteSampleX, row, spriteColor.r,
+                      spriteColor.g, spriteColor.b, DisplayExactTolerance);
+        bool spriteRight = row >= 0 && sprite.x + SpriteReferenceX < composite.size.x;
+        if (spriteRight) {
+            const rocks::uint8* reference =
+                display.Data() +
+                (static_cast<rocks::usize>(row) * composite.size.x + sprite.x + SpriteReferenceX) *
+                    4;
+            spriteRight = DisplayIs(display, composite.size, sprite.x + SpriteSampleX, row,
+                                    reference[0], reference[1], reference[2], DisplayDarkTolerance);
+        }
+
+        const bool spriteOk = gameView ? !spriteLeft && spriteRight : spriteLeft && spriteRight;
         printf("    scene X %s %s: exact %u, tone mapped in normal %u, dithered %u, mismatches %u, "
-               "passes editor %u debug %u\n",
+               "passes editor %u debug %u, sprite %s\n",
                label, names[path], exact, toneMapped, dithered, mismatches, composite.editorPasses,
-               composite.debugPasses);
+               composite.debugPasses, spriteOk ? "ok" : "wrong");
+        check(spriteOk, gameView ? "scene X draws no editor sprite in a game view"
+                                 : "scene X composites the sprite with its mask");
         check(mismatches == 0, gameView ? "scene X draws no editor simple element in a game view"
                                         : "scene X composite matches the scene depth occlusion");
         if (!gameView) {
