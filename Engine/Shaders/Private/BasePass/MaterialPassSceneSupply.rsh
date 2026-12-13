@@ -29,6 +29,7 @@
 // 법선 설정을 기본값으로 정의해 버려 이 파일(생성 Material.rsh 앞)이 include하면 안 된다.
 #include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
 #include "/Engine/Private/Translucency/SceneColorEncoding.rsh"
+#include "/Engine/Private/Common/DeviceDepth.rsh"
 #if MATERIAL_SUPPLY_DBUFFER
 #include "/Engine/Shared/DecalDefinitions.h"
 #include "/Engine/Private/Decal/DBufferDecode.rsh"
@@ -74,8 +75,7 @@ float2 MaterialPassClampToBufferBilinear(float2 bufferUv) {
 
 // device Z → view 깊이다(UE ConvertFromDeviceZ — View.invDeviceZToWorldZTransform).
 float MaterialPassConvertFromDeviceZ(float deviceZ) {
-    return deviceZ * invDeviceZToWorldZTransform.x + invDeviceZToWorldZTransform.y +
-           1.0 / (deviceZ * invDeviceZToWorldZTransform.z - invDeviceZToWorldZTransform.w);
+    return ConvertFromDeviceZ(deviceZ);
 }
 
 // point clamp 표본의 texel이다(texel floor(uv × 크기)를 [0, 크기 − 1]로 — UE SF_Point·AM_Clamp).
