@@ -189,7 +189,7 @@ bool GraphCanvas::BeginPinValueInteraction(Guid node, Name pin,
         return false;
     }
 
-    const GraphEditResult opened = model->BeginInteraction(PinValueTitle(kind));
+    const GraphEditResult opened = model->BeginInteraction(PinValueTitle(kind), this);
     if (!opened.IsSuccess()) {
         Log::Warning(LogGraphView,
                      "Graph node {Node} pin value bracket could not open ({Error}, issue {Issue})",
@@ -205,7 +205,7 @@ GraphPinValueCommit
 GraphCanvas::UpdatePinValueInteraction(Guid node, Name pin,
                                        const nodegraph::GraphPinValue& value) noexcept {
     if (pinValueModel_.Get() != nullptr && pinValueModel_.Get() == model_.Get() &&
-        !pinValueModel_->InteractionOpen()) {
+        pinValueModel_->InteractionOwner() != this) {
         // 바깥(셸·다른 편집)이 bracket을 닫았다 — 이 변경부터 새 bracket을 연다.
         Log::Info(LogGraphView,
                   "Graph node {Node} pin value bracket was closed outside the canvas; a new one "
@@ -229,7 +229,7 @@ GraphCanvas::UpdatePinValueInteraction(Guid node, Name pin,
         return built;
     }
 
-    const GraphEditResult updated = model->UpdateInteraction(list);
+    const GraphEditResult updated = model->UpdateInteraction(this, list);
     if (!updated.IsSuccess()) {
         Log::Warning(
             LogGraphView,
@@ -250,12 +250,12 @@ void GraphCanvas::EndPinValueInteraction(bool commit) noexcept {
     }
 
     // 밖에서 닫힌 bracket(셸 취소)은 다시 닫지 않는다.
-    if (!model->InteractionOpen()) {
+    if (model->InteractionOwner() != this) {
         return;
     }
 
     if (commit) {
-        const GraphEditResult done = model->CommitInteraction();
+        const GraphEditResult done = model->CommitInteraction(this);
         if (done.IsSuccess()) {
             return;
         }
@@ -266,7 +266,7 @@ void GraphCanvas::EndPinValueInteraction(bool commit) noexcept {
     }
 
     // 확정 실패도 열린 채 두지 않는다(되돌림).
-    const GraphEditResult cancelled = model->CancelInteraction();
+    const GraphEditResult cancelled = model->CancelInteraction(this);
     if (!cancelled.IsSuccess()) {
         Log::Warning(LogGraphView,
                      "A graph canvas could not cancel a pin value bracket ({Error}, issue {Issue})",

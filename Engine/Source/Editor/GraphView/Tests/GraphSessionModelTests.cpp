@@ -21,7 +21,7 @@
 
 // 에디터 세션 그래프 화면 모델 시험이다(Docs/Design/NodeGraph 11.4절 NG5a): 기록부 명령·undo·redo
 // 바이트 왕복, 거부 사유, bracket 확정 하나·취소, 통지 원인과 own, 콜백 안 변경 Busy, 밖의
-// CancelDocumentInteractions 뒤 InteractionOpen 거짓, 패키지 닫기 → OnModelClosed·닫힌 뒤 Read
+// CancelDocumentInteractions 뒤 InteractionOwner가 null, 패키지 닫기 → OnModelClosed·닫힌 뒤 Read
 // NotFound·읽기 전용·소멸 안전, 만들기 거부.
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -48,6 +48,7 @@ using editor::GraphCommands;
 using editor::GraphEditing;
 using editor::GraphEditResult;
 using editor::GraphEditSession;
+using editor::GraphInteractionOwner;
 using editor::GraphSessionModel;
 using editor::GraphViewModel;
 using editor::GraphViewModelListener;
@@ -62,6 +63,13 @@ constexpr Guid AddedNode = Id(800);
 
 Text Title() noexcept {
     return Text::FromValue("Edit Graph");
+}
+
+// 시험 bracket의 소유 표지다(캔버스가 this를 주는 자리).
+const int SessionTestOwnerTag = 0;
+
+GraphInteractionOwner SessionTestOwner() noexcept {
+    return &SessionTestOwnerTag;
 }
 
 // 모델 통지를 기록한다.
@@ -315,8 +323,9 @@ TEST(GraphView_SessionModelExecuteUndoRedo) {
     model.RemoveListener(recorder);
 }
 
-// bracket: 확정은 기록 하나, 취소는 바이트 불변. 열린 동안 다른 명령·undo는 Busy다. 밖에서
-// CancelDocumentInteractions로 취소하면 InteractionOpen이 거짓이고 통지는 own이 아니다.
+// bracket: 확정은 기록 하나, 취소는 바이트 불변. 열린 동안 다른 명령·undo는 Busy, 남의 소유자는
+// TransactionMismatch다. 밖에서
+// CancelDocumentInteractions로 취소하면 InteractionOwner가 null이고 통지는 own이 아니다.
 TEST(GraphView_SessionModelInteraction) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -328,45 +337,59 @@ TEST(GraphView_SessionModelInteraction) {
     REQUIRE(model.AddListener(recorder));
     const Array<uint8> before = scene.Bytes();
 
-    REQUIRE(model.BeginInteraction(Title()).IsSuccess());
-    CHECK(model.InteractionOpen() && !model.CanUndo());
-    REQUIRE(model.UpdateInteraction(scene.MoveTo(SampleAdd, 3)).IsSuccess());
-    REQUIRE(model.UpdateInteraction(scene.MoveTo(SampleAdd, 9)).IsSuccess());
+    REQUIRE(model.BeginInteraction(Title(), SessionTestOwner()).IsSuccess());
+    CHECK(model.InteractionOwner() == SessionTestOwner() && !model.CanUndo());
+    REQUIRE(model.UpdateInteraction(SessionTestOwner(), scene.MoveTo(SampleAdd, 3)).IsSuccess());
+    REQUIRE(model.UpdateInteraction(SessionTestOwner(), scene.MoveTo(SampleAdd, 9)).IsSuccess());
     CHECK(model.Execute(scene.AddAndConnect(), Title()).issue == CommandIssue::Busy);
     CHECK(model.Undo().issue == CommandIssue::Busy);
-    REQUIRE(model.CommitInteraction().IsSuccess());
-    CHECK(!model.InteractionOpen() && scene.History().UndoCount() == 1);
+    CHECK(model.BeginInteraction(Title(), SessionTestOwner()).issue == CommandIssue::Busy);
+    // 남의 소유자는 TransactionMismatch이고 bracket·문서는 그대로다(GD-V70).
+    const int otherOwner = 0;
+    const Array<uint8> owned = scene.Bytes();
+    CHECK(model.UpdateInteraction(&otherOwner, scene.MoveTo(SampleAdd, 5)).issue ==
+          CommandIssue::TransactionMismatch);
+    CHECK(model.CommitInteraction(&otherOwner).issue == CommandIssue::TransactionMismatch);
+    CHECK(model.CancelInteraction(&otherOwner).issue == CommandIssue::TransactionMismatch);
+    CHECK(model.CommitInteraction(nullptr).issue == CommandIssue::TransactionMismatch);
+    CHECK(model.InteractionOwner() == SessionTestOwner() && SameBytes(scene.Bytes(), owned));
+    REQUIRE(model.CommitInteraction(SessionTestOwner()).IsSuccess());
+    CHECK(model.InteractionOwner() == nullptr && scene.History().UndoCount() == 1);
+    // 소유자 없는 bracket은 열지 않는다.
+    const GraphEditResult unowned = model.BeginInteraction(Title(), nullptr);
+    CHECK(unowned.status == CommandStatus::Failed && unowned.error == ErrorCode::InvalidArgument);
+    CHECK(model.InteractionOwner() == nullptr);
     const Array<uint8> moved = scene.Bytes();
     CHECK(!SameBytes(moved, before));
 
-    REQUIRE(model.BeginInteraction(Title()).IsSuccess());
-    REQUIRE(model.UpdateInteraction(scene.MoveTo(SampleAdd, 40)).IsSuccess());
-    REQUIRE(model.CancelInteraction().IsSuccess());
+    REQUIRE(model.BeginInteraction(Title(), SessionTestOwner()).IsSuccess());
+    REQUIRE(model.UpdateInteraction(SessionTestOwner(), scene.MoveTo(SampleAdd, 40)).IsSuccess());
+    REQUIRE(model.CancelInteraction(SessionTestOwner()).IsSuccess());
     CHECK(SameBytes(scene.Bytes(), moved) && scene.History().UndoCount() == 1);
 
     // 밖의 문서 취소(셸 문서 닫기 흐름).
-    REQUIRE(model.BeginInteraction(Title()).IsSuccess());
-    REQUIRE(model.UpdateInteraction(scene.MoveTo(SampleAdd, 55)).IsSuccess());
+    REQUIRE(model.BeginInteraction(Title(), SessionTestOwner()).IsSuccess());
+    REQUIRE(model.UpdateInteraction(SessionTestOwner(), scene.MoveTo(SampleAdd, 55)).IsSuccess());
     const usize seen = recorder.entries.Size();
     auto cancelled = scene.graphCommands->CancelDocumentInteractions(scene.document->Id());
     REQUIRE(cancelled);
     CHECK(cancelled.Value() == 1);
-    CHECK(!model.InteractionOpen());
+    CHECK(model.InteractionOwner() == nullptr);
     REQUIRE(recorder.entries.Size() == seen + 1);
     CHECK(recorder.entries[seen].cause == GraphChangeCause::Cancel && !recorder.entries[seen].own);
-    CHECK(model.UpdateInteraction(scene.MoveTo(SampleAdd, 1)).issue ==
+    CHECK(model.UpdateInteraction(SessionTestOwner(), scene.MoveTo(SampleAdd, 1)).issue ==
           CommandIssue::TransactionMismatch);
     CHECK(SameBytes(scene.Bytes(), moved));
     // 새 bracket을 다시 열 수 있다.
-    REQUIRE(model.BeginInteraction(Title()).IsSuccess());
-    REQUIRE(model.CancelInteraction().IsSuccess());
+    REQUIRE(model.BeginInteraction(Title(), SessionTestOwner()).IsSuccess());
+    REQUIRE(model.CancelInteraction(SessionTestOwner()).IsSuccess());
 
     // 갱신 없는 빈 bracket을 밖에서 취소하면 Cancel 통지가 없어도 닫힌 것으로 본다.
-    REQUIRE(model.BeginInteraction(Title()).IsSuccess());
+    REQUIRE(model.BeginInteraction(Title(), SessionTestOwner()).IsSuccess());
     auto emptyCancelled = scene.graphCommands->CancelDocumentInteractions(scene.document->Id());
     REQUIRE(emptyCancelled);
     CHECK(emptyCancelled.Value() == 1);
-    CHECK(!model.InteractionOpen() && model.CanUndo());
+    CHECK(model.InteractionOwner() == nullptr && model.CanUndo());
     REQUIRE(model.Execute(scene.MoveTo(SampleAdd, 2), Title()).IsSuccess());
     CHECK(scene.History().UndoCount() == 2);
     model.RemoveListener(recorder);
@@ -412,7 +435,7 @@ TEST(GraphView_SessionModelPackageClose) {
     CHECK(recorder.closed == 1);
     CHECK(model->IsClosed() && model->IsReadOnly());
     CHECK(model->Ids() == nullptr);
-    CHECK(!model->CanUndo() && !model->CanRedo() && !model->InteractionOpen());
+    CHECK(!model->CanUndo() && !model->CanRedo() && model->InteractionOwner() == nullptr);
     auto read = model->Read();
     CHECK(!read && read.Error() == ErrorCode::NotFound);
     const GraphEditResult refused = model->Execute(scene.AddAndConnect(Id(801)), Title());

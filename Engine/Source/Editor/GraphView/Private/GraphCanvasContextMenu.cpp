@@ -4,6 +4,8 @@
 #include "GraphViewLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorFramework/Commands/CommandMenuItems.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <GraphView/GraphNodeElement.h>
 #include <Localization/Loc.h>
 #include <NodeGraph/GraphCommand.h>
@@ -14,6 +16,7 @@
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 
 // 캔버스의 노드·핀 문맥 메뉴와 그 명령이다(Docs/Design/NodeGraph 11.4.7절 NG5e2b GD-V58–GD-V60 — UE
 // SGraphEditorImpl 핀 메뉴 "Pin Actions"·MaterialGraphNode 노드 메뉴 "Node Actions"·"General"·
@@ -440,6 +443,13 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
     }
 
     ExtendContextMenu(menu, GraphContextMenuSections::NodeActions);
+    // General은 UE MaterialGraphNode 순서다: Delete·Cut·Copy·Duplicate(Paste는 노드 메뉴에 없다 —
+    // 11.4.8절 GD-V69). 단축키는 범위 명령 목록의 바인딩이다(없으면 비었다). 클립보드 문맥이 없으면
+    // 복사 항목을 숨기고, 읽기 전용이면 Copy만 남는다.
+    const auto shortcut = [this](Guid id) noexcept {
+        return commands_.Get() != nullptr ? CommandShortcut(*commands_, id) : ui::KeyChord{};
+    };
+    const bool clipboard = clipboard_.text != nullptr;
     menu.BeginSection(Text(ContextGeneralHeading));
     if (editable) {
         menu.AddEntry(Text(ContextDelete),
@@ -453,7 +463,35 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
                                             static_cast<uint32>(result.issue));
                            }
                        }),
-                       .canExecute = ContextFixed(deletable)});
+                       .canExecute = ContextFixed(deletable)},
+                      shortcut(GenericDeleteCommand));
+    }
+
+    if (editable && clipboard) {
+        menu.AddEntry(
+            Text(ui::CommonText::Cut),
+            {.execute = Delegate<void()>::CreateLambda([this]() noexcept { (void)CutSelection(); }),
+             .canExecute =
+                 Delegate<bool()>::CreateLambda([this]() noexcept { return CanCutSelection(); })},
+            shortcut(GenericCutCommand));
+    }
+
+    if (clipboard) {
+        menu.AddEntry(Text(ui::CommonText::Copy),
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [this]() noexcept { (void)CopySelection(); }),
+                       .canExecute = Delegate<bool()>::CreateLambda(
+                           [this]() noexcept { return CanCopySelection(); })},
+                      shortcut(GenericCopyCommand));
+    }
+
+    if (editable && clipboard) {
+        menu.AddEntry(Text(ui::CommonText::Duplicate),
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [this]() noexcept { (void)DuplicateSelection(); }),
+                       .canExecute = Delegate<bool()>::CreateLambda(
+                           [this]() noexcept { return CanDuplicateSelection(); })},
+                      shortcut(GenericDuplicateCommand));
     }
 
     ExtendContextMenu(menu, GraphContextMenuSections::General);

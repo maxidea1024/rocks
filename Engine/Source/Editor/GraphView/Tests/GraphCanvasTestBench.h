@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GraphViewTestCommands.h"
 #include "GraphViewTestShaper.h"
 #include "../../../Runtime/NodeGraph/Tests/NodeGraphMutatorTestSupport.h"
 
@@ -12,7 +13,8 @@
 
 // 그래프 캔버스 시험 대역이다(Docs/Design/NodeGraph 11.4절 NG5a·NG5b): 시험 도메인 표본 문서를
 // GraphMutatorModel로 열고 창 없는 Application의 루트 Overlay(팝업 층 — 노드 생성 메뉴) 안 캔버스로
-// 그린다(800 × 600, 글꼴 대역, 0초에서 시작하는 수동 시계 — 연결선 hover fade).
+// 그린다(800 × 600, 글꼴 대역, 0초에서 시작하는 수동 시계 — 연결선 hover fade). 캔버스는 시험
+// Generic 셋으로 편집 명령 목록을 쥔다(NG5f1 — 셸과 같은 단축키).
 namespace rocks::editor::test {
 
 inline constexpr Vec2 CanvasViewport{800, 600};
@@ -20,7 +22,7 @@ inline constexpr Vec2 CanvasViewport{800, 600};
 struct CanvasBench {
     CanvasBench() noexcept
         : sample(env), ids(nodegraph_test::TestIdSeed, nodegraph_test::Id(0xCA7A5)),
-          app(env.allocator) {
+          commands(env.allocator), app(env.allocator) {
     }
 
     bool Make() noexcept {
@@ -46,7 +48,8 @@ struct CanvasBench {
 
         model = made.Value();
         canvas = element.Value();
-        if (!canvas->SetModel(model)) {
+        if (!canvas->SetModel(model) || !commands.ok ||
+            !canvas->SetCommands(&commands.generic, &commands.bindings)) {
             return false;
         }
 
@@ -120,6 +123,8 @@ struct CanvasBench {
     nodegraph_test::TestEnv env;
     nodegraph_test::Sample sample;
     nodegraph_test::SeededGraphIdSource ids;
+    // 캔버스 명령 목록이 참조한다(캔버스보다 먼저 만들어 늦게 부서진다).
+    GraphViewTestCommands commands;
     // app보다 먼저 만들어 늦게 부서진다(app이 시계 delegate를 쥔다).
     ui::ManualClock clock;
     SharedPtr<GraphMutatorModel> model;

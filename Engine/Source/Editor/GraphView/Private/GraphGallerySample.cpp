@@ -19,6 +19,8 @@ constexpr LinearColor GalleryPinColors[GraphGalleryPinTypeCount] = {
 constexpr uint64 GalleryIdHigh = 0x47414c4c45525900ull;
 constexpr uint64 GalleryIdSeed = 0x47414c4c45525931ull;
 constexpr Guid GalleryAsset{GalleryIdHigh, 0};
+// 표본 리플렉션 Registry의 문맥 id다("GALLERYO").
+constexpr Guid GalleryObjectContext{0x47414c4c4552594full, 1};
 
 // 표본 그래프·노드 id다.
 constexpr Guid GalleryMain{GalleryIdHigh, 100};
@@ -61,6 +63,57 @@ GraphGallerySample::GraphGallerySample(Allocator& allocator, ModuleLease lease) 
 GraphGallerySample::~GraphGallerySample() noexcept {
     // 모델이 문서·등록표를 참조하므로 먼저 놓는다(캔버스는 이미 놓았어야 한다).
     model_ = SharedPtr<GraphMutatorModel>();
+    // 문맥 → 객체 Registry → 타입 Registry 순으로 닫는다(Registry는 Shutdown 없이 부수면 안 된다).
+    text_.Reset();
+    if (objects_.Get() != nullptr) {
+        if (auto closed = objects_->Shutdown(objects_->OwnerAccess()); !closed) {
+            Log::Error(LogGraphView,
+                       "The node graph gallery sample could not shut down its objects ({Error})",
+                       ErrorCodeName(closed.Error()));
+        }
+
+        objects_.Reset();
+    }
+
+    if (types_.Get() != nullptr) {
+        if (auto closed = types_->Shutdown(); !closed) {
+            Log::Error(LogGraphView,
+                       "The node graph gallery sample could not shut down its types ({Error})",
+                       ErrorCodeName(closed.Error()));
+        }
+
+        types_.Reset();
+    }
+}
+
+Guid GraphGallerySample::Asset() const noexcept {
+    return GalleryAsset;
+}
+
+Result<void> GraphGallerySample::BuildTextContext() noexcept {
+    auto types = UniquePtr<TypeRegistry>::TryMake(allocator_, allocator_);
+    if (!types) {
+        return Result<void>::Failure(types.Error());
+    }
+
+    types_ = Move(types.Value());
+    RegistryOptions options;
+    options.names = &names_;
+    auto objects = UniquePtr<ObjectRegistry>::TryMake(allocator_, allocator_, *types_,
+                                                      GalleryObjectContext, options);
+    if (!objects) {
+        return Result<void>::Failure(objects.Error());
+    }
+
+    objects_ = Move(objects.Value());
+    auto text = UniquePtr<nodegraph::GraphTextContext>::TryMake(allocator_, allocator_, names_,
+                                                                *objects_, objects_->OwnerAccess());
+    if (!text) {
+        return Result<void>::Failure(text.Error());
+    }
+
+    text_ = Move(text.Value());
+    return Result<void>::Success();
 }
 
 Guid GraphGallerySample::SelectedNode() const noexcept {
@@ -120,6 +173,13 @@ Result<void> GraphGallerySample::Initialize() noexcept {
 
     if (auto visuals = BuildVisuals(); !visuals) {
         return visuals;
+    }
+
+    if (auto text = BuildTextContext(); !text) {
+        Log::Error(LogGraphView,
+                   "The node graph gallery sample could not build its clipboard context ({Error})",
+                   ErrorCodeName(text.Error()));
+        return text;
     }
 
     auto model = GraphMutatorModel::TryMake(allocator_, document_, layout_, registry_, ids_);

@@ -342,6 +342,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     view_ = GraphViewTransform{};
     fitPending_ = false;
     jumpPending_.Reset();
+    pastePoint_.Reset();
     graphCheckPending_ = false;
     panning_ = false;
     loggedPinFailures_.Clear();
@@ -406,6 +407,7 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
     CloseActionMenu();
     CloseContextMenu();
     jumpPending_.Reset();
+    pastePoint_.Reset();
     // 아직 맞추지 않은 보기는 저장하지 않는다(다시 오면 처음처럼 전체 보기).
     if (!(graph_ == Guid{}) && !fitPending_) {
         if (auto stored = states_.Store(graph_, view_); !stored) {
@@ -630,6 +632,12 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
         return Element::OnPointerEvent(event);
     }
 
+    // 붙이는 자리는 마지막 포인터 이동의 그래프 점이다(UE SNodePanel::OnMouseMove PastePosition —
+    // 11.4.8절 GD-V64, pan 중이면 아래에서 패널 가운데로 바꾼다).
+    if (event.type == ui::PointerEventType::Move) {
+        pastePoint_ = view_.PanelToGraph(*local);
+    }
+
     // 왼쪽 버튼 몸짓(선택·노드 drag·marquee — NG5c)이다.
     if (Optional<ui::PointerReply> left = HandleLeftPointer(event, *local)) {
         return *left;
@@ -688,6 +696,8 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             ViewChanged();
         }
 
+        // pan 중이면 붙이는 자리는 패널 가운데다(UE — 커서가 패널 밖일 수 있다).
+        pastePoint_ = view_.PanelToGraph(GetGeometry().size * 0.5f);
         return {.handled = true};
     }
     case ui::PointerEventType::Up: {

@@ -414,7 +414,7 @@ bool GraphCanvas::CancelInteraction() noexcept {
 }
 
 void GraphCanvas::FinishNodeDrag(bool commit) noexcept {
-    if (model_.Get() == nullptr || !model_->InteractionOpen()) {
+    if (model_.Get() == nullptr || model_->InteractionOwner() != this) {
         // 밖에서(셸·다른 편집) bracket이 닫혔거나 모델이 닫혔다 — 끈 결과는 이미 없다.
         Log::Warning(LogGraphView,
                      "A graph canvas node drag lost its interaction before it ended; the drag is "
@@ -423,7 +423,7 @@ void GraphCanvas::FinishNodeDrag(bool commit) noexcept {
     }
 
     if (commit) {
-        const GraphEditResult committed = model_->CommitInteraction();
+        const GraphEditResult committed = model_->CommitInteraction(this);
         if (committed.IsSuccess()) {
             return;
         }
@@ -433,12 +433,12 @@ void GraphCanvas::FinishNodeDrag(bool commit) noexcept {
                      "cancelling it",
                      ErrorCodeName(committed.error), static_cast<uint32>(committed.issue));
         // 실패한 commit이 bracket을 열어 두면 되돌린다(열린 채 두면 모델이 계속 Busy다).
-        if (!model_->InteractionOpen()) {
+        if (model_->InteractionOwner() != this) {
             return;
         }
     }
 
-    const GraphEditResult cancelled = model_->CancelInteraction();
+    const GraphEditResult cancelled = model_->CancelInteraction(this);
     if (!cancelled.IsSuccess()) {
         Log::Error(LogGraphView,
                    "A graph canvas could not cancel its node drag ({Error}, issue {Issue})",
@@ -559,7 +559,7 @@ ui::PointerReply GraphCanvas::MoveLeftGesture(const ui::PointerEvent& event, Vec
     if (leftGesture_ == LeftGesture::Connect) {
         // 밖에서(셸 CancelDocumentInteractions) 옮기기 bracket이 취소됐으면 몸짓을 끝낸다(GD-V42 —
         // 다시 열지 않는다).
-        if (connectMove_ && (model_.Get() == nullptr || !model_->InteractionOpen())) {
+        if (connectMove_ && (model_.Get() == nullptr || model_->InteractionOwner() != this)) {
             Log::Info(LogGraphView,
                       "A graph canvas pin link move was cancelled outside the canvas; the drag "
                       "ends");
@@ -637,7 +637,8 @@ void GraphCanvas::StartNodeDrag(const GraphPointerModifiers& modifiers) noexcept
     }
 
     const GraphEditResult begun =
-        anchored ? model_->BeginInteraction(MoveNodesTitle(dragNodes_.Size())) : GraphEditResult{};
+        anchored ? model_->BeginInteraction(MoveNodesTitle(dragNodes_.Size()), this)
+                 : GraphEditResult{};
     if (!anchored || !begun.IsSuccess()) {
         Log::Warning(LogGraphView,
                      "A graph canvas could not open a node drag ({Error}, issue {Issue})",
@@ -654,7 +655,7 @@ void GraphCanvas::StartNodeDrag(const GraphPointerModifiers& modifiers) noexcept
 
 void GraphCanvas::UpdateNodeDrag(Vec2 graphCursor) noexcept {
     // 밖에서(셸 CancelDocumentInteractions) bracket이 취소됐으면 몸짓을 끝낸다(다시 열지 않는다).
-    if (model_.Get() == nullptr || !model_->InteractionOpen()) {
+    if (model_.Get() == nullptr || model_->InteractionOwner() != this) {
         ResetLeftGesture();
         leftGesture_ = LeftGesture::Ended;
         return;
@@ -684,7 +685,7 @@ void GraphCanvas::UpdateNodeDrag(Vec2 graphCursor) noexcept {
 
     // 실패한 이동은 버린다(bracket은 열린 채 — 다음 이동이 다시 시도한다). 로그는 몸짓마다 한
     // 번이다(이동마다 쌓이지 않게).
-    const GraphEditResult updated = model_->UpdateInteraction(list);
+    const GraphEditResult updated = model_->UpdateInteraction(this, list);
     if (!updated.IsSuccess()) {
         if (!dragWarned_) {
             dragWarned_ = true;
@@ -813,7 +814,7 @@ ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     }
 
     // 키 초점이 캔버스 안 하위 요소(핀 값 편집기)면 캔버스 명령이 아니다(거기서 올라온 Delete·
-    // Ctrl+A — 11.4.7절 GD-V56).
+    // Ctrl+A·Ctrl+C — 11.4.7절 GD-V56).
     if (const ui::Application* app = ui::Application::Find(*this); app != nullptr) {
         const SharedPtr<ui::Element> focus = app->GetFocus(key.user);
         for (const ui::Element* at = focus.Get(); at != nullptr && at != this; at = at->Parent()) {
@@ -821,6 +822,14 @@ ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
                 return Element::OnKeyEvent(key);
             }
         }
+    }
+
+    // 편집 명령은 범위 목록이 정한다(바인딩이 키를 정하고 꺼진 명령은 키를 위로 넘긴다 — UE
+    // SGraphEditorImpl::OnKeyDown ProcessCommandBindings, 11.4.8절 GD-V61).
+    // 실행이 SetCommands를 부르거나 캔버스를 내려도 목록이 Process 도중 부서지지 않게 쥔다.
+    if (const SharedPtr<ui::CommandList> commands = commands_;
+        commands.Get() != nullptr && commands->Process(key.chord, key.input.repeat)) {
+        return ui::KeyReply::Handled();
     }
 
     const ui::KeyChord& chord = key.chord;
@@ -833,29 +842,6 @@ ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
         // Escape도 수식키를 보지 않는다).
         if ((plain || (leftGesture_ != LeftGesture::None && leftGesture_ != LeftGesture::Ended)) &&
             CancelInteraction()) {
-            return ui::KeyReply::Handled();
-        }
-
-        break;
-    case input::Key::Delete:
-        if (plain && editable) {
-            const GraphEditResult deleted = DeleteSelection();
-            if (!deleted.IsSuccess()) {
-                Log::Warning(
-                    LogGraphView,
-                    "A graph canvas could not delete its selection ({Error}, issue {Issue})",
-                    ErrorCodeName(deleted.error), static_cast<uint32>(deleted.issue));
-            }
-
-            return ui::KeyReply::Handled();
-        }
-
-        break;
-    case input::Key::A:
-        // 몸짓 중에는 처리하지 않는다(marquee 미리보기가 놓을 때 결과를 덮는다).
-        if (chord.control && !chord.shift && !chord.alt && !chord.super &&
-            leftGesture_ == LeftGesture::None) {
-            SelectAll();
             return ui::KeyReply::Handled();
         }
 

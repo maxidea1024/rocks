@@ -411,10 +411,10 @@ TEST(GraphView_CanvasGestureDragCancel) {
     // 밖에서 bracket이 취소되면 다음 이동에서 몸짓을 끝낸다(다시 열지 않는다).
     REQUIRE(gesture.Down(grab));
     REQUIRE(gesture.Move(grab + Vec2{64, 0}));
-    REQUIRE(gesture.bench.model->CancelInteraction().IsSuccess());
+    REQUIRE(gesture.bench.model->CancelInteraction(gesture.bench.canvas.Get()).IsSuccess());
     REQUIRE(gesture.Move(grab + Vec2{96, 0}));
     CHECK(!canvas.NodeDragOpen());
-    CHECK(!gesture.bench.model->InteractionOpen());
+    CHECK(gesture.bench.model->InteractionOwner() == nullptr);
     CHECK(gesture.At(SampleParamA, PlaceA));
     REQUIRE(gesture.Up(grab + Vec2{96, 0}));
     CHECK(!gesture.bench.model->CanUndo());
@@ -628,7 +628,7 @@ TEST(GraphView_CanvasGestureCommitRefused) {
     CHECK(gesture.At(SampleParamA, {160, 96}));
     REQUIRE(gesture.Up(grab + Vec2{64, 0}));
     CHECK(refusing.Value()->commits == 1);
-    CHECK(!gesture.bench.model->InteractionOpen());
+    CHECK(gesture.bench.model->InteractionOwner() == nullptr);
     CHECK(gesture.At(SampleParamA, PlaceA));
     CHECK(!gesture.bench.model->CanUndo());
 
@@ -637,7 +637,7 @@ TEST(GraphView_CanvasGestureCommitRefused) {
     REQUIRE(gesture.Move(grab + Vec2{64, 0}));
     gesture.bench.app.ReleasePointerCaptures(canvas);
     CHECK(refusing.Value()->commits == 2);
-    CHECK(!gesture.bench.model->InteractionOpen());
+    CHECK(gesture.bench.model->InteractionOwner() == nullptr);
     CHECK(gesture.At(SampleParamA, PlaceA));
 
     // 캔버스를 다른 모델로 바꾸면 남은 구독이 없다(감싼 모델이 안 모델보다 먼저 부서진다).
@@ -656,7 +656,7 @@ TEST(GraphView_CanvasGestureSwitchDuringDrag) {
     REQUIRE(canvas.NodeDragOpen());
     REQUIRE(canvas.SetGraph(SampleCollapsed));
     CHECK(!canvas.NodeDragOpen());
-    CHECK(!gesture.bench.model->InteractionOpen());
+    CHECK(gesture.bench.model->InteractionOwner() == nullptr);
     CHECK(gesture.At(SampleParamA, PlaceA));
     CHECK(canvas.Selection().IsEmpty());
     REQUIRE(gesture.Up(grab + Vec2{64, 0}));
@@ -669,7 +669,7 @@ TEST(GraphView_CanvasGestureSwitchDuringDrag) {
     REQUIRE(gesture.Move(grab + Vec2{64, 0}));
     REQUIRE(canvas.NodeDragOpen());
     REQUIRE(canvas.SetModel(SharedPtr<GraphViewModel>(gesture.bench.model)));
-    CHECK(!gesture.bench.model->InteractionOpen());
+    CHECK(gesture.bench.model->InteractionOwner() == nullptr);
     CHECK(gesture.At(SampleParamA, PlaceA));
     REQUIRE(gesture.Up(grab + Vec2{64, 0}));
     CHECK(!gesture.bench.model->CanUndo());

@@ -51,12 +51,14 @@ public:
     Result<GraphViewRead> Read() noexcept override;
     GraphEditResult Execute(const nodegraph::GraphCommandList& commands,
                             const Text& title) noexcept override;
-    GraphEditResult BeginInteraction(const Text& title) noexcept override;
+    GraphEditResult BeginInteraction(const Text& title,
+                                     GraphInteractionOwner owner) noexcept override;
     GraphEditResult
-    UpdateInteraction(const nodegraph::GraphCommandList& commands) noexcept override;
-    GraphEditResult CommitInteraction() noexcept override;
-    GraphEditResult CancelInteraction() noexcept override;
-    bool InteractionOpen() const noexcept override;
+    UpdateInteraction(GraphInteractionOwner owner,
+                      const nodegraph::GraphCommandList& commands) noexcept override;
+    GraphEditResult CommitInteraction(GraphInteractionOwner owner) noexcept override;
+    GraphEditResult CancelInteraction(GraphInteractionOwner owner) noexcept override;
+    GraphInteractionOwner InteractionOwner() const noexcept override;
     GraphEditResult Undo() noexcept override;
     GraphEditResult Redo() noexcept override;
     bool CanUndo() const noexcept override;
@@ -75,6 +77,10 @@ private:
     // (확정·취소는 읽기 전용이어도 자기 bracket을 닫을 수 있어야 한다).
     bool CheckStart(GraphEditResult& result) const noexcept;
     CommandHeader Header(uint64 transaction) noexcept;
+    // 이 모델의 bracket이 세션에 아직 열려 있는지다(저장한 번호를 세션 상태와 대조한다).
+    bool BracketOpen() const noexcept;
+    // 닫히거나 밖에서 취소된 bracket을 잊는다(번호·소유자).
+    void ForgetBracket() noexcept;
 
     void OnGraphEdited(const GraphEditSession& session,
                        const nodegraph::GraphChangeBatch& batch) noexcept override;
@@ -87,6 +93,8 @@ private:
     DocumentId document_;
     // 이 모델의 bracket Transaction 번호다(0이면 없음).
     uint64 transaction_ = 0;
+    // 그 bracket의 소유자다(11.4.8절 GD-V70).
+    GraphInteractionOwner owner_ = nullptr;
     // 이 모델의 호출 깊이다(그동안 온 통지는 own).
     uint32 applying_ = 0;
     uint64 requests_ = 0;

@@ -82,7 +82,7 @@ GraphSessionModel::GraphSessionModel(Allocator& allocator, GraphEditing& graphs,
 }
 
 GraphSessionModel::~GraphSessionModel() noexcept {
-    if (session_ != nullptr && InteractionOpen()) {
+    if (session_ != nullptr && BracketOpen()) {
         ++applying_;
         const CommandResult cancelled = commands_.CancelInteraction(Header(transaction_));
         --applying_;
@@ -117,7 +117,7 @@ void GraphSessionModel::Detach() noexcept {
         graphs_ = nullptr;
     }
 
-    transaction_ = 0;
+    ForgetBracket();
 }
 
 Result<GraphViewRead> GraphSessionModel::Read() noexcept {
@@ -179,7 +179,7 @@ GraphEditResult GraphSessionModel::Execute(const nodegraph::GraphCommandList& co
         return result;
     }
 
-    if (InteractionOpen()) {
+    if (BracketOpen()) {
         return BusyResult();
     }
 
@@ -192,14 +192,19 @@ GraphEditResult GraphSessionModel::Execute(const nodegraph::GraphCommandList& co
     return FromCommand(done, failure);
 }
 
-GraphEditResult GraphSessionModel::BeginInteraction(const Text& title) noexcept {
+GraphEditResult GraphSessionModel::BeginInteraction(const Text& title,
+                                                    GraphInteractionOwner owner) noexcept {
     const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
+    if (owner == nullptr) {
+        return FailedResult(ErrorCode::InvalidArgument);
+    }
+
     GraphEditResult result;
     if (!CheckStart(result)) {
         return result;
     }
 
-    if (InteractionOpen()) {
+    if (BracketOpen()) {
         return BusyResult();
     }
 
@@ -210,21 +215,27 @@ GraphEditResult GraphSessionModel::BeginInteraction(const Text& title) noexcept 
     --applying_;
     if (done.IsSuccess()) {
         transaction_ = done.transactionId;
+        owner_ = owner;
     }
 
     return FromCommand(done, {});
 }
 
 GraphEditResult
-GraphSessionModel::UpdateInteraction(const nodegraph::GraphCommandList& commands) noexcept {
+GraphSessionModel::UpdateInteraction(GraphInteractionOwner owner,
+                                     const nodegraph::GraphCommandList& commands) noexcept {
     const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
     if (!CheckStart(result)) {
         return result;
     }
 
-    if (!InteractionOpen()) {
-        transaction_ = 0;
+    if (!BracketOpen()) {
+        ForgetBracket();
+        return RejectedResult(CommandIssue::TransactionMismatch);
+    }
+
+    if (owner == nullptr || owner != owner_) {
         return RejectedResult(CommandIssue::TransactionMismatch);
     }
 
@@ -236,15 +247,19 @@ GraphSessionModel::UpdateInteraction(const nodegraph::GraphCommandList& commands
     return FromCommand(done, failure);
 }
 
-GraphEditResult GraphSessionModel::CommitInteraction() noexcept {
+GraphEditResult GraphSessionModel::CommitInteraction(GraphInteractionOwner owner) noexcept {
     const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
     if (!CheckChange(result)) {
         return result;
     }
 
-    if (!InteractionOpen()) {
-        transaction_ = 0;
+    if (!BracketOpen()) {
+        ForgetBracket();
+        return RejectedResult(CommandIssue::TransactionMismatch);
+    }
+
+    if (owner == nullptr || owner != owner_) {
         return RejectedResult(CommandIssue::TransactionMismatch);
     }
 
@@ -252,36 +267,49 @@ GraphEditResult GraphSessionModel::CommitInteraction() noexcept {
     const CommandResult done = commands_.CommitInteraction(Header(transaction_));
     --applying_;
     // 기록 자리를 못 잡은 실패는 bracket을 연 채 둔다(GraphCommands) — 닫혔을 때만 놓는다.
-    if (!InteractionOpen()) {
-        transaction_ = 0;
+    if (!BracketOpen()) {
+        ForgetBracket();
     }
 
     return FromCommand(done, {});
 }
 
-GraphEditResult GraphSessionModel::CancelInteraction() noexcept {
+GraphEditResult GraphSessionModel::CancelInteraction(GraphInteractionOwner owner) noexcept {
     const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
     if (!CheckChange(result)) {
         return result;
     }
 
-    if (!InteractionOpen()) {
-        transaction_ = 0;
+    if (!BracketOpen()) {
+        ForgetBracket();
+        return RejectedResult(CommandIssue::TransactionMismatch);
+    }
+
+    if (owner == nullptr || owner != owner_) {
         return RejectedResult(CommandIssue::TransactionMismatch);
     }
 
     ++applying_;
     const CommandResult done = commands_.CancelInteraction(Header(transaction_));
     --applying_;
-    if (!InteractionOpen()) {
-        transaction_ = 0;
+    if (!BracketOpen()) {
+        ForgetBracket();
     }
 
     return FromCommand(done, {});
 }
 
-bool GraphSessionModel::InteractionOpen() const noexcept {
+void GraphSessionModel::ForgetBracket() noexcept {
+    transaction_ = 0;
+    owner_ = nullptr;
+}
+
+GraphInteractionOwner GraphSessionModel::InteractionOwner() const noexcept {
+    return BracketOpen() ? owner_ : nullptr;
+}
+
+bool GraphSessionModel::BracketOpen() const noexcept {
     // 저장한 id만 믿지 않는다 — 밖에서 취소된 빈 bracket은 Cancel 통지가 없다.
     return transaction_ != 0 && session_ != nullptr &&
            commands_.InteractionTransaction() == transaction_;
@@ -294,7 +322,7 @@ GraphEditResult GraphSessionModel::Undo() noexcept {
         return result;
     }
 
-    if (InteractionOpen()) {
+    if (BracketOpen()) {
         return BusyResult();
     }
 
@@ -311,7 +339,7 @@ GraphEditResult GraphSessionModel::Redo() noexcept {
         return result;
     }
 
-    if (InteractionOpen()) {
+    if (BracketOpen()) {
         return BusyResult();
     }
 
@@ -322,11 +350,11 @@ GraphEditResult GraphSessionModel::Redo() noexcept {
 }
 
 bool GraphSessionModel::CanUndo() const noexcept {
-    return graphs_ != nullptr && !InteractionOpen() && graphs_->History().CanUndo().allowed;
+    return graphs_ != nullptr && !BracketOpen() && graphs_->History().CanUndo().allowed;
 }
 
 bool GraphSessionModel::CanRedo() const noexcept {
-    return graphs_ != nullptr && !InteractionOpen() && graphs_->History().CanRedo().allowed;
+    return graphs_ != nullptr && !BracketOpen() && graphs_->History().CanRedo().allowed;
 }
 
 bool GraphSessionModel::IsReadOnly() const noexcept {
@@ -348,7 +376,7 @@ void GraphSessionModel::OnGraphEdited(const GraphEditSession& session,
     const bool own = OwnBatch(batch, applying_ > 0);
     // 밖에서(셸 CancelDocumentInteractions) 취소된 자기 bracket은 닫힌 것으로 둔다.
     if (!own && batch.cause == nodegraph::GraphChangeCause::Cancel) {
-        transaction_ = 0;
+        ForgetBracket();
     }
 
     NotifyChanged(batch, own);

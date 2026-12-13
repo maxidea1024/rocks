@@ -275,7 +275,7 @@ ui::PointerReply GraphCanvas::StartConnectMove(Span<const nodegraph::GraphEdge> 
     }
 
     // 누를 때 bracket을 열고 끊는다(GD-V41 — 놓으면 잇기와 함께 undo 하나, 취소하면 되돌림).
-    const GraphEditResult begun = model->BeginInteraction(title);
+    const GraphEditResult begun = model->BeginInteraction(title, this);
     if (!begun.IsSuccess()) {
         Log::Warning(LogGraphView,
                      "A graph canvas could not open a pin link move ({Error}, issue {Issue})",
@@ -283,7 +283,7 @@ ui::PointerReply GraphCanvas::StartConnectMove(Span<const nodegraph::GraphEdge> 
         return {.handled = true};
     }
 
-    const GraphEditResult broken = model->UpdateInteraction(list);
+    const GraphEditResult broken = model->UpdateInteraction(this, list);
     if (!broken.IsSuccess()) {
         Log::Warning(LogGraphView,
                      "A graph canvas could not break the links it moves ({Error}, issue {Issue})",
@@ -318,7 +318,7 @@ ui::PointerReply GraphCanvas::StartConnectMove(Span<const nodegraph::GraphEdge> 
 }
 
 bool GraphCanvas::CloseConnectMove(const SharedPtr<GraphViewModel>& model, bool commit) noexcept {
-    if (model.Get() == nullptr || !model->InteractionOpen()) {
+    if (model.Get() == nullptr || model->InteractionOwner() != this) {
         // 밖에서(셸·모델 닫힘) bracket이 닫혔다 — 끊은 것은 이미 되돌려졌다.
         Log::Info(LogGraphView,
                   "A graph canvas pin link move lost its interaction before it ended; nothing "
@@ -327,7 +327,7 @@ bool GraphCanvas::CloseConnectMove(const SharedPtr<GraphViewModel>& model, bool 
     }
 
     if (commit) {
-        const GraphEditResult committed = model->CommitInteraction();
+        const GraphEditResult committed = model->CommitInteraction(this);
         if (committed.IsSuccess()) {
             return true;
         }
@@ -337,12 +337,12 @@ bool GraphCanvas::CloseConnectMove(const SharedPtr<GraphViewModel>& model, bool 
                      "cancelling it",
                      ErrorCodeName(committed.error), static_cast<uint32>(committed.issue));
         // 실패한 commit이 bracket을 열어 두면 되돌린다(열린 채 두면 모델이 계속 Busy다).
-        if (!model->InteractionOpen()) {
+        if (model->InteractionOwner() != this) {
             return false;
         }
     }
 
-    const GraphEditResult cancelled = model->CancelInteraction();
+    const GraphEditResult cancelled = model->CancelInteraction(this);
     if (!cancelled.IsSuccess()) {
         Log::Error(LogGraphView,
                    "A graph canvas could not cancel its pin link move ({Error}, issue {Issue})",
@@ -695,7 +695,7 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
     // 처리기·Execute가 캔버스의 모델을 바꿀 수 있어 지역으로 쥔다(처리기 자신을 바꾸는 것은
     // Delegate 계약상 Fatal이다).
     const SharedPtr<GraphViewModel> model = model_;
-    if (moving && (model.Get() == nullptr || !model->InteractionOpen())) {
+    if (moving && (model.Get() == nullptr || model->InteractionOwner() != this)) {
         Log::Info(LogGraphView,
                   "A graph canvas pin link move was cancelled outside the canvas; the drop is "
                   "ignored");
@@ -820,7 +820,7 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
         // 끊긴 상태에 잇기를 더해 undo 하나로 닫는다. 이을 것이 없으면 끊기만 남는다(UE). 잇기
         // 갱신이 실패하면 끊기만 남기지 않고 전부 되돌린다(GD-V41).
         if (connections > 0) {
-            const GraphEditResult updated = model->UpdateInteraction(list);
+            const GraphEditResult updated = model->UpdateInteraction(this, list);
             if (!updated.IsSuccess()) {
                 Log::Warning(LogGraphView,
                              "A graph canvas could not reconnect the links it moves ({Error}, "

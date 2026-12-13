@@ -66,7 +66,7 @@ TEST(GraphView_GalleryPageNeedsShaper) {
     auto page = SharedPtr<GraphGalleryPage>::TryMake(allocator, allocator,
                                                      SharedPtr<ui::TextShaper>(), ModuleLease());
     REQUIRE(page);
-    CHECK(page.Value()->Initialize().Error() == ErrorCode::NotReady);
+    CHECK(page.Value()->Initialize(nullptr).Error() == ErrorCode::NotReady);
     CHECK(logs.Count(LogLevel::Error, NeedsShaperTemplate) == 1);
     CHECK(page.Value()->Canvas() == nullptr);
     CHECK(!page.Value()->SelfCheck({}));
@@ -80,8 +80,8 @@ TEST(GraphView_GalleryPageShowsSample) {
         allocator, allocator, SharedPtr<ui::TextShaper>(shaper.Value()), ModuleLease());
     REQUIRE(made);
     GraphGalleryPage& page = *made.Value();
-    REQUIRE(page.Initialize());
-    CHECK(page.Initialize().Error() == ErrorCode::AlreadyExists);
+    REQUIRE(page.Initialize(nullptr));
+    CHECK(page.Initialize(nullptr).Error() == ErrorCode::AlreadyExists);
     REQUIRE(page.Canvas() != nullptr);
     CHECK(page.Sample().NodeCount() == GalleryNodeCount);
     CHECK(page.Sample().EdgeCount() == GalleryEdgeCount);
@@ -160,7 +160,7 @@ TEST(GraphView_GalleryPageReleasesModel) {
         auto made = SharedPtr<GraphGalleryPage>::TryMake(
             allocator, allocator, SharedPtr<ui::TextShaper>(shaper.Value()), ModuleLease());
         REQUIRE(made);
-        REQUIRE(made.Value()->Initialize());
+        REQUIRE(made.Value()->Initialize(nullptr));
         REQUIRE(made.Value()->Canvas() != nullptr);
         CHECK(made.Value()->Canvas()->Model().Get() != nullptr);
         canvas = made.Value()->CanvasRef();
@@ -180,7 +180,7 @@ TEST(GraphView_GalleryPageDomainMenuEntry) {
         allocator, allocator, SharedPtr<ui::TextShaper>(shaper.Value()), ModuleLease());
     REQUIRE(made);
     GraphGalleryPage& page = *made.Value();
-    REQUIRE(page.Initialize());
+    REQUIRE(page.Initialize(nullptr));
     // 메뉴는 팝업 층이 있어야 열린다 — 쪽을 Overlay 뿌리에 두고 한 번 그린다.
     auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
     REQUIRE(overlay);

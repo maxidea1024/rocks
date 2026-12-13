@@ -48,30 +48,32 @@ public:
         return inner_->Execute(commands, title);
     }
 
-    GraphEditResult BeginInteraction(const Text& title) noexcept override {
-        return inner_->BeginInteraction(title);
+    GraphEditResult BeginInteraction(const Text& title,
+                                     GraphInteractionOwner owner) noexcept override {
+        return inner_->BeginInteraction(title, owner);
     }
 
     GraphEditResult
-    UpdateInteraction(const nodegraph::GraphCommandList& commands) noexcept override {
-        return inner_->UpdateInteraction(commands);
+    UpdateInteraction(GraphInteractionOwner owner,
+                      const nodegraph::GraphCommandList& commands) noexcept override {
+        return inner_->UpdateInteraction(owner, commands);
     }
 
-    GraphEditResult CommitInteraction() noexcept override {
+    GraphEditResult CommitInteraction(GraphInteractionOwner owner) noexcept override {
         ++commits;
         if (refuseCommits) {
             return RejectedResult(CommandIssue::NotPermitted);
         }
 
-        return inner_->CommitInteraction();
+        return inner_->CommitInteraction(owner);
     }
 
-    GraphEditResult CancelInteraction() noexcept override {
-        return inner_->CancelInteraction();
+    GraphEditResult CancelInteraction(GraphInteractionOwner owner) noexcept override {
+        return inner_->CancelInteraction(owner);
     }
 
-    bool InteractionOpen() const noexcept override {
-        return inner_->InteractionOpen();
+    GraphInteractionOwner InteractionOwner() const noexcept override {
+        return inner_->InteractionOwner();
     }
 
     GraphEditResult Undo() noexcept override {

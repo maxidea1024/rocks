@@ -4,6 +4,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
@@ -33,6 +35,30 @@ static_assert(sizeof(GalleryWireShapeOptions) / sizeof(GalleryWireShapeOptions[0
                   static_cast<usize>(GraphWireShape::Line) + 1,
               "every GraphWireShape needs a gallery option");
 
+// 자가 검사의 메모리 클립보드다(OS 클립보드를 건드리지 않는다 — 11.4.8절 NG5f1). 클립보드
+// 함수가 함수 포인터라 파일 정적 버퍼를 쓴다(소유 스레드 전용, 검사가 끝나면 비운다).
+constexpr usize GalleryClipboardCapacity = 64 * 1024;
+char GalleryClipboardBytes[GalleryClipboardCapacity];
+usize GalleryClipboardSize = 0;
+
+Result<void> GalleryClipboardRead(String& output) noexcept {
+    output.Clear();
+    return output.TryAppend(StringView(GalleryClipboardBytes, GalleryClipboardSize));
+}
+
+Result<void> GalleryClipboardWrite(StringView text) noexcept {
+    if (text.ByteCount() > GalleryClipboardCapacity) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (usize index = 0; index < text.ByteCount(); ++index) {
+        GalleryClipboardBytes[index] = text.Data()[index];
+    }
+
+    GalleryClipboardSize = text.ByteCount();
+    return Result<void>::Success();
+}
+
 GraphWireShape GalleryWireShapeAt(int32 index) noexcept {
     return index == static_cast<int32>(GraphWireShape::Line) ? GraphWireShape::Line
                                                              : GraphWireShape::Curve;
@@ -47,13 +73,15 @@ GraphGalleryPage::GraphGalleryPage(Allocator& allocator, SharedPtr<ui::TextShape
 }
 
 GraphGalleryPage::~GraphGalleryPage() noexcept {
-    // 캔버스는 자식이라 표본보다 늦게 부서진다 — 표본의 문서·등록표를 참조하는 모델을 먼저 놓는다.
+    // 캔버스는 자식이라 표본보다 늦게 부서진다 — 표본의 문서·등록표를 참조하는 모델과 표본이 쥔
+    // 클립보드 text 문맥을 먼저 놓는다(Info 한 줄이 남는다 — 문맥 없음 통지).
     if (canvas_.Get() != nullptr) {
         (void)canvas_->SetModel(SharedPtr<GraphViewModel>());
+        canvas_->SetClipboard({});
     }
 }
 
-Result<void> GraphGalleryPage::Initialize() noexcept {
+Result<void> GraphGalleryPage::Initialize(const EditorCommands* commands) noexcept {
     if (initialized_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -88,6 +116,17 @@ Result<void> GraphGalleryPage::Initialize() noexcept {
     // 선택 그림(위에 그림·주황 테두리)의 표본으로 노드 하나를 골라 둔다(NG5c).
     const Guid selected[] = {sample_.SelectedNode()};
     canvas_->SetSelection(selected);
+
+    // 편집 명령과 복사·붙여넣기다(11.4.8절 NG5f1 — 패널 범위 명령 목록, OS 클립보드).
+    canvas_->SetClipboard({.text = sample_.TextContext(), .sourceAsset = sample_.Asset()});
+    const ui::CommandSet* generic =
+        commands != nullptr ? commands->FindSet(GenericCommandSetName) : nullptr;
+    if (generic == nullptr) {
+        Log::Warning(LogGraphView, "The node graph gallery page has no Generic command set; edit "
+                                   "keys are unavailable");
+    } else if (auto bound = canvas_->SetCommands(generic, &commands->Bindings()); !bound) {
+        return bound;
+    }
 
     if (auto added = TryAddChild(canvas_); !added) {
         return added;
@@ -213,7 +252,46 @@ bool GraphGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     const GraphNodeElement* selected = canvas_->FindNodeElement(sample_.SelectedNode());
     expect(canvas_->Selection().Count() == 1 && selected != nullptr && selected->Selected(),
            "the node graph gallery shows its selected sample node");
+
+    // 복사·붙여넣기(11.4.8절 NG5f1): 메모리 클립보드로 선택 노드를 Duplicate하고 Undo로 되돌린다
+    // (캡처 뒤 — 스냅샷은 바뀌지 않는다).
+    const GraphCanvasClipboard shellClipboard = canvas_->Clipboard();
+    GraphCanvasClipboard memoryClipboard = shellClipboard;
+    memoryClipboard.platform = ui::Platform{.readClipboardText = &GalleryClipboardRead,
+                                            .writeClipboardText = &GalleryClipboardWrite};
+    canvas_->SetClipboard(memoryClipboard);
+    const usize nodesBefore = ModelNodeCount();
+    const usize undoBefore = sample_.Model()->UndoCount();
+    const bool duplicated = canvas_->DuplicateSelection();
+    expect(duplicated && ModelNodeCount() == nodesBefore + 1 && canvas_->Selection().Count() == 1 &&
+               !canvas_->IsSelected(sample_.SelectedNode()) &&
+               sample_.Model()->UndoCount() == undoBefore + 1,
+           "the node graph gallery duplicates its selected node as one undo step");
+    if (duplicated) {
+        expect(canvas_->UndoEdit() && ModelNodeCount() == nodesBefore &&
+                   sample_.Model()->UndoCount() == undoBefore,
+               "the node graph gallery undoes the duplicate");
+    }
+
+    const Guid restored[] = {sample_.SelectedNode()};
+    canvas_->SetSelection(restored);
+    canvas_->SetClipboard(shellClipboard);
+    GalleryClipboardSize = 0;
     return passed;
+}
+
+usize GraphGalleryPage::ModelNodeCount() const noexcept {
+    auto read = sample_.Model()->Read();
+    if (!read) {
+        return 0;
+    }
+
+    usize count = 0;
+    for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+        count += graph.nodes.Size();
+    }
+
+    return count;
 }
 
 Vec2 GraphGalleryPage::ComputeDesiredSize(float) const noexcept {

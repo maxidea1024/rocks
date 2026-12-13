@@ -614,7 +614,8 @@ private:
         return false;
     }
 
-    // 조각 노드·주석의 왼쪽 위다(없으면 붙이는 위치 그대로).
+    // 조각 노드·주석의 왼쪽 위다(없으면 붙이는 위치 그대로). 뺀 노드도 센다 — 노드 하나가 빠져도
+    // 남은 노드는 조각 전체가 놓였을 자리에 그대로 놓인다.
     Vec2 Origin() const noexcept {
         bool any = false;
         Vec2 origin = options_.position;
@@ -629,8 +630,8 @@ private:
             origin.y = position.y < origin.y ? position.y : origin.y;
         };
 
-        for (const GraphFragmentNode* entry : kept_) {
-            include(entry->layout.position);
+        for (const GraphFragmentNode& entry : fragment_.nodes) {
+            include(entry.layout.position);
         }
 
         for (const CommentBox& comment : fragment_.comments) {

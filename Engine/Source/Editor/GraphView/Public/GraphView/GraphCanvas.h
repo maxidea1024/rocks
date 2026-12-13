@@ -7,6 +7,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
+#include <GraphView/GraphCanvasClipboard.h>
 #include <GraphView/GraphCanvasStyle.h>
 #include <GraphView/GraphContextMenuContext.h>
 #include <GraphView/GraphGrid.h>
@@ -26,6 +27,7 @@
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/Platform.h>
 
 namespace rocks::ui {
@@ -36,6 +38,12 @@ class MenuPanel;
 class TextShaper;
 
 } // namespace rocks::ui
+
+namespace rocks::nodegraph {
+
+struct GraphFragment;
+
+} // namespace rocks::nodegraph
 
 namespace rocks::editor {
 
@@ -73,7 +81,13 @@ class GraphWireLayer;
 // drag(격자 16 맞춤, 모델 bracket 하나 — undo 하나, Esc 취소), 빈 곳·연결선을 누르면 클릭(선택
 // 비움) 또는 marquee(Ctrl 반전·Shift 더하기·Alt 빼기·없음 바꾸기 — 겹친 노드)다. 끄는 동안
 // 가장자리에서 보기가 따라간다. 선택 노드는 위에 그리고 주황 테두리를 그린다. 키(초점이 있을 때):
-// Delete·Ctrl+A·Home·방향키·Esc.
+// Home·방향키·Esc는 캔버스 키, 편집 명령(Delete·Ctrl+A·복사·붙여넣기·undo 등)은 SetCommands의 범위
+// 명령 목록이다(NG5f1).
+//
+// 편집 명령(NG5f1 — Docs/Design/NodeGraph 11.4.8절 GD-V61–GD-V70): 셸 Generic 셋으로 범위 명령
+// 목록을 만들고(SetCommands — UE SGraphEditorImpl GraphEditorCommands), 조각 JSON
+// 클립보드(SetClipboard)로 Copy·Cut·Paste·Duplicate를 한다. 붙이는 자리는 마지막 포인터 이동의
+// 그래프 점이다(PastePoint).
 //
 // 연결 drag(NG5d1): 핀을 누르면(수식키 없음·편집 가능) 그 핀에서 바로 연결 drag다. 미리보기 선이
 // 커서를 따르고, 커서 아래 핀을 대상으로 판정(NodeGraph CheckConnection)해 피드백
@@ -326,6 +340,71 @@ public:
     // 연결 drag는 잇지 않고, 연결 옮기기는 누를 때 끊은 연결을 되돌린다). 몸짓이 없으면 거짓이다.
     // capture는 버튼을 뗄 때 놓는다.
     bool CancelInteraction() noexcept;
+
+    // 편집 명령 목록을 generic 셋(셸 Strata.Generic — EditorFramework GenericCommandIds)과
+    // bindings로 다시 만든다(Docs/Design/NodeGraph 11.4.8절 GD-V61). 매핑하는 명령은
+    // Undo·Redo·Delete·Duplicate·Cut·Copy·Paste·Select All이다. 키 초점이 캔버스(하위 값 편집기가
+    // 아님)일 때 OnKeyEvent가 목록에 묻고, 꺼진 명령은 키를 위로 넘긴다. 다만 몸짓·bracket 중의
+    // Undo·Redo는 받아서 버린다(Info — 창 목록의 다른 문서 Undo로 넘기지 않는다). 둘 중 하나라도
+    // null이면 목록을 지운다(편집 키를 받지 않는다 — 같은 동작은 아래 공개 함수).
+    // generic·bindings는 캔버스보다 오래 살거나 다시 부를 때까지 산다. 오류: generic에 없는 명령은
+    // 그 명령만 빼고 Warning(성공), 할당 실패는 목록을 지우고 그 오류다.
+    //
+    // 사용 예(패널):
+    //   const ui::CommandSet* generic = context.commands->FindSet(GenericCommandSetName);
+    //   (void)canvas->SetCommands(generic, &context.commands->Bindings());
+    Result<void> SetCommands(const ui::CommandSet* generic,
+                             const ui::BindingManager* bindings) noexcept;
+    // 범위 명령 목록이다(없으면 null). 호스트 메뉴가 같은 목록으로 항목을
+    // 만든다(CommandMenuAction). 다음 SetCommands까지 유효하다.
+    const ui::CommandList* Commands() const noexcept {
+        return commands_.Get();
+    }
+
+    // 복사·붙여넣기 문맥을 둔다(GD-V62 — 값으로 쥔다, 수명은 GraphCanvasClipboard). text가 null이면
+    // Info 로그를 남기고 Copy·Cut·Paste·Duplicate가 꺼진다.
+    void SetClipboard(const GraphCanvasClipboard& clipboard) noexcept;
+
+    const GraphCanvasClipboard& Clipboard() const noexcept {
+        return clipboard_;
+    }
+
+    // 편집 명령이다(GD-V63–GD-V68 — 키·메뉴·호스트·시험이 같이 쓴다). 바뀐 것(문서 또는 클립보드)이
+    // 있으면 true, 할 것이 없으면 false(로그 없음), 읽기 전용·닫힌 모델·클립보드 문맥 없음·조각이
+    // 아닌 글은 Info와 false, 읽기·쓰기·명령 실패는 Warning과 false다.
+    //
+    // 선택의 복제할 수 있는 노드(CanDuplicate 거짓인 등록 종류는 뺀다)를 조각 JSON으로 클립보드에
+    // 쓴다(모델은 그대로 — 읽기 전용이어도 된다).
+    bool CopySelection() noexcept;
+    // Copy 뒤 복제할 수 있고 지울 수 있는 선택 노드만 지운다(제목 "Cut" — undo 하나). 남은 노드는
+    // 선택에 남는다.
+    bool CutSelection() noexcept;
+    // 클립보드 조각을 PastePoint에 붙인다(제목 "Paste" — undo 하나, 붙인 노드만 선택). 조각 노드
+    // 위치 평균이 그 점에 오게 옮기고 옮김 양을 격자(GraphSnapGridSize)에 맞춘다. 뺀 노드·간선은
+    // 진단마다 Warning이다. 다른 도메인 조각은 Info와 false다.
+    bool PasteClipboard() noexcept;
+    // PasteClipboard와 같고 붙이는 자리만 graphPoint(그래프 좌표)다(호스트·시험).
+    bool PasteClipboardAt(Vec2 graphPoint) noexcept;
+    // Copy(클립보드를 덮는다) 뒤 그 조각을 PastePoint에 붙인다(제목 "Duplicate").
+    bool DuplicateSelection() noexcept;
+    // 모델 Undo·Redo다(몸짓·bracket 중이면 할 것 없음, 읽기 전용이면 Info와 false).
+    bool UndoEdit() noexcept;
+    bool RedoEdit() noexcept;
+
+    // 편집 명령 켜짐이다(명령 목록 canExecute·메뉴 항목과 같다 — 읽기 전용·몸짓 중·다른 쪽
+    // bracket이 열려 있으면 Copy만 켜질 수 있다). Paste는 클립보드 글에 조각
+    // 표지("rocks.graph-fragment")가 있는지만 본다.
+    bool CanCopySelection() const noexcept;
+    bool CanCutSelection() const noexcept;
+    bool CanPasteClipboard() const noexcept;
+    bool CanDuplicateSelection() const noexcept;
+    bool CanDeleteSelection() const noexcept;
+    bool CanUndoEdit() const noexcept;
+    bool CanRedoEdit() const noexcept;
+
+    // 붙이는 자리다(그래프 좌표, GD-V64): 마지막 포인터 이동의 그래프 점, 오른쪽 버튼 pan 중이면
+    // 패널 가운데, 아직 움직임이 없으면(SetModel·SetGraph가 지운다) 패널 가운데.
+    Vec2 PastePoint() const noexcept;
     // 선택 변경 처리기다(같은 집합이면 부르지 않는다). 처리기는 배치 안(사라진 노드를 뺄 때)·
     // SetModel·SetGraph 안에서도 불린다 — 캔버스를 다시 배치하지 않고 표시만 갱신한다. 처리기에서
     // 몸짓을 취소하거나 그래프를 바꿔도 된다(진행 중인 drag 시작은 멈춘다). 캔버스가 쥔다.
@@ -434,7 +513,7 @@ public:
     void OnPointerCaptureLost(ui::PointerSource source, uint32 user,
                               uint32 pointer) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
-    // 누르면 초점을 받는다(키 — NG5f가 셸 명령 결합으로 옮긴다).
+    // 누르면 초점을 받는다(캔버스 키와 편집 명령 목록 — NG5f1).
     bool SupportsKeyboardFocus() const noexcept override {
         return true;
     }
@@ -637,6 +716,30 @@ private:
     // 메뉴 항목을 실행한다(메뉴를 닫고 명령을 만들어 Execute — 실패는 Warning).
     void ChooseAction(const nodegraph::GraphActionEntry& entry) noexcept;
 
+    // 편집 명령(NG5f1)의 도움 함수다(GraphCanvasEdit.cpp).
+    //
+    // 캔버스 몸짓 중이거나 모델 bracket(누구의 것이든)이 열려 있는지다.
+    bool EditBusy() const noexcept;
+    // 모델이 편집 가능하고 EditBusy가 아닌지다.
+    bool EditIdle() const noexcept;
+    // 선택에 copyable(복제할 수 있는) 노드, cuttable(복제할 수 있고 지울 수 있는) 노드,
+    // deletable(지울 수 있는) 노드가 있는지 본다(읽기 실패는 모두 거짓).
+    void ScanSelection(bool& copyable, bool& cuttable, bool& deletable) const noexcept;
+    // 명령을 낼 수 있는지 보고 아니면 Info를 남긴다(action은 로그의 동작 이름). clipboard면 text
+    // 문맥도 본다.
+    bool EditReady(StringView action, bool needsEdit, bool clipboard) const noexcept;
+    // 선택을 조각으로 담는다(담을 노드가 없으면 false·로그 없음, 실패는 Warning과 false).
+    bool CaptureSelection(nodegraph::GraphFragment& fragment) noexcept;
+    // 조각을 클립보드에 쓴다(실패는 Warning과 false).
+    bool WriteFragment(const nodegraph::GraphFragment& fragment) noexcept;
+    // 클립보드 글을 조각으로 읽는다(조각이 아니면 Info, 읽기 실패는 Warning — 둘 다 false).
+    bool ReadFragment(nodegraph::GraphFragment& fragment) noexcept;
+    // 조각을 graphPoint에 붙인다(title — 제목, 성공하면 붙인 노드 선택).
+    bool PasteFragment(const nodegraph::GraphFragment& fragment, Vec2 graphPoint,
+                       const Text& title) noexcept;
+    // 클립보드 함수다(문맥의 함수, null이면 OS 클립보드).
+    ui::Platform ClipboardPlatform() const noexcept;
+
     // 창 좌표 점의 로컬 좌표다(역변환이 없으면 비어 있다).
     Optional<Vec2> Local(Vec2 windowPoint) const noexcept;
     bool ControlDown(uint32 user) const noexcept;
@@ -802,6 +905,12 @@ private:
     // 값을 읽지 못해 Warning을 남긴 핀이다(노드마다 핀 목록 — 같은 핀은 한 번).
     HashMap<Guid, Array<Name>> loggedPinValues_;
     SharedPtr<GraphViewModel> pinValueModel_;
+    // 편집 명령(NG5f1)이다: 범위 명령 목록, 복사·붙여넣기 문맥, 붙이는 자리(그래프 좌표 — 비면
+    // 패널 가운데), Paste 켜짐 질의가 마지막으로 남긴 클립보드 읽기 오류(같은 오류는 한 번만).
+    SharedPtr<ui::CommandList> commands_;
+    GraphCanvasClipboard clipboard_;
+    Optional<Vec2> pastePoint_;
+    mutable Optional<ErrorCode> pasteProbeError_;
 };
 
 } // namespace rocks::editor

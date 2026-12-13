@@ -3,10 +3,14 @@
 #include "GraphForwardingModel.h"
 #include "GraphViewTestLogs.h"
 
+#include <GraphView/GraphCanvasClipboard.h>
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphNodeLayout.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphCommand.h>
+#include <NodeGraphTools/GraphText.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Colors/ColorPicker.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
@@ -48,10 +52,23 @@ constexpr StringView RejectedLog = "Graph node {Node} pin value was rejected (re
 constexpr StringView UnreadLog = "Graph node {Node} pin value could not be read ({Error})";
 constexpr StringView ModelRejectLog =
     "A graph canvas could not change a pin value ({Error}, issue {Issue})";
+// 편집기 초점 시험의 리플렉션 Registry 문맥 id("PINVALUE")다.
+constexpr Guid PinValueObjectContext{0x50494E56414C5545ull, 1};
+
+// 쓰기가 늘 실패하는 빈 클립보드다(복제가 켜지게만 한다 — 실행되면 아무것도 쓰지 않는다).
+Result<void> PinValueClipboardRead(String& output) noexcept {
+    output.Clear();
+    return Result<void>::Success();
+}
+
+Result<void> PinValueClipboardWrite(StringView) noexcept {
+    return Result<void>::Failure(ErrorCode::NotReady);
+}
 
 struct PinValueBench {
     PinValueBench() noexcept
-        : sample(env), ids(TestIdSeed, Id(0xCA7A6)), app(env.allocator), title(env.allocator) {
+        : sample(env), ids(TestIdSeed, Id(0xCA7A6)), commands(env.allocator), app(env.allocator),
+          title(env.allocator) {
     }
 
     ~PinValueBench() noexcept {
@@ -119,7 +136,8 @@ struct PinValueBench {
 
         root = overlay.Value();
         canvas = element.Value();
-        if (!canvas->SetModel(model)) {
+        if (!canvas->SetModel(model) || !commands.ok ||
+            !canvas->SetCommands(&commands.generic, &commands.bindings)) {
             return false;
         }
 
@@ -226,6 +244,8 @@ struct PinValueBench {
     TestEnv env;
     Sample sample;
     SeededGraphIdSource ids;
+    // 캔버스 명령 목록이 참조한다(캔버스보다 먼저 만들어 늦게 부서진다).
+    editor::test::GraphViewTestCommands commands;
     // app보다 먼저 만들어 늦게 부서진다(app이 시계 delegate를 쥔다).
     ui::ManualClock clock;
     SharedPtr<editor::GraphMutatorModel> inner;
@@ -389,14 +409,14 @@ TEST(GraphView_PinValueEditorColorBracket) {
     ui::EditableTextBox* hex = color->ColorButton()->Picker()->HexBox();
     REQUIRE(hex != nullptr);
     REQUIRE(bench.Type(*hex, "FF0000"));
-    CHECK(bench.inner->InteractionOpen());
+    CHECK(bench.inner->InteractionOwner() == bench.canvas.Get());
     CHECK(bench.Stored(ValuesNode, bench.pinV, 0).ValueOr(0.0) > 0.99);
     // 실시간 변경 뒤 다시 채우기에도 팝업이 남는다.
     CHECK(color->ColorButton()->Picker() != nullptr);
     CHECK(bench.Editor(ValuesNode, bench.pinV) == color);
     color->ColorButton()->Picker()->Ok();
     REQUIRE(bench.Paint());
-    CHECK(!bench.inner->InteractionOpen());
+    CHECK(bench.inner->InteractionOwner() == nullptr);
     CHECK(bench.inner->UndoCount() == undo + 1);
     CHECK(bench.Stored(ValuesNode, bench.pinV, 0).ValueOr(0.0) > 0.99);
 
@@ -407,10 +427,10 @@ TEST(GraphView_PinValueEditorColorBracket) {
     hex = color->ColorButton()->Picker()->HexBox();
     REQUIRE(hex != nullptr);
     REQUIRE(bench.Type(*hex, "0000FF"));
-    CHECK(bench.inner->InteractionOpen());
+    CHECK(bench.inner->InteractionOwner() == bench.canvas.Get());
     color->ColorButton()->Picker()->Cancel();
     REQUIRE(bench.Paint());
-    CHECK(!bench.inner->InteractionOpen());
+    CHECK(bench.inner->InteractionOwner() == nullptr);
     CHECK(bench.inner->UndoCount() == undo + 1);
     CHECK(bench.Stored(ValuesNode, bench.pinV, 0).ValueOr(0.0) > 0.99);
     CHECK(bench.Stored(ValuesNode, bench.pinV, 2).ValueOr(1.0) < 0.01);
@@ -430,21 +450,21 @@ TEST(GraphView_PinValueEditorColorBracketClosedOutside) {
     ui::EditableTextBox* hex = color->ColorButton()->Picker()->HexBox();
     REQUIRE(hex != nullptr);
     REQUIRE(bench.Type(*hex, "FF0000"));
-    REQUIRE(bench.inner->InteractionOpen());
-    REQUIRE(bench.inner->CancelInteraction().IsSuccess());
+    REQUIRE(bench.inner->InteractionOwner() == bench.canvas.Get());
+    REQUIRE(bench.inner->CancelInteraction(bench.canvas.Get()).IsSuccess());
     REQUIRE(bench.Paint());
     REQUIRE(color->ColorButton()->Picker() != nullptr);
     hex = color->ColorButton()->Picker()->HexBox();
     REQUIRE(hex != nullptr);
     REQUIRE(bench.Type(*hex, "00FF00"));
-    CHECK(bench.inner->InteractionOpen());
+    CHECK(bench.inner->InteractionOwner() == bench.canvas.Get());
     CHECK(logs.Count(LogLevel::Info,
                      "Graph node {Node} pin value bracket was closed outside the canvas; a new "
                      "one opens") == 1);
     CHECK(logs.Count(LogLevel::Warning, "Graph node {Node} pin value bracket is not open") == 0);
     color->ColorButton()->Picker()->Ok();
     REQUIRE(bench.Paint());
-    CHECK(!bench.inner->InteractionOpen());
+    CHECK(bench.inner->InteractionOwner() == nullptr);
     CHECK(bench.Stored(ValuesNode, bench.pinV, 1).ValueOr(0.0) > 0.99);
 }
 
@@ -460,6 +480,31 @@ TEST(GraphView_PinValueEditorKeys) {
     String shown(bench.env.allocator);
     REQUIRE(shown.TryAppend(box.Editor().GetText()));
     REQUIRE(bench.Type(box, "9", input::Key::None));
+    // 글 상자가 처리하지 않는 Ctrl+D도 캔버스 명령이 아니다(복제가 켜져 있어도 받지 않는다).
+    TypeRegistry types(bench.env.allocator);
+    RegistryOptions registryOptions;
+    registryOptions.names = &bench.env.names;
+    ObjectRegistry objects(bench.env.allocator, types, PinValueObjectContext, registryOptions);
+    {
+        GraphTextContext text(bench.env.allocator, bench.env.names, objects, objects.OwnerAccess());
+        bench.canvas->SetClipboard(
+            {.text = &text,
+             .sourceAsset = Guid(),
+             .platform = ui::Platform{.readClipboardText = &PinValueClipboardRead,
+                                      .writeClipboardText = &PinValueClipboardWrite}});
+        CHECK(bench.canvas->CanDuplicateSelection());
+        REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)));
+        const Result<bool> duplicated =
+            bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::D));
+        REQUIRE(duplicated);
+        CHECK(!duplicated.Value());
+        REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)));
+        REQUIRE(bench.Paint());
+        bench.canvas->SetClipboard({});
+    }
+
+    CHECK(objects.Shutdown(objects.OwnerAccess()));
+    CHECK(types.Shutdown());
     REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Delete)));
     REQUIRE(bench.Paint());
     CHECK(bench.Node(ValuesNode) != nullptr);

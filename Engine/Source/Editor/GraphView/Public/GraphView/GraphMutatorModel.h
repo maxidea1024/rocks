@@ -43,12 +43,14 @@ public:
     Result<GraphViewRead> Read() noexcept override;
     GraphEditResult Execute(const nodegraph::GraphCommandList& commands,
                             const Text& title) noexcept override;
-    GraphEditResult BeginInteraction(const Text& title) noexcept override;
+    GraphEditResult BeginInteraction(const Text& title,
+                                     GraphInteractionOwner owner) noexcept override;
     GraphEditResult
-    UpdateInteraction(const nodegraph::GraphCommandList& commands) noexcept override;
-    GraphEditResult CommitInteraction() noexcept override;
-    GraphEditResult CancelInteraction() noexcept override;
-    bool InteractionOpen() const noexcept override;
+    UpdateInteraction(GraphInteractionOwner owner,
+                      const nodegraph::GraphCommandList& commands) noexcept override;
+    GraphEditResult CommitInteraction(GraphInteractionOwner owner) noexcept override;
+    GraphEditResult CancelInteraction(GraphInteractionOwner owner) noexcept override;
+    GraphInteractionOwner InteractionOwner() const noexcept override;
     GraphEditResult Undo() noexcept override;
     GraphEditResult Redo() noexcept override;
     bool CanUndo() const noexcept override;
@@ -98,6 +100,8 @@ private:
     // 등록표 변경 세대와 bracket을 연 세대다(다르면 확정을 기록하지 않는다).
     uint64 epoch_ = 0;
     uint64 bracketEpoch_ = 0;
+    // 열린 bracket의 소유자다(11.4.8절 GD-V70).
+    GraphInteractionOwner owner_ = nullptr;
     // 호출 중 등록표가 바뀌어 호출이 끝난 뒤 undo 목록을 비운다.
     bool dropPending_ = false;
     // 고장을 이미 알렸는지다.

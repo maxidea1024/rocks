@@ -77,7 +77,7 @@
 
 **복사(`CopyGraphFragment`).** 입력은 문서·배치, 그래프 id, 노드 id 목록, 주석 id 목록, sourceAsset이다. 노드·배치·주석을 그대로 담고, 고른 노드끼리의 간선은 `edges`, 고른 노드와 나머지 사이 간선은 `externalEdges`다. 노드의 `CanDuplicate`가 거짓이면 뺀다(알려진 종류만). 없는 id는 `NotFound`다.
 
-**붙여넣기(`BuildPasteCommands`).** 입력: 조각, 대상 문서의 `GraphReadView`·등록표, 대상 그래프 id, 붙이는 위치(조각 노드·주석 왼쪽 위가 그 위치가 된다), 대상 AssetId, `GraphIdSource`. 출력: 명령 목록 하나(undo 1개), 진단 목록, 옛 id → 새 id 표(노드·주석).
+**붙여넣기(`BuildPasteCommands`).** 입력: 조각, 대상 문서의 `GraphReadView`·등록표, 대상 그래프 id, 붙이는 위치(조각 노드·주석 왼쪽 위가 그 위치가 된다 — 붙이지 못하고 뺀 노드도 왼쪽 위 계산에 센다), 대상 AssetId, `GraphIdSource`. 출력: 명령 목록 하나(undo 1개), 진단 목록, 옛 id → 새 id 표(노드·주석).
 1. 도메인이 다르면 전체 실패다(`InvalidArgument`). 대상 그래프가 없으면 `NotFound`다.
 2. 노드마다 판정한다(뺀 노드는 진단 하나): 미해석 텍스트 속성, 알려진 종류인데 `typeVersion`이 서술 버전과 다름(옛·새 버전 모두 거부 — 붙여넣기 migration은 하지 않는다, 10.1절), 속성 Record schema가 서술과 다름, `CanDuplicate` 거짓, `SinglePerDocument` 충돌(문서에 있거나 조각 안에 둘째), schema `CanPasteNode`가 `Deny`.
 3. 남은 노드에 새 id(발급기 — 조각 노드 순서), 위치 이동, `InsertNode`를 만든다. 값 없는 고아 핀은 붙는 간선이 남지 않으면 뺀다(GI7).

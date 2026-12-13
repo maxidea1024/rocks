@@ -79,7 +79,7 @@ private:
             return Result<SharedPtr<ui::Element>>::Failure(page.Error());
         }
 
-        if (auto ready = page.Value()->Initialize(); !ready) {
+        if (auto ready = page.Value()->Initialize(context.commands); !ready) {
             return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
         }
 

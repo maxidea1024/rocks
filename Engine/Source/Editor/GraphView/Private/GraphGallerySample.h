@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
 #include <GraphView/GraphHit.h>
 #include <GraphView/GraphMutatorModel.h>
@@ -11,6 +12,9 @@
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/NodeTypeRegistry.h>
+#include <NodeGraphTools/GraphText.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
 
 #include "GraphGallerySchema.h"
 
@@ -20,7 +24,9 @@ namespace rocks::editor {
 // Name과 등록표가 같은 pool)·등록표(도메인 "Gallery" — 핀 타입 Float·Vector·흐름, 노드 Constant·
 // Add·Multiply·Clamp(통과 핀)·Output·Sequence)·문서·배치·id 원천·시각 등록표·진단을 쥐고
 // GraphMutatorModel로 연다. 문서는 계산 줄, 흐름 줄, 비활성 노드(통과 핀 하나), 고급 핀, 말풍선,
-// 진단(오류·경고 하나씩), 자리 노드(등록되지 않은 종류)·고아 핀을 담는다.
+// 진단(오류·경고 하나씩), 자리 노드(등록되지 않은 종류)·고아 핀을 담는다. 복사·붙여넣기용으로
+// 리플렉션 Registry(속성 struct를 등록하지 않는다 — 레코드 값은 base64)와 조각 JSON 문맥도 쥔다
+// (Docs/Design/NodeGraph 11.4.8절 NG5f1).
 //
 // 사용 예:
 //   GraphGallerySample sample(allocator, lease);
@@ -55,6 +61,14 @@ public:
     Span<const nodegraph::GraphDiagnostic> Diagnostics() const noexcept {
         return diagnostics_.View();
     }
+
+    // 조각 JSON 문맥이다(Initialize 뒤 — 캔버스 SetClipboard에 준다, 표본 수명).
+    nodegraph::GraphTextContext* TextContext() noexcept {
+        return text_.Get();
+    }
+
+    // 문서 에셋 id다(붙여넣기 대상·조각 출처).
+    Guid Asset() const noexcept;
 
     // 주 그래프의 노드·간선 수다(만들 때 — 자가 검사 기준).
     usize NodeCount() const noexcept {
@@ -99,6 +113,7 @@ private:
     Result<void> RegisterTypes() noexcept;
     Result<void> BuildDocument() noexcept;
     Result<void> BuildVisuals() noexcept;
+    Result<void> BuildTextContext() noexcept;
     Name Intern(StringView text, Result<void>& status) noexcept;
 
     Allocator& allocator_;
@@ -113,6 +128,10 @@ private:
     SharedPtr<const GraphVisualRegistry> visuals_;
     Array<nodegraph::GraphDiagnostic> diagnostics_;
     SharedPtr<GraphMutatorModel> model_;
+    // 리플렉션 Registry와 조각 JSON 문맥이다(names_ 뒤에 만들고 먼저 부순다 — 소멸자가 Shutdown).
+    UniquePtr<TypeRegistry> types_;
+    UniquePtr<ObjectRegistry> objects_;
+    UniquePtr<nodegraph::GraphTextContext> text_;
     usize nodeCount_ = 0;
     usize edgeCount_ = 0;
     bool initialized_ = false;

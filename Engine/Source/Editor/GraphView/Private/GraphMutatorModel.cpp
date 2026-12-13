@@ -181,9 +181,14 @@ GraphEditResult GraphMutatorModel::Execute(const nodegraph::GraphCommandList& co
     return result;
 }
 
-GraphEditResult GraphMutatorModel::BeginInteraction(const Text& title) noexcept {
+GraphEditResult GraphMutatorModel::BeginInteraction(const Text& title,
+                                                    GraphInteractionOwner owner) noexcept {
     const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     (void)title;
+    if (owner == nullptr) {
+        return FailedResult(ErrorCode::InvalidArgument);
+    }
+
     GraphEditResult result;
     if (!CheckChange(result)) {
         return result;
@@ -201,18 +206,20 @@ GraphEditResult GraphMutatorModel::BeginInteraction(const Text& title) noexcept 
     }
 
     bracketEpoch_ = epoch_;
+    owner_ = owner;
     return result;
 }
 
 GraphEditResult
-GraphMutatorModel::UpdateInteraction(const nodegraph::GraphCommandList& commands) noexcept {
+GraphMutatorModel::UpdateInteraction(GraphInteractionOwner owner,
+                                     const nodegraph::GraphCommandList& commands) noexcept {
     const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     GraphEditResult result;
     if (!CheckChange(result)) {
         return result;
     }
 
-    if (!mutator_->InteractionOpen()) {
+    if (!mutator_->InteractionOpen() || owner == nullptr || owner != owner_) {
         return RejectedResult(CommandIssue::TransactionMismatch);
     }
 
@@ -228,13 +235,13 @@ GraphMutatorModel::UpdateInteraction(const nodegraph::GraphCommandList& commands
     return result;
 }
 
-GraphEditResult GraphMutatorModel::CommitInteraction() noexcept {
+GraphEditResult GraphMutatorModel::CommitInteraction(GraphInteractionOwner owner) noexcept {
     const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     if (Notifying()) {
         return BusyResult();
     }
 
-    if (mutator_.Get() == nullptr || !mutator_->InteractionOpen()) {
+    if (InteractionOwner() == nullptr || owner != owner_) {
         return RejectedResult(CommandIssue::TransactionMismatch);
     }
 
@@ -248,6 +255,8 @@ GraphEditResult GraphMutatorModel::CommitInteraction() noexcept {
     if (!patch) {
         return FailedResult(patch.Error());
     }
+
+    owner_ = nullptr;
 
     if (bracketEpoch_ != epoch_) {
         Log::Warning(LogGraphView,
@@ -263,13 +272,13 @@ GraphEditResult GraphMutatorModel::CommitInteraction() noexcept {
     return {};
 }
 
-GraphEditResult GraphMutatorModel::CancelInteraction() noexcept {
+GraphEditResult GraphMutatorModel::CancelInteraction(GraphInteractionOwner owner) noexcept {
     const SharedPtr<GraphViewModel> keepAlive = KeepAlive();
     if (Notifying()) {
         return BusyResult();
     }
 
-    if (mutator_.Get() == nullptr || !mutator_->InteractionOpen()) {
+    if (InteractionOwner() == nullptr || owner != owner_) {
         return RejectedResult(CommandIssue::TransactionMismatch);
     }
 
@@ -280,11 +289,12 @@ GraphEditResult GraphMutatorModel::CancelInteraction() noexcept {
         return FailedResult(cancelled.Error());
     }
 
+    owner_ = nullptr;
     return {};
 }
 
-bool GraphMutatorModel::InteractionOpen() const noexcept {
-    return mutator_.Get() != nullptr && mutator_->InteractionOpen();
+GraphInteractionOwner GraphMutatorModel::InteractionOwner() const noexcept {
+    return mutator_.Get() != nullptr && mutator_->InteractionOpen() ? owner_ : nullptr;
 }
 
 GraphEditResult GraphMutatorModel::Undo() noexcept {
@@ -344,11 +354,11 @@ GraphEditResult GraphMutatorModel::Redo() noexcept {
 }
 
 bool GraphMutatorModel::CanUndo() const noexcept {
-    return applied_ > 0 && !InteractionOpen() && !IsReadOnly();
+    return applied_ > 0 && InteractionOwner() == nullptr && !IsReadOnly();
 }
 
 bool GraphMutatorModel::CanRedo() const noexcept {
-    return applied_ < patches_.Size() && !InteractionOpen() && !IsReadOnly();
+    return applied_ < patches_.Size() && InteractionOwner() == nullptr && !IsReadOnly();
 }
 
 bool GraphMutatorModel::IsReadOnly() const noexcept {

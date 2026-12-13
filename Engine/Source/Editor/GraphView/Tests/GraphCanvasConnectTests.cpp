@@ -725,7 +725,7 @@ TEST(GraphView_CanvasConnectMove) {
     CHECK(!canvas.ConnectDragOpen());
     REQUIRE(connect.Up(defaultsA));
     CHECK(connect.HasEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA));
-    CHECK(!connect.bench.model->InteractionOpen());
+    CHECK(connect.bench.model->InteractionOwner() == nullptr);
     CHECK(!connect.bench.model->CanUndo());
 
     // capture 상실도 원래대로다.
@@ -739,7 +739,7 @@ TEST(GraphView_CanvasConnectMove) {
 
     // 밖에서 bracket이 취소되면 다음 이동에서 끝나고 놓아도 불변이다.
     REQUIRE(connect.Down(addA));
-    REQUIRE(connect.bench.model->CancelInteraction().IsSuccess());
+    REQUIRE(connect.bench.model->CancelInteraction(connect.bench.canvas.Get()).IsSuccess());
     REQUIRE(connect.Move(defaultsA));
     CHECK(!canvas.ConnectDragOpen());
     REQUIRE(connect.Up(defaultsA));
@@ -774,7 +774,7 @@ TEST(GraphView_CanvasConnectMove) {
     REQUIRE(connect.Down(addA));
     REQUIRE(connect.Up(addA));
     CHECK(connect.HasEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA));
-    CHECK(!connect.bench.model->InteractionOpen());
+    CHECK(connect.bench.model->InteractionOwner() == nullptr);
     CHECK(!connect.bench.model->CanUndo());
 
     // 간선 둘인 출력 핀(ParamA.Value)은 건너편 핀 둘에서 끈다(미리보기 선 둘).
@@ -790,11 +790,13 @@ TEST(GraphView_CanvasConnectMove) {
     CHECK(!connect.bench.model->CanUndo());
 
     // 다른 bracket이 열려 있으면 옮기기를 시작하지 않는다(GD-V43 — 간선 그대로).
-    REQUIRE(connect.bench.model->BeginInteraction(Text::FromValue("Other")).IsSuccess());
+    const int otherOwner = 0;
+    REQUIRE(
+        connect.bench.model->BeginInteraction(Text::FromValue("Other"), &otherOwner).IsSuccess());
     REQUIRE(connect.Down(addA));
     CHECK(!canvas.ConnectDragOpen());
     REQUIRE(connect.Up(addA));
-    REQUIRE(connect.bench.model->CancelInteraction().IsSuccess());
+    REQUIRE(connect.bench.model->CancelInteraction(&otherOwner).IsSuccess());
     CHECK(connect.HasEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA));
     CHECK(!connect.bench.model->CanUndo());
 
@@ -814,7 +816,7 @@ TEST(GraphView_CanvasConnectMove) {
     REQUIRE(canvas.ConnectMoveOpen());
     REQUIRE(canvas.SetModel(connect.bench.model));
     CHECK(!canvas.ConnectDragOpen());
-    CHECK(!connect.bench.model->InteractionOpen());
+    CHECK(connect.bench.model->InteractionOwner() == nullptr);
     REQUIRE(connect.bench.Paint());
     REQUIRE(connect.Up(EmptyPoint));
     REQUIRE(connect.Key(input::Key::LeftControl, false));
@@ -944,7 +946,7 @@ TEST(GraphView_CanvasConnectMoveEnds) {
     CHECK(!connect.HasEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA));
     closing.Value()->Close();
     CHECK(!canvas.ConnectDragOpen());
-    CHECK(!connect.bench.model->InteractionOpen());
+    CHECK(connect.bench.model->InteractionOwner() == nullptr);
     CHECK(connect.HasEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA));
     REQUIRE(connect.Up(EmptyPoint));
     CHECK(!connect.bench.model->CanUndo());
@@ -957,7 +959,7 @@ TEST(GraphView_CanvasConnectMoveEnds) {
     REQUIRE(canvas.ConnectMoveOpen());
     REQUIRE(canvas.SetGraph(SampleCollapsed));
     CHECK(!canvas.ConnectDragOpen());
-    CHECK(!connect.bench.model->InteractionOpen());
+    CHECK(connect.bench.model->InteractionOwner() == nullptr);
     CHECK(connect.HasEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA));
     REQUIRE(connect.Up(EmptyPoint));
     REQUIRE(connect.Key(input::Key::LeftControl, false));
@@ -996,7 +998,7 @@ TEST(GraphView_CanvasConnectMoveLosesPins) {
     const Vec2 from = connect.Pin(SampleParamB, PinDirection::Output, env.pinValue);
     REQUIRE(connect.Down(from));
     CHECK(!canvas.ConnectDragOpen());
-    CHECK(!connect.bench.model->InteractionOpen());
+    CHECK(connect.bench.model->InteractionOwner() == nullptr);
     CHECK(connect.EdgeCount() == edges);
     CHECK(connect.HasEdge(SampleParamB, env.pinValue, SampleAdd, env.pinGone));
     // 되돌린 고아 핀 줄이 같은 배치에서 돌아온다.

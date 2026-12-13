@@ -19,6 +19,7 @@ using namespace rocks::nodegraph_test;
 using editor::CommandIssue;
 using editor::CommandStatus;
 using editor::GraphEditResult;
+using editor::GraphInteractionOwner;
 using editor::GraphMutatorModel;
 using editor::GraphViewModel;
 using editor::GraphViewModelListener;
@@ -31,6 +32,13 @@ constexpr Guid AddedNode = Id(700);
 
 Text Title() noexcept {
     return Text::FromValue("Edit Graph");
+}
+
+// 시험 bracket의 소유 표지다(캔버스가 this를 주는 자리).
+const int MutatorTestOwnerTag = 0;
+
+GraphInteractionOwner MutatorTestOwner() noexcept {
+    return &MutatorTestOwnerTag;
 }
 
 // 모델 통지를 기록한다.
@@ -70,7 +78,7 @@ public:
         (void)own;
         (void)issues.TryPushBack(model_.Execute(list_, Title()).issue);
         (void)issues.TryPushBack(model_.Undo().issue);
-        (void)issues.TryPushBack(model_.BeginInteraction(Title()).issue);
+        (void)issues.TryPushBack(model_.BeginInteraction(Title(), MutatorTestOwner()).issue);
     }
 
     Array<CommandIssue> issues;
@@ -190,14 +198,15 @@ TEST(GraphView_MutatorModelRejects) {
 
     const GraphEditResult noUndo = model.Undo();
     CHECK(noUndo.status == CommandStatus::Rejected && noUndo.issue == CommandIssue::NoHistory);
-    const GraphEditResult noBracket = model.UpdateInteraction(scene.MoveTo(SampleAdd, 3));
+    const GraphEditResult noBracket =
+        model.UpdateInteraction(MutatorTestOwner(), scene.MoveTo(SampleAdd, 3));
     CHECK(noBracket.issue == CommandIssue::TransactionMismatch);
-    CHECK(model.CommitInteraction().issue == CommandIssue::TransactionMismatch);
-    CHECK(model.CancelInteraction().issue == CommandIssue::TransactionMismatch);
+    CHECK(model.CommitInteraction(MutatorTestOwner()).issue == CommandIssue::TransactionMismatch);
+    CHECK(model.CancelInteraction(MutatorTestOwner()).issue == CommandIssue::TransactionMismatch);
 }
 
 // bracket: 여러 번 갱신해도 확정은 undo 하나, 취소는 문서를 되돌리고 기록이 없다. 열린 동안 다른
-// 명령·undo·두 번째 bracket은 Busy다.
+// 명령·undo·두 번째 bracket은 Busy, 남의 소유자는 TransactionMismatch다.
 TEST(GraphView_MutatorModelInteraction) {
     Scene scene;
     REQUIRE(scene.Start());
@@ -206,15 +215,28 @@ TEST(GraphView_MutatorModelInteraction) {
     REQUIRE(model.AddListener(recorder));
     const Array<uint8> before = scene.Bytes();
 
-    REQUIRE(model.BeginInteraction(Title()).IsSuccess());
-    CHECK(model.InteractionOpen() && !model.CanUndo());
-    REQUIRE(model.UpdateInteraction(scene.MoveTo(SampleAdd, 3)).IsSuccess());
-    REQUIRE(model.UpdateInteraction(scene.MoveTo(SampleAdd, 9)).IsSuccess());
+    REQUIRE(model.BeginInteraction(Title(), MutatorTestOwner()).IsSuccess());
+    CHECK(model.InteractionOwner() == MutatorTestOwner() && !model.CanUndo());
+    REQUIRE(model.UpdateInteraction(MutatorTestOwner(), scene.MoveTo(SampleAdd, 3)).IsSuccess());
+    REQUIRE(model.UpdateInteraction(MutatorTestOwner(), scene.MoveTo(SampleAdd, 9)).IsSuccess());
     CHECK(model.Execute(scene.AddAndConnect(), Title()).issue == CommandIssue::Busy);
     CHECK(model.Undo().issue == CommandIssue::Busy);
-    CHECK(model.BeginInteraction(Title()).issue == CommandIssue::Busy);
-    REQUIRE(model.CommitInteraction().IsSuccess());
-    CHECK(!model.InteractionOpen() && model.UndoCount() == 1);
+    CHECK(model.BeginInteraction(Title(), MutatorTestOwner()).issue == CommandIssue::Busy);
+    // 남의 소유자는 TransactionMismatch이고 bracket·문서는 그대로다(GD-V70).
+    const int otherOwner = 0;
+    const Array<uint8> owned = scene.Bytes();
+    CHECK(model.UpdateInteraction(&otherOwner, scene.MoveTo(SampleAdd, 5)).issue ==
+          CommandIssue::TransactionMismatch);
+    CHECK(model.CommitInteraction(&otherOwner).issue == CommandIssue::TransactionMismatch);
+    CHECK(model.CancelInteraction(&otherOwner).issue == CommandIssue::TransactionMismatch);
+    CHECK(model.CommitInteraction(nullptr).issue == CommandIssue::TransactionMismatch);
+    CHECK(model.InteractionOwner() == MutatorTestOwner() && SameBytes(scene.Bytes(), owned));
+    REQUIRE(model.CommitInteraction(MutatorTestOwner()).IsSuccess());
+    CHECK(model.InteractionOwner() == nullptr && model.UndoCount() == 1);
+    // 소유자 없는 bracket은 열지 않는다.
+    const GraphEditResult unowned = model.BeginInteraction(Title(), nullptr);
+    CHECK(unowned.status == CommandStatus::Failed && unowned.error == ErrorCode::InvalidArgument);
+    CHECK(model.InteractionOwner() == nullptr);
     const Array<uint8> moved = scene.Bytes();
     CHECK(!SameBytes(moved, before));
     for (const ModelRecorder::Entry& entry : recorder.entries) {
@@ -226,11 +248,11 @@ TEST(GraphView_MutatorModelInteraction) {
     REQUIRE(model.Redo().IsSuccess());
     CHECK(SameBytes(scene.Bytes(), moved));
 
-    REQUIRE(model.BeginInteraction(Title()).IsSuccess());
-    REQUIRE(model.UpdateInteraction(scene.MoveTo(SampleAdd, 44)).IsSuccess());
-    REQUIRE(model.CancelInteraction().IsSuccess());
+    REQUIRE(model.BeginInteraction(Title(), MutatorTestOwner()).IsSuccess());
+    REQUIRE(model.UpdateInteraction(MutatorTestOwner(), scene.MoveTo(SampleAdd, 44)).IsSuccess());
+    REQUIRE(model.CancelInteraction(MutatorTestOwner()).IsSuccess());
     CHECK(SameBytes(scene.Bytes(), moved));
-    CHECK(model.UndoCount() == 1 && !model.InteractionOpen());
+    CHECK(model.UndoCount() == 1 && model.InteractionOwner() == nullptr);
     model.RemoveListener(recorder);
 }
 
@@ -293,11 +315,11 @@ TEST(GraphView_MutatorModelRegistryChange) {
     REQUIRE(laterName);
     NodeTypeDescriptor later = extra;
     later.type = laterName.Value();
-    REQUIRE(model.BeginInteraction(Title()).IsSuccess());
-    REQUIRE(model.UpdateInteraction(scene.MoveTo(SampleAdd, 12)).IsSuccess());
+    REQUIRE(model.BeginInteraction(Title(), MutatorTestOwner()).IsSuccess());
+    REQUIRE(model.UpdateInteraction(MutatorTestOwner(), scene.MoveTo(SampleAdd, 12)).IsSuccess());
     REQUIRE(scene.env.registry.RegisterNodeType(scene.env.domain, later, ModuleLease()));
-    REQUIRE(model.CommitInteraction().IsSuccess());
-    CHECK(model.UndoCount() == 0 && !model.InteractionOpen());
+    REQUIRE(model.CommitInteraction(MutatorTestOwner()).IsSuccess());
+    CHECK(model.UndoCount() == 0 && model.InteractionOwner() == nullptr);
     // 확정 안에서 미뤄 둔 반영이 나가도 그 묶음은 own이 아니다.
     const ModelRecorder::Entry& deferred = recorder.entries[recorder.entries.Size() - 1];
     CHECK(deferred.cause == GraphChangeCause::Registry && !deferred.own);
@@ -410,8 +432,9 @@ TEST(GraphView_MutatorModelDestroyCancels) {
     Scene scene;
     REQUIRE(scene.Start());
     const Array<uint8> before = scene.Bytes();
-    REQUIRE(scene.model->BeginInteraction(Title()).IsSuccess());
-    REQUIRE(scene.model->UpdateInteraction(scene.MoveTo(SampleAdd, 31)).IsSuccess());
+    REQUIRE(scene.model->BeginInteraction(Title(), MutatorTestOwner()).IsSuccess());
+    REQUIRE(scene.model->UpdateInteraction(MutatorTestOwner(), scene.MoveTo(SampleAdd, 31))
+                .IsSuccess());
     scene.model = SharedPtr<GraphMutatorModel>();
     CHECK(SameBytes(scene.Bytes(), before));
 }
