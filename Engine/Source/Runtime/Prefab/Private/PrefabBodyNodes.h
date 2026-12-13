@@ -12,6 +12,14 @@
 // 펼친 노드를 그 순서로 인코딩한다).
 namespace rocks {
 
+// 쿠킹이 뺀 노드다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C5 4 — EditorOnly 노드와 그 Outer
+// 아래). handles는 ObjectHandleLess 순, entities는 뺀 노드의 주소 Entity(GuidLess 순)다.
+// 가리키는 값이 인코딩 동안 살아 있어야 한다.
+struct PrefabOmittedNodes {
+    Span<const ObjectHandle> handles;
+    Span<const Guid> entities;
+};
+
 // nodes(Outer가 앞 — 어기면 graph 오류)를 그 순서 그대로 configuration 구성의 본문으로 인코딩하고
 // nodeInfo를 노드 정보로 담는다. nodeEntities는 노드마다 기대 주소
 // Entity(PrefabArchetype::NodeEntity가 될 값)이고 Actor 노드의 entityGuid가 그와 같아야
@@ -19,6 +27,10 @@ namespace rocks {
 // 거부·집합 안 Actor entity가 아닌 SoftEntityId 거부·노드 수 한도를 쓰고, NodeGuid 계산·유일 검사는
 // 하지 않는다 (펼친 본문은 층마다 같은 NodeGuid를 가질 수 있다 — 주소 유일은
 // FinishPrefabArchetype이 본다). 소유 스레드 전용이다. failure는 들어올 때 비운다.
+//
+// omitted(쿠킹 — null이면 없음)가 있으면 집합 밖 참조 가운데 omitted.handles 대상은 weak면 null로
+// 쓰고, 강한 참조면 계약 위반이다(쿠킹 검증이 먼저 막는다). omitted.entities를 가리키는
+// SoftEntityId 값은 빈 값으로 쓴다(뺀 Actor는 게임에 없다 — weak와 같다).
 //
 // 사용 예(펼치기 — Commit한 임시 Registry):
 //   PrefabBodyEncodeResult encoded(allocator);
@@ -31,7 +43,8 @@ namespace rocks {
 // MaxPrefabNodes CapacityExceeded·PrefabNodeLimit, 저장 불가 노드 Unsupported·
 // PrefabUnsaveableNode, 집합 밖 참조·Entity PrefabExternalReference, Required null
 // InvalidArgument와 Error 로그(노드 번호·필드), NodeTable의 종류·SubobjectGuid가 nodeInfo와 다름
-// InvalidArgument·PrefabNodeTableMismatch와 Error 로그, EncodeWorldBody의 오류, 할당 실패.
+// InvalidArgument·PrefabNodeTableMismatch와 Error 로그, omitted 대상 강한 참조 InvalidArgument와
+// Error 로그(노드 번호·필드), EncodeWorldBody의 오류, 할당 실패.
 //
 // 시험이 직접 부르므로 내보낸다(공개 헤더에는 없다).
 ROCKS_PREFAB_API Result<void>
@@ -39,6 +52,6 @@ EncodePrefabNodes(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& t
                   const ObjectAccessContext& access, ClassDefaultsConfiguration configuration,
                   Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
                   Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out,
-                  AssetDiagnostic* failure) noexcept;
+                  AssetDiagnostic* failure, const PrefabOmittedNodes* omitted = nullptr) noexcept;
 
 } // namespace rocks

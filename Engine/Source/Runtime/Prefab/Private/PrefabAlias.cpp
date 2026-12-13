@@ -205,6 +205,74 @@ Result<void> AppendPrefabLayerPathAliasParts(const PrefabArchetype& layer, Span<
     return Result<void>::Success();
 }
 
+bool PrefabCookedAliasLess(const PrefabCookedAlias& left, const PrefabCookedAlias& right) noexcept {
+    const int path =
+        ComparePrefabAliasPath(left.from.instancePath.View(), right.from.instancePath.View());
+    return path != 0 ? path < 0 : GuidLess(left.from.node, right.from.node);
+}
+
+bool PrefabCookedPathAliasLess(const PrefabCookedPathAlias& left,
+                               const PrefabCookedPathAlias& right) noexcept {
+    return ComparePrefabAliasPath(left.from.View(), right.from.View()) < 0;
+}
+
+Result<void> CheckPrefabCookedAliases(AssetId asset, Span<const PrefabCookedAlias> aliases,
+                                      Span<const PrefabCookedPathAlias> pathAliases,
+                                      AssetDiagnostic* failure) noexcept {
+    auto validPath = [](Span<const Guid> path, usize minimum) noexcept {
+        if (path.Size() < minimum || path.Size() > MaxPrefabNestingDepth) {
+            return false;
+        }
+
+        for (const Guid& step : path) {
+            if (step == Guid{}) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    if (aliases.Size() > MaxPrefabNodeAliases) {
+        return PrefabAliasCorrupt(asset, failure, "there are more cooked aliases than the limit");
+    }
+
+    for (usize index = 0; index < aliases.Size(); ++index) {
+        const PrefabCookedAlias& alias = aliases[index];
+        if (!validPath(alias.from.instancePath.View(), 1) || alias.from.node == Guid{} ||
+            !validPath(alias.to.instancePath.View(), 0) || alias.to.node == Guid{}) {
+            return PrefabAliasCorrupt(asset, failure,
+                                      "a cooked alias has an empty or too deep address");
+        }
+
+        if (index != 0 && !PrefabCookedAliasLess(aliases[index - 1], alias)) {
+            return PrefabAliasCorrupt(asset, failure,
+                                      "the cooked aliases are not sorted or repeat");
+        }
+    }
+
+    if (pathAliases.Size() > MaxPrefabPathAliases) {
+        return PrefabPathAliasCorrupt(asset, failure,
+                                      "there are more cooked path aliases than the limit");
+    }
+
+    for (usize index = 0; index < pathAliases.Size(); ++index) {
+        const PrefabCookedPathAlias& alias = pathAliases[index];
+        if (!validPath(alias.from.View(), 2) || !validPath(alias.to.View(), 1) ||
+            alias.to.Size() >= alias.from.Size()) {
+            return PrefabPathAliasCorrupt(
+                asset, failure,
+                "a cooked path alias source or target is empty, too deep or not shorter");
+        }
+
+        if (index != 0 && !PrefabCookedPathAliasLess(pathAliases[index - 1], alias)) {
+            return PrefabPathAliasCorrupt(asset, failure,
+                                          "the cooked path aliases are not sorted or repeat");
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 bool PrefabNodeAliasLess(const PrefabNodeAlias& left, const PrefabNodeAlias& right) noexcept {
     const int path =
         ComparePrefabAliasPath(left.from.instancePath.View(), right.from.instancePath.View());

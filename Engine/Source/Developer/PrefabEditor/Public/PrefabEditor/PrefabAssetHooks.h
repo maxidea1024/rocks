@@ -10,8 +10,9 @@
 // 16.34절).
 namespace rocks {
 
-// 본문 노드 타입마다 하나씩 다는 태그 키다(값 = 타입 Guid 표준 문자열 — LevelPackage 4.1절
-// Level.BodyType과 같은 꼴, PF8 cookKey 입력).
+// 본문 노드 타입과 override 집합이 더한 Object 노드 타입마다 하나씩 다는 태그 키다(값 = 타입
+// Guid 표준 문자열 — LevelPackage 4.1절 Level.BodyType과 같은 꼴, PF8 cookKey 입력 —
+// Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C8).
 inline constexpr char PrefabBodyTypeTagKey[] = "Prefab.BodyType";
 
 // 복제 사본의 본문 NodeGuid 파생 도메인이다(16.34.2절 D1 — 형식을 바꾸면 새 판).
@@ -30,7 +31,8 @@ ROCKS_PREFABEDITOR_API Guid PrefabDuplicatedNodeGuid(AssetId copy, const Guid& o
 // PrefabAsset hook을 table에 등록한다(편집기·쿠커가 부른다):
 // - valueGraphRepresentative: 프리팹 패키지 안 객체 경로를 가리키는 Soft 값을 거부한다(레벨과
 //   같다).
-// - 태그: bodyTypes 행마다 PrefabBodyTypeTagKey.
+// - 태그: bodyTypes 행과 추가 노드 타입(AppendPrefabAddedTypes — 본문 표에 없는 것)마다
+//   PrefabBodyTypeTagKey.
 // - 복제(16.34절): 정규화 본문이 원본 contentRevision과 같은지 확인한다(다르면 Unsupported·다시
 //   저장 로그 — 자기 참조가 없어도). 본문 Object 노드 NodeGuid·Actor entityGuid를
 //   PrefabDuplicatedNodeGuid로 다시 매기고, 중첩 배치마다 Entity 틀 머리를 같은 식으로 바꾼다
@@ -40,8 +42,8 @@ ROCKS_PREFABEDITOR_API Guid PrefabDuplicatedNodeGuid(AssetId copy, const Guid& o
 //   AssetDuplicateSink::ReplaceFields로 사본에만 쓴다. variant는 그대로다. 중첩 prefab 찾기는 원본
 //   assetReferences에서 닿는 열린 PrefabAsset이다(구성 대상은 모두 열린 Hard 의존이라 못 찾으면
 //   Error와 실패다).
-// 쿠킹 거부는 PrefabCookProcessor가 한다. 편집기 기능이라 Developer 모듈에 있다(레벨의
-// LevelAssetsEditor와 같다).
+// 쿠킹은 PrefabCookProcessor가 한다(PrefabEditor/PrefabCook.h). 편집기 기능이라 Developer 모듈에
+// 있다(레벨의 LevelAssetsEditor와 같다).
 //
 // 사용 예:
 //   auto hooks = RegisterPrefabAssetHooks(table);

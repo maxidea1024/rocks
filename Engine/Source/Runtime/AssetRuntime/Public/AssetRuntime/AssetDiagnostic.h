@@ -315,7 +315,13 @@ enum class AssetDiagnosticCode : uint16 {
     PrefabApplySkipped,
     // 프리팹 주소 별칭(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 — 오류): 한 override 집합의
     // 두 원형 노드 주소가 별칭으로 같은 노드를 가리킨다(뒤 주소의 항목은 검토로 남는다).
-    PrefabAliasCollision
+    PrefabAliasCollision,
+    // 프리팹 쿠킹(16.37.2절 C7, 경고): Hard 의존 닫힘이 예산(PrefabCookHardDependencyBudget)을
+    // 넘는다(detail = 닫힘 에셋 수).
+    PrefabDependencyBudget,
+    // 쿠킹 레벨 배치(16.37.3절 PF8b, 오류): 배치 기록 baseRevision이 쿠킹 prefab 원형 revision과
+    // 다르다(UnsupportedVersion — 다시 쿠킹해야 한다).
+    PrefabCookedRevisionMismatch
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

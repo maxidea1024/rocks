@@ -16,5 +16,5 @@ public sealed class WorldBodyEditor : EngineModuleRules
 
     // WorldBody for the soft use rows, AssetDatabase for the editor package set and the index, AssetRuntime for the asset diagnostics
     // and soft references, ObjectRuntime for the registry reference arrays.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "AssetDatabase", "WorldBody"];
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "AssetDatabase", "AssetNugget", "WorldBody"];
 }

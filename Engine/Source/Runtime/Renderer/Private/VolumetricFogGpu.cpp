@@ -17,23 +17,28 @@ namespace rocks::render {
 
 namespace {
 
+TraceScopeName VolumetricFogConservativeDepthPassName("Renderer.VolumetricFogConservativeDepth");
 TraceScopeName VolumetricFogMaterialSetupPassName("Renderer.VolumetricFogMaterialSetup");
 TraceScopeName VolumetricFogLightScatteringPassName("Renderer.VolumetricFogLightScattering");
 TraceScopeName VolumetricFogFinalIntegrationPassName("Renderer.VolumetricFogFinalIntegration");
 
 // CS 순서와 이름이다.
 enum class VolumetricFogPass : uint32 {
+    ConservativeDepth,
     MaterialSetup,
     LightScattering,
     FinalIntegration
 };
 
 const shader::ShaderTypeName VolumetricFogTypes[VolumetricFogPassCount] = {
-    VolumetricFogMaterialSetupComputeType, VolumetricFogLightScatteringComputeType,
-    VolumetricFogFinalIntegrationComputeType};
+    VolumetricFogConservativeDepthComputeType, VolumetricFogMaterialSetupComputeType,
+    VolumetricFogLightScatteringComputeType, VolumetricFogFinalIntegrationComputeType};
 
 // 볼륨 형식(UE PF_FloatRGBA)과 group 크기(UE 4³ — 적분은 8×8×1)다.
 constexpr graphics::PixelFormat VolumetricFogFormat = graphics::PixelFormat::RGBA16Float;
+// 보수 깊이 형식이다(UE PF_R16F — GLES 3.1 image 형식에 r16f가 없어 R32Float, 40.5c절).
+constexpr graphics::PixelFormat VolumetricFogConservativeDepthFormat =
+    graphics::PixelFormat::R32Float;
 constexpr uint32 VolumetricFogGroupSize = 4;
 constexpr uint32 VolumetricFogIntegrationGroupSize = 8;
 // 광원 자원 버퍼 view 이름 자리다(조명 pass와 같은 HLSL 이름).
@@ -43,6 +48,9 @@ constexpr uint32 VolumetricFogLightGridSlot = 1;
 graphics::PipelineBindingNames VolumetricFogBindingNames(VolumetricFogPass pass) noexcept {
     graphics::PipelineBindingNames names;
     switch (pass) {
+    case VolumetricFogPass::ConservativeDepth:
+        names.writableTextures[0] = "conservativeDepthTarget";
+        break;
     case VolumetricFogPass::MaterialSetup:
         names.writableTextures[0] = "vBufferATarget";
         names.writableTextures[1] = "vBufferBTarget";
@@ -89,6 +97,16 @@ Result<GraphTexture> CreateVolumetricFogVolume(RenderGraph& graph, const IntVec3
     desc.format = VolumetricFogFormat;
     desc.usage = graphics::TextureUsage::Storage;
     return graph.CreateTexture(desc, name);
+}
+
+Result<GraphTexture> CreateVolumetricFogConservativeDepth(RenderGraph& graph,
+                                                          const IntVec3& grid) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(grid.x);
+    desc.height = static_cast<uint32>(grid.y);
+    desc.format = VolumetricFogConservativeDepthFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    return graph.CreateTexture(desc, "VolumetricFogConservativeDepth");
 }
 
 Result<GraphTextureView> VolumetricFogWriteView(RenderGraph& graph, GraphTexture texture) noexcept {
@@ -232,12 +250,15 @@ void FillVolumetricFogLighting(const DeferredLightingInputs& lighting,
 
 } // namespace
 
-Result<GraphTexture> AddVolumetricFogPasses(RenderGraph& graph, PipelineCache& cache,
-                                            ShaderSet& shaders, const VolumetricFogShaders& opened,
-                                            const VolumetricFogInputs& inputs) noexcept {
+Result<VolumetricFogOutputs> AddVolumetricFogPasses(RenderGraph& graph, PipelineCache& cache,
+                                                    ShaderSet& shaders,
+                                                    const VolumetricFogShaders& opened,
+                                                    const VolumetricFogInputs& inputs) noexcept {
+    using ResultType = Result<VolumetricFogOutputs>;
     if (!opened.IsOpen() || inputs.lighting == nullptr || inputs.bindings == nullptr ||
-        inputs.grid.x <= 0 || inputs.grid.y <= 0 || inputs.grid.z <= 0) {
-        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+        inputs.sceneDepth.IsNull() || inputs.grid.x <= 0 || inputs.grid.y <= 0 ||
+        inputs.grid.z <= 0) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
     auto vBufferA = CreateVolumetricFogVolume(graph, inputs.grid, "VolumetricFogVBufferA");
@@ -245,7 +266,7 @@ Result<GraphTexture> AddVolumetricFogPasses(RenderGraph& graph, PipelineCache& c
     auto scattering = CreateVolumetricFogVolume(graph, inputs.grid, "VolumetricFogLightScattering");
     auto integrated = CreateVolumetricFogVolume(graph, inputs.grid, "VolumetricFogIntegrated");
     if (!vBufferA || !vBufferB || !scattering || !integrated) {
-        return Result<GraphTexture>::Failure(ErrorCode::OutOfMemory);
+        return ResultType::Failure(ErrorCode::OutOfMemory);
     }
 
     auto writeA = VolumetricFogWriteView(graph, vBufferA.Value());
@@ -257,7 +278,39 @@ Result<GraphTexture> AddVolumetricFogPasses(RenderGraph& graph, PipelineCache& c
     VolumetricFogParameters* integrate = graph.AllocateParameters<VolumetricFogParameters>();
     if (!writeA || !writeB || !writeScattering || !writeIntegrated || setup == nullptr ||
         light == nullptr || integrate == nullptr) {
-        return Result<GraphTexture>::Failure(ErrorCode::OutOfMemory);
+        return ResultType::Failure(ErrorCode::OutOfMemory);
+    }
+
+    VolumetricFogOutputs outputs;
+    outputs.integrated = integrated.Value();
+    outputs.lightScattering = scattering.Value();
+    // 보수 깊이(40.5c절 — 셀 화면 사각형의 가장 먼 장치 깊이)다.
+    if (inputs.conservativeDepth) {
+        auto depth = CreateVolumetricFogConservativeDepth(graph, inputs.grid);
+        if (!depth) {
+            return ResultType::Failure(depth.Error());
+        }
+
+        auto writeDepth = VolumetricFogWriteView(graph, depth.Value());
+        VolumetricFogParameters* conservative = graph.AllocateParameters<VolumetricFogParameters>();
+        if (!writeDepth || conservative == nullptr) {
+            return ResultType::Failure(ErrorCode::OutOfMemory);
+        }
+
+        conservative->conservativeDepthTarget.view = writeDepth.Value();
+        conservative->sceneDepth.texture = inputs.sceneDepth;
+        const ComputeGroupCount depthGroups{
+            VolumetricFogGroups(inputs.grid.x, VolumetricFogIntegrationGroupSize),
+            VolumetricFogGroups(inputs.grid.y, VolumetricFogIntegrationGroupSize), 1};
+        if (auto added = AddVolumetricFogPass(
+                graph, cache, shaders, opened, VolumetricFogPass::ConservativeDepth,
+                *inputs.bindings, conservative, depthGroups, VolumetricFogConservativeDepthPassName,
+                "conservative depth");
+            !added) {
+            return ResultType::Failure(added.Error());
+        }
+
+        outputs.conservativeDepth = depth.Value();
     }
 
     const ComputeGroupCount cellGroups{VolumetricFogGroups(inputs.grid.x, VolumetricFogGroupSize),
@@ -265,22 +318,33 @@ Result<GraphTexture> AddVolumetricFogPasses(RenderGraph& graph, PipelineCache& c
                                        VolumetricFogGroups(inputs.grid.z, VolumetricFogGroupSize)};
     setup->vBufferATarget.view = writeA.Value();
     setup->vBufferBTarget.view = writeB.Value();
+    setup->sceneDepth.texture = inputs.sceneDepth;
     if (auto added = AddVolumetricFogPass(
             graph, cache, shaders, opened, VolumetricFogPass::MaterialSetup, *inputs.bindings,
             setup, cellGroups, VolumetricFogMaterialSetupPassName, "material setup");
         !added) {
-        return Result<GraphTexture>::Failure(added.Error());
+        return ResultType::Failure(added.Error());
     }
 
     light->vBufferA.texture = vBufferA.Value();
     light->vBufferB.texture = vBufferB.Value();
     light->lightScatteringTarget.view = writeScattering.Value();
+    light->sceneDepth.texture = inputs.sceneDepth;
+    // 없는 history·보수 깊이 자리에는 이미 묶인 텍스처를 둔다(셰이더는 가중치 0·표지 끔이라 읽지
+    // 않는다 — 그래프에 새 자원을 만들지 않는다).
+    light->conservativeDepth.texture =
+        outputs.conservativeDepth.IsNull() ? inputs.sceneDepth : outputs.conservativeDepth;
+    light->prevConservativeDepth.texture = inputs.prevConservativeDepth.IsNull()
+                                               ? light->conservativeDepth.texture
+                                               : inputs.prevConservativeDepth;
+    light->lightScatteringHistory.texture =
+        inputs.lightScatteringHistory.IsNull() ? vBufferA.Value() : inputs.lightScatteringHistory;
     FillVolumetricFogLighting(*inputs.lighting, *light);
     if (auto added = AddVolumetricFogPass(
             graph, cache, shaders, opened, VolumetricFogPass::LightScattering, *inputs.bindings,
             light, cellGroups, VolumetricFogLightScatteringPassName, "light scattering");
         !added) {
-        return Result<GraphTexture>::Failure(added.Error());
+        return ResultType::Failure(added.Error());
     }
 
     integrate->lightScattering.texture = scattering.Value();
@@ -292,10 +356,10 @@ Result<GraphTexture> AddVolumetricFogPasses(RenderGraph& graph, PipelineCache& c
             graph, cache, shaders, opened, VolumetricFogPass::FinalIntegration, *inputs.bindings,
             integrate, columnGroups, VolumetricFogFinalIntegrationPassName, "final integration");
         !added) {
-        return Result<GraphTexture>::Failure(added.Error());
+        return ResultType::Failure(added.Error());
     }
 
-    return integrated;
+    return ResultType::Success(outputs);
 }
 
 } // namespace rocks::render

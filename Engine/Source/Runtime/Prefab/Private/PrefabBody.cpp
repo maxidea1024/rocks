@@ -80,14 +80,50 @@ struct NestedReference {
 // 인코딩 hook이다: 집합 밖 참조는 중첩 대상 표에 있으면 null로 쓰고 위치를 모으며, 그 밖은 모두
 // 거부하고(처음 거부한 대상 타입·위치·까닭을 남긴다) SoftEntityId 값의 entity를 모은다(저장은 값을
 // 바꾸지 않는다).
+bool ContainsSorted(Span<const Guid> values, const Guid& value) noexcept;
+
+// 정렬된(ObjectHandleLess) handles 안에 value가 있는지다.
+bool ContainsSortedHandle(Span<const ObjectHandle> handles, ObjectHandle value) noexcept {
+    usize low = 0;
+    usize high = handles.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (ObjectHandleLess(handles[middle], value)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < handles.Size() && handles[low] == value;
+}
+
 class PrefabEncodeHooks final : public FieldCodecHooks {
 public:
-    PrefabEncodeHooks(Allocator& allocator, const PrefabNestedTargets* nested) noexcept
-        : entities_(allocator), nested_(nested), references_(allocator), steps_(allocator) {
+    PrefabEncodeHooks(Allocator& allocator, const PrefabNestedTargets* nested,
+                      const PrefabOmittedNodes* omitted) noexcept
+        : entities_(allocator), nested_(nested), omitted_(omitted), references_(allocator),
+          steps_(allocator), cleared_(allocator) {
     }
 
     Result<ExternalAdmission>
     AdmitExternalReference(const ExternalReferenceInfo& info) noexcept override {
+        // 쿠킹이 뺀 노드: weak는 null, 강한 참조는 계약 위반이다(16.37.2절 C5 4). weak는 Required일
+        // 수 없으므로(MetaCompiler RMC2202) null로 써도 Required 위반이 나지 않는다.
+        if (omitted_ != nullptr && ContainsSortedHandle(omitted_->handles, info.target)) {
+            if (info.weak) {
+                return Result<ExternalAdmission>::Success(ExternalAdmission::Null);
+            }
+
+            if (!omittedStrong_) {
+                omittedStrong_ = true;
+                omittedNode_ = info.objectIndex;
+                omittedField_ = info.path.IsEmpty() ? Guid{} : info.path[0].fieldId;
+            }
+
+            return Result<ExternalAdmission>::Success(ExternalAdmission::Reject);
+        }
+
         const PrefabNodeAddress* address =
             nested_ != nullptr ? nested_->Find(info.target) : nullptr;
         if (address == nullptr) {
@@ -134,6 +170,12 @@ public:
                                          const void* in) noexcept override {
         if (type == GeneratedType<SoftEntityId>::Id()) {
             const Guid entity = static_cast<const SoftEntityId*>(in)->entity;
+            // 뺀 Actor를 가리키는 값은 빈 값으로 쓴다(16.37.2절 C5 4).
+            if (omitted_ != nullptr && !(entity == Guid{}) &&
+                ContainsSorted(omitted_->entities, entity)) {
+                return Result<const void*>::Success(&cleared_);
+            }
+
             if (!(entity == Guid{})) {
                 if (auto pushed = entities_.TryPushBack(entity); !pushed) {
                     return Result<const void*>::Failure(pushed.Error());
@@ -192,6 +234,19 @@ public:
         return overLimit_;
     }
 
+    // 뺀 노드를 강하게 가리킨 첫 자리다(OmittedStrong이 참일 때만 뜻이 있다).
+    bool OmittedStrong() const noexcept {
+        return omittedStrong_;
+    }
+
+    uint32 OmittedNode() const noexcept {
+        return omittedNode_;
+    }
+
+    Guid OmittedField() const noexcept {
+        return omittedField_;
+    }
+
     Array<Guid>& Entities() noexcept {
         return entities_;
     }
@@ -220,8 +275,14 @@ private:
 
     Array<Guid> entities_;
     const PrefabNestedTargets* nested_ = nullptr;
+    const PrefabOmittedNodes* omitted_ = nullptr;
     Array<NestedReference> references_;
     Array<PathStep> steps_;
+    // 뺀 Actor를 가리키던 SoftEntityId 자리에 쓰는 빈 값이다.
+    SoftEntityId cleared_;
+    bool omittedStrong_ = false;
+    uint32 omittedNode_ = 0;
+    Guid omittedField_{};
     bool rejected_ = false;
     TypeId rejectedType_{};
     NestedRejectReason rejectedReason_ = NestedRejectReason::None;
@@ -664,7 +725,8 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
                              ClassDefaultsConfiguration configuration,
                              Span<const ObjectHandle> nodes, WorldBodySoftRewrite rewrite,
                              const PrefabNestedTargets* nested, EncodedNodes& out,
-                             AssetDiagnostic* failure) noexcept {
+                             AssetDiagnostic* failure,
+                             const PrefabOmittedNodes* omitted = nullptr) noexcept {
     if (nodes.Size() > MaxPrefabNodes) {
         return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabNodeLimit,
                                 ErrorCode::CapacityExceeded);
@@ -701,7 +763,7 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
 
     algo::Sort(own.View(), &PrefabGuidLess);
 
-    PrefabEncodeHooks hooks(allocator, nested);
+    PrefabEncodeHooks hooks(allocator, nested, omitted);
     WorldBodyEncodeOptions options;
     options.configuration = configuration;
     options.limits = MakePrefabGraphLimits();
@@ -712,6 +774,14 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
     options.hooks = &hooks;
     if (auto made = EncodeWorldBody(allocator, objects, types, access, nodes, options, out.encoded);
         !made) {
+        if (hooks.OmittedStrong()) {
+            Log::Error(LogPrefab,
+                       "Prefab body node {Index} field {Field} strongly references an editor-only "
+                       "object the cook removes; cook validation should have rejected it",
+                       hooks.OmittedNode(), hooks.OmittedField());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (hooks.OverLimit()) {
             Log::Error(LogPrefab,
                        "Prefab body has more than {Limit} references to nested prefab objects",
@@ -897,13 +967,12 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
 }
 
 // EncodePrefabNodes 본체다(out은 비어 있다 — 성공하면 채운다).
-Result<void> EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects,
-                                   TypeRegistry& types, const ObjectAccessContext& access,
-                                   ClassDefaultsConfiguration configuration,
-                                   Span<const ObjectHandle> nodes,
-                                   Span<const PrefabNodeInfo> nodeInfo,
-                                   Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out,
-                                   AssetDiagnostic* failure) noexcept {
+Result<void>
+EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                      const ObjectAccessContext& access, ClassDefaultsConfiguration configuration,
+                      Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
+                      Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out,
+                      AssetDiagnostic* failure, const PrefabOmittedNodes* omitted) noexcept {
     if (nodeInfo.Size() != nodes.Size() || nodeEntities.Size() != nodes.Size()) {
         Log::Error(LogPrefab,
                    "Prefab body encode was given {Info} node info entries and {Entities} node "
@@ -914,7 +983,7 @@ Result<void> EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects
 
     EncodedNodes encoded(allocator);
     if (auto made = EncodeNodesCore(allocator, objects, types, access, configuration, nodes, {},
-                                    nullptr, encoded, failure);
+                                    nullptr, encoded, failure, omitted);
         !made) {
         return made;
     }
@@ -981,14 +1050,15 @@ Result<void> EncodePrefabNodes(Allocator& allocator, ObjectRegistry& objects, Ty
                                ClassDefaultsConfiguration configuration,
                                Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
                                Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out,
-                               AssetDiagnostic* failure) noexcept {
+                               AssetDiagnostic* failure,
+                               const PrefabOmittedNodes* omitted) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
 
     ClearEncodeResult(out);
     auto made = EncodePrefabNodesImpl(allocator, objects, types, access, configuration, nodes,
-                                      nodeInfo, nodeEntities, out, failure);
+                                      nodeInfo, nodeEntities, out, failure, omitted);
     if (!made) {
         ClearEncodeResult(out);
     }
@@ -1100,7 +1170,8 @@ namespace {
 
 Result<void> ValidatePrefabNodeInfoImpl(Allocator& allocator, Span<const uint8> body,
                                         Span<const PrefabNodeInfo> nodeInfo,
-                                        AssetDiagnostic* failure) noexcept {
+                                        AssetDiagnostic* failure,
+                                        PrefabNodeGuidScope scope) noexcept {
     Array<GraphNodeTableEntry> table(allocator);
     if (auto read = ReadGraphNodeTable(allocator, body, MakePrefabGraphLimits(), table); !read) {
         return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
@@ -1130,6 +1201,17 @@ Result<void> ValidatePrefabNodeInfoImpl(Allocator& allocator, Span<const uint8> 
         }
     }
 
+    if (scope == PrefabNodeGuidScope::Address) {
+        for (const PrefabNodeInfo& info : nodeInfo) {
+            if (info.node == Guid{}) {
+                return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabDuplicateNodeGuid,
+                                        ErrorCode::CorruptData);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     Array<Guid> all(allocator);
     if (!all.TryReserve(nodeInfo.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -1151,14 +1233,14 @@ Result<void> ValidatePrefabNodeInfoImpl(Allocator& allocator, Span<const uint8> 
 } // namespace
 
 Result<void> ValidatePrefabNodeInfo(Allocator& allocator, Span<const uint8> body,
-                                    Span<const PrefabNodeInfo> nodeInfo,
-                                    AssetDiagnostic* failure) noexcept {
+                                    Span<const PrefabNodeInfo> nodeInfo, AssetDiagnostic* failure,
+                                    PrefabNodeGuidScope scope) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
 
-    return FinishWithDiagnostic(ValidatePrefabNodeInfoImpl(allocator, body, nodeInfo, failure),
-                                failure);
+    return FinishWithDiagnostic(
+        ValidatePrefabNodeInfoImpl(allocator, body, nodeInfo, failure, scope), failure);
 }
 
 Result<bool> IsPrefabCrossReferenceSlot(ObjectRegistry& objects, const ObjectAccessContext& access,

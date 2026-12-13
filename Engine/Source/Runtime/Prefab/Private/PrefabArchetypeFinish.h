@@ -71,6 +71,9 @@ struct PrefabArchetypeParts {
     // 접두 별칭이다(from은 2..MaxPrefabNestingDepth, to는 from보다 짧음 — 호출자가 거른다). 대상
     // 경로 행이 없으면 버린다.
     Array<PrefabArchetypePartPathAlias> pathAliases;
+    // 참이면 사슬이 이어지지 않는 접두 별칭이 손상(CorruptData·PrefabNodeTableMismatch)이다(쿠킹
+    // 입력 — 쿠커는 이어지는 것만 쓴다, Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C3).
+    bool pathAliasRowsRequired = false;
     // 펼친 층 원형 하나라도 기본값 지문이 달랐는지다(15.17절).
     bool layerChangedDefaults = false;
 };
@@ -125,6 +128,16 @@ Result<void> AppendPrefabLayerAliasParts(const PrefabArchetype& layer, Span<cons
 // 오류(failure 진단 — asset): 위반 CorruptData·CorruptPackage와 Error 로그.
 Result<void> CheckPrefabAssetPathAliases(AssetId asset, Span<const PrefabPathAlias> aliases,
                                          bool variant, AssetDiagnostic* failure) noexcept;
+
+// 쿠킹 asset의 별칭 표 형식을 본다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1·C3): 수 한도
+// (MaxPrefabNodeAliases·MaxPrefabPathAliases), 별칭 from 경로 1..MaxPrefabNestingDepth·대상 경로
+// MaxPrefabNestingDepth 이하·원소와 노드 0 없음, 접두 별칭 from 2..MaxPrefabNestingDepth·to
+// 1..from보다 짧음·원소 0 없음, from 순 정렬·같은 from 하나. 대상이 있는지는 Finish가 본다.
+//
+// 오류(failure 진단 — asset): 위반 CorruptData·CorruptPackage와 Error 로그.
+Result<void> CheckPrefabCookedAliases(AssetId asset, Span<const PrefabCookedAlias> aliases,
+                                      Span<const PrefabCookedPathAlias> pathAliases,
+                                      AssetDiagnostic* failure) noexcept;
 
 // asset 접두 별칭 aliases를 부품 별칭(대상 = [to])으로 out 끝에 더한다. 오류: 할당 실패.
 Result<void> AppendPrefabAssetPathAliasParts(Span<const PrefabPathAlias> aliases,

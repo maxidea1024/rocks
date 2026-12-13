@@ -71,3 +71,4 @@
 - [39. RS13 설계(디버그·편집 표시)](39-RS13Design.ko.md)
 - [40. A25 볼륨 렌더링 설계(볼륨 안개·지역 안개 볼륨·광선 축)](40-A25VolumeDesign.ko.md)
 - [41. RS14 설계(viewport 대상 — 에디터 viewport·미리보기)](41-RS14ViewportTargetDesign.ko.md)
+- [42. RN6 설계(편집 보기 모드 — Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections)](42-RN6ViewModesDesign.ko.md)

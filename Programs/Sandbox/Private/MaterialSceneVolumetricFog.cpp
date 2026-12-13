@@ -150,6 +150,16 @@ rocks::Vec3d SceneYPlateExpected(const VolumetricFogSceneReadback& run, rocks::u
     return front * run.plateOpacity + sky * (1.0 - run.plateOpacity);
 }
 
+// 보수 깊이 끔 대조 허용 오차(절대·상대 — RGBA16Float)다.
+constexpr double SceneYConservativeAbsolute = 1.0e-3;
+constexpr double SceneYConservativeRelative = 0.01;
+
+bool SceneYSameBytes(const rocks::Array<rocks::uint8>& left,
+                     const rocks::Array<rocks::uint8>& right) noexcept {
+    return !left.IsEmpty() && left.Size() == right.Size() &&
+           memcmp(left.Data(), right.Data(), left.Size()) == 0;
+}
+
 } // namespace
 
 rocks::render::RenderHeightFogDesc VolumetricFogSceneFog(bool volumetric) noexcept {
@@ -249,6 +259,69 @@ void CheckVolumetricFogScene(const VolumetricFogSceneReadback& on,
                clear.x, clearExpected.x, ratio, offClear.x, offClearExpected.x, plateOn.z,
                plateOnExpected.z, plateOff.z, plateOffExpected.z);
     }
+}
+
+void CheckVolumetricFogTemporal(const VolumetricFogSceneReadback& on,
+                                const VolumetricFogSceneReadback& cut,
+                                const VolumetricFogSceneReadback& noConservative,
+                                VolumetricFogSceneCheck check) noexcept {
+    check(on.present && cut.present && noConservative.present, "scene Y temporal runs read back");
+    if (!on.present || !cut.present || !noConservative.present) {
+        return;
+    }
+
+    const rocks::uint32 views = VolumetricFogSceneViewCount;
+    check(on.frames == 2 && on.historyViews[0] == 0 && on.historyViews[1] == views,
+          "scene Y uses the volumetric fog history from the second frame");
+    check(cut.frames == VolumetricFogSceneMaxFrames && cut.historyViews[0] == 0 &&
+              cut.historyViews[1] == views && cut.historyViews[2] == views &&
+              cut.historyViews[3] == 0,
+          "scene Y drops the volumetric fog history on a camera cut");
+    double worst = 0.0;
+    double worstHistory = 0.0;
+    bool conservativeSame = true;
+    for (rocks::uint32 path = 0; path < views; ++path) {
+        check(SceneYSameBytes(cut.colors[path], on.firstColors[path]),
+              "scene Y cut frame equals a fresh first frame byte for byte");
+        // history 없는 첫 프레임은 컬링만 다르다(단언), 둘째 프레임 차는 출력만 한다.
+        const rocks::Array<rocks::uint8>* pairs[2][2] = {
+            {&on.firstColors[path], &noConservative.firstColors[path]},
+            {&on.colors[path], &noConservative.colors[path]}};
+        for (rocks::uint32 pair = 0; pair < 2; ++pair) {
+            const rocks::Array<rocks::uint8>& a = *pairs[pair][0];
+            const rocks::Array<rocks::uint8>& b = *pairs[pair][1];
+            if (a.Size() != b.Size() || a.IsEmpty()) {
+                conservativeSame = false;
+                continue;
+            }
+
+            for (rocks::usize index = 0; index * 2 < a.Size(); ++index) {
+                if (index % 4 == 3) {
+                    continue;
+                }
+
+                const double x = SceneYHalfAt(a, index);
+                const double difference = rocks::math::Abs(x - SceneYHalfAt(b, index));
+                if (pair == 1) {
+                    worstHistory = rocks::math::Max(worstHistory, difference);
+                    continue;
+                }
+
+                worst = rocks::math::Max(worst, difference);
+                if (difference >
+                    SceneYConservativeAbsolute + SceneYConservativeRelative * rocks::math::Abs(x)) {
+                    conservativeSame = false;
+                }
+            }
+        }
+    }
+
+    printf("    scene Y temporal: history views %u/%u, cut history %u/%u/%u/%u, conservative depth "
+           "off max difference first frame %.5f, with history %.5f\n",
+           on.historyViews[0], on.historyViews[1], cut.historyViews[0], cut.historyViews[1],
+           cut.historyViews[2], cut.historyViews[3], worst, worstHistory);
+    check(conservativeSame,
+          "scene Y conservative depth keeps every visible pixel of the run without it");
 }
 
 } // namespace sandbox

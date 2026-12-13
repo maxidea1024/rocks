@@ -218,4 +218,13 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - 장면 Y history: 둘째 프레임 장면 색 ≠ 같은 frameIndex의 history 없는 프레임(섞임 확인), 그림자 밖 하늘 대조는 여전히 5% 안.
   - 보수 깊이: 끈 run과 켠 run의 보이는 픽셀(하늘·판·상자)이 같다(허용 1e-3 — 보이는 froxel을 잘못 버리지 않음).
 
+- **VF3 구현 기록(개정 359).**
+  - **이전 프레임 행렬.** 상수 칸에 이전 프레임 행렬을 두지 않는다. 처음 구현은 두었는데, LightScattering이 GLES uniform 벡터 상한 128을 넘었다(130). 그래서 셰이더가 View 상수의 이전 jitter 없는 행렬(`prevTranslatedWorldToClipNoJitter`)에 카메라 이동(카메라 위치 double-float 상·하위 차)을 더해 만든다. CPU `ComputeClipToPrevClip`과 같은 식이다.
+  - **history 표지.** 표지는 "시간 재투영 켬"이다. history가 없으면 가중치 0이다(UE `HistoryWeight = bTemporalHistoryIsValid ? w : 0`). 그 셀은 supersample한다.
+  - **장치 깊이 변환.** device Z → view 깊이 식이 셰이더 일곱 곳에 중복이라 `Common/DeviceDepth.rsh`의 `ConvertFromDeviceZ`(UE 이름) 하나로 모았다.
+  - **자리 대신 묶음.** 없는 history·보수 깊이 자리에는 그래프에 이미 있는 텍스처를 묶는다(장면 깊이·VBufferA). 셰이더는 표지·가중치로 읽지 않는다.
+  - **보수 깊이 대조는 첫 프레임.** 보수 깊이 대조는 history 없는 첫 프레임으로 한다(차 0). 둘째 프레임은 `FixupHistoryUV`(보수 깊이 켬에서만 history UV 보정 — UE 그대로)가 섞여 0.005까지 다르다. 이 차는 출력만 한다.
+  - **호스트 연결.** 호스트 CVar 연결(`VolumetricFogSettingsFromCVars` → `RendererDesc`)은 다른 렌더러 설정과 같이 RS-T6 묶음에서 한다. 렌더러 생성 스레드에 CVar snapshot binding이 없다(Sandbox `MakeRendererDesc` 주석과 같은 사정).
+  - **시험 결과(형식 넷 PASS — D3D12·D3D11·GL ES·Vulkan software).** 장면 Y 대조 넷이 그대로 PASS다(그림자 밖 하늘 0.1184, CPU 0.1178). history view 0/2, cut 0/2/2/0, cut 프레임 = 새 run 첫 프레임(byte), 보수 깊이 끔 첫 프레임 차 0이다(history 섞인 둘째 프레임 0.0053–0.0057).
+
 (그 뒤 단계는 구현 전에 덧붙인다.)

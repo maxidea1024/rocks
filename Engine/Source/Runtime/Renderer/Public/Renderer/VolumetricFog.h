@@ -43,6 +43,45 @@ ROCKS_RENDERER_API void ApplyVolumetricFogConstants(const RenderHeightFogDesc& f
                                                     float skyVolumetricScatteringIntensity,
                                                     HeightFogConstants& constants) noexcept;
 
+// 시간 재투영 상수(40.5c절 VF3)다: 깊이 제약 offset·문턱(slice — UE
+// r.VolumetricFog.GridCenterOffsetFromDepthBuffer 0.5·OffsetThresholdToAcceptDepthBufferOffset 1)과
+// jitter frame 순환(UE FrameNumber & 1023), Halton 밑이다.
+inline constexpr float VolumetricFogGridCenterOffsetFromDepth = 0.5f;
+inline constexpr float VolumetricFogDepthOffsetThreshold = 1.0f;
+inline constexpr uint32 VolumetricFogJitterFrameMask = 1023;
+inline constexpr uint32 VolumetricFogJitterBaseX = 2;
+inline constexpr uint32 VolumetricFogJitterBaseY = 3;
+inline constexpr uint32 VolumetricFogJitterBaseZ = 5;
+
+// 표본 sampleIndex의 셀 안 위치(0–1)다(UE VolumetricFogTemporalRandom): jitter면
+// Halton((frame − sampleIndex) & 1023, 2·3·5), 아니면 (0.5, 0.5, 0.5)다.
+// 예: VolumetricFogJitterOffset(1, 0, true) = (0.5, 1/3, 0.2).
+ROCKS_RENDERER_API Vec3d VolumetricFogJitterOffset(uint32 frame, uint32 sampleIndex,
+                                                   bool jitter) noexcept;
+
+// view 하나의 지난 프레임 볼륨 안개 history 값이다(없으면 present 거짓).
+struct VolumetricFogHistoryState {
+    bool present = false;
+    IntVec3 grid;
+    Vec3d zParams;
+    float preExposure = 1.0f;
+};
+
+// history를 이어 쓰는가다(40.5c절 — UE bTemporalHistoryIsValid): 시간 재투영 켬 ∧ 이번 볼륨 켬 ∧
+// view history reset 아님 ∧ history 있음 ∧ 격자·Z 분포가 같음.
+ROCKS_RENDERER_API bool
+VolumetricFogHistoryUsable(const VolumetricFogSettings& settings, const VolumetricFogView& volume,
+                           bool historyReset, const VolumetricFogHistoryState& history) noexcept;
+
+// 안개 상수의 시간 칸을 채운다(볼륨이 켜졌을 때만 부른다): jitter 없는 clip → translated world
+// 행렬, (view frameIndex, supersample 수 — 시간 재투영 켬이면 설정 snap 값, 아니면 1, 표지),
+// (history 가중치 — 쓰지 않으면 0, 노출 비, 깊이 제약 offset·문턱), 화면 덮음 UV 비다. 이전 프레임
+// clip은 셰이더가 View 상수(이전 jitter 없는 행렬·카메라 위치)로 만든다.
+ROCKS_RENDERER_API void ApplyVolumetricFogTemporalConstants(
+    const VolumetricFogSettings& settings, const VolumetricFogView& volume, const RenderView& view,
+    bool historyUsable, float historyPreExposure, bool prevConservativeDepth,
+    HeightFogConstants& constants) noexcept;
+
 // Henyey–Greenstein 위상이다(UE HenyeyGreensteinPhase: (1 − g²)/(4π(1 + g² + 2g·cosθ)^1.5)).
 ROCKS_RENDERER_API double VolumetricFogPhase(double g, double cosTheta) noexcept;
 

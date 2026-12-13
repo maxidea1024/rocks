@@ -434,6 +434,8 @@ constexpr shader::ShaderTypeDesc MakeVolumetricFogCompute(shader::ShaderTypeName
     return desc;
 }
 
+constexpr shader::ShaderTypeDesc VolumetricFogConservativeDepthComputeDesc =
+    MakeVolumetricFogCompute(VolumetricFogConservativeDepthComputeType);
 constexpr shader::ShaderTypeDesc VolumetricFogMaterialSetupComputeDesc =
     MakeVolumetricFogCompute(VolumetricFogMaterialSetupComputeType);
 constexpr shader::ShaderTypeDesc VolumetricFogLightScatteringComputeDesc =
@@ -1343,6 +1345,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &InstanceListWriteComputeDesc,
                                                    &IndirectArgsBuildComputeDesc,
                                                    &MorphGatherComputeDesc,
+                                                   &VolumetricFogConservativeDepthComputeDesc,
                                                    &VolumetricFogMaterialSetupComputeDesc,
                                                    &VolumetricFogLightScatteringComputeDesc,
                                                    &VolumetricFogFinalIntegrationComputeDesc,

@@ -42,4 +42,21 @@ ROCKS_WORLD_API Result<LevelStripResult>
 StripEditorOnlyLevelObjects(ObjectRegistry& registry, const ObjectAccessContext& access,
                             ObjectHandle level, Array<LevelDiagnostic>& found) noexcept;
 
+// actor의 components에서 EditorOnly Component(자신이나 Outer 사슬에 EditorOnly 클래스 객체가
+// 있는 것 — 쿠킹 검증의 EditorOnly 노드와 같다)를 순서를 지키며 빼고 뺀 수를 돌려준다
+// (Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C5 — StripEditorOnlyLevelObjects가 Actor마다 하는
+// 몫과 같다). 뺀 자리에 null 원소를 남기지 않는다. 검증(ValidateEditorOnlyObjects 또는
+// ValidateLevelForSave(Cook))을 먼저 지나야 한다 — root Component가 EditorOnly면 고치기 전에
+// InvalidArgument다. 버릴 임시 Registry(쿠커)의 편입하지 않은 Actor에서만 부른다.
+//
+// 사용 예(prefab 쿠킹 — 검증 뒤 남는 Actor마다):
+//   auto removed = StripEditorOnlyComponents(scratch, access, actor);
+//   if (!removed) { return removed.Error(); }
+//
+// 오류: actor가 Actor가 아니면 TypeMismatch, EditorOnly root InvalidArgument, 객체 접근 오류는 그
+// 오류. 실패해도 그때까지 뺀 원소는 돌아오지 않는다(임시 Registry를 버린다).
+ROCKS_WORLD_API Result<uint32> StripEditorOnlyComponents(ObjectRegistry& registry,
+                                                         const ObjectAccessContext& access,
+                                                         ObjectHandle actor) noexcept;
+
 } // namespace rocks

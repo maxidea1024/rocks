@@ -247,8 +247,12 @@ GetPrefabArchetype(PrefabArchetypeCache& cache, Allocator& allocator, TypeRegist
         return finish(Result<Out>::Failure(ErrorCode::InvalidArgument));
     }
 
-    auto key = ComputePrefabResolvedRevision(allocator, types, configuration,
-                                             MakePrefabResolveKeyInput(asset));
+    // 쿠킹 원형의 키는 쿠커가 센 값이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C3 — 다시
+    // 세지 않는다: 쿠커와 게임의 세기가 갈라지지 않는다).
+    auto key = !(asset.cookedRevision == ContentHash{})
+                   ? Result<ContentHash>::Success(asset.cookedRevision)
+                   : ComputePrefabResolvedRevision(allocator, types, configuration,
+                                                   MakePrefabResolveKeyInput(asset));
     if (!key) {
         return finish(Result<Out>::Failure(key.Error()));
     }

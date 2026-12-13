@@ -89,7 +89,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 하나(32.14.6절 RS9e3), 광원 함수 atlas slot PS(32.14.7절 RS9e4), SSR PS·SSR 시간 필터
     // PS(34.2절 RS10b·RS10c)가 더해졌다. morph gather CS(38.5c절 RS12c)가 더해졌다.
     // 단순 요소 VS·PS(39.5a절 RS13a)가 더해졌다. 볼륨 안개 CS 셋(40.5b절 VF2)이 더해졌다.
-    REQUIRE(types.Size() == 109);
+    REQUIRE(types.Size() == 110);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절 RS12c)다.
     REQUIRE(inputs.Size() == 3);
 
@@ -366,7 +366,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // morph gather CS(38.5c절 RS12c — 모든 경로)다.
         constexpr usize MorphGatherTypeCount = 1;
         // 볼륨 안개 CS 셋(40.5b절 VF2 — 모든 경로)이다.
-        constexpr usize VolumetricFogTypeCount = 3;
+        constexpr usize VolumetricFogTypeCount = 4;
         // 단순 요소 VS 하나, PS 퍼뮤테이션 넷(출력 부호화 × sprite — 39.5a절 RS13a·39.5c절 RS13c),
         // 합성 PS 퍼뮤테이션 둘(sprite — 모든 경로)이다.
         constexpr usize SimpleElementTypeCount = 7;

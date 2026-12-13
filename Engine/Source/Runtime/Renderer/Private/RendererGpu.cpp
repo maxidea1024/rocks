@@ -1067,6 +1067,24 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestSubsurfaceHistory.Clear();
     scene.previousSubsurfaceHistory.Clear();
+    for (const VolumetricFogHistoryEntry& entry : scene.latestVolumetricFog) {
+        const RenderHandle fogHandles[] = {entry.scattering, entry.conservativeDepth};
+        for (const RenderHandle handle : fogHandles) {
+            if (handle.IsNull()) {
+                continue;
+            }
+
+            if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                Log::Error(LogRenderer,
+                           "Volumetric fog history handle {Index} could not be handed back for "
+                           "retire: {Error}",
+                           handle.slot.index, ErrorCodeName(pushed.Error()));
+            }
+        }
+    }
+
+    scene.latestVolumetricFog.Clear();
+    scene.previousVolumetricFog.Clear();
     // sky light capture 결과(30.2절 RS7a2)다.
     const RenderHandle skyHandles[] = {scene.skyCube, scene.skyIrradiance};
     for (const RenderHandle handle : skyHandles) {
@@ -3239,6 +3257,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     lastFrameEditorComposites_ = 0;
     lastFrameDebugComposites_ = 0;
+    lastFrameVolumetricFogHistoryViews_ = 0;
 
     // view·묶음은 마지막 ApplyFrame 것이다(다른 장면의 버퍼에 쓰지 않게 장면을 맞춘다).
     SceneBuffers* found = FindScene(scene);
@@ -3304,7 +3323,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     if (auto reserved = retired.TryReserve(
             retired.Size() + buffers.latestExposure.Size() + buffers.latestTemporal.Size() +
             buffers.latestGtaoHistory.Size() + buffers.latestSsrHistory.Size() +
-            buffers.latestSubsurfaceHistory.Size());
+            buffers.latestSubsurfaceHistory.Size() + 2 * buffers.latestVolumetricFog.Size());
         !reserved) {
         return reserved;
     }
@@ -3430,6 +3449,35 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestSubsurfaceHistory.Clear();
+    // 직전 볼륨 안개 history(40.5c절 VF3 — UE bTemporalHistoryIsValid): 이번 프레임에도 있고
+    // 이어지며(historyReset 아님) handle이 Ready인 view만. 격자·Z 분포는 쓸 때 본다.
+    buffers.previousVolumetricFog.Clear();
+    for (const VolumetricFogHistoryEntry& entry : buffers.latestVolumetricFog) {
+        const auto ready = [&](RenderHandle handle) noexcept {
+            auto state = handles.State(handle);
+            return state && state.Value() == RenderResourceState::Ready;
+        };
+        const bool usable = ready(entry.scattering) &&
+                            (entry.conservativeDepth.IsNull() || ready(entry.conservativeDepth));
+        for (const RenderViewResult& view : frameViews) {
+            if (usable && view.view.id == entry.view && !view.historyReset) {
+                if (auto pushed = buffers.previousVolumetricFog.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Volumetric fog history of view {Index} dropped (the list could not "
+                               "grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        // 위에서 자리를 확보했다.
+        (void)retired.TryPushBack(entry.scattering);
+        if (!entry.conservativeDepth.IsNull()) {
+            (void)retired.TryPushBack(entry.conservativeDepth);
+        }
+    }
+
+    buffers.latestVolumetricFog.Clear();
     // 장면 자원: GPU Scene(import, RGBA32Float typed SRV)과 InstanceIndices(그래프 버퍼, R32Uint
     // typed SRV). 모든 pass가 같은 값을 읽는다.
     auto instanceData = graph.ImportBuffer(buffers.instanceData, "GpuSceneInstanceData");
@@ -6977,6 +7025,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                     "cook); volumetric fog is not drawn");
         }
 
+        // 직전 볼륨 안개 history(40.5c절 VF3)와 이어 쓰는가다.
+        const VolumetricFogSettings& volumetricFogSettings = renderer_->GetVolumetricFogSettings();
+        const VolumetricFogHistoryEntry* volumetricFogHistoryEntry = nullptr;
+        for (const VolumetricFogHistoryEntry& entry : buffers.previousVolumetricFog) {
+            if (entry.view == view.view.id) {
+                volumetricFogHistoryEntry = &entry;
+            }
+        }
+
+        VolumetricFogHistoryState volumetricFogHistory;
+        if (volumetricFogHistoryEntry != nullptr) {
+            volumetricFogHistory.present = true;
+            volumetricFogHistory.grid = volumetricFogHistoryEntry->grid;
+            volumetricFogHistory.zParams = volumetricFogHistoryEntry->zParams;
+            volumetricFogHistory.preExposure = volumetricFogHistoryEntry->preExposure;
+        }
+
+        const bool volumetricFogHistoryUsable =
+            volumetricFogDrawn &&
+            VolumetricFogHistoryUsable(volumetricFogSettings, view.volumetricFog, view.historyReset,
+                                       volumetricFogHistory);
+
         if (drawMaterials && (view.fog || translucentDraws)) {
             auto fogBlock = FogConstantBlock(buffers, viewIndex);
             if (!fogBlock) {
@@ -6986,6 +7056,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             HeightFogConstants fogConstants = view.fogConstants;
             if (!volumetricFogDrawn) {
                 fogConstants.volumetricFogControls.x = 0.0f;
+            } else {
+                // 시간 재투영 칸(40.5c절 VF3)이다.
+                ApplyVolumetricFogTemporalConstants(
+                    volumetricFogSettings, view.volumetricFog, view.view,
+                    volumetricFogHistoryUsable, volumetricFogHistory.preExposure,
+                    volumetricFogHistoryEntry != nullptr &&
+                        !volumetricFogHistoryEntry->conservativeDepth.IsNull(),
+                    fogConstants);
             }
 
             if (auto set = fogBlock.Value()->SetStruct(fogConstants); !set) {
@@ -7032,13 +7110,75 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.grid = view.volumetricFog.grid;
             volumeInputs.lighting = &fogLighting;
             volumeInputs.bindings = fogBindings;
-            auto integrated =
-                AddVolumetricFogPasses(graph, cache, *shaders_, volumetricFog_, volumeInputs);
-            if (!integrated) {
-                return Result<void>::Failure(integrated.Error());
+            volumeInputs.sceneDepth = depth.Value();
+            volumeInputs.conservativeDepth = volumetricFogSettings.conservativeDepth;
+            if (volumetricFogHistoryUsable) {
+                auto history = graph.ImportTexture(volumetricFogHistoryEntry->scattering,
+                                                   "VolumetricFogScatteringHistory");
+                if (!history) {
+                    return Result<void>::Failure(history.Error());
+                }
+
+                volumeInputs.lightScatteringHistory = history.Value();
+                ++lastFrameVolumetricFogHistoryViews_;
+                if (volumetricFogSettings.conservativeDepth &&
+                    !volumetricFogHistoryEntry->conservativeDepth.IsNull()) {
+                    auto previousDepth =
+                        graph.ImportTexture(volumetricFogHistoryEntry->conservativeDepth,
+                                            "VolumetricFogConservativeDepthHistory");
+                    if (!previousDepth) {
+                        return Result<void>::Failure(previousDepth.Error());
+                    }
+
+                    volumeInputs.prevConservativeDepth = previousDepth.Value();
+                }
             }
 
-            volumetricFogIntegrated = integrated.Value();
+            auto volume =
+                AddVolumetricFogPasses(graph, cache, *shaders_, volumetricFog_, volumeInputs);
+            if (!volume) {
+                return Result<void>::Failure(volume.Error());
+            }
+
+            volumetricFogIntegrated = volume.Value().integrated;
+            // 다음 프레임 history(UE QueueTextureExtraction — 시간 재투영 켬일 때만)다. 목록이
+            // 자라지 못하면 export한 handle을 retire로 넘길 자리를 먼저 확보한다.
+            if (volumetricFogSettings.temporalReprojection) {
+                if (auto reserved = retired.TryReserve(retired.Size() + 2); !reserved) {
+                    return reserved;
+                }
+
+                auto scatteringHandle = graph.ExportTexture(volume.Value().lightScattering);
+                if (!scatteringHandle) {
+                    return Result<void>::Failure(scatteringHandle.Error());
+                }
+
+                VolumetricFogHistoryEntry exported;
+                exported.view = view.view.id;
+                exported.scattering = scatteringHandle.Value();
+                exported.grid = view.volumetricFog.grid;
+                exported.zParams = view.volumetricFog.zParams;
+                exported.preExposure = view.view.preExposure;
+                if (!volume.Value().conservativeDepth.IsNull()) {
+                    auto depthHandle = graph.ExportTexture(volume.Value().conservativeDepth);
+                    if (!depthHandle) {
+                        (void)retired.TryPushBack(exported.scattering);
+                        return Result<void>::Failure(depthHandle.Error());
+                    }
+
+                    exported.conservativeDepth = depthHandle.Value();
+                }
+
+                if (auto pushed = buffers.latestVolumetricFog.TryPushBack(exported); !pushed) {
+                    // 위에서 자리를 확보했다.
+                    (void)retired.TryPushBack(exported.scattering);
+                    if (!exported.conservativeDepth.IsNull()) {
+                        (void)retired.TryPushBack(exported.conservativeDepth);
+                    }
+
+                    return pushed;
+                }
+            }
         } else if (drawMaterials && (view.fog || translucentDraws)) {
             auto empty = AddSkyAtmosphereEmptyVolume(graph);
             if (!empty) {

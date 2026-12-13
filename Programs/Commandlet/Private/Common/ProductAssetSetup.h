@@ -38,8 +38,8 @@ namespace rocks {
 // 수명 객체가 등록한다).
 struct ProductCookProcessors {
     explicit ProductCookProcessors(Allocator& allocator) noexcept
-        : soundGraph(allocator), level(allocator), material(allocator, {}, nullptr),
-          formats(allocator), bundles(allocator) {
+        : soundGraph(allocator), level(allocator), prefab(allocator),
+          material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook이 쿠킹 프로젝트 층을 넣은
@@ -58,8 +58,8 @@ struct ProductCookProcessors {
     CurveTableCookProcessor curveTable;
     // 레벨(LevelPackage 4.1절 — 등록이 처리기 표의 TypeRegistry를 건다).
     LevelCookProcessor level;
-    // 프리팹(Prefab 11.4절 — PF8 평탄화 전에는 쿠킹을 거부한다, 기본 처리기로 편집 본문을 담지
-    // 않게).
+    // 프리팹(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37절 — 쿠킹 평탄화, 등록이 처리기 표의
+    // TypeRegistry를 건다).
     PrefabCookProcessor prefab;
     MaterialCookProcessor material;
     // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).

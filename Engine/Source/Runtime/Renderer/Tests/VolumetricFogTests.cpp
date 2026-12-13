@@ -129,4 +129,95 @@ TEST(VolumetricFog_ColumnAtDepthInterpolatesSlices) {
     CHECK(math::Abs(closest.x - first.x) <= 1.0e-12 && math::Abs(closest.w - first.w) <= 1.0e-12);
 }
 
+bool NearVector(const Vec3d& actual, const Vec3d& expected) noexcept {
+    return math::Abs(actual.x - expected.x) <= FogTolerance &&
+           math::Abs(actual.y - expected.y) <= FogTolerance &&
+           math::Abs(actual.z - expected.z) <= FogTolerance;
+}
+
+// jitter(40.5c절 VF3 — UE VolumetricFogTemporalRandom): Halton((frame − i) & 1023, 2·3·5), 끄면 셀
+// 중심.
+TEST(VolumetricFog_JitterOffsetHalton) {
+    CHECK(NearVector(render::VolumetricFogJitterOffset(1, 0, true), Vec3d(0.5, 1.0 / 3.0, 0.2)));
+    CHECK(NearVector(render::VolumetricFogJitterOffset(0, 0, true), Vec3d(0.0, 0.0, 0.0)));
+    CHECK(NearVector(render::VolumetricFogJitterOffset(2, 0, true), Vec3d(0.25, 2.0 / 3.0, 0.4)));
+    // 1023 순환과 표본 번호(이전 프레임 값).
+    CHECK(NearVector(render::VolumetricFogJitterOffset(1025, 0, true),
+                     render::VolumetricFogJitterOffset(1, 0, true)));
+    CHECK(NearVector(render::VolumetricFogJitterOffset(5, 3, true),
+                     render::VolumetricFogJitterOffset(2, 0, true)));
+    CHECK(NearVector(render::VolumetricFogJitterOffset(0, 1, true),
+                     render::VolumetricFogJitterOffset(1023, 0, true)));
+    CHECK(NearVector(render::VolumetricFogJitterOffset(7, 2, false), Vec3d(0.5, 0.5, 0.5)));
+}
+
+// history 사용(UE bTemporalHistoryIsValid): 설정·볼륨·reset·있음·격자·Z 분포가 모두 맞아야 한다.
+TEST(VolumetricFog_HistoryUsable) {
+    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogView volume =
+        render::ComputeVolumetricFogView(UniformFog(1.0e-5), settings, TestView());
+    REQUIRE(volume.enabled);
+    render::VolumetricFogHistoryState history;
+    history.present = true;
+    history.grid = volume.grid;
+    history.zParams = volume.zParams;
+    CHECK(render::VolumetricFogHistoryUsable(settings, volume, false, history));
+    CHECK(!render::VolumetricFogHistoryUsable(settings, volume, true, history));
+    render::VolumetricFogSettings noTemporal;
+    noTemporal.temporalReprojection = false;
+    CHECK(!render::VolumetricFogHistoryUsable(noTemporal, volume, false, history));
+    render::VolumetricFogHistoryState other = history;
+    other.present = false;
+    CHECK(!render::VolumetricFogHistoryUsable(settings, volume, false, other));
+    other = history;
+    other.grid.x += 1;
+    CHECK(!render::VolumetricFogHistoryUsable(settings, volume, false, other));
+    other = history;
+    other.zParams.y += 0.25;
+    CHECK(!render::VolumetricFogHistoryUsable(settings, volume, false, other));
+    render::VolumetricFogView disabled = volume;
+    disabled.enabled = false;
+    CHECK(!render::VolumetricFogHistoryUsable(settings, disabled, false, history));
+}
+
+// 시간 상수: frame·supersample(snap)·표지·history 가중치(쓰지 않으면 0)·노출 비·깊이 제약·덮음 비.
+TEST(VolumetricFog_TemporalConstants) {
+    const render::VolumetricFogSettings settings;
+    render::RenderView view = TestView();
+    view.frameIndex = 7;
+    view.preExposure = 2.0f;
+    const render::VolumetricFogView volume =
+        render::ComputeVolumetricFogView(UniformFog(1.0e-5), settings, view);
+    REQUIRE(volume.enabled);
+    render::HeightFogConstants constants{};
+    render::ApplyVolumetricFogTemporalConstants(settings, volume, view, true, 4.0f, true,
+                                                constants);
+    CHECK(constants.volumetricFogTemporal.x == 7 && constants.volumetricFogTemporal.y == 4);
+    CHECK(constants.volumetricFogTemporal.z ==
+          (render::VolumetricFogFlagJitter | render::VolumetricFogFlagTemporal |
+           render::VolumetricFogFlagConservativeDepth |
+           render::VolumetricFogFlagPrevConservativeDepth));
+    CHECK(constants.volumetricFogHistory.x == settings.historyWeight);
+    CHECK(constants.volumetricFogHistory.y == 0.5f);
+    CHECK(constants.volumetricFogHistory.z == render::VolumetricFogGridCenterOffsetFromDepth);
+    CHECK(constants.volumetricFogHistory.w == render::VolumetricFogDepthOffsetThreshold);
+    // 256×128 render, 16 px 격자 16×8 — 덮음 비 1.
+    CHECK(constants.volumetricFogHistoryUv.x == 1.0f && constants.volumetricFogHistoryUv.y == 1.0f);
+
+    // history를 쓰지 않으면 가중치 0(그 셀은 supersample)이고 이전 보수 깊이 표지가 없다.
+    render::ApplyVolumetricFogTemporalConstants(settings, volume, view, false, 4.0f, true,
+                                                constants);
+    CHECK(constants.volumetricFogHistory.x == 0.0f && constants.volumetricFogHistory.y == 1.0f);
+    CHECK((constants.volumetricFogTemporal.z & render::VolumetricFogFlagPrevConservativeDepth) ==
+          0);
+
+    // 시간 재투영을 끄면 jitter·supersample도 없다(UE와 같다).
+    render::VolumetricFogSettings noTemporal;
+    noTemporal.temporalReprojection = false;
+    noTemporal.conservativeDepth = false;
+    render::ApplyVolumetricFogTemporalConstants(noTemporal, volume, view, false, 1.0f, false,
+                                                constants);
+    CHECK(constants.volumetricFogTemporal.y == 1 && constants.volumetricFogTemporal.z == 0);
+}
+
 } // namespace rocks::test::volumetric_fog_tests_file

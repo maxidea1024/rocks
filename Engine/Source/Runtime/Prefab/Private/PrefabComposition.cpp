@@ -100,11 +100,62 @@ bool ValidCrossReference(const PrefabCrossReference& row, uint32 objectCount,
     return true;
 }
 
+// 쿠킹 칸이 모두 비었는지다.
+bool HasNoCookedFields(const PrefabAsset& asset) noexcept {
+    return asset.cookedRevision == ContentHash{} && asset.cookedPaths.IsEmpty() &&
+           asset.cookedNodePaths.IsEmpty() && asset.cookedAliases.IsEmpty() &&
+           asset.cookedPathAliases.IsEmpty();
+}
+
+// 쿠킹 원형의 모양이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1 — 경로 번호 범위·별칭
+// 정렬은 해석이 본다).
+bool ValidCookedShape(const PrefabAsset& asset) noexcept {
+    if (!asset.base.IsNull() || !IsEmptyPrefabOverrideSet(asset.overrides) ||
+        !asset.nested.IsEmpty() || !asset.crossReferences.IsEmpty() || !asset.aliases.IsEmpty() ||
+        !asset.pathAliases.IsEmpty()) {
+        return false;
+    }
+
+    if (!asset.cookedNodePaths.IsEmpty() && asset.cookedNodePaths.Size() != asset.nodeInfo.Size()) {
+        return false;
+    }
+
+    if (!asset.cookedPaths.IsEmpty()) {
+        const PrefabCookedPath& head = asset.cookedPaths[0];
+        if (!head.path.IsEmpty() || !head.entityPath.IsEmpty() || !head.transforms.IsEmpty()) {
+            return false;
+        }
+    }
+
+    return asset.objectCount != 0 || (asset.body.IsEmpty() && asset.nodeInfo.IsEmpty() &&
+                                      asset.bodyTypes.IsEmpty() && asset.bodySubobjects.IsEmpty());
+}
+
 } // namespace
 
 Result<void> ValidatePrefabComposition(Allocator& allocator, const PrefabAsset& asset,
                                        PrefabOverrideSource source,
                                        AssetDiagnostic* failure) noexcept {
+    if (!(asset.cookedRevision == ContentHash{})) {
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+        }
+
+        if (!ValidCookedShape(asset)) {
+            return FailComposition(failure, source, CompositionFailure::Malformed);
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (!HasNoCookedFields(asset)) {
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+        }
+
+        return FailComposition(failure, source, CompositionFailure::Malformed);
+    }
+
     PrefabCompositionShape shape;
     shape.base = asset.base.asset;
     shape.baseSet = !asset.base.IsNull();

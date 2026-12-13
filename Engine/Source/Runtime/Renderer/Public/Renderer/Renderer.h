@@ -439,6 +439,12 @@ public:
 
     // 마지막 ApplyFrame의 view 결과다(다음 ApplyFrame 전까지 유효). packet view 다음에 반사 capture
     // face view가 온다(RenderViewResult::reflectionCapture).
+    // 볼륨 안개 설정이다(RendererDesc::volumetricFog — RendererGpu가 시간 재투영 상수·history에
+    // 쓴다).
+    const VolumetricFogSettings& GetVolumetricFogSettings() const noexcept {
+        return volumetricFog_;
+    }
+
     Span<const RenderViewResult> Views() const noexcept {
         return Span<const RenderViewResult>(views_.Data(), viewCount_);
     }
