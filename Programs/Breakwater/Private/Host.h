@@ -18,7 +18,7 @@ namespace breakwater {
 // Start는 Engine 초기화 뒤 한 번만 부른다. 중간에 실패해도 Engine::Shutdown이 열린 단계만 닫는다.
 class Host final : public rocks::EngineLoopHooks {
 public:
-    explicit Host(rocks::Allocator& allocator) noexcept;
+    Host(rocks::Allocator& allocator, bool capture) noexcept;
 
     bool Start(rocks::Engine& engine, rocks::platform::Window& window,
                rocks::graphics::Device& device, rocks::render::EngineShaderHost& shaders) noexcept;
@@ -62,6 +62,9 @@ private:
     CameraRig camera_;
     rocks::uint32 frame_ = 0;
     double loadingSeconds_ = 0;
+    // 제출이 승인된 프레임만 센다. 최소화와 로딩 중에는 촬영 시계가 멈춘다.
+    rocks::uint32 captureTick_ = 0;
+    bool capture_ = false;
     bool live_ = false;
     bool failed_ = false;
     bool ready_ = false;

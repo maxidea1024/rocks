@@ -30,8 +30,8 @@ bool Make(Allocator& allocator, UniquePtr<T>& out, Args&&... args) noexcept {
 
 } // namespace
 
-Host::Host(Allocator& allocator) noexcept
-    : allocator_(allocator), queue_(allocator), notices_(allocator) {
+Host::Host(Allocator& allocator, bool capture) noexcept
+    : allocator_(allocator), queue_(allocator), notices_(allocator), capture_(capture) {
 }
 
 bool Host::Start(Engine& engine, platform::Window& window, graphics::Device& device,
@@ -189,6 +189,19 @@ void Host::BeginFrame(Engine& engine) noexcept {
         return;
     }
 
+    if (capture_) {
+        if (captureTick_ > Capture::Warmup) {
+            camera_.Advance(1.0 / Capture::TickRate);
+        }
+
+        if (!station_.MoveShutters(*world_, camera_.Aperture())) {
+            failed_ = true;
+            engine.RequestExit();
+        }
+
+        return;
+    }
+
     if (input_.WasPressed(input::Key::V) && !station_.ToggleVolumetricFog(*world_)) {
         Log::Error(LogHostLoop, "Failed to toggle volumetric fog");
         failed_ = true;
@@ -269,6 +282,7 @@ bool Host::Submit() noexcept {
     }
 
     Frame packet{surface_, window_->Width(), window_->Height(), scene.packets, scene.removedScenes};
+    packet.capture = capture_ && ready_ && captureTick_ >= Capture::Warmup && captureTick_ % 2 == 0;
     const bool accepted =
         lane_->SubmitFrame(Move(ticket.Value()), Move(packet), &Display::Draw).IsOk();
     connection_->Commit(accepted);
@@ -278,9 +292,16 @@ bool Host::Submit() noexcept {
         const auto* renderScene = world_->GetSubsystem<RenderSceneSubsystem>();
         if (!ready_ && renderScene && renderScene->PendingPrimitives() == 0) {
             ready_ = true;
+            if (capture_) {
+                camera_.Seek(Hall, true);
+                return true;
+            }
+
             Log::Info(
                 LogHostLoop,
                 "Tour started. 1-5 views, R replay, G GI, F exposure, V volumetric fog, Esc exit");
+        } else if (capture_ && ready_) {
+            ++captureTick_;
         }
     }
 
@@ -288,9 +309,17 @@ bool Host::Submit() noexcept {
 }
 
 void Host::EndFrame(Engine& engine) noexcept {
+    if (capture_ && (!window_->Width() || !window_->Height())) {
+        failed_ = true;
+        engine.RequestExit();
+        return;
+    }
+
     if (window_->Width() && window_->Height() && !Submit()) {
         Log::Error(LogHostLoop, "Frame submission failed");
         failed_ = true;
+        engine.RequestExit();
+    } else if (capture_ && captureTick_ == Capture::End) {
         engine.RequestExit();
     }
 }

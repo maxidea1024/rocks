@@ -33,8 +33,8 @@ render::RendererGpuDesc DescribeGpu(render::EngineRenderResources& resources) no
 } // namespace
 
 Display::Display(Allocator& allocator, const render::EngineShaderHost& host) noexcept
-    : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
-      scheduler_(allocator),
+    : capture_(allocator), allocator_(allocator), host_(host), resources_(allocator),
+      ui_(allocator), scheduler_(allocator),
       scenes_(allocator, DescribeRenderer(scheduler_), DescribeGpu(resources_)),
       retired_(allocator), outputs_(allocator) {
 }
@@ -72,6 +72,7 @@ void Display::Retire(render::RenderLaneContext& context) noexcept {
 
 void Display::Close(render::RenderLaneContext& context, CloseDisplay&) noexcept {
     auto& display = *static_cast<Display*>(context.Processor());
+    display.capture_.Close(context.Device());
     if (display.scenes_.IsOpen()) {
         display.scenes_.Close(context.Device(), display.retired_);
         display.Retire(context);
@@ -116,10 +117,18 @@ void Display::Draw(render::RenderFrameContext& context, Frame& frame) noexcept {
     if (!recorded) {
         Log::Error(LogDisplay, "Scene recording failed: {Error}", ErrorCodeName(recorded.Error()));
         context.ReportFailure(recorded.Error());
+    } else if (frame.capture && (!target.written || frame.width != Capture::Width ||
+                                 frame.height != Capture::Height ||
+                                 !display.capture_.Record(device, graph, target.swapChain))) {
+        Log::Error(LogDisplay, "Missing or resized capture target");
+        context.ReportFailure(ErrorCode::InvalidArgument);
     } else if (target.written) {
         if (auto executed = graph.Execute(); !executed) {
             Log::Error(LogDisplay, "Frame graph failed: {Detail}", graph.LastError());
             context.ReportFailure(executed.Error());
+        } else if (frame.capture && !display.capture_.Write(device)) {
+            Log::Error(LogDisplay, "Capture readback or file write failed");
+            context.ReportFailure(ErrorCode::IoError);
         }
     }
 

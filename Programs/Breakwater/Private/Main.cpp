@@ -31,11 +31,12 @@ Result<void> RegisterSettingsTypes(ModuleRegistration& registration) noexcept {
 }
 
 bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& settings,
-                render::EngineShaderHost& shaders) noexcept {
+                render::EngineShaderHost& shaders, bool capture) noexcept {
     platform::WindowDesc desc;
     desc.title = "Rocks | Breakwater 07";
-    desc.width = 1920;
-    desc.height = 1080;
+    desc.width = capture ? breakwater::Capture::Width : 1920;
+    desc.height = capture ? breakwater::Capture::Height : 1080;
+    desc.resizable = !capture;
     auto window = platform::Window::Create(allocator, desc);
     if (!window) {
         Log::Error(LogBreakwater, "Window creation failed: {Error}", ErrorCodeName(window.Error()));
@@ -49,12 +50,15 @@ bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& setti
         return false;
     }
 
-    breakwater::Host host(allocator);
+    breakwater::Host host(allocator, capture);
     Engine engine(allocator);
     const EngineSubsystemType systems[] = {EngineAssetsSubsystemType(),
                                            RenderSceneEngineSubsystemType()};
     EngineConfig config;
     config.hooks = &host;
+    if (capture) {
+        config.fixedFrameDeltaSeconds = 1.0 / breakwater::Capture::TickRate;
+    }
     config.modules = &modules;
     config.settings = &settings.Context();
     config.subsystems = Span<const EngineSubsystemType>(systems);
@@ -130,10 +134,17 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 1;
     }
 
+    bool capture = false;
+    for (const auto argument : context.Arguments()) {
+        if (argument == "--capture-shutter") {
+            capture = true;
+        }
+    }
+
     bool success = false;
     if (shaders.Attach(services)) {
         if (modules.StartPhase(LoadingPhase::PostConfigInit).IsOk()) {
-            success = RunStation(allocator, modules, settings, shaders);
+            success = RunStation(allocator, modules, settings, shaders, capture);
         }
 
         modules.ShutdownGroup(ModuleGroup::Host);

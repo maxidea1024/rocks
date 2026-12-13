@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Capture.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <RenderBase/EngineShaderHost.h>
@@ -18,6 +20,7 @@ struct Frame {
     rocks::uint32 height;
     rocks::Span<const rocks::render::RendererFramePacket> scenes;
     rocks::Span<const rocks::render::RenderSceneId> removed;
+    bool capture = false;
 };
 
 struct CloseDisplay {
@@ -46,6 +49,7 @@ public:
 private:
     void Retire(rocks::render::RenderLaneContext& context) noexcept;
 
+    Capture capture_;
     rocks::Allocator& allocator_;
     const rocks::render::EngineShaderHost& host_;
     rocks::render::EngineRenderResources resources_;
