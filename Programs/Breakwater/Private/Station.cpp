@@ -111,19 +111,24 @@ Result<void> Lamp(World& world, Vec3d position, LinearColor color, float lumens,
         });
 }
 
-Result<void> Lighting(World& world) noexcept {
+Result<void> Lighting(World& world, ObjectHandle& fogHandle) noexcept {
     auto atmosphere = world.SpawnActor<SkyAtmosphere>(SpawnParams::At(Transform::Identity()));
     if (!atmosphere) {
         return Result<void>::Failure(atmosphere.Error());
     }
 
-    auto fog = Spawn<HeightFog, HeightFogComponent>(world, Vec3d{},
-                                                    [](HeightFogComponent& value) noexcept {
-                                                        HeightFogSettings settings;
-                                                        settings.enableVolumetricFog = true;
-                                                        settings.fogDensity = 0.012f;
-                                                        return value.SetSettings(settings);
-                                                    });
+    // 바닥의 소광계수는 0.015/m다. 20m 수평 구간에서 직진광이 약 74% 남는다.
+    auto fog = Spawn<HeightFog, HeightFogComponent>(
+        world, Vec3d{},
+        [](HeightFogComponent& value) noexcept {
+            HeightFogSettings settings;
+            settings.enableVolumetricFog = true;
+            settings.fogDensity = 0.04f;
+            settings.volumetricFogExtinctionScale = 7.5f;
+            settings.volumetricFogScatteringDistribution = 0.42f;
+            return value.SetSettings(settings);
+        },
+        &fogHandle);
     if (!fog) {
         return fog;
     }
@@ -220,7 +225,21 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader) noexcept
         return keeper;
     }
 
-    return Lighting(world);
+    return Lighting(world, fog_);
+}
+
+Result<void> Station::ToggleVolumetricFog(World& world) noexcept {
+    return world.With<HeightFogComponent>(fog_, [](HeightFogComponent& fog) noexcept {
+        HeightFogSettings settings = fog.Settings();
+        settings.enableVolumetricFog = !settings.enableVolumetricFog;
+        auto changed = fog.SetSettings(settings);
+        if (changed) {
+            Log::Info(LogStation, "Volumetric fog enabled: {Enabled}",
+                      settings.enableVolumetricFog);
+        }
+
+        return changed;
+    });
 }
 
 Result<void> Station::MoveShutters(World& world, double opening) noexcept {

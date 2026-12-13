@@ -189,6 +189,13 @@ void Host::BeginFrame(Engine& engine) noexcept {
         return;
     }
 
+    if (input_.WasPressed(input::Key::V) && !station_.ToggleVolumetricFog(*world_)) {
+        Log::Error(LogHostLoop, "Failed to toggle volumetric fog");
+        failed_ = true;
+        engine.RequestExit();
+        return;
+    }
+
     const bool touring = camera_.Playing();
     Control(engine.Time().deltaSeconds);
     if (touring && !camera_.Playing()) {
@@ -271,7 +278,9 @@ bool Host::Submit() noexcept {
         const auto* renderScene = world_->GetSubsystem<RenderSceneSubsystem>();
         if (!ready_ && renderScene && renderScene->PendingPrimitives() == 0) {
             ready_ = true;
-            Log::Info(LogHostLoop, "Tour started. 1-5 views, R replay, G GI, F exposure, Esc exit");
+            Log::Info(
+                LogHostLoop,
+                "Tour started. 1-5 views, R replay, G GI, F exposure, V volumetric fog, Esc exit");
         }
     }
 

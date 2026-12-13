@@ -48,6 +48,7 @@ python Programs/Breakwater/Art/cook.py out/dotnet-windows-commandlet-development
 | W / A / S / D | 시선 방향 전진·후진과 수평 좌우 이동 |
 | Q / E / 왼쪽 Shift | 하강 / 상승 / 가속 |
 | G | 복셀 콘 트레이싱 GI 켜기·끄기 |
+| V | 높이 안개를 유지한 채 볼류메트릭 포그 켜기·끄기 |
 | F | 히스토그램 눈순응과 수동 EV100 8 전환 |
 | R / Esc | 처음부터 재생 / 종료 |
 

@@ -16,10 +16,14 @@ class Station {
 public:
     rocks::Result<void> Populate(rocks::World& world, const rocks::AssetLoader& loader) noexcept;
 
+    // 높이 안개는 그대로 두고 체적 산란만 전환한다. 변경은 다음 렌더 장면 갱신에 반영된다.
+    rocks::Result<void> ToggleVolumetricFog(rocks::World& world) noexcept;
+
     // 개방률 0~1을 월드 기준 이동으로 바꾼다. 문짝을 모두 옮겼을 때만 마지막 값을 갱신한다.
     rocks::Result<void> MoveShutters(rocks::World& world, double opening) noexcept;
 
 private:
+    rocks::ObjectHandle fog_;
     rocks::ObjectHandle west_;
     rocks::ObjectHandle east_[3];
     double applied_ = 0;
