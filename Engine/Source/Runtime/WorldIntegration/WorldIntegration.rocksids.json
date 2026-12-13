@@ -38,6 +38,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BillboardComponent::opacityMaskReference_",
+      "id": "cb40dc6dbda94d6eb4cf8c959826da96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BillboardComponent::screenSizeScaled_",
+      "id": "1f4893fdf97a4c6199244403031987b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BillboardComponent::screenSize_",
+      "id": "99dfcbc88b64428585b0df09e846e7da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BillboardComponent::sprite_",
+      "id": "752015830ae54709b46296ea11e2f149",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BillboardComponent::u_",
+      "id": "5106be51b6a64db7b717b0b1a9a3d987",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BillboardComponent::ul_",
+      "id": "35af8a136af94d53bf6d5804db7cc98d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BillboardComponent::v_",
+      "id": "618b4b4f5e464e77a392b5d944362991",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BillboardComponent::vl_",
+      "id": "1c707e05a1bc4b0ba6c0320cbbf394f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DrawFrustumComponent::frustumAngle_",
       "id": "7bd971825d9a4b4abe5a16c31cbe1679",
       "aliases": [],
@@ -1104,6 +1160,13 @@
       "kind": "type",
       "name": "rocks::ArrowComponent",
       "id": "f251ec43ba394844bb38ef157c8a1702",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BillboardComponent",
+      "id": "6db226388f01432da10cc31df1a9e570",
       "aliases": [],
       "retired": false
     },

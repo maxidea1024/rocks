@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
 #include <Platform/Memory.h>
@@ -10,9 +11,13 @@
 #include <World/World.h>
 #include <WorldIntegration/Components/ArrowComponent.generated.h>
 #include <WorldIntegration/Components/ArrowComponent.h>
+#include <WorldIntegration/Components/BillboardComponent.generated.h>
+#include <WorldIntegration/Components/BillboardComponent.h>
 #include <WorldIntegration/Components/DrawFrustumComponent.generated.h>
 #include <WorldIntegration/Components/DrawFrustumComponent.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderVisualizerSlot.h>
+#include <WorldIntegration/Textures/TextureRenderInfo.h>
 
 // 렌더 장면의 단순 요소다(Docs/Design/Renderer 39.5d절 RS13d1 World 디버그 그리기, 39.5e절 RS13d2
 // 시각화 컴포넌트): 프레임마다 line batcher와 보이는 시각화 컴포넌트에서 다시 만든다.
@@ -183,6 +188,45 @@ Result<void> VisualizerAppendFrustum(const DrawFrustumComponent& frustum, const 
     return Result<void>::Success();
 }
 
+// 렌더 장면 로그 범주다(RenderSceneSubsystem.cpp와 같은 범주 — 유니티 묶음 안 이름은 다르게).
+inline constexpr LogCategory LogRenderSceneVisualizers{"WorldIntegration.RenderScene"};
+
+// 행렬의 가장 큰 축 scale이다(UE GetMaximumAxisScale).
+double VisualizerMaxAxisScale(const Mat4d& matrix) noexcept {
+    return math::Max(matrix.GetScaledAxis(0).Length(),
+                     math::Max(matrix.GetScaledAxis(1).Length(), matrix.GetScaledAxis(2).Length()));
+}
+
+// Billboard sprite다(UE BillboardComponent.cpp:60–195 — 반 크기 = 최대 축 scale × 0.25 × UL·VL,
+// 화면 크기 배율, 색 흰색). info는 Ready 텍스처다.
+render::RenderSimpleSprite VisualizerBillboardSprite(const BillboardComponent& billboard,
+                                                     const TextureRenderInfo& info,
+                                                     const render::ViewDesc* view) noexcept {
+    const Mat4d toWorld = billboard.WorldMatrix();
+    const Vec3d origin = toWorld.TransformPoint(Vec3d());
+    const double width = info.width > 0 ? static_cast<double>(info.width) : 1.0;
+    const double height = info.height > 0 ? static_cast<double>(info.height) : 1.0;
+    const double ul = billboard.Ul() == 0.0f ? width : static_cast<double>(billboard.Ul());
+    const double vl = billboard.Vl() == 0.0f ? height : static_cast<double>(billboard.Vl());
+    double scale = VisualizerMaxAxisScale(toWorld) * BillboardComponent::SpriteTexelScale;
+    if (billboard.IsScreenSizeScaled()) {
+        scale *= VisualizerScreenScale(view, origin, billboard.ScreenSize());
+    }
+
+    render::RenderSimpleSprite sprite;
+    sprite.position = origin;
+    sprite.texture = render::RenderTextureRef{info.handle.slot};
+    sprite.u0 = static_cast<float>(billboard.U() / width);
+    sprite.u1 = static_cast<float>((billboard.U() + ul) / width);
+    sprite.v0 = static_cast<float>(billboard.V() / height);
+    sprite.v1 = static_cast<float>((billboard.V() + vl) / height);
+    sprite.sizeX = static_cast<float>(scale * ul);
+    sprite.sizeY = static_cast<float>(scale * vl);
+    sprite.color = render::RenderSimpleColor(255, 255, 255);
+    sprite.maskReference = billboard.OpacityMaskReference();
+    return sprite;
+}
+
 } // namespace
 
 Result<void> RenderVisualizerSlot::Create(World& world, ObjectHandle component,
@@ -249,6 +293,7 @@ void RenderSceneSubsystem::RemoveVisualizer(RenderPrimitiveId visualizer) noexce
         return;
     }
 
+    UpdateVisualizerTexture(entry, AssetId{});
     entry.live = false;
     entry.component = ObjectHandle{};
     // 빈 칸 목록 할당이 실패하면 그 칸은 다시 쓰지 않는다(새 칸을 늘린다 — 동작은 같다).
@@ -273,15 +318,64 @@ render::RenderSimpleElementCollection RenderSceneSubsystem::VisualizerCollection
                 : render::RenderSimpleElementCollection::Editor;
 }
 
+void RenderSceneSubsystem::UpdateVisualizerTexture(Visualizer& visualizer,
+                                                   AssetId wanted) noexcept {
+    if (wanted == visualizer.texture || connection_ == nullptr) {
+        return;
+    }
+
+    // 렌더러는 sprite 텍스처를 프레임마다만 쓴다 — 연결은 사용자 0이 된 텍스처를 다음 받아들여진
+    // packet의 lane 표지 뒤에 놓으므로 지금 놓아도 이미 만든 packet은 안전하다.
+    if (visualizer.textureUsed) {
+        connection_->UnuseTexture(visualizer.texture);
+    }
+
+    visualizer.texture = wanted;
+    visualizer.textureUsed = false;
+    visualizer.textureReported = false;
+    if (wanted.IsNull()) {
+        return;
+    }
+
+    if (auto used = connection_->UseTexture(wanted); !used) {
+        visualizer.textureReported = true;
+        Log::Warning(LogRenderSceneVisualizers,
+                     "Billboard sprite {Asset} could not be requested ({Error}); the billboard is "
+                     "not drawn",
+                     wanted, ErrorCodeName(used.Error()));
+        return;
+    }
+
+    visualizer.textureUsed = true;
+}
+
+void RenderSceneSubsystem::ReleaseVisualizers() noexcept {
+    for (Visualizer& visualizer : visualizers_) {
+        if (visualizer.live) {
+            UpdateVisualizerTexture(visualizer, AssetId{});
+        }
+
+        visualizer.live = false;
+        visualizer.component = ObjectHandle{};
+    }
+
+    freeVisualizers_.Clear();
+    for (uint32 index = 0; index < visualizers_.Size(); ++index) {
+        // 할당이 실패하면 그 칸은 다시 쓰지 않는다(새 칸을 늘린다 — 동작은 같다).
+        (void)freeVisualizers_.TryPushBack(index);
+    }
+}
+
 Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDesc* view) noexcept {
     visualizerLines_.Clear();
     visualizerTriangles_.Clear();
+    visualizerSprites_.Clear();
     if (world_ == nullptr) {
         return Result<void>::Success();
     }
 
     Result<void> result = Result<void>::Success();
-    for (const Visualizer& visualizer : visualizers_) {
+    for (Visualizer& visualizer : visualizers_) {
         if (!visualizer.live || !result) {
             continue;
         }
@@ -309,6 +403,41 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
                                                          visualizerLines_);
                     }
                 });
+        } else if (visualizer.kind == RenderVisualizerKind::Billboard) {
+            (void)world_->With<BillboardComponent>(
+                visualizer.component, [&](BillboardComponent& billboard) noexcept {
+                    // 숨어 있어도 텍스처는 미리 잡는다(보이면 바로 그린다).
+                    UpdateVisualizerTexture(visualizer, billboard.Sprite().asset);
+                    TextureRenderInfo info;
+                    if (!billboard.IsVisible() || !visualizer.textureUsed ||
+                        connection_ == nullptr ||
+                        !connection_->FindTexture(visualizer.texture, info)) {
+                        return;
+                    }
+
+                    if (info.state == TextureRenderState::Failed ||
+                        info.state == TextureRenderState::CpuPlaceholder) {
+                        if (!visualizer.textureReported) {
+                            visualizer.textureReported = true;
+                            Log::Warning(LogRenderSceneVisualizers,
+                                         "Billboard sprite {Asset} is not drawable ({State}); the "
+                                         "billboard is not drawn",
+                                         visualizer.texture, TextureRenderStateName(info.state));
+                        }
+
+                        return;
+                    }
+
+                    if (info.state != TextureRenderState::Ready) {
+                        return;
+                    }
+
+                    if (auto pushed = visualizerSprites_.TryPushBack(
+                            VisualizerBillboardSprite(billboard, info, view));
+                        !pushed) {
+                        result = Result<void>::Failure(pushed.Error());
+                    }
+                });
         }
     }
 
@@ -326,7 +455,8 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
     LineBatchSubsystem* lines =
         world_ != nullptr ? world_->GetSubsystem<LineBatchSubsystem>() : nullptr;
     const bool hasLines = lines != nullptr && !lines->IsEmpty();
-    const bool hasVisualizers = !visualizerLines_.IsEmpty() || !visualizerTriangles_.IsEmpty();
+    const bool hasVisualizers = !visualizerLines_.IsEmpty() || !visualizerTriangles_.IsEmpty() ||
+                                !visualizerSprites_.IsEmpty();
     if (!hasLines && !hasVisualizers) {
         return Result<void>::Success();
     }
@@ -428,7 +558,9 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
         auto visualizerLines = arena.TryNewArray<render::RenderSimpleLine>(visualizerLines_.Size());
         auto visualizerTriangles =
             arena.TryNewArray<render::RenderSimpleTriangle>(visualizerTriangles_.Size());
-        if (!visualizerLines || !visualizerTriangles) {
+        auto visualizerSprites =
+            arena.TryNewArray<render::RenderSimpleSprite>(visualizerSprites_.Size());
+        if (!visualizerLines || !visualizerTriangles || !visualizerSprites) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -436,11 +568,14 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
                              visualizerLines_.Size() * sizeof(render::RenderSimpleLine));
         platform::MemoryCopy(visualizerTriangles.Value().Data(), visualizerTriangles_.Data(),
                              visualizerTriangles_.Size() * sizeof(render::RenderSimpleTriangle));
+        platform::MemoryCopy(visualizerSprites.Value().Data(), visualizerSprites_.Data(),
+                             visualizerSprites_.Size() * sizeof(render::RenderSimpleSprite));
         render::RenderSimpleElementSet& set = sets.Value()[setCount++];
         set.collection = VisualizerCollection();
         set.group = render::RenderDepthGroup::World;
         set.lines = visualizerLines.Value();
         set.triangles = visualizerTriangles.Value();
+        set.sprites = visualizerSprites.Value();
     }
 
     out = Span<const render::RenderSimpleElementSet>(sets.Value().Data(), setCount);

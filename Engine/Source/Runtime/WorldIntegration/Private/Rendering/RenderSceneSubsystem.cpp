@@ -56,7 +56,7 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
       freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
       visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
-      visualizerTriangles_(allocator) {
+      visualizerTriangles_(allocator), visualizerSprites_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -120,6 +120,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         removes_.Clear();
         removesInFlight_ = 0;
         ClearLights();
+        ReleaseVisualizers();
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
     }

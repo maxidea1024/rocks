@@ -311,12 +311,22 @@ private:
         RenderVisualizerKind kind = RenderVisualizerKind::Arrow;
         uint32 generation = 0;
         bool live = false;
+        // Billboard sprite 텍스처 사용(연결 사용자 — 39.5e절 RS13d2b)과 실패 보고 표지다.
+        AssetId texture{};
+        bool textureUsed = false;
+        bool textureReported = false;
     };
 
     Array<Visualizer> visualizers_;
     Array<uint32> freeVisualizers_;
     Array<render::RenderSimpleLine> visualizerLines_;
     Array<render::RenderSimpleTriangle> visualizerTriangles_;
+    Array<render::RenderSimpleSprite> visualizerSprites_;
+    // Billboard sprite 텍스처 사용을 원하는 asset에 맞춘다(연결 UseTexture·UnuseTexture — 실패는
+    // Warning 한 번).
+    void UpdateVisualizerTexture(Visualizer& visualizer, AssetId wanted) noexcept;
+    // 모든 시각화 항목을 놓는다(텍스처 사용 포함 — 연결을 뗄 때).
+    void ReleaseVisualizers() noexcept;
     usize captureRemovesInFlight_ = 0;
     uint64 nextLightOrder_ = 0;
     // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).

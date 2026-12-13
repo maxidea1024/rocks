@@ -2,6 +2,8 @@
 
 #include <Core/Math/MathUtility.h>
 #include <WorldIntegration/Components/ArrowComponent.generated.h>
+#include <WorldIntegration/Components/BillboardComponent.generated.h>
+#include <WorldIntegration/Components/BillboardComponent.h>
 #include <WorldIntegration/Components/ArrowComponent.h>
 #include <WorldIntegration/Components/DrawFrustumComponent.generated.h>
 #include <WorldIntegration/Components/DrawFrustumComponent.h>
@@ -101,6 +103,71 @@ TEST(WorldIntegration_RenderSceneSendsVisualizers) {
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].simpleElements.IsEmpty());
     CHECK(rig.scene->LiveVisualizers() == 1);
+    rig.connection->Commit(true);
+}
+
+// Billboard(39.5e절 RS13d2b): sprite 텍스처를 연결 사용자로 잡고 Ready일 때만 sprite 하나(반 크기
+// 0.25 × UL·VL 텍셀, UV는 텍셀 / 크기, 흰색, 기준 0.5)를 싣는다. Failed는 없고, 지우면 사용자를
+// 놓는다.
+constexpr AssetId IconAsset{Guid{0x5253424200000000ull, 1}};
+constexpr uint32 IconWidth = 64;
+constexpr uint32 IconHeight = 32;
+
+TEST(WorldIntegration_RenderSceneSendsBillboard) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    World& world = *rig.world;
+    FakeResources::Entry& icon = rig.resources.Ensure(IconAsset);
+    icon.textureState = TextureRenderState::Uploading;
+    icon.dimension = graphics::TextureDimension::Texture2D;
+    icon.textureWidth = IconWidth;
+    icon.textureHeight = IconHeight;
+    auto actor = world.SpawnActor<SceneActor>();
+    REQUIRE(actor);
+    auto billboard = world.AddComponent<BillboardComponent>(actor.Value());
+    REQUIRE(billboard);
+    REQUIRE(
+        world.With<BillboardComponent>(billboard.Value(), [&](BillboardComponent& value) noexcept {
+            SoftObjectRef<Texture> sprite(rig.allocator);
+            value.SetHiddenInGame(false);
+            REQUIRE(sprite.TryAssign(IconAsset, {}));
+            REQUIRE(value.SetSprite(sprite));
+            REQUIRE(value.SetUv(16.0f, 32.0f, 0.0f, 0.0f));
+        }));
+
+    // 아직 Uploading이라 그리지 않지만 사용자는 잡았다.
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].simpleElements.IsEmpty());
+    CHECK(icon.users == 1);
+    rig.connection->Commit(true);
+
+    icon.textureState = TextureRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+    const render::RenderSimpleElementSet& set = frame.packets[0].simpleElements[0];
+    REQUIRE(set.sprites.Size() == 1);
+    const render::RenderSimpleSprite& sprite = set.sprites[0];
+    CHECK(sprite.texture.slot == rig.resources.TextureSlot(IconAsset));
+    CHECK(math::Abs(sprite.sizeX - 8.0f) <= 1.0e-5f && math::Abs(sprite.sizeY - 8.0f) <= 1.0e-5f);
+    CHECK(math::Abs(sprite.u0 - 0.25f) <= 1.0e-6f && math::Abs(sprite.u1 - 0.75f) <= 1.0e-6f &&
+          sprite.v0 == 0.0f && sprite.v1 == 1.0f);
+    CHECK(sprite.color == render::RenderSimpleColor(255, 255, 255) && sprite.maskReference == 0.5f);
+    rig.connection->Commit(true);
+
+    icon.textureState = TextureRenderState::Failed;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].simpleElements.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 지우면 목록에서 빠지고, 연결은 사용자 0인 텍스처를 받아들여진 packet의 lane 표지 뒤에 놓는다.
+    REQUIRE(world.DestroyComponent(billboard.Value()));
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.scene->LiveVisualizers() == 0);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(icon.users == 0);
     rig.connection->Commit(true);
 }
 
