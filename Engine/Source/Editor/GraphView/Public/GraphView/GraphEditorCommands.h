@@ -14,9 +14,10 @@
 //   (void)set.SetParent(generic);
 namespace rocks::editor {
 
-// set에 Delete and Reconnect(Shift+Delete, 보조 Shift+BackSpace — UE DeleteAndReconnectNodes)를
-// 범주 "Graph Editor"로 더한다. 이미 있으면 아무것도 하지 않는다(다시 시작한 모듈). 부모·등록은
-// 호출자가 한다.
+// set에 그래프 편집기 명령을 범주 "Graph Editor"로 더한다: Delete and Reconnect(Shift+Delete, 보조
+// Shift+BackSpace — UE DeleteAndReconnectNodes), Align 6종·Straighten Connection(s)·Distribute 2종·
+// Stack 2종·Select Downstream/Upstream Nodes·Auto Arrange(11.4.9절 GD-V81). 명령마다 id로 찾아 없는
+// 것만 더한다(다시 시작한 모듈 — 여러 번 불러도 같다). 부모·등록은 호출자가 한다.
 //
 // 오류: 할당 실패·셋 거부(같은 단축키가 이미 셋에 있음)는 셋 Add의 오류다. 정의는 set에 산다.
 ROCKS_GRAPHVIEW_API Result<void> DefineGraphEditorCommands(ui::CommandSet& set) noexcept;

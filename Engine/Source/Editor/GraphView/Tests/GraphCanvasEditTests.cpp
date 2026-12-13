@@ -909,7 +909,7 @@ TEST(GraphView_EditReadOnlyGestureAndCommands) {
 }
 
 // 노드 메뉴 General: Delete·Cut·Copy·Duplicate와 바인딩 단축키다. 클립보드 문맥이 없으면 복사
-// 항목을 숨기고, 읽기 전용이면 Copy만 남는다.
+// 항목을 숨기고, 읽기 전용이면 Copy와 상하류 선택만 남는다.
 TEST(GraphView_EditNodeMenu) {
     {
         EditBench edit;
@@ -917,7 +917,9 @@ TEST(GraphView_EditNodeMenu) {
         GraphCanvas& canvas = edit.Canvas();
         REQUIRE(canvas.OpenNodeContextMenu(SampleParamA, EditPlaceParamA));
         REQUIRE(edit.bench.Paint());
-        CHECK(edit.RowsAre({"Break Node Link(s)", "Delete", "Cut", "Copy", "Duplicate"}));
+        CHECK(edit.RowsAre({"Break Node Link(s)", "Delete", "Cut", "Copy", "Duplicate",
+                            "Select Downstream Nodes", "Select Upstream Nodes", "Alignment",
+                            "Auto Arrange"}));
         CHECK(edit.RowShortcutIs("Delete", ui::KeyChord{.key = input::Key::Delete}));
         CHECK(edit.RowShortcutIs("Cut", EditControl(input::Key::X)));
         CHECK(edit.RowShortcutIs("Copy", EditControl(input::Key::C)));
@@ -931,7 +933,8 @@ TEST(GraphView_EditNodeMenu) {
         canvas.SetClipboard({});
         REQUIRE(canvas.OpenNodeContextMenu(SampleParamA, EditPlaceParamA));
         REQUIRE(edit.bench.Paint());
-        CHECK(edit.RowsAre({"Break Node Link(s)", "Delete"}));
+        CHECK(edit.RowsAre({"Break Node Link(s)", "Delete", "Select Downstream Nodes",
+                            "Select Upstream Nodes", "Alignment", "Auto Arrange"}));
         canvas.CloseContextMenu();
     }
 
@@ -939,7 +942,7 @@ TEST(GraphView_EditNodeMenu) {
     REQUIRE(edit.ok);
     REQUIRE(edit.Canvas().OpenNodeContextMenu(SampleParamA, EditPlaceParamA));
     REQUIRE(edit.bench.Paint());
-    CHECK(edit.RowsAre({"Copy"}));
+    CHECK(edit.RowsAre({"Copy", "Select Downstream Nodes", "Select Upstream Nodes"}));
     edit.Canvas().CloseContextMenu();
 }
 

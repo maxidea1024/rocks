@@ -65,7 +65,9 @@ public:
     // 생성 메뉴), GalleryNodeGraphPinMenu.ppm(핀 문맥 메뉴)을 남기고(창 그리기가 배치),
     // 없으면 배치를 한 번 강제한 뒤 캔버스가 있고 노드 Element 수가 표본 노드 수와 같고 연결선 표가
     // 표본 간선 수와 같다. 끝으로 메모리 클립보드로 선택 노드를 Duplicate해(노드 하나 늘고 새 노드
-    // 선택·undo 하나) Undo로 되돌리고 선택·클립보드를 되돌린다(NG5f1). 실패마다 Error다.
+    // 선택·undo 하나) Undo로 되돌리고 선택·클립보드를 되돌린다(NG5f1). 이어 선택 없이 자동 배치를
+    // 편집 하나로 하고(캡처가 있으면 전체 보기로 GalleryNodeGraphArranged.ppm) Undo로 되돌린 뒤
+    // 보기·선택을 되돌린다(NG6a). 실패마다 Error다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;

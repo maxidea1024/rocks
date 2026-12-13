@@ -26,6 +26,7 @@
 #include <NodeGraph/GraphConnectCheck.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraphTools/GraphActions.h>
+#include <NodeGraphTools/GraphArrange.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/Platform.h>
@@ -349,6 +350,50 @@ public:
     // 연결 drag는 잇지 않고, 연결 옮기기는 누를 때 끊은 연결을 되돌린다). 몸짓이 없으면 거짓이다.
     // capture는 버튼을 뗄 때 놓는다.
     bool CancelInteraction() noexcept;
+
+    // 노드 정리 명령이다(Docs/Design/NodeGraph 11.4.9절 NG6a GD-V82–GD-V87 — UE Align·Distribute·
+    // Stack·Straighten Connection(s), Auto Arrange는 개선). 위치는 측정한 노드 상자로 계산하고,
+    // 바뀐 노드만 배치(SetLayout — 나머지 배치 필드는 그대로)를 명령 하나로 바꾼다(제목은 명령 이름
+    // — undo 하나). 바뀌는 것이 없으면 실행하지 않고 빈 성공이다.
+    //
+    // 공통 반환: 모델 없음 Failed·NotReady, 읽기 전용(Info)·몸짓 중이면 Rejected(ReadOnly·
+    // DependencyFailed 또는 Busy·Busy — DeleteSelectionAndReconnect와 같은 모양), 측정 전 노드는
+    // Warning과 Failed·NotReady, 계산 실패는 Warning과 Failed, 모델 거부는 그 결과(Warning)다.
+    //
+    // 사용 예(툴바 버튼):
+    //   (void)canvas->AutoArrange();
+    //
+    // 선택 노드를 맞춘다(선택 둘 이상 — UE FAlignmentHelper). cardinal이 선택에 있으면 그 노드가
+    // 기준이다(노드 메뉴를 연 노드 — 없거나 선택 밖이면 최솟값·최댓값·평균).
+    GraphEditResult AlignSelection(nodegraph::GraphAlignment alignment,
+                                   Optional<Guid> cardinal = {}) noexcept;
+    // 선택 노드를 고른 간격으로 분배한다(선택 셋 이상 — 끝 둘은 그대로).
+    GraphEditResult DistributeSelection(nodegraph::GraphAxis axis) noexcept;
+    // 선택 노드를 격자 간격으로 붙여 쌓는다(선택 둘 이상 — 세로 GraphSnapGridSize, 가로 그 두 배).
+    GraphEditResult StackSelection(nodegraph::GraphAxis axis) noexcept;
+    // 선택 노드 사이 연결을 곧게 편다. 그런 연결이 없으면 마우스 아래 핀(재경유 제외)의 연결이
+    // 정확히 하나일 때 그 연결을 편다(핀 주인은 그대로, 상대가 움직인다).
+    GraphEditResult StraightenConnections() noexcept;
+    // pin의 연결을 곧게 편다(link가 있으면 그 연결만 — pin에 닿지 않으면 Warning과 Failed·
+    // InvalidArgument). pin 주인은 그대로이고 상대가 움직인다(핀 메뉴 "Straighten Connection...").
+    GraphEditResult StraightenPinConnections(const GraphPinRef& pin,
+                                             Optional<nodegraph::GraphEdge> link = {}) noexcept;
+    // 선택 노드(둘 이상), 선택이 없으면 그래프의 모든 노드를 연결 흐름 따라 층으로 다시 놓는다
+    // (NodeGraphTools ComputeAutoLayout — 제목 "Auto Arrange"). 선택이 하나거나 그래프가 비면 빈
+    // 성공이다. 대상 밖 노드는 그대로다.
+    GraphEditResult AutoArrange() noexcept;
+    // 선택에서 출력(Downstream) 또는 입력(Upstream) 연결을 끝까지 따라간 노드를 선택에 더한다(UE
+    // SelectDownstreamNodes — 모델 변경 없음, 읽기 전용에서도 된다). 더한 것이 있으면 true(선택
+    // 알림 한 번)다.
+    bool SelectDownstreamNodes() noexcept;
+    bool SelectUpstreamNodes() noexcept;
+    // 정리 명령 켜짐이다(명령 목록 canExecute·메뉴 항목과 같다).
+    bool CanAlignSelection() const noexcept;
+    bool CanDistributeSelection() const noexcept;
+    bool CanStackSelection() const noexcept;
+    bool CanStraightenConnections() const noexcept;
+    bool CanAutoArrange() const noexcept;
+    bool CanSelectConnectedNodes() const noexcept;
 
     // 편집 명령 목록 둘을 다시 만든다(Docs/Design/NodeGraph 11.4.8절 GD-V61·GD-V72): generic 셋
     // (셸 Strata.Generic — EditorFramework GenericCommandIds)에 Undo·Redo·Delete·Duplicate·Cut·
@@ -749,6 +794,47 @@ private:
     // 명령을 낼 수 있는지 보고 아니면 Info를 남긴다(action은 로그의 동작 이름). clipboard면 text
     // 문맥도 본다.
     bool EditReady(StringView action, bool needsEdit, bool clipboard) const noexcept;
+    // EditReady가 거짓일 때의 결과다(모델 없음 Failed·NotReady, 읽기 전용·몸짓 중 Rejected).
+    GraphEditResult RefusedEdit() const noexcept;
+    // 정리 명령 앞 단계다(EditReady — 비면 계속한다).
+    Optional<GraphEditResult> ArrangeGate(StringView action) const noexcept;
+    // 그래프 순서의 선택 노드다(그래프가 없으면 빈 목록).
+    Result<void> CollectSelectedInGraph(const nodegraph::Graph& graph,
+                                        Array<Guid>& out) const noexcept;
+    // ids 노드의 배치 입력이다: 위치는 모델 배치(앞 명령 결과가 아직 요소에 닿지 않았어도
+    // 맞다), 크기는 노드 요소 측정이다. 측정 전 노드나 다시 만들 노드가 있으면 Warning과
+    // NotReady다.
+    Result<void> CollectArrangeNodes(const GraphViewRead& read, Span<const Guid> ids,
+                                     Array<nodegraph::ArrangeNode>& out) const noexcept;
+    // 연결선 끝점 높이로 배치 연결을 만든다(끝 핀 줄이 없어 그려지지 않는 연결은 false).
+    bool MakeArrangeLink(const nodegraph::GraphEdge& edge,
+                         nodegraph::ArrangeLink& out) const noexcept;
+    // 두 끝이 모두 ids인 그려지는 연결이다(그래프 간선 순서).
+    Result<void> CollectArrangeLinks(const nodegraph::Graph& graph, Span<const Guid> ids,
+                                     Array<nodegraph::ArrangeLink>& out) const noexcept;
+    // 마우스 아래 핀 대체 연결이다(재경유 핀 제외, 연결이 정확히 하나 — 없으면 비었다).
+    Optional<nodegraph::GraphEdge>
+    HoveredStraightenEdge(const GraphViewRead& read, const nodegraph::Graph& graph) const noexcept;
+    // 계산한 위치를 배치 명령 하나로 실행한다(빈 목록은 빈 성공).
+    GraphEditResult ApplyArranged(Span<const nodegraph::ArrangedPosition> moved, const Text& title,
+                                  StringView action) noexcept;
+    // 선택 노드 정렬·분배·쌓기 공통 실행이다.
+    GraphEditResult ArrangeSelected(StringView action, usize minimum, const Text& title,
+                                    nodegraph::GraphAlignment alignment, Optional<Guid> cardinal,
+                                    Optional<nodegraph::GraphAxis> distribute,
+                                    Optional<nodegraph::GraphAxis> stack) noexcept;
+    // 상하류 선택 공통이다(direction은 따라갈 핀 방향).
+    bool SelectConnectedNodes(nodegraph::PinDirection direction) noexcept;
+    // 선택 노드 사이 연결이 있거나 마우스 아래 핀 대체가 되는지다.
+    bool HasStraightenTarget() const noexcept;
+    // GraphEditor 목록에 정리 명령을 매핑한다(셋에 없는 명령은 Warning).
+    Result<void> MapArrangeCommands(const ui::CommandSet& graphEditor,
+                                    ui::CommandList& list) noexcept;
+    // 노드 메뉴의 상하류 선택 항목(General)과 Alignment 하위 메뉴·Auto Arrange(Organization)다.
+    void AddSelectConnectedEntries(ui::MenuBuilder& menu) noexcept;
+    void AddArrangeEntries(ui::MenuBuilder& menu) noexcept;
+    // 핀 메뉴 "Straighten Connection..." 하위 메뉴다(연결이 있고 편집할 수 있을 때).
+    void AddStraightenPinEntries(ui::MenuBuilder& menu) noexcept;
     // 선택을 조각으로 담는다(담을 노드가 없으면 false·로그 없음, 실패는 Warning과 false).
     bool CaptureSelection(nodegraph::GraphFragment& fragment) noexcept;
     // 조각을 클립보드에 쓴다(실패는 Warning과 false).
@@ -917,6 +1003,7 @@ private:
     Array<Guid> contextLinkNodes_;
     Array<Text> contextBreakLabels_;
     Array<Text> contextJumpLabels_;
+    Array<Text> contextStraightenLabels_;
     // 마지막 메뉴 만들기가 남는 항목 없음으로 끝났는지다(열기의 NotFound 원인 구분).
     bool contextEmpty_ = false;
     Array<Guid> selectionScratch_;

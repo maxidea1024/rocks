@@ -7,7 +7,8 @@
 
 // 자동 배치 계산 시험이다(Docs/Design/NodeGraph 11.4.9절 NG6a GD-V85): 사슬 층과 곧은 연결, 결과
 // 노드로 모이는 나무의 핀 순서·겹침 풀기, 같은 자리를 바라는 두 노드, 긴 연결·가지·순환·한 노드 안
-// 연결, 연결 요소 쌓기, 격자·간격·겹침 없음, 두 번 걸기, 입력 순서 무관, 빈 입력·노드 하나, 오류.
+// 연결, 곁가지 끝 당기기, 연결 요소 쌓기, 격자·간격·겹침 없음, 두 번 걸기, 입력 순서 무관, 빈 입력·노드
+// 하나, 오류.
 
 using namespace rocks;
 
@@ -231,6 +232,41 @@ TEST(GraphAutoLayout_StableAndOrderFree) {
     REQUIRE(ComputeAutoLayout(reversedNodes, reversedLinks, {}, allocator, reversed));
     CHECK(reversed[0].node == LayoutC);
     CHECK(SamePlacement(tree.nodes, first, reversed));
+}
+
+TEST(GraphAutoLayout_DanglingSinkPulled) {
+    SystemAllocator allocator;
+    // 사슬 A→B→C→D(D가 결과)와 쓰이지 않는 곁가지 끝 A→E.
+    const ArrangeNode nodes[] = {
+        LayoutNode(LayoutA, 0, 0, 64, 32), LayoutNode(LayoutB, 0, 100, 64, 32),
+        LayoutNode(LayoutC, 0, 200, 64, 32), LayoutNode(LayoutD, 0, 300, 64, 32),
+        LayoutNode(LayoutE, 0, 400, 64, 32)};
+    const ArrangeLink links[] = {{LayoutA, 16.0f, LayoutB, 16.0f},
+                                 {LayoutB, 16.0f, LayoutC, 16.0f},
+                                 {LayoutC, 16.0f, LayoutD, 16.0f},
+                                 {LayoutA, 16.0f, LayoutE, 16.0f}};
+    Array<ArrangedPosition> placed(allocator);
+    REQUIRE(ComputeAutoLayout(nodes, links, {}, allocator, placed));
+    // 사슬은 곧고, E는 결과 열(D)이 아니라 A 바로 오른쪽 열(B)이다. 곧은 자리(B와 같은 높이)는
+    // B가 차지해 B 아래(높이 32 + 간격 32)로 내린다. B 자리는 E 때문에 바뀌지 않는다.
+    CHECK(PlacedAt(placed, LayoutA).x == 0.0f && PlacedAt(placed, LayoutA).y == 0.0f);
+    CHECK(PlacedAt(placed, LayoutB).x == 160.0f && PlacedAt(placed, LayoutB).y == 0.0f);
+    CHECK(PlacedAt(placed, LayoutC).x == 320.0f && PlacedAt(placed, LayoutC).y == 0.0f);
+    CHECK(PlacedAt(placed, LayoutD).x == 480.0f && PlacedAt(placed, LayoutD).y == 0.0f);
+    CHECK(PlacedAt(placed, LayoutE).x == 160.0f && PlacedAt(placed, LayoutE).y == 64.0f);
+    CHECK(GridAndSeparated(nodes, placed));
+
+    // 두 번 걸면 같은 결과다.
+    Array<ArrangeNode> again(allocator);
+    REQUIRE(Relaid(nodes, placed, again));
+    Array<ArrangedPosition> second(allocator);
+    REQUIRE(ComputeAutoLayout(again.View(), links, {}, allocator, second));
+    CHECK(SamePlacement(nodes, placed, second));
+
+    // 층 1 상대만 있는 끝(A→B 하나)은 당기지 않는다 — 결과 열 그대로다.
+    const ArrangeLink pair[] = {{LayoutA, 16.0f, LayoutB, 16.0f}};
+    REQUIRE(ComputeAutoLayout(Span<const ArrangeNode>(nodes, 2), pair, {}, allocator, placed));
+    CHECK(PlacedAt(placed, LayoutB).x == 160.0f);
 }
 
 TEST(GraphAutoLayout_EmptySingleAndErrors) {

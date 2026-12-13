@@ -515,6 +515,17 @@ TEST(GraphView_PinValueEditorKeys) {
     REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
     REQUIRE(bench.Paint());
     CHECK(bench.Node(ValuesNode) != nullptr);
+    // 정리 단축키(Shift+W 정렬·Q 곧게 펴기·Shift+Q 자동 배치)도 글 상자가 받는다(NG6a).
+    const Guid both[] = {ValuesNode, SampleParamA};
+    bench.canvas->SetSelection(both);
+    REQUIRE(bench.canvas->CanAlignSelection());
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::W)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Q)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Q)));
+    REQUIRE(bench.Paint());
+    CHECK(bench.model->executes == 0);
     REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
     REQUIRE(bench.Paint());
     CHECK(bench.app.GetFocus(0).Get() == bench.canvas.Get());

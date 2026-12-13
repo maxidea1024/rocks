@@ -182,6 +182,12 @@ Result<void> GraphCanvas::SetCommands(const ui::CommandSet* generic,
         return reconnect;
     }
 
+    // 정리 명령(11.4.9절 GD-V81)이다.
+    if (auto arranged = MapArrangeCommands(*graphEditor, *graphList.Value()); !arranged) {
+        commands_ = SharedPtr<ui::CommandList>();
+        return arranged;
+    }
+
     graphEditorCommands_ = Move(graphList.Value());
     return Result<void>::Success();
 }
@@ -748,13 +754,7 @@ GraphEditResult GraphCanvas::DeleteSelectionAndReconnect() noexcept {
 
     // 읽기 전용·몸짓 중이면 사본 시험 실행 전에 멈춘다(읽기 전용은 Info).
     if (!EditReady("delete and reconnect", true, false)) {
-        // 모델과 같은 거부 모양이다(읽기 전용 ReadOnly·DependencyFailed, 몸짓 중 Busy·Busy).
-        GraphEditResult refused;
-        refused.status = CommandStatus::Rejected;
-        const bool readOnly = model_->IsReadOnly();
-        refused.issue = readOnly ? CommandIssue::ReadOnly : CommandIssue::Busy;
-        refused.error = readOnly ? ErrorCode::DependencyFailed : ErrorCode::Busy;
-        return refused;
+        return RefusedEdit();
     }
 
     if (selection_.IsEmpty()) {

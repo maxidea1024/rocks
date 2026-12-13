@@ -209,7 +209,8 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
       connectChecks_(allocator), connectMessages_(allocator), connectTexts_(allocator),
       menuPins_(allocator), menuEntries_(allocator), contextLinks_(allocator),
       contextLinkNodes_(allocator), contextBreakLabels_(allocator), contextJumpLabels_(allocator),
-      selectionScratch_(allocator), platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
+      contextStraightenLabels_(allocator), selectionScratch_(allocator),
+      platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
     SetClipToBounds(true);
     // 연결선 층이 노드 층보다 먼저(아래)다(GD-V17).
     auto wires = SharedPtr<GraphWireLayer>::TryMake(allocator, allocator);

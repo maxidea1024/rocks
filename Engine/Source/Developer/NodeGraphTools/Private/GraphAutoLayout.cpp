@@ -14,6 +14,12 @@ namespace {
 constexpr uint8 AutoLayoutUnvisited = 0;
 constexpr uint8 AutoLayoutOnPath = 1;
 constexpr uint8 AutoLayoutFinished = 2;
+// 당긴 끝 노드 상태다(GD-V85 곁가지 끝 — 아님·놓기 전·놓음).
+constexpr uint8 AutoLayoutNotPulled = 0;
+constexpr uint8 AutoLayoutPulledWaiting = 1;
+constexpr uint8 AutoLayoutPulledPlaced = 2;
+// 끝 노드를 당기는 가장 가까운 입력 상대 층의 하한이다(층 1 상대면 이미 바로 오른쪽이다).
+constexpr uint32 AutoLayoutPullMinimumLayer = 2;
 // 반올림 기준(가까운 격자, 반은 위로)이다.
 constexpr float AutoLayoutRoundHalf = 0.5f;
 
@@ -26,8 +32,8 @@ float AutoLayoutSnapValue(float value, float snap) noexcept {
 }
 
 double AutoLayoutSnapDouble(double value, double snap) noexcept {
-    return snap * static_cast<double>(
-                      platform::PlatformMath::Floor(static_cast<float>(value / snap) + AutoLayoutRoundHalf));
+    return snap * static_cast<double>(platform::PlatformMath::Floor(
+                      static_cast<float>(value / snap) + AutoLayoutRoundHalf));
 }
 
 // snap 배수로 올린다(유효 크기·간격 — 상대 위치가 모두 snap 배수가 되게).
@@ -51,8 +57,9 @@ public:
     AutoLayoutSolver(Span<const ArrangeNode> nodes, const arrange_detail::ArrangeIndex& index,
                      const AutoLayoutOptions& options, Allocator& allocator) noexcept
         : nodes_(nodes), index_(index), options_(options), allocator_(allocator), links_(allocator),
-          outBegin_(allocator), outEnd_(allocator), outLinks_(allocator), back_(allocator),
-          layer_(allocator), component_(allocator), position_(allocator), width_(allocator),
+          outBegin_(allocator), outEnd_(allocator), outLinks_(allocator), inBegin_(allocator),
+          inEnd_(allocator), inLinks_(allocator), back_(allocator), layer_(allocator),
+          pulled_(allocator), component_(allocator), position_(allocator), width_(allocator),
           height_(allocator) {
         layerSpacing_ = AutoLayoutGridUp(options.layerSpacing, options.snap);
         nodeSpacing_ = AutoLayoutGridUp(options.nodeSpacing, options.snap);
@@ -90,6 +97,10 @@ public:
             return layered;
         }
 
+        if (auto pulled = PullSinks(); !pulled) {
+            return pulled;
+        }
+
         if (auto grouped = BuildComponents(); !grouped) {
             return grouped;
         }
@@ -114,40 +125,55 @@ public:
     }
 
 private:
-    // 노드마다 출력 연결 목록을 (상대 id, 출력 핀 높이, 입력 핀 높이) 순으로 만든다.
+    // 노드마다 출력 연결 목록과 입력 연결 목록을 만든다.
     Result<void> BuildOutLinks() noexcept {
-        const usize count = nodes_.Size();
-        if (auto sized = outBegin_.TryResize(count); !sized) {
-            return sized;
-        }
-
-        if (auto sized = outEnd_.TryResize(count); !sized) {
-            return sized;
-        }
-
-        if (auto sized = outLinks_.TryResize(links_.Size()); !sized) {
-            return sized;
-        }
-
         if (auto sized = back_.TryResize(links_.Size()); !sized) {
             return sized;
         }
 
+        if (auto built = BuildLinkRanges(false, outLinks_, outBegin_, outEnd_); !built) {
+            return built;
+        }
+
+        return BuildLinkRanges(true, inLinks_, inBegin_, inEnd_);
+    }
+
+    // 연결을 주인 노드(incoming이면 입력 노드, 아니면 출력 노드)별 구간으로 모은다. 구간 안은
+    // (상대 id, 출력 핀 높이, 입력 핀 높이) 순이다.
+    Result<void> BuildLinkRanges(bool incoming, Array<usize>& order, Array<usize>& begin,
+                                 Array<usize>& end) noexcept {
+        const usize count = nodes_.Size();
+        if (auto sized = begin.TryResize(count); !sized) {
+            return sized;
+        }
+
+        if (auto sized = end.TryResize(count); !sized) {
+            return sized;
+        }
+
+        if (auto sized = order.TryResize(links_.Size()); !sized) {
+            return sized;
+        }
+
         for (usize i = 0; i < links_.Size(); ++i) {
-            outLinks_[i] = i;
+            order[i] = i;
         }
 
         const Array<arrange_detail::ArrangeLinkSlots>& links = links_;
         const arrange_detail::ArrangeIndex& index = index_;
-        algo::Sort(outLinks_.View(), [&links, &index](usize left, usize right) noexcept {
+        algo::Sort(order.View(), [&links, &index, incoming](usize left, usize right) noexcept {
             const arrange_detail::ArrangeLinkSlots& a = links[left];
             const arrange_detail::ArrangeLinkSlots& b = links[right];
-            if (a.from != b.from) {
-                return index.idRank[a.from] < index.idRank[b.from];
+            const usize ownerA = incoming ? a.to : a.from;
+            const usize ownerB = incoming ? b.to : b.from;
+            if (ownerA != ownerB) {
+                return index.idRank[ownerA] < index.idRank[ownerB];
             }
 
-            if (a.to != b.to) {
-                return index.idRank[a.to] < index.idRank[b.to];
+            const usize otherA = incoming ? a.from : a.to;
+            const usize otherB = incoming ? b.from : b.to;
+            if (otherA != otherB) {
+                return index.idRank[otherA] < index.idRank[otherB];
             }
 
             if (a.fromPinY != b.fromPinY) {
@@ -157,17 +183,17 @@ private:
             return a.toPinY < b.toPinY;
         });
 
-        // 노드별 출력 연결 수다.
+        // 노드별 연결 수다.
         Array<usize> perNode(allocator_);
         if (auto sized = perNode.TryResize(count); !sized) {
             return sized;
         }
 
         for (const arrange_detail::ArrangeLinkSlots& link : links_) {
-            ++perNode[link.from];
+            ++perNode[incoming ? link.to : link.from];
         }
 
-        // outLinks_는 출력 노드 id 순번 순으로 모여 있다 — 그 순서로 구간을 매긴다.
+        // order는 주인 노드 id 순번 순으로 모여 있다 — 그 순서로 구간을 매긴다.
         Array<usize> byRank(allocator_);
         if (auto sized = byRank.TryResize(count); !sized) {
             return sized;
@@ -180,9 +206,9 @@ private:
         usize cursor = 0;
         for (usize rank = 0; rank < count; ++rank) {
             const usize slot = byRank[rank];
-            outBegin_[slot] = cursor;
+            begin[slot] = cursor;
             cursor += perNode[slot];
-            outEnd_[slot] = cursor;
+            end[slot] = cursor;
         }
 
         return Result<void>::Success();
@@ -290,6 +316,43 @@ private:
                 if (auto pushed = stack.TryPushBack(Frame{target, OutBegin(target)}); !pushed) {
                     return pushed;
                 }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 곁가지 끝을 당긴다: 쓰는 쪽이 없는 노드(층 0)의 가장 가까운(층이 가장 낮은) 입력 상대가
+    // 층 2 이상이면 그 상대 바로 오른쪽 층으로 옮긴다. 주 결과 노드는 층 1 상대가 있어 그대로이고,
+    // 쓰이지 않는 곁가지 끝이 결과 열까지 밀려나 긴 연결을 만들지 않는다. 입력 상대는 출력 연결이
+    // 있어 층 1 이상이고 끝 노드가 아니다 — 당기는 순서와 무관하다.
+    Result<void> PullSinks() noexcept {
+        const usize count = nodes_.Size();
+        if (auto sized = pulled_.TryResize(count); !sized) {
+            return sized;
+        }
+
+        for (usize slot = 0; slot < count; ++slot) {
+            if (layer_[slot] != 0) {
+                continue;
+            }
+
+            uint32 nearest = 0;
+            bool hasIn = false;
+            for (usize k = inBegin_[slot]; k < inEnd_[slot]; ++k) {
+                const usize link = inLinks_[k];
+                if (back_[link] != 0) {
+                    continue;
+                }
+
+                const uint32 source = layer_[links_[link].from];
+                nearest = hasIn ? math::Min(nearest, source) : source;
+                hasIn = true;
+            }
+
+            if (hasIn && nearest >= AutoLayoutPullMinimumLayer) {
+                layer_[slot] = nearest - 1;
+                pulled_[slot] = AutoLayoutPulledWaiting;
             }
         }
 
@@ -492,7 +555,7 @@ private:
         for (uint32 layer = 0; layer <= maxLayer; ++layer) {
             column.Clear();
             for (usize slot : members) {
-                if (layer_[slot] != layer) {
+                if (layer_[slot] != layer || pulled_[slot] != AutoLayoutNotPulled) {
                     continue;
                 }
 
@@ -501,12 +564,14 @@ private:
                 double key = want;
                 if (layer > 0) {
                     // 출력 연결이 곧게 펴지는 위쪽의 평균이다(상대는 앞 층에서 이미 놓였다).
+                    // 당긴 끝으로 가는 연결은 빼고(끝이 나중에 이쪽을 따른다), 층 1 이상 노드에는
+                    // 당기지 않은 출력 상대가 늘 있다(PullSinks).
                     double sum = 0.0;
                     double pinSum = 0.0;
                     usize count = 0;
                     for (usize k = OutBegin(slot); k < OutEnd(slot); ++k) {
                         const usize link = outLinks_[k];
-                        if (back_[link] != 0) {
+                        if (back_[link] != 0 || pulled_[links_[link].to] != AutoLayoutNotPulled) {
                             continue;
                         }
 
@@ -554,6 +619,100 @@ private:
 
             if (auto packed = PackColumn(order.View(), desired.View()); !packed) {
                 return packed;
+            }
+        }
+
+        return PlacePulled(members, left.View(), maxLayer);
+    }
+
+    // 당긴 끝을 놓는다(다른 노드를 모두 놓은 뒤): 바라는 위쪽은 입력 연결이 곧게 펴지는 자리의
+    // 평균이다. snap한 뒤 그 열의 놓인 노드와 겹치면(간격 포함) 그 노드 아래로 내린다. 순서는 (입력
+    // 상대 핀 절대 y 평균, 원래 y, id)다. 열의 다른 노드는 움직이지 않는다.
+    Result<void> PlacePulled(Span<const usize> members, Span<const float> left,
+                             uint32 maxLayer) noexcept {
+        struct Pulled {
+            usize slot = 0;
+            double desired = 0.0;
+            double key = 0.0;
+        };
+
+        const double spacing = static_cast<double>(nodeSpacing_);
+        const double snap = static_cast<double>(options_.snap);
+        const Span<const ArrangeNode> nodes = nodes_;
+        const arrange_detail::ArrangeIndex& index = index_;
+        Array<Pulled> column(allocator_);
+        for (uint32 layer = 1; layer <= maxLayer; ++layer) {
+            column.Clear();
+            for (usize slot : members) {
+                if (layer_[slot] != layer || pulled_[slot] != AutoLayoutPulledWaiting) {
+                    continue;
+                }
+
+                position_[slot].x = left[layer];
+                double sum = 0.0;
+                double pinSum = 0.0;
+                usize count = 0;
+                for (usize k = inBegin_[slot]; k < inEnd_[slot]; ++k) {
+                    const usize link = inLinks_[k];
+                    if (back_[link] != 0) {
+                        continue;
+                    }
+
+                    const arrange_detail::ArrangeLinkSlots& edge = links_[link];
+                    const double sourcePin = static_cast<double>(position_[edge.from].y) +
+                                             static_cast<double>(edge.fromPinY);
+                    sum += sourcePin - static_cast<double>(edge.toPinY);
+                    pinSum += sourcePin;
+                    ++count;
+                }
+
+                // 당긴 끝은 back edge가 아닌 입력 연결이 있다(PullSinks).
+                const double want = sum / static_cast<double>(count);
+                if (auto pushed = column.TryPushBack(Pulled{slot, want, pinSum / double(count)});
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
+            algo::Sort(column.View(), [nodes, &index](const Pulled& a, const Pulled& b) noexcept {
+                if (a.key != b.key) {
+                    return a.key < b.key;
+                }
+
+                const float ay = nodes[a.slot].position.y;
+                const float by = nodes[b.slot].position.y;
+                if (ay != by) {
+                    return ay < by;
+                }
+
+                return index.idRank[a.slot] < index.idRank[b.slot];
+            });
+            for (const Pulled& entry : column) {
+                // 놓인 노드 위쪽·높이·간격이 모두 snap 배수라 내린 자리도 격자 위다. y는 늘기만 해
+                // 열의 노드 수만큼 안에 끝난다.
+                double top = AutoLayoutSnapDouble(entry.desired, snap);
+                const double height = static_cast<double>(height_[entry.slot]);
+                bool moved = true;
+                while (moved) {
+                    moved = false;
+                    for (usize other : members) {
+                        if (other == entry.slot || layer_[other] != layer ||
+                            pulled_[other] == AutoLayoutPulledWaiting) {
+                            continue;
+                        }
+
+                        const double otherTop = static_cast<double>(position_[other].y);
+                        const double otherBottom =
+                            otherTop + static_cast<double>(height_[other]) + spacing;
+                        if (top < otherBottom && otherTop < top + height + spacing) {
+                            top = otherBottom;
+                            moved = true;
+                        }
+                    }
+                }
+
+                position_[entry.slot].y = static_cast<float>(top);
+                pulled_[entry.slot] = AutoLayoutPulledPlaced;
             }
         }
 
@@ -644,8 +803,13 @@ private:
     Array<usize> outBegin_;
     Array<usize> outEnd_;
     Array<usize> outLinks_;
+    Array<usize> inBegin_;
+    Array<usize> inEnd_;
+    Array<usize> inLinks_;
     Array<uint8> back_;
     Array<uint32> layer_;
+    // 당긴 곁가지 끝 상태다(AutoLayoutNotPulled·PulledWaiting·PulledPlaced).
+    Array<uint8> pulled_;
     Array<usize> component_;
     Array<Vec2> position_;
     // snap 배수로 올린 유효 폭·높이다.

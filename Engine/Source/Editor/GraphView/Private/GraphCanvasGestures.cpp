@@ -1,4 +1,5 @@
 #include "GraphGestureRules.h"
+#include "GraphLayoutLookup.h"
 #include "GraphNodeLayer.h"
 #include "GraphOverlayLayer.h"
 #include "GraphViewLog.h"
@@ -20,31 +21,6 @@
 namespace rocks::editor {
 
 namespace {
-
-// 노드 배치 조회다(배치 목록 한 번 훑기 — 선택 노드 수와 무관하게 O(N)).
-Result<void> BuildGestureLayoutLookup(const nodegraph::GraphDocumentLayout& layout, Guid graph,
-                                      HashMap<Guid, const nodegraph::NodeLayout*>& out) noexcept {
-    out.Clear();
-    for (const nodegraph::GraphLayout& candidate : layout.graphs) {
-        if (!(candidate.graph == graph)) {
-            continue;
-        }
-
-        if (auto reserved = out.Reserve(candidate.nodes.Size()); !reserved) {
-            return reserved;
-        }
-
-        for (const nodegraph::NodeLayout& node : candidate.nodes) {
-            if (auto inserted = out.Insert(Guid(node.node), &node); !inserted) {
-                return Result<void>::Failure(inserted.Error());
-            }
-        }
-
-        break;
-    }
-
-    return Result<void>::Success();
-}
 
 // from을 to에 복사한다(순서 그대로). 오류: 할당 실패.
 Result<void> CopyGestureSelection(const OrderedSet<Guid>& from, OrderedSet<Guid>& to) noexcept {
@@ -228,7 +204,7 @@ Result<void> GraphCanvas::CollectSelectedPlaces(Array<DragNode>& out) noexcept {
     }
 
     HashMap<Guid, const nodegraph::NodeLayout*> layouts(allocator_);
-    if (auto built = BuildGestureLayoutLookup(read.Value().Layout(), graph_, layouts); !built) {
+    if (auto built = BuildNodeLayoutLookup(read.Value().Layout(), graph_, layouts); !built) {
         return built;
     }
 
@@ -258,7 +234,7 @@ Result<void> GraphCanvas::CollectSelectedPlaces(Array<DragNode>& out) noexcept {
 Result<void> GraphCanvas::AppendMoves(const GraphViewRead& read, Span<const DragNode> nodes,
                                       Vec2 delta, nodegraph::GraphCommandList& list) noexcept {
     HashMap<Guid, const nodegraph::NodeLayout*> layouts(allocator_);
-    if (auto built = BuildGestureLayoutLookup(read.Layout(), graph_, layouts); !built) {
+    if (auto built = BuildNodeLayoutLookup(read.Layout(), graph_, layouts); !built) {
         return built;
     }
 

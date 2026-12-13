@@ -334,7 +334,8 @@ TEST(GraphView_ContextNodeMenu) {
     REQUIRE(context.bench.Paint());
     CHECK(context.SelectionIs({SampleAdd}));
     CHECK(canvas.ContextMenuOpen());
-    CHECK(context.RowsAre({"Break Node Link(s)", "Delete"}));
+    CHECK(context.RowsAre({"Break Node Link(s)", "Delete", "Select Downstream Nodes",
+                           "Select Upstream Nodes", "Alignment", "Auto Arrange"}));
     CHECK(context.Row("Break Node Link(s)")->IsEnabled());
 
     const Guid pair[] = {SampleAdd, SampleParamA};
@@ -368,7 +369,9 @@ TEST(GraphView_ContextNodeEnableState) {
     GraphCanvas& canvas = context.Canvas();
     REQUIRE(canvas.OpenNodeContextMenu(SampleToggle, {0, 0}));
     REQUIRE(context.bench.Paint());
-    CHECK(context.RowsAre({"Break Node Link(s)", "Enable Nodes", "Disable Nodes", "Delete"}));
+    CHECK(context.RowsAre({"Break Node Link(s)", "Enable Nodes", "Disable Nodes", "Delete",
+                           "Select Downstream Nodes", "Select Upstream Nodes", "Alignment",
+                           "Auto Arrange"}));
     CHECK(context.Row("Enable Nodes")->IsEnabled() && !context.Row("Enable Nodes")->IsChecked());
     CHECK(!context.Row("Disable Nodes")->IsEnabled() && context.Row("Disable Nodes")->IsChecked());
 
@@ -409,13 +412,14 @@ TEST(GraphView_ContextPinMenuItems) {
     REQUIRE(canvas.OpenPinContextMenu(InputRef(SampleAdd, env.pinA), {0, 0}));
     REQUIRE(context.bench.Paint());
     CHECK(context.SelectionIs({SampleAdd}));
-    CHECK(context.RowsAre({"Select All Input Nodes", "Break This Link", "Jump to Connection..."}));
+    CHECK(context.RowsAre({"Select All Input Nodes", "Break This Link", "Jump to Connection...",
+                           "Straighten Connection..."}));
     CHECK(context.Row("Jump to Connection...")->HasSubMenu());
 
     REQUIRE(canvas.OpenPinContextMenu(OutputRef(SampleParamA, env.pinValue), {0, 0}));
     REQUIRE(context.bench.Paint());
     CHECK(context.RowsAre({"Select All Output Nodes", "Break All Pin Links", "Break Link To...",
-                           "Jump to Connection..."}));
+                           "Jump to Connection...", "Straighten Connection..."}));
     CHECK(context.Row("Break Link To...")->HasSubMenu());
 
     REQUIRE(canvas.OpenPinContextMenu(InputRef(SampleDefaults, env.pinA), {0, 0}));
@@ -579,7 +583,9 @@ TEST(GraphView_ContextExtension) {
     CHECK(sections[1].View() == GraphContextMenuSections::General);
     CHECK(sections[2].View() == GraphContextMenuSections::Organization);
     CHECK(sections[3].View().IsEmpty());
-    CHECK(context.RowsAre({"Break Node Link(s)", "Host Command", "Delete"}));
+    CHECK(
+        context.RowsAre({"Break Node Link(s)", "Host Command", "Delete", "Select Downstream Nodes",
+                         "Select Upstream Nodes", "Alignment", "Auto Arrange"}));
     REQUIRE(context.Choose("Host Command"));
     CHECK(chosen == 1);
 
@@ -662,7 +668,7 @@ TEST(GraphView_ContextRightClick) {
     CHECK(!canvas.ContextMenuOpen() && !canvas.ActionMenuOpen());
 }
 
-// 모델 통지에 닫히고, 읽기 전용이면 편집 항목을 숨긴다(노드 메뉴는 남는 것이 없어 열지 않음).
+// 모델 통지에 닫히고, 읽기 전용이면 편집 항목을 숨긴다(노드 메뉴에는 상하류 선택만 남는다).
 TEST(GraphView_ContextCloseAndReadOnly) {
     GraphViewTestLogs logs;
     LogInstallScope installed(logs.logs);
@@ -678,11 +684,13 @@ TEST(GraphView_ContextCloseAndReadOnly) {
     CHECK(!canvas.ContextMenuOpen());
 
     context.model->readOnly = true;
-    CHECK(canvas.OpenNodeContextMenu(SampleAdd, {0, 0}).Error() == ErrorCode::NotFound);
+    REQUIRE(canvas.OpenNodeContextMenu(SampleAdd, {0, 0}));
+    REQUIRE(context.bench.Paint());
+    CHECK(context.RowsAre({"Select Downstream Nodes", "Select Upstream Nodes"}));
     REQUIRE(canvas.OpenPinContextMenu(InputRef(SampleAdd, env.pinB), {0, 0}));
     REQUIRE(context.bench.Paint());
     CHECK(context.RowsAre({"Select All Input Nodes", "Jump to Connection..."}));
-    CHECK(logs.Count(LogLevel::Info, "Graph node {Node} context menu has nothing to show") == 1);
+    CHECK(logs.Count(LogLevel::Info, "Graph node {Node} context menu has nothing to show") == 0);
     const uint32 executes = context.model->executes;
     CHECK(!canvas.BreakPinLinks(InputRef(SampleAdd, env.pinB)));
     CHECK(!canvas.ResetPinValue(InputRef(SampleDefaults, env.pinA)));

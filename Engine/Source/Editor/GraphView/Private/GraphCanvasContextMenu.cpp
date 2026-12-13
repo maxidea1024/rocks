@@ -56,6 +56,10 @@ constexpr TextLiteral ContextJumpToEntry =
     Loc("GraphView.ContextMenu.JumpToEntry", "Jump to {NodeTitle} ({PinName})");
 constexpr TextLiteral ContextJumpToNodeEntry =
     Loc("GraphView.ContextMenu.JumpToNodeEntry", "Jump to {NodeTitle}");
+constexpr TextLiteral ContextStraightenEntry = Loc(
+    "GraphView.ContextMenu.StraightenEntry", "Straighten Connection to {NodeTitle} ({PinName})");
+constexpr TextLiteral ContextStraightenNodeEntry =
+    Loc("GraphView.ContextMenu.StraightenNodeEntry", "Straighten Connection to {NodeTitle}");
 constexpr TextLiteral ContextResetPin =
     Loc("GraphView.ContextMenu.ResetPinValue", "Reset to Default Value");
 constexpr TextLiteral ContextDeleteOrphan =
@@ -494,8 +498,11 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
                       shortcut(GenericDuplicateCommand));
     }
 
+    // 상하류 선택은 Duplicate 뒤다(UE MaterialGraphNode 515–520행 — 11.4.9절 GD-V87).
+    AddSelectConnectedEntries(menu);
     ExtendContextMenu(menu, GraphContextMenuSections::General);
     menu.BeginSection(Text(ContextOrganizationHeading));
+    AddArrangeEntries(menu);
     ExtendContextMenu(menu, GraphContextMenuSections::Organization);
     return Result<void>::Success();
 }
@@ -568,6 +575,13 @@ Result<void> GraphCanvas::BuildPinContextMenu(ui::MenuBuilder& menu) noexcept {
         return labeled;
     }
 
+    if (auto labeled =
+            MakeGraphLinkLabels(names.View(), Text(ContextStraightenEntry),
+                                Text(ContextStraightenNodeEntry), contextStraightenLabels_);
+        !labeled) {
+        return labeled;
+    }
+
     const bool editable = model_.Get() != nullptr && !model_->IsReadOnly();
     const usize links = contextLinks_.Size();
     menu.BeginSection(Text(ContextPinActionsHeading));
@@ -619,6 +633,7 @@ Result<void> GraphCanvas::BuildPinContextMenu(ui::MenuBuilder& menu) noexcept {
                         }));
     }
 
+    AddStraightenPinEntries(menu);
     if (editable && stored && !orphan) {
         menu.AddEntry(Text(ContextResetPin),
                       {.execute = Delegate<void()>::CreateLambda(

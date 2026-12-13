@@ -22,4 +22,25 @@ inline constexpr uint64 GraphEditorCommandDomain = 0x5354524147524544ull;
 // Shift+Delete·Shift+BackSpace, GD-V75).
 inline constexpr Guid GraphDeleteAndReconnectCommand{GraphEditorCommandDomain, 1};
 
+// 노드 정렬이다(UE AlignNodesTop…AlignNodesRight — Shift+W·Shift+Alt+W·Shift+S·Shift+A·
+// Shift+Alt+S·Shift+D, 11.4.9절 GD-V81).
+inline constexpr Guid GraphAlignTopCommand{GraphEditorCommandDomain, 2};
+inline constexpr Guid GraphAlignMiddleCommand{GraphEditorCommandDomain, 3};
+inline constexpr Guid GraphAlignBottomCommand{GraphEditorCommandDomain, 4};
+inline constexpr Guid GraphAlignLeftCommand{GraphEditorCommandDomain, 5};
+inline constexpr Guid GraphAlignCenterCommand{GraphEditorCommandDomain, 6};
+inline constexpr Guid GraphAlignRightCommand{GraphEditorCommandDomain, 7};
+// 연결 곧게 펴기다(UE StraightenConnections — Q).
+inline constexpr Guid GraphStraightenCommand{GraphEditorCommandDomain, 8};
+// 분배·쌓기다(UE DistributeNodes*·StackNodes* — 단축키 없음).
+inline constexpr Guid GraphDistributeHorizontallyCommand{GraphEditorCommandDomain, 9};
+inline constexpr Guid GraphDistributeVerticallyCommand{GraphEditorCommandDomain, 10};
+inline constexpr Guid GraphStackHorizontallyCommand{GraphEditorCommandDomain, 11};
+inline constexpr Guid GraphStackVerticallyCommand{GraphEditorCommandDomain, 12};
+// 상하류 선택이다(UE FMaterialEditorCommands SelectDownstreamNodes·SelectUpstreamNodes — 공용 셋).
+inline constexpr Guid GraphSelectDownstreamCommand{GraphEditorCommandDomain, 13};
+inline constexpr Guid GraphSelectUpstreamCommand{GraphEditorCommandDomain, 14};
+// 자동 배치다(UE에 없음 — Shift+Q).
+inline constexpr Guid GraphAutoArrangeCommand{GraphEditorCommandDomain, 15};
+
 } // namespace rocks::editor

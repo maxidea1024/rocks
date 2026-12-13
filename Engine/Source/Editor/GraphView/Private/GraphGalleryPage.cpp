@@ -23,6 +23,7 @@ constexpr StringView GalleryCaptureFileName = "GalleryNodeGraph.ppm";
 constexpr StringView GalleryLineCaptureFileName = "GalleryNodeGraphLine.ppm";
 constexpr StringView GalleryMenuCaptureFileName = "GalleryNodeGraphMenu.ppm";
 constexpr StringView GalleryPinMenuCaptureFileName = "GalleryNodeGraphPinMenu.ppm";
+constexpr StringView GalleryArrangedCaptureFileName = "GalleryNodeGraphArranged.ppm";
 // 노드 생성 메뉴 캡처의 검색어와 그때 보일 항목 수다(Clamp·Constant Clamp — 11.4.7절 NG5e1).
 constexpr StringView GalleryMenuSearch = "cl";
 constexpr usize GalleryMenuSearchShown = 2;
@@ -278,10 +279,33 @@ bool GraphGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                "the node graph gallery undoes the duplicate");
     }
 
-    const Guid restored[] = {sample_.SelectedNode()};
-    canvas_->SetSelection(restored);
     canvas_->SetClipboard(shellClipboard);
     GalleryClipboardSize = 0;
+
+    // 자동 배치(11.4.9절 NG6a GD-V86): 선택 없이 그래프 전체를 편집 하나로 놓고 undo로 되돌린다.
+    // 캡처가 있으면 전체 보기로 맞춰 남긴다(배치 결과를 눈으로 확인). 앞 Undo가 바꾼 노드 표를
+    // 먼저 배치로 맞춘다(측정 전 노드는 자동 배치가 거부한다).
+    canvas_->ClearSelection();
+    const GraphViewTransform view = canvas_->View();
+    expect(static_cast<bool>(Arrange(GetGeometry())),
+           "the node graph gallery page is arranged before auto arrange");
+    const usize undoArrange = sample_.Model()->UndoCount();
+    const bool autoArranged =
+        canvas_->AutoArrange().IsSuccess() && sample_.Model()->UndoCount() == undoArrange + 1;
+    expect(autoArranged, "the node graph gallery auto arranges its graph as one undo step");
+    if (autoArranged && context.capture.IsBound()) {
+        expect(canvas_->FitAll() && context.capture.Execute(GalleryArrangedCaptureFileName),
+               "the node graph gallery page is captured after auto arrange");
+    }
+
+    if (autoArranged) {
+        expect(canvas_->UndoEdit() && sample_.Model()->UndoCount() == undoArrange,
+               "the node graph gallery undoes the auto arrange");
+    }
+
+    canvas_->SetView(view);
+    const Guid restored[] = {sample_.SelectedNode()};
+    canvas_->SetSelection(restored);
     return passed;
 }
 
