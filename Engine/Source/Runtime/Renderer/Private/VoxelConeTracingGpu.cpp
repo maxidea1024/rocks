@@ -779,6 +779,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     if (atlas.IsNull()) {
         graphics::TextureDesc emptyDesc;
         emptyDesc.dimension = graphics::TextureDimension::Texture3D;
+        emptyDesc.width = 1;
+        emptyDesc.height = 1;
         emptyDesc.format = VoxelBrickAtlasFormat;
         emptyDesc.usage = graphics::TextureUsage::Sampled;
         auto empty = graph.CreateTexture(emptyDesc, "VoxelBrickAtlasEmpty");
@@ -903,6 +905,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     if (radiance.IsNull()) {
         graphics::TextureDesc emptyDesc;
         emptyDesc.dimension = graphics::TextureDimension::Texture3D;
+        emptyDesc.width = 1;
+        emptyDesc.height = 1;
         emptyDesc.format = VoxelRadianceFormat;
         emptyDesc.usage = graphics::TextureUsage::Sampled;
         auto empty = graph.CreateTexture(emptyDesc, "VoxelRadianceEmpty");
