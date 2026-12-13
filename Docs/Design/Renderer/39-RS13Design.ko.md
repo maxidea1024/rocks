@@ -237,4 +237,10 @@ RS13d2는 둘이다: **RS13d2a** 틀(렌더 장면의 시각화 컴포넌트 목
   - UE `CalcConeVert`는 Core `math::ConeVertex`(VectorUtility.h)로 두고 line batcher `DrawCone`도 쓴다(같은 식 — 각 자르기는 호출자 몫).
   - 시험: `WorldIntegration_RenderSceneSendsVisualizers`(숨김 기본 없음, 보이면 삼각형 94·선 12, 화살표 끝 x 80, 원평면 모서리, 가까운 view 배율 0.25 → 끝 x 20, 지우기·끄기), `WorldIntegration_RenderSceneEditorVisualizers`(편집 World Editor 수집).
   - 같이 바로잡음: RS10e1이 `LightComponent`에 contact shadow 세기 필드 둘을 더하면서 `Light_ReflectionAndSaveRoundTrip`의 필드 수를 고치지 않았다(LightComponent 계열 여섯 +2).
+- **RS13d2b 구현 기록(개정 344).**
+  - 텍스처 놓기(바로잡음): sprite는 프레임마다 싣는 값이라 렌더러가 handle을 붙잡지 않는다. 그래서 sprite가 바뀌거나 컴포넌트가 빠지면 바로 `UnuseTexture`한다 — 연결이 사용자 0인 텍스처를 다음 받아들여진 packet의 lane 표지 뒤에 놓으므로 이미 만든 packet은 안전하다(지정 cube는 렌더러 장면 상태라 sent 사용자를 따로 둔다 — 규칙이 다르다).
+  - 숨어 있어도 텍스처는 미리 잡는다(보이면 바로 그린다). Failed·CpuPlaceholder는 Warning 한 번(그 sprite asset마다 — 바뀌면 다시)이다. 연결을 떼면 모든 시각화 항목과 텍스처 사용을 놓는다.
+  - 생성자 절대 scale은 SceneComponent `InitializeAbsoluteScale`(생성자 기본값 — `InitializeHiddenInGame`과 같은 형태)이다.
+  - 주의: 단순 요소 셰이더는 쿠킹 swizzle을 적용하지 않는다(아이콘 RGBA 텍스처 전제 — 단일 채널 형식 sprite는 색이 다르다).
+  - 시험: `WorldIntegration_RenderSceneSendsBillboard`(Uploading 동안 없음·사용자 1, Ready면 sprite 하나 — 반 크기 8, UV 0.25–0.75·0–1, 흰색, 기준 0.5, Failed 없음, 지운 뒤 lane 표지 지나 사용자 0).
   - 후속 **RS13d2c**: World 모양 컴포넌트(Box·Sphere·Capsule — UE FDrawBox·Sphere·CapsuleSceneProxy 선)도 같은 시각화 목록에 넣는다(ShapeComponent 주석의 "디버그 표시 연결 전" 해소 — World 모듈이라 RenderLightScene 같은 접점이 필요하다).
