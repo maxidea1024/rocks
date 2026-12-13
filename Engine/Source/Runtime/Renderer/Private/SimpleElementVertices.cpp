@@ -167,10 +167,10 @@ bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept {
     for (const RenderSimpleSprite& sprite : set.sprites) {
         const bool finite = math::IsFinite(sprite.u0) && math::IsFinite(sprite.v0) &&
                             math::IsFinite(sprite.u1) && math::IsFinite(sprite.v1) &&
-                            math::IsFinite(sprite.width) && math::IsFinite(sprite.height) &&
+                            math::IsFinite(sprite.sizeX) && math::IsFinite(sprite.sizeY) &&
                             math::IsFinite(sprite.maskReference);
         if (sprite.texture.IsNull() || !IsFiniteVector(sprite.position) || !finite ||
-            sprite.width < 1.0f || sprite.height < 1.0f || sprite.maskReference < 0.0f ||
+            !(sprite.sizeX > 0.0f) || !(sprite.sizeY > 0.0f) || sprite.maskReference < 0.0f ||
             sprite.maskReference > 1.0f) {
             return false;
         }
@@ -184,6 +184,11 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
                                   SimpleElementViewVertices& out) noexcept {
     const double halfWidth = pixelSize.x * 0.5;
     const double halfHeight = pixelSize.y * 0.5;
+    // 카메라 축(UE ClipToWorld.TransformVector((1, 0, 0)·(0, 1, 0)).GetSafeNormal())이다.
+    const Vec3d cameraRight =
+        view.clipToTranslatedWorld.TransformVector(Vec3d(1.0, 0.0, 0.0)).NormalizedOr(Vec3d());
+    const Vec3d cameraUp =
+        view.clipToTranslatedWorld.TransformVector(Vec3d(0.0, 1.0, 0.0)).NormalizedOr(Vec3d());
     uint32 total = out.VertexCount();
     uint32 dropped = 0;
     for (const RenderSimpleElementSet& set : sets) {
@@ -293,20 +298,16 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
             total += vertices;
         }
 
-        // sprite(39.5c절 RS13c): 화면 사각형, UV는 위(+y NDC)가 v0다. 같은 텍스처가 이어지면 run을
-        // 늘린다.
+        // sprite(39.5c2절 RS13c2 — UE BatchedElements): 카메라를 보는 world 사각형(위치 ± 카메라
+        // 오른쪽 × sizeX ± 카메라 위 × sizeY), UV는 위가 v0다. 꼭짓점이 실제 3D 점이라 근평면은
+        // 장치 clip이다. 같은 텍스처가 이어지면 run을 늘린다.
         for (const RenderSimpleSprite& sprite : set.sprites) {
-            const ClipPoint center = Project(view, sprite.position);
-            if (center.w < SimpleElementMinClipW) {
-                continue;
-            }
-
-            const double halfX = sprite.width * 0.5;
-            const double halfY = sprite.height * 0.5;
-            const ClipPoint corners[4] = {Offset(center, -halfX, -halfY, halfWidth, halfHeight),
-                                          Offset(center, halfX, -halfY, halfWidth, halfHeight),
-                                          Offset(center, halfX, halfY, halfWidth, halfHeight),
-                                          Offset(center, -halfX, halfY, halfWidth, halfHeight)};
+            const Vec3d right = cameraRight * static_cast<double>(sprite.sizeX);
+            const Vec3d up = cameraUp * static_cast<double>(sprite.sizeY);
+            const ClipPoint corners[4] = {Project(view, sprite.position - right - up),
+                                          Project(view, sprite.position + right - up),
+                                          Project(view, sprite.position + right + up),
+                                          Project(view, sprite.position - right + up)};
             const float uvs[4][2] = {{sprite.u0, sprite.v1},
                                      {sprite.u1, sprite.v1},
                                      {sprite.u1, sprite.v0},

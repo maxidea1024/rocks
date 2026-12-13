@@ -43,7 +43,8 @@ const RenderSimpleLine ForegroundLines[] = {
 // sprite(39.5c절 RS13c): 상자 앞(x 300) 아래쪽이라 위쪽 절반이 상자 앞면에 걸치고 선 표본과 겹치지
 // 않는다. 색은 선 파랑과 다른 파랑이다.
 const rocks::Vec3d SpritePosition(300.0, 0.0, -48.0);
-constexpr float SpriteSize = 32.0f;
+// world 반 크기(x 300 — 거리 200 cm, 90° 시야 256 픽셀에서 32 × 32 픽셀)다.
+constexpr float SpriteHalfSize = 25.0f;
 constexpr rocks::uint32 SpriteBlue = RenderSimpleColor(30, 90, 250);
 constexpr float SpriteMaskReference = 0.5f;
 // 표본은 sprite 가운데에서 가로 ±8 픽셀(텍셀 경계 안쪽), 세로 12 픽셀 위(상자 앞면)다. 비교 기준은
@@ -211,8 +212,8 @@ SimpleSceneSprite(rocks::render::RenderTextureRef texture) noexcept {
     rocks::render::RenderSimpleSprite sprite;
     sprite.position = SpritePosition;
     sprite.texture = texture;
-    sprite.width = SpriteSize;
-    sprite.height = SpriteSize;
+    sprite.sizeX = SpriteHalfSize;
+    sprite.sizeY = SpriteHalfSize;
     sprite.color = SpriteBlue;
     sprite.maskReference = SpriteMaskReference;
     return sprite;

@@ -65,8 +65,9 @@ struct RenderSimpleTriangle {
     uint32 color = 0;
 };
 
-// sprite 하나다(39.5c절 RS13c — UE DrawSprite·SE_BLEND_Masked): 위치 world cm, 텍스처(렌더 lane
-// handle), UV 사각형, 화면 크기(가로·세로 픽셀, 1 이상), 색(sRGB — 텍스처에 곱함), masked
+// sprite 하나다(39.5c절 RS13c·39.5c2절 RS13c2 — UE DrawSprite·SE_BLEND_Masked): 위치 world cm,
+// 텍스처(렌더 lane handle), UV 사각형, 카메라를 보는 사각형의 world 반 크기(sizeX 카메라
+// 오른쪽·sizeY 카메라 위, cm, 0보다 큼 — UE SizeX·SizeY), 색(sRGB — 텍스처에 곱함), masked
 // 기준값([0, 1] — 텍스처 알파 × 색 알파가 그보다 작으면 버림)이다.
 struct RenderSimpleSprite {
     Vec3d position;
@@ -75,8 +76,8 @@ struct RenderSimpleSprite {
     float v0 = 0.0f;
     float u1 = 1.0f;
     float v1 = 1.0f;
-    float width = 1.0f;
-    float height = 1.0f;
+    float sizeX = 1.0f;
+    float sizeY = 1.0f;
     uint32 color = 0xFFFF'FFFFu;
     float maskReference = 0.5f;
 };
