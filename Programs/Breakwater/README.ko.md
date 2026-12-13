@@ -14,6 +14,6 @@
 프로그램 디렉터리에서 실행한다.
 
 ```sh
-c++ -std=c++23 -Wall -Wextra -Werror Private/Sequence.cpp Tests/SequenceTests.cpp -o /tmp/bw-test
+c++ -std=c++23 -Wall -Wextra -Werror Private/Sequence.cpp Private/CameraRig.cpp Tests/SequenceTests.cpp -o /tmp/bw-test
 /tmp/bw-test
 ```

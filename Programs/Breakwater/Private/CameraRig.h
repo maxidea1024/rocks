@@ -1,0 +1,49 @@
+#pragma once
+
+#include "Sequence.h"
+
+namespace breakwater {
+
+// 게임 스레드의 카메라 상태다. 창이나 World 참조를 갖지 않으며 복제한 상태로도 탐색할 수 있다.
+// 마지막 프레임은 카메라 컷이 아니다. 노출과 시간 필터의 이력, 문짝의 최종 위치를 유지한다.
+class CameraRig {
+public:
+    // 재생 중에만 초 단위 시간을 진행한다. 종료 시점의 시선에서 자유 비행으로 넘어간다.
+    void Advance(double deltaSeconds) noexcept;
+
+    // 북마크는 즉시 자유 비행을 허용한다. 재생을 다시 시작하려면 0초와 true를 넘긴다.
+    void Seek(double seconds, bool play = false) noexcept;
+
+    // 누적 마우스 각도(도)와 카메라 기준 이동 거리(cm)를 적용한다. 재생 중 입력은 무시한다.
+    void Fly(double yawDegrees, double pitchDegrees, double forwardCm, double rightCm,
+             double upCm) noexcept;
+
+    const Shot& View() const noexcept {
+        return view_;
+    }
+
+    bool Playing() const noexcept {
+        return playing_;
+    }
+
+    double Aperture() const noexcept {
+        return ApertureAt(seconds_);
+    }
+
+    // 컷은 실제 제출한 프레임 한 번에만 적용한다. 최소화 등으로 건너뛴 프레임은 소비하지 않는다.
+    bool Cut() const noexcept {
+        return cut_;
+    }
+
+    void Submitted() noexcept {
+        cut_ = false;
+    }
+
+private:
+    Shot view_ = CameraAt(0);
+    double seconds_ = 0;
+    bool playing_ = true;
+    bool cut_ = true;
+};
+
+} // namespace breakwater
