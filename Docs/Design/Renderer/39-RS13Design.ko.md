@@ -69,7 +69,7 @@
   - 정점은 clip 좌표 float4 + 색 UByte4Unorm(sRGB 값 그대로)이다. CPU가 view의 `translatedWorldToClip`(jitter 포함 — 장면과 같다)으로 투영한다. 카메라 상대로 먼저 빼서 double로 계산한다.
   - 1픽셀 선은 `LineList` 정점 둘이다(clip 좌표 그대로 — 근평면 자르기는 장치가 한다).
   - 두꺼운 선은 먼저 근평면(w > `SimpleElementMinClipW`)으로 자르고, 화면 공간 수직 방향으로 반 두께씩 펼친 사각형(삼각형 둘)이다. 각 꼭짓점 깊이는 그 끝점 clip z/w를 유지한다(UE와 같다).
-  - 점은 화면 정사각형(삼각형 둘)이다. w ≤ 한계면 빼다.
+  - 점은 화면 정사각형(삼각형 둘)이다. w가 하한보다 작으면 그리지 않는다.
   - 결과는 view마다 (수집, 깊이 그룹)별 선 목록·삼각형 목록이다. 정점 수 상한(`RendererDesc::maxSimpleElementVertices`, 기본 1 << 20)을 넘으면 뒤 요소를 빼고 Warning 한 번이다.
   - RS13a는 Normal만 그린다. Debug·Editor 집합은 RS13b 전까지 Normal과 같이 일반 경로로 그린다(Shipping 규칙 — 조용히 버리지 않는다).
 - **셰이더.** 엔진 타입 `SimpleElementVertex`·`SimpleElementPixel`(`/Engine/Private/Utility/SimpleElement.rsf` — 정점 입력 축 없음, 속성 구조체 직접: ATTRIBUTE0 float4 clip, ATTRIBUTE1 float4 색). PS는 sRGB → 선형으로 바꿔 장면 색에 쓴다(`SIMPLE_ELEMENT_LINEAR_OUTPUT` 퍼뮤테이션 — RS13b 합성 대상 부호화에도 쓴다). 상수·자원은 없다.
@@ -85,3 +85,8 @@
     - World 점 하나.
   - CPU 참조: 각 선의 표본 매개변수(0.2·0.4·0.6·0.8)마다 투영한 픽셀 중심의 장면 색을 본다. 선이 보여야 하면(선 깊이 ≥ 상자 깊이 또는 Foreground) 선 색(sRGB → 선형, 허용 0.01)이고, 가려지면 선 색이 아니다.
   - 두께 5 선은 선 수직 ±2 픽셀이 선 색, ±4 픽셀은 아니다.
+- **구현 기록(개정 334).**
+  - `Renderer::BuildSimpleElements`가 `BuildViews` 뒤에 view마다(capture view 제외) 정점을 만든다. 거부할 집합·packet에 없는 view는 Error 한 번, 상한 넘침은 Warning 한 번이다.
+  - pass(`UR/RendererSimpleElements.cpp`)는 하늘 뒤·안개 앞이다(UE base pass 단순 요소처럼 안개를 받는다). 정점은 한 버퍼에 그리기 순(World → Foreground Always → Foreground 시험)으로 잇고, Foreground 두 번 그리기는 같은 구간을 쓴다. 셰이더가 없으면(옛 쿠킹) Error 한 번이다.
+  - 장면 X CPU 참조의 sRGB 해석은 Core `LinearColor::FromSRGB`(정확 decode)다. 1픽셀 선은 래스터 규칙 차를 덮으려 반경 1 이웃을 본다.
+  - 결과: 형식 넷 × 두 경로에서 선 표본 20(보임 17·가림 3) 어긋남 0, 두께·점 크기 맞음.
