@@ -208,4 +208,26 @@ RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`D
 - **시험.** World `LineBatcher_BoxAndShapesMatchUe`·`LineBatcher_LifetimeBatchesAndFrames`·`DebugDraw_ChoosesBatchersAndExpires`, WorldIntegration `WorldIntegration_RenderSceneSendsDebugDraw`, Renderer `Renderer_SimpleElementTrianglesClipNearPlane`. 장면 X 삼각형(꼭짓점 (320, 0, 15)·(440, ∓70, 40) — 편집 합성의 가려진 빨간 선 표본을 덮지 않게 세로 +9..+15 픽셀)은 상자 앞 표본(무게 0.85)이 삼각형 색, 상자 안 표본(무게 0.2)은 아니다(일반·Debug·Editor, 게임 view는 없음).
 - **결과.** D3D12에서 두 경로 삼각형 앞·가림 ok, Debug·Editor 합성 triangle ok(편집 dither 3 유지), 게임 view 없음. 셰이더·backend 변경이 없어 다른 형식은 RS13c 결과(같은 파이프라인)로 갈음한다.
 
-**RS13d2(세부는 RS13d1 뒤에 덧붙인다).** `ArrowComponent`·`BillboardComponent`·`DrawFrustumComponent` 데이터·편집 수집 단순 요소(에디터 view만 — PC9a), billboard sprite는 RS13c sprite(텍스처 에셋 — 연결 `UseTexture`)다.
+#### 39.5e RS13d2 세부(개정 342)
+
+RS13d2는 둘이다: **RS13d2a** 틀(렌더 장면의 시각화 컴포넌트 목록·수집 고르기·화면 크기 배율)과 `ArrowComponent`·`DrawFrustumComponent`, **RS13d2b** `BillboardComponent`(텍스처 sprite).
+
+**근거(UE 5.8).**
+
+- 세 컴포넌트는 `UPrimitiveComponent`이고 proxy가 동적(매 프레임 다시 모음)이다. 기본 `bHiddenInGame = true`, `bUseEditorCompositing = true`, 충돌 없음이다(UE/Private/Components/ArrowComponent.cpp:231–240, DrawFrustumComponent.cpp:145–158, BillboardComponent.cpp:279–292).
+- 편집 합성은 `UseEditorCompositing(View)` = 에디터 && `bUseEditorCompositing` && 게임 view가 아님이다. 그때 편집 수집(PC9a)이고, 아니면 장면 pass다.
+- **Arrow.** 기본 색 (255, 0, 0), `ArrowSize` 1, `ArrowLength` 80, `bIsScreenSizeScaled` 거짓, `ScreenSize` 0.0025다. 메시(색 프록시 `ArrowMaterial`): 머리 원뿔 `BuildConeVerts(20°, 20°, −HeadLength, TotalLength, 32)`, 몸통 원기둥 `BuildCylinderVerts(ShaftCenter, (0,0,1), (0,1,0), (1,0,0), ShaftRadius, ShaftLength / 2, 16)`이다. 길이는 DefaultLength = ArrowSize × 80, TotalLength = ArrowSize × ArrowLength, HeadLength = DefaultLength × 0.2, ShaftRadius = DefaultLength × 0.03, ShaftLength = TotalLength − HeadLength / 2다(ArrowComponent.cpp:20–23, 62–74; PrimitiveDrawingUtils.cpp:385–470, 576–660).
+- **화면 크기 배율**(Arrow·Billboard, 원근 view만): ZoomFactor = min(투영 [0][0], [1][1]), Radius = |W(원점의 clip w)| × ScreenSize / ZoomFactor, Radius < 1이면 크기 × Radius다(ArrowComponent.cpp:122–136, BillboardComponent.cpp:131–145).
+- **DrawFrustum.** 기본 색 (255, 0, 255), 각 90°, 종횡비 1.333333, 시작 100, 끝 1000이다. 각 > 0이면 근·원 사각형 반폭 = 거리 × tan(각/2), 반높이 = 반폭/종횡비, 각 ≤ 0이면 직교(폭 = 각이 0이면 1000, 아니면 −각)이다. 모서리 12개 선(컴포넌트 변환)이다(DrawFrustumComponent.cpp:50–118). `bFrustumEnabled`가 거짓이면 그리지 않는다.
+- **Billboard.** `Sprite` 텍스처(UE 기본은 에디터 자원 S_Actor), `U`·`UL`·`V`·`VL`(텍셀, UL·VL 0이면 텍스처 크기), `OpacityMaskRefVal` 0.5, `bIsScreenSizeScaled` 거짓, `ScreenSize` 0.0025, 절대 scale이다. world 반 크기 = 최대 축 scale × 0.25 × UL(VL)이다(Actor SpriteScale 1). 색은 흰색(선택·hover 색은 에디터 몫)이다(BillboardComponent.cpp:60–110, 111–195).
+
+**결정.**
+
+- **자리.** 세 컴포넌트는 WorldIntegration `Components/`다(Billboard는 텍스처 에셋, 렌더 연결이 필요하다). 생성자 기본값은 UE와 같다(`InitializeHiddenInGame(true)` — SceneComponent 생성자 기본값 함수).
+- **렌더 장면 목록.** 컴포넌트는 Render 상태(Create/DestroySystemState(Render))에서 `RenderSceneSubsystem::AddVisualizer(handle, kind)`·`RemoveVisualizer(id)`를 부른다. kind는 Arrow·DrawFrustum·Billboard다. 렌더 장면은 `BuildSimpleElements`에서 그 목록의 보이는(`IsVisible` — 게임·Tryout World면 hiddenInGame 제외) 컴포넌트마다 단순 요소를 만든다(매 프레임 — UE 동적 proxy).
+- **수집.** World 종류가 Game·Tryout이면 Normal(장면 pass), 그 밖(Editor·Preview)이면 Editor(PC9a — 호스트가 그 view를 `editorView`로 둔다)다. 컴포넌트마다 깊이 그룹 World다. (UE `bUseEditorCompositing` 거짓인 컴포넌트는 없다 — 세 컴포넌트 기본값만 지원, 주의.)
+- **view.** 화면 크기 배율은 그 World view(연결의 view 공급 — `ViewDesc` 카메라 위치·회전·수평 시야·render 크기)로 계산한다. 그래서 `BuildSimpleElements`는 view를 받는다(view 없으면 배율 1). 직교 view는 배율이 없다.
+- **Arrow 메시.** UE 식으로 원뿔(삼각형 32)과 원기둥(뚜껑 15 × 2 + 옆 32)을 local에 만들고 컴포넌트 변환(화면 크기 배율이면 원점 기준 scale 뒤)으로 옮긴 `RenderSimpleTriangle`이다(unlit 불투명 — UE ArrowMaterial 색 프록시). `bLightAttachment`·`EditorScale`·`bTreatAsASprite`는 에디터(Strata) 몫이다(주의).
+- **DrawFrustum.** 선 12개(`RenderSimpleLine`, 두께 0)다. `Texture`는 데이터만 둔다(UE proxy도 그리지 않는다).
+- **Billboard(RS13d2b).** `Sprite`가 바뀌거나 Render 상태가 생기면 연결 `UseTexture`, 없어지면 `UnuseTexture`(옛 handle을 실은 packet이 받아들여진 뒤 — 지정 cube와 같은 규칙)다. 텍스처가 Ready일 때만 sprite를 싣는다(Failed는 Warning 한 번). UV는 U/폭·(U+UL)/폭이다. 기본 Sprite는 없음(null — Rocks 엔진 콘텐츠에 S_Actor 대응이 아직 없다, 주의)이다.
+- **시험.** WorldIntegration: 게임 World에서 기본(hiddenInGame)은 아무것도 없고, SetHiddenInGame(false)면 Normal 집합에 Arrow 삼각형 94(원뿔 꼭짓점 (TotalLength, 0, 0) — 변환 적용)·DrawFrustum 선 12(원평면 모서리 (1000, ±1000·tan45°, ±…/1.333333))이다. Editor World(BeginPlay 없음)는 hiddenInGame이어도 Editor 집합이다. 화면 크기 배율은 먼 원점에서 Radius < 1 배율, 가까우면 1이다. 제거 뒤 없다. Billboard: Fake 텍스처 Ready 뒤 sprite 하나(반 크기 0.25 × 64, UV), Ready 전·Failed는 없음. Sandbox 화면은 마지막 화면 단계(RS12 컴포넌트 데모와 함께)에서 본다.
