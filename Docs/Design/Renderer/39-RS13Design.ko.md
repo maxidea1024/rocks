@@ -98,21 +98,23 @@
   - UE는 primary upscale 앞(render 해상도)에서 합성한다. Rocks는 업스케일 뒤라 선이 출력 픽셀로 또렷하다 — 주의만.
   - 표시 대상은 sRGB 형식이라 PS가 선형 값(`SIMPLE_ELEMENT_LINEAR_OUTPUT` 1)을 쓰면 장치가 부호화해 입력 sRGB 색 그대로 표시된다. tone map·FXAA·업스케일을 거치지 않는다(39.4절 (d)).
   - 블렌드는 불투명이다(UE 디버그 합성의 직접 그리기와 같은 결과).
-- **깊이 사본(`SimpleElementDepthCopyPixel`).** 표시 크기 `D32Float` 깊이 텍스처를 만들어 출력 사각형에 전체 화면 pass로 장면 깊이(1표본 `SceneDepth` — MSAA는 resolve된 것)를 옮긴다.
+- **가림 판정 — PS가 장면 깊이를 읽는다(깊이 attachment 없음).** 표시 대상이 스왑체인이면 그래프가 백버퍼만 붙여 깊이 attachment를 둘 수 없다. 그래서 깊이 사본·깊이 시험 대신 합성 PS(`SimpleElementCompositePixel`)가 장면 깊이(1표본 `SceneDepth` — MSAA는 resolve된 것)를 읽어 조각 깊이와 비교한다.
   - 출력 픽셀 → render 픽셀은 최근접 대응이다(`viewRectMin + floor((출력 − outputRectMin) × renderSize / outputSize)`). TAA 시간 upscale은 하지 않는다 — 주의.
-  - PS는 SV_Depth를 쓴다(깊이 `Always`·쓰기).
+  - World: 조각 깊이 ≥ 장면 깊이(reversed Z)면 보인다. 아니면 PC9b는 discard, PC9a는 가림 표시(아래)다. Foreground는 판정하지 않는다.
+  - 상수는 그리기마다 root constant(`SimpleElementCompositeConstants` — 출력·render 사각형, 깊이 판정·가림 표시 여부)다.
+  - UE와 다른 점(주의만): 선끼리 깊이 쓰기가 없어 겹친 선의 앞뒤는 그리기 순서다(UE 디버그 합성도 World 선은 깊이를 쓰지 않는다).
 - **정점.** 합성 수집(Debug·Editor)은 출력 크기 기준으로 만든다(두께·점 크기가 출력 픽셀). Normal은 render 크기 그대로다. `BuildSimpleElementVertices`가 픽셀 크기와 수집 mask를 받는다.
 - **PC9b(디버그 그리기 빌드).**
-  - 컴파일 정의 `ROCKS_RENDER_DEBUG_DRAWING`(Shipping이 아닌 구성 또는 에디터 데이터 빌드 1, 아니면 0 — Renderer 모듈 빌드 설정)이다.
-  - 1이면 Debug 수집을 PC9b로 그린다: World는 깊이 사본에 GreaterEqual(쓰기 없음), Foreground는 `Always`.
+  - `ROCKS_RENDER_DEBUG_DRAWING` = `!ROCKS_BUILD_RELEASE || ROCKS_WITH_EDITOR`(Core `Base/Compiler.h` 구성 매크로 — UE `UE_ENABLE_DEBUG_DRAWING`과 같은 식)이다.
+  - 1이면 Debug 수집을 PC9b로 그린다: World는 장면 깊이 판정, Foreground는 판정 없음.
   - 0이면 Debug 수집은 Normal과 같이 일반 경로다(UE Shipping과 같다 — 39.2절).
 - **PC9a(에디터 view).** `ViewDesc::editorView`가 참이면 Editor 수집을 PC9b와 같이 그리되, World는 두 번 그린다.
-  - 보이는 부분: GreaterEqual, 원래 색.
-  - 가려진 부분: Less, `SIMPLE_ELEMENT_OCCLUDED` 퍼뮤테이션 — 색 × 0.5, 2×2 체커의 한 칸 걸러 discard. UE 합성 셰이더의 가림 dither와 같은 뜻이다.
+  - 보이는 조각은 원래 색이다.
+  - 가려진 조각은 색 × 0.5(선형)이고 2×2 체커의 한 칸 걸러 discard한다. UE 합성 셰이더의 가림 dither와 같은 뜻이다.
   - `editorView`가 거짓이면 Editor 수집은 그리지 않고 PC9a pass가 frame graph에 없다(39.4절 (c)). UE도 게임 view에서 편집 primitive를 합성하지 않는다.
   - 순서: PC9a → PC9b(UE 순서).
-- **셰이더 퍼뮤테이션.** PS 차원 둘(LINEAR_OUTPUT, OCCLUDED — 넷 중 쓰는 것만)과 깊이 사본 PS(퍼뮤테이션 없음)다.
-- **진단.** `RendererGpu::LastFrameCompositePasses()`(PC9a·PC9b·깊이 사본 pass 수 — 시험용)다.
+- **셰이더.** 합성 PS `SimpleElementCompositePixel`(퍼뮤테이션 없음 — 깊이 판정·가림 표시는 상수, 출력은 선형)이고 VS는 RS13a `SimpleElementVertex`다.
+- **진단.** `RendererGpu::LastFrameEditorCompositePasses()`·`LastFrameDebugCompositePasses()`(마지막 장면 기록의 PC9a·PC9b pass 수 — 시험용)다.
 - **시험(장면 X 확장, 형식 넷).**
   - (b) 같은 선 집합을 Debug 수집으로 그린 run: 표시 대상 readback에서 선 표본의 보임·가림 판정이 Normal run의 장면 색 판정과 같다.
   - (d) Debug run의 보이는 선 픽셀이 입력 sRGB 바이트와 같다(채널 ±1). Normal run의 같은 선 픽셀은 tone map을 받아 다르다.
