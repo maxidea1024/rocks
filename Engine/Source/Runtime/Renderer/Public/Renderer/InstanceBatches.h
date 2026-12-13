@@ -87,7 +87,8 @@ AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
                          Array<uint32>* candidates = nullptr) noexcept;
 
 // velocity를 그릴 만큼 움직였는가다(현재·이전 local→world 행렬 성분 차의 최댓값 > 1e-4 — UE
-// VelocityRendering.cpp:899–915, Renderer 22.9절). movingOnly 묶음이 이 행만 넣는다.
+// VelocityRendering.cpp:899–915, Renderer 22.9절). 이번 프레임에 pose가 바뀐 skinned 행도
+// 움직인다(RenderScene::IsSkinMoving — 38.5b절 RS12b). movingOnly 묶음이 이 행만 넣는다.
 ROCKS_RENDERER_API bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept;
 
 // IsInstanceMoving의 허용 오차다.

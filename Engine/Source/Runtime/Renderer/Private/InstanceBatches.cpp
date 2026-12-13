@@ -71,6 +71,11 @@ bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
 } // namespace
 
 bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept {
+    // 이번 프레임에 pose가 바뀐 skinned 행도 움직인다(38.5b절 RS12b).
+    if (scene.IsSkinMoving(row)) {
+        return true;
+    }
+
     const Mat4d& current = scene.LocalToWorld(row);
     const Mat4d& previous = scene.PreviousLocalToWorld(row);
     for (int index = 0; index < 16; ++index) {

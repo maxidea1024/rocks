@@ -182,6 +182,13 @@ TEST(PathTracing_RendererInvalidationAndUnsupportedViews) {
     CHECK(renderer.UnsupportedViewCount() == 4);
     (void)logs.Pump();
     CHECK(capture.errors == 1);
+    // skinned pose 목록도 장면을 바꾼다(38.5b절 RS12b — 없는 인스턴스면 장면이 거부하고 Error).
+    const render::RenderSkinBone bone;
+    const render::RenderSkinPose poses[] = {{render::RenderInstanceId{SlotHandle{0, 1}},
+                                             Span<const render::RenderSkinBone>(&bone, 1), false}};
+    packet.changes.skinPoses = Span<const render::RenderSkinPose>(poses, 1);
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    CHECK(renderer.PathTracingInvalidation() == 2);
 }
 
 } // namespace path_tracing_tests_file

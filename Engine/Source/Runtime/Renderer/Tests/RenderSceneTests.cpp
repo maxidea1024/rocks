@@ -10,6 +10,7 @@
 #include <RenderData/RenderIdAllocator.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/RenderMeshTable.h>
+#include <Renderer/InstanceBatches.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/SkinRecords.h>
@@ -25,6 +26,7 @@ using namespace rocks;
 
 namespace render_scene_tests_file {
 
+using render::BuildSkinRecords;
 using render::RenderBufferRef;
 using render::Renderer;
 using render::RendererFramePacket;
@@ -32,21 +34,20 @@ using render::RenderIdAllocator;
 using render::RenderInstanceAdd;
 using render::RenderInstanceFlagsUpdate;
 using render::RenderInstanceId;
+using render::RenderInstanceKind;
 using render::RenderInstanceTransform;
 using render::RenderMeshAdd;
+using render::RenderMeshBoneIndicesLocation;
+using render::RenderMeshBoneWeightsLocation;
 using render::RenderMeshDesc;
 using render::RenderMeshId;
+using render::RenderMeshInfluencesLow;
 using render::RenderMeshSection;
 using render::RenderScene;
 using render::RenderSceneId;
-using render::RenderVertexStreamDesc;
-using render::BuildSkinRecords;
-using render::RenderInstanceKind;
-using render::RenderMeshBoneIndicesLocation;
-using render::RenderMeshBoneWeightsLocation;
-using render::RenderMeshInfluencesLow;
 using render::RenderSkinBone;
 using render::RenderSkinPose;
+using render::RenderVertexStreamDesc;
 using render::SkinNoMorph;
 using render::SkinRecordBoneElements;
 using render::SkinRecordElementFloats;
@@ -458,24 +459,33 @@ TEST(RenderScene_SkinnedPosesAndRecords) {
         return renderer.ApplyFrame(packet, renderer.FrameNumber() + 1).IsOk();
     };
 
-    // 첫 pose: 이전 = 새 값(velocity 0).
+    // pose가 없는 skinned 행은 움직이지 않는다(38.5b절 RS12b).
+    CHECK(!scene->IsSkinMoving(0) && !render::IsInstanceMoving(*scene, 0));
+    // 첫 pose: 이전 = 새 값(velocity 0 — 움직이지 않음).
     REQUIRE(applyPose(poseA, false));
     CHECK(scene->SkinBones(0)[1].columns[0][3] == 2.0f);
     CHECK(scene->PreviousSkinBones(0, scene->LastFrame())[1].columns[0][3] == 2.0f);
-    // 둘째 pose: 이전 = 직전 현재.
+    CHECK(!scene->IsSkinMoving(0) && !render::IsInstanceMoving(*scene, 0));
+    // 둘째 pose: 이전 = 직전 현재(움직임 — velocity pass가 그린다).
     REQUIRE(applyPose(poseB, false));
     CHECK(scene->SkinBones(0)[0].columns[0][3] == 3.0f);
     CHECK(scene->PreviousSkinBones(0, scene->LastFrame())[0].columns[0][3] == 1.0f);
+    CHECK(scene->IsSkinMoving(0) && render::IsInstanceMoving(*scene, 0));
+    // 같은 값을 다시 보내면 이전 = 현재라 움직이지 않는다.
+    REQUIRE(applyPose(poseB, false));
+    CHECK(!scene->IsSkinMoving(0) && !render::IsInstanceMoving(*scene, 0));
     // 갱신 없는 프레임: 이전 = 현재.
     REQUIRE(renderer.ApplyFrame(Packet(SceneA), renderer.FrameNumber() + 1));
     CHECK(scene->PreviousSkinBones(0, scene->LastFrame())[0].columns[0][3] == 3.0f);
+    CHECK(!scene->IsSkinMoving(0) && !render::IsInstanceMoving(*scene, 0));
     // 본 수가 다른 pose는 거부한다(현재는 그대로).
     REQUIRE(applyPose(threeBones, false));
     CHECK(scene->ContractViolations() == 3);
     CHECK(scene->SkinBones(0)[0].columns[0][3] == 3.0f);
-    // teleport: 이전 = 새 값.
+    // teleport: 이전 = 새 값(움직이지 않음).
     REQUIRE(applyPose(poseC, true));
     CHECK(scene->PreviousSkinBones(0, scene->LastFrame())[1].columns[0][3] == 6.0f);
+    CHECK(!scene->IsSkinMoving(0) && !render::IsInstanceMoving(*scene, 0));
 
     // 레코드: 행 0 머리 원소 0, 현재 본 첫 원소 1, 이전 본 첫 원소 1 + 2 × 3 = 7, 본 2, morph 없음.
     Array<float> data(allocator);

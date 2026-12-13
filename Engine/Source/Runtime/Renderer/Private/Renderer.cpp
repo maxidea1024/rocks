@@ -19,6 +19,7 @@ namespace {
 
 // packet이 장면을 바꾸는가다(PathTracing 장면 무효화 — 35.2절 RS11b, UE
 // InvalidatePathTracedOutput을 부르는 변경들). 로드 대기 수만 있는 packet은 바꾸지 않는다.
+// skinned pose도 장면을 바꾼다(38.5b절 RS12b — UE는 skinned 컴포넌트 bounds·morph 갱신).
 bool HasSceneChanges(const SceneChangeList& changes) noexcept {
     return !changes.subsurfaceProfileAdds.IsEmpty() ||
            !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.materialAdds.IsEmpty() ||
@@ -32,8 +33,8 @@ bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            !changes.reflectionCaptureAdds.IsEmpty() ||
            !changes.reflectionCaptureUpdates.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
            !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
-           changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
-           !changes.engineDefaultMaterial.IsNull();
+           !changes.skinPoses.IsEmpty() || changes.skyLightChanged || changes.fogChanged ||
+           changes.skyAtmosphereChanged || !changes.engineDefaultMaterial.IsNull();
 }
 
 } // namespace

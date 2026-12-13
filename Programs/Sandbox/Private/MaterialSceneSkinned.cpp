@@ -2,6 +2,10 @@
 
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector4.h>
+#include <Renderer/RendererGpu.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -35,6 +39,12 @@ constexpr rocks::uint32 SkinnedSceneMinMoved = 300;
 constexpr double SkinnedSceneMovedDepth = 1.0e-4;
 constexpr rocks::uint32 SkinnedSceneTenBitMax = 1023;
 constexpr rocks::uint32 SkinnedSceneTenBits = 10;
+// velocity 비교 허용 오차(viewport UV — 렌더러 self-test 장면 C와 같다)와 움직인 기둥 픽셀
+// 하한이다.
+constexpr double SkinnedSceneVelocityTolerance = 1.0e-3;
+constexpr rocks::uint32 SkinnedSceneMinVelocityPixels = 300;
+// 광선·삼각형 교차의 평행 판정 문턱이다.
+constexpr double SkinnedSceneRayParallel = 1.0e-12;
 
 // 행 벡터(p·M) affine이다: 선형 3×3(행 0–2)과 이동(행 3).
 struct SkinnedAffine {
@@ -135,6 +145,45 @@ rocks::uint32 TenBitAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize pix
     rocks::uint32 packed = 0;
     memcpy(&packed, bytes.Data() + pixel * sizeof(rocks::uint32), sizeof(packed));
     return (packed >> (channel * SkinnedSceneTenBits)) & SkinnedSceneTenBitMax;
+}
+
+// translated world 점의 viewport UV다(y 아래 방향, w 아래 한계 — VelocityEncoding.rsh와 같은 식).
+rocks::Vec2d ViewportUv(const rocks::Mat4d& translatedWorldToClip,
+                        const rocks::Vec3d& point) noexcept {
+    const rocks::Vec4d clip =
+        translatedWorldToClip.TransformVector4(rocks::Vec4d(point.x, point.y, point.z, 1.0));
+    const double w =
+        rocks::math::Max(clip.w, static_cast<double>(rocks::render::RendererVelocityMinClipW));
+    return rocks::Vec2d(clip.x / w * 0.5 + 0.5, clip.y / w * -0.5 + 0.5);
+}
+
+// 광선·삼각형 교차(Moller-Trumbore, 양면)다. 맞으면 t > 0과 무게중심 (1 - u - v, u, v)를 준다.
+bool IntersectTriangle(const rocks::Vec3d& origin, const rocks::Vec3d& direction,
+                       const rocks::Vec3d& v0, const rocks::Vec3d& v1, const rocks::Vec3d& v2,
+                       double& t, double& u, double& v) noexcept {
+    const rocks::Vec3d e1 = v1 - v0;
+    const rocks::Vec3d e2 = v2 - v0;
+    const rocks::Vec3d p = Cross(direction, e2);
+    const double det = Dot(e1, p);
+    if (rocks::math::Abs(det) < SkinnedSceneRayParallel) {
+        return false;
+    }
+
+    const double inverse = 1.0 / det;
+    const rocks::Vec3d s = origin - v0;
+    u = Dot(s, p) * inverse;
+    if (u < 0.0 || u > 1.0) {
+        return false;
+    }
+
+    const rocks::Vec3d q = Cross(s, e1);
+    v = Dot(direction, q) * inverse;
+    if (v < 0.0 || u + v > 1.0) {
+        return false;
+    }
+
+    t = Dot(e2, q) * inverse;
+    return t > 0.0;
 }
 
 } // namespace
@@ -239,10 +288,12 @@ bool BuildSkinnedSceneGeometry(rocks::uint32 influences, double frontSign,
     return true;
 }
 
-void SkinnedScenePose(rocks::render::RenderSkinBone (&bones)[SkinnedSceneBones]) noexcept {
-    const SkinnedAffine bone1 = AffineRotateX(SkinnedSceneAngle1Degrees, SkinnedScenePivot1);
-    SkinnedAffine local2 = AffineRotateX(SkinnedSceneAngle2Degrees, SkinnedScenePivot2);
-    local2.m[3][1] += SkinnedSceneBone2ShiftY;
+void SkinnedScenePose(double fraction,
+                      rocks::render::RenderSkinBone (&bones)[SkinnedSceneBones]) noexcept {
+    const SkinnedAffine bone1 =
+        AffineRotateX(SkinnedSceneAngle1Degrees * fraction, SkinnedScenePivot1);
+    SkinnedAffine local2 = AffineRotateX(SkinnedSceneAngle2Degrees * fraction, SkinnedScenePivot2);
+    local2.m[3][1] += SkinnedSceneBone2ShiftY * fraction;
     bones[0] = BoneOf(AffineIdentity());
     bones[1] = BoneOf(bone1);
     bones[2] = BoneOf(AffineThen(local2, bone1));
@@ -353,6 +404,169 @@ void CheckSkinnedScene(const char* label, const SkinnedSceneReadback& gpu,
               "scene W covers the skinned column and its bones move it");
         check(depthMismatch <= limit && colorMismatch <= limit && normalMismatch <= limit,
               "scene W GPU skinning matches the CPU skinned mesh");
+    }
+}
+
+void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
+                          rocks::uint32 influences, double frontSign,
+                          const rocks::Vec3d& columnOrigin, bool moving,
+                          rocks::Allocator& allocator, SkinnedSceneCheck check) noexcept {
+    check(run.present, "scene W velocity run reads back");
+    if (!run.present) {
+        return;
+    }
+
+    SkinnedSceneGeometry geometry(allocator);
+    rocks::Array<rocks::Vec3d> current(allocator);
+    rocks::Array<rocks::Vec3d> previous(allocator);
+    rocks::Array<rocks::uint8> column(allocator);
+    const rocks::usize pixels = static_cast<rocks::usize>(run.size.x) * run.size.y;
+    const bool built = BuildSkinnedSceneGeometry(influences, frontSign, geometry) &&
+                       current.TryResize(geometry.vertices.Size()) &&
+                       previous.TryResize(geometry.vertices.Size()) && column.TryResize(pixels);
+    check(built, "scene W velocity reference allocates");
+    if (!built) {
+        return;
+    }
+
+    rocks::render::RenderSkinBone pose[SkinnedSceneBones];
+    rocks::render::RenderSkinBone before[SkinnedSceneBones];
+    SkinnedScenePose(1.0, pose);
+    SkinnedScenePose(SkinnedScenePreviousFraction, before);
+    for (rocks::usize index = 0; index < geometry.vertices.Size(); ++index) {
+        rocks::Vec3d normal;
+        rocks::Vec3d tangent;
+        SkinSkinnedSceneVertex(geometry.vertices[index], pose, current[index], normal, tangent);
+        SkinSkinnedSceneVertex(geometry.vertices[index], before, previous[index], normal, tangent);
+    }
+
+    const char* const names[2] = {"Forward+", "Deferred"};
+    const double limit = rocks::render::RendererVelocityMaxMagnitude;
+    const double marker = rocks::render::RendererVelocityNotWrittenMarker;
+    for (rocks::uint32 path = 0; path < 2; ++path) {
+        const rocks::render::RenderView& view = path == 0 ? run.forwardView : run.deferredView;
+        const rocks::Array<rocks::uint8>& velocity =
+            path == 0 ? run.forwardVelocity : run.deferredVelocity;
+        // 기둥 local로 옮긴 카메라 상대 원점이다(translated world + 카메라 − 기둥 위치).
+        const rocks::Vec3d toLocal = view.cameraLocation - columnOrigin;
+        rocks::uint32 columnPixels = 0;
+        rocks::uint32 compared = 0;
+        rocks::uint32 mismatches = 0;
+        double largest = 0.0;
+        // 기둥 맞음 여부와 그 픽셀의 기대 velocity다(첫 걸음에 모두 구한다).
+        rocks::Array<rocks::Vec2d> expected(allocator);
+        if (!expected.TryResize(pixels)) {
+            check(false, "scene W velocity reference allocates");
+            return;
+        }
+
+        for (rocks::int32 y = 0; y < run.size.y; ++y) {
+            for (rocks::int32 x = 0; x < run.size.x; ++x) {
+                const rocks::usize pixel = static_cast<rocks::usize>(y) * run.size.x + x;
+                const double ndcX = (x + 0.5) / view.renderSize.x * 2.0 - 1.0;
+                const double ndcY = 1.0 - (y + 0.5) / view.renderSize.y * 2.0;
+                const rocks::Vec4d nearClip =
+                    view.clipToView.TransformVector4(rocks::Vec4d(ndcX, ndcY, 1.0, 1.0));
+                const rocks::Vec4d midClip =
+                    view.clipToView.TransformVector4(rocks::Vec4d(ndcX, ndcY, 0.5, 1.0));
+                const rocks::Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w,
+                                            nearClip.z / nearClip.w);
+                const rocks::Vec3d midView(midClip.x / midClip.w, midClip.y / midClip.w,
+                                           midClip.z / midClip.w);
+                const rocks::Vec3d origin = view.viewToTranslatedWorld.TransformPoint(nearView);
+                const rocks::Vec3d direction =
+                    view.viewToTranslatedWorld.TransformVector(midView - nearView);
+                const rocks::Vec3d localOrigin = origin + toLocal;
+                double bestT = 1.0e300;
+                double bestU = 0.0;
+                double bestV = 0.0;
+                rocks::usize bestTriangle = geometry.indices.Size();
+                for (rocks::usize index = 0; index + 2 < geometry.indices.Size(); index += 3) {
+                    double hitT = 0.0;
+                    double hitU = 0.0;
+                    double hitV = 0.0;
+                    if (IntersectTriangle(localOrigin, direction, current[geometry.indices[index]],
+                                          current[geometry.indices[index + 1]],
+                                          current[geometry.indices[index + 2]], hitT, hitU, hitV) &&
+                        hitT < bestT) {
+                        bestT = hitT;
+                        bestU = hitU;
+                        bestV = hitV;
+                        bestTriangle = index;
+                    }
+                }
+
+                column[pixel] = bestTriangle < geometry.indices.Size() ? 1u : 0u;
+                expected[pixel] = rocks::Vec2d(marker, 0.0);
+                if (column[pixel] == 0 || !moving) {
+                    continue;
+                }
+
+                const double w0 = 1.0 - bestU - bestV;
+                const rocks::Vec3d beforeLocal =
+                    previous[geometry.indices[bestTriangle]] * w0 +
+                    previous[geometry.indices[bestTriangle + 1]] * bestU +
+                    previous[geometry.indices[bestTriangle + 2]] * bestV;
+                const rocks::Vec3d hit = origin + direction * bestT;
+                const rocks::Vec2d delta =
+                    ViewportUv(view.translatedWorldToClip, beforeLocal - toLocal) -
+                    ViewportUv(view.translatedWorldToClip, hit);
+                expected[pixel] = rocks::Vec2d(rocks::math::Clamp(delta.x, -limit, limit),
+                                               rocks::math::Clamp(delta.y, -limit, limit));
+            }
+        }
+
+        for (rocks::int32 y = 1; y + 1 < run.size.y; ++y) {
+            for (rocks::int32 x = 1; x + 1 < run.size.x; ++x) {
+                const rocks::usize pixel = static_cast<rocks::usize>(y) * run.size.x + x;
+                bool interior = true;
+                for (rocks::int32 dy = -1; dy <= 1; ++dy) {
+                    for (rocks::int32 dx = -1; dx <= 1; ++dx) {
+                        interior =
+                            interior &&
+                            column[static_cast<rocks::usize>(y + dy) * run.size.x + x + dx] ==
+                                column[pixel];
+                    }
+                }
+
+                if (!interior) {
+                    continue;
+                }
+
+                ++compared;
+                columnPixels += column[pixel];
+                const double gx = HalfAt(velocity, pixel * 2);
+                const double gy = HalfAt(velocity, pixel * 2 + 1);
+                const rocks::Vec2d want = expected[pixel];
+                bool same = false;
+                if (want.x == marker) {
+                    same = gx == marker && gy == 0.0;
+                } else {
+                    const double error = rocks::math::Max(rocks::math::Abs(gx - want.x),
+                                                          rocks::math::Abs(gy - want.y));
+                    largest = rocks::math::Max(largest, error);
+                    same = error <= SkinnedSceneVelocityTolerance;
+                }
+
+                if (!same) {
+                    if (mismatches < 4) {
+                        printf("    scene W %s %s (%d, %d): velocity (%.6f, %.6f), expected "
+                               "(%.6f, %.6f)\n",
+                               label, names[path], x, y, gx, gy, want.x, want.y);
+                    }
+
+                    ++mismatches;
+                }
+            }
+        }
+
+        printf("    scene W %s %s velocity: compared %u, column %u, mismatches %u (largest %.6f)\n",
+               label, names[path], compared, columnPixels, mismatches, largest);
+        check(columnPixels >= SkinnedSceneMinVelocityPixels,
+              "scene W velocity run covers the skinned column");
+        check(mismatches <= static_cast<rocks::uint32>(columnPixels * SkinnedSceneMismatchFraction),
+              moving ? "scene W skinned velocity matches the CPU previous-pose projection"
+                     : "scene W skinned velocity is not written when the pose does not move");
     }
 }
 

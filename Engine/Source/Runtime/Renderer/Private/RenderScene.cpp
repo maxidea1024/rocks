@@ -482,6 +482,30 @@ bool RenderScene::IsAlive(RenderInstanceId id) const noexcept {
            generation_[id.slot.index] == id.slot.generation;
 }
 
+bool RenderScene::IsSkinMoving(uint32 row) const noexcept {
+    if (kind_[row] != RenderInstanceKind::SkinnedMesh) {
+        return false;
+    }
+
+    const RowSkin& skin = skins_[row];
+    if (skin.poseFrame != lastFrame_ || skin.previous.Size() != skin.current.Size()) {
+        return false;
+    }
+
+    for (usize bone = 0; bone < skin.current.Size(); ++bone) {
+        for (usize column = 0; column < 3; ++column) {
+            for (usize component = 0; component < 4; ++component) {
+                if (skin.current[bone].columns[column][component] !=
+                    skin.previous[bone].columns[column][component]) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
 bool RenderScene::CheckLive(RenderInstanceId id, const char* command) noexcept {
     if (IsAlive(id)) {
         return true;

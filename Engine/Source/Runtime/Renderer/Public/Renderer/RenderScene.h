@@ -126,6 +126,10 @@ public:
         return skin.poseFrame == frame ? skin.previous.View() : skin.current.View();
     }
 
+    // skinned 행의 pose가 이번 프레임(LastFrame)에 바뀌었는가다(38.5b절 RS12b — 이전 본과 현재 본이
+    // 한 값이라도 다름). 첫 pose·teleport·pose 없는 프레임은 거짓이다. 정적 행은 거짓이다.
+    bool IsSkinMoving(uint32 row) const noexcept;
+
     RenderMeshId Mesh(uint32 row) const noexcept {
         return mesh_[row];
     }

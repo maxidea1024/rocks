@@ -5,6 +5,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/RenderView.h>
 
 // 장면 W(skinned 메시 — Docs/Design/Renderer 38.5a절 RS12a)다. 세로 기둥(local z 0–120 cm, 단면 40
 // cm, 6 마디) 하나를 본 셋(마디 중심 z 20·60·100)으로 skin한다. 같은 pose를 GPU
@@ -19,12 +20,21 @@ inline constexpr double SkinnedSceneHeight = 120.0;
 inline constexpr double SkinnedSceneHalfWidth = 20.0;
 
 // run 종류다: GPU skinning(pose), CPU skinning 정적 메시(같은 pose), GPU skinning(pose 없음 —
-// bind).
+// bind). velocity run 셋(38.5b절 RS12b)은 첫 프레임에 이전 pose(SkinnedScenePreviousFraction)를
+// 보내고 내보내는 프레임의 pose가 다르다: PoseChange는 결정 pose(움직임), PoseTeleport는 결정
+// pose teleport(움직이지 않음), PoseHeld는 한 프레임 앞에 결정 pose를 보내고 내보내는 프레임에는
+// 보내지 않는다(움직이지 않음).
 enum class SkinnedSceneMode : rocks::uint8 {
     GpuPosed,
     CpuPosed,
-    GpuBind
+    GpuBind,
+    GpuPoseChange,
+    GpuPoseTeleport,
+    GpuPoseHeld
 };
+
+// velocity run 이전 pose의 결정 pose 대비 비율(각도·이동)이다.
+inline constexpr double SkinnedScenePreviousFraction = 0.5;
 
 // 기둥 정점(bind)이다. 영향은 칸 8개(영향 4개 메시는 앞 4칸만 쓴다), 가중치는 byte(합 255)다.
 struct SkinnedSceneVertex {
@@ -53,8 +63,9 @@ bool BuildSkinnedSceneGeometry(rocks::uint32 influences, double frontSign,
                                SkinnedSceneGeometry& out) noexcept;
 
 // 시험 pose의 skinning 행렬이다(본 0 단위, 본 1 z 40 축 X 25°, 본 2 그 위에 z 80 축 X 30° + y 5
-// cm).
-void SkinnedScenePose(rocks::render::RenderSkinBone (&bones)[SkinnedSceneBones]) noexcept;
+// cm). fraction은 각도·이동 비율이다(1이 결정 pose).
+void SkinnedScenePose(double fraction,
+                      rocks::render::RenderSkinBone (&bones)[SkinnedSceneBones]) noexcept;
 
 // CPU skinning이다(행렬은 float 값 그대로 double로 — GPU와 같은 입력). 법선·tangent는 정규화한다(UE
 // SkinTangents).
@@ -63,11 +74,13 @@ void SkinSkinnedSceneVertex(const SkinnedSceneVertex& vertex,
                             rocks::Vec3d& position, rocks::Vec3d& normal,
                             rocks::Vec3d& tangent) noexcept;
 
-// run readback이다(장면 색 RGBA16Float, 깊이 float, GBuffer A RGB10A2).
+// run readback이다(장면 색 RGBA16Float, 깊이 float, GBuffer A RGB10A2, velocity RG16Float). view는
+// 내보낸 프레임의 렌더러 view다(카메라가 고정이라 이전 view와 같다).
 struct SkinnedSceneReadback {
     explicit SkinnedSceneReadback(rocks::Allocator& allocator) noexcept
         : forwardColor(allocator), deferredColor(allocator), forwardDepth(allocator),
-          deferredDepth(allocator), gbufferA(allocator) {
+          deferredDepth(allocator), gbufferA(allocator), forwardVelocity(allocator),
+          deferredVelocity(allocator) {
     }
 
     bool present = false;
@@ -77,6 +90,10 @@ struct SkinnedSceneReadback {
     rocks::Array<rocks::uint8> forwardDepth;
     rocks::Array<rocks::uint8> deferredDepth;
     rocks::Array<rocks::uint8> gbufferA;
+    rocks::Array<rocks::uint8> forwardVelocity;
+    rocks::Array<rocks::uint8> deferredVelocity;
+    rocks::render::RenderView forwardView;
+    rocks::render::RenderView deferredView;
 };
 
 using SkinnedSceneCheck = void (*)(bool, const char*) noexcept;
@@ -86,5 +103,15 @@ using SkinnedSceneCheck = void (*)(bool, const char*) noexcept;
 void CheckSkinnedScene(const char* label, const SkinnedSceneReadback& gpu,
                        const SkinnedSceneReadback& cpu, const SkinnedSceneReadback& bind,
                        SkinnedSceneCheck check) noexcept;
+
+// velocity run을 CPU 참조와 대조한다(38.5b절 RS12b). 픽셀 중심 광선을 결정 pose로 CPU skin한
+// 기둥 삼각형에 쏘아 맞은 삼각형·world 무게중심으로 이전 pose skin 정점을 보간한 점의 UV − 맞은
+// 점의 UV가 참조다(moving이 거짓이면 표지). 기둥이 아닌 픽셀은 표지다. 경계(이웃 8 픽셀의 기둥
+// 여부가 다름)는 뺀다. columnOrigin은 기둥 인스턴스 위치(world)다. 오류: 기하 할당 실패면 check
+// 실패.
+void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
+                          rocks::uint32 influences, double frontSign,
+                          const rocks::Vec3d& columnOrigin, bool moving,
+                          rocks::Allocator& allocator, SkinnedSceneCheck check) noexcept;
 
 } // namespace sandbox

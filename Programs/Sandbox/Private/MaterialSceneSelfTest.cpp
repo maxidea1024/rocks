@@ -4896,12 +4896,13 @@ void ReferenceNoiseUv(const render::RenderView& view, Array<double>& out) noexce
 bool ReadExported(graphics::Device& device, render::RenderHandleTable& handles,
                   render::RenderHandle handle, usize bytes, Array<uint8>& out) noexcept;
 
-constexpr uint64 SkinnedSceneExportFrame = FirstFrame + 1;
+// 세 프레임이다(velocity run의 pose 유지는 가운데 프레임에 결정 pose를 보낸다 — 38.5b절).
+constexpr uint64 SkinnedSceneExportFrame = FirstFrame + 2;
 constexpr render::RenderSceneId SkinnedSceneId{12, 1, 0};
 constexpr uint32 SkinnedSceneForwardView = 0;
 constexpr uint32 SkinnedSceneDeferredView = 1;
 constexpr uint32 SkinnedSceneViewCount = 2;
-constexpr uint32 SkinnedSceneExports = 5;
+constexpr uint32 SkinnedSceneExports = 7;
 // 기둥·바닥 자리(cm)와 바닥 배율이다.
 constexpr double SkinnedSceneColumnX = 400.0;
 constexpr double SkinnedSceneFloorZ = -60.0;
@@ -4921,7 +4922,9 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     }
 
     render::RenderSkinBone pose[SkinnedSceneBones];
-    SkinnedScenePose(pose);
+    render::RenderSkinBone previousPose[SkinnedSceneBones];
+    SkinnedScenePose(1.0, pose);
+    SkinnedScenePose(SkinnedScenePreviousFraction, previousPose);
     // 정점 stream: 위치, 기저(tangent·법선 Byte4Snorm — 한 버퍼), UV, 영향 번호·가중치(영향 8개면
     // 두 벌이 한 버퍼 — stride 8)다. CPU skinning run은 위치·기저를 CPU로 skin하고 영향이 없다.
     const bool skinned = mode != SkinnedSceneMode::CpuPosed;
@@ -5109,6 +5112,15 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     light.desc.color = Vec3d(2.0, 1.9, 1.7);
     const render::RenderSkinPose poses[] = {
         {instanceAdds[0].id, Span<const render::RenderSkinBone>(pose, SkinnedSceneBones), true}};
+    // velocity run의 이전 pose(첫 프레임 — teleport)와 결정 pose(teleport 아님)다(38.5b절 RS12b).
+    const render::RenderSkinPose previousPoses[] = {
+        {instanceAdds[0].id, Span<const render::RenderSkinBone>(previousPose, SkinnedSceneBones),
+         true}};
+    const render::RenderSkinPose movedPoses[] = {
+        {instanceAdds[0].id, Span<const render::RenderSkinBone>(pose, SkinnedSceneBones), false}};
+    const bool velocityRun = mode == SkinnedSceneMode::GpuPoseChange ||
+                             mode == SkinnedSceneMode::GpuPoseTeleport ||
+                             mode == SkinnedSceneMode::GpuPoseHeld;
     render::ViewDesc views[SkinnedSceneViewCount];
     render::ViewDesc& forward = views[SkinnedSceneForwardView];
     forward.id = render::ViewId{SlotHandle{SkinnedSceneForwardView, 1}};
@@ -5134,7 +5146,21 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
             if (mode == SkinnedSceneMode::GpuPosed) {
                 packet.changes.skinPoses = Span<const render::RenderSkinPose>(poses, 1);
+            } else if (velocityRun) {
+                packet.changes.skinPoses = Span<const render::RenderSkinPose>(previousPoses, 1);
             }
+        }
+
+        if (frame == SkinnedSceneExportFrame - 1 && mode == SkinnedSceneMode::GpuPoseHeld) {
+            packet.changes.skinPoses = Span<const render::RenderSkinPose>(movedPoses, 1);
+        }
+
+        if (frame == SkinnedSceneExportFrame && mode == SkinnedSceneMode::GpuPoseChange) {
+            packet.changes.skinPoses = Span<const render::RenderSkinPose>(movedPoses, 1);
+        }
+
+        if (frame == SkinnedSceneExportFrame && mode == SkinnedSceneMode::GpuPoseTeleport) {
+            packet.changes.skinPoses = Span<const render::RenderSkinPose>(poses, 1);
         }
 
         render::RenderGraphDesc graphDesc;
@@ -5167,7 +5193,10 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
                 const render::RendererSceneOutput& deferredOut = outputs[SkinnedSceneDeferredView];
                 const render::GraphTexture textures[SkinnedSceneExports] = {
                     forwardOut.sceneColor, deferredOut.sceneColor, forwardOut.depth,
-                    deferredOut.depth, deferredOut.gbufferA};
+                    deferredOut.depth,     deferredOut.gbufferA,   forwardOut.velocity,
+                    deferredOut.velocity};
+                out.forwardView = renderer.Views()[SkinnedSceneForwardView].view;
+                out.deferredView = renderer.Views()[SkinnedSceneDeferredView].view;
                 for (uint32 index = 0; ok && index < SkinnedSceneExports; ++index) {
                     auto handle =
                         textures[index].IsNull()
@@ -5194,11 +5223,12 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         Check(device.WaitIdle().IsOk(), "the device finishes the scene W frame");
         if (ok && frame == SkinnedSceneExportFrame) {
             const usize pixels = static_cast<usize>(out.size.x) * out.size.y;
-            Array<uint8>* targets[SkinnedSceneExports] = {&out.forwardColor, &out.deferredColor,
-                                                          &out.forwardDepth, &out.deferredDepth,
-                                                          &out.gbufferA};
+            Array<uint8>* targets[SkinnedSceneExports] = {
+                &out.forwardColor, &out.deferredColor,   &out.forwardDepth,    &out.deferredDepth,
+                &out.gbufferA,     &out.forwardVelocity, &out.deferredVelocity};
             const usize sizes[SkinnedSceneExports] = {
-                pixels * 8, pixels * 8, pixels * sizeof(float), pixels * sizeof(float), pixels * 4};
+                pixels * 8, pixels * 8, pixels * sizeof(float), pixels * sizeof(float), pixels * 4,
+                pixels * 4, pixels * 4};
             out.present = true;
             for (uint32 index = 0; index < SkinnedSceneExports; ++index) {
                 out.present =
@@ -12693,6 +12723,36 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     }
 
                     CheckSkinnedScene(skinnedLabels[variant], gpuRun, cpuRun, bindRun, &Check);
+                    if (variant != 0) {
+                        continue;
+                    }
+
+                    // velocity run 셋(38.5b절 RS12b — 영향 4개): pose 바뀜은 깊이·색도 결정 pose
+                    // CPU run과 같아야 한다.
+                    const struct {
+                        SkinnedSceneMode mode;
+                        const char* label;
+                        bool moving;
+                    } velocityRuns[] = {
+                        {SkinnedSceneMode::GpuPoseChange, "4 influences pose change", true},
+                        {SkinnedSceneMode::GpuPoseTeleport, "4 influences pose teleport", false},
+                        {SkinnedSceneMode::GpuPoseHeld, "4 influences pose held", false}};
+                    for (const auto& velocityRun : velocityRuns) {
+                        SkinnedSceneReadback run(allocator);
+                        RunSkinnedScene(device, allocator, handles, *resources.Shaders(),
+                                        *resources.ProjectShaders(),
+                                        cooked.Host().SharedConstantSlots(), content, plane,
+                                        skinnedInfluences[variant], velocityRun.mode, removals,
+                                        run);
+                        if (velocityRun.moving) {
+                            CheckSkinnedScene(velocityRun.label, run, cpuRun, bindRun, &Check);
+                        }
+
+                        CheckSkinnedVelocity(velocityRun.label, run, skinnedInfluences[variant],
+                                             FrontSign(),
+                                             Vec3d(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ),
+                                             velocityRun.moving, allocator, &Check);
+                    }
                 }
             }
 
