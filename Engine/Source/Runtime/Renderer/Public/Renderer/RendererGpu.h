@@ -591,6 +591,9 @@ public:
         // 시간 분할 재조명(36.6b절 BW5b)의 대기 brick 수와 마지막 프레임에 주입한 brick 수다.
         uint32 relightPending = 0;
         uint32 injectedBricks = 0;
+        // 6방향 텍스처(36.6d절 BW5d — 홀수·짝수 단계, 끄면 null)다.
+        RenderHandle directionalOdd;
+        RenderHandle directionalEven;
         const VoxelClipmap* clipmap = nullptr;
         Span<const VoxelPageUpdate> updates;
         uint64 sectionCount = 0;
@@ -932,6 +935,11 @@ private:
     Result<void> AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,
                                    const RenderScene& scene, VoxelConeTracingViewState& state,
                                    Array<RenderHandle>& retired) noexcept;
+    // 6방향 축소(36.6d절 BW5d)를 넣거나 이어 쓴다(RendererVoxelConeTracing.cpp). 설정이 꺼졌거나
+    // radiance가 없으면 홀짝 텍스처를 놓는다.
+    Result<void> AddVoxelDirectional(RenderGraph& graph, PipelineCache& cache,
+                                     VoxelConeTracingViewState& state,
+                                     Array<RenderHandle>& retired) noexcept;
     // 장면의 VoxelConeTracing view 상태 handle을 retired로 넘기고 버린다.
     void ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
     Result<void> PrepareRectLightAtlas(graphics::Device& device, const RenderHandleTable& handles,
@@ -1407,6 +1415,11 @@ private:
     // 직접광 주입 CS(36.4b절 VC4b)와 묶기 실패 수다.
     VoxelInjectShaders voxelInject_;
     bool voxelInjectOpen_ = false;
+    // 6방향 축소 CS(36.6d절 BW5d)와 묶기 실패 수, 옛 쿠킹 알림 표지다.
+    VoxelReduceShaders voxelReduce_;
+    bool voxelReduceOpen_ = false;
+    bool voxelReduceMissingReported_ = false;
+    uint32 voxelReduceBindFailures_ = 0;
     bool voxelBounceMissingReported_ = false;
     bool voxelForwardSpecularReported_ = false;
     uint32 voxelInjectBindFailures_ = 0;

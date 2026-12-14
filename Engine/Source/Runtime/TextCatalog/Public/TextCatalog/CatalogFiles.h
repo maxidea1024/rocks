@@ -24,6 +24,11 @@ inline constexpr StringView SourceCultureFolder = SourceTextCulture;
 // 번역 파일 이름 끝이다(대소문자 구분).
 inline constexpr StringView TextCatalogFileExtension = ".json5";
 
+// 언어 폴더의 도구 파일 이름(확장자 뺀 것)이다(7.1절 — 버린 번역·승인한 경고). 실행 중 읽기는 이
+// 파일을 언어 파일로 읽지 않고, text-sync는 이 이름의 domain을 받지 않는다.
+inline constexpr StringView TextCatalogRetiredStem = "Retired";
+inline constexpr StringView TextCatalogWaiversStem = "Waivers";
+
 // 지원하는 번역 파일 판(`format`)이다.
 inline constexpr int64 TextCatalogFileFormat = 1;
 

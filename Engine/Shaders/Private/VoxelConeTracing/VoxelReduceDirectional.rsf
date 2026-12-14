@@ -1,0 +1,109 @@
+// VoxelConeTracing 6방향 축소 CS다(Docs/Design/Renderer 36.6d절 BW5d — C11 9절, CPU 짝
+// Renderer/VoxelConeTracing.cpp BuildVoxelDirectionalReference와 같은 식). 단계
+// k(VoxelReducePass.level.x)의 축소 영역(축마다 S voxel — 단계 k − 1 창이 덮는 곳) voxel마다,
+// 면마다 자식 2³을 그 축으로 앞→뒤 합성(c = c앞 + (1 − a앞)·c뒤, a = a앞 + (1 − a앞)·a뒤)하고 수직
+// 2 × 2 광선 넷을 평균해 쓴다. 자식이 단계 k − 1 축소 영역 안이면(level.y = 1) 아래 단계 방향
+// 텍스처의 같은 면 값, 아니면 무방향 texel(두 층 합·정규화 — 36.6c절)이다. 면 순서는 +X, −X, +Y,
+// −Y, +Z, −Z(그 방향으로 나아가는 cone이 보는 값)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelReduceConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelReduceParameters.rsh"
+
+#define VOXEL_TRACE_LEVELS VoxelReducePass.grid.x
+#define VOXEL_TRACE_PAGES VoxelReducePass.grid.y
+#define VOXEL_TRACE_POOL VoxelReducePass.grid.z
+// cone 상수는 이 CS가 쓰지 않는다(같은 원문의 cone 함수가 컴파일되도록 자리만 준다).
+#define VOXEL_TRACE_MIN_VOXEL 1.0
+#define VOXEL_TRACE_CONE_MAX 0.0
+#define VOXEL_TRACE_FALLOFF 0.0
+#define VOXEL_TRACE_RADIANCE 1
+#include "/Engine/Private/VoxelConeTracing/VoxelConeTrace.rsh"
+
+static const uint VoxelReduceFaceCount = 6u;
+
+// 단계 level 창 안 voxel(창 최소 voxel 기준 local)의 무방향 (rgb radiance, opacity)다.
+float4 VoxelReduceTexel(uint level, uint3 local) {
+    const VoxelTraceLevel info = VoxelTraceLoadLevel(level);
+    const uint pages = VOXEL_TRACE_PAGES;
+    const uint3 page = info.originMod + local / VoxelTraceBrickSize;
+    const uint3 slot = min(page, page - pages);
+    const uint entry = voxelPageTable.Load(int4(slot.x, slot.y, slot.z + level * pages, 0));
+    const uint axisBits = firstbithigh(VOXEL_TRACE_POOL / VoxelTraceBrickSize);
+    const uint axisMask = (1u << axisBits) - 1u;
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    bool layered = false;
+    [unroll] for (uint layer = 0u; layer < 2u; ++layer) {
+        const uint brick =
+            layer == 0u ? VoxelTraceStaticBrick(entry) : VoxelTraceDynamicBrick(entry);
+        if (brick != VoxelTraceNoBrick) {
+            layered = layered || layer == 1u;
+            const uint3 brickOrigin =
+                uint3(brick & axisMask, (brick >> axisBits) & axisMask, brick >> (2u * axisBits)) *
+                VoxelTraceBrickSize;
+            const int4 texel = int4(brickOrigin + local % VoxelTraceBrickSize, 0);
+            result.a += voxelBrickAtlasRead.Load(texel).r;
+            result.rgb += voxelRadianceRead.Load(texel).rgb;
+        }
+    }
+
+    if (layered && result.a > 1.0) {
+        result.rgb *= 1.0 / result.a;
+        result.a = 1.0;
+    }
+
+    return result;
+}
+
+// 면 face(축 axis)의 축소 voxel voxel에서 자식 하나의 값이다. step은 그 축 성분(0 또는 1), first·second는
+// 수직 2 × 2의 두 성분이다. 순서는 CPU와 같다: offset[axis] = step, offset[(axis + 1) % 3] = first,
+// offset[(axis + 2) % 3] = second. FXC는 벡터 성분에 변수 색인으로 쓰지 못하므로 축마다 값을 고른다.
+float4 VoxelReduceChild(uint level, uint3 voxel, uint face, uint size, uint axis, uint step,
+                        uint first, uint second) {
+    const uint3 offset =
+        axis == 0u ? uint3(step, first, second)
+                   : (axis == 1u ? uint3(second, step, first) : uint3(first, second, step));
+    // 자식의 단계 k − 1 창 local voxel이다(축소 영역 원점 × 2 = 단계 k − 1 창 최소 voxel).
+    const uint3 child = voxel * 2u + offset;
+    const int3 inChildRegion = int3(child) + VoxelReducePass.childOffset.xyz;
+    const bool childDirectional = VoxelReducePass.level.y != 0u;
+    // FXC는 함수 중간 return을 미초기화 경고(X4000)로 보므로 결과 하나로 모아 끝에서 돌려준다.
+    float4 value;
+    if (childDirectional && all(inChildRegion >= 0) && all(inChildRegion < int(size))) {
+        value = voxelDirectionalRead.Load(
+            int4(inChildRegion.x, inChildRegion.y,
+                 int(VoxelReducePass.level.z + face * size) + inChildRegion.z, 0));
+    } else {
+        value = VoxelReduceTexel(level - 1u, child);
+    }
+
+    return value;
+}
+
+[numthreads(4, 4, 4)]
+void VoxelReduceDirectionalCompute(uint3 id : SV_DispatchThreadID) {
+    const uint size = VoxelReducePass.grid.w;
+    if (id.x >= size || id.y >= size || id.z >= size * VoxelReduceFaceCount) {
+        return;
+    }
+
+    const uint level = VoxelReducePass.level.x;
+    const uint face = id.z / size;
+    const uint3 voxel = uint3(id.x, id.y, id.z % size);
+    const uint axis = face / 2u;
+    const bool positive = (face & 1u) == 0u;
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    for (uint across = 0u; across < 4u; ++across) {
+        const uint first = across & 1u;
+        const uint second = across >> 1;
+        // 앞(진행 방향으로 먼저 만나는 자식)은 + 면이면 축 성분 0, − 면이면 1이다.
+        const float4 front =
+            VoxelReduceChild(level, voxel, face, size, axis, positive ? 0u : 1u, first, second);
+        const float4 back =
+            VoxelReduceChild(level, voxel, face, size, axis, positive ? 1u : 0u, first, second);
+        sum.rgb += front.rgb + back.rgb * (1.0 - front.a);
+        sum.a += front.a + (1.0 - front.a) * back.a;
+    }
+
+    voxelDirectionalTarget[uint3(voxel.x, voxel.y,
+                                 VoxelReducePass.level.w + face * size + voxel.z)] = sum * 0.25;
+}

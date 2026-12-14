@@ -117,4 +117,23 @@ struct WeakNestHolder final : Object {
     ROCKS_PROPERTY() WeakLink pair[2];
 };
 
+// 참조 교체(ReplaceReferences — Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.36절 c2c-D4)
+// fixture다: 강한 참조(keep)와 weak(watch)를 함께 담은 struct다(값 상자로 분리할 수 없다 —
+// CaptureUndoValue Unsupported).
+ROCKS_STRUCT()
+struct WeakMixedLink {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() ObjectRef<WeakTarget> keep;
+    ROCKS_PROPERTY() WeakObjectRef<WeakTarget> watch;
+};
+
+// WeakMixedLink 필드 하나를 가진 클래스다(WeakReplaceReferenceTests).
+ROCKS_CLASS()
+struct WeakMixedHolder final : Object {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() WeakMixedLink mixed;
+};
+
 } // namespace rocks::reflection_fixture

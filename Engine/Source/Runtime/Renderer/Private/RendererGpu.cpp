@@ -619,6 +619,16 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // 6방향 축소 CS(36.6d절 BW5d): NotFound(옛 쿠킹)면 방향 voxel을 쓰는 view가 Error 한 번 뒤
+    // 무방향으로 그린다.
+    VoxelReduceShaders voxelReduce;
+    bool voxelReduceOpen = false;
+    if (auto opened = OpenVoxelReduce(*allocator_, shaders, voxelReduce); opened) {
+        voxelReduceOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     VoxelAmbientOcclusionShaders voxelAmbientOcclusion;
     bool voxelAmbientOcclusionOpen = false;
     if (auto opened = OpenVoxelAmbientOcclusion(*allocator_, shaders, slots, voxelAmbientOcclusion);
@@ -818,6 +828,10 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     voxelGatherOpen_ = voxelGatherOpen;
     voxelInject_ = Move(voxelInject);
     voxelInjectOpen_ = voxelInjectOpen;
+    voxelReduce_ = Move(voxelReduce);
+    voxelReduceOpen_ = voxelReduceOpen;
+    voxelReduceMissingReported_ = false;
+    platform::AtomicStore(&voxelReduceBindFailures_, 0u);
     platform::AtomicStore(&voxelInjectBindFailures_, 0u);
     voxelMaterialMissingReported_ = false;
     voxelBatchLimitReported_ = false;
@@ -1592,6 +1606,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     voxelGatherOpen_ = false;
     voxelInject_ = VoxelInjectShaders{};
     voxelInjectOpen_ = false;
+    voxelReduce_ = VoxelReduceShaders{};
+    voxelReduceOpen_ = false;
     voxelAmbientOcclusionOpen_ = false;
     voxelizeOpen_ = false;
     lightProfileAtlas_ = LightProfileAtlasShaders{};
@@ -5036,6 +5052,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !injected) {
                 return injected;
             }
+        }
+    }
+
+    // 6방향 축소(36.6d절 BW5d): 주입이 돌았거나 창이 움직였으면 다시 축소하고, 아니면 이어 쓴다.
+    for (UniquePtr<VoxelConeTracingViewState>& voxelEntry : buffers.voxelViews) {
+        if (auto reduced = AddVoxelDirectional(graph, cache, *voxelEntry, retired); !reduced) {
+            return reduced;
         }
     }
 
