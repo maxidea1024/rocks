@@ -79,6 +79,13 @@ struct RenderView {
     float preExposure = 1.0f;
     RenderPath renderPath = RenderPath::ForwardPlus;
     PostSettings post;
+    // 편집 보기 모드와 파생값이다(42.5a절 RN6a): lighting이 거짓이면 조명·AO·SSR·subsurface·GI·
+    // 안개·대기 하늘을 그리지 않고, postProcessing이 거짓이면 post를
+    // AA·bloom·sharpen·vignette·grain·dither 없음·수동 노출로 바꾸고 tone map은 gamma만이다(UE
+    // Lighting·PostProcessing show flag).
+    RenderViewMode viewMode = RenderViewMode::Lit;
+    bool lighting = true;
+    bool postProcessing = true;
     // Subsurface 투과 기준 거리(m — ViewDesc 값을 [0.05, 1]로 자른 것, 32.3절 RS9a1)다.
     float subsurfaceTransmittanceDistance = DefaultSubsurfaceTransmittanceDistance;
     // SubsurfaceProfile 화면 공간 산란을 켠 view인가(Deferred ∧ ViewDesc::subsurfaceEnable ∧ 배율 >

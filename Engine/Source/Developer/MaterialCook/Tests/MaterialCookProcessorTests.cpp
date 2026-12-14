@@ -1078,6 +1078,65 @@ struct VariantScene {
 
 constexpr auto NoEdit = [](ObjectRegistry&, MaterialInstance&) noexcept { return true; };
 
+// 스킨 입력이 있으면 Record에 기본 StaticMesh 입력이 들어간다(8.4절 개정 126): 스킨만 선언한 루트,
+// StaticMesh를 뺀 변형 둘 다. 스킨 입력이 없으면 더하지 않는다.
+TEST(MaterialCook_SkinnedUsageImpliesStaticMesh) {
+    VariantScene variants;
+    REQUIRE(variants.ready);
+    ProcessorScene& scene = variants.scene;
+    ObjectRegistry& registry = *scene.env.source;
+    const uint64 staticMesh = shader::ShaderTypeNameHash(material::StaticMeshVertexInputName);
+    const uint64 skinned = shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName);
+    const auto count = [](const MaterialShaderBundleRecord& record, uint64 id) noexcept {
+        usize found = 0;
+        for (const uint64 existing : record.vertexInputTypes) {
+            found += existing == id ? 1u : 0u;
+        }
+
+        return found;
+    };
+
+    // 스킨 입력이 없는 루트에는 더하지 않는다(따로 표 — 같은 키로 두 번 넣지 않는다).
+    MaterialShaderBundleTable plainTable(scene.env.allocator);
+    CookOut plain(scene.env.allocator);
+    REQUIRE(scene.Cook(plain, nullptr, false, &plainTable));
+    const MaterialShaderBundleRecord* plainRecord =
+        plainTable.Find(asset_test::FixedId(MaterialIdValue),
+                        ContentHasher::Hash(Span<const uint8>()));
+    REQUIRE(plainRecord != nullptr);
+    CHECK(count(*plainRecord, staticMesh) == 0);
+
+    REQUIRE(asset_test::WithBorrow<Material>(
+        registry, scene.material, [&](Material& value) noexcept {
+            auto name = registry.Names()->TryIntern(material::SkinnedMeshVertexInputName);
+            return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
+        }));
+    CookOut root(scene.env.allocator);
+    REQUIRE(scene.Cook(root, nullptr, false, &variants.table));
+    const MaterialShaderBundleRecord* rootRecord = variants.Record(MaterialIdValue);
+    REQUIRE(rootRecord != nullptr);
+    REQUIRE(rootRecord->vertexInputTypes.Size() == 2);
+    CHECK(rootRecord->vertexInputTypes[0] == skinned);
+    CHECK(rootRecord->vertexInputTypes[1] == staticMesh);
+
+    // 변형이 StaticMesh를 빼도 스킨 입력이 남으면 다시 들어간다(UE는 최종 사용 플래그로 판정).
+    REQUIRE(variants.Setup(0, scene.material, 1,
+                           [](ObjectRegistry& names, MaterialInstance& value) noexcept {
+                               auto removed =
+                                   names.Names()->TryIntern(material::StaticMeshVertexInputName);
+                               return removed && value.traitOverrides.removedVertexInputs
+                                                     .TryPushBack(removed.Value())
+                                                     .IsOk();
+                           }));
+    CookOut variant(scene.env.allocator);
+    REQUIRE(variants.Cook(0, variant));
+    const MaterialShaderBundleRecord* variantRecord =
+        variants.Record(VariantScene::FirstIdValue);
+    REQUIRE(variantRecord != nullptr);
+    CHECK(count(*variantRecord, skinned) == 1);
+    CHECK(count(*variantRecord, staticMesh) == 1);
+}
+
 // static 변형 인스턴스는 루트 그래프를 자기 static 값으로 번역해 staticPermutation·자기 Record를
 // 쓴다(12.9절 MS6b2). 변형이 아닌 자식은 빈 Record, 루트 기본값으로 되돌린 자식·루트 그래프에 없는
 // static 키·StaticEnum만인 변형은 자기 집합이 루트와 같은 집합 id다. trait·사용 대상 변형은

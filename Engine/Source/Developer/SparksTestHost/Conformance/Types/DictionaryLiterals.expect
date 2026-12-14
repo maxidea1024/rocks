@@ -1,11 +1,14 @@
-# Literal dictionary checks (ScriptRuntime 28.2 h-D3): S0433 for a name the dictionary does not list
-# (tag, input action, CVar), S0434 for a CVar whose type differs from CVarRef<T> or from a '@cvar'
-# field. Script '@cvar' fields are checked from the same compilation; a tag redirect is accepted.
-error S0434 4:11
-error S0433 10:13
+# Literal dictionary checks (ScriptRuntime 28.2 h-D3, 29.34 c5-D4): S0433 for a name the dictionary
+# does not list (tag, input action, CVar, asset path), S0434 for a CVar whose type differs from
+# CVarRef<T> or from a '@cvar' field and for an asset of another type. Script '@cvar' fields are
+# checked from the same compilation; a tag redirect and a path that differs only in case are accepted.
+error S0434 5:11
 error S0433 11:13
 error S0433 12:13
-error S0433 14:16
-error S0434 19:38
-error S0433 20:38
-error S0434 21:37
+error S0433 13:13
+error S0433 15:16
+error S0434 20:38
+error S0433 21:38
+error S0434 22:37
+error S0433 30:39
+error S0434 31:34

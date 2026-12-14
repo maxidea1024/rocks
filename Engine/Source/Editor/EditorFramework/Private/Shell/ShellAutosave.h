@@ -30,7 +30,7 @@ class EditorLevelSession;
 class EditorNotifications;
 
 // 셸 자동 저장 재료다(Docs/Design/RocksStrata/32-AutosaveShell.ko.md STD141–STD143 — UE
-// FPackageAutoSaver의 셸 쪽). 자동 저장 서비스를 소유하고 config의 AutosaveSettings(Editor ›
+// FPackageAutoSaver의 셸 쪽). 자동 저장 서비스를 소유하고 config의 LoadingSavingSettings(Editor ›
 // Loading & Saving)를 따른다. 레벨 세션에 서비스를 건다(참여자·ForgetPackage는 레벨 세션 몫 — 32장
 // 개정 2). 프레임마다 Tick(now, busy)이 바쁨을 알리고 경고 알림(Cancel·Save Now)을 띄우고 고친 뒤
 // 서비스 Tick 결과로 알림을 닫는다. 조작은 입력 전처리기가 NoteInteraction으로 알린다.
@@ -143,7 +143,7 @@ public:
     }
 
 private:
-    // config의 AutosaveSettings를 서비스에 준다(없으면 Warning과 지금 설정 그대로).
+    // config의 LoadingSavingSettings를 서비스에 준다(없으면 Warning과 지금 설정 그대로).
     void ApplySettings() noexcept;
     void OnSynced(const config::SyncChanges& changes) noexcept;
     // 열린 id 패키지의 대표 객체가 LevelAsset인지다(STD145).

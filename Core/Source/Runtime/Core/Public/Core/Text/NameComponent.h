@@ -78,6 +78,27 @@ ROCKS_CORE_API Result<void> ValidateNameComponent(StringView component, Allocato
 ROCKS_CORE_API Result<void> TryMakeNameComponentKey(StringView component,
                                                     StringBuilderBase& out) noexcept;
 
+// 이름 경로(`/Game/Props/Door` — '/'로 시작하고 '/'로 나눈 이름 구성 요소들)를 검사하고 대소문자
+// 무시 비교 키를 key 뒤에 붙인다. 키는 구성 요소마다 '/'와 TryMakeNameComponentKey다. 에셋 경로의
+// 런타임 조회(AssetRuntime)와 Sparks 컴파일 대조가 같은 키로 판정하게 하는 공용
+// 규칙이다(Docs/Design/ ScriptRuntime/25-EI4-Plan.ko.md 29.34절 c5-D2). byte 상한·구성 요소 수 같은
+// 쓰임새의 규칙은 부르는 쪽이 본다.
+//
+// 인자:
+// - path: 검사할 경로(호출 동안만 빌린다).
+// - scratch: 구성 요소 검사(ValidateNameComponent)의 임시 저장소.
+// - key: 키를 붙일 곳(비ASCII 정규화 임시 저장소도 key의 allocator로 할당한다).
+//
+// 반환: 구성 요소 수. 오류: 빈 경로·'/'로 시작하지 않음·빈 구성 요소·구성 요소 규칙 위반은
+// InvalidArgument, 할당 실패는 그 오류다. 실패하면 key의 내용은 정해지지 않는다.
+//
+// 사용 예:
+//   StringBuilder<128> key(allocator);
+//   auto components = TryMakeNamePathKey("/Game/Props/Door", allocator, key);
+//   // 성공이면 components.Value() == 3, key.View() == "/game/props/door"
+ROCKS_CORE_API Result<usize> TryMakeNamePathKey(StringView path, Allocator& scratch,
+                                                StringBuilderBase& key) noexcept;
+
 // 아무 UTF-8 이름(파일 이름 줄기·다른 엔진의 경로 구성 요소)을 이름 구성 요소 규칙의 문자에 맞게
 // 고쳐 out 뒤에 붙인다(UE ObjectTools::SanitizeObjectName에 해당 — Docs/Design/RocksStrata 23.3절,
 // UnrealExchange 9.1절). 순서: NFC 정규화 → 받지 않는 code point(Default_Ignorable 포함)를 '_'로 →

@@ -1,5 +1,6 @@
-// 리터럴 사전 대조(ScriptRuntime 24장 28.2절 h-D3 — 시험 사전 SparksTestHost/Schema/Engine.sparkdict.json).
-// 사전에 없는 이름은 S0433, CVar 타입 어긋남은 S0434다.
+// 리터럴 사전 대조(ScriptRuntime 24장 28.2절 h-D3·25장 29.34절 c5-D4 — 시험 사전
+// SparksTestHost/Schema/Engine.sparkdict.json). 사전에 없는 이름·경로는 S0433, CVar 타입 어긋남과 에셋 타입
+// 어긋남은 S0434다.
 open class DoorSettings : WorldService {
     @cvar("game.door.speed", Help: "Door speed") var Speed = 1;
     @cvar("game.local.on", Help: "Local switch") var On = true;
@@ -22,4 +23,11 @@ fn Variables() {
     let fine: CVarRef<bool> = CVar("game.local.on");
     let engine: CVarRef<float> = CVar("game.keeper.rate");
     _ = wrong; _ = unknown; _ = script; _ = fine; _ = engine;
+}
+
+fn AssetPaths() {
+    let data: DataAsset = Asset("/game/data/rules");
+    let typo: Soft<DataAsset> = Asset("/Game/Data/Rulez");
+    let sound: DataAsset = Asset("/Game/Spin");
+    _ = data; _ = typo; _ = sound;
 }

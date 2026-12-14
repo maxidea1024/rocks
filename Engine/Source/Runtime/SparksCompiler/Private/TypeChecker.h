@@ -541,6 +541,9 @@ private:
     void CheckDictionaryLiteral(const CheckContext& context, uint32 nameNode, StringView literal,
                                 uint32 type) noexcept;
     // `@cvar` 필드의 이름이 엔진 사전에 다른 타입으로 있으면 S0434다.
+    // `Asset(...)` 경로를 사전 `assets` 절과 대조한다(S0433·S0434 — ScriptRuntime 25장 29.34절
+    // c5-D4). type은 정해진 기대 타입(에셋 `T` 또는 `Soft<T>`, Optional을 벗긴 것)이다.
+    void CheckAssetLiteral(const CheckContext& context, uint32 nameNode, uint32 type) noexcept;
     void CheckCVarAgainstDictionary(const CheckContext& context, uint32 nameNode,
                                     uint32 fieldType) noexcept;
     // Sparks 타입(bool·int·float·string)의 CVar 값 종류다. 그 밖은 None.

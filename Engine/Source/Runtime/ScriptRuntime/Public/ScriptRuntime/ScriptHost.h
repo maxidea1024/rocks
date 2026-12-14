@@ -196,6 +196,11 @@ using ScriptLiteralBind = Result<ScriptLiteralValue> (*)(void* context,
 using ScriptLiteralMake = sparks::VmFaultKind (*)(void* context, uint64 value,
                                                   sparks::VmHostCall& call) noexcept;
 
+// 하드 에셋 리터럴(기대 타입이 에셋 `T`·`T?`인 `Asset(...)`)의 공급자 종류 이름이다(25장 29.32절
+// c4-D1). 하드 리터럴의 링크 이름은 대상 타입 표기라 종류마다 다르므로, 이름으로 찾은 공급자가
+// 없고 대상 TypeId가 있으면 이 종류의 공급자를 쓴다(ScriptAssets bridge가 등록한다).
+inline constexpr StringView ScriptHardAssetLiteralKind = "Asset";
+
 // 리터럴 종류 하나의 공급자다(22절 a-D4). kind는 리터럴 결과 타입 이름의 `<` 앞 머리다(`Text`·
 // `InputAction`·`CVarRef`·`Soft`·하드 참조 에셋 타입 이름). context는 runtime보다 오래 산다.
 //   ScriptLiteralProvider action{"InputAction", &actions, &BindAction, &MakeAction};

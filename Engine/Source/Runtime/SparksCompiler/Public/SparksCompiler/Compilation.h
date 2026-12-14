@@ -455,7 +455,7 @@ private:
     // 종류마다 대조할 사전 번호다(NoDictionary면 없음 — Check가 정한다).
     static constexpr uint32 NoDictionary = NumericLimits<uint32>::Max();
     uint32 dictionaryFor_[static_cast<usize>(LiteralKind::Count)] = {NoDictionary, NoDictionary,
-                                                                     NoDictionary};
+                                                                     NoDictionary, NoDictionary};
     Array<PackageEntry> packages_;
     Array<ModuleEntry> modules_;
     Array<SyntaxTree> trees_; // modules_와 같은 번호

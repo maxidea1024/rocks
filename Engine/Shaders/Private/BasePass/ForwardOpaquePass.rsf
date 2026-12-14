@@ -14,6 +14,7 @@
 #define MATERIAL_SUPPLY_SCENE 1
 #define MATERIAL_SUPPLY_DBUFFER 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Common/ViewMode.rsh"
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #include "/Engine/Shared/DecalDefinitions.h"
 #include "/Engine/Private/Decal/DBufferDecodeShared.rsh"
@@ -104,4 +105,8 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
                                     ? ForwardVoxelIndirectDiffuse(giShading.diffuseColor, inputs.svPosition)
                                     : float3(0.0, 0.0, 0.0);
     sceneColor = float4((surface.emissive + direct + sky + voxelDiffuse) * preExposure, 0.0);
+    // Unlit 보기 모드(42.5a절 RN6a)는 조명 대신 확산 + 0.45·F0다.
+    if (ViewModeUnlit()) {
+        sceneColor = float4((surface.emissive + ViewModeUnlitColor(giShading)) * preExposure, 0.0);
+    }
 }

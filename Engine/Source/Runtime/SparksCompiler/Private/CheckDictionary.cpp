@@ -5,7 +5,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <SparksCompiler/LiteralDictionary.h>
 
-// 검증 리터럴의 사전 대조다(Docs/Design/ScriptRuntime 24장 28.2절 h-D3, S0433·S0434). 사전 절이
+// 검증 리터럴의 사전 대조다(Docs/Design/ScriptRuntime 24장 28.2절 h-D3, 25장 29.34절 c5-D4 —
+// S0433·S0434). 사전 절이
 // 없는 종류는 대조하지 않는다(링크가 관문 — h-D1). 태그 redirect의 옛 이름은 진단 없이 받고 IR이
 // 대상 이름을 쓴다.
 
@@ -140,8 +141,13 @@ void TypeChecker::CheckDictionaryLiteral(const CheckContext& context, uint32 nam
         }
     }
 
+    if (literal == "Asset") {
+        CheckAssetLiteral(context, nameNode, type);
+        return;
+    }
+
     if (text == nullptr) {
-        return; // Asset·Row는 EI4(h-D5)
+        return; // Row는 Row 사전 단계(SE-A5)
     }
 
     Array<char> decoded(allocator_);
@@ -212,6 +218,81 @@ void TypeChecker::CheckDictionaryLiteral(const CheckContext& context, uint32 nam
     if (binder_.Succeeded(message) && binder_.Succeeded(fix)) {
         Report(context, DiagnosticCode::LiteralTypeMismatch, nameNode, message.View(),
                "The expected 'CVarRef<T>' gives the value type, and the CVar holds another one.",
+               fix.View());
+    }
+}
+
+void TypeChecker::CheckAssetLiteral(const CheckContext& context, uint32 nameNode,
+                                    uint32 type) noexcept {
+    const LiteralDictionary* dictionary = compilation_.DictionaryFor(LiteralKind::Asset);
+    if (dictionary == nullptr) {
+        return;
+    }
+
+    Array<char> decoded(allocator_);
+    if (!DecodeLiteralText(context.module, nameNode, decoded)) {
+        return; // 할당 실패(binder_.error_)
+    }
+
+    const StringView path(decoded.Data(), decoded.Size());
+    usize index = 0;
+    auto found = dictionary->FindAsset(path, index);
+    if (!found) {
+        binder_.error_ = found.Error();
+        return;
+    }
+
+    if (!found.Value()) {
+        const StringView nearest =
+            dictionary->Nearest(LiteralKind::Asset, path, LiteralSuggestionDistance);
+        StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+        message.AppendFormat("Unknown asset '{}'.", path);
+        StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+        if (nearest.IsEmpty()) {
+            fix.Append("Cook the asset and export the dictionary again, or use "
+                       "'Assets.Find<T>(path)' at run time.");
+        } else {
+            fix.AppendFormat("Write '{}'.", nearest);
+        }
+
+        if (binder_.Succeeded(message) && binder_.Succeeded(fix)) {
+            Report(context, DiagnosticCode::UnknownLiteralName, nameNode, message.View(),
+                   "The engine's literal dictionary does not list this asset path.", fix.View());
+        }
+
+        return;
+    }
+
+    // 기대 에셋 타입: 하드 `T`는 그대로, `Soft<T>`는 T다.
+    const uint32 wanted = IsLanguage(type, "Soft") ? Argument(type, 0) : type;
+    if (wanted == NoType || wanted == UnresolvedType) {
+        return;
+    }
+
+    // 사전의 대표 타입이 기대 타입의 파생이어야 한다(binding schema base 사슬). schema에 없는
+    // 이름(노출되지 않은 타입)은 파생이 아니다.
+    const StringView typeName = dictionary->AssetTypeAt(index);
+    const uint32 symbol = binder_.FindName(SpaceKey(NameSpaceKind::Engine, 0), typeName);
+    const uint32 actual = symbol == NoSymbol || symbol == AmbiguousSymbol ||
+                                  compilation_.symbols_[symbol].kind != SymbolKind::EngineType
+                              ? NoType
+                              : TypeOfSymbol(symbol);
+    if (actual != NoType && IsDerived(actual, wanted)) {
+        return;
+    }
+
+    StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+    message.AppendFormat("Asset '{}' has type '{}', not '", path, typeName);
+    AppendDisplayType(message, wanted);
+    message.Append("'.");
+    StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+    fix.Append("Use the path of an asset of type '");
+    AppendDisplayType(fix, wanted);
+    fix.Append("', or change the expected type.");
+    if (binder_.Succeeded(message) && binder_.Succeeded(fix)) {
+        Report(context, DiagnosticCode::LiteralTypeMismatch, nameNode, message.View(),
+               "The expected type gives the asset type, and the asset at this path is of another "
+               "type.",
                fix.View());
     }
 }

@@ -46,7 +46,7 @@ using editor::AssetEditing;
 using editor::AutosaveEntry;
 using editor::AutosaveRestoreOutcome;
 using editor::AutosaveService;
-using editor::AutosaveSettings;
+using editor::LoadingSavingSettings;
 using editor::AutosaveTickResult;
 using editor::AutosaveTickState;
 using editor::CommandHeader;
@@ -85,8 +85,8 @@ FieldValue Int32Value(Allocator& allocator, int32 value) noexcept {
     return field;
 }
 
-AutosaveSettings TestSettings() noexcept {
-    AutosaveSettings settings;
+LoadingSavingSettings TestSettings() noexcept {
+    LoadingSavingSettings settings;
     settings.intervalMinutes = TestIntervalMinutes;
     settings.interactionDelaySeconds = TestDelaySeconds;
     settings.warningSeconds = TestWarningSeconds;
@@ -379,14 +379,14 @@ TEST(AutosaveService_Defers) {
     CHECK(scene.Tick(next).state == AutosaveTickState::DeferredInteraction);
     CHECK(scene.Tick(next + TestDelaySeconds).state == AutosaveTickState::Ran);
 
-    AutosaveSettings off = TestSettings();
+    LoadingSavingSettings off = TestSettings();
     off.enabled = false;
     scene.autosave->SetSettings(off);
     CHECK(scene.Tick(next + 10 * TestIntervalSeconds).state == AutosaveTickState::Disabled);
     CHECK(!scene.autosave->IsWarningDue(scene.At(next + 10 * TestIntervalSeconds)));
 
     // assets 거짓은 에셋 패키지를 쓰지 않는다.
-    AutosaveSettings noAssets = TestSettings();
+    LoadingSavingSettings noAssets = TestSettings();
     noAssets.assets = false;
     scene.autosave->SetSettings(noAssets);
     REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 7));
@@ -455,7 +455,7 @@ TEST(AutosaveService_IsDueFollowsDeadline) {
     CHECK(scene.autosave->IsDue(scene.At(1)));
     CHECK(scene.Tick(1).state == AutosaveTickState::Ran);
     CHECK(!scene.autosave->IsDue(scene.At(2)));
-    AutosaveSettings off = scene.autosave->Settings();
+    LoadingSavingSettings off = scene.autosave->Settings();
     off.enabled = false;
     scene.autosave->SetSettings(off);
     CHECK(!scene.autosave->IsDue(scene.At(10 * TestIntervalSeconds)));

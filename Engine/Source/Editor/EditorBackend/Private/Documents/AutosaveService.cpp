@@ -129,7 +129,7 @@ private:
 
 AutosaveService::AutosaveService(Allocator& allocator, EditorPackageSet& set,
                                  platform::FileSystem& files, const ProjectLayout& layout,
-                                 const AutosaveSettings& settings) noexcept
+                                 const LoadingSavingSettings& settings) noexcept
     : allocator_(allocator), set_(set), files_(files), layout_(layout), settings_(settings),
       participants_(allocator), entries_(allocator), noted_(allocator) {
 }
