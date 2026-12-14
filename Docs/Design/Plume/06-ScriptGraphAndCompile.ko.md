@@ -168,3 +168,73 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 ### 6.11.6 PU3b 시험
 
 등록(종류 20개·schema, 두 번 등록 `AlreadyExists`, 해제 뒤 재등록), 연산 표(100개·범주 수 74·9·5·9·1·2·이름 겹침 없음·UE 순서 앞뒤 표본·핀 수 표본), 핀 타입 변환 왕복(정적 포함·범위 밖), 연결 판정 표(6.11.2절 규칙마다 양성·음성 — 같은 타입, enum↔int 방향, 정적 방향, int↔float 손실 표지, color↔vec4, genericNumeric, position↔vec3 변환, parameterMap 한쪽, 객체 타입, 순환, 입력 교체, 등록 안 된 사용자 타입), 동적 핀(종류마다 핀 이름·순서·타입, 잘못된 속성 `InvalidArgument`, 더한 입력 — 허용 안 하는 연산·이름 겹침, 연산 표 100개 모두 핀 수), 기본 노드.
+
+## 6.12 PU4 `PlumeCompiler` CPU 경로(구현 세부)
+
+`PlumeCompiler`는 Developer 모듈이다(`Engine/Source/Developer/PlumeCompiler`, 3.3절 표). 공개 의존은 Core·NodeGraph·PlumeSchema·Plume·PlumeVm이다. 컴파일 키 해시(6.8절)를 위해 ContentHashing을 비공개로 쓴다. 3.3절 표의 나머지 의존 가운데 ShaderCompiler는 HLSL 백엔드(PU9)에서 더하고, NodeGraphTools(그래프 텍스트 읽기)는 PU4b부터 시험·쿠킹 쪽이 쓴다. headless로 돌며 편집기(PU16 뒤)·쿠킹(PlumeCook)·시험이 같은 함수를 부른다. PU4는 여섯 세부 단계로 나눈다. 단계마다 이 절에 세부를 먼저 쓰고, 구현과 리뷰어 하나를 거쳐 push한다.
+
+| 세부 | 내용 | 완료 기준 |
+|---|---|---|
+| PU4a | IR(6.12.1)과 VM 백엔드(6.12.2): IR 조립기·형 검사·IR 글, 명령 선택·register 배정·죽은 값 제거, 컴파일된 VM 스크립트 | 손으로 만든 IR → 바이트코드 → 검증기·실행 값, 오류 경우마다 시험 |
+| PU4b | 그래프 앞단(호출 없는 그래프 하나): 출력 노드에서 거꾸로 순회, static 접기(StaticSwitch·UsageSelect·TargetSelect), 연산 100개 낮추기·수치 출력 타입, Convert·AutoConvert·Select·If, 맵 이력·이름공간 권한, 데이터셋·uniform layout | 그래프 텍스트 → 컴파일 → 실행 golden, 맵 이력 오류 시험 |
+| PU4c | 호출과 즉시 상수: `Plume.Call` 인라인(모듈·함수·동적 입력 — 대상은 해석기 interface로 받음), 이름공간 바꾸기(`Module.`·`Local.Module.`·`Output.Module.`), override MapSet·`Plume.Assignment`, 즉시 상수 uniform과 굽기, static 값 전파 | 모듈 호출 golden, 즉시 상수 변경이 재컴파일 없이 반영 |
+| PU4d | 최적화와 사용자 코드: 상수 접기·공통식 제거·속성 다듬기·`Particles.Initial.`/`Previous.` 속성, Plume 코드 파서(6.6절) | 최적화 전후 실행 값 같음, 파서 양성·음성 |
+| PU4e | 합성·결과 형식·캐시·메시지: 시스템·이미터 스크립트 합성(인스턴스 데이터셋), `PlumeCompiledFormat` 구역 내용(4.6절), 컴파일 키·캐시, 메시지·고침(6.9절) | 시스템 하나 컴파일 → 형식 왕복, 같은 입력 같은 byte |
+| PU4f | 기본 모듈 첫 묶음(20.2절 표의 14개) 자산과 golden | 모듈마다 golden(19.1절) |
+
+### 6.12.1 IR
+
+IR은 **스칼라 typed SSA**다. 값 하나는 행마다 32 bit lane 하나다. 벡터 타입(vec·color·quat·matrix·position)은 앞단이 성분 값으로 펼친다(PUD53).
+- 스칼라로 두는 근거: VM register가 행마다 32 bit slot이다(7.2절). UE도 HLSL 벡터를 VVM 백엔드가 스칼라 명령으로 펼친다. GPU는 thread마다 스칼라로 실행하므로 HLSL 백엔드(PU9)가 스칼라 문장을 내도 손해가 없다. 펼치기를 앞단에서 한 번 하면 두 백엔드가 같은 IR을 그대로 옮긴다.
+- 형 `PlumeIrType`: `Float`·`Int`·`Bool`(mask — 참은 모든 bit, 7.12절). half는 저장 형이라 IR에 없다(입출력 명령이 바꾼다).
+- 계산 연산의 뜻은 VM 연산 의미 표(7.12절)를 그대로 쓴다. IR 계산 명령은 `PlumeVmOp`의 계산 꼴(`PlumeVmOpForm::Compute`) 값을 연산 이름으로 가진다. 그 표가 CPU·GPU 단일 정의이므로(PUD45) 별도 IR 연산 표를 두지 않는다(PUD53).
+- 계산 연산 형 표(`PlumeIrSignature`, 입력 → 결과):
+  - float 산술·초월·반올림(`add`…`step`, `clamp`·`lerp`·`mad` 포함): Float → Float. `random`: Float → Float. `noise`·`noise2D`·`noise3D`: Float 1·2·3개 → Float.
+  - float 비교 6종: Float, Float → Bool.
+  - `select`: Bool, T, T → T(T는 셋 중 아무것).
+  - 정수 산술(`addi`…`signi`): Int → Int. `randomi`: Int → Int. 정수 비교 6종: Int, Int → Bool.
+  - bit 연산(`bit_*`): Int → Int. 논리 연산(`logic_*`): Bool → Bool.
+  - 변환: `f2i` Float→Int, `i2f` Int→Float, `f2b` Float→Bool, `b2f` Bool→Float, `i2b` Int→Bool, `b2i` Bool→Int, `fasi` Float→Int, `iasf` Int→Float, `half_to_float` Int→Float.
+- 명령 종류 `PlumeIrKind`(값을 내는 것은 값 하나를 정의한다):
+
+| 종류 | 피연산자 | 값 | 뜻 |
+|---|---|---|---|
+| `Constant` | 32 bit | 그 형 | 상수 |
+| `Uniform` | uniform 번호 | 그 형 | 실행 때 호출자가 주는 상수 slot(매개변수 저장소 값·즉시 상수) |
+| `Compute` | `PlumeVmOp`, 값 1–3개 | 형 표 | 계산 |
+| `Input` | dataSet, 성분 형(float·int32·half), 성분 번호, noAdvance | Float(half·float)·Int(int32) | 데이터셋 읽기. 같은 (dataSet, 형, 성분, noAdvance) 읽기는 조립기가 한 값으로 합친다 |
+| `ExecIndex` | — | Int | 실행 안 행 번호 |
+| `ExternalCall` | 외부 번호, 입력 값들 | — | 포트 함수 호출. 출력은 뒤따르는 `Project` 값들이다 |
+| `AcquireId` | dataSet | — | 출력 둘(ID index·tag, Int)은 `Project` 값 |
+| `Project` | 명령, 출력 번호 | 그 출력 형 | 여러 출력 명령의 출력 하나 |
+| `AcquireIndex` | dataSet, Bool 값 | — | 남길 행 mask |
+| `Output` | dataSet, 성분 형, 성분 번호, 값 | — | 데이터셋 쓰기(float·half ← Float, int32 ← Int) |
+| `UpdateId` | dataSet, Int 값 | — | ID 표 갱신 |
+| `EnterStat`·`ExitStat` | scope 번호 / — | — | 통계 구간 |
+
+- 효과 명령(`ExternalCall`·`AcquireId`·`AcquireIndex`·`Output`·`UpdateId`·`EnterStat`·`ExitStat`)은 IR 순서가 실행 순서다. 값 명령은 피연산자보다 뒤에만 온다(SSA — 조립기가 앞에 정의된 값만 받는다).
+- 조립기 `PlumeIrBuilder`: 데이터셋(`AddDataSet` — 성분 수 여섯, VM 데이터셋 layout과 같다), uniform(`AddUniform(type)`), 외부 함수(`AddExternal(portSlot, name, 입력 형들, 출력 형들, flags)`), 통계 scope(`AddStatScope(name)`)를 선언하고 명령 함수가 값 번호 `PlumeIrValue`를 돌려준다.
+  - 검사: 피연산자 형이 형 표와 다르거나, 없는 값·데이터셋·성분·성분 형·uniform·외부 번호, 입력 수가 다른 외부 호출, `Project` 번호가 출력 수 밖, 같은 (dataSet, 형, 성분) `Output` 둘, dataSet마다 `AcquireIndex`·`UpdateId`·`AcquireId` 둘, `Output`·`UpdateId`가 그 dataSet `AcquireIndex`보다 앞 — 모두 앞단 결함이다.
+  - 선언 검사(VM 검증기가 거부할 IR을 조립기에서 막는다 — 6.12.2의 5): 외부 함수·scope 이름이 비었거나 UTF-8이 아님, 외부 함수 flags에 `PlumeVmExternalRequiresSerial` 말고 다른 bit는 `InvalidArgument`다. 이름이 65535 byte(`PlumeIrMaxNameBytes`)를 넘음, 외부 함수 입출력 수가 255(`PlumeIrMaxExternalArity`)를 넘음, 데이터셋 8개·외부 함수 1024개·scope 256개·uniform `PlumeIrMaxUniforms`(VM 조립기 Uniform 번호 칸 0x3FFF)를 넘음은 `CapacityExceeded`다.
+  - 처음 오류를 기억하고 뒤 호출은 무효 값을 돌려주며, `Finish`가 그 오류와 Error 로그 한 줄(그때까지 쌓은 명령 수·사유)을 낸다(VM 조립기 `failed_`와 같은 방식 — 앞단 코드가 호출마다 검사하지 않아도 된다). 같은 입력·출력·`Project` 찾기는 hash 색인이다(벡터를 펼친 그래프는 수천 명령이다).
+  - 결과 `PlumeIrScript`: 선언 표와 명령 배열(불변).
+- IR 글 `WritePlumeIrText(script, out)`: 시험 golden과 편집기 "생성 코드" 보기(PU19)가 쓰는 정규 글이다. 같은 IR은 같은 글이다. 선언 줄 뒤 명령마다 한 줄이다.
+  - 선언 줄: `dataset 0 in f3 i1 h0 out f3 i1 h0`, `uniform 0 float`, `external 0 slot 2 "Sample" (float) -> (float float) flags 0`, `scope 0 "Module"`. 따옴표 안 이름의 `"`·`\`는 앞에 `\`, 제어 byte(0x00–0x1F·0x7F)는 `\xHH`다(서로 다른 이름이 같은 글이 되지 않게).
+  - 값 줄 `%<번호> = <형> <이름> <인자>`: `%3 = float add %1 %2`, `%4 = float const 1.5`(실수는 Core 서식 기본인 가장 짧은 왕복 표기, NaN은 payload마다 다르므로 `nan 0x7FC00000`처럼 bit), `%5 = float input 0 float 2`, `%5 = float input.noadvance 0 half 0`, `%6 = float uniform 0`, `%7 = int project %5 1`, `%8 = int execindex`. 값 형이 없는 여러 출력 명령은 형을 쓰지 않는다: `%9 = call <외부 번호> <입력…>`, `%10 = acquireid <dataSet>`.
+  - 효과 줄 `<이름> <인자>`: `output 0 float 2 %3`, `acquireindex 0 %7`, `updateid 0 %7`, `enter <scope 번호>`, `exit`.
+
+### 6.12.2 VM 백엔드
+
+`CompilePlumeIrToVm(script) → Result<PlumeCompiledVmScript>`.
+1. 산 값: 효과 명령에서 거꾸로 피연산자를 따라 산 값을 표시한다. 효과 명령에 닿지 않는 값 명령은 내지 않는다(쓰지 않는 `Input` 포함 — 읽기 명령도 비용이다). 외부 호출은 늘 남긴다(포트 함수는 부수 효과가 있을 수 있다 — UE도 남긴다).
+2. 피연산자: `Constant`는 프로그램 상수 slot(bit 값이 같으면 처음 쓴 순서로 한 slot), `Uniform`은 호출자 상수 slot이다. 둘 다 명령을 내지 않고 피연산자 word로 바로 쓴다(VM은 모든 입력 자리에 상수를 받는다 — 7.10절). 그 밖의 값은 register다.
+3. register 배정: 명령 순서대로 한 번 돈다. 값의 마지막 사용 명령이 끝나면 그 register를 돌려준다. 계산·입력 명령의 결과는 같은 명령에서 끝나는 입력 register를 다시 쓸 수 있다(행마다 입력을 읽은 뒤 쓴다). 외부 호출·`AcquireId`의 출력은 같은 명령 입력과 겹치지 않게 새로 받는다. 쓰지 않는 `Project` 출력은 버림 word(`0xFFFF`)다. register를 다시 쓸 때는 가장 작은 번호부터 준다(같은 IR은 같은 byte). 4096개를 넘으면 `CapacityExceeded`와 Error 로그. 한 명령에서 같은 값을 두 번 써도(`mul %x %x`) 끝나는 register는 한 번만 돌려준다.
+4. 명령 선택: 계산은 같은 VM 연산 하나, `Input`은 `inputdata_*`(noAdvance 판 포함), `Output`·`AcquireIndex`·`UpdateId`·`AcquireId`·`ExecIndex`·`ExternalCall`·통계는 같은 꼴 VM 명령이다. 끝에 `done`. 합친 연산(PUD13)은 PU4d 측정 뒤다.
+5. 형식 상한: `Finish` 전에 서로 다른 상수 bit 수가 VM 조립기 상한(`PlumeVmBuilderMaxLiterals` = 0x4000)을, code word 수(opcode 포함, `done` 포함)가 `PlumeVmMaxCodeWords`(2^20)를 넘는지 보고, 넘으면 `CapacityExceeded`와 어느 칸인지 Error 로그를 낸다. 상수와 uniform 합은 두 상한 안이면 `PlumeVmMaxConstants` 안이다(정적 단언). 상수 표 할당 실패는 `OutOfMemory`로 알린다(조용히 slot을 더 쓰지 않는다).
+6. 결과 `PlumeCompiledVmScript`: VM 바이트코드(`PlumeVmProgramBuilder::Finish` — 7.10절), uniform 수, 통계(`done`을 뺀 명령 수·register 수·상수 slot 수). 바이트코드는 `PlumeVmProgram::Load` 검증기를 통과해야 한다. 백엔드가 낸 프로그램이 검증기에 걸리면 백엔드 결함이므로 시험이 늘 `Load`까지 한다.
+
+### 6.12.3 PU4a 시험
+
+- 조립기: 형 표대로 각 계산 연산 하나씩 양성(결과 형·백엔드·`Load`까지, `select`는 Float·Int·Bool 셋), 형이 틀린 경우(float 연산에 Int, `select` 형 다름, 논리에 Float), 없는 값·번호(선언 안 한 외부 번호, `AcquireIndex`·`UpdateId`·`AcquireId`·`Output`의 없는 dataSet, 범위 밖 성분 형), `Project` 범위 밖, `Output` 중복·`AcquireIndex` 앞 `Output`·dataSet마다 둘인 ID 명령, 같은 입력 읽기가 한 값, 선언 검사(빈·UTF-8 아닌·너무 긴 이름과 상한 자체 양성, flags 알 수 없는 bit와 RequiresSerial 양성, 입출력 256개, 외부 함수·scope·uniform 개수 상한), 거부의 Error 로그 한 줄.
+- 백엔드: 손으로 만든 IR → 바이트코드 → `Load` → `ExecutePlumeVm` 값(산술·비교·select·정수·변환·입력·noAdvance·출력·`AcquireIndex` 남김·`ExecIndex`·`AcquireId`·`UpdateId`·외부 함수·half 입출력), uniform·상수가 `Output` 값·외부 입력·`AcquireIndex` mask 자리(VM 조립기 fixup 자리) 실행 값, register 재사용(덧셈 100개 사슬이 register 1개), 같은 값을 두 번 쓰고 끝나는 명령(`mul %x %x`) 뒤 값들이 register를 나눠 갖지 않음, 상수 slot 공유, 죽은 값·쓰지 않는 입력이 바이트코드에 없음, 쓰지 않는 외부 출력이 `0xFFFF`, 같은 IR 같은 byte, 상한(register 4096개·상수 slot 0x4000개·code word 2^20은 경계 양성과 하나 넘는 `CapacityExceeded`·Error 로그).
+- IR 글 golden(선언·명령 종류 전부), 이름 escape(따옴표·역사선·제어 byte·비ASCII)와 NaN bit.
