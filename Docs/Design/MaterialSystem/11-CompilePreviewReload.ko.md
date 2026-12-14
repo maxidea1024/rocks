@@ -143,6 +143,17 @@
   - MaterialCook(실제 컴파일, 워커 없으면 SKIP): `Rebuild` — 빈 Project 형식에 묶음 하나 → Rebuilt·`ReadyBundles` 하나·`FindMaterialEntry` 항목, 같은 묶음 다시 → Unchanged, 원문이 깨진 묶음 더함 → 그것만 빠짐·좋은 묶음 그대로, Engine reloader → InvalidArgument, 만들지 않은 형식 → NotFound. `CollectMaterialShaderBundles` — 전역 원천이 Bind된 동안 다른 binding으로 같은 묶음.
   - 공급자(실제 컴파일): `Project` 첫 요청 빈 라이브러리 → 표에 묶음 올림 → 통지 대기 → revision 2·Ready, 깨진 묶음 → Failed·통지 실패 수, 올리기 전 Unknown·올린 뒤 처리 전 Pending은 스레드 경합 없이 보려고 다시 만들기 스레드를 띄우기 전에 본다.
 
+**MDS-1 구현 기록(개정 130).** b330d626f(시험 도우미 이동 42fe4c2da).
+- ShaderCompiler `DevelopmentMaterialBundles.h`(표·snapshot), `ShaderLibraryReloader::Rebuild`·`ReadyBundles`·`ContainsReadyBundle`(형식에 받아들인 묶음 사본을 두고 원문 변경 `Reload`도 그것으로, 뺀 묶음은 `ShaderReloadReport::dropped`), `DevelopmentShaderProvider` 다시 만들기 스레드·`MaterialBundleState`·`ProcessedMaterialGeneration`, 옵션 `materialBundles`(시험용 표), MaterialCook `MaterialShaderBundleBinding`·`CollectMaterialShaderBundles`.
+- 공급자 공개 헤더가 묶음 표 타입을 쓰므로 DevelopmentShaderProvider가 ShaderCompiler를 공개 의존으로 둔다. EngineTests는 DevelopmentShaderProvider를 링크하고 MaterialCook 시험 묶음이 그 헤더를 본다.
+- 시험: `DevelopmentMaterialBundles_TablePublishesAndWakes`, `MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles`(깨진 원문 묶음은 JobFailed로 그것만 빠지고 좋은 묶음은 byte 그대로), `MaterialCook_DevelopmentProviderCompilesPublishedBundles`(Unknown → Pending → 첫 Project 요청은 빈 라이브러리 → 다시 만들기 통지 → Ready·Failed·revision 2 → 깨진 묶음을 뺀 snapshot → Unknown). MaterialCook 49·ShaderLibrary 12 시험 통과.
+
+**MDS-2 세부(개정 130 — AssetSystem 22장 개정 5 EPS11 반영).**
+- 구독자는 `EditorAssetSourceListener`를 구현한다. 셸이 원천을 만든 직후, 첫 client 전에 붙고(뒤면 원천이 `InvalidArgument`), 원천을 파괴하기 전에 뗀다(남으면 원천이 Fatal).
+- **`OnPrepared(request)`**(Game 스레드, Engine 프레임 밖): `packages`는 늘 폐포 전체이고 재사용만인 준비에도 온다. 구독자는 (AssetId, cookKey)로 이미 읽은 묶음 표를 두고, 처음 보는 (AssetId, cookKey)의 머티리얼만 골라 `CollectMaterialShaderBundles`에 넘긴다 — 레벨 요청마다 폐포를 다시 읽지 않는다(이미 아는 머티리얼은 조회 한 번). 열린 `editorPackages`는 Collect 뒤 `CloseOpened`로 닫는다. 이 표는 후보다(넘기기에서 빠질 수 있다).
+- **`OnEntriesChanged(client, removed, added)`**(client Pump 안 — Engine 프레임 안일 수 있다): client마다 보유 항목 (AssetId, cookKey) 집합을 고치고, 어느 client도 갖지 않은 후보 묶음은 표에서 지운다(MDS8 — 로더 파괴는 그 client 항목 전부가 removed다). 보유 묶음이 바뀌었으면 snapshot을 바로 올린다. snapshot을 싸게 만들기 위해 snapshot은 묶음 사본이 아니라 공유 묶음 객체(`SharedPtr<const DevelopmentMaterialBundle>`)의 목록으로 바꾼다 — 다시 올리기는 포인터 복사다(프레임 안에서 무거운 복사를 하지 않는다).
+- 보유 항목인데 묶음 표에 없는 머티리얼(후보로 Collect하지 못한 것 — Record 없음 등)은 Collect가 이미 Error·Report를 남겼다. snapshot에 없으므로 공급자 상태는 Unknown이고 렌더러는 지금 규칙대로 그린다.
+
 **단계.**
 
 | 단계 | 내용 | 선행 |
