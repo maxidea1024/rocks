@@ -53,10 +53,10 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), primitives_(allocator), freePrimitives_(allocator),
       instanceGenerations_(allocator), freeInstances_(allocator), removes_(allocator),
-      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
-      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
-      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
-      visualizerTriangles_(allocator), visualizerSprites_(allocator) {
+      staticDecals_(allocator), lights_(allocator), freeLights_(allocator),
+      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
+      captureRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
+      visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -128,6 +128,12 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
 
         removes_.Clear();
         removesInFlight_ = 0;
+        for (const StaticDecal& decal : staticDecals_) {
+            connection_->UnuseMaterial(decal.material);
+        }
+        staticDecals_.Clear();
+        decalsSent_ = 0;
+        decalsInFlight_ = 0;
         ClearLights();
         ReleaseVisualizers();
         connection_->RemoveWorld(*this);
@@ -615,6 +621,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
     out.pendingLoads = PendingPrimitives();
+    if (auto decals = BuildStaticDecals(arena, out); !decals) {
+        return decals;
+    }
     return BuildLightChanges(arena, out);
 }
 
@@ -695,10 +704,12 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
 
         removes_ = Move(kept);
         defaultSent_ = defaultSent_ || defaultInFlight_;
+        decalsSent_ += decalsInFlight_;
     }
 
     removesInFlight_ = 0;
     defaultInFlight_ = false;
+    decalsInFlight_ = 0;
     CommitLights(accepted);
 }
 
@@ -718,6 +729,65 @@ uint32 RenderSceneSubsystem::LiveLights() const noexcept {
     }
 
     return count;
+}
+
+Result<void> RenderSceneSubsystem::AddStaticDecal(AssetId material,
+                                                  const render::RenderDecalDesc& desc) noexcept {
+    if (!connection_ || material.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+    if (staticDecals_.Size() >= render::RenderIdIndexLimit) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+    auto used = connection_->UseMaterial(material);
+    if (!used) {
+        return Result<void>::Failure(used.Error());
+    }
+
+    // 이 연결에서 제거·재할당되지 않으므로 배열 순서가 곧 장면 슬롯이다.
+    const render::RenderDecalId id{SlotHandle{static_cast<uint32>(staticDecals_.Size()), 1}};
+    StaticDecal entry{material, {id, desc}};
+    entry.add.desc.material = used.Value();
+    if (auto stored = staticDecals_.TryPushBack(entry); !stored) {
+        connection_->UnuseMaterial(material);
+        return stored;
+    }
+    return Result<void>::Success();
+}
+
+Result<void> RenderSceneSubsystem::BuildStaticDecals(FrameArena& arena,
+                                                     render::SceneChangeList& out) noexcept {
+    // 준비된 접두 구간만 한 번씩 보낸다. 거부되면 Commit에서 커서를 그대로 둔다.
+    const usize pending = staticDecals_.Size() - decalsSent_;
+    usize count = 0;
+    while (count < pending) {
+        const auto material = staticDecals_[decalsSent_ + count].material;
+        if (!connection_->IsMaterialSendable(material)) {
+            MaterialRenderInfo info;
+            if (connection_->FindMaterial(material, info) &&
+                info.state == MaterialRenderState::Failed) {
+                Log::Error(LogRenderScene, "Failed to load static decal material {Asset}",
+                           material);
+                return Result<void>::Failure(info.error);
+            }
+            break;
+        }
+        ++count;
+    }
+    out.pendingLoads += static_cast<uint32>(pending - count);
+    if (count == 0) {
+        return Result<void>::Success();
+    }
+    auto adds = arena.TryNewArray<render::RenderDecalAdd>(count);
+    if (!adds) {
+        return Result<void>::Failure(adds.Error());
+    }
+    for (usize i = 0; i < count; ++i) {
+        adds.Value()[i] = staticDecals_[decalsSent_ + i].add;
+    }
+    out.decalAdds = Span<const render::RenderDecalAdd>(adds.Value().Data(), count);
+    decalsInFlight_ = count;
+    return Result<void>::Success();
 }
 
 Result<SlotHandle> RenderSceneSubsystem::AddLight(ObjectHandle component) noexcept {

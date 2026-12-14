@@ -84,6 +84,10 @@ public:
     // 변환 표지를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
 
+    // 장면 연결 수명 동안 고정된 투영 상자를 추가한다. BuildFrame과 Commit 사이에는
+    // 호출하지 않는다. desc.material 대신 material 에셋으로 렌더 id를 구한다.
+    Result<void> AddStaticDecal(AssetId material, const render::RenderDecalDesc& desc) noexcept;
+
     // --- 광원(RenderLightScene — 광원 컴포넌트가 부른다) ---
     Result<SlotHandle> AddLight(ObjectHandle component) noexcept override;
     void RemoveLight(SlotHandle light) noexcept override;
@@ -298,6 +302,15 @@ private:
     usize removesInFlight_ = 0;
     bool defaultSent_ = false;
     bool defaultInFlight_ = false;
+    struct StaticDecal {
+        AssetId material;
+        render::RenderDecalAdd add;
+    };
+    Array<StaticDecal> staticDecals_;
+    usize decalsSent_ = 0;
+    usize decalsInFlight_ = 0;
+    Result<void> BuildStaticDecals(FrameArena& arena, render::SceneChangeList& out) noexcept;
+
     Array<Light> lights_;
     Array<uint32> freeLights_;
     Array<uint32> lightIdGenerations_;

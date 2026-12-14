@@ -59,6 +59,37 @@ namespace render_scene_tests_file {
 
 using namespace rocks::test::render_scene_test_support;
 
+TEST(WorldIntegration_StaticDecalWaitsForMaterialAndRetriesRejectedFrame) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    render::RenderDecalDesc desc;
+    desc.sortOrder = 7;
+    REQUIRE(rig.scene->AddStaticDecal(MaterialAsset, desc));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets.Size() == 1);
+    CHECK(frame.packets[0].changes.decalAdds.IsEmpty());
+    CHECK(frame.packets[0].changes.pendingLoads == 1);
+    rig.connection->Commit(true);
+
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    const auto& ready = frame.packets[0].changes;
+    REQUIRE(ready.decalAdds.Size() == 1 && ready.materialAdds.Size() == 1);
+    const auto id = ready.decalAdds[0].id;
+    CHECK(ready.decalAdds[0].desc.material == ready.materialAdds[0].id);
+    CHECK(ready.decalAdds[0].desc.sortOrder == 7);
+    rig.connection->Commit(false);
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.decalAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.decalAdds[0].id == id);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.decalAdds.IsEmpty());
+    CHECK(frame.packets[0].changes.pendingLoads == 0);
+    rig.connection->Commit(true);
+}
+
 // 머티리얼이 준비되기 전에는 인스턴스를 넣지 않고(기본 머티리얼은 첫 packet), 준비되면
 // 메시·머티리얼 추가와 인스턴스 추가가 한 packet에 실린다. 한 프레임 여러 이동은 변환 항목 하나이고
 // 다시 만들지 않는다. 받아들여지지 않은 packet의 변경은 다음 packet에 다시 실린다. 컴포넌트를
