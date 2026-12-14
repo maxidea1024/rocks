@@ -229,8 +229,10 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
     }
     case AssetBrowserMenuSection::Explore:
         menu.AddEntry(ShowInFolderMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self, key]() noexcept { self->ShowInFolder(key); })});
+                      {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
+                           const uint64 keys[] = {key};
+                           self->ShowInFolder(keys);
+                       })});
         menu.AddEntry(AssetBrowserCopyPathText,
                       {.execute = Delegate<void()>::CreateLambda(
                            [self, key]() noexcept { self->CopyPath(key); })});

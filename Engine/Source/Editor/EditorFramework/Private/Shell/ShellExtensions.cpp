@@ -224,10 +224,17 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
                                        .panels =
                                            context.panels != nullptr ? context.panels : panels_,
                                        .selfTestType = context.selfTestType};
+    const PanelSelfCheckContext* source = &context;
     if (context.capture.IsBound()) {
-        const PanelSelfCheckContext* source = &context;
         checkContext.capture = PanelSelfCheckCapture::CreateLambda(
             [source](StringView fileName) noexcept { return source->capture.Execute(fileName); });
+    }
+
+    if (context.assetEditorOpen.IsBound() && context.closeAssetEditor.IsBound()) {
+        checkContext.assetEditorOpen = PanelSelfCheckAssetEditor::CreateLambda(
+            [source](AssetId asset) noexcept { return source->assetEditorOpen.Execute(asset); });
+        checkContext.closeAssetEditor = PanelSelfCheckAssetEditor::CreateLambda(
+            [source](AssetId asset) noexcept { return source->closeAssetEditor.Execute(asset); });
     }
 
     bool passed = true;

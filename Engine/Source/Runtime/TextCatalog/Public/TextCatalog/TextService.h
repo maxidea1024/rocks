@@ -101,13 +101,15 @@ public:
     // 정규화 표기가 아니거나 태그가 아니거나 CLDR 표에 없는 언어의 폴더는 Warning을 남기고 뺀다.
     // 정규화 표기와 대소문자만 다른 폴더(KO, EN)는 Error 로그와 함께 InvalidArgument다(대소문자를
     // 가리지 않는 파일 시스템에서는 그 폴더가 읽히므로 건너뛸 수 없다).
+    // pseudo 언어(IsPseudoCulture — pseudo·en-XA, 8.5절)는 폴더를 찾거나 읽지 않고 빈 사슬의 pseudo
+    // 문맥을 게시한다(원문 언어처럼 진단하지 않고 카운터를 0으로 맞춘다).
     //
     // 오류(실패하면 언어·문맥은 그대로이고 알리지 않는다): 빈 값·태그 문법·대소문자만 다른 폴더
-    // InvalidArgument, 태그가
-    // MaxCultureTagBytes를 넘음 CapacityExceeded, CLDR 표에 없는 언어 Unsupported, 그 언어의 언어
-    // 폴더가 없음 NotFound, 루트 하나 바로 아래 폴더가 MaxTextCatalogRootFolders를 넘음
-    // CapacityExceeded, ReadCultureCatalog·SelectCultureFolders·TextContextSnapshot::Create의 오류
-    // (같은 키 다른 원문 AlreadyExists, IO 오류, catalog 한도 CapacityExceeded, 할당 실패).
+    // InvalidArgument, 출시 빌드의 pseudo Unsupported, 태그가 MaxCultureTagBytes를 넘음
+    // CapacityExceeded, CLDR 표에 없는 언어 Unsupported, 그 언어의 언어 폴더가 없음 NotFound, 루트
+    // 하나 바로 아래 폴더가 MaxTextCatalogRootFolders를 넘음 CapacityExceeded,
+    // ReadCultureCatalog·SelectCultureFolders·TextContextSnapshot::Create의 오류 (같은 키 다른 원문
+    // AlreadyExists, IO 오류, catalog 한도 CapacityExceeded, 할당 실패).
     Result<void> SetCulture(StringView culture) noexcept;
 
     // 지금 언어의 정규화 표기다(요청한 태그 — 고른 폴더가 아니다. 처음은 "en"). 다음 SetCulture
@@ -179,6 +181,13 @@ private:
     Result<void> FindRootFolders(StringView root, Array<CultureTag>& folders) const noexcept;
     SharedPtr<textcatalog::TranslationMissLog>
     FindMissLog(const CultureTag& culture) const noexcept;
+    // pseudo 언어 문맥을 만들어 게시한다(SetCulture가 부른다).
+    Result<void> SetPseudoCulture(const CultureTag& culture) noexcept;
+    // 새 문맥을 게시한다: 문맥을 바꾸고, 번역 누락 진단을 맞추고(missLog가 없으면 카운터 0), 언어·
+    // 감시 언어 목록·파일 거부를 바꾼 뒤 revision과 파일 거부를 알린다. 실패하지 않는다.
+    void Publish(TextContextSnapshot context, const CultureTag& culture, Array<String> languages,
+                 Array<TextCatalogDiagnostic> rejections,
+                 SharedPtr<textcatalog::TranslationMissLog> missLog) noexcept;
 
     platform::FileSystem& files_;
     TextCatalogReadMode mode_;

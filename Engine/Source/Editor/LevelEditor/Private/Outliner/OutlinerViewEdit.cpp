@@ -423,6 +423,34 @@ Result<void> OutlinerView::BuildLevelCommands() noexcept {
         return detach;
     }
 
+    // Asset Options(36.3절 20): Browse to Asset(s), Edit Asset(여럿이면 묻는다), Edit Multiple
+    // Assets(묻지 않는다).
+    const auto canEdit = [self]() noexcept {
+        return Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanEditAssets(); });
+    };
+    auto browse = list.Value()->Map(
+        LevelEditorBrowseToAssetCommand,
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->BrowseToAssets(); }),
+         .canExecute = Delegate<bool()>::CreateLambda(
+             [self]() noexcept { return self->CanBrowseToAssets(); })});
+    if (browse) {
+        browse = list.Value()->Map(LevelEditorEditAssetCommand,
+                                   {.execute = Delegate<void()>::CreateLambda(
+                                        [self]() noexcept { self->EditAssets(true); }),
+                                    .canExecute = canEdit()});
+    }
+
+    if (browse) {
+        browse = list.Value()->Map(LevelEditorEditAssetsCommand,
+                                   {.execute = Delegate<void()>::CreateLambda(
+                                        [self]() noexcept { self->EditAssets(false); }),
+                                    .canExecute = canEdit()});
+    }
+
+    if (!browse) {
+        return browse;
+    }
+
     levelCommands_ = Move(list.Value());
     return Result<void>::Success();
 }
@@ -531,7 +559,13 @@ Result<SharedPtr<ui::Element>> OutlinerView::MakeContextMenu() noexcept {
 }
 
 void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder& menu) noexcept {
-    // 동적 묶음은 Actor Options와 History다(Rename·Delete는 정적 명령 항목 — 26장 STD89).
+    // 동적 묶음은 Asset Options·Actor Options와 History다(Rename·Delete는 정적 명령 항목 — 26장
+    // STD89).
+    if (section == OutlinerMenuSection::ActorAsset) {
+        FillAssetOptions(menu);
+        return;
+    }
+
     if (section == OutlinerMenuSection::ActorOptions) {
         FillActorOptions(menu);
         return;

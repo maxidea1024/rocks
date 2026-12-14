@@ -88,10 +88,14 @@ public:
     // 아무것도 붙이지 않는다, UE도 브라우저가 없으면 선택이 없다). 오류: provider 오류.
     Result<void> SelectedAssets(Array<AssetId>& out) noexcept;
 
-    // asset을 주 브라우저에 보인다. 걸린 것이 없으면 먼저 대체 보이기를 부르고, 주 provider의
-    // 자리를 host로 앞에 낸 뒤(UE SyncBrowserToObjects도 브라우저를 앞으로 낸다) provider에 넘긴다.
-    // 대체 보이기·앞에 내기 실패는 Warning이고 계속한다. 오류: 그래도 걸린 것이 없으면 NotReady,
-    // provider 오류.
+    // assets를 주 브라우저에 보인다(36장 36.3절 20 — Outliner Browse to Asset(s)). 걸린 것이
+    // 없으면 먼저 대체 보이기를 부르고, 주 provider의 자리를 host로 앞에 낸 뒤(UE
+    // SyncBrowserToObjects도 브라우저를 앞으로 낸다) provider의 ShowAssets에 넘긴다. 대체
+    // 보이기·앞에 내기 실패는 Warning이고 계속한다. 오류: 빈 목록 InvalidArgument, 그래도 걸린 것이
+    // 없으면 NotReady, provider 오류.
+    Result<void> ShowAssets(Span<const AssetId> assets) noexcept;
+
+    // asset 하나를 보인다(ShowAssets와 같다 — Inspector 찾아가기·툴바 Browse Level).
     Result<void> ShowAsset(AssetId asset) noexcept;
 
     // folder(논리 경로)로 임포트를 연다(36장 36.3절 16 — Add 메뉴 Import Content). ShowAsset과 같이

@@ -74,6 +74,11 @@ private:
     uint8 variantCount_ = 0;
 };
 
+// pseudo 언어(Docs/Design/Localization 8.5절 — 번역 경로 확인용, 출시 빌드에는 없다)의 태그면
+// 참이다: 정규화 표기가 pseudo 또는 en-XA(표준 pseudo 태그)다. pseudo는 CLDR 표에 없으므로 확장형·
+// 사슬·폴더 고르기 전에 이것으로 가른다. 예: Parse("en_xa") → 참, Parse("en-US") → 거짓.
+ROCKS_LOCALIZATION_API bool IsPseudoCulture(const CultureTag& tag) noexcept;
+
 // 확장형이다: CLDR likely subtags로 language-Script-Region을 다 채운다(CLDR 49판 UTS #35 Add
 // Likely Subtags — Zzzz·ZZ는 없는 것으로 보고, und가 아닌 언어에 문자 체계·지역이 다 있으면 그대로,
 // 아니면 언어-문자-지역, 언어-문자, 언어-지역, 언어 순으로 찾아 빈 칸만 채운다. 변이형은 그대로).

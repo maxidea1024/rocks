@@ -27,6 +27,10 @@ inline constexpr uint64 SourceTextContextRevision = 1;
 // 원문 언어의 태그다(문구의 원문이 쓰인 언어 — 원문 문맥의 Culture()이고 원문 언어 폴더 이름이다).
 inline constexpr StringView SourceTextCulture = "en";
 
+// pseudo 언어가 Localized 문구 끝(] 앞)에 채우는 ! 의 수다: 원문 코드포인트 수의 이 백분율(올림 —
+// 8.5절, 번역이 길어지는 만큼 레이아웃 넘침을 미리 보이려고).
+inline constexpr usize PseudoExpansionPercent = 30;
+
 // 해석이 맞는 번역을 찾지 못한 문구 하나다(Docs/Design/Localization 8.7절).
 struct TextTranslationMiss {
     TextId id;
@@ -89,9 +93,11 @@ public:
     // 입력 snapshot은 이 호출 동안만 빌리고 문맥이 각각 Clone해 쥔다. revision은 프로세스 전역
     // 계수에서 새로 받는다(게시마다 새 문맥을 만든다 — 같은 값이 두 번 나오지 않는다). 빈 chain은
     // 원문 언어다. observer가 있으면 문맥이 공유해 쥐고 이 문맥의 해석이 못 찾은 번역마다
-    // 부른다(비어 있으면 알리지 않는다). 오류: 빈 culture, chain이 MaxTextCultureChain보다 길거나
-    // 무효 catalog가 있음 InvalidArgument, catalog Clone 실패는 그 오류, 문구 allocator 실패는 그
-    // 오류(기본 allocator면 Fatal — 4.8절).
+    // 부른다(비어 있으면 알리지 않는다). culture가 pseudo 언어(IsPseudoCulture — pseudo·en-XA)면
+    // pseudo 문맥이다(IsPseudo — 해석이 Localized 글자를 바꾼다, 8.5절). 오류: 빈 culture, chain이
+    // MaxTextCultureChain보다 길거나 무효 catalog가 있음, pseudo인데 chain이 있음 InvalidArgument,
+    // 출시 빌드(IsReleaseBuild)의 pseudo Unsupported, catalog Clone 실패는 그 오류, 문구 allocator
+    // 실패는 그 오류(기본 allocator면 Fatal — 4.8절).
     static Result<TextContextSnapshot>
     Create(const CultureTag& culture, Span<const CatalogSnapshot> chain,
            SharedPtr<TextTranslationObserver> observer = {}) noexcept;
@@ -108,6 +114,8 @@ public:
     uint64 Revision() const noexcept;
     // 이 문맥의 언어 태그(정규화 표기)다. 무효면 빈 뷰다. 이 문맥이 살아 있는 동안 유효하다.
     StringView Culture() const noexcept;
+    // pseudo 언어 문맥이면 참이다(8.5절). 무효면 거짓이다.
+    bool IsPseudo() const noexcept;
 
 private:
     explicit TextContextSnapshot(detail::TextContextData* data) noexcept : data_(data) {
@@ -129,6 +137,12 @@ private:
 //   규칙으로 바꾼다). josa는 두 형태를 함께 쓴다(을(를), (으)로 — 5.4절, LZ4에서 고른다). 번역의
 //   문법이 틀리면 원문으로 대신하고 invalidTranslations를 센다. 값이 없는 인자 자리는 원문 그대로
 //   두고 missingArguments를 센다. 삽입 인자의 결과는 다시 파싱하지 않는다.
+// - pseudo 문맥(IsPseudo — 8.5절): Localized 노드마다 원문의 글자 조각(서식 자리 밖)의 영문자
+//   16자를 악센트 글자로 바꾸고(리치 텍스트 태그·엔티티·링크 주소·URL은 그대로), 앞에 [ 를(첫 줄
+//   Markdown 블록 표지 뒤), 끝에 원문 코드포인트의 PseudoExpansionPercent%(올림)만큼 ! 와 ] 를
+//   붙인다. 인자 값·숫자·Invariant·FromValue·Integer는 바꾸지 않고, 인자로 들어간 Localized는
+//   따로 감싼다(중첩). 빈 원문은 빈 결과다. 예: Loc("K", "Save {Name}")에 Name = FromValue("a.txt")
+//   → "[Sàvé a.txt!!!!]".
 // - 결과 String은 문구 allocator에 있고 입력·문맥과 독립 소유다. 실패는 부분 결과를 돌려주지
 //   않는다.
 // - 한도: maxDepth는 root=1, pattern·인자 방문마다 +1이다. work는 노드 방문·원문/패턴 byte 검사·
