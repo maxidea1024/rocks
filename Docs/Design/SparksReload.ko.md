@@ -3,6 +3,7 @@
 이 문서는 Sparks 언어 코어의 LC7(핫 리로드)을 정한다. 언어 의미는 SparksLanguage(SL) §12.4가 정본이고, 이 문서는 그 중 언어·VM 쪽(R1 본문 교체, R2 제자리 migration의 Sparks 필드·`on`·const, `ReloadExecutions`, 계획·판정·원자적 적용, 증분 재컴파일)을 VM session에서 어떻게 실현하는지 정한다. R3(instance 재생성)·R4(복제 schema)는 엔진 연동(L2·L3)이고, 사전·widget schema의 R2는 EI5다. 실행 모델은 SparksRuntime(LC6) 위에 쌓는다.
 
 - 개정 1(2026-11-22): 첫 판. 하위 단계 LC7a–LC7c, 결정 K1–K10.
+- 개정 16(2026-12-15): LC7d `PlanReload(…, removing)` — 같은 요청에서 빠지는 모듈은 "묶음 밖 importer" 판정에서 뺀다(6절 끝, ScriptRuntime 28장 32.28절 EI6b6b).
 - 개정 15(2026-12-15): LC7d 구현(6절 끝 — `CheckModuleRemoval`·`ReserveModuleRemoval`·`RemoveModules`·`DropModule`).
 - 개정 14(2026-12-15): LC7d 모듈 제거 설계(6절 끝 — 제거 검사·확정 뒤 제거·방금 더한 모듈 되돌리기, ScriptRuntime 28장 32.26절 EI6b6).
 - 개정 13(2026-12-15): K4 변환을 컨테이너로 넓힘 — 표기 안의 Sparks enum·struct 배치가 바뀐 `Array`·`Set`·`Map`(중첩·struct 멤버 포함)은 원소·key·값마다 변환, Set 원소·Map key가 한 case로 모이면 먼저 온 원소를 남긴다(손실 — ScriptRuntime 28장 32.20·32.21절 EI6b4c2).
@@ -151,6 +152,7 @@
   - `DropModule(linked)`: 방금 `AddModule`한 모듈을 목록에서 뺀다(되돌리기 — 이전 revision 기록에 넣지 않는다). session이 목록 밖에서 참조하면(instance·연결·큐·정지 실행) Fatal이다(호출자 계약 위반).
   - 시험: `SparksVmReload_ModuleRemoval`(남는 모듈·묶음 새 revision의 import, 다른 모듈 기반, 겹침·session 밖 거부, 묶음과 함께 한 제거 뒤 모듈 목록·`References`), `SparksVmReload_DropModule`. instance 거부는 ScriptRuntime 시험이 본다(VM 단위 시험에는 클래스 instance 조립 도구가 없다). Keep 실행이 import로 닿는 동안의 `References`는 이전 revision 기록 규칙(LC7c 리뷰 1) 그대로다.
   - 구현(개정 15, 2026-12-15): `VmSessionModules.cpp`. Sparks 421 통과.
+  - `PlanReload(modules, executions, plan, reason, removing)`(개정 16): removing은 같은 요청에서 `CheckModuleRemoval`로 검사하고 적용 뒤 `RemoveModules`로 뺄 session 모듈이다. 그 모듈이 묶음의 옛 revision을 import해도 "묶음 밖 importer"(…imports a module of the reload set) 거부가 아니다(빠진 뒤 후속 없는 이전 revision 기록이 옛 revision을 쥔다). 추가·제거만 있는 요청(다시 빌드한 모듈 없음)은 계획이 없다 — host가 `PlanReload`·`ApplyReload`를 부르지 않는다(빈 묶음은 거부다). 시험 `SparksVmReload_RemovingImporter`(removing 없으면 거부, 있으면 계획·적용·제거). Sparks 422 통과.
 
 ## 7. 시험
 

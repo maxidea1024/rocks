@@ -148,13 +148,60 @@ Result<void> ScriptRuntime::StageValueTypes(Span<const uint8> r2,
         }
     }
 
+    // 지울 모듈(32.26절 b6-D3)의 선언 enum·struct는 모두 없어진다 — 담는 쪽이 먼저 풀리게 struct를
+    // 등록 역순으로, 다음 enum을 역순으로 둔다(lead가 해제한다 — 32.22절 b5-D3).
+    for (usize at = 0; at < count; ++at) {
+        if (!revision.Drops(at)) {
+            continue;
+        }
+
+        for (uint32 pass = 0; pass < 2; ++pass) {
+            const bool isEnum = pass == 1;
+            const usize begin = at == 0  ? 0
+                                : isEnum ? registeredModules_[at - 1].enumEnd
+                                         : registeredModules_[at - 1].structEnd;
+            const usize end =
+                isEnum ? registeredModules_[at].enumEnd : registeredModules_[at].structEnd;
+            for (usize slot = end; slot > begin; --slot) {
+                detail::ScriptValueRevision::Removed entry;
+                entry.slot = slot - 1;
+                entry.isEnum = isEnum;
+                entry.joined = revision.Joins(at);
+                const TypeId id = isEnum ? enums_[entry.slot]->id : structs_[entry.slot]->id;
+                if (!entry.joined && !FindHolder(id,
+                                                 isEnum ? detail::ScriptHolderKind::Enum
+                                                        : detail::ScriptHolderKind::Struct,
+                                                 entry.holder)) {
+                    reason.AppendFormat("Sparks {} '{}': no runtime holds its type registration",
+                                        isEnum ? "enum" : "struct",
+                                        isEnum ? enums_[entry.slot]->toolName.View()
+                                               : structs_[entry.slot]->toolName.View());
+                    return Out::Failure(ErrorCode::InvalidArgument);
+                }
+
+                if (!revision.removed.TryPushBack(entry)) {
+                    return Out::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+        }
+    }
+
     // 담는 struct(b4b-D3 2): 바뀐·없어진 값 타입을 멤버 값·원소·키로 담는 struct도 새 revision이다
-    // (그 값 연산·배치가 멤버 타입 revision을 쥔다) — 고정점까지.
+    // (그 값 연산·배치가 멤버 타입 revision을 쥔다) — 고정점까지. 없어지는 struct는 빼고 본다.
+    const auto removedStruct = [&](TypeId id) noexcept {
+        for (const detail::ScriptValueRevision::Removed& entry : revision.removed) {
+            if (!entry.isEnum && structs_[entry.slot]->id == id) {
+                return true;
+            }
+        }
+
+        return false;
+    };
     bool grew = true;
     while (grew) {
         grew = false;
         for (const UniquePtr<detail::ScriptStructRecord>& record : structs_) {
-            if (revision.Has(record->id)) {
+            if (revision.Has(record->id) || removedStruct(record->id)) {
                 continue;
             }
 
@@ -379,19 +426,12 @@ void ScriptRuntime::CommitValueTypes(detail::ScriptValueRevision& revision) noex
         }
 
         // 합류는 해제하지 않는다(lead가 바깥에서 나중에 해제한다 — 32.22절 b5-D3). lead는 보유
-        // 기록의 token으로 해제하고 그 기록을 넘겨받는다(Busy면 자기 retired 기록이 token을 쥐고
-        // 다시 해제한다 — b5-D4).
+        // 기록의 token을 자기 retired 기록에 두고 그 기록을 넘겨받는다(b5-D4). 해제는 끝 정리가
+        // 한다 (32.26절 — 그것을 쓰는 옛 클래스 기록·revision이 먼저 풀린다, 남으면 원인 로그와
+        // 프레임 끝 재시도).
         if (!entry.joined) {
             token = *entry.holder.token;
-            const auto unregistered = types_->Unregister(token);
-            if (!unregistered) {
-                Log::Error(LogScriptReloadValues,
-                           "Sparks type {Type} was removed by a reload but the type registry still "
-                           "holds it ({Error}); it is unregistered at a later frame end",
-                           name, ErrorCodeName(unregistered.Error()));
-            }
-
-            retired.unregister = !unregistered;
+            retired.unregister = true;
             AdoptHolder(entry.holder,
                         entry.isEnum ? detail::ScriptHolderKind::Enum
                                      : detail::ScriptHolderKind::Struct,
@@ -480,7 +520,9 @@ void ScriptRuntime::ReleaseRetiredValues() noexcept {
                     continue;
                 }
 
+                // 해제가 담긴 타입의 해제를 풀 수 있다 — 한 번 더 돈다.
                 retired.unregister = false;
+                released = true;
             }
 
             if (types_->HasRevision(retired.id, retired.revision)) {
@@ -496,6 +538,20 @@ void ScriptRuntime::ReleaseRetiredValues() noexcept {
             static_cast<void>(retiredValues_.TryRemoveAt(at - 1));
             released = true;
         }
+    }
+}
+
+void ScriptRuntime::LogHeldRetiredValues() const noexcept {
+    for (const RetiredValue& retired : retiredValues_) {
+        if (!retired.unregister) {
+            continue;
+        }
+
+        Log::Error(LogScriptReloadValues,
+                   "Sparks type {Type} was removed by a reload but the type registry still holds "
+                   "it after the reload settled; it is unregistered at a later frame end",
+                   retired.enumRecord.Get() != nullptr ? retired.enumRecord->toolName.View()
+                                                       : retired.structRecord->toolName.View());
     }
 }
 

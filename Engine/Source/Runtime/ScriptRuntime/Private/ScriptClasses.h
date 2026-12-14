@@ -467,10 +467,16 @@ struct ScriptValueRevision {
         return module < joins.Size() && joins[module] != 0;
     }
 
+    // 모듈 번호 module을 지우는지다(32.26절 b6-D3 — 선언 enum·struct를 모두 지운다).
+    bool Drops(usize module) const noexcept {
+        return module < dropped.Size() && dropped[module] != 0;
+    }
+
     Array<TypeId> targets;
     Array<ScriptStagedValue> values;
     Array<Removed> removed;
     Span<const uint8> joins;
+    Span<const uint8> dropped;
     ScriptReloadChain* chain = nullptr;
     usize module = 0;
 };
