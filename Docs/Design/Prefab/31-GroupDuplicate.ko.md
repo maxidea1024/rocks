@@ -85,7 +85,8 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
   - 그 밖의 일은 지금처럼 걷고 `v → v`를 더한다(variant는 기준을 같은 접두로 쌓고 자기 집합 주소를 더한다 — variant 기록은 빈 표이므로 기준 층이 묶음이면 그 기록이 맞춘다).
   - 기록을 얻지 못하면 Error 로그(배치 instanceGuid·prefab id·오류)와 그 오류다.
   - 합치기: `from` 정렬 뒤 같은 쌍은 하나로 둔다. 같은 `from`에 `v → v`(상위 집합 값 — 예: variant 집합 주소가 기준 층 노드를 가리킴)와 `v → v'`(v' ≠ v)가 함께면 바뀐 쪽을 쓴다. 바뀐 값이 서로 다르면 Error 로그와 InvalidArgument다.
-  - 중첩 틀 다시 매기기(D3)는 쌍으로 센다: `Derive(옛 틀, v) → Derive(새 틀, v')`. 그래서 본문 SoftEntityId(D4 `deriveExpanded`)·중첩 집합 값(`RemapPrefabCopySets`)·기록 `entities`가 층 대응을 따른다(따로 고치는 길이 없다).
+  - 중첩 틀 다시 매기기(D3)는 쌍으로 센다: `Derive(옛 틀, v) → Derive(새 틀, v')`. 그래서 본문 SoftEntityId(D4 `deriveExpanded`)·다른 배치를 가리키는 중첩 집합 값(바깥 꼴 `Derive(틀, v)`)·기록 `entities`가 층 대응을 따른다.
+  - 중첩 집합 안에서 그 배치 자신을 가리키는 값은 배치 지역 꼴(`v` — 틀 없음)이다(예: 추가 중첩 G 노드를 가리키면 `Derive([G], e)`). 그래서 배치마다 걷기 쌍 중 바뀐 것(층 지역 대응 `v → v'`)을 바깥 대응 표와 합친 표로 그 배치 집합을 고친다(`RemapPrefabCopySets`가 배치별 지역 대응을 받는다). 합친 표에서 `from`이 겹치면(지역 값과 바깥 꼴 값이 같음) Error 로그와 InvalidArgument다(원본에 이미 frame 겹침이 있는 것과 같은 불변식 위반 — 시험 없음). 레벨 배치(PA1f3c)도 같다: 배치 자기 집합의 지역 값은 그 배치 걷기 쌍으로 고친다.
   - 주소 node: 주소 층 찾기 `FindPrefabAddressLayer`(PrefabEditor 안 부품)가 (출발 prefab, 표지, path)에서 그 주소 node가 속한 층 prefab T(기준 사슬 끝의 본문 있는 prefab)와 T의 표지를 찾는다. 표지가 참이고 T가 묶음에 있으면 node → 기록 T `nodes`(없으면 그대로)다.
     - 출발: `nested[i].overrides`는 `nested[i].prefab`, variant 자기 집합은 `base`, `crossReferences[].target`과 노드 별칭 `to`(`toPath`가 있을 때)는 복제하는 prefab 자신(path가 비면 D5가 이미 바꿨으므로 건너뛴다). 표지는 모두 참이다. 그래서 층 찾기의 prefab 찾기에 복제하는 prefab 자신을 넣는다.
     - 차례: 주소 node는 걷기(D3 틀 다시 매기기·variant 값 표)가 원본 주소로 옛 값을 센 뒤에 바꾼다(먼저 바꾸면 상위 집합 값의 `from`이 새 값이 된다).
@@ -134,7 +135,8 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
 - PrefabEditor `PrefabGroupRemap_*`(PA1f3b2): 집합이 아직 prefab 사본 → 묶음 prefab Hard 의존을 거부하므로 hook 표 `PrepareDuplicate`를 시험 sink(원본 bulk 읽기·바꾼 bulk·칸 받기)로 부르고, 받은 칸을 원본 대표에 `Write` → 값 확인 → `Restore`한다.
   - O가 I를 중첩하고 O·I가 묶음이다: O 기록 `entities`의 중첩 쌍이 `Derive(옛 틀, e) → Derive(새 틀, MapI(e))`다. O' `nested[0].overrides` 주소 node와 `crossReferences` 대상 node(path [I 인스턴스])가 I' 노드다. 고아 주소(I에 없는 node)는 그대로다. 같은 O를 I 없이 기록하면 지금 값이다.
   - variant V와 기준 B가 묶음이다: V' 자기 집합 주소 node가 B' 노드, SoftEntityId 값이 MapB 값이다. V만 묶음이면 바뀌지 않고 조기 반환한다(payload Soft 없음).
-  - 배치 자기 집합이 더한 중첩 X가 묶음이다: 추가 node 아래 값·주소가 X' 기준이다.
+  - 배치 자기 집합이 더한 중첩 X가 묶음이다: 추가 node 아래 주소가 X' 노드이고, 같은 배치 안에서 X 노드를 가리키는 지역 값 `Derive([G], e)`가 `Derive([G], MapX(e))`다. 본문 → X 노드 `crossReferences` 대상 node가 X' 노드다(path는 그대로).
+  - O가 I를 중첩하고 같은 배치 안 I 노드끼리 가리키는 값(지역 값 `e`)은 `MapI(e)`다. 본문 SoftEntityId(본문 bulk)가 중첩 I 노드를 가리키면 사본 bulk가 `Derive(새 틀, MapI(e))`다.
   - 사슬 O → I → J: 셋 모두 묶음이면 O 기록이 J 층까지 바뀐 값이다. O·J만 묶음이면 I 층·J 층 모두 지금 값이다(복사 표지).
   - 사본 revision이 임시 구성(중첩 prefab = 사본 id)으로 센 값과 같고, 묶음 없는 복제의 revision과 다르다.
 - PrefabEditor `PrefabAsset_GroupDuplicate*`(PA1f3b3 — 집합이 받은 뒤 끝까지):
