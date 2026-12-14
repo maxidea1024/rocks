@@ -785,7 +785,7 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
 
     screen = output.Value().occlusion;
     if (inputs.traceRadiance) {
-        irradiance = output.Value().irradiance;
+        irradiance = output.Value().surfaceIrradiance;
     }
 
     if (inputs.traceSpecular && inputs.traceRadiance) {

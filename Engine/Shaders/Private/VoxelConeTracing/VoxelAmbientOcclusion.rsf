@@ -149,8 +149,48 @@ float VoxelDiffuseHemisphere(float3 position, float3 normal, uint phase, out flo
         gathered += light;
     }
 
-    irradiance = gathered * (Pi / float(VoxelTraceConeCount));
+    // 코사인 분포의 적분 계수 π와 수광면 Lambert BRDF의 1/π가 상쇄된다.
+    // 합성 단계에서는 확산색만 곱한다.
+    irradiance = gathered / float(VoxelTraceConeCount);
     return 1.0 - occluded / float(VoxelTraceConeCount);
+}
+
+// 간접 조도에만 가중 à trous 필터를 쓴다. 화면을 축소하지 않고 표본 간격을 늘려
+// 좁은 영역부터 복원한다. 법선과 접평면 거리가 맞는 이웃만 모은다.
+float4 VoxelFilterSurface(int2 pixel, uint stage) {
+    const float4 center = voxelHistoryLighting.Load(int3(pixel, 0));
+    const float z = voxelSceneDepth.Load(int3(pixel, 0));
+    if (z <= 0.0) {
+        return center;
+    }
+
+    const uint4 rect = VoxelAmbientOcclusionPass.viewRect;
+    const float3 n = voxelGBufferA.Load(int3(pixel, 0)).xyz * 2.0 - 1.0;
+    const float3 p = VoxelSvPositionToTranslatedWorld(float2(pixel) + 0.5, z);
+    const float3 next = VoxelSvPositionToTranslatedWorld(float2(pixel) + float2(1.5, 0.5), z);
+    const float radius = 2.0 * VOXEL_TRACE_MIN_VOXEL;
+    const float pitch = clamp(radius / max(length(next - p), 0.001), 1.0, 32.0);
+    const int spacing = max(1, int(round(pitch * (stage == 0u ? 0.063 : stage == 1u ? 0.19 : 0.51))));
+    float3 sum = 2.0 * center.rgb;
+    float total = 2.0;
+    [unroll] for (int i = 0; i < 9; ++i) {
+        if (i == 4) {
+            continue;
+        }
+
+        const int2 offset = int2(i % 3, i / 3) - 1;
+        const int2 tap = clamp(pixel + offset * spacing, int2(rect.xy), int2(rect.xy + rect.zw) - 1);
+        const float depth = voxelSceneDepth.Load(int3(tap, 0));
+        const float3 normal = voxelGBufferA.Load(int3(tap, 0)).xyz * 2.0 - 1.0;
+        const float3 delta = (VoxelSvPositionToTranslatedWorld(float2(tap) + 0.5, max(depth, 1.0e-8)) - p) / radius;
+        const float plane = max(abs(dot(delta, n)), abs(dot(delta, normal)));
+        const float weight = (depth > 0.0 ? 1.0 : 0.0) * saturate((dot(n, normal) - 0.92) * 12.5) *
+                             saturate(1.0 - 15.0 * plane) * exp2(-0.72 * dot(delta, delta));
+        sum += weight * voxelHistoryLighting.Load(int3(tap, 0)).rgb;
+        total += weight;
+    }
+
+    return float4(sum / total, center.a);
 }
 
 groupshared float4 VoxelGroupLighting[64];
@@ -169,6 +209,15 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
     }
 
     const int2 pixel = int2(rect.xy + min(id.xy, rect.zw - 1u));
+    const uint mode = VoxelAmbientOcclusionPass.options.w;
+    if (mode >= 2u) {
+        if (validPixel) {
+            voxelIrradianceTarget[pixel] = VoxelFilterSurface(pixel, mode - 2u);
+        }
+
+        return;
+    }
+
     const uint lane = (id.y & 7u) * 8u + (id.x & 7u);
     const uint phase = (id.x & 1u) + 2u * (id.y & 1u);
     float3 surfaceNormal = float3(0.0, 0.0, 0.0);

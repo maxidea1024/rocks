@@ -19,6 +19,7 @@ namespace {
 TraceScopeName VoxelClearBricksPassName("Renderer.VoxelClearBricks");
 TraceScopeName VoxelizeOpacityPassName("Renderer.VoxelizeOpacity");
 TraceScopeName VoxelAmbientOcclusionPassName("Renderer.VoxelAmbientOcclusion");
+TraceScopeName VoxelSurfaceFilterPassName("Renderer.VoxelSurfaceFilter");
 TraceScopeName VoxelTranslucencyVolumePassName("Renderer.VoxelTranslucencyVolume");
 TraceScopeName VoxelGatherMaterialPassName("Renderer.VoxelGatherMaterial");
 TraceScopeName VoxelInjectLightPassName("Renderer.VoxelInjectLight");
@@ -994,34 +995,71 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
             VoxelAmbientOcclusionGroupSide,
         1u};
     record.failures = inputs.bindFailures;
-    GraphPassAccesses accesses(graph);
-    accesses.Texture(inputs.depth, graphics::ResourceAccess::SrvCompute)
-        .Texture(parameters->voxelGBufferA.texture, graphics::ResourceAccess::SrvCompute)
-        .Texture(inputs.inputOcclusion, graphics::ResourceAccess::SrvCompute)
-        .Texture(atlas, graphics::ResourceAccess::SrvCompute)
-        .Texture(inputs.pageTable, graphics::ResourceAccess::SrvCompute)
-        .BufferView(levelsRead.Value(), graphics::ResourceAccess::SrvCompute)
-        .TextureView(write.Value(), graphics::ResourceAccess::UavCompute)
-        .Texture(radiance, graphics::ResourceAccess::SrvCompute)
-        .TextureView(irradianceWrite.Value(), graphics::ResourceAccess::UavCompute)
-        .Texture(parameters->voxelGBufferB.texture, graphics::ResourceAccess::SrvCompute)
-        .TextureView(specularWrite.Value(), graphics::ResourceAccess::UavCompute)
-        .Texture(historyLighting, graphics::ResourceAccess::SrvCompute)
-        .Texture(historyDepth, graphics::ResourceAccess::SrvCompute)
-        .TextureView(depthWrite.Value(), graphics::ResourceAccess::UavCompute);
-    if (historySpecular != historyLighting) {
-        accesses.Texture(historySpecular, graphics::ResourceAccess::SrvCompute);
-    }
+    const auto addScreenPass = [&](TraceScopeName& name,
+                                   const VoxelAmbientOcclusionRecord& passRecord) {
+        const auto& passParameters = *passRecord.parameters;
+        GraphPassAccesses accesses(graph);
+        accesses.Texture(inputs.depth, graphics::ResourceAccess::SrvCompute)
+            .Texture(passParameters.voxelGBufferA.texture, graphics::ResourceAccess::SrvCompute)
+            .Texture(inputs.inputOcclusion, graphics::ResourceAccess::SrvCompute)
+            .Texture(atlas, graphics::ResourceAccess::SrvCompute)
+            .Texture(inputs.pageTable, graphics::ResourceAccess::SrvCompute)
+            .BufferView(levelsRead.Value(), graphics::ResourceAccess::SrvCompute)
+            .TextureView(write.Value(), graphics::ResourceAccess::UavCompute)
+            .Texture(radiance, graphics::ResourceAccess::SrvCompute)
+            .TextureView(passParameters.voxelIrradianceTarget.view,
+                         graphics::ResourceAccess::UavCompute)
+            .Texture(passParameters.voxelGBufferB.texture, graphics::ResourceAccess::SrvCompute)
+            .TextureView(specularWrite.Value(), graphics::ResourceAccess::UavCompute)
+            .Texture(passParameters.voxelHistoryLighting.texture,
+                     graphics::ResourceAccess::SrvCompute)
+            .Texture(historyDepth, graphics::ResourceAccess::SrvCompute)
+            .TextureView(depthWrite.Value(), graphics::ResourceAccess::UavCompute);
+        if (historySpecular != passParameters.voxelHistoryLighting.texture) {
+            accesses.Texture(historySpecular, graphics::ResourceAccess::SrvCompute);
+        }
 
-    auto added = graph.AddPass(
-        VoxelAmbientOcclusionPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
-        [record](GraphPassContext& pass) noexcept { ExecuteVoxelAmbientOcclusion(pass, record); });
+        return graph.AddPass(name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+                             [passRecord](GraphPassContext& pass) noexcept {
+                                 ExecuteVoxelAmbientOcclusion(pass, passRecord);
+                             });
+    };
+    auto added = addScreenPass(VoxelAmbientOcclusionPassName, record);
     if (!added) {
         return Result<VoxelAmbientOcclusionOutputs>::Failure(added.Error());
     }
 
     VoxelAmbientOcclusionOutputs outputs{output.Value(), irradiance.Value(), specular.Value(),
-                                         GraphTexture{}, depthCopy.Value()};
+                                         GraphTexture{}, depthCopy.Value(),  irradiance.Value()};
+    if (inputs.settings.directional && traceRadiance && gbuffer) {
+        // 간접 확산광만 표면을 따라 복원한다. 원래 시간 이력과 직접광·반사는 건드리지 않는다.
+        for (uint32 stage = 0; stage < 3; ++stage) {
+            auto filtered = graph.CreateTexture(irradianceDesc, "VoxelSurfaceIrradiance");
+            if (!filtered) {
+                return Result<VoxelAmbientOcclusionOutputs>::Failure(filtered.Error());
+            }
+
+            auto target = graph.CreateTextureView(filtered.Value(), writeDesc);
+            auto* filter = graph.AllocateParameters<VoxelAmbientOcclusionParameters>();
+            if (!target || filter == nullptr) {
+                return Result<VoxelAmbientOcclusionOutputs>::Failure(
+                    !target ? target.Error() : ErrorCode::OutOfMemory);
+            }
+
+            *filter = *parameters;
+            filter->voxelHistoryLighting.texture = outputs.surfaceIrradiance;
+            filter->voxelIrradianceTarget.view = target.Value();
+            VoxelAmbientOcclusionRecord filterRecord = record;
+            filterRecord.parameters = filter;
+            filterRecord.constants.options = {1u, 0u, 0u, 2u + stage};
+            if (auto pass = addScreenPass(VoxelSurfaceFilterPassName, filterRecord); !pass) {
+                return Result<VoxelAmbientOcclusionOutputs>::Failure(pass.Error());
+            }
+
+            outputs.surfaceIrradiance = filtered.Value();
+        }
+    }
+
     // 반투명 GI 볼륨(36.4e절 VC7a)은 같은 pipeline의 볼륨 모드(options.z = 격자 X) dispatch다.
     // AO·반사 대상은 쓰지 않는 1×1 자리다.
     const IntVec2 grid = VoxelTranslucencyGridSize(inputs.renderSize);

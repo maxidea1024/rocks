@@ -307,6 +307,8 @@ struct VoxelAmbientOcclusionOutputs {
     // 이번 device Z(R32Float, 장면 extent — 36.4e절 VC7b 다음 프레임 history)다. irradiance a는
     // V다.
     GraphTexture depth;
+    // 재투영 이력에 다시 넣지 않는 표면별 확산광이다.
+    GraphTexture surfaceIrradiance;
 };
 
 // 화면 irradiance 자리의 1×1 검은 텍스처(RGBA16Float — VoxelConeTracing 모드 ≥ 1이 아닌 view, 투명·
