@@ -994,6 +994,8 @@ TEST(GameStart_BuildAllocationFailure) {
     sources.pluginDirectories = Span<const StringView>(plugins);
 
     constexpr uint64 MaxFailAt = 64;
+    StartLogs logs;
+    LogInstallScope installed(logs.logs);
     bool succeeded = false;
     uint64 failures = 0;
     for (uint64 failAt = 1; failAt <= MaxFailAt && !succeeded; ++failAt) {
@@ -1010,6 +1012,10 @@ TEST(GameStart_BuildAllocationFailure) {
 
         ++failures;
         CHECK(built.Error() == ErrorCode::OutOfMemory);
+        // 어느 단계에서 실패해도 함수가 단계·오류 이름을 Error 한 줄로 남긴다(ERD136 세부).
+        CHECK(logs.AnyErrorHas(
+            "BuildGameStartConfig: ", " failed: ", ErrorCodeName(ErrorCode::OutOfMemory)));
+        logs.capture.count = 0;
         CHECK(start.Game().defaultMap.name.IsEmpty());
         CHECK(start.Game().defaultDirectorClass.IsEmpty());
         CHECK(start.Game().gameInstanceClass.IsEmpty());

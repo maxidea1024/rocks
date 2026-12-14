@@ -45,8 +45,9 @@ struct TryoutStartArgs {
     // Tryout 설정 문맥이다(선택, 빌림 — STD180 2: 셸 설정 문맥과 따로 만들어 셸이 쥔 것을
     // 넘긴다).
     config::ConfigContext* settings = nullptr;
-    // 게임 시작 설명이다(SP-GM1 전에는 호출자가 만든다). defaultMap의 kind·populate는 세션이
-    // 덮어쓴다(Tryout World, 복제 본문 편입). defaultMap.name이 비면 mapName을 쓴다.
+    // 게임 시작 설명이다(셸은 BuildGameStartConfig로 만든다 — Strata 35장 35.15절 ST10f).
+    // defaultMap의 kind·populate는 세션이 덮어쓴다(Tryout World, 복제 본문 편입). defaultMap.name이
+    // 비면 mapName을 쓴다.
     GameInstanceConfig game;
     // 로더 밖 게임 리플렉션 모듈 등록 함수다(EngineConfig::registerModuleTypes — 선택).
     Result<void> (*registerModuleTypes)(ModuleRegistration&) noexcept = nullptr;

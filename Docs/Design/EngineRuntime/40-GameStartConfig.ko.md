@@ -92,6 +92,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 - 채우는 것: 맵·Director·클래스 이름·`moduleSubsystems = true`·액션 이름 폴더.
 - 결과 `GameStartConfig`가 문자열을 소유하고, 그 안의 `GameInstanceConfig`가 그것을 가리킨다(복사 금지).
 - populate는 채우지 않는다. 호출자 몫이다(Tryout은 복제 본문 편입).
+- 실패는 모두 함수 안에서 Error 로그 한 줄로 남긴다. 설정 struct 없음은 struct·모듈 이름을, 그 밖(할당 실패 등)은 단계 이름과 오류 이름을 적는다. 호출자는 따로 기록하지 않는다(Strata 요청, 2026-12-15).
 - Gameplay는 `MapsSettings` 때문에 LevelAssets에 비공개로 의존한다. 의존 방향은 LevelAssets → EngineAssets → Engine → World이고 Gameplay → World·Engine이라 순환이 없다.
 
 ### 40.3 구조

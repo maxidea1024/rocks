@@ -550,7 +550,7 @@ VoxelInjectLight VoxelInjectLightFrom(const RenderLightDesc& desc,
 double VoxelLightVisibility(const VoxelOpacitySource& source, uint32 level, const Vec3d& position,
                             const Vec3d& direction, double distance) noexcept {
     constexpr double StartVoxels = 1.0;
-    const double voxel = VoxelSizeOfLevel(source.settings, level);
+    double voxel = VoxelSizeOfLevel(source.settings, level);
     double t = StartVoxels * voxel;
     double alpha = 0.0;
     for (uint32 step = 0; step < VoxelConeMaxSteps; ++step) {
@@ -558,7 +558,15 @@ double VoxelLightVisibility(const VoxelOpacitySource& source, uint32 level, cons
             break;
         }
 
-        const double sampled = SampleVoxelOpacity(source, level, position + direction * t);
+        // 창을 벗어나면 더 넓은 단계에서 같은 점부터 이어 걷는다(36.6a절 BW5a).
+        const Vec3d point = position + direction * t;
+        double sampled = SampleVoxelOpacity(source, level, point);
+        while (sampled < 0.0 && level + 1 < source.settings.levels) {
+            ++level;
+            voxel = VoxelSizeOfLevel(source.settings, level);
+            sampled = SampleVoxelOpacity(source, level, point);
+        }
+
         if (sampled < 0.0) {
             break;
         }

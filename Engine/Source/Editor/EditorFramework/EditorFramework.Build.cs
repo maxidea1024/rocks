@@ -32,6 +32,6 @@ public sealed class EditorFramework : EngineModuleRules
         [
             "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
             "EditorBackend", "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets", "Progress",
-            "Projects", "DesktopDialogs", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog",
+            "Projects", "DesktopDialogs", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay",
         ];
 }
