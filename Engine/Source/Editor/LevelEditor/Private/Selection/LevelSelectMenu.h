@@ -47,8 +47,8 @@ private:
     Result<void> Fill(ui::MenuBuilder& menu, const MenuFillContext& fill) noexcept;
     Result<void> FillHierarchy(ui::MenuBuilder& menu,
                                const LevelEditorMenuContext& context) noexcept;
-    // setName 셋의 id 명령으로 항목을 단다(label이 비면 명령 글). 셋·명령이 없으면 Warning 뒤
-    // 항목을 빼고 성공이다.
+    // setName 셋의 id 명령으로 항목을 단다(label이 비면 명령 글). 셋·명령이 없으면 항목을 빼고
+    // 성공이다(Warning은 이 객체 수명 동안 한 번 — 메뉴를 열 때마다 되풀이하지 않는다).
     Result<void> AddItem(ui::MenuBuilder& menu, const LevelEditorMenuContext& context,
                          StringView setName, Guid id, const Text& label,
                          LevelSelectionKind kind) noexcept;
@@ -57,6 +57,7 @@ private:
 
     Allocator& allocator_;
     EditorCommands* commands_ = nullptr;
+    bool missingCommandWarned_ = false;
 };
 
 } // namespace rocks::editor
