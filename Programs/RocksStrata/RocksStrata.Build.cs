@@ -15,7 +15,7 @@ public sealed class RocksStrataProgram : ModuleRules
             ModuleDirectory = "Programs/RocksStrata",
             Kind = NativeModuleKind.Executable,
             Sources = context.Sources("Programs/RocksStrata/Private"),
-            PublicDependencies = ["Launch", "Localization", "EditorShellApi", "UiWindowHost", "ModuleLoader", "Graphics", "SplashScreen", "HostConfig", "Progress",
+            PublicDependencies = ["Launch", "Localization", "TextCatalog", "EditorShellApi", "UiWindowHost", "ModuleLoader", "Graphics", "SplashScreen", "HostConfig", "Progress",
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>())],
             // Progress: the host starts the progress hub before the splash and stops it after the shell (section 28 STD98).
             // Graphics backends are picked at run time through the backend registry (Docs/Design/RocksStrata section 16.12, --graphics=).

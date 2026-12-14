@@ -1,0 +1,52 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <TextCatalog/TextService.h>
+
+// 엔진 호스트의 TextService 시작이다(Docs/Design/Localization 8.3절 "호스트 연결", LZ3d4). Sandbox·
+// UiDemo·Strata가 설정·로그 뒤 시작 화면 전에 불러 기본 공급자로 설치한다.
+namespace rocks {
+
+// 엔진·프로젝트 디렉터리 아래 catalog 폴더(Localization 루트)다.
+inline constexpr StringView LocalizationContentPath = "Content/Localization";
+
+// StartHostTextService의 입력이다. 뷰는 호출 동안만 빌린다(서비스가 루트를 복사한다).
+struct HostTextServiceDesc {
+    // 엔진 디렉터리다(Projects FindEngineDirectory — Config·Content의 부모). 비면 Warning을
+    // 남기고 엔진 루트 없이 시작한다(엔진 폴더 없이 코드 기본값으로 도는 호스트 — 엔진 번역 없음).
+    StringView engineDir;
+    // 프로젝트 디렉터리다. 비어 있으면 엔진 루트만 쓴다.
+    StringView projectDir;
+    // 호스트 명령줄 인자다(`--culture=` — ApplyStartupCulture).
+    Span<const StringView> arguments;
+    // 사용자 설정 internationalization.culture의 값이다(ReadCultureSetting). 설정 문맥이 없는
+    // 호스트는 빈 값이다.
+    StringView setting;
+    // OS UI 언어 목록을 쓸지다. 사람 없는 실행(self-test·snapshot)은 거짓으로 둔다 — 화면과 로그가
+    // 기계의 OS 언어에 따라 달라지지 않게.
+    bool useOsLanguages = true;
+};
+
+// 루트(엔진, 그다음 프로젝트의 LocalizationContentPath — 폴더가 없어도 된다)로 TextService를
+// 만들고 ApplyStartupCulture로 처음 언어를 고른다(명령줄 → 설정 → OS → 원문). 게임 스레드에서
+// 부른다.
+//
+// 오류(모두 Error 로그를 남긴다 — 호스트는 다시 남기지 않고 시작 실패로 끝낸다): 루트 경로를
+// 만들 수 없음(할당 실패 — 기본 문구 allocator면 Fatal), TextService::Create의 오류,
+// ApplyStartupCulture의 오류(명령줄 값을 쓸 수 없음, catalog 문제).
+//
+// 사용 예(엔진 부트 — 설정·로그 뒤, 시작 화면 전):
+//   HostTextServiceDesc desc;
+//   desc.engineDir = engineDir;
+//   desc.arguments = arguments;
+//   desc.setting = ReadCultureSetting();
+//   auto text = StartHostTextService(desc);
+//   if (!text) { return StartupFailedExitCode; }
+//   TextContextProviderScope installed(text.Value().Get());   // 서비스보다 먼저 닫힌다
+ROCKS_TEXTCATALOG_API Result<UniquePtr<TextService>>
+StartHostTextService(const HostTextServiceDesc& desc) noexcept;
+
+} // namespace rocks

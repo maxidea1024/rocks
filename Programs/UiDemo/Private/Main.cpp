@@ -37,6 +37,7 @@
 #include <MetalGraphics/MetalDevice.h>
 #include <Launch/EntryPoint.h>
 #include <Localization/TextContext.h>
+#include <TextCatalog/HostTextService.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <Localization/Loc.h>
@@ -107,7 +108,7 @@ constexpr StringView CorruptLayoutFile = "GalleryLayout.corrupt.json";
 // Docs/Design/UiToolkit RemoteImage 문서).
 constexpr StringView WebImageCacheDirectory = "Saved/UiDemo/Cache/WebImages";
 constexpr uint32 WebImageMaxDimension = 256;
-// 종료 코드다(Docs/Design/UiToolkit 16.8절 — 1–11·15는 시작 실패 공용, 12–14는 웹 이미지 시험
+// 종료 코드다(Docs/Design/UiToolkit 16.8절 — 1–11·15–17은 시작 실패 공용, 12–14는 웹 이미지 시험
 // 실행 방식: 12 RemoteImagePixelsFailed, 13·14 아래).
 constexpr int StartArgumentExitCode = 2;
 constexpr int LayoutSaveExitCode = 10;
@@ -118,6 +119,9 @@ constexpr int WebImageCatalogExitCode = 15;
 // 갤러리 콘텐츠 쿠킹이 있는데 붙이거나 읽지 못했다(self-test — 낡은 쿠킹, Docs/Design/UiToolkit
 // 41.15절 개정 22 4항).
 constexpr int GalleryCookExitCode = 16;
+// 실행 중 언어 서비스를 시작하지 못했다(엔진 폴더 없음·--culture= 값·catalog 문제 — 원인은 Error
+// 로그, Docs/Design/Localization 8.3절).
+constexpr int TextServiceExitCode = 17;
 constexpr StringView TabArgument = "--tab=";
 // 화면 캡처 높이다(긴 탭의 아래쪽까지 보려고 — 기본 GalleryHeight).
 constexpr StringView SnapshotHeightArgument = "--snapshot-height=";
@@ -132,6 +136,9 @@ constexpr StringView DensityArgument = "--density=";
 // POSIX 종료 코드는 8비트다(256 → 0 성공으로 잘린다). 갤러리 self-test 실패 번호(Docs/Design/
 // UiToolkit 16.8절 — 250번대까지)는 로그에 그대로 남기고 종료 코드는 255로 자른다(31.2절).
 constexpr int MaxProcessExitCode = 255;
+
+// 엔진 디렉터리 경로 버퍼 크기다(TextService 루트 — FindEngineDirectory).
+constexpr usize DemoEngineDirectoryBytes = 4096;
 
 // 스냅샷용 직접 그린 창 테두리다(제목 막대 + content — 모달 창처럼 최소화·최대화 단추 없음). 실제
 // 창의 UiWindowSet::AttachChrome과 같은 부품·스타일이다(Docs/Design/UiToolkit 19.6절 — 아이콘 칸
@@ -172,11 +179,29 @@ int SelfTestExitCode(int code) noexcept {
     return code > MaxProcessExitCode ? MaxProcessExitCode : code;
 }
 
+// 실행 중 언어를 고르는 TextService를 만든다(Docs/Design/Localization 8.3절 "호스트 연결").
+// UiDemo는 설정 문맥이 없어 명령줄(--culture=)·OS만 쓰고, 사람 없는 실행(self-test·snapshot 등)은
+// 화면이 기계의 OS 언어에 따라 달라지지 않게 OS 목록도 쓰지 않는다. 엔진 디렉터리를 찾지 못하거나
+// 만들 수 없으면 Error 로그와 그 오류다.
+Result<UniquePtr<TextService>> StartDemoTextService(Span<const StringView> arguments,
+                                                    bool unattended) noexcept {
+    char engine[DemoEngineDirectoryBytes];
+    auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
+    if (!found) {
+        Log::Error(LogUiDemo, "The engine directory was not found for the text service ({Error})",
+                   ErrorCodeName(found.Error()));
+        return Result<UniquePtr<TextService>>::Failure(found.Error());
+    }
+
+    HostTextServiceDesc desc;
+    desc.engineDir = StringView(engine, found.Value());
+    desc.arguments = arguments;
+    desc.useOsLanguages = !unattended;
+    // 실패 원인은 StartHostTextService가 Error로 남겼다.
+    return StartHostTextService(desc);
+}
+
 int Run(launch::ApplicationContext& context) noexcept {
-    // 공급자를 걸지 않은 UI 호스트가 쓰는 프로세스 기본 해석 문맥 공급자다(Docs/Design/Localization
-    // 9.2b절). LZ3에서 엔진 부트의 TextService로 바뀐다.
-    SourceTextContextProvider textSource;
-    const TextContextProviderScope textInstalled(&textSource);
     auto& allocator = context.DefaultAllocator();
     bool snapshot = false;
     uint32 snapshotHeight = GalleryHeight;
@@ -278,6 +303,17 @@ int Run(launch::ApplicationContext& context) noexcept {
             snapshotHeight = height.Value();
         }
     }
+
+    // 공급자를 걸지 않은 창이 쓰는 프로세스 기본 해석 문맥 공급자다(Docs/Design/Localization 8.3절
+    // "호스트 연결"·9.2b절). 범위는 서비스보다 먼저 닫힌다.
+    const bool unattended = selfTest || snapshot || surfaceTest || webImagesPriorityTest ||
+                            !webImageTestUrl.IsEmpty() || !webImagesGalleryTestUrl.IsEmpty();
+    auto textService = StartDemoTextService(context.Arguments(), unattended);
+    if (!textService) {
+        return TextServiceExitCode;
+    }
+
+    const TextContextProviderScope textInstalled(textService.Value().Get());
 
     // 창을 띄우는 실행은 모니터별 DPI를 인식한다(Docs/Design/UiToolkit 19.2절). 결정적이어야 하는
     // 시험·캡처는 배율 1로 둔다.
