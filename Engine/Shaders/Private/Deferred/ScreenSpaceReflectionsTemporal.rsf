@@ -133,6 +133,11 @@ float4 ScreenSpaceReflectionsTemporalPixel(float4 svPosition : SV_Position) : SV
     float4 neighborMax = max(max(neighbors[0], neighbors[1]), neighbors[2]);
     neighborMax = max(max(neighborMax, neighbors[3]), neighbors[4]);
 
+    // 다섯 표본이 모두 비면 이력도 같은 영벡터로 제한된다.
+    if (neighborMax.a == 0.0) {
+        return 0.0;
+    }
+
     // history: 화면 위치를 view 안 texel 중심까지 자른 뒤 이전 사각형·extent의 UV로 bilinear(clamp)다.
     float4 history = float4(0.0, 0.0, 0.0, 0.0);
     if (!cut) {

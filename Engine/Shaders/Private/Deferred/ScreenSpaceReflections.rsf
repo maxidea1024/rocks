@@ -20,6 +20,9 @@ static const float SsrPi = 3.14159265358979323846;
 static const float SsrMirrorRoughness = 0.1;
 static const uint SsrMaxMirrorSteps = 24u;
 
+#if SSR_QUALITY == 2
+#define SSR_REFINE_DEPTH sceneDepth
+#endif
 #define SSR_HZB_TEXTURE hzb
 #include "/Engine/Private/Lighting/ScreenSpaceRayCast.rsh"
 
@@ -51,7 +54,20 @@ float4 SsrHitColor(float3 hitUvz) {
     uint width = 0u;
     uint height = 0u;
     sceneColor.GetDimensions(width, height);
+#if SSR_QUALITY == 2
+    // 교차점이 텍셀 경계를 지날 때 이전 프레임 색이 튀지 않도록 보간한다.
+    const float2 p = prevUv * float2(width, height) - 0.5;
+    const int2 lo = int2(floor(p));
+    const int2 hi = int2(width, height) - 1;
+    const int2 a = clamp(lo, 0, hi);
+    const int2 b = clamp(lo + 1, 0, hi);
+    const float2 f = frac(p);
+    const float3 top = lerp(sceneColor.Load(int3(a, 0)).rgb, sceneColor.Load(int3(b.x, a.y, 0)).rgb, f.x);
+    const float3 bottom = lerp(sceneColor.Load(int3(a.x, b.y, 0)).rgb, sceneColor.Load(int3(b, 0)).rgb, f.x);
+    const float3 color = lerp(top, bottom, f.y);
+#else
     const float3 color = sceneColor.Load(int3(SsrTexel(prevUv, int2(width, height)), 0)).rgb;
+#endif
     return float4(-min(-color, 0.0), 1.0) * vignette;
 }
 
@@ -188,7 +204,7 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
         color /= max(float(rays), 0.0001);
         color.rgb *= 1.0 / (1.0 - SsrLuminance(color.rgb));
     } else {
-        const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
+        const float stepOffset = SSR_QUALITY == 2 ? 0.0 : ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
         float3 hitUvz;
         if (SsrRayCast(position, reflect(-v, n), roughness, sceneDepthValue, steps, stepOffset,
                        ScreenSpaceReflections.hzbUvFactor, hitUvz)) {

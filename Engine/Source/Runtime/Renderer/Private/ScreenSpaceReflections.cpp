@@ -127,6 +127,16 @@ struct SsrContext {
     bool ambiguous = false;
 };
 
+double SurfaceDepth(SsrContext& context, const Vec3d& uvz) noexcept {
+    const auto& setup = context.setup;
+    const IntVec2 texel =
+        TexelOf(uvz.x * setup.hzbUvFactorAndInverse.z, uvz.y * setup.hzbUvFactorAndInverse.w,
+                setup.rectSize, context.ambiguous);
+    return context.inputs
+        .deviceZ[static_cast<usize>(texel.y + setup.rectMin.y) * context.inputs.bufferSize.x +
+                 texel.x + setup.rectMin.x];
+}
+
 // HZB furthest 표본(mip은 가장 가까운 정수)이다.
 double HzbSample(SsrContext& context, double u, double v, double level) noexcept {
     const Span<const ScreenSpaceReflectionHzbMip> hzb = context.inputs.hzb;
@@ -191,6 +201,7 @@ bool RayCast(SsrContext& context, const Vec3d& origin, const Vec3d& direction, d
     Vec3d stepUvz(step.x * 0.5 * factorX * stepSize, step.y * -0.5 * factorY * stepSize,
                   step.z * stepSize);
     const double compareTolerance = tolerance * stepSize;
+    const bool refine = context.setup.quality == ScreenSpaceReflectionQuality::Medium;
     const Vec3d rayUvz = startUvz + stepUvz * stepOffset;
     const double levelStep = (8.0 / steps) * roughness;
     double level = ScreenSpaceReflectionStartMip;
@@ -204,8 +215,10 @@ bool RayCast(SsrContext& context, const Vec3d& origin, const Vec3d& direction, d
             const double t = static_cast<double>(i) + static_cast<double>(j + 1);
             const double sampleZ = rayUvz.z + t * stepUvz.z;
             const double depth =
-                HzbSample(context, rayUvz.x + t * stepUvz.x, rayUvz.y + t * stepUvz.y,
-                          j < 2 ? level : level + levelStep);
+                refine && roughness < 0.4
+                    ? SurfaceDepth(context, rayUvz + stepUvz * t)
+                    : HzbSample(context, rayUvz.x + t * stepUvz.x, rayUvz.y + t * stepUvz.y,
+                                j < 2 ? level : level + levelStep);
             diffs[j] = sampleZ - depth;
             const double margin = math::Abs(diffs[j] + compareTolerance) - compareTolerance;
             context.ambiguous =
@@ -223,6 +236,7 @@ bool RayCast(SsrContext& context, const Vec3d& origin, const Vec3d& direction, d
     }
 
     hit = rayUvz + stepUvz * static_cast<double>(i);
+    double time0ForRefine = 0.0;
     if (found) {
         double diff0 = diffs[2];
         double diff1 = diffs[3];
@@ -245,10 +259,27 @@ bool RayCast(SsrContext& context, const Vec3d& origin, const Vec3d& direction, d
             time0 = 0.0;
         }
 
+        time0ForRefine = time0;
         hit = rayUvz +
               stepUvz * (static_cast<double>(i) + time0 + SsrSaturate(diff0 / (diff0 - diff1)));
     }
 
+    if (found && refine) {
+        double front = math::Max(0.015625, static_cast<double>(i) + time0ForRefine);
+        double back = static_cast<double>(i) + time0ForRefine + 1.0;
+        for (uint32 k = 0; k < 5; ++k) {
+            const double t = 0.5 * (front + back);
+            const Vec3d probe = rayUvz + stepUvz * t;
+            if (probe.z < SurfaceDepth(context, probe)) {
+                back = t;
+            } else {
+                front = t;
+            }
+        }
+        hit = rayUvz + stepUvz * back;
+        const double gap = SurfaceDepth(context, hit) - hit.z;
+        found = gap >= 0.0 && gap < compareTolerance * 0.5;
+    }
     hit.x *= context.setup.hzbUvFactorAndInverse.z;
     hit.y *= context.setup.hzbUvFactorAndInverse.w;
     return found;
@@ -285,8 +316,22 @@ void HitColor(SsrContext& context, const Vec3d& hit, Vec3d& rgb, double& alpha) 
     const double prevV = prevY * setup.prevScaleBias.y + setup.prevScaleBias.w;
     const double vignette = math::Min(Vignette(screenX, screenY), Vignette(prevX, prevY));
     const IntVec2 texel = TexelOf(prevU, prevV, inputs.historySize, context.ambiguous);
-    const Vec3d color =
-        inputs.history[static_cast<usize>(texel.y) * inputs.historySize.x + texel.x];
+    Vec3d color = inputs.history[static_cast<usize>(texel.y) * inputs.historySize.x + texel.x];
+    if (setup.quality == ScreenSpaceReflectionQuality::Medium) {
+        const double dx = 0.5 / inputs.historySize.x;
+        const double dy = 0.5 / inputs.historySize.y;
+        const double fx = Frac(prevU * inputs.historySize.x - 0.5);
+        const double fy = Frac(prevV * inputs.historySize.y - 0.5);
+        const auto sample = [&](double u, double v) noexcept {
+            const IntVec2 p = TexelOf(u, v, inputs.historySize, context.ambiguous);
+            return inputs.history[static_cast<usize>(p.y) * inputs.historySize.x + p.x];
+        };
+        const Vec3d top =
+            sample(prevU - dx, prevV - dy) * (1.0 - fx) + sample(prevU + dx, prevV - dy) * fx;
+        const Vec3d bottom =
+            sample(prevU - dx, prevV + dy) * (1.0 - fx) + sample(prevU + dx, prevV + dy) * fx;
+        color = top * (1.0 - fy) + bottom * fy;
+    }
     rgb =
         Vec3d(math::Max(color.x, 0.0), math::Max(color.y, 0.0), math::Max(color.z, 0.0)) * vignette;
     alpha = vignette;
@@ -446,9 +491,12 @@ bool ComputeScreenSpaceReflectionReference(const ScreenSpaceReflectionSetup& set
             const Vec3d n = surface.normal;
             const double alpha = roughness * roughness;
             const double stepOffset =
-                static_cast<double>(detail::ScreenRayInterleavedGradientNoise(
-                    static_cast<float>(svX), static_cast<float>(svY), inputs.frameIndexMod8)) -
-                0.5;
+                setup.quality == ScreenSpaceReflectionQuality::Medium
+                    ? 0.0
+                    : static_cast<double>(detail::ScreenRayInterleavedGradientNoise(
+                          static_cast<float>(svX), static_cast<float>(svY),
+                          inputs.frameIndexMod8)) -
+                          0.5;
             const Vec3d mirror = n * (2.0 * Dot(v, n)) - v;
             uint32 steps = settings.steps;
             uint32 rays = settings.rays;

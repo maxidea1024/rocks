@@ -46,11 +46,11 @@ float SsrStepFactorToScreenEdge(float2 start, float2 step) {
 
 // UE RayCast(InitScreenSpaceRayFromWorldSpace + CastScreenSpaceRay — SSR 갈래, 화면 끝까지 늘림)다. 맞으면 hitUvz는
 // (viewport UV, device Z)다.
-bool SsrRayCast(float3 origin, float3 direction, float roughness, float sceneDepth, uint steps, float stepOffset,
+bool SsrRayCast(float3 origin, float3 direction, float roughness, float originDepth, uint steps, float stepOffset,
                 float4 hzbUvFactor, out float3 hitUvz) {
     const float3 viewDirection = mul(float4(direction, 0.0), translatedWorldToView).xyz;
     const float endDistance =
-        viewDirection.z < 0.0 ? min(-SsrEndDepthScale * sceneDepth / viewDirection.z, sceneDepth) : sceneDepth;
+        viewDirection.z < 0.0 ? min(-SsrEndDepthScale * originDepth / viewDirection.z, originDepth) : originDepth;
     const float3 end = origin + direction * endDistance;
     const float4 startClip = mul(float4(origin, 1.0), translatedWorldToClip);
     const float4 endClip = mul(float4(end, 1.0), translatedWorldToClip);
@@ -84,7 +84,17 @@ bool SsrRayCast(float3 origin, float3 direction, float roughness, float sceneDep
             const float t = float(i) + float(j + 1u);
             const float2 uv = rayUvz.xy + t * stepUvz.xy;
             samplesZ[j] = rayUvz.z + t * stepUvz.z;
-            depths[j] = SsrHzb(uv, j < 2u ? level : level + (8.0 / float(steps)) * roughness);
+#ifdef SSR_REFINE_DEPTH
+            // 광택면에서는 하나의 HZB 셀을 통째로 반사하지 않도록 원본 깊이로 구간을 정한다.
+            if (roughness < 0.4) {
+                const int2 size = ScreenSpaceReflections.rect.zw;
+                const int2 pixel = ScreenSpaceReflections.rect.xy + SsrTexel(uv * hzbUvFactor.zw, size);
+                depths[j] = SSR_REFINE_DEPTH.Load(int3(pixel, 0));
+            } else
+#endif
+            {
+                depths[j] = SsrHzb(uv, j < 2u ? level : level + (8.0 / float(steps)) * roughness);
+            }
         }
 
         level += 2.0 * (8.0 / float(steps)) * roughness;
@@ -124,6 +134,28 @@ bool SsrRayCast(float3 origin, float3 direction, float roughness, float sceneDep
 
         const float intersect = float(i) + time0 + saturate(diff0 / (diff0 - diff1));
         hitUvz = rayUvz + stepUvz * intersect;
+#ifdef SSR_REFINE_DEPTH
+        // HZB의 가장 먼 깊이 대신 실제 표면에서 교차점을 찾는다. 시작점의 자기 교차는 피한다.
+        float front = max(0.015625, float(i) + time0);
+        float back = float(i) + time0 + 1.0;
+        [unroll] for (uint refine = 0u; refine < 5u; ++refine) {
+            const float t = 0.5 * (front + back);
+            const float3 probe = rayUvz + stepUvz * t;
+            const int2 size = ScreenSpaceReflections.rect.zw;
+            const int2 pixel = ScreenSpaceReflections.rect.xy + SsrTexel(probe.xy * hzbUvFactor.zw, size);
+            const float z = SSR_REFINE_DEPTH.Load(int3(pixel, 0));
+            if (probe.z < z) {
+                back = t;
+            } else {
+                front = t;
+            }
+        }
+        hitUvz = rayUvz + stepUvz * back;
+        const int2 coord = ScreenSpaceReflections.rect.xy +
+                           SsrTexel(hitUvz.xy * hzbUvFactor.zw, ScreenSpaceReflections.rect.zw);
+        const float gap = SSR_REFINE_DEPTH.Load(int3(coord, 0)) - hitUvz.z;
+        found = gap >= 0.0 && gap < compareTolerance * 0.5;
+#endif
     }
 
     hitUvz.xy *= hzbUvFactor.zw;
