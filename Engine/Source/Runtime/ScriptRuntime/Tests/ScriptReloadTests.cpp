@@ -958,6 +958,21 @@ bool Applied(const Result<ScriptReloadReport>& report, Bench& bench) noexcept {
     return report || FailWith("reload", bench.reason.View());
 }
 
+// share의 모든 runtime을 program으로 한 요청에 reload한다(28장 32.22절 b5-D1 — 거부 사유는 bench의
+// reason에 쓴다).
+Result<ScriptReloadReport> ShareReload(ScriptTypeShare& share, Bench& bench,
+                                       const Program& program) noexcept {
+    bench.reason.Clear();
+    return share.ReloadModules(program.All(), sparks::VmReloadExecutions::Cancel, bench.reason);
+}
+
+// 동적 Bench다(떠나는 순서를 시험이 정한다).
+UniquePtr<Bench> MakeBench(Allocator& allocator, Scene& scene, ScriptTypeShare& share,
+                           uint32 serial) noexcept {
+    auto made = UniquePtr<Bench>::TryMake(allocator, allocator, scene, &share, serial);
+    return made ? Move(made.Value()) : UniquePtr<Bench>();
+}
+
 } // namespace
 
 // 본문 교체: Lib 본문을 바꾸면 Main(import하는 모듈)도 묶음이고, 필드 값은 그대로 새 함수 결과가
@@ -1143,9 +1158,10 @@ TEST(ScriptReload_SharedRuntimesJoin) {
     REQUIRE(joined.Tick(b));
     CHECK(joined.Score(b) == 111);
 
-    // 함께 쓰는 등록의 R2는 EI6b5다(이전 revision 유지).
+    // 함께 쓰는 등록의 R2는 공유 요청만 한다(32.22절 b5-D1 — 이전 revision 유지).
     CHECK(owner.Reload(field).Error() == ErrorCode::Unsupported);
-    CHECK(owner.ReasonHas("is loaded by another runtime on the shared type registry; EI6b5"));
+    CHECK(owner.ReasonHas("is loaded by another runtime on the shared type registry; reload every "
+                          "runtime with ScriptTypeShare::ReloadModules"));
     REQUIRE(owner.Tick(a));
     CHECK(owner.Score(a) == 221);
 }
@@ -1859,6 +1875,374 @@ TEST(ScriptReload_StructAllocationFailures) {
         CHECK(bench.Member(counter, PairFieldId, PairAId) == 2);
         REQUIRE(bench.Tick(counter));
         CHECK(bench.Score(counter) == 7);
+    }
+
+    CHECK(applied);
+    CHECK(failures > 0);
+}
+
+// 공유 등록 R2(32.22절 EI6b5c): 한 요청이 모든 runtime을 옮긴다 — 모듈을 넣은 첫 runtime이
+// TypeRegistry revision을 등록하고 다른 runtime은 합류한다. 두 runtime의 객체가 새 필드를 새
+// 기본값으로 읽고 옛 기록은 회수된다. runtime 하나만의 R2는 공유 요청으로 안내한다.
+TEST(ScriptReload_SharedFieldRevision) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Program first(allocator, scene, LibV1, MainV1);
+    Program field(allocator, scene, LibV1, MainField, FieldManifest);
+    REQUIRE(first.built && field.built);
+    ScriptTypeShare share(allocator, scene.types);
+    Bench owner(allocator, scene, &share);
+    Bench joined(allocator, scene, &share, 2);
+    REQUIRE(owner.Start(first));
+    REQUIRE(joined.Start(first));
+    const ObjectHandle a = owner.Spawn();
+    const ObjectHandle b = joined.Spawn();
+    REQUIRE(!a.IsNull() && !b.IsNull());
+    REQUIRE(owner.Tick(a));
+    REQUIRE(joined.Tick(b));
+    const uint32 registered = scene.types.Stats().registeredTypes;
+
+    CHECK(owner.Reload(field).Error() == ErrorCode::Unsupported);
+    CHECK(owner.ReasonHas("reload every runtime with ScriptTypeShare::ReloadModules"));
+    CHECK(owner.CurrentRevision(a) == 1);
+
+    auto revised = ShareReload(share, owner, field);
+    REQUIRE(Applied(revised, owner));
+    CHECK(revised.Value().modules == 2);
+    CHECK(revised.Value().typeRevisions == 2);
+    CHECK(revised.Value().replacedObjects == 2);
+    CHECK(revised.Value().pendingReplacements == 0);
+    CHECK(owner.CurrentRevision(a) == 2);
+    CHECK(joined.CurrentRevision(b) == 2);
+    CHECK(scene.types.Stats().registeredTypes == registered);
+    CHECK(scene.types.Stats().retiredTypes == 0);
+    CHECK(owner.runtime.RetiredClassRecords() == 0);
+    CHECK(joined.runtime.RetiredClassRecords() == 0);
+    CHECK(owner.Field(a, ExtraId) == 0);
+    CHECK(joined.Field(b, ExtraId) == 0);
+    REQUIRE(owner.SetField(a, ExtraId, 4));
+    CHECK(owner.Field(a, ExtraId) == 4);
+    CHECK(joined.Field(b, ExtraId) == 0);
+    REQUIRE(owner.Tick(a));
+    REQUIRE(joined.Tick(b));
+    CHECK(owner.Score(a) == 2);
+    CHECK(joined.Score(b) == 2);
+    const ObjectHandle fresh = joined.Spawn();
+    REQUIRE(!fresh.IsNull());
+    CHECK(joined.CurrentRevision(fresh) == 2);
+    CHECK(joined.Field(fresh, ExtraId) == 0);
+
+    auto back = ShareReload(share, joined, first);
+    REQUIRE(Applied(back, joined));
+    CHECK(back.Value().typeRevisions == 2);
+    CHECK(back.Value().replacedObjects == 3);
+    CHECK(owner.CurrentRevision(a) == 3);
+    CHECK(joined.CurrentRevision(b) == 3);
+    CHECK(owner.Field(a, ExtraId) == -1);
+    CHECK(joined.Score(b) == 2);
+    CHECK(scene.types.Stats().retiredTypes == 0);
+    CHECK(owner.runtime.RetiredClassRecords() == 0);
+    CHECK(joined.runtime.RetiredClassRecords() == 0);
+}
+
+// 등록 넘겨받기(32.22절 b5-D4): 등록 runtime이 사슬 뒤에 있으면 앞 runtime(lead)이 그 기록의
+// token으로 revision을 등록하고 확정에서 등록을 넘겨받는다. 그 뒤 어느 순서로 떠나도 마지막
+// runtime이 타입을 푼다.
+TEST(ScriptReload_SharedRegistrationMoves) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Program first(allocator, scene, LibV1, MainV1);
+    Program field(allocator, scene, LibV1, MainField, FieldManifest);
+    REQUIRE(first.built && field.built);
+    const uint32 baseline = scene.types.Stats().registeredTypes;
+    for (uint32 order = 0; order < 2; ++order) {
+        ScriptTypeShare share(allocator, scene.types);
+        UniquePtr<Bench> lead = MakeBench(allocator, scene, share, 1);
+        UniquePtr<Bench> registrant = MakeBench(allocator, scene, share, 2);
+        REQUIRE(lead && registrant);
+        REQUIRE(registrant->Start(first));
+        REQUIRE(lead->Start(first));
+        const ObjectHandle a = lead->Spawn();
+        const ObjectHandle b = registrant->Spawn();
+        REQUIRE(!a.IsNull() && !b.IsNull());
+
+        auto revised = ShareReload(share, *lead, field);
+        REQUIRE(Applied(revised, *lead));
+        CHECK(lead->CurrentRevision(a) == 2);
+        CHECK(registrant->CurrentRevision(b) == 2);
+        CHECK(registrant->Field(b, ExtraId) == 0);
+        CHECK(scene.types.Stats().retiredTypes == 0);
+        CHECK(lead->runtime.RetiredClassRecords() == 0);
+        CHECK(registrant->runtime.RetiredClassRecords() == 0);
+        auto back = ShareReload(share, *registrant, first);
+        REQUIRE(Applied(back, *registrant));
+        CHECK(lead->CurrentRevision(a) == 3);
+        CHECK(registrant->CurrentRevision(b) == 3);
+
+        if (order == 0) {
+            lead.Reset();
+            REQUIRE(registrant->Tick(b));
+            CHECK(registrant->Score(b) == 1);
+            registrant.Reset();
+        } else {
+            registrant.Reset();
+            REQUIRE(lead->Tick(a));
+            CHECK(lead->Score(a) == 1);
+            lead.Reset();
+        }
+
+        CHECK(share.ModuleCount() == 0);
+        CHECK(share.ClassCount() == 0);
+        CHECK(scene.types.Stats().registeredTypes == baseline);
+        CHECK(scene.types.Stats().retiredTypes == 0);
+    }
+}
+
+// 고아 등록(32.22절 b5-D4): 등록 runtime이 떠난 뒤 남은 runtime 둘을 한 요청으로 옮긴다 — lead가
+// 공유 객체의 고아 기록 token으로 revision을 등록하고 그 기록을 넘겨받는다. 남은 runtime 하나와
+// 고아만 있어도 runtime 하나만의 R2는 공유 요청으로 안내하고, 공유 요청은 그 하나를 옮긴다.
+TEST(ScriptReload_SharedOrphanRevision) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Program first(allocator, scene, LibV1, MainV1);
+    Program field(allocator, scene, LibV1, MainField, FieldManifest);
+    REQUIRE(first.built && field.built);
+    const uint32 baseline = scene.types.Stats().registeredTypes;
+    ScriptTypeShare share(allocator, scene.types);
+    UniquePtr<Bench> registrant = MakeBench(allocator, scene, share, 1);
+    UniquePtr<Bench> left = MakeBench(allocator, scene, share, 2);
+    UniquePtr<Bench> right = MakeBench(allocator, scene, share, 3);
+    REQUIRE(registrant && left && right);
+    REQUIRE(registrant->Start(first));
+    REQUIRE(left->Start(first));
+    REQUIRE(right->Start(first));
+    const ObjectHandle a = left->Spawn();
+    const ObjectHandle b = right->Spawn();
+    REQUIRE(!a.IsNull() && !b.IsNull());
+    REQUIRE(left->Tick(a));
+    REQUIRE(right->Tick(b));
+    registrant.Reset();
+    CHECK(share.ModuleCount() == 2);
+
+    auto revised = ShareReload(share, *left, field);
+    REQUIRE(Applied(revised, *left));
+    CHECK(revised.Value().typeRevisions == 2);
+    CHECK(left->CurrentRevision(a) == 2);
+    CHECK(right->CurrentRevision(b) == 2);
+    CHECK(left->Field(a, ExtraId) == 0);
+    CHECK(right->Field(b, ExtraId) == 0);
+    CHECK(scene.types.Stats().retiredTypes == 0);
+    CHECK(left->runtime.RetiredClassRecords() == 0);
+    CHECK(right->runtime.RetiredClassRecords() == 0);
+
+    left.Reset();
+    CHECK(right->Reload(first).Error() == ErrorCode::Unsupported);
+    CHECK(right->ReasonHas("reload every runtime with ScriptTypeShare::ReloadModules"));
+    CHECK(right->CurrentRevision(b) == 2);
+    auto alone = ShareReload(share, *right, first);
+    REQUIRE(Applied(alone, *right));
+    CHECK(alone.Value().typeRevisions == 1);
+    CHECK(right->CurrentRevision(b) == 3);
+    CHECK(right->Field(b, ExtraId) == -1);
+    REQUIRE(right->Tick(b));
+    CHECK(right->Score(b) == 2);
+    CHECK(scene.types.Stats().retiredTypes == 0);
+    CHECK(right->runtime.RetiredClassRecords() == 0);
+
+    right.Reset();
+    CHECK(share.ModuleCount() == 0);
+    CHECK(share.ClassCount() == 0);
+    CHECK(scene.types.Stats().registeredTypes == baseline);
+}
+
+// 한 runtime이 거부하면(지운 클래스의 instance — 그 runtime의 VM 계획) 모든 runtime이 이전
+// revision 그대로다(32.22절 b5-D3): lead가 등록한 Counter revision을 되돌리고(번호를 쓰지 않는다)
+// Marker 등록도 남는다. 공유 요청의 모듈 목록 검사도 본다.
+TEST(ScriptReload_SharedRefusalKeepsAll) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Program add(allocator, scene, LibV1, MainAdd, AddManifest);
+    Program field(allocator, scene, LibV1, MainField, FieldManifest);
+    REQUIRE(add.built && field.built);
+    ScriptTypeShare share(allocator, scene.types);
+    Bench owner(allocator, scene, &share);
+    Bench joined(allocator, scene, &share, 2);
+    REQUIRE(owner.Start(add));
+    REQUIRE(joined.Start(add));
+    const ObjectHandle counter = owner.Spawn();
+    const ObjectHandle marker = joined.Spawn(MarkerType);
+    REQUIRE(!counter.IsNull() && !marker.IsNull());
+    const uint32 registered = scene.types.Stats().registeredTypes;
+
+    CHECK(ShareReload(share, owner, field).Error() == ErrorCode::InvalidArgument);
+    CHECK(owner.CurrentRevision(counter) == 1);
+    CHECK(joined.CurrentRevision(marker) == 1);
+    CHECK(owner.Field(counter, ExtraId) == -1);
+    CHECK(scene.types.Stats().registeredTypes == registered);
+    CHECK(scene.types.Stats().retiredTypes == 0);
+    CHECK(scene.types.Acquire(MarkerType));
+    CHECK(joined.Field(marker, MarkId) == 3);
+    CHECK(owner.runtime.RetiredClassRecords() == 0);
+    CHECK(joined.runtime.RetiredClassRecords() == 0);
+    CHECK(owner.runtime.RetiredModules() == 0);
+    CHECK(joined.runtime.RetiredModules() == 0);
+    REQUIRE(owner.Tick(counter));
+    CHECK(owner.Score(counter) == 1);
+    const ObjectHandle other = owner.Spawn(MarkerType);
+    REQUIRE(!other.IsNull());
+    CHECK(owner.Field(other, MarkId) == 3);
+
+    const sparks::BytecodeModule* const fewer[] = {field.modules[1]};
+    owner.reason.Clear();
+    CHECK(share.ReloadModules(fewer, sparks::VmReloadExecutions::Cancel, owner.reason).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(owner.ReasonHas("module 'Lib' is missing, repeated or has no path"));
+    const sparks::BytecodeModule* const extra[] = {field.modules[0], field.modules[1],
+                                                   add.modules[0]};
+    owner.reason.Clear();
+    CHECK(share.ReloadModules(extra, sparks::VmReloadExecutions::Cancel, owner.reason).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(owner.ReasonHas("module 'Lib' is missing, repeated or has no path"));
+    CHECK(owner.CurrentRevision(counter) == 1);
+}
+
+// 공유 값 타입 revision(32.22절 b5-D3): Sparks struct·enum revision도 lead가 등록하고 합류
+// runtime은 그 revision을 쓴다. 두 runtime의 객체가 새 멤버를 읽고 옛 기록은 회수된다. struct를
+// 지우면 등록이 풀린다.
+TEST(ScriptReload_SharedValueRevision) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Program first(allocator, scene, LibV1, MainPairV1, PairManifest);
+    Program second(allocator, scene, LibV1, MainPairV2, PairTwoManifest);
+    Program gone(allocator, scene, LibV1, MainPairGone);
+    Program calm(allocator, scene, LibV1, MainModeV1, ModeManifest);
+    Program wild(allocator, scene, LibV1, MainModeV2, ModeTwoManifest);
+    REQUIRE(first.built && second.built && gone.built && calm.built && wild.built);
+    {
+        ScriptTypeShare share(allocator, scene.types);
+        Bench owner(allocator, scene, &share);
+        Bench joined(allocator, scene, &share, 2);
+        REQUIRE(owner.Start(first));
+        REQUIRE(joined.Start(first));
+        const ObjectHandle a = owner.Spawn();
+        const ObjectHandle b = joined.Spawn();
+        REQUIRE(!a.IsNull() && !b.IsNull());
+        REQUIRE(owner.Tick(a));
+        REQUIRE(joined.Tick(b));
+        const uint32 registered = scene.types.Stats().registeredTypes;
+
+        auto revised = ShareReload(share, owner, second);
+        REQUIRE(Applied(revised, owner));
+        CHECK(revised.Value().typeRevisions == 2);
+        CHECK(owner.ValueRevision(PairType, TypeKind::Struct) == 2);
+        CHECK(owner.CurrentRevision(a) == 2);
+        CHECK(joined.CurrentRevision(b) == 2);
+        CHECK(scene.types.Stats().registeredTypes == registered);
+        CHECK(scene.types.Stats().retiredTypes == 0);
+        CHECK(scene.types.Stats().boundToRetired == 0);
+        CHECK(owner.runtime.RetiredValueRecords() == 0);
+        CHECK(joined.runtime.RetiredValueRecords() == 0);
+        CHECK(owner.Member(a, PairFieldId, PairBId) == 20);
+        CHECK(joined.Member(b, PairFieldId, PairAId) == 2);
+        CHECK(joined.Member(b, PairFieldId, PairBId) == 20);
+        REQUIRE(owner.Tick(a));
+        REQUIRE(joined.Tick(b));
+        CHECK(owner.Score(a) == 26);
+        CHECK(joined.Score(b) == 26);
+
+        auto removed = ShareReload(share, joined, gone);
+        REQUIRE(Applied(removed, joined));
+        CHECK(owner.ValueRevision(PairType, TypeKind::Struct) == 0);
+        CHECK(scene.types.Stats().registeredTypes == registered - 1);
+        CHECK(scene.types.Stats().retiredTypes == 0);
+        CHECK(owner.runtime.RetiredValueRecords() == 0);
+        CHECK(joined.runtime.RetiredValueRecords() == 0);
+        CHECK(joined.Member(b, PairFieldId, PairAId) == -1);
+        REQUIRE(joined.Tick(b));
+        CHECK(joined.Score(b) == 27);
+    }
+
+    ScriptTypeShare share(allocator, scene.types);
+    Bench owner(allocator, scene, &share);
+    Bench joined(allocator, scene, &share, 2);
+    REQUIRE(owner.Start(calm));
+    REQUIRE(joined.Start(calm));
+    const ObjectHandle a = owner.Spawn();
+    const ObjectHandle b = joined.Spawn();
+    REQUIRE(!a.IsNull() && !b.IsNull());
+    REQUIRE(owner.Tick(a));
+    REQUIRE(joined.Tick(b));
+    auto revised = ShareReload(share, owner, wild);
+    REQUIRE(Applied(revised, owner));
+    CHECK(owner.ValueRevision(ModeType, TypeKind::Enum) == 2);
+    CHECK(owner.CurrentRevision(a) == 2);
+    CHECK(joined.CurrentRevision(b) == 2);
+    CHECK(scene.types.Stats().retiredTypes == 0);
+    CHECK(joined.runtime.RetiredValueRecords() == 0);
+    REQUIRE(owner.Tick(a));
+    REQUIRE(joined.Tick(b));
+    CHECK(owner.Score(a) == 11);
+    CHECK(joined.Score(b) == 11);
+}
+
+// 공유 요청 할당 실패 전수: n번째 할당이 실패하면(어느 runtime이든) OutOfMemory와 모든 runtime이
+// 이전 revision 그대로이고(lead가 struct·클래스 revision을 되돌린다), 상한 안에서 성공한다.
+TEST(ScriptReload_SharedAllocationFailures) {
+    SystemAllocator allocator;
+    test::NFailAllocator failing(allocator);
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Program first(allocator, scene, LibV1, MainPairV1, PairManifest);
+    Program second(allocator, scene, LibV1, MainPairV2, PairTwoManifest);
+    REQUIRE(first.built && second.built);
+    bool applied = false;
+    uint64 failures = 0;
+    for (uint64 attempt = 1; !applied && attempt < MaxReloadAllocations; ++attempt) {
+        ScriptTypeShare share(failing, scene.types);
+        Bench owner(allocator, scene, &share, 1, &failing);
+        Bench joined(allocator, scene, &share, 2, &failing);
+        REQUIRE(owner.Start(first));
+        REQUIRE(joined.Start(first));
+        const ObjectHandle a = owner.Spawn();
+        const ObjectHandle b = joined.Spawn();
+        REQUIRE(!a.IsNull() && !b.IsNull());
+        REQUIRE(owner.Tick(a));
+        REQUIRE(joined.Tick(b));
+        failing.FailOnAttempt(attempt);
+        auto report = ShareReload(share, owner, second);
+        failing.DisableFailure();
+        if (report) {
+            applied = true;
+            CHECK(owner.ValueRevision(PairType, TypeKind::Struct) == 2);
+            CHECK(owner.CurrentRevision(a) == 2);
+            CHECK(joined.CurrentRevision(b) == 2);
+            CHECK(owner.Member(a, PairFieldId, PairBId) == 20);
+            CHECK(joined.Member(b, PairFieldId, PairBId) == 20);
+            continue;
+        }
+
+        ++failures;
+        CHECK(report.Error() == ErrorCode::OutOfMemory);
+        CHECK(owner.ValueRevision(PairType, TypeKind::Struct) == 1);
+        CHECK(owner.CurrentRevision(a) == 1);
+        CHECK(joined.CurrentRevision(b) == 1);
+        CHECK(joined.Member(b, PairFieldId, PairBId) == -1);
+        CHECK(scene.types.Stats().retiredTypes == 0);
+        CHECK(owner.runtime.RetiredClassRecords() == 0);
+        CHECK(joined.runtime.RetiredClassRecords() == 0);
+        CHECK(owner.runtime.RetiredValueRecords() == 0);
+        CHECK(joined.runtime.RetiredValueRecords() == 0);
+        CHECK(owner.runtime.RetiredModules() == 0);
+        CHECK(joined.runtime.RetiredModules() == 0);
+        REQUIRE(owner.Tick(a));
+        REQUIRE(joined.Tick(b));
+        CHECK(owner.Score(a) == 7);
+        CHECK(joined.Score(b) == 7);
     }
 
     CHECK(applied);

@@ -22,7 +22,11 @@ struct ScriptSharedModule;
 
 namespace sparks {
 class BytecodeModule;
+enum class VmReloadExecutions : uint8;
 } // namespace sparks
+
+class StringBuilderBase;
+struct ScriptReloadReport;
 
 // 공유 객체 하나에 둘 수 있는 runtime 수다(편집 World·Tryout World·미리보기 World — 고정 표라
 // runtime 생성이 할당하지 않는다).
@@ -85,6 +89,21 @@ public:
 
     // handle domain(ObjectRegistry::HandleDomain)의 Registry에 묶인 runtime이다(없으면 null).
     ScriptRuntime* RuntimeForDomain(uint64 domain) const noexcept;
+
+    // 공유 객체의 모든 runtime을 새 프로그램 program(모듈 전체 — runtime마다 자기 경로의 모듈을
+    // 고른다)으로 한 요청에 reload한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.22절 b5-D1 —
+    // 함께 쓰는 모듈의 R2는 그 모든 runtime의 객체를 한꺼번에 옮겨야 한다). 모듈을 넣은 첫
+    // runtime(자리 순)이 TypeRegistry를 바꾸고, 모든 runtime의 VM 적용이 임시 반영에 성공해야
+    // 확정한다 — 하나라도 실패면 모든 runtime이 이전 revision 그대로다. 보고는 runtime 합계다.
+    // 모든 runtime의 실행 밖에서 부른다(ScriptRuntime::ReloadModules와 같다).
+    //   StringBuilder<256> reason(allocator);
+    //   auto report = share.ReloadModules(program, sparks::VmReloadExecutions::Cancel, reason);
+    // 실패(reason에 영어 한 줄): 어느 runtime이 실행 중이면 WrongContext, runtime의 경로가
+    // program에 없거나 program 모듈을 넣은 runtime이 없으면(모듈 목록 변경 — EI6b6)
+    // InvalidArgument, 그 밖은 ScriptRuntime::ReloadModules의 오류다.
+    Result<ScriptReloadReport> ReloadModules(Span<const sparks::BytecodeModule* const> program,
+                                             sparks::VmReloadExecutions executions,
+                                             StringBuilderBase& reason) noexcept;
 
 private:
     friend class ScriptRuntime;
