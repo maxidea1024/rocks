@@ -148,3 +148,57 @@
     - 같은 경로 반복은 모듈 목록 변경이다.
 - 결과: ScriptWorld_Reload 4, Script 321, Sparks 417 통과.
 - EI6a 끝. 다음: EI6b(R2 — 필드·클래스 변경, TypeSchema revision·TR3).
+
+### 32.7 EI6b 상세 — R2 제자리 migration(개정 241)
+
+2026-12-14 코드 확인:
+
+- VM R2(LC7b)는 끝났다: 필드 대응·쓰기 bit 기본값·유지 자원·`on` 다시 잇기, 새 클래스 추가, instance 없는 클래스 삭제. instance가 있는 클래스의 삭제·기반 변경은 R3라 계획이 거부한다.
+- 클래스 등록(`ScriptClassOps::Register`)은 기록(`ScriptClassRecord`)·TypeSchema·RuntimeTypeOps를 만들어 `TypeRegistry::Register`에 넘긴다. 함수표 context는 클래스 기록·필드 기록이지만 실제 대상은 **공유 번호로 찾는다**: `runtime.shared_[shared]`의 기록, 필드는 그 기록의 `scriptFields[index]`(16장 g2-D3). 그래서 번호 표의 기록만 바꾸면 옛 revision 함수표도 새 기록으로 간다. 다만 필드는 번호(index)로 찾으므로 필드가 더해지거나 빠지면 옛 함수표가 다른 필드를 가리킨다.
+- `TypeRegistry::RegisterRevision`(TR1)은 바로 게시한다(현재 revision이 바뀌고 옛것은 retired). `ObjectRegistry::ReplaceRevision`(TR2)은 객체 하나씩 바꾸고 Borrow·GC cycle·대기 통지 중이면 Busy, 통지 재매김에 할당한다.
+- ObjectRegistry에는 GC cycle 진행을 묻는 공개 조회가 없고, VM에는 모듈 제거가 없다.
+
+결정:
+
+- **b-D1 나눔:** R2는 엔진 쪽 갈래가 많아 여섯으로 나눈다. 각 단계는 자기 범위 밖 변경을 Unsupported와 reason(어느 단계가 받는지)으로 거부한다(이전 revision 유지).
+
+  | 단계 | 내용 |
+  |---|---|
+  | EI6b1 | 핵심: 바뀐 클래스의 TypeSchema revision, instance 교체, 기록 교체, 캡처·기본값 재합성, 클래스 추가·instance 없는 삭제, TR3 회수 |
+  | EI6b2 | 수명 hook·`@tick` 변경 — 살아 있는 객체의 World 외부 hook·Tick 재등록(SE-W5) |
+  | EI6b3 | 노출 이벤트 변경 — 이벤트 함수표 revision, instance 이벤트 블록을 이벤트 FieldId로 옮김 |
+  | EI6b4 | Sparks enum·struct 선언 변경 — TypeRegistry revision을 enum·struct로 넓힘(TR-D2 확장), 엔진 값 migration |
+  | EI6b5 | 공유 등록 R2 — 같은 모듈을 넣은 모든 runtime을 한 요청으로(ScriptTypeShare 단위 계획·적용) |
+  | EI6b6 | 모듈 목록 변경 — 모듈 추가(링크·등록), 제거(VM 모듈 제거 — 클래스 instance가 없을 때) |
+
+  소유 component(`let`)·subobject 표 변경은 엔진 배치가 바뀌어 R3(EI6c)이다. 편집기 쪽 TR3(교체 객체의 undo 기록 정리·Inspector 알림)는 EI6f다.
+- **b-D2 판정(EI6b1):** 묶음 모듈의 클래스마다 옛 기록과 새 bytecode를 견준다.
+  - 클래스 서명(a-D2의 클래스 부분)이 같고 기반 사슬이 바뀌지 않았으면 R1이다(기록의 module·classIndex만 옮긴다).
+  - 다르면 R2 클래스다. 같은 runtime의 Sparks 파생(기반 사슬에 R2 클래스가 있다)도 R2다(파생 schema가 상속 필드를 싣는다 — TR-D7).
+  - 범위 밖 변경은 거부한다: hook 모양 변경(b2), 노출 이벤트 목록 변경(b3), 소유 component·subobject 표 변경(R3), 선언 enum·struct 변경(b4), 모듈 제공 runtime이 둘 이상(b5), 모듈 목록 변경(b6, a-D1 그대로).
+  - 새 클래스는 추가(등록), 없어진 클래스는 instance가 없을 때만 삭제다(있으면 VM 계획이 R3로 거부).
+- **b-D3 필드 dispatch를 FieldId로:** 객체 밖 필드 연산(`FieldFor`)은 번호 칸의 FieldId가 연산의 FieldId와 같은지 보고, 다르면 FieldId로 찾는다. 없으면(삭제된 필드) NotFound다(원인 로그 — 옛 revision 객체가 지운 필드를 묻는 경우). 이렇게 하면 instance 교체가 늦어진 객체(b-D6)도 VM이 옮긴 저장소를 맞게 읽는다. 클래스 단위 연산(수명·attach·release·기본값)은 지금처럼 공유 번호의 현재 기록이다.
+- **b-D4 준비(아무것도 바꾸지 않는다):** a-D4 1단계에 더해 R2 클래스마다 새 기록·TypeSchema·RuntimeTypeOps를 만든다(`Register`의 본문을 "revision 준비" 모드로 쓴다 — 기반은 같은 묶음의 새 기록을 먼저 만들어 그 schema를 쓴다). 엔진 배치 같음(`HasSameObjectLayout`이 보는 것 — 크기·정렬·native·flag·subobject·구현 표, 객체 안 필드)을 미리 견주고 다르면 R3로 거부한다. 새 클래스 기록도 여기서 만든다. 그 뒤 VM `PlanReload`.
+- **b-D5 적용 순서:**
+  1. R2 클래스마다 기반부터 `RegisterRevision`. 새 클래스는 `Register`. 실패하면 앞서 바꾼 클래스를 옛 schema·ops로 다시 `RegisterRevision`해 되돌린다(내용이 옛것과 같은 다음 revision — 옛 revision 객체는 그대로 돈다). 그다음 reload 전체를 거부한다.
+  2. VM `ApplyReload`. 실패하면 1의 되돌리기를 하고 거부한다.
+  3. 기록 교체(실패하지 않는다 — 예약해 둔다): 공유 번호 표·`classes_`·instance 상태의 기록·`dirty` 크기(chainFields)를 새 기록으로 바꾼다. 클래스 기록의 module·classIndex도 옮긴다(R1 클래스).
+  4. 캡처를 새 revision으로 다시 만든다(`CaptureInitialValues` — 배치가 바뀌었다). NeedsInit이나 실패면 captured 거짓과 Warning이다(attach가 `$init`을 돌린다).
+  5. instance 교체: 붙은 instance마다 `ReplaceRevision(handle, 새 lease)`. Busy·할당 실패면 그 객체를 교체 대기 목록에 두고 Warning이다. 프레임 끝(`NotifyFrameEnd`)마다 다시 시도한다. 기다리는 동안도 b-D3 덕에 맞게 돈다.
+  6. 없어진 클래스의 `Unregister`, `ProbeDefaults`(새 revision 레코드 대조 — 어긋나면 Error 로그, 이미 적용했으므로 되돌리지 않는다), `CollectRetired`.
+- **b-D6 옛 기록 수명:** 옛 revision의 함수표 context가 옛 기록·필드 기록을 가리킨다. 그래서 옛 기록은 그 revision이 TypeRegistry에서 회수될 때까지 둔다(`retiredClasses_`). 회수 확인용으로 `TypeRegistry::HasRevision(TypeId, uint32 revision) const`를 더한다(현재 또는 아직 회수되지 않은 retired). reload 끝과 프레임 끝에 `CollectRetired` 뒤 회수된 revision의 옛 기록을 놓는다(캡처도 놓는다).
+- **b-D7 보고:** `ScriptReloadReport`에 다음을 더한다. 로그 한 줄에도 싣는다.
+  - `typeRevisions`(새 revision 수).
+  - `addedClasses`·`removedClasses`.
+  - `replacedObjects`, `pendingReplacements`(교체 대기 수).
+- **시험(EI6b1 — ScriptRuntime):**
+  - 필드 추가·삭제·기본값 변경으로 reload하면 다음을 본다.
+    - 새 schema가 보인다(경로 읽기·쓰기가 새 필드에 닿는다).
+    - 옛 필드 값은 그대로이고 쓰지 않은 필드는 새 기본값이다.
+    - 새 객체는 새 revision이고 옛 revision은 회수된다(`TypeRegistry` Stats).
+  - Sparks 파생 사슬: 기반 필드 추가가 파생도 revision으로 만든다.
+  - 클래스 추가·instance 없는 삭제.
+  - 범위 밖 변경은 Unsupported와 해당 단계 이름이다.
+  - Borrow 중 객체: 교체 대기 뒤 다음 프레임 끝에 교체되고, 그동안 필드 읽기가 맞다.
+  - 되돌리기: 등록 실패·VM 실패 뒤 이전 revision이 돌고 새 객체도 옛 schema다.
+  - 할당 실패 전수.
