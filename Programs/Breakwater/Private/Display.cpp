@@ -70,7 +70,14 @@ Result<void> Display::OnLaneStart(render::RenderLaneContext& context) noexcept {
     }
 
     auto cache = UniquePtr<render::PipelineCache>::TryMake(allocator_, allocator_, device);
-    auto pool = UniquePtr<render::GraphResourcePool>::TryMake(allocator_, allocator_, device);
+    // 작은 GPU에서도 프레임별 임시 힙의 빈 공간과 초기 로딩 전용 자원을 오래 잡지 않는다.
+    render::GraphResourcePoolConfig poolConfig;
+    poolConfig.transientHeapBytes = uint64{16} << 20;
+    poolConfig.budgetBytes = uint64{96} << 20;
+    poolConfig.transientHeapRetainFrames = 4;
+    poolConfig.placedRetainFrames = 8;
+    auto pool =
+        UniquePtr<render::GraphResourcePool>::TryMake(allocator_, allocator_, device, poolConfig);
     if (!cache || !pool) {
         return Result<void>::Failure(!cache ? cache.Error() : pool.Error());
     }
