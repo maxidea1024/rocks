@@ -1467,6 +1467,42 @@ TEST(UiFramework_EditableTextPressCommitsCompositionAndDrawsDottedUnderline) {
     app.Shutdown();
 }
 
+// 초점을 쥔 채 비활성이 된 입력란은 조합을 버리고(값을 바꾸지 않는다) IME를 끄며, 다시 활성이
+// 되면 켠다(20.5절 — 키 밖에서 오는 IME 기록이 비활성 입력란에 들어가지 않는다).
+TEST(UiFramework_EditableTextDisabledHolderStopsTextInput) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    EditableText& editor = *bench.editor;
+    REQUIRE(editor.Initialize("ab", EditFontSize));
+    auto service = SharedPtr<CompletingTextInput>::TryMake(allocator);
+    REQUIRE(service);
+    Application app(allocator);
+    REQUIRE(app.SetTextInputService(service.Value()));
+    app.SetRoot(bench.editor);
+    const Geometry area = Geometry::Root({400, 40}, {});
+    REQUIRE(app.PrepareLayout(area, 1));
+    REQUIRE(app.SetFocus(EditUser, bench.editor));
+    REQUIRE(service.Value()->active == &editor);
+    editor.MoveCaret(2, false);
+    const char16_t composing[] = {u'x', u'y'};
+    editor.BeginComposition();
+    editor.SetText(2, 0, composing);
+    editor.UpdateCompositionRange(2, 2);
+    REQUIRE(editor.IsComposing());
+    editor.SetEnabled(false);
+    REQUIRE(app.PrepareLayout(area, 1));
+    CHECK(app.GetFocus(EditUser) == bench.editor);
+    CHECK(!editor.IsComposing() && editor.GetText() == "ab");
+    CHECK(service.Value()->cancels == 1 && service.Value()->deactivations == 1);
+    CHECK(service.Value()->active == nullptr && bench.changes.Size() == 0);
+    editor.SetEnabled(true);
+    REQUIRE(app.PrepareLayout(area, 1));
+    CHECK(service.Value()->active == &editor && service.Value()->activations == 2);
+    CHECK(app.GetFocus(EditUser) == bench.editor);
+    app.Shutdown();
+}
+
 // 리뷰 2026-11-28 반영 시험이다(22장).
 TEST(UiFramework_EditableTextDoubleClickPastTheEndSelectsTheLastWord) {
     SystemAllocator allocator;
