@@ -3831,6 +3831,23 @@ struct ScriptClassOps {
                                Object&) noexcept {
         const ScriptClassRecord& context = *static_cast<const ScriptClassRecord*>(self.context);
         ScriptClassRecord* resolved = ClassForHandle(context, handle);
+        // 재생성 종료 동안 바뀌는 클래스의 새 객체는 만들지 않는다(28장 32.44절 c4c-D1). 이번
+        // reload가 더한 클래스는 확정 전이라 공유 번호로 찾지 못한다 — 등록 문맥 기록으로 본다
+        // (32.51절 c5a2-D4).
+        const ScriptRuntime* const owner =
+            resolved != nullptr ? resolved->runtime : context.runtime;
+        const ScriptClassRecord* const subject = resolved != nullptr ? resolved : &context;
+        for (const ScriptClassRecord* frozen :
+             owner != nullptr ? owner->ending_ : Span<const ScriptClassRecord* const>()) {
+            if (frozen == subject) {
+                Log::Warning(LogScriptClass,
+                             "Sparks object of class {Class} cannot be made while objects of "
+                             "changed Sparks classes are ended for a reload",
+                             subject->name.View());
+                return Result<void>::Failure(ErrorCode::Busy);
+            }
+        }
+
         if (resolved == nullptr) {
             NoRuntimeFor(context);
             return Result<void>::Failure(ErrorCode::WrongContext);
@@ -3838,7 +3855,6 @@ struct ScriptClassOps {
 
         ScriptClassRecord& record = *resolved;
         ScriptRuntime& runtime = *record.runtime;
-        // 재생성 종료 동안 바뀌는 클래스의 새 객체는 만들지 않는다(28장 32.44절 c4c-D1).
         for (const ScriptClassRecord* frozen : runtime.ending_) {
             if (frozen == &record) {
                 Log::Warning(LogScriptClass,

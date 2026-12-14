@@ -1,5 +1,6 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDuplicateGroup.h>
 #include <Base/Guid.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -37,6 +38,17 @@ Result<LogicalPath> ParseAdvancedCopyPath(Allocator& allocator, StringView text,
     }
 
     return path;
+}
+
+// 묶음 원본(세션이 쓰기 전에 연 패키지)의 대표 객체다(AssetDuplicateGroup 원본 찾기 — G2).
+Result<ObjectHandle> FindAdvancedCopySource(void* user, AssetId original) noexcept {
+    auto& packages = *static_cast<EditorPackageSet*>(user);
+    const EditorPackageInfo* info = packages.Find(original);
+    if (info == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    return packages.Registry().FindChild(packages.Access(), info->package, StringView());
 }
 
 } // namespace
@@ -171,68 +183,109 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
         (void)before.TryPushBack(Packages().At(at).id);
     }
 
-    // 4. 한 묶음(기록 하나) 안에서 차례로 복제한다.
+    // 묶음 원본을 모두 연다(복제 hook이 아직 쓰지 않은 원본의 기록도 읽는다 — Docs/Design/Prefab/
+    // 31-GroupDuplicate.ko.md 16.39.2절 G2). 끝에서 이 호출이 연 것만 닫는다.
+    const AssetTypeHookTable* hooks = Packages().Hooks();
+    if (hooks == nullptr) {
+        Log::Error(LogEditorBackend,
+                   "The asset package set has no type hook table; advanced copy cannot read its "
+                   "sources");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const AdvancedCopyEntry& entry : entries) {
+        if (auto opened = Packages().Open(entry.sourceId, &report.warnings, &report.diagnostic);
+            !opened) {
+            (void)report.path.TryAssign(entry.source.Text());
+            if (auto closed = Packages().CloseOpened(before.View()); !closed) {
+                Log::Warning(LogEditorBackend,
+                             "The advanced copy sources could not be closed ({Error}); they stay "
+                             "open",
+                             ErrorCodeName(closed.Error()));
+            }
+
+            return Result<void>::Failure(opened.Error());
+        }
+    }
+
+    // 4. 한 묶음(기록 하나) 안에서 요청 차례대로 복제한다.
     auto group = BeginGroup();
     if (!group) {
+        if (auto closed = Packages().CloseOpened(before.View()); !closed) {
+            Log::Warning(LogEditorBackend,
+                         "The advanced copy sources could not be closed ({Error}); they stay open",
+                         ErrorCodeName(closed.Error()));
+        }
+
         return Result<void>::Failure(group.Error());
     }
 
     Result<void> outcome = Result<void>::Success();
     usize recorded = 0;
-    AssetDuplicateResult result(*allocator_);
-    AssetOperationReport step(*allocator_);
-    for (const AdvancedCopyEntry& entry : entries) {
-        const AssetDuplicateRequest request{entry.source.Text(), entry.target.Text(), entry.copyId,
-                                            remap.View()};
-        outcome = service_->Duplicate(scope.Value().Lock(), request, result, &report.warnings,
-                                      &report.diagnostic);
-        if (!outcome) {
-            report.path.Clear();
-            (void)report.path.TryAssign(entry.source.Text());
-            break;
-        }
+    // 묶음 문맥은 원본을 닫기 전에 없앤다(기록은 원본에서 센 값이다 — 닫힌 원본보다 오래 살지
+    // 않게).
+    {
+        const ObjectAccessContext access = Packages().Access();
+        AssetDuplicateGroup sources(*allocator_, Packages().Registry(), access, *hooks,
+                                    remap.View(), &FindAdvancedCopySource, &Packages());
 
-        (void)made.TryPushBack(result.id);
-        step.Clear();
-        step.id = result.id;
-        bool kept = static_cast<bool>(step.path.TryAssign(result.path.View()));
-        if (kept) {
-            Record(AssetOperationKind::Duplicate, entry.source.Text(), false, step);
-            kept = step.recorded;
-        }
-
-        if (!kept) {
-            // 되돌릴 단계가 없는 사본은 바로 지우고 묶음 전체를 실패로 되돌린다(기록 하나 계약).
-            Log::Error(LogEditorBackend,
-                       "The advanced copy of '{Path}' could not be recorded for undo; the copy is "
-                       "rolled back",
-                       entry.source.Text());
-            AssetOperationReport removal(*allocator_);
-            if (auto removed =
-                    DeleteCore(result.path.View(), AssetDeleteMode::Normal, removal, made.View());
-                !removed) {
-                Log::Error(LogEditorBackend,
-                           "The unrecorded copy '{Path}' could not be removed ({Error}, "
-                           "{Diagnostic}); it stays and is not in the undo history",
-                           result.path.View(), ErrorCodeName(removed.Error()),
-                           AssetDiagnosticName(removal.diagnostic.code));
+        AssetDuplicateResult result(*allocator_);
+        AssetOperationReport step(*allocator_);
+        for (const AdvancedCopyEntry& entry : entries) {
+            const AssetDuplicateRequest request{entry.source.Text(), entry.target.Text(),
+                                                entry.copyId, remap.View(), &sources};
+            outcome = service_->Duplicate(scope.Value().Lock(), request, result, &report.warnings,
+                                          &report.diagnostic);
+            if (!outcome) {
+                report.path.Clear();
+                (void)report.path.TryAssign(entry.source.Text());
+                break;
             }
 
-            outcome = Result<void>::Failure(ErrorCode::OutOfMemory);
-            report.path.Clear();
-            (void)report.path.TryAssign(entry.source.Text());
-            break;
-        }
+            (void)made.TryPushBack(result.id);
+            step.Clear();
+            step.id = result.id;
+            bool kept = static_cast<bool>(step.path.TryAssign(result.path.View()));
+            if (kept) {
+                Record(AssetOperationKind::Duplicate, entry.source.Text(), false, step);
+                kept = step.recorded;
+            }
 
-        ++recorded;
-        // 자리는 미리 잡았다.
-        auto copied = report.copied.TryEmplaceBack(*allocator_);
-        copied.Value()->id = result.id;
-        if (auto assigned = copied.Value()->path.TryAssign(result.path.View()); !assigned) {
-            outcome = Result<void>::Failure(assigned.Error());
-            report.path.Clear();
-            (void)report.path.TryAssign(entry.source.Text());
-            break;
+            if (!kept) {
+                // 되돌릴 단계가 없는 사본은 바로 지우고 묶음 전체를 실패로 되돌린다(기록 하나
+                // 계약).
+                Log::Error(
+                    LogEditorBackend,
+                    "The advanced copy of '{Path}' could not be recorded for undo; the copy is "
+                    "rolled back",
+                    entry.source.Text());
+                AssetOperationReport removal(*allocator_);
+                if (auto removed = DeleteCore(result.path.View(), AssetDeleteMode::Normal, removal,
+                                              made.View());
+                    !removed) {
+                    Log::Error(LogEditorBackend,
+                               "The unrecorded copy '{Path}' could not be removed ({Error}, "
+                               "{Diagnostic}); it stays and is not in the undo history",
+                               result.path.View(), ErrorCodeName(removed.Error()),
+                               AssetDiagnosticName(removal.diagnostic.code));
+                }
+
+                outcome = Result<void>::Failure(ErrorCode::OutOfMemory);
+                report.path.Clear();
+                (void)report.path.TryAssign(entry.source.Text());
+                break;
+            }
+
+            ++recorded;
+            // 자리는 미리 잡았다.
+            auto copied = report.copied.TryEmplaceBack(*allocator_);
+            copied.Value()->id = result.id;
+            if (auto assigned = copied.Value()->path.TryAssign(result.path.View()); !assigned) {
+                outcome = Result<void>::Failure(assigned.Error());
+                report.path.Clear();
+                (void)report.path.TryAssign(entry.source.Text());
+                break;
+            }
         }
     }
 

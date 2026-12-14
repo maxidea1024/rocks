@@ -164,8 +164,8 @@ Result<void> PlacementDerive(const EntityRemapAssets* assets, const InstancedStr
     return Result<void>::Success();
 }
 
-Result<void> PlacementApply(Allocator&, InstancedStruct<>& element, Guid fresh,
-                            Span<const EntityRemap>) noexcept {
+Result<void> PlacementApply(Allocator&, const EntityRemapAssets*, InstancedStruct<>& element,
+                            Guid fresh, Span<const EntityRemap>) noexcept {
     element.Get<SavePlacement>()->instance = fresh;
     return Result<void>::Success();
 }

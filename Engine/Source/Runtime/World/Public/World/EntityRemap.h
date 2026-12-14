@@ -45,6 +45,10 @@ struct EntityRemapAssets {
     ObjectRegistry* registry = nullptr;
     const ObjectAccessContext* access = nullptr;
     Result<ObjectHandle> (*find)(void* user, AssetId asset) noexcept = nullptr;
+    // 복제가 Soft 값 asset을 바꿀 id다(원본 → 사본 표 — 바꾸지 않으면 asset 그대로, null이면 바꾸지
+    // 않는다). 배치 hook apply가 원소 안 wire payload의 Soft 값에 쓴다(리플렉션 인코딩은 그 안을
+    // 보지 못한다 — Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G5).
+    AssetId (*softAsset)(void* user, AssetId asset) noexcept = nullptr;
     void* user = nullptr;
 };
 
@@ -61,9 +65,11 @@ struct EntityRemapPlacementHook {
     Result<void> (*derive)(const EntityRemapAssets* assets, const InstancedStruct<>& element,
                            Guid fresh, Array<EntityRemap>& out) noexcept = nullptr;
     // 인스턴스 Guid를 fresh로 쓰고, 원소 안에서 리플렉션 값이 아닌 Entity ID(wire payload 등)를
-    // table(from 정렬 — Entity 대응표 전부)로 고친다. 모든 검사 뒤에 부른다(바꾸기 단계 — 손상
+    // table(from 정렬 — Entity 대응표 전부)로 고친다. assets(null 가능)에 softAsset이 있으면 원소
+    // 안 wire payload의 Soft 값 asset도 그것으로 고친다. 모든 검사 뒤에 부른다(바꾸기 단계 — 손상
     // payload의 CorruptData는 그때까지 쓴 값을 남긴다, RemapEntities 오류 참고).
-    Result<void> (*apply)(Allocator& scratch, InstancedStruct<>& element, Guid fresh,
+    Result<void> (*apply)(Allocator& scratch, const EntityRemapAssets* assets,
+                          InstancedStruct<>& element, Guid fresh,
                           Span<const EntityRemap> table) noexcept = nullptr;
 };
 

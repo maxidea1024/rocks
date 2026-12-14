@@ -34,7 +34,7 @@ constexpr StringView SyncStateField = "state";
 constexpr StringView SyncAcceptedField = "accepted";
 constexpr StringView SyncDateField = "date";
 constexpr StringView SyncStateNew = "new";
-constexpr StringView SyncStateNeedsReview = "needs-review";
+constexpr StringView SyncStateNeedsReview = TextCatalogStateNeedsReview;
 constexpr StringView SyncArgNumber = "number";
 constexpr StringView SyncArgText = "text";
 

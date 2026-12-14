@@ -3,6 +3,7 @@
 #include "RecordingNavigation.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetRuntime/AssetDuplicateGroup.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAsset.generated.h>
@@ -14,6 +15,7 @@
 #include <World/Level.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 #include <string.h>
@@ -27,6 +29,7 @@
 // 거부한다.
 using namespace rocks;
 using namespace rocks::editor_set_test;
+using world_fixture::PrefabSoftActor;
 using world_fixture::SaveActor;
 namespace level_editing_tests_file {
 
@@ -589,6 +592,196 @@ TEST(LevelEditing_DuplicateRemapsEntities) {
     for (const EditorWarning& warning : staleWarnings) {
         CHECK(warning.kind != EditorWarningKind::DuplicateWarning);
     }
+}
+
+namespace {
+
+// 묶음 원본 찾기다(세션과 같은 꼴 — 열린 패키지의 대표 객체).
+Result<ObjectHandle> FindGroupLevelSource(void* user, AssetId original) noexcept {
+    auto& packages = *static_cast<EditorPackageSet*>(user);
+    const EditorPackageInfo* info = packages.Find(original);
+    if (info == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    return packages.Registry().FindChild(packages.Access(), info->package, StringView());
+}
+
+// id 레벨 색인 항목에서 target 의존 종류다(없으면 0).
+PackageDependencyKind GroupDependencyOf(Project& project, uint64 id, uint64 target) noexcept {
+    auto entry = project.index.FindById(FixedId(id));
+    if (!entry) {
+        return static_cast<PackageDependencyKind>(0);
+    }
+
+    for (const PackageDependencyEntry& dependency : entry.Value()->dependencies) {
+        if (dependency.asset == FixedId(target)) {
+            return dependency.kind;
+        }
+    }
+
+    return static_cast<PackageDependencyKind>(0);
+}
+
+} // namespace
+
+// 레벨 묶음 복제(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.3절 PA1f3a): Other와 레벨 셋을
+// 한 묶음으로 복제한다. LazyLoad·Required Soft 값으로 Other를 가리키는 레벨과 보통 Soft 값으로
+// Other를 가리키는 레벨은 사본 값이 Other 사본이다(레벨 대상은 쓰임과 관계없이 Soft 의존 — 대표
+// 규칙이라 집합이 받는다, 의존 표도 Other 사본). 다른 레벨 Entity 값으로 Other 행을 가진 레벨은
+// 아직 Unsupported이고 사본이 없다(PA1f3c 전 — 레벨 복제 hook Error 로그). Other 사본은 그대로다.
+TEST(LevelEditing_GroupDuplicateSoftAndRows) {
+    constexpr uint64 LazyId = 5410;
+    constexpr uint64 HardId = 5411;
+    constexpr uint64 RowId = 5412;
+    constexpr uint64 OtherCopyId = 5413;
+    constexpr uint64 LazyCopyId = 5414;
+    constexpr uint64 HardCopyId = 5415;
+    constexpr uint64 RowCopyId = 5416;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TempProject root("level-group-duplicate");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(env.allocator, config);
+    REQUIRE(set.Initialize());
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(project.layout, 0));
+    struct Made {
+        uint64 id;
+        const char* path;
+    };
+    const Made levels[] = {{OtherId, "/Game/Maps/Other"},
+                           {LazyId, "/Game/Maps/Lazy"},
+                           {HardId, "/Game/Maps/Hard"},
+                           {RowId, "/Game/Maps/Row"}};
+    for (const Made& made : levels) {
+        auto logical = ParseLogicalPath(env.allocator, made.path);
+        REQUIRE(logical);
+        REQUIRE(NewLevelAsset(env.allocator, set, env.types, logical.Value(), FixedId(made.id)));
+    }
+
+    {
+        UniquePtr<World> world = MakeEditorWorld(env, 5);
+        REQUIRE(world.Get() != nullptr);
+        auto other = OpenLevel(env.allocator, set, *world, FixedId(OtherId));
+        REQUIRE(other);
+        SpawnParams inOther;
+        inOther.level = other.Value().level;
+        auto otherActor = world->SpawnActor<SaveActor>(inOther);
+        REQUIRE(otherActor);
+        const Guid otherEntity = world->GetEntityId(otherActor.Value());
+        REQUIRE(SaveLevel(env.allocator, set, lock, *world, other.Value().level, FixedId(OtherId)));
+
+        auto lazy = OpenLevel(env.allocator, set, *world, FixedId(LazyId));
+        REQUIRE(lazy);
+        SpawnParams inLazy;
+        inLazy.level = lazy.Value().level;
+        auto soft = world->SpawnActor<PrefabSoftActor>(inLazy);
+        REQUIRE(soft);
+        REQUIRE(world->With<PrefabSoftActor>(soft.Value(), [&](PrefabSoftActor& actor) noexcept {
+            return actor.lazy.TryAssign(FixedId(OtherId), "").IsOk() &&
+                   actor.required.TryAssign(FixedId(OtherId), "").IsOk();
+        }));
+        REQUIRE(SaveLevel(env.allocator, set, lock, *world, lazy.Value().level, FixedId(LazyId)));
+
+        auto hard = OpenLevel(env.allocator, set, *world, FixedId(HardId));
+        REQUIRE(hard);
+        SpawnParams inHard;
+        inHard.level = hard.Value().level;
+        auto holder = world->SpawnActor<SaveActor>(inHard);
+        REQUIRE(holder);
+        REQUIRE(world->With<SaveActor>(holder.Value(), [&](SaveActor& actor) noexcept {
+            return actor.asset.TryAssign(FixedId(OtherId), "").IsOk();
+        }));
+        REQUIRE(SaveLevel(env.allocator, set, lock, *world, hard.Value().level, FixedId(HardId)));
+
+        auto row = OpenLevel(env.allocator, set, *world, FixedId(RowId));
+        REQUIRE(row);
+        SpawnParams inRow;
+        inRow.level = row.Value().level;
+        auto pointer = world->SpawnActor<SaveActor>(inRow);
+        REQUIRE(pointer);
+        REQUIRE(world->With<SaveActor>(pointer.Value(), [&](SaveActor& actor) noexcept {
+            actor.target.entity = otherEntity;
+            return true;
+        }));
+        REQUIRE(SaveLevel(env.allocator, set, lock, *world, row.Value().level, FixedId(RowId)));
+        REQUIRE(world->Shutdown());
+    }
+
+    CHECK(GroupDependencyOf(project, LazyId, OtherId) == PackageDependencyKind::Soft);
+    CHECK(GroupDependencyOf(project, HardId, OtherId) == PackageDependencyKind::Soft);
+
+    Array<PackageAssetRemap> table(env.allocator);
+    const PackageAssetRemap rows[] = {{FixedId(OtherId), FixedId(OtherCopyId)},
+                                      {FixedId(LazyId), FixedId(LazyCopyId)},
+                                      {FixedId(HardId), FixedId(HardCopyId)},
+                                      {FixedId(RowId), FixedId(RowCopyId)}};
+    for (const PackageAssetRemap& entry : rows) {
+        REQUIRE(table.TryPushBack(entry));
+        REQUIRE(set.Open(entry.from));
+    }
+
+    table.Sort([](const PackageAssetRemap& left, const PackageAssetRemap& right) noexcept {
+        return GuidLess(left.from.value, right.from.value);
+    });
+    const ObjectAccessContext setAccess = set.Access();
+    AssetDuplicateGroup group(env.allocator, set.Registry(), setAccess, hooks, table.View(),
+                              &FindGroupLevelSource, &set);
+    auto otherCopy = ParseLogicalPath(env.allocator, "/Game/Kit/Other");
+    auto lazyCopy = ParseLogicalPath(env.allocator, "/Game/Kit/Lazy");
+    auto hardCopy = ParseLogicalPath(env.allocator, "/Game/Kit/Hard");
+    auto rowCopy = ParseLogicalPath(env.allocator, "/Game/Kit/Row");
+    REQUIRE(otherCopy && lazyCopy && hardCopy && rowCopy);
+    REQUIRE(set.Duplicate(FixedId(OtherId), otherCopy.Value(), FixedId(OtherCopyId), table.View(),
+                          lock, nullptr, nullptr, &group));
+    REQUIRE(set.Duplicate(FixedId(LazyId), lazyCopy.Value(), FixedId(LazyCopyId), table.View(),
+                          lock, nullptr, nullptr, &group));
+    REQUIRE(set.Duplicate(FixedId(HardId), hardCopy.Value(), FixedId(HardCopyId), table.View(),
+                          lock, nullptr, nullptr, &group));
+    auto refusedRow = set.Duplicate(FixedId(RowId), rowCopy.Value(), FixedId(RowCopyId),
+                                    table.View(), lock, nullptr, nullptr, &group);
+    REQUIRE(!refusedRow);
+    CHECK(refusedRow.Error() == ErrorCode::Unsupported);
+    CHECK(!project.index.FindById(FixedId(RowCopyId)));
+    CHECK(project.index.FindById(FixedId(OtherCopyId)).IsOk());
+    CHECK(GroupDependencyOf(project, LazyCopyId, OtherCopyId) == PackageDependencyKind::Soft);
+    CHECK(GroupDependencyOf(project, LazyCopyId, OtherId) == static_cast<PackageDependencyKind>(0));
+    CHECK(GroupDependencyOf(project, HardCopyId, OtherCopyId) == PackageDependencyKind::Soft);
+
+    UniquePtr<World> world = MakeEditorWorld(env, 6);
+    REQUIRE(world.Get() != nullptr);
+    auto opened = OpenLevel(env.allocator, set, *world, FixedId(LazyCopyId));
+    REQUIRE(opened);
+    CHECK(opened.Value().actors == 1);
+    auto level = world->With<Level>(opened.Value().level, [&](Level& value) noexcept {
+        return value.Actors().Size() == 1 ? value.Actors()[0] : ObjectHandle{};
+    });
+    REQUIRE(level && !level.Value().IsNull());
+    CHECK(world->With<PrefabSoftActor>(level.Value(), [&](PrefabSoftActor& actor) noexcept {
+        return actor.lazy.asset == FixedId(OtherCopyId) &&
+               actor.required.asset == FixedId(OtherCopyId);
+    }));
+    auto hardOpened = OpenLevel(env.allocator, set, *world, FixedId(HardCopyId));
+    REQUIRE(hardOpened);
+    auto hardActor = world->With<Level>(hardOpened.Value().level, [&](Level& value) noexcept {
+        return value.Actors().Size() == 1 ? value.Actors()[0] : ObjectHandle{};
+    });
+    REQUIRE(hardActor && !hardActor.Value().IsNull());
+    CHECK(world->With<SaveActor>(hardActor.Value(), [&](SaveActor& actor) noexcept {
+        return actor.asset.asset == FixedId(OtherCopyId);
+    }));
+    REQUIRE(world->Shutdown());
 }
 
 // 레벨 사본 저장(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절 ST4e5b): 저장한 레벨에

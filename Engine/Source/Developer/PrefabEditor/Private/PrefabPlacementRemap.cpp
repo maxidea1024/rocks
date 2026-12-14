@@ -3,6 +3,7 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabLimits.h>
+#include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
@@ -383,8 +384,8 @@ Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& el
     return Result<void>::Success();
 }
 
-Result<void> Apply(Allocator& scratch, InstancedStruct<>& element, Guid fresh,
-                   Span<const EntityRemap> table) noexcept {
+Result<void> Apply(Allocator& scratch, const EntityRemapAssets* assets, InstancedStruct<>& element,
+                   Guid fresh, Span<const EntityRemap> table) noexcept {
     PrefabPlacement* placement = element.Get<PrefabPlacement>();
     if (placement == nullptr) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
@@ -392,8 +393,20 @@ Result<void> Apply(Allocator& scratch, InstancedStruct<>& element, Guid fresh,
 
     placement->instanceGuid = fresh;
     placement->entityFrame.Clear();
-    return prefab_editor_detail::RemapPrefabOverrideSetEntities(scratch, placement->overrides,
-                                                                table);
+    if (auto remapped = prefab_editor_detail::RemapPrefabOverrideSetEntities(
+            scratch, placement->overrides, table);
+        !remapped) {
+        return remapped;
+    }
+
+    // 복제면 payload 안 Soft 값도 사본 id로 고친다(16.39.2절 G5).
+    if (assets == nullptr || assets->softAsset == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto rewritten = RewritePrefabOverrideSoftValues(scratch, placement->overrides,
+                                                     assets->softAsset, assets->user);
+    return rewritten ? Result<void>::Success() : Result<void>::Failure(rewritten.Error());
 }
 
 constexpr EntityRemapPlacementHook PlacementRemapHook{&Instance, &Derive, &Apply};

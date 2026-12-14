@@ -1657,6 +1657,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::AvoidanceAgentFixture",
+      "id": "1311c54581374cd69e78517c693be4b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::CommandContainerEntry",
       "id": "546a01ba813e4e9785144fd18918d42f",
       "aliases": [],
@@ -1757,6 +1764,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::CommandShapeSettings",
       "id": "7027e08447484b45b9e9c23fa095907a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::EdgeProviderFixture",
+      "id": "9af7b7dfb4ed497794b7d9a95c714f2b",
       "aliases": [],
       "retired": false
     },

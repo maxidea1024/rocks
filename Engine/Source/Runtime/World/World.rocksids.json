@@ -73,6 +73,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AvoidanceSettings::artificialRadiusExpansion",
+      "id": "72f11e20820e4a75b9d768374ff53a42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AvoidanceSettings::defaultTimeToLive",
+      "id": "ca19376208f94ccdab31d57e3a0f1401",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AvoidanceSettings::deltaTimeToPredict",
+      "id": "314362e763ca45258e0cb5915b207fa2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AvoidanceSettings::heightCheckMargin",
+      "id": "eedc9f598f234dc49585e5e9a46506f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AvoidanceSettings::lockTimeAfterAvoid",
+      "id": "41d48999fc11456e85a4606ddc238211",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AvoidanceSettings::lockTimeAfterClean",
+      "id": "1d51cf56e2e74a3d93cf70694f125f6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BoxComponent::boxExtent_",
       "id": "ee5c772194b0417a8854272022dfcf44",
       "aliases": [],
@@ -4301,6 +4343,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AvoidanceSettings",
+      "id": "8e9455ca42b14074bc7bf3b34956d023",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BloomMethod",
       "id": "27a6201697ee4b1dbebaf67858a42c58",
       "aliases": [],
@@ -4497,8 +4546,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::INavEdgeProvider",
+      "id": "f6e2550c5903480aaf799c1f4b2c0d5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::INavLinkCustom",
       "id": "1c93993b2aa6450dbf9d3fabd7ee291a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IRvoAvoidance",
+      "id": "13b4100ab83f4a7499c4ec010f863149",
       "aliases": [],
       "retired": false
     },
@@ -4597,6 +4660,13 @@
       "kind": "type",
       "name": "rocks::NavAgentProperties",
       "id": "b6ffa534781c4c12affab731dfe02e5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavAvoidanceMask",
+      "id": "4310eda861694a9a9c094d0615f5ad9b",
       "aliases": [],
       "retired": false
     },

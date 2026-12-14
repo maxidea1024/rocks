@@ -1,4 +1,7 @@
+#include <AssetRuntime/AssetDuplicateGroup.h>
+#include <Base/Endian.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <PrefabEditor/PrefabEditing.h>
 #include <PrefabEditor/PrefabPlacementSoftValues.h>
 #include <World/Level.generated.h>
 #include "PrefabLayeredTestScene.h"
@@ -25,6 +28,68 @@ Result<PrefabInstanceId> PlaceSoftOrphan(SaveScene& save, Guid instance) noexcep
     }
 
     return save.Place(instance, PrefabId, At(FirstX, 0.0, 0.0), &set);
+}
+
+// 묶음 원본 찾기다(세션과 같은 꼴 — 열린 패키지의 대표 객체).
+Result<ObjectHandle> FindSoftGroupSource(void* user, AssetId original) noexcept {
+    auto& packages = *static_cast<EditorPackageSet*>(user);
+    const EditorPackageInfo* info = packages.Find(original);
+    if (info == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    return packages.Registry().FindChild(packages.Access(), info->package, StringView());
+}
+
+// id prefab의 첫 중첩 배치 첫 값 항목 payload가 가리키는 Soft asset이다(없으면 null).
+AssetId NestedSoftTarget(SaveScene& save, uint64 id) noexcept {
+    const PrefabAsset* asset = save.Asset(id);
+    if (asset == nullptr || asset->nested.IsEmpty() ||
+        asset->nested[0].overrides.values.IsEmpty()) {
+        return AssetId{};
+    }
+
+    const Span<const uint8> payload = asset->nested[0].overrides.values[0].payload.View();
+    if (payload.Size() < sizeof(Guid)) {
+        return AssetId{};
+    }
+
+    return AssetId{Guid{LoadLittleEndian<uint64>(payload.Data()),
+                        LoadLittleEndian<uint64>(payload.Data() + sizeof(uint64))}};
+}
+
+// id prefab 자기 override 집합 첫 값 항목 payload가 가리키는 Soft asset이다(없으면 null).
+AssetId OwnSoftTarget(SaveScene& save, uint64 id) noexcept {
+    const PrefabAsset* asset = save.Asset(id);
+    if (asset == nullptr || asset->overrides.values.IsEmpty()) {
+        return AssetId{};
+    }
+
+    const Span<const uint8> payload = asset->overrides.values[0].payload.View();
+    if (payload.Size() < sizeof(Guid)) {
+        return AssetId{};
+    }
+
+    return AssetId{Guid{LoadLittleEndian<uint64>(payload.Data()),
+                        LoadLittleEndian<uint64>(payload.Data() + sizeof(uint64))}};
+}
+
+// PrefabId의 variant id를 target을 Soft로 가리키는 고아 값 항목 하나로 저장한다(본문 없음).
+bool SaveSoftVariant(SaveScene& save, uint64 id, StringView path, uint64 target) noexcept {
+    PrefabOverrideSet set(save.scene.env.allocator);
+    if (!save.NewPrefab(id, path) || !MakeSoftOrphanSet(FixedId(target), set)) {
+        return false;
+    }
+
+    auto edit = save.Place(PrefabVariantEditGuid(FixedId(id)), PrefabId, Transform{}, &set);
+    if (!edit) {
+        return false;
+    }
+
+    PrefabSaveInput input;
+    input.prefabs = save.side.prefabs.Get();
+    input.variant = edit.Value();
+    return save.Save(input, id).IsOk();
 }
 
 // 편집 레벨의 배치 원소 Soft 값을 table로 모은다.
@@ -73,6 +138,154 @@ TEST(PrefabSoftValues_PrefabSaveListsNestedOverrideSoftTarget) {
     CHECK(asset->nested[0].overrides.values.Size() == 1);
     CHECK(save.DependencyOf(OuterId, PrefabId) == PackageDependencyKind::Hard);
     CHECK(save.DependencyOf(OuterId, BaseId) == PackageDependencyKind::Hard);
+}
+
+// 복제의 payload Soft 값(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G5): 중첩 배치
+// override payload가 Base를 Soft로 가리키는 Outer를 평범하게 복제하면 Base는 표 밖이라 그대로다.
+// Base·Outer를 한 묶음으로 복제하면 Outer 사본의 payload가 Base 사본을 가리키고 의존 표도 Base
+// 사본이다(Base는 값 그래프 대표가 아니라 묶음 Hard 의존을 받는다). 원본은 그대로다.
+TEST(PrefabSoftValues_DuplicateRewritesNestedPayload) {
+    constexpr uint64 PlainCopyId = 5791;
+    constexpr uint64 GroupCopyId = 5792;
+    constexpr uint64 BaseCopyId = 5793;
+    SaveScene save("prefab-soft-duplicate");
+    REQUIRE(save.ready);
+    auto placed = PlaceSoftOrphan(save, FirstInstance);
+    REQUIRE(placed);
+    const PrefabInstanceId ids[] = {placed.Value()};
+    REQUIRE(save.Save(save.Input(ids)));
+    REQUIRE(NestedSoftTarget(save, OuterId) == FixedId(BaseId));
+    Allocator& allocator = save.scene.env.allocator;
+    EditorPackageSet& set = *save.scene.set;
+
+    auto plainPath = ParseLogicalPath(allocator, "/Game/Prefabs/OuterPlain");
+    REQUIRE(plainPath);
+    REQUIRE(
+        set.Duplicate(FixedId(OuterId), plainPath.Value(), FixedId(PlainCopyId), save.scene.lock));
+    CHECK(NestedSoftTarget(save, PlainCopyId) == FixedId(BaseId));
+
+    PackageAssetRemap table[] = {{FixedId(BaseId), FixedId(BaseCopyId)},
+                                 {FixedId(OuterId), FixedId(GroupCopyId)}};
+    if (GuidLess(table[1].from.value, table[0].from.value)) {
+        const PackageAssetRemap first = table[0];
+        table[0] = table[1];
+        table[1] = first;
+    }
+
+    REQUIRE(set.Open(FixedId(BaseId)));
+    REQUIRE(set.Open(FixedId(OuterId)));
+    const ObjectAccessContext access = set.Access();
+    AssetDuplicateGroup group(allocator, set.Registry(), access, save.scene.hooks, table,
+                              &FindSoftGroupSource, &set);
+    auto basePath = ParseLogicalPath(allocator, "/Game/BaseCopy");
+    auto groupPath = ParseLogicalPath(allocator, "/Game/Prefabs/OuterGroup");
+    REQUIRE(basePath && groupPath);
+    REQUIRE(set.Duplicate(FixedId(BaseId), basePath.Value(), FixedId(BaseCopyId), table,
+                          save.scene.lock, nullptr, nullptr, &group));
+    REQUIRE(set.Duplicate(FixedId(OuterId), groupPath.Value(), FixedId(GroupCopyId), table,
+                          save.scene.lock, nullptr, nullptr, &group));
+    CHECK(NestedSoftTarget(save, GroupCopyId) == FixedId(BaseCopyId));
+    CHECK(save.DependencyOf(GroupCopyId, BaseCopyId) == PackageDependencyKind::Hard);
+    CHECK(save.DependencyOf(GroupCopyId, BaseId) == static_cast<PackageDependencyKind>(0));
+    CHECK(NestedSoftTarget(save, OuterId) == FixedId(BaseId));
+
+    // 사본 revision은 사본을 다시 센 값과 같다(평범하게 다시 복제할 수 있다).
+    constexpr uint64 GroupAgainId = 5796;
+    auto againPath = ParseLogicalPath(allocator, "/Game/Prefabs/OuterGroupAgain");
+    REQUIRE(againPath);
+    REQUIRE(set.Duplicate(FixedId(GroupCopyId), againPath.Value(), FixedId(GroupAgainId),
+                          save.scene.lock));
+    CHECK(NestedSoftTarget(save, GroupAgainId) == FixedId(BaseCopyId));
+}
+
+// 평범한 복제의 payload 자기 참조(16.39.2절 G5 빈틈 고침): 중첩 배치 override payload가 Outer
+// 자신을 Soft로 가리키면 사본 payload는 사본 id다(의존 표의 자기 참조 규칙과 같다). 사본을 다시
+// 복제해도 그 사본 id다(사본 revision이 다시 센 값과 같다).
+TEST(PrefabSoftValues_DuplicateRewritesSelfPayload) {
+    constexpr uint64 SelfCopyId = 5794;
+    constexpr uint64 SelfAgainId = 5795;
+    SaveScene save("prefab-soft-self");
+    REQUIRE(save.ready);
+    Allocator& allocator = save.scene.env.allocator;
+    PrefabOverrideSet orphans(allocator);
+    REQUIRE(MakeSoftOrphanSet(FixedId(OuterId), orphans));
+    auto placed = save.Place(FirstInstance, PrefabId, At(FirstX, 0.0, 0.0), &orphans);
+    REQUIRE(placed);
+    const PrefabInstanceId ids[] = {placed.Value()};
+    REQUIRE(save.Save(save.Input(ids)));
+    REQUIRE(NestedSoftTarget(save, OuterId) == FixedId(OuterId));
+    CHECK(save.DependencyOf(OuterId, OuterId) == static_cast<PackageDependencyKind>(0));
+    EditorPackageSet& set = *save.scene.set;
+
+    auto copyPath = ParseLogicalPath(allocator, "/Game/Prefabs/OuterSelf");
+    auto againPath = ParseLogicalPath(allocator, "/Game/Prefabs/OuterSelfAgain");
+    REQUIRE(copyPath && againPath);
+    REQUIRE(
+        set.Duplicate(FixedId(OuterId), copyPath.Value(), FixedId(SelfCopyId), save.scene.lock));
+    CHECK(NestedSoftTarget(save, SelfCopyId) == FixedId(SelfCopyId));
+    CHECK(save.DependencyOf(SelfCopyId, OuterId) == static_cast<PackageDependencyKind>(0));
+    CHECK(NestedSoftTarget(save, OuterId) == FixedId(OuterId));
+    REQUIRE(set.Duplicate(FixedId(SelfCopyId), againPath.Value(), FixedId(SelfAgainId),
+                          save.scene.lock));
+    CHECK(NestedSoftTarget(save, SelfAgainId) == FixedId(SelfAgainId));
+}
+
+// variant 자기 집합 payload(16.39.2절 G5 — 본문 없는 variant도 payload를 바꿨으면 칸·revision 길로
+// 쓴다): 자기 자신을 Soft로 가리키는 variant를 평범하게 복제하면 사본 payload가 사본 id이고, 사본을
+// 다시 복제할 수 있다(사본 revision이 다시 센 값과 같다). Base를 가리키는 variant를 Base와 한
+// 묶음으로 복제하면 사본 payload·의존 표가 Base 사본이다. 원본은 그대로다.
+TEST(PrefabSoftValues_DuplicateRewritesVariantPayload) {
+    constexpr uint64 SelfVariantId = 5797;
+    constexpr uint64 SelfVariantCopyId = 5798;
+    constexpr uint64 SelfVariantAgainId = 5799;
+    constexpr uint64 BaseVariantId = 5800;
+    constexpr uint64 BaseVariantCopyId = 5801;
+    constexpr uint64 BaseCopyId = 5802;
+    SaveScene save("prefab-soft-variant");
+    REQUIRE(save.ready);
+    REQUIRE(SaveSoftVariant(save, SelfVariantId, "/Game/Prefabs/SoftVariant", SelfVariantId));
+    REQUIRE(SaveSoftVariant(save, BaseVariantId, "/Game/Prefabs/BaseVariant", BaseId));
+    REQUIRE(OwnSoftTarget(save, SelfVariantId) == FixedId(SelfVariantId));
+    REQUIRE(OwnSoftTarget(save, BaseVariantId) == FixedId(BaseId));
+    REQUIRE(save.Asset(SelfVariantId)->body.IsEmpty());
+    Allocator& allocator = save.scene.env.allocator;
+    EditorPackageSet& set = *save.scene.set;
+
+    auto copyPath = ParseLogicalPath(allocator, "/Game/Prefabs/SoftVariantCopy");
+    auto againPath = ParseLogicalPath(allocator, "/Game/Prefabs/SoftVariantAgain");
+    REQUIRE(copyPath && againPath);
+    REQUIRE(set.Duplicate(FixedId(SelfVariantId), copyPath.Value(), FixedId(SelfVariantCopyId),
+                          save.scene.lock));
+    CHECK(OwnSoftTarget(save, SelfVariantCopyId) == FixedId(SelfVariantCopyId));
+    CHECK(OwnSoftTarget(save, SelfVariantId) == FixedId(SelfVariantId));
+    REQUIRE(set.Duplicate(FixedId(SelfVariantCopyId), againPath.Value(),
+                          FixedId(SelfVariantAgainId), save.scene.lock));
+    CHECK(OwnSoftTarget(save, SelfVariantAgainId) == FixedId(SelfVariantAgainId));
+
+    PackageAssetRemap table[] = {{FixedId(BaseId), FixedId(BaseCopyId)},
+                                 {FixedId(BaseVariantId), FixedId(BaseVariantCopyId)}};
+    if (GuidLess(table[1].from.value, table[0].from.value)) {
+        const PackageAssetRemap first = table[0];
+        table[0] = table[1];
+        table[1] = first;
+    }
+
+    REQUIRE(set.Open(FixedId(BaseId)));
+    REQUIRE(set.Open(FixedId(BaseVariantId)));
+    const ObjectAccessContext access = set.Access();
+    AssetDuplicateGroup group(allocator, set.Registry(), access, save.scene.hooks, table,
+                              &FindSoftGroupSource, &set);
+    auto basePath = ParseLogicalPath(allocator, "/Game/VariantBaseCopy");
+    auto variantPath = ParseLogicalPath(allocator, "/Game/Prefabs/BaseVariantCopy");
+    REQUIRE(basePath && variantPath);
+    REQUIRE(set.Duplicate(FixedId(BaseId), basePath.Value(), FixedId(BaseCopyId), table,
+                          save.scene.lock, nullptr, nullptr, &group));
+    REQUIRE(set.Duplicate(FixedId(BaseVariantId), variantPath.Value(), FixedId(BaseVariantCopyId),
+                          table, save.scene.lock, nullptr, nullptr, &group));
+    CHECK(OwnSoftTarget(save, BaseVariantCopyId) == FixedId(BaseCopyId));
+    CHECK(save.DependencyOf(BaseVariantCopyId, BaseCopyId) == PackageDependencyKind::Hard);
+    CHECK(save.DependencyOf(BaseVariantCopyId, BaseId) == static_cast<PackageDependencyKind>(0));
+    CHECK(OwnSoftTarget(save, BaseVariantId) == FixedId(BaseId));
 }
 
 // 배치 원소 hook 표(N3): 등록한 표는 PrefabPlacement payload의 Soft 값을 내고, 등록이 없는 표·표
