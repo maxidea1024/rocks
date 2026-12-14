@@ -125,6 +125,23 @@ Result<void> WriteSlotStaged(const RuntimeFieldOps& self, ConstructionContext& c
     return construction.SetReference(handle, SlotRef(slot), target);
 }
 
+// 칸 필드 encode다. 원본 모드(클래스 기본값 레코드의 Registry 밖 임시 인스턴스 — Docs/Design/
+// ScriptRuntime/28-EI6-Plan.ko.md 32.57절 c5b3-D2)는 null 참조를 쓴다: 임시 인스턴스의 칸은 생성이
+// null로 채우고 기록 모드 쓰기(PathTarget::Raw)는 참조를 쓰지 못한다. 그 밖은 범용 encode다.
+Result<uint32> EncodeSlot(const RuntimeFieldOps& self, ObjectRegistry* registry,
+                          const ObjectAccessContext& access, ObjectHandle handle,
+                          ArchiveWriter& out, FieldEncodeContext& context) noexcept {
+    if (context.RawSource() == nullptr) {
+        return detail::EncodeThroughFieldValue(self, registry, access, handle, out, context);
+    }
+
+    FieldValue value(context.Scratch());
+    value.kind = ValueKind::ObjectReference;
+    value.present = true;
+    value.reference = ObjectHandle{};
+    return detail::EncodeFieldWire(out, context, value, StringView{}, nullptr);
+}
+
 } // namespace
 
 RuntimeFieldOps MakeReferenceSlotFieldOps(Guid fieldId, uint32 slot) noexcept {
@@ -141,7 +158,7 @@ RuntimeFieldOps MakeReferenceSlotFieldOps(Guid fieldId, uint32 slot) noexcept {
     };
     ops.writeStaged = &WriteSlotStaged;
     ops.readStaged = &ReadSlotStaged;
-    ops.encode = &detail::EncodeThroughFieldValue;
+    ops.encode = &EncodeSlot;
     ops.decode = &detail::DecodeThroughFieldValue;
     return ops;
 }
