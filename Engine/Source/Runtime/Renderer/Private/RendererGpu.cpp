@@ -6418,8 +6418,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // Deferred 조명(25.4절 — 두 prepass 순서 모두 velocity 뒤, HZB·화면 AO 뒤)이다.
-        if (drawMaterials && deferred) {
+        // Deferred 조명(25.4절 — 두 prepass 순서 모두 velocity 뒤, HZB·화면 AO 뒤)이다. Unlit·
+        // Wireframe 보기 모드는 조명·반사·subsurface를 그리지 않는다(42.5a절 RN6a — GBuffer pass가
+        // 장면 색에 unlit 색을 썼다).
+        if (drawMaterials && deferred && view.view.lighting) {
             DeferredLightingInputs lighting;
             lighting.screenAmbientOcclusion = screenAo;
             lighting.screenIndirectIrradiance = viewIrradiance;
@@ -8055,6 +8057,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             post.viewRectMin = view.view.viewRectMin;
             post.renderSize = view.view.renderSize;
             post.settings = &view.view.post;
+            // gamma만 tone map(42.5a절 RN6a — UE PostProcessing 끔의 bGammaOnly)이다.
+            post.gammaOnly = !view.view.postProcessing;
             post.preExposure = view.view.preExposure;
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;

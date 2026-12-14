@@ -121,6 +121,13 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::MapsSettings::editorStartupLevel",
+      "id": "05720aacbfe24d38944b8ef86d0189e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::LevelAsset",
       "id": "2d9c713bc0a244c8a3baf000b265b768",
@@ -131,6 +138,13 @@
       "kind": "type",
       "name": "rocks::LevelEntityLevel",
       "id": "66c25707805942e6a8f13e7cd6da9921",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MapsSettings",
+      "id": "1b113df24cac4655b9bee6ef9b46a1bb",
       "aliases": [],
       "retired": false
     }

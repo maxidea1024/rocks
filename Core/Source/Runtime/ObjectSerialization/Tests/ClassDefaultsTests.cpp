@@ -380,8 +380,8 @@ TEST(ClassDefaults_ClassRefDefaults) {
 }
 
 // 비결정 생성자는 NonDeterministic(첫 다른 필드 = serial)·InvalidArgument이고 기억한다(다시 불러도
-// 생성자를 돌리지 않는다). non-null Soft 기본값은 NonNullReference(경로 =
-// target)·InvalidArgument다.
+// 생성자를 돌리지 않는다). non-null Soft 기본값은 레코드가 받고 구성마다 Soft 참조 목록(대상·필드
+// ID 사슬)에 남는다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.27절 c-D3).
 TEST(ClassDefaults_ConstructorContractViolations) {
     SystemAllocator allocator;
     DefaultsFixture fixture(allocator);
@@ -397,27 +397,48 @@ TEST(ClassDefaults_ConstructorContractViolations) {
     CHECK(!second && remembered.reason == ClassDefaultsReason::NonDeterministic &&
           remembered.fieldPathSteps == 1 && DefaultsCounter::created == created);
 
+    const ClassDefaultsConfiguration configurations[] = {ClassDefaultsConfiguration::Editor,
+                                                         ClassDefaultsConfiguration::Cooked};
     TypeLease soft = fixture.Lease(TypeIdOf<DefaultsSoftLink>());
-    ClassDefaultsDiagnostic softWhy;
-    auto rejected = AcquireClassDefaults(soft, allocator, &softWhy);
-    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument &&
-          softWhy.reason == ClassDefaultsReason::NonNullReference && softWhy.fieldPathSteps >= 1 &&
-          softWhy.fieldPath[0].fieldId == FieldNamed<DefaultsSoftLink>("target"));
+    auto link = AcquireClassDefaults(soft, allocator);
+    REQUIRE(link);
+    for (ClassDefaultsConfiguration configuration : configurations) {
+        const Span<const ClassDefaultsSoftReference> references =
+            link.Value()->SoftReferences(configuration);
+        REQUIRE(references.Size() == 1);
+        CHECK((references[0].asset == AssetId{Guid{0x5DEF, 0x1}}));
+        CHECK(references[0].FieldIds().Size() == 1);
+        CHECK(references[0].fieldIds[0] == FieldNamed<DefaultsSoftLink>("target"));
+    }
 
-    // struct 멤버(slot.target)·배열 원소(list[0]) 안의 non-null Soft도 같은 hook이 잡는다.
+    // struct 멤버(slot.target)·배열 원소(list[0]) 안의 non-null Soft도 같은 hook이 모은다(원소
+    // 단계의 필드 ID는 그 배열 필드다).
     TypeLease nested = fixture.Lease(TypeIdOf<DefaultsSoftNested>());
-    ClassDefaultsDiagnostic nestedWhy;
-    CHECK(!AcquireClassDefaults(nested, allocator, &nestedWhy) &&
-          nestedWhy.reason == ClassDefaultsReason::NonNullReference &&
-          nestedWhy.fieldPathSteps == 2 &&
-          nestedWhy.fieldPath[0].fieldId == FieldNamed<DefaultsSoftNested>("slot") &&
-          nestedWhy.fieldPath[1].fieldId ==
-              FieldNamed<reflection_fixture::DefaultsSoftSlot>("target"));
+    auto slot = AcquireClassDefaults(nested, allocator);
+    REQUIRE(slot);
+    const Span<const ClassDefaultsSoftReference> slotReferences =
+        slot.Value()->SoftReferences(ClassDefaultsConfiguration::Editor);
+    REQUIRE(slotReferences.Size() == 1);
+    CHECK((slotReferences[0].asset == AssetId{Guid{0x5DEF, 0x2}}));
+    REQUIRE(slotReferences[0].FieldIds().Size() == 2);
+    CHECK(slotReferences[0].fieldIds[0] == FieldNamed<DefaultsSoftNested>("slot"));
+    CHECK(slotReferences[0].fieldIds[1] ==
+          FieldNamed<reflection_fixture::DefaultsSoftSlot>("target"));
     TypeLease list = fixture.Lease(TypeIdOf<DefaultsSoftList>());
-    ClassDefaultsDiagnostic listWhy;
-    CHECK(!AcquireClassDefaults(list, allocator, &listWhy) &&
-          listWhy.reason == ClassDefaultsReason::NonNullReference && listWhy.fieldPathSteps >= 1 &&
-          listWhy.fieldPath[0].fieldId == FieldNamed<DefaultsSoftList>("list"));
+    auto listed = AcquireClassDefaults(list, allocator);
+    REQUIRE(listed);
+    const Span<const ClassDefaultsSoftReference> listReferences =
+        listed.Value()->SoftReferences(ClassDefaultsConfiguration::Editor);
+    REQUIRE(listReferences.Size() == 1);
+    CHECK((listReferences[0].asset == AssetId{Guid{0x5DEF, 0x3}}));
+    REQUIRE(listReferences[0].FieldIds().Size() >= 1);
+    CHECK(listReferences[0].fieldIds[0] == FieldNamed<DefaultsSoftList>("list"));
+
+    // Soft가 없는 레코드는 빈 목록이다.
+    TypeLease plain = fixture.Lease(TypeIdOf<DefaultsHolder>());
+    auto holder = AcquireClassDefaults(plain, allocator);
+    REQUIRE(holder);
+    CHECK(holder.Value()->SoftReferences(ClassDefaultsConfiguration::Editor).IsEmpty());
 }
 
 // 할당 실패: scratch의 모든 할당 실패는 OutOfMemory이고 기억하지 않아 다음 호출이 만든다.

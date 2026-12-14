@@ -121,6 +121,12 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Conditions", EnableIf = "advancedMode == false",
                    NoInlineToggle)
     int32 fallback = 0;
+    // 필드별 enum 거름(EditorMetadata 2.11절): 열거자 도구 이름(숫자로 시작하는 2x 포함)과
+    // Optional 값 대상.
+    ROCKS_PROPERTY(Edit, Category = "Conditions", AllowedValues = "Fast,2x")
+    EditorMetaMode pace = EditorMetaMode::Fast;
+    ROCKS_PROPERTY(Edit, Category = "Conditions", ExcludedValues = "Off")
+    Optional<EditorMetaMode> fallbackPace;
 
 private:
     ROCKS_NATIVE() Allocator* allocator_;
@@ -134,6 +140,31 @@ class EditorMetaChild : public EditorMetaHolder {
 
 public:
     explicit EditorMetaChild(Allocator& allocator) noexcept : EditorMetaHolder(allocator) {
+    }
+};
+
+// 하위 클래스 필드 숨김·여러 줄(EditorMetadata 2.12절): 기반 필드 둘(offset·bytes)을 숨기고 기반
+// 문자열(preset)을 여러 줄로 편집한다.
+ROCKS_CLASS(HideFields = "offset;bytes", MultiLineFields = "preset")
+class EditorMetaHiding : public EditorMetaHolder {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit EditorMetaHiding(Allocator& allocator) noexcept
+        : EditorMetaHolder(allocator), caption(allocator) {
+    }
+
+    ROCKS_PROPERTY(Edit, Category = "Text") String caption;
+};
+
+// 병합(2.12절 5): 부모가 숨긴 offset을 다시 보이고 부모 필드 caption을 숨긴다. 숨김 순서는 부모
+// 남은 것(bytes) 뒤 자기 것(caption)이고 여러 줄(preset)은 물려받는다.
+ROCKS_CLASS(ShowFields = "offset", HideFields = "caption")
+class EditorMetaShowing : public EditorMetaHiding {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit EditorMetaShowing(Allocator& allocator) noexcept : EditorMetaHiding(allocator) {
     }
 };
 

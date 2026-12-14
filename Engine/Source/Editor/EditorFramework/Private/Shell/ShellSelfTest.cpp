@@ -1418,6 +1418,8 @@ void CheckAutosaveRestoreWindow(Allocator& allocator, ui::UiWindowSet& windows,
     }
 
     expect(opened.IsOk(), "the autosave restore window opens");
+    // 열린 동안은 결정 전이다(시작 레벨이 기다린다 — 38장 세부 1).
+    expect(!window.IsSettled(), "the open autosave restore window is not settled");
     (void)DrawShellFrames(windows);
     ui::CustomDialog* dialog = window.Dialog();
     ui::UiWindow* modal = dialog != nullptr ? windows.FindModalWindow(dialog->ModalId()) : nullptr;
@@ -1460,6 +1462,7 @@ void CheckAutosaveRestoreWindow(Allocator& allocator, ui::UiWindowSet& windows,
     (void)DrawShellFrames(windows);
     expect(!window.IsOpen() && windows.ActiveModalWindow() == nullptr,
            "the autosave restore window is closed");
+    expect(window.IsSettled(), "the closed autosave restore window is settled");
     window.Detach();
 }
 

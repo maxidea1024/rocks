@@ -126,6 +126,48 @@ bool TypeFacts::IsAssetType(uint32 type) const noexcept {
     return false;
 }
 
+bool TypeFacts::IsDerived(uint32 type, uint32 base) const noexcept {
+    return SymbolDerives(SymbolOf(type), SymbolOf(base));
+}
+
+bool TypeFacts::SymbolDerives(uint32 at, uint32 target) const noexcept {
+    const Span<const Symbol> symbols = compilation_.Symbols();
+    const Span<const uint32> bases = compilation_.SymbolBases();
+    for (uint32 step = 0; at != NoSymbol && step < symbols.Size(); ++step) {
+        if (at == target) {
+            return true;
+        }
+
+        const Symbol& entry = symbols[at];
+        if (entry.kind == SymbolKind::Class || entry.kind == SymbolKind::EngineType) {
+            for (uint32 index = 1; index < entry.baseCount; ++index) {
+                uint32 face = bases[entry.firstBase + index];
+                for (uint32 inner = 0; face != NoSymbol && inner < symbols.Size(); ++inner) {
+                    if (face == target) {
+                        return true;
+                    }
+
+                    face = symbols[face].base;
+                }
+            }
+        }
+
+        at = entry.base;
+    }
+
+    return false;
+}
+
+bool TypeFacts::AssetFits(uint32 asset, uint32 expected) const noexcept {
+    const uint32 wanted = IsLanguage(expected, "Soft") ? Argument(expected, 0) : expected;
+    if (wanted == NoType) {
+        return true;
+    }
+
+    const uint32 target = SymbolOf(wanted);
+    return asset != NoSymbol && target != NoSymbol && SymbolDerives(asset, target);
+}
+
 bool TypeFacts::IsEnumType(uint32 type) const noexcept {
     const uint32 symbol = SymbolOf(type);
     if (symbol == NoSymbol || IsOptional(type)) {
@@ -347,35 +389,8 @@ bool TypeChecker::IsVector(uint32 type) const noexcept {
     return false;
 }
 
-// type이 base의 파생(자기 포함 — class 기반 체인·Sparks interface·schema `base`·엔진 타입의 구현
-// interface `interfaces`)인지다.
 bool TypeChecker::IsDerived(uint32 type, uint32 base) const noexcept {
-    const uint32 target = SymbolOf(base);
-    uint32 at = SymbolOf(type);
-    for (uint32 step = 0; at != NoSymbol && step < compilation_.symbols_.Size(); ++step) {
-        if (at == target) {
-            return true;
-        }
-
-        const Symbol& entry = compilation_.symbols_[at];
-        if (entry.kind == SymbolKind::Class || entry.kind == SymbolKind::EngineType) {
-            for (uint32 index = 1; index < entry.baseCount; ++index) {
-                uint32 face = compilation_.symbolBases_[entry.firstBase + index];
-                for (uint32 inner = 0; face != NoSymbol && inner < compilation_.symbols_.Size();
-                     ++inner) {
-                    if (face == target) {
-                        return true;
-                    }
-
-                    face = compilation_.symbols_[face].base;
-                }
-            }
-        }
-
-        at = entry.base;
-    }
-
-    return false;
+    return TypeFacts(compilation_).IsDerived(type, base);
 }
 
 bool TypeChecker::IsAssignable(uint32 from, uint32 to) noexcept {

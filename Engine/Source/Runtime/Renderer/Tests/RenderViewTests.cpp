@@ -980,6 +980,63 @@ TEST(Renderer_HzbSizeFollowsUe) {
     CHECK(render::HzbMipCountFor(IntVec2(1, 1)) == 1);
 }
 
+// 시험 10b(42.5a절 RN6a): 보기 모드의 파생값이다. Lit·DetailLighting·LightingOnly·Reflections는
+// lighting·postProcessing 켬이고 post를 바꾸지 않는다. Unlit·Wireframe은 둘 다 끄고 AO·SSR·GI와
+// AA·bloom·sharpen·vignette·dither·자동 노출·물리 카메라 노출을 끈다. 모르는 값은 거부하고 View
+// 상수 viewMode는 enum 값이다.
+TEST(RenderView_ViewModeDerivesLightingAndPost) {
+    ViewDesc desc = PerspectiveView();
+    desc.post.ambientOcclusionIntensity = 0.5f;
+    desc.post.screenSpaceReflectionIntensity = 1.0f;
+    desc.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
+    desc.post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    desc.post.bloomIntensity = 0.675f;
+    desc.post.sharpen = 0.5f;
+    desc.post.vignetteIntensity = 0.4f;
+    desc.post.quantizationDither = true;
+    desc.post.exposureMethod = render::AutoExposureMethod::Histogram;
+    desc.post.applyPhysicalCameraExposure = true;
+    struct Row {
+        render::RenderViewMode mode;
+        bool lit;
+    };
+    const Row rows[] = {{render::RenderViewMode::Lit, true},
+                        {render::RenderViewMode::Unlit, false},
+                        {render::RenderViewMode::Wireframe, false},
+                        {render::RenderViewMode::DetailLighting, true},
+                        {render::RenderViewMode::LightingOnly, true},
+                        {render::RenderViewMode::Reflections, true}};
+    for (const Row& row : rows) {
+        desc.viewMode = row.mode;
+        REQUIRE(render::ValidateViewDesc(desc) == nullptr);
+        const RenderView view = render::MakeRenderView(desc).Value();
+        CHECK(view.viewMode == row.mode);
+        CHECK(view.lighting == row.lit);
+        CHECK(view.postProcessing == row.lit);
+        CHECK(view.post.ambientOcclusionIntensity == (row.lit ? 0.5f : 0.0f));
+        CHECK(view.post.screenSpaceReflectionIntensity == (row.lit ? 1.0f : 0.0f));
+        CHECK(
+            view.post.dynamicGlobalIlluminationMethod ==
+            (row.lit ? render::DynamicGiMethod::VoxelConeTracing : render::DynamicGiMethod::None));
+        CHECK(view.post.antiAliasing == (row.lit ? render::AntiAliasingMethod::TemporalAA
+                                                 : render::AntiAliasingMethod::None));
+        CHECK(view.post.bloomIntensity == (row.lit ? 0.675f : 0.0f));
+        CHECK(view.post.sharpen == (row.lit ? 0.5f : 0.0f));
+        CHECK(view.post.vignetteIntensity == (row.lit ? 0.4f : 0.0f));
+        CHECK(view.post.quantizationDither == row.lit);
+        CHECK(view.post.exposureMethod == (row.lit ? render::AutoExposureMethod::Histogram
+                                                   : render::AutoExposureMethod::Manual));
+        CHECK(view.post.applyPhysicalCameraExposure == row.lit);
+        render::ViewConstants constants;
+        render::FillViewConstants(view, view, 0, constants);
+        CHECK(constants.viewMode == static_cast<uint32>(row.mode));
+    }
+
+    desc.viewMode = static_cast<render::RenderViewMode>(render::LastRenderViewMode + 1);
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    CHECK(render::MakeRenderView(desc).Error() == ErrorCode::InvalidArgument);
+}
+
 // 시험 11(27.4–27.5절 RS4a): 후보 목록은 InstanceIndices와 나란하고 항목마다 (가시 행 번호 |
 // 간추리기 묶음 — depth·머티리얼 depth는 P1·P2, base·velocity는 F)이다. occlusion 허용의 CPU 몫은
 // 설정 켬 ∧ historyReset 아님 ∧ 직전 renderSize가 같음이다.

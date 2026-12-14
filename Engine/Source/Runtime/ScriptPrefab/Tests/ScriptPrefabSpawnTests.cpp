@@ -108,6 +108,27 @@ constexpr StringView Program = R"(class Maker : Actor {
 }
 )";
 
+// 하드 리터럴(29.32절 c4-D5): Start가 `/Game/P1`(Crate)을 리터럴로 만든다. 상주면 해석되어
+// 성공하고, 아니면 해석 실패가 `Error.SpawnFailed`다.
+constexpr StringView HardProgram = R"(class Maker : Actor {
+    var Want: Soft<PrefabAsset>? = null;
+    var Made: Actor? = null;
+    var Spawned: int = 0;
+    var Failed: int = 0;
+
+    on Start() {
+        let prefab: PrefabAsset = Asset("/Game/P1");
+        let result = World.Spawn(prefab, Transform(Location: vec3(100.0, 200.0, 0.0)));
+        if (result.Error == Error.SpawnFailed) {
+            Failed += 1;
+        } else if (let actor = result.Value) {
+            Made = actor;
+            Spawned += 1;
+        }
+    }
+}
+)";
+
 constexpr StringView WrongProgram = R"(class Maker : Actor {
     var Want: Soft<PrefabAsset>? = null;
     var Made: Actor? = null;
@@ -470,6 +491,58 @@ TEST(ScriptPrefab_HookFailureIsSpawnFailed) {
     CHECK(scene.prefabBridge->SpawnFailures() == 1);
     CHECK(logs.Contains("it returns Error.SpawnFailed"));
     CHECK(scene.session.Runtime()->Session().Faults().Size() == 0);
+}
+
+// 하드 리터럴 성공(29.32절 c4-D4·D5): 미리 상주시킨 prefab의 리터럴은 Spawn이 해석해 만든다. 값을
+// 놓고 회수하면 칸이 없어지고, 만든 Actor가 사는 동안 prefab은 상주한다.
+TEST(ScriptPrefab_HardLiteralSpawns) {
+    Logs logs;
+    AssetEnv env;
+    Scene scene(env);
+    REQUIRE(scene.Prepare(SchemaText, HardProgram));
+    REQUIRE(scene.Start());
+    LoadTicket ticket = scene.rig.Request(CratePrefab);
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(scene.rig.IsLoaded(CratePrefab));
+    auto maker = scene.world->SpawnActor(MakerType);
+    REQUIRE(maker);
+    REQUIRE(scene.RunUntil(maker.Value(), SpawnedId));
+    CHECK(scene.IntOf(maker.Value(), SpawnedId) == 1);
+    CHECK(scene.IntOf(maker.Value(), FailedId) == 0);
+    CHECK(scene.prefabBridge->SpawnFailures() == 0);
+    const ObjectHandle made = scene.RefOf(maker.Value(), MadeId);
+    REQUIRE(!made.IsNull());
+    const Transform root = scene.RootTransformOf(made);
+    CHECK(root.translation.x == SpawnX);
+    CHECK(root.translation.y == SpawnY);
+    CHECK(scene.session.Runtime()->Session().Faults().Size() == 0);
+
+    REQUIRE(scene.assetBridge->Collect());
+    CHECK(scene.assetBridge->AssetCount() == 0);
+    ticket = LoadTicket();
+    REQUIRE(scene.rig.Pump());
+    CHECK(scene.rig.IsLoaded(CratePrefab));
+}
+
+// 하드 리터럴 해석 실패(29.32절 c4-D5): 상주가 아닌 prefab은 해석 Error 로그와
+// `Error.SpawnFailed`이고 부른 쪽은 계속한다(fault 없음). Sparks가 로드를 시작하지 않는다.
+TEST(ScriptPrefab_UnresolvedHardLiteralFails) {
+    Logs logs;
+    AssetEnv env;
+    Scene scene(env);
+    REQUIRE(scene.Prepare(SchemaText, HardProgram));
+    REQUIRE(scene.Start());
+    auto maker = scene.world->SpawnActor(MakerType);
+    REQUIRE(maker);
+    REQUIRE(scene.RunUntil(maker.Value(), FailedId));
+    CHECK(scene.IntOf(maker.Value(), FailedId) == 1);
+    CHECK(scene.IntOf(maker.Value(), SpawnedId) == 0);
+    CHECK(scene.RefOf(maker.Value(), MadeId).IsNull());
+    CHECK(scene.prefabBridge->SpawnFailures() == 1);
+    CHECK(logs.Contains("could not be used: the asset is not resident"));
+    CHECK(logs.Contains("the hard prefab reference is not resident"));
+    CHECK(scene.session.Runtime()->Session().Faults().Size() == 0);
+    CHECK(!scene.rig.IsLoaded(CratePrefab));
 }
 
 // bridge 순서: 에셋 bridge 없이 붙인 prefab bridge의 install은 실패하고(World 초기화 실패) 사유를

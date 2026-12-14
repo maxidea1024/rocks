@@ -15,7 +15,8 @@ namespace rocks::editor {
 // 밖은 Project Settings다. 범주 기본은 Editor → General, Game → Game, 기본 branch → Engine,
 // 플러그인 branch → branch 이름이다. 표시 이름은 덮어쓰기 → 타입 DisplayName → 섹션 이름 낱말
 // 나누기 순이다. 설명은 덮어쓰기 → 타입 Help다. 형식 등록부에 없는 struct는 available이 거짓이고
-// Warning을 남긴다(STD138). 소유 스레드 전용이다.
+// Warning을 남긴다(STD138). 노출(Edit·DisplayOnly) 필드가 없는 struct는 절을 만들지 않는다(세부 1
+// 개정 20 — 사용자 상태만 담는 설정). 소유 스레드 전용이다.
 //
 // 사용 예:
 //   SettingsCatalog catalog(allocator);

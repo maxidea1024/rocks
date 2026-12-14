@@ -723,6 +723,15 @@ public:
     // 레지스터는 방문하지 않는다).
     Result<void> VisitRefValues(RefVisitor visit, void* context) const noexcept;
 
+    // 캡처한 초기값(CaptureInitialValues의 out — session 밖, host가 쥔다)이 쥔 Ref 값을 방문한다
+    // (Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.32절 c4-D6): Ref·Buf(버퍼 안 Ref 포함)와 초안
+    // 쓰기 값·버퍼다. 초안 쓰기 값은 bank를 모르므로 Ref로 본다(보수적 — 값을 더 오래 살릴 뿐이다).
+    // 0과 대기 handle은 VisitRefValues처럼 건너뛴다.
+    //   (void)VmSession::VisitInitialRefValues(record.initial, &PinAsset, &assets);
+    // 실패: visit이 null이면 InvalidArgument.
+    static Result<void> VisitInitialRefValues(const VmInitialValues& values, RefVisitor visit,
+                                              void* context) noexcept;
+
     // ---- hot reload(Docs/Design/SparksReload.ko.md — LC7) ----
 
     static constexpr uint32 MaxRevisions = 8; // 모듈별 살아 있는 revision(SL 12.4절)

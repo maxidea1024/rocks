@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 20(2026-12-14 — 노출 필드 없는 설정 struct는 절을 만들지 않음, 세부 1). 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
 
 ### 31.1 확인한 사실
 
@@ -107,6 +107,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 1. **목록(ST5g1).** `ConfigContext::GetSettingsTypes(Array<SettingsTypeInfo>&)`는 등록 순서로 `{TypeId, branch, section}`을 준다. 카탈로그는 이 목록에 덮어쓰기 표를 합쳐 트리를 만든다.
    - 같은 (컨테이너, 범주) 안 절 순서는 표시 글자 순서다(UE category tree 정렬과 같다).
    - 표시 이름이 없는 타입은 섹션 이름을 단어로 나눈다(`TracePresets` → "Trace Presets").
+   - 노출(Edit·DisplayOnly) 필드가 하나도 없는 설정 struct는 절을 만들지 않는다(개정 20). 사용자 상태만 담는 struct(예: 36장 `PlacementUserSettings`의 최근 배치 목록)는 config에 등록해 저장하지만 설정 화면에는 보일 것이 없다. UE도 RecentlyPlaced 같은 per-project 사용자 상태는 설정 화면에 두지 않는다. 형식 등록부에 없는 절(available 거짓)은 필드를 알 수 없으므로 그대로 둔다(Warning·안내 글 — STD138).
 2. **대리 객체.** 문서는 절을 고를 때 대리 객체를 만든다(늦게 만들기).
    - `FindSettings(type)` 값을 InstancedStruct에 복사해 넣는다. 이것은 Transaction 밖이다(문서 기준값).
    - 대리 객체는 문서가 닫힐 때 함께 버린다. 설정 패널이 모두 닫히면 문서도 닫는다.
@@ -223,7 +224,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
   - `ClearPath`(값 드러남·빈 섹션 지움·없는 경로 무동작·다른 층 무관·출처 스택 갱신).
   - `Json5Edit`: 바꾸기·넣기·빼기, 주석·후행 쉼표·따옴표 없는 키 보존, 중첩 경로, 없는 섹션 넣기, 결과 다시 읽기 실패 거부. C#과 함께 쓰는 대조 표는 두지 않는다(C++만 쓴다).
 - EditorTests:
-  - 카탈로그 트리(컨테이너 규칙·범주 기본·덮어쓰기).
+  - 카탈로그 트리(컨테이너 규칙·범주 기본·덮어쓰기), 노출 필드 없는 struct는 절이 없음(`SettingsCatalog_SkipsSectionsWithoutShownFields` — 개정 20).
   - 설정 문서: 필드 쓰기가 config 값·사용자 파일에 반영, undo가 되돌려 파일 반영, 끌기 중 쓰지 않음, 프로젝트 층 파일 주석 보존, 되돌리기가 층에서 지움, 가려진 쓰기 Warning, 바깥 변경이 편집 기록을 비움, 재시작 대기 알림, 프로젝트 없음 읽기 전용.
   - 개정 19: 프로젝트 층 Reset은 파일이 없어도 성공하고 파일을 만들지 않으며 주석 있는 섹션은 주석과 빈 객체를 남김(`SettingsSession_ProjectResetKeepsCommentsAndNeedsNoFile`), 다시 읽기 대기 중 버린 끌기 값이 다음 편집에 쓰이지 않음(`SettingsSession_DiscardedEditDoesNotLeak`), 자기 쓰기 Sync에 든 같은 섹션 바깥 변경을 다시 읽음(`SettingsSession_SelfWriteNoticesOutsideChange`), Json5Edit 빼기의 공백 원문·주석 있는 객체(`Json5Edit_RemoveMembers`).
   - Inspector: InstancedStruct FlattenStruct 행, 원본 hook 다름·되돌리기.
@@ -290,3 +291,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 17 | 2026-12-11 | 세부 15(ST5g4d self-test — 셸이 열지 않는 확장의 selfCheck를 열어 부르고 닫음, 설정 패널 selfCheck, 세션 `ExportConfigValue`) |
 | 18 | 2026-12-11 | ST5g4d 구현 기록: self-test 실행은 쓸 층이 없어(Sealed·프로젝트 전 시작) 설정 패널을 읽기 전용으로 확인하고 쓰기는 EditorTests에 맡김, 캡처 둘 직접 확인(절 머리·안내·꺼진 Reset·행 값), Physics Max Linear Velocity 기본값이 긴 소수로 보임(설정 기본값 표시 — 이 장 밖) |
 | 19 | 2026-12-12 | ST5g 교차 검증 반영: `Json5RemoveMember` 공백 원문은 빈 객체(파일 없는 프로젝트 Reset 실패 수정)·주석 있는 객체는 접지 않음, 다시 읽기 대기 중 버린 편집은 쓸 수 있는 대리 객체 모두 다시 읽기, 쓰기 비교 실패는 다시 읽기 + Fail 알림, 자기 쓰기 Sync에 든 같은 섹션 바깥 변경 감지, 재시작 알림 `SettingsRestartNotice`(모듈 수명), 기본 범주 글 Loc, `InspectorPreferences` 사용자 층 없음은 Info 한 번, STD132 다름 문구·세부 9 copy null·세부 14 c1 경로 단계 정정, 31.6절 주의, EditorTests 3 더함 |
+| 20 | 2026-12-14 | 세부 1: 노출 필드 없는 설정 struct는 절을 만들지 않음(36장 PA2b 리뷰 — `PlacementUserSettings`가 빈 절로 보였다), 시험 하나 |

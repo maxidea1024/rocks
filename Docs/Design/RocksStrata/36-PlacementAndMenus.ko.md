@@ -12,7 +12,7 @@
 - 새 폴더가 이름 편집 없이 만들어진다.
 - Outliner 우클릭이나 추가 단추로 Actor를 더할 길이 없다.
 
-상태: 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
+상태: 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
 
 ### 36.1 확인한 사실
 
@@ -43,7 +43,7 @@
 | STD183 | **새 폴더는 임시 항목.**<br>New Folder는 디스크를 건드리지 않는다. 화면 모델에 임시 폴더 항목(`<부모>/NewFolder` — 겹치면 22.3절 복제 이름 규칙 `NewFolder1`…)을 더한다.<br>두는 곳: 트리에서 연 메뉴면 트리에 둔다(부모 펼침·고름·이름 편집·보이게 굴림). 자산 보기 메뉴·Add 단추면 자산 보기에 둔다(카드 이름 편집). 부모가 지금 폴더가 아니면 자산 보기에 카드가 없으므로 트리에 둔다.<br>확정 규칙:<br>- Enter + 맞는 이름: 그 경로로 세션 `AddFolder`를 부른다(되돌리기 기록 없음 — UE와 같다). 만든 폴더를 고른다. 트리면 그 폴더로 간다.<br>- Enter + 잘못된 이름(빈 이름·겹침·금지 글자): 검사 글을 띄우고 편집을 이어 간다(UE와 같다).<br>- Esc: 버린다(UE와 같다).<br>- 초점 잃음: 버린다. 새 에셋 임시 항목(33.12절 5)과 같은 규칙이다. UE는 초점 잃음에 확정한다(36.6절 1) | 지금처럼 바로 만들고 이름 바꾸기 — 취소해도 `NewFolder`가 남고, 이름 바꾸기 기록이 하나 생긴다 | 확정(권장안) |
 | STD184 | **배치 목록 `PlacementCatalog`(LevelEditor 비공개).**<br>분류(UE 순서·표시 이름): Recent, Basic, Lights, Shapes, Visual Effects, Volumes, All. Favorites는 PA7a다.<br>각 분류는 UE 항목 순서대로 Rocks 타입 이름 표를 갖는다(예: Basic = `Actor`·`Character`·`Pawn`·`PointLight`·`PlayerStart`·`TriggerBox`·`TriggerSphere`). 열 때 세션 타입 등록부에서 찾는다. 없는 타입은 그 항목을 빼고, 처음 한 번 Info 로그를 남긴다(조용한 대체 금지). 항목이 없는 분류는 하위 메뉴를 두지 않는다(UE와 같다).<br>Volumes는 추상 기반 `Volume`(UE `AVolume` 대응)의 파생이다. `Volume`은 PA2가 World 모듈에 두고, `PhysicsVolume`·`NavMeshBoundsVolume`·`NavModifierVolume`을 그 아래로 옮긴다(타입 ID는 유지 — 부모만 바뀐다).<br>All은 Actor 파생 중 Abstract·Deprecated·`NotPlaceable`·`HiddenInPicker`가 아닌 모든 타입이다(표시 이름 순). UE는 HiddenInPicker를 거르지 않지만 Rocks는 거른다.<br>표시 이름은 타입 편집 메타데이터(DisplayName — 없으면 1.4절 규칙)이고, 아이콘은 클래스 아이콘(36.3절 4)이다.<br>Recent는 사용자 설정(`Settings(Branch="Editor", Section="Placement")`, UserConfig — 31.12절 12 `InspectorPreferences`와 같은 방식, Edit 아님)에 타입 이름 20개까지 둔다. 메뉴에는 5개를 보인다 | 고정 목록만 — 새 Actor 타입이 메뉴에 나오지 않는다. 이름 끝이 `Volume`인지로 판정 — 우회다. 모든 타입을 한 목록 — UE 분류와 다르다 | 확정(권장안) |
 | STD185 | **폴더 삭제.**<br>폴더 메뉴 Delete는 고른 폴더들 아래 에셋 전부를 22.5절 삭제 흐름(참조자 확인·Force·편집 버리기 한 번)으로 지운 뒤, 빈 논리 디렉터리를 지운다.<br>확인: 에셋이 있으면 먼저 "Delete folder '{Path}'?"(여럿이면 "Delete {Count} folders?" — YesNo, 제목 "Delete")를 묻고, 이어 22.5절 에셋 삭제 확인을 묻는다(UE와 같다 — 물음 둘). 빈 폴더는 묻지 않는다(UE와 같다).<br>폴더는 그 안 에셋이 모두 지워졌을 때만 지운다(UE와 같다). 일부만 지워졌으면 폴더를 남기고 Warning을 남긴다.<br>기록은 묶음 하나("Delete Folder")다. undo는 휴지통에서 에셋을 되살리고 디렉터리를 다시 만든다.<br>지운 폴더가 지금 폴더(또는 그 조상)면 남은 가장 가까운 조상으로 간다.<br>꺼짐: `/Engine`·마운트 뿌리·All.<br>백엔드는 PA1c0이 먼저 한다: 세션·색인 `RemoveFolder`, 단계 종류 `RemoveFolder`와 그 undo·redo 순서, 하위 빈 폴더 여럿, 패키지가 아닌 파일이 남은 디렉터리(지우지 않고 Warning), 중간 실패. 세부는 PA1c0 전에 22.5절 ST8a5a·33.12절에 적는다.<br>22장 STD48의 "폴더 삭제는 ST8a에 없다"를 이 결정이 바꾼다 | 폴더 삭제를 계속 미룸 — UE Bulk Operations의 주 항목이 빠진다 | 확정(권장안) |
-| STD186 | **배치 동작 `PlaceActor(type)`.**<br>조건: 열린 레벨이 있어야 한다(없으면 메뉴 항목 꺼짐 — 툴팁 "Open a level to place actors."). Tryout 실행 중에는 꺼짐이다(툴팁 "Stop the tryout to place actors." — 36.6절 5).<br>위치: viewport가 없는 동안 World 원점(0,0,0)·회전 0이다. ST9b 뒤에는 UE처럼 viewport 앞이다(36.6절 3).<br>흐름: `BeginTransaction("Place Actor")` 안에서 `SpawnActor(type, select = true)`를 부르고, 이어서 label을 쓴다. undo는 하나다.<br>label: UE `SetActorLabelUnique`와 같은 규칙이다. 타입 이름을 쓰고, World 전체에서 겹치면 끝 숫자를 올린다(없으면 2부터, 있으면 그 숫자부터).<br>`Actor`(Empty Actor)는 루트 `SceneComponent`를 하나 붙여 만든다(UE EmptyActor 팩토리와 같다 — 루트가 없으면 원점에 놓을 수 없고 Attach도 거부된다, 24장 4).<br>끝나면 Recent 맨 앞에 넣고(같은 타입은 앞으로 옮긴다), Outliner가 새 Actor를 보이게 굴린다. 이름 편집은 열지 않는다(UE와 같다) | 각 진입점이 따로 Spawn — 이름 규칙·기록이 갈린다 | 확정(권장안) |
+| STD186 | **배치 동작 `PlaceActor(type)`.**<br>조건: 열린 레벨이 있어야 한다(없으면 메뉴 항목 꺼짐 — 툴팁 "Open a level to place actors."). Tryout 실행 중에는 꺼짐이다(툴팁 "Stop the tryout to place actors." — 36.6절 5).<br>위치: viewport가 없는 동안 World 원점(0,0,0)·회전 0이다. ST9b 뒤에는 UE처럼 viewport 앞이다(36.6절 3).<br>흐름: `BeginTransaction("Create Actor")`(UE `SPlacementModeTools.cpp` 603행) 안에서 `SpawnActor(type, select = true)`를 부르고, 이어서 label을 쓴다. undo는 하나다.<br>label: UE `SetActorLabelUnique`와 같은 규칙이다. 타입 이름을 쓰고, World 전체에서 겹치면 끝 숫자를 올린다(없으면 2부터, 있으면 그 숫자 다음부터).<br>`Actor`(Empty Actor)는 루트 `SceneComponent`를 하나 붙여 만든다(UE EmptyActor 팩토리와 같다 — 루트가 없으면 원점에 놓을 수 없고 Attach도 거부된다, 24장 4).<br>끝나면 Recent 맨 앞에 넣고(같은 타입은 앞으로 옮긴다), Outliner가 새 Actor를 보이게 굴린다. 이름 편집은 열지 않는다(UE와 같다) | 각 진입점이 따로 Spawn — 이름 규칙·기록이 갈린다 | 확정(권장안) |
 | STD187 | **진입점 셋.**<br>(1) 주 툴바 Add 콤보. 자리는 Browse Level 뒤 묶음 `Content`다(Rocks에는 EditorModes 툴바가 아직 없다). 메뉴 `Shell.MainToolBar.AddQuickMenu`의 순서는 다음과 같다.<br>- Get Content: Import Content — 경로 고르기 대화상자(UE "Choose a location to import the content into" — `/Game` 폴더 트리) 뒤 그 폴더로 임포트 대화상자를 연다.<br>- Place Actors: Basic을 포함한 모든 분류를 하위 메뉴로 둔다.<br>- Place Actors Panel.<br>- Recent: 5개, 없으면 묶음이 보이지 않는다.<br>(2) Outliner 문맥 메뉴의 Place Actor 하위 메뉴. 빈 자리와 Actor 위 모두에 있고, 분류별 하위 메뉴다.<br>(3) Place Actors 패널(PA5): 분류 탭·검색·목록. 항목을 누르면 배치한다. viewport로 끌어 놓기는 ST9b 뒤다.<br>메뉴 항목은 모두 같은 `PlacementCatalog`의 분류 항목이다 | Outliner 위 줄에 단추 — UE Outliner에는 배치 단추가 없다(주 툴바가 맡는다) | 확정(권장안) |
 | STD188 | **Outliner 메뉴와 주 메뉴 Select.**<br>메뉴는 하나다(`LevelEditor.Outliner.ContextMenu`). 동적 묶음이 선택에 따라 채운다.<br>Actor 위 묶음 순서:<br>- `ActorAsset`("Asset Options"): Browse to Asset(Ctrl+B — Actor가 참조하는 에셋을 Asset Browser에서 고름), Edit {Asset}(그 에셋을 종류 등록부 `AssetKindRegistry`로 연다). 참조가 없으면 항목이 없다.<br>- `ActorEdit`: Rename·Delete — 지금 있다.<br>- `ActorOptions`("Actor Options"): Select Immediate Children(붙은 자식이 있을 때만), Attach To 하위 메뉴(판정은 `CheckAttach` 글), Detach(부모가 있을 때).<br>- `PlaceActors`: Place Actor 하위 메뉴.<br>- `History`: Undo·Redo — 지금 있다.<br>빈 자리 묶음: `PlaceActors`, `History`. UE 빈 자리 메뉴의 Edit 하위 메뉴(Cut·Copy·Paste)는 PA6, Create Folder는 PA7c에서 더한다.<br>주 메뉴 `Select`(UE `LevelEditor.MainMenu.Select` — LevelEditor 모듈이 셸 주 메뉴에 더한다): Select All(Generic `GenericSelectAllCommand`, Ctrl+A), Select None, Invert Selection, Hierarchy 하위 메뉴(Immediate Children·All Descendants), Select All of Same Class | UE 메뉴 전체를 한 번에 — Visibility·Transform·Pivot·Snapping은 viewport(ST9b·c)가 있어야 뜻이 있다. 선택 명령을 Actor 메뉴에 — UE 구조와 다르다 | 확정(권장안) |
 
@@ -73,9 +73,9 @@
    - 셸 주 툴바(`ShellToolBar`)의 묶음 `Content`에 콤보 항목 `AddContent`를 둔다. 아이콘은 `Editor/Icons/Toolbar/AddContent.svg`(정육면체와 +)이고, 글은 "Add", 툴팁은 "Quickly add to the project."다.
    - 메뉴 `Shell.MainToolBar.AddQuickMenu`는 셸이 등록한다(묶음 `GetContent`의 Import Content).
    - LevelEditor 모듈이 묶음 `PlaceActors`·`PlacementPanel`·`Recent`를 동적 묶음으로 더한다(25장 STD82와 같은 모듈 소유 방식 — 모듈이 내려가면 빠진다).
-   - 경로 고르기 대화상자는 Asset Browser 모듈이 셸 서비스로 내준다(`/Game` 폴더 트리 + OK·Cancel — 창 크기는 UE `SContentBrowserPathPicker` 대응).
+   - 경로 고르기 대화상자는 38장 SL2의 `ShellAssetPathDialog`(폴더 모드 — Asset Browser 모듈이 셸 서비스로 내준다, STD208)다. PA3은 SL1–SL3 뒤다(배치는 열린 레벨이 있어야 한다).
 6. **Recent 저장(PA2).**
-   - 사용자 설정 `Settings(Branch="Editor", Section="Placement")` 키 `RecentlyPlaced` = 타입 이름 목록이다.
+   - 사용자 설정 `Settings(Branch="Editor", Section="Placement")` 필드 `recentlyPlaced` = 타입 이름 목록이다(UE 키 `RecentlyPlaced` — 필드 이름은 Rocks 규칙).
    - 등록부에 없는 이름은 읽을 때 빼고 Info 로그를 남긴다.
 7. **주 메뉴 Select(PA4).**
    - Select All: 열린 레벨의 Actor 전부(Outliner 검색과 상관없음 — UE와 같다).
@@ -152,11 +152,13 @@
 15. **배치 동작·Recent 모양(PA2b — STD186·36.3절 6).**
     - `OutlinerActions::PlaceActor(target, revision, type, typeName, tryoutRunning)`: 결과의 `created`가 새 Actor다.
       - 거부: 대상이 유효하지 않으면(열린 레벨 없음) Rejected·UnknownDocument, `tryoutRunning`이면 Rejected·NotPermitted다. Tryout 상태는 부르는 쪽이 준다(PA3 메뉴가 셸 Tryout 상태를 본다 — LevelEditor에는 Tryout 길이 없다).
-      - 흐름: 범위 "Place Actor"(`BeginTransaction`) 안에서 `SpawnActor(type, select = true)`, type이 `Actor`이면 `AddComponent(SceneComponent)`(루트 없는 Actor의 첫 SceneComponent는 루트가 된다 — `AddComponentRecorded`), 이어 label `SetProperty`, 그리고 `EndTransaction`이다. 중간 실패는 범위를 취소한다. undo는 하나다.
-      - label은 `MakeUniqueLabel(world, typeName, ignore, out)`이다(UE `FActorLabelUtilities::SetActorLabelUnique`·`SplitActorLabel` — `EditorEngine.cpp` 6558–6614행). 겹치지 않으면 그대로다. 겹치면 끝 숫자를 나눠(없으면 1) 하나씩 올리며 처음 비는 이름이다. 비교는 World 전체 Actor label(새 Actor 제외)과 ASCII 대소문자 무시다(UE `FString` 비교와 같다).
-    - `PlacementRecent`(비공개): 이름 목록(상한 `PlacementRecentMax` = 20). `Push(name)`는 맨 앞에 넣고, 같은 이름(대소문자 무시)은 앞으로 옮기고, 넘치면 끝을 버린다. 메뉴는 앞 `PlacementRecentVisible` = 5개를 보인다(PA3).
+      - 흐름: 범위 "Create Actor"(`BeginTransaction` — UE 배치 패널 항목 클릭과 같다) 안에서 `SpawnActor(type, select = true)`, type이 `Actor`이면 `AddComponent(SceneComponent)`(루트 없는 Actor의 첫 SceneComponent는 루트가 된다 — `AddComponentRecorded`), 이어 label `SetProperty`, 그리고 `EndTransaction`이다. 중간 실패는 범위를 취소한다. undo는 하나다.
+      - label은 `MakeUniqueLabel(world, typeName, ignore, out)`이다(Spawn 전에 정한다 — 새 Actor는 아직 없으므로 ignore는 빈 handle, 파괴 대기 Actor는 비교에서 뺀다. label이 빈 Actor는 Outliner가 보이는 이름과 같이 타입 도구 이름으로 비교한다 — UE `GetActorLabel(true)`가 빈 label을 클래스 기본 label로 채우는 것과 같다. base는 out을 가리키면 안 된다)(UE `FActorLabelUtilities::SetActorLabelUnique`·`SplitActorLabel` — `EditorEngine.cpp` 6558–6614행). 겹치지 않으면 그대로다. 겹치면 끝 숫자를 나눠(없으면 1) 하나씩 올리며 처음 비는 이름이다. 비교는 World 전체 Actor label(새 Actor 제외)과 ASCII 대소문자 무시다(UE `FString` 비교와 같다). 끝 숫자는 `LabelMaxIndexDigits` = 9자리까지 읽는다(36.6절 13). 빈 이름·상한(`Actor::MaxLabelBytes`)을 넘는 결과는 InvalidArgument다.
+      - 비용: Actor를 한 번 훑는다(O(n) — 1M Actor 레벨에서도 배치 한 번이 멈추지 않아야 한다). 훑는 동안 label은 Actor를 빌린 안에서만 본다(StringView를 밖으로 들고 나오지 않는다). 모으는 것은 base와 같은 label이 있는지와, `<앞부분><숫자>` 꼴(앞부분 대소문자 무시, 숫자는 앞 0 없음)인 label의 숫자 가운데 시작 숫자보다 큰 것이다. 그 숫자들로 시작 숫자 다음의 처음 비는 숫자를 고른다(UE가 하나씩 올리며 처음 비는 것을 찾는 결과와 같다).
+      - Spawn 뒤 label 필드 경로를 찾지 못하면 계약 위반이라 Error를 남기고 범위를 취소한다(Rejected·UnknownField).
+    - `PlacementRecent`(비공개): 이름 목록(상한 `PlacementRecentMax` = 20). `Push(name)`는 맨 앞에 넣고, 같은 이름(대소문자 무시)이 있으면 그 항목을 `name` 철자로 바꿔 앞으로 옮기고(UE `AddToRecentlyPlaced`는 같은 항목을 지우고 새 항목을 앞에 넣는다), 넘치면 끝을 버린다. 할당 실패면 목록은 그대로다. 메뉴는 앞 `PlacementRecentVisible` = 5개를 보인다(PA3). `Assign`(설정에서 읽기)이 빈 이름·겹치는 이름·상한 뒤 이름을 빼면 뺀 수로 Info 한 번을 남긴다(36.3절 6 — 손으로 고친 사용자 파일이 조용히 줄지 않게).
     - 설정 `PlacementUserSettings`(LevelEditor 공개 `LevelEditor/PlacementUserSettings.h`, `Settings(Branch="Editor", Section="Placement")`, 필드 `recentlyPlaced` — `Array<String>`, UserConfig, Edit 아님): LevelEditor 모듈이 `RegisterSettings`로 등록한다.
-    - `PlacementPreferences`(비공개 — `InspectorPreferences`와 같은 꼴): Attach·Release·`Values`, `SetRecent(names)`는 사용자 층 입력 `{"Placement":{"recentlyPlaced":[...]}}`(JsonWriter로 쓴다)을 넣고 Sync한 뒤 사용자 파일을 저장한다. 사용자 층 폴더가 없으면(Unsupported) 메모리 값만 두고 Info 한 번이다.
+    - `PlacementPreferences`(비공개 — `InspectorPreferences`와 같은 꼴): Attach·Release·`Values`, `SetRecent(names)`는 사용자 층 입력 `{"Placement":{"recentlyPlaced":[...]}}`(JsonWriter로 쓴다)을 전용 태그 `"placement"`로 `ReplaceLayerText`해(앞 입력을 빼고 새 입력 하나 — 배치마다 입력이 쌓이지 않는다. Inspector 토글과 달리 배치는 자주 일어난다) Sync한 뒤 사용자 파일을 저장한다(저장은 사용자 층을 합친 값을 쓰므로 태그와 무관하다). 사용자 층 폴더가 없으면(Unsupported) 메모리 값만 두고 Info 한 번이다. 마지막 Release는 config 값을 자기 값으로 복사한다. 할당 실패면 자기 값은 비고 Warning이다.
 
 ### 36.4 시험
 
@@ -171,8 +173,9 @@
   - `ShellFolderSaving_SavesUnderFolders`: 깨끗하면 꺼짐·참, 폴더 아래 둘만 저장(이름 앞부분만 같은 형제·폴더 자신과 같은 경로는 남음, 대소문자 무시), 레벨은 그 아래일 때만 콜백, 에셋 편집 없이 레벨만, 레벨 저장 실패·콜백 없음은 거짓, 에셋이 레벨보다 먼저, 읽기 전용 레벨은 대상이 아님. 에셋 저장 실패(첫 실패에서 멈춤·그 id)는 `ShellSaveContent_CollectsAndSavesSelected`가 본다.
 - **EditorTests — 배치(PA2):**
   - `PlacementCatalog_*`(PA2a): 분류 항목 순서, 없는 타입 빠짐과 Info(한 번), 빈 분류(Shapes), Volumes 판정(`Volume` 파생 — PhysicsVolume·NavMeshBoundsVolume·NavModifierVolume), All에서 Abstract·Deprecated·NotPlaceable·HiddenInPicker 빠짐과 순서, Recent 이름 순서와 모르는 이름 빠짐, 아이콘 부모 사슬(아이콘 없는 파생은 부모 아이콘). SVG 파일이 실제로 그려지는지는 PA3 snapshot이 본다(EditorTests는 엔진 콘텐츠 폴더를 모른다). World 밖 타입(Gameplay·Navigation)은 시험 의존으로 등록한다.
-  - `OutlinerActions_PlaceActor`(PA2b): label 규칙(`PointLight`·`PointLight2`, `Light5` → `Light6`, 대소문자 무시), Empty Actor 루트, 고름, undo 하나, 레벨 없으면 거부, Tryout 중 거부.
-  - `PlacementRecent_*`·`PlacementPreferences_*`(PA2b): 20개 자르기·중복 제거(앞으로)·설정 왕복(사용자 파일)·붙지 않은 값.
+  - `OutlinerActions_MakeUniqueLabel`(PA2b): `PointLight`·`PointLight2`, `Light5` → `Light6`, 다음 번호도 겹치면 더 올림, 대소문자 무시, ignore, 파괴 대기 제외, 빈 label Actor는 타입 이름으로 겹침, 앞 0 숫자는 다른 이름, 9자리 넘는 끝 숫자, 빈 이름·상한.
+  - `OutlinerActions_PlaceActor*`(PA2b): 범위 제목·고름·Empty Actor 루트·undo 하나, Tryout·빈 이름·낡은 revision·레벨 없음 거부, 중간 실패(Actor가 아닌 타입)면 범위를 취소하고 기록이 늘지 않으며 다음 배치가 된다.
+  - `PlacementRecent_*`·`PlacementPreferences_*`(PA2b): 20개 자르기·중복 제거(앞으로, 새 철자)·Assign 빼기, 설정 왕복(저장한 사용자 파일을 새 문맥이 읽어 되살림)·여러 번 쓰기·사용자 층 없음(Info, 메모리 값)·붙지 않은 값.
 - **EditorTests — 선택·붙이기(PA4):**
   - `OutlinerActions_SelectRelatives`: 자식, 자손, 같은 타입, 반전.
   - Attach To 목록(자기·자손 제외), Detach 보임 조건, Browse to Asset 대상.
@@ -229,11 +232,14 @@
 10. **저장하지 않은 새 에셋이 든 폴더는 남긴다.** UE `GetAssetsInPaths`는 메모리에만 있는 새 에셋도 지운다. Rocks는 폴더를 남기고 Warning이다(색인에 없는 열린 패키지는 휴지통 단계가 없어 되돌릴 수 없다).
 11. **폴더 Save All은 첫 실패에서 멈춘다.** UE `BulkSaveItems`(`PromptForCheckoutAndSave`)는 전부 저장해 보고 실패한 것을 모아 보인다. Rocks는 Save Content 물음과 같은 저장 길(`ShellSaveContent::SaveSelected` — 첫 실패의 id와 진단을 대화상자로)을 쓴다. 여러 실패를 모아 보이는 일은 Save Content 물음과 함께 바꾼다.
 12. **`Volume`은 `Actor`를 바로 상속한다.** UE `AVolume`은 `ABrush`(BSP brush 모양) 파생이다. Rocks에는 brush가 없어 볼륨 모양은 각 볼륨의 선언 Component(예: `PhysicsVolume`의 BoxComponent)가 맡는다.
+13. **label 끝 숫자는 9자리까지 읽는다.** UE `SplitActorLabel`은 끝 숫자 전체를 `FCString::Atoi`로 읽어 int32를 넘으면 값이 정해지지 않는다. Rocks는 9자리를 넘는 끝 숫자를 숫자가 없는 것으로 보고 뒤에 2부터 붙인다(결정적).
 
 ### 36.7 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 7 | 2026-12-14 | PA2b 리뷰 반영: label이 빈 Actor는 타입 도구 이름으로 비교(UE `GetActorLabel(true)`), label 비교를 한 번 훑기로(O(n), StringView를 빌림 밖으로 내지 않음), label 경로 없음 Error, Recent `Assign`이 뺀 이름 Info, `SetRecent`는 전용 태그 `ReplaceLayerText`(입력이 쌓이지 않음), Release 실패면 빈 값·Warning, 36.4절 시험 이름·보강. 설정 화면이 노출 필드 없는 struct(`PlacementUserSettings`)를 절로 만들지 않음(31장 세부 1) |
+| 6 | 2026-12-14 | PA2b 구현 맞춤: 배치 범위 제목을 UE와 같은 "Create Actor"로 바로잡음, label을 Spawn 전에 정함(파괴 대기 제외), 끝 숫자 9자리·빈 이름·상한 오류, 36.6절 13 |
 | 5 | 2026-12-14 | 36.3절 14·15(PA2 모양: `Volume`·`PlacementCatalog` 표·고를 수 있는 타입·아이콘 사슬, `PlaceActor`·label·Recent·설정), 36.3절 4 아이콘 규칙을 기존 아이콘에 맞춤, PA2를 PA2a·PA2b로 나눔, 36.4절 시험, 36.6절 12 |
 | 4 | 2026-12-14 | PA1c2 리뷰 반영: 읽기 전용 레벨 제외, 에셋 실패면 레벨 저장 안 함, 레벨 경로 없음 NotFound, 동작 중·목록 실패면 꺼짐, `/Engine`에는 Save All·Delete 없음(UE `bCanBeModified`), 36.4절 Save All 시험·self-check, 36.6절 11. 36.3절 13에 PA1c2 모양(추상 `ShellContentSaving`·`ShellFolderSaving`, 순서, 목록 실패, 메뉴). PA1c를 PA1c1(Delete)·PA1c2(Save All)로 나눔. 폴더 기록 없음 NotFound, self-check 트리 Delete·캡처 둘, 36.6절 9·10. 36.3절 12와 STD185 확인 문구를 UE `AssetViewUtils::DeleteFolders`에 맞춤: 제목 "Delete", 하나면 전체 경로, 지어낸 본문 문구 뺌, 이어 에셋 삭제 확인(물음 둘). 에셋 실패는 삭제 흐름 실패 처리. 폴더 단계 Warning 문구를 원인마다 나눔 |
 | 3 | 2026-12-14 | 36.3절 11–13: 폴더 지우기 백엔드(`AssetIndex::RemoveFolder`·세션 `RemoveFolder`·단계 종류 `RemoveFolder`, 폴더마다 단계 하나), 폴더 삭제 흐름(조상만·확인·모두 지웠을 때만 폴더·패키지 아닌 파일이면 남김), 폴더 Save All 셸 서비스 `ShellContentSaving`. 36.6절 8 |

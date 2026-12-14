@@ -124,7 +124,14 @@ sparks::VmFaultKind ScriptPrefabBridge::CallSpawn(void* context, uint64,
     const Transform at = TransformOfSlots(call.Scalars());
     ++bridge.spawnCalls_;
     const AssetLease* lease = bridge.assets_->LeaseOf(prefab);
+    const Guid asset = bridge.assets_->AssetOf(prefab).value;
     if (lease == nullptr) {
+        // 칸은 있는데 lease가 없으면 하드 리터럴의 해석 실패다(25장 29.32절 c4-D5 — 원인은 에셋
+        // bridge의 Error 로그).
+        if (asset != Guid{}) {
+            return bridge.Fail(call, asset, "the hard prefab reference is not resident");
+        }
+
         Log::Error(LogScriptPrefab,
                    "Sparks '{Function}' received a prefab value the script asset bridge does not "
                    "hold; the call faults",
@@ -132,7 +139,6 @@ sparks::VmFaultKind ScriptPrefabBridge::CallSpawn(void* context, uint64,
         return sparks::VmFaultKind::ContractViolation;
     }
 
-    const Guid asset = bridge.assets_->AssetOf(prefab).value;
     World* world = bridge.session_->BoundWorld();
     PrefabSubsystem* subsystem =
         world != nullptr ? world->GetSubsystem<PrefabSubsystem>() : nullptr;

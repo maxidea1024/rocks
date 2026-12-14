@@ -1973,6 +1973,17 @@ internal static partial class CppEmitter
                 }
             }
 
+            // enum 거름 목록(EditorMetadata 2.11절)은 열거자 값의 정적 배열이다(지정자에 쓴 순서).
+            foreach ((string prefix, IReadOnlyList<string> names) in new[] { ("rocksFieldAllowedValues", field.Spec.Editor.AllowedValues),
+                ("rocksFieldExcludedValues", field.Spec.Editor.ExcludedValues) })
+            {
+                if (names.Count != 0)
+                {
+                    IReadOnlyList<long> values = SchemaValidator.EditorEnumFilterValues(names, schema.Find(field.Reference!));
+                    lists += $"static const int64 {prefix}{fieldIndex}[] = {{{string.Join(", ", values.Select(Int64Literal))}}};\n";
+                }
+            }
+
             // 편집 조건 후위 표도 블록 앞의 정적 배열이다(Docs/Design/EditorMetadata 3.3절). 식은 필드를 선언한 타입 기준으로 다시 컴파일한다
             // (상속 필드는 descriptor 원문 — 3.6절).
             foreach ((string prefix, string key, string text) in new[] { ("rocksFieldEnableIf", "EnableIf", field.Spec.Editor.EnableIf),
@@ -2051,9 +2062,23 @@ internal static partial class CppEmitter
             fieldOrder = $"Span<const Guid>(rocksTypeFieldOrder, {order.Length})";
         }
 
+        // 필드 숨김·여러 줄(EditorMetadata 2.12절)은 병합한 필드 ID 목록이다.
+        string Ids(string name, IReadOnlyList<string> ids)
+        {
+            if (ids.Count == 0)
+            {
+                return "{}";
+            }
+
+            body($"static const Guid {name}[] = {{{string.Join(", ", ids.Select(GuidValue))}}};");
+            return $"Span<const Guid>({name}, {ids.Count})";
+        }
+
+        string hiddenFields = Ids("rocksTypeHiddenFields", editor.HiddenFieldIds);
+        string multiLineFields = Ids("rocksTypeMultiLineFields", editor.MultiLineFieldIds);
         body($"static const TypeEditorMeta rocksTypeEditor{{{View(editor.DisplayName)}, {View(editor.Category)}, {View(editor.Help)}, " +
             $"{List(editor.HideCategories)}, {List(editor.ShowCategories)}, {List(editor.AutoExpandCategories)}, {List(editor.AutoCollapseCategories)}, " +
-            $"{List(editor.PrioritizeCategories)}, {flags}u, {fieldOrder}}};");
+            $"{List(editor.PrioritizeCategories)}, {flags}u, {fieldOrder}, {hiddenFields}, {multiLineFields}}};");
         body("#endif");
         return "ROCKS_EDITOR_META(&rocksTypeEditor)";
     }
@@ -2121,11 +2146,16 @@ internal static partial class CppEmitter
         string allowed = editor.AllowedTypes.Count == 0 ? "{}" : $"Span<const Guid>(rocksFieldAllowed{fieldIndex}, {editor.AllowedTypes.Count})";
         string excluded = editor.ExcludedTypes.Count == 0 ? "{}" : $"Span<const Guid>(rocksFieldExcluded{fieldIndex}, {editor.ExcludedTypes.Count})";
         string mustImplement = editor.MustImplement.Length == 0 ? "Guid{}" : GuidValue(schema.Find(editor.MustImplement).Id);
+        string allowedValues = editor.AllowedValues.Count == 0 ? "{}" : $"Span<const int64>(rocksFieldAllowedValues{fieldIndex}, {editor.AllowedValues.Count})";
+        string excludedValues = editor.ExcludedValues.Count == 0 ? "{}" : $"Span<const int64>(rocksFieldExcludedValues{fieldIndex}, {editor.ExcludedValues.Count})";
         return $"{{EditExposure::{exposure}, EditScope::{scope}, {flags}u, {View(field.Spec.Category)}, {View(editor.Help)}, " +
             $"{Number(editor.Min)}, {Number(editor.Max)}, {Number(editor.SliderMin)}, {Number(editor.SliderMax)}, {Number(editor.Step)}, {exponent}, " +
             $"DisplayUnit::{units}, {Program("rocksFieldEnableIf", "EnableIf", editor.EnableIf)}, {Program("rocksFieldShowIf", "ShowIf", editor.ShowIf)}, {options}, {allowed}, {excluded}, {mustImplement}, {after}, {View(editor.ElementTitle)}, " +
-            $"{View(field.Spec.AssetBundles)}}}";
+            $"{View(field.Spec.AssetBundles)}, {allowedValues}, {excludedValues}}}";
     }
+
+    // int64 C++ 리터럴이다(최솟값은 -9223372036854775808ll이 단항 음수라 MSVC C4146이 되므로 NumericLimits로 쓴다).
+    private static string Int64Literal(long value) => value == long.MinValue ? "NumericLimits<int64>::Min()" : $"{value}ll";
 
     // field의 편집 조건을 필드를 선언한 타입(없으면 type) 기준으로 컴파일한다(검증이 이미 통과시킨 식 — 같은 입력이면 같은 표).
     private static CompiledEditCondition CompileCondition(SchemaModel schema, ClassModel type, FieldModel field, string key, string text) =>

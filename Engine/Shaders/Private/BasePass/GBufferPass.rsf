@@ -11,6 +11,7 @@
 #define RENDER_PATH_DEFERRED 1
 #define RENDER_PATH_FORWARD_PLUS 0
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Common/ViewMode.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
@@ -51,7 +52,9 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
     // alpha는 0이다(Forward+와 같다 — SSS 분리용 확산 세기는 SSS 모델이 생길 때).
-    sceneColor = float4(surface.emissive * preExposure, 0.0);
+    // Unlit 보기 모드(42.5a절 RN6a)는 조명 pass가 없어 장면 색에 확산 + 0.45·F0를 더한다.
+    const float3 unlitColor = ViewModeUnlit() ? ViewModeUnlitColor(MakeShadingParameters(surface)) : float3(0.0, 0.0, 0.0);
+    sceneColor = float4((surface.emissive + unlitColor) * preExposure, 0.0);
     // 법선은 양면 부호를 적용한 픽셀 노멀이다(UE GBuffer.WorldNormal = MaterialParameters.WorldNormal —
     // Forward+ 조명과 같은 법선).
     GBufferData data;

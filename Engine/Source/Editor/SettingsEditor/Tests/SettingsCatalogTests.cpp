@@ -2,10 +2,18 @@
 
 #include "../Private/SettingsCatalog.h"
 
+#include <EditorBackend/Documents/EditorStartupSettings.generated.h>
+#include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
+#include <EditorBackend/EditorBackend.module.generated.h>
+#include <LevelAssets/LevelAssetsModule.h>
+#include <LevelAssets/MapsSettings.generated.h>
+#include <Object/TypeLease.h>
+
 // 설정 화면 절 목록 시험이다(Docs/Design/RocksStrata 31장 STD128·31.4 세부 1·31.5): 컨테이너
 // 규칙(branch Editor → Editor Preferences), 범주 기본(Editor → General, Game → Game, 기본 branch →
 // Engine, 플러그인 branch → 그 이름), 표시 이름(DisplayName → 섹션 낱말 나누기)·설명(Help), 순서
-// (컨테이너 → 범주 → 표시 이름), 덮어쓰기 등록부, 형식 등록부에 없는 struct.
+// (컨테이너 → 범주 → 표시 이름), 덮어쓰기 등록부, 형식 등록부에 없는 struct, 노출 필드 없는
+// struct는 절이 없음(개정 20), 시작 레벨 설정 셋의 자리(38장 STD205).
 namespace settings_catalog_tests_file {
 
 using namespace rocks;
@@ -62,6 +70,21 @@ TEST(SettingsCatalog_ContainersCategoriesAndOrder) {
 
     CHECK(catalog.Find(GeneratedType<world_fixture::SettingsProbeRules>::Id()) == &sections[rules]);
     CHECK(catalog.Find(TypeId{}) == nullptr);
+}
+
+TEST(SettingsCatalog_SkipsSectionsWithoutShownFields) {
+    SettingsFixture fixture;
+    SettingsSections overrides(fixture.allocator);
+    SettingsCatalog catalog(fixture.allocator);
+    REQUIRE(catalog.Build(*fixture.config, fixture.types, overrides));
+    // 등록은 되어 있다(config가 값을 저장한다) — 설정 화면에만 절이 없다.
+    CHECK(fixture.config->FindSettings(GeneratedType<world_fixture::SettingsProbeHidden>::Id()) !=
+          nullptr);
+    CHECK(IndexOf(catalog.Sections(), GeneratedType<world_fixture::SettingsProbeHidden>::Id()) ==
+          IndexNone);
+    CHECK(catalog.Find(GeneratedType<world_fixture::SettingsProbeHidden>::Id()) == nullptr);
+    CHECK(IndexOf(catalog.Sections(), GeneratedType<world_fixture::SettingsProbeEditor>::Id()) !=
+          IndexNone);
 }
 
 TEST(SettingsCatalog_DefaultCategoryFollowsBranch) {
@@ -137,6 +160,65 @@ TEST(SettingsCatalog_MissingTypeIsUnavailable) {
     CHECK(probe->description.IsEmpty());
     CHECK(probe->category.View() == "General");
     CHECK(empty.Shutdown());
+}
+
+// 시작 레벨 설정 셋의 자리다(38장 STD205·세부 3): Loading & Saving은 Editor Preferences이고
+// Startup 범주에 Load Level at Startup이 있다. Maps & Modes는 Project Settings › Engine이다. 마지막
+// 레벨 기록(EditorStartupSettings)은 보이는 필드가 없어 절이 없다.
+TEST(SettingsCatalog_StartupLevelSections) {
+    SettingsFixture fixture;
+    ModuleRegistration startupRegistration(fixture.types, fixture.allocator);
+    REQUIRE(generated::EditorBackend::RegisterModuleTypes(startupRegistration));
+    REQUIRE(RegisterLevelAssetsTypes(startupRegistration));
+    REQUIRE(fixture.config->RegisterSettings<LoadingSavingSettings>());
+    REQUIRE(fixture.config->RegisterSettings<EditorStartupSettings>());
+    REQUIRE(fixture.config->RegisterSettings<MapsSettings>());
+    REQUIRE(fixture.config->Sync());
+    {
+        SettingsSections overrides(fixture.allocator);
+        SettingsCatalog catalog(fixture.allocator);
+        REQUIRE(catalog.Build(*fixture.config, fixture.types, overrides));
+
+        const SettingsCatalogSection* loading =
+            catalog.Find(GeneratedType<LoadingSavingSettings>::Id());
+        REQUIRE(loading != nullptr);
+        CHECK(loading->container == SettingsContainer::EditorPreferences);
+        CHECK(loading->displayName.View() == "Loading & Saving");
+        CHECK(loading->branch == "Editor" && loading->section == "LoadingSaving");
+
+        const SettingsCatalogSection* maps = catalog.Find(GeneratedType<MapsSettings>::Id());
+        REQUIRE(maps != nullptr);
+        CHECK(maps->container == SettingsContainer::ProjectSettings);
+        CHECK(maps->category.View() == "Engine");
+        CHECK(maps->displayName.View() == "Maps & Modes");
+        CHECK(maps->branch == "Engine" && maps->section == "Maps");
+
+        CHECK(catalog.Find(GeneratedType<EditorStartupSettings>::Id()) == nullptr);
+        CHECK(fixture.config->FindSettings(GeneratedType<EditorStartupSettings>::Id()) != nullptr);
+
+        // Load Level at Startup은 Startup 범주의 보이는 필드다.
+        auto lease = fixture.types.AcquireValueType(GeneratedType<LoadingSavingSettings>::Id(),
+                                                    TypeKind::Struct);
+        REQUIRE(lease);
+        bool found = false;
+        for (const FieldSchema& field : lease.Value().Schema().fields) {
+            if (StringView(field.name.Data(), field.name.Size()) != "loadLevelAtStartup") {
+                continue;
+            }
+
+            found = true;
+            REQUIRE(field.editor != nullptr);
+            CHECK(field.editor->exposure == EditExposure::Edit);
+            CHECK(StringView(field.editor->category.Data(), field.editor->category.Size()) ==
+                  "Startup");
+        }
+
+        CHECK(found);
+    }
+
+    // 문맥이 등록을 빌리므로 등록을 풀기 전에 문맥을 놓는다.
+    fixture.config = nullptr;
+    CHECK(startupRegistration.Unregister());
 }
 
 } // namespace settings_catalog_tests_file

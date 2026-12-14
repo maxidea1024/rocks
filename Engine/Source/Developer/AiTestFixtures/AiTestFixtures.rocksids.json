@@ -73,6 +73,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ai_fixture::TestGameplayTask::claimMovement",
+      "id": "311dafe21c854c6cb35bf14d387c2f8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestGameplayTask::finishOnActivate",
+      "id": "ec600d4dbddb4678a19605f5e14223f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestGameplayTask::finishResult",
+      "id": "af63d5c16be64c01babab0caa70968f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ai_fixture::TestService::failCreate",
       "id": "28641f8b3c29453f841e297c96a88dea",
       "aliases": [],
@@ -159,6 +180,13 @@
       "kind": "type",
       "name": "rocks::ai_fixture::TestDecorator",
       "id": "868880c4bdfb47888a688d3e599c0ce9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ai_fixture::TestGameplayTask",
+      "id": "6b95dc17f7b245518857ed7040e8167d",
       "aliases": [],
       "retired": false
     },

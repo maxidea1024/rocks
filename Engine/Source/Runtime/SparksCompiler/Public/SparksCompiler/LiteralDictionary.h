@@ -7,18 +7,19 @@
 #include <SparksCompiler/Diagnostic.h>
 #include <SparksCompiler/Source.h>
 
-// 리터럴 사전 파일(`*.sparkdict.json` — Docs/Design/ScriptRuntime 24장 28.2절 h-D1)이다. 엔진이
-// 내보낸 태그·액션·CVar 이름을 담고 컴파일러가 검증 리터럴(`Tag`·`Action`·`CVar` — SL 3.5절)을
-// 대조한다.
+// 리터럴 사전 파일(`*.sparkdict.json` — Docs/Design/ScriptRuntime 24장 28.2절 h-D1, 25장 29.34절
+// c5-D3)이다. 엔진이 내보낸 태그·액션·CVar 이름과 에셋 경로를 담고 컴파일러가 검증 리터럴(`Tag`·
+// `Action`·`CVar`·`Asset` — SL 3.5절)을 대조한다.
 //
 // 형식:
 //   { "format": 1,
 //     "tags": { "names": ["Damage", "Damage.Fire"],
 //               "redirects": [{ "from": "Damage.Burn", "to": "Damage.Fire" }] },
 //     "actions": { "names": ["Gameplay.Jump"] },
-//     "cvars": [{ "name": "game.door.speed", "type": "float" }] }
-// 절(`tags`·`actions`·`cvars`)은 생략할 수 있다. 절이 없는 종류는 컴파일 때 대조하지 않는다(링크가
-// 관문이다).
+//     "cvars": [{ "name": "game.door.speed", "type": "float" }],
+//     "assets": [{ "path": "/Game/Props/Door", "type": "PrefabAsset" }] }
+// 절(`tags`·`actions`·`cvars`·`assets`)은 생략할 수 있다. 절이 없는 종류는 컴파일 때 대조하지
+// 않는다(링크가 관문이다).
 //
 // 사용 예:
 //   LiteralDictionary dictionary(allocator);
@@ -43,6 +44,7 @@ enum class LiteralKind : uint8 {
     Tag,    // `Tag("...")` — `tags`
     Action, // `Action("...")` — `actions`
     CVar,   // `CVar("...")` — `cvars`
+    Asset,  // `Asset("...")` — `assets`(경로와 대표 에셋 타입 이름)
     Count
 };
 
@@ -103,8 +105,22 @@ public:
     // CVar name의 Sparks 타입이다. 없으면 None이다.
     LiteralValueType CVarType(StringView name) const noexcept;
 
+    // 에셋 절 index번째 경로(NameAt(LiteralKind::Asset, index))의 대표 에셋 타입 이름(binding
+    // schema 이름)이다. 사전이 사는 동안 유효하다. 범위 밖은 Fatal이다.
+    StringView AssetTypeAt(usize index) const noexcept;
+
+    // 에셋 절에서 path를 런타임 조회와 같은 대소문자 무시 키(Core TryMakeNamePathKey — 29.34절
+    // c5-D2)로 찾는다. 있으면 참이고 index에 NameAt 번호를 쓴다. 경로 규칙에 맞지 않는 path는
+    // 없음(거짓)이다. 실패: 키를 만드는 할당 실패.
+    // 사용 예:
+    //   usize index = 0;
+    //   auto found = dictionary.FindAsset("/game/props/door", index);
+    //   if (found && found.Value()) { StringView type = dictionary.AssetTypeAt(index); }
+    Result<bool> FindAsset(StringView path, usize& index) const noexcept;
+
     // kind 절에서 name과 가까운 이름 하나다(ASCII 대소문자만 다른 이름이 먼저, 그다음 편집 거리
-    // maxDistance 이하 중 가장 가까운 것 — 같으면 byte 순 앞). 없으면 빈 view다.
+    // maxDistance 이하 중 가장 가까운 것 — 같으면 byte 순 앞). 에셋 경로는 대소문자만 다르면 이미
+    // 같은 경로라 편집 거리를 ASCII 대소문자 무시로 잰다. 없으면 빈 view다.
     StringView Nearest(LiteralKind kind, StringView name, usize maxDistance) const noexcept;
 
 private:
@@ -113,9 +129,12 @@ private:
     struct Entry {
         uint32 offset = 0;
         uint32 length = 0;
-        // redirect의 대상(태그 redirect만)이다.
+        // redirect의 대상(태그 redirect만) 또는 에셋의 대표 타입 이름이다.
         uint32 targetOffset = 0;
         uint32 targetLength = 0;
+        // 에셋 경로의 대소문자 무시 키다(에셋만).
+        uint32 keyOffset = 0;
+        uint32 keyLength = 0;
         LiteralValueType type = LiteralValueType::None;
         SourceSpan span;
     };
@@ -125,7 +144,8 @@ private:
 
     Array<char> text_;
     Array<Entry> entries_[static_cast<usize>(LiteralKind::Count)];
-    Array<Entry> redirects_; // 옛 이름 byte 순
+    Array<Entry> redirects_;  // 옛 이름 byte 순
+    Array<uint32> assetKeys_; // 에셋 절 번호, 키 byte 순
     SourceSpan sections_[static_cast<usize>(LiteralKind::Count)] = {};
     bool present_[static_cast<usize>(LiteralKind::Count)] = {};
     SourceId source_;

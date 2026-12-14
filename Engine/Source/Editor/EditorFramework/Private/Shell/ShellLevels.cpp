@@ -307,6 +307,18 @@ Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> ShellLevels::OpenLevelQuiet(AssetId id, AssetDiagnostic* failure) noexcept {
+    if (session_.IsOpen()) {
+        if (session_.LevelId() == id) {
+            return Result<void>::Success();
+        }
+
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return session_.Open(id, failure);
+}
+
 Result<AssetId> ShellLevels::CreateLevel(const AssetCreateArgs& args) noexcept {
     AssetOperationReport report(allocator_);
     if (auto created = assets_.Session().CreateLevel(args.path, report); !created) {

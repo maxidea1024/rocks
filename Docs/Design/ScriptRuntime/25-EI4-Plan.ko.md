@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215, EI4c2 구현 216, EI4c3 상세 217·구현 218, EI4c4 상세 219·구현 220, EI4c5 상세 221·c5a 구현 222·c5b 구현 223)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -621,7 +621,7 @@
   - 레코드 지문은 Soft 참조를 담은 byte 그대로다. 기본값 에셋이 바뀌면 지문이 바뀌고, 쿠킹 패키지는 다시 쿠킹한다(기존 규칙).
 - **c-D4 비 Optional `Soft<T>` 필드:**
   - 엔진 칸은 대상 `T`의 `SoftObjectReference`에 `FieldFlags::Required`를 단 것이다. 빈 값을 엔진이 쓰면 거부한다(`T` 자리와 같은 a2-D5 규칙 — InvalidArgument).
-  - 초기값은 `Asset(...)` Soft 리터럴이다(컴파일러가 기본값 없는 필드를 막는다 — SL 3.2절). 리터럴 make는 AssetId만 만들어 캡처된다. 레코드에 non-null Soft로 들어간다(c-D3).
+  - 초기값은 `Asset(...)` Soft 리터럴이거나 `@edit` 지정이다(SL 3.2절 — 지정 누락은 쿡 오류, 29.30절 c3-D1). 리터럴 make는 AssetId만 만들어 캡처된다. 레코드에 non-null Soft로 들어간다(c-D3).
   - 지연 표지(c-D2)를 단다.
 - **c-D5 하드 `Asset(...)` 리터럴:** 기대 타입이 에셋 `T`·`T?`인 `Asset(...)`은 ScriptAssets가 묶는다.
   - bind는 Soft 리터럴과 같다: 경로 조회(caseless — a3c-D2), 대상 타입 대조, 거부 사유. 값 번호는 (AssetId, 대상 타입) 표의 칸이고, VM 배치는 Ref 1 slot이다.
@@ -652,3 +652,256 @@
 - **ScriptRuntime(`ScriptClasses.cpp`):** `LazySoftSlots(value, element, key, 세 host 자리)`가 칸의 소프트 참조를 본다. 소프트 참조가 있고 host 값 Asset(에셋 `T`)이 없을 때 참이다. 클래스 필드와 Sparks struct 멤버의 FieldFlags에 그때 `LazyLoad`를 더한다(c-D2).
 - **시험:** `ScriptAssets_SoftFieldsAreLazy`(필드 `Soft<T>?`·`Array<Soft<T>>`·`Set<Soft<T>>`·`Map<string, Soft<T>>`는 LazyLoad, `Map<Soft<T>, T>`·`T?`·struct 필드는 아님, struct 멤버 `Soft<T>?`는 LazyLoad·`T?`는 아님).
 - **확인:** ScriptAssets_SoftFieldsAreLazy, Script 293 — 모두 통과.
+
+### 29.29 EI4c2 구현(개정 216)
+
+- **ObjectRuntime(`Object/ClassDefaults.h`·`TypeLease.cpp`):** `ClassDefaultsSoftReference{asset, effectiveFlags, stepCount, fieldIds[MaxPropertyPathSteps]}` — 대상 AssetId, 그 위치의 유효 플래그(EditorOnly·Required), 값 경로 단계마다의 필드 ID(원소·key 단계는 그 컨테이너 필드 ID). `ClassDefaults::SoftReferences(configuration)`이 구성마다 목록을 내준다(encode 순). 게시 블록은 상태 → Soft 목록(정렬) → 레코드 byte 순이고 크기 계산은 넘침 검사를 거친다.
+  - c-D3의 "객체 경로"는 목록에 두지 않았다. 대조에 쓰는 Soft 사용은 에셋 단위다(Dependencies 행이 에셋 단위). 값 경로는 필드 ID 사슬로 둔다 — present 경로와 같은 사슬이라 덮임 판정이 바로 된다.
+- **ObjectSerialization(`ClassDefaults.cpp`):** 레코드 hook이 Soft 참조를 거부 대신 목록에 모은다. 강한·weak non-null은 그대로 `NonNullReference`다. 결정성 확인용 두 번째 encode는 버리는 목록에 모은다. 선언 subobject 레코드는 목록 없이 부르므로 Soft도 여전히 `NonNullReference`다(subobject 기본값의 Soft 대조는 소비자가 생길 때).
+- **AssetRuntime(`PackageLoad`):**
+  - `PrepareContents`가 Validate 전에 export마다 클래스 레코드를 분류해(패키지 종류로 구성 — 쿠킹은 Cooked, 원본은 Editor) Soft 목록을 둔다. 하나라도 있으면 `PackageLoadHooks::TrackPresent()`로 present 경로 수집을 켠다.
+  - `CrossCheck`는 레코드 Soft 참조 가운데 그 export의 present 경로(같거나 앞부분)에 덮이지 않은 것을 Soft 사용으로 더한 뒤 Dependencies와 대조한다(EditorOnly·Required는 유효 플래그에서).
+  - `PresentCount()`는 `collectPresent` 옵션일 때만 센다 — 대조용으로 모은 present는 차이 형식 로드의 override 집합으로 내주지 않는다.
+- **시험 fixture:** `TestSoftDefaultPart`(AssetTestFixtures — 생성자가 `SoftObjectRef<Asset> target`을 `TestSoftDefaultTarget`으로 둔다).
+- **시험:**
+  - `AssetPackage_RecordSoftReferencesMatchDependencies` — 쿠킹·원본 × 기본값 그대로(생략된 기준 Soft가 Dependencies에 있고 로드 성공)·다른 대상(파일 값이 덮어 기준 대상은 더하지 않음 — 의존에 없고 로드 성공).
+  - `ClassDefaults_ConstructorContractViolations` — Soft 필드·struct 멤버·배열 원소 레코드가 이제 성공하고 Soft 목록(대상·경로)을 확인, Soft 없는 타입은 빈 목록.
+  - `ClassDefaultsGolden` — 세 행(Soft 기본값 타입)이 실패에서 레코드 지문으로 바뀌었다.
+- **확인:** AssetPackage_ 87, ClassDefaults 29, Graph 824, Asset 636, Prefab 674, Level 224, Script 293 — 모두 통과.
+
+### 29.30 EI4c3 상세(개정 217)
+
+c-D4를 구현 기준으로 좁히고 한 곳을 바로잡는다.
+
+- **c3-D1 바로잡음 — 초기값 없는 `@edit` 필드:** 컴파일러는 기본값 없는 클래스 필드를 막지 않는다. SL 3.2절대로 `@edit`로 지정하거나 초기값을 두며, 지정 누락은 쿡 오류다. 그래서 c-D4의 "컴파일러가 막는다"는 틀렸다.
+  - 초기값 없는 `@edit var Icon: Soft<T>;`는 VM에서 모든 slot이 0이다. 엔진에서는 빈 `SoftObjectRef`로 읽힌다(편집기가 지정하기 전).
+  - 칸의 `FieldFlags::Required`가 쿡 오류를 만든다. 레코드 인코딩은 Required 검사를 끄므로 레코드는 null을 담는다. 패키지 저장·쿠킹은 `rejectMissingRequired`라 지정하지 않은 값이 저장 실패가 된다(RequiredMissing — 필드 경로).
+- **c3-D2 배치:**
+  - VM `Soft<T>`는 Scalar 2(`[AssetLo, AssetHi]`), `Soft<T>?`는 Scalar 3(`[있음, AssetLo, AssetHi]`)이다.
+  - 클래스 필드와 Sparks struct 멤버는 bytecode 칸 수로 가른다(`Class<T>`·`Class<T>?`의 1·2와 같은 방식 — 23장 27.9절 g4c1-D3).
+  - host 변환은 한 쌍이 맡는다:
+    - `ScriptHost::SoftSlotsOf(asset, count, member, slots)`(엔진 → VM).
+    - `SoftOfSlots(slots, count, member, out)`(VM → 엔진).
+    - count 3은 지금 규칙 그대로다(없음은 모든 slot 0, VM이 만들 수 없는 값은 원인 로그 뒤 거부).
+    - count 2: 엔진 → VM의 빈 id는 원인 로그 뒤 InvalidArgument다. VM → 엔진의 `[0, 0]`은 빈 참조다(c3-D1 미지정).
+- **c3-D3 클래스 필드:**
+  - 타입 표기 `Soft<…>`(끝이 `?`가 아님)·Scalar 2인 필드를 등록한다. 대상 규칙은 `Soft<T>?` 필드와 같다(대상 TypeId 있음, interface 아님, 등록됨).
+  - 엔진 칸은 대상의 `SoftObjectReference`이고 플래그는 `Required`·`LazyLoad`(c-D2)를 더한다.
+  - 엔진 쓰기의 빈 값은 Error 로그("… is a required Soft field; an empty soft reference cannot be written") 뒤 InvalidArgument이고, 값은 그대로 둔다.
+  - 등록 거부 사유 "Row and non-optional Soft: EI5"에서 Soft를 뺀다.
+- **c3-D4 Sparks struct 멤버:**
+  - `Soft<T>` 멤버(Scalar 2)를 받는다. 멤버 칸에는 `Required`를 단다.
+  - 엔진 → VM 변환과 VM → 엔진 읽기는 c3-D2의 한 쌍이다. 빈 값을 담은 엔진 struct 값을 스크립트로 넘기면 InvalidArgument다.
+- **c3-D5 기본값:**
+  - `Asset(...)` 초기값은 Soft 리터럴 make(EI4a3)가 AssetId만 만든다. 생성자가 그 값을 칸에 둔다.
+  - 레코드는 non-null Soft로 받는다(c-D3 — `ClassDefaults::SoftReferences`에 그 필드가 있다).
+- **c3-D6 시험 `ScriptAssets_RequiredSoftFields`:**
+  - 등록 표지: `Required`·`LazyLoad`.
+  - `Asset(...)` 초기값 필드: 엔진 읽기와 레코드 Soft 목록.
+  - 초기값 없는 `@edit` 필드: 빈 읽기.
+  - 쓰기: 빈 값 거부(값 유지), 다른 에셋 쓰기와 VM 읽기.
+  - struct 멤버 `Soft<T>`: 등록, 엔진 경로 읽기·쓰기, 빈 값 거부.
+
+### 29.31 EI4c3 구현(개정 218)
+
+- **SparksCompiler(`BcClasses.cpp`):** `FieldTargets`가 `Soft<T>`(Scalar 2) 필드·멤버에도 대상 TypeId를 싣는다(지금까지 3 slot만 — 2 slot 필드는 대상 없음으로 등록이 거부됐다).
+- **ScriptRuntime:**
+  - `ScriptHost.h`에 상수 `ScriptSoftSlots`(2)·`ScriptOptionalSoftSlots`(3)와 정적 `SoftSlotsOf`·`SoftOfSlots`를 더했다(c3-D2). 최상위 엔진 Soft 읽기(`FromScalars`)도 `SoftOfSlots`(count 3)를 쓴다.
+  - `ScriptClasses.cpp`:
+    - 필드 분류가 `Soft<…>` 표기·Scalar 2를 받는다(`IsRequiredSoftFieldType`). 필드 칸에 `Required`를 단다.
+    - 필드 get·set은 `field.location.slots`로 한 쌍을 부른다. 빈 쓰기는 "… is a required Soft field; an empty soft reference cannot be written to it" 뒤 InvalidArgument다.
+    - struct 멤버 칸에도 `Soft<T>`(Scalar 2)면 `Required`를 단다.
+  - `ScriptHostStruct.cpp`:
+    - 멤버 모양 검사가 Soft 멤버 2·3 slot을 받는다.
+    - 엔진 → VM은 경로 거부 뒤 `SoftSlotsOf`(멤버 slot 수)로 바꾼다. `MemberFromScalars`는 `SoftOfSlots`로 읽는다.
+- **시험:** `ScriptAssets_RequiredSoftFields`(c3-D6) — 레코드에 들어가도록 필드는 `@edit`다(`@edit`·`@save`가 없는 필드는 Transient라 레코드 밖이다).
+- **함께 고침:** `SparksBinding_WidgetEventsCompile`의 멤버 이름 `Volume`이 병합으로 생긴 엔진 `Volume` 타입과 겹쳐(S0312) `Loudness`로 바꿨다(별도 커밋).
+- **확인:** ScriptAssets_RequiredSoftFields, Script 294, Sparks 411(코퍼스 포함, 위 이름 수정 뒤 WidgetEventsCompile 재확인) — 모두 통과.
+
+### 29.32 EI4c4 상세(개정 219)
+
+c-D5·c-D6을 구현 기준으로 정한다.
+
+- **c4-D1 공급자 연결:** 하드 리터럴의 링크 이름은 대상 타입 표기다(`ScriptPack`·`PrefabAsset?` — 종류마다 다르다). 그래서 ScriptHost가 대상 TypeId로 공급자를 찾는다.
+  - 이름으로 찾은 공급자가 없고, 요청에 대상 TypeId가 있고, 종류가 `Soft`가 아니면 하드 에셋 공급자를 쓴다(종류 이름 `ScriptHardAssetLiteralKind` = "Asset").
+  - ScriptAssets bridge가 install 때 Soft 공급자와 함께 등록한다. bridge가 없으면 링크 사유는 "hard asset references are registered by the ScriptAssets bridge"다.
+- **c4-D2 bind:** Soft 리터럴과 같은 조회다(같은 함수로 묶는다 — 경로·대상 타입·거부 사유). 값 번호는 리터럴 에셋 표(Soft와 같은 표 — AssetId)의 칸이다. 배치는 Ref 1이다(`T`·`T?` 둘 다 — `T?`의 없음은 0).
+- **c4-D3 make와 미해석 칸:**
+  - 에셋 표의 같은 AssetId 칸을 돌려준다. 없으면 lease 없는 칸(미해석)을 만든다. AssetManager는 부르지 않는다.
+  - 결과는 host 값 `Asset`이다. VM `==`는 비트 비교이므로, 같은 에셋은 리터럴이든 로드 결과든 엔진 쓰기든 같은 칸이어야 한다.
+  - 할당 실패는 `call.Fail(OutOfMemory)`다(Loc 리터럴과 같다).
+- **c4-D4 해석:** `ResolveAsset(칸)`이 미해석 칸에 `AcquireResidentLease`를 부르고, 대상 타입은 bind가 이미 보았다.
+  - **성공:** 칸이 lease를 쥔다.
+  - **실패:** Error 로그 뒤 실패다. 로그는 에셋 id, 오류, 다음 사유를 담는다: "a hard asset reference is loaded by the level or prefab that holds the class; load it with Soft<T> otherwise".
+  - **해석을 부르는 자리:**
+    - `LeaseOf(value)`: 이제 비 const다. 해석에 실패하면 null이다.
+    - 엔진 쓰기 `AssetOfId`: 있는 칸이 미해석이면 해석한다(상주가 아니면 지금처럼 거부).
+    - `AdoptAsset`(로드 결과): 있는 칸이 미해석이면 새 lease를 그 칸에 넣는다.
+  - `AssetOf`·`toId`·같음은 해석하지 않는다.
+- **c4-D5 `World.Spawn`:** prefab 값의 `LeaseOf`가 null일 때 두 경우를 가른다.
+  - `AssetOf`가 id를 주면(해석 실패) `Error.SpawnFailed`다(원인은 해석 Error 로그 — `SpawnFailures`에 센다).
+  - id도 없으면(놓인 칸) 지금처럼 계약 위반 fault다.
+- **c4-D6 회수 두 단계:** 캡처된 클래스 초기값(runtime의 클래스 기록 — 9절 SR-D10)은 VM session 밖이라 `VisitRefValues`가 보지 않는다. 그 값이 가리키는 리터럴 칸이 회수되면, 뒤에 만든 instance가 놓인 칸을 받는다.
+  - `VmSession::VisitInitialRefValues(values, visit, context)`(정적)가 캡처의 Ref·Buf를 방문한다. 초안 쓰기 값(`componentValues`)은 bank를 모르므로 Ref로 본다(보수적).
+  - `ScriptRuntime::VisitCapturedRefValues(visit, context)`가 자기 클래스 기록의 캡처를 모두 방문한다.
+  - `Collect`:
+    - session 값이 표시한 칸은 그대로 둔다.
+    - 캡처만 가리키는 칸은 칸을 두고 lease만 놓는다(미해석으로 돌아간다 — 상주를 instance 없이 붙잡지 않는다).
+    - 둘 다 아니면 칸을 놓는다.
+- **c4-D7 시험:**
+  - ScriptAssets `ScriptAssets_HardLiteralSlots`:
+    - 필드 초기값과 본문의 같은 리터럴이 같은 칸이다(본문 값을 필드에 써도 엔진 읽기가 같은 id, `AssetCount` 1, lease 없음 — `Leases` 0). 에셋 값에는 Sparks `==`가 없다.
+    - 엔진 읽기는 그 id다.
+    - 캡처 칸은 instance가 없어도 회수 뒤 남는다. instance가 쥐면 표시된다.
+    - 해석 뒤 그 값을 쥔 instance가 없으면 회수가 lease를 놓는다.
+  - ScriptAssets `ScriptAssets_AssetLiteralRefusals`: 하드 자리의 없는 경로·타입 다름 사유(기존 "EI4c" 사례를 바꾼다), bridge 없는 하드 리터럴 사유.
+  - ScriptPrefab:
+    - `ScriptPrefab_HardLiteralSpawns`: 미리 상주시킨 prefab의 하드 리터럴로 `World.Spawn`이 성공한다.
+    - `ScriptPrefab_UnresolvedHardLiteralFails`: 상주가 아니면 해석 Error 로그와 `Error.SpawnFailed`(fault 없음).
+
+### 29.33 EI4c4 구현(개정 220)
+
+29.32절대로 구현했다.
+
+- **VM:** `VmSession::VisitInitialRefValues`(정적)가 캡처 값의 Ref·Buf와 초안 쓰기 값(Ref로 봄)을 방문한다.
+- **ScriptRuntime:**
+  - `ScriptRuntime::VisitCapturedRefValues`가 캡처가 있는 클래스 기록을 모두 방문한다.
+  - `ScriptHardAssetLiteralKind`("Asset")를 둔다.
+  - `BindLiteral`은 이름으로 찾은 공급자가 없고 대상 TypeId가 있으며 종류가 `Soft`가 아니면 이 공급자를 쓴다.
+  - 공급자가 없을 때 링크 사유는 "hard asset references are registered by the ScriptAssets bridge"다.
+- **ScriptAssets bridge:**
+  - Soft와 하드 bind가 `BindLiteralAsset` 하나를 쓴다.
+  - `MakeHardLiteral`은 `SlotFor(AssetId)`로 칸을 찾거나 미해석 칸을 만든다.
+  - `ResolveAsset`은 `LeaseOf`(이제 비 const)·`AssetOfId`·`AdoptAsset`에서 부른다.
+  - `AssetOfId`는 lease가 있는 칸만 바로 돌려준다. 미해석 칸은 상주 확인을 거쳐 그 칸에 lease를 넣는다.
+  - `AssetSlot.pinned`가 캡처만 가리키는 칸을 표시한다. `Collect`는 이 칸의 lease만 놓는다.
+- **ScriptPrefab:** `CallSpawn`은 `LeaseOf`가 null이고 `AssetOf`가 id를 주면 "the hard prefab reference is not resident"로 실패한다(`Error.SpawnFailed`, `SpawnFailures`에 셈).
+- **시험:**
+  - `ScriptAssets_HardLiteralSlots`(c4-D7).
+    - 엔진 lease 수는 `Pump` 뒤에 반영된다. 그래서 `Preload`의 확인 lease를 `Pump`로 놓은 뒤 기준을 잰다.
+    - 회수 뒤에도 `Pump`한 다음 센다.
+  - `ScriptAssets_AssetLiteralRefusals`: 하드 자리의 없는 경로·타입 다름 사유를 확인한다. bridge가 없을 때는 Soft·하드 리터럴 둘 다 확인한다.
+  - `ScriptPrefab_HardLiteralSpawns`·`ScriptPrefab_UnresolvedHardLiteralFails`.
+- **확인:** ScriptAssets 31, ScriptPrefab 6, Script 297, Sparks 411(코퍼스 포함) — 모두 통과.
+
+### 29.34 EI4c5 상세(개정 221)
+
+c-D7을 구현 기준으로 정한다.
+
+- **c5-D1 나눔:**
+
+  | 하위 단계 | 내용 |
+  |---|---|
+  | EI4c5a | Core 경로 키, 사전 `assets` 절 읽기, 컴파일 대조(S0433·S0434), SL 개정 |
+  | EI4c5b | 내보내기 `assets` 절 |
+  | EI4c5c | 언어 서버 `Asset` 리터럴 자동완성(h3-D1의 "Asset은 EI4") |
+
+- **c5-D2 경로 키(Core):** 런타임 경로 조회(`AssetLoader::FindByPath`)는 대소문자 무시 키로 찾는다. 키는 구성 요소마다 `TryMakeNameComponentKey`이고, 지금은 AssetRuntime 안(`CheckPathHint`)에만 있다. 컴파일 대조가 같은 키를 써야 컴파일과 링크의 판정이 같다. 그래서 공용 함수로 올린다.
+  - `TryMakeNamePathKey(path, scratch, key)` → `Result<usize>`(구성 요소 수, Core `Text/NameComponent.h`).
+    - path는 '/'로 시작하고 '/'로 나눈 이름 구성 요소들이다(빈 구성 요소 없음). 구성 요소마다 `ValidateNameComponent` 뒤 '/'와 `TryMakeNameComponentKey`를 key에 붙인다.
+    - 오류: 규칙 위반은 InvalidArgument, 할당 실패는 그 오류다. 실패하면 key 내용은 정해지지 않는다.
+  - AssetRuntime `CheckPathHint`가 이 함수를 쓴다. byte 상한(`CookedManifestMaxPathBytes`)과 구성 요소 둘 이상(마운트 + 이름)은 AssetRuntime 규칙으로 남는다.
+- **c5-D3 사전 형식(SparksCompiler `LiteralDictionary`):**
+  - `LiteralKind::Asset`, 절 `"assets": [{ "path": "/Game/P1", "type": "PrefabAsset" }]`.
+  - S1121 사유:
+    - 절이 배열이 아님. 항목이 객체가 아님. key(`path`·`type` 둘 다 필수, 다른 key 없음).
+    - `path`·`type`이 빈 문자열이거나 문자열이 아님.
+    - 경로가 경로 규칙(c5-D2, 구성 요소 둘 이상 — `AssetPathMinComponents`)에 맞지 않음: "An asset path is '/'-separated name components, as in '/Game/Props/Door'."
+    - 같은 키의 경로 중복: 뒤쪽 자리에 "The asset path 'X' appears twice."(대소문자만 다른 경로도 중복이다 — 매니페스트도 키가 유일하다).
+  - 질의:
+    - `NameAt(Asset, i)`: 경로, byte 순.
+    - `AssetTypeAt(i)`: 대표 타입 이름. 범위 밖은 Fatal이다.
+    - `FindAsset(path, index)` → `Result<bool>`: 키로 찾는다. 경로 규칙에 맞지 않으면 없음(false)이고, 할당 실패만 오류다.
+    - `Nearest(Asset, …)`: 기존과 같은 규칙이다. 대소문자만 다른 경로는 이미 찾았으므로, 편집 거리를 ASCII 대소문자 무시로 잰다.
+- **c5-D4 컴파일 대조(`CheckDictionary.cpp`):** `Asset(...)`의 기대 타입이 정해진 뒤(하드 `T`·`T?`, 소프트 `Soft<T>`·`Soft<T>?`) 경로 문자열을 대조한다. 절이 없으면 끝이다.
+  - **없는 경로 — S0433:** 메시지 "Unknown asset '/Game/X'.". 고치기는 가까운 경로(한도 `LiteralSuggestionDistance`)가 있으면 "Write '/Game/Y'.", 없으면 "Cook the asset and export the dictionary again, or use 'Assets.Find<T>(path)' at run time."다.
+  - **타입 다름 — S0434:**
+    - 사전의 타입 이름을 엔진 타입 이름 공간에서 찾는다. 그 타입이 기대 `T`의 파생(`IsDerived` — binding schema base 사슬, 같은 타입 포함)이 아니면 S0434다.
+    - 메시지 "Asset '/Game/X' is a Texture2D, not a PrefabAsset.", 고치기 "Use the path of a 'PrefabAsset' asset, or change the expected type."
+    - 이름이 schema에 없는 타입이면(노출되지 않은 타입) 파생이 아니다.
+  - 진단 위치는 경로 문자열이다(다른 검증 리터럴과 같다). 두 사전 파일의 `assets` 절 중복은 기존 절 중복 규칙(S1121)이다.
+- **c5-D5 내보내기(`SparksDictionaryExport`):**
+  - 원천 `SparksDictionarySources.assets`(`SparksDictionaryAssets{manifest, types}`)를 둔다.
+    - `manifest`: `const CookedManifest*` — 에셋 경로 힌트와 대표 타입.
+    - `types`: `Span<const SparksDictionaryAssetType>{id, name}` — 노출 에셋 타입 표(binding schema의 `kind: "asset"` 타입 id·이름). 부르는 쪽이 schema에서 모은다.
+    - 엔진 TypeRegistry는 ScriptType 지정을 모른다(MetaCompiler만 안다). 그래서 노출 판정은 schema 표가 한다.
+  - `manifest`가 null이면 절을 쓰지 않는다(다른 원천과 같다).
+  - 대표 타입이 표에 없는 에셋, 경로 힌트가 빈 에셋은 뺀다. 경로 byte 순으로 `{path, type}`을 쓰고, 절 순서는 `cvars` 뒤다.
+  - 모듈 의존에 AssetRuntime을 더한다(Developer 모듈이라 출시 대상에는 링크하지 않는다).
+  - Sandbox `--export-sparks-dictionary`는 노출 타입 표가 없어 `assets` 절을 쓰지 않는다(Sandbox의 태그·액션 빈 절과 같은 사정이다). 프로젝트 사전은 Strata가 schema 폴더와 매니페스트로 쓴다(h2-D5 — 알림만).
+- **c5-D6 언어 서버(c5c):**
+  - h3-D1 자리 판정에 `Asset`을 더한다. `Compilation::LiteralCallKind`가 `Asset`을 `LiteralKind::Asset`으로 낸다.
+  - 후보는 사전 `assets` 경로다. 기대 타입이 정해졌으면(`T`·`Soft<T>`의 T) 대표 타입이 `T`의 파생인 것만 낸다(c5-D4와 같은 판정 — 컴파일러 공개 질의 `Compilation::AssetFits(module, call, index)`).
+  - 항목 `detail`은 타입 이름이다. 거르기·상한·`textEdit`·순서는 h3-D2와 같다. 경로의 '/'도 `filterText`가 통째로 거른다.
+- **c5-D7 시험:**
+  - Core: `TryMakeNamePathKey`(성공·키·구성 요소 수, '/' 없음·빈 구성 요소·규칙 위반, 비ASCII 키).
+  - AssetRuntime: 기존 FindByPath 시험이 그대로 통과한다.
+  - `SparksLiteralDictionary_Assets*`:
+    - 읽기와 질의(byte 순·타입·키 찾기·대소문자).
+    - S1121 사유마다 위치·메시지.
+    - 대조: 있음·대소문자만 다름(통과)·없음과 가까운 경로·제시 없음·하드/소프트·`T?`·파생 통과·다른 타입·schema에 없는 타입·절 없는 사전.
+    - 할당 실패 전수.
+  - 적합성 corpus: `Engine.sparkdict.json`에 `assets` 절과 사례 `Types/DictionaryLiterals`의 Asset 줄.
+  - 내보내기: golden(byte 순·노출 표 거르기·빈 경로 제외·원천 없음), 컴파일러 reader 왕복.
+  - 언어 서버(c5c): 자동완성 golden(전체·접두·타입 거르기·기대 타입 없음·사전 절 없음).
+
+### 29.35 EI4c5a 구현(개정 222)
+
+29.34절 c5-D2–D4대로 구현했다.
+
+- **Core:** `TryMakeNamePathKey(path, scratch, key)` → `Result<usize>`(`Text/NameComponent.h`). AssetRuntime `CheckPathHint`가 이 함수를 쓰고, byte 상한과 구성 요소 둘 이상은 그대로 본다.
+- **SparksCompiler 사전:**
+  - `LiteralKind::Asset`과 `assets` 절 읽기를 더했다. 항목은 경로·타입·키를 둔다.
+  - 질의: `AssetTypeAt`, `FindAsset`(키 순 번호 `assetKeys_`의 이분 탐색). `Nearest`는 에셋이면 ASCII 대소문자 무시 거리로 잰다.
+  - 중복 검사는 키 순으로 한다. 대소문자만 다른 경로도 중복이다.
+  - S1121 메시지의 명사구에 관사를 함께 넘기게 바꿨다("an asset entry", "An asset path"). 기존 문구는 그대로다.
+  - `Compilation::dictionaryFor_` 초기값을 종류 넷으로 늘렸다.
+- **대조(`CheckDictionary.cpp` `CheckAssetLiteral`):**
+  - 메시지는 관사 문제를 피해 c5-D4 문구를 바꿨다: "Asset '/Game/X' has type 'Texture2D', not 'PrefabAsset'."
+  - 고치기도 바꿨다: "Use the path of an asset of type 'PrefabAsset', or change the expected type."
+  - 경로 규칙에 맞지 않는 리터럴 경로는 없는 경로(S0433)다.
+- **SL:** 3.5절 사전 대조, 3.10절 검증 리터럴, 8장 S0433·S0434·S1121 표.
+- **적합성 corpus:**
+  - `Schema/Engine.sparkdict.json`에 `assets` 절을 더했다. corpus가 쓰는 경로 다섯이다.
+  - `Types/DictionaryLiterals`에 `AssetPaths`(대소문자만 다름 통과·S0433 제시·S0434)를 더했다. `Assets`는 예약 이름이다.
+- **시험:**
+  - `NameComponentPath_KeyAndComponents`.
+  - `SparksLiteralDictionary_AssetsReadAndFind`·`_AssetsS1121`·`_AssetsAllocationFailure`·`_AssetsChecked`·`_AssetsUnchecked`(새 파일 `SparksLiteralDictionaryAssetTests.cpp`).
+- **확인:** 모두 통과.
+  - NameComponent 7, AssetLoader 58, CookedManifest 22, SparksLiteralDictionary 23.
+  - Sparks 416: 첫 실행에서 corpus 세 시험이 `Assets` 예약 이름으로 실패했고, 이름을 바꾼 뒤 Conformance 24가 통과했다.
+
+### 29.36 EI4c5b 구현(개정 223)
+
+29.34절 c5-D5대로 구현했다.
+
+- **SparksDictionaryExport:**
+  - `SparksDictionaryAssetType{id, name}`, `SparksDictionaryAssets{manifest, types}`, `SparksDictionarySources.assets`.
+  - `ExportAssets`가 매니페스트 항목마다 대표 타입을 노출 표에서 찾는다. 경로가 비었거나 표에 없으면 뺀다. 남은 것을 경로 byte 순으로 `cvars` 뒤에 쓴다.
+  - 노출 표가 비면 빈 `assets` 배열이다(매니페스트가 있으면 절은 쓴다).
+  - 모듈 공개 의존에 AssetRuntime을 더했다.
+- **Sandbox:** 바꾸지 않았다(노출 표가 없어 `assets` 절을 쓰지 않는다).
+- **Strata:** 셸 사전 내보내기(`ShellSparksDictionary`)가 프로젝트 매니페스트와 schema 폴더의 노출 에셋 타입으로 이 원천을 채우는 일은 Strata 세션에 알렸다(h2-D5).
+- **시험:** `SparksDictionaryExport_AssetsGoldenAndRoundTrip`.
+  - golden: 경로 byte 순, 대문자가 앞, 노출되지 않은 타입·빈 경로 제외, 같은 byte.
+  - 컴파일러 reader 왕복: 대소문자 무시 찾기, 타입, 뺀 에셋은 없음.
+  - 빈 노출 표는 빈 절이다.
+- **확인:** SparksDictionaryExport 5 — 통과.
+
+### 29.37 EI4c5c 구현(개정 224)
+
+29.34절 c5-D6대로 구현했다. EI4c5가 끝났다.
+
+- **컴파일러:**
+  - `TypeFacts::IsDerived`를 TypeChecker에서 TypeFacts로 옮겼다(TypeChecker는 위임한다). 심볼 사이 base 사슬 판정 `SymbolDerives`를 따로 두었다.
+  - `TypeFacts::AssetFits(asset, expected)`: 기대 타입이 `Soft<T>`면 T를 본다. 기대 타입이 정해지지 않았으면(NoType) 맞다고 본다. 아니면 에셋 심볼이 T의 심볼에서 파생일 때만 맞다. c5-D4 대조(`CheckAssetLiteral`)도 이 판정을 쓴다.
+  - 스펙의 공개 질의 `AssetFits(module, call, index)`는 `Compilation::AssetTypeFits(expected, typeName)`으로 바꿨다. 사전 타입 이름을 EngineType 심볼에서 찾고(선형) 위 판정을 부른다. schema에 없는 이름은 맞지 않는다. 언어 서버는 호출의 `ExpressionType`을 기대 타입으로 넘긴다.
+  - `Compilation::LiteralCallKind`가 `Asset`을 `LiteralKind::Asset`으로 낸다.
+- **언어 서버:**
+  - `LspCompletionSource::Asset`을 더했다. 항목 `detail`은 대표 타입 이름이다.
+  - `LspAddAssetPaths`가 사전 `assets` 경로를 접두로 거르고, 타입 판정은 타입 이름마다 한 번만 한다. Asset 자리에서는 이름 사전 순회를 하지 않는다. 사전에 `assets` 절이 없으면 후보가 없다.
+  - `T?`는 호출의 기대 타입이 이미 `T`라 따로 풀지 않는다. 기대 타입이 에셋이 아닌 자리(`let n: int = Asset(...)`)는 호출 타입이 정해지지 않아 전부를 낸다. 컴파일 진단이 그 자리를 따로 알린다.
+- **시험:**
+  - `SparksLsp_LiteralCompletionGolden`의 옛 `Asset` 자리(빈 후보)를 여섯 자리로 바꿨다: `Soft<SoundAsset>`, `DataAsset`과 대소문자 다른 접두, `DataAsset?`, 기대 타입 없음, 스크립트 파생 클래스(조상 에셋은 맞지 않음), 에셋 아닌 기대 타입.
+  - `SparksLsp_LiteralCompletionWithoutSection`에 사전 `assets` 절이 없는 Asset 자리를 더했다.
+- **확인:** SparksLsp 29, Sparks 417 — 통과.

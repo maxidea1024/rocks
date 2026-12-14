@@ -14,13 +14,14 @@ public sealed class LevelEditor : EngineModuleRules
     // Loaded after the shell module, like EditorFramework (Docs/Design/RocksStrata section 6.3 step 4).
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    // Public: only the panel id constant, so no module is needed.
-    protected override string[] PublicDependencies => ["Core"];
+    // Public: the panel id constant and the placement user settings (ObjectRuntime and MetaSchema: their generated Settings reflection).
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema"];
 
     // EditorFramework and EditorShellApi: shell extensions and the panel context. EditorBackend and World: the level session, its world and documents.
     // UiFramework, UiCore and ToolElements: the search box, header row, tree and rows. PlatformWindow: the search box clipboard.
-    // ObjectRuntime and MetaSchema: actor type names. ModuleLoader: the start context. Localization: the panel text.
+    // ObjectRuntime and MetaSchema (public): actor type names. ModuleLoader: the start context. Localization: the panel text.
+    // Config: the placement user settings (registered by the module and written to the user layer - section 36.3 item 15).
     protected override string[] PrivateDependencies =>
         ["EditorFramework", "EditorShellApi", "EditorBackend", "World", "UiFramework", "UiCore", "ModuleLoader", "Localization", "ToolElements",
-         "PlatformWindow", "ObjectRuntime", "MetaSchema"];
+         "PlatformWindow", "Config"];
 }

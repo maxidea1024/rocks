@@ -397,7 +397,7 @@ TEST(SparksBinding_WidgetEventsCompile) {
             allocator,
             "class MenuDriver : Actor {\n"
             "    @edit var Ok: ButtonWidget?;\n"
-            "    @edit var Volume: SliderWidget?;\n"
+            "    @edit var Loudness: SliderWidget?;\n"
             "    @edit var Entry: EditableTextWidget?;\n"
             "    @edit var Agree: CheckBoxWidget?;\n"
             "    @edit var Keys: InputKeySelectorWidget?;\n"
@@ -407,7 +407,7 @@ TEST(SparksBinding_WidgetEventsCompile) {
             "    var Total: int32 = 0;\n"
             "\n"
             "    on Ok.Clicked() { Total = Total + 1; }\n"
-            "    on Volume.ValueChanged(value: float32) { _ = value; }\n"
+            "    on Loudness.ValueChanged(value: float32) { _ = value; }\n"
             "    on Entry.TextCommitted(text: string, reason: WidgetTextCommitReason) {\n"
             "        if (reason == WidgetTextCommitReason.Enter) { Total = Total + 1; }\n"
             "        _ = text;\n"
@@ -434,12 +434,12 @@ TEST(SparksBinding_WidgetEventsCompile) {
         CHECK(accepted.exit == ExitSuccess);
         CHECK(accepted.output.View() == "0 errors in 1 modules\n");
 
-        const EventCheck mismatched =
-            CheckWithWidgets(allocator, "class MenuDriver : Actor {\n"
-                                        "    @edit var Volume: SliderWidget?;\n"
-                                        "\n"
-                                        "    on Volume.ValueChanged(value: string) { _ = value; }\n"
-                                        "}\n");
+        const EventCheck mismatched = CheckWithWidgets(
+            allocator, "class MenuDriver : Actor {\n"
+                       "    @edit var Loudness: SliderWidget?;\n"
+                       "\n"
+                       "    on Loudness.ValueChanged(value: string) { _ = value; }\n"
+                       "}\n");
         CHECK(mismatched.exit == ExitFailure);
         CHECK(mismatched.output.View().Contains("S0810", StringComparison::CaseSensitive));
 

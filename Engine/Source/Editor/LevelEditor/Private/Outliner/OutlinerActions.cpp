@@ -2,6 +2,7 @@
 
 #include "../LevelEditorLog.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -9,7 +10,9 @@
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
+#include <Object/TypeLease.h>
 #include <World/Actor.generated.h>
+#include <World/SceneComponent.generated.h>
 
 namespace rocks::editor {
 
@@ -71,6 +74,130 @@ CommandResult OutlinerFinishScope(const OutlinerEditTarget& target, uint64 trans
 
     last.revision = ended.revision;
     return last;
+}
+
+// label 끝의 숫자 자리 수다(앞부분은 label에서 그만큼 뺀 것).
+usize OutlinerLabelIndexDigits(StringView label) noexcept {
+    usize digits = 0;
+    const char* data = label.Data();
+    while (digits < label.ByteCount()) {
+        const char ch = data[label.ByteCount() - 1 - digits];
+        if (ch < '0' || ch > '9') {
+            break;
+        }
+
+        ++digits;
+    }
+
+    return digits;
+}
+
+// MakeUniqueLabel이 끝 숫자로 읽는 최대 자릿수다(uint64가 넘치지 않는 자릿수 — 10^19 < 2^64).
+constexpr usize OutlinerLabelScanMaxDigits = 19;
+
+// 스키마 이름 칸을 글자로 본다(Outliner 행 이름과 같은 규칙).
+StringView OutlinerLabelSchemaText(Span<const char> text) noexcept {
+    return StringView(text.Data(), text.Size());
+}
+
+// MakeUniqueLabel이 Actor를 한 번 훑으며 모으는 것이다(label은 빌린 안에서만 본다).
+struct OutlinerLabelScan {
+    StringView base;
+    // base에서 끝 숫자를 뗀 앞부분과 그 숫자다(끝 숫자가 없으면 base와 1).
+    StringView prefix;
+    uint64 start = 1;
+    // base와 같은 이름이 있는지다.
+    bool taken = false;
+    // `<prefix><숫자>` 꼴(숫자는 앞 0 없음) 이름 가운데 start보다 큰 숫자들이다.
+    Array<uint64>* numbers = nullptr;
+};
+
+// 보이는 이름 하나를 scan에 더한다.
+Result<void> OutlinerNoteLabel(OutlinerLabelScan& scan, StringView name) noexcept {
+    if (EqualsIgnoringAsciiCase(name, scan.base)) {
+        scan.taken = true;
+    }
+
+    const usize prefixBytes = scan.prefix.ByteCount();
+    if (name.ByteCount() <= prefixBytes ||
+        !EqualsIgnoringAsciiCase(StringView(name.Data(), prefixBytes), scan.prefix)) {
+        return Result<void>::Success();
+    }
+
+    const usize count = name.ByteCount() - prefixBytes;
+    const char* digits = name.Data() + prefixBytes;
+    // 앞 0 있는 숫자는 만들 후보(앞 0 없음)와 다른 이름이다.
+    if (count > OutlinerLabelScanMaxDigits || digits[0] == '0') {
+        return Result<void>::Success();
+    }
+
+    uint64 value = 0;
+    for (usize at = 0; at < count; ++at) {
+        if (digits[at] < '0' || digits[at] > '9') {
+            return Result<void>::Success();
+        }
+
+        value = value * 10 + static_cast<uint64>(digits[at] - '0');
+    }
+
+    return value > scan.start ? scan.numbers->TryPushBack(value) : Result<void>::Success();
+}
+
+// actor의 보이는 이름을 scan에 더한다(label이 비면 타입 도구 이름 — 없으면 타입 이름).
+Result<void> OutlinerNoteActor(World& world, ObjectHandle actor, OutlinerLabelScan& scan) noexcept {
+    Result<void> noted = Result<void>::Success();
+    bool empty = false;
+    auto read = world.With<Actor>(actor, [&](Actor& value) noexcept {
+        const StringView label = value.Label();
+        empty = label.IsEmpty();
+        if (!empty) {
+            noted = OutlinerNoteLabel(scan, label);
+        }
+    });
+    if (!read) {
+        return read;
+    }
+
+    if (!empty || !noted) {
+        return noted;
+    }
+
+    auto lease = world.Objects().AcquireType(world.Access(), actor);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const auto& schema = lease.Value().Schema();
+    return OutlinerNoteLabel(scan, schema.toolName.Size() != 0
+                                       ? OutlinerLabelSchemaText(schema.toolName)
+                                       : OutlinerLabelSchemaText(schema.name));
+}
+
+// prefix 뒤에 index의 10진 숫자를 붙여 out에 쓴다.
+Result<void> OutlinerFormatIndexedLabel(StringView prefix, uint64 index, String& out) noexcept {
+    // uint64 10진 최대 자릿수다.
+    constexpr usize MaxUint64Digits = 20;
+    char digits[MaxUint64Digits];
+    usize count = 0;
+    do {
+        digits[MaxUint64Digits - 1 - count] = static_cast<char>('0' + index % 10);
+        index /= 10;
+        ++count;
+    } while (index != 0);
+
+    if (auto assigned = out.TryAssign(prefix); !assigned) {
+        return assigned;
+    }
+
+    return out.TryAppend(StringView(digits + MaxUint64Digits - count, count));
+}
+
+CommandResult OutlinerFailed(const OutlinerEditTarget& target, ErrorCode error) noexcept {
+    CommandResult failed;
+    failed.status = CommandStatus::Failed;
+    failed.error = error;
+    failed.revision = target.document->Revision();
+    return failed;
 }
 
 } // namespace
@@ -250,6 +377,152 @@ CommandResult OutlinerActions::Detach(const OutlinerEditTarget& target, uint64 r
         }
     }
 
+    return OutlinerFinishScope(target, begun.transactionId, last);
+}
+
+Result<void> OutlinerActions::MakeUniqueLabel(World& world, StringView base, ObjectHandle ignore,
+                                              String& out) noexcept {
+    out.Clear();
+    if (base.IsEmpty() || base.ByteCount() > Actor::MaxLabelBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 끝 숫자를 떼어 그 다음부터, 없으면 1 다음부터다(UE SetActorLabelUnique — 첫 결과는 2).
+    Array<uint64> numbers(out.GetAllocator());
+    OutlinerLabelScan scan{.base = base, .prefix = base, .numbers = &numbers};
+    const usize digits = OutlinerLabelIndexDigits(base);
+    if (digits != 0 && digits <= LabelMaxIndexDigits) {
+        scan.prefix = StringView(base.Data(), base.ByteCount() - digits);
+        scan.start = 0;
+        for (usize at = base.ByteCount() - digits; at < base.ByteCount(); ++at) {
+            scan.start = scan.start * 10 + static_cast<uint64>(base.Data()[at] - '0');
+        }
+    }
+
+    // Actor를 한 번 훑는다(UE FCachedActorLabels 대응 — 이름을 모아 두지 않고 필요한 것만 본다).
+    Result<void> collected = Result<void>::Success();
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        if (!collected || actor == ignore || world.IsPendingDestroy(actor)) {
+            return;
+        }
+
+        collected = OutlinerNoteActor(world, actor, scan);
+    });
+    if (!collected) {
+        return collected;
+    }
+
+    if (!scan.taken) {
+        return out.TryAssign(base);
+    }
+
+    // start 다음의 처음 비는 숫자다. 숫자가 m개면 start+1 … start+m+1 안에 빈 것이 있다.
+    Array<uint8> used(out.GetAllocator());
+    if (auto sized = used.TryResize(numbers.Size() + 1); !sized) {
+        return sized;
+    }
+
+    for (usize at = 0; at < used.Size(); ++at) {
+        used[at] = 0;
+    }
+
+    for (const uint64 number : numbers) {
+        const uint64 offset = number - scan.start - 1;
+        if (offset < used.Size()) {
+            used[static_cast<usize>(offset)] = 1;
+        }
+    }
+
+    usize vacant = 0;
+    while (used[vacant] != 0) {
+        ++vacant;
+    }
+
+    if (auto formatted = OutlinerFormatIndexedLabel(scan.prefix, scan.start + 1 + vacant, out);
+        !formatted) {
+        out.Clear();
+        return formatted;
+    }
+
+    if (out.View().ByteCount() > Actor::MaxLabelBytes) {
+        out.Clear();
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+CommandResult OutlinerActions::PlaceActor(const OutlinerEditTarget& target, uint64 revision,
+                                          TypeId type, StringView typeName,
+                                          bool tryoutRunning) noexcept {
+    if (!target.IsValid()) {
+        return OutlinerRejected(target, CommandIssue::UnknownDocument);
+    }
+
+    if (tryoutRunning) {
+        return OutlinerRejected(target, CommandIssue::NotPermitted);
+    }
+
+    // label은 Spawn 전에 정한다(새 Actor는 아직 World에 없다 — UE는 새 Actor를 ignore로 준다).
+    FieldValue value(*target.allocator);
+    value.kind = ValueKind::Utf8String;
+    if (auto made = MakeUniqueLabel(*target.world, typeName, {}, value.string); !made) {
+        if (made.Error() == ErrorCode::InvalidArgument) {
+            return OutlinerRejected(target, CommandIssue::InvalidValue);
+        }
+
+        Log::Error(LogLevelEditor, "The label of the placed actor could not be made ({Error})",
+                   ErrorCodeName(made.Error()));
+        return OutlinerFailed(target, made.Error());
+    }
+
+    const CommandResult begun =
+        target.commands->BeginTransaction(OutlinerHeader(target, revision), PlaceTitle);
+    if (!begun.IsSuccess()) {
+        return begun;
+    }
+
+    const CommandResult spawned = target.structure->SpawnActor(
+        OutlinerHeader(target, begun.revision, begun.transactionId), type, {}, true);
+    if (!spawned.IsSuccess()) {
+        return OutlinerFinishScope(target, begun.transactionId, spawned);
+    }
+
+    const ObjectHandle actor = spawned.created;
+    CommandResult last = spawned;
+    // Empty Actor는 루트 SceneComponent와 함께 만든다(UE UActorFactoryEmptyActor).
+    if (type == ObjectTypeIdOf<Actor>()) {
+        last = target.structure->AddComponent(
+            OutlinerHeader(target, last.revision, begun.transactionId), actor,
+            ObjectTypeIdOf<SceneComponent>());
+        if (!last.IsSuccess()) {
+            return OutlinerFinishScope(target, begun.transactionId, last);
+        }
+    }
+
+    PropertyPathBuffer path;
+    if (!ParsePropertyPath(target.world->Objects(), target.world->Access(), actor,
+                           Actor::LabelFieldName, path)) {
+        // Actor에는 label 필드가 늘 있다 — 찾지 못하면 계약 위반이다.
+        Log::Error(LogLevelEditor,
+                   "The placed actor has no '{Field}' field; the placement is "
+                   "cancelled",
+                   Actor::LabelFieldName);
+        CommandResult unknown;
+        unknown.status = CommandStatus::Rejected;
+        unknown.issue = CommandIssue::UnknownField;
+        unknown.revision = last.revision;
+        return OutlinerFinishScope(target, begun.transactionId, unknown);
+    }
+
+    const ObjectHandle targets[] = {actor};
+    last = target.commands->SetProperty(OutlinerHeader(target, last.revision, begun.transactionId),
+                                        targets, path.View(), value);
+    if (!last.IsSuccess()) {
+        return OutlinerFinishScope(target, begun.transactionId, last);
+    }
+
+    last.created = actor;
     return OutlinerFinishScope(target, begun.transactionId, last);
 }
 

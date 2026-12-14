@@ -160,6 +160,11 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "unknown render mode";
     }
 
+    // 편집 보기 모드(42.5a절 RN6a)다.
+    if (static_cast<uint8>(desc.viewMode) > LastRenderViewMode) {
+        return "unknown view mode";
+    }
+
     if (desc.post.pathTracingSamplesPerPixel == 0) {
         return "path tracing samples per pixel is zero";
     }
@@ -197,6 +202,27 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.projection = desc.projection;
     view.renderPath = desc.renderPath;
     view.post = desc.post;
+    // 편집 보기 모드 파생값(42.5a절 RN6a — UE EngineShowFlagOverride: Unlit·Wireframe은 Lighting·
+    // PostProcessing 끔)이다.
+    view.viewMode = desc.viewMode;
+    view.lighting =
+        desc.viewMode != RenderViewMode::Unlit && desc.viewMode != RenderViewMode::Wireframe;
+    view.postProcessing = view.lighting;
+    if (!view.lighting) {
+        view.post.ambientOcclusionIntensity = 0.0f;
+        view.post.screenSpaceReflectionIntensity = 0.0f;
+        view.post.dynamicGlobalIlluminationMethod = DynamicGiMethod::None;
+    }
+
+    if (!view.postProcessing) {
+        view.post.antiAliasing = AntiAliasingMethod::None;
+        view.post.bloomIntensity = 0.0f;
+        view.post.sharpen = 0.0f;
+        view.post.vignetteIntensity = 0.0f;
+        view.post.quantizationDither = false;
+        view.post.exposureMethod = AutoExposureMethod::Manual;
+        view.post.applyPhysicalCameraExposure = false;
+    }
     // UE도 [0.05, 1]로 자른다(SceneRendering.cpp — FViewInfo 설정).
     view.subsurfaceTransmittanceDistance =
         math::Clamp(desc.subsurfaceTransmittanceDistance, MinSubsurfaceTransmittanceDistance,
@@ -420,6 +446,7 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u) |
         (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
     out.deferredShading = current.renderPath == RenderPath::Deferred ? 1u : 0u;
+    out.viewMode = static_cast<uint32>(current.viewMode);
     // 간접광 배율 셋(35.2절 RS11a — UE
     // IndirectLightingColorScale·PrecomputedIndirect*ColorScale)이다.
     const IndirectLightingScales scales = ComputeIndirectLightingScales(

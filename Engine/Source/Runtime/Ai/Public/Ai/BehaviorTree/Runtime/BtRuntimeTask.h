@@ -2,10 +2,14 @@
 
 #include <Ai/BehaviorTree/Runtime/BtRuntimeNode.h>
 #include <Ai/BehaviorTree/Runtime/BtTickIntervalMemory.h>
+#include <Ai/Tasks/AiTask.h>
 #include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Gameplay/Ai/AiRequestId.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
@@ -120,6 +124,44 @@ public:
         (void)result;
     }
 
+    // --- gameplay task(Docs/Design/AiRuntime 8.10절) ---
+
+    // 이 노드가 만든 AI task가 비활성이 됐다(UE UBTTaskNode::OnGameplayTaskDeactivated — owner
+    // component가 task 표로 찾아 부른다). 기본은 task 상태가 Aborting이면
+    // FinishLatentTask(Aborted), 아니면 FinishLatentTask(Succeeded)다(UE).
+    virtual void OnGameplayTaskDeactivated(BehaviorTreeComponent& owner, uint8* memory,
+                                           GameplayTask& task) const noexcept;
+
+    // AI task T를 만들고 owner의 task 표에 이 노드로 넣는다(UE NewBTAITask). owner는 behavior tree
+    // component, controller는 owner의 AiOwner, instance 이름은 "Behavior", 우선순위는
+    // AutonomousAi다. memory는 이 노드의 instance memory다. 실행은 부른 쪽이
+    // ReadyForActivation한다. 오류: controller 없음 InvalidArgument(계약 위반 Error 로그),
+    // 만들기·InitTask 오류, 표 넣기 할당 실패(Error 뒤 task를 EndTask한다).
+    //
+    // 사용 예:
+    //   auto made = NewBtAiTask<AiTaskMoveTo>(owner, memory);
+    //   if (!made) { return BtNodeResult::Failed; }
+    template <class T>
+    Result<SharedPtr<T>> NewBtAiTask(BehaviorTreeComponent& owner,
+                                     const uint8* memory) const noexcept {
+        BtAiTaskContext context;
+        if (auto prepared = PrepareBtAiTask(owner, context); !prepared) {
+            return Result<SharedPtr<T>>::Failure(prepared.Error());
+        }
+
+        auto made = AiTask::NewAiTask<T>(*context.world, context.controller, context.owner,
+                                         Optional<uint8>(), context.instanceName);
+        if (!made) {
+            return made;
+        }
+
+        if (auto attached = AttachBtAiTask(owner, memory, *made.Value()); !attached) {
+            return Result<SharedPtr<T>>::Failure(attached.Error());
+        }
+
+        return made;
+    }
+
 protected:
     BtRuntimeTask() noexcept : BtRuntimeNode(BtRuntimeNodeKind::Task) {
     }
@@ -130,6 +172,21 @@ protected:
 
 private:
     friend class BehaviorTreeTemplateBuilder;
+
+    // NewBtAiTask가 쓰는 owner 정보다.
+    struct BtAiTaskContext {
+        World* world = nullptr;
+        ObjectHandle controller;
+        ObjectHandle owner;
+        Name instanceName;
+    };
+
+    // owner의 World·controller·instance 이름을 채운다. 오류: controller 없음 InvalidArgument(Error
+    // 로그). 이름을 pool에 넣지 못하면 이름 없이 잇는다(Warning).
+    Result<void> PrepareBtAiTask(BehaviorTreeComponent& owner, BtAiTaskContext& out) const noexcept;
+    // 만든 task를 owner 표에 넣는다. 실패(할당·stack 밖)는 Error 뒤 task를 EndTask하고 그 오류다.
+    Result<void> AttachBtAiTask(BehaviorTreeComponent& owner, const uint8* memory,
+                                GameplayTask& task) const noexcept;
 
     Span<const BtExecutionIndex> services_;
     bool ignoreRestartSelf_ = false;

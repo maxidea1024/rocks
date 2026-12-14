@@ -63,6 +63,19 @@ inline constexpr uint32 MaxSubsurfaceSampleSet = 2;
 inline constexpr uint32 MaxSubsurfaceBurleyNumSamplesOverride = 64;
 inline constexpr uint32 DefaultSubsurfaceBurleyMinMipsTileCount = 4000;
 
+// 편집 보기 모드다(Renderer 42.2절 RN6 — UE EViewModeIndex: Lit VMI_Lit, Unlit VMI_Unlit, Wireframe
+// VMI_Wireframe, DetailLighting VMI_Lit_DetailLighting, LightingOnly VMI_LightingOnly, Reflections
+// VMI_ReflectionOverride). 값은 셰이더 상수(View viewMode)와 같다.
+enum class RenderViewMode : uint8 {
+    Lit = 0,
+    Unlit = 1,
+    Wireframe = 2,
+    DetailLighting = 3,
+    LightingOnly = 4,
+    Reflections = 5
+};
+inline constexpr uint8 LastRenderViewMode = static_cast<uint8>(RenderViewMode::Reflections);
+
 struct ViewDesc {
     ViewId id;
     // 에디터 view인가다(Renderer 39.5b절 RS13b — 참이면 편집 단순 요소를 PC9a로 합성한다, UE
@@ -116,6 +129,9 @@ struct ViewDesc {
     RenderPath renderPath = RenderPath::ForwardPlus;
     // 렌더 모드다(35.2절 RS11b — 기본 Raster).
     RenderMode renderMode = RenderMode::Raster;
+    // 편집 보기 모드다(42절 RN6 — 기본 Lit, 에디터 viewport의 View Modes 메뉴). Unlit·Wireframe은
+    // 조명·안개·대기·후처리 없이 그린다(UE ApplyViewMode·EngineShowFlagOverride).
+    RenderViewMode viewMode = RenderViewMode::Lit;
     // 후처리 설정이다(29.2절 RS6a — 기본은 UE 기본값).
     PostSettings post;
     // Subsurface 모델의 subsurface 색을 투과율로 보는 거리(m — 32.3절 RS9a1)다. 호스트가 설정

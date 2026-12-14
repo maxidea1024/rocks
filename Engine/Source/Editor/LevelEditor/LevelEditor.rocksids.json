@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::PlacementUserSettings::recentlyPlaced",
+      "id": "206e2ad634e64606a0b22e959b026f97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::PlacementUserSettings",
+      "id": "405891c255044e768c70ef17554fea50",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

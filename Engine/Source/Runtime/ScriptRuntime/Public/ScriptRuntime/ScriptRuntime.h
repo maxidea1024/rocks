@@ -110,6 +110,14 @@ public:
         return session_;
     }
 
+    // 자기 클래스 기록의 캡처한 초기값이 쥔 Ref 값을 방문한다(25장 29.32절 c4-D6 — 캡처는 session
+    // 밖이라 Session().VisitRefValues가 보지 않는다). 에셋 bridge의 표시 회수가 캡처만 가리키는
+    // 칸을 가른다.
+    //   (void)runtime.VisitCapturedRefValues(&PinAsset, &assets);
+    // 실패: visit이 null이면 InvalidArgument.
+    Result<void> VisitCapturedRefValues(sparks::VmSession::RefVisitor visit,
+                                        void* context) const noexcept;
+
     // 등록을 함께 쓰는 공유 객체다(생성 인자 또는 자기 전용 — 16장 20.3절).
     ScriptTypeShare& TypeShare() noexcept {
         return *share_;

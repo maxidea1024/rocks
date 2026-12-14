@@ -44,4 +44,12 @@ struct SettingsProbeRender {
     ROCKS_PROPERTY(Edit, Category = "Render") float exposure = 1.0f;
 };
 
+// 노출 필드가 없는 설정이다(사용자 상태만 — 설정 화면에 절이 없다, 31장 세부 1 개정 20).
+ROCKS_STRUCT(Settings(Branch = "Editor", Section = "ProbeHidden"))
+struct SettingsProbeHidden {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(UserConfig) int32 openCount = 0;
+};
+
 } // namespace rocks::world_fixture

@@ -3,51 +3,93 @@
   "entries": [
     {
       "kind": "field",
-      "name": "rocks::editor::AutosaveSettings::assets",
+      "name": "rocks::editor::EditorStartupSettings::lastLevel",
+      "id": "57a1291c3907402b96f3e35673757b91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LoadingSavingSettings::assets",
       "id": "05f4010e3d5040c389017256958429e7",
-      "aliases": [],
+      "aliases": [
+        "rocks::editor::AutosaveSettings::assets"
+      ],
       "retired": false
     },
     {
       "kind": "field",
-      "name": "rocks::editor::AutosaveSettings::enabled",
+      "name": "rocks::editor::LoadingSavingSettings::enabled",
       "id": "07b0a5f142eb4238a0704c9eae9cf525",
-      "aliases": [],
+      "aliases": [
+        "rocks::editor::AutosaveSettings::enabled"
+      ],
       "retired": false
     },
     {
       "kind": "field",
-      "name": "rocks::editor::AutosaveSettings::interactionDelaySeconds",
+      "name": "rocks::editor::LoadingSavingSettings::interactionDelaySeconds",
       "id": "cc66bff5fa2b4b90835073bf13055cab",
-      "aliases": [],
+      "aliases": [
+        "rocks::editor::AutosaveSettings::interactionDelaySeconds"
+      ],
       "retired": false
     },
     {
       "kind": "field",
-      "name": "rocks::editor::AutosaveSettings::intervalMinutes",
+      "name": "rocks::editor::LoadingSavingSettings::intervalMinutes",
       "id": "2fe1c1c7bb7c4c79be8d7cdd72de3a2a",
-      "aliases": [],
+      "aliases": [
+        "rocks::editor::AutosaveSettings::intervalMinutes"
+      ],
       "retired": false
     },
     {
       "kind": "field",
-      "name": "rocks::editor::AutosaveSettings::levels",
+      "name": "rocks::editor::LoadingSavingSettings::levels",
       "id": "f2c00b0359ff49be95f3a4fe0bb6327d",
+      "aliases": [
+        "rocks::editor::AutosaveSettings::levels"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LoadingSavingSettings::loadLevelAtStartup",
+      "id": "7873ebfd6a714bde9679d138a19bbbcf",
       "aliases": [],
       "retired": false
     },
     {
       "kind": "field",
-      "name": "rocks::editor::AutosaveSettings::warningSeconds",
+      "name": "rocks::editor::LoadingSavingSettings::warningSeconds",
       "id": "9fc5a87499554694ab7dd769abe546cc",
+      "aliases": [
+        "rocks::editor::AutosaveSettings::warningSeconds"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditorStartupSettings",
+      "id": "fae03e0951374d3c9cdc4d4668e404f8",
       "aliases": [],
       "retired": false
     },
     {
       "kind": "type",
-      "name": "rocks::editor::AutosaveSettings",
-      "id": "1ee6405ccdb04ffbbba46f3c50c7a99b",
+      "name": "rocks::editor::LevelLoadAtStartup",
+      "id": "08c9e59913e64b559099e2e49154bfcb",
       "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::LoadingSavingSettings",
+      "id": "1ee6405ccdb04ffbbba46f3c50c7a99b",
+      "aliases": [
+        "rocks::editor::AutosaveSettings"
+      ],
       "retired": false
     }
   ]
