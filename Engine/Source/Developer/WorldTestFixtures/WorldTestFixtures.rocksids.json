@@ -3,6 +3,20 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::world_fixture::AssetValueScene::asset",
+      "id": "3b008cba71dc4293b397f0b7c27bdea0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::AssetValueScene::editorAsset",
+      "id": "83f89e711cf3442f99ba715d95a9407a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CommandContainerEntry::weight",
       "id": "549b28f8cbfb45e38710fa69da8317cf",
       "aliases": [],
@@ -334,6 +348,20 @@
       "kind": "field",
       "name": "rocks::world_fixture::CommandShapeSettings::width",
       "id": "b8352eba8207492484e10b54044ac6e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EditorValueScene::asset",
+      "id": "b06d6191d23f469ca56a61a63446b7aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EditorValueScene::value",
+      "id": "083b51778b2948d6bfa958a93e5bf255",
       "aliases": [],
       "retired": false
     },
@@ -1566,6 +1594,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::AssetValueScene",
+      "id": "e1a04180a3634063943192a19e6cfa61",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::CommandContainerEntry",
       "id": "546a01ba813e4e9785144fd18918d42f",
       "aliases": [],
@@ -1687,6 +1722,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::EditorMarkerScene",
       "id": "4a7fd5b970114e2b9138abd4152bc10d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::EditorValueScene",
+      "id": "b59eb3b751064f45a969edce01f7ee3d",
       "aliases": [],
       "retired": false
     },

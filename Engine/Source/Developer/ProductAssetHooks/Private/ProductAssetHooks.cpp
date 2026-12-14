@@ -10,6 +10,7 @@
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
 #include <PrefabEditor/PrefabPlacementSoftValues.h>
+#include <PrefabEditor/PrefabPlacementTypes.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
 #include <TextureTools/TextureImport.h>
 
@@ -84,7 +85,18 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
         return Result<void>::Failure(soft.Error());
     }
 
-    return tokens.TryPushBack(Move(soft.Value()));
+    if (auto pushed = tokens.TryPushBack(Move(soft.Value())); !pushed) {
+        return pushed;
+    }
+
+    // 레벨 저장의 프리팹 배치 추가 노드 타입(레벨 쿠킹 키 — Docs/Design/Prefab/29-Pf8Cook.ko.md
+    // 16.37.3절 B5).
+    auto types = RegisterPrefabPlacementTypes(table);
+    if (!types) {
+        return Result<void>::Failure(types.Error());
+    }
+
+    return tokens.TryPushBack(Move(types.Value()));
 }
 
 } // namespace rocks

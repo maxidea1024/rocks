@@ -7,6 +7,7 @@
 #include <Object/ObjectAccessContext.h>
 #include <World/Level.generated.h>
 #include <World/Level.h>
+#include <World/LevelStrip.h>
 
 namespace rocks::level_detail {
 
@@ -14,33 +15,46 @@ namespace {
 
 constexpr LogCategory LogLevelRecode{"LevelAssets"};
 
-// level(임시 Registry의 Strip한 Level)의 배치 원소 payload 안 Soft 값 수다(같은 값은 하나로).
-Result<usize> CountRecodedPlacementSoftValues(Allocator& allocator, ObjectRegistry& registry,
-                                              const ObjectAccessContext& access, ObjectHandle level,
-                                              const AssetTypeHookTable* hooks) noexcept {
+// level(임시 Registry의 Strip한 Level)의 배치 기록을 꺼내 placements.cook으로 고친 뒤 다시 넣는다.
+// 고치기가 실패해도 기록은 다시 넣는다(임시 Registry는 버리지만 Level 상태를 섞지 않는다).
+Result<void> CookRecodedPlacements(Allocator& allocator, ObjectRegistry& registry,
+                                   const ObjectAccessContext& access, ObjectHandle level,
+                                   const LevelRecodePlacements& placements) noexcept {
+    Array<InstancedStruct<>> held(allocator);
+    if (auto taken = ExchangeUnadoptedLevelPlacements(registry, access, level, held); !taken) {
+        return taken;
+    }
+
+    ErrorCode cooked = ErrorCode::None;
+    if (!held.IsEmpty()) {
+        if (auto done = placements.cook(held, placements.user); !done) {
+            cooked = done.Error();
+        }
+    }
+
+    if (auto put = ExchangeUnadoptedLevelPlacements(registry, access, level, held); !put) {
+        return put;
+    }
+
+    return cooked == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(cooked);
+}
+
+// level(임시 Registry의 Strip한 Level)의 배치 원소 payload 안 Soft 값을 out 끝에 모은다.
+Result<void> CollectRecodedPlacementSoftValues(Allocator& allocator, ObjectRegistry& registry,
+                                               const ObjectAccessContext& access,
+                                               ObjectHandle level, const AssetTypeHookTable* hooks,
+                                               Array<SoftObjectRef<>>& out) noexcept {
     auto borrowed = registry.Resolve<Level>(access, level);
     if (!borrowed) {
-        return Result<usize>::Failure(borrowed.Error());
+        return Result<void>::Failure(borrowed.Error());
     }
 
     auto owner = borrowed.Value().Get();
     if (!owner) {
-        return Result<usize>::Failure(owner.Error());
+        return Result<void>::Failure(owner.Error());
     }
 
-    Array<SoftObjectRef<>> values(allocator);
-    if (auto collected =
-            CollectLevelPlacementSoftValues(allocator, hooks, owner.Value()->Placements(), values);
-        !collected) {
-        return Result<usize>::Failure(collected.Error());
-    }
-
-    Array<WorldBodySoftUse> uses(allocator);
-    if (auto merged = AddWorldBodyPlainSoftUses(values.View(), uses); !merged) {
-        return Result<usize>::Failure(merged.Error());
-    }
-
-    return Result<usize>::Success(uses.Size());
+    return CollectLevelPlacementSoftValues(allocator, hooks, owner.Value()->Placements(), out);
 }
 
 } // namespace
@@ -49,7 +63,7 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                                    Span<const uint8> editorBytes, const WorldBodyTables& tables,
                                    ContextId context, StringView use, LevelBodyEncodeResult& out,
                                    LevelRecodeReport& report,
-                                   const AssetTypeHookTable* placementSoftHooks) noexcept {
+                                   const LevelRecodePlacements* placements) noexcept {
     report = LevelRecodeReport{};
     RegistryOptions options;
     options.names = registry.Names();
@@ -105,25 +119,35 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                               stripped.Value().removedComponents);
                 }
 
-                if (auto encoded =
-                        EncodeLevelBody(allocator, temporary, registry.Types(), access,
-                                        root.Value().Handle(), LevelSaveConfig::Cooked, out);
-                    !encoded) {
-                    error = encoded.Error();
-                } else if (placementSoftHooks != nullptr) {
-                    auto counted = CountRecodedPlacementSoftValues(
-                        allocator, temporary, access, root.Value().Handle(), placementSoftHooks);
-                    // 세기는 흔적(경고)용이다 — 걷지 못한 payload는 Error 로그 뒤 계속한다(할당
-                    // 실패만 오류다).
-                    if (counted) {
-                        report.placementSoftValues = counted.Value();
-                    } else if (counted.Error() == ErrorCode::OutOfMemory) {
-                        error = counted.Error();
-                    } else {
+                const ObjectHandle level = root.Value().Handle();
+                if (placements != nullptr && placements->cook != nullptr) {
+                    if (auto cooked =
+                            CookRecodedPlacements(allocator, temporary, access, level, *placements);
+                        !cooked) {
                         Log::Error(LogLevelRecode,
-                                   "Level {Level} placement soft references could not be counted "
-                                   "for {Use}: {Error}",
-                                   asset.value, use, ErrorCodeName(counted.Error()));
+                                   "Level {Level} placements could not be prepared for {Use}: "
+                                   "{Error}",
+                                   asset.value, use, ErrorCodeName(cooked.Error()));
+                        error = cooked.Error();
+                    }
+                }
+
+                if (error == ErrorCode::None) {
+                    if (auto encoded = EncodeLevelBody(allocator, temporary, registry.Types(),
+                                                       access, level, LevelSaveConfig::Cooked, out);
+                        !encoded) {
+                        error = encoded.Error();
+                    } else if (placements != nullptr && placements->softValues != nullptr) {
+                        if (auto collected = CollectRecodedPlacementSoftValues(
+                                allocator, temporary, access, level, placements->softHooks,
+                                *placements->softValues);
+                            !collected) {
+                            Log::Error(LogLevelRecode,
+                                       "Level {Level} placement soft references could not be "
+                                       "collected for {Use}: {Error}",
+                                       asset.value, use, ErrorCodeName(collected.Error()));
+                            error = collected.Error();
+                        }
                     }
                 }
             }

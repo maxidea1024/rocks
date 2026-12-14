@@ -59,8 +59,10 @@ struct ProductCookProcessors {
     // 레벨(LevelPackage 4.1절 — 등록이 처리기 표의 TypeRegistry를 건다).
     LevelCookProcessor level;
     // 프리팹(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37절 — 쿠킹 평탄화, 등록이 처리기 표의
-    // TypeRegistry를 건다).
+    // TypeRegistry를 건다). 레벨 처리기의 PrefabPlacement 배치 쿠커이기도 하다(16.37.3절 B1 — 첫
+    // 등록이 한 번 건다).
     PrefabCookProcessor prefab;
+    bool prefabPlacementLinked = false;
     MaterialCookProcessor material;
     // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
     MaterialEditorShaderSetRebuilder rebuilder{material};

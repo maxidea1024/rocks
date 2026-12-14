@@ -534,8 +534,8 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     const AssetLease& lease = resolved.Value().source.lease;
     const SharedPtr<const PrefabArchetype>& layered = resolved.Value().layered;
 
-    // baseRevision은 Editor 구성 값이라 Cooked 구성 원형과는 늘 다르다(구성이 열쇠에 든다 —
-    // 14.7절 PF5e3). 쿠킹 레벨의 갱신 판정은 PF8 쿠킹이 맡는다.
+    // Editor 구성은 저장 뒤 바뀐 원형을 Warning 뒤 지금 원형으로 펼친다(14.7절). Cooked 구성은
+    // ResolvePrefabPlacement가 쿠킹 키 대조로 이미 거부했다(16.37.3절 B4).
     const bool revisionChanged = archetype->Configuration() == ClassDefaultsConfiguration::Editor &&
                                  archetype->ResolvedRevision() != placement.baseRevision;
     if (revisionChanged) {
@@ -627,6 +627,23 @@ Result<PrefabPlacementResolved> ResolvePrefabPlacement(PrefabLevelPlacements& pl
                    "lease",
                    placement.prefab.asset.value, placement.instanceGuid);
         return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 쿠킹 레벨 배치는 레벨 쿠커가 그 prefab의 쿠킹 키로 맞춘 집합이다(Docs/Design/Prefab/
+    // 29-Pf8Cook.ko.md 16.37.3절 B4 — 키가 다르면 빠진 노드 항목 빼기·검사가 다른 원형 기준이다).
+    if (archetype->Configuration() == ClassDefaultsConfiguration::Cooked &&
+        archetype->ResolvedRevision() != placement.baseRevision) {
+        Log::Error(prefab_level_placements::LogPrefabPlacement,
+                   "Prefab {Prefab} placement {Instance} was cooked against another revision of "
+                   "the prefab; recook the level",
+                   placement.prefab.asset.value, placement.instanceGuid);
+        if (failure != nullptr) {
+            failure->code = AssetDiagnosticCode::PrefabCookedRevisionMismatch;
+            failure->error = ErrorCode::Unsupported;
+            failure->asset = placement.prefab.asset;
+        }
+
+        return Out::Failure(ErrorCode::Unsupported);
     }
 
     // 추가 중첩이 있는 Editor 구성 배치는 층 원형이다(15.29.15절 — Cooked는 spawn이

@@ -6,6 +6,7 @@
 #include <LevelAssets/LevelDiagnostics.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
+#include <Object/ObjectAccessContext.h>
 #include <Config/ConfigContext.h>
 #include <Core/Text/NamePool.h>
 #include <Navigation/NavigationSettings.generated.h>
@@ -226,7 +227,84 @@ bool HasEditorDependency(const AssetIndexEntry& entry, AssetId asset, bool soft)
     return false;
 }
 
+// 배치 쿠킹 dispatch의 사용자 값이다.
+struct LevelPlacementCookRun {
+    CookContext* context = nullptr;
+    Span<const LevelPlacementCookerRow> cookers;
+};
+
+// 원소마다 그 타입의 쿠커를 부른다(LevelRecodePlacements::cook). 쿠커가 없는 타입은 그대로 두고
+// 타입마다 Warning 한 줄이다(16.37.3절 B1).
+Result<void> CookLevelPlacements(Array<InstancedStruct<>>& placements, void* user) noexcept {
+    LevelPlacementCookRun& run = *static_cast<LevelPlacementCookRun*>(user);
+    CookContext& context = *run.context;
+    Array<TypeId> unhandled(*context.allocator);
+    for (InstancedStruct<>& element : placements) {
+        if (element.IsEmpty()) {
+            continue;
+        }
+
+        const TypeId type = element.Type().Id();
+        const LevelPlacementCooker* cooker = nullptr;
+        for (const LevelPlacementCookerRow& row : run.cookers) {
+            if (row.type == type) {
+                cooker = row.cooker;
+                break;
+            }
+        }
+
+        if (cooker == nullptr) {
+            bool seen = false;
+            for (const TypeId& known : unhandled) {
+                seen = seen || known == type;
+            }
+
+            if (!seen) {
+                if (auto pushed = unhandled.TryPushBack(type); !pushed) {
+                    return pushed;
+                }
+            }
+
+            continue;
+        }
+
+        // 재인코드는 임시 Registry 접근 scope 안에서 이 dispatch를 부른다. 쿠커는 편집기 Registry
+        // (context.registry)를 쓰므로 그 문맥 scope를 연다.
+        ObjectAccessScope scope(context.access);
+        if (auto cooked = cooker->CookPlacement(context, element); !cooked) {
+            return cooked;
+        }
+    }
+
+    for (const TypeId& type : unhandled) {
+        Log::Warning(LogLevelCook,
+                     "Level {Level} placements of type {Type} have no placement cooker; they are "
+                     "copied as saved and a cooked game may not spawn them",
+                     context.entry->id.value, type);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
+
+Result<void> LevelCookProcessor::AddPlacementCooker(TypeId elementType,
+                                                    const LevelPlacementCooker& cooker) noexcept {
+    if (elementType == TypeId{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    usize at = 0;
+    while (at < placementCookers_.Size() && GuidLess(placementCookers_[at].type, elementType)) {
+        ++at;
+    }
+
+    if (at < placementCookers_.Size() && placementCookers_[at].type == elementType) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    return placementCookers_.TryInsert(LevelPlacementCookerRow{elementType, &cooker}, at);
+}
 
 Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     if (context.allocator == nullptr || context.registry == nullptr || context.entry == nullptr ||
@@ -314,15 +392,29 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         return LevelCookFail(context, AssetDiagnosticCode::CorruptPackage, editorBytes.Error());
     }
 
-    // 에디터 본문 해석 → EditorOnly 클래스 객체 빼기(RecodeBody 안 — World Strip) → Cooked 인코딩.
+    // 에디터 본문 해석 → EditorOnly 클래스 객체 빼기(RecodeBody 안 — World Strip) → 배치 쿠커 →
+    // Cooked 인코딩 → 고친 배치 원소 payload 안 Soft 값 모으기(16.37.3절 B2).
     LevelBodyEncodeResult cooked(allocator);
     {
+        Array<SoftObjectRef<>> placementSoft(allocator);
+        LevelPlacementCookRun run{&context, placementCookers_.View()};
+        level_detail::LevelRecodePlacements placements;
+        placements.cook = &CookLevelPlacements;
+        placements.user = &run;
+        placements.softHooks = context.hooks;
+        placements.softValues = &placementSoft;
         level_detail::LevelRecodeReport report;
         auto recoded = level_detail::RecodeLevelBodyCooked(
             allocator, registry, context.entry->id, editorBytes.Value(),
             WorldBodyTables{values.types.View(), values.subobjects.View()},
-            LevelCookRegistryContext, "cooking", cooked, report, context.hooks);
+            LevelCookRegistryContext, "cooking", cooked, report, &placements);
         if (!recoded) {
+            // 배치 쿠커가 둔 진단은 그대로 둔다(본문 진단이 없을 때).
+            if (report.code == AssetDiagnosticCode::None && context.failure != nullptr &&
+                context.failure->error != ErrorCode::None) {
+                return Result<void>::Failure(recoded.Error());
+            }
+
             auto failed = LevelCookFail(context, report.code, recoded.Error());
             if (report.violations != 0 && context.failure != nullptr) {
                 context.failure->detail = report.violations;
@@ -331,14 +423,11 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
             return failed;
         }
 
-        // Cooked 의존·Strip은 PF8이 스키마로 정한다. 그때까지 배치 override payload 안 Soft 값은
-        // 쿠킹 의존 표에 들지 않는다 — 조용히 놓치지 않게 흔적을 남긴다(Docs/Design/Prefab/
-        // 28-Pf7gOverrideMigration.ko.md 16.36.3절 N6).
-        if (report.placementSoftValues != 0) {
-            Log::Warning(LogLevelCook,
-                         "Level {Level} placements carry {Count} soft references inside override "
-                         "payloads; the cooked package does not list them as dependencies yet",
-                         context.entry->id.value, report.placementSoftValues);
+        // 배치 payload 안 Soft 값은 본문 Soft 쓰임과 같은 정렬·병합 규칙으로 합친다(저장 N4와 같다
+        // — Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절).
+        if (auto merged = AddWorldBodyPlainSoftUses(placementSoft.View(), cooked.softUses);
+            !merged) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, merged.Error());
         }
     }
 
@@ -611,7 +700,6 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
 Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
                                                  const AssetIndexEntry& entry,
                                                  const AssetIndex& index) const noexcept {
-    (void)index;
     if (types_ == nullptr) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
@@ -627,6 +715,15 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
     }
 
     writer.WriteU32(invalid.Value());
+    // 배치 쿠커 입력(16.37.3절 B5 — TypeId 순).
+    writer.WriteU32(static_cast<uint32>(placementCookers_.Size()));
+    for (const LevelPlacementCookerRow& row : placementCookers_) {
+        writer.WriteGuid(row.type);
+        if (auto written = row.cooker->WritePlacementKey(writer, entry, index); !written) {
+            return Result<bool>::Failure(written.Error());
+        }
+    }
+
     return Result<bool>::Success(true);
 }
 

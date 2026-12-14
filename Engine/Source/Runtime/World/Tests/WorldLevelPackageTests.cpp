@@ -14,6 +14,7 @@
 #include <World/World.h>
 #include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -714,6 +715,90 @@ TEST(LevelPackage_SaveChecksReportCrossLevelReferences) {
     const CheckOutcome fromOther = RunCheck(fixture, other.Value(), LevelCheckPoint::EditorSave);
     CHECK(fromOther.passed);
     REQUIRE(world.Shutdown());
+}
+
+// 배치 기록 맞바꾸기(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B1 — 레벨 쿠킹 재인코드):
+// 편입하지 않은 사본 Level의 배치 기록과 호출자 배열을 맞바꾸고 다시 맞바꾸면 처음 그대로다. 편입한
+// Level은 InvalidArgument이고 기록도 배열도 그대로다.
+TEST(LevelStrip_ExchangeUnadoptedPlacements) {
+    PackageFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto placement = [&](int32 value) noexcept {
+        InstancedStruct<> element;
+        if (element.Emplace<world_fixture::SavePlacement>(fixture.types, fixture.allocator)) {
+            element.Get<world_fixture::SavePlacement>()->value = value;
+        }
+
+        return element;
+    };
+    {
+        Array<InstancedStruct<>> saved(fixture.allocator);
+        REQUIRE(saved.TryPushBack(placement(1)));
+        REQUIRE(saved.TryPushBack(placement(2)));
+        REQUIRE(world.SetLevelPlacements(level, Move(saved)));
+    }
+
+    auto valueAt = [](Span<const InstancedStruct<>> elements, usize index) noexcept {
+        const auto* value = elements[index].Get<world_fixture::SavePlacement>();
+        return value != nullptr ? value->value : -1;
+    };
+
+    // 편입한 Level은 고치지 않는다.
+    Array<InstancedStruct<>> held(fixture.allocator);
+    REQUIRE(held.TryPushBack(placement(3)));
+    auto adopted = ExchangeUnadoptedLevelPlacements(world.Objects(), world.Access(), level, held);
+    CHECK(!adopted && adopted.Error() == ErrorCode::InvalidArgument);
+    REQUIRE(held.Size() == 1);
+    CHECK(valueAt(held.View(), 0) == 3);
+    auto kept = world.With<Level>(level, [&](Level& value) noexcept {
+        return value.Placements().Size() == 2 && valueAt(value.Placements(), 0) == 1;
+    });
+    CHECK(kept && kept.Value());
+
+    ObjectRegistry scratch(fixture.allocator, fixture.types, {0x4c505843ull, 1});
+    const ObjectAccessContext access = scratch.OwnerAccess();
+    auto root = ReloadDetached(fixture, scratch, level);
+    REQUIRE(root);
+    const ObjectHandle copy = root.Value().Handle();
+    auto copyPlacements = [&]() noexcept -> Array<int32> {
+        Array<int32> values(fixture.allocator);
+        ObjectAccessScope scope(access);
+        auto borrowed = scratch.Resolve<Level>(access, copy);
+        auto object = borrowed ? borrowed.Value().Get() : Result<Level*>::Failure(borrowed.Error());
+        if (object) {
+            const Span<const InstancedStruct<>> elements = object.Value()->Placements();
+            for (usize index = 0; index < elements.Size(); ++index) {
+                CHECK(values.TryPushBack(valueAt(elements, index)));
+            }
+        }
+
+        return values;
+    };
+
+    REQUIRE(ExchangeUnadoptedLevelPlacements(scratch, access, copy, held));
+    REQUIRE(held.Size() == 2);
+    CHECK(valueAt(held.View(), 0) == 1 && valueAt(held.View(), 1) == 2);
+    {
+        Array<int32> values = copyPlacements();
+        REQUIRE(values.Size() == 1);
+        CHECK(values[0] == 3);
+    }
+
+    REQUIRE(ExchangeUnadoptedLevelPlacements(scratch, access, copy, held));
+    REQUIRE(held.Size() == 1);
+    CHECK(valueAt(held.View(), 0) == 3);
+    {
+        Array<int32> values = copyPlacements();
+        REQUIRE(values.Size() == 2);
+        CHECK(values[0] == 1 && values[1] == 2);
+    }
+
+    // Level이 아닌 handle은 그 Resolve 오류다.
+    auto notLevel = ExchangeUnadoptedLevelPlacements(scratch, access, ObjectHandle{}, held);
+    CHECK(!notLevel);
 }
 
 } // namespace world_level_package_tests_file
