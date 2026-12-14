@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215, EI4c2 구현 216)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -652,3 +652,19 @@
 - **ScriptRuntime(`ScriptClasses.cpp`):** `LazySoftSlots(value, element, key, 세 host 자리)`가 칸의 소프트 참조를 본다. 소프트 참조가 있고 host 값 Asset(에셋 `T`)이 없을 때 참이다. 클래스 필드와 Sparks struct 멤버의 FieldFlags에 그때 `LazyLoad`를 더한다(c-D2).
 - **시험:** `ScriptAssets_SoftFieldsAreLazy`(필드 `Soft<T>?`·`Array<Soft<T>>`·`Set<Soft<T>>`·`Map<string, Soft<T>>`는 LazyLoad, `Map<Soft<T>, T>`·`T?`·struct 필드는 아님, struct 멤버 `Soft<T>?`는 LazyLoad·`T?`는 아님).
 - **확인:** ScriptAssets_SoftFieldsAreLazy, Script 293 — 모두 통과.
+
+### 29.29 EI4c2 구현(개정 216)
+
+- **ObjectRuntime(`Object/ClassDefaults.h`·`TypeLease.cpp`):** `ClassDefaultsSoftReference{asset, effectiveFlags, stepCount, fieldIds[MaxPropertyPathSteps]}` — 대상 AssetId, 그 위치의 유효 플래그(EditorOnly·Required), 값 경로 단계마다의 필드 ID(원소·key 단계는 그 컨테이너 필드 ID). `ClassDefaults::SoftReferences(configuration)`이 구성마다 목록을 내준다(encode 순). 게시 블록은 상태 → Soft 목록(정렬) → 레코드 byte 순이고 크기 계산은 넘침 검사를 거친다.
+  - c-D3의 "객체 경로"는 목록에 두지 않았다. 대조에 쓰는 Soft 사용은 에셋 단위다(Dependencies 행이 에셋 단위). 값 경로는 필드 ID 사슬로 둔다 — present 경로와 같은 사슬이라 덮임 판정이 바로 된다.
+- **ObjectSerialization(`ClassDefaults.cpp`):** 레코드 hook이 Soft 참조를 거부 대신 목록에 모은다. 강한·weak non-null은 그대로 `NonNullReference`다. 결정성 확인용 두 번째 encode는 버리는 목록에 모은다. 선언 subobject 레코드는 목록 없이 부르므로 Soft도 여전히 `NonNullReference`다(subobject 기본값의 Soft 대조는 소비자가 생길 때).
+- **AssetRuntime(`PackageLoad`):**
+  - `PrepareContents`가 Validate 전에 export마다 클래스 레코드를 분류해(패키지 종류로 구성 — 쿠킹은 Cooked, 원본은 Editor) Soft 목록을 둔다. 하나라도 있으면 `PackageLoadHooks::TrackPresent()`로 present 경로 수집을 켠다.
+  - `CrossCheck`는 레코드 Soft 참조 가운데 그 export의 present 경로(같거나 앞부분)에 덮이지 않은 것을 Soft 사용으로 더한 뒤 Dependencies와 대조한다(EditorOnly·Required는 유효 플래그에서).
+  - `PresentCount()`는 `collectPresent` 옵션일 때만 센다 — 대조용으로 모은 present는 차이 형식 로드의 override 집합으로 내주지 않는다.
+- **시험 fixture:** `TestSoftDefaultPart`(AssetTestFixtures — 생성자가 `SoftObjectRef<Asset> target`을 `TestSoftDefaultTarget`으로 둔다).
+- **시험:**
+  - `AssetPackage_RecordSoftReferencesMatchDependencies` — 쿠킹·원본 × 기본값 그대로(생략된 기준 Soft가 Dependencies에 있고 로드 성공)·다른 대상(파일 값이 덮어 기준 대상은 더하지 않음 — 의존에 없고 로드 성공).
+  - `ClassDefaults_ConstructorContractViolations` — Soft 필드·struct 멤버·배열 원소 레코드가 이제 성공하고 Soft 목록(대상·경로)을 확인, Soft 없는 타입은 빈 목록.
+  - `ClassDefaultsGolden` — 세 행(Soft 기본값 타입)이 실패에서 레코드 지문으로 바뀌었다.
+- **확인:** AssetPackage_ 87, ClassDefaults 29, Graph 824, Asset 636, Prefab 674, Level 224, Script 293 — 모두 통과.
