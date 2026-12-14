@@ -62,6 +62,13 @@ struct PathRunner {
         box.restore_ = true;
     }
 
+    // box를 다른 타입의 같은 모양 필드 field에 다시 묶는다(AssignDetachedValues — 재생성이 옛
+    // revision 타입 객체에서 잡은 값을 새 타입 객체에 쓴다, ScriptRuntime 28장 32.52절 c5b-D4).
+    // 호출자가 모양을 대조한다(C++ 형식은 붙이기 thunk가 대조한다).
+    static void RebindBox(DetachedValue& box, const FieldSchema& field) noexcept {
+        box.field_ = &field;
+    }
+
     // 최상위 필드의 분리가 getter 대신 메모리를 복사하게 한다(CN-D25 — 최상위 값 전체를 setter로
     // 쓰는 상자는 기준 값을 곧 덮는다).
     static void SkipGetter(PathCursor& cursor) noexcept {

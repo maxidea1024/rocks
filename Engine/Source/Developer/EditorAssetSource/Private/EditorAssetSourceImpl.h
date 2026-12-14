@@ -3,6 +3,7 @@
 #include "EditorAssetSourceInternal.h"
 
 #include <AssetCooker/CookKeys.h>
+#include <AssetCooker/CookPublish.h>
 #include <AssetCooker/CookRootLock.h>
 #include <AssetCooker/CookTargets.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -126,6 +127,14 @@ usize CountEditorClientHandles(const EditorAssetSource::Impl& impl,
 // 표의 수(client·handle·상태별 기록)를 out에 채운다(누계는 impl.totals에서 온다).
 void DescribeEditorPrepareTables(const EditorAssetSource::Impl& impl,
                                  EditorAssetSourceStats& out) noexcept;
+
+// 원천 머리(impl.header) 값의 게시기 설정이다(Initialize 정리·쿠킹이 같이 쓴다 — 빌림).
+CookPublishConfig EditorPublishConfigOf(const EditorAssetSource::Impl& impl) noexcept;
+
+// Tick 본문이다(22.4절 5 "AS5d2b 쿠킹 세부"): 고장 상태면 그 오류, Pending 기록이 없으면 무동작,
+// 아니면 우선순위 → Begin 순번으로 고른 기록 하나를 쿠킹한다. 기록 하나의 실패는 그 기록의
+// Failed이고, 오류는 원천 단위 오류(패키지 닫기 실패 — 고장 상태)뿐이다.
+Result<void> TickEditorSource(EditorAssetSource::Impl& impl) noexcept;
 
 } // namespace detail
 
