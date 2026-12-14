@@ -690,8 +690,7 @@ void AssetBrowserDialogPrompter::ReviewAdvancedCopy(const AssetBrowserAdvancedCo
                                                     AdvancedCopyCallback&& onAnswer) noexcept {
     CloseOpen();
     advancedCopy_.Reset();
-    // Shift는 주 사용자로 읽는다(물음은 사용자를 받지 않는다 — 다른 물음과 같다).
-    auto report = SharedPtr<AssetAdvancedCopyReport>::TryMake(allocator_, allocator_, shaper_, 0);
+    auto report = SharedPtr<AssetAdvancedCopyReport>::TryMake(allocator_, allocator_, shaper_);
     Result<void> shown = !report          ? Result<void>::Failure(report.Error())
                          : !EnsureToken() ? Result<void>::Failure(ErrorCode::OutOfMemory)
                                           : Result<void>::Success();

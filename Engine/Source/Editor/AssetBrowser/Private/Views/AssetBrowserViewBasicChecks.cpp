@@ -51,6 +51,9 @@ constexpr StringView BasicCheckAdvancedCopyRow = "Advanced Copy Here";
 constexpr usize BasicCheckAdvancedCopyOkButton = 0;
 constexpr usize BasicCheckAdvancedCopyCancelButton = 1;
 constexpr StringView BasicCheckAdvancedCopyCapture = "AssetAdvancedCopyDialog.ppm";
+// Advanced Copy 보고의 Find·Replace 글이다(사본 이름을 바꾼다).
+constexpr StringView BasicCheckAdvancedFind = "selftestrock";
+constexpr StringView BasicCheckAdvancedReplace = "SelfTestRockAdv";
 // 놓는 자리(본체 좌표)다.
 constexpr Vec2 BasicCheckDropOffset{80.0f, 120.0f};
 // 삭제 확인의 Delete 단추·폴더 삭제 물음의 Yes 단추 번호다(첫 단추).
@@ -93,6 +96,7 @@ bool AssetBrowserView::CheckBasicOperations(const PanelSelfCheckContext& context
     String folderB(allocator_);
     String rockInA(allocator_);
     String rockInB(allocator_);
+    String advancedInB(allocator_);
     String folderAInB(allocator_);
     String rockInAInB(allocator_);
     String renamed(allocator_);
@@ -102,6 +106,7 @@ bool AssetBrowserView::CheckBasicOperations(const PanelSelfCheckContext& context
                        BasicCheckJoin(folderB, GameMount, BasicCheckFolderB) &&
                        BasicCheckJoin(rockInA, folderA.View(), BasicCheckAssetName) &&
                        BasicCheckJoin(rockInB, folderB.View(), BasicCheckAssetName) &&
+                       BasicCheckJoin(advancedInB, folderB.View(), BasicCheckAdvancedReplace) &&
                        BasicCheckJoin(folderAInB, folderB.View(), BasicCheckFolderA) &&
                        BasicCheckJoin(rockInAInB, folderAInB.View(), BasicCheckAssetName) &&
                        BasicCheckJoin(renamed, folderA.View(), BasicCheckRenamedName) &&
@@ -334,8 +339,8 @@ bool AssetBrowserView::CheckBasicOperations(const PanelSelfCheckContext& context
     // 2b. A의 에셋을 B에 끌어 Advanced Copy Here(36.3절 23·36.4절): 저장 물음(바뀐 것 없음) 뒤
     // 보고 대화상자가 열리고 바쁘다. 맨 위 행은 끈 에셋 하나(켜짐, Relative Destination "."), 의존
     // 행은 꺼짐. 행을 끄면 OK가 꺼지고, Cancel이면 아무것도 쓰지 않는다. 다시 열어 Generate
-    // Dependencies를 껐다 켜도 맨 위 행은 켜진 채다. 캡처하고 OK면 B에 새 id 사본(보기는 A라 고르지
-    // 않음), Undo·Redo(같은 id)·Undo.
+    // Dependencies를 껐다 켜도 맨 위 행은 켜진 채다. Find/Replace로 이름을 바꾸고 캡처한 뒤 OK면
+    // B에 바꾼 이름의 새 id 사본(보기는 A라 고르지 않음), Undo·Redo(같은 id)·Undo.
     const auto openAdvancedCopy = [&](StringView what) noexcept -> AssetAdvancedCopyReport* {
         expect(dragDrop(rockInA.View(), model_.FindFolderByPath(folderB.View())),
                "dragging the asset onto folder B opens the drop menu again");
@@ -392,6 +397,14 @@ bool AssetBrowserView::CheckBasicOperations(const PanelSelfCheckContext& context
                 report->SetGenerateDependencies(true).IsOk() &&
                 onlyRootChecked(*report, rockInA.View()) && report->Plan().GeneratesDependencies(),
             "Generate Dependencies to Copy rebuilds the list and keeps the dragged asset checked");
+        // Find/Replace(대소문자 무시)는 상대 대상 전체에 든다 — 이름만 바뀌어 열은 "."이다.
+        String replacedShown(allocator_);
+        expect(report->SetFindReplace(BasicCheckAdvancedFind, BasicCheckAdvancedReplace).IsOk() &&
+                   report->FindText() == BasicCheckAdvancedFind &&
+                   report->ReplaceText() == BasicCheckAdvancedReplace &&
+                   report->DestinationShown(report->Plan().Roots()[0], replacedShown).IsOk() &&
+                   replacedShown.View() == ".",
+               "Find and Replace in the Advanced Copy report keep the destination folder '.'");
         if (context.captureModal.IsBound()) {
             expect(context.captureModal.Execute(BasicCheckAdvancedCopyCapture),
                    "the Advanced Copy report is captured");
@@ -402,18 +415,21 @@ bool AssetBrowserView::CheckBasicOperations(const PanelSelfCheckContext& context
     }
 
     RebuildIfStale();
-    const AssetId advanced = indexed(rockInB.View());
-    expect(!actions_->IsBusy() && onDisk(rockInA.View()) && onDisk(rockInB.View()) &&
-               !advanced.IsNull() && !(advanced == id) && indexed(rockInA.View()) == id &&
-               listed(rockInA.View()) && !listed(rockInB.View()),
-           "Advanced Copy writes a copy with a new id in B (not selected — folder A is shown)");
-    expect(chord(GenericUndoCommand) && !onDisk(rockInB.View()) &&
-               indexed(rockInB.View()).IsNull() && onDisk(rockInA.View()),
+    const AssetId advanced = indexed(advancedInB.View());
+    expect(!actions_->IsBusy() && onDisk(rockInA.View()) && onDisk(advancedInB.View()) &&
+               !onDisk(rockInB.View()) && !advanced.IsNull() && !(advanced == id) &&
+               indexed(rockInA.View()) == id && listed(rockInA.View()) &&
+               !listed(advancedInB.View()),
+           "Advanced Copy writes a renamed copy with a new id in B (not selected — folder A is "
+           "shown)");
+    expect(chord(GenericUndoCommand) && !onDisk(advancedInB.View()) &&
+               indexed(advancedInB.View()).IsNull() && onDisk(rockInA.View()),
            "Undo removes only the advanced copy");
-    expect(chord(GenericRedoCommand) && onDisk(rockInB.View()) &&
-               indexed(rockInB.View()) == advanced,
+    expect(chord(GenericRedoCommand) && onDisk(advancedInB.View()) &&
+               indexed(advancedInB.View()) == advanced,
            "Redo brings the advanced copy back with the same id");
-    expect(chord(GenericUndoCommand) && !onDisk(rockInB.View()) && indexed(rockInB.View()).IsNull(),
+    expect(chord(GenericUndoCommand) && !onDisk(advancedInB.View()) &&
+               indexed(advancedInB.View()).IsNull(),
            "Undo removes the advanced copy again");
 
     // 3. 지금 폴더(A)에 놓기: Copy Here만 — 고유 이름 사본, Undo.

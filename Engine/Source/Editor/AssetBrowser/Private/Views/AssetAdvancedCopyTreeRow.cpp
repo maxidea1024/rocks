@@ -93,7 +93,8 @@ Result<void> AssetAdvancedCopyTreeRow::Initialize() noexcept {
         Delegate<void(ui::CheckState)>::CreateLambda([self](ui::CheckState state) noexcept {
             if (self->item_.key != 0) {
                 self->report_.ToggleRow(AssetAdvancedCopyTreeSource::RowOfKey(self->item_.key),
-                                        state == ui::CheckState::Checked);
+                                        state == ui::CheckState::Checked,
+                                        self->check_->ActivatingUser());
             }
         }));
     initialized_ = true;
