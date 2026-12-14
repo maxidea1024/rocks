@@ -1252,8 +1252,9 @@ TEST(AssetDuplicate_RemapRejectsValueGraphBody) {
 }
 
 // 묶음 문맥(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G4·16.39.3절 PA1f3a): 서비스
-// 요청의 group이 복제 hook 문맥에 닿는다(평범한 복제는 null). remap이 group 표와 다르면
-// InvalidArgument이고 hook을 부르지 않으며 아무것도 쓰지 않는다. 값 그래프 대표(TestAsset에 표지)
+// 요청의 group이 복제 hook 문맥에 닿는다(평범한 복제는 null). remap이 group 표와 다르거나 사본
+// id가 표의 사본 id가 아니면(발급 요청 포함) InvalidArgument이고 hook을 부르지 않으며 아무것도
+// 쓰지 않는다. 값 그래프 대표(TestAsset에 표지)
 // 사본이 함께 복사한 일반 에셋(Base — BaseGameAsset) 사본을 Hard로 가리키면 묶음이 없을 때는
 // Unsupported, 묶음이 있으면 쓴다. 값 그래프 대표 사본(Hero 사본)을 Hard로 가리키면 묶음이 있어도
 // Unsupported(related = 그 사본)다.
@@ -1291,7 +1292,7 @@ TEST(AssetDuplicate_GroupContext) {
 
     const ObjectAccessContext access = service.Packages().Access();
     AssetDuplicateGroup group(env.allocator, service.Packages().Registry(), access, scene.hooks,
-                              table, &FindOpenGroupSource, &service.Packages());
+                              table, &FindOpenGroupSource, &service.Packages(), nullptr);
     CHECK(group.CopyOf(FixedId(HeroId)) == heroCopy);
 
     // remap이 묶음 표와 다르다(Base 항목 없음): InvalidArgument, hook 없음, 쓰지 않는다.
@@ -1304,6 +1305,21 @@ TEST(AssetDuplicate_GroupContext) {
     auto differs = service.Duplicate(scene.lock, mismatched, result, nullptr, &failure);
     CHECK(!differs && differs.Error() == ErrorCode::InvalidArgument);
     CHECK(groupHookCalls == 0 && !scene.files.Has("Content/Kit/Hero.rasset"));
+
+    // 사본 id가 묶음 표의 Hero 사본이 아니다: InvalidArgument, hook 없음, 쓰지 않는다(기록 hook과
+    // 복제 hook이 다른 사본 id로 세면 어긋난다 — PA1f3b1 리뷰).
+    constexpr uint64 StrayCopyId = 0xf74;
+    AssetDuplicateRequest stray{"/Game/Dir/Hero", "/Game/Kit/HeroStray", FixedId(StrayCopyId),
+                                table};
+    stray.group = &group;
+    auto strayed = service.Duplicate(scene.lock, stray, result, nullptr, &failure);
+    CHECK(!strayed && strayed.Error() == ErrorCode::InvalidArgument);
+    CHECK(groupHookCalls == 0 && !scene.files.Has("Content/Kit/HeroStray.rasset"));
+    AssetDuplicateRequest issued{"/Game/Dir/Hero", "/Game/Kit/HeroIssued", AssetId{}, table};
+    issued.group = &group;
+    auto unmapped = service.Duplicate(scene.lock, issued, result, nullptr, &failure);
+    CHECK(!unmapped && unmapped.Error() == ErrorCode::InvalidArgument);
+    CHECK(groupHookCalls == 0 && !scene.files.Has("Content/Kit/HeroIssued.rasset"));
 
     // 묶음 없이 같은 표: Hero 사본이 Base 사본을 Hard로 가리켜 Unsupported(A2k 2), hook은 null
     // 문맥.

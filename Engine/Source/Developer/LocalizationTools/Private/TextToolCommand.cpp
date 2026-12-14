@@ -1,9 +1,14 @@
 #include "TextToolCommand.h"
 
 #include <Core/Algorithms.h>
+#include <Core/AtomicFileWrite.h>
+#include <Core/FileError.h>
 #include <Core/FileRead.h>
+#include <Core/Time/DateTime.h>
 #include <Localization/TextMemory.h>
 #include <LocalizationTools/CodeTextScan.h>
+#include <LocalizationTools/TextSync.h>
+#include <Platform/Fatal.h>
 #include <Projects/EngineDirectory.h>
 #include <TextCatalog/CatalogFiles.h>
 
@@ -32,6 +37,11 @@ constexpr StringView ToolSkippedProgramSuffixes[] = {"Bench"};
 
 // 폴더를 내려가는 깊이 상한이다(폴더 link 순환을 끝없이 따라가지 않는다).
 constexpr usize ToolMaxFolderDepth = 32;
+
+// 오늘 날짜를 `YYYY-MM-DD`로 쓸 때 월·일의 십의 자리와 조립 버퍼 크기다.
+constexpr int32 ToolDecimalRadix = 10;
+constexpr usize ToolDateBytes = 16;
+constexpr char ToolPathSeparator = '/';
 
 // 저장소·프로젝트 안의 자리다.
 constexpr StringView ToolEngineFolder = "Engine";
@@ -705,6 +715,78 @@ Result<void> TextToolCommand::ListCultures(Array<CultureTag>& out,
     });
 
     return Result<void>::Success();
+}
+
+Result<int32> TextToolCommand::ResolveDate(String& date) noexcept {
+    if (date.View().IsEmpty()) {
+        int32 year = 0;
+        int32 month = 0;
+        int32 day = 0;
+        DateTime::UtcNow().GetDate(year, month, day);
+        StringBuilder<ToolDateBytes> today(allocator_);
+        if (auto formatted = today.TryAppendFormat("{}-{}{}-{}{}", year, month / ToolDecimalRadix,
+                                                   month % ToolDecimalRadix, day / ToolDecimalRadix,
+                                                   day % ToolDecimalRadix);
+            !formatted) {
+            return Failed(formatted.Error());
+        }
+
+        if (auto assigned = date.TryAssign(today.View()); !assigned) {
+            return Failed(assigned.Error());
+        }
+    }
+
+    if (!IsValidTextSyncDate(date.View())) {
+        return Usage("--date must be a calendar date YYYY-MM-DD");
+    }
+
+    return Result<int32>::Success(TextToolExitSuccess);
+}
+
+Result<void> TextToolCommand::WriteFile(StringView path, StringView bytes,
+                                        bool makeFolder) noexcept {
+    usize slash = path.ByteCount();
+    while (slash > 0 && path.Data()[slash - 1] != ToolPathSeparator) {
+        --slash;
+    }
+
+    if (slash == 0) {
+        platform::Fatal("A text tool file path has no folder");
+    }
+
+    const StringView directory = path.SliceBytes(0, slash - 1);
+    const StringView name = path.SliceBytes(slash, path.ByteCount() - slash);
+    if (makeFolder) {
+        if (auto made =
+                platform::MakeDirectoryTree(files_, directory.Data(), directory.ByteCount());
+            !made) {
+            return FailedAt(directory, FileErrorCode(made));
+        }
+    }
+
+    auto written = WriteFileAtomically(
+        files_, allocator_, directory, name,
+        Span<const uint8>(reinterpret_cast<const uint8*>(bytes.Data()), bytes.ByteCount()));
+    if (!written) {
+        return FailedAt(path, written.Error());
+    }
+
+    if (!written.Value().notDurable) {
+        return Result<void>::Success();
+    }
+
+    return PrintDiagnostic(false, path, 0, 0,
+                           "the file was replaced, but the folder update could not be confirmed "
+                           "as durable");
+}
+
+Result<bool> TextToolCommand::FolderExists(StringView path) noexcept {
+    bool exists = false;
+    if (auto found = files_.DirectoryExists(path.Data(), path.ByteCount(), exists); !found) {
+        return Result<bool>::Failure(FailedAt(path, FileErrorCode(found)).Error());
+    }
+
+    return Result<bool>::Success(exists);
 }
 
 Result<bool> TextToolCommand::FirstDiagnostic(const TextCatalogDiagnostic& diagnostic) noexcept {

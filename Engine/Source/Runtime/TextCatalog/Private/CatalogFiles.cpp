@@ -73,6 +73,8 @@ struct CatalogArgumentRecord {
 struct CatalogSourceRecord {
     CatalogTextRange key;
     CatalogTextRange source;
+    // 메모다(검사용 읽기만 담는다 — 실행 중 catalog는 쓰지 않는다).
+    CatalogTextRange note;
     // args 선언(arguments_의 구간)과 글자 수 한도(0은 없음)다.
     usize firstArgument = 0;
     usize argumentCount = 0;
@@ -493,11 +495,29 @@ public:
             return reserved;
         }
 
+        if (auto reserved = out.arguments.TryReserve(arguments_.Size()); !reserved) {
+            return reserved;
+        }
+
         for (const usize index : sourceOrder_) {
             const CatalogSourceRecord& record = sources_[index];
-            (void)out.sources.TryPushBack(TextSourceInspection{
-                StoredView(out.storage, record.key), StoredView(out.storage, record.source),
-                record.file, record.position.line, record.position.column});
+            TextSourceInspection source;
+            source.key = StoredView(out.storage, record.key);
+            source.source = StoredView(out.storage, record.source);
+            source.note = StoredView(out.storage, record.note);
+            source.maxChars = record.maxChars;
+            source.firstArgument = out.arguments.Size();
+            source.argumentCount = record.argumentCount;
+            source.file = record.file;
+            source.line = record.position.line;
+            source.column = record.position.column;
+            for (usize argument = 0; argument < record.argumentCount; ++argument) {
+                const CatalogArgumentRecord& declared = arguments_[record.firstArgument + argument];
+                (void)out.arguments.TryPushBack(
+                    TextArgumentInspection{StoredView(out.storage, declared.name), declared.kind});
+            }
+
+            (void)out.sources.TryPushBack(source);
         }
 
         if (auto reserved = out.rejectedSources.TryReserve(rejectedSources_.Size()); !reserved) {
@@ -873,6 +893,7 @@ private:
 
         JsonValue source;
         JsonValue args;
+        JsonValue note;
         uint64 maxChars = 0;
         bool usable = true;
         for (usize index = 0; index < entry.Size(); ++index) {
@@ -882,8 +903,10 @@ private:
             if (field == CatalogSourceField) {
                 source = value;
                 valid = value.IsString();
-            } else if (field == CatalogNoteField || field == CatalogAssetField ||
-                       field == CatalogFieldField) {
+            } else if (field == CatalogNoteField) {
+                note = value;
+                valid = value.IsString();
+            } else if (field == CatalogAssetField || field == CatalogFieldField) {
                 valid = value.IsString();
             } else if (field == CatalogArgsField) {
                 args = value;
@@ -998,6 +1021,15 @@ private:
         auto storedSource = Store(source.GetString());
         if (!storedSource) {
             return Result<void>::Failure(storedSource.Error());
+        }
+
+        if (inspecting_ && note.IsValid()) {
+            auto storedNote = Store(note.GetString());
+            if (!storedNote) {
+                return Result<void>::Failure(storedNote.Error());
+            }
+
+            record.note = storedNote.Value();
         }
 
         record.key = storedKey.Value();

@@ -351,6 +351,11 @@ Result<Span<const uint8>> ReadGroupBodyBulk(void* user, AssetId original,
     return info->store->ReadBulk(ref);
 }
 
+// 묶음 원본 bulk 읽기 오류다(기록 hook이 그 오류를 그대로 준다).
+Result<Span<const uint8>> ReadGroupBodyCorrupt(void*, AssetId, const BulkDataRef&) noexcept {
+    return Result<Span<const uint8>>::Failure(ErrorCode::CorruptData);
+}
+
 PackageDependencyKind DependencyOf(const AssetIndexEntry& entry, uint64 id) noexcept {
     for (const PackageDependencyEntry& dependency : entry.dependencies) {
         if (dependency.asset == FixedId(id)) {
@@ -824,7 +829,8 @@ TEST(PrefabAsset_DuplicateRewritesSelfReference) {
 // 사본을 쓰기 전에 센다. nodes는 원본 노드마다 하나이고 사본 nodeInfo의 같은 kind 행을
 // 가리킨다(선언 subobject 포함). entities는 본문 Actor 둘이다(Actor Entity는 NodeGuid라 nodes
 // 대응과 같다). 같은 묶음에서 두 번 물으면 같은 기록이다. 모르는 kind는 NotFound, 원본 bulk 읽기
-// 길이 없으면 NotFound다.
+// 길이 없으면 NotFound, 읽기 오류는 그대로(CorruptData)다. entities의 to는 실제 사본 본문 Actor
+// entityGuid와 하나씩 맞고, nodes 행은 선언 subobject Guid까지 맞는다.
 TEST(PrefabDuplicateRecord_BodyNodesAndEntities) {
     PrefabScene scene("prefab-duplicate-record");
     REQUIRE(scene.ready);
@@ -847,10 +853,18 @@ TEST(PrefabDuplicateRecord_BodyNodesAndEntities) {
     const ObjectAccessContext setAccess = set.Access();
     {
         AssetDuplicateGroup blind(allocator, set.Registry(), setAccess, scene.hooks, table,
-                                  &FindGroupBodySource, &set);
+                                  &FindGroupBodySource, &set, nullptr);
         auto unread = blind.Record(FixedId(PrefabId), PrefabDuplicateRecordKind);
         REQUIRE(!unread);
         CHECK(unread.Error() == ErrorCode::NotFound);
+    }
+
+    {
+        AssetDuplicateGroup corrupt(allocator, set.Registry(), setAccess, scene.hooks, table,
+                                    &FindGroupBodySource, &set, &ReadGroupBodyCorrupt);
+        auto broken = corrupt.Record(FixedId(PrefabId), PrefabDuplicateRecordKind);
+        REQUIRE(!broken);
+        CHECK(broken.Error() == ErrorCode::CorruptData);
     }
 
     AssetDuplicateGroup group(allocator, set.Registry(), setAccess, scene.hooks, table,
@@ -888,7 +902,10 @@ TEST(PrefabDuplicateRecord_BodyNodesAndEntities) {
             ++mapped;
             usize rows = 0;
             for (const PrefabNodeInfo& made : copy->nodeInfo) {
-                rows += made.node == node.to && made.kind == row.kind ? 1 : 0;
+                rows +=
+                    made.node == node.to && made.kind == row.kind && made.subobject == row.subobject
+                        ? 1
+                        : 0;
             }
 
             CHECK(rows == 1);
@@ -905,6 +922,25 @@ TEST(PrefabDuplicateRecord_BodyNodesAndEntities) {
         }
 
         CHECK(same);
+    }
+
+    // 실제 사본 본문 Actor의 entityGuid가 기록 entities의 to와 하나씩 맞는다.
+    auto body = scene.Body(CopyId);
+    REQUIRE(body);
+    Committed committed(allocator, scene.env.types);
+    REQUIRE(CommitBody(allocator, scene.env.types, *copy, body.Value(), committed));
+    const ObjectAccessContext access = committed.registry.OwnerAccess();
+    REQUIRE(committed.roots.Size() == record.entities.Size());
+    for (const RootRef<Object>& held : committed.roots) {
+        auto actor = committed.registry.Resolve<Actor>(access, held.Handle());
+        REQUIRE(actor);
+        const Guid entity = actor.Value().Get().Value()->GetEntityGuid();
+        usize matched = 0;
+        for (const EntityRemap& pair : record.entities) {
+            matched += pair.to == entity ? 1 : 0;
+        }
+
+        CHECK(matched == 1);
     }
 }
 
@@ -945,7 +981,7 @@ TEST(PrefabAsset_GroupDuplicateBodySoft) {
     REQUIRE(set.Open(FixedId(PrefabId)));
     const ObjectAccessContext setAccess = set.Access();
     AssetDuplicateGroup group(allocator, set.Registry(), setAccess, scene.hooks, table,
-                              &FindGroupBodySource, &set);
+                              &FindGroupBodySource, &set, nullptr);
     auto basePath = ParseLogicalPath(allocator, "/Game/BaseCopy");
     auto copyPath = ParseLogicalPath(allocator, "/Game/Prefabs/CrateCopy");
     auto againPath = ParseLogicalPath(allocator, "/Game/Prefabs/CrateAgain");

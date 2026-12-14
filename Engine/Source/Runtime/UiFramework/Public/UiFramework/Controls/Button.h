@@ -10,10 +10,16 @@
 namespace rocks::ui {
 
 // 포인터를 눌렀다 버튼 안에서 놓으면 클릭을 통지한다.
+// 포인터 활성 방식이다(UE EButtonClickMethod — Docs/Design/UiToolkit 20.15절).
 enum class ButtonClickMethod : uint8 {
+    // 누르면 capture하고, 버튼 위에서 떼면 활성한다(기본).
     DownAndUp,
+    // 누를 때 활성한다. capture하지 않고 커서가 떠나면 눌림을 푼다 — 여는 버튼에서 누른 채 끌어
+    // 메뉴 항목 위에서 떼면 그 항목이 뗌을 받는다.
     Down,
+    // 뗄 때 활성한다. 누르지 않았어도 마우스가 hover 중(터치는 기하 안)이면 활성한다(메뉴 항목).
     Up,
+    // 누른 자리에서 거의 움직이지 않고 떼면 활성한다. 마우스는 capture하지 않는다.
     Precise
 };
 enum class ButtonPressMethod : uint8 {

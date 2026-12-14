@@ -1,6 +1,7 @@
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <Base/Endian.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabDuplicateRecord.h>
 #include <PrefabEditor/PrefabEditing.h>
@@ -106,6 +107,31 @@ bool SaveSoftVariant(SaveScene& save, uint64 id, StringView path, uint64 target)
     return save.Save(input, id).IsOk();
 }
 
+// 중첩 펼친 값 대응 pair가 원형 inner의 노드 하나나 배치 집합 주소 하나(원형에서 사라진 노드를
+// 위한 상위 집합)에서 파생한 (옛 틀, 새 틀) 쌍인지다(16.34.2절 D3 — 지역 값 v에 대해
+// Derive(옛 틀, v) → Derive(새 틀, v)).
+bool DerivedFramePair(const EntityRemap& pair, const PrefabAsset& inner,
+                      const PrefabOverrideSet& set, Span<const Guid> before,
+                      Span<const Guid> after) noexcept {
+    auto matches = [&](const Guid& local) noexcept {
+        return pair.from == DerivePrefabAddressEntity(before, local) &&
+               pair.to == DerivePrefabAddressEntity(after, local);
+    };
+    for (const PrefabNodeInfo& row : inner.nodeInfo) {
+        if (matches(row.node)) {
+            return true;
+        }
+    }
+
+    for (const PrefabNodeAddress& address : set.addresses) {
+        if (matches(DerivePrefabAddressEntity(address.instancePath.View(), address.node))) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 편집 레벨의 배치 원소 Soft 값을 table로 모은다.
 Result<void> CollectPlaced(SaveScene& save, const AssetTypeHookTable* table,
                            Array<SoftObjectRef<>>& out) noexcept {
@@ -190,7 +216,7 @@ TEST(PrefabSoftValues_DuplicateRewritesNestedPayload) {
     REQUIRE(set.Open(FixedId(OuterId)));
     const ObjectAccessContext access = set.Access();
     AssetDuplicateGroup group(allocator, set.Registry(), access, save.scene.hooks, table,
-                              &FindSoftGroupSource, &set);
+                              &FindSoftGroupSource, &set, nullptr);
     auto basePath = ParseLogicalPath(allocator, "/Game/BaseCopy");
     auto groupPath = ParseLogicalPath(allocator, "/Game/Prefabs/OuterGroup");
     REQUIRE(basePath && groupPath);
@@ -288,7 +314,7 @@ TEST(PrefabSoftValues_DuplicateRewritesVariantPayload) {
     REQUIRE(set.Open(FixedId(BaseVariantId)));
     const ObjectAccessContext access = set.Access();
     AssetDuplicateGroup group(allocator, set.Registry(), access, save.scene.hooks, table,
-                              &FindSoftGroupSource, &set);
+                              &FindSoftGroupSource, &set, nullptr);
     auto basePath = ParseLogicalPath(allocator, "/Game/VariantBaseCopy");
     auto variantPath = ParseLogicalPath(allocator, "/Game/Prefabs/BaseVariantCopy");
     REQUIRE(basePath && variantPath);
@@ -304,7 +330,8 @@ TEST(PrefabSoftValues_DuplicateRewritesVariantPayload) {
 
 // 본문 없는 prefab·variant의 묶음 복제 기록(16.39.2절 G6 — PA1f3b1): 중첩만 있는 Outer의 기록은
 // nodes가 비고 entities가 중첩 펼친 값(옛 틀 → 새 틀)이다. 본문 없는 variant의 기록은 둘 다 비었다.
-// 기록을 센 뒤에도 묶음 복제는 같은 값을 쓴다(사본 중첩 틀 머리가 사본에서 파생한 값이다).
+// 기록을 센 뒤에도 묶음 복제는 같은 값을 쓴다(사본 중첩 틀 머리가 사본에서 파생한 값이고, 사본
+// 중첩 틀은 기록 entities의 옛 틀 → 새 틀 쌍 그대로다).
 TEST(PrefabDuplicateRecord_NestedOnlyAndVariant) {
     constexpr uint64 RecordVariantId = 5803;
     constexpr uint64 OuterCopyId = 5804;
@@ -361,6 +388,93 @@ TEST(PrefabDuplicateRecord_NestedOnlyAndVariant) {
     REQUIRE(!copy->nested[0].entityFrame.IsEmpty());
     CHECK(copy->nested[0].entityFrame[0] ==
           PrefabDuplicatedNodeGuid(FixedId(OuterCopyId), FirstInstance));
+    // 원본 틀은 비었다(머리 = instanceGuid). entities는 옛 틀 → 새 틀 파생 쌍이다.
+    const PrefabAsset* inner = save.Asset(PrefabId);
+    REQUIRE(inner != nullptr);
+    const PrefabAsset* source = save.Asset(OuterId);
+    copy = save.Asset(OuterCopyId);
+    REQUIRE(source != nullptr && copy != nullptr);
+    REQUIRE(source->nested[0].entityFrame.IsEmpty());
+    const Guid before[] = {source->nested[0].instanceGuid};
+    for (const EntityRemap& pair : nested.entities) {
+        CHECK(DerivedFramePair(pair, *inner, source->nested[0].overrides, before,
+                               copy->nested[0].entityFrame.View()));
+    }
+}
+
+// 본문과 중첩이 함께 있는 prefab의 묶음 복제 기록(16.39.2절 G6 — PA1f3b1): Outer는 본문 Actor
+// 하나와 중첩 배치 하나다. entities는 중첩 펼친 값(옛 틀 → 새 틀)과 본문 Actor 대응(nodes와 같은
+// 쌍)을 함께 담고 from 오름차순이다. 묶음 복제가 쓴 사본의 중첩 틀·nodeInfo와 맞는다.
+TEST(PrefabDuplicateRecord_BodyAndNested) {
+    constexpr uint64 MixedCopyId = 5806;
+    SaveScene save("prefab-duplicate-record-mixed");
+    REQUIRE(save.ready);
+    auto placed = PlaceSoftOrphan(save, FirstInstance);
+    REQUIRE(placed);
+    const ObjectHandle actor = save.Spawn<SaveActor>();
+    REQUIRE(!actor.IsNull());
+    const PrefabInstanceId ids[] = {placed.Value()};
+    const ObjectHandle roots[] = {actor};
+    REQUIRE(save.Save(save.Input(ids, roots)));
+    Allocator& allocator = save.scene.env.allocator;
+    const PrefabAsset* source = save.Asset(OuterId);
+    REQUIRE(source != nullptr);
+    REQUIRE(!source->nodeInfo.IsEmpty());
+    REQUIRE(source->nested.Size() == 1);
+    // 원본 틀은 비었다(머리 = instanceGuid).
+    REQUIRE(source->nested[0].entityFrame.IsEmpty());
+    const Guid before[] = {source->nested[0].instanceGuid};
+    const usize nodeCount = source->nodeInfo.Size();
+    EditorPackageSet& set = *save.scene.set;
+    const PackageAssetRemap table[] = {{FixedId(OuterId), FixedId(MixedCopyId)}};
+    REQUIRE(set.Open(FixedId(OuterId)));
+    const ObjectAccessContext access = set.Access();
+    AssetDuplicateGroup group(allocator, set.Registry(), access, save.scene.hooks, table,
+                              &FindSoftGroupSource, &set, &ReadSoftGroupBulk);
+    auto found = group.Record(FixedId(OuterId), PrefabDuplicateRecordKind);
+    REQUIRE(found);
+    const auto& record = static_cast<const PrefabDuplicateRecord&>(*found.Value());
+    CHECK(record.nodes.Size() == nodeCount);
+    for (usize index = 1; index < record.entities.Size(); ++index) {
+        CHECK(GuidLess(record.entities[index - 1].from, record.entities[index].from));
+    }
+
+    auto copyPath = ParseLogicalPath(allocator, "/Game/Prefabs/RecordMixedCopy");
+    REQUIRE(copyPath);
+    REQUIRE(set.Duplicate(FixedId(OuterId), copyPath.Value(), FixedId(MixedCopyId), table,
+                          save.scene.lock, nullptr, nullptr, &group));
+    const PrefabAsset* inner = save.Asset(PrefabId);
+    const PrefabAsset* copy = save.Asset(MixedCopyId);
+    REQUIRE(inner != nullptr && copy != nullptr);
+    REQUIRE(copy->nested.Size() == 1);
+    const Span<const Guid> after = copy->nested[0].entityFrame.View();
+
+    // entities는 중첩 펼친 값(옛 틀 → 새 틀 파생 쌍)과 본문 Actor 하나다. 본문 Actor 쌍은 nodes와
+    // 같고 사본 nodeInfo의 Object 행이다.
+    usize nestedEntities = 0;
+    usize bodyEntities = 0;
+    for (const EntityRemap& pair : record.entities) {
+        if (DerivedFramePair(pair, *inner, source->nested[0].overrides, before, after)) {
+            ++nestedEntities;
+            continue;
+        }
+
+        ++bodyEntities;
+        bool node = false;
+        for (const EntityRemap& mapped : record.nodes) {
+            node = node || (mapped.from == pair.from && mapped.to == pair.to);
+        }
+
+        bool row = false;
+        for (const PrefabNodeInfo& made : copy->nodeInfo) {
+            row = row || (made.node == pair.to && made.kind == PrefabNodeKind::Object);
+        }
+
+        CHECK(node && row);
+    }
+
+    CHECK(bodyEntities == 1);
+    CHECK(nestedEntities != 0);
 }
 
 // 배치 원소 hook 표(N3): 등록한 표는 PrefabPlacement payload의 Soft 값을 내고, 등록이 없는 표·표

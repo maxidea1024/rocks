@@ -1,6 +1,7 @@
 #include <LocalizationTools/TextStatusCommandlet.h>
 
 #include "SourceLiteralText.h"
+#include "TextSourceStates.h"
 #include "TextToolCommand.h"
 
 #include <Core/Algorithms.h>
@@ -46,17 +47,8 @@ constexpr usize StatusLineBytes = 256;
 // 10진 자릿수를 셀 때의 밑이다.
 constexpr usize StatusDecimalBase = 10;
 
-// 원문 하나의 분류다. 고르는 순서(7.7절 — 위에서부터 처음 맞는 것)는 StatusClassify이고, 값은 수
-// 열의 차례다.
-enum class StatusClass : uint8 {
-    Translated,
-    Reviewed,
-    Stale,
-    Unaccepted,
-    New,
-    Rejected,
-};
-
+// 분류 열 수다(translated·reviewed·stale·unaccepted·new·rejected — needs-review는 translated에
+// 센다).
 constexpr usize StatusClassCount = 6;
 
 // 수 열(표·CSV 차례)이다: total, 분류 여섯, words, todo.
@@ -73,67 +65,40 @@ constexpr usize StatusTodoColumn = StatusWordsColumn + 1;
 static_assert(StatusTodoColumn + 1 == StatusNumberColumnCount,
               "text-status columns are total, six classes, words and todo");
 
-// 원문마다 그 키의 언어 항목에서 모은 표지(비트)다.
-constexpr uint8 StatusMarkRejected = 1u << 0;
-constexpr uint8 StatusMarkHasText = 1u << 1;
-constexpr uint8 StatusMarkUnaccepted = 1u << 2;
-constexpr uint8 StatusMarkStale = 1u << 3;
-constexpr uint8 StatusMarkReviewed = 1u << 4;
-
 // 영역 하나(또는 합계)의 줄이다. area는 검사 결과의 키를 가리킨다.
 struct StatusRow {
     StringView area;
     usize values[StatusNumberColumnCount] = {};
 };
 
-StatusClass StatusClassify(uint8 marks) noexcept {
-    if ((marks & StatusMarkRejected) != 0) {
-        return StatusClass::Rejected;
+// 분류 열의 차례(StatusFirstClassColumn부터)다.
+constexpr usize StatusTranslatedOffset = 0;
+constexpr usize StatusReviewedOffset = 1;
+constexpr usize StatusStaleOffset = 2;
+constexpr usize StatusUnacceptedOffset = 3;
+constexpr usize StatusNewOffset = 4;
+constexpr usize StatusRejectedOffset = 5;
+static_assert(StatusRejectedOffset + 1 == StatusClassCount, "text-status has six class columns");
+
+// 상태를 셀 분류 열이다. needs-review는 translated에 센다.
+usize StatusClassOffset(TextSourceState state) noexcept {
+    switch (state) {
+    case TextSourceState::Translated:
+    case TextSourceState::NeedsReview:
+        return StatusTranslatedOffset;
+    case TextSourceState::Reviewed:
+        return StatusReviewedOffset;
+    case TextSourceState::Stale:
+        return StatusStaleOffset;
+    case TextSourceState::Unaccepted:
+        return StatusUnacceptedOffset;
+    case TextSourceState::New:
+        return StatusNewOffset;
+    case TextSourceState::Rejected:
+        return StatusRejectedOffset;
     }
 
-    if ((marks & StatusMarkHasText) == 0) {
-        return StatusClass::New;
-    }
-
-    if ((marks & StatusMarkUnaccepted) != 0) {
-        return StatusClass::Unaccepted;
-    }
-
-    if ((marks & StatusMarkStale) != 0) {
-        return StatusClass::Stale;
-    }
-
-    return (marks & StatusMarkReviewed) != 0 ? StatusClass::Reviewed : StatusClass::Translated;
-}
-
-// 언어 항목 하나가 원문에 주는 표지다(원문이 있는 항목만 부른다 — UnknownKey·SourceRejected는
-// 원문을 찾지 못한 항목의 상태라 오면 계약 위반이다).
-uint8 StatusEntryMarks(const TextEntryInspection& entry) noexcept {
-    if (entry.findingErrors != 0) {
-        return StatusMarkRejected;
-    }
-
-    switch (entry.status) {
-    case TextEntryStatus::Rejected:
-    case TextEntryStatus::Duplicate:
-        return StatusMarkRejected;
-    case TextEntryStatus::UnknownKey:
-    case TextEntryStatus::SourceRejected:
-        platform::Fatal("A text-status entry with a source has status UnknownKey or "
-                        "SourceRejected");
-    case TextEntryStatus::NoText:
-        return 0;
-    case TextEntryStatus::Unaccepted:
-        return static_cast<uint8>(StatusMarkHasText | StatusMarkUnaccepted);
-    case TextEntryStatus::Stale:
-        return static_cast<uint8>(StatusMarkHasText | StatusMarkStale);
-    case TextEntryStatus::Current:
-        return entry.state == TextCatalogStateReviewed
-                   ? static_cast<uint8>(StatusMarkHasText | StatusMarkReviewed)
-                   : StatusMarkHasText;
-    }
-
-    platform::Fatal("A text-status entry has a status outside TextEntryStatus");
+    platform::Fatal("A text source state is outside TextSourceState");
 }
 
 // 키의 첫 segment다(첫 `.` 앞 — 없으면 키 전체).
@@ -168,8 +133,8 @@ class TextStatusCommandRun {
 public:
     explicit TextStatusCommandRun(CommandletOutput& output) noexcept
         : tool_(StatusName, StatusUsageText, output), cultures_(tool_.TextMemory()),
-          marks_(tool_.TextMemory()), words_(tool_.TextMemory()), rows_(tool_.TextMemory()),
-          literals_(tool_.TextMemory()), markup_(tool_.TextMemory()) {
+          states_(tool_.TextMemory()), textEntries_(tool_.TextMemory()), words_(tool_.TextMemory()),
+          rows_(tool_.TextMemory()), literals_(tool_.TextMemory()), markup_(tool_.TextMemory()) {
     }
 
     Result<int32> Run(Span<const StringView> args) noexcept {
@@ -331,8 +296,8 @@ private:
             return Result<bool>::Failure(reported.Error());
         }
 
-        if (auto marked = Mark(inspection); !marked) {
-            return Result<bool>::Failure(marked.Error());
+        if (auto classified = ClassifyTextSources(inspection, states_, textEntries_); !classified) {
+            return Result<bool>::Failure(classified.Error());
         }
 
         // 원문은 언어와 무관하므로(같은 원문 파일) 단어 수는 첫 언어에서 한 번 센다.
@@ -390,27 +355,6 @@ private:
         return tool_.Print(CommandletStream::Error,
                            "text-status {}: {} more translation file diagnostics are not shown\n",
                            culture.View(), inspection.omittedDiagnostics);
-    }
-
-    // 원문마다 그 키의 언어 항목 표지를 모은다.
-    Result<void> Mark(const TextCatalogInspection& inspection) noexcept {
-        marks_.Clear();
-        if (auto resized = marks_.TryResize(inspection.sources.Size()); !resized) {
-            return resized;
-        }
-
-        for (uint8& marks : marks_) {
-            marks = 0;
-        }
-
-        for (const TextEntryInspection& entry : inspection.entries) {
-            if (entry.source != IndexNone) {
-                marks_[entry.source] =
-                    static_cast<uint8>(marks_[entry.source] | StatusEntryMarks(entry));
-            }
-        }
-
-        return Result<void>::Success();
     }
 
     // 원문마다 단어 수를 센다. 태그를 벗긴 서식이 깨진 원문은 0 단어이고 경고한다.
@@ -471,13 +415,15 @@ private:
                 }
             }
 
-            const StatusClass kind = StatusClassify(marks_[index]);
+            const TextSourceState state = states_[index];
             const usize words = words_[index];
-            const bool done = kind == StatusClass::Translated || kind == StatusClass::Reviewed;
+            const bool done = state == TextSourceState::Translated ||
+                              state == TextSourceState::Reviewed ||
+                              state == TextSourceState::NeedsReview;
             StatusRow* const counted[] = {&rows_[position], &total};
             for (StatusRow* row : counted) {
                 ++row->values[StatusTotalColumn];
-                ++row->values[StatusFirstClassColumn + static_cast<usize>(kind)];
+                ++row->values[StatusFirstClassColumn + StatusClassOffset(state)];
                 row->values[StatusWordsColumn] += words;
                 row->values[StatusTodoColumn] += done ? 0 : words;
             }
@@ -566,7 +512,8 @@ private:
     bool cultureGiven_ = false;
     bool csv_ = false;
     // 원문마다(검사 결과 sources 색인) 지금 언어의 표지와 단어 수(첫 언어에서 한 번 센다)다.
-    Array<uint8> marks_;
+    Array<TextSourceState> states_;
+    Array<usize> textEntries_;
     Array<usize> words_;
     // 지금 언어의 검사 결과다(다음 언어가 바꾼다).
     TextCatalogInspection inspection_;

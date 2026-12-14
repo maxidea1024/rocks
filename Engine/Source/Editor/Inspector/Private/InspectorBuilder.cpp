@@ -2,8 +2,6 @@
 
 #include "InspectorLog.h"
 
-#include <initializer_list>
-
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Text/StringBuilder.h>
@@ -44,10 +42,12 @@ Span<const char> SpanOf(StringView text) noexcept {
     return Span<const char>(text.Data(), text.ByteCount());
 }
 
-// out을 parts를 차례로 이은 글자로 바꾼다(parts는 out을 가리키지 않는다).
-Result<void> AssignJoined(String& out, std::initializer_list<StringView> parts) noexcept {
+// out을 parts(StringView로 바뀌는 값)를 차례로 이은 글자로 바꾼다(parts는 out을 가리키지 않는다).
+template <class... Parts>
+Result<void> AssignJoined(String& out, const Parts&... parts) noexcept {
     out.Clear();
-    for (const StringView part : parts) {
+    const StringView views[] = {StringView(parts)...};
+    for (const StringView part : views) {
         if (auto appended = out.TryAppend(part); !appended) {
             return appended;
         }
@@ -755,7 +755,7 @@ Result<void> InspectorBuilder::AddCategoryFields(StringView top,
             return named;
         }
 
-        if (auto persisted = AssignJoined(node.persistId, {typeTool_, PersistSeparator, top});
+        if (auto persisted = AssignJoined(node.persistId, typeTool_, PersistSeparator, top);
             !persisted) {
             return persisted;
         }
@@ -834,10 +834,9 @@ Result<void> InspectorBuilder::AddSections(StringView top, uint32 category) noex
             auto named = node.displayName.TryAssign(row.name);
             if (named) {
                 // "{기준 타입}/{범주}/{field}.{member}"다(대상 필드 행과 겹치지 않는다).
-                named = AssignJoined(node.persistId,
-                                     {typeTool_, PersistSeparator, top, PersistSeparator,
-                                      frame.tools[0], SectionMemberSeparator,
-                                      BuilderTextView(EffectiveToolName(member))});
+                named = AssignJoined(node.persistId, typeTool_, PersistSeparator, top,
+                                     PersistSeparator, frame.tools[0], SectionMemberSeparator,
+                                     BuilderTextView(EffectiveToolName(member)));
             }
 
             if (!named) {
@@ -895,8 +894,7 @@ Result<uint32> InspectorBuilder::FindOrAddGroups(uint32 category, StringView pat
                 return Result<uint32>::Failure(named.Error());
             }
 
-            if (auto persisted =
-                    AssignJoined(node.persistId, {typeTool_, PersistSeparator, prefix});
+            if (auto persisted = AssignJoined(node.persistId, typeTool_, PersistSeparator, prefix);
                 !persisted) {
                 return Result<uint32>::Failure(persisted.Error());
             }
@@ -1014,8 +1012,7 @@ Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& fi
     }
 
     // persistId는 "타입 도구 이름/범주 경로/필드/멤버…"다(29.4절 2).
-    if (auto persisted =
-            AssignJoined(node.persistId, {typeTool_, PersistSeparator, frame.category});
+    if (auto persisted = AssignJoined(node.persistId, typeTool_, PersistSeparator, frame.category);
         !persisted) {
         return persisted;
     }
@@ -1213,7 +1210,7 @@ Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView 
         return named;
     }
 
-    return AssignJoined(more.persistId, {head.persistId.View(), PersistSeparator, MorePersistName});
+    return AssignJoined(more.persistId, head.persistId.View(), PersistSeparator, MorePersistName);
 }
 
 Result<void> InspectorBuilder::FillElementNode(uint32 index, uint32 container, uint32 element,
@@ -1235,7 +1232,7 @@ Result<void> InspectorBuilder::FillElementNode(uint32 index, uint32 container, u
         return named;
     }
 
-    if (auto persisted = AssignJoined(node.persistId, {head.persistId.View(), PersistSeparator});
+    if (auto persisted = AssignJoined(node.persistId, head.persistId.View(), PersistSeparator);
         !persisted) {
         return persisted;
     }
