@@ -196,6 +196,8 @@ void Host::Control(double seconds) noexcept {
             camera_.Bridge();
         } else if (input_.WasPressed(Key::M)) {
             camera_.Square();
+        } else if (input_.WasPressed(Key::J)) {
+            camera_.TrackDragon();
         }
     } else if (scene_ == Scene::Showroom) {
         if (input_.WasPressed(Key::R)) {
@@ -352,6 +354,11 @@ void Host::BeginFrame(Engine& engine) noexcept {
     }
 
     Control(engine.Time().deltaSeconds);
+    if (scene_ == Scene::Citadel && !station_.FlyDragon(*world_, engine.Time().deltaSeconds)) {
+        failed_ = true;
+        engine.RequestExit();
+        return;
+    }
     if (touring && !camera_.Playing()) {
         Log::Info(LogHostLoop,
                   "Free camera: WASD move, mouse drag look, Q/E descend/ascend, Shift fast");
@@ -369,7 +376,7 @@ uint32 Host::View(void* user, World&, Span<render::ViewDesc> views) noexcept {
         return 0;
     }
 
-    const Shot& shot = host.camera_.View();
+    const Shot shot = host.camera_.Tracking() ? host.station_.DragonView() : host.camera_.View();
     auto& out = views[0];
     out.id = render::ViewId{SlotHandle{0, 1}};
     out.cameraLocation = Vec3d(shot.forward, shot.right, shot.height);
@@ -457,9 +464,8 @@ bool Host::Submit() noexcept {
             }
 
             if (scene_ == Scene::Citadel) {
-                Log::Info(
-                    LogHostLoop,
-                    "Citadel. R restart, Space flight, 0-9 views, B bridge, M market, G GI, V fog");
+                Log::Info(LogHostLoop, "Citadel. R restart, Space flight, 0-9 views, B bridge, M "
+                                       "market, J dragon, G GI, V fog");
             } else if (scene_ == Scene::Showroom) {
                 Log::Info(LogHostLoop,
                           "GI room. R reset, G GI, F exposure, V volumetric fog, Esc exit");

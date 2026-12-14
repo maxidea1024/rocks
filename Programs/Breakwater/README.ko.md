@@ -4,17 +4,20 @@
 
 ## 로완 계곡 (성곽과 강변 마을)
 
+`J`로 비룡을 추적하고 `R`로 계곡 순회를 다시 시작한다. 비룡은 27초마다 성을 한 바퀴 돌며 8초 길이의 날갯짓과 활공을 반복한다. 추적 카메라는 비룡의 앞쪽에서 날개 위를 지나 뒤쪽으로 이동한 뒤 돌아온다. 카메라를 바꿔도 골격 애니메이션과 비행은 계속된다.
+
 첨탑 깃발은 glTF 머티리얼 확장 `ROCKS_wind_cloth`를 사용한다. UV0의 U가 0인 변을 깃대에 고정하고 1인 끝으로 갈수록 진폭을 키운다. 임포터가 시간과 UV에 따른 파동을 머티리얼 그래프로 만들어 정점 셰이더에서 변형한다.
 
 풀·침엽수 가지·활엽수 잎은 `ROCKS_wind_foliage`로 표시한다. 텍스처 좌표인 UV0와 별도로 UV1의 U에 휨 가중치, V에 월드 위치에 따른 위상을 기록한다. 줄기와 지면의 접점은 가중치가 0이다. 활엽수는 Poly Haven의 tree_small_02 원본에서 줄기와 가지를 단순화하고 잎 분포를 따라 잔가지를 배치한다. 풀은 grass_bermuda_01에서 여러 포기를 골라 심는다.
 
 불투명 재질의 `ROCKS_parallax`는 베이스 컬러의 알파에 선형 높이를 저장한다. 임포터는 BumpOffset으로 같은 UV 채널의 모든 표본 좌표를 이동한다. 기준 높이는 0.5이며 재질별 변위 폭은 제작 시 조정한다. 노멀맵과 함께 쓰는 단일 시차 매핑이며 실루엣이나 깊이 버퍼는 바꾸지 않는다.
 
-기본 관측소와 별도로 `--citadel`을 지정한다. 저장소 루트에서 Windows용 Development Commandlet을 먼저 빌드한 뒤 다음 명령을 실행한다. 제작 환경은 Python 3.13과 Blender 5.3이다. 이 경로는 관측소 GLB를 요구하지 않는다. 기존 Station 콘텐츠에 세 메시를 추가하거나 갱신하고 프로젝트 전체를 쿠킹한다.
+기본 관측소와 별도로 `--citadel`을 지정한다. 저장소 루트에서 Windows용 Development Commandlet을 먼저 빌드한 뒤 다음 명령을 실행한다. 제작 환경은 Python 3.13과 Blender 5.3이다. 이 경로는 관측소 GLB를 요구하지 않는다. 기존 Station 콘텐츠에 정적 메시 셋과 비룡의 스켈레탈 메시 및 애니메이션을 추가하거나 갱신하고 프로젝트 전체를 쿠킹한다.
 
 ```powershell
 python Programs/Breakwater/Art/citadel_maps.py
 blender -b --factory-startup --python-exit-code 1 -P Programs/Breakwater/Art/citadel.py
+blender -b --factory-startup --python-exit-code 1 -P Programs/Breakwater/Art/dragon.py
 $cmd = "out/dotnet-windows-commandlet-development/bin/RocksCommandlet.exe"
 python Programs/Breakwater/Art/cook.py $cmd --citadel
 python Programs/Breakwater/Art/sign_local.py $cmd

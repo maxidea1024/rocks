@@ -28,6 +28,14 @@ public:
         }
     }
 
+    void TrackDragon() noexcept {
+        Citadel(0, false);
+        tracking_ = true;
+    }
+    bool Tracking() const noexcept {
+        return tracking_;
+    }
+
     void Riverbank() noexcept {
         Citadel(12, false);
         view_ = {-7100, -600, 410, 1.3, -48, 48};
@@ -138,6 +146,7 @@ private:
     double seconds_ = 0;
     bool playing_ = true;
     bool loop_ = false;
+    bool tracking_ = false;
     bool cut_ = true;
 };
 

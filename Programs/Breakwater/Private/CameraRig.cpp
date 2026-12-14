@@ -54,6 +54,7 @@ Shot FlightAt(double time) noexcept {
 } // namespace
 
 void CameraRig::Citadel(double seconds, bool play) noexcept {
+    tracking_ = false;
     seconds_ = fmod(fmax(0.0, seconds), Period);
     view_ = FlightAt(seconds_);
     playing_ = play;

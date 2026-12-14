@@ -33,8 +33,7 @@ def cook(commandlet, citadel=False):
     if citadel:
         assets = ("Citadel", "Wilds", "Vault")
     sources = [project / "Sources" / f"SM_{part}.glb" for part in assets]
-    if not citadel:
-        sources.append(project / "Sources" / "SK_Keeper.glb")
+    sources.append(project / "Sources" / ("SK_Ashwing.glb" if citadel else "SK_Keeper.glb"))
     for path in sources:
         if not path.is_file():
             raise FileNotFoundError(path)

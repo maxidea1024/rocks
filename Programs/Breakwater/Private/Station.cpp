@@ -1,6 +1,6 @@
 #include "Station.h"
 
-#include "Sequence.h"
+#include <math.h>
 
 #include <AssetRuntime/AssetLoader.h>
 #include <Core/Diagnostics/Log.h>
@@ -62,11 +62,13 @@ Result<void> Spawn(World& world, Vec3d position, Setup setup,
 }
 
 // 단일 클립의 본 변환은 월드 틱이 평가한다. 투어 종료 뒤에도 대기 동작을 유지한다.
-Result<void> Keeper(World& world, const AssetLoader& loader) noexcept {
-    auto mesh = loader.FindByPath("/Game/Breakwater/SK_Keeper");
-    auto clip = loader.FindByPath("/Game/Breakwater/SK_Keeper_Animation_0");
+Result<void> AnimatedMesh(World& world, const AssetLoader& loader, StringView meshPath,
+                          StringView clipPath, Vec3d position,
+                          ObjectHandle* handle = nullptr) noexcept {
+    auto mesh = loader.FindByPath(meshPath);
+    auto clip = loader.FindByPath(clipPath);
     if (!mesh || !clip) {
-        Log::Error(LogStation, "Keeper mesh or idle animation missing from cook");
+        Log::Error(LogStation, "Skinned mesh or animation missing from cook");
         return Result<void>::Failure(!mesh ? mesh.Error() : clip.Error());
     }
 
@@ -75,9 +77,9 @@ Result<void> Keeper(World& world, const AssetLoader& loader) noexcept {
     SoftObjectRef<AnimationAsset> idle(allocator);
     suit.asset = mesh.Value();
     idle.asset = clip.Value();
-    const Vec3d console(1475, 440, 0);
     return Spawn<SkeletalMeshActor, SkeletalMeshComponent>(
-        world, console, [&](SkeletalMeshComponent& component) noexcept {
+        world, position,
+        [&](SkeletalMeshComponent& component) noexcept {
             component.SetMobility(ComponentMobility::Movable);
             if (auto assigned = component.SetSkinnedAsset(suit); !assigned) {
                 return assigned;
@@ -87,7 +89,8 @@ Result<void> Keeper(World& world, const AssetLoader& loader) noexcept {
             component.SetInitialLooping(true);
             component.SetInitialPlaying(true);
             return component.SetAnimationToPlay(idle);
-        });
+        },
+        handle);
 }
 
 Result<void> Lamp(World& world, Vec3d position, LinearColor color, float lumens, float radius,
@@ -386,6 +389,15 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader, Scene sc
     }
 
     if (scene == Scene::Citadel) {
+        if (auto result = AnimatedMesh(world, loader, "/Game/Breakwater/SK_Ashwing",
+                                       "/Game/Breakwater/SK_Ashwing_Animation_0",
+                                       Vec3d(-3250, 0, 5800), &dragon_);
+            !result) {
+            return result;
+        }
+        if (auto result = FlyDragon(world, 0); !result) {
+            return result;
+        }
         return Lighting(world, fog_, scene);
     }
 
@@ -432,11 +444,47 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader, Scene sc
         return Lighting(world, fog_, scene);
     }
 
-    if (auto keeper = Keeper(world, loader); !keeper) {
+    if (auto keeper = AnimatedMesh(world, loader, "/Game/Breakwater/SK_Keeper",
+                                   "/Game/Breakwater/SK_Keeper_Animation_0", Vec3d(1475, 440, 0));
+        !keeper) {
         return keeper;
     }
 
     return Lighting(world, fog_, scene);
+}
+
+Shot Station::DragonView() const noexcept {
+    return dragonView_;
+}
+
+Result<void> Station::FlyDragon(World& world, double seconds) noexcept {
+    // 108초 순회 동안 네 바퀴 돈다. 카메라 북마크와 독립적으로 진행한다.
+    constexpr double Turn = 6.283185307179586;
+    dragonTime_ = fmod(dragonTime_ + seconds, 108.0);
+    const double a = Turn * dragonTime_ / 27.0;
+    const double s = sin(a);
+    const double c = cos(a);
+    const double x = 600 - 3850 * c;
+    const double y = 3850 * s;
+    const double z = 5800 + 430 * sin(2 * a) + 26 * cos(Turn * dragonTime_ / 2);
+    Transform at = Transform::Identity();
+    at.translation = Vec3d(x, y, z);
+    // 제작 좌표에서 주둥이는 -X 방향이다.
+    at.rotation = Rotator<double>(-10 * cos(2 * a), -90 - a * 360 / Turn, 12).ToQuaternion();
+    // 선회 바깥쪽에서 따라간다. 날개와 꼬리가 겹치는 전방 구도에서 위로 올라
+    // 날개막을 보여 준 뒤 옆을 지나 후방까지 연속해서 이동한다.
+    const double sweep = 0.5 - 0.5 * c;
+    const double bearing = (34 + 92 * sweep) * Turn / 360;
+    const double radius = 3170 + 380 * sweep;
+    const double rise = 400 + 1550 * s * s + 350 * sweep;
+    const double dx = radius * sin(a - bearing);
+    const double dy = radius * cos(a - bearing);
+    dragonView_ = {
+        x + dx, y + dy, z + rise, -atan2(rise, radius) * 360 / Turn, atan2(-dy, -dx) * 360 / Turn,
+        73};
+    return world.With<SceneComponent>(dragon_, [&](SceneComponent& component) noexcept {
+        return component.SetRelativeTransform(at);
+    });
 }
 
 Result<void> Station::ToggleVolumetricFog(World& world) noexcept {
