@@ -869,17 +869,40 @@ TEST(PrefabAsset_BodyIsDiffAgainstClassRecord) {
     CHECK(ContainsFieldId(edited.bytes.View(), setting));
 }
 
-// nodeInfo 배열의 리플렉션 상한(MaxElements 리터럴)은 MaxPrefabNodes와 같다.
+// 노드·쿠킹 칸 배열의 리플렉션 상한(MaxElements 리터럴)은 이름 있는 한도와 같다(Docs/Design/
+// Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E6 — 쿠킹 원형은 부분 그래프 합이라 편집기 본문
+// 한도보다 크다).
 TEST(PrefabAsset_NodeInfoMaxElementsMatchesLimit) {
-    bool found = false;
-    for (const FieldSchema& field : GeneratedType<PrefabAsset>::Schema().fields) {
-        if (StringView(field.name.Data(), field.name.Size()) == "nodeInfo") {
-            found = true;
-            CHECK(field.maxElements == MaxPrefabNodes);
+    struct Expected {
+        StringView name;
+        uint32 limit;
+    };
+    const Expected asset[] = {
+        {"nodeInfo", MaxPrefabCookedNodes},      {"cookedNodePaths", MaxPrefabCookedNodes},
+        {"cookedPaths", MaxPrefabCookedPaths},   {"cookedPathAliases", MaxPrefabCookedPathAliases},
+        {"cookedAliases", MaxPrefabNodeAliases}, {"cookedGraphs", MaxPrefabGraphs}};
+    for (const Expected& expected : asset) {
+        bool found = false;
+        for (const FieldSchema& field : GeneratedType<PrefabAsset>::Schema().fields) {
+            if (StringView(field.name.Data(), field.name.Size()) == expected.name) {
+                found = true;
+                CHECK(field.maxElements == expected.limit);
+            }
+        }
+
+        CHECK(found);
+    }
+
+    bool imports = false;
+    for (const FieldSchema& field : GeneratedType<PrefabCookedGraph>::Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == "imports") {
+            imports = true;
+            CHECK(field.maxElements == MaxPrefabGraphImports);
         }
     }
 
-    CHECK(found);
+    CHECK(imports);
+    CHECK(MaxPrefabCookedNodes >= MaxPrefabNodes);
 }
 
 // 복제 제외(DuplicateTransient) 필드는 원형 본문에 남고(편집으로 열면 돌아온다), spawn처럼

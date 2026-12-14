@@ -94,7 +94,8 @@ struct PrefabArchetypeInput {
         : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
           overrides(allocator), nested(allocator), crossReferences(allocator), aliases(allocator),
           pathAliases(allocator), layered(allocator), leases(allocator), cookedPaths(allocator),
-          cookedNodePaths(allocator), cookedAliases(allocator), cookedPathAliases(allocator) {
+          cookedNodePaths(allocator), cookedAliases(allocator), cookedPathAliases(allocator),
+          cookedGraphs(allocator) {
     }
 
     AssetId asset{};
@@ -134,6 +135,9 @@ struct PrefabArchetypeInput {
     Array<uint32> cookedNodePaths;
     Array<PrefabCookedAlias> cookedAliases;
     Array<PrefabCookedPathAlias> cookedPathAliases;
+    // 쿠킹 본문의 부분 그래프 목록이다(PrefabAsset::cookedGraphs — body는 그래프 byte를 이은 것,
+    // Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E6).
+    Array<PrefabCookedGraph> cookedGraphs;
 };
 
 // input이 쿠킹 입력(cookedRevision이 0이 아님)인지다.
@@ -224,6 +228,16 @@ struct PrefabArchetypePathAlias {
 // 구성 InvalidArgument와 Error 로그, aliases·pathAliases가 있음·쿠킹 별칭 형식 위반(빈 from·한도·
 // 정렬·중복·빈 Guid) CorruptData·CorruptPackage와 Error 로그, 원형 마무리의 모양 위반(경로 행·
 // 별칭 충돌·대상 없음 — 계약 위반 대신) CorruptData(진단 코드가 비면 CorruptPackage).
+//
+// 쿠킹 본문은 부분 그래프 목록(cookedGraphs — 30-Pf8cPartialGraphs 16.38.1절 E6)으로 나눠
+// 그래프마다 1–2단계를 한다. 추가 오류(CorruptData와 Error 로그): 노드가 있는데 목록이 빔·그래프 수
+// MaxPrefabGraphs 초과·그래프 노드 수 0 또는 MaxPrefabNodes 초과·byte 수 0 또는 MaxPrefabBodyBytes
+// 초과·byte 합이 body 크기와 다름·그래프 표 정렬 위반이나 지문 충돌·표 합집합이 bodyTypes·
+// bodySubobjects와 다름·import 수가 그래프 외부 참조 수와 다름(CorruptPackage), 노드 합이
+// objectCount·노드 정보 수와 다름·종류 0 노드의 타입이 그 그래프 표에
+// 없음(PrefabNodeTableMismatch), 그래프 외부 수·NodeTable 읽기 실패(PrefabNodeTableMismatch —
+// 할당 실패만 OutOfMemory). import 범위 밖·자기 그래프는 원형 마무리의 모양 위반(CorruptData).
+// 편집기 입력에 cookedGraphs가 있으면 CorruptData·CorruptPackage다.
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
                        ClassDefaultsConfiguration configuration, PrefabArchetypeInput&& input,
