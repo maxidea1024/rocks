@@ -1,0 +1,20 @@
+// UV1 레이아웃 장면(Docs/Design/UiToolkit/47-UeParityDump.ko.md 47.3절·47.7절).
+// 고친 뒤에는 Rocks.ToolTests ue-ui-parity-dump로 기준값을 다시 받는다.
+{
+  scenes: [
+    {
+      id: 'StackAutoFillMax',
+      window: [100, 200],
+      dpi: 1,
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        children: [
+          {id: 'auto', type: 'Probe', props: {size: [40, 20]}, slot: {rule: 'Auto'}},
+          {id: 'fill1', type: 'Probe', props: {size: [30, 10]}, slot: {rule: 'Fill', weight: 1}},
+          {id: 'fill2', type: 'Probe', props: {size: [30, 10]}, slot: {rule: 'Fill', weight: 2, max: 50}},
+        ],
+      },
+    },
+  ],
+}

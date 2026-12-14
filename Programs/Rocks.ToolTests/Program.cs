@@ -63,7 +63,7 @@ internal static class Program
                     var failures = PolicyChecks.Runtime(root).Concat(PolicyChecks.ReflectionAnnotations(root)).Concat(PolicyChecks.ModuleGeneratedHeaderIncludes(root)).Concat(PolicyChecks.PlatformBoundary(root)).Concat(PolicyChecks.PlacementNewHeaders(root)).Concat(PolicyChecks.PublicHeaderStaticStorage(root)).Concat(PolicyChecks.PublicHeaderTypeTags(root)).Concat(PolicyChecks.ModuleApiMacros(root)).Concat(PolicyChecks.TargetMacros(root))
                         .Concat(PolicyChecks.TargetIntrinsics(root)).Concat(PolicyChecks.TestAccess(root))
                         .Concat(PolicyChecks.SourceWarnings(root)).Concat(PolicyChecks.OptimizationOverrides(root))
-                        .Concat(PolicyChecks.CompilerBuiltins(root)).Concat(PolicyChecks.RawLimitLiterals(root)).Concat(PolicyChecks.InitializerListDeductions(root)).Concat(PolicyChecks.CVarRegistrations(root)).Concat(PolicyChecks.CompileTimeMessages(root)).Concat(PolicyChecks.EnglishSourceLiterals(root)).Concat(PolicyChecks.EnglishBuildFiles(root)).Concat(PolicyChecks.DeterministicMathSources(root)).Concat(PolicyChecks.CrtNumberConversions(root)).Concat(UnicodeTables.Check(root)).Concat(CldrTables.Check(root)).Concat(Json5UnicodeTablesGenerator.Check(root)).Concat(MathTables.Check(root)).Concat(NumberTables.Check(root))
+                        .Concat(PolicyChecks.CompilerBuiltins(root)).Concat(PolicyChecks.RawLimitLiterals(root)).Concat(PolicyChecks.InitializerListDeductions(root)).Concat(PolicyChecks.CVarRegistrations(root)).Concat(PolicyChecks.CompileTimeMessages(root)).Concat(PolicyChecks.EnglishSourceLiterals(root)).Concat(PolicyChecks.EnglishBuildFiles(root)).Concat(PolicyChecks.DeterministicMathSources(root)).Concat(PolicyChecks.CrtNumberConversions(root)).Concat(UnicodeTables.Check(root)).Concat(CldrTables.Check(root)).Concat(Json5UnicodeTablesGenerator.Check(root)).Concat(MathTables.Check(root)).Concat(NumberTables.Check(root)).Concat(UeUiParityTables.Check(root))
                         .Concat(PolicyChecks.PythonFreeMainPath(root)).Concat(PolicyChecks.ThirdParty(root)).Concat(PolicyChecks.DerivedSources(root)).Concat(PolicyChecks.ForeignEngineBoundary(root)).Concat(PolicyChecks.UiRenderBoundary(root)).Concat(PolicyChecks.EditorBackendHeadless(root)).Concat(PolicyChecks.UiElementCasts(root)).Concat(PolicyChecks.UiDestructorUserCode(root)).Concat(PolicyChecks.PluginModuleRules(root))
                         .Concat(PolicyChecks.ShaderToolReferences(root)).Concat(PolicyChecks.ProcessEntryPoints(root)).Concat(PolicyChecks.NodeGraphBoundary(root)).Concat(PolicyChecks.MaterialNodeCatalog(root)).Concat(PolicyChecks.Sha256Usage(root)).Concat(PolicyChecks.StructConstructCalls(root)).ToList();
                     // Release 배제(셰이더 시스템 9절)는 규칙 어셈블리를 평가한다. 알려진 예외는 실패가 아니지만 조용히 넘기지 않고 출력한다.
@@ -179,6 +179,21 @@ internal static class Program
                     }
 
                     return writeNumbers || !numbersChanged ? 0 : 1;
+                case "ue-ui-parity-tables":
+                    // UI의 UE 실행 기준값(Extras/UeUiParityDump/Baselines)으로 시험 헤더(UeUiParityTables.OutputPath)를 다시
+                    // 만든다(기본은 차이만 보고, --write면 고친다). 장면이나 덤프 코드가 기준값 뒤에 바뀌었으면 실패한다.
+                    bool writeParity = options.Write;
+                    bool parityChanged = UeUiParityTables.Run(root, writeParity);
+                    if (parityChanged)
+                    {
+                        Console.WriteLine((writeParity ? "updated " : "stale ") + UeUiParityTables.OutputPath);
+                    }
+
+                    return writeParity || !parityChanged ? 0 : 1;
+                case "ue-ui-parity-dump":
+                    // 설치한 UE 5.8로 UI 기준값을 다시 받는다(Docs/Design/UiToolkit/47-UeParityDump.ko.md 47.4절 — --engine,
+                    // --work). 기준값과 시험 헤더를 함께 고친다.
+                    return await UeUiParityDump.RunAsync(root, options.Optional("engine"), options.Optional("work"));
                 case "format":
                     // C++은 clang-format 21.1.6(--formatter, 없으면 ROCKS_CLANG_FORMAT), C#은 dotnet format(--dotnet, 작업 영역
                     // FormatCheck.CSharpWorkspace)으로 검사한다. 기본은 차이만 보고(종료 코드 2), --write면 고친다.

@@ -193,6 +193,32 @@ TEST(AssetIndex_FoldersFollowRefreshPaths) {
     REQUIRE(index.RefreshPaths(files, paths, PackageReadOptions{}));
     CHECK(MatchesFreshScan(allocator, layout, index));
 
+    // 새 디렉터리로의 이동(옮기기 전 준비): 파일은 대상의 조상까지, 디렉터리는 대상과 그 조상까지
+    // 폴더가 된다(감시 갱신을 기다리지 않는다). 옮긴 디스크와 같다.
+    const AssetIndexMove fileMove{.from = "Saved/Here/Junk.rasset",
+                                  .to = "Fresh/Place/Junk.rasset"};
+    paths = {};
+    paths.moves = Span<const AssetIndexMove>(&fileMove, 1);
+    REQUIRE(index.RefreshPaths(files, paths, PackageReadOptions{}));
+    CHECK(FoldersAre(allocator, index, AssetMount::Game,
+                     {"/Game/Empty", "/Game/Fresh", "/Game/Fresh/Place", "/Game/Other",
+                      "/Game/Saved", "/Game/Saved/Here", "/Game/Stuff", "/Game/Stuff/Rocks"}));
+    REQUIRE(MakeContentDirectory(allocator, project, "Fresh/Place"));
+    REQUIRE(
+        MoveUnder(allocator, project.Root(), "Saved/Here/Junk.rasset", "Fresh/Place/Junk.rasset"));
+    CHECK(MatchesFreshScan(allocator, layout, index));
+    const AssetIndexMove treeMove{.from = "Other", .to = "Nest/Other"};
+    paths = {};
+    paths.moves = Span<const AssetIndexMove>(&treeMove, 1);
+    REQUIRE(index.RefreshPaths(files, paths, PackageReadOptions{}));
+    CHECK(FoldersAre(allocator, index, AssetMount::Game,
+                     {"/Game/Empty", "/Game/Fresh", "/Game/Fresh/Place", "/Game/Nest",
+                      "/Game/Nest/Other", "/Game/Saved", "/Game/Saved/Here", "/Game/Stuff",
+                      "/Game/Stuff/Rocks"}));
+    REQUIRE(MakeContentDirectory(allocator, project, "Nest"));
+    REQUIRE(MoveUnder(allocator, project.Root(), "Other", "Nest/Other"));
+    CHECK(MatchesFreshScan(allocator, layout, index));
+
     // RebuildMount는 그 마운트 폴더만 다시 모은다.
     REQUIRE(MakeContentDirectory(allocator, engine, "Tools/More"));
     REQUIRE(MakeContentDirectory(allocator, project, "Unseen"));

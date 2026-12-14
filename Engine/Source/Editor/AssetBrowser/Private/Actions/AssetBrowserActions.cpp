@@ -2,10 +2,12 @@
 
 #include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
+#include "../AssetBrowserPathLeaf.h"
 #include "../Model/AssetBrowserModel.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -47,6 +49,8 @@ StringView ActionName(AssetBrowserActionKind action) noexcept {
         return "create a folder";
     case AssetBrowserActionKind::DeleteFolder:
         return "delete";
+    case AssetBrowserActionKind::Copy:
+        return "copy";
     }
 
     return "change";
@@ -99,6 +103,37 @@ bool IsStrictlyBelowFolder(StringView folder, StringView path) noexcept {
     return path.ByteCount() > folder.ByteCount() + 1 &&
            path.StartsWith(folder, StringComparison::IgnoreAsciiCase) &&
            path.Data()[folder.ByteCount()] == '/';
+}
+
+// 폴더 복사에서 원본 디렉터리 directory의 대상 철자다(36장 36.3절 21): sources(원본 폴더 기록,
+// 얕은 것부터)와 destinations(앞에서부터 정한 대상 철자) 가운데 directory와 같거나 그 조상인 가장
+// 깊은 것의 대상 철자에 나머지 상대 경로를 붙인다. 원본 폴더 아래가 아니면 Warning과
+// InvalidArgument, 할당 실패.
+Result<void> CopyFolderDestination(Span<const String> sources, Span<const String> destinations,
+                                   StringView directory, String& out) noexcept {
+    usize best = destinations.Size();
+    for (usize at = 0; at < destinations.Size(); ++at) {
+        const StringView folder = sources[at].View();
+        const bool same = EqualsIgnoringAsciiCase(folder, directory);
+        if ((same || IsStrictlyBelowFolder(folder, directory)) &&
+            (best == destinations.Size() ||
+             folder.ByteCount() > sources[best].View().ByteCount())) {
+            best = at;
+        }
+    }
+
+    if (best == destinations.Size()) {
+        Log::Warning(LogAssetBrowser, "The directory '{Path}' is not under the copied folder",
+                     directory);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize skipped = sources[best].View().ByteCount();
+    if (auto assigned = out.TryAssign(destinations[best].View()); !assigned) {
+        return assigned;
+    }
+
+    return out.TryAppend(directory.SliceBytes(skipped, directory.ByteCount() - skipped));
 }
 
 // path가 steps의 다른 폴더 지우기 단계 경로 아래인지다(기록 제목이 대상 폴더만 센다).
@@ -419,51 +454,63 @@ Result<void> AssetBrowserActions::CreateFolder(StringView path, DoneCallback&& o
     return Result<void>::Success();
 }
 
-bool AssetBrowserActions::CanMoveTo(const AssetBrowserModel& model, Span<const StringView> paths,
-                                    uint32 targetFolder) noexcept {
+bool AssetBrowserActions::CanMoveItem(const AssetBrowserModel& model, StringView path,
+                                      uint32 targetFolder) noexcept {
     const AssetBrowserFolder* target = model.Folder(targetFolder);
-    if (target == nullptr || paths.IsEmpty()) {
+    const AssetBrowserViewEntry entry = model.FindEntryByViewKey(model.FindViewKeyByPath(path));
+    if (target == nullptr || target->pending || !entry.IsValid()) {
         return false;
     }
 
     const StringView targetKey = target->key.View();
-    for (const StringView path : paths) {
-        const AssetBrowserViewEntry entry = model.FindEntryByViewKey(model.FindViewKeyByPath(path));
-        if (!entry.IsValid()) {
+    StringView key;
+    uint32 parent = AssetBrowserNoFolder;
+    if (entry.folder) {
+        const AssetBrowserFolder& folder = *model.Folder(entry.index);
+        key = folder.key.View();
+        parent = folder.parent;
+        // 마운트 뿌리·이름 짓는 중인 임시 폴더는 옮기지 않는다.
+        if (parent == AssetBrowserNoFolder || folder.pending) {
+            return false;
+        }
+    } else {
+        const AssetBrowserItem& item = model.ItemAt(entry.index);
+        if (item.pending) {
             return false;
         }
 
-        StringView key;
-        uint32 parent = AssetBrowserNoFolder;
-        if (entry.folder) {
-            const AssetBrowserFolder& folder = *model.Folder(entry.index);
-            key = folder.key.View();
-            parent = folder.parent;
-            // 마운트 뿌리는 옮기지 않는다.
-            if (parent == AssetBrowserNoFolder) {
-                return false;
-            }
-        } else {
-            const AssetBrowserItem& item = model.ItemAt(entry.index);
-            key = item.key.View();
-            parent = item.folder;
-        }
-
-        // 다른 마운트·제자리·자기 자신은 거부한다.
-        if (model.Folder(parent)->mount != target->mount || parent == targetFolder ||
-            key == targetKey) {
-            return false;
-        }
-
-        // 폴더를 자기 아래로 옮기지 않는다.
-        const usize length = key.ByteCount();
-        if (entry.folder && targetKey.ByteCount() > length &&
-            targetKey.SliceBytes(0, length) == key && targetKey.Data()[length] == '/') {
-            return false;
-        }
+        key = item.key.View();
+        parent = item.folder;
     }
 
-    return true;
+    // 다른 마운트·제자리·자기 자신은 거부한다. 폴더를 자기 아래로 옮기지 않는다.
+    return model.Folder(parent)->mount == target->mount && parent != targetFolder &&
+           key != targetKey && !(entry.folder && IsStrictlyBelowFolder(key, targetKey));
+}
+
+bool AssetBrowserActions::CanCopyItem(const AssetBrowserModel& model, StringView path,
+                                      uint32 targetFolder) noexcept {
+    const AssetBrowserFolder* target = model.Folder(targetFolder);
+    const AssetBrowserViewEntry entry = model.FindEntryByViewKey(model.FindViewKeyByPath(path));
+    // 쓸 수 있는 곳은 임포트·New Folder와 같은 `/Game` 아래다(UE bCanBeModified).
+    if (target == nullptr || target->pending || !entry.IsValid() ||
+        !IsAssetBrowserGamePath(target->path.View())) {
+        return false;
+    }
+
+    if (!entry.folder) {
+        // 에셋은 지금 폴더로도 복사된다(고유 이름 — UE CopyAssets).
+        return !model.ItemAt(entry.index).pending;
+    }
+
+    // 폴더는 대상 아래 같은 이름으로 복사한다: 마운트 뿌리·자기 자신·자기 아래·제 부모(대상이
+    // 원본 자신이 된다 — 36.6절 24)는 거부한다.
+    const AssetBrowserFolder& folder = *model.Folder(entry.index);
+    const StringView key = folder.key.View();
+    const StringView targetKey = target->key.View();
+    return folder.parent != AssetBrowserNoFolder && !folder.pending &&
+           folder.parent != targetFolder && key != targetKey &&
+           !IsStrictlyBelowFolder(key, targetKey);
 }
 
 Result<void> AssetBrowserActions::MoveTo(Span<const StringView> paths, StringView targetFolder,
@@ -482,12 +529,7 @@ Result<void> AssetBrowserActions::MoveTo(Span<const StringView> paths, StringVie
     String target(allocator_);
     for (const StringView path : paths) {
         // 같은 이름으로 대상 폴더 안에 둔다(경로 마지막 구성 요소).
-        usize slash = path.ByteCount();
-        while (slash > 0 && path.Data()[slash - 1] != '/') {
-            --slash;
-        }
-
-        const StringView name = path.SliceBytes(slash, path.ByteCount() - slash);
+        const StringView name = AssetBrowserPathLeaf(path);
         if (!target.TryAssign(targetFolder) || !target.TryAppend("/") || !target.TryAppend(name)) {
             Fail(ErrorCode::OutOfMemory, path);
             return Result<void>::Success();
@@ -507,6 +549,298 @@ Result<void> AssetBrowserActions::MoveTo(Span<const StringView> paths, StringVie
 
     Finish();
     return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::CopyTo(Span<const StringView> paths, StringView targetFolder,
+                                         DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::Copy, rocks::Move(onDone)); !begun) {
+        return begun;
+    }
+
+    // 쓸 수 있는 곳은 `/Game` 아래다(36.3절 21).
+    if (paths.IsEmpty() || !IsAssetBrowserGamePath(targetFolder)) {
+        Fail(ErrorCode::InvalidArgument, paths.IsEmpty() ? targetFolder : paths[0]);
+        return Result<void>::Success();
+    }
+
+    auto group = session_.BeginGroup();
+    if (!group) {
+        Fail(group.Error(), paths[0]);
+        return Result<void>::Success();
+    }
+
+    group_ = rocks::Move(group.Value());
+    String failed(allocator_);
+    for (const StringView path : paths) {
+        if (auto copied = CopyItem(path, targetFolder, failed); !copied) {
+            // 실패한 항목 경로를 알린다(앞 사본의 보고 경로가 아니다).
+            if (!failed.IsEmpty()) {
+                report_.path.Clear();
+            }
+
+            Fail(copied.Error(), failed.IsEmpty() ? path : failed.View());
+            return Result<void>::Success();
+        }
+    }
+
+    Finish();
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::CopyItem(StringView path, StringView targetFolder,
+                                           String& failed) noexcept {
+    // 앞 항목의 보고(사본 경로)가 실패 알림 경로로 쓰이지 않게 비운다.
+    failed.Clear();
+    report_.Clear();
+    auto parsed = ParseLogicalPath(allocator_, path);
+    if (!parsed) {
+        return Result<void>::Failure(parsed.Error());
+    }
+
+    // 색인 에셋이나 저장하지 않은 새 패키지면 에셋, 아니면 폴더다.
+    auto entry = session_.Service().Index().FindByPath(parsed.Value());
+    bool asset = static_cast<bool>(entry);
+    if (!entry && entry.Error() == ErrorCode::NotFound) {
+        auto owner = session_.Packages().FindPathOwner(parsed.Value(), AssetId{});
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        // 점유자가 없으면 null id다(폴더).
+        asset = !owner.Value().IsNull();
+    } else if (!entry) {
+        return Result<void>::Failure(entry.Error());
+    }
+
+    if (!asset) {
+        return CopyFolder(parsed.Value(), targetFolder, failed);
+    }
+
+    if (auto copied = session_.Copy(path, targetFolder, report_); !copied) {
+        return copied;
+    }
+
+    result_.changed = true;
+    if (!AddSelect(report_.path.View())) {
+        Log::Warning(LogAssetBrowser, "The copy '{Path}' could not be selected",
+                     report_.path.View());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::CopyFolder(const LogicalPath& source, StringView targetFolder,
+                                             String& failed) noexcept {
+    auto target = ParseLogicalPath(allocator_, targetFolder);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    // 자기 자신·자기 아래·제 부모로는 복사하지 않는다(CanCopyItem과 같다 — 36.6절 24).
+    const StringView sourceKey = source.Key();
+    const StringView targetKey = target.Value().Key();
+    usize parentLength = sourceKey.ByteCount();
+    while (parentLength > 0 && sourceKey.Data()[parentLength - 1] != '/') {
+        --parentLength;
+    }
+
+    const StringView parentKey = sourceKey.SliceBytes(0, parentLength > 0 ? parentLength - 1 : 0);
+    if (targetKey == sourceKey || targetKey == parentKey ||
+        IsStrictlyBelowFolder(sourceKey, targetKey)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 원본 폴더와 그 아래 폴더 기록·에셋 경로를 먼저 복사해 둔다(복사가 색인을 바꾼다).
+    const AssetIndex& index = session_.Service().Index();
+    Array<const AssetIndexFolder*> records(allocator_);
+    if (auto listed = index.Folders(source.GetMount(), records); !listed) {
+        return listed;
+    }
+
+    const StringView sourcePath = source.Text();
+    Array<String> folders(allocator_);
+    bool recorded = false;
+    for (const AssetIndexFolder* record : records) {
+        const StringView key = record->key.View();
+        const bool self = key == sourceKey;
+        if (!self && !IsStrictlyBelowFolder(sourceKey, key)) {
+            continue;
+        }
+
+        recorded = recorded || self;
+        // 얕은 것(짧은 경로)부터 둔다 — 부모가 자식보다 먼저 생기고 원본 자신이 맨 앞이다.
+        usize at = 0;
+        while (at < folders.Size() &&
+               folders[at].View().ByteCount() <= record->path.View().ByteCount()) {
+            ++at;
+        }
+
+        String path(allocator_);
+        if (!path.TryAssign(record->path.View()) || !folders.TryInsert(rocks::Move(path), at)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (!recorded) {
+        Log::Warning(LogAssetBrowser, "The folder '{Path}' is not in the asset index", sourcePath);
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 에셋은 색인 경로 다음에 색인에 없는 저장 안 한 새 패키지다(메모리 상태로 복사된다 — UE
+    // CopyFolders가 메모리 에셋도 복사하는 것과 같다).
+    Array<const AssetIndexEntry*> entries(allocator_);
+    if (auto listed = index.ListUnder(sourcePath, true, entries); !listed) {
+        return listed;
+    }
+
+    Array<String> assets(allocator_);
+    for (const AssetIndexEntry* entry : entries) {
+        String path(allocator_);
+        if (!path.TryAssign(entry->path.View()) || !assets.TryPushBack(rocks::Move(path))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    const EditorPackageSet& packages = session_.Packages();
+    for (usize at = 0; at < packages.Count(); ++at) {
+        const EditorPackageInfo& info = packages.At(at);
+        if (!info.unsaved) {
+            continue;
+        }
+
+        auto pending = ParseLogicalPath(allocator_, info.logicalPath.View());
+        if (!pending) {
+            Log::Warning(
+                LogAssetBrowser,
+                "The unsaved package path '{Path}' could not be read for the copy ({Error})",
+                info.logicalPath.View(), ErrorCodeName(pending.Error()));
+            (void)failed.TryAssign(info.logicalPath.View());
+            return Result<void>::Failure(pending.Error());
+        }
+
+        if (!IsStrictlyBelowFolder(sourceKey, pending.Value().Key())) {
+            continue;
+        }
+
+        String path(allocator_);
+        if (!path.TryAssign(pending.Value().Text()) || !assets.TryPushBack(rocks::Move(path))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 대상 폴더 철자를 folders와 같은 차례로 정한다: 뿌리는 `<대상>/<이름>`, 하위는 이미 정한
+    // 조상 철자 뒤 나머지다. 이미 있으면(비교 키) 그 기록 철자를 쓴다(대소문자만 다른 폴더가
+    // 둘로 갈리지 않게 — 36.3절 21).
+    Array<String> destinations(allocator_);
+    String wanted(allocator_);
+    for (usize at = 0; at < folders.Size(); ++at) {
+        Result<void> planned = Result<void>::Success();
+        if (at == 0) {
+            planned = wanted.TryAssign(target.Value().Text()).IsOk() &&
+                              wanted.TryAppend("/").IsOk() && wanted.TryAppend(source.Name()).IsOk()
+                          ? Result<void>::Success()
+                          : Result<void>::Failure(ErrorCode::OutOfMemory);
+        } else {
+            planned = CopyFolderDestination(folders.View(), destinations.View(), folders[at].View(),
+                                            wanted);
+        }
+
+        if (!planned) {
+            (void)failed.TryAssign(folders[at].View());
+            return planned;
+        }
+
+        String spelled(allocator_);
+        auto exists = FindFolderRecord(wanted.View(), spelled);
+        if (!exists) {
+            (void)failed.TryAssign(wanted.View());
+            return Result<void>::Failure(exists.Error());
+        }
+
+        if (!exists.Value()) {
+            if (auto added = session_.AddFolder(wanted.View()); added) {
+                result_.changed = true;
+                if (!spelled.TryAssign(wanted.View())) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            } else if (added.Error() != ErrorCode::AlreadyExists) {
+                (void)failed.TryAssign(wanted.View());
+                return added;
+            } else {
+                // 확인과 만들기 사이에 바깥에서 생긴 폴더다 — 반영된 기록을 다시 본다.
+                auto again = FindFolderRecord(wanted.View(), spelled);
+                if (!again || !again.Value()) {
+                    Log::Warning(LogAssetBrowser,
+                                 "The copy folder '{Path}' already exists but is not an asset "
+                                 "folder",
+                                 wanted.View());
+                    (void)failed.TryAssign(wanted.View());
+                    return Result<void>::Failure(again ? ErrorCode::AlreadyExists : again.Error());
+                }
+            }
+        }
+
+        // 뿌리는 정하자마자 고른다(중간에 실패해도 결과 알림 수에 든다).
+        if (at == 0 && !AddSelect(spelled.View())) {
+            Log::Warning(LogAssetBrowser, "The copied folder '{Path}' could not be selected",
+                         spelled.View());
+        }
+
+        if (!destinations.TryPushBack(rocks::Move(spelled))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 에셋은 같은 상대 디렉터리로 복사한다(참조는 고치지 않는다 — UE DuplicateObjects).
+    String destination(allocator_);
+    for (const String& asset : assets) {
+        auto parsed = ParseLogicalPath(allocator_, asset.View());
+        if (!parsed) {
+            (void)failed.TryAssign(asset.View());
+            return Result<void>::Failure(parsed.Error());
+        }
+
+        if (auto placed = CopyFolderDestination(folders.View(), destinations.View(),
+                                                parsed.Value().Directory(), destination);
+            !placed) {
+            (void)failed.TryAssign(asset.View());
+            return placed;
+        }
+
+        if (auto copied = session_.Copy(asset.View(), destination.View(), report_); !copied) {
+            (void)failed.TryAssign(asset.View());
+            return copied;
+        }
+
+        result_.changed = true;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> AssetBrowserActions::FindFolderRecord(StringView path, String& spelled) noexcept {
+    auto parsed = ParseLogicalPath(allocator_, path);
+    if (!parsed) {
+        return Result<bool>::Failure(parsed.Error());
+    }
+
+    Array<const AssetIndexFolder*> records(allocator_);
+    if (auto listed = session_.Service().Index().Folders(parsed.Value().GetMount(), records);
+        !listed) {
+        return Result<bool>::Failure(listed.Error());
+    }
+
+    for (const AssetIndexFolder* record : records) {
+        if (record->key.View() == parsed.Value().Key()) {
+            if (auto assigned = spelled.TryAssign(record->path.View()); !assigned) {
+                return Result<bool>::Failure(assigned.Error());
+            }
+
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
 }
 
 Result<usize> AssetBrowserActions::PrepareDelete() noexcept {

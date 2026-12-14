@@ -6,6 +6,7 @@
 | 1 | 2026-12-14 | 리뷰 반영(24.1절). 25장(콘텐츠 전수 목록) 추가, 11.9절(프로젝트 설정)·16.13절(편집 API) 추가, 결정 PUD41–PUD44·요청 PUR13–PUR15·열린 항목 PUO9 추가 |
 | 2 | 2026-12-14 | PU0 요청 알림 결과(23.1절 상태 표 — PUR1·PUR2·PUR6·PUR7·PUR14 닫힘), 머티리얼 회신 반영(10.8절 쿠킹 태그·편집기 진단). PU1 세부: 7.9–7.15절(모듈·부호화·검증기·연산 의미 표·수치 핵·실행·NaN), SIMD 기준 SSE2(PUD12), 영속 ID 결정성 확대(PUD42), 결정 PUD45–PUD48, PUO2·PUO7 닫힘, 22.2절 VM 시험 |
 | 3 | 2026-12-14 | PU1 구현에 맞춘 정정: 7.5절 외부 함수 맥락 API(`ErrorCode` 반환·`Random01` stream), 7.9절 헤더 이름·의존(`Task` 비공개)·kernel 본문 헤더 구성, 7.11절 규칙 6(dataSet마다 `update_id`·`acquire_id` 한 번)·규칙 7(scope 깊이 ≤ 32), 7.12절 `asin` 식(`atan2` — 0 근처 자리 상실), 7.13절 반올림 공통 식·π/4 다섯 조각 축소·역삼각 낮은 조각·측정 ulp 표(`asin` 3, `pow` 2 + \|b · log2 a\|), 7.14절 `ExecutePlumeVm`·바인딩 검사 목록·ID 후처리 검사(공유 ID 표 거부). 23.3절 ulp 항목 닫음. PU1 구현 리뷰 반영(24.2절) |
+| 4 | 2026-12-14 | PU2 세부 5.8절(`Plume` 모듈 의존, 타입 등록표·값 표현·사용자 enum·struct 등록 규칙, 매개변수 저장소 API·결합·표지·position 원값, 데이터셋 layout·버퍼 크기 정책·셋 순환·ID 표 성장, 할당 모드 표·추정, PU2 시험). 5.6절 stride를 32 byte 정렬·끝 여백 없음으로 정정(PlumeVm은 register로 복사), 할당 모드 셋(UE `ManualEstimate` 포함)·상한 `PlumeMaxCpuParticlesPerEmitter` = 1,000,000 확정, 추정 기록 밀어내기를 결정적으로(UE 무작위). PU2 구현 리뷰 반영(24.3절): 버퍼 참조 수 소유, 셋 호출 순서 계약, FixedCount는 UE대로 preAllocationCount, `overLimit`, struct position 성분 취급 |
 
 ## 24.1 개정 0 리뷰
 
@@ -52,3 +53,27 @@
 | 5 | 낮음 | 부동소수점 환경 검사가 호출 스레드에만 | chunk 묶음 진입마다 검사(7.13절) |
 | 6 | 낮음 | 시험: 꼬리 chunk 없음, 통계 누적 미단언, 병렬 외부 함수 성공 경로 없음, 무작위 행 수·chunk 1024가 22장과 다름, 검증기·바인딩 음성 일부 빠짐 | 행 수 5003, 시계 gate로 누적 > 0 단언, 새 시험(병렬·꼬리·쓰지 않는 열), 1만 행·chunk 1024, 상한(외부·scope·code·상수)·출력 component·noadvance 행·음수 count 음성 추가 |
 | 7 | 낮음 | 공개 API 주석: 조립기 Add* 실패 시점·상한, 프로그램 index 접근자 전제 | 주석 보강 |
+
+## 24.3 PU2 구현 리뷰
+
+리뷰어 하나(구현을 모르는 서브에이전트)가 `Plume` 모듈 코드·시험을 5.8절 스펙과 UE 5.8 `FNiagaraDataSet`·`FNiagaraParameterStore`·할당 코드에 대조했다. 메모리 안전 결함 3건(ID 갱신 중 재할당, 읽히는 버퍼 해제, uint32 곱 넘침)과 UE 차이 2건을 포함해 17건을 찾았다. 모두 반영했다(개정 4).
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 중간 | ID 갱신이 열린 채 `Allocate`하면 `vmIds_`가 해제된 배열을 가리킴 | 열린 동안 `WrongContext`, 헤더 계약·5.8.3절 순서, 시험 |
+| 2 | 중간 | `EndSimulate`가 열린 ID 갱신을 조용히 버려 ID가 중복됨 | 오류 로그 뒤 `EndIdUpdate`로 닫음, 시험 |
+| 3 | 중간 | `BeginIdUpdate`를 다시 부르면 update가 돌려준 free ID를 잃음 | 열려 있으면 `WrongContext`, 시험 |
+| 4 | 중간 | 셋 소멸자가 읽히는 버퍼를 해제(UAF) | 버퍼를 참조 수 소유로(`ParticleBuffer::Create`·`ReleaseReference`), 마지막 참조가 해제. `Init`의 `Busy` 없앰, 시험 |
+| 5 | 중간 | layout 변경 뒤 재결합 실패 시 남은 결합이 옛 offset을 가짐 | 실패해도 모든 결합을 끝까지 다시 만들고 결합마다 오류 로그, 첫 오류 반환. 5.8.2절 |
+| 6 | 중간 | FixedCount를 min(required, pre)로 잡음 — UE는 늘 preAllocationCount | UE대로 고침, 5.8.3절, 시험 표 |
+| 7 | 중간 | 전역 상한에서 조용히 자름, 스펙의 경고·버림 구현 없음 | `overLimit` 표지를 돌려주고 UE 처리(그 프레임 생성 버림·추정 지움·경고)는 PU5 인스턴스 몫으로 5.8.3절에 적음 |
+| 8 | 낮음 | 열 주소를 uint32 곱으로 계산해 4 GiB에서 돌아감 | `usize` 곱 |
+| 9 | 낮음 | 버퍼 수준 `maintainExisting` 경로가 실행되지 않는 죽은 코드 | 없애고 보존은 셋이 현재 버퍼에서 복사. 5.8.3절 |
+| 10 | 낮음 | 스펙의 `BeginIdUpdate`·`EndIdUpdate` 형이 코드와 다름 | 스펙을 코드대로 |
+| 11 | 낮음 | 재등록 비교가 값·성분 이름을 대소문자 구분 | ASCII 대소문자 무시로 통일, 시험 |
+| 12 | 낮음 | 등록 오류 주석이 실제 조건(값 크기 65535 byte)과 다름 | 주석 고침 |
+| 13 | 낮음 | struct position 성분의 LWC 취급이 스펙에 없음 | 5.8.1절: 시뮬레이션 공간 float3, 저장소 재계산 없음, Rebase는 PU5 |
+| 14 | 낮음 | 시험 공백: 원본 소멸 관찰 수단, 결합 중 객체·포트·position 제거, 대상 쪽 tile 원점, 1–3 오용 | `SourceCount`로 관찰, 시험 추가 |
+| 15 | 낮음 | 이름 없는 수치(성분 종류 3, word 8, struct 정렬 4) | `ComponentKindCount`·`sizeof(uint64)`·`StructAlignment` |
+| 16 | 낮음 | 한 헤더에 상수·enum·struct·함수 | `PlumeLimits.h`·`ParticleAllocationMode.h`·`PlumeSimTarget.h`·`PlumeTypeClass.h`로 나눔 |
+| 17 | 낮음 | `ValueAt` Span·열 포인터 표의 수명이 주석에 없음 | 무효화 조건을 주석에 |
