@@ -29,6 +29,7 @@
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Lighting/VoxelIndirectDiffuse.rsh"
+#include "/Engine/Private/Common/ViewMode.rsh"
 
 // 반사 capture face view의 표면 처리 배율이다(UE EnvBRDFApproxFullyRough — Renderer 30.3절 RS7b2).
 static const float ForwardFullyRoughDiffuseScale = 0.45;
@@ -40,7 +41,8 @@ static const float ForwardFullyRoughDiffuseScale = 0.45;
 // 법선은 머티리얼 출력 그대로다. 아래 법선 원값은 pass가 surface.clearCoatBottomNormal에 한 번 채운다
 // (EvaluateMaterialClearCoatBottomNormal — 직접광·sky가 custom 출력을 다시 평가하지 않는다).
 ShadingParameters ForwardShadingParameters(MaterialInputs inputs, SurfaceAttributes surface) {
-    ShadingParameters shading = MakeShadingParameters(surface);
+    // 보기 모드 재정의(42.5b절 RN6b)를 건 값이다.
+    ShadingParameters shading = MakeViewShadingParameters(surface);
 #if CLEAR_COAT_BOTTOM_NORMAL
     shading.clearCoatBottomNormal = DecodeClearCoatBottomNormal(
         EncodeClearCoatBottomNormal(surface.clearCoatBottomNormal, inputs.pixelNormal), inputs.pixelNormal);
@@ -62,6 +64,11 @@ ShadingParameters ForwardShadingParameters(MaterialInputs inputs, SurfaceAttribu
 // 양면 부호를 적용한 픽셀 노멀, 위치는 PDO를 옮긴 셰이딩 위치(MeshPassApplyPixelDepthOffset 뒤에
 // 부른다)다.
 LightingSplit ForwardDirectLightingSplit(MaterialInputs inputs, SurfaceAttributes surface) {
+    // Reflections 보기 모드는 직접광이 없다(42.5b절 RN6b).
+    if (!ViewModeDirectLighting()) {
+        return MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
+    }
+
     DirectLightingSurface lit;
     lit.translatedWorldPosition = inputs.translatedWorldPosition;
     lit.normal = inputs.pixelNormal;

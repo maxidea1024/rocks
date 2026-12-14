@@ -999,13 +999,15 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
     struct Row {
         render::RenderViewMode mode;
         bool lit;
+        // 직접광(42.5b절 RN6b — Reflections만 거짓, 조명 없는 모드도 거짓)이다.
+        bool direct;
     };
-    const Row rows[] = {{render::RenderViewMode::Lit, true},
-                        {render::RenderViewMode::Unlit, false},
-                        {render::RenderViewMode::Wireframe, false},
-                        {render::RenderViewMode::DetailLighting, true},
-                        {render::RenderViewMode::LightingOnly, true},
-                        {render::RenderViewMode::Reflections, true}};
+    const Row rows[] = {{render::RenderViewMode::Lit, true, true},
+                        {render::RenderViewMode::Unlit, false, false},
+                        {render::RenderViewMode::Wireframe, false, false},
+                        {render::RenderViewMode::DetailLighting, true, true},
+                        {render::RenderViewMode::LightingOnly, true, true},
+                        {render::RenderViewMode::Reflections, true, false}};
     for (const Row& row : rows) {
         desc.viewMode = row.mode;
         REQUIRE(render::ValidateViewDesc(desc) == nullptr);
@@ -1013,6 +1015,7 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
         CHECK(view.viewMode == row.mode);
         CHECK(view.lighting == row.lit);
         CHECK(view.postProcessing == row.lit);
+        CHECK(view.directLighting == row.direct);
         CHECK(view.post.ambientOcclusionIntensity == (row.lit ? 0.5f : 0.0f));
         CHECK(view.post.screenSpaceReflectionIntensity == (row.lit ? 1.0f : 0.0f));
         CHECK(

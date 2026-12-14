@@ -208,6 +208,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.lighting =
         desc.viewMode != RenderViewMode::Unlit && desc.viewMode != RenderViewMode::Wireframe;
     view.postProcessing = view.lighting;
+    view.directLighting = view.lighting && desc.viewMode != RenderViewMode::Reflections;
     if (!view.lighting) {
         view.post.ambientOcclusionIntensity = 0.0f;
         view.post.screenSpaceReflectionIntensity = 0.0f;

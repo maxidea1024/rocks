@@ -117,3 +117,10 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
     - Detail Lighting·Lighting Only: 두 상자 앞면 가운데 픽셀이 같다(±1 — 머티리얼과 무관). Lit은 두 상자가 다르다.
     - Detail Lighting의 Forward+와 Deferred가 같다(±1).
     - Reflections: 두 상자 앞면이 검정이다(직접광 없음, 반사 환경 없음, 확산 0). Lit은 검정이 아니다.
+- **RN6b 구현 기록(개정 397).**
+  - 셰이더: `Common/ViewModeIds.rsh`(모드 값 — 정점 입력도 쓴다), `ViewMode.rsh`의 `ApplyViewModeShadingOverride`·`MakeViewShadingParameters`·`ApplyViewModeSurface`(Reflections 거칠기 0)·`ApplyViewModeOpaqueSurface`·`ViewModeDirectLighting`. Forward 셰이딩·Deferred 해독(subsurface 산란 조정 뒤)·single layer water(base·합성)·ThinTranslucent F0가 재정의 값을 쓴다. 정점 입력은 Lighting Only·Reflections에서 `normalize(TangentToWorld[2]) × 양면 부호`다.
+  - **Lighting Only 발광(정정).** UE는 불투명 lit 머티리얼을 발광 없는 `LevelColorationLitMaterial`로 바꾸므로 불투명 pass(GBuffer·Forward 불투명)의 lit 모델 발광을 0으로 둔다. Unlit 모델·반투명은 그대로다.
+  - `RenderView::directLighting`(Reflections·조명 없는 모드면 거짓)이고 거짓이면 Deferred 직접광 pass를 넣지 않는다. Forward는 셰이더가 직접광을 건너뛴다.
+  - **장면 VO(정정).** 엔진 기본 머티리얼은 보기 모드와 무관한 발광 격자라 상자 1은 M_LitOccluded(발광 0.01 — M_LitConstant와 같은 발광)다. view 사이 대조라 수동 노출이다. Detail Lighting은 거칠기를 재정의하지 않아 두 상자 반사가 다르므로, 머티리얼 무관 대조는 반사가 없는 Lighting Only가 맡고 Detail Lighting은 두 경로 같음·Lighting Only 이상을 본다. Reflections는 두 상자의 같은 발광만 남는다(UE도 발광은 그대로).
+  - D3D12: Lighting Only 두 상자 169.3·169.4, Detail Lighting Forward+·Deferred 차 0.1, Reflections 17.3·17.4(두 경로 같음 — Lighting Only의 1/10), Lit은 두 상자가 다르다.
+  - 쿠킹 주의: 엔진 셰이더 include(`ViewMode.rsh`·정점 입력)를 바꾸면 엔진 nugget(`Engine/Intermediate/AssetNuggets`)을 지우고 다시 쿠킹해야 엔진 기본 머티리얼이 새 셰이더를 쓴다.
