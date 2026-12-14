@@ -131,7 +131,7 @@ Result<void> AssetManager::Initialize(AssetDiagnostic* failure) noexcept {
         return initialized;
     }
 
-    const usize entries = loader.manifest->entries.Size();
+    const usize entries = impl.loader->EntryCount();
     if (auto sized = impl.entryPackage.TryResize(entries); !sized) {
         discard();
         return fail(sized.Error());
@@ -382,14 +382,13 @@ Result<DeferredCommand> AssetManager::RunWhenReady(AssetId asset, NotReadyPolicy
         return Result<DeferredCommand>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    const CookedManifestEntry* entry = config_.loader.manifest->Find(asset);
-    if (entry == nullptr) {
+    const uint32 entryIndex = impl.loader->FindEntryIndex(asset);
+    if (entryIndex == AssetLoaderNoEntry) {
         return Result<DeferredCommand>::Failure(ErrorCode::NotFound);
     }
 
     if (policy == NotReadyPolicy::Fail) {
-        const auto index = static_cast<uint32>(entry - config_.loader.manifest->entries.Data());
-        if (impl.entryPackage[index] == ManagerNoIndex) {
+        if (impl.entryPackage[entryIndex] == ManagerNoIndex) {
             return Result<DeferredCommand>::Failure(ErrorCode::NotReady);
         }
     }
@@ -675,7 +674,8 @@ Result<StreamedBulk> AssetManager::OpenStreamedBulk(const AssetLease& lease,
 
     const SidecarKind kind = bulkSlot.Value().file;
     const PackageSidecarState* sidecar = package.Value()->Sidecar(kind);
-    const CookedManifestEntry* entry = config_.loader.manifest->Find(slot.asset);
+    const CookedManifestEntry* entry =
+        impl.loader->EntryAt(impl.loader->FindEntryIndex(slot.asset));
     if (!bulkSlot.Value().streamed || sidecar == nullptr || entry == nullptr) {
         return Result<Out>::Failure(ErrorCode::Unsupported);
     }
@@ -780,13 +780,12 @@ Result<AssetLease> AssetManager::AcquireResidentLease(AssetId asset) noexcept {
         return Result<AssetLease>::Failure(ErrorCode::ShuttingDown);
     }
 
-    const CookedManifestEntry* entry = config_.loader.manifest->Find(asset);
-    if (entry == nullptr) {
+    const uint32 index = impl.loader->FindEntryIndex(asset);
+    if (index == AssetLoaderNoEntry) {
         return Result<AssetLease>::Failure(ErrorCode::NotFound);
     }
 
     // 지금 패키지는 Resident·Closing일 때만 있다(Discarding이면 없음 — 11.7절 16).
-    const auto index = static_cast<uint32>(entry - config_.loader.manifest->entries.Data());
     const uint32 package = impl.entryPackage[index];
     if (package == ManagerNoIndex) {
         return Result<AssetLease>::Failure(ErrorCode::NotReady);

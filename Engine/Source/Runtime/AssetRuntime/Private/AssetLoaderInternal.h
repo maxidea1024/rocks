@@ -4,6 +4,7 @@
 
 #include <AssetRuntime/AssetLoader.h>
 #include <AssetRuntime/Package.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Function.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
@@ -23,7 +24,7 @@
 // AssetLoader.cpp(공개 API)).
 namespace rocks {
 
-constexpr uint32 LoaderNoIndex = NumericLimits<uint32>::Max();
+constexpr uint32 LoaderNoIndex = AssetLoaderNoEntry;
 // 패키지 경로 builder의 내장 용량이다("<루트>/Packages/xx/<36자>-<16자>.rpkg" — 루트가 짧으면 할당
 // 없이 담긴다).
 constexpr usize LoaderPathInlineBytes = 160;
@@ -59,7 +60,10 @@ struct LoaderPackageJob {
     }
 
     LoaderCompletionQueue* queue = nullptr;
+    // 매니페스트 머리(프로파일 대조 — 항목은 보지 않는다)와 이 작업의 항목이다(AS 22.4절 1 — 항목은
+    // 주소가 고정이고 진행 중에는 바뀌지 않는다).
     const CookedManifest* manifest = nullptr;
+    const CookedManifestEntry* entryData = nullptr;
     uint32 entry = 0;
     uint32 unit = 0;
     AssetLoaderPackagePhase phase = AssetLoaderPackagePhase::Queued;
@@ -133,7 +137,7 @@ inline void RunLoaderPrepare(void* context) noexcept {
         return;
     }
 
-    const CookedManifestEntry& entry = job.manifest->entries[job.entry];
+    const CookedManifestEntry& entry = *job.entryData;
     AssetDiagnostic diagnostic;
     Result<void> step = CheckCookedPackageFile(entry, job.file.View(), &diagnostic);
     if (step) {
@@ -255,15 +259,15 @@ inline bool LoaderValidPriority(LoadPriority priority) noexcept {
 struct AssetLoader::Impl {
     Impl(AssetLoader& owner, const AssetLoaderConfig& config) noexcept
         : owner(owner), config(config), allocator(*config.allocator),
-          access(config.registry->OwnerAccess()), root(allocator), entryUnit(allocator),
-          entryLoaded(allocator), keyBytes(allocator), keyOffsets(allocator), keyOrder(allocator),
-          loadedRoots(allocator), loadedHandles(allocator), slotStates(allocator),
-          freeLoadedSlots(allocator), publishedHolds(allocator), published(allocator),
-          requests(allocator), units(allocator), admitCandidates(allocator), readyUnits(allocator),
-          postLoadUnits(allocator), componentIndex(allocator), componentEntries(allocator),
-          componentFirst(allocator), componentTargets(allocator), sccMembers(allocator),
-          sccStarts(allocator), newUnits(allocator), dependencyCounts(allocator),
-          workStack(allocator) {
+          access(config.registry->OwnerAccess()), root(allocator), entryData(allocator),
+          entryById(allocator), entryUnit(allocator), entryLoaded(allocator), keyBytes(allocator),
+          keyOffsets(allocator), keyOrder(allocator), loadedRoots(allocator),
+          loadedHandles(allocator), slotStates(allocator), freeLoadedSlots(allocator),
+          publishedHolds(allocator), published(allocator), requests(allocator), units(allocator),
+          admitCandidates(allocator), readyUnits(allocator), postLoadUnits(allocator),
+          componentIndex(allocator), componentEntries(allocator), componentFirst(allocator),
+          componentTargets(allocator), sccMembers(allocator), sccStarts(allocator),
+          newUnits(allocator), dependencyCounts(allocator), workStack(allocator) {
     }
 
     AssetLoader& owner;
@@ -278,6 +282,10 @@ struct AssetLoader::Impl {
     // 바꾼다. (시계는 const 조회 안에서도 불리므로 mutable이다.)
     mutable bool inCallback = false;
 
+    // 항목 표다(AS 22.4절 1): 번호 → 항목(Initialize 때는 빌린 매니페스트의 항목을 가리킨다 —
+    // 주소가 고정이다)과 id → 번호 색인이다.
+    Array<const CookedManifestEntry*> entryData;
+    HashMap<AssetId, uint32, SeededHash<AssetId>> entryById;
     // 매니페스트 항목마다 진행 중 단위 번호와 공개 번호(없으면 LoaderNoIndex)다.
     Array<uint32> entryUnit;
     Array<uint32> entryLoaded;
@@ -345,7 +353,12 @@ struct AssetLoader::Impl {
 
     bool OnOwnerThread() const noexcept;
 
-    uint32 EntryIndex(const CookedManifestEntry* entry) const noexcept;
+    // asset의 항목 번호다(없으면 LoaderNoIndex).
+    uint32 FindEntry(AssetId asset) const noexcept;
+
+    const CookedManifestEntry& Entry(uint32 entry) const noexcept {
+        return *entryData[entry];
+    }
 
     AssetId EntryAsset(uint32 entry) const noexcept;
 

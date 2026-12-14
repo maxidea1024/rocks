@@ -32,7 +32,7 @@ Result<void> AssetManager::Impl::ResolvePrimary(AssetId asset, Span<const String
 
         return Result<void>::Failure(error);
     };
-    const CookedManifestEntry* entry = loaderConfig.manifest->Find(asset);
+    const CookedManifestEntry* entry = loader->EntryAt(loader->FindEntryIndex(asset));
     if (entry == nullptr) {
         return fail(ErrorCode::NotFound, AssetDiagnosticCode::MissingDependency);
     }
@@ -376,14 +376,15 @@ AssetManager::EstimatePrimaryAsset(AssetId asset, Span<const StringView> bundles
         return Result<AssetFootprint>::Failure(resolved.Error());
     }
 
-    const CookedManifest& manifest = *impl.loaderConfig.manifest;
+    const AssetLoader& loader = *impl.loader;
+    const uint32 entryCount = loader.EntryCount();
     Array<uint8> visited(impl.allocator);
     Array<uint32> stack(impl.allocator);
-    if (auto sized = visited.TryResize(manifest.entries.Size()); !sized) {
+    if (auto sized = visited.TryResize(entryCount); !sized) {
         return Result<AssetFootprint>::Failure(sized.Error());
     }
 
-    if (auto reserved = stack.TryReserve(manifest.entries.Size()); !reserved) {
+    if (auto reserved = stack.TryReserve(entryCount); !reserved) {
         return Result<AssetFootprint>::Failure(reserved.Error());
     }
 
@@ -393,12 +394,11 @@ AssetManager::EstimatePrimaryAsset(AssetId asset, Span<const StringView> bundles
 
     AssetFootprint footprint;
     auto visit = [&](AssetId id) noexcept {
-        const CookedManifestEntry* entry = manifest.Find(id);
-        if (entry == nullptr) {
+        const uint32 index = loader.FindEntryIndex(id);
+        if (index == AssetLoaderNoEntry) {
             return;
         }
 
-        const auto index = static_cast<uint32>(entry - manifest.entries.Data());
         if (visited[index] == 0) {
             visited[index] = 1;
             // 항목마다 한 번만 넣으므로 용량(항목 수)을 넘지 않는다.
@@ -410,7 +410,7 @@ AssetManager::EstimatePrimaryAsset(AssetId asset, Span<const StringView> bundles
     }
 
     while (!stack.IsEmpty()) {
-        const CookedManifestEntry& entry = manifest.entries[stack.TryPopBack().Value()];
+        const CookedManifestEntry& entry = *loader.EntryAt(stack.TryPopBack().Value());
         ++footprint.packages;
         // bulkRawBytes는 u64 최댓값까지 받으므로 포화 덧셈이다(11.7절 10).
         auto saturate = [](uint64 left, uint64 right) noexcept {

@@ -212,8 +212,7 @@ Result<uint32> AssetManager::Impl::StartTicket(const AssetRequest& request,
     }
 
     ManagerTicket& ticket = tickets[index];
-    const CookedManifestEntry* entry = loaderConfig.manifest->Find(request.id);
-    ticket.entry = static_cast<uint32>(entry - loaderConfig.manifest->entries.Data());
+    ticket.entry = loader->FindEntryIndex(request.id);
     ticket.asset = request.id;
     ticket.expectedType = request.expectedType;
     ticket.scope = request.scope == nullptr ? ManagerNoIndex : request.scope->index_;
