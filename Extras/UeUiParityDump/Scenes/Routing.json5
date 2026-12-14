@@ -384,5 +384,134 @@
         {id: 'up', kind: 'up', pos: [25, 25]},
       ],
     },
+    {
+      // 전처리기가 삼킨 이동 뒤의 프레임: 합성 이동은 전처리기를 거치지 않아 hover가 그 자리로 바뀐다(47.3.3절).
+      id: 'PreprocessorMoveFrame',
+      window: [100, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [{id: 'a', type: 'Probe', props: {size: [50, 50], handles: ['PointerMove']}}],
+      },
+      steps: [
+        {id: 'register', kind: 'preprocessor', handles: ['PointerMove']},
+        {id: 'move', kind: 'move', pos: [25, 25]},
+        {id: 'frame', kind: 'frame'},
+      ],
+    },
+    {
+      // 가만한 커서 아래에서 위 layer를 접고 다시 보이기: 다음 프레임 합성 이동이 들어옴·나감을 고친다.
+      id: 'FrameVisibility',
+      window: [100, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'layers',
+            type: 'Overlay',
+            children: [
+              {id: 'top', type: 'Probe', props: {size: [50, 50], handles: ['PointerMove']}, slot: {hAlign: 'Start', vAlign: 'Start', zOrder: 1}},
+              {id: 'bottom', type: 'Probe', props: {size: [50, 50], handles: ['PointerMove']}, slot: {hAlign: 'Start', vAlign: 'Start', zOrder: 0}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'move', kind: 'move', pos: [25, 25]},
+        {id: 'hideTop', kind: 'setVisibility', node: 'top', visibility: 'Collapsed'},
+        {id: 'frameHidden', kind: 'frame'},
+        {id: 'showTop', kind: 'setVisibility', node: 'top', visibility: 'Visible'},
+        {id: 'frameShown', kind: 'frame'},
+      ],
+    },
+    {
+      // 바뀌지 않은 프레임: UE는 깨어 있는 프레임마다 합성 이동을 보내 커서 아래 위젯이 이동을 한 번 더 받는다.
+      id: 'FrameUnchanged',
+      window: [100, 100],
+      root: {id: 'a', type: 'Probe', props: {size: [50, 50], handles: ['PointerMove']}},
+      steps: [
+        {id: 'move', kind: 'move', pos: [25, 25]},
+        {id: 'frame', kind: 'frame'},
+      ],
+    },
+    {
+      // 가만한 커서 아래 요소를 비활성으로 바꾸고 되돌리기: 경로가 첫 비활성 요소에서 잘려 그 아래가 나간다.
+      id: 'FrameEnabled',
+      window: [100, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        props: {handles: ['PointerMove']},
+        children: [{id: 'a', type: 'Probe', props: {size: [50, 50], handles: ['PointerMove']}, children: [{id: 'inner', type: 'Probe'}]}],
+      },
+      steps: [
+        {id: 'move', kind: 'move', pos: [25, 25]},
+        {id: 'disable', kind: 'setEnabled', node: 'a', enabled: false},
+        {id: 'frameDisabled', kind: 'frame'},
+        {id: 'enable', kind: 'setEnabled', node: 'a', enabled: true},
+        {id: 'frameEnabled', kind: 'frame'},
+      ],
+    },
+    {
+      // capture 중 합성 이동: 커서 아래에 다른 요소가 나타나면 captor는 나감을 받고 이동은 받지 않는다.
+      id: 'FrameDuringCapture',
+      window: [100, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'layers',
+            type: 'Overlay',
+            children: [
+              {id: 'cover', type: 'Probe', visibility: 'Collapsed', props: {size: [50, 50], handles: ['PointerMove']}, slot: {hAlign: 'Start', vAlign: 'Start', zOrder: 1}},
+              {
+                id: 'a',
+                type: 'Probe',
+                props: {size: [50, 50], handles: ['PointerDown', 'PointerUp', 'PointerMove'], captures: ['PointerDown'], releases: ['PointerUp']},
+                slot: {hAlign: 'Start', vAlign: 'Start', zOrder: 0},
+              },
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'move', kind: 'move', pos: [25, 25]},
+        {id: 'down', kind: 'down', pos: [25, 25]},
+        {id: 'showCover', kind: 'setVisibility', node: 'cover', visibility: 'Visible'},
+        {id: 'frameCovered', kind: 'frame'},
+        {id: 'up', kind: 'up', pos: [25, 25]},
+        {id: 'frameAfter', kind: 'frame'},
+      ],
+    },
+    {
+      // 초점과 capture를 가진 요소가 비활성이 될 때: 초점·capture·키·이동이 어떻게 되는지 본다.
+      id: 'DisableHolder',
+      window: [100, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        props: {handles: ['PointerMove', 'KeyDown']},
+        children: [
+          {
+            id: 'a',
+            type: 'Probe',
+            props: {size: [50, 50], focusable: true, handles: ['PointerDown', 'PointerUp', 'PointerMove', 'KeyDown'], captures: ['PointerDown'], releases: ['PointerUp']},
+          },
+        ],
+      },
+      steps: [
+        {id: 'move', kind: 'move', pos: [25, 25]},
+        {id: 'down', kind: 'down', pos: [25, 25]},
+        {id: 'disable', kind: 'setEnabled', node: 'a', enabled: false},
+        {id: 'keyDown', kind: 'keyDown', key: 'A'},
+        {id: 'keyUp', kind: 'keyUp', key: 'A'},
+        {id: 'moveWhile', kind: 'move', pos: [30, 30]},
+        {id: 'up', kind: 'up', pos: [30, 30]},
+        {id: 'enable', kind: 'setEnabled', node: 'a', enabled: true},
+        {id: 'frame', kind: 'frame'},
+      ],
+    },
   ],
 }

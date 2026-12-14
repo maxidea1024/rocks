@@ -598,9 +598,18 @@ Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept 
     auto routed =
         host.adapter_.RouteBatch(events, host.consumed_.View(), host.queue_.DroppedCount());
     host.queue_.Clear();
+    // 커서가 가만히 있어도 지난 프레임에 UI가 바뀌었으면 합성 이동으로 hover를 고친다(입력 뒤·배치
+    // 전 — Docs/Design/UiToolkit 20.14절).
+    auto synthesized = host.app_.SynthesizePointerMoves();
+    if (!synthesized) {
+        Log::Error(LogUiWindowHost, "Synthesized pointer move failed: {Error}",
+                   ErrorCodeName(synthesized.Error()));
+    }
+
+    const bool moved = hadInput || (synthesized && synthesized.Value());
     // 커서 모양은 입력 처리 직후 정한다(무거운 프레임 처리 동안 OS가 이전 위치의 모양을 쓰지 않게 —
     // 19.5절). 배치로 커서 아래 Element가 바뀌면 Render가 한 번 더 정한다.
-    if (hadInput) {
+    if (moved) {
         host.window_->SetMouseCursor(host.adapter_.MouseCursor());
     }
 
@@ -614,7 +623,7 @@ Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept 
         return Result<bool>::Failure(host.liveResizeError_);
     }
 
-    return Render(host, hadInput || !routed, buffer);
+    return Render(host, moved || !routed, buffer);
 }
 
 Result<void> UiWindowSet::UploadPaintResources() noexcept {
