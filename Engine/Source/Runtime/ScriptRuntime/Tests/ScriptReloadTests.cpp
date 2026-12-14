@@ -1420,7 +1420,8 @@ TEST(ScriptReload_EventRevision) {
 }
 
 // R2 할당 실패 전수: n번째 할당이 실패하면 OutOfMemory와 이전 revision 그대로(새 객체도 옛
-// schema — Extra 없음, 옛 기록을 쥐지 않는다), 상한 안에서 성공한다.
+// schema — Extra 없음, 옛 기록을 쥐지 않는다, 되돌리기가 revision 번호를 쓰지 않는다 — 32.15절
+// b4b-D2), 상한 안에서 성공한다.
 TEST(ScriptReload_RevisionAllocationFailures) {
     SystemAllocator allocator;
     test::NFailAllocator failing(allocator);
@@ -1447,6 +1448,7 @@ TEST(ScriptReload_RevisionAllocationFailures) {
         if (report) {
             applied = true;
             CHECK(report.Value().typeRevisions == 1);
+            CHECK(bench.CurrentRevision(counter) == 2);
             CHECK(bench.Field(counter, ExtraId) == 0);
             CHECK(bench.Field(fresh, ExtraId) == 0);
             continue;
@@ -1456,6 +1458,9 @@ TEST(ScriptReload_RevisionAllocationFailures) {
         CHECK(report.Error() == ErrorCode::OutOfMemory);
         CHECK(bench.Field(counter, ExtraId) == -1);
         CHECK(bench.Field(fresh, ExtraId) == -1);
+        CHECK(bench.CurrentRevision(counter) == 1);
+        CHECK(bench.CurrentRevision(fresh) == 1);
+        CHECK(scene.types.Stats().retiredTypes == 0);
         CHECK(bench.runtime.RetiredClassRecords() == 0);
         CHECK(bench.runtime.RetiredModules() == 0);
     }

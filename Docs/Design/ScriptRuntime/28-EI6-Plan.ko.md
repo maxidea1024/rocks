@@ -410,3 +410,13 @@
 - **시험:**
   - EI6b4b1 Core `TypeRevision_Revert`: 클래스·struct·enum revision을 되돌리면 옛 레코드가 현재(revision 번호·schema·native 조회·도구 이름), 옛 token이 다시 유효(`Unregister` 성공), 새 token StaleHandle, 새 레코드에 lease·의존이 있으면 Busy, previous가 다른 ID·현재 레코드면 InvalidArgument, 되돌린 뒤 retired 0. ScriptRuntime: 기존 되돌리기 시험(등록 실패·VM 실패·할당 실패 전수)이 그대로 통과하고, 되돌린 뒤 지금 revision 번호가 옛 번호다.
   - EI6b4b2 ScriptRuntime `ScriptReload_StructRevision`·`ScriptReload_EnumRevision`(32.13절 시험), 바뀐 struct 뒤 클래스 등록이 거부되는 reload의 되돌리기(옛 struct·클래스가 현재, `boundToRetired` 0), 교체 대기 객체의 옛 함수표로 형식이 바뀐 필드를 읽으면 TypeMismatch·Error.
+
+### 32.16 EI6b4b1 구현 — Core `RevertRevision`, 클래스 되돌리기 교체(개정 250)
+
+2026-12-15 구현. 32.15절 b4b-D1·D2 그대로다.
+
+- **Core:** `TypeRegistry::RevertRevision`(`TypeRegistry.cpp`). 색인 공간을 잠금 밖에서 준비하고(`PrepareIndexes`), 한 잠금 안에서 현재 레코드를 목록·세 색인에서 떼고 되살릴 레코드를 색인에 넣는다. 색인 게시를 `IndexLocked`로 나눴다(`PublishLocked` = 색인 + generation + 목록 — 되살리는 레코드는 목록에 남아 있었고 generation이 그대로라 옛 token이 다시 맞는다). 뗀 레코드는 잠금 밖 `DestroyRecord`.
+- **ScriptRuntime:** `ReloadClasses`의 `undoTypes`가 역순으로 `RevertRevision(staged.token, staged.previousLease)`를 부른다(새 클래스는 `Unregister`). 엔진 배치 검사 실패 갈래는 지역 새 revision lease를 놓고 되돌린다. 되돌리기 입력으로만 쓰던 클래스 기록의 `registeredSchema`·`registeredOps`를 지웠다.
+- **시험:** Core `TypeRevision_Revert`(클래스 — 현재 레코드 previous InvalidArgument, 새 revision lease Busy, 다른 ID InvalidArgument, 되돌린 token의 generation이 옛 것, 두 번째 되돌리기 StaleHandle, revision 1·옛 도구 이름 조회·새 이름 NotFound·retired 0, 옛 token `Unregister` 성공 / native 키를 바꾼 struct와 enum의 되돌리기 — 옛 native 조회 revision 1, 새 키 NotFound / Nest가 새 Point에 묶이면 Point Busy, Nest부터 되돌리면 `boundToRetired`·retired 0). ScriptRuntime `ScriptReload_RevisionAllocationFailures`가 실패 뒤 지금 revision 1(옛 객체·새 객체)·retired 0, 성공 뒤 2를 본다.
+- 결과: TypeRevision 8, ScriptReload 13, ScriptWorld 97, Script 332, TypeRegistry 10, Struct 204 통과.
+- 다음: EI6b4b2(값 타입 준비·확정·옛 기록 수명·필드 dispatch 형식 검사).

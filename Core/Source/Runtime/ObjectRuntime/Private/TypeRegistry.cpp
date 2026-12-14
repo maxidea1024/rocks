@@ -94,6 +94,18 @@ Result<void> TypeRegistry::PrepareIndexes(IndexGrowth& growth, bool native,
 }
 
 void TypeRegistry::PublishLocked(Record* record, IndexGrowth& growth) noexcept {
+    IndexLocked(record, growth);
+    record->generation = nextGeneration_++;
+    record->previous = nullptr;
+    record->next = records_;
+    if (records_ != nullptr) {
+        records_->previous = record;
+    }
+
+    records_ = record;
+}
+
+void TypeRegistry::IndexLocked(Record* record, IndexGrowth& growth) noexcept {
     // 새 색인으로 바꿀 때는 지금 내용을 옮긴다(예약했으므로 무할당). 옛 색인은 growth가 쥐고 잠금
     // 밖에서 반환한다.
     if (growth.rebuildId) {
@@ -149,15 +161,6 @@ void TypeRegistry::PublishLocked(Record* record, IndexGrowth& growth) noexcept {
             platform::Fatal("Reserved TypeRegistry tool name index unexpectedly failed");
         }
     }
-
-    record->generation = nextGeneration_++;
-    record->previous = nullptr;
-    record->next = records_;
-    if (records_ != nullptr) {
-        records_->previous = record;
-    }
-
-    records_ = record;
 }
 
 Result<bool> TypeRegistry::IsA(TypeId actual, TypeId expected) noexcept {
@@ -359,6 +362,124 @@ void TypeRegistry::DestroyRecord(Record* record) noexcept {
     if (!result) {
         platform::Fatal("TypeRegistry allocation ownership mismatch");
     }
+}
+
+Result<TypeRegistrationToken> TypeRegistry::RevertRevision(TypeRegistrationToken current,
+                                                           const TypeLease& previous) noexcept {
+    using Out = Result<TypeRegistrationToken>;
+    if (platform::CurrentThreadId() != ownerThread_) {
+        return Out::Failure(ErrorCode::WrongThread);
+    }
+
+    auto* restored = static_cast<Record*>(previous.record_);
+    Record* removed = nullptr;
+    // 색인 공간은 잠금 밖에서 준비한다(실패하면 아무것도 바꾸지 않는다). 되살리는 레코드는 ID·
+    // native(값 타입)·도구 이름 색인에 들어간다.
+    {
+        platform::LockGuard lock(gate_);
+        if (mutating_) {
+            return Out::Failure(ErrorCode::Busy);
+        }
+
+        mutating_ = true;
+    }
+
+    const auto finish = [&](ErrorCode error) noexcept {
+        platform::LockGuard lock(gate_);
+        mutating_ = false;
+        return Out::Failure(error);
+    };
+    if (previous.owner_ != this || restored == nullptr) {
+        return finish(ErrorCode::InvalidArgument);
+    }
+
+    IndexGrowth growth(allocator_);
+    if (auto prepared = PrepareIndexes(growth, restored->kind != TypeKind::Class,
+                                       restored->schema.toolName.Size() != 0);
+        !prepared) {
+        return finish(prepared.Error());
+    }
+
+    {
+        platform::LockGuard lock(gate_);
+        Record* found = current.registry == domain_ ? FindLocked(current.type) : nullptr;
+        if (found == nullptr || found->generation != current.generation) {
+            mutating_ = false;
+            return Out::Failure(ErrorCode::StaleHandle);
+        }
+
+        if (!restored->retired || restored == found || restored->schema.id != current.type ||
+            restored->kind != found->kind) {
+            mutating_ = false;
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (found->leases != 0 || found->dependents != 0) {
+            mutating_ = false;
+            return Out::Failure(ErrorCode::Busy);
+        }
+
+        // 되살릴 레코드의 도구 이름·native 키를 다른 레코드가 차지하지 않았는지 본다(현재
+        // 레코드는 곧 뗀다).
+        const Record* sameName = FindToolNameLocked(restored->schema.toolName);
+        const Record* sameNative = restored->kind != TypeKind::Class
+                                       ? FindNativeLocked(restored->ops.nativeType, restored->kind)
+                                       : nullptr;
+        if ((sameName != nullptr && sameName != found) ||
+            (sameNative != nullptr && sameNative != found)) {
+            mutating_ = false;
+            return Out::Failure(ErrorCode::AlreadyExists);
+        }
+
+        // 현재 레코드를 목록·색인에서 떼고(Unregister와 같다) 되살릴 레코드를 같은 잠금 안에서
+        // 넣는다 — ID·도구 이름·native 키가 비거나 둘이 되는 순간이 없다.
+        removed = found;
+        if (removed->previous != nullptr) {
+            removed->previous->next = removed->next;
+        } else {
+            records_ = removed->next;
+        }
+
+        if (removed->next != nullptr) {
+            removed->next->previous = removed->previous;
+        }
+
+        removed->next = nullptr;
+        removed->previous = nullptr;
+        if (!byId_.Erase(removed->schema.id)) {
+            platform::Fatal("TypeRegistry id index lost a record");
+        }
+
+        idErased_ = true;
+        if (removed->kind != TypeKind::Class) {
+            if (!byNative_.Erase(NativeIndexKey{removed->ops.nativeType, removed->kind})) {
+                platform::Fatal("TypeRegistry native index lost a record");
+            }
+
+            nativeErased_ = true;
+        }
+
+        const Span<const char> toolName = removed->schema.toolName;
+        if (toolName.Size() != 0) {
+            if (!byToolName_.Erase(StringView(toolName.Data(), toolName.Size()))) {
+                platform::Fatal("TypeRegistry tool name index lost a record");
+            }
+
+            toolNameErased_ = true;
+        }
+
+        restored->retired = false;
+        IndexLocked(restored, growth); // 목록에는 남아 있었다(retired) — generation 그대로
+    }
+
+    // ModuleLease 정리와 할당기 콜백은 잠금 밖이다(Unregister와 같다).
+    DestroyRecord(removed);
+    {
+        platform::LockGuard lock(gate_);
+        mutating_ = false;
+    }
+
+    return Out::Success({domain_, restored->generation, restored->schema.id});
 }
 
 Result<void> TypeRegistry::Unregister(TypeRegistrationToken token) noexcept {

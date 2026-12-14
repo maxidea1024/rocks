@@ -13,7 +13,8 @@
 // 무효, 도구 이름 교체, 거부 사례, retire와 소유 스레드 회수(lease·의존이 0이 된 뒤, 사슬),
 // 목록 순회의 retired 제외(ListTypeVersions·Stats), 옛 base에 묶인 현재 클래스 수, GC 타입 표가
 // revision을 거듭해도 자라지 않음, revision 레코드 존재 조회(HasRevision — ScriptRuntime 28장
-// 32.7절 b-D6), struct·enum revision(TR-D2 개정 5 — ScriptRuntime 28장 32.13절 EI6b4).
+// 32.7절 b-D6), struct·enum revision(TR-D2 개정 5 — ScriptRuntime 28장 32.13절 EI6b4), revision
+// 되돌리기(TR-D2 개정 6 — 32.15절 b4b-D1).
 using namespace rocks;
 
 namespace type_revision_tests_file {
@@ -332,6 +333,125 @@ TEST(TypeRevision_ValueTypes) {
         oldKey.nativeType = GeneratedType<DefaultsMode>::NativeKey();
         CHECK(types.RegisterEnum(other, oldKey));
         CHECK(types.Stats().retiredTypes == 0);
+        REQUIRE(types.Shutdown());
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// revision 되돌리기(TR-D2 개정 6): 옛 레코드가 다시 현재이고(revision 번호·도구 이름·native 키),
+// 옛 token이 다시 유효하며 새 token은 무효다. 현재 레코드에 lease·의존이 있으면 Busy, previous가
+// 현재 레코드·다른 ID면 InvalidArgument다. 의존자부터 역순으로 되돌리면 boundToRetired·retired가
+// 0이다.
+TEST(TypeRevision_Revert) {
+    using reflection_fixture::DefaultsMode;
+    using reflection_fixture::DefaultsNest;
+    using reflection_fixture::DefaultsPoint;
+    static const int valueMarker = 0;
+    static const int modeMarker = 0;
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        auto plain = types.Register(ClassSchema(PlainId, FirstName, sizeof(FirstName) - 1),
+                                    MakeRuntimeTypeOps<Plain>());
+        auto other = types.Register(ClassSchema(OtherId, OtherName, sizeof(OtherName) - 1),
+                                    MakeRuntimeTypeOps<Plain>());
+        REQUIRE(plain && other);
+        {
+            auto old = types.Acquire(PlainId);
+            REQUIRE(old);
+            auto next = types.RegisterRevision(
+                plain.Value(), ClassSchema(PlainId, SecondName, sizeof(SecondName) - 1),
+                MakeRuntimeTypeOps<Plain>());
+            REQUIRE(next);
+            {
+                auto held = types.Acquire(PlainId);
+                REQUIRE(held);
+                CHECK(types.RevertRevision(next.Value(), held.Value()).Error() ==
+                      ErrorCode::InvalidArgument); // 현재 레코드
+                CHECK(types.RevertRevision(next.Value(), old.Value()).Error() == ErrorCode::Busy);
+            }
+
+            auto foreign = types.Acquire(OtherId);
+            REQUIRE(foreign);
+            CHECK(types.RevertRevision(next.Value(), foreign.Value()).Error() ==
+                  ErrorCode::InvalidArgument);
+            auto back = types.RevertRevision(next.Value(), old.Value());
+            REQUIRE(back);
+            CHECK(back.Value().generation == plain.Value().generation);
+            CHECK(types.RevertRevision(next.Value(), old.Value()).Error() ==
+                  ErrorCode::StaleHandle);
+            auto current = types.Acquire(PlainId);
+            REQUIRE(current);
+            CHECK(current.Value().Revision() == 1);
+            CHECK(current.Value().IsCurrent());
+            CHECK(types.AcquireByToolName({FirstName, sizeof(FirstName) - 1}));
+            CHECK(types.AcquireByToolName({SecondName, sizeof(SecondName) - 1}).Error() ==
+                  ErrorCode::NotFound);
+            CHECK(types.Stats().retiredTypes == 0);
+        }
+
+        REQUIRE(types.Unregister(plain.Value())); // 옛 token이 다시 유효하다
+
+        // struct(native 키를 바꾼 revision)와 enum.
+        TypeSchema valueSchema;
+        valueSchema.id = BaseId;
+        auto value = types.RegisterStruct(valueSchema, MakeRuntimeStructOps<Value>());
+        auto mode = GeneratedType<DefaultsMode>::Register(types);
+        REQUIRE(value && mode);
+        {
+            auto oldValue = types.AcquireValueType(BaseId, TypeKind::Struct);
+            auto oldMode =
+                types.AcquireValueType(GeneratedType<DefaultsMode>::Id(), TypeKind::Enum);
+            REQUIRE(oldValue && oldMode);
+            RuntimeStructOps valueOps = MakeRuntimeStructOps<Value>();
+            valueOps.nativeType = &valueMarker;
+            auto nextValue = types.RegisterRevision(value.Value(), valueSchema, valueOps);
+            RuntimeEnumOps modeOps;
+            modeOps.nativeType = &modeMarker;
+            auto nextMode = types.RegisterRevision(mode.Value(),
+                                                   GeneratedType<DefaultsMode>::Schema(), modeOps);
+            REQUIRE(nextValue && nextMode);
+            REQUIRE(types.RevertRevision(nextValue.Value(), oldValue.Value()));
+            REQUIRE(types.RevertRevision(nextMode.Value(), oldMode.Value()));
+            auto byNative = types.AcquireStructByNative(NativeTypeKey<Value>());
+            REQUIRE(byNative);
+            CHECK(byNative.Value().Revision() == 1);
+            CHECK(types.AcquireStructByNative(&valueMarker).Error() == ErrorCode::NotFound);
+            auto revertedMode =
+                types.AcquireValueType(GeneratedType<DefaultsMode>::Id(), TypeKind::Enum);
+            REQUIRE(revertedMode);
+            CHECK(revertedMode.Value().Revision() == 1);
+        }
+
+        // 의존: Nest가 새 Point에 묶이면 Point는 Busy, Nest부터 되돌린다.
+        auto point = GeneratedType<DefaultsPoint>::Register(types);
+        auto nest = GeneratedType<DefaultsNest>::Register(types);
+        REQUIRE(point && nest);
+        {
+            auto oldPoint =
+                types.AcquireValueType(GeneratedType<DefaultsPoint>::Id(), TypeKind::Struct);
+            auto oldNest =
+                types.AcquireValueType(GeneratedType<DefaultsNest>::Id(), TypeKind::Struct);
+            REQUIRE(oldPoint && oldNest);
+            auto nextPoint =
+                types.RegisterRevision(point.Value(), GeneratedType<DefaultsPoint>::Schema(),
+                                       GeneratedType<DefaultsPoint>::Ops());
+            REQUIRE(nextPoint);
+            auto nextNest =
+                types.RegisterRevision(nest.Value(), GeneratedType<DefaultsNest>::Schema(),
+                                       GeneratedType<DefaultsNest>::Ops());
+            REQUIRE(nextNest);
+            CHECK(types.RevertRevision(nextPoint.Value(), oldPoint.Value()).Error() ==
+                  ErrorCode::Busy);
+            REQUIRE(types.RevertRevision(nextNest.Value(), oldNest.Value()));
+            REQUIRE(types.RevertRevision(nextPoint.Value(), oldPoint.Value()));
+            const TypeStats stats = types.Stats();
+            CHECK(stats.boundToRetired == 0);
+            CHECK(stats.retiredTypes == 0);
+        }
+
+        REQUIRE(types.Unregister(nest.Value()));
+        REQUIRE(types.Unregister(point.Value()));
         REQUIRE(types.Shutdown());
     }
     CHECK(allocator.Stats().liveAllocations == 0);

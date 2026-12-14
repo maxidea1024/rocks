@@ -1,6 +1,6 @@
 # 타입 revision(SE-O2)
 
-기준일: 2026-12-14 · 개정 6 · 상태: TR1·TR2 구현, 값 타입 revision(TR-D2 개정 5) 구현(ScriptRuntime 28장 32.14절)
+기준일: 2026-12-14 · 개정 6 · 상태: TR1·TR2 구현, 값 타입 revision(TR-D2 개정 5) 구현(ScriptRuntime 28장 32.14절), `RevertRevision`(개정 6) 구현(32.16절)
 
 이 문서는 Sparks 핫 리로드(SL 12.4절)가 요구하는 엔진 쪽 계약 SE-O2를 코드 단위의 결정과 단계로 옮긴다: 같은 TypeId 아래 여러 revision 레코드의 공존, instance별 revision, reload 경계에서의 교체, 마지막 사용이 끝난 revision의 retire. 쓰는 곳은 Sparks 실행 host(EI2 등록 — 스크립트 클래스의 런타임 타입, SE-O3)와 편집기 핫 리로드(EI6)다. 엔진 C++ 타입은 reload하지 않는다(Tryout 재시작 — SL 12.4 등급 표).
 
