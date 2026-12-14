@@ -354,7 +354,7 @@ UE `AActor::MakeNoise`는 정적 delegate(`MakeNoiseDelegate`)를 부르고, AI 
 
 ### 8.21 PlayAnimation·PlaySound(AI4c2)
 
-애니메이션·소리 에셋은 World 객체가 아니어서 blackboard Object key(World handle — AID4)로 받을 수 없다. 두 task의 에셋은 상수 soft 참조다(UE `FValueOrBBKey_Object`의 key 갈래가 없다 — AID47).
+애니메이션·소리 에셋은 World 객체가 아니어서 blackboard Object key(World handle — AID4)로 받을 수 없다. 두 task의 에셋은 상수다(UE `FValueOrBBKey_Object`의 key 갈래가 없다 — AID47). PlayAnimation은 soft 참조, PlaySound는 hard 참조다(개정 24에서 바로잡음 — 처음 설계의 soft 참조는 적재 경로가 없다).
 
 **`BtTaskPlayAnimation`**(UE `UBTTask_PlayAnimation`): `animationToPlay`(`SoftObjectRef<AnimationAsset>`), `looping`(Bool false), `nonBlocking`(Bool false). 노드 이름 `Play Animation`.
 
@@ -365,7 +365,9 @@ UE `AActor::MakeNoise`는 정적 delegate(`MakeNoiseDelegate`)를 부르고, AI 
 - memory `{ObjectHandle mesh, double elapsed, float playLength(NaN = 아직 모름), AnimationMode previousMode, bool looping}`.
 - 설명 `{기반}: Anim:'{에셋 경로}' Looping:{값 또는 key} NonBlocking:{값 또는 key}`.
 
-**`BtTaskPlaySound`**(UE `UBTTask_PlaySound`): `soundToPlay`(`SoundSourceRef` — UE `USoundCue`, Rocks는 sound graph·wave 어느 것이든). 노드 이름 `PlaySound`.
+**`BtTaskPlaySound`**(UE `UBTTask_PlaySound`): `soundToPlay`(`ObjectRef<SoundSource>` — UE `USoundCue*`, Rocks는 sound graph·wave 어느 것이든). 노드 이름 `PlaySound`.
+
+- **스냅숏**: template을 만들 때 참조가 있으면 `SoundSource::MakePlayable(노드 allocator, 에셋 Registry, 접근 문맥)`으로 재생 스냅숏(`SoundSourceRef`)을 만들어 실행 노드가 갖는다(UE hard 참조가 BT 에셋과 함께 적재되는 것과 같다 — 실행 노드는 Registry를 쥐지 않는다). 만들지 못하면(PCM 없음·감쇠 참조 없음 등) Warning `Behavior tree ({Tree}) task ({Node}) can't use sound ({Sound}): {Error}` 뒤 빈 스냅숏이다. 사운드를 다시 임포트하면 template을 다시 만들 때 반영된다(이미 시작한 재생은 그대로 — 오디오 3.35.3절).
 
 - **실행**: 사운드가 비었거나 controller·Pawn·Pawn root component가 없으면 Failed. `AudioWorldSubsystem::SpawnSoundAttached(root, sound)`가 성공하면 Succeeded, 아니면 Failed(World 오디오가 없는 서버·시험은 UE처럼 Failed — `NotReady`는 로그하지 않고, 그 밖의 오류는 Warning). 설명 `{기반}: '{사운드 경로}'`.
 - **`AudioWorldSubsystem::SpawnSoundAttached(ObjectHandle attachTo, const SoundSourceRef& sound) → Result<ObjectHandle>`**(EngineAudio — UE `UGameplayStatics::SpawnSoundAttached`): attachTo의 소유 Actor에 `AudioComponent`를 더하고(`World::AddComponent`) attachTo에 붙인 뒤(상대 변환 항등 — UE 기본 `KeepRelativeOffset`·0 위치) `autoActivate` 거짓·`autoDestroy` 참·사운드를 두고 `Play`한다. `Play` 실패면 더한 component를 파괴하고 그 오류다. 오류: attachTo가 이 World의 살아 있는 SceneComponent가 아니면 `InvalidArgument`, 빈 사운드 `InvalidArgument`, AddComponent·Play 오류.
@@ -381,7 +383,7 @@ UE `AActor::MakeNoise`는 정적 delegate(`MakeNoiseDelegate`)를 부르고, AI 
 | 4 | `MakeNoise`는 정적 delegate 하나 | World마다 처리기 하나(AID46) | Rocks는 한 프로세스에 Engine·World가 여럿이다 |
 | 5 | `MakeNoise` instigator가 없으면 조용히 버린다 | Warning | 조용한 무동작 금지 |
 | 6 | TagCooldown 실행 값의 남은 시간은 `duration − (지금 − 끝 시각)`이다 | `끝 시각 − 지금` | UE 식은 끝 시각 앞에서 duration보다 큰 값을 보인다(설명만 틀린다) |
-| 7 | PlayAnimation·PlaySound 에셋은 값 또는 key다 | 상수 soft 참조(AID47) | blackboard Object key는 World handle이다(AID4) |
+| 7 | PlayAnimation·PlaySound 에셋은 값 또는 key다 | 상수(애니메이션 soft 참조, 사운드 hard 참조와 만들 때 스냅숏 — AID47) | blackboard Object key는 World handle이다(AID4) |
 | 8 | PlayAnimation은 시작 때 길이로 timer를 건다 | Tick이 지난 시간을 세고 로드 뒤 길이와 비교(AID48) | 클립이 비동기 로드다. 끝 시각(시작 + 길이)은 같다 |
 | 9 | PlayAnimation 설명 `Blocking:`이 `bNonBlocking` 값을 보인다 | `NonBlocking:` | 글자만 바로잡는다 |
 | 10 | `SetTagCooldown`·`CheckGameplayTagsOnActor`는 None도 허용하지 않는다(편집기 표지) | None만 허용 | 고를 수 있는 모드가 None뿐인 것은 같다(AID38 고침 규칙이 None을 쓴다) |
