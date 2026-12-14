@@ -154,8 +154,10 @@ void Host::Control(double seconds) noexcept {
     }
 
     // 상대 이동은 화면 가장자리를 넘어서도 계속된다. 재생을 다시 시작할 때도 잠금을 푼다.
-    const bool looking = !camera_.Playing() && input_.IsDown(input::MouseButton::Right);
-    if (looking && !pointerLocked_) {
+    const bool looking = !camera_.Playing() && (input_.IsDown(input::MouseButton::Right) ||
+                                                input_.IsDown(input::MouseButton::Left));
+    const bool startingDrag = looking && !pointerLocked_;
+    if (startingDrag) {
         pointerLocked_ = window_->LockPointer(input_.MouseX(), input_.MouseY()).IsOk();
     } else if (!looking && pointerLocked_) {
         window_->UnlockPointer();
@@ -176,7 +178,7 @@ void Host::Control(double seconds) noexcept {
     const Vec3d local(axis(Key::W, Key::S), axis(Key::D, Key::A), axis(Key::E, Key::Q));
     const double speed = input_.IsDown(Key::LeftShift) ? FastCmPerSecond : WalkCmPerSecond;
     const double scale = seconds * speed / math::Max(1.0, local.Length());
-    const double look = looking ? DegreesPerPixel : 0;
+    const double look = looking && !startingDrag ? DegreesPerPixel : 0;
     camera_.Fly(input_.MouseDeltaX() * look, -input_.MouseDeltaY() * look, local.x * scale,
                 local.y * scale, local.z * scale);
 }
@@ -241,7 +243,7 @@ void Host::BeginFrame(Engine& engine) noexcept {
     Control(engine.Time().deltaSeconds);
     if (touring && !camera_.Playing()) {
         Log::Info(LogHostLoop,
-                  "Free camera: WASD move, right drag look, Q/E descend/ascend, Shift fast");
+                  "Free camera: WASD move, mouse drag look, Q/E descend/ascend, Shift fast");
     }
 
     if (!station_.MoveShutters(*world_, camera_.Aperture())) {

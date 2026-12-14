@@ -290,7 +290,15 @@ void InputState::BeginFrame(Span<const InputEvent> events, bool eventsLost) noex
                 ApplyTouch(InputEvent::TouchMoved(EmulatedTouchIndex, event.x, event.y));
             }
 
-            if (mouseDeltaValid_) {
+            // 잠금 중 x·y는 고정된 기준점이고 실제 이동량은 상대 이벤트에 들어 있다.
+            if (event.relative) {
+                if (!math::IsFinite(event.deltaX) || !math::IsFinite(event.deltaY)) {
+                    break;
+                }
+
+                mouseDeltaX_ += event.deltaX;
+                mouseDeltaY_ += event.deltaY;
+            } else if (mouseDeltaValid_) {
                 mouseDeltaX_ += event.x - mouseX_;
                 mouseDeltaY_ += event.y - mouseY_;
             }

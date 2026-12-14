@@ -83,6 +83,18 @@ TEST(Input_MouseDeltaWheelAndFirstPositionIgnored) {
     CHECK(state.MouseDeltaX() == 0.0f && state.MouseWheel() == 0.0f && state.MouseX() == 115.0f);
 }
 
+TEST(Input_LockedPointerAccumulatesRelativeMotionAcrossFrames) {
+    InputState state;
+    Frame(state, {InputEvent::MouseMoveRelative(100, 50, 4, -2),
+                  InputEvent::MouseMoveRelative(100, 50, 3, 1)});
+    CHECK(state.MouseX() == 100 && state.MouseY() == 50);
+    CHECK(state.MouseDeltaX() == 7 && state.MouseDeltaY() == -1);
+    Frame(state, {InputEvent::MouseMoveRelative(100, 50, -6, 3)});
+    CHECK(state.MouseDeltaX() == -6 && state.MouseDeltaY() == 3);
+    Frame(state, {InputEvent::MouseMove(101, 52)});
+    CHECK(state.MouseDeltaX() == 1 && state.MouseDeltaY() == 2);
+}
+
 TEST(Input_FocusLostReleasesEverythingAndResetsMouseDelta) {
     InputState state;
     Frame(state, {InputEvent::KeyDown(Key::A), InputEvent::KeyDown(Key::LeftShift),
