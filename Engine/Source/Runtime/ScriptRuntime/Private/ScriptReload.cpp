@@ -112,6 +112,21 @@ StringView ReloadModulePath(const sparks::BytecodeModule& module) noexcept {
 
 // part를 total에 더한다(공유 요청의 runtime 합계 — 32.22절 b5-D3). Start 다시 부르기 오류는 첫
 // 것이다.
+// 재생성 값 보고 한 줄이다(28장 32.46절 c4d-D8 — 재생성이 있을 때만).
+void ReloadLogRegeneration(const ScriptReloadReport& report) noexcept {
+    if (report.regenerated == 0 && report.regenerationLost == 0) {
+        return;
+    }
+
+    const sparks::VmRestoreReport& values = report.regenerationValues;
+    Log::Info(LogScriptReload,
+              "Sparks reload regenerated {Regenerated} objects ({RegenerationLost} lost): script "
+              "values {Moved} moved, {Converted} converted, {Lost} lost, {Held} held resources "
+              "not kept",
+              report.regenerated, report.regenerationLost, values.moved, values.converted,
+              values.lost, values.held);
+}
+
 void ReloadAddReport(ScriptReloadReport& total, const ScriptReloadReport& part) noexcept {
     total.modules += part.modules;
     total.released += part.released;
@@ -778,6 +793,7 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
               report.vm.cancelled, report.vm.restarted, report.typeRevisions, report.addedClasses,
               report.removedClasses, report.replacedObjects, report.pendingReplacements,
               report.vm.converted, report.vm.lost, report.regenerated, report.regenerationLost);
+    ReloadLogRegeneration(report);
     return Out::Success(report);
 }
 
@@ -968,6 +984,7 @@ ScriptTypeShare::ReloadModules(Span<const sparks::BytecodeModule* const> program
               total.addedClasses, total.removedClasses, total.replacedObjects,
               total.pendingReplacements, total.vm.converted, total.vm.lost, total.regenerated,
               total.regenerationLost);
+    ReloadLogRegeneration(total);
     return Out::Success(total);
 }
 

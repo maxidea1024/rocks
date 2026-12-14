@@ -447,8 +447,9 @@ Result<sparks::VmCallResult> ScriptRuntime::Initialize(ObjectHandle handle) noex
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 캡처한 클래스는 attach가 이미 초기값을 채웠다(SR-D10).
-    if (state->record->captured) {
+    // 캡처한 클래스는 attach가 이미 초기값을 채웠다(SR-D10). 재생성한 객체는 값 복원 전에
+    // 돌렸다(28장 32.46절 c4d-D3).
+    if (state->record->captured || state->initialized) {
         return Out::Success(sparks::VmCallResult{});
     }
 

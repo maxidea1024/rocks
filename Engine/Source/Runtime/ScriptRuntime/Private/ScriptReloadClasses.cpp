@@ -1,5 +1,6 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Text/StringBuilder.h>
@@ -215,8 +216,11 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
     };
     Array<BlockMove> blockMoves(*allocator_);
     const auto refuse = [&](ErrorCode error) noexcept {
+        // 재생성 시작이 사라진 instance 몫을 이미 놓았다(null — 32.46절 c4d-D1).
         for (const BlockMove& move : blockMoves) {
-            detail::FreeScriptEventBlock(move.fresh);
+            if (move.fresh != nullptr) {
+                detail::FreeScriptEventBlock(move.fresh);
+            }
         }
 
         blockMoves.Clear();
@@ -472,22 +476,14 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
 
     // 재생성 집합(c4b-D2): 기록 사슬에 기반이 바뀐 클래스가 있는 instance 전부다(VM 계획이 세는
     // 것과 같다 — 파생 포함). 첫 계획은 그들을 떠날 instance로 보는 검사다.
+    // 집합 표지는 instance 상태에 둔다(32.46절 c4d-D4 — 거부 정리 DropRegeneration이 지운다).
     const auto regenerating = [&](uint64 key) noexcept {
-        if (regeneration == nullptr) {
-            return false;
-        }
-
-        for (const detail::ScriptRegenerationItem& item : regeneration->items) {
-            if (item.vm == key) {
-                return true;
-            }
-        }
-
-        return false;
+        const InstanceState* state = instances_.Find(key);
+        return state != nullptr && state->regenerating;
     };
     // instance 하나를 재생성 집합에 더한다(이미 있으면 그대로).
-    const auto regenerate = [&](uint64 key, const InstanceState& state) noexcept {
-        if (regenerating(key)) {
+    const auto regenerate = [&](uint64 key, InstanceState& state) noexcept {
+        if (state.regenerating) {
             return true;
         }
 
@@ -495,7 +491,12 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         item.vm = key;
         item.old = state.object;
         item.record = state.record;
-        return static_cast<bool>(regeneration->items.TryPushBack(Move(item)));
+        if (!regeneration->items.TryPushBack(Move(item))) {
+            return false;
+        }
+
+        state.regenerating = true;
+        return true;
     };
     Array<uint32> leaving(*allocator_);
     if (!rebased.IsEmpty()) {
@@ -790,6 +791,45 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
                 detail::FreeScriptEventBlock(move.fresh);
                 move.fresh = nullptr;
             }
+        }
+
+        // 종료 hook이 남는 instance에 처음 구독·바인딩해 옛 기록으로 만든 이벤트 블록도 새 revision
+        // 블록을 만든다(32.46절 c4d-D2 — 없으면 확정 뒤 새 기록 번호로 옛 크기 블록을 읽는다).
+        HashSet<uint64> moving(*allocator_);
+        ErrorCode late =
+            moving.Reserve(blockMoves.Size()) ? ErrorCode::None : ErrorCode::OutOfMemory;
+        for (const BlockMove& move : blockMoves) {
+            if (late == ErrorCode::None && move.fresh != nullptr && !moving.Add(move.instance)) {
+                late = ErrorCode::OutOfMemory;
+            }
+        }
+
+        instances_.ForEach([&](const uint64& key, InstanceState& state) noexcept {
+            if (late != ErrorCode::None || state.events == nullptr || moving.Contains(key)) {
+                return;
+            }
+
+            for (const detail::ScriptStagedClass& staged : stage.classes) {
+                if (staged.previous == nullptr || staged.previous != state.record) {
+                    continue;
+                }
+
+                auto made = detail::MakeScriptEventBlock(*this, *staged.record);
+                if (!made) {
+                    late = made.Error();
+                    return;
+                }
+
+                if (!blockMoves.TryPushBack(BlockMove{key, made.Value()})) {
+                    detail::FreeScriptEventBlock(made.Value());
+                    late = ErrorCode::OutOfMemory;
+                    return;
+                }
+            }
+        });
+        if (late != ErrorCode::None) {
+            undoTypes();
+            return refuse(late);
         }
 
         if (survivors() != before) {
