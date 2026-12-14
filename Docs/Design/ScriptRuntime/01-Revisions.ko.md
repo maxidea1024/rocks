@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 264(2026-12-15): EI6c 상세(28장 32.30절 — R3 instance 재생성: UE reinstancing 대응, 하위 단계 c1–c6).
 - 개정 263(2026-12-15): EI6b6c 구현(28장 32.29절 — ScriptSession 모듈 목록 변경, 새 bytecode 모듈의 `@cvar` 거울 갈아 끼우기, BindWorld가 설정 World를 둔 뒤 대기 reload 적용) — EI6b6 끝.
 - 개정 262(2026-12-15): EI6b6b 구현(28장 32.28절 — ScriptRuntime 모듈 추가·제거, 공유 요청의 모듈 목록 변경, 지운 값 타입 해제를 끝 정리로, VM `PlanReload` removing).
 - 개정 261(2026-12-15): EI6b6a 구현(28장 32.27절 — VM 모듈 제거 검사·확정 뒤 제거·되돌리기, SparksReload LC7d).
