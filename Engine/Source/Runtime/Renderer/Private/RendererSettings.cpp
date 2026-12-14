@@ -297,6 +297,22 @@ constinit CVar<int32> ShadowCsmCachingVar =
               "the same (UE r.Shadow.CSMCaching; no scrolling).")
         .Range(0, 1);
 
+// 실시간 sky light capture 시간 분할(Renderer 43.5e절 BW4 — UE
+// r.SkyLight.RealTimeReflectionCapture.TimeSlice·.TimeSlice.SkyCloudCubeFacePerFrame 기본값,
+// ReflectionEnvironmentRealTimeCapture.cpp:40–48)이다.
+constinit CVar<int32> SkyLightTimeSliceVar =
+    cvar::Var("render.sky_light.real_time_capture.time_slice", 1)
+        .Help("Spread the real-time sky light capture and its filtering over several frames "
+              "(UE r.SkyLight.RealTimeReflectionCapture.TimeSlice).")
+        .Range(0, 1);
+
+constinit CVar<int32> SkyLightTimeSliceFacesVar =
+    cvar::Var("render.sky_light.real_time_capture.faces_per_frame",
+              static_cast<int32>(SkyLightTimeSliceDefaultFacesPerFrame))
+        .Help("Cube faces the time-sliced real-time sky light capture renders per frame (UE "
+              "r.SkyLight.RealTimeReflectionCapture.TimeSlice.SkyCloudCubeFacePerFrame).")
+        .Range(1, 6);
+
 // VoxelConeTracing(36.2절 — CRYENGINE SVOTI e_svoTI_* 기본을 cm로 옮김)다.
 constinit CVar<int32> VoxelGiIntegrationModeVar =
     cvar::Var("render.voxel_gi.integration_mode", 0)
@@ -445,7 +461,9 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricFogConservativeDepthVar,
         renderer_settings_detail::ShadowCacheWholeSceneVar,
         renderer_settings_detail::ShadowWholeSceneCacheMbVar,
-        renderer_settings_detail::ShadowCsmCachingVar);
+        renderer_settings_detail::ShadowCsmCachingVar,
+        renderer_settings_detail::SkyLightTimeSliceVar,
+        renderer_settings_detail::SkyLightTimeSliceFacesVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -454,6 +472,14 @@ ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
     settings.cacheWholeScene = ShadowCacheWholeSceneVar.Get() != 0;
     settings.wholeSceneCacheMb = static_cast<uint32>(ShadowWholeSceneCacheMbVar.Get());
     settings.csmCaching = ShadowCsmCachingVar.Get() != 0;
+    return settings;
+}
+
+SkyLightTimeSliceSettings SkyLightTimeSliceSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    SkyLightTimeSliceSettings settings;
+    settings.enabled = SkyLightTimeSliceVar.Get() != 0;
+    settings.facesPerFrame = static_cast<uint32>(SkyLightTimeSliceFacesVar.Get());
     return settings;
 }
 
