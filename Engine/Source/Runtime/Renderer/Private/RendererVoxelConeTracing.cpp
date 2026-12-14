@@ -743,7 +743,8 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
                            state->historyRectSize == view.view.renderSize &&
                            state->historyMode == state->settings.integrationMode;
     const uint32 temporalFrame = continues ? state->temporalFrame + 1 : 0u;
-    inputs.rotation = temporalOn ? VoxelTemporalRotation(temporalFrame) : 0.0;
+    inputs.rotation =
+        temporalOn && !state->settings.directional ? VoxelTemporalRotation(temporalFrame) : 0.0;
     inputs.temporal = continues;
     if (continues) {
         auto lighting = graph.ImportTexture(state->historyLighting, "VoxelHistoryLighting");
