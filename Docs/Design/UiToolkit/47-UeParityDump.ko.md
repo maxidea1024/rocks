@@ -1,6 +1,6 @@
 ## 47. UE 실행 기준값 덤프(UP — UD6, UT1 판정)
 
-- 상태: 개정 10(2026-12-15 — UP2 설계: 모든 마디 `enabled`, 전처리기 단계의 기록(예약 마디 이름 `preprocessor`, `Preprocessor` 사건 이름은 뺌), `setVisibility`·`frame` 단계와 UE 합성 커서 이동(47.3.3절), UP2를 UP2a–c로 나눔). 개정 9(2026-12-15 — UP1c 리뷰 반영: Fit 사용자 배율에는 방향 제한을 쓰지 않음, 배율 무시를 None·Fill과 원하는 크기가 0인 축에도 적용, 생성기가 `userScale` 0 이하를 거부, 세로 Wrap 뒤집기 근거, 한 축 맞춤 되먹임 주의, Wrap 줄 정렬 위젯 후속, 장면 추가). 개정 8(2026-12-15 — UP1c: `FitBox::SetAlignment(StackAlignment, StackAlignment)`로 축별 Fill, `FitBox::SetIgnoreInheritedScale`, FitWidth·FitHeight 원하는 크기, `WrapStack::SetLineAlignment`(줄 정렬)와 Wrap 오른쪽→왼쪽을 UE대로 넣음, `ScaleBySafeZone`은 생성기가 거부(화면 없는 실행의 안전 영역 배율은 1), 기능 없음 장면 규칙). 개정 7(2026-12-15 — UP1b: Canvas `zOrder`는 수(UE `TOptional<float>`), Grid 채움 비중은 칸 번호 0–7의 비중 배열, Grid slot 정수 범위, Grid 칸 수에 접힌 자식 포함·모자란 공간의 음수 비중 칸을 Rocks에 맞춤, Canvas 음수 크기는 의도한 차이. 리뷰 반영: Canvas zOrder·Grid layer 순서를 누름 단계로 확인, Grid 끝 경계 번호 비중을 UE에 맞춤, 점 축 음수 크기·음수 Grid 칸 안 정렬을 차이 표에 고정, Canvas anchor 음수 허용). 개정 6(2026-12-15 — UP1a 구현과 리뷰 반영: 덤프 창 DPI를 1로 고정하고 앱 배율 × dpi로 만듦, 부모 없는 Inherit는 LTR(culture 따르기 설정 기본 거짓), 흐름 방향 계산값 cache, 줄 없는 마디 = 접힌 마디 검사, Overlay `zOrder` -1 금지, 차이 표 `*` 항목, UE 가운데 정렬 공식을 Rocks에 맞춤, UE 창 초점은 처리 여부와 관계없음). 개정 5(2026-12-15 — UP1 시작: 속성 대응 표(47.3.1절), 기하는 배치 걸음으로 읽고 접힌 마디는 줄이 없음, DPI 장면의 좌표, UP1을 UP1a–c로 나눔). 개정 4(2026-12-15 — UP0 구현 리뷰 반영: 커서 포인터 번호, 창 크기를 DPI로 고정, 사용자별 상태 줄, UE 창 초점을 `window`로 따로 표시, probe 키 기본 동작, 해시는 작업 폴더 복사본·실행 인자 포함, 끌기 들어옴 순서). 개정 3(2026-12-14 — UP0 구현 반영: 키 단계를 `keyDown`·`keyUp`으로 나눔, 단계 구분 정의, UE 창 초점 대응, 사용자를 미리 만들지 않음, 실제 파일 목록). 개정 2(2026-12-14 — 설계 리뷰 반영). 바뀐 점:
+- 상태: 개정 11(2026-12-15 — UP2a 리뷰 반영: Probe `releases`(뗌 응답에서 capture 풀기), capture를 잡는 순간 captor 자손 나감을 UE에 맞춤, 풀린 뒤 captor 두 번째 나감·초점 불가 요소 초점의 의도한 차이와 장면(CaptureChild·CaptureReleaseOver·CaptureKeepOnUp·FocusNonFocusable), 활성 규칙의 포인터 자름·키 건너뜀 구분, UP2b에 `setEnabled` 단계와 누름 hover 재검토). 개정 10(2026-12-15 — UP2 설계: 모든 마디 `enabled`, 전처리기 단계의 기록(예약 마디 이름 `preprocessor`, `Preprocessor` 사건 이름은 뺌), `setVisibility`·`frame` 단계와 UE 합성 커서 이동(47.3.3절), UP2를 UP2a–c로 나눔). 개정 9(2026-12-15 — UP1c 리뷰 반영: Fit 사용자 배율에는 방향 제한을 쓰지 않음, 배율 무시를 None·Fill과 원하는 크기가 0인 축에도 적용, 생성기가 `userScale` 0 이하를 거부, 세로 Wrap 뒤집기 근거, 한 축 맞춤 되먹임 주의, Wrap 줄 정렬 위젯 후속, 장면 추가). 개정 8(2026-12-15 — UP1c: `FitBox::SetAlignment(StackAlignment, StackAlignment)`로 축별 Fill, `FitBox::SetIgnoreInheritedScale`, FitWidth·FitHeight 원하는 크기, `WrapStack::SetLineAlignment`(줄 정렬)와 Wrap 오른쪽→왼쪽을 UE대로 넣음, `ScaleBySafeZone`은 생성기가 거부(화면 없는 실행의 안전 영역 배율은 1), 기능 없음 장면 규칙). 개정 7(2026-12-15 — UP1b: Canvas `zOrder`는 수(UE `TOptional<float>`), Grid 채움 비중은 칸 번호 0–7의 비중 배열, Grid slot 정수 범위, Grid 칸 수에 접힌 자식 포함·모자란 공간의 음수 비중 칸을 Rocks에 맞춤, Canvas 음수 크기는 의도한 차이. 리뷰 반영: Canvas zOrder·Grid layer 순서를 누름 단계로 확인, Grid 끝 경계 번호 비중을 UE에 맞춤, 점 축 음수 크기·음수 Grid 칸 안 정렬을 차이 표에 고정, Canvas anchor 음수 허용). 개정 6(2026-12-15 — UP1a 구현과 리뷰 반영: 덤프 창 DPI를 1로 고정하고 앱 배율 × dpi로 만듦, 부모 없는 Inherit는 LTR(culture 따르기 설정 기본 거짓), 흐름 방향 계산값 cache, 줄 없는 마디 = 접힌 마디 검사, Overlay `zOrder` -1 금지, 차이 표 `*` 항목, UE 가운데 정렬 공식을 Rocks에 맞춤, UE 창 초점은 처리 여부와 관계없음). 개정 5(2026-12-15 — UP1 시작: 속성 대응 표(47.3.1절), 기하는 배치 걸음으로 읽고 접힌 마디는 줄이 없음, DPI 장면의 좌표, UP1을 UP1a–c로 나눔). 개정 4(2026-12-15 — UP0 구현 리뷰 반영: 커서 포인터 번호, 창 크기를 DPI로 고정, 사용자별 상태 줄, UE 창 초점을 `window`로 따로 표시, probe 키 기본 동작, 해시는 작업 폴더 복사본·실행 인자 포함, 끌기 들어옴 순서). 개정 3(2026-12-14 — UP0 구현 반영: 키 단계를 `keyDown`·`keyUp`으로 나눔, 단계 구분 정의, UE 창 초점 대응, 사용자를 미리 만들지 않음, 실제 파일 목록). 개정 2(2026-12-14 — 설계 리뷰 반영). 바뀐 점:
   - 포인터 입력은 `Process*` 경로로 보낸다.
   - 창 DPI를 고정한다.
   - UE 프로젝트를 `Extras/`로 옮긴다.
@@ -71,7 +71,7 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 
 | 마디 | UE 5.8 | Rocks | 장면에서 쓰는 속성 |
 |---|---|---|---|
-| `Probe` | `SParityProbe`(`SCompoundWidget`) | 시험 Element `ParityProbe` | 원하는 크기, 보이기, 활성, focus 가능, 사건별 응답(처리·capture·초점 설정), navigation 규칙, 자식 하나 |
+| `Probe` | `SParityProbe`(`SCompoundWidget`) | 시험 Element `ParityProbe` | 원하는 크기, 보이기, 활성, focus 가능, 사건별 응답(처리·capture 잡기·풀기·초점 설정), navigation 규칙, 자식 하나 |
 | `Box` | `SBox` | `SizeBox` | 폭·높이 지정, 최소·최대, 정렬, padding |
 | `VStack`·`HStack` | `SVerticalBox`·`SHorizontalBox` | `VerticalStack`·`HorizontalStack` | slot 규칙 Auto·Fill·FillContent, 비중, 최소·최대, 정렬, padding, 흐름 방향 |
 | `Canvas` | `SConstraintCanvas` | `AnchorCanvas` | anchor, offset, 정렬, 자동 크기, zOrder |
@@ -112,6 +112,7 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 | `focus(id, user)` | `SetUserFocus(SetDirectly)` | 사용자별 초점, 받음·잃음 통지 순서 |
 | `preprocessor(handles)` | `RegisterInputPreProcessor`(맨 뒤에 붙임) | 이후 단계에서 전처리기가 받은 사건과 처리 여부. Rocks는 `Application::AddInputPreprocessor`다. 장면에 하나만 둔다(두 번째는 생성기가 거부). `handles`는 Probe와 같은 사건 이름 목록이고 그 사건을 처리함(소비)으로 돌려준다. 기록 줄은 예약 마디 이름 `preprocessor`, 사건(아래 다섯 가지), 단계 구분 `Preview`, 결과다. UE `IInputProcessor`의 `HandleMouseMoveEvent`·`HandleMouseButtonDownEvent`·`HandleMouseButtonUpEvent`·`HandleKeyDownEvent`·`HandleKeyUpEvent`만 기록하고(Rocks는 `InputPreview`의 포인터 이동·누름·뗌과 키 누름·뗌), 다른 입력은 처리하지 않음으로 돌려주며 적지 않는다. 장면이 끝나면 양쪽 모두 뗀다 |
 | `setVisibility(node, visibility)` | `SWidget::SetVisibility` | 이후 단계의 기록·기하(UP2b). Rocks는 `Element::SetVisibility`다. 커서를 옮기지 않으므로 hover는 다음 `frame` 단계까지 그대로다 |
+| `setEnabled(node, enabled)` | `SWidget::SetEnabled` | 이후 단계의 기록·초점·capture(UP2b). Rocks는 `Element::SetEnabled`다. 초점·capture를 가진 요소나 그 조상이 비활성이 되는 경우를 본다 |
 | `frame` | 합성 커서 이동(47.3.3절) | 그 이동으로 생긴 들어옴·나감·이동 기록(UP2b) |
 | `setDpi(dpi)` | `SetApplicationScale(앱 배율 × dpi)`(위 헤드리스 DPI) 뒤 창 client 크기를 `창 크기 × dpi`로 바꿈(`Resize` — client 크기를 받는다) | 이후 기하·배치(실제 모니터를 옮길 때처럼 물리 크기가 함께 바뀐다). Rocks는 루트 배율만 바꾼다 |
 
@@ -173,6 +174,7 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 | 마디 | 장면 키 | UE | Rocks |
 |---|---|---|---|
 | `Probe` | `size [w, h]` | `SParityProbe` 원하는 크기 = max(size, 자식) | `ParityProbe` 같은 규칙 |
+| | `handles`·`previewHandles`·`captures`·`releases`(사건 이름 목록) | `handles`(bubble)·`previewHandles`(preview)에 든 사건은 `FReply::Handled()`다. 처리한 bubble 응답에 `captures`면 `CaptureMouse`, `releases`면 `ReleaseMouseCapture`를 더한다 | `PointerReply`의 `handled`·`capture`·`releaseCapture` |
 | `Box` | `width`·`height`(없으면 지정 없음) | `WidthOverride`·`HeightOverride` | `SetWidthOverride`·`SetHeightOverride` |
 | | `minWidth`·`minHeight`·`maxWidth`·`maxHeight`(없으면 지정 없음) | `MinDesiredWidth`·`MinDesiredHeight`·`MaxDesiredWidth`·`MaxDesiredHeight` | `SetSizeRange(최소, 최대)` — 지정 없음은 0과 float 최대 |
 | | `minAspect`·`maxAspect`(없으면 지정 없음) | `MinAspectRatio`·`MaxAspectRatio` | `SetAspectRatioRange` — 지정 없음은 0 |
@@ -242,13 +244,15 @@ UE는 흐름 방향을 위젯마다 정하고 자손이 물려받는다(3장 "�
 
 #### 47.3.3 활성과 합성 커서 이동(UP2)
 
-- **활성(`enabled`, 기본 참).** 모든 마디에 둔다. UE는 `SWidget::SetEnabled(false)`, Rocks는 `Element::SetEnabled(false)`다. UE는 경로의 비활성 위젯마다 누름·뗌 등의 사건을 건너뛰고 경로의 다음 위젯으로 넘긴다(`SlateApplication.cpp` 4937·5027·5049행 등 `IsEnabled()` 검사). Rocks의 경로 자름(UV3 "비활성 Element 경로 자름")이 이와 같은지 장면의 기록 줄로 비교한다.
+- **활성(`enabled`, 기본 참).** 모든 마디에 둔다. UE는 `SWidget::SetEnabled(false)`, Rocks는 `Element::SetEnabled(false)`다. UE는 포인터와 키를 다르게 다룬다. 포인터 경로는 루트에서 내려가 첫 비활성 위젯에서 자른다(`HittestGrid.cpp` 236–245행 — 그 위젯과 아래는 사건을 받지 않고 그 부모가 받는다). 키 경로는 초점 경로를 그대로 쓰고 비활성 위젯 하나씩만 건너뛴다(`SlateApplication.cpp` 4937행 글자, 5027행 KeyDown preview, 5049행 KeyDown bubble의 `IsEnabled()` 검사 — 비활성 부모 아래의 활성 자식은 키를 받는다). Rocks의 경로 자름(20.5절)과 비활성 하위 트리 초점 거절(20.12절)이 이와 어떻게 다른지 장면의 기록 줄로 비교한다.
 - **합성 커서 이동(UP2b).** UE는 UI가 바뀌어도 커서가 가만히 있으면 OS 이동 사건이 없으므로, 깨어 있는 프레임마다 사용자별로 지금 커서 자리에 이동 사건을 만들어 `ProcessMouseMoveEvent(사건, bIsSynthetic = true)`로 보낸다(`FSlateUser::QueueSyntheticCursorMove`·`SynthesizeCursorMoveIfNeeded`, `SlateUser.cpp` 720–770행, 호출은 `SlateApplication.cpp` 1731·1805행). 합성 이동은 다음이 실제 이동과 다르다.
   - 전처리기를 부르지 않는다(`ProcessMouseMoveEvent` 6399행).
   - 끌기 감지를 시작하지 않는다(`RoutePointerMoveEvent` 5705행).
   - capture 중이면 captor에 `OnMouseMove`를 보내지 않는다(5873–5878행). capture가 없으면 커서 아래 경로에 들어옴·나감과 `OnMouseMove` bubble을 실제 이동과 같이 보낸다.
 
   Rocks에는 이 경로가 없어 커서가 가만히 있으면 UI가 바뀌어도 hover가 낡은 채 남는다. 47.6절 원칙대로 UP2b에서 Rocks에 넣는다: `Application`이 사용자마다 마지막 실제 포인터 사건(이동·누름·뗌)의 자리·범위(scope)·버튼을 기억하고, 호스트가 프레임마다 부르는 `Application::SynthesizePointerMoves()`가 그 자리에 위 세 규칙의 합성 이동을 보낸다. 부르는 때(UE의 깨어 있는 프레임과 2프레임 셈)·창 밖 커서·입력 끊김의 처리는 UP2b 구현 전에 20장에 적는다.
+  - 합성 이동이 들어오면 "이동 없이 온 누름에서도 hover를 갱신한다"(20.12절 의도한 차이)를 다시 본다. Rocks도 누름에서는 hover를 그대로 두고 다음 프레임 합성 이동에 맡기면 UE와 같아진다. 남길지는 UP2b에서 정하고 장면 PreprocessorMove의 차이 항목을 함께 고친다.
+  - UP2b는 `setEnabled` 단계도 넣는다. 초점·capture를 가진 요소나 그 조상이 장면 중 비활성이 될 때의 초점·capture·hover를 본다.
   - 덤프의 `frame` 단계: 사용자별로 그 사용자의 마지막 `move` 자리(이전 자리도 같은 자리)와 누른 버튼으로 사건을 만들어 `ProcessMouseMoveEvent(사건, true)`를 부른다. `SynthesizeCursorMoveIfNeeded`를 그대로 부르지 않는 까닭: 사용자 0의 커서는 플랫폼 커서라 `GetCursorPosition`이 실제 OS 마우스 자리를 읽는다(화면 없는 실행에서도 같다). 사건 모양(같은 자리 두 개·`EKeys::Invalid`·포인터 번호)은 `SynthesizeCursorMoveIfNeeded`와 같다. 아직 `move`가 없는 사용자는 건너뛴다(UE에도 그 사용자가 없다). Rocks는 `SynthesizePointerMoves()`를 한 번 부른다.
 
 ### 47.4 덤프 실행
@@ -339,6 +343,7 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 | UP1c | Fit 축별 Fill 정렬: Rocks에 없었다(47.3.1절에서 미리 정함). | `SScaleBox.cpp` 269–279행 | `FitBox::SetAlignment(StackAlignment, StackAlignment)` |
 | UP1c 리뷰 | Fit 사용자 배율의 방향 제한: UE는 사용자 배율에 방향 제한을 쓰지 않는다. Rocks는 `ShrinkOnly`·`GrowOnly`로 사용자 배율을 잘랐다(장면 FitUserIgnoresDirection). | `SScaleBox.cpp` 169–173행(`ComputeContentScale`) | `FitBox::DesiredFactor`·`Arrange` |
 | UP2a | capture 중 들어옴·나감: UE는 captor 경로(captor와 조상)에 든 위젯에만 보낸다. Rocks는 커서 아래 경로 전체에 보냈다(장면 CaptureOutside·CaptureRepress). | `SlateApplication.cpp` 5800–5832행(`RoutePointerMoveEvent`) | `Application::RoutePointerWithin`(hover 경로를 맞은 요소와 captor의 공통 조상까지로), 20.12절 |
+| UP2a 리뷰 | capture를 잡는 순간의 나감: UE는 capture를 정한 응답을 처리할 때 지난 hover 경로를 잎에서 captor 앞까지 돌며 나감을 보낸다. Rocks는 다음 이동에서야 captor의 자손에 나감을 보냈다(장면 CaptureChild). | `SlateApplication.cpp` 3497–3535행(`ProcessReply`) | `Application::NarrowHoverToCaptor`(capture 저장 직후), 20.12절 |
 | UP1c 리뷰 | Fit 배율 무시의 범위: UE는 `None`·`Fill`과 원하는 크기가 0인 축이 있는 경우에도 배율 1을 부모 배율로 나눈다. Rocks는 사용자 배율과 영역을 보는 방식에만 나눴다(장면 FitIgnoreInheritedModes). | `SScaleBox.cpp` 119–125행, 415–418행 | `FitBox::DesiredFactor`·`Arrange` |
 
 차이 표 본문은 이 절 아래에 함께 둔다(UP4에서 마저 채운다).
@@ -354,6 +359,8 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 | CaptureRepress | `capture.upLeft.0` | `a` | `none` | 위와 같음. |
 | DisabledPath | `records.focusChild`·`records.keyDown`·`records.keyUp`, `focus.focusChild.0`·`focus.keyDown.0`·`focus.keyUp.0` | 비활성 부모 아래 `offChild`가 초점(`Direct`)과 키를 받는다 | 초점 거절(`none None`), 키 기록 없음 | 의도한 차이: Rocks는 비활성 하위 트리에 초점을 주지 않는다. UE `SetUserFocus`는 활성을 보지 않는다(20.5절). |
 | PreprocessorMove | `records.down` | 들어옴 없이 누름 | 누름 앞에 `a`·`root` 들어옴 | 의도한 차이: Rocks는 이동 없이 온 누름에서도 hover를 갱신한다. UE는 다음 프레임 합성 이동에서 갱신한다(47.3절, 20.12절). 전처리기가 이동을 삼켜서 드러난다. |
+| CaptureReleaseOver | `records.moveAfter` | `a` 나감, `b` 들어옴·이동 | `b` 들어옴·이동 | 의도한 차이: UE는 capture 중 커서가 captor를 떠날 때 나감을 보내고, 풀린 뒤 첫 이동에서 같은 captor에 나감을 또 보낸다. Rocks는 들어옴·나감을 늘 짝지어 보낸다(20.12절). |
+| FocusNonFocusable | `records.focusLeaf`·`records.keyDown`·`records.keyUp`, `focus.focusLeaf.0`·`focus.keyDown.0`·`focus.keyUp.0` | 초점 가능한 조상 `root`가 초점(`Direct`)과 키를 받는다 | 초점 거절(`none None`), 키 기록 없음 | 의도한 차이: UE `SetUserFocus`는 잎에서 루트로 올라가 처음 만나는 초점 가능한 위젯에 준다(`SlateApplication.cpp` 3017–3037행). Rocks는 다른 요소에 조용히 주지 않고 `InvalidArgument`로 거절한다(20.12절). |
 | VWrapRightToLeft | `layout.a`·`layout.b` | `20 0 30 30 1`·`0 0 20 30 1` | `170 0 30 30 1`·`150 0 20 30 1` | 의도한 차이: UE `FinalizeLine`은 오른쪽→왼쪽에서 세로 Wrap도 `x = PreferredSize - x - 폭`으로 뒤집는데, 세로 Wrap의 `PreferredSize`는 높이 한도다(`SWrapBox.cpp` 337–340행). 높이로 가로 자리를 뒤집는 것은 UE 결함으로 보고, Rocks는 세로 Wrap의 열을 자기 폭으로 뒤집는다(47.3.2절). |
 
 장면으로 덤프하지 않는 의도한 차이(단계로 만들 수 없음):
@@ -375,7 +382,9 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
   - 창 DPI 1.0·1.5·2.0, 앱 배율, 장면 중 DPI 바꿈(`setDpi` 단계).
 - **UV3 입력 라우팅:**
   - preview tunnel·bubble.
-  - capture(누름에서 잡고 밖에서 뗌, capture 중 다시 누름).
+  - capture(누름에서 잡고 밖에서 뗌, capture 중 다시 누름, captor 자식 위에서 누름, 뗌 응답의 풀기·다시 잡기).
+  - 초점 받을 수 없는 요소에 초점 설정.
+  - 장면 중 보이기·활성 바꿈과 합성 커서 이동(UP2b).
   - 보이기 5종.
   - 겹친 Overlay layer.
   - 비활성 Element 경로 자름.

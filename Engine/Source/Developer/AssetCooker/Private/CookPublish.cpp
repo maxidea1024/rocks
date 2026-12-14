@@ -219,9 +219,13 @@ Result<void> CopyBackends(Span<const CookedManifestBackend> source,
 
 } // namespace
 
-Result<void> AppendCookedRoot(StringBuilderBase& out, StringView savedDirectory,
+Result<void> AppendCookedRoot(StringBuilderBase& out, StringView savedDirectory, CookRootKind kind,
                               StringView profileId) noexcept {
-    const StringView pieces[] = {savedDirectory, "/", CookedDirectoryName, "/", profileId};
+    if (!IsValidCookRootKind(kind)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView pieces[] = {savedDirectory, "/", CookRootDirectoryName(kind), "/", profileId};
     return AppendAll(out, pieces);
 }
 
@@ -248,13 +252,16 @@ bool CookPublisher::HasErrors() const noexcept {
 
 Result<void> CookPublisher::Begin(const CookRootLock& lock) noexcept {
     if (begun_ || config_.files == nullptr || config_.savedDirectory.IsEmpty() ||
-        config_.profileId.IsEmpty() || !lock.IsHeldFor(config_.savedDirectory, config_.profileId)) {
+        config_.profileId.IsEmpty() || !IsValidCookRootKind(config_.rootKind) ||
+        !lock.IsHeldFor(config_.savedDirectory, config_.rootKind, config_.profileId)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     platform::FileSystem& files = *config_.files;
     PathBuilder root(*allocator_);
-    if (auto built = AppendCookedRoot(root, config_.savedDirectory, config_.profileId); !built) {
+    if (auto built =
+            AppendCookedRoot(root, config_.savedDirectory, config_.rootKind, config_.profileId);
+        !built) {
         return built;
     }
 
@@ -265,7 +272,8 @@ Result<void> CookPublisher::Begin(const CookRootLock& lock) noexcept {
     // 쿠킹 루트까지의 디렉터리 중 없던 것은 그 부모를 Finish가 동기화한다(10절 게시 2 — 첫 쿠킹이면
     // 새 루트의 항목이 매니페스트보다 먼저 매체에 남아야 한다).
     PathBuilder cooked(*allocator_);
-    const StringView cookedPieces[] = {config_.savedDirectory, "/", CookedDirectoryName};
+    const StringView cookedPieces[] = {config_.savedDirectory, "/",
+                                       CookRootDirectoryName(config_.rootKind)};
     if (auto built = AppendAll(cooked, cookedPieces); !built) {
         return built;
     }

@@ -697,6 +697,11 @@ private:
         Array<WeakPtr<Element>> path;
     };
     Result<void> UpdateHover(uint32 user, Element* hit, const SharedPtr<Element>& scope) noexcept;
+    // capture를 잡은 순간 그 사용자의 hover 경로를 captor 경로로 줄인다 — captor의 자손 등 captor
+    // 조상이 아닌 요소가 나감을 받는다(UE ProcessReply의 capture 설정, SlateApplication.cpp
+    // 3497–3535행).
+    Result<void> NarrowHoverToCaptor(uint32 user, const Element& captor,
+                                     const SharedPtr<Element>& scope) noexcept;
     struct ToolTipState {
         uint32 user;
         WeakPtr<Element> owner;

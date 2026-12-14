@@ -112,6 +112,7 @@ internal static class UeUiParitySchema
             new("handles", FieldKind.Events, new List<string>()),
             new("previewHandles", FieldKind.Events, new List<string>()),
             new("captures", FieldKind.Events, new List<string>()),
+            new("releases", FieldKind.Events, new List<string>()),
         ]),
         ["Box"] = new("box",
         [

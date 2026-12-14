@@ -416,7 +416,9 @@ Result<int32> RunAssetLoadCookedCommand(void* context, Span<const StringView> ar
 
     StringBuilder<LineBytes> root(allocator);
     StringBuilder<LineBytes> path(allocator);
-    if (auto made = AppendCookedRoot(root, layout.SavedDirectory(), parsed.profile); !made) {
+    if (auto made =
+            AppendCookedRoot(root, layout.SavedDirectory(), CookRootKind::Game, parsed.profile);
+        !made) {
         return Result<int32>::Failure(made.Error());
     }
 

@@ -7,7 +7,8 @@
 // 간선·bundle 태그·PrimaryAsset이 아닌 에셋의 태그), 뿌리 진단(없는 경로 경고·같은 경로·같은 id·
 // 마운트), NeverCook(직접 지정 경고·규칙은 조용히·Hard·bundle 오류·Soft 제외·마운트 전체),
 // 누락·같은 id 의존과 깨진 bundle 태그, 부분 쿠킹(인자 경로·역방향 Build 고정점·기존 매니페스트의
-// 사라진 항목), 요청 거부, 결정적 순서, 할당 실패.
+// 사라진 항목), 에디터 원천 모드(22.4절 3 — 인자 뿌리·Soft·역방향 Build 없음·neverCook 포함·
+// EditorOnly 오류), 요청 거부, 결정적 순서, 할당 실패.
 using namespace rocks;
 
 namespace cook_targets_tests_file {
@@ -649,6 +650,157 @@ TEST(CookTargets_Partial) {
     CHECK(SameTargets(out, primaryOnly) && out.diagnostics.IsEmpty());
 }
 
+// 에디터 원천 모드(Docs/Design/AssetSystem 22.4절 3 — AS5c): 뿌리는 인자뿐이다(엔진 필수 M·
+// alwaysCook X·PrimaryAsset 규칙의 Arena는 아니다). Hard 폐포(A → A2)와 PrimaryAsset bundle
+// 구성원(U)을 따라가고, Soft(S)는 cookSoftReferences여도 따라가지 않으며, 역방향 Build(B)는 넓히지
+// 않는다. neverCook(N)·`/Engine/Editor`(EI)를 Hard로 가리키거나 neverCook(NB)이 bundle 구성원이거나
+// 인자로 직접 주어도 진단 없이 대상이다. removed·excluded는 비고 PrimaryAsset 판정·bundle은 게임
+// 쿠킹과 같다. 디렉터리 인자는 InvalidArgument다. 같은 인자의 게임 부분 쿠킹은 N·EI·NB가 오류(직접
+// 주면 경고)이고 B·M·S를 더한다.
+TEST(CookTargets_EditorSource) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene scene(env, true);
+    constexpr uint64 RootId = 500;
+    constexpr uint64 HardId = 501;
+    constexpr uint64 SoftId = 502;
+    constexpr uint64 NeverId = 503;
+    constexpr uint64 EditorId = 504;
+    constexpr uint64 MemberId = 505;
+    constexpr uint64 Hard2Id = 506;
+    constexpr uint64 BuildId = 507;
+    constexpr uint64 AlwaysId = 508;
+    constexpr uint64 RequiredId = 509;
+    constexpr uint64 OtherMapId = 510;
+    constexpr uint64 NeverMemberId = 511;
+    const uint64 textIds[] = {MemberId, NeverMemberId};
+    IdTexts ids(env.allocator, textIds);
+    REQUIRE(ids.ready);
+    const Dep rootDeps[] = {
+        {HardId, K::Hard}, {SoftId, K::Soft}, {NeverId, K::Hard}, {EditorId, K::Hard}};
+    const Dep hardDeps[] = {{Hard2Id, K::Hard}};
+    const Dep buildDeps[] = {{RootId, K::Build}};
+    const PackageTagInput rootTags[] = {{"Bundle.Ui", ids(MemberId)},
+                                        {"Bundle.Never", ids(NeverMemberId)}};
+    const Node nodes[] = {
+        {"Project/Content/Maps/R.rasset", RootId, NodeType::Test, rootDeps, rootTags},
+        {"Project/Content/Maps/Arena.rasset", OtherMapId},
+        {"Project/Content/Props/A.rasset", HardId, NodeType::Test, hardDeps},
+        {"Project/Content/Props/A2.rasset", Hard2Id},
+        {"Project/Content/Props/S.rasset", SoftId},
+        {"Project/Content/Never/N.rasset", NeverId},
+        {"Project/Content/Never/NB.rasset", NeverMemberId},
+        {"Project/Content/UI/U.rasset", MemberId},
+        {"Project/Content/Build/B.rasset", BuildId, NodeType::Test, buildDeps},
+        {"Project/Content/Always/X.rasset", AlwaysId},
+        {"Engine/Content/Editor/EI.rasset", EditorId},
+        {"Engine/Content/Materials/M.rasset", RequiredId}};
+    REQUIRE(scene.Build(nodes));
+    REQUIRE(AddRequired(scene, "/Engine/Materials/M", RequiredId, "TestAsset"));
+    REQUIRE(Push(scene.settings.neverCook, "/Game/Never/"));
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/Always/X"));
+    const StringView maps[] = {"/Game/Maps/"};
+    REQUIRE(AddRule(scene.settings, "TestAsset", maps));
+    scene.settings.cookSoftReferences = true;
+
+    const StringView paths[] = {"/Game/Maps/R"};
+    CookTargetRequest request = scene.Request(paths);
+    request.mode = CookTargetMode::EditorSource;
+    CookTargetSet out(env.allocator);
+    REQUIRE(out.removed.TryPushBack(FixedId(1)));
+    REQUIRE(out.excluded.TryPushBack(FixedId(2)));
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    const uint64 expected[] = {RootId, HardId, NeverId, EditorId, MemberId, Hard2Id, NeverMemberId};
+    CHECK(SameTargets(out, expected));
+    CHECK(out.diagnostics.IsEmpty() && out.removed.IsEmpty() && out.excluded.IsEmpty());
+    const CookTarget* root = TargetOf(out, RootId);
+    REQUIRE(root != nullptr && root->primary && root->bundles.Size() == 2);
+    const uint64 neverMembers[] = {NeverMemberId};
+    const uint64 ui[] = {MemberId};
+    CHECK(root->bundles[0].name.View() == "Never" &&
+          SameIds(root->bundles[0].members, neverMembers));
+    CHECK(root->bundles[1].name.View() == "Ui" && SameIds(root->bundles[1].members, ui));
+    CHECK(!TargetOf(out, HardId)->primary && !TargetOf(out, NeverId)->primary);
+
+    // neverCook·`/Engine/Editor` 에셋을 인자로 직접 주어도 진단 없이 대상이다(게임은 경고하고
+    // 뺀다).
+    const StringView direct[] = {"/Game/Never/N", "/Engine/Editor/EI"};
+    request = scene.Request(direct);
+    request.mode = CookTargetMode::EditorSource;
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    const uint64 directTargets[] = {NeverId, EditorId};
+    CHECK(SameTargets(out, directTargets) && out.diagnostics.IsEmpty());
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(direct), out));
+    const uint64 requiredOnly[] = {RequiredId};
+    CHECK(SameTargets(out, requiredOnly));
+    const ExpectedDiagnostic directWarnings[] = {{C::NeverCookReferenced, true, NeverId, 0, 0},
+                                                 {C::NeverCookReferenced, true, EditorId, 0, 1}};
+    CHECK(SameDiagnostics(out.diagnostics, directWarnings) && !out.HasErrors());
+
+    // 원천 인자는 에셋 경로뿐이다(디렉터리 InvalidArgument — 준비자 Begin은 에셋 하나다).
+    const StringView directory[] = {"/Game/Maps/R", "/Game/Props/"};
+    request = scene.Request(directory);
+    request.mode = CookTargetMode::EditorSource;
+    CHECK(ComputeCookTargets(env.allocator, request, out).Error() == ErrorCode::InvalidArgument);
+    CHECK(out.targets.IsEmpty());
+
+    // 같은 인자의 게임 부분 쿠킹: N·EI(Hard)·NB(bundle)는 참조 오류, 엔진 필수 M·역방향 Build B·
+    // Soft S를 더한다.
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(paths), out));
+    const uint64 game[] = {RootId, HardId, SoftId, MemberId, Hard2Id, BuildId, RequiredId};
+    CHECK(SameTargets(out, game));
+    const ExpectedDiagnostic gameErrors[] = {
+        {C::NeverCookReferenced, false, RootId, NeverId, 0},
+        {C::NeverCookReferenced, false, RootId, EditorId, 0},
+        {C::NeverCookReferenced, false, RootId, NeverMemberId, 0}};
+    CHECK(SameDiagnostics(out.diagnostics, gameErrors) && out.HasErrors());
+}
+
+// 원천 모드의 EditorOnly 클래스와 진단(22.4절 3): 인자 뿌리가 EditorOnly면 오류
+// NeverCookReferenced(asset = 그 에셋, setting = 순번 — 게임 쿠킹은 경고), Hard·bundle로 닿으면
+// 오류(asset = 참조자, related = 그 에셋)다. 없는 인자는 오류 InvalidPath, 같은 경로 파일 둘은 오류
+// DuplicatePath, 같은 id 파일은 오류 DuplicateAssetId다. Hard 대상 없음은 오류 MissingDependency,
+// 같은 id Hard 대상은 오류 DuplicateAssetId(asset = 참조자)다.
+TEST(CookTargets_EditorSourceEditorOnly) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene scene(env);
+    const uint64 textIds[] = {70};
+    IdTexts ids(env.allocator, textIds);
+    REQUIRE(ids.ready);
+    const Dep hardTool[] = {{70, K::Hard}};
+    const Dep missing[] = {{999, K::Hard}};
+    const Dep hardDup[] = {{100, K::Hard}};
+    const PackageTagInput bundleTool[] = {{"Bundle.X", ids(70)}};
+    const Node nodes[] = {{"Editor/E.rasset", 70, NodeType::EditorTool},
+                          {"Refs/H.rasset", 90, NodeType::Test, hardTool},
+                          {"Refs/Miss.rasset", 93, NodeType::Test, missing},
+                          {"Refs/HD.rasset", 95, NodeType::Test, hardDup},
+                          {"Bundles/BE.rasset", 92, NodeType::Test, {}, bundleTool},
+                          {"Case/P.rasset", 110},
+                          {"Case/p.RASSET", 111},
+                          {"Dup/D1.rasset", 100},
+                          {"Dup/D2.rasset", 100}};
+    REQUIRE(scene.Build(nodes));
+    const StringView bundles[] = {"/Game/Bundles/"};
+    REQUIRE(AddRule(scene.settings, "TestAsset", bundles));
+    const StringView paths[] = {"/Game/Editor/E",  "/Game/Refs/H", "/Game/Bundles/BE",
+                                "/Game/Nope",      "/Game/Case/P", "/Game/Dup/D1",
+                                "/Game/Refs/Miss", "/Game/Refs/HD"};
+    CookTargetRequest request = scene.Request(paths);
+    request.mode = CookTargetMode::EditorSource;
+    CookTargetSet out(env.allocator);
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    const uint64 expected[] = {90, 92, 93, 95};
+    CHECK(SameTargets(out, expected));
+    const ExpectedDiagnostic diagnostics[] = {
+        {C::NeverCookReferenced, false, 70, 0, 0},  {C::InvalidPath, false, 0, 0, 3},
+        {C::DuplicatePath, false, 0, 0, 4},         {C::DuplicateAssetId, false, 100, 0, 5},
+        {C::NeverCookReferenced, false, 90, 70, 0}, {C::NeverCookReferenced, false, 92, 70, 0},
+        {C::MissingDependency, false, 93, 999, 0},  {C::DuplicateAssetId, false, 95, 100, 0}};
+    CHECK(SameDiagnostics(out.diagnostics, diagnostics) && out.HasErrors());
+}
+
 // 요청 거부: 색인·TypeRegistry·설정이 null이면 InvalidArgument(out은 비운다). 검증되지 않은 설정 —
 // 형식이 틀린 alwaysCook·neverCook·PrimaryAsset 디렉터리·인자 경로, 등록되지 않은 PrimaryAsset
 // 타입 — 도 InvalidArgument다. 종료한 TypeRegistry의 조회 오류는 ShuttingDown 그대로다.
@@ -703,11 +855,30 @@ TEST(CookTargets_Rejects) {
     REQUIRE(ComputeCookTargets(env.allocator, scene.Request(valid), out));
     const uint64 level[] = {LevelId};
     CHECK(SameTargets(out, level));
+
+    // 원천 모드(22.4절 3): 빈 paths·existing 있음·모르는 mode는 InvalidArgument(out은 비운다).
+    CookedManifest existing(env.allocator);
+    request = scene.Request();
+    request.mode = CookTargetMode::EditorSource;
+    CHECK(ComputeCookTargets(env.allocator, request, out).Error() == ErrorCode::InvalidArgument);
+    CHECK(out.targets.IsEmpty());
+    request = scene.Request(valid, &existing);
+    request.mode = CookTargetMode::EditorSource;
+    CHECK(ComputeCookTargets(env.allocator, request, out).Error() == ErrorCode::InvalidArgument);
+    request = scene.Request(valid);
+    request.mode = static_cast<CookTargetMode>(7);
+    CHECK(ComputeCookTargets(env.allocator, request, out).Error() == ErrorCode::InvalidArgument);
+    request.mode = CookTargetMode::EditorSource;
+    CHECK(ComputeCookTargets(env.allocator, request, out) && SameTargets(out, level));
+    // 원천 인자 형식 오류도 InvalidArgument다.
+    request = scene.Request(badPaths);
+    request.mode = CookTargetMode::EditorSource;
+    CHECK(ComputeCookTargets(env.allocator, request, out).Error() == ErrorCode::InvalidArgument);
 }
 
 // 할당 실패: 전체 쿠킹(bundle·Soft·PrimaryAsset·제외)과 부분 쿠킹(역방향 Build 참조자·같은 id
-// 참조자·기존 매니페스트·진단)의
-// 모든 할당 지점에서 OutOfMemory이고, 지점을 다 지나면 기준 결과와 같다.
+// 참조자·기존 매니페스트·진단)과 원천 모드(인자 에셋·진단)의 모든 할당 지점에서
+// OutOfMemory이고, 지점을 다 지나면 기준 결과와 같다.
 TEST(CookTargets_AllocationFailures) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -729,10 +900,17 @@ TEST(CookTargets_AllocationFailures) {
     gone.asset = FixedId(150);
     REQUIRE(existing.entries.TryPushBack(Move(gone)));
     const StringView paths[] = {"/Game/Maps/", "/Game/Props/A2"};
+    // 원천 모드: 에셋 인자, 없는 인자(진단), bundle·Hard 폐포.
+    const StringView sourcePaths[] = {"/Game/Maps/Level", "/Game/Nope", "/Game/Props/A"};
 
-    for (int pass = 0; pass < 2; ++pass) {
-        const CookTargetRequest request =
-            pass == 0 ? scene.Request() : scene.Request(paths, &existing);
+    for (int pass = 0; pass < 3; ++pass) {
+        CookTargetRequest request = pass == 0   ? scene.Request()
+                                    : pass == 1 ? scene.Request(paths, &existing)
+                                                : scene.Request(sourcePaths);
+        if (pass == 2) {
+            request.mode = CookTargetMode::EditorSource;
+        }
+
         CookTargetSet baseline(env.allocator);
         REQUIRE(ComputeCookTargets(env.allocator, request, baseline));
         REQUIRE(!baseline.targets.IsEmpty() && !baseline.diagnostics.IsEmpty());
