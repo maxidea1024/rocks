@@ -28,6 +28,12 @@ inline constexpr uint32 VolumetricFogDefaultHistoryMissSupersampleCount = 4;
 inline constexpr int32 VolumetricFogMaxGridDimension = 2048;
 // Z 분포 근평면 offset(cm — UE NearOffset .095 × 100)이다.
 inline constexpr double VolumetricFogNearOffset = 9.5;
+// 깊이 제약 기본값(slice — UE r.VolumetricFog.GridCenterOffsetFromDepthBuffer 0.5·
+// OffsetThresholdToAcceptDepthBufferOffset 1)과 적분 결과 필터 품질 상한(UE
+// r.VolumetricFog.Filtering.Quality — 0 삼선형·1 bicubic·2 tricubic)이다(Renderer 43.5g절 BW6a).
+inline constexpr float VolumetricFogGridCenterOffsetFromDepth = 0.5f;
+inline constexpr float VolumetricFogDepthOffsetThreshold = 1.0f;
+inline constexpr uint32 VolumetricFogMaxFilteringQuality = 2;
 
 // 볼륨 안개 설정(render.volumetric_fog.*)이다.
 struct VolumetricFogSettings {
@@ -42,6 +48,12 @@ struct VolumetricFogSettings {
     float inverseSquaredLightDistanceBiasScale = 1.0f;
     bool emissive = true;
     bool conservativeDepth = true;
+    // 표본을 장면 깊이 slice − 이 값 앞으로 당기는 offset(slice — 음수면 깊이 제약 끔)과 당김을
+    // 받아들이는 slice 차 상한이다(43.5g절 BW6a — UE 첫 층만).
+    float gridCenterOffsetFromDepth = VolumetricFogGridCenterOffsetFromDepth;
+    float offsetThresholdToAcceptDepthOffset = VolumetricFogDepthOffsetThreshold;
+    // 높이 안개 pass의 적분 결과 필터(0 삼선형·1 bicubic·2 tricubic — 반사·sky capture view는 0)다.
+    uint32 filteringQuality = 0;
 };
 
 // history miss supersample 수를 1·4·8·16으로 맞춘다(UE VolumetricFog.cpp:289–305 — 넘으면 16).

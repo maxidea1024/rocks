@@ -307,6 +307,12 @@ BW 커밋을 각 부모와 비교하고 UE 5.8과 대조했다. 현재 Rocks의 
   - 장면 Y: 품질 1·2 run의 그림자 밖 하늘·투명 판 픽셀이 CPU 열 참조와 허용 안(필터는 매끄러운 영역을 보존한다)이고, 품질 1·2는 품질 0과 다른 픽셀이 있다(그림자 경계 — 필터가 실제로 돈다). 품질 0은 지금과 byte가 같다(기존 run).
   - 적분 볼륨 readback이 없어 GPU 필터 가중의 칸별 대조는 단위 시험의 CPU 참조와 셰이더 원문 대응으로 갈음한다(주의 — 적분 볼륨 export가 생기면 칸별 대조를 더한다).
 
+- **BW6a 구현 기록(개정 395).** 설계대로다.
+  - 설정 셋·CVar 셋, `VolumetricFogConstrainDepthOffset`·`SampleVolumetricFogFilteredReference`, 셰이더 `SampleVolumetricFogFiltered`(값을 돌려주는 함수는 결과 하나로 — FXC X4000), 높이 안개 pass만 `VOLUMETRIC_FOG_FILTERED`, capture view 품질 0. 기본값 상수는 `VolumetricFogGrid.h`로 옮겼다.
+  - 단위 `VolumetricFog_FilteringSettingsReachConstants`·`VolumetricFog_DepthConstraintThreshold`·`VolumetricFog_FilteredSampleReference`가 통과한다.
+  - 장면 Y 품질 1·2 run: 그림자 밖 하늘(0.1186 — CPU 0.1178)·투명 판이 허용 안이고, 삼선형 run과 다른 픽셀이 bicubic 57,749·tricubic 58,180개다. 품질 0 run의 값은 전과 같다.
+- **BW6 끝.** BW1–BW6을 모두 들였다(43.4절).
+
 ### 43.6 완료 기준과 알림
 
 - (a) 형식 넷 PASS. (b) BW 스위치 셋(`fixedCenter`·`fixedRadius`, `reuseUnchangedSkyCapture`, `fixedVolume`)과 `fxaaAfterTemporal`은 엔진에 없다. (c) breakwater가 rebase 뒤 엔진 커밋 없이 같은 장면을 그린다.
