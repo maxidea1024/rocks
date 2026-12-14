@@ -265,6 +265,19 @@ bool FunctionCall::OptionalStructResult(const TypeLease& lease, const void*& val
     return true;
 }
 
+bool FunctionCall::ArrayResult(const RuntimeArrayView*& view, const void*& array) const noexcept {
+    view = nullptr;
+    array = nullptr;
+    if (frame_ == nullptr || function_.Schema().result.value.kind != ValueKind::Array ||
+        function_.Ops().result.array == nullptr) {
+        return false;
+    }
+
+    view = function_.Ops().result.array;
+    array = static_cast<const uint8*>(frame_) + function_.Schema().result.offset;
+    return true;
+}
+
 ErrorCode FunctionCall::FunctionError() const noexcept {
     if (frame_ == nullptr || !ReturnsResult(function_.Schema())) {
         return ErrorCode::None;

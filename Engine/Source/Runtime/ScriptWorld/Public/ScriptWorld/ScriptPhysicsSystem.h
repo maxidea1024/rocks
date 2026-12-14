@@ -1,10 +1,12 @@
 #pragma once
 
 #include <Collision/CollisionTypes.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
+#include <Object/ObjectRefs.h>
 #include <ScriptWorld/TraceHit.h>
 
 namespace rocks {
@@ -39,7 +41,7 @@ class ROCKS_SCRIPTWORLD_API ScriptPhysicsSystem : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit ScriptPhysicsSystem(Allocator&) noexcept {
+    explicit ScriptPhysicsSystem(Allocator& allocator) noexcept : allocator_(&allocator) {
     }
 
     // from → to에서 channel에 막히는 가장 가까운 hit다(UE LineTraceSingleByChannel — 엔진
@@ -52,9 +54,27 @@ public:
     ROCKS_FUNCTION(ScriptCallable, Pure)
     Optional<TraceHit> Raycast(Vec3d from, Vec3d to, CollisionChannel channel) const noexcept;
 
+    // center 둘레 반경 radius(cm) 구와 channel로 겹치는 Actor들이다(UE OverlapMultiByChannel의
+    // 소유 Actor — 엔진 OverlapAll, 회전 없음, 기본 QueryParams, 겹침·막음 모두). 같은 Actor의 여러
+    // 컴포넌트는 하나로 모으고 처음 나온 순서(body handle 순)로 앞에서 max개까지다. 물리 장면이
+    // 없는 World는 빈 배열이다(엔진 규칙 — 경고 없음).
+    //
+    // 오류: radius가 양의 유한값이 아니거나 max < 1이면 빈 배열과 Warning이다. 겹침 목록·결과
+    // 할당 실패도 빈 배열과 Warning이다. World를 놓은 뒤 부르면 빈 배열과 Warning이다.
+    //
+    // 사용 예(Sparks):
+    //   for (a in World.Physics.OverlapSphere(Location, 500.0, CollisionChannel.Pawn, 8)) { ... }
+    ROCKS_FUNCTION(ScriptCallable, Pure)
+    Array<WeakObjectRef<Actor>> OverlapSphere(Vec3d center, double radius, CollisionChannel channel,
+                                              int32 max) const noexcept;
+
     // 묶인 World다(ScriptWorldSubsystem이 만들 때 채우고 문맥을 놓을 때 비운다). 게임 코드는 바꾸지
     // 않는다.
     ROCKS_NATIVE() World* world = nullptr;
+
+private:
+    // 결과 배열과 질의 버퍼의 allocator다(World registry의 객체 allocator).
+    ROCKS_NATIVE() Allocator* allocator_;
 };
 
 } // namespace rocks

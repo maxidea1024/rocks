@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 236(2026-12-14): EI5i3 구현(27장 31.5절 — `Array` 함수 결과·`World.Physics.OverlapSphere`, SparksVm 객체 원소 Array의 `SlotCount`·`AliveCount()`·`Compact()` 빈자리 채움) — EI5i 끝.
 - 개정 235(2026-12-14): EI5i3 상세(27장 31.4절 — `RuntimeArrayView`·`Array` 함수 결과·`OverlapSphere`).
 - 개정 234(2026-12-14): EI5i2 구현(27장 31.3절 — `World.Physics.Raycast`·`TraceHit`·`CollisionChannel`), `TraceHit` 필드 이름 `HitActor`·`HitComponent`로 정정, `OverlapSphere`는 EI5i3(컨테이너 함수 결과 먼저).
 - 개정 233(2026-12-14): EI5i1 구현(27장 31.2절 — `Optional<엔진 struct>` 함수 결과).

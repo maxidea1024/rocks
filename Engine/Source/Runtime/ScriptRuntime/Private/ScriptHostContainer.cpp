@@ -230,7 +230,13 @@ Result<void> ScriptHost::ReadElement(sparks::VmExecution& execution, const PathT
         return read;
     }
 
-    switch (kind) {
+    return ElementValueSlots(execution, type, value, slots, children);
+}
+
+Result<void> ScriptHost::ElementValueSlots(sparks::VmExecution& execution, const ValueType& type,
+                                           const FieldValue& value, uint64* slots,
+                                           Array<sparks::VmBuffer*>& children) noexcept {
+    switch (ElementKindOf(type)) {
     case ElementKind::Scalar: {
         uint64 scalar[MaxValueSlots] = {};
         if (!ScalarsOf(type, value, scalar)) {
@@ -851,6 +857,124 @@ sparks::VmFaultKind ScriptHost::WriteRegistryContainer(sparks::VmHostCall& call,
                "the field's old elements were cleared and only some new elements were written",
                binding.name, ErrorCodeName(written.Error()));
     return Fault(call, binding, "write the field", written.Error());
+}
+
+sparks::VmFaultKind ScriptHost::WriteArrayResult(sparks::VmHostCall& call, const Binding& binding,
+                                                 const FunctionCall& invocation) noexcept {
+    const ValueType& type = invocation.Function().Schema().result.element;
+    const RuntimeArrayView* view = nullptr;
+    const void* array = nullptr;
+    if (!invocation.ArrayResult(view, array)) {
+        return Fault(call, binding, "read the result", ErrorCode::TypeMismatch);
+    }
+
+    sparks::VmExecution& execution = call.Execution();
+    const ElementKind kind = ElementKindOf(type);
+    uint8 bank = 0;
+    uint8 stride = 0;
+    ElementShape(type, bank, stride);
+    const usize count = view->size(array);
+    Array<uint64> elements(*allocator_);
+    Array<sparks::VmBuffer*> children(*allocator_);
+    const auto release = [&]() noexcept {
+        for (sparks::VmBuffer* child : children) {
+            execution.Release(child);
+        }
+    };
+    Result<void> read = elements.TryResize(count * stride);
+    auto layout = kind == ElementKind::Struct ? StructLayoutIndex(type.type)
+                                              : Result<usize>::Failure(ErrorCode::NotFound);
+    auto lease = kind == ElementKind::Struct
+                     ? registry_->Types().AcquireValueType(type.type, TypeKind::Struct)
+                     : Result<TypeLease>::Failure(ErrorCode::NotFound);
+    if (read && kind == ElementKind::Struct && (!layout || !lease)) {
+        read = Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    for (usize index = 0; read && index < count; ++index) {
+        const void* element = view->at(array, index);
+        uint64* slots = elements.Data() + index * stride;
+        if (kind == ElementKind::Struct) {
+            auto made = StructBufferOf(execution,
+                                       PathTarget::Value(lease.Value(), lease.Value().Struct(),
+                                                         const_cast<void*>(element), *allocator_),
+                                       layout.Value());
+            if (!made) {
+                read = Result<void>::Failure(made.Error());
+                break;
+            }
+
+            if (auto pushed = children.TryPushBack(made.Value()); !pushed) {
+                execution.Release(made.Value());
+                read = Move(pushed);
+                break;
+            }
+
+            slots[0] = BufferBits(made.Value());
+        } else if (kind == ElementKind::Math) {
+            const script_math::MathMirror& mirror = *script_math::FindMathMirror(type.type);
+            double values[script_math::MaxMathSlots] = {};
+            mirror.fromBox(element, values);
+            if (!script_math::SlotsFromValues(mirror, values, slots)) {
+                read = Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+        } else if (view->readElement != nullptr) {
+            FieldValue value(*allocator_);
+            read = view->readElement(element, value);
+            if (read) {
+                read = ElementValueSlots(execution, type, value, slots, children);
+            }
+        } else {
+            read = Result<void>::Failure(ErrorCode::Unsupported);
+        }
+    }
+
+    if (!read) {
+        release();
+        if (read.Error() == ErrorCode::OutOfMemory) {
+            call.Fail(read.Error());
+            return sparks::VmFaultKind::None;
+        }
+
+        Log::Error(LogScriptHostContainer,
+                   "Engine function '{Member}' returned an array that could not be converted into "
+                   "a script value ({Error})",
+                   binding.name, ErrorCodeName(read.Error()));
+        return Fault(call, binding, "convert the result", read.Error());
+    }
+
+    auto made =
+        execution.NewContainer(sparks::VmBufferKind::Array,
+                               sparks::EncodeContainerMarker(bank, stride, 0, 0), elements.View());
+    release(); // Buf 원소는 빌려 주었다(컨테이너가 참조를 더했다)
+    if (!made) {
+        if (made.Error() == ErrorCode::OutOfMemory) {
+            call.Fail(made.Error());
+            return sparks::VmFaultKind::None;
+        }
+
+        return Fault(call, binding, "make the container value", made.Error());
+    }
+
+    return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
+                                           : sparks::VmFaultKind::ContractViolation;
+}
+
+sparks::VmFaultKind ScriptHost::WriteEmptyArray(sparks::VmHostCall& call,
+                                                const ValueType& element) noexcept {
+    uint8 bank = 0;
+    uint8 stride = 0;
+    ElementShape(element, bank, stride);
+    auto made = call.Execution().NewContainer(sparks::VmBufferKind::Array,
+                                              sparks::EncodeContainerMarker(bank, stride, 0, 0),
+                                              Span<const uint64>());
+    if (!made) {
+        call.Fail(made.Error());
+        return sparks::VmFaultKind::None;
+    }
+
+    return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
+                                           : sparks::VmFaultKind::ContractViolation;
 }
 
 } // namespace rocks

@@ -43,6 +43,52 @@ public:
     ROCKS_PROPERTY(Notify, ScriptWritable) ObjectRefArray<StructTarget> owned;
     ROCKS_PROPERTY(Notify, ScriptWritable) ObjectRefMap<String, StructTarget> named;
     ROCKS_PROPERTY(Notify, ScriptWritable) StructRefArray<ScriptLink> links;
+
+    // Array 반환 함수다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.4절 i3-D5): 같은 이름 필드의
+    // 복사본을 돌려준다. 시험 fixture라 복사 할당 실패는 짧은 배열로 남긴다(실패 주입은 하지
+    // 않는다).
+    ROCKS_FUNCTION(ScriptCallable) Array<int32> CopyNumbers() noexcept {
+        Array<int32> copy(numbers.GetAllocator());
+        static_cast<void>(copy.TryAppend(numbers));
+        return copy;
+    }
+
+    ROCKS_FUNCTION(ScriptCallable) Array<String> CopyNames() noexcept {
+        Array<String> copy(names.GetAllocator());
+        for (const String& name : names) {
+            String item(names.GetAllocator());
+            if (!item.TryAssign(name.View()) || !copy.TryPushBack(Move(item))) {
+                break;
+            }
+        }
+
+        return copy;
+    }
+
+    ROCKS_FUNCTION(ScriptCallable) Array<Vec3> CopyPoints() noexcept {
+        Array<Vec3> copy(points.GetAllocator());
+        static_cast<void>(copy.TryAppend(points));
+        return copy;
+    }
+
+    ROCKS_FUNCTION(ScriptCallable) Array<ScriptInner> CopyInners() noexcept {
+        Array<ScriptInner> copy(inners.GetAllocator());
+        for (const ScriptInner& inner : inners) {
+            ScriptInner item(inners.GetAllocator());
+            item.depth = inner.depth;
+            if (!item.tag.TryAssign(inner.tag.View()) || !copy.TryPushBack(Move(item))) {
+                break;
+            }
+        }
+
+        return copy;
+    }
+
+    ROCKS_FUNCTION(ScriptCallable) Array<WeakObjectRef<StructTarget>> CopyFriends() noexcept {
+        Array<WeakObjectRef<StructTarget>> copy(friends.GetAllocator());
+        static_cast<void>(copy.TryAppend(friends));
+        return copy;
+    }
 };
 
 } // namespace rocks::reflection_fixture
