@@ -514,3 +514,12 @@
 - **b5-D5 떠나기를 기록 단위로:** 한 모듈의 등록이 여러 runtime·고아에 나뉠 수 있으므로 `LeaveModule`은 모듈 표지(`registrant`) 대신 기록의 `registration`을 본다 — 마지막 제공이면 자기 등록 기록을 풀고 고아도 푼다, 아니면 자기 등록 기록만 공유 객체로 넘기고 나머지는 버린다. `registrant` 표지(모듈 항목·runtime 항목)는 없앤다.
 - **b5-D6 나눔:** EI6b5a = VM gate(b5-D2), EI6b5b = 등록 보유 기록 찾기·기록 단위 떠나기(b5-D4·D5 — 동작 변경 없음), EI6b5c = 공유 요청·합류 모드·중첩 적용(b5-D1·D3·D4).
 - **시험:** VM — gate 거부 뒤 session이 G5 대조로 그대로, gate 통과는 gate 없는 적용과 같음. ScriptRuntime — 같은 TypeRegistry 위 두 runtime(같은 모듈)의 필드 추가·enum·struct 변경 R2가 두 runtime 객체 모두에 적용(값 유지·새 기본값·revision 교체), 등록 runtime이 떠난 뒤(고아 등록) 남은 runtime 둘의 R2, 한 runtime의 VM 계획 거부(instance 있는 클래스 삭제)가 다른 runtime도 그대로 둠, 할당 실패 전수(어느 runtime에서 실패하든 둘 다 이전 revision·누수 없음), 혼자 하는 `ReloadModules`의 공유 R2 거부 reason, 떠나기 뒤 타입 해제(나뉜 등록).
+
+### 32.23 EI6b5a 구현 — VM 진행 문(개정 257)
+
+2026-12-15 구현. b5-D2대로다.
+
+- **VM:** `VmReloadGate{proceed, context}`와 `VmSession::ApplyReload(plan, gate = {})`. G5 주입 뒤·확정 앞에서 gate를 부르고, None이 아니면 연결 실패와 같은 되돌리기 뒤 그 오류다.
+- **시험:** conformance 실행기는 모든 적용을 진행 문으로 지나게 하고 적용에 성공하면 정확히 한 번 불렸는지 본다. G5 행렬(저장소 corpus)은 reload마다 되돌리기 주입과 진행 문 거부(InvalidArgument) 둘 다 돌려 session 상태 대조·주입 발생·누수를 본다.
+- 결과: SparksConformance 23 통과.
+- 다음: EI6b5b(등록 보유 기록·기록 단위 떠나기).

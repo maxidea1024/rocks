@@ -149,6 +149,18 @@ struct VmReloadReport {
     ErrorCode restartError = ErrorCode::None;
 };
 
+// ApplyReload의 진행 문이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.22절 b5-D2): 임시
+// 반영과 연결 다시 풀기에 성공한 뒤·확정 앞에서 proceed(context)를 부른다. ErrorCode::None이면
+// 확정하고, 그 밖이면 되돌린 뒤 그 오류로 실패한다. 여러 session을 한꺼번에 바꿀 때(공유 등록 R2)
+// gate 안에서 다음 session을 적용해 모두 성공해야 확정하게 한다. gate 안에서는 이 session이 임시
+// 반영 상태라 이 session의 실행·VM 호출을 하지 않는다. proceed가 null이면 문이 없다.
+//   VmReloadGate gate{[](void* next) noexcept { return ApplyNext(next); }, &state};
+//   auto report = session.ApplyReload(plan, gate);
+struct VmReloadGate {
+    ErrorCode (*proceed)(void* context) noexcept = nullptr;
+    void* context = nullptr;
+};
+
 // reload 묶음의 한 쌍이다(SparksReload 6절 LC7c2b): session 모듈 old를 새 revision fresh로 바꾼다.
 struct VmReloadModule {
     const VmLinkedModule* old = nullptr;
@@ -775,8 +787,9 @@ public:
     // session은 그대로다(연결 다시 풀기의 실패도 되돌린다 — Start 다시 부르기의 할당 실패만 보고의
     // restartError). 새 `$init`이 fault면(기본값 레코드 재합성 실패), 계획 뒤 instance가 생겼거나
     // 다른 reload로 old가 바뀌었거나 실행 중이면 InvalidArgument(session 그대로). 옛 revision은
-    // References가 false가 될 때까지 host가 보관한다(Keep 실행·큐 항목이 쓴다).
-    Result<VmReloadReport> ApplyReload(VmReloadPlan& plan) noexcept;
+    // References가 false가 될 때까지 host가 보관한다(Keep 실행·큐 항목이 쓴다). gate가 있으면 확정
+    // 앞에서 부르고, 오류를 돌려주면 되돌린 뒤 그 오류다(VmReloadGate — session 그대로).
+    Result<VmReloadReport> ApplyReload(VmReloadPlan& plan, VmReloadGate gate = {}) noexcept;
 
     // session이 linked를 아직 참조하는지다(지금 모듈, instance, 연결, 큐 항목, 정지 실행의 frame,
     // 이전 revision 코드의 필드 번역 경로). false면 host가 그 revision 객체와 bytecode를 놓아도
