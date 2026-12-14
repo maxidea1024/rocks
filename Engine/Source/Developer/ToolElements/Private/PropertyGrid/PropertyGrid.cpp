@@ -1480,7 +1480,7 @@ Result<void> PropertyGrid::ApplySpacing(const PropertyGridSpacing& spacing) noex
 
     if (applied && bar_ && viewButton_) {
         applied =
-            static_cast<StackPanel&>(*bar_).SetSlotBefore(*viewButton_, spacing.searchPadding);
+            StaticElementCast<StackPanel>(*bar_).SetSlotBefore(*viewButton_, spacing.searchPadding);
     }
 
     return applied;

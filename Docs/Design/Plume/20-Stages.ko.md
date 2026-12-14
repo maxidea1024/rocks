@@ -11,7 +11,7 @@
 | 단계 | 내용 | 선행 | 완료 기준 |
 |---|---|---|---|
 | PU0 | 이 스펙 확정, 리뷰 반영, 다른 문서 개정 요청(23장) | — | 리뷰 지적 반영, 24장 기록 |
-| PU1 | `PlumeVm`: 바이트코드 형식·검증기·해석기(SSE4.1·AVX2·NEON)·기본 연산 98개·외부 함수·영속 ID 연산·chunk 병렬·NaN 검사 | Core(완료) | 연산마다 스칼라 기준 비교 시험(무작위 입력 1만 행, 특수값 포함), 폭 4·8 결과 동일, UE 정수 나눗셈·시드 해시 golden, noise 기준 식 golden(7.4절) |
+| PU1 | `PlumeVm`(7.9–7.15절): 바이트코드 형식·조립기·검증기·해석기(스칼라·SSE2·AVX2·NEON)·기본 연산 98개·외부 함수·영속 ID 연산·출력 압축·chunk 병렬·NaN 검사·통계 scope | Core·Task(완료) | 22.2절 VM 다섯 묶음(연산·폭·분할·검증기·UE 대조)과 noise golden, 초월 함수 정확도 측정값을 7.13절에 기록 |
 | PU2 | `Plume` 뼈대: 타입 등록표, 매개변수 저장소·결합, `ParticleSet`(SoA·이중 버퍼·할당 모드), ID 표 | PU1 | 저장소 결합·변경 표지 시험, 데이터셋 layout·stride 시험 |
 | PU3 | 자산 타입 전부(4장, 리플렉션·쿠킹 형식 틀), `PlumeSchema`(노드 종류·연산 표 100개·핀 타입) | PU2, NodeGraph NG0–NG3(완료) | 자산 저장·읽기 왕복, 노드 종류 등록·핀 검사 |
 | PU4 | `PlumeCompiler` CPU 경로: 사본·합성·static·맵 이력·IR·최적화·VM 백엔드, 즉시 상수, 메시지·고침, 컴파일 캐시. 기본 모듈 첫 묶음(19장: Emitter State·Spawn Rate·Spawn Burst·Initialize Particle·Shape Location·Add Velocity·Gravity·Drag·Solve Forces and Velocity·Particle State·Scale Color·Scale Sprite Size·SubUV Animation·Sprite Rotation Rate) | PU3 | 그래프 텍스트 → 컴파일 → 실행 golden, 맵 이력 오류 시험(쓰지 않은 속성 읽기·이름공간 권한), 즉시 상수 변경이 재컴파일 없이 반영 |

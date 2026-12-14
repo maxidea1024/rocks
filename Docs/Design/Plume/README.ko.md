@@ -1,6 +1,6 @@
 # Plume — VFX 시스템 설계
 
-기준일: 2026-12-14 · 개정 1 · 상태: **설계 확정 대기**(결정 PUD1–PUD44 권장안으로 확정, 리뷰 1회 반영 — 24장). 구현은 없다.
+기준일: 2026-12-14 · 개정 2 · 상태: **PU1 착수**(결정 PUD1–PUD48 권장안으로 확정, 리뷰 1회 반영 — 24장). PU0 끝, 구현은 PU1부터.
 
 Plume은 Rocks의 VFX(입자 효과) 시스템이다. UE 5.8 Niagara에 대응한다(사용자 결정 2026-12-14: "언리얼의 나이아가라 시스템을 도입해야함. 이름은 Plume임"). 범위는 런타임만이 아니라 Rocks Strata 안의 편집기까지 완성하는 것이다. 이 문서는 UE 5.8.4 원본 조사(2장)를 바탕으로 Plume의 데이터 모델·실행 모델·렌더·게임 연결·편집기·단계를 정한다.
 
@@ -10,7 +10,7 @@ Plume은 Rocks의 VFX(입자 효과) 시스템이다. UE 5.8 Niagara에 대응�
 | UE 기준 | 로컬 클론 `C:\github\UnrealEngine` 5.8.4 `release`(commit `f45729c0b6f0`) |
 | 코드 기준 | `origin/feature/engine-runtime` `48ef381d7`(2026-12-14) |
 | 이름 | 시스템 이름 **Plume**. 모듈·타입 접두 `Plume`. 효과 컴포넌트는 CD16의 `EffectComponent` 그대로. UE 이름은 3장 대응표와 근거 열에만 적는다 |
-| 식별자 | 단계 PU0–PU24(20장), 결정 PUD1–PUD44(21장), 다른 문서 개정 요청 PUR1–PUR15(23장), 열린 항목 PUO1–PUO9(23장) |
+| 식별자 | 단계 PU0–PU24(20장), 결정 PUD1–PUD48(21장), 다른 문서 개정 요청 PUR1–PUR15(23장), 열린 항목 PUO1–PUO9(23장) |
 
 ## UE 경로 약어
 
@@ -63,7 +63,7 @@ Plume은 Rocks의 VFX(입자 효과) 시스템이다. UE 5.8 Niagara에 대응�
 | [18-EditorTools](18-EditorTools.ko.md) | 개요 그래프, 매개변수 패널, 타임라인, 커브, 디버거, 굽기·기록 화면, 규모 모드, 검증, 마법사 |
 | [19-ContentLibrary](19-ContentLibrary.ko.md) | 기본 모듈·동적 입력·함수·템플릿 라이브러리 |
 | [20-Stages](20-Stages.ko.md) | 단계 PU0–PU24, 선행, 완료 기준 |
-| [21-Decisions](21-Decisions.ko.md) | 결정 PUD1–PUD44, 버린 대안 |
+| [21-Decisions](21-Decisions.ko.md) | 결정 PUD1–PUD48, 버린 대안 |
 | [22-Testing](22-Testing.ko.md) | 시험·검증 방법 |
 | [23-OpenItemsAndRequests](23-OpenItemsAndRequests.ko.md) | 다른 문서 개정 요청, 열린 항목, 미확인 |
 | [24-Revisions](24-Revisions.ko.md) | 개정 기록 |

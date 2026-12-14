@@ -165,7 +165,7 @@
 |---|---|---|---|
 | `UBaseDynamicMeshComponent`·`UDynamicMeshComponent`(`RT/GeometryFramework`) | 같은 이름 | CR37 | CM20 |
 | `UDebugDrawComponent`(`RT/Engine/Classes/Debug/DebugDrawComponent.h`) | `DebugDrawComponent`(디버그 표시 기반 클래스) | CR23 | CM2 |
-| `UFXSystemComponent`(`ParticleSystemComponent.h` 안의 추상 기반) | `EffectComponent`(CD16) | CR38 | CM21 |
+| `UFXSystemComponent`(`ParticleSystemComponent.h` 안의 추상 기반) | `EffectComponent`(CD16 — 모듈 `EnginePlume`, 필드는 [Plume 12.1절](../Plume/12-GameplayIntegration.ko.md)) | CR38 | CM21 |
 
 ### 8.5 선행 작업
 
@@ -182,7 +182,7 @@
 | CR35 | 지형·식생: heightfield·tile LOD·지형 머티리얼 layer·지형 충돌(Jolt heightfield)·spline, 식생 인스턴스·grass 자동 배치·절차 배치·바람 | 없음 | EIP 21절 "terrain heightfield/tile LOD, foliage instancing·wind … P2" | 환경 문서(없음) |
 | CR36 | HLOD 생성·쿠킹(World Partition, CR22), 텍스처 스트리밍 빌드 데이터 | 없음 | — | EIP 10.2절, TextureStreaming |
 | CR37 | 동적 메시 자료 구조(UE `FDynamicMesh3`)와 실행 중 메시 갱신 렌더 경로(동적 인스턴스 종류) | 없음 | — | 메시 문서(MA)·RN 4.2절 인스턴스 종류 |
-| CR38 | VFX 시스템(System·Emitter·Module, CPU → GPU 시뮬레이션) | 없음 | EIP 21절 | VFX 문서(없음) |
+| CR38 | VFX 시스템(System·Emitter·Module, CPU → GPU 시뮬레이션) | [Plume](../Plume/README.ko.md) 스펙(UE Niagara 대응) | EIP 21절 | [Plume](../Plume/README.ko.md) |
 | CR39 | AI 컨트롤러: AI 판단 컴포넌트(brain·path following·perception)를 소유하고 Pawn을 조종하는 Controller(UE `AAIController`) | ER [39장](../EngineRuntime/39-AiController.ko.md) 설계(CR39a–d — 경로 추종·brain 기반 포함, perception은 CR31), CR39a 구현 | ER 3절 `Gameplay` 행(Controller·Pawn, S10–S12). CR26은 PlayerController·LocalPlayer만 다룬다 | ER 1절 S12, EIP 19·20.4절 |
 
 ### 8.6 선행 → 묶음
@@ -211,7 +211,7 @@
 | CD13 | 플러그인 범위 | (개정 6에서 CD19로 대체) 처음 권장안은 영역 색인만 두는 것이었다. 사용자 지시로 플러그인도 클래스 단위로 분류한다(9절) | — |
 | CD14 | Chaos 파괴 계열 | 컴포넌트 단위로 들이지 않는다. P3 파괴 문서가 Jolt 위 방식(파괴 메시 컴포넌트 하나 + 힘 영역)을 정하고, Chaos 구현 고유 보조(cluster union·ISM pool·Dataflow·Chaos debug draw·event listener)의 필요 여부도 그 문서가 판단한다 | Rocks 물리는 Jolt다(EIP 16절). destruction은 P3 |
 | CD15 | 캐릭터 이동 | UE 안정판 `UCharacterMovementComponent` 구조(이동 모드 walking·falling·swimming·flying·custom, 바닥 찾기, step up, root motion)를 들인다. 실험 플러그인 Mover는 참고만 한다. 단독 실행을 먼저 만들고 네트워크 예측(CR28)은 이동 기록 자리를 남겨 뒤에 붙인다 | UE 5.8 기본 캐릭터 이동은 CMC다. Mover는 `Engine/Plugins/Experimental/Mover` |
-| CD16 | VFX 컴포넌트 | UE `UFXSystemComponent`(추상)와 Niagara `UNiagaraComponent`에 대응하는 `EffectComponent` 하나. Cascade(`UParticleSystemComponent`)는 제외 | 정본은 VFX 문서 |
+| CD16 | VFX 컴포넌트 | UE `UFXSystemComponent`(추상)와 Niagara `UNiagaraComponent`에 대응하는 `EffectComponent` 하나. Cascade(`UParticleSystemComponent`)는 제외 | 정본은 [Plume](../Plume/README.ko.md) 12.1절(모듈 `EnginePlume`) |
 | CD17 | 편집기 쪽 컴포넌트 | gizmo·지형 gizmo·레벨 인스턴스 편집 도우미는 런타임 카탈로그 밖. 에디터 문서와 Prefab이 정한다. 편집 표시는 CD12 경로 | 런타임 Shipping에 들어가지 않는다 |
 | CD18 | 이름(2부) | 업계 공용 이름은 그대로. UE 줄임말·브랜드만 바꾼다: `CineCamera` → `CinematicCamera`, `FXSystem` → `Effect`, `LandscapeHeightfieldCollision` → `LandscapeCollision`, `ActorTextureStreamingBuildData` → `TextureStreamingBuildData`, `GameplayDebuggerRendering` → `GameplayDebugDraw`, `EQSRendering` → `EqsDraw` | CD6과 같은 규칙 |
 
