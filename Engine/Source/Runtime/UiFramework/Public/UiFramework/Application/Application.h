@@ -266,6 +266,14 @@ public:
     // 통지를 세지 않으므로 통지 중 경로가 바뀌어도 어긋나지 않는다).
     bool IsHoveredByAnyUser(const Element& target) const noexcept;
     void ClearHover(uint32 user) noexcept;
+    // 창이 그 사용자의 커서를 잃었을 때(MouseLeave·PointerCaptureLost) 합성 이동 기억을 지운다
+    // (Docs/Design/UiToolkit 20.14절). 다음 실제 마우스 사건까지 그 사용자에게 합성 이동을 보내지
+    // 않는다. hover는 건드리지 않는다(떠남이면 ClearHover도 부른다). 기억이 없으면 아무 일도 없다.
+    //
+    // 사용 예(입력 어댑터 — 커서가 창을 떠남):
+    //   app.ClearHover(event.userId);
+    //   app.ForgetPointer(event.userId);
+    void ForgetPointer(uint32 user) noexcept;
     bool HasAnyUserFocus(const Element& element) const noexcept;
     // 여러 가상 창을 가로지르는 포인터의 다음 이벤트를 어느 창에 보낼지 결정한다.
     bool HasPointerCapture(PointerSource source, uint32 user, uint32 pointer) const noexcept;
@@ -438,7 +446,8 @@ public:
                                     const SharedPtr<Element>& scope) noexcept;
     // 커서가 가만히 있어도 UI가 바뀌어 커서 아래 요소가 달라졌으면, 사용자마다 마지막 실제 마우스
     // 자리에 합성 이동을 보낸다(UE FSlateUser::SynthesizeCursorMoveIfNeeded — Docs/Design/UiToolkit
-    // 20.14절). hit grid 판이 그 자리의 hover를 구한 뒤 바뀐 사용자에게만 보낸다. 합성 이동은
+    // 20.14절). hit grid 판이나 범위 루트의 그리기 판이 그 자리의 hover를 구한 뒤 바뀐 사용자에게만
+    // 보낸다. 합성 이동은
     // 전처리기·끌기 감지를 거치지 않고 captor에 가지 않는다. hover·툴팁·Move bubble은 실제 이동과
     // 같다. 끌어 놓기 중인 사용자와 잠근 capture는 건너뛴다. 하나라도 보냈으면 true다. 경로를 만들
     // 메모리가 모자라면 그 오류를 돌려준다.
@@ -716,9 +725,9 @@ private:
     // 3497–3535행).
     Result<void> NarrowHoverToCaptor(uint32 user, const Element& captor,
                                      const SharedPtr<Element>& scope) noexcept;
-    // 합성 이동을 위해 기억하는 사용자별 마지막 실제 마우스 사건이다(20.14절). gridRevision은 그
-    // 자리의 hover를 마지막으로 구한 hit grid 판이고, stale이면 아직 구하지 않았다(전처리기가
-    // 삼킴).
+    // 합성 이동을 위해 기억하는 사용자별 마지막 실제 마우스 사건이다(20.14절). gridRevision·
+    // paintRevision은 그 자리의 hover를 마지막으로 구한 hit grid 판과 범위 루트 그리기 판이고,
+    // stale이면 아직 구하지 않았다(전처리기가 삼킴·경로로 보내기 전에 끝남).
     struct PointerMemory {
         uint32 user;
         uint32 pointerId;
@@ -726,11 +735,17 @@ private:
         WeakPtr<Element> scope;
         bool scoped;
         uint64 gridRevision;
+        uint64 paintRevision;
         bool stale;
     };
-    // 실제 마우스 사건을 기억에 적는다(취소는 지운다). routed면 hover를 그 grid 판으로 구했다.
-    Result<void> RememberPointer(const PointerEvent& event, const SharedPtr<Element>& scope,
-                                 bool routed) noexcept;
+    // 실제 마우스 사건을 "다시 구함"으로 기억에 적는다(취소는 지운다). hover를 구하면
+    // ResolvePointer가 판을 적는다.
+    Result<void> RememberPointer(const PointerEvent& event,
+                                 const SharedPtr<Element>& scope) noexcept;
+    // 그 사용자의 기억에 지금 hit grid 판과 범위 루트 그리기 판을 적는다.
+    void ResolvePointer(uint32 user) noexcept;
+    // 기억의 범위 루트(없으면 Application 루트) 그리기 판이다. 루트가 없으면 0이다.
+    uint64 PointerPaintRevision(const PointerMemory& memory) const noexcept;
     bool HasPendingPointerSynthesis() const noexcept;
     Result<bool> RoutePointerImpl(const PointerEvent& event, const SharedPtr<Element>& scope,
                                   bool synthetic) noexcept;

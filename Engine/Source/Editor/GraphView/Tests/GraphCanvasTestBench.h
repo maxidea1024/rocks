@@ -69,8 +69,10 @@ struct CanvasBench {
         return Paint();
     }
 
+    // 호스트 프레임과 같은 순서다 — 합성 포인터 이동 뒤 배치·그리기(Docs/Design/UiToolkit 20.14절).
     bool Paint() noexcept {
-        return static_cast<bool>(app.UpdatePaintCache(ui::Geometry::Root(CanvasViewport, {}), 1));
+        return static_cast<bool>(app.SynthesizePointerMoves()) &&
+               static_cast<bool>(app.UpdatePaintCache(ui::Geometry::Root(CanvasViewport, {}), 1));
     }
 
     bool Pointer(ui::PointerEventType type, Vec2 at, input::MouseButton button,
