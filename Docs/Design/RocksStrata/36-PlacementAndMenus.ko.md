@@ -242,7 +242,7 @@
   - `LevelSelection_*`(PA4a): All·None·Invert(대상 레벨만 — 다른 레벨 Actor·파괴 대기 제외), Children(직접 자식만, 지금 선택 남김, 중복 없음)·Descendants(손자까지), SameClass(정확한 타입 — 하위 타입 빠짐, 여러 타입 고름), 적용이 기록 하나·같으면 기록 없음.
   - `LevelEditorCommands_*`(PA4a): 셋 정의(글·단축키), 켜짐 조건(레벨 없음·선택 없음).
   - Attach To 목록(자기·자손 제외), Detach 보임 조건(PA4b), Browse to Asset 대상(PA4c).
-- **self-check — 주 메뉴 Select(PA4a):** 막대가 File·Edit·Window·Select·Help 차례다. Select 메뉴 `Outline` 항목 차례(Select All·Unselect All·Invert Selection·Hierarchy·All of Same Class). Outliner 레벨 흐름에서 부모·자식 Actor로 Select 메뉴 항목(Select All → 둘, Unselect All → 0, 부모 고르고 Select Immediate Children → 둘)과 Outliner 키(Escape → 0)를 부른다. Select 메뉴 열림 캡처 `MainMenuSelect.ppm`.
+- **self-check — 주 메뉴 Select(PA4a):** 막대가 File·Edit·Window·Select·Help 차례다. Select 메뉴 `Outline` 항목 차례(Select All·Unselect All·Invert Selection·Hierarchy·All of Same Class). Outliner 레벨 흐름에서 부모·자식 Actor로 Select 메뉴 항목(Select All → 둘, Unselect All → 0, 부모 고르고 Select Immediate Children → 둘)과 Outliner 키(Escape → 0)를 부른다. Select 메뉴 열림 캡처 `MainMenuSelect.ppm`(셸 검사가 기능 모듈 막대 메뉴마다 연다). 셸 픽셀 표본(16.14절)의 "메뉴 막대 가운데 화소가 창 바탕이 아님" 검사는 뺀다 — 막대는 제목 줄 위에 제 바탕 없이 놓여 막대 메뉴가 다섯이 되면 가운데가 글자 사이에 온다. 막대는 메뉴 이름 글자 검사로 본다.
 - **Asset Browser self-check:**
   - 폴더 메뉴 묶음 순서. All 메뉴에 New Folder·Rename이 없음.
   - 트리 New Folder: 트리 임시 행이 이름 편집 중이고, Esc면 디스크에 없고, 다시 만들어 Enter면 있고 그 폴더로 간다.
