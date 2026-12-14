@@ -110,17 +110,20 @@ public:
     AssetId AssetOf(uint64 value) const noexcept;
 
     // 에셋 값(host 값 `Asset`)의 칸이 쥔 lease다(25장 29.21절 b3-D2 — 에셋을 엔진 API에 넘기는 host
-    // 정의 함수가 쓴다, 예 `World.Spawn(prefab, at)`). 에셋 값이 아니거나 놓인 칸이면 null이다.
+    // 정의 함수가 쓴다, 예 `World.Spawn(prefab, at)`). 하드 리터럴의 미해석 칸이면 여기서 해석한다
+    // (29.32절 c4-D4 — 상주 에셋의 lease를 얻는다). 에셋 값이 아니거나 놓인 칸이면 null, 해석에
+    // 실패하면 원인 Error 로그 뒤 null이다(AssetOf는 그때도 id를 준다 — 부른 쪽이 둘을 가른다).
     // 포인터는 다음 표시 회수(Collect)·runtime 닫힘 전까지 유효하다 — 부름 안에서만 쓴다(스크립트가
     // 그 값을 쥔 동안은 회수가 칸을 놓지 않는다).
     //
     // 사용 예(host 정의 함수 call 안):
     //   const AssetLease* lease = assets.LeaseOf(call.Refs()[1]);
     //   if (lease == nullptr) { return sparks::VmFaultKind::ContractViolation; }
-    const AssetLease* LeaseOf(uint64 value) const noexcept;
+    const AssetLease* LeaseOf(uint64 value) noexcept;
 
     // 표시 회수다: session이 쥔 값(VmSession::VisitRefValues)과 살아 있는 요청의 결과에 없는 에셋
-    // 표 칸의 lease를 놓는다. 프레임 끝 통지가 부르고, 시험·메모리 압박 때도 부를 수 있다.
+    // 표 칸의 lease를 놓는다. 캡처한 클래스 초기값만 가리키는 칸(하드 리터럴 — 29.32절 c4-D6)은
+    // 칸을 두고 lease만 놓는다. 프레임 끝 통지가 부르고, 시험·메모리 압박 때도 부를 수 있다.
     // 실패: install 전·runtime이 닫힘 WrongContext, VM 실행 중(native 호출 안) WrongContext.
     Result<void> Collect() noexcept;
 
@@ -138,12 +141,15 @@ private:
     };
 
     // 에셋 표 칸이다(같은 AssetId는 칸 하나 — a1-D3).
+    // lease가 없으면 미해석 칸이다(하드 리터럴 make — 29.32절 c4-D3). marked는 회수 때
+    // session·요청이 쥔 칸, pinned는 캡처한 클래스 초기값이 가리키는 칸이다(c4-D6).
     struct AssetSlot {
         AssetLease lease;
         AssetId id;
         uint32 generation = 1;
         bool used = false;
         bool marked = false;
+        bool pinned = false;
     };
 
     // 요청 원소다(에셋 하나 — `Soft.Load`는 하나, `Assets.LoadAll`은 목록 순서대로).
@@ -210,6 +216,12 @@ private:
                                                       StringBuilderBase& reason) noexcept;
     static sparks::VmFaultKind MakeSoftLiteral(void* context, uint64 value,
                                                sparks::VmHostCall& call) noexcept;
+    // 하드 에셋 리터럴 공급자다(ScriptHardAssetLiteralKind — 29.32절 c4-D2·D3).
+    static Result<ScriptLiteralValue> BindHardLiteral(void* context,
+                                                      const ScriptLiteralRequest& request,
+                                                      StringBuilderBase& reason) noexcept;
+    static sparks::VmFaultKind MakeHardLiteral(void* context, uint64 value,
+                                               sparks::VmHostCall& call) noexcept;
     static Result<uint64> BindFind(void* context, StringView name, StringView descriptor,
                                    TypeId typeArgument, StringBuilderBase& reason) noexcept;
     static sparks::VmFaultKind CallFind(void* context, uint64 value,
@@ -226,6 +238,15 @@ private:
     AssetSlot* FindAsset(uint64 index) noexcept;
     const AssetSlot* FindAsset(uint64 index) const noexcept;
     RequestSlot* FindRequest(uint64 index) noexcept;
+    // 리터럴 요청의 경로를 찾아 대상 타입을 대조하고 리터럴 에셋 표 번호를 준다(Soft·하드 공통 —
+    // 거부는 사유를 남긴다).
+    Result<uint64> BindLiteralAsset(const ScriptLiteralRequest& request,
+                                    StringBuilderBase& reason) noexcept;
+    // id의 에셋 표 칸 자리다(없으면 lease 없는 칸을 만든다 — 할당 실패는 OutOfMemory).
+    Result<uint32> SlotFor(AssetId id) noexcept;
+    // 미해석 칸을 해석한다(상주 에셋의 lease — 29.32절 c4-D4). 이미 lease가 있으면 참, 실패면 원인
+    // Error 로그 뒤 거짓이다.
+    bool ResolveAsset(AssetSlot& slot) noexcept;
     // type이 `rocks::Asset` 파생 등록 클래스인지다.
     bool IsAssetType(TypeId type) const noexcept;
     // lease의 대표 에셋이 target의 파생인지다(빈 target은 참).
@@ -259,8 +280,8 @@ private:
     // 원소 element의 오류로 요청을 끝낸다(남은 원소의 요청을 놓는다 — Warning).
     void FailRequest(uint32 slot, uint32 element, ErrorCode error,
                      const AssetDiagnostic& diagnostic) noexcept;
-    // lease를 에셋 표 칸에 넣고(같은 AssetId면 그 칸 — 새 lease는 놓는다) 값을 준다. 할당 실패는
-    // OutOfMemory다.
+    // lease를 에셋 표 칸에 넣고(같은 AssetId면 그 칸 — 칸이 미해석이면 새 lease를 넣고, 아니면 새
+    // lease는 놓는다) 값을 준다. 할당 실패는 OutOfMemory다.
     Result<uint64> AdoptAsset(AssetLease&& lease) noexcept;
     // 칸을 비우고 세대를 올린다.
     void FreeAsset(uint32 slot) noexcept;
@@ -287,7 +308,7 @@ private:
     HashMap<uint64, uint32> flights_;
     // admission 대기열이다(요청 번호 — 세대·칸, 들어온 순서).
     Array<uint64> queue_;
-    // Soft 리터럴이 묶은 에셋이다(리터럴 값 = 이 표의 번호 — runtime이 닫히면 비운다).
+    // Soft·하드 리터럴이 묶은 에셋이다(리터럴 값 = 이 표의 번호 — runtime이 닫히면 비운다).
     Array<AssetId> literalAssets_;
     usize assetCount_ = 0;
     usize requestCount_ = 0;

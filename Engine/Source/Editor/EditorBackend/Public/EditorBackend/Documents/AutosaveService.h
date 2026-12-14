@@ -6,7 +6,7 @@
 #include <Core/Text/String.h>
 #include <Core/Time/DateTime.h>
 #include <EditorBackend/Documents/AutosaveParticipant.h>
-#include <EditorBackend/Documents/AutosaveSettings.h>
+#include <EditorBackend/Documents/LoadingSavingSettings.h>
 #include <Platform/File.h>
 
 namespace rocks::editor {
@@ -100,7 +100,8 @@ struct AutosaveRestoreOutcome {
 class ROCKS_EDITORBACKEND_API AutosaveService final {
 public:
     AutosaveService(Allocator& allocator, EditorPackageSet& set, platform::FileSystem& files,
-                    const ProjectLayout& layout, const AutosaveSettings& settings = {}) noexcept;
+                    const ProjectLayout& layout,
+                    const LoadingSavingSettings& settings = {}) noexcept;
     AutosaveService(const AutosaveService&) = delete;
     AutosaveService& operator=(const AutosaveService&) = delete;
 
@@ -113,11 +114,11 @@ public:
     }
 
     // 설정을 바꾼다(주기는 다음 마감부터).
-    void SetSettings(const AutosaveSettings& settings) noexcept {
+    void SetSettings(const LoadingSavingSettings& settings) noexcept {
         settings_ = settings;
     }
 
-    const AutosaveSettings& Settings() const noexcept {
+    const LoadingSavingSettings& Settings() const noexcept {
         return settings_;
     }
 
@@ -251,7 +252,7 @@ private:
     EditorPackageSet& set_;
     platform::FileSystem& files_;
     const ProjectLayout& layout_;
-    AutosaveSettings settings_;
+    LoadingSavingSettings settings_;
     Array<AutosaveParticipant*> participants_;
     Array<AutosaveEntry> entries_;
     // 쓰지 않는 까닭(읽기 전용·미해결 import·참여자 없는 레벨·복구 결정 대기)을 Info로 남긴

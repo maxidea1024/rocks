@@ -405,6 +405,9 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
         ObjectRegistry registry(allocator_, types_,
                                 ContextId{PrefabExpandContextHigh, sequence + 1}, options);
         const ObjectAccessContext access = registry.OwnerAccess();
+        // 호출자가 다른 Registry의 접근 scope 안(예: 레벨 쿠킹 재인코드의 임시 Registry)에서 불러도
+        // 임시 Registry 객체 접근은 그 Registry 문맥으로 한다 — 바깥 scope가 남으면 WrongContext다.
+        ObjectAccessScope scope(access);
         Array<RootRef<Object>> held(allocator_);
         expanded = Expand(registry, access, held, encoded);
         // Registry를 닫기 전에 그것을 가리키는 것을 모두 놓는다(쥔 root·적용 문맥·Stage).
@@ -486,6 +489,7 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
     }
 
     parts.layeredBase = input_.layeredBase;
+    parts.leases = Move(input_.leases);
 
     return FinishPrefabArchetype(allocator_, types_, Move(parts), table.View(), failure_);
 }
@@ -1834,10 +1838,12 @@ Result<void> ResolvePrefabResolveInput(Allocator& allocator, TypeRegistry& types
     return Result<void>::Success();
 }
 
-Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArchetype(
-    Allocator& allocator, TypeRegistry& types, NamePool* names,
-    const SharedPtr<const PrefabArchetype>& base, const PrefabOverrideSet& set,
-    Span<const SharedPtr<const PrefabArchetype>> nested, AssetDiagnostic* failure) noexcept {
+Result<SharedPtr<const PrefabArchetype>>
+MakePrefabLayeredArchetype(Allocator& allocator, TypeRegistry& types, NamePool* names,
+                           const SharedPtr<const PrefabArchetype>& base,
+                           const PrefabOverrideSet& set,
+                           Span<const SharedPtr<const PrefabArchetype>> nested,
+                           Array<AssetLease>* leases, AssetDiagnostic* failure) noexcept {
     using Archetype = SharedPtr<const PrefabArchetype>;
     using Out = Result<Archetype>;
     if (failure != nullptr) {
@@ -1855,9 +1861,10 @@ Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArchetype(
         return contract("the base archetype or the name pool is missing");
     }
 
-    if (base->Configuration() != ClassDefaultsConfiguration::Editor ||
-        !base->LayeredNested().IsEmpty()) {
-        return contract("the base is not a plain editor archetype");
+    // 기준·층은 같은 구성의 평범한 원형이다(Cooked도 받는다 — 16.37.3절 B9 2).
+    const ClassDefaultsConfiguration configuration = base->Configuration();
+    if (!base->LayeredNested().IsEmpty()) {
+        return contract("the base is a layered archetype");
     }
 
     // 집합 검증(ValidatePrefabOverrideSet) 전에도 부르므로 추가 노드 주소 색인 범위를 먼저 본다.
@@ -1889,11 +1896,10 @@ Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArchetype(
         }
 
         const Archetype& layer = nested[layerCount];
-        if (layer.Get() == nullptr ||
-            layer->Configuration() != ClassDefaultsConfiguration::Editor ||
+        if (layer.Get() == nullptr || layer->Configuration() != configuration ||
             !layer->LayeredNested().IsEmpty() || !(layer->Asset() == node.prefab.asset)) {
-            return contract(
-                "a nested archetype is missing, layered, not editor, or another prefab");
+            return contract("a nested archetype is missing, layered, of another configuration, "
+                            "or another prefab");
         }
 
         // 층 경로는 [G] + G 안 경로다(걷기 깊이 검사와 같은 한도 — 캐시 원형 항목은 걷지 않는다).
@@ -1924,6 +1930,12 @@ Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArchetype(
 
     if (layerCount == 0 || layerCount != nested.Size()) {
         return contract("the nested archetypes do not match the nested instance added nodes");
+    }
+
+    // lease는 원형이 쥔다(뿌리 입력을 거쳐 펼치기가 원형으로 옮긴다 — 호출자 배열은 빈다).
+    if (leases != nullptr) {
+        root.leases = Move(*leases);
+        leases->Clear();
     }
 
     // 항목: 가상 뿌리(색인 열쇠만 — 기준과 겹치지 않는 파생 id), 기준, 층 원형(같은 AssetId는
@@ -1981,8 +1993,8 @@ Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArchetype(
     }
 
     PrefabResolveOutput resolved(allocator);
-    if (auto made = ResolvePrefabResolveInput(allocator, types, ClassDefaultsConfiguration::Editor,
-                                              Move(input), resolved, failure);
+    if (auto made = ResolvePrefabResolveInput(allocator, types, configuration, Move(input),
+                                              resolved, failure);
         !made) {
         // 가상 뿌리 id는 어느 패키지에도 없다 — 진단을 기준 에셋으로 돌린다(15.29.16 R3).
         if (failure != nullptr && failure->asset == virtualRoot) {
@@ -1994,6 +2006,147 @@ Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArchetype(
             "Prefab {Prefab} layered archetype with {Count} added nested prefabs could not "
             "be made ({Code})",
             baseAsset.value, layerCount,
+            AssetDiagnosticName(failure != nullptr ? failure->code : AssetDiagnosticCode::None));
+        return Out::Failure(made.Error());
+    }
+
+    return Out::Success(Move(resolved.root));
+}
+
+Result<SharedPtr<const PrefabArchetype>>
+ExpandPrefabOverrideSet(Allocator& allocator, TypeRegistry& types, NamePool* names,
+                        const SharedPtr<const PrefabArchetype>& base, const PrefabOverrideSet& set,
+                        Span<const SharedPtr<const PrefabArchetype>> nested,
+                        AssetDiagnostic* failure) noexcept {
+    using Archetype = SharedPtr<const PrefabArchetype>;
+    using Out = Result<Archetype>;
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    const AssetId baseAsset = base.Get() != nullptr ? base->Asset() : AssetId{};
+    if (base.Get() == nullptr || names == nullptr || !base->LayeredNested().IsEmpty()) {
+        Log::Error(LogPrefabExpand,
+                   "Prefab {Prefab} override set expansion input is malformed: the base archetype "
+                   "or the name pool is missing, or the base is layered",
+                   baseAsset.value);
+        return ExpandFail<Archetype>(failure, ErrorCode::InvalidArgument, baseAsset);
+    }
+
+    // NestedInstance 추가 노드마다 nested[i]가 그 prefab의 같은 구성 평범한 원형이다(16.37.3절 B9
+    // 5 — variant 게임 펼침처럼 G를 캐시 원형 항목으로 넣는다).
+    auto contract = [&](const char* what) noexcept {
+        Log::Error(LogPrefabExpand,
+                   "Prefab {Prefab} override set expansion input is malformed: {What}",
+                   baseAsset.value, StringView(what));
+        return ExpandFail<Archetype>(failure, ErrorCode::InvalidArgument, baseAsset);
+    };
+    usize layerCount = 0;
+    for (const PrefabAddedNode& node : set.added) {
+        if (node.kind != PrefabAddedNodeKind::NestedInstance) {
+            continue;
+        }
+
+        if (layerCount >= nested.Size()) {
+            return contract("there are more nested instance added nodes than nested archetypes");
+        }
+
+        const Archetype& layer = nested[layerCount++];
+        if (layer.Get() == nullptr || layer->Configuration() != base->Configuration() ||
+            !layer->LayeredNested().IsEmpty() || !(layer->Asset() == node.prefab.asset)) {
+            return contract("a nested archetype is missing, layered, of another configuration, "
+                            "or another prefab");
+        }
+    }
+
+    if (layerCount != nested.Size()) {
+        return contract("the nested archetypes do not match the nested instance added nodes");
+    }
+
+    // 뿌리 입력: 기준 표지(asset·키)를 지니고 set 전부를 담는 가상 variant다.
+    auto rootInput = UniquePtr<PrefabArchetypeInput>::TryMake(allocator, allocator);
+    if (!rootInput) {
+        return ExpandFail<Archetype>(failure, ErrorCode::OutOfMemory, baseAsset);
+    }
+
+    PrefabArchetypeInput& root = *rootInput.Value();
+    root.asset = baseAsset;
+    root.resolvedRevision = base->ResolvedRevision();
+    root.base = baseAsset;
+    if (auto copied = CopyPrefabOverrideSet(set, root.overrides); !copied) {
+        return ExpandFail<Archetype>(failure, copied.Error(), baseAsset);
+    }
+
+    // 항목: 가상 뿌리(색인 열쇠만 — 기준과 겹치지 않는 파생 id)와 캐시 원형 기준이다.
+    PrefabResolveInput input(allocator);
+    input.names = names;
+    const GuidByteArray bytes = GuidBytes(baseAsset.value);
+    const Span<const uint8> parts[] = {bytes.View()};
+    input.root =
+        AssetId{DeriveGuid(PrefabExpandSetDomain, Span<const Span<const uint8>>(parts, 1))};
+    input.rootKey = base->ResolvedRevision();
+    const AssetId virtualRoot = input.root;
+    {
+        PrefabResolveEntry entry;
+        entry.asset = input.root;
+        entry.key = input.rootKey;
+        entry.input = Move(rootInput.Value());
+        if (!input.entries.TryPushBack(Move(entry))) {
+            return ExpandFail<Archetype>(failure, ErrorCode::OutOfMemory, baseAsset);
+        }
+    }
+
+    // 캐시 원형 항목(기준·G — 같은 AssetId는 하나, 같은 원형이어야 한다).
+    auto addCached = [&](const Archetype& archetype) noexcept -> Result<void> {
+        for (const PrefabResolveEntry& entry : input.entries) {
+            if (entry.asset == archetype->Asset()) {
+                if (!(entry.key == archetype->ResolvedRevision())) {
+                    Log::Error(LogPrefabExpand,
+                               "Prefab {Prefab} override set expansion input is malformed: two "
+                               "archetypes of prefab {Other} differ",
+                               baseAsset.value, archetype->Asset().value);
+                    return ExpandFail<void>(failure, ErrorCode::InvalidArgument, baseAsset);
+                }
+
+                return Result<void>::Success();
+            }
+        }
+
+        PrefabResolveEntry entry;
+        entry.asset = archetype->Asset();
+        entry.key = archetype->ResolvedRevision();
+        entry.archetype = archetype;
+        if (!input.entries.TryPushBack(Move(entry))) {
+            return ExpandFail<void>(failure, ErrorCode::OutOfMemory, baseAsset);
+        }
+
+        return Result<void>::Success();
+    };
+    if (auto added = addCached(base); !added) {
+        return Out::Failure(added.Error());
+    }
+
+    for (const Archetype& layer : nested) {
+        if (auto added = addCached(layer); !added) {
+            return Out::Failure(added.Error());
+        }
+    }
+
+    PrefabResolveOutput resolved(allocator);
+    if (auto made = ResolvePrefabResolveInput(allocator, types, base->Configuration(), Move(input),
+                                              resolved, failure);
+        !made) {
+        // 가상 뿌리 id는 어느 패키지에도 없다 — 진단을 기준 에셋으로 돌린다.
+        if (failure != nullptr && failure->asset == virtualRoot) {
+            failure->asset = baseAsset;
+        }
+
+        Log::Error(
+            LogPrefabExpand,
+            "Prefab {Prefab} could not be expanded with an override set of {Count} entries: "
+            "{Error} ({Code})",
+            baseAsset.value, set.values.Size() + set.keys.Size() + set.added.Size(),
+            ErrorCodeName(made.Error()),
             AssetDiagnosticName(failure != nullptr ? failure->code : AssetDiagnosticCode::None));
         return Out::Failure(made.Error());
     }

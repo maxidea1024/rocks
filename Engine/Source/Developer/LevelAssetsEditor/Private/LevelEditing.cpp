@@ -48,6 +48,9 @@ struct LevelSaveFields {
     Span<const ObjectHandle> editorOnly;
     Span<const SoftObjectRef<>> soft;
     Span<const LevelEntityLevel> entities;
+    // 배치 원소가 더하는 노드 타입이다(TypeId 순 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절
+    // B5).
+    Span<const TypeId> placementTypes;
     // 옛 참조 원소를 받을 자리다(사본 모드의 Restore — null이면 쓰기 안에서만 둔다).
     Array<ObjectHandle>* previousHard = nullptr;
     Array<ObjectHandle>* previousEditorOnly = nullptr;
@@ -81,6 +84,13 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
         !soft.TryReserve(fields.soft.Size()) || !entities.TryReserve(fields.entities.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    Array<Guid> placementTypes(level.placementTypes.GetAllocator());
+    if (!placementTypes.TryAppend(fields.placementTypes)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+#endif
 
     for (const SoftObjectRef<>& value : fields.soft) {
         SoftObjectRef<> copy(soft.GetAllocator());
@@ -131,6 +141,9 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
     level.bodySubobjects = Move(subobjects);
     level.softReferences = Move(soft);
     level.entityLevels = Move(entities);
+#if ROCKS_WITH_EDITOR_DATA
+    level.placementTypes = Move(placementTypes);
+#endif
     level.objectCount = fields.encoded->description.objectCount;
     level.actorCount = fields.encoded->actorCount;
     if (fields.navigationExported) {
@@ -148,7 +161,8 @@ class LevelOpenHooks final : public FieldCodecHooks {};
 // 저장·사본 저장이 함께 쓰는 준비 결과다(안전 지점·검증·본문·의존 표·entityLevels — 1–5단계).
 struct PreparedLevelSave {
     explicit PreparedLevelSave(Allocator& allocator) noexcept
-        : encoded(allocator), dependencies(allocator), entities(allocator) {
+        : encoded(allocator), dependencies(allocator), entities(allocator),
+          placementTypes(allocator) {
     }
 
     // body로 LevelAsset 저장 필드 입력을 만든다.
@@ -160,12 +174,14 @@ struct PreparedLevelSave {
         fields.editorOnly = dependencies.editorOnly.View();
         fields.soft = dependencies.soft.View();
         fields.entities = entities.View();
+        fields.placementTypes = placementTypes.View();
         return fields;
     }
 
     LevelBodyEncodeResult encoded;
     WorldBodyDependencies dependencies;
     Array<LevelEntityLevel> entities;
+    Array<TypeId> placementTypes;
     LevelSaveResult result;
 };
 
@@ -175,7 +191,8 @@ class LevelCopyFields final : public EditorCopyFields {
 public:
     LevelCopyFields(Allocator& allocator, const LevelSaveFields& fields) noexcept
         : fields_(fields), types_(allocator), subobjects_(allocator), soft_(allocator),
-          entities_(allocator), hard_(allocator), editorOnly_(allocator) {
+          entities_(allocator), placementTypes_(allocator), hard_(allocator),
+          editorOnly_(allocator) {
         fields_.previousHard = &hard_;
         fields_.previousEditorOnly = &editorOnly_;
     }
@@ -225,6 +242,14 @@ public:
                 (void)entities.TryPushBack(Move(copy));
             }
 
+#if ROCKS_WITH_EDITOR_DATA
+            Array<Guid> placementTypes(level.placementTypes.GetAllocator());
+            if (!placementTypes.TryAppend(level.placementTypes.View())) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            placementTypes_ = Move(placementTypes);
+#endif
             types_ = Move(types);
             subobjects_ = Move(subobjects);
             soft_ = Move(soft);
@@ -270,6 +295,9 @@ public:
         level.bodySubobjects = Move(subobjects_);
         level.softReferences = Move(soft_);
         level.entityLevels = Move(entities_);
+#if ROCKS_WITH_EDITOR_DATA
+        level.placementTypes = Move(placementTypes_);
+#endif
         level.objectCount = objectCount_;
         level.actorCount = actorCount_;
         level.navigationData = navigation_;
@@ -289,6 +317,7 @@ private:
     Array<WorldBodySubobject> subobjects_;
     Array<SoftObjectRef<>> soft_;
     Array<LevelEntityLevel> entities_;
+    Array<Guid> placementTypes_;
     Array<ObjectHandle> hard_;
     Array<ObjectHandle> editorOnly_;
     BulkDataRef body_{};
@@ -498,9 +527,16 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
 
     // 배치 원소 payload 안 Soft 값(인코딩이 보지 못한다)을 plain 쓰임으로 합친다(Docs/Design/
     // Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N4).
+    // 배치 원소가 더하는 노드 타입도 모은다(레벨 쿠킹 키 — 29-Pf8Cook.ko.md 16.37.3절 B5).
     {
         Array<SoftObjectRef<>> placementValues(allocator);
         auto collected = world.With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
+            if (auto types = CollectLevelPlacementTypes(allocator, set.Hooks(), owner.Placements(),
+                                                        out.placementTypes);
+                !types) {
+                return types;
+            }
+
             return CollectLevelPlacementSoftValues(allocator, set.Hooks(), owner.Placements(),
                                                    placementValues);
         });

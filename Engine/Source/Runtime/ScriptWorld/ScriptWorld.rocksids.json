@@ -24,6 +24,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ScriptInputSystem",
+      "id": "722c3cb1b988401aa68a107e65284644",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ScriptWorldContext",
       "id": "6cae19ba54e14d3f99e3b082ed5e3389",
       "aliases": [],

@@ -277,7 +277,7 @@ internal static partial class ModuleMetaTests
         });
     }
 
-    // 편집 메타가 없는 필드의 descriptor editor 객체다(descriptor 19 — 필드마다 있다). 손으로 만든 필드 항목에 붙인다.
+    // 편집 메타가 없는 필드의 descriptor editor 객체다(descriptor 20 — 필드마다 있다). 손으로 만든 필드 항목에 붙인다.
     private static System.Text.Json.Nodes.JsonNode DefaultFieldEditor() => System.Text.Json.Nodes.JsonNode.Parse(
-        """{"exposure":"","scope":"","help":"","flags":[],"min":"","max":"","sliderMin":"","sliderMax":"","step":"","sliderExponent":"","units":"","elementTitle":"","displayAfter":"","allowedTypes":[],"excludedTypes":[],"mustImplement":"","options":"","enableIf":"","showIf":""}""")!;
+        """{"exposure":"","scope":"","help":"","flags":[],"min":"","max":"","sliderMin":"","sliderMax":"","step":"","sliderExponent":"","units":"","elementTitle":"","displayAfter":"","allowedTypes":[],"excludedTypes":[],"mustImplement":"","options":"","enableIf":"","showIf":"","allowedValues":[],"excludedValues":[]}""")!;
 }

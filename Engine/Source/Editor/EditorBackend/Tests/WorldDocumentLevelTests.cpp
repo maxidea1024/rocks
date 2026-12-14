@@ -36,7 +36,7 @@ using namespace rocks::asset_database_test;
 using namespace rocks::editor_set_test;
 using editor::AutosaveEntry;
 using editor::AutosaveService;
-using editor::AutosaveSettings;
+using editor::LoadingSavingSettings;
 using editor::AutosaveTickState;
 using editor::SpawnActorRecorded;
 using editor::TransactionScope;
@@ -208,7 +208,7 @@ TEST(WorldDocument_AutosavesLevelCopies) {
     REQUIRE(document.Start());
     REQUIRE(document.SaveLevel(FixedId(MainLevelId), scene.lock));
 
-    AutosaveSettings settings;
+    LoadingSavingSettings settings;
     settings.intervalMinutes = TestIntervalMinutes;
     auto made =
         UniquePtr<AutosaveService>::TryMake(scene.allocator, scene.allocator, *scene.set,

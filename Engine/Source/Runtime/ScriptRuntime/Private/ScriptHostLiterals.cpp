@@ -35,7 +35,7 @@ const char* LiteralStage(StringView kind, TypeId target) noexcept {
     }
 
     if (target != TypeId{}) {
-        return "hard asset references come with EI4c; use a Soft<T> here";
+        return "hard asset references are registered by the ScriptAssets bridge";
     }
 
     if (kind == "Text") {
@@ -313,9 +313,22 @@ Result<sparks::VmHostBinding> ScriptHost::BindLiteral(const sparks::VmBindReques
         }
     }
 
+    // 하드 에셋 리터럴은 대상 TypeId로 공급자를 찾는다(25장 29.32절 c4-D1 — 이름은 대상 타입
+    // 표기라 종류마다 다르다).
+    const TypeId target{request.id.high, request.id.low};
+    if (bind == nullptr && target != TypeId{} && kind != "Soft") {
+        for (const LiteralProviderEntry& entry : literalProviders_) {
+            if (entry.kind.View() == ScriptHardAssetLiteralKind) {
+                bind = entry.bind;
+                binding.make = entry.make;
+                binding.provider = entry.context;
+            }
+        }
+    }
+
     if (bind == nullptr) {
         reason.AppendFormat("'{}': no literal provider for '{}' ({})", request.name, kind,
-                            LiteralStage(kind, TypeId{request.id.high, request.id.low}));
+                            LiteralStage(kind, target));
         return Out::Failure(ErrorCode::Unsupported);
     }
 
@@ -323,7 +336,7 @@ Result<sparks::VmHostBinding> ScriptHost::BindLiteral(const sparks::VmBindReques
     literal.type = request.name;
     literal.text = request.literal;
     literal.namedArguments = request.namedArguments;
-    literal.target = TypeId{request.id.high, request.id.low};
+    literal.target = target;
     StringBuilder<ProviderReasonBytes> why(*allocator_);
     auto bound = bind(binding.provider, literal, why);
     if (!bound) {

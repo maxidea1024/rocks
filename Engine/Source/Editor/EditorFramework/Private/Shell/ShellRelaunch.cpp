@@ -2,6 +2,8 @@
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
+#include <EditorShellApi/EditorShell.h>
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Platform/Process.h>
@@ -76,7 +78,9 @@ Result<void> BuildProjectSwitchArguments(Span<const StringView> original, String
     }
 
     for (const StringView argument : original) {
-        if (argument.StartsWith(RelaunchOptionPrefix)) {
+        // 시작 레벨은 지금 프로젝트의 경로다 — 다른 프로젝트에 넘기지 않는다(38장 세부 8).
+        if (argument.StartsWith(RelaunchOptionPrefix) &&
+            !argument.StartsWith(StartupLevelArgument)) {
             (void)out.TryPushBack(argument);
         }
     }

@@ -14,7 +14,7 @@ UE 노드 소스는 decorator 17개(약 2400줄), task 14개(약 2300줄), servi
 |---|---|---|
 | AI4a | 값 또는 key(8.2절), blackboard 기반 노드(8.3절), decorator `Blackboard`·`CompareBlackboardEntries`·`ConditionalLoop`·`Cooldown`·`ForceSuccess`·`IsBlackboardEntryOfClass`·`Loop`·`LoopUntil`·`TimeLimit`(8.4절), task `FinishWithResult`·`Wait`·`WaitBlackboardTime`·`SetKeyValue*`(8.5절) | blackboard·실행기만 |
 | AI4b | 이동·공간 노드: decorator `ConeCheck`·`KeepInCone`·`DoesPathExist`·`IsAtLocation`·`ReachedMoveGoal`, task `MoveTo`·`MoveDirectlyToward`·`RotateToFaceBlackboardEntry`·`GameplayTaskBase`, service `DefaultFocus`·`BtServiceBlackboardBase`. behavior tree가 gameplay task owner가 되는 몫(7.1절에서 넘긴 것 — `BehaviorTreeComponent`가 owner, task id로 노드에 보낸다), AI 설정(UE `[/Script/AIModule.AISystem]` — `AiMoveDefaults` 값을 설정에서 읽는다). AI4b1·AI4b2로 나눈다(8.9절) | 내비게이션·경로 추종·AI task(7장) |
-| AI4c | 태그·매체 노드: decorator `TagCooldown`·`SetTagCooldown`·`CheckGameplayTagsOnActor`, task `SetTagCooldown`·`MakeNoise`·`PlayAnimation`·`PlaySound` | 태그 cooldown 저장소(UE `UBehaviorTreeComponent::CooldownTagsMap`), 소리·애니메이션 연결. 세부와 선행(AI5 소음 보고 등)은 AI4c 설계 때 정한다 |
+| AI4c | 태그·매체 노드: decorator `TagCooldown`·`SetTagCooldown`·`CheckGameplayTagsOnActor`, task `SetTagCooldown`·`MakeNoise`·`PlayAnimation`·`PlaySound` | 태그 cooldown 저장소(UE `UBehaviorTreeComponent::CooldownTagsMap`), 태그 소유 interface, 소음 보고(World), 소리·애니메이션 연결. AI4c1·AI4c2로 나눈다(8.18절) |
 
 ### 8.2 값 또는 key
 
@@ -262,9 +262,9 @@ AI4b2:
 
 | 시험 | 내용 |
 |---|---|
-| `BtDecoratorConeCheck_KeepInCone` | cone 안·밖·방향 None(회전), Tick 결과 변화 재평가, KeepInCone Self 중단·반전, 설명 |
-| `BtDecoratorDoesPathExist` | 세 질의 방식 있음·없음, filter, blackboard·controller 없음 거짓 |
-| `BtDecoratorIsAtLocation_ReachedMoveGoal` | 경로 기반·기하(3D·2D·Z) 판정, 무효 위치, 이동 끝 뒤 ReachedMoveGoal |
+| `BtDecoratorConeCheck_KeepInCone` | cone 안·밖(방향 None은 origin 회전), Tick 결과 변화 재평가(Both 중단), KeepInCone이 cone을 벗어나면 Self 중단으로 가지를 떠남(selector가 다음 자식으로), 설명 |
+| `BtDecoratorDoesPathExist` | 세 질의 방식 있음·없음(raycast는 navmesh 밖 XY), 모든 다각형을 빼는 filter, controller 없음 거짓, 설명 |
+| `BtDecoratorIsAtLocation_ReachedMoveGoal` | 경로 기반 판정(있음·먼 곳·무효 위치), 기하 2D·3D·Z, 이동 전 ReachedMoveGoal 거짓·이동이 닿은 뒤 참, 설명 |
 | `BtTaskRotateToFace` | 이미 바라봄 Succeeded, Actor·위치·회전 대상 회전 뒤 Succeeded, focus 정리(남이 바꾼 focus는 둠), 중단 정리, 대상 없음 Failed |
 | `BtServiceDefaultFocus` | 활성 때 focus·key 바뀜 반영·비활성 정리, 무효 위치 |
 
@@ -282,3 +282,125 @@ AI4b2:
 - **설정.** `AiSettings::Find(World)`로 읽고(8.11절), Ai 모듈 수명 객체 `AiModuleImplementation::RegisterSettings`가 등록한다. `AiMoveDefaults`에 `AllowStrafing`과 관찰 허용 오차 비율 `ObservedValueToleranceScale`(0.95)을 더했다.
 - **`AiTaskMoveTo`.** `WasMoveSuccessful()`·`ConditionalPerformMove()`(public, 바로 `PerformMove`)를 더했다. `GameplayTask::MarkOwnerFinished()`를 더했다.
 - **시험.** `Ai/Tests/BtMoveNodeTests.cpp` 5개(8.15절 AI4b1 표 — routing과 GameplayTaskBase는 한 시험), fixture `AiTestFixtures/TestGameplayTask`·`TestGameplayTaskRuntime`·`TestAiTask`. 설정 층에서 값을 읽는 길은 Navigation처럼 설정 문맥 fixture가 필요해 시험하지 않았다(`Find`는 등록 값을 그대로 돌려준다).
+
+### 8.17 AI4b2 구현 세부
+
+구현에서 정한 것이다(개정 21).
+
+- **기본 key SelfActor.** UE 생성자는 `KeepInCone::ConeOrigin`·`DoesPathExist::BlackboardKeyA`의 key 이름을 `SelfActor`로 둔다. Rocks 에셋 생성자는 Name pool이 없어 None으로 두고, 만들 때 이름이 None이면 `SelfActor`로 푼다(두 선택자는 None 허용이 아니라 None이 다른 뜻을 갖지 않는다). 설명도 `SelfActor`다.
+- **공용 도우미.** 설명 글자 도우미를 Private `BehaviorTree/BtNodeText.h`(`bt_text::AppendDecoratorDescription`·`AppendDecoratorTexts`·`AppendSelectorName`)로 옮겨 AI4a decorator와 같이 쓴다. 공간 계산은 `BehaviorTree/BtSpatialRules.h`(`bt_spatial::CosineAngle2D`·`HalfAngleDot`·`ActorForward`·`LiveActorLocation`)다. focus memory는 `BehaviorTree/BtFocusMemory.h`다.
+- **KeepInCone 중단.** cone을 벗어나면 `RequestBranchEvaluation`이고 Self 중단은 Failed로 이어져 부모가 다음 자식으로 간다(UE `RequestExecution(decorator)`). 조건이 늘 참이라도 같은 가지로 다시 들어가지 않는다.
+- **IsAtLocation 관찰.** UE는 `UBTDecorator_BlackboardBase`라 key 관찰자를 걸지만 중단 모드가 None뿐이라 효과가 없다. Rocks 실행 노드는 관찰하지 않는다.
+- **DoesPathExist.** agent 속성은 controller 경로 추종의 `AgentProperties()`, filter는 `overrideFilter`면 노드 사본, 아니면 controller 기본(controller를 빌린 동안 질의). Rocks raycast는 2D라 높이만 다른 navmesh 밖 끝점은 막지 않는다(8.14절 6 — UE `bIsRayEndInCorridor` 자리).
+- **RotateToFace.** 방향 벡터가 거의 0(성분 1e-4 이하)이면 이미 바라본 것이다(UE `CalculateAngleDifferenceDot`). focus를 두지 못하면 Warning(`... could not set the AI focus: {Error}`) 뒤 Failed다. 회전 대상의 focal point는 Pawn 위치 + 방향 × 10000(`BtRotateFocalDistance`)이다.
+- **DefaultFocus.** key가 Object·Vector로 풀리지 않으면 focus도 관찰자도 두지 않는다(설명 `invalid`). focus를 두지 못하면 Warning이다. 관찰자 등록 실패는 Error다.
+- **시험.** `Ai/Tests/BtSpatialNodeTests.cpp` 5개(8.15절 AI4b2 표). 이동 시험 고정물은 `Ai/Tests/BtMoveTestSupport.h`(namespace `rocks::test::ai_bt_run::bt_move_test`)로 옮겨 `BtMoveNodeTests.cpp`와 같이 쓴다.
+
+### 8.18 AI4c 나눔
+
+UE 원본: `AI/Private/BehaviorTree/Decorators/BTDecorator_TagCooldown.cpp`·`BTDecorator_SetTagCooldown.cpp`·`BTDecorator_CheckGameplayTagsOnActor.cpp`, `AI/Private/BehaviorTree/Tasks/BTTask_SetTagCooldown.cpp`·`BTTask_MakeNoise.cpp`·`BTTask_PlayAnimation.cpp`·`BTTask_PlaySound.cpp`, `AI/Private/BehaviorTree/BehaviorTreeComponent.cpp`(`GetTagCooldownEndTime`·`AddCooldownTagDuration`·`CooldownTagsMap`), `GT/Classes/GameplayTagAssetInterface.h`, `GT/Private/GameplayTagContainer.cpp`(`ToMatchingText`), `E/Private/Actor.cpp`(`MakeNoise`·`SetMakeNoiseDelegate`), `AI/Private/Perception/AISense_Hearing.cpp`(`RegisterMakeNoiseDelegate`), `E/Private/GameplayStatics.cpp`(`SpawnSoundAttached`).
+
+AI4c는 둘로 나눈다(AID43).
+
+| 단계 | 내용 | 절 |
+|---|---|---|
+| AI4c1 | 태그 cooldown 저장소, 태그 소유 interface `ITagOwner`(Tags 모듈), decorator `TagCooldown`·`SetTagCooldown`·`CheckGameplayTagsOnActor`, task `SetTagCooldown`(8.19절), 소음 보고(World)와 task `MakeNoise`(8.20절) | 8.19–8.20 |
+| AI4c2 | task `PlayAnimation`·`PlaySound`, EngineAudio `SpawnSoundAttached`·`AudioComponent::autoDestroy`(8.21절) | 8.21 |
+
+- **쓰는 기반**: AI4c1은 Tags 모듈(사전·`TagIdSet`)과 World뿐이다. AI4c2는 `SkeletalMeshComponent` 단일 클립 재생(엔진 런타임 38.10절)과 EngineAudio(`AudioComponent`·`AudioWorldSubsystem`)다.
+- **선행 정리**: UE `MakeNoise`는 AI hearing 감각이 건 delegate로 perception에 간다. 소음을 내는 쪽(World `Actor::MakeNoise`)은 AI4c1이 두고, 듣는 쪽(perception hearing이 소음 처리기를 건다)은 AI5다. AI4c1 시험은 시험 처리기로 본다. 그래서 AI5는 AI4c의 선행이 아니다.
+- **들이지 않는 것**: 편집기 아이콘 이름, `GetErrorMessage`(blackboard 없음 문구 — Strata BT 편집기), `PostEditChangeProperty`의 설명 캐시(Rocks는 만들 때 설명을 만든다), 레거시 `PawnNoiseEmitterComponent`(컴포넌트 카탈로그 02장이 뺐다 — UE 기본 delegate 자리).
+
+### 8.19 태그 cooldown·태그 노드(AI4c1)
+
+**태그 cooldown 저장소**(UE `UBehaviorTreeComponent::CooldownTagsMap`, AID44): `BehaviorTreeComponent`의 `ROCKS_NATIVE() Array<BtTagCooldownEntry> tagCooldowns_`(`{Guid tag, double endTime}`, component allocator — 항목이 적어 선형 탐색).
+
+- `double TagCooldownEndTime(const tags::Tag& tag) const`(UE `GetTagCooldownEndTime`): 끝 시각(World 게임 시간 `Clock().GameTimeSeconds()`), 없으면 0(UE).
+- `Result<void> AddCooldownTagDuration(const tags::Tag& tag, float duration, bool addToExisting)`(UE): 빈 태그는 아무것도 하지 않고 성공(UE `IsValid`). addToExisting이고 항목이 있으면 끝 시각 += duration, 아니면 끝 시각 = 지금 + duration(UE — 덮어쓰기). 오류: duration 비유한 `InvalidArgument`, 할당 `OutOfMemory`(값 그대로).
+- 수명은 component다. `StopTree`·`Cleanup`·트리 다시 시작이 비우지 않는다(UE와 같다 — 다른 트리·다시 시작한 트리가 같은 cooldown을 본다).
+- 일치는 정확한 태그다(부모 태그로 묶지 않는다 — UE map 열쇠). 저장 열쇠는 안정 id(`Guid`)라 사전 없이 쓴다.
+
+**`ITagOwner`**(Tags `Tags/ITagOwner.h`, `ROCKS_INTERFACE(NativeOnly)` — UE `IGameplayTagAssetInterface`, AID45). 태그를 가진 World 객체(Actor·Component)가 구현하고, 쓰는 쪽은 `ObjectHandle`을 빌려 `ObjectCast`로 찾는다.
+
+| 함수 | 뜻 |
+|---|---|
+| `const TagIdSet* OwnedTags() const` | 가진 태그다(UE `GetOwnedGameplayTags`). null은 태그 없음. 집합은 객체가 쥔다(복사하지 않는다 — 다음 변경 전까지 유효) |
+| `bool HasMatchingTag(TagId)` | 기본: 집합이 있고 `Has`(부모 포함 — UE `HasMatchingGameplayTag`) |
+| `bool HasAllMatchingTags(Span<const TagId>)` | 기본: 모든 원소가 `HasMatchingTag`(빈 목록 참 — UE `HasAll`) |
+| `bool HasAnyMatchingTags(Span<const TagId>)` | 기본: 한 원소라도 `HasMatchingTag`(빈 목록 거짓 — UE `HasAny`) |
+
+세 판정은 virtual이다(UE처럼 집합 없이 계산하는 구현이 덮는다). 판정 목록은 `Span<const TagId>`다(쓰는 쪽이 저장 값을 번호로 풀 때 `TagIdSet`을 만들지 않게 — 할당 없음). Tags는 `TagMatchType`(ROCKS_ENUM `{Any, All}` — UE `EGameplayContainerMatchType`, 값 순서 그대로)도 둔다.
+
+**노드**:
+
+| Rocks | 속성 | 동작 |
+|---|---|---|
+| `BtDecoratorTagCooldown` | `cooldownTag`(`tags::Tag`), `cooldownDuration`(Float 5), `addToExistingDuration`(Bool false), `activatesCooldown`(Bool true), 중단 모드 None·LowerPriority(Self 허용 없음 — UE `bAllowAbortChildNodes` 거짓) | 조건: 끝 시각이 0이거나 지금 ≥ 끝 시각. 비활성 알림: `requestedRestart = false`, activatesCooldown이면 `AddCooldownTagDuration(tag, duration, addToExisting)`. 중단 모드가 None이 아니면 Tick해서(UE `PostLoad`의 `bNotifyTick` — Cooldown과 같다) 아직 요청하지 않았고 cooldown이 끝났으면 `requestedRestart = true` 뒤 `RequestBranchEvaluation`. memory `{bool requestedRestart}`. 노드 이름 `Tag Cooldown`. 설명 `{기반} {태그}: lock for {duration} s after execution and return Failed`, 실행 값(끝 시각 > 지금) `{unlock|restart} in {남은 초}s`(중단 모드 None이면 unlock) |
+| `BtDecoratorSetTagCooldown` | `cooldownTag`, `cooldownDuration`(Float 5), `addToExistingDuration`(Bool false), 중단 모드 허용 없음 | 조건은 기반(참). 비활성 알림이 `AddCooldownTagDuration`. 노드 이름 `Set Tag Cooldown`. 설명 `{태그}: set to {duration} s after execution`(UE — 기반 글자 없음) |
+| `BtDecoratorCheckGameplayTagsOnActor` | 선택자 `actorToCheck`(Object Actor, 기본 key `SelfActor` — 8.17절 규칙), `tagsToMatch`(`TagMatchType` Any), `gameplayTags`(`tags::TagSet`), 중단 모드 허용 없음 | 조건: blackboard가 있고, key 객체가 살아 있고 `ITagOwner`이며, World 사전이 있어야 한다(아니면 거짓). 태그를 사전으로 풀어(`FindById`) Any는 `HasAnyMatchingTags`, All은 `HasAllMatchingTags`. 사전에 없는 태그는 Warning `Behavior tree ({Asset}) decorator ({Node}) tag ({id}) is not in the tag dictionary` 뒤 판정 목록에서 뺀다(All은 거짓 — 가질 수 없는 태그). 태그가 `MaxCheckedTags` = 32개를 넘으면 만들기 Warning 뒤 앞 32개만 쓴다. 노드 이름 `Gameplay Tag Condition`. 설명 `{기반}: {Has any tags in set|Does not have any tags in set|Has all tags in set|Does not have all tags in set}: {태그 목록}`(UE `ToMatchingText` — 반전 포함) |
+| `BtTaskSetTagCooldown` | `cooldownTag`, `addToExistingDuration`(Bool false), `cooldownDuration`(Float 5) | 실행: `AddCooldownTagDuration` 뒤 Succeeded. 실패(duration 비유한·할당)는 Warning 뒤 Failed. 노드 이름 `Set Tag Cooldown`. 설명 `{기반} {태그}: {duration} s` |
+
+- **태그 글자**: template은 사전 없이 만들므로 정적 설명의 태그는 안정 id 글자(`Guid` 표기)다. 실행 값 설명은 World 사전으로 태그 이름을 보인다(`TagCooldown`·`CheckGameplayTagsOnActor`의 실행 값 앞에 `tag: {이름}`). 빈 태그는 `None`.
+- **판정 목록**: CheckGameplayTagsOnActor는 실행마다 저장 id를 번호로 푼다(stack 배열 `MaxCheckedTags` — 할당 없음). 같은 template이 사전이 다른 World에서도 쓰이므로 만들 때 풀지 않는다(동적 하위 트리 태그와 같다 — 6.3절).
+
+### 8.20 소음 보고·MakeNoise(AI4c1)
+
+UE `AActor::MakeNoise`는 정적 delegate(`MakeNoiseDelegate`)를 부르고, AI hearing 감각이 그 delegate를 perception 처리로 바꾼다(기본은 레거시 `PawnNoiseEmitterComponent`). Rocks는 World마다 처리기 자리 하나를 둔다(AID46).
+
+- **`ActorNoise`**(World `World/ActorNoise.h`, 값 struct): `noiseMaker`(소리를 낸 Actor), `instigator`(원인 Pawn), `location`(Vec3d), `loudness`(float), `maxRange`(float, 0 = 감각 설정 범위), `tag`(Name, None 가능).
+- **`World::SetNoiseHandler(NoiseHandler handler, void* context)`**(`using NoiseHandler = void (*)(void*, const ActorNoise&)` — 하나, null이면 끈다. UE `SetMakeNoiseDelegate`. `SetExternalPhysicsObserver`와 같은 꼴). AI5 perception의 hearing이 `Initialize`에서 걸고 `Deinitialize`에서 뗀다. `World::ReportNoise(const ActorNoise&)`는 처리기가 있으면 넘긴다(없으면 아무 일도 없다 — 듣는 쪽이 없는 정상 상태).
+- **`Actor::MakeNoise(float loudness, ObjectHandle instigator = {}, Optional<Vec3d> location = {}, float maxRange = 0, Name tag = {})`** → `Result<void>`(UE `AActor::MakeNoise`): instigator가 null이면 `Instigator()`, 그래도 null이면 Warning `Noise from ({Actor}) ignored: no instigator` 뒤 성공(UE는 조용히 버린다). location이 없으면 Actor 위치(UE `NoiseLocation.IsZero()` 자리). 오류: World 장부 밖 `InvalidArgument`, loudness·maxRange가 비유한이거나 음수 `InvalidArgument`. UE의 net client 검사는 네트워크 단계가 더한다(Rocks에 net mode가 아직 없다).
+- **`BtTaskMakeNoise`**(UE `UBTTask_MakeNoise`): `loudness`(Float 1, 편집 범위 0–1 — UE `ClampMin`·`ClampMax`는 세부 창 제한). 실행: controller(`AiOwner()`)의 Pawn이 없으면 Failed. `pawn.MakeNoise(loudness, pawn)` 뒤 Succeeded. 실패(key 값 비유한·음수)는 Warning 뒤 Failed. 노드 이름 `MakeNoise`.
+
+### 8.21 PlayAnimation·PlaySound(AI4c2)
+
+애니메이션·소리 에셋은 World 객체가 아니어서 blackboard Object key(World handle — AID4)로 받을 수 없다. 두 task의 에셋은 상수 soft 참조다(UE `FValueOrBBKey_Object`의 key 갈래가 없다 — AID47).
+
+**`BtTaskPlayAnimation`**(UE `UBTTask_PlayAnimation`): `animationToPlay`(`SoftObjectRef<AnimationAsset>`), `looping`(Bool false), `nonBlocking`(Bool false). 노드 이름 `Play Animation`.
+
+- **mesh**: controller Pawn의 첫 `SkeletalMeshComponent`(UE는 Character면 `GetMesh()`, 아니면 `FindComponentByClass` — Rocks `Character`에는 mesh 칸이 없어 뒤 갈래 하나다).
+- **실행**: 클립·controller·Pawn·mesh가 없으면 Failed. 이전 모드(`AnimationMode()`)를 두고 `PlayAnimation(clip, looping)`(실패는 Warning 뒤 Failed). nonBlocking이면 Succeeded. 아니면 InProgress이고 Tick한다.
+- **길이**(AID48): UE는 시작 때 에셋 `GetPlayLength`로 timer를 건다. Rocks 클립은 비동기로 로드되므로 Tick이 시작부터 지난 시간을 세고, `IsClipLoadPending()`이 끝나면 `LoadedClip()->playLength`를 읽는다. 로드가 실패해 사본이 없거나 mesh가 사라졌으면 Warning 뒤 Failed. 길이가 0 이하면 Info `{Node}> Instant success due to having a valid AnimationToPlay and Character with SkelMesh, but 0-length animation` 뒤 Succeeded(UE). looping이면 길이를 안 뒤에도 끝나지 않는다(UE — timer 없음, 중단까지). 아니면 지난 시간 ≥ 길이일 때 정리 뒤 Succeeded(UE timer 완료).
+- **정리**(UE `CleanUp`): mesh가 살아 있고 이전 모드가 `AnimationBlueprint`면 그 모드로 되돌린다. 길이 끝·중단에서 한다(nonBlocking·0 길이는 하지 않는다 — UE). 중단은 Aborted.
+- memory `{ObjectHandle mesh, double elapsed, float playLength(NaN = 아직 모름), AnimationMode previousMode, bool looping}`.
+- 설명 `{기반}: Anim:'{에셋 경로}' Looping:{값 또는 key} NonBlocking:{값 또는 key}`.
+
+**`BtTaskPlaySound`**(UE `UBTTask_PlaySound`): `soundToPlay`(`SoundSourceRef` — UE `USoundCue`, Rocks는 sound graph·wave 어느 것이든). 노드 이름 `PlaySound`.
+
+- **실행**: 사운드가 비었거나 controller·Pawn·Pawn root component가 없으면 Failed. `AudioWorldSubsystem::SpawnSoundAttached(root, sound)`가 성공하면 Succeeded, 아니면 Failed(World 오디오가 없는 서버·시험은 UE처럼 Failed — `NotReady`는 로그하지 않고, 그 밖의 오류는 Warning). 설명 `{기반}: '{사운드 경로}'`.
+- **`AudioWorldSubsystem::SpawnSoundAttached(ObjectHandle attachTo, const SoundSourceRef& sound) → Result<ObjectHandle>`**(EngineAudio — UE `UGameplayStatics::SpawnSoundAttached`): attachTo의 소유 Actor에 `AudioComponent`를 더하고(`World::AddComponent`) attachTo에 붙인 뒤(상대 변환 항등 — UE 기본 `KeepRelativeOffset`·0 위치) `autoActivate` 거짓·`autoDestroy` 참·사운드를 두고 `Play`한다. `Play` 실패면 더한 component를 파괴하고 그 오류다. 오류: attachTo가 이 World의 살아 있는 SceneComponent가 아니면 `InvalidArgument`, 빈 사운드 `InvalidArgument`, AddComponent·Play 오류.
+- **`AudioComponent::autoDestroy`**(UE `bAutoDestroy`, 기본 거짓): 켜져 있으면 재생이 끝날 때(끝 이벤트 — 다음 프레임 시작의 결과 수거) component를 파괴한다. 엔진 오디오가 없어 빈 handle이면 다음 Tick에 파괴한다. 오디오 문서 3.35.8절에 같은 내용을 더한다(AI4c2).
+
+### 8.22 UE와 다른 점(AI4c)
+
+| # | UE | Rocks | 까닭 |
+|---|---|---|---|
+| 1 | cooldown 열쇠는 `FGameplayTag` | 태그 안정 id(`Guid`, AID44) | 실행 노드와 component는 사전 없이 쓴다. 정확 일치라 번호가 필요 없다 |
+| 2 | `IGameplayTagAssetInterface::GetOwnedGameplayTags`가 container에 복사한다 | `OwnedTags()`가 객체 집합 포인터를 준다(AID45) | `TagIdSet` 복사는 할당이다 |
+| 3 | 정적 설명의 태그는 이름이다 | 안정 id 글자, 이름은 실행 값 설명 | template은 사전 없이 만든다(같은 template을 여러 World가 쓴다) |
+| 4 | `MakeNoise`는 정적 delegate 하나 | World마다 처리기 하나(AID46) | Rocks는 한 프로세스에 Engine·World가 여럿이다 |
+| 5 | `MakeNoise` instigator가 없으면 조용히 버린다 | Warning | 조용한 무동작 금지 |
+| 6 | TagCooldown 실행 값의 남은 시간은 `duration − (지금 − 끝 시각)`이다 | `끝 시각 − 지금` | UE 식은 끝 시각 앞에서 duration보다 큰 값을 보인다(설명만 틀린다) |
+| 7 | PlayAnimation·PlaySound 에셋은 값 또는 key다 | 상수 soft 참조(AID47) | blackboard Object key는 World handle이다(AID4) |
+| 8 | PlayAnimation은 시작 때 길이로 timer를 건다 | Tick이 지난 시간을 세고 로드 뒤 길이와 비교(AID48) | 클립이 비동기 로드다. 끝 시각(시작 + 길이)은 같다 |
+| 9 | PlayAnimation 설명 `Blocking:`이 `bNonBlocking` 값을 보인다 | `NonBlocking:` | 글자만 바로잡는다 |
+| 10 | `SetTagCooldown`·`CheckGameplayTagsOnActor`는 None도 허용하지 않는다(편집기 표지) | None만 허용 | 고를 수 있는 모드가 None뿐인 것은 같다(AID38 고침 규칙이 None을 쓴다) |
+
+### 8.23 시험(AI4c)
+
+AI4c1:
+
+| 시험 | 내용 |
+|---|---|
+| `BehaviorTreeComponent_TagCooldowns` | 없음 0, 설정·더하기·덮어쓰기, 빈 태그 무동작, 비유한 거부, `StopTree`·다시 시작 뒤에도 남음 |
+| `BtDecoratorTagCooldown` | 가지가 끝난 뒤 잠김·시간 뒤 풀림, activatesCooldown 거짓, addToExisting, LowerPriority Tick 재평가 한 번, Self 고침 Warning, 설명·실행 값(태그 이름) |
+| `BtSetTagCooldown_DecoratorAndTask` | decorator 비활성 때 설정, task 설정·Succeeded·비유한 key Failed, 다른 트리의 TagCooldown이 같은 태그를 봄 |
+| `BtDecoratorCheckGameplayTagsOnActor` | Any·All, 부모 태그 일치, 빈 목록(All 참·Any 거짓), 반전, `ITagOwner` 아닌 객체·빈 key·사전 없음 거짓, 사전에 없는 태그 Warning, 설명 |
+| `ActorMakeNoise_Task` | 처리기가 받은 값(기본 위치·instigator, 지정 값), 처리기 없음 무동작, instigator 없음 Warning, 비유한 loudness 거부, task Succeeded·Pawn 없음 Failed |
+
+AI4c2:
+
+| 시험 | 내용 |
+|---|---|
+| `BtTaskPlayAnimation` | 길이 뒤 Succeeded(로드 대기 포함)·모드 되돌림, looping은 중단까지 InProgress, nonBlocking 즉시, 0 길이, 중단 정리, mesh·클립 없음 Failed, 로드 실패 Failed |
+| `BtTaskPlaySound_SpawnSoundAttached` | root에 붙은 AudioComponent·autoDestroy 파괴, 오디오 없음 Failed, 잘못된 attachTo·빈 사운드 오류 |

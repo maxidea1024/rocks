@@ -972,7 +972,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                           static_cast<float>(CombineLutSize), tonemapTarget.display ? 0.0f : 1.0f};
     constants.bloom = {hasBloom ? static_cast<float>(outputs.bloomSize.x) : 1.0f,
                        hasBloom ? static_cast<float>(outputs.bloomSize.y) : 1.0f,
-                       hasBloom ? 1.0f : 0.0f, 0.0f};
+                       hasBloom ? 1.0f : 0.0f, chain.gammaOnly ? 1.0f : 0.0f};
     // sharpen은 UE GetSharpenSetting처럼 [0, 10]으로 자른다(NaN·음수는 끔).
     const float sharpen = settings.sharpen > 0.0f ? (settings.sharpen < PostSettings::MaxSharpen
                                                          ? settings.sharpen

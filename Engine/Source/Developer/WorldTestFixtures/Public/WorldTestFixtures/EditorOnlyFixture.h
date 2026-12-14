@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefs.h>
+#include <Object/SoftObjectRef.h>
 #include <World/Actor.h>
 #include <World/Component.h>
 #include <World/SceneComponent.h>
@@ -29,6 +30,44 @@ class EditorMarkerScene final : public SceneComponent {
 public:
     explicit EditorMarkerScene(Allocator& allocator) noexcept : SceneComponent(allocator) {
     }
+};
+
+// 값·Soft 필드를 가진 편집 전용 SceneComponent fixture다(Docs/Design/Prefab/29-Pf8Cook.ko.md
+// 16.37.5절 — 레벨 배치 쿠킹이 쿠킹 prefab에서 빠진 노드의 값 항목과 그 payload Soft 값을 빼는지
+// 본다).
+ROCKS_CLASS(EditorOnly)
+class EditorValueScene final : public SceneComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit EditorValueScene(Allocator& allocator) noexcept
+        : SceneComponent(allocator), asset(allocator) {
+    }
+
+    ROCKS_PROPERTY() SoftObjectRef<> asset;
+    ROCKS_PROPERTY() int32 value = 0;
+};
+
+// Soft 값을 가진 일반 SceneComponent fixture다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.5절 —
+// 배치 추가 노드 payload의 Soft 값이 쿠킹 레벨 의존에 드는지 본다).
+ROCKS_CLASS()
+class AssetValueScene final : public SceneComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit AssetValueScene(Allocator& allocator) noexcept
+        : SceneComponent(allocator),
+#if ROCKS_WITH_EDITOR_DATA
+          editorAsset(allocator),
+#endif
+          asset(allocator) {
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기 전용 Soft 값이다(쿠킹 레벨 의존이 아니다 — 배치 쿠킹이 그 항목·record 필드를 뺀다).
+    ROCKS_PROPERTY(EditorOnly) SoftObjectRef<> editorAsset;
+#endif
+    ROCKS_PROPERTY() SoftObjectRef<> asset;
 };
 
 // 편집 전용 Actor fixture다(UE AActor::IsEditorOnly 대응 — 쿠킹 Strip이 레벨에서 뺀다).

@@ -204,7 +204,7 @@ protected:
 - World 문서는 `SaveLevel`의 사본 모드다: 저장 필드(레벨 본문 ref·지문 표·의존 표)를 집합의 패키지에 쓰지 않고, `WriteCopy`의 필드 콜백으로 사본 직렬화에만 넣는다(19.9절). 안전 지점 밖이면 다음 기회로 미룬다.
 
 **주기와 미룸**
-- 설정(`AutosaveSettings`): `enabled`(기본 참), `assets`·`levels`(UE `bAutoSaveContent`·`bAutoSaveMaps`, 기본 참), `intervalMinutes`(10 — 32장 STD140에서 분 단위로 바꿈), `interactionDelaySeconds`(15), `warningSeconds`(10 — 화면 알림용). 기본값은 이름 있는 상수다. Editor Preferences Loading & Saving 절의 설정 struct다(32장 STD140 — 셸이 config 값을 넘긴다).
+- 설정(`AutosaveSettings` — 38장 STD205에서 `LoadingSavingSettings`의 Auto Save 범주로 이름이 바뀜): `enabled`(기본 참), `assets`·`levels`(UE `bAutoSaveContent`·`bAutoSaveMaps`, 기본 참), `intervalMinutes`(10 — 32장 STD140에서 분 단위로 바꿈), `interactionDelaySeconds`(15), `warningSeconds`(10 — 화면 알림용). 기본값은 이름 있는 상수다. Editor Preferences Loading & Saving 절의 설정 struct다(32장 STD140 — 셸이 config 값을 넘긴다).
 - 판정은 `AutosaveService::Tick(now)` 명시 호출이고 시계를 주입한다(시험은 sleep 없이 시각을 넘긴다).
 - 미루는 조건(UE `CanAutoSave`): 어느 Registry든 열린 Transaction·끝나지 않은 끌기, 기록부 적용 중, 셸이 알리는 느린 작업·모달, 최근 조작(`NoteInteraction(now)`) 뒤 `interactionDelaySeconds` 미만(경고 알림 뒤에는 보지 않는다 — UE와 같다). 미루면 다음 Tick에 다시 본다.
 - 사본 실패는 Warning 로그와 `LastFailure`로 남기고 다음 주기에 다시 한다.
@@ -215,7 +215,7 @@ protected:
 - 패키지를 저장하거나 버리고 닫으면 그 항목과 사본을 지운다.
 
 **ST4e4b 구현 세부**
-- 파일: `EditorBackend/Documents/AutosaveSettings.h`(설정·기본값 상수), `AutosaveParticipant.h`(참여자 인터페이스), `AutosaveService.h`. 시각은 `DateTime`(UTC)이고 셸이 `Tick(now)`·`NoteInteraction(now)`에 넘긴다(시계 주입 — 시험은 시각을 넘긴다).
+- 파일: `EditorBackend/Documents/LoadingSavingSettings.h`(설정·기본값 상수 — 옛 `AutosaveSettings.h`), `AutosaveParticipant.h`(참여자 인터페이스), `AutosaveService.h`. 시각은 `DateTime`(UTC)이고 셸이 `Tick(now)`·`NoteInteraction(now)`에 넘긴다(시계 주입 — 시험은 시각을 넘긴다).
 - 생성: `AutosaveService(allocator, set, files, layout, settings)`. 사본 디렉터리는 `layout.SavedDirectory()/Autosaves`, 표는 그 안 `PackageRestoreData.json`이다. `Start(now)`가 첫 마감을 `now + intervalSeconds`로 둔다(표는 쓰지 않는다 — 시작 복구는 ST4e4c가 먼저 읽는다).
 - 참여자 `AutosaveParticipant`: `AutosaveBlocked()`(열린 Transaction·끝나지 않은 끌기·기록부 적용·통지 중이면 참), `OwnsLevel(id)`·`WriteLevelCopy(id, path, failure)`(World 문서가 레벨 패키지를 `SaveLevel` 사본 모드로 쓴다 — ST4e5). `AssetEditing`이 참여자다(`AutosaveParticipant& Autosave()` — 기록부 `CheckIdle` 실패 또는 문서 끌기). `AddParticipant`·`RemoveParticipant`(중복 `InvalidArgument`, 없는 것 무시).
 - 대상 고르기(Tick의 쓰기 단계): 집합의 열린 패키지 중 dirty이고 아래 '다시 쓰지 않는 조건'에 들지 않는 것. 읽기 전용·미해결 import 패키지, 이어받은 항목이 있는 패키지(복구 결정 전 — 덮지 않는다), 그것을 쓰는 참여자가 없는 레벨 패키지(대표 에셋이 `LevelAsset` — 저장 필드가 사본 모드에만 있어 `WriteCopy`로 쓰면 불완전하다)는 빼고 패키지마다 처음 한 번만 Info 로그(주기마다 같은 경고 없음). 어느 참여자가 `OwnsLevel`이면 레벨(`levels` 설정, 그 참여자가 쓴다), 아니면 에셋(`assets` 설정, `EditorPackageSet::WriteCopy`). 쓸 후보(dirty 패키지 id)를 먼저 떠 두고 항목마다 다시 찾는다 — 레벨 사본 쓰기는 의존 분류가 열리지 않은 Hard·EditorOnly 대상 패키지를 열 수 있다(SaveLevel과 같은 부수 효과, 이번 Tick에 연 패키지는 깨끗해 대상이 아니다). 사본 쓰기가 열린 패키지를 닫으면 계약 위반이라 Fatal이다(개정 15 — ST4e5b 리뷰 필수, 처음엔 열기도 Fatal이었다).
@@ -316,6 +316,7 @@ protected:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 16 | 2026-12-14 | 38장 STD205: 설정 struct 이름 `LoadingSavingSettings`·파일 `LoadingSavingSettings.h`(19.7절) |
 | 15 | 2026-12-08 | ST4e5b 리뷰 반영(19.7절): 자동 저장 쓰기 후보를 먼저 떠 두고 다시 찾음, 사본 쓰기의 의존 패키지 열기 허용·닫기만 Fatal. ST4e5c: 18장이 미룬 시험 셋 — 구조 진입 hook(편집 World는 Actor 게임 hook을 부르지 않아 Component `OnRegister`) 안 선택 거부, [Spawn, Select] undo의 쓴 뒤 실패(Borrow는 적용 전 검사가 막아 실패 allocator로 만든다 — 명령 `Undo`·`Redo`가 쓴 뒤 실패를 Success로 돌려주던 빈틈을 Failed로 고침), 묶음 안 Actor 삭제 뒤 Component 삭제 실패 |
 | 14 | 2026-12-08 | ST4e4c 리뷰 반영(19.7절): 다시 열기는 연 항목을 모두 닫고 묶음 안 의존 순서로(사슬·이미 해석한 머리), `ForgetPackage`는 이어받은 항목을 지우지 않음, 표 항목 `pending`(고르지 않은 항목은 정상 종료 뒤에도 남음), 같은 사본 경로·제어 문자 거부, `Discard`가 남은 수를 돌려줌, 고아 사본이 남는 경우 명시, 표 모양 예의 사본 이름 |
 | 13 | 2026-12-08 | ST4e5 구현 세부(19.5절): a 추적(`TrackLevels`·outer를 따른 `PackageOf`)·`WorldDocument::SaveLevel`, b `SaveLevelCopy`·`UnstageBulk`(요청 10)·World 문서 자동 저장 참여자, c 미룬 시험 |

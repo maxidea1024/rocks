@@ -570,6 +570,9 @@ public:
         RenderHandle historySpecular;
         RenderHandle historyDepth;
         uint32 temporalFrame = 0;
+        // 마지막 프레임에 직접광을 다시 주입한 단계 비트다(43.5a절 BW1 — 0이면 직전 radiance를
+        // 그대로 썼다).
+        uint32 injectedLevels = 0;
         const VoxelClipmap* clipmap = nullptr;
         Span<const VoxelPageUpdate> updates;
         uint64 sectionCount = 0;

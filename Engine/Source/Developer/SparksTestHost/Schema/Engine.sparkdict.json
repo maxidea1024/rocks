@@ -14,5 +14,12 @@
     { "name": "game.door.speed", "type": "float" },
     { "name": "game.keeper.rate", "type": "float" },
     { "name": "r.Shadows", "type": "int" }
+  ],
+  "assets": [
+    { "path": "/Game/Audio/DoorOpen", "type": "SoundAsset" },
+    { "path": "/Game/Data/Loot", "type": "DataAsset" },
+    { "path": "/Game/Data/LootTable", "type": "DataAsset" },
+    { "path": "/Game/Data/Rules", "type": "DataAsset" },
+    { "path": "/Game/Spin", "type": "SoundAsset" }
   ]
 }

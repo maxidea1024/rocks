@@ -55,8 +55,10 @@ Result<void> CopyPlacement(World& world, ObjectHandle level, uint32 index,
 
         out.baseRevision = value->baseRevision;
         out.transform = value->transform;
+        out.layerRevisions.Clear();
         out.entityFrame.Clear();
-        if (!out.entityFrame.TryAppend(value->entityFrame.View())) {
+        if (!out.layerRevisions.TryAppend(value->layerRevisions.View()) ||
+            !out.entityFrame.TryAppend(value->entityFrame.View())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -347,7 +349,8 @@ Result<void> PrefabLevelPlacements::KeepPlacement(ObjectHandle level,
     copy.instanceGuid = placement.instanceGuid;
     copy.baseRevision = placement.baseRevision;
     copy.transform = placement.transform;
-    if (!copy.entityFrame.TryAppend(placement.entityFrame.View())) {
+    if (!copy.layerRevisions.TryAppend(placement.layerRevisions.View()) ||
+        !copy.entityFrame.TryAppend(placement.entityFrame.View())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -534,8 +537,8 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     const AssetLease& lease = resolved.Value().source.lease;
     const SharedPtr<const PrefabArchetype>& layered = resolved.Value().layered;
 
-    // baseRevision은 Editor 구성 값이라 Cooked 구성 원형과는 늘 다르다(구성이 열쇠에 든다 —
-    // 14.7절 PF5e3). 쿠킹 레벨의 갱신 판정은 PF8 쿠킹이 맡는다.
+    // Editor 구성은 저장 뒤 바뀐 원형을 Warning 뒤 지금 원형으로 펼친다(14.7절). Cooked 구성은
+    // ResolvePrefabPlacement가 쿠킹 키 대조로 이미 거부했다(16.37.3절 B4).
     const bool revisionChanged = archetype->Configuration() == ClassDefaultsConfiguration::Editor &&
                                  archetype->ResolvedRevision() != placement.baseRevision;
     if (revisionChanged) {
@@ -629,16 +632,32 @@ Result<PrefabPlacementResolved> ResolvePrefabPlacement(PrefabLevelPlacements& pl
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 추가 중첩이 있는 Editor 구성 배치는 층 원형이다(15.29.15절 — Cooked는 spawn이
-    // NestedInstance를 거부한다).
-    if (placements.Prefabs().Configuration() != ClassDefaultsConfiguration::Editor ||
-        !prefab_level_placements::HasNestedInstance(placement.overrides)) {
+    // 쿠킹 레벨 배치는 레벨 쿠커가 그 prefab의 쿠킹 키로 맞춘 집합이다(Docs/Design/Prefab/
+    // 29-Pf8Cook.ko.md 16.37.3절 B4 — 키가 다르면 빠진 노드 항목 빼기·검사가 다른 원형 기준이다).
+    if (archetype->Configuration() == ClassDefaultsConfiguration::Cooked &&
+        archetype->ResolvedRevision() != placement.baseRevision) {
+        Log::Error(prefab_level_placements::LogPrefabPlacement,
+                   "Prefab {Prefab} placement {Instance} was cooked against another revision of "
+                   "the prefab; recook the level",
+                   placement.prefab.asset.value, placement.instanceGuid);
+        if (failure != nullptr) {
+            failure->code = AssetDiagnosticCode::PrefabCookedRevisionMismatch;
+            failure->error = ErrorCode::Unsupported;
+            failure->asset = placement.prefab.asset;
+        }
+
+        return Out::Failure(ErrorCode::Unsupported);
+    }
+
+    // 추가 중첩이 있는 배치는 층 원형이다(15.29.15절, Cooked는 29-Pf8Cook.ko.md 16.37.3절 B9 4).
+    if (!prefab_level_placements::HasNestedInstance(placement.overrides)) {
         return Out::Success(Move(out));
     }
 
-    // 층 원형은 추적 항목만 쥐므로 상주 lease(게임 형태 공급)의 수명을 따를 수 없다 — 조용히
-    // lease를 버리지 않고 거부한다(15.29.19절).
-    if (lease.IsValid()) {
+    // 편집기 형태는 상주 lease를 층 원형에 쥐지 않는다(undo·Rebase가 원형을 AssetManager 수명
+    // 밖으로 들고 다닐 수 있다 — 15.29.19절 R3, B9 3). 게임 형태는 층 원형이 기준·층 lease를 쥔다.
+    const bool gameForm = placements.Prefabs().Assets() != nullptr;
+    if (lease.IsValid() && !gameForm) {
         Log::Error(prefab_level_placements::LogPrefabPlacement,
                    "Prefab {Prefab} instance {Instance} adds nested prefab instances, which a "
                    "resident (leased) archetype supply cannot spawn",
@@ -646,9 +665,41 @@ Result<PrefabPlacementResolved> ResolvePrefabPlacement(PrefabLevelPlacements& pl
         return Out::Failure(ErrorCode::Unsupported);
     }
 
-    auto made = MakePlacementLayeredArchetype(placements, archetype, placement.overrides, failure);
+    auto made = MakePlacementLayeredArchetype(placements, archetype, placement.overrides,
+                                              gameForm ? &out.source.lease : nullptr, failure);
     if (!made) {
         return Out::Failure(made.Error());
+    }
+
+    // 쿠킹 레벨 배치의 [G, …] 항목은 레벨 쿠커가 G의 쿠킹 키로 맞춘 것이다(B9 4 — 다르면 빠진 노드
+    // 판정이 다른 원형 기준이다).
+    if (archetype->Configuration() == ClassDefaultsConfiguration::Cooked) {
+        const Span<const PrefabLayeredNested> layers = made.Value()->LayeredNested();
+        AssetId mismatched{};
+        if (placement.layerRevisions.Size() != layers.Size()) {
+            mismatched = placement.prefab.asset;
+        } else {
+            for (usize index = 0; index < layers.Size() && mismatched.IsNull(); ++index) {
+                if (layers[index].archetype->ResolvedRevision() !=
+                    placement.layerRevisions[index]) {
+                    mismatched = layers[index].prefab;
+                }
+            }
+        }
+
+        if (!mismatched.IsNull()) {
+            Log::Error(prefab_level_placements::LogPrefabPlacement,
+                       "Prefab {Prefab} placement {Instance} was cooked against another revision "
+                       "of its added nested prefab {Nested}; recook the level",
+                       placement.prefab.asset.value, placement.instanceGuid, mismatched.value);
+            if (failure != nullptr) {
+                failure->code = AssetDiagnosticCode::PrefabCookedRevisionMismatch;
+                failure->error = ErrorCode::Unsupported;
+                failure->asset = mismatched;
+            }
+
+            return Out::Failure(ErrorCode::Unsupported);
+        }
     }
 
     out.layered = Move(made.Value());
@@ -660,10 +711,9 @@ Result<uint32> RetryFailedPrefabPlacements(PrefabLevelPlacements& placements,
     return PrefabLevelPlacementsAccess::Retry(placements, level);
 }
 
-Result<SharedPtr<const PrefabArchetype>>
-MakePlacementLayeredArchetype(PrefabLevelPlacements& placements,
-                              const SharedPtr<const PrefabArchetype>& base,
-                              const PrefabOverrideSet& set, AssetDiagnostic* failure) noexcept {
+Result<SharedPtr<const PrefabArchetype>> MakePlacementLayeredArchetype(
+    PrefabLevelPlacements& placements, const SharedPtr<const PrefabArchetype>& base,
+    const PrefabOverrideSet& set, AssetLease* baseLease, AssetDiagnostic* failure) noexcept {
     using Archetype = SharedPtr<const PrefabArchetype>;
     using Out = Result<Archetype>;
     if (failure != nullptr) {
@@ -681,12 +731,9 @@ MakePlacementLayeredArchetype(PrefabLevelPlacements& placements,
     };
 
     PrefabWorld& prefabs = placements.Prefabs();
-    if (prefabs.Configuration() != ClassDefaultsConfiguration::Editor) {
-        Log::Error(prefab_level_placements::LogPrefabPlacement,
-                   "Prefab {Prefab} layered archetype needs the editor configuration",
-                   baseAsset.value);
-        return fail(ErrorCode::Unsupported, baseAsset);
-    }
+    // 게임 형태면 층 원형이 기준·층 lease를 쥔다(B9 3).
+    const bool gameForm = prefabs.Assets() != nullptr;
+    Array<AssetLease> leases(placements.GetAllocator());
 
     // NestedInstance 추가 노드 순서로 그 prefab 원형을 공급받는다(같은 prefab은 공급이 같은 원형을
     // 준다 — 다르면 MakePrefabLayeredArchetype이 거부한다).
@@ -716,8 +763,9 @@ MakePlacementLayeredArchetype(PrefabLevelPlacements& placements,
             return fail(ErrorCode::InvalidArgument, asset);
         }
 
-        // 상주 lease는 층 원형이 쥘 수 없다(SpawnPrefabPlacement와 같은 거부 — 15.29.19절).
-        if (source.Value().lease.IsValid()) {
+        // 편집기 형태는 상주 lease를 층 원형에 쥐지 않는다(ResolvePrefabPlacement와 같은 거부 —
+        // 15.29.19절 R3).
+        if (source.Value().lease.IsValid() && !gameForm) {
             Log::Error(
                 prefab_level_placements::LogPrefabPlacement,
                 "Prefab {Prefab} added nested prefab {Nested} comes from a resident (leased) "
@@ -726,14 +774,21 @@ MakePlacementLayeredArchetype(PrefabLevelPlacements& placements,
             return fail(ErrorCode::Unsupported, asset);
         }
 
-        if (!nested.TryPushBack(Move(layer))) {
+        if (!nested.TryPushBack(Move(layer)) ||
+            (source.Value().lease.IsValid() && !leases.TryPushBack(Move(source.Value().lease)))) {
+            return fail(ErrorCode::OutOfMemory, baseAsset);
+        }
+    }
+
+    if (gameForm && baseLease != nullptr && baseLease->IsValid()) {
+        if (!leases.TryPushBack(Move(*baseLease))) {
             return fail(ErrorCode::OutOfMemory, baseAsset);
         }
     }
 
     ObjectRegistry& registry = prefabs.GetWorld().Objects();
     return MakePrefabLayeredArchetype(placements.GetAllocator(), registry.Types(), registry.Names(),
-                                      base, set, nested.View(), failure);
+                                      base, set, nested.View(), &leases, failure);
 }
 
 namespace prefab_level_placements {

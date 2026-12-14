@@ -1025,6 +1025,45 @@ struct EnumSchema {
     const EnumEditorMeta* editor = nullptr;
 };
 
+// enum 필드 콤보가 value를 후보로 보이는지다(Docs/Design/EditorMetadata 2.11절). schema에 없는
+// 값과 Hidden 열거자는 거짓이다. field(필드 편집 블록 — null이면 거름 없음)의 allowedValues가
+// 있으면 그 목록 안, excludedValues가 있으면 그 목록 밖이어야 한다. 편집기 쓰기 경로(붙여넣기·
+// 여러 대상 커밋)도 이 판정으로 후보 밖 값을 거부한다(2.11절 6).
+//
+// 사용 예(Inspector enum 콤보):
+//   for (const EnumeratorSchema& item : schema.values) {
+//       if (IsEnumValueOffered(field.editor, schema, item.value)) { /* 항목을 더한다 */ }
+//   }
+constexpr bool IsEnumValueOffered(const FieldEditorMeta* field, const EnumSchema& schema,
+                                  int64 value) noexcept {
+    bool known = false;
+    for (const EnumeratorSchema& item : schema.values) {
+        if (item.value == value) {
+            known = !HasFlag(item.flags, EnumeratorFlags::Hidden);
+            break;
+        }
+    }
+
+    if (!known || field == nullptr) {
+        return known;
+    }
+
+    const auto contains = [value](Span<const int64> values) noexcept {
+        for (const int64 listed : values) {
+            if (listed == value) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    if (field->allowedValues.Size() != 0) {
+        return contains(field->allowedValues);
+    }
+
+    return !contains(field->excludedValues);
+}
+
 // underlying 폭의 값 범위를 minimum·maximum에 쓴다. underlying은 UE와 같은 정수 8종이고 그 밖의
 // 종류면 false다(minimum·maximum은 그대로다). 근거는 Docs/Design/ReflectionExtensions.ko.md
 // 2절이다. 저장 값이 int64이므로 UInt64의 최댓값은 int64 최댓값이다(MetaCompiler가 그보다 큰

@@ -12,6 +12,7 @@
 #include "MaterialSceneSubsurfaceBurley.h"
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
+#include "MaterialSceneViewModes.h"
 #include "MaterialSceneViewportTarget.h"
 #include "SceneLaneSelfTest.h"
 #include "MaterialSceneVolumetricFog.h"
@@ -5980,6 +5981,185 @@ void RunViewportTargetScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 VM(편집 보기 모드 — 42.5a절 RN6a)이다: 장면 Y의 directional 광원·높이·볼륨 안개 아래
+// M_LitConstant 상자를 Lit(Forward+)·Unlit(Forward+)·Unlit(Deferred) view 셋으로 그리고 둘째
+// 프레임의 표시 텍스처를 읽는다.
+constexpr render::RenderSceneId ViewModeSceneId{17, 1, 0};
+constexpr uint64 ViewModeSceneExportFrame = FirstFrame + 1;
+
+void RunViewModeScene(graphics::Device& device, Allocator& allocator,
+                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                      render::ShaderSet& projectShaders,
+                      const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                      const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                      ViewModeSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    // Unlit 기대 색이다(M_LitConstant 원본 값의 CPU 참조).
+    const float* emissive = ConstantEmissive[static_cast<uint32>(TestMaterial::LitConstant)];
+    ReferenceSurface surface;
+    surface.baseColor = Vec3d(LitBaseColor[0], LitBaseColor[1], LitBaseColor[2]);
+    surface.metallic = LitMetallic;
+    surface.specular = LitSpecular;
+    surface.roughness = LitRoughness;
+    surface.emissive = Vec3d(emissive[0], emissive[1], emissive[2]);
+    const Vec3d unlit = ReferenceUnlitViewColor(surface);
+    out.unlitLinear[0] = unlit.x;
+    out.unlitLinear[1] = unlit.y;
+    out.unlitLinear[2] = unlit.z;
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene VM renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Translation(SimpleSceneCubeCenter);
+    instance.desc.actorWorldPosition = SimpleSceneCubeCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&litMaterial, 1);
+    // 장면 Y의 directional 광원과 높이·볼륨 안개다(Unlit에서는 둘 다 보이지 않아야 한다).
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       VolumetricFogSceneLight()};
+    render::ViewDesc views[ViewModeSceneViewCount];
+    views[ViewModeSceneLitForward].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[ViewModeSceneLitForward].renderSize = out.size;
+    views[ViewModeSceneLitForward].bufferSize = out.size;
+    views[ViewModeSceneLitForward].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[ViewModeSceneLitForward].post.ambientOcclusionIntensity = 0.0f;
+    views[ViewModeSceneUnlitForward] = views[ViewModeSceneLitForward];
+    views[ViewModeSceneUnlitForward].viewMode = render::RenderViewMode::Unlit;
+    views[ViewModeSceneUnlitDeferred] = views[ViewModeSceneUnlitForward];
+    views[ViewModeSceneUnlitDeferred].renderPath = render::RenderPath::Deferred;
+    for (uint32 index = 0; index < ViewModeSceneViewCount; ++index) {
+        views[index].id = render::ViewId{SlotHandle{index, 1}};
+    }
+
+    for (uint64 frame = FirstFrame; frame <= ViewModeSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = ViewModeSceneId;
+        packet.views = Span<const render::ViewDesc>(views, ViewModeSceneViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+            packet.changes.fogChanged = true;
+            packet.changes.fog = VolumetricFogSceneFog(true);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[ViewModeSceneViewCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, ViewModeSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, ViewModeSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == ViewModeSceneViewCount;
+            Check(ok, "scene VM applies, uploads and adds the scene passes of three views");
+            if (ok && frame == ViewModeSceneExportFrame) {
+                for (uint32 index = 0; ok && index < ViewModeSceneViewCount; ++index) {
+                    const render::GraphTexture texture = outputs[index].displayColor;
+                    auto handle =
+                        texture.IsNull()
+                            ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                            : graph.ExportTexture(texture);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene VM outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene VM graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene VM frame");
+        if (ok && frame == ViewModeSceneExportFrame) {
+            const usize bytes = static_cast<usize>(SceneSize) * SceneSize * 4;
+            out.present = true;
+            for (uint32 index = 0; index < ViewModeSceneViewCount; ++index) {
+                out.present = out.present && ReadExported(device, handles, exported[index], bytes,
+                                                          out.images[index]);
+            }
+
+            Check(out.present, "scene VM outputs read back");
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
 void RunNoiseScene(graphics::Device& device, Allocator& allocator,
                    render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                    render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
@@ -8007,6 +8187,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             const render::RendererGpu::VoxelConeTracingInfo info =
                 gpu.LatestVoxelConeTracing(sceneId, views[ShadingModelDeferredView].id);
             const usize resolution = out.voxelSettings.brickPoolResolution;
+            // 다시 주입한 단계 비트(43.5a절 BW1 — 0이면 직전 radiance를 이어 썼다)다.
+            out.voxelInjectedLevels = info.injectedLevels;
             // 전파가 있으면 직접 주입 R₀도 읽는다(36.4c절 VC5).
             if (!info.directRadianceAtlas.IsNull()) {
                 auto direct = handles.Texture(info.directRadianceAtlas);
@@ -12828,6 +13010,17 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
                                                    ContactShadowTranslucentBackgroundCount),
                          false, false, removals, *run);
     CheckVoxelConeTracingScene(name, *run, &Check);
+    // 반사 1회 run(43.5a절 BW1 — 바뀐 단계만 재주입): 직접광 프레임은 직전 radiance를 이어 쓴다.
+    UniquePtr<ShadingModelSceneReadback> single = NewSceneReadback(allocator);
+    single->kind = ShadingModelSceneKind::VoxelConeTracing;
+    single->voxelSettings = run->voxelSettings;
+    single->voxelSettings.bounces = 1;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount),
+                         false, false, removals, *single);
+    CheckVoxelInjectionReuse(name, *single, &Check);
     // 합성 대조용 모드 0 run(같은 장면 — voxel AO만)이다.
     UniquePtr<ShadingModelSceneReadback> occlusionOnly = NewSceneReadback(allocator);
     occlusionOnly->kind = ShadingModelSceneKind::VoxelConeTracing;
@@ -13583,6 +13776,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckViewportTargetScene(viewportRun, &Check);
                 // 장면 lane 경로(41.6c절 RS14c): LaneSceneRenderer → SceneLaneRenderer = 직접 경로.
                 RunSceneLaneChecks(name, device, allocator, cooked.Host(), &Check);
+            }
+
+            // 장면 VM(편집 보기 모드 — 42.5a절 RN6a): Unlit = 확산 + 0.45·F0 + 발광, gamma만.
+            if (meshes && testContent) {
+                ViewModeSceneReadback viewModeRun(allocator);
+                RunViewModeScene(device, allocator, handles, *resources.Shaders(),
+                                 *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                 content, cube, removals, viewModeRun);
+                CheckViewModeScene(viewModeRun, &Check);
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).

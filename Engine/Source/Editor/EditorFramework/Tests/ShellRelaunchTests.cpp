@@ -14,8 +14,9 @@ using namespace rocks::editor;
 TEST(ProjectSwitchArguments_KeepOptionsAndReplaceTheProject) {
     SystemAllocator allocator;
     Array<StringView> out(allocator);
+    // 시작 레벨(`--level=`)은 지금 프로젝트의 경로라 빠진다(38장 세부 8).
     const StringView original[] = {"--d3d12", "D:/Old/Old.rocksproject", "--frame-stats",
-                                   "--log=Verbose"};
+                                   "--level=/Game/Maps/Arena", "--log=Verbose"};
     REQUIRE(BuildProjectSwitchArguments(Span<const StringView>(original), "D:/New/New.rocksproject",
                                         out));
     REQUIRE(out.Size() == 4);

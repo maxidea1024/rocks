@@ -99,6 +99,47 @@ CollectLevelPlacementSoftValues(Allocator& allocator, const AssetTypeHookTable* 
                                 Span<const InstancedStruct<>> placements,
                                 Array<SoftObjectRef<>>& out) noexcept;
 
+// 배치 원소가 더하는 노드 타입 수집 hook이다(LevelPlacementTypesExtension의 확장 값 — Docs/Design/
+// Prefab/29-Pf8Cook.ko.md 16.37.3절 B5). 레벨 저장이 LevelAsset::placementTypes에 모으고 색인 태그
+// Level.BodyType이 내므로, 레벨 쿠킹 키가 그 타입 기본값이 바뀔 때 바뀐다(배치 쿠커 검사가 그
+// 타입 스키마에 기댄다).
+struct LevelPlacementTypesHook {
+    // element(등록한 타입의 원소)가 펼칠 때 더하는 노드 타입을 out 끝에 더한다. 순서·중복은
+    // 자유다. 오류: 원소 타입 불일치 TypeMismatch, 할당 실패 등(그대로 저장의 오류가 된다).
+    Result<void> (*collect)(const InstancedStruct<>& element,
+                            Array<TypeId>& out) noexcept = nullptr;
+};
+
+// 레벨 저장이 배치 원소 타입의 노드 타입 수집 hook을 찾는 타입별 확장 종류다(AssetTypeHooks::
+// extensionKind). 확장 값은 const LevelPlacementTypesHook*다.
+inline constexpr Guid LevelPlacementTypesExtension{0x4c504c5459504553ull, 0x5046386202ull};
+
+// 배치 원소 타입 elementType의 노드 타입 수집 hook을 table에 등록한다(B5 — 원소 타입 모듈의 편집기
+// 쪽이 부른다, PrefabEditor RegisterPrefabPlacementTypes). hook은 등록보다 오래 산다(상수로 둔다).
+//
+// 사용 예:
+//   auto types = RegisterLevelPlacementTypes(table, GeneratedType<PrefabPlacement>::Id(), hook);
+//
+// 오류: 0 elementType·collect null InvalidArgument, AssetTypeHookTable::Register의 오류(같은 타입
+// 두 번 AlreadyExists 등).
+ROCKS_LEVELASSETSEDITOR_API Result<AssetTypeHookRegistration>
+RegisterLevelPlacementTypes(AssetTypeHookTable& table, TypeId elementType,
+                            const LevelPlacementTypesHook& hook) noexcept;
+
+// placements(Level 배치 기록)의 원소마다 그 타입의 노드 타입 수집 hook(table의
+// LevelPlacementTypesExtension)을 불러 out을 TypeId 순·중복 없이 채운다(out은 들어올 때 비운다).
+// 원소가 있는데 hook이 없는 타입(table null 포함)은 타입마다 Warning(원소 수)을 남기고 건너뛴다.
+// 빈 원소는 건너뛴다. 레벨 저장이 부른다.
+//
+// 사용 예:
+//   Array<TypeId> types(allocator);
+//   auto done = CollectLevelPlacementTypes(allocator, set.Hooks(), level.Placements(), types);
+//
+// 오류: hook의 오류(Error 로그), 할당 실패.
+ROCKS_LEVELASSETSEDITOR_API Result<void>
+CollectLevelPlacementTypes(Allocator& allocator, const AssetTypeHookTable* table,
+                           Span<const InstancedStruct<>> placements, Array<TypeId>& out) noexcept;
+
 // 레벨 본문의 의존 분류 규칙이다(2.4절 표 — Docs/Design/Prefab 11.2절 WorldBodyEditor): 다른
 // 레벨(대표 타입 LevelAsset)은 Hard 대신 Soft로 둔다(EditorOnly 쓰임만이면 None). 자기 에셋 규칙은
 // 쓰지 않는다. 반환 값의 목록은 프로그램 수명 동안 산다.

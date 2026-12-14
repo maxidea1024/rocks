@@ -228,39 +228,19 @@ bool ManifestDependencyLess(const CookedManifestDependency& left,
 // 경로 힌트(AS 4.2절)를 검사하고, 받으면 caseless 키를 key 뒤에 붙인다. 규칙 위반은
 // InvalidArgument, scratch·key 할당 실패는 그 오류다.
 Result<void> CheckPathHint(StringView path, Allocator& scratch, StringBuilderBase& key) noexcept {
-    const usize bytes = path.ByteCount();
-    if (bytes == 0 || bytes > CookedManifestMaxPathBytes || path.Data()[0] != '/') {
+    if (path.ByteCount() > CookedManifestMaxPathBytes) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 마운트 + 이름 — 구성 요소 둘 이상이다.
+    // 마운트 + 이름 — 구성 요소 둘 이상이다. 키 규칙은 Core 공용이다(Sparks 컴파일 대조와 같다).
     constexpr usize MinComponents = 2;
-    usize components = 0;
-    usize begin = 1;
-    for (usize index = 1; index <= bytes; ++index) {
-        if (index < bytes && path.Data()[index] != '/') {
-            continue;
-        }
-
-        const StringView component(path.Data() + begin, index - begin);
-        if (auto valid = ValidateNameComponent(component, scratch); !valid) {
-            return valid;
-        }
-
-        if (auto slash = key.TryAppendAscii('/'); !slash) {
-            return slash;
-        }
-
-        if (auto made = TryMakeNameComponentKey(component, key); !made) {
-            return made;
-        }
-
-        ++components;
-        begin = index + 1;
+    auto components = TryMakeNamePathKey(path, scratch, key);
+    if (!components) {
+        return Result<void>::Failure(components.Error());
     }
 
-    return components >= MinComponents ? Result<void>::Success()
-                                       : Result<void>::Failure(ErrorCode::InvalidArgument);
+    return components.Value() >= MinComponents ? Result<void>::Success()
+                                               : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 // 진단 칸 하나의 실패를 만든다(규칙 위반 → CorruptPackage, 할당 실패 → 진단 None).

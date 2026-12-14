@@ -1,0 +1,131 @@
+# 렌더러(Renderer) 설계 — 43. BW 설계(breakwater 렌더러 변경 반입)
+
+[목차](README.ko.md)
+
+## 43. BW 설계(2026-12-14, 개정 365)
+
+데모 브랜치 `feature/breakwater`(1a770a3a0까지)가 Breakwater 프로그램(관측소 투어·실내 GI 비교실·오피스 쇼룸)을 만들면서 렌더러 엔진을 직접 고쳤다. 엔진 코드를 바꾼 커밋은 30개 남짓, 37개 파일 약 1,500줄이다. 스펙 기록과 Sandbox 대조는 없다. 사용자 결정(2026-12-14 "권장안대로")에 따라 RN6a 뒤, RN6b 앞에서 이 변경을 렌더러 규칙대로 들인다.
+
+- breakwater의 엔진 커밋은 그대로 병합하지 않는다. 이 장의 단계가 engine-runtime에 같은 기능을 넣고, breakwater는 그 뒤 rebase하면서 자기 엔진 커밋을 버린다(프로그램 쪽 설정 이름은 이 장의 API에 맞춘다).
+- 경로 약어: **UE/** = `Engine`(UE 5.8 로컬 클론). **BW/** = breakwater 커밋(짧은 hash). Rocks 이름과 UE 이름 대응은 43.2절 표에만 둔다.
+
+### 43.1 분류
+
+| 분류 | 뜻 | 처리 |
+|---|---|---|
+| A | 데모 전용 스위치로 넣은 최적화 | UE 방식으로 다시 만든다(스위치는 들이지 않는다) |
+| B | 결과가 같은 순수 최적화 | 스펙 기록·대조 시험과 함께 들인다 |
+| C | 화질을 바꾸는 변경 | UE와 대조해 하나씩 정한다(UE와 다르면 기본은 들이지 않음) |
+
+#### 43.1.1 A — 다시 만든다
+
+| 항목 | BW 방식 | 문제 | Rocks 설계 |
+|---|---|---|---|
+| A1 그림자 깊이 캐시 | `ShadowSettings::fixedCenter`·`fixedRadius`(BW/1a4d6d64a·e28ebfc8c): 단일 고정 영역의 CSM 한 단, 그림자 local 광원은 시야와 무관하게 전부, 깊이 atlas 전체를 export해 다음 프레임 재사용 | 고정 영역 하나·단일 view(+반사 capture)만 된다. 장면 변경 번호(`PathTracingInvalidation`)가 바뀌면 전체 무효화다. 움직이는 물체 하나가 있어도 캐시를 못 쓴다 | UE whole-scene 그림자 캐시(43.3.1). 광원별(CSM은 단별) 정적 깊이 캐시 + 매 프레임 복사 뒤 움직이는 물체만 그림. 무효화는 광원 변경·정적 시전 물체 추가·제거·이동 |
+| A2 하늘 capture 재사용 | `RendererGpuDesc::reuseUnchangedSkyCapture`(BW/8cba48c72): 실시간 capture를 장면 변경 번호가 같으면 건너뜀 | UE에 없는 방식이다. 하늘·대기·구름의 시간 변화가 장면 변경 번호에 안 잡힌다 | UE 실시간 capture 시간 분할(43.3.2) — 12 상태를 프레임에 나눠 처리하고 이중 버퍼로 교대 |
+| A3 DefaultLit 전용 Deferred 조명 PS | `DeferredDefaultLitPixel`(BW/8cba48c72): view의 shading model 마스크가 DefaultLit·Unlit뿐이고 GBuffer D가 없으면 이 PS | 방식 자체는 UE 모바일 Deferred의 "DefaultLit만" 경로와 같은 성격이라 들인다. 단 "옛 쿠킹에 진입점이 없으면 범용 PS 유지"는 조용한 대체·하위호환이라 들이지 않는다 | 43.3.3 — 같은 원문의 진입점이라 함께 쿠킹된다. 없으면 Deferred 열기 실패다 |
+| A4 VoxelConeTracing 구조 | `VoxelConeTracingSettings::fixedVolume`·`volumeCenter`·`directional`·`relightBudget`(BW/a9e474219·653e20bb1·3db5aab1c·19de157bd·b8c4ac4a3·1a770a3a0 등): 고정 볼륨, 정적·동적 층, 여섯 방향 방사휘도·차폐, 그림자 순환 재계산, 방향별 다중 반사 전파, 태양 그림자 깊이로 입사광 | 36장 설계(CRYENGINE SVOTI 기반)에 없는 큰 구조 변경이다. 고정 볼륨은 데모 장면 전용이다 | 36장을 개정한다(43.3.4). 범용인 것(정적·동적 층, 방향 방사휘도, 시간 분할 재조명, 그림자 맵 주입)은 SVOTI 근거와 함께 단계로 들이고, 고정 볼륨은 들이지 않는다(클립맵 중심이 카메라를 따르는 것이 계약) |
+
+#### 43.1.2 B — 그대로 들인다
+
+| 항목 | BW | 확인 |
+|---|---|---|
+| B1 직접광 DefaultLit 조기 종료 | BW/25725141d — `ForwardLightContribution`에서 DefaultLit이고 NoL ≤ 0이면 그림자 표본 전에, 그림자 x = 0이면 BxDF 전에 끝낸다 | DefaultLit은 투과가 없어 결과가 같다. 기존 장면 대조 byte 동일. BW1 세부에서 rect 광원(LTC 반사가 대표 NoL과 무관할 수 있다)과 contact shadow 순서를 확인한다 |
+| B2 볼륨 안개 보수 깊이 병렬 최소 | BW/19a704a99 — 셀 하나를 8×8 그룹 하나가 맡아 groupshared 축약 | 40.5c절 VF3 결과와 같다. 장면 Y byte 동일(보수 깊이 run) |
+| B3 VCT 단계별 재주입 | BW/05b9fd84f — 직접광 재주입을 창이 움직이거나 페이지가 바뀐 클립맵 단계에만 | 장면 V 대조 동일(변경 없는 프레임은 직전 radiance 유지) |
+| B4 VCT 추적 주소 | BW/f820b7ae4(페이지·brick 주소의 정수 나눗셈 제거), BW/2b6fd081e(brick 경계를 넘는 축만 나누고 안쪽은 하드웨어 삼선형) | 장면 V CPU 추적 대조 허용차 안 |
+| B5 빈 atlas 크기 | BW/3d25df756 — 빈 점유·방사휘도 atlas를 1×1로 | 할당 크기만 바뀜 |
+
+#### 43.1.3 C — 하나씩 정한다
+
+| 항목 | BW | 기본 판단 |
+|---|---|---|
+| C1 SSR | BW/9f0639994(원본 깊이 추적·교차·이력 보간), aa8d17215(뒷면 교차·카메라 방향 오검출), 4c3a9e8da(반사 신뢰도·화면 밖 광택), d296090f2(월드 거리 기여도), 71ecf47a1(반경) | UE SSR(ScreenSpaceReflections.usf)과 대조한다. UE와 같은 규칙이면 들이고, 다르면 증상을 UE 방식으로 고칠 수 있는지 본다 |
+| C2 Deferred 반사 필터 | BW/4c3a9e8da `DeferredFilteredReflection` — 같은 면 안에서 이력 오차 평균 | UE 반사 합성에 없음 — 기본은 들이지 않는다 |
+| C3 TAA 속도 | BW/4566f90a9 — 정적 경계에 이웃 이동 물체 속도를 섞지 않음 | UE TemporalAA.usf의 velocity dilation과 대조 |
+| C4 볼륨 안개 | BW/7e7845ad4(적분 결과 화면 축 2차 B-스플라인), fa99a76ec(깊이 보간 시 벽 너머 표본) | UE 적용(VolumetricFog 적용 셰이더)과 대조 — UE도 같은 한계면 주의만(UE와 같은 한계 규칙) |
+| C5 TAA 뒤 FXAA | BW/900ced338 `PostSettings::fxaaAfterTemporal` | UE는 view마다 AA 하나이고 FXAA는 AAM_FXAA일 때만(UE/Source/Runtime/Renderer/Private/PostProcess/PostProcessing.cpp:770·818) — 들이지 않는다 |
+
+입력 변경 BW/3088ef2c1(포인터 잠금 중 상대 이동 누적)과 머티리얼 쿠킹 BW/78c593929(스킨 전용 머티리얼의 기본 pass 정점 입력)는 렌더러 밖이라 각 담당 세션 일이다(43.6절).
+
+### 43.2 UE 대응
+
+| Rocks | UE |
+|---|---|
+| 그림자 캐시 항목 `ShadowCacheEntry` | `FCachedShadowMapData` |
+| 캐시 방식 `ShadowCacheMode`(Uncached·StaticOnly·MovableOnly) | `EShadowDepthCacheMode`(SDCM_Uncached·StaticPrimitivesOnly·MovablePrimitivesOnly) |
+| 하늘 capture 시간 분할 | `r.SkyLight.RealTimeReflectionCapture.TimeSlice` |
+| DefaultLit 전용 조명 PS | 모바일 Deferred "DefaultLit만" 경로(`ShadingModelMaskInView`) |
+
+### 43.3 Rocks 설계(결정 — 권장안)
+
+#### 43.3.1 그림자 캐시(A1)
+
+UE 근거(UE/Source/Runtime/Renderer/Private/ShadowSetup.cpp, Shadows/CSMSceneExtension.h·.cpp, ShadowDepthRendering.cpp):
+
+- local 광원 캐시는 기본 켬(`r.Shadow.CacheWholeSceneShadows` 1, :125–131)이고 예산은 MB(`r.Shadow.WholeSceneShadowCacheMb` 150, :151–157)다. 항목이 없으면 정적 pass + 움직임 pass 둘을 만들고 항목을 넣는다(`TryToCacheShadowMap` :495–514). 항목이 유효하고 크기가 같으면 움직임 pass 하나만 그린다(:3876–3883). 광원 투영이 다르면 캐시하지 않고 항목을 버린다(:3936–3941).
+- "자주 움직이는" 물체는 Mobility Movable이거나 캐시 후보가 아닌 것이다(Engine/Public/PrimitiveSceneProxy.h:771–774). 매 프레임 캐시 깊이를 새 대상에 복사한 뒤 움직이는 물체만 그린다(ShadowDepthRendering.cpp:1225–1231).
+- 무효화: 광원-물체 관계가 생기거나 없어질 때(물체 추가·제거·변환), 그 물체가 그림자를 드리우고 자주 움직이지 않을 때만 그 광원 항목 전체를 버린다(SceneCore.cpp:288·338·369–386). 광원 제거, 2초 미사용 LRU도 버린다(CSMSceneExtension.cpp:27–43·140–146).
+- CSM 캐시는 `r.Shadow.CSMCaching` 코드 기본 0(:441–446)이고, 켜면 단별 항목·카메라 이동 시 겹침 0.75 이상이면 scrolling이다(:3979–4133).
+
+Rocks 결정:
+
+- **BW3a local 광원 캐시.** `RenderInstanceDesc`에 이동성(정적·움직임)을 둔다(호스트가 컴포넌트 Mobility로 채운다 — 기본 움직임). 렌더러는 광원별 항목(정적 깊이 텍스처·투영·크기·마지막 사용 프레임)을 두고 위 UE 규칙대로 정한다. CVar `render.shadow.cache_whole_scene`(기본 1)·`render.shadow.whole_scene_cache_mb`(기본 150).
+- **BW3b CSM 캐시.** UE처럼 CVar `render.shadow.csm_caching` 기본 0으로 넣고 단별 항목·완전 일치 재사용까지만 한다. scrolling은 후속(주의).
+- BW 고정 영역(`fixedCenter`·`fixedRadius`)은 들이지 않는다. Breakwater 비교실은 BW3a(local)와 BW3b(CSM 캐시 켬, 카메라 정지 구간 재사용)로 같은 이득을 얻는다.
+
+#### 43.3.2 하늘 capture 시간 분할(A2)
+
+UE 근거(UE/Source/Runtime/Renderer/Private/ReflectionEnvironmentRealTimeCapture.cpp, Engine/Private/Components/SkyLightComponent.cpp): 실시간 capture는 매 프레임 돌고(`.TimeSlice` 1 :40–43), 12 상태(하늘·구름 면 나눔 → mip → 면별 convolve → irradiance)를 프레임에 나눠 처리한 뒤 ready·work 버퍼를 바꾼다(:1302–1440). 첫 프레임·해상도 변경은 한 프레임에 전부 찍는다(:1259–1294). 비실시간은 dirty 표시 때만 찍는다(SkyLightComponent.cpp:354–369·920–953).
+
+Rocks 결정(BW4): 실시간 capture에 시간 분할 CVar `render.sky_light.real_time_capture.time_slice`(기본 1)를 넣고 UE 상태 순서를 따른다. `reuseUnchangedSkyCapture`는 들이지 않는다.
+
+#### 43.3.3 DefaultLit 전용 조명 PS(A3)
+
+UE 근거: 비 Substrate Deferred는 shading model로 PS를 나누지 않고 셰이더 안에서 분기한다(UE/Shaders/Private/DeferredLightPixelShaders.usf:417–450). `ShadingModelMaskInView`(SceneVisibility.cpp:1408)는 모바일 Deferred "DefaultLit만" 경로(MobileDeferredShadingPass.cpp:636·775·1083)에 쓴다. 타일 분류는 Substrate 쪽이다(Substrate.cpp:1025–1084 — layered surface 단계에서).
+
+Rocks 결정(BW2): BW 방식(view 마스크가 DefaultLit·Unlit뿐이고 GBuffer D가 없으면 `DeferredDefaultLitPixel`)을 들인다. 같은 원문의 진입점이라 Deferred 쿠킹에 늘 함께 있다 — 없으면 `Open`이 실패한다(옛 쿠킹 대체 없음). 대조: DefaultLit만 있는 장면에서 범용 PS와 byte 동일.
+
+#### 43.3.4 VoxelConeTracing 개정(A4)
+
+BW4 뒤 36장 개정 절을 따로 쓴다(BW5 설계). 들일 후보는 정적·동적 층 분리, 여섯 방향 방사휘도·차폐, 변경 voxel 즉시 조명과 주변 그림자 순환 재계산(프레임 예산), 그림자 맵 깊이로 입사광, 방향별 다중 반사 전파다. 각 후보는 SVOTI·Crassin 2011 근거와 장면 V CPU 대조를 갖춰야 한다. 고정 볼륨은 들이지 않는다.
+
+### 43.4 나눔
+
+| 단계 | 내용 | 시험 |
+|---|---|---|
+| BW1 | B1–B5 | 기존 장면 대조 그대로(직접광·장면 Y·장면 V), 형식 넷 |
+| BW2 | A3 DefaultLit 전용 조명 PS | DefaultLit 장면 범용 PS와 byte 동일, 진입점 없는 쿠킹은 Open 실패(단위) |
+| BW3a | A1 local 광원 캐시·이동성 | 단위: 캐시 방식 판정 표. Sandbox: 캐시 재사용 프레임 = 캐시 없는 프레임(byte), 정적 물체 이동 시 무효화, 움직이는 물체만 바뀌면 재사용 |
+| BW3b | A1 CSM 캐시(기본 끔) | 켬/끔 같은 결과(카메라 정지), 광원 방향 변경 시 무효화 |
+| BW4 | A2 하늘 capture 시간 분할 | 시간 분할 끝난 cube = 한 프레임 capture(허용차), 첫 프레임은 즉시 |
+| BW5 | A4 VCT 개정(설계 먼저, 여러 단계) | 장면 V CPU 대조 |
+| BW6 | C1–C5 결정과 들일 것 구현 | 항목별 UE 대조 |
+
+### 43.5 단계 세부
+
+#### 43.5a BW1 세부(개정 366)
+
+- **B1 직접광 조기 종료(BW/25725141d).** `ForwardLightContribution`에서 DefaultLit이면 두 곳에서 끝낸다: area NoL ≤ 0이면 그림자 표본 전에, 그림자 x = 0이면 contact shadow·BxDF 전에.
+  - 근거: `ForwardDefaultLitBxDF`는 NoL ≤ 0이면 확산·반사 모두 0을 돌려준다(rect의 LTC 반사도 같은 조건 안이다). 투과 항은 늘 0이고, contact shadow는 그림자 x에 곱할 뿐이다. 그래서 유한한 입력에서는 결과가 같다(NaN 입력은 0이 된다 — 주의).
+- **B2 볼륨 안개 보수 깊이(BW/19a704a99).** `VolumetricFogConservativeDepthCompute`는 셀 하나를 그룹 하나(8×8 스레드)가 맡는다. 스레드마다 셀 사각형을 8칸 간격으로 훑어 최소 깊이를 구하고, groupshared 축약(64 → 1)으로 합친다. 사각형이 비면(화면 밖) 0이다. dispatch는 격자 x × y 그룹이다. 그룹 크기·축약 칸 수는 이름 있는 상수다.
+- **B3 바뀐 단계만 재주입(BW/05b9fd84f).** 반사 1회(`bounces` 1)일 때만 쓴다. view 상태가 단계별 유효 비트(`validRadianceLevels`)와 마지막 주입 광원 목록을 갖는다.
+  - 무효화(전 단계): 다시 만듦, 반사 횟수·주입·발광 배율 변경, 주입 결속 실패, radiance atlas가 Ready가 아님, 광원 목록(주입 값 — 비교 연산자)이 바뀜.
+  - 무효화(그 단계): 창 이동, 점유가 풀린 페이지(`VoxelClipmap::ChangedLevels`), 이번 프레임 voxel화 갱신 페이지. 직접광 가시성 광선은 같은 단계만 읽어 한 페이지가 바뀌면 그 단계 전체 그림자가 바뀔 수 있기 때문이다.
+  - 모두 유효하면 직전 atlas를 import만 한다. 일부만 무효면 직전 atlas에 그 단계 brick만 다시 주입한다.
+- **B4 추적 주소(BW/f820b7ae4·2b6fd081e).**
+  - brick 좌표는 정수 나눗셈 대신 비트 연산이다. 이를 위해 atlas 한 변의 brick 수가 2의 거듭제곱이어야 한다(설정 검사가 거부 — 셰이더 static_assert 대신 C++ `ValidateVoxelConeTracingSettings`). 페이지 감기는 `min(page, page − pages)`이다(두 항이 [0, pages)라 한 번).
+  - brick 안쪽은 하드웨어 삼선형 표본(`SampleLevel` — 샘플러 이름 규칙 `voxelBrickAtlasReadSampler`·`voxelRadianceReadSampler`)이다. brick 경계를 넘는 축만 꼭짓점을 따로 읽어 섞는다. 창 끝은 앞의 `v ≤ extent` 검사로 이웃이 창 안이다.
+  - 하드웨어 보간 가중치 정밀도(D3D 8 bit 이상) 때문에 CPU 참조와의 차가 생길 수 있다. 장면 V 대조 허용차 안인지 확인하고, 넘으면 이 항목만 C로 옮긴다.
+- **B5 빈 atlas(BW/3d25df756).** 빈 점유·radiance 3D 대체 텍스처의 너비·높이를 1로 준다(이전에는 0 — 장치마다 다르게 처리).
+- **BW1 구현 기록(개정 367).**
+  - B4 비트 수는 `firstbithigh(pool ÷ brick 크기)`로 구한다(BW의 `pool == 128 ? 3 : 4` 대신 — 셰이더 쪽 숫자 가정 없음). 샘플러는 텍스처 이름 규칙의 자동 샘플러(선형·clamp)다.
+  - B3 무효화에 `coneMaxLength`(directional 가시성 길이 — 주입 셰이더가 읽는다)를 더했다(BW에는 없었다). 다시 주입한 단계 비트 `VoxelConeTracingInfo::injectedLevels`(시험·진단)를 둔다.
+  - 주의: 주입 상수의 페이지 위치는 카메라 상대(translated world)다. 창이 그대로인 채 카메라만 움직이면 이어 쓴 radiance는 새 카메라 기준 재계산과 부동소수 반올림만큼 다를 수 있다(값은 같은 world 위치의 같은 식).
+  - 형식 넷 PASS다: 장면 V radiance 최대 차 0.0041(Vulkan 0.0010 — B4 하드웨어 삼선형 뒤에도 기존 허용 안), 반사 1회 run의 직접광 프레임 재주입 단계 0x0이고 이어 쓴 radiance가 CPU 주입 참조와 맞는다. 장면 Y 보수 깊이 끔 첫 프레임 차 0(병렬 최소가 기존과 같다).
+- **시험.** 기존 대조가 그대로다(직접광 장면들, 장면 Y 보수 깊이, 장면 V). B3 단위 시험: `ChangedLevels`(같은 입력 0, 점유 해제·창 이동 시 그 단계). B3 Sandbox: 장면 V의 변경 없는 둘째 프레임 radiance = 전체 재주입 결과(byte).
+
+### 43.6 완료 기준과 알림
+
+- (a) 형식 넷 PASS. (b) BW 스위치 셋(`fixedCenter`·`fixedRadius`, `reuseUnchangedSkyCapture`, `fixedVolume`)과 `fxaaAfterTemporal`은 엔진에 없다. (c) breakwater가 rebase 뒤 엔진 커밋 없이 같은 장면을 그린다.
+- breakwater 세션에 단계 push마다 바뀐 API를 알린다. 입력(BW/3088ef2c1)과 머티리얼 쿠킹(BW/78c593929)은 각 담당 세션에 넘긴다.

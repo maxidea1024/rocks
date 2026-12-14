@@ -94,6 +94,10 @@ public:
     // 레벨을 연다(LevelAsset 여는 쪽 — 이미 그 레벨이면 성공). dirty 레벨이 열려 있으면 물음을
     // 열고 성공을 돌려준다(답에 따라 나중에 연다). 열기 실패는 오류 대화상자를 띄우고 그 오류다.
     Result<void> OpenLevel(AssetId id) noexcept;
+    // 물음·오류 대화상자 없이 레벨을 연다(38장 세부 1 — 시작 레벨과 New Level). 이미 그 레벨이면
+    // 성공이다. 실패 진단은 failure에 두고 로그는 부르는 쪽이 남긴다. 오류: 다른 레벨이 열려
+    // 있으면 Busy(먼저 닫는다 — 계약), 세션 Open의 오류.
+    Result<void> OpenLevelQuiet(AssetId id, AssetDiagnostic* failure) noexcept;
     // args.path에 빈 레벨을 만든다(LevelAsset 만드는 쪽 — 33.12절 5, 에셋 세션 CreateLevel:
     // 되돌리기 Create 단계 하나). 실패는 오류 대화상자를 띄우고 그 오류다.
     Result<AssetId> CreateLevel(const AssetCreateArgs& args) noexcept;

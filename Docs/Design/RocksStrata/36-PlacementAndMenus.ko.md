@@ -73,7 +73,7 @@
    - 셸 주 툴바(`ShellToolBar`)의 묶음 `Content`에 콤보 항목 `AddContent`를 둔다. 아이콘은 `Editor/Icons/Toolbar/AddContent.svg`(정육면체와 +)이고, 글은 "Add", 툴팁은 "Quickly add to the project."다.
    - 메뉴 `Shell.MainToolBar.AddQuickMenu`는 셸이 등록한다(묶음 `GetContent`의 Import Content).
    - LevelEditor 모듈이 묶음 `PlaceActors`·`PlacementPanel`·`Recent`를 동적 묶음으로 더한다(25장 STD82와 같은 모듈 소유 방식 — 모듈이 내려가면 빠진다).
-   - 경로 고르기 대화상자는 Asset Browser 모듈이 셸 서비스로 내준다(`/Game` 폴더 트리 + OK·Cancel — 창 크기는 UE `SContentBrowserPathPicker` 대응).
+   - 경로 고르기 대화상자는 38장 SL2의 `ShellAssetPathDialog`(폴더 모드 — Asset Browser 모듈이 셸 서비스로 내준다, STD208)다. PA3은 SL1–SL3 뒤다(배치는 열린 레벨이 있어야 한다).
 6. **Recent 저장(PA2).**
    - 사용자 설정 `Settings(Branch="Editor", Section="Placement")` 필드 `recentlyPlaced` = 타입 이름 목록이다(UE 키 `RecentlyPlaced` — 필드 이름은 Rocks 규칙).
    - 등록부에 없는 이름은 읽을 때 빼고 Info 로그를 남긴다.

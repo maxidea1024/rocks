@@ -1,7 +1,8 @@
 #include "SparksToolsLspTestSupport.h"
 
 // 언어 서버의 검증 리터럴 인자 시험이다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.8절 h3-D1–D3):
-// 이름 자동완성(종류·접두·기대 타입 거르기·`@cvar`·사전 절 없음·리터럴이 아닌 자리·textEdit 범위)과
+// 이름 자동완성(종류·접두·기대 타입 거르기·`@cvar`·사전 절 없음·리터럴이 아닌 자리·textEdit 범위),
+// 에셋 경로 자동완성(29.34절 c5-D4: 기대 타입·조상 타입·대소문자 무시 접두·기대 타입 없음)과
 // 태그 redirect 수정(범위·적용 뒤 깨끗함·`context.only`), 할당 실패. 사전은 시험 schema 폴더의
 // `Engine.sparkdict.json`이다(SparksTestHost/Schema).
 using namespace rocks;
@@ -45,8 +46,16 @@ constexpr LspLiteralCase LspLiteralCases[] = {
     {"UTF-16 columns",
      "fn F() {\n    _ = \"\xED\x95\x9C\xEA\xB8\x80\"; _ = Tag(\"Game.D|\");\n}\n"},
     {"comment", "fn F() {\n    // Tag(\"Da|\n}\n"},
-    {"asset (later — EI4)",
-     "fn F() {\n    let m: Soft<Mesh> = Asset(\"/Game/|\");\n    _ = m;\n}\n"},
+    {"asset: Soft<SoundAsset>",
+     "fn F() {\n    let m: Soft<SoundAsset> = Asset(\"/Game/|\");\n    _ = m;\n}\n"},
+    {"asset: DataAsset prefix",
+     "fn F() {\n    let d: DataAsset = Asset(\"/game/data/l|\");\n    _ = d;\n}\n"},
+    {"asset: optional",
+     "fn F() {\n    let d: DataAsset? = Asset(\"/Game/Data/R|\");\n    _ = d;\n}\n"},
+    {"asset: no expected type", "fn F() {\n    _ = Asset(\"/|\");\n}\n"},
+    {"asset: script class", "open class Rules : DataAsset {\n}\n\nfn F() {\n    let r: Rules = "
+                            "Asset(\"/Game/|\");\n    _ = r;\n}\n"},
+    {"asset: not an asset type", "fn F() {\n    let n: int = Asset(\"/Game/|\");\n    _ = n;\n}\n"},
 };
 
 #undef LSP_LITERAL_KNOBS
@@ -109,7 +118,27 @@ Status.Fire 12 tag | 1:14-1:16 Status.Fire
 == UTF-16 columns
 Game.Door 12 tag | 1:23-1:29 Game.Door
 == comment
-== asset (later — EI4)
+== asset: Soft<SoundAsset>
+/Game/Audio/DoorOpen 12 SoundAsset | 1:37-1:43 /Game/Audio/DoorOpen
+/Game/Spin 12 SoundAsset | 1:37-1:43 /Game/Spin
+== asset: DataAsset prefix
+/Game/Data/Loot 12 DataAsset | 1:30-1:42 /Game/Data/Loot
+/Game/Data/LootTable 12 DataAsset | 1:30-1:42 /Game/Data/LootTable
+== asset: optional
+/Game/Data/Rules 12 DataAsset | 1:31-1:43 /Game/Data/Rules
+== asset: no expected type
+/Game/Audio/DoorOpen 12 SoundAsset | 1:15-1:16 /Game/Audio/DoorOpen
+/Game/Data/Loot 12 DataAsset | 1:15-1:16 /Game/Data/Loot
+/Game/Data/LootTable 12 DataAsset | 1:15-1:16 /Game/Data/LootTable
+/Game/Data/Rules 12 DataAsset | 1:15-1:16 /Game/Data/Rules
+/Game/Spin 12 SoundAsset | 1:15-1:16 /Game/Spin
+== asset: script class
+== asset: not an asset type
+/Game/Audio/DoorOpen 12 SoundAsset | 1:24-1:30 /Game/Audio/DoorOpen
+/Game/Data/Loot 12 DataAsset | 1:24-1:30 /Game/Data/Loot
+/Game/Data/LootTable 12 DataAsset | 1:24-1:30 /Game/Data/LootTable
+/Game/Data/Rules 12 DataAsset | 1:24-1:30 /Game/Data/Rules
+/Game/Spin 12 SoundAsset | 1:24-1:30 /Game/Spin
 )";
 
 // 원문 text의 byte 위치 at의 LSP 위치(UTF-16 열)다.
@@ -282,8 +311,8 @@ TEST(SparksLsp_LiteralCompletionGolden) {
 }
 
 TEST(SparksLsp_LiteralCompletionWithoutSection) {
-    // 사전에 tags 절만 있으면 액션 리터럴은 후보가 없고(대조하지 않는 종류 — h-D1), `@cvar`는
-    // 사전 절 없이도 후보다.
+    // 사전에 tags 절만 있으면 액션·에셋 리터럴은 후보가 없고(대조하지 않는 종류 — h-D1, c5-D6),
+    // `@cvar`는 사전 절 없이도 후보다.
     SystemAllocator allocator;
     {
         LspFolder folder(allocator);
@@ -298,19 +327,20 @@ TEST(SparksLsp_LiteralCompletionWithoutSection) {
         constexpr StringView Text =
             "open class Knobs : WorldService {\n    @cvar(\"game.local.on\", Help: \"On\") var On "
             "= true;\n}\n\nfn F() {\n    _ = Action(\"\");\n    _ = Tag(\"\");\n"
-            "    let c: CVarRef<bool> = CVar(\"\");\n    _ = c;\n}\n";
+            "    let c: CVarRef<bool> = CVar(\"\");\n    _ = c;\n    _ = Asset(\"/\");\n}\n";
         LspScript script(allocator);
         script.Initialize(1, root.View())
             .Open(main.View(), 1, Text)
             .At(10, "textDocument/completion", main.View(), 5, 16)
             .At(11, "textDocument/completion", main.View(), 6, 13)
             .At(12, "textDocument/completion", main.View(), 7, 33)
+            .At(13, "textDocument/completion", main.View(), 9, 16)
             .End(2);
         const StringView arguments[] = {"--schema", schema.View()};
         const LspRun run = LspRunScript(allocator, arguments, script.text.View());
         CHECK(run.code == LspTestClean);
         String text(allocator);
-        for (int64 at = 10; at <= 12; ++at) {
+        for (int64 at = 10; at <= 13; ++at) {
             CHECK(text.TryAppend("--\n"));
             LspLiteralAppendItems(allocator, LspResultText(allocator, run.output.View(), at).View(),
                                   text);
@@ -318,7 +348,7 @@ TEST(SparksLsp_LiteralCompletionWithoutSection) {
 
         LspExpectText(text.View(),
                       "--\n--\nOnly 12 tag | 6:13-6:13 Only\n--\n"
-                      "game.local.on 12 @cvar bool | 7:33-7:33 game.local.on\n",
+                      "game.local.on 12 @cvar bool | 7:33-7:33 game.local.on\n--\n",
                       "completion without a dictionary section");
     }
 

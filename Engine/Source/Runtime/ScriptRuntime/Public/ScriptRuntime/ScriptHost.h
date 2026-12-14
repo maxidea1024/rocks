@@ -37,11 +37,12 @@ class TagDictionary;
 
 } // namespace tags
 
-// Sparks 문맥 이름의 종류다(ScriptRuntime 19.1절 f1-D1). 지금은 World뿐이다(Session·Input·Time은
-// EI5, Caller는 네트워크 단계). host의 Context 묶기가 참조 이름으로 종류를 찾고, 종류마다 문맥
-// 객체를 하나 둔다(ScriptHost::SetContext).
+// Sparks 문맥 이름의 종류다(ScriptRuntime 19.1절 f1-D1). World와 Input(20장 24.13절
+// c4b-D1)이다(Session은 EI5, Caller는 네트워크 단계, Time은 문맥 객체가 없다). host의 Context
+// 묶기가 참조 이름으로 종류를 찾고, 종류마다 문맥 객체를 하나 둔다(ScriptHost::SetContext).
 enum class ScriptContextKind : uint8 {
     World,
+    Input,
     Count
 };
 
@@ -195,6 +196,11 @@ using ScriptLiteralBind = Result<ScriptLiteralValue> (*)(void* context,
                                                          StringBuilderBase& reason) noexcept;
 using ScriptLiteralMake = sparks::VmFaultKind (*)(void* context, uint64 value,
                                                   sparks::VmHostCall& call) noexcept;
+
+// 하드 에셋 리터럴(기대 타입이 에셋 `T`·`T?`인 `Asset(...)`)의 공급자 종류 이름이다(25장 29.32절
+// c4-D1). 하드 리터럴의 링크 이름은 대상 타입 표기라 종류마다 다르므로, 이름으로 찾은 공급자가
+// 없고 대상 TypeId가 있으면 이 종류의 공급자를 쓴다(ScriptAssets bridge가 등록한다).
+inline constexpr StringView ScriptHardAssetLiteralKind = "Asset";
 
 // 리터럴 종류 하나의 공급자다(22절 a-D4). kind는 리터럴 결과 타입 이름의 `<` 앞 머리다(`Text`·
 // `InputAction`·`CVarRef`·`Soft`·하드 참조 에셋 타입 이름). context는 runtime보다 오래 산다.

@@ -62,6 +62,24 @@ ROCKS_PREFAB_API Result<void> CookPrefabArchetype(Allocator& allocator, TypeRegi
                                                   PrefabCookedArchetype& out,
                                                   AssetDiagnostic* failure = nullptr) noexcept;
 
+// 편집기 구성 원형 archetype의 쿠킹 EditorOnly 검증이다(CookPrefabArchetype의 1–2단계와 같은
+// 코드 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B8). 레벨 배치 쿠커가 배치 집합을 적용한
+// 원형(ExpandPrefabOverrideSet)에 불러 집합이 바꾼 부착·참조도 본다. 노드 0 원형은 늘 지난다.
+// 소유 스레드(쿠커 스레드) 전용이다. failure는 들어올 때 비운다.
+//
+// 사용 예(레벨 배치 쿠커):
+//   if (auto checked = CheckPrefabArchetypeEditorOnly(allocator, types, names, *expanded,
+//                                                     &failure);
+//       !checked) { return checked; }
+//
+// 오류(failure 진단 — asset = archetype.Asset()): names null·Editor 구성이 아님 InvalidArgument와
+// Error 로그, 검증 위반 InvalidArgument(CookPrefabArchetype과 같은 코드·detail·위반마다 Error
+// 로그), Stage·Commit의 오류, 임시 Registry 닫기 오류, 할당 실패.
+ROCKS_PREFAB_API Result<void>
+CheckPrefabArchetypeEditorOnly(Allocator& allocator, TypeRegistry& types, NamePool* names,
+                               const PrefabArchetype& archetype,
+                               AssetDiagnostic* failure = nullptr) noexcept;
+
 // 쿠킹 패키지 PrefabAsset의 원형 칸이다(16.37.2절 C1 — 본문 byte는 원형 Body()가 쥔다). 쿠커가
 // 에디터 객체의 같은 칸과 맞바꿔 쓴다.
 struct PrefabCookedFields {

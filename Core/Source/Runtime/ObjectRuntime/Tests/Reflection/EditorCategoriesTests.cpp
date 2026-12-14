@@ -87,6 +87,28 @@ TEST(EditorCategories_GeneratedTypeBlocks) {
     CHECK(Is(mode->displayName, "Editor Meta Mode"));
     CHECK(Is(mode->help, "How fast the fixture runs."));
 }
+
+// 필드 숨김·여러 줄(EditorMetadata 2.12절 규칙 9): 실행 병합(Sparks 하위)은 부모의 병합 목록을
+// 그대로 잇고, own이 목록을 가지면 조용히 버리지 않고 거부한다.
+TEST(EditorCategories_MergeInheritsFieldOverrides) {
+    using reflection_fixture::EditorMetaHiding;
+    const TypeEditorMeta* hiding = GeneratedType<EditorMetaHiding>::Schema().editor;
+    REQUIRE(hiding != nullptr);
+    REQUIRE(hiding->hiddenFields.Size() == 2 && hiding->multiLineFields.Size() == 1);
+    MergedTypeCategories merged;
+    REQUIRE(MergeTypeCategories(hiding, Lists("", "", "", "", ""), merged));
+    CHECK(merged.meta.hiddenFields.Data() == hiding->hiddenFields.Data());
+    CHECK(merged.meta.hiddenFields.Size() == 2);
+    CHECK(merged.meta.multiLineFields.Data() == hiding->multiLineFields.Data());
+    CHECK(merged.meta.multiLineFields.Size() == 1);
+
+    TypeEditorMeta own = Lists("", "", "", "", "");
+    own.hiddenFields = hiding->hiddenFields;
+    CHECK(MergeTypeCategories(hiding, own, merged).Error() == ErrorCode::InvalidArgument);
+    own.hiddenFields = {};
+    own.multiLineFields = hiding->multiLineFields;
+    CHECK(MergeTypeCategories(nullptr, own, merged).Error() == ErrorCode::InvalidArgument);
+}
 #endif
 
 // UE 규칙 표: 숨김·보임(상위 경로가 숨겨졌을 때만 남음, 앞 항목을 지운 뒤 상태로 판정), 펼침·접힘
