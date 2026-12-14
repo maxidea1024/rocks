@@ -385,7 +385,8 @@ TEST(CookProject_CorruptManifestAndRejects) {
     unlocked.cookLock = &noCookLock;
     CHECK(CookProject(env.allocator, unlocked, result).Error() == ErrorCode::InvalidArgument);
     CookRootLock otherRoot;
-    REQUIRE(otherRoot.Acquire(env.allocator, scene.layout.SavedDirectory(), "Android", 0));
+    REQUIRE(otherRoot.Acquire(env.allocator, scene.layout.SavedDirectory(), CookRootKind::Game,
+                              "Android", 0));
     CookProjectRequest elsewhere = scene.Request();
     elsewhere.cookLock = &otherRoot;
     CHECK(CookProject(env.allocator, elsewhere, result).Error() == ErrorCode::InvalidArgument);

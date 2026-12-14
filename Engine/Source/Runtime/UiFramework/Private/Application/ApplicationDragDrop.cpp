@@ -614,17 +614,17 @@ void Application::UpdateDragPath(PointerSource source, uint32 user, uint32 point
             --enters;
         }
 
-        // 빠진 요소는 안쪽부터 Leave, 새 요소는 바깥부터 Enter다. Leave는 숨거나 떨어진 요소에도
-        // 살아 있으면 보낸다(끌기 강조를 지울 자리 — UE SlateApplication.cpp 5791행 "might not even
-        // be in the hierarchy any more", 36.10절).
+        // 빠진 요소에 Leave, 새 요소에 Enter를 둘 다 안쪽부터 보낸다(UE SlateApplication.cpp 5897행
+        // FBubblePolicy, 29장·47.6절). Leave는 숨거나 떨어진 요소에도 살아 있으면 보낸다(끌기
+        // 강조를 지울 자리 — UE 5791행 "might not even be in the hierarchy any more", 36.10절).
         for (usize i = 0; i < exits && active(); ++i) {
             if (auto item = previous[i].Lock()) {
                 item->OnDragLeave(event);
             }
         }
 
-        while (enters && active()) {
-            const SharedPtr<Element>& item = path[--enters];
+        for (usize i = 0; i < enters && active(); ++i) {
+            const SharedPtr<Element>& item = path[i];
             if (IsFocusablePath(item.Get())) {
                 item->OnDragEnter(event);
             }

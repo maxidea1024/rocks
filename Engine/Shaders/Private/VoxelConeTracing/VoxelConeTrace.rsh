@@ -14,6 +14,20 @@
 // brick 한 변·brick 없음 표지·cone 상수(Renderer/VoxelConeTracing.h VoxelBrickSize·VoxelNoBrick·VoxelCone*)다.
 static const uint VoxelTraceBrickSize = 16u;
 static const uint VoxelTraceNoBrick = 0xFFFFFFFFu;
+// 정적·동적 층 페이지 표 칸(36.6c절 BW5c — CPU VoxelPageTableEntry): 하위 16비트 정적 brick(0xFFFF 없음), 상위 16비트
+// 동적 brick + 1(0 없음)이다.
+static const uint VoxelTraceLayerNoBrick = 0xFFFFu;
+static const uint VoxelTraceLayerShift = 16u;
+
+uint VoxelTraceStaticBrick(uint entry) {
+    const uint low = entry & VoxelTraceLayerNoBrick;
+    return entry == VoxelTraceNoBrick || low == VoxelTraceLayerNoBrick ? VoxelTraceNoBrick : low;
+}
+
+uint VoxelTraceDynamicBrick(uint entry) {
+    const uint high = entry >> VoxelTraceLayerShift;
+    return entry == VoxelTraceNoBrick || high == 0u ? VoxelTraceNoBrick : high - 1u;
+}
 static const uint VoxelTraceConeCount = 6u;
 static const float VoxelTraceHalfAngleTan = 0.57735026918962576;
 static const float VoxelTraceRingCos = 0.5;
@@ -71,6 +85,7 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
     const uint axisBits = firstbithigh(VOXEL_TRACE_POOL / VoxelTraceBrickSize);
     const uint axisMask = (1u << axisBits) - 1u;
     float result = 0.0;
+    bool layered = false;
     // mask의 부분집합만 순회한다. 경계가 없으면 표 조회와 필터링은 한 번이다.
     [loop] for (uint corner = mask; ; corner = (corner - 1u) & mask) {
         const uint3 bits = uint3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
@@ -83,16 +98,21 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
             // 두 항이 모두 [0, pages)라 한 번만 감으면 된다. pages는 2의 거듭제곱이 아닐 수도 있다.
             const uint3 page = info.originMod + c / VoxelTraceBrickSize;
             const uint3 slot = min(page, page - pages);
-            const uint brick = voxelPageTable.Load(int4(slot.x, slot.y, slot.z + level * pages, 0));
-            if (brick != VoxelTraceNoBrick) {
-                const uint3 brickOrigin =
-                    uint3(brick & axisMask, (brick >> axisBits) & axisMask, brick >> (2u * axisBits)) *
-                    VoxelTraceBrickSize;
-                const float3 uvw = (float3(brickOrigin + c % VoxelTraceBrickSize) + offset) / float(VOXEL_TRACE_POOL);
-                result += weight * voxelBrickAtlasRead.SampleLevel(voxelBrickAtlasReadSampler, uvw, 0).r;
+            // 두 층(정적·동적 — 36.6c절 BW5c)을 더한다.
+            const uint entry = voxelPageTable.Load(int4(slot.x, slot.y, slot.z + level * pages, 0));
+            [unroll] for (uint layer = 0u; layer < 2u; ++layer) {
+                const uint brick = layer == 0u ? VoxelTraceStaticBrick(entry) : VoxelTraceDynamicBrick(entry);
+                if (brick != VoxelTraceNoBrick) {
+                    layered = layered || layer == 1u;
+                    const uint3 brickOrigin =
+                        uint3(brick & axisMask, (brick >> axisBits) & axisMask, brick >> (2u * axisBits)) *
+                        VoxelTraceBrickSize;
+                    const float3 uvw = (float3(brickOrigin + c % VoxelTraceBrickSize) + offset) / float(VOXEL_TRACE_POOL);
+                    result += weight * voxelBrickAtlasRead.SampleLevel(voxelBrickAtlasReadSampler, uvw, 0).r;
 #if VOXEL_TRACE_RADIANCE
-                color += weight * voxelRadianceRead.SampleLevel(voxelRadianceReadSampler, uvw, 0).rgb;
+                    color += weight * voxelRadianceRead.SampleLevel(voxelRadianceReadSampler, uvw, 0).rgb;
 #endif
+                }
             }
         }
 
@@ -101,8 +121,71 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
         }
     }
 
+    // 동적 층을 읽은 표본만 합이 1을 넘으면 정규화한다(CPU SampleVoxelOpacityColor와 같다).
+    if (layered && result > 1.0) {
+#if VOXEL_TRACE_RADIANCE
+        color *= 1.0 / result;
+#endif
+        result = 1.0;
+    }
+
     return result;
 }
+
+#ifndef VOXEL_TRACE_DIRECTIONAL
+#define VOXEL_TRACE_DIRECTIONAL 0
+#endif
+
+#if VOXEL_TRACE_DIRECTIONAL
+// 6방향 표본이다(36.6d절 BW5d — CPU SampleVoxelDirectionalColor와 같은 규칙). 단계 level(≥ 1)의 축소 영역(단계 level − 1 창
+// 최소부터 축마다 S = 8P voxel)에서 연속 voxel 좌표가 [0, S − 1]이면 진행 방향 부호 쪽 면 셋의 삼선형 값을 |성분| ÷ Σ|성분|로
+// 섞는다. 영역 밖이면 −1이다. 방향 텍스처는 단계 홀짝 둘(voxelDirectionalOdd — 단계 1·3·5·7, voxelDirectionalEven — 2·4·6)이고
+// slab은 (단계 slab × 6 + 면) × S다.
+static const uint VoxelTraceDirectionalFaces = 6u;
+static const uint VoxelTraceDirectionalVoxelsPerPage = 8u;
+
+float VoxelTraceDirectionalColor(uint level, float3 position, float3 direction, out float3 color) {
+    color = float3(0.0, 0.0, 0.0);
+    if (level == 0u) {
+        return -1.0;
+    }
+
+    const uint size = VOXEL_TRACE_PAGES * VoxelTraceDirectionalVoxelsPerPage;
+    const VoxelTraceLevel finer = VoxelTraceLoadLevel(level - 1u);
+    const float voxel = VoxelTraceLoadLevel(level).voxelSize;
+    const float3 u = (position - finer.windowMin) / voxel - 0.5;
+    if (any(u < 0.0) || any(u > float(size - 1u))) {
+        return -1.0;
+    }
+
+    const float3 magnitude = abs(direction);
+    const float total = magnitude.x + magnitude.y + magnitude.z;
+    if (!(total > 0.0)) {
+        return -1.0;
+    }
+
+    const uint levels = VOXEL_TRACE_LEVELS;
+    const bool odd = (level & 1u) != 0u;
+    const uint slab = odd ? (level - 1u) / 2u : level / 2u - 1u;
+    const uint slabs = odd ? max(1u, levels / 2u) : max(1u, (levels - 1u) / 2u);
+    const float3 dims = float3(float(size), float(size), float(size * VoxelTraceDirectionalFaces * slabs));
+    float opacity = 0.0;
+    [unroll] for (uint axis = 0u; axis < 3u; ++axis) {
+        const float share = magnitude[axis] / total;
+        if (share > 0.0) {
+            const uint face = axis * 2u + (direction[axis] >= 0.0 ? 0u : 1u);
+            const float zBase = float((slab * VoxelTraceDirectionalFaces + face) * size);
+            const float3 uvw = (float3(u.x, u.y, zBase + u.z) + 0.5) / dims;
+            const float4 value = odd ? voxelDirectionalOdd.SampleLevel(voxelDirectionalOddSampler, uvw, 0)
+                                     : voxelDirectionalEven.SampleLevel(voxelDirectionalEvenSampler, uvw, 0);
+            color += share * value.rgb;
+            opacity += share * value.a;
+        }
+    }
+
+    return opacity;
+}
+#endif
 
 float VoxelTraceOpacity(uint level, float3 position) {
     float3 color;
@@ -133,7 +216,20 @@ float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAng
         float sampled = -1.0;
         float3 color = float3(0.0, 0.0, 0.0);
         [loop] for (; level < levels; ++level) {
+#if VOXEL_TRACE_DIRECTIONAL
+            // 위 단계의 축소 영역은 방향 값(36.6d절 BW5d), 그 밖은 무방향 표본이다. HLSL ?:는 양쪽을 다
+            // 계산하므로 if로 끔일 때 방향 표본을 읽지 않는다.
+            sampled = -1.0;
+            if (VOXEL_TRACE_DIRECTIONAL_ON && level >= 1u) {
+                sampled = VoxelTraceDirectionalColor(level, position, direction, color);
+            }
+
+            if (sampled < 0.0) {
+                sampled = VoxelTraceOpacityColor(level, position, color);
+            }
+#else
             sampled = VoxelTraceOpacityColor(level, position, color);
+#endif
             if (sampled >= 0.0) {
                 break;
             }
@@ -237,12 +333,13 @@ float3 VoxelTraceTranslucencyIrradiance(float3 position) {
 }
 
 // voxel 광선 가시성이다(36.4b절 VC4b — CPU VoxelLightVisibility와 같은 규칙): position(voxel 중심)에서 방향 direction(광원
-// 쪽 단위 벡터)으로 1 voxel부터(축 방향은 voxel 중심을 표본 — 한 겹 가림도 막힌다) voxel 하나씩 같은 단계 opacity를 누적하고, distance를 넘거나 창 밖이거나 불투명(0.99)이면
-// 끝난다(64 걸음 상한). 1 − 누적 α다.
+// 쪽 단위 벡터)으로 1 voxel부터(축 방향은 voxel 중심을 표본 — 한 겹 가림도 막힌다) voxel 하나씩 opacity를 누적한다. 그 단계 창을
+// 벗어나면 더 넓은 단계에서 같은 점부터 그 단계 voxel 크기로 이어 걷는다(36.6a절 BW5a). distance를 넘거나 가장 넓은 단계의 창
+// 밖이거나 불투명(0.99)이면 끝난다(64 걸음 상한). 1 − 누적 α다.
 static const float VoxelVisibilityStartVoxels = 1.0;
 
 float VoxelLightVisibility(uint level, float3 position, float3 direction, float distance) {
-    const float voxel = VoxelTraceLoadLevel(level).voxelSize;
+    float voxel = VoxelTraceLoadLevel(level).voxelSize;
     float t = VoxelVisibilityStartVoxels * voxel;
     float alpha = 0.0;
     [loop] for (uint step = 0u; step < VoxelTraceMaxSteps; ++step) {
@@ -250,7 +347,14 @@ float VoxelLightVisibility(uint level, float3 position, float3 direction, float 
             break;
         }
 
-        const float sampled = VoxelTraceOpacity(level, position + direction * t);
+        const float3 samplePosition = position + direction * t;
+        float sampled = VoxelTraceOpacity(level, samplePosition);
+        [loop] while (sampled < 0.0 && level + 1u < VOXEL_TRACE_LEVELS) {
+            ++level;
+            voxel = VoxelTraceLoadLevel(level).voxelSize;
+            sampled = VoxelTraceOpacity(level, samplePosition);
+        }
+
         if (sampled < 0.0) {
             break;
         }

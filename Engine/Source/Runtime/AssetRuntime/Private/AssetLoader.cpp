@@ -192,6 +192,7 @@ Result<AssetLoadHandle> AssetLoader::Request(const AssetLoadRequest& request,
     }
 
     Impl& impl = *impl_;
+    impl.RequireNoEntryBatch();
     if (!impl.OnOwnerThread()) {
         return fail(ErrorCode::WrongThread, AssetDiagnosticCode::None, request.id);
     }
@@ -208,12 +209,11 @@ Result<AssetLoadHandle> AssetLoader::Request(const AssetLoadRequest& request,
         return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None, request.id);
     }
 
-    const CookedManifestEntry* found = config_.manifest->Find(request.id);
-    if (found == nullptr) {
+    const uint32 entry = impl.FindEntry(request.id);
+    if (entry == LoaderNoIndex) {
         return fail(ErrorCode::NotFound, AssetDiagnosticCode::MissingDependency, request.id);
     }
 
-    const uint32 entry = impl.EntryIndex(found);
     // 요청 칸을 먼저 잡는다(되돌림이 쉽다).
     uint32 index = impl.freeRequest;
     if (index == LoaderNoIndex) {
@@ -253,6 +253,17 @@ Result<AssetLoadHandle> AssetLoader::Request(const AssetLoadRequest& request,
         if (!resolved) {
             impl.requests[index].used = false;
             release();
+            if (resolved.Error() == ErrorCode::NotFound) {
+                // 폐포의 Hard 대상이 빈 칸이다(방어 — AS 22.4절 1).
+                auto missing = fail(ErrorCode::NotFound, AssetDiagnosticCode::MissingDependency,
+                                    impl.resolveReferrer);
+                if (failure != nullptr) {
+                    failure->related = impl.resolveMissing;
+                }
+
+                return missing;
+            }
+
             return fail(resolved.Error(), AssetDiagnosticCode::None, request.id);
         }
 
@@ -321,12 +332,86 @@ Result<TypeId> AssetLoader::AssetType(AssetId asset) const noexcept {
         return Result<TypeId>::Failure(ErrorCode::WrongThread);
     }
 
-    const CookedManifestEntry* found = config_.manifest->Find(asset);
-    if (found == nullptr) {
+    const uint32 entry = impl_->FindEntry(asset);
+    if (entry == LoaderNoIndex) {
         return Result<TypeId>::Failure(ErrorCode::NotFound);
     }
 
-    return Result<TypeId>::Success(found->type);
+    return Result<TypeId>::Success(impl_->Entry(entry).type);
+}
+
+void AssetLoader::RequireEntryAccess() const noexcept {
+    // AssetManager 내부 조회라 어기면 계약 위반이다.
+    if (impl_ == nullptr || !impl_->OnOwnerThread()) {
+        platform::Fatal("AssetLoader entry table read before Initialize or off the owner thread");
+    }
+}
+
+uint32 AssetLoader::EntryCount() const noexcept {
+    RequireEntryAccess();
+    return static_cast<uint32>(impl_->entryData.Size());
+}
+
+uint32 AssetLoader::FindEntryIndex(AssetId asset) const noexcept {
+    RequireEntryAccess();
+    return impl_->FindEntry(asset);
+}
+
+const CookedManifestEntry* AssetLoader::EntryAt(uint32 index) const noexcept {
+    RequireEntryAccess();
+    return index < impl_->entryData.Size() ? impl_->entryData[index] : nullptr;
+}
+
+AssetEntryReplaceState AssetLoader::EntryReplaceState(AssetId asset) const noexcept {
+    RequireEntryAccess();
+    const uint32 slot = impl_->FindEntry(asset);
+    return slot == LoaderNoIndex ? AssetEntryReplaceState::Free : impl_->ReplaceState(slot);
+}
+
+Result<uint32> AssetLoader::PrepareAddEntries(Span<const CookedManifestEntry> add,
+                                              Span<const AssetId> remove,
+                                              AssetDiagnostic* failure) noexcept {
+    auto refuse = [failure](ErrorCode error) noexcept {
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->error = error;
+        }
+
+        return Result<uint32>::Failure(error);
+    };
+    if (impl_ == nullptr) {
+        return refuse(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    impl.RequireNoEntryBatch();
+    if (!impl.OnOwnerThread()) {
+        return refuse(ErrorCode::WrongThread);
+    }
+
+    if (impl.inCallback) {
+        return refuse(ErrorCode::WrongContext);
+    }
+
+    if (impl.shutDown) {
+        return refuse(ErrorCode::ShuttingDown);
+    }
+
+    return impl.PrepareEntries(add, remove, failure);
+}
+
+void AssetLoader::CommitAddEntries() noexcept {
+    RequireEntryAccess();
+    impl_->CommitEntries();
+}
+
+void AssetLoader::AbandonAddEntries() noexcept {
+    RequireEntryAccess();
+    if (!impl_->batch.pending) {
+        platform::Fatal("AssetLoader::AbandonAddEntries without a prepared batch");
+    }
+
+    impl_->batch.Clear();
 }
 
 Result<AssetLoadStatus> AssetLoader::Status(AssetLoadHandle handle) const noexcept {
@@ -358,6 +443,7 @@ Result<void> AssetLoader::SetPriority(AssetLoadHandle handle, LoadPriority prior
     }
 
     Impl& impl = *impl_;
+    impl.RequireNoEntryBatch();
     if (!impl.OnOwnerThread()) {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
@@ -387,6 +473,7 @@ Result<void> AssetLoader::Release(AssetLoadHandle handle) noexcept {
     }
 
     Impl& impl = *impl_;
+    impl.RequireNoEntryBatch();
     if (!impl.OnOwnerThread()) {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
@@ -415,6 +502,7 @@ Result<AssetLoaderPumpResult> AssetLoader::Pump(const AssetLoaderPumpBudget& bud
     }
 
     Impl& impl = *impl_;
+    impl.RequireNoEntryBatch();
     if (!impl.OnOwnerThread()) {
         return Result<Out>::Failure(ErrorCode::WrongThread);
     }
@@ -443,6 +531,7 @@ Result<void> AssetLoader::WaitForCompletions() noexcept {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    impl_->RequireNoEntryBatch();
     impl_->WaitCompletions();
     return Result<void>::Success();
 }
@@ -454,6 +543,7 @@ Result<AssetLoadStatus> AssetLoader::WaitFor(AssetLoadHandle handle, const char*
     }
 
     Impl& impl = *impl_;
+    impl.RequireNoEntryBatch();
     if (!impl.OnOwnerThread()) {
         return Result<Out>::Failure(ErrorCode::WrongThread);
     }
@@ -631,6 +721,7 @@ Result<void> AssetLoader::Describe(AssetLoaderSnapshot& out) const noexcept {
     out.packagesInFlight = impl.packagesInFlight;
     out.tempBytesInFlight = impl.tempBytesInFlight;
     out.syncWaits = impl.syncWaits;
+    out.entryInvariantScans = impl.entryInvariantScans;
     out.syncWaitNanoseconds = impl.syncWaitNanoseconds;
     // 고리에서 오래된 것부터 옮긴다.
     constexpr uint64 Capacity = AssetLoaderSnapshot::RecentSyncWaitCapacity;
@@ -651,12 +742,12 @@ Result<ObjectHandle> AssetLoader::FindPackage(AssetId asset) noexcept {
         return Result<ObjectHandle>::Failure(ErrorCode::WrongThread);
     }
 
-    const CookedManifestEntry* found = config_.manifest->Find(asset);
-    if (found == nullptr) {
+    const uint32 entry = impl_->FindEntry(asset);
+    if (entry == LoaderNoIndex) {
         return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
     }
 
-    const uint32 loaded = impl_->entryLoaded[impl_->EntryIndex(found)];
+    const uint32 loaded = impl_->entryLoaded[entry];
     if (loaded == LoaderNoIndex) {
         return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
     }
@@ -670,6 +761,7 @@ Result<void> AssetLoader::TakePublished(Array<AssetLoaderPublished>& out) noexce
     }
 
     Impl& impl = *impl_;
+    impl.RequireNoEntryBatch();
     if (!impl.OnOwnerThread()) {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
@@ -695,12 +787,12 @@ Result<uint32> AssetLoader::PublishedHolds(AssetId asset) const noexcept {
         return Result<uint32>::Failure(ErrorCode::WrongThread);
     }
 
-    const CookedManifestEntry* found = config_.manifest->Find(asset);
-    if (found == nullptr) {
+    const uint32 entry = impl_->FindEntry(asset);
+    if (entry == LoaderNoIndex) {
         return Result<uint32>::Failure(ErrorCode::NotFound);
     }
 
-    return Result<uint32>::Success(impl_->publishedHolds[impl_->EntryIndex(found)]);
+    return Result<uint32>::Success(impl_->publishedHolds[entry]);
 }
 
 Result<void> AssetLoader::RetirePublished(Span<const AssetId> assets) noexcept {
@@ -709,6 +801,7 @@ Result<void> AssetLoader::RetirePublished(Span<const AssetId> assets) noexcept {
     }
 
     Impl& impl = *impl_;
+    impl.RequireNoEntryBatch();
     if (!impl.OnOwnerThread()) {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
@@ -724,12 +817,11 @@ Result<void> AssetLoader::RetirePublished(Span<const AssetId> assets) noexcept {
     // 모두 확인한 뒤에만 바꾼다: 매니페스트에 있고, PostLoad까지 마친 공개 패키지이고(단위 없음),
     // 공개 보유가 없고, 같은 id가 두 번 나오지 않는다. 바꾸기는 할당하지 않는다(칸을 퇴출로 표시).
     for (usize index = 0; index < assets.Size(); ++index) {
-        const CookedManifestEntry* found = config_.manifest->Find(assets[index]);
-        if (found == nullptr) {
+        const uint32 entry = impl.FindEntry(assets[index]);
+        if (entry == LoaderNoIndex) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        const uint32 entry = impl.EntryIndex(found);
         if (impl.entryLoaded[entry] == LoaderNoIndex || impl.entryUnit[entry] != LoaderNoIndex ||
             impl.publishedHolds[entry] != 0) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -743,7 +835,7 @@ Result<void> AssetLoader::RetirePublished(Span<const AssetId> assets) noexcept {
     }
 
     for (AssetId asset : assets) {
-        const uint32 entry = impl.EntryIndex(config_.manifest->Find(asset));
+        const uint32 entry = impl.FindEntry(asset);
         impl.slotStates[impl.entryLoaded[entry]] = static_cast<uint8>(LoaderSlot::Retired);
         impl.entryLoaded[entry] = LoaderNoIndex;
     }
@@ -757,6 +849,7 @@ Result<void> AssetLoader::ReleaseRetired(Span<const uint32> slots) noexcept {
     }
 
     Impl& impl = *impl_;
+    impl.RequireNoEntryBatch();
     if (!impl.OnOwnerThread()) {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
@@ -800,6 +893,7 @@ Result<void> AssetLoader::Shutdown() noexcept {
     }
 
     Impl& impl = *impl_;
+    impl.RequireNoEntryBatch();
     if (!impl.OnOwnerThread()) {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }

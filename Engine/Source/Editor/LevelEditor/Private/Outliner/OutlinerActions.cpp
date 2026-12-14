@@ -173,6 +173,38 @@ Result<void> OutlinerNoteActor(World& world, ObjectHandle actor, OutlinerLabelSc
                                        : OutlinerLabelSchemaText(schema.name));
 }
 
+// actor의 보이는 이름과 정확한 타입을 candidate에 쓴다(label, 비면 타입 도구 이름 — 없으면 타입
+// 이름. OutlinerNoteActor와 같은 규칙).
+Result<void> OutlinerDescribeCandidate(World& world, ObjectHandle actor,
+                                       OutlinerAttachCandidate& candidate) noexcept {
+    candidate.actor = actor;
+    Result<void> named = Result<void>::Success();
+    auto read = world.With<Actor>(
+        actor, [&](Actor& value) noexcept { named = candidate.name.TryAssign(value.Label()); });
+    if (!read) {
+        return read;
+    }
+
+    if (!named) {
+        return named;
+    }
+
+    auto lease = world.Objects().AcquireType(world.Access(), actor);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    candidate.type = lease.Value().Id();
+    if (!candidate.name.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const auto& schema = lease.Value().Schema();
+    return candidate.name.TryAssign(schema.toolName.Size() != 0
+                                        ? OutlinerLabelSchemaText(schema.toolName)
+                                        : OutlinerLabelSchemaText(schema.name));
+}
+
 // prefix 뒤에 index의 10진 숫자를 붙여 out에 쓴다.
 Result<void> OutlinerFormatIndexedLabel(StringView prefix, uint64 index, String& out) noexcept {
     // uint64 10진 최대 자릿수다.
@@ -378,6 +410,61 @@ CommandResult OutlinerActions::Detach(const OutlinerEditTarget& target, uint64 r
     }
 
     return OutlinerFinishScope(target, begun.transactionId, last);
+}
+
+bool OutlinerActions::IsLevelActor(World& world, ObjectHandle level, ObjectHandle actor) noexcept {
+    if (actor.IsNull() || world.IsPendingDestroy(actor)) {
+        return false;
+    }
+
+    auto borrowed = world.Resolve<Actor>(actor);
+    if (!borrowed) {
+        return false;
+    }
+
+    auto resolved = borrowed.Value().Get();
+    const ObjectHandle owner = level.IsNull() ? world.PersistentLevel() : level;
+    return resolved && resolved.Value()->GetLevel() == owner;
+}
+
+Result<void> OutlinerActions::AttachCandidates(Allocator& allocator, World& world,
+                                               ObjectHandle level,
+                                               Span<const ObjectHandle> selected, StringView filter,
+                                               Array<OutlinerAttachCandidate>& out) noexcept {
+    out.Clear();
+    if (selected.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Result<void> collected = Result<void>::Success();
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        if (!collected || !IsLevelActor(world, level, actor) ||
+            CheckAttach(world, selected, actor) != ActorAttachCheck::Allowed) {
+            return;
+        }
+
+        OutlinerAttachCandidate candidate(allocator);
+        if (collected = OutlinerDescribeCandidate(world, actor, candidate); !collected) {
+            return;
+        }
+
+        if (!filter.IsEmpty() && !candidate.name.View().Contains(filter)) {
+            return;
+        }
+
+        collected = out.TryPushBack(Move(candidate));
+    });
+    if (!collected) {
+        out.Clear();
+        return collected;
+    }
+
+    out.Sort(
+        [](const OutlinerAttachCandidate& left, const OutlinerAttachCandidate& right) noexcept {
+            const int order = CompareIgnoringAsciiCase(left.name.View(), right.name.View());
+            return order != 0 ? order < 0 : ObjectHandleLess(left.actor, right.actor);
+        });
+    return Result<void>::Success();
 }
 
 Result<void> OutlinerActions::MakeUniqueLabel(World& world, StringView base, ObjectHandle ignore,

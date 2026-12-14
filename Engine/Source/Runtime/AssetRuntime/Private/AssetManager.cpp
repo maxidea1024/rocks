@@ -19,6 +19,7 @@ AssetManager::Impl::Impl(AssetManager& owner, const AssetManagerConfig& config) 
       emptiedEdgeNodes(allocator), published(allocator), changes(allocator), workStack(allocator),
       mergeSet(allocator), cycleOwners(allocator), cycleTargets(allocator),
       scratchAssets(allocator), scratchSlots(allocator), deliver(allocator) {
+    preparer = config.preparer;
 }
 
 AssetManager::Impl::~Impl() {
@@ -131,7 +132,7 @@ Result<void> AssetManager::Initialize(AssetDiagnostic* failure) noexcept {
         return initialized;
     }
 
-    const usize entries = loader.manifest->entries.Size();
+    const usize entries = impl.loader->EntryCount();
     if (auto sized = impl.entryPackage.TryResize(entries); !sized) {
         discard();
         return fail(sized.Error());
@@ -161,6 +162,43 @@ ObjectRegistry& AssetManager::Registry() noexcept {
 
 AssetLoader& AssetManager::Loader() noexcept {
     return *impl_->loader;
+}
+
+Result<AssetId> AssetManager::FindByPath(StringView path) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<AssetId>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<AssetId>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    // 원천 모드에서는 색인이 권위다(지운 에셋·옮긴 경로가 로더 표의 낡은 항목보다 먼저다).
+    return impl.preparer != nullptr ? impl.preparer->FindByPath(path)
+                                    : impl.loader->FindByPath(path);
+}
+
+Result<TypeId> AssetManager::AssetType(AssetId asset) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<TypeId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<TypeId>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<TypeId>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    return impl.preparer != nullptr ? impl.preparer->AssetType(asset)
+                                    : impl.loader->AssetType(asset);
 }
 
 Result<AssetScope> AssetManager::CreateScope() noexcept {
@@ -330,6 +368,10 @@ Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const
     }
 
     const uint32 index = started.Value();
+    if (impl.tickets[index].preparing) {
+        impl.WaitForPrepared(index);
+    }
+
     if (!impl.tickets[index].done) {
         auto waited = impl.loader->WaitFor(impl.tickets[index].loaderHandle, site);
         if (!waited) {
@@ -382,14 +424,21 @@ Result<DeferredCommand> AssetManager::RunWhenReady(AssetId asset, NotReadyPolicy
         return Result<DeferredCommand>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    const CookedManifestEntry* entry = config_.loader.manifest->Find(asset);
-    if (entry == nullptr) {
-        return Result<DeferredCommand>::Failure(ErrorCode::NotFound);
+    impl.RequireEntryTableInSync();
+    // 준비자가 있으면 로더 표에 아직 없는 id도 받는다(색인에 없으면 NotFound — AS 22.4절 2).
+    const uint32 entryIndex = impl.loader->FindEntryIndex(asset);
+    if (entryIndex == AssetLoaderNoEntry) {
+        if (impl.preparer == nullptr) {
+            return Result<DeferredCommand>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto type = impl.preparer->AssetType(asset); !type) {
+            return Result<DeferredCommand>::Failure(type.Error());
+        }
     }
 
     if (policy == NotReadyPolicy::Fail) {
-        const auto index = static_cast<uint32>(entry - config_.loader.manifest->entries.Data());
-        if (impl.entryPackage[index] == ManagerNoIndex) {
+        if (entryIndex == AssetLoaderNoEntry || impl.entryPackage[entryIndex] == ManagerNoIndex) {
             return Result<DeferredCommand>::Failure(ErrorCode::NotReady);
         }
     }
@@ -498,12 +547,18 @@ Result<AssetManagerPumpResult> AssetManager::Pump(const AssetManagerPumpBudget& 
     }
 
     AssetManagerPumpResult result;
-    // (1) 해제 큐 → (2) 로더 → (3) 넘겨받기 → (4) 간선 → (5) 티켓 → (6) 판정 → (7)
-    // Closing·Discarding → (8) callback·보류 명령(11.7절 4).
+    // (1) 해제 큐 → (1a) 준비자 넘기기 → (1b) 준비 티켓 → (2) 로더 → (3) 넘겨받기 → (4) 간선 →
+    // (5) 티켓 → (6) 판정 → (7) Closing·Discarding → (8) callback·보류 명령(11.7절 4, AS 22.4절
+    // 2). 준비자 Pump 오류는 나머지 단계를 막지 않고 끝에 돌려준다.
+    impl.RequireEntryTableInSync();
     impl.DrainReleases();
+    const Result<void> prepared = impl.PumpPreparer(AssetPrepareWork::Deliver);
+    impl.AdvancePreparingTickets();
     auto pumped = impl.loader->Pump(budget.loader);
     if (!pumped) {
-        return Result<AssetManagerPumpResult>::Failure(pumped.Error());
+        // 처음 오류를 준다(준비자 오류가 먼저 났다).
+        return Result<AssetManagerPumpResult>::Failure(prepared ? pumped.Error()
+                                                                : prepared.Error());
     }
 
     result.loader = pumped.Value();
@@ -529,6 +584,10 @@ Result<AssetManagerPumpResult> AssetManager::Pump(const AssetManagerPumpBudget& 
     result.callbacks = impl.DeliverCallbacks();
     result.callbacks += impl.DeliverPrimary();
     result.deferredCommands = impl.RunDeferred();
+    if (!prepared) {
+        return Result<AssetManagerPumpResult>::Failure(prepared.Error());
+    }
+
     return Result<AssetManagerPumpResult>::Success(result);
 }
 
@@ -588,7 +647,47 @@ Result<void> AssetManager::Describe(AssetManagerSnapshot& out) const noexcept {
 
     out.deferredCommands = impl.activeDeferred;
     out.lateEdgesIntoDiscarding = impl.lateEdgesIntoDiscarding;
+    out.preparingTickets = 0;
+    for (const ManagerTicket& ticket : impl.tickets) {
+        if (ticket.used && ticket.preparing) {
+            ++out.preparingTickets;
+        }
+    }
+
+    out.prepareWaits = impl.prepareWaits;
+    out.prepareWaitNanoseconds = impl.prepareWaitNanoseconds;
     return Result<void>::Success();
+}
+
+Result<void> AssetManager::AddEntries(Span<const CookedManifestEntry> add,
+                                      Span<const AssetId> remove,
+                                      AssetDiagnostic* failure) noexcept {
+    auto refuse = [failure](ErrorCode error) noexcept {
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->error = error;
+        }
+
+        return Result<void>::Failure(error);
+    };
+    if (impl_ == nullptr) {
+        return refuse(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return refuse(ErrorCode::WrongThread);
+    }
+
+    if (impl.inCallback) {
+        return refuse(ErrorCode::WrongContext);
+    }
+
+    if (impl.shutDown) {
+        return refuse(ErrorCode::ShuttingDown);
+    }
+
+    return impl.ChangeEntries(add, remove, failure);
 }
 
 Result<void> AssetManager::Shutdown() noexcept {
@@ -675,7 +774,8 @@ Result<StreamedBulk> AssetManager::OpenStreamedBulk(const AssetLease& lease,
 
     const SidecarKind kind = bulkSlot.Value().file;
     const PackageSidecarState* sidecar = package.Value()->Sidecar(kind);
-    const CookedManifestEntry* entry = config_.loader.manifest->Find(slot.asset);
+    const CookedManifestEntry* entry =
+        impl.loader->EntryAt(impl.loader->FindEntryIndex(slot.asset));
     if (!bulkSlot.Value().streamed || sidecar == nullptr || entry == nullptr) {
         return Result<Out>::Failure(ErrorCode::Unsupported);
     }
@@ -780,13 +880,13 @@ Result<AssetLease> AssetManager::AcquireResidentLease(AssetId asset) noexcept {
         return Result<AssetLease>::Failure(ErrorCode::ShuttingDown);
     }
 
-    const CookedManifestEntry* entry = config_.loader.manifest->Find(asset);
-    if (entry == nullptr) {
+    impl.RequireEntryTableInSync();
+    const uint32 index = impl.loader->FindEntryIndex(asset);
+    if (index == AssetLoaderNoEntry) {
         return Result<AssetLease>::Failure(ErrorCode::NotFound);
     }
 
     // 지금 패키지는 Resident·Closing일 때만 있다(Discarding이면 없음 — 11.7절 16).
-    const auto index = static_cast<uint32>(entry - config_.loader.manifest->entries.Data());
     const uint32 package = impl.entryPackage[index];
     if (package == ManagerNoIndex) {
         return Result<AssetLease>::Failure(ErrorCode::NotReady);

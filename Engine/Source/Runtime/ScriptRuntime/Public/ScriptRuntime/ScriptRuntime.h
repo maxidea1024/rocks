@@ -18,6 +18,10 @@ struct ScriptEventOps;
 struct ScriptEventBlock;
 class ScriptEventLinks;
 struct ScriptSharedModule;
+struct ScriptValueRevision;
+struct ScriptReloadStep;
+struct ScriptRegistrationHolder;
+enum class ScriptHolderKind : uint8;
 class ScriptTraceRecorder;
 } // namespace detail
 
@@ -56,6 +60,9 @@ struct ScriptReloadReport {
     uint32 removedClasses = 0;
     uint32 replacedObjects = 0;
     uint32 pendingReplacements = 0;
+    // 모듈 목록 변경(32.26절 EI6b6): 더한 모듈 수와 뺀 모듈 수다.
+    uint32 addedModules = 0;
+    uint32 removedModules = 0;
     sparks::VmReloadReport vm{};
 };
 
@@ -220,8 +227,10 @@ public:
     // — 바뀐 클래스는 TypeSchema revision을 등록하고 붙은 객체의 revision을 바꾼다, 더한 클래스는
     // 등록하고 instance 없는 지운 클래스는 해제한다). 수명 hook·`@tick` 변경도 R2다(EI6b2 — 바뀐
     // 객체마다 revision 관찰자가 불린다). 끝에 Tick 중지가 풀린 객체를 알리고, Start가 없어져
-    // 실행이 취소된 객체의 Start를 끝낸다(SettleStarts). executions는 정지 실행 처리다(Tryout 기본
-    // Cancel — SL 12.4절).
+    // 실행이 취소된 객체의 Start를 끝낸다(SettleStarts). 노출 이벤트 변경도 R2다(EI6b3 — instance의
+    // 엔진 구독·바인딩은 같은 FieldId·같은 배치의 이벤트로 옮기고, 매개변수가 바뀌거나 지운
+    // 이벤트의 바인딩은 Warning 뒤 버린다). executions는 정지 실행 처리다(Tryout 기본 Cancel —
+    // SL 12.4절).
     //
     // 사용 예(reload 경계 — VM 실행 밖):
     //   StringBuilder<256> reason(allocator);
@@ -229,9 +238,9 @@ public:
     //   if (!report) { /* reason: 원인, 이전 revision 유지 */ }
     //
     // 실패(reason에 영어 한 줄): VM 실행 중·수명 진입 안 WrongContext, 경로 없는 모듈·모듈 목록
-    // 변경(추가·삭제 — EI6b6) InvalidArgument, 아직 받지 않는 R2(노출 이벤트 EI6b3, Sparks
-    // enum·struct 선언 EI6b4, 다른 runtime과 함께 쓰는 모듈 EI6b5, 기반·소유 component·엔진 배치
-    // 변경 EI6c — reason이 단계를 말한다) Unsupported, 링크·import 풀기·VM 계획
+    // 변경(추가·삭제 — EI6b6) InvalidArgument, 바뀐 클래스의 이벤트 발행 중 WrongContext, 아직 받지
+    // 않는 R2(Sparks enum·struct 선언 EI6b4, 다른 runtime과 함께 쓰는 모듈 EI6b5, 기반·소유
+    // component·엔진 배치 변경 EI6c — reason이 단계를 말한다) Unsupported, 링크·import 풀기·VM 계획
     // 거부·TypeRegistry 거부는 그 오류, 할당 실패 OutOfMemory.
     Result<ScriptReloadReport> ReloadModules(Span<const sparks::BytecodeModule* const> modules,
                                              sparks::VmReloadExecutions executions,
@@ -247,6 +256,12 @@ public:
     // TypeRegistry에 남아 있는 동안 — 옛 revision 함수표의 context다, 32.7절 b-D6).
     usize RetiredClassRecords() const noexcept {
         return retiredClasses_.Size();
+    }
+
+    // R2 reload가 바꾸거나 지운 뒤 아직 쥔 옛 Sparks enum·struct 기록 수다(그 revision이
+    // TypeRegistry에 남아 있는 동안, 32.15절 b4b-D5).
+    usize RetiredValueRecords() const noexcept {
+        return retiredValues_.Size();
     }
 
     // revision 교체를 기다리는 객체 수다(32.7절 b-D5 — 프레임 끝마다 다시 한다).
@@ -517,6 +532,7 @@ private:
     friend struct detail::ScriptClassOps;
     friend struct detail::ScriptEventOps;
     friend struct ScriptLifecycleEntry;
+    friend class ScriptTypeShare;
 
     // 붙은 instance의 host 상태다(VM Ref 값으로 찾는다): 클래스 기록, 바뀐 필드(attach 때 그 클래스
     // 사슬의 필드 수만큼 잡는다 — hook은 할당하지 않는다), 대기열에 있는지.
@@ -607,15 +623,62 @@ private:
     void ReleaseRetiredClasses() noexcept;
     // 교체 대기 객체의 revision 교체를 다시 한다(32.7절 b-D5 5 — NotifyFrameEnd).
     void RetryReplacements() noexcept;
+    // 값 타입 준비(32.15절 b4b-D3 — ScriptReloadValues.cpp): 바뀐·새·없어진 Sparks enum·struct
+    // 선언과 그것을 쓰는 struct를 정하고, 바뀐·새 선언을 revision 모드로 등록한다(실패면 한 것을
+    // 되돌린다). 바뀐 것이 없으면 아무것도 하지 않는다.
+    Result<void> StageValueTypes(Span<const uint8> r2,
+                                 Span<sparks::VmLinkedModule* const> linkedFor,
+                                 detail::ScriptValueRevision& revision,
+                                 StringBuilderBase& reason) noexcept;
+    // 준비한 값 타입을 등록 역순으로 되돌린다(b4b-D6 — 클래스 되돌리기·준비 버림 뒤). 실패는 Fatal.
+    void UndoValueTypes(detail::ScriptValueRevision& revision) noexcept;
+    // 확정 자리(새 선언·retired 목록)를 잡는다(b4b-D4).
+    bool ReserveValueTypes(const detail::ScriptValueRevision& revision) noexcept;
+    // 준비한 기록을 지금 기록으로 바꾸고 없어진 선언을 지운다(b4b-D4 — 실패하지 않는다).
+    void CommitValueTypes(detail::ScriptValueRevision& revision) noexcept;
+    // TypeRegistry가 회수한 revision의 옛 enum·struct 기록을 놓는다(b4b-D5 — 해제가 미뤄진 지운
+    // 선언은 먼저 다시 해제한다). 기록을 놓으면 다시 회수해 사슬을 따라간다.
+    void ReleaseRetiredValues() noexcept;
+    // 끝 정리 뒤에도 해제를 기다리는 지운 값 타입마다 원인을 남긴다(무언가 아직 쥔다 — 32.26절).
+    void LogHeldRetiredValues() const noexcept;
+    // 값 타입 준비 안에서 클래스 기록 record가 바뀐·없어진 값 타입을 쓰는지다(필드·이벤트 매개변수
+    // 대상 — 32.15절 b4b-D3).
+    bool UsesRevisedValueTypes(const detail::ScriptClassRecord& record,
+                               const detail::ScriptValueRevision& revision) const noexcept;
     // 객체 하나를 revision으로 바꾸고 revision 관찰자에 알린다(32.9절 b2-D2 — 교체 직전 revision의
     // Tick 기본값을 먼저 읽는다). 오류는 조회·ReplaceRevision의 것이다.
     Result<void> ReplaceObjectRevision(ObjectHandle object, const TypeLease& revision) noexcept;
     // R2 reload(32.7절 b-D2–b-D5 — ScriptReload.cpp): 등록 서명이 바뀐 모듈 표시 r2와 묶음 새
     // revision linkedFor(묶음 밖은 null)로 클래스를 준비·적용·확정한다. plan 세우기·VM 적용도 한다.
+    // 공유 요청(32.22절 b5-D3)이면 step이 있고 joins가 모듈마다 합류인지다(VM 적용 진행 문이 다음
+    // runtime을 부른다). dropped는 모듈마다 지울 모듈인지다(32.26절 b6-D3 — 클래스·선언
+    // enum·struct를 모두 지우고 VM 모듈을 뺀다).
     Result<void> ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* const> linkedFor,
                                Span<const sparks::VmReloadModule> pairs,
                                sparks::VmReloadExecutions executions, ScriptReloadReport& report,
-                               StringBuilderBase& reason) noexcept;
+                               StringBuilderBase& reason, const detail::ScriptReloadStep* step,
+                               Span<const uint8> joins, Span<const uint8> dropped) noexcept;
+    // ReloadModules의 본문이다. step이 있으면 공유 요청의 사슬 자리다(32.22절 b5-D3): 거부 로그와
+    // 끝 정리(SettleReload)는 요청이 맡고, 바뀐 것이 없어도 다음 runtime을 부른다.
+    Result<ScriptReloadReport> ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules,
+                                               sparks::VmReloadExecutions executions,
+                                               StringBuilderBase& reason,
+                                               const detail::ScriptReloadStep* step) noexcept;
+    // VM 적용 진행 문(context는 detail::ScriptReloadStep)이다: 사슬의 다음 runtime을
+    // reload한다(마지막 이면 None).
+    static ErrorCode ProceedReload(void* context) noexcept;
+    // reload 끝 정리다(옛 revision·기록 놓기, Tick·Start 알림 — 32.4절 a-D5, 32.9절 b2-D4).
+    // revised는 TypeRegistry revision을 바꿨을 수 있는지다(회수와 옛 기록 놓기).
+    void SettleReload(ScriptReloadReport& report, bool revised) noexcept;
+    // id 타입의 TypeRegistry 등록을 쥔 기록을 찾는다(32.22절 b5-D4 — 이 runtime, 공유 객체의 다른
+    // runtime, 고아 순). 없으면 거짓이다(계약 위반).
+    bool FindHolder(TypeId id, detail::ScriptHolderKind kind,
+                    detail::ScriptRegistrationHolder& out) noexcept;
+    // 확정에서 lead의 새 기록이 등록을 넘겨받는다(b5-D4): 고아 보유 기록은 이 runtime의 retired
+    // 목록으로 옮기고(옛 revision — 그 함수표 context다, 회수되면 놓는다), 다른 runtime의 기록은
+    // 등록 표지를 내린다. 자기 기록은 할 일이 없다. retired 자리는 미리 잡았다.
+    void AdoptHolder(const detail::ScriptRegistrationHolder& holder, detail::ScriptHolderKind kind,
+                     uint32 revision) noexcept;
 
     Allocator* allocator_;
     // 만든 Registry의 TypeRegistry다(BindRegistry가 같은지 본다 — 클래스 등록이 여기 있다).
@@ -633,11 +696,12 @@ private:
         usize classEnd = 0;
         usize structEnd = 0;
         usize enumEnd = 0;
-        bool registrant = false;
     };
     Array<RegisteredModule> registeredModules_;
     // RegisterClasses가 합류 중인지다(g2-D4 — 등록 단계가 TypeRegistry 등록을 건너뛴다).
     bool joining_ = false;
+    // reload가 추가 모듈을 등록하는 중인지다(32.26절 b6-D2 — 탐침 대조를 하지 않는다, 32.8절).
+    bool reloadRegistering_ = false;
     ScriptHost host_;
     Array<UniquePtr<sparks::VmLinkedModule>> modules_;
     // reload로 바뀐 옛 revision이다(32.4절 a-D5 — VM과 클래스 기록의 캡처가 참조하지 않으면
@@ -652,6 +716,19 @@ private:
         bool unregister = false;
     };
     Array<RetiredClass> retiredClasses_;
+    // R2 reload가 바꾸거나 지운 옛 Sparks enum·struct 기록과 그 revision이다(32.15절 b4b-D5 —
+    // 하나만 채운다). unregister는 해제가 Busy로 미뤄진 지운 선언이다(token이 그 등록).
+    struct RetiredValue {
+        UniquePtr<detail::ScriptEnumRecord> enumRecord;
+        UniquePtr<detail::ScriptStructRecord> structRecord;
+        TypeId id{};
+        uint32 revision = 0;
+        bool unregister = false;
+    };
+    Array<RetiredValue> retiredValues_;
+    // R2 reload의 값 타입 준비 문맥이다(32.15절 b4b-D3 — 준비 동안만, 등록 본문이 revision 모드로
+    // 돈다).
+    detail::ScriptValueRevision* valueRevision_ = nullptr;
     // revision 교체를 기다리는 객체다(32.7절 b-D5 5 — Busy·할당 실패).
     struct PendingReplacement {
         ObjectHandle object;

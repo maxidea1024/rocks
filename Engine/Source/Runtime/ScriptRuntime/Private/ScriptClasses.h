@@ -9,6 +9,7 @@
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
 #include <ScriptRuntime/ScriptHost.h>
+#include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptRuntime/ScriptTypeShare.h>
 #include <SparksVm/VmSession.h>
 #include "ScriptMath.h"
@@ -129,6 +130,9 @@ struct ScriptStructRecord {
     Array<UniquePtr<ScriptFieldRecord>> boxes;
     ErasedStructLayout layout;
     Array<FieldSchema> fields;
+    // host 배치 번호다(AddStructLayout — 옛 revision 기록을 놓을 때 그 배치만 은퇴시킨다, 28장
+    // 32.15절 b4b-D5).
+    usize hostLayout = ScriptHost::NoStructLayout;
 };
 
 // 엔진 이벤트 필드로 노출한 Sparks 클래스 이벤트 하나다(Docs/Design/ScriptRuntime/
@@ -225,12 +229,6 @@ struct ScriptClassRecord {
     Array<const ScriptEventRecord*> chainEvents;
     Array<RuntimeEventOps> eventOps;
     sparks::VmInitialValues initial;
-    // TypeRegistry에 넘긴 등록 입력이다(R2 reload의 되돌리기가 다시 넘긴다 — 28장 32.8절: 등록
-    // 사본은 객체 밖 필드 칸을 dispatcher로 채워 다시 넘길 수 없다). 배열은 이 기록의 것이고, 기반
-    // schema에서 온 span은 이 클래스 revision이 의존으로 쥔 기반 revision 레코드를 가리킨다(합류한
-    // 기록은 비었다).
-    TypeSchema registeredSchema;
-    RuntimeTypeOps registeredOps;
 };
 
 // 클래스 등록·instance hook·객체 밖 함수표의 구현이다(ScriptRuntime의 friend — ScriptClasses.cpp).
@@ -253,6 +251,20 @@ Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::Bytecode
                                Span<const RuntimeEventOps> baseEvents,
                                StringBuilderBase& reason) noexcept;
 
+// R2 reload의 instance 이벤트 블록 이전이다(28장 32.11절 b3-D4 — ScriptClassEvents.cpp).
+// MakeScriptEventBlock: record(새 revision) 사슬 이벤트의 빈 블록을 만든다(할당 실패).
+// ScriptEventBlockBusy: 블록이 발행 중인지다.
+// MoveScriptEventBlock: from(old 사슬)의 이벤트 상태를 to(fresh 사슬)의 같은 FieldId 이벤트로
+// 옮긴다. 배치가 달라 옮길 수 없거나 fresh에 없는 이벤트의 바인딩은 Warning 뒤 버린다. 끝나면
+// from을 놓는다(from은 발행 중이 아니어야 한다).
+// FreeScriptEventBlock: 쓰지 않은 블록을 놓는다.
+Result<ScriptEventBlock*> MakeScriptEventBlock(ScriptRuntime& runtime,
+                                               const ScriptClassRecord& record) noexcept;
+bool ScriptEventBlockBusy(const ScriptEventBlock* block) noexcept;
+void MoveScriptEventBlock(ScriptEventBlock* from, const ScriptClassRecord& old,
+                          ScriptEventBlock* to, const ScriptClassRecord& fresh) noexcept;
+void FreeScriptEventBlock(ScriptEventBlock* block) noexcept;
+
 // VM이 바꾼 스크립트 필드(record 사슬의 FieldId field)의 값을 엔진 필드가 담을 수 없으면(Color의
 // float 범위 밖 성분 — 12절 EI2f8a) 필드 이름과 함께 원인 경고를 남긴다. 엔진 load(저장·경로
 // 읽기)가 실패하기 전에 원인을 알린다(FlushFieldWrites가 부른다).
@@ -268,12 +280,16 @@ struct ScriptSharedModule {
           enums(allocator) {
     }
 
+    // 공유 객체가 쥔 고아 기록(등록 runtime이 먼저 떠나 넘긴 등록)이 있는지다.
+    bool HasOrphans() const noexcept {
+        return !classes.IsEmpty() || !structs.IsEmpty() || !enums.IsEmpty();
+    }
+
     String path;
     // 등록 서명(RegistrationSignature — 28장 32.4절 a-D3: 같으면 본문만 다른 runtime도
     // 합류한다)이다.
     Array<uint8> signature;
     uint32 providers = 0;
-    ScriptRuntime* registrant = nullptr;
     Array<UniquePtr<ScriptClassRecord>> classes;
     Array<UniquePtr<ScriptStructRecord>> structs;
     Array<UniquePtr<ScriptEnumRecord>> enums;
@@ -289,11 +305,72 @@ void AcquireScriptStructSelfLeases(TypeRegistry& types, ScriptStructRecord& reco
 Result<void> RegistrationSignature(const sparks::BytecodeModule& module,
                                    Array<uint8>& out) noexcept;
 
+// TypeRegistry 등록을 쥔 기록이다(28장 32.22절 b5-D4): 이 runtime(own)·다른 runtime의 기록이나
+// 공유 객체의 고아 기록(orphanModule — 그 모듈 항목)이다. token·registration은 그 기록의 칸이고
+// record는 기록 주소다(UniquePtr로 따로 할당돼 목록을 옮겨도 그대로다).
+struct ScriptRegistrationHolder {
+    TypeRegistrationToken* token = nullptr;
+    bool* registration = nullptr;
+    ScriptSharedModule* orphanModule = nullptr;
+    const void* record = nullptr;
+    bool own = false;
+};
+
+// 등록 보유 기록을 찾는 타입 종류다.
+enum class ScriptHolderKind : uint8 {
+    Class,
+    Struct,
+    Enum
+};
+
+// 공유 등록 R2 요청의 runtime 사슬이다(32.22절 b5-D3 — ScriptTypeShare::ReloadModules가 만든다).
+// runtime i는 modules의 starts[i]부터 starts[i + 1] 앞까지를 받고 보고를 reports[i]에 쓴다. 각
+// runtime의 VM 적용 진행 문이 다음 runtime의 reload를 부른다(가장 안쪽이 먼저 확정한다). 모듈의
+// lead는 그 모듈을 넣은 첫 runtime이다(그 runtime만 TypeRegistry를 바꾼다).
+struct ScriptReloadChain {
+    explicit ScriptReloadChain(Allocator& allocator) noexcept
+        : modules(allocator), starts(allocator), reports(allocator), revised(allocator) {
+    }
+
+    // lead가 새 revision을 등록한 타입과 그 옛 revision이다(합류 runtime의 옛 기록 회수 번호).
+    struct Revised {
+        TypeId id{};
+        uint32 previous = 0;
+    };
+
+    // id의 옛 revision이다(lead가 바꾸지 않았으면 거짓 — 계약 위반).
+    bool PreviousOf(TypeId id, uint32& previous) const noexcept {
+        for (const Revised& entry : revised) {
+            if (entry.id == id) {
+                previous = entry.previous;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    Span<ScriptRuntime* const> runtimes;
+    Array<const sparks::BytecodeModule*> modules;
+    Array<usize> starts;
+    Array<ScriptReloadReport> reports;
+    sparks::VmReloadExecutions executions{};
+    StringBuilderBase* reason = nullptr;
+    Array<Revised> revised;
+};
+
+// 사슬 안의 runtime 자리다(VM 적용 진행 문의 context — ScriptRuntime::ProceedReload).
+struct ScriptReloadStep {
+    ScriptReloadChain* chain = nullptr;
+    usize index = 0;
+};
+
 // R2 reload가 준비한 클래스 하나다(28장 32.7절 b-D4 — 클래스 등록의 준비 모드가 만든다). schema·
 // ops는 record의 배열을 가리킨다(record는 따로 할당돼 옮겨도 주소가 그대로다).
 struct ScriptStagedClass {
     UniquePtr<ScriptClassRecord> record;
     // 바꿀 지금 기록(새 클래스면 null)과 그 revision의 lease(되돌리기의 옛 schema·ops)다.
+    // 합류(32.22절 b5-D3)는 lease를 쥐지 않는다(지금 revision이 이미 lead의 새 것이다).
     ScriptClassRecord* previous = nullptr;
     TypeLease previousLease;
     TypeSchema schema;
@@ -301,10 +378,25 @@ struct ScriptStagedClass {
     // 적용이 받은 token과 TypeRegistry에 등록했는지다.
     TypeRegistrationToken token{};
     bool registered = false;
+    // lead가 TypeRegistry를 바꾸는 모듈의 클래스인지와 바꿀 등록의 보유 기록이다(b5-D4 — lead의
+    // 바뀐 클래스만).
+    bool joined = false;
+    ScriptRegistrationHolder holder;
 };
 
 struct ScriptRevisionStage {
     explicit ScriptRevisionStage(Allocator& allocator) noexcept : classes(allocator) {
+    }
+
+    // linked(묶음 새 revision) 모듈이 합류인지다(32.22절 b5-D3 — 사슬 밖이면 거짓).
+    bool Joins(const sparks::VmLinkedModule* linked) const noexcept {
+        for (usize at = 0; at < linkedFor.Size() && at < joins.Size(); ++at) {
+            if (linkedFor[at] == linked) {
+                return joins[at] != 0;
+            }
+        }
+
+        return false;
     }
 
     // 준비한 클래스 중 id의 것이다(없으면 null — 파생이 기반의 새 schema를 쓴다).
@@ -319,7 +411,86 @@ struct ScriptRevisionStage {
     }
 
     Array<ScriptStagedClass> classes;
+    Span<sparks::VmLinkedModule* const> linkedFor;
+    Span<const uint8> joins;
 };
+
+// R2 reload가 준비한 Sparks enum·struct 새 기록 하나다(28장 32.15절 b4b-D3). slot은 바꿀 지금 기록
+// 번호(enums_·structs_ — 새 선언은 NoSlot), module은 새 선언을 넣을 모듈 번호다. previousLease는
+// 되돌리기(RevertRevision)가 쓰는 지금 revision lease(새 선언은 비었다), superseded는 새 배치 앞에
+// 대체한 옛 host 배치 번호(struct — 없으면 NoStructLayout)다.
+struct ScriptStagedValue {
+    static constexpr usize NoSlot = NumericLimits<usize>::Max();
+
+    usize slot = NoSlot;
+    usize module = 0;
+    UniquePtr<ScriptEnumRecord> enumRecord;
+    UniquePtr<ScriptStructRecord> structRecord;
+    TypeLease previousLease;
+    usize superseded = ScriptHost::NoStructLayout;
+    TypeRegistrationToken token{};
+    // 합류(32.22절 b5-D3 — lead가 등록한 지금 revision을 쓴다)인지와 바꿀 등록의 보유 기록이다
+    // (b5-D4 — lead의 바뀐 선언만).
+    bool joined = false;
+    ScriptRegistrationHolder holder;
+};
+
+// R2 reload의 값 타입 준비 문맥이다(32.15절 b4b-D3): 바뀐·새 선언의 TypeId(targets — 쓰는 struct
+// 고정점 포함), 등록 순 새 기록(values), 없어진 선언(removed — 지금 기록 번호와 enum인지)이다.
+// runtime이 준비 동안 가리키고 등록 본문이 revision 모드로 돈다(module은 지금 준비하는 모듈 번호).
+struct ScriptValueRevision {
+    explicit ScriptValueRevision(Allocator& allocator) noexcept
+        : targets(allocator), values(allocator), removed(allocator) {
+    }
+
+    bool Has(TypeId id) const noexcept {
+        for (const TypeId target : targets) {
+            if (target == id) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 없어진 선언이다. 합류 모듈의 것(joined)은 lead가 해제하고, lead의 것은 해제할 등록의 보유
+    // 기록(holder)을 쥔다(32.22절 b5-D4).
+    struct Removed {
+        usize slot = 0;
+        bool isEnum = false;
+        bool joined = false;
+        ScriptRegistrationHolder holder;
+    };
+
+    // 모듈 번호 module이 합류인지다(32.22절 b5-D3 — 사슬 밖이면 joins가 비었다).
+    bool Joins(usize module) const noexcept {
+        return module < joins.Size() && joins[module] != 0;
+    }
+
+    // 모듈 번호 module을 지우는지다(32.26절 b6-D3 — 선언 enum·struct를 모두 지운다).
+    bool Drops(usize module) const noexcept {
+        return module < dropped.Size() && dropped[module] != 0;
+    }
+
+    Array<TypeId> targets;
+    Array<ScriptStagedValue> values;
+    Array<Removed> removed;
+    Span<const uint8> joins;
+    Span<const uint8> dropped;
+    ScriptReloadChain* chain = nullptr;
+    usize module = 0;
+};
+
+// 모듈이 선언한 Sparks enum·struct 하나의 선언 서명(TypeId·종류·기본값 본문 hash·멤버 — 이름·
+// bank·slot·위치·타입 표기·ID·대상)을 out 끝에 더한다(32.13절 b4-D3 — ScriptReload.cpp).
+Result<void> AppendDeclaredTypeSignature(Array<uint8>& out, const sparks::BytecodeModule& module,
+                                         const sparks::BytecodeType& type) noexcept;
+
+// runtime.valueRevision_이 가리키는 동안 linked 모듈의 바뀐·새 Sparks enum·struct를 revision 모드로
+// 등록해 그 준비 목록에 더한다(32.15절 b4b-D3). 실패: 등록 거부·기본값 실패(reason), 지금 기록이
+// 있는 struct를 더는 등록하지 못함(Unsupported), 할당 실패. 넣은 준비는 호출자가 되돌린다.
+Result<void> StageScriptValueTypes(ScriptRuntime& runtime, const sparks::VmLinkedModule& linked,
+                                   StringBuilderBase& reason) noexcept;
 
 // linked 모듈 classIndex 클래스의 새 기록·TypeSchema·RuntimeTypeOps를 stage에 더한다(등록 본문의
 // 준비 모드 — TypeRegistry 등록·초기값 캡처·소유 component 초안 대조를 하지 않는다, 기반이 stage에
@@ -331,6 +502,12 @@ Result<void> StageScriptClass(ScriptRuntime& runtime, const sparks::VmLinkedModu
 
 // 준비한 새 클래스의 공유 번호를 놓는다(지금 기록을 바꾸는 준비는 할 일이 없다).
 void DiscardStagedClass(ScriptRuntime& runtime, ScriptStagedClass& staged) noexcept;
+
+// reload 적용 뒤 다시 캡처한 record 초기값의 component 초안을 자기 소유 component 필드에 대조한다
+// (32.31절 c1-D2 — 등록의 대조와 같다). 실패: 캡처하지 못한 소유 component(Unsupported)·초안
+// 불일치는 reason과 그 오류다 — 대조하지 못한 필드는 spawn이 원인 로그 뒤 거부한다.
+Result<void> MatchScriptComponentDrafts(ScriptRuntime& runtime, ScriptClassRecord& record,
+                                        StringBuilderBase& reason) noexcept;
 
 // 모듈 클래스의 등록 순서(같은 모듈 기반·소유 component 대상이 먼저)다.
 Result<void> ScriptClassOrder(const sparks::BytecodeModule& bytecode, Array<uint32>& order,

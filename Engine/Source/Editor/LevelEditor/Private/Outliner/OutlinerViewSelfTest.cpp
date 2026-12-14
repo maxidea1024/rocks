@@ -89,7 +89,7 @@ bool OutlinerView::CheckRecentPlaced() noexcept {
     return panel && FindOutlinerSelfTestRow(panel.Value().Get(), SelfTestPlaceItem) != nullptr;
 }
 
-bool OutlinerView::CheckLevelFlow() noexcept {
+bool OutlinerView::CheckLevelFlow(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView check) noexcept {
         if (!condition) {
@@ -220,6 +220,14 @@ bool OutlinerView::CheckLevelFlow() noexcept {
 
     // 선택 명령(36장 36.4절 PA4a) — 끝나면 자식 하나가 골라져 있다.
     expect(CheckSelectCommands(parent, child), "the selection commands change the level selection");
+    FlushRebuild();
+
+    // Actor Options(36장 36.4절 PA4b) — 끝나면 같은 부착에 자식 하나가 골라져 있다.
+    expect(CheckActorOptions(parent, child, context),
+           "the Actor Options section attaches and detaches the selected actors");
+    FlushRebuild();
+    expect(CheckAssetOptions(child, context),
+           "the Asset Options section browses to and edits the referenced assets");
     FlushRebuild();
 
     // 하나 고름 → Rename 켜짐(재지정 가능한 바인딩 — 26장 STD88).

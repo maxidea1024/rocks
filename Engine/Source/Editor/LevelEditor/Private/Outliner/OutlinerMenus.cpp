@@ -7,6 +7,25 @@
 
 namespace rocks::editor {
 
+namespace {
+
+// 문맥 객체 OutlinerView의 section 묶음을 채우는 동적 묶음이다.
+MenuSectionFill OutlinerViewSection(OutlinerMenuSection section) noexcept {
+    return {.menu = MenuDynamicFill::CreateLambda(
+                [section](ui::MenuBuilder& menu,
+                          const MenuFillContext& context) noexcept -> Result<void> {
+                    OutlinerView* view = context.Find<OutlinerView>();
+                    if (view == nullptr) {
+                        return Result<void>::Failure(ErrorCode::NotFound);
+                    }
+
+                    view->FillMenuSection(section, menu);
+                    return Result<void>::Success();
+                })};
+}
+
+} // namespace
+
 Result<MenuOwnerToken> RegisterOutlinerMenus(MenuRegistry& registry, ModuleLease lease) noexcept {
     auto owner = registry.CreateOwner(LevelEditorModuleName, Move(lease));
     if (!owner) {
@@ -32,20 +51,31 @@ Result<MenuOwnerToken> RegisterOutlinerMenus(MenuRegistry& registry, ModuleLease
         }
     }
 
+    // Asset Options는 ActorEdit 앞(메뉴 첫 묶음)이다(36장 36.3절 20 — UE ActorGeneral).
+    if (registered) {
+        registered =
+            registry.AddDynamicSection(owner.Value(), OutlinerContextMenuName,
+                                       {.name = OutlinerActorAssetSection,
+                                        .heading = Text(OutlinerAssetOptionsHeading),
+                                        .insert = {.position = MenuInsertPosition::Before,
+                                                   .target = OutlinerActorEditSection}},
+                                       OutlinerViewSection(OutlinerMenuSection::ActorAsset));
+    }
+
+    // Actor Options는 ActorEdit 바로 뒤다(36장 36.3절 19 — 배치 묶음은 History 앞에 끼운다).
     if (registered) {
         registered = registry.AddDynamicSection(
-            owner.Value(), OutlinerContextMenuName, {.name = OutlinerHistorySection},
-            {.menu = MenuDynamicFill::CreateLambda(
-                 [](ui::MenuBuilder& menu,
-                    const MenuFillContext& context) noexcept -> Result<void> {
-                     OutlinerView* view = context.Find<OutlinerView>();
-                     if (view == nullptr) {
-                         return Result<void>::Failure(ErrorCode::NotFound);
-                     }
+            owner.Value(), OutlinerContextMenuName,
+            {.name = OutlinerActorOptionsSection,
+             .heading = Text(OutlinerActorOptionsHeading),
+             .insert = {.position = MenuInsertPosition::After, .target = OutlinerActorEditSection}},
+            OutlinerViewSection(OutlinerMenuSection::ActorOptions));
+    }
 
-                     view->FillMenuSection(OutlinerMenuSection::History, menu);
-                     return Result<void>::Success();
-                 })});
+    if (registered) {
+        registered = registry.AddDynamicSection(owner.Value(), OutlinerContextMenuName,
+                                                {.name = OutlinerHistorySection},
+                                                OutlinerViewSection(OutlinerMenuSection::History));
     }
 
     if (!registered) {

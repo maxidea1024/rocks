@@ -113,7 +113,7 @@ layout 배율이 아직 정해지지 않은 Element의 무효화는 `Prepass`·`
 
 **지연 그리기:** overlay 메뉴·팝업처럼 부모의 clip·layer와 무관하게 최상위에 그려야 하는 Element는 그리기를 지연 목록에 넣고 창 그리기 끝에 그린다(UE `QueueDeferredPainting`, `SlateCore/Public/Rendering/DrawElements.h:349`).
 
-**흐름 방향:** 오른쪽에서 왼쪽으로 쓰는 언어에서는 패널 배치가 좌우 반전된다. Element의 흐름 방향 선호와 현재 culture가 그리기 중 흐름 방향을 정하고, stack·canvas 배치 함수가 이를 받는다(`SWidget.cpp:1590`, `SlateCore/Public/Layout/LayoutUtils.h:798`).
+**흐름 방향:** 오른쪽에서 왼쪽으로 쓰는 언어에서는 패널 배치가 좌우 반전된다. Element의 흐름 방향 선호와 현재 culture가 그리기 중 흐름 방향을 정하고, stack·canvas 배치 함수가 이를 받는다(`SWidget.cpp:1590`, `SlateCore/Public/Layout/LayoutUtils.h:798`). Rocks 구현은 47.3.2절(Element 흐름 방향 선호·상속, slot 배치 반전, 호스트별 대응)이다.
 
 **좌표와 배율:** Element는 DPI 독립 단위로 계산한다. `Geometry`는 로컬 크기, 누적 layout 변환(균일 배율 + 이동), 누적 render 변환(2×2 행렬 + 이동)을 가진다(`SlateCore/Public/Layout/Geometry.h:39`, `SlateLayoutTransform.h:19`). layout 변환은 배치·hit 계산에, render 변환은 표시에만 쓴다. 원하는 크기 계산은 layout 배율을 인자로 받으므로 텍스트는 최종 배율로 측정된다. 창 루트 변환은 `앱 배율 × 창 DPI`다(`SWindow.cpp:823-831`).
 

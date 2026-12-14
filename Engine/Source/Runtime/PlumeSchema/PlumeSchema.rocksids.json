@@ -1,0 +1,537 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::PlumeAssignmentNodeProperties::defaults",
+      "id": "36805ba111ff4a2784346d230ce6166e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeAssignmentNodeProperties::targets",
+      "id": "6e3337f826f441fa99c5c360e8c64464",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCallNodeProperties::debugState",
+      "id": "e368c137db9146f5a1bacc93f0606d59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCallNodeProperties::function",
+      "id": "c45d4e6911e647c8aab603e3f911a50e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCallNodeProperties::inputs",
+      "id": "583a91f0b7774e7cb2d5606d6af6bba0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCallNodeProperties::outputs",
+      "id": "c535b4263b5748f19b95f10a41141312",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCallNodeProperties::portType",
+      "id": "e8f5d3124427487db5ecc10c8e38f696",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCallNodeProperties::script",
+      "id": "53694d9eb60644a382207511a6db91b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCallNodeProperties::scriptVersion",
+      "id": "304de473b10643c59607c6db6ba1fd9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeConvertConnection::fromComponent",
+      "id": "ab3ae2e3c4934878bc86e9b9dc43b471",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeConvertConnection::fromPin",
+      "id": "3196ebb8922143dcbf9e04e3e7f2db57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeConvertConnection::toComponent",
+      "id": "195d3b8e01ed43ac9b87363466509f1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeConvertConnection::toPin",
+      "id": "eb3a0071390c4c2c914ab7567c072f68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeConvertNodeProperties::connections",
+      "id": "17844c2ed9234ba9bdb3d069d5c0c433",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeConvertNodeProperties::inputs",
+      "id": "721ae48a9ac94402b88d481de170f7f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeConvertNodeProperties::outputs",
+      "id": "0433f4ccd4ba49e0bf729cb6cfc45a8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCustomCodeNodeProperties::code",
+      "id": "b832ffeea66f42d9b7c9cafde68d350b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCustomCodeNodeProperties::gpuOnly",
+      "id": "853496b6efe741e284611d418b309c88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCustomCodeNodeProperties::inputs",
+      "id": "60e4368f5c4249ad86e16152152930fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCustomCodeNodeProperties::outputs",
+      "id": "e78dd70ff5c14a8f8552ff67cfd99b32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterRefNodeProperties::emitterId",
+      "id": "46322f383b554d8b8b6a5ef480812ec0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterRefNodeProperties::role",
+      "id": "ff4f6f169125437c87d970374864718a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEventNodeProperties::eventType",
+      "id": "017455cce3ac4950a6db0c3bb3b1f4ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEventNodeProperties::variables",
+      "id": "2eadea3d65d949b68f683eedd5c0dfd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeGraphPin::isStatic",
+      "id": "fb2a8aa6fd3549e6b605457b954f1091",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeGraphPin::name",
+      "id": "0832f93c7e6c46b7b74af36eb8aa633e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeGraphPin::type",
+      "id": "604c2d527d7d47d78f78b0201823f923",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeInputNodeProperties::callSortPriority",
+      "id": "72e4c3506fcc4326b6678e9a9d248906",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeInputNodeProperties::canAutoBind",
+      "id": "16617aa326854f9f9cc8e770972609d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeInputNodeProperties::defaultValue",
+      "id": "5c5e581201984673b310221a98a0a2a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeInputNodeProperties::exposed",
+      "id": "09f2c369e3ee4be292df7b894cbe1fe7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeInputNodeProperties::hidden",
+      "id": "37281379298f4fd69d93920f790db012",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeInputNodeProperties::isStatic",
+      "id": "abc344dceb2a49d9b791bbde41e1f430",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeInputNodeProperties::name",
+      "id": "497f799c994a459ba66e19a22bfa55b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeInputNodeProperties::required",
+      "id": "e0fd8a74d96846fc84de42798382c60e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeInputNodeProperties::type",
+      "id": "4e47278630724293bca2cf7995928b06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeInputNodeProperties::usage",
+      "id": "cc02724d7ba84887a724ab448a6a76ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeOpNodeProperties::addedInputs",
+      "id": "1a04264d484247d6a84d2b251d09a936",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeOpNodeProperties::op",
+      "id": "8ab389150d614e0bbf9a635aac13b547",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeOutputNodeProperties::outputs",
+      "id": "53c680b788ca47b9ba54ab4e8bd1a238",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeOutputNodeProperties::role",
+      "id": "aab5a209007b4950852c843db642d604",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeOutputNodeProperties::stageId",
+      "id": "de75e8128931414fb9809b28a5bbf944",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeOutputTagNodeProperties::editorOnly",
+      "id": "67acbaf8919843f5ae3d943b681d6126",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeOutputTagNodeProperties::emitMessageOnFailure",
+      "id": "07d99d4c33f14efdb691875fff7ae3d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeOutputTagNodeProperties::failureSeverity",
+      "id": "f8b1858f23bc47fbab57148fac9056ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeOutputTagNodeProperties::inputs",
+      "id": "85f3552f63a149069d652b842f8a4c54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumePinListProperties::inputs",
+      "id": "5c1961e37e3d426c8ae425b5d9ef1ea8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumePinListProperties::outputs",
+      "id": "ba077b3c9675414ab8597c113ec7224f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSelectNodeProperties::caseCount",
+      "id": "af431c7454f542b2915f3a5359929dba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSelectNodeProperties::outputs",
+      "id": "6d9cd06bb17b4c41be666a92f6922619",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSelectNodeProperties::selectorType",
+      "id": "0738b1ab34bf422d97e37df1592f4275",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeStaticSwitchNodeProperties::caseCount",
+      "id": "6edb1fc115d34fe99fe789f983a5324f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeStaticSwitchNodeProperties::enumType",
+      "id": "3b7e10daed464c37bc2f7cda143b90b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeStaticSwitchNodeProperties::exposeAsPin",
+      "id": "3760674bd98246ffae7957903236d7e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeStaticSwitchNodeProperties::inputParameter",
+      "id": "624b4f7d1afd43179c9ca823626e34c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeStaticSwitchNodeProperties::outputs",
+      "id": "85f0ac0ad7404ffcaae273ecfb7869a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeStaticSwitchNodeProperties::switchType",
+      "id": "e9535fac61a34ebab85837f47e1dd7ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeAssignmentNodeProperties",
+      "id": "b507535975114e79b709bb5ece0ddee3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeCallNodeProperties",
+      "id": "0d04ae782d29418cb9694894aae7a44d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeCompileSeverity",
+      "id": "1c22d72ad1464e2d9466e5d490052fe5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeConvertConnection",
+      "id": "079bacef0f70487090dde3b880d154d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeConvertNodeProperties",
+      "id": "a98d1b5002b24eefa3bb5837f2506ff9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeCustomCodeNodeProperties",
+      "id": "6a3458f78e8e43b0a3931c0aaf4dac81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEmitterRefNodeProperties",
+      "id": "b0a84468566840759683b3eda2d0dbd8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEventNodeProperties",
+      "id": "ca5a6e0c22e84406b0798fb18f212dd8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFunctionDebugState",
+      "id": "db86497e06654798906f4361e2d279db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeGraphPin",
+      "id": "5b4a896bdd354ea99318bc4fb972bc86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeInputNodeProperties",
+      "id": "b650510391604dbb97c269493ed8c70f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeInputUsage",
+      "id": "a4dcf9c9ef0e497aad4d5ca791c3d532",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeOpNodeProperties",
+      "id": "accc0ca4c18d4ff89f26d3c426eed039",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeOutputNodeProperties",
+      "id": "67a6b7cf50ae4f09b904930246df83fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeOutputTagNodeProperties",
+      "id": "d80af48710eb4edb9eb26d21043c5b7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumePinListProperties",
+      "id": "946311c56cf34bf18373f9b5726b65be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSelectNodeProperties",
+      "id": "f4edf4ef972e4175ab283c3c92943ef9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeStaticSwitchNodeProperties",
+      "id": "df1ef523ca54402ea57aff96b0bcd431",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeStaticSwitchType",
+      "id": "3b7a9b5708084082969b81e102cc3bb2",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

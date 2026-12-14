@@ -12,6 +12,13 @@ bool AssetManager::Impl::OnOwnerThread() const noexcept {
     return platform::CurrentThreadId() == ownerThread;
 }
 
+void AssetManager::Impl::RequireEntryTableInSync() const noexcept {
+    if (loader.Get() != nullptr && loader->EntryCount() != entryPackage.Size()) {
+        platform::Fatal("AssetManager entry table is out of sync with its AssetLoader; change "
+                        "entries only through AssetManager::AddEntries");
+    }
+}
+
 ManagerSlot& AssetManager::Impl::Slot(uint32 index) noexcept {
     return blocks[index / ManagerSlotsPerBlock]->slots[index % ManagerSlotsPerBlock];
 }
@@ -193,34 +200,55 @@ void AssetManager::Impl::FreeTicket(uint32 index) noexcept {
     freeTicket = index;
 }
 
-// 로더 요청을 내고 티켓 기록을 만든다. 로더가 바로 Succeeded로 답하면(상주) 그 자리에서 보유를
-// 건다(11.7절 4 — revive).
+// 티켓 기록을 만들고 로더 요청을 낸다. 준비가 필요하면(AS 22.4절 2) 먼저 준비하고 Preparing으로
+// 둔다. 로더가 바로 Succeeded로 답하면(상주) 그 자리에서 보유를 건다(11.7절 4 — revive).
 Result<uint32> AssetManager::Impl::StartTicket(const AssetRequest& request,
                                                AssetDiagnostic* failure,
                                                bool deferredHold) noexcept {
+    RequireEntryTableInSync();
     auto taken = TakeTicket();
     if (!taken) {
         return taken;
     }
 
     const uint32 index = taken.Value();
-    auto requested =
-        loader->Request(AssetLoadRequest{request.id, request.priority, request.cancel}, failure);
-    if (!requested) {
-        FreeTicket(index);
-        return Result<uint32>::Failure(requested.Error());
-    }
-
     ManagerTicket& ticket = tickets[index];
-    const CookedManifestEntry* entry = loaderConfig.manifest->Find(request.id);
-    ticket.entry = static_cast<uint32>(entry - loaderConfig.manifest->entries.Data());
     ticket.asset = request.id;
     ticket.expectedType = request.expectedType;
     ticket.scope = request.scope == nullptr ? ManagerNoIndex : request.scope->index_;
-    ticket.loaderHandle = requested.Value();
-    ticket.loaderHeld = true;
     ticket.deferredHold = deferredHold;
-    CompleteTicket(index);
+    ticket.priority = request.priority;
+    ticket.cancel = request.cancel;
+    if (!NeedsPrepare(request.id)) {
+        if (auto requested = RequestFromLoader(index, failure); !requested) {
+            FreeTicket(index);
+            return Result<uint32>::Failure(requested.Error());
+        }
+
+        return Result<uint32>::Success(index);
+    }
+
+    // 우선순위 확인은 로더 요청과 같다(준비자에게 잘못된 값을 넘기지 않는다).
+    auto begun = static_cast<uint32>(request.priority) < LoadPriorityCount
+                     ? preparer->Begin(request.id, request.priority)
+                     : Result<AssetPrepareHandle>::Failure(ErrorCode::InvalidArgument);
+    if (!begun) {
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->code = begun.Error() == ErrorCode::NotFound
+                                ? AssetDiagnosticCode::MissingDependency
+                                : AssetDiagnosticCode::None;
+            failure->error = begun.Error();
+            failure->asset = request.id;
+        }
+
+        FreeTicket(index);
+        return Result<uint32>::Failure(begun.Error());
+    }
+
+    tickets[index].preparing = true;
+    tickets[index].prepareHandle = begun.Value();
+    AdvancePreparing(index);
     return Result<uint32>::Success(index);
 }
 
@@ -228,6 +256,14 @@ void AssetManager::Impl::CompleteTicket(uint32 index) noexcept {
     ManagerTicket& ticket = tickets[index];
     // 끝나지 않은 티켓은 로더 요청을 쥐고 있다(끝낼 때만 놓는다 — EndTicket·FinishTicketResult).
     if (ticket.done) {
+        return;
+    }
+
+    // 준비 중이면 준비를 진행한다(Ready면 그 안에서 로더 요청 뒤 이 함수가 다시 불린다). Pump는
+    // (1b)와 (5)에서 두 번 진행한다 — 같은 결과이고, (5)에서 Ready가 된 티켓은 그 자리에서 로더
+    // 요청을 낸다(다음 Pump의 로더 단계가 처리한다).
+    if (ticket.preparing) {
+        AdvancePreparing(index);
         return;
     }
 
@@ -290,6 +326,11 @@ void AssetManager::Impl::ReleaseTicketHold(uint32 index) noexcept {
 // 결과를 error로 정한다.
 void AssetManager::Impl::EndTicket(uint32 index, ErrorCode error) noexcept {
     ManagerTicket& ticket = tickets[index];
+    if (ticket.preparing) {
+        preparer->Release(ticket.prepareHandle);
+        ticket.preparing = false;
+    }
+
     if (ticket.loaderHeld) {
         (void)loader->Release(ticket.loaderHandle);
         ticket.loaderHeld = false;

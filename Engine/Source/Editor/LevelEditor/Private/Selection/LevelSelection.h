@@ -10,7 +10,7 @@ namespace rocks::editor {
 
 class WorldDocument;
 
-// 레벨 선택 명령 종류다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 18 — UE
+// 레벨 선택 명령 종류다(Docs/Design/RocksStrata 36.3절 18 — UE
 // FLevelEditorCommands Select 계열).
 enum class LevelSelectionKind : uint8 {
     // 대상 레벨 Actor 전부(UE edactSelectAll).

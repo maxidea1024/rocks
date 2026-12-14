@@ -109,14 +109,15 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 묶기 전에 기다리는 reload를 적용한다(28장 32.4절 a-D6 — 실패는 LastReload·로그, 묶기는
-    // 이어진다).
-    static_cast<void>(ApplyPendingReload());
     // 링크가 CVar 리터럴을 확인하는 동안 설정 World다(21-EI5d 25절 d-D3).
     binding_ = &world;
     ROCKS_ON_SCOPE_EXIT {
         binding_ = nullptr;
     };
+
+    // 묶기 전에 기다리는 reload를 적용한다(28장 32.4절 a-D6 — 실패는 LastReload·로그, 묶기는
+    // 이어진다). 설정 World가 있어 바뀐 모듈의 `@cvar` 변수를 등록할 수 있다(32.29절).
+    static_cast<void>(ApplyPendingReload());
 
     // travel 뒤 남은 runtime은 다시 묶는다(g1-D4).
     if (runtime_) {

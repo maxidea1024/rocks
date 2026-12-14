@@ -16,7 +16,7 @@ class TypeRegistry;
 
 namespace rocks::editor {
 
-// 배치 목록이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md STD184·36.3절 14 — UE
+// 배치 목록이다(Docs/Design/RocksStrata STD184·36.3절 14 — UE
 // FPlacementModeModule의 분류 항목). 분류마다 UE 항목 순서의 Rocks 타입 이름 표를 갖고, 열 때 타입
 // 등록부에서 찾는다. 고를 수 없는 이름(등록되지 않음·Actor 파생이 아님·Abstract·Deprecated·
 // NotPlaceable)은 빼고 남긴 이름 집합(자기 것 또는 받은 것) 수명 동안 이름마다 한 번 Info를 남긴다.
@@ -56,6 +56,10 @@ public:
     // FSlateIconFinder::FindIconForClass). 사슬이 끝나도 없으면 "Actor"다(사슬이 상한보다 깊으면
     // Warning과 "Actor"). 오류: 등록부 오류(등록되지 않은 type NotFound).
     Result<StringView> ClassIconName(TypeId type) noexcept;
+    // ClassIconName이 돌려준 아이콘 이름의 SVG 키다(Engine/Content/Editor/Icons 아래 ClassIcons —
+    // Attach To 선택기 행도 쓴다, 36.3절 19). 표에 없는 이름은 계약 위반이라 Error 뒤 Actor
+    // 아이콘이다.
+    static ui::VectorImageKey ClassIconKey(StringView iconName) noexcept;
 
 private:
     // name 타입을 고를 수 있으면 out 끝에 더한다(아니면 Info 한 번 — 36.3절 14).

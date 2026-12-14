@@ -1,0 +1,573 @@
+#include <Base/InitializerList.h>
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Platform/Fatal.h>
+#include <Plume/ParticleAllocation.h>
+#include <Plume/ParticleAllocationEstimate.h>
+#include <Plume/ParticleSet.h>
+#include <Plume/PlumeDataSetLayout.h>
+#include <PlumeVm/PlumeVmExecution.h>
+#include <PlumeVm/PlumeVmProgram.h>
+#include <PlumeVm/PlumeVmProgramBuilder.h>
+#include <TestSupport/Test.h>
+
+// PU2 입자 데이터셋 시험이다(Docs/Design/Plume/05-ParametersAndData.ko.md 5.6·5.8.3·5.8.4절):
+// layout 열 배치, stride, 크기 정책, 버퍼 순환, 영속 ID 성장 순서, PlumeVm 프로그램을 셋 바인딩으로
+// 여러 프레임 돌린 생성·죽음·ID 재사용, 할당 모드 표와 추정.
+namespace particle_set_tests_file {
+
+using namespace rocks;
+
+namespace {
+
+constexpr int32 SpawnPerFrame = 2;
+constexpr float Lifetime = 3.0f;
+
+Allocator& TestAllocator() noexcept {
+    static SystemAllocator allocator;
+    return allocator;
+}
+
+void Need(bool condition, const char* message) noexcept {
+    if (!condition) {
+        platform::Fatal(message);
+    }
+}
+
+PlumeVmProgram Load(const PlumeVmProgramBuilder& builder) noexcept {
+    Array<uint8> bytes(TestAllocator());
+    Need(static_cast<bool>(builder.Finish(bytes)), "Plume test program was not assembled");
+    PlumeVmProgram program;
+    PlumeVmLoadRejection rejection;
+    Need(static_cast<bool>(PlumeVmProgram::Load(bytes.View(), program, rejection)),
+         "Plume test program was rejected");
+    return program;
+}
+
+// 갱신: 나이 + 1, 나이 < Lifetime인 행만 남기고 ID를 갱신한다.
+PlumeVmProgram BuildUpdateProgram() noexcept {
+    PlumeVmProgramBuilder builder;
+    const uint16 particles = builder.AddDataSet({{1, 2, 0}, {1, 2, 0}});
+    const uint16 age = builder.AddRegister();
+    const uint16 index = builder.AddRegister();
+    const uint16 tag = builder.AddRegister();
+    const uint16 keep = builder.AddRegister();
+    builder.Emit(PlumeVmOp::InputDataFloat, {particles, 0, age});
+    builder.Emit(PlumeVmOp::InputDataInt32, {particles, 0, index});
+    builder.Emit(PlumeVmOp::InputDataInt32, {particles, 1, tag});
+    builder.Emit(PlumeVmOp::Add, {age, builder.LiteralFloat(1.0f), age});
+    builder.Emit(PlumeVmOp::CmpLt, {age, builder.LiteralFloat(Lifetime), keep});
+    builder.Emit(PlumeVmOp::AcquireIndex, {particles, keep});
+    builder.Emit(PlumeVmOp::OutputDataFloat, {particles, 0, age});
+    builder.Emit(PlumeVmOp::OutputDataInt32, {particles, 0, index});
+    builder.Emit(PlumeVmOp::OutputDataInt32, {particles, 1, tag});
+    builder.Emit(PlumeVmOp::UpdateId, {particles, index});
+    builder.Emit(PlumeVmOp::Done, {});
+    return Load(builder);
+}
+
+// 생성: ID를 얻고 나이 0으로 모든 행을 남긴다.
+PlumeVmProgram BuildSpawnProgram() noexcept {
+    PlumeVmProgramBuilder builder;
+    const uint16 particles = builder.AddDataSet({{0, 0, 0}, {1, 2, 0}});
+    const uint16 index = builder.AddRegister();
+    const uint16 tag = builder.AddRegister();
+    const uint16 zero = builder.AddRegister();
+    builder.Emit(PlumeVmOp::AcquireId, {particles, index, tag});
+    builder.Emit(PlumeVmOp::AcquireIndex, {particles, builder.LiteralInt(-1)});
+    builder.Emit(PlumeVmOp::Add, {builder.LiteralFloat(0.0f), builder.LiteralFloat(0.0f), zero});
+    builder.Emit(PlumeVmOp::OutputDataFloat, {particles, 0, zero});
+    builder.Emit(PlumeVmOp::OutputDataInt32, {particles, 0, index});
+    builder.Emit(PlumeVmOp::OutputDataInt32, {particles, 1, tag});
+    builder.Emit(PlumeVmOp::UpdateId, {particles, index});
+    builder.Emit(PlumeVmOp::Done, {});
+    return Load(builder);
+}
+
+Result<PlumeVmExecutionReport> Run(const PlumeVmProgram& program, PlumeVmDataSetBinding binding,
+                                   int32 rows) noexcept {
+    PlumeVmExecuteArgs args;
+    args.rowCount = rows;
+    args.dataSets = Span<const PlumeVmDataSetBinding>(&binding, 1);
+    args.options.chunkRows = 8;
+    return ExecutePlumeVm(program, args);
+}
+
+void BuildAgeIdLayout(PlumeDataSetLayout& layout) noexcept {
+    Need(static_cast<bool>(layout.AddVariable("Particles.Age", PlumeTypes::Float)), "age variable");
+    Need(static_cast<bool>(layout.AddVariable("Particles.ID", PlumeTypes::Id)), "id variable");
+    layout.SetRequiresPersistentIds(true);
+}
+
+bool Aligned(const void* pointer) noexcept {
+    return reinterpret_cast<uptr>(pointer) % 32 == 0;
+}
+
+} // namespace
+
+TEST(Plume_DataSetLayoutColumns) {
+    PlumeDataSetLayout layout;
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Position", PlumeTypes::Position)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.ID", PlumeTypes::Id)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Size", PlumeTypes::HalfVec2)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Color", PlumeTypes::Color)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Alive", PlumeTypes::Bool)));
+    CHECK(layout.AddVariable("particles.color", PlumeTypes::Vec4).Error() ==
+          ErrorCode::AlreadyExists);
+    CHECK(layout.AddVariable("Particles.Scale", PlumeTypes::Double).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(layout.AddVariable("Particles.Mesh", PlumeTypes::StaticMesh).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(layout.AddVariable("", PlumeTypes::Float).Error() == ErrorCode::InvalidArgument);
+    CHECK(layout.VariableCount() == 5);
+    CHECK(layout.FloatComponentCount() == 7);
+    CHECK(layout.Int32ComponentCount() == 3);
+    CHECK(layout.HalfComponentCount() == 2);
+    const PlumeDataSetVariable color = layout.Variable(3);
+    CHECK(color.name == StringView("Particles.Color"));
+    CHECK(color.floatStart == 3);
+    CHECK(color.floatCount == 4);
+    CHECK(color.int32Start == 2);
+    CHECK(color.halfStart == 2);
+    const PlumeDataSetVariable alive = layout.Variable(4);
+    CHECK(alive.int32Start == 2);
+    CHECK(alive.int32Count == 1);
+    CHECK(layout.Variable(2).halfStart == 0);
+    CHECK(layout.FindVariable("PARTICLES.ID").Value() == 1);
+    CHECK(layout.FindVariable("Particles.Velocity").Error() == ErrorCode::NotFound);
+    CHECK(!layout.RequiresPersistentIds());
+    CHECK(layout.SimTarget() == PlumeSimTarget::Cpu);
+}
+
+TEST(Plume_ParticleBufferStrides) {
+    PlumeDataSetLayout layout;
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Velocity", PlumeTypes::Vec3)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Seed", PlumeTypes::Int)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Size", PlumeTypes::HalfVec2)));
+    const struct {
+        int32 rows;
+        uint32 wordStride;
+        uint32 halfStride;
+    } table[] = {{0, 0, 0},   {1, 32, 32},  {7, 32, 32},  {8, 32, 32},
+                 {9, 64, 32}, {16, 64, 32}, {17, 96, 64}, {1000, 4000, 2016}};
+    for (const auto& row : table) {
+        ParticleSet set;
+        REQUIRE(static_cast<bool>(set.Init(layout)));
+        auto destination = set.BeginSimulate();
+        REQUIRE(static_cast<bool>(destination));
+        REQUIRE(static_cast<bool>(set.Allocate(row.rows)));
+        ParticleBuffer& buffer = *destination.Value();
+        CHECK(buffer.AllocatedCount() == row.rows);
+        CHECK(buffer.FloatStride() == row.wordStride);
+        CHECK(buffer.Int32Stride() == row.wordStride);
+        CHECK(buffer.HalfStride() == row.halfStride);
+        CHECK(buffer.AllocatedBytes() == 3 * row.wordStride + row.wordStride + 2 * row.halfStride);
+        REQUIRE(buffer.FloatColumns().Size() == 3);
+        REQUIRE(buffer.HalfColumns().Size() == 2);
+        if (row.rows > 0) {
+            CHECK(Aligned(buffer.FloatComponent(0)));
+            CHECK(Aligned(buffer.Int32Component(0)));
+            CHECK(Aligned(buffer.HalfComponent(1)));
+            CHECK(buffer.FloatColumns()[2] == buffer.FloatComponent(2));
+            CHECK(reinterpret_cast<uptr>(buffer.FloatComponent(1)) -
+                      reinterpret_cast<uptr>(buffer.FloatComponent(0)) ==
+                  row.wordStride);
+        }
+
+        set.EndSimulate();
+    }
+}
+
+TEST(Plume_ParticleBufferGrowAndShrinkPolicy) {
+    PlumeDataSetLayout layout;
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Age", PlumeTypes::Float)));
+    ParticleSet set;
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    // 현재로 바꾸지 않으면 다음 BeginSimulate가 같은 버퍼를 잡는다.
+    const auto allocate = [&](int32 count) noexcept -> ParticleBuffer* {
+        auto destination = set.BeginSimulate();
+        if (!destination || !set.Allocate(count)) {
+            return nullptr;
+        }
+
+        set.EndSimulate(false);
+        return destination.Value();
+    };
+
+    ParticleBuffer* buffer = allocate(1000);
+    REQUIRE(buffer != nullptr);
+    CHECK(buffer->AllocatedBytes() == 4000);
+    // 줄어든 요청: 3배 규칙에 걸리지 않으면 다시 잡지 않고 큰 stride를 그대로 둔다.
+    CHECK(allocate(900) == buffer);
+    CHECK(buffer->AllocatedCount() == 1000);
+    CHECK(buffer->FloatStride() == 4000);
+    CHECK(buffer->AllocatedBytes() == 4000);
+    CHECK(allocate(1100) == buffer);
+    CHECK(buffer->AllocatedCount() == 1100);
+    CHECK(buffer->AllocatedBytes() == 4416);
+    // 잡은 크기가 요청(최소 512 byte)의 3배를 넘으면 줄인다.
+    CHECK(allocate(400) == buffer);
+    CHECK(buffer->AllocatedCount() == 1100);
+    CHECK(allocate(100) == buffer);
+    CHECK(buffer->AllocatedCount() == 100);
+    CHECK(buffer->AllocatedBytes() == 416);
+    CHECK(allocate(0) == buffer);
+    CHECK(buffer->AllocatedBytes() == 0);
+    CHECK(buffer->AllocatedCount() == 0);
+}
+
+TEST(Plume_ParticleSetMaintainExisting) {
+    PlumeDataSetLayout layout;
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Age", PlumeTypes::Float)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Seed", PlumeTypes::Int)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Size", PlumeTypes::Half)));
+    ParticleSet set;
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    REQUIRE(static_cast<bool>(set.Allocate(4)));
+    ParticleBuffer* first = set.DestinationData();
+    for (int32 row = 0; row < 4; ++row) {
+        first->FloatComponent(0)[row] = static_cast<float>(row) + 0.5f;
+        first->Int32Component(0)[row] = row * 10;
+        first->HalfComponent(0)[row] = static_cast<uint16>(row + 100);
+    }
+
+    set.SetDestinationCount(4);
+    set.EndSimulate();
+    CHECK(set.CurrentData() == first);
+    REQUIRE(static_cast<bool>(set.BeginSimulate(false)));
+    REQUIRE(static_cast<bool>(set.Allocate(40, true)));
+    ParticleBuffer* second = set.DestinationData();
+    CHECK(second != first);
+    CHECK(second->InstanceCount() == 4);
+    for (int32 row = 0; row < 4; ++row) {
+        CHECK(second->FloatComponent(0)[row] == static_cast<float>(row) + 0.5f);
+        CHECK(second->Int32Component(0)[row] == row * 10);
+        CHECK(second->HalfComponent(0)[row] == static_cast<uint16>(row + 100));
+    }
+
+    set.EndSimulate();
+    // 줄이면서 보존하면 앞 행만 남는다.
+    REQUIRE(static_cast<bool>(set.BeginSimulate(false)));
+    REQUIRE(static_cast<bool>(set.Allocate(2, true)));
+    CHECK(set.DestinationData()->InstanceCount() == 2);
+    CHECK(set.DestinationData()->Int32Component(0)[1] == 10);
+    set.EndSimulate();
+}
+
+TEST(Plume_ParticleSetBufferRotationAndContextErrors) {
+    PlumeDataSetLayout layout;
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Age", PlumeTypes::Float)));
+    ParticleSet set;
+    CHECK(set.BeginSimulate().Error() == ErrorCode::WrongContext);
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    CHECK(set.BufferCount() == 2);
+    REQUIRE(set.CurrentData() != nullptr);
+    CHECK(set.CurrentData()->InstanceCount() == 0);
+    CHECK(set.Allocate(1).Error() == ErrorCode::WrongContext);
+    CHECK(set.DestinationData() == nullptr);
+
+    auto first = set.BeginSimulate();
+    REQUIRE(static_cast<bool>(first));
+    CHECK(first.Value() != set.CurrentData());
+    CHECK(set.BeginSimulate().Error() == ErrorCode::WrongContext);
+    CHECK(set.Allocate(-1).Error() == ErrorCode::InvalidArgument);
+    CHECK(set.Allocate(PlumeMaxCpuParticlesPerEmitter + 1).Error() == ErrorCode::CapacityExceeded);
+    REQUIRE(static_cast<bool>(set.Allocate(PlumeMaxCpuParticlesPerEmitter)));
+    REQUIRE(static_cast<bool>(set.Allocate(1)));
+    CHECK(set.BeginIdUpdate(1).Error() == ErrorCode::WrongContext); // 영속 ID를 안 쓴다
+    set.EndSimulate();
+    CHECK(set.CurrentData() == first.Value());
+
+    // 렌더러가 읽는 버퍼는 건너뛰고, 모두 읽히면 새로 만든다.
+    ParticleBuffer* held[ParticleSet::MaxBuffers] = {};
+    int32 heldCount = 0;
+    set.CurrentData()->AddReadRef();
+    held[heldCount++] = set.CurrentData();
+    while (set.BufferCount() < ParticleSet::MaxBuffers || heldCount < ParticleSet::MaxBuffers) {
+        auto next = set.BeginSimulate();
+        REQUIRE(static_cast<bool>(next));
+        for (int32 index = 0; index < heldCount; ++index) {
+            CHECK(next.Value() != held[index]);
+        }
+
+        // 표지 값을 써 두어 셋을 다시 만든 뒤에도 읽히는 버퍼가 살아 있는지 본다.
+        REQUIRE(static_cast<bool>(set.Allocate(1)));
+        next.Value()->FloatComponent(0)[0] = static_cast<float>(heldCount);
+        set.SetDestinationCount(1);
+        set.EndSimulate();
+        next.Value()->AddReadRef();
+        held[heldCount++] = next.Value();
+    }
+
+    CHECK(set.BufferCount() == ParticleSet::MaxBuffers);
+    CHECK(set.BeginSimulate().Error() == ErrorCode::CapacityExceeded);
+    held[0]->ReleaseReadRef();
+    CHECK(!held[0]->IsBeingRead());
+    auto reused = set.BeginSimulate();
+    REQUIRE(static_cast<bool>(reused));
+    CHECK(reused.Value() == held[0]);
+    set.EndSimulate();
+
+    // 셋을 다시 만들어도 읽히는 버퍼는 읽는 쪽이 놓을 때까지 산다.
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    CHECK(set.BufferCount() == 2);
+    for (int32 index = 1; index < heldCount; ++index) {
+        CHECK(held[index]->IsBeingRead());
+        CHECK(held[index]->InstanceCount() == 1);
+        CHECK(held[index]->FloatComponent(0)[0] == static_cast<float>(index));
+        held[index]->ReleaseReadRef();
+    }
+}
+
+TEST(Plume_ParticleSetBufferOutlivesDestroyedSet) {
+    PlumeDataSetLayout layout;
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Age", PlumeTypes::Float)));
+    ParticleBuffer* held = nullptr;
+    {
+        ParticleSet set;
+        REQUIRE(static_cast<bool>(set.Init(layout)));
+        REQUIRE(static_cast<bool>(set.BeginSimulate()));
+        REQUIRE(static_cast<bool>(set.Allocate(3)));
+        for (int32 row = 0; row < 3; ++row) {
+            set.DestinationData()->FloatComponent(0)[row] = static_cast<float>(row) * 2.0f;
+        }
+
+        set.SetDestinationCount(3);
+        set.EndSimulate();
+        held = set.CurrentData();
+        held->AddReadRef();
+    }
+
+    REQUIRE(held != nullptr);
+    CHECK(held->IsBeingRead());
+    CHECK(held->InstanceCount() == 3);
+    for (int32 row = 0; row < 3; ++row) {
+        CHECK(held->FloatComponent(0)[row] == static_cast<float>(row) * 2.0f);
+    }
+
+    held->ReleaseReadRef();
+}
+
+TEST(Plume_ParticleSetIdUpdateOrderContract) {
+    PlumeDataSetLayout layout;
+    BuildAgeIdLayout(layout);
+    ParticleSet set;
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    const PlumeVmProgram spawn = BuildSpawnProgram();
+
+    // 열린 ID 갱신 중 Allocate·BeginIdUpdate는 표를 옮기거나 버리므로 거부한다.
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    REQUIRE(static_cast<bool>(set.Allocate(SpawnPerFrame)));
+    REQUIRE(static_cast<bool>(set.BeginIdUpdate(SpawnPerFrame)));
+    CHECK(set.Allocate(64).Error() == ErrorCode::WrongContext);
+    CHECK(set.BeginIdUpdate(SpawnPerFrame).Error() == ErrorCode::WrongContext);
+    auto spawned = Run(spawn, set.MakeVmBinding(0, false), SpawnPerFrame);
+    REQUIRE(static_cast<bool>(spawned));
+    set.SetDestinationCount(SpawnPerFrame);
+    // EndIdUpdate를 빠뜨려도 EndSimulate가 오류 로그를 남기고 닫으므로 ID가 중복되지 않는다.
+    set.EndSimulate();
+    CHECK(set.FreeIdCount() == 0);
+    CHECK(set.MaxUsedId() == 1);
+    REQUIRE(set.SpawnedIds().Size() == static_cast<usize>(SpawnPerFrame));
+
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    REQUIRE(static_cast<bool>(set.Allocate(SpawnPerFrame * 2, true)));
+    REQUIRE(static_cast<bool>(set.BeginIdUpdate(SpawnPerFrame)));
+    auto more = Run(spawn, set.MakeVmBinding(SpawnPerFrame, false), SpawnPerFrame);
+    REQUIRE(static_cast<bool>(more));
+    set.EndIdUpdate();
+    set.SetDestinationCount(SpawnPerFrame * 2);
+    set.EndSimulate();
+    REQUIRE(set.SpawnedIds().Size() == static_cast<usize>(SpawnPerFrame));
+    CHECK(set.SpawnedIds()[0] != 0 && set.SpawnedIds()[0] != 1);
+    CHECK(set.SpawnedIds()[1] != 0 && set.SpawnedIds()[1] != 1);
+    CHECK(set.MaxUsedId() == 3);
+}
+
+TEST(Plume_ParticleSetPersistentIdGrowthOrder) {
+    PlumeDataSetLayout layout;
+    BuildAgeIdLayout(layout);
+    ParticleSet set;
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    REQUIRE(static_cast<bool>(set.Allocate(5)));
+    CHECK(set.IdTableSize() == 5);
+    CHECK(set.FreeIdCount() == 5);
+    const int32 expected[] = {4, 3, 2, 1, 0};
+    for (int32 index = 0; index < 5; ++index) {
+        CHECK(set.FreeIds()[static_cast<usize>(index)] == expected[index]);
+    }
+
+    REQUIRE(set.DestinationData()->IdToIndex().Size() == 5);
+    for (const int32 entry : set.DestinationData()->IdToIndex()) {
+        CHECK(entry == -1);
+    }
+
+    // 작은 요청은 표를 줄이지 않는다.
+    REQUIRE(static_cast<bool>(set.Allocate(2)));
+    CHECK(set.IdTableSize() == 5);
+    CHECK(set.FreeIdCount() == 5);
+    CHECK(set.DestinationData()->IdToIndex().Size() == 5);
+    CHECK(set.BeginIdUpdate(-1).Error() == ErrorCode::WrongContext);
+    set.EndSimulate();
+    CHECK(set.BeginIdUpdate(1).Error() == ErrorCode::WrongContext);
+    REQUIRE(static_cast<bool>(set.ResetBuffers()));
+    CHECK(set.IdTableSize() == 0);
+    CHECK(set.FreeIdCount() == 0);
+    CHECK(set.MaxUsedId() == -1);
+}
+
+TEST(Plume_ParticleSetRunsVmFramesWithIdReuse) {
+    PlumeDataSetLayout layout;
+    BuildAgeIdLayout(layout);
+    ParticleSet set;
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    const PlumeVmProgram update = BuildUpdateProgram();
+    const PlumeVmProgram spawn = BuildSpawnProgram();
+    const int32 expectedAlive[] = {2, 4, 6, 6, 6, 6, 6, 6, 6, 6};
+    for (int32 frame = 0; frame < 10; ++frame) {
+        set.SetAcquireTag(frame + 1);
+        REQUIRE(static_cast<bool>(set.BeginSimulate()));
+        const int32 live = set.CurrentData()->InstanceCount();
+        REQUIRE(static_cast<bool>(set.Allocate(live + SpawnPerFrame)));
+        REQUIRE(static_cast<bool>(set.BeginIdUpdate(SpawnPerFrame)));
+        int32 kept = 0;
+        if (live > 0) {
+            auto updated = Run(update, set.MakeVmBinding(0, true), live);
+            REQUIRE(static_cast<bool>(updated));
+            kept = updated.Value().outputCount[0];
+        }
+
+        auto spawned = Run(spawn, set.MakeVmBinding(kept, false), SpawnPerFrame);
+        REQUIRE(static_cast<bool>(spawned));
+        CHECK(spawned.Value().outputCount[0] == SpawnPerFrame);
+        set.EndIdUpdate();
+        set.SetDestinationCount(kept + SpawnPerFrame);
+        set.EndSimulate();
+
+        const ParticleBuffer& data = *set.CurrentData();
+        const int32 alive = data.InstanceCount();
+        CHECK(alive == expectedAlive[frame]);
+        CHECK(set.FreeIdCount() + alive == set.IdTableSize());
+        CHECK(set.IdTableSize() <= 8);
+        REQUIRE(set.SpawnedIds().Size() == static_cast<usize>(SpawnPerFrame));
+        const Span<const int32> idToIndex = data.IdToIndex();
+        REQUIRE(idToIndex.Size() == static_cast<usize>(set.IdTableSize()));
+        int32 maxId = -1;
+        for (int32 row = 0; row < alive; ++row) {
+            const int32 id = data.Int32Component(0)[row];
+            REQUIRE(id >= 0);
+            REQUIRE(id < set.IdTableSize());
+            CHECK(idToIndex[static_cast<usize>(id)] == row);
+            maxId = id > maxId ? id : maxId;
+            const bool newborn = row >= kept;
+            const float age = data.FloatComponent(0)[row];
+            CHECK(newborn ? age == 0.0f : (age == 1.0f || age == 2.0f));
+            if (newborn) {
+                CHECK(data.Int32Component(1)[row] == frame + 1);
+                CHECK(set.SpawnedIds()[static_cast<usize>(row - kept)] == id);
+            }
+        }
+
+        int32 mapped = 0;
+        for (const int32 entry : idToIndex) {
+            mapped += entry >= 0 ? 1 : 0;
+        }
+
+        CHECK(mapped == alive);
+        CHECK(set.MaxUsedId() == maxId);
+        // 첫 두 프레임은 작은 ID부터 나가고, 넷째 프레임은 막 죽은 0·1을 곧바로 다시 쓴다(갱신이
+        // 돌려준 ID가 free 목록 끝에 붙고 생성이 끝에서 가져간다).
+        if (frame == 0) {
+            CHECK(set.SpawnedIds()[0] == 0 && set.SpawnedIds()[1] == 1);
+        }
+
+        if (frame == 1) {
+            CHECK(set.SpawnedIds()[0] == 2 && set.SpawnedIds()[1] == 3);
+        }
+
+        if (frame == 3) {
+            CHECK(set.SpawnedIds()[0] == 1 && set.SpawnedIds()[1] == 0);
+        }
+    }
+
+    CHECK(set.IdTableSize() == 8);
+}
+
+TEST(Plume_ParticleAllocationModes) {
+    const struct {
+        ParticleAllocationMode mode;
+        int32 preAllocation;
+        int32 estimate;
+        int32 required;
+        int32 allocation;
+        int32 dropped;
+        bool overLimit;
+    } table[] = {
+        {ParticleAllocationMode::AutomaticEstimate, 0, 500, 100, 500, 0, false},
+        {ParticleAllocationMode::AutomaticEstimate, 0, 50, 100, 100, 0, false},
+        {ParticleAllocationMode::AutomaticEstimate, 0, -5, -3, 0, 0, false},
+        {ParticleAllocationMode::ManualEstimate, 300, 900, 100, 300, 0, false},
+        {ParticleAllocationMode::ManualEstimate, 300, 0, 400, 400, 0, false},
+        // FixedCount는 UE와 같이 늘 preAllocationCount를 잡는다.
+        {ParticleAllocationMode::FixedCount, 100, 900, 130, 100, 30, false},
+        {ParticleAllocationMode::FixedCount, 100, 0, 60, 100, 0, false},
+        {ParticleAllocationMode::FixedCount, -1, 0, 60, 0, 60, false},
+        {ParticleAllocationMode::AutomaticEstimate, 0, 2000000, 10, PlumeMaxCpuParticlesPerEmitter,
+         0, false},
+        {ParticleAllocationMode::ManualEstimate, 0, 0, 1200000, PlumeMaxCpuParticlesPerEmitter,
+         200000, true},
+        {ParticleAllocationMode::FixedCount, 1500000, 0, 1200000, PlumeMaxCpuParticlesPerEmitter,
+         200000, true},
+    };
+    for (const auto& row : table) {
+        const ParticleAllocation plan =
+            ComputeParticleAllocation(row.mode, row.preAllocation, row.estimate, row.required);
+        CHECK(plan.allocation == row.allocation);
+        CHECK(plan.dropped == row.dropped);
+        CHECK(plan.overLimit == row.overLimit);
+    }
+}
+
+TEST(Plume_ParticleAllocationEstimateMedianAndEviction) {
+    ParticleAllocationEstimate estimate;
+    CHECK(estimate.Estimate() == 0);
+    CHECK(estimate.Report(1, 100) == 1);
+    CHECK(estimate.Report(2, 300) == 2);
+    CHECK(estimate.Report(3, 200) == 3);
+    // 내림차순 300·200·100의 (3 − 1) / 2 = 1번째.
+    CHECK(estimate.Estimate() == 200);
+    CHECK(estimate.Report(4, 1000) == 4);
+    // 300·200·... 1000·300·200·100의 (4 − 1) / 2 = 1번째.
+    CHECK(estimate.Estimate() == 300);
+    // 작은 보고는 무시한다.
+    CHECK(estimate.Report(4, 10) == 4);
+    CHECK(estimate.Estimate() == 300);
+    for (uint64 reporter = 5; reporter <= 10; ++reporter) {
+        estimate.Report(reporter, 50);
+    }
+
+    CHECK(estimate.ReportCount() == ParticleAllocationEstimate::MaxReports);
+    // 열한째 기록은 가장 오래 갱신되지 않은 기록(1)을 밀어낸다.
+    estimate.Report(2, 301);
+    CHECK(estimate.Report(11, 5000) == ParticleAllocationEstimate::MaxReports);
+    estimate.Forget(3);
+    CHECK(estimate.ReportCount() == 9);
+    // 남은 기록: 301·1000·50 × 6·5000 → 내림차순 5000·1000·301·50…의 (9 − 1) / 2 = 4번째 = 50.
+    CHECK(estimate.Estimate() == 50);
+    estimate.Forget(5);
+    estimate.Forget(6);
+    estimate.Forget(7);
+    estimate.Forget(8);
+    // 5000·1000·301·50·50의 2번째.
+    CHECK(estimate.Estimate() == 301);
+    // 1이 밀려났으므로 다시 보고하면 새 기록이다.
+    CHECK(estimate.Report(1, 7) == 6);
+    estimate.Clear();
+    CHECK(estimate.ReportCount() == 0);
+    CHECK(estimate.Estimate() == 0);
+}
+
+} // namespace particle_set_tests_file

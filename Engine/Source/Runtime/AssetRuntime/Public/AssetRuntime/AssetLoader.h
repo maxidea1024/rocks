@@ -40,6 +40,9 @@ namespace rocks {
 
 class WorkerScheduler;
 
+// 항목 표에 없는 칸 번호다(AssetLoader::FindEntryIndex).
+inline constexpr uint32 AssetLoaderNoEntry = NumericLimits<uint32>::Max();
+
 // 로드 우선순위다(11.6절 8, UE TAsyncLoadPriority 대응). 높을수록 먼저 허가·공개한다. 단위의
 // 우선순위는 올라가기만 하고 의존 단위로 전파된다.
 enum class LoadPriority : uint8 {
@@ -326,6 +329,9 @@ struct AssetLoaderSnapshot {
     uint64 tempBytesInFlight = 0;
     uint64 syncWaits = 0;
     uint64 syncWaitNanoseconds = 0;
+    // remove가 있는 항목 준비(PrepareAddEntries)가 남는 항목 표 전체를 훑은 횟수다(Hard·bundle
+    // 대상 불변식 검사 — AS 22.4절 1. remove가 없으면 훑지 않는다).
+    uint64 entryInvariantScans = 0;
     // 최근 동기 대기(오래된 것부터 recentSyncWaitCount개)다.
     AssetLoaderSyncWait recentSyncWaits[RecentSyncWaitCapacity] = {};
     uint32 recentSyncWaitCount = 0;
@@ -347,6 +353,16 @@ struct AssetLoaderPublished {
     ObjectHandle package{};
     uint64 group = 0;
     uint32 slot = 0;
+};
+
+// 로더 항목 칸을 바꿀 수 있는지다(AS 22.4절 1 — 에디터 원천의 넘기기 판정).
+//   Free: 표에 없거나 빈 칸이거나 바꿀 수 있다.
+//   Held: 공개(퇴출 전)이거나 진행 중 단위에 있다(바뀌지 않는다).
+//   Draining: 버린 단위의 작업만 IO·worker에 남았다(로더 Pump가 거두면 Free).
+enum class AssetEntryReplaceState : uint8 {
+    Free,
+    Held,
+    Draining
 };
 
 class ROCKS_ASSETRUNTIME_API AssetLoader final : public PackageImportResolver {
@@ -383,6 +399,44 @@ public:
     // 11.6절 FindByPath와 같은 읽기). 예: `auto type = loader.AssetType(id);`. 오류: 초기화 전
     // InvalidArgument, 다른 스레드 WrongThread, 매니페스트에 없는 id NotFound다.
     Result<TypeId> AssetType(AssetId asset) const noexcept;
+
+    // 항목 표 읽기다(AS 22.4절 1 — 로더가 쓰는 항목 표. 원천 모드에서는 매니페스트 항목과 다르다).
+    // 번호는 항목이 바뀌어도 그대로다. 초기화 전·다른 스레드에서 부르면
+    // platform::Fatal이다(AssetManager 내부 조회 — 계약 위반).
+    //   EntryCount: 표의 칸 수(빈 칸 포함).
+    //   FindEntryIndex: asset의 칸 번호(없으면 AssetLoaderNoEntry).
+    //   EntryAt: 칸의 항목(빈 칸이면 null). 다음 항목 바꾸기 전까지 유효하다.
+    uint32 EntryCount() const noexcept;
+    uint32 FindEntryIndex(AssetId asset) const noexcept;
+    const CookedManifestEntry* EntryAt(uint32 index) const noexcept;
+
+    // asset 칸의 바꾸기 상태다(위 표 읽기와 같은 전제 — 어기면 platform::Fatal).
+    AssetEntryReplaceState EntryReplaceState(AssetId asset) const noexcept;
+
+    // 항목 표 바꾸기 첫 단계다(AS 22.4절 1 — AssetManager::AddEntries 전용). add 항목을 덧붙이거나
+    // 같은 id 칸을 덮고(같은 항목이면 무동작), remove id 칸을 빈 칸으로 만드는 묶음을 검증하고,
+    // 확정에 쓸 메모리를 모두 잡아 로더 안에 준비 묶음으로 둔다. 표는 아직 바꾸지 않는다. 성공하면
+    // 확정 뒤의 칸 수다. 이어서 CommitAddEntries나 AbandonAddEntries를 부른다. 그 사이 상태를
+    // 바꾸는 다른 로더 호출(두 번째 Prepare 포함)은 platform::Fatal이다.
+    //
+    // 오류(판정 순서대로, 실패하면 아무것도 바뀌지 않는다): 초기화 전 InvalidArgument, 다른 스레드
+    // WrongThread, 콜백 중 WrongContext, Shutdown 뒤 ShuttingDown → 항목 규칙 위반(진단
+    // CorruptPackage)·묶음 안 id 중복·remove의 null id·add와 remove의 같은 id InvalidArgument, 표에
+    // 없거나 빈 칸인 remove NotFound → Held·Draining 칸을 덮거나 뺌 Busy(진단 detail = 그 칸의
+    // AssetEntryReplaceState 값) → Hard 의존·bundle 구성원이 남는 표·묶음에 없음, 남는 항목의
+    // 대상을 remove InvalidArgument(진단 MissingDependency, asset = 참조자, related = 대상) → 경로
+    // 키가 다른 id와 겹침 AlreadyExists(related = 그 id) → 확정용 할당 실패는 그 오류다. 판정에
+    // 쓰는 임시 메모리의 할당 실패는 그 판정 자리에서 그 오류다(뒤 판정을 하지 않는다).
+    Result<uint32> PrepareAddEntries(Span<const CookedManifestEntry> add,
+                                     Span<const AssetId> remove,
+                                     AssetDiagnostic* failure = nullptr) noexcept;
+
+    // 준비 묶음을 표에 옮긴다(할당·실패 없음). 덮이거나 빠진 소유 항목은 여기서 놓는다. 준비 묶음이
+    // 없으면 platform::Fatal이다.
+    void CommitAddEntries() noexcept;
+
+    // 준비 묶음을 버린다(표는 그대로). 준비 묶음이 없으면 platform::Fatal이다.
+    void AbandonAddEntries() noexcept;
 
     // 요청 결과다. 오류: 잘못된·돌려준 handle StaleHandle, 다른 스레드 WrongThread.
     Result<AssetLoadStatus> Status(AssetLoadHandle handle) const noexcept;
@@ -447,6 +501,9 @@ public:
 
 private:
     struct Impl;
+
+    // 항목 표 읽기의 전제(초기화·소유 스레드)다. 어기면 platform::Fatal이다.
+    void RequireEntryAccess() const noexcept;
 
     AssetLoaderConfig config_;
     Impl* impl_ = nullptr;

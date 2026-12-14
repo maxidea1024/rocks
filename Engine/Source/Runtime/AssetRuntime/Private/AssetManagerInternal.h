@@ -2,9 +2,11 @@
 
 #include "StreamedBulkSystem.h"
 
+#include <AssetRuntime/AssetEntrySink.h>
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Platform/Atomics.h>
 #include <Platform/Sync.h>
@@ -81,6 +83,12 @@ struct ManagerTicket {
     bool deferredHold = false;
     // 공개 티켓 객체가 소멸했는지다(callback 전달이 남아 있으면 기록은 그 뒤에 지운다).
     bool released = false;
+    // 준비 중이면 준비 handle을 쥔다(AS 22.4절 2 — Ready면 놓고 로더에 요청한다). 요청의
+    // 우선순위·취소 토큰을 그때 쓴다.
+    bool preparing = false;
+    AssetPrepareHandle prepareHandle{};
+    LoadPriority priority = LoadPriority::Normal;
+    CancelToken cancel;
     AssetReadyCallback callback;
     bool callbackRegistered = false;
     bool callbackDelivered = false;
@@ -199,7 +207,12 @@ struct ManagerDiscardObserver {
     uint64 id = 0;
 };
 
-struct AssetManager::Impl {
+// AssetManager 로그 분류다.
+inline constexpr LogCategory LogAssetManager{"AssetManager"};
+
+// 준비자에게는 자신이 항목 표 창(AssetEntrySink)이다(AS 22.4절 2 — 공개 AddEntries와 같은 순서의
+// 내부 경로라 준비자 Pump의 콜백 표시 중에도 된다).
+struct AssetManager::Impl final : public AssetEntrySink {
     Impl(AssetManager& owner, const AssetManagerConfig& config) noexcept;
     ~Impl();
 
@@ -215,8 +228,15 @@ struct AssetManager::Impl {
     ObjectAccessContext access{};
     uint64 ownerThread = 0;
     bool shutDown = false;
-    // callback·보류 명령 실행 중인지다(Pump·LoadBlocking·Shutdown은 WrongContext — 11.7절 5).
+    // callback·보류 명령·준비자 Pump 실행 중인지다(Pump·LoadBlocking·Shutdown·AddEntries는
+    // WrongContext — 11.7절 5, AS 22.4절 2).
     bool inCallback = false;
+    // 패키지 준비자(config.preparer — 없으면 매니페스트 모드)와 LoadBlocking 준비 대기 계수다.
+    AssetPackagePreparer* preparer = nullptr;
+    // 준비자 Pump 실행 중인지다(sink는 이 안에서만 쓴다 — 밖이면 platform::Fatal).
+    bool inPreparerPump = false;
+    uint64 prepareWaits = 0;
+    uint64 prepareWaitNanoseconds = 0;
 
     // Discard 통지 관찰자(등록 순서)와 다음 id다(11.7절 15).
     ManagerDiscardObserver discardObservers[MaxAssetDiscardObservers] = {};
@@ -278,6 +298,9 @@ struct AssetManager::Impl {
     Array<uint32> deliver;
 
     bool OnOwnerThread() const noexcept;
+    // 로더 항목 표와 entryPackage의 칸 수가 같다(항목은 AddEntries로만 바꾼다 — AS 22.4절 1).
+    // 다르면 누가 Loader()로 직접 바꾼 계약 위반이라 platform::Fatal이다(경계 밖 접근 전에).
+    void RequireEntryTableInSync() const noexcept;
     ManagerSlot& Slot(uint32 index) noexcept;
     const ManagerSlot& Slot(uint32 index) const noexcept;
     bool ValidSlot(uint32 index, uint32 generation, ManagerSlotKind kind) const noexcept;
@@ -336,6 +359,36 @@ struct AssetManager::Impl {
     // ProcessClosing이 모은 단위마다 Discard 관찰자를 부른다(11.7절 15).
     void NotifyDiscards() noexcept;
     void EndUnit(uint32 unit) noexcept;
+
+    // ---- 준비·항목 표 바꾸기(AssetManagerPrepare.cpp — AS 22.4절 1·2) ----
+    // 시계(로더 설정의 시계, 없으면 단조 시계)다.
+    uint64 Now() const noexcept;
+    // 준비자가 있고 asset이 로더 표에서 상주·Held가 아니면 준비한다.
+    bool NeedsPrepare(AssetId asset) const noexcept;
+    // 티켓 index의 로더 요청을 낸다(준비 뒤 또는 준비 없이). 실패하면 그 오류이고 티켓은 그대로다.
+    Result<void> RequestFromLoader(uint32 index, AssetDiagnostic* failure) noexcept;
+    // 준비자 Pump를 콜백 표시 안에서 부른다.
+    Result<void> PumpPreparer(AssetPrepareWork work) noexcept;
+    // Preparing 티켓 하나·모두를 진행한다(취소 → Ready면 로더 요청 → Failed면 끝).
+    void AdvancePreparing(uint32 index) noexcept;
+    void AdvancePreparingTickets() noexcept;
+    // LoadBlocking의 준비 대기다(CookAndDeliver → 진행 → 넘기기 미룸이면 로더 완료를 거둔다).
+    // 끝나면 티켓은 로더 요청을 쥐었거나 끝났다. 한 바퀴에서 로더 완료가 0인데 준비가 그대로면
+    // platform::Fatal이다(준비자 계약 위반).
+    void WaitForPrepared(uint32 index) noexcept;
+    // 공개 AddEntries와 sink AddEntries의 본체다(문맥 확인 뒤).
+    Result<void> ChangeEntries(Span<const CookedManifestEntry> add, Span<const AssetId> remove,
+                               AssetDiagnostic* failure) noexcept;
+
+    // sink 호출이 준비자 Pump 안(소유 스레드)인지 본다. 밖이면 계약 위반이라 platform::Fatal이다.
+    void RequireInPreparerPump() const noexcept;
+
+    // ---- AssetEntrySink(준비자 Pump 안) ----
+    Result<void> AddEntries(Span<const CookedManifestEntry> add, Span<const AssetId> remove,
+                            AssetDiagnostic* failure) noexcept override;
+    AssetEntryReplaceState EntryReplaceState(AssetId asset) const noexcept override;
+    const CookedManifestEntry* FindEntry(AssetId asset) const noexcept override;
+    AssetId FindEntryByPathKey(StringView path) const noexcept override;
 };
 
 } // namespace rocks

@@ -1,0 +1,354 @@
+#include "MaterialCookProcessorTestSupport.h"
+
+#include <Core/Memory/SharedPtr.h>
+#include <DevelopmentShaderProvider/DevelopmentShaderProvider.h>
+#include <MaterialCook/MaterialShaderBundles.h>
+#include <RenderBase/EngineShaderHost.h>
+#include <RenderBase/ShaderSet.h>
+#include <ShaderCompiler/DevelopmentMaterialBundles.h>
+#include <ShaderCompiler/ShaderLibraryReloader.h>
+
+// 개발 머티리얼 셰이더 공급 시험이다(Docs/Design/MaterialSystem 11.6절 SP-AS6 "MDS-1 세부" 시험
+// 2·3항): binding Collect, reloader Rebuild의 묶음 빼기, 공급자 다시 만들기 스레드와 묶음 상태. 실제
+// 컴파일이라 워커·도구 저장소가 없으면 SKIP이다.
+namespace rocks::material_cook_test {
+
+namespace {
+
+constexpr StringView DevelopmentFormatId = "D3D12_SM6";
+// 공급자 다시 만들기 통지를 기다리는 상한(ms)이다(판정은 통지 — 상한은 끝나지 않는 시험을
+// 막는다. 첫 실행은 너겟 없이 pass를 모두 컴파일한다).
+constexpr uint32 MaterialRebuildWaitLimitMilliseconds = 600'000;
+// 깨진 묶음의 셰이더 집합 id를 좋은 묶음과 다르게 하는 byte 값이다(묶음 id = 앞 8 byte).
+constexpr uint8 BrokenSetIdMarker = 0x5a;
+// 깨진 묶음의 원문 끝에 붙이는 HLSL이 아닌 줄이다.
+constexpr StringView BrokenSourceTail = "\nthis line is not HLSL;\n";
+
+// 받은 묶음을 바로 snapshot 사본으로 담는다(원천의 빌린 값은 Add 동안만 유효하다).
+class SnapshotSink final : public shader::MaterialShaderBundleSink {
+public:
+    explicit SnapshotSink(shader::DevelopmentMaterialBundleSnapshot& snapshot) noexcept
+        : snapshot_(snapshot) {
+    }
+
+    Result<void> Add(const shader::MaterialShaderBundle& bundle) noexcept override {
+        return snapshot_.Add(bundle);
+    }
+
+    Result<void> Report(const CookDiagnostic&) noexcept override {
+        ++reports;
+        return Result<void>::Success();
+    }
+
+    uint32 reports = 0;
+
+private:
+    shader::DevelopmentMaterialBundleSnapshot& snapshot_;
+};
+
+// 쿠킹한 시험 머티리얼(사용 대상 StaticMesh)의 묶음과 같은 묶음의 깨진 사본이다.
+struct DevelopmentBundles {
+    explicit DevelopmentBundles(Allocator& allocator) noexcept
+        : good(allocator), broken(allocator) {
+    }
+
+    shader::DevelopmentMaterialBundleSnapshot good;
+    // 좋은 묶음 + 깨진 묶음(다른 집합 id, 원문 끝에 HLSL이 아닌 줄)이다.
+    shader::DevelopmentMaterialBundleSnapshot broken;
+    uint64 goodId = 0;
+    uint64 brokenId = 0;
+};
+
+// 워커·도구가 없으면 이유를 돌려준다(null이면 준비됨).
+const char* CompileSkipReason(shader_source_test::Fixture& work, const char* name) noexcept {
+    char worker[manager_test::ManagerPathBytes];
+    if (!manager_test::WorkerExecutable(worker)) {
+        return "no ShaderCompileWorker";
+    }
+
+    if (!work.Make(name)) {
+        return "cannot make the work folder";
+    }
+
+    if (!manager_test::ToolsReady(worker, work)) {
+        return "shader tool store is not bootstrapped";
+    }
+
+    return nullptr;
+}
+
+// 시험 머티리얼을 쿠킹하고 binding Collect로 묶음을 받는다. 그동안 전역 원천은 다른 binding(빈 표)을
+// 쥐고 있다 — 구독자 Collect가 막히지 않고 자기 binding을 쓰는지 본다(MDS3).
+bool MakeDevelopmentBundles(ProcessorScene& scene, const shader::ShaderTypeRegistry& registry,
+                            const shader::ShaderFormatSnapshot& format,
+                            DevelopmentBundles& out) noexcept {
+    if (!scene.UseFormat(shader::MakeShaderFormatFacts(format.definition), "D3D12")) {
+        return false;
+    }
+
+    const bool usage = asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            auto name = scene.env.source->Names()->TryIntern(material::StaticMeshVertexInputName);
+            return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
+        });
+    MaterialShaderBundleTable table(scene.env.allocator);
+    CookOut cooked(scene.env.allocator);
+    if (!usage || !scene.Cook(cooked, nullptr, false, &table)) {
+        return false;
+    }
+
+    CookedManifestEntry entry(scene.env.allocator);
+    entry.asset = asset_test::FixedId(MaterialIdValue);
+    entry.type = GeneratedType<Material>::Id();
+    entry.cookKey = ContentHasher::Hash(Span<const uint8>());
+    const CookedManifestEntry* packages[] = {&entry};
+    CookArtifactRequest request;
+    request.allocator = &scene.env.allocator;
+    request.profile = &scene.profile;
+    request.packages = Span<const CookedManifestEntry* const>(packages);
+
+    MaterialShaderBundleTable globalTable(scene.env.allocator);
+    MaterialShaderBundles& global = MaterialCookShaderBundles();
+    if (!global.Bind(&globalTable, nullptr, Span<const shader::ShaderFormatFacts>(scene.formats))) {
+        return false;
+    }
+
+    MaterialShaderBundleBinding binding;
+    binding.table = &table;
+    binding.formats = Span<const shader::ShaderFormatFacts>(scene.formats);
+    SnapshotSink sink(out.good);
+    const bool collected = CollectMaterialShaderBundles(binding, request, registry, sink).IsOk();
+    global.Unbind();
+    if (!collected || sink.reports != 0 || out.good.Bundles().Size() != 1) {
+        return false;
+    }
+
+    const shader::DevelopmentMaterialBundle& good = out.good.Bundles()[0];
+    out.goodId = shader::MaterialShaderBundleId(good.shaderSetId);
+    shader::MaterialShaderBundle broken = good.View();
+    for (usize index = 0; index < sizeof(uint64); ++index) {
+        broken.shaderSetId.bytes[index] = BrokenSetIdMarker;
+    }
+
+    out.brokenId = shader::MaterialShaderBundleId(broken.shaderSetId);
+    String source(scene.env.allocator);
+    if (!source.TryAssign(good.source.View()) || !source.TryAppend(BrokenSourceTail)) {
+        return false;
+    }
+
+    broken.materialSource = source.View();
+    return out.goodId != out.brokenId && out.broken.Add(good.View()) && out.broken.Add(broken);
+}
+
+bool LoadDevelopmentRegistry(shader::ShaderTypeRegistry& registry) noexcept {
+    return registry.Register(render::RendererShaderTypes()) &&
+           registry.RegisterVertexInputTypes(render::RendererVertexInputTypes()) &&
+           registry.Freeze();
+}
+
+} // namespace
+
+#if ROCKS_WITH_EDITOR_DATA
+// reloader Rebuild: 만들지 않은 형식 NotFound, Engine reloader InvalidArgument, 묶음 추가 Rebuilt·받아들인
+// 묶음, 같은 묶음 Unchanged, 깨진 묶음은 그것만 빠지고(JobFailed·진단) 좋은 묶음은 그대로, 빈 묶음은
+// 다시 비운다. 원천 구독자의 binding Collect는 전역 원천이 Bind된 동안에도 돈다.
+TEST(MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles) {
+    shader_source_test::Fixture work;
+    if (const char* skip = CompileSkipReason(work, "materialdevrebuild")) {
+        printf("[SKIP] MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles: %s\n", skip);
+        return;
+    }
+
+    Allocator& allocator = manager_test::TestAllocator();
+    shader::ShaderFormatSnapshot format(allocator);
+    REQUIRE(shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, DevelopmentFormatId,
+                                             format));
+    shader::ShaderTypeRegistry registry(allocator);
+    REQUIRE(LoadDevelopmentRegistry(registry));
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    DevelopmentBundles bundles(allocator);
+    REQUIRE(MakeDevelopmentBundles(scene, registry, format, bundles));
+
+    char engine[manager_test::ManagerPathBytes];
+    REQUIRE(shader_source_test::RepositoryShaderDirectory(engine, sizeof(engine)));
+    shader::ShaderSourceTree tree(allocator);
+    REQUIRE(tree.Mount("/Engine", StringView(engine)));
+    manager_test::KeyEnv keys;
+    REQUIRE(keys.registered);
+    char worker[manager_test::ManagerPathBytes];
+    REQUIRE(manager_test::WorkerExecutable(worker));
+    char workRoot[manager_test::ManagerPathBytes];
+    REQUIRE(snprintf(workRoot, sizeof(workRoot), "%s/Work", work.Path()) > 0);
+    shader::ShaderCompileManagerConfig config;
+    config.allocator = &allocator;
+    config.tree = &tree;
+    config.reflection = keys.Reflection();
+    config.workerExecutable = StringView(worker);
+    config.workRoot = StringView(workRoot);
+    shader::ShaderCompileManager manager(config);
+    REQUIRE(manager.Start());
+
+    shader::ShaderLibraryReloaderDesc desc;
+    desc.allocator = &allocator;
+    desc.registry = &registry;
+    desc.library = shader::ShaderLibraryKind::Project;
+    desc.manager = &manager;
+    desc.formatDirectory = StringView(shader::ShaderFormatDirectory);
+    shader::ShaderLibraryReloader project(desc);
+    shader::ShaderLibraryReloaderDesc engineDesc = desc;
+    engineDesc.library = shader::ShaderLibraryKind::Engine;
+    shader::ShaderLibraryReloader engineLibraries(engineDesc);
+
+    Array<shader::MaterialShaderBundle> good(allocator);
+    REQUIRE(bundles.good.Views(DevelopmentFormatId, good));
+    Array<shader::MaterialShaderBundle> mixed(allocator);
+    REQUIRE(bundles.broken.Views(DevelopmentFormatId, mixed));
+    shader::ShaderBundleRebuildReport report(allocator);
+    CHECK(project.Rebuild(DevelopmentFormatId, good.View(), report).Error() ==
+          ErrorCode::NotFound);
+    CHECK(engineLibraries.Rebuild(DevelopmentFormatId, good.View(), report).Error() ==
+          ErrorCode::InvalidArgument);
+
+    shader::ShaderLibraryCookReport built(allocator);
+    REQUIRE(project.Build(DevelopmentFormatId, built));
+    CHECK(project.Revision(DevelopmentFormatId) == 1);
+    Array<uint64> ready(allocator);
+    REQUIRE(project.ReadyBundles(DevelopmentFormatId, ready));
+    CHECK(ready.IsEmpty());
+
+    // 1. 좋은 묶음: 라이브러리에 그 묶음의 Forward+ 항목이 생긴다.
+    REQUIRE(project.Rebuild(DevelopmentFormatId, good.View(), report));
+    for (const shader::ShaderDiagnostic& diagnostic : report.diagnostics) {
+        fprintf(stderr, "%.*s\n", static_cast<int>(diagnostic.message.ByteCount()),
+                diagnostic.message.Data());
+    }
+
+    REQUIRE(report.outcome == shader::ShaderReloadOutcome::Rebuilt);
+    CHECK(report.dropped.IsEmpty());
+    CHECK(project.Revision(DevelopmentFormatId) == 2);
+    CHECK(project.ContainsReadyBundle(DevelopmentFormatId, bundles.goodId));
+    REQUIRE(project.ReadyBundles(DevelopmentFormatId, ready));
+    REQUIRE(ready.Size() == 1);
+    CHECK(ready[0] == bundles.goodId);
+    Array<uint8> library(allocator);
+    REQUIRE(project.CopyLibrary(DevelopmentFormatId, library));
+    shader::ShaderLibraryView view;
+    REQUIRE(view.Open(library.View()));
+    shader::ShaderLibraryEntry entry;
+    CHECK(view.Find(shader::ShaderLibraryKey{bundles.goodId,
+                                             shader::ShaderTypeNameHash("ForwardOpaquePixel"),
+                                             render::StaticMeshVertexInputName.hash, 0},
+                    entry));
+
+    // 2. 같은 묶음은 byte가 같다.
+    REQUIRE(project.Rebuild(DevelopmentFormatId, good.View(), report));
+    CHECK(report.outcome == shader::ShaderReloadOutcome::Unchanged);
+    CHECK(project.Revision(DevelopmentFormatId) == 2);
+
+    // 3. 깨진 묶음은 그것만 빠진다(좋은 묶음은 남아 byte가 그대로다).
+    REQUIRE(project.Rebuild(DevelopmentFormatId, mixed.View(), report));
+    CHECK(report.outcome == shader::ShaderReloadOutcome::Unchanged);
+    REQUIRE(report.dropped.Size() == 1);
+    CHECK(report.dropped[0].bundleId == bundles.brokenId);
+    CHECK(report.dropped[0].reason == shader::ShaderBundleDropReason::JobFailed);
+    CHECK(report.failedJobs > 0);
+    CHECK(!report.diagnostics.IsEmpty());
+    CHECK(project.ContainsReadyBundle(DevelopmentFormatId, bundles.goodId));
+    CHECK(!project.ContainsReadyBundle(DevelopmentFormatId, bundles.brokenId));
+
+    // 4. 빈 묶음은 다시 비운다.
+    REQUIRE(project.Rebuild(DevelopmentFormatId, Span<const shader::MaterialShaderBundle>(), report));
+    CHECK(report.outcome == shader::ShaderReloadOutcome::Rebuilt);
+    CHECK(project.Revision(DevelopmentFormatId) == 3);
+    REQUIRE(project.ReadyBundles(DevelopmentFormatId, ready));
+    CHECK(ready.IsEmpty());
+}
+
+// 공급자: 올리기 전 Unknown, Project 요청 전 올린 묶음은 Pending, 첫 Project 요청은 묶음 없이
+// 만들고(revision 1) 다시 만들기 스레드가 snapshot을 넣는다(통지 — 좋은 묶음 Ready·깨진 묶음
+// Failed·revision 2), 깨진 묶음을 뺀 snapshot을 올리면 그 묶음은 Unknown이다.
+TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
+    shader_source_test::Fixture work;
+    if (const char* skip = CompileSkipReason(work, "materialdevprovider")) {
+        printf("[SKIP] MaterialCook_DevelopmentProviderCompilesPublishedBundles: %s\n", skip);
+        return;
+    }
+
+    Allocator& allocator = manager_test::TestAllocator();
+    shader::ShaderFormatSnapshot format(allocator);
+    REQUIRE(shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, DevelopmentFormatId,
+                                             format));
+    render::EngineShaderHost host(allocator);
+    REQUIRE(host.Registry().Register(render::RendererShaderTypes()));
+    REQUIRE(host.Registry().RegisterVertexInputTypes(render::RendererVertexInputTypes()));
+    REQUIRE(host.Freeze());
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    DevelopmentBundles bundles(allocator);
+    REQUIRE(MakeDevelopmentBundles(scene, host.Registry(), format, bundles));
+
+    shader::DevelopmentMaterialBundleTable table;
+    shader::DevelopmentShaderProviderOptions options;
+    options.watchSources = false;
+    options.materialBundles = &table;
+    auto created = shader::DevelopmentShaderProvider::TryCreate(allocator, host, options);
+    REQUIRE(created);
+    shader::DevelopmentShaderProvider& provider = *created.Value();
+    CHECK(provider.MaterialBundleState(DevelopmentFormatId, bundles.goodId) ==
+          shader::DevelopmentMaterialBundleState::Unknown);
+
+    // 스레드가 뜨기 전(첫 Project 요청 전)이라 상태가 경합 없이 Pending이다.
+    auto mixed = SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
+    REQUIRE(mixed);
+    for (const shader::DevelopmentMaterialBundle& bundle : bundles.broken.Bundles()) {
+        REQUIRE(mixed.Value()->Add(bundle.View()));
+    }
+
+    REQUIRE(table.Publish(mixed.Value()));
+    CHECK(provider.MaterialBundleState(DevelopmentFormatId, bundles.goodId) ==
+          shader::DevelopmentMaterialBundleState::Pending);
+
+    render::ShaderSetDesc setDesc;
+    setDesc.allocator = &allocator;
+    setDesc.registry = &host.Registry();
+    setDesc.library = shader::ShaderLibraryKind::Project;
+    setDesc.formatId = DevelopmentFormatId;
+    render::ShaderSet set(setDesc);
+    render::ShaderProvisionRequest request;
+    request.formatId = DevelopmentFormatId;
+    request.library = shader::ShaderLibraryKind::Project;
+    request.registry = &host.Registry();
+    REQUIRE(provider.RequestLibrary(request, set));
+    CHECK(provider.LibraryRevision(DevelopmentFormatId, shader::ShaderLibraryKind::Project) >= 1);
+
+    render::ShaderReloadNotice notice;
+    REQUIRE(provider.WaitForReload(0, MaterialRebuildWaitLimitMilliseconds, notice));
+    CHECK(!notice.succeeded);
+    CHECK(notice.failedJobs > 0);
+    CHECK(notice.changedFormats == 1);
+    CHECK(provider.ProcessedMaterialGeneration() == 1);
+    CHECK(provider.LibraryRevision(DevelopmentFormatId, shader::ShaderLibraryKind::Project) == 2);
+    CHECK(provider.MaterialBundleState(DevelopmentFormatId, bundles.goodId) ==
+          shader::DevelopmentMaterialBundleState::Ready);
+    CHECK(provider.MaterialBundleState(DevelopmentFormatId, bundles.brokenId) ==
+          shader::DevelopmentMaterialBundleState::Failed);
+
+    auto good = SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
+    REQUIRE(good);
+    REQUIRE(good.Value()->Add(bundles.good.Bundles()[0].View()));
+    REQUIRE(table.Publish(good.Value()));
+    render::ShaderReloadNotice second;
+    REQUIRE(provider.WaitForReload(notice.sequence, MaterialRebuildWaitLimitMilliseconds, second));
+    CHECK(second.succeeded);
+    CHECK(provider.ProcessedMaterialGeneration() == 2);
+    CHECK(provider.MaterialBundleState(DevelopmentFormatId, bundles.goodId) ==
+          shader::DevelopmentMaterialBundleState::Ready);
+    CHECK(provider.MaterialBundleState(DevelopmentFormatId, bundles.brokenId) ==
+          shader::DevelopmentMaterialBundleState::Unknown);
+    provider.Shutdown();
+    table.Reset();
+}
+#endif
+
+} // namespace rocks::material_cook_test

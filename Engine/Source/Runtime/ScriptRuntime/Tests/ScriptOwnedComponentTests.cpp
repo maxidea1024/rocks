@@ -70,12 +70,37 @@ class RigChild : Rig {
 }
 )";
 
+// 소유 component를 더한 revision이다(28장 32.30절 EI6c1 — Rig에 Lamp, 새 소유 클래스 Kit).
+constexpr StringView ProgramGrown = R"(open class Rig : SubobjectOwner {
+    let Gear = SubobjectScenePart(Count: 7);
+    let Badge = SubobjectLabeledPart(Label: "tag", Weight: 1.5, Next: null,
+                                      Range: ValidRange(Low: 1, High: 5));
+    let Lamp = SubobjectScenePart(Count: 3);
+    @save var Score: int32 = 2;
+
+    fn Copy() {
+        Score = Gear.Count;
+    }
+}
+
+class RigChild : Rig {
+    let Spare = SubobjectScenePart();
+}
+
+class Kit : SubobjectOwner {
+    let Bolt = SubobjectScenePart(Count: 9);
+}
+)";
+
 constexpr TypeId RigType{0, 0x101};
 constexpr TypeId RigChildType{0, 0x102};
 constexpr Guid GearId{0, 0x201};
 constexpr Guid TagId{0, 0x202};
 constexpr Guid ScoreId{0, 0x203};
 constexpr Guid SpareId{0, 0x204};
+constexpr TypeId KitType{0, 0x103};
+constexpr Guid LampId{0, 0x205};
+constexpr Guid BoltId{0, 0x206};
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Rig", "id": "00000000000000000000000000000101", "aliases": [], "retired": false },
@@ -84,6 +109,18 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "subobject", "name": "Game/Main.Rig.Badge", "id": "00000000000000000000000000000202", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Rig.Score", "id": "00000000000000000000000000000203", "aliases": [], "retired": false },
 { "kind": "subobject", "name": "Game/Main.RigChild.Spare", "id": "00000000000000000000000000000204", "aliases": [], "retired": false }
+] })json";
+
+constexpr StringView GrownManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Rig", "id": "00000000000000000000000000000101", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.RigChild", "id": "00000000000000000000000000000102", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Kit", "id": "00000000000000000000000000000103", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.Rig.Gear", "id": "00000000000000000000000000000201", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.Rig.Badge", "id": "00000000000000000000000000000202", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Rig.Score", "id": "00000000000000000000000000000203", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.RigChild.Spare", "id": "00000000000000000000000000000204", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.Rig.Lamp", "id": "00000000000000000000000000000205", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.Kit.Bolt", "id": "00000000000000000000000000000206", "aliases": [], "retired": false }
 ] })json";
 
 // 기반 SubobjectOwner의 펼친 표 크기(body·arm·plain)와 Root 항목(body) 번호다.
@@ -701,6 +738,83 @@ TEST(ScriptOwnedComponent_RejectsWithCause) {
         }
 
         REQUIRE(registry.Shutdown(access));
+    }
+
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+// R3 모양 변경 — instance 없음(28장 32.30절 EI6c1): 소유 component를 더한 revision과 새 소유
+// 클래스는 instance가 없으면 새 revision으로 등록된다(새 객체가 새 subobject 표로 생긴다). 소유
+// 클래스에 instance가 있으면 Unsupported이고 이전 revision이 남는다.
+TEST(ScriptOwnedComponent_ReloadWithoutInstances) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Compiled grown(allocator);
+    const sparks::BytecodeModule* const grownModule =
+        grown.Build(scene.schema.View(), ProgramGrown, "Main.spark", GrownManifest);
+    REQUIRE(grownModule != nullptr);
+    {
+        ObjectRegistry registry(allocator, scene.types, {0x534f, 1});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*scene.module, reason);
+        REQUIRE(linked);
+        REQUIRE(runtime.RegisterClasses(*linked.Value(), reason));
+
+        const sparks::BytecodeModule* const program[] = {grownModule};
+        auto reloaded = runtime.ReloadModules(program, sparks::VmReloadExecutions::Cancel, reason);
+        if (!reloaded) {
+            FailWith(ErrorCodeName(reloaded.Error()), reason.View());
+        }
+
+        REQUIRE(reloaded);
+        CHECK(reloaded.Value().typeRevisions == 2);
+        CHECK(reloaded.Value().addedClasses == 1);
+        {
+            auto rig = scene.types.Acquire(RigType);
+            REQUIRE(rig);
+            CHECK(rig.Value().Revision() == 2);
+            CHECK(rig.Value().Schema().subobjects.Size() == BaseSubobjects + 3);
+            CHECK(rig.Value().Ops().referenceSlotCount == 3);
+        }
+
+        usize made = 0;
+        RootRef<Object> rig = Spawn(registry, RigType, made);
+        REQUIRE(!rig.Handle().IsNull());
+        CHECK(made == BaseSubobjects + 3);
+        const ObjectHandle lamp = Owned(allocator, registry, rig.Handle(), LampId);
+        REQUIRE(!lamp.IsNull());
+        {
+            auto part = registry.Resolve<SubobjectScenePart>(access, lamp);
+            REQUIRE(part);
+            CHECK(part.Value().Get().Value()->count == 3);
+        }
+
+        RootRef<Object> kit = Spawn(registry, KitType, made);
+        REQUIRE(!kit.Handle().IsNull());
+        CHECK(made == BaseSubobjects + 1);
+        CHECK(!Owned(allocator, registry, kit.Handle(), BoltId).IsNull());
+
+        // Rig에 instance가 있으면 소유 component 변경은 재생성(EI6c4)이 필요하다.
+        reason.Clear();
+        const sparks::BytecodeModule* const back[] = {scene.module};
+        CHECK(runtime.ReloadModules(back, sparks::VmReloadExecutions::Cancel, reason).Error() ==
+              ErrorCode::Unsupported);
+        CHECK(reason.View().Find("owns components; that needs an R3 reload (EI6c)",
+                                 StringComparison::CaseSensitive) != StringView::NotFound);
+        {
+            auto current = scene.types.Acquire(RigType);
+            REQUIRE(current);
+            CHECK(current.Value().Revision() == 2);
+        }
+
+        rig = {};
+        kit = {};
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
     }
 
     REQUIRE(scene.registration.Unregister());

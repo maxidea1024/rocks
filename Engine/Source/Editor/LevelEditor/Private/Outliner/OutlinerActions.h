@@ -1,10 +1,14 @@
 #pragma once
 
+#include "OutlinerAttachCandidate.h"
+
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
+#include <Object/AssetId.h>
 
 namespace rocks::editor {
 
@@ -57,7 +61,7 @@ public:
     static constexpr StringView RenameTitle = "Rename Actor";
     static constexpr StringView AttachTitle = "Attach actors";
     static constexpr StringView DetachTitle = "Detach actors";
-    // 배치 범위 제목이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md STD186 — UE
+    // 배치 범위 제목이다(Docs/Design/RocksStrata STD186 — UE
     // SPlacementModeTools.cpp 603행 "Create Actor").
     static constexpr StringView PlaceTitle = "Create Actor";
     // label 끝 숫자로 읽는 최대 자릿수다(넘으면 끝 숫자가 없는 것으로 본다 — UE Atoi의 int32
@@ -94,6 +98,54 @@ public:
     // InvalidTarget이다.
     static CommandResult Detach(const OutlinerEditTarget& target, uint64 revision,
                                 Span<const ObjectHandle> dragged) noexcept;
+
+    // actor가 level(비면 영구 Level — OutlinerEditTarget::level과 같은 규칙)의 살아 있는
+    // Actor인지다 (Outliner 행과 같은 거름 — 빈 handle·파괴 대기·풀 수 없는 것·다른 레벨은 거짓).
+    // 게임 스레드 전용이다.
+    static bool IsLevelActor(World& world, ObjectHandle level, ObjectHandle actor) noexcept;
+
+    // Attach To 선택기 후보를 out에 쓴다(36.3절 19 — UE FillActorMenu의 IsAttachableActor).
+    // level(비면 영구 Level)의 살아 있는 Actor 가운데 CheckAttach(world, selected, 그 Actor)가
+    // Allowed이고 보이는 이름(Outliner 행과 같다)에 filter가 들어 있는(ASCII 대소문자 무시, 빈
+    // filter는 전부) 것이다. 보이는 이름의 대소문자 무시 순서, 같으면 handle 순서다. Actor를 한 번
+    // 훑고 후보마다 selected를 본다.
+    //
+    // 사용 예:
+    //   Array<OutlinerAttachCandidate> candidates(allocator);
+    //   if (OutlinerActions::AttachCandidates(allocator, world, level, selected, "light",
+    //   candidates)) {
+    //       ...
+    //   }
+    //
+    // 인자: allocator는 후보 이름 String이 쓴다. selected가 비면 후보도 없다.
+    //
+    // 오류: Actor·타입을 읽지 못하면 그 오류, 할당 실패는 OutOfMemory다(모두 out은 비어 있다).
+    // 게임 스레드 전용이다.
+    static Result<void> AttachCandidates(Allocator& allocator, World& world, ObjectHandle level,
+                                         Span<const ObjectHandle> selected, StringView filter,
+                                         Array<OutlinerAttachCandidate>& out) noexcept;
+
+    // 고른 Actor가 참조하는 에셋을 out에 쓴다(36.3절 20 — UE
+    // GetReferencedAssetsForEditorSelection). selected 가운데 level(비면 영구 Level)의 Actor를 고른
+    // 차례로 보고, Actor마다 루트 Component → 나머지 Component(Actor::Components 차례) → Actor
+    // 자신의 리플렉션 값에서 null이 아닌 AssetId 값과 Soft 참조의 asset을 모은다. 유효 플래그가
+    // EditorOnly인 필드와 EditorOnly 타입 객체는 뺀다(편집기 표시용 — 참조 콘텐츠가 아니다). 처음
+    // 본 차례로 중복을 뺀다. 색인에 있는지는 보지 않는다(쓰는 쪽이 거른다).
+    //
+    // 사용 예(Asset Options 묶음):
+    //   Array<AssetId> assets(allocator);
+    //   if (OutlinerActions::ReferencedAssets(allocator, world, level, selected, assets) &&
+    //       !assets.IsEmpty()) {
+    //       ...
+    //   }
+    //
+    // 인자: allocator는 훑는 동안의 임시 값이 쓴다. selected가 비면 결과도 없다.
+    //
+    // 오류: 타입·값을 읽지 못하면 그 오류, 할당 실패는 OutOfMemory다(모두 out은 비어 있다).
+    // 게임 스레드 전용이다.
+    static Result<void> ReferencedAssets(Allocator& allocator, World& world, ObjectHandle level,
+                                         Span<const ObjectHandle> selected,
+                                         Array<AssetId>& out) noexcept;
 
     // world에서 겹치지 않는 label을 out에 쓴다(36.3절 15 — UE FActorLabelUtilities::
     // SetActorLabelUnique·SplitActorLabel). base가 다른 Actor의 보이는 이름(label, 비었으면 타입

@@ -655,20 +655,21 @@ Result<SharedPtr<Element>> NumericEntryBox::BuildToolTip() noexcept {
         return Result<SharedPtr<Element>>::Failure(written.Error());
     }
 
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
+    // 값 줄이지만 묶는다 — 툴팁 안(트리 안)이라 열린 채 글꼴 언어가 바뀌어도 스스로 다시
+    // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4).
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     Text content = Text::FromValue(line.View());
-    if (!label || !tip || !content.IsValid()) {
+    if (!tip || !content.IsValid()) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto shaped = shaper_->Shape(*label.Value(), content, ToolTipTextSize(*this));
-    if (shaped) {
-        shaped = tip.Value()->Construct({.text = label.Value()});
+    auto label = MakePlainLabel(allocator_, shaper_, content, ToolTipTextSize(*this));
+    if (!label) {
+        return Result<SharedPtr<Element>>::Failure(label.Error());
     }
 
-    if (!shaped) {
-        return Result<SharedPtr<Element>>::Failure(shaped.Error());
+    if (auto built = tip.Value()->Construct({.text = label.Value()}); !built) {
+        return Result<SharedPtr<Element>>::Failure(built.Error());
     }
 
     return Result<SharedPtr<Element>>::Success(tip.Value());

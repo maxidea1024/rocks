@@ -17,6 +17,7 @@
 namespace rocks {
 
 class AssetImporterTable;
+class LogicalPath;
 
 } // namespace rocks
 
@@ -114,14 +115,36 @@ public:
     // 색인 폴더 기록에 없으면 실패 알림(NotFound)이다. folders는 부르는 동안만 읽는다(경로는
     // 복사한다).
     Result<void> DeleteFolders(Span<const StringView> folders, DoneCallback&& onDone) noexcept;
-    // paths(에셋·폴더 카드 논리 경로)를 targetFolder 안으로 옮길 수 있는지다(22.5절 ST8a5c 2 — 끌기
-    // 놓을 곳 판정): 대상이 모르는 폴더(All 포함)·다른 마운트이거나, 항목이 마운트 뿌리·대상 자신·
-    // 대상의 조상(폴더)·이미 대상 안이면 거짓이다. 비교는 비교 키다.
-    static bool CanMoveTo(const AssetBrowserModel& model, Span<const StringView> paths,
-                          uint32 targetFolder) noexcept;
+    // path(에셋·폴더 카드 논리 경로) 하나를 targetFolder 안으로 옮길 수 있는지다(36장 36.3절 21 —
+    // UE CanMoveItem, 끌어 놓기는 항목마다 따로 본다): 대상이 모르는 폴더(All 포함)·임시 폴더·다른
+    // 마운트이거나, 항목이 모르는 경로·마운트 뿌리·임시 항목·대상 자신·대상의 조상(폴더)·이미 대상
+    // 안이면 거짓이다. 비교는 비교 키다.
+    static bool CanMoveItem(const AssetBrowserModel& model, StringView path,
+                            uint32 targetFolder) noexcept;
+    // path 하나를 targetFolder 안으로 복사할 수 있는지다(36.3절 21 — UE CanCopyItem): 대상이
+    // `/Game` 아래 폴더여야 하고(임시 폴더 아님), 에셋은 지금 폴더로도 되며(고유 이름), 폴더는
+    // 마운트 뿌리·대상 자신·대상의 조상·대상의 바로 아래(제 부모로 복사 — 36.6절 24)면 거짓이다.
+    static bool CanCopyItem(const AssetBrowserModel& model, StringView path,
+                            uint32 targetFolder) noexcept;
     // paths를 targetFolder(논리 경로) 안 같은 이름으로 하나씩 옮긴다(22.5절 ST8a5c 3 — 묶음 하나,
     // 실패하면 멈춤). 결과 select는 옮긴 경로들이다. 오류는 Rename과 같다.
     Result<void> MoveTo(Span<const StringView> paths, StringView targetFolder,
+                        DoneCallback&& onDone) noexcept;
+    // paths(에셋·폴더 논리 경로)를 targetFolder(`/Game` 아래 논리 폴더) 안으로 하나씩 복사한다
+    // (36장 36.3절 21 — 끌어 놓기 Copy Here, UE BulkCopyItems): 에셋은 세션 Copy(원래 이름부터 첫
+    // 빈 이름, 새 id), 폴더는 `<대상>/<이름>` 아래 하위 폴더를 빈 것까지 만들고(있으면 그 기록
+    // 철자 그대로 — 기록 없음) 에셋(색인 에셋과 그 아래 저장 안 한 새 패키지)마다 같은 상대
+    // 디렉터리로 Copy한다. 참조는 고치지 않는다. 묶음 하나이고 실패하면 멈춘다(앞의 사본은 남고
+    // 기록에 있다). 결과 select는 사본 에셋·복사한 폴더 뿌리다(뿌리는 정하자마자 — 중간 실패에도).
+    //
+    // 사용 예(끌어 놓기 메뉴):
+    //   StringView paths[] = {"/Engine/Rocks/Granite", "/Game/Props"};
+    //   (void)actions.CopyTo(paths, "/Game/Kit", DoneCallback::CreateRaw(this, &View::OnDone));
+    //
+    // 오류는 Rename과 같다. paths가 비었거나 targetFolder가 `/Game` 밖이면 실패 알림
+    // (InvalidArgument), 폴더가 자기 자신·자기 아래·제 부모로 가면 실패 알림(InvalidArgument),
+    // 색인 폴더 기록에 없으면 실패 알림(NotFound)이다.
+    Result<void> CopyTo(Span<const StringView> paths, StringView targetFolder,
                         DoneCallback&& onDone) noexcept;
     // 세션 Undo·Redo다(삭제 단계가 열린 dirty로 멈추면 편집 버리기를 묻고 다시 한다). 결과 select는
     // 되돌린 뒤 있는 경로다(undo: 이동 before·삭제 before, redo: 이동·복제 after). 할 것이 없으면
@@ -185,6 +208,13 @@ private:
                                      Array<StringView>& targets) noexcept;
     // folders_를 차례로 세션 RemoveFolder로 지운다(남은 폴더의 조상은 건너뛴다).
     void RunFolderRemoval() noexcept;
+    // CopyTo 한 항목이다(에셋이면 세션 Copy, 아니면 CopyFolder). 실패하면 failed에 실패한 경로를
+    // 둔다(비면 path).
+    Result<void> CopyItem(StringView path, StringView targetFolder, String& failed) noexcept;
+    Result<void> CopyFolder(const LogicalPath& source, StringView targetFolder,
+                            String& failed) noexcept;
+    // path(논리 폴더)의 색인 폴더 기록(비교 키)이 있는지다. 있으면 spelled에 기록 철자를 둔다.
+    Result<bool> FindFolderRecord(StringView path, String& spelled) noexcept;
     Result<void> CollectReplaySelect(bool undo) noexcept;
     void RunReplay() noexcept;
 

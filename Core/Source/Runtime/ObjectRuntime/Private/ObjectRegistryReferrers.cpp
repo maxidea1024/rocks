@@ -6,7 +6,8 @@
 
 // ObjectRegistry의 강한 참조자 찾기다(FindStrongReferrers — Docs/Design/RocksStrata/
 // 17-StructuralChanges.ko.md 17.11절 ST4c3c). GC 표식과 같은 강한 간선 방문으로 살아 있는 객체마다
-// 대상 집합에 닿는 간선 수를 센다.
+// 대상 집합에 닿는 간선 수를 센다. 살아 있는 객체 나열(CollectObjects — ScriptRuntime 28장 32.36절
+// c2c-D2)도 같은 순회다.
 namespace rocks {
 
 namespace {
@@ -103,6 +104,45 @@ Result<void> ObjectRegistry::FindStrongReferrers(const ObjectAccessContext& acce
         }
 
         if (auto pushed = out.TryPushBack(StrongReferrer{HandleOf(*slot), scan.hits}); !pushed) {
+            (void)out.TryResize(before);
+            return EndProcessing(Result<void>::Failure(pushed.Error()));
+        }
+    }
+
+    return EndProcessing(Result<void>::Success());
+}
+
+Result<void> ObjectRegistry::CollectObjects(const ObjectAccessContext& access,
+                                            Array<ObjectHandle>& out) noexcept {
+    auto valid = CheckAccess(access);
+    if (!valid) {
+        return valid;
+    }
+
+    uint64 slots = 0;
+    {
+        platform::LockGuard lock(gate_);
+        if (auto open = registry_detail::OpenState(closed_, processing_); !open) {
+            return open;
+        }
+
+        // 진행 중인 생성 트랜잭션의 staged 객체는 순회에서 빠진다(FindStrongReferrers와 같은 Busy).
+        if (constructions_ != 0) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        processing_ = true;
+        slots = uint64(chunkCount_) * registry_detail::SlotsPerChunk;
+    }
+
+    const usize before = out.Size();
+    for (uint64 index = 0; index < slots; ++index) {
+        const Slot* slot = SlotAt(static_cast<uint32>(index));
+        if (slot->state != registry_detail::SlotState::Alive || IsCutoff(slot)) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(HandleOf(*slot)); !pushed) {
             (void)out.TryResize(before);
             return EndProcessing(Result<void>::Failure(pushed.Error()));
         }

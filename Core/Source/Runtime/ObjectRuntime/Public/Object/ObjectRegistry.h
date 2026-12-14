@@ -315,6 +315,22 @@ public:
     Result<void> FindStrongReferrers(const ObjectAccessContext&, Span<const ObjectHandle> targets,
                                      Array<StrongReferrer>& out) noexcept;
 
+    // 공개된 Alive 객체(DestroyRequested·cutoff white 제외)를 모두 슬롯 순서로 out 끝에 붙인다
+    // (Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.36절 c2c-D2 — GC 간선이 아닌 weak 참조를
+    // 찾는 참조 교체의 순회, UE TObjectIterator 대응). FindStrongReferrers와 같은 처리 표시 아래
+    // 슬롯을 돈다(그동안 Registry 변경 재진입은 Busy). 비용은 슬롯 수에 비례한다(전체 순회 —
+    // 편집 동작용). 결과 handle은 호출 뒤 파괴될 수 있으므로 쓰는 쪽이 다시 확인한다.
+    //
+    // 오류: 접근(WrongThread·WrongContext), 종료 ShuttingDown, 처리 중·생성 트랜잭션 진행 중 Busy
+    // (staged 객체는 순회에서 빠진다), 할당 실패(OutOfMemory 등 — out은 호출 전 길이로 돌아간다).
+    //
+    // 사용 예:
+    //   Array<ObjectHandle> objects(allocator);
+    //   if (auto listed = registry.CollectObjects(access, objects); !listed) {
+    //       return listed;
+    //   }
+    Result<void> CollectObjects(const ObjectAccessContext&, Array<ObjectHandle>& out) noexcept;
+
     template <class T = Object>
     Result<Borrow<T>> Resolve(const ObjectAccessContext& access, ObjectHandle handle) noexcept {
         auto result = AddBorrow(access, handle, NativeTypeKey<T>());

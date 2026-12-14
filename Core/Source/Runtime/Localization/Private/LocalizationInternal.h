@@ -118,6 +118,8 @@ struct TextContextData {
     uint64 revision = 0;
     // 이 문맥이 보이는 언어다(Create가 받은 태그, 원문 문맥은 SourceTextCulture).
     CultureTag culture;
+    // pseudo 언어 문맥이다(8.5절 — 사슬이 비어 있고 해석이 Localized 글자를 바꾼다).
+    bool pseudo = false;
     usize count = 0;
     CatalogSnapshot chain[MaxTextCultureChain];
     // 못 찾은 번역을 알릴 쪽이다(8.7절 — 비어 있으면 알리지 않는다).

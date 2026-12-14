@@ -1,0 +1,145 @@
+#pragma once
+
+#include "UeParityTypes.h"
+
+// UE 기준값과 Rocks 결과의 알려진 차이 표다(Docs/Design/UiToolkit/47-UeParityDump.ko.md 47.6절).
+// 의도한 차이와 기능 없음만 둔다. 다른 차이는 Rocks를 고친다. 항목마다 47.6절 표에 같은 줄이 있어야
+// 한다.
+//
+// item은 비교 항목 이름이다: layout.<마디>, records.<단계>, capture.<단계>.<사용자>,
+// focus.<단계>.<사용자>. ue·rocks는 비교 실패 로그에 나오는 값 문자열 그대로다. 시험은 두 값이 모두
+// 같을 때만 차이로 받고, 쓰이지 않은 항목(Rocks가 UE와 같아졌거나 기준값이 바뀜)은 실패로 본다.
+// scene은 장면 이름 또는 "*"(모든 장면)이다. item이 "*"로 끝나면 그 앞부분으로 시작하는 항목이다.
+// 같은 원인이 여러 장면에 나오는 차이(창 초점)만 쓴다 — 값 문자열은 여전히 정확히 같아야 한다. "*"
+// 장면 항목은 쓰임 검사에서 빠지므로, 같은 원인의 고정 장면 항목 하나를 그 앞에 두어 차이가
+// 사라지면 시험이 알게 한다.
+
+namespace rocks::ui::ue_parity {
+
+struct ParityDifference {
+    StringView scene;
+    StringView item;
+    StringView ue;
+    StringView rocks;
+    // 사유와 문서 근거 절이다.
+    StringView reason;
+};
+
+// UE는 누름 처리기가 초점을 바꾸지 않으면(처리 여부와 관계없이) 커서 아래 가장 안쪽의 초점 가능한
+// 위젯에 초점을 주고, 장면에 그런 마디가 없으면 그 위젯이 SWindow다(SlateApplication.cpp
+// 5485–5503행). Rocks에는 창 Element가 없어 초점이 없다. 창 초점에서의 Tab 동작은 UP3에서 정한다.
+inline constexpr StringView WindowFocusReason =
+    "Missing feature: Rocks has no window focus; Tab behavior decided in UP3 (47.3)";
+
+// UE SConstraintCanvas는 늘어나는 축의 여백이 공간보다 크거나 점 축의 offset 크기가 음수면 음수
+// 크기를 그대로 준다(SConstraintCanvas.cpp 262–281행). Rocks Geometry 크기는 0 이상이 계약이라
+// 0에서 자른다. 위치는 같고 그 마디 자신은 둘 다 그리기·hit test가 없다. 자손 배치는 다를 수
+// 있다(47.6절).
+inline constexpr StringView NegativeCanvasSizeReason =
+    "Intended: Rocks geometry size is never negative; canvas child size clamps to 0 (47.6)";
+
+// UE SGridPanel은 공간이 모자란 비중 칸을 음수 폭으로 두고, AlignChild가 그 안의 가운데·끝 정렬
+// 자식을 음수 칸 기준으로 놓는다(LayoutUtils.h 656–664행 — 가운데 = 칸 / 2). Rocks는 자식에게 주는
+// 칸 크기를 0에서 자른 뒤 정렬한다. 자식 크기는 둘 다 0이다.
+inline constexpr StringView NegativeGridCellReason =
+    "Intended: Rocks clamps a negative grid cell to 0 before slot alignment (47.6)";
+
+// UE SWrapBox FinalizeLine은 오른쪽→왼쪽에서 세로 Wrap도 x를 세로 한도(높이)로 뒤집는다
+// (SWrapBox.cpp 337–340행). 높이로 가로 자리를 뒤집는 것은 UE 결함으로 보고 Rocks는 자기 폭으로
+// 뒤집는다(47.3.2절).
+inline constexpr StringView VerticalWrapMirrorReason =
+    "Intended: UE mirrors vertical wrap x by the height limit; Rocks mirrors by its width (47.3.2)";
+
+// UE는 위젯이 ReleaseMouseCapture를 돌려줄 때까지 capture를 쥔다. Rocks는 풀기를 잊은 요소가
+// 입력을 가두지 않게 잡은 버튼의 뗌에서 푼다(PointerReply::capture 계약, 20.12절).
+inline constexpr StringView CaptureReleaseReason =
+    "Intended: Rocks releases capture on the capturing button's release (20.12)";
+
+// UE SetUserFocus는 활성을 보지 않아 비활성 부모 아래 활성 자식에 초점을 주고 키를 보낸다. Rocks는
+// 포인터·그리기처럼 비활성을 물려받아 그 하위 트리에 초점을 주지 않는다(20.5절).
+inline constexpr StringView DisabledSubtreeFocusReason =
+    "Intended: Rocks gives no focus inside a disabled subtree (20.5)";
+
+// UE는 누름에서 hover를 바꾸지 않고 다음 프레임 합성 이동에서 바꾼다. Rocks는 누름에서도 바꾼다.
+// 전처리기가 이동을 삼킨 장면에서만 드러난다(47.3절, 20.12절).
+inline constexpr StringView HoverOnPressReason =
+    "Intended: Rocks updates hover on a press that came without a move (47.3, 20.12)";
+
+// UE SetUserFocus는 이미 초점을 가진 위젯이면 원인을 바꾸지 않는다(SlateApplication.cpp
+// 3026–3032행). Rocks는 외곽선이 마지막 입력을 따르도록 원인을 바꾼다(9장 UW4f1, 20.12절).
+inline constexpr StringView SameTargetFocusCauseReason =
+    "Intended: Rocks focus cause follows the latest input on the same target (UW4f1, 20.12)";
+
+// UE는 capture 중 커서가 captor를 떠날 때 나감을 보내고, 풀린 뒤 첫 이동에서 같은 captor에 나감을
+// 또 보낸다. Rocks hover 경로에는 들어옴을 받고 나감을 아직 받지 않은 요소만 있다(20.12절).
+inline constexpr StringView CaptorDoubleLeaveReason =
+    "Intended: Rocks keeps enter and leave paired after a capture ends (20.12)";
+
+// UE SetUserFocus는 잎에서 루트로 올라가 처음 만나는 초점 가능한 위젯에 초점을 준다
+// (SlateApplication.cpp 3017–3037행). Rocks는 다른 요소에 조용히 주지 않고 거절한다(20.12절).
+inline constexpr StringView NonFocusableTargetReason =
+    "Intended: Rocks refuses focus on a non-focusable target instead of an ancestor (20.12)";
+
+inline constexpr ParityDifference KnownDifferenceTable[] = {
+    {"PointerDownUp", "focus.downB.0", "window Pointer", "none None", WindowFocusReason},
+    {"*", "focus.*", "window Pointer", "none None", WindowFocusReason},
+    {"CanvasStretchShort", "layout.wide", "60 10 -20 10 1", "60 10 0 10 1",
+     NegativeCanvasSizeReason},
+    {"CanvasStretchShort", "layout.tall", "10 30 10 -10 1", "10 30 10 0 1",
+     NegativeCanvasSizeReason},
+    {"CanvasStretchShort", "layout.point", "75 5 -10 8 1", "75 5 0 8 1", NegativeCanvasSizeReason},
+    {"GridFillShort", "layout.across", "110 0 0 40 1", "120 0 0 40 1", NegativeGridCellReason},
+    {"VWrapRightToLeft", "layout.a", "20 0 30 30 1", "170 0 30 30 1", VerticalWrapMirrorReason},
+    {"VWrapRightToLeft", "layout.b", "0 0 20 30 1", "150 0 20 30 1", VerticalWrapMirrorReason},
+    {"TunnelBubble", "focus.focus.0", "inner Pointer", "inner Direct", SameTargetFocusCauseReason},
+    {"TunnelBubble", "focus.keyDown.0", "inner Pointer", "inner Direct",
+     SameTargetFocusCauseReason},
+    {"TunnelBubble", "focus.keyUp.0", "inner Pointer", "inner Direct", SameTargetFocusCauseReason},
+    {"PreviewStops", "focus.focus.0", "inner Pointer", "inner Direct", SameTargetFocusCauseReason},
+    {"PreviewStops", "focus.keyDown.0", "inner Pointer", "inner Direct",
+     SameTargetFocusCauseReason},
+    {"PreviewStops", "focus.keyUp.0", "inner Pointer", "inner Direct", SameTargetFocusCauseReason},
+    {"CaptureOutside", "capture.upB.0", "a", "none", CaptureReleaseReason},
+    {"CaptureOutside", "capture.moveAfter.0", "a", "none", CaptureReleaseReason},
+    {"CaptureOutside", "records.moveAfter", "a:PointerMove/Bubble/Handled",
+     "b:PointerEnter/Direct/None, b:PointerMove/Bubble/Handled", CaptureReleaseReason},
+    {"CaptureRepress", "capture.upLeft.0", "a", "none", CaptureReleaseReason},
+    {"DisabledPath", "records.focusChild", "offChild:FocusReceived/Direct/None", "none",
+     DisabledSubtreeFocusReason},
+    {"DisabledPath", "records.keyDown",
+     "root:KeyDown/Preview/Unhandled, offChild:KeyDown/Preview/Unhandled, "
+     "offChild:KeyDown/Bubble/Unhandled, root:KeyDown/Bubble/Unhandled",
+     "none", DisabledSubtreeFocusReason},
+    {"DisabledPath", "records.keyUp",
+     "offChild:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled", "none",
+     DisabledSubtreeFocusReason},
+    {"DisabledPath", "focus.focusChild.0", "offChild Direct", "none None",
+     DisabledSubtreeFocusReason},
+    {"DisabledPath", "focus.keyDown.0", "offChild Direct", "none None", DisabledSubtreeFocusReason},
+    {"DisabledPath", "focus.keyUp.0", "offChild Direct", "none None", DisabledSubtreeFocusReason},
+    {"PreprocessorMove", "records.down",
+     "preprocessor:PointerDown/Preview/Unhandled, root:PointerDown/Preview/Unhandled, "
+     "a:PointerDown/Preview/Unhandled, a:PointerDown/Bubble/Handled",
+     "preprocessor:PointerDown/Preview/Unhandled, a:PointerEnter/Direct/None, "
+     "root:PointerEnter/Direct/None, root:PointerDown/Preview/Unhandled, "
+     "a:PointerDown/Preview/Unhandled, a:PointerDown/Bubble/Handled",
+     HoverOnPressReason},
+    {"CaptureReleaseOver", "records.moveAfter",
+     "a:PointerLeave/Direct/None, b:PointerEnter/Direct/None, b:PointerMove/Bubble/Handled",
+     "b:PointerEnter/Direct/None, b:PointerMove/Bubble/Handled", CaptorDoubleLeaveReason},
+    {"FocusNonFocusable", "records.focusLeaf", "root:FocusReceived/Direct/None", "none",
+     NonFocusableTargetReason},
+    {"FocusNonFocusable", "records.keyDown",
+     "root:KeyDown/Preview/Unhandled, root:KeyDown/Bubble/Handled", "none",
+     NonFocusableTargetReason},
+    {"FocusNonFocusable", "records.keyUp", "root:KeyUp/Bubble/Handled", "none",
+     NonFocusableTargetReason},
+    {"FocusNonFocusable", "focus.focusLeaf.0", "root Direct", "none None",
+     NonFocusableTargetReason},
+    {"FocusNonFocusable", "focus.keyDown.0", "root Direct", "none None", NonFocusableTargetReason},
+    {"FocusNonFocusable", "focus.keyUp.0", "root Direct", "none None", NonFocusableTargetReason},
+};
+
+inline constexpr Span<const ParityDifference> KnownDifferences{KnownDifferenceTable};
+
+} // namespace rocks::ui::ue_parity

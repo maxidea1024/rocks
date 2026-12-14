@@ -10,11 +10,6 @@ enum class StackDirection : uint8 {
     Vertical
 };
 
-enum class FlowDirection : uint8 {
-    LeftToRight,
-    RightToLeft
-};
-
 inline constexpr StackSlot Auto{};
 constexpr StackSlot Fill(float weight) noexcept {
     return {.rule = StackSizeRule::Fill, .weight = weight};
@@ -33,7 +28,6 @@ public:
     };
     struct Args {
         Span<const SlotArgs> slots{};
-        FlowDirection flow = FlowDirection::LeftToRight;
         bool allowShrink = true;
         ElementArgs common{};
     };
@@ -71,7 +65,6 @@ public:
     // 지금 주축 간격이다(테마 간격을 넣은 부품의 시험 — 42.7절).
     float GetSpacing() const noexcept;
     void SetDirection(StackDirection direction) noexcept;
-    void SetFlowDirection(FlowDirection flow) noexcept;
 
     // 축소를 끄면 가변 슬롯들의 기준 크기 합을 배분할 공간의 하한으로 삼는다.
     void SetAllowShrink(bool allowShrink) noexcept;
@@ -87,7 +80,6 @@ private:
     Allocator& allocator_;
     Array<StackSlot> slots_;
     StackDirection direction_;
-    FlowDirection flow_ = FlowDirection::LeftToRight;
     float spacing_ = 0;
     bool allowShrink_ = true;
 };

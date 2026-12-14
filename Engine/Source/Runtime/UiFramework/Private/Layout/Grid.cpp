@@ -175,21 +175,23 @@ Vec2 Grid::ComputeDesiredSize(float) const noexcept {
     }
 
     for (usize i = 0; i < slots_.Size(); ++i) {
+        // 접힌 자식도 칸 수에는 들어간다. 원하는 크기만 0이다(UE SGridPanel::NotifySlotChanged가
+        // 보이기와 관계없이 칸을 만든다 — 그래서 비중이 있는 빈 칸도 공간을 받는다).
+        const GridSlot& slot = slots_[i];
+        const usize endX = static_cast<usize>(slot.column) + slot.columnSpan;
+        const usize endY = static_cast<usize>(slot.row) + slot.rowSpan;
+        measuredColumns_ = measuredColumns_ > endX ? measuredColumns_ : endX;
+        measuredRows_ = measuredRows_ > endY ? measuredRows_ : endY;
         const Element* child = ChildAt(i);
         if (child->GetVisibility() == Visibility::Collapsed) {
             continue;
         }
 
-        const GridSlot& slot = slots_[i];
         const Vec2 size = child->GetDesiredSize();
         const double width =
             (static_cast<double>(size.x) + slot.padding.x + slot.padding.z) / slot.columnSpan;
         const double height =
             (static_cast<double>(size.y) + slot.padding.y + slot.padding.w) / slot.rowSpan;
-        const usize endX = static_cast<usize>(slot.column) + slot.columnSpan;
-        const usize endY = static_cast<usize>(slot.row) + slot.rowSpan;
-        measuredColumns_ = measuredColumns_ > endX ? measuredColumns_ : endX;
-        measuredRows_ = measuredRows_ > endY ? measuredRows_ : endY;
         for (usize x = slot.column; x < endX; ++x) {
             columns_[x].desired = math::Max(columns_[x].desired, width);
         }
@@ -227,7 +229,14 @@ void Grid::ArrangeTracks(Array<Track>& tracks, usize count, float available) noe
         }
     }
 
-    const double unit = weights == 0 ? 0 : math::Max(0.0, available - fixed) / weights;
+    // 끝 경계(번호 count)의 비중도 보이지 않는 빈 칸처럼 몫을 가진다. UE는 칸 배열을 끝 번호 + 1로
+    // 만들고 그 마지막 칸까지 비중을 나눈 뒤 부분합에서 버린다(SGridPanel.cpp 410·185–215·361행).
+    // PrepareSlot이 끝 경계 자리를 늘 확보한다.
+    weights += tracks[count].weight;
+
+    // 공간이 모자라면 비중 칸은 음수 폭이 되어 뒤 칸이 앞으로 겹친다(UE
+    // CalculateStretchedCellSizes). 자식에게 주는 칸 크기만 0에서 자른다(Arrange).
+    const double unit = weights == 0 ? 0 : (available - fixed) / weights;
     double offset = 0;
     for (usize i = 0; i < count; ++i) {
         tracks[i].offset = offset;
@@ -272,8 +281,8 @@ Result<void> Grid::Arrange(const Geometry& geometry) noexcept {
 
         const AffineTransform2D offset{1, 0, 0, 1, position.x, position.y};
         const SlotPlacement placement{slot.padding, slot.horizontal, slot.vertical};
-        auto arranged =
-            placement.ArrangeChild(*child, GetGeometry().MakeChild(size, offset, {}, {}));
+        auto arranged = placement.ArrangeChild(
+            *child, GetGeometry().MakeChild(size, offset, {}, {}), FlowDirection::LeftToRight);
         if (!arranged) {
             return arranged;
         }

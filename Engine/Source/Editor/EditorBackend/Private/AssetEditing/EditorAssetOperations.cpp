@@ -102,12 +102,22 @@ Result<void> EditorAssetSession::Delete(StringView path, AssetDeleteMode mode,
 
 Result<void> EditorAssetSession::Duplicate(StringView source,
                                            AssetOperationReport& report) noexcept {
-    auto duplicated = DuplicateCore(source, report);
+    auto duplicated = CopyCore(source, StringView(), report);
     if (duplicated) {
         Record(AssetOperationKind::Duplicate, source, false, report);
     }
 
     return duplicated;
+}
+
+Result<void> EditorAssetSession::Copy(StringView source, StringView targetDirectory,
+                                      AssetOperationReport& report) noexcept {
+    auto copied = CopyCore(source, targetDirectory, report);
+    if (copied) {
+        Record(AssetOperationKind::Duplicate, source, false, report);
+    }
+
+    return copied;
 }
 
 Result<void> EditorAssetSession::MoveCore(StringView source, StringView target,
@@ -623,8 +633,8 @@ Result<bool> EditorAssetSession::IsPathAvailable(StringView path,
     return IsPathFree(parsed.Value());
 }
 
-Result<void> EditorAssetSession::DuplicateCore(StringView source,
-                                               AssetOperationReport& report) noexcept {
+Result<void> EditorAssetSession::CopyCore(StringView source, StringView targetDirectory,
+                                          AssetOperationReport& report) noexcept {
     report.Clear();
     if (!open_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -661,6 +671,8 @@ Result<void> EditorAssetSession::DuplicateCore(StringView source,
         (void)before.TryPushBack(Packages().At(at).id);
     }
 
+    const StringView directory =
+        targetDirectory.IsEmpty() ? from.Value().Directory() : targetDirectory;
     DuplicateNameSequence names(from.Value().Name());
     String name(*allocator_);
     String text(*allocator_);
@@ -672,7 +684,7 @@ Result<void> EditorAssetSession::DuplicateCore(StringView source,
             break;
         }
 
-        if (auto joined = ChildPath(text, from.Value().Directory(), name.View()); !joined) {
+        if (auto joined = ChildPath(text, directory, name.View()); !joined) {
             outcome = rocks::Move(joined);
             break;
         }
@@ -879,7 +891,8 @@ Result<AssetOperationGroup> EditorAssetSession::BeginGroup() noexcept {
     return Result<AssetOperationGroup>::Success(AssetOperationGroup(*this, generation_));
 }
 
-Result<void> EditorAssetSession::RevertGroupStep(AssetOperationReport& report) noexcept {
+Result<void> EditorAssetSession::RevertGroupStep(AssetOperationReport& report,
+                                                 Span<const AssetId> peers) noexcept {
     report.Clear();
     if (!open_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -896,7 +909,7 @@ Result<void> EditorAssetSession::RevertGroupStep(AssetOperationReport& report) n
     // 실패하면 단계는 대기 기록에 그대로 남는다(묶음이 끝나면 기록된다 — 사용자가 undo로 다시 할 수
     // 있다).
     AssetOperationStep& step = pending_.steps[pending_.steps.Size() - 1];
-    if (auto reverted = UndoStep(step, AssetDeleteMode::Normal, {}, report); !reverted) {
+    if (auto reverted = UndoStep(step, AssetDeleteMode::Normal, peers, report); !reverted) {
         return reverted;
     }
 

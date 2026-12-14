@@ -20,7 +20,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
-// 레벨 선택 계산 시험이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.4절 PA4a): All·
+// 레벨 선택 계산 시험이다(Docs/Design/RocksStrata 36.4절 PA4a): All·
 // None·Invert(대상 레벨만 — 다른 레벨·파괴 대기 제외), Children(직접 자식만·지금 선택 남김·중복
 // 없음)·Descendants(손자까지), SameClass(정확한 타입 — 하위 타입 빠짐, 여러 타입), 적용이 기록
 // 하나·같으면 기록 없음·고른 것 없음 거부. 명령 셋 정의(글·단축키)와 메뉴 켜짐 조건.
@@ -329,7 +329,7 @@ TEST(LevelEditorCommands_DefinesSelectionCommands) {
     REQUIRE(editor::DefineLevelEditorCommands(set));
     // 다시 정의해도 그대로다.
     REQUIRE(editor::DefineLevelEditorCommands(set));
-    CHECK(set.Commands().Size() == 5);
+    CHECK(set.Commands().Size() == 9);
     const ui::CommandInfo* none = set.Find(editor::LevelEditorSelectNoneCommand);
     REQUIRE(none != nullptr);
     CHECK(none->label.SourcePattern() == "Unselect All");
@@ -345,6 +345,38 @@ TEST(LevelEditorCommands_DefinesSelectionCommands) {
     const ui::CommandInfo* invert = set.Find(editor::LevelEditorInvertSelectionCommand);
     REQUIRE(invert != nullptr);
     CHECK(invert->defaults.primary.key == input::Key::None);
+    // Detach는 UE DetachFromParent 글·설명이고 단축키가 없다(PA4b).
+    const ui::CommandInfo* detach = set.Find(editor::LevelEditorDetachCommand);
+    REQUIRE(detach != nullptr);
+    CHECK(detach->label.SourcePattern() == "Detach");
+    CHECK(detach->description.SourcePattern() == "Detach the actor from its parent");
+    CHECK(detach->defaults.primary.key == input::Key::None);
+    CHECK(detach->defaults.secondary.key == input::Key::None);
+    // Asset Options 명령은 UE FindInContentBrowser·EditAsset·EditAssetNoConfirmMultiple 글(Content
+    // Browser는 Asset Browser)과 단축키다(PA4c).
+    const ui::CommandInfo* browse = set.Find(editor::LevelEditorBrowseToAssetCommand);
+    REQUIRE(browse != nullptr);
+    CHECK(browse->label.SourcePattern() == "Browse to Asset(s)");
+    CHECK(browse->description.SourcePattern() ==
+          "Browses and selects the associated asset(s) in the most recently used Asset Browser "
+          "(summoning one if necessary)");
+    CHECK(browse->defaults.primary.key == input::Key::B && browse->defaults.primary.control &&
+          !browse->defaults.primary.shift && !browse->defaults.primary.alt);
+    const ui::CommandInfo* edit = set.Find(editor::LevelEditorEditAssetCommand);
+    REQUIRE(edit != nullptr);
+    CHECK(edit->label.SourcePattern() == "Edit Asset");
+    CHECK(edit->description.SourcePattern() ==
+          "Edits the asset associated with the selected actor");
+    CHECK(edit->defaults.primary.key == input::Key::E && edit->defaults.primary.control &&
+          !edit->defaults.primary.shift);
+    const ui::CommandInfo* edits = set.Find(editor::LevelEditorEditAssetsCommand);
+    REQUIRE(edits != nullptr);
+    CHECK(edits->label.SourcePattern() == "Edit Multiple Assets");
+    CHECK(edits->description.SourcePattern() ==
+          "Edits multiple assets associated with the selected actor without a confirmation "
+          "prompt");
+    CHECK(edits->defaults.primary.key == input::Key::E && edits->defaults.primary.control &&
+          edits->defaults.primary.shift);
 }
 
 TEST(LevelSelectMenu_CanSelectNeedsLevelAndSelection) {

@@ -892,8 +892,9 @@ struct alignas(16) SkyLightPassConstants {
     // 지정 cube 복사(30.3절 RS7b5b): (sin, cos — 원본 cube의 Z축 회전, 0, 0)이다(UE
     // SinCosSourceCubemapRotation).
     shader::ShaderFloat4 sourceRotation;
-    // cubeTarget 쓰기: (쓰기 view의 기준 slice — TextureViewBaseSlice, 0, 0, 0)이다. 셰이더는 쓰기
-    // 층 번호에 x를 더한다(30.3절 RS-T21 해결).
+    // cubeTarget 쓰기: (쓰기 view의 기준 slice — TextureViewBaseSlice, 첫 면, 0, 0)이다. 셰이더는
+    // 쓰기 층 번호에 x를 더한다(30.3절 RS-T21 해결). y는 capture·필터 CS의 첫 면(dispatch z가 면 수
+    // — 43.5e절 BW4 시간 분할)이고 다른 CS는 0이다.
     shader::ShaderUint4 target;
 };
 
@@ -1279,6 +1280,36 @@ struct alignas(16) VoxelAmbientOcclusionParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> voxelHistoryDepth;
     GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
         voxelDepthTarget;
+    // 6방향 radiance·opacity(36.6d절 BW5d — 단계 홀짝 텍스처 둘, 끄면 radiance 자리를 묶는다)다.
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelDirectionalOdd;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelDirectionalEven;
+};
+
+// VoxelConeTracing 6방향 축소 CS 상수다(Renderer 36.6d절 BW5d — 루트 상수 48 byte).
+ROCKS_SHADER_PARAMETERS(Name = "VoxelReducePass", RootConstants)
+struct alignas(16) VoxelReduceConstants {
+    // (단계 수, 페이지 수 P, brick pool 한 변, 축소 영역 한 변 S)다.
+    shader::ShaderUint4 grid;
+    // (단계 k, 자식이 아래 단계 축소 영역을 읽는가 1·0, 아래 단계 slab 기준 z, 이 단계 slab 기준
+    // z)다.
+    shader::ShaderUint4 level;
+    // 단계 k − 1 창 local voxel → 단계 k − 1 축소 영역 local voxel 차(창 최소 페이지 × 16 − 아래 창
+    // 최소 페이지 × 8)다.
+    shader::ShaderInt4 childOffset;
+};
+
+// 6방향 축소 CS의 자원이다(36.6d절 BW5d): opacity atlas·페이지 표·단계 표·radiance atlas(읽기),
+// 아래 단계 방향 텍스처(읽기 — 단계 1은 자리), 이 단계 방향 텍스처(RGBA16Float 쓰기)다.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelReduceResources")
+struct alignas(16) VoxelReduceParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelBrickAtlasRead;
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> voxelPageTable;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> voxelLevels;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelRadianceRead;
+    GraphTextureParameter<shader::ShaderTexture3D<>> voxelDirectionalRead;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        voxelDirectionalTarget;
 };
 
 // SSR 시간 필터 상수다(Renderer 34.2절 RS10c — UE ETAAPassConfig::ScreenSpaceReflections, 128 byte

@@ -75,6 +75,8 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
     panel.Value()->SetBrowsing(context.assetBrowsing, context.host, context.panel);
     // 폴더 Save All은 셸 저장 서비스로 한다(36장 36.3절 13).
     panel.Value()->SetSaving(context.saving);
+    // 끌어 놓기 결과·실패 알림은 셸 알림 목록이다(36장 36.3절 21).
+    panel.Value()->SetNotifications(context.notifications);
 
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogAssetBrowser, "The Asset Browser panel could not be built ({Error})",

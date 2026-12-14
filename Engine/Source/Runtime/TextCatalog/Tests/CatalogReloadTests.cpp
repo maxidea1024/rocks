@@ -693,4 +693,37 @@ TEST(TextServiceWatch_StartWatching) {
     CHECK(service->ReloadChangedFiles());
 }
 
+// pseudo 언어(8.5절 — LZ3g)는 언어 폴더를 읽지 않으므로 앞 언어(ko)의 파일 변경은 관련이 아니다.
+// 원문 폴더 변경은 늘 관련이라 다시 게시하고 pseudo 그대로다.
+TEST(CatalogReload_PseudoIgnoresLanguageFolders) {
+    if (IsReleaseBuild) {
+        return;
+    }
+
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    REQUIRE(service->SetCulture("ko"));
+    REQUIRE(service->SetCulture("pseudo"));
+    ReloadWatch watch(*service);
+
+    using Kind = platform::DirectoryChangeKind;
+    service->NoteFileChange(MakeChange(Kind::Modified, "ko/Edit.json5"));
+    auto ignored = service->ReloadChangedFiles();
+    REQUIRE(ignored);
+    CHECK(!ignored.Value());
+    CHECK(watch.revisions == 0);
+
+    service->NoteFileChange(MakeChange(Kind::Modified, "en/Edit.json5"));
+    auto reloaded = service->ReloadChangedFiles();
+    REQUIRE(reloaded);
+    CHECK(reloaded.Value());
+    CHECK(watch.revisions == 1);
+    CHECK(service->Culture() == "pseudo");
+    CHECK(service->Acquire().IsPseudo());
+}
+
 } // namespace catalog_reload_tests_file

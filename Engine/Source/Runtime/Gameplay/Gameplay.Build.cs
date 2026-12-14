@@ -20,4 +20,8 @@ public sealed class Gameplay : EngineModuleRules
     // GameplayTasks: AiController is a gameplay task owner and adds a GameplayTasksComponent to its pawn (Docs/Design/AiRuntime
     // section 7.6).
     protected override string[] PublicDependencies => ["Engine", "World", "Input", "InputActions", "AssetRuntime", "GameplayTasks"];
+
+    // LevelAssets: BuildGameStartConfig reads MapsSettings (Docs/Design/EngineRuntime section 40, ERD136). LevelAssets does not depend
+    // on Gameplay, so there is no cycle.
+    protected override string[] PrivateDependencies => ["LevelAssets"];
 }

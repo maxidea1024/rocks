@@ -144,6 +144,8 @@ Result<void> TextLabel::SetShapedText(StringView source, Span<const text::TextCl
     }
 
     source_ = Move(string);
+    // ShapeValue 기억은 그 호출이 셰이핑을 마친 뒤 다시 적는다(다른 경로의 글자는 기억하지 않는다).
+    valueShaper_ = nullptr;
     // 묶인 문구 밖에서 글자를 바꾸면(성공했을 때만) 묶음을 푼다(다음 언어 전환에 옛 Text로
     // 되돌아가지 않게).
     if (!shapingBound_ && boundText_.IsValid()) {
@@ -575,7 +577,7 @@ Result<void> TextLabel::CopyParagraphTo(TextLabel& target) const noexcept {
     return copied;
 }
 
-void TextLabel::SetEllipsisMarker(SharedPtr<const TextLabel> marker) noexcept {
+void TextLabel::SetEllipsisMarker(SharedPtr<TextLabel> marker) noexcept {
     for (const TextLabel* ancestor = marker.Get(); ancestor;
          ancestor = ancestor->ellipsisMarker_.Get()) {
         if (ancestor == this) {
@@ -1152,11 +1154,45 @@ Result<void> TextLabel::RefreshText(const TextContextSnapshot& context) noexcept
     return refreshed;
 }
 
+Result<void> TextLabel::ShapeValue(TextShaper& shaper, StringView value, float fontSize) noexcept {
+    const uint64 generation = shaper.ShapingGeneration();
+    if (valueShaper_ == &shaper && valueSize_ == fontSize && shapedGeneration_ == generation &&
+        source_.View() == value) {
+        return Result<void>::Success();
+    }
+
+    Text text = Text::FromValue(value);
+    if (!text.IsValid()) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto shaped = shaper.Shape(*this, text, fontSize);
+    if (!shaped) {
+        return shaped;
+    }
+
+    valueShaper_ = &shaper;
+    valueSize_ = fontSize;
+    shapedGeneration_ = generation;
+    return shaped;
+}
+
 bool TextLabel::IsTextBound() const noexcept {
     return boundText_.IsValid();
 }
 
 void TextLabel::ApplyTextContext(const UiHostServices& host) noexcept {
+    // 말줄임 표지는 트리 밖 레이블이라 이 레이블이 다시 푼다(묶인 표지만 — 글꼴 언어가 바뀌면 같은
+    // "…"도 새 글리프로, 9.3절 LZ3f4). 표지의 셰이퍼 세대가 그대로면 풀지 않는다 — 여러 레이블이
+    // 공유한 표지는 첫 레이블이 한 번 셰이핑하고 나머지는 해석 없이 건너뛴다. 실패는 표지의
+    // ShapeBound가 Error로 남기고 표지는 이전 글자를 둔다(세대가 그대로라 공유한 레이블마다 다시
+    // 시도한다 — 같은 실패를 숨기지 않는다).
+    if (ellipsisMarker_ && ellipsisMarker_->IsTextBound() &&
+        ellipsisMarker_->boundShaper_->ShapingGeneration() != ellipsisMarker_->shapedGeneration_) {
+        (void)ellipsisMarker_->RefreshText(
+            host.TextContext().IsValid() ? host.TextContext() : TextContextSnapshot::Source());
+    }
+
     if (!boundText_.IsValid()) {
         return;
     }

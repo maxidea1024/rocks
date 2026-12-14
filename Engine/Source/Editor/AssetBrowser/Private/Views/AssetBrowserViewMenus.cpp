@@ -86,9 +86,10 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeContextMenu() noexcept {
     // 빈 자리면 빈 자리 메뉴, 항목이면 항목 메뉴다(25장 STD82). 고른 것이 모두 에셋이고 공통
     // 종류가 있으면 그 종류 메뉴다(33.11절 3 — 항목 메뉴를 부모로 물려받는다).
     // 폴더 트리에서 열었거나 고른 것이 모두 폴더 카드면 폴더 메뉴다(36장 STD182 — UE
-    // FolderContextMenu).
+    // FolderContextMenu). 끌어 놓기로 열었으면 끌어 놓기 메뉴다(STD189).
     String kindMenu(allocator_);
-    const StringView name = menuFromTree_ || (menuKey_ != 0 && SelectionIsFolders())
+    const StringView name = dropMenu_ ? AssetBrowserDragDropContextMenuName
+                            : menuFromTree_ || (menuKey_ != 0 && SelectionIsFolders())
                                 ? AssetBrowserFolderContextMenuName
                             : menuKey_ == 0               ? AssetBrowserAreaContextMenuName
                             : SelectionKindMenu(kindMenu) ? kindMenu.View()
@@ -192,6 +193,10 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
         // 폴더 메뉴다(36장 STD182 — AssetBrowserViewFolders.cpp).
         FillFolderMenuSection(section, menu);
         break;
+    case AssetBrowserMenuSection::MoveCopy:
+        // 끌어 놓기 메뉴다(36장 STD189 — AssetBrowserViewDrop.cpp).
+        FillDropMenu(menu);
+        break;
     case AssetBrowserMenuSection::Edit: {
         const AssetBrowserMenuState state = MenuState();
         menu.AddEntry(RenameMenuText,
@@ -224,8 +229,15 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
     }
     case AssetBrowserMenuSection::Explore:
         menu.AddEntry(ShowInFolderMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self, key]() noexcept { self->ShowInFolder(key); })});
+                      {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
+                           const uint64 keys[] = {key};
+                           if (auto shown = self->ShowInFolder(keys); !shown) {
+                               Log::Warning(LogAssetBrowser,
+                                            "The Asset Browser could not show item {Key} in its "
+                                            "folder ({Error})",
+                                            key, ErrorCodeName(shown.Error()));
+                           }
+                       })});
         menu.AddEntry(AssetBrowserCopyPathText,
                       {.execute = Delegate<void()>::CreateLambda(
                            [self, key]() noexcept { self->CopyPath(key); })});

@@ -1297,10 +1297,12 @@ Result<void> AssetService::FixDuplicateId(const AssetDatabaseLock& lock, StringV
     return Result<void>::Success();
 }
 
-Result<void> AssetService::Duplicate(const AssetDatabaseLock& lock, StringView source,
-                                     StringView target, AssetDuplicateResult& result,
-                                     Array<EditorWarning>* warnings,
+Result<void> AssetService::Duplicate(const AssetDatabaseLock& lock,
+                                     const AssetDuplicateRequest& request,
+                                     AssetDuplicateResult& result, Array<EditorWarning>* warnings,
                                      AssetDiagnostic* failure) noexcept {
+    const StringView source = request.source;
+    const StringView target = request.target;
     result.id = AssetId{};
     result.path.Clear();
     if (!initialized_ || !lock.IsHeldFor(*layout_)) {
@@ -1334,21 +1336,28 @@ Result<void> AssetService::Duplicate(const AssetDatabaseLock& lock, StringView s
         return Result<void>::Failure(opened.Error());
     }
 
-    auto made = AssetId::TryNew();
-    if (!made) {
-        return FailAsset<void>(failure, AssetDiagnosticCode::None, made.Error(), id);
+    // 지정 id가 없으면 새로 발급한다(점유 검사는 집합이 한다).
+    AssetId newId = request.id;
+    if (newId.IsNull()) {
+        auto made = AssetId::TryNew();
+        if (!made) {
+            return FailAsset<void>(failure, AssetDiagnosticCode::None, made.Error(), id);
+        }
+
+        newId = made.Value();
     }
 
     if (auto assigned = result.path.TryAssign(to.Value().Text()); !assigned) {
         return assigned;
     }
 
-    if (auto duplicated = set_.Duplicate(id, to.Value(), made.Value(), lock, warnings, failure);
+    if (auto duplicated =
+            set_.Duplicate(id, to.Value(), newId, request.remap, lock, warnings, failure);
         !duplicated) {
         return duplicated;
     }
 
-    result.id = made.Value();
+    result.id = newId;
     return Result<void>::Success();
 }
 

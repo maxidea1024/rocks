@@ -351,18 +351,20 @@ public:
     //   if (auto appended = record.AppendHandles(handles); !appended) { ... }
     Result<void> AppendHandles(Array<ObjectHandle>& out) const noexcept;
 
-    // 담은 handle 중 match(user, handle)가 참인 non-null handle을 null로 바꾸고 그 수를 낸다(Map은
-    // 키를 두고 값만 — 순서·길이는 그대로). 강제 참조 끊기(17.11절 ST4c3c)가 쓴다: 기록을 찍은 뒤
-    // 끊을 대상만 null로 바꾼 기록을 ApplyUndo로 적용하면 객체는 끊긴 내용이 되고 기록은 끊기 전
-    // 내용을 담는다. 빈 기록은 0이다.
+    // 담은 non-null handle마다 replace(user, handle)가 돌려준 handle로 바꾸고 바뀐 수를 낸다(Map은
+    // 키를 두고 값만 — 순서·길이는 그대로, null을 돌려주면 끊기). 강제 참조 끊기(17.11절 ST4c3c)와
+    // 참조 교체(ScriptRuntime 28장 32.32절 — ReplaceReferences)가 쓴다: 기록을 찍은 뒤 바꿀
+    // handle만 바꾼 기록을 ApplyUndo로 적용하면 객체는 바뀐 내용이 되고 기록은 바뀌기 전 내용을
+    // 담는다. 빈 기록은 0이다.
     //
-    // 사용 예:
-    //   const usize cut = record.NullTargets(
+    // 사용 예(doomed를 끊는다):
+    //   const usize cut = record.ReplaceTargets(
     //       +[](void* user, ObjectHandle handle) noexcept {
-    //           return handle == *static_cast<const ObjectHandle*>(user);
+    //           return handle == *static_cast<const ObjectHandle*>(user) ? ObjectHandle{} : handle;
     //       },
     //       &doomed);
-    usize NullTargets(bool (*match)(void* user, ObjectHandle handle) noexcept, void* user) noexcept;
+    usize ReplaceTargets(ObjectHandle (*replace)(void* user, ObjectHandle handle) noexcept,
+                         void* user) noexcept;
 
     // 내용과 lease를 반환한다(빈 기록은 무동작 — Map 사본의 해제 콜백이 이 안에서 돈다).
     void Reset() noexcept;
@@ -477,6 +479,64 @@ ROCKS_OBJECTRUNTIME_API Result<void>
 CollectStrongReferrers(ObjectRegistry& registry, const ObjectAccessContext& access,
                        Span<const ObjectHandle> targets, Array<StrongReferenceField>& out) noexcept;
 
+// 참조 교체 한 쌍이다(ReplaceReferences — from을 가리키던 참조를 to로 바꾼다).
+struct ObjectReplacement {
+    ObjectHandle from{};
+    ObjectHandle to{};
+};
+
+// ReplaceReferences의 결과다. owners·fields·handles는 쓴 owner·필드 수와 바꾼 handle 수(강한·weak
+// 합), weakHandles는 그중 weak 수, externalFields는 바꾸지 않은 객체 밖 강한 참조 필드 항목 수(host
+// 교체 몫 — Sparks는 VM), unreverted는 실패 뒤 되돌리지 못한 owner 수다.
+struct ReferenceReplaceOutcome {
+    uint32 owners = 0;
+    uint32 fields = 0;
+    uint32 handles = 0;
+    uint32 weakHandles = 0;
+    uint32 externalFields = 0;
+    uint32 unreverted = 0;
+};
+
+// 참조 교체가 owner의 field를 바꿀지 고르는 콜백이다(거짓이면 그 필드를 두고 지나간다).
+using ReferenceFieldFilter = bool (*)(void* user, ObjectHandle owner, Guid field) noexcept;
+
+// replacements의 from을 강한 참조로 가리키는 살아 있는 객체의 최상위 참조 필드(ObjectRef·
+// ObjectRefArray·ObjectRefMap 값)와 weak 참조(WeakObjectRef — 최상위·배열 원소·Map 값·struct 멤버,
+// 32.36절 c2c)를 to로 바꾼다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.32절 c2-D4 — 클래스
+// 재생성의 참조 교체, UE FArchiveReplaceObjectRef·FindAndReplaceReferences 대응). 강한 참조는
+// CollectStrongReferrers로 찾고, weak는 GC 간선이 아니므로 살아 있는 객체를 모두
+// 돌며(ObjectRegistry::CollectObjects) weak를 담을 수 있는 최상위 필드를 값
+// 상자(CaptureUndoValue)로 분리해 경로 연산으로 찾아 바꾼다(비용은 살아 있는 객체 수에 비례 — 편집
+// 동작용). from 집합 자신인 owner(곧 사라진다)와 filter(nullptr이면 모두 받는다)가 거른 필드는
+// 두고, 객체 밖 강한 참조 필드는 바꾸지 않고 outcome.externalFields로 센다(host 교체 몫 — 객체 밖
+// 필드의 weak는 보지 않는다). owner마다 강한 참조 기록(ReplaceTargets로 바꾼 것)과 weak 값 기록을
+// 한 대상으로 묶어 ApplyUndo 한 번으로 강제 되쓴다(ReadOnly·Required 포함 — 필드 통지와 관찰자
+// OnUndoApplied(origin Undo)가 나간다, c2-D5). 그동안 from·to 객체를 고정한다.
+//
+// 오류: 빈 replacements·null handle·from 중복·from = to·to가 from 집합에 있음 InvalidArgument,
+// 필드로 설명되지 않은 강한 간선(struct 멤버·StructRefArray·정적 배열·수동 Trace — 모양 None)이나
+// 기록할 수 없는 필드(강한 참조를 담은 struct) 안의 weak가 from을 가리키면 Unsupported(owner를
+// Warning 로그로 남기고 아무것도 쓰지 않는다), weak 자리의 기대 타입이 아닌 to는
+// TypeMismatch(아무것도 쓰지 않는다), CollectStrongReferrers·CollectObjects(생성 트랜잭션 진행 중
+// Busy)·CaptureUndoReferences·CaptureUndoValue·경로 연산·ApplyUndo의 오류(쓰기 전 실패는 아무것도
+// 쓰지 않는다). 대상별 쓰기
+// 실패(예: to가 그 필드의 기대 타입이 아님 — TypeMismatch)는 쓴 owner를 같은 기록으로 되돌리고 첫
+// 오류다(되돌리지 못한 owner는 Error 로그와 outcome.unreverted). outcome은 호출마다 처음부터
+// 채운다(실패면 unreverted만 — 나머지는 0).
+//
+// 사용 예(옛 Actor·component를 새것으로):
+//   const ObjectReplacement pairs[] = {{oldActor, newActor}, {oldRoot, newRoot}};
+//   ReferenceReplaceOutcome outcome;
+//   if (auto replaced = ReplaceReferences(registry, access, pairs, nullptr, nullptr, outcome);
+//       !replaced) {
+//       return replaced;
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void> ReplaceReferences(ObjectRegistry& registry,
+                                                       const ObjectAccessContext& access,
+                                                       Span<const ObjectReplacement> replacements,
+                                                       ReferenceFieldFilter filter, void* user,
+                                                       ReferenceReplaceOutcome& outcome) noexcept;
+
 // undo·redo를 적용한다(CN-D19 undo·CN-D28 — UE FTransaction::Apply): 한 통지 묶음 안에서 (1) 대상
 // 순서대로 객체마다 원자 교환(모든 필드를 setter 없이 준비 — ReadOnly 허용·검증 hook 없음 — 한 뒤
 // 묶음 게시 하나에서 맞바꾼다, CanEdit·BeforeEdit도 없다. 참조 필드는 간선 변경과 새 대상
@@ -494,9 +554,14 @@ CollectStrongReferrers(ObjectRegistry& registry, const ObjectAccessContext& acce
 // 사용 예(Transaction의 undo — 같은 기록을 다시 넘기면 redo):
 //   auto applied = ApplyUndo(registry, access, record.Targets());
 //   if (applied && applied.Value().failed != 0) { /* 일부 객체가 되돌려지지 않았다 */ }
+//
+// results(선택 — 비었거나 targets와 같은 길이, 다르면 InvalidArgument)는 대상마다 결과다(쓴 대상
+// None, 준비 실패는 그 오류 — 관찰자 없이 어느 대상이 쓰였는지 알아야 하는 호출자용, 28장 32.32절
+// c2-D3). Failure면 건드리지 않는다.
 ROCKS_OBJECTRUNTIME_API Result<EditOutcome> ApplyUndo(ObjectRegistry& registry,
                                                       const ObjectAccessContext& access,
-                                                      Span<const UndoTarget> targets) noexcept;
+                                                      Span<const UndoTarget> targets,
+                                                      Span<ErrorCode> results = {}) noexcept;
 
 } // namespace rocks
 

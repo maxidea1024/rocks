@@ -28,5 +28,14 @@ inline constexpr Guid LevelEditorInvertSelectionCommand{LevelEditorCommandDomain
 inline constexpr Guid LevelEditorSelectImmediateChildrenCommand{LevelEditorCommandDomain, 3};
 inline constexpr Guid LevelEditorSelectAllDescendantsCommand{LevelEditorCommandDomain, 4};
 inline constexpr Guid LevelEditorSelectAllOfSameClassCommand{LevelEditorCommandDomain, 5};
+// 고른 Actor를 부모에서 뗀다(36.3절 19 — UE FLevelEditorCommands::DetachFromParent).
+inline constexpr Guid LevelEditorDetachCommand{LevelEditorCommandDomain, 6};
+// 고른 Actor가 참조하는 에셋을 Asset Browser에서 고른다(36.3절 20 — UE
+// FGlobalEditorCommonCommands::FindInContentBrowser).
+inline constexpr Guid LevelEditorBrowseToAssetCommand{LevelEditorCommandDomain, 7};
+// 그 에셋을 연다(여럿이면 먼저 묻는다 — UE FLevelEditorCommands::EditAsset).
+inline constexpr Guid LevelEditorEditAssetCommand{LevelEditorCommandDomain, 8};
+// 그 에셋을 묻지 않고 모두 연다(UE FLevelEditorCommands::EditAssetNoConfirmMultiple).
+inline constexpr Guid LevelEditorEditAssetsCommand{LevelEditorCommandDomain, 9};
 
 } // namespace rocks::editor

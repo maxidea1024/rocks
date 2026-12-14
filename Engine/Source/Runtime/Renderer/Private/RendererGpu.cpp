@@ -619,6 +619,16 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // 6방향 축소 CS(36.6d절 BW5d): NotFound(옛 쿠킹)면 방향 voxel을 쓰는 view가 Error 한 번 뒤
+    // 무방향으로 그린다.
+    VoxelReduceShaders voxelReduce;
+    bool voxelReduceOpen = false;
+    if (auto opened = OpenVoxelReduce(*allocator_, shaders, voxelReduce); opened) {
+        voxelReduceOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     VoxelAmbientOcclusionShaders voxelAmbientOcclusion;
     bool voxelAmbientOcclusionOpen = false;
     if (auto opened = OpenVoxelAmbientOcclusion(*allocator_, shaders, slots, voxelAmbientOcclusion);
@@ -818,6 +828,10 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     voxelGatherOpen_ = voxelGatherOpen;
     voxelInject_ = Move(voxelInject);
     voxelInjectOpen_ = voxelInjectOpen;
+    voxelReduce_ = Move(voxelReduce);
+    voxelReduceOpen_ = voxelReduceOpen;
+    voxelReduceMissingReported_ = false;
+    platform::AtomicStore(&voxelReduceBindFailures_, 0u);
     platform::AtomicStore(&voxelInjectBindFailures_, 0u);
     voxelMaterialMissingReported_ = false;
     voxelBatchLimitReported_ = false;
@@ -1116,8 +1130,9 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestVolumetricFog.Clear();
     scene.previousVolumetricFog.Clear();
-    // sky light capture 결과(30.2절 RS7a2)다.
-    const RenderHandle skyHandles[] = {scene.skyCube, scene.skyIrradiance};
+    // sky light capture 결과(30.2절 RS7a2)와 시간 분할 cube(43.5e절 BW4)다.
+    const RenderHandle skyHandles[] = {scene.skyCube, scene.skyIrradiance, scene.skyCaptureCube,
+                                       scene.skyWorkCube};
     for (const RenderHandle handle : skyHandles) {
         if (handle.IsNull()) {
             continue;
@@ -1133,6 +1148,9 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.skyCube = RenderHandle{};
     scene.skyIrradiance = RenderHandle{};
     scene.skyCubeSize = 0;
+    scene.skyCaptureCube = RenderHandle{};
+    scene.skyWorkCube = RenderHandle{};
+    scene.skyTimeSlice = SkyLightTimeSliceState{};
     // subsurface profile atlas(32.6.10절 RS9b1b2b)다.
     if (!scene.subsurfaceAtlas.IsNull()) {
         if (auto pushed = retired.TryPushBack(scene.subsurfaceAtlas); !pushed) {
@@ -1588,6 +1606,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     voxelGatherOpen_ = false;
     voxelInject_ = VoxelInjectShaders{};
     voxelInjectOpen_ = false;
+    voxelReduce_ = VoxelReduceShaders{};
+    voxelReduceOpen_ = false;
     voxelAmbientOcclusionOpen_ = false;
     voxelizeOpen_ = false;
     lightProfileAtlas_ = LightProfileAtlasShaders{};
@@ -3091,6 +3111,24 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
         }
     }
 
+    // 실시간 capture sky(지정 cube 아님)만 시간 분할한다(43.5e절 BW4). 아니면 이어 쓰던 cube를 놓고
+    // 상태를 처음으로 둔다.
+    const bool timeSliced = present && !sceneCapture && frame.desc.realTimeCapture && !specified;
+    if (!timeSliced) {
+        const RenderHandle sliced[] = {buffers.skyCaptureCube, buffers.skyWorkCube};
+        for (const RenderHandle handle : sliced) {
+            if (!handle.IsNull()) {
+                if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        buffers.skyCaptureCube = RenderHandle{};
+        buffers.skyWorkCube = RenderHandle{};
+        buffers.skyTimeSlice = SkyLightTimeSliceState{};
+    }
+
     if (present) {
         if (sceneCapture) {
             if (frame.captureViews && !skySceneCaptureUnrenderable_) {
@@ -3209,33 +3247,83 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
                 inputs.distantSkyLightLut = luts.distantSkyLight;
             }
 
-            auto captured = AddSkyLightCapturePasses(graph, cache, *shaders_, skyLight_, inputs);
-            if (!captured) {
-                return Result<void>::Failure(captured.Error());
-            }
-
-            auto cubeHandle = graph.ExportTexture(captured.Value().convolved);
-            auto irradianceHandle = graph.ExportTexture(captured.Value().irradiance);
-            if (!cubeHandle || !irradianceHandle) {
-                return Result<void>::Failure(!cubeHandle ? cubeHandle.Error()
-                                                         : irradianceHandle.Error());
-            }
-
-            const RenderHandle previous[] = {buffers.skyCube, buffers.skyIrradiance};
-            for (const RenderHandle handle : previous) {
-                if (!handle.IsNull()) {
-                    if (auto pushed = retired.TryPushBack(handle); !pushed) {
-                        return pushed;
-                    }
+            // 시간 분할이면 이번 프레임의 일을 정한다. 이어 쓸 cube가 없으면(장치 자원이 끊김)
+            // 처음부터 한 프레임에 모두 찍는다.
+            SkyLightTimeSliceWork work;
+            if (timeSliced) {
+                const uint32 mipCount = SkyLightCubeMipCount(frame.resolution);
+                work = AdvanceSkyLightTimeSlice(buffers.skyTimeSlice, desc_.skyLightTimeSlice,
+                                                frame.resolution, mipCount);
+                const bool lost =
+                    work.task != SkyLightTimeSliceTask::Full &&
+                    (!cubeReady || buffers.skyCaptureCube.IsNull() ||
+                     !ready(buffers.skyCaptureCube) ||
+                     ((work.swapped || work.task == SkyLightTimeSliceTask::Irradiance) &&
+                      buffers.skyWorkCube.IsNull()) ||
+                     (!buffers.skyWorkCube.IsNull() && !ready(buffers.skyWorkCube)));
+                if (lost) {
+                    Log::Warning(LogRenderer, "Renderer sky light time slicing lost its cubes; the "
+                                              "whole sky is captured again this frame");
+                    buffers.skyTimeSlice = SkyLightTimeSliceState{};
+                    work = AdvanceSkyLightTimeSlice(buffers.skyTimeSlice, desc_.skyLightTimeSlice,
+                                                    frame.resolution, mipCount);
                 }
             }
 
-            buffers.skyCube = cubeHandle.Value();
-            buffers.skyIrradiance = irradianceHandle.Value();
-            buffers.skyCubeSize = frame.resolution;
-            buffers.skyCaptured = frame.desc;
-            out.cube = captured.Value().convolved;
-            out.irradiance = captured.Value().irradiance;
+            if (work.task == SkyLightTimeSliceTask::Full) {
+                auto captured =
+                    AddSkyLightCapturePasses(graph, cache, *shaders_, skyLight_, inputs);
+                if (!captured) {
+                    return Result<void>::Failure(captured.Error());
+                }
+
+                auto cubeHandle = graph.ExportTexture(captured.Value().convolved);
+                auto irradianceHandle = graph.ExportTexture(captured.Value().irradiance);
+                if (!cubeHandle || !irradianceHandle) {
+                    return Result<void>::Failure(!cubeHandle ? cubeHandle.Error()
+                                                             : irradianceHandle.Error());
+                }
+
+                // 시간 분할이면 capture cube를 다음 상태들이 이어 쓴다(work cube는 첫 필터 상태가
+                // 새로 만든다).
+                RenderHandle captureHandle;
+                if (timeSliced) {
+                    auto exported = graph.ExportTexture(captured.Value().capture);
+                    if (!exported) {
+                        return Result<void>::Failure(exported.Error());
+                    }
+
+                    captureHandle = exported.Value();
+                }
+
+                const RenderHandle previous[] = {buffers.skyCube, buffers.skyIrradiance,
+                                                 buffers.skyCaptureCube, buffers.skyWorkCube};
+                for (const RenderHandle handle : previous) {
+                    if (!handle.IsNull()) {
+                        if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                            return pushed;
+                        }
+                    }
+                }
+
+                buffers.skyCube = cubeHandle.Value();
+                buffers.skyIrradiance = irradianceHandle.Value();
+                buffers.skyCaptureCube = captureHandle;
+                buffers.skyWorkCube = RenderHandle{};
+                buffers.skyCubeSize = frame.resolution;
+                buffers.skyCaptured = frame.desc;
+                out.cube = captured.Value().convolved;
+                out.irradiance = captured.Value().irradiance;
+            } else {
+                if (auto sliced = AddSkyLightTimeSlicePasses(graph, cache, buffers, work, inputs,
+                                                             bindings, frame.resolution, retired,
+                                                             out.cube, out.irradiance);
+                    !sliced) {
+                    return sliced;
+                }
+
+                buffers.skyCaptured = frame.desc;
+            }
         } else {
             auto cube = graph.ImportTexture(buffers.skyCube, "SkyLightCube",
                                             SkyLightCubeImportOptions(buffers.skyCubeSize));
@@ -4505,10 +4593,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             ShadowDepthConstants constants;
             constants.shadowTranslatedWorldToClip =
                 ToShaderMatrix(TranslatedWorldToShadowClip(setup, camera));
-            constants.shadowLightAxis = {static_cast<float>(setup.axisZ.x),
-                                         static_cast<float>(setup.axisZ.y),
-                                         static_cast<float>(setup.axisZ.z),
-                                         setup.kind == ShadowViewKind::Cascade ? 1.0f : 0.0f};
+            constants.shadowLightAxis = {
+                static_cast<float>(setup.axisZ.x), static_cast<float>(setup.axisZ.y),
+                static_cast<float>(setup.axisZ.z), IsOrthographicShadow(setup.kind) ? 1.0f : 0.0f};
             // point 면은 저장 깊이에 bias를 넣지 않는다(UE — 투영 때 수신 쪽, 32.7.6절).
             const bool pointFace = setup.kind == ShadowViewKind::PointFace;
             constants.shadowDepthBias = {pointFace ? 0.0f : setup.depthBias,
@@ -4964,6 +5051,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !injected) {
                 return injected;
             }
+        }
+    }
+
+    // 6방향 축소(36.6d절 BW5d): 주입이 돌았거나 창이 움직였으면 다시 축소하고, 아니면 이어 쓴다.
+    for (UniquePtr<VoxelConeTracingViewState>& voxelEntry : buffers.voxelViews) {
+        if (auto reduced = AddVoxelDirectional(graph, cache, *voxelEntry, retired); !reduced) {
+            return reduced;
         }
     }
 

@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-ST10(09장)의 기준이다. 편집 World를 복제해 에디터 안에서 게임을 돌리는 Tryout(UE Play In Editor — 전체 계획 22.6절, 이름은 같은 문서 1.15절)을 Strata에 단다. 상태: 개정 10(2026-12-12 — 설계와 교차 검증 반영, ST10b1·ST10b2·ST10b3·ST10c 끝).
+ST10(09장)의 기준이다. 편집 World를 복제해 에디터 안에서 게임을 돌리는 Tryout(UE Play In Editor — 전체 계획 22.6절, 이름은 같은 문서 1.15절)을 Strata에 단다. 상태: 개정 13(2026-12-15 — Build가 모든 실패를 기록, 셸 기록 뺌). 개정 12(2026-12-15 — SP-AS5 설계 확정에 맞춤: AssetManager는 Engine마다, 원천 하나 공유). 개정 11(2026-12-15 — ST10f 게임 시작 설명 연결). 개정 10(2026-12-12 — 설계와 교차 검증 반영, ST10b1·ST10b2·ST10b3·ST10c 끝).
 
 ### 35.1 확인한 사실
 
@@ -50,7 +50,7 @@ Rocks:
 |---|---|---|
 | STD175 | **Tryout 세션 하나는 Engine 하나다.** 세션이 Engine·`GameInstanceClient`를 소유하고 Stop은 Engine Shutdown이다 | 22.6절 세션 격리(clock·RNG·physics·audio·task·GC root — PI03)와 1,000회 Play/Stop 뒤 남은 것 0(PI06)을 Engine 종료 순서 하나로 지킨다. UE는 한 UEngine 안 World 문맥이지만 Rocks Engine은 한 프로세스에 여럿 둘 수 있다. 세션마다 타입 등록 비용이 든다 — ST10b2에서 잰다. **엔진 묶음은 셸이 하나 쥔다:** 첫 Play 때 셸이 `ModuleLoader::StartEngineGroup`을 부르고 셸 종료 때 `ShutdownEngineGroup`한다. 그래서 Stop마다 마지막 Engine이 되어 World·Engine 단계 모듈이 내려갔다 올라가는 일이 없다(Engine Shutdown은 묶음 참조만 놓는다 — `Engine.h:233`) |
 | STD176 | **복제는 메모리 본문 왕복이다.** 편집 레벨 → 편집 구성 본문(메모리) → Tryout Engine 타입으로 임시 Registry에 읽음 → `StripEditorOnlyLevelObjects` → Cooked 구성 본문 → Tryout World 허가 → `AdoptLevel`. Entity Guid는 유지한다(WE-D4) | UE `StaticDuplicateObject`의 메모리 복제와 같은 결과다. 쿠커와 같은 변환이라 Tryout이 쿠킹 게임과 같은 레벨을 본다. 편집 World에서 읽으므로 저장하지 않은 레벨 편집도 들어간다. 편집 World와 Tryout World는 타입 Registry가 다르므로(Engine마다 자기 Registry) 객체 대응은 handle이 아니라 Guid다. **본문은 TypeId·포인터가 아니라 안정 ID(타입·필드 — `ids add`)로만 잇는다.** 두 Registry의 모듈 집합은 같아야 한다(셸이 ST7로 적재한 게임·플러그인 모듈이 Tryout Engine에도 적재되어 타입 등록기가 같은 모듈 타입을 등록한다). 한쪽에만 있는 타입은 본문 해석의 미등록 타입 오류(NotFound)로 시작 실패다 |
-| STD177 | **에셋은 Tryout Engine의 `AssetManager`가 에디터 패키지 원천에서 읽는다**(새 선행 SP-AS5 — 에셋 세션). 원천은 프로젝트·`/Engine` 에디터 패키지를 읽어 EditorOnly를 빼고 에셋 객체 Registry에 둔다 | UE PIE가 편집기 UObject를 쓰는 것과 같은 결과(쿠킹 없음)다. Tryout 시작이 쿠킹을 기다리지 않는다. 저장하지 않은 에셋 편집은 첫 판에서 보이지 않는다(35.6절) |
+| STD177 | **에셋은 Tryout Engine이 제 `AssetManager`로 셸의 에디터 에셋 원천에서 읽는다**(SP-AS5 — AssetSystem 22장 개정 4, 267f5e20e). `AssetManager`는 Engine마다 따로다(Engine마다 TypeRegistry·NamePool이 달라 에셋 Registry를 나누면 Name 비교가 틀린다). 셸이 공유하는 것은 원천(`EditorAssetSource` — 준비자·쿠킹 캐시) 하나다: 요청한 에셋의 Hard 폐포를 프로세스 안에서 쿠킹해 `<Saved>/EditorCooked/<프로파일>`에 쓰고 기존 로더가 읽는다(쿠킹 게임과 같은 byte — 텍스처 mip·메시 버퍼 포함). 서비스(`EditorAssetSourceService`)가 있으면 Tryout `EngineAssets`가 원천 모드로 만든다(빠지기는 CVar `asset.editor_source=false`). 셸: 에셋 DB 잠금 안에서 원천을 만들어 서비스로 올리고, 셸 프레임마다(Engine 프레임 밖) `EditorAssetSource::Tick()` 한 번(첫 쿠킹이 여기서 — Game 스레드 동기, 스레드로 옮기기는 AS5f), 원천은 모든 `AssetManager`가 끝난 뒤 파괴한다(어기면 Fatal) | UE PIE는 편집기 UObject를 그대로 쓴다. Rocks는 Engine마다 객체 세계가 따로라 쿠킹 byte를 각자 읽는다(쿠킹은 한 번, 에셋 메모리는 Engine마다 한 벌). 저장하지 않은 에셋 편집은 보이지 않는다(35.6절) |
 | STD178 | **게임 시작 설명은 프로젝트 설정과 게임 모듈 등록에서 온다**(새 선행 SP-GM1 — 런타임 세션). 게임 실행 파일과 Tryout이 같은 설명으로 `GameInstanceConfig`를 만든다 | UE는 GameInstance 클래스·기본 GameMode·기본 맵을 프로젝트 설정(`UGameMapsSettings`)에서 읽어 게임과 PIE가 같이 쓴다. 지금은 Sandbox만 손으로 만든다 |
 | STD179 | **시작·끝은 셸 프레임 경계에서 한다.** 요청은 표시만 하고 다음 셸 Tick 맨 앞(창 집합 Step 전)에서 실행한다 — 시작은 UE와 같고, 끝은 UE가 play World tick 뒤 같은 Tick에서 하는 것과 달리 다음 프레임 앞이다(Tryout Engine의 마지막 `RunFrame`이 이미 끝난 자리라 순서가 같다). 시작 전에 편집 문서의 열린 transaction·끌기를 취소한다. 저장을 묻지 않는다. Tryout 중에도 편집 World를 편집할 수 있다 | UE와 같다(`RequestPlaySession`·`RequestEndPlayMap`이 다음 Tick으로 미룬다). 프레임 중간에 Engine을 만들거나 부수지 않는다 |
 | STD180 | **Tryout Engine 프레임은 셸이 돌린다.** 셸 프레임마다 세션 Engine마다 `RunFrame` 한 번이다(창 집합 Step 앞 — UE도 play World tick은 편집기 Tick 안이다). 계약: (1) Engine hook은 Strata 구현이다(`PumpEvents` 무동작 — OS 이벤트는 셸이 펌프). (2) 설정 문맥은 Tryout 전용이다 — 셸(`ShellTryout`)이 시작 때 프로젝트 설정 층으로 따로 만들어 세션이 끝날 때까지 쥐고 세션은 빌린다(`RunFrame` 2단계 sync가 셸 설정을 프레임 중간에 바꾸지 않는다). (3) 로그·Trace 프레임 번호는 셸 것이다 — 세션의 Engine 호출(`Initialize`·`RunFrame`·`Shutdown`)은 로그 문맥 "Session=Tryout<n>" 안에서 돈다(ST10b2). 셸 프레임 갱신이 맨 앞에서 셸 프레임 번호를 `Log::SetFrame`으로 알리고, Tryout Engine은 `EngineConfig::publishProcessState = false`로 돌아 덮어쓰지 않는다(35.13절 7). (4) `IsInFrame` 동안 셸 콜백은 Tryout Engine API를 부르지 않는다(Busy) — 셸은 `RunFrame` 밖에서만 세션을 바꾼다. (5) 셸은 `RunFrame` 안에서 다시 불리지 않는다 — `ShellTryout::Tick` 재진입(Tryout 프레임 안에서 중첩 셸 `Step`이 프레임 갱신을 다시 부름 — 모달 펌프는 진행 창 갱신만 부르므로 해당하지 않는다)은 중첩 구간마다 Error 한 번 뒤 건너뛴다(35.13절 9). 시간은 실제 시간이고, 시험·self-test는 `fixedFrameDeltaSeconds`를 준다 | UE PIE World는 편집기 Tick 안에서 돈다. Rocks Engine::Run 루프는 쓰지 않는다 |
@@ -79,7 +79,7 @@ Rocks:
 ### 35.6 한계·UE와 다른 점
 
 - 세션 = Engine 하나다(UE는 한 엔진 안 World 문맥). 세션마다 타입 등록 비용이 든다.
-- 저장하지 않은 에셋 편집은 Tryout에 보이지 않는다(SP-AS5 첫 판 — UE는 메모리 UObject라 보인다). 후속으로 에셋 원천이 열린 `EditorPackageSet`의 메모리 상태를 읽게 넓힌다.
+- 저장하지 않은 에셋 편집은 Tryout에 보이지 않는다(SP-AS5 원천은 디스크 상태 — UE는 메모리 UObject라 보인다). 후속으로 에셋 원천이 열린 `EditorPackageSet`의 메모리 상태를 읽게 넓힌다. 상주 중인 에셋은 저장해도 Discard 뒤 다음 요청부터 바뀐다(그 사이 Warning 한 번). 머티리얼 셰이더는 원천이 주지 않는다(SP-AS6 — 그 전에는 렌더러가 머티리얼마다 엔진 기본 머티리얼로 그린다, Renderer RS0b).
 - Tryout World 화면·입력은 ST9b(SP-RN1)·입력 scope 뒤다.
 - 스트리밍 하위 레벨은 없다(24장과 같다).
 - 레벨 navigation 데이터는 복제하지 않는다(편입 옵션 `navigationData`가 비어 있다 — Tryout World는 navmesh 없이 시작한다). 편집 World에 navigation 데이터가 붙는 길이 생기면 ST10b2에서 함께 넘긴다.
@@ -100,7 +100,8 @@ Rocks:
 |---|---|---|---|
 | SP-WD3 | 편집 World 복제(35.4절 레벨 복제)와 세션 격리 | 이 세션(레벨 패키지 6장 World 몫과 같이) | ST10b1·ST10b2 |
 | SP-GM1 | 게임 시작 설명: 프로젝트 설정의 Director·GameInstance 타입·기본 맵과 게임 모듈의 Subsystem 목록에서 `GameInstanceConfig`를 만드는 공용 함수 | 런타임 세션 | ST10b2 |
-| SP-AS5 | `AssetManager`의 에디터 패키지 원천(EditorOnly 빼고 에셋 객체 Registry에 둠) | 에셋 세션 | ST10b2 에셋 |
+| SP-AS5 | 에디터 에셋 원천 `EditorAssetSource`(프로세스 안 cook-on-the-fly — 셸 하나, `AssetManager`는 Engine마다 — STD177, AssetSystem 22장 개정 4) | 런타임 세션(AS5a–AS5f) | ST10b2 에셋 |
+| SP-AS6 | 개발 머티리얼 셰이더 공급(원천이 머티리얼 셰이더를 주지 않음) | 머티리얼 세션 | Tryout·viewport 머티리얼 |
 | SP-IN1 | 세션별 입력 소비 scope(`InputConsumerScope` — 22.6절) | 입력 세션 | ST10 입력(ST9b 뒤) |
 | SP-RN1 | 장면을 render target에 그리는 경로 | 렌더 세션 | Tryout 화면(ST9b 뒤) |
 | SP-RN5 | 렌더 캐시를 `SessionId`/`WorldEpoch` 영역으로 나눔(전체 계획 22.6절 PI03·PI05 — `TryoutSession`의 SessionId가 그 값) | 렌더 세션 | ST10d |
@@ -123,6 +124,7 @@ Rocks:
 | ST10b3 | 셸 `ShellTryout`: 명령·툴바·알림·셸 동작(35.5절 6) — 끝(35.13절 8) | self-test |
 | ST10c | Pause·Resume·Toggle·Skip(ST10b3 뒤 — 셸 명령이 있어야 self-test가 된다) | EditorTests PI02, self-test |
 | ST10d | 여러 세션·Apply Simulation Changes·Outliner Tryout World 보기, 입력 scope(SP-IN1), 렌더 세션 영역(SP-RN5) | PI03·PI04·PI05 |
+| ST10f | 게임 시작 설명 연결(SP-GM1 — `BuildGameStartConfig`, 35.15절) | self-test |
 | ST10e | Tryout 게임 viewport(개정 10 — 맡는 쪽을 적음): Strata가 한다. 레벨 편집 viewport(ST9b)를 Tryout 동안 Tryout World 보기로 바꿔 그 자리에서 보이고(UE 기본 Play In "Selected Viewport" — Level Editor viewport 안, 새 창 보기는 후속), 게임 입력은 그 viewport 초점일 때만 세션에 준다(SP-IN1, Shift+F1 마우스 풀기 — UE). 장면을 render target에 그리는 경로는 렌더 세션 몫(SP-RN1 — 화면 마일스톤 진행 중)이고 세션별 렌더 캐시 영역은 SP-RN5다. 선행: ST9b(SP-RN1), SP-IN1 | self-test 캡처 |
 
 ### 35.10 ST10b1 구현 기록(개정 3)
@@ -150,7 +152,7 @@ Rocks:
 
 1. **명령 셋 `Strata.PlayWorld`**(셸 넷째 셋 — `ShellCommandSetCount` = 4, 범주 "Play World", id 영역 "STRAPLAY" `0x53545241504C4159`, UE `FPlayWorldCommands`): `PlayWorldPlayCommand`(1, "Play", Alt+P — UE `RepeatLastPlay`), `PlayWorldStopCommand`(2, "Stop", Esc — UE `StopPlaySession`). ST10c가 `TogglePlayPause`(3)·`SingleFrameAdvance`(4, "Skip")를 더한다. Esc는 창 단위 명령이라 초점 경로(메뉴·대화상자·끌기 취소)가 먼저 받고, 세션이 없으면 Stop이 꺼져 있어 키가 지나간다(꺼진 명령은 처리하지 않음).
 2. **`ShellTryout`**(EditorFramework private `Shell/ShellTryout.h/.cpp`, RunWindows 소유 — 레벨 재료 뒤에 만들어 먼저 부순다): `TryoutSession` 하나(ST10d 전), 엔진 묶음 참조 표지, 주 창 명령 목록(Play·Stop 매핑), 레벨 세션 관찰자. `RequestPlay`는 표시만 하고 `RequestStop`은 세션에 표시한다(STD179). `Tick`은 셸 프레임 갱신 맨 앞에서 시작 요청 처리 → 세션 `Step` → 끝난 세션(Stopped·Failed) 놓기다.
-3. **시작(`Tick` 안).** 레벨이 없으면 Info 뒤 요청을 버린다. 편집 문서에 열린 transaction이 있으면 `History().Cancel(OpenId())`로 취소하고 Info(UE 2612행). 에셋 색인은 셸 에셋 Tick이 같은 프레임 앞에서 동기로 끝내므로 기다릴 것이 없다(UE `WaitForCompletion` 대응 — 비동기 색인이 생기면 여기서 미룬다). `SyncLevelsForTryout` → `EncodeLevelForTryout` → 첫 Play면 `StartEngineGroup`(STD175) → `TryoutSession::Start`(게임 설명은 기본값 + 맵 이름 = 레벨 짧은 이름, SessionId는 1부터 증가). 실패는 원인 로그가 이미 남았으므로 알림 하나("Tryout could not start", 부제 오류 이름, Show Log)다.
+3. **시작(`Tick` 안).** 레벨이 없으면 Info 뒤 요청을 버린다. 편집 문서에 열린 transaction이 있으면 `History().Cancel(OpenId())`로 취소하고 Info(UE 2612행). 에셋 색인은 셸 에셋 Tick이 같은 프레임 앞에서 동기로 끝내므로 기다릴 것이 없다(UE `WaitForCompletion` 대응 — 비동기 색인이 생기면 여기서 미룬다). `SyncLevelsForTryout` → `EncodeLevelForTryout` → 첫 Play면 `StartEngineGroup`(STD175) → `TryoutSession::Start`(게임 설명은 ST10f부터 `BuildGameStartConfig`(35.15절) + 맵 이름 = 레벨 짧은 이름, SessionId는 1부터 증가). 실패는 원인 로그가 이미 남았으므로 알림 하나("Tryout could not start", 부제 오류 이름, Show Log)다.
 4. **끝.** Stop 명령·레벨 바뀜(`EditorLevelSessionListener::OnLevelChanged` — 다른 레벨 열기·닫기·프로젝트 바꾸기 전 레벨 닫기)은 `RequestStop`이고 다음 셸 프레임 `Tick`이 끝낸다(프레임 중간에 Engine을 부수지 않는다 — 편입한 본문은 편집 World를 가리키지 않아 그동안 안전하다). 셸 종료(소멸자)는 그 자리에서 끝낸다(`RequestStop` + `Step`, 끝나지 않으면 세션 소멸자가 Warning과 함께 Shutdown). 그 뒤 `ShutdownEngineGroup`.
 5. **툴바.** `Shell.MainToolBar` Play 묶음의 꺼진 자리 항목을 명령 항목 Play·Stop으로 바꾼다(`ShellToolBar` 채우기 문맥에 Tryout 명령 목록을 더한다). 둘 다 보이고 켜짐이 바뀐다(UE는 실행 중 Play 자리에 Pause·Stop을 보인다 — Pause는 ST10c, 숨김 전환은 ST10c에서 UE처럼 맞춘다).
 6. **self-test**(`ShellSelfTest` Tryout 검사): 레벨을 연 상태에서 Play 명령 → 다음 Tick 뒤 세션 Running·Stop 켜짐·Play 꺼짐·Tryout World Actor 수 = 편집 World 비EditorOnly 수 → Stop 명령 → 다음 Tick 뒤 세션 없음·Play 켜짐 → 다시 Play → 레벨 닫기 → 다음 Tick 뒤 세션 없음. self-test는 고정 delta를 준다.
@@ -167,7 +169,20 @@ Rocks:
 5. **시험.** EditorTests PI02는 `TryoutSession_PauseAndSingleStep`(ST10b2)이 본다. self-test Tryout 검사에 더한다: Pause 키 → 세션 pause·World pause·Pause 숨김·Resume 보임 → 셸 프레임 뒤 게임 시간 그대로 → Skip → 셸 프레임 뒤 `LastStep().singleStep` 한 번 → Resume → 게임 시간 다시 진행. 툴바 검사: 레벨 없을 때 블록 Play·Resume·Pause·Skip·Stop 가운데 보이는 것은 Play·Skip·Stop. 입력: EngineTests 키 이름 왕복, Win64·Android·iOS 매핑 시험이 있으면 Pause를 더한다.
 6. **구현 기록(ST10c).** 입력 `Key::Pause`(Win64 스캔코드 0x45 확장 아님·Android `AKEYCODE_BREAK`·iOS HID 0x48, 이름 "Pause"), `GenericCommandIds.h` 명령 3–6과 `PlayWorldTogglePauseChord`, `ShellTryout`의 `Pause`·`Resume`·`TogglePause`·`Skip`·`IsPaused`와 보임·켜짐 매핑(Toggle은 Running일 때 보이고 켜짐 — 키 전용), 툴바 항목 다섯(Resume은 Play 아이콘 — UE "PlayWorld.ResumePlaySession"도 재생 삼각형, UiCore `icons::Pause`·`icons::Skip` — `Common/Skip.svg`는 Rocks가 그린 삼각형과 막대). 무시(세션 없음·이미 그 상태)는 Info, Busy는 Warning이다. 시험: EngineTests 키 이름(`InputStateTests`의 Back과 같은 자리 — `Input_TouchIndexAllocator` 안 `KeyName` 검사, 표 크기는 `Input_KeyNamesCoverEveryKey`)·`InputActionKey_NamesRoundTrip` 기대표·iOS 매핑 표, 셸 self-test 툴바 검사(블록 8, 레벨 없이 Play 묶음 모두 꺼짐·Play·Skip·Stop만 보임)와 Tryout 검사(Pause 키 → pause·Resume 보임·Skip 켜짐 → 셸 프레임 셋 동안 게임 시간 그대로 → Skip → 다음 셸 프레임에 `singleStep`·고정 스텝 1 → 그다음 프레임 pause 유지 → Resume → 게임 시간 진행). `ToolBar.ppm` 캡처에서 Play·Skip·Stop만 꺼진 모양으로 보이는 것을 확인했다.
 
-### 35.15 개정 이력
+### 35.15 ST10f — 게임 시작 설명 연결(개정 11, SP-GM1 회신 — 런타임 GM1c cafe904d4)
+
+게임 실행 파일과 같은 설정으로 Tryout 게임을 시작한다(EngineRuntime 40장 ERD136·40.3절 — `Gameplay/GameStartConfig.h`).
+
+1. **만들기.** `ShellTryout`은 시작마다 새 `GameStartConfig`를 만들어 세션과 같은 수명으로 쥔다(세션을 놓는 자리마다 세션을 부순 뒤 함께 놓는다 — `Game()`의 문자열을 `GameInstanceClient`가 가리킨다, 살아 있는 동안 같은 객체로 다시 Build하지 않는다). 시작은 세션이 없을 때만 한다(있으면 Error 뒤 무시 — 수명 보장을 시작 함수 안에서 닫는다). `BuildGameStartConfig` 입력:
+   - `settings`: 셸 설정 문맥(`EditorShellArgs::settings` — HostSettings 문맥). 읽기만 한다. STD180 2의 Tryout 전용 설정 문맥(Engine `settings`)은 여전히 후속이다(35.13절 7).
+   - `netMode`: Standalone(여러 세션·NetMode 고르기는 ST10d).
+   - `engineDirectory`: 에셋 배치의 엔진 디렉터리. `projectDirectory`: 게임 마운트가 있을 때 프로젝트 뿌리(없으면 빈 칸 — 건너뛴다). 플러그인 폴더는 아직 없다.
+2. **덮어쓰기(호출자 몫).** 기본 맵 이름은 비운다 — 세션이 편집 레벨 이름(`mapName`)으로 연다(UE PIE는 지금 편집 맵을 연다, 설정의 기본 맵이 아니다). `kind`·`populate`는 지금처럼 세션이 덮어쓴다. Director·GameInstance·LocalPlayer 클래스 이름, 액션 이름 폴더, `moduleSubsystems = true`는 설정 그대로다(게임 실행 파일과 같다 — 적재된 엔진 모듈의 World·GameInstance·LocalPlayer Subsystem catalog가 Tryout World에도 들어간다).
+3. **수동 Subsystem.** Tryout은 World Subsystem을 직접 넣지 않는다 — catalog와 키가 겹칠 것이 없다. `ScriptWorldSubsystem`은 게임 실행 파일도 넣지 않아 Tryout도 넣지 않는다(넣게 되면 게임 실행 파일과 함께 바꾼다).
+4. **실패.** Build가 실패하면 세션을 시작하지 않고 실패 알림이다(시작 실패와 같은 `NotifyStartFailed`). 실패는 Build가 모두 Error로 남긴다(설정 절 없음은 struct·모듈 이름, 그 밖은 단계 이름 — 엔진 런타임 40장 ERD136, a72bf6d84). 셸은 다시 기록하지 않는다.
+5. **시험.** self-test Tryout 흐름(ST10b3·ST10c)이 이 경로로 시작한다 — 셸 설정 문맥에 두 설정 절이 등록돼 있어야 한다(LevelAssets·Gameplay 모듈). 설정 화면의 클래스 칸 선택 목록·Base 클래스 표지는 후속(EngineRuntime 40.4절).
+
+### 35.16 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
@@ -181,3 +196,6 @@ Rocks:
 | 8 | 2026-12-12 | ST10c 구현 기록(35.14절 6), ST10b3 리뷰 반영(35.13절 9 — 셸 유휴 대기·self-test 키 경로·재진입·툴바 명령 찾기 순서), 35.5절 1·2·6과 STD180 5 문구를 구현에 맞춤 |
 | 9 | 2026-12-12 | 런타임 회신 반영(badfd7315): Tryout Engine `publishProcessState` 거짓·셸이 로그 프레임 번호를 알림(STD180 3·35.13절 7), 35.6절 World 문맥·PendingWork 위험 해소와 세션 없을 때 셸 `ApplyCompleted`. ST10c 리뷰 반영: Toggle 보임(UE), Play 요청 때 메시지 대기 깨우기, 재진입 Error 구간당 한 번·STD180 5 문구(중첩 Step), 35.6절 pause 하나 주의, 시험 기록 정정 |
 | 10 | 2026-12-12 | ST10e 행: Tryout 게임 viewport는 Strata가 한다(레벨 viewport를 Tryout World 보기로 — UE Selected Viewport), 그리기 경로는 렌더 SP-RN1, 입력 SP-IN1 |
+| 11 | 2026-12-15 | ST10f(35.15절): SP-GM1 회신 — 셸 설정 문맥으로 `BuildGameStartConfig`, 맵 이름은 편집 레벨, 설정의 클래스·액션 폴더·모듈 Subsystem은 그대로, 수동 World Subsystem 없음, 실패 알림. 개정 이력 절 번호 35.16 |
+| 13 | 2026-12-15 | 35.15절 4: Build가 모든 실패를 기록하게 됨(런타임 a72bf6d84) — 셸 Error 기록 뺌 |
+| 12 | 2026-12-15 | ST10f 리뷰 반영(35.15절 1·4 — 세션과 함께 놓음·세션 있을 때 시작 거부, NotFound 밖 Build 오류는 셸이 기록, 35.13절 3 문구). SP-AS5 설계 확정(AssetSystem 22장 개정 4, 267f5e20e)에 맞춤: STD177 — `AssetManager`는 Engine마다, 셸은 원천 `EditorAssetSource` 하나를 공유(cook-on-the-fly, Tick·파괴 순서), 35.6절 한계(디스크 상태·상주 에셋 Discard 뒤·머티리얼 셰이더 SP-AS6), 35.7절 SP-AS5·SP-AS6 행 |

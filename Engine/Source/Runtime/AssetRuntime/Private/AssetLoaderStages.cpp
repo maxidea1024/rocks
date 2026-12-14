@@ -56,6 +56,7 @@ void AssetLoader::Impl::FailUnit(uint32 unit, uint32 failedEntry, ErrorCode erro
 
 void AssetLoader::Impl::DestroyJob(LoaderPackageJob* job) noexcept {
     --packagesInFlight;
+    --entryJobs[job->entry];
     tempBytesInFlight -= job->accountedBytes;
     Allocator& owner = allocator;
     job->~LoaderPackageJob();
@@ -153,7 +154,7 @@ void AssetLoader::Impl::ProcessRetire() noexcept {
 uint64 AssetLoader::Impl::UnitBytes(const LoaderUnit& unit) const noexcept {
     uint64 bytes = 0;
     for (uint32 member : unit.members) {
-        const CookedManifestEntry& entry = config.manifest->entries[member];
+        const CookedManifestEntry& entry = Entry(member);
         bytes =
             LoaderSaturatingAdd(bytes, LoaderSaturatingAdd(entry.packageBytes, entry.bulkRawBytes));
     }
@@ -171,7 +172,7 @@ void AssetLoader::Impl::SetPhase(LoaderPackageJob& job, AssetLoaderPackagePhase 
 Result<void> AssetLoader::Impl::BeginPackage(uint32 unit, uint32 member,
                                              AssetDiagnostic& diagnostic) noexcept {
     LoaderUnit& target = units[unit];
-    const CookedManifestEntry& entry = config.manifest->entries[member];
+    const CookedManifestEntry& entry = Entry(member);
     diagnostic = AssetDiagnostic{};
     diagnostic.asset = entry.asset;
     auto memory = allocator.Allocate(sizeof(LoaderPackageJob), alignof(LoaderPackageJob));
@@ -190,7 +191,9 @@ Result<void> AssetLoader::Impl::BeginPackage(uint32 unit, uint32 member,
     tempBytesInFlight += job->accountedBytes;
     job->queue = &queue;
     job->manifest = config.manifest;
+    job->entryData = &entry;
     job->entry = member;
+    ++entryJobs[member];
     job->unit = unit;
     job->phaseStart = Now();
     PackageLoadOptions options = config.packageOptions;
@@ -364,7 +367,7 @@ void AssetLoader::Impl::HandleCompletion(LoaderPackageJob* job) noexcept {
         return;
     }
 
-    const CookedManifestEntry& entry = config.manifest->entries[job->entry];
+    const CookedManifestEntry& entry = Entry(job->entry);
     AssetDiagnostic diagnostic;
     diagnostic.asset = entry.asset;
     if (completion == LoaderCompletion::Io) {

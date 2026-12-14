@@ -13,6 +13,8 @@
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneShadowCache.h"
+#include "MaterialSceneSkyTimeSlice.h"
+#include "MaterialSceneVoxelRelight.h"
 #include "MaterialSceneViewModes.h"
 #include "MaterialSceneViewportTarget.h"
 #include "SceneLaneSelfTest.h"
@@ -6443,6 +6445,435 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 SK(실시간 sky light capture 시간 분할 — 43.5e절 BW4)다: 대기와 대기 광원(해 — 장면 E의
+// 일곱째 프레임 광원)이 있는 실시간 capture sky만 있는 장면을 그린다(메시 없음 — sky 자원만 본다).
+// sliced가 거짓이면 시간 분할을 끈 렌더러다. 프레임 1에 해를 돌린다. 프레임마다 렌더러의 ready
+// cube와 irradiance를 읽는다.
+constexpr render::RenderSceneId SkyTimeSliceSceneId{19, 1, 0};
+constexpr uint32 SkyTimeSliceSceneResolution = 32;
+constexpr uint32 SkyTimeSliceSceneSunTurnFrame = 1;
+const Vec3d SkyTimeSliceSceneSunTurned(1.0, -0.35, 0.45);
+
+void RunSkyTimeSliceScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          bool sliced, Array<render::RenderHandle>& removals,
+                          SkyTimeSliceSceneReadback& out) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 16;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.skyLightTimeSlice.enabled = sliced;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene SK renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderLightAdd lights[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, SceneEAtmosphereLight()}};
+    render::RenderLightTransform turned;
+    turned.id = lights[0].id;
+    turned.direction = SkyTimeSliceSceneSunTurned.TryNormalize().Value();
+    turned.tangent =
+        (Vec3d(0.0, 0.0, 1.0) - turned.direction * Dot(Vec3d(0.0, 0.0, 1.0), turned.direction))
+            .TryNormalize()
+            .Value();
+    render::RenderSkyLightDesc sky;
+    sky.present = true;
+    sky.color = Vec3d(1.0, 1.0, 1.0);
+    sky.capturePosition = Vec3d(CameraX, 0.0, 0.0);
+    sky.realTimeCapture = true;
+    sky.cubemapResolution = SkyTimeSliceSceneResolution;
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    out.frames.Clear();
+    for (uint32 step = 0; step < SkyTimeSliceSceneFrames; ++step) {
+        if (!out.frames.TryPushBack(SkyTimeSliceSceneReadback::Frame(allocator))) {
+            Check(false, "scene SK reserves its frame readbacks");
+            close();
+            return;
+        }
+    }
+
+    for (uint32 step = 0; step < SkyTimeSliceSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = SkyTimeSliceSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 1);
+            packet.changes.skyAtmosphereChanged = true;
+            packet.changes.skyAtmosphere = SceneEAtmosphere();
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = sky;
+        } else if (step == SkyTimeSliceSceneSunTurnFrame) {
+            packet.changes.lightTransforms = Span<const render::RenderLightTransform>(&turned, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, SkyTimeSliceSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, SkyTimeSliceSceneId, outputs,
+                                    frameRetired)
+                     .IsOk();
+            Check(ok, "scene SK applies, uploads and adds the scene passes");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene SK graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene SK frame");
+        if (ok) {
+            const render::RendererGpu::SkyLightHandles skyHandles =
+                gpu.LatestSkyLight(SkyTimeSliceSceneId);
+            auto skyCube = handles.Texture(skyHandles.cube);
+            auto skyIrradiance = handles.Texture(skyHandles.irradiance);
+            SkyTimeSliceSceneReadback::Frame& record = out.frames[step];
+            ok = skyCube && skyIrradiance && skyHandles.size == SkyTimeSliceSceneResolution;
+            usize cubeBytes = 0;
+            const uint32 mips = render::SkyLightCubeMipCount(SkyTimeSliceSceneResolution);
+            for (uint32 mip = 0; mip < mips; ++mip) {
+                cubeBytes += usize{render::CubeFaceCount} * (SkyTimeSliceSceneResolution >> mip) *
+                             (SkyTimeSliceSceneResolution >> mip) * 4 * sizeof(uint16);
+            }
+
+            ok = ok && record.cube.TryResize(cubeBytes) &&
+                 record.irradiance.TryResize(render::SkyIrradianceElementCount * 4 * sizeof(float));
+            usize offset = 0;
+            for (uint32 mip = 0; ok && mip < mips; ++mip) {
+                const usize bytes = usize{render::CubeFaceCount} *
+                                    (SkyTimeSliceSceneResolution >> mip) *
+                                    (SkyTimeSliceSceneResolution >> mip) * 4 * sizeof(uint16);
+                ok = device
+                         .ReadTexture(skyCube.Value(), mip, 0,
+                                      Span<uint8>(record.cube.Data() + offset, bytes))
+                         .IsOk();
+                offset += bytes;
+            }
+
+            ok = ok &&
+                 device.ReadTexture(skyIrradiance.Value(), 0, 0, record.irradiance.View()).IsOk();
+            Check(ok, "scene SK sky cube and irradiance read back");
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+
+        out.present = step + 1 == SkyTimeSliceSceneFrames;
+    }
+
+    close();
+}
+
+// 장면 VR(voxel 시간 분할 재조명 — 36.6b절 BW5b)이다: M_LitConstant 바닥과 상자 둘을 directional
+// 빛 하나로 모드 1·bounce 1·재조명 예산 VoxelRelightSceneBudget으로 그린다. 프레임 1에 상자 하나를
+// 옮기고 대기 brick이 0이 될 때까지 더 그린 뒤 그 프레임의 voxel 자원을 읽는다.
+constexpr render::RenderSceneId VoxelRelightSceneId{21, 1, 0};
+const Vec3d VoxelRelightSceneFloor(300.0, 0.0, -100.0);
+constexpr double VoxelRelightSceneFloorScale = 4.0;
+const Vec3d VoxelRelightSceneBoxA(300.0, -80.0, -50.0);
+const Vec3d VoxelRelightSceneBoxB(300.0, 80.0, -50.0);
+const Vec3d VoxelRelightSceneBoxBMoved(300.0, 140.0, -50.0);
+const Vec3d VoxelRelightSceneSunToward(-0.4, 0.3, 1.0);
+constexpr double VoxelRelightSceneSunLevel = 3.0;
+
+void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& cube, const MaterialMesh& plane, bool movableBox,
+                          Array<render::RenderHandle>& removals,
+                          VoxelRelightSceneReadback& out) noexcept {
+    out.movable = movableBox;
+    render::VoxelConeTracingSettings& settings = out.settings;
+    settings.levels = 2;
+    settings.pagesPerAxis = 8;
+    settings.minVoxelSize = 10.0f;
+    settings.brickPoolResolution = 128;
+    settings.brickUpdatesPerFrame = 512;
+    settings.integrationMode = 1;
+    settings.bounces = 1;
+    settings.temporalFilter = false;
+    settings.translucencyVolume = false;
+    settings.relightBudget = VoxelRelightSceneBudget;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 16;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.voxelConeTracing = settings;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene VR renderer opens with its material context");
+    // 호스트가 장치의 GI 능력을 렌더러에 알린다(장면 V와 같다 — 없으면 VoxelConeTracing 요청이
+    // None으로 낮아진다).
+    renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    const auto instance = [&](uint32 index, uint32 mesh, const Mat4d& localToWorld,
+                              const Vec3d& position, uint32 extraFlags) noexcept {
+        render::RenderInstanceAdd add;
+        add.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        add.desc.mesh = meshAdds[mesh].id;
+        add.desc.localToWorld = localToWorld;
+        add.desc.actorWorldPosition = position;
+        add.desc.flags =
+            render::RenderInstanceVisible | render::RenderInstanceCastShadow | extraFlags;
+        add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&litMaterial, 1);
+        return add;
+    };
+    const render::RenderInstanceAdd instances[] = {
+        instance(0, 1,
+                 Mat4d::Scale(Vec3d(VoxelRelightSceneFloorScale, VoxelRelightSceneFloorScale,
+                                    VoxelRelightSceneFloorScale)) *
+                     Mat4d::Translation(VoxelRelightSceneFloor),
+                 VoxelRelightSceneFloor, 0u),
+        instance(1, 0, Mat4d::Translation(VoxelRelightSceneBoxA), VoxelRelightSceneBoxA, 0u),
+        instance(2, 0, Mat4d::Translation(VoxelRelightSceneBoxB), VoxelRelightSceneBoxB,
+                 movableBox ? render::RenderInstanceMovable : 0u)};
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = VoxelRelightSceneSunToward.TryNormalize().Value();
+    sun.tangent = (Vec3d(0.0, 0.0, 1.0) - sun.direction * Dot(Vec3d(0.0, 0.0, 1.0), sun.direction))
+                      .TryNormalize()
+                      .Value();
+    sun.color =
+        Vec3d(VoxelRelightSceneSunLevel, VoxelRelightSceneSunLevel, VoxelRelightSceneSunLevel);
+    const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun}};
+    render::RenderInstanceTransform moved;
+    moved.id = instances[2].id;
+    moved.localToWorld = Mat4d::Translation(VoxelRelightSceneBoxBMoved);
+    moved.actorWorldPosition = VoxelRelightSceneBoxBMoved;
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
+    for (uint32 step = 0; step < VoxelRelightSceneMaxFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = VoxelRelightSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, 3);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 1);
+        } else if (step == VoxelRelightSceneMoveFrame) {
+            packet.changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, VoxelRelightSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, VoxelRelightSceneId, outputs,
+                                    frameRetired)
+                     .IsOk();
+            Check(ok, "scene VR applies, uploads and adds the scene passes");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene VR graph executes");
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene VR frame");
+        const render::RendererGpu::VoxelConeTracingInfo info =
+            gpu.LatestVoxelConeTracing(VoxelRelightSceneId, view.id);
+        ok = ok && out.pending.TryPushBack(info.relightPending) &&
+             out.injected.TryPushBack(info.injectedBricks);
+        // 프레임 0 opacity atlas와 옮긴 프레임의 갱신 층(36.6c절 BW5c)이다.
+        if (ok && step == 0) {
+            auto first = handles.Texture(info.atlas);
+            const usize resolution = settings.brickPoolResolution;
+            ok = first && out.firstAtlas.TryResize(resolution * resolution * resolution * 4) &&
+                 device.ReadTexture(first.Value(), 0, 0, out.firstAtlas.View()).IsOk();
+            Check(ok, "scene VR first frame opacity atlas reads back");
+        }
+
+        if (ok && step == VoxelRelightSceneMoveFrame) {
+            out.movedUpdates = static_cast<uint32>(info.updates.Size());
+            for (const render::VoxelPageUpdate& update : info.updates) {
+                out.movedDynamicUpdates +=
+                    update.brick >= render::VoxelDynamicFirstBrick(settings) ? 1u : 0u;
+            }
+        }
+        const bool drained = ok && step > VoxelRelightSceneMoveFrame && info.relightPending == 0;
+        if (drained) {
+            // 대기가 비었다: 이 프레임의 voxel 자원을 읽는다(장면 V와 같은 readback).
+            VoxelSceneViewReadback& voxel = out.voxel;
+            const usize resolution = settings.brickPoolResolution;
+            const usize texels = resolution * resolution * resolution;
+            auto atlas = handles.Texture(info.atlas);
+            auto table = handles.Texture(info.pageTable);
+            auto radiance = handles.Texture(info.radianceAtlas);
+            bool read = info.clipmap != nullptr && atlas && table && radiance;
+            Array<uint8>* const materialBytes[3] = {&voxel.albedo, &voxel.normal, &voxel.emissive};
+            const usize materialTexelBytes[3] = {4, 4, 8};
+            for (uint32 index = 0; read && index < 3; ++index) {
+                auto material = handles.Texture(info.materialAtlases[index]);
+                read =
+                    material &&
+                    materialBytes[index]->TryResize(texels * materialTexelBytes[index]) &&
+                    device.ReadTexture(material.Value(), 0, 0, materialBytes[index]->View()).IsOk();
+            }
+
+            read = read && voxel.atlas.TryResize(texels * 4) &&
+                   voxel.pageTable.TryResize(info.clipmap->PageTableTexelCount()) &&
+                   voxel.radiance.TryResize(texels * 8) &&
+                   device.ReadTexture(atlas.Value(), 0, 0, voxel.atlas.View()).IsOk() &&
+                   device
+                       .ReadTexture(table.Value(), 0, 0,
+                                    Span<uint8>(reinterpret_cast<uint8*>(voxel.pageTable.Data()),
+                                                voxel.pageTable.Size() * sizeof(uint32)))
+                       .IsOk() &&
+                   device.ReadTexture(radiance.Value(), 0, 0, voxel.radiance.View()).IsOk();
+            for (uint32 level = 0; read && level < settings.levels; ++level) {
+                voxel.origins[level] = info.clipmap->WindowOrigin(level);
+            }
+
+            voxel.lights.Clear();
+            if (const render::RenderScene* lit = renderer.FindScene(VoxelRelightSceneId)) {
+                const render::RenderLightTable& table = lit->Lights();
+                for (uint32 row = 0; row < table.RowCount(); ++row) {
+                    if (table.IsRowAlive(row)) {
+                        (void)voxel.lights.TryPushBack(render::VoxelInjectLightFrom(
+                            table.Desc(row), table.LightingColor(row)));
+                    }
+                }
+            }
+
+            if (!read || voxel.lights.IsEmpty()) {
+                printf(
+                    "    scene VR readback at frame %u: clipmap %d atlas %d table %d radiance %d "
+                    "materials %d %d %d lights %u\n",
+                    step, info.clipmap != nullptr ? 1 : 0, info.atlas.IsNull() ? 0 : 1,
+                    info.pageTable.IsNull() ? 0 : 1, info.radianceAtlas.IsNull() ? 0 : 1,
+                    info.materialAtlases[0].IsNull() ? 0 : 1,
+                    info.materialAtlases[1].IsNull() ? 0 : 1,
+                    info.materialAtlases[2].IsNull() ? 0 : 1,
+                    static_cast<uint32>(voxel.lights.Size()));
+            }
+
+            Check(read && !voxel.lights.IsEmpty(), "scene VR voxel resources read back");
+            out.drainedFrame = step;
+            out.present = read;
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok || drained) {
+            break;
+        }
+    }
+
+    printf("    scene VR frames:");
+    for (usize index = 0; index < out.pending.Size(); ++index) {
+        printf(" %u/%u", out.injected[index], out.pending[index]);
+    }
+
+    printf(" (injected/pending)\n");
+    close();
+}
+
 void RunNoiseScene(graphics::Device& device, Allocator& allocator,
                    render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                    render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
@@ -8380,6 +8811,33 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             Check(out.contactPresent, "scene T shadowed frame depth reads back");
         }
 
+        // voxel 반사 history다. 반사를 추적하지 않는 Forward+ view는 1×1 0이다(36.6a절 BW5a):
+        // 그 값을 읽어 0인지 보고 화면 크기 0으로 채운다(대조 함수는 두 경로를 같은 크기로 본다).
+        const auto readVoxelSpecular = [&](uint32 path, render::RenderHandle handle, usize pixels,
+                                           Array<uint8>& specularOut) noexcept {
+            if (path != VoxelSceneForwardPath) {
+                return ReadExported(device, handles, handle, pixels * 8, specularOut);
+            }
+
+            uint8 single[8] = {};
+            auto texture = handles.Texture(handle);
+            bool zero =
+                texture && device.ReadTexture(texture.Value(), 0, 0, Span<uint8>(single, 8)).IsOk();
+            for (const uint8 byte : single) {
+                zero = zero && byte == 0;
+            }
+
+            Check(zero, "scene V Forward+ voxel specular target is a 1x1 zero (not traced)");
+            if (!zero || !specularOut.TryResize(pixels * 8)) {
+                return false;
+            }
+
+            for (uint8& byte : specularOut) {
+                byte = 0;
+            }
+
+            return true;
+        };
         // 장면 V 시간 필터 run(36.4e절 VC7b)의 첫 프레임 history(irradiance·반사·device Z)다.
         if (ok && voxelScene && out.voxelSettings.temporalFilter && frame == FirstFrame) {
             const usize temporalPixels = static_cast<usize>(out.size.x) * out.size.y;
@@ -8394,8 +8852,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     !info.historyDepth.IsNull() &&
                     ReadExported(device, handles, info.historyLighting, temporalPixels * 8,
                                  voxel.temporalFirstLighting) &&
-                    ReadExported(device, handles, info.historySpecular, temporalPixels * 8,
-                                 voxel.temporalFirstSpecular) &&
+                    readVoxelSpecular(path, info.historySpecular, temporalPixels,
+                                      voxel.temporalFirstSpecular) &&
                     ReadExported(device, handles, info.historyDepth, temporalPixels * sizeof(float),
                                  voxel.temporalFirstDepth);
                 Check(read, "scene V temporal first frame history reads back");
@@ -8437,8 +8895,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                       !info.historySpecular.IsNull() &&
                                       ReadExported(device, handles, info.historyLighting,
                                                    directPixels * 8, temporal.irradiance) &&
-                                      ReadExported(device, handles, info.historySpecular,
-                                                   directPixels * 8, temporal.specular);
+                                      readVoxelSpecular(path, info.historySpecular, directPixels,
+                                                        temporal.specular);
                     temporal.temporalFrame = info.temporalFrame;
                     for (const render::RenderViewResult& result : renderer.Views()) {
                         if (result.view.id == id && !result.reflectionCapture &&
@@ -8490,6 +8948,27 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 !info.radianceAtlas.IsNull() && radiance &&
                 voxel.radiance.TryResize(resolution * resolution * resolution * 8) &&
                 device.ReadTexture(radiance.Value(), 0, 0, voxel.radiance.View()).IsOk();
+            // 6방향 텍스처(36.6d절 BW5d — 방향 run만)다.
+            if (out.voxelSettings.directional) {
+                const render::RenderHandle directionalHandles[2] = {info.directionalOdd,
+                                                                    info.directionalEven};
+                Array<uint8>* const directionalBytes[2] = {&voxel.directionalOdd,
+                                                           &voxel.directionalEven};
+                bool directionalRead = true;
+                for (uint32 parity = 0; directionalRead && parity < 2; ++parity) {
+                    const graphics::TextureDesc desc =
+                        render::VoxelDirectionalDesc(out.voxelSettings, parity == 0);
+                    auto texture = handles.Texture(directionalHandles[parity]);
+                    directionalRead =
+                        !directionalHandles[parity].IsNull() && texture &&
+                        directionalBytes[parity]->TryResize(static_cast<usize>(desc.width) *
+                                                            desc.height * desc.depth * 8) &&
+                        device.ReadTexture(texture.Value(), 0, 0, directionalBytes[parity]->View())
+                            .IsOk();
+                }
+
+                Check(directionalRead, "scene V directional textures read back");
+            }
             voxel.lights.Clear();
             if (const render::RenderScene* lit = renderer.FindScene(sceneId)) {
                 const render::RenderLightTable& table = lit->Lights();
@@ -13328,7 +13807,21 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
                          Span<const SceneInstance>(ContactShadowTranslucentInstances,
                                                    ContactShadowTranslucentBackgroundCount),
                          false, false, removals, *reflections);
-    CheckVoxelSpecularScene(name, *reflections, *run, &Check);
+    CheckVoxelSpecularScene(name, *reflections, run.Get(), &Check);
+    // 6방향 run(36.6d절 BW5d — 모드 2, directional 켬): 방향 atlas가 CPU 축소와, 화면
+    // AO·irradiance· 반사가 방향 규칙 CPU 추적과 맞는다(전파는 무방향).
+    UniquePtr<ShadingModelSceneReadback> directionalRun = NewSceneReadback(allocator);
+    directionalRun->kind = ShadingModelSceneKind::VoxelConeTracing;
+    directionalRun->voxelSettings = reflections->voxelSettings;
+    directionalRun->voxelSettings.directional = true;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount),
+                         false, false, removals, *directionalRun);
+    CheckVoxelDirectionalAtlas(name, *directionalRun, &Check);
+    CheckVoxelConeTracingScene(name, *directionalRun, &Check);
+    CheckVoxelSpecularScene(name, *directionalRun, nullptr, &Check);
     // 반투명 GI 볼륨(36.4e절 VC7a): 장면 T 반투명 판(카메라를 보는 Additive 세로 판)을 더한 모드 1
     // run을 볼륨 켬·끔으로 그린다.
     if (content.materials[static_cast<uint32>(TestMaterial::TranslucentContactOff)] == nullptr) {
@@ -14086,6 +14579,37 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckShadowCacheScene(cachedRun, uncachedRun, &Check);
+            }
+
+            // 장면 SK(실시간 sky light capture 시간 분할 — 43.5e절 BW4): 한 바퀴 뒤 시간 분할
+            // cube가 한 프레임 capture와 같다.
+            if (testContent) {
+                SkyTimeSliceSceneReadback slicedRun(allocator);
+                SkyTimeSliceSceneReadback wholeRun(allocator);
+                SkyTimeSliceSceneReadback* const skyRuns[] = {&slicedRun, &wholeRun};
+                for (SkyTimeSliceSceneReadback* skyRun : skyRuns) {
+                    RunSkyTimeSliceScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content,
+                                         skyRun == &slicedRun, removals, *skyRun);
+                }
+
+                CheckSkyTimeSliceScene(slicedRun, wholeRun, &Check);
+            }
+
+            // 장면 VR(voxel 시간 분할 재조명 — 36.6b절 BW5b): 예산만큼 나눠 다시 주입하고, 대기가
+            // 빈 프레임의 radiance가 CPU 주입 참조와 맞는다.
+            if (meshes && testContent) {
+                // 정적 run과 동적 run(옮기는 상자가 Movable — 36.6c절 BW5c)이다.
+                const bool movableRuns[] = {false, true};
+                for (const bool movableBox : movableRuns) {
+                    VoxelRelightSceneReadback relightRun(allocator);
+                    RunVoxelRelightScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, cube, plane,
+                                         movableBox, removals, relightRun);
+                    CheckVoxelRelightScene(name, relightRun, &Check);
+                }
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).

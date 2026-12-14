@@ -1,6 +1,7 @@
 #include <Core/Move.h>
 #include <SparksVm/Opcode.h>
 #include <SparksVm/VmSession.h>
+#include "VmReloadConvert.h"
 
 // hot reload의 구현이다(Docs/Design/SparksReload.ko.md — LC7a·LC7b): 새 revision 계획·적용(필드
 // migration·구독 연결 재구성 — R2), 이전 revision 코드(Keep 실행)의 필드 위치 번역, revision 참조
@@ -14,6 +15,19 @@ namespace {
 constexpr uint8 VmFieldRemoved = 0; // 어느 새 필드의 원천도 아니다
 constexpr uint8 VmFieldMoved = 1;   // 타입·형태·배치가 같은 새 필드로 옮긴다
 constexpr uint8 VmFieldLost = 2;    // 새 필드의 원천이지만 형식이 바뀌었다(새 기본값)
+// 새 필드의 원천이고 표기·배치는 같지만 Sparks enum·struct 배치가 바뀌었다(값 변환 — ScriptRuntime
+// 28장 32.18절 EI6b4c). 옛 코드의 필드 번역은 닿지 않는다(fieldMap 없음 — 손실처럼 필드 깨짐).
+constexpr uint8 VmFieldConverted = 3;
+
+// 변환되는 필드 하나의 slot 상한이다(`E?` Scalar 2 — 그 밖은 1).
+constexpr uint32 MaxConvertedSlots = 2;
+
+constexpr uint32 VmReloadScalarBank = static_cast<uint32>(BytecodeBank::Scalar);
+constexpr uint32 VmReloadBufBank = static_cast<uint32>(BytecodeBank::Buf);
+
+uint64 VmReloadBits(const VmBuffer* buffer) noexcept {
+    return static_cast<uint64>(reinterpret_cast<usize>(buffer));
+}
 
 // 문자열 번호의 글자다(NoIndex면 빈 글자).
 StringView VmText(const BytecodeModule& module, uint32 index) noexcept {
@@ -95,9 +109,15 @@ void VmSetBit(Array<uint64>& bits, usize index) noexcept {
 
 } // namespace
 
-bool VmSession::HasInstancesOf(const VmLinkedModule& module, uint32 classIndex) const noexcept {
+bool VmSession::HasInstancesOf(const VmLinkedModule& module, uint32 classIndex,
+                               Span<const uint32> leaving) const noexcept {
     for (uint32 instance = 0; instance < instances_.Size(); ++instance) {
-        if (!instances_[instance].attached) {
+        bool left = false;
+        for (const uint32 gone : leaving) {
+            left = left || gone == instance;
+        }
+
+        if (!instances_[instance].attached || left) {
             continue;
         }
 
@@ -125,14 +145,24 @@ Result<void> VmSession::PlanReload(const VmLinkedModule& old, const VmLinkedModu
 
 Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
                                    VmReloadExecutions executions, VmReloadPlan& plan,
-                                   StringBuilderBase& reason) noexcept {
+                                   StringBuilderBase& reason,
+                                   Span<const VmLinkedModule* const> removing,
+                                   Span<const uint32> leaving) noexcept {
     plan.entries_.Clear();
+    plan.leaving_.Clear();
     if (closed_ || execution_.running_) {
         return VmReject(reason, "the session is closed or running");
     }
 
     if (modules.IsEmpty()) {
         return VmReject(reason, "the reload set is empty");
+    }
+
+    // 떠날 instance(R3 재생성 — ScriptRuntime 28장 32.40절 c4-D3)는 붙어 있어야 한다.
+    for (const uint32 instance : leaving) {
+        if (instance >= instances_.Size() || !instances_[instance].attached) {
+            return VmReject(reason, "a leaving instance is not attached");
+        }
     }
 
     // 아직 참조되는 이전 revision 객체로 되돌리면 이전 revision 기록이 순환한다(LC7a 리뷰 3).
@@ -219,9 +249,14 @@ Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
     }
 
     // 묶음 밖 session 모듈이 묶음의 옛 revision을 import하면 그 모듈도 묶음에 넣어야 한다(옛
-    // revision을 계속 부르게 된다).
+    // revision을 계속 부르게 된다). 같은 요청에서 빠지는 모듈은 둔다(모듈 목록 변경 — LC7d).
     for (const VmLinkedModule* existing : modules_) {
-        if (oldOf(existing)) {
+        bool leaving = false;
+        for (const VmLinkedModule* gone : removing) {
+            leaving = leaving || gone == existing;
+        }
+
+        if (oldOf(existing) || leaving) {
             continue;
         }
 
@@ -235,7 +270,7 @@ Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
         }
     }
 
-    if (!plan.entries_.TryReserve(modules.Size())) {
+    if (!plan.entries_.TryReserve(modules.Size()) || !plan.leaving_.TryReserve(leaving.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -243,7 +278,7 @@ Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
         VmReloadPlan::Entry entry(*plan.allocator_);
         entry.old = pair.old;
         entry.fresh = pair.fresh;
-        if (auto planned = PlanModule(entry, reason); !planned) {
+        if (auto planned = PlanModule(entry, reason, leaving); !planned) {
             plan.entries_.Clear();
             return planned;
         }
@@ -251,12 +286,18 @@ Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
         static_cast<void>(plan.entries_.TryPushBack(Move(entry))); // 예약함
     }
 
+    for (const uint32 instance : leaving) {
+        static_cast<void>(plan.leaving_.TryPushBack(
+            VmReloadPlan::Leaving{instance, instances_[instance].serial})); // 예약함
+    }
+
     plan.executions_ = executions;
     plan.serial_ = nextSerial_;
     return Result<void>::Success();
 }
 
-Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase& reason) noexcept {
+Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase& reason,
+                                   Span<const uint32> leaving) noexcept {
     const BytecodeModule& before = entry.old->Module();
     const BytecodeModule& after = entry.fresh->Module();
     if (!entry.classMap.TryResize(before.classes.Size()) ||
@@ -294,7 +335,7 @@ Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase
         const BytecodeClass& oldEntry = before.classes[oldClass];
         const StringView name = before.String(oldEntry.name);
         const uint32 newClass = VmFindClass(after, name);
-        const bool used = HasInstancesOf(*entry.old, oldClass);
+        const bool used = HasInstancesOf(*entry.old, oldClass, leaving);
         if (newClass == NoBytecodeIndex) {
             if (used) {
                 return VmReject(reason,
@@ -367,10 +408,18 @@ Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase
 
             const BytecodeTypeField& was = before.classFields[source];
             const BytecodeTypeField& now = after.classFields[field];
-            const bool same = VmText(after, now.type) == VmText(before, was.type) &&
-                              VmText(after, now.shape) == VmText(before, was.shape) &&
-                              now.bank == was.bank && now.slots == was.slots;
-            entry.fate[source] = same ? VmFieldMoved : VmFieldLost;
+            const bool layout = VmText(after, now.type) == VmText(before, was.type) &&
+                                now.bank == was.bank && now.slots == was.slots;
+            const bool same = layout && VmText(after, now.shape) == VmText(before, was.shape);
+            // 형태만 다르면(Sparks enum·struct 배치) 값을 변환한다(EI6b4c — 표기 재귀, 32.20절
+            // c2-D1).
+            bool convert = false;
+            if (layout && !same) {
+                const VmReloadConverter probe(execution_, before, *entry.fresh, *allocator_);
+                convert = probe.Convertible(VmText(after, now.type));
+            }
+
+            entry.fate[source] = same ? VmFieldMoved : convert ? VmFieldConverted : VmFieldLost;
             entry.fieldMap[source] = same ? field : NoBytecodeIndex;
         }
 
@@ -744,7 +793,7 @@ VmEventKey VmSession::HandlerKey(const VmLinkedModule& module, uint32 handler) c
     return entry.eventRef == NoBytecodeIndex ? VmEventKey() : module.keys_[entry.eventRef];
 }
 
-Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
+Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate gate) noexcept {
     using Outcome = Result<VmReloadReport>;
     // G5 주입(시험 전용)은 이 적용 하나에만 걸린다.
     const bool injectRollback = injectRollback_;
@@ -797,6 +846,15 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     // 변경을 허용한 클래스에 새 instance가 있을 수 있다, LC7a 리뷰 2). 아무것도 바꾸지 않는다.
     if (plan.serial_ != nextSerial_) {
         return Outcome::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 떠날 instance(R3 재생성 — c4-D3)가 아직 붙어 있으면 계획이 그 판정을 건너뛰었으므로 적용할 수
+    // 없다(host 계약 위반 — 아무것도 바꾸지 않는다).
+    for (const VmReloadPlan::Leaving& left : plan.leaving_) {
+        const Instance& entry = instances_[left.instance];
+        if (entry.attached && entry.serial == left.serial) {
+            return Outcome::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     PruneRetired();
@@ -1235,6 +1293,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     uint32 moved = 0;
     uint32 defaulted = 0;
     uint32 lost = 0;
+    uint32 converted = 0;
     uint32 removed = 0;
     for (uint32 instance = 0; instance < instances_.Size(); ++instance) {
         const Instance& entry = instances_[instance];
@@ -1416,8 +1475,60 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
                     }
 
                     ++defaulted;
+                } else if (source != NoBytecodeIndex && pair.fate[source] == VmFieldConverted) {
+                    // 변환(32.18절 c-D3): 쓴 필드만 옛 값을 새 배치로 옮긴다(쓰지 않았으면 새
+                    // 기본값). 변환 버퍼는 새 저장소가 쥔다 — 실패면 준비 전체를 버린다.
+                    const BytecodeTypeField& previous = before.classFields[source];
+                    const usize from = usize(oldStart[at][previous.bank]) + previous.offset;
+                    if (VmBitOf(entry.written, oldBase[previous.bank] + from)) {
+                        // 변환되는 필드는 Scalar(enum — `E?`까지 2) 또는 Buf 1이다(c2-D1).
+                        const Defaults& fallback = *chainDefaults[at];
+                        uint64 oldValue[MaxConvertedSlots] = {};
+                        uint64 baseValue[MaxConvertedSlots] = {};
+                        uint64 newValue[MaxConvertedSlots] = {};
+                        const bool scalar = declared.bank == VmReloadScalarBank;
+                        if ((!scalar && declared.bank != VmReloadBufBank) ||
+                            declared.slots > MaxConvertedSlots) {
+                            discard();
+                            return Outcome::Failure(ErrorCode::InvalidArgument);
+                        }
+
+                        for (uint32 index = 0; index < declared.slots; ++index) {
+                            oldValue[index] = scalar ? entry.scalars[from + index]
+                                                     : VmReloadBits(entry.buffers[from + index]);
+                            baseValue[index] =
+                                scalar ? fallback.scalars[declared.offset + index]
+                                       : VmReloadBits(fallback.buffers[declared.offset + index]);
+                        }
+
+                        VmReloadConverter converter(execution_, before, *pair.fresh, *allocator_);
+                        if (!converter.Value(VmText(after, declared.type), declared.bank,
+                                             declared.slots, oldValue, baseValue, newValue)) {
+                            discard();
+                            return Outcome::Failure(converter.Error());
+                        }
+
+                        for (uint32 index = 0; index < declared.slots; ++index) {
+                            if (scalar) {
+                                target.scalars[to + index] = newValue[index];
+                            } else {
+                                target.buffers[to + index] = reinterpret_cast<VmBuffer*>(
+                                    static_cast<usize>(newValue[index]));
+                            }
+                        }
+
+                        for (uint32 index = 0; index < declared.slots; ++index) {
+                            VmSetBit(target.written, newBase[declared.bank] + to + index);
+                        }
+
+                        converted += converter.Lossy() ? 0 : 1;
+                        lost += converter.Lossy() ? 1 : 0;
+                        continue;
+                    }
+
+                    ++defaulted;
                 } else if (source != NoBytecodeIndex) {
-                    ++lost; // 형식이 바뀌었다(무손실 변환은 EI — 새 기본값)
+                    ++lost; // 형식이 바뀌었다(변환 범위 밖 — 새 기본값)
                 } else {
                     ++defaulted; // 새 필드
                 }
@@ -1519,6 +1630,13 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
         connected = Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 진행 문(32.22절 b5-D2): 다른 session의 적용이 실패하면 같은 되돌리기 경로다.
+    if (connected && gate.proceed != nullptr) {
+        if (const ErrorCode proceeded = gate.proceed(gate.context); proceeded != ErrorCode::None) {
+            connected = Result<void>::Failure(proceeded);
+        }
+    }
+
     if (!connected) {
         // 되돌리기: 연결 표(capacity는 사본 이상)·거부 수·session 모듈·저장소를 원래대로. host
         // 통지는 미룬 제거를 버리고 이번 더하기만 해제한다(host 수가 reload 전과 같다 — d1-D3).
@@ -1564,6 +1682,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     report.moved = moved;
     report.defaulted = defaulted;
     report.lost = lost;
+    report.converted = converted;
     report.removed = removed;
     // 옮기지 않은 유지 자원 필드(손실·삭제)를 선언 역순(파생 → 기반, 뒤 필드부터)으로 멈추고 옛
     // 저장소의 Buf를 놓는다(옮긴 값은 새 저장소가 자기 참조를 쥐었다).

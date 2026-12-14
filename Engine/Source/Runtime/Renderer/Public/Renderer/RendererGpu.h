@@ -588,6 +588,12 @@ public:
         // 마지막 프레임에 직접광을 다시 주입한 단계 비트다(43.5a절 BW1 — 0이면 직전 radiance를
         // 그대로 썼다).
         uint32 injectedLevels = 0;
+        // 시간 분할 재조명(36.6b절 BW5b)의 대기 brick 수와 마지막 프레임에 주입한 brick 수다.
+        uint32 relightPending = 0;
+        uint32 injectedBricks = 0;
+        // 6방향 텍스처(36.6d절 BW5d — 홀수·짝수 단계, 끄면 null)다.
+        RenderHandle directionalOdd;
+        RenderHandle directionalEven;
         const VoxelClipmap* clipmap = nullptr;
         Span<const VoxelPageUpdate> updates;
         uint64 sectionCount = 0;
@@ -804,6 +810,11 @@ private:
         RenderHandle skyCube;
         RenderHandle skyIrradiance;
         uint32 skyCubeSize = 0;
+        // 실시간 capture 시간 분할(43.5e절 BW4)의 상태와 이어 쓰는 cube다: capture cube(mip 사슬)와
+        // work convolved cube(skyCube가 ready cube — 한 바퀴가 끝나면 바꾼다).
+        SkyLightTimeSliceState skyTimeSlice;
+        RenderHandle skyCaptureCube;
+        RenderHandle skyWorkCube;
         // 반사 capture cube array(30.3절 RS7b2 — 장면 수명, 키울 때 새 배열에 옛 층 복사)다.
         RenderHandle reflectionArray;
         uint32 reflectionArrayCubes = 0;
@@ -924,6 +935,11 @@ private:
     Result<void> AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,
                                    const RenderScene& scene, VoxelConeTracingViewState& state,
                                    Array<RenderHandle>& retired) noexcept;
+    // 6방향 축소(36.6d절 BW5d)를 넣거나 이어 쓴다(RendererVoxelConeTracing.cpp). 설정이 꺼졌거나
+    // radiance가 없으면 홀짝 텍스처를 놓는다.
+    Result<void> AddVoxelDirectional(RenderGraph& graph, PipelineCache& cache,
+                                     VoxelConeTracingViewState& state,
+                                     Array<RenderHandle>& retired) noexcept;
     // 장면의 VoxelConeTracing view 상태 handle을 retired로 넘기고 버린다.
     void ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
     Result<void> PrepareRectLightAtlas(graphics::Device& device, const RenderHandleTable& handles,
@@ -986,6 +1002,16 @@ private:
                                  SceneBuffers& buffers, Array<RenderHandle>& retired,
                                  SkyAtmosphereSceneLuts& luts, bool& lutsReady,
                                  SkyLightGraphResources& out) noexcept;
+    // 시간 분할 실시간 capture의 이번 프레임 일(Full 말고)을 넣고 셰이딩이 읽을 ready cube·
+    // irradiance를 준다(43.5e절 BW4 — RendererSkyLightTimeSlice.cpp). 한 바퀴가 끝났으면 먼저
+    // ready·work cube를 바꾼다.
+    Result<void> AddSkyLightTimeSlicePasses(RenderGraph& graph, PipelineCache& cache,
+                                            SceneBuffers& buffers,
+                                            const SkyLightTimeSliceWork& work,
+                                            const SkyLightCaptureInputs& inputs,
+                                            const SharedConstantBindings& bindings, uint32 size,
+                                            Array<RenderHandle>& retired, GraphTexture& cube,
+                                            GraphTexture& irradiance) noexcept;
     // 장면 capture sky의 face view 장면 색을 sky capture cube로 옮기고, 마지막 face 뒤 필터·SH
     // 결과를 export해 sky의 셰이딩 자원으로 바꾼다(30.3절 RS7b5c2 — 뒤에 기록하는 view가 읽는다).
     Result<void> AddSkyLightCaptureFace(RenderGraph& graph, PipelineCache& cache,
@@ -1389,6 +1415,11 @@ private:
     // 직접광 주입 CS(36.4b절 VC4b)와 묶기 실패 수다.
     VoxelInjectShaders voxelInject_;
     bool voxelInjectOpen_ = false;
+    // 6방향 축소 CS(36.6d절 BW5d)와 묶기 실패 수, 옛 쿠킹 알림 표지다.
+    VoxelReduceShaders voxelReduce_;
+    bool voxelReduceOpen_ = false;
+    bool voxelReduceMissingReported_ = false;
+    uint32 voxelReduceBindFailures_ = 0;
     bool voxelBounceMissingReported_ = false;
     bool voxelForwardSpecularReported_ = false;
     uint32 voxelInjectBindFailures_ = 0;

@@ -56,11 +56,14 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context) no
     }
 
     panel.Value()->SetMainFrameCommands(context.mainFrameCommands);
-    // 배치 묶음(Place Actor)이 찾는 레벨 편집 메뉴 문맥이다(36장 36.3절 17).
+    // 배치 묶음(Place Actor)·Asset Options가 찾는 레벨 편집 메뉴 문맥이다(36장 36.3절 17·20).
     panel.Value()->SetMenuContext({.levels = context.levels,
                                    .types = context.types,
                                    .settings = context.settings,
-                                   .tryout = context.tryout});
+                                   .tryout = context.tryout,
+                                   .assets = context.assets,
+                                   .browsing = context.assetBrowsing,
+                                   .kinds = context.kinds});
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogLevelEditor, "The Outliner panel could not be built ({Error})",
                    ErrorCodeName(ready.Error()));

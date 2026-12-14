@@ -138,13 +138,7 @@ Result<SharedPtr<TextLabel>> FlameChart::MakeValueLabel(StringView text) noexcep
 }
 
 Result<void> FlameChart::ShapeValueLabel(TextLabel& label, StringView text) noexcept {
-    if (label.GetText() == text && !text.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    Text value = Text::FromValue(text);
-
-    return shaper_->Shape(label, value, fontSize_);
+    return label.ShapeValue(*shaper_, text, fontSize_);
 }
 
 Result<SharedPtr<TextLabel>> FlameChart::MakeNameLabel(const Text& text) noexcept {
@@ -187,6 +181,9 @@ void FlameChart::ApplyTextContext(const UiHostServices& host) noexcept {
                    ErrorCodeName(refreshed.Error()));
     }
 
+    // 값 레이블(눈금자·상자 글자)은 묶지 않았다 — 글꼴 언어가 바뀌었을 수 있으므로 다음 배치에서
+    // 화면을 다시 짓는다. ShapeValue가 같은 글자·셰이퍼 세대면 건너뛴다(9.3절 LZ3f4).
+    viewDirty_ = true;
     InvalidateArrangement();
     InvalidatePaint();
 }
@@ -487,7 +484,12 @@ float FlameChart::DrawnTextX(usize index) const noexcept {
 }
 
 usize FlameChart::DrawnTextClusterCount(usize index) const noexcept {
-    return index < texts_.Size() ? textPool_[texts_[index].pool]->ShapedClusters().Size() : 0;
+    const TextLabel* label = DrawnText(index);
+    return label ? label->ShapedClusters().Size() : 0;
+}
+
+const TextLabel* FlameChart::DrawnText(usize index) const noexcept {
+    return index < texts_.Size() ? textPool_[texts_[index].pool].Get() : nullptr;
 }
 
 Box2<float> FlameChart::PlotBounds() const noexcept {

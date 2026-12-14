@@ -51,6 +51,14 @@ inline constexpr StringView AssetTrashLockName = "Session.lock";
 // 겹침 — guid를 새로 뽑아 다시 한다).
 inline constexpr uint32 MaxTrashRunAttempts = 4;
 
+// AdvancedCopy 항목 하나다(Docs/Design/AssetSystem 7.1절 26 A2k). source는 원본 논리 경로(열린
+// 패키지·저장하지 않은 새 패키지·색인 항목 — 별칭은 따르지 않는다), target은 사본의 정확한 새
+// 논리 경로(`/Game` 아래, 비어 있어야 한다)다. 문자열은 부르는 동안만 읽는다.
+struct AssetCopyRequest {
+    StringView source{};
+    StringView target{};
+};
+
 struct EditorAssetSessionConfig {
     // 프로젝트 폴더(`*.rocksproject`가 있는 곳)다. 비면 엔진 전용 배치(`/Engine`만).
     StringView projectRoot{};
@@ -189,6 +197,46 @@ public:
     // 다시 한다. 원본이 호출 전에 열려 있지 않았으면 끝난 뒤 닫는다. 오류: 경로 규칙 InvalidPath,
     // MaxDuplicateNameAttempts를 넘음 AlreadyExists, BeginWrite·서비스의 오류.
     Result<void> Duplicate(StringView source, AssetOperationReport& report) noexcept;
+    // Copy: source를 targetDirectory(논리 디렉터리 — 마운트 뿌리 `/Game` 포함) 안으로 복제한다
+    // (Docs/Design/RocksStrata 36장 36.3절 21 — 끌어 놓기 Copy Here, UE
+    // AssetViewUtils::CopyAssets). 이름은 원래 이름부터 Duplicate와 같은 규칙의 첫 빈 이름이고,
+    // 사본은 새 id다(원본의 메모리 상태 — 열려 있으면 편집 포함). 기록 종류는 Duplicate다(undo는
+    // 사본을 휴지통으로). 다른 마운트로도 복사한다(`/Engine` → `/Game`). Duplicate(source)는
+    // Copy(source, source 디렉터리)와 같다.
+    //
+    // 사용 예:
+    //   AssetOperationReport report(allocator);
+    //   if (session.Copy("/Engine/Rocks/Granite", "/Game/Props", report)) { /* report.path */ }
+    //
+    // 오류는 Duplicate와 같다(targetDirectory가 경로 규칙을 어기면 InvalidPath / InvalidArgument).
+    Result<void> Copy(StringView source, StringView targetDirectory,
+                      AssetOperationReport& report) noexcept;
+    // AdvancedCopy: items의 원본을 각 대상 경로로 복사하고, 사본 안에서 함께 복사한 원본을 가리키는
+    // 참조(import·Soft 값)를 그 사본으로 고친다(Docs/Design/AssetSystem 7.1절 26 A2k — Asset
+    // Browser Advanced Copy Here, UE UAssetToolsImpl::AdvancedCopyPackages). 사본은 원본의 메모리
+    // 상태다(Copy와 같다 — 이 호출이 연 원본은 끝에서 닫는다).
+    //
+    // 쓰기 전에 모두 본다: 열림·항목 있음, 원본·대상 경로 규칙(InvalidPath 진단), 대상이 `/Game`
+    // 아래, 대상끼리 비교 키 겹침, 같은 원본 둘 — 모두 InvalidArgument. 원본을 찾지 못함
+    // NotFound, 대상 점유(IsPathAvailable과 같은 판정) AlreadyExists다(report.path = 그 경로).
+    // 그다음 항목마다 새 id를 미리 정하고(원본 id → 새 id 바꾸기 표) 한 쓰기 구간에서 차례로
+    // 복제해 단계마다 Duplicate 단계를 기록 하나에 남긴다(undo는 사본 모두를 휴지통으로, redo는
+    // 같은 id로 — 사본끼리의 참조가 다시 맞는다). 실패하면 이번에 만든 사본을 모두 되돌리고(이번
+    // 사본들이 서로의 peers다) 기록 없이 그 오류다(report.path = 실패한 원본, report.diagnostic,
+    // report.copied 빔). 사본의 단계를 기록하지 못하면 그 사본을 바로 지우고 실패(OutOfMemory)로
+    // 되돌린다. 레벨·prefab(값 그래프 본문) 사본이 함께 복사한 다른 에셋을 참조하면 Unsupported다
+    // (본문 안 참조는 아직 고치지 못한다 — PA1f3, diagnostic.related = 그 사본 id). 되돌리기가
+    // 실패하면 Error 로그(원인 진단·경로)를 남기고 되돌리지 못한 사본을 report.copied에,
+    // report.recorded를 참으로 둔다(그 단계는 기록 하나로 남아 undo로 지운다). 성공하면
+    // report.copied가 사본(항목 차례)이다.
+    //
+    // 사용 예:
+    //   const AssetCopyRequest items[] = {{"/Game/Props/Rock", "/Game/Kit/Rock"},
+    //                                     {"/Game/Mats/M", "/Game/Kit/Mats/M"}};
+    //   AssetOperationReport report(allocator);
+    //   if (session.AdvancedCopy(items, report)) { /* report.copied */ }
+    Result<void> AdvancedCopy(Span<const AssetCopyRequest> items,
+                              AssetOperationReport& report) noexcept;
     // path부터 복제 이름 규칙(DuplicateNameSequence) 후보 중 비었고(색인·별칭·집합·디스크 — 복제와
     // 같은 판정) reserved 비교 키(LogicalPath::Key — 부르는 쪽이 곧 쓸 경로)와 다른 첫 경로를 out에
     // 쓴다(정규화한 텍스트 — path 자체가 비었으면 path, 단 이름이 숫자만이면 첫 후보부터
@@ -235,7 +283,7 @@ public:
     Result<void> AddFolder(StringView path) noexcept;
 
     // RemoveFolder: 빈 폴더 path("/Game/Props/Old") 하나를 디스크와 색인 폴더 목록에서 지우고
-    // RemoveFolder 단계 하나를 남긴다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 11
+    // RemoveFolder 단계 하나를 남긴다(Docs/Design/RocksStrata 36.3절 11
     // — UE DeleteEmptyFolderFromDisk·RemovePath, AssetIndex::RemoveFolder). 묶음 안이면 묶음 기록에
     // 붙는다. 되돌리기는 폴더를 다시 만들고(그 자리가 이미 디렉터리면 성공), 다시 하기는 같은
     // 지우기다(기록이 이미 없으면 성공). 하위 폴더는 부르는 쪽이 깊은 것부터 하나씩 지운다. 마운트
@@ -301,12 +349,15 @@ public:
     // 열리지 않음 InvalidArgument.
     Result<AssetOperationGroup> BeginGroup() noexcept;
 
-    // 열린 묶음 대기 기록의 마지막 단계를 되돌리고(Undo의 단계 하나와 같다 — Normal, peers 없음)
-    // 기록에서 뺀다. Asset Browser Replace가 새 임포트에 실패하면 지운 옛 에셋을 휴지통에서
-    // 되살린다 (23장 STD53 — 옛 에셋만 사라지지 않게). 되돌리기가 실패하면 단계는 대기 기록에
-    // 남는다(묶음이 끝나면 기록된다). 오류: 열리지 않음 InvalidArgument, 묶음이 없음 NotReady, 대기
-    // 단계가 없음 NotFound, 단계 되돌리기의 오류(Undo와 같다 — report.staleRecord 포함).
-    Result<void> RevertGroupStep(AssetOperationReport& report) noexcept;
+    // 열린 묶음 대기 기록의 마지막 단계를 되돌리고(Undo의 단계 하나와 같다 — Normal) 기록에서
+    // 뺀다. Asset Browser Replace가 새 임포트에 실패하면 지운 옛 에셋을 휴지통에서 되살린다(23장
+    // STD53 — 옛 에셋만 사라지지 않게). peers는 같은 동작에서 함께 지우는 에셋 id다(참조자가 모두
+    // peers면 휴지통 삭제가 Force로 오른다 — Undo의 peers와 같다, AdvancedCopy 롤백). 되돌리기가
+    // 실패하면 단계는 대기 기록에 남는다(묶음이 끝나면 기록된다). 오류: 열리지 않음
+    // InvalidArgument, 묶음이 없음 NotReady, 대기 단계가 없음 NotFound, 단계 되돌리기의 오류(Undo와
+    // 같다 — report.staleRecord 포함).
+    Result<void> RevertGroupStep(AssetOperationReport& report,
+                                 Span<const AssetId> peers = {}) noexcept;
 
     // 열린 묶음 수다(0이면 단계마다 기록 하나다).
     uint32 GroupDepth() const noexcept {
@@ -371,7 +422,9 @@ private:
                           AssetOperationReport& report) noexcept;
     Result<void> DeleteCore(StringView path, AssetDeleteMode mode, AssetOperationReport& report,
                             Span<const AssetId> peers) noexcept;
-    Result<void> DuplicateCore(StringView source, AssetOperationReport& report) noexcept;
+    // targetDirectory가 비면 source의 디렉터리다(Duplicate).
+    Result<void> CopyCore(StringView source, StringView targetDirectory,
+                          AssetOperationReport& report) noexcept;
     // 폴더 지우기 단계의 본체(열린 패키지 검사 + 색인 RemoveFolder)와 그 되돌리기(색인 AddFolder —
     // 그 자리가 이미 디렉터리면 성공, 파일이면 Warning과 AlreadyExists)다. 둘 다 스스로 쓰기 구간을
     // 연다(묶음 되돌리기도 부른다). replay(다시 하기)면 기록 없음 NotFound를 성공으로 본다(Info —

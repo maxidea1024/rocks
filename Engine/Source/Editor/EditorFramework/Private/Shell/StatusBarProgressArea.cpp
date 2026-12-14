@@ -80,7 +80,7 @@ Result<void> StatusBarProgressArea::Build(const StatusBarProgressMetrics& metric
     }
 
     // 글은 남은 폭을 나눠 쓰고 넘치면 잘린다. 막대는 줄 가운데다.
-    auto marker = shaper_->ShapeEllipsis(allocator_, ui::FontStyle{}.size);
+    auto marker = ui::MakeEllipsisMarker(allocator_, shaper_, ui::FontStyle{}.size);
     if (!marker) {
         return Result<void>::Failure(marker.Error());
     }

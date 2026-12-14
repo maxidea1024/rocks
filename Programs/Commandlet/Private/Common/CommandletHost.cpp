@@ -13,6 +13,7 @@
 #include <Config/ConfigDump.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <HostConfig/HostSettings.h>
+#include <LocalizationTools/TextSyncCommandlet.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <NodeGraphTools/GraphCommandlets.h>
 #include <Platform/File.h>
@@ -61,8 +62,8 @@ Result<void> RegisterHostImporters(void* state, AssetImporterTable& table,
         return product;
     }
 
-    AssetImporter* meshes[] = {
-        &importers.gltf, &importers.usd, &importers.gltfSkin, &importers.usdSkin};
+    AssetImporter* meshes[] = {&importers.gltf, &importers.usd, &importers.gltfSkin,
+                               &importers.usdSkin};
     for (AssetImporter* mesh : meshes) {
         auto token = table.Register(*mesh);
         if (!token) {
@@ -498,6 +499,13 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     if (!registered) {
         return 1;
     }
+    registered = registry.Register({"text-sync",
+                                    "Synchronize the translation files with the Loc calls in code.",
+                                    &RunTextSyncCommand, nullptr});
+    if (!registered) {
+        return 1;
+    }
+
     // 노드 그래프 명령이다. 등록된 도메인은 아직 없다(도메인 모듈이 생기면 setup hook을 준다).
     registered = nodegraph::RegisterGraphCommandlets(registry, graphContext);
     if (!registered) {

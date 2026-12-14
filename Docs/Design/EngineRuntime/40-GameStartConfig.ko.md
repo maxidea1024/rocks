@@ -92,6 +92,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 - 채우는 것: 맵·Director·클래스 이름·`moduleSubsystems = true`·액션 이름 폴더.
 - 결과 `GameStartConfig`가 문자열을 소유하고, 그 안의 `GameInstanceConfig`가 그것을 가리킨다(복사 금지).
 - populate는 채우지 않는다. 호출자 몫이다(Tryout은 복제 본문 편입).
+- 실패는 모두 함수 안에서 Error 로그 한 줄로 남긴다. 설정 struct 없음은 struct·모듈 이름을, 그 밖(할당 실패 등)은 단계 이름과 오류 이름을 적는다. 호출자는 따로 기록하지 않는다(Strata 요청, 2026-12-15).
 - Gameplay는 `MapsSettings` 때문에 LevelAssets에 비공개로 의존한다. 의존 방향은 LevelAssets → EngineAssets → Engine → World이고 Gameplay → World·Engine이라 순환이 없다.
 
 ### 40.3 구조
@@ -140,7 +141,8 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
   - `Add(StringView owner, Span<const SubsystemType<Base>> types) → Result<SubsystemCatalogToken>`. 설명은 정적 수명이라 Span을 빌린다. owner는 진단용 모듈 이름이고 복사한다.
   - `Remove(SubsystemCatalogToken)`. 모르는 token은 Warning이다(Fatal 아님).
   - `Collect(Array<SubsystemType<Base>>& out) const`. Add 순서로 내놓는다(모듈 시작 순서 = 의존 순서).
-  - `Owners`(진단).
+  - `OwnerOf(SubsystemKey) → StringView`(진단 — 없으면 빈 값), `OfferCount()`, `Kind()`(catalog 이름 "World"·"GameInstance"·"LocalPlayer").
+- `template <class Catalog> class SubsystemCatalogOffer`: 모듈 수명 객체가 쥐는 도우미다. `Offer(Catalog* catalog, StringView owner, Span<const Catalog::Type> types)`는 catalog가 null이면 Error·`NotFound`, 아니면 `Add`하고 token을 쥔다. `Withdraw()`(소멸자도 부른다)가 `Remove`한다. 모듈은 `Startup`에서 `context.Services().Find<Catalog>()`를 넘긴다(그래서 World 공개 헤더가 ModuleLoader에 의존하지 않는다. 올리는 모듈은 ModuleLoader를 본다 — Engine 공개 의존으로 보이지 않는 World·Physics·Navigation은 비공개 의존을 더한다). 이미 올렸는데 다시 `Offer`하면 Error·`InvalidArgument`다.
 - `Add` 오류:
   - 같은 Span 안 키 중복: `InvalidArgument`와 Error 로그.
   - 다른 등록(같은 owner 이름의 두 번째 Add 포함)이 이미 올린 키: `AlreadyExists`와 Error 로그(두 owner 이름).
@@ -151,13 +153,14 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 
 **Gameplay catalog.** `GameInstanceSubsystemCatalog`·`LocalPlayerSubsystemCatalog`(같은 템플릿)이다. Gameplay 모듈 `Startup`이 올린다.
 
-**`OnEngineStart` 수집(ERD135).** `moduleSubsystems`가 참일 때:
+**`OnEngineStart` 수집(ERD135).** 세 목록은 client 소유 `detail::GameInstanceServices`의 배열(`worldSubsystems`·`instanceSubsystems`·`localPlayerSubsystems`)이다. `OnEngineStart`가 매번 비우고 설정 목록을 넣으며, GameInstance Subsystem 초기화와 `CreateLocalPlayer`가 설정 Span 대신 이 배열을 본다. `moduleSubsystems`가 참일 때:
 
 1. catalog 셋 중 하나라도 없으면 `NotFound`와 Error 로그(빠진 catalog 이름)다. `engine.Modules()`가 없을 때도 같다.
 2. 설정 목록과 catalog 목록에 같은 키가 있으면 `InvalidArgument`와 Error 로그(이름·owner)다. 겹침을 조용히 하나로 합치지 않는다. 그대로 두어도 World 생성 때 `SubsystemCollection`의 정렬이 키 중복을 `InvalidArgument`로 막는다(`World/Subsystem.h` Sort). 여기서 먼저 막는 것은 시작 때 한 번, owner 이름을 담은 로그로 알리기 위해서다.
-3. catalog 항목의 필수 의존(`dependencies`)이 합친 목록에 없으면 `InvalidArgument`와 Error 로그(항목·의존 이름)다. 그대로 두면 모든 World 생성이 정렬의 "목록에 없는 필수 의존"(`InvalidArgument` — 선언 오류)으로 실패한다. 여기서 먼저 막는 이유는 2와 같다.
+3. catalog 항목의 필수 의존(`dependencies`)이 합친 목록에 없으면 `InvalidArgument`와 Error 로그(항목·owner — 빠진 의존은 키뿐이라 이름을 알 수 없다)다. 그대로 두면 모든 World 생성이 정렬의 "목록에 없는 필수 의존"(`InvalidArgument` — 선언 오류)으로 실패한다. 여기서 먼저 막는 이유는 2와 같다.
 4. 설정 목록끼리의 키 중복·빠진 필수 의존은 지금처럼 World 생성이 `InvalidArgument`로 실패한다(바꾸지 않는다). 의존 Subsystem이 `shouldCreate`로 만들어지지 않은 경우만 `SkippedSubsystem`(MissingDependency) 진단이다.
 5. `GameplayWorldSubsystem`은 catalog에 올리지 않는다. 지금처럼 client가 합친 목록에 없을 때 끝에 붙인다.
+6. 정한 목록은 `GameInstanceClient::WorldSubsystemTypes()`·`InstanceSubsystemTypes()`·`LocalPlayerSubsystemTypes()`로 읽는다(진단·시험 — 시작 전에는 빈다). 다음 `OnEngineStart`까지 그대로다. Engine 종료 뒤에도 비우지 않는다 — Editor·Inactive World가 Shutdown까지 World 목록 Span을 쥐기 때문이다.
 
 **엔진 모듈의 World Subsystem(ERD135).**
 
@@ -190,7 +193,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
   - `StringView engineDirectory`·`projectDirectory`
   - `Span<const StringView> pluginDirectories`
 - `class GameStartConfig`:
-  - `explicit GameStartConfig(Allocator&)`. 복사·이동 금지다.
+  - `GameStartConfig()`는 Gameplay 모듈의 기본 할당자를 쓴다(쓰는 쪽이 할당자를 넘기지 않는다). `explicit GameStartConfig(Allocator&)`는 할당 실패 주입 시험·전용 할당자 호스트용이다. 복사·이동 금지다.
   - `GameInstanceConfig& Game()`·`const GameInstanceConfig& Game() const`.
   - 맵 이름·클래스 이름·액션 폴더 문자열을 소유한다.
   - `Game()`을 받은 client(`GameInstanceClient`의 설정 사본)가 살아 있는 동안 같은 `GameStartConfig`로 `BuildGameStartConfig`를 다시 부르면 안 된다. out을 비우는 순간 client가 쥔 StringView·Span이 매달린다. 다시 만들려면 새 `GameStartConfig`를 쓴다.
@@ -204,12 +207,13 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
   3. **액션 이름 폴더.** 비어 있지 않은 폴더마다 `<폴더>/Config/InputActions`를 엔진 → 프로젝트 → 플러그인(넘긴 순서) 순으로 넣는다. InputActions 8.3절대로 모두 합치고 이름·id 충돌은 오류다(나중 폴더가 덮지 않는다).
 - 오류:
   - 설정 문맥이 있는데 `MapsSettings` 또는 `GameplayClassesSettings`가 등록되지 않음: `NotFound`와 Error 로그(빠진 struct 이름). LevelAssets·Gameplay 모듈이 HostSettings에 없는 호스트다. 설정 문맥을 넘기지 않으면 된다.
-  - 할당 실패.
+  - 할당 실패: 그 오류(`OutOfMemory` 등).
+  - 실패하면 out은 빈 상태다(반쯤 채운 칸을 남기지 않는다 — `moduleSubsystems`도 거짓).
 - 맵이 비어도 실패하지 않는다. Tryout은 맵 이름을 덮는다. 게임은 `StartGameInstance`가 지금처럼 `InvalidArgument`다.
 - 사용 예(Tryout):
 
   ```cpp
-  GameStartConfig start(allocator);
+  GameStartConfig start;
   BuildGameStartConfig({&tryoutSettings, NetMode::Standalone, engineDir, projectDir}, start);
   args.game = start.Game();  // start는 세션보다 오래 산다
   ```
@@ -237,7 +241,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 |---|---|---|
 | GM1a | `ParseClassReferenceText`(ObjectRuntime)와 ReflectionText `ParseClass` 이전, `MapsSettings` 칸, `GameplayClassesSettings`·Gameplay 모듈 `RegisterSettings`, `GameInstanceConfig` 이름 칸·`OnEngineStart` 해석(ERD131–ERD134) | `ClassRef_ParseText`, ReflectionText ClassRef 시험 회귀, `GameStart_ResolvesClassNames`, `GameStart_UnresolvedClassFailsStart`, `GameStart_HostSettingsReadsGameSections` |
 | GM1b | `SubsystemCatalog`·World·Gameplay catalog 서비스, 엔진 모듈 World Subsystem 올리기, `moduleSubsystems`와 `OnEngineStart` 수집(ERD135) | `SubsystemCatalog_AddRemoveCollect`, `SubsystemCatalog_DuplicateKeyRejected`, `GameStart_EngineModulesOfferWorldSubsystems`, `GameStart_ModuleSubsystemsCollected`, `GameStart_ModuleSubsystemsRejected`, `GameStart_ModuleSubsystemsAfterRestart` |
-| GM1c | `GameStartConfig`·`BuildGameStartConfig`(ERD136), Strata에 알림(Tryout 연결은 Strata 몫) | `GameStart_BuildFromSettings`, `GameStart_ServerUsesServerFields`, `GameStart_BuildWithoutSources`, `GameStart_BuiltConfigStartsEngine` |
+| GM1c | `GameStartConfig`·`BuildGameStartConfig`(ERD136), Strata에 알림(Tryout 연결은 Strata 몫) | `GameStart_BuildFromSettings`, `GameStart_ServerUsesServerFields`, `GameStart_BuildWithoutSources`, `GameStart_BuildAllocationFailure`, `GameStart_BuiltConfigStartsEngine` |
 
 ### 40.6 시험
 
@@ -273,18 +277,20 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 - `GameStart_EngineModulesOfferWorldSubsystems`(Gameplay — 시험 모듈 로더의 엔진 묶음): `WorldSubsystemCatalog`에 40.3절 표의 "넣음" 열한 개가 모두 있고 `Script`는 없다(이름으로 대조).
 - `GameStart_ModuleSubsystemsCollected`:
   - `moduleSubsystems`로 시작하면 게임 World에 catalog의 World Subsystem이 있고, 시험 owner가 올린 GameInstance·LocalPlayer Subsystem이 초기화된다.
-  - 두 Engine이 같은 catalog에서 각자 같은 목록을 얻는다.
+  - World 목록에 엔진 모듈 열한 개·시험 owner 항목이 있고 `GameplayWorldSubsystem`은 한 번이다.
+  - 두 Engine이 같은 catalog에서 각자 같은 목록(이름 순서까지)을 얻는다.
+  - 시작 뒤 catalog에 더한 항목은 이미 시작한 Engine 목록에 없고, 새 Engine 목록에는 있다(시작 때 한 번 모으기).
 - `GameStart_ModuleSubsystemsRejected`(각각 `OnEngineStart` 실패와 Error 로그):
   - catalog가 없는 서비스 표 → `NotFound`.
   - 설정 목록과 catalog의 키 중복 → `InvalidArgument`.
-  - catalog 항목의 필수 의존이 없음 → `InvalidArgument`.
-- `GameStart_ModuleSubsystemsAfterRestart`: 엔진 묶음을 멈췄다 다시 시작하면 catalog가 다시 채워지고 새 `OnEngineStart`가 같은 목록을 얻는다.
+  - catalog 항목의 필수 의존이 없음 → `InvalidArgument`(World·GameInstance·LocalPlayer catalog 각각).
+- `GameStart_ModuleSubsystemsAfterRestart`: 엔진 묶음을 멈췄다 다시 시작하면 catalog가 다시 채워지고 새 `OnEngineStart`가 같은 World 목록(이름 순서까지)을 얻는다. 멈춘 동안 catalog 서비스가 없다.
 
 **GM1c.**
 
 - `GameStart_BuildFromSettings`:
   - 설정으로 만든 설명의 맵·Director·클래스 이름·`moduleSubsystems`·액션 폴더(엔진 → 프로젝트 → 플러그인 순)가 기대와 같다.
-  - 두 번 부르면 앞 결과를 비우고 같은 값이다.
+  - 두 번 부르면 앞 결과를 비우고 같은 값이다. 같은 객체로 설정 없이 다시 부르면 앞 칸이 남지 않는다.
 - `GameStart_ServerUsesServerFields`:
   - `DedicatedServer`면 서버 맵·서버 Director다.
   - 서버 Director가 비면 기본 Director다.
@@ -292,4 +298,5 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 - `GameStart_BuildWithoutSources`:
   - 설정 없이 부르면 칸이 빈다.
   - 설정 문맥에 `MapsSettings` 또는 `GameplayClassesSettings`가 없으면 `NotFound`와 Error 로그다.
-- `GameStart_BuiltConfigStartsEngine`: 만든 설명(populate는 시험이 줌)으로 `GameInstanceClient`를 돌리면 GameInstance가 설정의 클래스이고, 게임 World에 catalog의 World Subsystem이 있다.
+- `GameStart_BuildAllocationFailure`: n번째 할당을 실패시키면(실패가 없을 때까지 n을 늘린다) `OutOfMemory`이고 out이 빈다.
+- `GameStart_BuiltConfigStartsEngine`: 만든 설명(populate는 시험이 줌)으로 `GameInstanceClient`를 돌리면 GameInstance·첫 LocalPlayer·맵 Director가 설정의 클래스이고, 게임 World에 catalog의 World Subsystem이 있다. 엔진 폴더 `Config/InputActions`의 원천이 액션 이름 사전에 들어간다.

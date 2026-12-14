@@ -38,6 +38,8 @@ constexpr uint32 VoxelNormalFromGBuffer = 0;
 constexpr uint32 VoxelNormalFromDepth = 1;
 // 단계 표의 단계당 float 수(float4 둘)다.
 constexpr usize VoxelLevelFloats = 8;
+// voxel AO grid.w의 6방향 표본 비트(36.6d절 BW5d — 비트 0은 법선 출처)다.
+constexpr uint32 VoxelDirectionalFlag = 2;
 // voxel AO 단계 표 뒤 시간 필터 행(clipToPrevClip float4 넷 + history 사각형 float4 — 36.4e절
 // VC7b)의 float 수다.
 constexpr usize VoxelTemporalTableFloats = 20;
@@ -862,7 +864,17 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     irradianceDesc.format = graphics::PixelFormat::RGBA16Float;
     irradianceDesc.usage = graphics::TextureUsage::Storage;
     auto irradiance = graph.CreateTexture(irradianceDesc, "VoxelIrradiance");
-    auto specular = graph.CreateTexture(irradianceDesc, "VoxelSpecular");
+    // 반사를 추적하지 않으면(모드 0·1 — 36.6a절 BW5a) 반사 대상은 1×1이다(셰이더가 쓰지 않고
+    // history 반사도 읽지 않는다 — Deferred 조명은 크기로 잘라 읽는다).
+    const bool traceRadiance = inputs.traceRadiance && !inputs.radiance.IsNull();
+    const bool traceSpecular = inputs.traceSpecular && !inputs.gbufferB.IsNull() && traceRadiance;
+    graphics::TextureDesc specularDesc = irradianceDesc;
+    if (!traceSpecular) {
+        specularDesc.width = 1;
+        specularDesc.height = 1;
+    }
+
+    auto specular = graph.CreateTexture(specularDesc, "VoxelSpecular");
     // 이번 device Z(36.4e절 VC7b — 다음 프레임 history)다.
     graphics::TextureDesc depthDesc = irradianceDesc;
     depthDesc.format = graphics::PixelFormat::R32Float;
@@ -903,7 +915,6 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     }
 
     GraphTexture radiance = inputs.radiance;
-    const bool traceRadiance = inputs.traceRadiance && !radiance.IsNull();
     if (radiance.IsNull()) {
         graphics::TextureDesc emptyDesc;
         emptyDesc.dimension = graphics::TextureDimension::Texture3D;
@@ -952,8 +963,12 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     parameters->voxelLevels.view = levelsRead.Value();
     parameters->voxelOcclusionTarget.view = write.Value();
     parameters->voxelRadianceRead.texture = radiance;
+    // 6방향 텍스처(36.6d절 BW5d — 끄면 radiance 자리)다.
+    const bool directional =
+        inputs.directional && !inputs.directionalOdd.IsNull() && !inputs.directionalEven.IsNull();
+    parameters->voxelDirectionalOdd.texture = directional ? inputs.directionalOdd : radiance;
+    parameters->voxelDirectionalEven.texture = directional ? inputs.directionalEven : radiance;
     parameters->voxelIrradianceTarget.view = irradianceWrite.Value();
-    const bool traceSpecular = inputs.traceSpecular && !inputs.gbufferB.IsNull() && traceRadiance;
     parameters->voxelGBufferB.texture = inputs.gbufferB.IsNull() ? inputs.white : inputs.gbufferB;
     parameters->voxelSpecularTarget.view = specularWrite.Value();
     parameters->voxelHistoryLighting.texture = historyLighting;
@@ -968,7 +983,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     record.pipeline = pipeline.Value();
     record.constants.grid = {inputs.settings.levels, inputs.settings.pagesPerAxis,
                              inputs.settings.brickPoolResolution,
-                             gbuffer ? VoxelNormalFromGBuffer : VoxelNormalFromDepth};
+                             (gbuffer ? VoxelNormalFromGBuffer : VoxelNormalFromDepth) |
+                                 (directional ? VoxelDirectionalFlag : 0u)};
     record.constants.trace = {inputs.settings.minVoxelSize, inputs.settings.coneMaxLength,
                               static_cast<float>(VoxelConeDistanceFalloff),
                               inputs.settings.ssaoAmount};
@@ -1005,6 +1021,11 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         .TextureView(depthWrite.Value(), graphics::ResourceAccess::UavCompute);
     if (historySpecular != historyLighting) {
         accesses.Texture(historySpecular, graphics::ResourceAccess::SrvCompute);
+    }
+
+    if (directional) {
+        accesses.Texture(inputs.directionalOdd, graphics::ResourceAccess::SrvCompute)
+            .Texture(inputs.directionalEven, graphics::ResourceAccess::SrvCompute);
     }
 
     auto added = graph.AddPass(
@@ -1094,6 +1115,11 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
             .TextureView(unusedDepthWrite.Value(), graphics::ResourceAccess::UavCompute);
         if (historySpecular != historyLighting) {
             volumeAccesses.Texture(historySpecular, graphics::ResourceAccess::SrvCompute);
+        }
+
+        if (directional) {
+            volumeAccesses.Texture(inputs.directionalOdd, graphics::ResourceAccess::SrvCompute)
+                .Texture(inputs.directionalEven, graphics::ResourceAccess::SrvCompute);
         }
 
         auto volumeAdded = graph.AddPass(VoxelTranslucencyVolumePassName, GraphPassKind::Compute,

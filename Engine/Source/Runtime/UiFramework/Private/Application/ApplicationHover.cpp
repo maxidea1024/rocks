@@ -112,16 +112,39 @@ Result<void> Application::UpdateHover(uint32 user, Element* hit,
         --enters;
     }
 
+    // 나감을 먼저, 둘 다 잎에서 루트 쪽으로 보낸다(UE SlateApplication.cpp 5752행 나감, 5910행
+    // 들어옴 FBubblePolicy — Docs/Design/UiToolkit 47.6절).
     for (usize i = 0; i < exits && version == hoverVersion_; ++i) {
         if (auto item = previous[i].Lock()) {
             item->OnMouseLeave(user);
         }
     }
-    while (enters && version == hoverVersion_) {
-        auto& item = path[--enters];
+    for (usize i = 0; i < enters && version == hoverVersion_; ++i) {
+        auto& item = path[i];
         if (root_ && item->IsInputPathActive(*root_, true)) {
             item->OnMouseEnter(user);
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Application::NarrowHoverToCaptor(uint32 user, const Element& captor,
+                                              const SharedPtr<Element>& scope) noexcept {
+    for (const auto& entry : hover_) {
+        if (entry.user != user || entry.path.IsEmpty()) {
+            continue;
+        }
+
+        // 경로는 잎이 먼저다. captor를 품는 가장 깊은 조상까지 올린다(captor가 경로에 없으면 경로
+        // 전체가 나간다 — UE도 지난 경로를 끝까지 돈다).
+        const auto leaf = entry.path[0].Lock();
+        Element* hovered = leaf.Get();
+        while (hovered && !captor.IsWithin(*hovered)) {
+            hovered = hovered->Parent();
+        }
+
+        return UpdateHover(user, hovered, scope);
     }
 
     return Result<void>::Success();

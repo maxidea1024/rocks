@@ -134,6 +134,10 @@ public:
     Geometry ClipGeometry() const noexcept override;
     Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
     void ApplyStyles(const UiHostServices& host) noexcept override;
+    // 글꼴 언어가 바뀌었으면(셰이퍼 세대) 보이는 글자(조합 중이면 미리보기, 비밀번호면 가림
+    // 글자)를 새 글리프로 다시 셰이핑하고 빈 줄 높이를 다시 잰다(Docs/Design/Localization 9.3절
+    // LZ3f4). 글자·선택·caret·편집 이력·변경 알림은 그대로다.
+    void ApplyTextContext(const UiHostServices& host) noexcept override;
 
     // TextInputContext(UTF-16 위치 — 미리보기 중이면 미리보기 글자 기준이다).
     bool IsReadOnly() const noexcept override;
@@ -167,6 +171,9 @@ private:
     Result<void> ShapePassword(StringView text, float size) noexcept;
     // 글자를 셰이핑만 한다(조합 상태를 건드리지 않는다 — 미리보기용).
     Result<void> ShapeText(StringView text, float size, bool password) noexcept;
+    // 레이블만 셰이핑한다(빈 줄·가림 글자·글자 — ShapeText와 글꼴 언어 변경의 공용). 성공하면
+    // 셰이퍼 세대를 기억한다.
+    Result<void> ShapeLabel(StringView text, float size, bool password) noexcept;
     // 조합 중이면 미리보기를 버리고 조합 전 선택으로 돌린 뒤 IME 조합을 취소한다.
     void AbandonComposition() noexcept;
     // 붙여 넣거나 IME가 넣는 글자의 줄바꿈을 맞춘다(CRLF·CR → LF, 한 줄이면 공백).
@@ -299,6 +306,9 @@ private:
     // 잰 빈 줄 높이와 그 글꼴 크기다(크기가 바뀌면 다시 잰다).
     float emptyLineHeight_ = 0;
     float emptyLineSize_ = 0;
+    // 레이블을 마지막으로 셰이핑한 셰이퍼 세대다(TextShaper::ShapingGeneration — 다르면 글꼴
+    // 언어가 바뀐 것이라 문구 적용 훅이 다시 셰이핑한다).
+    uint64 shapedGeneration_ = 0;
     // 문맥 메뉴 자리 anchor(열린 동안만 자식)와 그 local 자리, 열 때 읽은 붙여 넣기 가능 여부다.
     SharedPtr<MenuAnchor> contextAnchor_;
     bool contextMenuOpen_ = false;

@@ -7,6 +7,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Renderer/IndirectLighting.h>
+#include <Renderer/ShadowSetup.h>
 #include <Renderer/VoxelConeTracing.h>
 #include <TestSupport/Test.h>
 #include <string.h>
@@ -536,6 +537,218 @@ TEST(VoxelConeTracing_InjectionReference) {
                                        1200.0) == 1.0);
 }
 
+// 가시성 광선은 세밀한 단계 창을 벗어나면 더 넓은 단계에서 같은 점부터 이어 걷는다(36.6a절 BW5a).
+// 단계 0(voxel 10 cm, 창 x 0–320)은 비었고 단계 1(voxel 20 cm, 창 x 0–640)의 페이지 (1, 0, 0)이
+// 꽉 찼다: (100, 100, 100)에서 +X 광선은 단계 0 창 밖 x 320부터 단계 1의 벽을 만난다.
+TEST(VoxelConeTracing_VisibilityContinuesOutsideFineWindow) {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 2;
+    settings.pagesPerAxis = 2;
+    settings.minVoxelSize = 10.0f;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    REQUIRE(atlas.TryResize(128u * 128u * 128u * 4u));
+    for (usize index = 0; index < atlas.Size(); ++index) {
+        atlas[index] = 0;
+    }
+
+    for (uint32 z = 0; z < 16; ++z) {
+        for (uint32 y = 0; y < 16; ++y) {
+            for (uint32 x = 0; x < 16; ++x) {
+                SetAtlasVoxel(atlas, settings, 1, x, y, z, 255);
+            }
+        }
+    }
+
+    // 표는 단계마다 페이지 2³(단계 0 칸 0–7, 단계 1 칸 8–15)이고, 단계 1 칸 (1, 0, 0)만 brick
+    // 1이다.
+    uint32 table[16];
+    for (uint32& texel : table) {
+        texel = render::VoxelNoBrick;
+    }
+
+    table[8 + 1] = 1;
+    const IntVec3 origins[2] = {IntVec3(0, 0, 0), IntVec3(0, 0, 0)};
+    const render::VoxelOpacitySource source{settings, Span<const uint32>(table, 16), atlas.View(),
+                                            Span<const IntVec3>(origins, 2)};
+    CHECK(render::SampleVoxelOpacity(source, 0, Vec3d(330.0, 100.0, 100.0)) == -1.0);
+    CHECK(render::SampleVoxelOpacity(source, 1, Vec3d(400.0, 100.0, 100.0)) == 1.0);
+    // 창 밖에서 이어 걸어 벽에 막힌다(예전에는 창 밖에서 멈춰 1이었다).
+    CHECK(render::VoxelLightVisibility(source, 0, Vec3d(100.0, 100.0, 100.0), Vec3d(1, 0, 0),
+                                       1200.0) < 0.01);
+    // 벽 앞에서 끝나는 광선과 반대 방향(단계 1도 비었다)은 열려 있다.
+    CHECK(render::VoxelLightVisibility(source, 0, Vec3d(100.0, 100.0, 100.0), Vec3d(1, 0, 0),
+                                       200.0) == 1.0);
+    CHECK(render::VoxelLightVisibility(source, 0, Vec3d(100.0, 100.0, 100.0), Vec3d(-1, 0, 0),
+                                       1200.0) == 1.0);
+}
+
+// 정적·동적 층 페이지 표 칸(36.6c절 BW5c): 두 층·한 층·없음을 짜고 풀며, 동적 층이 없는 칸은 정적
+// brick 값 그대로다(지금 값 호환). 동적 층은 brick pool 뒤 ¼이다.
+TEST(VoxelConeTracing_LayeredPageTableEntry) {
+    CHECK(render::VoxelPageTableEntry(render::VoxelNoBrick, render::VoxelNoBrick) ==
+          render::VoxelNoBrick);
+    CHECK(render::VoxelPageTableEntry(7, render::VoxelNoBrick) == 7u);
+    const uint32 both = render::VoxelPageTableEntry(7, 400);
+    CHECK(render::VoxelStaticBrickOf(both) == 7u && render::VoxelDynamicBrickOf(both) == 400u);
+    const uint32 dynamicOnly = render::VoxelPageTableEntry(render::VoxelNoBrick, 0);
+    CHECK(render::VoxelStaticBrickOf(dynamicOnly) == render::VoxelNoBrick &&
+          render::VoxelDynamicBrickOf(dynamicOnly) == 0u);
+    CHECK(render::VoxelStaticBrickOf(render::VoxelNoBrick) == render::VoxelNoBrick &&
+          render::VoxelDynamicBrickOf(render::VoxelNoBrick) == render::VoxelNoBrick);
+    CHECK(render::VoxelStaticBrickOf(5) == 5u &&
+          render::VoxelDynamicBrickOf(5) == render::VoxelNoBrick);
+    // pool 128 = brick 512: 동적 층은 384부터, pool 256 = 4096 brick: 3072부터다.
+    render::VoxelConeTracingSettings settings = SmallSettings();
+    CHECK(render::VoxelDynamicFirstBrick(settings) == 384u);
+    settings.brickPoolResolution = 256;
+    CHECK(render::VoxelDynamicFirstBrick(settings) == 3072u);
+}
+
+// Configure 구간은 그 구간 brick만 준다(낮은 번호 먼저). pool 밖 구간은 거부한다.
+TEST(VoxelConeTracing_ClipmapBrickRange) {
+    SystemAllocator allocator;
+    render::VoxelClipmap clipmap(allocator);
+    const render::VoxelConeTracingSettings settings = SmallSettings();
+    CHECK(!clipmap.Configure(settings, 500, 20));
+    REQUIRE(clipmap.Configure(settings, 384, 128));
+    CHECK(clipmap.FreeBrickCount() == 128);
+    const render::VoxelBounds occupied[] = {Box(10.0, 10.0, 10.0, 20.0, 20.0, 20.0)};
+    clipmap.Update(Vec3d(0.0, 0.0, 0.0), occupied);
+    Array<render::VoxelPageUpdate> updates(allocator);
+    clipmap.TakeUpdates(8, updates);
+    REQUIRE(updates.Size() == 2);
+    CHECK(updates[0].brick == 384u && updates[1].brick == 385u);
+}
+
+// 두 층 표본(36.6c절 BW5c): 두 층을 더하고, 동적 층을 읽은 표본만 합이 1을 넘으면 1로 정규화한다.
+// 정적 층만이면 지금과 같다.
+TEST(VoxelConeTracing_LayeredOpacitySampling) {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 1;
+    settings.pagesPerAxis = 2;
+    settings.minVoxelSize = 10.0f;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    REQUIRE(atlas.TryResize(128u * 128u * 128u * 4u));
+    for (usize index = 0; index < atlas.Size(); ++index) {
+        atlas[index] = 0;
+    }
+
+    // brick 0: 반 불투명(128), brick 400(동적): 꽉 참, brick 401(동적): 빔.
+    for (uint32 z = 0; z < 16; ++z) {
+        for (uint32 y = 0; y < 16; ++y) {
+            for (uint32 x = 0; x < 16; ++x) {
+                SetAtlasVoxel(atlas, settings, 0, x, y, z, 128);
+                SetAtlasVoxel(atlas, settings, 400, x, y, z, 255);
+            }
+        }
+    }
+
+    uint32 table[8];
+    for (uint32& texel : table) {
+        texel = render::VoxelNoBrick;
+    }
+
+    const IntVec3 origins[1] = {IntVec3(0, 0, 0)};
+    const render::VoxelOpacitySource source{settings, Span<const uint32>(table, 8), atlas.View(),
+                                            Span<const IntVec3>(origins, 1)};
+    const Vec3d inside(5.0, 5.0, 5.0);
+    table[0] = 0;
+    const double staticOnly = render::SampleVoxelOpacity(source, 0, inside);
+    CHECK(math::Abs(staticOnly - 128.0 / 255.0) < 1.0e-12);
+    table[0] = render::VoxelPageTableEntry(0, 401);
+    CHECK(render::SampleVoxelOpacity(source, 0, inside) == staticOnly);
+    table[0] = render::VoxelPageTableEntry(0, 400);
+    CHECK(render::SampleVoxelOpacity(source, 0, inside) == 1.0);
+    table[0] = render::VoxelPageTableEntry(render::VoxelNoBrick, 400);
+    CHECK(render::SampleVoxelOpacity(source, 0, inside) == 1.0);
+}
+
+// 6방향 축소(36.6d절 BW5d — C11 9절): 단계 1 voxel (0, 0, 0)의 자식 2³ 가운데 x = 0 판이 빨강, x =
+// 1 판이 초록(모두 불투명)이면 +X 면은 앞 판(빨강), −X 면은 초록, +Y 면은 두 판의 평균이다. 표본은
+// 진행 방향 부호 쪽 면 셋을 |성분|으로 섞고, 영역 밖은 −1이다. 앞 판이 비면 뒤 판이 보인다.
+TEST(VoxelConeTracing_DirectionalReduction) {
+    render::VoxelConeTracingSettings settings = SmallSettings();
+    settings.directional = true;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    Array<uint8> radiance(allocator);
+    const usize texels = 128u * 128u * 128u;
+    REQUIRE(atlas.TryResize(texels * 4) && radiance.TryResize(texels * 8));
+    for (uint8& byte : atlas) {
+        byte = 0;
+    }
+
+    for (uint8& byte : radiance) {
+        byte = 0;
+    }
+
+    const auto setRadiance = [&](uint32 x, uint32 y, uint32 z, float r, float g) noexcept {
+        const IntVec3 origin = render::VoxelBrickOrigin(settings, 0);
+        const usize texel =
+            (static_cast<usize>(origin.z + z) * 128u + (origin.y + y)) * 128u + (origin.x + x);
+        const uint16 halves[3] = {Float16::FromFloat(r).bits, Float16::FromFloat(g).bits,
+                                  Float16::FromFloat(0.0f).bits};
+        for (usize channel = 0; channel < 3; ++channel) {
+            radiance[texel * 8 + channel * 2] = static_cast<uint8>(halves[channel] & 0xFFu);
+            radiance[texel * 8 + channel * 2 + 1] = static_cast<uint8>(halves[channel] >> 8);
+        }
+    };
+    for (uint32 z = 0; z < 2; ++z) {
+        for (uint32 y = 0; y < 2; ++y) {
+            SetAtlasVoxel(atlas, settings, 0, 0, y, z, 255);
+            SetAtlasVoxel(atlas, settings, 0, 1, y, z, 255);
+            setRadiance(0, y, z, 1.0f, 0.0f);
+            setRadiance(1, y, z, 0.0f, 1.0f);
+        }
+    }
+
+    uint32 table[128];
+    for (uint32& texel : table) {
+        texel = render::VoxelNoBrick;
+    }
+
+    table[0] = 0;
+    const IntVec3 origins[2] = {IntVec3(0, 0, 0), IntVec3(0, 0, 0)};
+    render::VoxelOpacitySource source{settings, Span<const uint32>(table, 128), atlas.View(),
+                                      Span<const IntVec3>(origins, 2)};
+    Array<float> directional(allocator);
+    REQUIRE(directional.TryResize(render::VoxelDirectionalTexelCount(settings) * 4));
+    REQUIRE(render::BuildVoxelDirectionalReference(source, radiance.View(), directional.View()));
+    const auto value = [&](uint32 face, usize channel) noexcept {
+        return directional[render::VoxelDirectionalIndex(settings, 1, face, IntVec3(0, 0, 0)) * 4 +
+                           channel];
+    };
+    CHECK(value(0, 0) == 1.0f && value(0, 1) == 0.0f && value(0, 3) == 1.0f);
+    CHECK(value(1, 0) == 0.0f && value(1, 1) == 1.0f && value(1, 3) == 1.0f);
+    CHECK(value(2, 0) == 0.5f && value(2, 1) == 0.5f && value(2, 3) == 1.0f);
+
+    source.directional = directional.View();
+    Vec3d color;
+    const Vec3d center(10.0, 10.0, 10.0);
+    CHECK(render::SampleVoxelDirectionalColor(source, 1, center, Vec3d(1, 0, 0), color) == 1.0);
+    CHECK(color.x == 1.0 && color.y == 0.0);
+    CHECK(render::SampleVoxelDirectionalColor(source, 1, center, Vec3d(-1, 0, 0), color) == 1.0);
+    CHECK(color.x == 0.0 && color.y == 1.0);
+    CHECK(render::SampleVoxelDirectionalColor(source, 1, center, Vec3d(1, 1, 0), color) == 1.0);
+    CHECK(math::Abs(color.x - 0.75) < 1.0e-12 && math::Abs(color.y - 0.25) < 1.0e-12);
+    CHECK(render::SampleVoxelDirectionalColor(source, 1, Vec3d(650.0, 10.0, 10.0), Vec3d(1, 0, 0),
+                                              color) == -1.0);
+    CHECK(render::SampleVoxelDirectionalColor(source, 0, center, Vec3d(1, 0, 0), color) == -1.0);
+
+    // 앞 판(x = 0)을 비우면 +X 면도 뒤 판(초록)이 보인다.
+    for (uint32 z = 0; z < 2; ++z) {
+        for (uint32 y = 0; y < 2; ++y) {
+            SetAtlasVoxel(atlas, settings, 0, 0, y, z, 0);
+            setRadiance(0, y, z, 0.0f, 0.0f);
+        }
+    }
+
+    REQUIRE(render::BuildVoxelDirectionalReference(source, radiance.View(), directional.View()));
+    CHECK(value(0, 0) == 0.0f && value(0, 1) == 1.0f && value(0, 3) == 1.0f);
+}
+
 // GI 요청은 계획 14.3절 순서에서 다음 쓸 수 있는 방식으로 내려간다: VoxelConeTracing을 쓸 수 있으면
 // Radia·RayTraced 요청이 그것이 되고, 장치가 못 하면 사유 NoDeviceSupport로 None이 된다.
 TEST(VoxelConeTracing_LoweringOrder) {
@@ -687,6 +900,68 @@ TEST(VoxelConeTracing_TemporalRotation) {
         CHECK((rotated[ring] - base[next]).Length() < 1.0e-9);
         CHECK(rotatedWeights[ring] == baseWeights[ring]);
     }
+}
+
+// 태양 그림자 맵 가시성(36.6e절 BW5e — 셰이더 VoxelSunVisibility와 같은 식): 바로 위 태양, 창
+// 중심의 voxel(법선 +Z, 깊이 축 z). 맵이 모두 비면 1, 모두 가리면 0, 광원 공간 x 반쪽을 가리면
+// 0.5(점 16개 중 8개 — voxel 중심이 texel 경계), 기울어진 법선은 voxel 밖 점을 빼고 남은 점만 본다,
+// 맵 밖· 맵 없는 단계·축 없음·남은 점 없음은 −1이다.
+TEST(VoxelConeTracing_SunShadowVisibility) {
+    const render::VoxelConeTracingSettings voxels;
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = Vec3d(0.0, 0.0, 1.0);
+    sun.tangent = Vec3d(0.0, 1.0, 0.0);
+    const Vec3d camera(0.0, 0.0, 0.0);
+    render::ShadowViewSetup setup = render::MakeVoxelSunShadow(sun, 0, 0, 0, voxels, camera);
+    setup.placed = true;
+    const uint32 atlasSize = setup.tileResolution;
+    const render::VoxelSunLevel levels[] = {render::MakeVoxelSunLevel(setup, camera)};
+    REQUIRE(levels[0].resolution == setup.innerResolution && levels[0].resolution % 2 == 0);
+    SystemAllocator allocator;
+    Array<float> depth(allocator);
+    REQUIRE(depth.TryResize(static_cast<usize>(atlasSize) * atlasSize));
+    const auto fill = [&](float value, uint32 fromX) noexcept {
+        for (uint32 y = 0; y < atlasSize; ++y) {
+            for (uint32 x = 0; x < atlasSize; ++x) {
+                depth[static_cast<usize>(y) * atlasSize + x] = x >= fromX ? value : 1.0f;
+            }
+        }
+    };
+    render::VoxelSunShadowSource source;
+    source.depth = depth.View();
+    source.atlasSize = atlasSize;
+    source.levels = Span<const render::VoxelSunLevel>(levels, 1);
+    source.lightIndex = 0;
+    const double voxel = render::VoxelSizeOfLevel(voxels, 0);
+    const Vec3d center(0.0, 0.0, voxel * 0.5);
+    const Vec3d up(0.0, 0.0, 1.0);
+    fill(1.0f, 0);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, up, 2, 0.5, voxel) == 1.0);
+    fill(0.0f, 0);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, up, 2, 0.5, voxel) == 0.0);
+    // 광원 축 x = −world x다: 안쪽 영역 오른쪽 반(world x < 0)만 가린다.
+    fill(0.0f, levels[0].innerX + levels[0].resolution / 2);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, up, 2, 0.5, voxel) == 0.5);
+
+    // 기울어진 법선(깊이 0): u = x 성분이 양인 점은 voxel 밖으로 빠지고 남은 점만 본다.
+    const Vec3d tilted(0.6, 0.0, 0.8);
+    fill(1.0f, 0);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, tilted, 2, 0.0, voxel) == 1.0);
+    fill(0.0f, 0);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, tilted, 2, 0.0, voxel) == 0.0);
+
+    fill(1.0f, 0);
+    const Vec3d far(1.0e6, 0.0, voxel * 0.5);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, far, up, 2, 0.5, voxel) == -1.0);
+    CHECK(render::VoxelSunVisibilityReference(source, 1, center, up, 2, 0.5, voxel) == -1.0);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, up, render::VoxelSurfaceAxisNone,
+                                              0.5, voxel) == -1.0);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, up, 2, 2.0, voxel) == -1.0);
+    const render::VoxelSunLevel missing[] = {render::VoxelSunLevel{}};
+    render::VoxelSunShadowSource empty = source;
+    empty.levels = Span<const render::VoxelSunLevel>(missing, 1);
+    CHECK(render::VoxelSunVisibilityReference(empty, 0, center, up, 2, 0.5, voxel) == -1.0);
 }
 
 } // namespace voxel_cone_tracing_tests_file

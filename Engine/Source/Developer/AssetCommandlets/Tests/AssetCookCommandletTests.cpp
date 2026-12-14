@@ -403,7 +403,7 @@ TEST(AssetCookCommand_CookRootLock) {
     StringBuilder<512> saved(env.allocator);
     REQUIRE(saved.TryAppendFormat("{}/Saved", cook.scene.root.Root()));
     CookRootLock held;
-    REQUIRE(held.Acquire(env.allocator, saved.View(), "Windows", 0));
+    REQUIRE(held.Acquire(env.allocator, saved.View(), CookRootKind::Game, "Windows", 0));
     CHECK(cook.Cook() == 1);
     CHECK(cook.run.Error("Busy: ") && cook.run.Error("the cook root is locked by another process"));
     held.Release();
@@ -437,7 +437,7 @@ TEST(AssetCookCommand_EngineCook) {
     StringBuilder<512> saved(env.allocator);
     REQUIRE(saved.TryAppendFormat("{}/Saved", engine.root.Root()));
     CookRootLock held;
-    REQUIRE(held.Acquire(env.allocator, saved.View(), "Windows", 0));
+    REQUIRE(held.Acquire(env.allocator, saved.View(), CookRootKind::Game, "Windows", 0));
     CHECK(cook.run.Cook(args) == 1);
     CHECK(cook.run.Error("Busy: ") && cook.run.Error("the cook root is locked"));
     held.Release();

@@ -10,6 +10,7 @@
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/Image.h>
 #include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -250,9 +251,11 @@ void SearchBox::SetSearchResult(Optional<SearchResultInfo> result) noexcept {
         // UE "{0} / {1}" 형식이다.
         auto formatted =
             text.TryAppendFormat("{} / {}", result.Value().current, result.Value().total);
-        auto applied = formatted
-                           ? shaper_->Shape(*resultLabel_, Text::FromValue(text.View()), fontSize_)
-                           : Result<void>::Failure(formatted.Error());
+        // 값이지만 묶는다 — 결과 레이블은 트리 안이라 글꼴 언어가 바뀌면 스스로 다시
+        // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4).
+        auto applied = formatted ? BindPlainLabel(*resultLabel_, shaper_,
+                                                  Text::FromValue(text.View()), fontSize_)
+                                 : Result<void>::Failure(formatted.Error());
         if (!applied) {
             Log::Warning(LogSearchBox, "The search result text could not be shown: {Error}",
                          ErrorCodeName(applied.Error()));

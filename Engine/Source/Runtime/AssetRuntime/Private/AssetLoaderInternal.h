@@ -4,6 +4,7 @@
 
 #include <AssetRuntime/AssetLoader.h>
 #include <AssetRuntime/Package.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Function.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
@@ -23,7 +24,7 @@
 // AssetLoader.cpp(공개 API)).
 namespace rocks {
 
-constexpr uint32 LoaderNoIndex = NumericLimits<uint32>::Max();
+constexpr uint32 LoaderNoIndex = AssetLoaderNoEntry;
 // 패키지 경로 builder의 내장 용량이다("<루트>/Packages/xx/<36자>-<16자>.rpkg" — 루트가 짧으면 할당
 // 없이 담긴다).
 constexpr usize LoaderPathInlineBytes = 160;
@@ -59,7 +60,10 @@ struct LoaderPackageJob {
     }
 
     LoaderCompletionQueue* queue = nullptr;
+    // 매니페스트 머리(프로파일 대조 — 항목은 보지 않는다)와 이 작업의 항목이다(AS 22.4절 1 — 항목은
+    // 주소가 고정이고 진행 중에는 바뀌지 않는다).
     const CookedManifest* manifest = nullptr;
+    const CookedManifestEntry* entryData = nullptr;
     uint32 entry = 0;
     uint32 unit = 0;
     AssetLoaderPackagePhase phase = AssetLoaderPackagePhase::Queued;
@@ -133,7 +137,7 @@ inline void RunLoaderPrepare(void* context) noexcept {
         return;
     }
 
-    const CookedManifestEntry& entry = job.manifest->entries[job.entry];
+    const CookedManifestEntry& entry = *job.entryData;
     AssetDiagnostic diagnostic;
     Result<void> step = CheckCookedPackageFile(entry, job.file.View(), &diagnostic);
     if (step) {
@@ -252,11 +256,48 @@ inline bool LoaderValidPriority(LoadPriority priority) noexcept {
     return static_cast<uint32>(priority) < LoadPriorityCount;
 }
 
+// PrepareAddEntries가 잡은 준비 묶음이다(AS 22.4절 1 — CommitAddEntries는 할당 없이 이것을
+// 표에 옮긴다).
+struct LoaderEntryBatch {
+    explicit LoaderEntryBatch(Allocator& allocator) noexcept
+        : entries(allocator), slots(allocator), removeSlots(allocator), keyBytes(allocator),
+          keyBegin(allocator), keyEnd(allocator), keyOrder(allocator) {
+    }
+
+    void Clear() noexcept {
+        pending = false;
+        tableSize = 0;
+        entries.Clear();
+        slots.Clear();
+        removeSlots.Clear();
+        keyBytes.Clear();
+        keyBegin.Clear();
+        keyEnd.Clear();
+        keyOrder.Clear();
+    }
+
+    bool pending = false;
+    // 확정 뒤의 칸 수다.
+    uint32 tableSize = 0;
+    // 덮거나 더할 항목(같은 항목은 빠졌다)과 그 칸 번호다.
+    Array<UniquePtr<CookedManifestEntry>> entries;
+    Array<uint32> slots;
+    // 빈 칸으로 만들 칸(오름차순)이다.
+    Array<uint32> removeSlots;
+    // entries[i]의 경로 caseless 키와 entries 번호의 키 순서다.
+    Array<char> keyBytes;
+    Array<uint64> keyBegin;
+    Array<uint64> keyEnd;
+    Array<uint32> keyOrder;
+};
+
 struct AssetLoader::Impl {
     Impl(AssetLoader& owner, const AssetLoaderConfig& config) noexcept
         : owner(owner), config(config), allocator(*config.allocator),
-          access(config.registry->OwnerAccess()), root(allocator), entryUnit(allocator),
-          entryLoaded(allocator), keyBytes(allocator), keyOffsets(allocator), keyOrder(allocator),
+          access(config.registry->OwnerAccess()), root(allocator), entryData(allocator),
+          entryOwned(allocator), entryById(allocator), entryUnit(allocator), entryLoaded(allocator),
+          entryJobs(allocator), keyBytes(allocator), keyBegin(allocator), keyEnd(allocator),
+          keyOrder(allocator), keyOrderNext(allocator), entryMark(allocator), batch(allocator),
           loadedRoots(allocator), loadedHandles(allocator), slotStates(allocator),
           freeLoadedSlots(allocator), publishedHolds(allocator), published(allocator),
           requests(allocator), units(allocator), admitCandidates(allocator), readyUnits(allocator),
@@ -278,14 +319,30 @@ struct AssetLoader::Impl {
     // 바꾼다. (시계는 const 조회 안에서도 불리므로 mutable이다.)
     mutable bool inCallback = false;
 
-    // 매니페스트 항목마다 진행 중 단위 번호와 공개 번호(없으면 LoaderNoIndex)다.
+    // 항목 표다(AS 22.4절 1): 칸 → 항목(Initialize 때는 빌린 매니페스트의 항목, 덧붙이거나 바꾼
+    // 항목은 entryOwned가 소유 — 주소가 고정이다. 빈 칸은 null)과 id → 칸 색인(빈 칸의 id도
+    // 남는다 — 같은 id를 다시 더하면 그 칸을 쓴다)이다.
+    Array<const CookedManifestEntry*> entryData;
+    Array<UniquePtr<CookedManifestEntry>> entryOwned;
+    HashMap<AssetId, uint32, SeededHash<AssetId>> entryById;
+    // 칸마다 진행 중 단위 번호와 공개 번호(없으면 LoaderNoIndex)다.
     Array<uint32> entryUnit;
     Array<uint32> entryLoaded;
-    // FindByPath 색인: 항목마다 caseless 키를 이어 붙인 byte와 시작 위치, 키 순으로 정렬한 항목
-    // 번호.
+    // 칸마다 살아 있는 작업 수다(버린 단위의 작업도 IO·worker가 끝낼 때까지 센다 — 그동안 worker가
+    // 항목 포인터를 읽으므로 바꿀 수 없다).
+    Array<uint32> entryJobs;
+    // FindByPath 색인: caseless 키 byte(덧붙이기만 — 바꾼 칸의 옛 키는 남는다), 칸마다 키 범위,
+    // 키 순으로 정렬한 산 칸 번호와 그 병합 작업 공간이다.
     Array<char> keyBytes;
-    Array<uint64> keyOffsets;
+    Array<uint64> keyBegin;
+    Array<uint64> keyEnd;
     Array<uint32> keyOrder;
+    Array<uint32> keyOrderNext;
+    // 확정이 옛 키 순서에서 바뀌는 칸·빼는 칸을 거르는 칸별 표시다(확정 밖에서는 모두 0).
+    Array<uint8> entryMark;
+    LoaderEntryBatch batch;
+    // remove가 있는 준비가 남는 항목 표 전체를 훑은 횟수다(불변식 검사 — Describe).
+    uint64 entryInvariantScans = 0;
     // 공개한 패키지다. 칸 상태(LoaderSlot)는 빈 칸·공개·퇴출이고, ReleaseRetired가 돌려준 칸은
     // freeLoadedSlots로 다시 쓴다.
     Array<RootRef<Object>> loadedRoots;
@@ -328,6 +385,10 @@ struct AssetLoader::Impl {
     Array<uint32> dependencyCounts;
     Array<uint32> workStack;
 
+    // Resolve가 만난 빈 Hard 대상과 그 참조자다(NotFound 진단 — AS 22.4절 1 방어).
+    AssetId resolveMissing{};
+    AssetId resolveReferrer{};
+
     LoaderCompletionQueue queue;
     // IO·worker에 넘긴 일 수다(Game 스레드 값).
     uint32 asyncInFlight = 0;
@@ -345,7 +406,31 @@ struct AssetLoader::Impl {
 
     bool OnOwnerThread() const noexcept;
 
-    uint32 EntryIndex(const CookedManifestEntry* entry) const noexcept;
+    // asset의 산 칸 번호다(없거나 빈 칸이면 LoaderNoIndex).
+    uint32 FindEntry(AssetId asset) const noexcept;
+
+    // asset의 칸 번호다(빈 칸 포함 — 없으면 LoaderNoIndex).
+    uint32 FindSlot(AssetId asset) const noexcept;
+
+    // 산 칸을 바꾸거나 뺄 수 있는지다(공개·진행 중 단위·남은 작업이 없음 — 퇴출 칸은 된다).
+    bool CanReplaceSlot(uint32 slot) const noexcept;
+
+    // 산 칸의 바꾸기 상태다(AS 22.4절 1 — Held: 공개·진행 중 단위, Draining: 버린 작업만 남음).
+    AssetEntryReplaceState ReplaceState(uint32 slot) const noexcept;
+
+    // 준비 묶음이 있는 동안 상태를 바꾸는 로더 호출은 계약 위반이다(platform::Fatal).
+    void RequireNoEntryBatch() const noexcept;
+
+    // ---- 항목 추가(AS 22.4절 1, AssetLoaderEntries.cpp) ----
+
+    Result<uint32> PrepareEntries(Span<const CookedManifestEntry> add, Span<const AssetId> remove,
+                                  AssetDiagnostic* failure) noexcept;
+
+    void CommitEntries() noexcept;
+
+    const CookedManifestEntry& Entry(uint32 entry) const noexcept {
+        return *entryData[entry];
+    }
 
     AssetId EntryAsset(uint32 entry) const noexcept;
 

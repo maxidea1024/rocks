@@ -179,3 +179,193 @@
 - **CPU**: `VoxelConeDirections`·`TraceVoxelIrradiance`의 rotation 인자, `VoxelTemporalRotation`, 상수 `VoxelTemporalGoldenAngle`·`VoxelTemporalBlend`·`VoxelTemporalDepthTolerance`, 설정 `temporalFilter`(CVar `render.voxel_gi.temporal_filter`).
 - **렌더러**: `VoxelConeTracingViewState`가 history(irradiance·반사·device Z export handle)와 extent·사각형·모드·장면 프레임(`seenSceneFrame` — 바로 다음 프레임만, `RenderView::frameIndex`는 호출자 값이라 쓰지 않는다)·n을 갖고 `AddVoxelAmbientOcclusion`이 import·export·retire한다(`retired` 인자). `VoxelAmbientOcclusionInputs` rotation·temporal·clipToPrevClip·history, `VoxelAmbientOcclusionOutputs::depth`, `VoxelConeTracingInfo` history·temporalFrame.
 - **시험**: 단위 `VoxelConeTracing_TemporalRotation`(n × golden angle mod 2π, 한 칸 회전이 고리를 한 칸 민다). 장면 V 기존 run은 필터 끔(byte 같음), 시간 run(모드 2·켬, 직접광 프레임부터 카메라 +Y 40 cm): 둘째 프레임 n = 1, 두 경로 irradiance·V(Deferred는 반사까지) 65536 픽셀이 재투영 CPU 기대와 어긋남 0(최대 0.0020–0.0025), 섞인 픽셀 11000·새로 들어온 픽셀 75. D3D12·D3D11·OpenGL ES·Vulkan software PASS. VC7 끝(half-res·반투명 볼륨 시간 재투영·방향 SH는 36.4e절 후속).
+
+### 36.6 BW5 개정(2026-12-15, 개정 380 — breakwater VCT 변경 반입)
+
+데모 브랜치가 VoxelConeTracing을 크게 바꿨다(43장 A4 — BW/a9e474219·653e20bb1·3db5aab1c·19de157bd·b8c4ac4a3·ee66a9ccd·a88d99e78·cdb7d43ce). 각 커밋을 부모와 비교해 범용 기법과 데모 전용·근사를 나눴다. 범용 기법은 C11·CE 근거로 다시 설계해 단계마다 들인다. BW 구현은 대부분 고정 볼륨(`fixedVolume`)에 묶여 있어 그대로 옮기지 않는다.
+
+- **들이는 것(근거).**
+  - **창 밖 가시성 계속(BW/ee66a9ccd).** 직접광 가시성 광선이 그 단계 창을 벗어나면 더 넓은 단계로 올라가 같은 점부터 이어 걷는다(지금은 같은 단계 안에서 멈춘다). 바뀐 단계보다 세밀한 단계의 radiance도 무효화한다. CE 3.8 "Improved AO outside of voxelized area"와 같은 취지다.
+  - **반사 대상 1×1(BW/cdb7d43ce).** 반사를 추적하지 않는 view(모드 0·1)는 반사 대상을 1×1로 두고 history 반사 읽기를 건너뛴다(비용만 — 결과 같음).
+  - **시간 분할 재조명(BW/653e20bb1).** 바뀐 단계(BW1 `validRadianceLevels`)의 brick을 한꺼번에 다시 주입하지 않는다.
+    - 새로 voxel화한 brick은 그 프레임에 주입한다(옛 빛을 읽지 않게).
+    - 나머지는 brick 대기 목록에 넣고 순환 cursor로 프레임마다 예산만큼 다시 주입한다.
+    - `VoxelClipmap::TakeUpdates`는 오래 갱신하지 않은 페이지부터 고른다(계속 바뀌는 물체가 같은 페이지를 독점하지 않게).
+    - CVar `render.voxel_gi.relight_budget`(기본 0 = 지금처럼 바뀐 단계 전체). CE "Update Lighting"·brick 갱신 예산(`e_svoMaxBrickUpdates`)과 같은 취지다. 순환 예산의 직접 근거는 미확인이라 기본은 끔이다.
+  - **정적·동적 층(BW/a9e474219, C11 4.2.2).** C11은 동적 물체를 매 프레임 voxel화해 정적 노드·brick을 덮지 않도록 버퍼 끝에 두고 time-stamp로 구분한다.
+    - Rocks는 `RenderInstanceMovable` 행을 동적 층 clipmap에 넣는다. 동적 brick은 brick pool 끝 구간을 쓰고, 페이지 표는 칸마다 정적·동적 slot 둘(RG32Uint)이다. 추적은 두 층을 합친다(opacity max, radiance는 정적 + 동적 몫).
+    - 동적 물체가 움직여도 정적 brick은 다시 voxel화하지 않는다(지금은 겹친 페이지를 다시 만든다).
+    - 동적 층 갱신 예산을 따로 둔다(정적 갱신이 많아도 동적이 굶지 않게). Movable이 없으면 결과가 지금과 byte가 같다.
+  - **6방향 radiance와 단계 축소(BW/a9e474219·b8c4ac4a3, C11 9절).** C11은 최세밀 단계는 무방향으로 두고, 위 단계는 6 주방향 값을 아래 단계에서 축소해 만든다. 축소는 축마다 2개를 앞→뒤로 적분한 뒤 그 방향 4개를 평균하고, 표본은 가까운 세 방향을 방향 성분으로 보간한다(메모리 1.5배).
+    - 이 개정은 36.4b절 "단계 MIP 없음"(개정 307)을 바꾼다. 세밀한 창이 덮는 곳의 거친 단계는 축소값을 쓰고, 창 밖은 그 단계 자체 주입을 유지한다(BW 방식 — 카메라 clipmap에서도 결정적이다).
+    - 세밀한 단계가 바뀌면 부모 범위를 다시 축소한다.
+    - BW의 "진행 방향 우세 면 하나만 읽기"는 근사라 들이지 않는다(C11 세 방향 보간).
+    - 방향별 bounce 전파(BW/3db5aab1c — 법선을 향한 면에만 더함)를 VC5 전파에 함께 들인다.
+  - **voxel 전용 태양 그림자 주입(BW/19de157bd, C11 8.2 light-view map, CE "Sun RSM Inject").** 36.4b절은 그림자 맵을 "view마다 바뀌어 brick이 view에 묶인다"는 이유로 거부했다.
+    - 이 개정은 view 그림자 맵 대신 voxel 전용 태양 직교 그림자 맵을 둔다. 창은 clipmap 단계 창에 맞추고 texel snap한다(view와 무관). directional 직접광 가시성을 voxel 광선 대신 이 맵으로 본다.
+    - voxel 안 표면 평면 위 4×4 점을 비교해 평균하고, 맵 밖이면 voxel 광선으로 돌아간다.
+    - 표면 깊이는 재질 voxel화의 법선 대상 a·albedo a에 둔다(형식 그대로).
+    - CVar `render.voxel_gi.sun_shadow_map`(기본 0 — CE 옵션). BW처럼 고정 영역 CSM(`fixedRadius`)을 빌리지 않는다.
+- **들이지 않는 것.**
+  - 데모 전용: 고정 볼륨(`fixedVolume`·`volumeCenter` — clipmap 중심은 카메라다), 고정 볼륨일 때만 하는 전체 전파·첫 주입 미룸.
+  - 근거 없는 근사(주의 — 후속 품질 후보): à trous 간격 4·2와 1:2:1 kernel(BW/3db5aab1c), 고정 반구 표본·같은 표면 공유·4×4 표본 분산(BW/a88d99e78·cdb7d43ce), history bilinear 4탭(BW/ee66a9ccd — VC7b nearest 유지).
+- **나눔(각 단계는 구현 전에 세부 절을 덧붙인다).**
+
+| 단계 | 내용 | 시험 |
+|---|---|---|
+| BW5a | 창 밖 가시성 계속, 반사 대상 1×1 | 단위: 창 밖 가시성(CPU)이 넓은 단계로 이어 걷는다. 장면 V: 창 밖 벽 그림자 CPU 대조, 모드 0·1 run byte 그대로 |
+| BW5b | 시간 분할 재조명 | 단위: cursor 모형(프레임별 재주입 brick 집합, ⌈N/B⌉ 프레임 뒤 전체 주입과 같음, 새 brick은 같은 프레임), age 순 TakeUpdates. 장면 V: 예산 0은 byte 그대로, 예산 run의 프레임별 radiance CPU 대조 |
+| BW5c | 정적·동적 층 | 장면 V movable 상자: 층별 CPU voxel화와 brick 일치, 페이지 표 flag, 동적 이동 때 정적 brick byte 그대로 |
+| BW5d | 6방향 radiance·단계 축소·방향별 bounce | 단위: 축소 식(앞→뒤 4광선 평균)·세 방향 보간. 장면 V: 단계 k − 1 readback에서 CPU 축소 → 단계 k 면 대조(fp16), 면별 주입 참조 |
+| BW5e | voxel 전용 태양 그림자 주입 | 장면 V: 그림자 깊이 readback으로 CPU가 16점 비교 → radiance 대조, 열린 바닥은 voxel 광선 결과와 같음 |
+
+#### 36.6a BW5a 세부(개정 381)
+
+- **창 밖 가시성.** `VoxelLightVisibility`(CPU·셰이더 같은 규칙)는 표본이 그 단계 창 밖(−1)이면 더 넓은 단계로 올라가 같은 점을 다시 표본하고, 그 뒤로는 그 단계 voxel 크기로 걷는다. 가장 넓은 단계의 창 밖이면 끝난다. 걸음 상한(64)·불투명 0.99·distance는 그대로다.
+- **무효화.** 직접광 radiance 무효화 단계는 바뀐 단계(창 이동·brick 갱신)와 그보다 세밀한 모든 단계다. 세밀한 단계의 가시성 광선이 넓은 단계를 읽기 때문이다.
+- **반사 대상.** 반사를 추적하지 않으면(모드 0·1, Forward+) `VoxelSpecular`는 1×1이다.
+  - 셰이더는 반사를 추적할 때만 픽셀마다 쓰고, 아니면 (0, 0)에 0을 한 번 쓴다.
+  - history 반사도 반사를 추적할 때만 읽는다.
+  - Deferred 조명은 이미 크기로 잘라 읽으므로 결과가 같다.
+- **시험.** 단위 `VoxelConeTracing_VisibilityContinuesOutsideFineWindow`: 단계 0이 비고 단계 1 창 안 x 320–640 페이지가 꽉 찬 표에서, +X 광선은 막히고(< 0.01), 벽 앞에서 끝나거나 반대 방향이면 1이다. 장면 V는 같은 규칙의 CPU 참조와 기존 대조가 그대로 맞아야 한다.
+- **BW5a 구현 기록(개정 382).** 설계대로다. 장면 V는 형식 넷에서 voxel radiance가 CPU 참조와 어긋남 0이다. lit voxel은 4155에서 4154로 하나 줄었다(창 밖 벽에 막힌 광선 — 새 규칙). 반사를 추적하지 않는 Forward+ 경로의 반사 history는 1×1 0이고, Sandbox는 그 값을 읽어 0인지 본 뒤 대조에 화면 크기 0으로 쓴다.
+
+#### 36.6b BW5b 세부(개정 383 — 시간 분할 재조명)
+
+- **설정.** `VoxelConeTracingSettings::relightBudget`(uint32, 기본 0)과 CVar `render.voxel_gi.relight_budget`(0–4096)이다. 0이면 지금처럼 바뀐 단계 전체를 그 프레임에 다시 주입한다. 값이 바뀌면 radiance를 모두 무효화한다(주입 문맥 변경 — BW1 조건에 더한다).
+- **페이지 나이.** clipmap 페이지에 마지막 voxel화 순번(`lastUpdate`)을 두고, `TakeUpdates`가 고를 때마다 하나씩 올린다. 페이지를 놓거나 `Configure`하면 0이다.
+  - 예산이 0이 아니면 후보 사이에 순번이 다를 때 오래된 쪽을 먼저 고르고, 같으면 지금 순서(가까운 단계·거리·좌표)다. 계속 바뀌는 물체가 같은 페이지만 독점하지 않게 한다.
+  - 예산 0은 순서가 지금과 같다.
+- **대기 표 `VoxelRelightQueue`(Renderer/VoxelRelightQueue.h — 순수 CPU).** brick 번호로 색인한 표(brick 수만큼, 항목 = 단계·페이지·brick)와 순환 cursor다.
+  - `Enqueue`는 넣거나 덮는다. `Remove`는 뺀다.
+  - `Take(budget, live, out)`는 cursor부터 한 바퀴 이하를 돌며 항목을 꺼낸다. `live`(그 페이지가 아직 그 brick을 가진 점유 페이지인가)면 `out`에 넣고 예산 하나를 쓰고, 아니면 그냥 버린다.
+  - 표가 비면 cursor는 0이다.
+- **렌더러.** 직전 radiance를 이어 쓸 수 있고(BW1 조건) 예산이 0이 아니면 나눠 주입한다.
+  - 바뀐 단계(BW5a 규칙 — 그 단계와 더 세밀한 단계)의 점유 brick을 대기 표에 넣는다.
+  - 이번 프레임에 voxel화한 brick(`updates`)은 표에서 빼고 그 프레임에 주입한다(옛 빛을 읽지 않게).
+  - 그 뒤 표에서 예산만큼 꺼내 함께 주입한다.
+  - 표가 비면 모든 단계가 다시 유효다. 표에 남은 brick은 직전 radiance를 그대로 쓴다(지연 — 주의).
+  - 이어 쓸 수 없으면(광원 변경, 다중 반사, 첫 프레임) 표를 비우고 지금처럼 단계 전체를 주입한다.
+- **진단.** `RendererGpu::VoxelConeTracingInfo`에 `relightPending`(표 항목 수)과 `injectedBricks`(그 프레임 주입 brick 수)를 둔다.
+- **시험.**
+  - 단위: `VoxelRelightQueue` — 순환, 예산, 죽은 항목 버림, N개를 예산 B로 ⌈N/B⌉ 번에 비움, 덮어 넣기. `TakeUpdates` — 예산 > 0이면 오래된 페이지 먼저, 예산 0이면 지금 순서.
+  - Sandbox 장면 VR(voxel 재조명 — 장면 id 21, 형식 넷):
+    - 바닥·상자 둘·directional 하나, 모드 1, bounces 1, 예산 4다.
+    - 프레임 0에 모두 주입한다. 프레임 1에 상자 하나를 옮긴다.
+    - 프레임마다 대기 수와 주입 brick 수를 읽는다. 프레임 1은 대기 > 예산이고, 그 뒤 프레임마다 주입은 (새 brick +) 예산 이하이며 대기가 줄어든다. 대기가 0이 된 프레임의 radiance는 CPU 주입 참조와 맞는다(기존 장면 V 대조 규칙).
+    - 예산 0 기본은 장면 V 대조가 그대로다.
+- **BW5b 구현 기록(개정 384).** 설계대로다. 셰이더는 바뀌지 않았다(C++만 — 형식 하나로 확인).
+  - 단위 `VoxelRelightQueue_TakesInCursorOrderWithinBudget`·`_DropsDeadEntriesAndOverwrites`·`_ClipmapPrefersOlderPagesWithBudget`, `RendererSettings_` 13개가 통과한다.
+  - 장면 VR(D3D12): 프레임별 주입/대기 28/0 → 16/14 → 4/10 → 4/6 → 4/2 → 2/0이다. 상자를 옮긴 프레임에 14 brick이 대기하고(그 프레임 주입 16은 새로 voxel화한 brick + 예산), 프레임 5에 비었다. 그 프레임 radiance는 3316 voxel이 CPU 주입 참조와 어긋남 0(최대 0.0066)이다. 장면 V(예산 0)는 그대로다.
+  - 호스트 주의: 장면이 VoxelConeTracing을 쓰려면 호스트가 `Renderer::SetIndirectLightingCaps(RendererGpu::IndirectLightingCapsFor(device))`를 불러야 한다(없으면 요청이 None으로 낮아진다 — 장면 VR 첫 실행이 이것을 빠뜨렸다).
+
+#### 36.6c BW5c 세부(개정 385 — 정적·동적 층)
+
+- **층.** `RenderInstanceMovable` 행은 동적 층, 나머지는 정적 층이다. view 상태가 clipmap 둘(`clipmap` 정적, `moving` 동적)을 갖는다. 창·페이지 좌표는 같고 점유·dirty·brick은 층마다 따로다.
+  - 행이 층을 바꾸면(플래그 변경) 옛 층의 옛 상자와 새 층의 새 상자를 dirty로 둔다.
+  - 동적 물체가 움직여도 정적 층 페이지는 dirty가 되지 않는다. 지금은 겹친 페이지를 통째로 다시 voxel화한다.
+- **brick 구간.** brick pool의 마지막 ¼(`VoxelDynamicBrickDivisor` 4 — C11 4.2.2 "버퍼 끝")을 동적 층이 쓰고 나머지를 정적 층이 쓴다. `VoxelClipmap::Configure(settings, firstBrick, brickCount)`가 free list 구간을 받는다.
+  - 주의: 정적 층 brick이 ¾로 준다. 큰 장면은 brick 부족(BrickOverflow)이 더 일찍 온다.
+- **페이지 표(형식 그대로 R32Uint).** 칸 값 v는 다음과 같다.
+  - `VoxelNoBrick`(0xFFFFFFFF)이면 두 층 모두 없다.
+  - 그 밖은 하위 16비트가 정적 brick(0xFFFF는 없음), 상위 16비트가 동적 brick + 1(0은 없음)이다.
+  - 동적 층이 없는 칸은 지금과 값이 같다(시험·CPU 참조 호환). brick 수 상한은 pool 256의 4096이라 16비트 안이다.
+  - `VoxelPageTableEntry`·`VoxelStaticBrickOf`·`VoxelDynamicBrickOf`(CPU)와 셰이더 같은 이름 함수가 풀고 짠다.
+- **표본.** 표본마다 두 층 brick의 opacity와 radiance를 더한다(삼선형 가중 합 — 선형이라 GPU의 brick 안 하드웨어 보간과 CPU의 모서리별 합이 같다). 동적 층 brick을 읽은 표본만 합한 opacity가 1을 넘으면 opacity는 1, radiance는 ÷ 합으로 정규화한다(겹친 칸이 두 배가 되지 않는다). 동적 층이 없으면 지금과 byte가 같다. CPU `SampleVoxelOpacityColor`와 셰이더 `VoxelTraceOpacityColor`가 같은 규칙이다.
+  - 주의: "큰 opacity 층" 같은 비선형 선택은 GPU가 brick 안을 하드웨어로 보간한 뒤에 고르므로 CPU 모서리별 선택과 어긋나 쓰지 않는다.
+- **갱신.** 한 프레임 voxel화 예산(`brickUpdatesPerFrame`·재질 한도) 가운데 동적 층이 먼저 max(1, 예산 ÷ 4)까지 가져가고 나머지를 정적 층이 쓴다(동적이 굶지 않게).
+  - voxel화 pass는 갱신 페이지의 층 행만 그린다(정적 페이지는 정적 행, 동적 페이지는 동적 행).
+  - 무효화·재조명(BW5a·BW5b)은 두 층의 바뀐 단계를 합친다. 동적 물체가 움직이면 정적 brick의 그림자도 바뀌기 때문이다.
+- **주입·전파.** brick 목록은 두 층의 점유 brick이다. 주입 셰이더는 brick 단위라 바뀌지 않는다. 가시성 광선은 합친 표본을 읽는다.
+- **시험.**
+  - 단위: 페이지 표 칸 짜기·풀기(두 층·한 층·없음, 지금 값 호환). `SampleVoxelOpacityColor` 두 층 규칙(합, 동적 층이 있을 때만 1 넘으면 정규화, 정적만이면 지금과 같음). `Configure` brick 구간.
+  - 장면 VR(동적 run — 상자 B Movable):
+    - 상자를 옮긴 프레임의 voxel화 갱신이 모두 동적 층이다. 정적 brick의 opacity atlas byte가 옮기기 전과 같다.
+    - 대기가 빈 프레임의 radiance가 CPU 주입 참조와 맞는다(두 층 표본).
+  - 장면 V는 Movable이 없어 그대로다.
+- **BW5c 구현 기록(개정 386).** 설계대로다(표본 규칙은 합·동적이 있을 때 정규화로 바로잡았다).
+  - 단위 `VoxelConeTracing_LayeredPageTableEntry`·`_ClipmapBrickRange`·`_LayeredOpacitySampling`이 통과한다(VCT 19개).
+  - 장면 VR 형식 넷: 정적 run은 옮긴 프레임 갱신 12개가 모두 정적 층이고 radiance 3316 voxel 어긋남 0이다. 동적 run은 갱신 12개가 모두 동적 층이고, 정적 opacity texel 변화 0이며, 대기 20 → 프레임 6에 0, radiance 3473 voxel 가운데 6개가 허용을 넘는다(최대 0.0088 — 1% 상한 안, Vulkan software 0). 장면 V는 그대로다.
+
+#### 36.6d BW5d 세부(개정 387 — 6방향 radiance·단계 축소)
+
+C11 9절은 최세밀 단계를 무방향으로 두고, 위 단계는 6 주방향 값을 아래 단계에서 축소해 만든다. 표본은 가까운 세 방향을 보간한다. C11의 메모리 1.5배는 sparse octree 전제다. Rocks clipmap은 단계마다 페이지 수가 같아 그 비율이 맞지 않는다. 그래서 축소 영역만 따로 둔다.
+
+- **설정.** `VoxelConeTracingSettings::directional`(기본 거짓)과 CVar `render.voxel_gi.directional`(0)이다. 끄면 지금과 byte가 같다. 켜면 메모리가 늘고 축소 pass가 더 돈다. breakwater 비교실이 켠다.
+- **축소 영역.** 단계 k(1 ≤ k < 단계 수)의 voxel 가운데, 단계 k − 1 창(world)이 덮는 것이다.
+  - 단계 k voxel은 단계 k − 1 voxel 2³과 경계가 맞는다(voxel 크기 두 배). 창 원점은 단계마다 카메라 페이지 기준이라 단계 k 페이지 경계와는 반 페이지 어긋날 수 있다. 그래서 영역은 voxel 단위다.
+  - 영역 크기는 축마다 8P voxel이다(단계 k − 1 창 16P voxel의 절반).
+  - 영역 원점은 단계 k − 1 창 최소 voxel ÷ 2다.
+- **저장.** 3D 텍스처 `VoxelDirectionalAtlas`(RGBA16Float, 8P × 8P × (8P × 6 × (단계 수 − 1)))다. slab 하나는 (단계, 면)마다 8P³이고, 면 순서는 +X, −X, +Y, −Y, +Z, −Z다.
+  - texel = (rgb 미리 곱한 radiance, a 방향 opacity)다. 토로이달이 아니라 영역 원점 기준이다.
+  - L4·P8이면 64 × 64 × 1152 × 8 byte(약 38 MB)다.
+- **축소 CS `VoxelReduceDirectionalCompute`.**
+  - 단계 k 영역 voxel마다, 면마다 자식 2³을 그 축으로 앞→뒤 합성한다: c = c앞 + (1 − a앞)·c뒤, a = a앞 + (1 − a앞)·a뒤. 그 뒤 축에 수직인 2 × 2 광선 넷을 평균한다(C11 9절).
+  - 면 +X는 +X로 나아가는 cone이 보는 값이라 앞이 작은 x다.
+  - 자식 값은 단계 k − 1 texel을 그대로 읽는다(필터 없음 — 두 층 합·정규화는 BW5c와 같다). k − 1 ≥ 1이고 자식이 그 단계 축소 영역 안이면 자식은 무방향 값 대신 그 단계의 방향 값(같은 면)이다(C11 재귀).
+  - 낮은 단계부터 돈다(단계 1 → 마지막).
+  - 다시 하는 때: 그 프레임에 radiance를 주입했거나 창이 움직였을 때, 영역 전체를 다시 축소한다(결정적).
+- **표본.** 화면 voxel pass의 cone 추적(AO·irradiance·반사·반투명 볼륨)은 단계 k ≥ 1의 표본 점이 축소 영역 안이면 방향 값을 쓴다. 영역 안은 연속 voxel 좌표(중심이 정수)가 축마다 [0, 8P − 1]이라 삼선형 모서리 여덟이 모두 영역 안이다.
+  - 진행 방향 d에 대해 면 셋(축마다 d 부호 쪽)의 삼선형 값을 |d 성분| ÷ Σ|d 성분|로 섞는다(C11 "three closest directions").
+  - 영역 밖이나 단계 0은 지금처럼 무방향 표본이다.
+  - 직접광 가시성 광선(주입)은 무방향 그대로다(주의 — 거친 단계 주입은 영역 밖에서만 쓰인다).
+- **bounce.** 전파와 전파의 cone 모으기는 무방향 그대로다(주의 — 반사 단계마다 축소를 다시 하지 않는다). 단계 0과 영역 밖 단계에 전파되고, 영역 안 위 단계는 축소가 전파 결과를 다시 모은다.
+  - BW의 "법선을 향한 면에만 더하는 방향별 bounce"는 들이지 않는다(36.6절 개정 — 축소가 방향을 만든다).
+- **CPU.**
+  - `ReduceVoxelDirectionalReference(source, radiance, level, voxel, face)`: 같은 식을 재귀로 계산한다(단계 k − 1이 영역 안이면 그 단계 방향 값을 재귀로).
+  - `SampleVoxelDirectionalColor`.
+  - cone 추적 참조(`TraceVoxelIrradiance` 등)는 `settings.directional`이면 같은 규칙을 쓴다. GPU 방향 atlas를 읽지 않고 아래 단계 readback에서 직접 계산한다(독립 참조).
+- **시험.**
+  - 단위: 축소 식(면 ± 대칭, 꽉 찬 앞 voxel은 뒤를 가림, 빈 voxel은 통과), 세 방향 가중, 영역 판정, 끄면 지금 표본.
+  - 장면 V 방향 run(모드 2, `directional` 켬, bounces 2):
+    - 방향 atlas readback을 CPU 축소 참조와 대조한다(fp16 허용).
+    - irradiance·반사·AO를 방향 규칙 CPU 추적과 대조한다.
+    - 기존 run(끔)은 byte 그대로다.
+- **나눔.** BW5d1(CPU — 설정·CVar, 축소·방향 표본 참조, cone 추적 참조의 방향 규칙, 단위 시험 — GPU 동작 그대로)과 BW5d2(GPU — 방향 atlas·축소 CS·추적 셰이더·장면 V 방향 run)로 나눈다.
+- **BW5d1 구현 기록(개정 388).** 설계대로다. `VoxelConeTracingSettings::directional`·CVar `render.voxel_gi.directional`(0), 방향 atlas 배치(`VoxelDirectionalRegionSize`·`TexelCount`·`RegionOrigin`·`Index`), `BuildVoxelDirectionalReference`·`SampleVoxelDirectionalColor`, `VoxelOpacitySource::directional`을 두었다. CPU cone 추적은 설정이 켜지고 방향 자료가 있으면 단계 ≥ 1 축소 영역에서 방향 표본을 쓴다(끄면 그대로). 단위 `VoxelConeTracing_DirectionalReduction`(앞 판 가림·빈 앞 판 통과·세 방향 가중·영역 밖)이 통과한다. GPU는 BW5d2까지 그대로다.
+
+- **BW5d2 GPU 세부(개정 389).**
+  - **텍스처 둘(홀짝).** 축소 CS가 단계 k − 1의 방향 값을 읽으며 단계 k를 쓰려면 typed UAV load(RGBA16F)가 필요한데, D3D11·GLES는 보장하지 않는다. 그래서 단계 홀짝으로 나눈다.
+    - `VoxelDirectionalOdd`는 단계 1·3·5·7(slab 번호 (k − 1) ÷ 2), `VoxelDirectionalEven`은 단계 2·4·6(slab 번호 k ÷ 2 − 1)이다. 각각 S × S × (S × 6 × slab 수, 최소 1)이고 RGBA16Float이다.
+    - 단계 k는 자기 홀짝 텍스처에 UAV로 쓰고, 단계 k − 1(≥ 1)은 다른 텍스처를 SRV로 읽는다.
+    - CPU 배치(36.6d절 칸 번호)와는 Sandbox readback이 칸을 옮겨 대조한다.
+  - **축소 CS `VoxelReduceDirectionalCompute`.** 단계마다 dispatch 하나다(S × S × (S × 6) 스레드, 4³ 그룹). 루트 상수는 (단계 수, P, pool, S), (단계 k, 아래 단계 방향 여부, 읽을 slab z, 쓸 slab z), 자식 영역 이동(단계 k − 1 축소 영역 원점과 단계 k − 1 창 최소 voxel의 차 — 창 원점 페이지 × 16 − 단계 k − 2 창 원점 페이지 × 8)이다. 자식 voxel 위치는 축 성분을 고르는 식으로 만든다(FXC는 벡터 성분에 변수 색인으로 쓰지 못한다). 자원은 opacity atlas·페이지 표·단계 표·radiance atlas(읽기), 아래 단계 방향 텍스처(읽기 — 단계 1은 1×1×1 자리), 쓰기 방향 텍스처다.
+  - **다시 하는 때.** 그 프레임에 주입 pass가 돌았거나(`injectedBricks` > 0 또는 전체 주입) 바뀐 단계가 있으면 축소한다. 아니면 export해 둔 두 텍스처를 import해 이어 쓴다.
+  - **표본 셰이더.** voxel AO CS만 방향 텍스처 둘을 읽는다. 켬 표지는 루트 상수 `grid.w`의 비트 1이고, 비트 0은 법선 출처다(상수 크기 그대로). 주입·전파 CS는 그대로다.
+  - **CPU 참조 쓰임.** Sandbox는 화면 pass 대조(irradiance·반사·AO·반투명 볼륨)에만 방향 자료를 준다. 전파 대조(`BounceVoxelRadianceReference`)는 무방향이다.
+- **BW5d2 구현 기록(개정 390).** 설계대로다.
+  - **엔진.** `VoxelReduceDirectionalCompute`(`VoxelReduceConstants`·`VoxelReduceParameters`), `VoxelDirectionalDesc`, `AddVoxelReduceDirectionalPasses`(단계 1부터 위로 dispatch 하나씩), 렌더러 `AddVoxelDirectional`(축소 또는 import·export·옛 텍스처 은퇴)을 두었다. voxel AO CS는 `VOXEL_TRACE_DIRECTIONAL`로 방향 표본 경로를 컴파일하고 `grid.w` 비트 1로 켠다. 끄면 방향 텍스처 자리에 radiance atlas를 묶고 표본을 건너뛴다(HLSL `?:`는 양쪽을 다 계산하므로 `if`로 가른다).
+  - **FXC 제약.** 벡터 성분에 변수 색인으로 쓰지 못하고(X3500), 값을 돌려주는 함수의 중간 return은 미초기화 경고(X4000)가 된다. 자식 위치는 축마다 성분을 고르는 식으로, 자식 값은 결과 하나로 모아 끝에서 돌려준다.
+  - **장면 V 방향 run.** 반사 run 설정에 `directional`을 켠 run이다. 방향 atlas readback을 CPU 축소와 칸마다 대조하고(네 형식 모두 3,145,728칸, 덮인 칸 7,590, 불일치 0, 최대 0.0022 — Vulkan 0.0015), 화면 AO·irradiance·반사를 방향 규칙 CPU 추적과 대조한다(AO·irradiance 불일치 0, 반사 D3D12·D3D11 1/65,536 — 허용 1% 안, GLES·Vulkan 0). 반사 합성 대조(모드 1 run과의 장면 색 차)는 무방향 run만 본다. 방향 run은 확산 GI도 방향 표본으로 달라져 무방향 모드 1 run과 비교할 수 없고, 합성 규칙은 방향과 무관하다.
+
+#### 36.6e BW5e 세부(개정 391 — voxel 전용 태양 그림자 주입)
+
+- **설정.** `VoxelConeTracingSettings::sunShadowMap`·CVar `render.voxel_gi.sun_shadow_map`(기본 0 — CE "Sun RSM Inject"처럼 선택)이다. 켜면 장면 그림자 directional(26.2절 — CSM과 같은 선택, `castShadows`·우선순위·밝기·행)의 directional 주입 가시성을 voxel 전용 태양 그림자 맵으로 본다. 다른 directional·local 광원은 voxel 광선 그대로다.
+- **그림자 view.** 그림자 view 종류 `ShadowViewKind::VoxelSun`을 더한다. 장면 그림자 frame(26.3절)에 붙여 같은 atlas·같은 depth pass(`MeshPass::ShadowDepth`·`ShadowMaterial`)로 그린다(새 그리기 경로를 만들지 않는다).
+  - VCT를 쓰는 view(36.4a절 결정)마다, clipmap 단계 k마다 하나다(`viewIndex` = view 번호, `index` = 단계). 단계마다 voxel 크기가 두 배라 맵도 단계마다 둔다(voxel당 texel 수를 같게).
+  - 직교 투영이다(cascade와 같은 식 — 투영·caster 판정·깊이 pass 상수는 "직교 그림자" 판정으로 cascade와 함께 쓴다). 중심은 단계 k 창(`VoxelPageOf(camera) − P/2` 페이지부터 P 페이지) 중심이고, 반폭 R은 창 외접구 반지름(창 한 변 × √3 ÷ 2)이다. 깊이 범위는 ±max(R, `ShadowMinDepthRange`)다(cascade와 같다 — 광원 쪽 범위 밖 caster는 깊이 pass가 깊이 0으로 눌러 그대로 가린다).
+  - 타일은 2R ÷ voxel 크기 × `VoxelSunTexelsPerVoxel`(2) + 2·border를 2의 거듭제곱으로 올린 값이고 안쪽은 타일 − 2·border다(기본 설정 P 8 → 타일 512, 안쪽 504). 광원 공간 x·y는 그 texel 크기로 snap한다(view 방향과 무관 — 창은 페이지 단위로만 움직인다).
+  - 저장 깊이 bias는 0이다(수신 쪽 법선 offset이 맡는다). 캐시는 쓰지 않는다(정적·움직임 몫으로 나누지 않는 cascade와 같다 — 매 프레임 그린다).
+  - atlas 배치는 기존 `PackShadowAtlas`가 한다(VoxelSun view는 목록 끝). 강등·생략도 기존 규칙과 Warning을 따른다. 배치 안 된 단계는 voxel 광선으로 돌아간다.
+  - 광원 데이터의 그림자 칸(26.7절)에는 넣지 않는다(화면 조명은 VoxelSun view를 읽지 않는다).
+  - Renderer는 VCT 설정을 `Renderer::SetVoxelConeTracingSettings`로 받는다(RendererGpu가 생성 때 넣는다 — 창 계산과 켬 여부).
+- **표면 깊이.** 재질 voxel화가 voxel 안 표면 위치를 남긴다.
+  - `VoxelMaterialPixel`은 법선 MRT a에 slice 안 깊이(clip z — voxel 최소 면부터 그 축 + 방향으로 0–1)를 더한다(가산 블렌드 — 덮음으로 나누면 평균).
+  - 모으기 CS는 평균 법선의 절댓값이 가장 큰 축(같으면 x → y → z)을 깊이 축으로 고르고, 그 축 투영 타일의 덮음이 있으면 그 평균 깊이를 albedo atlas a(RGBA8)에, 축 번호를 emissive atlas a(0·1·2, 없으면 3)에 쓴다. 덮음이 없거나 방향 없는 voxel은 깊이 0.5·축 3이다.
+  - albedo a는 지금까지 opacity 사본이었다(읽는 곳은 Sandbox 대조뿐 — 대조를 바꾼다). 형식은 그대로다.
+- **주입 가시성.** 주입 CS는 그 광원이 태양이고 voxel에 방향 법선과 깊이 축(< 3)이 있으면, 표면 평면 위 4 × 4 점을 태양 맵과 비교한 평균을 가시성으로 쓴다.
+  - 점: 깊이 축 a의 두 수직 축 (u, v) = ((i − 1.5) ÷ 4, (j − 1.5) ÷ 4) voxel, a 성분은 평면 식 d − 0.5 − (n_u·u + n_v·v) ÷ n_a(voxel 중심 기준)다. |a 성분| > 0.5인 점(voxel 밖)은 뺀다. 각 점을 법선으로 `VoxelSunNormalOffsetTexels`(1.5) texel만큼 옮긴다.
+  - 비교: 그 단계 VoxelSun 행렬(voxel view 카메라 기준 translated world)로 clip을 구해 타일 안쪽(border 제외) texel을 `Load`하고 clip z ≤ 저장 깊이면 보인다. 한 점이라도 안쪽 밖이거나 clip z가 [0, 1] 밖이면 맵을 쓰지 않는다(−1 → voxel 광선). 남은 점이 없어도 voxel 광선이다.
+  - 자료: 광원 표 버퍼(`voxelLights`) 뒤에 머리 float4(태양 광원 번호, 단계 마스크, atlas 크기, 0)와 단계마다 float4 넷(안쪽 clip x·y·z 식 — voxel view 카메라 기준 translated world → 안쪽 영역 ±1 행렬 `MakeVoxelSunLevel`의 열, 타일 (안쪽 x, 안쪽 y, 안쪽 해상도, texel 한 변 cm))을 붙인다. 태양이 없거나 꺼지면 머리의 단계 마스크가 0이다. 그림자 atlas는 `voxelSunDepth`(SRV)로 묶는다(없으면 1×1 대체 atlas).
+- **무효화.** 켬일 때 단계 k의 VoxelSun 투영(행렬·해상도·배치 여부)이 바뀌거나 `PathTracingInvalidation`(장면 변경)이 바뀌면 단계 k와 그보다 세밀한 단계를 바뀐 단계로 둔다(36.6a절 규칙 — 창 밖 caster도 그림자를 바꾼다). 시간 분할 재조명이면 대기 표로 간다(36.6b절). 설정 켬·끔이 바뀌면 전 단계다.
+- **CPU 참조.** `VoxelSunShadowSource`(atlas 깊이 float 배열·크기, 단계별 행렬·타일, 태양 광원 번호)를 `InjectVoxelRadianceReference`가 선택 인자로 받아 같은 식으로 가시성을 구한다(없거나 −1이면 voxel 광선). `VoxelSunVisibilityReference`를 공개해 단위 시험이 직접 부른다.
+- **나눔.**
+  - BW5e1(CPU·자료 — 설정·CVar, `ShadowViewKind::VoxelSun`·`MakeVoxelSunShadow`·직교 판정 정리, 표면 깊이 MRT·모으기, `VoxelSunVisibilityReference`·CPU 주입 선택 인자, 단위 시험, Sandbox albedo a 대조 바꿈 — 주입 GPU는 그대로).
+  - BW5e2(GPU·장면 — Renderer VoxelSun view 생성·광원 칸 제외, 주입 CS·자료·무효화, 장면 V 태양 맵 run).
+- **시험.**
+  - 단위: `MakeVoxelSunShadow`(중심·반폭·깊이 범위·해상도·snap), `VoxelSunVisibilityReference`(평평한 바닥 위 열린 하늘 1, 가리개 아래 0, 반쯤 걸친 가리개는 점 비율, 타일 밖 −1, voxel 밖 점 제외), 그림자 frame이 VoxelSun view를 광원 칸에 넣지 않음.
+  - 장면 V 태양 맵 run(모드 1, `sunShadowMap` 켬): radiance atlas를 readback 그림자 atlas·재질 atlas로 만든 CPU 주입과 대조하고, 맵을 쓴 voxel 수가 0보다 크며, 두 방식 모두 가시성 1인 열린 바닥 voxel은 voxel 광선 run과 radiance가 같다(허용 안). 재질 대조는 albedo a를 깊이(0–1)·emissive a를 축(0–3)으로 본다.
+- **BW5e1 구현 기록(개정 392).** 설계대로다.
+  - `VoxelConeTracingSettings::sunShadowMap`·CVar `render.voxel_gi.sun_shadow_map`(0), `ShadowViewKind::VoxelSun`·`IsOrthographicShadow`(투영·caster 판정·linear 깊이·전이 배율·수신 bias·깊이 pass 광원 쪽 clamp), `MakeVoxelSunShadow`·`MakeVoxelSunLevel`, VoxelSun은 캐시·정적 몫 나눔·광원 그림자 칸에서 뺀다.
+  - 재질 voxel화가 slice 깊이를 법선 MRT a에, 모으기 CS가 표면 깊이를 albedo a·깊이 축을 emissive a에 쓴다. `VoxelSunVisibilityReference`와 `InjectVoxelRadianceReference`의 선택 인자 `VoxelSunShadowSource`를 두었다(주입 GPU는 BW5e2까지 그대로 — 결과 byte 그대로).
+  - 단위 `ShadowSetup_VoxelSunProjection`·`VoxelConeTracing_SunShadowVisibility`가 통과한다. 장면 V 재질 대조는 깊이 축(0–3 정수, 축이 있으면 방향 법선·축 정렬 법선의 주축)을 보고 형식 넷 모두 방향 voxel 4,794개 전부 축이 있고 어긋남 0이다.

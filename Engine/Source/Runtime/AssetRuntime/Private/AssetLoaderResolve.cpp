@@ -17,12 +17,39 @@ bool AssetLoader::Impl::OnOwnerThread() const noexcept {
     return platform::CurrentThreadId() == ownerThread;
 }
 
-uint32 AssetLoader::Impl::EntryIndex(const CookedManifestEntry* entry) const noexcept {
-    return static_cast<uint32>(entry - config.manifest->entries.Data());
+uint32 AssetLoader::Impl::FindSlot(AssetId asset) const noexcept {
+    const uint32* found = entryById.Find(asset);
+    return found != nullptr ? *found : LoaderNoIndex;
+}
+
+uint32 AssetLoader::Impl::FindEntry(AssetId asset) const noexcept {
+    const uint32 slot = FindSlot(asset);
+    return slot != LoaderNoIndex && entryData[slot] != nullptr ? slot : LoaderNoIndex;
+}
+
+bool AssetLoader::Impl::CanReplaceSlot(uint32 slot) const noexcept {
+    return ReplaceState(slot) == AssetEntryReplaceState::Free;
+}
+
+AssetEntryReplaceState AssetLoader::Impl::ReplaceState(uint32 slot) const noexcept {
+    // 퇴출(RetirePublished)은 entryLoaded를 비운다 — 퇴출 칸은 바꿀 수 있다.
+    if (entryUnit[slot] != LoaderNoIndex || entryLoaded[slot] != LoaderNoIndex) {
+        return AssetEntryReplaceState::Held;
+    }
+
+    return entryJobs[slot] != 0 ? AssetEntryReplaceState::Draining : AssetEntryReplaceState::Free;
+}
+
+void AssetLoader::Impl::RequireNoEntryBatch() const noexcept {
+    if (batch.pending) {
+        platform::Fatal(
+            "AssetLoader called while an AddEntries batch is prepared; commit or abandon "
+            "it first");
+    }
 }
 
 AssetId AssetLoader::Impl::EntryAsset(uint32 entry) const noexcept {
-    return config.manifest->entries[entry].asset;
+    return Entry(entry).asset;
 }
 
 LoadPriority AssetLoader::Impl::Effective(const LoaderUnit& unit) const noexcept {
@@ -44,33 +71,33 @@ bool AssetLoader::Impl::Before(uint32 a, uint32 b) const noexcept {
 }
 
 Result<void> AssetLoader::Impl::BuildPathIndex() noexcept {
-    const CookedManifest& manifest = *config.manifest;
-    const usize count = manifest.entries.Size();
-    if (auto reserved = keyOffsets.TryReserve(count + 1); !reserved) {
-        return reserved;
+    const usize count = entryData.Size();
+    ErrorCode sized = ErrorCode::None;
+    LoaderKeepFirst(sized, keyBegin.TryReserve(count));
+    LoaderKeepFirst(sized, keyEnd.TryReserve(count));
+    LoaderKeepFirst(sized, keyOrder.TryReserve(count));
+    LoaderKeepFirst(sized, keyOrderNext.TryReserve(count));
+    if (sized != ErrorCode::None) {
+        return Result<void>::Failure(sized);
     }
 
-    if (auto reserved = keyOrder.TryReserve(count); !reserved) {
-        return reserved;
-    }
-
-    (void)keyOffsets.TryPushBack(0);
     for (usize index = 0; index < count; ++index) {
         StringBuilder<LoaderKeyInlineBytes> key(allocator);
-        if (auto made = package_detail::CheckCookedPathHint(manifest.entries[index].pathHint.View(),
-                                                            allocator, key);
+        if (auto made = package_detail::CheckCookedPathHint(
+                Entry(static_cast<uint32>(index)).pathHint.View(), allocator, key);
             !made) {
             // 매니페스트는 검증을 마쳤다 — 남는 실패는 할당뿐이다.
             return made;
         }
 
         const StringView view = key.View();
+        (void)keyBegin.TryPushBack(static_cast<uint64>(keyBytes.Size()));
         if (auto appended = keyBytes.TryAppend(Span<const char>(view.Data(), view.ByteCount()));
             !appended) {
             return appended;
         }
 
-        (void)keyOffsets.TryPushBack(static_cast<uint64>(keyBytes.Size()));
+        (void)keyEnd.TryPushBack(static_cast<uint64>(keyBytes.Size()));
         (void)keyOrder.TryPushBack(static_cast<uint32>(index));
     }
 
@@ -81,8 +108,8 @@ Result<void> AssetLoader::Impl::BuildPathIndex() noexcept {
 }
 
 StringView AssetLoader::Impl::KeyOf(uint32 entry) const noexcept {
-    const uint64 begin = keyOffsets[entry];
-    const uint64 end = keyOffsets[entry + 1];
+    const uint64 begin = keyBegin[entry];
+    const uint64 end = keyEnd[entry];
     return StringView(keyBytes.Data() + begin, static_cast<usize>(end - begin));
 }
 
@@ -111,19 +138,33 @@ Result<void> AssetLoader::Impl::Initialize(AssetDiagnostic* failure) noexcept {
     }
 
     ErrorCode sized = ErrorCode::None;
+    LoaderKeepFirst(sized, entryData.TryReserve(count));
+    LoaderKeepFirst(sized, entryOwned.TryResize(count));
+    LoaderKeepFirst(sized, entryById.Reserve(count));
     LoaderKeepFirst(sized, entryUnit.TryResize(count));
     LoaderKeepFirst(sized, entryLoaded.TryResize(count));
+    LoaderKeepFirst(sized, entryJobs.TryResize(count));
     LoaderKeepFirst(sized, publishedHolds.TryResize(count));
     LoaderKeepFirst(sized, componentIndex.TryResize(count));
+    LoaderKeepFirst(sized, entryMark.TryResize(count));
     if (sized != ErrorCode::None) {
         return resource(Result<void>::Failure(sized));
     }
 
     for (usize index = 0; index < count; ++index) {
+        const CookedManifestEntry& entry = config.manifest->entries[index];
+        (void)entryData.TryPushBack(&entry);
+        // 검증이 id 중복을 막았고 용량을 잡았다 — 실패는 할당뿐이다.
+        if (auto indexed = entryById.Insert(entry.asset, static_cast<uint32>(index)); !indexed) {
+            return resource(Result<void>::Failure(indexed.Error()));
+        }
+
         entryUnit[index] = LoaderNoIndex;
         entryLoaded[index] = LoaderNoIndex;
+        entryJobs[index] = 0;
         publishedHolds[index] = 0;
         componentIndex[index] = LoaderNoIndex;
+        entryMark[index] = 0;
     }
 
     return resource(BuildPathIndex());
@@ -201,14 +242,13 @@ void AssetLoader::Impl::ResetComponents() noexcept {
 }
 
 uint32 AssetLoader::Impl::HardTarget(uint32 entry, uint32 position) const noexcept {
-    const CookedManifestDependency& dependency =
-        config.manifest->entries[entry].dependencies[position];
+    const CookedManifestDependency& dependency = Entry(entry).dependencies[position];
     if (dependency.kind != PackageDependencyKind::Hard) {
         return LoaderNoIndex;
     }
 
     // 매니페스트가 Hard 대상의 존재를 보장한다(AS 10.1절 6).
-    return EntryIndex(config.manifest->Find(dependency.asset));
+    return FindEntry(dependency.asset);
 }
 
 bool AssetLoader::Impl::IsNew(uint32 entry) const noexcept {
@@ -233,9 +273,18 @@ Result<void> AssetLoader::Impl::FindComponents(uint32 rootEntry) noexcept {
     for (usize at = 0; at < componentEntries.Size(); ++at) {
         const uint32 entry = componentEntries[at];
 
-        const auto count = static_cast<uint32>(config.manifest->entries[entry].dependencies.Size());
+        const auto count = static_cast<uint32>(Entry(entry).dependencies.Size());
         for (uint32 position = 0; position < count; ++position) {
             const uint32 target = HardTarget(entry, position);
+            if (target == LoaderNoIndex &&
+                Entry(entry).dependencies[position].kind == PackageDependencyKind::Hard) {
+                // Hard 대상이 빈 칸이다. AddEntries의 불변식(Hard 대상은 표에 있다)이 지켜지면
+                // 닿지 않는 방어다(AS 22.4절 1).
+                resolveMissing = Entry(entry).dependencies[position].asset;
+                resolveReferrer = Entry(entry).asset;
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
             if (target == LoaderNoIndex || !IsNew(target)) {
                 continue;
             }
@@ -337,8 +386,7 @@ Result<uint32> AssetLoader::Impl::Resolve(uint32 rootEntry) noexcept {
     };
     for (uint32 unit : newUnits) {
         for (uint32 member : units[unit].members) {
-            const auto count =
-                static_cast<uint32>(config.manifest->entries[member].dependencies.Size());
+            const auto count = static_cast<uint32>(Entry(member).dependencies.Size());
             for (uint32 position = 0; position < count; ++position) {
                 // PostLoad를 마친 패키지는 단위가 없다(entryUnit 없음). PostLoading 단위는
                 // 공개됐어도 이 단위의 PostLoad가 기다리는 의존이다.

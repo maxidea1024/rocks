@@ -122,11 +122,11 @@ struct PublishScene {
     PublishScene(AssetEnv& sceneEnv, const char* tag) noexcept
         : env(sceneEnv), root(tag), layout(env.allocator),
           files(env.allocator, Initialized(layout, root)), backends(env.allocator) {
-        ready =
-            root.made && files.Ready() &&
-            static_cast<bool>(lock.Acquire(env.allocator, layout.SavedDirectory(), Profile, 0)) &&
-            AddBackend("D3D12", "D3D12_SM6", "D3D12_SM5") &&
-            AddBackend("Vulkan", "VULKAN_SM5", StringView());
+        ready = root.made && files.Ready() &&
+                static_cast<bool>(lock.Acquire(env.allocator, layout.SavedDirectory(),
+                                               CookRootKind::Game, Profile, 0)) &&
+                AddBackend("D3D12", "D3D12_SM6", "D3D12_SM5") &&
+                AddBackend("Vulkan", "VULKAN_SM5", StringView());
     }
 
     // 매니페스트 backend 표 하나를 더한다(second가 비면 형식 하나).
@@ -159,6 +159,7 @@ struct PublishScene {
         CookPublishConfig config;
         config.files = &files;
         config.savedDirectory = layout.SavedDirectory();
+        config.rootKind = CookRootKind::Game;
         config.profileId = Profile;
         config.profileSettings = DigestOf("profile");
         config.cookSettings = DigestOf("settings");
@@ -294,7 +295,8 @@ TEST(CookPublish_FullCookAndCleanup) {
     REQUIRE(publisher.Begin(scene.lock));
     CHECK(!scene.files.Has(orphan.View()));
     StringBuilder<256> expectedRoot(env.allocator);
-    REQUIRE(AppendCookedRoot(expectedRoot, scene.layout.SavedDirectory(), Profile));
+    REQUIRE(
+        AppendCookedRoot(expectedRoot, scene.layout.SavedDirectory(), CookRootKind::Game, Profile));
     CHECK(publisher.Root() == expectedRoot.View());
     REQUIRE(publisher.Put(a.View()) && publisher.Put(b.View()) && publisher.Put(c.View()));
     const uint32 syncsBefore = scene.files.syncs;
@@ -579,6 +581,54 @@ TEST(CookPublish_PartialMerge) {
     CHECK(fresh.Value().artifacts.IsEmpty() && fresh.Value().backends.Size() == 2);
 }
 
+// 에디터 원천 종류(22.4절 4): 원천 잠금을 쥔 게시기는 `Saved/EditorCooked/<Profile>`에 게시하고
+// 게임 루트(`Saved/Cooked`)는 만들지 않는다. 게임 잠금으로는 원천 게시를 시작하지 않는다는 것은
+// RejectsAndFaults가 본다. AppendCookedRoot는 종류마다 폴더가 다르고 Unset·모르는 값은
+// InvalidArgument다.
+TEST(CookPublish_EditorSourceRoot) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PublishScene scene(env, "publish-source");
+    REQUIRE(scene.ready);
+    FakePackage a(env.allocator, 10, 1, "/Game/A");
+    REQUIRE(a.ready);
+
+    StringBuilder<256> sourceRoot(env.allocator);
+    REQUIRE(AppendCookedRoot(sourceRoot, "S", CookRootKind::EditorSource, Profile));
+    CHECK(sourceRoot.View() == "S/EditorCooked/Windows");
+    StringBuilder<256> gameRoot(env.allocator);
+    REQUIRE(AppendCookedRoot(gameRoot, "S", CookRootKind::Game, Profile));
+    CHECK(gameRoot.View() == "S/Cooked/Windows");
+    StringBuilder<256> unset(env.allocator);
+    CHECK(AppendCookedRoot(unset, "S", CookRootKind::Unset, Profile).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(AppendCookedRoot(unset, "S", static_cast<CookRootKind>(7), Profile).Error() ==
+              ErrorCode::InvalidArgument &&
+          unset.View().IsEmpty());
+
+    CookRootLock sourceLock;
+    REQUIRE(sourceLock.Acquire(env.allocator, scene.layout.SavedDirectory(),
+                               CookRootKind::EditorSource, Profile, 0));
+    CookPublishConfig config = scene.Config();
+    config.rootKind = CookRootKind::EditorSource;
+    // 원천 설정 + 게임 잠금, 게임 설정 + 원천 잠금은 둘 다 거부다.
+    CookPublisher gameOnSource(env.allocator, scene.Config());
+    CHECK(gameOnSource.Begin(sourceLock).Error() == ErrorCode::InvalidArgument);
+    CookPublisher publisher(env.allocator, config);
+    REQUIRE(publisher.Begin(sourceLock));
+    StringBuilder<256> expected(env.allocator);
+    REQUIRE(AppendCookedRoot(expected, scene.layout.SavedDirectory(), CookRootKind::EditorSource,
+                             Profile));
+    CHECK(publisher.Root() == expected.View());
+    REQUIRE(publisher.Put(a.View()) && publisher.Finish(nullptr, {}));
+    CHECK(publisher.Published() && !publisher.HasErrors());
+
+    StringBuilder<256> manifest(env.allocator);
+    REQUIRE(manifest.TryAppendFormat("Saved/EditorCooked/Windows/{}", CookedManifestFileName));
+    CHECK(!scene.files.Bytes(manifest.View()).IsEmpty());
+    CHECK(!scene.files.Has("Saved/Cooked"));
+}
+
 // 실패 시 게시본 불변: Finish 없이 끝나면 매니페스트는 그대로이고 옮긴 새 패키지는 기존 파일을 덮지
 // 않는다. 매니페스트 검증 위반(Hard 대상이 매니페스트에 없음)은 그 진단 코드로 오류를 남기고
 // 게시하지 않는다.
@@ -646,9 +696,24 @@ TEST(CookPublish_RejectsAndFaults) {
     CHECK(notLocked.Begin(unheld).Error() == ErrorCode::InvalidArgument);
     // 다른 쿠킹 루트(다른 프로필)의 잠금은 받지 않는다(10.3.1절 A4f4 2번).
     CookRootLock other;
-    REQUIRE(other.Acquire(env.allocator, scene.layout.SavedDirectory(), "Android", 0));
+    REQUIRE(other.Acquire(env.allocator, scene.layout.SavedDirectory(), CookRootKind::Game,
+                          "Android", 0));
     CookPublisher otherRoot(env.allocator, scene.Config());
     CHECK(otherRoot.Begin(other).Error() == ErrorCode::InvalidArgument);
+    // 종류를 적지 않은 설정(Unset)·모르는 종류는 거부한다(22.4절 4 — 기본값 없음).
+    CookPublishConfig unsetKind = scene.Config();
+    unsetKind.rootKind = CookRootKind::Unset;
+    CookPublisher noKind(env.allocator, unsetKind);
+    CHECK(noKind.Begin(scene.lock).Error() == ErrorCode::InvalidArgument);
+    CookPublishConfig badKind = scene.Config();
+    badKind.rootKind = static_cast<CookRootKind>(7);
+    CookPublisher unknownKind(env.allocator, badKind);
+    CHECK(unknownKind.Begin(scene.lock).Error() == ErrorCode::InvalidArgument);
+    // 원천 종류 설정은 게임 잠금을 받지 않는다(같은 프로필이어도).
+    CookPublishConfig sourceKind = scene.Config();
+    sourceKind.rootKind = CookRootKind::EditorSource;
+    CookPublisher sourceOnGame(env.allocator, sourceKind);
+    CHECK(sourceOnGame.Begin(scene.lock).Error() == ErrorCode::InvalidArgument);
     CookTarget target(env.allocator);
     CHECK(notLocked.Put(a.View()).Error() == ErrorCode::InvalidArgument);
     CHECK(notLocked.Finish(nullptr, {}).Error() == ErrorCode::InvalidArgument);
@@ -888,7 +953,7 @@ TEST(CookPublish_PlanReuse) {
     unknown.hasKey = true;
     REQUIRE(keys.keys.TryPushBack(unknown));
     StringBuilder<256> root(env.allocator);
-    REQUIRE(AppendCookedRoot(root, scene.layout.SavedDirectory(), Profile));
+    REQUIRE(AppendCookedRoot(root, scene.layout.SavedDirectory(), CookRootKind::Game, Profile));
     CookReuseRequest request;
     request.files = &scene.files;
     request.cookedRoot = root.View();
@@ -1131,7 +1196,7 @@ TEST(CookPublish_PlanReuseSidecar) {
     }
 
     StringBuilder<256> root(env.allocator);
-    REQUIRE(AppendCookedRoot(root, scene.layout.SavedDirectory(), Profile));
+    REQUIRE(AppendCookedRoot(root, scene.layout.SavedDirectory(), CookRootKind::Game, Profile));
     CookReuseRequest request;
     request.files = &scene.files;
     request.cookedRoot = root.View();
@@ -1184,7 +1249,7 @@ TEST(CookPublish_OptionalSidecar) {
         key.hasKey = true;
         (void)keys.keys.TryPushBack(key);
         StringBuilder<256> root(env.allocator);
-        (void)AppendCookedRoot(root, scene.layout.SavedDirectory(), Profile);
+        (void)AppendCookedRoot(root, scene.layout.SavedDirectory(), CookRootKind::Game, Profile);
         CookReuseRequest request;
         request.files = &scene.files;
         request.cookedRoot = root.View();

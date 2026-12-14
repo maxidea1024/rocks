@@ -1,0 +1,18 @@
+# R3 regeneration values (ScriptRuntime 28 32.40 EI6c4a): `save` keeps the written fields of an instance
+# (held resources are counted, not kept), a reload plans the base change with the leaving instances and
+# applies once they are detached (`stay` applies without detaching and is refused unchanged), and
+# `restore` writes the kept values into a new instance by name (base moves, `@formerly`), converting a
+# reordered enum and losing a changed type, without Changed.
+new #1 Mover -> ok (18 steps)
+new #2 Mover -> ok (18 steps)
+Mover.Fill(#1, #2) -> void (29 steps)
+  host AudioSystem.StartLoop(#4, none) -> #5
+fields #1 -> Mover(Shared: 2, Speed: 5, Mood: Busy, Count: 7, Moniker: "b", Untouched: 3, Pal: #2, Tags: [4, 5], Gone: 10, Hum: #5, Cue: none)
+save #1 -> ok (fields 8, held 1)
+reload v2 -> rejected (the base of class Mover changed while it has instances (they need a respawn))
+reload v2 stay #1 #2 -> apply failed (InvalidArgument)
+reload v2 leaving #1 #2 -> ok (instances 0, moved 0, defaulted 0, lost 0, converted 0, removed 0, cancelled 0, restarted 0, previous 0)
+  host release #5
+new #3 Mover -> ok (18 steps)
+restore #3 -> ok (moved 5, converted 1, lost 1, held 1, unmatched 1)
+fields #3 -> Mover(Speed: 5, Shared: 2, Mood: Busy, Count: "zero", Title: "b", Untouched: 3, Pal: #2, Tags: [4, 5], Hum: none, Cue: none, Fresh: 8)

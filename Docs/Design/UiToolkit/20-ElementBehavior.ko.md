@@ -73,6 +73,7 @@
   - 툴팁 대상 찾기는 true다(UE SlateUser.cpp 1351행 — 비활성 위젯도 툴팁을 띄운다).
   - 영역 지도(UW7f)는 구조 판정이라 true다. 비활성 최대화 버튼도 그 자리는 버튼 영역이다.
 - 키 라우팅은 지금처럼 초점 경로에서 비활성 Element를 건너뛴다(UE `RouteAlongFocusPath`의 `IsEnabled` 검사, SlateApplication.cpp 5049행).
+- **초점은 비활성 하위 트리에 주지 않는다(UE와 다르게 정함, 47장 UP2a).** `SetFocus`는 대상과 조상이 모두 활성이어야 받는다(`IsFocusablePath`). UE `SetUserFocus`는 활성을 보지 않아(SlateApplication.cpp 2984–3032행) 비활성 부모 아래의 활성 자식에 초점을 줄 수 있고, 그 뒤 키는 비활성 부모만 건너뛰고 그 자식에 간다. UE도 포인터 경로(위 자름)와 그리기 효과(9장 UW3c `bParentEnabled`)는 조상의 비활성을 물려받는다. 키만 자기 활성을 보는 것은 UE 안의 불일치로 보고, Rocks는 비활성 하위 트리를 포인터·키·초점 모두에서 막는다. 47.6절 차이 표 `DisabledPath`가 이 차이를 고정한다.
 
 ### 20.6 속성 갱신과 보이기 묶기(UW8d)
 
@@ -143,6 +144,8 @@
 - **단일 자식 slot(UE `FSimpleSlot`).**
   - UiFramework 단일 자식 Element(`Frame`·`Button`·`SizeBox`·`ScaleLayer`·`SafeArea`·`BackgroundBlur`·`Switcher` slot·`WindowTitleBarArea`·`Overlay` slot·`ScrollView` 내용)가 `SlotPlacement`(여백·정렬)를 직접 든다.
   - 배치는 지금 `SlotPlacement::ArrangeChild`를 쓴다(UE `ArrangeSingleChild`).
+  - 가운데 정렬은 UE `AlignChild`와 같다: 여백을 포함한 칸 기준 `(칸 - 자식) / 2 + 앞 여백 - 뒤 여백`(`LayoutUtils.h` 664행). 여백이 비대칭이면 여백 안쪽의 가운데에서 여백 차이의 절반만큼 더 민다. `Frame`과 stack slot(주축·가로지르는 축)도 같은 공식이다(47.6절 — UP1a 덤프가 찾음).
+  - 흐름 방향이 오른쪽→왼쪽이면 여백 좌우와 가로 `Start`·`End`를 바꾼다(47.3.2절).
   - Widget 층 `AlignedWidgetSlot`은 wrapper 대신 그 값을 Element에 넘긴다. `SlotPresenter` Element는 지운다. `SlotPlacement`는 mixin으로 남긴다.
   - `ScrollBoxWidget`은 이미 `StackSlot` 여백으로 대체할 수 있다.
 - **형식 정보(CB2).**
@@ -222,6 +225,15 @@
   - 비활성 경로 자름(20.5절)과 툴팁의 비활성 무시를 본다.
   - 팝업 바깥 클릭과 IME 조합 중 게임 전처리기를 본다.
   - modal 창은 기능이 생길 때(지금은 없음) 더한다.
+  - UE와 다르게 정한 것(47장 UP2a 덤프에서 확인, 47.6절 차이 표):
+    - **capture는 잡은 버튼의 뗌에서 풀린다.** UE는 위젯이 `FReply::ReleaseMouseCapture`를 돌려줄 때까지 capture를 쥔다(뗌을 처리해도 풀지 않는다). 풀기를 잊은 위젯이 다음 입력을 모두 가두는 일을 막으려고 Rocks는 잡은 버튼의 뗌에서 푼다(`PointerReply::capture` 계약). 뗌 reply가 capture를 다시 요청하면 쥔 채 둔다(25.8절 스포이드). 그래서 뗌 뒤에도 쥐는 UE 동작이 필요한 요소는 뗌 reply에서 capture를 요청한다.
+    - **이미 초점을 가진 요소에 다시 `SetFocus`하면 원인·외곽선을 새 원인으로 바꾼다.** UE `SetUserFocus`는 같은 위젯이면 아무것도 바꾸지 않는다(SlateApplication.cpp 3026–3032행). Rocks 외곽선은 마지막 입력을 따르기로 정했다(9장 UW4f1 — 빈 곳·초점 요소를 누르면 외곽선을 끄고, 키보드로 연 메뉴는 복원에 외곽선을 잇는다).
+    - **이동 없이 온 누름에서도 hover를 갱신한다.** UE는 누름에서 hover를 바꾸지 않고 다음 프레임의 합성 이동에서 바꾼다(47.3절). 실제 마우스는 누르기 전에 늘 이동을 보내므로 차이는 전처리기가 이동을 삼킨 경우 같은 때만 드러난다.
+    - **capture가 풀린 뒤 captor에 나감을 두 번 보내지 않는다(들어옴·나감이 늘 짝을 이룬다).** UE는 capture 중 커서가 captor를 떠날 때 captor에 나감을 보내고, 풀린 뒤 첫 이동에서 같은 captor에 나감을 또 보낸다(47장 덤프 장면 CaptureReleaseOver). Rocks hover 경로에는 들어옴을 받고 아직 나감을 받지 않은 요소만 있다.
+    - **초점을 받을 수 없는 요소에 `SetFocus`하면 거절한다(`InvalidArgument`).** UE `SetUserFocus`는 경로를 잎에서 루트로 올라가 처음 만나는 초점 가능한 위젯(없으면 창)에 초점을 준다(SlateApplication.cpp 3017–3037행). Rocks는 그 요소와 `FocusDelegate`로 정한 안쪽 대상만 보고, 없으면 다른 요소에 조용히 주지 않고 실패를 돌려준다(조용한 대체 금지 — 받을 요소는 호출자가 고른다, 47장 장면 FocusNonFocusable).
+  - UE에 맞춘 것(47장 UP2a와 그 리뷰):
+    - capture 중에는 captor와 그 조상만 들어옴·나감을 받는다(UE `RoutePointerMoveEvent` 5800–5832행 — 맞은 요소와 captor의 가장 깊은 공통 조상까지가 hover 경로다).
+    - capture를 잡는 순간 hover 경로에서 captor 조상이 아닌 요소(captor의 자손 등)가 나감을 받는다(UE `ProcessReply` 3497–3535행 — 지난 경로를 잎에서 captor 앞까지 돈다). 풀린 뒤 그 위에서 움직이면 다시 들어옴을 받는다(장면 CaptureChild).
 - **UV4 focus·navigation.**
   - tab 순서와 bubble 중 navigation 변환(20.7절)을 본다.
   - `OnNavigation` 경계와 기하 navigation(20.9절)을 본다.
