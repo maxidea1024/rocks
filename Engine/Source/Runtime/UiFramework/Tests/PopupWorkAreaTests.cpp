@@ -285,8 +285,8 @@ TEST(UiFramework_CursorToolTipUsesCursorMonitor) {
 }
 
 TEST(UiFramework_PopupOutsidePressOnOtherMonitorStillCloses) {
-    // 회귀(R16): 바깥 누름을 받는 층(콤보 등)이 작업 영역 교집합으로 줄면, 다른 모니터 쪽 창 영역
-    // 누름이 아래 버튼으로 새고 메뉴가 열린 채 남았다.
+    // 회귀(R16): 메뉴 층이 작업 영역 교집합으로 줄면 다른 모니터 쪽 창 영역 누름에 메뉴가 열린 채
+    // 남았다. 바깥 누름은 아래 버튼에 그대로 가고 메뉴는 닫힌다(UE 순서 — 20.15절).
     PopupBench bench;
     REQUIRE(bench.Build({20, 10, 40, 20}, MenuPlacement::Below));
     auto other = SharedPtr<Button>::TryMake(bench.allocator, bench.allocator);
@@ -301,7 +301,7 @@ TEST(UiFramework_PopupOutsidePressOnOtherMonitorStillCloses) {
     REQUIRE(bench.anchor->IsOpen());
     REQUIRE(bench.app.RoutePointer({PointerEventType::Down, {320, 110}}));
     REQUIRE(bench.app.RoutePointer({PointerEventType::Up, {320, 110}}));
-    CHECK(!bench.anchor->IsOpen() && clicked == 0);
+    CHECK(!bench.anchor->IsOpen() && clicked == 1);
 }
 
 TEST(UiFramework_SubMenuPushedUpAtWorkAreaBottom) {

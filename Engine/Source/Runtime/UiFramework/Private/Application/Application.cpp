@@ -1,5 +1,6 @@
 #include <UiFramework/Application/Application.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/ScopeExit.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <UiCore/TimeUnits.h>
@@ -596,16 +597,16 @@ void Application::RemovePressObserver(uint64 id) noexcept {
     }
 }
 
-bool Application::NotifyPressObservers(const PointerEvent& event, Element* hit) noexcept {
+void Application::NotifyPressObservers(const PointerEvent& event, Element* hit,
+                                       uint64 cutoff) noexcept {
     if (pressObservers_.IsEmpty() || notifyingPress_) {
-        return false;
+        return;
     }
 
     notifyingPress_ = true;
-    bool consumed = false;
-    for (usize i = 0; i < pressObservers_.Size() && !consumed; ++i) {
-        if (!pressObservers_[i].removed) {
-            consumed = pressObservers_[i].observer.Execute(event, hit);
+    for (usize i = 0; i < pressObservers_.Size(); ++i) {
+        if (!pressObservers_[i].removed && pressObservers_[i].id < cutoff) {
+            pressObservers_[i].observer.Execute(event, hit);
         }
     }
 
@@ -615,8 +616,6 @@ bool Application::NotifyPressObservers(const PointerEvent& event, Element* hit) 
             (void)pressObservers_.TryRemoveAt(i - 1);
         }
     }
-
-    return consumed;
 }
 
 void Application::DismissPopups() noexcept {
@@ -1829,11 +1828,30 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
         }
     }
 
-    // 새 누름은 관찰자(메뉴 막대의 바깥 누름 닫기 등)가 먼저 본다. 트리를 바꾼 관찰자는 누름을
-    // 소비해야 한다(맞은 요소가 트리에서 떨어졌을 수 있다).
-    if (event.type == PointerEventType::Down && !captured && NotifyPressObservers(event, hit)) {
-        return Result<bool>::Success(true);
+    // 누름 관찰자(메뉴·메뉴 막대·서랍의 바깥 누름 닫기)는 누름을 경로로 보내고 초점까지 정한 뒤
+    // 본다(UE 메뉴 stack이 누름 뒤 초점 바뀜으로 닫는 순서 — 20.15절). 누름은 아래 요소에 그대로
+    // 간다. 맞은 요소는 알림까지 살려 두고, 이 누름을 보내는 동안 붙은 관찰자(그 누름이 연
+    // 메뉴)는 빼다.
+    const bool notifyPress = event.type == PointerEventType::Down && !captured && !synthetic &&
+                             !pressObservers_.IsEmpty();
+    SharedPtr<Element> pressed;
+    uint64 pressCutoff = 0;
+    if (notifyPress) {
+        pressed = recorded;
+        if (!pressed && hit) {
+            pressed = hit == root.Get() ? root
+                      : hit->Parent()   ? hit->Parent()->FindChild(hit)
+                                        : SharedPtr<Element>{};
+        }
+
+        pressCutoff = nextPressObserver_;
     }
+
+    ROCKS_ON_SCOPE_EXIT {
+        if (notifyPress) {
+            NotifyPressObservers(event, pressed ? pressed.Get() : hit, pressCutoff);
+        }
+    };
 
     // 합성 이동은 captor에 보내지 않는다(UE 5873–5878행 — hover만 위에서 고쳤다).
     if (synthetic && captured) {
