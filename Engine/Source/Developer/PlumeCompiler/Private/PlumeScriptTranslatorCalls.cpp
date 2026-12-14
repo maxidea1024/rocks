@@ -1,4 +1,5 @@
 #include "PlumeScriptTranslator.h"
+#include "PlumeTranslatorNames.h"
 
 #include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
@@ -15,12 +16,6 @@
 namespace rocks::plume_compiler_detail {
 
 namespace {
-
-constexpr StringView CallNameSeparator = ".";
-constexpr StringView CallModuleNamespace = "Module";
-constexpr StringView CallStackContextNamespace = "StackContext";
-// 입자 단계의 문맥 이름공간이다(UE StackContextMapping — 입자 스크립트는 Particles).
-constexpr StringView CallParticlesNamespace = "Particles";
 
 // 호출 이름으로 쓸 수 없는 첫 마디다(5.2절 예약 이름공간 — 별칭 뒤 Module.X가 외부 상수·
 // 속성·지역 이름이 되지 않게).
@@ -125,11 +120,9 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
     // 모듈 별칭은 부른 틀 별칭과 호출 이름을 점으로 잇는다(UE BuildCurrentAliases).
     StringBuilder<> aliasText(allocator_);
     NameLease lease;
-    // 단계 틀 별칭은 None이다(글자 "None"이 아니라 빈 별칭).
-    const StringView parentAlias =
-        frames_[parent].alias.IsNone() ? StringView() : NameText(frames_[parent].alias, lease);
+    const StringView parentAlias = FrameAlias(node, lease);
     if ((!parentAlias.IsEmpty() &&
-         (!aliasText.TryAppend(parentAlias) || !aliasText.TryAppend(CallNameSeparator))) ||
+         (!aliasText.TryAppend(parentAlias) || !aliasText.TryAppend(TranslatorNameSeparator))) ||
         !aliasText.TryAppend(callName)) {
         outOfMemory_ = true;
         return FrontNone;
@@ -142,31 +135,8 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
         return FrontNone;
     }
 
-    // 들어온 맵이 static 입력을 바로 쓰면 오류다(UE SwitchPinFoundForSetPin).
-    if (FindPin(node, sourcePin_) != nullptr) {
-        const uint32 map =
-            InputValue(node, sourcePin_, PlumePinTypeRef{PlumeTypes::ParameterMap, false});
-        for (const nodegraph::PinDescriptor& pin : Pins(node)) {
-            if (pin.direction != nodegraph::PinDirection::Input ||
-                !PlumePinTypeOf(pin.type).isStatic || values_[map].IsError()) {
-                continue;
-            }
-
-            NameLease pinLease;
-            StringBuilder<> written(allocator_);
-            if (!written.TryAppend(aliasText.View()) || !written.TryAppend(CallNameSeparator) ||
-                !written.TryAppend(NameText(pin.key, pinLease))) {
-                outOfMemory_ = true;
-                return FrontNone;
-            }
-
-            auto writtenName = request_.registry.Names().TryFind(written.View());
-            uint32 value = FrontNone;
-            if (writtenName && LatestWrite(values_[map].map, writtenName.Value(), value)) {
-                Report(PlumeCompileMessageCode::StaticSwitchSetDirectly, id, pin.key,
-                       written.View());
-            }
-        }
+    if (!CheckStaticSetDirectly(node, aliasText.View())) {
+        return FrontNone;
     }
 
     // 상한은 번역 전체 한 번만 알린다(뒤 호출도 같은 이유로 열리지 않는다).
@@ -189,11 +159,52 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
     return frame;
 }
 
+StringView PlumeScriptTranslator::FrameAlias(uint32 node, NameLease& lease) const noexcept {
+    // 단계 틀 별칭은 None이다(글자 "None"이 아니라 빈 별칭).
+    const Name alias = frames_[nodes_[node].frame].alias;
+    return alias.IsNone() ? StringView() : NameText(alias, lease);
+}
+
+bool PlumeScriptTranslator::CheckStaticSetDirectly(uint32 node, StringView alias) noexcept {
+    if (FindPin(node, sourcePin_) == nullptr) {
+        return true;
+    }
+
+    const uint32 map =
+        InputValue(node, sourcePin_, PlumePinTypeRef{PlumeTypes::ParameterMap, false});
+    if (values_[map].IsError()) {
+        return true;
+    }
+
+    const Guid id = GraphNodeOf(node).id;
+    for (const nodegraph::PinDescriptor& pin : Pins(node)) {
+        if (pin.direction != nodegraph::PinDirection::Input || !PlumePinTypeOf(pin.type).isStatic) {
+            continue;
+        }
+
+        NameLease pinLease;
+        StringBuilder<> written(allocator_);
+        if (!written.TryAppend(alias) || !written.TryAppend(TranslatorNameSeparator) ||
+            !written.TryAppend(NameText(pin.key, pinLease))) {
+            outOfMemory_ = true;
+            return false;
+        }
+
+        auto writtenName = request_.registry.Names().TryFind(written.View());
+        uint32 value = FrontNone;
+        if (writtenName && LatestWrite(values_[map].map, writtenName.Value(), value)) {
+            Report(PlumeCompileMessageCode::StaticSwitchSetDirectly, id, pin.key, written.View());
+        }
+    }
+
+    return true;
+}
+
 bool PlumeScriptTranslator::CheckCallName(uint32 node, StringView callName) noexcept {
     const Guid id = GraphNodeOf(node).id;
-    bool valid =
-        !callName.IsEmpty() &&
-        callName.Find(CallNameSeparator, StringComparison::CaseSensitive) == StringView::NotFound;
+    bool valid = !callName.IsEmpty() &&
+                 callName.Find(TranslatorNameSeparator, StringComparison::CaseSensitive) ==
+                     StringView::NotFound;
     for (const StringView reserved : CallReservedNames) {
         valid = valid && !EqualsIgnoringAsciiCase(callName, reserved);
     }
@@ -387,11 +398,16 @@ bool PlumeScriptTranslator::LowerFunctionInput(uint32 node, uint32 caller, Name 
 }
 
 Name PlumeScriptTranslator::AliasName(uint32 node, Name name, Guid id, Name pin) noexcept {
+    NameLease aliasLease;
+    return AliasNameWith(FrameAlias(node, aliasLease), name, id, pin);
+}
+
+Name PlumeScriptTranslator::AliasNameWith(StringView alias, Name name, Guid id, Name pin) noexcept {
     NameLease lease;
     const StringView text = NameText(name, lease);
     StringView first;
     StringView rest;
-    if (!text.Split(CallNameSeparator, first, rest, StringComparison::CaseSensitive)) {
+    if (!text.Split(TranslatorNameSeparator, first, rest, StringComparison::CaseSensitive)) {
         return name;
     }
 
@@ -400,30 +416,27 @@ Name PlumeScriptTranslator::AliasName(uint32 node, Name name, Guid id, Name pin)
     StringBuilder<> context(allocator_);
     bool appended = true;
     bool changed = false;
-    if (EqualsIgnoringAsciiCase(first, CallStackContextNamespace)) {
-        appended = context.TryAppend(CallParticlesNamespace) &&
-                   context.TryAppend(CallNameSeparator) && context.TryAppend(rest);
+    if (EqualsIgnoringAsciiCase(first, TranslatorStackContextNamespace)) {
+        appended = context.TryAppend(TranslatorParticlesNamespace) &&
+                   context.TryAppend(TranslatorNameSeparator) && context.TryAppend(rest);
         changed = true;
-        first = CallParticlesNamespace;
+        first = TranslatorParticlesNamespace;
     }
 
-    NameLease aliasLease;
-    const Name frameAlias = frames_[nodes_[node].frame].alias;
-    const StringView alias = frameAlias.IsNone() ? StringView() : NameText(frameAlias, aliasLease);
     StringBuilder<> aliased(allocator_);
     StringView second;
     StringView tail;
     if (alias.IsEmpty()) {
         // 단계 틀은 Module 규칙이 없다.
-    } else if (EqualsIgnoringAsciiCase(first, CallModuleNamespace)) {
-        appended = appended && aliased.TryAppend(alias) && aliased.TryAppend(CallNameSeparator) &&
-                   aliased.TryAppend(rest);
+    } else if (EqualsIgnoringAsciiCase(first, TranslatorModuleNamespace)) {
+        appended = appended && aliased.TryAppend(alias) &&
+                   aliased.TryAppend(TranslatorNameSeparator) && aliased.TryAppend(rest);
         changed = true;
-    } else if (rest.Split(CallNameSeparator, second, tail, StringComparison::CaseSensitive) &&
-               EqualsIgnoringAsciiCase(second, CallModuleNamespace)) {
-        appended = appended && aliased.TryAppend(first) && aliased.TryAppend(CallNameSeparator) &&
-                   aliased.TryAppend(alias) && aliased.TryAppend(CallNameSeparator) &&
-                   aliased.TryAppend(tail);
+    } else if (rest.Split(TranslatorNameSeparator, second, tail, StringComparison::CaseSensitive) &&
+               EqualsIgnoringAsciiCase(second, TranslatorModuleNamespace)) {
+        appended = appended && aliased.TryAppend(first) &&
+                   aliased.TryAppend(TranslatorNameSeparator) && aliased.TryAppend(alias) &&
+                   aliased.TryAppend(TranslatorNameSeparator) && aliased.TryAppend(tail);
         changed = true;
     }
 

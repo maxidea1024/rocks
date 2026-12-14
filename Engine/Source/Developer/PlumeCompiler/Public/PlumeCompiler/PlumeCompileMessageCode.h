@@ -51,6 +51,10 @@ enum class PlumeCompileMessageCode : uint16 {
     CallCycle,
     CallInterfaceMismatch,
     StaticSwitchSetDirectly,
+    // 즉시 상수 Input(6.12.7절 RapidIterationParameter usage): 즉시 상수 타입이 아님(bool·enum·
+    // parameterMap·객체·포트), 호출 틀 안에서 씀.
+    RapidIterationType,
+    RapidIterationFunctionParameter,
     // 경고(컴파일은 이어진다 — UE InputTypeValidationFunction·StaticSwitch clamp).
     StaticSwitchOutOfRange,
     PositionOperand,
@@ -68,7 +72,7 @@ enum class PlumeCompileMessageCode : uint16 {
     InternalError
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 41;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 43;
 
 // code의 영어 문구 틀이다. 모르는 값이면 빈 문자열이다.
 ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept;

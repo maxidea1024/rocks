@@ -107,6 +107,19 @@ public:
     // 낸다(수준·파일·행·열·메시지가 모두 같으면 같은 진단). 오류: 할당 실패.
     Result<bool> FirstDiagnostic(const TextCatalogDiagnostic& diagnostic) noexcept;
 
+    // date가 비었으면 오늘(UTC) `YYYY-MM-DD`로 채우고, 달력 날짜인지 본다(`--date=` — text-sync·
+    // text-export). 틀리면 TextToolExitUsage(줄을 쓴 뒤), 맞으면 TextToolExitSuccess다.
+    Result<int32> ResolveDate(String& date) noexcept;
+
+    // path(`<폴더>/<이름>` — `/`로 나눈다)를 bytes로 바꾼다(같은 폴더의 임시 파일을 거쳐 바꿔
+    // 넣는다 — WriteFileAtomically). makeFolder면 없는 폴더를 먼저 만든다. 폴더 갱신을 확인하지
+    // 못하면 경고 한 줄을 낸다. path에 `/`가 없으면 계약 위반(Fatal)이다. 오류: IO 실패(FailedAt)·
+    // 할당 실패.
+    Result<void> WriteFile(StringView path, StringView bytes, bool makeFolder) noexcept;
+
+    // path가 폴더면 참이다(없거나 파일이면 거짓). 오류: IO 실패(FailedAt).
+    Result<bool> FolderExists(StringView path) noexcept;
+
     // 저장소·프로젝트 폴더 가운데 path를 담는 가장 긴 폴더 기준의 상대 경로다(없으면 그대로).
     StringView Shown(StringView path) const noexcept;
 

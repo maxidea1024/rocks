@@ -420,9 +420,11 @@ TEST(PlumeCompiler_ScriptCallAliasNamespaces) {
 }
 
 TEST(PlumeCompiler_ScriptCallStageModuleNameIsDefault) {
-    // 단계 틀의 Module.X는 별칭이 없어 쓰지 않은 읽기다(기본값 핀 값).
+    // 단계 틀의 Module.X는 별칭이 없다. 즉시 상수 후보라(PU4c2) 굽기에서 값이 없으면 기본값 핀
+    // 값이다(uniform이면 PlumeScriptRapidTests).
     ScriptEnv env;
     ScriptDoc doc(env);
+    doc.rapidIteration = false;
     const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
     const Guid get = doc.MapGet({{"Module.X", "float"}});
     const Guid set = doc.MapSet({{"Particles.Age", "float"}});

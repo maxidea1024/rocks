@@ -19,8 +19,10 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphReadView.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 #include <Plume/PlumeDataSetLayout.h>
 #include <Plume/PlumeTypeId.h>
@@ -136,15 +138,25 @@ private:
     // 매개변수 맵(PlumeScriptTranslatorMap.cpp).
     uint32 ReadParameter(Name name, PlumeTypeId type, uint32 head, uint32 defaultValue, Guid node,
                          Name pin) noexcept;
+    // 읽기 규칙 1·2(사슬의 쓰기, 떨어진 값 기록)다. 찾으면 true이고 타입이 다르면 TypeMismatch를
+    // 남기고 value는 오류 값이다.
+    bool ReadWritten(Name name, PlumeTypeId type, uint32 head, Guid node, Name pin,
+                     uint32& value) noexcept;
     // 기본값으로 정한 읽기 값을 암시 쓰기 표에 남기고 그 값을 돌려준다(오류 값은 남기지 않음).
     uint32 RecordImplicit(Name name, uint32 value) noexcept;
     // 떨어진 값 기록에서 name의 값을 찾는다(없으면 false).
     bool FindImplicit(Name name, uint32& value) const noexcept;
-    // static 타입 맵 읽기다: 사슬의 static 쓰기, 없으면 단계 틀은 staticValues, 그다음 기본값
-    // 입력, 없으면 0이다(6.12.7절 static 값 전파). node는 읽는 노드(틀을 정한다)다.
+    // static 타입 맵 읽기다: 사슬의 static 쓰기, 없으면 즉시 상수 후보(rapidName이 빈 값이
+    // 아님)는 staticValues의 rapidName, 후보가 아닌 단계 틀 읽기는 staticValues의 name, 그다음
+    // 기본값 입력, 없으면 0이다(6.12.7절 static 값 전파). node는 읽는 노드(틀을 정한다)다.
     uint32 ReadStaticParameter(uint32 node, Name name, PlumeTypeId type, uint32 head,
-                               uint32 defaultValue, Guid id, Name pin) noexcept;
+                               uint32 defaultValue, StringView rapidName, Guid id,
+                               Name pin) noexcept;
     uint32 ReadExternal(StringView text, PlumeTypeId type, Guid node, Name pin) noexcept;
+    // 이름 text의 uniform 값이다(같은 이름은 하나 — 타입이 다르면 TypeMismatch). rapid면 새
+    // uniform의 defaultValue를 defaultBytes(비면 타입 0)로 둔다.
+    uint32 UniformValue(StringView text, PlumeTypeId type, bool rapid,
+                        Span<const uint8> defaultBytes, Guid node, Name pin) noexcept;
     uint32 ReadAttribute(Name name, StringView text, PlumeTypeId type, uint32 defaultValue,
                          Guid node, Name pin) noexcept;
     uint32 AttributeInput(const FrontAttribute& attribute) noexcept;
@@ -172,6 +184,42 @@ private:
                             bool required, Span<const uint8> defaultBytes) noexcept;
     // 맵 이름의 별칭을 푼다(UE ResolveAliases — StackContext·Module). 오류면 None.
     Name AliasName(uint32 node, Name name, Guid id, Name pin) noexcept;
+    // 별칭 text로 name의 별칭을 푼다(text가 비면 단계 틀처럼 StackContext만). 오류면 None.
+    Name AliasNameWith(StringView alias, Name name, Guid id, Name pin) noexcept;
+    // 노드 틀 별칭 글이다(단계 틀은 빈 값).
+    StringView FrameAlias(uint32 node, NameLease& lease) const noexcept;
+    // 들어온 맵 사슬에 "<alias>.<P>" 쓰기가 있고 P가 노드의 static 입력 핀이면
+    // StaticSwitchSetDirectly를 남긴다(UE SwitchPinFoundForSetPin). 할당 실패면 false.
+    bool CheckStaticSetDirectly(uint32 node, StringView alias) noexcept;
+
+    // 즉시 상수·Assignment·번역기 상수(PlumeScriptTranslatorRapid.cpp — 6.12.7절).
+    // 즉시 상수 타입인가(UE IsRapidIterationType — bool·enum·parameterMap·객체·포트가 아님).
+    static bool IsRapidIterationType(PlumeTypeId type) noexcept;
+    // 별칭 전 이름이 Module. 이름공간인가(UE IsAliasedModuleParameter — 대소문자 무시).
+    bool IsModuleInputName(Name name) const noexcept;
+    // 노드 틀의 호출 깊이다(단계 틀 0).
+    uint32 DepthOf(uint32 node) const noexcept;
+    // 즉시 상수 이름: emitterName이 있으면 "Constants.<emitterName>.<aliased>", 비면 aliased.
+    bool RapidName(StringView aliased, StringBuilderBase& out) const noexcept;
+    // 즉시 상수 값이다: rapidIteration이면 uniform(defaultBytes가 기본값), 아니면
+    // rapidIterationValues의 이름·타입 같은 값, 없으면 defaultBytes 값, 없으면 0. defaultBytes
+    // 길이가 타입 크기와 다르면 InvalidPinValue다(기본값 상수는 굽기 때만 만든다).
+    uint32 RapidConstant(StringView text, PlumeTypeId type, Span<const uint8> defaultBytes,
+                         Guid node, Name pin) noexcept;
+    // 즉시 상수 후보 맵 읽기다: 읽기 규칙 1·2, 아니면 즉시 상수(떨어진 값 기록에 남김).
+    uint32 ReadRapidParameter(Name name, PlumeTypeId type, uint32 head,
+                              Span<const uint8> defaultBytes, Guid node, Name pin) noexcept;
+    // RapidIterationParameter usage Plume.Input 값이다.
+    uint32 RapidInputValue(uint32 node, StringView text, PlumePinTypeRef type,
+                           Span<const uint8> defaultBytes, Guid id, Name pin) noexcept;
+    // TranslatorConstant usage Plume.Input 값이다(Translator.CallID).
+    uint32 TranslatorConstantValue(StringView text, PlumePinTypeRef type, Guid id,
+                                   Name pin) noexcept;
+    bool LowerAssignment(uint32 node) noexcept;
+    // Assignment 대상 하나의 기본값(PlumeAssignmentDefault의 value·binding)이다: binding이면
+    // 들어온 맵(head)에서 그 엔진 상수 읽기, 아니면 value 값(비면 FrontNone — 읽기 규칙이 0).
+    uint32 AssignmentDefault(Span<const uint8> value, StringView binding, PlumePinTypeRef type,
+                             uint32 head, Guid id, Name pin) noexcept;
 
     // 노드(PlumeScriptTranslatorNodes.cpp).
     bool LowerReroute(uint32 node) noexcept;
@@ -271,6 +319,8 @@ private:
     bool tooLarge_ = false;
     // 낮춘 seed 난수 연산 수다(UE RandomCounterDeterministic — 번역마다 0부터, PUD60).
     uint32 seededCalls_ = 0;
+    // 낮춘 Translator.CallID 읽기 수다(UE GetUniqueCallerID — 번역마다 0부터, PUD63).
+    uint32 callIds_ = 0;
     // 고정 핀 이름(등록표 pool에서 찾는다 — 없으면 None).
     Name sourcePin_;
     Name destPin_;

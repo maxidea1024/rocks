@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 
 namespace rocks::ui {
@@ -66,6 +67,48 @@ TEST(UiFramework_ButtonDownMethodReleasesOnLeave) {
     REQUIRE(button.OnPointerEvent({PointerEventType::Down, {5, 5}}).capture);
     button.OnMouseLeave(0);
     CHECK(button.IsPressed());
+    button.OnPointerCaptureLost(PointerSource::Mouse, 0, 0);
+    REQUIRE(!button.IsPressed());
+    // 터치는 Down·Precise 활성이어도 capture한다 — Rocks 터치에는 이탈이 없어 이탈로 눌림을 풀 수
+    // 없다(20.15절). 뗌이 capture로 돌아와 눌림을 푼다.
+    REQUIRE(button.SetInputMethods(ButtonClickMethod::Down, ButtonClickMethod::Down,
+                                   ButtonPressMethod::DownAndUp));
+    const PointerReply touchDown =
+        button.OnPointerEvent({PointerEventType::Down, {5, 5}, 1, 0, PointerSource::Touch});
+    CHECK(touchDown.handled && touchDown.capture);
+    REQUIRE(button.OnPointerEvent({PointerEventType::Up, {60, 5}, 1, 0, PointerSource::Touch})
+                .releaseCapture);
+    CHECK(!button.IsPressed());
+    REQUIRE(button.SetInputMethods(ButtonClickMethod::Down, ButtonClickMethod::Precise,
+                                   ButtonPressMethod::DownAndUp));
+    CHECK(button.OnPointerEvent({PointerEventType::Down, {5, 5}, 1, 0, PointerSource::Touch})
+              .capture);
+    button.OnPointerCaptureLost(PointerSource::Touch, 0, 1);
+    CHECK(!button.IsPressed());
+}
+
+// 누름 없는 뗌의 hover는 뗀 사용자의 것이다 — 다른 사용자의 커서가 위에 있어도 실행하지
+// 않는다(20.15절).
+TEST(UiFramework_ButtonUnpressedReleaseUsesTheReleasingUsersHover) {
+    SystemAllocator allocator;
+    auto made = SharedPtr<Button>::TryMake(allocator, allocator);
+    REQUIRE(made);
+    SharedPtr<Button> button = Move(made.Value());
+    uint32 clicks = 0;
+    button->SetOnClicked(Delegate<void()>::CreateLambda([&]() noexcept { ++clicks; }));
+    REQUIRE(button->SetInputMethods(ButtonClickMethod::Up, ButtonClickMethod::DownAndUp,
+                                    ButtonPressMethod::Up));
+    Application app(allocator);
+    app.SetRoot(button);
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({40, 24}, {}), 1));
+    // 사용자 1의 커서만 버튼 위다.
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {5, 5}, 0, 1}));
+    REQUIRE(app.IsHovered(*button, 1) && !app.IsHovered(*button, 0));
+    CHECK(!button->OnPointerEvent({PointerEventType::Up, {5, 5}, 0, 0}).handled);
+    CHECK(clicks == 0);
+    CHECK(button->OnPointerEvent({PointerEventType::Up, {5, 5}, 0, 1}).handled);
+    CHECK(clicks == 1);
+    app.Shutdown();
 }
 
 TEST(UiFramework_ButtonPaintsFirstHoverAndLastLeaveAcrossUsers) {

@@ -79,8 +79,9 @@ Result<bool> InputAdapter::RouteWithin(const input::InputEvent& event,
 
     if (event.type == input::InputEventType::KeyDown ||
         event.type == input::InputEventType::KeyUp || event.type == input::InputEventType::Text) {
-        // 방향키·Tab은 초점 경로의 기본 키 처리가 navigation으로
-        // 바꾼다(Docs/Design/UiToolkit 20.7절 — 처리 안 된 키에 대체 navigation은 없다, UE와 같다).
+        // 방향키·Tab은 초점 경로가 처리하지 않으면 Application의 창 단계가 navigation으로 바꾼다
+        // (Docs/Design/UiToolkit 20.7절 — UE SWindow 단계와 같다). 창 초점의 navigation은 scope
+        // 없는 라우팅만이다.
         auto routed = application_.RouteKeyWithin(event.userId, event, scope);
         if (!routed || routed.Value() || event.type != input::InputEventType::KeyDown) {
             return routed;
