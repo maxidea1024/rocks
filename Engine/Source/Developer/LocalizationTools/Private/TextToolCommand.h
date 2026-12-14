@@ -38,6 +38,9 @@ public:
     // name은 명령 이름(출력 줄 머리 — "text-sync"), usage는 사용법 줄(끝에 줄바꿈)이다. 둘 다
     // 정적 문자열이다.
     TextToolCommand(StringView name, StringView usage, CommandletOutput& output) noexcept;
+    // files로 읽고 쓴다(시험이 파일 시스템을 바꿔 끼운다). files는 이 객체보다 오래 산다.
+    TextToolCommand(StringView name, StringView usage, CommandletOutput& output,
+                    platform::FileSystem& files) noexcept;
     TextToolCommand(const TextToolCommand&) = delete;
     TextToolCommand& operator=(const TextToolCommand&) = delete;
 
@@ -82,6 +85,10 @@ public:
     // 오류·깊이 초과는 표준 오류에 쓰고 ScanErrors()로 센다. invariants면 `Invariant` 자리도
     // 모은다. 오류: IO 실패(FailedAt으로 경로를 기억한다)·할당 실패·출력 실패.
     Result<void> Collect(bool invariants) noexcept;
+
+    // Collect처럼 루트(엔진, 엔진 플러그인, 프로젝트, 프로젝트 플러그인 순)만 찾는다(코드는 읽지
+    // 않는다 — 번역 파일만 다루는 text-accept·text-status). 오류: IO 실패(FailedAt)·할당 실패.
+    Result<void> CollectRoots() noexcept;
 
     // 진단 한 줄을 표준 오류에 쓴다(`<경로>:<행>:<열>: error|warning: <메시지>`, 행 0이면
     // `<경로>: …`). 경로는 Shown으로 줄인다.
@@ -138,6 +145,8 @@ private:
     static constexpr usize LineBytes = 512;
 
     Result<void> JoinPath(StringView directory, StringView name, String& out) const noexcept;
+    // 루트를 찾고 walkCode_면 코드 문구도 모은다(Collect·CollectRoots).
+    Result<void> Gather() noexcept;
     Result<void> AddRoot(StringView localization, StringView plugin) noexcept;
     Result<void> CollectPlugins(StringView folder) noexcept;
     Result<void> TooDeep(StringView relative) noexcept;
@@ -159,6 +168,8 @@ private:
     // 지금 걷는 루트의 기준 폴더(저장소 또는 프로젝트)다.
     StringView base_;
     bool collectInvariants_ = false;
+    // 루트를 찾으며 코드도 걷는지다(CollectRoots는 걷지 않는다).
+    bool walkCode_ = true;
     Array<TextSyncRoot> roots_;
     Array<String> pluginNames_;
     Array<TextToolInvariant> invariants_;
