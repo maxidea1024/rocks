@@ -6152,6 +6152,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::OptionalTarget::MakeInner",
+      "id": "7e38231725554aab880dfa781395bd40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::OptionalTarget::Twice",
       "id": "48d511158f0d4d1992489706448dcf7c",
       "aliases": [],

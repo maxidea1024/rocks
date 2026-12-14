@@ -235,6 +235,18 @@ public:
     void* StructArgument(usize index, const TypeLease& lease) noexcept;
     const void* StructResult(const TypeLease& lease) const noexcept;
 
+    // 형식 무관 Optional<struct> 반환 칸이다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.1절 i-D5).
+    // 반환 칸이 Optional이고 그 내부가 lease의 struct(TypeId와 native 형식)이면 참이다. 이때
+    // value는 값이 있으면 내부 struct 주소(StructResult처럼 경로 읽기만 한다), 없으면 null이다.
+    // 형식이 다르거나 준비 전이면 거짓이고 value는 null이다.
+    //
+    // 사용 예:
+    //   const void* inner = nullptr;
+    //   if (call.OptionalStructResult(lease.Value(), inner) && inner != nullptr) {
+    //       // PathTarget::Value(lease.Value(), lease.Value().Struct(), inner, allocator)로 읽는다
+    //   }
+    bool OptionalStructResult(const TypeLease& lease, const void*& value) const noexcept;
+
     // 마지막 Invoke에서 함수가 돌려준 실패 코드다(Result 함수가 아니거나 성공이면 None).
     ErrorCode FunctionError() const noexcept;
 

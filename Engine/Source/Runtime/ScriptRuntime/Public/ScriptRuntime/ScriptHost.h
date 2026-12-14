@@ -1232,6 +1232,15 @@ private:
     // Failure, 할당 실패는 call.Fail 뒤 null(Success)이다.
     Result<sparks::VmBuffer*> StructResultBuffer(sparks::VmHostCall& call, const Binding& binding,
                                                  const FunctionCall& invocation) noexcept;
+    // 엔진 struct 값(slot — lease 형식, layout 배치)을 VM struct 버퍼로 만든다(StructResultBuffer와
+    // 같은 결과 규칙).
+    Result<sparks::VmBuffer*> StructBufferAt(sparks::VmHostCall& call, const Binding& binding,
+                                             const TypeLease& lease, const void* slot,
+                                             usize layout) noexcept;
+    // 엔진 Optional<struct> 반환을 VM 결과 버퍼 칸에 쓴다(27장 31.1절 i-D5): 값이 없으면 null,
+    // 있으면 StructResultBuffer와 같은 그림 경로다. 형식 불일치는 원인 로그 뒤 계약 위반이다.
+    sparks::VmFaultKind WriteOptionalStructResult(sparks::VmHostCall& call, const Binding& binding,
+                                                  const FunctionCall& invocation) noexcept;
     // 그림 배열을 sizes(images·slots·children·strings 크기)로 되돌린다(임시 그림을 지운다).
     void TruncateImages(const usize (&sizes)[ImageArrays]) noexcept;
     // Sparks struct 상자 멤버 하나를 VM 자식(null = 빈 컨테이너·없음)으로 바꾼다(12절 EI2f8e3e2).
