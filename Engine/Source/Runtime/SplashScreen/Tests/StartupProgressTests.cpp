@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
+#include <Localization/CultureTag.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/TextContext.h>
 #include <Platform/Memory.h>
@@ -272,7 +273,8 @@ TEST(StartupProgress_SourceUsesCatalogAndEndsWithTheHub) {
                                      CodeTextSourceRevision("Starting services"), "서비스 시작"}};
     auto catalog = CatalogSnapshot::Create("ko", 1, Span<const CatalogEntry>(entries));
     REQUIRE(catalog);
-    auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    auto context = TextContextSnapshot::Create(CultureTag::Parse(catalog.Value().Culture()).Value(),
+                                               Span<const CatalogSnapshot>(&catalog.Value(), 1));
     REQUIRE(context);
     catalog.Value().Reset();
     auto startup = fixture.Begin();

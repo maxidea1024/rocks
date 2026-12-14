@@ -1,0 +1,114 @@
+# prefab 설계 — PF8c 부분 그래프 분할
+
+[목차](README.ko.md)
+
+### 16.38 PF8c 상세(개정 147)
+
+16.37.4절 요지(P6-D6 — 4096 노드를 넘는 펼침)를 구현 단위로 푼다. 지금은 펼친 원형이 본문 graph 하나라서, 노드 합이 `MaxPrefabNodes`(4096)를 넘으면 펼치기가 `CapacityExceeded`·`PrefabNodeLimit`로 실패한다(`PrefabExpander::CheckNodeLimit`, 걷기 어림 `PrefabResolve.cpp`). 그래서 편집기 열기·spawn·쿠킹·레벨 배치 쿠킹(16.37.3절 B3·B9)이 모두 같은 한도에 막힌다.
+
+#### 16.38.1 결정
+
+- **E1 원형은 그래프 목록이다.** `PrefabArchetype`의 본문 칸(`Body()`·`BodyTypes()`·`BodySubobjects()`·`Judged()`)을 `Graphs()`(`Span<const PrefabArchetypeGraph>`)로 바꾼다(하위호환 없음 — 옛 접근자는 지운다).
+  - 원소는 `{ Array<uint8> body; uint32 firstNode; uint32 nodeCount; Array<WorldBodyType> types; Array<WorldBodySubobject> subobjects; Array<uint32> imports; WorldBodyTableCheck judged; }`이다.
+  - 그래프는 원형 노드 순서의 **이어진 구간**이다(그래프 g는 `[firstNode, firstNode + nodeCount)` — 앞 그래프 끝 = 다음 그래프 처음). 노드 0개 원형은 그래프가 없다. 평범한 원형(저장 본문)은 그래프 하나다.
+  - `imports[slot − 1]`은 그 graph 외부 번호 slot이 가리키는 **원형 노드 번호**다. 가리킬 노드가 없으면 `PrefabGraphImportNone`(0xFFFFFFFF — 죽은 weak 대상, 아래 E4)이다. 그래프 하나면 늘 빈다.
+  - 노드 단위 표(`NodeInfo()`·`NodePaths()`·`NodeEntity`·`NodeKey`·`NodeType`·`Roots()`)는 지금처럼 원형 전체 번호다. `NodeType`의 선언 subobject `owner`도 원형 번호다(그래프 지역 Outer + firstNode).
+- **E2 나누기 규칙**(펼치기 — 원래 원형 경계, 16.37.4절).
+  - 단위: 층(본문 층·묶음 주 층·추가 중첩 층 — 15.16·15.22절)마다 그 층 원형의 그래프 하나가 단위 하나다(층 원형이 이미 여러 그래프면 그 그래프마다). 묶음 추가 Object는 Outer가 있으면 그 Outer 노드의 단위에, Outer 없는 추가 Object(Actor)는 Actor마다 그 Actor와 Outer 자손이 묶음 마지막 층 뒤의 새 단위 하나다(Actor마다 하나 — 묶기 손실이 작다). 선언 subobject는 소유 노드를 따른다. graph v2 노드 Outer는 같은 graph의 앞 노드여야 하므로(NodeTable `outer` — 0 또는 자기보다 앞 번호) Outer 사슬은 한 단위 안에 있어야 한다.
+  - 단위 크기는 묶기 전에 미리 센다(그 단위에 붙는 추가 Object와 그 선언 subobject 포함). `CollectBundleOutput`은 추가 노드를 모든 묶음 층 노드 뒤에 내므로, 노드 순서로 걸으며 세면 이미 닫은 앞 그래프에 추가 노드가 뒤늦게 붙어 4096을 넘을 수 있다. 그래서 단위마다 크기를 먼저 정하고 묶은 뒤 안정 분할로 놓는다.
+  - 묶기: 단위를 층 순서로 걸으며 지금 그래프에 더해 `MaxPrefabNodes` 이하면 더하고, 넘으면 새 그래프를 연다. 단위 하나가 `MaxPrefabNodes`를 넘으면 `CapacityExceeded`·`PrefabNodeLimit`와 Error 로그(그 층의 prefab·노드 수)다.
+  - 노드 순서: 그래프 하나면 지금 펼친 순서 그대로다(바이트·키 불변 — 4096 이하의 지금 원형은 아무것도 바뀌지 않는다). 둘 이상이면 그래프 순으로 놓고 그래프 안은 지금 순서를 지킨다(안정 분할 — Outer가 앞이라는 조건이 그대로 선다). 노드 번호를 쓰는 펼치기 칸(노드 정보·경로 번호·Entity·별칭 대상·진단 노드)은 같은 순열로 옮긴다.
+  - 합 한도: 펼친 노드 합(추가 노드 포함)은 `MaxPrefabInstanceNodes`(65536) 이하다. 넘으면 지금 문구 그대로 `PrefabNodeLimit`다(한도 이름만 바뀐다). 걷기 어림(`PrefabResolve.cpp`)도 같은 한도다. 인스턴스 하나가 spawn 묶음 한도와 같은 값 이하이므로 묶음마다 인스턴스가 적어도 하나다(`PrefabLimits.h` 주석을 고친다).
+  - 레벨 배치 Entity 다시 매기기 한도(`PrefabPlacementRemap.cpp` `MaxRemapEntities = MaxPrefabNodes * 2`, "펼침은 MaxPrefabNodes를 넘을 수 없다")를 `MaxPrefabInstanceNodes * 2`로 바꾼다. 두지 않으면 4096을 넘는 배치 복제가 strict 경로에서 `CapacityExceeded`, 그 밖에서 Warning과 옛 id 유지(복사 뒤 Entity 참조 어긋남)다.
+  - 그래프 수 한도 `MaxPrefabGraphs` = 64(이름 있는 상수). 이웃한 두 그래프의 합은 `MaxPrefabNodes`를 넘으므로(탐욕 묶기) 그래프 n개면 ⌊n/2⌋ × 4097 ≤ 65536이라 31 이하다. 상수는 쿠킹 형식 읽기 검사용이다.
+- **E3 그래프 사이 강한 참조는 graph import다**(D17 (a) 그대로). 다시 인코딩은 그래프마다 그 노드 집합을 `WorldBodyNodePolicy::Fixed`로 쓴다. 집합 밖 강한 참조는 Admit hook이 판정한다: 대상이 같은 원형의 다른 그래프 노드면 `Import`, 아니면 지금처럼 `Reject`.
+- **E4 그래프 사이 weak 참조도 graph import다**(D17 개정). D17은 graph v2에 weak import가 없어 그래프 사이 참조 표 + 사후 경로 쓰기를 골랐다. 그 뒤 ST4c1b(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.4절)가 `GraphWeakExternalPolicy::Import`를 더했다(형식 그대로 — 강한 import와 같은 slot 표). 그래서 weak도 import로 쓴다. 참조 표·경로 쓰기·Commit 뒤 쓰기가 없어 원자성과 코드가 단순하다. graph ApplyFields는 import 대상을 `transaction.AcquireType`으로 받아 같은 트랜잭션의 staged 객체를 받고, graph 안 weak 값은 지금도 staged 노드에 써진다. "staged weak 대상은 게시된 객체만"(펼치기 Commit 뒤 weak 행)은 RowWriter·`PathRestoreWeakReference` 경로(층 사이 행 — 15.24절)만의 제약이다.
+  - 여러 그래프를 쓸 때만 `weakExternals = Import`다(그래프 하나는 지금과 같은 byte — 집합 밖 weak는 지금처럼 0).
+  - Import 정책은 hook에 묻지 않는다. 그래서 죽은 대상이나 원형 밖 대상의 weak 값도 import가 된다. 그 slot은 `PrefabGraphImportNone`이고 spawn이 null import(미해결 — null로 쓰인다)로 넘긴다. 그래프 하나일 때의 "집합 밖 weak는 null"과 같은 결과다.
+- **E5 spawn은 그래프를 한 트랜잭션에 함께 올린다**(Prefab Private 공용 부품 `PrefabGraphStage` — spawn·펼치기·쿠킹 평탄화가 같이 쓴다).
+  1. 그래프마다 `BeginWorldBody`·`ValidateWorldBody`를 한다. 판정은 그 그래프의 `judged`, 삭제 표지는 원형 전체 표지를 그 구간으로 자른 것이다. import 타입(W4)은 slot마다 원형 `NodeType(imports[i])`의 타입이다(선언 subobject 노드면 소유 타입 스키마의 그 subobject 타입, `PrefabGraphImportNone`은 빈 TypeId — weak 전용 import라 강한 값이 쓰면 graph가 거부한다). 삭제 노드를 가리키는 import도 타입은 그대로 두고 3에서 handle만 null로 넘긴다.
+  2. 모든 그래프에 `CreateWorldBodyObjects`를 한다. 그 handle을 원형 노드 순서로 이어 원형 handle 표를 만든다.
+  3. 그래프마다 `ApplyWorldBodyFields(imports)`를 한다. import i는 원형 handle 표의 `imports[i]` 번째이고, 삭제 노드면 null(미해결 import — 그 값은 null)이다. 모든 그래프의 객체가 이미 있으므로 방향(앞·뒤 그래프)과 순환에 제약이 없다(OF 5.4 — 같은 트랜잭션 SCC).
+  4. override 적용(`OverrideApply::ApplyStaged(transaction, 원형 handle 표)`)을 모든 그래프 적용 뒤 한 번 한다. load의 `afterApply`는 쓰지 않는다.
+  5. 그래프마다 `CheckWorldBodyRequired`를 한다. 순서(필드 → override → Required)는 지금 `StageWorldBodyObjects` + `afterApply`와 같다.
+  6. 그 뒤(행 쓰기·클러스터 가입·Commit)는 지금 그대로이고, Commit 뒤 그래프마다 `FinishWorldBodyCommit`을 한다.
+  - 삭제 노드 참조 진단(13.6.2절)은 그래프 안 참조(`NodeSummary().removedReferences`)에, 삭제 노드를 가리키는 import 출현 수(`CountWorldBodyImportReferences` — 아래 W3)를 더한 값으로 낸다. 진단 노드는 referrer의 원형 번호다.
+  - 그래프 하나인 원형도 같은 부품을 탄다(단계 순서가 같아 결과도 같다).
+- **E6 쿠킹 형식**(PF8a C1 개정). 쿠킹 asset은 본문을 늘 그래프 목록으로 둔다(그래프 하나여도).
+  - `body`(bulk)는 그래프 byte를 차례로 이은 것이다.
+  - 새 칸 `cookedGraphs`(`Array<PrefabCookedGraph>`, MaxElements 64 = `MaxPrefabGraphs`)의 원소는 `{ uint32 byteCount; uint32 nodeCount; Array<WorldBodyType> types; Array<WorldBodySubobject> subobjects; Array<uint32> imports; }`이다.
+  - `nodeInfo`·`cookedNodePaths`는 원형 전체 노드 순서이고, `objectCount`는 노드 합이다.
+  - `bodyTypes`·`bodySubobjects`는 그래프 표의 합집합이다(유도 키·타입 닫힘·지문 행이 지금처럼 읽는다).
+  - MaxElements 65536(`MaxPrefabInstanceNodes`): `nodeInfo`·`cookedNodePaths`·`cookedPaths`(경로 행은 펼친 중첩 배치마다 — 4096을 넘을 수 있다)·`cookedPathAliases`(층마다 올린 접두 별칭 — 층 수만큼 늘어 4096을 넘을 수 있다). `cookedAliases`는 이미 65536이다. 같은 값의 이름 있는 한도를 쓰고, MaxElements 대조 시험이 본다. 편집기 저장 본문의 노드 수 한도는 코드 검사 `MaxPrefabNodes` 그대로다. `PrefabAsset_NodeInfoMaxElementsMatchesLimit`는 새 값과 대조한다.
+  - 편집기 asset은 `cookedGraphs`가 빈다(본문은 `body` 하나 — 지금 그대로). 모양 검사(`PrefabComposition.cpp`): `HasNoCookedFields`에 `cookedGraphs`를 넣고(편집기 asset에 남으면 거부), `ValidCookedShape`는 objectCount 0이면 `cookedGraphs`도 빈다를 본다.
+  - 편집기 쿠커(`PrefabCook.cpp` — 지금 `bulk.Add(archetype.Body())`)는 그래프 byte를 차례로 이어 쓰고 `cookedGraphs`를 채운다.
+  - 게임 해석 검사(손상은 `CorruptData`·`CorruptPackage`와 Error 로그):
+    - 그래프 수 1..64(노드 0개면 0).
+    - 각 nodeCount 1..`MaxPrefabNodes`, 각 byteCount 1..`MaxPrefabBodyBytes`. graph 한도(`MakePrefabGraphLimits` — 필드·원소 합)는 그래프마다 걸리므로 원형 전체 합은 그래프 수 배까지 된다.
+    - byteCount 합 = body 크기, nodeCount 합 = objectCount = nodeInfo 수.
+    - import는 objectCount 미만이거나 `PrefabGraphImportNone`, 자기 그래프를 가리키지 않음, 수는 그 graph 외부 참조 수와 같음.
+    - 그래프마다 NodeTable이 그 nodeInfo 구간과 맞음(`ValidatePrefabNodeInfo`를 구간마다).
+    - 그래프 표의 합집합 = `bodyTypes`·`bodySubobjects`.
+  - `PrefabCookFlattenVersion`을 올린다(쿠킹 키가 바뀐다 — TestContent 재쿠킹).
+- **E7 쿠킹 평탄화**(`CookPrefabArchetype`). 편집기 원형을 E5 부품으로 임시 Registry에 올리고, EditorOnly 노드를 빼고, 그래프마다 Cooked로 다시 인코딩한다. 나누기는 편집기 원형의 그래프 구간을 그대로 쓴다. 뺀 노드만큼 구간이 줄고, 비게 된 그래프는 없앤다. import는 남은 노드 번호로 다시 매긴다. 뺀 노드를 가리키던 강한 참조는 C5 검사가 이미 거부하고, weak는 `PrefabGraphImportNone`이 된다. 그래프 수가 줄기만 하므로 새로 나누지 않는다.
+- **E8 노드 표 읽기 공용 함수.** 원형 본문 NodeTable을 읽던 곳(override 수집·번호 다시 매기기·제자리 갱신·되돌리기 계획·쿠킹 평탄화·`SamePrefabArchetypeShape`)은 Prefab 공개 함수 `ReadPrefabArchetypeNodes(allocator, archetype, Array<GraphNodeTableEntry>& out)`를 쓴다.
+  - 그래프마다 `ReadGraphNodeTable`을 부르고, `outer`를 원형 번호로 옮긴다(지역 outer + firstNode, 0은 그대로 — 원형 번호 + 1 표기). record는 원형 그래프 byte를 가리킨다(원형 수명).
+  - `SamePrefabArchetypeShape`는 그래프 구간·import 표가 같은지도 본다(다르면 다른 모양 — 제자리 갱신을 하지 않는다).
+  - 주석·사용 예도 고친다: `PrefabBodyEncodeResult`("외부 참조 0" — 여러 그래프면 import가 있다), `PrefabCookFlatten.h`, `PrefabArchetype.h`의 spawn 예, `PrefabSpawn.h`의 `ObjectHandle nodes[MaxPrefabNodes]` 예(원형 노드는 65536까지), `AssetDiagnostic.h` `PrefabNodeLimit` 설명.
+- **E9 W 선행(WorldBody·ObjectSerialization).**
+  - W1 단계 나누기: `CreateWorldBodyObjects(stage, transaction) → Result<Span<const ObjectHandle>>`, `ApplyWorldBodyFields(stage, transaction, Span<const ObjectHandle> imports)`(options.afterApply가 있으면 그 뒤에 부른다), `CheckWorldBodyRequired(stage, transaction)`. 순서를 어기거나 두 번 부르면 `InvalidArgument`이고 transaction을 고정한다. 한 단계가 실패하면 그 뒤의 단계와 `FinishWorldBodyCommit`도 `InvalidArgument`다(afterApply 실패 뒤 Required가 지나 Finish 조건이 서지 않게). `StageWorldBodyObjects`는 셋을 imports 없이 차례로 부른 것과 같다.
+  - W2 인코딩 외부: `WorldBodyEncodeOptions::weakExternals`(`GraphWeakExternalPolicy`, 기본 Default)와 `WorldBodyEncodeResult::externals`(slot 순 `GraphExternal` — graph 저장 결과 `Externals()`의 사본, target·type·required·weakOnly. 인코딩이 그 type을 `DescribeWorldBody`의 importTypes로 넘기고, 해석도 그 type을 `importTypes`로 준다. 회수된 weak 대상은 빈 TypeId·weakOnly다). Include 정책과 Import를 함께 주면 graph가 `InvalidArgument`다(그대로 넘긴다).
+  - W4 import 타입: `WorldBodyLoadOptions::importTypes`(`Span<const TypeId>` — Stage가 사는 동안 유효)를 더하고 `ValidateWorldBody`가 graph 입력 `importTypes`로 넘긴다. 지금은 넘기지 않아 import 있는 graph가 Validate에서 실패한다(외부 수와 길이 다름). 길이가 다르면 graph Validate의 `InvalidArgument`를 지금 규칙대로 본문 손상 `CorruptData`·`CorruptPackage`로 바꾼다(import 표와 본문이 어긋난 것은 쿠킹 데이터 손상이다 — graph header 외부 수를 따로 읽는 공개 함수가 없다). 본문 타입 표 검사(표의 모든 행이 노드에 쓰여야 함)는 import 타입을 표에 넣지 않는다 — import 대상 타입은 그 노드가 속한 그래프 표가 판정한다.
+  - W3 import 참조 수: `ObjectGraphStage::CountImportReferences(node, Span<const uint8> importMask) → Result<uint32>`. 그 노드 값 가운데 외부 번호 i의 `importMask[i − 1]`가 0이 아닌 참조 값(배열 원소마다, weak 포함)을 센다. mask 길이는 외부 참조 수와 같아야 한다. Validate 전·범위 밖·길이 다름은 `InvalidArgument`다. WorldBody `CountWorldBodyImportReferences(stage, node, mask)`가 그대로 넘긴다.
+- **E10 바뀌지 않는 것.**
+  - 저장 prefab 본문(편집기 저장·세션 저장)은 그래프 하나·4096 이하 그대로다. 세션이 4096을 넘는 펼침을 열 수는 있다. 그 세션 본문을 더 키워 저장하면 지금처럼 `PrefabNodeLimit`다.
+  - 레벨 배치·추적 항목·수집·전파는 원형 노드 번호로 일하므로 그래프 경계를 모른다(E8 함수만 바뀐다).
+  - 층 원형(`MakePrefabLayeredArchetype`)도 펼치기라 같은 규칙으로 나뉜다.
+- **UE 대응.** UE는 Level Instance·Packed Level Actor가 레벨 단위로 나뉘고, 한 Actor 그래프의 노드 수 한도를 두지 않는다. Rocks의 4096은 graph 한 개의 저장 한도이고 그래프 목록은 그 위의 펼침 단위다. 그래서 UE보다 좁지 않다(합 65536).
+
+#### 16.38.2 나누기
+
+- **PF8c1 W 선행**(ObjectSerialization·WorldBody): E9 W1–W4와 그 시험.
+- **PF8c2 원형 그래프 목록**(Prefab·PrefabEditor):
+  - E1·E2·E3·E4·E5·E8·E10.
+  - 펼치기가 그래프마다 인코딩한다(`EncodePrefabNodes`에 노드 부분집합 + 같은 원형 다른 그래프 노드의 handle → 번호 표).
+  - 프리팹 graph 한도(`MakePrefabGraphLimits`)의 외부 참조 수 0을 `MaxPrefabGraphImports`(= `MaxPrefabInstanceNodes` — 한 그래프가 가리키는 다른 그래프 노드 수 이하)로 올린다. 저장 prefab 본문은 외부 참조가 없어 import 타입 없이 Validate하므로, 외부가 섞이면 지금처럼 손상(`CorruptData`)이다.
+  - 해석 입력(`PrefabArchetypeInput`)은 편집기 저장 본문 하나 그대로다(쿠킹 입력은 PF8c3).
+- **PF8c3 쿠킹 형식**(Prefab·PrefabEditor): E6·E7(새 반사 항목은 stable ID 등록 — `cookedGraphs`는 `ids add --field`, `PrefabCookedGraph`는 `ids add --type`), `CopyPrefabArchetypeInput`·`ResolvePrefabArchetype` 쿠킹 그래프 목록, 16.37.3절 B3·B9의 한도 주의 지우기, TestContent 재쿠킹.
+
+#### 16.38.3 시험
+
+PF8c1:
+
+- `ObjectGraph_CountImportReferences`(ObjectSerialization `WeakExternalImportGraphTests.cpp`): 강한·weak·배열 원소 import 출현을 mask대로 센다. 길이 다름·Validate 전·범위 밖은 `InvalidArgument`다.
+- `WorldBody_SplitStageMatchesStage`: Create → Apply → Required가 `StageWorldBodyObjects`와 같은 객체·값이다. 순서 어김·두 번 부름은 `InvalidArgument`이고 transaction이 고정된다. Apply가 실패(imports 수 틀림·afterApply 실패)한 뒤의 Required·Finish는 `InvalidArgument`이고 Commit이 실패한다.
+- `WorldBody_CrossGraphImports`: 두 본문을 Fixed + Admit(강한 Import) + weak Import로 인코딩한다. 한 트랜잭션에서 Create 둘 → Apply(서로의 handle) → Required → Commit 하면 양방향 강한·weak 참조가 서로의 새 객체를 가리킨다. Required 강한 import 자리에 null import를 주면 Required 거부다.
+- `WorldBody_ImportTypesValidate`: import 있는 본문은 `importTypes`가 없거나 길이가 다르면 Validate `CorruptData`·`CorruptPackage`이고, 맞으면 지난다. 빈 TypeId import를 강한 값이 쓰면 graph 계약대로 `StaleHandle`이다.
+- `WorldBody_EncodeExternalsInSlotOrder`: `externals`가 slot 순 target이고, Default 정책의 집합 밖 weak는 0이며 외부가 없다.
+- `WorldBody_DeadWeakImport`: 인코딩 전에 회수된 weak 대상은 빈 TypeId·weakOnly 외부가 되고, 그 본문이 Describe와 Validate를 지나며, null import로 올리면 그 값이 null이다(E4 `PrefabGraphImportNone`이 기대는 경로). Include 정책과 weak Import를 함께 주면 `InvalidArgument`다.
+
+PF8c2:
+
+- `PrefabExpand_SplitsOver4096IntoGraphs`(Prefab): 3000 노드 prefab을 두 번 중첩한 prefab(바깥 본문 노드가 두 중첩 노드를 강한·weak 참조, 두 번째 중첩 노드가 첫 번째를 강한 참조 — 중첩 override 값)을 펼치면 그래프 셋 이상이다.
+  - 각 그래프 ≤ 4096, 구간이 이어지고, 그래프 안 Outer가 앞이다.
+  - spawn한 값·참조 대상이 노드 Entity로 대조해 맞다.
+  - `NodeEntity`·`NodeKey`·`FindNode`가 그래프와 무관하게 같다.
+- `PrefabExpand_SingleGraphUnchanged`: 4096 이하 펼침은 그래프 하나(firstNode 0, nodeCount = NodeCount())이고 import가 없다. 노드 순서가 펼친 순서 그대로다(기존 펼치기·쿠킹 결정성·키 시험이 바뀌지 않고 통과한다).
+- `PrefabExpand_UnitOverLimitFails`: 한 층 Actor에 추가 Component를 더해 단위가 4096을 넘으면 `PrefabNodeLimit`다. 4096 노드 prefab 17개 중첩(합 69632)이면 Stage 전에 `PrefabNodeLimit`다.
+- `PrefabSpawn_MultiGraphOverrides`: 여러 그래프 원형에 override를 준다.
+  - 뒤 그래프 노드 값이 적용된다.
+  - 앞 그래프 노드를 삭제하면, 뒤 그래프에서 그것을 가리키던 값이 null이고 삭제 참조 진단이 referrer 원형 번호로 난다.
+  - 뒤 그래프 Actor에 추가 Component를 단다.
+  - Required 강한 참조 대상 삭제는 지금처럼 거부한다.
+- `PrefabSpawn_MultiGraphAtomic`: 뒤 그래프 Required 실패면 앞 그래프 객체도 공개되지 않는다(전부 Rollback).
+- `PrefabEditing_MultiGraphCollectRoundTrip`(PrefabEditor): 4096을 넘는 인스턴스를 수집하면 빈 집합이다. 뒤 그래프 노드 값을 바꾸고 수집하면 항목 하나, 되돌리면 빈 집합이다. 제자리 갱신·전파가 원형 바뀜을 따라간다.
+- `PrefabArchetypeShape_GraphPartition`: 노드가 같아도 그래프 구간이 다르면 다른 모양이다.
+
+PF8c3:
+
+- `PrefabCook_SplitsOver4096IntoPartialGraphs`(16.37.5절의 이름): 쿠킹 asset `cookedGraphs` 수·구간·import가 편집기 원형과 같고(EditorOnly 뺀 만큼), 게임 해석 원형 spawn 값이 편집기 spawn과 같다(EditorOnly 제외).
+- `PrefabSpawn_PartialGraphCrossReferences`(16.37.5절의 이름 — 강한 import·weak import): 쿠킹 원형에서 그래프 사이 강한·weak 참조가 맞는 새 객체를 가리킨다. EditorOnly 노드를 가리키던 weak는 null이다.
+- `PrefabCook_EditorOnlyEmptiesGraph`: 한 그래프 노드가 모두 EditorOnly면 쿠킹 그래프 수가 하나 준다.
+- `PrefabCookedArchetype_RejectsBadGraphs`: 그래프 수 0(노드 있음)·65, nodeCount 0·4097, byteCount 합·nodeCount 합 어긋남, import 범위 밖·자기 그래프, import 수가 외부 수와 다름, 합집합 표 어긋남이 각각 `CorruptPackage`다.
+- `PrefabPlacementRemap_Over4096`(PrefabEditor — PF8c2): 4096을 넘는 배치를 복제하면 모든 노드 Entity·SoftEntityId가 새 instanceGuid 기준으로 다시 매겨진다(경고 없음).
+- `LevelCook_PlacementOver4096Cooks`(LevelAssetsEditor): 4096을 넘는 prefab 배치(값 항목 포함)를 가진 레벨을 쿠킹·게임 로드하면 펼쳐지고 실패 배치 0이다(16.37.3절 B3·B9의 한도 주의가 풀림).

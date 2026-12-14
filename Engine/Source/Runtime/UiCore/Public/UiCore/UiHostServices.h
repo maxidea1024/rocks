@@ -180,6 +180,14 @@ public:
     const TextContextSnapshot& TextContext() const noexcept;
     // 지금 문맥의 revision이다(없으면 0 — Localization 8.3절의 프로세스 전역 값).
     uint64 TextRevision() const noexcept;
+    // 이 호스트 아래 요소가 문구를 다시 적용하게 한다(Docs/Design/Localization 9.3절 LZ3f1 — 문맥은
+    // 그대로이고 글꼴 언어가 바뀐 때, UE 언어 변경의 InvalidateAllWidgets). 다음 측정에서 모든
+    // 요소가 ApplyTextContext를 다시 받는다.
+    void InvalidateTextShaping() noexcept;
+    // 문구 적용 표지다. SetTextContext와 InvalidateTextShaping이 프로세스 전역 계수에서 새 값을
+    // 받는다(다른 호스트로 옮긴 요소도 다시 적용하게 — 호스트마다 다르다). 문맥을 건 적 없는
+    // 호스트는 0이다. Element가 마지막으로 적용한 값과 비교한다.
+    uint64 TextEpoch() const noexcept;
 
 private:
     // 표의 모든 metric 키를 지금 스타일로 푼다(metricRevision_이 StyleRevision과 다를 때).
@@ -216,6 +224,7 @@ private:
     mutable float floatMetrics_[FloatMetricKeyCount] = {};
     mutable Vec4 marginMetrics_[MarginMetricKeyCount] = {};
     TextContextSnapshot textContext_;
+    uint64 textEpoch_ = 0;
 };
 
 } // namespace rocks::ui

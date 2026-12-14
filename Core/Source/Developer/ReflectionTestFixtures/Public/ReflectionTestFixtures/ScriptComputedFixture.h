@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
+#include <Object/ObjectRefs.h>
 #include <ReflectionTestFixtures/ScriptStructFixture.h>
 
 // 계산 속성 fixture다(Docs/Design/ScriptRuntime/README.ko.md 12절 EI2f7 — Sparks host가
@@ -93,6 +94,13 @@ public:
         maybe = value;
     }
 
+    // null 아님 객체 참조 속성이다(SparksBinding B32 개정 14 — ScriptNonNull getter, schema 타입
+    // `ComputedTarget`). partner가 null이면 host가 읽기를 계약 위반으로 멈춘다.
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Partner", ScriptNonNull)
+    WeakObjectRef<ComputedTarget> GetPartner() const noexcept {
+        return WeakObjectRef<ComputedTarget>(partner);
+    }
+
     // 묶기 거부 시험용이다: Pure가 아닌 const 함수, static·Result getter, 매개변수 형식이 다르거나
     // 둘인 setter, aggregate Optional getter.
     ROCKS_FUNCTION() int32 Impure() const noexcept {
@@ -128,6 +136,7 @@ public:
     ROCKS_NATIVE() Optional<int32> maybe;
     ROCKS_NATIVE() float ratio = 0.0f;
     ROCKS_NATIVE() int32 setterCalls = 0;
+    ROCKS_NATIVE() ObjectHandle partner;
 
 private:
     ROCKS_NATIVE() Allocator* allocator_;

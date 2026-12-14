@@ -95,7 +95,13 @@ public:
         return set;
     }
 
+    uint64 ShapingGeneration() const noexcept override {
+        return generation;
+    }
+
     Array<TextShapeRun> runs;
+    // 글꼴 언어 세대다(시험이 올려 글꼴 언어 변경을 흉내 낸다 — Localization 9.3절 LZ3f1).
+    uint64 generation = 0;
     // 마지막으로 모양 낸 글자다(툴팁·힌트 확인).
     String last;
     // ShapeRuns를 부른 수다(다시 분석 생략 확인).

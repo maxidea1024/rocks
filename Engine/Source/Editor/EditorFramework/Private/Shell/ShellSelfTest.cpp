@@ -27,6 +27,7 @@
 #include "ShellSparksDictionary.h"
 #include "ShellSelfTestTryout.h"
 #include "ShellToolBar.h"
+#include "ShellTryout.h"
 #include "StatusBarProgressArea.h"
 #include "ToolPartsGallery.h"
 
@@ -56,6 +57,7 @@
 #include <ToolElements/Menus/MenuBar.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/ToolBars/ToolBar.h>
+#include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -122,12 +124,18 @@ constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
 constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
 // New Level 경로 대화상자 캡처다(38장 38.4절).
 constexpr StringView NewLevelDialogFileName = "NewLevelDialog.ppm";
+// Import Content 경로 대화상자 캡처다(36장 36.4절).
+constexpr StringView ImportContentDialogFileName = "ImportContentDialog.ppm";
+// Add 메뉴 열림 캡처다(36장 36.4절 — PA3b).
+constexpr StringView ToolBarAddMenuFileName = "ToolBarAddMenu.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
-// 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Play·Resume·Pause·
-// Skip·Stop).
+// 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
+// 16)·구분선·Play·Resume·Pause·Skip·Stop).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
-constexpr usize ToolBarSelfTestBlockCount = 8;
+constexpr usize ToolBarSelfTestBlockCount = 10;
+// Add 콤보 블록 번호다.
+constexpr usize ToolBarAddBlock = 3;
 // 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
 constexpr StringView AssetWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
 constexpr StringView AssetWindowSelfTestName = "M_DefaultSurface";
@@ -1706,6 +1714,113 @@ void CheckNewLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
            "cancelling New Level closes the dialog without creating a level");
 }
 
+// Add 메뉴 검사다(36장 36.4절 — PA3a): Add 메뉴 첫 묶음이 Get Content이고 그 항목이 Import Content
+// 동작이며, 툴바 채우기 문맥의 LevelEditorMenuContext와 패널 셸 재료가 셸 레벨·타입·Tryout 상태를
+// 가리킨다(Tryout 중 참인지는 Tryout 검사가 본다 — 같은 객체).
+void CheckAddMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                  PanelRegistry& panels, ShellToolBar& toolBar, MenuRegistry& menus,
+                  ShellLevels& levels, ShellTryout& tryout, const auto& expect) noexcept {
+    Array<MenuOutlineItem> outline(allocator);
+    const bool outlined = menus.Outline(ShellAddQuickMenuName, outline).IsOk();
+    expect(outlined && outline.Size() >= 2 && outline[0].kind == MenuOutlineKind::Section &&
+               outline[0].name == ShellAddGetContentSection &&
+               outline[1].kind == MenuOutlineKind::Entry &&
+               outline[1].name == ShellAddImportContentEntry &&
+               outline[1].entry == MenuEntryKind::Action,
+           "the Add menu starts with Get Content and its Import Content action");
+    // LevelEditor가 배치 묶음 둘을 Get Content 뒤에 더한다(36장 36.3절 17).
+    const StringView sections[] = {ShellAddGetContentSection, ShellAddPlaceActorsSection,
+                                   ShellAddRecentSection};
+    usize sectionCount = 0;
+    bool sectionOrder = outlined;
+    for (const MenuOutlineItem& item : outline) {
+        if (item.kind != MenuOutlineKind::Section) {
+            continue;
+        }
+
+        sectionOrder = sectionOrder && sectionCount < 3 && item.name == sections[sectionCount];
+        ++sectionCount;
+    }
+
+    expect(sectionOrder && sectionCount == 3,
+           "the Add menu has Get Content, Place Actors and Recent in order");
+
+    // Add 콤보를 열면 메뉴(Get Content·Place Actors 분류)가 그려진다.
+    auto* combo =
+        toolBar.Main() != nullptr
+            ? ui::ElementCast<ui::ToolBarComboButton>(toolBar.Main()->BlockElement(ToolBarAddBlock))
+            : nullptr;
+    const bool opened =
+        combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
+    ui::Element* menu = opened ? combo->MenuContent() : nullptr;
+    expect(menu != nullptr, "the Add menu opens");
+    ShellImage image(allocator);
+    if (menu != nullptr && Capture(windows, primary, image)) {
+        auto bounds = menu->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the Add menu is drawn");
+        expect(WriteCapture(allocator, image, ToolBarAddMenuFileName),
+               "the Add menu capture is written");
+    } else {
+        expect(false, "the Add menu is captured");
+    }
+
+    if (combo != nullptr) {
+        combo->Close();
+        expect(!combo->IsOpen() && DrawShellFrames(windows), "the Add menu closes");
+    }
+
+    const ShellTryoutState* state = &tryout;
+    const LevelEditorMenuContext* context = toolBar.MenuContext();
+    expect(context != nullptr && context->levels == &levels.Session() &&
+               context->types != nullptr && context->tryout == state &&
+               !state->IsTryoutInProgress(),
+           "the tool bar fill context has the level editor menu context");
+    expect(panels.Services().tryout == state, "panels receive the shell Tryout state");
+}
+
+// Import Content 검사다(36장 36.4절 — PA3a): Add 메뉴의 Import Content가 켜져 있고, 누르면 폴더
+// 방식 경로 대화상자가 모달로 열리며(캡처 ImportContentDialog.ppm) Escape가 Cancel로 닫는다(임포트
+// 파일 대화상자는 열지 않는다).
+void CheckImportContentDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                              ShellToolBar& toolBar, const auto& expect) noexcept {
+    expect(toolBar.CanImportContent(), "Import Content is enabled with the path picker");
+    const bool opened = toolBar.ImportContent().IsOk();
+    expect(opened && toolBar.IsChoosingImportFolder() && !toolBar.CanImportContent() &&
+               toolBar.ImportContent().Error() == ErrorCode::NotReady,
+           "Import Content opens the path dialog once");
+    if (!opened || !DrawShellFrames(windows)) {
+        expect(false, "the Import Content dialog is shown");
+        return;
+    }
+
+    ui::UiWindow* modal = windows.ActiveModalWindow();
+    expect(modal != nullptr && windows.IsInputBlocked(primary),
+           "the Import Content dialog is the active modal window");
+    if (modal == nullptr) {
+        return;
+    }
+
+    ShellImage image(allocator);
+    if (Capture(windows, *modal, image)) {
+        const PixelRect body{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
+        expect(HasMarksOnOwnBackground(image.View(), body), "the Import Content dialog is drawn");
+        expect(WriteCapture(allocator, image, ImportContentDialogFileName),
+               "the Import Content dialog capture is written");
+    } else {
+        expect(false, "the Import Content dialog is captured");
+    }
+
+    const input::InputEvent escape = input::InputEvent::KeyDown(input::Key::Escape);
+    auto escaped = modal->App().RouteKey(0, escape);
+    expect(escaped && escaped.Value() && !toolBar.IsChoosingImportFolder(),
+           "Escape cancels the Import Content dialog");
+    (void)DrawShellFrames(windows);
+    expect(windows.ActiveModalWindow() == nullptr && toolBar.CanImportContent(),
+           "cancelling Import Content closes the dialog");
+}
+
 // New Level 만들기 검사다(38장 38.4절 — SL2, self-test 프로젝트에서만 — 레벨을 만든다): 열린 레벨
 // 없이 대화상자를 열고 이름 상자(처음 초점, 비운 NewLevel)에서 Enter를 누르면 OK로 닫히고 그 경로에
 // 레벨을 만들어 연다. 확인 뒤 닫는다(끝 검사는 열린 레벨이 없음을 본다).
@@ -2001,13 +2116,16 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                blockIs(0, ui::ToolBarBlockKind::Button, ui::icons::Save) &&
                blockIs(1, ui::ToolBarBlockKind::Button, ui::icons::BrowseContent) &&
                blockIs(2, ui::ToolBarBlockKind::Separator, {}) &&
-               blockIs(3, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
-               blockIs(4, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
-               blockIs(5, ui::ToolBarBlockKind::Button, ui::icons::Pause) &&
-               blockIs(6, ui::ToolBarBlockKind::Button, ui::icons::Skip) &&
-               blockIs(7, ui::ToolBarBlockKind::Button, ui::icons::Stop),
-           "the main tool bar has Save, Browse Level, a separator, Play, Resume, Pause, Skip "
-           "and Stop in order");
+               blockIs(ToolBarAddBlock, ui::ToolBarBlockKind::ComboButton, ShellAddContentIcon) &&
+               main->BlockAt(ToolBarAddBlock)->fill &&
+               blockIs(4, ui::ToolBarBlockKind::Separator, {}) &&
+               blockIs(5, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
+               blockIs(6, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
+               blockIs(7, ui::ToolBarBlockKind::Button, ui::icons::Pause) &&
+               blockIs(8, ui::ToolBarBlockKind::Button, ui::icons::Skip) &&
+               blockIs(9, ui::ToolBarBlockKind::Button, ui::icons::Stop),
+           "the main tool bar has Save, Browse Level, Add, Play, Resume, Pause, Skip and Stop in "
+           "order");
     // Play 묶음은 PlayWorld 명령이고 레벨이 없으면 모두 꺼지며 Play·Skip·Stop만 보인다(35.14절 4).
     struct PlayBlockExpectation {
         Guid command;
@@ -2019,7 +2137,7 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                                                    {PlayWorldPauseCommand, false},
                                                    {PlayWorldSkipCommand, true},
                                                    {PlayWorldStopCommand, true}};
-    constexpr usize playFirstBlock = 3;
+    constexpr usize playFirstBlock = 5;
     usize blockIndex = playFirstBlock;
     bool playCommandsMatch = true;
     bool playDisabled = true;
@@ -2255,6 +2373,7 @@ int32 RunShellSelfTest(
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
+    CheckAddMenu(allocator, windows, primary, panels, toolBar, menus, levels, tryout, expect);
     CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
                 selfTestType, expect);
@@ -2276,6 +2395,7 @@ int32 RunShellSelfTest(
     CheckAssetWindows(allocator, windows, primary, assets, kinds, assetWindows, expect);
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
     CheckNewLevelDialog(allocator, windows, primary, levels, expect);
+    CheckImportContentDialog(allocator, windows, primary, toolBar, expect);
     if (saveContent != nullptr) {
         CheckSaveContent(allocator, windows, assets, exits, *saveContent, expect);
     } else {

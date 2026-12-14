@@ -203,7 +203,8 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
            "the Tryout session runs after Play");
     expect(session != nullptr && session->Adoption().adopted.actors == TryoutSelfTestActors,
            "the Tryout world adopted the level actors");
-    expect(!tryout.CanPlay() && tryout.CanStop(), "Stop is enabled and Play is disabled in Tryout");
+    expect(!tryout.CanPlay() && tryout.CanStop() && tryout.IsTryoutInProgress(),
+           "Stop is enabled and Play is disabled in Tryout");
     // 레벨을 바꾸는 New Level·Open Level은 Tryout 중 꺼진다(38장 세부 4).
     expect(levels.IsTryoutRunning() && !levels.CanNewLevel() && !levels.CanOpenLevelDialog(),
            "New Level and Open Level are disabled during Tryout");
@@ -214,7 +215,8 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     // Stop(Esc)도 표시만 하고 다음 프레임이 끝낸다.
     expect(PressTryoutKey(app, PlayWorldStopChord.key, false), "Escape stops the Tryout session");
     const bool stopped = StepTryoutFrames(windows);
-    expect(stopped && tryout.Session() == nullptr && tryout.CanPlay() && !tryout.CanStop(),
+    expect(stopped && tryout.Session() == nullptr && tryout.CanPlay() && !tryout.CanStop() &&
+               !tryout.IsTryoutInProgress(),
            "the Tryout session ends after Stop and Play is enabled again");
 
     // 레벨을 닫으면 세션이 끝난다(35.5절 6).

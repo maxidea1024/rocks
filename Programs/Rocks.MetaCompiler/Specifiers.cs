@@ -575,8 +575,11 @@ internal static class Specifiers
         }
 
         // Sparks 노출 지정자(Docs/Design/SparksBinding.ko.md B11): 부속 지정자는 ScriptCallable과 함께만, Pure와 효과·일회성은 함께 쓸 수 없다.
+        // ScriptNonNull은 ScriptGetter와도 쓴다(개정 14 — B32, null 아님 계산 속성).
         bool scriptCallable = values.ContainsKey("ScriptCallable");
-        string? lone = new[] { "ScriptName", "ScriptEffects", "ScriptOneShot", "ScriptStageDeferred", "ScriptNonNull", "ScriptPerSecond" }.FirstOrDefault(values.ContainsKey);
+        bool getterSpecified = values.ContainsKey("ScriptGetter");
+        string? lone = new[] { "ScriptName", "ScriptEffects", "ScriptOneShot", "ScriptStageDeferred", "ScriptNonNull", "ScriptPerSecond" }
+            .FirstOrDefault(key => values.ContainsKey(key) && !(key == "ScriptNonNull" && getterSpecified));
         if (lone is not null && !scriptCallable)
         {
             throw new MetadataException($"{symbol}: {lone} needs ScriptCallable", "RMC2603",

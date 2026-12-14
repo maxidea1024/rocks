@@ -202,6 +202,26 @@ TEST(PlacementCatalog_TablesFollowUeOrder) {
     CHECK(PlacementCatalog::CategoryTable(PlacementCategory::All).IsEmpty());
 }
 
+// 남긴 이름 집합을 받으면 여러 목록이 함께 써서 이름마다 한 번만 Info다(36.3절 17 — 메뉴를 열
+// 때마다 새 목록).
+TEST(PlacementCatalog_SharedLeftOutNotesOnce) {
+    PlacementLogs logs;
+    PlacementTypes fixture;
+    REQUIRE(fixture.registered);
+    Array<String> leftOut(fixture.allocator);
+    Array<PlacementItem> items(fixture.allocator);
+    {
+        PlacementCatalog first(fixture.allocator, fixture.types, leftOut);
+        REQUIRE(first.Collect(PlacementCategory::VisualEffects, {}, items));
+    }
+
+    CHECK(leftOut.Size() == 4);
+    PlacementCatalog second(fixture.allocator, fixture.types, leftOut);
+    REQUIRE(second.Collect(PlacementCategory::VisualEffects, {}, items));
+    CHECK(leftOut.Size() == 4);
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 4);
+}
+
 TEST(PlacementCatalog_VolumesAndAllFilterTypes) {
     PlacementLogs logs;
     PlacementTypes fixture;

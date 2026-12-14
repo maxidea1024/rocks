@@ -7,6 +7,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/TextContext.h>
 #include <UiCore/ManualClock.h>
 #include <UiCore/Rendering/SurfaceRecorder.h>
 #include <UiFramework/Application/Application.h>
@@ -30,6 +31,19 @@ Result<void> Render(Allocator& allocator, UiRenderer& renderer, UiTextureId targ
                     Application& app, const SharedPtr<Element>& root, VectorImageAtlas& icons,
                     FontText& font, uint32 width, uint32 height, uint64 frame,
                     GalleryMaterials* materials, Array<uint8>& rgba) noexcept {
+    // 창 묶음 없이 그리므로 글꼴 언어를 여기서 기본 공급자의 언어로 맞춘다(Docs/Design/
+    // Localization 9.3절 LZ3f1 — UiWindowSet::SyncFontCulture와 같은 규칙).
+    if (TextContextProvider* provider = DefaultTextContextProvider()) {
+        const uint64 generation = font.ShapingGeneration();
+        if (auto set = font.SetCulture(provider->Acquire().Culture()); !set) {
+            return set;
+        }
+
+        if (font.ShapingGeneration() != generation) {
+            app.InvalidateTextShaping();
+        }
+    }
+
     const Vec2 size(static_cast<float>(width), static_cast<float>(height));
     if (auto arranged = app.PrepareLayout(Geometry::Root(size, {}), 1); !arranged) {
         return arranged;

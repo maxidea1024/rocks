@@ -58,6 +58,7 @@ TEST(TextService_StartsInSourceCulture) {
     CHECK(context.IsValid());
     CHECK(context.Revision() == SourceTextContextRevision);
     CHECK(context.Chain().IsEmpty());
+    CHECK(context.Culture() == SourceTextCulture);
     CHECK(ShowWith(context, "Edit.Copy", "Copy").View() == "Copy");
 }
 
@@ -78,6 +79,7 @@ TEST(TextService_PublishesCultureAndNotifies) {
     const TextContextSnapshot first = service->Acquire();
     REQUIRE(first.Chain().Size() == 1);
     CHECK(first.Chain()[0].Culture() == "ko");
+    CHECK(first.Culture() == "ko");
     CHECK(first.Revision() > SourceTextContextRevision);
     REQUIRE(journal.count == 1);
     CHECK(journal.revisions[0] == first.Revision());
@@ -91,6 +93,13 @@ TEST(TextService_PublishesCultureAndNotifies) {
     REQUIRE(journal.count == 2);
     CHECK(journal.revisions[1] == second.Revision());
     CHECK(ShowWith(first, "Edit.Copy", "Copy").View() == "복사");
+
+    // 문맥 언어는 고른 폴더가 아니라 요청한 태그다(9.3절 LZ3f1 — 글꼴·서식이 따른다).
+    REQUIRE(service->SetCulture("ko-KR"));
+    const TextContextSnapshot region = service->Acquire();
+    REQUIRE(region.Chain().Size() == 1);
+    CHECK(region.Chain()[0].Culture() == "ko");
+    CHECK(region.Culture() == "ko-KR");
 }
 
 // 사슬: ko-KR 요청은 ko-KR 폴더 다음 ko 폴더다. ko-KR의 낡은 번역이 ko의 맞는 번역을 가리지
@@ -154,6 +163,7 @@ TEST(TextService_SourceLanguageNeedsNoFolder) {
     REQUIRE(service->SetCulture("en_gb"));
     CHECK(service->Culture() == "en-GB");
     CHECK(service->Acquire().Chain().IsEmpty());
+    CHECK(service->Acquire().Culture() == "en-GB");
 
     StringBuilder<512> british(allocator);
     AppendAcceptedEntry(british, "Edit.Copy", "Copy (GB)", "Copy");

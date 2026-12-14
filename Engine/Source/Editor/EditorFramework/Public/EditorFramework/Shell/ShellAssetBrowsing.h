@@ -94,6 +94,11 @@ public:
     // provider 오류.
     Result<void> ShowAsset(AssetId asset) noexcept;
 
+    // folder(논리 경로)로 임포트를 연다(36장 36.3절 16 — Add 메뉴 Import Content). ShowAsset과 같이
+    // 주 브라우저를 보이게 한 뒤 provider의 ImportInto에 넘긴다. 오류: 그래도 걸린 것이 없으면
+    // NotReady, provider 오류.
+    Result<void> ImportInto(StringView folder) noexcept;
+
     // 에셋 선택기 재료다(Docs/Design/RocksStrata 33.13절 4 — 셸이 시작 때 한 번 준다). extensions는
     // 선택기 공장 등록부, args는 선택기 재료(lease는 비운다 — 등록부가 채운다)다. 둘 다 이 객체보다
     // 오래 산다. null이면 선택기를 만들지 않는다.
@@ -123,7 +128,8 @@ public:
 
     // owner가 붙은 창 위에 경로 대화상자를 연다(UE SDlgPickPath·SDlgPickAssetPath): 제목, 경로
     // 선택기(args.mode — 폴더 트리, 이름 방식이면 이름 상자), 단추 "OK"(선택기가 ready일 때만
-    // 켬)·"Cancel"이고 크기는 PathDialogSize다. 이름 상자 Enter·폴더 두 번 누르기는 OK다. done은
+    // 켬)·"Cancel"이고 크기는 PathDialogSize다. 이름 상자 Enter는 OK다(폴더 두 번 누르기는 펼침 —
+    // 38장 개정 5). done은
     // OK로 닫힐 때만 고른 경로로 한 번 부른다(Cancel·창 닫기는 부르지 않는다). 오류: 이미 열림
     // AlreadyExists, 재료·공장 없음 NotReady, 선택기 오류, 대화상자 오류 — 실패하면 done을
     // 부르지 않는다.
@@ -152,6 +158,9 @@ private:
     usize IndexOf(const AssetBrowsingProvider& provider) const noexcept;
     // index 자리를 끝(주 provider)으로 옮긴다.
     void MoveToFront(usize index) noexcept;
+    // 걸린 것이 없으면 대체 보이기를 부르고 주 provider 자리를 앞에 낸 뒤 주 provider다(없으면
+    // null — ShowAsset·ImportInto 공용).
+    AssetBrowsingProvider* RevealPrimary() noexcept;
     // 경로 선택기 바뀜을 받는다(고른 경로·OK 단추 켜짐). generation이 지금 대화상자 세대가
     // 아니면(닫힌 대화상자의 선택기) 무시한다.
     void KeepPathChoice(uint64 generation, StringView path, bool ready) noexcept;

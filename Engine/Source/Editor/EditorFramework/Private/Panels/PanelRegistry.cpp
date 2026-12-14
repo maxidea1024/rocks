@@ -169,6 +169,7 @@ Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& all
                                .menus = services_.menus,
                                .commands = services_.commands,
                                .mainFrameCommands = services_.mainFrameCommands,
+                               .tryout = services_.tryout,
                                .notifications = services_.notifications,
                                .assetBrowsing = services_.assetBrowsing,
                                .saving = services_.saving,

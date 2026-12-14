@@ -81,13 +81,21 @@ struct DeferredLightingInputs {
 // — 로그 없음(호출자가 Deferred view를 만날 때 알린다), 타입은 있는데 그 퍼뮤테이션이 없음은 Log
 // Error와 NotFound가 아닌 Unsupported(대체 없음), FullscreenTriangleVertex가 없거나 공유 상수·자원
 // 지도를 만들 수 없음은 Log Error와 그 오류다.
-// type은 DeferredLightingPixelType 또는 ReflectionEnvironmentPixelType(34.2절 RS10a — 같은
-// 파라미터· 퍼뮤테이션)이다.
+// type은 DeferredLightingPixelType, ReflectionEnvironmentPixelType(34.2절 RS10a) 또는
+// DeferredDefaultLitPixelType(43.5b절 BW2)이다(같은 파라미터·퍼뮤테이션).
 ROCKS_RENDERER_API Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
                                                      const SharedConstantSlotTable& slots,
                                                      bool clearCoatBottomNormal, bool irisNormal,
                                                      DeferredLightingShaders& out,
                                                      const shader::ShaderTypeName& type) noexcept;
+
+// view의 Deferred 직접광에 DefaultLit 전용 PS(DeferredDefaultLitPixelType — 43.5b절 BW2)를
+// 쓰는가다. shadingModelMask는 view base pass 묶음의 shading model 비트
+// OR(RendererSceneOutput::shadingModelMask — 비트 번호는 ShadingModel 값)이다. mask가 0이 아니고
+// DefaultLit·Unlit 비트만 있으며 GBuffer D가 없으면 참이다(UE 모바일 Deferred "DefaultLit만" 경로 —
+// ShadingModelMaskInView).
+ROCKS_RENDERER_API bool DeferredLightingUsesDefaultLitPixel(uint32 shadingModelMask,
+                                                            bool hasGBufferD) noexcept;
 
 // view 하나의 조명 pass를 넣는다(SceneColor Load·가산, view 사각형 viewport·scissor). 실패: 그래프
 // arena·파이프라인 오류(그래프 오류로도 남는다).
