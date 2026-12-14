@@ -8,6 +8,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/AssetReferenceFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
@@ -23,6 +24,8 @@ using namespace rocks;
 namespace outliner_actions_assets_tests_file {
 
 using editor::OutlinerActions;
+using world_fixture::AssetReferenceComponent;
+using world_fixture::AssetReferenceEntry;
 using world_fixture::AssetValueScene;
 using world_fixture::EditorValueScene;
 using world_fixture::SaveActor;
@@ -38,6 +41,11 @@ constexpr AssetId EditorTypeAsset{Guid{0xA55E7ull, 5}};
 constexpr AssetId SecondAsset{Guid{0xA55E7ull, 6}};
 constexpr AssetId OtherLevelAsset{Guid{0xA55E7ull, 7}};
 constexpr AssetId DoomedAsset{Guid{0xA55E7ull, 8}};
+constexpr AssetId IconAsset{Guid{0xA55E7ull, 9}};
+constexpr AssetId ListFirstAsset{Guid{0xA55E7ull, 10}};
+constexpr AssetId ListSecondAsset{Guid{0xA55E7ull, 11}};
+constexpr AssetId KeyFirstAsset{Guid{0xA55E7ull, 12}};
+constexpr AssetId KeySecondAsset{Guid{0xA55E7ull, 13}};
 
 // 편집 World 하나다(World 타입과 World 시험 fixture 타입을 등록한다).
 struct AssetsFixture {
@@ -189,6 +197,58 @@ TEST(OutlinerActions_ReferencedAssets) {
     REQUIRE(out.TryPushBack(DoomedAsset));
     REQUIRE(OutlinerActions::ReferencedAssets(fixture.allocator, world, level, nothing, out));
     CHECK(out.IsEmpty());
+}
+
+// 일반 AssetId 필드, Soft 참조 배열(null 원소 빠짐), AssetId 키 사전을 모두 모은다. 사전
+// 값 struct의 마지막 필드가 EditorOnly여도 다음 키는 빠지지 않는다(경로 단계별 EditorOnly).
+TEST(OutlinerActions_ReferencedAssetShapes) {
+    AssetsFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle actor = fixture.SpawnSaveActor(AssetId{});
+    REQUIRE(!actor.IsNull());
+    auto added = world.AddComponent<AssetReferenceComponent>(actor);
+    REQUIRE(added);
+    auto filled = world.With<AssetReferenceComponent>(
+        added.Value(), [&](AssetReferenceComponent& value) noexcept {
+            value.icon = IconAsset;
+            const AssetId listed[] = {ListFirstAsset, AssetId{}, ListSecondAsset};
+            for (const AssetId asset : listed) {
+                SoftObjectRef<> reference(fixture.allocator);
+                if (!reference.TryAssign(asset, StringView()) ||
+                    !value.list.TryPushBack(Move(reference))) {
+                    return false;
+                }
+            }
+
+            AssetReferenceEntry entry;
+            entry.weight = 1;
+            entry.note = 2;
+            return value.keyed.Insert(KeyFirstAsset, entry).IsOk() &&
+                   value.keyed.Insert(KeySecondAsset, entry).IsOk();
+        });
+    REQUIRE(filled && filled.Value());
+
+    Array<AssetId> out(fixture.allocator);
+    const ObjectHandle one[] = {actor};
+    REQUIRE(OutlinerActions::ReferencedAssets(fixture.allocator, world, world.PersistentLevel(),
+                                              one, out));
+    // 필드 사이 차례는 스키마 필드 차례(리플렉션 순회)라 정하지 않는다. 배열·사전 안은 원소 차례다.
+    const auto at = [&out](AssetId asset) noexcept {
+        for (usize index = 0; index < out.Size(); ++index) {
+            if (out[index] == asset) {
+                return index;
+            }
+        }
+
+        return out.Size();
+    };
+    REQUIRE(out.Size() == 5);
+    CHECK(at(IconAsset) < out.Size());
+    CHECK(at(ListFirstAsset) < at(ListSecondAsset));
+    CHECK(at(ListSecondAsset) < out.Size());
+    CHECK(at(KeyFirstAsset) < at(KeySecondAsset));
+    CHECK(at(KeySecondAsset) < out.Size());
 }
 
 } // namespace outliner_actions_assets_tests_file

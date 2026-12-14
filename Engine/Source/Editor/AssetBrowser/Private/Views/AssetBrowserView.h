@@ -377,10 +377,12 @@ private:
     void NotifyDrop(usize count) noexcept;
     // 끌어 놓기 대상 폴더의 표시 문구다(모델에 없으면 경로 마지막 구성 요소 값).
     Text DropFolderText() const noexcept;
-    // keys[0]의 폴더로 가서 그 폴더에 든 keys를 모두 고르고 keys[0]을 보이게 한다(빈 keys·없는
-    // 첫 키면 아무것도 하지 않는다). 그 폴더가 엔진 콘텐츠인데 숨긴 채면 Show Engine Content를
-    // 켜고 알린다.
-    void ShowInFolder(Span<const uint64> keys) noexcept;
+    // keys[0]의 폴더로 가서 그 폴더에 든 keys를 모두 고르고 keys[0]을 보이게 한다. 그 폴더가 엔진
+    // 콘텐츠인데 숨긴 채면 Show Engine Content를 켜고 알리고, 그 폴더 항목이 형식 필터에 가려졌으면
+    // 필터를 푼다.
+    // 오류: 빈 keys InvalidArgument, 첫 키가 모델에 없음·그 폴더 항목이 필터를 풀어도 목록에 없음
+    // NotFound, 고르기 실패(그 항목만 빠지고 나머지는 고른다 — Warning).
+    Result<void> ShowInFolder(Span<const uint64> keys) noexcept;
     // 찾아가기가 Show Engine Content를 켰다는 알림이다(UE "To show this asset, the following
     // setting has been changed ..." — 알림 서비스가 없으면 Info).
     void NotifyEngineContentShown(usize count) noexcept;

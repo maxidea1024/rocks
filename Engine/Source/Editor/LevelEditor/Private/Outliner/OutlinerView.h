@@ -365,6 +365,9 @@ private:
     bool watchingSelection_ = false;
     // Asset Options 재료(에셋 세션·브라우징·종류 등록부)가 없다는 Warning을 남겼다.
     mutable bool assetServicesWarned_ = false;
+    // 참조 모으기 실패를 알린 문서 revision이다(같은 실패를 메뉴마다 되풀이하지 않는다).
+    mutable bool referencesFailureWarned_ = false;
+    mutable uint64 referencesFailureRevision_ = 0;
     bool listening_ = false;
     bool initialized_ = false;
 };
