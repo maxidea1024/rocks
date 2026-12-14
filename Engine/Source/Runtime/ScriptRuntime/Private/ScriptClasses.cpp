@@ -443,9 +443,37 @@ struct ScriptClassOps {
                        "Sparks field {Field} of class {Class} is no longer declared (the object "
                        "still uses an older class revision)",
                        context.name, record->name.View());
+            return nullptr;
+        }
+
+        // 같은 FieldId라도 형식이나 담은 struct revision이 바뀌었으면 옛 함수표의 칸 해석이 맞지
+        // 않는다(28장 32.15절 b4b-D7).
+        if (found != &context && !SameFieldShape(*found, context)) {
+            Log::Error(LogScriptClass,
+                       "Sparks field {Field} of class {Class} changed its type (the object still "
+                       "uses an older class revision)",
+                       context.name, record->name.View());
+            return nullptr;
         }
 
         return found;
+    }
+
+    static bool SameValueType(const ValueType& left, const ValueType& right) noexcept {
+        return left.kind == right.kind && left.type == right.type;
+    }
+
+    // 두 필드 기록의 형식(값·원소·키)과 담은 struct revision이 같은지다(b4b-D7).
+    static bool SameFieldShape(const ScriptFieldRecord& left,
+                               const ScriptFieldRecord& right) noexcept {
+        if (left.kind != right.kind || !SameValueType(left.value, right.value) ||
+            !SameValueType(left.element, right.element) || !SameValueType(left.key, right.key) ||
+            left.structType.IsValid() != right.structType.IsValid()) {
+            return false;
+        }
+
+        return !left.structType.IsValid() ||
+               left.structType.Revision() == right.structType.Revision();
     }
 
     // 준비한 runtime(준비 저장소의 자리)의 필드 기록이다. 준비와 commit·discard 사이에 runtime은
@@ -4610,13 +4638,18 @@ struct ScriptClassOps {
                                       StringBuilderBase& reason) noexcept {
         const sparks::BytecodeModule& bytecode = linked.Module();
         TypeRegistry& types = *runtime.types_;
+        // revision 모드(28장 32.15절 b4b-D3)는 바뀐·새 enum만 새 기록으로 준비한다.
+        ScriptValueRevision* const revision = runtime.valueRevision_;
         for (const sparks::BytecodeType& type : bytecode.types) {
             if (type.kind != sparks::BytecodeTypeKind::Enum ||
-                (type.flags & sparks::BytecodeTypeDeclared) == 0 || type.id.IsZero()) {
+                (type.flags & sparks::BytecodeTypeDeclared) == 0 || type.id.IsZero() ||
+                (revision != nullptr && !revision->Has(GuidOf(type.id)))) {
                 continue;
             }
 
             const StringView name = bytecode.String(type.name);
+            const usize slot = revision != nullptr ? EnumSlot(runtime, GuidOf(type.id))
+                                                   : ScriptStagedValue::NoSlot;
             if (type.fieldCount > MaxSparksEnumCases) {
                 reason.AppendFormat("Sparks enum '{}': has more than {} cases", name,
                                     MaxSparksEnumCases);
@@ -4629,6 +4662,13 @@ struct ScriptClassOps {
             }
 
             if (pending) {
+                if (slot != ScriptStagedValue::NoSlot) {
+                    reason.AppendFormat("Sparks enum '{}': a case manifest id is pending, so the "
+                                        "reload cannot register its new revision",
+                                        name);
+                    return Result<void>::Failure(ErrorCode::Unsupported);
+                }
+
                 continue;
             }
 
@@ -4649,7 +4689,8 @@ struct ScriptClassOps {
             Array<EnumeratorSchema> values(*runtime.allocator_);
             if (toolName.HasFailed() || !record.toolName.TryAssign(toolName.View()) ||
                 !values.TryReserve(type.fieldCount) ||
-                !runtime.enums_.TryReserve(runtime.enums_.Size() + 1)) {
+                (revision != nullptr ? !revision->values.TryReserve(revision->values.Size() + 1)
+                                     : !runtime.enums_.TryReserve(runtime.enums_.Size() + 1))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
@@ -4683,6 +4724,21 @@ struct ScriptClassOps {
 
             RuntimeEnumOps ops;
             ops.nativeType = &record;
+            if (revision != nullptr) {
+                ScriptStagedValue staged;
+                if (auto registered = RegisterValueRevision(runtime, slot, TypeKind::Enum, name,
+                                                            schema, Move(ops), staged, reason);
+                    !registered) {
+                    return registered;
+                }
+
+                record.token = staged.token;
+                record.registration = true;
+                staged.enumRecord = Move(made.Value());
+                static_cast<void>(revision->values.TryPushBack(Move(staged))); // 예약했다
+                continue;
+            }
+
             auto token = types.RegisterEnum(schema, Move(ops));
             if (!token) {
                 // AlreadyExists는 같은 enum의 재등록(재적재 — TR·EI3 몫), 도구 이름 충돌, 또는
@@ -4698,6 +4754,78 @@ struct ScriptClassOps {
             static_cast<void>(runtime.enums_.TryPushBack(Move(made.Value()))); // 예약했다
         }
 
+        return Result<void>::Success();
+    }
+
+    // enums_·structs_에서 id 기록의 번호다(없으면 NoSlot — revision 모드의 지금 기록).
+    static usize EnumSlot(const ScriptRuntime& runtime, TypeId id) noexcept {
+        for (usize at = 0; at < runtime.enums_.Size(); ++at) {
+            if (runtime.enums_[at]->id == id) {
+                return at;
+            }
+        }
+
+        return ScriptStagedValue::NoSlot;
+    }
+
+    static usize StructSlot(const ScriptRuntime& runtime, TypeId id) noexcept {
+        for (usize at = 0; at < runtime.structs_.Size(); ++at) {
+            if (runtime.structs_[at]->id == id) {
+                return at;
+            }
+        }
+
+        return ScriptStagedValue::NoSlot;
+    }
+
+    static Result<TypeRegistrationToken>
+    RegisterValue(TypeRegistry& types, const EnumSchema& schema, RuntimeEnumOps ops) noexcept {
+        return types.RegisterEnum(schema, Move(ops));
+    }
+
+    static Result<TypeRegistrationToken>
+    RegisterValue(TypeRegistry& types, const TypeSchema& schema, RuntimeStructOps ops) noexcept {
+        return types.RegisterStruct(schema, Move(ops));
+    }
+
+    // revision 모드 등록(b4b-D3): 지금 기록(slot)이 있으면 그 revision lease를 먼저 쥐고(되돌리기
+    // 몫) 새 revision을, 없으면 새 등록을 한다. staged에 slot·module·lease·token을 채운다.
+    template <typename Schema, typename Ops>
+    static Result<void> RegisterValueRevision(ScriptRuntime& runtime, usize slot, TypeKind kind,
+                                              StringView name, const Schema& schema, Ops ops,
+                                              ScriptStagedValue& staged,
+                                              StringBuilderBase& reason) noexcept {
+        TypeRegistry& types = *runtime.types_;
+        const char* const noun = kind == TypeKind::Enum ? "enum" : "struct";
+        staged.slot = slot;
+        staged.module = runtime.valueRevision_->module;
+        Result<TypeRegistrationToken> token =
+            Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+        if (slot != ScriptStagedValue::NoSlot) {
+            auto previous = types.AcquireValueType(schema.id, kind);
+            if (!previous) {
+                reason.AppendFormat("Sparks {} '{}': its current revision could not be leased ({})",
+                                    noun, name, ErrorCodeName(previous.Error()));
+                return Result<void>::Failure(previous.Error());
+            }
+
+            staged.previousLease = Move(previous.Value());
+            const TypeRegistrationToken current = kind == TypeKind::Enum
+                                                      ? runtime.enums_[slot]->token
+                                                      : runtime.structs_[slot]->token;
+            token = types.RegisterRevision(current, schema, Move(ops));
+        } else {
+            token = RegisterValue(types, schema, Move(ops));
+        }
+
+        if (!token) {
+            reason.AppendFormat("Sparks {} '{}': the type registry refused its new revision ({})",
+                                noun, name, ErrorCodeName(token.Error()));
+            staged.previousLease = TypeLease{};
+            return Result<void>::Failure(token.Error());
+        }
+
+        staged.token = token.Value();
         return Result<void>::Success();
     }
 
@@ -4756,6 +4884,16 @@ struct ScriptClassOps {
             return type.kind == sparks::BytecodeTypeKind::Struct &&
                    (type.flags & sparks::BytecodeTypeDeclared) != 0;
         };
+        // revision 모드(28장 32.15절 b4b-D3)는 바뀐·새 struct만 등록한다. 나머지는 지금 기록이
+        // 있으면 등록됨, 없으면(전에 건너뜀) 건너뜀이다.
+        const ScriptValueRevision* const revision = runtime.valueRevision_;
+        for (uint32 index = 0; revision != nullptr && index < bytecode.types.Size(); ++index) {
+            const Guid id = GuidOf(bytecode.types[index].id);
+            if (isStruct(index) && !revision->Has(id)) {
+                states[index] =
+                    StructSlot(runtime, id) != ScriptStagedValue::NoSlot ? Registered : Skipped;
+            }
+        }
         const auto skippedError = [&](StringView name) noexcept {
             for (const SkippedStruct& entry : skipped) {
                 if (entry.name == name) {
@@ -5068,7 +5206,10 @@ struct ScriptClassOps {
             !record.inners.TryReserve(type.fieldCount) ||
             !record.leases.TryReserve(type.fieldCount) || !members.TryReserve(type.fieldCount) ||
             !placed.TryReserve(type.fieldCount) || !fieldOps.TryResize(type.fieldCount) ||
-            !runtime.structs_.TryReserve(runtime.structs_.Size() + 1)) {
+            (runtime.valueRevision_ != nullptr
+                 ? !runtime.valueRevision_->values.TryReserve(
+                       runtime.valueRevision_->values.Size() + 1)
+                 : !runtime.structs_.TryReserve(runtime.structs_.Size() + 1))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -5376,7 +5517,24 @@ struct ScriptClassOps {
             }
         }
 
-        if (runtime.joining_) {
+        // revision 모드(b4b-D3): 새 revision(또는 새 등록)을 준비 목록에 넣고, 새 배치 앞에 옛
+        // 배치를 대체됨으로 둔다(되돌리기는 RestoreStructLayout — 넣은 뒤 실패도 준비 목록이
+        // 맡는다).
+        if (runtime.valueRevision_ != nullptr) {
+            ScriptStagedValue staged;
+            if (auto registered =
+                    RegisterValueRevision(runtime, StructSlot(runtime, record.id), TypeKind::Struct,
+                                          name, schema, Move(ops), staged, reason);
+                !registered) {
+                return registered;
+            }
+
+            record.token = staged.token;
+            record.registration = true;
+            staged.structRecord = Move(made.Value());
+            staged.superseded = runtime.host_.SupersedeStructLayout(record.id);
+            static_cast<void>(runtime.valueRevision_->values.TryPushBack(Move(staged))); // 예약했다
+        } else if (runtime.joining_) {
             // 합류(16장 20.3절 g2-D4): 등록 runtime이 등록한 struct를 쓴다(자기 lease·host
             // 배치·기본 이미지는 이 runtime 것이다).
             if (!types.AcquireValueType(record.id, TypeKind::Struct)) {
@@ -5399,7 +5557,10 @@ struct ScriptClassOps {
             record.registration = true;
         }
 
-        static_cast<void>(runtime.structs_.TryPushBack(Move(made.Value()))); // 예약했다
+        if (runtime.valueRevision_ == nullptr) {
+            static_cast<void>(runtime.structs_.TryPushBack(Move(made.Value()))); // 예약했다
+        }
+
         // 자기 상자 멤버의 변환이 쓰는 자기 타입 lease다(해제 앞에서 놓는다 — ReleaseSelfLeases).
         AcquireSelfLeases(types, record);
 
@@ -5418,6 +5579,7 @@ struct ScriptClassOps {
                                 "its bytecode slot counts do not match its members");
         }
 
+        record.hostLayout = layout.Value();
         for (UniquePtr<ScriptFieldRecord>& box : record.boxes) {
             if (IsSelfBox(record, *box)) {
                 box->structLayout = layout.Value();
@@ -5514,6 +5676,40 @@ struct ScriptClassOps {
         }
 
         return result;
+    }
+
+    // 값 타입 준비(28장 32.15절 b4b-D3 — runtime.valueRevision_이 가리키는 동안): 모듈의 바뀐·새
+    // enum·struct를 revision 모드로 등록하고, 지금 기록이 있는 바뀐 struct를 건너뛰었으면(새
+    // revision을 등록하지 못한다) 그 사유로 거부한다.
+    static Result<void> StageValueTypes(ScriptRuntime& runtime,
+                                        const sparks::VmLinkedModule& linked,
+                                        StringBuilderBase& reason) noexcept {
+        if (auto enums = RegisterEnums(runtime, linked, reason); !enums) {
+            return enums;
+        }
+
+        Array<SkippedStruct> skipped(*runtime.allocator_);
+        if (auto structs = RegisterStructs(runtime, linked, skipped, reason); !structs) {
+            return structs;
+        }
+
+        const sparks::BytecodeModule& bytecode = linked.Module();
+        for (const SkippedStruct& entry : skipped) {
+            const uint32 index = DeclaredTypeIndex(bytecode, entry.name);
+            if (index == sparks::NoBytecodeIndex ||
+                StructSlot(runtime, GuidOf(bytecode.types[index].id)) ==
+                    ScriptStagedValue::NoSlot) {
+                continue;
+            }
+
+            reason.AppendFormat(
+                "Sparks struct '{}' can no longer be registered ({}), so the reload "
+                "cannot replace its current registration",
+                entry.name, entry.why.View());
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        return Result<void>::Success();
     }
 
     // stage가 있으면 준비 모드다(28장 32.7절 b-D4 — StageScriptClass).
@@ -6426,6 +6622,11 @@ Result<void> ScriptClassOrder(const sparks::BytecodeModule& bytecode, Array<uint
 
 void ReleaseScriptStructSelfLeases(ScriptStructRecord& record) noexcept {
     ScriptClassOps::ReleaseSelfLeases(record);
+}
+
+Result<void> StageScriptValueTypes(ScriptRuntime& runtime, const sparks::VmLinkedModule& linked,
+                                   StringBuilderBase& reason) noexcept {
+    return ScriptClassOps::StageValueTypes(runtime, linked, reason);
 }
 
 void AcquireScriptStructSelfLeases(TypeRegistry& types, ScriptStructRecord& record) noexcept {
