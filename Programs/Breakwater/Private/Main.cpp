@@ -38,7 +38,7 @@ bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& setti
                 render::EngineShaderHost& shaders, bool capture, bool gi, bool benchmark,
                 bool room) noexcept {
     platform::WindowDesc desc;
-    desc.title = "Rocks | Breakwater 07";
+    desc.title = capture ? "Rocks | Capture (fixed camera)" : "Rocks | Breakwater 07";
     desc.width = capture ? breakwater::Capture::Width : 1920;
     desc.height = capture ? breakwater::Capture::Height : 1080;
     desc.resizable = !capture;
@@ -136,8 +136,17 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     // 일광이 실내로 들어올 때 확산 간접광이 실제로 계산되도록 한다. 사용자 지정값이 우선한다.
     // Lambert 확산 반사에서 입사 조도를 방사휘도로 변환한다(albedo × E / π).
+    bool room = false;
+    for (const auto argument : context.Arguments()) {
+        if (argument == "--gi-room") {
+            room = true;
+        }
+    }
+
     const StringView defaults[] = {root.View(),
                                    "--set=render.path=1",
+                                   room ? "--set=render.volumetric_fog.grid_pixel_size=10"
+                                        : "--set=render.volumetric_fog.grid_pixel_size=16",
                                    "--set=render.voxel_gi.integration_mode=1",
                                    "--set=render.voxel_gi.injection_multiplier=0.318309886",
                                    "--set=render.voxel_gi.min_voxel_size=25",
@@ -164,11 +173,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     bool capture = false;
     bool gi = true;
     bool benchmark = false;
-    bool room = false;
     for (const auto argument : context.Arguments()) {
-        if (argument == "--gi-room") {
-            room = true;
-        } else if (argument == "--capture-shutter") {
+        if (argument == "--capture-shutter") {
             capture = true;
         } else if (argument == "--no-gi") {
             gi = false;

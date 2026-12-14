@@ -116,6 +116,41 @@ void Host::PumpWindow(void* user) noexcept {
 
 void Host::PumpEvents(Engine& engine) noexcept {
     PumpWindow(this);
+    // 한 프레임 안에서 시작하고 끝나는 드래그도 이동 순서대로 처리한다.
+    using input::InputEventType;
+    using input::MouseButton;
+    bool left = input_.IsDown(MouseButton::Left);
+    bool right = input_.IsDown(MouseButton::Right);
+    float x = input_.MouseX();
+    float y = input_.MouseY();
+    dragX_ = 0;
+    dragY_ = 0;
+    for (const auto& event : queue_.Events()) {
+        if (event.type == InputEventType::FocusLost) {
+            left = right = false;
+            dragX_ = dragY_ = 0;
+        } else if (event.type == InputEventType::MouseDown ||
+                   event.type == InputEventType::MouseUp) {
+            const bool pressed = event.type == InputEventType::MouseDown;
+            if (event.mouseButton == MouseButton::Left) {
+                left = pressed;
+            } else if (event.mouseButton == MouseButton::Right) {
+                right = pressed;
+            }
+
+            x = event.x;
+            y = event.y;
+        } else if (event.type == InputEventType::MouseMove) {
+            if (left || right) {
+                dragX_ += event.relative ? event.deltaX : event.x - x;
+                dragY_ += event.relative ? event.deltaY : event.y - y;
+            }
+
+            x = event.x;
+            y = event.y;
+        }
+    }
+
     input_.BeginFrame(queue_.Events(), dropped_ != queue_.DroppedCount());
     dropped_ = queue_.DroppedCount();
     queue_.Clear();
@@ -153,11 +188,9 @@ void Host::Control(double seconds) noexcept {
         fixedExposure_ = !fixedExposure_;
     }
 
-    // 상대 이동은 화면 가장자리를 넘어서도 계속된다. 재생을 다시 시작할 때도 잠금을 푼다.
-    const bool looking = !camera_.Playing() && (input_.IsDown(input::MouseButton::Right) ||
-                                                input_.IsDown(input::MouseButton::Left));
-    const bool startingDrag = looking && !pointerLocked_;
-    if (startingDrag) {
+    // 왼쪽은 창이 캡처한 일반 커서 좌표로, 오른쪽은 잠금 상태의 원시 이동량으로 회전한다.
+    const bool looking = !camera_.Playing() && input_.IsDown(input::MouseButton::Right);
+    if (looking && !pointerLocked_) {
         pointerLocked_ = window_->LockPointer(input_.MouseX(), input_.MouseY()).IsOk();
     } else if (!looking && pointerLocked_) {
         window_->UnlockPointer();
@@ -178,8 +211,7 @@ void Host::Control(double seconds) noexcept {
     const Vec3d local(axis(Key::W, Key::S), axis(Key::D, Key::A), axis(Key::E, Key::Q));
     const double speed = input_.IsDown(Key::LeftShift) ? FastCmPerSecond : WalkCmPerSecond;
     const double scale = seconds * speed / math::Max(1.0, local.Length());
-    const double look = looking && !startingDrag ? DegreesPerPixel : 0;
-    camera_.Fly(input_.MouseDeltaX() * look, -input_.MouseDeltaY() * look, local.x * scale,
+    camera_.Fly(dragX_ * DegreesPerPixel, -dragY_ * DegreesPerPixel, local.x * scale,
                 local.y * scale, local.z * scale);
 }
 
@@ -279,6 +311,7 @@ uint32 Host::View(void* user, World&, Span<render::ViewDesc> views) noexcept {
     out.post.exposureLowPercent = 30.0f;
     out.post.exposureHighPercent = 98.0f;
     out.post.bloomIntensity = 0.2f;
+    out.post.fxaaAfterTemporal = host.room_;
     if (host.fixedExposure_) {
         out.post.exposureMethod = render::AutoExposureMethod::Manual;
         // f/2, 1/64초, ISO 100으로 EV100 8을 고정해 문 개방 전후를 비교한다.

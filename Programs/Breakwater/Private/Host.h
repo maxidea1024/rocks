@@ -48,6 +48,8 @@ private:
     rocks::input::InputQueue queue_;
     rocks::input::InputState input_;
     rocks::uint64 dropped_ = 0;
+    float dragX_ = 0;
+    float dragY_ = 0;
     rocks::platform::Window* window_ = nullptr;
     rocks::World* world_ = nullptr;
     rocks::UniquePtr<Display> display_;
