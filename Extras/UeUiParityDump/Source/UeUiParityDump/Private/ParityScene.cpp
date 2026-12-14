@@ -861,9 +861,11 @@ TSharedPtr<FJsonObject> FParityScene::Execute(FString& OutError)
 			Root.ToSharedRef()
 		];
 	App.AddWindow(Window.ToSharedRef(), true);
-	// 헤드리스 창(FGenericWindow)은 DPI를 저장하지 않고 늘 1이다(GenericWindow.cpp 195–203행). UE 배치는
-	// 앱 배율 × 창 DPI 곱만 쓰므로(SWindow::GetLocalToWindowTransform, SlatePrepass) 창 DPI를 앱 배율에
-	// 곱해 같은 배율을 만든다(47.3절). 창 DPI가 1이 아니면(실제 창) 두 번 곱하게 되므로 실패한다.
+	// 창 DPI는 native 창 종류와 기계 모니터 DPI에 따라 다르다(FWindowsWindow는 모니터 DPI로 시작하고,
+	// 이 덤프 실행에서는 SetDPIScaleFactor(1.5)가 루트 배율에 반영되지 않았다 — 47.3절). 그래서 창 DPI를
+	// 1로 고정하고, UE 배치가 쓰는 앱 배율 × 창 DPI 곱(SWindow::GetLocalToWindowTransform, SlatePrepass)을
+	// 앱 배율로 만든다. 고정한 뒤에도 1이 아니면 두 번 곱하게 되므로 실패한다.
+	Window->SetDPIScaleFactor(1.0f);
 	if (Window->GetNativeWindow()->GetDPIScaleFactor() != 1.0f)
 	{
 		OutError = FString::Printf(TEXT("scene '%s': native window DPI is %g, expected the headless 1"), *SceneId,

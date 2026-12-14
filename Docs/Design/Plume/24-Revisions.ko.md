@@ -7,6 +7,7 @@
 | 2 | 2026-12-14 | PU0 요청 알림 결과(23.1절 상태 표 — PUR1·PUR2·PUR6·PUR7·PUR14 닫힘), 머티리얼 회신 반영(10.8절 쿠킹 태그·편집기 진단). PU1 세부: 7.9–7.15절(모듈·부호화·검증기·연산 의미 표·수치 핵·실행·NaN), SIMD 기준 SSE2(PUD12), 영속 ID 결정성 확대(PUD42), 결정 PUD45–PUD48, PUO2·PUO7 닫힘, 22.2절 VM 시험 |
 | 3 | 2026-12-14 | PU1 구현에 맞춘 정정: 7.5절 외부 함수 맥락 API(`ErrorCode` 반환·`Random01` stream), 7.9절 헤더 이름·의존(`Task` 비공개)·kernel 본문 헤더 구성, 7.11절 규칙 6(dataSet마다 `update_id`·`acquire_id` 한 번)·규칙 7(scope 깊이 ≤ 32), 7.12절 `asin` 식(`atan2` — 0 근처 자리 상실), 7.13절 반올림 공통 식·π/4 다섯 조각 축소·역삼각 낮은 조각·측정 ulp 표(`asin` 3, `pow` 2 + \|b · log2 a\|), 7.14절 `ExecutePlumeVm`·바인딩 검사 목록·ID 후처리 검사(공유 ID 표 거부). 23.3절 ulp 항목 닫음. PU1 구현 리뷰 반영(24.2절) |
 | 4 | 2026-12-14 | PU2 세부 5.8절(`Plume` 모듈 의존, 타입 등록표·값 표현·사용자 enum·struct 등록 규칙, 매개변수 저장소 API·결합·표지·position 원값, 데이터셋 layout·버퍼 크기 정책·셋 순환·ID 표 성장, 할당 모드 표·추정, PU2 시험). 5.6절 stride를 32 byte 정렬·끝 여백 없음으로 정정(PlumeVm은 register로 복사), 할당 모드 셋(UE `ManualEstimate` 포함)·상한 `PlumeMaxCpuParticlesPerEmitter` = 1,000,000 확정, 추정 기록 밀어내기를 결정적으로(UE 무작위). PU2 구현 리뷰 반영(24.3절): 버퍼 참조 수 소유, 셋 호출 순서 계약, FixedCount는 UE대로 preAllocationCount, `overLimit`, struct position 성분 취급 |
+| 5 | 2026-12-15 | PU3a 자산 클래스 세부 4.11절(미룬 필드 표, 공용 struct·enum, 클래스 표, 컴파일 결과 형식 틀 `PLMC`, 시험). UE 기본값 정정: 확장성 `cullReaction` 기본 `KillAndClear`(UE `DeactivateImmediate`), 기록 속성 기본 `All`(13.1절). 형식 버전 불일치는 `Unsupported`. 매개변수 저장 함수에 이름 pool 인자, 사람이 읽는 문구 필드는 `Text`. PUD49(버전 데이터는 하위 객체). PU3a 구현 리뷰 반영(24.4절): UE 편집 전용 필드를 편집 데이터로, `gpuAlwaysRunUpdate` 뺌, `significance` 기본 `None`, 모듈 사용 bit 기본, 모듈 의존 `requiredVersion`·`evaluateUsageMask`, 채널·자산 버전 필드, 형식 예약 칸·크기 0 구역 검사, 매개변수 읽기의 결합 저장소 거부·bool·enum 값 검사 |
 
 ## 24.1 개정 0 리뷰
 
@@ -77,3 +78,32 @@
 | 15 | 낮음 | 이름 없는 수치(성분 종류 3, word 8, struct 정렬 4) | `ComponentKindCount`·`sizeof(uint64)`·`StructAlignment` |
 | 16 | 낮음 | 한 헤더에 상수·enum·struct·함수 | `PlumeLimits.h`·`ParticleAllocationMode.h`·`PlumeSimTarget.h`·`PlumeTypeClass.h`로 나눔 |
 | 17 | 낮음 | `ValueAt` Span·열 포인터 표의 수명이 주석에 없음 | 무효화 조건을 주석에 |
+
+## 24.4 PU3a 구현 리뷰
+
+리뷰어 하나(구현을 모르는 서브에이전트)가 `Plume` 자산 클래스·저장 형식 코드와 시험을 4.11절 스펙과 UE 5.8 `UNiagaraSystem`·`UNiagaraEmitter`·`UNiagaraScript`·`UNiagaraDataChannel`·`UNiagaraEffectType`에 대조했다. UE 기본값·편집 전용 구분 차이 8건, 되돌리기 계약 결함 2건, 형식 검사·로그 빈틈과 시험 빈틈을 찾았다. 모두 반영했다(개정 5).
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 중간 | 결합된 저장소에서 `AddParameter`가 매개변수를 넣은 뒤 재결합 실패로 실패를 돌려주면 되돌리기가 지우지 않음 | 2번과 함께: 결합 없는 저장소만 받으므로 재결합이 일어나지 않는다 |
+| 2 | 중간 | 더하기·지우기마다 결합 복사가 일어나 대상 저장소 값이 바뀌고 되돌려지지 않음, 지우기 실패 무로그 | 결합이 있는 저장소(원본·대상)는 `InvalidArgument`와 Error 로그. 되돌리기 실패도 로그. 4.11.2절·헤더 |
+| 3 | 중간 | `gpuAlwaysRunUpdate` 기본이 UE와 다름 — UE에서는 옛 콘텐츠용 호환 플래그 | 필드를 뺐다(하위 호환을 두지 않음). 4.4절 표에서도 뺐다 |
+| 4 | 중간 | `significance` 기본 Distance — UE `SignificanceHandler` 기본 없음 | `PlumeSignificance::None = 0` 더하고 기본 None. 4.11.3절 |
+| 5 | 중간 | `moduleUsageMask` 기본 0 — UE는 입자 단계 bit 다섯 | `PlumeDefaultModuleUsageMask` 상수를 기본으로. 4.11.3절 |
+| 6 | 중간 | 모듈 의존 `requiredRoleMask`의 뜻·기본이 UE `OnlyEvaluateInScriptUsage`와 다르고 `RequiredVersion`이 없음 | `evaluateUsageMask`(`PlumeModuleDependencyUsage` Spawn·Update·Event·SimulationStage, 기본 전부)·`requiredVersion: String`. 4.5절 |
+| 7 | 중간 | UE 편집 전용 필드가 쿠킹 필드(스크립트 버전 데이터 전부, 이미터 `changeNote`·`upgradeHook`·`attributesToPreserve`, 시스템 `cookOptions`) | `#if ROCKS_WITH_EDITOR_DATA` 안 EditorOnly로 옮김(스크립트 `versions`·`exposedVersion`·`versioningEnabled`도). 4.2·4.4·4.11.3절에 "편집" 표시 |
+| 8 | 중간 | `importance`·`maxEmitterImportance`·`parentInlineScripts`가 코드에도 미룬 필드 표에도 없음 | 4.11.1절 표에 PU12·PU21로 |
+| 9 | 낮음 | 채널 `keepPreviousFrameData`(UE 기본 true)·`enforceTickGroupReadWriteOrder` 없음 | 둘 다 더함(UE 기본값). 마지막 쓰기 틱 그룹은 PU11 |
+| 10 | 낮음 | 자산 버전 `visibleInVersionSelector` 없음 | 더함(기본 true) |
+| 11 | 낮음 | 형식 머리의 예약 칸이 스펙에 없고 0인지 보지 않음 | 4.11.4절에 예약 칸, 0이 아니면 `CorruptData` |
+| 12 | 낮음 | 크기 0 구역 항목을 받음 | `CorruptData`, 시험 |
+| 13 | 낮음 | 형식 쓰기 `InvalidArgument`·매개변수 저장 실패가 무로그 | 원인(종류 값·매개변수 이름) Error 로그 |
+| 14 | 낮음 | `PlumeCompiledSections::Get`이 종류 범위를 보지 않음 | 전제를 주석에, assert |
+| 15 | 낮음 | 스펙에 `AlreadyExists`·값 검사 여부 없음 | bool(0·-1)·enum(선언 값) 검사를 넣고 `CorruptData`, struct 성분은 보지 않음. 4.11.2절·헤더 |
+| 16 | 낮음 | Localization 의존 이유가 Build.cs·스펙에 없음 | 둘 다 적음(`Text` 문구 필드) |
+| 17 | 낮음 | 4.4절 이름(`summaryState`·`graphSource`)이 코드와 다르고 `parentVersion` 없음 | 4.4절 표를 `summaryView`·`graph`·`graphLayout`·`parentVersion`으로 |
+| 18 | 낮음 | 익명 helper 이름이 일반적(unity 묶음 안 `WriteValue` 겹침) | `WriteArchiveValue` 등 파일 고유 이름 |
+| 19 | 중간 | 기본값 시험이 일부 클래스·필드만 봄(3·4·5번이 이 때문에 통과) | 클래스마다 모든 기본값 단언 |
+| 20 | 중간 | struct 왕복, 오류 뒤 저장소 그대로(수·기존 값), 결합 저장소, 목록 안 중복, 다른 pool 타입 토큰 시험 없음 | 모두 더함(`Plume_ParameterArchiveBoolEnumStruct` 새 시험 포함) |
+| 21 | 낮음 | 왕복이 빠진 필드 | 스크립트 버전 `changeNote`·`description`·`deprecated`·`deprecationRecommendation`·`inlineFormat`·의존 값, 이미터 버전 `determinism`·`randomSeed`·`maxGpuSpawnPerFrame`·편집 `parent`·`parentVersion`·`summaryView`, 슬롯 `mode`·`isolated`, 시스템 `initialStreamingBounds`·`renderOverrides` int, 컬렉션 `parameterObjects`·`sourceMaterialCollection`을 더함. 그래프 문서·`inlineScripts`·기록 `frames`는 내용을 채우는 PU16·PU21·PU13 시험에서 |
+| 22 | 낮음 | 형식 읽기 실패 가운데 없는 종류·크기 0·파일 끝 뒤 위치 시험 없음 | 셋과 예약 칸 시험을 더함 |

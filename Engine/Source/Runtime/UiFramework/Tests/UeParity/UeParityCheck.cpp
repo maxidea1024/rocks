@@ -62,8 +62,14 @@ void AppendLine(StringBuilder<ValueBytes>& text, const LayoutLine* line) noexcep
 
 constexpr StringView Wildcard = "*";
 
-// 차이 표 패턴이다: "*"은 모두, "*"로 끝나면 앞부분으로 시작하는 값이다(UeParityDifferences.h).
-bool Matches(StringView pattern, StringView value) noexcept {
+// 차이 표 장면 패턴이다: "*"은 모든 장면, 그 밖에는 같은 이름이다(UeParityDifferences.h).
+bool SceneMatches(StringView pattern, StringView scene) noexcept {
+    return pattern == Wildcard || pattern == scene;
+}
+
+// 차이 표 항목 패턴이다: "*"은 모두, "*"로 끝나면 앞부분으로 시작하는
+// 값이다(UeParityDifferences.h).
+bool ItemMatches(StringView pattern, StringView value) noexcept {
     if (pattern == Wildcard) {
         return true;
     }
@@ -101,7 +107,7 @@ public:
     void Report(StringView item, StringView ue, StringView rocks) noexcept {
         for (usize i = 0; i < KnownDifferences.Size(); ++i) {
             const ParityDifference& difference = KnownDifferences[i];
-            if (Matches(difference.scene, scene_.id) && Matches(difference.item, item) &&
+            if (SceneMatches(difference.scene, scene_.id) && ItemMatches(difference.item, item) &&
                 difference.ue == ue && difference.rocks == rocks) {
                 used_[i] = true;
                 return;

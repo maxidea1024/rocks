@@ -11,6 +11,7 @@
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorFramework/DragDrop/EditorDropHint.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
+#include <Localization/Loc.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextCommitReason.h>
@@ -43,6 +44,9 @@ class OutlinerRow;
 class OutlinerRowSource;
 struct PanelSelfCheckContext;
 enum class OutlinerMenuSection : uint8;
+
+// Outliner·Attach To 선택기 검색 상자의 힌트다(UE SSceneOutliner "Search...").
+inline constexpr TextLiteral OutlinerSearchHintText = Loc("Outliner.SearchHint", "Search...");
 
 // 열 머리의 열 번호다(STD63 — Item Label, Type. 보이기 눈은 viewport 뒤).
 inline constexpr usize OutlinerLabelColumn = 0;

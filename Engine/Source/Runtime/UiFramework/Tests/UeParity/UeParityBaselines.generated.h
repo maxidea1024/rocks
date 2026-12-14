@@ -106,11 +106,13 @@ inline constexpr NodeDesc StackRightToLeftNodes[] = {
     {.id = "innerB", .type = NodeType::Probe, .parent = 2, .visibility = ParityVisibility::Visible, .probe = {.size = {15.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {3.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
     {.id = "layers", .type = NodeType::Overlay, .parent = 0, .visibility = ParityVisibility::Visible, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
     {.id = "layerStart", .type = NodeType::Probe, .parent = 5, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.padding = {5.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Fill}},
+    {.id = "layerEnd", .type = NodeType::Probe, .parent = 5, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.padding = {0.0f, 0.0f, 7.0f, 0.0f}, .hAlign = ParityAlign::End, .vAlign = ParityAlign::Fill}},
+    {.id = "layerCenter", .type = NodeType::Probe, .parent = 5, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.padding = {2.0f, 0.0f, 8.0f, 0.0f}, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Fill}},
     {.id = "box", .type = NodeType::Box, .parent = 0, .visibility = ParityVisibility::Visible, .box = {.width = 40.0f, .height = NoSize, .minWidth = NoSize, .minHeight = NoSize, .maxWidth = NoSize, .maxHeight = NoSize, .minAspect = NoSize, .maxAspect = NoSize, .padding = {6.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Fill}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
-    {.id = "boxed", .type = NodeType::Probe, .parent = 7, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "boxed", .type = NodeType::Probe, .parent = 9, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
     {.id = "ltr", .type = NodeType::HStack, .parent = 0, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::LeftToRight}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
-    {.id = "ltrA", .type = NodeType::Probe, .parent = 9, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
-    {.id = "ltrB", .type = NodeType::Probe, .parent = 9, .visibility = ParityVisibility::Visible, .probe = {.size = {12.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "ltrA", .type = NodeType::Probe, .parent = 11, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "ltrB", .type = NodeType::Probe, .parent = 11, .visibility = ParityVisibility::Visible, .probe = {.size = {12.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
 };
 inline constexpr LayoutLine StackRightToLeftLayout[] = {
     {0, 0.0f, 0.0f, 300.0f, 60.0f, 1.0f},
@@ -120,11 +122,13 @@ inline constexpr LayoutLine StackRightToLeftLayout[] = {
     {4, 248.0f, 0.0f, 15.0f, 60.0f, 1.0f},
     {5, 62.0f, 0.0f, 186.0f, 60.0f, 1.0f},
     {6, 233.0f, 0.0f, 10.0f, 60.0f, 1.0f},
-    {7, 22.0f, 0.0f, 40.0f, 60.0f, 1.0f},
-    {8, 28.0f, 0.0f, 10.0f, 60.0f, 1.0f},
-    {9, 0.0f, 0.0f, 22.0f, 60.0f, 1.0f},
-    {10, 0.0f, 0.0f, 10.0f, 60.0f, 1.0f},
-    {11, 10.0f, 0.0f, 12.0f, 60.0f, 1.0f},
+    {7, 69.0f, 0.0f, 10.0f, 60.0f, 1.0f},
+    {8, 156.0f, 0.0f, 10.0f, 60.0f, 1.0f},
+    {9, 22.0f, 0.0f, 40.0f, 60.0f, 1.0f},
+    {10, 28.0f, 0.0f, 10.0f, 60.0f, 1.0f},
+    {11, 0.0f, 0.0f, 22.0f, 60.0f, 1.0f},
+    {12, 0.0f, 0.0f, 10.0f, 60.0f, 1.0f},
+    {13, 10.0f, 0.0f, 12.0f, 60.0f, 1.0f},
 };
 inline constexpr SceneDesc StackRightToLeftScene = {"StackRightToLeft", ParitySuite::Layout, 300.0f, 60.0f, 1.0f, 1.0f, 1, StackRightToLeftNodes, {}, StackRightToLeftLayout, {}, {}};
 
@@ -132,11 +136,13 @@ inline constexpr NodeDesc VStackRightToLeftNodes[] = {
     {.id = "stack", .type = NodeType::VStack, .parent = NoIndex, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::RightToLeft}},
     {.id = "start", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {20.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {5.0f, 0.0f, 9.0f, 0.0f}, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Fill}},
     {.id = "end", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {20.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::End, .vAlign = ParityAlign::Fill}},
+    {.id = "center", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {20.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {5.0f, 0.0f, 9.0f, 0.0f}, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Fill}},
 };
 inline constexpr LayoutLine VStackRightToLeftLayout[] = {
     {0, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
     {1, 75.0f, 0.0f, 20.0f, 10.0f, 1.0f},
     {2, 0.0f, 10.0f, 20.0f, 10.0f, 1.0f},
+    {3, 44.0f, 20.0f, 20.0f, 10.0f, 1.0f},
 };
 inline constexpr SceneDesc VStackRightToLeftScene = {"VStackRightToLeft", ParitySuite::Layout, 100.0f, 100.0f, 1.0f, 1.0f, 1, VStackRightToLeftNodes, {}, VStackRightToLeftLayout, {}, {}};
 

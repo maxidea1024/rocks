@@ -415,6 +415,23 @@ TEST(OutlinerActions_AttachCandidates) {
     CHECK(EqualsIgnoringAsciiCase(out[4].name.View(), "PointLight"));
     CHECK(out[4].type == ObjectTypeIdOf<PointLight>());
 
+    // 빈 level은 영구 Level이고, 하위 레벨을 대상으로 하면 그 레벨 Actor만이다.
+    Array<editor::OutlinerAttachCandidate> other(fixture.allocator);
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, {}, one, {}, other));
+    REQUIRE(other.Size() == out.Size());
+    for (usize at = 0; at < other.Size(); ++at) {
+        CHECK(other[at].actor == out[at].actor);
+    }
+
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, sublevel.Value(), one, {},
+                                              other));
+    REQUIRE(other.Size() == 1);
+    CHECK(other[0].actor == elsewhere.created);
+    CHECK(OutlinerActions::IsLevelActor(world, {}, mover));
+    CHECK(!OutlinerActions::IsLevelActor(world, sublevel.Value(), mover));
+    CHECK(!OutlinerActions::IsLevelActor(world, level, doomed));
+    CHECK(!OutlinerActions::IsLevelActor(world, level, {}));
+
     // filter는 보이는 이름의 부분 문자열이다(ASCII 대소문자 무시). 맞는 것이 없으면 빈 목록이다.
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, "AV", out));
     REQUIRE(out.Size() == 2);

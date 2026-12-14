@@ -114,6 +114,8 @@
             slot: {rule: 'Fill'},
             children: [
               {id: 'layerStart', type: 'Probe', props: {size: [10, 10]}, slot: {padding: [5, 0, 0, 0], hAlign: 'Start'}},
+              {id: 'layerEnd', type: 'Probe', props: {size: [10, 10]}, slot: {padding: [0, 0, 7, 0], hAlign: 'End'}},
+              {id: 'layerCenter', type: 'Probe', props: {size: [10, 10]}, slot: {padding: [2, 0, 8, 0], hAlign: 'Center'}},
             ],
           },
           {
@@ -147,6 +149,7 @@
         children: [
           {id: 'start', type: 'Probe', props: {size: [20, 10]}, slot: {rule: 'Auto', padding: [5, 0, 9, 0], hAlign: 'Start'}},
           {id: 'end', type: 'Probe', props: {size: [20, 10]}, slot: {rule: 'Auto', hAlign: 'End'}},
+          {id: 'center', type: 'Probe', props: {size: [20, 10]}, slot: {rule: 'Auto', padding: [5, 0, 9, 0], hAlign: 'Center'}},
         ],
       },
     },
