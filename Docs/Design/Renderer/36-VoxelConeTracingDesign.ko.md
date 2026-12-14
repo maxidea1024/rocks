@@ -229,3 +229,32 @@
   - Deferred 조명은 이미 크기로 잘라 읽으므로 결과가 같다.
 - **시험.** 단위 `VoxelConeTracing_VisibilityContinuesOutsideFineWindow`: 단계 0이 비고 단계 1 창 안 x 320–640 페이지가 꽉 찬 표에서, +X 광선은 막히고(< 0.01), 벽 앞에서 끝나거나 반대 방향이면 1이다. 장면 V는 같은 규칙의 CPU 참조와 기존 대조가 그대로 맞아야 한다.
 - **BW5a 구현 기록(개정 382).** 설계대로다. 장면 V는 형식 넷에서 voxel radiance가 CPU 참조와 어긋남 0이다. lit voxel은 4155에서 4154로 하나 줄었다(창 밖 벽에 막힌 광선 — 새 규칙). 반사를 추적하지 않는 Forward+ 경로의 반사 history는 1×1 0이고, Sandbox는 그 값을 읽어 0인지 본 뒤 대조에 화면 크기 0으로 쓴다.
+
+#### 36.6b BW5b 세부(개정 383 — 시간 분할 재조명)
+
+- **설정.** `VoxelConeTracingSettings::relightBudget`(uint32, 기본 0)과 CVar `render.voxel_gi.relight_budget`(0–4096)이다. 0이면 지금처럼 바뀐 단계 전체를 그 프레임에 다시 주입한다. 값이 바뀌면 radiance를 모두 무효화한다(주입 문맥 변경 — BW1 조건에 더한다).
+- **페이지 나이.** clipmap 페이지에 마지막 voxel화 순번(`lastUpdate`)을 두고, `TakeUpdates`가 고를 때마다 하나씩 올린다. 페이지를 놓거나 `Configure`하면 0이다.
+  - 예산이 0이 아니면 후보 사이에 순번이 다를 때 오래된 쪽을 먼저 고르고, 같으면 지금 순서(가까운 단계·거리·좌표)다. 계속 바뀌는 물체가 같은 페이지만 독점하지 않게 한다.
+  - 예산 0은 순서가 지금과 같다.
+- **대기 표 `VoxelRelightQueue`(Renderer/VoxelRelightQueue.h — 순수 CPU).** brick 번호로 색인한 표(brick 수만큼, 항목 = 단계·페이지·brick)와 순환 cursor다.
+  - `Enqueue`는 넣거나 덮는다. `Remove`는 뺀다.
+  - `Take(budget, live, out)`는 cursor부터 한 바퀴 이하를 돌며 항목을 꺼낸다. `live`(그 페이지가 아직 그 brick을 가진 점유 페이지인가)면 `out`에 넣고 예산 하나를 쓰고, 아니면 그냥 버린다.
+  - 표가 비면 cursor는 0이다.
+- **렌더러.** 직전 radiance를 이어 쓸 수 있고(BW1 조건) 예산이 0이 아니면 나눠 주입한다.
+  - 바뀐 단계(BW5a 규칙 — 그 단계와 더 세밀한 단계)의 점유 brick을 대기 표에 넣는다.
+  - 이번 프레임에 voxel화한 brick(`updates`)은 표에서 빼고 그 프레임에 주입한다(옛 빛을 읽지 않게).
+  - 그 뒤 표에서 예산만큼 꺼내 함께 주입한다.
+  - 표가 비면 모든 단계가 다시 유효다. 표에 남은 brick은 직전 radiance를 그대로 쓴다(지연 — 주의).
+  - 이어 쓸 수 없으면(광원 변경, 다중 반사, 첫 프레임) 표를 비우고 지금처럼 단계 전체를 주입한다.
+- **진단.** `RendererGpu::VoxelConeTracingInfo`에 `relightPending`(표 항목 수)과 `injectedBricks`(그 프레임 주입 brick 수)를 둔다.
+- **시험.**
+  - 단위: `VoxelRelightQueue` — 순환, 예산, 죽은 항목 버림, N개를 예산 B로 ⌈N/B⌉ 번에 비움, 덮어 넣기. `TakeUpdates` — 예산 > 0이면 오래된 페이지 먼저, 예산 0이면 지금 순서.
+  - Sandbox 장면 VR(voxel 재조명 — 장면 id 21, 형식 넷):
+    - 바닥·상자 둘·directional 하나, 모드 1, bounces 1, 예산 4다.
+    - 프레임 0에 모두 주입한다. 프레임 1에 상자 하나를 옮긴다.
+    - 프레임마다 대기 수와 주입 brick 수를 읽는다. 프레임 1은 대기 > 예산이고, 그 뒤 프레임마다 주입은 (새 brick +) 예산 이하이며 대기가 줄어든다. 대기가 0이 된 프레임의 radiance는 CPU 주입 참조와 맞는다(기존 장면 V 대조 규칙).
+    - 예산 0 기본은 장면 V 대조가 그대로다.
+- **BW5b 구현 기록(개정 384).** 설계대로다. 셰이더는 바뀌지 않았다(C++만 — 형식 하나로 확인).
+  - 단위 `VoxelRelightQueue_TakesInCursorOrderWithinBudget`·`_DropsDeadEntriesAndOverwrites`·`_ClipmapPrefersOlderPagesWithBudget`, `RendererSettings_` 13개가 통과한다.
+  - 장면 VR(D3D12): 프레임별 주입/대기 28/0 → 16/14 → 4/10 → 4/6 → 4/2 → 2/0이다. 상자를 옮긴 프레임에 14 brick이 대기하고(그 프레임 주입 16은 새로 voxel화한 brick + 예산), 프레임 5에 비었다. 그 프레임 radiance는 3316 voxel이 CPU 주입 참조와 어긋남 0(최대 0.0066)이다. 장면 V(예산 0)는 그대로다.
+  - 호스트 주의: 장면이 VoxelConeTracing을 쓰려면 호스트가 `Renderer::SetIndirectLightingCaps(RendererGpu::IndirectLightingCapsFor(device))`를 불러야 한다(없으면 요청이 None으로 낮아진다 — 장면 VR 첫 실행이 이것을 빠뜨렸다).

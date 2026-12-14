@@ -293,7 +293,8 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         platform::AtomicLoad(&voxelInjectBindFailures_) != 0 ||
         settings.injectionMultiplier != state.settings.injectionMultiplier ||
         settings.emissiveMultiplier != state.settings.emissiveMultiplier ||
-        settings.coneMaxLength != state.settings.coneMaxLength) {
+        settings.coneMaxLength != state.settings.coneMaxLength ||
+        settings.relightBudget != state.settings.relightBudget) {
         state.validRadianceLevels = 0;
     } else if (state.validRadianceLevels != 0) {
         const auto status = handles.State(state.radianceAtlas);
@@ -374,7 +375,13 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         changedLevels |= coarser;
     }
 
-    state.validRadianceLevels &= ~changedLevels;
+    // 시간 분할 재조명이면 직전 radiance가 맞던 단계는 유효로 두고 대기 표에 넣을 단계로 적는다
+    // (36.6b절 BW5b — 주입 때 그 단계 brick을 표에 넣는다). 아니면 바뀐 단계를 무효화한다.
+    if (settings.relightBudget != 0 && state.validRadianceLevels != 0) {
+        state.relightLevels |= changedLevels & state.validRadianceLevels;
+    } else {
+        state.validRadianceLevels &= ~changedLevels;
+    }
 
     // 이번 프레임 atlas(처음이면 새로 만들어 끝에 export, 아니면 import해 이어 쓴다)다. 새로 만들
     // 차례인데 voxel화할 페이지가 없으면(점유 없음) 만들지 않는다(쓰지 않은 텍스처를 내보내지
@@ -783,6 +790,7 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     }
 
     const uint32 allLevels = (1u << settings.levels) - 1u;
+    state.injectedBricks = 0;
     if (state.validRadianceLevels != 0) {
         auto previous = graph.ImportTexture(state.radianceAtlas, "VoxelRadianceAtlas");
         if (!previous) {
@@ -790,15 +798,30 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         }
 
         state.frameRadiance = previous.Value();
-        if (state.validRadianceLevels == allLevels) {
+        if (state.validRadianceLevels == allLevels && state.relightLevels == 0 &&
+            state.relight.Pending() == 0) {
             return Result<void>::Success();
+        }
+    }
+
+    // 시간 분할 재조명(36.6b절 BW5b)은 직전 radiance를 이어 쓸 때만이다. 아니면 대기 표를 비우고
+    // 단계 전체를 주입한다.
+    const bool incremental = settings.relightBudget != 0 && !state.frameRadiance.IsNull();
+    if (!incremental) {
+        state.relight.Clear();
+        state.relightLevels = 0;
+    } else if (state.relight.Capacity() != VoxelBrickCapacity(settings)) {
+        if (auto reset = state.relight.Reset(VoxelBrickCapacity(settings)); !reset) {
+            return reset;
         }
     }
 
     Array<VoxelInjectBrick> bricks(*allocator_);
     const int32 pages = static_cast<int32>(settings.pagesPerAxis);
     for (uint32 level = 0; level < settings.levels; ++level) {
-        if ((state.validRadianceLevels & (1u << level)) != 0) {
+        const bool valid = (state.validRadianceLevels & (1u << level)) != 0;
+        const bool relight = incremental && (state.relightLevels & (1u << level)) != 0;
+        if (valid && !relight) {
             continue;
         }
 
@@ -812,6 +835,11 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
                         continue;
                     }
 
+                    if (valid && relight) {
+                        (void)state.relight.Enqueue(VoxelPageUpdate{level, page, brick});
+                        continue;
+                    }
+
                     if (auto pushed = bricks.TryPushBack(VoxelInjectBrick{level, page, brick});
                         !pushed) {
                         return pushed;
@@ -820,6 +848,41 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
             }
         }
     }
+
+    if (incremental) {
+        state.relightLevels = 0;
+        // 이번 프레임에 voxel화한 brick은 옛 빛을 읽지 않게 그 프레임에 주입한다.
+        for (const VoxelPageUpdate& update : state.updates) {
+            state.relight.Remove(update.brick);
+            if (auto pushed =
+                    bricks.TryPushBack(VoxelInjectBrick{update.level, update.page, update.brick});
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        // 나머지는 순환 cursor로 예산만큼 다시 주입한다(아직 그 페이지의 점유 brick인 것만).
+        Array<VoxelPageUpdate> taken(*allocator_);
+        const auto live = [](const void* user, const VoxelPageUpdate& entry) noexcept {
+            const VoxelClipmap& map = *static_cast<const VoxelClipmap*>(user);
+            return map.BrickOf(entry.level, entry.page) == entry.brick &&
+                   map.IsOccupied(entry.level, entry.page);
+        };
+        auto relit = state.relight.Take(settings.relightBudget, live, &state.clipmap, taken);
+        if (!relit) {
+            return Result<void>::Failure(relit.Error());
+        }
+
+        for (const VoxelPageUpdate& entry : taken) {
+            if (auto pushed =
+                    bricks.TryPushBack(VoxelInjectBrick{entry.level, entry.page, entry.brick});
+                !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    state.injectedBricks = static_cast<uint32>(bricks.Size());
 
     if (bricks.IsEmpty()) {
         // 비어 있는 단계에는 읽을 brick이 없다. 새 할당은 TakeUpdates에서 무효화한다.
@@ -974,6 +1037,8 @@ RendererGpu::VoxelConeTracingInfo RendererGpu::LatestVoxelConeTracing(RenderScen
                 info.historyDepth = state->historyDepth;
                 info.temporalFrame = state->temporalFrame;
                 info.injectedLevels = state->injectedLevels;
+                info.relightPending = state->relight.Pending();
+                info.injectedBricks = state->injectedBricks;
 
                 info.clipmap = &state->clipmap;
                 info.updates = state->updates.View();

@@ -260,7 +260,15 @@ constexpr double VoxelSceneLitRadiance = 1.0e-3;
 void CheckVoxelRadiance(const char* label, const ShadingModelSceneReadback& run,
                         const VoxelSceneViewReadback& voxel,
                         ShadingModelSceneCheck check) noexcept {
-    const rocks::render::VoxelConeTracingSettings& settings = run.voxelSettings;
+    CheckVoxelRelightRadiance(label, run.voxelSettings, voxel, VoxelSceneMinLitVoxels, check);
+}
+
+} // namespace
+
+void CheckVoxelRelightRadiance(const char* label,
+                               const rocks::render::VoxelConeTracingSettings& settings,
+                               const VoxelSceneViewReadback& voxel, rocks::uint32 minLit,
+                               ShadingModelSceneCheck check) noexcept {
     const rocks::usize resolution = settings.brickPoolResolution;
     const rocks::usize texels = resolution * resolution * resolution;
     check(voxel.radiance.Size() == texels * 8, "scene V voxel radiance reads back");
@@ -361,8 +369,10 @@ void CheckVoxelRadiance(const char* label, const ShadingModelSceneReadback& run,
     check(compared > 0 && mismatches <= static_cast<rocks::uint32>(
                                             compared * VoxelSceneRadianceMismatchFraction),
           "scene V voxel radiance matches the CPU injection reference");
-    check(lit >= VoxelSceneMinLitVoxels, "scene V voxel radiance lights enough voxels");
+    check(lit >= minLit, "scene V voxel radiance lights enough voxels");
 }
+
+namespace {
 
 // 화면 irradiance 허용(RGBA16Float·float 대 double — 상대 + 최대값 비율 절대)과 이산 판정 비율
 // 상한, 빛을 받은 픽셀 하한이다.

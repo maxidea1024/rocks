@@ -6,9 +6,10 @@
 #include <Platform/Fatal.h>
 #include "ScriptClasses.h"
 
-// Sparks 클래스 등록의 되돌림과 떠나기다(Docs/Design/ScriptRuntime/16-EI3g.ko.md 20.3절 g2-D5):
-// 마지막 제공 runtime이면 TypeRegistry에서 풀고, 다른 runtime이 남으면 등록 runtime은 기록을 공유
-// 객체로 넘기고 합류한 runtime은 자기 기록만 버린다.
+// Sparks 클래스 등록의 되돌림과 떠나기다(Docs/Design/ScriptRuntime/16-EI3g.ko.md 20.3절 g2-D5,
+// 28-EI6-Plan.ko.md 32.22절 b5-D5): 마지막 제공 runtime이면 TypeRegistry에서 풀고(공유 객체가 쥔
+// 고아 기록까지), 다른 runtime이 남으면 등록을 쥔 기록(registration)은 공유 객체로 넘기고 나머지
+// 기록은 버린다 — 한 모듈의 등록이 공유 R2로 여러 runtime·고아에 나뉠 수 있어 기록마다 본다.
 namespace rocks {
 
 namespace {
@@ -139,21 +140,35 @@ Result<void> ScriptRuntime::LeaveModule() noexcept {
     const usize structBegin = count > 1 ? registeredModules_[count - 2].structEnd : 0;
     const usize enumBegin = count > 1 ? registeredModules_[count - 2].enumEnd : 0;
     detail::ScriptSharedModule* shared = range.shared;
-    // 마지막 제공이면 TypeRegistry에서 푼다. 등록 runtime이 먼저 떠났으면 등록은 공유 객체가 쥔
-    // 기록에 있다(자기 기록을 먼저 버려 그것이 쥔 lease를 놓은 뒤 푼다).
+    // 마지막 제공이면 TypeRegistry에서 푼다. 등록이 공유 객체의 고아 기록에도 있을 수 있다(자기
+    // 기록을 먼저 버려 그것이 쥔 lease를 놓은 뒤 푼다).
     const bool last = shared == nullptr || shared->providers == 1;
-    const bool orphans = last && !range.registrant;
-    // 다른 runtime이 남은 등록 runtime은 기록을 공유 객체로 넘긴다(함수표 context다).
-    const bool handOff = !last && range.registrant;
-    if (handOff &&
-        (!shared->classes.TryReserve(shared->classes.Size() + (classes_.Size() - classBegin)) ||
-         !shared->structs.TryReserve(shared->structs.Size() + (structs_.Size() - structBegin)) ||
-         !shared->enums.TryReserve(shared->enums.Size() + (enums_.Size() - enumBegin)))) {
+    const bool orphans = last && shared != nullptr;
+    // 다른 runtime이 남으면 등록을 쥔 기록을 공유 객체로 넘긴다(함수표 context다).
+    usize heldClasses = 0;
+    usize heldStructs = 0;
+    usize heldEnums = 0;
+    for (usize at = classBegin; at < classes_.Size(); ++at) {
+        heldClasses += classes_[at]->registration ? 1 : 0;
+    }
+
+    for (usize at = structBegin; at < structs_.Size(); ++at) {
+        heldStructs += structs_[at]->registration ? 1 : 0;
+    }
+
+    for (usize at = enumBegin; at < enums_.Size(); ++at) {
+        heldEnums += enums_[at]->registration ? 1 : 0;
+    }
+
+    if (!last && (!shared->classes.TryReserve(shared->classes.Size() + heldClasses) ||
+                  !shared->structs.TryReserve(shared->structs.Size() + heldStructs) ||
+                  !shared->enums.TryReserve(shared->enums.Size() + heldEnums))) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     while (classes_.Size() > classBegin) {
         detail::ScriptClassRecord& record = *classes_[classes_.Size() - 1];
+        const bool handOff = !last && record.registration;
         if (last && record.registration) {
             if (auto removed = types.Unregister(record.token); !removed) {
                 return removed;
@@ -187,7 +202,7 @@ Result<void> ScriptRuntime::LeaveModule() noexcept {
     while (structs_.Size() > structBegin) {
         detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
         host_.ReleaseStructImages(record.id);
-        if (handOff) {
+        if (!last && record.registration) {
             // 함수표가 기록의 배치를 쓴다 — 자기 lease는 마지막 해제가 놓는다.
             host_.RetireStructLayout(record.id);
             for (UniquePtr<detail::ScriptFieldRecord>& box : record.boxes) {
@@ -224,7 +239,7 @@ Result<void> ScriptRuntime::LeaveModule() noexcept {
 
     while (enums_.Size() > enumBegin) {
         const detail::ScriptEnumRecord& record = *enums_[enums_.Size() - 1];
-        if (handOff) {
+        if (!last && record.registration) {
             static_cast<void>(shared->enums.TryPushBack(Move(enums_[enums_.Size() - 1])));
         } else if (last && record.registration) {
             if (auto removed = types.Unregister(record.token); !removed) {
@@ -250,7 +265,6 @@ Result<void> ScriptRuntime::LeaveModule() noexcept {
             share_->RemoveModule(shared);
         } else {
             --shared->providers;
-            shared->registrant = range.registrant ? nullptr : shared->registrant;
         }
     }
 
