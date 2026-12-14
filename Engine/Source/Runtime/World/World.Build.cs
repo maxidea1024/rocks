@@ -21,5 +21,7 @@ public sealed class World : EngineModuleRules
     // ContentHashing: DeriveGuid for level instance entity ids (Docs/Design/WorldEditing.ko.md section 2.3).
     // ObjectSerialization: level save checks walk references with the graph encoder's external reference hook
     // (Docs/Design/LevelPackage/06-World.ko.md section 6.4); the bytes are discarded.
-    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization"];
+    // ModuleLoader: the module object offers the World subsystem catalog as a host service (Docs/Design/EngineRuntime chapter 40
+    // ERD135).
+    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization", "ModuleLoader"];
 }
