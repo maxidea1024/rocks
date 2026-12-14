@@ -523,6 +523,10 @@ bool Application::ProcessTextInput(uint32 record) noexcept {
         return false;
     }
 
+    // IME 기록은 키 경로를 거치지 않고 문맥으로 바로 간다. 그래서 배치 전 정리를 앞당겨, 같은
+    // 메시지 펌프에서 비활성이 된 초점 보유자가 기록보다 먼저 입력을 멈추게 한다(20.5절 —
+    // OnFocusHolderEnabledChanged).
+    ReleaseInactiveTargets();
     // 처리 중 서비스가 바뀌어도 이 호출 동안 살아 있게 쥔다.
     const SharedPtr<TextInputService> service = host_->TextInput();
     service->Process(record);

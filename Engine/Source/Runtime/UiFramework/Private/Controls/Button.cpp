@@ -392,7 +392,8 @@ PointerReply Button::OnPointerEvent(const PointerEvent& event) noexcept {
 
         // 마우스의 Down·Precise 활성은 capture하지 않는다(UE SButton.cpp 361–367·374–375행) — 여는
         // 버튼에서 누른 채 끌어 메뉴 항목 위에서 떼면 뗌이 그 항목에 간다(20.15절). 터치는 언제나
-        // capture한다 — Rocks 터치에는 hover·이탈이 없어 이탈로 눌림을 풀 수 없다(47.6절 차이 표).
+        // capture한다 — Rocks 터치에는 hover·이탈이 없어 이탈로 눌림을 풀 수 없다(20.15절 — 의도한
+        // 차이).
         const bool touch = event.source == PointerSource::Touch;
         return {.handled = true,
                 .capture = pressed_ && (touch || (activeMethod_ != ButtonClickMethod::Down &&
