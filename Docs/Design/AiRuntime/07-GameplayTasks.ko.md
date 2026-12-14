@@ -69,7 +69,7 @@ C++ 객체이고 `SharedPtr<GameplayTask>`로 산다(AID32 — `EnableSharedFrom
 
 ### 7.5 `GameplayTasksComponent`(AI3a)
 
-ROCKS_CLASS(WorldOnly), `Component` + `IGameplayTaskOwner`(owner 함수: component는 자신, owner·avatar Actor는 소유 Actor — UE). Tick 단계 `Physics`(UE `TG_DuringPhysics`), 처음에는 Tick을 끈다(UE `bStartWithTickEnabled = false`).
+ROCKS_CLASS(WorldOnly), `Component` + `IGameplayTaskOwner`(owner 함수: component는 자신, owner·avatar Actor는 소유 Actor — UE). Tick 단계 `PrePhysics`(UE `TG_DuringPhysics` — Rocks OnTick은 Physics 단계를 받지 않는다, 7.13절), 처음에는 Tick을 끈다(UE `bStartWithTickEnabled = false`).
 
 - **목록**(`ROCKS_NATIVE`): `priorityQueue_`·`tickingTasks_`·`knownTasks_`(`Array<SharedPtr<GameplayTask>>`), `taskEvents_`(`{Add|Remove, SharedPtr}`), `eventLockCounter_`, `inEventProcessing_`, `currentlyClaimedResources_`, `nextTaskId_`. 할당은 component allocator다. 넣기 실패(OutOfMemory)는 Error `Gameplay tasks ({Owner}) could not {What} ({Task}): {Error}` 뒤 그 task를 `EndTask`한다(조용히 빠뜨리지 않는다).
 - **event lock**(UE `FEventLock`): 범위 객체가 계수를 올리고, 풀 때 0이고 처리 중이 아니고 event가 있으면 `ProcessTaskEvents`. `CanProcessEvents = !inEventProcessing_ && lock 0`.
@@ -191,3 +191,13 @@ Ai(`Ai/Tests/`, navmesh 시험 환경 — 39장 시험과 같은 것):
 - **알림**: `requestFailed`·`moveFinished`·`moveTaskFinished`는 Core `MulticastDelegate`다. `FinishMoveTask`는 알림 동안 task를 붙잡는다.
 - **연속 추적**: `SetContinuousGoalTracking`이 Tick task 표지도 바꾸므로 활성화 전에 부른다(7.8절의 "InitTask 전"을 바로잡음 — Tick 목록은 활성화 때 정한다).
 - **시험**: Ai 시험 묶음이 Navigation을 쓴다(`TestGroupModules["Ai"]`). `BrainComponent`가 Abstract라 시험은 native 파생 brain을 붙인다. 멈춘 동안 다른 새 요청은 agent 반경보다 먼 곳으로 보낸다(가까우면 이미 도착이다).
+
+### 7.13 리뷰 반영(2026-12-14)
+
+밀린 단계 리뷰(AI3)에서 고친 것과 차이다(개정 31).
+
+- **활성 중 연속 추적**: `AiTaskMoveTo::SetContinuousGoalTracking`은 task가 활성이면 Error `AI move task continuous goal tracking can't change while the task is active` 뒤 무시한다(Tick 목록은 활성화 때 정한다 — 켜면 다음 이동이 영영 일어나지 않고, 끄면 Tick 목록에 남는다). UE는 World timer라 언제 바꿔도 된다.
+- **Deactivated의 Tick 목록**: `OnGameplayTaskDeactivated`는 Tick 표지와 상관없이 Tick 목록에서 task를 찾아 뺀다(UE는 표지를 본다).
+- **Tick 단계**: 7.5절의 `Physics`를 코드대로 `PrePhysics`로 바로잡았다.
+- **`ProcessTaskEvents` 차이**: 한 바퀴는 그 순간의 event 수만 처리하고 `UpdateTaskActivations`를 부른다. 처리 중 생긴 event는 다음 바퀴다. UE는 같은 바퀴에서 `TaskEvents.Num()`을 다시 읽는다. 그래서 `RequestCancel…` 정책에서 cancel된 task의 Remove가 한 바퀴 늦고 중간 `claimedResourcesChanged`가 한 번 더 날 수 있다(AwaitingActivation task는 Pause 영향을 받지 않아 최종 결과는 같다).
+- **시험**: `AiTaskMoveTo_ContinuousGoalTracking`에 활성 중 끄기 거절(Error 한 번, 표지 그대로)을 더했다.

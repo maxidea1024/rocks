@@ -42,7 +42,7 @@ Result<void> LevelSelectMenu::Register(MenuRegistry& registry, const MenuOwnerTo
     commands_ = &commands;
     auto registered = registry.RegisterMenu(owner, LevelEditorSelectMenuName);
     if (registered) {
-        // UE는 Build·Select를 Help 앞에 단다(Select가 Build 뒤 — Rocks에는 Build 메뉴가 없다).
+        // UE는 Tools·Build·Select·Actions를 Help 앞에 단다(Rocks에는 아직 Select만 — 36.6절 19).
         registered = registry.AddEntry(
             owner, ShellMainMenuName, {},
             {.kind = MenuEntryKind::SubMenu,
@@ -71,9 +71,7 @@ bool LevelSelectMenu::CanSelect(const LevelEditorMenuContext& context,
         return false;
     }
 
-    const WorldDocument* document = context.levels->Document();
-    return document != nullptr &&
-           (!LevelSelection::NeedsSelection(kind) || document->Selection().Count() != 0);
+    return LevelSelection::CanApply(context.levels->Document(), kind);
 }
 
 CommandResult LevelSelectMenu::Select(Allocator& allocator, const LevelEditorMenuContext& context,
@@ -149,10 +147,14 @@ Result<void> LevelSelectMenu::AddItem(ui::MenuBuilder& menu, const LevelEditorMe
     const ui::CommandSet* set = commands_ != nullptr ? commands_->FindSet(setName) : nullptr;
     const ui::CommandInfo* info = set != nullptr ? set->Find(id) : nullptr;
     if (info == nullptr) {
-        Log::Warning(LogLevelEditor,
-                     "The Select menu has no command definition in the set {Set}; the item is "
-                     "left out",
-                     setName);
+        if (!missingCommandWarned_) {
+            missingCommandWarned_ = true;
+            Log::Warning(LogLevelEditor,
+                         "The Select menu has no command definition in the set {Set}; the item is "
+                         "left out",
+                         setName);
+        }
+
         return Result<void>::Success();
     }
 

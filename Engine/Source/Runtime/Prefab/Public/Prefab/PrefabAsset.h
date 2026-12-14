@@ -158,6 +158,34 @@ struct PrefabCookedPathAlias {
     ROCKS_PROPERTY(MaxElements = 16) Array<Guid> to;
 };
 
+// 쿠킹 원형 본문의 부분 그래프 하나다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E6 —
+// 펼친 원형 그래프 PrefabArchetypeGraph와 같은 뜻). 그래프 byte는 PrefabAsset::body bulk 안에
+// 그래프 순서로 이어 있다.
+//
+// 필드:
+// - byteCount: 이 그래프 byte 수다(1..MaxPrefabBodyBytes — 합 = body 크기).
+// - nodeCount: 이 그래프 노드 수다(1..MaxPrefabNodes — 합 = objectCount). 그래프 구간은 앞
+//   그래프 끝에서 이어진다.
+// - types·subobjects: 이 그래프 본문의 타입·subobject 지문 표다(정렬 — 모든 그래프 표의 합집합이
+//   PrefabAsset::bodyTypes·bodySubobjects다).
+// - imports: 이 그래프 외부 참조 slot마다 가리키는 원형 노드 번호다(slot 순 — 다른 그래프 노드
+//   이거나 PrefabGraphImportNone). 수는 그래프 byte의 외부 참조 수와 같다. MaxElements는
+//   MaxPrefabGraphImports와 같다.
+ROCKS_STRUCT()
+struct PrefabCookedGraph {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabCookedGraph(Allocator& allocator) noexcept
+        : types(allocator), subobjects(allocator), imports(allocator) {
+    }
+
+    ROCKS_PROPERTY() uint32 byteCount = 0;
+    ROCKS_PROPERTY() uint32 nodeCount = 0;
+    ROCKS_PROPERTY() Array<WorldBodyType> types;
+    ROCKS_PROPERTY() Array<WorldBodySubobject> subobjects;
+    ROCKS_PROPERTY(MaxElements = 65536) Array<uint32> imports;
+};
+
 // 프리팹 패키지의 대표 에셋이다. Sparks에 타입으로 보인다(필드는 노출하지 않는다 —
 // Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.21절 b3-D4: `World.Spawn(prefab: PrefabAsset,
 // at)`). 사용 예(해석 — PF2d):
@@ -177,18 +205,20 @@ public:
           softReferences(allocator), base(allocator), overrides(allocator), nested(allocator),
           crossReferences(allocator), aliases(allocator), pathAliases(allocator),
           cookedPaths(allocator), cookedNodePaths(allocator), cookedAliases(allocator),
-          cookedPathAliases(allocator) {
+          cookedPathAliases(allocator), cookedGraphs(allocator) {
     }
 
     // 원형 본문 — graph v2 byte(NodeTable 있음, BaseOuter 없음, 외부 참조 0). 패키지 안 bulk다
-    // (11.4절 P2-D2 — 쿠킹 형태는 PF8).
+    // (11.4절 P2-D2). 쿠킹 원형은 cookedGraphs 순서로 그래프 byte를 이은 것이다(30장 16.38.1절 E6).
     ROCKS_PROPERTY(ReadOnly) BulkDataRef body;
-    // 본문 노드마다 한 행이다(노드 순서). MaxElements는 MaxPrefabNodes와 같은 값이다(리플렉션
-    // 속성은 리터럴만 받는다 — PrefabAsset_NodeInfoMaxElementsMatchesLimit가 대조한다).
-    ROCKS_PROPERTY(ReadOnly, MaxElements = 4096) Array<PrefabNodeInfo> nodeInfo;
-    // 본문 노드 타입 지문 표(TypeId 정렬)다.
+    // 본문 노드마다 한 행이다(노드 순서). MaxElements는 MaxPrefabCookedNodes와 같은 값이다(쿠킹
+    // 원형은 부분 그래프 합 — 편집기 본문은 코드 검사 MaxPrefabNodes. 리플렉션 속성은 리터럴만
+    // 받는다 — PrefabAsset_NodeInfoMaxElementsMatchesLimit가 대조한다).
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 65536) Array<PrefabNodeInfo> nodeInfo;
+    // 본문 노드 타입 지문 표(TypeId 정렬)다(쿠킹 원형은 그래프 표의 합집합).
     ROCKS_PROPERTY(ReadOnly) Array<WorldBodyType> bodyTypes;
-    // 본문 선언 subobject 노드의 subobject 기본값 지문 표((owner, subobject) 정렬)다.
+    // 본문 선언 subobject 노드의 subobject 기본값 지문 표((owner, subobject) 정렬)다(쿠킹 원형은
+    // 그래프 표의 합집합).
     ROCKS_PROPERTY(ReadOnly) Array<WorldBodySubobject> bodySubobjects;
     // 본문 Soft 값 가운데 함께 읽을 대상(Hard 의존 — 패키지 import)이다.
     ROCKS_PROPERTY(ReadOnly) ObjectRefArray<Object> assetReferences;
@@ -228,14 +258,19 @@ public:
     // crossReferences)과 aliases·pathAliases는 빈다. 게임 해석은 사슬을 걷지 않고 이 칸으로 원형을
     // 만든다(해석 키 = cookedRevision).
     ROCKS_PROPERTY(ReadOnly) ContentHash cookedRevision;
-    // 경로 행이다(0번은 빈 경로 — 비면 빈 경로 하나). MaxElements는 MaxPrefabNodes와 같다.
-    ROCKS_PROPERTY(ReadOnly, MaxElements = 4096) Array<PrefabCookedPath> cookedPaths;
-    // 노드마다 경로 번호다(비면 모두 0 — 있으면 nodeInfo와 같은 길이).
-    ROCKS_PROPERTY(ReadOnly, MaxElements = 4096) Array<uint32> cookedNodePaths;
+    // 경로 행이다(0번은 빈 경로 — 비면 빈 경로 하나). MaxElements는 MaxPrefabCookedPaths와 같다.
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 65536) Array<PrefabCookedPath> cookedPaths;
+    // 노드마다 경로 번호다(비면 모두 0 — 있으면 nodeInfo와 같은 길이). MaxElements는
+    // MaxPrefabCookedNodes와 같다.
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 65536) Array<uint32> cookedNodePaths;
     // 주소 별칭이다(from 순 정렬·같은 from 하나 — MaxElements는 MaxPrefabNodeAliases와 같다).
     ROCKS_PROPERTY(ReadOnly, MaxElements = 65536) Array<PrefabCookedAlias> cookedAliases;
-    // 접두 별칭이다(from 순 정렬·같은 from 하나 — MaxElements는 MaxPrefabPathAliases와 같다).
-    ROCKS_PROPERTY(ReadOnly, MaxElements = 4096) Array<PrefabCookedPathAlias> cookedPathAliases;
+    // 접두 별칭이다(from 순 정렬·같은 from 하나 — MaxElements는 MaxPrefabCookedPathAliases와
+    // 같다. 층마다 올린 별칭이라 MaxPrefabPathAliases보다 많을 수 있다).
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 65536) Array<PrefabCookedPathAlias> cookedPathAliases;
+    // 본문 부분 그래프 목록이다(30장 16.38.1절 E6 — 노드가 있는 쿠킹 원형은 그래프 하나여도
+    // 목록이고, 노드 0 원형과 편집기 asset은 빈다). MaxElements는 MaxPrefabGraphs와 같다.
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 64) Array<PrefabCookedGraph> cookedGraphs;
 };
 
 // asset의 variant·중첩 모양 규칙을 본다(15.3절 — 로드 뒤 해석과 저장 전). 본문 byte·nodeInfo 대조
@@ -243,8 +278,9 @@ public:
 // 않는다. 어느 스레드에서나 부른다(asset만 읽는다 — 호출자가 asset 수명을 보장한다). allocator는
 // 정렬 임시 버퍼다. failure는 들어올 때 비운다.
 //
-// 규칙(검사 순서): 한도(nested 수 MaxPrefabNestedInstances 이하, crossReferences 수
-// MaxPrefabCrossReferences 이하) → base가 있으면 본문이 빔(objectCount 0, body 빈 참조, nodeInfo·
+// 규칙(검사 순서): 한도(nested 수 MaxPrefabNestedInstances 이하, 본문 노드 수 — objectCount·
+// nodeInfo 수 — MaxPrefabNodes 이하, crossReferences 수 MaxPrefabCrossReferences 이하) → base가
+// 있으면 본문이 빔(objectCount 0, body 빈 참조, nodeInfo·
 // bodyTypes·bodySubobjects·nested·crossReferences 빔)이고 overrides가 ValidatePrefabOverrideSet을
 // 지남 → base가 없으면 overrides가 빈 집합이고 objectCount나 nested가 0이 아님(objectCount 0이면
 // 본문 칸 전부 빔 — body 빈 참조, nodeInfo·bodyTypes·bodySubobjects 빔) → nested(instanceGuid 0
@@ -257,15 +293,16 @@ public:
 // 쿠킹 칸(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1): cookedRevision이 0이 아니면(쿠킹 원형)
 // 구성 칸(base·overrides·nested·crossReferences·aliases·pathAliases)이 모두 비고, cookedNodePaths는
 // 비었거나 nodeInfo 수와 같고, cookedPaths가 있으면 0번이 빈 경로(path·entityPath·transforms
-// 빔)이고, objectCount 0이면 본문 칸이 모두 빈다(EditorOnly만 담은 prefab의 빈 원형) — 위 구성
-// 규칙은 보지 않는다. cookedRevision이 0이면 다른 쿠킹 칸도 모두 비어야 한다. 위반은 그 밖의 모양
-// 위반과 같다.
+// 빔)이고, objectCount 0이면 본문 칸과 cookedGraphs가 모두 빈다(EditorOnly만 담은 prefab의 빈
+// 원형) — 위 구성 규칙은 보지 않는다. 그래프 목록 대조는 해석(ResolvePrefabArchetype)이 본다.
+// cookedRevision이 0이면 다른 쿠킹 칸도 모두 비어야 한다. 위반은 그 밖의 모양 위반과 같다.
 //
-// 오류(failure 진단): nested 수 CapacityExceeded·PrefabNodeLimit, 참조 행 수 CapacityExceeded·
-// PrefabCrossReferenceLimit, nested NodeGuid 0·중복·nodeInfo와 겹침은 Caller InvalidArgument·
-// Loaded CorruptData와 PrefabDuplicateNodeGuid, override 집합 오류는 ValidatePrefabOverrideSet
-// 그대로, 그 밖의 모양 위반은 Caller InvalidArgument·PrefabUnsaveableNode, Loaded CorruptData·
-// CorruptPackage, 할당 실패 OutOfMemory(진단 None).
+// 오류(failure 진단): nested 수·본문 노드 수 CapacityExceeded·PrefabNodeLimit, 참조 행 수
+// CapacityExceeded· PrefabCrossReferenceLimit, nested NodeGuid 0·중복·nodeInfo와 겹침은 Caller
+// InvalidArgument· Loaded CorruptData와 PrefabDuplicateNodeGuid, override 집합 오류는
+// ValidatePrefabOverrideSet 그대로, 그 밖의 모양 위반은 Caller
+// InvalidArgument·PrefabUnsaveableNode, Loaded CorruptData· CorruptPackage, 할당 실패
+// OutOfMemory(진단 None).
 //
 // 사용 예(해석 입력 복사 뒤):
 //   AssetDiagnostic failure;

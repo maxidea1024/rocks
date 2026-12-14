@@ -56,6 +56,11 @@ public static partial class PolicyChecks
                     "|\\b(?:veor3q|vrax1q|vxarq|vbcaxq)_[a-z0-9]+\\b|\\b__builtin_ia32_(?:sha|vsha512|vsm3|vsm4)[a-z0-9_]*\\b" +
                     "|\\b__builtin_neon_v(?:sha1|sha256|sha512|sm3|sm4|eor3q|rax1q|xarq|bcaxq)[a-z0-9_]*\\b"),
             ["Core/Source/Runtime/Core/Private/Hash/"]),
+        // Plume VM 8폭 kernel의 AVX2 함수 단위 target 매크로다(Docs/Design/Plume/07-PlumeVm.ko.md 7.9절). AVX2 산술 intrinsics 자체는
+        // 범용 SIMD라 계열에 넣지 않는다(속성 없이 쓰면 컴파일이 실패한다). 매크로만 이 디렉터리에 가둔다.
+        new("AVX2 vector kernels",
+            Pattern("\\bROCKS_TARGET_X64_AVX2\\b"),
+            ["Engine/Source/Runtime/PlumeVm/Private/Avx2/"]),
     ];
 
     /// <summary>

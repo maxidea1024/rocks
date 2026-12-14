@@ -213,6 +213,20 @@ EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& typ
 ROCKS_WORLDBODY_API Result<void> AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>> values,
                                                            Array<WorldBodySoftUse>& uses) noexcept;
 
+// added의 쓰임을 uses에 합친다(같은 값은 plain·lazy·editorOnly·required를 OR). 둘 다
+// WorldBodyEncodeResult::softUses처럼 (asset, 경로) byte 순 정렬·같은 값 하나여야 하고 결과도
+// 그렇다. 본문을 여러 번 인코딩한 결과(프리팹 부분 그래프 — Docs/Design/Prefab/
+// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E7)의 쓰임을 하나로 모을 때 쓴다.
+//
+// 사용 예:
+//   for (const WorldBodyEncodeResult& graph : graphs) {
+//       if (auto merged = MergeWorldBodySoftUses(graph.softUses.View(), uses); !merged) { ... }
+//   }
+//
+// 오류: 할당 실패 OutOfMemory(uses는 그대로).
+ROCKS_WORLDBODY_API Result<void> MergeWorldBodySoftUses(Span<const WorldBodySoftUse> added,
+                                                        Array<WorldBodySoftUse>& uses) noexcept;
+
 // 표 판정 옵션이다.
 struct WorldBodyTableOptions {
     // Editor는 기본값 지문이 다르면 진단하고 계속하고, Cooked는 정확히 일치해야 한다.

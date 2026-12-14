@@ -370,7 +370,7 @@ Result<void> NumericEntryBox::SetFractionalDigits(int32 minimum, int32 maximum) 
 }
 
 Result<void> NumericEntryBox::SetUnits(const NumericUnitOptions& units) noexcept {
-    if (!IsNumericDisplayUnitCompatible(units)) {
+    if (!IsNumericUnitOptionsValid(units)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

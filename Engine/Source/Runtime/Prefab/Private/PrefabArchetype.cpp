@@ -315,6 +315,355 @@ Result<void> FillCookedArchetypeParts(PrefabArchetypeInput& input,
     return Result<void>::Success();
 }
 
+// 저장 본문(그래프 하나 — 노드 0개면 그래프가 없다, Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
+// 16.38.1절 E1)을 표 판정·NodeTable·노드 정보 대조와 함께 원형 그래프로 만든다. table은 빈 채로
+// 받는다. 오류는 ResolvePrefabArchetype 1–2단계와 같다.
+Result<void> BuildBodyArchetypeGraph(Allocator& allocator, TypeRegistry& types,
+                                     ClassDefaultsConfiguration configuration,
+                                     PrefabArchetypeInput& input,
+                                     Array<PrefabArchetypeGraph>& graphs,
+                                     Array<GraphNodeTableEntry>& table,
+                                     AssetDiagnostic* failure) noexcept {
+    // 1. 표 판정(11.2절 — 해석된 원형은 spawn용이라 읽기 전용 열기가 없다).
+    const AssetId asset = input.asset;
+    WorldBodyTableCheck check(allocator);
+    {
+        AssetDiagnosticCode code = AssetDiagnosticCode::None;
+        WorldBodyTableOptions options;
+        options.configuration = configuration;
+        options.label = "Prefab body";
+        options.diagnostic = &code;
+        if (auto judged = CheckWorldBodyTables(
+                allocator, types,
+                WorldBodyTables{input.bodyTypes.View(), input.bodySubobjects.View()}, options,
+                check);
+            !judged) {
+            return ArchetypeFail<void>(failure, code, judged.Error(), asset);
+        }
+    }
+
+    // 2. NodeTable과 objectCount, 노드 정보. 빈 본문(노드 0 — graph는 노드 0개를 담지 못해 byte가
+    // 없다, 16.29.12절)은 노드 0 원형이 된다: 놓기 override가 최상위 Actor를 더할 때만 놓인다.
+    if (input.body.IsEmpty()) {
+        if (input.objectCount != 0 || !input.nodeInfo.IsEmpty() || !input.bodyTypes.IsEmpty() ||
+            !input.bodySubobjects.IsEmpty()) {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} body is empty but its object count is {Count} and it has "
+                       "{Nodes} node info rows, {Types} body types and {Subobjects} body "
+                       "subobjects",
+                       asset.value, input.objectCount, input.nodeInfo.Size(),
+                       input.bodyTypes.Size(), input.bodySubobjects.Size());
+            return ArchetypeFail<void>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
+                                       ErrorCode::CorruptData, asset);
+        }
+    } else if (auto read =
+                   ReadGraphNodeTable(allocator, input.body.View(), MakePrefabGraphLimits(), table);
+               !read) {
+        // 읽기 오류 코드는 그대로 둔다(ValidatePrefabNodeInfo와 같은 규칙 — 형식 Unsupported·한도
+        // CapacityExceeded·손상 CorruptData).
+        if (read.Error() != ErrorCode::OutOfMemory) {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} body node table could not be read: {Error}", asset.value,
+                       ErrorCodeName(read.Error()));
+        }
+
+        return ArchetypeFail<void>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
+                                   read.Error(), asset);
+    }
+
+    if (table.Size() != input.objectCount) {
+        Log::Error(LogPrefabArchetype,
+                   "Prefab {Prefab} body has {Nodes} nodes but its object count is {Count}",
+                   asset.value, table.Size(), input.objectCount);
+        return ArchetypeFail<void>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
+                                   ErrorCode::CorruptData, asset);
+    }
+
+    if (!input.body.IsEmpty()) {
+        // 쿠킹 본문은 같은 프리팹 두 중첩이 NodeGuid를 함께 쓴다(주소 겹침은 마무리가 본다).
+        AssetDiagnostic checkedFailure;
+        if (auto checked =
+                ValidatePrefabNodeInfo(allocator, input.body.View(), input.nodeInfo.View(),
+                                       &checkedFailure, PrefabNodeGuidScope::Body);
+            !checked) {
+            if (checked.Error() != ErrorCode::OutOfMemory) {
+                Log::Error(LogPrefabArchetype,
+                           "Prefab {Prefab} node info does not match its body: {Error} "
+                           "(diagnostic {Code})",
+                           asset.value, ErrorCodeName(checked.Error()),
+                           static_cast<uint32>(checkedFailure.code));
+            }
+
+            if (failure != nullptr) {
+                *failure = checkedFailure;
+            }
+
+            return ArchetypeForward<void>(failure, checked.Error(), asset);
+        }
+    }
+
+    // 원형이 만든 노드(종류 0)의 타입은 본문 타입 표에 있어야 한다(표 판정과 타입 lease가 그 타입을
+    // 덮는다 — 없으면 spawn마다 해석이 실패한다).
+    for (const GraphNodeTableEntry& node : table) {
+        if (node.kind != GraphNodeKindObject) {
+            continue;
+        }
+
+        bool listed = false;
+        for (const WorldBodyType& row : input.bodyTypes) {
+            listed = listed || row.type == node.type;
+        }
+
+        if (!listed) {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} body has a node of a type missing from its body types",
+                       asset.value);
+            return ArchetypeFail<void>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
+                                       ErrorCode::CorruptData, asset);
+        }
+    }
+
+    // table의 record는 본문 byte를 가리키며 Move는 그 버퍼를 그대로 옮긴다.
+    if (!input.body.IsEmpty()) {
+        PrefabArchetypeGraph graph(allocator);
+        graph.body = Move(input.body);
+        graph.nodeCount = static_cast<uint32>(table.Size());
+        graph.types = Move(input.bodyTypes);
+        graph.subobjects = Move(input.bodySubobjects);
+        graph.judged = Move(check);
+        if (!graphs.TryPushBack(Move(graph))) {
+            return ArchetypeFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                       asset);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool SameGraphTypeRow(const WorldBodyType& left, const WorldBodyType& right) noexcept {
+    return left.type == right.type && left.schemaVersion == right.schemaVersion &&
+           left.classDefaults == right.classDefaults;
+}
+
+bool SameGraphSubobjectRow(const WorldBodySubobject& left,
+                           const WorldBodySubobject& right) noexcept {
+    return left.owner == right.owner && left.subobject == right.subobject &&
+           left.defaults == right.defaults;
+}
+
+// 쿠킹 입력의 본문 그래프 목록(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E6)을 원형
+// 그래프로 나누고 검사한다: 그래프 수·크기 한도, byte·노드 합, 그래프 표 합집합 = asset 표,
+// 그래프마다 표 판정·import 수 = 외부 참조 수·NodeTable·노드 정보(주소 범위 NodeGuid)·종류 0 노드
+// 타입이 그 그래프 표에 있음. import 범위·자기 그래프는 원형 마무리가 본다(계약 위반 → 손상). 노드
+// 0 쿠킹 원형은 목록과 본문이 모두 빈다. 손상은
+// CorruptData(CorruptPackage·PrefabNodeTableMismatch)와 Error 로그다.
+Result<void> BuildCookedArchetypeGraphs(Allocator& allocator, TypeRegistry& types,
+                                        ClassDefaultsConfiguration configuration,
+                                        PrefabArchetypeInput& input,
+                                        Array<PrefabArchetypeGraph>& graphs,
+                                        Array<GraphNodeTableEntry>& table,
+                                        AssetDiagnostic* failure) noexcept {
+    const AssetId asset = input.asset;
+    auto corrupt = [&](AssetDiagnosticCode code, const char* what) noexcept {
+        Log::Error(LogPrefabArchetype, "Prefab {Prefab} cooked body graphs are malformed: {What}",
+                   asset.value, what);
+        return ArchetypeFail<void>(failure, code, ErrorCode::CorruptData, asset);
+    };
+    auto outOfMemory = [&]() noexcept {
+        return ArchetypeFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                   asset);
+    };
+    const Span<const PrefabCookedGraph> cookedGraphs = input.cookedGraphs.View();
+    if (cookedGraphs.IsEmpty()) {
+        if (!input.body.IsEmpty() || input.objectCount != 0 || !input.nodeInfo.IsEmpty() ||
+            !input.bodyTypes.IsEmpty() || !input.bodySubobjects.IsEmpty()) {
+            return corrupt(AssetDiagnosticCode::PrefabNodeTableMismatch,
+                           "a cooked body with nodes has no graph list (recook the prefab)");
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (cookedGraphs.Size() > MaxPrefabGraphs) {
+        return corrupt(AssetDiagnosticCode::CorruptPackage,
+                       "there are more graphs than MaxPrefabGraphs");
+    }
+
+    uint64 byteTotal = 0;
+    uint64 nodeTotal = 0;
+    for (const PrefabCookedGraph& graph : cookedGraphs) {
+        if (graph.nodeCount == 0 || graph.nodeCount > MaxPrefabNodes || graph.byteCount == 0 ||
+            graph.byteCount > MaxPrefabBodyBytes) {
+            return corrupt(AssetDiagnosticCode::CorruptPackage,
+                           "a graph is empty or larger than its limit");
+        }
+
+        byteTotal += graph.byteCount;
+        nodeTotal += graph.nodeCount;
+    }
+
+    if (byteTotal != input.body.Size()) {
+        return corrupt(AssetDiagnosticCode::CorruptPackage,
+                       "the graph byte counts do not add up to the body");
+    }
+
+    if (nodeTotal != input.objectCount || nodeTotal != input.nodeInfo.Size()) {
+        return corrupt(AssetDiagnosticCode::PrefabNodeTableMismatch,
+                       "the graph node counts do not add up to the object count and node info");
+    }
+
+    // asset 표는 그래프 표의 합집합이다(유도 키·타입 닫힘·지문 행이 asset 표를 읽는다).
+    {
+        Array<WorldBodyType> unionTypes(allocator);
+        Array<WorldBodySubobject> unionSubobjects(allocator);
+        for (const PrefabCookedGraph& graph : cookedGraphs) {
+            auto mergedTypes = MergePrefabGraphTypes(graph.types.View(), unionTypes);
+            auto mergedSubobjects =
+                mergedTypes ? MergePrefabGraphSubobjects(graph.subobjects.View(), unionSubobjects)
+                            : Result<void>::Failure(mergedTypes.Error());
+            if (!mergedSubobjects) {
+                if (mergedSubobjects.Error() == ErrorCode::OutOfMemory) {
+                    return outOfMemory();
+                }
+
+                return corrupt(AssetDiagnosticCode::CorruptPackage,
+                               "a graph table is not sorted or disagrees with another graph");
+            }
+        }
+
+        bool same = unionTypes.Size() == input.bodyTypes.Size() &&
+                    unionSubobjects.Size() == input.bodySubobjects.Size();
+        for (usize index = 0; same && index < unionTypes.Size(); ++index) {
+            same = SameGraphTypeRow(unionTypes[index], input.bodyTypes[index]);
+        }
+
+        for (usize index = 0; same && index < unionSubobjects.Size(); ++index) {
+            same = SameGraphSubobjectRow(unionSubobjects[index], input.bodySubobjects[index]);
+        }
+
+        if (!same) {
+            return corrupt(AssetDiagnosticCode::CorruptPackage,
+                           "the body tables are not the union of the graph tables");
+        }
+    }
+
+    if (!graphs.TryReserve(cookedGraphs.Size()) || !table.TryReserve(input.objectCount)) {
+        return outOfMemory();
+    }
+
+    const bool single = cookedGraphs.Size() == 1;
+    usize offset = 0;
+    uint32 first = 0;
+    for (PrefabCookedGraph& cookedGraph : input.cookedGraphs) {
+        PrefabArchetypeGraph graph(allocator);
+        // table의 record는 그래프 byte를 가리키며 Move는 그 버퍼를 그대로 옮긴다.
+        if (single) {
+            graph.body = Move(input.body);
+        } else if (!graph.body.TryAppend(input.body.View().Slice(offset, cookedGraph.byteCount))) {
+            return outOfMemory();
+        }
+
+        offset += cookedGraph.byteCount;
+        graph.firstNode = first;
+        graph.nodeCount = cookedGraph.nodeCount;
+        graph.types = Move(cookedGraph.types);
+        graph.subobjects = Move(cookedGraph.subobjects);
+        graph.imports = Move(cookedGraph.imports);
+        {
+            AssetDiagnosticCode code = AssetDiagnosticCode::None;
+            WorldBodyTableOptions options;
+            options.configuration = configuration;
+            options.label = "Prefab body";
+            options.diagnostic = &code;
+            if (auto judged = CheckWorldBodyTables(
+                    allocator, types, WorldBodyTables{graph.types.View(), graph.subobjects.View()},
+                    options, graph.judged);
+                !judged) {
+                return ArchetypeFail<void>(failure, code, judged.Error(), asset);
+            }
+        }
+
+        // import 표 길이는 그래프 byte의 외부 참조 수다(30장 16.38.1절 E9 W5).
+        auto externals =
+            ReadGraphExternalCount(allocator, graph.body.View(), MakePrefabGraphLimits());
+        if (!externals) {
+            if (externals.Error() != ErrorCode::OutOfMemory) {
+                Log::Error(LogPrefabArchetype,
+                           "Prefab {Prefab} cooked graph at node {First} could not be read: "
+                           "{Error}",
+                           asset.value, first, ErrorCodeName(externals.Error()));
+                return ArchetypeFail<void>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
+                                           ErrorCode::CorruptData, asset);
+            }
+
+            return outOfMemory();
+        }
+
+        if (externals.Value() != graph.imports.Size()) {
+            return corrupt(AssetDiagnosticCode::CorruptPackage,
+                           "a graph import list does not match its external reference count");
+        }
+
+        const usize before = table.Size();
+        if (auto read = AppendPrefabGraphNodeTable(allocator, graph, table); !read) {
+            if (read.Error() != ErrorCode::OutOfMemory) {
+                Log::Error(LogPrefabArchetype,
+                           "Prefab {Prefab} cooked graph at node {First} node table could not be "
+                           "read: {Error}",
+                           asset.value, first, ErrorCodeName(read.Error()));
+                return ArchetypeFail<void>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
+                                           ErrorCode::CorruptData, asset);
+            }
+
+            return outOfMemory();
+        }
+
+        // 쿠킹 본문은 같은 프리팹 두 중첩이 NodeGuid를 함께 쓴다(주소 겹침은 마무리가 본다).
+        AssetDiagnostic checkedFailure;
+        if (auto checked = ValidatePrefabNodeInfo(
+                allocator, graph.body.View(), input.nodeInfo.View().Slice(first, graph.nodeCount),
+                &checkedFailure, PrefabNodeGuidScope::Address);
+            !checked) {
+            if (checked.Error() != ErrorCode::OutOfMemory) {
+                Log::Error(LogPrefabArchetype,
+                           "Prefab {Prefab} node info does not match its cooked graph at node "
+                           "{First}: {Error} (diagnostic {Code})",
+                           asset.value, first, ErrorCodeName(checked.Error()),
+                           static_cast<uint32>(checkedFailure.code));
+            }
+
+            if (failure != nullptr) {
+                *failure = checkedFailure;
+            }
+
+            return ArchetypeForward<void>(failure, checked.Error(), asset);
+        }
+
+        // 원형이 만든 노드(종류 0)의 타입은 그 그래프 표에 있어야 한다(그래프마다 표 판정·타입
+        // lease가 그 타입을 덮는다).
+        for (usize node = before; node < table.Size(); ++node) {
+            if (table[node].kind != GraphNodeKindObject) {
+                continue;
+            }
+
+            bool listed = false;
+            for (const WorldBodyType& row : graph.types) {
+                listed = listed || row.type == table[node].type;
+            }
+
+            if (!listed) {
+                return corrupt(AssetDiagnosticCode::PrefabNodeTableMismatch,
+                               "a graph has a node of a type missing from its graph types");
+            }
+        }
+
+        first += graph.nodeCount;
+        (void)graphs.TryPushBack(Move(graph));
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> CopyPrefabArchetypeInput(const Package& package, const PrefabAsset& asset, AssetId id,
@@ -367,6 +716,7 @@ Result<void> CopyPrefabArchetypeInput(const Package& package, const PrefabAsset&
     out.cookedNodePaths.Clear();
     out.cookedAliases.Clear();
     out.cookedPathAliases.Clear();
+    out.cookedGraphs.Clear();
     Allocator& allocator = out.nested.GetAllocator();
     bool copied = out.body.TryAppend(body) && out.nodeInfo.TryAppend(asset.nodeInfo.View()) &&
                   out.bodyTypes.TryAppend(asset.bodyTypes.View()) &&
@@ -379,7 +729,8 @@ Result<void> CopyPrefabArchetypeInput(const Package& package, const PrefabAsset&
                   out.cookedPaths.TryReserve(asset.cookedPaths.Size()) &&
                   out.cookedNodePaths.TryAppend(asset.cookedNodePaths.View()) &&
                   out.cookedAliases.TryReserve(asset.cookedAliases.Size()) &&
-                  out.cookedPathAliases.TryReserve(asset.cookedPathAliases.Size());
+                  out.cookedPathAliases.TryReserve(asset.cookedPathAliases.Size()) &&
+                  out.cookedGraphs.TryReserve(asset.cookedGraphs.Size());
     for (usize index = 0; copied && index < asset.nested.Size(); ++index) {
         PrefabPlacement placement(allocator);
         copied =
@@ -427,6 +778,13 @@ Result<void> CopyPrefabArchetypeInput(const Package& package, const PrefabAsset&
         copied = GeneratedType<PrefabCookedPathAlias>::CopyValue(
                      alias, asset.cookedPathAliases[index], allocator) &&
                  out.cookedPathAliases.TryPushBack(Move(alias));
+    }
+
+    for (usize index = 0; copied && index < asset.cookedGraphs.Size(); ++index) {
+        PrefabCookedGraph graph(allocator);
+        copied = GeneratedType<PrefabCookedGraph>::CopyValue(graph, asset.cookedGraphs[index],
+                                                             allocator) &&
+                 out.cookedGraphs.TryPushBack(Move(graph));
     }
 
     if (!copied) {
@@ -492,107 +850,34 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
         }
     }
 
-    // 1. 표 판정(11.2절 — 해석된 원형은 spawn용이라 읽기 전용 열기가 없다).
-    WorldBodyTableCheck check(allocator);
-    {
-        AssetDiagnosticCode code = AssetDiagnosticCode::None;
-        WorldBodyTableOptions options;
-        options.configuration = configuration;
-        options.label = "Prefab body";
-        options.diagnostic = &code;
-        if (auto judged = CheckWorldBodyTables(
-                allocator, types,
-                WorldBodyTables{input.bodyTypes.View(), input.bodySubobjects.View()}, options,
-                check);
-            !judged) {
-            return ArchetypeFail<Out>(failure, code, judged.Error(), asset);
-        }
-    }
-
-    // 2. NodeTable과 objectCount, 노드 정보. 빈 본문(노드 0 — graph는 노드 0개를 담지 못해 byte가
-    // 없다, 16.29.12절)은 노드 0 원형이 된다: 놓기 override가 최상위 Actor를 더할 때만 놓인다.
+    // 1–2. 본문 그래프·표 판정·NodeTable·노드 정보. 쿠킹 입력은 부분 그래프 목록이고(Docs/Design/
+    // Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E6), 저장 본문은 그래프 하나다.
+    PrefabArchetypeParts parts(allocator);
     Array<GraphNodeTableEntry> table(allocator);
-    if (input.body.IsEmpty()) {
-        if (input.objectCount != 0 || !input.nodeInfo.IsEmpty() || !input.bodyTypes.IsEmpty() ||
-            !input.bodySubobjects.IsEmpty()) {
+    if (cooked) {
+        if (auto built = BuildCookedArchetypeGraphs(allocator, types, configuration, input,
+                                                    parts.graphs, table, failure);
+            !built) {
+            return Result<Out>::Failure(built.Error());
+        }
+    } else {
+        if (!input.cookedGraphs.IsEmpty()) {
             Log::Error(LogPrefabArchetype,
-                       "Prefab {Prefab} body is empty but its object count is {Count} and it has "
-                       "{Nodes} node info rows, {Types} body types and {Subobjects} body "
-                       "subobjects",
-                       asset.value, input.objectCount, input.nodeInfo.Size(),
-                       input.bodyTypes.Size(), input.bodySubobjects.Size());
-            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
-                                      ErrorCode::CorruptData, asset);
-        }
-    } else if (auto read =
-                   ReadGraphNodeTable(allocator, input.body.View(), MakePrefabGraphLimits(), table);
-               !read) {
-        // 읽기 오류 코드는 그대로 둔다(ValidatePrefabNodeInfo와 같은 규칙 — 형식 Unsupported·한도
-        // CapacityExceeded·손상 CorruptData).
-        if (read.Error() != ErrorCode::OutOfMemory) {
-            Log::Error(LogPrefabArchetype,
-                       "Prefab {Prefab} body node table could not be read: {Error}", asset.value,
-                       ErrorCodeName(read.Error()));
-        }
-
-        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
-                                  read.Error(), asset);
-    }
-
-    if (table.Size() != input.objectCount) {
-        Log::Error(LogPrefabArchetype,
-                   "Prefab {Prefab} body has {Nodes} nodes but its object count is {Count}",
-                   asset.value, table.Size(), input.objectCount);
-        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
-                                  ErrorCode::CorruptData, asset);
-    }
-
-    if (!input.body.IsEmpty()) {
-        // 쿠킹 본문은 같은 프리팹 두 중첩이 NodeGuid를 함께 쓴다(주소 겹침은 마무리가 본다).
-        AssetDiagnostic checkedFailure;
-        if (auto checked = ValidatePrefabNodeInfo(
-                allocator, input.body.View(), input.nodeInfo.View(), &checkedFailure,
-                cooked ? PrefabNodeGuidScope::Address : PrefabNodeGuidScope::Body);
-            !checked) {
-            if (checked.Error() != ErrorCode::OutOfMemory) {
-                Log::Error(LogPrefabArchetype,
-                           "Prefab {Prefab} node info does not match its body: {Error} "
-                           "(diagnostic {Code})",
-                           asset.value, ErrorCodeName(checked.Error()),
-                           static_cast<uint32>(checkedFailure.code));
-            }
-
-            if (failure != nullptr) {
-                *failure = checkedFailure;
-            }
-
-            return ArchetypeForward<Out>(failure, checked.Error(), asset);
-        }
-    }
-
-    // 원형이 만든 노드(종류 0)의 타입은 본문 타입 표에 있어야 한다(표 판정과 타입 lease가 그 타입을
-    // 덮는다 — 없으면 spawn마다 해석이 실패한다).
-    for (const GraphNodeTableEntry& node : table) {
-        if (node.kind != GraphNodeKindObject) {
-            continue;
-        }
-
-        bool listed = false;
-        for (const WorldBodyType& row : input.bodyTypes) {
-            listed = listed || row.type == node.type;
-        }
-
-        if (!listed) {
-            Log::Error(LogPrefabArchetype,
-                       "Prefab {Prefab} body has a node of a type missing from its body types",
+                       "Prefab {Prefab} is an editor archetype input with a cooked graph list",
                        asset.value);
-            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
+            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::CorruptPackage,
                                       ErrorCode::CorruptData, asset);
+        }
+
+        if (auto built = BuildBodyArchetypeGraph(allocator, types, configuration, input,
+                                                 parts.graphs, table, failure);
+            !built) {
+            return Result<Out>::Failure(built.Error());
         }
     }
 
     // 별칭 형식(16.32.6절 U14 — 대상 있음은 Finish가 본다).
-    if (auto checked = CheckPrefabAssetAliases(asset, input.aliases.View(), !input.body.IsEmpty(),
+    if (auto checked = CheckPrefabAssetAliases(asset, input.aliases.View(), !parts.graphs.IsEmpty(),
                                                false, failure);
         !checked) {
         return Result<Out>::Failure(checked.Error());
@@ -606,7 +891,6 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
     }
 
     // 3. 타입 lease, 주소 색인, root 목록(평범한 원형은 경로가 모두 빈 경로다).
-    PrefabArchetypeParts parts(allocator);
     if (auto appended = AppendPrefabAssetAliasParts(input.aliases.View(), parts.aliases);
         !appended) {
         return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, appended.Error(), asset);
@@ -622,22 +906,6 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
     parts.asset = asset;
     parts.resolvedRevision = input.resolvedRevision;
     parts.configuration = configuration;
-    // 저장 본문은 그래프 하나다(노드 0개면 그래프가 없다 — Docs/Design/Prefab/
-    // 30-Pf8cPartialGraphs.ko.md 16.38.1절 E1). table의 record는 본문 byte를 가리키며 Move는 그
-    // 버퍼를 그대로 옮긴다.
-    if (!input.body.IsEmpty()) {
-        PrefabArchetypeGraph graph(allocator);
-        graph.body = Move(input.body);
-        graph.nodeCount = static_cast<uint32>(table.Size());
-        graph.types = Move(input.bodyTypes);
-        graph.subobjects = Move(input.bodySubobjects);
-        graph.judged = Move(check);
-        if (!parts.graphs.TryPushBack(Move(graph))) {
-            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
-                                      asset);
-        }
-    }
-
     parts.nodeInfo = Move(input.nodeInfo);
     if (!cooked) {
         return FinishPrefabArchetype(allocator, types, Move(parts), table.View(), failure);
@@ -1413,6 +1681,77 @@ Result<void> AppendPrefabGraphNodeTable(Allocator& allocator, const PrefabArchet
     }
 
     return Result<void>::Success();
+}
+
+namespace {
+
+// 정렬·같은 키 하나인 표 added를 into에 합친다(같은 키 행은 same이어야 한다 — 다르면
+// InvalidArgument). 실패하면 into는 그대로다.
+template <typename Row, typename KeyLess, typename SameRow>
+Result<void> MergeSortedGraphRows(Span<const Row> added, Array<Row>& into, KeyLess less,
+                                  SameRow same) noexcept {
+    for (usize index = 1; index < added.Size(); ++index) {
+        if (!less(added[index - 1], added[index])) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    Array<Row> merged(into.GetAllocator());
+    if (!merged.TryReserve(into.Size() + added.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    usize left = 0;
+    usize right = 0;
+    while (left < into.Size() || right < added.Size()) {
+        if (right == added.Size() || (left < into.Size() && less(into[left], added[right]))) {
+            (void)merged.TryPushBack(into[left++]);
+            continue;
+        }
+
+        if (left == into.Size() || less(added[right], into[left])) {
+            (void)merged.TryPushBack(added[right++]);
+            continue;
+        }
+
+        if (!same(into[left], added[right])) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        (void)merged.TryPushBack(into[left++]);
+        ++right;
+    }
+
+    into = Move(merged);
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> MergePrefabGraphTypes(Span<const WorldBodyType> added,
+                                   Array<WorldBodyType>& into) noexcept {
+    return MergeSortedGraphRows(
+        added, into,
+        [](const WorldBodyType& left, const WorldBodyType& right) noexcept {
+            return GuidLess(left.type, right.type);
+        },
+        [](const WorldBodyType& left, const WorldBodyType& right) noexcept {
+            return left.schemaVersion == right.schemaVersion &&
+                   left.classDefaults == right.classDefaults;
+        });
+}
+
+Result<void> MergePrefabGraphSubobjects(Span<const WorldBodySubobject> added,
+                                        Array<WorldBodySubobject>& into) noexcept {
+    return MergeSortedGraphRows(
+        added, into,
+        [](const WorldBodySubobject& left, const WorldBodySubobject& right) noexcept {
+            return left.owner != right.owner ? GuidLess(left.owner, right.owner)
+                                             : GuidLess(left.subobject, right.subobject);
+        },
+        [](const WorldBodySubobject& left, const WorldBodySubobject& right) noexcept {
+            return left.defaults == right.defaults;
+        });
 }
 
 Result<void> ReadPrefabArchetypeNodes(Allocator& allocator, const PrefabArchetype& archetype,

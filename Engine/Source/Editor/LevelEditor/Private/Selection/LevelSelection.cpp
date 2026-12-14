@@ -4,6 +4,7 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Object/TypeLease.h>
 #include <World/Actor.generated.h>
 
@@ -69,6 +70,10 @@ Result<TypeId> LevelSelectionTypeOf(World& world, ObjectHandle actor) noexcept {
 bool LevelSelection::NeedsSelection(LevelSelectionKind kind) noexcept {
     return kind == LevelSelectionKind::ImmediateChildren ||
            kind == LevelSelectionKind::AllDescendants || kind == LevelSelectionKind::SameClass;
+}
+
+bool LevelSelection::CanApply(const WorldDocument* document, LevelSelectionKind kind) noexcept {
+    return document != nullptr && (!NeedsSelection(kind) || document->Selection().Count() != 0);
 }
 
 Result<void> LevelSelection::Collect(World& world, ObjectHandle targetLevel,
@@ -229,6 +234,12 @@ CommandResult LevelSelection::Apply(const OutlinerEditTarget& target,
         failed.error = collected.Error();
         failed.revision = target.document->Revision();
         return failed;
+    }
+
+    // 남길 선택이 하나도 없으면(모두 다른 레벨·파괴 대기) 선택을 비우지 않는다.
+    if (NeedsSelection(kind) && next.IsEmpty()) {
+        rejected.issue = CommandIssue::NoTargets;
+        return rejected;
     }
 
     return OutlinerActions::Select(target, next.View());

@@ -26,7 +26,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | `GameplayTasks` | `Engine/Source/Runtime/GameplayTasks/` | `ObjectRuntime`, `World` | gameplay task·component·자원·owner interface(AI3a — 7장). `Gameplay`가 public으로 의존한다(AID35) |
 
 - 이름공간은 `rocks`다(Gameplay·Navigation과 같다). 로그 범주는 `LogBlackboard`·`LogBehaviorTree`·`LogAiPerception`·`LogGameplayTasks`(UE 이름 — AI1a는 `LogBlackboard`만 쓴다)다. 모듈 할당기는 두지 않는다(값·사본은 component와 사본을 만든 쪽 allocator를 쓴다 — 개정 3).
-- `Gameplay`(AiController·BrainComponent·PathFollowingComponent)는 `Ai`를 모른다(ERD122). 그래서 AiController가 blackboard·behavior tree를 부르는 UE 함수(`RunBehaviorTree`·`UseBlackboard`·`ShouldSyncBlackboardWith`)는 둘로 나뉜다: Gameplay에 남는 virtual 자리(타입은 Component 기반 — AID10)와 Ai 모듈의 함수(AI2). UE `AAIController`가 직접 하던 일을 결과가 같게 나눈다.
+- `Gameplay`(AiController·BrainComponent·PathFollowingComponent)는 `Ai`를 모른다(ERD122). 그래서 AiController가 blackboard·behavior tree를 부르는 UE 함수(`RunBehaviorTree`·`UseBlackboard`·`ShouldSyncBlackboardWith`)는 둘로 나뉜다: Gameplay에 남는 virtual 자리(인자는 Gameplay의 `AiBlackboardBase` — AID10)와 Ai 모듈의 함수(AI2). UE `AAIController`가 직접 하던 일을 결과가 같게 나눈다.
 - `GameplayTasks`는 UE처럼 AI와 따로다. 능력 체계(CR45 — UE GAS)가 그 위에 선다.
 
 ### 1.3 에셋과 World의 경계
@@ -114,7 +114,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID7 | `BlackboardKeyNativeEnum`은 두지 않는다 | UE도 `UpdateDeprecatedKey`로 Enum key로 바꾼다(deprecated) |
 | AID8 | key 번호는 `uint16`, 무효는 `0xFFFF`다. key 수 상한은 `0xFFFE` | UE 5.8 기본(`FBlackboard::FKey` 16 bit) |
 | AID9 | 동기 key(`instanceSynced`) 등록표는 `AiSystem`(WorldSubsystem)이 가진다. 동기 key가 없는 blackboard는 `AiSystem` 없이도 동작한다 | UE `UAISystem::BlackboardDataToComponentsMap`. UE는 AISystem이 없으면 초기화를 거부하지만, Rocks 시험·도구 World는 subsystem을 고른다 |
-| AID10 | `AiController::ShouldSyncBlackboardWith`는 Gameplay에 두고 인자를 `const Component&`로 받는다 | Gameplay는 Ai를 모른다(ERD122). 뜻은 UE와 같다 |
+| AID10 | `AiController::ShouldSyncBlackboardWith`는 Gameplay에 두고 인자를 `const AiBlackboardBase&`로 받는다. 에셋 관련성은 `AiBlackboardBase` virtual(`IsRelatedToLayout`·`IsBlackboardRelatedTo`)로 묻는다 | Gameplay는 Ai를 모른다(ERD122). 뜻은 UE와 같다(개정 31 — 처음엔 기본 참이었다) |
 | AID11 | blackboard 에셋의 `SelfActor` key(UE `UpdatePersistentKeys` — 새 에셋·로드 때 자동 추가)는 에셋을 만드는 쪽(편집기 factory·코드)이 `BlackboardData::UpdateSelfKey`로 넣는다. 로드는 key를 더하지 않는다 | 로드 중 에셋을 바꾸면 패키지 내용과 메모리가 달라진다(UE는 그래서 MarkPackageDirty를 미룬다). 만들 때 한 번이 같은 결과다 |
 | AID12 | behavior tree 노드는 에셋 노드(`BtNode` 파생 리플렉션 클래스 — 설정·참조)와 실행 노드(`BtRuntimeNode` 파생 C++ 객체 — 동작)로 나눈다. 에셋 노드의 `CreateRuntimeNode`가 template 만들기 때 실행 노드를 만든다(3.2절) | 실행은 에셋 범위 밖이라 에셋 객체를 부를 수 없다(1.3절). 리플렉션 struct는 virtual을 가질 수 없다(RMC2301). UE도 노드 memory struct를 따로 쓰므로 사용자 형식 수가 같다 |
 | AID13 | template은 요청 트리와 정적 하위 트리를 함께 담은 묶음(`BehaviorTreeTemplateSet`)이다. 하위 트리는 묶음 안 번호로 가리킨다(3.6절) | 정적 하위 트리는 Hard 참조라 함께 로드된다. 번호로 가리키면 하위 트리 순환이 `SharedPtr` 순환이 되지 않는다 |
@@ -174,6 +174,8 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 23(2026-12-14): AI4c1 구현 — 구현에서 정한 세부를 8.24절에 반영(World 밖 cooldown, 공용 도우미, 노드 파일, 실패 로그, 실행 값 설명, 시험 fixture).
 - 개정 24(2026-12-14): AI4c2 설계 바로잡음 — PlaySound 사운드를 hard 참조 `ObjectRef<SoundSource>`와 만들 때 재생 스냅숏으로(8.21절, AID47). 처음 설계의 soft 참조는 BT 실행 노드에 적재 경로가 없었다.
 - 개정 25(2026-12-14): AI4c2 구현 — 구현에서 정한 세부를 8.25절에 반영(파일·모듈 의존, PlayAnimation 첫 Tick과 loader 없는 World, 설명, 스냅숏 allocator, EngineAudio autoDestroy 콜백, 시험). AI4 끝.
+- 개정 30(2026-12-14): AI1 리뷰 반영 — 동기 전파 값 사본, 재초기화 뒤 전파 안 함, 지우기 전파는 값 복사(UE), 등록 순회 중 변경 Error(2.12절).
+- 개정 31(2026-12-14): AI2·AI3 리뷰 반영 — AiController 동기 기본 판단을 UE식 에셋 관련성으로(2.6·2.12절, AID10), template 만들기의 decorator 연산 검사(3.10절), 주인 파괴 대기 중 실행 요청 거절·`RestartTree` 주의(4.15절), 활성 중 연속 추적 거절·Deactivated Tick 목록 정리·Tick 단계 바로잡음(7.13절).
 - 개정 29(2026-12-14): AI5c 구현 — 구현에서 정한 세부를 9.19절에 반영(파일, Sight 0 등록, `IAiSightTarget` World 인자, 보임 판정 Owner 사슬, 파괴 요청 대상, 점수 나이, 시험), UE와 다른 점 14. AI5 끝.
 - 개정 28(2026-12-14): AI5b 구현 — 구현에서 정한 세부를 9.18절에 반영(파일, AI5b 감각 번호, 감각 이름 상수·이름 pool, 표와 handle 해시, 뒤늦은 설정 등록, Pawn instigator, 로그, 시험), UE와 다른 점 13.
 - 개정 27(2026-12-14): AI5a 구현 — 구현에서 정한 세부를 9.17절에 반영(파일, `TeamAttitudeTowards(World&, ObjectHandle)`, 시야 공통부, World 관찰자 표지·자리 확인 함수, 설정 검사, 시험).

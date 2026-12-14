@@ -143,7 +143,7 @@ enum class Expect : uint8 {
     Malformed,
     Duplicate,
     OverrideMalformed,
-    NestedLimit,
+    NodeLimit,
     CrossReferenceLimit
 };
 
@@ -166,7 +166,7 @@ Verdict Expected(Expect expect, PrefabOverrideSource source) noexcept {
     case Expect::OverrideMalformed:
         return {format, loaded ? AssetDiagnosticCode::CorruptPackage
                                : AssetDiagnosticCode::PrefabOverridePathInvalid};
-    case Expect::NestedLimit:
+    case Expect::NodeLimit:
         return {ErrorCode::CapacityExceeded, AssetDiagnosticCode::PrefabNodeLimit};
     case Expect::CrossReferenceLimit:
         return {ErrorCode::CapacityExceeded, AssetDiagnosticCode::PrefabCrossReferenceLimit};
@@ -395,6 +395,25 @@ bool PlainTooManyNested(PrefabAsset& asset) noexcept {
     return true;
 }
 
+// 편집기 본문 노드 수가 MaxPrefabNodes를 넘는다(nodeInfo 반사 한도는 쿠킹 원형 합이라 더 크다 —
+// Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E6).
+bool PlainTooManyBodyNodes(PrefabAsset& asset) noexcept {
+    asset.objectCount = MaxPrefabNodes + 1;
+    return true;
+}
+
+bool PlainTooManyNodeInfo(PrefabAsset& asset) noexcept {
+    while (asset.nodeInfo.Size() <= MaxPrefabNodes) {
+        PrefabNodeInfo info;
+        info.node = Guid{0x4e4f4445ull, asset.nodeInfo.Size() + 1};
+        if (!asset.nodeInfo.TryPushBack(info)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool PlainTooManyRows(PrefabAsset& asset) noexcept {
     const LevelExpandedReferenceStep path[] = {{FieldOne, 0, false}};
     const Guid target[] = {NestedFirst};
@@ -451,7 +470,9 @@ constexpr ShapeCase ShapeCases[] = {
     {"NestedOnlyWithBodyTypes", Shape::NestedOnly, &NestedOnlyWithBodyTypes, Expect::Malformed},
     {"NestedOnlyWithBodySubobjects", Shape::NestedOnly, &NestedOnlyWithBodySubobjects,
      Expect::Malformed},
-    {"PlainTooManyNested", Shape::Plain, &PlainTooManyNested, Expect::NestedLimit},
+    {"PlainTooManyNested", Shape::Plain, &PlainTooManyNested, Expect::NodeLimit},
+    {"PlainTooManyBodyNodes", Shape::Plain, &PlainTooManyBodyNodes, Expect::NodeLimit},
+    {"PlainTooManyNodeInfo", Shape::Plain, &PlainTooManyNodeInfo, Expect::NodeLimit},
     {"PlainTooManyRows", Shape::Plain, &PlainTooManyRows, Expect::CrossReferenceLimit},
 };
 

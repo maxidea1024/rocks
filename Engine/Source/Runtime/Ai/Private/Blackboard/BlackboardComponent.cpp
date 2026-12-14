@@ -33,6 +33,84 @@ namespace {
 // 값 블록 할당 표지다(0 = 일반).
 constexpr uint32 BlackboardValueAllocationTag = 0;
 
+// 동기 key 전파에 쓰는 값 사본이다(UE는 SetValue 인자 사본을 퍼뜨린다 — Docs/Design/AiRuntime
+// 2.12절). 쓰는 쪽 값 블록을 가리키지 않으므로 상대 관찰자가 쓰는 쪽을 다시 쓰거나 다시 초기화해도
+// 남은 상대가 처음 값을 받는다. 값 크기 0(빈 Struct key)이면 Source()가 null이다.
+class BlackboardSyncedValue {
+public:
+    BlackboardSyncedValue(const BlackboardKeyType& type, Allocator& allocator) noexcept
+        : type_(type), allocator_(allocator) {
+    }
+
+    BlackboardSyncedValue(const BlackboardSyncedValue&) = delete;
+    BlackboardSyncedValue& operator=(const BlackboardSyncedValue&) = delete;
+
+    ~BlackboardSyncedValue() {
+        if (memory_ != nullptr) {
+            if (constructed_) {
+                blackboard::DestroyValue(type_, memory_);
+            }
+
+            (void)allocator_.Deallocate(memory_);
+        }
+    }
+
+    // value(같은 key 설정의 값)를 복사한다. 실패: 할당·복사 오류(사본 없음).
+    Result<void> Capture(const void* value, const blackboard::ValueContext& context) noexcept {
+        const usize size = blackboard::ValueSize(type_);
+        if (size == 0) {
+            return Result<void>::Success();
+        }
+
+        auto memory = allocator_.Allocate(size, blackboard::ValueAlignment(type_),
+                                          BlackboardValueAllocationTag);
+        if (!memory) {
+            return Result<void>::Failure(memory.Error());
+        }
+
+        memory_ = memory.Value();
+        if (auto made = blackboard::ConstructDefault(type_, memory_, allocator_); !made) {
+            return made;
+        }
+
+        constructed_ = true;
+        StringView text;
+        const void* source = value;
+        if (type_.kind == BlackboardKeyKind::String) {
+            text = static_cast<const String*>(value)->View();
+            source = &text;
+        }
+
+        bool changed = false;
+        if (auto copied = blackboard::AssignValue(type_, memory_, source, context, changed);
+            !copied) {
+            return copied;
+        }
+
+        if (type_.kind == BlackboardKeyKind::String) {
+            view_ = static_cast<const String*>(memory_)->View();
+        }
+
+        return Result<void>::Success();
+    }
+
+    // AssignValue의 source다(String이면 사본의 StringView).
+    const void* Source() const noexcept {
+        if (memory_ == nullptr || !constructed_) {
+            return nullptr;
+        }
+
+        return type_.kind == BlackboardKeyKind::String ? static_cast<const void*>(&view_) : memory_;
+    }
+
+private:
+    const BlackboardKeyType& type_;
+    Allocator& allocator_;
+    void* memory_ = nullptr;
+    bool constructed_ = false;
+    StringView view_;
+};
+
 // brain의 AI 주인이 other와 동기하자고 하는지다(ShouldSyncWithBlackboard의 한쪽). brain이 없으면
 // 참, brain은 있는데 AI 주인이 없으면 거짓이다.
 bool BlackboardBrainAllowsSync(World& world, ObjectHandle brain,
@@ -506,6 +584,14 @@ void BlackboardComponent::SetSelfActor(ObjectHandle actor) noexcept {
     }
 }
 
+bool BlackboardComponent::IsRelatedToLayout(const BlackboardLayout& layout) const noexcept {
+    return layout_ && layout_->IsRelatedTo(layout);
+}
+
+bool BlackboardComponent::IsBlackboardRelatedTo(const AiBlackboardBase& other) const noexcept {
+    return layout_ && other.IsRelatedToLayout(*layout_);
+}
+
 // --- key 정보 ---
 
 BlackboardKey BlackboardComponent::KeyId(Name name) const noexcept {
@@ -751,9 +837,18 @@ Result<void> BlackboardComponent::SetValue(BlackboardKey key, BlackboardKeyKind 
         return assigned;
     }
 
+    // 통지 안에서 관찰자가 이 blackboard를 다시 초기화하면 같은 번호가 다른 key라 전파하지 않는다.
+    const BlackboardLayout* notified = layout_.Get();
     NotifyObservers(key);
+    if (layout_.Get() != notified) {
+        Log::Info(LogBlackboard,
+                  "Synchronized blackboard key was not propagated: an observer reinitialized the "
+                  "blackboard");
+        return Result<void>::Success();
+    }
+
     if (layout_ && layout_->HasSynchronizedKeys() && layout_->IsKeyInstanceSynced(key)) {
-        return PropagateSyncedValue(key, false);
+        return PropagateSyncedValue(key);
     }
 
     return Result<void>::Success();
@@ -764,7 +859,7 @@ Result<void> BlackboardComponent::SetValueByName(Name name, BlackboardKeyKind ki
     return SetValue(KeyId(name), kind, source);
 }
 
-Result<void> BlackboardComponent::PropagateSyncedValue(BlackboardKey key, bool clear) noexcept {
+Result<void> BlackboardComponent::PropagateSyncedValue(BlackboardKey key) noexcept {
     AiSystem* ai = HasWorld() ? GetWorld().GetSubsystem<AiSystem>() : nullptr;
     if (!ai) {
         Log::Error(LogBlackboard,
@@ -777,21 +872,40 @@ Result<void> BlackboardComponent::PropagateSyncedValue(BlackboardKey key, bool c
     const Name keyName = layout_->KeyName(key);
     const BlackboardKeyKind kind = layout_->KeyType(key)->kind;
     const TypeId structType = layout_->KeyType(key)->StructType();
-    const void* source = ValuePointer(key);
-    StringView text;
-    if (kind == BlackboardKeyKind::String) {
-        text = static_cast<const String*>(source)->View();
-        source = &text;
-    }
-
     // 관찰자가 이 blackboard를 다시 초기화해도 사본이 살아 있게 쥔다.
     const SharedPtr<const BlackboardLayout> layout = layout_;
+    // 전파할 값의 사본이다(UE는 SetValue 인자 사본을 퍼뜨린다). 상대 관찰자가 이 blackboard 값을
+    // 다시 쓰거나 다시 초기화해도 남은 상대는 처음 값을 받는다.
+    BlackboardSyncedValue snapshot(*layout->KeyType(key), *allocator_);
+    if (auto captured = snapshot.Capture(ValuePointer(key), Context()); !captured) {
+        Log::Error(LogBlackboard, "Synchronized blackboard key can't be propagated ({Code})",
+                   ErrorCodeName(captured.Error()));
+        return captured;
+    }
+
+    if (snapshot.Source() == nullptr) {
+        // 빈 Struct key(값 크기 0)는 퍼뜨릴 값이 없다.
+        return Result<void>::Success();
+    }
+
+    // 대상을 먼저 모은다(관찰자가 등록을 바꿀 수 있다).
+    Array<ObjectHandle> targets(*allocator_);
     ErrorCode failure = ErrorCode::None;
     ai->ForEachBlackboardComponent(*layout, [&](ObjectHandle otherHandle) noexcept {
-        if (otherHandle == self) {
-            return;
+        if (otherHandle != self && failure == ErrorCode::None) {
+            if (auto pushed = targets.TryPushBack(otherHandle); !pushed) {
+                failure = pushed.Error();
+            }
         }
+    });
+    if (failure != ErrorCode::None) {
+        Log::Error(LogBlackboard, "Synchronized blackboard key can't be propagated ({Code})",
+                   ErrorCodeName(failure));
+        return Result<void>::Failure(failure);
+    }
 
+    const void* source = snapshot.Source();
+    for (const ObjectHandle otherHandle : targets) {
         auto applied = world.With<BlackboardComponent>(
             otherHandle, [&](BlackboardComponent& other) noexcept -> Result<void> {
                 if (!ShouldSyncWithBlackboard(other)) {
@@ -815,19 +929,11 @@ Result<void> BlackboardComponent::PropagateSyncedValue(BlackboardKey key, bool c
                 }
 
                 const BlackboardKeyType& otherType = *other.layout_->KeyType(otherKey);
-                if (clear) {
-                    auto cleared = blackboard::ClearValue(otherType, other.ValuePointer(otherKey),
-                                                          other.Context());
-                    if (!cleared) {
-                        return cleared;
-                    }
-                } else {
-                    bool changed = false;
-                    auto assigned = blackboard::AssignValue(otherType, other.ValuePointer(otherKey),
-                                                            source, other.Context(), changed);
-                    if (!assigned) {
-                        return assigned;
-                    }
+                bool changed = false;
+                auto assigned = blackboard::AssignValue(otherType, other.ValuePointer(otherKey),
+                                                        source, other.Context(), changed);
+                if (!assigned) {
+                    return assigned;
                 }
 
                 // UE는 바뀜 판정 없이 통지한다.
@@ -841,7 +947,7 @@ Result<void> BlackboardComponent::PropagateSyncedValue(BlackboardKey key, bool c
                 failure = applied.Error();
             }
         }
-    });
+    }
 
     return failure == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(failure);
 }
@@ -1036,9 +1142,18 @@ void BlackboardComponent::ClearValue(BlackboardKey key) noexcept {
         return;
     }
 
+    const BlackboardLayout* notified = layout_.Get();
     NotifyObservers(key);
+    if (layout_.Get() != notified) {
+        Log::Info(LogBlackboard,
+                  "Synchronized blackboard key was not propagated: an observer reinitialized the "
+                  "blackboard");
+        return;
+    }
+
     if (layout_ && layout_->HasSynchronizedKeys() && layout_->IsKeyInstanceSynced(key)) {
-        (void)PropagateSyncedValue(key, true);
+        // UE ClearValue: 지운 자기 값을 상대에 복사한다(상대 규칙으로 지우지 않는다).
+        (void)PropagateSyncedValue(key);
     }
 }
 

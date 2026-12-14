@@ -155,8 +155,9 @@ ComputePrefabResolvedRevision(Allocator& allocator, TypeRegistry& types,
 inline constexpr char PrefabCookedRevisionDomain[] = "Rocks.Prefab.Cooked.v1";
 
 // 쿠킹 평탄화 규칙 판이다(EditorOnly 빼기·약한 참조 끊기 같은 쿠커 규칙이 바뀌면 올린다 — 쿠킹
-// 원형 키와 쿠커 파생 키에 든다).
-inline constexpr uint32 PrefabCookFlattenVersion = 1;
+// 원형 키와 쿠커 파생 키에 든다). 2: 부분 그래프 쿠킹 형식(Docs/Design/Prefab/
+// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E6·E7).
+inline constexpr uint32 PrefabCookFlattenVersion = 2;
 
 // 쿠킹 원형 키다(16.37.2절 C5 6): 해시(도메인 길이(u32 LE) + byte, flattenVersion u32 LE, Cooked
 // 구성 걷기 키 walked 32 byte). walked는 ComputePrefabCookedRevision이 센 뿌리 키다. 0 해시가 되지

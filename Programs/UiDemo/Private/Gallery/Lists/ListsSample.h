@@ -45,6 +45,7 @@ struct ListsSample {
     SharedPtr<ComboBox> alignment;
     SharedPtr<ComboBox> wheel;
     SharedPtr<CheckBox> selectOnNavigation;
+    SharedPtr<CheckBox> selectOnSpace;
     SharedPtr<CheckBox> alwaysShowBar;
     SharedPtr<CheckBox> overlayBar;
     SharedPtr<CheckBox> showBar;
