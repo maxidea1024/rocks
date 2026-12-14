@@ -537,6 +537,34 @@ TEST(SparksNames_OtherMessages) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 엔진 schema가 문맥 타입을 선언하지 않으면 쓸 수 있는 곳의 문맥 이름도 S0321이다(3.9절 — 타입
+// 없는 값으로 넘기지 않는다). Time은 언어 타입이라 schema 없이 쓴다.
+TEST(SparksNames_ContextWithoutSchemaType) {
+    constexpr StringView BareSchema =
+        R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object", "scriptExtensible": true }
+] })";
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema("Schema/Engine.sparkbind.json", BareSchema));
+        const uint32 game =
+            fixture.Package("Game", "{ name: \"Game\", sparks: 1, profile: \"full\" }");
+        fixture.Module(game, "Game", "Main.spark",
+                       "class A : Actor { fn F() { _ = World.Nope(1); } }\n" // 1 S0321
+                       "class B : Actor { fn G(): float { return Time.Delta; } }\n");
+        REQUIRE(fixture.Check());
+        constexpr StringView Path = "Game/Main.spark";
+        const Expected expected[] = {{C::ContextNameUnavailable, Path, 1, 32}};
+        REQUIRE(fixture.Reports(expected));
+        CHECK(fixture.Says(0,
+                           "The context name 'World' is not available: the engine schema "
+                           "declares no type for it.",
+                           "Build with the engine binding schema that declares that type."));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // Check의 마지막 단계(13.1절 `stage`): Syntax는 import·이름 해석을, Imports는 이름 해석을 하지
 // 않는다. Check 뒤에는 바꿀 수 없다.
 TEST(SparksNames_Stages) {
