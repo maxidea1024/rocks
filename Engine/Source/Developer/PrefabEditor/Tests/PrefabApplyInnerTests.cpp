@@ -1,4 +1,4 @@
-#include <initializer_list>
+#include <Base/InitializerList.h>
 #include <Prefab/PrefabOverride.generated.h>
 #include <PrefabEditor/PrefabApply.h>
 #include <PrefabEditor/PrefabApplyPlan.h>

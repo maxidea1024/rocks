@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageReader.h>
@@ -6,7 +7,7 @@
 #include <PrefabEditor/PrefabCook.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
-#include <initializer_list>
+#include <Base/InitializerList.h>
 #include "PrefabLayeredTestScene.h"
 #include "PrefabLevelCookTestRig.h"
 
