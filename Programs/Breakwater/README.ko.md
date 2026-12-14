@@ -35,7 +35,19 @@ python Programs/Breakwater/Art/cook.py out/dotnet-windows-commandlet-development
 
 기본 쿠킹 루트는 Programs/Breakwater/Station/Saved/Cooked/Windows다. 다른 위치는 실행 인자 `--set=asset.cooked_root=<절대경로>`로 지정한다. D3D12 장치, Deferred 경로의 쿠킹 셰이더, 프로젝트 콘텐츠가 필요하다. 창이 열린 뒤에는 메시 로딩을 기다렸다가 투어를 시작한다.
 
+### Windows 로컬 Release 실행
+
+위의 Development Commandlet으로 쿠킹한 뒤 아래 순서로 실행한다. 서명 스크립트는 매번 새 일회용 키를 만들고 서명한 복사본을 `Station/Saved/Release/Windows`에 둔다. 공개키는 `Private/LocalContentKey.h`로 생성해 실행 파일에 포함하고 개인키와 비밀번호는 임시 디렉터리에서 폐기한다. 다시 서명하면 Release도 다시 빌드해야 한다.
+
+```powershell
+python Programs/Breakwater/Art/sign_local.py out/dotnet-windows-commandlet-development/bin/RocksCommandlet.exe
+dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=Breakwater /p:Configuration=Release
+./out/dotnet-windows-breakwater-release/bin/Breakwater.exe
+```
+
 ## 조작과 비교
+
+일반 실행 창 제목의 FPS는 로딩 후 약 2초마다 갱신하는 초당 장면 프레임 제출 수다.
 
 90초가 끝나면 현재 자세와 셔터 개방률을 유지한 채 자유 비행으로 전환한다. 종점에서 왼쪽으로 틀어 조작반과 전면 벽 사이를 지나면 동쪽 출입구가 나온다. 충돌 판정과 지면 추종이 없어 벽이나 바닥을 통과할 수 있다.
 

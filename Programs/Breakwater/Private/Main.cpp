@@ -1,5 +1,9 @@
 #include "Host.h"
 
+#if ROCKS_BUILD_RELEASE && __has_include("LocalContentKey.h")
+#include "LocalContentKey.h"
+#endif
+
 #include <Collision/CollisionSettings.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
@@ -90,6 +94,22 @@ bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& setti
 }
 
 int Run(launch::ApplicationContext& context) noexcept {
+#if ROCKS_BUILD_RELEASE
+#if defined(BREAKWATER_LOCAL_CONTENT_KEY)
+    static const auto key = ParseTrustedContentKey(BREAKWATER_LOCAL_CONTENT_KEY);
+    static const auto scope = MakeContentScope("Breakwater", "local");
+    if (!key || !scope) {
+        return 1;
+    }
+
+    static const TrustedContentKey keys[] = {key.Value()};
+    static const ContentTrust trust{keys, 1, scope.Value()};
+    EngineAssetsSubsystem::SetContentTrust(&trust);
+#else
+    Log::Error(LogBreakwater, "Run Art/sign_local.py before building Breakwater Release");
+    return 1;
+#endif
+#endif
     auto& allocator = context.DefaultAllocator();
     auto& modules = context.Modules();
     HostSettings settings(allocator);
@@ -105,8 +125,11 @@ int Run(launch::ApplicationContext& context) noexcept {
     boot.engineDir = StringView(directory, found.Value());
     EngineAssetsSubsystem::SetEngineOnlyDirectory(boot.engineDir);
     String root(allocator);
+    const StringView cooked = IsReleaseBuild
+                                  ? "/../Programs/Breakwater/Station/Saved/Release/Windows"
+                                  : "/../Programs/Breakwater/Station/Saved/Cooked/Windows";
     if (!root.TryAppend("--set=asset.cooked_root=") || !root.TryAppend(boot.engineDir) ||
-        !root.TryAppend("/../Programs/Breakwater/Station/Saved/Cooked/Windows")) {
+        !root.TryAppend(cooked)) {
         return 1;
     }
 

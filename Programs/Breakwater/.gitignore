@@ -1,5 +1,7 @@
 /Station/Sources/
 /Station/Content/
 /Station/Saved/
+/Station/Intermediate/
+/Private/LocalContentKey.h
 /Station/*.blend*
 /Art/__pycache__/

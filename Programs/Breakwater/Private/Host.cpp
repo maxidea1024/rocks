@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Launch/Application.h>
@@ -210,6 +211,20 @@ void Host::BeginFrame(Engine& engine) noexcept {
     }
 
     const bool touring = camera_.Playing();
+    sampleSeconds_ += engine.Time().deltaSeconds;
+    if (sampleSeconds_ >= 2.0) {
+        const auto tenths =
+            static_cast<uint32>((frame_ - sampleStartFrame_) * 10.0 / sampleSeconds_ + 0.5);
+        char buffer[96];
+        FixedStringBuilder title{Span<char>(buffer)};
+        if (title.TryAppendFormat("Rocks | Breakwater 07 | {}.{} FPS", tenths / 10, tenths % 10)) {
+            (void)window_->SetTitle(title.View());
+        }
+
+        sampleStartFrame_ = frame_;
+        sampleSeconds_ = 0;
+    }
+
     Control(engine.Time().deltaSeconds);
     if (touring && !camera_.Playing()) {
         Log::Info(LogHostLoop,
@@ -292,6 +307,7 @@ bool Host::Submit() noexcept {
         const auto* renderScene = world_->GetSubsystem<RenderSceneSubsystem>();
         if (!ready_ && renderScene && renderScene->PendingPrimitives() == 0) {
             ready_ = true;
+            sampleStartFrame_ = frame_;
             if (capture_) {
                 camera_.Seek(Hall, true);
                 return true;
