@@ -662,7 +662,6 @@ private:
         usize classEnd = 0;
         usize structEnd = 0;
         usize enumEnd = 0;
-        bool registrant = false;
     };
     Array<RegisteredModule> registeredModules_;
     // RegisterClasses가 합류 중인지다(g2-D4 — 등록 단계가 TypeRegistry 등록을 건너뛴다).

@@ -176,7 +176,7 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
     for (usize at = 0; at < count; ++at) {
         const RegisteredModule& entry = registeredModules_[at];
         if (r2[at] != 0 && entry.shared != nullptr &&
-            (entry.shared->providers > 1 || !entry.registrant)) {
+            (entry.shared->providers > 1 || entry.shared->HasOrphans())) {
             reason.AppendFormat("'{}' is loaded by another runtime on the shared type registry; "
                                 "EI6b5 handles a shared R2 reload",
                                 entry.shared->path.View());
