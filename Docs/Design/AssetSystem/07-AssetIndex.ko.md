@@ -453,3 +453,22 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
        - 그 이름에 디렉터리·파일이 이미 있으면 AlreadyExists다(대소문자만 다른 이름도 — 비교 키).
        - 디렉터리 만들기 실패는 그 파일 오류다(이미 만든 부모는 남고 기록하지 않는다 — 감시 갱신이 맞춘다).
     6. 시험(EngineTests): 감시 시험의 새 검색 비교가 폴더 표도 본다(`SameFolders` — 서비스 쓰기 시험은 위 3 때문에 보지 않는다). `AssetIndex_FoldersRecordEmptyDirectories`(빈 폴더·중첩·잘못된 이름·링크 빠짐, 두 마운트), `AssetIndex_FoldersFollowRefreshPaths`(하위 트리 새 폴더·지운 폴더, 이동 원본·대상, 새 디렉터리로의 파일·디렉터리 이동은 대상 조상까지, 지울 이름, RebuildMount는 다른 마운트 그대로, MarkRootLost), `AssetIndex_AddFolder`(디스크·조상 기록·Revision, 오류 셋).
+26. **A2k — 참조를 고쳐 쓰는 복제**(2026-12-15, 설계 — [Rocks Strata 36장](../RocksStrata/36-PlacementAndMenus/36.03-Details.ko.md) 36.3절 23 STD210 Advanced Copy Here, 권장안으로 확정. Strata 세션이 구현하고 에셋 세션에 알린다 — PA1f1). UE `UAssetToolsImpl::AdvancedCopyPackages`의 참조 고침에 대응한다. UE 기본 길은 사본을 메모리에 만들고 `ObjectTools::ConsolidateObjects`로 바꾸고, 헤더 패치 길(`FAssetHeaderPatcher`)은 저장된 패키지의 import 표를 바꾼다. Rocks는 헤더 패치 길과 같이 쓰기 때 id를 바꾼다(사본을 집합에 열지 않는다).
+    1. **writer** `PackageWriteOptions::referenceRemap`(`Span<const PackageAssetRemap>` — `struct PackageAssetRemap { AssetId from; AssetId to; }`):
+       - `duplicateId`와 함께만 준다. `from` 오름차순(`GuidLess`)·중복 없음·null 없음·`from != to`이고, `from`이 패키지의 지금 id가 아니며(자기 참조는 `duplicateId`가 바꾼다) `to`가 `duplicateId`가 아니어야 한다(사본이 자기를 import하게 된다). 어기면 InvalidArgument다(쿠킹 패키지·`duplicateId` 없이 줘도).
+       - ObjectImports의 패키지 id(Hard·EditorOnly 외부 참조와 그 Outer 사슬)와 Soft 값의 id가 `from`이면 `to`로 쓴다. Dependencies도 바꾼 id로 만든다(Hard 의존의 `expectedType`은 원본 대표 에셋 타입 — 사본도 같은 타입이다). import 차례는 바꾼 id로 정렬한다(5.2절). 객체 경로는 그대로다(사본은 원본과 같은 내부 경로다).
+       - 바꾼 id의 패키지가 아직 없어도 쓴다(쓰기는 대상을 읽지 않는다 — 여럿을 차례로 쓰는 세션이 끝에서 모두 있게 한다).
+    2. **집합** `EditorPackageSet::Duplicate(source, target, newId, remap, lock, warnings, failure)`: remap을 writer에 넘긴다. 다른 검사는 그대로이고, 지금 함수는 빈 remap이다.
+    3. **서비스** `AssetDuplicateRequest { StringView source; StringView target; AssetId id{}; Span<const PackageAssetRemap> remap{}; }`와 `AssetService::Duplicate(lock, request, result, warnings, failure)`: id가 null이면 새로 발급하고(지금과 같다) 아니면 그 id를 쓴다(열려 있거나 색인에 있으면 `DuplicateAssetId` / AlreadyExists — 집합 검사). 지금 `Duplicate(lock, source, target, …)`은 빈 요청이다.
+    4. **세션** `EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items, AssetOperationReport& report)`(`AssetCopyRequest { StringView source; StringView target; }` — target은 정확한 새 논리 경로):
+       - 쓰기 전에 모두 본다: 열림, 항목이 하나 이상, 원본·대상 경로 규칙(InvalidPath), 대상이 `/Game` 아래, 대상끼리 비교 키 겹침, 같은 원본 둘(별칭을 따른 id) — 모두 InvalidArgument. 대상 점유(`IsPathAvailable`과 같은 판정)는 AlreadyExists(report.path = 그 대상)다.
+       - 항목마다 id를 미리 발급하고(`AssetId::TryNew`) remap(원본 id → 새 id, `from` 정렬)을 만든다.
+       - 쓰기 구간 하나에서 차례로 서비스 `Duplicate`(요청 — 그 id·remap 전체)를 부르고 단계마다 `Duplicate` 단계를 묶음 기록 하나에 남긴다. undo는 사본 모두를 휴지통으로, redo는 같은 id로 되살린다(사본끼리의 참조가 다시 맞는다). 이 호출이 연 원본은 끝에서 닫는다(`Copy`와 같다).
+       - 실패하면 이번에 만든 사본을 뒤에서부터 모두 되돌리고(`RevertGroupStep` — 없는 id를 가리키는 사본이 남지 않게) 기록 없이 그 오류를 돌려준다(report.path = 실패한 원본, 진단). 되돌리기가 실패하면 Error 로그를 남기고 남은 단계를 기록으로 둔다(사용자가 undo로 지울 수 있게).
+       - 성공하면 `report.copied`(새 필드 — `AssetCopyResult { String path; AssetId id; }` 목록, 항목 차례)와 `report.recorded`다.
+    5. 원본 열기·닫기·ImportRecord·DuplicateTransient·bulk 대체는 A2e3b 복제 그대로다.
+    6. 시험(EngineTests — 1절 원칙대로 과하게):
+       - `PackageWriter_ReferenceRemap`: Hard·EditorOnly·Soft 참조가 `from`이면 `to`로 쓰인다(ObjectImports·Soft 값·Dependencies·import 차례). remap에 없는 참조는 그대로, 자기 Soft 참조는 `duplicateId`다. 옵션 거부(정렬 아님·중복·null·`from == to`·`from`이 지금 id·`to`가 `duplicateId`·`duplicateId` 없음·쿠킹)는 모두 InvalidArgument다. 결정성(같은 입력이면 같은 byte).
+       - `EditorPackageSet_DuplicateRemap`: 대상 사본을 먼저 쓴 뒤 remap 사본을 열면 참조가 대상 사본 객체로 풀린다. 원본 패키지 정보(파일·지문·dirty)는 그대로다.
+       - `AssetService_DuplicateRequestId`: 지정 id로 쓴다. 그 id가 색인·집합에 있으면 `DuplicateAssetId`이고, null이면 새 id다.
+       - `EditorAssetSession_AdvancedCopy*`: 서로 참조하는 둘과 밖 참조 하나(그대로). 기록 하나, undo로 모두 없음, redo로 같은 id·참조 그대로. 쓰기 전 검사 오류 각각(빈 목록·대상 겹침·원본 겹침·대상 점유·`/Engine` 대상·경로 규칙)은 아무것도 쓰지 않는다. 중간 실패(둘째 원본이 미해결 import — `MissingDependency`)면 첫 사본도 되돌려 없고, 기록이 없고, 원본은 그대로다.
