@@ -339,7 +339,7 @@ Result<void> VectorInputBox::SetFractionalDigits(int32 minimum, int32 maximum) n
 }
 
 Result<void> VectorInputBox::SetUnits(const NumericUnitOptions& units) noexcept {
-    if (!IsNumericDisplayUnitCompatible(units)) {
+    if (!IsNumericUnitOptionsValid(units)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

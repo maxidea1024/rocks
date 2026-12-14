@@ -194,6 +194,72 @@ BW4 뒤 36장 개정 절을 따로 쓴다(BW5 설계). 들일 후보는 정적·
   - 단위 `ShadowSetup_ShadowCacheModeTable`·`ShadowSetup_ShadowCacheProjection`·`RenderScene_ShapeFrameSkipsPreviousTransformSync`와 셰이더 타입 수 시험이 통과한다.
   - 장면 SC는 형식 넷에서 다섯 프레임 모두 캐시 켬·끔 run의 atlas·화면 byte가 같고, 방식이 위 기대와 같다.
 
+#### 43.5d BW3b 세부(개정 373)
+
+- **범위.** UE `r.Shadow.CSMCaching`(코드 기본 0 — ShadowSetup.cpp:441–446)의 완전 일치 재사용까지다. scrolling은 들이지 않는다. UE scrolling은 겹침이 0.75를 넘으면 깊이를 remap 복사하고 새로 드러난 띠만 그린다(:4051–4054, ShadowDepthRendering.cpp:1080–1105).
+  - 주의: 그래서 카메라가 움직이는 동안 켜면 매 프레임 정적 그림 + 복사 + 움직임이라 캐시 없음보다 비싸다. 카메라가 멈춘 구간(Breakwater 비교실)에서만 이득이다. 기본이 끔인 까닭이다.
+- **설정.** `ShadowCacheSettings::csmCaching`(기본 거짓)과 CVar `render.shadow.csm_caching`(기본 0)이다. 예산은 local 항목과 같은 `render.shadow.whole_scene_cache_mb`를 나눠 쓴다(UE `GetCachedShadowMapsSize` — 종류 구분 없음).
+- **키.** 항목 키를 (종류, 광원 행, view 번호, 단·면 번호)로 넓힌다. UE는 (광원, 단)이라 view가 여럿이면 서로 덮는다. Rocks는 view 번호를 넣어 view마다 따로 둔다. local view의 view 번호는 0이다.
+- **분류.** 켜면 cascade도 시전 행을 정적 몫 → 움직임 몫으로 나누고 정적 시전 서명을 둔다(43.5c절과 같은 규칙). 끄면 지금처럼 나누지 않는다.
+- **판정.** `ShadowCacheQuery`의 `local`을 지우고 `projectionCompatible`을 둔다. `enabled`는 호출자가 종류별 설정(local은 `cacheWholeScene`, cascade는 `csmCaching`)으로 채운다.
+  - 항목이 있고 호환이 아니면 Uncached다. 그 프레임에 항목 텍스처를 버리고 투영을 새 값으로 둔다. 그래서 다음 프레임은 Refresh다(UE `bIsValidCachedViewDependentWholeSceneShadow` 거짓 → `SDCM_Uncached` + `InvalidateCachedShadow`, :4085–4091).
+  - cascade 호환은 축 셋·반폭·종류·광원 행·view·단 번호가 같다는 뜻이다(UE WorldToLight·WAxis·SubjectBounds.SphereRadius — :4004–4008). 광원 방향이나 단 반경이 바뀌면 호환이 아니다. local은 언제나 호환이다(43.5c절 그대로 — 투영이 바뀌면 같은 프레임 Refresh).
+  - 호환이고 완전 일치(`SameShadowCacheProjection` — origin·반폭·깊이 범위·해상도·bias), 정적 시전 서명·머티리얼 revision 같음, 텍스처 Ready면 Reuse다(UE `bExactlyEqual` → `SDCM_MovablePrimitivesOnly`, :4021–4025).
+  - 그 밖은 예산 안이면 Refresh, 넘으면 Uncached다(UE 겹침 0.75 이하 재캐시 경로 — scrolling이 없으니 위치가 다르면 언제나 이 경로).
+  - `SameShadowCacheProjection`에 view 번호·반폭·깊이 범위를 더한다.
+- **slope bias.** UE는 CSM 캐시를 켜면 모든 그림자 깊이 pass의 slope bias를 0으로 둔다(ShadowDepthRendering.cpp:205–214). scrolling의 깊이 remap이 slope bias를 되돌리지 못해서다. Rocks는 scrolling이 없어 그대로 둔다. scrolling을 들일 때 다시 본다.
+- **해제.** CVar로 끈 종류의 항목만 버린다(local은 `cache_whole_scene`, cascade는 `csm_caching` — UE는 CSMCaching이 0이면 그 광원 항목을 지운다, :4116–4119). 2초 미사용·장면 해제는 43.5c절 그대로다.
+- **시험.**
+  - 단위: 판정 표에 호환 아님 행(Uncached)과 종류별 `enabled`, 투영 서명에 view 번호·반폭·깊이 범위, CVar 기본값.
+  - 장면 SC에 그림자 directional 하나를 더한다. 캐시 켬 run은 두 설정 모두 켬, 끔 run은 모두 끔이다. 카메라는 멈춰 있다. 프레임 여덟이다.
+    - (1) 추가, (2) 변경 없음, (3) Movable 상자 이동, (4) 정적 상자 이동, (5) 변경 없음, (6) directional 방향 변경, (7)·(8) 변경 없음
+  - 기대 방식:
+    - (1)은 전부 Refresh다.
+    - (4)는 정적 상자가 직전 또는 이번 프레임의 정적 시전 목록에 있는 view만 Refresh다. Sandbox가 `Renderer::Shadows`로 view마다 기록해 판정한다(spot과 상자를 덮는 단).
+    - (6)은 cascade Uncached·local Reuse, (7)은 cascade Refresh다.
+    - 나머지는 Reuse다.
+  - 프레임마다 두 run의 atlas·화면 byte가 같다.
+- **BW3b 구현 기록(개정 374).** 설계대로다.
+  - `ShadowCacheSettings::csmCaching`과 CVar `render.shadow.csm_caching`을 두었다. `ShadowCacheQuery::local`은 `projectionCompatible`로 바뀌었다.
+  - `ShadowCacheProjectionCompatible`을 새로 두었다. `SameShadowCacheProjection`은 view 번호·반폭·깊이 범위도 본다. 항목 찾기 키에 view 번호를 넣었다.
+  - `BuildShadows`는 CSM 캐시를 켜면 cascade도 정적·움직임 몫으로 나눈다. `PrepareShadowCache`는 끈 종류의 항목만 버리고, 비호환 투영이면 항목 텍스처를 버리고 새 투영을 둔다.
+  - 단위 `ShadowSetup_ShadowCacheModeTable`(호환 아님 행)·`ShadowSetup_ShadowCacheProjection`(view 번호·local 호환)·`ShadowSetup_CsmCacheProjection`·`RendererSettings_ShadowCacheDefaultsAndCsmCaching`이 통과한다.
+  - 장면 SC(directional 단 넷 포함, 프레임 여덟)는 형식 넷에서 방식이 기대와 같고 켬·끔 화면 byte가 같다. atlas는 D3D12·D3D11·GLES에서 byte가 같다.
+  - 주의: Vulkan software(lavapipe)에서는 atlas의 1,700–1,900 texel이 D16 한 단계 다르다. 캐시는 정적 깊이를 캐시 텍스처 원점에 그려 타일로 복사한다. 이 래스터라이저는 깊이 보간 반올림이 화면 위치에 따라 달라 같은 삼각형이 한 단계 갈린다(directional 방향을 바꿔 단을 캐시 없이 그린 프레임에도 local 타일에서 남는다). UE도 캐시 깊이를 따로 그려 복사하는 같은 구조다. 그래서 장면 SC는 atlas를 한 단계 안으로 보고(`SceneScAtlasToleranceSteps`), 캐시 오류(상자 이동 40 cm)는 큰 차이로 잡는다.
+
+#### 43.5e BW4 세부(개정 375)
+
+UE 근거는 UE/Source/Runtime/Renderer/Private/ReflectionEnvironmentRealTimeCapture.cpp다.
+
+- **범위.** 실시간 capture sky(`RenderSkyLightDesc::realTimeCapture`)만 나눈다. 지정 cube·장면 capture sky·비실시간 다시 찍기(값이 바뀔 때)는 지금처럼 한 프레임에 찍는다(UE도 비실시간은 dirty 때 한 번).
+- **설정.** CVar `render.sky_light.real_time_capture.time_slice`(기본 1 — UE `r.SkyLight.RealTimeReflectionCapture.TimeSlice` :40–43)와 `render.sky_light.real_time_capture.faces_per_frame`(기본 2, 범위 1–6 — UE `.TimeSlice.SkyCloudCubeFacePerFrame` :45)다. `SkyLightTimeSliceSettings`와 `SkyLightTimeSliceSettingsFromCVars`로 `RendererGpuDesc`에 준다.
+- **자원(장면별).** capture cube(mip 사슬 — 상태 사이에 남는다), convolved cube 둘(ready·work — UE `ConvolvedSkyRenderTarget[2]`), irradiance 텍스처 하나다. 셰이딩은 ready cube와 irradiance를 읽는다.
+- **상태 기계.** 순수 함수 `AdvanceSkyLightTimeSlice(state, settings)`가 이번 프레임의 일을 정한다(UE :1227–1350).
+  - 첫 프레임(상태 Init), 시간 분할 끔, cube 크기 변경, 실시간 capture를 새로 켬: 한 프레임에 전부 찍어 ready(0)에 쓴다. 그 뒤 상태 −1, 면 단계 0이다.
+    - 주의: UE는 크기 변경 때 첫 프레임 상태를 되돌리지 않는다(:419 TODO). Rocks는 되돌린다(새 크기의 빈 cube를 읽지 않게).
+  - 그 밖(시간 분할): 상태 0·1은 면을 `faces_per_frame`개씩 처리하고 여섯 면이 끝나야 다음 상태로 간다. 상태가 12에 이르면 ready·work를 바꾸고 0부터 다시 한다.
+  - 상태별 일은 UE와 같다.
+    - 0: 하늘 면 [s, e) → capture cube mip 0
+    - 1: 구름 면 — Rocks에는 부피 구름이 없어 일이 없다(면 단계만 센다. 구름 장에서 채운다)
+    - 2: capture cube mip 1..
+    - 3·4·5: work cube mip 0의 면 (0,1)·(2,3)·(4,5) 필터
+    - 6·7·8: work cube mip 1·2·3(여섯 면)
+    - 9: mip 4–5(마지막 mip이 4면 4만)
+    - 10: mip 6..마지막
+    - 11: work cube에서 irradiance
+  - 주의(UE와 같음): irradiance는 상태 11에 바로 바뀌고 specular cube는 다음 프레임에 바뀐다(한 프레임 차이). 면마다 찍힌 프레임이 달라 해가 빨리 움직이면 면 사이 밝기가 어긋날 수 있다. 기본 2면은 UE 60 Hz 권장값이다.
+- **셰이더.** `SkyLightPass` 상수에 면 범위(첫 면, 면 수)를 더한다. capture·필터 CS는 면 = 첫 면 + id.z로 방향과 쓰기 면을 정하고, dispatch z는 면 수다. 다른 sky CS는 첫 면 0·면 수 6이다.
+- **시험.**
+  - 단위: 상태 기계 표 — 첫 프레임 전체, 면 단계(2면이면 상태 0·1이 각 3프레임), 한 바퀴 16프레임 뒤 ready 교대, 끔·크기 변경 때 전체, `faces_per_frame` 1·6.
+  - Sandbox 장면 SK(하늘 시간 분할): 대기와 대기 광원이 있는 실시간 sky를 시간 분할 켬 렌더러와 끔 렌더러로 그린다. 둘째 프레임에 해 방향을 바꾼다.
+    - 켬 run의 ready cube는 교대 전까지 첫 프레임 cube와 byte가 같다.
+    - 교대한 프레임의 ready cube는 끔 run(같은 해 — 한 프레임 전부)의 cube와 같다. 같은 셰이더·같은 입력이라 허용차는 0이다.
+    - 교대 전 irradiance는 상태 11 프레임에 끔 run의 irradiance와 같아진다.
+- **나눔.** BW4a(CPU — `SkyLightTimeSlice.h`의 설정·상태·`AdvanceSkyLightTimeSlice`, CVar 둘, `RendererGpuDesc::skyLightTimeSlice`, 단위 시험)와 BW4b(GPU — 면 범위 상수, 장면별 cube 셋, 상태별 pass, 장면 SK)로 나눈다.
+  - 면 범위 상수는 `SkyLightPass.target`의 빈 칸 y(첫 면)를 쓴다(상수 크기 그대로). 면 수는 dispatch z다.
+- **BW4a 구현 기록(개정 376).** 설계대로다. 상태 기계는 상태 번호 −1·0–11과 면 단계를 UE 순서로 나아가고, 일을 `SkyLightTimeSliceTask`(Full·Idle·Sky·CaptureMips·Filter·Irradiance)로 돌려준다.
+  - 단위 `SkyLightTimeSlice_CycleFollowsTheUnrealStateOrder`(16프레임 한 바퀴·둘째 바퀴 첫 프레임 교대)·`_FacesPerFrameClamps`·`_DisabledAndResizedCaptureFully`·`_SmallCubeSkipsMissingMips`와 `RendererSettings_SkyLightTimeSliceDefaultsAndAssignment`가 통과한다. GPU 동작은 BW4b까지 그대로다.
+
 ### 43.6 완료 기준과 알림
 
 - (a) 형식 넷 PASS. (b) BW 스위치 셋(`fixedCenter`·`fixedRadius`, `reuseUnchangedSkyCapture`, `fixedVolume`)과 `fxaaAfterTemporal`은 엔진에 없다. (c) breakwater가 rebase 뒤 엔진 커밋 없이 같은 장면을 그린다.

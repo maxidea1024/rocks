@@ -703,7 +703,7 @@ Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSe
 }
 
 ShadowCacheMode ChooseShadowCacheMode(const ShadowCacheQuery& query) noexcept {
-    if (!query.enabled || !query.local) {
+    if (!query.enabled || (query.entryExists && !query.projectionCompatible)) {
         return ShadowCacheMode::Uncached;
     }
 
@@ -716,12 +716,26 @@ ShadowCacheMode ChooseShadowCacheMode(const ShadowCacheQuery& query) noexcept {
 }
 
 bool SameShadowCacheProjection(const ShadowViewSetup& a, const ShadowViewSetup& b) noexcept {
-    return a.kind == b.kind && a.lightRow == b.lightRow && a.index == b.index &&
-           a.origin == b.origin && a.axisX == b.axisX && a.axisY == b.axisY && a.axisZ == b.axisZ &&
-           a.cotHalfFov == b.cotHalfFov && a.nearZ == b.nearZ && a.farZ == b.farZ &&
+    return a.kind == b.kind && a.lightRow == b.lightRow && a.viewIndex == b.viewIndex &&
+           a.index == b.index && a.origin == b.origin && a.axisX == b.axisX && a.axisY == b.axisY &&
+           a.axisZ == b.axisZ && a.cotHalfFov == b.cotHalfFov && a.nearZ == b.nearZ &&
+           a.farZ == b.farZ && a.halfWidth == b.halfWidth && a.depthRange == b.depthRange &&
            a.innerResolution == b.innerResolution && a.tileResolution == b.tileResolution &&
            a.depthBias == b.depthBias && a.slopeBias == b.slopeBias &&
            a.maxSlopeBias == b.maxSlopeBias;
+}
+
+bool ShadowCacheProjectionCompatible(const ShadowViewSetup& cached,
+                                     const ShadowViewSetup& current) noexcept {
+    if (current.kind != ShadowViewKind::Cascade) {
+        return true;
+    }
+
+    // UE bIsValidCachedViewDependentWholeSceneShadow(ShadowSetup.cpp:4004–4008).
+    return cached.kind == current.kind && cached.lightRow == current.lightRow &&
+           cached.viewIndex == current.viewIndex && cached.index == current.index &&
+           cached.axisX == current.axisX && cached.axisY == current.axisY &&
+           cached.axisZ == current.axisZ && cached.halfWidth == current.halfWidth;
 }
 
 } // namespace rocks::render

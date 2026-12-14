@@ -17,9 +17,9 @@
 
 // whole-scene 그림자 캐시다(Docs/Design/Renderer 43.5c절 BW3a — UE ShadowSetup.cpp
 // ComputeWholeSceneShadowCacheModes·CSMSceneExtension·ShadowDepthRendering.cpp
-// CopyCachedShadowMap). local 그림자 view(spot·point 면)마다 정적 시전 물체만 그린 깊이를 장면
-// 버퍼에 두고, 투영·정적 시전 서명·머티리얼 revision이 같은 동안 atlas 타일로 복사한 뒤 움직이는
-// 물체만 그린다.
+// CopyCachedShadowMap). local 그림자 view(spot·point 면)와 CSM 단(43.5d절 BW3b — 켰을 때)마다
+// 정적 시전 물체만 그린 깊이를 장면 버퍼에 두고, 투영·정적 시전 서명·머티리얼 revision이 같은 동안
+// atlas 타일로 복사한 뒤 움직이는 물체만 그린다.
 namespace rocks::render {
 
 namespace {
@@ -41,6 +41,11 @@ struct ShadowCacheCopyRecord {
     graphics::PipelineHandle pipeline;
     uint32* failures = nullptr;
 };
+
+// 그 종류의 캐시 설정이 켜졌는가다(local은 cacheWholeScene, CSM 단은 csmCaching).
+bool ShadowCacheKindEnabled(const ShadowCacheSettings& settings, ShadowViewKind kind) noexcept {
+    return kind == ShadowViewKind::Cascade ? settings.csmCaching : settings.cacheWholeScene;
+}
 
 uint64 ShadowCacheTileBytes(uint32 tileResolution) noexcept {
     return static_cast<uint64>(tileResolution) * tileResolution *
@@ -102,15 +107,12 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
         plan.entries[index] = NoShadowCacheEntry;
     }
 
-    // 끔이면 항목을 모두 버린다. 켬이면 오래 쓰지 않은 항목(2초 — 시간이 거꾸로 가면 새 시작으로
-    // 본다)을 버린다(UE CSMSceneExtension LRU).
-    if (!settings.cacheWholeScene) {
-        ReleaseShadowCache(buffers, retired);
-    }
-
+    // 설정을 끈 종류의 항목과 오래 쓰지 않은 항목(2초 — 시간이 거꾸로 가면 새 시작으로 본다)을
+    // 버린다(UE CSMSceneExtension LRU, CSMCaching 0이면 그 광원 항목 제거).
     for (usize index = 0; index < buffers.shadowCache.Size();) {
         ShadowCacheEntry& entry = *buffers.shadowCache[index];
-        if (now < entry.lastUsedSeconds || now - entry.lastUsedSeconds > ShadowCacheUnusedSeconds) {
+        if (!ShadowCacheKindEnabled(settings, entry.projection.kind) ||
+            now < entry.lastUsedSeconds || now - entry.lastUsedSeconds > ShadowCacheUnusedSeconds) {
             if (!entry.depth.IsNull()) {
                 if (auto pushed = retired.TryPushBack(entry.depth); !pushed) {
                     return pushed;
@@ -147,7 +149,7 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
         for (usize entryIndex = 0; entryIndex < buffers.shadowCache.Size(); ++entryIndex) {
             const ShadowViewSetup& cached = buffers.shadowCache[entryIndex]->projection;
             if (cached.kind == setup.kind && cached.lightRow == setup.lightRow &&
-                cached.index == setup.index) {
+                cached.viewIndex == setup.viewIndex && cached.index == setup.index) {
                 found = static_cast<uint32>(entryIndex);
                 break;
             }
@@ -155,11 +157,11 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
 
         const uint64 tileBytes = ShadowCacheTileBytes(setup.tileResolution);
         ShadowCacheQuery query;
-        query.enabled = settings.cacheWholeScene;
-        query.local = setup.kind != ShadowViewKind::Cascade;
+        query.enabled = ShadowCacheKindEnabled(settings, setup.kind);
         query.entryExists = found != NoShadowCacheEntry;
         if (query.entryExists) {
             const ShadowCacheEntry& entry = *buffers.shadowCache[found];
+            query.projectionCompatible = ShadowCacheProjectionCompatible(entry.projection, setup);
             query.projectionSame = SameShadowCacheProjection(entry.projection, setup);
             query.castersSame = entry.casters.Size() == casters.Size();
             for (usize caster = 0; query.castersSame && caster < casters.Size(); ++caster) {
@@ -178,6 +180,24 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
         const ShadowCacheMode mode = ChooseShadowCacheMode(query);
         plan.modes[index] = mode;
         if (mode == ShadowCacheMode::Uncached) {
+            // 비호환 투영(CSM 광원 방향·단 반경 변경)이면 항목을 무효화하고 새 투영을 둔다. 다음
+            // 프레임은 텍스처가 없어 Refresh다(UE InvalidateCachedShadow — 43.5d절).
+            if (query.entryExists && query.enabled && !query.projectionCompatible) {
+                ShadowCacheEntry& entry = *buffers.shadowCache[found];
+                if (!entry.depth.IsNull()) {
+                    if (auto pushed = retired.TryPushBack(entry.depth); !pushed) {
+                        return pushed;
+                    }
+
+                    entry.depth = RenderHandle{};
+                }
+
+                bytesInUse -= entry.bytes;
+                entry.bytes = 0;
+                entry.projection = setup;
+                entry.lastUsedSeconds = now;
+            }
+
             continue;
         }
 

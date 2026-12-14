@@ -30,6 +30,84 @@ namespace rocks {
 
 namespace {
 
+// decorator 연산이 한 식 나무로 맞는지다(3.7절): Test 번호는 가지 decorator 수 미만, And·Or·Not은
+// 자식 수(number)가 1 이상이고 그만큼 뒤따르며, 끝에 빈 자리가 남지 않는다. Invalid 연산은 틀렸다.
+bool BtDecoratorOpsWellFormed(Span<const BtDecoratorLogic> ops, usize decoratorCount) noexcept {
+    // 열린 논리 연산마다 남은 자식 수다(깊이는 연산 수 이하 — MaxBtDecoratorOps는 따로 본다).
+    uint32 remaining[MaxBtDecoratorOps];
+    usize depth = 0;
+    bool finished = false;
+    for (const BtDecoratorLogic& op : ops) {
+        if (finished) {
+            return false;
+        }
+
+        switch (op.operation) {
+        case BtDecoratorLogicOp::Test:
+            if (op.number >= decoratorCount) {
+                return false;
+            }
+
+            break;
+        case BtDecoratorLogicOp::And:
+        case BtDecoratorLogicOp::Or:
+        case BtDecoratorLogicOp::Not:
+            if (op.number == 0 || depth >= MaxBtDecoratorOps) {
+                return false;
+            }
+
+            remaining[depth++] = op.number;
+            continue;
+        case BtDecoratorLogicOp::Invalid:
+            return false;
+        }
+
+        // 끝난 식 하나를 부모 논리 연산의 자식으로 센다(다 차면 그 연산도 끝난 식이다).
+        bool closed = true;
+        while (closed) {
+            if (depth == 0) {
+                finished = true;
+                break;
+            }
+
+            closed = --remaining[depth - 1] == 0;
+            if (closed) {
+                --depth;
+            }
+        }
+    }
+
+    return finished && depth == 0;
+}
+
+// 빠진(null) decorator를 건너뛴 뒤 Test 번호를 남은 decorator 번호로 옮긴다(3.7절). 빠진
+// decorator를 시험하는 Test가 있으면 거짓이다. 범위 밖 번호는 그대로 두어
+// BtDecoratorOpsWellFormed가 거른다.
+template <class DecoratorList>
+bool BtRemapDecoratorTests(Array<BtDecoratorLogic>& ops, const DecoratorList& decorators) noexcept {
+    for (usize at = 0; at < ops.Size(); ++at) {
+        BtDecoratorLogic& op = ops[at];
+        if (op.operation != BtDecoratorLogicOp::Test || op.number >= decorators.Size()) {
+            continue;
+        }
+
+        if (decorators[op.number].IsNull()) {
+            return false;
+        }
+
+        uint16 kept = 0;
+        for (usize index = 0; index < op.number; ++index) {
+            if (!decorators[index].IsNull()) {
+                ++kept;
+            }
+        }
+
+        op.number = kept;
+    }
+
+    return true;
+}
+
 constexpr StringView BtUnnamedTreeLabel = "(unnamed behavior tree)";
 constexpr StringView BtNullTreeLabel = "None";
 
@@ -198,7 +276,8 @@ private:
     Result<void> InjectSubtreeDecorators(TreeBuild& build, ObjectHandle subtree,
                                          BtExecutionIndex self, uint32 depth, uint8 branch,
                                          usize firstDecorator, CompositeLists& lists,
-                                         Array<BtDecoratorLogic>& linkOps) noexcept;
+                                         Array<BtDecoratorLogic>& linkOps,
+                                         bool& opsMismatch) noexcept;
     Result<BtExecutionIndex> AddAuxiliary(TreeBuild& build, ObjectHandle handle,
                                           BtRuntimeNodeKind kind,
                                           const NodePlacement& placement) noexcept;
@@ -638,6 +717,10 @@ Result<void> BehaviorTreeTemplateBuilder::AddBranch(TreeBuild& build, BtExecutio
         return copied;
     }
 
+    // 빠진 decorator 뒤 번호를 당긴다. 빠진 것을 시험하면 가지를 만들지 않는다(주입 쪽은 주입이
+    // 본다).
+    bool opsMismatch = !BtRemapDecoratorTests(linkOps, decorators);
+
     const ObjectHandle subtree = task != nullptr ? task->StaticSubtree() : ObjectHandle{};
     if (!subtree.IsNull()) {
         // 하위 트리를 묶음에 먼저 넣는다(실행 노드가 번호를 찾는다 — 3.6절).
@@ -648,7 +731,7 @@ Result<void> BehaviorTreeTemplateBuilder::AddBranch(TreeBuild& build, BtExecutio
 
         if (task->InjectsSubtreeDecorators()) {
             auto injected = InjectSubtreeDecorators(build, subtree, self, depth, branch,
-                                                    firstDecorator, lists, linkOps);
+                                                    firstDecorator, lists, linkOps, opsMismatch);
             if (!injected) {
                 return injected;
             }
@@ -714,6 +797,19 @@ Result<void> BehaviorTreeTemplateBuilder::AddBranch(TreeBuild& build, BtExecutio
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    // decorator 연산이 가지 decorator와 맞는지 본다(3.7절 — 연산이 있는 쪽(원래·주입)에 빠진
+    // decorator가 있으면 Test 번호가 밀리므로 가지를 만들지 않는다. UE는 검사하지 않아 엉뚱한
+    // decorator를 시험하거나 범위 밖을 읽는다).
+    const usize branchDecorators = lists.decorators.Size() - firstDecorator;
+    if (opsMismatch ||
+        (!linkOps.IsEmpty() && !BtDecoratorOpsWellFormed(linkOps.View(), branchDecorators))) {
+        Log::Error(LogBehaviorTree,
+                   "Behavior tree ({Asset}) composite ({Node}) branch {Branch} has decorator "
+                   "operations that do not match its decorators",
+                   output.AssetName(), NodeNameView(build, self), static_cast<uint32>(branch));
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     link.node = childAdded.Value();
     link.firstDecorator = static_cast<uint16>(firstDecorator);
     link.decoratorCount = static_cast<uint16>(lists.decorators.Size() - firstDecorator);
@@ -729,7 +825,8 @@ Result<void> BehaviorTreeTemplateBuilder::AddBranch(TreeBuild& build, BtExecutio
 
 Result<void> BehaviorTreeTemplateBuilder::InjectSubtreeDecorators(
     TreeBuild& build, ObjectHandle subtree, BtExecutionIndex self, uint32 depth, uint8 branch,
-    usize firstDecorator, CompositeLists& lists, Array<BtDecoratorLogic>& linkOps) noexcept {
+    usize firstDecorator, CompositeLists& lists, Array<BtDecoratorLogic>& linkOps,
+    bool& opsMismatch) noexcept {
     BehaviorTreeTemplate& output = build.output;
     ObjectHandle rootHandle;
     {
@@ -799,7 +896,16 @@ Result<void> BehaviorTreeTemplateBuilder::InjectSubtreeDecorators(
     }
 
     const usize numInjected = lists.decorators.Size() - linkOriginal;
-    const Array<BtDecoratorLogic>& injectedOps = root.Value()->decoratorOps;
+    Array<BtDecoratorLogic> injectedOps(allocator_);
+    auto injectedCopied = injectedOps.TryAppend(root.Value()->decoratorOps.View());
+    if (!injectedCopied) {
+        return injectedCopied;
+    }
+
+    if (!BtRemapDecoratorTests(injectedOps, rootDecorators)) {
+        opsMismatch = true;
+    }
+
     // UE MergeDecoratorOpsHelper.
     if (linkOps.IsEmpty() && injectedOps.IsEmpty()) {
         return Result<void>::Success();

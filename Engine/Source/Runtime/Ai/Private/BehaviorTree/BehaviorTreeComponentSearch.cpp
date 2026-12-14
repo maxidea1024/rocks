@@ -305,6 +305,11 @@ void BehaviorTreeComponent::RequestExecution(const BtRuntimeComposite& requested
         return;
     }
 
+    // UE BehaviorTreeComponent.cpp:1163: 주인 Actor가 파괴 대기면 탐색하지 않는다.
+    if (HasWorld() && GetWorld().IsPendingDestroy(GetOwner())) {
+        return;
+    }
+
     // 노드가 다 떨어진 대기를 먼저 처리해야 한다.
     if (pendingExecution_.IsSet() && pendingExecution_.outOfNodes) {
         return;
@@ -865,7 +870,10 @@ void BehaviorTreeComponent::ApplyAllSearchUpdates(int32 newNodeExecutionIndex,
 
 void BehaviorTreeComponent::ApplySearchUpdates(int32 newNodeExecutionIndex,
                                                bool postUpdate) noexcept {
-    // 적용 중에는 대기열에 더하지 않는다(UE) — 번호로 돈다.
+    // 적용 중에는 대기열에 더하지 않는다(UE) — 번호로 돈다. 전제: 아래 update·instance 참조는 보조
+    // 노드 콜백(BecomeRelevant·CeaseRelevant) 너머로 쥔다. 콜백 중 branch action은 미뤄지고(4.9절)
+    // 목록 용량은 미리 잡으므로 instance stack·대기열이 옮겨지지 않는다. 콜백이 이것을 바로 바꾸는
+    // 길을 더하면 참조를 다시 얻어야 한다.
     for (usize index = 0; index < searchData_.pendingUpdates.Size(); ++index) {
         BtSearchUpdate& update = searchData_.pendingUpdates[index];
         if (update.postUpdate != postUpdate || update.instanceIndex >= instanceStack_.Size()) {

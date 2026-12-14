@@ -65,6 +65,8 @@ bool Controller::IsSightBlocked(const Vec3d& viewPoint, const Vec3d& target,
     const ObjectHandle ignored[SightIgnoredActorCount] = {pawn_, other};
     QueryParams params;
     params.traceTag = "LineOfSight";
+    // UE Controller.cpp:270·AIController.cpp:327 bTraceComplex = true.
+    params.traceComplex = true;
     params.ignoreActors = Span<const ObjectHandle>(ignored, SightIgnoredActorCount);
     return LineTraceTest(GetWorld(), viewPoint, target,
                          QueryFilter::ByChannel(CollisionChannel::Visibility), params);

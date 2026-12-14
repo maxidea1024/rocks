@@ -22,6 +22,7 @@
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
 #include "Shell/ShellPanelWindows.h"
+#include "Shell/ShellPreviewText.h"
 #include "Shell/ShellProgress.h"
 #include "Shell/ShellProjectSwitch.h"
 #include "Shell/ShellSelfTest.h"
@@ -56,6 +57,7 @@
 #include <Platform/File.h>
 #include <PlatformWindow/Window.h>
 #include <RenderBase/RenderLane.h>
+#include <TextCatalog/TextService.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockWindowController.h>
@@ -352,7 +354,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 셸 Tryout 재료다(35.13절 2 — 레벨 세션을 관찰하므로 레벨 재료 뒤에 만들어 먼저 부순다).
     // 소멸이 세션을 끝내고 엔진 묶음을 놓는다(창 집합보다 나중에 부서진다).
-    ShellTryout tryout(allocator, *args.modules, levels, notifications);
+    ShellTryout tryout(allocator, *args.modules, levels, notifications, args.previewTextService);
     if (auto initialized = tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
         !initialized) {
         Log::Error(LogEditorFramework, "The Tryout commands could not be made ({Error})",
@@ -418,6 +420,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        [&levels]() noexcept { return levels.SaveLevel(); }));
     ShellProjectSwitch projectSwitch(allocator, exits, notifications, args.executablePath,
                                      args.launchArguments, currentDescriptor.View());
+    projectSwitch.SetTextContextProvider(args.textService);
 
     auto content = BuildShellContent(allocator, makeLabel, resources, shaper.Value());
     if (!content) {
@@ -601,6 +604,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                             MakeLabelFactory(allocator, labelShaper));
     windows.SetFrameStats(args.frameStats);
     windows.SetFontText(&font);
+    // 셸 창은 에디터 UI 서비스를 직접 가리킨다(Localization 8.4절 LZ3f3 — Tryout 프레임 동안 기본
+    // 공급자가 게임 미리보기로 바뀌어도, 그 안에서 중첩 셸 프레임이 그려도 에디터 UI 언어다).
+    // 없으면(시험 호스트) 기본 공급자다.
+    windows.SetTextContextProvider(args.textService);
     if (auto styled = windows.SetStyleRegistry(styles.Value().registry); !styled) {
         Log::Error(LogEditorFramework, "The shell styles could not be set ({Error})",
                    ErrorCodeName(styled.Error()));
@@ -900,17 +907,26 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         notifications.Detach();
     };
 
-    // 번역 파일 거부를 알림으로 보인다(Localization 8.3절 "화면 알림", LZ3f2). 알림 서비스보다
-    // 먼저 부서진다.
+    // 번역 파일 거부를 알림으로 보인다(Localization 8.3절 "화면 알림", LZ3f2). 에디터 UI
+    // 서비스(엔진 번역)와 게임 미리보기 서비스(엔진·프로젝트 번역 — 8.4절 LZ3f3) 모두다. 알림
+    // 서비스보다 먼저 부서진다.
     ShellTranslationNotices translationNotices(allocator, notifications);
-    if (args.textService != nullptr) {
-        if (auto attached = translationNotices.Attach(*args.textService); !attached) {
+    ShellTranslationNotices previewTranslationNotices(allocator, notifications);
+    const auto attachTranslationNotices = [](ShellTranslationNotices& notices,
+                                             TextService* service) noexcept {
+        if (service == nullptr) {
+            return;
+        }
+
+        if (auto attached = notices.Attach(*service); !attached) {
             Log::Warning(LogEditorFramework,
                          "Translation file notices could not attach ({Error}); rejected "
                          "translation files are only logged",
                          ErrorCodeName(attached.Error()));
         }
-    }
+    };
+    attachTranslationNotices(translationNotices, args.textService);
+    attachTranslationNotices(previewTranslationNotices, args.previewTextService);
 
     // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(UI 툴킷 33.6절). 집합보다 먼저 부서진다.
     ui::DockWindowController docks(allocator, windows);
@@ -1127,6 +1143,13 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         return ExitCode(ShellExit::InvalidArguments);
     }
 
+    // 게임 미리보기 언어는 설정에서 읽는다(Localization 8.4절 LZ3f3 — 호스트 계약).
+    if (args.previewTextService != nullptr && args.settings == nullptr) {
+        Log::Error(LogEditorFramework,
+                   "The shell was given a game preview text service without settings");
+        return ExitCode(ShellExit::InvalidArguments);
+    }
+
     // 창을 띄우는 실행은 모니터별 DPI를 인식한다(UI 툴킷 19.2절). self-test·snapshot은 배율 1이다.
     const bool headless = args.selfTest || args.snapshot;
     if (!headless) {
@@ -1226,7 +1249,12 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
         return registered;
     }
 
-    return context.RegisterSettings<EditorStartupSettings>();
+    if (auto registered = context.RegisterSettings<EditorStartupSettings>(); !registered) {
+        return registered;
+    }
+
+    // 게임 미리보기 언어(Localization 8.4절 LZ3f3)다.
+    return RegisterPreviewCultureSetting(context);
 }
 
 Result<void> EditorFrameworkModule::Startup(ModuleStartContext&) noexcept {

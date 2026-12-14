@@ -3,6 +3,8 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 242(2026-12-14): EI6b1 구현(28장 32.8절 — R2 핵심: 클래스 준비·판정, TypeSchema revision과 되돌리기, 기록 교체·캡처 재생성, 클래스 추가·삭제, 객체 revision 교체와 교체 대기, 옛 기록 회수, 엔진 경로 쓰기의 VM 쓰기 bit).
+- 개정 241(2026-12-14): EI6b 상세(28장 32.7절 — R2를 EI6b1–b6로 나눔, 판정·FieldId dispatch·준비·적용 순서와 되돌리기·옛 기록 수명·보고).
 - 개정 240(2026-12-14): EI6a2 구현(28장 32.6절 — ScriptSession RequestReload·프레임 끝 적용·BindWorld 적용, Tick 상태 관찰자·World RestoreExternalTicks, VM reload의 Tick 중지 해제 기록).
 - 개정 239(2026-12-14): EI6a1 구현(28장 32.5절 — ScriptRuntime::ReloadModules, 묶음 판정 정정(바뀐 bytecode), 등록 서명·공유 합류 키, 캡처 대상 옮기기, 옛 revision 놓기).
 - 개정 238(2026-12-14): EI6a 상세(28장 32.4절 — R1 판정 RegistrationMatches·공유 합류 키·적용 순서·옛 revision 수명·session 요청 경계·Tick 되돌리기).

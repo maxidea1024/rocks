@@ -413,6 +413,29 @@ TEST(ToolElements_TransformLocationAcceptsUnitText) {
     bench.app.Shutdown();
 }
 
+// 위치 단위 표시를 꺼도(기본) 기호만 숨기고 "1m"을 cm로 받는다. 단위 없는 칸의 수식도 그대로
+// 받는다(24.4절 단위 숨김 — 15장 G1, UE는 단위 입력을 받지 않는다).
+TEST(ToolElements_TransformLocationHidesUnitButAcceptsUnitText) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto row = SharedPtr<TransformRowValue>::TryMake(allocator, allocator, shaper, TestPlatform);
+    REQUIRE(shaper && row);
+    REQUIRE(row.Value()->Initialize(TransformRow::Location,
+                                    {.fontSize = TransformTestFontSize, .allowSpin = false}));
+    for (uint32 c = 0; c < TransformComponentCount; ++c) {
+        REQUIRE(row.Value()->SetComponent(c, 0.0));
+    }
+
+    TransformBench bench(allocator);
+    REQUIRE(bench.Build(row.Value()));
+    bench.TypeAndEnter(*row.Value()->Vector(), 0, "1m");
+    CHECK(TransformNear(row.Value()->GetComponent(0).Value(), 100.0));
+    CHECK(row.Value()->Vector()->Entry(0)->TextBox()->Editor().GetText() == "100.0");
+    bench.TypeAndEnter(*row.Value()->Vector(), 1, "2^3");
+    CHECK(TransformNear(row.Value()->GetComponent(1).Value(), 8.0));
+    bench.app.Shutdown();
+}
+
 // 실행 중 스핀 끄기(대상 여럿 — 34.3절)와 Paste가 칸이 자른 값을 알림.
 TEST(ToolElements_TransformInputSwitchesSpinAndReportsClampedPaste) {
     SystemAllocator allocator;

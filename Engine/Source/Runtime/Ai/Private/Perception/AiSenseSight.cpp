@@ -544,6 +544,8 @@ AiSightVisibility AiSenseSight::ComputeVisibility(Query& query, AiPerceptionList
     const ObjectHandle ignored[] = {listenerBody};
     QueryParams params;
     params.traceTag = "AILineOfSight";
+    // UE AISense_Sight.cpp:546 FCollisionQueryParams(…, bTraceComplex = true, …).
+    params.traceComplex = true;
     params.ignoreActors = Span<const ObjectHandle>(ignored, listenerBody.IsNull() ? 0 : 1);
     HitResult hit;
     const bool blocked =

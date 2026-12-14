@@ -36,6 +36,81 @@ Result<void> ReloadAppendBody(Array<uint8>& out, const sparks::BytecodeModule& m
     return ReloadAppendBytes(out, hash, sparks::BytecodeHashBytes);
 }
 
+// 문자열 번호의 글자를 길이와 함께 더한다(없으면 길이 0).
+Result<void> ReloadAppendString(Array<uint8>& out, const sparks::BytecodeModule& module,
+                                uint32 index) noexcept {
+    const StringView text = index != sparks::NoBytecodeIndex ? module.String(index) : StringView();
+    const uint32 bytes = static_cast<uint32>(text.ByteCount());
+    if (auto counted = ReloadAppendBytes(out, &bytes, sizeof(bytes)); !counted) {
+        return counted;
+    }
+
+    return ReloadAppendBytes(out, text.Data(), bytes);
+}
+
+// 모듈이 선언한 Sparks struct·enum의 서명을 더한다(TypeId·종류·기본값 본문 hash·멤버 — 이름·
+// bank·slot·위치·타입 표기·ID·대상). 바뀌면 enum·struct revision이 필요하다(28장 32.7절 b4).
+Result<void> ReloadAppendDeclaredTypes(Array<uint8>& out,
+                                       const sparks::BytecodeModule& module) noexcept {
+    for (const sparks::BytecodeType& type : module.types) {
+        if ((type.flags & sparks::BytecodeTypeDeclared) == 0) {
+            continue;
+        }
+
+        const uint8 kind = static_cast<uint8>(type.kind);
+        if (auto id = ReloadAppendId(out, type.id); !id) {
+            return id;
+        }
+
+        if (auto added = ReloadAppendBytes(out, &kind, sizeof(kind)); !added) {
+            return added;
+        }
+
+        if (auto body = ReloadAppendBody(out, module, type.defaultFunction); !body) {
+            return body;
+        }
+
+        if (auto counted = ReloadAppendBytes(out, &type.fieldCount, sizeof(type.fieldCount));
+            !counted) {
+            return counted;
+        }
+
+        for (uint32 at = type.firstField; at < type.firstField + type.fieldCount; ++at) {
+            const sparks::BytecodeTypeField& field = module.typeFields[at];
+            const uint8 shape[] = {field.bank, field.slots, field.flags};
+            if (auto name = ReloadAppendString(out, module, field.name); !name) {
+                return name;
+            }
+
+            if (auto added = ReloadAppendBytes(out, shape, sizeof(shape)); !added) {
+                return added;
+            }
+
+            if (auto added = ReloadAppendBytes(out, &field.offset, sizeof(field.offset)); !added) {
+                return added;
+            }
+
+            if (auto written = ReloadAppendString(out, module, field.type); !written) {
+                return written;
+            }
+
+            if (auto id = ReloadAppendId(out, field.id); !id) {
+                return id;
+            }
+
+            if (auto target = ReloadAppendId(out, field.targetId); !target) {
+                return target;
+            }
+
+            if (auto target = ReloadAppendId(out, field.valueTargetId); !target) {
+                return target;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 StringView ReloadModulePath(const sparks::BytecodeModule& module) noexcept {
     return module.path != sparks::NoBytecodeIndex ? module.String(module.path) : StringView();
 }
@@ -131,26 +206,7 @@ Result<void> RegistrationSignature(const sparks::BytecodeModule& module,
         }
     }
 
-    for (const sparks::BytecodeType& type : module.types) {
-        if ((type.flags & sparks::BytecodeTypeDeclared) == 0) {
-            continue;
-        }
-
-        const uint8 kind = static_cast<uint8>(type.kind);
-        if (auto id = ReloadAppendId(out, type.id); !id) {
-            return id;
-        }
-
-        if (auto added = ReloadAppendBytes(out, &kind, sizeof(kind)); !added) {
-            return added;
-        }
-
-        if (auto body = ReloadAppendBody(out, module, type.defaultFunction); !body) {
-            return body;
-        }
-    }
-
-    return Result<void>::Success();
+    return ReloadAppendDeclaredTypes(out, module);
 }
 
 } // namespace detail
@@ -250,10 +306,17 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
     }
 
     ScriptReloadReport report;
-    // R1 판정(a-D2): 등록 서명이 같아야 한다.
+    // R1·R2 판정(a-D2·b-D2): 등록 서명이 다른 모듈은 R2다. 선언 enum·struct가 바뀌면 EI6b4다.
     Array<uint8> before(*allocator_);
     Array<uint8> after(*allocator_);
+    Array<uint8> r2(*allocator_);
+    bool anyR2 = false;
+    if (!r2.TryResize(count)) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
     for (usize at = 0; at < count; ++at) {
+        r2[at] = 0;
         if (bundle[at] == 0) {
             continue;
         }
@@ -264,13 +327,28 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
             return Out::Failure(ErrorCode::OutOfMemory);
         }
 
+        if (before.Size() == after.Size() &&
+            platform::MemoryEquals(before.Data(), after.Data(), before.Size())) {
+            continue;
+        }
+
+        before.Clear();
+        after.Clear();
+        if (!ReloadAppendDeclaredTypes(before, modules_[at]->Module()) ||
+            !ReloadAppendDeclaredTypes(after, *modules[next[at]])) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
         if (before.Size() != after.Size() ||
             !platform::MemoryEquals(before.Data(), after.Data(), before.Size())) {
-            reason.AppendFormat("'{}' changes its interface or defaults; it needs an R2 reload "
-                                "(EI6b)",
+            reason.AppendFormat("'{}' changes a Sparks enum or struct declaration; EI6b4 handles "
+                                "that",
                                 ReloadModulePath(modules_[at]->Module()));
             return refuse(ErrorCode::Unsupported);
         }
+
+        r2[at] = 1;
+        anyR2 = true;
     }
 
     if (report.modules == 0) {
@@ -281,6 +359,7 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
     const usize bindings = host_.BindingCount();
     Array<UniquePtr<sparks::VmLinkedModule>> fresh(*allocator_);
     Array<sparks::VmLinkedModule*> linking(*allocator_);
+    Array<sparks::VmLinkedModule*> linkedFor(*allocator_); // 지금 모듈 번호마다 새 revision
     Array<const sparks::VmLinkedModule*> targets(*allocator_);
     Array<sparks::VmReloadModule> pairs(*allocator_);
     const auto fail = [&](ErrorCode error) noexcept {
@@ -289,12 +368,14 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
         return refuse(error);
     };
     if (!fresh.TryReserve(report.modules) || !linking.TryReserve(report.modules) ||
-        !targets.TryReserve(count) || !pairs.TryReserve(report.modules)) {
+        !targets.TryReserve(count) || !pairs.TryReserve(report.modules) ||
+        !linkedFor.TryResize(count)) {
         fresh.Clear();
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
     for (usize at = 0; at < count; ++at) {
+        linkedFor[at] = nullptr;
         if (bundle[at] == 0) {
             static_cast<void>(targets.TryPushBack(modules_[at].Get()));
             continue;
@@ -310,6 +391,7 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
             return fail(bound.Error());
         }
 
+        linkedFor[at] = linked.Value().Get();
         static_cast<void>(linking.TryPushBack(linked.Value().Get()));
         static_cast<void>(
             pairs.TryPushBack(sparks::VmReloadModule{modules_[at].Get(), linked.Value().Get()}));
@@ -320,26 +402,36 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
         return fail(resolved.Error());
     }
 
-    // VM 계획·적용(a-D4 2).
-    sparks::VmReloadPlan plan(*allocator_);
-    if (auto planned = session_.PlanReload(pairs.View(), executions, plan, reason); !planned) {
-        return fail(planned.Error());
-    }
-
     if (!retired_.TryReserve(retired_.Size() + report.modules)) {
         return fail(ErrorCode::OutOfMemory);
     }
 
-    auto applied = session_.ApplyReload(plan);
-    if (!applied) {
-        if (reason.View().IsEmpty()) {
-            reason.Append("the VM could not apply the reload");
+    if (anyR2) {
+        // R2(32.7절 b-D4·b-D5): 클래스 준비·VM 계획·TypeRegistry·VM 적용·기록 교체.
+        if (auto classes = ReloadClasses(r2.View(), linkedFor.View(), pairs.View(), executions,
+                                         report, reason);
+            !classes) {
+            return fail(classes.Error());
+        }
+    } else {
+        // VM 계획·적용(a-D4 2).
+        sparks::VmReloadPlan plan(*allocator_);
+        if (auto planned = session_.PlanReload(pairs.View(), executions, plan, reason); !planned) {
+            return fail(planned.Error());
         }
 
-        return fail(applied.Error());
+        auto applied = session_.ApplyReload(plan);
+        if (!applied) {
+            if (reason.View().IsEmpty()) {
+                reason.Append("the VM could not apply the reload");
+            }
+
+            return fail(applied.Error());
+        }
+
+        report.vm = applied.Value();
     }
 
-    report.vm = applied.Value();
     // 확정(a-D4 3): 클래스 기록과 모듈 표를 새 revision으로 옮긴다.
     usize made = 0;
     for (usize at = 0; at < count; ++at) {
@@ -380,12 +472,22 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
     }
 
     report.released = ReleaseRetired();
+    // 옛 TypeSchema revision을 회수하고 그 기록을 놓는다(b-D6).
+    if (anyR2) {
+        static_cast<void>(types_->CollectRetired());
+        ReleaseRetiredClasses();
+    }
+
     // Tick 중지가 풀린 instance를 알린다(a-D7 — World가 외부 Tick을 되살린다).
     NotifyTickStates();
     Log::Info(LogScriptReload,
               "Sparks reload applied: {Modules} modules, {Instances} instances, {Cancelled} "
-              "cancelled executions, {Restarted} restarted starts",
-              report.modules, report.vm.instances, report.vm.cancelled, report.vm.restarted);
+              "cancelled executions, {Restarted} restarted starts, {Revisions} class revisions, "
+              "{Added} added and {Removed} removed classes, {Replaced} objects replaced, "
+              "{Pending} pending",
+              report.modules, report.vm.instances, report.vm.cancelled, report.vm.restarted,
+              report.typeRevisions, report.addedClasses, report.removedClasses,
+              report.replacedObjects, report.pendingReplacements);
     return Out::Success(report);
 }
 

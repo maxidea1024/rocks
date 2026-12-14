@@ -140,11 +140,10 @@ void GameplayTasksComponent::OnGameplayTaskActivated(GameplayTask& task) noexcep
 void GameplayTasksComponent::OnGameplayTaskDeactivated(GameplayTask& task) noexcept {
     EventLock lock(*this);
     const bool finished = task.IsFinished();
-    if (task.IsTickingTask()) {
-        const usize slot = FindGameplayTaskSlot(tickingTasks_, task);
-        if (slot < tickingTasks_.Size()) {
-            (void)tickingTasks_.TryRemoveAtSwap(slot);
-        }
+    // Tick 표지가 활성 중 바뀌었어도 목록에 남지 않게 늘 찾아 뺀다(UE는 표지를 본다).
+    const usize tickingSlot = FindGameplayTaskSlot(tickingTasks_, task);
+    if (tickingSlot < tickingTasks_.Size()) {
+        (void)tickingTasks_.TryRemoveAtSwap(tickingSlot);
     }
 
     if (finished) {

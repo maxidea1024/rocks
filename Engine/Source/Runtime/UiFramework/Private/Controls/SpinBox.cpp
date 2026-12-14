@@ -247,7 +247,7 @@ Result<void> SpinBox::SetMinDesiredWidth(float width) noexcept {
 }
 
 Result<void> SpinBox::SetUnits(const NumericUnitOptions& units) noexcept {
-    if (!IsNumericDisplayUnitCompatible(units)) {
+    if (!IsNumericUnitOptionsValid(units)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
