@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Localization/CultureTag.h>
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
 #include <Localization/TextPattern.h>
@@ -115,6 +116,8 @@ struct TextContextData {
     uint64 references = 1;
     bool immortal = false;
     uint64 revision = 0;
+    // 이 문맥이 보이는 언어다(Create가 받은 태그, 원문 문맥은 SourceTextCulture).
+    CultureTag culture;
     usize count = 0;
     CatalogSnapshot chain[MaxTextCultureChain];
     // 못 찾은 번역을 알릴 쪽이다(8.7절 — 비어 있으면 알리지 않는다).

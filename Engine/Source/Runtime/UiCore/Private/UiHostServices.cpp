@@ -2,12 +2,20 @@
 
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
+#include <Platform/Atomics.h>
 
 namespace rocks::ui {
 
 namespace {
 
 constexpr LogCategory LogUiStyleMetrics{"UiCore.StyleMetrics"};
+
+// 다음 문구 적용 표지다(프로세스 전역 — 0은 문맥을 건 적 없는 호스트라 1부터 준다).
+uint64 nextUiTextEpoch = 1;
+
+uint64 TakeUiTextEpoch() noexcept {
+    return platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&nextUiTextEpoch, 1);
+}
 
 // 표 밖 키를 알린다(계약 위반 — Metric 주석).
 void ReportUnknownMetricKey(StringView name, usize index, usize count) noexcept {
@@ -315,6 +323,15 @@ Vec4 UiHostServices::Metric(const MetricKey<Vec4>& key) const noexcept {
 
 void UiHostServices::SetTextContext(TextContextSnapshot context) noexcept {
     textContext_ = Move(context);
+    textEpoch_ = TakeUiTextEpoch();
+}
+
+void UiHostServices::InvalidateTextShaping() noexcept {
+    textEpoch_ = TakeUiTextEpoch();
+}
+
+uint64 UiHostServices::TextEpoch() const noexcept {
+    return textEpoch_;
 }
 
 const TextContextSnapshot& UiHostServices::TextContext() const noexcept {

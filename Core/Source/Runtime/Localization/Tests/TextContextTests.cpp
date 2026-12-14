@@ -4,6 +4,7 @@
 #include <Localization/CodeTextId.h>
 #include <Localization/Loc.h>
 #include <Localization/TextAllocatorOverride.h>
+#include <Localization/CultureTag.h>
 #include <Localization/TextContext.h>
 #include <Localization/TextMemory.h>
 #include <Platform/Atomics.h>
@@ -31,7 +32,9 @@ Result<CatalogSnapshot> CatalogWith(StringView culture, uint64 sourceRevision,
 
 // 사슬 순서대로 catalog를 받아 문맥을 만든다.
 Result<TextContextSnapshot> ChainOf(Span<const CatalogSnapshot> chain) noexcept {
-    return TextContextSnapshot::Create(chain);
+    // 사슬 첫 언어가 문맥 언어다(빈 사슬은 원문 언어).
+    const StringView culture = chain.IsEmpty() ? SourceTextCulture : chain[0].Culture();
+    return TextContextSnapshot::Create(CultureTag::Parse(culture).Value(), chain);
 }
 
 // 스레드마다 문맥을 복사·옮기기·해제하는 횟수와 그 사이 해석하는 간격이다.
@@ -86,6 +89,7 @@ TEST(TextContext_SourceIsAFixedProcessWideContext) {
     CHECK(first.Revision() == SourceTextContextRevision);
     CHECK(second.Revision() == SourceTextContextRevision);
     CHECK(first.Chain().IsEmpty());
+    CHECK(first.Culture() == SourceTextCulture);
 
     // 원문 언어는 번역을 찾지 않고 세지 않는다.
     auto text = Text::Localized(GreetingId, GreetingRevision, "Hello");
@@ -102,6 +106,7 @@ TEST(TextContext_DefaultIsInvalidAndRefusedByResolve) {
     CHECK(!invalid.IsValid());
     CHECK(invalid.Revision() == 0);
     CHECK(invalid.Chain().IsEmpty());
+    CHECK(invalid.Culture().IsEmpty());
 
     auto text = Text::Localized(GreetingId, GreetingRevision, "Hello");
     REQUIRE(text);
@@ -122,7 +127,8 @@ TEST(TextContext_CreateGivesEachContextANewRevisionAndKeepsTheChain) {
             auto catalog = CatalogWith("de", GreetingRevision, "Hallo");
             REQUIRE(catalog);
             auto made =
-                TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+                TextContextSnapshot::Create(CultureTag::Parse(catalog.Value().Culture()).Value(),
+                                            Span<const CatalogSnapshot>(&catalog.Value(), 1));
             REQUIRE(made);
             german = Move(made.Value());
             // 문맥이 catalog를 붙잡는다(넘긴 쪽이 먼저 놓아도 된다).
@@ -132,9 +138,10 @@ TEST(TextContext_CreateGivesEachContextANewRevisionAndKeepsTheChain) {
         CHECK(german.Revision() > SourceTextContextRevision);
         REQUIRE(german.Chain().Size() == 1);
         CHECK(german.Chain()[0].Culture() == StringView("de"));
+        CHECK(german.Culture() == StringView("de"));
 
         // 같은 입력으로 다시 만들어도 revision은 새 값이다(게시마다 새 문맥).
-        auto empty = TextContextSnapshot::Create({});
+        auto empty = TextContextSnapshot::Create(CultureTag::Parse(SourceTextCulture).Value(), {});
         REQUIRE(empty);
         CHECK(empty.Value().Revision() > german.Revision());
         CHECK(empty.Value().Chain().IsEmpty());
@@ -185,6 +192,31 @@ TEST(TextContext_CreateRejectsLongChainsAndInvalidCatalogs) {
     longChain[1].Reset();
     auto withInvalid = ChainOf(Span<const CatalogSnapshot>(longChain, 2));
     CHECK(!withInvalid && withInvalid.Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(TextContext_CreateKeepsTheRequestedCulture) {
+    // 문맥 언어는 사슬의 폴더가 아니라 요청한 태그다(Docs/Design/Localization 9.3절 LZ3f1 — ko-KR
+    // 요청에 ko 폴더만 있어도, 폴더 없는 언어여도).
+    auto catalog = CatalogWith("ko", GreetingRevision, "Annyeong");
+    REQUIRE(catalog);
+    auto korea = CultureTag::Parse("ko_kr");
+    REQUIRE(korea);
+    auto made = TextContextSnapshot::Create(korea.Value(),
+                                            Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    REQUIRE(made);
+    CHECK(made.Value().Culture() == StringView("ko-KR"));
+    CHECK(made.Value().Chain()[0].Culture() == StringView("ko"));
+
+    auto japanese = CultureTag::Parse("ja");
+    REQUIRE(japanese);
+    auto bare = TextContextSnapshot::Create(japanese.Value(), {});
+    REQUIRE(bare);
+    CHECK(bare.Value().Culture() == StringView("ja"));
+    CHECK(bare.Value().Chain().IsEmpty());
+
+    // 빈 태그는 거부한다(언어 없는 문맥은 없다).
+    auto empty = TextContextSnapshot::Create(CultureTag(), {});
+    CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
 }
 
 TEST(TextContext_ChainUsesTheFirstMatchingTranslation) {
@@ -314,7 +346,8 @@ TEST(TextContext_CreateAllocationFailuresLeaveNothing) {
         failing.DisableFailure();
         {
             auto made =
-                TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+                TextContextSnapshot::Create(CultureTag::Parse(catalog.Value().Culture()).Value(),
+                                            Span<const CatalogSnapshot>(&catalog.Value(), 1));
             REQUIRE(made);
         }
 
@@ -324,7 +357,8 @@ TEST(TextContext_CreateAllocationFailuresLeaveNothing) {
         for (uint64 nth = 1; nth <= attempts; ++nth) {
             failing.FailOnAttempt(nth);
             auto made =
-                TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+                TextContextSnapshot::Create(CultureTag::Parse(catalog.Value().Culture()).Value(),
+                                            Span<const CatalogSnapshot>(&catalog.Value(), 1));
             failing.DisableFailure();
             CHECK(!made && made.Error() == ErrorCode::OutOfMemory);
             CHECK(backing.Stats().liveAllocations == live);
@@ -344,7 +378,8 @@ TEST(TextContext_CopiesAcrossThreadsKeepOneCount) {
             auto catalog = CatalogWith("de", GreetingRevision, "Hallo");
             REQUIRE(catalog);
             auto made =
-                TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+                TextContextSnapshot::Create(CultureTag::Parse(catalog.Value().Culture()).Value(),
+                                            Span<const CatalogSnapshot>(&catalog.Value(), 1));
             REQUIRE(made);
             original = Move(made.Value());
         }
@@ -481,8 +516,9 @@ TEST(TextContext_ObserverHearsEveryMiss) {
                                         {KnownId, KnownRevision, "Tschuess"}};
         auto catalog = CatalogSnapshot::Create("de", 1, Span<const CatalogEntry>(entries));
         REQUIRE(catalog);
-        auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1),
-                                                   made.Value());
+        auto context = TextContextSnapshot::Create(
+            CultureTag::Parse(catalog.Value().Culture()).Value(),
+            Span<const CatalogSnapshot>(&catalog.Value(), 1), made.Value());
         REQUIRE(context);
         // 문맥이 공유해 쥐므로 만든 쪽이 놓아도 산다.
         made.Value() = nullptr;
@@ -498,7 +534,9 @@ TEST(TextContext_ObserverHearsEveryMiss) {
         CHECK(StringView(observer.keys[0]) == StringView("TextContext.Observed"));
 
         // 관찰자 없는 문맥도 같은 글자와 계수다(알림만 없다).
-        auto plain = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+        auto plain =
+            TextContextSnapshot::Create(CultureTag::Parse(catalog.Value().Culture()).Value(),
+                                        Span<const CatalogSnapshot>(&catalog.Value(), 1));
         REQUIRE(plain);
         auto shownPlain = ResolveText(code, plain.Value());
         REQUIRE(shownPlain);

@@ -285,8 +285,9 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
         }
     }
 
-    auto context =
-        TextContextSnapshot::Create(Span<const CatalogSnapshot>(chain, order.count), missLog);
+    // 문맥 언어는 고른 폴더가 아니라 요청한 태그다(폴더 없는 언어도 글꼴·서식은 그 언어 — 9.3절).
+    auto context = TextContextSnapshot::Create(
+        requested.Value(), Span<const CatalogSnapshot>(chain, order.count), missLog);
     if (!context) {
         return Result<void>::Failure(context.Error());
     }

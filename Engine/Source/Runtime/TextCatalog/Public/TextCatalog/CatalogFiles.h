@@ -8,6 +8,7 @@
 #include <Core/Text/StringView.h>
 #include <Localization/Catalog.h>
 #include <Localization/CultureTag.h>
+#include <Localization/TextContext.h>
 #include <Localization/TextMemory.h>
 #include <Platform/File.h>
 
@@ -16,8 +17,9 @@
 // 만든다. 출시 빌드는 이진 catalog를 읽는다(7.6절).
 namespace rocks {
 
-// 원문 언어 폴더 이름이다. 원문 언어는 catalog가 없다(문구의 원문이 곧 표시 문구다).
-inline constexpr StringView SourceCultureFolder = "en";
+// 원문 언어 폴더 이름이다(원문 언어 태그와 같다). 원문 언어는 catalog가 없다(문구의 원문이 곧
+// 표시 문구다).
+inline constexpr StringView SourceCultureFolder = SourceTextCulture;
 
 // 번역 파일 이름 끝이다(대소문자 구분).
 inline constexpr StringView TextCatalogFileExtension = ".json5";

@@ -8,6 +8,7 @@
 #include <UiFramework/Application/Application.h>
 #include <ToolElements/Menus/MenuBar.h>
 #include <UiFramework/Menus/MenuHeading.h>
+#include <Localization/CultureTag.h>
 #include <Localization/Catalog.h>
 #include <Localization/TextContext.h>
 #include <UiFramework/Menus/MenuSeparator.h>
@@ -346,7 +347,8 @@ TEST(ToolElements_MenuBarLabelsFollowTheHostLanguage) {
     const CatalogEntry entries[] = {{ToolsMenuId, ToolsMenuRevision, ToolsMenuGerman}};
     auto catalog = CatalogSnapshot::Create("de", 1, Span<const CatalogEntry>(entries));
     REQUIRE(catalog);
-    auto german = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    auto german = TextContextSnapshot::Create(CultureTag::Parse(catalog.Value().Culture()).Value(),
+                                              Span<const CatalogSnapshot>(&catalog.Value(), 1));
     REQUIRE(german);
     provider.Set(german.Value());
     REQUIRE(bench.Frame());

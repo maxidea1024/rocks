@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
 #include <TextLayout/CompositeFont.h>
 #include <TextLayout/GlyphCache.h>
 #include <TextLayout/TextShaping.h>
@@ -40,9 +41,26 @@ public:
 
     // backend(소유를 넘겨받는다)와 조합 글꼴 설정(spec — 호출 동안만 유효, face 데이터는 공유
     // 포인터로 붙잡는다)으로 조합 글꼴과 글리프 cache를 준비한다. 두 번 부르면 Busy, backend가 비면
-    // InvalidArgument, 글꼴 오류는 그 오류다.
+    // InvalidArgument, 글꼴 오류는 그 오류다. 먼저 SetCulture로 정한 글꼴 언어가 있으면 조합 글꼴에
+    // 넣는다(그 할당 실패는 OutOfMemory — 아무것도 준비하지 않은 상태로 남는다).
     Result<void> Initialize(UniquePtr<text::TextBackend> backend,
                             const text::CompositeFontSpec& spec) noexcept;
+
+    // 글꼴 언어(조합 글꼴의 culture 우선 구간 — 예: "ja"면 한자를 일본어 글꼴로)를 정한다
+    // (Docs/Design/Localization 9.3절 LZ3f1 — UiWindowSet이 공급자 문맥의 Culture()로 부른다).
+    // 바뀌면 ShapingGeneration이 오르고, 같으면 아무것도 하지 않는다. Initialize 전에도 기억했다가
+    // Initialize 때 넣는다. 오류: 할당 실패 OutOfMemory(이전 언어가 남는다).
+    Result<void> SetCulture(StringView culture) noexcept;
+
+    // 지금 글꼴 언어다(처음은 빈 문자열 — culture 우선 구간 없음).
+    StringView Culture() const noexcept {
+        return culture_.View();
+    }
+
+    // 글꼴 언어가 바뀐 횟수다(TextShaper::ShapingGeneration — 묶인 레이블이 다시 셰이핑할지 본다).
+    uint64 ShapingGeneration() const noexcept {
+        return generation_;
+    }
 
     // value를 픽셀 높이 pixelHeight(96 DPI 기준 em 크기)로 shaping해 label에 넣는다. 실패하면
     // label은 이전 텍스트를 유지한다.
@@ -97,6 +115,8 @@ private:
     UniquePtr<text::TextBackend> backend_;
     UniquePtr<text::ResolvedCompositeFont> font_;
     UniquePtr<text::GlyphCache> cache_;
+    String culture_;
+    uint64 generation_ = 0;
 };
 
 } // namespace rocks::ui

@@ -178,7 +178,17 @@ TEST(UiFramework_RichTextFollowsTheHostLanguage) {
     CHECK(bench.rich->GetPlainText() == "Hello world");
 
     // 번역이 없는 언어로 바뀌면 푼 글자가 같아 다시 셰이핑하지 않는다.
-    const uint32 shaped = bench.shaper->shapeCalls;
+    uint32 shaped = bench.shaper->shapeCalls;
+    provider.Set(MakeTestTextContext("fr", {}));
+    REQUIRE(app.PrepareLayout(viewport, 1));
+    CHECK(bench.shaper->shapeCalls == shaped);
+    // 글꼴 언어가 바뀌었으면(셰이퍼 세대) 같은 글자도 다시 만든다(Localization 9.3절 LZ3f1).
+    bench.shaper->generation = 1;
+    provider.Set(MakeTestTextContext("fr", {}));
+    REQUIRE(app.PrepareLayout(viewport, 1));
+    CHECK(bench.shaper->shapeCalls > shaped);
+    CHECK(bench.rich->GetPlainText() == "Hello world");
+    shaped = bench.shaper->shapeCalls;
     provider.Set(MakeTestTextContext("fr", {}));
     REQUIRE(app.PrepareLayout(viewport, 1));
     CHECK(bench.shaper->shapeCalls == shaped);

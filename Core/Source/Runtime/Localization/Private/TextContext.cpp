@@ -47,6 +47,12 @@ TextContextData* SourceContextData() noexcept {
         auto* created = InitializeAt<TextContextData>(storage, nullptr);
         created->immortal = true;
         created->revision = SourceTextContextRevision;
+        auto culture = CultureTag::Parse(SourceTextCulture);
+        if (!culture) {
+            platform::Fatal("The source text culture is not a valid culture tag");
+        }
+
+        created->culture = culture.Value();
         return created;
     }();
     return data;
@@ -97,9 +103,9 @@ TextContextSnapshot::~TextContextSnapshot() noexcept {
 TextTranslationObserver::~TextTranslationObserver() noexcept = default;
 
 Result<TextContextSnapshot>
-TextContextSnapshot::Create(Span<const CatalogSnapshot> chain,
+TextContextSnapshot::Create(const CultureTag& culture, Span<const CatalogSnapshot> chain,
                             SharedPtr<TextTranslationObserver> observer) noexcept {
-    if (chain.Size() > MaxTextCultureChain) {
+    if (culture.IsEmpty() || chain.Size() > MaxTextCultureChain) {
         return Result<TextContextSnapshot>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -132,6 +138,7 @@ TextContextSnapshot::Create(Span<const CatalogSnapshot> chain,
         owned.data_->count = index + 1;
     }
 
+    owned.data_->culture = culture;
     owned.data_->observer = Move(observer);
 
     // 다 만든 뒤에 받는다(실패한 Create가 번호를 쓰지 않게 — 번호가 비어도 문제는 없다).
@@ -155,6 +162,10 @@ Span<const CatalogSnapshot> TextContextSnapshot::Chain() const noexcept {
 
 uint64 TextContextSnapshot::Revision() const noexcept {
     return data_ != nullptr ? data_->revision : 0;
+}
+
+StringView TextContextSnapshot::Culture() const noexcept {
+    return data_ != nullptr ? data_->culture.View() : StringView();
 }
 
 TextContextProvider::~TextContextProvider() noexcept = default;

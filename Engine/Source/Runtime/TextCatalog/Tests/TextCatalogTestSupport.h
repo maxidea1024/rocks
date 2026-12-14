@@ -122,7 +122,8 @@ inline void AppendAcceptedEntry(StringBuilderBase& out, StringView key, StringVi
 inline ResolvedText ShowText(const CatalogSnapshot& catalog, StringView key,
                              StringView source) noexcept {
     auto text = Text::Localized(CodeKeyTextId(key), CodeTextSourceRevision(source), source);
-    auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog, 1));
+    auto context = TextContextSnapshot::Create(CultureTag::Parse(catalog.Culture()).Value(),
+                                               Span<const CatalogSnapshot>(&catalog, 1));
     if (!text || !context) {
         platform::Fatal("The test text or context could not be created");
     }

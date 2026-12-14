@@ -8,7 +8,9 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/String.h>
+#include <Localization/TextContext.h>
 #include <Platform/Clock.h>
+#include <Platform/Fatal.h>
 #include <UiCore/OsFileDragOperation.h>
 #include <UiCore/TimeUnits.h>
 #include <UiCore/UiHostServices.h>
@@ -88,10 +90,61 @@ void UiWindowSet::SetAppStyle(StringView name) noexcept {
 
 void UiWindowSet::SetTextContextProvider(TextContextProvider* provider) noexcept {
     textProvider_ = provider;
+    // 글꼴 언어를 먼저 맞춘다(아래에서 창 문맥을 바꾸며 셰이핑하는 레이블이 새 글꼴을 쓰게).
+    SyncFontCulture();
     for (usize index = 0; index < windows_.SlotCount(); ++index) {
         const SlotHandle handle = windows_.HandleAt(index);
         if (!handle.IsNull()) {
             windows_[handle]->App().SetTextContextProvider(provider);
+        }
+    }
+}
+
+void UiWindowSet::SetFontText(FontText* font) noexcept {
+    font_ = font;
+    SyncFontCulture();
+}
+
+void UiWindowSet::SyncFontCulture() noexcept {
+    if (font_ == nullptr) {
+        return;
+    }
+
+    TextContextProvider* provider =
+        textProvider_ != nullptr ? textProvider_ : DefaultTextContextProvider();
+    if (provider == nullptr) {
+        return;
+    }
+
+    const TextContextSnapshot context = provider->Acquire();
+    if (!context.IsValid()) {
+        platform::Fatal("A text context provider returned an invalid context");
+    }
+
+    // 같은 언어면 FontText가 아무것도 하지 않는다(세대도 그대로다).
+    const uint64 generation = font_->ShapingGeneration();
+    auto set = font_->SetCulture(context.Culture());
+    if (!set) {
+        if (context.Revision() != fontCultureFailedRevision_) {
+            fontCultureFailedRevision_ = context.Revision();
+            Log::Error(LogUiWindowHost,
+                       "The font culture could not be set to '{Culture}' ({Error})",
+                       context.Culture(), ErrorCodeName(set.Error()));
+        }
+
+        return;
+    }
+
+    if (font_->ShapingGeneration() == generation) {
+        return;
+    }
+
+    // 글꼴 언어가 바뀌었다: 문맥이 그대로인 창(다른 공급자를 건 창, 문맥이 먼저 바뀐 창, 실패 뒤
+    // 재시도)도 다음 측정에서 다시 적용하게 모든 창에 건다(UE InvalidateAllWidgets).
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (!handle.IsNull()) {
+            windows_[handle]->App().InvalidateTextShaping();
         }
     }
 }
@@ -657,6 +710,9 @@ Result<void> UiWindowSet::SyncTitle(UiWindow& host) noexcept {
 
 Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
                                  UiDrawBuffer& buffer) noexcept {
+    // 배치 전에 글꼴 언어를 공급자 언어로 맞춘다(입력 콜백이 언어를 바꿨어도 이 창의 배치가 새
+    // 글꼴로 다시 셰이핑한다 — Docs/Design/Localization 9.3절 LZ3f1).
+    SyncFontCulture();
     uint32 width = 0, height = 0;
     // 값만 바뀐 머티리얼 갱신도 그린다(batch가 같아도 — Docs/Design/UiToolkit 41.12절 5항). 어느
     // 창이 그 머티리얼을 쓰는지는 렌더 lane만 알아 모든 창을 다시 그린다.
