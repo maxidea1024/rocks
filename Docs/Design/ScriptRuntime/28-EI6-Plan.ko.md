@@ -670,3 +670,17 @@
 - **바뀐 이름(하위호환 없음):** `UndoReferenceValue::NullTargets` → `ReplaceTargets`, `ReferenceStageOps::nullMatching` → `replaceMatching`, Strata 끊기(`TransactionHistory`)의 match는 null을 돌려주는 replace(`CutInTargets`)다. RocksStrata 15·17장 표기를 맞췄다.
 - **시험(`StrongReferrerTests.cpp`):** `ReplaceReferences_ReplacesTopLevelFields`(Single·ReadOnly·Array·Map 값, 통지 한 묶음, 남은 참조 없음, 다시 부르면 무동작), `SkipsReplacedOwnersAndFiltered`(from 집합 owner·filter), `RefusesUnsupportedAndInvalid`(정적 배열 간선 Unsupported·불변, 검사 오류 다섯), `FailedOwnerRevertsWritten`(모든 owner TypeMismatch면 되돌리기 없음, encode 고정 owner만 실패하면 다른 owner를 되돌림 — 통지 둘, `ApplyUndo` 대상별 결과 길이 검사). 끊기 시험은 `UndoReferences_ReplaceTargetsCutsAndRestores`다.
 - **결과:** EngineTests `ReplaceReferences` 4·`StrongReferrers` 3·`UndoReferences` 6·`Undo` 26·`Edit` 370, EditorTests `TransactionStep` 19·`StructuralEdit` 36·`Transaction_` 16 통과. 다음: EI6c2b(VM `RemapObjects`).
+
+### 32.34 EI6c2b 상세 — VM `RemapObjects`(개정 268)
+
+2026-12-15 코드 확인: `VmSession::VisitRefValues`(29.5절 a1-D5)가 session이 쥔 Ref 값을 모두 방문한다 — instance 필드, 정지 실행의 레지스터, 로드 대기 결과, 발행 큐·native 수신함 인자, 보관한 반환 값(bank를 몰라 보수적으로 Ref로 본다), 그 버퍼 안의 Ref. 발행자 handle을 key로 쓰는 자리는 따로다: 연결 표(`Connection::publisher` — instance 필드 경로를 `Connect`가 풀어 만든다, 엔진 Event면 host 연결 통지), 청취 수(`listeners_`), 이벤트 대기(`Wait::publisher` — host 통지·청취 수), 큐·수신함 항목의 발행자, 정지 실행의 재진입 key(`Suspended::publisher`).
+
+결정:
+
+- **c2b-D1 API:** `VmSession::RemapObjects(Span<const VmObjectRemap> remaps, VmRemapReport& report)` — `VmObjectRemap{from, to}`는 host의 VM 객체 값이다. 검사: 실행 중 WrongContext, 닫힌 session ShuttingDown, 빈 목록·0·대기 handle(`IsVmWaitHandle`)·from = to·from 중복·to가 from 집합이면 InvalidArgument(아무것도 바꾸지 않는다). 정렬 사본 할당 실패는 OutOfMemory(불변).
+- **c2b-D2 값:** `VisitRefValues`가 방문하는 자리의 Ref 값을 제자리에서 바꾼다(버퍼 안 포함 — 같은 버퍼를 여러 곳이 공유해도 표가 to ∉ from이라 두 번 바꿔도 같다). 보관한 반환 값의 scalar slot은 bank를 몰라 바꾸지 않는다(직전 호출의 결과 — host가 호출 직후 읽는다, 버퍼는 자기 형식을 알아 바꾼다). 캡처한 초기값(host가 쥔다)은 정적 `RemapInitialRefValues(values, remaps)`로 바꾼다.
+- **c2b-D3 발행자 key:** 연결·이벤트 대기의 발행자를 바꾼다(전달 순번 유지). host가 묶은 엔진 Event(binding ≠ 0, 대기는 `noticed`)면 새 발행자 연결 통지(`OnEventConnected`)를 먼저 내고 성공하면 옛 발행자 해제 통지를 낸다(연결 통지 실패는 그 오류로 멈춘다 — 아래 c2b-D5). 청취 수는 옛 발행자에서 빼고 새 발행자에 더한다. 큐·수신함 항목의 발행자(이미 발행된 이벤트 — 같은 논리 객체가 냈다)와 정지 실행의 재진입 key도 바꾼다.
+- **c2b-D4 경로 다시 풀기·Changed 없음:** 값과 발행자를 바꾼 뒤 붙어 있고 켜진 instance마다 `Connect`로 handler 경로를 다시 푼다(지우기를 모두 한 뒤 더하기 — `EndFragment`와 같은 두 단계). 남은 발행자의 연결은 순번을 지킨다. 값 교체는 쓰기가 아니므로 `Changed`를 발행하지 않고 `on A.B.Changed`의 다시 연결 뒤 한 번 전달(SL 5.3절)도 없다(reload 보존 규칙 — 같은 논리 객체다).
+- **c2b-D5 실패:** 검사·정렬 뒤의 값 교체는 실패하지 않는다. host 연결 통지·경로 다시 풀기의 실패(할당)는 그 오류이고 그때까지 바꾼 것은 남는다 — 호출자(c4)가 뒤집은 표로 다시 불러 되돌린다(c-D3).
+- **c2b-D6 보고:** `VmRemapReport{values, connections, waits, items}`(바꾼 Ref 값 수, 발행자를 바꾼 연결·대기·큐 항목 수).
+- **시험:** golden `Run/Remap.run`(새 지시 `remap #a -> #b, ...` — 보고를 적는다): instance 필드·배열·Map·struct 안 값, 정지 실행 레지스터(재개 뒤 새 값), 필드 경로 연결이 새 발행자에서 전달(옛 발행자는 전달 없음)·순번, `Changed` 없음, 이벤트 대기가 새 발행자의 발행으로 끝남, 큐에 남은 옛 발행자 항목 전달, 검사 오류. 단위 시험: 엔진 Event 연결·대기의 host 통지 순서와 통지 실패, 초기값 교체, 실행 중 WrongContext.
