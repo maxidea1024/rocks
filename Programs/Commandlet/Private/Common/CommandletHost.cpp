@@ -13,6 +13,7 @@
 #include <Config/ConfigDump.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <HostConfig/HostSettings.h>
+#include <LocalizationTools/TextCheckCommandlet.h>
 #include <LocalizationTools/TextSyncCommandlet.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <NodeGraphTools/GraphCommandlets.h>
@@ -502,6 +503,13 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered = registry.Register({"text-sync",
                                     "Synchronize the translation files with the Loc calls in code.",
                                     &RunTextSyncCommand, nullptr});
+    if (!registered) {
+        return 1;
+    }
+
+    registered =
+        registry.Register({"text-check", "Check the translation files and the code texts (for CI).",
+                           &RunTextCheckCommand, nullptr});
     if (!registered) {
         return 1;
     }

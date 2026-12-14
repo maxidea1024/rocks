@@ -1,0 +1,29 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <Localization/RichTextMarkup.h>
+
+// 원문(서식 문구)의 서식 밖 글자다(Docs/Design/Localization 7.7절 "LZ3i 구현 규칙" — text-check
+// 문장 조각, text-status 단어 수). 리치 텍스트 태그를 벗기고(RichTextMarkup) 서식 파서(5.2절 —
+// 검사 모드의 글자 hook)가 내는 글자 구간만 남긴다: 문구와 모든 선택 인자 case 본문의 글자이고,
+// 따옴표 인용(`'{'`·`''`)은 푼 글자다. 서식 자리(인자·키워드·selector·`#`)는 공백 하나로 바꿔 앞뒤
+// 글자가 한 단어로 붙지 않게 한다(인용 따옴표만 사이에 있으면 붙인다). 모듈 안에서만 쓴다.
+namespace rocks {
+
+// source의 서식 밖 글자를 out에 담는다(out을 먼저 비운다). markup은 재사용할 분석기다. 오류:
+// source가 잘못된 UTF-8이거나 서식 문법 오류면 InvalidArgument(그 원문은 lexer·동기화 진단이
+// 알린다), 할당 실패.
+Result<void> CollectSourceLiterals(StringView source, RichTextMarkup& markup,
+                                   Array<char32_t>& out) noexcept;
+
+// 문자·숫자(L*·N*)가 하나라도 있는지다.
+bool HasLetterOrDigit(Span<const char32_t> literals) noexcept;
+
+// 단어 수다: 문자·숫자·결합 표지(L*·N*·M*)가 이어진 덩어리 수(`'`·`’`가 그런 글자 사이에 있으면
+// 이어 붙인다).
+usize CountSourceWords(Span<const char32_t> literals) noexcept;
+
+} // namespace rocks
