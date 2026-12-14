@@ -124,3 +124,45 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
   - **장면 VO(정정).** 엔진 기본 머티리얼은 보기 모드와 무관한 발광 격자라 상자 1은 M_LitOccluded(발광 0.01 — M_LitConstant와 같은 발광)다. view 사이 대조라 수동 노출이다. Detail Lighting은 거칠기를 재정의하지 않아 두 상자 반사가 다르므로, 머티리얼 무관 대조는 반사가 없는 Lighting Only가 맡고 Detail Lighting은 두 경로 같음·Lighting Only 이상을 본다. Reflections는 두 상자의 같은 발광만 남는다(UE도 발광은 그대로).
   - D3D12: Lighting Only 두 상자 169.3·169.4, Detail Lighting Forward+·Deferred 차 0.1, Reflections 17.3·17.4(두 경로 같음 — Lighting Only의 1/10), Lit은 두 상자가 다르다.
   - 쿠킹 주의: 엔진 셰이더 include(`ViewMode.rsh`·정점 입력)를 바꾸면 엔진 nugget(`Engine/Intermediate/AssetNuggets`)을 지우고 다시 쿠킹해야 엔진 기본 머티리얼이 새 셰이더를 쓴다.
+
+#### 42.5c RN6c 세부(개정 398)
+
+- **근거 보충(UE 5.8).**
+  - 색: 프록시 wireframe 색은 컴포넌트가 정한다. `UStaticMeshComponent::GetWireframeColor`(StaticMeshComponent.cpp:1345–1352)는 `bOverrideWireframeColor`면 재정의 색이다. 아니면 `UMeshComponent::GetWireframeColorForSceneProxy`(MeshComponent.cpp:746–767)가 Static (0, 255, 255), Stationary (128, 128, 255), Movable이고 물리 시뮬레이션이면 (0, 255, 128), Movable이면 (255, 0, 255)다. 프록시 기본은 흰색이다(PrimitiveSceneProxy.cpp:309). FColor → FLinearColor라 sRGB 해독 뒤 선형 값이다.
+  - 세기: `ApplySelectionIntensity`(PrimitiveDrawingUtils.cpp:1531–1546)가 선택·hover가 아니면 0.5^2.2를 곱한다.
+  - 머티리얼: 위치를 바꾸는 머티리얼(WPO)은 원래 머티리얼에 색만 바꾼다(:1640–1650 — 정점 변형·마스크가 남는다). 나머지는 `WireframeMaterial`로 바꾼다(:1652–1658). fill mode는 `Mesh.bWireframe`가 정하고(MeshPassProcessor.cpp:1848·1853–1858), cull은 그리는 머티리얼의 양면 여부다(:1860–1868).
+  - pass: base pass가 따로 지운 editor primitive 색·깊이에 깊이 쓰기로 그린다(BasePassRendering.cpp:1119–1134). 그 뒤 editor 합성이 가림 dither 없이 합친다. Wireframe이면 occlusion query를 하지 않는다(DeferredShadingRenderer.cpp:2356–2357).
+- **Graphics fill mode.**
+  - `RasterState::fillMode`(`FillMode::Solid` 기본, `Wireframe`)를 둔다. 장치 능력은 `DeviceFeatures::wireframeFill`이다.
+    - D3D12·D3D11은 늘 참이다(`D3D12_FILL_MODE_WIREFRAME`·`D3D11_FILL_WIREFRAME`).
+    - Vulkan은 `fillModeNonSolid`를 지원하면 켜고 참이다(`VK_POLYGON_MODE_LINE`).
+    - OpenGL은 데스크톱 core context면 참이다(`glPolygonMode(GL_FRONT_AND_BACK, GL_LINE)`). ES context는 `GL_NV_polygon_mode`가 있을 때만 참이다(`glPolygonModeNV`).
+  - 42.2절 VM5의 "GLES에는 polygon mode가 없다"를 정정한다. 없는 것은 확장 없는 ES context다.
+  - `CheckPipelineFeatures`는 능력이 없는데 Wireframe이면 `Unsupported`로 거부한다(depth clamp와 같다). pipeline cache 키에 fill mode를 넣는다. OpenGL은 pipeline을 묶을 때 polygon mode를 세우고, Solid pipeline에서 되돌린다(depth clamp 상태와 같은 방식).
+- **인스턴스 색.**
+  - `RenderInstanceDesc::wireframeColor`(`Color` — sRGB 8bit, 기본 흰색 = UE 프록시 기본)를 둔다. 바꾸려면 인스턴스를 다시 추가한다(UE 프록시 재생성과 같다).
+  - WorldIntegration이 UE 규칙대로 채운다: StaticMesh 재정의 색, 그다음 mobility 색(물리 시뮬레이션 Movable은 (0, 255, 128)). 둘 다 바뀌면 render state를 다시 만든다(재정의 setter·mobility setter가 이미 그렇게 하는지 구현 때 확인한다).
+  - GPU Scene 항목 크기는 그대로다. `GpuSceneActorFloat4`의 w(빈 칸)에 r + g·256 + b·65536을 정수값 float로 담는다(2^24 미만이라 정확하다 — 21.7절 정수값 float 규칙). `GpuSceneInstance::wireframeColor`가 풀고 sRGB → 선형으로 바꾼다.
+- **그리기 항목.**
+  - `MeshPass::Wireframe`(10, `MeshPassCount` 11)를 둔다. 모든 Draw section(불투명·투명·물)이 항목 하나를 갖는다.
+  - WPO section은 section 머티리얼과 그 cull을 쓴다(UE 원래 머티리얼 경로). 나머지는 머티리얼 null·cull None이다.
+  - 주의: UE `WireframeMaterial`(EngineDebugMaterials)은 로컬 클론에 에셋이 없어 양면 여부를 확인할 수 없다. UE 편집기 Wireframe 화면이 뒷면 모서리를 보이는 것에 맞춰 None으로 둔다.
+- **셰이더.**
+  - 엔진 셰이더 `BasePass/WireframePass.rsf`: `WireframeVertex`는 위치 전용 depth와 같은 위치 식에 인스턴스 색을 nointerpolation으로 낸다. `WireframePixel`은 그 색을 쓴다. 정점 입력 종류는 `DepthPositionOnlyVertex`와 같다.
+  - 머티리얼 셰이더 `BasePass/WireframeMaterialPass.rsf`: `WireframeMaterialVertex`·`WireframeMaterialPixel`은 WPO 머티리얼만 컴파일한다. VS는 머티리얼 정점(WPO)이고, PS는 마스크를 버린 뒤 인스턴스 색을 쓴다.
+  - 색 = 선형(wireframeColor) × 0.5^2.2이다. 선택·hover 세기(1.0·0.65^2.2)는 렌더러에 선택 상태가 생기는 단계로 미룬다(주의).
+- **pass(Wireframe view).** 장치에 `wireframeFill`이 있으면 `RenderView::wireframe`이 참이다.
+  - 이 view는 depth prepass·velocity·base pass·decal·투명·굴절·물·하늘 pass와 occlusion cull을 하지 않는다. 조명·후처리는 RN6a대로 꺼져 있다.
+  - Wireframe pass가 장면 색을 `ViewDesc::wireframeBackground`(선형 `LinearColor`, 기본 검정 — UE `C_WireBackground`)로, 장면 깊이를 먼 값으로 지운다. 그다음 보이는 행의 Wireframe 항목을 Wireframe pipeline·깊이 시험·깊이 쓰기·블렌드 없음으로 그린다.
+  - 결과는 gamma만 후처리로 간다. 배경 값은 유한하고 음수가 아니어야 하며, 아니면 `ValidateViewDesc`가 거부한다.
+  - 능력이 없는 장치: 렌더러가 처음 한 번 Error를 낸다(`Wireframe view mode needs DeviceFeatures::wireframeFill; the view is drawn as Lit`). 그 view는 Lit 파생값으로 그린다(조용한 대체가 아니다 — Strata 메뉴는 능력으로 항목을 끈다).
+- **나눔.**
+  - RN6c1: Graphics fill mode(네 backend·검사·cache 키)다. 시험은 단위 시험이다: 능력 거짓이면 거부, 키가 fill mode로 갈린다.
+  - RN6c2: 인스턴스 색·항목·셰이더·pass·WorldIntegration 색이다. 시험은 다음과 같다.
+    - 단위: 색 묶음(GPU Scene w)과 sRGB 해독 참조, Wireframe 항목(WPO section은 머티리얼·cull 유지, 나머지는 null·None), `RenderView::wireframe`(능력 거짓이면 Lit 파생과 Error 한 번), 배경 검증, mobility·재정의 색 규칙.
+    - Sandbox 장면 VW(장면 id 21, 형식 넷). 같은 방향을 보는 상자 둘을 둔다: 왼쪽 M_LitConstant 색 (0, 255, 255), 오른쪽 M_Wpo 색 (255, 0, 255). view는 Lit(Forward+), Wireframe(Forward+·Deferred), 수동 노출이다.
+      - Wireframe view의 모든 픽셀이 배경(0)이거나 두 색 중 하나다(±1). 255 성분은 round(255 × 0.5) = 128이다(±1).
+      - 각 색 픽셀이 문턱보다 많고, 두 상자 앞면 가운데 32×32는 배경이다(면을 채우지 않는다).
+      - 각 상자 wireframe 픽셀의 화면 경계가 Lit view 그 상자의 경계와 같다(±1 픽셀). 오른쪽 상자는 WPO 20cm만큼 올라간 경계라 머티리얼 경로를 확인한다.
+      - Forward+와 Deferred가 같다(byte).
+      - 능력이 없는 장치면 Error 한 번과 Lit과 같은 결과를 본다.
