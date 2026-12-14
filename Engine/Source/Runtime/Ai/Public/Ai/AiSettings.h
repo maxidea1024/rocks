@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Ai/AiEqsDefaults.h>
 #include <Ai/AiMoveDefaults.h>
 #include <Ai/AiPerceptionDefaults.h>
 #include <Collision/CollisionTypes.h>
@@ -88,6 +89,45 @@ struct AiSettings {
     ROCKS_PROPERTY(Edit, Category = "Perception",
                    Help = "Sight query importance at the edge of the sight radius.")
     float sightLimitQueryImportance = AiPerceptionDefaults::SightLimitQueryImportance;
+
+    // --- EQS(Docs/Design/AiRuntime 11.9절 — AiEqsDefaults) ---
+
+    // Tick 한 번의 시험 시간(초)이다(UE MaxAllowedTestingTime).
+    ROCKS_PROPERTY(Edit, Category = "EQS", Units = "Seconds",
+                   Help = "Time budget in seconds of one EQS manager update.")
+    double eqsMaxAllowedTestingTime = AiEqsDefaults::MaxAllowedTestingTime;
+    // 질의를 번갈아 한 단계씩 돌린다(UE bTestQueriesUsingBreadth).
+    ROCKS_PROPERTY(Edit, Category = "EQS",
+                   Help = "Run one step of each query in turn instead of one query to the end.")
+    bool eqsTestQueriesUsingBreadth = AiEqsDefaults::TestQueriesUsingBreadth;
+    // 질의 수가 이 이상이면 경고한다(0이면 끔 — UE QueryCountWarningThreshold).
+    ROCKS_PROPERTY(Edit, Category = "EQS",
+                   Help = "Warn when this many queries run at once. Zero turns it off.")
+    int32 eqsQueryCountWarningThreshold = AiEqsDefaults::QueryCountWarningThreshold;
+    // 질의 수 경고 간격(초)이다(UE QueryCountWarningInterval).
+    ROCKS_PROPERTY(Edit, Category = "EQS", Units = "Seconds",
+                   Help = "Seconds between query count warnings.")
+    double eqsQueryCountWarningInterval = AiEqsDefaults::QueryCountWarningInterval;
+    // 질의 실행 시간 경고 한도(초)다(UE ExecutionTimeWarningSeconds).
+    ROCKS_PROPERTY(Edit, Category = "EQS", Units = "Seconds",
+                   Help = "Warn when a query runs longer than this many seconds.")
+    double eqsExecutionTimeWarningSeconds = AiEqsDefaults::ExecutionTimeWarningSeconds;
+    // 완료 delegate 처리 시간 경고 한도(초)다(UE HandlingResultTimeWarningSeconds).
+    ROCKS_PROPERTY(Edit, Category = "EQS", Units = "Seconds",
+                   Help = "Warn when a query result handler runs longer than this many seconds.")
+    double eqsHandlingResultTimeWarningSeconds = AiEqsDefaults::HandlingResultTimeWarningSeconds;
+    // 생성기 시간 경고 한도(초)다(UE GenerationTimeWarningSeconds).
+    ROCKS_PROPERTY(Edit, Category = "EQS", Units = "Seconds",
+                   Help = "Warn when a generator runs longer than this many seconds.")
+    double eqsGenerationTimeWarningSeconds = AiEqsDefaults::GenerationTimeWarningSeconds;
+    // Controller를 질의 주인으로 써도 경고하지 않는다(UE bAllowControllersAsEQSQuerier).
+    ROCKS_PROPERTY(Edit, Category = "EQS",
+                   Help = "Do not warn when a controller is used as the query owner.")
+    bool allowControllersAsEqsQuerier = AiEqsDefaults::AllowControllersAsEqsQuerier;
+    // behavior tree EQS 노드가 실패하면 key를 지운다(UE bClearBBEntryOnBTEQSFail — AI8c).
+    ROCKS_PROPERTY(Edit, Category = "EQS",
+                   Help = "Behavior tree EQS nodes clear their key when the query fails.")
+    bool clearBlackboardEntryOnBtEqsFail = AiEqsDefaults::ClearBlackboardEntryOnBtEqsFail;
 };
 
 } // namespace rocks

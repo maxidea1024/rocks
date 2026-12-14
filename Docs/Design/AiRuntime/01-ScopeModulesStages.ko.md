@@ -93,7 +93,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AI4 | 표준 노드(1.1절 목록)와 값 또는 key. AI4a(값 또는 key·blackboard·흐름 노드), AI4b(이동·공간 노드·task owner·AI 설정), AI4c(태그·매체 노드)로 나눈다(8장, AID36) | AI2, AI3 |
 | AI5 | perception: 시스템, 감각 6종, 컴포넌트 둘, team, `LineOfSightTo`, AiController 연결. hearing이 World 소음 처리기를 건다(8.20절). AI5a(team·시야 검사·World 관찰자·AiController 연결·설정), AI5b(시스템·컴포넌트 둘·사건 감각 5종), AI5c(sight)로 나눈다(9장, AID49) | AI1, AI4c1(소음 보고), 물리 trace(CR16) |
 | AI6 | smart link(`NavLinkCustomComponent`), RVO 회피(`AvoidanceManager`) | NV6, CM13 |
-| AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`). **함수 리플렉션 FR3을 기다린다**(AID63 — FR3 단계 미정, 2026-12-15 Sparks 세션에 배정 요청함). 착수 전 결정: decorator 조건 재정의는 `Result<bool>`(FD13 반환 제약), 노드 instance(에셋 범위 노드와 World 범위 Sparks instance의 경계) | AI4, Sparks 엔진 연동(EI), 함수 리플렉션 FR3(스크립트 재정의) |
+| AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`). **함수 리플렉션 FR3을 기다린다**(AID63 — FR3·IF3은 Sparks 연동 EI10으로 배정됨: EI6 다음, EI7 앞 — SparksEngineIntegration 개정 15). 착수 전 결정: decorator 조건 재정의는 `Result<bool>`(FD13 반환 제약), 노드 instance(에셋 범위 노드와 World 범위 Sparks instance의 경계) | AI4, Sparks 엔진 연동(EI), 함수 리플렉션 FR3(스크립트 재정의) |
 | AI8 | EQS(질의 에셋·관리자·생성기·시험·문맥, `BtServiceRunEqs`·`BtTaskRunEqsQuery`). AI8a(핵심·내비 없는 노드), AI8b(내비·물리), AI8c(behavior tree·AI task 연결)로 나눈다(11장, AID72) | AI4 |
 | AI9 | gameplay debugger·디버그 표시(`GameplayDebugDrawComponent`·`EqsDrawComponent`), behavior tree 실행 기록 | CR23(렌더 RS13) |
 
@@ -201,6 +201,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 39(2026-12-15): AI6a 리뷰 반영 — 저장 id 결정적(객체 이름 hash), 알림 대상 차이 7, crowd hook bool·레벨 인스턴스 한계 차이 8, RequestMove 재진입 확인.
 - 개정 40(2026-12-15): AI6b 구현 반영(10.13절) — 관리자는 World 모듈 catalog Subsystem, CVar 영역 `ai`·World 범위, 넣은 차례 배열, 정리는 Subsystem Tick, `NavAvoidanceMask` Flags enum, 회피 속성은 CharacterMovementSettings.
 - 개정 41(2026-12-15): AI6b 리뷰 반영(10.14절) — 등록 표지·관리자 없음 Warning, 다시 등록 때 옛 자료 지움, Tick 꺼진 캐릭터 id 주의, 잘린 속도 golden.
+- 개정 44(2026-12-15): AI8a1 구현 반영(11.18절) — AI8a를 AI8a1·AI8a2로 커밋, 내장 provider·context는 표 밖, template 이름 pool, AiSystem 난수, manager Tick 공개·delegate 꺼내 부르기, 시험 값 표, 저장 실패, CollectEnvQueryParams·StoreInBlackboard 시험은 AI8c, AI7 FR3 = EI10.
 - 개정 43(2026-12-15): AI8 설계 리뷰 반영 — context는 형식 id·provider는 InstancedStruct 그대로 두고 실행 표를 프로세스 전역으로(AID66·AID67), template 만들기 형식 검사, manager template 캐시, 난수 AiSystem stream 하나(AID69), Average 강제 조건, 매개변수 읽기 변환·없는 이름 Warning, Cone clamp·0 거리 Error, ActorsOfClass 파괴 대기 제외, delegate 재진입 규칙, 시간 부족 처리 0개 주의, AI7 FR3 배정 요청·착수 전 결정(11장).
 - 개정 42(2026-12-15): AI7은 함수 리플렉션 FR3을 기다림(AID63 — FR3·IF3 없음 확인), AI8 설계 — AI8a·AI8b·AI8c 나눔, 형식·data provider·item 형식·context·에셋·template·질의 실행·`EnvQueryManager`·내비 없는 생성기 7·시험 2·IsAtLocation 매개변수 반경(11장), 결정 AID63–AID72.
 - 개정 29(2026-12-14): AI5c 구현 — 구현에서 정한 세부를 9.19절에 반영(파일, Sight 0 등록, `IAiSightTarget` World 인자, 보임 판정 Owner 사슬, 파괴 요청 대상, 점수 나이, 시험), UE와 다른 점 14. AI5 끝.

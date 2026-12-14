@@ -413,6 +413,8 @@
     {symbol: "CustomHlslProperties", name: "code", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "CustomHlslProperties", name: "description", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "EditableTextWidget", name: "text_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "EnvQueryGenerator", name: "optionName", reason: "designer label of an EQS query option used in logs (UE FString OptionName), not translated"},
+    {symbol: "EnvQueryTest", name: "testComment", reason: "designer note on an EQS test (UE FString TestComment), not translated"},
     {symbol: "FunctionInputProperties", name: "description", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "FunctionOutputProperties", name: "description", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "GlassSurfaceWidget", name: "shapeImage_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
