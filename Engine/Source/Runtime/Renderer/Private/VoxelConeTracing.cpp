@@ -9,7 +9,6 @@ namespace rocks::render {
 
 namespace {
 
-constexpr uint32 VoxelMaxLevels = 8;
 constexpr uint32 VoxelMinPagesPerAxis = 2;
 constexpr uint32 VoxelMaxPagesPerAxis = 32;
 constexpr uint32 VoxelMaxIntegrationMode = 2;

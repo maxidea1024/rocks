@@ -1406,7 +1406,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         passed = CheckNewAsset() && passed;
         passed = CheckNewFolder(context) && passed;
         passed = CheckFolderTree(context) && passed;
-        passed = CheckBasicOperations() && passed;
+        passed = CheckBasicOperations(context) && passed;
         passed = CleanUpSelfTestContent() && passed;
     } else {
         Log::Info(LogAssetBrowser, "The Asset Browser import checks are skipped on a user project");

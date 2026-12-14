@@ -1,8 +1,10 @@
 #include "AssetBrowserView.h"
 
+#include "../Actions/AssetAdvancedCopyPlan.h"
 #include "../Actions/AssetBrowserActions.h"
 #include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
+#include "AssetAdvancedCopyReport.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserDialogPrompter.h"
 #include "AssetBrowserMenuProbe.h"
@@ -25,9 +27,9 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 
 // Asset Browser 에셋 기본 조작 self-check다(Docs/Design/RocksStrata 36장 36.3절 22 PA1e): 끌어
-// 놓기(Move Here·Copy Here)·이름 바꾸기·복제·삭제·되돌리기·다시 하기를 사람이 쓰는 길(끌기 →
-// 놓을 곳 → 메뉴 행, chord, 이름 편집기 키, 대화상자 단추)로 부르고 디스크·색인·화면을 함께
-// 본다. 끝에 검사가 만든 폴더를 폴더 Delete 흐름으로 지운다.
+// 놓기(Move Here·Copy Here·Advanced Copy Here — 36.3절 23)·이름 바꾸기·복제·삭제·되돌리기·다시
+// 하기를 사람이 쓰는 길(끌기 → 놓을 곳 → 메뉴 행, chord, 이름 편집기 키, 대화상자 단추)로 부르고
+// 디스크·색인·화면을 함께 본다. 끝에 검사가 만든 폴더를 폴더 Delete 흐름으로 지운다.
 namespace rocks::editor {
 
 namespace {
@@ -44,6 +46,14 @@ constexpr StringView BasicCheckDuplicateSuffix = "1";
 constexpr StringView BasicCheckHeadingPrefix = "Move/Copy to ";
 constexpr StringView BasicCheckMoveRow = "Move Here";
 constexpr StringView BasicCheckCopyRow = "Copy Here";
+constexpr StringView BasicCheckAdvancedCopyRow = "Advanced Copy Here";
+// Advanced Copy 보고의 OK 단추 번호와 캡처 파일 이름이다.
+constexpr usize BasicCheckAdvancedCopyOkButton = 0;
+constexpr usize BasicCheckAdvancedCopyCancelButton = 1;
+constexpr StringView BasicCheckAdvancedCopyCapture = "AssetAdvancedCopyDialog.ppm";
+// Advanced Copy 보고의 Find·Replace 글이다(사본 이름을 바꾼다).
+constexpr StringView BasicCheckAdvancedFind = "selftestrock";
+constexpr StringView BasicCheckAdvancedReplace = "SelfTestRockAdv";
 // 놓는 자리(본체 좌표)다.
 constexpr Vec2 BasicCheckDropOffset{80.0f, 120.0f};
 // 삭제 확인의 Delete 단추·폴더 삭제 물음의 Yes 단추 번호다(첫 단추).
@@ -62,7 +72,7 @@ bool BasicCheckJoin(String& out, StringView parent, StringView name) noexcept {
 
 } // namespace
 
-bool AssetBrowserView::CheckBasicOperations() noexcept {
+bool AssetBrowserView::CheckBasicOperations(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView check) noexcept {
         if (!condition) {
@@ -86,6 +96,7 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
     String folderB(allocator_);
     String rockInA(allocator_);
     String rockInB(allocator_);
+    String advancedInB(allocator_);
     String folderAInB(allocator_);
     String rockInAInB(allocator_);
     String renamed(allocator_);
@@ -95,6 +106,7 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
                        BasicCheckJoin(folderB, GameMount, BasicCheckFolderB) &&
                        BasicCheckJoin(rockInA, folderA.View(), BasicCheckAssetName) &&
                        BasicCheckJoin(rockInB, folderB.View(), BasicCheckAssetName) &&
+                       BasicCheckJoin(advancedInB, folderB.View(), BasicCheckAdvancedReplace) &&
                        BasicCheckJoin(folderAInB, folderB.View(), BasicCheckFolderA) &&
                        BasicCheckJoin(rockInAInB, folderAInB.View(), BasicCheckAssetName) &&
                        BasicCheckJoin(renamed, folderA.View(), BasicCheckRenamedName) &&
@@ -232,9 +244,10 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
                DropOnFolder(targetKey, event) && dropMenu_ && contextMenu_->IsOpen();
     };
     // 열린 끌어 놓기 메뉴의 머리·행을 보고 press 행을 누른다(메뉴가 닫히고 동작이 돈다 — 동작의
-    // 결과는 부르는 쪽이 디스크·색인·화면으로 본다).
+    // 결과는 부르는 쪽이 디스크·색인·화면으로 본다). idle이면 누른 뒤 동작이 끝났어야 하고, 아니면
+    // 대화상자를 연 채 진행 중이어야 한다(Advanced Copy 보고).
     const auto pressDropRow = [this](StringView folderName, bool moveRow, bool copyRow,
-                                     StringView press) noexcept {
+                                     StringView press, bool idle = true) noexcept {
         Array<AssetBrowserMenuProbeItem> items(allocator_);
         String heading(allocator_);
         if (!CollectAssetBrowserMenuProbe(contextMenu_->MenuContent(), items) ||
@@ -247,18 +260,23 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
         bool headingSeen = false;
         bool moveSeen = false;
         bool copySeen = false;
+        bool advancedSeen = false;
         ui::MenuRow* chosen = nullptr;
         for (const AssetBrowserMenuProbeItem& item : items) {
             headingSeen =
                 headingSeen || (item.heading && EqualsIgnoringAsciiCase(item.text, heading.View()));
             moveSeen = moveSeen || (!item.heading && item.text == BasicCheckMoveRow);
             copySeen = copySeen || (!item.heading && item.text == BasicCheckCopyRow);
+            advancedSeen =
+                advancedSeen || (!item.heading && item.text == BasicCheckAdvancedCopyRow);
             if (!item.heading && item.text == press) {
                 chosen = item.row;
             }
         }
 
-        if (!headingSeen || moveSeen != moveRow || copySeen != copyRow || chosen == nullptr) {
+        // Advanced Copy Here는 Copy Here와 같은 때 보인다(36.3절 23).
+        if (!headingSeen || moveSeen != moveRow || copySeen != copyRow || advancedSeen != copyRow ||
+            chosen == nullptr) {
             for (const AssetBrowserMenuProbeItem& item : items) {
                 Log::Info(LogAssetBrowser, "Drop menu item: '{Text}' (heading {Heading})",
                           item.text, item.heading);
@@ -270,7 +288,7 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
 
         chosen->Invoke();
         RebuildIfStale();
-        return !actions_->IsBusy();
+        return idle == !actions_->IsBusy();
     };
 
     // 차례 시작: `SelfTestRock`과 폴더 `A`·`B`다(폴더 만들기는 33.12절 검사가 본다 — 여기는 준비).
@@ -317,6 +335,102 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
     expect(chord(GenericUndoCommand) && !onDisk(rockInB.View()) &&
                indexed(rockInB.View()).IsNull() && onDisk(rockInA.View()),
            "Undo removes only the copy");
+
+    // 2b. A의 에셋을 B에 끌어 Advanced Copy Here(36.3절 23·36.4절): 저장 물음(바뀐 것 없음) 뒤
+    // 보고 대화상자가 열리고 바쁘다. 맨 위 행은 끈 에셋 하나(켜짐, Relative Destination "."), 의존
+    // 행은 꺼짐. 행을 끄면 OK가 꺼지고, Cancel이면 아무것도 쓰지 않는다. 다시 열어 Generate
+    // Dependencies를 껐다 켜도 맨 위 행은 켜진 채다. Find/Replace로 이름을 바꾸고 캡처한 뒤 OK면
+    // B에 바꾼 이름의 새 id 사본(보기는 A라 고르지 않음), Undo·Redo(같은 id)·Undo.
+    const auto openAdvancedCopy = [&](StringView what) noexcept -> AssetAdvancedCopyReport* {
+        expect(dragDrop(rockInA.View(), model_.FindFolderByPath(folderB.View())),
+               "dragging the asset onto folder B opens the drop menu again");
+        expect(pressDropRow(BasicCheckFolderB, true, true, BasicCheckAdvancedCopyRow, false), what);
+        AssetAdvancedCopyReport* opened = prompter_->OpenAdvancedCopyReport();
+        return opened != nullptr && prompter_->OpenDialog() != nullptr ? opened : nullptr;
+    };
+    const auto onlyRootChecked = [](const AssetAdvancedCopyReport& shown,
+                                    StringView source) noexcept {
+        const AssetAdvancedCopyPlan& plan = shown.Plan();
+        if (plan.Roots().Size() != 1 || plan.Row(plan.Roots()[0]).source.View() != source) {
+            return false;
+        }
+
+        for (usize at = 0; at < plan.RowCount(); ++at) {
+            if (plan.Row(at).checked != (at == plan.Roots()[0])) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
+    AssetAdvancedCopyReport* report = openAdvancedCopy(
+        "Advanced Copy Here is pressed and keeps the Asset Browser busy with its report");
+    String shownDirectory(allocator_);
+    expect(report != nullptr && onlyRootChecked(*report, rockInA.View()) &&
+               report->DestinationShown(report->Plan().Roots()[0], shownDirectory).IsOk() &&
+               shownDirectory.View() == ".",
+           "the Advanced Copy report lists the dragged asset checked with destination '.'");
+    if (report != nullptr) {
+        ui::CustomDialog* reportDialog = prompter_->OpenDialog();
+        const uint32 root = report->Plan().Roots()[0];
+        report->SetRowChecked(root, false, true);
+        expect(reportDialog->PressButton(BasicCheckAdvancedCopyOkButton).Error() ==
+                   ErrorCode::NotReady,
+               "OK is disabled while no asset is checked");
+        report->SetRowChecked(root, true, false);
+        expect(reportDialog->PressButton(BasicCheckAdvancedCopyCancelButton).IsOk(),
+               "Cancel is pressed in the Advanced Copy report");
+    }
+
+    RebuildIfStale();
+    expect(!actions_->IsBusy() && prompter_->OpenAdvancedCopyReport() == nullptr &&
+               !onDisk(rockInB.View()) && indexed(rockInB.View()).IsNull(),
+           "Cancel in the Advanced Copy report writes nothing and ends the action");
+
+    report = openAdvancedCopy("Advanced Copy Here opens the report again");
+    if (expect(report != nullptr, "the Advanced Copy report is open again")) {
+        expect(
+            report->SetGenerateDependencies(false).IsOk() &&
+                onlyRootChecked(*report, rockInA.View()) &&
+                !report->Plan().GeneratesDependencies() &&
+                report->SetGenerateDependencies(true).IsOk() &&
+                onlyRootChecked(*report, rockInA.View()) && report->Plan().GeneratesDependencies(),
+            "Generate Dependencies to Copy rebuilds the list and keeps the dragged asset checked");
+        // Find/Replace(대소문자 무시)는 상대 대상 전체에 든다 — 이름만 바뀌어 열은 "."이다.
+        String replacedShown(allocator_);
+        expect(report->SetFindReplace(BasicCheckAdvancedFind, BasicCheckAdvancedReplace).IsOk() &&
+                   report->FindText() == BasicCheckAdvancedFind &&
+                   report->ReplaceText() == BasicCheckAdvancedReplace &&
+                   report->DestinationShown(report->Plan().Roots()[0], replacedShown).IsOk() &&
+                   replacedShown.View() == ".",
+               "Find and Replace in the Advanced Copy report keep the destination folder '.'");
+        if (context.captureModal.IsBound()) {
+            expect(context.captureModal.Execute(BasicCheckAdvancedCopyCapture),
+                   "the Advanced Copy report is captured");
+        }
+
+        expect(prompter_->OpenDialog()->PressButton(BasicCheckAdvancedCopyOkButton).IsOk(),
+               "OK is pressed in the Advanced Copy report");
+    }
+
+    RebuildIfStale();
+    const AssetId advanced = indexed(advancedInB.View());
+    expect(!actions_->IsBusy() && onDisk(rockInA.View()) && onDisk(advancedInB.View()) &&
+               !onDisk(rockInB.View()) && !advanced.IsNull() && !(advanced == id) &&
+               indexed(rockInA.View()) == id && listed(rockInA.View()) &&
+               !listed(advancedInB.View()),
+           "Advanced Copy writes a renamed copy with a new id in B (not selected — folder A is "
+           "shown)");
+    expect(chord(GenericUndoCommand) && !onDisk(advancedInB.View()) &&
+               indexed(advancedInB.View()).IsNull() && onDisk(rockInA.View()),
+           "Undo removes only the advanced copy");
+    expect(chord(GenericRedoCommand) && onDisk(advancedInB.View()) &&
+               indexed(advancedInB.View()) == advanced,
+           "Redo brings the advanced copy back with the same id");
+    expect(chord(GenericUndoCommand) && !onDisk(advancedInB.View()) &&
+               indexed(advancedInB.View()).IsNull(),
+           "Undo removes the advanced copy again");
 
     // 3. 지금 폴더(A)에 놓기: Copy Here만 — 고유 이름 사본, Undo.
     const usize shownBefore = shown_.Size();

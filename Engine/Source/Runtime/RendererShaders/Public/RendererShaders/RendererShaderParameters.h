@@ -1223,6 +1223,9 @@ struct alignas(16) VoxelInjectParameters {
     // 전파(36.4c절 VC5): 직전 radiance(cone 추적 — 주입 entry는 자리만)와 직접 주입 radiance R₀다.
     GraphTextureParameter<shader::ShaderTexture3D<>> voxelRadianceRead;
     GraphTextureParameter<shader::ShaderTexture3D<>> voxelDirectRadianceRead;
+    // voxel 전용 태양 그림자 맵(Renderer 36.6e절 BW5e — 장면 그림자 atlas, Load)이다. 태양 맵이
+    // 없으면(광원 표 뒤 머리의 단계 마스크 0) 장면 그림자 atlas나 1×1 대체를 묶고 읽지 않는다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> voxelSunDepth;
     GraphTextureUavParameter<
         shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         voxelRadianceAtlas;

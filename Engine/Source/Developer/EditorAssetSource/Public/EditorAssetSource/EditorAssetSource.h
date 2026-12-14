@@ -1,0 +1,129 @@
+#pragma once
+
+#include <AssetCooker/CookConfig.h>
+#include <AssetCooker/CookRun.h>
+#include <AssetRuntime/CookedManifest.h>
+#include <Core/Build/EngineVersion.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/StringView.h>
+#include <Object/ObjectRegistry.h>
+#include <Platform/File.h>
+#include <TargetProfiles/TargetProfile.h>
+
+// 에디터 패키지 원천이다(Docs/Design/AssetSystem 22장 SP-AS5, 22.4절 5). 셸이 하나 만들어
+// AssetManager 마다 준비자 client를 내준다(AS5d2·AS5d3). 원천은 요청한 에디터 패키지를 그때 원천
+// 쿠킹 루트
+// `<Saved>/EditorCooked/<호스트 id>`에 쿠킹하고, 세션 사이 재사용을 위해 기록 파일
+// `EditorCookedManifest.rman`을 둔다.
+//
+// 사용 예(셸):
+//   EditorAssetSourceConfig config;
+//   config.types = &types; config.files = &files; config.layout = &layout; config.index = &index;
+//   config.lock = &databaseLock; config.hooks = &hooks; config.processors = &processors;
+//   config.nuggets = &nuggets; config.hostProfile = &host; config.settings = &cookSettings;
+//   config.engineContent = &engineContent; config.deviceBackend = "D3D12";
+//   config.deviceShaderFormats = formats; config.registryContext = sourceContext;
+//   config.engineConfigDirectory = engineConfig; config.projectConfigDirectory = projectConfig;
+//   EditorAssetSource source;
+//   if (auto ready = source.Initialize(config); !ready) { ... }   // Busy: 다른 에디터가 루트를 씀
+//
+// 스레드: 공개 함수는 Initialize한 스레드에서만 부른다(아니면 WrongThread — Game 스레드).
+// 수명: 설정이 가리키는 것은 모두 원천보다 오래 산다.
+namespace rocks {
+
+class AssetDatabaseLock;
+class AssetIndex;
+class AssetTypeHookTable;
+class CookProcessorTable;
+class NuggetCache;
+class ProjectLayout;
+class TypeRegistry;
+class WorkerScheduler;
+
+// 원천 설정이다(모두 빌림 — 원천보다 오래 산다).
+struct EditorAssetSourceConfig {
+    TypeRegistry* types = nullptr;
+    platform::FileSystem* files = nullptr;
+    const ProjectLayout* layout = nullptr;
+    // 셸 색인이다(원천은 읽기만 한다 — 갱신은 셸이 한다).
+    AssetIndex* index = nullptr;
+    // 셸이 쥔 에셋 DB 잠금이다(IsHeldFor(layout)이 아니면 InvalidArgument).
+    const AssetDatabaseLock* lock = nullptr;
+    // 원천 패키지 집합의 타입 hook 표다(원천은 저장하지 않지만 집합 규칙상 필수).
+    const AssetTypeHookTable* hooks = nullptr;
+    const CookProcessorTable* processors = nullptr;
+    NuggetCache* nuggets = nullptr;
+    // 처리기 안 병렬 실행이다(null 허용). 있으면 scratch(동시 Allocate·Deallocate가 안전한
+    // allocator)가 필수다.
+    WorkerScheduler* scheduler = nullptr;
+    Allocator* scratch = nullptr;
+    // 호스트 프로필(ReadHostTargetProfile)·쿠킹 설정·엔진 콘텐츠 설정이다. 원천은 앞의 둘을
+    // MakeEditorSourceProfile로 바꾼 복사본으로 쿠킹한다.
+    const TargetProfile* hostProfile = nullptr;
+    const CookSettings* settings = nullptr;
+    const EngineContentSettings* engineContent = nullptr;
+    // 셸 렌더 장치의 backend 이름과 그 장치 형식 id다(EPS11).
+    StringView deviceBackend{};
+    Span<const StringView> deviceShaderFormats{};
+    // 원천 패키지 집합의 Registry 문맥이다(빈 값이면 InvalidArgument). 셸 집합 문맥과 달라야 한다
+    // — 원천은 셸 집합을 받지 않아 검사할 수 없다(셸 계약).
+    ContextId registryContext{};
+    // 설정 해시 문맥(엔진 `Engine/Config`·프로젝트 `<Project>/Config`)이다.
+    StringView engineConfigDirectory{};
+    StringView projectConfigDirectory{};
+    // 매니페스트 머리 cookedBy다(빈 값이면 지금 엔진 버전 — 시험은 고정 값).
+    EngineVersion cookedBy{};
+    usize maxOpenPackages = CookMaxOpenPackages;
+    // 기록 파일 크기 상한이다(넘으면 깨진 기록 — 시험이 낮춘다).
+    uint64 recordLimitBytes = CookedManifestMaxFileBytes;
+    // 원천이 소유하는 메모리의 allocator다(null이면 모듈 기본 allocator — 시험의 실패 주입용).
+    Allocator* allocator = nullptr;
+};
+
+// 기록 파일 이름이다(원천 루트 바로 아래).
+inline constexpr StringView EditorCookRecordFileName = "EditorCookedManifest.rman";
+
+class ROCKS_EDITORASSETSOURCE_API EditorAssetSource final {
+public:
+    EditorAssetSource() noexcept;
+    // 쿠킹 루트 잠금을 풀고 원천 패키지 집합을 파괴한다(Initialize한 스레드에서).
+    ~EditorAssetSource();
+    EditorAssetSource(const EditorAssetSource&) = delete;
+    EditorAssetSource& operator=(const EditorAssetSource&) = delete;
+
+    // 원천을 연다(22.4절 5 "AS5d 세부" Initialize 순서): 인자 검사 → 원천 프로필·설정 → 원천 루트
+    // 잠금(대기 0) → 원천 패키지 집합 → 클래스 기본값 표·매니페스트 머리 → 기록 읽기·거르기 →
+    // 루트 정리(기록이 가리키지 않는 패키지 파일을 지운다).
+    // - 기록이 깨졌으면 Warning, 머리가 다르면 Info 로그 뒤 빈 기록으로 시작한다.
+    // - 색인에 없는 id·같은 id 파일이 둘인 id·색인과 경로 키가 다른 기록 항목과 그것을
+    // Hard·bundle로
+    //   가리키는 항목은 뺀다.
+    // 실패하면 잡은 것을 모두 놓고 초기화 전 상태다(다시 부를 수 있다).
+    // 오류: 설정 null·빈 칸·registryContext 빈 값·scheduler만 있음·DB 잠금이 이 프로젝트 것이 아님,
+    // 원천 프로필 오류(MakeEditorSourceProfile), 성공한 뒤 다시 부름은 InvalidArgument. 다른
+    // 프로세스가 원천 루트를 쥐면 Busy(Error 로그). 기록 읽기·루트 정리 IO 오류, 해시·타입 오류,
+    // 할당 실패는 그 오류다.
+    Result<void> Initialize(const EditorAssetSourceConfig& config) noexcept;
+
+    bool IsInitialized() const noexcept;
+
+    // 아래 접근자는 Initialize 뒤에만 부른다(전이면 platform::Fatal — 계약 위반).
+    // 원천 쿠킹 프로필·설정이다(MakeEditorSourceProfile 결과).
+    const TargetProfile& Profile() const noexcept;
+    const CookSettings& Settings() const noexcept;
+    // 원천 매니페스트 머리다(항목 없음 — MakeEditorSourceManifest 값, cookedBy는 설정 값).
+    const CookedManifest& Header() const noexcept;
+    // 원천 쿠킹 루트(`<Saved>/EditorCooked/<호스트 id>`)다.
+    StringView CookedRoot() const noexcept;
+    // 지금 기록이다(재사용 후보 — 진단·시험용, 항목만 뜻이 있다. 머리는 Header).
+    const CookedManifest& Record() const noexcept;
+
+    // 구현 상태다(모듈 안 helper가 쓴다 — 바깥에서는 정의를 볼 수 없다).
+    struct Impl;
+
+private:
+    UniquePtr<Impl> impl_;
+};
+
+} // namespace rocks

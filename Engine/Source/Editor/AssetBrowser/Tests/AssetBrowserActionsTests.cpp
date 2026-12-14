@@ -6,6 +6,8 @@
 
 #include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
@@ -16,8 +18,6 @@
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressSnapshot.h>
 #include <TestSupport/Test.h>
-
-#include <initializer_list>
 
 // Asset Browser 조작 흐름 시험이다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.5절 ST8a5b 10):
 // 디스크 임시 프로젝트(시험 원본 Base·Derived·Hero·Villain·Leaf — Hero가 Base·Derived를, Villain이
@@ -30,7 +30,8 @@
 // 임포트 흐름(23장 23.4절 세부): 이름 정리·같은 일괄 고유 이름·임포터 없는 파일 실패 줄·묶음 하나,
 // 충돌 답마다(Overwrite·Replace·Keep Both·Skip·Cancel·applyToAll 갈래 규칙), Replace의 참조 거부·
 // 새 임포트 실패 시 되살림, 별칭 점유는 묻지 않고 Keep Both, 편집 버리기 한 번, 재임포트. OS 끌기
-// 받을 파일 수(23.5절 세부 5): 확장자 기본 임포터가 있는 경로 수.
+// 받을 파일 수(23.5절 세부 5): 확장자 기본 임포터가 있는 경로 수. Advanced Copy(36장 36.3절 23):
+// 보고 동안 바쁨·Cancel·켠 행만 Find/Replace 대상으로 복사·사본 참조 고침·기록 하나·실패 갈래.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -69,7 +70,8 @@ public:
     explicit FakePrompter(Allocator& allocator) noexcept
         : lastFolderPath(allocator), referencers(allocator), failures(allocator),
           failurePaths(allocator), conflictAnswers(allocator), conflictPath(allocator),
-          importReasons(allocator), importSources(allocator), importDiagnostics(allocator) {
+          importReasons(allocator), importSources(allocator), importDiagnostics(allocator),
+          advancedTarget(allocator) {
     }
 
     void ConfirmDelete(const AssetBrowserDeletePrompt& prompt,
@@ -182,6 +184,27 @@ public:
         }
     }
 
+    void ReviewAdvancedCopy(const editor::AssetBrowserAdvancedCopyReview& review,
+                            AdvancedCopyCallback&& onAnswer) noexcept override {
+        ++advancedAsked;
+        advancedPlan = review.plan;
+        advancedIndex = review.index;
+        advancedPathCount = review.paths.Size();
+        (void)advancedTarget.TryAssign(review.targetFolder);
+        if (defer) {
+            pendingAdvanced = Move(onAnswer);
+            return;
+        }
+
+        (void)onAnswer.ExecuteIfBound(advancedOk, "", "");
+    }
+
+    // 미룬 Advanced Copy 답을 지금 준다(보고 대화상자의 OK·Cancel처럼 — 한 번 쓰고 지운다).
+    bool ReleaseAdvanced(bool ok, StringView find, StringView replace) noexcept {
+        AdvancedCopyCallback callback = Move(pendingAdvanced);
+        return callback.ExecuteIfBound(ok, find, replace);
+    }
+
     // 실패 줄 source 끝이 name인지다.
     bool FailedFile(usize index, StringView name) const noexcept {
         return index < importSources.Size() && importSources[index].View().EndsWith(name);
@@ -227,6 +250,14 @@ public:
     Array<AssetBrowserImportFailureReason> importReasons;
     Array<String> importSources;
     Array<AssetDiagnosticCode> importDiagnostics;
+    // Advanced Copy 보고 물음이다(defer가 아니면 advancedOk·빈 Find/Replace로 바로 답한다).
+    bool advancedOk = false;
+    usize advancedAsked = 0;
+    editor::AssetAdvancedCopyPlan* advancedPlan = nullptr;
+    const AssetIndex* advancedIndex = nullptr;
+    usize advancedPathCount = 0;
+    String advancedTarget;
+    AdvancedCopyCallback pendingAdvanced;
 };
 
 // /Engine 삭제 시험 패키지 id다.
@@ -1732,6 +1763,124 @@ TEST(AssetBrowserActions_DeleteFolder) {
     REQUIRE(fixture.actions.DeleteFolders(never, fixture.done.Callback()));
     CHECK(prompter.failures.Size() == failuresNotes + 4 && !fixture.done.changed &&
           !fixture.actions.IsBusy());
+}
+
+// Advanced Copy 흐름이다(36장 36.3절 23): 보고 대화상자를 여는 동안 바쁘고 Cancel은 아무것도
+// 바꾸지 않는다. OK면 켠 행만 Find/Replace한 상대 대상으로 복사하고 사본끼리의 참조를 사본으로
+// 고친다(기록 하나 — Undo는 사본을 모두 지운다). 켠 행 없는 OK·잘못된 대상·빈 입력·풀 수 없는
+// 대상은 바뀌지 않는다.
+TEST(AssetBrowserActions_AdvancedCopy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionsScene fixture(env, "actions-advanced-copy", "actions-advanced-copy-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    FakePrompter& prompter = fixture.prompter;
+    const editor::AssetOperationHistory& history = scene.session.History();
+    REQUIRE(scene.session.AddFolder("/Game/Shelf"));
+    const usize before = history.UndoCount();
+
+    // 보고 동안 바쁘다(다른 동작은 Busy). 계획은 Villain 하나가 맨 위(켜짐), 의존은 꺼짐이다.
+    prompter.defer = true;
+    const StringView villain[] = {"/Game/Villain"};
+    REQUIRE(fixture.actions.AdvancedCopy(villain, "/Game/Shelf", fixture.done.Callback()));
+    REQUIRE(prompter.advancedAsked == 1 && prompter.advancedPlan != nullptr);
+    editor::AssetAdvancedCopyPlan& plan = *prompter.advancedPlan;
+    CHECK(fixture.actions.IsBusy() && prompter.advancedTarget.View() == "/Game/Shelf" &&
+          prompter.advancedPathCount == 1 && prompter.advancedIndex != nullptr);
+    REQUIRE(plan.Roots().Size() == 1 && plan.RowCount() == 4);
+    CHECK(plan.Row(plan.Roots()[0]).source.View() == "/Game/Villain" &&
+          plan.Row(plan.Roots()[0]).checked && plan.GeneratesDependencies());
+    uint32 heroRow = static_cast<uint32>(plan.RowCount());
+    for (usize row = 0; row < plan.RowCount(); ++row) {
+        if (plan.Row(row).source.View() == "/Game/Hero") {
+            heroRow = static_cast<uint32>(row);
+        }
+
+        CHECK(plan.Row(row).checked == (row == plan.Roots()[0]));
+    }
+
+    REQUIRE(heroRow < plan.RowCount());
+    auto busy = fixture.actions.CopyTo(villain, "/Game/Shelf", fixture.done.Callback());
+    CHECK(!busy && busy.Error() == ErrorCode::Busy);
+
+    // Cancel: 끝 콜백만, 아무것도 바뀌지 않는다.
+    CHECK(prompter.ReleaseAdvanced(false, "", ""));
+    CHECK(!fixture.actions.IsBusy() && fixture.done.calls == 1 && !fixture.done.changed &&
+          scene.Entry("/Game/Shelf/Villain") == nullptr && history.UndoCount() == before);
+
+    // OK: Villain과 의존 Hero를 켜고(Base·Derived는 끔) "villain"을 "Boss"로 바꾼다(대소문자 무시).
+    REQUIRE(fixture.actions.AdvancedCopy(villain, "/Game/Shelf", fixture.done.Callback()));
+    REQUIRE(prompter.advancedPlan == &plan);
+    plan.SetChecked(heroRow, true, false);
+    CHECK(prompter.ReleaseAdvanced(true, "villain", "Boss"));
+    CHECK(!fixture.actions.IsBusy() && fixture.done.calls == 2 && fixture.done.changed);
+    const bool bossSelected = fixture.done.Selected(0, "/Game/Shelf/Boss") ||
+                              fixture.done.Selected(1, "/Game/Shelf/Boss");
+    const bool heroSelected = fixture.done.Selected(0, "/Game/Shelf/Hero") ||
+                              fixture.done.Selected(1, "/Game/Shelf/Hero");
+    CHECK(fixture.done.select.Size() == 2 && bossSelected && heroSelected);
+    const AssetIndexEntry* boss = scene.Entry("/Game/Shelf/Boss");
+    const AssetIndexEntry* hero = scene.Entry("/Game/Shelf/Hero");
+    REQUIRE(boss != nullptr && hero != nullptr);
+    CHECK(boss->id != FixedId(VillainId) && hero->id != FixedId(HeroId) &&
+          scene.Entry("/Game/Shelf/Base") == nullptr &&
+          scene.Entry("/Game/Shelf/Derived") == nullptr &&
+          scene.Entry("/Game/Villain") != nullptr && scene.Entry("/Game/Hero") != nullptr);
+    // 참조: 사본 Boss → 사본 Hero, 사본 Hero → 원래 Base(켜지 않음), 원래 Villain → 원래 Hero.
+    const auto hardTarget = [&](AssetId id, AssetId expected) noexcept {
+        Array<const PackageDependencyEntry*> found(env.allocator);
+        if (!scene.session.Service().Index().Dependencies(
+                id, DependencyKindBit(PackageDependencyKind::Hard), found)) {
+            return false;
+        }
+
+        return found.Size() == 1 && found[0]->asset == expected;
+    };
+    CHECK(hardTarget(boss->id, hero->id));
+    CHECK(hardTarget(hero->id, FixedId(BaseId)));
+    CHECK(hardTarget(FixedId(VillainId), FixedId(HeroId)));
+    REQUIRE(history.UndoCount() == before + 1 && history.PeekUndo()->steps.Size() == 2);
+
+    // Undo는 사본 둘을 지운다(원본은 남는다).
+    prompter.defer = false;
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    CHECK(fixture.done.changed && scene.Entry("/Game/Shelf/Boss") == nullptr &&
+          scene.Entry("/Game/Shelf/Hero") == nullptr && scene.Entry("/Game/Villain") != nullptr &&
+          scene.Entry("/Game/Hero") != nullptr);
+    const usize afterUndo = history.UndoCount();
+
+    // 켠 행이 없는 OK는 계약 위반(Error 로그)이고 아무것도 바꾸지 않는다.
+    prompter.defer = true;
+    REQUIRE(fixture.actions.AdvancedCopy(villain, "/Game/Shelf", fixture.done.Callback()));
+    plan.SetChecked(plan.Roots()[0], false, true);
+    CHECK(!plan.HasChecked());
+    CHECK(prompter.ReleaseAdvanced(true, "", ""));
+    CHECK(!fixture.actions.IsBusy() && !fixture.done.changed &&
+          scene.Entry("/Game/Shelf/Villain") == nullptr && history.UndoCount() == afterUndo);
+
+    // 바꾼 대상이 경로 규칙을 어기면(빈 이름) 실패 알림이고 바뀌지 않는다.
+    const usize failures = prompter.failures.Size();
+    REQUIRE(fixture.actions.AdvancedCopy(villain, "/Game/Shelf", fixture.done.Callback()));
+    CHECK(prompter.ReleaseAdvanced(true, "Villain", ""));
+    CHECK(!fixture.actions.IsBusy() && !fixture.done.changed &&
+          prompter.failures.Size() == failures + 1 && history.UndoCount() == afterUndo);
+
+    // `/Game` 밖 대상·빈 입력은 보고를 열지 않고 실패 알림이다.
+    prompter.defer = false;
+    const usize asked = prompter.advancedAsked;
+    REQUIRE(fixture.actions.AdvancedCopy(villain, "/Engine/Rocks", fixture.done.Callback()));
+    CHECK(!fixture.done.changed && prompter.failures.Size() == failures + 2);
+    const Span<const StringView> none;
+    REQUIRE(fixture.actions.AdvancedCopy(none, "/Game/Shelf", fixture.done.Callback()));
+    CHECK(!fixture.done.changed && prompter.failures.Size() == failures + 3 &&
+          prompter.advancedAsked == asked && !fixture.actions.IsBusy() &&
+          history.UndoCount() == afterUndo);
+
+    // 바로 답하는 prompter의 Cancel(advancedOk 거짓)도 바쁨을 푼다.
+    REQUIRE(fixture.actions.AdvancedCopy(villain, "/Game/Shelf", fixture.done.Callback()));
+    CHECK(prompter.advancedAsked == asked + 1 && !fixture.actions.IsBusy() &&
+          !fixture.done.changed && scene.Entry("/Game/Shelf/Villain") == nullptr);
 }
 
 } // namespace asset_browser_actions_tests_file

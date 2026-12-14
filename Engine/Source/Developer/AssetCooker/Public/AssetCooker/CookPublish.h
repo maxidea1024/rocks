@@ -129,6 +129,14 @@ public:
     // 오류, 할당 실패.
     Result<void> Finish(const CookedManifest* merge, Span<const AssetId> removed) noexcept;
 
+    // manifest가 가리키지 않는 `Packages/`·`Shaders/` 파일을 지운다(못 지우면 경고 진단). Finish의
+    // 전체 쿠킹 정리와 같은 규칙이다. 에디터 원천은 Initialize 때 Begin 뒤 이것만 부르고 Finish하지
+    // 않는다(세션 중에는 로더가 연 파일을 지우지 않는다 — 22.4절 5 "AS5d 세부"). 예:
+    //   if (auto begun = publisher.Begin(lock); begun) {
+    //   (void)publisher.RemoveUnreferenced(record); }
+    // 오류: Begin 전·Finish 뒤 InvalidArgument, 열거 IO 오류, 할당 실패.
+    Result<void> RemoveUnreferenced(const CookedManifest& manifest) noexcept;
+
     // 쿠킹 루트 경로다(Begin 뒤).
     StringView Root() const noexcept {
         return root_.View();
@@ -163,7 +171,7 @@ private:
                              const ContentHash& digest, AssetId asset, bool& wrote) noexcept;
     Result<void> RememberDirectory(StringView directory) noexcept;
     Result<void> SyncDirectories() noexcept;
-    Result<void> RemoveUnreferenced(const CookedManifest& manifest) noexcept;
+    Result<void> RemoveFiles(const CookedManifest& manifest) noexcept;
     Result<void> Warn(AssetDiagnosticCode code, AssetId asset, ErrorCode error) noexcept;
     Result<void> Refuse(AssetDiagnosticCode code, AssetId asset, AssetId related,
                         ErrorCode error) noexcept;
@@ -194,6 +202,10 @@ struct CookReuseRequest {
     StringView profileId{};
     ContentHash profileSettings{};
     uint32 cookerVersion = CookerVersion;
+    // existing 항목마다 확인 표지다(비면 없음). 0이 아닌 항목은 SHA-256만 다시 재지 않는다 —
+    // cookKey 대조와 패키지·sidecar·선택 sidecar 파일의 존재·크기 확인(stat)은 그대로 한다(에디터
+    // 원천이 이번 세션에 게시하거나 확인한 파일 — Docs/Design/AssetSystem 22.4절 5 "AS5d 세부").
+    Span<const uint8> verified{};
 };
 
 struct CookReusePlan {
@@ -209,8 +221,10 @@ struct CookReusePlan {
 // 재사용 판정(결정 8): 기존 머리의 프로파일 id·출력 설정·쿠커 버전이 이번과 같을 때, 키가 있는
 // 대상의 기존 항목 cookKey가 같고 그 파일이 있으며 크기·SHA-256이 같으면 재사용한다(파일이 없거나
 // 읽을 수 없거나 다르면 다시 쿠킹 — 시나리오 27). sidecarBytes·optionalSidecarBytes가 있는 항목은
-// 그 파일도 같아야 한다(AS 20.5 5·21.1 6 — 그 파일만 지워지거나 바뀌어도 다시 쿠킹). 오류: 요청
-// 인자 null·키 수가 대상 수와 다름 InvalidArgument, 할당 실패.
+// 그 파일도 같아야 한다(AS 20.5 5·21.1 6 — 그 파일만 지워지거나 바뀌어도 다시 쿠킹). verified
+// 표지가 있는 기존 항목은 SHA-256만 생략하고 존재·크기는 확인한다(같은 크기로 내용만 바뀐 파일은
+// 재사용된다 — 22.6). 오류: 요청 인자 null·키 수가 대상 수와 다름·verified가 비지 않았는데 수가
+// existing 항목 수와 다름(existing null 포함) InvalidArgument, 할당 실패.
 ROCKS_ASSETCOOKER_API Result<void>
 PlanCookReuse(Allocator& allocator, const CookReuseRequest& request, CookReusePlan& out) noexcept;
 
