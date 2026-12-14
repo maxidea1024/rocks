@@ -1355,12 +1355,15 @@ internal static partial class SelfTests
             const string probe = "Engine/Source/Runtime/Probe/Private/Probe.cpp";
             const string test = "Core/Source/Runtime/Crypto/Tests/ProbeTests.cpp";
             const string math = "Core/Source/Runtime/PlatformBase/Public/Platform/Math/ClangPlatformMath.h";
+            const string avx2 = "Engine/Source/Runtime/PlumeVm/Private/Avx2/PlumeVmInterpreterAvx2.cpp";
             // 정의 헤더는 target 속성으로 매크로를 정의하고, 계열 디렉터리는 자기 계열의 매크로·intrinsics를 쓴다. 주석·리터럴(raw
             // 포함)의 언급, 범용 SIMD의 비슷한 이름, 이름만 비슷한 식별자, target이라는 이름의 함수·속성 인자 안의 호출은 대상이 아니다.
             temporary.Write(compiler, "#define ROCKS_TARGET_X64_AES __attribute__((target(\"aes,avx,pclmul\")))\n" +
                 "#define ROCKS_TARGET_ARM64_AES __attribute__((target(\"neon,aes,fuse-aes\")))\n" +
                 "#define ROCKS_TARGET_X64_SHA __attribute__((target(\"sha,sse4.1\")))\n" +
-                "#define ROCKS_TARGET_ARM64_SHA2 __attribute__((target(\"neon,sha2\")))\n");
+                "#define ROCKS_TARGET_ARM64_SHA2 __attribute__((target(\"neon,sha2\")))\n" +
+                "#define ROCKS_TARGET_X64_AVX2 __attribute__((target(\"avx2\")))\n");
+            temporary.Write(avx2, "ROCKS_TARGET_X64_AVX2 __m256 K(__m256 a, __m256 b) { return _mm256_add_ps(a, b); }\n");
             temporary.Write(aes, "ROCKS_TARGET_X64_AES static __m128i R(__m128i b, __m128i k) noexcept {\n" +
                 "    return _mm_xor_si128(_mm_aesenc_si128(b, k), _mm_clmulepi64_si128(b, k, 0x11));\n}\n" +
                 "ROCKS_TARGET_ARM64_AES uint8x16_t A(uint8x16_t b, uint8x16_t k) { return vaesmcq_u8(vaeseq_u8(b, k)); }\n" +
@@ -1424,9 +1427,10 @@ internal static partial class SelfTests
                 "x = _mm_sha256rnds2_epu32(a, b, k);", "x = _mm_sha1msg1_epu32(a, b);", "x = vsha256hq_u32(a, b, w);",
                 "x = vsha1cq_u32(a, e, w);", "x = vsha512hq_u64(a, b, c);", "x = veor3q_u8(a, b, c);", "x = vrax1q_u64(a, b);",
                 "x = vsm3ss1q_u32(a, b, c);", "x = __builtin_ia32_sha256rnds2(a, b, k);", "x = __builtin_neon_vsha256hq_u32(a, b, w);"];
+            string[] avx2Family = ["ROCKS_TARGET_X64_AVX2 void K();"];
             string lookalike = "Core/Source/Runtime/Crypto/Private/AesExtra/Probe.cpp";
             foreach ((string[] sources, string[] files) in new[] { (aesFamily, new[] { probe, test, lookalike, sha, math }),
-                (shaFamily, new[] { probe, test, aes, math }) })
+                (shaFamily, new[] { probe, test, aes, math }), (avx2Family, new[] { probe, test, aes, sha, math }) })
             {
                 foreach (string source in sources)
                 {
@@ -1460,7 +1464,7 @@ internal static partial class SelfTests
             string definitions = File.ReadAllText(temporary.FilePath(compiler));
             temporary.Write(compiler, definitions + "#define ROCKS_TARGET_X64_SHA512 __attribute__((target(\"sha512\")))\n");
             var unassigned = PolicyChecks.TargetIntrinsics(temporary.Root);
-            Verify.That(unassigned.Count == 1 && unassigned[0].Rule == "target-intrinsics" && unassigned[0].Line == 5,
+            Verify.That(unassigned.Count == 1 && unassigned[0].Rule == "target-intrinsics" && unassigned[0].Line == 6,
                 "unassigned target macro definition accepted in Compiler.h\n" + string.Join('\n', unassigned));
 
             // 정의 헤더도 intrinsics는 쓰지 못한다(매크로 정의만 예외다).

@@ -199,6 +199,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ai_fixture::TestSightTargetActor",
+      "id": "aa33af8b46104cc99ec600fbe8f9a454",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ai_fixture::TestTagOwnerActor",
       "id": "a6c29bbc26744ea497119f50c3e79ce5",
       "aliases": [],
@@ -208,6 +215,13 @@
       "kind": "type",
       "name": "rocks::ai_fixture::TestTask",
       "id": "de6a449bd04e4b42b231020f445e58c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ai_fixture::TestTeamPawn",
+      "id": "bf1c8d057497433c93b55d1d19535f90",
       "aliases": [],
       "retired": false
     }

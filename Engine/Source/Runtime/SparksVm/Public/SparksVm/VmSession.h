@@ -640,11 +640,11 @@ public:
 
     InstanceState StateOf(uint32 instance) const noexcept;
 
-    // Tick 중지나 격리가 처음 선 instance 기록을 out에 옮기고 비운다(ScriptRuntime 12장 15절
-    // b2-D5). 기록은 Tick 계열 hook fault의 Tick 중지와 격리(재활성화 Enable·Start fault, 격리 창의
-    // 세 번째 fault)마다 한 번이다. Tick 중지가 풀리는 것(새 revision 링크)은 기록하지 않는다. 진입
-    // 경계는 기록을 비우지 않으므로 host는 바깥 진입이 끝날 때 꺼낸다(꺼내지 않으면 넘친 수만
-    // 는다). CloseSession이 비운다.
+    // Tick 중지나 격리가 처음 선, 또는 Tick 중지가 풀린 instance 기록을 out에 옮기고 비운다
+    // (ScriptRuntime 12장 15절 b2-D5·28장 32.4절 a-D7). 기록은 Tick 계열 hook fault의 Tick 중지와
+    // 격리(재활성화 Enable·Start fault, 격리 창의 세 번째 fault), ApplyReload의 Tick 중지 해제마다
+    // 한 번이다(지금 상태는 StateOf로 본다). 진입 경계는 기록을 비우지 않으므로 host는 바깥 진입이
+    // 끝날 때 꺼낸다(꺼내지 않으면 넘친 수만 는다). CloseSession이 비운다.
     //
     // 사용 예:
     //   VmStateChanges changes;

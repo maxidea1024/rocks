@@ -87,6 +87,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AiSenseConfigSight::autoSuccessRangeFromLastSeenLocation",
+      "id": "6bc8037a0c0841318663228fd527c843",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::detectionByAffiliation",
+      "id": "d637c9fe32764ad7b5f8757b3524cdb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::loseSightRadius",
+      "id": "af2b04e7006e40cd867cd15a3d68853a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::nearClippingRadius",
+      "id": "dbd281dc29174e89980f185c0270a657",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::peripheralVisionAngleDegrees",
+      "id": "a1db7c209c90403895d9b6f653faf31f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::pointOfViewBackwardOffset",
+      "id": "0c217cef68a242f199861ea8e67d79c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::sightRadius",
+      "id": "2410a54d19664cfeaa393215dbf2b9d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AiSenseConfigTouch::detectionByAffiliation",
       "id": "8fbf26158ed34dd28d087e508269f587",
       "aliases": [],
@@ -1375,6 +1424,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AiSenseConfigSight",
+      "id": "f60e6dad82bd4879b0eed091ca6764d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AiSenseConfigTeam",
       "id": "823abed8ea564031a6893d984d6cf6c5",
       "aliases": [],
@@ -1902,6 +1958,13 @@
       "kind": "type",
       "name": "rocks::BtTaskWaitBlackboardTime",
       "id": "507caee4a1984c72ae70fa86a54aac31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IAiSightTarget",
+      "id": "25f85a1985af4245addfcffda409baab",
       "aliases": [],
       "retired": false
     },
