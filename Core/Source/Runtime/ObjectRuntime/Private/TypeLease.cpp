@@ -729,10 +729,30 @@ bool TypeLease::RecordObjectOffset(usize offset) const noexcept {
 namespace {
 
 // 레코드 타입 이름(private)은 부르는 TypeLease 멤버(TypeRegistry의 friend)에서 접근 검사된다.
+// 스키마 위치 index 필드가 host 이벤트(연산표 context가 있다 — 상태를 host가 객체 밖에 둔다,
+// ScriptRuntime 13장 d2-D2·28장 32.11절 b3-D1)인지다. 생성 이벤트(Event<> 멤버)는 객체 안이다.
+template <class Record>
+bool IsHostEventAt(const Record& record, usize index) noexcept {
+    const FieldSchema& field = record.schema.fields[index];
+    if (field.kind != FieldKind::Event) {
+        return false;
+    }
+
+    for (const RuntimeEventOps& event : record.ops.events) {
+        if (event.fieldId == field.id) {
+            return event.context != nullptr;
+        }
+    }
+
+    return false;
+}
+
+// 객체 밖 필드(external 연산 또는 host 이벤트)인지다.
 template <class Record>
 bool IsExternalAt(const Record& record, usize index) noexcept {
     const uint32 position = record.opsIndex[index];
-    return position != Record::NoOps && record.ops.fields[position].external != nullptr;
+    return (position != Record::NoOps && record.ops.fields[position].external != nullptr) ||
+           IsHostEventAt(record, index);
 }
 
 // 스키마 위치 index 필드의 런타임 참조 칸 번호다(칸 필드가 아니면 NoReferenceSlot).

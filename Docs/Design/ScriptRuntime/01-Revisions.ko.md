@@ -3,6 +3,8 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 246(2026-12-14): EI6b3 구현(28장 32.12절 — 이벤트 거부 제거·`R2SameEvents`, FieldId dispatch와 배치 검사, Core `FrameEvent::TakeState`, instance 이벤트 블록 이전, Core `HasSameObjectLayout`이 host 이벤트를 객체 밖으로 셈).
+- 개정 245(2026-12-14): EI6b3 상세(28장 32.11절 — 판정, FieldId dispatch, `TakeState`, 블록 이전, VM 쪽).
 - 개정 244(2026-12-14): EI6b2 구현(28장 32.10절 — hook·`@tick` 변경 R2, revision 관찰자·`ReplaceObjectRevision`, World `ApplyExternalRevision`, reload 끝 SettleStarts, ScriptWorld 세션·서비스 갱신).
 - 개정 243(2026-12-14): EI6b2 상세(28장 32.9절 — 판정, revision 관찰자, World 적용 규칙, Start 정리, 서비스 함수표 갱신).
 - 개정 242(2026-12-14): EI6b1 구현(28장 32.8절 — R2 핵심: 클래스 준비·판정, TypeSchema revision과 되돌리기, 기록 교체·캡처 재생성, 클래스 추가·삭제, 객체 revision 교체와 교체 대기, 옛 기록 회수, 엔진 경로 쓰기의 VM 쓰기 bit).

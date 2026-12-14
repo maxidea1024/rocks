@@ -291,4 +291,46 @@
   - ScriptRuntime `ScriptReload_HookRevision`(Interval 추가·Tick 삭제·대기 중 reload 두 번의 옛 기본값·새로 생긴 Start는 돌지 않음), `ScriptReload_StartRemovedWhilePending`(정지한 Start hook 삭제 → 취소 1·재시작 0·reload 끝 Start 완료 관찰자 1회). `RefusesOtherChanges`는 이벤트·struct 거부만 본다.
   - ScriptWorld `ScriptWorld_ReloadHookRevision`(Tick 삭제·되살림의 등록 수와 프레임, `@tick` Interval 따라가기·실행 중 바꾼 값 유지·새 Actor, 옛 revision 회수), `ScriptWorldServices_ReloadRefreshesHooks`(service Beta에 FixedTick을 더한 revision이 돈다, LateTick revision은 Error 뒤 무시되고 Tick이 멈춘다, 옛 revision 회수). 거부 시험은 이벤트(EI6b3)로 바꿨다.
 - 결과: ExternalLifecycle 26, ScriptReload 12, ScriptWorld_Reload 6, ScriptWorldServices 9, Script 331, Sparks 417, Tick 124 통과.
-- 다음: EI6b3(노출 이벤트 변경).
+- 다음: EI6b3(노출 이벤트 변경 — 32.11절).
+
+### 32.11 EI6b3 상세 — 노출 이벤트 변경(개정 245)
+
+2026-12-14 코드 확인:
+
+- 노출 이벤트(`ScriptEventRecord`)는 클래스 기록이 쥐고, 이벤트 함수표의 context가 그 기록이다. 함수표는 공유 번호로 지금 클래스 기록을 찾은 뒤 **번호(`events[index]`)로** 이벤트를 고른다(필드 b-D3 전과 같은 빈틈).
+- instance 이벤트 상태(`ScriptEventBlock`)는 사슬 노출 이벤트 수만큼의 `FrameEvent`이고 `chainIndex`로 고른다. `FrameEvent`는 이동 금지이며 배치(`FrameLayout`)를 포인터로 쥔다(이벤트 기록의 것 — 옛 기록이 회수되면 매달린다). 상태(`FrameEvent::State` — native 구독·리플렉션 바인딩·미해결 레코드)는 힙에 있고 delegate 항목은 상태 주소를 쥔다.
+- R2 클래스 판정(`R2SameClass`)은 이벤트 수와 등록 필드만 본다. 등록 필드 비교(`R2SameField`)는 이벤트 매개변수의 **수**만 봐서, 매개변수 형식만 바뀐 이벤트를 R1로 잘못 판정한다.
+- VM 쪽 `on 발행자.이벤트` 연결과 `EMIT` key(`클래스.이벤트` — runtime 저장소 글자)는 VM R2(LC7b)가 다시 잇는다.
+
+결정:
+
+- **b3-D1 판정:** 노출 이벤트(옛·새·사슬·새 클래스)의 거부를 뺀다. `R2SameClass`는 사슬 이벤트마다 FieldId·이름·배치(크기·정렬·칸 수·digest)·매개변수 이름을 견준다.
+- **b3-D2 이벤트 dispatch를 FieldId로:** 함수표가 지금 기록의 `events[index]`의 FieldId가 자기 FieldId와 다르면 FieldId로 찾는다. 없으면(지운 이벤트) 원인 Error 로그 뒤 WrongContext다(교체 대기 객체가 옛 함수표로 지운 이벤트를 부르는 경우).
+- **b3-D3 Core `FrameEvent::TakeState(FrameEvent& source)`:** source의 상태(native 구독·리플렉션 바인딩·미해결 레코드)를 이 이벤트로 옮긴다. 이 이벤트는 상태가 없어야 하고 배치가 같아야 한다(크기·정렬·칸 수·오류 칸 offset·digest — 바인딩이 배치 digest로 frame을 대조한다). 옮긴 상태는 이 이벤트의 배치를 쓴다. source에 상태가 없으면 할 일이 없다. 실패: 배치가 다르거나 이 이벤트에 상태가 있음 InvalidArgument, source가 발행 중 Busy.
+- **b3-D4 instance 이벤트 블록 이전:**
+  - 예약(아무것도 바꾸기 전)에서 R2 클래스 instance 중 블록이 있는 것마다 새 기록의 블록을 만든다. 할당 실패는 OutOfMemory 거부, 발행 중인 블록이 있으면 WrongContext 거부다(reload는 발행 밖이어야 한다). 되돌리기는 만든 블록을 놓는다.
+  - 확정의 기록 교체에서 새 사슬 이벤트마다 같은 FieldId의 옛 사슬 이벤트를 찾아 `TakeState`로 옮긴다. 배치가 달라 옮길 수 없으면 그 바인딩을 버리고 Warning(클래스·이벤트·버린 바인딩 수)이다. 옛 사슬에만 있는(지운) 이벤트에 바인딩이 있었으면 Warning 뒤 버린다. 옛 블록은 놓는다.
+- **b3-D5 VM:** `on` 연결·`EMIT`은 VM R2와 기록의 key가 맞춘다(엔진 쪽 할 일 없음). 엔진 쪽 발행(`broadcastFromFrame`)은 지금 기록의 이벤트로 Sparks handler에 넘긴다.
+- **시험(EI6b3):**
+  - Core `FrameEvent_TakeState`: 구독·바인딩·미해결 레코드가 옮겨져 발행이 닿는다, 원본은 빈다, 배치 다름·상태 있음 InvalidArgument, 발행 중 Busy, 빈 원본은 성공.
+  - ScriptRuntime `ScriptReload_EventRevision`: 이벤트를 둔 클래스의 필드 추가 R2 뒤 C++ 구독·바인딩이 남아 `EMIT`이 닿는다, 이벤트 추가(새 이벤트 구독 가능), 매개변수 형식 변경은 바인딩을 버리고 Warning, 이벤트 삭제는 Warning, 교체 대기 객체의 옛 함수표 구독이 FieldId로 맞는 이벤트에 닿는다, 매개변수 형식만 바꾼 revision이 R2로 판정된다.
+  - 거부 시험(`RefusesOtherChanges`·ScriptWorld 거부)은 struct 선언 변경(EI6b4)으로 바꾼다.
+
+### 32.12 EI6b3 구현 — 노출 이벤트 변경(개정 246)
+
+2026-12-14 구현. 32.11절 결정대로이고, 구현하며 바꾼 것은 "결정 변경"에 적는다.
+
+- **판정(b3-D1):** `ReloadClasses`의 이벤트 거부 둘을 뺐다. `R2SameEvents`(`ScriptReloadClasses.cpp`)가 사슬 이벤트마다 FieldId·이름·배치(크기·정렬·칸 수·오류 칸 offset·digest)·매개변수 이름을 견주고 `R2SameClass`가 쓴다.
+- **dispatch(b3-D2):** `ScriptEventOps::EventFor`가 번호 칸의 FieldId가 다르면 FieldId로 찾는다. 없으면 Error("no longer declared") 뒤 null → 부른 쪽 WrongContext.
+- **Core(b3-D3):** `FrameEvent::TakeState`(`FrameEvent.cpp` — 배치 비교 `SameFrameEventLayout`).
+- **블록 이전(b3-D4):** 예약 검사 뒤, 서명 단계 전에 R2 클래스 instance마다 새 블록을 만든다(`MakeScriptEventBlock` — 발행 중이면 `ScriptEventBlockBusy`로 WrongContext 거부, 원인 "reload outside the event broadcast"). 거부·되돌리기는 `FreeScriptEventBlock`. 확정의 기록 교체에서 `MoveScriptEventBlock`(`ScriptEventOps::MoveBlock`)이 같은 FieldId 이벤트의 상태를 `TakeState`로 옮기고, 배치가 달라 옮기지 못한 상태·지운 이벤트의 상태는 Warning(클래스·이벤트·버린 바인딩 수) 뒤 버린다. 쓰지 못한 새 블록이 남으면 Error 뒤 놓는다(계약 위반 갈래). instance 상태의 기록은 교체 대기 객체도 새 기록으로 바뀐다(블록도 함께 옮긴다).
+- **결정 변경:**
+  - Core `TypeLease::HasSameObjectLayout`(객체 안 필드 비교 `SameInObjectFields`)이 host 이벤트 필드(이벤트 연산표의 context가 있다 — 상태가 host 쪽, 객체 밖)를 객체 안 필드로 세어 이벤트를 더하거나 지운 revision을 "엔진 객체 배치 변경(R3)"으로 거부했다. host 이벤트 필드를 객체 밖 필드로 센다(`IsHostEventAt`). 생성 이벤트(`Event<>` 멤버, context 없음)는 그대로 객체 안이다.
+  - b3-D2에 배치 검사를 더했다: 찾은 이벤트의 배치가 함수표(옛 revision)의 배치와 다르면 Error("changed its parameters") 뒤 WrongContext다. 옛 함수표로 만든 frame을 매개변수가 바뀐 이벤트에 넘기지 않기 위해서다(교체 대기 객체).
+  - 정적 멤버 이름 `Move`가 `rocks::Move`를 가려 `MoveBlock`으로 했다.
+- **시험:**
+  - Core `FrameEvent_TakeState`: 빈 원본 성공, 넓은 배치 InvalidArgument, 상태 있는 대상 InvalidArgument, 구독·미해결 레코드가 옮겨져 발행이 대상에서 닿음, 발행 중 TakeState는 Busy.
+  - ScriptRuntime `ScriptReload_EventRevision`: Rang 앞에 Tolled를 더한 R2(타입 revision 1, b는 Borrow로 교체 대기) 뒤 a의 구독이 새 함수표 발행에 닿는다, 교체 대기 b의 옛 함수표 발행이 FieldId로 Rang을 찾아 닿는다, 새 이벤트 Tolled 구독·발행, 프레임 끝 교체 뒤에도 닿는다. 매개변수 형식만 바꾼 revision은 R2(타입 revision 1)이고 Rang 구독은 release·Warning, 교체 대기 b의 옛 함수표 발행은 WrongContext·Error, Tolled 구독은 남는다. 이벤트 삭제는 Warning 뒤 release, 옛 기록 회수 0. 엔진 쪽 발행(`broadcastFromFrame`)으로 본다 — VM `EMIT`의 C++ 구독 전달은 기존 `ScriptClassEvent` 시험이 같은 블록 경로로 본다.
+  - `RefusesOtherChanges`는 struct 거부만 본다. ScriptWorld `ScriptWorld_ReloadRefusalKeepsRevision`은 struct를 더한 revision(EI6b4)으로 바꿨다.
+- 결과: FrameEvent 14, Event_ 66, ScriptReload 13, ScriptClassEvent 10, ScriptWorld_Reload 6, ScriptWorldServices 9, ExternalLifecycle 26, ExternalField 35, Revision 51, Script 332, Sparks 417 통과.
+- 다음: EI6b4(Sparks enum·struct 선언 변경).

@@ -253,6 +253,20 @@ Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::Bytecode
                                Span<const RuntimeEventOps> baseEvents,
                                StringBuilderBase& reason) noexcept;
 
+// R2 reload의 instance 이벤트 블록 이전이다(28장 32.11절 b3-D4 — ScriptClassEvents.cpp).
+// MakeScriptEventBlock: record(새 revision) 사슬 이벤트의 빈 블록을 만든다(할당 실패).
+// ScriptEventBlockBusy: 블록이 발행 중인지다.
+// MoveScriptEventBlock: from(old 사슬)의 이벤트 상태를 to(fresh 사슬)의 같은 FieldId 이벤트로
+// 옮긴다. 배치가 달라 옮길 수 없거나 fresh에 없는 이벤트의 바인딩은 Warning 뒤 버린다. 끝나면
+// from을 놓는다(from은 발행 중이 아니어야 한다).
+// FreeScriptEventBlock: 쓰지 않은 블록을 놓는다.
+Result<ScriptEventBlock*> MakeScriptEventBlock(ScriptRuntime& runtime,
+                                               const ScriptClassRecord& record) noexcept;
+bool ScriptEventBlockBusy(const ScriptEventBlock* block) noexcept;
+void MoveScriptEventBlock(ScriptEventBlock* from, const ScriptClassRecord& old,
+                          ScriptEventBlock* to, const ScriptClassRecord& fresh) noexcept;
+void FreeScriptEventBlock(ScriptEventBlock* block) noexcept;
+
 // VM이 바꾼 스크립트 필드(record 사슬의 FieldId field)의 값을 엔진 필드가 담을 수 없으면(Color의
 // float 범위 밖 성분 — 12절 EI2f8a) 필드 이름과 함께 원인 경고를 남긴다. 엔진 load(저장·경로
 // 읽기)가 실패하기 전에 원인을 알린다(FlushFieldWrites가 부른다).
