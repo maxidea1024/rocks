@@ -391,24 +391,36 @@ void VolumetricFogFinalIntegrationCompute(uint3 id : SV_DispatchThreadID) {
 
 // 셀 화면 사각형 ± 반 셀(UE ComputeFroxelCullRect 여유 0.5)의 가장 먼 장치 깊이(reversed-Z 최소)다. 화면 밖 셀은 0(가장
 // 먼 깊이 — 가리지 않는다)이다. UE는 furthest HZB로 근사하고 Rocks는 장면 깊이를 직접 읽는다(40.5c절).
-[numthreads(8, 8, 1)]
-void VolumetricFogConservativeDepthCompute(uint3 id : SV_DispatchThreadID) {
-    if (any(id.xy >= volumetricFogGridSize.xy)) {
-        return;
-    }
+// 셀 하나를 그룹 하나(한 변 VOLUMETRIC_FOG_DEPTH_GROUP_SIDE 스레드)가 맡는다(43.5a절 BW1): 스레드마다 사각형을 그룹 한
+// 변 간격으로 훑고 groupshared 축약으로 합친다. 가장자리의 잘린 사각형도 빠짐없이 검사한다.
+#define VOLUMETRIC_FOG_DEPTH_GROUP_SIDE 8
+static const uint VolumetricFogDepthGroupLanes = VOLUMETRIC_FOG_DEPTH_GROUP_SIDE * VOLUMETRIC_FOG_DEPTH_GROUP_SIDE;
+groupshared float VolumetricFogDepthMin[VolumetricFogDepthGroupLanes];
 
+[numthreads(VOLUMETRIC_FOG_DEPTH_GROUP_SIDE, VOLUMETRIC_FOG_DEPTH_GROUP_SIDE, 1)]
+void VolumetricFogConservativeDepthCompute(uint3 id : SV_GroupID, uint3 threadId : SV_GroupThreadID) {
     const float pixelSize = float(volumetricFogGridSize.w);
     const int2 limit = int2(renderSize);
     const int2 first = max(int2(floor((float2(id.xy) - 0.5) * pixelSize)), int2(0, 0));
     const int2 last = min(int2(ceil((float2(id.xy) + 1.5) * pixelSize)), limit);
+    const int groupSide = VOLUMETRIC_FOG_DEPTH_GROUP_SIDE;
     float farthest = 1.0;
-    bool covered = false;
-    [loop] for (int y = first.y; y < last.y; ++y) {
-        [loop] for (int x = first.x; x < last.x; ++x) {
+    [loop] for (int y = first.y + int(threadId.y); y < last.y; y += groupSide) {
+        [loop] for (int x = first.x + int(threadId.x); x < last.x; x += groupSide) {
             farthest = min(farthest, sceneDepth.Load(int3(int2(x, y) + int2(viewRectMin), 0)));
-            covered = true;
         }
     }
 
-    conservativeDepthTarget[id.xy] = covered ? farthest : 0.0;
+    const uint lane = threadId.x + threadId.y * uint(groupSide);
+    VolumetricFogDepthMin[lane] = farthest;
+    [unroll] for (uint stride = VolumetricFogDepthGroupLanes / 2u; stride > 0u; stride >>= 1u) {
+        GroupMemoryBarrierWithGroupSync();
+        if (lane < stride) {
+            VolumetricFogDepthMin[lane] = min(VolumetricFogDepthMin[lane], VolumetricFogDepthMin[lane + stride]);
+        }
+    }
+
+    if (lane == 0u) {
+        conservativeDepthTarget[id.xy] = all(first < last) ? VolumetricFogDepthMin[0] : 0.0;
+    }
 }

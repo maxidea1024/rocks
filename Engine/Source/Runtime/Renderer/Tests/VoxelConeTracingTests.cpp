@@ -132,6 +132,7 @@ TEST(VoxelConeTracing_ClipmapOccupancyAndBudget) {
 
     // 다시 같은 입력이면 아무것도 dirty가 아니고, MarkDirty는 점유 페이지만 dirty로 둔다.
     clipmap.Update(Vec3d(0.0, 0.0, 0.0), occupied);
+    CHECK(clipmap.ChangedLevels() == 0u);
     clipmap.TakeUpdates(8, updates);
     CHECK(updates.IsEmpty());
     clipmap.MarkDirty(Vec3d(-100.0, 0.0, 0.0), Vec3d(30.0, 30.0, 30.0));
@@ -142,6 +143,7 @@ TEST(VoxelConeTracing_ClipmapOccupancyAndBudget) {
 
     // 점유가 풀린 페이지는 brick을 돌려준다.
     clipmap.Update(Vec3d(0.0, 0.0, 0.0), Span<const render::VoxelBounds>(occupied, 1));
+    CHECK(clipmap.ChangedLevels() == 1u);
     CHECK(!clipmap.IsOccupied(0, IntVec3(1, 0, 0)) &&
           clipmap.BrickOf(0, IntVec3(1, 0, 0)) == render::VoxelNoBrick);
     CHECK(clipmap.FreeBrickCount() == 510);
@@ -165,6 +167,7 @@ TEST(VoxelConeTracing_ClipmapScrolls) {
     // 들어감 — 페이지 1까지).
     const render::VoxelBounds wider[] = {Box(-310.0, 10.0, 10.0, 400.0, 20.0, 20.0)};
     clipmap.Update(Vec3d(160.0, 0.0, 0.0), wider);
+    CHECK(clipmap.ChangedLevels() == 1u);
     CHECK(clipmap.WindowOrigin(0) == IntVec3(-1, -2, -2));
     CHECK(clipmap.BrickOf(0, IntVec3(-2, 0, 0)) == render::VoxelNoBrick);
     CHECK(clipmap.BrickOf(0, IntVec3(0, 0, 0)) == kept && !clipmap.IsDirty(0, IntVec3(0, 0, 0)));

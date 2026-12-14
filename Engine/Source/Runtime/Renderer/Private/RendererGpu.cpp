@@ -4798,8 +4798,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
     }
 
-    // VoxelConeTracing 직접광 주입(36.4b절 VC4b — 재질 atlas가 있는 view 상태마다 모든 brick, 매
-    // 프레임)이다. 재질 모으기 뒤다.
+    // 재질 모으기 뒤에 복셀 직접광을 주입한다. 단일 반사는 변경된 단계만 갱신한다.
     if (voxelInjectOpen_) {
         for (UniquePtr<VoxelConeTracingViewState>& voxelEntry : buffers.voxelViews) {
             VoxelConeTracingViewState& voxelState = *voxelEntry;

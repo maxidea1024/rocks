@@ -8187,6 +8187,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             const render::RendererGpu::VoxelConeTracingInfo info =
                 gpu.LatestVoxelConeTracing(sceneId, views[ShadingModelDeferredView].id);
             const usize resolution = out.voxelSettings.brickPoolResolution;
+            // 다시 주입한 단계 비트(43.5a절 BW1 — 0이면 직전 radiance를 이어 썼다)다.
+            out.voxelInjectedLevels = info.injectedLevels;
             // 전파가 있으면 직접 주입 R₀도 읽는다(36.4c절 VC5).
             if (!info.directRadianceAtlas.IsNull()) {
                 auto direct = handles.Texture(info.directRadianceAtlas);
@@ -13008,6 +13010,17 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
                                                    ContactShadowTranslucentBackgroundCount),
                          false, false, removals, *run);
     CheckVoxelConeTracingScene(name, *run, &Check);
+    // 반사 1회 run(43.5a절 BW1 — 바뀐 단계만 재주입): 직접광 프레임은 직전 radiance를 이어 쓴다.
+    UniquePtr<ShadingModelSceneReadback> single = NewSceneReadback(allocator);
+    single->kind = ShadingModelSceneKind::VoxelConeTracing;
+    single->voxelSettings = run->voxelSettings;
+    single->voxelSettings.bounces = 1;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount),
+                         false, false, removals, *single);
+    CheckVoxelInjectionReuse(name, *single, &Check);
     // 합성 대조용 모드 0 run(같은 장면 — voxel AO만)이다.
     UniquePtr<ShadingModelSceneReadback> occlusionOnly = NewSceneReadback(allocator);
     occlusionOnly->kind = ShadingModelSceneKind::VoxelConeTracing;
