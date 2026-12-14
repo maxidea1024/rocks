@@ -2,6 +2,8 @@
 #include "../../../Developer/AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "../../../Runtime/NodeGraph/Tests/NodeGraphMutatorTestSupport.h"
 
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>

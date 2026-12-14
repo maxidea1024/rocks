@@ -33,7 +33,7 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
 - `AssetTypeHookContext::group`(`AssetDuplicateGroup*`)이다. 평범한 복제(Duplicate·Copy Here)는 null이고, hook은 그때 자기만 있는 묶음(표 = 원본 → 사본 하나)처럼 동작한다.
 - 수명: 세션 `AdvancedCopy`가 쓰기 구간 동안 쥔다. hook 호출 동안만 hook이 본다.
 - 구현 꼴(PA1f3a): 생성자 `(allocator, registry, access, hooks, table, lookup, user)`, 원본 찾기 `AssetDuplicateSourceLookup`(원본 id → 열린 대표 객체, 열리지 않았으면 NotFound). 표 테이블 쪽은 `AssetTypeHookTable::MakeDuplicateRecord(…, group, kind)`(기록 hook 없음 NotFound). hook이 null 기록을 주면 Error 로그와 InvalidArgument다. 실패한 기록은 담아 두지 않는다.
-- 원본 bulk 읽기(PA1f3b1): 기록 hook에는 복제 sink가 없으므로 묶음이 원본 패키지 저장소의 bulk를 읽는 길을 가진다. 생성자 끝 인자 `AssetDuplicateBulkReader readBulk`(`Result<Span<const uint8>>(*)(void* user, AssetId original, const BulkDataRef&)` — user는 원본 찾기와 같다), `ReadSourceBulk(original, ref)`다. 표 밖 원본 InvalidArgument, 읽기 길 없음 NotFound, 그 밖은 읽기 오류 그대로다. 돌려준 byte는 그 원본 패키지가 열려 있는 동안 유효하다(세션은 쓰기 구간 동안 원본을 열어 둔다 — G2).
+- 원본 bulk 읽기(PA1f3b1): 기록 hook에는 복제 sink가 없으므로 묶음이 원본 패키지 저장소의 bulk를 읽는 길을 가진다. 생성자 끝 인자 `AssetDuplicateBulkReader readBulk`(`Result<Span<const uint8>>(*)(void* user, AssetId original, const BulkDataRef&)` — user는 원본 찾기와 같다. 기본값은 없다: 읽기 길이 없는 묶음은 null을 적는다), `ReadSourceBulk(original, ref)`다. 표 밖 원본 InvalidArgument, 읽기 길 없음 NotFound, 그 밖은 읽기 오류 그대로다. 돌려준 byte는 그 원본 패키지가 열려 있는 동안 유효하다(세션은 쓰기 구간 동안 원본을 열어 둔다 — G2).
 
 **G2 — 원본 열어 두기(EditorBackend 세션).** 기록은 아직 쓰지 않은 원본도 읽으므로, `AdvancedCopy`는 쓰기 전에 묶음의 원본을 모두 연다(이미 열린 것은 그대로). 끝에서 이 호출이 연 것만 닫는다(성공·실패 모두 — A2k 4 "이 호출이 연 원본은 끝에서 닫는다"를 묶음 전체로 넓힌다).
 - 묶음은 원본 id로 열린 대표 객체를 찾는 길을 가진다(집합 조회 — 세션이 만든다).
@@ -47,6 +47,7 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
 
 **G4 — 집합·서비스(AssetDatabase).** `EditorPackageSet::Duplicate`가 묶음 문맥을 받아(`AssetDuplicateGroup*` — null이면 지금과 같음) hook 문맥에 넘긴다.
 - 서비스 `AssetDuplicateRequest`에 `group`을 더한다. `group`이 있으면 `remap`은 그 표여야 한다(다르면 InvalidArgument).
+- 집합 `Duplicate`는 묶음이 있으면 표가 같은지와 함께 `group->CopyOf(source) == newId`도 본다. 다르면 Error 로그와 InvalidArgument다. 기록 hook은 표의 사본 id로, 복제 hook은 `newId`로 노드 값을 파생하므로 둘이 다르면 기록과 사본이 조용히 어긋난다(PA1f3b1 리뷰).
 - 값 그래프 본문 대표의 `Unsupported` 거부(A2k 2)는 단계마다 좁히고 PA1f3c에서 없앤다(16.39.3절).
 - 집합의 거부 판정(PA1f3a): 묶음이 없으면 지금처럼 함께 복사한 에셋을 가리키는 모든 의존이다. 묶음이 있으면 Hard 의존 대상이 값 그래프 대표(prefab·레벨) 사본일 때만이다(원본 대표 타입으로 판정 — 원본은 G2로 열려 있다). Soft 의존은 받는다(G3).
 
@@ -64,7 +65,7 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
 **G6 — prefab 기록(PrefabEditor).** `PrefabDuplicateRecordKind`, 형식 `PrefabDuplicateRecord`(PrefabEditor 공개)다. 기록 hook이 원본 prefab에서 센다. 복제 hook(16.34.2절 D8)과 같은 계산 부품을 쓴다.
 - `nodes`: 원형 NodeGuid 대응(옛 → 새, 선언 subobject 포함 — D5의 노드 대응). variant는 비었다(variant 주 층은 다시 매기지 않는다 — D2).
 - `entities`: 원형 지역 Entity 대응(옛 → 새, `from` 정렬)이다. 본문 Actor(D1)와 중첩 펼친 값(D2·D3)이다(D3의 `issued` — 더한 Component 노드는 Entity가 없어 들지 않는다). 본문 없는(중첩만) prefab은 틀 대응에서 센 중첩 펼친 값이다. variant는 비었다.
-- 구현 꼴(PA1f3b1): 공개 헤더 `PrefabEditor/PrefabDuplicateRecord.h`. `nodes`·`entities`는 `EntityRemap` 표(Guid → Guid, `from` 정렬·중복 없음)다. 복제 계산은 쓰기 없는 부품 하나(`PreparePrefabCopy` — 원본 읽기·revision 대조·다시 매기기·사본 본문·사본 칸·사본 revision)로 나누고, 복제 hook은 그 결과를 sink에 쓰고 기록 hook은 그 결과에서 표를 뽑는다(같은 계산이라 같은 값 — 결정성). 기록 hook의 본문 읽기는 `AssetDuplicateGroup::ReadSourceBulk`다.
+- 구현 꼴(PA1f3b1): 공개 헤더 `PrefabEditor/PrefabDuplicateRecord.h`. `nodes`·`entities`는 `EntityRemap` 표(Guid → Guid, `from` 정렬·중복 없음)다. 복제 계산은 쓰기 없는 부품 하나(`PreparePrefabCopy` — 원본 읽기·revision 대조·다시 매기기·사본 본문·사본 칸·사본 revision)로 나누고, 복제 hook은 그 결과를 sink에 쓰고 기록 hook은 그 결과에서 표를 뽑는다(같은 계산이라 같은 값 — 결정성). 기록 hook의 본문 읽기는 `AssetDuplicateGroup::ReadSourceBulk`다. 기록 hook이 계산에 실패하면 Error 로그(원본 id·오류)를 남기고 그 오류를 돌려준다(묶음 `Record`는 hook 오류를 로그하지 않고, 복제 경로와 달리 sink 진단도 없다).
 - `resolvedRevision`: 사본의 Editor 구성 해석 키(`ComputePrefabResolvedRevision`)다(PA1f3b3 — 쓰는 곳 G7 `baseRevision`과 함께).
   - 입력은 사본 `contentRevision`(G8), 표(원본과 같다 — D5), 기준 키·참조 키다. 참조 키 차례는 구성 구조 차례(nested 차례 → overrides.added 차례 → nested[i].overrides.added 차례 — PrefabRevision.h)라 사본 id로 바뀌지 않는다.
   - 기준·참조 prefab이 묶음에 있으면 그 기록의 키, 없으면 지금 원형 키다(PrefabResolve의 키 걷기를 그대로 쓴다 — 새로 짜지 않는다).
@@ -105,14 +106,14 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
 
 #### 16.39.4 시험
 
-- AssetRuntime `AssetDuplicateGroup_*`: `CopyOf`, 필요할 때 기록(한 번만 hook), 순환 `Unsupported`, 표 밖 원본 `InvalidArgument`, hook 없음 `NotFound`.
+- AssetRuntime `AssetDuplicateGroup_*`: `CopyOf`, 필요할 때 기록(한 번만 hook), 순환 `Unsupported`, 표 밖 원본 `InvalidArgument`, hook 없음 `NotFound`. `ReadSourceBulk`(PA1f3b1): 표 밖 원본 InvalidArgument, 읽기 길 null NotFound, 읽기 오류 그대로, 성공이면 reader가 준 byte.
 - WorldBody `WorldBody_SoftRewriteTable`: Soft 다시 쓰기 표(여러 항목, 표 밖 값 그대로, 객체 경로 그대로, 결정성).
 - Prefab `PrefabOverride_RewriteSoftValues`: 값·key·추가 record payload 안 Soft 값, 표 밖 값 그대로, 손상 payload CorruptData, Soft key 다시 정렬.
 - ObjectSerialization `ObjectRecord_RewriteWireSoft*`: Record 안·Set 원소·Map 키 Soft 값을 바꾸고 경로·byte 수는 그대로, remap null InvalidArgument.
-- AssetDatabase `AssetDuplicate_Group*`: 묶음 문맥이 hook에 닿는다. `remap`과 묶음 표가 다르면 InvalidArgument. 레벨 사본이 묶음의 다른 레벨·일반 에셋을 Soft로 가리키면 사본 본문이 사본 id다. 평범한 prefab 복제의 payload 자기 참조가 사본 id다(G5). 단계별 거부(PA1f3a의 레벨 → 묶음 prefab·묶음 레벨 행은 `Unsupported`, 뒤 단계에서 받음으로 바뀜).
+- AssetDatabase `AssetDuplicate_Group*`: 묶음 문맥이 hook에 닿는다. `remap`과 묶음 표가 다르면 InvalidArgument. `newId`가 묶음 표의 사본 id와 다르면 InvalidArgument(PA1f3b1 리뷰). 레벨 사본이 묶음의 다른 레벨·일반 에셋을 Soft로 가리키면 사본 본문이 사본 id다. 평범한 prefab 복제의 payload 자기 참조가 사본 id다(G5). 단계별 거부(PA1f3a의 레벨 → 묶음 prefab·묶음 레벨 행은 `Unsupported`, 뒤 단계에서 받음으로 바뀜).
 - EditorBackend `EditorAssetSession_AdvancedCopyOpensSources`: 닫힌 원본 여럿이 쓰기 동안 열리고 끝에서 닫힌다(성공, 연 뒤 복제 실패, 여는 중 실패 — report.path는 그 원본). 열려 있던 것은 그대로다.
 - PrefabEditor `PrefabAsset_GroupDuplicateBodySoft`(PA1f3a): 본문 Actor의 Soft 칸이 B를 가리키는 P와 B를 함께 복사한다. P' 본문은 B'를 가리키고, P' revision이 P' 본문을 다시 정규화해 센 값과 같고, P'를 다시 복제할 수 있다. 평범한 복제 payload 자기 참조(G5)는 `PrefabSoftValues_DuplicateRewritesSelfPayload`다. 사본 revision은 `PrefabSoftValues_*` 시험에서 구성으로 다시 센 값과 맞춘다.
-- PrefabEditor `PrefabDuplicateRecord_*`(PA1f3b1): 기록 `nodes`가 사본 nodeInfo와 행마다 맞고(선언 subobject 포함), `entities`가 사본 본문 Actor Entity·중첩 펼친 값과 맞는다. variant는 빈 표다. 본문 없는 prefab은 중첩 펼친 값만이다. 같은 묶음에서 두 번 물으면 hook은 한 번이다. 원본 bulk를 읽을 수 없으면 그 오류다.
+- PrefabEditor `PrefabDuplicateRecord_*`(PA1f3b1): 기록 `nodes`가 사본 nodeInfo와 행마다 맞고(선언 subobject 포함), `entities`가 사본 본문 Actor Entity·중첩 펼친 값과 맞는다(실제 사본에서 읽어 대조 — 본문과 중첩이 함께 있는 prefab 포함). variant는 빈 표다. 본문 없는 prefab은 중첩 펼친 값만이다. 같은 묶음에서 두 번 물으면 hook은 한 번이다. 원본 bulk를 읽을 수 없으면 그 오류다(읽기 길 없음 NotFound, 읽기 오류 CorruptData 그대로).
 - PrefabEditor `PrefabAsset_GroupDuplicate*`(PA1f3b2·b3):
   - 바깥 O가 안쪽 I를 중첩하고 둘을 함께 복사한다. O' 중첩의 `prefab`은 I', `baseRevision`은 I' 원형의 키(열어 센 값과 같다). O' 본문에서 중첩 안을 가리키는 SoftEntityId와 집합 frame 값이 O'를 놓은 인스턴스의 I' 층 객체를 가리킨다. I' 노드를 주소로 둔 override(값·삭제·추가 parent)가 고아 없이 적용된다. `crossReferences` 대상 node도 I' 노드다.
   - variant V와 기준 B를 함께 복사한다. V' 기준은 B', B 노드 주소·값 override가 B' 노드에 적용된다.

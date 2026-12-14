@@ -257,8 +257,8 @@ struct AssetDuplicateResult {
 // 같다 — 별칭을 따른다), target은 새 논리 경로다. id가 null이면 새로 발급하고, 아니면 그 id로 쓴다
 // (부르는 쪽이 여러 사본의 id를 미리 정해 서로의 참조를 remap으로 잇는다). remap은
 // PackageWriteOptions::referenceRemap 규칙이다. group은 묶음 복제 문맥이다(Docs/Design/Prefab/
-// 31-GroupDuplicate.ko.md 16.39.2절 G4 — null이면 묶음 없음, 있으면 remap이 그 표와 같아야 한다 —
-// 다르면 InvalidArgument). 문자열·표·묶음은 부르는 동안만 쓴다.
+// 31-GroupDuplicate.ko.md 16.39.2절 G4 — null이면 묶음 없음, 있으면 remap이 그 표와 같고 id가 그
+// 표의 source 사본 id여야 한다 — 다르면 InvalidArgument). 문자열·표·묶음은 부르는 동안만 쓴다.
 struct AssetDuplicateRequest {
     StringView source{};
     StringView target{};

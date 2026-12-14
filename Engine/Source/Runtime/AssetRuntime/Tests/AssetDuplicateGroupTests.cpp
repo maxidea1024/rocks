@@ -6,7 +6,7 @@
 // 묶음 복제 문맥 시험이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G1): CopyOf와 표,
 // 필요할 때 한 번만 만드는 기록(종류마다 따로), 기록 hook 안에서 다른 원본 기록 찾기, 순환
 // Unsupported, 표 밖 원본 InvalidArgument, 기록 hook 없음·원본 찾기 실패 NotFound, hook 오류는 담아
-// 두지 않음, null 기록 InvalidArgument, hook 문맥의 group·사본 id.
+// 두지 않음, null 기록 InvalidArgument, hook 문맥의 group·사본 id, 원본 bulk 읽기(ReadSourceBulk).
 using namespace rocks;
 namespace asset_duplicate_group_tests_file {
 
@@ -164,7 +164,67 @@ struct GroupFixture {
                                         {FixedId(ClosedOriginal), FixedId(ClosedCopy)}};
 };
 
+// 원본 bulk 읽기 시험 값이다(ClosedOriginal은 읽기 오류, 나머지는 같은 byte).
+constexpr uint8 GroupBulkBytes[3] = {7, 8, 9};
+constexpr uint32 GroupBulkId = 42;
+uint32 bulkCalls = 0;
+void* bulkUser = nullptr;
+AssetId bulkOriginal{};
+uint32 bulkSeenId = 0;
+
+Result<Span<const uint8>> ReadGroupTestBulk(void* user, AssetId original,
+                                            const BulkDataRef& ref) noexcept {
+    ++bulkCalls;
+    bulkUser = user;
+    bulkOriginal = original;
+    bulkSeenId = ref.bulkId;
+    if (original == FixedId(ClosedOriginal)) {
+        return Result<Span<const uint8>>::Failure(ErrorCode::CorruptData);
+    }
+
+    return Result<Span<const uint8>>::Success(Span<const uint8>(GroupBulkBytes, 3));
+}
+
 } // namespace
+
+// 원본 bulk 읽기(16.39.2절 G1 — PA1f3b1): 표의 원본은 reader에 (user, 원본, ref)를 그대로 넘기고
+// 그 결과를 준다(읽기 오류도 그대로). 표 밖 원본은 reader를 부르지 않고 InvalidArgument, 읽기
+// 길이 null인 묶음은 NotFound다.
+TEST(AssetDuplicateGroup_ReadSourceBulk) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    GroupFixture fixture(env);
+    REQUIRE(fixture.Ready());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    const ObjectAccessContext access = fixture.registry.OwnerAccess();
+    BulkDataRef ref;
+    ref.bulkId = GroupBulkId;
+    bulkCalls = 0;
+    {
+        AssetDuplicateGroup blind(env.allocator, fixture.registry, access, hooks, fixture.table,
+                                  &FindGroupTestSource, &fixture.sources, nullptr);
+        CHECK(GroupErrorOf(blind.ReadSourceBulk(FixedId(FirstOriginal), ref)) ==
+              ErrorCode::NotFound);
+        CHECK(GroupErrorOf(blind.ReadSourceBulk(FixedId(OutsideAsset), ref)) ==
+              ErrorCode::InvalidArgument);
+    }
+
+    AssetDuplicateGroup group(env.allocator, fixture.registry, access, hooks, fixture.table,
+                              &FindGroupTestSource, &fixture.sources, &ReadGroupTestBulk);
+    auto read = group.ReadSourceBulk(FixedId(FirstOriginal), ref);
+    REQUIRE(read);
+    CHECK(read.Value().Data() == GroupBulkBytes && read.Value().Size() == 3);
+    CHECK(bulkCalls == 1 && bulkUser == &fixture.sources);
+    CHECK(bulkOriginal == FixedId(FirstOriginal) && bulkSeenId == GroupBulkId);
+    CHECK(GroupErrorOf(group.ReadSourceBulk(FixedId(ClosedOriginal), ref)) ==
+          ErrorCode::CorruptData);
+    CHECK(bulkCalls == 2 && bulkOriginal == FixedId(ClosedOriginal));
+    CHECK(GroupErrorOf(group.ReadSourceBulk(FixedId(OutsideAsset), ref)) ==
+          ErrorCode::InvalidArgument);
+    CHECK(GroupErrorOf(group.ReadSourceBulk(FixedId(FirstCopy), ref)) ==
+          ErrorCode::InvalidArgument);
+    CHECK(bulkCalls == 2);
+}
 
 // 표와 CopyOf: 표의 원본은 사본 id, 표 밖·null id는 null이다. 표는 받은 그대로다.
 TEST(AssetDuplicateGroup_CopyOfAndTable) {
@@ -175,7 +235,7 @@ TEST(AssetDuplicateGroup_CopyOfAndTable) {
     AssetTypeHookTable hooks(env.allocator, env.types);
     const ObjectAccessContext access = fixture.registry.OwnerAccess();
     AssetDuplicateGroup group(env.allocator, fixture.registry, access, hooks, fixture.table,
-                              &FindGroupTestSource, &fixture.sources);
+                              &FindGroupTestSource, &fixture.sources, nullptr);
     CHECK(group.Table().Data() == fixture.table && group.Table().Size() == 4);
     CHECK(group.CopyOf(FixedId(FirstOriginal)) == FixedId(FirstCopy));
     CHECK(group.CopyOf(FixedId(ClosedOriginal)) == FixedId(ClosedCopy));
@@ -199,7 +259,7 @@ TEST(AssetDuplicateGroup_RecordMadeOnce) {
     REQUIRE(registration);
     const ObjectAccessContext access = fixture.registry.OwnerAccess();
     AssetDuplicateGroup group(env.allocator, fixture.registry, access, hooks, fixture.table,
-                              &FindGroupTestSource, &fixture.sources);
+                              &FindGroupTestSource, &fixture.sources, nullptr);
     auto first = group.Record(FixedId(FirstOriginal), KindPlain);
     REQUIRE(first);
     REQUIRE(first.Value() != nullptr);
@@ -235,7 +295,7 @@ TEST(AssetDuplicateGroup_RecordErrors) {
     REQUIRE(registration);
     const ObjectAccessContext access = fixture.registry.OwnerAccess();
     AssetDuplicateGroup group(env.allocator, fixture.registry, access, hooks, fixture.table,
-                              &FindGroupTestSource, &fixture.sources);
+                              &FindGroupTestSource, &fixture.sources, nullptr);
     CHECK(GroupErrorOf(group.Record(FixedId(OutsideAsset), KindPlain)) ==
           ErrorCode::InvalidArgument);
     CHECK(GroupErrorOf(group.Record(AssetId{}, KindPlain)) == ErrorCode::InvalidArgument);
@@ -271,7 +331,7 @@ TEST(AssetDuplicateGroup_NestedRecordsAndCycle) {
     REQUIRE(registration);
     const ObjectAccessContext access = fixture.registry.OwnerAccess();
     AssetDuplicateGroup group(env.allocator, fixture.registry, access, hooks, fixture.table,
-                              &FindGroupTestSource, &fixture.sources);
+                              &FindGroupTestSource, &fixture.sources, nullptr);
     auto outer = group.Record(FixedId(FirstOriginal), KindChain);
     REQUIRE(outer);
     const auto& chained = static_cast<const GroupTestRecord&>(*outer.Value());
@@ -302,7 +362,7 @@ TEST(AssetDuplicateGroup_HookTableMakeRecord) {
     AssetTypeHookTable hooks(env.allocator, env.types);
     const ObjectAccessContext access = fixture.registry.OwnerAccess();
     AssetDuplicateGroup group(env.allocator, fixture.registry, access, hooks, fixture.table,
-                              &FindGroupTestSource, &fixture.sources);
+                              &FindGroupTestSource, &fixture.sources, nullptr);
     CHECK(GroupErrorOf(hooks.MakeDuplicateRecord(fixture.registry, access, firstObject,
                                                  IdOf<DerivedGameAsset>(), FixedId(FirstCopy),
                                                  group, KindPlain)) == ErrorCode::NotFound);

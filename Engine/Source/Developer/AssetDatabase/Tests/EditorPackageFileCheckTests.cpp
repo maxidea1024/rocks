@@ -6,7 +6,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/FileError.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 열린 패키지의 디스크 대조(CheckFile)·사라진 파일 표시(MarkMissing)·외부 변경 덮어쓰기
 // (overwriteExternal) 시험이다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.6절, AssetSystem
