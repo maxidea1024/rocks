@@ -436,7 +436,6 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
 
             static_cast<void>(pairs.TryPushBack(ScriptRegenerationPair{part.old, part.fresh}));
             remap(part.vm, part.fresh);
-            ++carried;
         }
     }
 
@@ -501,12 +500,19 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
             continue;
         }
 
+        // 끝내기 전에 짝 수를 센다(실패한 Finish가 새 객체와 그 부분을 정리하고 lose가 지운다).
+        uint32 parts = 0;
+        for (const detail::ScriptRegenerationPart& part : item.parts) {
+            parts += part.fresh.IsNull() ? 0 : 1;
+        }
+
         if (auto finished = regenerationHandler_->Finish(item.fresh); !finished) {
             lose(item, "finishing the new object", finished.Error(), false);
             continue;
         }
 
         ++made;
+        carried += parts;
     }
 
     regenerationHandler_->Reset();

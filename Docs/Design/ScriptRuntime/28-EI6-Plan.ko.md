@@ -905,3 +905,30 @@
 - **c5b-D5 실패:** 분리 실패(할당 등)는 시작 거부다(옛 객체를 끝내기 전 — reason). 쓰기 실패는 그 객체의 엔진 필드만 잃는다(Error 로그 — 객체는 잃지 않는다).
 - **c5b-D6 보고:** `regenerationFields`(옮긴 엔진 필드 수)·`regenerationFieldsDropped`(새 타입에 없거나 형식이 달라 버린 필드 수), 재생성 로그 줄에 붙인다.
 - **시험:** Core `AssignDetachedValues`(값·참조 필드, 통지 없음, 다른 객체로 옮김, 형식 다름 거부, 죽은 대상). ScriptWorld — 재생성 Actor의 바꾼 엔진 필드(예: 태그)와 짝 지은 component의 바꾼 엔진 필드가 옮겨지고 바꾸지 않은 필드는 새 기본값, 옮긴 참조 필드가 묶음 객체를 가리키면 새 객체로.
+
+### 32.51 EI6c5a2 — EI6c4e·c5a 리뷰 반영(개정 285)
+
+- **c5a2-D1 소유 Ref 옮김(32.49절 c5a-D1 정정):** 소유 component 필드(`let X = Component(...)`)는 쓰기 bit가 없으므로 제자리 옮김이 "쓴 필드만 옮김" 규칙으로 기본값(초안 null)을 써서 기존 instance의 VM 소유 Ref가 null이 됐다. 기본값 합성은 초안을 둔 Ref 자리를 표시하고(`Defaults::drafted`), 옮김은 그 자리를 쓰기 bit 없이도 옛 값(선언 subobject handle)으로 옮긴다. 기본값 합성은 초안 기록만 열고 캡처 표지(`capturing_`)는 켜지 않는다 — host 호출을 막지 않는다(c5a 전과 같음, 캡처하지 않는 클래스의 `$init` 거부를 피한다).
+- **c5a2-D2 보관 놓기(32.48절 c4e-D3 정정):** `ReleaseKept`는 되풀이마다 `TypeRegistry::CollectRetired`를 먼저 부른다 — 수거 없이는 공유 기록이 놓은 revision이 남아 되풀이가 효과가 없었다.
+- **c5a2-D3 표지 정리:** 집합 추가의 item 보관이 할당 실패면 뿌리와 Sparks 부분의 `regenerating` 표지를 지운다(그 item은 거부 정리가 보지 못한다).
+- **c5a2-D4 새 클래스 동결:** `Attach`는 공유 번호 찾기 전에 등록 문맥 기록(이번 reload가 더한 클래스 — 확정 전이라 `ClassForHandle`이 못 찾는다)이 종료 동결 목록에 있는지 본다(Warning·Busy — 32.44절 c4c-D1).
+- **c5a2-D5 보고:** `regeneratedParts`는 `Finish`까지 마친 뿌리의 짝만 센다.
+- **시험:** Rig `Seen`(Tick에서 `Gear.Value`를 읽는다)을 더했다 — 제자리 R2 뒤 Gear 값을 바꾸고 tick하면 `Seen`이 따라온다(소유 Ref 유지), Grow·Rebase 재생성 뒤 새 Gear를 읽는다(VM Ref 옮김), Grow 값 이동 3.
+- **남은 시험(EI6c5e 묶음):** 엔진 부분의 VM 옮김(엔진 component를 가리키던 Sparks 필드), 중첩 엔진 선언 subobject, 거부 경로(Sparks 아닌 뿌리·목록에 없는 subobject·부분 있는 되돌리기), 공유 사슬과 소유 component, 부분 `$init` fault·값 복원 실패, 할당 실패 표지 정리, Core `ReadDeclaredSubobjects`의 끝난 owner.
+
+### 32.52 EI6c5b 정정 — World 재생성 기록이 맡는다(개정 286)
+
+2026-12-15 코드 확인(32.50절을 구현 자리에 맞춘다):
+
+- 재생성 처리기(`ScriptWorldRegeneration`)의 `Capture`는 시작(종료 전)에, `Restore`는 VM 값 복원·부분 옮김 뒤·참조 교체 앞에 불린다 — 32.50절 c5b-D3의 시점과 같다. 엔진 필드는 엔진 객체(World Actor graph)의 것이므로 runtime이 아니라 World 재생성 기록이 분리·쓰기를 맡는다.
+- Actor의 엔진 상태 필드 중 `components`(소유 목록)·`rootComponent`(Root)·`entityGuid`, SceneComponent `attachParent`·`attachSocket`·`mobility`는 ReadOnly이고 편집 노출이 없다 — 새 graph·World 기록이 다시 만드는 불변식 상태라 옮기면 부착·소유가 깨진다.
+
+결정:
+
+- **c5b-D1 정정(대상 필드):** 32.50절 제외 목록(스크립트 외부 필드·선언 subobject 소유·목록·Root·부착 필드·Transient)에 이벤트 필드(`FieldKind::Event`)와 엔진이 유지하는 상태 필드(ReadOnly이면서 편집 노출이 `Edit`가 아닌 필드)를 더한다. 편집 노출된 ReadOnly 필드(태그·tick 설정·변환·가시성 등 — setter로 바꾸는 사용자 상태)는 옮긴다.
+- **c5b-D3 정정(자리):** `World::CaptureActorRegeneration`이 Actor와 그 선언 subobject(`ReadDeclaredSubobjects` 너비 우선)마다 대상 필드를 분리해 `ActorRegenerationRecord::fields`(`ActorRegenerationFields` — 옛 객체, 값 필드·상자, 참조 필드·참조 기록, 필드 모양)에 둔다. 값 상자가 Unsupported(강한 참조를 담은 값)면 참조 기록(`CaptureUndoReferences`)으로, 그것도 Unsupported면 그 필드는 분리하지 않고 버린 수로 센다(Warning 한 줄 — 객체·필드). 그 밖의 분리 실패는 `Capture` 실패(시작 거부 — c5b-D5)다. `RestoreActorRegeneration`은 owner·부착 복원보다 먼저 기록마다 remap한 새 객체(remap이 그대로 돌려주면 짝 없는 부분 — 그 필드는 버린 수)에 쓴다. 참조 기록은 쓰기 전에 remap으로 묶음의 옛 객체를 새 객체로 바꾼다(`UndoReferenceValue::ReplaceTargets` — 끝난 옛 객체는 묶음 게시의 대상 재확인에서 실패한다). weak 값은 뒤의 참조 교체가 바꾼다.
+- **c5b-D2 보충(형식):** 새 객체 타입에 같은 FieldId 필드가 없거나 모양(`FieldKind`·값·원소·키 형식·원소 상한)이 다르면 그 필드는 버린다.
+- **c5b-D4 보충:** `AssignDetachedValues(registry, access, const UndoTarget&) → Result<void>`(`EditObjects.h` — 대상 하나). 모양 검사·편집 진입 검사·적용 중 Busy는 `ApplyUndo`와 같고, 교환 뒤 Apply hook만 부른다(필드 통지·`AfterUndo`·관찰자 없음). 성공하면 상자·참조 기록은 바꾸기 전 새 객체 값을 담는다(버린다).
+- **c5b-D5 보충:** 쓰기 실패는 Error 로그("Engine fields of regenerated object #… were not carried …")로 그 객체의 필드만 잃고 `Restore`는 계속한다.
+- **c5b-D6 정정(보고 경로):** `RestoreActorRegeneration`의 `ActorRegenerationFieldOutcome&`(written·dropped·lost) out 인자, 처리기 `Restore`의 `ScriptRegenerationRestoreReport&`(fields·droppedFields) out 인자로 runtime 보고 `regenerationFields`·`regenerationFieldsDropped`에 더한다. 재생성 Info 줄에 붙인다.
+- **시험 보충:** Core `AssignDetachedValues`(값·참조 필드를 다른 같은 타입 객체로, 통지·관찰자 없음, 모양 다름 InvalidArgument, 죽은 대상, 적용 중 Busy). World `CaptureActorRegeneration`·`RestoreActorRegeneration`의 필드 옮김(태그·component 태그, 엔진 상태 필드 제외, 짝 없는 부분 버림). ScriptWorld — 재생성 Rig의 바꾼 `tags`·Gear의 `componentTags`가 옮고, 바꾸지 않은 필드는 새 기본값, 보고 수.

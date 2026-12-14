@@ -1182,7 +1182,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
     // 새 클래스 하나의 기본값(자기 구역만 — 필드 초기값은 상수식이라 instance마다 같다).
     struct Defaults {
         explicit Defaults(Allocator& allocator) noexcept
-            : scalars(allocator), refs(allocator), buffers(allocator) {
+            : scalars(allocator), refs(allocator), buffers(allocator), drafted(allocator) {
         }
 
         const VmLinkedModule* module = nullptr;
@@ -1190,6 +1190,9 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
         Array<uint64> scalars;
         Array<uint64> refs;
         Array<VmBuffer*> buffers;
+        // Ref 자리마다 `$init`이 소유 component 초안을 둔 자리인지다(32.51절 c5a2-D1 — 옮김에서
+        // 쓰기 bit가 없어도 옛 값을 옮긴다).
+        Array<uint8> drafted;
     };
 
     // 영향 instance 하나다. 임시 반영 뒤 배열은 옛 저장소를 쥔다(되돌리면 다시 새 저장소).
@@ -1237,9 +1240,10 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
 
     // 새 클래스의 기본값 레코드를 만든다(새 `$init`을 그 클래스 임시 저장소로 — 5절). 실패는
     // 할당자 오류, fault는 기본값 레코드 재합성 실패라 InvalidArgument다. 소유 component 생성
-    // (`let X = Component(...)`)은 초기값 캡처처럼 초안으로 받고 그 자리는 null로
-    // 둔다(ScriptRuntime 28장 32.49절 c5a-D1 — 소유 필드는 두 revision에 다 있어 옮겨지고 기본값을
-    // 쓰지 않는다, 구성이 바뀐 클래스의 instance는 재생성된다).
+    // (`let X = Component(...)`)은 초기값 캡처처럼 초안으로 받고 그 자리는 null로 두되 초안 자리로
+    // 표시한다(ScriptRuntime 28장 32.49절 c5a-D1·32.51절 c5a2-D1 — 그 필드는 쓰기 bit가 없어도 옛
+    // 값(선언 subobject handle)을 옮긴다, 구성이 바뀐 클래스의 instance는 재생성된다). host 호출은
+    // 막지 않는다(캡처 표지 없이 초안 기록만 연다).
     auto defaultsOf = [&](const VmLinkedModule* fresh, uint32 classIndex,
                           uint64 handle) noexcept -> Result<const Defaults*> {
         for (const Defaults& entry : defaults) {
@@ -1253,7 +1257,8 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
         made.module = fresh;
         made.classIndex = classIndex;
         if (!made.scalars.TryResize(entry.slots[0]) || !made.refs.TryResize(entry.slots[1]) ||
-            !made.buffers.TryResize(entry.slots[2]) || !defaults.TryPushBack(Move(made))) {
+            !made.buffers.TryResize(entry.slots[2]) || !made.drafted.TryResize(entry.slots[1]) ||
+            !defaults.TryPushBack(Move(made))) {
             return Result<const Defaults*>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -1263,6 +1268,10 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
         }
 
         for (uint64& value : stored.refs) {
+            value = 0;
+        }
+
+        for (uint8& value : stored.drafted) {
             value = 0;
         }
 
@@ -1285,17 +1294,17 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
         }
 
         VmInitialValues drafts(*allocator_);
-        capturing_ = true;
         capture_ = &drafts;
         const uint64 self[] = {handle};
         auto called = execution_.Call(*fresh, entry.initializer, {}, Span<const uint64>(self, 1),
                                       {}, FragmentLimits(false));
-        for (uint64& value : stored.refs) {
-            value = DraftIndex(value) != NoBytecodeIndex ? 0 : value;
+        for (usize slot = 0; slot < stored.refs.Size(); ++slot) {
+            const bool draft = DraftIndex(stored.refs[slot]) != NoBytecodeIndex;
+            stored.drafted[slot] = draft ? 1 : 0;
+            stored.refs[slot] = draft ? 0 : stored.refs[slot];
         }
 
         staging_ = Staging();
-        capturing_ = false;
         capture_ = nullptr;
         ReleaseInitialValues(drafts);
         if (!called) {
@@ -1484,7 +1493,11 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
                     // 옮김: 유지 자원은 그대로, 쓴 필드는 옛 값, 쓰지 않은 필드는 새 기본값(K5).
                     const BytecodeTypeField& previous = before.classFields[source];
                     const usize from = usize(oldStart[at][previous.bank]) + previous.offset;
-                    if ((declared.flags & BytecodeFieldHeld) != 0 ||
+                    const Defaults* const fallback = chainDefaults[at];
+                    const bool drafted = declared.bank == 1 && fallback != nullptr &&
+                                         declared.offset < fallback->drafted.Size() &&
+                                         fallback->drafted[declared.offset] != 0;
+                    if ((declared.flags & BytecodeFieldHeld) != 0 || drafted ||
                         VmBitOf(entry.written, oldBase[previous.bank] + from)) {
                         for (uint32 index = 0; index < declared.slots; ++index) {
                             copySlot(declared.bank, from + index, to + index);
