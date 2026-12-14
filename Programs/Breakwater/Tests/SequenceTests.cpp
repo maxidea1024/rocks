@@ -1,4 +1,5 @@
 #include "../Private/CameraRig.h"
+#include "../Private/DragonFlight.h"
 #include "../Private/Sequence.h"
 
 #include <cassert>
@@ -36,7 +37,31 @@ void CheckSequence() {
     assert(rig.View().yaw == CameraAt(0).yaw && rig.View().height == CameraAt(0).height);
     assert(rig.Playing());
 
+    // 한 바퀴 전체와 이음매에서 궤적, 자세, 추적 카메라에 컷이 없어야 한다.
+    DragonPose last = DragonAt(0);
+    bool river = false, summit = false, west = false, east = false;
+    for (int tick = 1; tick <= DragonPeriod * 120; ++tick) {
+        const DragonPose pose = DragonAt(tick / 120.0);
+        const double travel = hypot(pose.forward - last.forward, pose.right - last.right);
+        assert(travel > 2 && travel < 16);
+        assert(fabs(pose.height - last.height) < 10);
+        assert(fabs(remainder(pose.yaw - last.yaw, 360)) < 0.6);
+        assert(fabs(pose.pitch - last.pitch) < 0.5 && fabs(pose.roll - last.roll) < 0.5);
+        assert(fabs(remainder(pose.camera.yaw - last.camera.yaw, 360)) < 0.6);
+        assert(fabs(pose.camera.pitch - last.camera.pitch) < 0.5);
+        assert(hypot(pose.forward - pose.camera.forward, pose.right - pose.camera.right) > 2400);
+        river |=
+            fabs(pose.forward + 3700) < 300 && fabs(pose.right - 1100) < 1100 && pose.height < 3000;
+        summit |= hypot(pose.forward - 1000, pose.right) < 1100 && pose.height > 6500;
+        west |= pose.right < -7500;
+        east |= pose.right > 7500;
+        last = pose;
+    }
+    assert(river && summit && west && east);
+    rig.TrackDragon();
+    assert(rig.Tracking());
     rig.Citadel(0, true);
+    assert(!rig.Tracking());
     const Shot start = rig.View();
     rig.Submitted();
     for (int i = 0; i < 108 * 120; ++i) {

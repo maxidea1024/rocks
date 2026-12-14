@@ -6,7 +6,7 @@
 
 `P`로 현재 창의 전체 해상도 프레임을 작업 폴더의 `Breakwater-프레임번호.png`에 저장한다. 같은 이름의 파일은 덮어쓰지 않는다. 저장 시 GPU 읽기와 PNG 압축으로 일시 정지할 수 있다.
 
-`J`로 비룡을 추적하고 `R`로 계곡 순회를 다시 시작한다. 비룡은 27초마다 성을 한 바퀴 돌며 8초 길이의 날갯짓과 활공을 반복한다. 추적 카메라는 비룡의 앞쪽에서 날개 위를 지나 뒤쪽으로 이동한 뒤 돌아온다. 카메라를 바꿔도 골격 애니메이션과 비행은 계속된다.
+`J`로 비룡을 추적하고 `R`로 계곡 순회를 다시 시작한다. 비룡은 장터에서 다리로 내려가 동쪽 숲과 북쪽 능선, 서쪽 마을, 하류를 지나 성채 위로 올라간다. 72초 경로의 접선과 횡가속도로 자세를 정하며 8초 길이의 날갯짓과 활공을 반복한다. 추적 카메라는 별도 곡선을 따라 움직여 선회할 때도 수평을 유지한다. 카메라를 바꿔도 골격 애니메이션과 비행은 계속된다.
 
 첨탑 깃발은 glTF 머티리얼 확장 `ROCKS_wind_cloth`를 사용한다. UV0의 U가 0인 변을 깃대에 고정하고 1인 끝으로 갈수록 진폭을 키운다. 임포터가 시간과 UV에 따른 파동을 머티리얼 그래프로 만들어 정점 셰이더에서 변형한다.
 
@@ -46,7 +46,7 @@ dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=Breakwater /p:Configuration=Re
 
 ```sh
 echo "void CheckSequence(); int main() { CheckSequence(); }" > /tmp/bw-runner.cpp
-c++ -std=c++23 -Wall -Wextra -Werror Private/Sequence.cpp Private/CameraRig.cpp Tests/SequenceTests.cpp /tmp/bw-runner.cpp -o /tmp/bw-test
+c++ -std=c++23 -Wall -Wextra -Werror Private/Sequence.cpp Private/CameraRig.cpp Private/DragonFlight.cpp Tests/SequenceTests.cpp /tmp/bw-runner.cpp -o /tmp/bw-test
 /tmp/bw-test
 ```
 

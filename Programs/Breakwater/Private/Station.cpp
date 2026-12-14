@@ -1,5 +1,7 @@
 #include "Station.h"
 
+#include "DragonFlight.h"
+
 #include <math.h>
 
 #include <AssetRuntime/AssetLoader.h>
@@ -389,9 +391,10 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader, Scene sc
     }
 
     if (scene == Scene::Citadel) {
+        const auto start = DragonAt(0);
         if (auto result = AnimatedMesh(world, loader, "/Game/Breakwater/SK_Ashwing",
                                        "/Game/Breakwater/SK_Ashwing_Animation_0",
-                                       Vec3d(-3250, 0, 5800), &dragon_);
+                                       Vec3d(start.forward, start.right, start.height), &dragon_);
             !result) {
             return result;
         }
@@ -458,30 +461,12 @@ Shot Station::DragonView() const noexcept {
 }
 
 Result<void> Station::FlyDragon(World& world, double seconds) noexcept {
-    // 108초 순회 동안 네 바퀴 돈다. 카메라 북마크와 독립적으로 진행한다.
-    constexpr double Turn = 6.283185307179586;
-    dragonTime_ = fmod(dragonTime_ + seconds, 108.0);
-    const double a = Turn * dragonTime_ / 27.0;
-    const double s = sin(a);
-    const double c = cos(a);
-    const double x = 600 - 3850 * c;
-    const double y = 3850 * s;
-    const double z = 5800 + 430 * sin(2 * a) + 26 * cos(Turn * dragonTime_ / 2);
+    dragonTime_ = fmod(dragonTime_ + seconds, DragonPeriod);
+    const auto pose = DragonAt(dragonTime_);
     Transform at = Transform::Identity();
-    at.translation = Vec3d(x, y, z);
-    // 제작 좌표에서 주둥이는 -X 방향이다.
-    at.rotation = Rotator<double>(-10 * cos(2 * a), -90 - a * 360 / Turn, 12).ToQuaternion();
-    // 선회 바깥쪽에서 따라간다. 날개와 꼬리가 겹치는 전방 구도에서 위로 올라
-    // 날개막을 보여 준 뒤 옆을 지나 후방까지 연속해서 이동한다.
-    const double sweep = 0.5 - 0.5 * c;
-    const double bearing = (34 + 92 * sweep) * Turn / 360;
-    const double radius = 3170 + 380 * sweep;
-    const double rise = 400 + 1550 * s * s + 350 * sweep;
-    const double dx = radius * sin(a - bearing);
-    const double dy = radius * cos(a - bearing);
-    dragonView_ = {
-        x + dx, y + dy, z + rise, -atan2(rise, radius) * 360 / Turn, atan2(-dy, -dx) * 360 / Turn,
-        73};
+    at.translation = Vec3d(pose.forward, pose.right, pose.height);
+    at.rotation = Rotator<double>(pose.pitch, pose.yaw, pose.roll).ToQuaternion();
+    dragonView_ = pose.camera;
     return world.With<SceneComponent>(dragon_, [&](SceneComponent& component) noexcept {
         return component.SetRelativeTransform(at);
     });
