@@ -484,3 +484,15 @@
 - **c2-D4 깊이·실패:** 재귀 깊이(멤버·원소 합) 상한 32를 넘으면 그 값은 바탕 값(struct는 새 기본값, 컨테이너는 빈 값이 아니라 옛 값을 버리고 바탕 값 — 필드면 새 기본값)이고 손실이다. 실패는 c-D4와 같다(할당 OutOfMemory, `$default` fault·없음 InvalidArgument — 아무것도 바꾸지 않는다). 새 컨테이너는 원소 수가 옛 것 이하라 단일 버퍼 상한을 넘지 않는다.
 - **c2-D5 보고:** c-D5와 같다(일부라도 손실이면 lost).
 - **시험:** conformance 새 `Run/ReloadContainers`(`Array<Mode>`·`Array<Stats>`·`Set<Mode>`(충돌)·`Map<Mode, int>`(충돌)·`Map<string, Stats>`·`Array<Array<Mode>>`·`Array<Mode>?` null·값·struct 멤버 `Array<Mode>`, 빈 컨테이너, 쓰지 않은 필드 기본값), `ReloadConvert` golden 갱신(필요하면), 할당 실패 전수 `SparksConformance_RunGoldenAllocationFailureReloadContainers`.
+
+### 32.21 EI6b4c2 구현 — 컨테이너 값 변환(개정 255)
+
+2026-12-15 구현. 32.20절 c2-D1–c2-D5이고 아래만 더 정했다.
+
+- **변환기 API:** `VmReloadConverter`의 c1 종류 구분(`Classify`·`Enum`·`Struct`)을 `Convertible(표기)`(판정)와 `Value(표기, bank, slots, 옛, 바탕, 결과)`(slot 묶음 하나 — Buf는 포인터 비트, 결과는 참조를 쥔다)로 바꿨다. 필드·struct 멤버·컨테이너 원소가 같은 `ValueAt` 재귀를 쓴다: 배치가 같은 표기는 slot 복사, 종류가 바뀐 Sparks 이름이 있으면 바탕 값(손실), 그 밖은 컨테이너·struct·enum 규칙이다. 배치가 계약과 다르면(Buf 1이 아닌 컨테이너·struct, Scalar 1·2가 아닌 enum) InvalidArgument다.
+- **컨테이너(`ContainerAt`):** 버퍼 종류가 표기와 다르면 InvalidArgument, 원소가 없으면 공유, 깊이 상한이면 같은 배치의 빈 컨테이너(손실)다. 원소를 임시 배열에 변환해 `NewContainer`로 만들고 만든 쪽 참조를 놓는다. enum key(Scalar 1)는 새 case 수 크기의 표로 충돌을 본다.
+- **`$default` 기억:** 변환기가 타입마다 한 번 부른 값을 쥐고 소멸 때 놓는다(필드마다 변환기를 새로 만든다 — 기억은 한 필드 안 원소 몫).
+- **적용:** 변환 필드 slot은 2 이하(`MaxConvertedSlots` — `E?`)이고 Scalar 또는 Buf여야 한다(아니면 InvalidArgument).
+- **시험:** conformance 새 `Run/ReloadContainers`(삭제된 case가 든 `Array<Mode>`·`Array<Stats>`·`Array<Array<Mode>>` 손실, `Set<Mode>`·`Map<Mode, int>` key 충돌 — 먼저 온 원소, `Map<string, Stats>`·struct 멤버 `Array<Mode>` 변환, `Array<Mode>?` 값·null, 빈 컨테이너, 배치가 같은 `Array<string>` 옮김, 쓰지 않은 필드 기본값, 변환 필드를 쓰는 Keep 실행 취소 — `lost 5, converted 5, moved 1`), `SparksConformance_RunGoldenAllocationFailureReloadContainers`(할당 실패 전수).
+- 결과: SparksConformance 23, ScriptReload 18, Sparks 419, Script 337 통과.
+- 다음: EI6b5(32.2절 순서).
