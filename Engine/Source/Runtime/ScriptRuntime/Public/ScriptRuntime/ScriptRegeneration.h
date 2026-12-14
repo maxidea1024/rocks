@@ -1,0 +1,61 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks {
+
+// 재생성 묶음의 옛 객체와 새 객체 한 쌍이다(ScriptRegenerationHandler::Restore).
+struct ScriptRegenerationPair {
+    ObjectHandle old;
+    ObjectHandle fresh;
+};
+
+// R3 reload가 instance를 새로 만들 때 엔진 쪽을 맡는 처리기다(Docs/Design/ScriptRuntime/
+// 28-EI6-Plan.ko.md 32.40절 c4-D4·32.42절 c4b-D4 — UE FActorReplacementHelper·ReplaceActorHelper
+// 대응). 기반 클래스나 엔진 객체 배치가 바뀐 Sparks 클래스의 객체는 제자리에서 바꿀 수 없어 옛
+// 객체를 끝내고 같은 정체(World라면 Entity)로 새 revision 객체를 만든다. ScriptRuntime이 reload
+// 안에서 순서대로 부른다:
+//   Capture(옛 객체들) → [VM 값 보관] → End(옛 객체들) → [VM 적용·확정] →
+//   객체마다 Spawn → [VM 값 복원] → 객체마다 Restore → [참조 교체] → 객체마다 Finish → Reset
+// 실패 정리는 Discard(새 객체)다. 모두 Registry 소유 스레드에서, VM 실행 밖에서 불린다(End·
+// Finish는 스크립트 hook을 돌린다). 처리기는 떼기 전까지(ScriptRuntime::SetRegenerationHandler)
+// runtime보다 오래 살아야 한다.
+//
+// 사용 예(ScriptWorld가 World마다 둔다):
+//   class MyHandler final : public ScriptRegenerationHandler { ... };
+//   runtime.SetRegenerationHandler(&handler);
+class ScriptRegenerationHandler {
+public:
+    virtual ~ScriptRegenerationHandler() = default;
+
+    // 옛 객체들의 엔진 상태(정체·부착 등)를 기록한다(읽기 — 아무것도 바꾸지 않는다). 받을 수 없는
+    // 객체(예: World Actor가 아닌 component)면 Unsupported이고, 실패면 기록을 남기지 않는다.
+    virtual Result<void> Capture(Span<const ObjectHandle> objects) noexcept = 0;
+
+    // 옛 객체들을 곧바로 끝낸다(옛 revision의 Disable·Destroy hook이 돈다 — 되돌릴 수 없는 첫
+    // 단계). 실패하면 아무것도 끝내지 않았어야 한다.
+    virtual Result<void> End(Span<const ObjectHandle> objects) noexcept = 0;
+
+    // 기록한 옛 객체 old 대신 새 객체를 만든다(지금 현재 revision 타입 — hook은 아직 돌지 않는다).
+    virtual Result<ObjectHandle> Spawn(ObjectHandle old) noexcept = 0;
+
+    // 새 객체 fresh에 old의 기록을 되쓴다. pairs는 지금까지 만든 묶음의 (옛, 새) 쌍 전부다(부모·
+    // owner가 같이 재생성됐으면 새 객체를 가리킨다). 실패하면 호출자가 fresh를 Discard한다.
+    virtual Result<void> Restore(ObjectHandle old, ObjectHandle fresh,
+                                 Span<const ScriptRegenerationPair> pairs) noexcept = 0;
+
+    // 새 객체 생성을 끝낸다(Awake·Enable hook이 돈다). 실패하면 처리기가 새 객체를
+    // 정리한다(호출자는 Discard하지 않는다 — 예: World FinishSpawning은 실패한 Actor를 Spawn
+    // 실패처럼 정리한다).
+    virtual Result<void> Finish(ObjectHandle fresh) noexcept = 0;
+
+    // 끝내지 못한 새 객체를 버린다(실패 정리 — 실패는 처리기가 원인을 로그로 남긴다).
+    virtual void Discard(ObjectHandle fresh) noexcept = 0;
+
+    // 이번 묶음의 기록을 버린다(끝이나 거부 뒤).
+    virtual void Reset() noexcept = 0;
+};
+
+} // namespace rocks
