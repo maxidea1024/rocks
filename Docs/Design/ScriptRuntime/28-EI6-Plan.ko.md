@@ -420,3 +420,17 @@
 - **시험:** Core `TypeRevision_Revert`(클래스 — 현재 레코드 previous InvalidArgument, 새 revision lease Busy, 다른 ID InvalidArgument, 되돌린 token의 generation이 옛 것, 두 번째 되돌리기 StaleHandle, revision 1·옛 도구 이름 조회·새 이름 NotFound·retired 0, 옛 token `Unregister` 성공 / native 키를 바꾼 struct와 enum의 되돌리기 — 옛 native 조회 revision 1, 새 키 NotFound / Nest가 새 Point에 묶이면 Point Busy, Nest부터 되돌리면 `boundToRetired`·retired 0). ScriptRuntime `ScriptReload_RevisionAllocationFailures`가 실패 뒤 지금 revision 1(옛 객체·새 객체)·retired 0, 성공 뒤 2를 본다.
 - 결과: TypeRevision 8, ScriptReload 13, ScriptWorld 97, Script 332, TypeRegistry 10, Struct 204 통과.
 - 다음: EI6b4b2(값 타입 준비·확정·옛 기록 수명·필드 dispatch 형식 검사).
+
+### 32.17 EI6b4b2 구현 — 선언 enum·struct 교체(개정 251)
+
+2026-12-15 구현. 32.15절 b4b-D3–D7이고 아래만 다르거나 더 정했다.
+
+- **준비(`ScriptReloadValues.cpp` `StageValueTypes`):** R2 판정은 선언 enum·struct가 바뀐 모듈도 R2로 둔다(거부 삭제). 대상은 R2 모듈의 선언마다 선언 서명(`AppendDeclaredTypeSignature` — 서명 함수를 타입 하나 단위로 나눴다)이 다르거나 새 것, 그리고 바뀐·없어진 타입을 멤버 값·원소·키로 담는 struct(고정점)다. 대상 struct의 모듈이 다시 빌드되지 않았으면 Unsupported, 등록을 함께 쓰는 모듈이면 EI6b5 Unsupported다. 등록 본문(`RegisterEnums`·`RegisterStructs`·`RegisterStruct`)이 `valueRevision_` 동안 revision 모드로 돈다: 대상만 처리하고, 지금 기록이 있으면 그 lease를 먼저 쥔 뒤 `RegisterRevision`(없으면 등록), 준비 목록에 넣은 곧바로 옛 host 배치를 대체됨으로 둔다(`SupersedeStructLayout`). 대상이 아닌 선언 struct는 지금 기록이 있으면 등록됨, 없으면 건너뜀으로 시작한다. 지금 기록이 있는 struct가 새 bytecode에서 건너뛰어지면(멤버 형식 등) 그 사유로 Unsupported, enum case ID 발급 대기도 Unsupported다.
+- **클래스:** 바뀐·없어진 값 타입을 필드 값·원소·키나 이벤트 매개변수로 쓰는 클래스는 필드 schema가 같아도 R2다(`UsesRevisedValueTypes`). R2가 아닌 모듈의 그런 클래스도 준비하고, 그 모듈이 다시 빌드되지 않았으면 Unsupported다.
+- **확정(b4b-D4 정정):** 바뀐 기록도 제자리가 아니라 모듈 범위 끝으로 옮긴다 — 바뀐·새 기록을 등록 순(멤버 타입이 앞)으로 범위 끝에 넣어 모듈을 떠날 때의 역순 해제가 멤버 lease에 막히지 않는다. 바뀌지 않은 선언은 바뀐 타입을 담지 않으므로 앞에 남는다. 옛 기록은 확정 때 자기 lease와 기본 이미지를 놓는다(옛 revision이 회수될 수 있게 — 배치 은퇴는 기록을 놓을 때). 대체된 배치의 기본 이미지는 다시 만들지 않는다(`DefaultImage` StaleHandle — 지금 revision 값과 모양이 다르다).
+- **옛 기록 수명(b4b-D5):** `ReleaseRetiredValues`는 회수·놓기를 놓은 것이 없을 때까지 되풀이한다(struct 기록을 놓으면 멤버 revision이 회수된다). reload 끝과 `NotifyFrameEnd`가 `ReleaseRetiredClasses` 뒤에 부른다.
+- **되돌리기(b4b-D6 정정):** 클래스 되돌리기·준비 버림 뒤 값 타입을 등록 역순으로 struct마다 자기 lease를 놓고 host 배치를 복원(`RestoreStructLayout` — 새 배치 은퇴, 옛 배치를 다시 지금으로)한 다음 `RevertRevision`(새 선언은 `Unregister`)하고 기록을 곧바로 놓는다(그 멤버 lease가 다음 되돌리기를 막지 않게).
+- **필드 dispatch(b4b-D7):** 값·원소·키의 종류·대상 ID와 struct lease revision을 본다(flag는 보지 않는다 — 노출 변경은 등록 비교가 맡는다).
+- **시험:** `ScriptReload_StructRevision`(멤버 추가 → Pair revision 2·클래스 R2·새 멤버 기본값·옛 기록 0·`boundToRetired` 0, struct 삭제 → 등록 해제), `ScriptReload_StructRevisionPending`(Borrow 중 객체의 struct 필드 읽기 실패·Error, 프레임 끝 교체 뒤 옛 클래스·struct 기록 사슬 회수), `ScriptReload_EnumRevision`, `ScriptReload_StructRevisionRollback`(struct 변경 + 기반 변경 거부 → Pair revision 1·옛 배치 그대로, 다음 reload가 revision 2), `ScriptReload_StructAllocationFailures`(할당 실패 전수). 거부 시험(`ScriptReload_RefusesOtherChanges`·`ScriptWorld_ReloadRefusalKeepsRevision`)은 기반 클래스 변경(R3 — EI6c)으로 바꿨다.
+- 결과: ScriptReload 18, ScriptWorld 97, TypeRevision 8, Script 337, Sparks 417, Struct 208, Enum 46, ExternalField 35 통과.
+- 다음: EI6b4c(VM 값 migration — 상세를 먼저 적는다).

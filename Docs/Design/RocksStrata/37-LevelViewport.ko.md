@@ -1,6 +1,6 @@
 ## 37. 레벨 viewport(ST9b 상세 설계)
 
-상태: 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
+상태: 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
 
 이 장은 셸 가운데의 레벨 viewport 자리("The level viewport will appear here.", 20장 STD157)를 실제 장면 화면으로 바꾼다. 범위는 다음과 같다.
 
@@ -125,7 +125,7 @@ picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
 | ST9b1 | UI 툴킷 33장에 pre-draw hook을 먼저 적는다. `UiWindowSet` pre-draw hook(`Step`·`RenderNow`), `EditorLaneProcessor`, `ShellSceneRendering` 뼈대(연결 없음·렌더 타깃·시험 입구), `FillEditorViewSettings`, 셸 링크에 Renderer, `StandaloneShaderHost.h` 주석 | 없음 |
 | ST9b2 | `EditorViewport` 모듈: 요소·렌더 타깃 리사이즈·카메라·조작·view 채우기·원천 추상·Realtime 저장 | 없음 |
 | ST9b3 | `LevelViewportPanel`·툴바·편집 World subsystem(STD194)·셸 view 공급·view 토큰. 배치 위치를 viewport 카메라 앞 일정 거리로(36.6절 3·STD186 — picking 없이) | 없음(장면은 SP-AS5 전 안내 글) |
-| ST9b4 | SP-AS5 원천으로 연결·캐시를 만들고(연결이 생기면 열린 레벨 Render 상태 재등록 — STD194) 편집 World를 그린다. 호스트 `TextureRenderCache`와 lane 통지 나눔 | SP-AS5, 렌더용 파생 데이터(37.8절) |
+| ST9b4 | SP-AS5 원천으로 연결·캐시를 만들고(셸이 원천을 만들어 서비스로 올리고 셸 프레임마다 `Tick` 한 번 — Engine 프레임 밖, 원천은 셸 viewport·Tryout의 모든 `AssetManager` 뒤 파괴)(연결이 생기면 열린 레벨 Render 상태 재등록 — STD194) 편집 World를 그린다. 호스트 `TextureRenderCache`와 lane 통지 나눔 | SP-AS5, 렌더용 파생 데이터(37.8절) |
 
 ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 놓기(ST9c), 29장 STD116 구성 요소 트리(ST9b와 함께), 20장 모드 콤보, 07장 viewport 합성 서술(이제 UI 렌더 타깃 — 렌더 41장 VT4).
 
@@ -142,7 +142,8 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 
 | ID | 내용 | 맡는 쪽 | 쓰는 단계 |
 |---|---|---|---|
-| SP-AS5 | 에디터 패키지 원천 `AssetManager`(35장 STD177 — 셸이 하나 두고 레벨 viewport·Tryout Engine이 함께 씀. 35장 서술을 이에 맞춘다). 렌더가 바로 쓸 파생 데이터(머티리얼 셰이더 artifact·메시 버퍼·텍스처 mip)를 주는지 확인하고, 아니면 새 선행으로 나눈다 | 런타임 세션 | ST9b4 |
+| SP-AS5 | 에디터 에셋 원천 `EditorAssetSource`(35장 STD177 — AssetSystem 22장 개정 4: 셸은 원천 하나를 공유하고 `AssetManager`는 Engine마다 따로다. 셸 viewport의 `AssetManager`는 `CreateEngineAssetManager`로 만든다). 원천은 프로세스 안 cook-on-the-fly라 텍스처 mip·메시 버퍼가 온다 | 런타임 세션(AS5a–AS5f) | ST9b4 |
+| SP-AS6 | 개발 머티리얼 셰이더 공급(SP-AS5 원천이 주지 않음 — 그 전에는 렌더러가 머티리얼마다 엔진 기본 머티리얼로 그린다, Renderer RS0b) | 머티리얼 세션 | ST9b4 머티리얼 |
 | SP-RN6 | 편집 보기 모드(Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — UE `EViewModeIndex`)를 `ViewDesc`에 | 렌더 세션 | ST9b3 뒤 View Modes |
 | SP-RN7 | Tryout Engine의 `RenderSceneEngineSubsystem`에 셸 공유 연결을 붙이는 hook(기본 맵 열기 전 — `Engine::Initialize` 안 `OnEngineReady` 전) | 런타임 세션 | ST10e |
 
@@ -150,5 +151,6 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 3 | 2026-12-15 | SP-AS5 설계 확정(AssetSystem 22장 개정 4)에 맞춤: 37.8절 SP-AS5 — 원천 하나 공유·`AssetManager`는 Engine마다(`CreateEngineAssetManager`), SP-AS6 행(머티리얼 셰이더), ST9b4에 원천 Tick·파괴 순서 |
 | 2 | 2026-12-14 | 설계 리뷰 반영. 장면 프레임은 배치 뒤·그리기 앞 hook(STD199 — `Step`·`RenderNow`). Realtime은 `InvalidatePaint`와 연결 변경 다시 그리기, Tryout 중 꺼짐(STD197), Realtime 자리는 Performance and Scalability·Ctrl+R, 저장 키·EditorTests(STD203). 편집 World는 `outerSubsystems`로 만들 때 연결(STD194). view 토큰·handle 다시 읽기·World 수명(STD192·STD200), 종료 순서(STD201), 건너뛰기(STD202). Path Tracing 항목 뺌. 렌더 타깃은 서비스가 소유. view 채우기에 `frameIndex`·`cut`·`editorView` 호출자 결정, 공용 `FillEditorViewSettings`. 처리기 재료·셰이더 등록 시점 바로잡음. UE 조작·속도 사실 바로잡음(아무 단추 비행, R·F·Z·C, 휠 96 cm, 직교 marquee, Frame Selected). 시험 절(37.5) 새로 둠, ST9b1 시험은 Thread lane·캡처·프레임마다 색. 선행 SP-RN7, SP-AS5 파생 데이터 확인 |
 | 1 | 2026-12-14 | 첫 설계: UE 확인 사실(렌더 타깃·모듈·툴바·Realtime·속도·조작), STD189–STD198, 구조, 단계 ST9b1–ST9b4, UE와 다른 점, 선행 SP-AS5·SP-RN6 |

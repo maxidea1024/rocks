@@ -91,12 +91,12 @@ constexpr StringView ProgramDefault = R"(class Walker : Actor {
 }
 )";
 
-// Sparks struct를 더한 revision이다(EI6b4라 거부).
-constexpr StringView ProgramStruct = R"(struct Pair {
-    var A: int = 1;
+// Walker의 기반을 새 Sparks 클래스 Base로 바꾼 revision이다(기반 변경 — R3, EI6c라 거부).
+constexpr StringView ProgramRebase = R"(open class Base : Actor {
+    var Level: int = 0;
 }
 
-class Walker : Actor {
+class Walker : Base {
     var Steps: int = 0;
     var Zero: int = 0;
     var Fail = false;
@@ -153,13 +153,13 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Walker.Fail", "id": "00000000000000000000000000000c13", "aliases": [], "retired": false }
 ] })json";
 
-constexpr StringView StructManifest = R"json({ "schema": 1, "entries": [
+constexpr StringView RebaseManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Walker", "id": "00000000000000000000000000000c01", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Walker.Steps", "id": "00000000000000000000000000000c11", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Walker.Zero", "id": "00000000000000000000000000000c12", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Walker.Fail", "id": "00000000000000000000000000000c13", "aliases": [], "retired": false },
-{ "kind": "type", "name": "Game/Main.Pair", "id": "00000000000000000000000000000c02", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Pair.A", "id": "00000000000000000000000000000c14", "aliases": [], "retired": false }
+{ "kind": "type", "name": "Game/Main.Base", "id": "00000000000000000000000000000c02", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Base.Level", "id": "00000000000000000000000000000c14", "aliases": [], "retired": false }
 ] })json";
 
 constexpr TypeId WalkerType{0, 0xc01};
@@ -187,7 +187,7 @@ void ObserveReload(void* context, const ScriptSessionReload& result) noexcept {
 struct Fixture {
     Fixture() noexcept
         : types(allocator), modules(types, allocator), schema(allocator), first(allocator),
-          second(allocator), defaults(allocator), pair(allocator), noTick(allocator),
+          second(allocator), defaults(allocator), rebase(allocator), noTick(allocator),
           slow(allocator), session(allocator), reason(allocator) {
         prepared = Prepare();
     }
@@ -218,11 +218,11 @@ struct Fixture {
         v1 = first.Build(schema.View(), ProgramV1, "Main.spark", Manifest);
         v2 = second.Build(schema.View(), ProgramV2, "Main.spark", Manifest);
         changed = defaults.Build(schema.View(), ProgramDefault, "Main.spark", Manifest);
-        paired = pair.Build(schema.View(), ProgramStruct, "Main.spark", StructManifest);
+        rebased = rebase.Build(schema.View(), ProgramRebase, "Main.spark", RebaseManifest);
         untick = noTick.Build(schema.View(), ProgramNoTick, "Main.spark", Manifest);
         slowed = slow.Build(schema.View(), ProgramSlow, "Main.spark", Manifest);
-        const Compiled* const all[] = {&first, &second, &defaults, &pair, &noTick, &slow};
-        const sparks::BytecodeModule* const built[] = {v1, v2, changed, paired, untick, slowed};
+        const Compiled* const all[] = {&first, &second, &defaults, &rebase, &noTick, &slow};
+        const sparks::BytecodeModule* const built[] = {v1, v2, changed, rebased, untick, slowed};
         for (usize at = 0; at < sizeof(built) / sizeof(built[0]); ++at) {
             if (built[at] == nullptr) {
                 return FailWith("compile", all[at]->FirstDiagnostic());
@@ -316,13 +316,13 @@ struct Fixture {
     Compiled first;
     Compiled second;
     Compiled defaults;
-    Compiled pair;
+    Compiled rebase;
     Compiled noTick;
     Compiled slow;
     const sparks::BytecodeModule* v1 = nullptr;
     const sparks::BytecodeModule* v2 = nullptr;
     const sparks::BytecodeModule* changed = nullptr;
-    const sparks::BytecodeModule* paired = nullptr;
+    const sparks::BytecodeModule* rebased = nullptr;
     const sparks::BytecodeModule* untick = nullptr;
     const sparks::BytecodeModule* slowed = nullptr;
     ScriptSession session;
@@ -506,7 +506,7 @@ TEST(ScriptWorld_ReloadHookRevision) {
     CHECK(logs.Warnings() == 0);
 }
 
-// 거부: Sparks struct를 더한 revision은 Unsupported(원인 — EI6b4, 관찰자·Error 로그)이고 이전
+// 거부: 기반 클래스를 바꾼 revision은 Unsupported(원인 — EI6c, 관찰자·Error 로그)이고 이전
 // revision이 돈다. 요청은 비워져 다음 프레임에 되풀이하지 않는다. 빈 요청·모듈 목록 변경도
 // 거부한다.
 TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
@@ -516,12 +516,13 @@ TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
     REQUIRE(fixture.Open());
     auto walker = fixture.world->SpawnActor(WalkerType);
     REQUIRE(walker);
-    REQUIRE(fixture.Request(fixture.paired));
+    REQUIRE(fixture.Request(fixture.rebased));
     REQUIRE(fixture.Tick());
     CHECK(fixture.observed.count == 1);
     CHECK(fixture.observed.error == ErrorCode::Unsupported);
     CHECK(fixture.session.LastReload().reason.Find(
-              "EI6b4 handles that", StringComparison::CaseSensitive) != StringView::NotFound);
+              "changes its base class; that needs an R3 reload (EI6c)",
+              StringComparison::CaseSensitive) != StringView::NotFound);
     CHECK(!fixture.session.ReloadPending());
     REQUIRE(fixture.Tick());
     CHECK(fixture.observed.count == 1);
