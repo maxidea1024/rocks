@@ -107,7 +107,8 @@ using AssetIdSet = HashSet<AssetId, SeededHash<AssetId>>;
 class TargetWalk {
 public:
     TargetWalk(Allocator& allocator, const CookTargetRequest& request, CookTargetSet& out) noexcept
-        : allocator_(allocator), request_(request), out_(out), never_(allocator),
+        : allocator_(allocator), request_(request), out_(out),
+          source_(request.mode == CookTargetMode::EditorSource), never_(allocator),
           primary_(allocator), primaryList_(allocator), visited_(allocator), excluded_(allocator),
           queue_(allocator), reversed_(allocator), reverseQueue_(allocator) {
     }
@@ -120,6 +121,26 @@ public:
 
         if (auto marked = MarkPrimaryAssets(); !marked) {
             return marked;
+        }
+
+        // 원천은 인자만 뿌리다(22.4절 3 — 엔진 필수·alwaysCook·PrimaryAsset 규칙은 뿌리가 아니다).
+        if (source_) {
+            for (usize index = 0; index < request_.paths.Size(); ++index) {
+                if (auto added = AddSourceRoots(request_.paths[index], static_cast<uint32>(index));
+                    !added) {
+                    return added;
+                }
+            }
+
+            for (usize processed = 0; processed < queue_.Size();) {
+                Process(*queue_[processed++]);
+            }
+
+            if (error_ != ErrorCode::None) {
+                return Result<void>::Failure(error_);
+            }
+
+            return Finish();
         }
 
         // 엔진 필수 에셋은 전체·부분 쿠킹 모두 먼저 뿌리다(10.4절 결정 2 — 부분 쿠킹에서도 기존
@@ -196,9 +217,11 @@ private:
     // 타입이 EditorOnly 클래스인지다(EditorOnly 에셋은 NeverCook과 같은 규칙 — 결정 4, A4e2b). 대표
     // 타입이 이 프로세스에 없으면(NotFound — 로드되지 않은 모듈) 판정하지 않는다(키 단계가
     // UnsupportedVersion 오류를 낸다). 그 밖의 조회 오류는 함수 오류로 남긴다.
+    // 원천 모드는 EditorOnly 클래스만 본다(에디터 프로세스는 neverCook·에디터 콘텐츠를 쓴다
+    // — 22.4절 3).
     bool IsNever(const AssetIndexEntry& entry) noexcept {
-        if (IsEngineEditorContentKey(entry.key.View()) ||
-            AnyMatches(never_.View(), entry.key.View())) {
+        if (!source_ && (IsEngineEditorContentKey(entry.key.View()) ||
+                         AnyMatches(never_.View(), entry.key.View()))) {
             return true;
         }
 
@@ -373,33 +396,8 @@ private:
         }
 
         Array<const AssetIndexEntry*> entries(allocator_);
-        if (matcher.kind == CookPathKind::Asset) {
-            auto path = ParseLogicalPath(allocator_, text, nullptr);
-            if (!path) {
-                return Result<void>::Failure(path.Error());
-            }
-
-            // FindByPath의 오류는 NotFound·AlreadyExists뿐이다.
-            auto found = request_.index->FindByPath(path.Value());
-            if (found) {
-                if (auto pushed = entries.TryPushBack(found.Value()); !pushed) {
-                    return pushed;
-                }
-            } else if (found.Error() == ErrorCode::AlreadyExists) {
-                // 같은 경로 파일이 둘 이상이다 — 어느 것도 뿌리로 고를 수 없다.
-                Diagnose(AssetDiagnosticCode::DuplicatePath, false, {}, {}, setting);
-                return Result<void>::Success();
-            }
-        } else {
-            const StringView directory(text.Data(), text.ByteCount() - 1);
-            if (auto listed = request_.index->ListUnder(directory, true, entries); !listed) {
-                return listed;
-            }
-        }
-
-        if (entries.IsEmpty()) {
-            Diagnose(AssetDiagnosticCode::InvalidPath, fromSettings, {}, {}, setting);
-            return Result<void>::Success();
+        if (auto listed = ListRootEntries(text, matcher, setting, entries, fromSettings); !listed) {
+            return listed;
         }
 
         // 항목 자신이 에디터 콘텐츠인지다: 에셋은 그 키, 디렉터리는 `/Engine/Editor/` 자신이거나 그
@@ -429,6 +427,74 @@ private:
                     MarkReverse(*entry);
                 }
             }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 원천 모드의 인자 뿌리다(22.4절 3): 에셋 경로만 받고(디렉터리는 InvalidArgument — 준비자
+    // Begin은 에셋 하나다), 없음·같은 경로는 게임 부분 쿠킹과 같은 오류 진단이고, EditorOnly
+    // 클래스는 오류 NeverCookReferenced다(원천은 그 에셋을 줄 수 없다). 역방향 Build는 넓히지
+    // 않는다.
+    Result<void> AddSourceRoots(StringView text, uint32 setting) noexcept {
+        PathMatcher matcher(allocator_);
+        if (auto made = MakeMatcher(allocator_, text, matcher); !made) {
+            return made;
+        }
+
+        if (matcher.kind != CookPathKind::Asset) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Array<const AssetIndexEntry*> entries(allocator_);
+        if (auto listed = ListRootEntries(text, matcher, setting, entries, false); !listed) {
+            return listed;
+        }
+
+        for (const AssetIndexEntry* entry : entries) {
+            if (entry->duplicateId) {
+                Diagnose(AssetDiagnosticCode::DuplicateAssetId, false, entry->id, {}, setting);
+            } else if (IsNever(*entry)) {
+                Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, entry->id, {}, setting);
+            } else {
+                Enqueue(*entry);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // text가 가리키는 항목을 entries에 모은다. 같은 경로 파일 둘 이상이면 오류 DuplicatePath,
+    // 아무것도 없으면 InvalidPath(fromSettings면 경고)를 남기고 entries는 빈다.
+    Result<void> ListRootEntries(StringView text, const PathMatcher& matcher, uint32 setting,
+                                 Array<const AssetIndexEntry*>& entries,
+                                 bool fromSettings) noexcept {
+        if (matcher.kind == CookPathKind::Asset) {
+            auto path = ParseLogicalPath(allocator_, text, nullptr);
+            if (!path) {
+                return Result<void>::Failure(path.Error());
+            }
+
+            // FindByPath의 오류는 NotFound·AlreadyExists뿐이다.
+            auto found = request_.index->FindByPath(path.Value());
+            if (found) {
+                if (auto pushed = entries.TryPushBack(found.Value()); !pushed) {
+                    return pushed;
+                }
+            } else if (found.Error() == ErrorCode::AlreadyExists) {
+                // 같은 경로 파일이 둘 이상이다 — 어느 것도 뿌리로 고를 수 없다.
+                Diagnose(AssetDiagnosticCode::DuplicatePath, false, {}, {}, setting);
+                return Result<void>::Success();
+            }
+        } else {
+            const StringView directory(text.Data(), text.ByteCount() - 1);
+            if (auto listed = request_.index->ListUnder(directory, true, entries); !listed) {
+                return listed;
+            }
+        }
+
+        if (entries.IsEmpty()) {
+            Diagnose(AssetDiagnosticCode::InvalidPath, fromSettings, {}, {}, setting);
         }
 
         return Result<void>::Success();
@@ -495,7 +561,8 @@ private:
 
     void Process(const AssetIndexEntry& entry) noexcept {
         const AssetId id = entry.id;
-        const bool soft = request_.settings->cookSoftReferences;
+        // 원천은 Soft를 따라가지 않는다(로더가 Soft 대상을 로드하지 않는다 — 22.4절 3).
+        const bool soft = !source_ && request_.settings->cookSoftReferences;
         for (const PackageDependencyEntry& dependency : entry.dependencies) {
             const bool hard = dependency.kind == PackageDependencyKind::Hard;
             if (hard || (soft && dependency.kind == PackageDependencyKind::Soft)) {
@@ -680,6 +747,8 @@ private:
     Allocator& allocator_;
     const CookTargetRequest& request_;
     CookTargetSet& out_;
+    // 에디터 원천 모드인지다(22.4절 3).
+    bool source_ = false;
     Array<PathMatcher> never_;
     AssetIdSet primary_;
     Array<const AssetIndexEntry*> primaryList_;
@@ -702,6 +771,16 @@ Result<void> ComputeCookTargets(Allocator& allocator, const CookTargetRequest& r
     out.diagnostics.Clear();
     if (request.index == nullptr || request.types == nullptr || request.settings == nullptr ||
         request.engineContent == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 원천은 인자만 뿌리이고 재사용은 PlanCookReuse다(22.4절 3).
+    if (request.mode == CookTargetMode::EditorSource &&
+        (request.paths.IsEmpty() || request.existing != nullptr)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (request.mode != CookTargetMode::Game && request.mode != CookTargetMode::EditorSource) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

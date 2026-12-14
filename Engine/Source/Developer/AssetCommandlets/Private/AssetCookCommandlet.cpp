@@ -143,7 +143,8 @@ uint32 RemainingWait(uint32 waitMilliseconds, uint64 startNanoseconds) noexcept 
 bool LockCookRoot(CommandletOutput& output, Allocator& allocator, CookRootLock& lock,
                   StringView saved, StringView profile, StringView root, uint32 waitMilliseconds,
                   Result<int32>& failure) noexcept {
-    if (auto held = lock.Acquire(allocator, saved, profile, waitMilliseconds); !held) {
+    if (auto held = lock.Acquire(allocator, saved, CookRootKind::Game, profile, waitMilliseconds);
+        !held) {
         failure = held.Error() == ErrorCode::OutOfMemory ? Result<int32>::Failure(held.Error())
                   : held.Error() == ErrorCode::Busy
                       ? Fail(output, allocator, CookName, 1,
@@ -704,7 +705,8 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     }
 
     StringBuilder<LineBytes> root(allocator);
-    if (auto made = AppendCookedRoot(root, session.layout.SavedDirectory(), profile.id.View());
+    if (auto made = AppendCookedRoot(root, session.layout.SavedDirectory(), CookRootKind::Game,
+                                     profile.id.View());
         !made) {
         return Result<int32>::Failure(made.Error());
     }
