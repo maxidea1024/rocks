@@ -190,7 +190,7 @@ blades = pixels(bpy.data.images.load(str(MAPS / "shrub_02_Diffuse.jpg")))
 alpha = bpy.data.images.load(str(MAPS / "shrub_02_Alpha.jpg"))
 alpha.colorspace_settings.name = "Non-Color"
 blade = texture(
-    sedge, "Base Color", packed("Rush", blades[:, :, :3] * (0.68, 0.75, 0.44), pixels(alpha)[:, :, 0])
+    sedge, "Base Color", packed("Rush", blades[:, :, :3] * (0.213, 0.335, 0.137), pixels(alpha)[:, :, 0])
 )
 sedge.node_tree.links.new(
     blade.outputs["Alpha"], sedge.node_tree.nodes.get("Principled BSDF").inputs["Alpha"]
@@ -256,6 +256,17 @@ def block(x, y, z, w, d, h, m, a=0):
         for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))
     ]
     prism(ring, (0, 0, h), m)
+    if m in (wood, cedar, boards):
+        # 각 면의 긴 변을 따라 결을 잡는다. 판재는 가로결, 참나무는 세로결이다.
+        for index in range(len(g.faces) - 6, len(g.faces)):
+            coords = [g.vertices[j] for j in g.faces[index]]
+            p, q, t = (Vector(coords[j]) for j in (0, 1, 3))
+            along, across = (q - p).length, (t - p).length
+            if (along > across) == (m == boards):
+                uv = [(0, 0), (along, 0), (along, across), (0, across)]
+            else:
+                uv = [(0, 0), (0, along), (across, along), (across, 0)]
+            g.uv[index] = [(i / scales[m] + x * 0.163, j / scales[m] + z * 0.157) for i, j in uv]
 
 
 def prism(ring, delta, m, open_base=False):
@@ -273,7 +284,7 @@ def prism(ring, delta, m, open_base=False):
         g.face([low[i - 1], low[i], high[i], high[i - 1]], m)
 
 
-def beam(p, q, r, m, n=5, r2=None):
+def beam(p, q, r, m, n=5, r2=None, caps=True):
     a, b = Vector(p), Vector(q)
     t = (b - a).normalized()
     u = t.orthogonal().normalized()
@@ -283,11 +294,19 @@ def beam(p, q, r, m, n=5, r2=None):
         g.points([tuple(c + axis * s) for axis in dirs])
         for c, s in ((a, r), (b, r if r2 is None else r2))
     ]
-    for j in range(1, n - 1):
-        g.face([lo[0], lo[j + 1], lo[j]], m)
-        g.face([hi[0], hi[j], hi[j + 1]], m)
+    if caps:
+        for j in range(1, n - 1):
+            g.face([lo[0], lo[j + 1], lo[j]], m)
+            g.face([hi[0], hi[j], hi[j + 1]], m)
     for j in range(n):
-        g.face([lo[j - 1], lo[j], hi[j], hi[j - 1]], m)
+        coords = None
+        if m in (wood, cedar, boards):
+            d = (b - a).length / scales[m]
+            u = j * 0.0625
+            coords = [(u, 0), (u + 0.0625, 0), (u + 0.0625, d), (u, d)]
+            if m == boards:
+                coords = [(v, t) for t, v in coords]
+        g.face([lo[j - 1], lo[j], hi[j], hi[j - 1]], m, coords)
 
 
 def lathe(x, y, levels, m, n=24, smooth=True):
@@ -594,21 +613,37 @@ def elevation(x, y):
     )
 
 
+setts = mapped("mossy_cobblestone", "MarketPaving", 2.75, (0.55, 0.58, 0.58))
+alleys = ((-19, -84, -40), (-40, 22, 48), (31, -76, -58), (-35, -78, -55))
+courts = []
+
+
 def land():
-    n = 143
+    # 거리와 집 앞마당은 지형 자체의 재질을 바꿔 경사면에서도 표면이 겹치지 않는다.
+    coords = list(range(-110, -87, 2)) + [i * 0.65 for i in range(-133, 113)] + list(range(74, 111, 2))
     rows = []
-    for j in range(n):
-        y = j * 1.55 - 110
-        rows.append(g.points([(x, y, elevation(x, y)) for x in (i * 1.55 - 110 for i in range(n))]))
-    for j in range(1, n):
-        for i in range(1, n):
+    for y in coords:
+        rows.append(g.points([(x, y, elevation(x, y)) for x in coords]))
+    for j in range(1, len(coords)):
+        for i in range(1, len(coords)):
             ids = [rows[j - 1][i - 1], rows[j - 1][i], rows[j][i], rows[j][i - 1]]
             x, y, z = g.vertices[ids[0]]
-            g.face(
-                ids,
-                rock if 4.3 < z < 11.5 and hypot(x, y - 11) < 30 else moor if hypot(x, y) > 64 else moss,
-                smooth=True,
-            )
+            cx, cy = (x + coords[i]) * 0.5, (y + coords[j]) * 0.5
+            if 4.3 < z < 11.5 and hypot(x, y - 11) < 30:
+                mat = rock
+            elif abs(cy + 37) < 2.3 and -65 < cx < -7:
+                mat = road
+            elif any(
+                abs(cx - path - 1.3 * sin(0.172 * cy)) < 1.6 and lo < cy < hi for path, lo, hi in alleys
+            ):
+                mat = road
+            elif (-52 < cx < -10 and -35 < cy < -26) or any(
+                abs(cx - u) < w and abs(cy - v) < d for u, v, w, d in courts
+            ):
+                mat = setts
+            else:
+                mat = moor if hypot(x, y) > 64 else moss
+            g.face(ids, mat, smooth=True)
     block(0, 0, -0.25, 240, 240, 0.5, water)
 
 
@@ -690,91 +725,452 @@ def horizon():
         last = row
 
 
-def cottage(x, y, a, s, loft=True):
-    base = elevation(x, y)
-    w, d = s * rand(5.6, 7.6), s * rand(7.6, 9.7)
-    h = (5.6 if loft else 3.3) * s
-    peak = w * rand(0.48, 0.76)
-    wall = choice([ivory, ivory, ochre, stone])
-    roof = choice([red, red, slate])
+boards = mapped("weathered_brown_planks", "SawnOak", 2.3, (0.71, 0.63, 0.58))
+lime = mapped("rough_plaster_brick_02", "ExposedBrick", 4.6, (0.73, 0.731, 0.674))
+tile = mapped("clay_roof_tiles_02", "BurntClay", 3.8, (0.53, 0.427, 0.379))
+reed = mapped("reed_roof_04", "Thatch", 3.1, (0.58, 0.49, 0.36))
+green = mapped("wood_peeling_paint_weathered", "Verdigris", 2.4, (0.18, 0.45, 0.38))
+render = mapped("worn_cracked_plaster", "Limewash", 3.6, (0.84, 0.8, 0.691))
+glass = surface("LeadedGlass", (0.029, 0.048, 0.054), 0.17, 1.1, "grain")
+wine = surface("Madder", (0.212, 0.023, 0.012), 0.75, 1.7)
 
-    def p(u, v, k):
-        return x + cos(a) * u - sin(a) * v, y + sin(a) * u + cos(a) * v, base + k
+
+def flower(x, y, z, r, mat):
+    beam((x, y, z - 0.206), (x, y, z), 0.004, green, 4)
+    for j in range(6):
+        a = tau * j / 6
+        u, v = r * cos(a), r * sin(a)
+        g.face(
+            g.points(
+                [
+                    (x, y, z),
+                    (x + 0.47 * u - 0.41 * v, y + 0.47 * v + 0.41 * u, z + r * 0.32),
+                    (x + u, y + v, z + r * 0.54),
+                    (x + 0.47 * u + 0.41 * v, y + 0.47 * v - 0.41 * u, z + r * 0.32),
+                ]
+            ),
+            mat,
+        )
+    lathe(x, y, [(z - 0.004, r * 0.26), (z + r * 0.23, r * 0.167)], gold, 6)
+
+
+def fruit(x, y, z, r, mat):
+    lathe(
+        x,
+        y,
+        [
+            (z - 0.89 * r, 0.27 * r),
+            (z - 0.42 * r, 0.85 * r),
+            (z + 0.21 * r, r),
+            (z + 0.78 * r, 0.69 * r),
+            (z + 0.68 * r, 0.14 * r),
+        ],
+        mat,
+        10,
+    )
+    beam((x, y, z + 0.68 * r), (x + 0.21 * r, y, z + 1.16 * r), 0.004, wood, 4)
+
+
+def cottage(x, y, a, s, loft=True):
+    # 집마다 독립적인 시드를 써서 세부 장식을 바꿔도 다른 필지에 영향을 주지 않는다.
+    local = random.Random(887 * x + 91 * y)
+    shop = (x, y) in ((-16, -25), (-37, -24), (-36, -48), (29, -50), (40, -23))
+    close = -70 < y < -20 and abs(x) < 45
+    loft = loft or shop or x == -13
+    w = 7.35 if shop else local.uniform(5.95, 7.34) * s
+    d = local.uniform(7.18, 8.31) * s
+    base = elevation(x, y)
+    h = (local.uniform(5.7, 6.38) if loft else 3.65) * s
+    peak = w * local.uniform(0.51, 0.735)
+    wall = local.choice([ivory, render, lime, ochre])
+    roof = tile if shop else local.choice([red, slate, tile]) if loft else reed
+    paint = local.choice([green, cedar, boards])
+    signcloth = wine if x % 2 == 0 else green
+    ledge = 3.01 if loft else h
+    front = -d / 2
+    if close:
+        cx, cy = x + sin(a) * (d / 2 + 1.51), y - cos(a) * (d / 2 + 1.51)
+        courts.append((cx, cy, w * 0.5 + 0.55, 3.06))
+    top = front - 0.345 if loft else front
+
+    def p(u, v, z):
+        return x + cos(a) * u - sin(a) * v, y + sin(a) * u + cos(a) * v, base + z
 
     def box(u, v, z, dx, dy, dz, m):
         block(*p(u, v, z), dx, dy, dz, m, a)
 
-    def timber(u, v, b, t, k, l, r=0.12):
-        beam(p(u, v, b), p(t, k, l), r, wood, 4)
+    def brace(u, v, z, i, j, k, r=0.092, m=wood):
+        beam(p(u, v, z), p(i, j, k), r, m, 4)
 
-    box(0, 0, -0.6, w + 0.32, d + 0.32, 2.45, stone)
-    box(0, 0, h * 0.5, w, d, h, wall)
-    gable(x, y, base + h, w, d, peak, wall, roof, a)
-    box(0.31 * w, 0.19 * d, h + peak * 0.55, 0.74, 0.79, peak * 1.41, damp)
-    box(0.31 * w, 0.19 * d, h + peak * 1.26, 0.96, 0.99, 0.21, ashlar)
-    for offset in (-0.17, 0.17):
-        box(0.31 * w + offset, 0.19 * d, h + peak * 1.26 + 0.35, 0.25, 0.54, 0.62, stone)
-        box(0.31 * w + offset, 0.19 * d, h + peak * 1.26 + 0.66, 0.29, 0.58, 0.08, shadow)
-    for z in (0.62, h - 0.1, h - 2.48 * s):
-        box(0, 0, z, w + 0.22, d + 0.22, 0.21, wood)
-    for sign in (-1, 1):
-        v = sign * (d * 0.5 + 0.04)
+    def window(u, v, z, width, height, side, shutters=False, lit=False):
+        # 측벽은 ±1, 전면은 0, 후면은 2로 구분한다.
+        def detail(i, b, k, dx, dy, dz, m):
+            if side == 0 or side == 2:
+                box(u + i, v + (-b if side == 0 else b), z + k, dx, dy, dz, m)
+            else:
+                box(u + b * side, v + i, z + k, dy, dx, dz, m)
+
+        half = width / 2
+        detail(0, 0.048, 0, width, 0.111, height, glow if lit else glass)
+        for t in (-1, 1):
+            detail(t * half, 0.119, 0, 0.096, 0.217, height + 0.126, wood)
+            detail(0, 0.124, t * height / 2, width + 0.21, 0.234, 0.105, wood)
+            if shutters:
+                center = t * (half + 0.245)
+                detail(center, 0.102, 0, 0.329, 0.115, height - 0.014, paint)
+                for k in (-0.343, 0.343):
+                    detail(center, 0.17, k * height, 0.346, 0.044, 0.081, iron)
+        detail(0, 0.133, 0, 0.058, 0.071, height, cedar)
+        for t in (-0.18, 0.18):
+            detail(0, 0.121, t * height, width, 0.051, 0.038, iron)
+        detail(0, 0.164, -height / 2 - 0.084, width + 0.38, 0.435, 0.084, ashlar)
+        if close and height > 1:
+            for t in (-0.25, 0.25):
+                detail(width * t, 0.108, 0, 0.023, 0.032, height, iron)
+                detail(width * t, 0.154, -height / 2 - 0.194, 0.101, 0.262, 0.174, wood)
+
+    box(0, 0, -0.735, w + 0.31, d + 0.31, 2.61, damp)
+    box(0, 0, (ledge + 0.49) / 2, w, d, ledge - 0.49, lime if shop else wall)
+    box(0, 0, 0.6, w + 0.38, d + 0.38, 0.162, ashlar)
+    if loft:
+        box(0, 0, (h + ledge) / 2, w, d + 0.69, h - ledge, lime if shop else wall)
+        for z, r, depth, m in [
+            (ledge - 0.119, 0.239, 0.48, wood),
+            (ledge + 0.06, 0.121, 0.538, cedar),
+            (h - 0.097, 0.199, 0.47, wood),
+        ]:
+            box(0, 0, z, w + 0.29, d + 2 * depth, r, m)
+    gable(x, y, base + h, w, -2 * top, peak, wall, roof, a)
+
+    # 박공 트러스와 돌출된 이층을 받치는 보와 가새.
+    for side in (-1, 1):
+        v = -side * top
+        for j in range(-2, 3):
+            u = w * j / 4
+            if loft:
+                box(u, v, (h + ledge) * 0.5, 0.171, 0.251, h - ledge, wood)
+            if abs(j) < 2:
+                height = peak * (1 - abs(j) * 0.5)
+                box(u, v, h + height * 0.5, 0.14, 0.179, height, wood)
+            if loft and j:
+                window(
+                    (j - 0.5 * (1 if j > 0 else -1)) * w / 4,
+                    v,
+                    h - (h - ledge) * 0.5,
+                    0.137 * w,
+                    1.285,
+                    0 if side < 0 else 2,
+                    abs(j) == 1,
+                    local.random() < 0.25,
+                )
+        box(0, v, h + 0.11, w + 0.24, 0.276, 0.21, wood)
+        box(0, v, h + peak * 0.425, w * 0.604, 0.218, 0.149, wood)
+        for t in (-1, 1):
+            brace(t * w * 0.43, v, h + 0.19, t * w * 0.219, v, h + peak * 0.43, 0.101)
+            if loft:
+                for j in range(4):
+                    u = t * (0.45 + w * 0.117 * j)
+                    box(u, v + side * 0.132, ledge - 0.191, 0.14, 0.424, 0.204, wood)
+                    brace(u, v - side * 0.324, ledge - 0.67, u, v + side * 0.167, ledge - 0.169, 0.089)
+        # 다락 환기창과 도르래가 달린 인양 보.
+        box(0, v + side * 0.139, h + peak * 0.224, 0.87, 0.102, 0.918, shadow)
+        for k in range(7):
+            box(0, v + side * 0.206, h + peak * 0.224 + 0.112 * (k - 3), 0.834, 0.094, 0.056, boards)
+        for t in (-1, 1):
+            box(0.47 * t, v + side * 0.158, h + peak * 0.224, 0.099, 0.183, 1.028, wood)
+        if shop and side == -1:
+            box(0, v - 0.535, h + peak * 0.485, 0.17, 1.39, 0.19, wood)
+            brace(0, v - 0.12, h + peak * 0.655, 0, v - 1.04, h + peak * 0.485, 0.032, iron)
+            beam(
+                p(-0.077, v - 1.043, h + peak * 0.426),
+                p(0.077, v - 1.043, h + peak * 0.426),
+                0.154,
+                iron,
+                12,
+            )
+            brace(0, v - 1.17, h + peak * 0.43, 0, v - 1.17, h + 0.41, 0.016, cedar)
+        # 측벽 기둥 사이에 가새와 납살창을 번갈아 둔다.
+        u = side * w / 2
         for j in range(5):
-            u = w * (j / 4 - 0.5)
-            box(u, v, h * 0.5, 0.19, 0.2, h, wood)
-            box(
-                u,
-                v,
-                h + peak * (0.5 - abs(u / w)),
-                0.15,
-                0.18,
-                max(0.15, peak * (1 - abs(2 * u / w))),
+            t = (j / 4 - 0.5) * d
+            box(u, t, (h + 0.49) / 2, 0.202, 0.17, h - 0.49, wood)
+            if j == 4:
+                break
+            if j % 2 == 0:
+                brace(u, t, 0.65, u, t + d * 0.25, ledge - 0.21, 0.134)
+            else:
+                window(u, t + d * 0.125, 1.715, 0.93, 1.26, side, close, j == 1 and shop)
+            if loft:
+                window(
+                    u,
+                    t + d * 0.125,
+                    (h + ledge) * 0.5,
+                    1,
+                    1.28,
+                    side,
+                    close and j % 2 == 0,
+                    local.random() < 0.22,
+                )
+
+        # 서까래와 홈통, 지붕창.
+        edge = side * (w * 0.5 + 0.432)
+        eave = h - 0.9 * peak / w + 0.124
+        for j in range(13):
+            t = (j / 12 - 0.5) * (-2 * top + 0.44)
+            brace(u - side * 0.203, t, h + 0.177, edge, t, eave - 0.14, 0.093)
+        beam(p(edge, top - 0.38, eave - 0.142), p(edge, -top + 0.38, eave - 0.142), 0.083, iron, 7)
+        if loft and roof != reed:
+            for t in ((-d * 0.23, d * 0.24) if shop else (-d * 0.23,)):
+                u0 = side * w * 0.272
+                k = h + 0.49 * peak
+                # Dormer apron sinks under the main slates.
+                box(u0, t, k, 0.246 * w, 1.452, peak * 0.66, boards)
+                gable(
+                    *p(u0, t, k + 0.33 * peak), 1.46, 0.25 * w, 0.871, boards, slate, a + side * pi / 2
+                )
+                window(side * w * 0.395, t, k + 0.132 * peak, 0.719, 0.824, side, False, shop)
+    for j in range(14):
+        t = (j / 14 - 0.5) * (-2 * top + 0.84)
+        beam(
+            p(0, t, h + peak + 0.215),
+            p(0, t + (-2 * top + 0.84) / 14 - 0.01, h + peak + 0.215),
+            0.192,
+            roof,
+            8,
+            0.155,
+        )
+    # 굴뚝의 덮개돌과 두 개의 연도.
+    u, v = 0.262 * w, 0.035 * d
+    z = h + peak * local.uniform(1.047, 1.255)
+    box(u, v, (h + z) * 0.5, 0.811, 0.714, z - h, damp)
+    for k in (-0.337, -0.113):
+        box(u, v, z + k, 0.953, 0.861, 0.107, ashlar)
+    for j in (-1, 1):
+        box(u + j * 0.199, v, z + 0.19, 0.32, 0.514, 0.45, stone)
+        box(u + j * 0.199, v, z + 0.418, 0.367, 0.57, 0.091, ashlar)
+        box(u + j * 0.199, v, z + 0.468, 0.216, 0.35, 0.015, shadow)
+
+    # 현관과 돌계단, 문 경첩과 둥근 손잡이.
+    door = -0.241 * w if shop else 0
+    for side in (-1, 1):
+        box(side * w * 0.48, front, 1.78, 0.238, 0.355, 2.62, wood)
+        box(side * w * 0.279, -front, 1.76, 0.154, 0.208, 2.46, wood)
+        window(side * w * 0.14, -front, 1.83, 0.9, 1.25, 2, False)
+        box(door + side * 0.735, front - 0.144, 1.51, 0.166, 0.328, 2.49, wood)
+        for j in range(4):
+            box(side * (w / 2 + 0.064), front - 0.057, 0.82 + 0.383 * j, 0.317, 0.429, 0.346, ashlar)
+    box(door, front - 0.16, 2.72, 1.75, 0.354, 0.213, wood)
+    for i in range(8):
+        box(door + (i - 3.5) * 0.164, front - 0.188, 1.511, 0.161, 0.17, 2.191, paint)
+    for z in (0.745, 2.29):
+        box(door - 0.17, front - 0.294, z, 0.957, 0.058, 0.085, iron)
+        for j in range(4):
+            u = door - 0.556 + 0.232 * j
+            beam(p(u, front - 0.352, z), p(u, front - 0.312, z), 0.026, brass, 7)
+    for j in range(12):
+
+        def ring(k):
+            return p(
+                door + 0.421 + 0.088 * sin(tau * k / 12), front - 0.337, 1.46 + 0.11 * cos(tau * k / 12)
+            )
+
+        beam(ring(j), ring(j + 1), 0.019, brass, 5)
+    for j in range(4):
+        box(door, front - 0.49 - j * 0.309, 0.212 - 0.156 * j, 1.85 + 0.113 * j, 0.307, 0.478, ashlar)
+    box(door + 0.977, front - 0.231, 2.207, 0.237, 0.46, 0.071, iron)
+    for z in (1.78, 2.158):
+        box(door + 0.977, front - 0.431, z, 0.292, 0.28, 0.065, iron)
+    box(door + 0.977, front - 0.431, 1.97, 0.204, 0.202, 0.323, glow)
+    for i in (-1, 1):
+        box(door + 0.977 + i * 0.111, front - 0.546, 1.97, 0.027, 0.034, 0.36, iron)
+
+    if shop:
+        # 가게 진열대와 처지는 천막.
+        center = w * 0.175
+        for j in (-1, 1):
+            window(center + j * 0.703, front, 1.82, 1.18, 1.42, 0, False, True)
+            u = center + j * 1.747
+            box(u, front - 1.581, 1.118, 0.121, 0.122, 2.64, wood)
+            brace(u, front - 1.586, 1.86, u, front - 1, 2.414)
+            brace(u, front - 0.23, 2.8, u, front - 1.6, 2.385, 0.075)
+        for i in range(11):
+            u = center + (i - 5.5) * 0.322
+            mat = signcloth if i % 2 else render
+            for j in range(5):
+
+                def awning(du, t):
+                    return p(u + du, front - 0.25 - 1.413 * t, 2.825 - 0.479 * t - 0.118 * sin(pi * t))
+
+                g.face(
+                    g.points(
+                        [
+                            awning(0, j / 5),
+                            awning(0, (j + 1) / 5),
+                            awning(0.322, (j + 1) / 5),
+                            awning(0.322, j / 5),
+                        ]
+                    ),
+                    mat,
+                )
+            box(u + 0.161, front - 1.665, 2.241, 0.32, 0.022, 0.22, mat)
+        box(center, front - 0.917, 0.49, 3.14, 0.66, 0.996, boards)
+        box(center, front - 0.917, 1.031, 3.354, 0.822, 0.115, cedar)
+        for j in range(4):
+            u = center + (j - 1.5) * 0.773
+            box(u, front - 0.927, 1.158, 0.741, 0.681, 0.166, wood)
+            for k in range(17):
+                fruit(
+                    *p(
+                        u + 0.135 * (k % 5 - 2) + local.uniform(-0.012, 0.012),
+                        front - 0.93 + 0.141 * ((k // 5) % 3 - 1),
+                        1.286 + 0.103 * (k // 15),
+                    ),
+                    0.062,
+                    [rust, gold, moss, ochre][j]
+                )
+        # 철제 돌출 간판과 황동 문장.
+        u = -0.433 * w
+        brace(u, front - 0.026, 3.73, u, front - 1.641, 3.73, 0.058, iron)
+        brace(u, front - 0.39, 4.231, u, front - 1.32, 3.73, 0.044, iron)
+        for j in (-1, 1):
+            brace(u, front - 1.176 + j * 0.311, 3.73, u, front - 1.176 + j * 0.311, 3.368, 0.02, iron)
+            box(u, front - 1.176, 2.97 + j * 0.379, 0.159, 0.961, 0.08, brass)
+        box(u, front - 1.176, 2.97, 0.123, 0.901, 0.724, paint)
+        for t in (-1, 1):
+            for j in range(4):
+
+                def corner(k):
+                    return p(
+                        u + t * 0.071,
+                        front - 1.176 + 0.281 * cos(pi * k / 2),
+                        2.97 + 0.316 * sin(pi * k / 2),
+                    )
+
+                beam(corner(j), corner(j + 1), 0.031, brass, 4)
+    else:
+        for side in (-1, 1):
+            u = side * 0.312 * w
+            window(u, front, 1.736, 1.025, 1.245, 0, True, local.random() < 0.33)
+            if close:
+                box(u, front - 0.38, 0.934, 1.411, 0.43, 0.267, boards)
+                for k in range(6):
+                    thicket(*p(u + 0.195 * (k - 2.5), front - 0.38, 1.038), 0.32)
+                    for j in range(3):
+                        flower(
+                            *p(
+                                u + 0.193 * (k - 2.5) + local.uniform(-0.086, 0.086),
+                                front - 0.40 + local.uniform(-0.138, 0.113),
+                                local.uniform(1.228, 1.393),
+                            ),
+                            local.uniform(0.028, 0.059),
+                            local.choice((wine, wine, ivory, gold))
+                        )
+        for t in (-1, 1):
+            brace(t * 0.891, front - 0.13, 1.89, t * 0.891, front - 0.895, 2.458)
+        pts = [
+            p(u, front - v, z)
+            for u, v, z in (
+                (-1.13, 0.19, 2.814),
+                (-1.13, 1.079, 2.47),
+                (1.13, 1.079, 2.47),
+                (1.13, 0.19, 2.814),
+            )
+        ]
+        prism(pts, (0, 0, 0.098), roof)
+    if close:
+        for j in range(2):
+            u = (-1 if shop else 1) * (0.425 * w - 0.399 * j)
+            v = front - 0.87 - j * 0.664
+            cx, cy, _ = p(u, v, 0)
+            b = elevation(cx, cy) - 0.088
+            r = 0.408 - 0.073 * j
+            lathe(
+                cx,
+                cy,
+                [(b, r * 0.81), (b + 0.32, r), (b + 0.717, r), (b + 0.992, r * 0.813)],
+                boards,
+                14,
+            )
+            for k, radius in ((0.086, 0.894), (0.313, 1.047), (0.734, 1.041), (0.928, 0.905)):
+                lathe(cx, cy, [(b + k, r * radius), (b + k + 0.046, r * radius)], iron, 14, False)
+
+    # 집 앞 돌길 경계, 나무 상자와 장작더미. 높이는 실제 지형을 따른다.
+    if not close:
+        return
+
+    def height(u, v):
+        cx, cy, _ = p(u, v, 0)
+        return elevation(cx, cy) - base
+
+    def crate(u, v, b, size):
+        half = size * 0.5
+        box(u, v, b + half, size, size, size, boards)
+        for side in (-1, 1):
+            for t in (-1, 1):
+                box(u + side * half, v + t * half, b + half, 0.083, 0.084, size + 0.05, wood)
+                box(
+                    u,
+                    v + side * (half + 0.018),
+                    b + half + t * (half - 0.047),
+                    size,
+                    0.081,
+                    0.096,
+                    cedar,
+                )
+                box(
+                    u + side * (half + 0.018), v, b + half + t * (half - 0.047), 0.08, size, 0.094, cedar
+                )
+            brace(
+                u - half,
+                v + side * (half + 0.036),
+                b + 0.066,
+                u + half,
+                v + side * (half + 0.036),
+                b + size - 0.066,
+                0.052,
                 wood,
             )
-            if 0 < j < 4:
-                box(sign * w * 0.5, d * (j / 4 - 0.5), h * 0.5, 0.19, 0.21, h, wood)
-        for k in (-1, 1):
-            timber(k * w * 0.5, v, h, k * w * 0.21, v, h + peak * 0.49)
-            timber(k * w * 0.5, v, h - 2.48 * s, k * w * 0.25, v, h - 0.19)
-            box(k * w * 0.345, v + sign * 0.12, h - 1.22 * s, 0.69 * s, 0.13, 1.19 * s, shadow)
-        box(0, v, h + peak * 0.27, w * 0.76, 0.23, 0.21, wood)
-        box(0, v + sign * 0.12, h + peak * 0.45, 0.77, 0.12, 0.82, shadow)
-        for j in (-1, 1):
-            u = j * w * 0.127
-            box(u, v + sign * 0.14, h - 1.28 * s, w * 0.174, 0.14, 1.46 * s, wood)
-            box(u, v + sign * 0.22, h - 1.28 * s, w * 0.137, 0.08, 1.15 * s, choice((glow, shadow)))
-            box(u, v + sign * 0.28, h - 1.28 * s, 0.08, 0.06, 1.2 * s, wood)
-            box(u, v + sign * 0.28, h - 1.28 * s, w * 0.143, 0.06, 0.1, wood)
-            box(u, v + sign * 0.18, h - 2.04 * s, w * 0.22, 0.46, 0.12, cedar)
-        for j in (-1, 0, 1):
-            t = j * d * 0.25 + 0.115 * d
-            box(sign * (w * 0.5 + 0.06), t, h - 1.31 * s, 0.13, 1.22 * s, 1.52 * s, wood)
-            box(
-                sign * (w * 0.5 + 0.14),
-                t,
-                h - 1.31 * s,
-                0.065,
-                0.89 * s,
-                1.21 * s,
-                choice((glow, shadow)),
-            )
-            box(sign * (w * 0.5 + 0.19), t, h - 1.31 * s, 0.06, 0.1, 1.27 * s, wood)
-            box(sign * (w * 0.5 + 0.19), t, h - 1.31 * s, 0.06, s, 0.11, wood)
-            if loft:
-                timber(sign * w * 0.5, t - d * 0.115, 0.62, sign * w * 0.5, t + d * 0.115, h - 2.5 * s)
-    box(0, -d / 2 - 0.18, 1.27, 1.56, 0.27, 2.54, cedar)
-    for j in (-1, 1):
-        box(0.8 * j, -d / 2 - 0.22, 1.29, 0.18, 0.21, 2.59, wood)
-        box(0, -d / 2 - 0.35, 1.29 + 0.7 * j, 1.55, 0.12, 0.11, wood)
-    if loft:
-        box(0, -d / 2 - 0.74, 2.96, 3.83, 1.51, 0.18, wood)
-        box(0, -d / 2 - 1.45, 3.86, 3.84, 0.14, 0.14, cedar)
-        for j in range(-5, 6):
-            box(j * 0.358, -d / 2 - 1.44, 3.39, 0.084, 0.1, 0.95, wood)
-        for j in (-1, 1):
-            timber(j * 1.5, -d / 2 - 0.1, 1.85, j * 1.5, -d / 2 - 1.42, 2.95)
-    for i in range(3):
-        box(0, -d / 2 - 0.56 - i * 0.32, 0.41 - i * 0.16, 2.13, 0.38, 0.26, stone)
+        for t in (-1, 1):
+            box(u + t * half * 0.75, v, b + size + 0.018, 0.08, size, 0.068, wood)
+
+    for side in (-1, 1):
+        u = side * (w * 0.5 + 0.42)
+        for j in range(13):
+            v = front + j * d / 13
+            box(u, v, height(u, v) - 0.035, 0.311, d / 13 - 0.024, 0.212, ashlar if j % 3 else damp)
+        for i in range(55):
+            v = local.uniform(front, d * 0.5)
+            u1 = u + side * local.uniform(0.19, 0.76)
+            thicket(*p(u1, v, height(u1, v) - 0.068), local.uniform(0.18, 0.63))
+    if shop:
+        for j, (u, v) in enumerate(
+            ((w / 2 + 0.07, front - 0.98), (w / 2 + 0.87, front - 1.19), (w / 2 + 0.65, front - 0.38))
+        ):
+            b = height(u, v) - 0.035
+            crate(u, v, b, 0.692)
+            if j == 2:
+                crate(u - 0.04, v, b + 0.728, 0.533)
+    else:
+        u, v = w * 0.5 + 0.63, front + 1.065
+        for i in range(5):
+            for j in range(7 - i):
+                t = v + (j + i * 0.5) * 0.185
+                b = height(u, v) + 0.105 + i * 0.158
+                end = u + 0.42 + local.uniform(-0.053, 0.069)
+                beam(p(u - 0.393, t, b), p(end, t, b), 0.091, wood, 9)
+                beam(p(end - 0.004, t, b), p(end + 0.011, t, b), 0.073, cedar, 9)
+        for j in range(2):
+            u = -w * 0.473
+            v = front - 0.97 - j * 0.67
+            crate(u, v, height(u, v) - 0.012, 0.566)
+    for j in range(16):
+        u = w * 0.5 + 0.56
+        v = front - 0.02 - j * 0.341
+        if abs(p(u, v, 0)[1] + 37) < 2.1:
+            break
+        box(u, v, height(u, v) - 0.061, 0.246, 0.324, 0.204, damp if j % 4 else ashlar)
+        if j % 2 == 0:
+            thicket(*p(u + 0.237, v, height(u + 0.237, v) - 0.074), local.uniform(0.2, 0.43))
 
 
 lots = []
@@ -825,36 +1221,15 @@ def borough():
     ]
     for i, (x, y) in enumerate(plots):
         lots.append((x, y))
-        a = rand(-0.21, 0.21) + choice([0, 0, pi / 2, -pi / 2])
-        cottage(x, y, a, rand(0.8, 1.18), i % 4 != 1)
-    # 항구의 길과 장터.
-    for i in range(99):
-        x = i * 0.5 - 62
-        for j in range(8):
-            y = -39 + j * 0.5
-            pts = [
-                (u, v, elevation(u, v) + 0.078)
-                for u, v in ((x, y), (x + 0.5, y), (x + 0.5, y + 0.5), (x, y + 0.5))
-            ]
-            g.face(g.points(pts), road)
-    # 장터 위쪽의 골목과 집 사이의 좁은 도로.
-    for path_x, lo, hi in ((-19, -84, -40), (-40, 22, 48), (31, -76, -58), (-35, -78, -55)):
-        for j in range(lo, hi):
-            for i in range(4):
-
-                def point(m, n):
-                    u = path_x + 0.79 * (m - 2) + 1.31 * sin(n * 0.172)
-                    return u, n, elevation(u, n) + 0.061
-
-                g.face(
-                    g.points([point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1)]), road
-                )
+        a = rand(-0.095, 0.095) + (0 if -51 < y < -19 else choice([0, pi / 2, -pi / 2]))
+        cottage(x, y, a, rand(0.93, 1.09), i % 4 != 1)
+    # 다리에서 성문으로 이어지는 석축.
     for i in range(18):
         y = -35 + i * 0.42
         block(0, y, 1.61, 5.7, 0.42, 2.96, road)
         for sign in (-1, 1):
             block(2.97 * sign, y, 1.9, 0.32, 0.418, 3.67, trim)
-    for i, x in enumerate((-39, -33, -27, -21, -15)):
+    for i, x in enumerate((-39, -33, -27, -22)):
         y = -31
         z = elevation(x, y)
         for dx in (-1.9, 1.9):
@@ -876,7 +1251,15 @@ def borough():
                 mat,
             )
             block(u + 0.25, y - 1.25, z + 2.01, 0.5, 0.06, 0.34, mat)
-            lump(u + 0.26, y, z + 1.09, 0.28, 0.33, 0.23, choice([gold, rust, moss]), 5)
+            block(u + 0.25, y, z + 1.079, 0.482, 0.89, 0.14, boards)
+            for k in range(8):
+                fruit(
+                    u + 0.146 + 0.21 * (k % 2),
+                    y + 0.185 * (k // 2 - 1.5),
+                    z + 1.19,
+                    0.081,
+                    [rust, gold, moss][(i + j) % 3],
+                )
 
 
 def spruce(x, y, z, h, detail):
@@ -941,7 +1324,7 @@ def ivy():
                     rad = r + 0.075 + max(0, 15.17 - h) * 0.021
                     point = (x + u * rad, y + v * rad, h)
                     if last and j % 3 == 0:
-                        beam(last, point, 0.018, wood, 4)
+                        beam(last, point, 0.018, wood, 4, caps=False)
                     last = point
                     for side in (-1, 1):
                         w = vine.uniform(0.078, 0.18) * (1 - 0.41 * k / count)
@@ -969,6 +1352,7 @@ def ivy():
 
 
 def woodland():
+    rng.seed(2731)
     crags()
     fauna()
     ivy()
@@ -1061,12 +1445,27 @@ def crags():
     cliff = scan_set("coastal_cliff_02", 9200)[0]
     bluff = scan_set("rock_face_01", 1850)[0]
     for x, y, a in [(-14, -6, -0.22), (14, -6, 0.22), (-20, 10, -pi / 2), (20, 10, pi / 2), (0, 29, pi)]:
-        place_scan(cliff, x, y, 7.4, 21 if y < 0 else 34, 10, 12.7, a)
+        place_scan(cliff, x, y, 6.8, 21 if y < 0 else 34, 10, 14.2, a)
     for i in range(28):
         a = i * tau / 28
         x, y = 22 * sin(a), 11 - 20 * cos(a)
         if abs(x) > 8 or y > 0:
             place_scan(bluff, x, y, 6, rand(6, 10), rand(5, 8), rand(8, 15), a + rand(-0.37, 0.37))
+    talus = random.Random(145)
+    for i in range(106):
+        x = talus.choice((-1, 1)) * talus.uniform(5.6, 22)
+        y = -11.4 + talus.uniform(-3.3, 3.1) + max(0, abs(x) - 16) * 0.57
+        r = talus.uniform(1.75, 4.5)
+        place_scan(
+            talus.choice(rocks),
+            x,
+            y,
+            elevation(x, y) + 0.086 * r,
+            r,
+            r * 1.14,
+            r * 1.33,
+            talus.uniform(0, tau),
+        )
     for i in range(295):
         y = rand(-94, -14)
         x = channel(y) + choice((-1, 1)) * rand(7.2, 12.6)
@@ -1077,7 +1476,7 @@ def crags():
         x, y = 26 * sin(a), 11 - 24 * cos(a)
         if abs(x) > 6 or y > 0:
             r = rand(2.3, 6.4)
-            place_scan(choice(rocks), x, y, elevation(x, y) + 1, r, r * 1.36, r * 1.21, a)
+            place_scan(choice(rocks), x, y, elevation(x, y) + 0.08 * r, r, r * 1.36, r * 1.21, a)
 
 
 def sky():
@@ -1353,3 +1752,4 @@ def normalize_foliage(path):
 
 export()
 normalize_foliage(OUTPUT / "SM_Wilds.glb")
+normalize_foliage(OUTPUT / "SM_Borough.glb")

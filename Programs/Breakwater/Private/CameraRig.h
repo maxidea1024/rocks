@@ -33,6 +33,15 @@ public:
         view_ = {-7100, -600, 410, 1.3, -48, 48};
     }
 
+    void Market(bool riverside) noexcept {
+        Citadel(18, false);
+        if (riverside) {
+            view_ = {-6070, -620, 626, 7, -28, 82};
+        } else {
+            view_ = {-3830, -893, 605, 9, -32, 86};
+        }
+    }
+
     void ResetRoom() noexcept {
         Seek(0);
         view_ = {-473, -22, 155, -2, 5, 96};
