@@ -4,6 +4,8 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -11,8 +13,6 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <World/World.h>
 #include <TestSupport/Test.h>
-
-#include <initializer_list>
 
 // Advanced Copy 계획 시험이다(Docs/Design/RocksStrata 36장 36.3절 23 PA1f2): 디스크 임시 프로젝트
 // (Props/Hero → Props/Tex/Base·Mats/Derived, Villain → Hero, Hub →

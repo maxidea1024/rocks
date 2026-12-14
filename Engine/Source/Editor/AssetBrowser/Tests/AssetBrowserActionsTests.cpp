@@ -6,6 +6,8 @@
 
 #include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
@@ -16,8 +18,6 @@
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressSnapshot.h>
 #include <TestSupport/Test.h>
-
-#include <initializer_list>
 
 // Asset Browser 조작 흐름 시험이다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.5절 ST8a5b 10):
 // 디스크 임시 프로젝트(시험 원본 Base·Derived·Hero·Villain·Leaf — Hero가 Base·Derived를, Villain이

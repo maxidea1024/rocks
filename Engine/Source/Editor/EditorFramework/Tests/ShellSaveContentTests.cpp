@@ -3,6 +3,7 @@
 #include "../Private/Shell/ShellFolderSaving.h"
 #include "../Private/Shell/ShellSaveContent.h"
 
+#include <Base/Compiler.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <LevelAssets/LevelAssetsModule.h>
