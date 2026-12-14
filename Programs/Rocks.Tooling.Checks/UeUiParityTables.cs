@@ -107,6 +107,9 @@ public static class UeUiParityTables
     // UE INDEX_NONE이다.
     private const int UeIndexNone = -1;
 
+    // 창 픽셀 정수 확인의 허용값이다(float 곱의 반올림 오차).
+    private const float WholePixelTolerance = 0.001f;
+
     /// <summary>장면·기준값이 규칙을 어겼다. 메시지는 파일과 위치를 담는다.</summary>
     public sealed class ParityDataException(string message) : Exception(message);
 
@@ -581,6 +584,20 @@ public static class UeUiParityTables
             }
         }
 
+        // 줄이 없는 마디는 정확히 접힌 마디와 그 자손이어야 한다(47.3절). 지금 마디 종류는 모두 자식을
+        // 전부 배치하므로, 다르면 덤프 걸음의 잘못이다(차이 표로 흘려보내지 않는다).
+        var absent = new bool[scene.Nodes.Count];
+        for (int index = 0; index < scene.Nodes.Count; ++index)
+        {
+            NodeModel model = scene.Nodes[index];
+            absent[index] = model.Visibility == "Collapsed" || (model.Parent >= 0 && absent[model.Parent]);
+            if (absent[index] == layout.ContainsKey(index))
+            {
+                throw new ParityDataException($"{where}: node '{model.Id}' " +
+                                              (absent[index] ? "is collapsed but has a layout line" : "has no layout line but is not collapsed"));
+            }
+        }
+
         text.Append($"inline constexpr LayoutLine {name}Layout[] = {{\n");
         foreach (string line in layout.Values)
         {
@@ -791,6 +808,7 @@ public static class UeUiParityTables
         }
 
         // 창 OS 크기(창 크기 x dpi)는 정수 픽셀이어야 한다. OS가 반올림하면 덤프 끝 크기 확인에서야 실패한다(47.3절).
+        // 양쪽이 쓰는 float 곱으로 보고, float 반올림 오차만 받는다.
         private void WindowPixels(double windowX, double windowY, double dpi, string where)
         {
             if (dpi <= 0 || !double.IsFinite(dpi))
@@ -798,9 +816,12 @@ public static class UeUiParityTables
                 throw Fail($"{where}: dpi must be positive");
             }
 
-            if (windowX * dpi != Math.Round(windowX * dpi) || windowY * dpi != Math.Round(windowY * dpi))
+            float pixelsX = (float)windowX * (float)dpi;
+            float pixelsY = (float)windowY * (float)dpi;
+            if (MathF.Abs(pixelsX - MathF.Round(pixelsX)) > WholePixelTolerance ||
+                MathF.Abs(pixelsY - MathF.Round(pixelsY)) > WholePixelTolerance)
             {
-                throw Fail($"{where}: window size x dpi ({windowX * dpi}, {windowY * dpi}) must be whole pixels");
+                throw Fail($"{where}: window size x dpi ({pixelsX}, {pixelsY}) must be whole pixels");
             }
         }
 
@@ -839,6 +860,19 @@ public static class UeUiParityTables
             }
 
             SortedDictionary<string, object?> propValues = UeUiParitySchema.ReadFields(props, schema.Fields, $"{where} props", Fail);
+            // UE SDPIScaler는 0 배율을 ensure로 막고 Rocks ScaleLayer::SetScale은 거부한다.
+            if (type == "Scale" && (double)propValues["scale"]! <= 0)
+            {
+                throw Fail($"{where} props 'scale' must be greater than 0");
+            }
+
+            // UE SScaleBox는 거의 0인 배율에서 자식을 배치하지 않는다(OnArrangeChildren의 IsNearlyZero).
+            // Rocks는 배율 0으로 배치하므로 비교할 기하가 없다.
+            if (type == "Fit" && (double)propValues["userScale"]! <= 0)
+            {
+                throw Fail($"{where} props 'userScale' must be greater than 0");
+            }
+
             SortedDictionary<string, object?>? slotValues = null;
             UeUiParitySchema.Field[]? slotFields = parentType is null ? null : UeUiParitySchema.Slots.GetValueOrDefault(parentType);
             if (element.TryGetProperty("slot", out JsonElement slot))
@@ -859,6 +893,12 @@ public static class UeUiParityTables
                 if (slotValues.TryGetValue("zOrder", out object? zOrder) && zOrder is int order && order == UeIndexNone)
                 {
                     throw Fail($"{where}: zOrder {UeIndexNone} is UE INDEX_NONE (unset); leave zOrder out or use another value");
+                }
+
+                // Rocks CanvasSlot::IsValid는 거꾸로 된 anchor를 받지 않는다(47.3.1절).
+                if (slotValues.TryGetValue("anchors", out object? anchors) && anchors is double[] range && (range[0] > range[2] || range[1] > range[3]))
+                {
+                    throw Fail($"{where}: anchors must be [minX, minY, maxX, maxY] with min <= max");
                 }
             }
 

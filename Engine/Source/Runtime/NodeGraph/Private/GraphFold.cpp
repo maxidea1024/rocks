@@ -1,5 +1,6 @@
 #include <NodeGraph/GraphFold.h>
 
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
@@ -116,14 +117,22 @@ Result<void> FoldDescribe(const GraphReadView& view, const Graph& graph, Guid no
     out.maxEdges = input && descriptor->maxEdges != 0 ? descriptor->maxEdges : 1;
     out.type = Name();
     const GraphSchema* schema = view.Registry().FindSchema(view.Document().domain);
-    if (schema != nullptr && descriptor->type < schema->PinTypes().Count()) {
-        auto type =
-            view.Registry().Names().TryIntern(schema->PinTypes().types[descriptor->type].name);
-        if (!type) {
-            return Result<void>::Failure(type.Error());
+    if (schema != nullptr) {
+        // 저장 이름은 schema hook이 정한다(10장 — 세션마다 같은 이름).
+        SystemAllocator scratch;
+        String stored(scratch);
+        if (auto named = schema->PinTypeStoredName(descriptor->type, stored); !named) {
+            return named;
         }
 
-        out.type = type.Value();
+        if (!stored.View().IsEmpty()) {
+            auto type = view.Registry().Names().TryIntern(stored.View());
+            if (!type) {
+                return Result<void>::Failure(type.Error());
+            }
+
+            out.type = type.Value();
+        }
     }
 
     return Result<void>::Success();

@@ -278,6 +278,9 @@ struct AssetManager::Impl {
     Array<uint32> deliver;
 
     bool OnOwnerThread() const noexcept;
+    // 로더 항목 표와 entryPackage의 칸 수가 같다(항목은 AddEntries로만 바꾼다 — AS 22.4절 1).
+    // 다르면 누가 Loader()로 직접 바꾼 계약 위반이라 platform::Fatal이다(경계 밖 접근 전에).
+    void RequireEntryTableInSync() const noexcept;
     ManagerSlot& Slot(uint32 index) noexcept;
     const ManagerSlot& Slot(uint32 index) const noexcept;
     bool ValidSlot(uint32 index, uint32 generation, ManagerSlotKind kind) const noexcept;

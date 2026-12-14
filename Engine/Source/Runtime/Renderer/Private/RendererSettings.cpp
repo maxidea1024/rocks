@@ -405,6 +405,13 @@ constinit CVar<int32> VoxelGiRelightBudgetVar =
               "0 relights every changed level at once.")
         .Range(0, 4096);
 
+// 6방향 radiance·opacity(Renderer 36.6d절 BW5d — C11 이방성 voxel)다. 끄면 무방향 표본만 쓴다.
+constinit CVar<int32> VoxelGiDirectionalVar =
+    cvar::Var("render.voxel_gi.directional", 0)
+        .Help("Trace coarser voxel levels with six-direction radiance and opacity reduced from the "
+              "finer level (anisotropic voxels, Crassin et al. 2011).")
+        .Range(0, 1);
+
 } // namespace renderer_settings_detail
 
 Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
@@ -456,7 +463,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VoxelGiTranslucencyVolumeVar,
         renderer_settings_detail::VoxelGiTemporalFilterVar,
         renderer_settings_detail::VoxelGiRelightBudgetVar,
-        renderer_settings_detail::VolumetricFogVar,
+        renderer_settings_detail::VoxelGiDirectionalVar, renderer_settings_detail::VolumetricFogVar,
         renderer_settings_detail::VolumetricFogGridPixelSizeVar,
         renderer_settings_detail::VolumetricFogGridSizeZVar,
         renderer_settings_detail::VolumetricFogDepthDistributionScaleVar,
@@ -530,6 +537,7 @@ VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept {
     settings.translucencyVolume = VoxelGiTranslucencyVolumeVar.Get() != 0;
     settings.temporalFilter = VoxelGiTemporalFilterVar.Get() != 0;
     settings.relightBudget = static_cast<uint32>(VoxelGiRelightBudgetVar.Get());
+    settings.directional = VoxelGiDirectionalVar.Get() != 0;
     return settings;
 }
 

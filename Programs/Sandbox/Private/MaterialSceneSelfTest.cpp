@@ -6635,9 +6635,10 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                           render::ShaderSet& projectShaders,
                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                          const MaterialMesh& cube, const MaterialMesh& plane,
+                          const MaterialMesh& cube, const MaterialMesh& plane, bool movableBox,
                           Array<render::RenderHandle>& removals,
                           VoxelRelightSceneReadback& out) noexcept {
+    out.movable = movableBox;
     render::VoxelConeTracingSettings& settings = out.settings;
     settings.levels = 2;
     settings.pagesPerAxis = 8;
@@ -6691,13 +6692,14 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
         {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
     const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
     const auto instance = [&](uint32 index, uint32 mesh, const Mat4d& localToWorld,
-                              const Vec3d& position) noexcept {
+                              const Vec3d& position, uint32 extraFlags) noexcept {
         render::RenderInstanceAdd add;
         add.id = render::RenderInstanceId{SlotHandle{index, 1}};
         add.desc.mesh = meshAdds[mesh].id;
         add.desc.localToWorld = localToWorld;
         add.desc.actorWorldPosition = position;
-        add.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        add.desc.flags =
+            render::RenderInstanceVisible | render::RenderInstanceCastShadow | extraFlags;
         add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&litMaterial, 1);
         return add;
     };
@@ -6706,9 +6708,10 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
                  Mat4d::Scale(Vec3d(VoxelRelightSceneFloorScale, VoxelRelightSceneFloorScale,
                                     VoxelRelightSceneFloorScale)) *
                      Mat4d::Translation(VoxelRelightSceneFloor),
-                 VoxelRelightSceneFloor),
-        instance(1, 0, Mat4d::Translation(VoxelRelightSceneBoxA), VoxelRelightSceneBoxA),
-        instance(2, 0, Mat4d::Translation(VoxelRelightSceneBoxB), VoxelRelightSceneBoxB)};
+                 VoxelRelightSceneFloor, 0u),
+        instance(1, 0, Mat4d::Translation(VoxelRelightSceneBoxA), VoxelRelightSceneBoxA, 0u),
+        instance(2, 0, Mat4d::Translation(VoxelRelightSceneBoxB), VoxelRelightSceneBoxB,
+                 movableBox ? render::RenderInstanceMovable : 0u)};
     render::RenderLightDesc sun;
     sun.kind = render::RenderLightKind::Directional;
     sun.direction = VoxelRelightSceneSunToward.TryNormalize().Value();
@@ -6775,6 +6778,22 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
             gpu.LatestVoxelConeTracing(VoxelRelightSceneId, view.id);
         ok = ok && out.pending.TryPushBack(info.relightPending) &&
              out.injected.TryPushBack(info.injectedBricks);
+        // 프레임 0 opacity atlas와 옮긴 프레임의 갱신 층(36.6c절 BW5c)이다.
+        if (ok && step == 0) {
+            auto first = handles.Texture(info.atlas);
+            const usize resolution = settings.brickPoolResolution;
+            ok = first && out.firstAtlas.TryResize(resolution * resolution * resolution * 4) &&
+                 device.ReadTexture(first.Value(), 0, 0, out.firstAtlas.View()).IsOk();
+            Check(ok, "scene VR first frame opacity atlas reads back");
+        }
+
+        if (ok && step == VoxelRelightSceneMoveFrame) {
+            out.movedUpdates = static_cast<uint32>(info.updates.Size());
+            for (const render::VoxelPageUpdate& update : info.updates) {
+                out.movedDynamicUpdates +=
+                    update.brick >= render::VoxelDynamicFirstBrick(settings) ? 1u : 0u;
+            }
+        }
         const bool drained = ok && step > VoxelRelightSceneMoveFrame && info.relightPending == 0;
         if (drained) {
             // 대기가 비었다: 이 프레임의 voxel 자원을 읽는다(장면 V와 같은 readback).
@@ -14546,12 +14565,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // 장면 VR(voxel 시간 분할 재조명 — 36.6b절 BW5b): 예산만큼 나눠 다시 주입하고, 대기가
             // 빈 프레임의 radiance가 CPU 주입 참조와 맞는다.
             if (meshes && testContent) {
-                VoxelRelightSceneReadback relightRun(allocator);
-                RunVoxelRelightScene(device, allocator, handles, *resources.Shaders(),
-                                     *resources.ProjectShaders(),
-                                     cooked.Host().SharedConstantSlots(), content, cube, plane,
-                                     removals, relightRun);
-                CheckVoxelRelightScene(name, relightRun, &Check);
+                // 정적 run과 동적 run(옮기는 상자가 Movable — 36.6c절 BW5c)이다.
+                const bool movableRuns[] = {false, true};
+                for (const bool movableBox : movableRuns) {
+                    VoxelRelightSceneReadback relightRun(allocator);
+                    RunVoxelRelightScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, cube, plane,
+                                         movableBox, removals, relightRun);
+                    CheckVoxelRelightScene(name, relightRun, &Check);
+                }
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).

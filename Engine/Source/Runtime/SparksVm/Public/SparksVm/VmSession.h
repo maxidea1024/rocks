@@ -775,9 +775,13 @@ public:
                             StringBuilderBase& reason) noexcept;
     // 모듈 묶음 판(SparksReload 6절 LC7c2b): 모든 쌍을 한 계획으로(적용도 한 번 — all-or-nothing).
     // 위 판정에 더해 old·fresh 중복, fresh가 묶음의 옛 revision을 import함, 묶음 밖 session 모듈이
-    // 묶음의 옛 revision을 import함(그 모듈도 묶음에 넣는다)이 판정 실패다.
+    // 묶음의 옛 revision을 import함(그 모듈도 묶음에 넣는다)이 판정 실패다. removing은 같은
+    // 요청에서 뺄 session 모듈이다(모듈 목록 변경 — CheckModuleRemoval로 검사했고 적용 뒤
+    // RemoveModules로 뺀다): 그 모듈의 옛 revision import는 판정 실패가 아니다(빠진 뒤 이전
+    // revision 기록이 옛 revision을 쥔다).
     Result<void> PlanReload(Span<const VmReloadModule> modules, VmReloadExecutions executions,
-                            VmReloadPlan& plan, StringBuilderBase& reason) noexcept;
+                            VmReloadPlan& plan, StringBuilderBase& reason,
+                            Span<const VmLinkedModule* const> removing = {}) noexcept;
 
     // 계획을 적용한다(실행 중이 아닌 reload 경계 — SparksReload K3·5절): 새 클래스 기본값 레코드와
     // instance마다 새 저장소(옮긴 값 — 쓴 필드만, 유지 자원은 그대로 — 과 새 기본값) 준비 → 저장소·
@@ -795,6 +799,35 @@ public:
     // 이전 revision 코드의 필드 번역 경로). false면 host가 그 revision 객체와 bytecode를 놓아도
     // 된다. 부를 때 더는 필요 없는 이전 revision 기록을 정리한다(놓기 전에 반드시 묻는다).
     bool References(const VmLinkedModule& linked) noexcept;
+
+    // ---- 모듈 목록 변경(Docs/Design/SparksReload.ko.md 6절 LC7d — ScriptRuntime 28장 32.26절)
+    // ----
+
+    // 모듈 제거 검사다(session을 바꾸지 않는다). removing은 뺄 session 모듈, bundle은 같은 요청의
+    // reload 쌍이다(비어도 된다 — 새 revision이 removing을 부르면 안 된다). 거부(InvalidArgument,
+    // reason에 영어 한 문장): session 닫힘·실행 중, removing이 session 모듈이 아니거나 겹침,
+    // removing 클래스의 붙은 instance(기반 사슬 포함), removing 밖 session 모듈(bundle의 옛
+    // revision은 빼고)이나 bundle 새 revision이 removing을 import하거나 그 클래스를 `<경로>:Class`
+    // 기반으로 씀. reason 쓰기의 할당 실패는 그 오류다.
+    //   if (session.CheckModuleRemoval(removing, pairs, reason) &&
+    //       session.ReserveModuleRemoval(removing.Size())) {
+    //       // ... PlanReload(pairs, executions, plan, reason, removing)·ApplyReload(plan) ...
+    //       session.RemoveModules(removing);
+    //   }
+    Result<void> CheckModuleRemoval(Span<const VmLinkedModule* const> removing,
+                                    Span<const VmReloadModule> bundle,
+                                    StringBuilderBase& reason) const noexcept;
+    // RemoveModules가 쓸 이전 revision 기록 자리를 잡는다(할당 실패는 OutOfMemory — 바꾸지 않는다).
+    Result<void> ReserveModuleRemoval(usize count) noexcept;
+    // 검사한 모듈을 session 목록에서 빼고 후속 없는 이전 revision 기록에 넣는다. 실패하지 않는다
+    // (CheckModuleRemoval·ReserveModuleRemoval 뒤 session을 바꾸는 다른 호출 없이 부른다 — reload
+    // 쌍의 ApplyReload는 된다). Keep 실행이 import로 닿는 동안 References가 참이고, 끝나면 거짓이다
+    // (host가 놓는다). 목록에 없는 모듈은 Fatal이다(계약 위반).
+    void RemoveModules(Span<const VmLinkedModule* const> removing) noexcept;
+    // 방금 AddModule한 linked를 목록에서 뺀다(모듈 목록 변경의 되돌리기 — 이전 revision 기록에 넣지
+    // 않는다). session이 목록 밖에서 참조하면(instance·연결·큐·정지 실행) Fatal이다. 목록에 없으면
+    // 할 일이 없다.
+    void DropModule(const VmLinkedModule& linked) noexcept;
 
     // ---- Gate G4 주입(SparksRuntime 4절 — 시험 전용) ----
 

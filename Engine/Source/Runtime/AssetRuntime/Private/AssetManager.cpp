@@ -382,6 +382,7 @@ Result<DeferredCommand> AssetManager::RunWhenReady(AssetId asset, NotReadyPolicy
         return Result<DeferredCommand>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    impl.RequireEntryTableInSync();
     const uint32 entryIndex = impl.loader->FindEntryIndex(asset);
     if (entryIndex == AssetLoaderNoEntry) {
         return Result<DeferredCommand>::Failure(ErrorCode::NotFound);
@@ -499,6 +500,7 @@ Result<AssetManagerPumpResult> AssetManager::Pump(const AssetManagerPumpBudget& 
     AssetManagerPumpResult result;
     // (1) 해제 큐 → (2) 로더 → (3) 넘겨받기 → (4) 간선 → (5) 티켓 → (6) 판정 → (7)
     // Closing·Discarding → (8) callback·보류 명령(11.7절 4).
+    impl.RequireEntryTableInSync();
     impl.DrainReleases();
     auto pumped = impl.loader->Pump(budget.loader);
     if (!pumped) {
@@ -587,6 +589,70 @@ Result<void> AssetManager::Describe(AssetManagerSnapshot& out) const noexcept {
 
     out.deferredCommands = impl.activeDeferred;
     out.lateEdgesIntoDiscarding = impl.lateEdgesIntoDiscarding;
+    return Result<void>::Success();
+}
+
+Result<void> AssetManager::AddEntries(Span<const CookedManifestEntry> add,
+                                      Span<const AssetId> remove,
+                                      AssetDiagnostic* failure) noexcept {
+    auto refuse = [failure](ErrorCode error) noexcept {
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->error = error;
+        }
+
+        return Result<void>::Failure(error);
+    };
+    if (impl_ == nullptr) {
+        return refuse(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return refuse(ErrorCode::WrongThread);
+    }
+
+    if (impl.inCallback) {
+        return refuse(ErrorCode::WrongContext);
+    }
+
+    if (impl.shutDown) {
+        return refuse(ErrorCode::ShuttingDown);
+    }
+
+    // 끝의 크기 맞추기가 Loader() 직접 변경을 감추지 않게 먼저 본다.
+    impl.RequireEntryTableInSync();
+    // AS 22.4절 1 순서: (1) 자기 표 용량 → (2) 로더 준비 → (3) 둘 다 되면 로더 확정·표 늘리기.
+    // (2)가 실패하면 (1)의 용량만 남는다.
+    AssetLoader& loader = *impl.loader;
+    const usize before = impl.entryPackage.Size();
+    if (add.Size() > NumericLimits<usize>::Max() - before) {
+        return refuse(ErrorCode::Overflow);
+    }
+
+    if (auto reserved = impl.entryPackage.TryReserve(before + add.Size()); !reserved) {
+        return refuse(reserved.Error());
+    }
+
+    auto prepared = loader.PrepareAddEntries(add, remove, failure);
+    if (!prepared) {
+        return Result<void>::Failure(prepared.Error());
+    }
+
+    // 덮거나 빼는 칸은 바꿀 수 있는 칸(공개·진행 중 아님)이라 AssetManager 기록이 비어 있다 —
+    // Discard가 RetirePublished 전에 entryPackage를 비운다.
+    for (AssetId asset : remove) {
+        const uint32 slot = loader.FindEntryIndex(asset);
+        if (impl.entryPackage[slot] != ManagerNoIndex) {
+            platform::Fatal("AssetManager::AddEntries removes an entry that is still resident");
+        }
+    }
+
+    loader.CommitAddEntries();
+    while (impl.entryPackage.Size() < prepared.Value()) {
+        (void)impl.entryPackage.TryPushBack(ManagerNoIndex);
+    }
+
     return Result<void>::Success();
 }
 
@@ -780,6 +846,7 @@ Result<AssetLease> AssetManager::AcquireResidentLease(AssetId asset) noexcept {
         return Result<AssetLease>::Failure(ErrorCode::ShuttingDown);
     }
 
+    impl.RequireEntryTableInSync();
     const uint32 index = impl.loader->FindEntryIndex(asset);
     if (index == AssetLoaderNoEntry) {
         return Result<AssetLease>::Failure(ErrorCode::NotFound);

@@ -9,6 +9,7 @@
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
 #include <ScriptRuntime/ScriptHost.h>
+#include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptRuntime/ScriptTypeShare.h>
 #include <SparksVm/VmSession.h>
 #include "ScriptMath.h"
@@ -304,11 +305,72 @@ void AcquireScriptStructSelfLeases(TypeRegistry& types, ScriptStructRecord& reco
 Result<void> RegistrationSignature(const sparks::BytecodeModule& module,
                                    Array<uint8>& out) noexcept;
 
+// TypeRegistry 등록을 쥔 기록이다(28장 32.22절 b5-D4): 이 runtime(own)·다른 runtime의 기록이나
+// 공유 객체의 고아 기록(orphanModule — 그 모듈 항목)이다. token·registration은 그 기록의 칸이고
+// record는 기록 주소다(UniquePtr로 따로 할당돼 목록을 옮겨도 그대로다).
+struct ScriptRegistrationHolder {
+    TypeRegistrationToken* token = nullptr;
+    bool* registration = nullptr;
+    ScriptSharedModule* orphanModule = nullptr;
+    const void* record = nullptr;
+    bool own = false;
+};
+
+// 등록 보유 기록을 찾는 타입 종류다.
+enum class ScriptHolderKind : uint8 {
+    Class,
+    Struct,
+    Enum
+};
+
+// 공유 등록 R2 요청의 runtime 사슬이다(32.22절 b5-D3 — ScriptTypeShare::ReloadModules가 만든다).
+// runtime i는 modules의 starts[i]부터 starts[i + 1] 앞까지를 받고 보고를 reports[i]에 쓴다. 각
+// runtime의 VM 적용 진행 문이 다음 runtime의 reload를 부른다(가장 안쪽이 먼저 확정한다). 모듈의
+// lead는 그 모듈을 넣은 첫 runtime이다(그 runtime만 TypeRegistry를 바꾼다).
+struct ScriptReloadChain {
+    explicit ScriptReloadChain(Allocator& allocator) noexcept
+        : modules(allocator), starts(allocator), reports(allocator), revised(allocator) {
+    }
+
+    // lead가 새 revision을 등록한 타입과 그 옛 revision이다(합류 runtime의 옛 기록 회수 번호).
+    struct Revised {
+        TypeId id{};
+        uint32 previous = 0;
+    };
+
+    // id의 옛 revision이다(lead가 바꾸지 않았으면 거짓 — 계약 위반).
+    bool PreviousOf(TypeId id, uint32& previous) const noexcept {
+        for (const Revised& entry : revised) {
+            if (entry.id == id) {
+                previous = entry.previous;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    Span<ScriptRuntime* const> runtimes;
+    Array<const sparks::BytecodeModule*> modules;
+    Array<usize> starts;
+    Array<ScriptReloadReport> reports;
+    sparks::VmReloadExecutions executions{};
+    StringBuilderBase* reason = nullptr;
+    Array<Revised> revised;
+};
+
+// 사슬 안의 runtime 자리다(VM 적용 진행 문의 context — ScriptRuntime::ProceedReload).
+struct ScriptReloadStep {
+    ScriptReloadChain* chain = nullptr;
+    usize index = 0;
+};
+
 // R2 reload가 준비한 클래스 하나다(28장 32.7절 b-D4 — 클래스 등록의 준비 모드가 만든다). schema·
 // ops는 record의 배열을 가리킨다(record는 따로 할당돼 옮겨도 주소가 그대로다).
 struct ScriptStagedClass {
     UniquePtr<ScriptClassRecord> record;
     // 바꿀 지금 기록(새 클래스면 null)과 그 revision의 lease(되돌리기의 옛 schema·ops)다.
+    // 합류(32.22절 b5-D3)는 lease를 쥐지 않는다(지금 revision이 이미 lead의 새 것이다).
     ScriptClassRecord* previous = nullptr;
     TypeLease previousLease;
     TypeSchema schema;
@@ -316,10 +378,25 @@ struct ScriptStagedClass {
     // 적용이 받은 token과 TypeRegistry에 등록했는지다.
     TypeRegistrationToken token{};
     bool registered = false;
+    // lead가 TypeRegistry를 바꾸는 모듈의 클래스인지와 바꿀 등록의 보유 기록이다(b5-D4 — lead의
+    // 바뀐 클래스만).
+    bool joined = false;
+    ScriptRegistrationHolder holder;
 };
 
 struct ScriptRevisionStage {
     explicit ScriptRevisionStage(Allocator& allocator) noexcept : classes(allocator) {
+    }
+
+    // linked(묶음 새 revision) 모듈이 합류인지다(32.22절 b5-D3 — 사슬 밖이면 거짓).
+    bool Joins(const sparks::VmLinkedModule* linked) const noexcept {
+        for (usize at = 0; at < linkedFor.Size() && at < joins.Size(); ++at) {
+            if (linkedFor[at] == linked) {
+                return joins[at] != 0;
+            }
+        }
+
+        return false;
     }
 
     // 준비한 클래스 중 id의 것이다(없으면 null — 파생이 기반의 새 schema를 쓴다).
@@ -334,6 +411,8 @@ struct ScriptRevisionStage {
     }
 
     Array<ScriptStagedClass> classes;
+    Span<sparks::VmLinkedModule* const> linkedFor;
+    Span<const uint8> joins;
 };
 
 // R2 reload가 준비한 Sparks enum·struct 새 기록 하나다(28장 32.15절 b4b-D3). slot은 바꿀 지금 기록
@@ -350,6 +429,10 @@ struct ScriptStagedValue {
     TypeLease previousLease;
     usize superseded = ScriptHost::NoStructLayout;
     TypeRegistrationToken token{};
+    // 합류(32.22절 b5-D3 — lead가 등록한 지금 revision을 쓴다)인지와 바꿀 등록의 보유 기록이다
+    // (b5-D4 — lead의 바뀐 선언만).
+    bool joined = false;
+    ScriptRegistrationHolder holder;
 };
 
 // R2 reload의 값 타입 준비 문맥이다(32.15절 b4b-D3): 바뀐·새 선언의 TypeId(targets — 쓰는 struct
@@ -370,14 +453,31 @@ struct ScriptValueRevision {
         return false;
     }
 
+    // 없어진 선언이다. 합류 모듈의 것(joined)은 lead가 해제하고, lead의 것은 해제할 등록의 보유
+    // 기록(holder)을 쥔다(32.22절 b5-D4).
     struct Removed {
         usize slot = 0;
         bool isEnum = false;
+        bool joined = false;
+        ScriptRegistrationHolder holder;
     };
+
+    // 모듈 번호 module이 합류인지다(32.22절 b5-D3 — 사슬 밖이면 joins가 비었다).
+    bool Joins(usize module) const noexcept {
+        return module < joins.Size() && joins[module] != 0;
+    }
+
+    // 모듈 번호 module을 지우는지다(32.26절 b6-D3 — 선언 enum·struct를 모두 지운다).
+    bool Drops(usize module) const noexcept {
+        return module < dropped.Size() && dropped[module] != 0;
+    }
 
     Array<TypeId> targets;
     Array<ScriptStagedValue> values;
     Array<Removed> removed;
+    Span<const uint8> joins;
+    Span<const uint8> dropped;
+    ScriptReloadChain* chain = nullptr;
     usize module = 0;
 };
 
@@ -402,6 +502,12 @@ Result<void> StageScriptClass(ScriptRuntime& runtime, const sparks::VmLinkedModu
 
 // 준비한 새 클래스의 공유 번호를 놓는다(지금 기록을 바꾸는 준비는 할 일이 없다).
 void DiscardStagedClass(ScriptRuntime& runtime, ScriptStagedClass& staged) noexcept;
+
+// reload 적용 뒤 다시 캡처한 record 초기값의 component 초안을 자기 소유 component 필드에 대조한다
+// (32.31절 c1-D2 — 등록의 대조와 같다). 실패: 캡처하지 못한 소유 component(Unsupported)·초안
+// 불일치는 reason과 그 오류다 — 대조하지 못한 필드는 spawn이 원인 로그 뒤 거부한다.
+Result<void> MatchScriptComponentDrafts(ScriptRuntime& runtime, ScriptClassRecord& record,
+                                        StringBuilderBase& reason) noexcept;
 
 // 모듈 클래스의 등록 순서(같은 모듈 기반·소유 component 대상이 먼저)다.
 Result<void> ScriptClassOrder(const sparks::BytecodeModule& bytecode, Array<uint32>& order,

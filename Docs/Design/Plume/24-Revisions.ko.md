@@ -8,6 +8,7 @@
 | 3 | 2026-12-14 | PU1 구현에 맞춘 정정: 7.5절 외부 함수 맥락 API(`ErrorCode` 반환·`Random01` stream), 7.9절 헤더 이름·의존(`Task` 비공개)·kernel 본문 헤더 구성, 7.11절 규칙 6(dataSet마다 `update_id`·`acquire_id` 한 번)·규칙 7(scope 깊이 ≤ 32), 7.12절 `asin` 식(`atan2` — 0 근처 자리 상실), 7.13절 반올림 공통 식·π/4 다섯 조각 축소·역삼각 낮은 조각·측정 ulp 표(`asin` 3, `pow` 2 + \|b · log2 a\|), 7.14절 `ExecutePlumeVm`·바인딩 검사 목록·ID 후처리 검사(공유 ID 표 거부). 23.3절 ulp 항목 닫음. PU1 구현 리뷰 반영(24.2절) |
 | 4 | 2026-12-14 | PU2 세부 5.8절(`Plume` 모듈 의존, 타입 등록표·값 표현·사용자 enum·struct 등록 규칙, 매개변수 저장소 API·결합·표지·position 원값, 데이터셋 layout·버퍼 크기 정책·셋 순환·ID 표 성장, 할당 모드 표·추정, PU2 시험). 5.6절 stride를 32 byte 정렬·끝 여백 없음으로 정정(PlumeVm은 register로 복사), 할당 모드 셋(UE `ManualEstimate` 포함)·상한 `PlumeMaxCpuParticlesPerEmitter` = 1,000,000 확정, 추정 기록 밀어내기를 결정적으로(UE 무작위). PU2 구현 리뷰 반영(24.3절): 버퍼 참조 수 소유, 셋 호출 순서 계약, FixedCount는 UE대로 preAllocationCount, `overLimit`, struct position 성분 취급 |
 | 5 | 2026-12-15 | PU3a 자산 클래스 세부 4.11절(미룬 필드 표, 공용 struct·enum, 클래스 표, 컴파일 결과 형식 틀 `PLMC`, 시험). UE 기본값 정정: 확장성 `cullReaction` 기본 `KillAndClear`(UE `DeactivateImmediate`), 기록 속성 기본 `All`(13.1절). 형식 버전 불일치는 `Unsupported`. 매개변수 저장 함수에 이름 pool 인자, 사람이 읽는 문구 필드는 `Text`. PUD49(버전 데이터는 하위 객체). PU3a 구현 리뷰 반영(24.4절): UE 편집 전용 필드를 편집 데이터로, `gpuAlwaysRunUpdate` 뺌, `significance` 기본 `None`, 모듈 사용 bit 기본, 모듈 의존 `requiredVersion`·`evaluateUsageMask`, 채널·자산 버전 필드, 형식 예약 칸·크기 0 구역 검사, 매개변수 읽기의 결합 저장소 거부·bool·enum 값 검사 |
+| 6 | 2026-12-15 | PU3b `PlumeSchema` 세부 6.11절(핀 타입 표·연결 판정·노드 종류 20개와 속성·연산 표 100개·기본 노드·시험). PUD50·PUD51. PU3b 구현 리뷰 반영(24.5절): 저장 타입 이름 hook(NodeGraph 개정 32), 출력 쪽 객체 타입 변환 허용, 분기 노드 핀 순서(경우 → 선택자 → 출력), 입력 노드 `Default` 핀, 목록 맵 핀 `Hidden`, 연산 표 compactName·행렬 기본값, 사유 `CycleCheckFailed`, PUD52 |
 
 ## 24.1 개정 0 리뷰
 
@@ -107,3 +108,24 @@
 | 20 | 중간 | struct 왕복, 오류 뒤 저장소 그대로(수·기존 값), 결합 저장소, 목록 안 중복, 다른 pool 타입 토큰 시험 없음 | 모두 더함(`Plume_ParameterArchiveBoolEnumStruct` 새 시험 포함) |
 | 21 | 낮음 | 왕복이 빠진 필드 | 스크립트 버전 `changeNote`·`description`·`deprecated`·`deprecationRecommendation`·`inlineFormat`·의존 값, 이미터 버전 `determinism`·`randomSeed`·`maxGpuSpawnPerFrame`·편집 `parent`·`parentVersion`·`summaryView`, 슬롯 `mode`·`isolated`, 시스템 `initialStreamingBounds`·`renderOverrides` int, 컬렉션 `parameterObjects`·`sourceMaterialCollection`을 더함. 그래프 문서·`inlineScripts`·기록 `frames`는 내용을 채우는 PU16·PU21·PU13 시험에서 |
 | 22 | 낮음 | 형식 읽기 실패 가운데 없는 종류·크기 0·파일 끝 뒤 위치 시험 없음 | 셋과 예약 칸 시험을 더함 |
+
+## 24.5 PU3b 구현 리뷰
+
+리뷰어 하나(구현을 모르는 서브에이전트)가 `PlumeSchema` 코드와 시험을 6.11절 스펙과 UE 5.8 `UEdGraphSchema_Niagara`·`FNiagaraTypeDefinition`·`UNiagaraNode*`·`FNiagaraOpInfo::Init`에 대조했다. UE와 다른 결과 7건, 스펙·주석 불일치, 시험 빈틈을 찾았다. 모두 반영했다(개정 6).
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 높음 | 행렬 연산 기본값이 추출 도구가 여러 줄 UE 상수(`Default_MatrixOne`)를 놓쳐 비어 있음 | 추출 도구가 여러 줄 문자열·줄 이음을 읽게 고치고 표를 다시 만듦. 기본값은 공백만 뺌. 시험 `Matrix::Transpose` 기본값 |
+| 2 | 중간 | compactName이 일부만 채워짐(`FromString` 꼴만 읽음) | `TEXT` 없는 꼴·`UTF8_TO_TCHAR`·`FormatOrdered`·이어 붙인 문자열을 읽어 57개 모두 UE 글자 그대로. 시험 수 57·표본 |
+| 3 | 중간 | 출력이 객체 타입인 대입 불가 쌍을 거부함(UE는 변환 노드를 끼움) | 입력이 객체 계열이거나 정적일 때만 거부(6.11.2절 7). 시험 texture → float `MakeWithConversion` |
+| 4 | 중간 | `StaticSwitch`·`Select` 핀 순서가 UE와 다름(선택자가 앞) | 경우 입력 → 선택자 → 출력(6.11.3절 표) |
+| 5 | 중간 | 접은 그래프 경계 핀이 사용자 타입을 `user#<번호>`로 저장해 등록 순서가 바뀌면 다른 타입이 됨 | NodeGraph에 저장 이름 hook `PinTypeStoredName`·`FindPinTypeByStoredName`(개정 32). Plume은 등록 이름과 `static ` 앞머리(6.11.1절). 시험 `PlumeSchema_PinTypeStoredNames` |
+| 6 | 중간 | 목록 핀(`Plume.Call` 등)의 parameterMap 핀에 값 편집이 열림 | 모든 parameterMap 핀 `Hidden`. 시험 |
+| 7 | 중간 | 입력 노드에 UE `Default` 입력 핀이 없음 | UE 조건(선택·노출·`Parameter`·객체 아님·단독 스크립트 그래프)으로 만든다(6.11.3절 표). 시험 `PlumeSchema_PinsInputDefault` |
+| 8 | 낮음 | 스펙·주석 불일치: Output 주석, WriteEvent 기본 참, genericNumeric → 정적 int 입력, caseCount 범위 | 주석과 6.11.2·6.11.3절 정정 |
+| 9 | 낮음 | 순환 검사 실패를 `Cycle`로 보고함 | 사유 `CycleCheckFailed`와 문구 |
+| 10 | 낮음 | 목록 핀에 `wildcard` 타입이 들어감 | `InvalidArgument`. 시험 |
+| 11 | 낮음 | MapGet 기본값 핀 판정이 `ReadOnly`만 봄 | 노드 종류도 본다(6.11.2절 1) |
+| 12 | 낮음 | 연산 이름 겹침 시험이 표본만 봄, 표 헤더의 시험 참조·빈 줄 | 전체 정렬 비교 시험, 헤더·빈 줄 정리 |
+| 13 | 낮음 | UE 핀 이름 차이·이벤트 출력 삭제·찬 입력 변환·MapGet 키 겹침이 기록되지 않음 | PUD52·6.11절 |
+| 14 | 낮음 | 등록 도중 실패 되돌리기 시험 없음 | 등록은 NodeGraph 등록부 실패를 주입할 자리가 없어 시험하지 않는다. 두 번 등록·해제 뒤 재등록으로 되돌리기 경로를 본다 |

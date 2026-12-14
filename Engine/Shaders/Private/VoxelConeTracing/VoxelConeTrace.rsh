@@ -14,6 +14,20 @@
 // brick 한 변·brick 없음 표지·cone 상수(Renderer/VoxelConeTracing.h VoxelBrickSize·VoxelNoBrick·VoxelCone*)다.
 static const uint VoxelTraceBrickSize = 16u;
 static const uint VoxelTraceNoBrick = 0xFFFFFFFFu;
+// 정적·동적 층 페이지 표 칸(36.6c절 BW5c — CPU VoxelPageTableEntry): 하위 16비트 정적 brick(0xFFFF 없음), 상위 16비트
+// 동적 brick + 1(0 없음)이다.
+static const uint VoxelTraceLayerNoBrick = 0xFFFFu;
+static const uint VoxelTraceLayerShift = 16u;
+
+uint VoxelTraceStaticBrick(uint entry) {
+    const uint low = entry & VoxelTraceLayerNoBrick;
+    return entry == VoxelTraceNoBrick || low == VoxelTraceLayerNoBrick ? VoxelTraceNoBrick : low;
+}
+
+uint VoxelTraceDynamicBrick(uint entry) {
+    const uint high = entry >> VoxelTraceLayerShift;
+    return entry == VoxelTraceNoBrick || high == 0u ? VoxelTraceNoBrick : high - 1u;
+}
 static const uint VoxelTraceConeCount = 6u;
 static const float VoxelTraceHalfAngleTan = 0.57735026918962576;
 static const float VoxelTraceRingCos = 0.5;
@@ -71,6 +85,7 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
     const uint axisBits = firstbithigh(VOXEL_TRACE_POOL / VoxelTraceBrickSize);
     const uint axisMask = (1u << axisBits) - 1u;
     float result = 0.0;
+    bool layered = false;
     // mask의 부분집합만 순회한다. 경계가 없으면 표 조회와 필터링은 한 번이다.
     [loop] for (uint corner = mask; ; corner = (corner - 1u) & mask) {
         const uint3 bits = uint3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
@@ -83,22 +98,35 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
             // 두 항이 모두 [0, pages)라 한 번만 감으면 된다. pages는 2의 거듭제곱이 아닐 수도 있다.
             const uint3 page = info.originMod + c / VoxelTraceBrickSize;
             const uint3 slot = min(page, page - pages);
-            const uint brick = voxelPageTable.Load(int4(slot.x, slot.y, slot.z + level * pages, 0));
-            if (brick != VoxelTraceNoBrick) {
-                const uint3 brickOrigin =
-                    uint3(brick & axisMask, (brick >> axisBits) & axisMask, brick >> (2u * axisBits)) *
-                    VoxelTraceBrickSize;
-                const float3 uvw = (float3(brickOrigin + c % VoxelTraceBrickSize) + offset) / float(VOXEL_TRACE_POOL);
-                result += weight * voxelBrickAtlasRead.SampleLevel(voxelBrickAtlasReadSampler, uvw, 0).r;
+            // 두 층(정적·동적 — 36.6c절 BW5c)을 더한다.
+            const uint entry = voxelPageTable.Load(int4(slot.x, slot.y, slot.z + level * pages, 0));
+            [unroll] for (uint layer = 0u; layer < 2u; ++layer) {
+                const uint brick = layer == 0u ? VoxelTraceStaticBrick(entry) : VoxelTraceDynamicBrick(entry);
+                if (brick != VoxelTraceNoBrick) {
+                    layered = layered || layer == 1u;
+                    const uint3 brickOrigin =
+                        uint3(brick & axisMask, (brick >> axisBits) & axisMask, brick >> (2u * axisBits)) *
+                        VoxelTraceBrickSize;
+                    const float3 uvw = (float3(brickOrigin + c % VoxelTraceBrickSize) + offset) / float(VOXEL_TRACE_POOL);
+                    result += weight * voxelBrickAtlasRead.SampleLevel(voxelBrickAtlasReadSampler, uvw, 0).r;
 #if VOXEL_TRACE_RADIANCE
-                color += weight * voxelRadianceRead.SampleLevel(voxelRadianceReadSampler, uvw, 0).rgb;
+                    color += weight * voxelRadianceRead.SampleLevel(voxelRadianceReadSampler, uvw, 0).rgb;
 #endif
+                }
             }
         }
 
         if (corner == 0u) {
             break;
         }
+    }
+
+    // 동적 층을 읽은 표본만 합이 1을 넘으면 정규화한다(CPU SampleVoxelOpacityColor와 같다).
+    if (layered && result > 1.0) {
+#if VOXEL_TRACE_RADIANCE
+        color *= 1.0 / result;
+#endif
+        result = 1.0;
     }
 
     return result;

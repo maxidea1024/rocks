@@ -161,7 +161,9 @@ Result<void> Frame::Arrange(const Geometry& geometry) noexcept {
     if (child != nullptr && child->GetVisibility() != Visibility::Collapsed) {
         // RTL이면 여백 좌우와 가로 Start·End를 바꾼다(UE SBorder
         // ArrangeSingleChild(GSlateFlowDirection) — 47.3.2절).
-        const bool rightToLeft = ComputeFlowDirection() == FlowDirection::RightToLeft;
+        // 파생 호스트가 흐름 방향을 읽지 않으면(UE SWindowTitleBarArea) SlotFlowDirection을
+        // 재정의한다.
+        const bool rightToLeft = SlotFlowDirection() == FlowDirection::RightToLeft;
         const float left = rightToLeft ? padding_.z : padding_.x;
         const float right = rightToLeft ? padding_.x : padding_.z;
         StackAlignment horizontal = horizontal_;
