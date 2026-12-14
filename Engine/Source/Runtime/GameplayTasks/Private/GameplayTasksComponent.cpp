@@ -254,6 +254,24 @@ void GameplayTasksComponent::EndAllResourceConsumingTasksOwnedBy(ObjectHandle ow
     }
 }
 
+void GameplayTasksComponent::EndResourceConsumingTasks(ObjectHandle owner,
+                                                       Span<const GameplayTaskId> ids) noexcept {
+    EventLock lock(*this);
+    for (usize index = 0; index < priorityQueue_.Size(); ++index) {
+        const SharedPtr<GameplayTask> task = priorityQueue_[index];
+        if (!task || task->Owner() != owner) {
+            continue;
+        }
+
+        for (const GameplayTaskId id : ids) {
+            if (task->Id() == id) {
+                task->TaskOwnerEnded();
+                break;
+            }
+        }
+    }
+}
+
 Result<bool> GameplayTasksComponent::FindAllResourceConsumingTasksOwnedBy(
     ObjectHandle owner, Array<SharedPtr<GameplayTask>>& out) const noexcept {
     bool found = false;

@@ -57,6 +57,11 @@ public:
     // 대기열에서 owner의 task를 모두 TaskOwnerEnded로 끝낸다(UE
     // EndAllResourceConsumingTasksOwnedBy).
     void EndAllResourceConsumingTasksOwnedBy(ObjectHandle owner) noexcept;
+    // 대기열에서 owner의 task 가운데 id가 ids에 든 것만 TaskOwnerEnded로 끝낸다. 한 owner가 여러
+    // 쓰는 쪽의 task를 가질 때 그중 하나의 몫만 끝낸다(behavior tree 노드 — Docs/Design/AiRuntime
+    // 8.10절, UE는 노드 객체가 owner라 EndAllResourceConsumingTasksOwnedBy(node)다).
+    //   tasks.EndResourceConsumingTasks(brain, ids.View());
+    void EndResourceConsumingTasks(ObjectHandle owner, Span<const GameplayTaskId> ids) noexcept;
     // 대기열에서 owner의 task를 out 뒤에 더하고 찾았는지다(UE
     // FindAllResourceConsumingTasksOwnedBy). 오류: 더하기 실패는 그 오류다.
     Result<bool>
