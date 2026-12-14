@@ -90,7 +90,9 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
   - 주소 node: 주소 층 찾기 `FindPrefabAddressLayer`(PrefabEditor 안 부품)가 (출발 prefab, 표지, path)에서 그 주소 node가 속한 층 prefab T(기준 사슬 끝의 본문 있는 prefab)와 T의 표지를 찾는다. 표지가 참이고 T가 묶음에 있으면 node → 기록 T `nodes`(없으면 그대로)다.
     - 출발: `nested[i].overrides`는 `nested[i].prefab`, variant 자기 집합은 `base`, `crossReferences[].target`과 노드 별칭 `to`(`toPath`가 있을 때)는 복제하는 prefab 자신(path가 비면 D5가 이미 바꿨으므로 건너뛴다). 표지는 모두 참이다. 그래서 층 찾기의 prefab 찾기에 복제하는 prefab 자신을 넣는다.
     - 차례: 주소 node는 걷기(D3 틀 다시 매기기·variant 값 표)가 원본 주소로 옛 값을 센 뒤에 바꾼다(먼저 바꾸면 상위 집합 값의 `from`이 새 값이 된다).
-    - path 한 걸음 g: 지금 층을 기준 사슬 끝 T까지 따라간 뒤(variant를 지날 때 표지 규칙은 걷기와 같다), T의 `nested`에서 instanceGuid g를 찾고, 없으면 사슬 variant 집합·지금 집합의 추가 중첩 인스턴스(추가 node Guid g, 그 주소 path가 지금까지의 path)를 찾는다. 다음 층 표지는 걷기와 같다. 못 찾으면(원형에서 사라진 가지) node를 그대로 둔다(고아 주소는 저장·적용이 이미 보고한다).
+    - path 한 걸음 g: 지금 층을 기준 사슬 끝 T까지 따라간 뒤(variant를 지날 때 표지 규칙은 걷기와 같다), T의 `nested`에서 instanceGuid g를 찾고, 없으면 사슬 variant 집합·지금 집합의 추가 중첩 인스턴스(추가 node Guid g, 그 주소 path가 지금까지의 path)를 찾는다. 다음 층 표지는 걷기와 같다(본문 있는 층 T의 중첩은 `지금 표지 && T가 묶음에 있음`, 집합의 추가 중첩 후보는 그 집합의 표지 — 배치 자기 집합이면 참).
+    - 접두 별칭: g가 T의 `nested`와 후보에 모두 없으면 T의 `pathAliases` 가운데 남은 경로(g부터)의 접두인 가장 긴 `from`(길이 2 이상)을 `[to]`로 바꿔 같은 걸음을 다시 찾는다. 원형 찾기(`PrefabArchetype::FindPathAlias`)와 같은 규칙이다. 별칭마다 경로가 줄어 끝난다. 한 층 풀기 전에 저장된 바깥 집합의 옛 주소 `([N, M] ++ p, X)`가 이 길로 `([M'] ++ p, X)`의 층을 찾는다. 주소 path는 그대로 둔다(node만 바꾼다).
+    - 별칭으로도 못 찾으면(원형에서 사라진 가지) node를 그대로 둔다(고아 주소는 저장·적용이 이미 보고한다). 사슬·걸음 도중 prefab이 열려 있지 않으면(구성 대상은 모두 열린 Hard 의존이다 — 걷기 strict와 같다) Error 로그와 NotFound다.
     - 추가 노드 행(`archetypeNodes` 뒤)의 node는 추가 노드 Guid라 바꾸지 않는다. 노드 별칭 `from`도 그대로다(G10).
     - 합치기 충돌(바뀐 값이 서로 다른 같은 `from`)은 원본 구성에 이미 frame 겹침이 있을 때만 생긴다. 저장이 겹침을 거부하므로 정상 prefab으로는 만들 수 없고, 기존 "중첩 배치 펼친 Entity가 같다" 거부와 같은 불변식 위반으로 둔다(시험 없음 — 부품이 PrefabEditor 안이다).
   - variant(본문 없음)도 기준 사슬·자기 집합 주소 층·추가 중첩이 사본 안 묶음 prefab에 닿으면 조기 반환하지 않고 자기 `overrides`를 고친다: 주소 node(위 규칙), SoftEntityId 값(기준을 뿌리 일로 한 걷기 쌍 중 바뀐 것 — 층 지역 값 표, 바깥 값 대응은 없다), 사본 revision(G8).
@@ -138,7 +140,11 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
   - 배치 자기 집합이 더한 중첩 X가 묶음이다: 추가 node 아래 주소가 X' 노드이고, 같은 배치 안에서 X 노드를 가리키는 지역 값 `Derive([G], e)`가 `Derive([G], MapX(e))`다. 본문 → X 노드 `crossReferences` 대상 node가 X' 노드다(path는 그대로).
   - O가 I를 중첩하고 같은 배치 안 I 노드끼리 가리키는 값(지역 값 `e`)은 `MapI(e)`다. 본문 SoftEntityId(본문 bulk)가 중첩 I 노드를 가리키면 사본 bulk가 `Derive(새 틀, MapI(e))`다.
   - 사슬 O → I → J: 셋 모두 묶음이면 O 기록이 J 층까지 바뀐 값이다. O·J만 묶음이면 I 층·J 층 모두 지금 값이다(복사 표지).
-  - 사본 revision이 임시 구성(중첩 prefab = 사본 id)으로 센 값과 같고, 묶음 없는 복제의 revision과 다르다.
+  - 사본 revision이 임시 구성(중첩 prefab = 사본 id)으로 센 값과 같고, 묶음 없는 복제의 revision과 다르다. variant 사본 revision은 기준 = 사본 id로 센 값과 같다. 본문 있는 길의 revision(정규화 + 임시 구성)은 PA1f3b3이 묶음 사본을 다시 복제해 맞춘다(집합이 받은 뒤).
+  - O가 I를 중첩하고 본문 객체 참조(PrefabLinkActor strong)가 I 노드를 가리키면 `crossReferences` 대상 node가 I' 노드다(path [I 인스턴스]는 그대로). I 없이 기록하면 O 기록 중첩 쌍이 `Derive(옛 틀, e) → Derive(새 틀, e)`다.
+  - 중첩 배치 prefab이 variant V(기준 B)다: V·B가 묶음이면 그 배치 집합 주소·지역 값이 B' 기준이고, B만 묶음이면(V는 원본 그대로) 그대로다(복사 표지).
+  - 접두 별칭: I(중첩 J를 slot으로 두고 `pathAliases {[N, M] → slot}`)를 중첩한 O의 집합 주소가 옛 경로 `[N, M]`이면, O·I·J 묶음에서 node가 J' 노드이고 path는 그대로다. I가 묶음 밖이면 그대로다.
+  - 노드 별칭 `to`(toPath [J 인스턴스]): 본문과 중첩 J를 가진 O의 별칭 `to`가 O·J 묶음에서 J' 노드다(`from`·`toPath`는 그대로).
 - PrefabEditor `PrefabAsset_GroupDuplicate*`(PA1f3b3 — 집합이 받은 뒤 끝까지):
   - 바깥 O가 안쪽 I를 중첩하고 둘을 함께 복사한다. O' 중첩의 `prefab`은 I', `baseRevision`은 I' 원형의 키(열어 센 값과 같다). O' 본문에서 중첩 안을 가리키는 SoftEntityId와 집합 frame 값이 O'를 놓은 인스턴스의 I' 층 객체를 가리킨다. I' 노드를 주소로 둔 override(값·삭제·추가 parent)가 고아 없이 적용된다. `crossReferences` 대상 node도 I' 노드다.
   - variant V와 기준 B를 함께 복사한다. V' 기준은 B', B 노드 주소·값 override가 B' 노드에 적용된다.
