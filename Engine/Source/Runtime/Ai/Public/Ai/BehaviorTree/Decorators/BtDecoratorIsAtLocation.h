@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Ai/AiDistanceType.h>
+#include <Ai/DataProviders/AiDataProviderFloatValue.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorBlackboardBase.h>
 #include <Ai/BehaviorTree/Values/ValueOrBlackboardKeyBool.h>
 
@@ -29,6 +30,15 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Condition") ValueOrBlackboardKeyBool useNavAgentGoalLocation;
     // 참이면 경로 추종 도착 판정, 거짓이면 기하 거리다(UE bPathFindingBasedTest, 기본 참).
     ROCKS_PROPERTY(Edit, Category = "Condition") ValueOrBlackboardKeyBool pathFindingBasedTest;
+    // 반경을 provider에서 읽는다(UE bUseParametrizedRadius — Docs/Design/AiRuntime 11.12절).
+    ROCKS_PROPERTY(Edit, Category = "Condition",
+                   Help = "Read the acceptable radius from the data provider.")
+    bool useParametrizedRadius = false;
+    // provider 반경이다(UE ParametrizedAcceptableRadius — provider가 있고 Pawn이 있을 때, 주인은
+    // Pawn).
+    ROCKS_PROPERTY(Edit, Category = "Condition",
+                   Help = "Acceptable radius supplied by a data provider.")
+    AiDataProviderFloatValue parametrizedAcceptableRadius;
 };
 
 } // namespace rocks
