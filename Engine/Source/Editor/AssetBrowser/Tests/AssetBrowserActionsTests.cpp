@@ -1,6 +1,7 @@
 #include "../../EditorBackend/Tests/EditorAssetImportTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Actions/AssetBrowserActions.h"
+#include "../Private/Actions/AssetBrowserDropVerdict.h"
 #include "../Private/Model/AssetBrowserModel.h"
 
 #include <AssetDatabase/AssetImporter.h>
@@ -46,6 +47,7 @@ using editor::AssetBrowserActionResult;
 using editor::AssetBrowserActions;
 using editor::AssetBrowserDeleteChoice;
 using editor::AssetBrowserDeletePrompt;
+using editor::AssetBrowserDropVerdict;
 using editor::AssetBrowserFailure;
 using editor::AssetBrowserFailureKind;
 using editor::AssetBrowserFolderDeletePrompt;
@@ -231,6 +233,8 @@ public:
 constexpr uint64 ActionsEngineProbeId = 2981;
 // 폴더 삭제 시험의 저장하지 않은 새 패키지 id다.
 constexpr uint64 ActionsPendingFolderId = 2982;
+// 끌어 놓기 시험의 /Engine 패키지 id다.
+constexpr uint64 ActionsCopyProbeId = 2983;
 
 // 디스크 디렉터리가 있는지다.
 bool FolderOnDisk(StringView path) noexcept {
@@ -736,22 +740,17 @@ TEST(AssetBrowserActions_MoveTo) {
             deep != editor::AssetBrowserNoFolder);
 
     // 놓을 곳 판정: All·제자리·자기 자신·자기 아래·마운트 뿌리·다른 마운트는 거부한다.
-    const StringView base[] = {"/Game/Base"};
-    const StringView propsFolder[] = {"/Game/Props"};
-    const StringView leaf[] = {"/Game/Props/Deep/Leaf"};
-    const StringView root[] = {"/Game"};
-    const StringView missing[] = {"/Game/Missing"};
-    CHECK(AssetBrowserActions::CanMoveTo(model, base, props));
-    CHECK(AssetBrowserActions::CanMoveTo(model, leaf, game));
-    CHECK(!AssetBrowserActions::CanMoveTo(model, base, editor::AssetBrowserNoFolder));
-    CHECK(!AssetBrowserActions::CanMoveTo(model, base, game));
-    CHECK(!AssetBrowserActions::CanMoveTo(model, leaf, deep));
-    CHECK(!AssetBrowserActions::CanMoveTo(model, propsFolder, props));
-    CHECK(!AssetBrowserActions::CanMoveTo(model, propsFolder, deep));
-    CHECK(!AssetBrowserActions::CanMoveTo(model, root, props));
-    CHECK(!AssetBrowserActions::CanMoveTo(model, missing, props));
+    CHECK(AssetBrowserActions::CanMoveItem(model, "/Game/Base", props));
+    CHECK(AssetBrowserActions::CanMoveItem(model, "/Game/Props/Deep/Leaf", game));
+    CHECK(!AssetBrowserActions::CanMoveItem(model, "/Game/Base", editor::AssetBrowserNoFolder));
+    CHECK(!AssetBrowserActions::CanMoveItem(model, "/Game/Base", game));
+    CHECK(!AssetBrowserActions::CanMoveItem(model, "/Game/Props/Deep/Leaf", deep));
+    CHECK(!AssetBrowserActions::CanMoveItem(model, "/Game/Props", props));
+    CHECK(!AssetBrowserActions::CanMoveItem(model, "/Game/Props", deep));
+    CHECK(!AssetBrowserActions::CanMoveItem(model, "/Game", props));
+    CHECK(!AssetBrowserActions::CanMoveItem(model, "/Game/Missing", props));
     CHECK(engine == editor::AssetBrowserNoFolder ||
-          !AssetBrowserActions::CanMoveTo(model, base, engine));
+          !AssetBrowserActions::CanMoveItem(model, "/Game/Base", engine));
 
     // 여러 개 이동은 기록 하나이고 옮긴 경로를 고른다.
     const usize before = history.UndoCount();
@@ -791,6 +790,203 @@ TEST(AssetBrowserActions_MoveTo) {
     REQUIRE(fixture.prompter.failures.Size() == failures + 1);
     CHECK(fixture.prompter.failures.Last() == AssetBrowserFailureKind::Occupied &&
           fixture.prompter.failurePaths.Last().View() == "/Game/Base1");
+}
+
+// 끌어 놓기 항목별 판정이다(36장 36.3절 21 — UE CanMoveItem·CanCopyItem): 에셋은 지금 폴더로는
+// 옮기지 않지만 복사는 되고, 폴더는 자기 자신·자기 아래·제 부모로 복사하지 않으며, `/Engine`은
+// 복사 원본은 되지만 대상은 아니고 다른 마운트로는 옮기지 않는다.
+TEST(AssetBrowserActions_CanMoveCopyItem) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionsScene fixture(env, "actions-can-move-copy", "actions-can-move-copy-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    AssetOperationReport report(env.allocator);
+    REQUIRE(scene.session.Move("/Game/Leaf", "/Game/Props/Deep/Leaf", report));
+    REQUIRE(scene.CreateSaved("/Engine/Rocks/Probe", ActionsCopyProbeId));
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(scene.session, nullptr));
+    const uint32 game = model.FindFolderByPath("/Game");
+    const uint32 props = model.FindFolderByPath("/Game/Props");
+    const uint32 deep = model.FindFolderByPath("/Game/Props/Deep");
+    const uint32 rocks = model.FindFolderByPath("/Engine/Rocks");
+    REQUIRE(game != editor::AssetBrowserNoFolder && props != editor::AssetBrowserNoFolder &&
+            deep != editor::AssetBrowserNoFolder && rocks != editor::AssetBrowserNoFolder);
+
+    // 옮기기: 폴더는 조상으로 옮길 수 있고, 마운트 뿌리·다른 마운트·모르는 대상은 거부한다.
+    CHECK(AssetBrowserActions::CanMoveItem(model, "/Game/Props/Deep", game));
+    CHECK(!AssetBrowserActions::CanMoveItem(model, "/Engine/Rocks/Probe", props));
+    CHECK(!AssetBrowserActions::CanMoveItem(model, "/Game/Base", rocks));
+
+    // 복사: 에셋은 지금 폴더로도 된다(고유 이름).
+    CHECK(AssetBrowserActions::CanCopyItem(model, "/Game/Base", game));
+    CHECK(AssetBrowserActions::CanCopyItem(model, "/Game/Base", props));
+    CHECK(AssetBrowserActions::CanCopyItem(model, "/Game/Props/Deep/Leaf", deep));
+    // 폴더는 다른 곳으로만 된다 — 자기 자신·자기 아래·제 부모·마운트 뿌리는 거부한다.
+    CHECK(AssetBrowserActions::CanCopyItem(model, "/Game/Props/Deep", game));
+    CHECK(!AssetBrowserActions::CanCopyItem(model, "/Game/Props", props));
+    CHECK(!AssetBrowserActions::CanCopyItem(model, "/Game/Props", deep));
+    CHECK(!AssetBrowserActions::CanCopyItem(model, "/Game/Props/Deep", props));
+    CHECK(!AssetBrowserActions::CanCopyItem(model, "/Game", props));
+    // `/Engine`은 원본으로는 되지만 대상은 아니다. 모르는 경로·모르는 대상은 거부한다.
+    CHECK(AssetBrowserActions::CanCopyItem(model, "/Engine/Rocks/Probe", props));
+    CHECK(AssetBrowserActions::CanCopyItem(model, "/Engine/Rocks", props));
+    CHECK(!AssetBrowserActions::CanCopyItem(model, "/Game/Base", rocks));
+    CHECK(!AssetBrowserActions::CanCopyItem(model, "/Game/Missing", props));
+    CHECK(!AssetBrowserActions::CanCopyItem(model, "/Game/Base", editor::AssetBrowserNoFolder));
+
+    // 이름 짓는 중인 임시 폴더는 대상이 아니다.
+    auto pending = model.AddPendingFolder(game, "NewFolder");
+    REQUIRE(pending);
+    CHECK(!AssetBrowserActions::CanMoveItem(model, "/Game/Base", pending.Value()));
+    CHECK(!AssetBrowserActions::CanCopyItem(model, "/Game/Base", pending.Value()));
+}
+
+// Copy Here 흐름이다(36장 36.3절 21): 여러 에셋은 기록 하나·사본 경로를 고르고 원본은 남는다,
+// 지금 폴더로는 고유 이름, `/Engine` 원본도 된다, 폴더는 빈 하위 폴더까지 같은 구조로 복사한다,
+// undo는 사본 에셋을 지운다(폴더는 남는다 — 36.6절 23), 폴더의 자기 아래·제 부모·`/Game` 밖
+// 대상은 실패 알림이고, 중간 실패에서 멈춘다.
+TEST(AssetBrowserActions_CopyTo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionsScene fixture(env, "actions-copy", "actions-copy-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    const editor::AssetOperationHistory& history = scene.session.History();
+    AssetOperationReport report(env.allocator);
+    REQUIRE(scene.session.Move("/Game/Leaf", "/Game/Kit/Deep/Leaf", report));
+    REQUIRE(scene.session.AddFolder("/Game/Kit/Empty"));
+    REQUIRE(scene.session.AddFolder("/Game/Shelf"));
+    REQUIRE(scene.CreateSaved("/Engine/Rocks/Probe", ActionsCopyProbeId));
+
+    const usize before = history.UndoCount();
+    const StringView pair[] = {"/Game/Base", "/Game/Hero"};
+    REQUIRE(fixture.actions.CopyTo(pair, "/Game/Shelf", fixture.done.Callback()));
+    CHECK(fixture.done.changed && fixture.done.select.Size() == 2 &&
+          fixture.done.Selected(0, "/Game/Shelf/Base") &&
+          fixture.done.Selected(1, "/Game/Shelf/Hero"));
+    const AssetIndexEntry* copied = scene.Entry("/Game/Shelf/Base");
+    REQUIRE(copied != nullptr && scene.Entry("/Game/Base") != nullptr);
+    CHECK(copied->id != FixedId(BaseId) && scene.Entry("/Game/Base")->id == FixedId(BaseId));
+    REQUIRE(history.UndoCount() == before + 1 && history.PeekUndo()->steps.Size() == 2);
+
+    // 지금 폴더로는 고유 이름이고, `/Engine` 원본도 `/Game` 안으로 복사된다.
+    const StringView base[] = {"/Game/Base"};
+    REQUIRE(fixture.actions.CopyTo(base, "/Game", fixture.done.Callback()));
+    CHECK(fixture.done.Selected(0, "/Game/Base1") && scene.Entry("/Game/Base1") != nullptr);
+    const StringView probe[] = {"/Engine/Rocks/Probe"};
+    REQUIRE(fixture.actions.CopyTo(probe, "/Game/Shelf", fixture.done.Callback()));
+    CHECK(fixture.done.Selected(0, "/Game/Shelf/Probe") &&
+          scene.Entry("/Engine/Rocks/Probe") != nullptr);
+
+    // 폴더는 `<대상>/<이름>` 아래 같은 구조로 복사한다(빈 하위 폴더 포함 — 원본은 남는다).
+    const StringView kit[] = {"/Game/Kit"};
+    REQUIRE(fixture.actions.CopyTo(kit, "/Game/Shelf", fixture.done.Callback()));
+    CHECK(fixture.done.changed && fixture.done.select.Size() == 1 &&
+          fixture.done.Selected(0, "/Game/Shelf/Kit"));
+    CHECK(scene.Entry("/Game/Shelf/Kit/Deep/Leaf") != nullptr &&
+          scene.Entry("/Game/Kit/Deep/Leaf") != nullptr);
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(scene.session, nullptr));
+    CHECK(model.FindFolderByPath("/Game/Shelf/Kit/Empty") != editor::AssetBrowserNoFolder);
+    CHECK(model.FindFolderByPath("/Game/Shelf/Kit/Deep") != editor::AssetBrowserNoFolder);
+
+    // undo는 사본 에셋을 지운다(만든 폴더는 남는다).
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    CHECK(fixture.done.changed && scene.Entry("/Game/Shelf/Kit/Deep/Leaf") == nullptr &&
+          scene.Entry("/Game/Kit/Deep/Leaf") != nullptr);
+    REQUIRE(model.Rebuild(scene.session, nullptr));
+    CHECK(model.FindFolderByPath("/Game/Shelf/Kit/Empty") != editor::AssetBrowserNoFolder);
+
+    // 폴더의 제 부모·자기 아래·`/Game` 밖 대상은 실패 알림이고 아무것도 바뀌지 않는다.
+    const usize failures = fixture.prompter.failures.Size();
+    const usize undoCount = history.UndoCount();
+    REQUIRE(fixture.actions.CopyTo(kit, "/Game", fixture.done.Callback()));
+    CHECK(!fixture.done.changed);
+    REQUIRE(fixture.actions.CopyTo(kit, "/Game/Kit/Empty", fixture.done.Callback()));
+    CHECK(!fixture.done.changed);
+    REQUIRE(fixture.actions.CopyTo(base, "/Engine/Rocks", fixture.done.Callback()));
+    CHECK(!fixture.done.changed);
+    const Span<const StringView> none;
+    REQUIRE(fixture.actions.CopyTo(none, "/Game/Shelf", fixture.done.Callback()));
+    CHECK(!fixture.done.changed);
+    REQUIRE(fixture.prompter.failures.Size() == failures + 4);
+    CHECK(fixture.prompter.failurePaths[failures].View() == "/Game/Kit" &&
+          history.UndoCount() == undoCount && scene.Entry("/Engine/Rocks/Base") == nullptr);
+
+    // 중간 실패에서 멈춘다(앞의 사본은 남고 기록은 하나).
+    const StringView partial[] = {"/Game/Villain", "/Game/Missing", "/Game/Derived"};
+    REQUIRE(fixture.actions.CopyTo(partial, "/Game/Shelf", fixture.done.Callback()));
+    CHECK(fixture.done.changed && scene.Entry("/Game/Shelf/Villain") != nullptr &&
+          scene.Entry("/Game/Shelf/Derived") == nullptr);
+    REQUIRE(history.UndoCount() == undoCount + 1 && history.PeekUndo()->steps.Size() == 1);
+    CHECK(fixture.prompter.failurePaths.Last().View() == "/Game/Missing");
+    CHECK(!fixture.actions.IsBusy());
+}
+
+// 끌기 장식 판정이다(36장 36.3절 21 — UE ValidateGenericDragEvent 문구).
+TEST(AssetBrowserDropMenu_Verdict) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionsScene fixture(env, "drop-verdict", "drop-verdict-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    AssetOperationReport report(env.allocator);
+    REQUIRE(scene.session.Move("/Game/Leaf", "/Game/Props/Leaf", report));
+    REQUIRE(scene.CreateSaved("/Engine/Rocks/Probe", ActionsCopyProbeId));
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(scene.session, nullptr));
+    const uint32 game = model.FindFolderByPath("/Game");
+    const uint32 props = model.FindFolderByPath("/Game/Props");
+    const uint32 rocks = model.FindFolderByPath("/Engine/Rocks");
+    REQUIRE(game != editor::AssetBrowserNoFolder && props != editor::AssetBrowserNoFolder &&
+            rocks != editor::AssetBrowserNoFolder);
+
+    const StringView base[] = {"/Game/Base"};
+    AssetBrowserDropVerdict verdict = AssetBrowserDropVerdict::Judge(model, base, props);
+    CHECK(verdict.accepted && verdict.move && verdict.copy && verdict.valid == 1 &&
+          ShowsAs(verdict.hint, "Move or copy 'Base'"));
+    // 지금 폴더로는 복사만 된다.
+    verdict = AssetBrowserDropVerdict::Judge(model, base, game);
+    CHECK(verdict.accepted && !verdict.move && verdict.copy &&
+          ShowsAs(verdict.hint, "Copy 'Base'"));
+    // `/Engine` 원본은 복사만, `/Engine` 대상은 옮기기만(같은 마운트) 된다.
+    const StringView probe[] = {"/Engine/Rocks/Probe"};
+    verdict = AssetBrowserDropVerdict::Judge(model, probe, props);
+    CHECK(verdict.accepted && !verdict.move && verdict.copy &&
+          ShowsAs(verdict.hint, "Copy 'Probe'"));
+    verdict = AssetBrowserDropVerdict::Judge(model, base, rocks);
+    CHECK(!verdict.accepted && !verdict.move && !verdict.copy &&
+          ShowsAs(verdict.hint, "Cannot move or copy to this folder"));
+
+    // 여럿이면 첫 이름과 나머지 수다(UE와 같이 끄는 수 - 1).
+    const StringView pair[] = {"/Game/Base", "/Game/Hero"};
+    verdict = AssetBrowserDropVerdict::Judge(model, pair, props);
+    CHECK(verdict.valid == 2 && ShowsAs(verdict.hint, "Move or copy 'Base' and 1 other"));
+    const StringView three[] = {"/Game/Base", "/Game/Hero", "/Game/Villain"};
+    verdict = AssetBrowserDropVerdict::Judge(model, three, props);
+    CHECK(ShowsAs(verdict.hint, "Move or copy 'Base' and 2 others"));
+
+    // 일부만 되면 건너뛸 수를 덧붙인다.
+    const StringView partial[] = {"/Game/Base", "/Game/Missing"};
+    verdict = AssetBrowserDropVerdict::Judge(model, partial, props);
+    CHECK(verdict.accepted && verdict.valid == 1 &&
+          ShowsAs(verdict.hint, "Move or copy 'Base'\n\n1 item will be ignored as they cannot be "
+                                "moved or copied"));
+    const StringView mixed[] = {"/Game/Base", "/Game/Hero", "/Game/Missing", "/Game"};
+    verdict = AssetBrowserDropVerdict::Judge(model, mixed, props);
+    CHECK(verdict.valid == 2 &&
+          ShowsAs(verdict.hint, "Move or copy 'Base' and 3 others\n\n2 items will be ignored as "
+                                "they cannot be moved or copied"));
+
+    // 폴더를 자기 위에 놓으면 따로 알린다. 빈 목록·모르는 대상은 받지 않는다.
+    const StringView self[] = {"/Game/Props"};
+    verdict = AssetBrowserDropVerdict::Judge(model, self, props);
+    CHECK(!verdict.accepted && ShowsAs(verdict.hint, "Cannot move or copy a folder onto itself"));
+    verdict = AssetBrowserDropVerdict::Judge(model, Span<const StringView>(), props);
+    CHECK(!verdict.accepted && ShowsAs(verdict.hint, "Cannot move or copy to this folder"));
+    verdict = AssetBrowserDropVerdict::Judge(model, base, editor::AssetBrowserNoFolder);
+    CHECK(!verdict.accepted);
 }
 
 TEST(AssetBrowserActions_ImportHistory) {

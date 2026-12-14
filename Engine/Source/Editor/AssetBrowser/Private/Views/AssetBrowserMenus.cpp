@@ -48,6 +48,10 @@ Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
         registered = registry.RegisterMenu(owner.Value(), AssetBrowserFolderContextMenuName);
     }
 
+    if (registered) {
+        registered = registry.RegisterMenu(owner.Value(), AssetBrowserDragDropContextMenuName);
+    }
+
     // 묶음 순서가 메뉴 순서다(25.5절 7 — 묶음 사이 구분선은 BeginSection이 넣는다).
     const struct {
         StringView menu;
@@ -76,6 +80,9 @@ Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
          AssetBrowserMenuSection::FolderOptions, FolderOptionsHeadingText},
         {AssetBrowserFolderContextMenuName, AssetBrowserFolderBulkSection,
          AssetBrowserMenuSection::FolderBulk, FolderBulkHeadingText},
+        // 머리는 대상 폴더 이름이 들어가 채울 때 단다(UE가 열 때마다 묶음 이름을 바꾼다).
+        {AssetBrowserDragDropContextMenuName, AssetBrowserMoveCopySection,
+         AssetBrowserMenuSection::MoveCopy},
     };
     for (const auto& item : sections) {
         if (!registered) {

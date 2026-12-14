@@ -47,6 +47,8 @@ StringView ActionName(AssetBrowserActionKind action) noexcept {
         return "create a folder";
     case AssetBrowserActionKind::DeleteFolder:
         return "delete";
+    case AssetBrowserActionKind::Copy:
+        return "copy";
     }
 
     return "change";
@@ -419,51 +421,63 @@ Result<void> AssetBrowserActions::CreateFolder(StringView path, DoneCallback&& o
     return Result<void>::Success();
 }
 
-bool AssetBrowserActions::CanMoveTo(const AssetBrowserModel& model, Span<const StringView> paths,
-                                    uint32 targetFolder) noexcept {
+bool AssetBrowserActions::CanMoveItem(const AssetBrowserModel& model, StringView path,
+                                      uint32 targetFolder) noexcept {
     const AssetBrowserFolder* target = model.Folder(targetFolder);
-    if (target == nullptr || paths.IsEmpty()) {
+    const AssetBrowserViewEntry entry = model.FindEntryByViewKey(model.FindViewKeyByPath(path));
+    if (target == nullptr || target->pending || !entry.IsValid()) {
         return false;
     }
 
     const StringView targetKey = target->key.View();
-    for (const StringView path : paths) {
-        const AssetBrowserViewEntry entry = model.FindEntryByViewKey(model.FindViewKeyByPath(path));
-        if (!entry.IsValid()) {
+    StringView key;
+    uint32 parent = AssetBrowserNoFolder;
+    if (entry.folder) {
+        const AssetBrowserFolder& folder = *model.Folder(entry.index);
+        key = folder.key.View();
+        parent = folder.parent;
+        // 마운트 뿌리·이름 짓는 중인 임시 폴더는 옮기지 않는다.
+        if (parent == AssetBrowserNoFolder || folder.pending) {
+            return false;
+        }
+    } else {
+        const AssetBrowserItem& item = model.ItemAt(entry.index);
+        if (item.pending) {
             return false;
         }
 
-        StringView key;
-        uint32 parent = AssetBrowserNoFolder;
-        if (entry.folder) {
-            const AssetBrowserFolder& folder = *model.Folder(entry.index);
-            key = folder.key.View();
-            parent = folder.parent;
-            // 마운트 뿌리는 옮기지 않는다.
-            if (parent == AssetBrowserNoFolder) {
-                return false;
-            }
-        } else {
-            const AssetBrowserItem& item = model.ItemAt(entry.index);
-            key = item.key.View();
-            parent = item.folder;
-        }
-
-        // 다른 마운트·제자리·자기 자신은 거부한다.
-        if (model.Folder(parent)->mount != target->mount || parent == targetFolder ||
-            key == targetKey) {
-            return false;
-        }
-
-        // 폴더를 자기 아래로 옮기지 않는다.
-        const usize length = key.ByteCount();
-        if (entry.folder && targetKey.ByteCount() > length &&
-            targetKey.SliceBytes(0, length) == key && targetKey.Data()[length] == '/') {
-            return false;
-        }
+        key = item.key.View();
+        parent = item.folder;
     }
 
-    return true;
+    // 다른 마운트·제자리·자기 자신은 거부한다. 폴더를 자기 아래로 옮기지 않는다.
+    return model.Folder(parent)->mount == target->mount && parent != targetFolder &&
+           key != targetKey && !(entry.folder && IsStrictlyBelowFolder(key, targetKey));
+}
+
+bool AssetBrowserActions::CanCopyItem(const AssetBrowserModel& model, StringView path,
+                                      uint32 targetFolder) noexcept {
+    const AssetBrowserFolder* target = model.Folder(targetFolder);
+    const AssetBrowserViewEntry entry = model.FindEntryByViewKey(model.FindViewKeyByPath(path));
+    // 쓸 수 있는 곳은 임포트·New Folder와 같은 `/Game` 아래다(UE bCanBeModified).
+    if (target == nullptr || target->pending || !entry.IsValid() ||
+        !IsAssetBrowserGamePath(target->path.View())) {
+        return false;
+    }
+
+    if (!entry.folder) {
+        // 에셋은 지금 폴더로도 복사된다(고유 이름 — UE CopyAssets).
+        return !model.ItemAt(entry.index).pending;
+    }
+
+    // 폴더는 대상 아래 같은 이름으로 복사한다: 마운트 뿌리·자기 자신·자기 아래·제 부모(대상이
+    // 원본 자신이 된다 — 36.6절 24)는 거부한다.
+    const AssetBrowserFolder& folder = *model.Folder(entry.index);
+    const StringView key = folder.key.View();
+    const StringView targetKey = target->key.View();
+    return folder.parent != AssetBrowserNoFolder && !folder.pending &&
+           folder.parent != targetFolder && key != targetKey &&
+           !IsStrictlyBelowFolder(key, targetKey);
 }
 
 Result<void> AssetBrowserActions::MoveTo(Span<const StringView> paths, StringView targetFolder,
@@ -507,6 +521,242 @@ Result<void> AssetBrowserActions::MoveTo(Span<const StringView> paths, StringVie
 
     Finish();
     return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::CopyTo(Span<const StringView> paths, StringView targetFolder,
+                                         DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::Copy, rocks::Move(onDone)); !begun) {
+        return begun;
+    }
+
+    // 쓸 수 있는 곳은 `/Game` 아래다(36.3절 21).
+    if (paths.IsEmpty() || !IsAssetBrowserGamePath(targetFolder)) {
+        Fail(ErrorCode::InvalidArgument, paths.IsEmpty() ? targetFolder : paths[0]);
+        return Result<void>::Success();
+    }
+
+    auto group = session_.BeginGroup();
+    if (!group) {
+        Fail(group.Error(), paths[0]);
+        return Result<void>::Success();
+    }
+
+    group_ = rocks::Move(group.Value());
+    String failed(allocator_);
+    for (const StringView path : paths) {
+        if (auto copied = CopyItem(path, targetFolder, failed); !copied) {
+            Fail(copied.Error(), failed.IsEmpty() ? path : failed.View());
+            return Result<void>::Success();
+        }
+    }
+
+    Finish();
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::CopyItem(StringView path, StringView targetFolder,
+                                           String& failed) noexcept {
+    // 앞 항목의 보고(사본 경로)가 실패 알림 경로로 쓰이지 않게 비운다.
+    failed.Clear();
+    report_.Clear();
+    auto parsed = ParseLogicalPath(allocator_, path);
+    if (!parsed) {
+        return Result<void>::Failure(parsed.Error());
+    }
+
+    // 색인 에셋이나 저장하지 않은 새 패키지면 에셋, 아니면 폴더다.
+    auto entry = session_.Service().Index().FindByPath(parsed.Value());
+    bool asset = static_cast<bool>(entry);
+    if (!entry && entry.Error() == ErrorCode::NotFound) {
+        auto owner = session_.Packages().FindPathOwner(parsed.Value(), AssetId{});
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        // 점유자가 없으면 null id다(폴더).
+        asset = !owner.Value().IsNull();
+    } else if (!entry) {
+        return Result<void>::Failure(entry.Error());
+    }
+
+    if (!asset) {
+        return CopyFolder(parsed.Value(), targetFolder, failed);
+    }
+
+    if (auto copied = session_.Copy(path, targetFolder, report_); !copied) {
+        return copied;
+    }
+
+    result_.changed = true;
+    if (!AddSelect(report_.path.View())) {
+        Log::Warning(LogAssetBrowser, "The copy '{Path}' could not be selected",
+                     report_.path.View());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::CopyFolder(const LogicalPath& source, StringView targetFolder,
+                                             String& failed) noexcept {
+    auto target = ParseLogicalPath(allocator_, targetFolder);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    // 자기 자신·자기 아래·제 부모로는 복사하지 않는다(CanCopyItem과 같다 — 36.6절 24).
+    const StringView sourceKey = source.Key();
+    const StringView targetKey = target.Value().Key();
+    usize parentLength = sourceKey.ByteCount();
+    while (parentLength > 0 && sourceKey.Data()[parentLength - 1] != '/') {
+        --parentLength;
+    }
+
+    const StringView parentKey = sourceKey.SliceBytes(0, parentLength > 0 ? parentLength - 1 : 0);
+    if (targetKey == sourceKey || targetKey == parentKey ||
+        IsStrictlyBelowFolder(sourceKey, targetKey)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 원본 폴더와 그 아래 폴더 기록·에셋 경로를 먼저 복사해 둔다(복사가 색인을 바꾼다).
+    const AssetIndex& index = session_.Service().Index();
+    Array<const AssetIndexFolder*> records(allocator_);
+    if (auto listed = index.Folders(source.GetMount(), records); !listed) {
+        return listed;
+    }
+
+    const StringView sourcePath = source.Text();
+    Array<String> folders(allocator_);
+    bool recorded = false;
+    for (const AssetIndexFolder* record : records) {
+        const StringView key = record->key.View();
+        const bool self = key == sourceKey;
+        if (!self && !IsStrictlyBelowFolder(sourceKey, key)) {
+            continue;
+        }
+
+        // 같은 색인에서 온 경로라 원본 경로 글이 그대로 앞부분이다(아니면 상대 경로를 못 낸다).
+        if (!record->path.View().StartsWith(sourcePath, StringComparison::IgnoreAsciiCase)) {
+            Log::Warning(LogAssetBrowser,
+                         "The folder '{Path}' does not start with the copied folder '{Source}'",
+                         record->path.View(), sourcePath);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        recorded = recorded || self;
+        // 얕은 것(짧은 경로)부터 둔다 — 부모가 자식보다 먼저 생긴다.
+        usize at = 0;
+        while (at < folders.Size() &&
+               folders[at].View().ByteCount() <= record->path.View().ByteCount()) {
+            ++at;
+        }
+
+        String path(allocator_);
+        if (!path.TryAssign(record->path.View()) || !folders.TryInsert(rocks::Move(path), at)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (!recorded) {
+        Log::Warning(LogAssetBrowser, "The folder '{Path}' is not in the asset index", sourcePath);
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    Array<const AssetIndexEntry*> entries(allocator_);
+    if (auto listed = index.ListUnder(sourcePath, true, entries); !listed) {
+        return listed;
+    }
+
+    Array<String> assets(allocator_);
+    for (const AssetIndexEntry* entry : entries) {
+        String path(allocator_);
+        if (!path.TryAssign(entry->path.View()) || !assets.TryPushBack(rocks::Move(path))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 대상 뿌리 `<대상>/<이름>`과 하위 폴더를 같은 상대 경로로 만든다(있으면 그대로 쓴다).
+    String root(allocator_);
+    if (!root.TryAssign(target.Value().Text()) || !root.TryAppend("/") ||
+        !root.TryAppend(source.Name())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    String destination(allocator_);
+    for (const String& folder : folders) {
+        const StringView relative = folder.View().SliceBytes(
+            sourcePath.ByteCount(), folder.View().ByteCount() - sourcePath.ByteCount());
+        if (!destination.TryAssign(root.View()) || !destination.TryAppend(relative)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto exists = HasFolderRecord(destination.View());
+        if (!exists) {
+            (void)failed.TryAssign(destination.View());
+            return Result<void>::Failure(exists.Error());
+        }
+
+        if (exists.Value()) {
+            continue;
+        }
+
+        if (auto added = session_.AddFolder(destination.View()); !added) {
+            (void)failed.TryAssign(destination.View());
+            return added;
+        }
+
+        result_.changed = true;
+    }
+
+    // 에셋은 같은 상대 디렉터리로 복사한다(참조는 고치지 않는다 — UE DuplicateObjects).
+    for (const String& asset : assets) {
+        auto parsed = ParseLogicalPath(allocator_, asset.View());
+        if (!parsed) {
+            (void)failed.TryAssign(asset.View());
+            return Result<void>::Failure(parsed.Error());
+        }
+
+        const StringView directory = parsed.Value().Directory();
+        const StringView relative = directory.SliceBytes(
+            sourcePath.ByteCount(), directory.ByteCount() - sourcePath.ByteCount());
+        if (!destination.TryAssign(root.View()) || !destination.TryAppend(relative)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (auto copied = session_.Copy(asset.View(), destination.View(), report_); !copied) {
+            (void)failed.TryAssign(asset.View());
+            return copied;
+        }
+
+        result_.changed = true;
+    }
+
+    if (!AddSelect(root.View())) {
+        Log::Warning(LogAssetBrowser, "The copied folder '{Path}' could not be selected",
+                     root.View());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> AssetBrowserActions::HasFolderRecord(StringView path) noexcept {
+    auto parsed = ParseLogicalPath(allocator_, path);
+    if (!parsed) {
+        return Result<bool>::Failure(parsed.Error());
+    }
+
+    Array<const AssetIndexFolder*> records(allocator_);
+    if (auto listed = session_.Service().Index().Folders(parsed.Value().GetMount(), records);
+        !listed) {
+        return Result<bool>::Failure(listed.Error());
+    }
+
+    for (const AssetIndexFolder* record : records) {
+        if (record->key.View() == parsed.Value().Key()) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
 }
 
 Result<usize> AssetBrowserActions::PrepareDelete() noexcept {
