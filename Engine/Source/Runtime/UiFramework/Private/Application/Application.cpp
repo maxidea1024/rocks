@@ -1727,6 +1727,16 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
                 return stored;
             }
 
+            // 잡은 순간 captor 경로 밖 hover 요소가 나간다(UE ProcessReply 3497–3535행). 끌어 놓기
+            // 중이거나 잠근 capture면 hover를 멈춰 두었다(29.3절, 23.5절).
+            if (event.source == PointerSource::Mouse && !cursorLocked &&
+                !IsDragging(event.userId)) {
+                auto narrowed = NarrowHoverToCaptor(event.userId, *target, root);
+                if (!narrowed) {
+                    return narrowed;
+                }
+            }
+
             keptOnUp = keptOnUp || event.type == PointerEventType::Up;
         }
 

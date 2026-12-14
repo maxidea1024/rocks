@@ -11,16 +11,21 @@ namespace rocks::ui {
 
 namespace capture_hover_tests_file {
 
-// 누름에서 capture를 잡고 들어옴·나감을 센다.
+// 들어옴·나감을 센다. handles면 포인터 사건을 처리하고 누름에서 capture를 잡는다.
 class HoverCounter final : public Frame {
     ROCKS_UI_ELEMENT(HoverCounter, Frame)
 
 public:
-    explicit HoverCounter(Allocator& allocator) noexcept : Frame(allocator) {
+    explicit HoverCounter(Allocator& allocator, bool handles = true) noexcept
+        : Frame(allocator), handles_(handles) {
         SetDesiredSize({50, 50});
     }
 
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override {
+        if (!handles_) {
+            return {};
+        }
+
         return {.handled = true, .capture = event.type == PointerEventType::Down};
     }
 
@@ -36,6 +41,9 @@ public:
 
     int enters = 0;
     int leaves = 0;
+
+private:
+    bool handles_;
 };
 
 } // namespace capture_hover_tests_file
@@ -72,6 +80,35 @@ TEST(UiFramework_CaptureLimitsHoverToCaptorPath) {
     CHECK(other.Value()->enters == 0);
     REQUIRE(app.RoutePointer({PointerEventType::Move, {76, 25}}));
     CHECK(other.Value()->enters == 1);
+}
+
+// capture를 잡는 순간 captor의 자손이 나감을 받고, 풀린 뒤 그 위 이동에서 다시 들어온다(UE
+// ProcessReply 3497–3535행 — 기준값 CaptureChild).
+TEST(UiFramework_CaptureLeavesCaptorDescendantsOnPress) {
+    SystemAllocator allocator;
+    auto captor = SharedPtr<capture_hover_tests_file::HoverCounter>::TryMake(allocator, allocator);
+    auto inner =
+        SharedPtr<capture_hover_tests_file::HoverCounter>::TryMake(allocator, allocator, false);
+    REQUIRE(captor && inner);
+    REQUIRE(captor.Value()->TryAddChild(inner.Value()));
+    Application app(allocator);
+    app.SetRoot(captor.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({50, 50}, {}), 1));
+
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {25, 25}}));
+    CHECK(inner.Value()->enters == 1);
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {25, 25}}));
+    CHECK(inner.Value()->leaves == 1);
+    CHECK(captor.Value()->leaves == 0);
+
+    // capture 중 자손 위를 움직여도 자손은 들어옴을 받지 않는다.
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {30, 30}}));
+    CHECK(inner.Value()->enters == 1);
+
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {30, 30}}));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {20, 20}}));
+    CHECK(inner.Value()->enters == 2);
+    CHECK(captor.Value()->enters == 1);
 }
 
 } // namespace rocks::ui

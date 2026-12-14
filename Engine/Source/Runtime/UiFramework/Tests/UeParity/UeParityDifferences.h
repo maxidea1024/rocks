@@ -70,6 +70,16 @@ inline constexpr StringView HoverOnPressReason =
 inline constexpr StringView SameTargetFocusCauseReason =
     "Intended: Rocks focus cause follows the latest input on the same target (UW4f1, 20.12)";
 
+// UE는 capture 중 커서가 captor를 떠날 때 나감을 보내고, 풀린 뒤 첫 이동에서 같은 captor에 나감을
+// 또 보낸다. Rocks hover 경로에는 들어옴을 받고 나감을 아직 받지 않은 요소만 있다(20.12절).
+inline constexpr StringView CaptorDoubleLeaveReason =
+    "Intended: Rocks keeps enter and leave paired after a capture ends (20.12)";
+
+// UE SetUserFocus는 잎에서 루트로 올라가 처음 만나는 초점 가능한 위젯에 초점을 준다
+// (SlateApplication.cpp 3017–3037행). Rocks는 다른 요소에 조용히 주지 않고 거절한다(20.12절).
+inline constexpr StringView NonFocusableTargetReason =
+    "Intended: Rocks refuses focus on a non-focusable target instead of an ancestor (20.12)";
+
 inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"PointerDownUp", "focus.downB.0", "window Pointer", "none None", WindowFocusReason},
     {"*", "focus.*", "window Pointer", "none None", WindowFocusReason},
@@ -114,6 +124,20 @@ inline constexpr ParityDifference KnownDifferenceTable[] = {
      "root:PointerEnter/Direct/None, root:PointerDown/Preview/Unhandled, "
      "a:PointerDown/Preview/Unhandled, a:PointerDown/Bubble/Handled",
      HoverOnPressReason},
+    {"CaptureReleaseOver", "records.moveAfter",
+     "a:PointerLeave/Direct/None, b:PointerEnter/Direct/None, b:PointerMove/Bubble/Handled",
+     "b:PointerEnter/Direct/None, b:PointerMove/Bubble/Handled", CaptorDoubleLeaveReason},
+    {"FocusNonFocusable", "records.focusLeaf", "root:FocusReceived/Direct/None", "none",
+     NonFocusableTargetReason},
+    {"FocusNonFocusable", "records.keyDown",
+     "root:KeyDown/Preview/Unhandled, root:KeyDown/Bubble/Handled", "none",
+     NonFocusableTargetReason},
+    {"FocusNonFocusable", "records.keyUp", "root:KeyUp/Bubble/Handled", "none",
+     NonFocusableTargetReason},
+    {"FocusNonFocusable", "focus.focusLeaf.0", "root Direct", "none None",
+     NonFocusableTargetReason},
+    {"FocusNonFocusable", "focus.keyDown.0", "root Direct", "none None", NonFocusableTargetReason},
+    {"FocusNonFocusable", "focus.keyUp.0", "root Direct", "none None", NonFocusableTargetReason},
 };
 
 inline constexpr Span<const ParityDifference> KnownDifferences{KnownDifferenceTable};

@@ -168,6 +168,7 @@ struct ProbeProps {
     uint32 handles = 0;
     uint32 previewHandles = 0;
     uint32 captures = 0;
+    uint32 releases = 0;
 };
 
 struct BoxProps {

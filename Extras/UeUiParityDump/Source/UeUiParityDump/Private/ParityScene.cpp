@@ -722,8 +722,9 @@ TSharedPtr<SWidget> FParityScene::BuildProbe(const FString& Id, const TSharedPtr
 	uint32 Handles = 0;
 	uint32 PreviewHandles = 0;
 	uint32 Captures = 0;
+	uint32 Releases = 0;
 	if (!ReadEventBits(Props, TEXT("handles"), Handles, OutError) || !ReadEventBits(Props, TEXT("previewHandles"), PreviewHandles, OutError)
-		|| !ReadEventBits(Props, TEXT("captures"), Captures, OutError))
+		|| !ReadEventBits(Props, TEXT("captures"), Captures, OutError) || !ReadEventBits(Props, TEXT("releases"), Releases, OutError))
 	{
 		return nullptr;
 	}
@@ -741,6 +742,7 @@ TSharedPtr<SWidget> FParityScene::BuildProbe(const FString& Id, const TSharedPtr
 		.Handles(Handles)
 		.PreviewHandles(PreviewHandles)
 		.Captures(Captures)
+		.Releases(Releases)
 		[
 			Child.ToSharedRef()
 		];
