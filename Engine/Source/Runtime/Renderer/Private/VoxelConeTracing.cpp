@@ -62,9 +62,10 @@ const char* ValidateVoxelConeTracingSettings(const VoxelConeTracingSettings& set
     }
 
     const uint32 p = settings.pagesPerAxis;
-    if (settings.directional && (settings.bounces != 1 || settings.integrationMode == 0 ||
+    if (settings.directional && (settings.bounces == 0 || settings.integrationMode == 0 ||
                                  settings.levels * p * p * p > VoxelBrickCapacity(settings) / 2)) {
-        return "directional voxel GI requires one bounce, material injection and two bricks per "
+        return "directional voxel GI requires at least one bounce, material injection and two "
+               "bricks per "
                "page";
     }
 

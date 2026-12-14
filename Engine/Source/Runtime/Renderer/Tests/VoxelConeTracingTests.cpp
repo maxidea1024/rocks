@@ -62,6 +62,13 @@ TEST(VoxelConeTracing_DirectionalLayout) {
     CHECK(render::ValidateVoxelConeTracingSettings(settings) != nullptr);
     settings.levels = 4;
     settings.bounces = 2;
+    CHECK(render::ValidateVoxelConeTracingSettings(settings) == nullptr);
+    settings.fixedVolume = true;
+    settings.pagesPerAxis = 4;
+    settings.brickPoolResolution = 128;
+    settings.bounces = 3;
+    CHECK(render::ValidateVoxelConeTracingSettings(settings) == nullptr);
+    settings.bounces = 0;
     CHECK(render::ValidateVoxelConeTracingSettings(settings) != nullptr);
 }
 

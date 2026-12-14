@@ -53,8 +53,11 @@ struct VoxelConeTracingSettings {
     bool temporalFilter = true;
     // 단일 반사에서 기존 brick의 그림자를 다시 계산할 프레임당 한도다. 0이면 즉시 갱신한다.
     uint32 relightBudget = 0;
-    // 단일 반사 GPU 경로. 정적·동적 층과 여섯 방향의 방사휘도를 사용한다.
+    // 정적·동적 층과 여섯 방향의 방사휘도를 사용한다.
     bool directional = false;
+    // 실내처럼 경계가 알려진 장면은 카메라가 이동해도 복셀 격자를 옮기지 않는다.
+    bool fixedVolume = false;
+    Vec3d volumeCenter{};
 };
 
 // 설정이 쓸 수 있는가다(단계 1–8, 페이지 2–32 짝수, pool 128·256, 크기·길이 양수 유한, 모드 0–2,

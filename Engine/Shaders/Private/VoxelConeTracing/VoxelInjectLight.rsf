@@ -24,15 +24,10 @@ static const uint VoxelInjectKindRect = 3u;
 static const uint VoxelInjectLightFloat4s = 4u;
 static const float VoxelInjectUndirectedLambert = 0.5;
 
-[numthreads(4, 4, 4)]
-void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= VoxelTraceBrickSize || id.y >= VoxelTraceBrickSize || id.z >= VoxelTraceBrickSize) {
-        return;
-    }
-
-    const uint3 texel = VoxelInjectPass.brick.xyz + id;
+// 직접광과 추가 반사가 같은 정적·동적 층을 선택해야 한다.
+float VoxelLayerOpacity(uint3 texel, out uint3 source) {
     const uint stride = VOXEL_TRACE_POOL / 2u;
-    uint3 source = texel;
+    source = texel;
     float opacity = 0.0;
     if (VOXEL_DIRECTIONAL) {
         const uint3 cell = texel / VoxelTraceBrickSize;
@@ -53,6 +48,19 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
         opacity = voxelBrickAtlasRead.Load(int4(texel, 0)).r;
     }
 
+    return opacity;
+}
+
+[numthreads(4, 4, 4)]
+void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= VoxelTraceBrickSize || id.y >= VoxelTraceBrickSize || id.z >= VoxelTraceBrickSize) {
+        return;
+    }
+
+    const uint3 texel = VoxelInjectPass.brick.xyz + id;
+    const uint stride = VOXEL_TRACE_POOL / 2u;
+    uint3 source;
+    const float opacity = VoxelLayerOpacity(texel, source);
     if (opacity <= 0.0) {
         [loop] for (uint face = 0u; face < (VOXEL_DIRECTIONAL ? 6u : 1u); ++face) {
             voxelRadianceAtlas[texel + uint3(0, 0, face * stride)] = float4(0.0, 0.0, 0.0, 0.0);
@@ -154,6 +162,36 @@ void VoxelBounceCompute(uint3 id : SV_DispatchThreadID) {
     }
 
     const uint3 texel = VoxelInjectPass.brick.xyz + id;
+    if (VOXEL_DIRECTIONAL) {
+        uint3 source;
+        const float opacity = VoxelLayerOpacity(texel, source);
+        const float4 encoded = voxelNormalRead.Load(int4(source, 0));
+        const uint level = VoxelInjectPass.brick.w;
+        const float voxel = VoxelTraceLoadLevel(level).voxelSize;
+        const float3 center = VoxelInjectPass.pageMin.xyz + (float3(id) + 0.5) * voxel;
+        const float3 raw = encoded.xyz * 2.0 - 1.0;
+        const float3 normal = raw * rsqrt(max(dot(raw, raw), 1.0e-8));
+        const uint faces = uint(voxelEmissiveRead.Load(int4(source, 0)).a);
+        const bool split = (faces & (faces >> 1u) & 21u) != 0u;
+        float3 reflected = 0.0;
+        // 겹친 양면은 평균 법선으로 반대편 빛을 옮기지 않는다. 직접광과 차폐는 그대로 보존한다.
+        if (opacity > 0.0 && encoded.a > 0.5 && !split) {
+            const float3 position = center + normal * (voxel - VOXEL_TRACE_MIN_VOXEL);
+            float3 incoming;
+            VoxelTraceAmbientOcclusionLight(position, normal, incoming);
+            reflected = voxelAlbedoRead.Load(int4(source, 0)).rgb * incoming * VoxelInjectPass.trace.z;
+        }
+
+        [unroll] for (uint face = 0u; face < 6u; ++face) {
+            const uint3 target = texel + uint3(0, 0, face * (VOXEL_TRACE_POOL / 2u));
+            const float4 direct = voxelDirectRadianceRead.Load(int4(target, 0));
+            const float facing = normal[face / 2u] * ((face & 1u) == 0u ? 1.0 : -1.0);
+            voxelRadianceAtlas[target] = float4(direct.rgb + (facing > 0.01 ? direct.a : 0.0) * reflected, direct.a);
+        }
+
+        return;
+    }
+
     const float opacity = voxelBrickAtlasRead.Load(int4(texel, 0)).r;
     if (opacity <= 0.0) {
         voxelRadianceAtlas[texel] = float4(0.0, 0.0, 0.0, 0.0);

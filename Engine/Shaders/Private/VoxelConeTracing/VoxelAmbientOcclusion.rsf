@@ -146,8 +146,8 @@ float VoxelDiffuseHemisphere(float3 position, float3 normal, uint phase, out flo
     return 1.0 - VoxelTraceConeLight(origin, direction, irradiance);
 }
 
-// 간접 조도에만 가중 à trous 필터를 쓴다. 화면을 축소하지 않고 표본 간격을 늘려
-// 좁은 영역부터 복원한다. 법선과 접평면 거리가 맞는 이웃만 모은다.
+// 간접 조도에만 가중 à trous 필터를 쓴다. 화면을 축소하지 않고 표본 간격을 바꿔
+// 타일 위상을 합친다. 법선과 접평면 거리가 맞는 이웃만 모은다.
 float4 VoxelFilterSurface(int2 pixel, uint stage) {
     const float4 center = voxelHistoryLighting.Load(int3(pixel, 0));
     const float z = voxelSceneDepth.Load(int3(pixel, 0));
@@ -158,12 +158,12 @@ float4 VoxelFilterSurface(int2 pixel, uint stage) {
     const uint4 rect = VoxelAmbientOcclusionPass.viewRect;
     const float3 n = voxelGBufferA.Load(int3(pixel, 0)).xyz * 2.0 - 1.0;
     const float3 p = VoxelSvPositionToTranslatedWorld(float2(pixel) + 0.5, z);
-    const float3 next = VoxelSvPositionToTranslatedWorld(float2(pixel) + float2(1.5, 0.5), z);
     const float radius = 2.0 * VOXEL_TRACE_MIN_VOXEL;
-    const float pitch = clamp(radius / max(length(next - p), 0.001), 1.0, 32.0);
-    const int spacing = max(1, int(round(pitch * (stage == 0u ? 0.125 : 0.38))));
-    float3 sum = 2.0 * center.rgb;
-    float total = 2.0;
+    // 각 축에서 1:2:1로 합치면 한 주기 안의 두 위상이 같은 몫을 갖는다.
+    // 8픽셀과 4픽셀 주기를 차례로 상쇄해 격자에 따른 조도 차이를 없앤다.
+    const int spacing = stage == 0u ? 4 : 2;
+    float3 sum = 4.0 * center.rgb;
+    float total = 4.0;
     [unroll] for (int i = 0; i < 9; ++i) {
         if (i == 4) {
             continue;
@@ -175,8 +175,9 @@ float4 VoxelFilterSurface(int2 pixel, uint stage) {
         const float3 normal = voxelGBufferA.Load(int3(tap, 0)).xyz * 2.0 - 1.0;
         const float3 delta = (VoxelSvPositionToTranslatedWorld(float2(tap) + 0.5, max(depth, 1.0e-8)) - p) / radius;
         const float plane = max(abs(dot(delta, n)), abs(dot(delta, normal)));
-        const float weight = (depth > 0.0 ? 1.0 : 0.0) * saturate((dot(n, normal) - 0.92) * 12.5) *
-                             saturate(1.0 - 15.0 * plane) * exp2(-0.72 * dot(delta, delta));
+        const float kernel = offset.x == 0 || offset.y == 0 ? 2.0 : 1.0;
+        const float weight = (depth > 0.0 ? kernel : 0.0) * saturate((dot(n, normal) - 0.92) * 12.5) *
+                             saturate(1.0 - 15.0 * plane) * saturate(2.0 - dot(delta, delta));
         sum += weight * voxelHistoryLighting.Load(int3(tap, 0)).rgb;
         total += weight;
     }

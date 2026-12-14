@@ -295,7 +295,8 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
     }
 
-    if (rebuild || settings.bounces != 1 || state.settings.bounces != 1 ||
+    if (rebuild || settings.bounces != state.settings.bounces ||
+        (!settings.directional && settings.bounces != 1) ||
         platform::AtomicLoad(&voxelInjectBindFailures_) != 0 ||
         settings.relightBudget != state.settings.relightBudget ||
         settings.injectionMultiplier != state.settings.injectionMultiplier ||
@@ -335,9 +336,10 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
     }
 
-    state.clipmap.Update(camera, state.occupied.View());
+    const Vec3d anchor = settings.fixedVolume ? settings.volumeCenter : camera;
+    state.clipmap.Update(anchor, state.occupied.View());
     if (settings.directional) {
-        state.moving.Update(camera, state.movingOccupied.View());
+        state.moving.Update(anchor, state.movingOccupied.View());
     }
 
     // 바뀐 행(추가·이동·삭제·재질로 voxel화 section이 바뀜)의 옛·새 상자를 dirty로 둔다. 다시 만든
@@ -416,7 +418,11 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         changed |= mask;
     }
 
-    if (settings.relightBudget != 0 && state.validRadianceLevels != 0) {
+    if (settings.directional && settings.bounces > 1 && changed != 0) {
+        // 이웃 단계도 전파에 참여한다. 직전 전파 결과에 직접광을 덧쓰지 않는다.
+        state.validRadianceLevels = 0;
+        state.relightLevels = 0;
+    } else if (settings.relightBudget != 0 && state.validRadianceLevels != 0) {
         state.relightLevels |= changed;
     } else {
         state.validRadianceLevels &= ~changed;
@@ -1017,8 +1023,11 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
 
     // bounce 전파(36.4c절 VC5 — bounces − 1번, ping-pong)다.
     GraphTexture latest = radiance.Value();
-    const bool propagate = settings.bounces >= 2 && voxelInject_.bounceEntry != NoShaderSetEntry;
-    if (settings.bounces >= 2 && !propagate && !voxelBounceMissingReported_) {
+    // 페이지가 준비되는 동안은 직접광을 주입하고, 안정된 첫 프레임에 전체 전파를 수행한다.
+    const bool ready = !settings.directional || !settings.fixedVolume || state.updates.IsEmpty();
+    const bool propagate =
+        settings.bounces >= 2 && ready && voxelInject_.bounceEntry != NoShaderSetEntry;
+    if (settings.bounces >= 2 && ready && !propagate && !voxelBounceMissingReported_) {
         voxelBounceMissingReported_ = true;
         Log::Error(LogRenderer, "Voxel cone tracing bounces need the voxel bounce shader (an old "
                                 "cook); voxel radiance is drawn without bounces");
@@ -1044,7 +1053,7 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     RetireVoxelHandle(state.radianceAtlas, retired);
     RetireVoxelHandle(state.directRadianceAtlas, retired);
     state.radianceAtlas = exported.Value();
-    if (propagate) {
+    if (propagate && !settings.directional) {
         auto exportedDirect = graph.ExportTexture(radiance.Value());
         if (!exportedDirect) {
             return Result<void>::Failure(exportedDirect.Error());
@@ -1054,7 +1063,7 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     }
 
     state.frameRadiance = latest;
-    if (settings.bounces == 1) {
+    if (settings.bounces == 1 || (settings.directional && propagate)) {
         state.injectedLights = Move(lights);
         state.validRadianceLevels = allLevels;
     }
