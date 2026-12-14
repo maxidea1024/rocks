@@ -260,6 +260,12 @@ private:
     FrameLayout layout_;
     FrameEvent event_;
     Allocator* allocator_;
+
+public:
+    // 감싼 이벤트다(TakeState 시험).
+    FrameEvent& Raw() noexcept {
+        return event_;
+    }
 };
 
 } // namespace
@@ -331,6 +337,57 @@ TEST(Event_LazyStateAndMixedOrder) {
 
 TEST(FrameEvent_LazyStateAndMixedOrder) {
     RunLazyStateAndMixedOrder<FrameEventAdapter>();
+}
+
+// 상태 옮기기(ScriptRuntime 28장 32.11절 b3-D3): native 구독·리플렉션 바인딩·미해결 레코드가
+// 배치가 같은 이벤트로 옮겨 가 발행이 닿고 원본은 빈다. 빈 원본은 할 일이 없고, 배치가 다르거나
+// 받는 쪽에 상태가 있으면 InvalidArgument, 원본이 발행 중이면 Busy다.
+TEST(FrameEvent_TakeState) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        ObjectRegistry& registry = fixture.registry;
+        const EventContext context{registry, fixture.access, fixture.publisher.Handle()};
+        const Guid add = IdOf(fixture.types, "Add");
+        const ObjectHandle a = fixture.a.Handle();
+        FrameEventAdapter<int32> source(allocator);
+        FrameEventAdapter<int32> next(allocator);
+        FrameEventAdapter<int32> occupied(allocator);
+        FrameEventAdapter<float> wider(allocator);
+        REQUIRE(next.Raw().TakeState(source.Raw()));
+        CHECK(!next.IsBound());
+
+        int32 seen = 0;
+        REQUIRE(source.TryAddLambda([&seen](int32 value) noexcept { seen += value; }));
+        REQUIRE(source.TryBind(registry, fixture.access, a, add));
+        REQUIRE(source.TryKeepUnresolved(fixture.b.Handle(), add));
+        CHECK(ResultError(wider.Raw().TakeState(source.Raw())) == ErrorCode::InvalidArgument);
+        REQUIRE(occupied.TryAddLambda([](int32) noexcept {}));
+        CHECK(ResultError(occupied.Raw().TakeState(source.Raw())) == ErrorCode::InvalidArgument);
+        REQUIRE(source.TryBroadcast(context, 3));
+        CHECK(seen == 3 && TotalOf(registry, a) == 3);
+
+        REQUIRE(next.Raw().TakeState(source.Raw()));
+        CHECK(!source.IsBound() && source.BindingCount() == 0 && source.UnresolvedCount() == 0);
+        CHECK(next.IsBound() && next.BindingCount() == 1 && next.UnresolvedCount() == 1);
+        REQUIRE(next.TryBroadcast(context, 4));
+        CHECK(seen == 7 && TotalOf(registry, a) == 7);
+        REQUIRE(source.TryBroadcast(context, 5));
+        CHECK(seen == 7 && TotalOf(registry, a) == 7);
+
+        FrameEventAdapter<int32> busy(allocator);
+        FrameEventAdapter<int32> target(allocator);
+        ErrorCode during = ErrorCode::None;
+        FrameEvent* from = &busy.Raw();
+        FrameEvent* to = &target.Raw();
+        REQUIRE(busy.TryAddLambda(
+            [&during, from, to](int32) noexcept { during = ResultError(to->TakeState(*from)); }));
+        REQUIRE(busy.TryBroadcast(context, 1));
+        CHECK(during == ErrorCode::Busy);
+        CHECK(busy.IsBound() && !target.IsBound());
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
 }
 
 template <template <class...> class EventT>

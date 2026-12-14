@@ -266,6 +266,7 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
         runtime_->Host().SetLifetimeBundleQuery(nullptr, nullptr);
         runtime_->SetStartObserver(nullptr, nullptr);
         runtime_->SetTickStateObserver(nullptr, nullptr);
+        runtime_->SetRevisionObserver(nullptr, nullptr);
         return;
     }
 
@@ -273,6 +274,8 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
     // Tick 계열 fault·격리는 그 객체의 외부 Tick 등록을 빼고(EI3b2 D5 — C++ Tick은 남는다),
     // reload의 Tick 중지 해제는 되살린다(a-D7).
     runtime_->SetTickStateObserver(&OnTickState, world);
+    // R2 reload가 revision을 바꾼 객체의 hook·`@tick`을 World에 맞춘다(28장 32.9절 b2-D3).
+    runtime_->SetRevisionObserver(&OnRevision, world);
     // 스크립트 진입 안 파괴·활성 전환은 스크립트 단계 끝에 적용되고, 적용된 파괴 대기는 스크립트가
     // null로 읽는다(EI3b2 D2·D4 — EngineRuntime 7.4절 ERD104).
     runtime_->SetEntryBoundary(&OnEntryBegin, &OnEntryEnd, world);
@@ -517,6 +520,20 @@ void ScriptSession::OnTickState(void* user, ObjectHandle handle, bool stopped) n
                      "World {World} could not {Action} the script ticks of slot {Slot}: {Error}",
                      world.Name(), stopped ? StringView("stop") : StringView("restore"),
                      handle.slot, ErrorCodeName(changed.Error()));
+    }
+}
+
+void ScriptSession::OnRevision(void* user, ObjectHandle handle,
+                               const ExternalTickDefaults& previous) noexcept {
+    World& world = *static_cast<World*>(user);
+    // 이미 파괴·회수된 객체와 Actor·Component가 아닌 객체(StaleHandle)는 맞출 통로 상태가 없다.
+    auto applied = world.ApplyExternalRevision(handle, previous);
+    if (!applied && applied.Error() != ErrorCode::StaleHandle &&
+        applied.Error() != ErrorCode::Destroyed) {
+        Log::Warning(LogScriptWorld,
+                     "World {World} could not apply the new script class revision of slot {Slot}: "
+                     "{Error}",
+                     world.Name(), handle.slot, ErrorCodeName(applied.Error()));
     }
 }
 
