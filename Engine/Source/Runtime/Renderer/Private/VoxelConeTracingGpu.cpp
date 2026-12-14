@@ -868,7 +868,16 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     irradianceDesc.format = graphics::PixelFormat::RGBA16Float;
     irradianceDesc.usage = graphics::TextureUsage::Storage;
     auto irradiance = graph.CreateTexture(irradianceDesc, "VoxelIrradiance");
-    auto specular = graph.CreateTexture(irradianceDesc, "VoxelSpecular");
+    const bool traceRadiance = inputs.traceRadiance && !inputs.radiance.IsNull();
+    const bool traceSpecular = inputs.traceSpecular && !inputs.gbufferB.IsNull() && traceRadiance;
+    graphics::TextureDesc specularDesc = irradianceDesc;
+    if (!traceSpecular) {
+        // 모드 0·1은 반사 광선을 추적하지 않는다. 바인딩과 이력용 영점만 유지한다.
+        specularDesc.width = 1;
+        specularDesc.height = 1;
+    }
+
+    auto specular = graph.CreateTexture(specularDesc, "VoxelSpecular");
     // 이번 device Z(36.4e절 VC7b — 다음 프레임 history)다.
     graphics::TextureDesc depthDesc = irradianceDesc;
     depthDesc.format = graphics::PixelFormat::R32Float;
@@ -909,7 +918,6 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     }
 
     GraphTexture radiance = inputs.radiance;
-    const bool traceRadiance = inputs.traceRadiance && !radiance.IsNull();
     if (radiance.IsNull()) {
         graphics::TextureDesc emptyDesc;
         emptyDesc.dimension = graphics::TextureDimension::Texture3D;
@@ -959,7 +967,6 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     parameters->voxelOcclusionTarget.view = write.Value();
     parameters->voxelRadianceRead.texture = radiance;
     parameters->voxelIrradianceTarget.view = irradianceWrite.Value();
-    const bool traceSpecular = inputs.traceSpecular && !inputs.gbufferB.IsNull() && traceRadiance;
     parameters->voxelGBufferB.texture = inputs.gbufferB.IsNull() ? inputs.white : inputs.gbufferB;
     parameters->voxelSpecularTarget.view = specularWrite.Value();
     parameters->voxelHistoryLighting.texture = historyLighting;
@@ -1033,7 +1040,7 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
                                          GraphTexture{}, depthCopy.Value(),  irradiance.Value()};
     if (inputs.settings.directional && traceRadiance && gbuffer) {
         // 간접 확산광만 표면을 따라 복원한다. 원래 시간 이력과 직접광·반사는 건드리지 않는다.
-        for (uint32 stage = 0; stage < 3; ++stage) {
+        for (uint32 stage = 0; stage < 2; ++stage) {
             auto filtered = graph.CreateTexture(irradianceDesc, "VoxelSurfaceIrradiance");
             if (!filtered) {
                 return Result<VoxelAmbientOcclusionOutputs>::Failure(filtered.Error());

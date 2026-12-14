@@ -110,7 +110,9 @@ bool VoxelTemporalHistory(int2 pixel, float deviceZ, out float4 lighting, out fl
                 const float2 w = lerp(1.0 - f, f, float2(bit));
                 const float weight = w.x * w.y;
                 lighting += voxelHistoryLighting.Load(int3(texel, 0)) * weight;
-                reflection += voxelHistorySpecular.Load(int3(texel, 0)) * weight;
+                if (VoxelAmbientOcclusionPass.options.y != 0u) {
+                    reflection += voxelHistorySpecular.Load(int3(texel, 0)) * weight;
+                }
                 total += weight;
             }
         }
@@ -125,9 +127,8 @@ bool VoxelTemporalHistory(int2 pixel, float deviceZ, out float4 lighting, out fl
     return true;
 }
 
-// 코사인 가중 반구를 투영 면적이 같은 고리 여섯 개로 나눈다. 각 고리에서 한 픽셀은
-// 한 방향을, 같은 표면의 2×2 픽셀은 서로 90도 떨어진 네 방향을 추적한다.
-// 고리마다 황금각만큼 돌려 모든 표본이 같은 복셀 열을 반복해서 읽지 않게 한다.
+// 4×4 타일의 각 픽셀이 서로 다른 코사인 가중 반구 방향을 추적한다.
+// 각 2×2 영역에 네 사분면과 반경 구간이 고르게 섞이도록 순열을 고정한다.
 float VoxelDiffuseHemisphere(float3 position, float3 normal, uint phase, out float3 irradiance) {
     const float sign = normal.z >= 0.0 ? 1.0 : -1.0;
     const float a = -1.0 / (sign + normal.z);
@@ -135,24 +136,14 @@ float VoxelDiffuseHemisphere(float3 position, float3 normal, uint phase, out flo
     const float3 tangent = float3(1.0 + sign * normal.x * normal.x * a, sign * b, -sign * normal.x);
     const float3 bitangent = float3(b, sign + normal.y * normal.y * a, -normal.y);
     const float3 origin = position + normal * VOXEL_TRACE_MIN_VOXEL;
-    float3 gathered = float3(0.0, 0.0, 0.0);
-    float occluded = 0.0;
-    [unroll] for (uint i = 0u; i < VoxelTraceConeCount; ++i) {
-        const float r2 = (float(i) + 0.5) / float(VoxelTraceConeCount);
-        const float angle = 2.39996323 * float(i) + 0.39269908;
-        const float2 azimuth = float2(cos(angle), sin(angle));
-        const float2 rotated = (phase & 1u) != 0u ? float2(-azimuth.y, azimuth.x) : azimuth;
-        const float3 radial = tangent * rotated.x + bitangent * rotated.y;
-        const float3 direction = normal * sqrt(1.0 - r2) + radial * ((phase & 2u) != 0u ? -sqrt(r2) : sqrt(r2));
-        float3 light;
-        occluded += VoxelTraceConeLight(origin, direction, light);
-        gathered += light;
-    }
-
-    // 코사인 분포의 적분 계수 π와 수광면 Lambert BRDF의 1/π가 상쇄된다.
-    // 합성 단계에서는 확산색만 곱한다.
-    irradiance = gathered / float(VoxelTraceConeCount);
-    return 1.0 - occluded / float(VoxelTraceConeCount);
+    const uint quadrant = phase & 3u;
+    const uint ring = ((quadrant * 3u + (phase >> 2u)) & 3u);
+    const float r2 = (float(ring) + 0.5) * 0.25;
+    // 이웃 타일은 22.5도씩 어긋나게 해 한 방향의 고휘도 표본이 번지는 것을 줄인다.
+    const float angle = 2.39996323 * float(ring) + 1.57079633 * float(quadrant) + 0.39269908 * (float(phase >> 4u) + 0.5);
+    const float3 radial = tangent * cos(angle) + bitangent * sin(angle);
+    const float3 direction = normal * sqrt(1.0 - r2) + radial * sqrt(r2);
+    return 1.0 - VoxelTraceConeLight(origin, direction, irradiance);
 }
 
 // 간접 조도에만 가중 à trous 필터를 쓴다. 화면을 축소하지 않고 표본 간격을 늘려
@@ -170,7 +161,7 @@ float4 VoxelFilterSurface(int2 pixel, uint stage) {
     const float3 next = VoxelSvPositionToTranslatedWorld(float2(pixel) + float2(1.5, 0.5), z);
     const float radius = 2.0 * VOXEL_TRACE_MIN_VOXEL;
     const float pitch = clamp(radius / max(length(next - p), 0.001), 1.0, 32.0);
-    const int spacing = max(1, int(round(pitch * (stage == 0u ? 0.063 : stage == 1u ? 0.19 : 0.51))));
+    const int spacing = max(1, int(round(pitch * (stage == 0u ? 0.125 : 0.38))));
     float3 sum = 2.0 * center.rgb;
     float total = 2.0;
     [unroll] for (int i = 0; i < 9; ++i) {
@@ -219,7 +210,8 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
     }
 
     const uint lane = (id.y & 7u) * 8u + (id.x & 7u);
-    const uint phase = (id.x & 1u) + 2u * (id.y & 1u);
+    const uint phase = (id.x & 1u) + 2u * (id.y & 1u) + 2u * (id.x & 2u) + 4u * (id.y & 2u) +
+                       4u * (id.x & 4u) + 8u * (id.y & 4u);
     float3 surfaceNormal = float3(0.0, 0.0, 0.0);
     uint depthWidth = 0u;
     uint depthHeight = 0u;
@@ -278,8 +270,8 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
         // 깊이와 법선이 같은 표면에서만 방향 표본을 공유한다. 반사광은 픽셀별로 유지한다.
         float4 sum = float4(irradiance, visibility);
         float total = 1.0;
-        [unroll] for (uint i = 1u; i <= 3u; ++i) {
-            const uint other = lane ^ ((i & 1u) | ((i & 2u) << 2u));
+        [unroll] for (uint i = 1u; i <= 15u; ++i) {
+            const uint other = lane ^ ((i & 3u) | ((i & 12u) << 1u));
             const float4 adjacent = VoxelGroupSurface[other];
             const float weight = saturate((dot(surfaceNormal, adjacent.xyz) - 0.95) * 20.0) *
                                  saturate(2.0 - 100.0 * abs(adjacent.w - deviceZ) / max(deviceZ, 1.0e-8));
@@ -309,6 +301,10 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
     const float result = visibility * lerp(1.0, inputOcclusion, VoxelAmbientOcclusionPass.trace.w);
     voxelOcclusionTarget[pixel] = float4(result, 0.0, 0.0, 0.0);
     voxelIrradianceTarget[pixel] = float4(irradiance, visibility);
-    voxelSpecularTarget[pixel] = specular;
+    if (VoxelAmbientOcclusionPass.options.y != 0u) {
+        voxelSpecularTarget[pixel] = specular;
+    } else if (all(id.xy == 0u)) {
+        voxelSpecularTarget[int2(0, 0)] = 0.0;
+    }
     voxelDepthTarget[pixel] = deviceZ;
 }
