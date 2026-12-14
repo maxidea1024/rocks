@@ -133,6 +133,8 @@ void Display::Draw(render::RenderFrameContext& context, Frame& frame) noexcept {
     if (auto resized =
             display.ui_.ResizeWindowSurface(frame.surface, frame.width, frame.height, device);
         !resized) {
+        Log::Error(LogDisplay, "Window surface resize to {Width}x{Height} failed: {Error}",
+                   frame.width, frame.height, ErrorCodeName(resized.Error()));
         context.ReportFailure(resized.Error());
         return;
     }

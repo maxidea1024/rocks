@@ -9,6 +9,7 @@
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Launch/Application.h>
+#include <Platform/Thread.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
@@ -436,7 +437,15 @@ bool Host::Submit() noexcept {
 
     auto ticket = lane_->BeginFrame();
     if (!ticket) {
+        Log::Error(LogHostLoop, "Render lane begin failed: {Error}", ErrorCodeName(ticket.Error()));
         return false;
+    }
+
+    // 앞 프레임을 기다리는 동안에도 PumpWindow가 최소화 메시지를 처리할 수 있다.
+    // 0 크기의 view나 스왑 체인을 제출하지 않고, 복원된 뒤 장면 변경을 한 번에 보낸다.
+    if (!window_->Width() || !window_->Height()) {
+        lane_->AbandonFrame(Move(ticket.Value()));
+        return !capture_;
     }
 
     RenderSceneFrame scene;
@@ -485,13 +494,18 @@ bool Host::Submit() noexcept {
 }
 
 void Host::EndFrame(Engine& engine) noexcept {
-    if (capture_ && (!window_->Width() || !window_->Height())) {
-        failed_ = true;
-        engine.RequestExit();
+    if (!window_->Width() || !window_->Height()) {
+        if (capture_) {
+            failed_ = true;
+            engine.RequestExit();
+        } else {
+            // 최소화하면 Present 대기도 사라지므로 이벤트를 확인할 간격을 둔다.
+            platform::SleepFor(16);
+        }
         return;
     }
 
-    if (window_->Width() && window_->Height() && !Submit()) {
+    if (!Submit()) {
         Log::Error(LogHostLoop, "Frame submission failed");
         failed_ = true;
         engine.RequestExit();
