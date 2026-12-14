@@ -43,6 +43,8 @@
 #include <Ai/BehaviorTree/Tasks/BtTaskMakeNoise.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskMoveDirectlyToward.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskMoveTo.generated.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskPlayAnimation.generated.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskPlaySound.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskRotateToFaceBlackboardEntry.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskRunBehavior.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskRunBehaviorDynamic.generated.h>

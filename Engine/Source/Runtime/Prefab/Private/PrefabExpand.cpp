@@ -95,6 +95,7 @@ struct ExpandLayer {
     Array<Transform> prefixTransforms;
     // 층 원형 경로 번호 → 펼친 경로 번호다.
     Array<uint32> paths;
+    // 노드 0개 층(본문 byte 없음 — 모든 노드가 EditorOnly인 쿠킹 원형 등)은 null이다.
     UniquePtr<WorldBodyStage> stage;
     Span<const ObjectHandle> staged;
 };
@@ -905,6 +906,10 @@ Result<void> PrefabExpander::Expand(ObjectRegistry& registry, const ObjectAccess
         }
 
         for (ExpandLayer& layer : layers_) {
+            if (layer.stage.Get() == nullptr) {
+                continue;
+            }
+
             if (auto bound = FinishWorldBodyCommit(*layer.stage); !bound) {
                 return Fail(bound.Error());
             }
@@ -961,6 +966,14 @@ Result<void> PrefabExpander::StageLayers(ObjectRegistry& registry,
         }
 
         const PrefabArchetype& archetype = *layer.archetype;
+        // 노드 0개 층은 본문이 없다(graph는 노드 0개를 담지 못한다 — 16.29.12절). 놓을 것이
+        // 없으므로 Stage를 열지 않는다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B9 6 — 모든
+        // 노드가 EditorOnly인 G의 쿠킹 원형).
+        if (archetype.NodeCount() == 0) {
+            layer.staged = {};
+            continue;
+        }
+
         const WorldBodyTables tables{archetype.BodyTypes(), archetype.BodySubobjects()};
         auto stage =
             BeginWorldBody(allocator_, registry, types_, access, archetype.Body(), tables, load);
@@ -1144,8 +1157,12 @@ Result<void> PrefabExpander::ApplyBundles(ObjectRegistry& registry,
         }
 
         for (uint32 layer = 0; layer < bundle.layerCount; ++layer) {
-            if (auto reported = bundle.apply->ReportBodyReferences(
-                    *layers_[bundle.firstLayer + layer].stage, layer);
+            const ExpandLayer& staged = layers_[bundle.firstLayer + layer];
+            if (staged.stage.Get() == nullptr) {
+                continue;
+            }
+
+            if (auto reported = bundle.apply->ReportBodyReferences(*staged.stage, layer);
                 !reported) {
                 return Fail(reported.Error());
             }

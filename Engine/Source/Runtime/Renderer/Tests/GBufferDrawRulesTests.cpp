@@ -1,5 +1,7 @@
 #include <Graphics/DeviceTypes.h>
 #include <Graphics/PipelineState.h>
+#include <RenderData/MaterialEnums.h>
+#include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/RendererGpu.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <TestSupport/Test.h>
@@ -119,6 +121,24 @@ TEST(RendererGBuffer_BasePassColorTargets) {
         CHECK(keeps.colorFormats[target] == writes.colorFormats[target]);
         CHECK(keeps.blend[target].writeMask == writes.blend[target].writeMask);
     }
+}
+
+// DefaultLit 전용 Deferred 조명 PS 선택(43.5b절 BW2)이다: mask가 비지 않고 DefaultLit·Unlit 비트만
+// 있으며 GBuffer D가 없을 때만 참이다.
+TEST(RendererGBuffer_DefaultLitLightingSelection) {
+    const auto bit = [](ShadingModel model) noexcept { return 1u << static_cast<uint32>(model); };
+    const uint32 defaultLit = bit(ShadingModel::DefaultLit);
+    const uint32 unlit = bit(ShadingModel::Unlit);
+    CHECK(!render::DeferredLightingUsesDefaultLitPixel(0u, false));
+    CHECK(render::DeferredLightingUsesDefaultLitPixel(defaultLit, false));
+    CHECK(render::DeferredLightingUsesDefaultLitPixel(defaultLit | unlit, false));
+    // Unlit만이어도 조명 pass는 모든 픽셀을 거른다 — 전용 PS로 충분하다.
+    CHECK(render::DeferredLightingUsesDefaultLitPixel(unlit, false));
+    CHECK(!render::DeferredLightingUsesDefaultLitPixel(defaultLit | bit(ShadingModel::Subsurface),
+                                                       false));
+    CHECK(!render::DeferredLightingUsesDefaultLitPixel(defaultLit | bit(ShadingModel::ClearCoat),
+                                                       false));
+    CHECK(!render::DeferredLightingUsesDefaultLitPixel(defaultLit, true));
 }
 
 } // namespace gbuffer_draw_rules_tests_file

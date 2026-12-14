@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorFramework/Shell/ShellTryoutState.h>
 #include <UiFramework/Application/Commands.h>
 
 namespace rocks {
@@ -38,7 +39,7 @@ class ShellLevels;
 //
 // 수명: 로더·레벨·알림은 이 객체보다 오래 산다(레벨 재료 뒤에 만들어 먼저 부순다). 소멸은 세션을
 // 그 자리에서 끝내고(Shutdown) 엔진 묶음을 놓는다. UI 스레드(로더 스레드) 전용이다.
-class ShellTryout final : public EditorLevelSessionListener {
+class ShellTryout final : public EditorLevelSessionListener, public ShellTryoutState {
 public:
     ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
                 EditorNotifications& notifications) noexcept;
@@ -85,6 +86,11 @@ public:
     // 돌려 유휴 대기를 짧게 한다, 35.13절 9). 그리는 것이 없어도 RunFrame이 실제 시간으로 돈다.
     bool NeedsFrames() const noexcept {
         return session_ || playRequested_;
+    }
+
+    // ShellTryoutState다(36.3절 16 — 세션이나 시작 요청이 있음, NeedsFrames와 같다).
+    bool IsTryoutInProgress() const noexcept override {
+        return NeedsFrames();
     }
 
     // 지금 세션이다(없으면 null — self-test).

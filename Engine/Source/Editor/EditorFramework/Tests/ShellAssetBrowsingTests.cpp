@@ -29,7 +29,8 @@ constexpr AssetId SecondAsset{Guid{0xD, 0x2}};
 // 고른 것을 돌려주고 보인 id를 남기는 시험 provider다. result로 보이기 오류를 고른다.
 class RecordingProvider final : public AssetBrowsingProvider {
 public:
-    explicit RecordingProvider(Allocator& allocator) noexcept : selected(allocator) {
+    explicit RecordingProvider(Allocator& allocator) noexcept
+        : selected(allocator), imported(allocator) {
     }
 
     Result<void> SelectedAssets(Array<AssetId>& out) noexcept override {
@@ -42,7 +43,18 @@ public:
         return result == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(result);
     }
 
+    Result<void> ImportInto(StringView folder) noexcept override {
+        ++imports;
+        if (auto kept = imported.TryAssign(folder); !kept) {
+            return kept;
+        }
+
+        return result == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(result);
+    }
+
     Array<AssetId> selected;
+    String imported;
+    uint32 imports = 0;
     uint32 shows = 0;
     AssetId shown{};
     ErrorCode result = ErrorCode::None;
@@ -182,6 +194,39 @@ TEST(ShellAssetBrowsing_FallbackRevealsWhenNoneRegistered) {
     browsing.SetFallbackRevealer({});
     CHECK(browsing.ShowAsset(FirstAsset).Error() == ErrorCode::NotReady);
     CHECK(fallbacks == 3);
+}
+
+// Import Content(36장 36.3절 16): 걸린 것이 없으면 대체 보이기 뒤 NotReady, 주 provider를 앞에 내고
+// 폴더를 넘기며, provider 오류는 그대로다.
+TEST(ShellAssetBrowsing_ImportInto) {
+    SystemAllocator allocator;
+    ShellAssetBrowsing browsing(allocator);
+    RecordingProvider docked(allocator);
+    RecordingProvider drawer(allocator);
+    RecordingHost host;
+    uint32 fallbacks = 0;
+    browsing.SetFallbackRevealer(
+        ShellAssetBrowsing::FallbackRevealer::CreateLambda([&fallbacks]() noexcept {
+            ++fallbacks;
+            return Result<void>::Success();
+        }));
+
+    CHECK(browsing.ImportInto("/Game/Props").Error() == ErrorCode::NotReady);
+    CHECK(fallbacks == 1);
+
+    REQUIRE(browsing.AddProvider(docked, &host, BrowserPanel).IsOk());
+    REQUIRE(browsing.AddProvider(drawer, nullptr, StringView()).IsOk());
+    browsing.NoteActive(docked);
+    REQUIRE(browsing.ImportInto("/Game/Props").IsOk());
+    CHECK(host.calls == 1 && docked.imports == 1 && docked.imported.View() == "/Game/Props" &&
+          drawer.imports == 0 && fallbacks == 1);
+
+    docked.result = ErrorCode::InvalidArgument;
+    CHECK(browsing.ImportInto("/Engine/Base").Error() == ErrorCode::InvalidArgument);
+    CHECK(docked.imports == 2 && docked.imported.View() == "/Engine/Base");
+    browsing.RemoveProvider(drawer);
+    browsing.RemoveProvider(docked);
+    browsing.SetFallbackRevealer({});
 }
 
 } // namespace shell_asset_browsing_tests_file

@@ -1,6 +1,9 @@
 #include <Engine/Engine.h>
+#include <EngineAudio/AudioComponent.generated.h>
+#include <EngineAudio/AudioComponent.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
+#include <World/SceneComponent.generated.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AudioWorldSubsystem)
 
@@ -29,6 +32,7 @@ WorldSubsystemType AudioWorldSubsystem::Type() noexcept {
 }
 
 Result<void> AudioWorldSubsystem::Initialize(World& world) noexcept {
+    world_ = &world;
     engine_ = GetEngineSubsystem<AudioEngineSubsystem>(world);
     if (engine_ != nullptr) {
         scene_ = engine_->RegisterScene();
@@ -46,6 +50,7 @@ void AudioWorldSubsystem::Deinitialize(World& world) noexcept {
     (void)world;
     ReleaseScene();
     engine_ = nullptr;
+    world_ = nullptr;
 }
 
 void AudioWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
@@ -128,6 +133,52 @@ Result<PlaybackHandle> AudioWorldSubsystem::PlayAttached(AudioEmitterId emitter,
     }
 
     return engine_->PlayAttachedInScene(scene_, emitter, sound, Move(options));
+}
+
+Result<ObjectHandle> AudioWorldSubsystem::SpawnSoundAttached(ObjectHandle attachTo,
+                                                             const SoundSourceRef& sound) noexcept {
+    using Spawned = Result<ObjectHandle>;
+    if (world_ == nullptr || !sound.IsValid()) {
+        return Spawned::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto owner = world_->With<SceneComponent>(
+        attachTo, [](SceneComponent& scene) noexcept { return scene.GetOwner(); });
+    if (!owner || owner.Value().IsNull()) {
+        return Spawned::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto added = world_->AddComponent<AudioComponent>(owner.Value());
+    if (!added) {
+        return Spawned::Failure(added.Error());
+    }
+
+    // UE SpawnSoundAttached: 자동 재생 없이 붙이고(KeepRelativeOffset·0 위치) 파괴 표지를 둔 뒤
+    // 재생한다.
+    const ObjectHandle component = added.Value();
+    auto played = world_->With<AudioComponent>(
+        component, [&](AudioComponent& audio) noexcept -> Result<void> {
+            audio.autoActivate = false;
+            audio.autoDestroy = true;
+            audio.SetSound(sound);
+            audio.SetMobility(ComponentMobility::Movable);
+            if (auto attached = audio.AttachTo(attachTo); !attached) {
+                return attached;
+            }
+
+            if (auto started = audio.Play(); !started) {
+                return started;
+            }
+
+            return audio.Playback().IsValid() ? Result<void>::Success()
+                                              : Result<void>::Failure(ErrorCode::NotReady);
+        });
+    if (!played) {
+        (void)world_->DestroyComponent(component);
+        return Spawned::Failure(played.Error());
+    }
+
+    return Spawned::Success(component);
 }
 
 // 다른 World·엔진 소유 재생은 건드리지 않는다(이 World scene 소유만 — 낡은 handle과 같이 아무 일도

@@ -539,6 +539,10 @@ struct ShadingModelSceneReadback {
     // 직접광 프레임 Deferred view들의 D 유무다(D 모델 view, DefaultLit만 보는 view).
     bool deferredHasCustomData = false;
     bool defaultLitViewHasCustomData = true;
+    // 직접광 프레임 Deferred view들이 DefaultLit 전용 조명 PS를 썼는가다(43.5b절 BW2 — D 모델 view,
+    // DefaultLit만 보는 view).
+    bool deferredDefaultLitLighting = true;
+    bool defaultLitViewDefaultLitLighting = false;
     // 그림자 프레임(두 광원 그림자)의 두 경로 장면 색과 놓인 directional 그림자 view가 있는가다.
     rocks::Array<rocks::uint8> shadowedForward;
     rocks::Array<rocks::uint8> shadowedDeferred;

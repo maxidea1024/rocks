@@ -458,6 +458,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .levels = &levels.Session(),
                                        .menus = &menus,
                                        .commands = &commands,
+                                       .mainFrameCommands = levels.MainFrameCommandList(),
+                                       .tryout = &tryout,
                                        .notifications = &notifications,
                                        .assetBrowsing = &assetBrowsing,
                                        .saving = &folderSaving,
@@ -924,7 +926,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 주 툴바다(20.11절 STD164 — 독 영역 위 고정 줄, 등록부 메뉴 Shell.MainToolBar·Settings). 창
     // 집합보다 나중에 만들어 먼저 부순다(다시 짓기 예약이 주 창 Application을 쓴다).
-    ShellToolBar toolBar(allocator, menus, levels, tryout, assetBrowsing, shaper.Value());
+    ShellToolBar toolBar(allocator, menus, levels, tryout, assetBrowsing, shaper.Value(),
+                         {.levels = &levels.Session(),
+                          .types = &assets.Types(),
+                          .settings = args.settings,
+                          .tryout = &tryout});
     Result<void> toolBarReady = toolBar.Register();
     if (toolBarReady) {
         toolBarReady = toolBar.Build(primary.Value()->App(), content.Value().toolBar);

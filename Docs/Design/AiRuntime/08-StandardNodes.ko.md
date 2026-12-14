@@ -417,3 +417,14 @@ AI4c2:
 - **실패 로그.** decorator 비활성 알림의 cooldown 실패는 Warning `Behavior tree ({Asset}) node ({Node}) could not set the tag cooldown ({Error})`(결과를 바꿀 수 없다), task는 `... task ({Node}) could not set the tag cooldown ({Error})` 뒤 Failed다. MakeNoise 실패는 `... task ({Node}) could not make noise ({Error})` 뒤 Failed다.
 - **실행 값 설명.** TagCooldown은 `tag: {이름}`과 잠긴 동안 `, {unlock|restart} in {s}s`, CheckGameplayTagsOnActor는 `tags: {이름, ...}`다.
 - **시험.** `Ai/Tests/BtTagNodeTests.cpp` 5개(8.23절 AI4c1 표). 시험 태그는 C++ 선언(`AiTagTest.*`)이다. `ITagOwner` 시험 Actor는 리플렉션 fixture `AiTestFixtures/TestTagOwnerActor`다(native 파생은 새 interface를 더할 수 없다 — 조상 표만 복사한다, 7.11절). 그래서 그 시험의 Engine은 `registerModuleTypes`로 fixture 모듈 타입을 등록한다. 사전이 없는 World는 Engine이 늘 사전을 만들어 시험하지 않았다(코드는 거짓을 돌려준다).
+
+### 8.25 AI4c2 구현 세부
+
+구현에서 정한 것이다(개정 25).
+
+- **파일.** 두 task는 `Tasks/BtMediaTasks.cpp`, 실행 노드는 `Tasks/BtRuntimePlayAnimation.h`·`BtRuntimePlaySound.h`다. Ai 의존: public `Animation`(클립 참조)·`AudioAssets`(사운드 참조), private `WorldIntegration`(SkeletalMeshComponent)·`EngineAudio`(AudioWorldSubsystem).
+- **PlayAnimation Tick.** 클립 요청 frame과 같은 frame에 첫 Tick이 온다(실행 뒤 같은 Tick — UE와 같다). 그래서 loader가 없는 World(대기하지 않는다 — 엔진 런타임 38.10절)는 첫 Tick에서 "로드된 사본 없음"(Warning `Behavior tree ({Asset}) task ({Node}) has no loaded animation clip`)으로 모드를 되돌리고 Failed다. mesh가 사라지면 `... lost its skeletal mesh ({Error})` 뒤 Failed다. PlayAnimation 호출 실패는 `... could not play the animation ({Error})` 뒤 Failed다.
+- **설명.** 애니메이션은 에셋 id 글자(없으면 `None`), 사운드는 에셋 이름(Registry `GetName` — 없으면 `None`)이다.
+- **PlaySound 스냅숏 allocator.** template 노드 allocator다. 재생 쪽이 마지막 참조를 다른 스레드에서 놓을 수 있으므로 template 묶음 allocator는 스레드 안전해야 한다(엔진·World allocator가 그렇다 — 기본 트리 로드는 component loader의 allocator).
+- **EngineAudio.** `AudioComponent`가 생성 allocator를 쥐고(`ROCKS_NATIVE allocator_`) autoDestroy 콜백을 만든다. 콜백은 World 포인터와 component handle을 잡고 `Ended`에서 `OnPlaybackEnded(handle)`을 부른다. 파괴 실패는 Warning `Audio component #{Slot} could not auto destroy ({Error})`다. `AudioWorldSubsystem`은 `Initialize`에서 World를 쥐고 `Deinitialize`에서 놓는다.
+- **시험.** `Ai/Tests/BtMediaNodeTests.cpp` 2개, `EngineAudio/Tests/AudioSpawnAttachedTests.cpp` 3개(`EngineAudioWorld_SpawnSoundAttachedAutoDestroys`·`AutoDestroyKeepsReplayedComponent`·`SpawnSoundAttachedRejects`). 시험 World에는 component 에셋 loader가 없어, 길이·loop·0 길이 시험은 같은 클립을 먼저 올려 둔다(같은 클립 요청은 올린 사본을 쓴다 — 이전 모드가 단일 노드라 되돌리지 않는 쪽도 본다). 애니메이션 그래프로 되돌리는 정리는 로드 실패 경로로 본다(끝·중단과 같은 `CleanUp`). PlaySound 성공은 EngineAudio 시험 fixture(결정적 null 출력)의 World로, 오디오 없음은 `BtWorld`로 본다.

@@ -233,6 +233,8 @@ struct RendererSceneOutput {
     // GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR, Forward+ view·머티리얼 pass가
     // 없으면 0이다.
     uint32 shadingModelMask = 0;
+    // Deferred 직접광에 DefaultLit 전용 PS를 썼는가다(43.5b절 BW2 — 시험·진단).
+    bool deferredLightingDefaultLit = false;
     // 재합성 전 SceneColor다(32.6.13절 RS9b2b — 재합성 pass가 있는 view만, 알파 = 산란 휘도 ×
     // preExposure). 재합성이 있으면 sceneColor는 재합성 결과(새 텍스처)다.
     GraphTexture sceneColorBeforeSubsurface{};
@@ -1275,6 +1277,8 @@ private:
     uint32 refusedMaxAnisotropy_ = 0;
     // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.
     DeferredLightingShaders deferredLighting_;
+    // DefaultLit 전용 Deferred 조명 PS(43.5b절 BW2 — deferredLighting_과 같이 열린다)다.
+    DeferredLightingShaders defaultLitLighting_;
     // Deferred 반사 합성 pass(34.2절 RS10a — deferredLightingOpen_과 같이 열린다)다.
     DeferredLightingShaders reflectionEnvironment_;
     // screen-space 반사 PS(34.2절 RS10b — Deferred와 같이 쿠킹된다)다.

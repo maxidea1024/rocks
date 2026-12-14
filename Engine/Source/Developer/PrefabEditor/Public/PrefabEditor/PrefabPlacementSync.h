@@ -117,13 +117,12 @@ public:
 
     // sync 몫 한 번이다(World 배치 sync hook이 부르는 것과 같다 — 저장 없이 기록을 미리 보거나
     // Tryout 복제 전에 쓴다): level의 추적 인스턴스마다 기록한 PrefabPlacement 원소와 보관 원소를
-    // instanceGuid 순으로 out 끝에 더한다. 하나라도 실패하면 그 오류이고 out은 그대로다. purpose가
-    // Save(레벨 에셋에 쓸 기록)면 추가 중첩(NestedInstance)이 있는 인스턴스를 거부한다 — 레벨
-    // 에셋은 추가 중첩을 담지 않는다(P6-D8, Docs/Design/Prefab 15.29.19절). Tryout은 편집 World와
-    // 같은 구성으로 다시 spawn하므로 받는다. 오류: CollectInstances·fill·CapturePrefabPlacement의
-    // 오류, Save인데 추가 중첩이 있음 InvalidArgument(Error 로그 — 진단 코드
-    // PrefabOverridePathInvalid를 로그에 적는다, sync hook에는 진단 칸이 없다),
-    // 할당 실패(보관하지 못한 원소는 World가 Save sync를 먼저 거부한다 — Prefab 16.6a절).
+    // instanceGuid 순으로 out 끝에 더한다. 하나라도 실패하면 그 오류이고 out은 그대로다.
+    // purpose(Save 레벨 에셋 기록·Tryout 복제)와 무관하게 같은 기록이다 — 추가
+    // 중첩(NestedInstance)도 그대로 쓴다(레벨 배치의 P6-D8 해제 —
+    // Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B9 1). 기록의 layerRevisions는 비운다(레벨
+    // 쿠커가 채운다 — B9 4). 오류: CollectInstances·fill· CapturePrefabPlacement의 오류, 할당
+    // 실패(보관하지 못한 원소는 World가 Save sync를 먼저 거부한다 — Prefab 16.6a절).
     //
     // 사용 예:
     //   Array<InstancedStruct<>> preview(allocator);

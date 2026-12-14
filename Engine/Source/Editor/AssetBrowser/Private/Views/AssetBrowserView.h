@@ -150,6 +150,8 @@ public:
     // (색인 id → 경로 → 목록 키 → Show in Folder, 목록에 없으면 모델을 다시 만든 뒤 한 번 더).
     Result<void> SelectedAssets(Array<AssetId>& out) noexcept override;
     Result<void> ShowAsset(AssetId asset) noexcept override;
+    // 폴더로 가서 Import 파일 대화상자를 연다(36장 36.3절 16 — Add 메뉴 Import Content).
+    Result<void> ImportInto(StringView folder) noexcept override;
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·메뉴 단축키 표시).
     const ui::CommandList* Commands() const noexcept {

@@ -199,7 +199,7 @@ PF8a만 있을 때의 한계(PF8b가 푼다):
 
 **C9 한계.**
 
-- 펼친 노드가 4096을 넘으면 편집기 해석이 이미 `PrefabNodeLimit`로 실패하므로 쿠킹도 실패한다(PF8c).
+- 펼친 노드가 4096을 넘으면 편집기 해석이 이미 `PrefabNodeLimit`로 실패하므로 쿠킹도 실패한다(PF8c — 30장 16.38절이 푼다).
 - 쿠킹 레벨 배치 기록의 `baseRevision` 대조, 배치 payload Soft 의존, 배치 고아 거부는 PF8b다.(16.37.3절)
 
 #### 16.37.3 PF8b 결정(개정 142 — 레벨 쿠킹 연결)
@@ -271,7 +271,7 @@ Tryout 복제(같은 함수)는 배치 고치기 입력 없이 부른다. 꺼내
 
 **B7 한계.**
 
-- 배치 펼침이 `MaxPrefabNodes`를 넘으면 7·9의 펼치기가 `PrefabNodeLimit`로 실패해 쿠킹 오류다. PF8c가 푼다.
+- 배치 펼침이 `MaxPrefabNodes`를 넘으면 7·9의 펼치기가 `PrefabNodeLimit`로 실패해 쿠킹 오류다. PF8c가 푼다(30장 16.38절 — 합 한도 `MaxPrefabInstanceNodes`).
 - 배치 payload 안 `SoftEntityId`가 빠진 노드를 가리키면 그대로 둔다. 게임에서 그 Entity는 없으므로 찾기가 빈 결과다. UE도 쿠킹이 EditorOnly Actor를 가리키는 soft 참조를 고치지 않는다(같은 근사 — 주의로만 둔다).
 - 레벨 펼친 노드 참조 행(14.8절)의 `editorOnly`는 저장 때 판정이다. 다시 저장하지 않은 채 클래스가 EditorOnly로 바뀌면 행 대상이 쿠킹 원형에 없고, 게임은 그 행을 null 행으로 센다(실패하지 않는다). 레벨을 다시 저장하면 풀린다(주의).
 - `placementTypes`는 저장이 채운다. 이 판 전에 저장한 레벨은 다시 저장할 때까지 비어 있어 그동안 키가 덜 바뀐다(하위호환을 두지 않는다 — 주의).
@@ -289,10 +289,10 @@ Tryout 복제(같은 함수)는 배치 고치기 입력 없이 부른다. 꺼내
 - **까닭.** 편집기는 추적 spawn·Tryout 복제에서 이미 층 원형을 받는다(PF6e3 — 받는 쪽). 만드는 쪽은 세션 인스턴스뿐이라 B9 1이 레벨 인스턴스로 넓힌다. 둘 다 없으면 레벨 인스턴스 안 중첩을 남길 길이 variant 만들기뿐이다. UE Level Instance는 인스턴스 안에 LI를 더하지 못한다(UE보다 넓다). 쿠킹은 펼친 결과를 레벨에 굽지 않고 층 원형 재료(기준·G prefab)를 게임이 다시 쌓는다. 배치 하나의 노드 수 한도와 공유 원형 캐시는 평범한 배치와 같다.
 
 1. **만들기·저장.**
-   - **레벨 인스턴스 편집.** PrefabEditor에 `AddLevelInstanceAddedNested(PrefabLevelPlacements&, const PrefabInstanceEditInput&, Guid node, AssetId prefab, const Transform&, AssetDiagnostic*) → Result<PrefabInstanceId>`·`RemoveLevelInstanceAddedNested(…, Guid node, …)`·`RespawnLevelPrefabInstance(PrefabLevelPlacements&, input, const PrefabInstanceEditState&, failure)`(undo·redo)를 둔다. 세션 함수(15.29.20절)와 몸통을 나눠 쓴다(공용 다시 spawn 부품 `PrefabInstanceRespawn` — 레벨 인스턴스는 PrefabRebase가 이미 쓴다). 세션 함수와 다른 점은 다음뿐이다.
-     - 대상은 세션 원소가 아니라 `placements`의 추적 레벨 인스턴스다(편입한 Level 소속). 세션 원소 id면 `InvalidArgument`다(세션 함수를 쓴다).
-     - 행 모으기(15.29.20절 3)는 `addedRoots`가 비어(세션 본문 없음) 레벨 행만 다시 잇는다. 세션 갱신 콜백(8)은 없다(새 id만 돌려준다).
-     - 순환 검사(`CheckCycle` — 세션 asset 뿌리)는 하지 않는다. 레벨 인스턴스 안 G는 prefab 저장물에 들지 않으므로 순환이 생기지 않는다. G 자신의 사슬·깊이는 공급 해석과 `MakePrefabLayeredArchetype` 깊이 검사가 본다.
+   - **레벨 인스턴스 편집.** PrefabEditor에 입력 `PrefabLevelInstanceEditInput { PrefabPlacementSync* sync; Span<PrefabEditSession* const> sessions; PrefabInstanceId instance; Array<PrefabOverrideIssue>* issues; PrefabInstanceEditState* before; PrefabInstanceId* current; }`와 `AddLevelInstanceAddedNested(const PrefabLevelInstanceEditInput&, Guid node, AssetId prefab, const Transform&, AssetDiagnostic*) → Result<PrefabInstanceId>`·`RemoveLevelInstanceAddedNested(input, Guid node, failure)`를 둔다. undo·redo는 이미 있는 레벨 되돌리기 `RespawnPrefabPlacementInstance(sync, sessions, current, before, …)`(16.20절 — 층 목록이 맞는 state를 받는다)다. 세션 함수(15.29.20절)와 몸통을 나눠 쓴다(공용 다시 spawn 부품 `PrefabInstanceRespawn` — 레벨 인스턴스는 PrefabRebase가 이미 쓴다). 개정 146: 처음 적은 꼴(`PrefabLevelPlacements&` + 세션 입력, 새 `RespawnLevelPrefabInstance`)은 세션 원소 판정(`sessions`)과 레벨 Capture 입력(sync fill)을 받을 자리가 없어, 다른 레벨 인스턴스 API(`RespawnPrefabPlacementInstance`·Make variant)와 같은 꼴로 바꿨다. 세션 함수와 다른 점은 다음뿐이다.
+     - 대상은 세션 원소가 아니라 `sync.Placements()`의 추적 레벨 인스턴스다. `sessions` 원소(Variant()·Nested())면 `InvalidArgument`와 Error 로그다(세션 함수를 쓴다 — `FindLevelTarget`과 같은 판정). 로그·진단 주체는 인스턴스 prefab이다.
+     - Capture 입력은 `sync.FillCaptureInput`(전파와 같은 입력 — 기본 guids 뒤 sync fill)이다. fill이 준 `addedRoots`는 전파처럼 함께 파괴·다음 기록의 추가 노드가 된다(보통 비어 레벨 행만 다시 잇는다). 세션 갱신 콜백(8)은 없다(새 id만 돌려준다).
+     - 순환 검사(`CheckCycle` — 세션 asset 뿌리)와 패키지 집합은 없다. 레벨 인스턴스 안 G는 prefab 저장물에 들지 않으므로 순환이 생기지 않는다. G 자신의 사슬·깊이는 공급 해석과 `MakePrefabLayeredArchetype` 깊이 검사가 본다. G가 인스턴스 prefab 자신이어도 된다. 주의: 그 인스턴스로 Apply(17장 — 본문 층 NestedInstance는 P의 새 중첩 배치)를 하면 P가 P를 품으므로 Apply 끝 prefab 저장의 순환 검사가 `InvalidArgument`·`PrefabCycle`로 거부한다(조용히 깨지지 않는다 — 더할 때 막지 않는 것은 레벨 인스턴스 안에서는 순환이 아니어서다).
      - undo 기록은 세션과 같은 `PrefabInstanceEditState`(before·current)다. 레벨 dirty 표시는 호출자(Strata 편집 명령) 몫이다.
    - **저장.** 배치 sync의 `RejectAddedNested`(15.29.19절 M1, 16.23절 보관 원소 R2)를 없앤다. 저장 sync도 Tryout처럼 NestedInstance 추가 노드를 그대로 쓴다. 캡처는 `layerRevisions`를 비운다(편집기 저장은 비워 둔다 — B9 4).
    - **의존.** NestedInstance의 `prefab`은 `placement.prefab`과 같은 배치 원소 본문의 Soft 값이라 저장 의존 분류가 레벨 Hard 의존으로 넣는다(N4 payload 걷기가 아니다 — 그것은 values·keys·추가 record만 본다).
@@ -326,7 +326,7 @@ Tryout 복제(같은 함수)는 배치 고치기 입력 없이 부른다. 꺼내
    - PF8b2a(Prefab 런타임): 2·3·4·5와 그 시험.
    - PF8b2b(PrefabEditor·LevelAssetsEditor): 1·6, 16.37.5절 PF8b2 시험, 다른 자리의 P6-D8 문구 표시 — 14장 57·59줄 표(복제 "해당 없음"·저장 거부)·186줄, 15장 16.23 R2(보관 원소), 17장 110줄(Apply "세션 인스턴스에서 왔을 때만"), `PrefabRebase.cpp`·`PrefabPlacementSync.cpp` 주석.
 
-#### 16.37.4 PF8c 결정(요지 — PF8b 뒤 상세)
+#### 16.37.4 PF8c 결정(요지 — 상세는 [30장](30-Pf8cPartialGraphs.ko.md) 16.38절, weak는 그래프 사이 참조 표 대신 graph weak import로 바뀜)
 
 - 펼친 원형을 부분 그래프 목록으로 바꾼다. `PrefabArchetype::Graphs()`가 그래프마다 byte·노드 범위·표를 준다. `Body()`는 그래프 하나일 때만이다.
 - 나누는 경계는 원래 원형 경계(층)다. 한 층이 4096을 넘을 수는 없다(저장 한도).
@@ -402,7 +402,7 @@ PF8b2(B9):
 - `PrefabLayered_CookedArchetype`(Prefab): Cooked 기준·층으로 만든 층 원형의 노드 수·경로 머리·`NodeEntity`가 Editor 층 원형과 같은 모양이다(EditorOnly 노드 제외). 기준·층 구성이 섞이면 `InvalidArgument`다.
 - lease 보관(PF8b2b — 게임 장면이 쿠킹 레벨을 로드해야 해서 `PrefabSubsystem_NestedInstancePlacementSpawns`에 둔다): 펼친 층 인스턴스 추적 항목의 원형이 기준·G lease를 쥐고(`HeldLeaseCount` = 1 + G 수), 레벨을 내리면 인스턴스와 함께 반납된다. 편집기 형태 PrefabWorld의 lease 있는 공급은 `Unsupported` 그대로다(시험 장면 없음 — 15.29.19절 R3와 같다).
 - `PrefabExpand_OverrideSetNestedMatchesLayeredSpawn`(Prefab): `ExpandPrefabOverrideSet(E, S, [G])` 원형을 집합 없이 spawn한 값이 `MakePrefabLayeredArchetype(E, S, [G])` + S 추적 spawn과 같다(노드 순서·값·Entity). Editor 구성과 Cooked 구성(C, S, [C_G] 대 Cooked 층 원형 + S) 둘 다 본다. nested 수 다름·층 원형 G·구성 다름은 `InvalidArgument`다.
-- `PrefabEditing_LevelInstanceAddedNested`: 편입한 레벨의 추적 인스턴스에 G를 더하면 층 인스턴스로 다시 spawn되고(층 노드 Entity `Derive(I, Derive(G, X))`), 레벨 행(다른 Actor의 참조·부착)이 다시 이어진다. 빼면 처음 원형으로 돌아간다. before 상태로 `RespawnLevelPrefabInstance`를 부르면 되돌아간다. 세션 원소 id는 `InvalidArgument`다.
+- `PrefabEditing_LevelInstanceAddedNested`: 편입한 레벨의 추적 인스턴스에 G를 더하면 층 인스턴스로 다시 spawn되고(층 노드 Entity `Derive(I, Derive(G, X))`), 레벨 행(다른 Actor의 참조·부착)이 다시 이어진다. 빼면 처음 원형으로 돌아간다. before 상태로 `RespawnPrefabPlacementInstance`를 부르면 되돌아간다. 세션 원소 id는 `InvalidArgument`다.
 - `PrefabEditing_LevelSaveKeepsNestedInstance`(`PrefabEditing_LevelSaveRejectsNestedInstance`를 바꾼다): NestedInstance가 있는 배치를 가진 레벨이 저장되고, 다시 열면 층 인스턴스(층 노드 Entity 같음)로 펼친다. G가 레벨 Hard 의존에 든다. 보관 원소도 같다.
 - `PrefabPlacementRemap_NestedInstanceLayerEntities`: 레벨 복제가 NestedInstance 배치의 층 노드 `SoftEntityId`를 새 instanceGuid 기준으로 다시 매긴다.
 - `LevelCook_PlacementNestedInstanceCooks`: NestedInstance 추가 노드가 있는 배치를 쿠킹한다.
@@ -412,8 +412,9 @@ PF8b2(B9):
   - 모든 노드가 EditorOnly인 G면 `[G, …]` 항목이 모두 빠지고 NestedInstance 노드는 남는다. 게임 로드가 그 배치를 실패 없이 펼친다.
 - `PrefabSubsystem_NestedInstancePlacementSpawns`: 쿠킹한 레벨을 게임에서 로드하면 층 인스턴스로 펼친다. 층 Actor Entity가 편집기 spawn과 같고, 값 항목이 적용되며, 실패 배치 0이다.
   - G만 다른 평탄화 판으로 다시 쿠킹하면 그 배치는 펼치지 않는다(`PrefabCookedRevisionMismatch`, asset = G).
+  - 모든 노드가 EditorOnly인 G(노드 0개 쿠킹)면 실패 배치 0이고 층에는 Actor가 없다. 시험 게임 장면은 기준 밖 prefab(Holder·G) 여럿을 함께 쿠킹·로드한다.
+- `PrefabEditing_LevelInstanceAddedNestedRejects`: sync null·prefab 0(`InvalidArgument`), 없는 노드 빼기(`NotFound`), 사라진 인스턴스(`StaleHandle`), 세션 원소(`InvalidArgument`)를 거부하고, G가 인스턴스 prefab 자신이면 받는다.
+- `PrefabPlacement_KeptNestedSavedAsIs`(`PrefabPlacement_KeptNestedRejectedOnSave`를 바꾼다): 보관 원소의 NestedInstance 기록이 Save·Tryout 용도 모두 그대로 쓰인다.
+- 펼침의 노드 0개 층(PF8b2b 구현 중 찾음): 모든 노드가 EditorOnly인 G의 Cooked 원형은 본문이 비어(그래프는 노드 0개를 담지 못한다) 펼침이 그 층을 Stage하지 않는다 — Stage·본문 마무리·참조 보고를 건너뛴다. `PrefabLayered_CookedArchetype`이 노드 0개 Cooked 층으로 층 원형(노드 1개)과 추적 spawn을 본다.
 
-PF8c:
-
-- `PrefabCook_SplitsOver4096IntoPartialGraphs`
-- `PrefabSpawn_PartialGraphCrossReferences`(강한 import·weak 행)
+PF8c: 30장 16.38.3절(`PrefabCook_SplitsOver4096IntoPartialGraphs`·`PrefabSpawn_PartialGraphCrossReferences` — 강한·weak 모두 import).

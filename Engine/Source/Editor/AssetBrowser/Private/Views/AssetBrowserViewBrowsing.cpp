@@ -15,6 +15,14 @@
 // IContentBrowserSingleton::GetSelectedAssets·SyncBrowserToAssets).
 namespace rocks::editor {
 
+namespace {
+
+// Import Content 오류 검사 대상이다(색인에 없는 폴더와 엔진 콘텐츠 뿌리).
+constexpr StringView AssetBrowserMissingImportFolder = "/Game/SelfTestMissingImportFolder";
+constexpr StringView AssetBrowserEngineImportFolder = "/Engine";
+
+} // namespace
+
 void AssetBrowserView::SetBrowsing(ShellAssetBrowsing* browsing, PanelHost* host,
                                    StringView panel) noexcept {
     if (browsing_ != nullptr) {
@@ -160,6 +168,12 @@ bool AssetBrowserView::CheckBrowsing() noexcept {
                selected[0] == asset,
            "the shell reads the browsed asset as the only selected asset");
     expect(!browsing_->ShowAsset(AssetId{}).IsOk(), "browsing to an unknown asset fails");
+    // Import Content 대상 검사다(36장 36.4절 — 파일 대화상자를 열지 않는 오류 길만).
+    expect(browsing_->ImportInto(AssetBrowserMissingImportFolder).Error() == ErrorCode::NotFound,
+           "importing into an unknown folder fails with NotFound");
+    expect(browsing_->ImportInto(AssetBrowserEngineImportFolder).Error() ==
+               ErrorCode::InvalidArgument,
+           "importing into /Engine fails with InvalidArgument");
     return passed;
 }
 

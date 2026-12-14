@@ -67,6 +67,20 @@ public:
     Result<PlaybackHandle> PlayAttached(AudioEmitterId emitter, const SoundSourceRef& sound,
                                         PlayOptions options = {}) noexcept;
 
+    // attachTo(SceneComponent)에 붙은 AudioComponent를 만들어 sound를 재생한다(UE
+    // UGameplayStatics::SpawnSoundAttached — Docs/Design/AudioSystem 3.35.8절). component는
+    // attachTo의 소유 Actor에 더하고 상대 변환 항등으로 붙이며, autoDestroy라 재생이 끝나면
+    // 사라진다. 돌려주는 값은 component handle이다.
+    //
+    // 사용 예:
+    //   auto spawned = audio->SpawnSoundAttached(pawnRoot, footstep);
+    //
+    // 오류: 빈 사운드·attachTo가 이 World의 살아 있는 SceneComponent가 아님 InvalidArgument,
+    // AddComponent·붙이기·Play 오류(더한 component는 파괴한다), 엔진 오디오가 없어 재생 handle이
+    // 비면 NotReady(component를 파괴한다 — UE는 장치가 없으면 null).
+    Result<ObjectHandle> SpawnSoundAttached(ObjectHandle attachTo,
+                                            const SoundSourceRef& sound) noexcept;
+
     // 이 World 소유 준비 티켓이다(AudioEngineSubsystem::PreparePlayback — World가 사라지면 해제되고
     // Query는 Cancelled다, 3.46.11절). 엔진 오디오가 없으면 빈 티켓(IsValid() 거짓 — 호출자가 먼저
     // 본다)을 성공으로 준다. Query·ReleaseReadyTicket은 AudioEngineSubsystem에서 부른다.
@@ -147,6 +161,8 @@ private:
     void ReleaseScene() noexcept;
 
     AudioEngineSubsystem* engine_ = nullptr;
+    // Initialize가 받은 World다(SpawnSoundAttached — Deinitialize가 비운다).
+    World* world_ = nullptr;
     // 이 World가 base 믹스를 바꿨다(끝날 때 엔진 기본으로 되돌린다).
     bool changedBaseMix_ = false;
     AudioSceneId scene_;
