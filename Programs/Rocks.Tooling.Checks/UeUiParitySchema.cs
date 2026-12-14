@@ -44,7 +44,16 @@ internal static class UeUiParitySchema
         /// MaxGridTracks)이고 빠진 칸은 0이다(UE에서 비중 0은 지정 없음과 같다 — 47.3.1절).
         /// </summary>
         FillList,
+
+        /// <summary>
+        /// {방향: {rule, target}}. 방향은 NavigationDirections, 규칙은 NavigationRules다(47.3.5절). C++에서는 방향마다의 규칙 배열
+        /// navigationRule과 대상 마디 id 배열 navigationTarget이다. 대상이 장면 마디인지는 장면을 다 읽은 뒤 호출자가 본다.
+        /// </summary>
+        Navigation,
     }
+
+    /// <summary>방향 하나의 경계 규칙이다. Target은 대상 마디 id이고 없으면 빈 문자열이다.</summary>
+    public sealed record NavigationEntry(string Direction, string Rule, string Target);
 
     /// <summary>
     /// 속성 하나다. Default는 장면에서 뺐을 때의 UE 기본값이다(47.3.1절). DefaultFrom이 있으면 빠졌을 때 그 필드(표에서 앞에 있어야
@@ -79,6 +88,14 @@ internal static class UeUiParitySchema
         ["None", "Fill", "ScaleToFit", "ScaleToFitX", "ScaleToFitY", "ScaleToFill", "UserSpecified", "UserSpecifiedWithClipping"];
 
     public static readonly string[] StretchDirections = ["Both", "DownOnly", "UpOnly"];
+
+    // UE EUINavigation 앞 여섯·Rocks FocusDirection 순서다.
+    public static readonly string[] NavigationDirections = ["Left", "Right", "Up", "Down", "Next", "Previous"];
+
+    // UE EUINavigationRule·Rocks NavigationRule 순서다. 뒤 셋은 대상 마디가 있어야 한다(47.3.5절).
+    public static readonly string[] NavigationRules = ["Escape", "Stop", "Wrap", "Explicit", "Custom", "CustomBoundary"];
+
+    private static readonly string[] TargetedNavigationRules = ["Explicit", "Custom", "CustomBoundary"];
 
     /// <summary>Grid 채움 비중을 줄 수 있는 칸 수다(C++ MaxGridTracks와 같다).</summary>
     public const int MaxGridTracks = 8;
@@ -116,6 +133,9 @@ internal static class UeUiParitySchema
             new("previewHandles", FieldKind.Events, new List<string>()),
             new("captures", FieldKind.Events, new List<string>()),
             new("releases", FieldKind.Events, new List<string>()),
+            // 거짓이면 처리하지 않는 KeyDown을 navigation으로 바꾸지 않는다(47.3.5절).
+            new("keyNavigation", FieldKind.Bool, true),
+            new("navigation", FieldKind.Navigation, new List<NavigationEntry>()),
         ]),
         ["Box"] = new("box",
         [
@@ -296,9 +316,60 @@ internal static class UeUiParitySchema
                 return field.AllowNegative || whole >= field.Minimum ? whole : throw fail($"{where} must be at least {field.Minimum}");
             case FieldKind.FillList:
                 return FillList(value, where, fail);
+            case FieldKind.Navigation:
+                return Navigation(value, where, fail);
         }
 
         throw fail($"{where}: unknown field kind {field.Kind}");
+    }
+
+    // 방향 순서(NavigationDirections)로 정렬해 돌려준다. 같은 원본은 같은 정규화 byte다.
+    private static List<NavigationEntry> Navigation(JsonElement value, string where, Func<string, Exception> fail)
+    {
+        if (value.ValueKind != JsonValueKind.Object)
+        {
+            throw fail($"{where} must be an object keyed by direction");
+        }
+
+        var entries = new List<NavigationEntry>();
+        foreach (JsonProperty property in value.EnumerateObject())
+        {
+            string at = $"{where} '{property.Name}'";
+            if (!NavigationDirections.Contains(property.Name) || entries.Any(entry => entry.Direction == property.Name))
+            {
+                throw fail($"{at}: unknown or repeated direction (expected {string.Join(", ", NavigationDirections)})");
+            }
+
+            JsonElement rule = property.Value;
+            if (rule.ValueKind != JsonValueKind.Object || rule.EnumerateObject().Any(item => item.Name is not ("rule" or "target")))
+            {
+                throw fail($"{at} must be {{rule, target}}");
+            }
+
+            string name = rule.TryGetProperty("rule", out JsonElement ruleName) && ruleName.ValueKind == JsonValueKind.String
+                ? ruleName.GetString() ?? ""
+                : throw fail($"{at}: missing 'rule'");
+            if (!NavigationRules.Contains(name))
+            {
+                throw fail($"{at}: unknown rule '{name}' (expected {string.Join(", ", NavigationRules)})");
+            }
+
+            string target = "";
+            if (rule.TryGetProperty("target", out JsonElement targetValue))
+            {
+                target = targetValue.ValueKind == JsonValueKind.String ? targetValue.GetString() ?? "" : throw fail($"{at}: 'target' must be a node id");
+            }
+
+            bool needsTarget = TargetedNavigationRules.Contains(name);
+            if (needsTarget != (target.Length != 0))
+            {
+                throw fail(needsTarget ? $"{at}: rule {name} needs a 'target'" : $"{at}: rule {name} takes no 'target'");
+            }
+
+            entries.Add(new NavigationEntry(property.Name, name, target));
+        }
+
+        return [.. entries.OrderBy(entry => System.Array.IndexOf(NavigationDirections, entry.Direction))];
     }
 
     private static List<double[]> FillList(JsonElement value, string where, Func<string, Exception> fail)
@@ -390,6 +461,18 @@ internal static class UeUiParitySchema
 
                 writer.WriteEndArray();
                 break;
+            case List<NavigationEntry> rules:
+                writer.WriteStartObject();
+                foreach (NavigationEntry entry in rules)
+                {
+                    writer.WriteStartObject(entry.Direction);
+                    writer.WriteString("rule", entry.Rule);
+                    writer.WriteString("target", entry.Target);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+                break;
             default:
                 throw new InvalidOperationException($"unsupported parity value type {value.GetType()}");
         }
@@ -445,6 +528,25 @@ internal static class UeUiParitySchema
                     }
 
                     parts.Add($".{field.Member} = {{{string.Join(", ", weights.Select(Float))}}}");
+                    break;
+                case FieldKind.Navigation:
+                    // 빠진 방향은 C++ 기본값(Escape, 대상 없음)이다. 규칙이 하나도 없으면 두 멤버 모두 쓰지 않는다.
+                    var rules = (List<NavigationEntry>)value!;
+                    if (rules.Count == 0)
+                    {
+                        break;
+                    }
+
+                    var ruleNames = new List<string>();
+                    var targets = new List<string>();
+                    foreach (string direction in NavigationDirections)
+                    {
+                        NavigationEntry? entry = rules.FirstOrDefault(item => item.Direction == direction);
+                        ruleNames.Add($"ParityNavRule::{entry?.Rule ?? "Escape"}");
+                        targets.Add($"\"{entry?.Target ?? ""}\"");
+                    }
+
+                    parts.Add($".{field.Member}Rule = {{{string.Join(", ", ruleNames)}}}, .{field.Member}Target = {{{string.Join(", ", targets)}}}");
                     break;
             }
         }

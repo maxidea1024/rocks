@@ -19,12 +19,15 @@ constexpr float LayoutTolerance = 0.01f;
 
 constexpr usize ItemBytes = 64;
 constexpr usize ValueBytes = 256;
+// 실패 로그의 값 조각 크기다(Log 기록 하나의 한도 LogLazyMessageBytes보다 넉넉히 작게).
+constexpr usize ValuePieceBytes = 200;
 
 constexpr StringView EventNames[] = {"PointerEnter",  "PointerLeave", "PointerMove", "PointerDown",
                                      "PointerUp",     "KeyDown",      "KeyUp",       "Navigation",
                                      "FocusReceived", "FocusLost"};
 constexpr StringView PhaseNames[] = {"Preview", "Bubble", "Direct"};
-constexpr StringView ResultNames[] = {"Handled", "Unhandled", "None"};
+constexpr StringView ResultNames[] = {"Handled", "Unhandled", "None",   "Escape",        "Stop",
+                                      "Wrap",    "Explicit",  "Custom", "CustomBoundary"};
 constexpr StringView CauseNames[] = {"None", "Pointer", "Navigation", "Direct"};
 
 bool NearlyEqual(float a, float b) noexcept {
@@ -119,8 +122,26 @@ public:
         }
 
         passed_ = false;
-        Log::Error(LogUeParityCheck, "Scene {Scene} item {Item}: UE {Ue}, Rocks {Rocks}", scene_.id,
-                   item, ue, rocks);
+        Log::Error(LogUeParityCheck, "Scene {Scene} item {Item} differs", scene_.id, item);
+        LogValue("UE", ue);
+        LogValue("Rocks", rocks);
+    }
+
+    // 값을 조각으로 나눠 적는다. Log 기록 하나는 LogLazyMessageBytes에서 잘리는데, 기록 줄 값은
+    // 그보다 길 수 있다(차이 표에 값 그대로를 옮겨야 한다 — 47.6절). 조각을 이어 붙이면 원래
+    // 값이다.
+    void LogValue(StringView label, StringView value) noexcept {
+        usize offset = 0;
+        usize part = 0;
+        do {
+            const usize size = value.ByteCount() - offset < ValuePieceBytes
+                                   ? value.ByteCount() - offset
+                                   : ValuePieceBytes;
+            Log::Error(LogUeParityCheck, "  {Label} {Part}: [{Value}]", label, part,
+                       value.SliceBytes(offset, size));
+            offset += size;
+            ++part;
+        } while (offset < value.ByteCount());
     }
 
     void Fail() noexcept {
