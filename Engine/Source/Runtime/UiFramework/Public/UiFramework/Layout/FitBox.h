@@ -71,6 +71,10 @@ private:
     // FitWidth·FitHeight가 지난 배치에서 정한 배율이다(0은 아직 없음). 원하는 크기의 다른 축에
     // 곱한다(UE SScaleBox::ComputeDesiredSize — 한 축만 맞추면 다른 축은 늘어난 크기를 원한다).
     float measuredFitScale_ = 0;
+    // 마지막 측정이 원하는 크기에 곱한 배율이다(0은 아직 없음). 배치는 이 값으로 원하는 크기를 자연
+    // 크기로 되돌린다 — 배치 중 measuredFitScale_가 바뀌어도 다시 측정하기 전의 배치가 같은 값을
+    // 쓴다(측정은 const라 mutable).
+    mutable Vec2 measuredFactor_{};
 };
 
 } // namespace rocks::ui

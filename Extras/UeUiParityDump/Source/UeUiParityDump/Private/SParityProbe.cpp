@@ -28,6 +28,7 @@ void SParityProbe::Construct(const FArguments& Args)
 	Handles = Args._Handles;
 	PreviewHandles = Args._PreviewHandles;
 	Captures = Args._Captures;
+	Releases = Args._Releases;
 	ChildSlot[Args._Content.Widget];
 }
 
@@ -56,6 +57,11 @@ FReply SParityProbe::Respond(uint32 Bit, uint32 Handled, const TCHAR* Event, con
 	if ((Captures & Bit) != 0 && FCString::Strcmp(Phase, PhaseBubble) == 0)
 	{
 		Reply.CaptureMouse(SharedThis(this));
+	}
+
+	if ((Releases & Bit) != 0 && FCString::Strcmp(Phase, PhaseBubble) == 0)
+	{
+		Reply.ReleaseMouseCapture();
 	}
 
 	return Reply;

@@ -689,12 +689,13 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     // 두 잠금(에셋 DB → 쿠킹 루트)을 모두 쥐었는지 본다(10.3.1절 A4f4 2번).
     const StringView saved = request.layout->SavedDirectory();
     if (!request.lock->IsHeldFor(*request.layout) ||
-        !request.cookLock->IsHeldFor(saved, request.profile->id.View())) {
+        !request.cookLock->IsHeldFor(saved, CookRootKind::Game, request.profile->id.View())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     StringBuilder<CookProjectInlineBytes> root(allocator);
-    if (auto built = AppendCookedRoot(root, saved, request.profile->id.View()); !built) {
+    if (auto built = AppendCookedRoot(root, saved, CookRootKind::Game, request.profile->id.View());
+        !built) {
         return built;
     }
 
@@ -795,6 +796,7 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     publishConfig.backends = Span<const CookedManifestBackend>(backends.Data(), backends.Size());
     publishConfig.files = request.files;
     publishConfig.savedDirectory = saved;
+    publishConfig.rootKind = CookRootKind::Game;
     publishConfig.profileId = request.profile->id.View();
     publishConfig.profileSettings = request.profileSettings;
     publishConfig.cookSettings = request.cookSettings;

@@ -132,6 +132,44 @@ struct VmRemapReport {
     uint32 items = 0;
 };
 
+// instance에서 꺼낸 쓴 필드 값이다(VmSession::SaveInstanceValues — Docs/Design/ScriptRuntime/
+// 28-EI6-Plan.ko.md 32.40절 c4-D2, R3 재생성). session 밖 저장소이고 Buf 값의 참조를 쥔다 —
+// ReleaseSavedValues로 놓는다. module은 필드를 선언한 클래스의 링크(보관 때 revision)이고 복원이
+// 끝날 때까지 살아 있어야 한다(host가 옛 revision을 놓지 않는다).
+struct VmSavedField {
+    const VmLinkedModule* module = nullptr;
+    uint32 classIndex = NoBytecodeIndex;
+    uint32 field = NoBytecodeIndex; // module의 classFields 번호
+    uint32 first = 0;               // values 안 첫 slot
+};
+
+struct VmSavedValues {
+    explicit VmSavedValues(Allocator& allocator) noexcept : fields(allocator), values(allocator) {
+    }
+
+    VmSavedValues(const VmSavedValues&) = delete;
+    VmSavedValues& operator=(const VmSavedValues&) = delete;
+    VmSavedValues(VmSavedValues&&) noexcept = default;
+    VmSavedValues& operator=(VmSavedValues&&) noexcept = default;
+
+    Array<VmSavedField> fields;
+    // 필드마다 slot 값이다(Scalar·Ref는 값, Buf는 포인터 비트 — 참조를 쥔다).
+    Array<uint64> values;
+    // 쓰기 bit가 있지만 담지 않은 유지 자원 필드 수다(옛 instance 끝에서 멈춘다).
+    uint32 held = 0;
+};
+
+// RestoreInstanceValues 결과다(필드 수). moved는 옛 값을 그대로, converted는 Sparks enum·struct
+// 배치 변환으로 손실 없이 옮겼고, lost는 원천이 있었지만 형식이 바뀌었거나 변환이 일부를 잃었다.
+// held는 보관이 담지 않은 유지 자원 필드, unmatched는 어느 새 필드의 원천도 아닌 보관 필드다.
+struct VmRestoreReport {
+    uint32 moved = 0;
+    uint32 converted = 0;
+    uint32 lost = 0;
+    uint32 held = 0;
+    uint32 unmatched = 0;
+};
+
 // 붙은 instance의 저장소다(InstanceStorage — host의 객체 밖 필드 load·store).
 struct VmInstanceStorage {
     Span<uint64> scalars;
@@ -186,7 +224,7 @@ struct VmReloadModule {
 class VmReloadPlan final {
 public:
     explicit VmReloadPlan(Allocator& allocator) noexcept
-        : allocator_(&allocator), entries_(allocator) {
+        : allocator_(&allocator), entries_(allocator), leaving_(allocator) {
     }
 
     VmReloadPlan(const VmReloadPlan&) = delete;
@@ -218,8 +256,15 @@ private:
         Array<uint8> fate;        // 옛 classFields: 삭제·옮김·손실·변환(SparksReload 5절, EI6b4c)
     };
 
+    // 적용 전에 떨어질 instance다(PlanReload leaving — 번호와 생성 번호).
+    struct Leaving {
+        uint32 instance = 0;
+        uint64 serial = 0;
+    };
+
     Allocator* allocator_;
     Array<Entry> entries_;
+    Array<Leaving> leaving_;
     VmReloadExecutions executions_ = VmReloadExecutions::Cancel;
     uint64 serial_ = 0; // 계획 때 session의 다음 instance 생성 번호(낡은 계획 판정)
 };
@@ -797,6 +842,32 @@ public:
     Result<uint32> RemapInitialRefValues(VmInitialValues& values,
                                          Span<const VmObjectRemap> remaps) const noexcept;
 
+    // ---- R3 재생성 값 보관(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.40절 c4-D2) ----
+
+    // 붙은 instance의 쓴 필드 값을 out에 담는다(out은 먼저 비운다 — 쥔 Buf는 놓는다). 클래스
+    // 사슬(파생 → 기반)의 필드 중 쓰기 bit가 있는 것만이고, 유지 자원 필드는 담지 않고 held로
+    // 센다(옛 instance가 끝나며 멈춘다). instance는 바뀌지 않는다.
+    // 오류: 실행 중 WrongContext, reload 적용 중 Busy, 닫힌 session ShuttingDown, 붙지 않은
+    // instance InvalidArgument, 할당 OutOfMemory(out은 비워진다).
+    //   VmSavedValues saved(allocator);
+    //   if (auto kept = session.SaveInstanceValues(old, saved); !kept) { ... }
+    Result<void> SaveInstanceValues(uint32 instance, VmSavedValues& out) noexcept;
+
+    // saved를 붙은 instance(보통 새 revision 클래스의 새 instance)에 쓴다. 새 사슬 필드마다 원천을
+    // 찾는다: 같은 이름 클래스의 같은 이름 필드, 없으면 사슬 어디서든 같은 이름(기반이 바뀌어
+    // 필드가 다른 클래스로 옮긴 경우), 그다음 `@formerly` 옛 이름 순이고 보관 필드 하나는 한 번만
+    // 쓴다. 표기·형태·bank·slot이 같으면 옮기고, 형태만 다르면(Sparks enum·struct 배치) 변환하며,
+    // 그 밖은 손실(새 기본값)이다. 쓴 칸은 쓰기 bit를 세우고 Changed를 발행하지 않는다(reload 보존
+    // 규칙). 유지 자원 필드는 쓰지 않는다. report는 처음부터 채운다.
+    // 오류: 실행 중 WrongContext, reload 적용 중 Busy, 닫힌 session ShuttingDown, 붙지 않은
+    // instance InvalidArgument, 변환 실패는 그 오류(OutOfMemory·InvalidArgument — 앞서 쓴 칸은
+    // 남는다, 호출자가 instance를 버린다).
+    Result<void> RestoreInstanceValues(uint32 instance, const VmSavedValues& saved,
+                                       VmRestoreReport& report) noexcept;
+
+    // saved가 쥔 Buf 참조를 놓고 비운다.
+    void ReleaseSavedValues(VmSavedValues& saved) noexcept;
+
     // ---- hot reload(Docs/Design/SparksReload.ko.md — LC7) ----
 
     static constexpr uint32 MaxRevisions = 8; // 모듈별 살아 있는 revision(SL 12.4절)
@@ -819,10 +890,14 @@ public:
     // 묶음의 옛 revision을 import함(그 모듈도 묶음에 넣는다)이 판정 실패다. removing은 같은
     // 요청에서 뺄 session 모듈이다(모듈 목록 변경 — CheckModuleRemoval로 검사했고 적용 뒤
     // RemoveModules로 뺀다): 그 모듈의 옛 revision import는 판정 실패가 아니다(빠진 뒤 이전
-    // revision 기록이 옛 revision을 쥔다).
+    // revision 기록이 옛 revision을 쥔다). leaving은 host가 적용 전에 뗄 instance다(R3 재생성 —
+    // ScriptRuntime 28장 32.40절 c4-D3): 삭제·기반 변경 판정이 그들을 보지 않는다. 적용 때 아직
+    // 붙어 있으면 ApplyReload가 InvalidArgument다(session 그대로). 붙지 않은 번호는
+    // InvalidArgument다.
     Result<void> PlanReload(Span<const VmReloadModule> modules, VmReloadExecutions executions,
                             VmReloadPlan& plan, StringBuilderBase& reason,
-                            Span<const VmLinkedModule* const> removing = {}) noexcept;
+                            Span<const VmLinkedModule* const> removing = {},
+                            Span<const uint32> leaving = {}) noexcept;
 
     // 계획을 적용한다(실행 중이 아닌 reload 경계 — SparksReload K3·5절): 새 클래스 기본값 레코드와
     // instance마다 새 저장소(옮긴 값 — 쓴 필드만, 유지 자원은 그대로 — 과 새 기본값) 준비 → 저장소·
@@ -1462,7 +1537,9 @@ private:
 
     Array<Retired> retired_;
     // module 클래스(기반 사슬 포함)의 instance가 있는지다.
-    bool HasInstancesOf(const VmLinkedModule& module, uint32 classIndex) const noexcept;
+    // leaving의 instance는 보지 않는다(R3 재생성 — PlanReload leaving).
+    bool HasInstancesOf(const VmLinkedModule& module, uint32 classIndex,
+                        Span<const uint32> leaving = {}) const noexcept;
     // 이전 revision 필드(module·classIndex·bank·offset)를 다음 revision 위치로 한 단계 옮긴다.
     bool TranslateField(const VmLinkedModule*& module, uint32& classIndex, uint32 bank,
                         uint32 slots, uint32& offset) const noexcept;
@@ -1477,7 +1554,8 @@ private:
                      const VmReloadPlan& plan) const noexcept;
     // 쌍 하나의 대응표를 만든다(entry.old·fresh가 정해져 있다 — 판정 실패는 reason과
     // InvalidArgument).
-    Result<void> PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase& reason) noexcept;
+    Result<void> PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase& reason,
+                            Span<const uint32> leaving) noexcept;
     // link의 function이 같은 모듈 호출이나 import 호출로 flags(links[i]의 함수는 starts[i]부터)에
     // 표지된 함수를 부르는지다(LC7c 리뷰 2).
     bool CallsFlagged(const VmLinkedModule& link, uint32 function,

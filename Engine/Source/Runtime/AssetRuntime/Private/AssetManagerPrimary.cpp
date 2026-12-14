@@ -15,10 +15,31 @@ namespace {
 // bundle 이름 비교 키 builder의 내장 용량이다(이름은 경로 구성 요소 규칙 — 짧은 이름은 할당 없이).
 constexpr usize BundleKeyInlineBytes = 64;
 
+// bundles(매니페스트 bundle 또는 색인 bundle) 중 이름 키가 wanted인 것의 구성원을 found에 둔다
+// (없으면 null). 오류는 키 만들기 실패다.
+template <typename Bundle>
+Result<void> FindPrimaryBundleMembers(Span<const Bundle> bundles, StringView wanted,
+                                      Allocator& allocator, const Array<AssetId>*& found) noexcept {
+    found = nullptr;
+    for (const Bundle& bundle : bundles) {
+        StringBuilder<BundleKeyInlineBytes> key(allocator);
+        if (auto made = TryMakeNameComponentKey(bundle.name.View(), key); !made) {
+            return made;
+        }
+
+        if (key.View() == wanted) {
+            found = &bundle.members;
+            break;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 // asset 항목이 PrimaryAsset인지 보고 이름마다 bundle을 찾아 out에 대표 + 구성원(중복 없이 AssetId
-// 순)을 채운다.
+// 순)을 채운다. 준비자가 있으면 판정·bundle은 색인 답이다(쿠킹 전에도 안다 — AS 22.4절 2).
 Result<void> AssetManager::Impl::ResolvePrimary(AssetId asset, Span<const StringView> bundles,
                                                 Array<AssetId>& out,
                                                 AssetDiagnostic* failure) const noexcept {
@@ -32,13 +53,27 @@ Result<void> AssetManager::Impl::ResolvePrimary(AssetId asset, Span<const String
 
         return Result<void>::Failure(error);
     };
-    const CookedManifestEntry* entry = loader->EntryAt(loader->FindEntryIndex(asset));
-    if (entry == nullptr) {
-        return fail(ErrorCode::NotFound, AssetDiagnosticCode::MissingDependency);
-    }
+    AssetPrimaryInfo info(allocator);
+    const CookedManifestEntry* entry = nullptr;
+    if (preparer != nullptr) {
+        if (auto got = preparer->PrimaryInfo(asset, info); !got) {
+            return fail(got.Error(), got.Error() == ErrorCode::NotFound
+                                         ? AssetDiagnosticCode::MissingDependency
+                                         : AssetDiagnosticCode::None);
+        }
 
-    if ((entry->flags & static_cast<uint32>(CookedManifestFlags::PrimaryAsset)) == 0) {
-        return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+        if (!info.primary) {
+            return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+        }
+    } else {
+        entry = loader->EntryAt(loader->FindEntryIndex(asset));
+        if (entry == nullptr) {
+            return fail(ErrorCode::NotFound, AssetDiagnosticCode::MissingDependency);
+        }
+
+        if ((entry->flags & static_cast<uint32>(CookedManifestFlags::PrimaryAsset)) == 0) {
+            return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+        }
     }
 
     // 구성원을 먼저 모아 AssetId 순으로 정렬·중복 제거한 뒤 대표 뒤에 붙인다(구성원은 대표 자신이
@@ -52,24 +87,21 @@ Result<void> AssetManager::Impl::ResolvePrimary(AssetId asset, Span<const String
                         AssetDiagnosticCode::None);
         }
 
-        const CookedManifestBundle* found = nullptr;
-        for (const CookedManifestBundle& bundle : entry->bundles) {
-            StringBuilder<BundleKeyInlineBytes> key(allocator);
-            if (auto made = TryMakeNameComponentKey(bundle.name.View(), key); !made) {
-                return fail(made.Error(), AssetDiagnosticCode::None);
-            }
-
-            if (key.View() == wanted.View()) {
-                found = &bundle;
-                break;
-            }
+        const Array<AssetId>* found = nullptr;
+        Result<void> searched = entry != nullptr
+                                    ? FindPrimaryBundleMembers<CookedManifestBundle>(
+                                          entry->bundles.View(), wanted.View(), allocator, found)
+                                    : FindPrimaryBundleMembers<AssetPrimaryBundle>(
+                                          info.bundles.View(), wanted.View(), allocator, found);
+        if (!searched) {
+            return fail(searched.Error(), AssetDiagnosticCode::None);
         }
 
         if (found == nullptr) {
             return fail(ErrorCode::NotFound, AssetDiagnosticCode::None);
         }
 
-        if (auto appended = out.TryAppend(found->members.View()); !appended) {
+        if (auto appended = out.TryAppend(found->View()); !appended) {
             return fail(appended.Error(), AssetDiagnosticCode::None);
         }
     }
@@ -393,20 +425,23 @@ AssetManager::EstimatePrimaryAsset(AssetId asset, Span<const StringView> bundles
     }
 
     AssetFootprint footprint;
-    auto visit = [&](AssetId id) noexcept {
-        const uint32 index = loader.FindEntryIndex(id);
-        if (index == AssetLoaderNoEntry) {
-            return;
-        }
-
+    auto visit = [&](uint32 index) noexcept {
         if (visited[index] == 0) {
             visited[index] = 1;
             // 항목마다 한 번만 넣으므로 용량(항목 수)을 넘지 않는다.
             (void)stack.TryPushBack(index);
         }
     };
+    // 대표·구성원이 로더 표에 없으면 아직 쿠킹하지 않아 크기를 모른다(원천 모드 — Estimate는 준비를
+    // 시작하지 않는다, 먼저 요청한다). 매니페스트 모드는 대표가 표에 있고(ResolvePrimary) 구성원도
+    // 있다(매니페스트·AddEntries 검증).
     for (AssetId start : starts) {
-        visit(start);
+        const uint32 index = loader.FindEntryIndex(start);
+        if (index == AssetLoaderNoEntry) {
+            return Result<AssetFootprint>::Failure(ErrorCode::NotReady);
+        }
+
+        visit(index);
     }
 
     while (!stack.IsEmpty()) {
@@ -424,7 +459,13 @@ AssetManager::EstimatePrimaryAsset(AssetId asset, Span<const StringView> bundles
             saturate(footprint.optionalSidecarBytes, entry.optionalSidecarBytes);
         for (const CookedManifestDependency& dependency : entry.dependencies) {
             if (dependency.kind == PackageDependencyKind::Hard) {
-                visit(dependency.asset);
+                // 표에 있는 항목의 Hard 대상은 표에 있다(AS 22.4절 1 불변식).
+                const uint32 index = loader.FindEntryIndex(dependency.asset);
+                if (index == AssetLoaderNoEntry) {
+                    platform::Fatal("AssetManager entry table lost a Hard dependency target");
+                }
+
+                visit(index);
             }
         }
     }

@@ -224,4 +224,21 @@ TEST(UiFramework_FitBoxFitWidthDesiresScaledHeight) {
     CHECK(fit.GetDesiredSize() == Vec2(40, 20));
 }
 
+// 배치가 배율을 바꾼 뒤 다시 측정하기 전에 또 배치해도 자연 크기는 측정 때 배율로 되돌린다(배치
+// 중 바뀐 배율로 나누면 맞추지 않는 축이 줄어든다).
+TEST(UiFramework_FitBoxRearrangeBeforeMeasureKeepsNaturalSize) {
+    SystemAllocator allocator;
+    auto item = wrap_fit_ue_parity_tests_file::MakeFixedBox(allocator, 40, 20);
+    REQUIRE(item);
+
+    FitBox fit(allocator);
+    fit.SetFit(FitMode::FitWidth);
+    REQUIRE(fit.TryAddChild(item));
+    REQUIRE(fit.Prepass(1));
+    REQUIRE(fit.Arrange(Geometry::Root({200, 100}, {})));
+    REQUIRE(fit.Arrange(Geometry::Root({200, 100}, {})));
+    CHECK(item->GetGeometry().size == Vec2(40, 20));
+    CHECK(item->GetGeometry().layout.Apply({40, 20}) == Vec2(200, 100));
+}
+
 } // namespace rocks::ui

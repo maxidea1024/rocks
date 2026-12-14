@@ -43,8 +43,8 @@ struct ProjectScene {
                 files.AddFile("Content/Hub.rasset", sources.hub.View()) &&
                 static_cast<bool>(index.Rebuild(files, ReadOptions())) &&
                 static_cast<bool>(set.Initialize()) && static_cast<bool>(lock.Acquire(layout, 0)) &&
-                static_cast<bool>(
-                    cookLock.Acquire(env.allocator, layout.SavedDirectory(), "Windows", 0)) &&
+                static_cast<bool>(cookLock.Acquire(env.allocator, layout.SavedDirectory(),
+                                                   CookRootKind::Game, "Windows", 0)) &&
                 profile.id.TryAssign("Windows") && everything.TryAssign("/Game/") &&
                 settings.alwaysCook.TryPushBack(Move(everything));
     }

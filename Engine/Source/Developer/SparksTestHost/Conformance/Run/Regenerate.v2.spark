@@ -1,0 +1,26 @@
+enum Mode {
+    Extra,
+    Busy,
+    Calm
+}
+
+open class Base : ScriptableComponent {
+    var Shared = 1;
+}
+
+open class Motor : ScriptableComponent {
+    var Speed = 1;
+}
+
+class Mover : Motor {
+    var Shared = 1;
+    var Mood = Mode.Calm;
+    var Count = "zero";
+    @formerly("Moniker") var Title = "t";
+    var Untouched = 3;
+    var Pal: Mover?;
+    var Tags: Array<int> = [];
+    var Hum: LoopHandle?;
+    @edit var Cue: SoundAsset;
+    var Fresh = 8;
+}

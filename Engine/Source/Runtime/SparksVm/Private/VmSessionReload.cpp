@@ -109,9 +109,15 @@ void VmSetBit(Array<uint64>& bits, usize index) noexcept {
 
 } // namespace
 
-bool VmSession::HasInstancesOf(const VmLinkedModule& module, uint32 classIndex) const noexcept {
+bool VmSession::HasInstancesOf(const VmLinkedModule& module, uint32 classIndex,
+                               Span<const uint32> leaving) const noexcept {
     for (uint32 instance = 0; instance < instances_.Size(); ++instance) {
-        if (!instances_[instance].attached) {
+        bool left = false;
+        for (const uint32 gone : leaving) {
+            left = left || gone == instance;
+        }
+
+        if (!instances_[instance].attached || left) {
             continue;
         }
 
@@ -140,14 +146,23 @@ Result<void> VmSession::PlanReload(const VmLinkedModule& old, const VmLinkedModu
 Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
                                    VmReloadExecutions executions, VmReloadPlan& plan,
                                    StringBuilderBase& reason,
-                                   Span<const VmLinkedModule* const> removing) noexcept {
+                                   Span<const VmLinkedModule* const> removing,
+                                   Span<const uint32> leaving) noexcept {
     plan.entries_.Clear();
+    plan.leaving_.Clear();
     if (closed_ || execution_.running_) {
         return VmReject(reason, "the session is closed or running");
     }
 
     if (modules.IsEmpty()) {
         return VmReject(reason, "the reload set is empty");
+    }
+
+    // 떠날 instance(R3 재생성 — ScriptRuntime 28장 32.40절 c4-D3)는 붙어 있어야 한다.
+    for (const uint32 instance : leaving) {
+        if (instance >= instances_.Size() || !instances_[instance].attached) {
+            return VmReject(reason, "a leaving instance is not attached");
+        }
     }
 
     // 아직 참조되는 이전 revision 객체로 되돌리면 이전 revision 기록이 순환한다(LC7a 리뷰 3).
@@ -255,7 +270,7 @@ Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
         }
     }
 
-    if (!plan.entries_.TryReserve(modules.Size())) {
+    if (!plan.entries_.TryReserve(modules.Size()) || !plan.leaving_.TryReserve(leaving.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -263,7 +278,7 @@ Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
         VmReloadPlan::Entry entry(*plan.allocator_);
         entry.old = pair.old;
         entry.fresh = pair.fresh;
-        if (auto planned = PlanModule(entry, reason); !planned) {
+        if (auto planned = PlanModule(entry, reason, leaving); !planned) {
             plan.entries_.Clear();
             return planned;
         }
@@ -271,12 +286,18 @@ Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
         static_cast<void>(plan.entries_.TryPushBack(Move(entry))); // 예약함
     }
 
+    for (const uint32 instance : leaving) {
+        static_cast<void>(plan.leaving_.TryPushBack(
+            VmReloadPlan::Leaving{instance, instances_[instance].serial})); // 예약함
+    }
+
     plan.executions_ = executions;
     plan.serial_ = nextSerial_;
     return Result<void>::Success();
 }
 
-Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase& reason) noexcept {
+Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase& reason,
+                                   Span<const uint32> leaving) noexcept {
     const BytecodeModule& before = entry.old->Module();
     const BytecodeModule& after = entry.fresh->Module();
     if (!entry.classMap.TryResize(before.classes.Size()) ||
@@ -314,7 +335,7 @@ Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase
         const BytecodeClass& oldEntry = before.classes[oldClass];
         const StringView name = before.String(oldEntry.name);
         const uint32 newClass = VmFindClass(after, name);
-        const bool used = HasInstancesOf(*entry.old, oldClass);
+        const bool used = HasInstancesOf(*entry.old, oldClass, leaving);
         if (newClass == NoBytecodeIndex) {
             if (used) {
                 return VmReject(reason,
@@ -825,6 +846,15 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
     // 변경을 허용한 클래스에 새 instance가 있을 수 있다, LC7a 리뷰 2). 아무것도 바꾸지 않는다.
     if (plan.serial_ != nextSerial_) {
         return Outcome::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 떠날 instance(R3 재생성 — c4-D3)가 아직 붙어 있으면 계획이 그 판정을 건너뛰었으므로 적용할 수
+    // 없다(host 계약 위반 — 아무것도 바꾸지 않는다).
+    for (const VmReloadPlan::Leaving& left : plan.leaving_) {
+        const Instance& entry = instances_[left.instance];
+        if (entry.attached && entry.serial == left.serial) {
+            return Outcome::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     PruneRetired();

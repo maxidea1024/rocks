@@ -13,10 +13,11 @@ namespace {
 // 잠금 파일 경로의 인라인 byte 수다(넘으면 allocator로 자란다).
 constexpr usize CookLockPathBytes = 256;
 
-// 쿠킹 루트(`<saved>/Cooked/<profile>`)의 SHA-256이다(조각을 차례로 넣는다 — 할당 없이).
-ContentHash CookRootDigest(StringView savedDirectory, StringView profileId) noexcept {
+// 쿠킹 루트(`<saved>/<종류 폴더>/<profile>`)의 SHA-256이다(조각을 차례로 넣는다 — 할당 없이).
+ContentHash CookRootDigest(StringView savedDirectory, CookRootKind kind,
+                           StringView profileId) noexcept {
     ContentHasher hash;
-    const StringView pieces[] = {savedDirectory, "/", CookedDirectoryName, "/", profileId};
+    const StringView pieces[] = {savedDirectory, "/", CookRootDirectoryName(kind), "/", profileId};
     for (StringView piece : pieces) {
         hash.Update(
             Span<const uint8>(reinterpret_cast<const uint8*>(piece.Data()), piece.ByteCount()));
@@ -28,20 +29,22 @@ ContentHash CookRootDigest(StringView savedDirectory, StringView profileId) noex
 } // namespace
 
 Result<void> CookRootLock::Acquire(Allocator& allocator, StringView savedDirectory,
-                                   StringView profileId, uint32 waitMilliseconds) noexcept {
+                                   CookRootKind kind, StringView profileId,
+                                   uint32 waitMilliseconds) noexcept {
     if (lock_.IsHeld()) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (savedDirectory.IsEmpty() || profileId.IsEmpty()) {
+    if (savedDirectory.IsEmpty() || profileId.IsEmpty() || !IsValidCookRootKind(kind)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     StringBuilder<CookLockPathBytes> directory(allocator);
     StringBuilder<CookLockPathBytes> path(allocator);
     const StringView directoryPieces[] = {savedDirectory, "/", CookLockDirectoryName};
-    const StringView pathPieces[] = {savedDirectory,     "/",       CookLockDirectoryName, "/",
-                                     CookLockFilePrefix, profileId, CookLockFileSuffix};
+    const StringView pathPieces[] = {
+        savedDirectory,        "/",       CookLockDirectoryName, "/", CookRootDirectoryName(kind),
+        CookLockFileSeparator, profileId, CookLockFileSuffix};
     if (auto built = directory.TryAppendJoin(directoryPieces, ""); !built) {
         return built;
     }
@@ -67,13 +70,14 @@ Result<void> CookRootLock::Acquire(Allocator& allocator, StringView savedDirecto
         return Result<void>::Failure(FileErrorCode(acquired));
     }
 
-    root_ = CookRootDigest(savedDirectory, profileId);
+    root_ = CookRootDigest(savedDirectory, kind, profileId);
     return Result<void>::Success();
 }
 
-bool CookRootLock::IsHeldFor(StringView savedDirectory, StringView profileId) const noexcept {
-    return lock_.IsHeld() && !savedDirectory.IsEmpty() && !profileId.IsEmpty() &&
-           root_ == CookRootDigest(savedDirectory, profileId);
+bool CookRootLock::IsHeldFor(StringView savedDirectory, CookRootKind kind,
+                             StringView profileId) const noexcept {
+    return lock_.IsHeld() && !savedDirectory.IsEmpty() && IsValidCookRootKind(kind) &&
+           !profileId.IsEmpty() && root_ == CookRootDigest(savedDirectory, kind, profileId);
 }
 
 } // namespace rocks
