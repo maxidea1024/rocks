@@ -72,3 +72,42 @@
 - **a-D9 나눔:** EI6a1은 runtime(a-D1–a-D5, a-D8 runtime 몫 — ScriptRuntime 시험), EI6a2는 session·World(a-D6·a-D7 — ScriptWorld 시험)다.
 - **시험(EI6a1 — ScriptRuntime):** 본문을 바꾼 revision으로 reload 뒤 함수 결과가 바뀌고 필드 값은 그대로, 묶음에 import 폐포가 들어감(바뀌지 않은 importer도 새 revision), 바뀐 것 없는 요청은 0, 필드 추가·`$init` 변경은 Unsupported와 이전 revision 유지(함수 결과 그대로), 모듈 목록 변경 InvalidArgument, Keep·Cancel의 정지 실행, 공유 runtime 둘에 차례로 reload(합류 키 — 본문만 다른 모듈 합류), 할당 실패 전수(이전 revision 그대로·누수 없음), 참조 없는 옛 revision 놓기.
 - **시험(EI6a2 — ScriptWorld):** World에서 요청 → 프레임 끝 적용(그 프레임 Tick은 옛 본문, 다음 프레임 새 본문), 묶이지 않은 session은 BindWorld에서 적용, fault로 멈춘 Tick이 reload 뒤 World에서 다시 돈다, 관찰자·보고·로그.
+
+### 32.5 EI6a1 구현 기록(개정 239)
+
+- **API:** `ScriptRuntime::ReloadModules(modules, executions, reason): Result<ScriptReloadReport>`(a-D1)와 `RetiredModules()`(쥔 옛 revision 수 — 진단·시험)를 더했다. 구현은 `Private/ScriptReload.cpp`다.
+- **a-D1 정정 — 묶음 판정:** "contentHash가 다른 모듈"은 모자라다. 원문이 같아도 다른 모듈의 상수를 접은 본문은 바뀐다(SparksBytecode 6.2절 재컴파일 범위). 객체 포인터로 가르는 것도 안 된다: 새 컴파일은 바뀌지 않은 모듈도 새 객체로 낸다. 그래서 "바뀐 bytecode"는 이렇게 정한다(`ReloadBytecodeChanged`).
+  - 같은 객체면 바뀌지 않았다.
+  - 다른 객체면 contentHash가 다르거나, 함수 수가 다르거나, 같은 번호 함수의 이름·bodyHash가 다를 때 바뀌었다.
+  - 그 뒤 함수 import 폐포(`<경로>:` 참조)를 더하는 것은 계획대로다. SparksTestHost `reload`의 묶음(원문 hash + 재컴파일 범위 + import 폐포)과 같은 결과다.
+- **a-D2 구현 — 등록 서명:** `RegistrationMatches`는 바이트 서명 비교로 구현했다(`detail::RegistrationSignature`). 서명에 들어가는 것:
+  - interfaceHash.
+  - 클래스마다 TypeId, hook 수, hook 모양(종류·tickFlags·phase·reentry·interval·priority — handler 번호는 넣지 않는다, VM LC7b가 다시 푼다), `$init` bodyHash.
+  - 선언 타입마다 TypeId, 종류, 기본값 함수 bodyHash.
+- **a-D3 구현:** `ScriptSharedModule`의 contentHash·interfaceHash를 `signature`(처음 제공 모듈의 서명)로 바꿨다.
+  - 합류 거부 reason은 "another runtime on the shared type registry loaded a build of it with other declarations or defaults"다.
+  - 16장 20.5절의 "셋이 모두 같으면 합류" 규칙은 이것으로 대체됐다.
+  - `ScriptWorld_ShareRefusesOtherBuild`의 다른 빌드는 본문 대신 Trace 기본값이 다르다(본문만 다르면 이제 합류한다).
+- **a-D5 구현 — 초기값 캡처:** 옮긴 클래스 기록의 캡처(`initial.module`·`classIndex`)는 새 revision을 가리키게 바꾼다. VM `AttachInstance`는 캡처의 revision이 attach 모듈과 같아야 받는다.
+  - R1은 배치와 `$init` 본문이 같다. 필드 초기값은 상수식만 받으므로(컴파일러 진단 "A field's initial value must be a constant expression") 캡처 값도 같다. 다시 캡처하지 않는다.
+  - component 초안은 옛 revision의 Type 참조 번호를 쥔다. 그래서 초안이 있는 기록은 그 revision을 계속 쥔다(`ReleaseRetired`의 보류 조건).
+  - trace recorder의 모듈 표는 놓는 revision 항목을 지운다(`ScriptTraceRecorder::ForgetModule` — 같은 주소의 새 모듈이 옛 함수 번호를 받지 않게).
+- **a-D4·a-D8:** 계획대로다. VM 적용 뒤의 확정 단계는 할당하지 않는다(`retired_`를 미리 예약한다). 실패는 Error 로그 "Sparks reload rejected ({오류}): {reason}; previous revision kept"이고, 성공은 Info "Sparks reload applied: N modules, N instances, N cancelled executions, N restarted starts"다.
+- **시험(ScriptRuntime `ScriptReload_*` 5개):**
+  - `BodyChangeKeepsFields`:
+    - 같은 객체·같은 원문을 다시 컴파일한 요청은 0이다.
+    - Lib 본문 변경이면 Lib와 Main(import하는 쪽) 2개가 묶음이고, 필드 값은 그대로이며 새 Step이 쓰인다.
+    - Main 본문만 바꾸면 1개다.
+    - reload 뒤 새 객체도 새 revision으로 생성된다.
+  - `RefusesOtherChanges`:
+    - 필드 추가와 기본값 변경은 Unsupported이고 이전 revision이 그대로 돈다.
+    - 모듈 수 변경·같은 경로 반복은 InvalidArgument다.
+    - 거부 뒤에도 R1은 되고, 로그를 남긴다.
+  - `KeepAndCancelExecutions`:
+    - Keep: 정지 실행이 옛 Step으로 끝나고, 옛 revision 2개를 쥐었다가 프레임 끝에 놓는다.
+    - Cancel: import로 바뀐 함수를 부르는 실행을 취소한다.
+  - `SharedRuntimesJoin`: 본문만 다른 빌드는 합류하고, 필드가 다른 빌드는 거부된다. 두 runtime이 각자 reload한다.
+  - `AllocationFailures`: n번째 할당 실패(37곳)마다 OutOfMemory이고, 이전 revision 그대로이며, 쥔 옛 revision이 없다.
+  - 시험 도구 `Compiled::BuildPair`·`Module(index)`(모듈 둘 컴파일)를 더했다.
+- 결과: ScriptReload 5, Script 316(ScriptWorld_Share 5 포함) 통과.
+- 다음: EI6a2(session 요청·프레임 끝 경계·Tick 되돌리기 — a-D6·a-D7).
