@@ -240,32 +240,63 @@ ShowStrataSplash(rocks::Allocator& allocator, bool unattended, bool noSplash) no
     return rocks::Optional<rocks::splash::SplashScreen>(rocks::Move(shown.Value()));
 }
 
-// 에디터 UI 언어의 TextService를 만든다(Docs/Design/Localization 8.3절 "호스트 연결"). 설정 값은
-// 사용자 설정 CVar internationalization.culture이고(BootStrataSettings 뒤), 실행 중 바뀌면 셸의
-// 설정 sync 지점(ShellSettingsSync)에서 따라간다(8.3절 "설정 따르기", LZ3f2). 사람 없는
-// 실행(self-test·snapshot)은 화면이 기계의 OS 언어에 따라 달라지지 않게 OS 목록을 쓰지 않는다.
-// 엔진 폴더를 찾지 못하거나 만들 수 없으면 Error 로그와 그 오류다. 개발 빌드는 번역 파일을 감시해
-// 같은 sync 지점에서 다시 게시한다(8.3절 "파일 감시와 재게시").
-rocks::Result<rocks::UniquePtr<rocks::TextService>>
-StartStrataTextService(rocks::Span<const rocks::StringView> arguments, bool unattended,
-                       rocks::config::ConfigContext& config) noexcept {
+// Strata의 두 TextService다(Docs/Design/Localization 8.3절 "호스트 연결"·8.4절).
+struct StrataTextServices {
+    // 에디터 UI 언어다(루트는 엔진만 — 프로젝트 언어는 게임 미리보기 서비스가 읽는다).
+    rocks::UniquePtr<rocks::TextService> ui;
+    // Tryout 게임 글의 언어다(8.4절 "구현(LZ3f3)" — 엔진과 연 프로젝트 루트, 원문 시작, 셸이 Tryout
+    // 시작 때 internationalization.preview_culture로 고른다).
+    rocks::UniquePtr<rocks::TextService> preview;
+};
+
+// Strata의 두 TextService를 만든다. 에디터 UI 서비스의 설정 값은 사용자 설정 CVar
+// internationalization.culture이고(BootStrataSettings 뒤), 실행 중 바뀌면 셸의 설정 sync
+// 지점(ShellSettingsSync)에서 따라간다(8.3절 "설정 따르기", LZ3f2). 사람 없는 실행(self-test·
+// snapshot)은 화면이 기계의 OS 언어에 따라 달라지지 않게 OS 목록을 쓰지 않는다. 엔진 폴더는 한 번
+// 찾는다 — 찾지 못하거나 서비스를 만들 수 없으면 Error 로그와 그 오류다. 개발 빌드는 두 서비스 모두
+// 번역 파일을 감시해 같은 sync 지점에서 다시 게시한다(8.3절 "파일 감시와 재게시").
+rocks::Result<StrataTextServices>
+StartStrataTextServices(rocks::Span<const rocks::StringView> arguments, bool unattended,
+                        rocks::StringView projectDirectory,
+                        rocks::config::ConfigContext& config) noexcept {
     char engineDirectory[EngineDirectoryBytes];
     auto found = rocks::FindEngineDirectory(rocks::Span<char>(engineDirectory));
     if (!found) {
         rocks::Log::Error(rocks::editor::LogRocksStrata,
                           "The engine folder was not found for the text service ({Error})",
                           rocks::ErrorCodeName(found.Error()));
-        return rocks::Result<rocks::UniquePtr<rocks::TextService>>::Failure(found.Error());
+        return rocks::Result<StrataTextServices>::Failure(found.Error());
     }
 
-    rocks::HostTextServiceDesc desc;
-    desc.engineDir = rocks::StringView(engineDirectory, found.Value());
-    desc.arguments = arguments;
-    desc.setting = rocks::ReadCultureSetting();
-    desc.useOsLanguages = !unattended;
-    desc.config = &config;
+    const rocks::StringView engineDir(engineDirectory, found.Value());
+    rocks::HostTextServiceDesc uiDesc;
+    uiDesc.engineDir = engineDir;
+    uiDesc.arguments = arguments;
+    uiDesc.setting = rocks::ReadCultureSetting();
+    uiDesc.useOsLanguages = !unattended;
+    uiDesc.config = &config;
     // 실패 원인은 StartHostTextService가 Error로 남겼다.
-    return rocks::StartHostTextService(desc);
+    auto ui = rocks::StartHostTextService(uiDesc);
+    if (!ui) {
+        return rocks::Result<StrataTextServices>::Failure(ui.Error());
+    }
+
+    // 게임 미리보기는 명령줄·설정·OS 언어를 보지 않는다(언어는 Tryout 시작 때 고른다).
+    rocks::HostTextServiceDesc previewDesc;
+    previewDesc.role = rocks::HostTextServiceRole::GamePreview;
+    previewDesc.engineDir = engineDir;
+    previewDesc.projectDir = projectDirectory;
+    previewDesc.useOsLanguages = false;
+    previewDesc.config = &config;
+    auto preview = rocks::StartHostTextService(previewDesc);
+    if (!preview) {
+        return rocks::Result<StrataTextServices>::Failure(preview.Error());
+    }
+
+    StrataTextServices services;
+    services.ui = rocks::Move(ui.Value());
+    services.preview = rocks::Move(preview.Value());
+    return rocks::Result<StrataTextServices>::Success(rocks::Move(services));
 }
 
 // 사람 없는 실행(self-test·snapshot)은 시스템 오류 대화상자를 띄우지 않는다(16.5절 1).
@@ -392,17 +423,18 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     }
 
     args.settings = &settings.Context();
-    // 에디터 UI 언어(Docs/Design/Localization 8.3절 "호스트 연결"·8.4절): 설정 뒤, 시작 화면 전에
-    // 만들어 기본 공급자로 설치한다(범위는 서비스보다 먼저 닫힌다). 루트는 엔진만이다 — 프로젝트
-    // 언어는 게임 미리보기 서비스(LZ3f)가 읽는다.
-    auto textService =
-        StartStrataTextService(arguments, args.selfTest || args.snapshot, settings.Context());
-    if (!textService) {
+    // 에디터 UI 언어와 게임 미리보기 언어(Docs/Design/Localization 8.3절 "호스트 연결"·8.4절): 설정
+    // 뒤, 시작 화면 전에 만든다. 에디터 UI 서비스만 기본 공급자로 설치한다(범위는 서비스보다 먼저
+    // 닫힌다). 게임 미리보기 서비스는 셸이 Tryout 동안만 설치한다.
+    auto textServices = StartStrataTextServices(arguments, args.selfTest || args.snapshot,
+                                                args.projectDirectory, settings.Context());
+    if (!textServices) {
         return TextServiceFailed;
     }
 
-    const rocks::TextContextProviderScope textInstalled(textService.Value().Get());
-    args.textService = textService.Value().Get();
+    const rocks::TextContextProviderScope textInstalled(textServices.Value().ui.Get());
+    args.textService = textServices.Value().ui.Get();
+    args.previewTextService = textServices.Value().preview.Get();
     // 진행 중계를 켠다(Docs/Design/RocksStrata 28장 STD98 — 시작 화면보다 먼저 켜고 셸이 끝난 뒤
     // 끈다). 켜지 못해도 시작은 계속한다(진행만 보이지 않는다).
     StrataProgressHub progressHub(context.DefaultAllocator());

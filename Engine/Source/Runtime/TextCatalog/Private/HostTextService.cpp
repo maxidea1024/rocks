@@ -72,8 +72,10 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
         return service;
     }
 
-    // 설정을 따른다(8.3절 "설정 따르기" — 출시 빌드 포함). 할당 실패뿐이라 시작 실패다.
-    if (desc.config != nullptr) {
+    const bool previewsGame = desc.role == HostTextServiceRole::GamePreview;
+    // 설정을 따른다(8.3절 "설정 따르기" — 출시 빌드 포함). 할당 실패뿐이라 시작 실패다. 게임
+    // 미리보기는 따르지 않는다(8.4절 — Tryout 시작 때 셸이 고른다).
+    if (desc.config != nullptr && !previewsGame) {
         if (auto followed =
                 service.Value()->FollowCultureSetting(*desc.config, desc.useOsLanguages);
             !followed) {
@@ -96,6 +98,10 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
             Log::Warning(textcatalog::LogTextCatalog, "Translation files are not watched ({Error})",
                          ErrorCodeName(watched.Error()));
         }
+    }
+
+    if (previewsGame) {
+        return service;
     }
 
     OsUiLanguages os;
