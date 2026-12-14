@@ -392,24 +392,32 @@ void VolumetricFogFinalIntegrationCompute(uint3 id : SV_DispatchThreadID) {
 
 // 셀 화면 사각형 ± 반 셀(UE ComputeFroxelCullRect 여유 0.5)의 가장 먼 장치 깊이(reversed-Z 최소)다. 화면 밖 셀은 0(가장
 // 먼 깊이 — 가리지 않는다)이다. UE는 furthest HZB로 근사하고 Rocks는 장면 깊이를 직접 읽는다(40.5c절).
-[numthreads(8, 8, 1)]
-void VolumetricFogConservativeDepthCompute(uint3 id : SV_DispatchThreadID) {
-    if (any(id.xy >= volumetricFogGridSize.xy)) {
-        return;
-    }
+// 셀 하나를 그룹 하나가 맡는다. 가장자리의 잘린 사각형도 빠짐없이 검사한다.
+groupshared float FogDepthMin[64];
 
+[numthreads(8, 8, 1)]
+void VolumetricFogConservativeDepthCompute(uint3 id : SV_GroupID, uint3 threadId : SV_GroupThreadID) {
     const float pixelSize = float(volumetricFogGridSize.w);
     const int2 limit = int2(renderSize);
     const int2 first = max(int2(floor((float2(id.xy) - 0.5) * pixelSize)), int2(0, 0));
     const int2 last = min(int2(ceil((float2(id.xy) + 1.5) * pixelSize)), limit);
     float farthest = 1.0;
-    bool covered = false;
-    [loop] for (int y = first.y; y < last.y; ++y) {
-        [loop] for (int x = first.x; x < last.x; ++x) {
+    [loop] for (int y = first.y + int(threadId.y); y < last.y; y += 8) {
+        [loop] for (int x = first.x + int(threadId.x); x < last.x; x += 8) {
             farthest = min(farthest, sceneDepth.Load(int3(int2(x, y) + int2(viewRectMin), 0)));
-            covered = true;
         }
     }
 
-    conservativeDepthTarget[id.xy] = covered ? farthest : 0.0;
+    const uint lane = threadId.x + threadId.y * 8u;
+    FogDepthMin[lane] = farthest;
+    [unroll] for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        GroupMemoryBarrierWithGroupSync();
+        if (lane < stride) {
+            FogDepthMin[lane] = min(FogDepthMin[lane], FogDepthMin[lane + stride]);
+        }
+    }
+
+    if (lane == 0u) {
+        conservativeDepthTarget[id.xy] = all(first < last) ? FogDepthMin[0] : 0.0;
+    }
 }

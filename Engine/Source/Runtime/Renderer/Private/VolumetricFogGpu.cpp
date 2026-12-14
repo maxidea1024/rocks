@@ -299,9 +299,8 @@ Result<VolumetricFogOutputs> AddVolumetricFogPasses(RenderGraph& graph, Pipeline
 
         conservative->conservativeDepthTarget.view = writeDepth.Value();
         conservative->sceneDepth.texture = inputs.sceneDepth;
-        const ComputeGroupCount depthGroups{
-            VolumetricFogGroups(inputs.grid.x, VolumetricFogIntegrationGroupSize),
-            VolumetricFogGroups(inputs.grid.y, VolumetricFogIntegrationGroupSize), 1};
+        const ComputeGroupCount depthGroups{static_cast<uint32>(inputs.grid.x),
+                                            static_cast<uint32>(inputs.grid.y), 1};
         if (auto added = AddVolumetricFogPass(
                 graph, cache, shaders, opened, VolumetricFogPass::ConservativeDepth,
                 *inputs.bindings, conservative, depthGroups, VolumetricFogConservativeDepthPassName,
