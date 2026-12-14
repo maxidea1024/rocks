@@ -3,6 +3,8 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 226(2026-12-14): EI5c4b1 구현(20장 24.14절 — `ScriptContextKind::Input`, ScriptWorld `ScriptInputSystem` 문맥 객체, `InputContext` ScriptType).
+- 개정 225(2026-12-14): EI5c4b 상세(20장 24.13절 — 문맥 `Input` 객체 `ScriptInputSystem`(ScriptWorld), host 정의 엔진 함수 `Input.StartContext(context, priority)`, 유지 자원 host 값 종류 `InputContextHold`·해제는 `RemoveInputContext`, SL 6.1절 예에 priority 인자).
 - 개정 224(2026-12-14): EI4c5c 구현(25장 29.37절 — 언어 서버 `Asset` 경로 자동완성, 기대 타입 판정 `Compilation::AssetTypeFits`·`TypeFacts::AssetFits`로 컴파일 대조와 공용, golden 사례). EI4c5 끝.
 - 개정 223(2026-12-14): EI4c5b 구현(25장 29.36절 — 내보내기 원천 `assets{manifest, types}`, 경로 byte 순·노출 타입만·빈 경로 제외, golden·왕복 시험).
 - 개정 222(2026-12-14): EI4c5a 구현(25장 29.35절 — Core `TryMakeNamePathKey`, 사전 `assets` 절·`FindAsset`, 컴파일 대조 S0433·S0434, SL 3.5·3.10·8장 개정, corpus 사전·사례).
