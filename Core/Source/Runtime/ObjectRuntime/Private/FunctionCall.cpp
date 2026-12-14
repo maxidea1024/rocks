@@ -246,6 +246,25 @@ const void* FunctionCall::StructResult(const TypeLease& lease) const noexcept {
     return static_cast<const uint8*>(frame_) + function_.Schema().result.offset;
 }
 
+bool FunctionCall::OptionalStructResult(const TypeLease& lease, const void*& value) const noexcept {
+    value = nullptr;
+    if (frame_ == nullptr || !lease.IsValid()) {
+        return false;
+    }
+
+    const ParameterSchema& result = function_.Schema().result;
+    const RuntimeValueOps* ops = function_.Ops().result.value;
+    if (result.value.kind != ValueKind::Optional || result.element.kind != ValueKind::Struct ||
+        result.element.type != lease.Id() || ops == nullptr || ops->optionalValue == nullptr ||
+        ops->optionalElement == nullptr ||
+        ops->optionalElement->nativeType != lease.Ops().nativeType) {
+        return false;
+    }
+
+    value = ops->optionalValue(static_cast<const uint8*>(frame_) + result.offset);
+    return true;
+}
+
 ErrorCode FunctionCall::FunctionError() const noexcept {
     if (frame_ == nullptr || !ReturnsResult(function_.Schema())) {
         return ErrorCode::None;

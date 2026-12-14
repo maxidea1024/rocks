@@ -322,4 +322,65 @@ TEST(WeakExternalImport_StageAcceptsDeadWeakOnlyImports) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// import 참조 수(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 W3): 노드 값 가운데 mask가
+// 켠 외부 참조를 가리키는 값(강한·weak·배열 원소마다)을 센다. Validate 전·범위 밖 노드·길이 다른
+// mask는 InvalidArgument다.
+TEST(ObjectGraph_CountImportReferences) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        ObjectRegistry objects(allocator, types, {0x574549, 5});
+        RootRef<WeakHolder> holder = New<WeakHolder>(objects);
+        RootRef<WeakTarget> first = New<WeakTarget>(objects);
+        RootRef<WeakTarget> second = New<WeakTarget>(objects);
+        const ObjectHandle firstHandle = first.Handle();
+        const ObjectHandle secondHandle = second.Handle();
+        With(objects, holder.Handle(), [&](WeakHolder& value) noexcept {
+            value.target = WeakObjectRef<WeakTarget>(firstHandle);
+            value.any = WeakObjectRef<>(secondHandle);
+            REQUIRE(value.targets.TryPushBack(WeakObjectRef<WeakTarget>(secondHandle)));
+            REQUIRE(value.targets.TryPushBack(WeakObjectRef<WeakTarget>(firstHandle)));
+        });
+        SetStrong(objects, holder.Handle(), &WeakHolder::strong, firstHandle);
+
+        Recorder recorder;
+        recorder.strongAnswer = ExternalAdmission::Import;
+        auto saved = SaveImporting(allocator, objects, holder.Handle(), &recorder);
+        REQUIRE(saved);
+        const Span<const GraphExternal> externals = saved.Value().Externals();
+        REQUIRE(externals.Size() == 2);
+        const usize firstSlot = externals[0].target == firstHandle ? 0 : 1;
+        const usize secondSlot = 1 - firstSlot;
+        REQUIRE(externals[secondSlot].target == secondHandle);
+        const TypeId importTypes[] = {externals[0].type, externals[1].type};
+
+        ObjectGraphLoadOptions options;
+        ObjectGraphStage stage(allocator, objects, types, objects.OwnerAccess(), options);
+        const uint8 none[] = {0, 0};
+        CHECK(stage.CountImportReferences(0, none).Error() == ErrorCode::InvalidArgument);
+        ObjectGraphInput input;
+        input.bytes = saved.Value().Bytes();
+        input.importTypes = importTypes;
+        REQUIRE(stage.Validate(input));
+
+        uint8 firstOnly[2] = {};
+        firstOnly[firstSlot] = 1;
+        uint8 secondOnly[2] = {};
+        secondOnly[secondSlot] = 1;
+        const uint8 both[] = {1, 1};
+        // first: 강한 strong·weak target·targets[1], second: weak any·targets[0].
+        CHECK(stage.CountImportReferences(0, none).Value() == 0);
+        CHECK(stage.CountImportReferences(0, firstOnly).Value() == 3);
+        CHECK(stage.CountImportReferences(0, secondOnly).Value() == 2);
+        CHECK(stage.CountImportReferences(0, both).Value() == 5);
+        const uint8 shortMask[] = {1};
+        CHECK(stage.CountImportReferences(0, shortMask).Error() == ErrorCode::InvalidArgument);
+        CHECK(stage.CountImportReferences(1, both).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(types.Shutdown());
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace weak_external_import_graph_tests_file

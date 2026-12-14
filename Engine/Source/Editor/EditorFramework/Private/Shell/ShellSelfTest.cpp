@@ -57,6 +57,7 @@
 #include <ToolElements/Menus/MenuBar.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/ToolBars/ToolBar.h>
+#include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -125,6 +126,8 @@ constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
 constexpr StringView NewLevelDialogFileName = "NewLevelDialog.ppm";
 // Import Content 경로 대화상자 캡처다(36장 36.4절).
 constexpr StringView ImportContentDialogFileName = "ImportContentDialog.ppm";
+// Add 메뉴 열림 캡처다(36장 36.4절 — PA3b).
+constexpr StringView ToolBarAddMenuFileName = "ToolBarAddMenu.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
@@ -1714,9 +1717,9 @@ void CheckNewLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
 // Add 메뉴 검사다(36장 36.4절 — PA3a): Add 메뉴 첫 묶음이 Get Content이고 그 항목이 Import Content
 // 동작이며, 툴바 채우기 문맥의 LevelEditorMenuContext와 패널 셸 재료가 셸 레벨·타입·Tryout 상태를
 // 가리킨다(Tryout 중 참인지는 Tryout 검사가 본다 — 같은 객체).
-void CheckAddMenu(Allocator& allocator, PanelRegistry& panels, ShellToolBar& toolBar,
-                  MenuRegistry& menus, ShellLevels& levels, ShellTryout& tryout,
-                  const auto& expect) noexcept {
+void CheckAddMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                  PanelRegistry& panels, ShellToolBar& toolBar, MenuRegistry& menus,
+                  ShellLevels& levels, ShellTryout& tryout, const auto& expect) noexcept {
     Array<MenuOutlineItem> outline(allocator);
     const bool outlined = menus.Outline(ShellAddQuickMenuName, outline).IsOk();
     expect(outlined && outline.Size() >= 2 && outline[0].kind == MenuOutlineKind::Section &&
@@ -1725,6 +1728,48 @@ void CheckAddMenu(Allocator& allocator, PanelRegistry& panels, ShellToolBar& too
                outline[1].name == ShellAddImportContentEntry &&
                outline[1].entry == MenuEntryKind::Action,
            "the Add menu starts with Get Content and its Import Content action");
+    // LevelEditor가 배치 묶음 둘을 Get Content 뒤에 더한다(36장 36.3절 17).
+    const StringView sections[] = {ShellAddGetContentSection, ShellAddPlaceActorsSection,
+                                   ShellAddRecentSection};
+    usize sectionCount = 0;
+    bool sectionOrder = outlined;
+    for (const MenuOutlineItem& item : outline) {
+        if (item.kind != MenuOutlineKind::Section) {
+            continue;
+        }
+
+        sectionOrder = sectionOrder && sectionCount < 3 && item.name == sections[sectionCount];
+        ++sectionCount;
+    }
+
+    expect(sectionOrder && sectionCount == 3,
+           "the Add menu has Get Content, Place Actors and Recent in order");
+
+    // Add 콤보를 열면 메뉴(Get Content·Place Actors 분류)가 그려진다.
+    auto* combo =
+        toolBar.Main() != nullptr
+            ? ui::ElementCast<ui::ToolBarComboButton>(toolBar.Main()->BlockElement(ToolBarAddBlock))
+            : nullptr;
+    const bool opened =
+        combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
+    ui::Element* menu = opened ? combo->MenuContent() : nullptr;
+    expect(menu != nullptr, "the Add menu opens");
+    ShellImage image(allocator);
+    if (menu != nullptr && Capture(windows, primary, image)) {
+        auto bounds = menu->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the Add menu is drawn");
+        expect(WriteCapture(allocator, image, ToolBarAddMenuFileName),
+               "the Add menu capture is written");
+    } else {
+        expect(false, "the Add menu is captured");
+    }
+
+    if (combo != nullptr) {
+        combo->Close();
+        expect(!combo->IsOpen() && DrawShellFrames(windows), "the Add menu closes");
+    }
 
     const ShellTryoutState* state = &tryout;
     const LevelEditorMenuContext* context = toolBar.MenuContext();
@@ -2328,7 +2373,7 @@ int32 RunShellSelfTest(
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
-    CheckAddMenu(allocator, panels, toolBar, menus, levels, tryout, expect);
+    CheckAddMenu(allocator, windows, primary, panels, toolBar, menus, levels, tryout, expect);
     CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
                 selfTestType, expect);

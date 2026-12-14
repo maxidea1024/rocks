@@ -87,11 +87,12 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | 그래프 화면(공용) | `GraphView` | 노드 그래프 NG4–NG6, ST4f |
 | 머티리얼 | `EditorMaterial` | `GraphView`, [머티리얼](../MaterialSystem/README.ko.md) 단계, 미리보기 viewport(ST9b) |
 | UI Designer | `WidgetDesigner` | UI 툴킷 UT5, SP-UI10, ST6 |
-| 곡선 | `EditorCurve` | [곡선 데이터](../CurveData/README.ko.md), 차트 primitive |
+| 곡선 | `EditorCurve` | [곡선 데이터](../CurveData/README.ko.md), 차트 primitive. Plume이 쓰는 것도 담는다(Plume PUR6 — 2026-12-14 접수): 여러 커브 원천을 한 편집기에 모으는 어댑터 interface, 그라데이션(색 커브) 편집기(UI 툴킷 15장 "없음" — UI 세션과 함께), 분포(상수·범위·커브) 값 위젯 |
 | 스크립트·레벨 스크립트 명령 | `EditorScript` | SP-SK1, 코드 편집 Element(UI 툴킷 UT6) |
 | 메시·애니메이션 | `EditorMesh`·`EditorAnimation` | 미리보기 viewport(ST9b), [메시·애니메이션 에셋](../MeshAnimationAssets/README.ko.md) |
 | 오디오 | `EditorAudio` | `GraphView`(SoundGraph), [오디오](../AudioSystem/README.ko.md) |
 | 컷씬 | `EditorSequence` | 전체 계획 25절, `EditorCurve` |
+| 효과(Plume) | `EditorPlume` | `GraphView`, [노드 그래프](../NodeGraph/README.ko.md) NG7, 미리보기 viewport(ST9b), `EditorCurve` — 범위는 [Plume](../Plume/README.ko.md) PU16–PU23(Plume PUR14 — 2026-12-14 접수) |
 | 입력 액션 | `EditorInputActions` | [입력 액션](../InputActions/07-StagesDecisions.ko.md) IA6c, ST6 |
 | Rocks Lens(별도 프로그램) | `Programs/RocksLens` | `ToolElements`(차트·독), [계측](../TraceSystem.ko.md) |
 

@@ -35,7 +35,8 @@ constexpr StringView SchemaText =
   { "name": "Label", "id": @{OptionalTarget.label}, "type": "string?", "access": "readWrite" },
   { "name": "Offset", "id": @{OptionalTarget.offset}, "type": "vec3?", "access": "readWrite" },
   { "name": "Nested", "id": @{OptionalTarget.inner}, "type": "Inner?", "access": "readWrite" } ], "functions": [
-  { "name": "Twice", "id": @{OptionalTarget:Twice}, "parameters": [ { "name": "value", "type": "int32?" } ], "returns": "int32?" } ] }
+  { "name": "Twice", "id": @{OptionalTarget:Twice}, "parameters": [ { "name": "value", "type": "int32?" } ], "returns": "int32?" },
+  { "name": "MakeInner", "id": @{OptionalTarget:MakeInner}, "parameters": [ { "name": "depth", "type": "int32" } ], "returns": "Inner?" } ] }
 ] })";
 
 constexpr StringView Program = R"(class Keeper : OptionalTarget {
@@ -97,6 +98,22 @@ constexpr StringView Program = R"(class Keeper : OptionalTarget {
 
     fn CallTwice(v: int32?): int32? {
         return Twice(v);
+    }
+
+    fn MadeDepth(d: int32): int32 {
+        if (let n = MakeInner(d)) {
+            return n.Depth;
+        }
+
+        return -1;
+    }
+
+    fn MadeTagOk(d: int32): bool {
+        if (let n = MakeInner(d)) {
+            return n.Tag == "made";
+        }
+
+        return false;
     }
 }
 )";
@@ -281,6 +298,18 @@ TEST(ScriptOptional_MapsOptionalValues) {
             CHECK(returned(0) == 1 && returned(1) == 8);
             REQUIRE(callOn(instance, "CallTwice", none));
             CHECK(returned(0) == 0 && returned(1) == 0);
+
+            // Optional<엔진 struct> 반환(27장 31.1절 i-D5): 있으면 멤버를 읽고, 없으면 null이다.
+            const uint64 depthFive[] = {5};
+            const uint64 negative[] = {static_cast<uint64>(int64{-1})};
+            REQUIRE(callOn(instance, "MadeDepth", depthFive));
+            CHECK(returned(0) == 5);
+            REQUIRE(callOn(instance, "MadeTagOk", depthFive));
+            CHECK(returned(0) == 1);
+            REQUIRE(callOn(instance, "MadeDepth", negative));
+            CHECK(static_cast<int32>(returned(0)) == -1);
+            REQUIRE(callOn(instance, "MadeTagOk", negative));
+            CHECK(returned(0) == 0);
 
             // 파괴 지연 대상의 Optional 반환 함수는 부르지 않고 없음을 돌려준다.
             int32 calls = 0;

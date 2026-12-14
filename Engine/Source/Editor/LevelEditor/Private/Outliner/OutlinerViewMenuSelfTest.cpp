@@ -1,5 +1,6 @@
 #include "OutlinerView.h"
 
+#include "../Placement/PlacementMenus.h"
 #include "OutlinerMenus.h"
 #include "OutlinerViewWarnings.h"
 
@@ -96,9 +97,11 @@ bool OutlinerView::CheckContextMenu() noexcept {
     }
 
     MenuRegistry& registry = *menus_;
-    const StringView shellSections[] = {OutlinerActorEditSection, OutlinerHistorySection};
-    expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, 2),
-           "the Outliner context menu has the ActorEdit and History sections");
+    // 배치 묶음은 History 앞이다(36장 36.3절 17).
+    const StringView shellSections[] = {OutlinerActorEditSection, OutlinerPlaceActorsSection,
+                                        OutlinerHistorySection};
+    expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, 3),
+           "the Outliner context menu has the ActorEdit, PlaceActors and History sections");
     // Rename·Delete는 Generic 명령 항목이고 범위 목록이 있다(26장 STD88·STD89).
     expect(OutlinerMenuHasEntry(registry, allocator_, OutlinerRenameEntry, MenuEntryKind::Command),
            "the Outliner context menu has the Rename command entry");
@@ -157,7 +160,7 @@ bool OutlinerView::CheckContextMenu() noexcept {
     expect(!OutlinerMenuHasEntry(registry, allocator_, MenuProbeReleasedEntry),
            "an owner released while filling is removed after the fill");
     owner.Value().Reset();
-    expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, 2),
+    expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, 3),
            "releasing the self-test owner leaves the Outliner sections");
     return passed;
 }

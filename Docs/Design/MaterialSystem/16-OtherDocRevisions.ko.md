@@ -27,6 +27,7 @@
 | MSR16 | 7.2절 9항(공유 샘플러 선언) | 공유 샘플러 헤더 경로를 `/Engine/Private/Common/SharedSamplers.rsh`로(7.8절 — `/Engine/Shared`는 C++·HLSL 공용 `.h`만 받는다). 렌더 세션이 정본으로 받아 고치기로 함(2026-11-28) |
 | MSR18 | 형식 정의(12.1절 JSON) | `platformClass`(Mobile·Pc·Console — UE DDSPI IsMobile·IsPC·IsConsole)를 형식 정의에 더한다(머티리얼 번역 대상의 형식 사실, 12.8절 MS3c). 그 전에는 MaterialCook이 형식 id로 임시 판정한다. **반영(d0e9e7ebb — 셰이더 시스템 16.5절 SSD85–SSD92, 개정 65·66, Renderer 개정 14)**: 하나를 고르는 열거가 아니라 집합 `ShaderFormatFacts::platformClasses`(`ShaderPlatformClassBits` Mobile·Pc·Console — UE bIsMobile·bIsPC·bIsConsole이 서로 독립). 데스크톱 넷은 [Pc], `GLES31_ANDROID`는 [Mobile], `GLES31_PC`는 [Pc, Mobile]. 임시 판정은 두지 않는다 |
 | MSR19 | 12.2절(거르기 서명, MSR15 세부) | 머티리얼 pass 타입 거르기는 `MaterialShaderTraits`를 정규 바이트(`Span<const uint8>`)로 받는다(ShaderCore는 MaterialSchema를 모른다 — pass 타입이 MaterialSchema로 해석, 12.8절 MS3e). **반영(d0e9e7ebb — 셰이더 시스템 16.5절 SSD85–SSD92, 개정 65·66, Renderer 개정 14)**: `ShaderTypeDesc::materialShouldCompile(traits, VertexInputTypeId, permutation, facts)`(머티리얼 타입은 이것만 — 어긋나면 등록 거부), 조합 열거 `EnumerateMaterialShaderCombinations`. traits 해석기는 RendererShaders RS0 |
+| MSR20 | 10절(너겟·job 키 — 상수 접기·호스트 libm) | (개정 127 — Plume PUR13) 셰이더 산술 의미 공용 표 `ShaderMathSemantics`(정밀도·NaN·정수 나눗셈 0·초월 함수 허용 오차)를 셰이더 시스템이 소유한다. 머티리얼(6.5절 상수 접기, 7장 생성 원문)·Plume HLSL 백엔드·PlumeVm이 이 표를 따른다. 머티리얼은 지금 규칙(정확히 반올림되는 연산만 접기, NaN·Inf 결과는 접지 않음, 호스트 libm 금지)을 이 표로 옮겨 참조만 남긴다. 셰이더 시스템이 표를 만들기 전에는 머티리얼 6.5절이 정본이다 |
 
 **렌더 기반(RenderBase/README.ko.md)**
 

@@ -640,10 +640,18 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         if (schema.result.value.kind == ValueKind::Opaque) {
             expected.Append("void");
         } else if (schema.result.value.kind == ValueKind::Optional) {
-            if (!IsOptionalInner(schema.result.element) || IsEngineStruct(schema.result.element) ||
+            // 엔진 struct 내부는 버퍼(없으면 null)로 읽기만 한다(27장 31.1절 i-D5).
+            if (!IsOptionalInner(schema.result.element) ||
                 script_math::FindMathMirror(schema.result.element.type) != nullptr) {
                 return refuse(ErrorCode::Unsupported,
-                              "an Optional result must hold a number, enum or string");
+                              "an Optional result must hold a number, enum, string or engine "
+                              "struct");
+            }
+
+            if (IsEngineStruct(schema.result.element) &&
+                !StructLayoutIndex(schema.result.element.type)) {
+                return refuse(ErrorCode::Unsupported,
+                              "the Optional struct result has no script layout");
             }
 
             expected.Append("?<").Append(LetterOf(schema.result.element)).Append(">");
@@ -2373,6 +2381,10 @@ sparks::VmFaultKind ScriptHost::WriteFunctionResult(sparks::VmHostCall& call,
     }
 
     if (schema.result.value.kind == ValueKind::Optional) {
+        if (IsEngineStruct(schema.result.element)) {
+            return WriteOptionalStructResult(call, binding, invocation);
+        }
+
         FieldValue result(*allocator_);
         if (auto read = invocation.ReadResult(result); !read) {
             return Fault(call, binding, "read the result", read.Error());

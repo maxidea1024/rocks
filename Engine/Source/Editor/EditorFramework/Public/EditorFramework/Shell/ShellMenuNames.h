@@ -54,5 +54,8 @@ inline constexpr StringView ShellToolBarSettingsMenuSection = "ProjectSettingsSe
 inline constexpr StringView ShellAddQuickMenuName = "Shell.MainToolBar.AddQuickMenu";
 inline constexpr StringView ShellAddGetContentSection = "GetContent";
 inline constexpr StringView ShellAddImportContentEntry = "ImportContent";
+// LevelEditor가 Add 메뉴에 더하는 배치 묶음 이름이다(36장 36.3절 17 — 자리 대상·self-test).
+inline constexpr StringView ShellAddPlaceActorsSection = "PlaceActors";
+inline constexpr StringView ShellAddRecentSection = "Recent";
 
 } // namespace rocks::editor
