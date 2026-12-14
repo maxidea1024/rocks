@@ -14,10 +14,18 @@ inline constexpr usize MaxPrefabBodyBytes = usize{64} * 1024 * 1024;
 inline constexpr uint32 MaxPrefabTotalFields = 1u << 20;
 inline constexpr uint32 MaxPrefabTotalElements = 1u << 22;
 inline constexpr usize MaxPrefabValueBytes = usize{16} * 1024 * 1024;
-// 일괄 spawn이 한 transaction(Commit 하나 — GC 정지 구간)에 올리는 노드 합 상한이다(3.9절 — 넘으면
-// 묶음을 나눈다). 인스턴스 하나는 MaxPrefabNodes 이하라 묶음마다 인스턴스가 적어도 하나다.
+// 일괄 spawn이 한 transaction(Commit 하나 — GC 정지 구간)에 올리는 노드 합 상한이자 펼친 원형
+// 하나의 노드 합 상한이다(3.9절 — 넘으면 묶음을 나눈다,
+// Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E2). 인스턴스 하나는 이 값 이하라
+// 묶음마다 인스턴스가 적어도 하나다.
 inline constexpr uint32 MaxPrefabInstanceNodes = 65536;
 static_assert(MaxPrefabInstanceNodes >= MaxPrefabNodes);
+// 펼친 원형의 부분 그래프 수 상한이다(16.38.1절 E2 — 그래프마다 MaxPrefabNodes 이하로 탐욕 묶기라
+// 이웃한 두 그래프의 합이 MaxPrefabNodes를 넘으므로 실제로는 31 이하다. 쿠킹 형식 읽기 검사용).
+inline constexpr uint32 MaxPrefabGraphs = 64;
+// 부분 그래프 하나가 가리키는 다른 그래프 노드(graph import) 수 상한이다(16.38.2절 —
+// MakePrefabGraphLimits의 외부 참조 수).
+inline constexpr uint32 MaxPrefabGraphImports = MaxPrefabInstanceNodes;
 // 인스턴스 override 집합 한도다(Docs/Design/Prefab 3.8절·13.3절 — PrefabOverrideSet): 항목 합(값 +
 // key + 추가 노드 + 삭제), 노드 주소 수, 항목 payload·key·Map 값·추가 노드 Record 하나의 byte, 집합
 // 내용 byte 합(Guid 16·U32 4·byte 배열 길이의 합). 넘으면 CapacityExceeded·PrefabOverrideLimit다.
@@ -48,8 +56,9 @@ inline constexpr uint32 MaxPrefabPathAliases = 4096;
 inline constexpr uint32 MaxPrefabEntityPathDepth = 64;
 static_assert(MaxPrefabEntityPathDepth >= MaxPrefabNestingDepth + 1);
 
-// 원형 본문 graph 한도다(노드 MaxPrefabNodes, 외부 참조 0, byte MaxPrefabBodyBytes).
-// 인코딩·NodeTable 읽기·해석이 같은 값을 쓴다.
+// 원형 본문 graph 한도다(노드 MaxPrefabNodes, 외부 참조 MaxPrefabGraphImports — 펼친 원형의 다른
+// 부분 그래프 노드, byte MaxPrefabBodyBytes). 인코딩·NodeTable 읽기·해석이 같은 값을 쓴다. 저장
+// prefab 본문은 외부 참조가 없다(import 타입 없이 Validate하므로 외부가 섞이면 손상 CorruptData다).
 //
 // 사용 예:
 //   Array<GraphNodeTableEntry> nodes(allocator);

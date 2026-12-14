@@ -38,9 +38,10 @@ struct RemapWalkItem {
     uint32 baseDepth = 0;
 };
 
-// 펼친 노드 주소 Entity 상위 집합의 상한이다(펼침은 MaxPrefabNodes를 넘을 수 없다 — 넘으면 그
-// 배치는 펼쳐지지 않으므로 더 걷지 않는다).
-constexpr usize MaxRemapEntities = usize{MaxPrefabNodes} * 2;
+// 펼친 노드 주소 Entity 상위 집합의 상한이다(펼침은 부분 그래프로 나뉘어도 합이
+// MaxPrefabInstanceNodes를 넘을 수 없다 — 넘으면 그 배치는 펼쳐지지 않으므로 더 걷지 않는다,
+// Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E2).
+constexpr usize MaxRemapEntities = usize{MaxPrefabInstanceNodes} * 2;
 // 걷기가 꺼내는 일 수의 상한이다(펼침은 중첩 인스턴스도 노드 한도 안이라 이만큼이면 넉넉하다).
 constexpr usize MaxRemapSteps = MaxRemapEntities;
 

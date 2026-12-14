@@ -17,6 +17,9 @@ inline constexpr Vec3d AiInvalidLocation(AiInvalidComponent, AiInvalidComponent,
 inline constexpr Rotator<double> AiInvalidRotation(AiInvalidComponent, AiInvalidComponent,
                                                    AiInvalidComponent);
 
+// 무효 거리다(UE FAISystem::InvalidRange — sight 자동 성공 범위 등에서 "끔").
+inline constexpr float AiInvalidRange = -1.0f;
+
 // 세 성분이 모두 (-FLT_MAX, FLT_MAX) 안이면 유효한 위치다(UE FAISystem::IsValidLocation). NaN은
 // 무효다.
 constexpr bool IsValidAiLocation(const Vec3d& location) noexcept {

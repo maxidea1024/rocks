@@ -101,9 +101,9 @@ bool ContainsSortedHandle(Span<const ObjectHandle> handles, ObjectHandle value) 
 class PrefabEncodeHooks final : public FieldCodecHooks {
 public:
     PrefabEncodeHooks(Allocator& allocator, const PrefabNestedTargets* nested,
-                      const PrefabOmittedNodes* omitted) noexcept
-        : entities_(allocator), nested_(nested), omitted_(omitted), references_(allocator),
-          steps_(allocator), cleared_(allocator) {
+                      const PrefabOmittedNodes* omitted, const PrefabGraphPeers* peers) noexcept
+        : entities_(allocator), nested_(nested), omitted_(omitted), peers_(peers),
+          references_(allocator), steps_(allocator), cleared_(allocator) {
     }
 
     Result<ExternalAdmission>
@@ -122,6 +122,12 @@ public:
             }
 
             return Result<ExternalAdmission>::Success(ExternalAdmission::Reject);
+        }
+
+        // 같은 원형 다른 그래프 노드는 graph import다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
+        // 16.38.1절 E3 — weak는 Import 정책이라 여기 오지 않는다).
+        if (peers_ != nullptr && peers_->nodes->Find(info.target) != nullptr) {
+            return Result<ExternalAdmission>::Success(ExternalAdmission::Import);
         }
 
         const PrefabNodeAddress* address =
@@ -276,6 +282,7 @@ private:
     Array<Guid> entities_;
     const PrefabNestedTargets* nested_ = nullptr;
     const PrefabOmittedNodes* omitted_ = nullptr;
+    const PrefabGraphPeers* peers_ = nullptr;
     Array<NestedReference> references_;
     Array<PathStep> steps_;
     // 뺀 Actor를 가리키던 SoftEntityId 자리에 쓰는 빈 값이다.
@@ -725,8 +732,8 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
                              ClassDefaultsConfiguration configuration,
                              Span<const ObjectHandle> nodes, WorldBodySoftRewrite rewrite,
                              const PrefabNestedTargets* nested, EncodedNodes& out,
-                             AssetDiagnostic* failure,
-                             const PrefabOmittedNodes* omitted = nullptr) noexcept {
+                             AssetDiagnostic* failure, const PrefabOmittedNodes* omitted = nullptr,
+                             const PrefabGraphPeers* peers = nullptr) noexcept {
     if (nodes.Size() > MaxPrefabNodes) {
         return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabNodeLimit,
                                 ErrorCode::CapacityExceeded);
@@ -763,11 +770,14 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
 
     algo::Sort(own.View(), &PrefabGuidLess);
 
-    PrefabEncodeHooks hooks(allocator, nested, omitted);
+    PrefabEncodeHooks hooks(allocator, nested, omitted, peers);
     WorldBodyEncodeOptions options;
     options.configuration = configuration;
     options.limits = MakePrefabGraphLimits();
     options.nodes = WorldBodyNodePolicy::Fixed;
+    // 여러 그래프면 집합 밖 weak 값도 import다(16.38.1절 E4 — 그래프 하나는 지금처럼 0으로 쓴다).
+    options.weakExternals =
+        peers != nullptr ? GraphWeakExternalPolicy::Import : GraphWeakExternalPolicy::Default;
     // 집합 밖 저장 불가 대상도 Admit에서 거부되게 한다(기본 Exclude는 묻기 전에 null로 쓴다).
     options.unsaveable = UnsaveablePolicy::Keep;
     options.rewrite = rewrite;
@@ -825,7 +835,8 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
         trusted ? Span<const Guid>() : Span<const Guid>(hooks.Entities().View());
     for (const Guid& entity : softEntities) {
         if (!ContainsSorted(own.View(), entity) &&
-            !(nested != nullptr && nested->HasEntity(entity))) {
+            !(nested != nullptr && nested->HasEntity(entity)) &&
+            !(peers != nullptr && ContainsSorted(peers->actorEntities, entity))) {
             Log::Error(LogPrefab,
                        "Prefab archetype has a soft entity reference to {Entity} outside the "
                        "archetype; world references outside a prefab are not saved",
@@ -972,12 +983,15 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
 }
 
 // EncodePrefabNodes 본체다(out은 비어 있다 — 성공하면 채운다).
-Result<void>
-EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
-                      const ObjectAccessContext& access, ClassDefaultsConfiguration configuration,
-                      Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
-                      Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out,
-                      AssetDiagnostic* failure, const PrefabOmittedNodes* omitted) noexcept {
+Result<void> EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects,
+                                   TypeRegistry& types, const ObjectAccessContext& access,
+                                   ClassDefaultsConfiguration configuration,
+                                   Span<const ObjectHandle> nodes,
+                                   Span<const PrefabNodeInfo> nodeInfo,
+                                   Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out,
+                                   AssetDiagnostic* failure, const PrefabOmittedNodes* omitted,
+                                   const PrefabGraphPeers* peers = nullptr,
+                                   Array<GraphExternal>* externals = nullptr) noexcept {
     if (nodeInfo.Size() != nodes.Size() || nodeEntities.Size() != nodes.Size()) {
         Log::Error(LogPrefab,
                    "Prefab body encode was given {Info} node info entries and {Entities} node "
@@ -988,7 +1002,7 @@ EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegistr
 
     EncodedNodes encoded(allocator);
     if (auto made = EncodeNodesCore(allocator, objects, types, access, configuration, nodes, {},
-                                    nullptr, encoded, failure, omitted);
+                                    nullptr, encoded, failure, omitted, peers);
         !made) {
         return made;
     }
@@ -1025,7 +1039,177 @@ EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegistr
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    if (externals != nullptr) {
+        *externals = Move(encoded.encoded.externals);
+    }
+
     MoveEncoded(encoded, Move(copied), out);
+    return Result<void>::Success();
+}
+
+// 원형 전체 Actor 노드의 entityGuid를 모은다(GuidLess 순 — 다른 그래프 Actor를 가리키는
+// SoftEntityId 허용, 16.38.1절 E3).
+Result<void> CollectGraphActorEntities(ObjectRegistry& objects, TypeRegistry& types,
+                                       const ObjectAccessContext& access,
+                                       Span<const ObjectHandle> nodes, Array<Guid>& out,
+                                       AssetDiagnostic* failure) noexcept {
+    for (const ObjectHandle node : nodes) {
+        auto actor = CheckSaveable(objects, types, access, node, failure);
+        if (!actor) {
+            return Result<void>::Failure(actor.Error());
+        }
+
+        if (!actor.Value()) {
+            continue;
+        }
+
+        auto entity = ReadEntityGuid(objects, access, node);
+        if (!entity) {
+            return Result<void>::Failure(entity.Error());
+        }
+
+        if (!(entity.Value() == Guid{}) && !out.TryPushBack(entity.Value())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    algo::Sort(out.View(), &PrefabGuidLess);
+    return Result<void>::Success();
+}
+
+// EncodePrefabGraphs 본체다(out은 비어 있다).
+Result<void>
+EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                       const ObjectAccessContext& access, ClassDefaultsConfiguration configuration,
+                       Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
+                       Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
+                       Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure) noexcept {
+    bool shaped = !graphStarts.IsEmpty() && graphStarts[0] == 0 &&
+                  graphStarts.Size() <= MaxPrefabGraphs && nodeInfo.Size() == nodes.Size() &&
+                  nodeEntities.Size() == nodes.Size();
+    for (usize graph = 0; shaped && graph < graphStarts.Size(); ++graph) {
+        const uint32 end = graph + 1 < graphStarts.Size() ? graphStarts[graph + 1]
+                                                          : static_cast<uint32>(nodes.Size());
+        shaped = graphStarts[graph] < end && end <= nodes.Size();
+    }
+
+    if (!shaped) {
+        Log::Error(LogPrefab,
+                   "Prefab graph encode was given {Graphs} graph starts, {Info} node info entries "
+                   "and {Entities} node entities for {Nodes} nodes; the graph ranges must start at "
+                   "0, grow and stay in range",
+                   graphStarts.Size(), nodeInfo.Size(), nodeEntities.Size(), nodes.Size());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!out.TryReserve(graphStarts.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto push = [&](PrefabBodyEncodeResult& encoded, uint32 first, uint32 count) noexcept {
+        PrefabArchetypeGraph graph(allocator);
+        graph.body = Move(encoded.bytes);
+        graph.firstNode = first;
+        graph.nodeCount = count;
+        graph.types = Move(encoded.description.types);
+        graph.subobjects = Move(encoded.description.subobjects);
+        (void)out.TryPushBack(Move(graph));
+    };
+    // 그래프 하나는 지금 인코딩과 같은 byte다(import 없음 — 16.38.1절 E2).
+    if (graphStarts.Size() == 1) {
+        PrefabBodyEncodeResult encoded(allocator);
+        if (auto made =
+                EncodePrefabNodesImpl(allocator, objects, types, access, configuration, nodes,
+                                      nodeInfo, nodeEntities, encoded, failure, nullptr);
+            !made) {
+            return made;
+        }
+
+        push(encoded, 0, static_cast<uint32>(nodes.Size()));
+        return Result<void>::Success();
+    }
+
+    HashMap<ObjectHandle, uint32> index(allocator);
+    if (!index.Reserve(nodes.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize node = 0; node < nodes.Size(); ++node) {
+        auto inserted = index.Insert(nodes[node], static_cast<uint32>(node));
+        if (!inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+
+        if (inserted.Value() == InsertOutcome::AlreadyPresent) {
+            Log::Error(LogPrefab, "Prefab graph encode was given node {Index} twice", node);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    Array<Guid> actorEntities(allocator);
+    if (auto collected =
+            CollectGraphActorEntities(objects, types, access, nodes, actorEntities, failure);
+        !collected) {
+        return collected;
+    }
+
+    const PrefabGraphPeers peers{&index, actorEntities.View()};
+    for (usize graph = 0; graph < graphStarts.Size(); ++graph) {
+        const uint32 first = graphStarts[graph];
+        const uint32 end = graph + 1 < graphStarts.Size() ? graphStarts[graph + 1]
+                                                          : static_cast<uint32>(nodes.Size());
+        const uint32 count = end - first;
+        PrefabBodyEncodeResult encoded(allocator);
+        Array<GraphExternal> externals(allocator);
+        if (auto made = EncodePrefabNodesImpl(
+                allocator, objects, types, access, configuration, nodes.Slice(first, count),
+                nodeInfo.Slice(first, count), nodeEntities.Slice(first, count), encoded, failure,
+                nullptr, &peers, &externals);
+            !made) {
+            return made;
+        }
+
+        push(encoded, first, count);
+        PrefabArchetypeGraph& made = out[out.Size() - 1];
+        if (!made.imports.TryReserve(externals.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        // slot 순 외부 대상 → 원형 노드 번호다(원형 밖·회수된 weak 대상은 없음 표지).
+        for (const GraphExternal& external : externals) {
+            const uint32* target = index.Find(external.target);
+            if (target != nullptr && *target >= first && *target < end) {
+                Log::Error(LogPrefab,
+                           "Prefab graph {Graph} imports its own node {Node}; the encoder must "
+                           "write it as a graph node",
+                           graph, *target);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (target == nullptr && !external.weakOnly) {
+                Log::Error(LogPrefab,
+                           "Prefab graph {Graph} has a strong import of an object outside the "
+                           "archetype; the encoder must reject it",
+                           graph);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            // weak Import 정책은 hook에 묻지 않는다: 저장 때 회수된 대상(빈 TypeId)만 없음
+            // 표지이고, 살아 있는 원형 밖 대상은 그래프 하나일 때 hook이 거부하는 것과 같게
+            // 거부한다(16.38.1절 E4 — 조용히 null로 쓰지 않는다).
+            if (target == nullptr && !(external.type == TypeId{})) {
+                Log::Error(LogPrefab,
+                           "Prefab archetype references an object of type {Type} outside the "
+                           "archetype; world references outside a prefab are not saved",
+                           external.type);
+                return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabExternalReference,
+                                        ErrorCode::InvalidArgument);
+            }
+
+            (void)made.imports.TryPushBack(target != nullptr ? *target : PrefabGraphImportNone);
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -1066,6 +1250,27 @@ Result<void> EncodePrefabNodes(Allocator& allocator, ObjectRegistry& objects, Ty
                                       nodeInfo, nodeEntities, out, failure, omitted);
     if (!made) {
         ClearEncodeResult(out);
+    }
+
+    return FinishWithDiagnostic(Move(made), failure);
+}
+
+Result<void> EncodePrefabGraphs(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                                const ObjectAccessContext& access,
+                                ClassDefaultsConfiguration configuration,
+                                Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
+                                Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
+                                Array<PrefabArchetypeGraph>& out,
+                                AssetDiagnostic* failure) noexcept {
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    out.Clear();
+    auto made = EncodePrefabGraphsImpl(allocator, objects, types, access, configuration, nodes,
+                                       nodeInfo, nodeEntities, graphStarts, out, failure);
+    if (!made) {
+        out.Clear();
     }
 
     return FinishWithDiagnostic(Move(made), failure);
@@ -1140,7 +1345,7 @@ Guid PrefabSubobjectNodeGuid(const Guid& owner, const Guid& subobject) noexcept 
 ObjectGraphLimits MakePrefabGraphLimits() noexcept {
     ObjectGraphLimits limits;
     limits.maxObjects = MaxPrefabNodes;
-    limits.maxExternalReferences = 0;
+    limits.maxExternalReferences = MaxPrefabGraphImports;
     limits.maxTotalFields = MaxPrefabTotalFields;
     limits.maxTotalElements = MaxPrefabTotalElements;
     limits.maxBytes = MaxPrefabBodyBytes;

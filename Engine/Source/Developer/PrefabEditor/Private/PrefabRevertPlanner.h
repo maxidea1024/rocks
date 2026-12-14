@@ -136,6 +136,9 @@ private:
     Span<const Guid> entityFrame_;
     Span<const ObjectHandle> nodes_;
     Array<GraphNodeTableEntry> table_;
+    // 원형 번호로 옮긴 record 사본이다(여러 그래프일 때 table_ record가 가리킨다 — Docs/Design/
+    // Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E8).
+    Array<uint8> records_;
     Array<TypeLease> expected_;
     // 원형 노드마다 인스턴스 노드가 살아 있는지다(수집과 같은 판정 — PrefabNodeJudge).
     Array<uint8> alive_;

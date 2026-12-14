@@ -17,6 +17,7 @@
 #include <Ai/Perception/AiSenseDamage.h>
 #include <Ai/Perception/AiSenseHearing.h>
 #include <Ai/Perception/AiSensePrediction.h>
+#include <Ai/Perception/AiSenseSight.h>
 #include <Ai/Perception/AiSenseTeam.h>
 #include <Ai/Perception/AiSenseTouch.h>
 #include <Core/Math/MathUtility.h>
@@ -51,18 +52,18 @@ constexpr double FrameSeconds = 1.0 / 60.0;
 constexpr double Tolerance = 1.0e-3;
 constexpr uint8 HomeTeam = 1;
 constexpr uint8 EnemyTeam = 2;
-// 내장 감각 수다(AI5b — sight는 AI5c가 더한다).
-constexpr usize BuiltInSenseCount = 5;
+// 내장 감각 수다(Sight·Hearing·Damage·Touch·Team·Prediction).
+constexpr usize BuiltInSenseCount = 6;
 constexpr float DamageAmount = 10.0f;
 // 만료 시험의 maxAge(초)와 그보다 넉넉히 긴 frame 수다.
 constexpr float ShortMaxAge = 0.5f;
 constexpr int ExpireFrames = 60;
-// 감각 종류 표를 가득 채울 이름이다(내장 5 + 27 = MaxAiSenses).
+// 감각 종류 표를 가득 채울 이름이다(내장 6 + 26 = MaxAiSenses).
 constexpr const char* ExtraSenseNames[] = {
     "Extra00", "Extra01", "Extra02", "Extra03", "Extra04", "Extra05", "Extra06",
     "Extra07", "Extra08", "Extra09", "Extra10", "Extra11", "Extra12", "Extra13",
     "Extra14", "Extra15", "Extra16", "Extra17", "Extra18", "Extra19", "Extra20",
-    "Extra21", "Extra22", "Extra23", "Extra24", "Extra25", "Extra26"};
+    "Extra21", "Extra22", "Extra23", "Extra24", "Extra25"};
 
 bool Near(double value, double expected) noexcept {
     return math::Abs(value - expected) <= Tolerance;
@@ -295,22 +296,23 @@ void ConfigureHearing(AiPerceptionComponent& perception, float maxAge = 0.0f) no
 
 } // namespace
 
-// 9.9·9.10절: 내장 감각 0–4(AI5b), 이름 찾기, 같은 이름 AlreadyExists, 상한 CapacityExceeded,
+// 9.9·9.10절: 내장 감각 0–5, 이름 찾기, 같은 이름 AlreadyExists, 상한 CapacityExceeded,
 // instance는 처음 필요할 때 만든다, World 처리기 자리가 이미 쓰이면 AlreadyRegistered.
 TEST(AiPerceptionSystem_SenseTypes) {
     PerceptionFixture fixture;
     REQUIRE(fixture.Start());
     AiPerceptionSystem& system = fixture.System();
     CHECK(system.SenseTypeCount() == BuiltInSenseCount);
-    CHECK(system.SenseIdOf(AiSenseHearing::SenseTypeName) == 0);
-    CHECK(system.SenseIdOf(AiSenseDamage::SenseTypeName) == 1);
-    CHECK(system.SenseIdOf(AiSenseTouch::SenseTypeName) == 2);
-    CHECK(system.SenseIdOf(AiSenseTeam::SenseTypeName) == 3);
-    CHECK(system.SenseIdOf(AiSensePrediction::SenseTypeName) == 4);
-    CHECK(system.SenseIdOf(StringView("hearing")) == 0);
-    CHECK(system.SenseIdOf(fixture.Intern("Damage")) == 1);
-    CHECK(!system.SenseNameOf(0).IsNone());
-    CHECK(system.SenseInstance(0) == nullptr);
+    CHECK(system.SenseIdOf(AiSenseSight::SenseTypeName) == 0);
+    CHECK(system.SenseIdOf(AiSenseHearing::SenseTypeName) == 1);
+    CHECK(system.SenseIdOf(AiSenseDamage::SenseTypeName) == 2);
+    CHECK(system.SenseIdOf(AiSenseTouch::SenseTypeName) == 3);
+    CHECK(system.SenseIdOf(AiSenseTeam::SenseTypeName) == 4);
+    CHECK(system.SenseIdOf(AiSensePrediction::SenseTypeName) == 5);
+    CHECK(system.SenseIdOf(StringView("hearing")) == 1);
+    CHECK(system.SenseIdOf(fixture.Intern("Damage")) == 2);
+    CHECK(!system.SenseNameOf(1).IsNone());
+    CHECK(system.SenseInstance(1) == nullptr);
     CHECK(system.InstantiatedSense<AiSenseHearing>() == nullptr);
 
     auto again = system.RegisterSenseType(
@@ -326,9 +328,9 @@ TEST(AiPerceptionSystem_SenseTypes) {
         AiSenseTypeInfo::Of<AiSenseTeam, AiSenseConfigTeam>(StringView("Overflow")));
     CHECK(full.Error() == ErrorCode::CapacityExceeded);
 
-    auto made = system.InstantiateSense(0);
+    auto made = system.InstantiateSense(1);
     REQUIRE(made);
-    CHECK(made.Value() == system.SenseInstance(0));
+    CHECK(made.Value() == system.SenseInstance(1));
     CHECK(system.InstantiatedSense<AiSenseHearing>() == made.Value());
 
     // 두 번째 시스템은 World 자리를 얻지 못한다.

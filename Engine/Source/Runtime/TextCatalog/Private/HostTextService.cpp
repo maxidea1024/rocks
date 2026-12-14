@@ -72,6 +72,18 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
         return service;
     }
 
+    // 설정을 따른다(8.3절 "설정 따르기" — 출시 빌드 포함). 할당 실패뿐이라 시작 실패다.
+    if (desc.config != nullptr) {
+        if (auto followed =
+                service.Value()->FollowCultureSetting(*desc.config, desc.useOsLanguages);
+            !followed) {
+            Log::Error(textcatalog::LogTextCatalog,
+                       "The culture setting could not be followed ({Error})",
+                       ErrorCodeName(followed.Error()));
+            return Result<UniquePtr<TextService>>::Failure(followed.Error());
+        }
+    }
+
     // 감시는 첫 읽기 전에 연다(그 사이 저장도 첫 sync에서 다시 읽는다). hook을 먼저 걸어 열린
     // 감시가 Poll되지 않는 일이 없게 한다. 감시는 개발 편의라 실패해도 시작은 계속한다.
     if (desc.config != nullptr && !IsReleaseBuild) {
