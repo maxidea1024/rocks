@@ -24,7 +24,7 @@
 | D14 | Actor의 Outer·이름 | (a) 지금처럼 Actor는 Outer·이름 없음, Component Outer = 소유 Actor (b) UE처럼 Actor Outer = Level, spawn이 빈 이름을 결정적으로 찾음 | **1차 (a)**. 이름 충돌이 원천적으로 없고 1M Actor에 이름 색인 비용이 없다. 레벨 패키지 단계가 export를 Outer 사슬로 정해야 하면 (b)로 바꾸며 이름 규칙은 3.3절 4항에 이미 정했다 |
 | D15 | 펼친 Actor의 소유 목록 | (a) Level에 Transient 소유 목록 `spawnedActors`를 따로 둔다 (b) `actors`에 두고 레벨 저장이 prefab 소속 Actor를 원소째 빼는 저장 정책을 더한다 | **(a)**. 영속 목록과 저장 집합이 어긋나지 않는다. (b)는 graph v2에 "집합 밖 소유 원소를 지우는" 새 정책이 필요하다 |
 | D16 | Map·Set key 단위 추출 위치 | (a) prefab 기록기가 옛 값/새 값을 key로 비교 (b) RX 10.2절 `OverridePaths`를 key 단위로 바꿈 | **(a)**. RX를 쓰는 A5 패키지 차이는 통째가 맞으므로 RX를 바꾸지 않는다 |
-| D17 | 부분 그래프 사이 참조 | (a) 강한 = 같은 트랜잭션 import, weak = 그래프 사이 참조 표 + 사후 경로 쓰기 (b) graph v2에 같은 트랜잭션 weak import를 더한다 | **(a)**. graph v2 형식을 바꾸지 않는다. weak 사후 쓰기는 Commit 전 staged 쓰기라 원자성이 유지된다 |
+| D17 | 부분 그래프 사이 참조 | (a) 강한 = 같은 트랜잭션 import, weak = 그래프 사이 참조 표 + 사후 경로 쓰기 (b) graph v2에 같은 트랜잭션 weak import를 더한다 | **(a)**. graph v2 형식을 바꾸지 않는다. weak 사후 쓰기는 Commit 전 staged 쓰기라 원자성이 유지된다. 개정 147: 그 뒤 ST4c1b가 형식 그대로 weak import를 더해 weak도 import로 쓴다(30장 16.38.1절 E4) |
 | D18 | 편집 World의 hook | (a) 등록과 `Validate`만, 게임 hook 없음 (b) Tryout처럼 모든 hook 실행 | **(a)**. UE 편집기 World도 BeginPlay를 하지 않는다. hook이 만든 객체가 원형·레벨에 섞이지 않는다 |
 | D19 | override 마이그레이션 | (a) 노드별 부분 Record로 묶어 migrate 후 경로로 다시 추출, key 항목은 그 필드가 바뀌면 고아 (b) 버전이 다르면 그 노드 override를 곧바로 고아로 | **(a)**. 부분 Record가 형식상 유효하고 migrate가 Record 단위라 그대로 쓸 수 있다. (b)는 버전 하나 올릴 때마다 모든 레벨의 override를 사람이 다시 손봐야 한다. key 필드를 migrate가 바꾼 경우는 16.36절 M5가 정한다(그 타입 전체 검토) |
 | D20 | DuplicateTransient 계열 값 | (a) 원형 본문은 보존, spawn 복원이 제외 (b) 원형 저장 때 제외 | **(a)**. UE 템플릿도 값을 보존한다(2.3절). (b)는 다시 편집할 때 값이 사라진다 |
