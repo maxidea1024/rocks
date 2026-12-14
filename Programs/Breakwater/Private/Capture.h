@@ -14,7 +14,8 @@ public:
     static constexpr rocks::uint32 Width = 960;
     static constexpr rocks::uint32 Height = 540;
     static constexpr rocks::uint32 TickRate = 24;
-    static constexpr rocks::uint32 Warmup = 2 * TickRate;
+    // 실내에서 바로 시작하는 촬영도 4단계 × 8³ 페이지를 프레임당 6개씩 채울 시간을 둔다.
+    static constexpr rocks::uint32 Warmup = 16 * TickRate;
     static constexpr rocks::uint32 End = Warmup + 12 * TickRate;
 
     explicit Capture(rocks::Allocator& allocator) noexcept : pixels_(allocator) {

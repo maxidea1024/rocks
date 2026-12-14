@@ -139,7 +139,8 @@ int Run(launch::ApplicationContext& context) noexcept {
                                    "--set=render.voxel_gi.integration_mode=1",
                                    "--set=render.voxel_gi.min_voxel_size=25",
                                    "--set=render.voxel_gi.cone_max_length=2400",
-                                   "--set=render.voxel_gi.brick_updates_per_frame=24"};
+                                   "--set=render.voxel_gi.brick_pool=256",
+                                   "--set=render.voxel_gi.brick_updates_per_frame=6"};
     if (!settings.Initialize(boot) || !settings.LoadFiles() ||
         !settings.ApplyCommandLine(Span<const StringView>(defaults)) ||
         !settings.ApplyCommandLine(context.Arguments()) || !settings.CompleteStartup()) {
