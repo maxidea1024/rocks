@@ -18,7 +18,13 @@ Result<void> DefineLevelEditorCommands(ui::CommandSet& set) noexcept {
         }
     }
 
-    return Result<void>::Success();
+    if (set.Find(LevelEditorDetachCommand) != nullptr) {
+        return Result<void>::Success();
+    }
+
+    return set.Add(LevelEditorDetachCommand, Text(LevelEditorDetachLabelText),
+                   Text(LevelEditorDetachDescriptionText), {.primary = {}, .secondary = {}},
+                   Text(LevelEditorCommandsCategoryText));
 }
 
 } // namespace rocks::editor

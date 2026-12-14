@@ -852,6 +852,13 @@ void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadb
 void CheckVoxelTemporalScene(const char* label, const ShadingModelSceneReadback& run,
                              ShadingModelSceneCheck check) noexcept;
 
+// voxel radiance를 CPU 주입 참조와 대조한다(장면 V와 같은 허용 — 장면 VR 36.6b절 BW5b도 쓴다).
+// minLit는 빛을 받아야 하는 voxel 하한이다.
+void CheckVoxelRelightRadiance(const char* label,
+                               const rocks::render::VoxelConeTracingSettings& settings,
+                               const VoxelSceneViewReadback& voxel, rocks::uint32 minLit,
+                               ShadingModelSceneCheck check) noexcept;
+
 // 장면 V 반사 1회 run(43.5a절 BW1)을 본다: 첫 프레임과 광원·장면이 같은 직접광 프레임은 직접광을
 // 다시 주입하지 않고(단계 비트 0) 이어 쓴 radiance가 CPU 주입 참조와 허용 안이다.
 void CheckVoxelInjectionReuse(const char* label, const ShadingModelSceneReadback& run,

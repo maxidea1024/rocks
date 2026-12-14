@@ -11,6 +11,7 @@
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorFramework/DragDrop/EditorDropHint.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
+#include <Localization/Loc.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextCommitReason.h>
@@ -43,6 +44,9 @@ class OutlinerRow;
 class OutlinerRowSource;
 struct PanelSelfCheckContext;
 enum class OutlinerMenuSection : uint8;
+
+// Outliner·Attach To 선택기 검색 상자의 힌트다(UE SSceneOutliner "Search...").
+inline constexpr TextLiteral OutlinerSearchHintText = Loc("Outliner.SearchHint", "Search...");
 
 // 열 머리의 열 번호다(STD63 — Item Label, Type. 보이기 눈은 viewport 뒤).
 inline constexpr usize OutlinerLabelColumn = 0;
@@ -253,13 +257,31 @@ private:
     bool CanStep(bool undo) const noexcept;
     void Step(bool undo) noexcept;
 
-    // STD70 레벨 흐름 self-test다(self-test 프로젝트에서만 — OutlinerViewSelfTest.cpp).
-    bool CheckLevelFlow() noexcept;
+    // Actor Options 묶음이다(36장 36.3절 19 — OutlinerViewActorOptions.cpp). 대상은 문서 선택
+    // 가운데 대상 레벨 Actor다(LevelActorSelection — 할당 실패면 거짓, Warning).
+    bool LevelActorSelection(Array<ObjectHandle>& out) const noexcept;
+    void FillActorOptions(ui::MenuBuilder& menu) noexcept;
+    // Attach To 하위 메뉴다("None" 행·Actor 선택기). 고른 레벨 Actor가 없으면 NotFound다.
+    Result<void> FillAttachTo(ui::MenuBuilder& menu) noexcept;
+    // Detach 명령이다(고른 것 가운데 붙은 것이 있을 때 켜짐 — 실패는 Warning).
+    bool CanDetach() const noexcept;
+    void DetachSelection() noexcept;
+    // 선택기에서 고른 parent에 고른 Actor들을 붙인다(메뉴 전체를 닫은 뒤 — 실패는 Warning).
+    void AttachSelectionTo(ObjectHandle parent) noexcept;
+
+    // STD70 레벨 흐름 self-test다(self-test 프로젝트에서만 — OutlinerViewSelfTest.cpp). context의
+    // capture로 메뉴 화면을 남긴다.
+    bool CheckLevelFlow(const PanelSelfCheckContext& context) noexcept;
     // 문맥 메뉴 등록부 검사다(25장 25.6절 — OutlinerViewMenuSelfTest.cpp).
     bool CheckContextMenu() noexcept;
     // 선택 명령 검사다(36장 36.4절 PA4a — OutlinerViewSelectSelfTest.cpp). parent에 child가 붙은
     // 열린 레벨에서 부르고, 끝나면 child 하나를 고른 상태로 둔다.
     bool CheckSelectCommands(ObjectHandle parent, ObjectHandle child) noexcept;
+    // Actor Options 검사다(36장 36.4절 PA4b — OutlinerViewActorOptionsSelfTest.cpp). parent에
+    // child가 붙은 열린 레벨에서 부르고(context.capture로 하위 메뉴 화면을 남긴다), 끝나면 같은
+    // 부착·child 하나를 고른 상태로 둔다.
+    bool CheckActorOptions(ObjectHandle parent, ObjectHandle child,
+                           const PanelSelfCheckContext& context) noexcept;
 
     Allocator& allocator_;
     EditorLevelSession& session_;

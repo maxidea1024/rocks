@@ -279,12 +279,16 @@ struct ScriptSharedModule {
           enums(allocator) {
     }
 
+    // 공유 객체가 쥔 고아 기록(등록 runtime이 먼저 떠나 넘긴 등록)이 있는지다.
+    bool HasOrphans() const noexcept {
+        return !classes.IsEmpty() || !structs.IsEmpty() || !enums.IsEmpty();
+    }
+
     String path;
     // 등록 서명(RegistrationSignature — 28장 32.4절 a-D3: 같으면 본문만 다른 runtime도
     // 합류한다)이다.
     Array<uint8> signature;
     uint32 providers = 0;
-    ScriptRuntime* registrant = nullptr;
     Array<UniquePtr<ScriptClassRecord>> classes;
     Array<UniquePtr<ScriptStructRecord>> structs;
     Array<UniquePtr<ScriptEnumRecord>> enums;

@@ -766,7 +766,7 @@ VmEventKey VmSession::HandlerKey(const VmLinkedModule& module, uint32 handler) c
     return entry.eventRef == NoBytecodeIndex ? VmEventKey() : module.keys_[entry.eventRef];
 }
 
-Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
+Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate gate) noexcept {
     using Outcome = Result<VmReloadReport>;
     // G5 주입(시험 전용)은 이 적용 하나에만 걸린다.
     const bool injectRollback = injectRollback_;
@@ -1592,6 +1592,13 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     if (connected && injectRollback) {
         injectionFired_ = true;
         connected = Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 진행 문(32.22절 b5-D2): 다른 session의 적용이 실패하면 같은 되돌리기 경로다.
+    if (connected && gate.proceed != nullptr) {
+        if (const ErrorCode proceeded = gate.proceed(gate.context); proceeded != ErrorCode::None) {
+            connected = Result<void>::Failure(proceeded);
+        }
     }
 
     if (!connected) {

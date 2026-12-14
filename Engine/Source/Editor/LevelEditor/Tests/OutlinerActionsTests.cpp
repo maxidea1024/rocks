@@ -23,7 +23,8 @@
 // 이미 붙음·빈 목록)과 Attach·Detach(한 범위·undo 하나·붙은 것만 떼기). 배치(36장 36.3절 15
 // PA2b): 겹치지 않는 label(끝 숫자·대소문자·ignore·파괴 대기·9자리·상한, 빈 label은 타입 이름·앞
 // 0·처음 비는 번호), PlaceActor(범위 "Create Actor"·선택·Empty Actor 루트·undo 하나·Tryout·빈
-// 이름·revision 충돌·중간 실패 취소·열린 레벨 없음).
+// 이름·revision 충돌·중간 실패 취소·열린 레벨 없음). Attach To 후보(36.3절 19 PA4b — 레벨·파괴
+// 대기· 부착 판정 제외, 이름 순·같으면 handle 순, 빈 label은 타입 이름, filter 대소문자 무시).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -370,6 +371,122 @@ TEST(OutlinerActions_AttachAndDetachAreOneStep) {
     REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
     CHECK(fixture.ParentOf(first).IsNull());
     CHECK(fixture.ParentOf(second).IsNull());
+}
+
+// Attach To 후보다(36장 36.3절 19 — UE IsAttachableActor: CanParentActors·이미 붙음 제외).
+TEST(OutlinerActions_AttachCandidates) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle mover = fixture.Spawn("Mover");
+    const ObjectHandle charlie = fixture.Spawn("Charlie");
+    const ObjectHandle upper = fixture.Spawn("Bravo");
+    const ObjectHandle lower = fixture.Spawn("bravo");
+    const ObjectHandle alpha = fixture.Spawn("alpha");
+    const ObjectHandle rootless = fixture.Spawn("Rootless", false);
+    const ObjectHandle doomed = fixture.Spawn("Doomed");
+    auto unnamed = world.SpawnActor<PointLight>();
+    REQUIRE(!mover.IsNull() && !charlie.IsNull() && !upper.IsNull() && !lower.IsNull());
+    REQUIRE(!alpha.IsNull() && !rootless.IsNull() && !doomed.IsNull() && unnamed);
+    REQUIRE(world.DestroyActor(doomed));
+    auto sublevel = world.CreateLevel("AttachSubLevel");
+    REQUIRE(sublevel);
+    auto target = fixture.Target();
+    target.level = sublevel.Value();
+    auto elsewhere = OutlinerActions::PlaceActor(target, fixture.Revision(),
+                                                 ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    REQUIRE(elsewhere.IsSuccess());
+    const ObjectHandle level = world.PersistentLevel();
+
+    // 자기·루트 없음·파괴 대기·다른 레벨은 빠지고, 이름 순(대소문자 무시)·같으면 handle 순이다.
+    // label 없는 PointLight는 Outliner 행처럼 타입 이름으로 보인다.
+    Array<editor::OutlinerAttachCandidate> out(fixture.allocator);
+    const ObjectHandle one[] = {mover};
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, {}, out));
+    REQUIRE(out.Size() == 5);
+    CHECK(out[0].actor == alpha);
+    CHECK(out[0].name.View() == "alpha");
+    CHECK(out[0].type == ObjectTypeIdOf<Actor>());
+    const bool upperFirst = ObjectHandleLess(upper, lower);
+    CHECK(out[1].actor == (upperFirst ? upper : lower));
+    CHECK(out[2].actor == (upperFirst ? lower : upper));
+    CHECK(out[3].actor == charlie);
+    CHECK(out[4].actor == unnamed.Value());
+    CHECK(EqualsIgnoringAsciiCase(out[4].name.View(), "PointLight"));
+    CHECK(out[4].type == ObjectTypeIdOf<PointLight>());
+
+    // 빈 level은 영구 Level이고, 하위 레벨을 대상으로 하면 그 레벨 Actor만이다.
+    Array<editor::OutlinerAttachCandidate> other(fixture.allocator);
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, {}, one, {}, other));
+    REQUIRE(other.Size() == out.Size());
+    for (usize at = 0; at < other.Size(); ++at) {
+        CHECK(other[at].actor == out[at].actor);
+    }
+
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, sublevel.Value(), one, {},
+                                              other));
+    REQUIRE(other.Size() == 1);
+    CHECK(other[0].actor == elsewhere.created);
+    CHECK(OutlinerActions::IsLevelActor(world, {}, mover));
+    CHECK(!OutlinerActions::IsLevelActor(world, sublevel.Value(), mover));
+    CHECK(!OutlinerActions::IsLevelActor(world, level, doomed));
+    CHECK(!OutlinerActions::IsLevelActor(world, level, {}));
+
+    // filter는 보이는 이름의 부분 문자열이다(ASCII 대소문자 무시). 맞는 것이 없으면 빈 목록이다.
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, "AV", out));
+    REQUIRE(out.Size() == 2);
+    CHECK(EqualsIgnoringAsciiCase(out[0].name.View(), "bravo"));
+    CHECK(EqualsIgnoringAsciiCase(out[1].name.View(), "bravo"));
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, "light", out));
+    REQUIRE(out.Size() == 1);
+    CHECK(out[0].actor == unnamed.Value());
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, "zzz", out));
+    CHECK(out.IsEmpty());
+
+    // 붙은 뒤에는 그 부모(이미 붙음)가 빠지고, 부모를 고르면 자손이 빠진다.
+    REQUIRE(OutlinerActions::Attach(fixture.Target(), fixture.Revision(), one, alpha).IsSuccess());
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, {}, out));
+    REQUIRE(out.Size() == 4);
+    CHECK(out[0].actor != alpha);
+    const ObjectHandle parent[] = {alpha};
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, parent, {}, out));
+    for (const auto& candidate : out) {
+        CHECK(candidate.actor != mover);
+        CHECK(candidate.actor != alpha);
+    }
+
+    CHECK(out.Size() == 4);
+
+    // 여럿을 고르면 모두에게 허용인 것만이다. 고른 것이 없으면 후보도 없다(먼저 비운다).
+    const ObjectHandle two[] = {charlie, upper};
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, two, {}, out));
+    for (const auto& candidate : out) {
+        CHECK(candidate.actor != charlie);
+        CHECK(candidate.actor != upper);
+    }
+
+    CHECK(out.Size() == 4);
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, {}, {}, out));
+    CHECK(out.IsEmpty());
+
+    // Static 루트는 Static 루트 아래에만 붙는다(Movable·Stationary 부모는 Mobility 거부).
+    const ObjectHandle ground = fixture.Spawn("Ground");
+    const ObjectHandle pillar = fixture.Spawn("Pillar");
+    REQUIRE(!ground.IsNull() && !pillar.IsNull());
+    const ObjectHandle statics[] = {ground, pillar};
+    for (const ObjectHandle actor : statics) {
+        auto root =
+            world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        REQUIRE(root);
+        REQUIRE(world.With<SceneComponent>(root.Value(), [](SceneComponent& value) noexcept {
+            value.SetMobility(ComponentMobility::Static);
+        }));
+    }
+
+    const ObjectHandle fixed[] = {pillar};
+    REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, fixed, {}, out));
+    REQUIRE(out.Size() == 1);
+    CHECK(out[0].actor == ground);
 }
 
 TEST(OutlinerActions_MakeUniqueLabel) {

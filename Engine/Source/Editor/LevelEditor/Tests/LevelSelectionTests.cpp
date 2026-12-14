@@ -329,7 +329,7 @@ TEST(LevelEditorCommands_DefinesSelectionCommands) {
     REQUIRE(editor::DefineLevelEditorCommands(set));
     // 다시 정의해도 그대로다.
     REQUIRE(editor::DefineLevelEditorCommands(set));
-    CHECK(set.Commands().Size() == 5);
+    CHECK(set.Commands().Size() == 6);
     const ui::CommandInfo* none = set.Find(editor::LevelEditorSelectNoneCommand);
     REQUIRE(none != nullptr);
     CHECK(none->label.SourcePattern() == "Unselect All");
@@ -345,6 +345,13 @@ TEST(LevelEditorCommands_DefinesSelectionCommands) {
     const ui::CommandInfo* invert = set.Find(editor::LevelEditorInvertSelectionCommand);
     REQUIRE(invert != nullptr);
     CHECK(invert->defaults.primary.key == input::Key::None);
+    // Detach는 UE DetachFromParent 글·설명이고 단축키가 없다(PA4b).
+    const ui::CommandInfo* detach = set.Find(editor::LevelEditorDetachCommand);
+    REQUIRE(detach != nullptr);
+    CHECK(detach->label.SourcePattern() == "Detach");
+    CHECK(detach->description.SourcePattern() == "Detach the actor from its parent");
+    CHECK(detach->defaults.primary.key == input::Key::None);
+    CHECK(detach->defaults.secondary.key == input::Key::None);
 }
 
 TEST(LevelSelectMenu_CanSelectNeedsLevelAndSelection) {

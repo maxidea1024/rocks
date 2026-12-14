@@ -51,6 +51,9 @@ struct VoxelConeTracingSettings {
     // 회전 kernel·시간 필터(36.4e절 VC7b — CE e_svoTI_TemporalFilteringBase)다. 끄면 고리 방위를
     // 돌리지 않고 history를 쓰지 않는다.
     bool temporalFilter = true;
+    // 시간 분할 재조명의 프레임당 brick 수다(36.6b절 BW5b — 0이면 바뀐 단계 전체를 그 프레임에
+    // 다시 주입한다).
+    uint32 relightBudget = 0;
 };
 
 // 설정이 쓸 수 있는가다(단계 1–8, 페이지 2–32 짝수, pool 128·256, 크기·길이 양수 유한, 모드 0–2,
@@ -331,8 +334,10 @@ public:
     void MarkDirty(const Vec3d& min, const Vec3d& max) noexcept;
 
     // dirty 점유 페이지를 예산만큼 고른다(가까운 단계 먼저, 같은 단계는 카메라 페이지와 가까운 순 —
-    // 체비셰프 거리, 같으면 좌표 순). brick이 없으면 free list에서 준다(모자라면 고르지 않고 남긴다
-    // — BrickOverflow가 오른다). 고른 페이지는 dirty가 풀린다.
+    // 체비셰프 거리, 같으면 좌표 순). 설정 relightBudget이 0이 아니면 마지막 voxel화 순번이 다른
+    // 후보 사이에서 오래된 쪽을 먼저 고른다(36.6b절 BW5b — 계속 바뀌는 페이지가 독점하지 않게).
+    // brick이 없으면 free list에서 준다(모자라면 고르지 않고 남긴다 — BrickOverflow가 오른다). 고른
+    // 페이지는 dirty가 풀리고 순번이 오른다.
     void TakeUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexcept;
 
     // 단계의 창 최소 페이지 좌표(world)다.
@@ -368,6 +373,8 @@ private:
         bool live = false;
         bool occupied = false;
         bool dirty = false;
+        // 마지막 voxel화 순번이다(0은 아직 없음).
+        uint64 lastUpdate = 0;
     };
 
     usize SlotOf(uint32 level, const IntVec3& page) const noexcept;
@@ -383,6 +390,7 @@ private:
     bool configured_ = false;
     uint32 changedLevels_ = 0;
     uint64 brickOverflow_ = 0;
+    uint64 updateSerial_ = 0;
 };
 
 } // namespace rocks::render
