@@ -768,3 +768,14 @@
 - **c4-D7 보고:** `ScriptReloadReport`에 `regenerated`(새 객체 수)·`regenerationLost`·`regenerationValues`(VM 값 보고 — moved·converted·lost·held)를 더한다. 로그 한 줄에 함께 낸다.
 - **나눔:** EI6c4a — VM(`VmSavedValues`·보관·복원·놓기, 계획 `leaving`). EI6c4b — ScriptRuntime 처리기·판정·순서·되살리기, ScriptWorld 처리기, 끝까지 시험(기반 변경 reload 뒤 새 객체·쓴 값 보존·부착·참조·Start 다시, 처리기 없으면 Unsupported, 적용 실패 되살리기, Awake fault 격리). EI6c4c — 공유 요청의 재생성(runtime 사슬 — 각 runtime 처리기, 사슬 되돌리기).
 - **시험(c4a):** 보관·복원 — 같은 클래스 다른 기반(이름 대응), 기반으로 옮긴 필드, `@formerly`, 변환(enum case), 손실(표기 변경), 유지 자원 held, Buf 참조 수(놓기 뒤 누수 없음), 쓰지 않은 필드는 기본값, Changed 없음, 오류(붙지 않음·실행 중). 계획 — 떠날 instance가 있는 기반 변경 계획 성공, 떼지 않고 적용하면 InvalidArgument·session 불변, 떼고 적용하면 성공.
+
+### 32.41 EI6c4a 구현 — VM 값 보관·복원, 계획의 떠날 instance(개정 275)
+
+2026-12-15 구현. c4-D2·c4-D3대로이고, 구현하며 정한 것은 아래다(권장안으로 확정).
+
+- **API(`SparksVm/VmSession.h`):** `VmSavedField{module, classIndex, field, first}`·`VmSavedValues{fields, values, held}`(이동만)·`VmRestoreReport{moved, converted, lost, held, unmatched}`, `SaveInstanceValues`·`RestoreInstanceValues`·`ReleaseSavedValues`(`Private/VmSessionRegenerate.cpp`). 둘 다 reload 적용 중(진행 문 안)은 Busy다(`RemapObjects`와 같다). `unmatched`는 어느 새 필드의 원천도 아닌 보관 필드(삭제)다.
+- **쓰기 판정:** 필드의 slot 중 하나라도 쓰기 bit가 있으면 쓴 필드다. 복원은 쓴 필드의 모든 slot에 쓰기 bit를 세운다(다음 reload가 옮긴다).
+- **계획:** `PlanReload(..., removing, leaving)` — 떠날 instance가 붙어 있지 않으면 판정 실패(InvalidArgument, 이유 "a leaving instance is not attached"). 계획은 (번호, 생성 번호)를 쥐고 `ApplyReload`는 같은 생성 번호로 아직 붙어 있으면 InvalidArgument(session 불변)다. 뗀 번호를 새 instance가 다시 쓰면 생성 번호가 달라 막지 않는다(그 새 instance는 계획 뒤 생성이라 낡은 계획 판정이 거부한다).
+- **golden 지시(`RunGolden.cpp`):** `save #n`(`ok (fields N, held N)`), `restore #n`(`ok (moved …, unmatched N)` — 담은 값을 놓는다), `reload <버전> [keep|cancel] leaving|stay #n …`(leaving은 계획 뒤 적용 전에 떼고 뗀 session을 대조 기준으로 삼는다, stay는 떼지 않는다). 담은 값은 어느 출구에서도 누수 검사 전에 놓는다.
+- **시험(`Conformance/Run/Regenerate`):** v1 `Mover : Base`(Shared는 Base)를 v2 `Mover : Motor`(Speed는 Motor로, Shared는 Mover로, enum 순서 변경, Count 형식 변경, `@formerly("Moniker") Title`, Gone 삭제, Fresh 추가)로 — 떠날 것 없는 계획 거부, `stay` 적용 거부·불변, `leaving` 적용, 새 instance에 복원(옮김 5·변환 1·손실 1·held 1·짝 없음 1, 유지 자원 Hum은 옛 instance 떼기에서 놓이고 새 instance는 null, 쓰지 않은 Untouched·새 Fresh는 기본값, Changed 없음). G4·G5 주입 실행의 누수 검사도 지난다.
+- **결과:** EngineTests `SparksConformance` 23·`Sparks` 422·`Script` 357 통과, 형식 깨끗. 다음: EI6c4b(ScriptRuntime 처리기·순서·되살리기, ScriptWorld 처리기).
