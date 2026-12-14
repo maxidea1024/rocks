@@ -33,15 +33,27 @@ public:
     Result<void> SetSpacing(Vec2 spacing) noexcept;
     void SetUseAllottedSize(bool enabled) noexcept;
 
+    // 줄 정렬이다(UE SWrapBox HAlign, 기본 Start). 가로 Wrap에만 쓴다. End·Center는 줄 시작을
+    // 할당 폭 기준으로 옮기고(정수로 내림), Fill은 줄의 slot 폭을 간격을 뺀 비율로 늘려 할당 폭을
+    // 채운다. 예: 도구 단추 줄을 가운데 모으기 — SetLineAlignment(StackAlignment::Center).
+    void SetLineAlignment(StackAlignment alignment) noexcept;
+
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
+
+protected:
+    // UE SWrapBox는 slot 자리만 뒤집고 slot 안 정렬은 늘 왼쪽→오른쪽이다(47.3.2절).
+    FlowDirection SlotFlowDirection() const noexcept override;
 
 private:
     struct Line {
         usize end;
         usize last;
+        // 간격을 포함한 주축 길이다. 마지막 자식이 빈 자리 채움이면 한도다.
         double length;
         float breadth;
+        // 줄 안 간격의 합이다.
+        double gaps;
     };
 
     Line MeasureLine(usize begin, float limit) const noexcept;
@@ -53,6 +65,7 @@ private:
     float allottedExtent_ = 0;
     bool hasAllottedExtent_ = false;
     bool useAllottedSize_ = false;
+    StackAlignment lineAlignment_ = StackAlignment::Start;
 };
 
 } // namespace rocks::ui

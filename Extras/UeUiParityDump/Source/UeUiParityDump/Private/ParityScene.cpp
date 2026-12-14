@@ -8,7 +8,10 @@
 #include "SParityProbe.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
+#include "Widgets/Layout/SDPIScaler.h"
 #include "Widgets/Layout/SGridPanel.h"
+#include "Widgets/Layout/SScaleBox.h"
+#include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/SWindow.h"
@@ -190,6 +193,44 @@ namespace ParityScenePrivate
 		return true;
 	}
 
+	static bool ReadStretch(const TSharedPtr<FJsonObject>& Object, EStretch::Type& OutValue, FString& OutError)
+	{
+		const FString Name = Object->GetStringField(TEXT("stretch"));
+		static const TPair<const TCHAR*, EStretch::Type> Names[] = {{TEXT("None"), EStretch::None}, {TEXT("Fill"), EStretch::Fill},
+			{TEXT("ScaleToFit"), EStretch::ScaleToFit}, {TEXT("ScaleToFitX"), EStretch::ScaleToFitX}, {TEXT("ScaleToFitY"), EStretch::ScaleToFitY},
+			{TEXT("ScaleToFill"), EStretch::ScaleToFill}, {TEXT("UserSpecified"), EStretch::UserSpecified},
+			{TEXT("UserSpecifiedWithClipping"), EStretch::UserSpecifiedWithClipping}};
+		for (const TPair<const TCHAR*, EStretch::Type>& Entry : Names)
+		{
+			if (Name == Entry.Key)
+			{
+				OutValue = Entry.Value;
+				return true;
+			}
+		}
+
+		OutError = FString::Printf(TEXT("unknown stretch '%s'"), *Name);
+		return false;
+	}
+
+	static bool ReadStretchDirection(const TSharedPtr<FJsonObject>& Object, EStretchDirection::Type& OutValue, FString& OutError)
+	{
+		const FString Name = Object->GetStringField(TEXT("direction"));
+		static const TPair<const TCHAR*, EStretchDirection::Type> Names[] = {
+			{TEXT("Both"), EStretchDirection::Both}, {TEXT("DownOnly"), EStretchDirection::DownOnly}, {TEXT("UpOnly"), EStretchDirection::UpOnly}};
+		for (const TPair<const TCHAR*, EStretchDirection::Type>& Entry : Names)
+		{
+			if (Name == Entry.Key)
+			{
+				OutValue = Entry.Value;
+				return true;
+			}
+		}
+
+		OutError = FString::Printf(TEXT("unknown stretch direction '%s'"), *Name);
+		return false;
+	}
+
 	// null은 지정 없음이다.
 	static bool ReadOptionalSize(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field, FOptionalSize& OutValue, FString& OutError)
 	{
@@ -284,6 +325,18 @@ TSharedPtr<SWidget> FParityScene::BuildNode(const TSharedPtr<FJsonObject>& Node,
 	else if (Type == TEXT("Grid"))
 	{
 		Widget = BuildGrid(Id, Node, OutError);
+	}
+	else if (Type == TEXT("Wrap") || Type == TEXT("VWrap"))
+	{
+		Widget = BuildWrap(Type == TEXT("VWrap"), Id, Node, OutError);
+	}
+	else if (Type == TEXT("Fit"))
+	{
+		Widget = BuildFit(Id, Node, OutError);
+	}
+	else if (Type == TEXT("Scale"))
+	{
+		Widget = BuildScale(Id, Node, OutError);
 	}
 	else
 	{
@@ -520,6 +573,136 @@ TSharedPtr<SWidget> FParityScene::BuildGrid(const FString& Id, const TSharedPtr<
 	}
 
 	return Grid;
+}
+
+TSharedPtr<SWidget> FParityScene::BuildWrap(bool bVertical, const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError)
+{
+	using namespace ParityScenePrivate;
+	const TSharedPtr<FJsonObject> Props = Node->GetObjectField(TEXT("props"));
+	double PreferredSize = 0;
+	FVector2D InnerPadding;
+	bool bUseAllottedSize = false;
+	EHorizontalAlignment LineAlign;
+	if (!Props->TryGetNumberField(TEXT("preferredSize"), PreferredSize) || !ReadVector(Props, TEXT("innerPadding"), InnerPadding)
+		|| !Props->TryGetBoolField(TEXT("useAllottedSize"), bUseAllottedSize) || !ReadHAlign(Props, LineAlign, OutError))
+	{
+		OutError = FString::Printf(TEXT("wrap '%s' needs preferredSize, innerPadding, useAllottedSize and hAlign %s"), *Id, *OutError);
+		return nullptr;
+	}
+
+	const TSharedRef<SWrapBox> Wrap = SNew(SWrapBox)
+		.Orientation(bVertical ? Orient_Vertical : Orient_Horizontal)
+		.PreferredSize(float(PreferredSize))
+		.InnerSlotPadding(InnerPadding)
+		.UseAllottedSize(bUseAllottedSize)
+		.HAlign(LineAlign);
+	for (const TSharedPtr<FJsonValue>& Value : Node->GetArrayField(TEXT("children")))
+	{
+		const TSharedPtr<FJsonObject> ChildNode = Value->AsObject();
+		const TSharedPtr<SWidget> Child = BuildNode(ChildNode, OutError);
+		if (!Child.IsValid())
+		{
+			return nullptr;
+		}
+
+		const TSharedPtr<FJsonObject> Slot = ChildNode->GetObjectField(TEXT("slot"));
+		bool bForceNewLine = false;
+		bool bFillEmptySpace = false;
+		FOptionalSize FillLineWhenSizeLessThan;
+		FMargin Padding;
+		EHorizontalAlignment HAlign;
+		EVerticalAlignment VAlign;
+		if (!Slot->TryGetBoolField(TEXT("forceNewLine"), bForceNewLine) || !Slot->TryGetBoolField(TEXT("fillEmptySpace"), bFillEmptySpace)
+			|| !ReadOptionalSize(Slot, TEXT("fillLineWhenSizeLessThan"), FillLineWhenSizeLessThan, OutError)
+			|| !ReadMargin(Slot, TEXT("padding"), Padding, OutError) || !ReadHAlign(Slot, HAlign, OutError) || !ReadVAlign(Slot, VAlign, OutError))
+		{
+			OutError = FString::Printf(TEXT("wrap slot: %s"), *OutError);
+			return nullptr;
+		}
+
+		TOptional<float> FillLine;
+		if (FillLineWhenSizeLessThan.IsSet())
+		{
+			FillLine = FillLineWhenSizeLessThan.Get();
+		}
+
+		Wrap->AddSlot()
+			.ForceNewLine(bForceNewLine)
+			.FillEmptySpace(bFillEmptySpace)
+			.FillLineWhenSizeLessThan(FillLine)
+			.Padding(Padding)
+			.HAlign(HAlign)
+			.VAlign(VAlign)
+		[
+			Child.ToSharedRef()
+		];
+	}
+
+	return Wrap;
+}
+
+TSharedPtr<SWidget> FParityScene::BuildFit(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError)
+{
+	using namespace ParityScenePrivate;
+	const TSharedPtr<FJsonObject> Props = Node->GetObjectField(TEXT("props"));
+	EStretch::Type Stretch;
+	EStretchDirection::Type Direction;
+	double UserScale = 1;
+	bool bIgnoreInheritedScale = false;
+	EHorizontalAlignment HAlign;
+	EVerticalAlignment VAlign;
+	if (!ReadStretch(Props, Stretch, OutError) || !ReadStretchDirection(Props, Direction, OutError) || !ReadHAlign(Props, HAlign, OutError)
+		|| !ReadVAlign(Props, VAlign, OutError))
+	{
+		OutError = FString::Printf(TEXT("fit '%s': %s"), *Id, *OutError);
+		return nullptr;
+	}
+
+	if (!Props->TryGetNumberField(TEXT("userScale"), UserScale) || !Props->TryGetBoolField(TEXT("ignoreInheritedScale"), bIgnoreInheritedScale))
+	{
+		OutError = FString::Printf(TEXT("fit '%s' needs userScale and ignoreInheritedScale"), *Id);
+		return nullptr;
+	}
+
+	const TSharedPtr<SWidget> Child = BuildSingleChild(Id, Node, OutError);
+	if (!Child.IsValid())
+	{
+		return nullptr;
+	}
+
+	return SNew(SScaleBox)
+		.Stretch(Stretch)
+		.StretchDirection(Direction)
+		.UserSpecifiedScale(float(UserScale))
+		.IgnoreInheritedScale(bIgnoreInheritedScale)
+		.HAlign(HAlign)
+		.VAlign(VAlign)
+		[
+			Child.ToSharedRef()
+		];
+}
+
+TSharedPtr<SWidget> FParityScene::BuildScale(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError)
+{
+	const TSharedPtr<FJsonObject> Props = Node->GetObjectField(TEXT("props"));
+	double Scale = 1;
+	if (!Props->TryGetNumberField(TEXT("scale"), Scale))
+	{
+		OutError = FString::Printf(TEXT("scale '%s' needs scale"), *Id);
+		return nullptr;
+	}
+
+	const TSharedPtr<SWidget> Child = BuildSingleChild(Id, Node, OutError);
+	if (!Child.IsValid())
+	{
+		return nullptr;
+	}
+
+	return SNew(SDPIScaler)
+		.DPIScale(float(Scale))
+		[
+			Child.ToSharedRef()
+		];
 }
 
 TSharedPtr<SWidget> FParityScene::BuildProbe(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError)

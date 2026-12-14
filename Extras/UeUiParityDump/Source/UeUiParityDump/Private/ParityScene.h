@@ -26,6 +26,9 @@ private:
 	TSharedPtr<SWidget> BuildOverlay(const TSharedPtr<FJsonObject>& Node, FString& OutError);
 	TSharedPtr<SWidget> BuildCanvas(const TSharedPtr<FJsonObject>& Node, FString& OutError);
 	TSharedPtr<SWidget> BuildGrid(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError);
+	TSharedPtr<SWidget> BuildWrap(bool bVertical, const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError);
+	TSharedPtr<SWidget> BuildFit(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError);
+	TSharedPtr<SWidget> BuildScale(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError);
 	// 자식 하나를 받는 마디(Probe·Box)의 자식이다. 없으면 SNullWidget이다.
 	TSharedPtr<SWidget> BuildSingleChild(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError);
 	void Draw();
