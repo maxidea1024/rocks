@@ -482,9 +482,11 @@ TEST(PrefabArchetype_TableJudgement) {
     REQUIRE(warned.archetype);
     CHECK(warned.archetype->ChangedDefaults());
     // 판정 사본(spawn이 WorldBodyLoadOptions::judged로 넘긴다 — 12.3절).
-    CHECK(warned.archetype->Judged().changedDefaults.Size() == 1);
-    CHECK(warned.archetype->Judged().changedDefaults[0] == changed.bodyTypes[0].type);
-    CHECK(!warned.archetype->Judged().readOnly);
+    REQUIRE(warned.archetype->Graphs().Size() == 1);
+    const WorldBodyTableCheck& judged = warned.archetype->Graphs()[0].judged;
+    CHECK(judged.changedDefaults.Size() == 1);
+    CHECK(judged.changedDefaults[0] == changed.bodyTypes[0].type);
+    CHECK(!judged.readOnly);
     REQUIRE(scene.CopyInput(cooked, changed));
     changed.bodyTypes[0].classDefaults.bytes[0] ^= 1;
     Judged refused = Judge(scene, changed, C::Cooked);
@@ -637,9 +639,10 @@ TEST(PrefabArchetype_IndexesNodesAndRoots) {
         auto added = archetype->FindNode(ComponentNode);
         REQUIRE(added);
         CHECK(archetype->NodeInfo()[added.Value()].kind == PrefabNodeKind::Object);
-        REQUIRE(archetype->BodyTypes().Size() == types.Size());
+        REQUIRE(archetype->Graphs().Size() == 1);
+        REQUIRE(archetype->Graphs()[0].types.Size() == types.Size());
         for (usize index = 0; index < types.Size(); ++index) {
-            CHECK(archetype->BodyTypes()[index].type == types[index].type);
+            CHECK(archetype->Graphs()[0].types[index].type == types[index].type);
         }
 
         auto missing = archetype->FindNode(Guid{0x4d495353494e4700ull, 1});
@@ -649,9 +652,11 @@ TEST(PrefabArchetype_IndexesNodesAndRoots) {
 
     CHECK(scene.world->Shutdown());
     scene.world = UniquePtr<World>();
-    REQUIRE(archetype->Body().Size() == body.Size());
+    REQUIRE(archetype->Graphs().Size() == 1);
+    const Array<uint8>& kept = archetype->Graphs()[0].body;
+    REQUIRE(kept.Size() == body.Size());
     for (usize index = 0; index < body.Size(); ++index) {
-        CHECK(archetype->Body()[index] == body[index]);
+        CHECK(kept[index] == body[index]);
     }
 
     // 원형은 본문 타입 lease를 쥔다 — 쥔 동안 타입 등록 해제는 Busy다(놓으면 scene 소멸이

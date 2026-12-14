@@ -25,7 +25,8 @@ internal static partial class MetaTests
                 "ROCKS_FUNCTION(ScriptCallable, ScriptName = \"Spawn\", ScriptOneShot) static rocks::String Make(const rocks::Array<rocks::String>& names, " +
                 "rocks::WeakObjectRef<Thing> owner, const rocks::SoftObjectRef<Sound>& sound) noexcept;\n" +
                 "ROCKS_FUNCTION() void Hidden() noexcept;\n" +
-                "ROCKS_FUNCTION(ScriptCallable) rocks::Optional<rocks::int32> Limit() const noexcept;"));
+                "ROCKS_FUNCTION(ScriptCallable) rocks::Optional<rocks::int32> Limit() const noexcept;\n" +
+                "ROCKS_FUNCTION(ScriptCallable) rocks::Array<rocks::WeakObjectRef<Thing>> Near() const noexcept;"));
             using (JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(probe.BindingSchema)))
             {
                 JsonElement thing = BindingType(schema, "Thing");
@@ -46,7 +47,8 @@ internal static partial class MetaTests
                     "name=\"Count\",returns=\"Result<int32>\",pure=true",
                     "name=\"Spawn\",static=true,parameters=[{\"name\":\"names\",\"type\":\"Array<string>\"},{\"name\":\"owner\",\"type\":\"Thing?\"}," +
                         "{\"name\":\"sound\",\"type\":\"Soft<Sound>?\"}],returns=\"string\",oneShot=true",
-                    "name=\"Limit\",returns=\"int32?\""
+                    "name=\"Limit\",returns=\"int32?\"",
+                    "name=\"Near\",returns=\"Array<Thing>\""
                 ];
                 Verify.That(shapes.SequenceEqual(expected.Select(Compact)), "functions:\n" + string.Join("\n", shapes));
                 string text = File.ReadAllText(probe.BindingSchema);
@@ -125,7 +127,10 @@ internal static partial class MetaTests
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::Optional<rocks::int32>> TryAct() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::Guid key) noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Guid Act() noexcept;"),
-            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::ClassRef<Plain> type) noexcept;")],
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::ClassRef<Plain> type) noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::OrderedMap<rocks::String, rocks::int32> Act() noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::OrderedSet<rocks::int32> Act() noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::Array<rocks::int32>> TryAct() noexcept;")],
             "RMC2601", "");
         // 노출하지 않은 대상(RMC2602): ObjectHandle(rocks::Object), 비노출 클래스·enum.
         AddRejectGroup(context, "Meta.SparksFunctionTargets", [

@@ -40,6 +40,39 @@ struct PrefabArchetypeNodeType {
     Guid subobject{};
 };
 
+// 원형 그래프 import가 가리킬 원형 노드가 없다는
+// 표지다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E4 — 회수된 weak 대상·원형 밖 weak
+// 대상의 import. spawn은 null import로 넘겨 그 값이 null이다).
+inline constexpr uint32 PrefabGraphImportNone = 0xFFFFFFFFu;
+
+// 원형 부분 그래프 하나다(16.38.1절 E1): 원형 노드 순서의 이어진 구간 [firstNode, firstNode +
+// nodeCount)를 담은 graph v2 본문과 그 표다. 앞 그래프 끝이 다음 그래프 처음이다. 평범한 원형은
+// 그래프 하나, 노드 0개 원형은 그래프가 없다.
+struct PrefabArchetypeGraph {
+    explicit PrefabArchetypeGraph(Allocator& allocator) noexcept
+        : body(allocator), types(allocator), subobjects(allocator), imports(allocator),
+          importTypes(allocator), judged(allocator) {
+    }
+
+    // graph v2 본문 byte다(노드 i는 원형 노드 firstNode + i).
+    Array<uint8> body;
+    uint32 firstNode = 0;
+    uint32 nodeCount = 0;
+    // 이 그래프의 본문 타입·subobject 표다(WorldBodyTables — 원형 전체가 아니다).
+    Array<WorldBodyType> types;
+    Array<WorldBodySubobject> subobjects;
+    // 외부 번호 slot(1부터)이 가리키는 원형 노드 번호다(imports[slot − 1] — 다른 그래프 노드,
+    // 없으면 PrefabGraphImportNone). 그래프 하나면 빈다.
+    Array<uint32> imports;
+    // import마다 선언 타입이다(그 원형 노드의 타입 — 선언 subobject 노드는 소유 타입의 subobject
+    // 표로 푼다, PrefabGraphImportNone은 빈 TypeId — weak 전용 import). 원형 마무리가 imports로
+    // 채우고 spawn이 WorldBodyLoadOptions::importTypes로 넘긴다.
+    Array<TypeId> importTypes;
+    // 이 그래프 표의 판정이다(원형 Configuration() 구성 — spawn이 WorldBodyLoadOptions::judged로
+    // 넘겨 spawn마다 기본값 지문을 다시 세지 않는다, Docs/Design/Prefab 12.3절).
+    WorldBodyTableCheck judged;
+};
+
 // 편집기 층 원형의 추가 중첩 층 하나다(Docs/Design/Prefab 15.29.15절 — 층 원형을 만든 집합의
 // NestedInstance 추가 노드 순서).
 struct PrefabLayeredNested {
@@ -199,11 +232,15 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
 // 해석된 원형이다(불변 — SharedPtr<const PrefabArchetype>로 나눈다). 만든 뒤 바뀌지 않으므로
 // 어느 스레드에서나 읽는다. 본문 타입 TypeLease를 쥐므로 그 타입 등록 해제 전에 놓는다.
 //
-// 사용 예(PF3 spawn — 본문을 WorldBody로 해석한다):
-//   const PrefabArchetype& archetype = *shared;
-//   auto stage = BeginWorldBody(allocator, registry, types, access, archetype.Body(),
-//                               WorldBodyTables{archetype.BodyTypes(), archetype.BodySubobjects()},
-//                               load);
+// 사용 예(부분 그래프를 WorldBody로 해석한다 — spawn은 Prefab 내부 부품이 그래프를 한 transaction에
+// 함께 올린다, Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E5):
+//   for (const PrefabArchetypeGraph& graph : shared->Graphs()) {
+//       load.judged = &graph.judged;
+//       load.importTypes = graph.importTypes.View();
+//       auto stage = BeginWorldBody(allocator, registry, types, access, graph.body.View(),
+//                                   WorldBodyTables{graph.types.View(), graph.subobjects.View()},
+//                                   load);
+//   }
 class ROCKS_PREFAB_API PrefabArchetype {
 public:
     // 주소 별칭 사슬의 끝 표지다(같은 from 주소 Entity 열쇠의 별칭을 잇는 다음 번호 표 — 원형
@@ -237,22 +274,21 @@ public:
         return variantBase_;
     }
 
-    // 부분 그래프(본문 graph byte)다. PF2는 하나다(기준 사슬·중첩은 PF6).
-    Span<const uint8> Body() const noexcept {
-        return body_.View();
+    // 부분 그래프 목록이다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E1 — 원형 노드
+    // 순서의 이어진 구간, 평범한 원형과 MaxPrefabNodes 이하 펼침은 하나, 노드 0개 원형은 빈다).
+    // 노드 단위 표(NodeInfo·NodePaths·NodeEntity·NodeKey·NodeType·Roots)는 원형 전체 번호다.
+    //
+    // 사용 예:
+    //   for (const PrefabArchetypeGraph& graph : archetype.Graphs()) {
+    //       /* graph.body는 원형 노드 [graph.firstNode, graph.firstNode + graph.nodeCount) */
+    //   }
+    Span<const PrefabArchetypeGraph> Graphs() const noexcept {
+        return graphs_.View();
     }
 
-    // 본문 노드 순서의 노드 정보와 타입 표다(spawn이 WorldBody 해석에 넘긴다).
+    // 원형 노드 순서의 노드 정보다.
     Span<const PrefabNodeInfo> NodeInfo() const noexcept {
         return nodeInfo_.View();
-    }
-
-    Span<const WorldBodyType> BodyTypes() const noexcept {
-        return bodyTypes_.View();
-    }
-
-    Span<const WorldBodySubobject> BodySubobjects() const noexcept {
-        return bodySubobjects_.View();
     }
 
     // Outer 없는 노드(원형 root)의 노드 번호다(본문 노드 순서 — 평범한 원형은 NodeGuid 정렬,
@@ -323,18 +359,10 @@ public:
         return issues_.View();
     }
 
-    // 기본값 지문이 저장 때와 달랐던 타입이 있는지다(Editor만 — Warning과 계속): 표 판정이거나
-    // 펼친 층 원형 하나라도 그랬으면 참이다(15.17절).
-    bool ChangedDefaults() const noexcept {
-        return !judged_.changedDefaults.IsEmpty() || layerChangedDefaults_;
-    }
-
-    // 해석 때의 표 판정 결과다(readOnly는 늘 거짓 — 새 스키마는 해석이 거부한다). spawn이
-    // WorldBodyLoadOptions::judged로 넘겨 spawn마다 기본값 지문을 다시 세지 않는다(Docs/Design/
-    // Prefab 12.3절). Configuration() 구성의 판정이다(펼친 원형은 다시 인코딩한 표의 판정).
-    const WorldBodyTableCheck& Judged() const noexcept {
-        return judged_;
-    }
+    // 기본값 지문이 저장 때와 달랐던 타입이 있는지다(Editor만 — Warning과 계속): 그래프 표 판정
+    // 하나라도 그랬거나 펼친 층 원형 하나라도 그랬으면 참이다(15.17절). 판정은 그래프마다
+    // PrefabArchetypeGraph::judged다(readOnly는 늘 거짓 — 새 스키마는 해석이 거부한다).
+    bool ChangedDefaults() const noexcept;
 
     // 본문 타입 중 SoftEntityId 값을 가질 수 있는 타입이 있는지다(World MayHoldSoftEntityIds — 해석
     // 때 한 번). 거짓이면 spawn이 원형 안 SoftEntityId 다시 매기기를 건너뛴다(12.4절).
@@ -428,10 +456,8 @@ private:
     AssetId variantBase_{};
     ContentHash resolvedRevision_{};
     ClassDefaultsConfiguration configuration_ = ClassDefaultsConfiguration::Editor;
-    Array<uint8> body_;
+    Array<PrefabArchetypeGraph> graphs_;
     Array<PrefabNodeInfo> nodeInfo_;
-    Array<WorldBodyType> bodyTypes_;
-    Array<WorldBodySubobject> bodySubobjects_;
     // 노드마다 경로 번호, Entity, 주소 열쇠다(nodeInfo_와 같은 길이).
     Array<uint32> nodePaths_;
     Array<Guid> nodeEntities_;
@@ -465,9 +491,9 @@ private:
     SharedPtr<const PrefabArchetype> layeredBase_;
     // 층 원형이 쥔 상주 lease다(기준·층 prefab — AssetManager가 이 원형보다 오래 산다).
     Array<AssetLease> leases_;
-    // 본문 타입 lease다(원형이 사는 동안 타입 등록이 풀리지 않게 — 에셋 lease는 쥐지 않는다).
+    // 본문 타입 lease다(모든 그래프 표 — 원형이 사는 동안 타입 등록이 풀리지 않게, 에셋 lease는
+    // 쥐지 않는다).
     Array<TypeLease> types_;
-    WorldBodyTableCheck judged_;
     uint32 maxNestingHeight_ = 0;
     bool layerChangedDefaults_ = false;
     bool holdsSoftEntityIds_ = false;
@@ -495,10 +521,13 @@ ROCKS_PREFAB_API Result<void> CopyPrefabArchetypeInput(const Package& package,
 
 // a와 b가 같은 노드 모양인지다(Docs/Design/Prefab/16-Pf7bInPlace.ko.md 16.24.2절 C1·C2 — 제자리
 // 갱신 판정과 추적 항목 원형 바꾸기가 쓴다): 노드 수, 노드마다 NodeInfo(NodeGuid·종류·
-// SubobjectGuid)·본문 NodeTable(타입·Outer·종류·SubobjectGuid)·경로 번호, 본문 타입
-// 표(TypeId·스키마 버전), 경로 표(경로·transform·중첩 prefab), variant 기준이 모두 같으면 참이다.
-// 같으면 한 원형 노드 순서의 handle 표가 다른 원형에도 그대로 맞는다. 값(노드 Record 내용)은 보지
-// 않는다. 어느 스레드에서나 부른다. allocator는 NodeTable 읽기 임시 메모리다.
+// SubobjectGuid)·본문 NodeTable(타입·Outer·종류·SubobjectGuid — ReadPrefabArchetypeNodes)·경로
+// 번호, 그래프 구간·import 표와 그래프마다 본문 타입 표(TypeId·스키마 버전), 경로
+// 표(경로·transform· 중첩 prefab), variant 기준이 모두 같으면
+// 참이다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E8 — 노드가 같아도 그래프 구간이
+// 다르면 다른 모양이다). 같으면 한 원형 노드 순서의 handle 표가 다른 원형에도 그대로 맞는다.
+// 값(노드 Record 내용)은 보지 않는다. 어느 스레드에서나 부른다. allocator는 NodeTable 읽기 임시
+// 메모리다.
 //
 // 사용 예:
 //   auto same = SamePrefabArchetypeShape(allocator, *record->archetype, *next);
@@ -508,5 +537,51 @@ ROCKS_PREFAB_API Result<void> CopyPrefabArchetypeInput(const Package& package,
 ROCKS_PREFAB_API Result<bool> SamePrefabArchetypeShape(Allocator& allocator,
                                                        const PrefabArchetype& a,
                                                        const PrefabArchetype& b) noexcept;
+
+// archetype의 본문 NodeTable을 원형 노드 순서로 out에 담는다(Docs/Design/Prefab/
+// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E8 — 그래프마다 ReadGraphNodeTable을 부르고 outer를 원형
+// 번호로 옮긴다: 그래프 지역 outer + firstNode, 0은 그대로 — 원형 번호 + 1 표기). record는 원형
+// 그래프 byte를 가리킨다(원형이 사는 동안 유효 — 안의 참조 번호는 그래프 지역 번호 그대로다). out은
+// 들어올 때 비운다. 어느 스레드에서나 부른다. 노드 타입·Outer만 쓰는 곳(번호 다시 매기기·쿠킹
+// 평탄화·SamePrefabArchetypeShape)이 쓴다. record의 참조를 원형 노드로 읽으려면
+// ReadPrefabArchetypeRecords를 쓴다.
+//
+// 사용 예:
+//   Array<GraphNodeTableEntry> table(allocator);
+//   if (auto read = ReadPrefabArchetypeNodes(allocator, archetype, table); !read) { return read; }
+//   // table.Size() == archetype.NodeCount()
+//
+// 오류: NodeTable 읽기 오류(CorruptData 등), 할당 실패.
+ROCKS_PREFAB_API Result<void> ReadPrefabArchetypeNodes(Allocator& allocator,
+                                                       const PrefabArchetype& archetype,
+                                                       Array<GraphNodeTableEntry>& out) noexcept;
+
+// ReadPrefabArchetypeNodes와 같은 표를 out에 담되, record 안 참조 번호를 원형 번호 + 1로 옮긴
+// record를 가리킨다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E8). 그래프 record의
+// 참조는 그래프 지역 번호(같은 그래프 — 지역 번호 + 1)이거나 graph 외부 token(다른 그래프 — import
+// slot)이라, 원형 record의 참조를 원형 노드로 읽는 곳(override 수집의 원형 값 비교, 되돌리기 계획,
+// 제자리 갱신)이 이 함수를 쓴다. 그래프가 둘 이상이면 record를 storage에 복사하고
+// RewriteRecordReferences로 번호를 바꾼다: 지역 k → firstNode + k, 외부 slot →
+// imports[slot − 1] + 1(PrefabGraphImportNone이면 0 = null). 그래프 하나면 storage는 비고 record는
+// 원형 byte다. out·storage는 들어올 때 비운다. record는 storage(그래프 둘 이상)나 원형(하나)이 사는
+// 동안 유효하다 — storage를 옮기거나 고치지 않는다. types는 record 스키마를 걷는 데 쓴다.
+//
+// 사용 예:
+//   Array<GraphNodeTableEntry> table(allocator);
+//   Array<uint8> records(allocator);
+//   if (auto read = ReadPrefabArchetypeRecords(allocator, types, archetype, table, records); !read)
+//   {
+//       return read;
+//   }
+//   // FindRecordUnit(allocator, table[node].record, ...)의 참조 값은 원형 노드 번호 + 1이다.
+//
+// 오류: ReadPrefabArchetypeNodes의 오류, 지역 범위 밖·slot 범위 밖 번호 CorruptData(Error 로그),
+// 번호 표가 항등이 아닌 그래프(firstNode ≠ 0 또는 import 있음) record에 스키마로 걷지 못한 자리가
+// 있음 InvalidArgument(Error 로그 — 그 자리 번호를 옮길 수 없다), RewriteRecordReferences의 오류,
+// 할당 실패.
+ROCKS_PREFAB_API Result<void> ReadPrefabArchetypeRecords(Allocator& allocator, TypeRegistry& types,
+                                                         const PrefabArchetype& archetype,
+                                                         Array<GraphNodeTableEntry>& out,
+                                                         Array<uint8>& storage) noexcept;
 
 } // namespace rocks

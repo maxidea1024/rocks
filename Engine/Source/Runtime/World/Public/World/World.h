@@ -18,6 +18,7 @@
 #include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/ActorNoise.h>
+#include <World/ActorPlayObserver.h>
 #include <World/Physics/ExternalPhysicsNotice.h>
 #include <World/Subsystem.h>
 
@@ -1024,6 +1025,27 @@ public:
         }
     }
 
+    // Actor 시작·끝 관찰자를 둔다(UE APawn::OnPawnBeginPlay·AActor::OnEndPlay의 자리 —
+    // Docs/Design/AiRuntime 9.5절, 하나, null이면 끈다). AI perception 시스템이 Initialize에서
+    // 걸고 Deinitialize에서 뗀다. Started는 Actor가 Playing이 된 직후, Ending은 Started를 받은
+    // Actor의 정리 직전(OnFrameworkEndPlay 앞)이다.
+    //   world.SetActorPlayObserver(&OnActorPlay, this);    // Initialize
+    //   world.SetActorPlayObserver(nullptr, nullptr);      // Deinitialize
+    void SetActorPlayObserver(ActorPlayObserver observer, void* context) noexcept {
+        actorPlayObserver_ = observer;
+        actorPlayObserverContext_ = context;
+    }
+
+    // 걸린 Actor 관찰자다(없으면 null — 자리가 비었는지 보는 쪽이 쓴다).
+    ActorPlayObserver CurrentActorPlayObserver() const noexcept {
+        return actorPlayObserver_;
+    }
+
+    // 걸린 소음 처리기다(없으면 null).
+    NoiseHandler CurrentNoiseHandler() const noexcept {
+        return noiseHandler_;
+    }
+
     // --- 진단(Docs/Design/EngineRuntime 22.1절) ---
 
     // Tick 그래프를 사람이 읽는 줄로 out 끝에 붙인다: 단계마다 실행 순서대로 항목(타입#slot·hook·
@@ -1779,6 +1801,8 @@ private:
         bool transitioning = false;
         // 꺼진 채 시작 큐에서 빠졌다(활성화가 다시 넣는다).
         bool startDeferred = false;
+        // Actor 관찰자에 Started를 보냈다(정리 때 Ending을 보낸다 — Docs/Design/AiRuntime 9.5절).
+        bool playObserved = false;
         // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyActor(actor, hold)).
         bool discardOnDestroy = false;
         // 지연 변경 큐(모으는 쪽)에 있는 종류 비트다(ChangeQueuedBit — 큐를 바꿀 때 지운다).
@@ -2495,6 +2519,9 @@ private:
     // 소음 처리기와 그 context다(SetNoiseHandler).
     NoiseHandler noiseHandler_ = nullptr;
     void* noiseHandlerContext_ = nullptr;
+    // Actor 시작·끝 관찰자와 그 context다(SetActorPlayObserver).
+    ActorPlayObserver actorPlayObserver_ = nullptr;
+    void* actorPlayObserverContext_ = nullptr;
     // 시스템 상태를 다시 만들 Component다(MarkSystemStateDirty — 23.2절).
     Array<ObjectHandle> systemStateUpdates_{allocator_};
     // 기본이 아닌 물리 볼륨이다(AddPhysicsVolume — 35.14절).

@@ -460,4 +460,90 @@ TEST(PrefabInPlace_RemovedNodeSkipped) {
     CHECK(PartnerOf(scene.Edit(), main).IsNull());
 }
 
+// 4096을 넘는 배치(본문 1100 + 3000 노드 BigInner 중첩 둘 — 부분 그래프 셋, Docs/Design/Prefab/
+// 30-Pf8cPartialGraphs.ko.md 16.38.3절 PF8c2)도 원형 값만 바뀐 전파는 제자리 갱신이다: 그래프
+// 구간이 같아 같은 모양이고, 뒤 그래프 노드 handle이 그대로이며 값이 새 값이다. BigInner 첫 노드는
+// 같은 prefab Actor를 강한 참조하는 link이고 다시 저장할 때 대상을 바꾼다: 갱신 뒤 뒤 그래프 link가
+// 같은 중첩의 새 대상을 가리킨다(원형 record 참조를 원형 번호로 읽는다 — 16.38.1절 E8).
+TEST(PrefabInPlace_MultiGraphFollowsArchetype) {
+    constexpr uint64 BigInnerId = 5791;
+    constexpr const char* BigInnerPath = "/Game/Prefabs/BigInner";
+    constexpr uint32 InnerCount = 3000;
+    constexpr uint32 BodyCount = 1100;
+    constexpr usize Graphs = 3;
+    constexpr Guid BigFirst{0x42494731ull, 1};
+    constexpr Guid BigSecond{0x42494732ull, 2};
+    SaveScene save("prefab-in-place-multigraph");
+    REQUIRE(save.ready);
+    Allocator& allocator = save.scene.env.allocator;
+    World& world = *save.side.world;
+    REQUIRE(save.NewPrefab(BigInnerId, BigInnerPath));
+    Array<ObjectHandle> innerRoots(allocator);
+    REQUIRE(innerRoots.TryPushBack(save.Spawn<world_fixture::PrefabLinkActor>()));
+    while (innerRoots.Size() < InnerCount) {
+        REQUIRE(innerRoots.TryPushBack(save.Spawn<SaveActor>()));
+    }
+
+    const ObjectHandle link = innerRoots[0];
+    const ObjectHandle linked = innerRoots[1];
+    const ObjectHandle relinked = innerRoots[2];
+    auto point = [&](ObjectHandle target) noexcept {
+        auto pointed = world.With<world_fixture::PrefabLinkActor>(
+            link, [&](world_fixture::PrefabLinkActor& value) noexcept {
+                return world.Objects().SetReference(world.Access(), link, value.strong, target);
+            });
+        REQUIRE(pointed);
+    };
+    point(linked);
+    REQUIRE(save.Save(MakePrefabBodySaveInput(innerRoots.View()), BigInnerId));
+    auto first = save.Place(BigFirst, BigInnerId, Transform{});
+    auto second = save.Place(BigSecond, BigInnerId, Transform{});
+    REQUIRE(first && second);
+    Array<ObjectHandle> bodyRoots(allocator);
+    for (uint32 index = 0; index < BodyCount; ++index) {
+        REQUIRE(bodyRoots.TryPushBack(save.Spawn<SaveActor>()));
+    }
+
+    const PrefabInstanceId nestedIds[] = {first.Value(), second.Value()};
+    REQUIRE(save.Save(save.Input(nestedIds, bodyRoots.View()), OuterId));
+    auto placed = save.Place(FirstInstance, OuterId, Transform{});
+    REQUIRE(placed);
+    auto source = save.Archetype(OuterId);
+    REQUIRE(source);
+    const SharedPtr<const PrefabArchetype> before = source.Value().archetype;
+    REQUIRE(before->NodeCount() == BodyCount + 2 * InnerCount);
+    REQUIRE(before->Graphs().Size() == Graphs);
+    const Guid lastNode = EntityOf(world, innerRoots[InnerCount - 1]);
+    const Guid step[] = {BigSecond};
+    auto late = before->FindNode(Span<const Guid>(step, 1), lastNode);
+    REQUIRE(late);
+    CHECK(late.Value() >= before->Graphs()[Graphs - 1].firstNode);
+    const PrefabInstanceRecord* record = save.side.prefabs->FindInstance(placed.Value());
+    REQUIRE(record != nullptr);
+    REQUIRE(record->nodes.Size() == before->NodeCount());
+    const ObjectHandle handle = record->nodes[late.Value()];
+    REQUIRE(!handle.IsNull());
+
+    REQUIRE(SetScore(world, innerRoots[InnerCount - 1], RevisedScore));
+    point(relinked);
+    REQUIRE(save.Save(MakePrefabBodySaveInput(innerRoots.View()), BigInnerId));
+    PrefabRebaseResult result(allocator);
+    REQUIRE(RebasePrefabInstance(*save.side.sync, {}, placed.Value(), {}, result));
+    CheckInPlace(result, placed.Value());
+    const PrefabInstanceRecord* after = save.side.prefabs->FindInstance(placed.Value());
+    REQUIRE(after != nullptr);
+    CHECK(after->nodes[late.Value()] == handle);
+    CHECK(ScoreOf(world, handle) == RevisedScore);
+    auto secondLink = before->FindNode(Span<const Guid>(step, 1), EntityOf(world, link));
+    auto secondLinked = before->FindNode(Span<const Guid>(step, 1), EntityOf(world, relinked));
+    REQUIRE(secondLink && secondLinked);
+    CHECK(secondLink.Value() >= before->Graphs()[Graphs - 1].firstNode);
+    auto strong = world.With<world_fixture::PrefabLinkActor>(
+        after->nodes[secondLink.Value()],
+        [](world_fixture::PrefabLinkActor& value) noexcept { return value.strong.Handle(); });
+    REQUIRE(strong);
+    CHECK(!strong.Value().IsNull());
+    CHECK(strong.Value() == after->nodes[secondLinked.Value()]);
+}
+
 } // namespace rocks::prefab_placement_test::in_place_file

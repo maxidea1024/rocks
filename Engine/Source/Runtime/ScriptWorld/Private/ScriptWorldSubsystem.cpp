@@ -7,6 +7,7 @@
 #include <ScriptWorld/ScriptSession.h>
 #include <ScriptWorld/ScriptAudioSystem.generated.h>
 #include <ScriptWorld/ScriptInputSystem.generated.h>
+#include <ScriptWorld/ScriptPhysicsSystem.generated.h>
 #include <ScriptWorld/ScriptWorldContext.generated.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <ScriptWorld/WorldService.generated.h>
@@ -142,6 +143,12 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
         placed = PlaceAudio(world);
     }
 
+    // `World.Physics` 객체(27장 31.1절 i-D1)도 같은 자리·같은 수명이다.
+    if (placed) {
+        failed = "World.Physics";
+        placed = PlacePhysics(world);
+    }
+
     // `Input` 문맥 객체(20장 24.13절 c4b-D1)도 같은 자리·같은 수명이다.
     if (placed) {
         failed = "Input";
@@ -205,8 +212,20 @@ void ScriptWorldSubsystem::ReleaseContext() noexcept {
         static_cast<void>(runtime->Host().SetContext(ScriptContextKind::Input, ObjectHandle{}));
     }
 
+    // 놓은 뒤의 `World.Physics` 호출은 World에 닿지 않는다(i-D1 — 없음과 Warning).
+    if (world_ != nullptr && physics_.IsValid()) {
+        auto physics = world_->Objects().ResolveForWrite<ScriptPhysicsSystem>(world_->Access(),
+                                                                              physics_.Handle());
+        if (physics) {
+            if (auto pointer = physics.Value().Get(); pointer) {
+                pointer.Value()->world = nullptr;
+            }
+        }
+    }
+
     context_.Reset();
     inputContext_.Reset();
+    physics_.Reset();
 }
 
 void ScriptWorldSubsystem::Unwind(World& world) noexcept {
@@ -362,6 +381,40 @@ Result<void> ScriptWorldSubsystem::PlaceAudio(World& world) noexcept {
     // 참조를 넣으면 RootRef(audio)를 놓아도 문맥 객체가 쥔다.
     return world.Objects().SetReference(access, context_.Handle(), pointer.Value()->audio,
                                         audio.Value().Handle());
+}
+
+Result<void> ScriptWorldSubsystem::PlacePhysics(World& world) noexcept {
+    const ObjectAccessContext access = world.Access();
+    auto made = world.Objects().NewObject<ScriptPhysicsSystem>(
+        access, ObjectTypeIdOf<ScriptPhysicsSystem>());
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    physics_ = Move(made.Value());
+    auto physics = world.Objects().ResolveForWrite<ScriptPhysicsSystem>(access, physics_.Handle());
+    if (!physics) {
+        return Result<void>::Failure(physics.Error());
+    }
+
+    auto system = physics.Value().Get();
+    if (!system) {
+        return Result<void>::Failure(system.Error());
+    }
+
+    system.Value()->world = &world;
+    auto owner = world.Objects().ResolveForWrite<ScriptWorldContext>(access, context_.Handle());
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    auto pointer = owner.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    return world.Objects().SetReference(access, context_.Handle(), pointer.Value()->physics,
+                                        physics_.Handle());
 }
 
 Result<void> ScriptWorldSubsystem::HoldService(World& world, ObjectHandle object,

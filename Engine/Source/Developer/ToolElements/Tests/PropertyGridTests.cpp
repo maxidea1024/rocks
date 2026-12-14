@@ -1423,18 +1423,18 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
     bench.Frame(0);
     CHECK(grid.Spacing().searchPadding == 9.0f && grid.Spacing().valuePadding == Vec4(14, 0, 3, 0));
     const auto before = [](const Element& child) noexcept {
-        return static_cast<const StackPanel*>(child.Parent())->FindSlotLayout(child)->before;
+        return StaticElementCast<StackPanel>(child.Parent())->FindSlotLayout(child)->before;
     };
 
     // 격자 칸: 검색 줄 네 변·보기 설정 단추 앞, 트리 칸, 빈 결과 칸.
     const Element& bar = *grid.Search()->Parent();
-    const StackSlot* barSlot = static_cast<const StackPanel*>(bar.Parent())->FindSlotLayout(bar);
+    const StackSlot* barSlot = StaticElementCast<StackPanel>(bar.Parent())->FindSlotLayout(bar);
     REQUIRE(barSlot);
     CHECK(barSlot->before == 9.0f && barSlot->after == 9.0f && barSlot->crossBefore == 9.0f &&
           barSlot->crossAfter == 9.0f);
     CHECK(before(*grid.ViewOptionsButton()) == 9.0f);
-    CHECK(static_cast<const Frame*>(grid.Tree()->Parent())->GetPadding() == Vec4(0, 0, 0, 3));
-    CHECK(static_cast<const Frame*>(grid.EmptyMessage()->Parent())->GetPadding() ==
+    CHECK(StaticElementCast<Frame>(grid.Tree()->Parent())->GetPadding() == Vec4(0, 0, 0, 3));
+    CHECK(StaticElementCast<Frame>(grid.EmptyMessage()->Parent())->GetPadding() ==
           Vec4(4, 30, 4, 4));
 
     // 속성 행: 값 칸·오른쪽 열 칸·이름 앞·화살표 앞.
@@ -1443,15 +1443,15 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
             location->NameLabel());
     // 값 부품 → 쌓기 → 폭 제한(SizeBox — 35.16절) → 값 칸 Frame이다.
     const Element* valueCell = location->ValueElement()->Parent()->Parent()->Parent();
-    CHECK(static_cast<const Frame*>(valueCell)->GetPadding() == Vec4(14, 0, 3, 0));
-    CHECK(static_cast<const Frame*>(location->ResetButton()->Parent())->GetPadding() ==
+    CHECK(StaticElementCast<Frame>(valueCell)->GetPadding() == Vec4(14, 0, 3, 0));
+    CHECK(StaticElementCast<Frame>(location->ResetButton()->Parent())->GetPadding() ==
           Vec4(3, 0, 3, 0));
     CHECK(before(*location->NameLabel()) == 5.0f);
     const Element& nameCell = *location->NameLabel()->Parent();
     usize expanderGaps = 0;
     for (usize i = 0; i < nameCell.ChildCount(); ++i) {
         const auto* slot =
-            static_cast<const StackPanel&>(nameCell).FindSlotLayout(*nameCell.ChildAt(i));
+            StaticElementCast<StackPanel>(nameCell).FindSlotLayout(*nameCell.ChildAt(i));
         expanderGaps += slot && slot->minSize == PropertyGridExpanderWidth && slot->before == 4.0f;
     }
 
@@ -1461,7 +1461,7 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
     PropertyGridPropertyRow* second = bench.PropertyRow(SecondTagKey);
     REQUIRE(second && second->NameLabel() && second->ElementMenu());
     const Element& word = *second->NameLabel();
-    const auto& nameStack = static_cast<const StackPanel&>(*word.Parent());
+    const auto& nameStack = StaticElementCast<StackPanel>(*word.Parent());
     // "Index"·"["·n·"]" 네 칸이다.
     REQUIRE(nameStack.ChildCount() == 4);
     CHECK(nameStack.FindSlotLayout(*nameStack.ChildAt(1))->before == 5.0f);
@@ -1470,7 +1470,7 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
     // 범주 행: 화살표 앞·이름 앞, 아래 여백(줄 높이 = 행 높이 - 3).
     Element* category = grid.RowElement(TransformKey);
     REQUIRE(category && category->ChildCount() == 1);
-    const auto& categoryStack = static_cast<const StackPanel&>(*category->ChildAt(0));
+    const auto& categoryStack = StaticElementCast<StackPanel>(*category->ChildAt(0));
     REQUIRE(categoryStack.ChildCount() == 2);
     CHECK(categoryStack.FindSlotLayout(*categoryStack.ChildAt(0))->before == 4.0f);
     CHECK(categoryStack.FindSlotLayout(*categoryStack.ChildAt(1))->before == 7.0f);
@@ -1479,7 +1479,7 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
     // 고급 행(칸을 다시 쓰는 행): 화살표 앞·글자 앞.
     Element* advanced = grid.RowElement(TransformKey | PropertyGridAdvancedKeyBit);
     REQUIRE(advanced && advanced->ChildCount() >= 1);
-    const auto& advancedStack = static_cast<const StackPanel&>(*advanced->ChildAt(0));
+    const auto& advancedStack = StaticElementCast<StackPanel>(*advanced->ChildAt(0));
     REQUIRE(advancedStack.ChildCount() == 2);
     CHECK(advancedStack.FindSlotLayout(*advancedStack.ChildAt(0))->before == 4.0f);
     CHECK(advancedStack.FindSlotLayout(*advancedStack.ChildAt(1))->before == 7.0f);
@@ -1494,7 +1494,7 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
     CHECK(grid.Spacing().indexGap == 5.0f);
     PropertyGridPropertyRow* kept = bench.PropertyRow(SecondTagKey);
     REQUIRE(kept && kept->NameLabel());
-    const auto& keptStack = static_cast<const StackPanel&>(*kept->NameLabel()->Parent());
+    const auto& keptStack = StaticElementCast<StackPanel>(*kept->NameLabel()->Parent());
     REQUIRE(keptStack.ChildCount() == 4);
     CHECK(keptStack.FindSlotLayout(*keptStack.ChildAt(1))->before == 5.0f);
     bench.app.Shutdown();

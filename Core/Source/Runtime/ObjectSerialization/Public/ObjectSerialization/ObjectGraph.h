@@ -237,6 +237,18 @@ struct ObjectGraphSaveOptions {
     bool referencesOnly = false;
 };
 
+// graph Record 안 참조 값(U32 wire)에서 외부 참조를 가르는 비트다. 0은 null, 1..노드 수는 그
+// graph의 노드(local ID), GraphExternalReferenceBit | slot(1 ≤ slot ≤ 외부 참조 수)은 외부 참조
+// slot이다. 원형 record의 참조를 다른 번호 체계로 옮기는 곳(프리팹 부분 그래프 —
+// Docs/Design/Prefab/ 30-Pf8cPartialGraphs.ko.md 16.38.1절 E8)이 RewriteRecordReferences 콜백에서
+// 쓴다.
+//
+// 사용 예:
+//   if ((wire & GraphExternalReferenceBit) != 0) {
+//       const uint32 slot = wire & ~GraphExternalReferenceBit;   // imports[slot - 1]
+//   }
+inline constexpr uint32 GraphExternalReferenceBit = 0x80000000u;
+
 // 외부 참조 대상 하나다(저장의 Admit 정책이 Import로 쓴 대상 — slot 순서 = 첫 출현 순,
 // Docs/Design/ObjectFoundations.ko.md 5.3절). A1이 ObjectImports·Dependencies를 만든다.
 struct GraphExternal {
@@ -787,6 +799,16 @@ public:
     //       auto summary = stage.NodeSummary(node);   // type·outer·선언 subobject·version
     //   }
     Result<GraphNodeSummary> NodeSummary(usize node) const noexcept;
+
+    // node 위치 노드 값 가운데 외부 참조 i의 importMask[i − 1]가 0이 아닌 참조 값의 수다(배열
+    // 원소마다, weak 포함 — Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 W3: 프리팹
+    // spawn이 다른 부분 그래프의 삭제 노드를 가리키는 값을 센다). 건너뛴 노드는 0이다.
+    //
+    // 사용 예:
+    //   auto count = stage.CountImportReferences(node, removedImports.View());
+    //
+    // 오류: Validate 성공 전·범위 밖·importMask 길이가 외부 참조 수와 다름 InvalidArgument.
+    Result<uint32> CountImportReferences(usize node, Span<const uint8> importMask) const noexcept;
 
     // 2b: 1단계가 보관한 필드를 staged 객체에 쓴다(노드 참조는 2a의 handle로, 외부 참조 i는
     // imports[i − 1]로 바꾼다). imports는 생존 객체 또는 이 트랜잭션의 객체(같은 트랜잭션에 올린

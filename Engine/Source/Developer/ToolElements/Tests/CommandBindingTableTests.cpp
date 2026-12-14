@@ -3,8 +3,8 @@
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
-#include <ToolElements/Private/Controls/CommandBindingRow.h>
-#include <ToolElements/Private/PropertyGrid/PropertyGridRowIndent.h>
+#include <ToolElements/Controls/CommandBindingRow.h>
+#include <ToolElements/PropertyGrid/PropertyGridRowIndent.h>
 #include <ToolElements/PropertyGrid/PropertyGridConstants.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
@@ -775,7 +775,7 @@ TEST(ToolElements_ChordAndBindingSpacingFollowTheme) {
     // 위 줄 간격만 바뀌면 행은 그대로(다시 짓지 않음)이고 두 칸 간격만 바뀐다.
     MenuAnchor& resetAll = *table.Value()->ResetAllButton();
     const auto topGap = [&resetAll]() noexcept {
-        return static_cast<StackPanel*>(resetAll.Parent())->FindSlotLayout(resetAll)->before;
+        return StaticElementCast<StackPanel>(resetAll.Parent())->FindSlotLayout(resetAll)->before;
     };
     CHECK(topGap() == DefaultMetricValue(CommandBindingTableTopGapMetric));
     // 소유 참조를 쥐어 다시 지어져도 옛 칸 주소가 새 칸에 다시 쓰이지 않게 한다.
@@ -834,15 +834,15 @@ TEST(ToolElements_ChordAndBindingSpacingFollowTheme) {
     REQUIRE(bench.Frame());
     REQUIRE(bench.Click(resetAll));
     REQUIRE(bench.Frame());
-    auto* confirm = static_cast<Frame*>(resetAll.MenuContent());
+    auto* confirm = StaticElementCast<Frame>(resetAll.MenuContent());
     REQUIRE(confirm && confirm->ChildCount() == 1);
     CHECK(confirm->GetPadding() == Vec4(9, 7, 9, 7));
     // 간격은 자식 사이에만 키 값 그대로다(칸 여백은 없다).
-    const auto* confirmColumn = static_cast<const StackPanel*>(confirm->ChildAt(0));
+    const auto* confirmColumn = StaticElementCast<StackPanel>(confirm->ChildAt(0));
     REQUIRE(confirmColumn->ChildCount() == 2);
     CHECK(confirmColumn->GetSpacing() == 10.0f);
     CHECK(confirmColumn->FindSlotLayout(*confirmColumn->ChildAt(1))->before == 0.0f);
-    const auto* confirmButtons = static_cast<const StackPanel*>(confirmColumn->ChildAt(1));
+    const auto* confirmButtons = StaticElementCast<StackPanel>(confirmColumn->ChildAt(1));
     CHECK(confirmButtons->GetSpacing() == 10.0f);
     const StackSlot* cancelSlot = confirmButtons->FindSlotLayout(*confirmButtons->ChildAt(1));
     CHECK(cancelSlot->before == 0.0f && cancelSlot->after == 0.0f &&
@@ -897,10 +897,10 @@ TEST(ToolElements_ChordEditBoxSpacingFollowsTheme) {
     bench.Release(input::Key::LeftControl);
     REQUIRE(bench.Frame());
     REQUIRE(chord.Value()->IsOpen());
-    auto* panel = static_cast<Frame*>(chord.Value()->MenuContent());
+    auto* panel = StaticElementCast<Frame>(chord.Value()->MenuContent());
     REQUIRE(panel && panel->ChildCount() == 1);
     CHECK(panel->GetPadding() == Vec4(9, 7, 9, 7));
-    const auto* column = static_cast<const StackPanel*>(panel->ChildAt(0));
+    const auto* column = StaticElementCast<StackPanel>(panel->ChildAt(0));
     REQUIRE(column->ChildCount() == 2);
     CHECK(column->GetSpacing() == 10.0f);
     CHECK(column->FindSlotLayout(*column->ChildAt(1))->before == 0.0f);
@@ -911,7 +911,7 @@ TEST(ToolElements_ChordEditBoxSpacingFollowsTheme) {
     }
 
     REQUIRE(overrideRow && overrideRow->ChildCount() == 2);
-    CHECK(static_cast<const StackPanel*>(overrideRow)->GetSpacing() == 10.0f);
+    CHECK(StaticElementCast<StackPanel>(overrideRow)->GetSpacing() == 10.0f);
     bench.Press(input::Key::Escape);
     REQUIRE(bench.Frame());
     bench.app.Shutdown();

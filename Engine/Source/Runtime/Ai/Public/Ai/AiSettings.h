@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Ai/AiMoveDefaults.h>
+#include <Ai/AiPerceptionDefaults.h>
+#include <Collision/CollisionTypes.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
 
@@ -23,8 +25,8 @@ ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Ai"))
 struct AiSettings {
     ROCKS_GENERATED_BODY()
 
-    // 리플렉션 검증 hook이다: acceptanceRadius가 비유한이거나 음수면 Warning 뒤 InvalidArgument
-    // (그 층을 얹지 않는다).
+    // 리플렉션 검증 hook이다: acceptanceRadius·perception 수 값이 비유한이거나 음수, trace·질의
+    // 수가 1 미만, 중요도 상한이 0 이하면 Warning 뒤 InvalidArgument(그 층을 얹지 않는다).
     ROCKS_AI_API static Result<void> Validate(const AiSettings& settings) noexcept;
 
     // world 설정 문맥에 등록된 값이다. 설정 문맥이 없거나(시험·도구 World — 정상이라 로그하지
@@ -45,6 +47,47 @@ struct AiSettings {
     // 옆걸음을 허용하는지다(UE bAllowStrafing).
     ROCKS_PROPERTY(Edit, Category = "Movement", Help = "New Move To nodes allow strafing.")
     bool allowStrafing = AiMoveDefaults::AllowStrafing;
+
+    // --- perception(Docs/Design/AiRuntime 9.7절 — AiPerceptionDefaults) ---
+
+    // 만료된 자극만 남은 대상을 잊는다(UE bForgetStaleActors).
+    ROCKS_PROPERTY(Edit, Category = "Perception",
+                   Help = "Forget sensed actors whose stimuli all expired.")
+    bool forgetStaleActors = AiPerceptionDefaults::ForgetStaleActors;
+    // sight 감각의 trace 채널이다(UE DefaultSightCollisionChannel).
+    ROCKS_PROPERTY(Edit, Category = "Perception", Help = "Trace channel of the sight sense.")
+    CollisionChannel defaultSightCollisionChannel =
+        AiPerceptionDefaults::DefaultSightCollisionChannel;
+    // 자극 나이를 더하는 주기(초)다(UE PerceptionAgingRate).
+    ROCKS_PROPERTY(Edit, Category = "Perception", Units = "Seconds",
+                   Help = "Interval in seconds between stimulus aging steps.")
+    float perceptionAgingRate = AiPerceptionDefaults::PerceptionAgingRate;
+    // 소리 속도²다(UE SpeedOfSoundSq — 0이면 바로 듣는다).
+    ROCKS_PROPERTY(Edit, Category = "Perception",
+                   Help = "Squared speed of sound. Zero delivers heard noises at once.")
+    float hearingSpeedOfSoundSq = AiPerceptionDefaults::HearingSpeedOfSoundSq;
+    // sight 갱신 한 번의 trace 수 상한이다(UE MaxTracesPerTick).
+    ROCKS_PROPERTY(Edit, Category = "Perception", Help = "Sight traces per update.")
+    int32 sightMaxTracesPerTick = AiPerceptionDefaults::SightMaxTracesPerTick;
+    // 시간 조각을 확인하는 질의 간격이다(UE MinQueriesPerTimeSliceCheck).
+    ROCKS_PROPERTY(Edit, Category = "Perception", Help = "Sight queries between time slice checks.")
+    int32 sightMinQueriesPerTimeSliceCheck = AiPerceptionDefaults::SightMinQueriesPerTimeSliceCheck;
+    // sight 갱신 한 번의 시간 상한(초)이다(UE MaxTimeSlicePerTick).
+    ROCKS_PROPERTY(Edit, Category = "Perception", Units = "Seconds",
+                   Help = "Time budget in seconds of one sight update.")
+    double sightMaxTimeSlicePerTick = AiPerceptionDefaults::SightMaxTimeSlicePerTick;
+    // 이 거리 안의 대상은 최고 중요도다(UE HighImportanceQueryDistanceThreshold).
+    ROCKS_PROPERTY(Edit, Category = "Perception", Units = "Centimeters",
+                   Help = "Targets closer than this distance get the highest sight priority.")
+    float sightHighImportanceQueryDistanceThreshold =
+        AiPerceptionDefaults::SightHighImportanceQueryDistanceThreshold;
+    // 질의 중요도 상한이다(UE MaxQueryImportance).
+    ROCKS_PROPERTY(Edit, Category = "Perception", Help = "Highest sight query importance.")
+    float sightMaxQueryImportance = AiPerceptionDefaults::SightMaxQueryImportance;
+    // 시야 반경 끝의 질의 중요도다(UE SightLimitQueryImportance).
+    ROCKS_PROPERTY(Edit, Category = "Perception",
+                   Help = "Sight query importance at the edge of the sight radius.")
+    float sightLimitQueryImportance = AiPerceptionDefaults::SightLimitQueryImportance;
 };
 
 } // namespace rocks

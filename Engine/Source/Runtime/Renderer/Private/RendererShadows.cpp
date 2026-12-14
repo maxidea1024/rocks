@@ -272,7 +272,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
             if (local) {
                 if (auto pushed = shadows_.staticCasters.TryPushBack(
-                        ShadowStaticCaster{row, scene.DirtyFrame(row)});
+                        ShadowStaticCaster{row, scene.ShapeFrame(row)});
                     !pushed) {
                     return pushed;
                 }

@@ -72,8 +72,16 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | `UGameplayStatics::SpawnSoundAttached`·`UAudioComponent::bAutoDestroy` | `AudioWorldSubsystem::SpawnSoundAttached`·`AudioComponent::autoDestroy`(8.21절) |
 | `UAITask`·`UAITask_MoveTo`·`EAITaskPriority`·`UAIResource_Movement`·`UAIResource_Logic`·`EAIOptionFlag` | `AiTask`·`AiTaskMoveTo`·`AiTaskPriority`·`AiResourceMovement`·`AiResourceLogic`·`AiOptionFlag` |
 | `UAIPerceptionSystem`·`UAIPerceptionComponent`·`UAIPerceptionStimuliSourceComponent` | `AiPerceptionSystem`·`AiPerceptionComponent`·`AiPerceptionStimuliSourceComponent`(CD24) |
-| `UAISense_*`·`UAISenseConfig_*` | `AiSense*`·`AiSenseConfig*` |
-| `IGenericTeamAgentInterface`·`FGenericTeamId` | `GenericTeamAgent`·`GenericTeamId` |
+| `UAISense_*`·`UAISenseConfig_*` | `AiSense*`·`AiSenseConfig*`(9.9절) |
+| `IGenericTeamAgentInterface`·`FGenericTeamId`·`ETeamAttitude`·`GetGenericTeamId`·`SetGenericTeamId` | `IGenericTeamAgent`·`GenericTeamId`·`TeamAttitude`·`TeamId`·`SetTeamId`(Gameplay — 9.2절) |
+| `IAIPerceptionListenerInterface`·`IAISightTargetInterface`·`FCanBeSeenFromContext`·`UAISense_Sight::EVisibilityResult` | `IAiPerceptionListener`(Gameplay)·`IAiSightTarget`·`AiCanBeSeenFromContext`·`AiSightVisibility` |
+| `FAISenseID`·`FPerceptionChannelAllowList`·`FAIStimulus`·`FAISenseAffiliationFilter`·`EAISenseNotifyType` | `AiSenseId`·`AiSenseMask`·`AiStimulus`·`AiSenseAffiliationFilter`·`AiSenseNotifyType` |
+| `FPerceptionListener`·`FPerceptionListenerID`·`FActorPerceptionInfo` | `AiPerceptionListener`·`AiPerceptionListenerId`·`AiActorPerceptionInfo` |
+| `FAINoiseEvent`·`FAIDamageEvent`·`FAITouchEvent`·`FAITeamStimulusEvent`·`FAIPredictionEvent` | `AiNoiseEvent`·`AiDamageEvent`·`AiTouchEvent`·`AiTeamStimulusEvent`·`AiPredictionEvent` |
+| `OnPerceptionUpdated`·`OnTargetPerceptionUpdated`·`OnTargetPerceptionInfoUpdated`·`OnTargetPerceptionForgotten` | `AiPerceptionObserver`·`AiPerceptionNoticeKind`(9.11절) |
+| `AActor::GetActorEyesViewPoint`·`GetTargetLocation`·`GetVelocity` | `Actor::ActorEyesViewPoint`·`TargetLocation`·`Velocity`(9.3절) |
+| `APawn::OnPawnBeginPlay`·`AActor::OnEndPlay`(perception이 쓰는 몫) | `World::SetActorPlayObserver`·`ActorPlayChange`(9.5절) |
+| `FAISystem::CheckIsTargetInSightCone`·`FAISystem::InvalidRange` | `AiSightCone::IsTargetInSightCone`·`AiInvalidRange` |
 
 ### 1.5 단계
 
@@ -83,7 +91,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AI2 | behavior tree 핵심: 에셋, 노드 기반, template 준비(실행 순번·memory 배치), 실행기(탐색·결과·latent task·중단·decorator 관찰자 중단·service·보조 노드 Tick·하위 트리·동적 하위 트리·일시 정지·다시 시작), AI 메시지, 자원 잠금, AiController `RunBehaviorTree`·`UseBlackboard`. AI2a–AI2d로 나눈다(3.1절) | AI1 |
 | AI3 | gameplay task(`GameplayTasks` 모듈)와 AI task(`AiTask`·`AiTaskMoveTo`), AiController 자원 잠금·`MoveTo` task 연결. AI3a(모듈·Gameplay 연결)와 AI3b(AI task)로 나눈다(7장) | AI2 |
 | AI4 | 표준 노드(1.1절 목록)와 값 또는 key. AI4a(값 또는 key·blackboard·흐름 노드), AI4b(이동·공간 노드·task owner·AI 설정), AI4c(태그·매체 노드)로 나눈다(8장, AID36) | AI2, AI3 |
-| AI5 | perception: 시스템, 감각 6종, 컴포넌트 둘, team, `LineOfSightTo`, AiController 연결. hearing이 World 소음 처리기를 건다(8.20절) | AI1, AI4c1(소음 보고), 물리 trace(CR16) |
+| AI5 | perception: 시스템, 감각 6종, 컴포넌트 둘, team, `LineOfSightTo`, AiController 연결. hearing이 World 소음 처리기를 건다(8.20절). AI5a(team·시야 검사·World 관찰자·AiController 연결·설정), AI5b(시스템·컴포넌트 둘·사건 감각 5종), AI5c(sight)로 나눈다(9장, AID49) | AI1, AI4c1(소음 보고), 물리 trace(CR16) |
 | AI6 | smart link(`NavLinkCustomComponent`), RVO 회피(`AvoidanceManager`) | NV6, CM13 |
 | AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`) | AI4, Sparks 엔진 연동(EI) |
 | AI8 | EQS(질의 에셋·관리자·생성기·시험·문맥, `BtServiceRunEqs`·`BtTaskRunEqsQuery`) | AI4 |
@@ -145,6 +153,15 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID46 | 소음은 `Actor::MakeNoise`가 World 처리기 자리 하나(`SetNoiseHandler`)로 보내고 AI5 hearing이 처리기를 건다(8.20절) | UE 정적 delegate를 World마다로. 내는 쪽과 듣는 쪽을 나눠 AI4c가 AI5를 기다리지 않는다 |
 | AID47 | PlayAnimation·PlaySound의 에셋은 값 또는 key가 아닌 상수다. PlayAnimation은 soft 참조(`SkeletalMeshComponent::PlayAnimation`이 받는 꼴), PlaySound는 BT 에셋의 hard 참조 `ObjectRef<SoundSource>`이고 template을 만들 때 `MakePlayable`로 재생 스냅숏을 만든다(8.21절, 개정 24) | blackboard Object key는 World handle이다(AID4). 에셋 → 에셋 hard 참조는 UE `USoundCue*`처럼 BT 에셋과 함께 적재된다. 실행 노드는 Registry 없이 스냅숏만 쓴다 |
 | AID48 | PlayAnimation 길이는 Tick이 지난 시간을 세고 클립 로드 뒤 `playLength`와 비교한다. PlaySound는 EngineAudio `SpawnSoundAttached`(autoDestroy component)를 더해 쓴다(8.21절) | 클립이 비동기 로드다. UE `SpawnSoundAttached`와 같은 수명(재생이 끝나면 사라지는 component) |
+| AID49 | AI5를 AI5a(team·Actor 시점·`LineOfSightTo`·World 관찰자·AiController 연결·설정), AI5b(형식·감각 기반·시스템·컴포넌트 둘·사건 감각 5종), AI5c(sight)로 나눈다(9.1절) | AI5a는 Gameplay·World만 바꾼다. sight(UE 1100줄)는 질의 예산 규칙이 따로다 |
+| AID50 | team 형식·`IGenericTeamAgent`·`IAiPerceptionListener`는 Gameplay `Gameplay/Ai/`에 둔다. UE `Get` 접두는 빼고 `TeamId`·`SetTeamId`다(9.2·9.6절) | `AiController`(Gameplay)가 구현한다. Gameplay는 Ai를 모른다(ERD122, AID18 선례) |
+| AID51 | team 판정 함수는 프로세스 하나의 atomic 함수 포인터다(9.2절) | UE 정적 `TFunction`과 같은 범위다. 판정은 게임 규칙이라 World마다 다르지 않다 |
+| AID52 | `AiPerceptionSystem`은 따로 WorldSubsystem이다(9.10절) | UE는 `UAISystem`이 만든다. Rocks subsystem은 서로를 들고 있지 않고 `GetSubsystem`으로 찾는다 |
+| AID53 | Pawn 시작·Actor 끝 알림은 World 관찰자 자리 하나(`SetActorPlayObserver`)다. perception이 Pawn만 고른다(9.5절) | UE 정적 `OnPawnBeginPlay`와 Actor마다 `OnEndPlay` delegate를 World마다 하나로. World는 Pawn을 모른다 |
+| AID54 | 감각 종류는 시스템 표에 등록하고 내장 6종 id는 0–5다. config는 `InstancedStruct<AiSenseConfig>` 파생 struct이고 config 형식이 감각 종류를 정한다(9.9절) | UE `Instanced` config 객체·`Implementation` 클래스의 자리. Rocks component 속성은 하위 객체 대신 InstancedStruct를 쓴다 |
+| AID55 | sight는 동기 trace만 들인다. 비동기 trace·`Pending`·대기 목록은 물리 비동기 장면 질의가 생기면 더한다(9.14절) | Rocks 물리에 비동기 trace가 없다. UE 기본도 동기(`bUseAsynchronousTraceForDefaultSightQueries = false`)다 |
+| AID56 | perception 통지는 delegate 목록 하나와 통지 종류 넷이다(9.11절) | UE dynamic multicast 넷. blackboard 관찰자와 같은 모양 |
+| AID57 | `LineOfSightTo` view point는 `Optional`, `ActorEyesViewPoint`는 bool을 돌려준다(9.3·9.4절) | UE는 0 벡터를 "없음"으로 써서 원점의 시점이 실패한다 |
 
 ### 1.7 개정 이력
 
@@ -157,6 +174,9 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 23(2026-12-14): AI4c1 구현 — 구현에서 정한 세부를 8.24절에 반영(World 밖 cooldown, 공용 도우미, 노드 파일, 실패 로그, 실행 값 설명, 시험 fixture).
 - 개정 24(2026-12-14): AI4c2 설계 바로잡음 — PlaySound 사운드를 hard 참조 `ObjectRef<SoundSource>`와 만들 때 재생 스냅숏으로(8.21절, AID47). 처음 설계의 soft 참조는 BT 실행 노드에 적재 경로가 없었다.
 - 개정 25(2026-12-14): AI4c2 구현 — 구현에서 정한 세부를 8.25절에 반영(파일·모듈 의존, PlayAnimation 첫 Tick과 loader 없는 World, 설명, 스냅숏 allocator, EngineAudio autoDestroy 콜백, 시험). AI4 끝.
+- 개정 28(2026-12-14): AI5b 구현 — 구현에서 정한 세부를 9.18절에 반영(파일, AI5b 감각 번호, 감각 이름 상수·이름 pool, 표와 handle 해시, 뒤늦은 설정 등록, Pawn instigator, 로그, 시험), UE와 다른 점 13.
+- 개정 27(2026-12-14): AI5a 구현 — 구현에서 정한 세부를 9.17절에 반영(파일, `TeamAttitudeTowards(World&, ObjectHandle)`, 시야 공통부, World 관찰자 표지·자리 확인 함수, 설정 검사, 시험).
+- 개정 26(2026-12-14): AI5 설계 — AI5a·AI5b·AI5c 나눔, team·Actor 시점·`LineOfSightTo`·World Actor 관찰자·AiController 연결·perception 설정, perception 형식·감각 기반·`AiPerceptionSystem`·컴포넌트 둘·사건 감각 5종·sight(9장), 결정 AID49–AID57, 이름 대응.
 - 개정 16(2026-12-12): AI3b 구현 — 구현에서 정한 세부를 7.12절에 반영(`OwnerController`, `AiMoveDefaults` 헤더, `AiOptionFlag` 리플렉션, 구독 실패 처리, 연속 추적 Tick 표지 시점).
 - 개정 15(2026-12-12): AI3a 구현 — 구현에서 정한 세부를 7.11절에 반영(task 할당기, component 수명·끊기, Tick 단계, native 파생 interface 표, AiController getter 이름).
 - 개정 14(2026-12-12): AI3 설계 — AI3a·AI3b 나눔, `GameplayTasks` 모듈 형식·자원 집합·owner interface·`GameplayTask`·`GameplayTasksComponent`·`GameplayTaskClaimResource`, Gameplay 연결(AiController owner·Possess 때 component·주장 자원 잠금·`ClaimTaskResource`, 경로 추종 자원 잠금), `AiTask`·`AiTaskMoveTo`(7장), 결정 AID31–AID35, 이름 대응.

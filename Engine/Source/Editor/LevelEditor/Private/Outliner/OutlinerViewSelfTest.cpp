@@ -1,5 +1,6 @@
 #include "OutlinerView.h"
 
+#include "../Placement/PlacementMenus.h"
 #include "OutlinerViewWarnings.h"
 
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
@@ -11,7 +12,15 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Menus/MenuFillContext.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
+#include <Object/TypeRegistry.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <World/Actor.generated.h>
@@ -31,8 +40,54 @@ namespace {
 constexpr StringView SelfTestLevelPath = "/Game/Maps/SelfTestLevel";
 // 바꿀 이름이다.
 constexpr StringView SelfTestRenamedLabel = "SelfTestParent";
+// 배치 메뉴 길이다(36장 36.4절 — PA3b): Outliner 문맥 메뉴 Place Actor → Lights → Point Light.
+constexpr StringView SelfTestPlaceSubMenu = "Place Actor";
+constexpr StringView SelfTestPlaceCategory = "Lights";
+constexpr StringView SelfTestPlaceItem = "Point Light";
+
+// root 아래에서 글이 label인 메뉴 행을 찾는다(깊이 우선 — 없으면 null).
+ui::MenuRow* FindOutlinerSelfTestRow(ui::Element* root, StringView label) noexcept {
+    if (root == nullptr) {
+        return nullptr;
+    }
+
+    if (auto* row = ui::ElementCast<ui::MenuRow>(root);
+        row != nullptr && row->LabelText() == label) {
+        return row;
+    }
+
+    for (usize i = 0; i < root->ChildCount(); ++i) {
+        if (ui::MenuRow* found = FindOutlinerSelfTestRow(root->ChildAt(i), label)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
 
 } // namespace
+
+bool OutlinerView::CheckRecentPlaced() noexcept {
+    // Add 메뉴를 이 패널의 레벨 편집 문맥으로 채워 Recent 묶음의 바로 둔 행을 본다(분류는 하위 메뉴
+    // 행이라 Point Light 행은 Recent에서만 나온다).
+    if (menus_ == nullptr || !contextMenu_) {
+        return false;
+    }
+
+    auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *contextMenu_);
+    if (!context) {
+        return false;
+    }
+
+    ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
+    MenuFillContext fill;
+    if (!fill.Add(menuContext_) || !menus_->Fill(ShellAddQuickMenuName, menu, fill)) {
+        return false;
+    }
+
+    auto panel = menu.MakePanel();
+    return panel && FindOutlinerSelfTestRow(panel.Value().Get(), SelfTestPlaceItem) != nullptr;
+}
 
 bool OutlinerView::CheckLevelFlow() noexcept {
     bool passed = true;
@@ -150,6 +205,23 @@ bool OutlinerView::CheckLevelFlow() noexcept {
     WarnOutlinerFailure(tree_->SetExpanded(keyOf(parent), true), "expand the self-test parent");
     expect(tree_->IsSelected(keyOf(child)), "expanding the parent shows the child selected again");
 
+    // 밖에서 고른 항목이 접힌 부모 아래면 부모를 펼쳐 보인다(36장 36.3절 17 — UE
+    // ScrollItemIntoView).
+    const ObjectHandle parentOnly[] = {parent};
+    WarnOutlinerCommand(OutlinerActions::Select(Target(), parentOnly),
+                        "select the self-test parent");
+    FlushRebuild();
+    WarnOutlinerFailure(tree_->SetExpanded(keyOf(parent), false), "collapse the self-test parent");
+    WarnOutlinerCommand(OutlinerActions::Select(Target(), only), "select the self-test child");
+    FlushRebuild();
+    expect(tree_->IsExpanded(keyOf(parent)) && tree_->IsSelected(keyOf(child)) &&
+               !revealSelectionPending_,
+           "selecting a hidden child from outside expands its parent and shows it");
+
+    // 선택 명령(36장 36.4절 PA4a) — 끝나면 자식 하나가 골라져 있다.
+    expect(CheckSelectCommands(parent, child), "the selection commands change the level selection");
+    FlushRebuild();
+
     // 하나 고름 → Rename 켜짐(재지정 가능한 바인딩 — 26장 STD88).
     expect(commands_ && commands_->IsEnabled(GenericRenameCommand),
            "Rename is enabled with one selected actor");
@@ -167,6 +239,51 @@ bool OutlinerView::CheckLevelFlow() noexcept {
     expect(model_.ItemCount() == 2 && restored != OutlinerNoItem &&
                model_.Item(restored).parent == model_.FindByActor(parent),
            "undo brings the deleted child back under its parent");
+
+    // 배치(36장 36.4절 — PA3b): 문맥 메뉴 Place Actor → Lights → Point Light 행을 실제로 누르면
+    // 열린 레벨에 행이 생기고 그 행이 골라지며(밖에서 바뀐 선택 — 보이기 일까지 한다) Add 메뉴
+    // Recent에 Point Light가 생긴다. Undo로 행이 사라진다.
+    expect(PlacementMenus::CanPlace(menuContext_), "placing is enabled with an open level");
+    const usize undoBeforePlace = document->History().UndoCount();
+    const bool menuOpened =
+        contextMenu_ && contextMenu_->OpenAt(Vec2{}, 0, ui::FocusCause::Pointer);
+    ui::MenuRow* placeRow =
+        menuOpened ? FindOutlinerSelfTestRow(contextMenu_->MenuContent(), SelfTestPlaceSubMenu)
+                   : nullptr;
+    const bool placeOpened =
+        placeRow != nullptr && placeRow->HasSubMenu() && placeRow->OpenSubMenuFocused(0).IsOk();
+    ui::MenuRow* lightsRow =
+        placeOpened ? FindOutlinerSelfTestRow(placeRow->MenuContent(), SelfTestPlaceCategory)
+                    : nullptr;
+    const bool lightsOpened =
+        lightsRow != nullptr && lightsRow->HasSubMenu() && lightsRow->OpenSubMenuFocused(0).IsOk();
+    ui::MenuRow* itemRow =
+        lightsOpened ? FindOutlinerSelfTestRow(lightsRow->MenuContent(), SelfTestPlaceItem)
+                     : nullptr;
+    expect(itemRow != nullptr && itemRow->IsEnabled(),
+           "the Outliner menu has Place Actor > Lights > Point Light enabled");
+    if (itemRow != nullptr) {
+        itemRow->Invoke();
+    }
+
+    if (contextMenu_ && contextMenu_->IsOpen()) {
+        contextMenu_->Close();
+    }
+
+    FlushRebuild();
+    const Span<const ObjectHandle> placedSelection = document->Selection().Elements();
+    const ObjectHandle placed = placedSelection.Size() == 1 ? placedSelection[0] : ObjectHandle{};
+    const uint64 placedKey = placed.IsNull() ? 0 : keyOf(placed);
+    expect(!placed.IsNull() && model_.ItemCount() == 3 && placedKey != 0 && listed(placed) &&
+               tree_->IsSelected(placedKey) && !revealSelectionPending_ &&
+               document->History().UndoCount() == undoBeforePlace + 1,
+           "the Point Light menu item places a selected row in the open level");
+    expect(CheckRecentPlaced(), "the Add menu Recent section shows the placed Point Light");
+    Step(true);
+    FlushRebuild();
+    expect(model_.ItemCount() == 2 &&
+               (placed.IsNull() || model_.FindByActor(placed) == OutlinerNoItem),
+           "undo removes the placed actor");
 
     // 저장 → 깨끗, 닫고 다시 열기 → 같은 label·부착.
     expect(session_.Save(&failure).IsOk() && !session_.IsDirty(), "the self-test level saves");

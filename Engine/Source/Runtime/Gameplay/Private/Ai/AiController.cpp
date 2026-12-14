@@ -282,6 +282,18 @@ Result<void> AiController::SetBrain(ObjectHandle brain) noexcept {
     return Result<void>::Success();
 }
 
+// --- perception(Docs/Design/AiRuntime 9.6절) ---
+
+void AiController::SetPerceptionComponent(ObjectHandle component) noexcept {
+    // UE SetPerceptionComponent(AIC:300): 이미 있으면 경고하고 바꾼다.
+    if (!perceptionComponent_.IsNull() && perceptionComponent_ != component) {
+        Log::Warning(LogGameplay, "AI controller #{Slot} already has a perception component",
+                     Handle().slot);
+    }
+
+    perceptionComponent_ = component;
+}
+
 // --- blackboard(Docs/Design/AiRuntime 6.7절) ---
 
 Result<void> AiController::SetBlackboard(ObjectHandle blackboard) noexcept {

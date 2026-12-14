@@ -34,13 +34,13 @@ constexpr TextLiteral FilterTestMesh = Loc("Test.Filter.Mesh", "Mesh");
 constexpr TextLiteral FilterTestTypeCategory = Loc("Test.Filter.Type", "Type");
 
 // element 아래 첫 글자 레이블이다(칩: 색 띠 Frame 다음 이름 레이블).
-const TextLabel* FindFirstLabel(const Element& element) noexcept {
+const TextLabel* FilterFirstLabel(const Element& element) noexcept {
     if (const auto* label = ElementCast<TextLabel>(&element)) {
         return label;
     }
 
     for (usize i = 0; i < element.ChildCount(); ++i) {
-        if (const TextLabel* found = FindFirstLabel(*element.ChildAt(i))) {
+        if (const TextLabel* found = FilterFirstLabel(*element.ChildAt(i))) {
             return found;
         }
     }
@@ -211,7 +211,7 @@ TEST(ToolElements_FilterBarSpacingFollowsTheme) {
             row = row->ChildAt(0);
         }
 
-        const auto* stack = static_cast<const StackPanel*>(row);
+        const auto* stack = StaticElementCast<StackPanel>(row);
         return stack && stack->ChildCount() == 2 ? stack->FindSlotLayout(*stack->ChildAt(1))->before
                                                  : -1.0f;
     };
@@ -406,7 +406,7 @@ TEST(ToolElements_FilterBarFollowsTheHostLanguage) {
     FilterBar& bar = *bench.bar;
     REQUIRE(bar.AddFilter(0));
     REQUIRE(bench.Frame());
-    const TextLabel* chipLabel = FindFirstLabel(*bar.Chip(0));
+    const TextLabel* chipLabel = FilterFirstLabel(*bar.Chip(0));
     REQUIRE(chipLabel && chipLabel->GetText() == "Mesh");
 
     const CatalogEntry entries[] = {
@@ -419,7 +419,7 @@ TEST(ToolElements_FilterBarFollowsTheHostLanguage) {
     provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
     bench.app.BeginFrame(FrameTime{});
     REQUIRE(bench.Frame());
-    CHECK(FindFirstLabel(*bar.Chip(0)) == chipLabel && chipLabel->GetText() == "Netz");
+    CHECK(FilterFirstLabel(*bar.Chip(0)) == chipLabel && chipLabel->GetText() == "Netz");
 
     MenuAnchor& menu = *bar.ChipMenu();
     REQUIRE(bench.Click(*bar.Chip(0), input::MouseButton::Right) && menu.IsOpen());

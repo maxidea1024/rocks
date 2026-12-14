@@ -728,6 +728,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         menuCommands = menuBar.AddCommands(*elementTree.commands);
     }
 
+    // 주 메뉴 Select(LevelEditor)가 찾는 레벨 편집 문맥이다(36장 36.3절 18 — 툴바와 같은 값).
+    if (menuCommands) {
+        menuCommands = menuBar.AddMenuContext({.levels = &levels.Session(),
+                                               .types = &assets.Types(),
+                                               .settings = args.settings,
+                                               .tryout = &tryout});
+    }
+
     if (!menuCommands) {
         Log::Error(LogEditorFramework, "The main menu command lists could not be set ({Error})",
                    ErrorCodeName(menuCommands.Error()));

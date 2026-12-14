@@ -35,6 +35,12 @@ public:
         return runtime_;
     }
 
+    // 놓는 링크 모듈의 표 항목 찾기를 지운다(28장 32.4절 a-D5 — 같은 주소에 새 모듈이 오면 새
+    // 항목을 만든다, 옛 항목의 기록 번호는 이미 쓴 정의 그대로 남는다).
+    void ForgetModule(const sparks::VmLinkedModule& module) noexcept {
+        static_cast<void>(moduleIndex_.Erase(static_cast<uint64>(reinterpret_cast<uptr>(&module))));
+    }
+
 private:
     // 함수 번호 표 칸이다(Unassigned면 아직 번호 없음, 0이면 상한을 넘어 이름 없음).
     struct FunctionEntry {
@@ -69,8 +75,8 @@ private:
     Allocator* allocator_;
     uint32 runtime_;
     uint32 nextFunction_ = 1;
-    // 모듈 포인터 값 → modules_ 번호다. runtime의 링크 모듈은 runtime 수명 동안 놓이지 않는다
-    // (reload가 모듈을 바꾸면 EI6이 표를 비운다 — 20.6절 g3-D7).
+    // 모듈 포인터 값 → modules_ 번호다. reload가 놓는 옛 revision은 ForgetModule이 지운다(28장
+    // 32.4절 a-D5 — 20.6절 g3-D7).
     HashMap<uint64, uint32> moduleIndex_;
     Array<ModuleEntry> modules_;
     CorrelationPushState pushed_ = CorrelationPushState::None;

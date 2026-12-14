@@ -482,8 +482,11 @@ CommandResult OutlinerActions::PlaceActor(const OutlinerEditTarget& target, uint
         return begun;
     }
 
+    // 편집 중인 레벨에 둔다(비면 영구 Level — Outliner는 열린 레벨만 보인다).
+    SpawnParams params;
+    params.level = target.level;
     const CommandResult spawned = target.structure->SpawnActor(
-        OutlinerHeader(target, begun.revision, begun.transactionId), type, {}, true);
+        OutlinerHeader(target, begun.revision, begun.transactionId), type, params, true);
     if (!spawned.IsSuccess()) {
         return OutlinerFinishScope(target, begun.transactionId, spawned);
     }

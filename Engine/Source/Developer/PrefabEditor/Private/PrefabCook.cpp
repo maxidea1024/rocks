@@ -666,8 +666,10 @@ Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     CookChainedBulkSource bulk(allocator, context.bulkSource);
-    if (!archetype.Body().IsEmpty()) {
-        auto body = bulk.Add(archetype.Body(), PackageBulkPlacement::Package);
+    // 쿠킹 원형은 그래프 하나 이하다(MakePrefabCookedFields가 본다 — 부분 그래프 쿠킹 형식은
+    // Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.2절 PF8c3).
+    if (!archetype.Graphs().IsEmpty()) {
+        auto body = bulk.Add(archetype.Graphs()[0].body.View(), PackageBulkPlacement::Package);
         if (!body) {
             return Fail(context, AssetDiagnosticCode::None, body.Error());
         }

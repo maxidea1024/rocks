@@ -1,7 +1,7 @@
 #include <ToolElements/Controls/CommandBindingTable.h>
 
-#include "../PropertyGrid/PropertyGridRowIndent.h"
-#include "CommandBindingRow.h"
+#include <ToolElements/PropertyGrid/PropertyGridRowIndent.h>
+#include <ToolElements/Controls/CommandBindingRow.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
@@ -361,7 +361,7 @@ void CommandBindingTable::ApplyStyles(const UiHostServices& host) noexcept {
     if (next.topGap != spacing_.topGap) {
         applied = top_->SetSlotPadding(*resetAll_, next.topGap);
         if (applied) {
-            auto* column = static_cast<StackPanel*>(column_.Get());
+            auto* column = StaticElementCast<StackPanel>(column_.Get());
             applied = column->SetSlotPadding(*scroll_, next.topGap);
         }
     }

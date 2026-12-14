@@ -8,6 +8,7 @@
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
 #include <ScriptWorld/ScriptAudioSystem.h>
+#include <ScriptWorld/ScriptPhysicsSystem.h>
 #include <ScriptWorld/WorldService.h>
 
 namespace rocks {
@@ -56,6 +57,19 @@ public:
     ROCKS_FUNCTION(Pure, ScriptGetter = "Audio", ScriptNonNull)
     WeakObjectRef<ScriptAudioSystem> Audio() const noexcept {
         return WeakObjectRef<ScriptAudioSystem>(audio.Handle());
+    }
+
+    // `World.Physics` 객체다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.1절 i-D1). 수명·만들기는
+    // audio와 같다. 게임 코드는 바꾸지 않는다.
+    ROCKS_PROPERTY(Transient, ReadOnly) ObjectRef<ScriptPhysicsSystem> physics;
+
+    // Sparks `World.Physics`다(null 아님 계산 속성 — i-D1). 장면 질의 함수를 준다.
+    //
+    // 사용 예(Sparks):
+    //   let hit = World.Physics.Raycast(from, to, CollisionChannel.Visibility);
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Physics", ScriptNonNull)
+    WeakObjectRef<ScriptPhysicsSystem> Physics() const noexcept {
+        return WeakObjectRef<ScriptPhysicsSystem>(physics.Handle());
     }
 
     // 이 World의 WorldService instance 중 클래스가 정확히 type인 것이다(19.7절 f2c-D5 — 기반

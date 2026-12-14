@@ -141,9 +141,7 @@ Result<bool> RenumberPlainSafe(Allocator& allocator, uint32 wire, Span<const uin
 Result<void> PrefabNodeTypeTable::Read(TypeRegistry& types,
                                        const PrefabArchetype& archetype) noexcept {
     types_.Clear();
-    if (auto read =
-            ReadGraphNodeTable(allocator_, archetype.Body(), MakePrefabGraphLimits(), table_);
-        !read) {
+    if (auto read = ReadPrefabArchetypeNodes(allocator_, archetype, table_); !read) {
         return read;
     }
 

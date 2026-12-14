@@ -43,7 +43,12 @@ constexpr StringView SchemaText =
   { "name": "Limited", "id": @{ContainerTarget.limited}, "type": "Array<int32>", "access": "readWrite" },
   { "name": "Owned", "id": @{ContainerTarget.owned}, "type": "Array<StructTarget>", "access": "readWrite" },
   { "name": "Named", "id": @{ContainerTarget.named}, "type": "Map<string, StructTarget>", "access": "readWrite" },
-  { "name": "Links", "id": @{ContainerTarget.links}, "type": "Array<Link>", "access": "readWrite" } ] },
+  { "name": "Links", "id": @{ContainerTarget.links}, "type": "Array<Link>", "access": "readWrite" } ], "functions": [
+  { "name": "CopyNumbers", "id": @{ContainerTarget:CopyNumbers}, "returns": "Array<int32>" },
+  { "name": "CopyNames", "id": @{ContainerTarget:CopyNames}, "returns": "Array<string>" },
+  { "name": "CopyPoints", "id": @{ContainerTarget:CopyPoints}, "returns": "Array<vec3>" },
+  { "name": "CopyInners", "id": @{ContainerTarget:CopyInners}, "returns": "Array<Inner>" },
+  { "name": "CopyFriends", "id": @{ContainerTarget:CopyFriends}, "returns": "Array<StructTarget>" } ] },
 { "name": "Link", "id": @{ScriptLink}, "kind": "struct", "fields": [
   { "name": "Target", "id": @{ScriptLink.target}, "type": "StructTarget?", "access": "readWrite" },
   { "name": "Count", "id": @{ScriptLink.count}, "type": "int32", "access": "readWrite" } ] }
@@ -132,6 +137,54 @@ constexpr StringView Program = R"(class Bag : ContainerTarget {
     fn TooMany() {
         Limited = [1, 2, 3, 4];
     }
+
+    fn CopiedCount(): int {
+        return CopyNumbers().Count;
+    }
+
+    fn CopiedNumberAt(i: int): int32 {
+        if (let v = CopyNumbers()[i]) {
+            return v;
+        }
+
+        return -1;
+    }
+
+    fn CopiedName(i: int): string {
+        if (let v = CopyNames()[i]) {
+            return v;
+        }
+
+        return "none";
+    }
+
+    fn CopiedPointZ(): float {
+        if (let p = CopyPoints()[0]) {
+            return p.Z;
+        }
+
+        return -1.0;
+    }
+
+    fn CopiedInnerTag(): string {
+        if (let i = CopyInners()[0]) {
+            return i.Tag;
+        }
+
+        return "none";
+    }
+
+    fn CopiedInnerDepth(): int32 {
+        if (let i = CopyInners()[0]) {
+            return i.Depth;
+        }
+
+        return -1;
+    }
+
+    fn CopiedFriendAlive(): bool {
+        return CopyFriends()[0] != null;
+    }
 }
 )";
 
@@ -166,9 +219,25 @@ Guid FieldIdOf(TypeRegistry& types, StringView name) noexcept {
     return Guid{};
 }
 
+Guid FunctionIdOf(TypeRegistry& types, StringView name) noexcept {
+    auto lease = types.Acquire(TypeIdOf<ContainerTarget>());
+    if (!lease) {
+        return Guid{};
+    }
+
+    for (const FunctionSchema& entry : lease.Value().Schema().functions) {
+        if (StringView(entry.name.Data(), entry.name.Size()) == name) {
+            return entry.id;
+        }
+    }
+
+    return Guid{};
+}
+
 } // namespace
 
-// 컨테이너 필드 쓰기·읽기(원소 종류별), Map·Set, 통지 한 번, 비우기, 원소 수 상한, 키 종류 거부.
+// 컨테이너 필드 쓰기·읽기(원소 종류별), Map·Set, 통지 한 번, 비우기, 원소 수 상한, 키 종류 거부,
+// Array 함수 결과(원소 종류별·빈 배열·건너뛴 호출·서술자 불일치 — 27장 31.4절 i3-D5).
 TEST(ScriptContainer_MapsContainerFields) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
@@ -264,6 +333,44 @@ TEST(ScriptContainer_MapsContainerFields) {
             REQUIRE(method("Bag.FriendAlive", {}, {}));
             CHECK(returned() == 1);
 
+            // Array 함수 결과(27장 31.4절 i3-D3): 원소마다 VM 배열로 읽는다.
+            const auto returnedText = [&]() noexcept {
+                Span<sparks::VmBuffer* const> buffers =
+                    runtime.Session().Execution().ReturnedBuffers();
+                const bool same = buffers.Size() == 1;
+                String copy(allocator);
+                if (same) {
+                    static_cast<void>(copy.TryAssign(sparks::VmStringOf(buffers[0])));
+                }
+
+                runtime.Session().Execution().ReleaseReturned();
+                return copy;
+            };
+            const uint64 two[] = {2};
+            REQUIRE(method("Bag.CopiedCount", {}, {}));
+            CHECK(returned() == 3);
+            REQUIRE(method("Bag.CopiedNumberAt", two, {}));
+            CHECK(returned() == 2);
+            REQUIRE(method("Bag.CopiedName", two, {}));
+            CHECK(returnedText().View() == StringView("c"));
+            REQUIRE(method("Bag.CopiedName", one, {}));
+            CHECK(returnedText().View() == StringView(""));
+            REQUIRE(method("Bag.CopiedPointZ", {}, {}));
+            CHECK(platform::BitCast<double>(returned()) == 3.0);
+            REQUIRE(method("Bag.CopiedInnerDepth", {}, {}));
+            CHECK(returned() == 4);
+            REQUIRE(method("Bag.CopiedInnerTag", {}, {}));
+            CHECK(returnedText().View() == StringView("inner"));
+            REQUIRE(method("Bag.CopiedFriendAlive", {}, {}));
+            CHECK(returned() == 1);
+
+            // 파괴 지연 대상의 건너뛴 호출은 빈 배열이다(i3-D3).
+            runtime.Host().SetPendingDestroyQuery([](void*, ObjectHandle) noexcept { return true; },
+                                                  nullptr);
+            REQUIRE(method("Bag.CopiedCount", {}, {}));
+            CHECK(returned() == 0);
+            runtime.Host().SetPendingDestroyQuery(nullptr, nullptr);
+
             // 비우기(빈 컨테이너 — Clear만).
             REQUIRE(method("Bag.ClearAll", {}, {}));
             CHECK(numberChanges == 2);
@@ -273,6 +380,9 @@ TEST(ScriptContainer_MapsContainerFields) {
                 CHECK(fields->numbers.Size() == 0);
                 CHECK(fields->scores.Count() == 0);
             }
+
+            REQUIRE(method("Bag.CopiedCount", {}, {}));
+            CHECK(returned() == 0);
 
             // Registry 컨테이너(12절 EI2f6b): 강한 참조 Array·Map, 참조 struct Array — 통지 한 번.
             auto second =
@@ -319,6 +429,15 @@ TEST(ScriptContainer_MapsContainerFields) {
             request.name = "ContainerTarget.GuidKeyed";
             request.descriptor = ">M<st,i32>";
             CHECK(host.Bind(request, why).Error() == ErrorCode::Unsupported);
+
+            // 묶기: Array 결과의 원소 글자가 어긋나면 거부한다(엔진 원소는 i32).
+            request.kind = sparks::BytecodeRefKind::Function;
+            const Guid copyNumbers = FunctionIdOf(types, "CopyNumbers");
+            request.id = sparks::BytecodeStableId{copyNumbers.high, copyNumbers.low};
+            request.name = "ContainerTarget.CopyNumbers";
+            request.descriptor = "x>A<i64>";
+            why.Clear();
+            CHECK(!host.Bind(request, why));
         }
 
         REQUIRE(registry.Shutdown(access));

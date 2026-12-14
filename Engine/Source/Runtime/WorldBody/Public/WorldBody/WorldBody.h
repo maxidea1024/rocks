@@ -55,13 +55,17 @@ struct WorldBodyDescription {
 // 만든다(노드마다 타입·스키마 버전, configuration 구성의 클래스 기본값 지문, 선언 subobject 노드의
 // (소유 타입, SubobjectGuid)와 subobject 기본값 지문). 객체를 만들지 않는다. 소유 스레드 전용이다.
 //
-// 오류: graph Validate의 오류(같은 타입 노드의 버전이 다르면 CorruptData), 클래스·subobject 기본값
-// 레코드 실패(타입 계약 위반 — 그 진단 오류), 할당 실패 OutOfMemory.
+// importTypes는 외부 참조 i의 선언 타입이다(i − 1 위치 — graph ObjectGraphInput::importTypes, 외부
+// 참조 없는 본문은 빈다). 외부 참조는 표에 넣지 않는다(대상은 표의 노드가 아니다).
+//
+// 오류: graph Validate의 오류(같은 타입 노드의 버전이 다르면 CorruptData, importTypes 수가 외부
+// 참조 수와 다름 InvalidArgument), 클래스·subobject 기본값 레코드 실패(타입 계약 위반 — 그 진단
+// 오류), 할당 실패 OutOfMemory.
 ROCKS_WORLDBODY_API Result<void>
 DescribeWorldBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
                   const ObjectAccessContext& access, Span<const uint8> bytes,
                   ClassDefaultsConfiguration configuration, const ObjectGraphLimits& limits,
-                  WorldBodyDescription& out) noexcept;
+                  WorldBodyDescription& out, Span<const TypeId> importTypes = {}) noexcept;
 
 // 저장된 본문 byte(stored — body bulk의 byte)를 graph v2 byte로 푼다(본문 codec). None이면 stored를
 // 그대로(rawBytes는 0이어야 한다), Zstd면 scratch에 풀어 그 view를 돌려준다(scratch는 비운 뒤
@@ -156,12 +160,16 @@ struct WorldBodyEncodeOptions {
     // 넘긴다. Soft 바꾸기(SubstituteSoftReference)는 rewrite만 하고 넘기지 않는다. null이면 graph
     // 기본 동작이다(Fixed의 집합 밖 참조는 Reject).
     FieldCodecHooks* hooks = nullptr;
+    // 집합 밖 weak 값의 정책이다(graph weakExternals — Import면 hook에 묻지 않고 import로 쓴다,
+    // 프리팹 부분 그래프 Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 W2). Include와
+    // Import를 함께 주면 graph가 InvalidArgument다.
+    GraphWeakExternalPolicy weakExternals = GraphWeakExternalPolicy::Default;
 };
 
 // EncodeWorldBody의 결과다.
 struct WorldBodyEncodeResult {
     explicit WorldBodyEncodeResult(Allocator& allocator) noexcept
-        : bytes(allocator), description(allocator), softUses(allocator) {
+        : bytes(allocator), description(allocator), softUses(allocator), externals(allocator) {
     }
 
     // graph v2 본문(NodeTable 있음, BaseOuter 없음).
@@ -170,6 +178,9 @@ struct WorldBodyEncodeResult {
     WorldBodyDescription description;
     // 본문 Soft 값과 쓰임 표지((asset, 경로) byte 순 정렬, 같은 값은 하나).
     Array<WorldBodySoftUse> softUses;
+    // 외부 참조 대상이다(slot − 1 위치 — graph 저장 결과 Externals(), Fixed만 비지 않을 수 있다).
+    // 해석은 type을 importTypes로, target이 가리키는 객체를 imports로 준다(16.38.1절 W2).
+    Array<GraphExternal> externals;
 };
 
 // roots를 options대로 인코딩한다(Required null 거부, NodeTable 있음). 소유 스레드 전용이다. 같은
@@ -289,6 +300,12 @@ struct WorldBodyLoadOptions {
     // readOnly인 판정, configuration이 다른 판정, skipUnknownTypes와 함께 주면 InvalidArgument다.
     // Begin이 끝나면 더 쓰지 않는다.
     const WorldBodyTableCheck* judged = nullptr;
+    // 외부 참조 i의 선언 타입이다(i − 1 위치 — graph ObjectGraphInput::importTypes로 넘긴다, 프리팹
+    // 부분 그래프 Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 W4). 외부 참조 없는
+    // 본문은 빈다. 수가 외부 참조 수와 다르면 graph Validate의 InvalidArgument라 본문 손상
+    // CorruptData·CorruptPackage다(import 표와 본문이 어긋남 — 쿠킹 데이터 손상). Stage가 사는
+    // 동안 유효해야 한다.
+    Span<const TypeId> importTypes{};
     // 건너뛸 노드 표지다(graph ObjectGraphLoadOptions::skipNodes에 그대로 넘긴다 — 프리팹 노드
     // 삭제, Docs/Design/Prefab 13.5절). 비면 끈다. 길이가 노드 수와 다르거나 선언 subobject 노드를
     // 직접 표지하면 Validate가 InvalidArgument다(본문 손상 CorruptData가 아니다 — 길이는 graph
@@ -432,12 +449,18 @@ private:
     void* afterApplyUser_ = nullptr;
     // 노드 삭제 표지와 graph 한도다(Validate가 표지 길이를 노드 수와 먼저 대조한다).
     Span<const uint8> skipNodes_;
+    Span<const TypeId> importTypes_;
     ObjectGraphLimits limits_;
     bool readOnly_ = false;
     bool validated_ = false;
-    // StageWorldBodyObjects·FinishWorldBodyCommit을 지났는지다(두 번 부르기 거부).
+    // 3단계 나누기를 어디까지 지났는지다(Create → Apply → Required — 순서 어김·두 번 부르기 거부).
+    // staged_는 Required까지 지났는지다(FinishWorldBodyCommit의 조건). failed_는 단계 하나가
+    // 실패했는지다(그 뒤 단계·Finish 거부).
+    bool created_ = false;
+    bool applied_ = false;
     bool staged_ = false;
     bool finished_ = false;
+    bool failed_ = false;
 };
 
 // 1단계(소유 스레드): CheckWorldBodyTables로 표를 판정하고(allowNewerReadOnly = hooks 있음 —
@@ -486,9 +509,58 @@ ROCKS_WORLDBODY_API Result<void> CommitWorldBody(WorldBodyStage& stage,
 ROCKS_WORLDBODY_API Result<Span<const ObjectHandle>>
 StageWorldBodyObjects(WorldBodyStage& stage, ConstructionContext& transaction) noexcept;
 
+// StageWorldBodyObjects를 셋으로 나눈
+// 것이다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 W1 — 한 transaction에 올린
+// 본문들이 서로를 import로 가리킬 때: 모든 본문의 객체를 먼저 만들고 필드를 적용한다). 차례로
+// Create → Apply → Required를 부르며, 셋을 imports 없이 부른 것이 StageWorldBodyObjects와 같다.
+// 실패는 모두 transaction을 그 오류로 고정하고 Stage는 다시 쓰지 않는다(실패 뒤의 단계와
+// FinishWorldBodyCommit은 InvalidArgument). 순서를 어기거나 두 번 부르면
+// InvalidArgument(transaction 고정)다.
+//
+// 사용 예(본문 a·b가 서로를 가리킴 — import 표는 상대 노드 handle):
+//   auto nodesA = CreateWorldBodyObjects(*a, transaction);
+//   auto nodesB = CreateWorldBodyObjects(*b, transaction);
+//   (void)ApplyWorldBodyFields(*a, transaction, importsOfA);   // nodesB의 handle들
+//   (void)ApplyWorldBodyFields(*b, transaction, importsOfB);
+//   (void)CheckWorldBodyRequired(*a, transaction);
+//   (void)CheckWorldBodyRequired(*b, transaction);
+//
+// Create(소유 스레드): 객체를 만든다. 반환 view는 노드 handle이다(Stage의 Nodes() — 건너뛴 노드
+// 자리는 null). 오류: Validate 전·두 번째 호출 InvalidArgument, graph 생성의 오류.
+ROCKS_WORLDBODY_API Result<Span<const ObjectHandle>>
+CreateWorldBodyObjects(WorldBodyStage& stage, ConstructionContext& transaction) noexcept;
+
+// Apply(소유 스레드): 필드를 적용한다(외부 참조 i는 imports[i − 1] — 생존 객체·같은 transaction
+// 객체·null(미해결 — 그 값은 null), graph ApplyFields 규칙). options.afterApply가 있으면 그 뒤에
+// 부른다. 오류: Create 전·두 번째 호출 InvalidArgument, graph ApplyFields의 오류(imports 수가 외부
+// 참조 수와 다름 InvalidArgument 등), afterApply의 오류.
+ROCKS_WORLDBODY_API Result<void> ApplyWorldBodyFields(WorldBodyStage& stage,
+                                                      ConstructionContext& transaction,
+                                                      Span<const ObjectHandle> imports) noexcept;
+
+// Required(소유 스레드): Required 실효 값을 본다. 지나면 FinishWorldBodyCommit을 부를 수 있다.
+// 오류: Apply 전·두 번째 호출 InvalidArgument, graph CheckRequired의 오류.
+ROCKS_WORLDBODY_API Result<void> CheckWorldBodyRequired(WorldBodyStage& stage,
+                                                        ConstructionContext& transaction) noexcept;
+
+// node 위치 노드 값 가운데 importMask[i − 1]가 0이 아닌 외부 참조 i를 가리키는 참조 값 수다(graph
+// ObjectGraphStage::CountImportReferences — 16.38.1절 W3). 프리팹 spawn이 삭제된 import 대상을
+// 가리키는 참조 수를 경고에 쓴다. 건너뛴 노드는 0이다. Stage는 Validate 뒤 어느 단계든 된다.
+//
+// 사용 예(외부 참조 2가 삭제된 노드를 가리킴):
+//   const uint8 mask[] = {0, 1, 0};   // 외부 참조 수만큼
+//   auto removed = CountWorldBodyImportReferences(*stage, node, mask);
+//   if (removed && removed.Value() != 0) { /* 경고 */ }
+//
+// 오류: Validate 전·범위 밖·mask 길이가 외부 참조 수와 다름 InvalidArgument.
+ROCKS_WORLDBODY_API Result<uint32>
+CountWorldBodyImportReferences(const WorldBodyStage& stage, usize node,
+                               Span<const uint8> importMask) noexcept;
+
 // 3단계 나누기 2(소유 스레드, transaction.Commit 성공 뒤): 이벤트 바인딩을 연결하고 건너뛴 노드
-// Warning을 남긴다. 오류: Stage 전·성공한 뒤 다시 부름 InvalidArgument, 이벤트 바인딩의 오류(Commit
-// 전이면 InvalidArgument — 객체가 공개됐으면 정리는 호출자 몫, World::DiscardUnadopted).
+// Warning을 남긴다. 오류: Stage 전·단계 실패 뒤·성공한 뒤 다시 부름 InvalidArgument, 이벤트
+// 바인딩의 오류(Commit 전이면 InvalidArgument — 객체가 공개됐으면 정리는 호출자 몫,
+// World::DiscardUnadopted).
 ROCKS_WORLDBODY_API Result<void> FinishWorldBodyCommit(WorldBodyStage& stage) noexcept;
 
 } // namespace rocks

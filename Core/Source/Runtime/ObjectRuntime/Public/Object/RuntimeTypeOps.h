@@ -781,6 +781,33 @@ struct RuntimeValueOps {
     Result<void> (*constructWith)(void* storage, Allocator& allocator,
                                   const void* context) noexcept = nullptr;
     const void* constructContext = nullptr;
+    // Optional<T> 값의 내부다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.1절 i-D5 — 형식을 모르는
+    // 호출자가 함수 반환 Optional<struct>를 읽는다). optionalElement는 T의 값 연산 표이고,
+    // optionalValue는 값이 있으면 내부 T의 주소, 없으면 null이다. Optional이 아닌 타입은 둘 다
+    // null이다.
+    const RuntimeValueOps* optionalElement = nullptr;
+    const void* (*optionalValue)(const void* optional) noexcept = nullptr;
+};
+
+// 함수 칸 Array<E>의 형식 무관 보기다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.4절 i3-D1 —
+// C++ 형식을 모르는 호출자가 반환 배열을 읽는다). element는 E의 값 연산 표, size는 원소 수,
+// at은 index(< size) 원소의 주소(읽기만 한다), readElement는 단일 값 원소(수·enum·문자열·참조 등
+// — FieldValue로 읽는 형식)를 value에 읽는다(struct·수학 값 등 aggregate 원소는 null — 호출자가
+// 원소 주소로 읽는다). 정적 수명이다.
+//
+// 사용 예:
+//   const RuntimeArrayView* view = nullptr;
+//   const void* array = nullptr;
+//   if (call.ArrayResult(view, array)) {
+//       for (usize index = 0; index < view->size(array); ++index) {
+//           const void* element = view->at(array, index);
+//       }
+//   }
+struct RuntimeArrayView {
+    const RuntimeValueOps* element = nullptr;
+    usize (*size)(const void* array) noexcept = nullptr;
+    const void* (*at)(const void* array, usize index) noexcept = nullptr;
+    Result<void> (*readElement)(const void* element, FieldValue& value) noexcept = nullptr;
 };
 
 // 함수 매개변수·반환 칸 하나의 연산이다(Docs/Design/FunctionReflection.ko.md FD9). value는 칸
@@ -799,6 +826,8 @@ struct RuntimeParameterOps {
     Result<void> (*writeStaged)(ConstructionContext& construction, void* slot,
                                 const FieldValue& value,
                                 Allocator& valueAllocator) noexcept = nullptr;
+    // 칸이 Array<E>(Registry 배열 아님)일 때의 보기다(31.4절 i3-D1). 그 밖은 null이다.
+    const RuntimeArrayView* array = nullptr;
 };
 
 namespace detail {

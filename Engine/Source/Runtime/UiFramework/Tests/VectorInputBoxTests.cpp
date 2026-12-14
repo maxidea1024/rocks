@@ -107,7 +107,7 @@ struct VectorBench {
     SharedPtr<VectorInputBox> vector;
 };
 
-float LeftOf(const Element& element) noexcept {
+float VectorFieldLeftOf(const Element& element) noexcept {
     return element.GetGeometry().render.Apply({}).x;
 }
 
@@ -137,9 +137,9 @@ TEST(UiFramework_VectorInputBoxLaysOutComponentsInSwizzleOrder) {
     REQUIRE(bench.vector->ComponentCount() == 3);
     CHECK(!bench.vector->Entry(3));
     // 같은 폭 칸(300 / 3)을 표시 순서로 둔다: Z, X, Y.
-    CHECK(LeftOf(*bench.vector->Entry(2)) == 0);
-    CHECK(LeftOf(*bench.vector->Entry(0)) == 100);
-    CHECK(LeftOf(*bench.vector->Entry(1)) == 200);
+    CHECK(VectorFieldLeftOf(*bench.vector->Entry(2)) == 0);
+    CHECK(VectorFieldLeftOf(*bench.vector->Entry(0)) == 100);
+    CHECK(VectorFieldLeftOf(*bench.vector->Entry(1)) == 200);
     CHECK(bench.vector->Entry(0)->GetGeometry().size == Vec2(100, VectorView.y));
     // 축 색 기본값(UE AxisDisplayInfo)이다.
     CHECK(bench.vector->ComponentColor(0) == AxisColorX);

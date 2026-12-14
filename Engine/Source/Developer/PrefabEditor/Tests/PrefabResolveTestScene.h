@@ -66,8 +66,10 @@ constexpr uint32 SecondCall = 2;
 // 기준 사슬·중첩 깊이 한도를 한 칸 넘는 길이다.
 constexpr uint32 BaseOver = MaxPrefabBaseDepth + 1;
 constexpr uint32 NestOver = MaxPrefabNestingDepth + 1;
-// 배열 크기용 상한이다(배가 사슬 — 잎 노드 1이면 2^13 > 4096).
+// 노드 한도 사슬의 상한이다(4배 사슬 — 잎 노드 1이면 4^9 > MaxPrefabInstanceNodes).
 constexpr uint32 MaxDoubling = 14;
+// 노드 한도 사슬에서 한 prefab이 아래 prefab을 중첩하는 수다.
+constexpr uint32 ChainFanOut = 4;
 // 잎을 다시 저장할 때의 점수다.
 constexpr int32 FirstScore = 1;
 constexpr int32 SecondScore = 2;
@@ -75,6 +77,8 @@ constexpr int32 ChangedScore = 5;
 // 배치 인스턴스·추가 노드 NodeGuid다.
 constexpr Guid FirstInstance{0x5245534full, 1};
 constexpr Guid SecondInstance{0x5245534full, 2};
+constexpr Guid ThirdInstance{0x5245534full, 3};
+constexpr Guid FourthInstance{0x5245534full, 4};
 constexpr Guid AddedNode{0x52455341ull, 1};
 
 // with 호출을 AssetId마다 세는 공급 감싸개다.

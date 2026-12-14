@@ -6315,23 +6315,29 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
         return reserved;
     }
 
-    // 공유 모듈 항목(16장 20.3절 g2-D4): 같은 경로를 다른 runtime이 넣었으면 합류한다(같은 content·
-    // interface hash여야 한다). 경로 없는 모듈은 공유하지 않는다.
+    // 공유 모듈 항목(16장 20.3절 g2-D4): 같은 경로를 다른 runtime이 넣었으면 합류한다(등록 서명이
+    // 같아야 한다 — 본문만 다른 revision은 합류한다, 28장 32.4절 a-D3). 경로 없는 모듈은 공유하지
+    // 않는다.
     detail::ScriptSharedModule* shared = nullptr;
     bool created = false;
     if (bytecode.path != sparks::NoBytecodeIndex) {
         const StringView path = bytecode.String(bytecode.path);
         shared = share_->FindModule(path);
-        if (shared != nullptr &&
-            (!platform::MemoryEquals(shared->contentHash, bytecode.contentHash,
-                                     sparks::BytecodeHashBytes) ||
-             !platform::MemoryEquals(shared->interfaceHash, bytecode.interfaceHash,
-                                     sparks::BytecodeHashBytes))) {
-            reason.AppendFormat("Sparks module '{}': another runtime on the shared type registry "
-                                "loaded a different build of it (revisions across runtimes are not "
-                                "supported)",
-                                path);
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        if (shared != nullptr) {
+            Array<uint8> signature(*allocator_);
+            if (auto signed_ = detail::RegistrationSignature(bytecode, signature); !signed_) {
+                return signed_;
+            }
+
+            if (signature.Size() != shared->signature.Size() ||
+                !platform::MemoryEquals(signature.Data(), shared->signature.Data(),
+                                        signature.Size())) {
+                reason.AppendFormat("Sparks module '{}': another runtime on the shared type "
+                                    "registry loaded a build of it with other declarations or "
+                                    "defaults",
+                                    path);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
         }
 
         if (shared == nullptr) {

@@ -218,7 +218,7 @@ TEST(UiFramework_InlineErrorTextFollowsTheme) {
     REQUIRE(error.Value()->SetError(Text::FromValue("Required")));
     REQUIRE(metric.bench.Frame());
     REQUIRE(metric.bench.Frame(ErrorRolloutSeconds));
-    auto* frame = static_cast<Frame*>(error.Value()->Rollout()->ChildAt(0));
+    auto* frame = StaticElementCast<Frame>(error.Value()->Rollout()->ChildAt(0));
     REQUIRE(frame && frame->GetStyleBrush());
     CHECK(frame->GetPadding() == DefaultMetricValue(ErrorTextPaddingMetric));
     const float radius = DefaultMetricValue(ErrorTextCornerRadiusMetric);

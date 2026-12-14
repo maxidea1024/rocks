@@ -498,8 +498,23 @@ void DestroyValueAt(void* value) noexcept {
     }
 }
 
+// Optional<T>인지와 그 내부 형식이다(ValueOpsOf의 optionalElement·optionalValue).
+template <class T>
+struct OptionalValueTraits {
+    static constexpr bool IsOptional = false;
+};
+
+template <class T>
+struct OptionalValueTraits<Optional<T>> {
+    static constexpr bool IsOptional = true;
+    using Element = T;
+};
+
+template <class T>
+const RuntimeValueOps& ValueOpsOf() noexcept;
+
 // C++ 타입 T의 값 연산 표다(RuntimeValueOps — 정적 수명). 복사·교환할 수 없는 타입은 그 칸이
-// null이다.
+// null이다. Optional<T>는 내부 연산(optionalElement·optionalValue)도 채운다.
 //
 // 사용 예:
 //   const RuntimeValueOps& ops = detail::ValueOpsOf<OrderedMap<String, int32>>();
@@ -534,6 +549,15 @@ const RuntimeValueOps& ValueOpsOf() noexcept {
         if constexpr (ValueValidate<T>::HasHook) {
             made.validateTree = [](const void* value) noexcept -> Result<void> {
                 return ValueValidate<T>::Run(*static_cast<const T*>(value));
+            };
+        }
+
+        if constexpr (OptionalValueTraits<T>::IsOptional) {
+            using Element = typename OptionalValueTraits<T>::Element;
+            made.optionalElement = &ValueOpsOf<Element>();
+            made.optionalValue = [](const void* optional) noexcept -> const void* {
+                const T& value = *static_cast<const T*>(optional);
+                return value.HasValue() ? static_cast<const void*>(&value.Value()) : nullptr;
             };
         }
 

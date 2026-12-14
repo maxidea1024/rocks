@@ -116,7 +116,7 @@ UE에서 실험 플러그인(`IsExperimentalVersion: true`)이지만 계획이 �
 | UE | Rocks | 수 |
 |---|---|---|
 | `UEnhancedInputComponent`(`PL/EnhancedInput`) | `InputComponent`(CD7 — Rocks 입력 컴포넌트가 처음부터 action·context 구조) | 1 |
-| `UNiagaraComponent`·`UNiagaraCullProxyComponent`(`PL/FX/Niagara`) | `EffectComponent`(CD16). cull proxy는 VFX 문서가 효과 내부 기능으로 정한다 | 2 |
+| `UNiagaraComponent`·`UNiagaraCullProxyComponent`(`PL/FX/Niagara`) | `EffectComponent`(CD16 — [Plume 12.1절](../Plume/12-GameplayIntegration.ko.md)). cull proxy는 효과 내부 기능이다([Plume 11.7절](../Plume/11-Scalability.ko.md)) | 2 |
 | `PL/Experimental/Mover` 6(`UMoverComponent`·`UCharacterMoverComponent`·`UNavMoverComponent`·`UMoverStandaloneLiaisonComponent`·`UMoverNetworkPredictionLiaisonComponent`·`UMoverDebugComponent`), `PL/Experimental/ChaosMover` 4, `PL/Experimental/MoverIntegrations` 1(`UMassMoverInputComponent`). 같은 플러그인의 `UMoverCVDSimDataComponent`(UncookedOnly, 부모 `UChaosVDSolverDataComponent`)는 Chaos 디버거 자료라 범위 밖에 센다 | `CharacterMovementComponent`(CD15 — Mover는 참고만) | 11 |
 | `PL/AudioGameplayVolume` 8(`UAudioGameplayVolumeComponentBase`·`UAudioGameplayVolumeComponent`·`UAudioGameplayVolumeMutator`·`UReverbVolumeComponent`·`UAttenuationVolumeComponent`·`UFilterVolumeComponent`·`USubmixOverrideVolumeComponent`·`USubmixSendVolumeComponent`) | AU 3.15절 리버브 존 영역(공용 `VolumeShape` + 영역 속성). 리버브·안팎 감쇠·LPF는 AU에 있고, submix send·효과 교체는 CR54로 더한다 | 8 |
 | `PL/Runtime/Synthesis` 신스 5(`UGranularSynth`·`UModularSynthComponent`·`USynthComponentMonoWaveTable`·`USynthComponentToneGenerator`·`USynthSamplePlayer` — 모두 `USynthComponent` 파생) | `SoundGenerator` source(CR34, AU 9.1절). 신스 자체는 오디오 문서가 `SoundGenerator` 구현으로 정한다 | 5 |

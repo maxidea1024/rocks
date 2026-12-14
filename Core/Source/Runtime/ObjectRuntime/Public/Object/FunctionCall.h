@@ -235,6 +235,23 @@ public:
     void* StructArgument(usize index, const TypeLease& lease) noexcept;
     const void* StructResult(const TypeLease& lease) const noexcept;
 
+    // 형식 무관 Optional<struct> 반환 칸이다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.1절 i-D5).
+    // 반환 칸이 Optional이고 그 내부가 lease의 struct(TypeId와 native 형식)이면 참이다. 이때
+    // value는 값이 있으면 내부 struct 주소(StructResult처럼 경로 읽기만 한다), 없으면 null이다.
+    // 형식이 다르거나 준비 전이면 거짓이고 value는 null이다.
+    //
+    // 사용 예:
+    //   const void* inner = nullptr;
+    //   if (call.OptionalStructResult(lease.Value(), inner) && inner != nullptr) {
+    //       // PathTarget::Value(lease.Value(), lease.Value().Struct(), inner, allocator)로 읽는다
+    //   }
+    bool OptionalStructResult(const TypeLease& lease, const void*& value) const noexcept;
+
+    // 형식 무관 Array 반환 칸이다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.4절 i3-D1). 반환 칸이
+    // Array이고 배열 보기(RuntimeParameterOps::array)가 있으면 참이고 view·array를 채운다(칸은
+    // 읽기만 한다). 아니면(준비 전 포함) 거짓이고 둘 다 null이다.
+    bool ArrayResult(const RuntimeArrayView*& view, const void*& array) const noexcept;
+
     // 마지막 Invoke에서 함수가 돌려준 실패 코드다(Result 함수가 아니거나 성공이면 None).
     ErrorCode FunctionError() const noexcept;
 
@@ -414,6 +431,28 @@ constexpr bool IsAggregateParameter() noexcept {
     }
 }
 
+// Array 칸 형식 T(Registry 배열 아님)의 정적 보기다(RuntimeParameterOps::array — 31.4절 i3-D1).
+template <class T>
+const RuntimeArrayView& ArrayViewOf() noexcept {
+    using Element = typename ArrayField<T>::Element;
+    static const RuntimeArrayView view = [] {
+        RuntimeArrayView made;
+        made.element = &ValueOpsOf<Element>();
+        made.size = [](const void* array) noexcept -> usize {
+            return static_cast<const T*>(array)->Size();
+        };
+        made.at = [](const void* array, usize index) noexcept -> const void* {
+            return static_cast<const T*>(array)->Data() + index;
+        };
+        if constexpr (!IsAggregateParameter<Element>()) {
+            made.readElement = &ReadParameter<Element>;
+        }
+
+        return made;
+    }();
+    return view;
+}
+
 // 칸 형식 T의 연산표다(생성 코드의 RuntimeFunctionOps::parameters·result 원소).
 template <class T>
 RuntimeParameterOps ParameterOpsOf() noexcept {
@@ -422,6 +461,12 @@ RuntimeParameterOps ParameterOpsOf() noexcept {
     if constexpr (!IsAggregateParameter<T>()) {
         ops.write = &WriteParameter<T>;
         ops.read = &ReadParameter<T>;
+    }
+
+    if constexpr (ArrayField<T>::Supported) {
+        if constexpr (!ArrayField<T>::Registry) {
+            ops.array = &ArrayViewOf<T>();
+        }
     }
 
     if constexpr (IsSameV<T, ObjectHandle> || WeakReferenceField<T>::Supported) {

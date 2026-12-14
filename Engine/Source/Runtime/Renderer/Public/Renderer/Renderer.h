@@ -184,14 +184,6 @@ struct ShadowViewBatches {
     uint32 staticCasterCount = 0;
 };
 
-// 정적 그림자 시전 물체 하나다(43.5c절 BW3a — 행과 그 행의 RenderScene::DirtyFrame). 그림자 캐시가
-// 만들 때의 목록을 저장하고 다음 프레임 목록과 정확히 비교한다.
-struct ShadowStaticCaster {
-    uint32 row = 0;
-    uint64 dirtyFrame = 0;
-    bool operator==(const ShadowStaticCaster&) const noexcept = default;
-};
-
 // 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
 // 후보 아님). RenderInstanceMovable, skinned 인스턴스, WPO 머티리얼 section이 있는 행
 // (RenderScene::OcclusionExempt)이면 참이다. row는 살아 있는 행이다.

@@ -16,6 +16,9 @@ class OptionalTarget : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
+    explicit OptionalTarget(Allocator& allocator) noexcept : allocator_(&allocator) {
+    }
+
     ROCKS_PROPERTY(Notify, ScriptWritable) Optional<int32> count;
     ROCKS_PROPERTY(Notify, ScriptWritable) Optional<float> ratio;
     ROCKS_PROPERTY(Notify, ScriptWritable) Optional<String> label;
@@ -32,7 +35,21 @@ public:
         return Optional<int32>(value.Value() * 2);
     }
 
+    // depth가 음수면 없음, 아니면 depth와 tag "made"를 담은 struct다(Optional<엔진 struct> 반환 —
+    // Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.1절 i-D5).
+    ROCKS_FUNCTION(ScriptCallable) Optional<ScriptInner> MakeInner(int32 depth) noexcept {
+        if (depth < 0) {
+            return Optional<ScriptInner>();
+        }
+
+        ScriptInner made(*allocator_);
+        made.depth = depth;
+        static_cast<void>(made.tag.TryAssign("made"));
+        return Optional<ScriptInner>(Move(made));
+    }
+
     ROCKS_NATIVE() int32 calls = 0;
+    ROCKS_NATIVE() Allocator* allocator_;
 };
 
 } // namespace rocks::reflection_fixture

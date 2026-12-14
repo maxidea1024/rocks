@@ -151,8 +151,10 @@ ScriptTypeShare::AddModule(StringView path, const sparks::BytecodeModule& byteco
     }
 
     detail::ScriptSharedModule* module = made.Value().Get();
-    platform::MemoryCopy(module->contentHash, bytecode.contentHash, sparks::BytecodeHashBytes);
-    platform::MemoryCopy(module->interfaceHash, bytecode.interfaceHash, sparks::BytecodeHashBytes);
+    if (auto signed_ = detail::RegistrationSignature(bytecode, module->signature); !signed_) {
+        return Out::Failure(signed_.Error());
+    }
+
     static_cast<void>(modules_.TryPushBack(Move(made.Value()))); // 예약했다
     return Out::Success(module);
 }

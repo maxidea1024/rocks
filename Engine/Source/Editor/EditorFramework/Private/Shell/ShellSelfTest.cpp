@@ -55,8 +55,10 @@
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Drawers/DrawerOverlay.h>
 #include <ToolElements/Menus/MenuBar.h>
+#include <ToolElements/Menus/MenuBarButton.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/ToolBars/ToolBar.h>
+#include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -125,6 +127,8 @@ constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
 constexpr StringView NewLevelDialogFileName = "NewLevelDialog.ppm";
 // Import Content 경로 대화상자 캡처다(36장 36.4절).
 constexpr StringView ImportContentDialogFileName = "ImportContentDialog.ppm";
+// Add 메뉴 열림 캡처다(36장 36.4절 — PA3b).
+constexpr StringView ToolBarAddMenuFileName = "ToolBarAddMenu.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
@@ -320,7 +324,8 @@ void CheckPixels(const ShellImageView& image, Color background, const ShellConte
     const PixelRect menuRect = rectOf(menu);
     const PixelRect areaRect = rectOf(*content.area);
     const PixelRect statusRect = rectOf(*content.statusBar);
-    expect(IsPaintedOver(image, menuRect, background), "the menu bar is painted");
+    // 메뉴 막대는 제목 줄 위에 제 바탕 없이 놓인다(20장 — 가운데 화소가 창 바탕일 수 있다). 막대는
+    // 아래 메뉴 이름 글자 검사로 본다.
     expect(IsPaintedOver(image, areaRect, background), "the dock area is painted");
     expect(IsPaintedOver(image, statusRect, background), "the status bar is painted");
     expect(HasMarksOnOwnBackground(image, menuRect), "the menu names are drawn");
@@ -457,22 +462,76 @@ void CheckPanelPlaces(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
            "closing the panel closes its window");
 }
 
-// 메뉴 등록부 검사다(25장 STD83). 막대 메뉴가 등록부 `Shell.MainMenu`의 셸 메뉴 넷과 같은
-// 순서다. 시험 소유자가 File에 묶음을 Before `Exit`로 더하면 그 항목이 Exit 묶음 앞에 놓이고,
-// File을 실제로 열 수 있으며(동적 묶음·동작 항목 채우기), 소유자를 놓으면 빠진다. 최상위 메뉴를
-// 더하면 다음 프레임 막대가 하나 늘고 놓으면 돌아온다.
-void CheckMenuRegistry(ui::UiWindowSet& windows, ShellMenuBar& menuBar, MenuRegistry& menus,
-                       Allocator& allocator, const auto& expect) noexcept {
+// 기능 모듈 막대 메뉴(셸 넷이 아닌 것)를 하나씩 열어 그려지는지 보고 `MainMenu<이름 끝 마디>.ppm`에
+// 쓴 뒤 닫는다(36장 36.4절 PA4a — Select).
+void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                         ui::MenuBar& bar, Span<const MenuBarItem> items,
+                         Span<const StringView> shellBar, const auto& expect) noexcept {
+    for (usize index = 0; index < items.Size() && index < bar.MenuCount(); ++index) {
+        bool shell = false;
+        for (const StringView name : shellBar) {
+            shell = shell || items[index].menu == name;
+        }
+
+        if (shell) {
+            continue;
+        }
+
+        const StringView menuName = items[index].menu;
+        usize start = menuName.ByteCount();
+        while (start > 0 && menuName.Data()[start - 1] != '.') {
+            --start;
+        }
+
+        String fileName(allocator);
+        const bool named =
+            fileName.TryAppend("MainMenu").IsOk() &&
+            fileName.TryAppend(menuName.SliceBytes(start, menuName.ByteCount() - start)).IsOk() &&
+            fileName.TryAppend(".ppm").IsOk();
+        const bool opened = static_cast<bool>(bar.OpenMenu(index, false)) &&
+                            DrawShellFrames(windows) && bar.OpenIndex() == index;
+        ui::MenuBarButton* button = bar.Button(index);
+        ui::Element* menu = opened && button != nullptr ? button->MenuContent() : nullptr;
+        ShellImage image(allocator);
+        if (named && menu != nullptr && Capture(windows, primary, image)) {
+            auto bounds = menu->GetGeometry().WindowBounds();
+            const PixelRect rect =
+                bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+            expect(HasMarksOnOwnBackground(image.View(), rect), "a module main menu is drawn");
+            expect(WriteCapture(allocator, image, fileName.View()),
+                   "a module main menu capture is written");
+        } else {
+            expect(false, "a module main menu opens and is captured");
+        }
+
+        bar.LeaveMenuMode();
+        expect(DrawShellFrames(windows) && bar.OpenIndex() != index, "a module main menu closes");
+    }
+}
+
+// 메뉴 등록부 검사다(25장 STD83). 막대 메뉴에 등록부 `Shell.MainMenu`의 셸 메뉴 넷이 같은
+// 순서로 있고 Help가 맨 끝이다. 기능 모듈 막대 메뉴(LevelEditor Select — 36장 36.3절 18)는 그
+// 사이에 오며, 열어 `MainMenu<이름 끝 마디>.ppm`으로 캡처한다. 시험 소유자가 File에 묶음을 Before
+// `Exit`로 더하면 그 항목이 Exit 묶음 앞에 놓이고, File을 실제로 열 수 있으며(동적 묶음·동작 항목
+// 채우기), 소유자를 놓으면 빠진다. 최상위 메뉴를 더하면 다음 프레임 막대가 하나 늘고 놓으면
+// 돌아온다.
+void CheckMenuRegistry(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellMenuBar& menuBar,
+                       MenuRegistry& menus, Allocator& allocator, const auto& expect) noexcept {
     const StringView shellBar[] = {ShellFileMenuName, ShellEditMenuName, ShellWindowMenuName,
                                    ShellHelpMenuName};
+    constexpr usize shellCount = sizeof(shellBar) / sizeof(shellBar[0]);
     Array<MenuBarItem> items(allocator);
     const bool collected = static_cast<bool>(menus.CollectBarMenus(ShellMainMenuName, items));
-    bool sameBar = collected && items.Size() == sizeof(shellBar) / sizeof(shellBar[0]);
-    for (usize index = 0; sameBar && index < items.Size(); ++index) {
-        sameBar = items[index].menu == shellBar[index];
+    usize matched = 0;
+    for (usize index = 0; collected && index < items.Size(); ++index) {
+        if (matched < shellCount && items[index].menu == shellBar[matched]) {
+            ++matched;
+        }
     }
 
-    expect(sameBar, "the registry main menu has File, Edit, Window and Help in order");
+    expect(collected && matched == shellCount && !items.IsEmpty() &&
+               items[items.Size() - 1].menu == ShellHelpMenuName,
+           "the registry main menu has File, Edit, Window and Help in order, Help last");
     const usize barCount = items.Size();
     ui::MenuBar* bar = menuBar.Current();
     expect(bar != nullptr && bar->MenuCount() == barCount,
@@ -480,6 +539,9 @@ void CheckMenuRegistry(ui::UiWindowSet& windows, ShellMenuBar& menuBar, MenuRegi
     if (bar == nullptr || !collected) {
         return;
     }
+
+    CheckModuleBarMenus(allocator, windows, primary, *bar, items.View(),
+                        Span<const StringView>(shellBar), expect);
 
     // File을 열면 등록부에서 채운다(레벨 동적 묶음 + Exit 동작).
     expect(static_cast<bool>(bar->OpenMenu(0, false)) && bar->OpenIndex() == 0,
@@ -1714,9 +1776,9 @@ void CheckNewLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
 // Add 메뉴 검사다(36장 36.4절 — PA3a): Add 메뉴 첫 묶음이 Get Content이고 그 항목이 Import Content
 // 동작이며, 툴바 채우기 문맥의 LevelEditorMenuContext와 패널 셸 재료가 셸 레벨·타입·Tryout 상태를
 // 가리킨다(Tryout 중 참인지는 Tryout 검사가 본다 — 같은 객체).
-void CheckAddMenu(Allocator& allocator, PanelRegistry& panels, ShellToolBar& toolBar,
-                  MenuRegistry& menus, ShellLevels& levels, ShellTryout& tryout,
-                  const auto& expect) noexcept {
+void CheckAddMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                  PanelRegistry& panels, ShellToolBar& toolBar, MenuRegistry& menus,
+                  ShellLevels& levels, ShellTryout& tryout, const auto& expect) noexcept {
     Array<MenuOutlineItem> outline(allocator);
     const bool outlined = menus.Outline(ShellAddQuickMenuName, outline).IsOk();
     expect(outlined && outline.Size() >= 2 && outline[0].kind == MenuOutlineKind::Section &&
@@ -1725,6 +1787,48 @@ void CheckAddMenu(Allocator& allocator, PanelRegistry& panels, ShellToolBar& too
                outline[1].name == ShellAddImportContentEntry &&
                outline[1].entry == MenuEntryKind::Action,
            "the Add menu starts with Get Content and its Import Content action");
+    // LevelEditor가 배치 묶음 둘을 Get Content 뒤에 더한다(36장 36.3절 17).
+    const StringView sections[] = {ShellAddGetContentSection, ShellAddPlaceActorsSection,
+                                   ShellAddRecentSection};
+    usize sectionCount = 0;
+    bool sectionOrder = outlined;
+    for (const MenuOutlineItem& item : outline) {
+        if (item.kind != MenuOutlineKind::Section) {
+            continue;
+        }
+
+        sectionOrder = sectionOrder && sectionCount < 3 && item.name == sections[sectionCount];
+        ++sectionCount;
+    }
+
+    expect(sectionOrder && sectionCount == 3,
+           "the Add menu has Get Content, Place Actors and Recent in order");
+
+    // Add 콤보를 열면 메뉴(Get Content·Place Actors 분류)가 그려진다.
+    auto* combo =
+        toolBar.Main() != nullptr
+            ? ui::ElementCast<ui::ToolBarComboButton>(toolBar.Main()->BlockElement(ToolBarAddBlock))
+            : nullptr;
+    const bool opened =
+        combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
+    ui::Element* menu = opened ? combo->MenuContent() : nullptr;
+    expect(menu != nullptr, "the Add menu opens");
+    ShellImage image(allocator);
+    if (menu != nullptr && Capture(windows, primary, image)) {
+        auto bounds = menu->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the Add menu is drawn");
+        expect(WriteCapture(allocator, image, ToolBarAddMenuFileName),
+               "the Add menu capture is written");
+    } else {
+        expect(false, "the Add menu is captured");
+    }
+
+    if (combo != nullptr) {
+        combo->Close();
+        expect(!combo->IsOpen() && DrawShellFrames(windows), "the Add menu closes");
+    }
 
     const ShellTryoutState* state = &tryout;
     const LevelEditorMenuContext* context = toolBar.MenuContext();
@@ -2328,11 +2432,11 @@ int32 RunShellSelfTest(
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
-    CheckAddMenu(allocator, panels, toolBar, menus, levels, tryout, expect);
+    CheckAddMenu(allocator, windows, primary, panels, toolBar, menus, levels, tryout, expect);
     CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
                 selfTestType, expect);
-    CheckMenuRegistry(windows, menuBar, menus, allocator, expect);
+    CheckMenuRegistry(windows, primary, menuBar, menus, allocator, expect);
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
     CheckKeyboardShortcuts(allocator, windows, primary, panels, commands, levels, shortcuts,
                            expect);

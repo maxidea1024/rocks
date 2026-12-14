@@ -310,6 +310,21 @@ void OutlinerView::OnSelectionChanged(const SelectionSet&, const SelectionEvent&
     if (!rebuildPending_) {
         SyncTreeSelection();
     }
+
+    // 밖에서 바뀐 선택(배치·다른 보기·Undo)이면 다시 만든 뒤 마지막 고른 항목을 보이게 굴린다(UE
+    // SSceneOutliner::OnLevelSelectionChanged → ScrollItemIntoView, 36장 36.3절 17).
+    if (applyingSelection_) {
+        return;
+    }
+
+    // 화면 트리에 붙지 않았으면(탭 숨김) 요청을 남긴다 — 다음 프레임 일·FlushRebuild가 한다(UE도
+    // 요청으로 남긴다).
+    revealSelectionPending_ = true;
+    if (auto started = StartFrameWork(); !started && started.Error() != ErrorCode::NotReady) {
+        Log::Warning(LogLevelEditor,
+                     "The Outliner could not schedule showing the selection ({Error})",
+                     ErrorCodeName(started.Error()));
+    }
 }
 
 void OutlinerView::WatchDocument() noexcept {
@@ -374,6 +389,8 @@ void OutlinerView::RunFrameWork() noexcept {
         RevealKey(key);
     }
 
+    RunSelectionReveal();
+
     if (pendingRename_) {
         // 행은 다시 채운 뒤의 배치에서 생긴다 — 그때까지 프레임마다 본다.
         OutlinerRow* row = tree_ && !tree_->IsRefreshPending() ? RowFor(*pendingRename_) : nullptr;
@@ -388,7 +405,7 @@ void OutlinerView::RunFrameWork() noexcept {
     }
 
     // 타이머 콜백 안에서 토큰을 놓아도 된다(다음 프레임부터 멈춘다).
-    if (!rebuildPending_ && !pendingReveal_ && !pendingRename_) {
+    if (!rebuildPending_ && !pendingReveal_ && !pendingRename_ && !revealSelectionPending_) {
         frameTimer_.Reset();
     }
 }
@@ -415,6 +432,8 @@ void OutlinerView::FlushRebuild() noexcept {
     if (rebuildPending_) {
         Rebuild();
     }
+
+    RunSelectionReveal();
 }
 
 void OutlinerView::Rebuild() noexcept {

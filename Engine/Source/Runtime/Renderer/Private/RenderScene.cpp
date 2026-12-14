@@ -30,9 +30,9 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
     : allocator_(&allocator), id_(id), generation_(allocator), alive_(allocator), mesh_(allocator),
       localToWorld_(allocator), previousLocalToWorld_(allocator), actorWorldPosition_(allocator),
       flags_(allocator), maxDrawDistance_(allocator), worldBounds_(allocator),
-      negativeDeterminant_(allocator), dirtyFrame_(allocator), transformFrame_(allocator),
-      teleportFrame_(allocator), rows_(allocator), kind_(allocator), skins_(allocator),
-      dirtyRows_(allocator), removedRows_(allocator), movedThisFrame_(allocator),
+      negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
+      transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), kind_(allocator),
+      skins_(allocator), dirtyRows_(allocator), removedRows_(allocator), movedThisFrame_(allocator),
       movedLastFrame_(allocator), lights_(allocator), captures_(allocator), decals_(allocator) {
 }
 
@@ -76,6 +76,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(worldBounds_, rows);
     ensure(negativeDeterminant_, rows);
     ensure(dirtyFrame_, rows);
+    ensure(shapeFrame_, rows);
     ensure(transformFrame_, rows);
     ensure(teleportFrame_, rows);
     ensure(rows_, rows);
@@ -100,6 +101,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(worldBounds_, rows);
     ResizeReserved(negativeDeterminant_, rows);
     ResizeReserved(dirtyFrame_, rows);
+    ResizeReserved(shapeFrame_, rows);
     ResizeReserved(transformFrame_, rows);
     ResizeReserved(teleportFrame_, rows);
     ResizeReserved(kind_, rows);
@@ -279,7 +281,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         ++liveCount_;
         UpdateWorldState(row, meshes);
         RebuildDrawItems(row, materials);
-        MarkDirty(row, frame);
+        MarkShapeDirty(row, frame);
     }
 
     for (const RenderInstanceTransform& update : changes.transforms) {
@@ -317,7 +319,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             RebuildDrawItems(row, materials);
         }
 
-        MarkDirty(row, frame);
+        MarkShapeDirty(row, frame);
     }
 
     // skinned pose(38.5a절 RS12a — 추가·변환 뒤)다. 이 프레임 첫 갱신이면 이전 = 직전 현재,
@@ -384,7 +386,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             (void)skin.previousWeights.TryAppend(pose.morphWeights);
         }
 
-        MarkDirty(row, frame);
+        MarkShapeDirty(row, frame);
     }
 
     for (const RenderInstanceFlagsUpdate& update : changes.flagUpdates) {
@@ -394,7 +396,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
         const uint32 row = update.id.slot.index;
         flags_[row] = update.flags;
-        MarkDirty(row, frame);
+        MarkShapeDirty(row, frame);
     }
 
     // 머티리얼 배정이다(23.4절 순서 8 — 인스턴스 제거·추가 뒤, 머티리얼 제거 앞).
@@ -430,6 +432,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
         sections.materials[assignment.section] = assignment.material;
         RebuildDrawItems(row, materials);
+        // GPU 항목은 그대로지만 그리는 모양은 바뀐다(masked·WPO 머티리얼 — 그림자 캐시 무효화).
+        shapeFrame_[row] = frame;
     }
 
     // 직전 프레임에 움직였고 이번에 갱신이 없는 행은 이전 = 현재로 바꾸고 다시 올린다(22.3절).
@@ -563,6 +567,11 @@ void RenderScene::MarkDirty(uint32 row, uint64 frame) noexcept {
         dirtyFrame_[row] = frame;
         PushReserved(dirtyRows_, row);
     }
+}
+
+void RenderScene::MarkShapeDirty(uint32 row, uint64 frame) noexcept {
+    shapeFrame_[row] = frame;
+    MarkDirty(row, frame);
 }
 
 void RenderScene::UpdateWorldState(uint32 row, const RenderMeshTable& meshes) noexcept {
