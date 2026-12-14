@@ -408,13 +408,44 @@ struct ScriptClassOps {
         return SharedRecordIn(context.share->RuntimeForDomain(handle.registry), context.shared);
     }
 
+    // record에서 context 필드의 기록이다(28장 32.7절 b-D3): 번호 칸이 같은 FieldId면 그 칸이고,
+    // 아니면(R2 reload가 필드를 더하거나 빼 번호가 밀렸다 — 옛 revision 함수표) FieldId로 찾는다.
+    // 없으면(지운 필드) null이다.
+    static const ScriptFieldRecord* FieldIn(const ScriptClassRecord& record,
+                                            const ScriptFieldRecord& context) noexcept {
+        if (context.index < record.scriptFields.Size() &&
+            record.scriptFields[context.index]->id == context.id) {
+            return record.scriptFields[context.index].Get();
+        }
+
+        for (const UniquePtr<ScriptFieldRecord>& field : record.scriptFields) {
+            if (field->id == context.id) {
+                return field.Get();
+            }
+        }
+
+        return nullptr;
+    }
+
     // 객체 밖 필드 연산의 대상 runtime 필드 기록이다(없으면 원인 로그 뒤 null).
     static const ScriptFieldRecord* FieldFor(const RuntimeExternalFieldOps& self,
                                              const ExternalFieldTarget& target) noexcept {
         const ScriptFieldRecord& context = *static_cast<const ScriptFieldRecord*>(self.context);
         const ScriptClassRecord* record =
             ClassForRegistry(*context.owner, target.registry, target.handle.IsNull());
-        return record == nullptr ? nullptr : record->scriptFields[context.index].Get();
+        if (record == nullptr) {
+            return nullptr;
+        }
+
+        const ScriptFieldRecord* found = FieldIn(*record, context);
+        if (found == nullptr) {
+            Log::Error(LogScriptClass,
+                       "Sparks field {Field} of class {Class} is no longer declared (the object "
+                       "still uses an older class revision)",
+                       context.name, record->name.View());
+        }
+
+        return found;
     }
 
     // 준비한 runtime(준비 저장소의 자리)의 필드 기록이다. 준비와 commit·discard 사이에 runtime은
@@ -424,11 +455,12 @@ struct ScriptClassOps {
         const ScriptFieldRecord& context = *static_cast<const ScriptFieldRecord*>(self.context);
         const ScriptClassRecord* record =
             SharedRecordIn(context.owner->share->RuntimeAt(slot.provider), context.owner->shared);
-        if (record == nullptr) {
-            platform::Fatal("Prepared Sparks field store outlived its runtime");
+        const ScriptFieldRecord* found = record == nullptr ? nullptr : FieldIn(*record, context);
+        if (found == nullptr) {
+            platform::Fatal("Prepared Sparks field store outlived its runtime or its field");
         }
 
-        return *record->scriptFields[context.index];
+        return *found;
     }
 
     static Result<Storage> StorageOf(const ScriptFieldRecord& field,
@@ -796,6 +828,9 @@ struct ScriptClassOps {
             slot.values[0] = previous;
         }
 
+        // 엔진 경로 쓰기도 reload가 지킬 값이다(SparksReload K5 — 28장 32.8절).
+        session.MarkHostWrite(slot.instance, slot.bank, slot.at,
+                              slot.bank == ScalarBank ? static_cast<uint32>(slot.count) : 1);
         WritePrepared(prepared, slot);
     }
 
@@ -5481,9 +5516,11 @@ struct ScriptClassOps {
         return result;
     }
 
+    // stage가 있으면 준비 모드다(28장 32.7절 b-D4 — StageScriptClass).
     static Result<void> Register(ScriptRuntime& runtime, const sparks::VmLinkedModule& linked,
                                  uint32 classIndex, const Array<SkippedStruct>& skipped,
-                                 StringBuilderBase& reason) noexcept {
+                                 StringBuilderBase& reason,
+                                 ScriptRevisionStage* stage = nullptr) noexcept {
         const sparks::BytecodeModule& bytecode = linked.Module();
         const sparks::BytecodeClass& entry = bytecode.classes[classIndex];
         const StringView className = bytecode.String(entry.name);
@@ -5501,15 +5538,24 @@ struct ScriptClassOps {
         }
 
         TypeRegistry& types = *runtime.types_;
-        auto base = types.Acquire(GuidOf(entry.baseId));
-        if (!base) {
-            return refuse(base.Error() == ErrorCode::NotFound ? ErrorCode::NotFound
-                                                              : ErrorCode::TypeMismatch,
-                          "the base class is not a registered class");
+        // 준비 모드에서 기반도 준비했으면(같은 reload의 R2 기반) 그 새 schema·ops·기록이다.
+        const ScriptStagedClass* stagedBase =
+            stage != nullptr ? stage->Find(GuidOf(entry.baseId)) : nullptr;
+        TypeLease baseLease;
+        if (stagedBase == nullptr) {
+            auto base = types.Acquire(GuidOf(entry.baseId));
+            if (!base) {
+                return refuse(base.Error() == ErrorCode::NotFound ? ErrorCode::NotFound
+                                                                  : ErrorCode::TypeMismatch,
+                              "the base class is not a registered class");
+            }
+
+            baseLease = Move(base.Value());
         }
 
-        const TypeSchema& baseSchema = base.Value().Schema();
-        const RuntimeTypeOps& baseOps = base.Value().Ops();
+        const TypeSchema& baseSchema =
+            stagedBase != nullptr ? stagedBase->schema : baseLease.Schema();
+        const RuntimeTypeOps& baseOps = stagedBase != nullptr ? stagedBase->ops : baseLease.Ops();
         if (baseOps.construct == nullptr) {
             return refuse(ErrorCode::Unsupported,
                           "the C++ base class is abstract (a proxy class arrives with FR3)");
@@ -5522,6 +5568,11 @@ struct ScriptClassOps {
                 baseFields = other->chainFields;
                 sparksBase = other.Get();
             }
+        }
+
+        if (stagedBase != nullptr) {
+            baseFields = stagedBase->record->chainFields;
+            sparksBase = stagedBase->record.Get();
         }
 
         auto made = UniquePtr<ScriptClassRecord>::TryMake(*runtime.allocator_, *runtime.allocator_);
@@ -6104,20 +6155,25 @@ struct ScriptClassOps {
             return events;
         }
 
-        // 초기값 캡처(SR-D10 — NeedsInit이면 attach는 0 값, raw load는 Unsupported).
-        auto captured = runtime.session_.CaptureInitialValues(linked, classIndex, record.initial);
-        if (!captured) {
-            return Result<void>::Failure(captured.Error());
-        }
+        // 초기값 캡처(SR-D10 — NeedsInit이면 attach는 0 값, raw load는 Unsupported). 준비 모드는
+        // 캡처하지 않는다(새 revision이 아직 VM session 모듈이 아니다 — 적용 뒤 캡처한다, b-D5 4).
+        // 소유 component 표도 만들지 않는다(그 클래스의 R2는 EI6c — 판정이 거부한다).
+        if (stage == nullptr) {
+            auto captured =
+                runtime.session_.CaptureInitialValues(linked, classIndex, record.initial);
+            if (!captured) {
+                return Result<void>::Failure(captured.Error());
+            }
 
-        record.captured = captured.Value() == sparks::VmCaptureOutcome::Captured;
-        if (auto matched = MatchDrafts(runtime, record, className, reason); !matched) {
-            runtime.session_.ReleaseInitialValues(record.initial);
-            return matched;
+            record.captured = captured.Value() == sparks::VmCaptureOutcome::Captured;
+            if (auto matched = MatchDrafts(runtime, record, className, reason); !matched) {
+                runtime.session_.ReleaseInitialValues(record.initial);
+                return matched;
+            }
         }
 
         // 펼친 subobject 표(f9-D1·D2): 기반 표 + 자기 항목(필드 선언 순서 — 칸 소유 필드).
-        if (!record.owned.IsEmpty()) {
+        if (!record.owned.IsEmpty() && stage == nullptr) {
             if (auto built = BuildSubobjectTable(types, record, baseSchema, baseOps); !built) {
                 runtime.session_.ReleaseInitialValues(record.initial);
                 return built;
@@ -6188,6 +6244,10 @@ struct ScriptClassOps {
         }
 
         ops.externalInstance.tickDefaults = record.tickDefaults;
+        if (stage != nullptr) {
+            return Stage(runtime, *stage, Move(made.Value()), schema, ops);
+        }
+
         if (runtime.joining_) {
             return JoinClass(runtime, Move(made.Value()), className, reason);
         }
@@ -6198,6 +6258,8 @@ struct ScriptClassOps {
             return shared;
         }
 
+        record.registeredSchema = schema;
+        record.registeredOps = ops;
         auto registered = types.Register(schema, Move(ops));
         if (!registered) {
             runtime.share_->RemoveClass(record.shared);
@@ -6218,6 +6280,43 @@ struct ScriptClassOps {
         }
 
         runtime.shared_[record.shared] = &record;
+        return Result<void>::Success();
+    }
+
+    // 준비한 기록을 stage에 넣는다(b-D4): 지금 기록이 있으면 그 공유 번호와 지금 revision lease를,
+    // 없으면 새 공유 번호를 잡는다.
+    static Result<void> Stage(ScriptRuntime& runtime, ScriptRevisionStage& stage,
+                              UniquePtr<ScriptClassRecord> made, const TypeSchema& schema,
+                              const RuntimeTypeOps& ops) noexcept {
+        if (auto reserved = stage.classes.TryReserve(stage.classes.Size() + 1); !reserved) {
+            return reserved;
+        }
+
+        ScriptStagedClass staged;
+        ScriptClassRecord& record = *made;
+        for (const UniquePtr<ScriptClassRecord>& other : runtime.classes_) {
+            if (other->id == record.id && other->registered) {
+                staged.previous = other.Get();
+            }
+        }
+
+        if (staged.previous != nullptr) {
+            auto lease = runtime.types_->Acquire(record.id);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            staged.previousLease = Move(lease.Value());
+            record.share = staged.previous->share;
+            record.shared = staged.previous->shared;
+        } else if (auto shared = ReserveShared(runtime, record); !shared) {
+            return shared;
+        }
+
+        staged.schema = schema;
+        staged.ops = ops;
+        staged.record = Move(made);
+        static_cast<void>(stage.classes.TryPushBack(Move(staged))); // 예약했다
         return Result<void>::Success();
     }
 
@@ -6288,11 +6387,43 @@ struct ScriptClassOps {
 
         return Result<void>::Success();
     }
+
+    // StageScriptClass: 등록된 모듈의 클래스는 건너뛴 struct를 쓰지 않는다(쓰면 등록이 거부됐다) —
+    // 빈 목록이다.
+    static Result<void> StageClass(ScriptRuntime& runtime, const sparks::VmLinkedModule& linked,
+                                   uint32 classIndex, ScriptRevisionStage& stage,
+                                   StringBuilderBase& reason) noexcept {
+        const Array<SkippedStruct> skipped(*runtime.allocator_);
+        return Register(runtime, linked, classIndex, skipped, reason, &stage);
+    }
+
+    static void DiscardStaged(ScriptRuntime& runtime, ScriptStagedClass& staged) noexcept {
+        if (staged.previous == nullptr && staged.record &&
+            staged.record->shared != NoScriptSharedClass) {
+            runtime.share_->RemoveClass(staged.record->shared);
+            staged.record->shared = NoScriptSharedClass;
+        }
+    }
 };
 
 void WarnUnstorableScriptField(ScriptRuntime& runtime, uint64 handle,
                                const ScriptClassRecord& record, const Guid& field) noexcept {
     ScriptClassOps::WarnUnstorable(runtime, handle, record, field);
+}
+
+Result<void> StageScriptClass(ScriptRuntime& runtime, const sparks::VmLinkedModule& linked,
+                              uint32 classIndex, ScriptRevisionStage& stage,
+                              StringBuilderBase& reason) noexcept {
+    return ScriptClassOps::StageClass(runtime, linked, classIndex, stage, reason);
+}
+
+void DiscardStagedClass(ScriptRuntime& runtime, ScriptStagedClass& staged) noexcept {
+    ScriptClassOps::DiscardStaged(runtime, staged);
+}
+
+Result<void> ScriptClassOrder(const sparks::BytecodeModule& bytecode, Array<uint32>& order,
+                              StringBuilderBase& reason) noexcept {
+    return ScriptClassOps::RegistrationOrder(bytecode, order, reason);
 }
 
 void ReleaseScriptStructSelfLeases(ScriptStructRecord& record) noexcept {

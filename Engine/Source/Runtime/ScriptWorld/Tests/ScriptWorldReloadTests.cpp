@@ -14,10 +14,11 @@
 #include <World/World.h>
 #include <stdio.h>
 
-// ScriptSession R1 reload(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 EI6a2 — a-D6·a-D7)의
-// 시험이다: World에서 요청하면 프레임 끝에 적용된다(그 프레임 Tick은 옛 본문, 다음 프레임 새 본문),
-// 묶이지 않은 session은 BindWorld가 묶기 전에 적용한다, fault로 멈춘 외부 Tick이 reload 뒤 되살아
-// 난다, 거부는 이전 revision을 두고 결과·관찰자·로그로 알린다.
+// ScriptSession reload(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 EI6a2 — a-D6·a-D7, 32.7절
+// EI6b1)의 시험이다: World에서 요청하면 프레임 끝에 적용된다(그 프레임 Tick은 옛 본문, 다음 프레임
+// 새 본문), 묶이지 않은 session은 BindWorld가 묶기 전에 적용한다, fault로 멈춘 외부 Tick이 reload
+// 뒤 되살아난다, 기본값 변경(R2)은 World Actor의 revision을 바꾼다, 거부는 이전 revision을 두고
+// 결과·관찰자·로그로 알린다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -70,11 +71,34 @@ constexpr StringView ProgramV2 = R"(class Walker : Actor {
 }
 )";
 
-// 기본값을 바꾼 revision이다(R2 — 거부).
+// 기본값을 바꾼 revision이다(R2).
 constexpr StringView ProgramDefault = R"(class Walker : Actor {
     var Steps: int = 5;
     var Zero: int = 0;
     var Fail = false;
+
+    on Tick() {
+        Steps = Steps + Step();
+        if (Fail) {
+            Steps = Math.Div(Steps, Zero);
+        }
+    }
+
+    fn Step(): int {
+        return 10;
+    }
+}
+)";
+
+// `on Start`를 더한 revision이다(수명 hook 변경 — EI6b2라 거부).
+constexpr StringView ProgramHook = R"(class Walker : Actor {
+    var Steps: int = 0;
+    var Zero: int = 0;
+    var Fail = false;
+
+    on Start() {
+        Steps = Steps + 100;
+    }
 
     on Tick() {
         Steps = Steps + Step();
@@ -121,7 +145,8 @@ void ObserveReload(void* context, const ScriptSessionReload& result) noexcept {
 struct Fixture {
     Fixture() noexcept
         : types(allocator), modules(types, allocator), schema(allocator), first(allocator),
-          second(allocator), defaults(allocator), session(allocator), reason(allocator) {
+          second(allocator), defaults(allocator), hook(allocator), session(allocator),
+          reason(allocator) {
         prepared = Prepare();
     }
 
@@ -151,10 +176,12 @@ struct Fixture {
         v1 = first.Build(schema.View(), ProgramV1, "Main.spark", Manifest);
         v2 = second.Build(schema.View(), ProgramV2, "Main.spark", Manifest);
         changed = defaults.Build(schema.View(), ProgramDefault, "Main.spark", Manifest);
-        if (v1 == nullptr || v2 == nullptr || changed == nullptr) {
-            return FailWith("compile", v1 == nullptr   ? first.FirstDiagnostic()
-                                       : v2 == nullptr ? second.FirstDiagnostic()
-                                                       : defaults.FirstDiagnostic());
+        hooked = hook.Build(schema.View(), ProgramHook, "Main.spark", Manifest);
+        if (v1 == nullptr || v2 == nullptr || changed == nullptr || hooked == nullptr) {
+            return FailWith("compile", v1 == nullptr        ? first.FirstDiagnostic()
+                                       : v2 == nullptr      ? second.FirstDiagnostic()
+                                       : changed == nullptr ? defaults.FirstDiagnostic()
+                                                            : hook.FirstDiagnostic());
         }
 
         session.SetReloadObserver(&ObserveReload, &observed);
@@ -237,9 +264,11 @@ struct Fixture {
     Compiled first;
     Compiled second;
     Compiled defaults;
+    Compiled hook;
     const sparks::BytecodeModule* v1 = nullptr;
     const sparks::BytecodeModule* v2 = nullptr;
     const sparks::BytecodeModule* changed = nullptr;
+    const sparks::BytecodeModule* hooked = nullptr;
     ScriptSession session;
     UniquePtr<World> world;
     StringBuilder<256> reason;
@@ -327,8 +356,43 @@ TEST(ScriptWorld_ReloadBeforeBind) {
     CHECK(fixture.StepsAre(walker.Value(), 10));
 }
 
-// 거부: 기본값이 바뀐 revision은 Unsupported(원인·관찰자·Error 로그)이고 이전 revision이 돈다.
-// 요청은 비워져 다음 프레임에 되풀이하지 않는다. 빈 요청·모듈 목록 변경도 거부한다.
+// R2(32.7절 EI6b1): 기본값을 바꾼 revision은 프레임 끝에 World Actor의 TypeSchema revision을
+// 바꾼다. 쓴 필드는 그대로, 새 Actor는 새 기본값이고 외부 Tick 등록은 그대로다.
+TEST(ScriptWorld_ReloadRevisionInWorld) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    World& world = *fixture.world;
+    auto walker = world.SpawnActor(WalkerType);
+    REQUIRE(walker);
+    REQUIRE(fixture.Tick());
+    const uint32 ticks = world.Stats().ticks.registered;
+    CHECK(fixture.StepsAre(walker.Value(), 1));
+
+    REQUIRE(fixture.Request(fixture.changed));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.StepsAre(walker.Value(), 2));
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.session.LastReload().report.typeRevisions == 1);
+    CHECK(fixture.session.LastReload().report.replacedObjects == 1);
+    CHECK(fixture.session.LastReload().report.pendingReplacements == 0);
+    CHECK(world.Stats().ticks.registered == ticks);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.StepsAre(walker.Value(), 12));
+
+    auto fresh = world.SpawnActor(WalkerType);
+    REQUIRE(fresh);
+    CHECK(fixture.StepsAre(fresh.Value(), 5));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.StepsAre(fresh.Value(), 15));
+    CHECK(fixture.StepsAre(walker.Value(), 22));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 거부: 수명 hook을 바꾼 revision은 Unsupported(원인 — EI6b2, 관찰자·Error 로그)이고 이전
+// revision이 돈다. 요청은 비워져 다음 프레임에 되풀이하지 않는다. 빈 요청·모듈 목록 변경도
+// 거부한다.
 TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
     Logs logs;
     Fixture fixture;
@@ -336,12 +400,12 @@ TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
     REQUIRE(fixture.Open());
     auto walker = fixture.world->SpawnActor(WalkerType);
     REQUIRE(walker);
-    REQUIRE(fixture.Request(fixture.changed));
+    REQUIRE(fixture.Request(fixture.hooked));
     REQUIRE(fixture.Tick());
     CHECK(fixture.observed.count == 1);
     CHECK(fixture.observed.error == ErrorCode::Unsupported);
     CHECK(fixture.session.LastReload().reason.Find(
-              "needs an R2 reload", StringComparison::CaseSensitive) != StringView::NotFound);
+              "EI6b2 handles that", StringComparison::CaseSensitive) != StringView::NotFound);
     CHECK(!fixture.session.ReloadPending());
     REQUIRE(fixture.Tick());
     CHECK(fixture.observed.count == 1);
