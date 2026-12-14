@@ -363,6 +363,37 @@ TEST(ExternalFieldPath_StagedWrites) {
     }
 }
 
+// Registry 밖 객체(PathTarget::Raw — Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.57절
+// c5b3-D3)에는 객체 밖 필드의 instance가 없다: 최상위·하위 경로 읽기·쓰기가 모두 Unsupported다.
+TEST(ExternalFieldPath_RawTargetUnsupported) {
+    SystemAllocator allocator;
+    {
+        World world(allocator);
+        REQUIRE(world.Register());
+        ObjectRegistry registry(allocator, world.types, {0x584669, 1});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        {
+            auto lease = world.types.Acquire(ScriptedType);
+            REQUIRE(lease);
+            Scripted scripted;
+            const PathTarget target = PathTarget::Raw(scripted, lease.Value());
+            const char* const paths[] = {"Count", "Items[0]"};
+            for (const char* text : paths) {
+                PropertyPathBuffer path;
+                REQUIRE(world.Parse(text, path));
+                auto written =
+                    PathWrite(registry, access, target, path.View(), IntValue(allocator, 3));
+                CHECK(!written && written.Error() == ErrorCode::Unsupported);
+                FieldValue read(allocator);
+                auto got = PathRead(registry, access, target, path.View(), read);
+                CHECK(!got && got.Error() == ErrorCode::Unsupported);
+            }
+        }
+
+        REQUIRE(registry.Shutdown(access));
+    }
+}
+
 // 분리·붙이기: 붙이기는 상자 값을 host에 넣고 옛 값을 상자에 남긴다(묶음 게시 안 확정). 준비가
 // 실패하면 붙이기 준비가 실패하고 host는 그대로다.
 TEST(ExternalFieldPath_DetachAttachSwaps) {
