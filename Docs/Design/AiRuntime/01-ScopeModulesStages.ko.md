@@ -174,6 +174,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 23(2026-12-14): AI4c1 구현 — 구현에서 정한 세부를 8.24절에 반영(World 밖 cooldown, 공용 도우미, 노드 파일, 실패 로그, 실행 값 설명, 시험 fixture).
 - 개정 24(2026-12-14): AI4c2 설계 바로잡음 — PlaySound 사운드를 hard 참조 `ObjectRef<SoundSource>`와 만들 때 재생 스냅숏으로(8.21절, AID47). 처음 설계의 soft 참조는 BT 실행 노드에 적재 경로가 없었다.
 - 개정 25(2026-12-14): AI4c2 구현 — 구현에서 정한 세부를 8.25절에 반영(파일·모듈 의존, PlayAnimation 첫 Tick과 loader 없는 World, 설명, 스냅숏 allocator, EngineAudio autoDestroy 콜백, 시험). AI4 끝.
+- 개정 30(2026-12-14): AI1 리뷰 반영 — 동기 전파 값 사본, 재초기화 뒤 전파 안 함, 지우기 전파는 값 복사(UE), 등록 순회 중 변경 Error(2.12절).
 - 개정 29(2026-12-14): AI5c 구현 — 구현에서 정한 세부를 9.19절에 반영(파일, Sight 0 등록, `IAiSightTarget` World 인자, 보임 판정 Owner 사슬, 파괴 요청 대상, 점수 나이, 시험), UE와 다른 점 14. AI5 끝.
 - 개정 28(2026-12-14): AI5b 구현 — 구현에서 정한 세부를 9.18절에 반영(파일, AI5b 감각 번호, 감각 이름 상수·이름 pool, 표와 handle 해시, 뒤늦은 설정 등록, Pawn instigator, 로그, 시험), UE와 다른 점 13.
 - 개정 27(2026-12-14): AI5a 구현 — 구현에서 정한 세부를 9.17절에 반영(파일, `TeamAttitudeTowards(World&, ObjectHandle)`, 시야 공통부, World 관찰자 표지·자리 확인 함수, 설정 검사, 시험).

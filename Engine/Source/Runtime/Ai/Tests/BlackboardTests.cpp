@@ -1065,6 +1065,91 @@ TEST(Blackboard_SyncedKeysPropagate) {
     }
 }
 
+// 2.12절 동기 전파 재진입: 전파는 쓴 값의 사본을 퍼뜨린다(상대 관찰자가 쓰는 쪽을 다시 써도 남은
+// 상대는 처음 값을 받는다 — UE SetValue 인자 사본). 자기 관찰자가 다시 초기화하면 전파하지 않는다.
+TEST(Blackboard_SyncedPropagationReentry) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    AssetEnv& env = *fixture.assets;
+    const ObjectHandle radio = env.Make("Radio", {}, {"Call"}, {BlackboardKeyKind::String});
+    const ObjectHandle other = env.Make("Other", {}, {"Note"}, {BlackboardKeyKind::String});
+    REQUIRE(env.EditKey(radio, 0,
+                        [](BlackboardEntry& entry) noexcept { entry.instanceSynced = true; }));
+    auto layout = env.Layout(radio);
+    REQUIRE(layout && layout->HasSynchronizedKeys());
+    World& world = fixture.Current();
+
+    const ObjectHandle writer = fixture.SpawnBlackboard();
+    const ObjectHandle meddler = fixture.SpawnBlackboard();
+    const ObjectHandle last = fixture.SpawnBlackboard();
+    REQUIRE(fixture.Initialize(writer, layout));
+    REQUIRE(fixture.Initialize(meddler, layout));
+    REQUIRE(fixture.Initialize(last, layout));
+    // 할당을 다시 하게 할 만큼 긴 값이다.
+    constexpr StringView LongCall =
+        "a long radio call that does not fit in the buffer of the short first call at all";
+    bool meddled = false;
+    REQUIRE(fixture.On(meddler, [&](BlackboardComponent& bb) noexcept {
+        CHECK(bb.RegisterObserver(0, nullptr,
+                                  BlackboardObserver::CreateLambda(
+                                      [&world, &meddled, writer, LongCall](
+                                          const BlackboardComponent&, BlackboardKey) noexcept {
+                                          if (!meddled) {
+                                              meddled = true;
+                                              CHECK(world.With<BlackboardComponent>(
+                                                  writer, [&](BlackboardComponent& w) noexcept {
+                                                      CHECK(w.SetValueAsString(BlackboardKey(0),
+                                                                               LongCall));
+                                                  }));
+                                          }
+
+                                          return BlackboardNotificationResult::ContinueObserving;
+                                      })));
+    }));
+    REQUIRE(fixture.On(writer, [](BlackboardComponent& bb) noexcept {
+        CHECK(bb.SetValueAsString(BlackboardKey(0), "x"));
+    }));
+    CHECK(meddled);
+    REQUIRE(fixture.On(writer, [&](BlackboardComponent& bb) noexcept {
+        CHECK(bb.GetValueAsString(BlackboardKey(0)) == LongCall);
+    }));
+    REQUIRE(fixture.On(meddler, [&](BlackboardComponent& bb) noexcept {
+        CHECK(bb.GetValueAsString(BlackboardKey(0)) == LongCall);
+    }));
+    // 바깥 전파는 처음 값 "x"의 사본을 끝까지 퍼뜨린다(UE와 같은 순서 — 안쪽 전파 뒤에 덮는다).
+    REQUIRE(fixture.On(last, [](BlackboardComponent& bb) noexcept {
+        CHECK(bb.GetValueAsString(BlackboardKey(0)) == StringView("x"));
+    }));
+
+    // 자기 관찰자가 다른 에셋으로 다시 초기화하면 전파하지 않는다(같은 번호가 다른 key다).
+    auto otherLayout = env.Layout(other);
+    REQUIRE(otherLayout);
+    const ObjectHandle switcher = fixture.SpawnBlackboard();
+    REQUIRE(fixture.Initialize(switcher, layout));
+    bool switched = false;
+    REQUIRE(fixture.On(switcher, [&](BlackboardComponent& bb) noexcept {
+        CHECK(bb.RegisterObserver(0, nullptr,
+                                  BlackboardObserver::CreateLambda(
+                                      [&world, &switched, switcher, otherLayout](
+                                          const BlackboardComponent&, BlackboardKey) noexcept {
+                                          if (!switched) {
+                                              switched = true;
+                                              CHECK(world.With<BlackboardComponent>(
+                                                  switcher, [&](BlackboardComponent& s) noexcept {
+                                                      return s.InitializeBlackboard(otherLayout);
+                                                  }));
+                                          }
+
+                                          return BlackboardNotificationResult::ContinueObserving;
+                                      })));
+        CHECK(bb.SetValueAsString(BlackboardKey(0), "switch"));
+    }));
+    CHECK(switched);
+    REQUIRE(fixture.On(last, [](BlackboardComponent& bb) noexcept {
+        CHECK(bb.GetValueAsString(BlackboardKey(0)) == StringView("x"));
+    }));
+}
+
 // 2.5절: 같은 에셋 재초기화는 값을 지키고, 다른 에셋은 옛 값을 소멸한다. 호환 판단.
 TEST(Blackboard_ReinitializeDestroysValues) {
     Fixture fixture;

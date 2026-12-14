@@ -114,6 +114,12 @@ public:
         FloatingPawnMovement::RequestPathMove(moveInput);
     }
 
+    // 거짓이면 떨어지는 캐릭터처럼 경로 추종이 멈출 수 없다(UE CanStopPathFollowing).
+    bool CanStopPathFollowing() const noexcept override {
+        return canStop;
+    }
+
+    bool canStop = true;
     int32 directMoves = 0;
     int32 forcedMoves = 0;
     int32 unforcedMoves = 0;
@@ -768,6 +774,88 @@ TEST(PathFollowing_ResourceLock) {
         }));
     fixture.Frames(2);
     CHECK(StatusOf(world, agent) == PathFollowingStatus::Moving);
+
+    // 잠긴 동안 새 요청은 거절한다(UE PFC:356 — Idle에서 잠근 경우 포함).
+    CHECK(world.With<PathFollowingComponent>(
+        agent.pathFollowing, [](PathFollowingComponent& value) noexcept {
+            value.AbortMove({}, PathFollowingResultFlags::UserAbort);
+            CHECK(value.Status() == PathFollowingStatus::Idle);
+            value.LockResource(AiRequestPriority::Logic);
+        }));
+    const AiRequestId locked = Request(world, agent, AiMoveRequest::ToLocation(end),
+                                       MakePath(fixture.allocator, {FeetOf(world, agent), end}));
+    CHECK(!locked.IsValid());
+    CHECK(StatusOf(world, agent) == PathFollowingStatus::Idle);
+    CHECK(world.With<PathFollowingComponent>(agent.pathFollowing,
+                                             [](PathFollowingComponent& value) noexcept {
+                                                 value.ClearResourceLock(AiRequestPriority::Logic);
+                                             }));
+    CHECK(Request(world, agent, AiMoveRequest::ToLocation(end),
+                  MakePath(fixture.allocator, {FeetOf(world, agent), end}))
+              .IsValid());
+}
+
+// 39.4절: 이동이 경로 추종을 멈출 수 없으면(떨어지는 중) 도착 판정·멈출 때 속도 지우기를 하지
+// 않는다(UE HasMovementAuthority = CanStopPathFollowing). 다시 멈출 수 있으면 그 Tick에 도착한다.
+TEST(PathFollowing_MovementAuthority) {
+    FinishRecord record;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const Agent agent = SpawnAgent(world, Vec3d());
+    REQUIRE(!agent.pathFollowing.IsNull());
+    Record(world, agent, record);
+    const Vec3d end(1000.0, 0.0, 0.0);
+    REQUIRE(Request(world, agent, AiMoveRequest::ToLocation(end),
+                    MakePath(fixture.allocator, {Vec3d(), end}))
+                .IsValid());
+    fixture.Frames(3);
+    const Vec3d velocity = VelocityOf(world, agent);
+    REQUIRE(velocity.x > 0.0);
+    REQUIRE(world.With<RecordingMovement>(
+        agent.movement, [](RecordingMovement& value) noexcept { value.canStop = false; }));
+    // 권한이 없으면 Pause가 속도를 지우지 않는다.
+    CHECK(world.With<PathFollowingComponent>(
+        agent.pathFollowing, [](PathFollowingComponent& value) noexcept {
+            value.PauseMove();
+            CHECK(value.Status() == PathFollowingStatus::Paused);
+            value.ResumeMove();
+        }));
+    CHECK(VelocityOf(world, agent).x > 0.0);
+    // 목표에 있어도 권한이 없으면 끝내지 않는다.
+    TeleportFeet(world, agent, end);
+    fixture.Frames(2);
+    CHECK(record.count == 0);
+    CHECK(StatusOf(world, agent) == PathFollowingStatus::Moving);
+    REQUIRE(world.With<RecordingMovement>(
+        agent.movement, [](RecordingMovement& value) noexcept { value.canStop = true; }));
+    TeleportFeet(world, agent, end);
+    fixture.Frames(1);
+    REQUIRE(record.count == 1);
+    CHECK(record.last.code == PathFollowingResultCode::Success);
+}
+
+// 39.4절: 이동 컴포넌트가 사라지면 원점을 발 위치로 쓰지 않고 InvalidPath로 끝낸다(UE PFC:983).
+TEST(PathFollowing_LostMovementComponentAborts) {
+    FinishRecord record;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const Agent agent = SpawnAgent(world, Vec3d(500.0, 0.0, 0.0));
+    REQUIRE(!agent.pathFollowing.IsNull());
+    Record(world, agent, record);
+    // 목표가 원점이라 원점을 발 위치로 대신하면 거짓 Success가 난다.
+    const Vec3d end(0.0, 0.0, 0.0);
+    REQUIRE(Request(world, agent, AiMoveRequest::ToLocation(end),
+                    MakePath(fixture.allocator, {Vec3d(500.0, 0.0, 0.0), end}))
+                .IsValid());
+    fixture.Frames(1);
+    REQUIRE(world.DestroyComponent(agent.movement));
+    fixture.Frames(3);
+    REQUIRE(record.count == 1);
+    CHECK(record.last.code == PathFollowingResultCode::Aborted);
+    CHECK(record.last.HasFlag(PathFollowingResultFlags::InvalidPath));
+    CHECK(StatusOf(world, agent) == PathFollowingStatus::Idle);
 }
 
 // 39.4절: 새 요청은 옛 요청을 Aborted·NewRequest로 끝내고 속도를 둔다. AbortMove는 id가 다르면

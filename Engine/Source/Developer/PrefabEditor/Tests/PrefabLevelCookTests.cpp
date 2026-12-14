@@ -456,6 +456,49 @@ TEST(LevelCook_PlacementNestedInstanceCooks) {
     CHECK(cooked.layerRevisions.Size() == 1);
 }
 
+// 4096 노드를 넘는 배치(16.37.3절 B3·B9 — Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.3절
+// PF8c3): Holder 배치에 3000 노드 prefab을 추가 중첩 둘로 더하고(펼침 6001 노드) 둘째 층 값을 바꿔
+// 저장한 레벨을 배치 쿠커로 쿠킹하면 실패가 없고 층 키 둘과 값 항목이 남는다. 레벨 쿠킹 전체도 실패
+// 없이 끝난다.
+TEST(LevelCook_PlacementOver4096Cooks) {
+    PlacementScene scene("level-cook-over-4096");
+    REQUIRE(scene.ready);
+    Guid holderNode{};
+    REQUIRE(AuthorSingleActorPrefab<SaveActor>(scene, HolderId, HolderPath, holderNode));
+    Guid layerFirst{};
+    REQUIRE(AuthorManyActorPrefab<SaveActor>(scene, BigLayerId, BigLayerPath, BigLayerNodes,
+                                             layerFirst));
+    REQUIRE(SaveBigPlacementLevel(scene, layerFirst));
+    InstancedStruct<> element;
+    REQUIRE(SavedPlacement(scene, element));
+    {
+        const PrefabPlacement& saved = *element.Get<PrefabPlacement>();
+        REQUIRE(saved.overrides.added.Size() == 2);
+        CHECK(saved.overrides.values.Size() == 1);
+    }
+
+    CookRig cook(scene.env.allocator, scene.env.types);
+    REQUIRE(cook.ready);
+    {
+        CookOutput out(scene.env.allocator);
+        CookCall call(scene, out);
+        REQUIRE(call.Prepare(LevelId));
+        REQUIRE(cook.prefab.CookPlacement(call.context, element));
+        CHECK(out.failure.code == AssetDiagnosticCode::None);
+        const PrefabPlacement& cooked = *element.Get<PrefabPlacement>();
+        CHECK(cooked.layerRevisions.Size() == 2);
+        CHECK(cooked.overrides.added.Size() == 2);
+        CHECK(cooked.overrides.values.Size() == 1);
+    }
+
+    CookRig shared(scene.env.allocator, scene.env.types);
+    REQUIRE(shared.ready);
+    CookOutput levelOut(scene.env.allocator);
+    REQUIRE(CookAsset(scene, shared.level, LevelId, levelOut));
+    CHECK(levelOut.failure.code == AssetDiagnosticCode::None);
+    CHECK(levelOut.warnings.IsEmpty());
+}
+
 // 배치 쿠커 없음(B1): 배치 쿠커를 걸지 않은 레벨 쿠킹은 저장 기록 그대로 쓰고 타입마다 Warning 한
 // 줄이다. 쿠커를 걸면 경고가 없다.
 TEST(LevelCook_PlacementWithoutCookerWarns) {

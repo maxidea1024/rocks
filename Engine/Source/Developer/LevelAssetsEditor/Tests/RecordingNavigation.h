@@ -72,7 +72,8 @@ public:
         return false;
     }
 
-    Result<double> HeuristicScale(const NavAgentProperties&) noexcept override {
+    Result<double> HeuristicScale(const NavAgentProperties&,
+                                  const NavQueryFilter*) noexcept override {
         return Result<double>::Failure(ErrorCode::NotReady);
     }
 

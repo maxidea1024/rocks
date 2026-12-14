@@ -9,8 +9,8 @@
 // override 집합 payload 안 Soft 값 모으기 시험이다(Docs/Design/Prefab/
 // 28-Pf7gOverrideMigration.ko.md 16.36.4절 PF7g2): 값 항목 payload·Record 안, Soft 종류 key, Map
 // 값, 추가 노드 record의 Soft 값을 정렬·중복 제거해 out에 합치는지, null은 넘기는지, 손상은
-// CorruptData이고 out이 그대로인지, 의존 쓰임 합치기(AddWorldBodyPlainSoftUses)가 정렬·표지를
-// 지키는지 본다.
+// CorruptData이고 out이 그대로인지, 의존 쓰임 합치기(AddWorldBodyPlainSoftUses·
+// MergeWorldBodySoftUses)가 정렬·표지를 지키는지 본다.
 using namespace rocks;
 namespace prefab_override_soft_values_tests_file {
 
@@ -192,6 +192,50 @@ TEST(PrefabSoftValues_PlainUsesMergeSorted) {
     // 빈 값 목록은 쓰임을 바꾸지 않는다.
     REQUIRE(AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>>(), uses));
     CHECK(uses.Size() == 3);
+}
+
+// 쓰임끼리 합치기(부분 그래프 쓰임 모으기 — Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절
+// E7): 같은 값은 네 표지를 OR하고, 새 값은 정렬 자리에 표지 그대로 들어가며, 빈 목록은 그대로다.
+TEST(PrefabSoftValues_UsesMergeOrsFlags) {
+    SystemAllocator allocator;
+    auto use = [&](uint64 low, const char* path, bool plain, bool lazy, bool editorOnly,
+                   bool required) noexcept {
+        WorldBodySoftUse out(allocator);
+        CHECK(out.value.TryAssign(SoftAsset(low), path));
+        out.plain = plain;
+        out.lazy = lazy;
+        out.editorOnly = editorOnly;
+        out.required = required;
+        return out;
+    };
+
+    Array<WorldBodySoftUse> uses(allocator);
+    REQUIRE(uses.TryPushBack(use(2, "/Game/B", false, true, false, false)));
+    REQUIRE(uses.TryPushBack(use(4, "/Game/D", false, false, true, false)));
+    Array<WorldBodySoftUse> added(allocator);
+    REQUIRE(added.TryPushBack(use(1, "/Game/A", false, false, false, true)));
+    REQUIRE(added.TryPushBack(use(2, "/Game/B", true, false, false, true)));
+    REQUIRE(added.TryPushBack(use(5, "/Game/E", false, true, true, false)));
+
+    REQUIRE(MergeWorldBodySoftUses(added.View(), uses));
+    REQUIRE(uses.Size() == 4);
+    CHECK(Holds(uses[0].value, 1, "/Game/A"));
+    CHECK(!uses[0].plain && !uses[0].lazy && !uses[0].editorOnly && uses[0].required);
+    CHECK(Holds(uses[1].value, 2, "/Game/B"));
+    CHECK(uses[1].plain && uses[1].lazy && !uses[1].editorOnly && uses[1].required);
+    CHECK(Holds(uses[2].value, 4, "/Game/D"));
+    CHECK(!uses[2].plain && !uses[2].lazy && uses[2].editorOnly && !uses[2].required);
+    CHECK(Holds(uses[3].value, 5, "/Game/E"));
+    CHECK(!uses[3].plain && uses[3].lazy && uses[3].editorOnly && !uses[3].required);
+
+    // 빈 목록은 쓰임을 바꾸지 않고, 빈 쓰임에 합치면 added 그대로다.
+    REQUIRE(MergeWorldBodySoftUses(Span<const WorldBodySoftUse>(), uses));
+    CHECK(uses.Size() == 4);
+    Array<WorldBodySoftUse> empty(allocator);
+    REQUIRE(MergeWorldBodySoftUses(added.View(), empty));
+    REQUIRE(empty.Size() == 3);
+    CHECK(Holds(empty[1].value, 2, "/Game/B"));
+    CHECK(empty[1].plain && !empty[1].lazy && empty[1].required);
 }
 
 } // namespace prefab_override_soft_values_tests_file

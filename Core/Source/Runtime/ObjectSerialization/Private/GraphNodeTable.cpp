@@ -53,4 +53,23 @@ Result<void> ReadGraphNodeTable(Allocator& allocator, Span<const uint8> bytes,
     return Result<void>::Success();
 }
 
+Result<uint32> ReadGraphExternalCount(Allocator& allocator, Span<const uint8> bytes,
+                                      const ObjectGraphLimits& limits) noexcept {
+    if (limits.maxObjects > MaxNodeCount || limits.maxExternalReferences > MaxExternalCount) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto budget = Budget::Create(allocator, limits);
+    if (!budget) {
+        return Result<uint32>::Failure(budget.Error());
+    }
+
+    auto envelope = ReadEnvelope(allocator, bytes, budget.Value());
+    if (!envelope) {
+        return Result<uint32>::Failure(envelope.Error());
+    }
+
+    return Result<uint32>::Success(envelope.Value().externalCount);
+}
+
 } // namespace rocks

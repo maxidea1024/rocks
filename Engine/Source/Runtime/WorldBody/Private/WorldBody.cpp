@@ -286,6 +286,17 @@ Result<void> AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>> values,
     }
 
     algo::Sort(added.View(), &SoftUseLess);
+    return MergeWorldBodySoftUses(added.View(), uses);
+}
+
+Result<void> MergeWorldBodySoftUses(Span<const WorldBodySoftUse> added,
+                                    Array<WorldBodySoftUse>& uses) noexcept {
+    if (added.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 새 배열에 합친다 — 실패하면 uses는 그대로다.
+    Allocator& allocator = uses.GetAllocator();
     Array<WorldBodySoftUse> merged(allocator);
     if (auto reserved = merged.TryReserve(uses.Size() + added.Size()); !reserved) {
         return reserved;

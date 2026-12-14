@@ -190,6 +190,7 @@ Result<void> ExchangeValues(ObjectRegistry& registry, const ObjectAccessContext&
     SwapValue(prefab.cookedNodePaths, fields.cookedNodePaths);
     SwapValue(prefab.cookedAliases, fields.cookedAliases);
     SwapValue(prefab.cookedPathAliases, fields.cookedPathAliases);
+    SwapValue(prefab.cookedGraphs, fields.cookedGraphs);
     return Result<void>::Success();
 }
 
@@ -666,10 +667,10 @@ Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     CookChainedBulkSource bulk(allocator, context.bulkSource);
-    // 쿠킹 원형은 그래프 하나 이하다(MakePrefabCookedFields가 본다 — 부분 그래프 쿠킹 형식은
-    // Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.2절 PF8c3).
-    if (!archetype.Graphs().IsEmpty()) {
-        auto body = bulk.Add(archetype.Graphs()[0].body.View(), PackageBulkPlacement::Package);
+    // 본문은 부분 그래프 byte를 이은 것이다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절
+    // E6 — 그래프 경계는 cookedGraphs).
+    if (!values.fields.body.IsEmpty()) {
+        auto body = bulk.Add(values.fields.body.View(), PackageBulkPlacement::Package);
         if (!body) {
             return Fail(context, AssetDiagnosticCode::None, body.Error());
         }

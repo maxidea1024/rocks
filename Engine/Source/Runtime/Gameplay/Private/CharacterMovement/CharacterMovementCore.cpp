@@ -755,6 +755,14 @@ bool CharacterMovementComponent::ApplyRequestedMove(double deltaSeconds, double 
     return true;
 }
 
+void CharacterMovementComponent::StopActiveMovement() noexcept {
+    // UE StopActiveMovement(CMC:6363): 기반 뒤 가속·요청 속도를 지운다.
+    NavMovementComponent::StopActiveMovement();
+    acceleration_ = Vec3d();
+    hasRequestedVelocity_ = false;
+    requestedVelocity_ = Vec3d();
+}
+
 void CharacterMovementComponent::RequestDirectMove(const Vec3d& moveVelocity,
                                                    bool forceMaxSpeed) noexcept {
     // UE RequestDirectMove(CMC:4030 — 떨어지는 중 경로 공중 조작은 CR30).

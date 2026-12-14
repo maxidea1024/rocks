@@ -1078,12 +1078,15 @@ Result<void> CollectGraphActorEntities(ObjectRegistry& objects, TypeRegistry& ty
 }
 
 // EncodePrefabGraphs 본체다(out은 비어 있다).
-Result<void>
-EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
-                       const ObjectAccessContext& access, ClassDefaultsConfiguration configuration,
-                       Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
-                       Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
-                       Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure) noexcept {
+Result<void> EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& objects,
+                                    TypeRegistry& types, const ObjectAccessContext& access,
+                                    ClassDefaultsConfiguration configuration,
+                                    Span<const ObjectHandle> nodes,
+                                    Span<const PrefabNodeInfo> nodeInfo,
+                                    Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
+                                    Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure,
+                                    const PrefabOmittedNodes* omitted,
+                                    Array<WorldBodySoftUse>* softUses) noexcept {
     bool shaped = !graphStarts.IsEmpty() && graphStarts[0] == 0 &&
                   graphStarts.Size() <= MaxPrefabGraphs && nodeInfo.Size() == nodes.Size() &&
                   nodeEntities.Size() == nodes.Size();
@@ -1106,6 +1109,11 @@ EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegist
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 그래프마다 Soft 쓰임을 합친다(쿠킹 — 16.38.1절 E7).
+    auto collect = [&](const PrefabBodyEncodeResult& encoded) noexcept {
+        return softUses != nullptr ? MergeWorldBodySoftUses(encoded.softUses.View(), *softUses)
+                                   : Result<void>::Success();
+    };
     auto push = [&](PrefabBodyEncodeResult& encoded, uint32 first, uint32 count) noexcept {
         PrefabArchetypeGraph graph(allocator);
         graph.body = Move(encoded.bytes);
@@ -1120,9 +1128,13 @@ EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegist
         PrefabBodyEncodeResult encoded(allocator);
         if (auto made =
                 EncodePrefabNodesImpl(allocator, objects, types, access, configuration, nodes,
-                                      nodeInfo, nodeEntities, encoded, failure, nullptr);
+                                      nodeInfo, nodeEntities, encoded, failure, omitted);
             !made) {
             return made;
+        }
+
+        if (auto collected = collect(encoded); !collected) {
+            return collected;
         }
 
         push(encoded, 0, static_cast<uint32>(nodes.Size()));
@@ -1164,9 +1176,13 @@ EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegist
         if (auto made = EncodePrefabNodesImpl(
                 allocator, objects, types, access, configuration, nodes.Slice(first, count),
                 nodeInfo.Slice(first, count), nodeEntities.Slice(first, count), encoded, failure,
-                nullptr, &peers, &externals);
+                omitted, &peers, &externals);
             !made) {
             return made;
+        }
+
+        if (auto collected = collect(encoded); !collected) {
+            return collected;
         }
 
         push(encoded, first, count);
@@ -1192,6 +1208,14 @@ EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegist
                            "archetype; the encoder must reject it",
                            graph);
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            // 쿠킹이 뺀 노드(살아 있지만 게임에 없다)를 가리키는 weak는 없음 표지다 — 그래프 하나일
+            // 때 hook이 null로 쓰는 것과 같다(16.38.1절 E7). 강한 참조는 hook이 이미 거부했다.
+            if (target == nullptr && omitted != nullptr &&
+                ContainsSortedHandle(omitted->handles, external.target)) {
+                (void)made.imports.TryPushBack(PrefabGraphImportNone);
+                continue;
             }
 
             // weak Import 정책은 hook에 묻지 않는다: 저장 때 회수된 대상(빈 TypeId)만 없음
@@ -1260,17 +1284,26 @@ Result<void> EncodePrefabGraphs(Allocator& allocator, ObjectRegistry& objects, T
                                 ClassDefaultsConfiguration configuration,
                                 Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
                                 Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
-                                Array<PrefabArchetypeGraph>& out,
-                                AssetDiagnostic* failure) noexcept {
+                                Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure,
+                                const PrefabOmittedNodes* omitted,
+                                Array<WorldBodySoftUse>* softUses) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
 
     out.Clear();
-    auto made = EncodePrefabGraphsImpl(allocator, objects, types, access, configuration, nodes,
-                                       nodeInfo, nodeEntities, graphStarts, out, failure);
+    if (softUses != nullptr) {
+        softUses->Clear();
+    }
+
+    auto made =
+        EncodePrefabGraphsImpl(allocator, objects, types, access, configuration, nodes, nodeInfo,
+                               nodeEntities, graphStarts, out, failure, omitted, softUses);
     if (!made) {
         out.Clear();
+        if (softUses != nullptr) {
+            softUses->Clear();
+        }
     }
 
     return FinishWithDiagnostic(Move(made), failure);
