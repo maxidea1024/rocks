@@ -939,7 +939,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
     // tone map(PC8) → FXAA(PC9) → spatial upscale(PC10)(29.8절). 마지막 pass만 표시 대상의 출력
     // 사각형에 쓰고 앞 pass는 render 크기 LDR 중간(원점 사각형, 부호화 값)에 쓴다.
-    const bool fxaa = settings.antiAliasing == AntiAliasingMethod::Fxaa;
+    const bool fxaa =
+        settings.antiAliasing == AntiAliasingMethod::Fxaa ||
+        (settings.antiAliasing == AntiAliasingMethod::TemporalAA && settings.fxaaAfterTemporal);
     const bool upscale = outputSize.x != chain.renderSize.x || outputSize.y != chain.renderSize.y;
     PostStageTarget display;
     display.display = true;

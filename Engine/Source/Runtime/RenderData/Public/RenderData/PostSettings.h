@@ -158,6 +158,8 @@ struct PostSettings {
     // 출력 크기로 쓴다)다. 거짓이면 Main(render 크기, Gaussian jitter) 뒤 spatial upscale이다.
     // 호스트는 CVar render.temporal_aa.upsampling을 준다.
     bool temporalUpsampling = true;
+    // 톤 매핑 후에도 남는 고대비 경계에 FXAA를 추가한다.
+    bool fxaaAfterTemporal = false;
     // render 크기 ≠ 출력 크기일 때 upscale 필터(UE r.Upscale.Quality 기본 3)다.
     UpscaleMethod upscaleMethod = UpscaleMethod::CatmullRom;
     // tone map sharpen 세기(UE Sharpen — 0 끔, 1 보통, [0, 10]으로 자른다)다.
