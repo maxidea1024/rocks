@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/TextInputService.h>
@@ -10,7 +11,6 @@
 
 #include "RichTextTestSupport.h"
 #include "TextContextTestSupport.h"
-#include <initializer_list>
 
 // 묶지 않은 셰이핑 자리가 글꼴 언어(셰이퍼 세대)를 따른다(Docs/Design/Localization 9.3절 LZ3f4):
 // TextLabel::ShapeValue의 건너뛰기·다시 셰이핑, 공유 말줄임 표지(MakeEllipsisMarker), 편집
