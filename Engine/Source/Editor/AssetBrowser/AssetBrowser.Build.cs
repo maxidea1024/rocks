@@ -21,7 +21,8 @@ public sealed class AssetBrowser : EngineModuleRules
     // UiFramework, UiCore and ToolElements: the folder tree, asset views, rows and path bar. PlatformWindow: the search box clipboard.
     // ObjectRuntime and MetaSchema: asset type names. ModuleLoader: the start context. Localization: the panel text.
     // DesktopDialogs: the OS file open dialog for Import and Reimport with New File. Progress: the import progress window.
+    // LevelAssets: the level asset type that Advanced Copy leaves out (Docs/Design/RocksStrata section 36.3 item 23).
     protected override string[] PrivateDependencies =>
         ["EditorFramework", "EditorShellApi", "EditorBackend", "AssetDatabase", "UiFramework", "UiCore", "ModuleLoader", "Localization", "Progress",
-         "ToolElements", "PlatformWindow", "ObjectRuntime", "MetaSchema", "DesktopDialogs"];
+         "ToolElements", "PlatformWindow", "ObjectRuntime", "MetaSchema", "DesktopDialogs", "LevelAssets"];
 }
