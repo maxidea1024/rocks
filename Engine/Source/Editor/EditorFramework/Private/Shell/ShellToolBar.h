@@ -91,6 +91,11 @@ public:
     // 셸 경로 대화상자가 열려 있는지다(self-test — Import Content를 연 뒤 본다).
     bool IsChoosingImportFolder() const noexcept;
 
+    // 툴바 채우기 문맥의 레벨 편집 메뉴 문맥이다(Build 전이면 null — self-test).
+    const LevelEditorMenuContext* MenuContext() const noexcept {
+        return fill_.Find<LevelEditorMenuContext>();
+    }
+
     void OnMenusChanged(MenuRegistry& registry, uint64 revision) noexcept override;
 
 private:

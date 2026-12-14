@@ -11,6 +11,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -51,6 +52,10 @@ ShellToolBar::ShellToolBar(Allocator& allocator, MenuRegistry& registry, ShellLe
 }
 
 ShellToolBar::~ShellToolBar() noexcept {
+    if (message_ && message_->IsOpen()) {
+        (void)message_->Close();
+    }
+
     if (listening_) {
         registry_.RemoveListener(*this);
     }

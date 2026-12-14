@@ -27,6 +27,7 @@
 #include "ShellSparksDictionary.h"
 #include "ShellSelfTestTryout.h"
 #include "ShellToolBar.h"
+#include "ShellTryout.h"
 #include "StatusBarProgressArea.h"
 #include "ToolPartsGallery.h"
 
@@ -122,13 +123,16 @@ constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
 constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
 // New Level 경로 대화상자 캡처다(38장 38.4절).
 constexpr StringView NewLevelDialogFileName = "NewLevelDialog.ppm";
+// Import Content 경로 대화상자 캡처다(36장 36.4절).
 constexpr StringView ImportContentDialogFileName = "ImportContentDialog.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
-// 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Play·Resume·Pause·
-// Skip·Stop).
+// 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
+// 16)·구분선·Play·Resume·Pause·Skip·Stop).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
 constexpr usize ToolBarSelfTestBlockCount = 10;
+// Add 콤보 블록 번호다.
+constexpr usize ToolBarAddBlock = 3;
 // 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
 constexpr StringView AssetWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
 constexpr StringView AssetWindowSelfTestName = "M_DefaultSurface";
@@ -1707,6 +1711,30 @@ void CheckNewLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
            "cancelling New Level closes the dialog without creating a level");
 }
 
+// Add 메뉴 검사다(36장 36.4절 — PA3a): Add 메뉴 첫 묶음이 Get Content이고 그 항목이 Import Content
+// 동작이며, 툴바 채우기 문맥의 LevelEditorMenuContext와 패널 셸 재료가 셸 레벨·타입·Tryout 상태를
+// 가리킨다(Tryout 중 참인지는 Tryout 검사가 본다 — 같은 객체).
+void CheckAddMenu(Allocator& allocator, PanelRegistry& panels, ShellToolBar& toolBar,
+                  MenuRegistry& menus, ShellLevels& levels, ShellTryout& tryout,
+                  const auto& expect) noexcept {
+    Array<MenuOutlineItem> outline(allocator);
+    const bool outlined = menus.Outline(ShellAddQuickMenuName, outline).IsOk();
+    expect(outlined && outline.Size() >= 2 && outline[0].kind == MenuOutlineKind::Section &&
+               outline[0].name == ShellAddGetContentSection &&
+               outline[1].kind == MenuOutlineKind::Entry &&
+               outline[1].name == ShellAddImportContentEntry &&
+               outline[1].entry == MenuEntryKind::Action,
+           "the Add menu starts with Get Content and its Import Content action");
+
+    const ShellTryoutState* state = &tryout;
+    const LevelEditorMenuContext* context = toolBar.MenuContext();
+    expect(context != nullptr && context->levels == &levels.Session() &&
+               context->types != nullptr && context->tryout == state &&
+               !state->IsTryoutInProgress(),
+           "the tool bar fill context has the level editor menu context");
+    expect(panels.Services().tryout == state, "panels receive the shell Tryout state");
+}
+
 // Import Content 검사다(36장 36.4절 — PA3a): Add 메뉴의 Import Content가 켜져 있고, 누르면 폴더
 // 방식 경로 대화상자가 모달로 열리며(캡처 ImportContentDialog.ppm) Escape가 Cancel로 닫는다(임포트
 // 파일 대화상자는 열지 않는다).
@@ -2043,7 +2071,8 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                blockIs(0, ui::ToolBarBlockKind::Button, ui::icons::Save) &&
                blockIs(1, ui::ToolBarBlockKind::Button, ui::icons::BrowseContent) &&
                blockIs(2, ui::ToolBarBlockKind::Separator, {}) &&
-               blockIs(3, ui::ToolBarBlockKind::ComboButton, ShellAddContentIcon) &&
+               blockIs(ToolBarAddBlock, ui::ToolBarBlockKind::ComboButton, ShellAddContentIcon) &&
+               main->BlockAt(ToolBarAddBlock)->fill &&
                blockIs(4, ui::ToolBarBlockKind::Separator, {}) &&
                blockIs(5, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
                blockIs(6, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
@@ -2299,6 +2328,7 @@ int32 RunShellSelfTest(
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
+    CheckAddMenu(allocator, panels, toolBar, menus, levels, tryout, expect);
     CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
                 selfTestType, expect);

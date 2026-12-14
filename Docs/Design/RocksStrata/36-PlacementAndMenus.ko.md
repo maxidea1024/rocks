@@ -12,7 +12,7 @@
 - 새 폴더가 이름 편집 없이 만들어진다.
 - Outliner 우클릭이나 추가 단추로 Actor를 더할 길이 없다.
 
-상태: 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
+상태: 개정 9(2026-12-14 — PA3a 리뷰 반영). 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
 
 ### 36.1 확인한 사실
 
@@ -166,7 +166,7 @@
     - Add 콤보: `ShellToolBar`가 묶음 `Content`에 하위 메뉴 항목 `AddContent`(글 "Add", 툴팁 "Quickly add to the project.", 아이콘 `Toolbar/AddContent` — `Engine/Content/Editor/Icons/Toolbar/AddContent.svg`, 정육면체와 +, 36.3절 4 아이콘 규칙)를 둔다. 하위 메뉴는 `Shell.MainToolBar.AddQuickMenu`(셸 등록)다. 왼쪽 툴바는 글자를 보이지 않으므로 아이콘과 펼침 표시만 보인다(36.6절 14).
     - Get Content: 셸이 묶음 `GetContent`(제목 "Get Content")에 동작 항목 `ImportContent`(글 "Import Content...", 툴팁 "Import Content into a specified location" — UE 문구)를 둔다. 켜짐은 `ShellAssetBrowsing::CanOpenPathDialog()`다. 누르면 경로 대화상자(폴더 모드, 제목 "Choose a location to import the content into", 기본 폴더 `/Game`)를 열고, OK면 `ShellAssetBrowsing::ImportInto(folder)`다. 실패는 Error 로그와 셸 오류 대화상자 "The content could not be imported into '{Path}' ({Error})."다.
     - `ShellAssetBrowsing::ImportInto(folder)`: `ShowAsset`과 같은 보이기 흐름(걸린 provider가 없으면 대체 보이기 — Content Drawer, 주 provider 자리를 앞에 냄)을 거쳐 주 provider의 `AssetBrowsingProvider::ImportInto(folder)`를 부른다. 오류: 그래도 걸린 것이 없으면 NotReady, provider 오류.
-    - `AssetBrowsingProvider::ImportInto(folder)`(새 순수 가상): Asset Browser 보기가 검색·형식 필터를 풀고 그 폴더로 가서(Navigate) 그 폴더 대상의 파일 열기 대화상자(Import — 22.5절과 같은 흐름)를 연다. 오류: 색인에 없는 폴더 NotFound, 임포트할 수 없는 폴더(`/Engine`·임시 폴더) InvalidArgument, 임포트가 이미 도는 중(`CanImportInto`가 거짓) Busy. 임포트 파일 대화상자 실패는 보기가 자기 오류 대화상자로 알린다(22.5절과 같다).
+    - `AssetBrowsingProvider::ImportInto(folder)`(새 순수 가상): Asset Browser 보기가 검색·형식 필터를 풀고 그 폴더로 가서(Navigate) 그 폴더 대상의 파일 열기 대화상자(Import — 22.5절과 같은 흐름)를 연다. 오류: 색인에 없는 폴더 NotFound, 임포트할 수 없는 폴더(`/Engine`·임시 폴더) InvalidArgument, 임포트할 수 없는 세션(임포터 없음·엔진 전용 — Warning) NotReady, 임포트가 이미 도는 중 Busy. 임포트 파일 대화상자 실패는 보기가 자기 오류 대화상자로 알린다(22.5절과 같다).
     - 메뉴 이름·묶음·항목 이름은 `ShellMenuNames.h`의 상수다(`ShellAddQuickMenuName`·`ShellAddGetContentSection`·`ShellAddImportContentEntry`). LevelEditor가 더하는 묶음 이름(`PlaceActors`·`Recent`)은 LevelEditor 상수다.
     - `ShellAssetBrowsing::OpenPathDialog` 헤더 주석의 "폴더 두 번 누르기는 OK"를 지운다(38장 개정 5 — 두 번 누르기는 펼침).
 17. **배치 메뉴(PA3b — STD187 (1)의 Place Actors·Recent, (2) Outliner Place Actor).**
@@ -215,10 +215,10 @@
   - 모듈이 내려가면 Add 메뉴 묶음이 빠진다.
   - 주 툴바 Add 메뉴 열림 캡처 `ToolBarAddMenu.ppm`(PA3b — Place Actors·Recent 포함).
 - **셸 self-check(PA3a):**
-  - 주 툴바에 Add 콤보(`Content` 묶음, Browse Level 뒤)가 있고, Add 메뉴에 Get Content 묶음의 Import Content가 있다.
+  - 주 툴바에 Add 콤보(`Content` 묶음, Browse Level 뒤, 채우기 있음)가 있고, Add 메뉴(`Outline`) 첫 묶음이 Get Content이고 그 항목이 Import Content 동작이다.
   - Import Content → 경로 대화상자(폴더 모드, 제목) 캡처 `ImportContentDialog.ppm` → Esc로 닫힘.
-  - `ShellAssetBrowsing::ImportInto`: 모르는 폴더 NotFound, `/Engine` InvalidArgument(셸 시험 provider로 EditorTests `ShellAssetBrowsing_ImportInto` — 걸린 것 없음 NotReady·대체 보이기·주 provider로 넘김).
-  - Tryout 중 `PanelContext::tryout`·`LevelEditorMenuContext::tryout`이 참이다.
+  - `ShellAssetBrowsing::ImportInto`: 모르는 폴더 NotFound, `/Engine` InvalidArgument(Asset Browser 보기 self-check가 실제 보기로 — 파일 대화상자를 여는 성공 길은 사람 확인, 셸 시험 provider로 EditorTests `ShellAssetBrowsing_ImportInto` — 걸린 것 없음 NotReady·대체 보이기·주 provider로 넘김).
+  - 툴바 채우기 문맥의 `LevelEditorMenuContext`(levels·types·tryout)와 `PanelRegistry::Services().tryout`이 셸 Tryout 상태를 가리키고, 그 상태가 Tryout 밖에서 거짓·Tryout 중 참·Stop 뒤 거짓이다.
 - **화면 확인(직접):** 폴더 메뉴·Add 메뉴·Outliner 메뉴 snapshot을 UE 메뉴 구성과 대조한다.
 
 ### 36.5 단계
@@ -268,6 +268,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 9 | 2026-12-14 | PA3a 리뷰 반영: `ImportInto`가 형식 필터도 풂, 임포트할 수 없는 세션 NotReady(Warning)와 Busy를 나눔, Add 메뉴 `Outline`·채우기 문맥·패널 Tryout 재료 self-check, 실제 보기 `ImportInto` 오류 self-check, 툴바 소멸 때 오류 대화상자 닫기 |
 | 8 | 2026-12-14 | 36.3절 16·17(PA3 모양: `ShellTryoutState`·`LevelEditorMenuContext`, Add 콤보·Get Content·Import Content·`ImportInto`, 배치 메뉴 묶음·켜짐·툴팁·Recent·밖에서 바뀐 선택 보이기, Outliner Place Actor), PA3을 PA3a·PA3b로 나눔, 36.4절 시험, 36.6절 14·15 |
 | 7 | 2026-12-14 | PA2b 리뷰 반영: label이 빈 Actor는 타입 도구 이름으로 비교(UE `GetActorLabel(true)`), label 비교를 한 번 훑기로(O(n), StringView를 빌림 밖으로 내지 않음), label 경로 없음 Error, Recent `Assign`이 뺀 이름 Info, `SetRecent`는 전용 태그 `ReplaceLayerText`(입력이 쌓이지 않음), Release 실패면 빈 값·Warning, 36.4절 시험 이름·보강. 설정 화면이 노출 필드 없는 struct(`PlacementUserSettings`)를 절로 만들지 않음(31장 세부 1) |
 | 6 | 2026-12-14 | PA2b 구현 맞춤: 배치 범위 제목을 UE와 같은 "Create Actor"로 바로잡음, label을 Spawn 전에 정함(파괴 대기 제외), 끝 숫자 9자리·빈 이름·상한 오류, 36.6절 13 |

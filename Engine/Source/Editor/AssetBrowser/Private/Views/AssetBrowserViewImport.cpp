@@ -186,7 +186,15 @@ Result<void> AssetBrowserView::ImportInto(StringView folderPath) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!CanImportInto(found->path.View())) {
+    // 임포트할 수 없는 세션(임포터 없음·엔진 전용·닫힘)과 이미 도는 임포트를 나눈다.
+    if (!session_.CanImport() || !actions_ || !importDialog_) {
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser cannot import into '{Path}' (the session has no importer)",
+                     found->path.View());
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (actions_->IsBusy() || importDialog_->IsPending()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -196,7 +204,8 @@ Result<void> AssetBrowserView::ImportInto(StringView folderPath) noexcept {
         return copied;
     }
 
-    // 검색을 비우고 그 폴더로 간 뒤(Show in Folder와 같다) 그 폴더 대상으로 연다.
+    // 검색·형식 필터를 비우고 그 폴더로 간 뒤(Show in Folder와 같다 — 임포트 결과가 보인다) 그 폴더
+    // 대상으로 연다.
     query_.Clear();
     if (auto cleared = search_->SetText(StringView()); !cleared) {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not clear the search ({Error})",
@@ -204,6 +213,11 @@ Result<void> AssetBrowserView::ImportInto(StringView folderPath) noexcept {
     }
 
     Navigate(folder, true);
+    if (!typeFilter_.IsEmpty()) {
+        typeFilter_.Clear();
+        RefreshAssets(false);
+    }
+
     RequestFileDialog(AssetBrowserFileDialogPurpose::Import, path.View());
     return Result<void>::Success();
 }

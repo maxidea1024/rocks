@@ -107,6 +107,11 @@ public:
     // 오류: 모르는 id·열리지 않음 NotFound, 독 영역 CloseTab 오류(닫을 수 없는 탭 Unsupported).
     Result<void> Close(StringView id) noexcept;
 
+    // 패널 내용 함수에 넘기는 셸 재료다(self-test·도구 갤러리 — 등록부 수명 동안 같다).
+    const PanelServices& Services() const noexcept {
+        return services_;
+    }
+
     // 떠 있는 창 일을 맡을 자리를 단다(null이면 뗀다 — 셸, 20.12절 5). host는 등록부보다 오래 산다.
     void SetWindowHost(PanelWindowHost* host) noexcept {
         windowHost_ = host;
