@@ -2,6 +2,37 @@
 
 namespace rocks::ui::ue_parity {
 
+namespace parity_probe_file {
+
+// 규칙 값 셋(ParityNavRule·NavigationRule·ParityResult의 Escape 뒤)은 같은 순서다 — 장면은
+// ParityNavRule을 NavigationRule로, 기록은 NavigationRule을 ParityResult로 그대로 바꾼다.
+template <typename Rule>
+constexpr bool SameRuleOrder(Rule escape, Rule stop, Rule wrap, Rule explicitRule, Rule custom,
+                             Rule customBoundary) noexcept {
+    return static_cast<uint8>(stop) == static_cast<uint8>(escape) + 1 &&
+           static_cast<uint8>(wrap) == static_cast<uint8>(escape) + 2 &&
+           static_cast<uint8>(explicitRule) == static_cast<uint8>(escape) + 3 &&
+           static_cast<uint8>(custom) == static_cast<uint8>(escape) + 4 &&
+           static_cast<uint8>(customBoundary) == static_cast<uint8>(escape) + 5;
+}
+
+static_assert(static_cast<uint8>(ParityNavRule::Escape) ==
+              static_cast<uint8>(NavigationRule::Escape));
+static_assert(SameRuleOrder(ParityNavRule::Escape, ParityNavRule::Stop, ParityNavRule::Wrap,
+                            ParityNavRule::Explicit, ParityNavRule::Custom,
+                            ParityNavRule::CustomBoundary));
+static_assert(SameRuleOrder(NavigationRule::Escape, NavigationRule::Stop, NavigationRule::Wrap,
+                            NavigationRule::Explicit, NavigationRule::Custom,
+                            NavigationRule::CustomBoundary));
+static_assert(SameRuleOrder(ParityResult::Escape, ParityResult::Stop, ParityResult::Wrap,
+                            ParityResult::Explicit, ParityResult::Custom,
+                            ParityResult::CustomBoundary));
+// 장면의 방향 배열은 FocusDirection 순서다(Left, Right, Up, Down, Next, Previous).
+static_assert(ParityNavDirections == NavigationDirectionCount &&
+              static_cast<usize>(FocusDirection::Next) == 4);
+
+} // namespace parity_probe_file
+
 ParityRecorder::ParityRecorder(Allocator& allocator) noexcept : lines_(allocator) {
 }
 

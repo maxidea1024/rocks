@@ -25,6 +25,8 @@ namespace rocks::plume_compiler_detail {
 namespace {
 
 constexpr StringView TranslatorDataInstanceAlive = "DataInstance.Alive";
+// 데이터셋 성분 상한을 넘었을 때 ScriptTooLarge의 대상이다.
+constexpr StringView TranslatorComponentLimitSubject = "particle data set components";
 
 // 데이터셋 성분 종류 수(float·int32·half — PlumeVmDataSetLayout 배열 길이)다.
 constexpr usize TranslatorComponentKinds =
@@ -39,11 +41,12 @@ Name TranslatorFindName(NamePool& names, StringView text) noexcept {
 
 PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& request,
                                              Allocator& allocator, bool collect) noexcept
-    : request_(request), allocator_(allocator), view_(request.document, request.registry),
-      collect_(collect), spawn_(request.role == PlumeScriptRole::ParticleSpawn),
-      messages_(allocator), uniforms_(allocator), uniformValues_(allocator), written_(allocator),
-      read_(allocator), attributes_(allocator), nodes_(allocator), outputs_(allocator),
-      values_(allocator), components_(allocator), entries_(allocator), stack_(allocator) {
+    : request_(request), allocator_(allocator), collect_(collect),
+      spawn_(request.role == PlumeScriptRole::ParticleSpawn), messages_(allocator),
+      uniforms_(allocator), uniformValues_(allocator), written_(allocator), read_(allocator),
+      attributes_(allocator), frames_(allocator), nodes_(allocator), outputs_(allocator),
+      values_(allocator), components_(allocator), entries_(allocator), implicit_(allocator),
+      stack_(allocator) {
     NamePool& names = request.registry.Names();
     sourcePin_ = TranslatorFindName(names, PlumeSourcePinName);
     destPin_ = TranslatorFindName(names, PlumeDestPinName);
@@ -52,6 +55,7 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
     inPin_ = TranslatorFindName(names, PlumeAutoConvertInPinName);
     outPin_ = TranslatorFindName(names, PlumeAutoConvertOutPinName);
     outputPin_ = TranslatorFindName(names, PlumeInputNodeOutputPinName);
+    defaultPin_ = TranslatorFindName(names, PlumeInputNodeDefaultPinName);
     dataInstanceAlive_ = TranslatorFindName(names, TranslatorDataInstanceAlive);
     for (uint32 index = 0; index < PlumeNodeKindCount; ++index) {
         kindTypes_[index] =
@@ -62,8 +66,17 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
 Result<void>
 PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
                                  Span<const PlumeScriptAttribute> attributes) noexcept {
-    graph_ = view_.FindGraph(request_.document.mainGraph);
-    const int32 output = graph_ != nullptr ? NodeIndex(request_.outputNode) : -1;
+    const nodegraph::GraphReadView view(request_.document, request_.registry);
+    const nodegraph::Graph* graph = view.FindGraph(request_.document.mainGraph);
+    ErrorValue();
+    if (graph != nullptr) {
+        OpenFrame(request_.document, *graph, FrontNone, FrontNone, Name());
+        if (outOfMemory_) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    const int32 output = graph != nullptr ? NodeIndex(0, request_.outputNode) : -1;
     PlumeNodeKind kind = PlumeNodeKind::Input;
     if (output < 0 || !KindOf(static_cast<uint32>(output), kind) || kind != PlumeNodeKind::Output) {
         Report(PlumeCompileMessageCode::OutputNodeMissing, request_.outputNode, Name(),
@@ -74,7 +87,7 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
 
     // 출력 노드의 역할이 요청 역할과 달라도 그 단계의 출력 노드가 아니다.
     auto reader = nodegraph::NodePropertyReader::Open(
-        allocator_, graph_->nodes[static_cast<usize>(output)].properties.bytes.View(),
+        allocator_, GraphNodeOf(static_cast<uint32>(output)).properties.bytes.View(),
         GeneratedType<PlumeOutputNodeProperties>::Schema());
     auto role =
         reader ? reader.Value().ReadInteger("role", static_cast<int64>(PlumeScriptRole::Module))
@@ -94,17 +107,7 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
                             : Result<void>::Success();
     }
 
-    ErrorValue();
-    if (!nodes_.TryReserve(graph_->nodes.Size())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (usize index = 0; index < graph_->nodes.Size(); ++index) {
-        if (!nodes_.TryPushBack(FrontNode(allocator_))) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
+    frames_[0].output = static_cast<uint32>(output);
     for (usize index = 0; index < attributes.Size(); ++index) {
         const PlumeDataSetVariable variable = layout.Variable(static_cast<int32>(index));
         FrontAttribute attribute;
@@ -124,7 +127,7 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
     for (usize kindIndex = 0; kindIndex < TranslatorComponentKinds; ++kindIndex) {
         if (counts[kindIndex] > NumericLimits<uint16>::Max()) {
             Report(PlumeCompileMessageCode::ScriptTooLarge, request_.outputNode, Name(),
-                   "particle data set components");
+                   TranslatorComponentLimitSubject);
             return Result<void>::Success();
         }
 
@@ -206,13 +209,65 @@ StringView PlumeScriptTranslator::NameText(Name name, NameLease& lease) const no
     return lease.View();
 }
 
-int32 PlumeScriptTranslator::NodeIndex(Guid id) const noexcept {
-    const nodegraph::GraphNode* found = view_.FindNode(*graph_, id);
-    return found != nullptr ? static_cast<int32>(found - graph_->nodes.Data()) : -1;
+int32 PlumeScriptTranslator::NodeIndex(uint32 frame, Guid id) const noexcept {
+    const FrontFrame& state = frames_[frame];
+    const nodegraph::GraphReadView view(*state.document, request_.registry);
+    const nodegraph::GraphNode* found = view.FindNode(*state.graph, id);
+    return found != nullptr
+               ? static_cast<int32>(state.firstNode + (found - state.graph->nodes.Data()))
+               : -1;
+}
+
+const nodegraph::GraphNode& PlumeScriptTranslator::GraphNodeOf(uint32 node) const noexcept {
+    const FrontFrame& frame = frames_[nodes_[node].frame];
+    return frame.graph->nodes[node - frame.firstNode];
+}
+
+const nodegraph::Graph& PlumeScriptTranslator::GraphOf(uint32 node) const noexcept {
+    return *frames_[nodes_[node].frame].graph;
+}
+
+nodegraph::GraphReadView PlumeScriptTranslator::ViewOf(uint32 node) const noexcept {
+    return nodegraph::GraphReadView(*frames_[nodes_[node].frame].document, request_.registry);
+}
+
+uint32 PlumeScriptTranslator::OpenFrame(const nodegraph::GraphDocument& document,
+                                        const nodegraph::Graph& graph, uint32 parent, uint32 caller,
+                                        Name alias) noexcept {
+    FrontFrame frame;
+    frame.document = &document;
+    frame.graph = &graph;
+    frame.firstNode = static_cast<uint32>(nodes_.Size());
+    frame.parent = parent;
+    frame.caller = caller;
+    frame.depth = parent == FrontNone ? 0 : frames_[parent].depth + 1;
+    frame.alias = alias;
+    const auto index = static_cast<uint32>(frames_.Size());
+    // 틀마다 정확 크기로 예약하면 인라인이 제곱 비용이라 기하 성장으로 늘린다.
+    if (!frames_.TryPushBack(frame) ||
+        !nodes_.TryEnsureCapacity(nodes_.Size() + graph.nodes.Size())) {
+        outOfMemory_ = true;
+        return FrontNone;
+    }
+
+    for (usize node = 0; node < graph.nodes.Size(); ++node) {
+        FrontNode state(allocator_);
+        state.frame = index;
+        if (!nodes_.TryPushBack(Move(state))) {
+            outOfMemory_ = true;
+            return FrontNone;
+        }
+    }
+
+    return index;
+}
+
+uint32 PlumeScriptTranslator::CallerOf(uint32 node) const noexcept {
+    return frames_[nodes_[node].frame].caller;
 }
 
 bool PlumeScriptTranslator::KindOf(uint32 node, PlumeNodeKind& out) const noexcept {
-    const Name type = graph_->nodes[node].type;
+    const Name type = GraphNodeOf(node).type;
     for (uint32 index = 0; index < PlumeNodeKindCount; ++index) {
         if (!kindTypes_[index].IsNone() && kindTypes_[index] == type) {
             out = static_cast<PlumeNodeKind>(index);
@@ -224,7 +279,7 @@ bool PlumeScriptTranslator::KindOf(uint32 node, PlumeNodeKind& out) const noexce
 }
 
 bool PlumeScriptTranslator::IsReroute(uint32 node) const noexcept {
-    return request_.registry.IsReroute(graph_->nodes[node].type);
+    return request_.registry.IsReroute(GraphNodeOf(node).type);
 }
 
 Span<const nodegraph::PinDescriptor> PlumeScriptTranslator::Pins(uint32 node) noexcept {
@@ -233,14 +288,14 @@ Span<const nodegraph::PinDescriptor> PlumeScriptTranslator::Pins(uint32 node) no
     if (!state.pinsCollected) {
         state.pinsCollected = true;
         nodegraph::PinList list(allocator_);
-        auto collected = view_.CollectPins(*graph_, graph_->nodes[node], list);
+        auto collected = ViewOf(node).CollectPins(GraphOf(node), GraphNodeOf(node), list);
         if (!collected) {
             if (collected.Error() == ErrorCode::OutOfMemory) {
                 outOfMemory_ = true;
             } else {
                 NameLease lease;
-                Report(PlumeCompileMessageCode::InvalidNodeProperties, graph_->nodes[node].id,
-                       Name(), NameText(graph_->nodes[node].type, lease));
+                Report(PlumeCompileMessageCode::InvalidNodeProperties, GraphNodeOf(node).id, Name(),
+                       NameText(GraphNodeOf(node).type, lease));
             }
         } else if (!state.pins.TryAppend(list.View())) {
             outOfMemory_ = true;
@@ -290,7 +345,7 @@ bool PlumeScriptTranslator::AddOutput(uint32 node, Name pin, uint32 value) noexc
 bool PlumeScriptTranslator::FindStoredValue(uint32 node, Name pin, Span<const uint8>& bytes,
                                             bool& valid) noexcept {
     valid = true;
-    for (const nodegraph::PinValueEntry& entry : graph_->nodes[node].inputDefaults) {
+    for (const nodegraph::PinValueEntry& entry : GraphNodeOf(node).inputDefaults) {
         if (entry.pin != pin) {
             continue;
         }
@@ -304,7 +359,7 @@ bool PlumeScriptTranslator::FindStoredValue(uint32 node, Name pin, Span<const ui
                 outOfMemory_ = true;
             }
 
-            Report(PlumeCompileMessageCode::InvalidPinValue, graph_->nodes[node].id, pin,
+            Report(PlumeCompileMessageCode::InvalidPinValue, GraphNodeOf(node).id, pin,
                    StringView());
             bytes = Span<const uint8>();
             valid = false;
@@ -321,11 +376,15 @@ bool PlumeScriptTranslator::FindStoredValue(uint32 node, Name pin, Span<const ui
 FrontSource PlumeScriptTranslator::ResolveSource(uint32 node, Name pin) noexcept {
     uint32 current = node;
     Name currentPin = pin;
-    const nodegraph::GraphSchema* schema = request_.registry.FindSchema(request_.document.domain);
-    for (usize step = 0; step <= graph_->nodes.Size(); ++step) {
+    const uint32 frame = nodes_[node].frame;
+    const nodegraph::Graph& graph = GraphOf(node);
+    const nodegraph::GraphReadView view = ViewOf(node);
+    const nodegraph::GraphSchema* schema =
+        request_.registry.FindSchema(frames_[frame].document->domain);
+    for (usize step = 0; step <= graph.nodes.Size(); ++step) {
         const nodegraph::GraphEdge* edge = nullptr;
         for (const nodegraph::GraphEdge& candidate :
-             view_.EdgesInto(*graph_, graph_->nodes[current].id)) {
+             view.EdgesInto(graph, GraphNodeOf(current).id)) {
             if (candidate.toPin == currentPin) {
                 edge = &candidate;
                 break;
@@ -336,14 +395,14 @@ FrontSource PlumeScriptTranslator::ResolveSource(uint32 node, Name pin) noexcept
             return FrontSource{FrontSource::Kind::Default, current, currentPin};
         }
 
-        const int32 source = NodeIndex(edge->fromNode);
+        const int32 source = NodeIndex(frame, edge->fromNode);
         if (source < 0) {
-            Report(PlumeCompileMessageCode::InvalidNodeProperties, graph_->nodes[current].id,
+            Report(PlumeCompileMessageCode::InvalidNodeProperties, GraphNodeOf(current).id,
                    currentPin, StringView());
             return FrontSource{};
         }
 
-        const nodegraph::GraphNode& sourceNode = graph_->nodes[static_cast<usize>(source)];
+        const nodegraph::GraphNode& sourceNode = GraphNodeOf(static_cast<uint32>(source));
         if (sourceNode.enableState != nodegraph::NodeEnableState::Disabled) {
             return FrontSource{FrontSource::Kind::Node, static_cast<uint32>(source), edge->fromPin};
         }
@@ -352,8 +411,7 @@ FrontSource PlumeScriptTranslator::ResolveSource(uint32 node, Name pin) noexcept
         nodegraph::PassThroughPair pair;
         bool found = false;
         if (schema != nullptr) {
-            auto pairFound =
-                schema->FindPassThroughPins(view_, *graph_, sourceNode, allocator_, pair);
+            auto pairFound = schema->FindPassThroughPins(view, graph, sourceNode, allocator_, pair);
             if (!pairFound && pairFound.Error() == ErrorCode::OutOfMemory) {
                 outOfMemory_ = true;
             }
@@ -371,7 +429,7 @@ FrontSource PlumeScriptTranslator::ResolveSource(uint32 node, Name pin) noexcept
         currentPin = pair.input;
     }
 
-    Report(PlumeCompileMessageCode::GraphCycle, graph_->nodes[node].id, pin, StringView());
+    Report(PlumeCompileMessageCode::GraphCycle, GraphNodeOf(node).id, pin, StringView());
     return FrontSource{};
 }
 
@@ -416,12 +474,11 @@ uint32 PlumeScriptTranslator::InputValue(uint32 node, Name pin, PlumePinTypeRef 
     }
 
     if (type.isStatic && !values_[value].isStatic) {
-        Report(PlumeCompileMessageCode::StaticNotResolved, graph_->nodes[node].id, pin,
-               StringView());
+        Report(PlumeCompileMessageCode::StaticNotResolved, GraphNodeOf(node).id, pin, StringView());
         return ErrorValue();
     }
 
-    return Retype(value, type, graph_->nodes[node].id, pin);
+    return Retype(value, type, GraphNodeOf(node).id, pin);
 }
 
 PlumeTypeId PlumeScriptTranslator::LinkedType(uint32 node, Name pin) noexcept {
@@ -450,7 +507,7 @@ uint32 PlumeScriptTranslator::SourceValue(const FrontSource& source,
     case FrontSource::Kind::Error:
         return ErrorValue();
     case FrontSource::Kind::Node: {
-        const Guid id = graph_->nodes[source.node].id;
+        const Guid id = GraphNodeOf(source.node).id;
         if (nodes_[source.node].state != FrontNodeState::Done) {
             Report(PlumeCompileMessageCode::GraphCycle, id, source.pin, StringView());
             return ErrorValue();
@@ -468,7 +525,7 @@ uint32 PlumeScriptTranslator::SourceValue(const FrontSource& source,
         break;
     }
 
-    const Guid id = graph_->nodes[source.node].id;
+    const Guid id = GraphNodeOf(source.node).id;
     if (type.type == PlumeTypes::ParameterMap) {
         return MakeMap(FrontNone);
     }
@@ -500,7 +557,7 @@ uint32 PlumeScriptTranslator::OpPinDefault(uint32 node, Name pin, PlumePinTypeRe
     }
 
     auto reader =
-        nodegraph::NodePropertyReader::Open(allocator_, graph_->nodes[node].properties.bytes.View(),
+        nodegraph::NodePropertyReader::Open(allocator_, GraphNodeOf(node).properties.bytes.View(),
                                             GeneratedType<PlumeOpNodeProperties>::Schema());
     auto opName =
         reader ? reader.Value().ReadText("op") : Result<StringView>::Failure(reader.Error());
@@ -522,12 +579,12 @@ uint32 PlumeScriptTranslator::OpPinDefault(uint32 node, Name pin, PlumePinTypeRe
                 outOfMemory_ = true;
             }
 
-            Report(PlumeCompileMessageCode::InvalidPinValue, graph_->nodes[node].id, pin,
+            Report(PlumeCompileMessageCode::InvalidPinValue, GraphNodeOf(node).id, pin,
                    opPin.defaultValue);
             return ErrorValue();
         }
 
-        return BytesValue(type, bytes.View(), graph_->nodes[node].id, pin);
+        return BytesValue(type, bytes.View(), GraphNodeOf(node).id, pin);
     }
 
     return FrontNone;

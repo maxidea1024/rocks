@@ -887,6 +887,12 @@ public static class UeUiParityTables
                     throw Fail($"{where} step '{model.Id}': a focus step or a focusing openMenu of user {model.User} needs an earlier input step of that user (UE creates users other than 0 on input)");
                 }
 
+                // 보조 키가 눌린 동안 다른 사용자의 키는 UE에서 그 보조 키를 함께 받는다(전역 상태) — Rocks는 사용자별이라 거부한다.
+                if (model.Kind is "keyDown" or "keyUp" && modifiers.Count != 0 && modifierUser != model.User)
+                {
+                    throw Fail($"{where} step '{model.Id}': a key step of user {model.User} while user {modifierUser} holds modifier keys (UE modifier state is global)");
+                }
+
                 if (model.Kind is "keyDown" or "keyUp" && ModifierKeys.Contains(model.Key))
                 {
                     if (modifierUser >= 0 && modifierUser != model.User)

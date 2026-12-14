@@ -82,6 +82,8 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     ForwardApplyDBuffer(inputs, surface);
     // shading model별 범위 규칙(UE SetGBufferForShadingModel — DBuffer 적용 뒤, GBuffer pass와 같은 값)이다.
     surface = ApplyShadingModelSurfaceRules(surface);
+    // 보기 모드 거칠기 재정의(42.5b절 RN6b)다.
+    ApplyViewModeOpaqueSurface(surface);
     // ClearCoat 아래 법선(32.4절 RS9a2)을 한 번 평가한다 — DBuffer 적용 뒤라 출력이 없으면 decal을 적용한 픽셀
     // 법선이다(UE SetGBufferForShadingModel이 ApplyDBufferData 뒤 GBuffer.WorldNormal을 쓴다).
     surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);

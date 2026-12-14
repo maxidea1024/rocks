@@ -36,13 +36,14 @@ struct ActorChildAttachment {
     usize index = 0;
 };
 
-// 재생성 쓰기의 엔진 필드 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.52절 c5b-D6).
-// written은 옮긴 필드 수, dropped는 버린 필드 수(새 객체가 없는 부분 — 짝 없는 선언 subobject, 새
-// 타입에 같은 FieldId 필드가 없거나 모양이 다름), lostObjects는 쓰기 실패로 필드를 잃은 객체 수다.
+// 재생성 쓰기의 엔진 필드 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.52절 c5b-D6·32.56절
+// c5b2-D2). written은 옮긴 필드 수, dropped는 버린 필드 수(새 객체가 없는 부분 — 짝 없는 선언
+// subobject, 새 타입에 같은 FieldId 필드가 없거나 모양이 다름, 참조 대상이 재생성되지 않고 끝남,
+// 분리할 수 없는 모양), lost는 쓰기 실패로 잃은 필드 수다.
 struct ActorRegenerationFieldOutcome {
     uint32 written = 0;
     uint32 dropped = 0;
-    uint32 lostObjects = 0;
+    uint32 lost = 0;
 };
 
 #if ROCKS_WITH_EDITOR_DATA

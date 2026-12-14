@@ -1,8 +1,8 @@
 # Sparks 엔진 연동 요구 목록
 
-기준일: 2026-12-14 · 개정 14 · 상태 확인 기준 커밋: `06ac327ba`(feature/engine-runtime)
+기준일: 2026-12-15 · 개정 15 · 상태 확인 기준 커밋: `06ac327ba`(feature/engine-runtime)
 
-이 문서는 [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL)를 엔진에 붙일 때 엔진·도구 쪽에 있어야 하는 것을 모아 둔 목록이다. Sparks는 엔진 요소와 무관한 **언어 코어**를 먼저 구현하고(SL 18.2절 LC0–LC9), 엔진 쪽이 준비되는 대로 **연동 단계**를 하나씩 더한다(3절 EI1–EI9). 언어 코어 LC0–LC7과 LC9는 이 목록의 어느 항목도 기다리지 않는다. LC8(CLI·언어 서버)만 표준 입출력 API(2.6절 SE-B7)를 기다린다. LC9(AOT)는 미루므로(SL SD77) LC8 다음은 이 목록의 항목이 갖춰진 연동 단계다.
+이 문서는 [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL)를 엔진에 붙일 때 엔진·도구 쪽에 있어야 하는 것을 모아 둔 목록이다. Sparks는 엔진 요소와 무관한 **언어 코어**를 먼저 구현하고(SL 18.2절 LC0–LC9), 엔진 쪽이 준비되는 대로 **연동 단계**를 하나씩 더한다(3절 EI1–EI10). 언어 코어 LC0–LC7과 LC9는 이 목록의 어느 항목도 기다리지 않는다. LC8(CLI·언어 서버)만 표준 입출력 API(2.6절 SE-B7)를 기다린다. LC9(AOT)는 미루므로(SL SD77) LC8 다음은 이 목록의 항목이 갖춰진 연동 단계다.
 
 ## 1. 운영 규칙
 
@@ -119,6 +119,7 @@ LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World 
 | EI7 네트워크·저장·결정성·디버거 | `@net`·RPC·R4, `@save`, `@deterministic`, 디버거(DAP) | SE-G8·G9·G11, SE-B3·B10, SE-C6 | LC6·LC7 |
 | EI8 AOT 빌드 편입 | 생성 C++을 target 빌드에 넣는다 | SE-B2·B9 | LC9 |
 | EI9 출시 | 쿡·서명·eval 정책 | SE-A4, SE-B6·B9 | LC4 |
+| EI10 native 재정의·interface 구현 | C++ 가상 함수의 Sparks 재정의 dispatch(함수 리플렉션 [FR3](FunctionReflection.ko.md) `ScriptOverridable` — 동기 호출·반환, bool 반환은 FD13대로 `Result<bool>`)와 Sparks class의 엔진 interface 구현(인터페이스 리플렉션 [IF3](InterfaceReflection.ko.md) `ScriptImplemented`). World 밖(에셋 범위) 객체의 Sparks instance 경계도 이 단계가 정한다. 착수는 EI6(f까지) 다음, EI7 전이다(2026-12-15 — AI7 스크립트 노드 AiRuntime AID63가 기다린다) | FR1, IF1·IF2, SE-O3 | LC6 |
 
 ## 4. 개정 기록
 
@@ -131,6 +132,7 @@ LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World 
 - 개정 7(2026-11-26): EI1a 구현 — SE-R3·R4를 일부로(타입·필드·enum 지정자와 schema 생성, 함수·이벤트는 EI1b·EI1c).
 - 개정 8(2026-11-26): CU2 FR1 구현으로 SE-R1을 있음으로, EI1b(함수 노출 지정자·schema `functions`)를 SE-R3에 적었다.
 - 개정 10(2026-12-04): EI2(ScriptRuntime EI2a–EI2d3) 끝을 반영 — SE-O3에 host 등록, SE-R3에 파괴 지연 건너뛰기 host API, SE-R8에 bytecode의 ID(형식 8·9), EI2 행에 남은 것(EI2f·EI2g·공유 등록 — EI3·EI6).
+- 개정 15(2026-12-15): EI10(native 재정의 FR3·interface 구현 IF3)을 연동 단계에 더했다 — EI6 다음·EI7 전, AiRuntime AI7(AID63) 요청.
 - 개정 14(2026-12-14): SE-A2를 있음으로 — 레코드 non-null Soft 목록과 로드 대조([ScriptRuntime](ScriptRuntime/25-EI4-Plan.ko.md) 29.29절).
 - 개정 13(2026-12-12): SE-A3을 있음으로(Prefab PF2·PF3). EI4는 하위 단계로 나눠 선행이 있는 것(EI4a 로드·EI4b 생성·EI4c 하드 참조)부터 한다 — [ScriptRuntime](ScriptRuntime/25-EI4-Plan.ko.md) 29절. SE-A5·W7은 그대로 없음이다.
 - 개정 12(2026-12-11): SE-W6을 있음으로 — UI 시계는 World `GameClock`의 unscaled 시간으로 정했다(ScriptRuntime 22장 26.2절 e-D5).

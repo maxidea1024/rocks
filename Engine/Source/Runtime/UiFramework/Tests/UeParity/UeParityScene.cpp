@@ -885,7 +885,8 @@ Result<void> UeParityScene::RecordState() noexcept {
         }
 
         const SharedPtr<Element> focused = app_.GetFocus(user);
-        const uint16 node = IndexOf(focused.Get());
+        // 창 초점은 UE의 SWindow 초점이다(20.7절 — 원인은 누름).
+        const uint16 node = app_.HasWindowFocus(user) ? WindowIndex : IndexOf(focused.Get());
         const ParityFocusCause cause =
             node == NoIndex ? ParityFocusCause::None
                             : ue_parity_scene_file::ToParityCause(app_.GetFocusCause(user));

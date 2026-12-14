@@ -15,6 +15,7 @@
 #include <HostConfig/HostSettings.h>
 #include <LocalizationTools/TextAcceptCommandlet.h>
 #include <LocalizationTools/TextCheckCommandlet.h>
+#include <LocalizationTools/TextStatusCommandlet.h>
 #include <LocalizationTools/TextSyncCommandlet.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <NodeGraphTools/GraphCommandlets.h>
@@ -518,6 +519,13 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered =
         registry.Register({"text-accept", "Accept hand-edited translations after checking them.",
                            &RunTextAcceptCommand, nullptr});
+    if (!registered) {
+        return 1;
+    }
+
+    registered =
+        registry.Register({"text-status", "Report translation progress per culture and area.",
+                           &RunTextStatusCommand, nullptr});
     if (!registered) {
         return 1;
     }

@@ -7,6 +7,7 @@
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeSimTarget.h>
 #include <PlumeCompiler/PlumeScriptAttribute.h>
+#include <PlumeCompiler/PlumeScriptResolver.h>
 #include <PlumeCompiler/PlumeStaticValue.h>
 
 // 단계 스크립트 그래프 컴파일 요청이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절).
@@ -18,7 +19,8 @@
 //   request.role = PlumeScriptRole::ParticleUpdate;
 //   auto compiled = CompilePlumeScript(request);
 //
-// 수명: 문서·등록표·attributes·staticValues는 CompilePlumeScript 호출 동안 살아 있고 바뀌지 않는다.
+// 수명: 문서·등록표·attributes·staticValues·scripts는 CompilePlumeScript 호출 동안 살아 있고 바뀌지
+// 않는다.
 namespace rocks {
 
 struct PlumeScriptCompileRequest {
@@ -39,6 +41,8 @@ struct PlumeScriptCompileRequest {
     // 이미터 입자 속성 전체다. 비면 이 스크립트가 쓰는 속성만 쓴다.
     Span<const PlumeScriptAttribute> attributes;
     Span<const PlumeStaticValue> staticValues;
+    // Plume.Call이 부르는 스크립트 문서를 찾는다(6.12.7절). null이면 호출은 ScriptNotFound다.
+    const PlumeScriptResolver* scripts = nullptr;
 };
 
 } // namespace rocks

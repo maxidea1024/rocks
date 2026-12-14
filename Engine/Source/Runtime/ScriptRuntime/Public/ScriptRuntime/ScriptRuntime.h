@@ -75,9 +75,11 @@ struct ScriptReloadReport {
     // 짝 지은 수, 짝이 없어 버린 옛 subobject 수(클래스가 지웠거나 타입을 바꿨다).
     uint32 regeneratedParts = 0;
     uint32 regenerationDroppedParts = 0;
-    // 재생성 객체와 짝 지은 부분의 엔진 필드(32.52절 c5b-D6): 새 객체에 옮긴 수, 버린 수.
+    // 재생성 객체와 짝 지은 부분의 엔진 필드(32.52절 c5b-D6·32.56절 c5b2-D3): 생성을 끝낸 새 객체에
+    // 옮긴 수, 버린 수, 잃은 수(쓰기 실패와 되쓰기·생성 끝 실패로 잃은 새 객체에 썼던 필드).
     uint32 regenerationFields = 0;
     uint32 regenerationFieldsDropped = 0;
+    uint32 regenerationFieldsLost = 0;
     sparks::VmReloadReport vm{};
 };
 
