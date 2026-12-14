@@ -70,7 +70,7 @@ Result<void> SuggestionTextBox::Initialize(Args&& args) noexcept {
     onTextChanged_ = Move(args.onTextChanged);
     onTextCommitted_ = Move(args.onTextCommitted);
     // 팝업은 초점을 뺏지 않고(Open), 바깥 누름을 가로채지 않는다(상자 누름이 그대로 간다).
-    anchor_->SetCatchOutsidePresses(false);
+    anchor_->SetCloseOnOutsidePress(false);
     anchor_->SetMenuFactory(
         MenuAnchor::MenuFactory::CreateLambda([this]() noexcept { return MakeList(); }));
     EditableText& editor = box_->Editor();

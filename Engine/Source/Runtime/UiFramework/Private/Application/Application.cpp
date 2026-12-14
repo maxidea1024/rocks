@@ -1,5 +1,6 @@
 #include <UiFramework/Application/Application.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/ScopeExit.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <UiCore/TimeUnits.h>
@@ -596,16 +597,16 @@ void Application::RemovePressObserver(uint64 id) noexcept {
     }
 }
 
-bool Application::NotifyPressObservers(const PointerEvent& event, Element* hit) noexcept {
+void Application::NotifyPressObservers(const PointerEvent& event, Element* hit,
+                                       uint64 cutoff) noexcept {
     if (pressObservers_.IsEmpty() || notifyingPress_) {
-        return false;
+        return;
     }
 
     notifyingPress_ = true;
-    bool consumed = false;
-    for (usize i = 0; i < pressObservers_.Size() && !consumed; ++i) {
-        if (!pressObservers_[i].removed) {
-            consumed = pressObservers_[i].observer.Execute(event, hit);
+    for (usize i = 0; i < pressObservers_.Size(); ++i) {
+        if (!pressObservers_[i].removed && pressObservers_[i].id < cutoff) {
+            pressObservers_[i].observer.Execute(event, hit);
         }
     }
 
@@ -615,8 +616,6 @@ bool Application::NotifyPressObservers(const PointerEvent& event, Element* hit) 
             (void)pressObservers_.TryRemoveAt(i - 1);
         }
     }
-
-    return consumed;
 }
 
 void Application::DismissPopups() noexcept {
@@ -1534,7 +1533,8 @@ Result<bool> Application::SynthesizePointerMoves() noexcept {
     for (usize pass = 0; pass < limit; ++pass) {
         usize i = 0;
         while (i < pointerMemory_.Size() && !pointerMemory_[i].stale &&
-               pointerMemory_[i].gridRevision == hitGrid_.Revision()) {
+               pointerMemory_[i].gridRevision == hitGrid_.Revision() &&
+               pointerMemory_[i].paintRevision == PointerPaintRevision(pointerMemory_[i])) {
             ++i;
         }
 
@@ -1542,8 +1542,8 @@ Result<bool> Application::SynthesizePointerMoves() noexcept {
             break;
         }
 
-        pointerMemory_[i].gridRevision = hitGrid_.Revision();
-        pointerMemory_[i].stale = false;
+        // 보내기 전에 맞춰 둔다(보내다 실패하거나 일찍 끝나도 같은 항목을 다시 고르지 않는다).
+        ResolvePointer(pointerMemory_[i].user);
         const PointerMemory memory = pointerMemory_[i];
         auto scope = memory.scope.Lock();
         if (memory.scoped && !scope) {
@@ -1562,6 +1562,9 @@ Result<bool> Application::SynthesizePointerMoves() noexcept {
             return routed;
         }
 
+        // 합성 이동이 부른 Move 처리기의 다시 그리기로는 다시 합성하지 않는다(20.14절 — 이동마다
+        // 다시 그리는 요소가 프레임마다 합성을 되풀이하지 않게).
+        ResolvePointer(memory.user);
         sent = true;
     }
 
@@ -1574,7 +1577,8 @@ bool Application::HasPendingPointerSynthesis() const noexcept {
     }
 
     for (const auto& memory : pointerMemory_) {
-        if (memory.stale || memory.gridRevision != hitGrid_.Revision()) {
+        if (memory.stale || memory.gridRevision != hitGrid_.Revision() ||
+            memory.paintRevision != PointerPaintRevision(memory)) {
             return true;
         }
     }
@@ -1582,8 +1586,37 @@ bool Application::HasPendingPointerSynthesis() const noexcept {
     return false;
 }
 
+uint64 Application::PointerPaintRevision(const PointerMemory& memory) const noexcept {
+    if (memory.scoped) {
+        const auto scope = memory.scope.Lock();
+        return scope ? scope->SubtreePaintRevision() : 0;
+    }
+
+    return root_ ? root_->SubtreePaintRevision() : 0;
+}
+
+void Application::ResolvePointer(uint32 user) noexcept {
+    for (auto& memory : pointerMemory_) {
+        if (memory.user == user) {
+            memory.gridRevision = hitGrid_.Revision();
+            memory.paintRevision = PointerPaintRevision(memory);
+            memory.stale = false;
+            return;
+        }
+    }
+}
+
+void Application::ForgetPointer(uint32 user) noexcept {
+    for (usize i = 0; i < pointerMemory_.Size(); ++i) {
+        if (pointerMemory_[i].user == user) {
+            (void)pointerMemory_.TryRemoveAt(i);
+            return;
+        }
+    }
+}
+
 Result<void> Application::RememberPointer(const PointerEvent& event,
-                                          const SharedPtr<Element>& scope, bool routed) noexcept {
+                                          const SharedPtr<Element>& scope) noexcept {
     if (event.source != PointerSource::Mouse) {
         return Result<void>::Success();
     }
@@ -1606,8 +1639,9 @@ Result<void> Application::RememberPointer(const PointerEvent& event,
                                event.position,
                                WeakPtr<Element>(scope),
                                static_cast<bool>(scope),
-                               hitGrid_.Revision(),
-                               !routed};
+                               0,
+                               0,
+                               true};
     if (index < pointerMemory_.Size()) {
         pointerMemory_[index] = memory;
         return Result<void>::Success();
@@ -1634,23 +1668,19 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
     }
 
     // 입력 전처리기가 먼저 본다(44.2절 — 소비하면 아무 상태도 바꾸지 않는다). 합성 이동은
-    // 전처리기를 거치지 않는다(UE ProcessMouseMoveEvent 6399행, 20.14절). 삼킨 실제 사건도 커서
-    // 자리는 기억해 다음 합성 이동이 hover를 구하게 한다.
-    if (!synthetic &&
-        PreviewInput(InputPreview{.pointer = &event, .key = nullptr, .user = event.userId})) {
-        auto remembered = RememberPointer(event, scope, false);
+    // 전처리기를 거치지 않는다(UE ProcessMouseMoveEvent 6399행, 20.14절). 실제 사건은 먼저 "다시
+    // 구함"으로 기억하고 hover를 구한 직후 판을 적는다. 삼킨 사건이나 경로로 보내기 전에 끝난
+    // 사건은 다음 합성 이동이 hover를 구한다.
+    if (!synthetic) {
+        auto remembered = RememberPointer(event, scope);
         if (!remembered) {
             return Result<bool>::Failure(remembered.Error());
         }
-
-        return Result<bool>::Success(true);
     }
 
-    if (!synthetic) {
-        auto remembered = RememberPointer(event, scope, true);
-        if (!remembered) {
-            return Result<bool>::Failure(remembered.Error());
-        }
+    if (!synthetic &&
+        PreviewInput(InputPreview{.pointer = &event, .key = nullptr, .user = event.userId})) {
+        return Result<bool>::Success(true);
     }
 
     SharedPtr<Element> root = scope ? scope : root_;
@@ -1754,6 +1784,9 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
             return Result<bool>::Failure(updated.Error());
         }
 
+        // 이 자리의 hover를 지금 판으로 구했다(들어옴·나감 통지의 다시 그리기까지 든다).
+        ResolvePointer(event.userId);
+
         if (!root_ || (scope ? !IsFocusablePath(scope.Get()) : root != root_)) {
             return Result<bool>::Success(false);
         }
@@ -1795,11 +1828,30 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
         }
     }
 
-    // 새 누름은 관찰자(메뉴 막대의 바깥 누름 닫기 등)가 먼저 본다. 트리를 바꾼 관찰자는 누름을
-    // 소비해야 한다(맞은 요소가 트리에서 떨어졌을 수 있다).
-    if (event.type == PointerEventType::Down && !captured && NotifyPressObservers(event, hit)) {
-        return Result<bool>::Success(true);
+    // 누름 관찰자(메뉴·메뉴 막대·서랍의 바깥 누름 닫기)는 누름을 경로로 보내고 초점까지 정한 뒤
+    // 본다(UE 메뉴 stack이 누름 뒤 초점 바뀜으로 닫는 순서 — 20.15절). 누름은 아래 요소에 그대로
+    // 간다. 맞은 요소는 알림까지 살려 두고, 이 누름을 보내는 동안 붙은 관찰자(그 누름이 연
+    // 메뉴)는 빼다.
+    const bool notifyPress = event.type == PointerEventType::Down && !captured && !synthetic &&
+                             !pressObservers_.IsEmpty();
+    SharedPtr<Element> pressed;
+    uint64 pressCutoff = 0;
+    if (notifyPress) {
+        pressed = recorded;
+        if (!pressed && hit) {
+            pressed = hit == root.Get() ? root
+                      : hit->Parent()   ? hit->Parent()->FindChild(hit)
+                                        : SharedPtr<Element>{};
+        }
+
+        pressCutoff = nextPressObserver_;
     }
+
+    ROCKS_ON_SCOPE_EXIT {
+        if (notifyPress) {
+            NotifyPressObservers(event, pressed ? pressed.Get() : hit, pressCutoff);
+        }
+    };
 
     // 합성 이동은 captor에 보내지 않는다(UE 5873–5878행 — hover만 위에서 고쳤다).
     if (synthetic && captured) {

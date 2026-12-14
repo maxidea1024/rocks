@@ -266,6 +266,14 @@ public:
     // 통지를 세지 않으므로 통지 중 경로가 바뀌어도 어긋나지 않는다).
     bool IsHoveredByAnyUser(const Element& target) const noexcept;
     void ClearHover(uint32 user) noexcept;
+    // 창이 그 사용자의 커서를 잃었을 때(MouseLeave·PointerCaptureLost) 합성 이동 기억을 지운다
+    // (Docs/Design/UiToolkit 20.14절). 다음 실제 마우스 사건까지 그 사용자에게 합성 이동을 보내지
+    // 않는다. hover는 건드리지 않는다(떠남이면 ClearHover도 부른다). 기억이 없으면 아무 일도 없다.
+    //
+    // 사용 예(입력 어댑터 — 커서가 창을 떠남):
+    //   app.ClearHover(event.userId);
+    //   app.ForgetPointer(event.userId);
+    void ForgetPointer(uint32 user) noexcept;
     bool HasAnyUserFocus(const Element& element) const noexcept;
     // 여러 가상 창을 가로지르는 포인터의 다음 이벤트를 어느 창에 보낼지 결정한다.
     bool HasPointerCapture(PointerSource source, uint32 user, uint32 pointer) const noexcept;
@@ -345,18 +353,19 @@ public:
     //   }
     bool HasOpenPopups() const noexcept;
 
-    // 포인터 누름 관찰자다(UE FSlateApplication이 누름마다 메뉴 스택에서 누른 경로 밖 메뉴를 닫는
-    // 것 — MenuStack.DismissFrom). 누름(Down)을 경로로 보내기 전에 맞은 요소(없으면 null)와 함께
-    // 부르고, 관찰자가 true를 돌려주면 그 누름을 소비한다(경로로 보내지 않는다). 트리를 바꾼
-    // 관찰자(메뉴 닫기)는 true를 돌려줘야 한다. 알림 중 붙이기는 Busy, 떼기는 알림이 끝난 뒤
-    // 반영된다.
+    // 포인터 누름 관찰자다(UE 메뉴 stack이 누름 뒤 초점이 모든 메뉴 밖으로 가면 닫는 것 —
+    // FMenuStack::OnMenuContentLostFocus, Docs/Design/UiToolkit 20.15절). capture가 없는 실제
+    // 누름(Down)을 경로로 보내고 누름 초점까지 정한 뒤, 누름 전에 맞은 요소(없으면 null — 알림
+    // 동안 살아 있다)와 함께 부른다. 누름을 소비하지 않는다(이미 아래 요소에 갔다). 그 누름을
+    // 보내는 동안 붙인 관찰자는 이번 누름을 받지 않는다(그 누름이 연 메뉴를 바로 닫지 않게).
+    // 알림 중 붙이기는 Busy, 떼기는 알림이 끝난 뒤 반영된다(뗀 관찰자는 그 뒤 불리지 않는다).
     //
-    // 사용 예(메뉴 막대 — 열린 메뉴 밖을 누르면 닫고 그 누름을 삼킨다):
+    // 사용 예(메뉴 막대 — 열린 메뉴 밖을 누르면 닫는다. 누름은 아래 요소도 받는다):
     //   auto id = app.AddPressObserver(Application::PressObserver::CreateLambda(
-    //       [this](const PointerEvent&, Element* hit) noexcept { return CloseIfOutside(hit); }));
+    //       [this](const PointerEvent&, Element* hit) noexcept { CloseIfOutside(hit); }));
     //   ...
     //   app.RemovePressObserver(id.Value());
-    using PressObserver = Delegate<bool(const PointerEvent&, Element*)>;
+    using PressObserver = Delegate<void(const PointerEvent&, Element*)>;
     Result<uint64> AddPressObserver(PressObserver&& observer) noexcept;
     void RemovePressObserver(uint64 id) noexcept;
 
@@ -438,7 +447,8 @@ public:
                                     const SharedPtr<Element>& scope) noexcept;
     // 커서가 가만히 있어도 UI가 바뀌어 커서 아래 요소가 달라졌으면, 사용자마다 마지막 실제 마우스
     // 자리에 합성 이동을 보낸다(UE FSlateUser::SynthesizeCursorMoveIfNeeded — Docs/Design/UiToolkit
-    // 20.14절). hit grid 판이 그 자리의 hover를 구한 뒤 바뀐 사용자에게만 보낸다. 합성 이동은
+    // 20.14절). hit grid 판이나 범위 루트의 그리기 판이 그 자리의 hover를 구한 뒤 바뀐 사용자에게만
+    // 보낸다. 합성 이동은
     // 전처리기·끌기 감지를 거치지 않고 captor에 가지 않는다. hover·툴팁·Move bubble은 실제 이동과
     // 같다. 끌어 놓기 중인 사용자와 잠근 capture는 건너뛴다. 하나라도 보냈으면 true다. 경로를 만들
     // 메모리가 모자라면 그 오류를 돌려준다.
@@ -716,9 +726,9 @@ private:
     // 3497–3535행).
     Result<void> NarrowHoverToCaptor(uint32 user, const Element& captor,
                                      const SharedPtr<Element>& scope) noexcept;
-    // 합성 이동을 위해 기억하는 사용자별 마지막 실제 마우스 사건이다(20.14절). gridRevision은 그
-    // 자리의 hover를 마지막으로 구한 hit grid 판이고, stale이면 아직 구하지 않았다(전처리기가
-    // 삼킴).
+    // 합성 이동을 위해 기억하는 사용자별 마지막 실제 마우스 사건이다(20.14절). gridRevision·
+    // paintRevision은 그 자리의 hover를 마지막으로 구한 hit grid 판과 범위 루트 그리기 판이고,
+    // stale이면 아직 구하지 않았다(전처리기가 삼킴·경로로 보내기 전에 끝남).
     struct PointerMemory {
         uint32 user;
         uint32 pointerId;
@@ -726,11 +736,17 @@ private:
         WeakPtr<Element> scope;
         bool scoped;
         uint64 gridRevision;
+        uint64 paintRevision;
         bool stale;
     };
-    // 실제 마우스 사건을 기억에 적는다(취소는 지운다). routed면 hover를 그 grid 판으로 구했다.
-    Result<void> RememberPointer(const PointerEvent& event, const SharedPtr<Element>& scope,
-                                 bool routed) noexcept;
+    // 실제 마우스 사건을 "다시 구함"으로 기억에 적는다(취소는 지운다). hover를 구하면
+    // ResolvePointer가 판을 적는다.
+    Result<void> RememberPointer(const PointerEvent& event,
+                                 const SharedPtr<Element>& scope) noexcept;
+    // 그 사용자의 기억에 지금 hit grid 판과 범위 루트 그리기 판을 적는다.
+    void ResolvePointer(uint32 user) noexcept;
+    // 기억의 범위 루트(없으면 Application 루트) 그리기 판이다. 루트가 없으면 0이다.
+    uint64 PointerPaintRevision(const PointerMemory& memory) const noexcept;
     bool HasPendingPointerSynthesis() const noexcept;
     Result<bool> RoutePointerImpl(const PointerEvent& event, const SharedPtr<Element>& scope,
                                   bool synthetic) noexcept;
@@ -847,8 +863,8 @@ private:
         PressObserver observer;
         bool removed;
     };
-    // 누름이 경로로 가기 전에 관찰자에게 알린다. 하나라도 소비하면 true다.
-    bool NotifyPressObservers(const PointerEvent& event, Element* hit) noexcept;
+    // 경로로 보낸 누름을 관찰자에게 알린다. cutoff 이상 번호(누름을 보내는 동안 붙음)는 빼다.
+    void NotifyPressObservers(const PointerEvent& event, Element* hit, uint64 cutoff) noexcept;
     Array<PressObserverEntry> pressObservers_;
     uint64 nextPressObserver_ = 1;
     bool notifyingPress_ = false;

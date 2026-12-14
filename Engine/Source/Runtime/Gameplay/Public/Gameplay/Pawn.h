@@ -191,6 +191,10 @@ public:
     // root 회전)이고 참이다(UE APawn::GetActorEyesViewPoint — Docs/Design/AiRuntime 9.3절).
     bool ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept override;
 
+    // 자기 경로 추종 컴포넌트, 없으면 Controller의 것이다(Docs/Design/AiRuntime 10.2절 AID62 — UE
+    // NavLinkProxy::ResumePathFollowing의 찾기).
+    ObjectHandle PathFollowingAgent() const noexcept override;
+
     // 경로 찾기에 쓰는 agent 위치다: Actor 위치 − (0, 0, EyeHeight())(UE GetNavAgentLocation —
     // Pawn.h:336). Character는 발 위치다.
     virtual Vec3d NavAgentLocation() const noexcept;

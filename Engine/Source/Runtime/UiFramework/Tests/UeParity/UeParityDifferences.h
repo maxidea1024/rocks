@@ -70,8 +70,10 @@ inline constexpr StringView HoverOnPressReason =
 inline constexpr StringView SameTargetFocusCauseReason =
     "Intended: Rocks focus cause follows the latest input on the same target (UW4f1, 20.12)";
 
-// UE는 capture 중 커서가 captor를 떠날 때 나감을 보내고, 풀린 뒤 첫 이동에서 같은 captor에 나감을
-// 또 보낸다. Rocks hover 경로에는 들어옴을 받고 나감을 아직 받지 않은 요소만 있다(20.12절).
+// UE FSlateUser::ReleaseCapture가 지난 hover 경로를 captor 경로로 덮어쓴다(SlateUser.cpp
+// 299–303행). 그래서 capture 중 커서가 captor를 떠났으면 풀린 뒤 첫 이동에서 같은 captor에 나감을
+// 또 보내고, captor 위로 돌아왔으면 들어옴 없이 이동만 보낸다. Rocks hover 경로에는 들어옴을 받고
+// 나감을 아직 받지 않은 요소만 있다(20.12절).
 inline constexpr StringView CaptorDoubleLeaveReason =
     "Intended: Rocks keeps enter and leave paired after a capture ends (20.12)";
 
@@ -80,13 +82,21 @@ inline constexpr StringView CaptorDoubleLeaveReason =
 inline constexpr StringView NonFocusableTargetReason =
     "Intended: Rocks refuses focus on a non-focusable target instead of an ancestor (20.12)";
 
-// UE는 깨어 있는 프레임마다 합성 이동을 보낸다. Rocks는 hit grid가 바뀐 때만 보낸다(20.14절).
+// UE는 깨어 있는 프레임마다 합성 이동을 보낸다. Rocks는 hit grid나 그리기 판이 바뀐 때만
+// 보낸다(20.14절).
 inline constexpr StringView FrameOnlyOnChangeReason =
-    "Intended: Rocks synthesizes a pointer move only after the hit grid changed (20.14)";
+    "Intended: Rocks synthesizes a pointer move only after the hit grid or paint changed "
+    "(20.14)";
 
 // UE는 비활성이 된 위젯이 초점·capture를 그대로 쥔다. Rocks는 둘을 놓는다(20.5절).
 inline constexpr StringView DisabledHolderReason =
     "Intended: Rocks releases focus and capture when their holder becomes disabled (20.5)";
+
+// UE 메뉴는 메뉴 내용이 초점을 잃을 때만 닫힌다(MenuStack.cpp 165–171·752–790행). 초점 없이
+// 연 메뉴는 바깥을 눌러도 열린 채 남는다. Rocks는 누른 자리로 닫는다(20.15절).
+inline constexpr StringView OutsidePressClosesReason =
+    "Intended: Rocks closes a menu on an outside press even when the menu never had focus "
+    "(20.15)";
 
 inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"PointerDownUp", "focus.downB.0", "window Pointer", "none None", WindowFocusReason},
@@ -173,6 +183,12 @@ inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"DisableHolder", "focus.up.0", "a Pointer", "none None", DisabledHolderReason},
     {"DisableHolder", "focus.enable.0", "a Pointer", "none None", DisabledHolderReason},
     {"DisableHolder", "focus.frame.0", "a Pointer", "none None", DisabledHolderReason},
+    {"MenuInsidePress", "focus.down.0", "menuContent Direct", "menuContent Pointer",
+     SameTargetFocusCauseReason},
+    {"MenuInsidePress", "focus.up.0", "menuContent Direct", "menuContent Pointer",
+     SameTargetFocusCauseReason},
+    {"MenuOpenUnfocused", "menu.down", "menu", "none", OutsidePressClosesReason},
+    {"MenuOpenUnfocused", "menu.up", "menu", "none", OutsidePressClosesReason},
 };
 
 inline constexpr Span<const ParityDifference> KnownDifferences{KnownDifferenceTable};

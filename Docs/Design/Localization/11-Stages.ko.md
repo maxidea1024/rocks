@@ -60,7 +60,11 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | LZ3h2 | 동기화 핵심 `SyncTextFiles`(7.3절): 루트·domain 합치기와 소유 루트, 원문 언어 파일 생성(`args` 파생), 언어 파일의 `new`·`needs-review`·모듈 옮김, 1:1 이름 변경 짝, Retired 보관·되살리기, 결정적 원자 쓰기·지우기. 실행 중 읽기가 `Retired.json5`·`Waivers.json5`를 건너뜀 |
 | LZ3h3 | `text-sync` 명령(루트·모듈 폴더 찾기, 오류·요약 출력, `--check`), 엔진 `en` 원문 파일 생성·커밋, 저장소 생성 파일이 코드와 맞는지 보는 시험. 메타데이터·에셋 문구 수집은 LZ5, Sparks 패키지 수집은 LZ6 |
 | LZ3h4 | 호스트 TextService가 원문 언어 파일로 코드 문구 등록부를 채움(4.9·7.3절 — TextCatalog `ReadSourceTexts`, `TextService::FillCodeTextRegistry`(프로세스에 소유 서비스 하나, `en` 변경 때 다시 채움, 파괴 때 비움), `HostTextServiceDesc::fillsCodeTextRegistry` — Strata는 게임 미리보기 서비스가 채움) |
-| LZ3i | `text-check`·`text-accept`·`text-status`(7.4·7.7·7.9절, Waivers 포함) |
+| LZ3i1 | 검사용 읽기 `InspectCultureFiles`(7.7절 "LZ3i 구현 규칙" — `ReadCultureCatalog`와 같은 읽기로 catalog 대신 원문 목록·항목마다 상태(`Current`·`Stale`·`Unaccepted`·`NoText`·거부 넷)·항목 검사 발견을 돌려줌, 확정 전 항목도 지금 원문으로 검사), `TranslatedTextIssueName` |
+| LZ3i2 | `text-check`(7.4절): 도구 명령 공통부(text-sync에서 꺼냄 — 인자·루트와 모듈 찾기·출력), 동기화 비교(`SyncTextFiles` Check — 바꿀 파일마다 오류), 대소문자만 다른 키·플러그인 접두·`Common.` 같은 원문·문장 조각, 언어마다 검사용 읽기와 개수, 확정 전 낡은 항목 경고, `--cultures`·`--invariants`. LP3는 정책 검사 몫, 에셋 행·`--assets`는 LZ5 |
+| LZ3i3 | `text-check --strict`(출시 문 — 7.9절)와 `Waivers.json5`(키·발견 종류·원문 revision·이유, 안 쓰이는 승인 경고) |
+| LZ3i4 | `text-accept`(7.5절): `--key`·`--all-unaccepted`, 항목 검사 거부, `translatedFrom`·`state`·`accepted` 고치기, text-sync와 같은 언어 파일 쓰기(공용으로 꺼냄) |
+| LZ3i5 | `text-status`(7.7절): 언어·영역별 개수(번역·검수·낡음·확정 전·새·거부)와 원문 단어 수, 표·CSV |
 | LZ3j | `text-export`·`text-import` PO·XLIFF·CSV(7.5·7.9절 — 기준 지문·충돌·잃지 않기·CSV 부작용), XLIFF 판과 `.xlsx` 여부 결정, PO를 번역 도구 하나로 왕복 |
 | LZ3k | 시작 화면·진행 표시 연결(9.1절 — 부트 TextService로 풀기), 키 보기 단축키(7.8절 `Ctrl+Alt+K`), pseudo로 갤러리 확인 |
 

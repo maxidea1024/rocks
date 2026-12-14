@@ -8,6 +8,7 @@
 #include <Object/ObjectHandle.h>
 #include <World/Navigation/NavAgentProperties.h>
 #include <World/Navigation/NavElementChange.h>
+#include <World/Navigation/NavLinkId.h>
 #include <World/Navigation/NavLocation.h>
 #include <World/Navigation/NavPathQuery.h>
 #include <World/Navigation/NavPathResult.h>
@@ -158,6 +159,37 @@ public:
     // 없으면 null이다(기본 구현). 포인터는 이 NavigationSystem과 같이 산다.
     virtual NavCrowd* Crowd() noexcept {
         return nullptr;
+    }
+
+    // smart link 객체(INavLinkCustom 구현 — 보통 NavLinkCustomComponent)를 id 표에 올린다(Docs/
+    // Design/Navigation 6.11절 ND46 — UE RegisterCustomLink). 다른 객체가 쓰는 id면 Warning 뒤 새
+    // id를 정해 link의 UpdateLinkId로 되돌려 쓴다. 올린 뒤 올라온 tile의 link 다각형을 지금 area로
+    // 칠한다. 오류: INavLinkCustom이 아니거나 id가 0이거나 이미 올린 객체(InvalidArgument), 할당
+    // 실패(OutOfMemory), 구현 없음(Unsupported — 기본).
+    // 예: (void)navigation->RegisterCustomLink(Handle());
+    virtual Result<void> RegisterCustomLink(ObjectHandle link) noexcept {
+        (void)link;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 표에서 빼고 올라온 tile의 그 link 다각형을 Null(flags 0 — 지나지 못함)로 칠한다(UE
+    // UnregisterCustomLink). 오류: 올리지 않은 객체(InvalidArgument), 구현 없음(Unsupported).
+    virtual Result<void> UnregisterCustomLink(ObjectHandle link) noexcept {
+        (void)link;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 다시 짓지 않고 올라온 모든 tile에서 id link 다각형의 area·flags를 link의 지금 area로
+    // 바꾼다(ND47 — UE UpdateCustomLink). 올리지 않은 id는 Null로 칠한다. area가 area 표에 없으면
+    // Warning 뒤 그대로다. 기본 구현은 아무것도 하지 않는다.
+    virtual void UpdateCustomLink(NavLinkId id) noexcept {
+        (void)id;
+    }
+
+    // id로 올린 smart link 객체다(UE GetCustomLink). 없으면 null이다(기본).
+    virtual ObjectHandle CustomLink(NavLinkId id) const noexcept {
+        (void)id;
+        return {};
     }
 
     // Primitive가 바뀌었다(2.5절 NV4 — NavElementChange). Registered·Unregistered·DataChanged는

@@ -290,7 +290,7 @@ struct VoxelSceneViewReadback {
           irradiance(allocator), directRadiance(allocator), directGBufferB(allocator),
           specular(allocator), translucencyVolume(allocator), temporalFirstLighting(allocator),
           temporalFirstSpecular(allocator), temporalFirstDepth(allocator),
-          directionalOdd(allocator), directionalEven(allocator) {
+          directionalOdd(allocator), directionalEven(allocator), sunDepth(allocator) {
     }
 
     rocks::render::RenderView view;
@@ -331,6 +331,13 @@ struct VoxelSceneViewReadback {
     // 직접광 프레임의 6방향 텍스처(36.6d절 BW5d — 홀수·짝수 단계 RGBA16Float, 방향 run만)다.
     rocks::Array<rocks::uint8> directionalOdd;
     rocks::Array<rocks::uint8> directionalEven;
+    // 직접광 프레임의 voxel 전용 태양 그림자(36.6e절 BW5e — 태양 맵 run만): 장면 그림자 atlas
+    // 깊이(D16 → 0–1)·한 변, 이 view의 단계별 VoxelSun 자료(world), lights의 태양 번호다.
+    bool sunShadowMap = false;
+    rocks::Array<float> sunDepth;
+    rocks::uint32 sunAtlasSize = 0;
+    rocks::render::VoxelSunLevel sunLevels[rocks::render::VoxelMaxLevels];
+    rocks::uint32 sunLightIndex = 0;
     rocks::Mat4d temporalClipToPrevClip;
     rocks::uint32 temporalFrame = 0;
 };
@@ -852,6 +859,14 @@ void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback&
 // 덮인 칸이 있다.
 void CheckVoxelDirectionalAtlas(const char* label, const ShadingModelSceneReadback& run,
                                 ShadingModelSceneCheck check) noexcept;
+
+// 장면 V 태양 그림자 맵 run(36.6e절 BW5e)을 본다: 단계 맵이 배치되어 읽히고, radiance가 readback
+// 그림자 atlas로 만든 CPU 주입과 허용 안이며, 맵을 쓴 voxel(태양을 향한 방향 법선·깊이 축·맵 안)이
+// 있고, 두 방식의 CPU 가시성이 같은 빛 받은 voxel은 voxel 광선 run(rayRun — 같은 설정, 맵 끔)과
+// radiance가 같다.
+void CheckVoxelSunShadowScene(const char* label, const ShadingModelSceneReadback& sunRun,
+                              const ShadingModelSceneReadback& rayRun,
+                              ShadingModelSceneCheck check) noexcept;
 
 void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadback& withGi,
                                  const ShadingModelSceneReadback& withoutGi,

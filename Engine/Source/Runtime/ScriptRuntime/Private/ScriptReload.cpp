@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Platform/Memory.h>
+#include "ScriptRegenerationWork.h"
 #include "ScriptClasses.h"
 #include "ScriptTraceRecorder.h"
 
@@ -111,6 +112,21 @@ StringView ReloadModulePath(const sparks::BytecodeModule& module) noexcept {
 
 // part를 total에 더한다(공유 요청의 runtime 합계 — 32.22절 b5-D3). Start 다시 부르기 오류는 첫
 // 것이다.
+// 재생성 값 보고 한 줄이다(28장 32.46절 c4d-D8 — 재생성이 있을 때만).
+void ReloadLogRegeneration(const ScriptReloadReport& report) noexcept {
+    if (report.regenerated == 0 && report.regenerationLost == 0) {
+        return;
+    }
+
+    const sparks::VmRestoreReport& values = report.regenerationValues;
+    Log::Info(LogScriptReload,
+              "Sparks reload regenerated {Regenerated} objects ({RegenerationLost} lost): script "
+              "values {Moved} moved, {Converted} converted, {Lost} lost, {Held} held resources "
+              "not kept",
+              report.regenerated, report.regenerationLost, values.moved, values.converted,
+              values.lost, values.held);
+}
+
 void ReloadAddReport(ScriptReloadReport& total, const ScriptReloadReport& part) noexcept {
     total.modules += part.modules;
     total.released += part.released;
@@ -136,6 +152,15 @@ void ReloadAddReport(ScriptReloadReport& total, const ScriptReloadReport& part) 
     if (vm.restartError == ErrorCode::None) {
         vm.restartError = part.vm.restartError;
     }
+
+    total.regenerated += part.regenerated;
+    total.regenerationLost += part.regenerationLost;
+    sparks::VmRestoreReport& values = total.regenerationValues;
+    values.moved += part.regenerationValues.moved;
+    values.converted += part.regenerationValues.converted;
+    values.lost += part.regenerationValues.lost;
+    values.held += part.regenerationValues.held;
+    values.unmatched += part.regenerationValues.unmatched;
 }
 
 // module이 path 모듈의 함수를 import하는지다(`<import 경로>:Owner.Name` 참조).
@@ -479,6 +504,11 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
     Array<const sparks::VmLinkedModule*> targets(*allocator_);
     Array<sparks::VmReloadModule> pairs(*allocator_);
     usize appended = 0;
+    // R3 재생성 작업(28장 32.42절 c4b-D3)이다. 공유 요청은 사슬이 쥔 runtime 몫을 쓰고
+    // 끝·되살리기를 ScriptTypeShare에 맡긴다(32.44절 c4c-D2·D3).
+    detail::ScriptRegeneration regeneration(*allocator_);
+    detail::ScriptRegeneration* const work =
+        step == nullptr ? &regeneration : step->chain->regenerations[step->index].Get();
     const auto fail = [&](ErrorCode error) noexcept {
         while (appended > 0) {
             const usize at = count + appended - 1;
@@ -502,6 +532,14 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         addedLinks.Clear();
         host_.TruncateBindings(bindings);
         host_.TruncateScriptClasses(scriptClasses);
+        // 옛 객체를 이미 끝냈으면 옛 revision(지금 현재)으로 다시 만든다(c4-D6 — 거부 정리 뒤).
+        // 사슬 요청은 바깥 runtime이 모두 되돌린 뒤 ScriptTypeShare가 한다(c4c-D3).
+        if (step == nullptr && regeneration.ended) {
+            FinishRegeneration(regeneration, nullptr);
+        } else if (step == nullptr && !regeneration.items.IsEmpty()) {
+            DropRegeneration(regeneration);
+        }
+
         return refuse(error);
     };
     if (!fresh.TryReserve(report.modules) || !addedLinks.TryReserve(adding) ||
@@ -627,7 +665,7 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         // R2(32.7절 b-D4·b-D5): 클래스 준비·VM 계획·TypeRegistry·VM 적용·기록 교체. 지울 모듈의
         // 클래스·값 타입도 여기서 지우고 VM 모듈을 뺀다(b6-D3).
         if (auto classes = ReloadClasses(r2.View(), linkedFor.View(), pairs.View(), executions,
-                                         report, reason, step, joins.View(), dropped.View());
+                                         report, reason, step, joins.View(), dropped.View(), work);
             !classes) {
             return fail(classes.Error());
         }
@@ -728,6 +766,13 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         }
     }
 
+    // 재생성 끝(c4b-D3): 모듈 확정 뒤라 새 객체의 Awake·Enable이 만드는 객체도 새 revision으로
+    // 붙는다. 보관 값의 옛 링크는 retired로 SettleReload까지 산다. 사슬 요청은 모든 runtime이
+    // 확정한 뒤 ScriptTypeShare가 한다(c4c-D3).
+    if (step == nullptr && regeneration.ended) {
+        FinishRegeneration(regeneration, &report);
+    }
+
     // 공유 요청은 모든 runtime이 확정한 뒤 끝 정리와 로그를 한 번에 한다(32.22절 b5-D3 — 옛
     // revision이 다른 runtime의 기록을 함수표 context로 쥘 수 있다).
     if (step != nullptr) {
@@ -742,11 +787,13 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
               "{RemovedModules} removed modules, {Instances} instances, {Cancelled} cancelled "
               "executions, {Restarted} restarted starts, {Revisions} class revisions, {Added} "
               "added and {Removed} removed classes, {Replaced} objects replaced, {Pending} "
-              "pending, {Converted} fields converted, {Lost} fields lost",
+              "pending, {Converted} fields converted, {Lost} fields lost, {Regenerated} objects "
+              "regenerated, {RegenerationLost} lost",
               report.modules, report.addedModules, report.removedModules, report.vm.instances,
               report.vm.cancelled, report.vm.restarted, report.typeRevisions, report.addedClasses,
               report.removedClasses, report.replacedObjects, report.pendingReplacements,
-              report.vm.converted, report.vm.lost);
+              report.vm.converted, report.vm.lost, report.regenerated, report.regenerationLost);
+    ReloadLogRegeneration(report);
     return Out::Success(report);
 }
 
@@ -819,8 +866,18 @@ ScriptTypeShare::ReloadModules(Span<const sparks::BytecodeModule* const> program
     detail::ScriptReloadChain chain(*allocator_);
     Array<uint8> used(*allocator_);
     if (!runtimes.TryReserve(runtimes_) || !chain.starts.TryReserve(usize(runtimes_) + 1) ||
-        !chain.reports.TryResize(runtimes_) || !used.TryResize(program.Size())) {
+        !chain.reports.TryResize(runtimes_) || !used.TryResize(program.Size()) ||
+        !chain.regenerations.TryReserve(runtimes_)) {
         return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 at = 0; at < runtimes_; ++at) {
+        auto made = UniquePtr<detail::ScriptRegeneration>::TryMake(*allocator_, *allocator_);
+        if (!made) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        static_cast<void>(chain.regenerations.TryPushBack(Move(made.Value()))); // 예약했다
     }
 
     for (usize asked = 0; asked < program.Size(); ++asked) {
@@ -877,6 +934,17 @@ ScriptTypeShare::ReloadModules(Span<const sparks::BytecodeModule* const> program
     const detail::ScriptReloadStep first{&chain, 0};
     auto applied = runtimes[0]->ReloadModulesIn(chain.modules.View().Slice(0, chain.starts[1]),
                                                 executions, reason, &first);
+    // 재생성 끝·되살리기(32.44절 c4c-D3): 성공이면 모든 runtime이 확정했고, 실패면 모두 되돌렸다
+    // (lead의 TypeRegistry도 옛 revision이다).
+    for (usize at = 0; at < runtimes.Size(); ++at) {
+        detail::ScriptRegeneration& work = *chain.regenerations[at];
+        if (work.ended) {
+            runtimes[at]->FinishRegeneration(work, applied ? &chain.reports[at] : nullptr);
+        } else if (!work.items.IsEmpty()) {
+            runtimes[at]->DropRegeneration(work);
+        }
+    }
+
     if (!applied) {
         return refuse(applied.Error());
     }
@@ -909,11 +977,14 @@ ScriptTypeShare::ReloadModules(Span<const sparks::BytecodeModule* const> program
               "{AddedModules} added and {RemovedModules} removed modules, {Instances} instances, "
               "{Cancelled} cancelled executions, {Restarted} restarted starts, {Revisions} class "
               "revisions, {Added} added and {Removed} removed classes, {Replaced} objects "
-              "replaced, {Pending} pending, {Converted} fields converted, {Lost} fields lost",
+              "replaced, {Pending} pending, {Converted} fields converted, {Lost} fields lost, "
+              "{Regenerated} objects regenerated, {RegenerationLost} lost",
               runtimes.Size(), total.modules, total.addedModules, total.removedModules,
               total.vm.instances, total.vm.cancelled, total.vm.restarted, total.typeRevisions,
               total.addedClasses, total.removedClasses, total.replacedObjects,
-              total.pendingReplacements, total.vm.converted, total.vm.lost);
+              total.pendingReplacements, total.vm.converted, total.vm.lost, total.regenerated,
+              total.regenerationLost);
+    ReloadLogRegeneration(total);
     return Out::Success(total);
 }
 

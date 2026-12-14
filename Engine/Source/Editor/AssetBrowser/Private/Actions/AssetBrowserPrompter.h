@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AssetBrowserAdvancedCopyReview.h"
 #include "AssetBrowserDeleteChoice.h"
 #include "AssetBrowserDeletePrompt.h"
 #include "AssetBrowserFailure.h"
@@ -9,6 +10,7 @@
 #include "AssetBrowserImportFailureList.h"
 
 #include <Core/Delegate.h>
+#include <Core/Text/StringView.h>
 
 namespace rocks::editor {
 
@@ -23,6 +25,8 @@ public:
     using DeleteCallback = Delegate<void(AssetBrowserDeleteChoice)>;
     using ConfirmCallback = Delegate<void(bool)>;
     using ImportConflictCallback = Delegate<void(AssetBrowserImportAnswer)>;
+    // Advanced Copy 보고 답이다: ok(OK면 참), find·replace(상대 대상 바꾸기 글 — 콜백 동안만 산다).
+    using AdvancedCopyCallback = Delegate<void(bool, StringView, StringView)>;
 
     virtual ~AssetBrowserPrompter() noexcept = default;
 
@@ -43,6 +47,11 @@ public:
     // 임포트·재임포트 실패 줄들을 한 번에 알린다(23장 STD56 — 답 없음, 줄마다 로그 Warning은
     // 동작이 남긴다).
     virtual void ShowImportFailures(const AssetBrowserImportFailureList& list) noexcept = 0;
+    // Advanced Copy 보고 대화상자를 연다(36장 36.3절 23 — UE SAdvancedCopyReportDialog): 계획 행을
+    // 보이고 고름·Generate Dependencies·Find/Replace를 받아 OK·Cancel로 답한다(창이 닫히면
+    // Cancel). 대화상자를 열지 못하면 Warning과 Cancel 답이다.
+    virtual void ReviewAdvancedCopy(const AssetBrowserAdvancedCopyReview& review,
+                                    AdvancedCopyCallback&& onAnswer) noexcept = 0;
 };
 
 } // namespace rocks::editor

@@ -3,6 +3,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/Unicode.h>
+#include <Platform/Fatal.h>
 
 namespace rocks {
 
@@ -29,6 +30,57 @@ constexpr char32_t CheckIdeographicSpace = 0x3000;
 
 // select에 늘 있어도 되는 selector다.
 constexpr StringView CheckOtherSelector = "other";
+
+// 발견 종류마다의 이름과 수준이다(TranslatedTextIssue 값 순).
+struct CheckIssueInfo {
+    TranslatedTextIssue issue;
+    StringView name;
+    TextCatalogSeverity severity;
+};
+
+constexpr CheckIssueInfo CheckIssues[] = {
+    {TranslatedTextIssue::InvalidUtf8, "invalid-utf8", TextCatalogSeverity::Error},
+    {TranslatedTextIssue::EmptyText, "empty-text", TextCatalogSeverity::Error},
+    {TranslatedTextIssue::InvisibleCharacter, "invisible-character", TextCatalogSeverity::Error},
+    {TranslatedTextIssue::PatternSyntax, "pattern-syntax", TextCatalogSeverity::Error},
+    {TranslatedTextIssue::UnknownArgument, "unknown-argument", TextCatalogSeverity::Error},
+    {TranslatedTextIssue::MissingArgument, "missing-argument", TextCatalogSeverity::Warning},
+    {TranslatedTextIssue::ArgumentKind, "argument-kind", TextCatalogSeverity::Error},
+    {TranslatedTextIssue::UnknownSelector, "unknown-selector", TextCatalogSeverity::Error},
+    {TranslatedTextIssue::FullwidthBraces, "fullwidth-braces", TextCatalogSeverity::Error},
+    {TranslatedTextIssue::JosaOutsideKorean, "josa-outside-korean", TextCatalogSeverity::Warning},
+    {TranslatedTextIssue::RichTextTags, "rich-text-tags", TextCatalogSeverity::Error},
+    {TranslatedTextIssue::Whitespace, "whitespace", TextCatalogSeverity::Warning},
+    {TranslatedTextIssue::UntranslatedCopy, "untranslated-copy", TextCatalogSeverity::Warning},
+    {TranslatedTextIssue::TooLong, "too-long", TextCatalogSeverity::Error},
+};
+
+constexpr usize CheckIssueCount = sizeof(CheckIssues) / sizeof(CheckIssues[0]);
+static_assert(CheckIssueCount == usize(TranslatedTextIssue::TooLong) + 1,
+              "every TranslatedTextIssue needs a name and a severity");
+
+// 표가 TranslatedTextIssue 값 순인지다(색인으로 찾는다).
+constexpr bool CheckIssuesAreInOrder() noexcept {
+    for (usize index = 0; index < CheckIssueCount; ++index) {
+        if (usize(CheckIssues[index].issue) != index) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static_assert(CheckIssuesAreInOrder(), "CheckIssues must follow the TranslatedTextIssue order");
+
+// issue의 표 항목이다. 범위 밖 값은 호출자의 계약 위반이라 Fatal이다.
+const CheckIssueInfo& CheckFindIssue(TranslatedTextIssue issue) noexcept {
+    const usize index = usize(issue);
+    if (index >= CheckIssueCount) {
+        platform::Fatal("A TranslatedTextIssue value is out of range");
+    }
+
+    return CheckIssues[index];
+}
 
 // 번역문 josa를 받는 언어다.
 constexpr StringView CheckJosaLanguage = "ko";
@@ -249,14 +301,35 @@ int CheckCompareTagKinds(const RichTextMarkup& leftMarkup, const RichTextMarkup:
 
 } // namespace
 
+StringView TranslatedTextIssueName(TranslatedTextIssue issue) noexcept {
+    return CheckFindIssue(issue).name;
+}
+
+bool TryParseTranslatedTextIssue(StringView name, TranslatedTextIssue& out) noexcept {
+    for (const CheckIssueInfo& info : CheckIssues) {
+        if (info.name == name) {
+            out = info.issue;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+TextCatalogSeverity TranslatedTextIssueSeverity(TranslatedTextIssue issue) noexcept {
+    return CheckFindIssue(issue).severity;
+}
+
 TranslatedTextChecker::TranslatedTextChecker() noexcept
     : findings_(TextAllocator()), sourceMarkup_(TextAllocator()), textMarkup_(TextAllocator()),
       sourceTags_(TextAllocator()), textTags_(TextAllocator()) {
 }
 
 template <typename... Args>
-Result<void> TranslatedTextChecker::Add(TranslatedTextIssue issue, TextCatalogSeverity severity,
-                                        StringView format, const Args&... args) noexcept {
+Result<void> TranslatedTextChecker::Add(TranslatedTextIssue issue, StringView format,
+                                        const Args&... args) noexcept {
+    // 수준은 종류마다 한 곳(CheckIssues)에서 정한다 — Waivers가 보는 수준과 같다.
+    const TextCatalogSeverity severity = TranslatedTextIssueSeverity(issue);
     TranslatedTextFinding finding;
     finding.issue = issue;
     finding.severity = severity;
@@ -299,12 +372,12 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
         }
 
         if (const usize invalid = text.FindInvalidUtf8(); invalid != IndexNone) {
-            return Add(TranslatedTextIssue::InvalidUtf8, TextCatalogSeverity::Error,
-                       "is not valid UTF-8 (at byte {})", invalid);
+            return Add(TranslatedTextIssue::InvalidUtf8, "is not valid UTF-8 (at byte {})",
+                       invalid);
         }
 
         if (text.IsEmpty() && !source.text.IsEmpty()) {
-            return Add(TranslatedTextIssue::EmptyText, TextCatalogSeverity::Error,
+            return Add(TranslatedTextIssue::EmptyText,
                        "is empty (remove 'text' to show the source text)");
         }
 
@@ -319,7 +392,7 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
 
         const TextPatternFailure failure = textRead.Value();
         if (failure.Failed()) {
-            if (auto added = Add(TranslatedTextIssue::PatternSyntax, TextCatalogSeverity::Error,
+            if (auto added = Add(TranslatedTextIssue::PatternSyntax,
                                  "has a text pattern error ({} at byte {})",
                                  TextPatternErrorName(failure.error), failure.offset);
                 !added) {
@@ -339,9 +412,8 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
             }
 
             if (textOutline_.UsesJosa() && culture.Language() != CheckJosaLanguage) {
-                if (auto added =
-                        Add(TranslatedTextIssue::JosaOutsideKorean, TextCatalogSeverity::Warning,
-                            "uses josa, which only Korean (ko) text can use");
+                if (auto added = Add(TranslatedTextIssue::JosaOutsideKorean,
+                                     "uses josa, which only Korean (ko) text can use");
                     !added) {
                     return added;
                 }
@@ -358,10 +430,9 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
 
         if (!reviewed && CheckHasLiteralLetter(sourceMarkup_.Plain()) &&
             CheckIsSameIgnoringCaseAndSpace(source.text, text)) {
-            if (auto added =
-                    Add(TranslatedTextIssue::UntranslatedCopy, TextCatalogSeverity::Warning,
-                        "is the same as the source text (untranslated copy; set "
-                        "'state: reviewed' if that is intended)");
+            if (auto added = Add(TranslatedTextIssue::UntranslatedCopy,
+                                 "is the same as the source text (untranslated copy; set "
+                                 "'state: reviewed' if that is intended)");
                 !added) {
                 return added;
             }
@@ -369,7 +440,7 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
 
         if (!failure.Failed() && source.maxChars != 0 &&
             textOutline_.LiteralChars() > source.maxChars) {
-            return Add(TranslatedTextIssue::TooLong, TextCatalogSeverity::Error,
+            return Add(TranslatedTextIssue::TooLong,
                        "has {} characters, over the limit of {} (maxChars)",
                        textOutline_.LiteralChars(), source.maxChars);
         }
@@ -389,7 +460,7 @@ Result<void> TranslatedTextChecker::CheckCharacters(StringView text) noexcept {
     const CodePointRange points = text.TryCodePoints().Value();
     for (auto at = points.begin(); at != points.end(); ++at) {
         if (CheckIsInvisible(*at)) {
-            return Add(TranslatedTextIssue::InvisibleCharacter, TextCatalogSeverity::Error,
+            return Add(TranslatedTextIssue::InvisibleCharacter,
                        "has an invisible character U+{:04X} (at byte {})", uint32(*at),
                        usize(at.Position() - text.Data()));
         }
@@ -402,7 +473,7 @@ Result<void> TranslatedTextChecker::CheckArguments(const TranslatedTextSource& s
     for (const TextPatternOutline::Argument& argument : textOutline_.Arguments()) {
         if (sourceOutline_.FindArgument(argument.name) == nullptr) {
             if (auto added =
-                    Add(TranslatedTextIssue::UnknownArgument, TextCatalogSeverity::Error,
+                    Add(TranslatedTextIssue::UnknownArgument,
                         "uses argument '{}' that the source text does not have", argument.name);
                 !added) {
                 return added;
@@ -412,7 +483,7 @@ Result<void> TranslatedTextChecker::CheckArguments(const TranslatedTextSource& s
 
     for (const TextPatternOutline::Argument& argument : sourceOutline_.Arguments()) {
         if (textOutline_.FindArgument(argument.name) == nullptr) {
-            if (auto added = Add(TranslatedTextIssue::MissingArgument, TextCatalogSeverity::Warning,
+            if (auto added = Add(TranslatedTextIssue::MissingArgument,
                                  "does not use argument '{}' of the source text", argument.name);
                 !added) {
                 return added;
@@ -434,7 +505,7 @@ Result<void> TranslatedTextChecker::CheckArguments(const TranslatedTextSource& s
         }
 
         if (argument.use == TextArgumentUse::Number && expected == TextArgumentUse::Text) {
-            if (auto added = Add(TranslatedTextIssue::ArgumentKind, TextCatalogSeverity::Error,
+            if (auto added = Add(TranslatedTextIssue::ArgumentKind,
                                  "uses text argument '{}' as a number (number, plural or "
                                  "selectordinal)",
                                  argument.name);
@@ -442,7 +513,7 @@ Result<void> TranslatedTextChecker::CheckArguments(const TranslatedTextSource& s
                 return added;
             }
         } else if (argument.use == TextArgumentUse::Text && expected == TextArgumentUse::Number) {
-            if (auto added = Add(TranslatedTextIssue::ArgumentKind, TextCatalogSeverity::Error,
+            if (auto added = Add(TranslatedTextIssue::ArgumentKind,
                                  "uses number argument '{}' in a select", argument.name);
                 !added) {
                 return added;
@@ -509,7 +580,7 @@ Result<void> TranslatedTextChecker::CheckSelectors() noexcept {
 
             if (!known) {
                 if (auto added =
-                        Add(TranslatedTextIssue::UnknownSelector, TextCatalogSeverity::Error,
+                        Add(TranslatedTextIssue::UnknownSelector,
                             "has select case '{}' for '{}' that the source text does not have "
                             "(select cases are not translated)",
                             selector.keyword, choice.name);
@@ -571,10 +642,9 @@ Result<void> TranslatedTextChecker::CheckFullwidthBraces(StringView source,
 
             name = CheckTrimSpaces(name);
             if (!name.IsEmpty() && sourceOutline_.FindArgument(name) != nullptr) {
-                if (auto added =
-                        Add(TranslatedTextIssue::FullwidthBraces, TextCatalogSeverity::Error,
-                            "writes argument '{}' in '{}{}' (use ASCII braces)", name, pair.open,
-                            pair.close);
+                if (auto added = Add(TranslatedTextIssue::FullwidthBraces,
+                                     "writes argument '{}' in '{}{}' (use ASCII braces)", name,
+                                     pair.open, pair.close);
                     !added) {
                     return added;
                 }
@@ -639,13 +709,13 @@ Result<void> TranslatedTextChecker::CheckRichText(StringView source, StringView 
         }
 
         if (compared < 0) {
-            return Add(TranslatedTextIssue::RichTextTags, TextCatalogSeverity::Error,
+            return Add(TranslatedTextIssue::RichTextTags,
                        "is missing or changes rich text tag <{}> of the source text",
                        sourceMarkup_.Name(sourceTags[sourceTags_[left]]));
         }
 
         if (compared > 0) {
-            return Add(TranslatedTextIssue::RichTextTags, TextCatalogSeverity::Error,
+            return Add(TranslatedTextIssue::RichTextTags,
                        "has rich text tag <{}> that the source text does not have",
                        textMarkup_.Name(textTags[textTags_[right]]));
         }
@@ -667,7 +737,7 @@ Result<void> TranslatedTextChecker::CheckRichText(StringView source, StringView 
 
     // 같은 종류가 다른 자리에 남아 있어도 짝이 깨진 태그는 글자 모양으로 남는다.
     if (CheckCountTagShapes(textMarkup_.Plain()) > CheckCountTagShapes(sourceMarkup_.Plain())) {
-        return Add(TranslatedTextIssue::RichTextTags, TextCatalogSeverity::Error,
+        return Add(TranslatedTextIssue::RichTextTags,
                    "has rich text markup that is not a complete tag (check the tag pairs)");
     }
 
@@ -681,7 +751,7 @@ Result<void> TranslatedTextChecker::CheckWhitespace(StringView source, StringVie
         return Result<void>::Success();
     }
 
-    return Add(TranslatedTextIssue::Whitespace, TextCatalogSeverity::Warning,
+    return Add(TranslatedTextIssue::Whitespace,
                "has {} leading and {} trailing whitespace characters, but the source text has {} "
                "and {}",
                translated.leading, translated.trailing, original.leading, original.trailing);

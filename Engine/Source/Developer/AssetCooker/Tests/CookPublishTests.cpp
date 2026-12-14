@@ -5,6 +5,7 @@
 #include <AssetCooker/CookPublish.h>
 #include <Core/FileError.h>
 #include <TestSupport/NFailAllocator.h>
+#include <initializer_list>
 #include <string.h>
 #include <ContentHashing/ContentHasher.h>
 
@@ -15,7 +16,8 @@
 // 쓰지 않음·손상은 CorruptEntry 뒤 교체 — 시나리오 27), 부분 병합(새 항목·재사용 항목의 byte 밖 칸
 // 재계산·사라진 항목 빼기·남은 항목 유지·IncompatibleCook — 게시본 불변), 실패 시 게시본
 // 불변(Finish 없음·매니페스트 검증 위반), 거부와 IO 고장(경고·오류), 재사용 판정(cookKey·파일
-// 크기·SHA-256·머리 대조), 할당 실패, sidecar(AS 20.5 4–6 — 먼저 게시·같은 이름 대조·손상 교체·
+// 크기·SHA-256·머리 대조, 확인 표지 — SHA 생략·존재·크기), 정리 공개 함수(RemoveUnreferenced),
+// 할당 실패, sidecar(AS 20.5 4–6 — 먼저 게시·같은 이름 대조·손상 교체·
 // 매니페스트 칸·재사용의 sidecar 대조·전체 쿠킹 정리·부분 쿠킹 보존·패키지 단계 실패 시 게시본
 // 불변).
 using namespace rocks;
@@ -629,6 +631,53 @@ TEST(CookPublish_EditorSourceRoot) {
     CHECK(!scene.files.Has("Saved/Cooked"));
 }
 
+// 정리 공개 함수(22.4절 5 "AS5d 세부"): Begin 뒤 manifest가 가리키지 않는 패키지·sidecar를 지우고
+// 가리키는 것은 남긴다(Finish 없이 — 매니페스트 파일은 그대로). Begin 전·Finish 뒤는
+// InvalidArgument다.
+TEST(CookPublish_RemoveUnreferenced) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PublishScene scene(env, "publish-unreferenced");
+    REQUIRE(scene.ready);
+    FakePackage a(env.allocator, 10, 1, "/Game/A");
+    FakePackage b(env.allocator, 20, 1, "/Game/B");
+    FakePackage c(env.allocator, 30, 1, "/Game/C");
+    REQUIRE(a.ready && b.ready && c.ready && b.AddSidecar(2));
+    {
+        CookPublisher first(env.allocator, scene.Config());
+        REQUIRE(first.Begin(scene.lock));
+        REQUIRE(first.Put(a.View()) && first.Put(b.View()) && first.Put(c.View()));
+        REQUIRE(first.Finish(nullptr, {}));
+    }
+
+    auto published = scene.Manifest();
+    REQUIRE(published);
+    Array<uint8> manifestBytes(env.allocator);
+    REQUIRE(
+        manifestBytes.TryAppend(scene.files.Bytes(scene.Relative(CookedManifestFileName).View())));
+    // 기록은 A만 가리킨다.
+    CookedManifest record(env.allocator);
+    REQUIRE(record.profileId.TryAssign(Profile));
+    REQUIRE(record.entries.TryEmplaceBack(env.allocator));
+    const CookedManifestEntry& entryA = *published.Value().Find(a.asset);
+    record.entries[0].asset = entryA.asset;
+    record.entries[0].packageHash = entryA.packageHash;
+
+    CookPublisher cleaner(env.allocator, scene.Config());
+    CHECK(cleaner.RemoveUnreferenced(record).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(cleaner.Begin(scene.lock));
+    REQUIRE(cleaner.RemoveUnreferenced(record));
+    CHECK(scene.files.Has(scene.PackageName(a).View()));
+    CHECK(!scene.files.Has(scene.PackageName(b).View()));
+    CHECK(!scene.files.Has(scene.SidecarName(b).View()));
+    CHECK(!scene.files.Has(scene.PackageName(c).View()));
+    CHECK(Same(scene.files.Bytes(scene.Relative(CookedManifestFileName).View()),
+               manifestBytes.View()));
+    CHECK(!cleaner.HasErrors());
+    REQUIRE(cleaner.Finish(nullptr, {}));
+    CHECK(cleaner.RemoveUnreferenced(record).Error() == ErrorCode::InvalidArgument);
+}
+
 // 실패 시 게시본 불변: Finish 없이 끝나면 매니페스트는 그대로이고 옮긴 새 패키지는 기존 파일을 덮지
 // 않는다. 매니페스트 검증 위반(Hard 대상이 매니페스트에 없음)은 그 진단 코드로 오류를 남기고
 // 게시하지 않는다.
@@ -1001,6 +1050,46 @@ TEST(CookPublish_PlanReuse) {
     CookKeySet fewer(env.allocator);
     changed = request;
     changed.keys = &fewer;
+    CHECK(PlanCookReuse(env.allocator, changed, plan).Error() == ErrorCode::InvalidArgument);
+
+    // 확인 표지(22.4절 5 "AS5d 세부"): 표지가 있는 항목은 SHA를 재지 않고 cookKey·존재·크기만
+    // 본다 — 같은 크기로 손상된 C는 재사용(한계 22.6), 지운 B·크기가 다른 F·키가 다른 D는 아니다.
+    // 표지 없는 항목은 그대로 SHA까지 본다.
+    const uint8 allVerified[] = {1, 1, 1, 1, 1, 1};
+    changed = request;
+    changed.verified = allVerified;
+    REQUIRE(PlanCookReuse(env.allocator, changed, plan));
+    CHECK(plan.count == 2 && plan.reuse[0] == 1 && plan.reuse[2] == 1);
+    CHECK(plan.entries[2] == existing.Value().Find(packages[2].asset));
+    for (const usize index : {1u, 3u, 4u, 5u, 6u}) {
+        CHECK(plan.reuse[index] == 0);
+    }
+
+    const uint8 onlyA[] = {1, 0, 0, 0, 0, 0};
+    changed.verified = onlyA;
+    REQUIRE(PlanCookReuse(env.allocator, changed, plan));
+    CHECK(plan.count == 1 && plan.reuse[0] == 1 && plan.reuse[2] == 0);
+    // 표지가 있어도 sidecar가 없어지면 다시 쿠킹한다.
+    Array<uint8> sidecar(env.allocator);
+    REQUIRE(sidecar.TryAppend(scene.files.Bytes(scene.SidecarName(packages[0]).View())));
+    scene.files.Remove(scene.SidecarName(packages[0]).View());
+    REQUIRE(PlanCookReuse(env.allocator, changed, plan));
+    CHECK(plan.count == 0);
+    // 크기가 다른 sidecar도 마찬가지다.
+    REQUIRE(!sidecar.IsEmpty());
+    REQUIRE(scene.Place(scene.SidecarName(packages[0]).View(),
+                        Span<const uint8>(sidecar.Data(), sidecar.Size() - 1)));
+    REQUIRE(PlanCookReuse(env.allocator, changed, plan));
+    CHECK(plan.count == 0);
+    REQUIRE(scene.Place(scene.SidecarName(packages[0]).View(), sidecar.View()));
+    REQUIRE(PlanCookReuse(env.allocator, changed, plan));
+    CHECK(plan.count == 1);
+    // 표지 수가 existing 항목 수와 다르거나 existing이 없으면 InvalidArgument다.
+    const uint8 short_[] = {1, 1};
+    changed.verified = short_;
+    CHECK(PlanCookReuse(env.allocator, changed, plan).Error() == ErrorCode::InvalidArgument);
+    changed.verified = allVerified;
+    changed.existing = nullptr;
     CHECK(PlanCookReuse(env.allocator, changed, plan).Error() == ErrorCode::InvalidArgument);
 
     // 할당 실패: 모든 지점 OutOfMemory, 다 지나면 같은 판정.

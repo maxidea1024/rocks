@@ -319,6 +319,14 @@ public:
     // ComponentVelocity, 뿌리가 없으면 0이다.
     virtual Vec3d Velocity() const noexcept;
 
+    // 이 Actor를 움직이는 경로 추종 컴포넌트(PathFollowingAgentComponent handle)다(Docs/Design/
+    // AiRuntime 10.2절 AID62 — UE AController::GetPathFollowingAgent·NavLinkProxy의 찾기). 기본은
+    // 자기 Component 중 첫 PathFollowingAgentComponent, 없으면 null이다. Gameplay Pawn은 자기에게
+    // 없으면 Controller의 것을 돌려준다. smart link(Navigation)가 근처 agent에 알리거나 사용자
+    // 이동을 끝낼 때 쓴다.
+    // 예: const ObjectHandle agent = actor.PathFollowingAgent();
+    virtual ObjectHandle PathFollowingAgent() const noexcept;
+
     // 대표 SceneComponent다. 없으면 null handle이다.
     ObjectHandle RootComponent() const noexcept {
         return rootComponent_.Handle();

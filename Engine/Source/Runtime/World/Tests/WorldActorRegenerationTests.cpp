@@ -496,4 +496,42 @@ TEST(ActorRegeneration_ChecksLeaveWorldUnchanged) {
     REQUIRE(world.Shutdown());
 }
 
+// 스크립트 프레임 끝 엔진 단계(Tick 안, hook 밖 — hot reload 적용 자리)에서는 즉시 종료할 수 있다.
+TEST(ActorRegeneration_EndsAtScriptFrameEnd) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+
+    auto target = world.SpawnActor<RegenActor>();
+    REQUIRE(target);
+    const Guid entity = world.GetEntityId(target.Value());
+    struct FrameEndCall {
+        ObjectHandle target;
+        uint32 calls = 0;
+        ErrorCode error = ErrorCode::InvalidArgument;
+    } call{target.Value()};
+    REQUIRE(world.SetEngineStage(
+        EngineStage::ScriptFrameEnd,
+        [](World& stageWorld, const TickContext&, void* user) noexcept -> Result<void> {
+            FrameEndCall& state = *static_cast<FrameEndCall*>(user);
+            if (state.calls++ == 0) {
+                auto ended =
+                    stageWorld.EndActorsForRegeneration(Span<const ObjectHandle>(&state.target, 1));
+                state.error = ended ? ErrorCode::None : ended.Error();
+            }
+
+            return Result<void>::Success();
+        },
+        &call));
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(call.calls == 1);
+    CHECK(call.error == ErrorCode::None);
+    CHECK(world.FindActorByEntityId(entity).IsNull());
+    CHECK(regenHooks.count >= 1);
+    world.ClearEngineStage(EngineStage::ScriptFrameEnd);
+    REQUIRE(world.Shutdown());
+}
+
 } // namespace world_actor_regeneration_tests_file

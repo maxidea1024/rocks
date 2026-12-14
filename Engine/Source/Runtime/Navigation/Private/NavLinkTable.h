@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Math/Transform.h>
 #include <Core/Result.h>
 #include <Navigation/NavDroppedLink.h>
 #include <Navigation/NavLink.h>
@@ -13,7 +14,7 @@
 namespace rocks {
 
 class NavAreaTable;
-class NavLinkComponent;
+class NavLinkSourceComponent;
 class World;
 struct NavGeometry;
 
@@ -40,6 +41,12 @@ struct NavLinkEntry {
     Array<uint8> warnedValues;
     // 모르는 area Warning을 냈는지다(컴포넌트마다 한 번).
     bool areaWarned = false;
+    // link와 같이 내는 상자 area modifier다(NavLinkSourceComponent::NavigationLinkObstacle
+    // — 6.11절, UE smart link box obstacle). hasObstacle이 거짓이면 나머지는 쓰지 않는다.
+    bool hasObstacle = false;
+    Box<double> obstacleBox = Box<double>::Empty();
+    Transform obstacleToWorld;
+    uint8 obstacleArea = 0;
     // 바뀐 영역 경계(끝점 상자 + snapRadius·link 경계 높이 여유)다. link가 없으면 비었다.
     Box<double> bounds = Box<double>::Empty();
 };
@@ -80,17 +87,18 @@ Result<void> QueueLinkProjection(NavLinkTable& table, ObjectHandle component,
                                  ObjectHandle dataLevel) noexcept;
 
 // 컴포넌트의 link를 투영해 out을 채운다(ND27 — 월드 점, 방향, WorldStatic 떨어짐 trace, area
-// 이름 해석, 경계). 잘못된 값의 link와 모르는 area는 Warning이다(모르는 area는 기본 area로 넣는다).
-// previous(같은 컴포넌트의 이전 원소 — 없으면 null)의 원본 값이 지금 값과 bit까지 같으면 owner
-// 번호와 Warning 표지를 이어받는다(6.3.2절 개정 55). 아니면 table.nextOwner에서 번호를 받는다.
-// boundsHeight는 경계 높이 여유다(agent마다 maxStepHeight + 2 × cellHeight의 가장 큰 값).
-// 오류: OutOfMemory.
+// 이름 해석, 경계, smart link userId·상자 obstacle — 6.11절). 잘못된 값의 link와 모르는 area는
+// Warning이다(모르는 area는 기본 area로 넣는다). previous(같은 컴포넌트의 이전 원소 — 없으면
+// null)의 원본 값이 지금 값과 bit까지 같으면 owner 번호와 Warning 표지를 이어받는다(6.3.2절 개정
+// 55). 아니면 table.nextOwner에서 번호를 받는다. boundsHeight는 경계 높이 여유다(agent마다
+// maxStepHeight + 2 × cellHeight의 가장 큰 값). 오류: OutOfMemory.
 Result<void> ProjectLinkComponent(World& world, const NavAreaTable& areas, double boundsHeight,
-                                  const NavLinkComponent& component, const NavLinkEntry* previous,
-                                  NavLinkTable& table, NavLinkEntry& out) noexcept;
+                                  const NavLinkSourceComponent& component,
+                                  const NavLinkEntry* previous, NavLinkTable& table,
+                                  NavLinkEntry& out) noexcept;
 
-// 표 원소의 link를 handle 순으로 geometry 뒤에 더한다. range가 있으면 경계가 range와 닿는 원소만
-// 이다(tile 다시 짓기 — 빌더가 다시 tile로 고른다). 오류: OutOfMemory.
+// 표 원소의 link(와 상자 obstacle modifier)를 handle 순으로 geometry 뒤에 더한다. range가 있으면
+// 경계가 range와 닿는 원소만 이다(tile 다시 짓기 — 빌더가 다시 tile로 고른다). 오류: OutOfMemory.
 Result<void> AppendTableLinks(const NavLinkTable& table, const Box<double>* range,
                               NavGeometry& geometry) noexcept;
 

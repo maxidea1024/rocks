@@ -50,6 +50,7 @@ StringView ActionName(AssetBrowserActionKind action) noexcept {
     case AssetBrowserActionKind::DeleteFolder:
         return "delete";
     case AssetBrowserActionKind::Copy:
+    case AssetBrowserActionKind::AdvancedCopy:
         return "copy";
     }
 
@@ -165,7 +166,8 @@ AssetBrowserActions::AssetBrowserActions(Allocator& allocator, EditorAssetSessio
     : allocator_(allocator), session_(session), prompter_(prompter), report_(allocator),
       result_(allocator), paths_(allocator), ids_(allocator), referencers_(allocator),
       folders_(allocator), imports_(allocator), importFailures_(allocator),
-      reimportFile_(allocator) {
+      reimportFile_(allocator), advancedPlan_(allocator), advancedPaths_(allocator),
+      advancedTarget_(allocator) {
 }
 
 AssetBrowserActions::~AssetBrowserActions() noexcept = default;
