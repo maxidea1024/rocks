@@ -503,6 +503,12 @@ Result<void> StageScriptClass(ScriptRuntime& runtime, const sparks::VmLinkedModu
 // 준비한 새 클래스의 공유 번호를 놓는다(지금 기록을 바꾸는 준비는 할 일이 없다).
 void DiscardStagedClass(ScriptRuntime& runtime, ScriptStagedClass& staged) noexcept;
 
+// reload 적용 뒤 다시 캡처한 record 초기값의 component 초안을 자기 소유 component 필드에 대조한다
+// (32.31절 c1-D2 — 등록의 대조와 같다). 실패: 캡처하지 못한 소유 component(Unsupported)·초안
+// 불일치는 reason과 그 오류다 — 대조하지 못한 필드는 spawn이 원인 로그 뒤 거부한다.
+Result<void> MatchScriptComponentDrafts(ScriptRuntime& runtime, ScriptClassRecord& record,
+                                        StringBuilderBase& reason) noexcept;
+
 // 모듈 클래스의 등록 순서(같은 모듈 기반·소유 component 대상이 먼저)다.
 Result<void> ScriptClassOrder(const sparks::BytecodeModule& bytecode, Array<uint32>& order,
                               StringBuilderBase& reason) noexcept;
