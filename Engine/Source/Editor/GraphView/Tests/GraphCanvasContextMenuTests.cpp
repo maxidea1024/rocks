@@ -609,14 +609,11 @@ TEST(GraphView_ContextRightClick) {
     REQUIRE(context.RightClick(pinA));
     CHECK(canvas.ContextMenuOpen() && context.Row("Break This Link") != nullptr);
     CHECK(context.SelectionIs({SampleAdd}));
-    // 열린 메뉴 바깥 누름은 메뉴 층이 받아 닫기만 한다(UiToolkit 메뉴 층 — 스펙 NG5e2b 주의).
-    REQUIRE(context.RightClick(node));
-    CHECK(!canvas.ContextMenuOpen());
+    // 열린 메뉴 바깥 누름은 아래 캔버스에 간 뒤 메뉴를 닫는다 — 다른 노드 위 오른쪽 클릭은 한 번에
+    // 그 메뉴를 연다(UE FMenuStack::OnMenuContentLostFocus, UiToolkit 20.15절).
     REQUIRE(context.RightClick(node));
     CHECK(canvas.ContextMenuOpen() && context.Row("Delete") != nullptr);
     CHECK(context.SelectionIs({SampleParamB}));
-    REQUIRE(context.RightClick(ContextEmptyPoint));
-    CHECK(!canvas.ContextMenuOpen() && !canvas.ActionMenuOpen());
     REQUIRE(context.RightClick(ContextEmptyPoint));
     CHECK(!canvas.ContextMenuOpen() && canvas.ActionMenuOpen());
     canvas.CloseActionMenu();

@@ -89,6 +89,15 @@ ScriptRuntime::~ScriptRuntime() noexcept {
         platform::Fatal("ScriptRuntime destroyed while Sparks structs are registered");
     }
 
+    // 다른 World의 객체가 아직 쥔 옛 revision 기록은 공유 객체가 이어 쥔다(28장 32.44절 c4c-D5 —
+    // 재생성으로 끝낸 객체는 GC 회수까지 옛 revision이다). 자기 공유 객체는 함께 사라진다(그
+    // Registry 객체는 이미 회수됐다).
+    if (share_ != &ownShare_) {
+        static_cast<void>(types_->CollectRetired());
+        share_->KeepRetired(*this);
+        share_->ReleaseKept();
+    }
+
     share_->Leave(shareSlot_);
 
     // 엔진 Event 구독 표를 닫는다(남은 엔진 항목이 있으면 마지막 release가 해제한다). 통지를 먼저
@@ -438,8 +447,9 @@ Result<sparks::VmCallResult> ScriptRuntime::Initialize(ObjectHandle handle) noex
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 캡처한 클래스는 attach가 이미 초기값을 채웠다(SR-D10).
-    if (state->record->captured) {
+    // 캡처한 클래스는 attach가 이미 초기값을 채웠다(SR-D10). 재생성한 객체는 값 복원 전에
+    // 돌렸다(28장 32.46절 c4d-D3).
+    if (state->record->captured || state->initialized) {
         return Out::Success(sparks::VmCallResult{});
     }
 

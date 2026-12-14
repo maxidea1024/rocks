@@ -124,16 +124,6 @@ Result<void> MenuPopupLayer::Arrange(const Geometry& geometry) noexcept {
     return menu->ArrangeIfNeeded(geometry.MakeChild({width, height}, {1, 0, 0, 1, x, y}, {}, {}));
 }
 
-PointerReply MenuPopupLayer::OnPreviewPointerDown(const PointerEvent& event) noexcept {
-    auto* menu = ChildAt(0);
-    if (anchor_ && (!menu || !menu->GetGeometry().Contains(event.position))) {
-        anchor_->Close();
-        return {.handled = true};
-    }
-
-    return {};
-}
-
 bool MenuPopupLayer::OnPreviewKeyChord(uint32, const input::InputEvent& event,
                                        KeyChord chord) noexcept {
     // Escape 또는 패드 뒤로(East)면 닫는다(20.8절).

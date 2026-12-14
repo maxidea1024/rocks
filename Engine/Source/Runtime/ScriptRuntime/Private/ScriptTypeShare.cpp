@@ -16,7 +16,8 @@ constexpr LogCategory LogScriptTypeShare{"ScriptTypeShare"};
 } // namespace
 
 ScriptTypeShare::ScriptTypeShare(Allocator& allocator, TypeRegistry& types) noexcept
-    : allocator_(&allocator), types_(&types), classes_(allocator), modules_(allocator) {
+    : allocator_(&allocator), types_(&types), classes_(allocator), modules_(allocator),
+      kept_(allocator) {
 }
 
 ScriptTypeShare::~ScriptTypeShare() noexcept {
@@ -26,6 +27,87 @@ ScriptTypeShare::~ScriptTypeShare() noexcept {
                    "and {Modules} shared modules left",
                    runtimes_, liveClasses_, modules_.Size());
         platform::Fatal("ScriptTypeShare destroyed while runtimes or classes still use it");
+    }
+}
+
+namespace {
+
+// 넘긴 필드 기록이 떠난 runtime(과 그 key 저장소)을 가리키지 않게 한다(32.48절 c4e-D2 — 고아
+// 넘기기와 같은 규칙).
+void ShareForgetFieldRuntime(detail::ScriptFieldRecord& field) noexcept {
+    field.runtime = nullptr;
+    field.keyPath = StringView();
+    field.keyName = StringView();
+}
+
+} // namespace
+
+void ScriptTypeShare::KeepRetired(ScriptRuntime& runtime) noexcept {
+    const auto keep = [&](KeptRecord&& kept, uint32 revision) noexcept {
+        if (!kept_.TryPushBack(Move(kept))) {
+            Log::Error(LogScriptTypeShare,
+                       "The retired record of a Sparks type (revision {Revision}) could not be "
+                       "kept after its runtime left (out of memory); objects of that revision "
+                       "would use freed function tables",
+                       revision);
+            platform::Fatal("A retired Sparks type record could not outlive its runtime");
+        }
+    };
+    for (ScriptRuntime::RetiredClass& retired : runtime.retiredClasses_) {
+        if (retired.unregister || !types_->HasRevision(retired.record->id, retired.revision)) {
+            continue;
+        }
+
+        KeptRecord kept;
+        kept.id = retired.record->id;
+        kept.revision = retired.revision;
+        retired.record->runtime = nullptr;
+        retired.record->captured = false;
+        for (UniquePtr<detail::ScriptFieldRecord>& field : retired.record->scriptFields) {
+            ShareForgetFieldRuntime(*field);
+        }
+
+        for (UniquePtr<detail::ScriptEventRecord>& event : retired.record->events) {
+            event->keyPath = StringView();
+            event->keyName = StringView();
+        }
+
+        kept.classRecord = Move(retired.record);
+        keep(Move(kept), kept.revision);
+    }
+
+    for (ScriptRuntime::RetiredValue& retired : runtime.retiredValues_) {
+        if (retired.unregister || !types_->HasRevision(retired.id, retired.revision)) {
+            continue;
+        }
+
+        KeptRecord kept;
+        kept.id = retired.id;
+        kept.revision = retired.revision;
+        if (retired.structRecord) {
+            for (UniquePtr<detail::ScriptFieldRecord>& box : retired.structRecord->boxes) {
+                ShareForgetFieldRuntime(*box);
+            }
+        }
+
+        kept.enumRecord = Move(retired.enumRecord);
+        kept.structRecord = Move(retired.structRecord);
+        keep(Move(kept), kept.revision);
+    }
+}
+
+void ScriptTypeShare::ReleaseKept() noexcept {
+    // 클래스 기록을 놓으면 그 필드가 쥔 struct lease가 풀려 struct revision이 회수될 수 있다 —
+    // 놓은 것이 없을 때까지 되풀이한다(32.48절 c4e-D3).
+    bool released = true;
+    while (released) {
+        released = false;
+        for (usize at = kept_.Size(); at > 0; --at) {
+            if (!types_->HasRevision(kept_[at - 1].id, kept_[at - 1].revision)) {
+                static_cast<void>(kept_.TryRemoveAt(at - 1));
+                released = true;
+            }
+        }
     }
 }
 

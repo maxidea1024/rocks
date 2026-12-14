@@ -2,7 +2,9 @@
 // UpdateCustomLink·ARecastNavMesh::UpdateCustomLink).
 #include <Navigation/NavigationWorldSubsystem.h>
 
+#include "NavBoundsTiles.h"
 #include "NavCustomLinkTable.h"
+#include "NavLevelDataState.h"
 #include "NavMeshState.h"
 #include "NavigationLog.h"
 
@@ -89,10 +91,12 @@ Result<void> NavigationWorldSubsystem::RegisterCustomLink(ObjectHandle link) noe
                                 [id](INavLinkCustom& custom) noexcept { custom.UpdateLinkId(id); });
     }
 
-    // 용량을 잡았으므로 실패하지 않는다.
+    // 용량을 잡았으므로 실패하지 않는다. 칠하기는 다음 Tick 처음에 모아 한다(레벨 편입이 link마다
+    // 비동기 질의를 멈추고 모든 tile을 훑지 않게 — 개정 82). 모르는 area는 지금 알린다.
     (void)table.entries.TryInsert(navigation::NavCustomLinkEntry{id, link},
                                   navigation::CustomLinkSlot(table, id));
-    UpdateCustomLink(id);
+    (void)ResolveLinkPaint(id, true);
+    customLinksDirty_ = true;
     return Result<void>::Success();
 }
 
@@ -107,10 +111,10 @@ Result<void> NavigationWorldSubsystem::UnregisterCustomLink(ObjectHandle link) n
             continue;
         }
 
-        const NavLinkId id = table.entries[i].id;
         (void)table.entries.TryRemoveAt(i);
-        // 주인 없는 link는 지나지 못한다(UE isLinkAllowed가 못 찾으면 거짓).
-        UpdateCustomLink(id);
+        // 주인 없는 link는 지나지 못한다(UE isLinkAllowed가 못 찾으면 거짓) — 다음 Tick 처음에
+        // 칠한다(CustomLink는 이미 null이다).
+        customLinksDirty_ = true;
         return Result<void>::Success();
     }
 
@@ -122,12 +126,118 @@ void NavigationWorldSubsystem::UpdateCustomLink(NavLinkId id) noexcept {
         return;
     }
 
+    // 모르는 area Warning은 한 번이다(agent마다 같은 값). 바꿀 다각형이 없으면 비동기 질의를
+    // 멈추지 않는다.
+    const navigation::NavLinkPaint paint = ResolveLinkPaint(id, true);
+    if (!CustomLinkNeedsPaint(id, paint)) {
+        return;
+    }
+
     // navmesh 상태를 바꾸기 전에 비동기 질의를 멈춘다(6.5절 멈춤 자리).
     StopAsyncQueries();
-    // 모르는 area Warning은 한 번이다(agent마다 같은 값).
-    (void)ResolveLinkPaint(id, true);
     for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
         PaintCustomLinks(agent, {}, true, id);
+    }
+}
+
+void NavigationWorldSubsystem::PaintDirtyCustomLinks() noexcept {
+    if (!customLinksDirty_) {
+        return;
+    }
+
+    customLinksDirty_ = false;
+    PruneDeadCustomLinks();
+    for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
+        PaintCustomLinks(agent, {}, true);
+    }
+}
+
+bool NavigationWorldSubsystem::CustomLinkNeedsPaint(
+    NavLinkId id, const navigation::NavLinkPaint& paint) const noexcept {
+    for (const NavMesh& navMesh : navMeshes_) {
+        const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+        if (state == nullptr || state->mesh == nullptr) {
+            continue;
+        }
+
+        const dtNavMesh& mesh = *state->mesh;
+        for (int i = 0; i < mesh.getMaxTiles(); ++i) {
+            const dtMeshTile* tile = mesh.getTile(i);
+            if (tile == nullptr || tile->header == nullptr) {
+                continue;
+            }
+
+            for (int c = 0; c < tile->header->offMeshConCount; ++c) {
+                const dtOffMeshConnection& con = tile->offMeshCons[c];
+                if (con.userId != id.value ||
+                    static_cast<int>(con.poly) >= tile->header->polyCount) {
+                    continue;
+                }
+
+                const dtPoly& poly = tile->polys[con.poly];
+                if (poly.getArea() != paint.area || poly.flags != paint.flags) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
+void NavigationWorldSubsystem::WarnUnregisteredLevelLinks(ObjectHandle level) noexcept {
+    if (!levelData_ || !customLinks_) {
+        return;
+    }
+
+    const navigation::NavAttachedLevel* record = levelData_->levels.Find(level);
+    if (record == nullptr) {
+        return;
+    }
+
+    // 같은 id는 한 번만 알린다(레벨 하나의 smart link는 적다 — 작은 고정 표).
+    constexpr usize MaxWarnedIds = 32;
+    uint32 warned[MaxWarnedIds] = {};
+    usize warnedCount = 0;
+    for (const navigation::NavLevelAgentPart& part : record->parts) {
+        const NavMesh::State* state = part.agent < navMeshes_.Size()
+                                          ? NavMeshInternal::StateOf(navMeshes_[part.agent])
+                                          : nullptr;
+        if (state == nullptr || state->mesh == nullptr) {
+            continue;
+        }
+
+        for (const uint64 key : part.tiles) {
+            const NavTileCoord coord = navigation::TileOfKey(key);
+            const dtMeshTile* tile = state->mesh->getTileAt(coord.x, coord.y, 0);
+            if (tile == nullptr || tile->header == nullptr) {
+                continue;
+            }
+
+            for (int c = 0; c < tile->header->offMeshConCount; ++c) {
+                const uint32 userId = tile->offMeshCons[c].userId;
+                if (userId == 0 || CustomLink(NavLinkId{userId}).IsNull()) {
+                    bool seen = userId == 0;
+                    for (usize w = 0; w < warnedCount && !seen; ++w) {
+                        seen = warned[w] == userId;
+                    }
+
+                    if (seen) {
+                        continue;
+                    }
+
+                    if (warnedCount < MaxWarnedIds) {
+                        warned[warnedCount++] = userId;
+                    }
+
+                    Log::Warning(navigation::LogNavigation,
+                                 "Navigation data of level #{Level} has smart link {Id} with no "
+                                 "registered link; it stays closed (a level instance needs its "
+                                 "navigation rebuilt)",
+                                 level.slot, userId);
+                }
+            }
+        }
     }
 }
 

@@ -35,7 +35,10 @@ enum class VolumetricFogSceneMode : rocks::uint8 {
     Cut,
     NoConservativeDepth,
     // directional에 상수 광원 함수(40.5d절 VF4 — 켬과 같은 2 프레임)다.
-    LightFunction
+    LightFunction,
+    // 적분 결과 필터 품질 1·2(43.5g절 BW6a — 켬과 같은 2 프레임)다.
+    Bicubic,
+    Tricubic
 };
 // run 프레임 수 상한(cut run)이다.
 inline constexpr rocks::uint32 VolumetricFogSceneMaxFrames = 4;
@@ -80,6 +83,14 @@ using VolumetricFogSceneCheck = void (*)(bool, const char*) noexcept;
 void CheckVolumetricFogScene(const VolumetricFogSceneReadback& on,
                              const VolumetricFogSceneReadback& off,
                              VolumetricFogSceneCheck check) noexcept;
+
+// 적분 결과 필터(43.5g절 BW6a)를 본다: 품질 1·2 run의 그림자 밖 하늘·투명 판 픽셀이 CPU 열 참조와
+// 허용 안이고(필터는 매끄러운 영역을 보존한다), 켬 run(삼선형 — 같은 프레임·jitter)과 다른 픽셀이
+// 있다(그림자 경계). 필터 가중의 칸별 대조는 단위 시험 VolumetricFog_FilteredSampleReference다.
+void CheckVolumetricFogFiltering(const VolumetricFogSceneReadback& on,
+                                 const VolumetricFogSceneReadback& bicubic,
+                                 const VolumetricFogSceneReadback& tricubic,
+                                 VolumetricFogSceneCheck check) noexcept;
 
 // 시간 재투영·보수 깊이(40.5c절 VF3)를 대조한다: history 사용 view 수(켬 0·2, cut 0·2·2·0), cut
 // 프레임 장면 색 = 켬 run 첫 프레임(byte — history를 버림), 보수 깊이 끈 run의 첫 프레임 장면 색 =

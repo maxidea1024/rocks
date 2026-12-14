@@ -1,0 +1,717 @@
+#include "TextToolCommand.h"
+
+#include <Core/Algorithms.h>
+#include <Core/FileRead.h>
+#include <Localization/TextMemory.h>
+#include <LocalizationTools/CodeTextScan.h>
+#include <Projects/EngineDirectory.h>
+#include <TextCatalog/CatalogFiles.h>
+
+namespace rocks {
+
+namespace {
+
+constexpr StringView ToolRootOption = "--root=";
+constexpr StringView ToolProjectOption = "--project=";
+
+// 모듈 폴더 표시(`<폴더>.Build.cs`)와 플러그인 기술자 확장자다(7.3절 "루트와 모듈 찾기").
+constexpr StringView ToolBuildRulesSuffix = ".Build.cs";
+constexpr StringView ToolPluginExtension = ".rocksplugin";
+
+// 읽는 소스 확장자다(대소문자 구분).
+constexpr StringView ToolSourceExtensions[] = {".h", ".cpp", ".inl", ".mm"};
+
+// 들어가지 않는 폴더 이름이다(시험 문구, 다른 엔진용 코드, 외부 코드).
+constexpr StringView ToolSkippedFolders[] = {"Tests", "Extras", "ThirdParty"};
+
+// 읽지 않는 모듈 이름의 끝이다: 어디서나 시험 모듈·시험 도구 모듈, `Programs` 아래에서는 측정
+// 프로그램도(TextBench는 비용을 재려고 리터럴이 아닌 키로 Loc을 부른다).
+constexpr StringView ToolProgramsFolder = "Programs";
+constexpr StringView ToolSkippedModuleSuffixes[] = {"Tests", "TestFixtures"};
+constexpr StringView ToolSkippedProgramSuffixes[] = {"Bench"};
+
+// 폴더를 내려가는 깊이 상한이다(폴더 link 순환을 끝없이 따라가지 않는다).
+constexpr usize ToolMaxFolderDepth = 32;
+
+// 저장소·프로젝트 안의 자리다.
+constexpr StringView ToolEngineFolder = "Engine";
+constexpr StringView ToolEngineSourceFolders[] = {"Core/Source", "Engine/Source", "Programs"};
+constexpr StringView ToolEnginePluginsFolder = "Engine/Plugins";
+constexpr StringView ToolEngineLocalizationFolder = "Engine/Content/Localization";
+constexpr StringView ToolSourceFolder = "Source";
+constexpr StringView ToolPluginsFolder = "Plugins";
+constexpr StringView ToolLocalizationFolder = "Content/Localization";
+
+// 소스 파일 하나의 크기 상한이다(생성 표 같은 큰 파일도 들어간다).
+constexpr uint64 ToolMaxSourceBytes = 64ull * 1024 * 1024;
+
+// 경로 조립 버퍼의 처음 크기(넘치면 allocator로 자란다)와 엔진 폴더 버퍼 크기다.
+constexpr usize ToolPathBytes = 256;
+constexpr usize ToolEngineDirectoryBytes = 4096;
+
+bool ToolIsSeparator(char c) noexcept {
+    return c == '/' || c == '\\';
+}
+
+// 경로의 마지막 이름이다.
+StringView ToolLastName(StringView path) noexcept {
+    usize start = 0;
+    for (usize index = 0; index < path.ByteCount(); ++index) {
+        if (ToolIsSeparator(path.Data()[index])) {
+            start = index + 1;
+        }
+    }
+
+    return path.SliceBytes(start, path.ByteCount() - start);
+}
+
+bool ToolHasSourceExtension(StringView name) noexcept {
+    for (const StringView extension : ToolSourceExtensions) {
+        if (name.EndsWith(extension, StringComparison::CaseSensitive)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool ToolIsSkippedFolder(StringView name) noexcept {
+    for (const StringView skipped : ToolSkippedFolders) {
+        if (name == skipped) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool ToolIsSkippedModule(StringView name, bool programs) noexcept {
+    for (const StringView suffix : ToolSkippedModuleSuffixes) {
+        if (name.EndsWith(suffix, StringComparison::CaseSensitive)) {
+            return true;
+        }
+    }
+
+    for (const StringView suffix : ToolSkippedProgramSuffixes) {
+        if (programs && name.EndsWith(suffix, StringComparison::CaseSensitive)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 끝 구분자를 뗀 경로다.
+StringView ToolTrimSeparators(StringView path) noexcept {
+    usize end = path.ByteCount();
+    while (end > 0 && ToolIsSeparator(path.Data()[end - 1])) {
+        --end;
+    }
+
+    return path.SliceBytes(0, end);
+}
+
+} // namespace
+
+TextToolInvariant::TextToolInvariant() noexcept : file(TextAllocator()), source(TextAllocator()) {
+}
+
+TextToolCommand::TextToolCommand(StringView name, StringView usage,
+                                 CommandletOutput& output) noexcept
+    : allocator_(TextAllocator()), files_(platform::PhysicalFileSystem()), output_(output),
+      name_(name), usage_(usage), repository_(allocator_), project_(allocator_),
+      failedPath_(allocator_), roots_(allocator_), pluginNames_(allocator_),
+      invariants_(allocator_), bytes_(allocator_) {
+}
+
+Result<int32> TextToolCommand::Failed(ErrorCode error) noexcept {
+    if (!failedPath_.View().IsEmpty()) {
+        return Finish(CommandletStream::Error, "{}: failed ({}) at {}\n", name_,
+                      StringView(ErrorCodeName(error)), Shown(failedPath_.View()));
+    }
+
+    return Finish(CommandletStream::Error, "{}: failed ({})\n", name_,
+                  StringView(ErrorCodeName(error)));
+}
+
+Result<void> TextToolCommand::FailedAt(StringView path, ErrorCode error) noexcept {
+    (void)failedPath_.TryAssign(path);
+    return Result<void>::Failure(error);
+}
+
+Result<int32> TextToolCommand::Usage(StringView reason) noexcept {
+    if (auto printed = Print(CommandletStream::Error, "{}: {}\n{}", name_, reason, usage_);
+        !printed) {
+        return Result<int32>::Failure(printed.Error());
+    }
+
+    return Result<int32>::Success(TextToolExitUsage);
+}
+
+Result<int32> TextToolCommand::TakeRootOption(StringView arg, bool& taken) noexcept {
+    const bool root = arg.StartsWith(ToolRootOption, StringComparison::CaseSensitive);
+    const bool project = arg.StartsWith(ToolProjectOption, StringComparison::CaseSensitive);
+    taken = root || project;
+    if (!taken) {
+        return Result<int32>::Success(TextToolExitSuccess);
+    }
+
+    bool& given = root ? rootGiven_ : projectGiven_;
+    const StringView option = root ? ToolRootOption : ToolProjectOption;
+    const StringView value =
+        arg.SliceBytes(option.ByteCount(), arg.ByteCount() - option.ByteCount());
+    if (given) {
+        return Usage("an option is given twice");
+    }
+
+    if (value.IsEmpty()) {
+        return Usage("an option has an empty value");
+    }
+
+    given = true;
+    String& target = root ? repository_ : project_;
+    if (auto assigned = target.TryAssign(value); !assigned) {
+        return Failed(assigned.Error());
+    }
+
+    return Result<int32>::Success(TextToolExitSuccess);
+}
+
+Result<int32> TextToolCommand::ResolveRoots() noexcept {
+    if (!rootGiven_) {
+        char engine[ToolEngineDirectoryBytes];
+        auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
+        if (!found) {
+            return Usage("cannot find the engine folder; give --root=<repository folder>");
+        }
+
+        const StringView path = ToolTrimSeparators(StringView(engine, found.Value()));
+        const StringView name = ToolLastName(path);
+        usize parent = path.ByteCount() - name.ByteCount();
+        while (parent > 0 && ToolIsSeparator(path.Data()[parent - 1])) {
+            --parent;
+        }
+
+        if (parent == 0) {
+            return Usage("the engine folder has no parent folder; give --root");
+        }
+
+        if (auto assigned = repository_.TryAssign(path.SliceBytes(0, parent)); !assigned) {
+            return Failed(assigned.Error());
+        }
+    }
+
+    bool engineExists = false;
+    Array<String> names(allocator_);
+    String engineFolder(allocator_);
+    if (auto joined = JoinPath(repository_.View(), ToolEngineFolder, engineFolder); !joined) {
+        return Failed(joined.Error());
+    }
+
+    if (auto listed = ListDirectoryFolders(files_, engineFolder.View(), names, engineExists);
+        !listed) {
+        (void)FailedAt(engineFolder.View(), listed.Error());
+        return Failed(listed.Error());
+    }
+
+    if (!engineExists) {
+        return Usage("the repository folder has no Engine folder");
+    }
+
+    // 잘못 적은 프로젝트 폴더를 빈 프로젝트로 넘기지 않는다.
+    if (projectGiven_) {
+        bool projectExists = false;
+        if (auto listed = ListDirectoryFolders(files_, project_.View(), names, projectExists);
+            !listed) {
+            (void)FailedAt(project_.View(), listed.Error());
+            return Failed(listed.Error());
+        }
+
+        if (!projectExists) {
+            return Usage("the project folder does not exist");
+        }
+    }
+
+    return Result<int32>::Success(TextToolExitSuccess);
+}
+
+Result<void> TextToolCommand::JoinPath(StringView directory, StringView name,
+                                       String& out) const noexcept {
+    StringBuilder<ToolPathBytes> path(allocator_);
+    path.Append(directory);
+    if (!directory.IsEmpty() && !ToolIsSeparator(directory.Data()[directory.ByteCount() - 1])) {
+        path.Append("/");
+    }
+
+    path.Append(name);
+    if (auto built = path.Status(); !built) {
+        return built;
+    }
+
+    return out.TryAssign(path.View());
+}
+
+Result<void> TextToolCommand::Collect(bool invariants) noexcept {
+    collectInvariants_ = invariants;
+    base_ = repository_.View();
+    if (auto added = AddRoot(ToolEngineLocalizationFolder, StringView()); !added) {
+        return added;
+    }
+
+    for (const StringView folder : ToolEngineSourceFolders) {
+        if (auto walked = Walk(folder, folder == ToolProgramsFolder, IndexNone, 0); !walked) {
+            return walked;
+        }
+    }
+
+    if (auto plugins = CollectPlugins(ToolEnginePluginsFolder); !plugins) {
+        return plugins;
+    }
+
+    if (!project_.View().IsEmpty()) {
+        base_ = project_.View();
+        if (auto added = AddRoot(ToolLocalizationFolder, StringView()); !added) {
+            return added;
+        }
+
+        if (auto walked = Walk(ToolSourceFolder, false, IndexNone, 0); !walked) {
+            return walked;
+        }
+
+        if (auto plugins = CollectPlugins(ToolPluginsFolder); !plugins) {
+            return plugins;
+        }
+    }
+
+    // 문구가 없는 모듈은 넘기지 않는다(파일이 생기지 않으므로 이름 검사도 필요 없다).
+    for (TextSyncRoot& root : roots_) {
+        for (usize index = root.domains.Size(); index > 0; --index) {
+            if (root.domains[index - 1].texts.IsEmpty()) {
+                if (auto removed = root.domains.TryRemoveAt(index - 1); !removed) {
+                    return removed;
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TextToolCommand::AddRoot(StringView localization, StringView plugin) noexcept {
+    TextSyncRoot root;
+    if (auto joined = JoinPath(base_, localization, root.localizationFolder); !joined) {
+        return joined;
+    }
+
+    String name(allocator_);
+    if (auto assigned = name.TryAssign(plugin); !assigned) {
+        return assigned;
+    }
+
+    if (auto pushed = pluginNames_.TryPushBack(Move(name)); !pushed) {
+        return pushed;
+    }
+
+    return roots_.TryPushBack(Move(root));
+}
+
+Result<void> TextToolCommand::CollectPlugins(StringView folder) noexcept {
+    Array<String> plugins(allocator_);
+    if (auto found = FindPlugins(folder, plugins, 0); !found) {
+        return found;
+    }
+
+    algo::Sort(plugins.View(), [](const String& left, const String& right) noexcept {
+        const int compared =
+            StringView::CompareBytes(ToolLastName(left.View()), ToolLastName(right.View()));
+        return compared != 0 ? compared < 0
+                             : StringView::CompareBytes(left.View(), right.View()) < 0;
+    });
+
+    for (const String& plugin : plugins) {
+        String localization(allocator_);
+        if (auto joined = JoinPath(plugin.View(), ToolLocalizationFolder, localization); !joined) {
+            return joined;
+        }
+
+        if (auto added = AddRoot(localization.View(), ToolLastName(plugin.View())); !added) {
+            return added;
+        }
+
+        String source(allocator_);
+        if (auto joined = JoinPath(plugin.View(), ToolSourceFolder, source); !joined) {
+            return joined;
+        }
+
+        if (auto walked = Walk(source.View(), false, IndexNone, 0); !walked) {
+            return walked;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TextToolCommand::TooDeep(StringView relative) noexcept {
+    ++scanErrors_;
+    return Print(CommandletStream::Error,
+                 "{}: error: folders are nested deeper than {}; is there a folder link "
+                 "cycle?\n",
+                 relative, ToolMaxFolderDepth);
+}
+
+// relative(base_ 기준) 아래 플러그인(`<폴더 이름>.rocksplugin`이 있는 폴더 — 런타임 PluginCatalog와
+// 같은 판정)을 찾는다. 플러그인 폴더 안은 더 찾지 않는다.
+Result<void> TextToolCommand::FindPlugins(StringView relative, Array<String>& plugins,
+                                          usize depth) noexcept {
+    if (depth > ToolMaxFolderDepth) {
+        return TooDeep(relative);
+    }
+
+    String full(allocator_);
+    if (auto joined = JoinPath(base_, relative, full); !joined) {
+        return joined;
+    }
+
+    Array<String> files(allocator_);
+    bool exists = false;
+    if (auto listed = ListDirectoryFiles(files_, full.View(), ToolPluginExtension, files, exists);
+        !listed) {
+        return FailedAt(full.View(), listed.Error());
+    }
+
+    if (!exists) {
+        return Result<void>::Success();
+    }
+
+    const StringView name = ToolLastName(relative);
+    for (const String& file : files) {
+        const StringView fileName = ToolLastName(file.View());
+        if (fileName.ByteCount() == name.ByteCount() + ToolPluginExtension.ByteCount() &&
+            fileName.StartsWith(name, StringComparison::CaseSensitive)) {
+            String plugin(allocator_);
+            if (auto assigned = plugin.TryAssign(relative); !assigned) {
+                return assigned;
+            }
+
+            return plugins.TryPushBack(Move(plugin));
+        }
+    }
+
+    Array<String> folders(allocator_);
+    if (auto listed = ListDirectoryFolders(files_, full.View(), folders, exists); !listed) {
+        return FailedAt(full.View(), listed.Error());
+    }
+
+    for (const String& folder : folders) {
+        if (ToolIsSkippedFolder(folder.View())) {
+            continue;
+        }
+
+        String child(allocator_);
+        if (auto joined = JoinPath(relative, folder.View(), child); !joined) {
+            return joined;
+        }
+
+        if (auto found = FindPlugins(child.View(), plugins, depth + 1); !found) {
+            return found;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// relative(base_ 기준) 폴더를 걷는다. `<폴더>.Build.cs`가 있으면 그 폴더가 새 모듈(domain)이고,
+// 모듈 안의 소스 파일을 읽는다. domain은 바깥 모듈의 색인이다(없으면 IndexNone).
+Result<void> TextToolCommand::Walk(StringView relative, bool programs, usize domain,
+                                   usize depth) noexcept {
+    if (depth > ToolMaxFolderDepth) {
+        return TooDeep(relative);
+    }
+
+    String full(allocator_);
+    if (auto joined = JoinPath(base_, relative, full); !joined) {
+        return joined;
+    }
+
+    Array<String> files(allocator_);
+    bool exists = false;
+    if (auto listed = ListDirectoryFiles(files_, full.View(), StringView(), files, exists);
+        !listed) {
+        return FailedAt(full.View(), listed.Error());
+    }
+
+    if (!exists) {
+        return Result<void>::Success();
+    }
+
+    const StringView name = ToolLastName(relative);
+    bool module = false;
+    for (const String& file : files) {
+        const StringView fileName = ToolLastName(file.View());
+        module = module ||
+                 (fileName.ByteCount() == name.ByteCount() + ToolBuildRulesSuffix.ByteCount() &&
+                  fileName.StartsWith(name, StringComparison::CaseSensitive) &&
+                  fileName.EndsWith(ToolBuildRulesSuffix, StringComparison::CaseSensitive));
+    }
+
+    if (module) {
+        if (ToolIsSkippedModule(name, programs)) {
+            return Result<void>::Success();
+        }
+
+        ++modules_;
+
+        TextSyncDomain added;
+        if (auto assigned = added.name.TryAssign(name); !assigned) {
+            return assigned;
+        }
+
+        TextSyncRoot& root = roots_[roots_.Size() - 1];
+        domain = root.domains.Size();
+        if (auto pushed = root.domains.TryPushBack(Move(added)); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (domain != IndexNone) {
+        for (const String& file : files) {
+            const StringView fileName = ToolLastName(file.View());
+            if (!ToolHasSourceExtension(fileName)) {
+                continue;
+            }
+
+            String path(allocator_);
+            if (auto joined = JoinPath(relative, fileName, path); !joined) {
+                return joined;
+            }
+
+            if (auto scanned = ScanFile(file.View(), path.View(), domain); !scanned) {
+                return scanned;
+            }
+        }
+    }
+
+    Array<String> folders(allocator_);
+    if (auto listed = ListDirectoryFolders(files_, full.View(), folders, exists); !listed) {
+        return FailedAt(full.View(), listed.Error());
+    }
+
+    for (const String& folder : folders) {
+        if (ToolIsSkippedFolder(folder.View())) {
+            continue;
+        }
+
+        String child(allocator_);
+        if (auto joined = JoinPath(relative, folder.View(), child); !joined) {
+            return joined;
+        }
+
+        if (auto walked = Walk(child.View(), programs, domain, depth + 1); !walked) {
+            return walked;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 소스 파일 하나를 읽어 Loc 문구를 domain에 더하고 lexer 오류를 알린다. shown은 출력할 경로다.
+Result<void> TextToolCommand::ScanFile(StringView path, StringView shown, usize domain) noexcept {
+    bool existed = false;
+    if (auto read = ReadWholeFile(files_, path, ToolMaxSourceBytes, bytes_, existed); !read) {
+        if (read.Error() != ErrorCode::CapacityExceeded) {
+            return FailedAt(path, read.Error());
+        }
+
+        ++scanErrors_;
+        return Print(CommandletStream::Error,
+                     "{}: error: the source file is larger than {} bytes and is not read\n", shown,
+                     ToolMaxSourceBytes);
+    }
+
+    CodeTextScanResult scan;
+    if (auto scanned = ScanCodeTexts(
+            StringView(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size()), scan);
+        !scanned) {
+        return scanned;
+    }
+
+    for (const CodeTextScanError& error : scan.errors) {
+        ++scanErrors_;
+        if (auto printed = Print(CommandletStream::Error, "{}:{}:{}: error: {}\n", shown,
+                                 error.line, error.column, error.message.View());
+            !printed) {
+            return printed;
+        }
+    }
+
+    TextSyncDomain& target = roots_[roots_.Size() - 1].domains[domain];
+    for (const ScannedCodeText& found : scan.texts) {
+        if (found.kind != ScannedCodeTextKind::Loc) {
+            if (!collectInvariants_) {
+                continue;
+            }
+
+            TextToolInvariant invariant;
+            invariant.line = found.line;
+            invariant.column = found.column;
+            if (auto assigned = invariant.file.TryAssign(shown); !assigned) {
+                return assigned;
+            }
+
+            if (auto assigned = invariant.source.TryAssign(found.source.View()); !assigned) {
+                return assigned;
+            }
+
+            if (auto pushed = invariants_.TryPushBack(Move(invariant)); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        TextSyncText text;
+        text.maxChars = found.maxChars;
+        text.line = found.line;
+        text.column = found.column;
+        if (auto assigned = text.key.TryAssign(found.key.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto assigned = text.source.TryAssign(found.source.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto assigned = text.note.TryAssign(found.note.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto assigned = text.file.TryAssign(shown); !assigned) {
+            return assigned;
+        }
+
+        if (auto pushed = target.texts.TryPushBack(Move(text)); !pushed) {
+            return pushed;
+        }
+
+        ++texts_;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TextToolCommand::PrintDiagnostic(bool error, StringView file, uint32 line,
+                                              uint32 column, StringView message) noexcept {
+    const StringView severity = error ? StringView("error") : StringView("warning");
+    if (line == 0) {
+        return Print(CommandletStream::Error, "{}: {}: {}\n", Shown(file), severity, message);
+    }
+
+    return Print(CommandletStream::Error, "{}:{}:{}: {}: {}\n", Shown(file), line, column, severity,
+                 message);
+}
+
+Result<void> TextToolCommand::LocalizationFolders(Array<StringView>& out) const noexcept {
+    out.Clear();
+    for (const TextSyncRoot& root : roots_) {
+        if (auto pushed = out.TryPushBack(root.localizationFolder.View()); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TextToolCommand::ListCultures(Array<CultureTag>& out,
+                                           Array<String>& skipped) noexcept {
+    out.Clear();
+    skipped.Clear();
+    for (const TextSyncRoot& root : roots_) {
+        Array<String> folders(allocator_);
+        bool exists = false;
+        if (auto listed =
+                ListDirectoryFolders(files_, root.localizationFolder.View(), folders, exists);
+            !listed) {
+            return FailedAt(root.localizationFolder.View(), listed.Error());
+        }
+
+        for (const String& folder : folders) {
+            const StringView name = ToolLastName(folder.View());
+            auto tag = CultureTag::Parse(name);
+            if (!tag || tag.Value().View() != name) {
+                String path(allocator_);
+                if (auto assigned = path.TryAssign(root.localizationFolder.View()); !assigned) {
+                    return assigned;
+                }
+
+                if (auto appended = path.TryAppend("/"); !appended) {
+                    return appended;
+                }
+
+                if (auto appended = path.TryAppend(name); !appended) {
+                    return appended;
+                }
+
+                if (auto pushed = skipped.TryPushBack(Move(path)); !pushed) {
+                    return pushed;
+                }
+
+                continue;
+            }
+
+            if (name == SourceCultureFolder) {
+                continue;
+            }
+
+            bool known = false;
+            for (const CultureTag& existing : out) {
+                known = known || existing.View() == name;
+            }
+
+            if (!known) {
+                if (auto pushed = out.TryPushBack(Move(tag.Value())); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    algo::Sort(out.View(), [](const CultureTag& left, const CultureTag& right) noexcept {
+        return StringView::CompareBytes(left.View(), right.View()) < 0;
+    });
+
+    return Result<void>::Success();
+}
+
+StringView TextToolCommand::Shown(StringView path) const noexcept {
+    const StringView bases[] = {project_.View(), repository_.View()};
+    StringView best = path;
+    usize bestBase = 0;
+    for (const StringView base : bases) {
+        if (base.IsEmpty() || path.ByteCount() <= base.ByteCount() ||
+            !path.StartsWith(base, StringComparison::CaseSensitive)) {
+            continue;
+        }
+
+        // 기준 폴더 이름 중간에서 자르지 않는다(`Root`와 `RootOther`).
+        if (!ToolIsSeparator(base.Data()[base.ByteCount() - 1]) &&
+            !ToolIsSeparator(path.Data()[base.ByteCount()])) {
+            continue;
+        }
+
+        if (base.ByteCount() <= bestBase) {
+            continue;
+        }
+
+        usize start = base.ByteCount();
+        while (start < path.ByteCount() && ToolIsSeparator(path.Data()[start])) {
+            ++start;
+        }
+
+        best = path.SliceBytes(start, path.ByteCount() - start);
+        bestBase = base.ByteCount();
+    }
+
+    return best;
+}
+
+} // namespace rocks

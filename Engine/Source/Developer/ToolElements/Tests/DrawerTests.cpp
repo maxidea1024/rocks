@@ -10,6 +10,7 @@
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 #include "ToolElementsTestShaper.h"
 
@@ -45,6 +46,9 @@ struct DrawerBench {
     uint32 backgroundClicks = 0;
     uint32 made = 0;
     bool failContent = false;
+    // 참이면 서랍 내용 안에 메뉴 anchor를 둔다(서랍에서 연 메뉴 — 20.15절).
+    bool menuInContent = false;
+    SharedPtr<MenuAnchor> contentAnchor;
     float reported = -1;
 
     bool Make() noexcept {
@@ -101,6 +105,30 @@ struct DrawerBench {
                      }
 
                      content.Value()->SetDesiredSize({DrawerContentSize, DrawerContentSize});
+                     if (menuInContent) {
+                         auto anchor = SharedPtr<MenuAnchor>::TryMake(allocator, allocator);
+                         if (!anchor) {
+                             return Result<SharedPtr<Element>>::Failure(anchor.Error());
+                         }
+
+                         anchor.Value()->SetMenuFactory(MenuAnchor::MenuFactory::CreateLambda(
+                             [this]() noexcept -> Result<SharedPtr<Element>> {
+                                 auto menu = SharedPtr<Frame>::TryMake(allocator, allocator);
+                                 if (!menu) {
+                                     return Result<SharedPtr<Element>>::Failure(menu.Error());
+                                 }
+
+                                 menu.Value()->SetDesiredSize(
+                                     {DrawerContentSize, DrawerContentSize});
+                                 return Result<SharedPtr<Element>>::Success(menu.Value());
+                             }));
+                         if (auto added = content.Value()->TryAddChild(anchor.Value()); !added) {
+                             return Result<SharedPtr<Element>>::Failure(added.Error());
+                         }
+
+                         contentAnchor = anchor.Value();
+                     }
+
                      return Result<SharedPtr<Element>>::Success(content.Value());
                  })});
     }
@@ -160,8 +188,8 @@ TEST(ToolElements_DrawerOpensToFractionWithInjectedClock) {
     CHECK(bench.app.GetFocus(0).Get() == overlay);
 }
 
-// 몸체·단추 줄 누름은 닫지 않고, 밖 누름은 닫되 아래 부품도 그 누름을 받는다. 메뉴가 열려 있으면
-// 그 누름은 메뉴 몫이라 닫지 않는다. 닫기가 끝나면 몸체를 층에서 뗀다.
+// 몸체·단추 줄 누름은 닫지 않고, 밖 누름은 닫되 아래 부품도 그 누름을 받는다. 닫기가 끝나면 몸체를
+// 층에서 뗀다.
 TEST(ToolElements_DrawerDismissesOnOutsidePressOnly) {
     DrawerBench bench;
     REQUIRE(bench.Make());
@@ -176,21 +204,6 @@ TEST(ToolElements_DrawerDismissesOnOutsidePressOnly) {
     REQUIRE(bench.Click(DrawerBench::WindowPoint(bar, {bar.size.x - 1.0f, bar.size.y * 0.5f})));
     CHECK(bench.bar->IsOpen(FirstDrawer));
     CHECK(bench.backgroundClicks == 0);
-
-    // 열린 메뉴가 있으면 바깥 누름도 서랍을 닫지 않는다.
-    auto popup = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
-    REQUIRE(popup);
-    popup.Value()->SetDesiredSize({DrawerContentSize, DrawerContentSize});
-    REQUIRE(bench.root->AttachPopupLayer(
-        {.layer = popup.Value(), .anchor = bench.background, .close = [](Element&) noexcept {}}));
-    REQUIRE(bench.Step());
-    CHECK(bench.app.HasOpenPopups());
-    REQUIRE(bench.Click({1, 1}));
-    CHECK(bench.bar->IsOpen(FirstDrawer));
-    bench.root->DismissHostedPopups();
-    (void)bench.root->RemoveChild(*popup.Value());
-    REQUIRE(bench.Step());
-    CHECK(!bench.app.HasOpenPopups());
 
     REQUIRE(bench.Click({1, 1}));
     CHECK(!bench.bar->IsOpen(FirstDrawer) && overlay->IsDismissing());
@@ -410,4 +423,28 @@ TEST(ToolElements_DrawerFinishAnimationsReachesEnd) {
     bench.bar->FinishAnimations();
     CHECK(!overlay->IsAnimating() && overlay->Openness() == 0.0f && overlay->Parent() == nullptr);
     REQUIRE(bench.Step());
+}
+
+// 서랍에서 연 메뉴 안 누름은 서랍 안이다(서랍 안 문맥 메뉴 항목 고르기). 서랍 밖 누름은 아래
+// 부품에 간 뒤 메뉴와 서랍을 함께 닫는다(UE는 초점이 둘 밖으로 가 둘 다 닫힌다 — 20.15절).
+TEST(ToolElements_DrawerKeepsOpenForItsMenuPress) {
+    DrawerBench bench;
+    bench.menuInContent = true;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.bar->Open(FirstDrawer));
+    REQUIRE(bench.Settle());
+    REQUIRE(bench.contentAnchor);
+    REQUIRE(bench.contentAnchor->Open());
+    REQUIRE(bench.Step());
+    Element* menu = bench.contentAnchor->MenuContent();
+    REQUIRE(menu != nullptr);
+    const Geometry& menuGeometry = menu->GetGeometry();
+    REQUIRE(bench.Click(DrawerBench::WindowPoint(menuGeometry, menuGeometry.size * 0.5f)));
+    CHECK(bench.bar->IsOpen(FirstDrawer));
+    CHECK(bench.contentAnchor->IsOpen());
+
+    REQUIRE(bench.Click({1, 1}));
+    CHECK(!bench.bar->IsOpen(FirstDrawer));
+    CHECK(!bench.contentAnchor->IsOpen());
+    CHECK(bench.backgroundClicks == 1);
 }

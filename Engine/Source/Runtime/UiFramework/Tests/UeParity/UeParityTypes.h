@@ -37,7 +37,9 @@ enum class NodeType : uint8 {
     Wrap,
     VWrap,
     Fit,
-    Scale
+    Scale,
+    // UE SMenuAnchor 같은 창 메뉴 ↔ MenuAnchor다(47.3.4절). 자식은 내용·메뉴 내용 둘이다.
+    Menu
 };
 
 enum class SlotRule : uint8 {
@@ -57,7 +59,8 @@ enum class StepKind : uint8 {
     Preprocessor,
     SetVisibility,
     SetEnabled,
-    Frame
+    Frame,
+    OpenMenu
 };
 
 enum class ParityButton : uint8 {
@@ -281,7 +284,7 @@ struct StepDesc {
     ParityButton button;
     // UE FKey 이름이다(키 단계만).
     StringView key;
-    // focus·setVisibility·setEnabled 단계의 대상 마디다(NoIndex는 없음).
+    // focus·setVisibility·setEnabled·openMenu 단계의 대상 마디다(NoIndex는 없음).
     uint16 node;
     uint8 user;
     // setDpi 단계의 새 창 DPI다.
@@ -291,6 +294,8 @@ struct StepDesc {
     // setVisibility·setEnabled 단계의 새 값이다.
     ParityVisibility visibility;
     bool enabled;
+    // openMenu 단계가 메뉴에 초점을 넣는지다(UE SetIsOpen의 bFocusMenu).
+    bool focus;
 };
 
 struct LayoutLine {
@@ -323,6 +328,8 @@ struct UserLine {
 struct StateLine {
     uint16 step;
     Span<const UserLine> users;
+    // 열린 Menu 마디다(없으면 NoIndex — 47.3절).
+    uint16 menu;
 };
 
 struct SceneDesc {

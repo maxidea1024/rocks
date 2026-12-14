@@ -92,6 +92,12 @@ inline constexpr StringView FrameOnlyOnChangeReason =
 inline constexpr StringView DisabledHolderReason =
     "Intended: Rocks releases focus and capture when their holder becomes disabled (20.5)";
 
+// UE 메뉴는 메뉴 내용이 초점을 잃을 때만 닫힌다(MenuStack.cpp 165–171·752–790행). 초점 없이
+// 연 메뉴는 바깥을 눌러도 열린 채 남는다. Rocks는 누른 자리로 닫는다(20.15절).
+inline constexpr StringView OutsidePressClosesReason =
+    "Intended: Rocks closes a menu on an outside press even when the menu never had focus "
+    "(20.15)";
+
 inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"PointerDownUp", "focus.downB.0", "window Pointer", "none None", WindowFocusReason},
     {"*", "focus.*", "window Pointer", "none None", WindowFocusReason},
@@ -177,6 +183,12 @@ inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"DisableHolder", "focus.up.0", "a Pointer", "none None", DisabledHolderReason},
     {"DisableHolder", "focus.enable.0", "a Pointer", "none None", DisabledHolderReason},
     {"DisableHolder", "focus.frame.0", "a Pointer", "none None", DisabledHolderReason},
+    {"MenuInsidePress", "focus.down.0", "menuContent Direct", "menuContent Pointer",
+     SameTargetFocusCauseReason},
+    {"MenuInsidePress", "focus.up.0", "menuContent Direct", "menuContent Pointer",
+     SameTargetFocusCauseReason},
+    {"MenuOpenUnfocused", "menu.down", "menu", "none", OutsidePressClosesReason},
+    {"MenuOpenUnfocused", "menu.up", "menu", "none", OutsidePressClosesReason},
 };
 
 inline constexpr Span<const ParityDifference> KnownDifferences{KnownDifferenceTable};

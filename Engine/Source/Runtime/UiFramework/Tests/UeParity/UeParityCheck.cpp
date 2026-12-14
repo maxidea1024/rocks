@@ -169,8 +169,9 @@ public:
         }
     }
 
-    void CompareStates(Span<const UserLine> users) noexcept {
-        if (users.Size() != scene_.states.Size() * scene_.users) {
+    void CompareStates(Span<const UserLine> users, Span<const uint16> menus) noexcept {
+        if (users.Size() != scene_.states.Size() * scene_.users ||
+            menus.Size() != scene_.states.Size()) {
             Log::Error(LogUeParityCheck, "Scene {Scene}: Rocks state lines do not cover every step",
                        scene_.id);
             passed_ = false;
@@ -179,6 +180,12 @@ public:
 
         for (usize step = 0; step < scene_.states.Size(); ++step) {
             const StateLine& state = scene_.states[step];
+            if (state.menu != menus[step]) {
+                StringBuilder<ItemBytes> item(allocator_);
+                item.AppendFormat("menu.{}", scene_.steps[step].id);
+                Report(item.View(), NodeName(scene_, state.menu), NodeName(scene_, menus[step]));
+            }
+
             for (usize user = 0; user < state.users.Size(); ++user) {
                 const UserLine& expected = state.users[user];
                 const UserLine& actual = users[step * scene_.users + user];
@@ -270,7 +277,7 @@ bool CheckUeParitySuite(Allocator& allocator, ParitySuite suite) noexcept {
         ue_parity_check_file::SceneComparison comparison(allocator, scene, used.View());
         comparison.CompareLayout(run.Layout());
         comparison.CompareRecords(run.Records());
-        comparison.CompareStates(run.Users());
+        comparison.CompareStates(run.Users(), run.Menus());
         passed = passed && comparison.Passed();
     }
 

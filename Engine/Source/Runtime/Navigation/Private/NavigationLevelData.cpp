@@ -85,6 +85,8 @@ bool NavigationWorldSubsystem::LevelDataAttached() const noexcept {
 }
 
 void NavigationWorldSubsystem::OnLevelAdopted(ObjectHandle level) noexcept {
+    // 편입이 끝나 그 레벨 smart link 등록이 끝났다(6.11절 ND48).
+    WarnUnregisteredLevelLinks(level);
     // 편입 창을 닫는다(5.5절 NV5d — 그 뒤 BeginPlay·게임 갱신의 바뀜은 실행 중 바뀜이다).
     if (dynamic_) {
         (void)dynamic_->adoptingLevels.Erase(level);

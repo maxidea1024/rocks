@@ -1380,6 +1380,7 @@ void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexce
     // 비동기 경로 작업을 멈추고 끝난 결과를 전달한다(6.5절 ND31 — navmesh를 바꾸기 전).
     StopAsyncQueries();
     DeliverAsyncPaths();
+    PaintDirtyCustomLinks();
     TickNavMeshes(context);
     // 관찰과 비동기 경로 넘기기는 navmesh 갱신의 모든 경로 끝이다(6.4·6.5절 — 이른 return 포함).
     CheckWatchedPaths();
@@ -2994,6 +2995,8 @@ Result<void> NavigationWorldSubsystem::CommitRebuiltTiles(usize agent,
     if (Result<void> committed =
             NavMeshBuilder::CommitTiles(navMesh, Span<NavTileData>(tiles.Data(), commitCount));
         !committed) {
+        // 앞 tile은 붙었을 수 있다 — smart link를 표와 맞춘 뒤 돌아간다(6.11절 ND48).
+        PaintCustomLinks(agent, {}, true);
         return committed;
     }
 
