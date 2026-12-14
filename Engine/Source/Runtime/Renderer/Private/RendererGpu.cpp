@@ -480,6 +480,8 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     // Deferred 조명 pass(25.4절 RS2b): 엔진 집합이 Deferred를 쿠킹했을 때만 열린다(NotFound면
     // Deferred view를 만날 때 알린다).
     DeferredLightingShaders deferred;
+    // DefaultLit 전용 조명 PS(43.5b절 BW2)도 같은 원문이라 함께 쿠킹된다.
+    DeferredLightingShaders defaultLit;
     bool deferredOpen = false;
     // 반사 합성 pass(34.2절 RS10a)는 같은 원문이라 함께 쿠킹된다(둘 다 있어야 Deferred가 열린다).
     DeferredLightingShaders reflection;
@@ -499,6 +501,20 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
             }
 
             return Result<void>::Failure(reflected.Error());
+        }
+
+        if (auto simple =
+                OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
+                                     desc_.irisNormal, defaultLit, DeferredDefaultLitPixelType);
+            !simple) {
+            if (simple.Error() == ErrorCode::NotFound) {
+                Log::Error(LogRenderer, "Renderer has DeferredLightingPixel but no "
+                                        "DeferredDefaultLitPixel in the engine shader set "
+                                        "(recook the engine shaders)");
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+
+            return Result<void>::Failure(simple.Error());
         }
 
         deferredOpen = true;
@@ -770,6 +786,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     sceneColorCopy_ = Move(sceneColorCopy);
     translucencyCompose_ = Move(translucencyCompose);
     deferredLighting_ = Move(deferred);
+    defaultLitLighting_ = Move(defaultLit);
     reflectionEnvironment_ = Move(reflection);
     screenSpaceReflections_ = Move(ssr);
     screenSpaceReflectionsOpen_ = ssrOpen;
@@ -1540,6 +1557,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     lightGrid_ = LightGridPipelines{};
     instanceCulling_ = InstanceCullingPipelines{};
     deferredLighting_ = DeferredLightingShaders{};
+    defaultLitLighting_ = DeferredLightingShaders{};
     reflectionEnvironment_ = DeferredLightingShaders{};
     screenSpaceReflections_ = ScreenSpaceReflectionShaders{};
     screenSpaceReflectionsOpen_ = false;
@@ -6454,8 +6472,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.viewRectMin = view.view.viewRectMin;
             lighting.renderSize = view.view.renderSize;
             lighting.bindings = &bindings;
+            // DefaultLit·Unlit만 그린 view는 전용 PS다(43.5b절 BW2).
+            output.deferredLightingDefaultLit = DeferredLightingUsesDefaultLitPixel(
+                output.shadingModelMask, !output.gbufferD.IsNull());
+            const DeferredLightingShaders& directLighting =
+                output.deferredLightingDefaultLit ? defaultLitLighting_ : deferredLighting_;
             if (auto added =
-                    AddDeferredLightingPass(graph, cache, *shaders_, deferredLighting_, lighting);
+                    AddDeferredLightingPass(graph, cache, *shaders_, directLighting, lighting);
                 !added) {
                 return added;
             }

@@ -7755,6 +7755,9 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     out.deferredHasCustomData = !deferredOutput->gbufferD.IsNull();
                     out.defaultLitViewHasCustomData =
                         loneView && loneOutput != nullptr && !loneOutput->gbufferD.IsNull();
+                    out.deferredDefaultLitLighting = deferredOutput->deferredLightingDefaultLit;
+                    out.defaultLitViewDefaultLitLighting =
+                        loneView && loneOutput != nullptr && loneOutput->deferredLightingDefaultLit;
                     out.deferredRecombined = !deferredOutput->sceneColorBeforeSubsurface.IsNull();
                     out.forwardRecombined = !forwardOutput->sceneColorBeforeSubsurface.IsNull();
                     out.scatterOffRecombined =

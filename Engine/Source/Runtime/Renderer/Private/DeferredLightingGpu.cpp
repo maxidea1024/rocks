@@ -7,6 +7,7 @@
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineStatePresets.h>
+#include <RenderData/MaterialEnums.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SkyLightGpu.h>
@@ -48,6 +49,12 @@ struct DeferredLightingRecord {
 };
 
 } // namespace
+
+bool DeferredLightingUsesDefaultLitPixel(uint32 shadingModelMask, bool hasGBufferD) noexcept {
+    constexpr uint32 simpleModels = (1u << static_cast<uint32>(ShadingModel::DefaultLit)) |
+                                    (1u << static_cast<uint32>(ShadingModel::Unlit));
+    return shadingModelMask != 0 && (shadingModelMask & ~simpleModels) == 0 && !hasGBufferD;
+}
 
 Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
                                   const SharedConstantSlotTable& slots, bool clearCoatBottomNormal,
