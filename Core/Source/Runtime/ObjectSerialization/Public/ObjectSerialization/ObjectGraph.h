@@ -788,6 +788,16 @@ public:
     //   }
     Result<GraphNodeSummary> NodeSummary(usize node) const noexcept;
 
+    // node 위치 노드 값 가운데 외부 참조 i의 importMask[i − 1]가 0이 아닌 참조 값의 수다(배열
+    // 원소마다, weak 포함 — Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 W3: 프리팹
+    // spawn이 다른 부분 그래프의 삭제 노드를 가리키는 값을 센다). 건너뛴 노드는 0이다.
+    //
+    // 사용 예:
+    //   auto count = stage.CountImportReferences(node, removedImports.View());
+    //
+    // 오류: Validate 성공 전·범위 밖·importMask 길이가 외부 참조 수와 다름 InvalidArgument.
+    Result<uint32> CountImportReferences(usize node, Span<const uint8> importMask) const noexcept;
+
     // 2b: 1단계가 보관한 필드를 staged 객체에 쓴다(노드 참조는 2a의 handle로, 외부 참조 i는
     // imports[i − 1]로 바꾼다). imports는 생존 객체 또는 이 트랜잭션의 객체(같은 트랜잭션에 올린
     // SCC 형제 — transaction.FindObject로 찾는다)이거나 null handle(미해결 import — 확인을 건너뛰고

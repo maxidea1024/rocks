@@ -215,7 +215,7 @@ struct Bench {
 
     Image* Native() const noexcept {
         auto element = picture->CachedElement();
-        return element ? static_cast<Image*>(element.Get()) : nullptr;
+        return element ? StaticElementCast<Image>(element.Get()) : nullptr;
     }
 
     // 한 프레임을 그려 상자 목록을 준다(실패하면 null).

@@ -1,6 +1,6 @@
-#include "CommandBindingRow.h"
+#include <ToolElements/Controls/CommandBindingRow.h>
 
-#include "../PropertyGrid/PropertyGridRowIndent.h"
+#include <ToolElements/PropertyGrid/PropertyGridRowIndent.h>
 
 #include <Core/Math/MathUtility.h>
 #include <ToolElements/PropertyGrid/PropertyGridConstants.h>

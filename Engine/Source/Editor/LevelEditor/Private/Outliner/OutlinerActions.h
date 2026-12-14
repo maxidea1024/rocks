@@ -31,6 +31,8 @@ struct OutlinerEditTarget {
     EditDocument* document = nullptr;
     EditCommands* commands = nullptr;
     WorldCommands* structure = nullptr;
+    // 새 Actor를 둘 레벨이다(편집 중인 레벨 — 비면 영구 Level, 36장 36.3절 17).
+    ObjectHandle level{};
 
     bool IsValid() const noexcept {
         return allocator != nullptr && world != nullptr && document != nullptr &&

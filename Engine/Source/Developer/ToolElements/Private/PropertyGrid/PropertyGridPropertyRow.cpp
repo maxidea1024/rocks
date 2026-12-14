@@ -1,6 +1,6 @@
 #include "PropertyGridPropertyRow.h"
 
-#include "PropertyGridRowIndent.h"
+#include <ToolElements/PropertyGrid/PropertyGridRowIndent.h>
 #include "PropertyGridText.h"
 
 #include <Core/Diagnostics/Log.h>
