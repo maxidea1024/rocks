@@ -61,6 +61,13 @@ const char* ValidateVoxelConeTracingSettings(const VoxelConeTracingSettings& set
         return "voxel integration mode must be 0 to 2 and bounces 0 to 3";
     }
 
+    const uint32 p = settings.pagesPerAxis;
+    if (settings.directional && (settings.bounces != 1 || settings.integrationMode == 0 ||
+                                 settings.levels * p * p * p > VoxelBrickCapacity(settings) / 2)) {
+        return "directional voxel GI requires one bounce, material injection and two bricks per "
+               "page";
+    }
+
     return nullptr;
 }
 
@@ -212,7 +219,8 @@ IntVec3 VoxelBrickOrigin(const VoxelConeTracingSettings& settings, uint32 brick)
 bool SameVoxelClipmapLayout(const VoxelConeTracingSettings& a,
                             const VoxelConeTracingSettings& b) noexcept {
     return a.minVoxelSize == b.minVoxelSize && a.levels == b.levels &&
-           a.pagesPerAxis == b.pagesPerAxis && a.brickPoolResolution == b.brickPoolResolution;
+           a.directional == b.directional && a.pagesPerAxis == b.pagesPerAxis &&
+           a.brickPoolResolution == b.brickPoolResolution;
 }
 
 Mat4d VoxelSliceTranslatedWorldToClip(const VoxelConeTracingSettings& settings, uint32 level,

@@ -48,6 +48,23 @@ void SetAtlasVoxel(Array<uint8>& atlas, const render::VoxelConeTracingSettings& 
 
 } // namespace
 
+TEST(VoxelConeTracing_DirectionalLayout) {
+    render::VoxelConeTracingSettings settings;
+    settings.directional = true;
+    settings.integrationMode = 1;
+    CHECK(render::ValidateVoxelConeTracingSettings(settings) != nullptr);
+    settings.brickPoolResolution = 256;
+    CHECK(render::ValidateVoxelConeTracingSettings(settings) == nullptr);
+    auto scalar = settings;
+    scalar.directional = false;
+    CHECK(!render::SameVoxelClipmapLayout(settings, scalar));
+    settings.levels = 5;
+    CHECK(render::ValidateVoxelConeTracingSettings(settings) != nullptr);
+    settings.levels = 4;
+    settings.bounces = 2;
+    CHECK(render::ValidateVoxelConeTracingSettings(settings) != nullptr);
+}
+
 TEST(VoxelConeTracing_SettingsAndSizes) {
     render::VoxelConeTracingSettings settings;
     CHECK(render::ValidateVoxelConeTracingSettings(settings) == nullptr);

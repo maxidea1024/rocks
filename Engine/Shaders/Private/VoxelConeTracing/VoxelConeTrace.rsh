@@ -46,7 +46,7 @@ VoxelTraceLevel VoxelTraceLoadLevel(uint level) {
 
 // 단계 level의 opacity trilinear다(꼭짓점마다 페이지 표 → brick → atlas). 반 voxel 줄인 창 밖이면 −1이다.
 // VOXEL_TRACE_RADIANCE면 같은 꼭짓점의 radiance(voxelRadianceRead) 가중 합을 color에 둔다(36.4b절 VC4c).
-float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
+float VoxelTraceOpacityColor(uint level, float3 position, float3 direction, bool lighting, out float3 color) {
     color = float3(0.0, 0.0, 0.0);
     const VoxelTraceLevel info = VoxelTraceLoadLevel(level);
     const uint pages = VOXEL_TRACE_PAGES;
@@ -82,16 +82,41 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
             // 두 항이 모두 [0, pages)라 한 번만 감으면 된다. pages는 2의 거듭제곱이 아닐 수도 있다.
             const uint3 page = info.originMod + c / VoxelTraceBrickSize;
             const uint3 slot = min(page, page - pages);
-            const uint brick = voxelPageTable.Load(int4(slot.x, slot.y, slot.z + level * pages, 0));
-            if (brick != VoxelTraceNoBrick) {
+            const uint entry = voxelPageTable.Load(int4(slot.x, slot.y, slot.z + level * pages, 0));
+            if (entry != VoxelTraceNoBrick) {
+                const uint brick = entry & 0xffffu;
                 const uint3 brickOrigin =
                     uint3(brick & axisMask, (brick >> axisBits) & axisMask, brick >> (2u * axisBits)) *
                     VoxelTraceBrickSize;
                 const float3 uvw = (float3(brickOrigin + c % VoxelTraceBrickSize) + offset) / float(VOXEL_TRACE_POOL);
-                result += weight * voxelBrickAtlasRead.SampleLevel(voxelBrickAtlasReadSampler, uvw, 0).r;
+                if (VOXEL_DIRECTIONAL && lighting && VOXEL_HAS_RADIANCE) {
+                    // 광선이 향하는 쪽의 반대 면을 읽는다. alpha와 미리 곱한 RGB에 같은 가중치를 적용한다.
+                    const float3 d = abs(direction);
+                    const float face = d.x >= max(d.y, d.z) ? (direction.x < 0.0 ? 0.0 : 1.0) :
+                                       d.y >= d.z ? (direction.y < 0.0 ? 2.0 : 3.0) :
+                                                    (direction.z < 0.0 ? 4.0 : 5.0);
+                    const float3 address = float3(uvw.xy, (uvw.z * 2.0 + face) / 6.0);
+                    const float4 light = voxelRadianceRead.SampleLevel(voxelRadianceReadSampler, address, 0);
+                    result += weight * light.a;
+                    color += weight * light.rgb;
+                } else {
+                    float opacity = 0.0;
+                    if (!VOXEL_DIRECTIONAL || (entry & 0x10000u) != 0u) {
+                        opacity = voxelBrickAtlasRead.SampleLevel(voxelBrickAtlasReadSampler, uvw, 0).r;
+                    }
+
+                    if (VOXEL_DIRECTIONAL && (entry & 0x20000u) != 0u) {
+                        opacity = max(opacity, voxelBrickAtlasRead.SampleLevel(voxelBrickAtlasReadSampler,
+                            uvw + float3(0.0, 0.0, 0.5), 0).r);
+                    }
+
+                    result += weight * opacity;
 #if VOXEL_TRACE_RADIANCE
-                color += weight * voxelRadianceRead.SampleLevel(voxelRadianceReadSampler, uvw, 0).rgb;
+                    if (lighting && VOXEL_HAS_RADIANCE) {
+                        color += weight * voxelRadianceRead.SampleLevel(voxelRadianceReadSampler, uvw, 0).rgb;
+                    }
 #endif
+                }
             }
         }
 
@@ -105,7 +130,7 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
 
 float VoxelTraceOpacity(uint level, float3 position) {
     float3 color;
-    return VoxelTraceOpacityColor(level, position, color);
+    return VoxelTraceOpacityColor(level, position, float3(0.0, 0.0, 0.0), false, color);
 }
 
 // cone 하나의 가림(0–1)이다. origin은 법선 쪽으로 최소 voxel 하나 옮긴 시작점이다. light는 radiance 누적(L += (1 − a)·
@@ -132,7 +157,7 @@ float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAng
         float sampled = -1.0;
         float3 color = float3(0.0, 0.0, 0.0);
         [loop] for (; level < levels; ++level) {
-            sampled = VoxelTraceOpacityColor(level, position, color);
+            sampled = VoxelTraceOpacityColor(level, position, direction, true, color);
             if (sampled >= 0.0) {
                 break;
             }

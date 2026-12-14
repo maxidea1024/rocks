@@ -25,9 +25,17 @@ void VoxelGatherMaterialCompute(uint3 id : SV_DispatchThreadID) {
     float4 base = float4(0.0, 0.0, 0.0, 0.0);
     float3 normal = float3(0.0, 0.0, 0.0);
     float3 emissive = float3(0.0, 0.0, 0.0);
+    uint faces = 0u;
     [unroll] for (uint axis = 0u; axis < 3u; ++axis) {
-        base += voxelSliceBaseColor.Load(int3(pixels[axis], 0));
-        normal += voxelSliceNormal.Load(int3(pixels[axis], 0)).xyz;
+        const float4 surface = voxelSliceBaseColor.Load(int3(pixels[axis], 0));
+        const float3 sum = voxelSliceNormal.Load(int3(pixels[axis], 0)).xyz;
+        base += surface;
+        normal += sum;
+        // 투영마다 앞·뒷면을 기록한다. 법선 합이 상쇄된 얇은 벽은 양면으로 둔다.
+        if (surface.a > 0.0) {
+            const float limit = 0.1 * surface.a;
+            faces |= ((sum[axis] >= -limit ? 1u : 0u) | (sum[axis] <= limit ? 2u : 0u)) << (2u * axis);
+        }
         emissive += voxelSliceEmissive.Load(int3(pixels[axis], 0)).rgb;
     }
 
@@ -47,5 +55,5 @@ void VoxelGatherMaterialCompute(uint3 id : SV_DispatchThreadID) {
     const float3 unitNormal = directed ? normal * rsqrt(lengthSquared) : float3(0.0, 0.0, 0.0);
     voxelAlbedoAtlas[texel] = float4(saturate(albedo), opacity);
     voxelNormalAtlas[texel] = float4(unitNormal * 0.5 + 0.5, directed ? 1.0 : 0.0);
-    voxelEmissiveAtlas[texel] = float4(averagedEmissive, 0.0);
+    voxelEmissiveAtlas[texel] = float4(averagedEmissive, float(faces));
 }

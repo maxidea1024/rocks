@@ -53,6 +53,8 @@ struct VoxelConeTracingSettings {
     bool temporalFilter = true;
     // 단일 반사에서 기존 brick의 그림자를 다시 계산할 프레임당 한도다. 0이면 즉시 갱신한다.
     uint32 relightBudget = 0;
+    // 단일 반사 GPU 경로. 정적·동적 층과 여섯 방향의 방사휘도를 사용한다.
+    bool directional = false;
 };
 
 // 설정이 쓸 수 있는가다(단계 1–8, 페이지 2–32 짝수, pool 128·256, 크기·길이 양수 유한, 모드 0–2,
@@ -336,6 +338,8 @@ public:
     // — BrickOverflow가 오른다). 고른 페이지는 dirty가 풀린다.
     void TakeUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexcept;
 
+    // 설정된 단계의 월드 페이지를 순환 페이지 표의 선형 위치로 바꾼다.
+    usize SlotOf(uint32 level, const IntVec3& page) const noexcept;
     // 단계의 창 최소 페이지 좌표(world)다.
     IntVec3 WindowOrigin(uint32 level) const noexcept;
     // world 페이지의 brick(없으면 VoxelNoBrick)과 상태다(창 밖이면 없음).
@@ -372,7 +376,6 @@ private:
         uint64 lastUpdate = 0;
     };
 
-    usize SlotOf(uint32 level, const IntVec3& page) const noexcept;
     bool InWindow(uint32 level, const IntVec3& page) const noexcept;
     void ReleasePage(Page& page) noexcept;
 

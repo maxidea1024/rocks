@@ -6,9 +6,11 @@
 #include "/Engine/Generated/RendererShaders/VoxelInjectConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VoxelInjectParameters.rsh"
 
+#define VOXEL_HAS_RADIANCE true
 #define VOXEL_TRACE_LEVELS VoxelInjectPass.grid.x
 #define VOXEL_TRACE_PAGES VoxelInjectPass.grid.y
-#define VOXEL_TRACE_POOL VoxelInjectPass.grid.z
+#define VOXEL_TRACE_POOL (VoxelInjectPass.grid.z & 0xffffu)
+#define VOXEL_DIRECTIONAL ((VoxelInjectPass.grid.z & 0x10000u) != 0u)
 #define VOXEL_TRACE_MIN_VOXEL VoxelInjectPass.trace.x
 #define VOXEL_TRACE_CONE_MAX VoxelInjectPass.trace.y
 #define VOXEL_TRACE_FALLOFF 0.0
@@ -29,22 +31,53 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
     }
 
     const uint3 texel = VoxelInjectPass.brick.xyz + id;
-    const float opacity = voxelBrickAtlasRead.Load(int4(texel, 0)).r;
+    const uint stride = VOXEL_TRACE_POOL / 2u;
+    uint3 source = texel;
+    float opacity = 0.0;
+    if (VOXEL_DIRECTIONAL) {
+        const uint3 cell = texel / VoxelTraceBrickSize;
+        const uint axisCount = VOXEL_TRACE_POOL / VoxelTraceBrickSize;
+        const uint slot = cell.x + axisCount * (cell.y + axisCount * cell.z);
+        const uint pages = VOXEL_TRACE_PAGES;
+        const uint entry = voxelPageTable.Load(int4(slot % pages, (slot / pages) % pages, slot / (pages * pages), 0));
+        if ((entry & 0x20000u) != 0u) {
+            source.z += stride;
+            opacity = voxelBrickAtlasRead.Load(int4(source, 0)).r;
+        }
+
+        if (opacity <= 0.0 && (entry & 0x10000u) != 0u) {
+            source = texel;
+            opacity = voxelBrickAtlasRead.Load(int4(source, 0)).r;
+        }
+    } else {
+        opacity = voxelBrickAtlasRead.Load(int4(texel, 0)).r;
+    }
+
     if (opacity <= 0.0) {
-        voxelRadianceAtlas[texel] = float4(0.0, 0.0, 0.0, 0.0);
+        [loop] for (uint face = 0u; face < (VOXEL_DIRECTIONAL ? 6u : 1u); ++face) {
+            voxelRadianceAtlas[texel + uint3(0, 0, face * stride)] = float4(0.0, 0.0, 0.0, 0.0);
+        }
         return;
     }
 
     const uint level = VoxelInjectPass.brick.w;
     const float voxel = VoxelTraceLoadLevel(level).voxelSize;
     const float3 position = VoxelInjectPass.pageMin.xyz + (float3(id) + 0.5) * voxel;
-    const float3 albedo = voxelAlbedoRead.Load(int4(texel, 0)).rgb;
-    const float4 encoded = voxelNormalRead.Load(int4(texel, 0));
+    const float3 albedo = voxelAlbedoRead.Load(int4(source, 0)).rgb;
+    const float4 encoded = voxelNormalRead.Load(int4(source, 0));
     const bool directed = encoded.a > 0.5;
     float3 normal = encoded.xyz * 2.0 - 1.0;
     const float normalLengthSquared = dot(normal, normal);
     normal = normalLengthSquared > 0.0 ? normal * rsqrt(normalLengthSquared) : normal;
     float3 irradiance = float3(0.0, 0.0, 0.0);
+    const float4 emission = voxelEmissiveRead.Load(int4(source, 0));
+    const uint faces = uint(emission.a);
+    const bool split = VOXEL_DIRECTIONAL && (!directed || (faces & (faces >> 1u) & 21u) != 0u);
+    float3 incident[6];
+    [unroll] for (uint f = 0u; f < 6u; ++f) {
+        incident[f] = float3(0.0, 0.0, 0.0);
+    }
+
     [loop] for (uint index = 0u; index < VoxelInjectPass.grid.w; ++index) {
         const float4 placement = voxelLights.Load(int(index * VoxelInjectLightFloat4s));
         const float4 axis = voxelLights.Load(int(index * VoxelInjectLightFloat4s + 1u));
@@ -77,12 +110,36 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
         }
 
         const float lambert = directed ? max(dot(normal, toLight), 0.0) : VoxelInjectUndirectedLambert;
-        if (mask * lambert > 0.0) {
-            irradiance += color.rgb * (mask * lambert * VoxelLightVisibility(level, position, toLight, distance));
+        if (mask > 0.0 && (lambert > 0.0 || split)) {
+            // 표면 중심에서 반 셀을 벗어나 비스듬한 입사광이 자기 셀에 가려지는 현상을 줄인다.
+            const float3 start = VOXEL_DIRECTIONAL && directed && !split ? position + normal * (0.5 * voxel) : position;
+            const float3 flux = color.rgb * (mask * VoxelLightVisibility(level, start, toLight, distance));
+            irradiance += flux * lambert;
+            if (split) {
+                [unroll] for (uint f = 0u; f < 6u; ++f) {
+                    incident[f] += flux * max(0.0, toLight[f / 2u] * ((f & 1u) == 0u ? 1.0 : -1.0));
+                }
+            }
         }
     }
 
-    const float3 emissive = voxelEmissiveRead.Load(int4(texel, 0)).rgb;
+    const float3 emissive = emission.rgb;
+    if (VOXEL_DIRECTIONAL) {
+        [unroll] for (uint f = 0u; f < 6u; ++f) {
+            const uint axis = f / 2u;
+            const float facing = normal[axis] * ((f & 1u) == 0u ? 1.0 : -1.0);
+            const bool projected = (faces & (3u << (2u * axis))) != 0u;
+            // 차폐는 양면이다. 래스터 표본이 없는 보수적 복셀도 빛을 막는다.
+            const float coverage = opacity * (projected || faces == 0u ? 1.0 : max(0.5, abs(facing)));
+            const bool visible = split ? (faces & (1u << f)) != 0u : facing > 0.01;
+            const float3 energy = albedo * (split ? incident[f] : irradiance) * VoxelInjectPass.trace.z +
+                                  emissive * VoxelInjectPass.trace.w;
+            voxelRadianceAtlas[texel + uint3(0, 0, f * stride)] = float4(energy * (visible ? coverage : 0.0), coverage);
+        }
+
+        return;
+    }
+
     const float3 radiance = albedo * irradiance * VoxelInjectPass.trace.z + emissive * VoxelInjectPass.trace.w;
     voxelRadianceAtlas[texel] = float4(radiance, opacity);
 }

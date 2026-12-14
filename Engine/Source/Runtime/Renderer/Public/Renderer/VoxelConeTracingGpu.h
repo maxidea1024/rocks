@@ -90,19 +90,27 @@ struct VoxelRowState {
     // voxel화 section 번호의 해시(FNV-1a)다.
     uint64 sectionKey = 0;
     bool tracked = false;
+    bool movable = false;
 };
 
 // VoxelConeTracing을 요청한 view 하나의 렌더러 상태다(36.5절 VC2b — RendererGpu가 장면마다 둔다).
 // atlas·페이지 표는 export handle이다(다음 프레임에 import해 이어 쓴다).
 struct VoxelConeTracingViewState {
     explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
-        : clipmap(allocator), rows(allocator), updates(allocator), occupied(allocator),
-          sections(allocator), origins(allocator), injectedLights(allocator), relight(allocator) {
+        : clipmap(allocator), moving(allocator), movingUpdates(allocator),
+          movingOccupied(allocator), layers(allocator), rows(allocator), updates(allocator),
+          occupied(allocator), sections(allocator), origins(allocator), injectedLights(allocator),
+          relight(allocator) {
     }
 
     ViewId view;
     VoxelConeTracingSettings settings;
     VoxelClipmap clipmap;
+    VoxelClipmap moving;
+    Array<VoxelPageUpdate> movingUpdates;
+    Array<VoxelBounds> movingOccupied;
+    // bit 0·1 정적·동적 점유, bit 2 이번 프레임 즉시 재주입.
+    Array<uint8> layers;
     RenderHandle atlas;
     RenderHandle pageTable;
     // 재질 atlas 셋(36.4b절 VC4a — 머티리얼 집합과 모으기 셰이더가 있을 때만, 아니면 null)이다.

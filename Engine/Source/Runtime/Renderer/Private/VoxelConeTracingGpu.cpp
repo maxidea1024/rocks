@@ -475,6 +475,10 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
     auto lights = uploadTable(lightValues.Value(), "VoxelInjectLights");
     graphics::TextureDesc radianceDesc = VoxelBrickAtlasDesc(settings);
     radianceDesc.format = VoxelRadianceFormat;
+    if (settings.directional) {
+        // 각 방향은 풀 깊이의 절반을 쓴다.
+        radianceDesc.depth *= 3;
+    }
     auto radiance = inputs.destination.IsNull()
                         ? graph.CreateTexture(radianceDesc,
                                               bounce ? "VoxelBounceRadiance" : "VoxelRadianceAtlas")
@@ -510,7 +514,8 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
         const IntVec3 origin = VoxelBrickOrigin(settings, brick.brick);
         const double pageSize = VoxelPageSizeOfLevel(settings, brick.level);
         VoxelInjectConstants& constants = commands.Value()[index];
-        constants.grid = {settings.levels, settings.pagesPerAxis, settings.brickPoolResolution,
+        constants.grid = {settings.levels, settings.pagesPerAxis,
+                          settings.brickPoolResolution | (settings.directional ? 0x10000u : 0u),
                           static_cast<uint32>(inputs.lights.Size())};
         constants.trace = {settings.minVoxelSize, settings.coneMaxLength,
                            settings.injectionMultiplier, settings.emissiveMultiplier};
@@ -967,7 +972,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     record.parameters = parameters;
     record.pipeline = pipeline.Value();
     record.constants.grid = {inputs.settings.levels, inputs.settings.pagesPerAxis,
-                             inputs.settings.brickPoolResolution,
+                             inputs.settings.brickPoolResolution |
+                                 (inputs.settings.directional ? 0x10000u : 0u),
                              gbuffer ? VoxelNormalFromGBuffer : VoxelNormalFromDepth};
     record.constants.trace = {inputs.settings.minVoxelSize, inputs.settings.coneMaxLength,
                               static_cast<float>(VoxelConeDistanceFalloff),

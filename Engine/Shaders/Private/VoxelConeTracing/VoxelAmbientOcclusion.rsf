@@ -9,9 +9,11 @@
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VoxelAmbientOcclusionConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VoxelAmbientOcclusionParameters.rsh"
+#define VOXEL_HAS_RADIANCE (VoxelAmbientOcclusionPass.options.x != 0u)
 #define VOXEL_TRACE_LEVELS VoxelAmbientOcclusionPass.grid.x
 #define VOXEL_TRACE_PAGES VoxelAmbientOcclusionPass.grid.y
-#define VOXEL_TRACE_POOL VoxelAmbientOcclusionPass.grid.z
+#define VOXEL_TRACE_POOL (VoxelAmbientOcclusionPass.grid.z & 0xffffu)
+#define VOXEL_DIRECTIONAL ((VoxelAmbientOcclusionPass.grid.z & 0x10000u) != 0u)
 #define VOXEL_TRACE_MIN_VOXEL VoxelAmbientOcclusionPass.trace.x
 #define VOXEL_TRACE_CONE_MAX VoxelAmbientOcclusionPass.trace.y
 #define VOXEL_TRACE_FALLOFF VoxelAmbientOcclusionPass.trace.z
