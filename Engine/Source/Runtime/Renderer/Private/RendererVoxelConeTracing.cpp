@@ -857,12 +857,12 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     }
 
     if (state.usesSunDepth != (sun != nullptr) ||
-        (sun != nullptr && state.sunDepthRevision != renderer_->PathTracingInvalidation())) {
+        (sun != nullptr && state.sunDepthRevision != renderer_->FixedDepthRevision())) {
         state.validRadianceLevels = 0;
     }
 
     state.usesSunDepth = sun != nullptr;
-    state.sunDepthRevision = renderer_->PathTracingInvalidation();
+    state.sunDepthRevision = renderer_->FixedDepthRevision();
     usize sunIndex = 0;
     Array<VoxelInjectLight> lights(*allocator_);
     const RenderLightTable& table = scene.Lights();

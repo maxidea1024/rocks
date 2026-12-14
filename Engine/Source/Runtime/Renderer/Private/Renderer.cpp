@@ -37,6 +37,19 @@ bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            changes.skyAtmosphereChanged || !changes.engineDefaultMaterial.IsNull();
 }
 
+// 고정 투영의 스킨 섹션은 캐시 복사본에만 그리므로 포즈와 이동은 제외한다.
+bool ChangesFixedDepth(SceneChangeList changes, const RenderScene& scene) noexcept {
+    for (const auto& motion : changes.transforms) {
+        if (!scene.IsAlive(motion.id) ||
+            scene.Kind(motion.id.slot.index) != RenderInstanceKind::SkinnedMesh) {
+            return true;
+        }
+    }
+    changes.transforms = {};
+    changes.skinPoses = {};
+    return HasSceneChanges(changes);
+}
+
 } // namespace
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
@@ -219,6 +232,9 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 
     if (HasSceneChanges(packet.changes)) {
         ++pathTracingInvalidation_;
+        if (ChangesFixedDepth(packet.changes, scene)) {
+            ++fixedDepthRevision_;
+        }
     }
 
     if (auto built = BuildViews(packet, scene, gpuScene, frame); !built) {

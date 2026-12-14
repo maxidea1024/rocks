@@ -4429,10 +4429,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     // 고정 투영은 시점 변화와 무관하다. 장면 변경 카운터에는 광원, 메시, 재질,
-    // 변환 변경이 포함된다. 로딩 중이거나 애니메이션이 있는 경우에는 재사용하지 않는다.
-    const bool fixedShadow = anyShadow && shadowFrame.fixedProjection &&
-                             renderScene->PendingLoads() == 0 && skinValues.IsEmpty();
-    const uint64 revision = renderer_->PathTracingInvalidation();
+    // 변환 변경이 포함된다. 로딩 중에는 재사용하지 않는다.
+    const bool fixedShadow =
+        anyShadow && shadowFrame.fixedProjection && renderScene->PendingLoads() == 0;
+    const uint64 revision = renderer_->FixedDepthRevision();
     if (!buffers.fixedShadowAtlas.IsNull()) {
         if (fixedShadow && buffers.fixedShadowRevision == revision &&
             buffers.fixedShadowSize == shadowFrame.atlas.size) {
@@ -4454,8 +4454,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 고정 투영에서도 정점 변형은 매 프레임 달라진다. 정적 깊이만 보존하고
     // 변형 섹션이 있는 프레임에만 복사본 위에 해당 섹션을 그린다.
     const auto deforms = [&](const InstanceBatch& batch) noexcept {
-        if (batch.pass != MeshPass::ShadowMaterial)
+        if (batch.skinRow != NoSkinRow) {
+            return true;
+        }
+        if (batch.pass != MeshPass::ShadowMaterial) {
             return false;
+        }
         const auto* material = renderer_->Materials().Find(batch.material);
         return material && material->traits.usesWpo;
     };
@@ -4572,17 +4576,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
-            auto depthDraws = recordDraws(
-                MeshPass::ShadowDepth,
-                batches.Slice(range.depthOffset, animated ? 0 : range.depthCount), shadowAccesses);
-            if (!depthDraws) {
-                return Result<void>::Failure(depthDraws.Error());
-            }
-
-            Span<const DrawBatch> materialDraws;
-            if (materials) {
-                auto sections = batches.Slice(range.materialOffset, range.materialCount);
-                Array<InstanceBatch> selected(*allocator_);
+            const auto selectSections =
+                [&](Span<const InstanceBatch>& sections,
+                    Array<InstanceBatch>& selected) noexcept -> Result<void> {
                 if (splitShadow) {
                     for (const auto& batch : sections) {
                         if (deforms(batch) == animated) {
@@ -4592,6 +4588,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         }
                     }
                     sections = selected.View();
+                }
+                return Result<void>::Success();
+            };
+            auto depthSections = batches.Slice(range.depthOffset, range.depthCount);
+            Array<InstanceBatch> depthSelected(*allocator_);
+            if (auto result = selectSections(depthSections, depthSelected); !result) {
+                return result;
+            }
+            auto depthDraws = recordDraws(MeshPass::ShadowDepth, depthSections, shadowAccesses);
+            if (!depthDraws) {
+                return Result<void>::Failure(depthDraws.Error());
+            }
+
+            Span<const DrawBatch> materialDraws;
+            if (materials) {
+                auto sections = batches.Slice(range.materialOffset, range.materialCount);
+                Array<InstanceBatch> selected(*allocator_);
+                if (auto result = selectSections(sections, selected); !result) {
+                    return result;
                 }
                 auto made = recordMaterialDraws(MeshPass::ShadowMaterial, sections, shadowAccesses);
                 if (!made) {
@@ -4666,12 +4681,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
         return Result<void>::Success();
     };
+    GraphTexture fixedDepth;
     if (anyShadow && !views.IsEmpty()) {
         if (shadowAtlas.IsNull()) {
             if (auto drawn = drawAtlas(false); !drawn) {
                 return drawn;
             }
         }
+        fixedDepth = shadowAtlas;
         if (splitShadow) {
             if (auto drawn = drawAtlas(true); !drawn) {
                 return drawn;
@@ -4942,7 +4959,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (auto injected = AddVoxelInjection(graph, cache, *renderScene, voxelState,
-                                                  sampledAtlas, sun, retired);
+                                                  fixedDepth.IsNull() ? sampledAtlas : fixedDepth,
+                                                  sun, retired);
                 !injected) {
                 return injected;
             }

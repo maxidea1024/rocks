@@ -487,6 +487,10 @@ public:
         return pathTracingInvalidation_;
     }
 
+    uint64 FixedDepthRevision() const noexcept {
+        return fixedDepthRevision_;
+    }
+
     // 그리지 않은 PathTracing view 수(누적 — path tracer가 없어 Unsupported, 35.2절 RS11b)다.
     uint64 UnsupportedViewCount() const noexcept {
         return unsupportedViews_;
@@ -604,6 +608,7 @@ private:
     // 장면 무효화 값과 그리지 않은 PathTracing view 수, 그것을 알렸는가(Error 한 번)다(35.2절
     // RS11b).
     uint64 pathTracingInvalidation_ = 0;
+    uint64 fixedDepthRevision_ = 0;
     uint64 unsupportedViews_ = 0;
     bool pathTracingUnsupportedReported_ = false;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
