@@ -130,6 +130,39 @@ private:
     TypeId type_{};
 };
 
+// ParseClassReferenceText 실패 종류다(진단 문구를 고르는 쪽이 쓴다).
+enum class ClassReferenceTextFailure : uint8 {
+    None,
+    // 타입 도구 이름도 TypeId 텍스트도 아니다(빈 문자열 포함).
+    NotATypeName,
+    // 등록되지 않은 이름·TypeId다.
+    UnknownClass,
+    // 클래스가 아닌 레코드(struct·enum)다.
+    NotAClass,
+    // base 클래스 자신도 그 파생도 아니다.
+    NotDerived
+};
+
+// 클래스 참조 텍스트를 클래스 TypeId로 읽는다(ClassRef 텍스트·설정의 클래스 이름 칸 —
+// Docs/Design/EngineRuntime 40.3절, UE FSoftClassPath 해석). `none`(ASCII 대소문자 무시)은 빈
+// TypeId(null)이고, TypeId 텍스트(36자 소문자 Guid 표기 또는 rocksids의 32자 소문자 16진)는 그
+// TypeId, 그 밖은 타입 도구 이름(TypeSchema::toolName)이다. types에 등록된 클래스이고 base(0이면
+// 보지 않는다) 자신이거나 파생이어야 한다. 추상·Deprecated 클래스도 받는다(값 판정
+// CheckClassReferenceLease와 같다 — 쓰기 검사는 따로).
+//
+// 사용 예(설정의 GameInstance 클래스 이름):
+//   ClassReferenceTextFailure why{};
+//   auto type = ParseClassReferenceText(types, "MyGame", TypeIdOf<GameInstance>(), &why);
+//   if (!type) { /* why로 원인 로그 */ }
+//
+// 반환: 클래스 TypeId(none이면 빈 값). 오류: 이름 형식 아님 InvalidArgument(NotATypeName), 미등록
+// NotFound(UnknownClass), 클래스 아님 InvalidArgument(NotAClass), base 밖
+// InvalidArgument(NotDerived), 그 밖 조회 오류(ShuttingDown·문맥 오류·lease 포화)는
+// 그대로(failure는 None). failure는 선택이다.
+ROCKS_OBJECTRUNTIME_API Result<TypeId>
+ParseClassReferenceText(TypeRegistry& types, StringView text, TypeId base,
+                        ClassReferenceTextFailure* failure = nullptr) noexcept;
+
 // 클래스 참조 키(리플렉션 Map 키·Set 원소 — OrderedMap<ClassRef<Base>, V>, Docs/Design/
 // ReflectionExtensions.ko.md 7.1·7.2절)의 seed 해시다. 클래스 TypeId의 Guid 해시와 같다.
 template <class Base>
