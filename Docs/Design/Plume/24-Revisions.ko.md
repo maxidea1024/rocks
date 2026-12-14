@@ -13,6 +13,7 @@
 | 8 | 2026-12-15 | PU4b1 그래프 앞단 틀 6.12.4절 정정: 이름 pool은 `registry.Names()`(요청 `names` 뺌), 엔진 상수 51개(UE `SystemParameters` 실제 수), 두 번 번역(쓰는 속성 모으기 → 결과), 근원 확인 뒤 낮추기(고르지 않은 분기 근원은 낮추지 않음), uniform 이름은 문자열, bool 속성 열 `InputBool`, 핀 타입 바꿈 규칙, 메시지 code 24개, 고정 핀 이름 공개 머리 `PlumePinNames.h`, `NodePropertyReader::ReadBytes`, MapGet 기본값 핀 대응, `Convert` 성분 이름(PUD55), `AutoConvert` 타입 근원, 연산 `genericNumeric` 해석(`UnresolvedNumeric`·`Add`·`Subtract` custom 출력 타입·스칼라 확장), 6.12.6절 시험 목록(IR 글 golden으로 바꿈). PU4b1 구현 리뷰 반영(24.7절): `Select`는 첫 경우가 기본이고 `Select`·`If`는 모든 경우를 낮춤, 핀 타입 바꿈은 schema `Assignable`(PUD58, `IncompatiblePinType`), 메시지 수준은 code가 정함(PUD57 — 위치 검사·StaticSwitch 범위 밖은 Warning, `ScriptTooLarge`), StaticSwitch clamp와 enum 값 찾기(PUD56), enum 숨김 표지(5.8.1절), `Scalar` 규칙, static 연산 접기, 분기 `genericNumeric` 해석, 출력 노드 역할 검사, 메시지 code 29개 |
 | 9 | 2026-12-15 | PU4b2 연산 낮추기 6.12.5절: 공통 순서(수치 제한·위치 검사·출력 타입·static 접기·계산 꼴·성분 맞춤·더한 입력 접기), 위치 규칙 표(PUD59, 연산 표 `positionRule`), 연산 100개 낮추기 표, seed 난수 호출 번호(PUD60)·해시 전개, 행렬 성분 번호, 메시지 code 37개. PU4b2 구현 리뷰 반영(24.8절): `FModFast` 정수 판(UE `Modulo(int)`), static bool 0·1 정규화, 낮추기 항목의 static 접기 칸(`PlumeOpFold`) |
 | 10 | 2026-12-15 | PU4c 호출과 즉시 상수 6.12.7절: PU4c1(호출 인라인·틀·이름 별칭·override 읽기·static 전파·호출 오류)과 PU4c2(즉시 상수 uniform과 굽기·`Plume.Assignment`·번역기 상수·기본값 틀)로 나눔, 요청 `scripts`·`emitterName`·`rapidIteration`·`rapidIterationValues`, `Plume.Call`·`Plume.Assignment` 속성 `name`, 메시지 code 43개, PUD61–PUD66, PUO10. 설계 리뷰 반영(24.9절): 호출 입력 대응(UE stale·required·optional — PUD65), `RapidIterationParameter`는 단계 틀만, 기본값 핀 연결·`Begin Defaults`는 PUO10, 떨어진 값 기록(PUD62), 깊이 ≤ 1, 빈 이미터 이름 꼴, 굽기 대체(이름·타입), uniform `defaultValue`, position 값 byte, `PlumeAssignmentDefault`, 이름 검사, 노드 상태 상한, 캐시 키, 시험 목록 |
+| 11 | 2026-12-15 | PU4d 세부 6.12.9·6.12.10절(6.12 세부 절은 장 폴더 파일로 나눔): PU4d1 IR 최적화(조립기 공통식, VM 한 행 실행 상수 접기, 상수 조건 select, 요청 `optimize`), PU4d2 `Particles.Initial.`·`Particles.Previous.`(이름·읽기·커밋), PU4d3 Plume 코드 구문(`PlumeCodeParse.h`), PU4d4 Plume 코드 의미·낮추기(맵 접근·HLSL 변환·내장 함수 표·`if`·`for` 펼침·식 꼴), 메시지 위치 칸·code 59개, 속성 다듬기는 PU4e로, 합친 연산은 성능 측정 단계로. 설계 리뷰 반영(24.12절 — 삼각 함수 라디안 판, HLSL bool 변환, 정수 `%`, 난수 자리, 별칭 바퀴, 식 꼴 `expression` 표지, 맵 타입 근원·swizzle 가르기, 난수·해시 내장). PUD68–PUD78 |
 
 ## 24.1 개정 0 리뷰
 
@@ -243,3 +244,34 @@
 | 4 | 낮음 | `Module.` Assignment 대상이 자기 별칭 입력에 씀 | `InvalidNodeProperties`(대소문자 무시), 스펙·시험 |
 | 5 | 낮음 | 이름 마디 상수가 호출·즉시 상수 파일에 따로 있음 | 모듈 안 헤더 `PlumeTranslatorNames.h`로 모음 |
 | 6 | 낮음 | `RapidIterationType` 문구가 UE의 타입 이름 `{1}`을 뺌 | 메시지 subject가 하나라 뺀다고 6.12.7절에 적음 |
+
+## 24.12 개정 11 PU4d 설계 리뷰
+
+리뷰어 하나가 6.12.9·6.12.10절과 PUD68–PUD76을 6.12.1–6.12.7절, 7장, 연산 낮추기 표(`PlumeOpLowering.cpp`), 작업 트리 조립기 합치기, UE 5.8(`NiagaraHlslTranslator.cpp`·`NiagaraNodeCustomHlsl.cpp`·`NiagaraParameterMapHistory.cpp`·`NiagaraAttributeTrimmer.cpp`·`NiagaraEmitterInstanceShader.usf`)과 대조했다. 메시지 code 수(59)·단계 표·`mul` 방향은 맞았다. 빠진 시험(상수 계산 조건 select, 별칭 대상 경계 승격, 맵 출력만·맵 입력 여럿, 생성 `Previous` 중간 읽기, 원본 없는 렌더러 `Previous`, 초기값 없는 지역, 식 안 `++`, 키워드 이름 핀)은 6.12.10절에 더했다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 높음 | `sin`류를 `Period` 핀이 있는 `Numeric::Sine` 등에 대응(`sin(2πx)`) | 라디안 판(`Sine(Radians)`·`ArcTangent2(Radians)` 등)으로, HLSL 뜻 golden |
+| 2 | 높음 | `step`을 입력 하나인 `Numeric::Step`에 대응 | VM `step(y, x)`로 바로 낮춤 |
+| 3 | 높음 | HLSL bool 변환을 `a > 0`인 `i2b`·`f2b`로 낮춤 | `cmpneq(a, 0)`·`cmpneqi(a, 0)`, 그래프 핀 변환과 다름을 PUD76에 |
+| 4 | 높음 | 정수 `%`를 없는 VM 연산 `modi`로 낮춤 | `subi(a, muli(b, divi(a, b)))` |
+| 5 | 높음 | 난수 site가 code word 자리라 최적화가 난수 값을 바꿔 bit 비교 기준이 성립하지 않음 | PUD77: 난수 값은 컴파일 결과에 묶임, bit 비교는 난수 없는 스크립트만, `optimize`는 컴파일 키에 |
+| 6 | 중간 | 조건이 상수 `Compute`인 select는 1단계 분류에서 별칭이 되지 않음 | 바퀴 되풀이(접은 다음 바퀴에 별칭)로 명시, 시험 |
+| 7 | 중간 | 경계 아닌 안쪽 상수가 다시 짓기에서 남고 `stats` 칸이 섞임 | 상수는 쓰는 곳에서만 내고 안쪽 상수는 내지 않음, `stats` 다섯 칸 |
+| 8 | 높음 | 식 꼴을 동적 입력 틀 안인지로 판정해 스택 식 입력이 모두 `CodeSyntax`가 됨, 출력 수 검사가 UE와 다름 | 노드 속성 `expression` 표지로 판정, 출력 핀 전체 수 1 |
+| 9 | 중간 | PUD71 근거 "UE 생성 중간 읽기 미정"이 틀림(`Initial`은 UE가 그 자리에서 씀) | PUD71을 `Initial` = UE, `Previous` = 차이로 |
+| 10 | 중간 | `rand`류가 UE Custom HLSL에서 바로 쓰이는데 표에서 뺌 | `rand`·`rand_float`·`rand_int`·seed `rand`·`hash`·`hash_float` 줄 |
+| 11 | 중간 | 식 안 `++`·`--`가 부수 효과를 만들어 단락 평가 없음·삼항 규칙이 깨짐 | 문장에서만 받고 식 안은 `CodeUnsupported`(PUD74) |
+| 12 | 중간 | 맵 읽기 타입 근원이 셋뿐이라 uniform·다른 MapGet 읽기 이름이 `CodeUnknownParameterType`, 낮추는 순서에 좌우 | 모으기 번역 읽기 타입·uniform 표·수식 원본 타입을 근원에 더함 |
+| 13 | 중간 | 모르는 이름에서 swizzle·맵 이름 가르기가 정해지지 않음 | 가르기 규칙(전체 이름 → swizzle 꼴 + 벡터 앞부분 → 전체 이름), 모르는 이름 swizzle 쓰기 오류 |
+| 14 | 중간 | 맵 출력만 있는 노드·맵 핀 여럿·출력 핀 이름 꼴이 빔, PUD75 분류가 틀림 | 세 경우를 정하고 PUD75를 차이로(코드 쓰기도 속성을 만든다) |
+| 15 | 중간 | 수식 읽기의 원본 의존이 결과에 없고, 원본 없는 렌더러 `Previous`가 오류가 됨 | `attributesRead`에 원본도, 합성은 원본이 있을 때만 `Previous`를 더함 |
+| 16 | 중간 | 코드 시험이 그래프 Op와의 비교뿐이라 대응 연산 오류를 못 잡음 | HLSL 뜻 golden 따로, 벡터 비교는 `all()` |
+| 17 | 낮음 | 초기값 없는 지역 값이 정해지지 않음 | 0(PUD73) |
+| 18 | 낮음 | 상수 index의 "상수" 정의와 PUD68 예외가 없음 | `for`의 상수 정수 식 정의를 index에도, PUD68은 IR 접기로 한정 |
+| 19 | 낮음 | 실행 조건 `if` 안 static 맵 이름 규칙 없음 | `StaticNotResolved` |
+| 20 | 낮음 | `float3x3`·`asint`·`asfloat` 빠짐, `sign` 결과 타입이 HLSL과 다름 | `asint`·`asfloat` 추가, `float3x3`은 `CodeUnsupported`, `sign`은 int 결과 |
+| 21 | 낮음 | 조립기 합치기는 늘 켜져 기존 golden이 바뀔 수 있는데 계획에 없음, 캐시 키에 `optimize` 없음 | golden 재생성 명시, 6.8절 컴파일 키에 `optimize` |
+| 22 | 낮음 | 메시지 중복 제거 키에 줄·열이 없음 | 키에 `line`·`column` |
+| 23 | 낮음 | 수식어 자리 제한이 PUD로 없고 이벤트 생성 처리 연기 기록이 없음 | PUD78, 이벤트 단계(PU5)로 연기 기록 |
+| 24 | 낮음 | `\r\n`·단독 `\r` 줄 세기, `-2147483648`, 범위 밖 swizzle code가 빔 | 줄 끝 규칙, `-` 뒤 `2147483648` 허용, 범위 밖 `CodeTypeMismatch` |

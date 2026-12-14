@@ -55,7 +55,7 @@ UE 연산 등록부 `FNiagaraOpInfo`(`NIE/Private/NiagaraEditorCommon.cpp:142` �
 
 UE Custom HLSL 노드는 CPU에서도 돈다(HLSL을 VM 백엔드로 컴파일하므로). Plume은 HLSL을 VM으로 컴파일하지 않으므로(6.7절) 다음 규칙을 둔다(PUD6).
 - 노드 본문은 **Plume 코드**: HLSL 부분집합이다. 지역 변수 선언, 대입, 산술·비교·논리 식, 내장 함수(6.3절 연산과 HLSL 내장 이름 대응), `if`/`else`, 상수 상한 `for`, 입력·출력 핀 이름, 포트 함수 호출(`Port.Function(args)`), 매개변수 맵 접근(UE와 같은 `Particles.Position` 표기)을 지원한다.
-- 컴파일러가 본문을 파싱해 IR로 낮춘다. VM에서 분기는 양쪽 계산 + select로, `for`는 펼친다(상한 상수 `MaxUnrolledLoopIterations` 넘으면 오류). UE VM도 같은 결과다(분기 없는 VM).
+- 컴파일러가 본문을 파싱해 IR로 낮춘다. VM에서 분기는 양쪽 계산 + select로, `for`는 펼친다(상한 상수 `PlumeCodeMaxUnrolledIterations` = 256 넘으면 오류 — 6.12.9절). UE VM도 같은 결과다(분기 없는 VM).
 - GPU 이미터는 같은 IR에서 HLSL을 만든다. 부분집합 밖 HLSL(텍스처 직접 접근·`groupshared`·wave 연산 등)을 쓰려면 노드를 **GPU 전용**으로 표지한다. 그 노드는 원문을 그대로 넣고(머티리얼 CustomHlsl 금지 단어 규칙 공유 — MaterialSystem 6장 MS2f5), CPU 이미터에서 쓰면 컴파일 오류다.
 - 오류는 줄·열 위치와 함께 노드에 붙는다.
 
@@ -79,7 +79,7 @@ UE Custom HLSL 노드는 CPU에서도 돈다(HLSL을 VM 백엔드로 컴파일�
 
 ## 6.8 컴파일 캐시와 비동기
 
-- 컴파일 키 = 합성 입력의 의미 해시(그래프 의미 바이트, static 값, 참조 스크립트 버전, 이미터 이름, 즉시 상수 방식(uniform·굽기 값), 포트 시그니처, 대상 VM/GPU 형식, 컴파일러 버전). 결과는 에셋 너겟에 둔다.
+- 컴파일 키 = 합성 입력의 의미 해시(그래프 의미 바이트, static 값, 참조 스크립트 버전, 이미터 이름, 즉시 상수 방식(uniform·굽기 값), 포트 시그니처, 대상 VM/GPU 형식, IR 최적화 `optimize` 표지(6.12.9절), 컴파일러 버전). 결과는 에셋 너겟에 둔다.
 - 편집기 컴파일은 worker에서 비동기다. 진행은 ProgressReporting으로 보인다. 컴파일 중에도 미리보기는 이전 결과로 계속 돈다(UE와 같다). 실패하면 이전 결과를 유지하고 메시지 패널에 오류를 띄운다(조용한 대체 아님 — 미리보기 위에 "컴파일 오류, 이전 결과 실행 중" 표지).
 - 즉시 상수 변경은 컴파일하지 않는다(5.4절). static 값·구조 변경만 컴파일한다.
 - 쿠킹은 같은 경로를 동기로 부른다. 쿠킹 처리기는 시스템마다 하나다.
@@ -139,7 +139,7 @@ PU3b는 NodeGraph 도메인 `Plume`의 정책 층만 만든다: 핀 타입 표, 
 | `Plume.Call` | `name: Name`(호출 이름 — UE `FunctionDisplayName`, 그래프 안 고유. 편집기가 정하고 모듈 별칭이 된다 — 6.12.7절), `script: AssetId`(노드 속성 안 자산 참조는 MaterialSchema `MaterialAssetReference`와 같은 AssetId — 푸는 것은 PU4 컴파일러), `scriptVersion: Guid`, `function: Name`(포트 함수면 그 이름, 스크립트 호출이면 None), `portType: Name`, `debugState: PlumeFunctionDebugState`(`NoDebug`·`Basic`), `inputs`·`outputs: Array<PlumeGraphPin>`(대상 interface 사본 — 갱신은 편집기·컴파일러) | `inputs` 입력, `outputs` 출력(모듈은 첫 쌍이 `Source`·`Dest` parameterMap) |
 | `Plume.Assignment` | `name: Name`(호출 이름 — UE `SetVariables_` 접두 이름), `targets: Array<PlumeGraphPin>`, `defaults: Array<PlumeAssignmentDefault{value: Array<uint8>, binding: Name}>`(대상과 같은 순서의 기본값 — 6.12.7절, PUD64) | 입력 `Source`, `targets` 입력, 출력 `Dest` |
 | `Plume.Op` | `op: Name`(연산 이름 `Numeric::Add` 꼴 — 6.11.4절), `addedInputs: Array<PlumeGraphPin>`(UE `AddedPins` — 이름·타입은 편집기가 정한다, 새 핀 기본 타입은 연산의 `addedInputType`) | 연산 표 입력, 더한 입력(연산이 `supportsAddedInputs`일 때만 — 아니면 `InvalidArgument`), 연산 표 출력. 표 핀 표시 이름은 연산 핀 이름이다. `op`가 비면 핀 없음, 모르는 연산은 `InvalidArgument` |
-| `Plume.CustomCode` | `code: String`, `gpuOnly`, `inputs`·`outputs: Array<PlumeGraphPin>` | `inputs` 입력, `outputs` 출력 |
+| `Plume.CustomCode` | `code: String`, `gpuOnly`, `expression`(식 꼴 — PU4d4에서 더함, 6.12.9절), `inputs`·`outputs: Array<PlumeGraphPin>` | `inputs` 입력, `outputs` 출력 |
 | `Plume.StaticSwitch` | `switchType`(`Bool`·`Integer`·`Enum`), `enumType: Name`, `caseCount: int32`(정수 경우 수 — 기본 2, 2–32), `inputParameter: Name`, `exposeAsPin`, `outputs: Array<PlumeGraphPin>` | 경우마다 출력마다 입력 `<출력> if <경우>`, (`exposeAsPin`이면 정적 입력 `Selector`), `outputs` 출력 — UE 순서(경우 입력 → 선택자 → 출력). 경우 순서와 이름은 UE와 같다: bool `true`·`false`, 정수 `0`…, enum 값 이름 |
 | `Plume.Select` | `selectorType: Name`(bool·int·enum 타입 이름, 비면 int), `caseCount`(정수 경우 수 — 2–32), `outputs` | 경우마다 출력마다 `<출력> if <경우>`(bool은 `True`·`False` 순), 입력 `Selector`, `outputs` 출력(UE 순서) |
 | `Plume.If` | `outputs` | 입력 `Condition`(bool), 출력마다 `<출력> if True`·`<출력> if False`, `outputs` 출력 |
@@ -179,8 +179,11 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 | PU4b | 그래프 앞단(호출 없는 그래프 하나): 출력 노드에서 거꾸로 순회, static 접기(StaticSwitch·UsageSelect·TargetSelect), 연산 100개 낮추기·수치 출력 타입, Convert·AutoConvert·Select·If, 맵 이력·이름공간 권한, 데이터셋·uniform layout | 그래프 텍스트 → 컴파일 → 실행 golden, 맵 이력 오류 시험 |
 | PU4c1 | 호출(6.12.7): `Plume.Call` 인라인(모듈·함수·동적 입력 — 대상은 해석기 interface로 받음), 틀, 이름 별칭(`Module.`·`Local.Module.`·`Output.Module.`·`StackContext.`), override MapSet 읽기, static 값 전파 | 모듈 호출 golden, 중첩 별칭·static 전파·호출 오류 시험 |
 | PU4c2 | 즉시 상수(6.12.7): 즉시 상수 uniform과 굽기, `Plume.Assignment`, `RapidIterationParameter`·`TranslatorConstant` Input | 즉시 상수 변경이 재컴파일 없이 반영, 굽기 값 |
-| PU4d | 최적화와 사용자 코드: 상수 접기·공통식 제거·속성 다듬기·`Particles.Initial.`/`Previous.` 속성, Plume 코드 파서(6.6절) | 최적화 전후 실행 값 같음, 파서 양성·음성 |
-| PU4e | 합성·결과 형식·캐시·메시지: 시스템·이미터 스크립트 합성(인스턴스 데이터셋), `PlumeCompiledFormat` 구역 내용(4.6절), 컴파일 키·캐시, 메시지·고침(6.9절) | 시스템 하나 컴파일 → 형식 왕복, 같은 입력 같은 byte |
+| PU4d1 | IR 최적화(6.12.9): 조립기 공통식 합치기, 상수 접기(VM 한 행 실행), 상수 조건 select | 최적화 전후 실행 값 bit 같음 |
+| PU4d2 | `Particles.Initial.`·`Particles.Previous.` 속성(6.12.9) | 생성·갱신 실행 golden |
+| PU4d3 | Plume 코드 구문(6.6·6.12.9): 어휘·구문 분석·구문 나무·위치 있는 메시지 | 구문 양성·음성 |
+| PU4d4 | Plume 코드 의미·낮추기(6.12.9): 이름·타입, 핀·맵 접근, 내장 함수, `if`·`for`, 식 꼴, GPU 전용 | 그래프 노드와 실행 값 같음, 의미 오류 |
+| PU4e | 합성·결과 형식·캐시·메시지: 시스템·이미터 스크립트 합성(인스턴스 데이터셋), 속성 다듬기(PUD70), `PlumeCompiledFormat` 구역 내용(4.6절), 컴파일 키·캐시, 메시지·고침(6.9절) | 시스템 하나 컴파일 → 형식 왕복, 같은 입력 같은 byte |
 | PU4f | 기본 모듈 첫 묶음(20.2절 표의 14개) 자산과 golden | 모듈마다 golden(19.1절) |
 
 6.12의 세부 절은 장 폴더의 절 파일이다(문서가 500줄을 넘어 나눔 — 절 번호는 그대로):
@@ -193,3 +196,5 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 - [6.12.6 PU4b 시험](06-ScriptGraphAndCompile/06.12.6-Pu4bTests.ko.md)
 - [6.12.7 호출과 즉시 상수(PU4c)](06-ScriptGraphAndCompile/06.12.7-CallsAndRapid.ko.md)
 - [6.12.8 PU4c 시험](06-ScriptGraphAndCompile/06.12.8-Pu4cTests.ko.md)
+- [6.12.9 최적화·이전 값·Plume 코드(PU4d)](06-ScriptGraphAndCompile/06.12.9-OptimizeAndCode.ko.md)
+- [6.12.10 PU4d 시험](06-ScriptGraphAndCompile/06.12.10-Pu4dTests.ko.md)
