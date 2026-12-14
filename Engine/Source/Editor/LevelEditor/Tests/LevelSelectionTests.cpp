@@ -329,7 +329,7 @@ TEST(LevelEditorCommands_DefinesSelectionCommands) {
     REQUIRE(editor::DefineLevelEditorCommands(set));
     // 다시 정의해도 그대로다.
     REQUIRE(editor::DefineLevelEditorCommands(set));
-    CHECK(set.Commands().Size() == 6);
+    CHECK(set.Commands().Size() == 9);
     const ui::CommandInfo* none = set.Find(editor::LevelEditorSelectNoneCommand);
     REQUIRE(none != nullptr);
     CHECK(none->label.SourcePattern() == "Unselect All");
@@ -352,6 +352,31 @@ TEST(LevelEditorCommands_DefinesSelectionCommands) {
     CHECK(detach->description.SourcePattern() == "Detach the actor from its parent");
     CHECK(detach->defaults.primary.key == input::Key::None);
     CHECK(detach->defaults.secondary.key == input::Key::None);
+    // Asset Options 명령은 UE FindInContentBrowser·EditAsset·EditAssetNoConfirmMultiple 글(Content
+    // Browser는 Asset Browser)과 단축키다(PA4c).
+    const ui::CommandInfo* browse = set.Find(editor::LevelEditorBrowseToAssetCommand);
+    REQUIRE(browse != nullptr);
+    CHECK(browse->label.SourcePattern() == "Browse to Asset(s)");
+    CHECK(browse->description.SourcePattern() ==
+          "Browses and selects the associated asset(s) in the most recently used Asset Browser "
+          "(summoning one if necessary)");
+    CHECK(browse->defaults.primary.key == input::Key::B && browse->defaults.primary.control &&
+          !browse->defaults.primary.shift && !browse->defaults.primary.alt);
+    const ui::CommandInfo* edit = set.Find(editor::LevelEditorEditAssetCommand);
+    REQUIRE(edit != nullptr);
+    CHECK(edit->label.SourcePattern() == "Edit Asset");
+    CHECK(edit->description.SourcePattern() ==
+          "Edits the asset associated with the selected actor");
+    CHECK(edit->defaults.primary.key == input::Key::E && edit->defaults.primary.control &&
+          !edit->defaults.primary.shift);
+    const ui::CommandInfo* edits = set.Find(editor::LevelEditorEditAssetsCommand);
+    REQUIRE(edits != nullptr);
+    CHECK(edits->label.SourcePattern() == "Edit Multiple Assets");
+    CHECK(edits->description.SourcePattern() ==
+          "Edits multiple assets associated with the selected actor without a confirmation "
+          "prompt");
+    CHECK(edits->defaults.primary.key == input::Key::E && edits->defaults.primary.control &&
+          edits->defaults.primary.shift);
 }
 
 TEST(LevelSelectMenu_CanSelectNeedsLevelAndSelection) {

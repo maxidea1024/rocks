@@ -37,9 +37,10 @@ public:
         return out.TryAppend(selected.View());
     }
 
-    Result<void> ShowAsset(AssetId asset) noexcept override {
+    Result<void> ShowAssets(Span<const AssetId> assets) noexcept override {
         ++shows;
-        shown = asset;
+        shown = assets[0];
+        shownCount = assets.Size();
         return result == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(result);
     }
 
@@ -57,6 +58,7 @@ public:
     uint32 imports = 0;
     uint32 shows = 0;
     AssetId shown{};
+    usize shownCount = 0;
     ErrorCode result = ErrorCode::None;
 };
 
@@ -155,6 +157,26 @@ TEST(ShellAssetBrowsing_ShowRevealsPrimary) {
     browsing.NoteActive(docked);
     REQUIRE(browsing.ShowAsset(FirstAsset).IsOk());
     CHECK(host.calls == 3 && docked.shows == 3 && drawer.shows == 1);
+}
+
+TEST(ShellAssetBrowsing_ShowAssetsPassesList) {
+    SystemAllocator allocator;
+    ShellAssetBrowsing browsing(allocator);
+    RecordingProvider docked(allocator);
+    RecordingHost host;
+
+    // 빈 목록은 앞에 내지도 넘기지도 않는다(36장 36.3절 20).
+    REQUIRE(browsing.AddProvider(docked, &host, BrowserPanel).IsOk());
+    CHECK(browsing.ShowAssets(Span<const AssetId>()).Error() == ErrorCode::InvalidArgument);
+    CHECK(host.calls == 0 && docked.shows == 0);
+
+    // 목록은 차례 그대로 한 번에 넘긴다. ShowAsset은 하나짜리다.
+    const AssetId both[] = {SecondAsset, FirstAsset};
+    REQUIRE(browsing.ShowAssets(both).IsOk());
+    CHECK(host.calls == 1 && docked.shows == 1 && docked.shown == SecondAsset &&
+          docked.shownCount == 2);
+    REQUIRE(browsing.ShowAsset(FirstAsset).IsOk());
+    CHECK(docked.shows == 2 && docked.shown == FirstAsset && docked.shownCount == 1);
 }
 
 TEST(ShellAssetBrowsing_FallbackRevealsWhenNoneRegistered) {

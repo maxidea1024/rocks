@@ -117,6 +117,21 @@ struct VmFieldLocation {
     uint32 at = 0;   // 그 bank 저장소 안 위치(기반 구역 포함)
 };
 
+// 객체 교체 한 쌍이다(VmSession::RemapObjects — host의 VM 객체 값 from을 to로).
+struct VmObjectRemap {
+    uint64 from = 0;
+    uint64 to = 0;
+};
+
+// 객체 교체 결과다: 바꾼 Ref 값 수(버퍼 안 포함 — 공유 버퍼는 한 번), 발행자를 바꾼 연결·이벤트
+// 대기·큐 항목(발행 큐·native 수신함) 수.
+struct VmRemapReport {
+    uint32 values = 0;
+    uint32 connections = 0;
+    uint32 waits = 0;
+    uint32 items = 0;
+};
+
 // 붙은 instance의 저장소다(InstanceStorage — host의 객체 밖 필드 load·store).
 struct VmInstanceStorage {
     Span<uint64> scalars;
@@ -755,6 +770,32 @@ public:
     // 실패: visit이 null이면 InvalidArgument.
     static Result<void> VisitInitialRefValues(const VmInitialValues& values, RefVisitor visit,
                                               void* context) noexcept;
+
+    // ---- 객체 교체(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.34절 EI6c2b) ----
+
+    // session이 쥔 객체 참조를 from에서 to로 바꾼다(클래스 재생성의 참조 교체 — UE
+    // FArchiveReplaceObjectRef 대응): VisitRefValues가 방문하는 Ref 값(버퍼 안 포함 — Map·Set의
+    // Ref key는 색인을 다시 만든다, 보관한 반환 값의 scalar slot은 bank를 몰라 두지만 반환 버퍼는
+    // 바꾼다), 연결·이벤트 대기·큐 항목·정지 실행 재진입 key의 발행자. host가 묶은 엔진 Event
+    // 연결·대기는 새 발행자 연결 통지(OnEventConnected) 뒤 옛 발행자 해제 통지를 낸다. 그다음 붙어
+    // 있고 켜진 instance마다 handler 경로를 다시 푼다(지우기 전부 → 더하기 — 남은 발행자는 순번
+    // 유지). 값 교체는 쓰기가 아니므로 Changed를 발행하지 않는다(c2b-D4). report는 처음부터 채운다.
+    //   const VmObjectRemap remaps[] = {{oldActor, newActor}};
+    //   VmRemapReport report;
+    //   if (auto remapped = session.RemapObjects(remaps, report); !remapped) { ... }
+    // 실패(검사 — 아무것도 바꾸지 않는다): 실행 중 WrongContext, reload 적용 중 Busy, 닫힌 session
+    // ShuttingDown, 빈 목록·0·대기 handle·from = to·from 중복·to 중복·to가 from 집합
+    // InvalidArgument, 바꾼 key가 같은 Map·Set의 다른 key와 같아짐 InvalidArgument, 정렬 사본 할당
+    // 실패 OutOfMemory. 값 교체 뒤의 host 연결 통지·경로 다시 풀기 실패(할당 등)는 그 오류이고 바꾼
+    // 것은 남는다 — 뒤집은 표로 다시 불러 되돌린다(c2b-D5).
+    Result<void> RemapObjects(Span<const VmObjectRemap> remaps, VmRemapReport& report) noexcept;
+
+    // 캡처한 초기값(이 session의 CaptureInitialValues 결과 — host가 쥔다)의 Ref 값을 RemapObjects와
+    // 같은 표로 바꾸고 바꾼 수를 돌려준다(초안 쓰기 값은 쓰기의 bank가 Ref인 것만). 실패는
+    // RemapObjects의 검사(실행 중·reload 중은 보지 않는다 — session 밖 저장소다)와 같고 아무것도
+    // 바꾸지 않는다.
+    Result<uint32> RemapInitialRefValues(VmInitialValues& values,
+                                         Span<const VmObjectRemap> remaps) const noexcept;
 
     // ---- hot reload(Docs/Design/SparksReload.ko.md — LC7) ----
 

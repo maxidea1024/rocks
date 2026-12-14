@@ -1239,8 +1239,8 @@ bool HasDuplicateObjects(Span<ObjectHandle> objects) noexcept {
 } // namespace
 
 Result<EditOutcome> ApplyUndo(ObjectRegistry& registry, const ObjectAccessContext& access,
-                              Span<const UndoTarget> targets) noexcept {
-    if (targets.IsEmpty()) {
+                              Span<const UndoTarget> targets, Span<ErrorCode> perTarget) noexcept {
+    if (targets.IsEmpty() || (!perTarget.IsEmpty() && perTarget.Size() != targets.Size())) {
         return Result<EditOutcome>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1344,6 +1344,10 @@ Result<EditOutcome> ApplyUndo(ObjectRegistry& registry, const ObjectAccessContex
             if (results[index].write == EditWriteState::Written) {
                 AfterUndoObject(registry, access, events[index]);
             }
+        }
+
+        for (usize index = 0; index < perTarget.Size(); ++index) {
+            perTarget[index] = results[index].result;
         }
 
         // undo에는 Before가 없다 — 지금 걸린 목록에 보낸다(발행 중 추가는 빠진다).

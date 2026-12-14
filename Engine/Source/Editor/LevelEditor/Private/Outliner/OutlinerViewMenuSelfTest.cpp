@@ -97,13 +97,15 @@ bool OutlinerView::CheckContextMenu() noexcept {
     }
 
     MenuRegistry& registry = *menus_;
-    // Actor Options는 ActorEdit 뒤, 배치 묶음은 History 앞이다(36장 36.3절 17·19).
-    const StringView shellSections[] = {OutlinerActorEditSection, OutlinerActorOptionsSection,
-                                        OutlinerPlaceActorsSection, OutlinerHistorySection};
+    // Asset Options는 ActorEdit 앞, Actor Options는 ActorEdit 뒤, 배치 묶음은 History 앞이다(36장
+    // 36.3절 17·19·20).
+    const StringView shellSections[] = {OutlinerActorAssetSection, OutlinerActorEditSection,
+                                        OutlinerActorOptionsSection, OutlinerPlaceActorsSection,
+                                        OutlinerHistorySection};
     constexpr usize shellSectionCount = sizeof(shellSections) / sizeof(shellSections[0]);
     expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, shellSectionCount),
-           "the Outliner context menu has the ActorEdit, ActorOptions, PlaceActors and History "
-           "sections");
+           "the Outliner context menu has the ActorAsset, ActorEdit, ActorOptions, PlaceActors "
+           "and History sections");
     // Rename·Delete는 Generic 명령 항목이고 범위 목록이 있다(26장 STD88·STD89).
     expect(OutlinerMenuHasEntry(registry, allocator_, OutlinerRenameEntry, MenuEntryKind::Command),
            "the Outliner context menu has the Rename command entry");

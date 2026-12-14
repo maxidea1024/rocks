@@ -1,5 +1,6 @@
 #include <TextCatalog/StartupCulture.h>
 #include "TextCatalogLog.h"
+#include <Base/Compiler.h>
 #include <Localization/CultureTag.h>
 
 // 처음 언어 고르기 구현이다(Docs/Design/Localization 8.2절, LZ3d2).
@@ -39,9 +40,15 @@ Result<bool> TryStartupCandidate(TextService& service, StringView culture,
         return Result<bool>::Success(false);
     }
 
-    // 언어 값의 문제(CLDR 표에 없음, 확장형이 너무 김)는 catalog를 읽기 전에 가른다 — SetCulture의
-    // CapacityExceeded는 catalog 한도와 섞이기 때문이다.
-    if (auto expanded = ExpandCultureTag(tag.Value()); !expanded) {
+    // pseudo 언어는 CLDR 표에 없고 폴더 없이 쓴다. 출시 빌드에는 없으므로 쓸 수 없는 언어다(8.5절).
+    if (IsPseudoCulture(tag.Value())) {
+        if (IsReleaseBuild) {
+            LogUnavailableCulture(culture, source, ErrorCode::Unsupported);
+            return Result<bool>::Success(false);
+        }
+    } else if (auto expanded = ExpandCultureTag(tag.Value()); !expanded) {
+        // 언어 값의 문제(CLDR 표에 없음, 확장형이 너무 김)는 catalog를 읽기 전에 가른다 —
+        // SetCulture의 CapacityExceeded는 catalog 한도와 섞이기 때문이다.
         LogUnavailableCulture(culture, source, expanded.Error());
         return Result<bool>::Success(false);
     }

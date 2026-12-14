@@ -102,29 +102,35 @@ Result<void> UndoReferenceValue::AppendHandles(Array<ObjectHandle>& out) const n
     return out.TryAppend(Handles());
 }
 
-usize UndoReferenceValue::NullTargets(bool (*match)(void* user, ObjectHandle handle) noexcept,
-                                      void* user) noexcept {
-    switch (shape_) {
-    case UndoReferenceShape::Single:
-        if (!single_.IsNull() && match(user, single_)) {
-            single_ = ObjectHandle{};
-            return 1;
+usize UndoReferenceValue::ReplaceTargets(ObjectHandle (*replace)(void* user,
+                                                                 ObjectHandle handle) noexcept,
+                                         void* user) noexcept {
+    const auto one = [replace, user](ObjectHandle& handle) noexcept -> usize {
+        if (handle.IsNull()) {
+            return 0;
         }
 
-        return 0;
+        const ObjectHandle next = replace(user, handle);
+        if (next == handle) {
+            return 0;
+        }
+
+        handle = next;
+        return 1;
+    };
+    switch (shape_) {
+    case UndoReferenceShape::Single:
+        return one(single_);
     case UndoReferenceShape::Array: {
         usize count = 0;
         for (ObjectHandle& element : elements_) {
-            if (!element.IsNull() && match(user, element)) {
-                element = ObjectHandle{};
-                ++count;
-            }
+            count += one(element);
         }
 
         return count;
     }
     case UndoReferenceShape::Map:
-        return clone_ != nullptr ? ops_->nullMatching(clone_, match, user) : 0;
+        return clone_ != nullptr ? ops_->replaceMatching(clone_, replace, user) : 0;
     case UndoReferenceShape::None:
         break;
     }
@@ -134,7 +140,7 @@ usize UndoReferenceValue::NullTargets(bool (*match)(void* user, ObjectHandle han
 
 namespace {
 
-// 정렬된 대상 집합에 handle이 있는지다(NullTargets·필드 세기의 match).
+// 정렬된 대상 집합에 handle이 있는지다(필드 세기의 match).
 bool InSortedTargets(void* user, ObjectHandle handle) noexcept {
     const auto& targets = *static_cast<const Span<const ObjectHandle>*>(user);
     return algo::BinarySearch(targets, handle, &ObjectHandleLess) != algo::NotFound;

@@ -12,7 +12,8 @@
 
 // 강한 참조자 찾기와 기록 끊기 시험이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절
 // ST4c3c): ObjectRegistry::FindStrongReferrers의 간선 수, CollectStrongReferrers의 필드 대응(기록할
-// 수 없는 자리는 모양 None), UndoReferenceValue::NullTargets와 끊은 기록의 적용·복원.
+// 수 없는 자리는 모양 None), UndoReferenceValue::ReplaceTargets와 끊은 기록의 적용·복원. 참조
+// 교체(ReplaceReferences — Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.32절 EI6c2a)도 여기다.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -155,8 +156,66 @@ struct Fixture {
     Guid named{};
 };
 
-bool IsFirstTarget(void* user, ObjectHandle handle) noexcept {
-    return handle == *static_cast<const ObjectHandle*>(user);
+ObjectHandle CutFirstTarget(void* user, ObjectHandle handle) noexcept {
+    return handle == *static_cast<const ObjectHandle*>(user) ? ObjectHandle{} : handle;
+}
+
+// 새 AssignTarget·AssignHolder를 만들어 roots에 쥐고 handle을 돌려준다(실패면 null).
+template <class T>
+ObjectHandle MakeKept(Fixture& fixture, Array<RootRef<Object>>& roots) noexcept {
+    auto made = fixture.registry.NewObject<T>(fixture.access, TypeIdOf<T>(), {}, {});
+    if (!made) {
+        return ObjectHandle{};
+    }
+
+    const ObjectHandle handle = made.Value().Handle();
+    auto pinned = fixture.registry.TryPin<Object>(fixture.access, handle);
+    if (!pinned || !roots.TryPushBack(Move(pinned.Value()))) {
+        return ObjectHandle{};
+    }
+
+    return handle;
+}
+
+// 적용 통지(OnUndoApplied) 수와 쓴 대상 수를 센다.
+class UndoCounter final : public EditObserver {
+public:
+    void OnBeforeEdit(const EditBatch&) noexcept override {
+    }
+
+    void OnAfterEdit(const EditBatch&) noexcept override {
+    }
+
+    void OnEditCancelled(const EditBatch&) noexcept override {
+    }
+
+    void OnUndoApplied(const EditBatch& batch) noexcept override {
+        ++batches;
+        for (const EditObjectResult& result : batch.results) {
+            written += result.write == EditWriteState::Written ? 1 : 0;
+        }
+    }
+
+    uint32 batches = 0;
+    uint32 written = 0;
+};
+
+// owner의 next 필드를 target으로 둔다.
+ErrorCode SetNext(Fixture& fixture, ObjectHandle owner, ObjectHandle target) noexcept {
+    return fixture.EditHolder(owner, [&](AssignHolder& object) noexcept {
+        return fixture.registry.SetReference(fixture.access, owner, object.next, target);
+    });
+}
+
+// owner의 next 필드 handle이다(읽지 못하면 null).
+ObjectHandle NextOf(Fixture& fixture, ObjectHandle owner) noexcept {
+    auto borrowed = fixture.registry.Resolve<AssignHolder>(fixture.access, owner);
+    if (!borrowed) {
+        return ObjectHandle{};
+    }
+
+    auto resolved = borrowed.Value().Get();
+    return resolved ? resolved.Value()->next.Handle() : ObjectHandle{};
 }
 
 } // namespace
@@ -273,10 +332,10 @@ TEST(StrongReferrers_CollectMapsFieldsAndUnsupported) {
     CHECK(found.IsEmpty());
 }
 
-// 기록 끊기: NullTargets는 맞는 handle만 null로 바꾼다(배열 길이·Map 키 그대로, 빈 기록 0). 끊은
-// 기록을 적용하면 객체는 끊긴 내용(ReadOnly anchorLink 포함)이 되고 기록은 끊기 전 내용을 담는다 —
-// 다시 적용하면 되돌아간다.
-TEST(UndoReferences_NullTargetsCutsAndRestores) {
+// 기록 끊기: ReplaceTargets(null을 돌려주는 replace)는 맞는 handle만 null로 바꾼다(배열 길이·Map 키
+// 그대로, 빈 기록 0). 끊은 기록을 적용하면 객체는 끊긴 내용(ReadOnly anchorLink 포함)이 되고 기록은
+// 끊기 전 내용을 담는다 — 다시 적용하면 되돌아간다.
+TEST(UndoReferences_ReplaceTargetsCutsAndRestores) {
     SystemAllocator allocator;
     Fixture fixture(allocator);
     REQUIRE(fixture.Start());
@@ -293,20 +352,20 @@ TEST(UndoReferences_NullTargetsCutsAndRestores) {
 
     UndoReferenceValue empty(objects);
     ObjectHandle doomed = fixture.targets[0];
-    CHECK(empty.NullTargets(&IsFirstTarget, &doomed) == 0);
-    CHECK(records[0].NullTargets(&IsFirstTarget, &doomed) == 1);
-    CHECK(records[1].NullTargets(&IsFirstTarget, &doomed) == 0);
-    CHECK(records[2].NullTargets(&IsFirstTarget, &doomed) == 2);
-    CHECK(records[3].NullTargets(&IsFirstTarget, &doomed) == 1);
+    CHECK(empty.ReplaceTargets(&CutFirstTarget, &doomed) == 0);
+    CHECK(records[0].ReplaceTargets(&CutFirstTarget, &doomed) == 1);
+    CHECK(records[1].ReplaceTargets(&CutFirstTarget, &doomed) == 0);
+    CHECK(records[2].ReplaceTargets(&CutFirstTarget, &doomed) == 2);
+    CHECK(records[3].ReplaceTargets(&CutFirstTarget, &doomed) == 1);
     REQUIRE(records[2].Handles().Size() == 3);
     CHECK(records[2].Handles()[0].IsNull() && records[2].Handles()[1] == fixture.targets[1]);
     CHECK(records[2].Handles()[2].IsNull());
     // 이미 null로 바꾼 것은 다시 세지 않는다.
-    CHECK(records[2].NullTargets(&IsFirstTarget, &doomed) == 0);
+    CHECK(records[2].ReplaceTargets(&CutFirstTarget, &doomed) == 0);
 
     // anchorLink(ReadOnly)도 t1을 끊는다.
     ObjectHandle second = fixture.targets[1];
-    CHECK(records[1].NullTargets(&IsFirstTarget, &second) == 1);
+    CHECK(records[1].ReplaceTargets(&CutFirstTarget, &second) == 1);
 
     const UndoTarget targets[] = {{fixture.holder, {}, {}, fields, boxes}};
     auto cut = ApplyUndo(fixture.registry, fixture.access, targets);
@@ -332,6 +391,196 @@ TEST(UndoReferences_NullTargetsCutsAndRestores) {
 
     REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
     CHECK(fixture.IsStart());
+}
+
+// 참조 교체(32.32절 c2-D4): Single·Array·Map 값의 from을 to로 바꾸고(ReadOnly anchorLink 포함, Map
+// 키 그대로), 바꾸지 않은 handle은 그대로다. 결과는 쓴 owner·필드·handle 수이고, 적용 통지가
+// 나간다(c2-D5). 바꾼 뒤 from을 가리키는 강한 참조는 없다.
+TEST(ReplaceReferences_ReplacesTopLevelFields) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.SetStart() == ErrorCode::None);
+    Array<RootRef<Object>> roots(allocator);
+    const ObjectHandle fresh0 = MakeKept<AssignTarget>(fixture, roots);
+    const ObjectHandle fresh1 = MakeKept<AssignTarget>(fixture, roots);
+    REQUIRE(!fresh0.IsNull() && !fresh1.IsNull());
+    EditObservers observers(allocator);
+    UndoCounter counter;
+    REQUIRE(observers.Add(counter));
+    fixture.registry.SetEditObservers(&observers);
+
+    const ObjectReplacement pairs[] = {{fixture.targets[0], fresh0}, {fixture.targets[1], fresh1}};
+    ReferenceReplaceOutcome outcome;
+    REQUIRE(ReplaceReferences(fixture.registry, fixture.access, pairs, nullptr, nullptr, outcome));
+    CHECK(outcome.owners == 1 && outcome.fields == 4 && outcome.handles == 6);
+    CHECK(outcome.externalFields == 0 && outcome.unreverted == 0);
+    CHECK(counter.batches == 1 && counter.written == 1);
+    {
+        AssignHolder* object = fixture.Holder();
+        REQUIRE(object);
+        CHECK(object->next.Handle() == fresh0 && object->anchorLink.Handle() == fresh1);
+        REQUIRE(object->group.Size() == 3);
+        CHECK(object->group[0] == fresh0 && object->group[1] == fresh1);
+        CHECK(object->group[2] == fresh0);
+        REQUIRE(object->named.Count() == 2);
+        const ObjectHandle* a = object->named.Find(StringView("a"));
+        const ObjectHandle* b = object->named.Find(StringView("b"));
+        CHECK(a && *a == fresh0 && b && *b == fixture.targets[2]);
+    }
+
+    Array<StrongReferrer> left(allocator);
+    const ObjectHandle olds[] = {fixture.targets[0], fixture.targets[1]};
+    REQUIRE(fixture.registry.FindStrongReferrers(fixture.access, olds, left));
+    CHECK(left.IsEmpty());
+
+    // 가리키는 참조가 없으면 아무것도 쓰지 않는다.
+    REQUIRE(ReplaceReferences(fixture.registry, fixture.access, pairs, nullptr, nullptr, outcome));
+    CHECK(outcome.owners == 0 && outcome.handles == 0);
+    CHECK(counter.batches == 1);
+    fixture.registry.SetEditObservers(nullptr);
+}
+
+// 거르기: from 집합 자신인 owner(곧 사라진다) 안의 참조와 filter가 거른 필드는 두고 나머지만
+// 바꾼다.
+TEST(ReplaceReferences_SkipsReplacedOwnersAndFiltered) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.SetStart() == ErrorCode::None);
+    Array<RootRef<Object>> roots(allocator);
+    const ObjectHandle fresh = MakeKept<AssignTarget>(fixture, roots);
+    const ObjectHandle other = MakeKept<AssignHolder>(fixture, roots);
+    const ObjectHandle otherNext = MakeKept<AssignHolder>(fixture, roots);
+    REQUIRE(!fresh.IsNull() && !other.IsNull() && !otherNext.IsNull());
+    REQUIRE(SetNext(fixture, other, fixture.targets[0]) == ErrorCode::None);
+
+    // holder는 from 집합이라 그 안의 t0 참조는 그대로이고, other의 next만 바뀐다.
+    const ObjectReplacement withOwner[] = {{fixture.targets[0], fresh},
+                                           {fixture.holder, otherNext}};
+    ReferenceReplaceOutcome outcome;
+    REQUIRE(
+        ReplaceReferences(fixture.registry, fixture.access, withOwner, nullptr, nullptr, outcome));
+    CHECK(outcome.owners == 1 && outcome.handles == 1);
+    CHECK(fixture.IsStart());
+    CHECK(NextOf(fixture, other) == fresh);
+
+    // filter가 group을 거르면 next·named만 바뀐다.
+    const auto skipGroup = +[](void* user, ObjectHandle, Guid field) noexcept {
+        return !(field == *static_cast<const Guid*>(user));
+    };
+    const ObjectReplacement pairs[] = {{fixture.targets[0], fresh}};
+    REQUIRE(ReplaceReferences(fixture.registry, fixture.access, pairs, skipGroup, &fixture.group,
+                              outcome));
+    CHECK(outcome.owners == 1 && outcome.fields == 2 && outcome.handles == 2);
+    AssignHolder* object = fixture.Holder();
+    REQUIRE(object);
+    CHECK(object->next.Handle() == fresh);
+    REQUIRE(object->group.Size() == 3);
+    CHECK(object->group[0] == fixture.targets[0] && object->group[2] == fixture.targets[0]);
+    const ObjectHandle* a = object->named.Find(StringView("a"));
+    CHECK(a && *a == fresh);
+}
+
+// 필드로 설명되지 않은 간선(정적 배열 slots)이 남으면 아무것도 쓰지 않고 Unsupported다. 검사 오류는
+// InvalidArgument다(빈 목록·null·from = to·from 중복·to가 from 집합).
+TEST(ReplaceReferences_RefusesUnsupportedAndInvalid) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.SetStart() == ErrorCode::None);
+    Array<RootRef<Object>> roots(allocator);
+    const ObjectHandle fresh = MakeKept<AssignTarget>(fixture, roots);
+    REQUIRE(!fresh.IsNull());
+    REQUIRE(fixture.EditHolder(fixture.holder, [&](AssignHolder& object) noexcept {
+        return fixture.registry.SetReference(fixture.access, fixture.holder, object.slots[1],
+                                             fixture.targets[0]);
+    }) == ErrorCode::None);
+
+    const ObjectReplacement pairs[] = {{fixture.targets[0], fresh}};
+    ReferenceReplaceOutcome outcome;
+    CHECK(ErrorOf(ReplaceReferences(fixture.registry, fixture.access, pairs, nullptr, nullptr,
+                                    outcome)) == ErrorCode::Unsupported);
+    CHECK(fixture.IsStart());
+    CHECK(outcome.owners == 0);
+
+    const ObjectHandle* t = fixture.targets;
+    const ObjectReplacement nullFrom[] = {{ObjectHandle{}, fresh}};
+    const ObjectReplacement nullTo[] = {{t[0], ObjectHandle{}}};
+    const ObjectReplacement same[] = {{t[0], t[0]}};
+    const ObjectReplacement twice[] = {{t[0], fresh}, {t[0], t[2]}};
+    const ObjectReplacement chained[] = {{t[0], t[1]}, {t[1], fresh}};
+    const Span<const ObjectReplacement> invalid[] = {{}, nullFrom, nullTo, same, twice, chained};
+    for (const Span<const ObjectReplacement> request : invalid) {
+        CHECK(ErrorOf(ReplaceReferences(fixture.registry, fixture.access, request, nullptr, nullptr,
+                                        outcome)) == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(fixture.IsStart());
+}
+
+// 대상별 실패(32.32절 c2-D4 5): to가 필드의 기대 타입이 아니면 그 owner는 쓰이지 않고, 쓰인 owner는
+// 같은 기록으로 되돌아가 첫 오류로 실패한다(적용 통지 둘 — 적용·되돌리기). ApplyUndo의 대상별 결과
+// 길이가 대상 수와 다르면 InvalidArgument다.
+TEST(ReplaceReferences_FailedOwnerRevertsWritten) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.SetStart() == ErrorCode::None);
+    Array<RootRef<Object>> roots(allocator);
+    const ObjectHandle other = MakeKept<AssignHolder>(fixture, roots);
+    const ObjectHandle wrong = MakeKept<AssignHolder>(fixture, roots);
+    REQUIRE(!other.IsNull() && !wrong.IsNull());
+    REQUIRE(SetNext(fixture, other, fixture.targets[0]) == ErrorCode::None);
+    EditObservers observers(allocator);
+    UndoCounter counter;
+    REQUIRE(observers.Add(counter));
+    fixture.registry.SetEditObservers(&observers);
+
+    // 모든 owner가 같은 실패면 쓴 owner가 없어 되돌리기 없이 실패한다.
+    const ObjectReplacement mistyped[] = {{fixture.targets[0], wrong}};
+    ReferenceReplaceOutcome outcome;
+    CHECK(ErrorOf(ReplaceReferences(fixture.registry, fixture.access, mistyped, nullptr, nullptr,
+                                    outcome)) == ErrorCode::TypeMismatch);
+    CHECK(counter.batches == 1 && counter.written == 0);
+    CHECK(fixture.IsStart());
+    CHECK(NextOf(fixture, other) == fixture.targets[0]);
+
+    // holder를 encode 고정하면 holder만 실패하고 other는 쓰였다가 되돌아간다.
+    Array<RootRef<Object>> fresh(allocator);
+    const ObjectHandle replacement = MakeKept<AssignTarget>(fixture, fresh);
+    REQUIRE(!replacement.IsNull());
+    counter.batches = 0;
+    counter.written = 0;
+    {
+        auto pin = fixture.registry.PinForEncode(fixture.access, fixture.holder);
+        REQUIRE(pin);
+        const ObjectReplacement pairs[] = {{fixture.targets[0], replacement}};
+        const ErrorCode failed = ErrorOf(
+            ReplaceReferences(fixture.registry, fixture.access, pairs, nullptr, nullptr, outcome));
+        CHECK(failed != ErrorCode::None);
+        CHECK(outcome.unreverted == 0);
+        CHECK(counter.batches == 2 && counter.written == 2);
+    }
+
+    CHECK(fixture.IsStart());
+    CHECK(NextOf(fixture, other) == fixture.targets[0]);
+    fixture.registry.SetEditObservers(nullptr);
+
+    // ApplyUndo 대상별 결과 길이 검사.
+    UndoReferenceValue record(fixture.registry.ObjectAllocator());
+    REQUIRE(CaptureUndoReferences(fixture.registry, fixture.access, fixture.holder, fixture.next,
+                                  record));
+    UndoReferenceValue* const boxes[] = {&record};
+    const Guid fields[] = {fixture.next};
+    const UndoTarget targets[] = {{fixture.holder, {}, {}, fields, boxes}};
+    ErrorCode results[2] = {ErrorCode::Busy, ErrorCode::Busy};
+    CHECK(ErrorOf(ApplyUndo(fixture.registry, fixture.access, targets, Span<ErrorCode>(results))) ==
+          ErrorCode::InvalidArgument);
+    auto applied =
+        ApplyUndo(fixture.registry, fixture.access, targets, Span<ErrorCode>(results, 1));
+    REQUIRE(applied);
+    CHECK(results[0] == ErrorCode::None && results[1] == ErrorCode::Busy);
 }
 
 } // namespace strong_referrer_tests_file

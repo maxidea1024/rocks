@@ -12,6 +12,8 @@ namespace {
 // Uniform 표지다: 상수 bit + 0x4000 + index. Finish가 프로그램 상수 수를 더한 실제 slot으로 고친다.
 constexpr uint16 UniformMarker = 0x4000;
 constexpr uint16 UniformIndexMask = 0x3FFF;
+static_assert(PlumeVmBuilderMaxLiterals == UniformMarker);
+static_assert(PlumeVmBuilderMaxUniforms == UniformIndexMask);
 
 bool IsUniformMarker(uint16 word) noexcept {
     return word != PlumeVmDiscardOperand && (word & PlumeVmConstantBit) != 0 &&

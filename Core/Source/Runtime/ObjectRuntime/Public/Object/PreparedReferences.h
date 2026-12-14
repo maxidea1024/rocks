@@ -60,10 +60,10 @@ struct ReferenceStageOps {
     // staged 객체의 컨테이너를 사본 내용으로 통째로 바꾼다(트랜잭션 Assign*).
     Result<void> (*publishStaged)(ConstructionContext& transaction, ObjectHandle owner,
                                   void* container, PreparedReferences& stage) noexcept = nullptr;
-    // Map 사본의 값 중 match(user, handle)가 참인 non-null handle을 null로 바꾸고 그 수를 낸다(키는
-    // 그대로 — undo 참조 기록의 강제 끊기, 배열은 nullptr).
-    usize (*nullMatching)(void* clone, bool (*match)(void*, ObjectHandle) noexcept,
-                          void* user) noexcept = nullptr;
+    // Map 사본의 non-null 값마다 replace(user, handle)가 돌려준 handle로 바꾸고 바뀐 수를 낸다(키는
+    // 그대로 — undo 참조 기록의 강제 끊기·교체, 배열은 nullptr).
+    usize (*replaceMatching)(void* clone, ObjectHandle (*replace)(void*, ObjectHandle) noexcept,
+                             void* user) noexcept = nullptr;
 };
 
 // 형식별 thunk가 준비 사본의 내용에 닿는 통로다(사용자 코드는 쓰지 않는다).

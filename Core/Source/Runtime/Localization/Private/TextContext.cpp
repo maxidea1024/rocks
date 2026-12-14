@@ -1,4 +1,5 @@
 #include "LocalizationInternal.h"
+#include <Base/Compiler.h>
 #include <Platform/Atomics.h>
 
 namespace rocks::detail {
@@ -109,6 +110,16 @@ TextContextSnapshot::Create(const CultureTag& culture, Span<const CatalogSnapsho
         return Result<TextContextSnapshot>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // pseudo 언어는 catalog 없이 해석 때 바꾸고 출시 빌드에는 없다(8.5절 — LD9).
+    const bool pseudo = IsPseudoCulture(culture);
+    if (pseudo && IsReleaseBuild) {
+        return Result<TextContextSnapshot>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (pseudo && !chain.IsEmpty()) {
+        return Result<TextContextSnapshot>::Failure(ErrorCode::InvalidArgument);
+    }
+
     for (usize index = 0; index < chain.Size(); ++index) {
         if (!chain[index].IsValid()) {
             return Result<TextContextSnapshot>::Failure(ErrorCode::InvalidArgument);
@@ -139,6 +150,7 @@ TextContextSnapshot::Create(const CultureTag& culture, Span<const CatalogSnapsho
     }
 
     owned.data_->culture = culture;
+    owned.data_->pseudo = pseudo;
     owned.data_->observer = Move(observer);
 
     // 다 만든 뒤에 받는다(실패한 Create가 번호를 쓰지 않게 — 번호가 비어도 문제는 없다).
@@ -166,6 +178,10 @@ uint64 TextContextSnapshot::Revision() const noexcept {
 
 StringView TextContextSnapshot::Culture() const noexcept {
     return data_ != nullptr ? data_->culture.View() : StringView();
+}
+
+bool TextContextSnapshot::IsPseudo() const noexcept {
+    return data_ != nullptr && data_->pseudo;
 }
 
 TextContextProvider::~TextContextProvider() noexcept = default;

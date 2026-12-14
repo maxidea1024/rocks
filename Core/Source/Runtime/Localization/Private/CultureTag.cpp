@@ -537,6 +537,11 @@ usize CultureTag::SubtagCount() const noexcept {
     return 1 + (scriptLength_ == 0 ? 0 : 1) + (regionLength_ == 0 ? 0 : 1) + variantCount_;
 }
 
+bool IsPseudoCulture(const CultureTag& tag) noexcept {
+    const StringView view = tag.View();
+    return view == StringView("pseudo") || view == StringView("en-XA");
+}
+
 Result<CultureTag> ExpandCultureTag(const CultureTag& tag) noexcept {
     if (tag.IsEmpty()) {
         return Result<CultureTag>::Failure(ErrorCode::InvalidArgument);

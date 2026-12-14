@@ -51,6 +51,17 @@ Result<MenuOwnerToken> RegisterOutlinerMenus(MenuRegistry& registry, ModuleLease
         }
     }
 
+    // Asset Options는 ActorEdit 앞(메뉴 첫 묶음)이다(36장 36.3절 20 — UE ActorGeneral).
+    if (registered) {
+        registered =
+            registry.AddDynamicSection(owner.Value(), OutlinerContextMenuName,
+                                       {.name = OutlinerActorAssetSection,
+                                        .heading = Text(OutlinerAssetOptionsHeading),
+                                        .insert = {.position = MenuInsertPosition::Before,
+                                                   .target = OutlinerActorEditSection}},
+                                       OutlinerViewSection(OutlinerMenuSection::ActorAsset));
+    }
+
     // Actor Options는 ActorEdit 바로 뒤다(36장 36.3절 19 — 배치 묶음은 History 앞에 끼운다).
     if (registered) {
         registered = registry.AddDynamicSection(

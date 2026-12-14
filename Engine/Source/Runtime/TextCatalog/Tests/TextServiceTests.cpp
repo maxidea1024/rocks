@@ -1,11 +1,13 @@
 #include "TextServiceTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/TextAllocatorOverride.h>
 #include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
+#include <TextCatalog/TextCatalogTrace.h>
 #include <TextCatalog/TextService.h>
 #include <string.h>
 
@@ -173,6 +175,65 @@ TEST(TextService_SourceLanguageNeedsNoFolder) {
     REQUIRE(context.Chain().Size() == 1);
     CHECK(context.Chain()[0].Culture() == "en-GB");
     CHECK(ShowWith(context, "Edit.Copy", "Copy").View() == "Copy (GB)");
+}
+
+// pseudo 언어(8.5절 — LZ3g): pseudo·en-XA는 폴더를 찾거나 읽지 않고 pseudo 문맥을 게시한다(en-XA
+// 폴더가 있어도 읽지 않는다). 출시 빌드는 Unsupported이고 지금 언어가 그대로다.
+TEST(TextService_PseudoNeedsNoFolder) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    StringBuilder<512> pseudoFolder(allocator);
+    AppendAcceptedEntry(pseudoFolder, "Edit.Copy", "Copy (XA)", "Copy");
+    REQUIRE(WriteCatalog(folder, "Engine", "en-XA", "en-XA", "Edit", pseudoFolder.View()));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    RevisionJournal journal;
+    REQUIRE(service->OnTextRevisionChanged().TryAddLambda(
+        [&journal](uint64 revision) noexcept { journal.Record(revision); }));
+
+    REQUIRE(service->SetCulture("ko"));
+    REQUIRE(journal.count == 1);
+    if (IsReleaseBuild) {
+        CHECK(service->SetCulture("pseudo").Error() == ErrorCode::Unsupported);
+        CHECK(service->SetCulture("en-XA").Error() == ErrorCode::Unsupported);
+        CHECK(service->Culture() == "ko");
+        CHECK(journal.count == 1);
+        return;
+    }
+
+    // "Copy"는 [Çöpý!!] 다.
+    constexpr StringView PseudoCopy = "[\xC3\x87"
+                                      "\xC3\xB6"
+                                      "p\xC3\xBD"
+                                      "!!]";
+    // ko에서 못 찾은 번역이 카운터에 있다가 pseudo에서 0이 된다(원문 언어처럼 진단하지 않는다).
+    CHECK(ShowWith(service->Acquire(), "Edit.Missing", "Missing").View() == "Missing");
+    CHECK(MissingTranslationsCounter.Value() == 1);
+
+    constexpr usize RequestCount = 2;
+    const StringView requests[RequestCount] = {"PSEUDO", "en_xa"};
+    const StringView expected[RequestCount] = {"pseudo", "en-XA"};
+    for (usize index = 0; index < RequestCount; ++index) {
+        REQUIRE(service->SetCulture(requests[index]));
+        CHECK(MissingTranslationsCounter.Value() == 0);
+        CHECK(StaleTranslationsCounter.Value() == 0);
+        CHECK(service->Culture() == expected[index]);
+        const TextContextSnapshot context = service->Acquire();
+        CHECK(context.IsPseudo());
+        CHECK(context.Culture() == expected[index]);
+        CHECK(context.Chain().IsEmpty());
+        REQUIRE(journal.count == index + 2);
+        CHECK(journal.revisions[index + 1] == context.Revision());
+        CHECK(ShowWith(context, "Edit.Copy", "Copy").View() == PseudoCopy);
+    }
+
+    // pseudo에서 다른 언어로 돌아간다.
+    REQUIRE(service->SetCulture("ko"));
+    CHECK(!service->Acquire().IsPseudo());
+    CHECK(ShowWith(service->Acquire(), "Edit.Copy", "Copy").View() == "복사");
 }
 
 // 실패하면 언어·문맥이 그대로이고 알리지 않는다.
