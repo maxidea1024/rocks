@@ -87,8 +87,10 @@ for second in frames:
     camera.data.angle = radians(fov)
     scene.view_settings.exposure = exposure
     travel = 8.25 if second >= 68 else 0
-    scene.objects["SM_ShutterWest"].location.x = -travel
+    west = ("West", "WestMiddle", "WestOuter")
     for i, name in enumerate(("East", "Middle", "Outer")):
-        scene.objects["SM_Shutter" + name].location.x = travel - i * 8.2 / 3 if travel else 0
+        offset = travel - i * 8.2 / 3 if travel else 0
+        scene.objects["SM_Shutter" + name].location.x = offset
+        scene.objects["SM_Shutter" + west[i]].location.x = -offset
     scene.render.filepath = str(output / f"Breakwater_{second}_Cycles.png")
     bpy.ops.render.render(write_still=True)

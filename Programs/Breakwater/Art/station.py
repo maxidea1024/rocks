@@ -10,7 +10,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "Station" / "Sources"
@@ -295,49 +295,28 @@ def station():
                 g.box((x, side * 1.09, z), (0.32, 0.05, 0.025), rubber)
     rail(g, (-5, -1.28), (5, -1.28), 0.05)
     g.finish()
-    side = -1
-    g = Batch("SM_ShutterWest")
-    g.box((side * 4.06, 0, 8.4), (8.28, 0.51, 16.4), iron)
-    for i in range(4):
-        for j in range(8):
-            x, z = side * (1.03 + i * 2.04), 1.26 + j * 2.04
-            for face in (-1, 1):
-                g.box((x, face * 0.286, z), (2.01, 0.065, 2.01), iron)
-                for k in (-0.84, 0.84):
-                    g.tube(
-                        (x + k, face * 0.31, z + 0.85),
-                        (x + k, face * 0.358, z + 0.85),
-                        0.056,
-                        steel,
-                        6,
-                    )
-    for face in (-1, 1):
-        g.box((side * 0.12, face * 0.37, 8.4), (0.23, 0.17, 16.4), steel)
-        g.box((side * 0.29, face * 0.34, 8.4), (0.085, 0.06, 16.4), gold)
-        for h in (4.3, 8.4, 12.5):
-            g.box((side * 4.1, face * 0.36, h), (8, 0.18, 0.19), rubber)
-    g.finish(0.009)
-
-    # 동쪽은 통행구 앞의 3m 벽체 안에서 세 장이 서로 다른 레일을 따라 포개진다.
+    # 양쪽 모두 같은 세 레일을 쓴다. 베벨과 UV를 만든 뒤 정점을 반사해 양쪽을 일치시킨다.
+    west = ("West", "WestMiddle", "WestOuter")
     width = 8.2 / 3
     for index, name in enumerate(("East", "Middle", "Outer")):
         g = Batch("SM_Shutter" + name)
         center = width * (index + 0.5)
         depth = (1 - index) * 0.40
-        # 레일 간격 40cm로 생기는 사선 시야를 막는다. 오른쪽으로만 연장해 개방 끝점은 유지한다.
-        overlap = 1.05 if index < 2 else 0.0
-        g.box((center + overlap / 2, depth, 8.4), (width + overlap, 0.16, 16.4), iron)
+        # 40cm 레일 간격을 덮고 열린 상태에서 11.5m 출입구를 침범하지 않는다.
+        overlap = 0.48 if index < 2 else 0.0
+        # 선두 강판을 패킹 뒤로 물려 수직 단면이 역광에 드러나지 않게 한다.
+        inset = 0.14 if index == 0 else 0
+        g.box((center + (overlap + inset) / 2, depth, 8.4), (width + overlap - inset, 0.16, 16.4), iron)
         if index == 0:
-            # 동쪽 선단은 햇빛이 스치는 좁은 수직 단면 대신 경사진 압착 패킹을 쓴다.
-            # 가장 바깥 끝도 완전히 열리면 8.11m까지 물러나 안쪽 테(8.08m)를 벗어난다.
-            lip = [(-0.14, 0.205), (0.06, 0.205), (0.06, 0.59), (-0.015, 0.59)]
+            # 중심면에서 맞닿는 패킹이다. 반대편 문짝까지 넘어가지 않는다.
+            lip = [(0, 0.205), (0.16, 0.205), (0.16, 0.59), (0.125, 0.59), (0, 0.245)]
             g.loft([(x, y, 0.2) for x, y in lip], [(x, y, 16.6) for x, y in lip], rubber)
         for face in (-1, 1):
             for j in range(8):
                 z = 1.26 + j * 2.04
-                g.box((center, depth + face * 0.1, z), (width - 0.04, 0.045, 2.01), iron)
+                g.box((center + inset / 2, depth + face * 0.1, z), (width - 0.04 - inset, 0.045, 2.01), iron)
                 for edge in (-1, 1):
-                    x = center + edge * (width / 2 - 0.18)
+                    x = center + edge * (width / 2 - 0.18) + (inset if edge < 0 else 0)
                     g.tube(
                         (x, depth + face * 0.12, z + 0.85),
                         (x, depth + face * 0.16, z + 0.85),
@@ -346,11 +325,17 @@ def station():
                         6,
                     )
             for z in (4.3, 8.4, 12.5):
-                g.box((center, depth + face * 0.15, z), (width, 0.06, 0.19), rubber)
+                g.box((center + inset / 2, depth + face * 0.15, z), (width - inset, 0.06, 0.19), rubber)
             if index == 0:
-                g.box((0.12, depth + face * 0.14, 8.4), (0.23, 0.08, 16.4), steel)
-                g.box((0.29, depth + face * 0.13, 8.4), (0.085, 0.06, 16.4), gold)
-        g.finish(0.009)
+                g.box((0.12 + inset, depth + face * 0.14, 8.4), (0.23, 0.08, 16.4), steel)
+                g.box((0.29 + inset, depth + face * 0.13, 8.4), (0.085, 0.06, 16.4), gold)
+        east = g.finish(0.009)
+        mesh = east.data.copy()
+        mesh.transform(Matrix.Diagonal((-1, 1, 1, 1)))
+        mesh.flip_normals()
+        mesh.update()
+        mesh.name = "SM_Shutter" + west[index]
+        scene.collection.objects.link(bpy.data.objects.new(mesh.name, mesh))
 
 
 def equipment():

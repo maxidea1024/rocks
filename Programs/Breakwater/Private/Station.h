@@ -25,7 +25,7 @@ public:
 
 private:
     rocks::ObjectHandle fog_;
-    rocks::ObjectHandle west_;
+    rocks::ObjectHandle west_[3];
     rocks::ObjectHandle east_[3];
     double applied_ = 0;
 };

@@ -210,7 +210,9 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader, bool roo
                           {"/Game/Breakwater/SM_Causeway"},
                           {"/Game/Breakwater/SM_Headland"},
                           {"/Game/Breakwater/SM_Atlantic"},
-                          {"/Game/Breakwater/SM_ShutterWest", &west_},
+                          {"/Game/Breakwater/SM_ShutterWest", &west_[0]},
+                          {"/Game/Breakwater/SM_ShutterWestMiddle", &west_[1]},
+                          {"/Game/Breakwater/SM_ShutterWestOuter", &west_[2]},
                           {"/Game/Breakwater/SM_ShutterEast", &east_[0]},
                           {"/Game/Breakwater/SM_ShutterMiddle", &east_[1]},
                           {"/Game/Breakwater/SM_ShutterOuter", &east_[2]}};
@@ -276,15 +278,16 @@ Result<void> Station::MoveShutters(World& world, double opening) noexcept {
             return component.SetRelativeLocation(Vec3d(0, offset * opening, 0));
         });
     };
-    if (auto moved = move(west_, -LeafTravel); !moved) {
-        return moved;
-    }
 
-    // 동쪽 세 장의 왼쪽 끝이 모두 825cm에 닿는다. 출입구는 1150cm에서 시작한다.
+    // 양쪽의 대응하는 문짝은 같은 거리만큼 반대 방향으로 이동한다.
     constexpr double PanelWidth = 820.0 / 3.0;
     double travel = LeafTravel;
-    for (auto handle : east_) {
-        if (auto moved = move(handle, travel); !moved) {
+    for (usize index = 0; index < 3; ++index) {
+        if (auto moved = move(west_[index], -travel); !moved) {
+            return moved;
+        }
+
+        if (auto moved = move(east_[index], travel); !moved) {
             return moved;
         }
 

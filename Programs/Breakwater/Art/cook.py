@@ -19,6 +19,8 @@ def cook(commandlet):
         "Deck",
         "Collar",
         "ShutterWest",
+        "ShutterWestMiddle",
+        "ShutterWestOuter",
         "ShutterEast",
         "ShutterMiddle",
         "ShutterOuter",
