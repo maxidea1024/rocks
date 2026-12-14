@@ -81,6 +81,17 @@ enum class BtBlackboardEntryComparison : uint8 {
     NotEqual
 };
 
+// 경로가 있는지 묻는 방식이다(UE EPathExistanceQueryType — 8.13절).
+ROCKS_ENUM()
+enum class BtPathExistenceQueryType : uint8 {
+    // navmesh 위 2D raycast다(매우 빠름).
+    NavmeshRaycast2D,
+    // 계층 질의다(빠름 — Rocks는 부분 경로 금지 경로 찾기, 8.14절).
+    HierarchicalQuery,
+    // 경로 찾기다(느림).
+    RegularPathFinding
+};
+
 // node memory를 만드는 까닭이다(UE EBTMemoryInit).
 enum class BtMemoryInit : uint8 {
     // 실행 instance를 처음 만든다.
