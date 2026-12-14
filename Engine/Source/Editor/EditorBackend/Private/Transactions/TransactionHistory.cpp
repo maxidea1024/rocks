@@ -730,7 +730,7 @@ void TransactionHistory::ReleaseCoveredPins(StructuralStep& step) noexcept {
 
 namespace {
 
-// owner 하나의 끊기 판정이다(UndoReferenceValue::NullTargets의 match 문맥).
+// owner 하나의 끊기 판정이다(UndoReferenceValue::ReplaceTargets의 replace 문맥).
 struct CutMatch {
     Span<const ObjectHandle> targets{};
     ObjectHandle owner{};
@@ -738,11 +738,13 @@ struct CutMatch {
     void* user = nullptr;
 };
 
-// 정렬된 대상 집합에 handle이 있고 간선 거르기가 받으면 끊는다.
-bool InCutTargets(void* user, ObjectHandle handle) noexcept {
+// 정렬된 대상 집합에 handle이 있고 간선 거르기가 받으면 끊는다(null로 바꾼다).
+ObjectHandle CutInTargets(void* user, ObjectHandle handle) noexcept {
     const auto& match = *static_cast<const CutMatch*>(user);
-    return algo::BinarySearch(match.targets, handle, &ObjectHandleLess) != algo::NotFound &&
-           (match.edge == nullptr || match.edge(match.user, match.owner, handle));
+    const bool cut =
+        algo::BinarySearch(match.targets, handle, &ObjectHandleLess) != algo::NotFound &&
+        (match.edge == nullptr || match.edge(match.user, match.owner, handle));
+    return cut ? ObjectHandle{} : handle;
 }
 
 } // namespace
@@ -904,7 +906,7 @@ Result<usize> TransactionHistory::CutStrongReferences(Span<const ObjectHandle> t
             }
 
             const usize count =
-                record.Value()->NullTargets(&InCutTargets, const_cast<CutMatch*>(&match));
+                record.Value()->ReplaceTargets(&CutInTargets, const_cast<CutMatch*>(&match));
             if (count == 0) {
                 continue;
             }

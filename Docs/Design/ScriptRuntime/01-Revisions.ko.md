@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 267(2026-12-15): EI6c2a 구현(28장 32.33절 — EditObjects `ReplaceReferences`, `ReplaceTargets`·`replaceMatching`, `ApplyUndo` 대상별 결과).
 - 개정 266(2026-12-15): EI6c2 상세(28장 32.32절 — 참조 교체: EditObjects `ReplaceReferences`, `ReplaceTargets`·`ApplyUndo` 대상별 결과, 통지 정정, c2a–c2c).
 - 개정 265(2026-12-15): EI6c1 구현(28장 32.31절 — instance 없는 클래스의 R3 모양 변경을 새 revision 등록으로, 준비 모드 subobject 표·적용 뒤 초안 대조, 새 기반 클래스 순서).
 - 개정 264(2026-12-15): EI6c 상세(28장 32.30절 — R3 instance 재생성: UE reinstancing 대응, 하위 단계 c1–c6).

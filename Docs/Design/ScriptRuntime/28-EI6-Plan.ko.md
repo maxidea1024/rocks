@@ -659,3 +659,14 @@
 - **c2-D7 약한 참조(c2c):** `WeakObjectRef`(단일·컨테이너 원소·struct 멤버)도 바꾼다(UE `FArchiveReplaceObjectRef`와 같다). 찾기는 살아 있는 객체의 필드 형식에 약한 참조가 있는 것만 읽는다. 상세는 c2c에서 정한다.
 - **나눔:** EI6c2a — Core(`ReplaceTargets`·`ApplyUndo` 대상별 결과·`ReplaceReferences` 강한 참조), EI6c2b — VM `RemapObjects`, EI6c2c — 약한 참조.
 - **시험(c2a):** Single·Array·Map 교체, 옛 집합 owner 제외, filter, 모양 None이면 Unsupported·불변, 검사 오류, 새 대상 타입이 기대 타입이 아니면 실패·되돌림, ReadOnly 필드, 통지, `ApplyUndo` 대상별 결과 길이 검사. Strata 끊기 시험은 `ReplaceTargets`로 바꾼다.
+
+### 32.33 EI6c2a 구현 — Core 참조 교체(개정 267)
+
+2026-12-15 구현. c2-D1–c2-D5대로이고, 구현하며 정한 것은 아래다(권장안으로 확정).
+
+- **API(`Object/EditObjects.h`):** `ObjectReplacement{from, to}`, `ReferenceReplaceOutcome{owners, fields, handles, externalFields, unreverted}`, `ReferenceFieldFilter(user, owner, field)`, `ReplaceReferences(registry, access, replacements, filter, user, outcome)`(`Private/EditReplaceReferences.cpp`, 로그 범주 `Object.Replace`). outcome은 호출마다 비우고 성공이면 채운다(실패면 unreverted만).
+- **거르기 순서:** from 집합 owner → 모양 None(Warning 로그, 모두 모은 뒤 Unsupported) → filter → 객체 밖 필드(셈만). 모양 None은 필드가 없어 filter가 거를 수 없다.
+- **고정:** 적용·되돌리기 동안 from·to를 `TryPin`한다(관찰자 안의 수집이 되돌리기 대상을 회수하지 않게 — 살아 있지 않은 handle은 건너뛴다).
+- **바뀐 이름(하위호환 없음):** `UndoReferenceValue::NullTargets` → `ReplaceTargets`, `ReferenceStageOps::nullMatching` → `replaceMatching`, Strata 끊기(`TransactionHistory`)의 match는 null을 돌려주는 replace(`CutInTargets`)다. RocksStrata 15·17장 표기를 맞췄다.
+- **시험(`StrongReferrerTests.cpp`):** `ReplaceReferences_ReplacesTopLevelFields`(Single·ReadOnly·Array·Map 값, 통지 한 묶음, 남은 참조 없음, 다시 부르면 무동작), `SkipsReplacedOwnersAndFiltered`(from 집합 owner·filter), `RefusesUnsupportedAndInvalid`(정적 배열 간선 Unsupported·불변, 검사 오류 다섯), `FailedOwnerRevertsWritten`(모든 owner TypeMismatch면 되돌리기 없음, encode 고정 owner만 실패하면 다른 owner를 되돌림 — 통지 둘, `ApplyUndo` 대상별 결과 길이 검사). 끊기 시험은 `UndoReferences_ReplaceTargetsCutsAndRestores`다.
+- **결과:** EngineTests `ReplaceReferences` 4·`StrongReferrers` 3·`UndoReferences` 6·`Undo` 26·`Edit` 370, EditorTests `TransactionStep` 19·`StructuralEdit` 36·`Transaction_` 16 통과. 다음: EI6c2b(VM `RemapObjects`).
