@@ -7,6 +7,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
+#include <Core/Time/DateTime.h>
 #include <Localization/CultureTag.h>
 #include <Localization/TextKey.h>
 #include <Localization/TextMemory.h>
@@ -52,19 +53,11 @@ constexpr StringView SyncRetiredFieldOrder[] = {SyncSourceField, SyncDateField,
 // 새로 옮길 때 언어 항목에서 쓰지 않는 필드다(Retired가 정한 값으로 바꾼다).
 constexpr StringView SyncRetiredOwnFields[] = {SyncSourceField, SyncDateField};
 
-// 날짜 `YYYY-MM-DD`의 길이·`-` 자리·숫자 범위다.
+// 날짜 `YYYY-MM-DD`의 길이·`-` 자리다.
 constexpr usize SyncDateBytes = 10;
 constexpr usize SyncDateFirstDash = 4;
 constexpr usize SyncDateSecondDash = 7;
-constexpr uint32 SyncDecimalRadix = 10;
-constexpr uint32 SyncMonthsPerYear = 12;
-constexpr uint32 SyncFebruary = 2;
-constexpr uint32 SyncLeapFebruaryDays = 29;
-constexpr uint32 SyncDaysInMonth[SyncMonthsPerYear] = {31, 28, 31, 30, 31, 30,
-                                                       31, 31, 30, 31, 30, 31};
-constexpr uint32 SyncLeapYearEvery = 4;
-constexpr uint32 SyncLeapYearSkipEvery = 100;
-constexpr uint32 SyncLeapYearKeepEvery = 400;
+constexpr int32 SyncDecimalRadix = 10;
 
 // 파일 전체 진단의 위치다.
 constexpr JsonPosition SyncWholeFile{0, 0, 0};
@@ -78,17 +71,18 @@ constexpr usize SyncFileBytes = 4096;
 constexpr usize SyncNotFound = IndexNone;
 
 // 숫자 byte 열의 값이다(모두 숫자인지는 호출자가 본다).
-uint32 SyncDigits(StringView digits) noexcept {
-    uint32 value = 0;
+int32 SyncDigits(StringView digits) noexcept {
+    int32 value = 0;
     for (usize index = 0; index < digits.ByteCount(); ++index) {
-        value = value * SyncDecimalRadix + static_cast<uint32>(digits.Data()[index] - '0');
+        value = value * SyncDecimalRadix + static_cast<int32>(digits.Data()[index] - '0');
     }
 
     return value;
 }
 
-// `YYYY-MM-DD` 꼴이고 달력에 있는 날짜인지다(그레고리력 윤년).
-bool SyncIsValidDate(StringView date) noexcept {
+} // namespace
+
+bool IsValidTextSyncDate(StringView date) noexcept {
     if (date.ByteCount() != SyncDateBytes) {
         return false;
     }
@@ -101,21 +95,15 @@ bool SyncIsValidDate(StringView date) noexcept {
         }
     }
 
-    const uint32 year = SyncDigits(date.SliceBytes(0, SyncDateFirstDash));
-    const uint32 month = SyncDigits(
+    const int32 year = SyncDigits(date.SliceBytes(0, SyncDateFirstDash));
+    const int32 month = SyncDigits(
         date.SliceBytes(SyncDateFirstDash + 1, SyncDateSecondDash - SyncDateFirstDash - 1));
-    const uint32 day =
+    const int32 day =
         SyncDigits(date.SliceBytes(SyncDateSecondDash + 1, SyncDateBytes - SyncDateSecondDash - 1));
-    if (month == 0 || month > SyncMonthsPerYear || day == 0) {
-        return false;
-    }
-
-    const bool leap = year % SyncLeapYearEvery == 0 &&
-                      (year % SyncLeapYearSkipEvery != 0 || year % SyncLeapYearKeepEvery == 0);
-    const uint32 days =
-        month == SyncFebruary && leap ? SyncLeapFebruaryDays : SyncDaysInMonth[month - 1];
-    return day <= days;
+    return static_cast<bool>(DateTime::TryFromDate(year, month, day));
 }
+
+namespace {
 
 // domain 이름이 파일 이름으로 쓸 수 있는지다: 비지 않고, ASCII 글자·숫자·`_`·`-`·`.`만, `.`로
 // 시작하지 않는다(경로 구분자·`..`·숨김 파일을 막는다).
@@ -274,10 +262,10 @@ struct SyncPlannedFile {
 class SyncRun {
 public:
     SyncRun(platform::FileSystem& files, Span<const TextSyncRoot> roots, StringView date,
-            TextSyncResult& out) noexcept
-        : allocator_(TextAllocator()), files_(files), roots_(roots), date_(date), out_(out),
-          keys_(allocator_), keyRoots_(allocator_), documents_(allocator_), paths_(allocator_),
-          planned_(allocator_), removals_(allocator_), bytes_(allocator_) {
+            TextSyncMode mode, TextSyncResult& out) noexcept
+        : allocator_(TextAllocator()), files_(files), roots_(roots), date_(date), mode_(mode),
+          out_(out), keys_(allocator_), keyRoots_(allocator_), documents_(allocator_),
+          paths_(allocator_), planned_(allocator_), removals_(allocator_), bytes_(allocator_) {
     }
 
     Result<void> Run() noexcept {
@@ -1869,7 +1857,7 @@ private:
         return Result<void>::Success();
     }
 
-    // 계획한 파일을 쓰고(내용이 같으면 건너뜀) 지운다.
+    // 계획한 파일을 쓰고(내용이 같으면 건너뜀) 지운다. Check면 쓰고 지울 파일을 기록만 한다.
     Result<void> Apply() noexcept {
         for (const SyncPlannedFile& file : planned_) {
             String path(allocator_);
@@ -1888,6 +1876,14 @@ private:
                 StringView(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size()) ==
                     StringView(reinterpret_cast<const char*>(file.bytes.Data()),
                                file.bytes.Size())) {
+                continue;
+            }
+
+            if (mode_ == TextSyncMode::Check) {
+                if (auto recorded = Record(TextSyncChangeKind::Written, path.View()); !recorded) {
+                    return recorded;
+                }
+
                 continue;
             }
 
@@ -1913,9 +1909,11 @@ private:
         }
 
         for (const String& path : removals_) {
-            if (auto removed = files_.Delete(path.View().Data(), path.View().ByteCount());
-                !removed && removed.code != platform::FileCode::NotFound) {
-                return Result<void>::Failure(FileErrorCode(removed));
+            if (mode_ == TextSyncMode::Write) {
+                if (auto removed = files_.Delete(path.View().Data(), path.View().ByteCount());
+                    !removed && removed.code != platform::FileCode::NotFound) {
+                    return Result<void>::Failure(FileErrorCode(removed));
+                }
             }
 
             if (auto recorded = Record(TextSyncChangeKind::Removed, path.View()); !recorded) {
@@ -1940,6 +1938,7 @@ private:
     platform::FileSystem& files_;
     Span<const TextSyncRoot> roots_;
     StringView date_;
+    TextSyncMode mode_;
     TextSyncResult& out_;
     // 합친 키(키 순)와 그 소유 루트다.
     Array<SyncKey> keys_;
@@ -1983,12 +1982,12 @@ TextSyncResult::TextSyncResult() noexcept
 }
 
 Result<void> SyncTextFiles(platform::FileSystem& files, Span<const TextSyncRoot> roots,
-                           StringView date, TextSyncResult& out) noexcept {
+                           StringView date, TextSyncResult& out, TextSyncMode mode) noexcept {
     out.diagnostics.Clear();
     out.errorCount = 0;
     out.changes.Clear();
     out.cultures.Clear();
-    if (!SyncIsValidDate(date)) {
+    if (!IsValidTextSyncDate(date)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1998,7 +1997,7 @@ Result<void> SyncTextFiles(platform::FileSystem& files, Span<const TextSyncRoot>
         }
     }
 
-    SyncRun run(files, roots, date, out);
+    SyncRun run(files, roots, date, mode, out);
     return run.Run();
 }
 

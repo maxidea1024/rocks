@@ -17,6 +17,7 @@ public sealed class LocalizationTools : EngineModuleRules
     protected override string[] PublicDependencies => ["Core"];
 
     // Localization: key grammar, literal limits, the format grammar, culture tags and the text allocator. TextCatalog: the translation
-    // file constants (extension, format, size limit, reserved tool file names).
-    protected override string[] PrivateDependencies => ["Localization", "TextCatalog"];
+    // file constants (extension, format, size limit, reserved tool file names). Projects: FindEngineDirectory, the default repository
+    // folder of the text-sync command.
+    protected override string[] PrivateDependencies => ["Localization", "TextCatalog", "Projects"];
 }
