@@ -75,7 +75,7 @@ constexpr usize SyncMessageBytes = 256;
 constexpr usize SyncFileBytes = 4096;
 
 // 찾지 못한 색인이다.
-constexpr usize SyncNotFound = static_cast<usize>(-1);
+constexpr usize SyncNotFound = IndexNone;
 
 // 숫자 byte 열의 값이다(모두 숫자인지는 호출자가 본다).
 uint32 SyncDigits(StringView digits) noexcept {
