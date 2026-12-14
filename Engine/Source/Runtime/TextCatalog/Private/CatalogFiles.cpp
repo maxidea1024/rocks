@@ -43,8 +43,8 @@ constexpr StringView CatalogTranslatedFromField = "translatedFrom";
 constexpr StringView CatalogStateField = "state";
 constexpr StringView CatalogAcceptedField = "accepted";
 constexpr StringView CatalogStateNew = "new";
-constexpr StringView CatalogStateTranslated = "translated";
-constexpr StringView CatalogStateReviewed = "reviewed";
+constexpr StringView CatalogStateTranslated = TextCatalogStateTranslated;
+constexpr StringView CatalogStateReviewed = TextCatalogStateReviewed;
 constexpr StringView CatalogStateNeedsReview = TextCatalogStateNeedsReview;
 
 // 확정 해시의 16진수 글자다.

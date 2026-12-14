@@ -1,6 +1,8 @@
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <Base/Endian.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <PrefabEditor/PrefabAssetHooks.h>
+#include <PrefabEditor/PrefabDuplicateRecord.h>
 #include <PrefabEditor/PrefabEditing.h>
 #include <PrefabEditor/PrefabPlacementSoftValues.h>
 #include <World/Level.generated.h>
@@ -39,6 +41,18 @@ Result<ObjectHandle> FindSoftGroupSource(void* user, AssetId original) noexcept 
     }
 
     return packages.Registry().FindChild(packages.Access(), info->package, StringView());
+}
+
+// 묶음 원본 bulk 읽기다(세션과 같은 꼴 — 열린 패키지 저장소).
+Result<Span<const uint8>> ReadSoftGroupBulk(void* user, AssetId original,
+                                            const BulkDataRef& ref) noexcept {
+    auto& packages = *static_cast<EditorPackageSet*>(user);
+    const EditorPackageInfo* info = packages.Find(original);
+    if (info == nullptr || info->store == nullptr) {
+        return Result<Span<const uint8>>::Failure(ErrorCode::NotFound);
+    }
+
+    return info->store->ReadBulk(ref);
 }
 
 // id prefab의 첫 중첩 배치 첫 값 항목 payload가 가리키는 Soft asset이다(없으면 null).
@@ -286,6 +300,67 @@ TEST(PrefabSoftValues_DuplicateRewritesVariantPayload) {
     CHECK(save.DependencyOf(BaseVariantCopyId, BaseCopyId) == PackageDependencyKind::Hard);
     CHECK(save.DependencyOf(BaseVariantCopyId, BaseId) == static_cast<PackageDependencyKind>(0));
     CHECK(OwnSoftTarget(save, BaseVariantId) == FixedId(BaseId));
+}
+
+// 본문 없는 prefab·variant의 묶음 복제 기록(16.39.2절 G6 — PA1f3b1): 중첩만 있는 Outer의 기록은
+// nodes가 비고 entities가 중첩 펼친 값(옛 틀 → 새 틀)이다. 본문 없는 variant의 기록은 둘 다 비었다.
+// 기록을 센 뒤에도 묶음 복제는 같은 값을 쓴다(사본 중첩 틀 머리가 사본에서 파생한 값이다).
+TEST(PrefabDuplicateRecord_NestedOnlyAndVariant) {
+    constexpr uint64 RecordVariantId = 5803;
+    constexpr uint64 OuterCopyId = 5804;
+    constexpr uint64 VariantCopyId = 5805;
+    SaveScene save("prefab-duplicate-record-nested");
+    REQUIRE(save.ready);
+    auto placed = PlaceSoftOrphan(save, FirstInstance);
+    REQUIRE(placed);
+    const PrefabInstanceId ids[] = {placed.Value()};
+    REQUIRE(save.Save(save.Input(ids)));
+    REQUIRE(SaveSoftVariant(save, RecordVariantId, "/Game/Prefabs/RecordVariant", BaseId));
+    REQUIRE(save.Asset(OuterId)->nodeInfo.IsEmpty());
+    Allocator& allocator = save.scene.env.allocator;
+    EditorPackageSet& set = *save.scene.set;
+
+    PackageAssetRemap table[] = {{FixedId(OuterId), FixedId(OuterCopyId)},
+                                 {FixedId(RecordVariantId), FixedId(VariantCopyId)}};
+    if (GuidLess(table[1].from.value, table[0].from.value)) {
+        const PackageAssetRemap first = table[0];
+        table[0] = table[1];
+        table[1] = first;
+    }
+
+    REQUIRE(set.Open(FixedId(OuterId)));
+    REQUIRE(set.Open(FixedId(RecordVariantId)));
+    const ObjectAccessContext access = set.Access();
+    AssetDuplicateGroup group(allocator, set.Registry(), access, save.scene.hooks, table,
+                              &FindSoftGroupSource, &set, &ReadSoftGroupBulk);
+    auto outer = group.Record(FixedId(OuterId), PrefabDuplicateRecordKind);
+    REQUIRE(outer);
+    const auto& nested = static_cast<const PrefabDuplicateRecord&>(*outer.Value());
+    CHECK(nested.nodes.IsEmpty());
+    REQUIRE(!nested.entities.IsEmpty());
+    for (usize index = 0; index < nested.entities.Size(); ++index) {
+        CHECK(!(nested.entities[index].from == nested.entities[index].to));
+        if (index != 0) {
+            CHECK(GuidLess(nested.entities[index - 1].from, nested.entities[index].from));
+        }
+    }
+
+    auto variant = group.Record(FixedId(RecordVariantId), PrefabDuplicateRecordKind);
+    REQUIRE(variant);
+    const auto& variantRecord = static_cast<const PrefabDuplicateRecord&>(*variant.Value());
+    CHECK(variantRecord.nodes.IsEmpty());
+    CHECK(variantRecord.entities.IsEmpty());
+
+    auto outerPath = ParseLogicalPath(allocator, "/Game/Prefabs/RecordOuterCopy");
+    REQUIRE(outerPath);
+    REQUIRE(set.Duplicate(FixedId(OuterId), outerPath.Value(), FixedId(OuterCopyId), table,
+                          save.scene.lock, nullptr, nullptr, &group));
+    const PrefabAsset* copy = save.Asset(OuterCopyId);
+    REQUIRE(copy != nullptr);
+    REQUIRE(copy->nested.Size() == 1);
+    REQUIRE(!copy->nested[0].entityFrame.IsEmpty());
+    CHECK(copy->nested[0].entityFrame[0] ==
+          PrefabDuplicatedNodeGuid(FixedId(OuterCopyId), FirstInstance));
 }
 
 // 배치 원소 hook 표(N3): 등록한 표는 PrefabPlacement payload의 Soft 값을 내고, 등록이 없는 표·표

@@ -789,6 +789,53 @@ public:
                                           ActorRegenerationRemap remap, void* user,
                                           ActorRegenerationFieldOutcome* fields = nullptr) noexcept;
 
+    // --- 실행 중 더한 Component 재생성(ScriptRuntime 28장 32.54절 c5c-D2 — UE ReplaceObjectHelper)
+    // ---
+    //
+    // 소유 Actor는 그대로 두고 component 하나를 새 revision 타입으로 바꾸는 World 도우미다. 순서:
+    // component마다 Capture → 묶음 전체 EndComponentsForRegeneration → component마다
+    // AddComponentForRegeneration → RestoreComponentRegeneration → 참조 교체 →
+    // FinishComponentRegeneration. 소유 스레드 전용이다.
+
+    // component의 재생성 기록을 record에 채운다(읽기 — 아무것도 바꾸지 않는다): 타입·소유 Actor·
+    // 목록 안 자리·켜짐·root였는지, SceneComponent면 부착 부모·socket·상대 transform·자리와 붙은
+    // component 전부, 에디터 데이터 빌드에서 옮길 엔진 필드(Actor 기록과 같은 규칙). 오류: 이 World
+    // 장부의 Component가 아니면 StaleHandle, 파괴 대기(소유 Actor 포함)면 Destroyed, Constructed면
+    // InvalidArgument, 할당 실패 OutOfMemory, 필드 분리 오류(record는 비워진다).
+    Result<void> CaptureComponentRegeneration(ObjectHandle component,
+                                              ComponentRegenerationRecord& record) noexcept;
+
+    // components를 지금 끝낸다: 붙은 component를 월드 transform을 지키며 뗀 뒤 정리 round의
+    // Component 처리와 같은 순서(Disable·Destroy hook, 이유 Destroyed — root였으면 Actor root를
+    // 비운다)로 끝낸다. 허용 자리와 검사·오류는 EndActorsForRegeneration과 같다(StaleHandle·
+    // Destroyed — 먼저 모두 검사해 아무것도 바꾸지 않는다, Tick·hook 안 Busy).
+    Result<void> EndComponentsForRegeneration(Span<const ObjectHandle> components) noexcept;
+
+    // actor에 type의 새 Component를 record.position 자리(목록 끝을 넘으면 끝)에 만들고 hook
+    // 단계(등록·OnAwake·OnEnable)는 FinishComponentRegeneration으로 미룬다(Constructed). 이름·출처·
+    // 타입 규칙·클러스터는 AddComponent와 같고 오류도 같다.
+    Result<ObjectHandle>
+    AddComponentForRegeneration(ObjectHandle actor, TypeId type,
+                                const ComponentRegenerationRecord& record) noexcept;
+
+    // Constructed인 새 Component component에 record를 되쓴다: 엔진 필드(remap한 새 객체마다 —
+    // RestoreActorRegeneration과 같은 규칙, fields가 있으면 결과를 더한다), 꺼져 있었으면 끄고,
+    // root였으면 소유 Actor root로, SceneComponent면 remap한 부모(없으면 뗀 채)·socket·상대·자리에
+    // 붙이고 붙어 있던 component를 다시 붙인다(같이 재생성되는 자식은 건너뛴다). 새 타입이
+    // SceneComponent가 아니면 부착을 건너뛰고 붙어 있던 component는 Warning 뒤 뗀 채다. 오류:
+    // 장부 밖 StaleHandle, Constructed가 아니거나 remap이 null이면 InvalidArgument, 그 밖은 각
+    // 연산의 오류다(그때까지 쓴 것은 남는다 — 호출자가 새 Component를 끝내 되돌린다).
+    Result<void>
+    RestoreComponentRegeneration(ObjectHandle component, ComponentRegenerationRecord& record,
+                                 ActorRegenerationRemap remap, void* user,
+                                 ActorRegenerationFieldOutcome* fields = nullptr) noexcept;
+
+    // 새 Component의 생성을 끝낸다: 소유 Actor가 깨어 있으면 지금 등록·OnAwake·OnEnable(OnStart는
+    // Actor 시작 또는 다음 프레임 시작)이고, 소유 Actor가 아직 Constructed면 그 FinishSpawning이
+    // 맡는다. 실패하면 AddComponent처럼 Component를 정리 대기로 두고 그 오류다. 장부 밖
+    // StaleHandle, Constructed가 아니면 InvalidArgument.
+    Result<void> FinishComponentRegeneration(ObjectHandle component) noexcept;
+
     // 되살릴 수 있게 파괴를 요청한다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.7절 —
     // 에디터 삭제의 undo). 요청 때 CollectSubtree(actor) 목록을 빈 hold에 등록하고, 정리 단계의
     // 회수 요청 뒤 부분 트리의 이름을 Discard로 놓는다(새 객체가 그 이름을 쓸 수 있고 되살리기가 옛
@@ -2058,6 +2105,12 @@ private:
     // 참으로 둔다(spawn 묶음이면 Actor의 Spawn 실패로 올린다 — ScriptRuntime 11장 14절 EI3b1a).
     Result<void> AdvanceComponent(ObjectHandle actor, ObjectHandle component,
                                   bool* externalFault = nullptr) noexcept;
+    // AddComponentAt의 목록 끝 자리다.
+    static constexpr usize AppendComponentPosition = ~static_cast<usize>(0);
+    // AddComponent 본체다: position은 소유 목록 안 자리(끝을 넘으면 끝), advance가 거짓이면 hook
+    // 단계를 미룬다(AddComponentForRegeneration — Constructed로 남는다).
+    Result<ObjectHandle> AddComponentAt(ObjectHandle actor, TypeId type, usize position,
+                                        bool advance) noexcept;
     // Actor 단계에 아직 못 미친 Component를 모두 진행한다(hook이 추가한 Component 포함).
     // 외부 통로 fault로 Component를 제거했으면 거기서 멈추고 참이다.
     bool AdvanceComponents(ObjectHandle actor) noexcept;

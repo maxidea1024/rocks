@@ -51,6 +51,18 @@ Result<ObjectHandle> FindAdvancedCopySource(void* user, AssetId original) noexce
     return packages.Registry().FindChild(packages.Access(), info->package, StringView());
 }
 
+// 묶음 원본 bulk 읽기다(열린 원본 패키지 저장소 — 기록 hook이 원본 본문을 읽는다, G1).
+Result<Span<const uint8>> ReadAdvancedCopySourceBulk(void* user, AssetId original,
+                                                     const BulkDataRef& ref) noexcept {
+    auto& packages = *static_cast<EditorPackageSet*>(user);
+    const EditorPackageInfo* info = packages.Find(original);
+    if (info == nullptr || info->store == nullptr) {
+        return Result<Span<const uint8>>::Failure(ErrorCode::NotFound);
+    }
+
+    return info->store->ReadBulk(ref);
+}
+
 } // namespace
 
 Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items,
@@ -227,7 +239,8 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
     {
         const ObjectAccessContext access = Packages().Access();
         AssetDuplicateGroup sources(*allocator_, Packages().Registry(), access, *hooks,
-                                    remap.View(), &FindAdvancedCopySource, &Packages());
+                                    remap.View(), &FindAdvancedCopySource, &Packages(),
+                                    &ReadAdvancedCopySourceBulk);
 
         AssetDuplicateResult result(*allocator_);
         AssetOperationReport step(*allocator_);

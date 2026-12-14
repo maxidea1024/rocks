@@ -118,10 +118,14 @@ TextToolInvariant::TextToolInvariant() noexcept : file(TextAllocator()), source(
 
 TextToolCommand::TextToolCommand(StringView name, StringView usage,
                                  CommandletOutput& output) noexcept
-    : allocator_(TextAllocator()), files_(platform::PhysicalFileSystem()), output_(output),
-      name_(name), usage_(usage), repository_(allocator_), project_(allocator_),
-      failedPath_(allocator_), roots_(allocator_), pluginNames_(allocator_),
-      invariants_(allocator_), bytes_(allocator_) {
+    : TextToolCommand(name, usage, output, platform::PhysicalFileSystem()) {
+}
+
+TextToolCommand::TextToolCommand(StringView name, StringView usage, CommandletOutput& output,
+                                 platform::FileSystem& files) noexcept
+    : allocator_(TextAllocator()), files_(files), output_(output), name_(name), usage_(usage),
+      repository_(allocator_), project_(allocator_), failedPath_(allocator_), roots_(allocator_),
+      pluginNames_(allocator_), invariants_(allocator_), bytes_(allocator_) {
 }
 
 Result<int32> TextToolCommand::Failed(ErrorCode error) noexcept {
@@ -253,12 +257,26 @@ Result<void> TextToolCommand::JoinPath(StringView directory, StringView name,
 
 Result<void> TextToolCommand::Collect(bool invariants) noexcept {
     collectInvariants_ = invariants;
+    walkCode_ = true;
+    return Gather();
+}
+
+Result<void> TextToolCommand::CollectRoots() noexcept {
+    walkCode_ = false;
+    return Gather();
+}
+
+Result<void> TextToolCommand::Gather() noexcept {
     base_ = repository_.View();
     if (auto added = AddRoot(ToolEngineLocalizationFolder, StringView()); !added) {
         return added;
     }
 
     for (const StringView folder : ToolEngineSourceFolders) {
+        if (!walkCode_) {
+            break;
+        }
+
         if (auto walked = Walk(folder, folder == ToolProgramsFolder, IndexNone, 0); !walked) {
             return walked;
         }
@@ -274,8 +292,10 @@ Result<void> TextToolCommand::Collect(bool invariants) noexcept {
             return added;
         }
 
-        if (auto walked = Walk(ToolSourceFolder, false, IndexNone, 0); !walked) {
-            return walked;
+        if (walkCode_) {
+            if (auto walked = Walk(ToolSourceFolder, false, IndexNone, 0); !walked) {
+                return walked;
+            }
         }
 
         if (auto plugins = CollectPlugins(ToolPluginsFolder); !plugins) {
@@ -336,6 +356,10 @@ Result<void> TextToolCommand::CollectPlugins(StringView folder) noexcept {
 
         if (auto added = AddRoot(localization.View(), ToolLastName(plugin.View())); !added) {
             return added;
+        }
+
+        if (!walkCode_) {
+            continue;
         }
 
         String source(allocator_);
