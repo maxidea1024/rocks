@@ -385,8 +385,10 @@ Result<void> CopyPrefabEditPlacement(const PrefabPlacement& source, PrefabPlacem
     out.instanceGuid = source.instanceGuid;
     out.baseRevision = source.baseRevision;
     out.transform = source.transform;
+    out.layerRevisions.Clear();
     out.entityFrame.Clear();
-    if (!out.entityFrame.TryAppend(source.entityFrame.View())) {
+    if (!out.layerRevisions.TryAppend(source.layerRevisions.View()) ||
+        !out.entityFrame.TryAppend(source.entityFrame.View())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 

@@ -120,12 +120,20 @@ Result<void> ShellMenus::Register() noexcept {
 }
 
 Result<void> ShellMenus::RegisterFile() noexcept {
-    // File: Open Level...·Save Current Level 명령 항목(글·단축키·켜짐은 Strata.MainFrame 명령 —
-    // 26장 STD89, 33.13절 4)과 맨 끝 Exit 묶음(UE "Exit" 묶음).
+    // File: New Level...·Open Level...·Save Current Level 명령 항목(글·단축키·켜짐은
+    // Strata.MainFrame 명령 — 26장 STD89, 33.13절 4, 38장 세부 4)과 맨 끝 Exit 묶음(UE "Exit"
+    // 묶음).
     auto added = registry_.AddEntry(owner_, ShellFileMenuName, ShellFileLevelSection,
                                     {.kind = MenuEntryKind::Command,
-                                     .name = ShellOpenLevelEntry,
-                                     .command = MainFrameOpenLevelCommand});
+                                     .name = ShellNewLevelEntry,
+                                     .command = MainFrameNewLevelCommand});
+    if (added) {
+        added = registry_.AddEntry(owner_, ShellFileMenuName, ShellFileLevelSection,
+                                   {.kind = MenuEntryKind::Command,
+                                    .name = ShellOpenLevelEntry,
+                                    .command = MainFrameOpenLevelCommand});
+    }
+
     if (added) {
         added = registry_.AddEntry(owner_, ShellFileMenuName, ShellFileLevelSection,
                                    {.kind = MenuEntryKind::Command,

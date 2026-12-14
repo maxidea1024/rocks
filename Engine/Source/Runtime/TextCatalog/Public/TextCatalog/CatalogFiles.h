@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
@@ -74,6 +75,49 @@ struct TextCatalogDiagnostic {
     uint32 line = 0;
     uint32 column = 0;
     String message;
+    // 파일 전체를 거부한 진단이다(크기 초과, JSON5 문법, 파일 머리 — 8.3절 "파일 감시와
+    // 재게시"). 화면 알림(TextService::OnFileRejected)의 원천이다.
+    bool fileRejected = false;
+};
+
+// 번역 파일마다 마지막으로 받은 내용(파일 머리를 통과한 byte)이다(Docs/Design/Localization 8.3절
+// "파일 감시와 재게시", LZ3e). ReadCultureCatalog에 넘기면 파일 거부(크기 초과·JSON5 문법·파일
+// 머리) 때 그 경로의 이전 내용으로 항목을 읽는다 — 번역자가 저장 중 실수해도 화면이 원문으로
+// 바뀌지 않게. 경로는 읽기가 만든 그대로(`<루트>/<폴더>/<파일>`)로 비교한다. 지운 파일의 기억도
+// 남는다. 데이터는 문구 allocator에 둔다.
+//
+// 스레드: 한 기억을 두 읽기가 동시에 쓰지 않는다(TextService는 게임 스레드에서만 쓴다).
+//
+// 사용 예:
+//   TextCatalogFileMemory memory;
+//   auto first = ReadCultureCatalog(files, roots, ko, TextCatalogReadMode::Preview, &memory);
+//   // 번역자가 파일을 깨뜨려 저장해도 다음 읽기는 이전 항목을 보이고 Error 진단을 낸다.
+//   auto again = ReadCultureCatalog(files, roots, ko, TextCatalogReadMode::Preview, &memory);
+class ROCKS_TEXTCATALOG_API TextCatalogFileMemory final {
+public:
+    TextCatalogFileMemory() noexcept;
+    ~TextCatalogFileMemory() noexcept;
+    TextCatalogFileMemory(const TextCatalogFileMemory&) = delete;
+    TextCatalogFileMemory& operator=(const TextCatalogFileMemory&) = delete;
+
+    // 기억한 파일 수다.
+    usize Size() const noexcept {
+        return paths_.Size();
+    }
+
+    // path의 내용을 기억하는지다.
+    bool Contains(StringView path) const noexcept;
+
+    // path의 기억한 내용이다. 없으면 nullptr이고, 다음 Remember까지 유효하다.
+    const Array<uint8>* Find(StringView path) const noexcept;
+
+    // path의 내용을 bytes로 바꾼다(없으면 더한다). 오류: 할당 실패(그때 이전 기억은 그대로다).
+    Result<void> Remember(StringView path, Span<const uint8> bytes) noexcept;
+
+private:
+    Array<String> paths_;
+    // paths_와 같은 순서의 내용이다(UniquePtr라 배열이 자라도 내용은 옮겨지지 않는다).
+    Array<UniquePtr<Array<uint8>>> contents_;
 };
 
 // 읽기 결과다. catalog의 culture는 언어 폴더 태그, revision은 이 프로세스에서 읽을 때마다 새
@@ -102,6 +146,11 @@ struct TextCatalogReadResult {
 // 키, 언어 파일 사이 중복 키). 확정 항목의 revision은 translatedFrom의 revision이라 원문이
 // 바뀌었으면 해석이 원문을 보인다(LD4).
 //
+// memory(없어도 된다)가 있으면 파일 머리를 통과한 파일의 byte를 기억하고, 파일 거부(크기 초과·
+// JSON5 문법·파일 머리 — 진단 fileRejected) 때 그 경로를 기억하면 이전 내용으로 항목을 읽고
+// Warning 진단 "the previous content of the file is used until it is fixed"를 더한다. 기억이 없으면
+// 그 파일의 항목은 없다(원문이 보인다). 쿠킹·도구는 memory 없이 부른다.
+//
 // 오류:
 // - culture가 비었거나 원문 언어 폴더(SourceCultureFolder)면, 빈 루트가 있으면 InvalidArgument.
 // - 같은 키가 원문 파일 둘에서 다른 원문이면 AlreadyExists(두 파일을 Error 로그에 남긴다).
@@ -121,6 +170,7 @@ struct TextCatalogReadResult {
 //   if (read) { store.Publish(read.Value().catalog); }
 ROCKS_TEXTCATALOG_API Result<TextCatalogReadResult>
 ReadCultureCatalog(platform::FileSystem& files, Span<const StringView> roots,
-                   const CultureTag& culture, TextCatalogReadMode mode) noexcept;
+                   const CultureTag& culture, TextCatalogReadMode mode,
+                   TextCatalogFileMemory* memory = nullptr) noexcept;
 
 } // namespace rocks

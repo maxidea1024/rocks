@@ -64,6 +64,7 @@ EI5a(Sparks `Tag`·`TagSet`)는 TD1·TD2 뒤에 한다. 그래프 왕복 시험�
 - 명시 태그 정렬 배열과, 명시 태그와 그 모든 조상의 정렬 배열(닫힘)을 함께 갖는다(UE `FGameplayTagContainer`의 `ParentTags` 캐시와 같다). 사전 포인터를 쥔다(같은 사전의 번호만 — 다른 사전의 집합끼리 연산은 계약 위반 Fatal).
 - `Has(tag)`(부모 포함 — 닫힘에서 이진 탐색, UE `HasTag`), `HasExact(tag)`(명시에서), `HasAny(set)`·`HasAll(set)`(상대의 명시 태그마다 `Has` — 빈 상대면 각각 false·true, UE와 같다), `HasAnyExact`·`HasAllExact`, `TryAdd`(닫힘에 없는 조상만 넣는다, `Result<bool>`)·`Remove`(닫힘은 남은 명시 태그의 조상만 남긴다 — 할당 없음), `Clear`, `Count`·`IsEmpty`·`Tags()`(명시)·`TagsWithParents()`(닫힘).
 - 할당: allocator를 받는 컨테이너다. 성장 실패는 `Result`(OutOfMemory)다.
+- **태그 소유 interface**(UE `IGameplayTagAssetInterface` — [AI 런타임](AiRuntime/08-StandardNodes.ko.md) 8.19절): `ITagOwner`(`Tags/ITagOwner.h`, `ROCKS_INTERFACE(NativeOnly)`)를 World 객체가 구현한다. `OwnedTags()`는 객체가 쥔 `TagIdSet` 포인터(null = 태그 없음 — 복사하지 않는다), `HasMatchingTag(TagId)`·`HasAllMatchingTags(Span<const TagId>)`·`HasAnyMatchingTags(Span<const TagId>)`는 virtual이고 기본은 그 집합의 `Has`다(빈 목록은 각각 참·거짓). 판정 방식 열거 `TagMatchType`(`Any`·`All` — UE `EGameplayContainerMatchType`)도 둔다. 쓰는 쪽은 `ObjectHandle`을 빌려 `ObjectCast`로 찾는다.
 
 ## 6. 저장 값(TD2)
 
@@ -98,6 +99,7 @@ UE `FGameplayTagQuery`와 같은 식 트리(`AnyTagsMatch`·`AllTagsMatch`·`NoT
 
 - 개정 1(2026-12-11): 첫 설계(TD1–TD4, UE 5.8 GameplayTags 대조).
 - 개정 5(2026-12-12): 7절 여러 Engine의 사전 결합(결합 목록·번호 일치 확인·남은 사전으로 다시 결합).
+- 개정 6(2026-12-14): 5절 태그 소유 interface `ITagOwner`·`TagMatchType`(AI 런타임 AI4c1).
 - 개정 4(2026-12-11): TD2b 구현(11.3절) — 폴더 읽기 `TryAddDirectory`, `UnbindNativeTags(dictionary)`, Engine·World 연결.
 - 개정 3(2026-12-11): TD2를 TD2a(저장 값·변환)·TD2b(Engine·World)로 나누고 TD2a 구현(11.2절).
 - 개정 2(2026-12-11): TD1 구현(11절). 같은 이름 선언의 id 합치기 규칙(적은 id 우선), redirect 옛 이름이 태그면 오류, API 이름(`Try*`·`BindNativeTags`·`ROCKS_DECLARE_TAG(api, variable)`)을 확정했다.

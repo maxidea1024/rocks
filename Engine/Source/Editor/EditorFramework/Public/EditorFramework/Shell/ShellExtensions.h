@@ -5,6 +5,7 @@
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetPickerExtension.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/PathPickerExtension.h>
 #include <EditorFramework/Shell/ReferenceViewerExtension.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 
@@ -204,6 +205,20 @@ public:
     Result<SharedPtr<ui::Element>> MakeAssetPicker(AssetPickerArgs args,
                                                    AssetPickerConfig&& config) noexcept;
 
+    // 경로 선택기 공장을 등록한다(Docs/Design/RocksStrata/38-StartupLevel.ko.md 세부 5 — 하나).
+    // 토큰을 놓으면 공장(그 lease)을 놓는다 — 이미 만든 선택기는 lease 사본으로 코드를 보존한다.
+    // 오류: 공장 없음 InvalidArgument, 이미 있음 AlreadyExists.
+    Result<ShellExtensionToken> RegisterPathPicker(PathPickerExtension&& extension) noexcept;
+
+    bool HasPathPicker() const noexcept {
+        return pathPicker_.make.IsBound();
+    }
+
+    // 등록한 공장으로 경로 선택기를 만든다(args.lease에 확장 lease 사본을 넣는다). 오류: 공장 없음
+    // NotFound, 공장이 빈 element를 돌려줌 InvalidArgument, 그 밖은 공장의 오류.
+    Result<SharedPtr<ui::Element>> MakePathPicker(AssetPickerArgs args,
+                                                  PathPickerConfig&& config) noexcept;
+
     // Reference Viewer 열기를 등록한다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.14절 4 —
     // 하나). 토큰을 놓으면 함수(그 lease)를 놓는다. 오류: 함수 없음 InvalidArgument, 이미 있음
     // AlreadyExists.
@@ -263,6 +278,9 @@ private:
     // 에셋 선택기 공장과 그 토큰 handle이다(없으면 0).
     AssetPickerExtension picker_{};
     uint64 pickerHandle_ = 0;
+    // 경로 선택기 공장과 그 토큰 handle이다(없으면 0).
+    PathPickerExtension pathPicker_{};
+    uint64 pathPickerHandle_ = 0;
     // Reference Viewer 열기와 그 토큰 handle이다(없으면 0).
     ReferenceViewerExtension referenceViewer_{};
     uint64 referenceViewerHandle_ = 0;

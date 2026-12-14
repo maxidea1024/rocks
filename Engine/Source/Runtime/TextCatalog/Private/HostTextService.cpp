@@ -1,5 +1,6 @@
 #include <TextCatalog/HostTextService.h>
 #include "TextCatalogLog.h"
+#include <Base/Compiler.h>
 #include <Core/Text/String.h>
 #include <Localization/TextMemory.h>
 #include <TextCatalog/StartupCulture.h>
@@ -69,6 +70,20 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
         Log::Error(textcatalog::LogTextCatalog, "The text service could not be created ({Error})",
                    ErrorCodeName(service.Error()));
         return service;
+    }
+
+    // 감시는 첫 읽기 전에 연다(그 사이 저장도 첫 sync에서 다시 읽는다). hook을 먼저 걸어 열린
+    // 감시가 Poll되지 않는 일이 없게 한다. 감시는 개발 편의라 실패해도 시작은 계속한다.
+    if (desc.config != nullptr && !IsReleaseBuild) {
+        auto watched = service.Value()->ReloadAtConfigSync(*desc.config);
+        if (watched) {
+            watched = service.Value()->StartWatching();
+        }
+
+        if (!watched) {
+            Log::Warning(textcatalog::LogTextCatalog, "Translation files are not watched ({Error})",
+                         ErrorCodeName(watched.Error()));
+        }
     }
 
     OsUiLanguages os;

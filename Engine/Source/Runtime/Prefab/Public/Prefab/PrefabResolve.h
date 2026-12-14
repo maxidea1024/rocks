@@ -211,24 +211,27 @@ ResolvePrefabResolveInput(Allocator& allocator, TypeRegistry& types,
 // 표지를 지닌다, Docs/Design/Prefab 15.29.15절).
 inline constexpr StringView PrefabLayeredDomain = "Rocks.Prefab.Layered.v1";
 
-// 편집기 층 원형이다(Docs/Design/Prefab 15.29.15·15.29.16절): base(펼친 기준 원형 — Editor) 위에
-// set의 NestedInstance 추가 노드마다 nested[i](그 prefab의 펼친 원형 — 같은 순서)를 접두 [G] 층으로
-// 펼친 원형 하나다. "기준 + NestedInstance 뼈대만 가진 가상 variant"를
-// ResolvePrefabResolveInput으로 펼치므로(기준·층 원형은 캐시 원형 항목 — 그 아래를 걷지 않는다) 층
-// 노드는 원형 노드(경로 [G, …], NodeEntity = 주소 Entity)이고 층 root 경로 행 transform은 G의
-// transform이다. 결과는 기준의 (Asset, ResolvedRevision)을 지니고 LayeredNested()가 그
-// NestedInstance 표다. 값·key·삭제· Object 항목은 넣지 않는다(추적 spawn이 이 원형 위에 set을
-// 적용한다). 결과를 캐시에 넣지 않는다. names는 base·nested를 만든 공급과 같은 pool이어야 한다.
-// Game 스레드에서 부른다(편집기).
+// 층 원형이다(Docs/Design/Prefab 15.29.15·15.29.16절, Cooked는 29-Pf8Cook.ko.md 16.37.3절 B9 2):
+// base (펼친 기준 원형 — Editor 또는 Cooked, nested도 같은 구성) 위에 set의 NestedInstance 추가
+// 노드마다 nested[i](그 prefab의 펼친 원형 — 같은 순서)를 접두 [G] 층으로 펼친 원형 하나다. "기준 +
+// NestedInstance 뼈대만 가진 가상 variant"를 ResolvePrefabResolveInput으로 펼치므로(기준·층 원형은
+// 캐시 원형 항목 — 그 아래를 걷지 않는다) 층 노드는 원형 노드(경로 [G, …], NodeEntity = 주소
+// Entity)이고 층 root 경로 행 transform은 G의 transform이다. 결과는 기준의 (Asset,
+// ResolvedRevision)을 지니고 LayeredNested()가 그 NestedInstance 표다. 값·key·삭제· Object 항목은
+// 넣지 않는다(추적 spawn이 이 원형 위에 set을 적용한다). 결과를 캐시에 넣지 않는다. names는
+// base·nested를 만든 공급과 같은 pool이어야 한다. leases(null 가능)는 결과 원형이 사는 동안 쥘 상주
+// lease다(게임 형태 공급의 기준·층 lease — 성공 실패와 무관하게 계약 검사를 지나면 옮겨 가고 배열은
+// 빈다). lease를 쥔 원형은 게임 형태 PrefabWorld 추적 항목만 쥐어야 한다(AssetManager가 원형보다
+// 오래 산다 — B9 3). Game 스레드에서 부른다.
 //
 // 사용 예(편집기 열기):
 //   auto layered = MakePrefabLayeredArchetype(allocator, types, names, base, overrides,
-//                                             nestedArchetypes.View(), &diagnostic);
+//                                             nestedArchetypes.View(), nullptr, &diagnostic);
 //
 // 오류(failure 진단 — asset은 기준 에셋 또는 실패한 층 prefab): 계약 위반 InvalidArgument와 Error
-// 로그(base·names null, Editor가 아니거나 층 원형인 base·nested, NestedInstance 수와 nested 수 다름
-// 또는 0, nested[i] 에셋이 i번째 NestedInstance prefab이 아님, 같은 prefab의 두 원형 키 다름),
-// 깊이(1 + nested[i] MaxNestingHeight() > MaxPrefabNestingDepth) CapacityExceeded·
+// 로그(base·names null, 층 원형인 base·nested, base와 구성이 다른 nested, NestedInstance 수와
+// nested 수 다름 또는 0, nested[i] 에셋이 i번째 NestedInstance prefab이 아님, 같은 prefab의 두 원형
+// 키 다름), 깊이(1 + nested[i] MaxNestingHeight() > MaxPrefabNestingDepth) CapacityExceeded·
 // PrefabDepthExceeded와 Error 로그,
 // ResolvePrefabResolveInput의 오류(노드 수 PrefabNodeLimit, 깊이·경로, 주소 겹침
 // PrefabDuplicateNodeGuid 등 — 실패하면 Error 로그 한 줄 더), 할당 실패.
@@ -237,7 +240,7 @@ MakePrefabLayeredArchetype(Allocator& allocator, TypeRegistry& types, NamePool* 
                            const SharedPtr<const PrefabArchetype>& base,
                            const PrefabOverrideSet& set,
                            Span<const SharedPtr<const PrefabArchetype>> nested,
-                           AssetDiagnostic* failure = nullptr) noexcept;
+                           Array<AssetLease>* leases, AssetDiagnostic* failure = nullptr) noexcept;
 
 // 집합 펼치기 가상 뿌리 항목 id의 DeriveGuid 도메인이다(해석 입력 색인 열쇠로만 쓴다 — 결과 원형은
 // 기준 표지를 지닌다, Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B6).
@@ -245,24 +248,27 @@ inline constexpr StringView PrefabExpandSetDomain = "Rocks.Prefab.Expand.v1";
 
 // base(평범한 펼친 원형 — 구성은 base의 것) 위에 set 전부를 적용한 원형 하나다(Docs/Design/Prefab/
 // 29-Pf8Cook.ko.md 16.37.3절 B6 — 레벨 배치 쿠커가 배치 집합을 편집기·쿠킹 원형 위에서 미리 펼쳐
-// 본다). "기준 base·overrides set인 가상 variant"를 ResolvePrefabResolveInput으로 펼치므로 적용
-// 규칙은 같은 구성의 spawn과 같다(Cooked면 고아·검토 항목 거부 — Docs/Design/Prefab 13.6.4절).
-// 결과는 base의 (Asset, ResolvedRevision)을 지니고 VariantBase()는 base 에셋이다. ResolveIssues()가
-// 적용 진단이다. 결과를 캐시에 넣지 않는다. names는 base를 만든 공급과 같은 pool이어야 한다.
-// 쿠킹 실행기 또는 Game 스레드에서 부른다(types를 쓰는 스레드).
+// 본다). nested는 set의 NestedInstance 추가 노드 순서의 G 원형이다(base와 같은 구성의 평범한 원형,
+// 에셋 = 그 노드 prefab — NestedInstance가 없으면 빈다, 16.37.3절 B9 5). "기준 base·overrides set인
+// 가상 variant"(G는 캐시 원형 항목 — variant 게임 펼침과 같은 길)를 ResolvePrefabResolveInput으로
+// 펼치므로 적용 규칙은 같은 구성의 spawn과 같다(Cooked면 고아·검토 항목 거부 —
+// Docs/Design/Prefab 13.6.4절). 결과는 base의 (Asset, ResolvedRevision)을 지니고 VariantBase()는
+// base 에셋이다. ResolveIssues()가 적용 진단이다. 결과를 캐시에 넣지 않는다. names는 base를 만든
+// 공급과 같은 pool이어야 한다. 쿠킹 실행기 또는 Game 스레드에서 부른다(types를 쓰는 스레드).
 //
 // 사용 예(레벨 배치 쿠커):
 //   auto checked = ExpandPrefabOverrideSet(allocator, types, names, cookedArchetype,
-//                                          placement.overrides, &diagnostic);
+//                                          placement.overrides, cookedLayers.View(), &diagnostic);
 //   if (!checked) { ... diagnostic.code ... }
 //
-// 오류(failure 진단 — asset은 base 에셋): base·names null·층 원형 base InvalidArgument와 Error
-// 로그, set의 NestedInstance 추가 노드 Unsupported·PrefabOverridePathInvalid와 Error 로그(층
-// 원형은 MakePrefabLayeredArchetype), ResolvePrefabResolveInput의 오류(Cooked 적용의 거부 진단,
+// 오류(failure 진단 — asset은 base 에셋): base·names null·층 원형 base, nested가 NestedInstance와
+// 수·에셋·구성이 맞지 않거나 층 원형, 같은 prefab의 두 원형 키 다름 InvalidArgument와 Error 로그,
+// ResolvePrefabResolveInput의 오류(Cooked 적용의 거부 진단,
 // 노드 수 PrefabNodeLimit 등 — 실패하면 Error 로그 한 줄 더), 할당 실패.
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 ExpandPrefabOverrideSet(Allocator& allocator, TypeRegistry& types, NamePool* names,
                         const SharedPtr<const PrefabArchetype>& base, const PrefabOverrideSet& set,
+                        Span<const SharedPtr<const PrefabArchetype>> nested,
                         AssetDiagnostic* failure = nullptr) noexcept;
 
 // set의 NestedInstance 추가 노드 목록(순서·NodeGuid·prefab·transform — transform은 성분이 정확히

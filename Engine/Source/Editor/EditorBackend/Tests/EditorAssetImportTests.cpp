@@ -21,6 +21,7 @@
 // 실패한다. ImportStatus는 원본 변경을 보인다. 거부될 재임포트·undo(원본 없음·참조 기록·peers 밖
 // 디스크·열린 참조자)는 버리기여도 아무것도 닫지 않고(개정 5), 묶음 안 삭제 + 임포트(Replace)는
 // 기록 하나로 되돌리고 다시 한다. FindFreePath는 복제 규칙 후보 중 빈 경로(예약 키 제외),
+// IsPathAvailable은 경로 자체의 점유,
 // RevertGroupStep은 묶음 대기 기록의 마지막 단계를 되돌리고 뺀다(23장 23.4절 세부 3·4).
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -429,6 +430,17 @@ TEST(EditorAssetImport_FreePathAndRevert) {
     CHECK(ErrorOf(session.FindFreePath("/Game/Bad Name", {}, free, report)) ==
               ErrorCode::InvalidArgument &&
           report.diagnostic.code == AssetDiagnosticCode::InvalidPath && free.IsEmpty());
+
+    // IsPathAvailable은 그 경로 자체만 본다 — 숫자만인 이름도 그대로다(FindFreePath는 `_2`부터).
+    auto rockFree = session.IsPathAvailable("/game/rock", report);
+    CHECK(rockFree && !rockFree.Value());
+    auto digitsFree = session.IsPathAvailable("/Game/2024", report);
+    CHECK(digitsFree && digitsFree.Value());
+    REQUIRE(session.FindFreePath("/Game/2024", {}, free, report));
+    CHECK(free.View() == "/Game/2024_2");
+    auto badFree = session.IsPathAvailable("/Game/Bad Name", report);
+    CHECK(ErrorOf(badFree) == ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::InvalidPath);
 
     // 묶음 밖·빈 묶음은 되돌릴 단계가 없다.
     CHECK(ErrorOf(session.RevertGroupStep(report)) == ErrorCode::NotReady);

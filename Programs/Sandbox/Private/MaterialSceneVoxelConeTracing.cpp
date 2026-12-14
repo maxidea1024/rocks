@@ -779,6 +779,16 @@ void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadb
     }
 }
 
+void CheckVoxelInjectionReuse(const char* label, const ShadingModelSceneReadback& run,
+                              ShadingModelSceneCheck check) noexcept {
+    printf("    %s scene V single bounce: direct frame injected levels 0x%x\n", label,
+           run.voxelInjectedLevels);
+    check(run.voxelSettings.bounces == 1, "scene V reuse run uses a single bounce");
+    check(run.voxelInjectedLevels == 0,
+          "scene V single bounce reuses the unchanged voxel radiance on the direct frame");
+    CheckVoxelRadiance(label, run, run.voxel[VoxelSceneDeferredPath], check);
+}
+
 // 시간 필터 대조의 섞인 픽셀·새로 들어온 픽셀 하한과 V 허용이다.
 constexpr rocks::uint32 VoxelSceneMinTemporalBlended = 10000;
 constexpr rocks::uint32 VoxelSceneMinTemporalFresh = 50;

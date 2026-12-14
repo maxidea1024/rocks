@@ -28,6 +28,10 @@ struct HostTextServiceDesc {
     // OS UI 언어 목록을 쓸지다. 사람 없는 실행(self-test·snapshot)은 거짓으로 둔다 — 화면과 로그가
     // 기계의 OS 언어에 따라 달라지지 않게.
     bool useOsLanguages = true;
+    // 번역 파일 감시를 걸 설정 문맥이다(8.3절 "파일 감시와 재게시"). 있고 출시 빌드가 아니면
+    // StartWatching과 ReloadAtConfigSync를 부른다(엔진 프레임 sync 지점에서 재게시). 프레임마다
+    // 설정을 sync하지 않는 호스트(UiDemo)는 비워 둔다. 서비스보다 오래 살아야 한다.
+    config::ConfigContext* config = nullptr;
 };
 
 // 루트(엔진, 그다음 프로젝트의 LocalizationContentPath — 폴더가 없어도 된다)로 TextService를
