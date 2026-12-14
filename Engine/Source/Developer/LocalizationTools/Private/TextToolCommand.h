@@ -11,6 +11,7 @@
 #include <Localization/CultureTag.h>
 #include <LocalizationTools/TextSync.h>
 #include <Platform/File.h>
+#include <TextCatalog/CatalogFiles.h>
 
 // text-* 명령이 함께 쓰는 부분이다(Docs/Design/Localization 7.7절 "LZ3i 구현 규칙" — 도구 명령
 // 공통, 7.3절 "루트와 모듈 찾기"). 인자 `--root`·`--project`, 저장소·프로젝트의 루트와 모듈 찾기,
@@ -101,6 +102,11 @@ public:
     // 이미 경고했을 수 있다). 오류: IO 실패(FailedAt)·할당 실패.
     Result<void> ListCultures(Array<CultureTag>& out, Array<String>& skipped) noexcept;
 
+    // 언어 파일 진단이 이 명령에서 처음인지 보고, 처음이면 기억한다(참). 원문 언어 파일은 언어마다
+    // 다시 읽으므로 그 진단은 언어마다 같다 — text-check·text-status가 한 번만
+    // 낸다(수준·파일·행·열·메시지가 모두 같으면 같은 진단). 오류: 할당 실패.
+    Result<bool> FirstDiagnostic(const TextCatalogDiagnostic& diagnostic) noexcept;
+
     // 저장소·프로젝트 폴더 가운데 path를 담는 가장 긴 폴더 기준의 상대 경로다(없으면 그대로).
     StringView Shown(StringView path) const noexcept;
 
@@ -173,6 +179,8 @@ private:
     Array<TextSyncRoot> roots_;
     Array<String> pluginNames_;
     Array<TextToolInvariant> invariants_;
+    // 낸 언어 파일 진단(정렬 — FirstDiagnostic)이다.
+    Array<String> shownDiagnostics_;
     Array<uint8> bytes_;
     usize modules_ = 0;
     usize texts_ = 0;
