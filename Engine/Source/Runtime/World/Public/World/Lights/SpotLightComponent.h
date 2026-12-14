@@ -35,7 +35,7 @@ public:
     }
 
     // Lumens는 원뿔 입체각으로 나눈다(UE SpotLightComponent.cpp:79).
-    float ComputeLightBrightness() const noexcept override;
+    float BrightnessFromIntensity(float intensity) const noexcept override;
 
     float InnerConeAngle() const noexcept {
         return innerConeAngle_;

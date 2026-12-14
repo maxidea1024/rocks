@@ -340,8 +340,8 @@ public:
 
     // 게시 세대다(Docs/Design/RocksStrata 22장 STD45 — 화면이 "바뀌었으면 다시 모으기"에 쓴다).
     // 0은 아직 게시가 없음이고, 항목·진단을 바꾸는 확정(Rebuild·RebuildMount·Refresh·RefreshPaths·
-    // CommitRefresh·MarkRootLost)마다, AddFolder마다, 그리고 Rebuild가 색인을 비울 때(실패해 빈 채
-    // 남아도) 오른다. 실패한 준비는 올리지 않는다. 같은지 비교에만 쓴다.
+    // CommitRefresh·MarkRootLost)마다, AddFolder·RemoveFolder마다, 그리고 Rebuild가 색인을 비울
+    // 때(실패해 빈 채 남아도) 오른다. 실패한 준비는 올리지 않는다. 같은지 비교에만 쓴다.
     //
     // 사용 예:
     //   if (index.Revision() != seen) { seen = index.Revision(); Rebuild list; }
@@ -399,7 +399,8 @@ public:
                            Array<const AssetIndexEntry*>& out) const noexcept;
 
     // mount의 폴더를 비교 키 순으로 out에 붙인다(7.1절 25 A2j — 빈 폴더 포함, 마운트 뿌리 제외).
-    // 포인터는 다음 게시·AddFolder까지만 쓴다. 오류: 할당 실패.
+    // 포인터는 다음 게시·AddFolder·RemoveFolder까지만 쓴다(RemoveFolder는 원소를 당긴다 — 여럿을
+    // 차례로 지우려면 경로를 먼저 복사해 둔다). 오류: 할당 실패.
     //
     // 사용 예:
     //   Array<const AssetIndexFolder*> folders(allocator);
@@ -413,6 +414,20 @@ public:
     // 않는다 — 감시 갱신이 맞춘다), 할당 실패. 준비한 게시(PrepareRefresh*)와 그 확정 사이에
     // 부르지 않는다.
     Result<void> AddFolder(platform::FileSystem& files, StringView path) noexcept;
+
+    // 빈 폴더 path("/Game/Props/Old") 하나를 디스크와 기록에서 지운다(RocksStrata 36장 36.3절 11 —
+    // UE DeleteFolders의 빈 폴더 지우기). 디스크에 이미 없으면 기록만 뺀다. Revision이 오른다.
+    // 오류: 경로 규칙 위반·마운트뿐·배치에 없는 마운트 InvalidArgument, 그 폴더 기록이 없음
+    // NotFound, 그 아래 항목·폴더 기록이나 에셋이 아닌 파일이 있음 AlreadyExists(기록은 남는다),
+    // 그 밖의 디렉터리 지우기 실패는 그 파일 오류, 할당 실패. 하위 폴더는 부르는 쪽이 깊은 것부터
+    // 먼저 지운다. 준비한 게시와 그 확정 사이에 부르지 않는다. removedPath가 있으면 지운 기록의
+    // 논리 경로(디스크 이름 그대로 — path가 대소문자만 달라도)를 받는다(되돌리기가 그 이름으로
+    // 다시 만든다). 디스크 이름도 기록의 이름을 쓴다.
+    //
+    // 사용 예:
+    //   if (auto removed = index.RemoveFolder(files, "/Game/Props/Old"); !removed) { /* 알림 */ }
+    Result<void> RemoveFolder(platform::FileSystem& files, StringView path,
+                              String* removedPath = nullptr) noexcept;
 
     // 대표 타입이 type인 항목을 붙인다. types가 있으면 등록된 타입의 파생도 포함한다(등록되지 않은
     // 타입은 정확 일치만 — 7.1절 11). 오류: type이 0이면 InvalidArgument, 할당 실패, TypeRegistry

@@ -34,6 +34,13 @@ class ScriptSession;
 // 포함)는 `Error.SpawnFailed`와 원인 Warning이다.
 inline constexpr Guid ScriptWorldSpawnActorFunctionId{0x53575341ull, 0x5350415701ull};
 
+// 내장 host 정의 엔진 함수 `actor.AddComponent(type: Class<Component>): Result<Component>`의 schema
+// 함수 ID다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.25절 b5-D3 — schema의 Actor 타입이 이
+// ID로 선언한다, effects spawn). 값으로 고른 component 클래스를 수신 Actor에 붙이고 새 component의
+// Awake·Enable은 부른 조각 안에서 중첩으로 돈다. 실패(죽음·파괴 대기 Actor, abstract·미등록 클래스,
+// 규칙 위반, Awake·Enable fault)는 `Error.SpawnFailed`와 원인 Warning이다.
+inline constexpr Guid ScriptWorldAddComponentFunctionId{0x53574143ull, 0x4144444301ull};
+
 // ScriptSession이 runtime을 만들 때 공급자를 넣는 확장이다(Docs/Design/ScriptRuntime/
 // 20-EI5c.ko.md 24.5절 c2-D3 — 입력·CVar 등 시스템 bridge가 리터럴 공급자·host 언어 함수·host 값
 // 종류를 등록한다). install은 runtime 생성 직후·모듈 등록 전에 불리고, 실패하면 reason(영어 한

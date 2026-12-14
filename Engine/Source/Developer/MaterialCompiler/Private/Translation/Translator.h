@@ -231,6 +231,12 @@ public:
     Result<void> DeferError(IrValueId value, MaterialDiagnosticCode code, Guid node,
                             StringView message) noexcept;
 
+    // texcoord 조작 노드를 번역했다고 적는다(UE SetPotentiallyManipulateTexCoords — 결과
+    // manipulatesTexCoords).
+    void NoteTexCoordManipulation() noexcept {
+        out_.manipulatesTexCoords = true;
+    }
+
     // 컬렉션 asset을 참조 목록에 넣는다. 이미 있으면 그대로 참이고, 상한을 넘으면 넣지 않고
     // 거짓이다.
     Result<bool> ReferenceCollection(Guid asset) noexcept;
@@ -324,6 +330,12 @@ private:
                                                            const nodegraph::Graph& main) noexcept;
     // 평탄화 문제를 접힌 노드 위치의 오류 진단으로 남긴다(조용히 넘기지 않는다).
     Result<void> ReportFlattenProblem(const nodegraph::FlattenProblem& problem) noexcept;
+    // ThinTranslucent 머티리얼 규칙(UE 오류 넷 — 블렌드·조명 방식·단일 모델·pass)을
+    // 진단한다(Renderer 32.12절 RS9d2).
+    Result<void> CheckThinTranslucentRules() noexcept;
+    // SingleLayerWater 머티리얼 규칙(UE 오류 둘 — 블렌드·단일 모델)을 진단한다(Renderer 32.13절
+    // RS9d3a).
+    Result<void> CheckSingleLayerWaterRules() noexcept;
     // index 노드(FunctionCall·MaterialSample) 하나를 펼친다(사본은 expanded_ 끝에 붙는다).
     Result<void> ExpandCall(usize index, bool sample) noexcept;
     // callId 호출(노드 또는 합성 호출)로 asset 그래프를 펼친다. inputIds·outputIds는 호출 사본의

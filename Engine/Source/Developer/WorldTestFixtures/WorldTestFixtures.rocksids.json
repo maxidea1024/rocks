@@ -1405,6 +1405,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::SettingsProbeHidden::openCount",
+      "id": "04649f8202b747bba08a0ea0e6a01ba4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SettingsProbeRender::exposure",
       "id": "e5b34b099d3c4549a070ee6786371860",
       "aliases": [],
@@ -1776,6 +1783,48 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::PlacementFixtureBaseActor",
+      "id": "8a85924e66f4461e93897e22fa5b869c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacementFixtureFixedActor",
+      "id": "9f736d9ed77d4fcf83547d3e03a55f03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacementFixtureHiddenActor",
+      "id": "40b9f9a4cd504ec08ffadac5b7f02527",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacementFixtureOldActor",
+      "id": "dabf6fae776748a3ac38a259e2a51830",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacementFixturePlainActor",
+      "id": "5ef7992dac854556a7392e8cb6c92a9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacementFixtureZoneVolume",
+      "id": "8a5939f5189346f2ba83c5b2d3cab183",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::PrefabCacheActor",
       "id": "91fa04428f6d46358fb133c17461a329",
       "aliases": [],
@@ -1960,6 +2009,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SettingsProbeEditor",
       "id": "d4b915f5d14149969ce1d1a2ed424df6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SettingsProbeHidden",
+      "id": "743ae146c82f479d87c7411c8ef0fb44",
       "aliases": [],
       "retired": false
     },

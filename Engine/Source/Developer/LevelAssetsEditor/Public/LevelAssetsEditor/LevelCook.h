@@ -4,6 +4,7 @@
 #include <LevelAssets/LevelBody.h>
 #include <Core/Move.h>
 #include <Navigation/NavSettingsFingerprint.h>
+#include <WorldBodyEditor/WorldBodyCookKey.h>
 
 // LevelAsset 쿠킹 처리기다(Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.1절 LP4).
 // 에디터 본문을 정책 없는 임시 Registry로 해석해 Cooked 구성으로 다시 인코딩하고, 본문 Soft 쓰임을
@@ -35,9 +36,11 @@ namespace config {
 class ConfigContext;
 } // namespace config
 
+// 처리기 id와 판이다. 판 2: EditorOnly Component를 Outer 사슬 규칙으로 뺀다(Docs/Design/Prefab/
+// 29-Pf8Cook.ko.md 16.37.2절 C5 3 — 쿠킹 출력 의미가 바뀌면 판을 올린다).
 inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
-    Guid{0x524f434b4c455656ull, 0x0000000000000001ull}};
+    Guid{0x524f434b4c455656ull, 0x0000000000000002ull}};
 
 // GeneratedType<LevelAsset>에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다 — 지문 기억이
 // 바뀐다). 등록이 건 TypeRegistry는 처리기보다 오래 산다. Cook 오류(진단은 context.failure):
@@ -47,7 +50,7 @@ inline constexpr NuggetProcessorId LevelCookProcessorId{
 class ROCKS_LEVELASSETSEDITOR_API LevelCookProcessor final : public CookProcessor {
 public:
     explicit LevelCookProcessor(Allocator& allocator) noexcept
-        : allocator_(&allocator), fingerprints_(allocator), navigation_(allocator) {
+        : allocator_(&allocator), rows_(allocator), navigation_(allocator) {
     }
 
     LevelCookProcessor(const LevelCookProcessor&) = delete;
@@ -59,8 +62,9 @@ public:
 
     // entry의 Level.BodyType 태그 타입마다(Guid 순, 중복 하나) 타입 Guid와 상태를 쓴다: 지문을
     // 구했으면 0·스키마 버전·클래스 기본값 지문·subobject 지문 목록, 못 구했으면(미등록·기본값
-    // 레코드 실패) 1·오류 코드다(키를 막지 않는다 — 쿠킹이 그 진단으로 실패한다). 끝에 해석할 수
-    // 없는 태그 값 수를 쓴다. 언제나 참이다. 오류: 등록 전 InvalidArgument, 할당 실패.
+    // 레코드 실패) 1·오류 코드다(키를 막지 않는다 — 쿠킹이 그 진단으로 실패한다 — 행은
+    // WorldBodyCookKeyRows, prefab 처리기와 같다). 끝에 해석할 수 없는 태그 값 수를 쓴다. 언제나
+    // 참이다. 오류: 등록 전 InvalidArgument, 할당 실패.
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override;
 
@@ -76,18 +80,6 @@ public:
     }
 
 private:
-    struct CachedFingerprint {
-        explicit CachedFingerprint(Allocator& allocator) noexcept : value(allocator) {
-        }
-
-        TypeId type{};
-        ErrorCode error = ErrorCode::None;
-        WorldTypeFingerprint value;
-    };
-
-    // type의 기억한 지문이다(없으면 구해 넣는다). 오류: 할당 실패(지문 실패는 행의 error).
-    Result<const CachedFingerprint*> Fingerprint(TypeId type) const noexcept;
-
     friend ROCKS_LEVELASSETSEDITOR_API Result<void>
     RegisterLevelCookProcessor(void* state, CookProcessorTable& table) noexcept;
     friend ROCKS_LEVELASSETSEDITOR_API Result<void>
@@ -97,8 +89,8 @@ private:
     Allocator* allocator_;
     // 등록이 건다(처리기 표의 등록소 — 바뀌면 지문 기억을 비운다).
     TypeRegistry* types_ = nullptr;
-    // 타입 Guid 순이다.
-    mutable Array<CachedFingerprint> fingerprints_;
+    // 본문 타입 지문 행이다(명령 동안 타입별로 기억한다).
+    WorldBodyCookKeyRows rows_;
     // 프로젝트 agent 지문 표와 검사 여부다.
     Array<NavAgentFingerprint> navigation_;
     bool navigationChecked_ = false;

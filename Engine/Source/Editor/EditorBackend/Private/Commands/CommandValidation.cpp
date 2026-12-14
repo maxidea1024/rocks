@@ -58,7 +58,8 @@ CommandIssue EntryIssue(ErrorCode error) noexcept {
 }
 
 bool CheckDocument(const EditDocuments& documents, const CommandHeader& header, bool mutates,
-                   EditDocument*& document, CommandResult& result, bool allowInteractive) noexcept {
+                   EditDocument*& document, CommandResult& result, bool allowInteractive,
+                   bool allowExclusive) noexcept {
     document = documents.Find(header.document);
     if (document == nullptr) {
         Reject(result, CommandIssue::UnknownDocument);
@@ -66,7 +67,7 @@ bool CheckDocument(const EditDocuments& documents, const CommandHeader& header, 
     }
 
     TransactionHistory& history = document->History();
-    if (auto entered = history.CheckCommandEntry(allowInteractive); !entered) {
+    if (auto entered = history.CheckCommandEntry(allowInteractive, allowExclusive); !entered) {
         Reject(result, EntryIssue(entered.Error()), NoTargetIndex, entered.Error());
         return false;
     }

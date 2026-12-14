@@ -2,6 +2,9 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
+#include <GameplayTasks/GameplayTasksComponent.generated.h>
+#include <GameplayTasks/GameplayTasksComponent.h>
+#include <Gameplay/Ai/AiResources.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Ai/BrainComponent.generated.h>
@@ -612,6 +615,146 @@ TEST(AiController_ImmediateFinishNotifies) {
         // Idle이면 move focus 칸은 비었다.
         CHECK(!value.FocalPointForPriority(AiFocusPriority::Move).HasValue());
     }));
+}
+
+namespace {
+
+ObjectHandle TasksOf(World& world, ObjectHandle controller) noexcept {
+    auto tasks = world.With<AiController>(
+        controller, [](AiController& value) noexcept { return value.TasksComponent(); });
+    return tasks ? tasks.Value() : ObjectHandle{};
+}
+
+GameplayResourceSet ClaimedOf(World& world, ObjectHandle tasks) noexcept {
+    auto claimed =
+        world.With<GameplayTasksComponent>(tasks, [](GameplayTasksComponent& value) noexcept {
+            return value.CurrentlyClaimedResources();
+        });
+    return claimed ? claimed.Value() : GameplayResourceSet::All();
+}
+
+usize QueueSizeOf(World& world, ObjectHandle tasks) noexcept {
+    auto size = world.With<GameplayTasksComponent>(
+        tasks, [](GameplayTasksComponent& value) noexcept { return value.PriorityQueue().Size(); });
+    return size ? size.Value() : usize{9999};
+}
+
+bool BrainLocked(World& world, ObjectHandle controller) noexcept {
+    auto brain = world.With<AiController>(
+        controller, [](AiController& value) noexcept { return value.Brain(); });
+    if (!brain) {
+        return false;
+    }
+
+    auto locked = world.With<BrainComponent>(
+        brain.Value(), [](BrainComponent& value) noexcept { return value.IsResourceLocked(); });
+    return locked && locked.Value();
+}
+
+void ClaimResource(World& world, ObjectHandle controller, GameplayTaskResourceId id,
+                   bool claim) noexcept {
+    CHECK(world.With<AiController>(controller, [&](AiController& value) noexcept {
+        if (claim) {
+            value.ClaimTaskResource(id);
+        } else {
+            value.UnclaimTaskResource(id);
+        }
+    }));
+}
+
+} // namespace
+
+// AiRuntime 7.6절: Possess가 Pawn에 GameplayTasksComponent를 붙이고(있으면 그것), UnPossess가
+// controller 소유 task를 끝내고 캐시를 비운다(component는 Pawn에 남는다). 다른 Pawn을 Possess하면
+// 그 Pawn의 component다. owner hook 값.
+TEST(AiController_GameplayTasksComponent) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    auto ai = world.SpawnActor<AiController>();
+    REQUIRE(ai);
+    const ObjectHandle pawn = SpawnPawnAt(world, Vec3d());
+    const ObjectHandle other = SpawnPawnAt(world, Vec3d(500.0, 0.0, 0.0));
+    REQUIRE(!pawn.IsNull() && !other.IsNull());
+    auto existing = world.AddComponent<GameplayTasksComponent>(other);
+    REQUIRE(existing);
+    CHECK(TasksOf(world, ai.Value()).IsNull());
+
+    REQUIRE(Possess(world, ai.Value(), pawn));
+    const ObjectHandle tasks = TasksOf(world, ai.Value());
+    REQUIRE(!tasks.IsNull());
+    CHECK(world.FindComponent<GameplayTasksComponent>(pawn) == tasks);
+    CHECK(world.With<AiController>(ai.Value(), [&](AiController& value) noexcept {
+        CHECK(value.GameplayTaskOwnerActor(nullptr) == ai.Value());
+        CHECK(value.GameplayTaskAvatarActor(nullptr) == pawn);
+        CHECK(value.GameplayTaskDefaultPriority() == GameplayTaskPriority::Default - 1);
+        CHECK(GameplayTask::ConvertToTaskOwner(world, ai.Value()) == ai.Value());
+    }));
+
+    // controller 소유 주장 task는 UnPossess가 끝낸다.
+    ClaimResource(world, ai.Value(), AiResourceMovement, true);
+    CHECK(ClaimedOf(world, tasks) == GameplayResourceSet::Of(AiResourceMovement));
+    CHECK(
+        world.With<Controller>(ai.Value(), [](Controller& value) noexcept { value.UnPossess(); }));
+    CHECK(TasksOf(world, ai.Value()).IsNull());
+    CHECK(ClaimedOf(world, tasks).IsEmpty());
+    CHECK(QueueSizeOf(world, tasks) == 0);
+    CHECK(world.FindComponent<GameplayTasksComponent>(pawn) == tasks);
+
+    // 다시 Possess는 남은 component, 다른 Pawn은 그 Pawn의 component다.
+    REQUIRE(Possess(world, ai.Value(), pawn));
+    CHECK(TasksOf(world, ai.Value()) == tasks);
+    REQUIRE(Possess(world, ai.Value(), other));
+    CHECK(TasksOf(world, ai.Value()) == existing.Value());
+}
+
+// AiRuntime 7.6절: Logic 주장이 brain을 잠그고 해제가 푼다. 두 번 주장은 task 하나, 주장하지 않은
+// 해제는 아무것도 하지 않고, 이미 끝난 주장 task의 해제는 Warning 뒤 집합에서만 뺀다.
+TEST(AiController_ClaimTaskResourceLocksBrain) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    auto ai = world.SpawnActor<BrainAi>();
+    REQUIRE(ai);
+    const ObjectHandle pawn = SpawnPawnAt(world, Vec3d());
+    REQUIRE(!pawn.IsNull());
+
+    // Possess 전(component 없음)에는 무시한다.
+    ClaimResource(world, ai.Value(), AiResourceLogic, true);
+    auto before = world.With<AiController>(
+        ai.Value(), [](AiController& value) noexcept { return value.ScriptClaimedResources(); });
+    REQUIRE(before);
+    CHECK(before.Value().IsEmpty());
+
+    REQUIRE(Possess(world, ai.Value(), pawn));
+    const ObjectHandle tasks = TasksOf(world, ai.Value());
+    REQUIRE(!tasks.IsNull());
+    CHECK(!BrainLocked(world, ai.Value()));
+    ClaimResource(world, ai.Value(), AiResourceLogic, true);
+    ClaimResource(world, ai.Value(), AiResourceLogic, true);
+    CHECK(QueueSizeOf(world, tasks) == 1);
+    CHECK(ClaimedOf(world, tasks) == GameplayResourceSet::Of(AiResourceLogic));
+    CHECK(BrainLocked(world, ai.Value()));
+
+    ClaimResource(world, ai.Value(), AiResourceMovement, false);
+    CHECK(QueueSizeOf(world, tasks) == 1);
+    ClaimResource(world, ai.Value(), AiResourceLogic, false);
+    CHECK(QueueSizeOf(world, tasks) == 0);
+    CHECK(ClaimedOf(world, tasks).IsEmpty());
+    CHECK(!BrainLocked(world, ai.Value()));
+
+    // 주장 task를 다른 길로 끝낸 뒤의 해제.
+    ClaimResource(world, ai.Value(), AiResourceLogic, true);
+    CHECK(BrainLocked(world, ai.Value()));
+    CHECK(world.With<GameplayTasksComponent>(tasks, [&](GameplayTasksComponent& value) noexcept {
+        value.EndAllResourceConsumingTasksOwnedBy(ai.Value());
+    }));
+    CHECK(!BrainLocked(world, ai.Value()));
+    ClaimResource(world, ai.Value(), AiResourceLogic, false);
+    auto after = world.With<AiController>(
+        ai.Value(), [](AiController& value) noexcept { return value.ScriptClaimedResources(); });
+    REQUIRE(after);
+    CHECK(after.Value().IsEmpty());
 }
 
 } // namespace gameplay_ai_controller_tests_file

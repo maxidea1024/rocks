@@ -103,6 +103,29 @@ ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
                      Array<LevelDiagnostic>& out,
                      Array<LevelExpandedReference>* references = nullptr) noexcept;
 
+// Level 없이 roots(Outer 없는 객체 — prefab 본문 root)와 그 Inner 집합을 쿠킹 구성 EditorOnly
+// 규칙으로 검사해 모든 위반을 out 끝에 담는다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C5 —
+// ValidateLevelForSave(Cook)의 EditorOnly 부분과 같은 본체·같은 진단). 규칙: EditorOnlyRoot,
+// EditorOnlyAttachment, EditorOnlyStrongReference(소유 배열 Actor components 밖 강한 참조).
+// EditorOnly 클래스 선언 subobject는 MetaCompiler가 거부한다(RMC3002 — 소유 객체의 Cooked 클래스
+// 레코드가 요구하는 subobject를 쿠킹이 뺄 수 없으므로 실행 중 판정이 없다). 집합 밖 대상(EditorOnly
+// 부분 트리가 아닌 것)은 보지 않는다 — 호출자의 인코딩이 판정한다. 저장 불가 클래스와 그 아래는
+// 집합에서 뺀다(Level 검증과 같다). 위반이 있으면 InvalidArgument다. 소유 스레드에서 부르고
+// Registry를 바꾸지 않는다.
+//
+// 사용 예(prefab 쿠킹 — 임시 Registry에 Stage한 본문):
+//   Array<LevelDiagnostic> found(allocator);
+//   auto checked = ValidateEditorOnlyObjects(scratch, types, access, roots.View(), found);
+//   if (!checked && !found.IsEmpty()) { /* 위반마다 진단 */ }
+//
+// 오류: 위반 InvalidArgument, 빈 root·Outer 있는 root InvalidArgument(out은 그대로), 객체 접근
+// 오류(StaleHandle·Destroyed·WrongThread)는 그 오류, 인코더 한도 CapacityExceeded, 할당 실패.
+ROCKS_WORLD_API Result<void> ValidateEditorOnlyObjects(ObjectRegistry& registry,
+                                                       TypeRegistry& types,
+                                                       const ObjectAccessContext& access,
+                                                       Span<const ObjectHandle> roots,
+                                                       Array<LevelDiagnostic>& out) noexcept;
+
 // 진단 종류의 영어 이름이다(로그·시험).
 ROCKS_WORLD_API StringView LevelDiagnosticCodeName(LevelDiagnosticCode code) noexcept;
 

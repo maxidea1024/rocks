@@ -1,0 +1,224 @@
+#include <NodeGraph/NodePropertyWriter.h>
+#include <Object/GeneratedFieldCodec.h>
+#include <Serialization/Archive.h>
+#include <Serialization/Record.h>
+
+// 값 struct Record 쓰기다(Docs/Design/NodeGraph 11.4.7절 NG5e2).
+namespace rocks::nodegraph {
+
+namespace {
+
+// 부호 없는 정수 필드 종류인지다.
+bool PropertyWriterUnsignedKind(ValueKind kind) noexcept {
+    return kind == ValueKind::UInt8 || kind == ValueKind::UInt16 || kind == ValueKind::UInt32 ||
+           kind == ValueKind::UInt64;
+}
+
+// 부호 있는 정수 필드 종류인지다(enum은 받지 않는다 — 머리말).
+bool PropertyWriterSignedKind(ValueKind kind) noexcept {
+    return kind == ValueKind::Int8 || kind == ValueKind::Int16 || kind == ValueKind::Int32 ||
+           kind == ValueKind::Int64;
+}
+
+} // namespace
+
+NodePropertyWriter::NodePropertyWriter(Allocator& allocator, const TypeSchema& schema) noexcept
+    : allocator_(&allocator), schema_(&schema), fields_(allocator), bytes_(allocator) {
+}
+
+Result<usize> NodePropertyWriter::Prepare(StringView field) const noexcept {
+    for (usize index = 0; index < schema_->fields.Size(); ++index) {
+        const FieldSchema& entry = schema_->fields[index];
+        if (StringView(entry.name.Data(), entry.name.Size()) != field) {
+            continue;
+        }
+
+        for (const Field& written : fields_) {
+            if (written.index == index) {
+                return Result<usize>::Failure(ErrorCode::AlreadyExists);
+            }
+        }
+
+        return Result<usize>::Success(index);
+    }
+
+    return Result<usize>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> NodePropertyWriter::Store(usize index, uint32 wire,
+                                       Span<const uint8> payload) noexcept {
+    Field field;
+    field.index = index;
+    field.wire = wire;
+    field.offset = bytes_.Size();
+    field.size = payload.Size();
+    if (auto reserved = fields_.TryReserve(fields_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto appended = bytes_.TryAppend(payload); !appended) {
+        return appended;
+    }
+
+    return fields_.TryPushBack(field);
+}
+
+Result<void> NodePropertyWriter::WriteBool(StringView field, bool value) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    if (schema_->fields[index.Value()].value.kind != ValueKind::Bool) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    ArchiveWriter payload(*allocator_);
+    if (auto written = payload.WriteBool(value); !written) {
+        return written;
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::Bool), payload.View());
+}
+
+Result<void> NodePropertyWriter::WriteInteger(StringView field, int64 value) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    const ValueKind kind = schema_->fields[index.Value()].value.kind;
+    ArchiveWriter payload(*allocator_);
+    if (PropertyWriterUnsignedKind(kind)) {
+        if (value < 0) {
+            return Result<void>::Failure(ErrorCode::Overflow);
+        }
+
+        const uint64 unsignedValue = static_cast<uint64>(value);
+        if (kind == ValueKind::UInt64) {
+            if (auto written = payload.WriteU64(unsignedValue); !written) {
+                return written;
+            }
+
+            return Store(index.Value(), static_cast<uint32>(WireType::U64), payload.View());
+        }
+
+        if (unsignedValue > ::rocks::detail::UnsignedLimit(kind)) {
+            return Result<void>::Failure(ErrorCode::Overflow);
+        }
+
+        if (auto written = payload.WriteU32(static_cast<uint32>(unsignedValue)); !written) {
+            return written;
+        }
+
+        return Store(index.Value(), static_cast<uint32>(WireType::U32), payload.View());
+    }
+
+    if (!PropertyWriterSignedKind(kind)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (!::rocks::detail::FitsSignedLimit(kind, value)) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    if (auto written = payload.WriteI64(value); !written) {
+        return written;
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::I64), payload.View());
+}
+
+Result<void> NodePropertyWriter::WriteFloat(StringView field, float value) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    if (schema_->fields[index.Value()].value.kind != ValueKind::Float32) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    ArchiveWriter payload(*allocator_);
+    if (auto written = payload.WriteF32(value); !written) {
+        return written;
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::F32), payload.View());
+}
+
+Result<void> NodePropertyWriter::WriteDouble(StringView field, double value) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    if (schema_->fields[index.Value()].value.kind != ValueKind::Float64) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    ArchiveWriter payload(*allocator_);
+    if (auto written = payload.WriteF64(value); !written) {
+        return written;
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::F64), payload.View());
+}
+
+Result<void> NodePropertyWriter::WriteGuid(StringView field, Guid value) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    if (schema_->fields[index.Value()].value.kind != ValueKind::Guid) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    ArchiveWriter payload(*allocator_);
+    if (auto written = payload.WriteGuid(value); !written) {
+        return written;
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::Guid), payload.View());
+}
+
+Result<void> NodePropertyWriter::WriteText(StringView field, StringView value) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    const ValueKind kind = schema_->fields[index.Value()].value.kind;
+    if (kind != ValueKind::Utf8String && kind != ValueKind::Name) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    ArchiveWriter payload(*allocator_);
+    if (auto written = payload.WriteString(value); !written) {
+        return written;
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::String), payload.View());
+}
+
+Result<Array<uint8>> NodePropertyWriter::Finish() const noexcept {
+    RecordBuilder builder(*allocator_, schema_->id, schema_->version);
+    for (usize index = 0; index < schema_->fields.Size(); ++index) {
+        for (const Field& field : fields_) {
+            if (field.index != index) {
+                continue;
+            }
+
+            const Span<const uint8> payload(bytes_.View().Data() + field.offset, field.size);
+            if (auto added = builder.AddField(schema_->fields[index].id, field.wire, payload);
+                !added) {
+                return Result<Array<uint8>>::Failure(added.Error());
+            }
+        }
+    }
+
+    return builder.Build();
+}
+
+} // namespace rocks::nodegraph

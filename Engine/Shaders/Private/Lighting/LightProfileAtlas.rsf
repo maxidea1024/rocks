@@ -1,0 +1,22 @@
+// 광원 profile atlas 채우기 PS다(엔진 타입 LightProfileAtlasFillPixel — Docs/Design/Renderer 32.14.6절 RS9e3,
+// UE IESAtlas.usf SHADER_ADD_TEXTURE_PS). FullscreenTriangleVertex와 짝이고 대상은 atlas slice 하나 전체다.
+// - LTC 모드(controls.x 0): 올린 LTC 표(64 × 128)를 끝 texel로 자른 정수 좌표로 Load한다 — 표 밖 texel은 끝
+//   texel과 같아 bilinear가 표 밖 값을 섞지 않는다.
+// - IES 모드(controls.x 1): 원 profile을 texel 중심 UV(svPosition / 한 변)로 bilinear clamp 표본한 .x를 음수·NaN
+//   없이(UE −min(−x, 0)) .r에 둔다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/LightProfileAtlasConstants.rsh"
+#include "/Engine/Generated/RendererShaders/LightProfileAtlasParameters.rsh"
+
+float4 LightProfileAtlasFillPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float4 controls = LightProfileAtlas.controls;
+    if (controls.x < 0.5) {
+        const int2 last = int2(controls.yz + 0.5);
+        const int2 coord = min(int2(svPosition.xy), last);
+        return sourceTexture.Load(int3(coord, 0));
+    }
+
+    const float2 uv = svPosition.xy / controls.w;
+    const float value = sourceTexture.SampleLevel(sourceTextureSampler, uv, 0.0).x;
+    return float4(-min(-value, 0.0), 0.0, 0.0, 0.0);
+}

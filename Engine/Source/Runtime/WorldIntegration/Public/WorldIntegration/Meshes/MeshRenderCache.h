@@ -1,0 +1,108 @@
+#pragma once
+
+#include <AssetRuntime/AssetManager.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Object/AssetId.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderBase/RenderNotices.h>
+#include <WorldIntegration/Meshes/MeshRenderInfo.h>
+#include <WorldIntegration/Meshes/SkinnedMeshRenderDesc.h>
+#include <WorldIntegration/Meshes/StaticMeshRenderDesc.h>
+
+namespace rocks {
+
+// 렌더 메시 키(에셋, LOD, 종류)마다 LOD 덩어리 버퍼 하나와 렌더 메시 기술을 만드는 캐시다
+// (Docs/Design/Renderer 23.7절 RS0b4a, 38.5d절 RS12d2 — TextureRenderCache와 같은 수명·통지 규칙).
+// 정적 메시는 StaticMesh LOD 0(MakeStaticMeshRenderDesc), skinned는 SkeletalMesh의 그 LOD(morph
+// CSR을 덩어리 뒤에 붙인다 — MakeSkinnedMeshRenderDesc)다.
+//
+// 사용 예(게임 lane — 렌더 lane 소유자):
+//   MeshRenderCache meshes(allocator, assets.Manager(), lane);
+//   const RenderMeshKey key{meshId, 0, RenderMeshKind::Static};
+//   meshes.Acquire(key);
+//   // 프레임마다(에셋 Pump 뒤): meshes.HandleNotices(notices); meshes.Update();
+//   MeshRenderInfo info;
+//   if (meshes.Find(key, info) && info.desc != nullptr) { meshAdd.desc = *info.desc; }
+//   // 다 쓰면(메시 제거 packet 뒤): meshes.Release(key);
+//   // 엔진 종료 hook BeginShutdown: meshes.Shutdown();
+//
+// 스레드: 게임 lane(AssetManager 소유 스레드) 전용이다.
+// 수명: TextureRenderCache와 같다 — allocator는 다른 스레드의 해제를 허용해야 하고(RenderBlob),
+// 준비 callback이 이 객체를 가리키므로 AssetManager Shutdown이 끝날 때까지 산다. lease·티켓은
+// Shutdown에서 놓는다.
+class ROCKS_WORLDINTEGRATION_API MeshRenderCache {
+public:
+    MeshRenderCache(Allocator& allocator, AssetManager& manager, render::RenderLane& lane) noexcept;
+    // Shutdown을 부른다.
+    ~MeshRenderCache() noexcept;
+
+    MeshRenderCache(const MeshRenderCache&) = delete;
+    MeshRenderCache& operator=(const MeshRenderCache&) = delete;
+
+    // key 사용자를 하나 더한다. 첫 사용자면 에셋을 요청하고(기대 타입 — 정적 StaticMesh, skinned
+    // SkeletalMesh) 준비 callback을 건다(항목 Loading). 같은 에셋의 다른 LOD·종류는 다른 항목이다.
+    // 오류: null 에셋 InvalidArgument, Shutdown 뒤 ShuttingDown, AssetManager 요청·등록 오류(항목을
+    // 만들지 않는다), 할당 실패.
+    Result<void> Acquire(const RenderMeshKey& key) noexcept;
+    // key 사용자를 하나 뺀다. 0이면 버퍼 handle을 Retire하고 lease·티켓을 놓은 뒤 항목을 지운다
+    // (Retire 게시 실패는 Warning). 오류: 모르는 키 NotFound.
+    Result<void> Release(const RenderMeshKey& key) noexcept;
+    // lease가 온 Loading 항목을 올린다: LOD 덩어리를 읽어 버퍼 handle을 예약하고 기술을 만든 뒤
+    // byte를 복사해 PostResource(CreateRenderBufferOnLane) — Uploading이다. 실패하면 Failed(예약한
+    // handle은 Retire)이고 Warning이다(LOD 없음·덩어리 크기 불일치·빈 LOD CorruptData, 기술 계약
+    // 위반 InvalidArgument). 처리한 항목 수를 돌려준다.
+    uint32 Update() noexcept;
+    // 캐시 handle의 ResourceReady는 Ready, ResourceFailed는 Failed로 바꾼다. 바뀐 항목 수다.
+    uint32 HandleNotices(Span<const render::RenderNotice> notices) noexcept;
+    // key 항목의 표시 값이다. 항목이 없으면 false다.
+    bool Find(const RenderMeshKey& key, MeshRenderInfo& out) const noexcept;
+    // 모든 handle을 Retire한 뒤 lease·티켓을 놓는다. 이후 Acquire는 ShuttingDown이다.
+    void Shutdown() noexcept;
+
+    bool IsShutDown() const noexcept {
+        return shutDown_;
+    }
+
+    uint32 Count() const noexcept {
+        return static_cast<uint32>(entries_.Count());
+    }
+
+    uint32 CountIn(MeshRenderState state) const noexcept;
+    uint32 UsersOf(const RenderMeshKey& key) const noexcept;
+
+private:
+    struct Entry {
+        uint64 serial = 0;
+        uint32 users = 0;
+        LoadTicket ticket;
+        AssetLease lease;
+        MeshRenderInfo info;
+        // 기술 저장소다(항목이 옮겨져도 desc 주소가 그대로다 — 종류에 맞는 하나만 있다).
+        UniquePtr<StaticMeshRenderStreams> staticStreams;
+        UniquePtr<SkinnedMeshRenderStreams> skinnedStreams;
+    };
+
+    void OnReady(const RenderMeshKey& key, uint64 serial, Result<AssetLease> lease) noexcept;
+    void Upload(const RenderMeshKey& key, Entry& entry) noexcept;
+    void Fail(const RenderMeshKey& key, Entry& entry, ErrorCode error) noexcept;
+    void RetireHandle(const RenderMeshKey& key, Entry& entry) noexcept;
+
+    static uint64 HandleKey(render::RenderHandle handle) noexcept {
+        return (static_cast<uint64>(handle.slot.index) << 32) | handle.slot.generation;
+    }
+
+    Allocator& allocator_;
+    AssetManager& manager_;
+    render::RenderLane& lane_;
+    HashMap<RenderMeshKey, Entry, RenderMeshKeyHash> entries_;
+    HashMap<uint64, RenderMeshKey> handles_;
+    uint64 nextSerial_ = 1;
+    bool shutDown_ = false;
+};
+
+} // namespace rocks

@@ -1,7 +1,15 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <GameplayTasks/GameplayTasksComponent.generated.h>
+#include <GameplayTasks/GameplayTasksComponent.h>
+#include <GameplayTasks/GameplayTasksLog.h>
+#include <GameplayTasks/Tasks/GameplayTaskClaimResource.h>
+#include <Gameplay/Ai/AiBlackboardBase.generated.h>
+#include <Gameplay/Ai/AiBlackboardBase.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
+#include <Gameplay/Ai/AiResources.h>
+#include <Gameplay/Ai/AiTaskPriority.h>
 #include <Gameplay/Ai/BrainComponent.generated.h>
 #include <Gameplay/Ai/BrainComponent.h>
 #include <Gameplay/Ai/PathFollowingComponent.generated.h>
@@ -274,6 +282,23 @@ Result<void> AiController::SetBrain(ObjectHandle brain) noexcept {
     return Result<void>::Success();
 }
 
+// --- blackboard(Docs/Design/AiRuntime 6.7절) ---
+
+Result<void> AiController::SetBlackboard(ObjectHandle blackboard) noexcept {
+    if (blackboard.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto owner = GetWorld().With<AiBlackboardBase>(
+        blackboard, [](AiBlackboardBase& value) noexcept { return value.GetOwner(); });
+    if (!owner || owner.Value() != Handle()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    blackboard_ = blackboard;
+    return Result<void>::Success();
+}
+
 void AiController::CleanupBrainComponent() noexcept {
     // UE CleanupBrainComponent(AIC:575).
     if (brain_.IsNull()) {
@@ -305,6 +330,7 @@ Result<void> AiController::OnPossess(ObjectHandle pawn) noexcept {
         SetState(ControllerState::Playing);
     }
 
+    AttachGameplayTasks(PawnHandle());
     if (startAiLogicOnPossess_ && !brain_.IsNull()) {
         auto started = world.With<BrainComponent>(
             brain_, [](BrainComponent& value) noexcept { value.StartLogic(); });
@@ -315,14 +341,164 @@ Result<void> AiController::OnPossess(ObjectHandle pawn) noexcept {
 }
 
 void AiController::OnUnPossess() noexcept {
-    // UE OnUnPossess(AIC:540).
+    // UE OnUnPossess(AIC:541). controller 소유 task는 기반 앞에서 끝낸다(task가 Pawn·controller를
+    // 볼 수 있게, brain 잠금이 brain 정리 앞에 풀리게).
+    World& world = GetWorld();
+    bool cleanupTasks = false;
+    if (!gameplayTasks_.IsNull()) {
+        auto owner = world.With<Component>(
+            gameplayTasks_, [](Component& value) noexcept { return value.GetOwner(); });
+        cleanupTasks = owner && owner.Value() == PawnHandle();
+    }
+
+    if (cleanupTasks) {
+        const ObjectHandle self = Handle();
+        auto ended = world.With<GameplayTasksComponent>(
+            gameplayTasks_, [self](GameplayTasksComponent& value) noexcept {
+                value.EndAllResourceConsumingTasksOwnedBy(self);
+            });
+        (void)ended;
+    }
+
     Controller::OnUnPossess();
-    auto cleaned = GetWorld().With<PathFollowingComponent>(
+    auto cleaned = world.With<PathFollowingComponent>(
         pathFollowing.Handle(), [](PathFollowingComponent& value) noexcept { value.Cleanup(); });
     (void)cleaned;
     if (stopAiLogicOnUnpossess_) {
         CleanupBrainComponent();
     }
+
+    if (cleanupTasks) {
+        DetachGameplayTasks();
+    }
+}
+
+// --- gameplay task ---
+
+void AiController::AttachGameplayTasks(ObjectHandle pawn) noexcept {
+    World& world = GetWorld();
+    if (gameplayTasks_.IsNull()) {
+        // UE: AI가 조종하는 Pawn은 GameplayTasksComponent가 있어야 한다 — 없으면 붙인다.
+        ObjectHandle found = world.FindComponent<GameplayTasksComponent>(pawn);
+        if (found.IsNull()) {
+            auto added = world.AddComponent<GameplayTasksComponent>(pawn);
+            if (!added) {
+                Log::Error(LogGameplay,
+                           "AI controller could not add a GameplayTasksComponent to its pawn: "
+                           "{Error}",
+                           ErrorCodeName(added.Error()));
+                return;
+            }
+
+            found = added.Value();
+        }
+
+        gameplayTasks_ = found;
+    }
+
+    if (claimedSubscription_.IsValid()) {
+        return;
+    }
+
+    const ObjectHandle self = Handle();
+    World* const owner = &world;
+    auto subscribed = world.With<GameplayTasksComponent>(
+        gameplayTasks_, [self, owner](GameplayTasksComponent& value) noexcept {
+            return value.claimedResourcesChanged.TryAddLambda(
+                [self, owner](GameplayResourceSet claimed, GameplayResourceSet released) noexcept {
+                    auto handled =
+                        owner->With<AiController>(self, [&](AiController& controller) noexcept {
+                            controller.OnGameplayTaskResourcesClaimed(claimed, released);
+                        });
+                    (void)handled;
+                });
+        });
+    if (!subscribed) {
+        Log::Error(LogGameplay,
+                   "AI controller could not subscribe to the claimed gameplay task resources: "
+                   "{Error}",
+                   ErrorCodeName(subscribed.Error()));
+        return;
+    }
+
+    claimedSubscription_ = subscribed.Value();
+}
+
+void AiController::DetachGameplayTasks() noexcept {
+    if (claimedSubscription_.IsValid()) {
+        const DelegateHandle subscription = claimedSubscription_;
+        auto removed = GetWorld().With<GameplayTasksComponent>(
+            gameplayTasks_, [subscription](GameplayTasksComponent& value) noexcept {
+                (void)value.claimedResourcesChanged.Remove(subscription);
+            });
+        (void)removed;
+        claimedSubscription_ = DelegateHandle();
+    }
+
+    gameplayTasks_ = ObjectHandle();
+}
+
+void AiController::OnGameplayTaskResourcesClaimed(GameplayResourceSet newlyClaimed,
+                                                  GameplayResourceSet freshlyReleased) noexcept {
+    // UE OnGameplayTaskResourcesClaimed(AIC:1187).
+    if (brain_.IsNull()) {
+        return;
+    }
+
+    auto locked = GetWorld().With<BrainComponent>(brain_, [&](BrainComponent& value) noexcept {
+        if (newlyClaimed.HasId(AiResourceLogic)) {
+            value.LockResource(AiRequestPriority::Logic);
+        } else if (freshlyReleased.HasId(AiResourceLogic)) {
+            value.ClearResourceLock(AiRequestPriority::Logic);
+        }
+    });
+    (void)locked;
+}
+
+void AiController::ClaimTaskResource(GameplayTaskResourceId id) noexcept {
+    // UE ClaimTaskResource(AIC:1053).
+    if (gameplayTasks_.IsNull() || !id.IsValid() || scriptClaimedResources_.HasId(id)) {
+        return;
+    }
+
+    scriptClaimedResources_.AddId(id);
+    Log::Info(LogGameplayTasks, "ClaimTaskResource {Id}", static_cast<uint32>(id.value));
+    World& world = GetWorld();
+    auto claimed = GameplayTaskClaimResource::ClaimResource(world, Handle(), id,
+                                                            AiTaskPriority::High, rocks::Name());
+    if (!claimed) {
+        Log::Warning(
+            LogGameplayTasks,
+            "ClaimTaskResource failed to create GameplayTaskClaimResource instance: {Error}",
+            ErrorCodeName(claimed.Error()));
+        return;
+    }
+
+    claimTasks_[id.value] = claimed.Value();
+    GameplayTask& task = *claimed.Value();
+    auto queued = world.With<GameplayTasksComponent>(
+        gameplayTasks_,
+        [&task](GameplayTasksComponent& value) noexcept { value.AddTaskReadyForActivation(task); });
+    (void)queued;
+}
+
+void AiController::UnclaimTaskResource(GameplayTaskResourceId id) noexcept {
+    // UE UnclaimTaskResource(AIC:1075).
+    if (gameplayTasks_.IsNull() || !id.IsValid() || !scriptClaimedResources_.HasId(id)) {
+        return;
+    }
+
+    scriptClaimedResources_.RemoveId(id);
+    Log::Info(LogGameplayTasks, "UnclaimTaskResource {Id}", static_cast<uint32>(id.value));
+    SharedPtr<GameplayTask> task = claimTasks_[id.value].Lock();
+    claimTasks_[id.value] = WeakPtr<GameplayTask>();
+    if (!task || task->IsFinished()) {
+        Log::Warning(LogGameplayTasks,
+                     "UnclaimTaskResource failed to find GameplayTaskClaimResource instance");
+        return;
+    }
+
+    task->EndTask();
 }
 
 void AiController::OnNewPawn(ObjectHandle pawn) noexcept {
@@ -330,6 +506,17 @@ void AiController::OnNewPawn(ObjectHandle pawn) noexcept {
         pathFollowing.Handle(),
         [pawn](PathFollowingComponent& value) noexcept { value.OnNewPawn(pawn); });
     (void)noted;
+
+    // UE SetPawn: 에셋이 있는 blackboard의 SelfActor를 새 Pawn(없으면 null)으로 한다.
+    if (!blackboard_.IsNull()) {
+        auto updated = GetWorld().With<AiBlackboardBase>(blackboard_,
+                                                         [pawn](AiBlackboardBase& value) noexcept {
+                                                             if (value.HasBlackboardAsset()) {
+                                                                 value.SetSelfActor(pawn);
+                                                             }
+                                                         });
+        (void)updated;
+    }
 }
 
 void AiController::AddPawnTickDependency(ObjectHandle pawn) noexcept {
@@ -898,6 +1085,16 @@ Result<void> AiController::OnFrameworkPostAwake() noexcept {
         for (const ObjectHandle component : Components()) {
             if (world.With<BrainComponent>(component, [](BrainComponent&) noexcept {})) {
                 brain_ = component;
+                break;
+            }
+        }
+    }
+
+    // UE PostInitializeComponents의 FindComponentByClass<UBlackboardComponent>.
+    if (blackboard_.IsNull()) {
+        for (const ObjectHandle component : Components()) {
+            if (world.With<AiBlackboardBase>(component, [](AiBlackboardBase&) noexcept {})) {
+                blackboard_ = component;
                 break;
             }
         }

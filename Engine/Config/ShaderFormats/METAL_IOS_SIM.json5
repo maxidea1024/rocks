@@ -32,6 +32,7 @@
   "deviceRequirements": [],
   "platformClass": ["Mobile"],
   "capabilityTier": "Mobile",
+  "dualSourceBlending": true,
   "producers": [
     { "host": "macos-arm64", "systemTools": ["MetalToolchain"] }
   ]

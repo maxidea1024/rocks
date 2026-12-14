@@ -26,3 +26,4 @@
 - 개정 5(2026-11-25): RB 개정 48(6.5절 swizzle 합의, 18.5절 7항 SM7) 반영. A05 `Material/MaterialTextureSampling.rsh`에 sampler type 복제와 쿠킹 swizzle 적용을 SL1로 먼저 둔다(나머지는 SL2 그대로). A20 `TextureInspector.rsf`에 쿠킹 swizzle·정수 엔트리(2D·2D array·volume × uint·int)를 적었다.
 - 개정 9(2026-11-29): Renderer 개정 20(RS0a1) 반영 — A05 정점 입력 계약은 등록 원문 머리(별도 `VertexInputInterface.rsh` 없음), `VertexInputCommon.rsh` 대신 A06 `GpuSceneRead.rsh`와 `StaticMeshVertexFetch.rsh`, `LocalMeshVertexInput.rsh` → `StaticMeshVertexInput.rsh`(머티리얼 사용 대상 이름). A07에 `MaterialPassSupply.rsh`·`PositionOnlyDepth.rsf` 추가(엔진 타입은 머티리얼 job과 파일 분리).
 - 개정 10(2026-12-10): Renderer 개정 168(32.6절 RS9b) 반영 — SubsurfaceProfile atlas는 UE처럼 CPU가 만든다. 4.23절 파일 표와 11장 대응표에서 `BuildSubsurfaceProfileAtlas.rsf`를 뺐다.
+- 개정 11(2026-12-13): Renderer 개정 324(38.5c절 RS12c) 반영 — morph 누적을 정수 원자 합(SLD17 처음 안)에서 정점 기준 gather(고정 순서 가중 합)로 바꿨다. GLES 3.1 image atomic이 core가 아니어서다. 4.22절 파일 표를 `MorphGather.rsf`로 고쳤다.

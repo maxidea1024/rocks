@@ -1,0 +1,88 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Rect.h>
+#include <Core/Result.h>
+#include <GraphView/GraphNodeStyle.h>
+#include <NodeGraph/GraphDocument.h>
+
+namespace rocks::editor {
+
+// 핀 줄 하나의 배치 입력이다(측정한 글자·편집기 크기 — 그래프 단위).
+struct GraphPinRowInput {
+    // 이름 글자 크기다(이름 없는 핀은 0 — 그림–이름 간격은 남는다).
+    Vec2 labelSize{};
+    // 기본값 편집기 크기다(NG5e — 없으면 0).
+    Vec2 editorSize{};
+    nodegraph::PinKind kind = nodegraph::PinKind::Data;
+};
+
+// 노드 하나의 배치 입력이다.
+struct GraphNodeLayoutInput {
+    Vec2 titleSize{};
+    Span<const GraphPinRowInput> inputs;
+    Span<const GraphPinRowInput> outputs;
+    // 비활성 띠·오류 줄 글자 크기다(없으면 0).
+    Vec2 bannerSize{};
+    Vec2 errorSize{};
+    // 고급 핀 화살표 줄을 둘지다.
+    bool advancedArrow = false;
+};
+
+// 핀 줄 하나의 배치 결과다(노드 로컬 = 그래프 단위).
+struct GraphPinRowLayout {
+    // 줄 전체(slot 여백 포함)다.
+    Box2<float> slot;
+    // 핀 위젯 상자다(slot 여백 제외 — 핀 적중 상자, UE SGraphPin geometry).
+    Box2<float> widget;
+    Box2<float> icon;
+    Box2<float> label;
+    Box2<float> editor;
+    // 연결선 끝점이다(핀 그림 바깥 가장자리 세로 중앙 — 내린 줄이면 첫 줄 가운데).
+    Vec2 endpoint{};
+    // 편집기를 이름 아래 줄로 내렸는지다(11.4.7절 GD-V53).
+    bool wrapped = false;
+};
+
+// 노드 하나의 배치 결과다(노드 로컬 = 그래프 단위). 비어 있는 줄(띠·오류·화살표)은 has 값이
+// 거짓이다.
+struct GraphNodeLayout {
+    explicit GraphNodeLayout(Allocator& allocator) noexcept
+        : inputs(allocator), outputs(allocator) {
+    }
+
+    Vec2 size{};
+    // 제목 색 칸과 제목 글자 자리다.
+    Box2<float> title;
+    Box2<float> titleText;
+    Array<GraphPinRowLayout> inputs;
+    Array<GraphPinRowLayout> outputs;
+    bool hasBanner = false;
+    Box2<float> banner;
+    bool hasError = false;
+    Box2<float> error;
+    bool hasAdvancedArrow = false;
+    Box2<float> advancedArrow;
+};
+
+// 노드 기본 시각의 배치를 계산한다(Docs/Design/NodeGraph 11.4절 NG5b — UE SGraphNode·SGraphPin
+// 배치식). 위에서 아래로 제목, 핀 영역(왼쪽 열 입력·오른쪽 열 출력), 비활성 띠, 오류 줄, 고급
+// 화살표 줄이다. 핀 줄 높이 = slot 위 + 안쪽 + max(그림, 이름, 편집기) + 안쪽 + slot 아래, 노드 폭
+// = max(제목, 입력 열 + 출력 열, 띠·오류·화살표). 끝점은 입력 x = slot 왼쪽 + 안쪽, 출력 x = 폭 −
+// slot 오른쪽 − 안쪽이다. LOD와 무관하다(GD-V6). 이름 + 간격 + 편집기 폭이 pinValueWrapWidth를
+// 넘으면 편집기를 이름 아래 줄(이름 왼쪽에 맞춤, 간격 pinValueWrapGap)로 내리고 그림·이름·끝점은 첫
+// 줄 가운데다(11.4.7절 GD-V53).
+//
+// 사용 예:
+//   GraphNodeLayout layout(allocator);
+//   if (auto laid = ComputeGraphNodeLayout(style, input, layout); !laid) { return laid; }
+//   const Vec2 wireStart = nodePosition + layout.outputs[0].endpoint;
+//
+// 오류: 음수·비유한 크기 InvalidArgument, 한쪽 핀 줄이 MaxPinsPerNode를 넘으면 CapacityExceeded,
+// 할당 실패(out은 비워진 채일 수 있다).
+ROCKS_GRAPHVIEW_API Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style,
+                                                        const GraphNodeLayoutInput& input,
+                                                        GraphNodeLayout& out) noexcept;
+
+} // namespace rocks::editor

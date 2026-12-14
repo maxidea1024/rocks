@@ -331,6 +331,53 @@ Result<uint64> AssetBrowserModel::AddPendingItem(uint32 folder, StringView name,
     return Result<uint64>::Success(items_[items_.Size() - 1]->viewKey);
 }
 
+Result<uint32> AssetBrowserModel::AddPendingFolder(uint32 parent, StringView name) noexcept {
+    if (parent >= folders_.Size()) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 이름은 경로 한 마디다(구분자가 들면 중간 폴더가 생긴다).
+    for (const char unit : name) {
+        if (unit == '/') {
+            return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    String path(allocator_);
+    Result<void> built = path.TryAssign(folders_[parent]->path.View());
+    if (built) {
+        built = path.TryAppend("/");
+    }
+
+    if (built) {
+        built = path.TryAppend(name);
+    }
+
+    if (!built) {
+        return Result<uint32>::Failure(built.Error());
+    }
+
+    auto parsed = ParseLogicalPath(allocator_, path.View());
+    if (!parsed) {
+        return Result<uint32>::Failure(parsed.Error());
+    }
+
+    const StringView key = parsed.Value().Key();
+    if (FindFolderByKey(key) != AssetBrowserNoFolder || FindItemByKey(key) != AssetBrowserNoItem) {
+        return Result<uint32>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto added = FindOrAddFolder(path.View(), key, parent, folders_[parent]->mount);
+    if (!added) {
+        return added;
+    }
+
+    folders_[added.Value()]->pending = true;
+    // 형제 사이 자리는 비교 키 순이다(트리·자산 보기가 다른 폴더와 같은 차례로 보인다).
+    SortChildren();
+    return added;
+}
+
 Result<void> AssetBrowserModel::AddItem(StringView path, StringView key, uint32 folder, uint32 type,
                                         bool pending) noexcept {
     auto made = UniquePtr<AssetBrowserItem>::TryMake(allocator_, allocator_);

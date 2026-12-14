@@ -5,7 +5,7 @@
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/RenderNotices.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
-#include <WorldIntegration/Meshes/StaticMeshRenderCache.h>
+#include <WorldIntegration/Meshes/MeshRenderCache.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
@@ -25,9 +25,9 @@ public:
     RenderSceneCaches(Allocator& allocator, AssetManager& manager, render::RenderLane& lane,
                       TextureRenderCache& textures) noexcept;
 
-    Result<void> AcquireMesh(AssetId mesh) noexcept override;
-    void ReleaseMesh(AssetId mesh) noexcept override;
-    bool FindMesh(AssetId mesh, StaticMeshRenderInfo& out) const noexcept override;
+    Result<void> AcquireMesh(const RenderMeshKey& mesh) noexcept override;
+    void ReleaseMesh(const RenderMeshKey& mesh) noexcept override;
+    bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override;
     Result<void> AcquireMaterial(AssetId material) noexcept override;
     void ReleaseMaterial(AssetId material) noexcept override;
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept override;
@@ -42,7 +42,7 @@ public:
     // 머티리얼(텍스처 사용자 놓기) → 메시 순으로 끝낸다.
     void Shutdown() noexcept;
 
-    StaticMeshRenderCache& Meshes() noexcept {
+    MeshRenderCache& Meshes() noexcept {
         return meshes_;
     }
 
@@ -51,7 +51,7 @@ public:
     }
 
 private:
-    StaticMeshRenderCache meshes_;
+    MeshRenderCache meshes_;
     MaterialRenderCache materials_;
     // 텍스처 캐시는 호스트가 갖는다(머티리얼 캐시와 공유 — Update·통지도 호스트 몫).
     TextureRenderCache& textures_;

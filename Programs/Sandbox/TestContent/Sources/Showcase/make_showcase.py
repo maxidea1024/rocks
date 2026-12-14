@@ -46,7 +46,7 @@ PLAQUE_DEPTH_M = 0.02
 # 이름표 atlas: 4열 × 16행, 칸 1024 × 256(가로 4:1 — 이름표 판과 같은 비). 채널마다 mask 하나다:
 # R 제목 글자, G 그림자(제목·부제 글자를 옮겨 흐린 것), B 부제 글자. 선형(sRGB 끔)으로 가져온다.
 LABEL_COLUMNS = 5
-LABEL_ROWS = 21
+LABEL_ROWS = 26
 LABEL_CELL_W = 768
 LABEL_CELL_H = 192
 LABEL_TITLE_PX = 78
@@ -720,6 +720,12 @@ class Graph:
 
     def camera_vector(self):
         return self.op("Material.CameraVector")
+
+    def transform_vector(self, value, source, destination):
+        """UE Transform 노드(TransformVector)다. source·destination은 VectorTransformSource·
+        VectorTransformDestination 이름(Tangent·Local·World·View·Camera)이다."""
+        return self.op("Material.TransformVector", "TransformVectorProperties",
+                       {"transformSourceType": source, "transformType": destination}, Input=value)
 
     def tangent_output(self, value):
         node = self.add("Material.TangentOutput")
@@ -2019,7 +2025,7 @@ def m_circuit(g):
 
 # (이름, 생성 함수). 이름이 원천 파일·로직 경로·id를 정한다.
 # 눈 줄(20.16절): 눈은 메시 회전과 상관없이 월드 -X(카메라 쪽)를 본다.
-EYE_FORWARD = (-1.0, 0.0, 0.0)
+EYE_FORWARD = (0.0, -1.0, 0.0)
 # 홍채 둘레·동공 경계의 smoothstep 반 폭과 둘레 고리 폭이다(구 반지름 1 기준).
 EYE_IRIS_EDGE = 0.015
 EYE_PUPIL_EDGE = 0.012
@@ -2029,16 +2035,18 @@ EYE_MIN_RADIUS = 0.001
 
 
 def m_eye(g):
-    d = g.normalize(g.sub(g.world_position(), g.object_position()))
+    # 물체 공간에서 그린다(20.24절 — 구체를 돌리면 눈동자가 따라 돈다): 앞은 로컬 −Y, 홍채 평면은 X·Z다.
+    d = g.normalize(g.local_position())
     front = g.step(0.0, g.dot(d, EYE_FORWARD))
-    uv = g.mask(d, "gb")
+    uv = g.mask(d, "rb")
     r = g.lerp(1.0, g.length(uv), front)
     iris_radius = g.scalar_param("IrisRadius", 0.47)
     pupil_radius = g.scalar_param("PupilRadius", 0.16)
     # 홍채 깊이 윤곽: 가운데 1, 둘레 0(IrisDistance와 시차가 같이 쓴다).
     depth = g.saturate(g.one_minus(g.power(g.div(r, iris_radius), 2.0)))
     # 홍채 시차: 보는 방향 쪽으로 각막 아래 평면을 읽는다.
-    shift = g.mul(g.mask(g.camera_vector(), "gb"), g.mul(g.scalar_param("IrisParallax", 0.08), depth))
+    local_camera = g.transform_vector(g.camera_vector(), "World", "Local")
+    shift = g.mul(g.mask(local_camera, "rb"), g.mul(g.scalar_param("IrisParallax", 0.08), depth))
     uvi = g.sub(uv, shift)
     ri = g.lerp(1.0, g.length(uvi), front)
     # 홍채 결: 방향(cos, sin)으로 각도를 이음매 없이, 반지름으로 천천히 바뀐다.
@@ -2070,10 +2078,94 @@ def m_eye(g):
               Roughness=0.1,
               ClearCoat=iris_mask,
               ClearCoatRoughness=g.mul(depth, 0.6))
-    g.tangent_output(EYE_FORWARD)
+    g.tangent_output(g.transform_vector(EYE_FORWARD, "Local", "World"))
     return ("Showcase eye parent (row 13): Eye with SP_SkinDefault, procedural sclera, iris and "
-            "pupil facing world -X, iris parallax from CameraVector, IrisMask = iris disc, "
-            "IrisDistance = 0.6 x depth, TangentOutput = (-1, 0, 0) iris plane normal.", {})
+            "pupil facing local -Y (the coaster track side), iris parallax from CameraVector in "
+            "local space, IrisMask = iris disc, IrisDistance = 0.6 x depth, TangentOutput = local "
+            "-Y in world space (iris plane normal).", {})
+
+
+# 머리카락 줄(20.17절): 결 좌표의 둘레 가닥 수와, u 한 단위가 v 한 단위의 몇 배 길이인가(둘레 2πR,
+# 경선 πR)다.
+HAIR_STRANDS_AROUND = 160.0
+HAIR_U_TO_V_LENGTH = 2.0
+TWO_PI = 6.283185307179586
+
+
+def m_hair(g):
+    uv = g.uv()
+    u = g.mask(uv, "r")
+    v = g.mask(uv, "g")
+    amplitude = g.scalar_param("WaveAmplitude", 0.0)
+    frequency = g.scalar_param("WaveFrequency", 6.0)
+    # 물결 결 좌표 u' = u + A sin(v f 2π)와 기울기 du'/dv = A f 2π cos(v f 2π)다(Sine·Cosine 노드의
+    # period 1은 입력 1이 한 주기라 2π를 곱하지 않은 값을 넣는다).
+    cycles = g.mul(v, frequency)
+    u_wave = g.add_(u, g.mul(amplitude, g.sin(cycles)))
+    slope = g.mul(g.mul(amplitude, g.mul(frequency, TWO_PI)), g.cos(cycles))
+    tangent = g.normalize(g.append(g.append(g.mul(slope, HAIR_U_TO_V_LENGTH), 1.0), 0.0))
+    strand_position = g.append(g.append(g.mul(u_wave, HAIR_STRANDS_AROUND),
+                                        g.mul(v, g.scalar_param("StrandScaleV", 3.0))), 0.0)
+    strands = g.noise(strand_position, "GradientALU", 1.0, levels=2)
+    contrast = g.scalar_param("StrandContrast", 0.35)
+    brightness = g.lerp(g.one_minus(contrast), g.add_(contrast, 1.0), strands)
+    g.surface("Hair",
+              BaseColor=g.mul(g.vector_param("HairColor", (0.0625, 0.0144, 0.0025)), brightness),
+              Metallic=g.scalar_param("Scatter", 0.5),
+              Specular=0.5,
+              Roughness=g.scalar_param("Roughness", 0.35),
+              ClearCoat=g.scalar_param("Backlit", 1.0),
+              Normal=tangent)
+    return ("Showcase hair parent (row 14): Hair with the strand direction combed along the sphere "
+            "meridians (tangent space +Y, waved by WaveAmplitude and WaveFrequency), per-strand "
+            "brightness noise, Scatter on the Metallic pin and Backlit on the ClearCoat pin.", {})
+
+
+def m_thin(g):
+    # 얇은 투명(20.18절): 가장자리로 갈수록 윗면 막(CoatColor)이 덮고, 뒤 장면은 TransmittanceColor로 곱해진다.
+    edge = g.mul(g.fresnel(5.0, 0.04), g.scalar_param("EdgeCoat", 0.2))
+    g.surface("ThinTranslucent",
+              BaseColor=g.vector_param("CoatColor", (0.9, 0.9, 0.9)),
+              Opacity=g.lerp(g.scalar_param("CoatOpacity", 0.05), 1.0, edge),
+              Roughness=g.scalar_param("Roughness", 0.05),
+              TransmittanceColor=g.vector_param("TransmittanceColor", (0.97, 0.97, 0.97)),
+              ThinTranslucentSurfaceCoverage=1.0)
+    return ("Showcase thin translucent parent (row 15): ThinTranslucent (Surface ForwardShading) with a "
+            "Fresnel edge coat over a colored transmittance.", dict(LIGHT_TRANSLUCENCY))
+
+
+# 물 줄(20.19절) 물결: 월드 X·Y 파수(라디안/cm)와 Time 속도(라디안/초)다.
+WATER_RIPPLE_WAVE_X = 0.05
+WATER_RIPPLE_WAVE_Y = 0.04
+WATER_RIPPLE_SPEED_X = 1.3
+WATER_RIPPLE_SPEED_Y = 1.0
+
+
+def m_showcase_water(g):
+    p = g.world_position()
+    t = g.time()
+    strength = g.scalar_param("RippleStrength", 0.0)
+    # Cosine period 2π: 입력이 라디안이다.
+    wave_x = g.cos(g.add_(g.mul(g.mask(p, "r"), WATER_RIPPLE_WAVE_X), g.mul(t, WATER_RIPPLE_SPEED_X)),
+                   TWO_PI)
+    wave_y = g.cos(g.add_(g.mul(g.mask(p, "g"), WATER_RIPPLE_WAVE_Y), g.mul(t, WATER_RIPPLE_SPEED_Y)),
+                   TWO_PI)
+    normal = g.normalize(g.append(g.append(g.mul(strength, wave_x), g.mul(strength, wave_y)), 1.0))
+    g.surface("SingleLayerWater",
+              BaseColor=g.vector_param("WaterColor", (0.1, 0.2, 0.3)),
+              Roughness=g.scalar_param("Roughness", 0.05),
+              Opacity=g.scalar_param("Coverage", 0.1),
+              # 기본은 맑은 물(20.23절 — 뒷줄까지 300 cm 투과 약 0.62·0.88·0.92)이다.
+              WaterScatteringCoefficients=g.vector_param("Scattering", (0.0001, 0.0002, 0.0002)),
+              WaterAbsorptionCoefficients=g.vector_param("Absorption", (0.0015, 0.0004, 0.0002)),
+              WaterPhaseG=g.scalar_param("PhaseG", 0.3),
+              ColorScaleBehindWater=g.vector_param("BehindScale", (0.8, 0.9, 1.0)),
+              Normal=normal)
+    g.out(Refraction=g.append(g.append(g.scalar_param("IndexOfRefraction", 1.33), 0.0), 0.0))
+    return ("Showcase water parent (row 16): SingleLayerWater (material shading model) with index of "
+            "refraction, absorption and scattering coefficients per cm and optional moving ripples.",
+            {"traits.shadingModel": "SingleLayerWater",
+             "traits.refractionMethod": "IndexOfRefraction"})
 
 
 MATERIALS = [
@@ -2170,6 +2262,9 @@ MATERIALS = [
     ("M_Scales", m_scales),
     ("M_Circuit", m_circuit),
     ("M_ShowcaseEye", m_eye),
+    ("M_ShowcaseHair", m_hair),
+    ("M_ShowcaseThin", m_thin),
+    ("M_ShowcaseWater", m_showcase_water),
 ]
 
 # M_ShowcaseStandard 인스턴스다: (이름, BaseColor, Metallic, Roughness, Specular).
@@ -2199,9 +2294,56 @@ EYE_INSTANCES = [
      {"IrisRadius": 0.78, "PupilStretchY": 1.6, "PupilStretchZ": 0.35}),
 ]
 
-# 전시물(줄 순서 — MaterialShowcaseExhibits.h도 이 표로 만든다): (머티리얼, 제목, 부제).
-EXHIBIT_ROWS = [
-    # 줄 1: 표면 기본(M_ShowcaseStandard 인스턴스).
+# M_ShowcaseHair 인스턴스다(20.17절): (이름, 겉보기 색, scalar override). Hair 셰이딩은 base color를
+# sqrt·지수로 써서 밝게 보이므로(UE HairShading 같음) HairColor에는 겉보기 색의 제곱을 넣는다.
+HAIR_INSTANCES = [
+    ("MI_BlackHair", (0.14, 0.126, 0.114), {"Scatter": 0.2}),
+    ("MI_BrownHair", (0.25, 0.12, 0.05), {}),
+    ("MI_BlondeHair", (0.6, 0.45, 0.25), {"Scatter": 0.8}),
+    ("MI_RedHair", (0.5, 0.12, 0.04), {}),
+    ("MI_SilverHair", (0.55, 0.55, 0.57), {"Roughness": 0.28}),
+    ("MI_WavyHair", (0.25, 0.12, 0.05), {"WaveAmplitude": 0.01, "WaveFrequency": 6.0}),
+    ("MI_CurlyHair", (0.15, 0.07, 0.03),
+     {"WaveAmplitude": 0.006, "WaveFrequency": 24.0, "Roughness": 0.45}),
+    ("MI_Fur", (0.55, 0.48, 0.38), {"StrandScaleV": 60.0, "Roughness": 0.6, "Scatter": 0.9}),
+]
+
+
+def hair_color(look):
+    """겉보기 색을 HairColor 값(제곱)으로 바꾼다."""
+    return tuple(round(c * c, 5) for c in look)
+
+# M_ShowcaseThin 인스턴스다(20.18절): (이름, vector override, scalar override).
+THIN_INSTANCES = [
+    ("MI_ThinClear", {"TransmittanceColor": (0.97, 0.97, 0.97)}, {}),
+    ("MI_ThinGreen", {"TransmittanceColor": (0.35, 0.75, 0.4)}, {}),
+    ("MI_ThinAmber", {"TransmittanceColor": (0.9, 0.55, 0.15)}, {}),
+    ("MI_ThinCobalt", {"TransmittanceColor": (0.2, 0.35, 0.9)}, {}),
+    ("MI_ThinSmoked", {"TransmittanceColor": (0.3, 0.3, 0.32)}, {}),
+    ("MI_ThinRose", {"TransmittanceColor": (0.95, 0.5, 0.6)}, {}),
+    ("MI_ThinFrosted", {"CoatColor": (0.95, 0.95, 0.95), "TransmittanceColor": (0.85, 0.85, 0.85)},
+     {"CoatOpacity": 0.35, "EdgeCoat": 0.8, "Roughness": 0.45}),
+    ("MI_ThinCoated", {"CoatColor": (0.2, 0.4, 0.8), "TransmittanceColor": (0.9, 0.5, 0.2)},
+     {"CoatOpacity": 0.25}),
+]
+
+# M_ShowcaseWater 인스턴스다(20.19절): (이름, vector override, scalar override).
+WATER_INSTANCES = [
+    ("MI_WaterClear", {}, {}),
+    ("MI_WaterTropical", {"Scattering": (0.001, 0.008, 0.009), "Absorption": (0.008, 0.001, 0.0008)}, {}),
+    ("MI_WaterOcean", {"Scattering": (0.0005, 0.001, 0.002), "Absorption": (0.02, 0.006, 0.003)}, {}),
+    ("MI_WaterGlacier", {"Scattering": (0.004, 0.01, 0.012), "Absorption": (0.006, 0.0015, 0.0005)}, {}),
+    ("MI_WaterMurky", {"Scattering": (0.02, 0.025, 0.01), "Absorption": (0.01, 0.008, 0.02)}, {}),
+    ("MI_WaterSwamp", {"Scattering": (0.03, 0.03, 0.008), "Absorption": (0.012, 0.01, 0.03),
+                       "WaterColor": (0.12, 0.14, 0.05)}, {"Coverage": 0.3}),
+    ("MI_WaterRipples", {}, {"RippleStrength": 0.15}),
+    ("MI_WaterNoRefraction", {}, {"IndexOfRefraction": 1.0}),
+]
+
+# 전시물 주제(더한 순서, 주제마다 8개 — 20.20절): (머티리얼, 제목, 부제). 줄은 EXHIBIT_ROWS가 최신 주제부터
+# 둘씩 묶어 만든다.
+EXHIBIT_THEMES = [
+    # 주제 1: 표면 기본(M_ShowcaseStandard 인스턴스).
     [("MI_GlossyPlastic", "Glossy Plastic", "DefaultLit  |  instance  |  roughness 0.12"),
      ("MI_RoughPlastic", "Rough Plastic", "DefaultLit  |  instance  |  roughness 0.75"),
      ("MI_Ceramic", "Ceramic", "DefaultLit  |  instance  |  specular 0.6"),
@@ -2210,7 +2352,7 @@ EXHIBIT_ROWS = [
      ("MI_Copper", "Copper", "metallic 1  |  roughness 0.45"),
      ("MI_Brass", "Brass", "metallic 1  |  roughness 0.32"),
      ("MI_Chrome", "Chrome", "metallic 1  |  roughness 0.04")],
-    # 줄 2: shading model.
+    # 주제 2: shading model.
     [("M_CarPaint", "Car Paint", "ClearCoat  |  Voronoi flakes"),
      ("M_Pearl", "Pearl", "ClearCoat  |  Fresnel rainbow sheen"),
      ("M_CarbonFiber", "Carbon Fiber", "ClearCoat  |  procedural weave"),
@@ -2219,7 +2361,7 @@ EXHIBIT_ROWS = [
      ("M_Wax", "Candle Wax", "SubsurfaceProfile  |  transmission"),
      ("M_Velvet", "Velvet", "Cloth  |  fuzz"),
      ("M_Leaf", "Leaf", "TwoSidedFoliage  |  transmission")],
-    # 줄 3: 굴절·반투명 블렌드.
+    # 주제 3: 굴절·반투명 블렌드.
     [("M_Glass", "Glass", "Refraction  |  IOR 1.5  |  Fresnel"),
      ("M_Water", "Water", "Refraction  |  IOR 1.33  |  ripples"),
      ("M_Frosted", "Frosted Glass", "SceneColor  |  4 jittered taps"),
@@ -2228,7 +2370,7 @@ EXHIBIT_ROWS = [
      ("M_Ghost", "Ghost", "AlphaComposite  |  premultiplied"),
      ("M_Smoke", "Smoke", "Translucent  |  turbulent noise  |  Time"),
      ("M_Hologram", "Hologram", "Additive  |  Fresnel  |  scan lines")],
-    # 줄 4: 마스크·정점 애니메이션.
+    # 주제 4: 마스크·정점 애니메이션.
     [("M_Perforated", "Perforated Metal", "Masked  |  two-sided"),
      ("M_Chainlink", "Chain Link", "Masked  |  alpha to coverage"),
      ("M_Dissolve", "Dissolve", "Masked  |  noise threshold  |  Time"),
@@ -2237,7 +2379,7 @@ EXHIBIT_ROWS = [
      ("M_Spikes", "Spikes", "WPO  |  Voronoi VectorNoise"),
      ("M_Twist", "Twist", "WPO  |  RotateAboutAxis"),
      ("M_Scanner", "Scanner", "SphereMask  |  emissive grid")],
-    # 줄 5: 절차 무늬.
+    # 주제 5: 절차 무늬.
     [("M_Marble", "Marble", "GradientTex turbulence"),
      ("M_Wood", "Wood", "procedural rings"),
      ("M_Lava", "Lava", "Voronoi  |  emissive  |  Time"),
@@ -2246,7 +2388,7 @@ EXHIBIT_ROWS = [
      ("M_Stripes", "Stripes", "Panner  |  emissive"),
      ("M_Swirl", "Swirl", "Rotator  |  Time"),
      ("M_Neon", "Neon", "Unlit  |  HDR emissive  |  Time")],
-    # 줄 6: 텍스처·고급 노드.
+    # 주제 6: 텍스처·고급 노드.
     [("M_Tiles", "Tiles", "texture + normal map"),
      ("M_Parallax", "Parallax", "BumpOffset  |  Desaturation"),
      ("M_Triplanar", "Triplanar", "world-aligned  |  3 projections"),
@@ -2255,7 +2397,7 @@ EXHIBIT_ROWS = [
      ("M_VolumeTexture", "Volume Texture", "Texture3D  |  gyroid slices"),
      ("M_CustomHlsl", "Custom HLSL", "Custom node  |  Mandelbrot"),
      ("M_SoapBubble", "Soap Bubble", "translucent  |  thin-film hue")],
-    # 줄 7: 금속 마감.
+    # 주제 7: 금속 마감.
     [("M_BrushedSteel", "Brushed Steel", "metallic  |  stretched noise streaks"),
      ("M_HammeredCopper", "Hammered Copper", "Voronoi VectorNoise dents"),
      ("M_RustedIron", "Rusted Iron", "noise mask  |  metal to rust"),
@@ -2264,7 +2406,7 @@ EXHIBIT_ROWS = [
      ("M_GoldLeaf", "Gold Leaf", "ClearCoat  |  flake mask"),
      ("M_Damascus", "Damascus Steel", "noise-warped bands"),
      ("M_Galvanized", "Galvanized", "Cellnoise crystals")],
-    # 줄 8: 자연·유기.
+    # 주제 8: 자연·유기.
     [("M_MossStone", "Moss Stone", "VertexNormal  |  moss on top"),
      ("M_Sand", "Sand", "ripple normal  |  grain noise"),
      ("M_Snow", "Snow", "Subsurface  |  emissive glints"),
@@ -2273,7 +2415,7 @@ EXHIBIT_ROWS = [
      ("M_Leather", "Leather", "ClearCoat  |  Voronoi grain"),
      ("M_Bark", "Bark", "stretched turbulent noise"),
      ("M_Terracotta", "Terracotta", "rough clay  |  specular 0.3")],
-    # 줄 9: 직물·부드러운 표면.
+    # 주제 9: 직물·부드러운 표면.
     [("M_Denim", "Denim", "Cloth  |  twill lines"),
      ("M_Silk", "Silk", "Cloth  |  colored sheen"),
      ("M_KnitWool", "Knit Wool", "Cloth  |  stitch pattern"),
@@ -2282,7 +2424,7 @@ EXHIBIT_ROWS = [
      ("M_LeafVeins", "Leaf Veins", "TwoSidedFoliage  |  veins"),
      ("M_Peach", "Peach", "Subsurface  |  Fresnel fuzz"),
      ("M_Onyx", "Onyx", "Subsurface  |  banded stone")],
-    # 줄 10: 스타일·NPR.
+    # 주제 10: 스타일·NPR.
     [("M_Toon", "Toon", "Unlit  |  3-band N.L  |  outline"),
      ("M_Gooch", "Gooch", "Unlit  |  cool-to-warm N.L"),
      ("M_Hatching", "Hatching", "Unlit  |  Step ink lines"),
@@ -2291,7 +2433,7 @@ EXHIBIT_ROWS = [
      ("M_Matcap", "Matcap", "Unlit  |  ReflectionVector"),
      ("M_Posterize", "Posterize", "Floor  |  6 color bands"),
      ("M_Blueprint", "Blueprint", "Unlit  |  grid  |  Fresnel")],
-    # 줄 11: 효과·애니메이션.
+    # 주제 11: 효과·애니메이션.
     [("M_ForceField", "Force Field", "Additive  |  Voronoi  |  Time"),
      ("M_Fire", "Fire", "Additive  |  turbulence  |  Time"),
      ("M_Plasma", "Plasma", "Unlit  |  Sine interference"),
@@ -2300,7 +2442,7 @@ EXHIBIT_ROWS = [
      ("M_Electric", "Electric", "noise zero lines  |  flicker"),
      ("M_CrtScreen", "CRT Screen", "scan lines  |  RGB triads"),
      ("M_PulseRings", "Pulse Rings", "emissive rings  |  Time")],
-    # 줄 12: 절차 패턴.
+    # 주제 12: 절차 패턴.
     [("M_Bricks", "Bricks", "running bond  |  Cellnoise tint"),
      ("M_HexTiles", "Hex Tiles", "Fmod  |  Step  |  hexagons"),
      ("M_Truchet", "Truchet", "random quarter circles"),
@@ -2309,7 +2451,7 @@ EXHIBIT_ROWS = [
      ("M_Terrazzo", "Terrazzo", "Voronoi chips  |  Cellnoise"),
      ("M_Scales", "Scales", "offset rows  |  Fresnel hue"),
      ("M_Circuit", "Circuit Board", "random traces  |  pulse")],
-    # 줄 13: 눈(M_ShowcaseEye 인스턴스 — 20.16절).
+    # 주제 13: 눈(M_ShowcaseEye 인스턴스 — 20.16절).
     [("MI_BrownEye", "Brown Eye", "Eye  |  iris parallax  |  instance"),
      ("MI_BlueEye", "Blue Eye", "Eye  |  IrisMask  |  IrisDistance"),
      ("MI_GreenEye", "Green Eye", "Eye  |  central heterochromia"),
@@ -2318,7 +2460,392 @@ EXHIBIT_ROWS = [
      ("MI_DilatedEye", "Dilated Eye", "Eye  |  large pupil"),
      ("MI_CatEye", "Cat Eye", "Eye  |  vertical slit pupil"),
      ("MI_GoatEye", "Goat Eye", "Eye  |  horizontal bar pupil")],
+    # 주제 14: 머리카락(M_ShowcaseHair 인스턴스 — 20.17절).
+    [("MI_BlackHair", "Black Hair", "Hair  |  low scatter"),
+     ("MI_BrownHair", "Brown Hair", "Hair  |  instance  |  strands"),
+     ("MI_BlondeHair", "Blonde Hair", "Hair  |  high scatter"),
+     ("MI_RedHair", "Red Hair", "Hair  |  Backlit"),
+     ("MI_SilverHair", "Silver Hair", "Hair  |  roughness 0.28"),
+     ("MI_WavyHair", "Wavy Hair", "Hair  |  waved tangent"),
+     ("MI_CurlyHair", "Curly Hair", "Hair  |  tight waves"),
+     ("MI_Fur", "Fur", "Hair  |  short strands")],
+    # 주제 15: 얇은 투명(M_ShowcaseThin 인스턴스 — 20.18절).
+    [("MI_ThinClear", "Clear Pane", "ThinTranslucent  |  clear"),
+     ("MI_ThinGreen", "Green Bottle", "ThinTranslucent  |  transmittance"),
+     ("MI_ThinAmber", "Amber", "ThinTranslucent  |  transmittance"),
+     ("MI_ThinCobalt", "Cobalt", "ThinTranslucent  |  transmittance"),
+     ("MI_ThinSmoked", "Smoked", "ThinTranslucent  |  dark tint"),
+     ("MI_ThinRose", "Rose", "ThinTranslucent  |  transmittance"),
+     ("MI_ThinFrosted", "Frosted Film", "ThinTranslucent  |  rough coat"),
+     ("MI_ThinCoated", "Coated Film", "coat color  |  transmittance")],
+    # 주제 16: 물(M_ShowcaseWater 인스턴스 — 20.19절).
+    [("MI_WaterClear", "Clear Water", "SingleLayerWater  |  IOR 1.33"),
+     ("MI_WaterTropical", "Tropical", "SingleLayerWater  |  turquoise"),
+     ("MI_WaterOcean", "Deep Ocean", "SingleLayerWater  |  strong absorption"),
+     ("MI_WaterGlacier", "Glacier", "SingleLayerWater  |  milky scatter"),
+     ("MI_WaterMurky", "Murky Lake", "SingleLayerWater  |  heavy scatter"),
+     ("MI_WaterSwamp", "Swamp", "SingleLayerWater  |  coverage 0.3"),
+     ("MI_WaterRipples", "Ripples", "SingleLayerWater  |  Time normal"),
+     ("MI_WaterNoRefraction", "No Refraction", "SingleLayerWater  |  IOR 1.0")],
 ]
+
+
+# 한 줄의 주제 수다(20.20절 — 8줄 × 16칸, 왼쪽 반이 더 새 주제).
+THEMES_PER_ROW = 2
+
+# 투명 전시물이다(20.22절): 굴절·반투명 블렌드·얇은 투명·물 주제와 낱개 셋. 주제는 첫 전시물
+# 이름으로 찾는다(표가 바뀌어 다른 주제를 가리키면 멈춘다).
+TRANSPARENT_THEME_FIRSTS = ("M_Glass", "MI_ThinClear", "MI_WaterClear")
+TRANSPARENT_EXTRA = ("M_SoapBubble", "M_Ice", "M_Honey")
+
+
+def transparent_materials():
+    firsts = {theme[0][0]: theme for theme in EXHIBIT_THEMES}
+    result = set()
+    for first in TRANSPARENT_THEME_FIRSTS:
+        if first not in firsts:
+            sys.exit(f"make_showcase.py: no exhibit theme starts with {first} (transparent themes)")
+        result.update(material for material, _, _ in firsts[first])
+    names = {material for theme in EXHIBIT_THEMES for material, _, _ in theme}
+    for extra in TRANSPARENT_EXTRA:
+        if extra not in names:
+            sys.exit(f"make_showcase.py: transparent exhibit {extra} is not in the exhibit themes")
+        result.add(extra)
+    return result
+
+
+TRANSPARENT_MATERIALS = transparent_materials()
+
+
+def is_transparent_theme(theme):
+    return all(material in TRANSPARENT_MATERIALS for material, _, _ in theme)
+
+
+# 투명 주제 줄(16칸)에서 투명이 오는 자리다(20.24절 — T O O T 반복). 전시물은 궤도 좌우를 번갈아
+# 서므로(짝수 index 왼쪽) 같은 쪽 줄에서 투명·불투명이 번갈아 온다.
+TRANSPARENT_SLOTS = (0, 3, 4, 7, 8, 11, 12, 15)
+
+
+def interleave(transparent, opaque):
+    """투명 주제를 TRANSPARENT_SLOTS 자리에, 불투명 주제를 나머지 자리에 놓는다(주제 안 순서는 그대로)."""
+    slots = len(transparent) + len(opaque)
+    if len(TRANSPARENT_SLOTS) != len(transparent) or max(TRANSPARENT_SLOTS) >= slots:
+        sys.exit("make_showcase.py: TRANSPARENT_SLOTS does not fit a row of a transparent and an "
+                 "opaque theme (20.24)")
+    transparent_left = iter(transparent)
+    opaque_left = iter(opaque)
+    return [next(transparent_left) if slot in TRANSPARENT_SLOTS else next(opaque_left)
+            for slot in range(slots)]
+
+
+def exhibit_rows():
+    """최신 주제부터 줄을 만든다(20.20·20.24절). 줄 첫 주제가 투명 주제면 남은 가장 새 불투명 주제를
+    짝으로 데려오고, 투명 주제가 든 줄은 투명을 TRANSPARENT_SLOTS 자리에 놓는다."""
+    if THEMES_PER_ROW != 2:
+        sys.exit("make_showcase.py: the transparent pairing (20.22) needs two themes per row")
+    if len(EXHIBIT_THEMES) % THEMES_PER_ROW != 0:
+        sys.exit(f"make_showcase.py: {len(EXHIBIT_THEMES)} themes do not fill rows of "
+                 f"{THEMES_PER_ROW} themes (pair the next theme or change THEMES_PER_ROW)")
+    remaining = list(reversed(EXHIBIT_THEMES))
+    rows = []
+    while remaining:
+        first = remaining.pop(0)
+        if is_transparent_theme(first):
+            partner = next((theme for theme in remaining if not is_transparent_theme(theme)), None)
+            if partner is None:
+                sys.exit("make_showcase.py: no opaque theme is left to pair with a transparent theme")
+            remaining.remove(partner)
+        else:
+            partner = remaining.pop(0)
+        transparent = [theme for theme in (first, partner) if is_transparent_theme(theme)]
+        if not transparent:
+            rows.append(first + partner)
+            continue
+
+        opaque = partner if transparent[0] is first else first
+        rows.append(interleave(transparent[0], opaque))
+    return rows
+
+
+EXHIBIT_ROWS = exhibit_rows()
+# 궤도를 따라 서는 순서다(줄을 이어 붙인다 — 0이 역에서 나와 처음 보는 전시물).
+EXHIBIT_SEQUENCE = [exhibit for row in EXHIBIT_ROWS for exhibit in row]
+
+
+# 롤러코스터 궤도(20.24절 — 단위 cm, UE 좌표). 경기장형이다: 아래 직선(y = −반지름, +X로 진행) →
+# 오른쪽 반원 → 위 직선(−X로 진행) → 왼쪽 반원. 직선 길이·반원 반지름·역에서 레일 윗면 높이다.
+TRACK_STRAIGHT = 12000.0
+TRACK_RADIUS = 4000.0
+TRACK_RAIL_HEIGHT = 20.0
+# 스플라인 점 간격(경로 매개변수 기준)과 검사용 표본 간격이다.
+TRACK_POINT_SPACING = 800.0
+TRACK_SAMPLE_STEP = 50.0
+# 역(터널): 아래 직선 왼쪽 끝에서 안쪽 끝까지, 터널 길이(MaterialShowcaseLayout.h TunnelLength와
+# 같다 — 헤더가 static_assert로 맞춘다), 정차점이 출구에서 들어간 거리, 전시물을 두지 않는 역 앞뒤 여유.
+TRACK_TUNNEL_START = 400.0
+TUNNEL_LENGTH = 2400.0
+STATION_STOP_FROM_EXIT = 1500.0
+STATION_MARGIN = 600.0
+# 반원 기울임(도)과 반원 양 끝에서 그 기울임까지 오르는 길이다.
+TRACK_BANK_DEGREES = 15.0
+TRACK_BANK_RAMP = 1500.0
+# 위 직선의 좌우 S자: 진폭·파장(직선 양 끝은 sin² 창으로 0에 붙인다).
+TRACK_SBEND_AMPLITUDE = 400.0
+TRACK_SBEND_WAVELENGTH = 6000.0
+# 언덕: (구간 0 아래 직선·2 위 직선, 구간 시작에서 언덕 시작, 길이, 높이) — sin² 모양.
+TRACK_HILLS = ((0, 4000.0, 5000.0, 600.0), (2, 2000.0, 5000.0, 300.0))
+# 전시물: 128개, 궤도에서 수평 옆 거리, 레일 위 구체 중심 높이(맵 코드도 이 값을 쓴다 — 헤더).
+EXHIBIT_SIDE_OFFSET = 260.0
+EXHIBIT_SPHERE_ABOVE_RAIL = 110.0
+# 생성 검사 한계(20.24절): 궤도 두 부분 사이·전시물과 다른 궤도 부분 사이 최소 거리, 그 판정에서
+# 같은 부분으로 보는 궤도 거리, 수평 곡률 반지름 하한.
+TRACK_MIN_SEPARATION = 1000.0
+TRACK_SEPARATION_SKIP = 3000.0
+EXHIBIT_MIN_TRACK_DISTANCE = 400.0
+EXHIBIT_TRACK_SKIP = 2000.0
+TRACK_MIN_RADIUS = 1500.0
+# 맵 코드가 쓰는 궤도 헤더다.
+TRACK_HEADER = os.path.join(REPO, "Programs", "Sandbox", "Private", "MaterialShowcaseTrack.h")
+
+
+def smootherstep(x):
+    x = min(1.0, max(0.0, x))
+    return x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+
+
+def track_segments():
+    """(구간 길이, 시작 u) 넷이다."""
+    arc = math.pi * TRACK_RADIUS
+    lengths = (TRACK_STRAIGHT, arc, TRACK_STRAIGHT, arc)
+    starts = []
+    u = 0.0
+    for length in lengths:
+        starts.append(u)
+        u += length
+    return lengths, starts, u
+
+
+def track_base(u):
+    """경로 매개변수 u의 평면 위치·진행 방향·구간과 구간 안 거리다."""
+    lengths, starts, total = track_segments()
+    u %= total
+    half = TRACK_STRAIGHT * 0.5
+    r = TRACK_RADIUS
+    for segment in range(4):
+        if u < starts[segment] + lengths[segment] or segment == 3:
+            t = u - starts[segment]
+            break
+    if segment == 0:
+        return (-half + t, -r), (1.0, 0.0), segment, t
+    if segment == 2:
+        return (half - t, r), (-1.0, 0.0), segment, t
+    center = half if segment == 1 else -half
+    a = (-math.pi * 0.5 if segment == 1 else math.pi * 0.5) + t / r
+    return (center + r * math.cos(a), r * math.sin(a)), (-math.sin(a), math.cos(a)), segment, t
+
+
+def track_point(u):
+    """경로 매개변수 u의 3D 위치(레일 윗면)와 up 벡터다."""
+    (x, y), (hx, hy), segment, t = track_base(u)
+    lengths, _, _ = track_segments()
+    lateral = 0.0
+    if segment == 2:
+        window = math.sin(math.pi * t / lengths[2]) ** 2
+        lateral = TRACK_SBEND_AMPLITUDE * math.sin(2.0 * math.pi * t / TRACK_SBEND_WAVELENGTH) * window
+    # 평면 법선(진행 방향을 수평으로 90° 돌린 쪽 — UE 오른쪽)으로 민다.
+    rx, ry = -hy, hx
+    x += lateral * rx
+    y += lateral * ry
+    z = TRACK_RAIL_HEIGHT
+    for hill_segment, start, length, height in TRACK_HILLS:
+        if segment == hill_segment and start <= t <= start + length:
+            z += height * math.sin(math.pi * (t - start) / length) ** 2
+    up = (0.0, 0.0, 1.0)
+    if segment in (1, 3):
+        ramp = smootherstep(min(t, lengths[segment] - t) / TRACK_BANK_RAMP)
+        bank = math.radians(TRACK_BANK_DEGREES) * ramp
+        center = (TRACK_STRAIGHT * 0.5 if segment == 1 else -TRACK_STRAIGHT * 0.5, 0.0)
+        ix, iy = center[0] - x, center[1] - y
+        inside = math.hypot(ix, iy)
+        up = (math.sin(bank) * ix / inside, math.sin(bank) * iy / inside, math.cos(bank))
+    return (x, y, z), up
+
+
+def track_markers():
+    """정차점·터널 출구·터널 안쪽 끝의 경로 매개변수다."""
+    tunnel_end = TRACK_TUNNEL_START
+    exit_u = tunnel_end + TUNNEL_LENGTH
+    return exit_u - STATION_STOP_FROM_EXIT, exit_u, tunnel_end
+
+
+def track_control_points():
+    """스플라인 점이다: 정차점이 0번, 터널 출구·안쪽 끝도 점이다(맵 코드가 그 점의 거리를 읽는다).
+    (경로 u 목록, 출구 점 index, 안쪽 끝 점 index)."""
+    _, _, total = track_segments()
+    stop, exit_u, tunnel_end = track_markers()
+    count = round(total / TRACK_POINT_SPACING)
+    params = [(stop + total * i / count) % total for i in range(count)]
+    for marker in (exit_u, tunnel_end):
+        params.append(marker % total)
+    params = sorted(set(params), key=lambda u: (u - stop) % total)
+    # 표식과 너무 가까운(점 간격의 4분의 1 안) 일반 점은 뺀다(짧은 구간은 CurveAuto 접선을 흔든다).
+    markers = {stop % total, exit_u % total, tunnel_end % total}
+    kept = []
+    for u in params:
+        near_marker = any(min(abs(u - m), total - abs(u - m)) < TRACK_POINT_SPACING * 0.25
+                          for m in markers if m != u)
+        if u in markers or not near_marker:
+            kept.append(u)
+    return kept, kept.index(exit_u % total), kept.index(tunnel_end % total)
+
+
+def track_samples():
+    """검사용 표본이다: (궤도 거리, 위치, 진행 방향 수평 단위 벡터) — 정차점에서 시작한다."""
+    _, _, total = track_segments()
+    stop, _, _ = track_markers()
+    steps = int(total / TRACK_SAMPLE_STEP)
+    samples = []
+    distance = 0.0
+    previous = None
+    for i in range(steps + 1):
+        u = stop + total * i / steps
+        point, _ = track_point(u)
+        if previous is not None:
+            distance += math.dist(point, previous)
+        samples.append((distance, point, u))
+        previous = point
+    return samples
+
+
+def track_distance_of(samples, u_target):
+    _, _, total = track_segments()
+    stop, _, _ = track_markers()
+    wanted = (u_target - stop) % total
+    best = min(samples, key=lambda s: abs(((s[2] - stop) % total) - wanted))
+    return best[0]
+
+
+def exhibit_positions(samples):
+    """전시물 구체 중심이다(검사용 — 맵 코드는 스플라인 거리로 같은 규칙을 쓴다)."""
+    length = samples[-1][0]
+    _, exit_u, tunnel_end = track_markers()
+    zone_start = track_distance_of(samples, exit_u) + STATION_MARGIN
+    zone_end = track_distance_of(samples, tunnel_end) - STATION_MARGIN
+    spacing = (zone_end - zone_start) / len(EXHIBIT_SEQUENCE)
+    positions = []
+    index = 0
+    for k in range(len(EXHIBIT_SEQUENCE)):
+        target = zone_start + (k + 0.5) * spacing
+        while index + 1 < len(samples) and samples[index + 1][0] < target:
+            index += 1
+        a = samples[index]
+        b = samples[min(index + 1, len(samples) - 1)]
+        dx, dy = b[1][0] - a[1][0], b[1][1] - a[1][1]
+        norm = math.hypot(dx, dy) or 1.0
+        rx, ry = -dy / norm, dx / norm
+        side = -1.0 if k % 2 == 0 else 1.0
+        center = (a[1][0] + side * EXHIBIT_SIDE_OFFSET * rx, a[1][1] + side * EXHIBIT_SIDE_OFFSET * ry,
+                  a[1][2] + EXHIBIT_SPHERE_ABOVE_RAIL)
+        positions.append((target, center))
+    return positions, spacing, length
+
+
+def validate_track():
+    """궤도·전시물 자리를 검사한다(20.24절). 어기면 아무 파일도 쓰지 않고 멈춘다."""
+    samples = track_samples()
+    length = samples[-1][0]
+
+    def cyclic(a, b):
+        d = abs(a - b) % length
+        return min(d, length - d)
+
+    stride = 10
+    coarse = samples[::stride]
+    for i, (si, pi, _) in enumerate(coarse):
+        if pi[2] < 0.0:
+            sys.exit(f"make_showcase.py: the coaster track goes below the floor at {si:.0f} cm")
+        for sj, pj, _ in coarse[i + 1:]:
+            if cyclic(si, sj) > TRACK_SEPARATION_SKIP and math.dist(pi, pj) < TRACK_MIN_SEPARATION:
+                sys.exit(f"make_showcase.py: coaster track parts at {si:.0f} and {sj:.0f} cm are "
+                         f"{math.dist(pi, pj):.0f} cm apart (at least {TRACK_MIN_SEPARATION:.0f})")
+    for i in range(4, len(samples) - 4, 4):
+        a, b, c = samples[i - 4][1], samples[i][1], samples[i + 4][1]
+        ab = math.dist(a[:2], b[:2])
+        bc = math.dist(b[:2], c[:2])
+        ac = math.dist(a[:2], c[:2])
+        cross = abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+        if cross > 1e-6:
+            radius = ab * bc * ac / (2.0 * cross)
+            if radius < TRACK_MIN_RADIUS:
+                sys.exit(f"make_showcase.py: the coaster track turns with a {radius:.0f} cm radius at "
+                         f"{samples[i][0]:.0f} cm (at least {TRACK_MIN_RADIUS:.0f})")
+    positions, spacing, _ = exhibit_positions(samples)
+    for distance, center in positions:
+        for s, p, _ in coarse:
+            if cyclic(s, distance) > EXHIBIT_TRACK_SKIP and math.dist(center, p) < EXHIBIT_MIN_TRACK_DISTANCE:
+                sys.exit(f"make_showcase.py: the exhibit at {distance:.0f} cm stands "
+                         f"{math.dist(center, p):.0f} cm from the track at {s:.0f} cm "
+                         f"(at least {EXHIBIT_MIN_TRACK_DISTANCE:.0f})")
+    return length, spacing
+
+
+def track_header():
+    """맵 코드(MaterialShowcase.cpp)가 쓰는 궤도 헤더다(20.24절)."""
+    params, exit_index, tunnel_index = track_control_points()
+    points = [track_point(u) for u in params]
+    samples = track_samples()
+    xs = [p[1][0] for p in samples]
+    ys = [p[1][1] for p in samples]
+    _, exit_u, tunnel_end = track_markers()
+    (exit_x, axis_y), _, _, _ = track_base(exit_u)
+    (inner_x, _), _, _, _ = track_base(tunnel_end)
+    lines = [
+        "#pragma once",
+        "",
+        "// Generated by Programs/Sandbox/TestContent/Sources/Showcase/make_showcase.py — do not edit.",
+        "// Roller coaster track of the material showcase (Docs/Design/MaterialSystem/20-Showcase.ko.md 20.24).",
+        "",
+        "#include <Base/Types.h>",
+        "",
+        "namespace sandbox::showcase_track {",
+        "",
+        f"inline constexpr rocks::uint32 PointCount = {len(points)};",
+        "// Spline points (cm, UE coordinates, rail top) and their up vectors (banking). Point 0 is the",
+        "// station stop; the spline is a closed loop.",
+        "inline constexpr double Points[PointCount][3] = {",
+    ]
+    for (x, y, z), _ in points:
+        lines.append(f"    {{{x:.1f}, {y:.1f}, {z:.1f}}},")
+    lines += ["};", "", "inline constexpr double UpVectors[PointCount][3] = {"]
+    for _, (x, y, z) in points:
+        lines.append(f"    {{{x:.6f}, {y:.6f}, {z:.6f}}},")
+    lines += [
+        "};",
+        "",
+        "// Spline points at the tunnel exit and at the tunnel inner end (the train enters there).",
+        f"inline constexpr rocks::uint32 TunnelExitPoint = {exit_index};",
+        f"inline constexpr rocks::uint32 TunnelEntryPoint = {tunnel_index};",
+        "// Station tunnel axis: it runs along +X at this Y from the inner end to the exit.",
+        f"inline constexpr double TunnelInnerEndX = {inner_x:.1f};",
+        f"inline constexpr double TunnelExitX = {exit_x:.1f};",
+        f"inline constexpr double TunnelAxisY = {axis_y:.1f};",
+        f"inline constexpr double RailHeightAtStation = {TRACK_RAIL_HEIGHT:.1f};",
+        "// Bounds of the course in the XY plane.",
+        f"inline constexpr double CourseMinX = {min(xs):.1f};",
+        f"inline constexpr double CourseMaxX = {max(xs):.1f};",
+        f"inline constexpr double CourseMinY = {min(ys):.1f};",
+        f"inline constexpr double CourseMaxY = {max(ys):.1f};",
+        "// Exhibits: no exhibit within this distance before and after the tunnel, horizontal distance",
+        "// from the track, and sphere center height above the rail top.",
+        f"inline constexpr double StationMargin = {STATION_MARGIN:.1f};",
+        f"inline constexpr double ExhibitSideOffset = {EXHIBIT_SIDE_OFFSET:.1f};",
+        f"inline constexpr double ExhibitSphereAboveRail = {EXHIBIT_SPHERE_ABOVE_RAIL:.1f};",
+        "",
+        "} // namespace sandbox::showcase_track",
+        "",
+    ]
+    return "\n".join(lines)
+
 
 TEXTURES = [
     # (이름, 원천 파일, import 설정). 원천 파일이 None이면 import 설정이 원천을 준다(cube·배열).
@@ -2349,11 +2876,31 @@ def label_name(material):
 
 def validate_exhibits():
     """전시물 표를 쓰기 전에 검사한다: 줄마다 칸 수가 같고, 이름표 atlas 칸(LABEL_COLUMNS ×
-    LABEL_ROWS) 안에 들어간다. 어기면 아무것도 쓰지 않고 멈춘다(넘친 칸은 PIL이 조용히 잘라
-    다른 칸을 읽는 이름표가 된다)."""
+    LABEL_ROWS) 안에 들어가고, 머티리얼마다 builder 함수가 다르다. 어기면 아무것도 쓰지 않고
+    멈춘다(넘친 칸은 PIL이 조용히 잘라 다른 칸을 읽는 이름표가 된다. 같은 이름의 def가 둘이면
+    Python이 앞 것을 조용히 덮어써 두 머티리얼이 같은 그래프가 된다)."""
+    builders = {}
+    for name, builder in MATERIALS:
+        if builder in builders:
+            sys.exit(f"make_showcase.py: {name} and {builders[builder]} share the builder "
+                     f"{builder.__name__} (a later def with the same name replaced an earlier one)")
+        builders[builder] = name
+    theme_columns = len(EXHIBIT_THEMES[0])
+    if any(len(theme) != theme_columns for theme in EXHIBIT_THEMES):
+        sys.exit("make_showcase.py: every exhibit theme needs the same number of exhibits")
     columns = len(EXHIBIT_ROWS[0])
     if any(len(row) != columns for row in EXHIBIT_ROWS):
         sys.exit("make_showcase.py: every exhibit row needs the same number of columns")
+    for index, (material, _, _) in enumerate(EXHIBIT_SEQUENCE):
+        if material not in TRANSPARENT_MATERIALS:
+            continue
+        for other_index in (index - 2, index + 2):
+            if 0 <= other_index < len(EXHIBIT_SEQUENCE):
+                other = EXHIBIT_SEQUENCE[other_index][0]
+                if other in TRANSPARENT_MATERIALS:
+                    sys.exit(f"make_showcase.py: transparent exhibits {material} and {other} "
+                             f"stand next to each other on the same side of the track (20.24 needs "
+                             f"opaque exhibits between them)")
     count = sum(len(row) for row in EXHIBIT_ROWS)
     capacity = LABEL_COLUMNS * LABEL_ROWS
     if count > capacity:
@@ -2364,11 +2911,10 @@ def validate_exhibits():
 def exhibits():
     result = []
     index = 0
-    for row in EXHIBIT_ROWS:
-        for material, title, subtitle in row:
-            result.append({"material": material, "title": title, "subtitle": subtitle,
-                           "cell": (index % LABEL_COLUMNS, index // LABEL_COLUMNS)})
-            index += 1
+    for material, title, subtitle in EXHIBIT_SEQUENCE:
+        result.append({"material": material, "title": title, "subtitle": subtitle,
+                       "cell": (index % LABEL_COLUMNS, index // LABEL_COLUMNS)})
+        index += 1
     return result
 
 
@@ -2398,8 +2944,9 @@ def import_script(items):
 
 
 def main():
-    # 표 검사가 먼저다(어기면 아무 파일도 쓰지 않는다).
+    # 표·궤도 검사가 먼저다(어기면 아무 파일도 쓰지 않는다).
     validate_exhibits()
+    track_length, exhibit_spacing = validate_track()
     os.makedirs(os.path.join(HERE, "Materials"), exist_ok=True)
     commands = []
     for name, file_name, builder in MESHES:
@@ -2478,6 +3025,69 @@ def main():
         commands.append(f"run asset-new MaterialInstance {GAME_ROOT}/Materials/{name} " +
                         " ".join(args))
 
+    hair = asset_id("M_ShowcaseHair")
+
+    def hair_key(i, field, name):
+        return [f"'{field}[{i}]={{}}'",
+                f"'{field}[{i}].key.ownerAssetId={hair}'",
+                f"'{field}[{i}].key.parameterId={param_id('M_ShowcaseHair', name)}'"]
+
+    for name, look, scalars in HAIR_INSTANCES:
+        color = hair_color(look)
+        args = [f"parent={GAME_ROOT}/Materials/M_ShowcaseHair"]
+        args += hair_key(0, "vectorOverrides", "HairColor")
+        args += [f"'vectorOverrides[0].value.r={color[0]}'",
+                 f"'vectorOverrides[0].value.g={color[1]}'",
+                 f"'vectorOverrides[0].value.b={color[2]}'",
+                 "'vectorOverrides[0].value.a=1'"]
+        for i, (param, value) in enumerate(scalars.items()):
+            args += hair_key(i, "scalarOverrides", param)
+            args += [f"'scalarOverrides[{i}].value={value}'"]
+        commands.append(f"run asset-new MaterialInstance {GAME_ROOT}/Materials/{name} " +
+                        " ".join(args))
+
+    thin = asset_id("M_ShowcaseThin")
+
+    def thin_key(i, field, name):
+        return [f"'{field}[{i}]={{}}'",
+                f"'{field}[{i}].key.ownerAssetId={thin}'",
+                f"'{field}[{i}].key.parameterId={param_id('M_ShowcaseThin', name)}'"]
+
+    for name, vectors, scalars in THIN_INSTANCES:
+        args = [f"parent={GAME_ROOT}/Materials/M_ShowcaseThin"]
+        for i, (param, color) in enumerate(vectors.items()):
+            args += thin_key(i, "vectorOverrides", param)
+            args += [f"'vectorOverrides[{i}].value.r={color[0]}'",
+                     f"'vectorOverrides[{i}].value.g={color[1]}'",
+                     f"'vectorOverrides[{i}].value.b={color[2]}'",
+                     f"'vectorOverrides[{i}].value.a=1'"]
+        for i, (param, value) in enumerate(scalars.items()):
+            args += thin_key(i, "scalarOverrides", param)
+            args += [f"'scalarOverrides[{i}].value={value}'"]
+        commands.append(f"run asset-new MaterialInstance {GAME_ROOT}/Materials/{name} " +
+                        " ".join(args))
+
+    water = asset_id("M_ShowcaseWater")
+
+    def water_key(i, field, name):
+        return [f"'{field}[{i}]={{}}'",
+                f"'{field}[{i}].key.ownerAssetId={water}'",
+                f"'{field}[{i}].key.parameterId={param_id('M_ShowcaseWater', name)}'"]
+
+    for name, vectors, scalars in WATER_INSTANCES:
+        args = [f"parent={GAME_ROOT}/Materials/M_ShowcaseWater"]
+        for i, (param, color) in enumerate(vectors.items()):
+            args += water_key(i, "vectorOverrides", param)
+            args += [f"'vectorOverrides[{i}].value.r={color[0]}'",
+                     f"'vectorOverrides[{i}].value.g={color[1]}'",
+                     f"'vectorOverrides[{i}].value.b={color[2]}'",
+                     f"'vectorOverrides[{i}].value.a=1'"]
+        for i, (param, value) in enumerate(scalars.items()):
+            args += water_key(i, "scalarOverrides", param)
+            args += [f"'scalarOverrides[{i}].value={value}'"]
+        commands.append(f"run asset-new MaterialInstance {GAME_ROOT}/Materials/{name} " +
+                        " ".join(args))
+
     label = asset_id("M_ShowcaseLabel")
     for entry in entries:
         col, row = entry["cell"]
@@ -2492,16 +3102,20 @@ def main():
 
     write_text(os.path.join(HERE, "import_showcase.sh"), import_script(commands))
     write_text(EXHIBITS_HEADER, exhibits_header())
+    write_text(TRACK_HEADER, track_header())
+    print(f"make_showcase.py: coaster track {track_length / 100.0:.1f} m, exhibits every "
+          f"{exhibit_spacing:.0f} cm")
     print(f"make_showcase.py: wrote {len(MESHES)} meshes, {len(TEXTURES) + 2} textures, "
           f"{len(MATERIALS)} materials, "
-          f"{len(STANDARD_INSTANCES) + len(EYE_INSTANCES) + len(entries)} instances")
+          f"{len(STANDARD_INSTANCES) + len(EYE_INSTANCES) + len(HAIR_INSTANCES) + len(THIN_INSTANCES)} "
+          f"+ {len(WATER_INSTANCES)} "
+          f"+ {len(entries)} "
+          f"instances")
 
 
 def exhibits_header():
     """맵 코드(MaterialShowcase.cpp)가 쓰는 전시물 표다. 줄·칸 수와 에셋 경로가 이 생성기와
     따로 놀지 않게 여기서 만든다."""
-    rows = len(EXHIBIT_ROWS)
-    columns = len(EXHIBIT_ROWS[0])
     lines = [
         "#pragma once",
         "",
@@ -2517,25 +3131,23 @@ def exhibits_header():
         "    const char* label;",
         "};",
         "",
-        f"inline constexpr rocks::uint32 MaterialShowcaseRows = {rows};",
-        f"inline constexpr rocks::uint32 MaterialShowcaseColumns = {columns};",
+        "// Exhibits in track order (index 0 is the first after the station; even indices stand left).",
+        f"inline constexpr rocks::uint32 MaterialShowcaseExhibitCount = {len(EXHIBIT_SEQUENCE)};",
+        f"inline constexpr rocks::uint32 MaterialShowcaseThemeSize = {len(EXHIBIT_THEMES[0])};",
         "",
         "inline constexpr MaterialShowcaseExhibit",
-        "    MaterialShowcaseExhibits[MaterialShowcaseRows][MaterialShowcaseColumns] = {",
+        "    MaterialShowcaseExhibits[MaterialShowcaseExhibitCount] = {",
     ]
-    for row in EXHIBIT_ROWS:
-        lines.append("        {")
-        for material, _, _ in row:
-            # clang-format 모양 그대로다: 100열에 들어가면 한 줄, 아니면 둘째 경로를 내린다.
-            first = f'"{GAME_ROOT}/Materials/{material}",'
-            second = f'"{GAME_ROOT}/Materials/{label_name(material)}"}},'
-            one_line = f"            {{{first} {second}"
-            if len(one_line) <= 100:
-                lines.append(one_line)
-            else:
-                lines.append(f"            {{{first}")
-                lines.append(f"             {second}")
-        lines.append("        },")
+    for material, _, _ in EXHIBIT_SEQUENCE:
+        # clang-format 모양 그대로다: 100열에 들어가면 한 줄, 아니면 둘째 경로를 내린다.
+        first = f'"{GAME_ROOT}/Materials/{material}",'
+        second = f'"{GAME_ROOT}/Materials/{label_name(material)}"}},'
+        one_line = f"        {{{first} {second}"
+        if len(one_line) <= 100:
+            lines.append(one_line)
+        else:
+            lines.append(f"        {{{first}")
+            lines.append(f"         {second}")
     lines += ["};", "", "} // namespace sandbox", ""]
     return "\n".join(lines)
 

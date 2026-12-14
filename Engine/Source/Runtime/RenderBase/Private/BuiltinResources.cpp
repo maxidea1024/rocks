@@ -2,6 +2,7 @@
 
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/NoiseTextures.h>
+#include <RenderBase/RenderBufferUpload.h>
 
 // 내장 자원 팩이다(Docs/Design/RenderBase 11.4절 5·6항). 규칙은 공개 헤더 주석을 따른다.
 namespace rocks::render {
@@ -329,7 +330,7 @@ Result<void> BuiltinResources::CreateMeshes(graphics::Device& device) noexcept {
         const BuiltinMeshData data = GetBuiltinMeshData(static_cast<BuiltinMesh>(index));
         graphics::BufferDesc vertexDesc;
         vertexDesc.size = data.vertices.Size() * sizeof(BuiltinVertex);
-        vertexDesc.usage = BufferUsage::Vertex;
+        vertexDesc.usage = BufferUsage::Vertex | MeshBufferReadUsage;
         auto vertices = device.CreateBuffer(
             vertexDesc, Span<const uint8>(reinterpret_cast<const uint8*>(data.vertices.Data()),
                                           vertexDesc.size));
@@ -338,9 +339,15 @@ Result<void> BuiltinResources::CreateMeshes(graphics::Device& device) noexcept {
         }
 
         meshes_[index].vertices = vertices.Value();
+        // raw view(36.2절 VC2)는 4 byte 배수다 — 내장 메시(큐브 36·판 6 index)는 짝수 개라
+        // 그대로다.
         graphics::BufferDesc indexDesc;
         indexDesc.size = data.indices.Size() * sizeof(uint16);
-        indexDesc.usage = BufferUsage::Index;
+        indexDesc.usage = BufferUsage::Index | MeshBufferReadUsage;
+        if (indexDesc.size != MeshBufferSize(indexDesc.size)) {
+            return Fail(device, ErrorCode::InvalidArgument, "builtin mesh index buffer size");
+        }
+
         auto indices = device.CreateBuffer(
             indexDesc,
             Span<const uint8>(reinterpret_cast<const uint8*>(data.indices.Data()), indexDesc.size));

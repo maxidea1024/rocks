@@ -31,6 +31,9 @@ struct EngineHostOptions {
     SandboxShowcase showcase = SandboxShowcase::None;
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
     bool showcaseTour = false;
+    // 이 전시물(머티리얼 이름 — 예 MI_WaterClear) 앞에서 시작한다(`--showcase-focus <name>` —
+    // Docs/Design/MaterialSystem 20.23절). null이면 전경 시작점이다. 문자열은 명령줄 인자 수명이다.
+    const char* showcaseFocus = nullptr;
     // 하늘 구성이다(`--sky hdri|atmosphere` — Docs/Design/Renderer 28.10.2절).
     SandboxSky sky = SandboxSky::Atmosphere;
     // 시험용: 창 모드도 실제 시간 대신 고정 프레임 시간(1/60초)으로 돈다(`--fixed-frame-delta` —

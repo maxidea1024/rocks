@@ -711,6 +711,8 @@ Result<void> VulkanDevice::CreateLogicalDevice() noexcept {
     features.multiViewport = supported.multiViewport;
     features.depthBiasClamp = supported.depthBiasClamp;
     features.independentBlend = supported.independentBlend;
+    // dual-source 블렌드(VULKAN_SM5 장치 요구 VULKAN_DUAL_SRC_BLEND — Renderer 32.12절 RS9d1)다.
+    features.dualSrcBlend = supported.dualSrcBlend;
     // 표본 빈도 PS(SV_SampleIndex — MSAA 표본별 pass, Renderer 31.2절)다.
     features.sampleRateShading = supported.sampleRateShading;
     features.multiDrawIndirect = supported.multiDrawIndirect;

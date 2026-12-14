@@ -487,9 +487,6 @@ private:
     // 로드 사본(저장하지 않는다 — 30.3절).
     ROCKS_NATIVE() bool loadedMeshInfo_ = false;
     ROCKS_NATIVE() StaticMeshLoadInfo loadedMesh_;
-    // 렌더 장면 프리미티브 id(slot index·generation — 0이면 없음)다.
-    ROCKS_NATIVE() uint32 renderPrimitiveIndex_ = 0;
-    ROCKS_NATIVE() uint32 renderPrimitiveGeneration_ = 0;
 };
 
 } // namespace rocks

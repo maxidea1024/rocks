@@ -19,3 +19,6 @@
 // MeshDraw.drawFlags bit(C++ MeshDrawFlagReceivesDecals — 30.5절 RS7d3): 이 base pass 묶음의
 // 인스턴스가 decal을 받는다.
 #define MESH_DRAW_FLAG_RECEIVES_DECALS 1
+// MeshDraw.drawFlags bit(C++ MeshDrawFlagCastContactShadow — 34.2절 RS10e1): 이 base pass 묶음의
+// 인스턴스가 contact shadow를 드리운다(GBuffer pass가 per-object 값에 싣는다).
+#define MESH_DRAW_FLAG_CAST_CONTACT_SHADOW 2

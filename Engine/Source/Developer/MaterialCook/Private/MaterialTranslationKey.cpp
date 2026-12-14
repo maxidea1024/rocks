@@ -72,6 +72,10 @@ void WriteMaterialTranslationTarget(NuggetKeyWriter& writer,
     // 키 layout 7).
     writer.WriteBool(target.clearCoatBottomNormal);
     writer.WriteBool(target.irisNormal);
+    // 형식 dual-source 블렌드(Renderer 32.12절 RS9d2 — 키 layout 8).
+    writer.WriteBool(target.dualSourceBlending);
+    // Forward+ screen-space 반사(Renderer 34.2절 RS10d — 키 layout 9).
+    writer.WriteBool(target.forwardScreenSpaceReflections);
 }
 
 namespace {

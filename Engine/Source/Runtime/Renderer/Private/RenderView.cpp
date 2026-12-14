@@ -1,5 +1,7 @@
 #include <Renderer/RenderView.h>
 
+#include <Renderer/IndirectLighting.h>
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Platform/PlatformMath.h>
@@ -96,6 +98,24 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
                "output size";
     }
 
+    // view 출력 대상(41.6a절 RS14a): 출력 사각형이 대상 안이고 지우기 색이 유한하다.
+    if (!desc.outputTarget.IsNull()) {
+        const bool nativeOutput = desc.outputSize.x == 0 && desc.outputSize.y == 0;
+        const IntVec2 outputMin = nativeOutput ? desc.viewRectMin : desc.outputRectMin;
+        const IntVec2 outputExtent = nativeOutput ? desc.renderSize : desc.outputSize;
+        if (desc.outputTargetSize.x <= 0 || desc.outputTargetSize.y <= 0 || outputMin.x < 0 ||
+            outputMin.y < 0 ||
+            static_cast<int64>(outputMin.x) + outputExtent.x > desc.outputTargetSize.x ||
+            static_cast<int64>(outputMin.y) + outputExtent.y > desc.outputTargetSize.y) {
+            return "output target size is not positive or the output rectangle does not fit in it";
+        }
+
+        if (!math::IsFinite(desc.outputClear.r) || !math::IsFinite(desc.outputClear.g) ||
+            !math::IsFinite(desc.outputClear.b) || !math::IsFinite(desc.outputClear.a)) {
+            return "output target clear color is not finite";
+        }
+    }
+
     if (!desc.cameraLocation.IsFinite() || !IsFiniteRotator(desc.cameraRotation) ||
         !math::IsFinite(desc.time) || !math::IsFinite(desc.realTime) ||
         !math::IsFinite(desc.deltaTime)) {
@@ -120,6 +140,28 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
 
     if (!math::IsFinite(desc.subsurfaceScale)) {
         return "subsurface scale is not finite";
+    }
+
+    // 동적 GI·반사 방식 요청과 간접광 색·세기(35.2절 RS11a)다.
+    if (static_cast<uint8>(desc.post.dynamicGlobalIlluminationMethod) > LastDynamicGiMethod ||
+        static_cast<uint8>(desc.post.reflectionMethod) > LastReflectionMethod) {
+        return "unknown dynamic global illumination or reflection method";
+    }
+
+    if (!math::IsFinite(desc.post.indirectLightingIntensity) ||
+        !math::IsFinite(desc.post.indirectLightingColor[0]) ||
+        !math::IsFinite(desc.post.indirectLightingColor[1]) ||
+        !math::IsFinite(desc.post.indirectLightingColor[2])) {
+        return "indirect lighting color or intensity is not finite";
+    }
+
+    // 렌더 모드와 PathTracing 표본 수(35.2절 RS11b)다.
+    if (static_cast<uint8>(desc.renderMode) > LastRenderMode) {
+        return "unknown render mode";
+    }
+
+    if (desc.post.pathTracingSamplesPerPixel == 0) {
+        return "path tracing samples per pixel is zero";
     }
 
     if (desc.projection == ViewProjection::Perspective) {
@@ -182,6 +224,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.subsurfaceBurleyProfileIdCache = desc.subsurfaceBurleyProfileIdCache;
     view.subsurfaceBurleyBilateralNormal = desc.subsurfaceBurleyBilateralNormal;
     view.translucencyStandardSeparated = desc.translucencyStandardSeparated;
+    view.editorView = desc.editorView;
     view.translucencySeparate = desc.translucencySeparate;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = translatedWorldToView;
@@ -244,6 +287,9 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     const bool native = desc.outputSize.x == 0 && desc.outputSize.y == 0;
     view.outputRectMin = native ? desc.viewRectMin : desc.outputRectMin;
     view.outputSize = native ? desc.renderSize : desc.outputSize;
+    view.outputTarget = desc.outputTarget;
+    view.outputTargetSize = desc.outputTargetSize;
+    view.outputClear = desc.outputClear;
     view.frameIndex = desc.frameIndex;
     view.time = desc.time;
     view.realTime = desc.realTime;
@@ -373,6 +419,19 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.subsurfaceViewFlags =
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u) |
         (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
+    out.deferredShading = current.renderPath == RenderPath::Deferred ? 1u : 0u;
+    // 간접광 배율 셋(35.2절 RS11a — UE
+    // IndirectLightingColorScale·PrecomputedIndirect*ColorScale)이다.
+    const IndirectLightingScales scales = ComputeIndirectLightingScales(
+        current.post, ResolveIndirectLightingMethods(current.post, IndirectLightingCaps{}));
+    out.indirectLightingColorScale = {scales.indirect.x, scales.indirect.y, scales.indirect.z,
+                                      0.0f};
+    out.precomputedIndirectLightingColorScale = {scales.precomputedDiffuse.x,
+                                                 scales.precomputedDiffuse.y,
+                                                 scales.precomputedDiffuse.z, 0.0f};
+    out.precomputedIndirectSpecularColorScale = {scales.precomputedSpecular.x,
+                                                 scales.precomputedSpecular.y,
+                                                 scales.precomputedSpecular.z, 0.0f};
     out.stateFrameIndex = static_cast<uint32>(frame);
     out.frameIndexMod8 = static_cast<uint32>(frame % FrameIndexModulus);
     out.postVolumeUserFlags = 0;

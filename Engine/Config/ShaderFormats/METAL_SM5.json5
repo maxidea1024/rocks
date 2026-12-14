@@ -32,6 +32,7 @@
   "deviceRequirements": [],
   "platformClass": ["Pc"],
   "capabilityTier": "Sm5",
+  "dualSourceBlending": true,
   "producers": [
     { "host": "macos-arm64", "systemTools": ["MetalToolchain"] },
     { "host": "windows-x64", "systemTools": ["MetalToolchain"] }

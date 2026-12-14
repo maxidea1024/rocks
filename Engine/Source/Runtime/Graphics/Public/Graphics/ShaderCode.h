@@ -73,7 +73,8 @@ struct ShaderCodeDesc {
 //
 // 사용 예(PS가 Buffer<float4> Lights를 읽는다):
 //   desc.bindings.bufferViews[0] = "Lights";
-inline constexpr uint32 MaxPipelineNamedSlots = 4;
+// 8이다(메시 pass가 인스턴스 자료·번호·광원 둘·skin 자료 다섯을 쓴다 — Renderer 38.5a절 RS12a).
+inline constexpr uint32 MaxPipelineNamedSlots = 8;
 
 struct PipelineBindingNames {
     StringView bufferViews[MaxPipelineNamedSlots];

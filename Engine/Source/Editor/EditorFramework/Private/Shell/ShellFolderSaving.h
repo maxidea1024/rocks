@@ -1,0 +1,54 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <EditorFramework/Shell/ShellContentSaving.h>
+#include <Object/AssetId.h>
+
+namespace rocks::editor {
+
+class EditorLevelSession;
+class ShellSaveContent;
+
+// 셸의 폴더 저장 구현이다(Docs/Design/RocksStrata 36장 36.3절 13 — ShellContentSaving). 에셋
+// 패키지는 Save Content 물음의 행 목록·저장(ShellSaveContent — 실패 대화상자 포함), 레벨은 편집
+// 레벨 세션의 dirty·경로와 saveLevel(셸은 ShellLevels::SaveLevel — 저장 실패 대화상자 포함)로 한다.
+//
+// 사용 예(셸):
+//   ShellFolderSaving folderSaving(allocator, assetEditing.IsStarted() ? &saveContent : nullptr,
+//                                  levels.Session(), ShellFolderSaving::SaveLevelCallback::
+//                                      CreateLambda([&levels]() noexcept { return
+//                                      levels.SaveLevel(); }));
+//   PanelServices{..., .saving = &folderSaving, ...};
+//
+// 수명: content·level은 이 객체보다 오래 산다. content가 null이면 에셋 패키지는 없다(에셋 편집이
+// 시작되지 않은 셸). saveLevel이 묶이지 않았으면 dirty 레벨 저장은 Error와 거짓이다. UI 스레드
+// 전용이다.
+class ShellFolderSaving final : public ShellContentSaving {
+public:
+    // 열린 레벨을 저장한다(실패는 대화상자를 띄우고 거짓).
+    using SaveLevelCallback = Delegate<bool()>;
+
+    ShellFolderSaving(Allocator& allocator, ShellSaveContent* content,
+                      const EditorLevelSession& level, SaveLevelCallback&& saveLevel) noexcept;
+
+    ShellFolderSaving(const ShellFolderSaving&) = delete;
+    ShellFolderSaving& operator=(const ShellFolderSaving&) = delete;
+
+    bool HasDirtyUnder(Span<const StringView> folders) const noexcept override;
+    bool SaveUnder(Span<const StringView> folders) noexcept override;
+
+private:
+    // folders 아래 dirty 에셋 패키지 id를 assets에, 저장할 dirty 레벨이 그 아래인지를 level에,
+    // 그 아래 dirty 레벨이 읽기 전용이라 빠졌는지를 readOnlyLevel에 둔다.
+    // 오류: 행 목록의 오류(할당 실패·경로 해석), 열린 레벨의 경로를 찾지 못함(NotFound).
+    Result<void> Collect(Span<const StringView> folders, Array<AssetId>& assets, bool& level,
+                         bool& readOnlyLevel) const noexcept;
+
+    Allocator& allocator_;
+    ShellSaveContent* content_ = nullptr;
+    const EditorLevelSession& level_;
+    SaveLevelCallback saveLevel_;
+};
+
+} // namespace rocks::editor

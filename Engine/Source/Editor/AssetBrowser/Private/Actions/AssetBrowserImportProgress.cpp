@@ -26,9 +26,14 @@ constexpr usize ImportProgressCancellableCount = 2;
 } // namespace
 
 AssetBrowserImportProgress::AssetBrowserImportProgress(AssetBrowserActionKind action, usize total,
-                                                       usize done) noexcept
+                                                       usize done, bool& warned) noexcept
     : action_(action) {
     if (done >= total) {
+        return;
+    }
+
+    if (action != AssetBrowserActionKind::Import && action != AssetBrowserActionKind::Reimport) {
+        Log::Error(LogAssetBrowser, "An import progress was asked for a non-import action");
         return;
     }
 
@@ -45,7 +50,8 @@ AssetBrowserImportProgress::AssetBrowserImportProgress(AssetBrowserActionKind ac
         if (begun.Error() == ErrorCode::NotReady) {
             Log::Debug(LogAssetBrowser,
                        "The progress hub is off; the import runs without progress");
-        } else {
+        } else if (!warned) {
+            warned = true;
             Log::Warning(LogAssetBrowser,
                          "The import progress could not start ({Error}); the import runs without "
                          "progress",
@@ -58,10 +64,21 @@ AssetBrowserImportProgress::AssetBrowserImportProgress(AssetBrowserActionKind ac
     task_ = Move(begun.Value());
     auto counter = ProgressCounter::ForTask(task_, total);
     if (!counter) {
-        Log::Warning(LogAssetBrowser,
-                     "The import progress counter could not start ({Error}); the progress shows "
-                     "no count",
-                     ErrorCodeName(counter.Error()));
+        // 보고가 없으면 UI 펌프가 돌지 않아 창도 Cancel도 없으니 작업을 바로 끝낸다(23.9절 4).
+        if (!warned) {
+            warned = true;
+            Log::Warning(LogAssetBrowser,
+                         "The import progress counter could not start ({Error}); the import runs "
+                         "without progress",
+                         ErrorCodeName(counter.Error()));
+        }
+
+        if (auto finished = task_.Finish(ProgressOutcome::Succeeded); !finished) {
+            Log::Warning(LogAssetBrowser, "The import progress could not finish ({Error})",
+                         ErrorCodeName(finished.Error()));
+        }
+
+        task_ = ProgressTaskHandle();
         return;
     }
 

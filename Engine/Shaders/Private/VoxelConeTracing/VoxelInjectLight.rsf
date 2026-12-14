@@ -1,0 +1,126 @@
+// VoxelConeTracing 직접광 주입 CS다(Docs/Design/Renderer 36.4b절 VC4b — CPU 짝 Renderer/VoxelConeTracing.cpp
+// InjectVoxelRadianceReference). brick voxel마다 opacity가 있으면 광원 표의 Lambert 확산(점 근사 감쇠 × max(0, N·L) — 법선 없는
+// voxel은 0.5) × voxel 광선 가시성을 더해 radiance = albedo × E × injectionMultiplier + emissive × emissiveMultiplier를 radiance
+// atlas(RGBA16Float, a = opacity)에 쓴다. 위치는 translated world(view 카메라 기준)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelInjectConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelInjectParameters.rsh"
+
+#define VOXEL_TRACE_LEVELS VoxelInjectPass.grid.x
+#define VOXEL_TRACE_PAGES VoxelInjectPass.grid.y
+#define VOXEL_TRACE_POOL VoxelInjectPass.grid.z
+#define VOXEL_TRACE_MIN_VOXEL VoxelInjectPass.trace.x
+#define VOXEL_TRACE_CONE_MAX VoxelInjectPass.trace.y
+#define VOXEL_TRACE_FALLOFF 0.0
+#define VOXEL_TRACE_RADIANCE 1
+#include "/Engine/Private/VoxelConeTracing/VoxelConeTrace.rsh"
+
+// 광원 종류(Renderer VoxelInjectKind*)와 광원 하나의 float4 수, 법선 없는 voxel의 N·L 자리 값이다.
+static const uint VoxelInjectKindDirectional = 0u;
+static const uint VoxelInjectKindSpot = 2u;
+static const uint VoxelInjectKindRect = 3u;
+static const uint VoxelInjectLightFloat4s = 4u;
+static const float VoxelInjectUndirectedLambert = 0.5;
+
+[numthreads(4, 4, 4)]
+void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= VoxelTraceBrickSize || id.y >= VoxelTraceBrickSize || id.z >= VoxelTraceBrickSize) {
+        return;
+    }
+
+    const uint3 texel = VoxelInjectPass.brick.xyz + id;
+    const float opacity = voxelBrickAtlasRead.Load(int4(texel, 0)).r;
+    if (opacity <= 0.0) {
+        voxelRadianceAtlas[texel] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    const uint level = VoxelInjectPass.brick.w;
+    const float voxel = VoxelTraceLoadLevel(level).voxelSize;
+    const float3 position = VoxelInjectPass.pageMin.xyz + (float3(id) + 0.5) * voxel;
+    const float3 albedo = voxelAlbedoRead.Load(int4(texel, 0)).rgb;
+    const float4 encoded = voxelNormalRead.Load(int4(texel, 0));
+    const bool directed = encoded.a > 0.5;
+    float3 normal = encoded.xyz * 2.0 - 1.0;
+    const float normalLengthSquared = dot(normal, normal);
+    normal = normalLengthSquared > 0.0 ? normal * rsqrt(normalLengthSquared) : normal;
+    float3 irradiance = float3(0.0, 0.0, 0.0);
+    [loop] for (uint index = 0u; index < VoxelInjectPass.grid.w; ++index) {
+        const float4 placement = voxelLights.Load(int(index * VoxelInjectLightFloat4s));
+        const float4 axis = voxelLights.Load(int(index * VoxelInjectLightFloat4s + 1u));
+        const float4 color = voxelLights.Load(int(index * VoxelInjectLightFloat4s + 2u));
+        const float4 cone = voxelLights.Load(int(index * VoxelInjectLightFloat4s + 3u));
+        const uint kind = uint(placement.w);
+        float3 toLight = axis.xyz;
+        float distance = VoxelInjectPass.trace.y;
+        float mask = 1.0;
+        if (kind != VoxelInjectKindDirectional) {
+            const float3 offset = placement.xyz - position;
+            const float distSqr = dot(offset, offset);
+            distance = sqrt(distSqr);
+            toLight = distance > 0.0 ? offset / distance : axis.xyz;
+            const float invRadius = axis.w;
+            if (color.w == 0.0) {
+                const float window = saturate(1.0 - Pow2(distSqr * invRadius * invRadius));
+                mask = window * window / (distSqr + 1.0);
+            } else {
+                mask = pow(1.0 - saturate(distSqr * invRadius * invRadius), color.w);
+            }
+
+            if (kind == VoxelInjectKindSpot) {
+                mask *= Pow2(saturate((dot(toLight, axis.xyz) - cone.x) * cone.y));
+            }
+
+            if (kind == VoxelInjectKindRect && dot(axis.xyz, toLight) < 0.0) {
+                mask = 0.0;
+            }
+        }
+
+        const float lambert = directed ? max(dot(normal, toLight), 0.0) : VoxelInjectUndirectedLambert;
+        if (mask * lambert > 0.0) {
+            irradiance += color.rgb * (mask * lambert * VoxelLightVisibility(level, position, toLight, distance));
+        }
+    }
+
+    const float3 emissive = voxelEmissiveRead.Load(int4(texel, 0)).rgb;
+    const float3 radiance = albedo * irradiance * VoxelInjectPass.trace.z + emissive * VoxelInjectPass.trace.w;
+    voxelRadianceAtlas[texel] = float4(radiance, opacity);
+}
+
+// bounce 전파 CS다(36.4c절 VC5 — CPU 짝 BounceVoxelRadianceReference): Rₖ₊₁ = R₀ + albedo × Eₖ × injectionMultiplier, Eₖ는
+// 직전 radiance(voxelRadianceRead)의 cone 모으기(화면 irradiance와 같은 함수 — 원점은 voxel 중심 + 법선 × 그 단계 voxel
+// 크기)다. 법선 없는 voxel은 R₀다.
+[numthreads(4, 4, 4)]
+void VoxelBounceCompute(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= VoxelTraceBrickSize || id.y >= VoxelTraceBrickSize || id.z >= VoxelTraceBrickSize) {
+        return;
+    }
+
+    const uint3 texel = VoxelInjectPass.brick.xyz + id;
+    const float opacity = voxelBrickAtlasRead.Load(int4(texel, 0)).r;
+    if (opacity <= 0.0) {
+        voxelRadianceAtlas[texel] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    const float3 direct = voxelDirectRadianceRead.Load(int4(texel, 0)).rgb;
+    const float4 encoded = voxelNormalRead.Load(int4(texel, 0));
+    if (encoded.a <= 0.5) {
+        voxelRadianceAtlas[texel] = float4(direct, opacity);
+        return;
+    }
+
+    const uint level = VoxelInjectPass.brick.w;
+    const float voxel = VoxelTraceLoadLevel(level).voxelSize;
+    const float3 center = VoxelInjectPass.pageMin.xyz + (float3(id) + 0.5) * voxel;
+    float3 normal = encoded.xyz * 2.0 - 1.0;
+    const float normalLengthSquared = dot(normal, normal);
+    normal = normalLengthSquared > 0.0 ? normal * rsqrt(normalLengthSquared) : float3(0.0, 0.0, 1.0);
+    // 모으기 함수는 최소 voxel만큼 더 옮긴다 — 원점이 중심 + 법선 × 그 단계 voxel 크기가 되게 뺀다.
+    const float3 position = center + normal * (voxel - VOXEL_TRACE_MIN_VOXEL);
+    float3 irradiance = float3(0.0, 0.0, 0.0);
+    // 반환값(가시도)은 쓰지 않는다 — radiance 누적이 이미 가림을 담는다.
+    VoxelTraceAmbientOcclusionLight(position, normal, irradiance);
+    const float3 albedo = voxelAlbedoRead.Load(int4(texel, 0)).rgb;
+    voxelRadianceAtlas[texel] = float4(direct + albedo * irradiance * VoxelInjectPass.trace.z, opacity);
+}

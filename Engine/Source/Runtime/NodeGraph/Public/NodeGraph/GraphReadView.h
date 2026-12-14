@@ -53,8 +53,8 @@ public:
     // node로 들어오는 간선들이다(간선 정규 순서의 연속 구간).
     Span<const GraphEdge> EdgesInto(const Graph& graph, Guid node) const noexcept;
 
-    // node의 출력 핀 pin(None이면 모든 출력 핀)에서 나가는 간선들을 out에 채운다(먼저 비운다, 간선
-    // 순서).
+    // node의 출력 핀 pin(None이면 모든 출력 핀)에서 나가는 간선들을 out에 채운다(먼저 비운다, 순번
+    // 순, 같은 순번은 간선 정규 순서).
     Result<void> CollectEdgesFrom(const Graph& graph, Guid node, Name pin,
                                   Array<GraphEdge>& out) const noexcept;
 

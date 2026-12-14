@@ -15,13 +15,24 @@ bool ValidStencilFace(const StencilFace& face) noexcept {
 
 bool ValidBlend(const ColorTargetBlend& blend) noexcept {
     const auto factor = [](BlendFactor value) noexcept {
-        return value <= BlendFactor::SourceAlphaSaturate;
+        return value <= BlendFactor::InverseSource1Alpha;
     };
     return factor(blend.sourceColor) && factor(blend.destinationColor) &&
            factor(blend.sourceAlpha) && factor(blend.destinationAlpha) &&
            blend.colorOperation <= BlendOperation::Max &&
            blend.alphaOperation <= BlendOperation::Max &&
            (blend.writeMask & ColorWriteMask::All) == blend.writeMask;
+}
+
+bool IsSource1Factor(BlendFactor factor) noexcept {
+    return factor >= BlendFactor::Source1Color && factor <= BlendFactor::InverseSource1Alpha;
+}
+
+// 켠 블렌드가 dual-source 계수(둘째 PS 출력)를 읽는가다.
+bool UsesDualSourceBlend(const ColorTargetBlend& blend) noexcept {
+    return blend.enable &&
+           (IsSource1Factor(blend.sourceColor) || IsSource1Factor(blend.destinationColor) ||
+            IsSource1Factor(blend.sourceAlpha) || IsSource1Factor(blend.destinationAlpha));
 }
 
 bool SameBlend(const ColorTargetBlend& left, const ColorTargetBlend& right) noexcept {
@@ -51,6 +62,11 @@ Result<void> ValidatePipelineDesc(const PipelineDesc& desc) noexcept {
     // 형식이 그 용도(렌더 타깃·깊이)를 받는지는 장치 능력이 정한다(backend가 Unsupported로 공개).
     for (uint32 index = 0; index < desc.colorTargetCount; ++index) {
         if (!IsValidPixelFormat(desc.colorFormats[index]) || !ValidBlend(desc.blend[index])) {
+            return invalid();
+        }
+
+        // dual-source 계수는 색 대상 하나(번호 0)에서만 뜻이 있다(D3D·Vulkan·GL 공통 규칙).
+        if (UsesDualSourceBlend(desc.blend[index]) && (index != 0 || desc.colorTargetCount != 1)) {
             return invalid();
         }
     }
@@ -85,7 +101,9 @@ Result<void> CheckPipelineFeatures(const DeviceCaps& caps, const PipelineDesc& d
     if (desc.colorTargetCount > caps.limits.colorAttachments ||
         (desc.raster.depthClamp && !features.depthClamp) ||
         (desc.raster.depthBiasClamp != 0.0f && !features.depthBiasClamp) ||
-        (desc.alphaToCoverage && !features.alphaToCoverage)) {
+        (desc.alphaToCoverage && !features.alphaToCoverage) ||
+        (desc.colorTargetCount != 0 && UsesDualSourceBlend(desc.blend[0]) &&
+         !features.dualSourceBlend)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 

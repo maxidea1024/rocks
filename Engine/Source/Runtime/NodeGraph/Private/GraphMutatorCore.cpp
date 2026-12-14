@@ -5,6 +5,7 @@
 #include <Core/Assert.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Text/NamePool.h>
+#include <NodeGraph/GraphConnectCheck.h>
 #include <NodeGraph/GraphMutator.h>
 #include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/GraphValidation.h>
@@ -171,15 +172,9 @@ bool CoreSemanticSlot(GraphSlotKind kind) noexcept {
 
 ConnectVerdict DefaultConnectVerdict(const ConnectQuery& query) noexcept {
     ConnectVerdict verdict;
-    if (query.fromPin == nullptr || query.toPin == nullptr ||
-        query.fromPin->kind != query.toPin->kind) {
-        return verdict;
-    }
-
-    const bool typesMatch = query.fromPin->type == query.toPin->type ||
-                            query.fromPin->type == UnresolvedPinType ||
-                            query.toPin->type == UnresolvedPinType;
-    if (!typesMatch) {
+    // 같은 노드의 두 핀은 잇지 않는다(UE 거의 모든 schema — "Both are on the same node").
+    if (query.from.node == query.to.node || query.fromPin == nullptr || query.toPin == nullptr ||
+        !DefaultPinsCompatible(*query.fromPin, *query.toPin)) {
         return verdict;
     }
 
@@ -1506,6 +1501,10 @@ Result<void> GraphMutator::CancelInteraction(uint64 source) noexcept {
 
 bool GraphMutator::InteractionOpen() const noexcept {
     return core_.Get() != nullptr && core_->InteractionOpen();
+}
+
+bool GraphMutator::IsBroken() const noexcept {
+    return core_.Get() != nullptr && core_->IsBroken();
 }
 
 Result<void> GraphMutator::AddListener(GraphChangeListener& listener) noexcept {

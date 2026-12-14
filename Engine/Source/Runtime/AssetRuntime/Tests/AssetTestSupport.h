@@ -24,6 +24,7 @@ using asset_fixture::TestAsset;
 using asset_fixture::TestPart;
 using asset_fixture::TestRequiredAsset;
 using asset_fixture::TestScratch;
+using asset_fixture::TestSoftDefaultPart;
 
 inline TypeId TestAssetType() noexcept {
     return GeneratedType<TestAsset>::Id();
@@ -35,6 +36,10 @@ inline TypeId TestPartType() noexcept {
 
 inline TypeId TestScratchType() noexcept {
     return GeneratedType<TestScratch>::Id();
+}
+
+inline TypeId TestSoftDefaultPartType() noexcept {
+    return GeneratedType<TestSoftDefaultPart>::Id();
 }
 
 inline TypeId TestRequiredType() noexcept {

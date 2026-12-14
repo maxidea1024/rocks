@@ -226,6 +226,11 @@ bool IsSoftFieldType(StringView type) noexcept {
     return type.StartsWith("Soft<") && type.EndsWith(">?");
 }
 
+// CLAS 필드·TYPE 멤버 타입 표기가 `Soft<…>`(빈 값 없는 Soft — 25장 29.30절 c3-D2)인지다.
+bool IsRequiredSoftFieldType(StringView type) noexcept {
+    return type.StartsWith("Soft<") && type.EndsWith(">");
+}
+
 // Sparks 타입 표기가 host 값 타입(`InputAction`·`InputAction?`)인지다(23장 27.15절 g5b-D1).
 bool IsHostValueType(StringView type) noexcept {
     return type == "InputAction" || type == "InputAction?";
@@ -241,6 +246,31 @@ struct HostValueSlot {
 // Sparks 타입 표기가 `T?`(없음이 있는 자리)인지다.
 bool IsOptionalNotation(StringView type) noexcept {
     return type.EndsWith("?");
+}
+
+// 필드·멤버에 지연 표지(`FieldFlags::LazyLoad`)를 다는지다(25장 29.27절 c-D2): 칸이 담은 소프트
+// 참조가 있고 모두 Sparks `Soft<…>`다. 에셋 `T`(host 값 Asset)가 섞이면 Hard가 이긴다 — 지연으로
+// 두면 하드 값을 담는 패키지가 그 에셋을 읽지 않는다.
+bool LazySoftSlots(const ValueType& value, const ValueType& element, const ValueType& key,
+                   const HostValueSlot& valueHost, const HostValueSlot& elementHost,
+                   const HostValueSlot& keyHost) noexcept {
+    bool soft = false;
+    bool hard = false;
+    const auto note = [&](const ValueType& type, const HostValueSlot& host) noexcept {
+        if (type.kind != ValueKind::SoftObjectReference) {
+            return;
+        }
+
+        if (host.kind == ScriptHostValueKind::Asset) {
+            hard = true;
+        } else {
+            soft = true;
+        }
+    };
+    note(value, valueHost);
+    note(element, elementHost);
+    note(key, keyHost);
+    return soft && !hard;
 }
 
 // CLAS 필드 타입 표기가 `Class<…>`(Scalar 1)·`Class<…>?`(Scalar 2)인지다(23장 27.7절 g4a-D2).
@@ -547,11 +577,15 @@ struct ScriptClassOps {
                                                           field.name, out.asset.value);
             }
 
-            // [있음, AssetLo, AssetHi] → 에셋만 담은 참조(경로 없음 — 12절 EI2f8a).
-            const uint64* slots = storage.Value().scalars.Data() + at;
-            out.asset =
-                slots[0] != 0 ? AssetId{ScriptHost::AssetOfSlots(slots[1], slots[2])} : AssetId{};
-            out.objectPath.Clear();
+            // `Soft<T>?` [있음, AssetLo, AssetHi]·`Soft<T>` [AssetLo, AssetHi] → 에셋만 담은
+            // 참조(경로 없음 — 12절 EI2f8a, 25장 29.30절 c3-D2).
+            Guid asset{};
+            if (!ScriptHost::SoftOfSlots(storage.Value().scalars.Data() + at, field.location.slots,
+                                         field.name, asset)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            out.asset = AssetId{asset};
             return Result<void>::Success();
         } else if constexpr (IsSameV<T, ClassRef<Object>>) {
             // `Class<T>`는 [번호], `Class<T>?`는 [있음, 번호]다(23장 27.7절 g4a-D2 — 없음은 null).
@@ -700,10 +734,12 @@ struct ScriptClassOps {
                 return FinishPrepare(self, field, slot, prepared);
             }
 
-            slot.count = SoftSlots;
-            if (!value.asset.IsNull()) {
-                slot.values[0] = 1;
-                ScriptHost::AssetSlots(value.asset.value, slot.values[1], slot.values[2]);
+            // `Soft<T>`의 빈 값은 원인 로그 뒤 거부다(25장 29.30절 c3-D3 — 값 유지).
+            slot.count = field.location.slots;
+            if (auto made =
+                    ScriptHost::SoftSlotsOf(value.asset.value, slot.count, field.name, slot.values);
+                !made) {
+                return made;
             }
         } else if constexpr (IsSameV<T, ClassRef<Object>>) {
             // 이름 번호다(23장 27.7절 g4a-D1). 등록·Base 파생은 리플렉션 쓰기가 이미
@@ -5143,10 +5179,18 @@ struct ScriptClassOps {
             FieldSchema schema;
             schema.id = GuidOf(field.id);
             schema.kind = FieldKind::Value;
-            // Sparks 노출 표지(10장 g-D3 — `let`은 읽기, `var`는 읽기·쓰기 노출).
+            // Sparks 노출 표지(10장 g-D3 — `let`은 읽기, `var`는 읽기·쓰기 노출)와 `Soft<…>`의
+            // 지연 표지(25장 29.27절 c-D2), `Soft<T>` 멤버(Scalar 2)의 Required(29.30절 c3-D4).
+            const bool requiredSoft = value.kind == ValueKind::SoftObjectReference &&
+                                      valueHost.kind == ScriptHostValueKind::None &&
+                                      field.bank == ScalarBank && field.slots == ScriptSoftSlots;
             schema.flags =
-                readOnly ? FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly)
-                         : FlagBits(FieldFlags::ScriptWritable);
+                (readOnly ? FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly)
+                          : FlagBits(FieldFlags::ScriptWritable)) |
+                (LazySoftSlots(value, element, key, valueHost, elementHost, keyHost)
+                     ? FlagBits(FieldFlags::LazyLoad)
+                     : 0u) |
+                (requiredSoft ? FlagBits(FieldFlags::Required) : 0u);
             schema.name = Span<const char>(owner.member.Data(), owner.member.ByteCount());
             schema.value = value;
             schema.element = element;
@@ -5654,6 +5698,8 @@ struct ScriptClassOps {
             TypeLease structLease;
             usize structLayout = 0;
             HostValueSlot fieldHost;
+            // 비 Optional `Soft<T>` 필드다(Required — 25장 29.30절 c3-D3).
+            bool requiredSoft = false;
             HostValueSlot elementHost;
             HostValueSlot keyHost;
             const StringView type =
@@ -5876,10 +5922,12 @@ struct ScriptClassOps {
                        field.slots == mirror->slots) {
                 // 수학 미러 필드는 double 판 엔진 struct다(12절 EI2f8a).
                 value = ValueType{ValueKind::Struct, mirror->type};
-            } else if (field.bank == ScalarBank && field.slots == SoftSlots &&
-                       IsSoftFieldType(type)) {
+            } else if (field.bank == ScalarBank &&
+                       ((field.slots == SoftSlots && IsSoftFieldType(type)) ||
+                        (field.slots == ScriptSoftSlots && IsRequiredSoftFieldType(type)))) {
                 // Soft 필드는 대상 TypeId의 소프트 참조다(12절 EI2f8a — 객체 필드와 같은 대상
-                // 규칙).
+                // 규칙). `Soft<T>`는 Required다(25장 29.30절 c3-D3).
+                requiredSoft = field.slots == ScriptSoftSlots;
                 const TypeId target = GuidOf(field.targetId);
                 if (target == TypeId{}) {
                     return refuse(ErrorCode::InvalidArgument,
@@ -5931,8 +5979,7 @@ struct ScriptClassOps {
                 }
 
                 return refuse(ErrorCode::Unsupported,
-                              "a field type has no engine value mapping yet (Row and non-optional "
-                              "Soft: EI5)");
+                              "a field type has no engine value mapping yet (Row: EI5)");
             }
 
             auto fieldMade = UniquePtr<ScriptFieldRecord>::TryMake(*runtime.allocator_);
@@ -6006,7 +6053,8 @@ struct ScriptClassOps {
             script.ops = OpsFor(script, nativeType);
             script.ops.context = &script;
             // FieldFlags(10절): 모두 Notify, `@edit`·`@save`가 없으면 Transient, `@save`는
-            // SaveGame, `let`은 ReadOnly.
+            // SaveGame, `let`은 ReadOnly, `Soft<…>`만 담으면 LazyLoad(25장 29.27절 c-D2),
+            // `Soft<T>`는 Required(29.30절 c3-D3 — 지정하지 않은 `@edit` 칸은 쿡 오류).
             const bool stored =
                 (field.attributes & (sparks::BytecodeFieldEdit | sparks::BytecodeFieldSave)) != 0;
             FieldSchema schema;
@@ -6020,7 +6068,11 @@ struct ScriptClassOps {
                 // Sparks 노출 표지(10장 g-D3 — `let`은 읽기, `var`는 읽기·쓰기 노출).
                 ((field.attributes & sparks::BytecodeFieldLet) != 0
                      ? FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly)
-                     : FlagBits(FieldFlags::ScriptWritable));
+                     : FlagBits(FieldFlags::ScriptWritable)) |
+                (LazySoftSlots(value, element, key, fieldHost, elementHost, keyHost)
+                     ? FlagBits(FieldFlags::LazyLoad)
+                     : 0u) |
+                (requiredSoft ? FlagBits(FieldFlags::Required) : 0u);
             const StringView name = bytecode.String(field.name);
             schema.name = Span<const char>(name.Data(), name.ByteCount());
             schema.value = value;

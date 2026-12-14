@@ -965,6 +965,16 @@ Result<void> LowerParameterSample(LoweringContext& context,
         }
     } else {
         settings.gather = TextureGatherMode::None;
+        // UE TextureSampleParameter::Compile — 이름이 있는 표본의 Coordinates 연결은 texcoord 조작
+        // 표시다(MaterialExpressions.cpp:4027–4030, 광원 함수 atlas 호환 판정).
+        auto coordinates = context.IsConnected("Coordinates");
+        if (!coordinates) {
+            return Result<void>::Failure(coordinates.Error());
+        }
+
+        if (coordinates.Value()) {
+            context.NoteTexCoordManipulation();
+        }
     }
 
     auto texture = name.IsEmpty() ? AssetTexture(context, settings.texture, settings.samplerType)

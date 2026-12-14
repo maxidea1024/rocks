@@ -52,6 +52,13 @@ constexpr bool EightRenderTargets(rocks::shader::VertexInputTypeId, uint32,
     return format.limits.renderTargets >= 8;
 }
 
+// dual-source 블렌드 형식에서만 컴파일하는 타입이다(형식 사실 dualSourceBlending — Renderer 32.12절
+// RS9d1, GLES31_ANDROID는 거짓).
+constexpr bool DualSourceBlending(rocks::shader::VertexInputTypeId, uint32,
+                                  const rocks::shader::ShaderFormatFacts& format) noexcept {
+    return format.dualSourceBlending;
+}
+
 // D3D12 형식에서만 컴파일하는 타입이다(상수 버퍼 14개 — D3D12 형식 정의 상한, root 예산 시험).
 constexpr bool D3D12Only(rocks::shader::VertexInputTypeId, uint32,
                          const rocks::shader::ShaderFormatFacts& format) noexcept {

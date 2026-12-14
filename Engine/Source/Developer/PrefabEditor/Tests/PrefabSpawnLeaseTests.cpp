@@ -8,6 +8,7 @@
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabCookFlatten.h>
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabLevelPlacements.h>
 #include <Prefab/PrefabLimits.h>
@@ -179,23 +180,84 @@ struct LeaseScene {
         return WritePackage();
     }
 
-    // encoded로 PrefabAsset 쿠킹 패키지 byte를 쓴다(따로 만든 Registry — 장면 source Registry에는
-    // 같은 id의 시험 에셋 패키지가 생긴다).
-    bool WritePackage() noexcept {
+    // 편집기 원형(encoded — Editor 구성)의 해석 입력이다.
+    UniquePtr<PrefabArchetypeInput> EditorInput() noexcept {
+        auto made = UniquePtr<PrefabArchetypeInput>::TryMake(env.allocator, env.allocator);
+        if (!made) {
+            return {};
+        }
+
+        PrefabArchetypeInput& input = *made.Value();
+        input.asset = FixedId(PrefabId);
+        input.contentRevision =
+            ComputePrefabContentRevision(encoded.bytes.View(), encoded.nodeInfo.View());
+        input.objectCount = encoded.description.objectCount;
+        if (!input.body.TryAppend(encoded.bytes.View()) ||
+            !input.nodeInfo.TryAppend(encoded.nodeInfo.View()) ||
+            !input.bodyTypes.TryAppend(encoded.description.types.View()) ||
+            !input.bodySubobjects.TryAppend(encoded.description.subobjects.View())) {
+            return {};
+        }
+
+        auto key = ComputePrefabResolvedRevision(env.allocator, env.types,
+                                                 ClassDefaultsConfiguration::Editor,
+                                                 MakePrefabResolveKeyInputOf(input));
+        if (!key) {
+            return {};
+        }
+
+        input.resolvedRevision = key.Value();
+        return Move(made.Value());
+    }
+
+    static PrefabResolveKeyInput
+    MakePrefabResolveKeyInputOf(const PrefabArchetypeInput& input) noexcept {
+        return PrefabResolveKeyInput{input.contentRevision, input.objectCount,
+                                     input.bodyTypes.View(), input.bodySubobjects.View()};
+    }
+
+    // 편집기 입력(entries[0]이 뿌리)을 Editor 구성으로 펼치고 쿠커와 같은 길(CookPrefabArchetype —
+    // Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C5)로 평탄화한다. 쿠킹 키는 편집기 뿌리 키로
+    // 만든다(시험 — 쿠커는 Cooked 구성 걷기 키를 쓴다).
+    SharedPtr<const PrefabArchetype> Flatten(PrefabResolveInput&& input) noexcept {
+        if (input.entries.IsEmpty()) {
+            return {};
+        }
+
+        const ContentHash revision =
+            MakePrefabCookedRevision(input.entries[0].key, PrefabCookFlattenVersion);
+        PrefabResolveOutput resolved(env.allocator);
+        AssetDiagnostic failure;
+        if (!ResolvePrefabResolveInput(env.allocator, env.types, ClassDefaultsConfiguration::Editor,
+                                       Move(input), resolved, &failure)) {
+            return {};
+        }
+
+        PrefabCookedArchetype cooked(env.allocator);
+        if (!CookPrefabArchetype(env.allocator, env.types, &env.names, *resolved.root, revision,
+                                 cooked, &failure)) {
+            return {};
+        }
+
+        return Move(cooked.archetype);
+    }
+
+    // 쿠킹 원형 archetype으로 id의 PrefabAsset 쿠킹 패키지 byte를 out에 쓴다(쿠커와 같은 칸 —
+    // MakePrefabCookedFields, 본문은 패키지 안 bulk).
+    bool WriteCooked(uint64 id, const PrefabArchetype& archetype, Array<uint8>& out) noexcept {
         RegistryOptions options;
         options.names = &env.names;
         options.policy.packageNativeType = NativeTypeKey<Package>();
         options.policy.rejectWorldOnly = true;
-        auto registry = UniquePtr<ObjectRegistry>::TryMake(
-            env.allocator, env.allocator, env.types, ContextId{LeasePackageContextHigh, PrefabId},
-            options);
+        auto registry =
+            UniquePtr<ObjectRegistry>::TryMake(env.allocator, env.allocator, env.types,
+                                               ContextId{LeasePackageContextHigh, id}, options);
         if (!registry) {
             return false;
         }
 
         ObjectRegistry& objects = *registry.Value();
-        auto made =
-            NewPackage(objects, objects.OwnerAccess(), FixedId(PrefabId), PackageKind::Cooked);
+        auto made = NewPackage(objects, objects.OwnerAccess(), FixedId(id), PackageKind::Cooked);
         if (!made) {
             return false;
         }
@@ -203,77 +265,103 @@ struct LeaseScene {
         const ObjectHandle asset =
             Make<PrefabAsset>(objects, GeneratedType<PrefabAsset>::Id(), made.Value().Handle(), "");
         PrefabAsset* prefab = Pointer<PrefabAsset>(objects, asset);
-        if (prefab == nullptr) {
+        PrefabCookedFields fields(env.allocator);
+        if (prefab == nullptr || !MakePrefabCookedFields(archetype, fields)) {
             return false;
         }
 
         TestBulkSource bulk;
-        prefab->body = bulk.Add(BodyBulkId, encoded.bytes.View(), PackageBulkPlacement::Package);
-        prefab->objectCount = encoded.description.objectCount;
-        prefab->contentRevision =
-            ComputePrefabContentRevision(encoded.bytes.View(), encoded.nodeInfo.View());
-        if (!prefab->nodeInfo.TryAppend(encoded.nodeInfo.View()) ||
-            !prefab->bodyTypes.TryAppend(encoded.description.types.View()) ||
-            !prefab->bodySubobjects.TryAppend(encoded.description.subobjects.View())) {
-            return false;
+        if (!archetype.Body().IsEmpty()) {
+            prefab->body = bulk.Add(BodyBulkId, archetype.Body(), PackageBulkPlacement::Package);
         }
 
+        prefab->objectCount = fields.objectCount;
+        prefab->nodeInfo = Move(fields.nodeInfo);
+        prefab->bodyTypes = Move(fields.bodyTypes);
+        prefab->bodySubobjects = Move(fields.bodySubobjects);
+        prefab->cookedRevision = fields.cookedRevision;
+        prefab->cookedPaths = Move(fields.cookedPaths);
+        prefab->cookedNodePaths = Move(fields.cookedNodePaths);
+        prefab->cookedAliases = Move(fields.cookedAliases);
+        prefab->cookedPathAliases = Move(fields.cookedPathAliases);
         PackageWriteOptions write = CookedOptions();
         write.bulkSource = &bulk;
         Array<uint8> bytes = Write(env.allocator, objects, made.Value().Handle(), write);
-        return !bytes.IsEmpty() && package.TryAppend(bytes.View());
+        return !bytes.IsEmpty() && out.TryAppend(bytes.View());
     }
 
-    // 본문 없이 프리팹(PrefabId)을 중첩 하나(HolderInstance)로 둔 PrefabAsset 쿠킹 패키지 byte를
-    // 쓴다(중첩만 prefab — 게임 공급의 펼치기 길, Docs/Design/Prefab 15.26절).
+    // encoded를 쿠커와 같은 길로 평탄화해 PrefabAsset 쿠킹 패키지 byte를 쓴다(따로 만든 Registry —
+    // 장면 source Registry에는 같은 id의 시험 에셋 패키지가 생긴다).
+    bool WritePackage() noexcept {
+        PrefabResolveInput input(env.allocator);
+        input.root = FixedId(PrefabId);
+        input.names = &env.names;
+        auto entry = EditorInput();
+        if (entry.Get() == nullptr) {
+            return false;
+        }
+
+        PrefabResolveEntry made;
+        made.asset = entry->asset;
+        made.key = entry->resolvedRevision;
+        made.input = Move(entry);
+        if (!input.entries.TryPushBack(Move(made))) {
+            return false;
+        }
+
+        cooked = Flatten(Move(input));
+        return cooked.Get() != nullptr && WriteCooked(PrefabId, *cooked, package);
+    }
+
+    // 본문 없이 프리팹(PrefabId)을 중첩 하나(HolderInstance)로 둔 holder를 쿠커와 같은 길로
+    // 평탄화해 쿠킹 패키지 byte를 쓴다(게임은 사슬을 걷지 않는다 — 16.37.2절 C3).
     bool WriteHolderPackage() noexcept {
-        RegistryOptions options;
-        options.names = &env.names;
-        options.policy.packageNativeType = NativeTypeKey<Package>();
-        options.policy.rejectWorldOnly = true;
-        auto registry = UniquePtr<ObjectRegistry>::TryMake(
-            env.allocator, env.allocator, env.types, ContextId{LeasePackageContextHigh, HolderId},
-            options);
-        if (!registry) {
+        auto holder = UniquePtr<PrefabArchetypeInput>::TryMake(env.allocator, env.allocator);
+        auto inner = EditorInput();
+        if (!holder || inner.Get() == nullptr) {
             return false;
         }
 
-        ObjectRegistry& objects = *registry.Value();
-        auto made =
-            NewPackage(objects, objects.OwnerAccess(), FixedId(HolderId), PackageKind::Cooked);
-        if (!made) {
-            return false;
-        }
-
-        const ObjectHandle asset =
-            Make<PrefabAsset>(objects, GeneratedType<PrefabAsset>::Id(), made.Value().Handle(), "");
-        PrefabAsset* prefab = Pointer<PrefabAsset>(objects, asset);
-        if (prefab == nullptr) {
-            return false;
-        }
-
-        PrefabPlacement placement(prefab->nested.GetAllocator());
+        PrefabArchetypeInput& outer = *holder.Value();
+        outer.asset = FixedId(HolderId);
+        // 저장을 흉내 낸 고정 contentRevision·키다(내용과 대조하지 않는다).
+        outer.contentRevision.bytes[0] = HolderRevisionMark;
+        outer.resolvedRevision.bytes[0] = HolderRevisionMark;
+        PrefabPlacement placement(env.allocator);
         placement.instanceGuid = HolderInstance;
         placement.transform = holderTransform;
         if (!placement.prefab.TryAssign(FixedId(PrefabId), StringView()) ||
-            !prefab->nested.TryPushBack(Move(placement))) {
+            !outer.nested.TryPushBack(Move(placement))) {
             return false;
         }
 
         if (holderPair) {
             // 둘째 중첩은 항등 transform이다(root마다 frame이 다르다 — 15.27절 PF6d2).
-            PrefabPlacement second(prefab->nested.GetAllocator());
+            PrefabPlacement second(env.allocator);
             second.instanceGuid = HolderSecond;
             if (!second.prefab.TryAssign(FixedId(PrefabId), StringView()) ||
-                !prefab->nested.TryPushBack(Move(second))) {
+                !outer.nested.TryPushBack(Move(second))) {
                 return false;
             }
         }
 
-        // 저장을 흉내 낸 고정 contentRevision이다(키 입력 — 내용과 대조하지 않는다).
-        prefab->contentRevision.bytes[0] = HolderRevisionMark;
-        Array<uint8> bytes = Write(env.allocator, objects, made.Value().Handle(), CookedOptions());
-        return !bytes.IsEmpty() && holderPackage.TryAppend(bytes.View());
+        PrefabResolveInput input(env.allocator);
+        input.root = FixedId(HolderId);
+        input.names = &env.names;
+        PrefabResolveEntry first;
+        first.asset = outer.asset;
+        first.key = outer.resolvedRevision;
+        first.input = Move(holder.Value());
+        PrefabResolveEntry second;
+        second.asset = inner->asset;
+        second.key = inner->resolvedRevision;
+        second.input = Move(inner);
+        if (!input.entries.TryPushBack(Move(first)) || !input.entries.TryPushBack(Move(second))) {
+            return false;
+        }
+
+        SharedPtr<const PrefabArchetype> flattened = Flatten(Move(input));
+        return flattened.Get() != nullptr && WriteCooked(HolderId, *flattened, holderPackage);
     }
 
     // 장면을 쿠킹·시작하고 에셋 lease를 받아(ready.leases 0 프리팹, 1 시험 에셋, holder면 2 중첩
@@ -336,7 +424,8 @@ struct LeaseScene {
         desc.world = target.Get();
         desc.cache = cache.Get();
         desc.assets = rig.manager.Get();
-        desc.configuration = ClassDefaultsConfiguration::Editor;
+        // 쿠킹 패키지는 Cooked 구성으로만 해석한다(16.37.2절 C2).
+        desc.configuration = ClassDefaultsConfiguration::Cooked;
         auto world = PrefabWorld::Create(env.allocator, desc);
         if (!world) {
             return false;
@@ -346,32 +435,9 @@ struct LeaseScene {
         return true;
     }
 
-    // 인코딩한 원형을 lease 없이 편집기 구성으로 해석한다(같은 AssetId — 장부 항목을 함께 쓴다).
+    // 쿠킹 패키지에 쓴 원형(lease 없이 — 같은 AssetId·같은 키라 장부 항목을 함께 쓴다)이다.
     SharedPtr<const PrefabArchetype> Resolve() noexcept {
-        PrefabArchetypeInput input(env.allocator);
-        input.asset = FixedId(PrefabId);
-        input.contentRevision =
-            ComputePrefabContentRevision(encoded.bytes.View(), encoded.nodeInfo.View());
-        input.objectCount = encoded.description.objectCount;
-        if (!input.body.TryAppend(encoded.bytes.View()) ||
-            !input.nodeInfo.TryAppend(encoded.nodeInfo.View()) ||
-            !input.bodyTypes.TryAppend(encoded.description.types.View()) ||
-            !input.bodySubobjects.TryAppend(encoded.description.subobjects.View())) {
-            return {};
-        }
-
-        auto key = ComputePrefabResolvedRevision(
-            env.allocator, env.types, ClassDefaultsConfiguration::Editor,
-            PrefabResolveKeyInput{input.contentRevision, input.objectCount, input.bodyTypes.View(),
-                                  input.bodySubobjects.View()});
-        if (!key) {
-            return {};
-        }
-
-        input.resolvedRevision = key.Value();
-        auto made = ResolvePrefabArchetype(env.allocator, env.types,
-                                           ClassDefaultsConfiguration::Editor, Move(input));
-        return made ? Move(made.Value()) : SharedPtr<const PrefabArchetype>();
+        return cooked;
     }
 
     const AssetLease& PrefabLease() const noexcept {
@@ -391,6 +457,8 @@ struct LeaseScene {
     AssetEnv& env;
     ManagerRig rig;
     PrefabBodyEncodeResult encoded;
+    // 쿠커와 같은 길로 평탄화한 프리팹 원형이다(쿠킹 패키지 칸의 원천).
+    SharedPtr<const PrefabArchetype> cooked;
     Array<uint8> package;
     Array<uint8> holderPackage{env.allocator};
     // holder 중첩 HolderInstance의 transform과 둘째 중첩(HolderSecond, 항등) 여부다(Start 전에
@@ -663,10 +731,11 @@ bool AddOrphanScore(PrefabOverrideSet& set, Guid score) noexcept {
 
 } // namespace
 
-// 일괄 추적 spawn의 unapplied 표는 인스턴스마다 자기 집합의 항목만 담는다(Docs/Design/Prefab
-// 16.6절 PF7a1 — 적용 부품이 인스턴스마다 하나): 깨끗한 집합은 빈 표, 검토 집합은 {값 0}, 고아
-// 집합은 {값 1}(적용한 score는 들지 않는다).
-TEST(PrefabRebase_UnappliedBatch) {
+// lease 묶음 spawn은 쿠킹 패키지라 Cooked 구성뿐이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절
+// C2): 검토·고아 항목이 있는 인스턴스가 하나라도 있으면 묶음 전체가 그 진단으로 실패하고
+// 장부·목록은 그대로다. 깨끗한 집합만이면 추적 인스턴스마다 unapplied 표가 빈다(unapplied 추적은
+// Editor 구성의 SpawnPrefabArchetype 몫 — 16.6절 PF7a1).
+TEST(PrefabRebase_CookedBatchRejectsUnapplied) {
     AssetEnv env;
     REQUIRE(env.Ready());
     LeaseScene scene(env);
@@ -683,30 +752,36 @@ TEST(PrefabRebase_UnappliedBatch) {
     ++review.typeVersions[0].version;
     REQUIRE(AddOrphanScore(orphan, score));
     REQUIRE(ValidatePrefabOverrideSet(env.allocator, orphan, PrefabOverrideSource::Caller));
-    const PrefabOverrideSet* const sets[BatchCount] = {&clean, &review, &orphan};
     SpawnPrefabParams params[BatchCount];
     for (usize index = 0; index < BatchCount; ++index) {
         params[index] = scene.Params();
-        params[index].overrides = sets[index];
+        params[index].overrides = &clean;
         params[index].tracked = true;
         params[index].instanceGuid = Guid{0x42415449ull, index + 1};
     }
 
     Array<PrefabSpawnResult> out(env.allocator);
+    const usize live = scene.prefabs->LiveActors(FixedId(PrefabId));
+    const PrefabOverrideSet* const rejected[] = {&review, &orphan};
+    const AssetDiagnosticCode codes[] = {AssetDiagnosticCode::PrefabOverrideNeedsReview,
+                                         AssetDiagnosticCode::PrefabOverrideOrphaned};
+    for (usize index = 0; index < 2; ++index) {
+        params[1].overrides = rejected[index];
+        AssetDiagnostic failure;
+        auto failed = SpawnPrefabBatch(*scene.prefabs, scene.PrefabLease(), params, out, &failure);
+        CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument);
+        CHECK(failure.code == codes[index]);
+        CHECK(out.IsEmpty());
+        CHECK(scene.prefabs->LiveActors(FixedId(PrefabId)) == live);
+    }
+
+    params[1].overrides = &clean;
     REQUIRE(SpawnPrefabBatch(*scene.prefabs, scene.PrefabLease(), params, out));
     REQUIRE(out.Size() == BatchCount);
-    const PrefabOverrideEntryRef expected[BatchCount] = {
-        {}, {PrefabOverrideEntryKind::Value, 0}, {PrefabOverrideEntryKind::Value, 1}};
     for (usize index = 0; index < BatchCount; ++index) {
         const PrefabInstanceRecord* record = scene.prefabs->FindInstance(out[index].instance);
         REQUIRE(record != nullptr);
-        if (index == 0) {
-            CHECK(record->unapplied.IsEmpty());
-            continue;
-        }
-
-        REQUIRE(record->unapplied.Size() == 1);
-        CHECK(record->unapplied[0] == expected[index]);
+        CHECK(record->unapplied.IsEmpty());
     }
 }
 
@@ -1325,7 +1400,7 @@ TEST(PrefabResolve_GameSourceNotResident) {
     CHECK(sources.names == scene.rig.manager->Registry().Names());
     auto lookup = [&](uint64 id, AssetDiagnostic* failure) noexcept {
         return GetPrefabArchetypeById(scene.prefabs->Cache(), sources, env.allocator, env.types,
-                                      ClassDefaultsConfiguration::Editor, FixedId(id), failure);
+                                      ClassDefaultsConfiguration::Cooked, FixedId(id), failure);
     };
 
     AssetDiagnostic diagnostic;
@@ -1357,11 +1432,11 @@ TEST(PrefabResolve_GameSourceNotResident) {
     CHECK(counter.count == before + 1);
 }
 
-// 게임 공급 펼치기(15.26절): 중첩만 prefab의 lease 조회는 lease borrow 밖에서 상주 공급(게임 Name
-// pool)으로 걷고 펼친다 — 원형은 중첩 노드 하나(경로 [HolderInstance])이고 안쪽 프리팹 원형도
-// 캐시에 들어가 프리팹 lease 조회가 그것을 준다. 추적 spawn은 중첩 Actor 하나를 만들고 그 Entity는
-// Derive(인스턴스, 주소 Entity)다.
-TEST(PrefabResolve_GameSourceExpandsNested) {
+// 쿠킹 holder(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C3): 중첩만 prefab의 쿠킹 패키지는
+// 펼친 원형 칸을 담아 게임이 사슬을 걷지 않는다 — 원형은 중첩 노드 하나(경로 [HolderInstance])이고
+// 캐시에는 holder만 든다(안쪽 프리팹은 따로 조회해야 들어간다). 추적 spawn은 중첩 Actor 하나를
+// 만들고 그 Entity는 Derive(인스턴스, 주소 Entity)다.
+TEST(PrefabResolve_GameSourceCookedHolder) {
     AssetEnv env;
     REQUIRE(env.Ready());
     LeaseScene scene(env);
@@ -1378,10 +1453,12 @@ TEST(PrefabResolve_GameSourceExpandsNested) {
     REQUIRE(archetype.Paths()[1].path.Size() == 1);
     CHECK(archetype.Paths()[1].path[0] == HolderInstance);
     CHECK(archetype.NodePaths()[0] == 1);
-    CHECK(scene.cache->Size() == 2);
+    CHECK(archetype.ResolveIssues().IsEmpty() && archetype.LayeredNested().IsEmpty());
+    CHECK(scene.cache->Size() == 1);
 
     auto inner = GetLeasedPrefabArchetype(*scene.prefabs, scene.PrefabLease());
     REQUIRE(inner);
+    CHECK(scene.cache->Size() == 2);
     CHECK(scene.cache->Find(FixedId(PrefabId), inner.Value()->ResolvedRevision()).Get() ==
           inner.Value().Get());
     CHECK(inner.Value()->NodeInfo()[0].node == archetype.NodeInfo()[0].node);

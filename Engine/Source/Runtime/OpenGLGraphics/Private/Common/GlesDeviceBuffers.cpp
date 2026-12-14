@@ -102,6 +102,7 @@ void GlesDevice::QueryDeviceCaps(bool desktopContext, bool clipControl) noexcept
     // alpha-to-coverage와 타깃별 블렌드(glBlendFuncSeparatei 등)는 ES 3.2 core다.
     features.alphaToCoverage = true;
     features.sampleRateShading = true;
+    features.dualSourceBlend = features_.blendFuncExtended;
     features.independentBlend = true;
     // ES에는 VS 층 출력 확장이 없다(데스크톱 context의 ARB 확장은 ES 판정에 쓰지 않는다).
     features.vertexViewportLayerOutput = false;
@@ -130,7 +131,9 @@ void GlesDevice::QueryDeviceCaps(bool desktopContext, bool clipControl) noexcept
     // 플랫폼이 클립 공간을 glClipControl로 맞췄는가다(GLES31_PC 요구 — Renderer 31.10절 RS8c2).
     constexpr uint32 DesktopGl4_3 = 430;
     constexpr uint32 Es3_2 = 320;
-    uint32 requirements = clipControl ? shader::DeviceRequiresGlClipControl : 0u;
+    uint32 requirements =
+        (clipControl ? shader::DeviceRequiresGlClipControl : 0u) |
+        (features_.blendFuncExtended ? shader::DeviceRequiresGlBlendFuncExtended : 0u);
     if (desktopContext) {
         requirements |= shader::DeviceRequiresGlArbEs32Compatibility |
                         shader::DeviceRequiresOpenGLES3_2 |

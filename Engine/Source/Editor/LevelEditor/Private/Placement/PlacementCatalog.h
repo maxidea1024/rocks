@@ -1,0 +1,71 @@
+#pragma once
+
+#include "PlacementCategory.h"
+#include "PlacementItem.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+
+namespace rocks {
+
+class TypeLease;
+class TypeRegistry;
+
+} // namespace rocks
+
+namespace rocks::editor {
+
+// 배치 목록이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md STD184·36.3절 14 — UE
+// FPlacementModeModule의 분류 항목). 분류마다 UE 항목 순서의 Rocks 타입 이름 표를 갖고, 열 때 타입
+// 등록부에서 찾는다. 고를 수 없는 이름(등록되지 않음·Actor 파생이 아님·Abstract·Deprecated·
+// NotPlaceable)은 빼고 이 객체 수명 동안 이름마다 한 번 Info를 남긴다. Volumes는 `Volume` 파생,
+// All은 Actor 파생 가운데 고를 수 있고 HiddenInPicker가 아닌 것이다(표시 이름 순). 메뉴(PA3)와
+// Place Actors 패널(PA5)이 같은 목록을 쓴다.
+//
+// 사용 예(메뉴 하위 묶음):
+//   PlacementCatalog catalog(allocator, types);
+//   Array<PlacementItem> items(allocator);
+//   if (catalog.Collect(PlacementCategory::Lights, {}, items) && !items.IsEmpty()) { ... }
+//
+// 수명: types는 이 객체보다 오래 산다. 소유 스레드 전용이고, 그 스레드는 types를 만든 스레드와
+// 같아야 한다(ListTypeVersions — 편집기 UI 스레드).
+class PlacementCatalog final {
+public:
+    PlacementCatalog(Allocator& allocator, TypeRegistry& types) noexcept;
+
+    PlacementCatalog(const PlacementCatalog&) = delete;
+    PlacementCatalog& operator=(const PlacementCatalog&) = delete;
+
+    // category의 항목으로 out을 덮어쓴다. recent는 Recent 분류의 이름 순서다(다른 분류는 보지
+    // 않는다 — 부르는 동안만 읽는다). 항목이 없는 분류는 빈 목록이다(하위 메뉴를 두지 않는다).
+    // 오류: 할당 실패, 등록부 오류(종료 뒤 ShuttingDown, 등록부를 만든 스레드가 아님 WrongThread
+    // 등 — 이름을 찾지 못함·빈 이름은 오류가 아니라 빠짐이다). 실패하면 out에는 그때까지 더한
+    // 항목이 남는다(부르는 쪽은 버린다).
+    Result<void> Collect(PlacementCategory category, Span<const StringView> recent,
+                         Array<PlacementItem>& out) noexcept;
+
+    // 표가 있는 분류의 타입 이름 표다(UE 항목 순서). Recent·Volumes·All은 빈 표다.
+    static Span<const StringView> CategoryTable(PlacementCategory category) noexcept;
+
+    // type의 클래스 아이콘 이름이다(자신부터 부모 사슬을 올라 아이콘 표에서 처음 만나는 이름 — UE
+    // FSlateIconFinder::FindIconForClass). 사슬이 끝나도 없으면 "Actor"다(사슬이 상한보다 깊으면
+    // Warning과 "Actor"). 오류: 등록부 오류(등록되지 않은 type NotFound).
+    Result<StringView> ClassIconName(TypeId type) noexcept;
+
+private:
+    // name 타입을 고를 수 있으면 out 끝에 더한다(아니면 Info 한 번 — 36.3절 14).
+    Result<void> AppendNamed(StringView name, Array<PlacementItem>& out) noexcept;
+    // base 파생 가운데 고를 수 있고 HiddenInPicker가 아닌 타입을 표시 이름 순으로 더한다.
+    Result<void> AppendDerived(TypeId base, Array<PlacementItem>& out) noexcept;
+    Result<void> Append(const TypeLease& lease, Array<PlacementItem>& out) noexcept;
+    // name을 처음 빼는지다(처음이면 기록한다 — 할당 실패면 참으로 본다).
+    bool NoteLeftOut(StringView name) noexcept;
+
+    Allocator& allocator_;
+    TypeRegistry& types_;
+    // Info를 남긴 이름이다(이름마다 한 번).
+    Array<String> leftOut_;
+};
+
+} // namespace rocks::editor

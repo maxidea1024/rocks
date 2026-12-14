@@ -10,7 +10,7 @@ namespace rocks::ui {
 
 class ExpanderArrow;
 class Frame;
-class TextLabel;
+class InlineEditableText;
 
 } // namespace rocks::ui
 
@@ -23,7 +23,9 @@ inline constexpr float AssetBrowserFolderRowHeight = 22.0f;
 
 // 폴더 트리 행이다(Docs/Design/RocksStrata 22.5절 ST8a4 1 — 견본 BrowserFolderRow, UE SPathView
 // 폴더 행): 들여쓰기 + 펼침 화살표(단추 — 누름이 선택으로 가지 않는다) + 폴더 아이콘 + 이름.
-// 가상 뿌리 All은 "All"이다. 끌어 옮기기의 놓을 곳이다(22.5절 ST8a5c 2 — All은 거부).
+// 가상 뿌리 All은 "All"이다. 끌어 옮기기의 놓을 곳이다(22.5절 ST8a5c 2 — All은 거부). 이름은
+// InlineEditableText다(평소 읽기 전용·누름 통과 — F2·메뉴 Rename·New Folder 임시 항목이
+// BeginEditing으로 그 행만 편집 상태로 둔다, 36장 36.3절 1).
 class AssetBrowserFolderRow final : public ui::Element {
     ROCKS_UI_ELEMENT(AssetBrowserFolderRow, ui::Element)
 
@@ -38,6 +40,9 @@ public:
     Result<void> Bind(ui::TableItem item) noexcept;
     void SetSelected(bool selected) noexcept;
     uint64 Key() const noexcept;
+    // 이름 편집을 연다(user의 초점 — 끝나면 다시 읽기 전용).
+    void BeginEditing(uint32 user) noexcept;
+    ui::InlineEditableText* NameEditor() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -58,7 +63,7 @@ private:
     EditorDropHint hint_;
     SharedPtr<ui::ExpanderArrow> expander_;
     SharedPtr<ui::Frame> icon_;
-    SharedPtr<ui::TextLabel> name_;
+    SharedPtr<ui::InlineEditableText> name_;
     ui::TableItem item_{};
     bool selected_ = false;
     bool initialized_ = false;

@@ -2453,6 +2453,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::EditableGraphAsset::graph",
+      "id": "e7c7b14f6a0c4f7db12f89acde524874",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableGraphAsset::layout",
+      "id": "e9c72b828d344b3b8b8f391a41b55da4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableGraphAsset::level",
+      "id": "1285419b18704861b223f33e182888b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::EditableLinkAsset::any",
       "id": "5efa0099cb7f4130a5e803f9d6236f3b",
       "aliases": [],
@@ -3209,6 +3230,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::TestSoftDefaultPart::index",
+      "id": "159be591d1864b5fb6607eb911e97a36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::TestSoftDefaultPart::target",
+      "id": "7bbb395b725d4bcd810bf6f03aa44a47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::ValidatedAsset::range",
       "id": "eb2a6b1e764d48678da29edf179909a1",
       "aliases": [],
@@ -3734,6 +3769,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::asset_fixture::EditableGraphAsset",
+      "id": "3fa5b3bb79b343e38c9ccf6bb98b8752",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::asset_fixture::EditableLinkAsset",
       "id": "7d0caa6e93ff490a9296361bfeb82653",
       "aliases": [],
@@ -3932,6 +3974,13 @@
       "kind": "type",
       "name": "rocks::asset_fixture::TestScratch",
       "id": "b805288b2aab4857a766f61c932dc677",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::TestSoftDefaultPart",
+      "id": "b3b71c1ea4d34e2e815fbd02fc69d04e",
       "aliases": [],
       "retired": false
     },

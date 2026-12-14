@@ -59,7 +59,8 @@ struct PrefabArchetypeInput {
     explicit PrefabArchetypeInput(Allocator& allocator) noexcept
         : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
           overrides(allocator), nested(allocator), crossReferences(allocator), aliases(allocator),
-          pathAliases(allocator), layered(allocator) {
+          pathAliases(allocator), layered(allocator), cookedPaths(allocator),
+          cookedNodePaths(allocator), cookedAliases(allocator), cookedPathAliases(allocator) {
     }
 
     AssetId asset{};
@@ -88,7 +89,20 @@ struct PrefabArchetypeInput {
     // 층 원형의 기준 원형이다(layered와 함께 MakePrefabLayeredArchetype만 채운다 — 원형
     // LayeredBase()로 옮긴다).
     SharedPtr<const PrefabArchetype> layeredBase;
+    // 쿠킹 원형 칸이다(PrefabAsset 쿠킹 칸 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1·C3).
+    // cookedRevision이 0이 아니면 쿠킹 입력이다: 구성 칸이 없고 ResolvePrefabArchetype이 Cooked
+    // 구성에서만 이 칸으로 경로 행·별칭을 채운다.
+    ContentHash cookedRevision{};
+    Array<PrefabCookedPath> cookedPaths;
+    Array<uint32> cookedNodePaths;
+    Array<PrefabCookedAlias> cookedAliases;
+    Array<PrefabCookedPathAlias> cookedPathAliases;
 };
+
+// input이 쿠킹 입력(cookedRevision이 0이 아님)인지다.
+inline bool IsCookedPrefabInput(const PrefabArchetypeInput& input) noexcept {
+    return !(input.cookedRevision == ContentHash{});
+}
 
 // input이 구성 칸(base·nested·crossReferences·비지 않은 overrides)을 가지는지다 — 가지면
 // ResolvePrefabResolveInput이 펼치고, ResolvePrefabArchetype은 받지 않는다.
@@ -165,6 +179,14 @@ struct PrefabArchetypePathAlias {
 // 노드 정보·본문 타입·subobject 표가 있음 CorruptData·PrefabNodeTableMismatch, 노드 수가
 // objectCount와 다름 CorruptData· PrefabNodeTableMismatch, ValidatePrefabNodeInfo의 오류(그 진단),
 // 종류 0 노드의 타입이 bodyTypes에 없음 CorruptData·PrefabNodeTableMismatch, 할당 실패.
+//
+// 쿠킹 입력(IsCookedPrefabInput — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C3)은 Cooked
+// 구성에서만 받는다: 경로 행·노드 경로 번호·주소 별칭·접두 별칭을 쿠킹 칸에서 채워 원형을 만든다
+// (대상 없는 별칭·경로 행 없는 접두 별칭은 손상 — 쿠커는 사슬이 이어지는 것만 쓴다). 원형 키는
+// cookedRevision이고 VariantBase()·ResolveIssues()·층 정보는 빈다. 쿠킹 입력의 추가 오류: Editor
+// 구성 InvalidArgument와 Error 로그, aliases·pathAliases가 있음·쿠킹 별칭 형식 위반(빈 from·한도·
+// 정렬·중복·빈 Guid) CorruptData·CorruptPackage와 Error 로그, 원형 마무리의 모양 위반(경로 행·
+// 별칭 충돌·대상 없음 — 계약 위반 대신) CorruptData(진단 코드가 비면 CorruptPackage).
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
                        ClassDefaultsConfiguration configuration, PrefabArchetypeInput&& input,
@@ -440,16 +462,19 @@ private:
 };
 
 // asset(package의 대표 PrefabAsset)에서 해석 입력을 복사한다(본문 bulk·노드 정보·타입 표·노드 수·
-// contentRevision, variant·중첩 칸의 깊은 사본 — 노드 0이고 본문이 빈 참조면 bulk를 읽지 않는다).
-// resolvedRevision은 호출자가 구한 키다. Game 스레드(에셋 Registry 소유 스레드) 전용이다.
+// contentRevision, variant·중첩 칸·쿠킹 칸의 깊은 사본 — 노드 0이고 본문이 빈 참조면 bulk를 읽지
+// 않는다). resolvedRevision은 호출자가 구한 키다(쿠킹 asset이면 cookedRevision이어야 한다). 패키지
+// 종류를 대조한다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C2): 쿠킹 패키지는 cookedRevision이
+// 0이 아니고 편집기 패키지는 0이어야 한다. Game 스레드(에셋 Registry 소유 스레드) 전용이다.
 //
 // 사용 예:
 //   PrefabArchetypeInput input(allocator);
 //   if (auto copied = CopyPrefabArchetypeInput(package, asset, id, key, input, &diagnostic);
 //       !copied) { return copied; }
 //
-// 오류(failure 진단): Package::BulkBytes의 오류(편집기 패키지의 지연 읽기 — CorruptPackage·
-// ExternalModification 등 그 진단), 할당 실패.
+// 오류(failure 진단): 패키지 종류와 쿠킹 칸이 어긋남 CorruptData·CorruptPackage와 Error 로그,
+// Package::BulkBytes의 오류(편집기 패키지의 지연 읽기 — CorruptPackage·ExternalModification 등 그
+// 진단), 할당 실패.
 ROCKS_PREFAB_API Result<void> CopyPrefabArchetypeInput(const Package& package,
                                                        const PrefabAsset& asset, AssetId id,
                                                        const ContentHash& resolvedRevision,

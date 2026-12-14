@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Graphics/PipelineState.h>
 #include <MaterialSchema/MaterialTraitEnums.h>
+#include <RenderData/MaterialEnums.h>
 #include <RenderData/PostSettings.h>
 
 // 반투명 묶음과 분리 반투명 합성 자리의 판정이다(Docs/Design/Renderer 28.4.2절 RS5c3 — UE
@@ -31,6 +33,44 @@ enum class TranslucencyBucket : uint8 {
 // 아니면 늘 Standard다(UE bAllowTranslucencyAfterDOF 거짓 → AllTranslucency).
 ROCKS_RENDERER_API TranslucencyBucket TranslucencyBucketOf(material::TranslucencyPass pass,
                                                            bool separateAllowed) noexcept;
+
+// ThinTranslucent 블렌드 방식이다(Renderer 32.12절 RS9d2 — UE IsDualBlendingEnabled).
+enum class ThinTranslucentBlend : uint8 {
+    // ThinTranslucent가 아니다(머티리얼 블렌드 모드의 블렌드).
+    None = 0,
+    // dual-source 블렌드: 원본 0이 더하는 색, 원본 1이 배경에 곱하는 투과다.
+    DualSource = 1,
+    // dual-source가 아닌 형식(GLES31_ANDROID): premultiplied, 투과는 회색 α다.
+    GreyTransmittance = 2
+};
+
+// 투명 그리기 pass의 블렌드 자리다(UE ETranslucencyPass의 pass별 dual 블렌드 —
+// TranslucentRendering.cpp GetTranslucentBlendState).
+enum class TranslucentBlendPass : uint8 {
+    // Standard(장면색 또는 28.4.1절 분리 색) — dual은 색 (One, Src1Color)·α (One, Src1Alpha).
+    Standard = 0,
+    // AfterDOF·AfterMotionBlur 분리 색 — dual은 색 (One, Src1Color)·α 그대로(Zero, One).
+    Separated = 1,
+    // StandardModulate·AfterDOFModulate 투과 — dual은 색 (Zero, Src1Color)·α 그대로.
+    Modulate = 2
+};
+
+// 머티리얼 shading model 집합(1u << ShadingModel)과 셰이더 형식 사실 dualSourceBlending으로
+// ThinTranslucent 블렌드 방식을 정한다(UE IsDualBlendingEnabled — 머티리얼 규칙이 ThinTranslucent를
+// 단일 모델로 막는다).
+ROCKS_RENDERER_API ThinTranslucentBlend
+ThinTranslucentBlendOf(uint32 shadingModels, bool formatDualSourceBlending) noexcept;
+
+// 투명 batch의 블렌드다(28.3절 — UE GetTranslucentBlendState). thin이 None이면 블렌드 모드의 블렌드
+// (pass와 무관 — Modulate는 RGB만 쓰는 DestColor 곱), DualSource면 pass별 dual 블렌드,
+// GreyTransmittance면 premultiplied (One, InvSrcAlpha)·α (Zero, InvSrcAlpha)다.
+ROCKS_RENDERER_API graphics::ColorTargetBlend
+TranslucentBlendFor(BlendMode mode, ThinTranslucentBlend thin, TranslucentBlendPass pass) noexcept;
+
+// batch가 Modulate 투과 pass(StandardModulate·AfterDOFModulate)에도 그려지는지다(UE: Modulate
+// 블렌드 또는 dual 블렌드 머티리얼).
+ROCKS_RENDERER_API bool DrawsInTranslucentModulatePass(BlendMode mode,
+                                                       ThinTranslucentBlend thin) noexcept;
 
 // AfterMotionBlur 분리 색을 후처리 사슬의 TAA 바로 뒤에서 합성하는지다(1표본 TAA view만 — 그 밖은
 // AfterDOF 합성 바로 뒤, 28.4.2절). sampleCount는 view 표본 수다.

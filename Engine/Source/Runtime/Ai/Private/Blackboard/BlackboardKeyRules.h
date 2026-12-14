@@ -101,6 +101,16 @@ Result<void> AppendArithmeticParamDescription(const BlackboardKeyType& type, int
                                               float floatValue, const ValueContext& context,
                                               String& out) noexcept;
 
+// enum 값의 열거자 표시 이름(없으면 C++ 이름)이다(UE GetDisplayNameTextByValue). enum·열거자를
+// 못 찾으면 거짓이다. text는 TypeRegistry 수명이다.
+bool FindEnumeratorName(TypeRegistry* types, const Guid& enumType, int64 value,
+                        StringView& text) noexcept;
+
+// 열거자 C++ 이름의 값이다(UE GetValueByName — Docs/Design/AiRuntime 8.4절 Blackboard
+// decorator). 못 찾으면 거짓이다.
+bool FindEnumeratorValue(TypeRegistry* types, const Guid& enumType, StringView name,
+                         int64& value) noexcept;
+
 // 종류 이름이다(BlackboardKeyKind 열거자 — 설명 문자열 `이름 [종류]`).
 StringView KindName(BlackboardKeyKind kind) noexcept;
 

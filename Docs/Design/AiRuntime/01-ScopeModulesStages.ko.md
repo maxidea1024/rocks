@@ -22,8 +22,8 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 
 | 모듈 | 위치 | 공개 의존 | 내용 |
 |---|---|---|---|
-| `Ai` | `Engine/Source/Runtime/Ai/` | `World`, `Gameplay`, `AssetRuntime`, `GameplayTasks`(AI3부터). private: `EngineAssets`·`ObjectSerialization`·`ReflectionText`(AI1b) | blackboard, behavior tree, 표준 노드, AI task, perception, `AiSystem` |
-| `GameplayTasks` | `Engine/Source/Runtime/GameplayTasks/` | `World` | gameplay task·component·자원(AI3) |
+| `Ai` | `Engine/Source/Runtime/Ai/` | `World`, `Gameplay`(AI3부터 `GameplayTasks`를 함께 본다), `AssetRuntime`. private: `EngineAssets`·`ObjectSerialization`·`ReflectionText`(AI1b) | blackboard, behavior tree, 표준 노드, AI task, perception, `AiSystem` |
+| `GameplayTasks` | `Engine/Source/Runtime/GameplayTasks/` | `ObjectRuntime`, `World` | gameplay task·component·자원·owner interface(AI3a — 7장). `Gameplay`가 public으로 의존한다(AID35) |
 
 - 이름공간은 `rocks`다(Gameplay·Navigation과 같다). 로그 범주는 `LogBlackboard`·`LogBehaviorTree`·`LogAiPerception`·`LogGameplayTasks`(UE 이름 — AI1a는 `LogBlackboard`만 쓴다)다. 모듈 할당기는 두지 않는다(값·사본은 component와 사본을 만든 쪽 allocator를 쓴다 — 개정 3).
 - `Gameplay`(AiController·BrainComponent·PathFollowingComponent)는 `Ai`를 모른다(ERD122). 그래서 AiController가 blackboard·behavior tree를 부르는 UE 함수(`RunBehaviorTree`·`UseBlackboard`·`ShouldSyncBlackboardWith`)는 둘로 나뉜다: Gameplay에 남는 virtual 자리(타입은 Component 기반 — AID10)와 Ai 모듈의 함수(AI2). UE `AAIController`가 직접 하던 일을 결과가 같게 나눈다.
@@ -51,12 +51,22 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | `UAISystem` | `AiSystem`(WorldSubsystem) |
 | `FAISystem::InvalidLocation`·`InvalidRotation` | `AiInvalidLocation`·`AiInvalidRotation` |
 | `UBehaviorTree`·`UBTNode`·`UBTCompositeNode`·`UBTTaskNode`·`UBTDecorator`·`UBTService`·`UBTAuxiliaryNode` | `BehaviorTree`·`BtNode`·`BtCompositeNode`·`BtTaskNode`·`BtDecorator`·`BtService`·`BtAuxiliaryNode` |
-| `UBehaviorTreeComponent`·`UBehaviorTreeManager` | `BehaviorTreeComponent`·`BehaviorTreeManager` |
+| `UBehaviorTreeComponent` | `BehaviorTreeComponent` |
+| `UBehaviorTreeManager` | 없음 — template 공유는 33장 공유 값 `BehaviorTreeTemplateSetShared`(AID28) |
+| `EAIRequestPriority`·`FAIResourceLock`·`EAILogicResuming` | `AiRequestPriority`·`AiResourceLock`·`AiLogicResuming`(Gameplay — 6.4·6.5절) |
 | `UBTComposite_Selector` 등 | `BtSelector`·`BtSequence`·`BtSimpleParallel`, `BtDecoratorBlackboard`·…, `BtTaskMoveTo`·…, `BtServiceDefaultFocus`(접두 `Bt` + 종류 이름) |
 | `FBehaviorTreeInstance`·`FBehaviorTreeInstanceId`·`FBTNodeIndex`·`FBehaviorTreeSearchData`·`FBehaviorTreeSearchUpdate` | `BtInstance`·`BtInstanceId`·`BtNodeIndex`·`BtSearchData`·`BtSearchUpdate` |
 | `FAIMessage`·`FAIMessageObserver`·`UBrainComponent::AIMessage_*` | `AiMessage`·`AiMessageObserver`·`AiMessageNames::*`(Gameplay — AID18) |
+| `FValueOrBBKey_Bool`·`_Int32`·`_Float`·`_Enum`·`_Name`·`_String`·`_Vector`·`_Rotator`·`_Object`·`_Class`·`_Struct` | `ValueOrBlackboardKeyBool`·`Int`·`Float`·`Enum`·`Name`·`String`·`Vector`·`Rotator`·`Object`·`Class`·`Struct`(8.2절) |
+| `UBTDecorator_BlackboardBase`·`UBTTask_BlackboardBase`·`UBTService_BlackboardBase` | `BtDecoratorBlackboardBase`·`BtTaskBlackboardBase`·`BtServiceBlackboardBase` |
+| `UBTDecorator_CompareBBEntries`·`UBTDecorator_IsBBEntryOfClass`·`UBTTask_RotateToFaceBBEntry`·`UBTTask_SetKeyValue*` | `BtDecoratorCompareBlackboardEntries`·`BtDecoratorIsBlackboardEntryOfClass`·`BtTaskRotateToFaceBlackboardEntry`·`BtTaskSetKeyValue*`(BB는 풀어 쓴다) |
+| `EBTBlackboardRestart`·`EBlackBoardEntryComparison` | `BtBlackboardRestart`·`BtBlackboardEntryComparison` |
+| `EPathExistanceQueryType`·`FAIDistanceType`·`FBTFocusMemory` | `BtPathExistenceQueryType`·`AiDistanceType`·`BtFocusMemory` |
+| `UAISystem` config 값(`[/Script/AIModule.AISystem]`) | `AiSettings`(설정 branch Engine, 섹션 Ai — 8.11절) |
+| `UBTNode::NewBTAITask`·`GetBTComponentForTask` | `BtRuntimeTask::NewBtAiTask`·`BehaviorTreeComponent` task 표(8.10절) |
 | `UGameplayTask`·`UGameplayTasksComponent` | `GameplayTask`·`GameplayTasksComponent` |
-| `UAITask`·`UAITask_MoveTo` | `AiTask`·`AiTaskMoveTo` |
+| `IGameplayTaskOwnerInterface`·`FGameplayResourceSet`·`UGameplayTaskResource`·`UGameplayTask_ClaimResource` | `IGameplayTaskOwner`·`GameplayResourceSet`·`GameplayTaskResourceId`(상수 — AID34)·`GameplayTaskClaimResource` |
+| `UAITask`·`UAITask_MoveTo`·`EAITaskPriority`·`UAIResource_Movement`·`UAIResource_Logic`·`EAIOptionFlag` | `AiTask`·`AiTaskMoveTo`·`AiTaskPriority`·`AiResourceMovement`·`AiResourceLogic`·`AiOptionFlag` |
 | `UAIPerceptionSystem`·`UAIPerceptionComponent`·`UAIPerceptionStimuliSourceComponent` | `AiPerceptionSystem`·`AiPerceptionComponent`·`AiPerceptionStimuliSourceComponent`(CD24) |
 | `UAISense_*`·`UAISenseConfig_*` | `AiSense*`·`AiSenseConfig*` |
 | `IGenericTeamAgentInterface`·`FGenericTeamId` | `GenericTeamAgent`·`GenericTeamId` |
@@ -67,8 +77,8 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 |---|---|---|
 | AI1 | `Ai` 모듈 골격과 blackboard(2장). AI1a: key 종류(Struct 밖), `BlackboardData`, `BlackboardComponent`(값·관찰자·비교·복사·위치·설명), key 선택자, `AiSystem`(동기 key). AI1b(2.11절): Struct key, 기본 blackboard 에셋 로드(soft 참조 — 33장), 패키지 저장·로드 왕복. **AI1a 구현**(개정 3) | CR39 |
 | AI2 | behavior tree 핵심: 에셋, 노드 기반, template 준비(실행 순번·memory 배치), 실행기(탐색·결과·latent task·중단·decorator 관찰자 중단·service·보조 노드 Tick·하위 트리·동적 하위 트리·일시 정지·다시 시작), AI 메시지, 자원 잠금, AiController `RunBehaviorTree`·`UseBlackboard`. AI2a–AI2d로 나눈다(3.1절) | AI1 |
-| AI3 | gameplay task(`GameplayTasks` 모듈)와 AI task(`AiTask`·`AiTaskMoveTo`), AiController 자원 잠금·`MoveTo` task 연결 | AI2 |
-| AI4 | 표준 노드(1.1절 목록)와 값 또는 key | AI2, AI3 |
+| AI3 | gameplay task(`GameplayTasks` 모듈)와 AI task(`AiTask`·`AiTaskMoveTo`), AiController 자원 잠금·`MoveTo` task 연결. AI3a(모듈·Gameplay 연결)와 AI3b(AI task)로 나눈다(7장) | AI2 |
+| AI4 | 표준 노드(1.1절 목록)와 값 또는 key. AI4a(값 또는 key·blackboard·흐름 노드), AI4b(이동·공간 노드·task owner·AI 설정), AI4c(태그·매체 노드)로 나눈다(8장, AID36) | AI2, AI3 |
 | AI5 | perception: 시스템, 감각 6종, 컴포넌트 둘, team, `LineOfSightTo`, AiController 연결 | AI1, 물리 trace(CR16) |
 | AI6 | smart link(`NavLinkCustomComponent`), RVO 회피(`AvoidanceManager`) | NV6, CM13 |
 | AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`) | AI4, Sparks 엔진 연동(EI) |
@@ -76,7 +86,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AI9 | gameplay debugger·디버그 표시(`GameplayDebugDrawComponent`·`EqsDrawComponent`), behavior tree 실행 기록 | CR23(렌더 RS13) |
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(AI1 = 2장).
-- AI2는 AI2a(에셋·노드·template — 3장), AI2b(실행기 핵심·AI 메시지 — 4장), AI2c(관찰자 중단·병렬 — 5장), AI2d(하위 트리·일시 정지·자원 잠금·AiController — 6장)로 나눈다(UE `BehaviorTreeComponent.cpp` 3600줄).
+- AI2는 AI2a(에셋·노드·template — 3장), AI2b(실행기 핵심·AI 메시지 — 4장), AI2c(관찰자 중단·병렬 — 5장), AI2d(하위 트리·일시 정지·자원 잠금·AiController — 6장)로 나눈다(UE `BehaviorTreeComponent.cpp` 3600줄). AI2d는 다시 AI2d1(하위 트리·동적 하위 트리·일시 정지·자원 잠금)과 AI2d2(기본 트리 에셋·AiController 함수)로 나눈다(AID24).
 - EIP 19절의 Rocks 확장(AI LOD 갱신 주기 60/20/5/1Hz 분산, AI worker, decision version)은 UE에 없는 몫이라 AI9 뒤 측정으로 정한다.
 
 ### 1.6 결정
@@ -103,9 +113,43 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID18 | AI 메시지(`AiMessage`·관찰자·보내기)는 Gameplay `BrainComponent` 쪽에 둔다(4.10절) | Rocks `BrainComponent`는 Gameplay에 있고(ERD122) 경로 추종 컴포넌트가 이동 끝 메시지를 보낸다. Gameplay는 Ai를 모른다 |
 | AID19 | `BehaviorTreeComponent::StartTree`는 template 묶음을 받는다. 에셋에서 묶음을 만드는 관리자와 기본 트리 에셋은 AI2d다(4.4절) | World 객체는 에셋을 Borrow 밖에서 쥐지 않는다(1.3절). 실행기 시험은 에셋 로드 없이 묶음으로 한다 |
 | AID20 | 탐색 번호와 service 간격 난수는 component마다다(`RandomStream`, seed 지정 — 4.8절) | 전역 가변 상태를 두지 않고, 시험·재현이 결정적이다 |
+| AID21 | composite 자식 모양 검사는 실행 노드 virtual `CheckChildren`이 template 만들기에서 한다(`BtSimpleParallel` — 5.6절) | UE는 편집기 graph가 막는다. 데이터는 편집기 밖에서도 만들고, 건너뛴 자식 뒤 번호로 봐야 한다 |
+| AID22 | 병렬 task 목록은 push 때 병렬 칸(`usesParallelTask_` composite)마다 2를 잡고, 넘으면 계약 위반 Error다(5.5절) | 실행 중 할당을 만들지 않는다(4.11절). latent 중단 대기 동안은 대기가 처리되지 않아 상한이 지켜진다 |
+| AID23 | 탐색 밖 decorator 알림(UE `FakeSearchData`)은 component의 용량 0 search data다(5.6절) | 할당이 없다. 갱신을 넣을 수 있는 중단 모드는 template 만들기가 없앤다 |
+| AID24 | AI2d를 AI2d1(하위 트리·동적 하위 트리·일시 정지·자원 잠금)과 AI2d2(기본 트리 에셋·AiController 함수)로 나눈다(6.1절) | AI2d2는 에셋 로드·Gameplay 변경을 함께 시험해야 한다. 실행기 몫을 먼저 끝낸다 |
+| AID25 | 동적 하위 트리 할당은 component 표(`{instance 기록, 노드, 묶음}`)다(6.3절) | UE 노드 instance 칸과 뜻이 같다. 실행 노드는 불변이고 node memory는 복사 가능해야 한다(AID16) |
+| AID26 | 동적 하위 트리 태그는 `tags::Tag`(Guid)이고 World 태그 사전으로 계층 판정한다. 사전이 없으면 `NotReady`다(6.3절) | UE `MatchesTag`와 같은 판정이다. 저장 데이터는 이름이 아닌 안정 id다(TagDictionary) |
+| AID27 | instance 기록(`BtInstanceId`)이 template 묶음을 `SharedPtr`로 쥔다(6.2절) | 다른 묶음의 동적 하위 트리가 stack·보관 memory에 남은 동안 산다 |
+| AID28 | `BehaviorTreeManager` 클래스를 두지 않는다: template 공유는 33장 공유 값, 활성 component 정리는 World 수명, debugger 상한은 AI9다(6.6절) | 공유 값이 에셋 객체마다 하나를 나눈다. 같은 일을 두 곳에 두지 않는다 |
+| AID29 | Controller가 보는 blackboard 몫은 Gameplay `AiBlackboardBase`(abstract Component — `HasBlackboardAsset`·`SetSelfActor`)이고 Ai `BlackboardComponent`가 상속한다. `RunBehaviorTree`·`UseBlackboard`·`InitializeBlackboard`는 Ai 함수다(6.7절) | `BrainComponent`와 같은 나눔이다. Possess가 Ai를 모르고 `SelfActor`를 고친다 |
+| AID30 | instance stack 상한 64, instance 기록 상한 1024. 넘으면 Error 뒤 하위 트리 task `Failed`다(6.2절) | UE는 `uint8` 기록 번호 넘침에서 멈춘다. 순환 하위 트리가 process를 멈추지 않게 한다 |
+| AID31 | AI3을 AI3a(`GameplayTasks` 모듈·Gameplay 연결)와 AI3b(Ai `AiTask`·`AiTaskMoveTo`)로 나눈다(7.1절) | 대기열·자원 규칙을 AI task 없이 먼저 시험한다. AI3b는 navmesh 이동 시험이 필요하다 |
+| AID32 | `GameplayTask`는 리플렉션하지 않은 C++ 객체이고 `SharedPtr`로 산다. component가 task id(`GameplayTaskId`)를 주고 `FindTask`로 찾는다. component 해제는 남은 task를 끝내고 연결을 끊는다(7.4·7.5절) | World 객체는 Actor·Component·Level뿐이다. UE task는 UObject GC 수명이라 공유 소유가 같은 뜻이다. node memory는 복사 가능해야 하므로(AID16) id로 가리킨다 |
+| AID33 | task owner는 `IGameplayTaskOwner`(`ROCKS_INTERFACE(NativeOnly)`)를 구현한 World 객체이고 task는 owner handle을 쥔다. 자식 task(task가 owner)는 CR45다(7.3절) | UE interface 대응이 리플렉션 interface와 `ObjectCast`로 그대로 된다. 객체 포인터를 Borrow 밖에서 쥐지 않는다 |
+| AID34 | 자원 id는 선언 모듈의 이름 있는 상수 `GameplayTaskResourceId`(0–15, 엔진 0–7·게임 8–15)다. 엔진 표는 7.2절이 정본이다 | UE 자동 id는 클래스 로드 순서에 따라 달라진다. 상수는 결정적이고 수동 id(UE `ManualResourceID`)와 같은 쓰임이다 |
+| AID35 | `Gameplay`가 `GameplayTasks`에 public으로 의존하고 AiController의 task 몫(owner, Possess 때 component, 주장 자원 → brain 잠금, `ClaimTaskResource`)과 AI 자원 id·`AiTaskPriority`를 Gameplay에 둔다(7.6절) | AiController는 Gameplay에 있다(ERD122). `GameplayTasks`는 `World`만 보므로 순환이 없다 |
+| AID36 | AI4를 AI4a(값 또는 key·blackboard·흐름 노드), AI4b(이동·공간 노드·behavior tree task owner·AI 설정), AI4c(태그·매체 노드)로 나눈다(8.1절) | 쓰는 기반이 다르다. AI4a는 blackboard·실행기만으로 시험한다 |
+| AID37 | 값 또는 key의 key 번호는 실행 노드를 만들 때 트리 blackboard 사본으로 푼다. 맞지 않는 key는 Warning 뒤 상수다(8.2절) | 실행 노드는 불변·공유다(UE mutable 칸 대신). 편집기 밖 데이터의 오류를 조용히 넘기지 않는다 |
+| AID38 | decorator 중단 모드 허용 표지(UE `bAllowAbort*`)는 에셋 기반의 비리플렉션 표지이고 template 만들기가 허용 안 되는 모드를 Warning과 함께 고친다(8.3절) | UE는 편집기 세부 창만 막는다. 데이터는 편집기 밖에서도 만든다 |
+| AID39 | AI4b를 AI4b1(task owner·AI 설정·GameplayTaskBase·MoveTo)과 AI4b2(공간 decorator·RotateToFace·service)로 나눈다(8.9절) | MoveTo가 task owner 위에 선다. AI4b2는 focus·질의만 쓴다 |
+| AID40 | behavior tree의 gameplay task owner는 `BehaviorTreeComponent`이고 task id → 노드(instance·실행 순번) 표로 비활성 알림을 노드에 보낸다. node memory는 task id를 쥔다(8.10절) | 실행 노드는 World 객체가 아니고 공유된다(AID33). node memory는 trivially copyable(AID16) |
+| AID41 | AI 설정은 `AiSettings`(설정 branch Engine, 섹션 Ai)이고 `AiTaskMoveTo::AiMoveTo`가 World 값을 읽는다. BT 노드의 config 유래 기본값은 C++ 상수이고 새 노드에 `ApplyAiSettings`로 채운다(8.11절) | Rocks 클래스 기본값은 config를 읽지 않는다. 차이 저장 의미는 UE CDO와 같다 |
+| AID42 | UE `FilterClass`(값 또는 key)는 `overrideFilter`·`filter`(`NavQueryFilter` 값)다(8.12절) | Rocks navigation filter는 클래스가 아니라 struct 값이다 |
 
 ### 1.7 개정 이력
 
+- 개정 17(2026-12-12): AI4 설계 — AI4a·AI4b·AI4c 나눔, 값 또는 key, blackboard 기반 노드·관찰 decorator·중단 모드 허용, AI4a decorator 9종·task 4묶음(8장), 결정 AID36–AID38, 이름 대응.
+- 개정 18(2026-12-12): AI4a 구현 — 구현에서 정한 세부를 8.8절에 반영(설명 만들 때 만듦, SetKeyValue 선택자 형식, Wait 범위, 계약 위반 로그, 시험).
+- 개정 19(2026-12-14): AI4b 설계 — AI4b1·AI4b2 나눔, behavior tree task owner(task id 표), AI 설정 `AiSettings`, GameplayTaskBase·MoveTo·MoveDirectlyToward, 공간 decorator 5·RotateToFace·service 둘(8.9–8.15절), 결정 AID39–AID42, 이름 대응.
+- 개정 16(2026-12-12): AI3b 구현 — 구현에서 정한 세부를 7.12절에 반영(`OwnerController`, `AiMoveDefaults` 헤더, `AiOptionFlag` 리플렉션, 구독 실패 처리, 연속 추적 Tick 표지 시점).
+- 개정 15(2026-12-12): AI3a 구현 — 구현에서 정한 세부를 7.11절에 반영(task 할당기, component 수명·끊기, Tick 단계, native 파생 interface 표, AiController getter 이름).
+- 개정 14(2026-12-12): AI3 설계 — AI3a·AI3b 나눔, `GameplayTasks` 모듈 형식·자원 집합·owner interface·`GameplayTask`·`GameplayTasksComponent`·`GameplayTaskClaimResource`, Gameplay 연결(AiController owner·Possess 때 component·주장 자원 잠금·`ClaimTaskResource`, 경로 추종 자원 잠금), `AiTask`·`AiTaskMoveTo`(7장), 결정 AID31–AID35, 이름 대응.
+- 개정 13(2026-12-12): AI2d2 구현 — 구현에서 정한 세부를 6장에 반영(6.11절: SelfActor 갱신은 `OnNewPawn`(UE `SetPawn`), 늦은 기본 blackboard, 사본 pool로 SelfActor 찾기, brain·blackboard 서로 알림, 로드 실패와 시작 대기, 시험 공용 환경 `AiCookedSceneSupport.h`).
+- 개정 12(2026-12-12): AI2d1 구현 — 구현에서 정한 세부를 6장에 반영(6.10절: 파일 배치, `AiLogicResuming` 일반 열거, `AsRunBehaviorDynamic`, `FindInstanceOwningMemory`, push 실패 보고, 시험 공용 환경 `BehaviorTreeRunSupport.h`), 시험 내용 조정(6.9절).
+- 개정 11(2026-12-12): AI2d 설계 — AI2d1·AI2d2 나눔, 하위 트리 push·pop, 동적 하위 트리(태그 `tags::Tag`·할당 표), 일시 정지·다시 시작, 자원 잠금, 기본 트리 에셋과 template 공유, AiController 함수와 `AiBlackboardBase`(6장), 결정 AID24–AID30, 이름 대응(`BehaviorTreeManager` 없음, 자원 잠금 형식).
+- 개정 10(2026-12-12): AI2c 구현 — 구현에서 정한 세부를 5장에 반영(5.9절: 파일 배치, 병렬 칸 수를 실행기가 셈, 자식 검사 순서, 탐색 밖 알림, SimpleParallel 설명, 병렬 main 중단 중 새 task 실행 순서, 시험 fixture), 시험 내용 조정(5.8절).
+- 개정 9(2026-12-12): AI2c 설계 — decorator 관찰자 중단 요청(평가·활성·비활성, `ConditionalFlowAbort`, 상대 우선순위), 대기열의 decorator action, 병렬 task(목록·등록·대기열 갱신·상태·정지·Tick·용량), `BtSimpleParallel`과 자식 검사(5장), 결정 AID21–AID23.
+- 개정 8(2026-12-12): AI2b 구현 — 구현에서 정한 세부를 4장에 반영(4.14절: instance의 template 포인터, node memory 도우미, 메시지 이름 상수, 오류·로그, 앞당긴 `IsExecutingBranch`, 단일 실행 끝 비활성 알림, 시험 fixture), `StartTree`의 blackboard 검사를 멈추기 전으로(4.4절), UE와 다른 점 10·11(4.12절), 시험 조정(4.13절 — 실행할 수 없는 template은 AI2d, 경로 추종 `MoveFinished`는 Gameplay 시험).
 - 개정 7(2026-12-12): AI2b 설계 — 실행기 `BehaviorTreeComponent` 핵심(4장: 형식, 시작·정지, 실행 요청과 탐색, task 실행·중단, node memory, 보조 노드·Tick 일정, branch action 미루기, 실행 중 할당 실패), AI 메시지를 Gameplay에(4.10절), 가지 연산 수 상한(3.7절 3), 결정 AID16–AID20.
 - 개정 6(2026-12-12): AI2a 구현 — 구현에서 정한 세부를 3장에 반영(실행 노드 view·`MakeNode`, 부모·깊이·가지 번호, 자식 수 상한, composite·task가 아닌 자식, 종류 불일치·정렬 오류, special memory 정렬, 시험 fixture 모듈 `AiTestFixtures`).
 - 개정 5(2026-12-12): AI2 나눔(AI2a–AI2d)과 AI2a 설계 — behavior tree 에셋·에셋 노드 클래스·실행 노드·template 묶음·template 만들기·패키지(3장), 결정 AID12(노드 형태)–AID15.

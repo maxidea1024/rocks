@@ -3,9 +3,9 @@
 #include <Core/Containers/Array.h>
 #include <Meta/Annotations.h>
 #include <Object/SubobjectDefaultsContext.h>
-#include <World/Actor.h>
 #include <World/Physics/PhysicsVolumeTypes.h>
 #include <World/Primitives/BoxComponent.h>
+#include <World/Volume.h>
 
 namespace rocks {
 
@@ -25,7 +25,7 @@ class SceneComponent;
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS()
-class ROCKS_WORLD_API PhysicsVolume : public Actor {
+class ROCKS_WORLD_API PhysicsVolume : public Volume {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -33,7 +33,7 @@ public:
     static constexpr double DefaultVolumeHalfExtent = 100.0;
 
     explicit PhysicsVolume(Allocator& allocator) noexcept
-        : Actor(allocator), touchingComponents_(allocator) {
+        : Volume(allocator), touchingComponents_(allocator) {
     }
 
     // 선언 root BoxComponent다(Docs/Design/Prefab 10.7절 — SpawnActor부터 있다. 파괴되면 null).

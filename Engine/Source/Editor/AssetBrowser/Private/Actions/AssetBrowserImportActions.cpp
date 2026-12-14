@@ -216,12 +216,21 @@ Result<void> AssetBrowserActions::PlanImport(StringView file, StringView folder)
 }
 
 void AssetBrowserActions::RunImports() noexcept {
+    // 물음 콜백이 그 자리에서 답했으면(대화상자를 못 연 prompter) 도는 바퀴가 이어 돈다(23.9절 1 —
+    // 다시 들어가 두 번째 작업을 열거나 작업 안에서 결과 대화상자를 열지 않게).
+    if (importRunning_) {
+        importResumePending_ = true;
+        return;
+    }
+
+    importRunning_ = true;
     {
         // 기다림 없이 도는 이 바퀴의 진행 창이다(23.9절 1 — 물음 대화상자와 겹치지 않게 바퀴마다).
         // 물음 직전에 취소됐으면 남은 파일을 건너뛰므로 작업을 열지 않는다.
         const usize count = imports_.Size();
         AssetBrowserImportProgress progress(AssetBrowserActionKind::Import, count,
-                                            importCancelRequested_ ? count : next_);
+                                            importCancelRequested_ ? count : next_,
+                                            importProgressWarned_);
         while (next_ < count) {
             if (importCancelRequested_ || progress.IsCancellationRequested()) {
                 importCancelRequested_ = false;
@@ -233,12 +242,20 @@ void AssetBrowserActions::RunImports() noexcept {
             progress.EnterItem(StemOf(FileNameOf(imports_[next_].source.View())));
             const ImportStep step = StartImport();
             if (step == ImportStep::Wait) {
+                // 콜백이 그 자리에서 답해 이미 다음으로 넘겼다.
+                if (importResumePending_) {
+                    importResumePending_ = false;
+                    progress.FinishItem();
+                    continue;
+                }
+
                 // 물음이 열리기 직전 Cancel은 답한 파일 뒤에 건너뛴다(23.9절 3).
                 if (progress.IsCancellationRequested()) {
                     importCancelRequested_ = true;
                     progress.MarkCancelled();
                 }
 
+                importRunning_ = false;
                 return;
             }
 
@@ -247,6 +264,7 @@ void AssetBrowserActions::RunImports() noexcept {
         }
     }
 
+    importRunning_ = false;
     // 결과 대화상자는 진행 작업을 끝낸 뒤 연다(23.9절 1).
     FinishImports();
 }
@@ -506,7 +524,17 @@ AssetBrowserActions::HandleImportRefusal(ErrorCode error, StringView source,
                        }
 
                        if (reimport) {
-                           next_ += discard ? 0 : 1;
+                           // 예면 그 에셋을 여기서 다시 재임포트한다(바퀴 머리의 취소 확인이 답한
+                           // 에셋까지 건너뛰지 않게 — 23.9절 3). 이미 물었으므로 다시 기다리지
+                           // 않는다.
+                           if (discard && !ReimportCurrent()) {
+                               Log::Error(LogAssetBrowser,
+                                          "The reimport waited again after discarding edits of "
+                                          "'{Path}'",
+                                          paths_[next_].View());
+                           }
+
+                           ++next_;
                            RunReimports();
                            return;
                        }
@@ -573,6 +601,8 @@ void AssetBrowserActions::LogImportWarnings(StringView source) noexcept {
 }
 
 void AssetBrowserActions::FinishImports() noexcept {
+    // 물음 답 Cancel로 끝났으면 바퀴가 기억한 취소 요청이 남을 수 있다.
+    importCancelRequested_ = false;
     if (!importFailures_.IsEmpty()) {
         const usize count = importFailures_.Size();
         const usize shown =
@@ -620,11 +650,18 @@ Result<void> AssetBrowserActions::ReimportWithFile(StringView path, StringView f
 
 void AssetBrowserActions::RunReimports() noexcept {
     // 재임포트는 기록하지 않으므로 묶음을 열지 않는다(23.4절 세부 7). 진행 창은 임포트와 같다
-    // (23.9절 — 바퀴마다, 파일 사이 취소).
+    // (23.9절 — 바퀴마다, 파일 사이 취소, 그 자리 답은 도는 바퀴가 이어 돈다).
+    if (importRunning_) {
+        importResumePending_ = true;
+        return;
+    }
+
+    importRunning_ = true;
     {
         const usize count = paths_.Size();
         AssetBrowserImportProgress progress(AssetBrowserActionKind::Reimport, count,
-                                            importCancelRequested_ ? count : next_);
+                                            importCancelRequested_ ? count : next_,
+                                            importProgressWarned_);
         while (next_ < count) {
             if (importCancelRequested_ || progress.IsCancellationRequested()) {
                 importCancelRequested_ = false;
@@ -639,11 +676,19 @@ void AssetBrowserActions::RunReimports() noexcept {
             progress.EnterItem(FileNameOf(paths_[next_].View()));
             const bool waiting = !ReimportCurrent();
             if (waiting) {
+                // 콜백이 그 자리에서 답해 이미 다음으로 넘겼다.
+                if (importResumePending_) {
+                    importResumePending_ = false;
+                    progress.FinishItem();
+                    continue;
+                }
+
                 if (progress.IsCancellationRequested()) {
                     importCancelRequested_ = true;
                     progress.MarkCancelled();
                 }
 
+                importRunning_ = false;
                 return;
             }
 
@@ -652,35 +697,34 @@ void AssetBrowserActions::RunReimports() noexcept {
         }
     }
 
+    importRunning_ = false;
     FinishImports();
 }
 
 bool AssetBrowserActions::ReimportCurrent() noexcept {
-    {
-        const StringView path = paths_[next_].View();
-        auto reimported =
-            session_.Reimport(path, reimportFile_.View(), DiscardsChanges(mode_), report_);
-        if (reimported) {
-            result_.changed = true;
-            LogImportWarnings(reimportFile_.IsEmpty() ? path : reimportFile_.View());
-            if (reimportFile_.IsEmpty()) {
-                Log::Info(LogAssetBrowser, "Reimported '{Path}'", report_.path.View());
-            } else {
-                Log::Info(LogAssetBrowser, "Reimported '{Path}' from '{Source}'",
-                          report_.path.View(), reimportFile_.View());
-            }
-
-            if (!AddSelect(report_.path.View())) {
-                Log::Warning(LogAssetBrowser, "The reimported asset '{Path}' could not be selected",
-                             report_.path.View());
-            }
-
-            return true;
+    const StringView path = paths_[next_].View();
+    auto reimported =
+        session_.Reimport(path, reimportFile_.View(), DiscardsChanges(mode_), report_);
+    if (reimported) {
+        result_.changed = true;
+        LogImportWarnings(reimportFile_.IsEmpty() ? path : reimportFile_.View());
+        if (reimportFile_.IsEmpty()) {
+            Log::Info(LogAssetBrowser, "Reimported '{Path}'", report_.path.View());
+        } else {
+            Log::Info(LogAssetBrowser, "Reimported '{Path}' from '{Source}'", report_.path.View(),
+                      reimportFile_.View());
         }
 
-        return HandleImportRefusal(reimported.Error(), path, AssetBrowserImportChoice::Overwrite) !=
-               ImportStep::Wait;
+        if (!AddSelect(report_.path.View())) {
+            Log::Warning(LogAssetBrowser, "The reimported asset '{Path}' could not be selected",
+                         report_.path.View());
+        }
+
+        return true;
     }
+
+    return HandleImportRefusal(reimported.Error(), path, AssetBrowserImportChoice::Overwrite) !=
+           ImportStep::Wait;
 }
 
 } // namespace rocks::editor

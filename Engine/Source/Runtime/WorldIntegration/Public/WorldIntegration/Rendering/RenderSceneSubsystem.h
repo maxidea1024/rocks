@@ -7,13 +7,18 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderSimpleElements.h>
+#include <RenderData/ViewDesc.h>
 #include <RenderData/SceneChangeList.h>
 #include <World/Lights/RenderLightScene.h>
+#include <World/Primitives/RenderVisualizerScene.h>
 #include <World/World.h>
+#include <WorldIntegration/Meshes/MeshRenderInfo.h>
 
 namespace rocks {
 
 struct RenderLightRead;
+struct TextureRenderInfo;
 
 class RenderSceneConnection;
 
@@ -55,7 +60,8 @@ struct RenderPrimitiveId {
 //
 // 스레드: 게임 lane 전용이다.
 class ROCKS_WORLDINTEGRATION_API RenderSceneSubsystem final : public WorldSubsystem,
-                                                              public RenderLightScene {
+                                                              public RenderLightScene,
+                                                              public RenderVisualizerScene {
 public:
     explicit RenderSceneSubsystem(Allocator& allocator) noexcept;
     ~RenderSceneSubsystem() noexcept override;
@@ -89,6 +95,25 @@ public:
     Result<void> Prepare() noexcept;
     // 쌓인 인스턴스 변경(추가·변환·제거)을 arena에 담아 out에 쓴다(전역 메시·머티리얼은 연결 몫).
     Result<void> BuildChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 이번 프레임 단순 요소 집합을 arena에 만든다. 프레임마다 다시 만든다(변경이 아니다).
+    // - World line batcher(LineBatchSubsystem — 없으면 빈 값, Renderer 39.5d절 RS13d1): 깊이
+    // 그룹마다
+    //   집합 하나, 수집은 ROCKS_DEBUG_DRAWING이면 Debug, 아니면 Normal(UE line batch proxy 규칙).
+    //   복사한 뒤 일시 batcher를 비운다(LineBatchSubsystem::FlushTransient).
+    // - 보이는 시각화 컴포넌트(39.5e절 RS13d2): World 깊이 그룹 집합 하나, 수집은 게임·Tryout
+    // World면
+    //   Normal, 아니면 Editor. view(없으면 null — 화면 크기 배율 1)는 이 World의 view다.
+    // 오류: arena·작업 목록 할당 실패.
+    Result<void> BuildSimpleElements(FrameArena& arena, const render::ViewDesc* view,
+                                     Span<const render::RenderSimpleElementSet>& out) noexcept;
+
+    // --- 시각화 컴포넌트(RenderVisualizerScene — 39.5e절 RS13d2, RenderVisualizerSlot이 부른다)
+    // --- 목록에 넣는다(연결이 없으면 null handle). 오류: 할당 실패.
+    Result<SlotHandle> AddVisualizer(ObjectHandle component,
+                                     RenderVisualizerKind kind) noexcept override;
+    // 목록에서 뺀다(모르는 handle은 무동작).
+    void RemoveVisualizer(SlotHandle visualizer) noexcept override;
+    uint32 LiveVisualizers() const noexcept;
     // 마지막 BuildChanges가 받아들여졌는지다(참이면 실은 변경을 지운다).
     void Commit(bool accepted) noexcept;
 
@@ -115,6 +140,10 @@ public:
     uint32 LiveLights() const noexcept;
 
 private:
+    // 보이는 시각화 컴포넌트의 선·삼각형을 작업 목록에 만든다. 오류: 할당 실패.
+    Result<void> BuildVisualizerElements(const render::ViewDesc* view) noexcept;
+    render::RenderSimpleElementCollection VisualizerCollection() const noexcept;
+
     enum class PrimitiveState : uint8 {
         Free,
         Pending,
@@ -129,7 +158,9 @@ private:
         PrimitiveState state = PrimitiveState::Free;
         uint32 generation = 0;
         ObjectHandle component{};
-        AssetId mesh{};
+        // 정적·skinned 컴포넌트다(38.5d절 RS12d2 — AddPrimitive가 정한다).
+        RenderMeshKind kind = RenderMeshKind::Static;
+        RenderMeshKey mesh{};
         bool meshUsed = false;
         render::RenderMeshId meshId;
         // section 순 머티리얼 에셋과 렌더 id다(정해지면 채운다).
@@ -143,6 +174,46 @@ private:
         bool transformInFlight = false;
         uint32 waitFrames = 0;
         bool waitReported = false;
+        // skinned pose 전송(38.5d절 RS12d2): 받아들여진 마지막 skinning frame과 이번 packet에 실은
+        // frame이다.
+        bool poseSent = false;
+        uint64 poseFrameSent = 0;
+        bool poseInFlight = false;
+        uint64 poseFrameInFlight = 0;
+    };
+
+    // 광원이 잡는 텍스처 자리다: Primary = 지정 cube(sky·반사 capture — 30.3절 RS7b5a)·rect source
+    // texture(32.14.5절 RS9e2c), Profile = IES profile(32.14.6절 RS9e3 — local 광원).
+    enum class LightTextureSlot : uint8 {
+        Primary,
+        Profile
+    };
+    static constexpr usize LightTextureSlotCount = 2;
+
+    // 광원 텍스처 자리 하나의 사용 상태다.
+    struct LightTextureUse {
+        // Prepare가 정한 에셋(used면 연결 사용자를 잡았다)과 문제를 알렸는지다.
+        AssetId texture{};
+        bool used = false;
+        bool reported = false;
+        // 렌더러에 보낸 것(사용자 하나를 따로 잡는다)과 이번 packet에 실은 것이다(sky는 장면 몫 —
+        // skyCubemapSent_).
+        AssetId sent{};
+        AssetId inFlight{};
+        bool hasInFlight = false;
+    };
+
+    // 광원 함수 머티리얼의 사용 상태다(Renderer 32.14.7절 RS9e4 — 텍스처 자리와 같은 수명 규칙).
+    struct LightMaterialUse {
+        // Prepare가 정한 에셋(used면 연결 사용자를 잡았다)·렌더러 id와 문제를 알렸는지다.
+        AssetId material{};
+        render::RenderMaterialId id;
+        bool used = false;
+        bool reported = false;
+        // 렌더러에 보낸 것(사용자 하나를 따로 잡는다)과 이번 packet에 실은 것이다.
+        AssetId sent{};
+        AssetId inFlight{};
+        bool hasInFlight = false;
     };
 
     // 광원 하나다(역할은 송신 때 정한다).
@@ -163,21 +234,15 @@ private:
         bool valuesInFlight = false;
         // 컴포넌트를 읽지 못함을 알렸다(한 번).
         bool readReported = false;
-        // 지정 cube(30.3절 RS7b5a): Prepare가 정한 에셋(cubemapUsed면 연결 사용자를 잡았다)과 그
-        // 에셋을 다시 읽었는지·문제를 알렸는지다.
-        AssetId cubemap{};
-        bool cubemapUsed = false;
-        bool cubemapPrepared = false;
-        bool cubemapReported = false;
-        // 반사 capture가 렌더러에 보낸 cubemap(사용자 하나를 따로 잡는다)과 이번 packet에 실은
-        // 것이다(sky는 장면 몫 — skyCubemapSent_).
-        AssetId sentCubemap{};
-        AssetId inFlightCubemap{};
-        bool cubemapInFlight = false;
+        // 텍스처 자리(LightTextureSlot 순)와 Prepare가 이번 값을 읽었는지다.
+        LightTextureUse textures[LightTextureSlotCount];
+        // 광원 함수 머티리얼이다(32.14.7절 RS9e4).
+        LightMaterialUse lightFunction;
+        bool texturePrepared = false;
     };
 
     // 지정 cube 해석 결과다(30.3절 RS7b5a).
-    enum class CubemapState : uint8 {
+    enum class LightTextureState : uint8 {
         // 지정 cube를 쓰지 않는다.
         NotUsed,
         // Ready인 TextureCube다(handle을 채웠다).
@@ -195,15 +260,30 @@ private:
     Result<void> BuildLightChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     Result<void> BuildCaptureChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
-    void PrepareCubemaps() noexcept;
-    CubemapState ResolveCubemap(Light& light, const RenderLightRead& read,
-                                render::RenderTextureRef& out, uint32& outMips) noexcept;
-    void ReleaseCubemaps(Light& light) noexcept;
-    void ReplaceSentCubemap(AssetId& sent, AssetId next) noexcept;
+    void PrepareLightTextures() noexcept;
+    // 광원 texture 자리 하나를 푼다. Ready면 out·outMips(GPU mip 수)와 (outInfo가 있으면) 텍스처
+    // 정보를 채운다.
+    LightTextureState ResolveLightTexture(Light& light, LightTextureSlot slot,
+                                          const RenderLightRead& read,
+                                          render::RenderTextureRef& out, uint32& outMips,
+                                          TextureRenderInfo* outInfo = nullptr) noexcept;
+    // 광원 함수 머티리얼을 푼다. Ready면 out을 채운다(32.14.7절 RS9e4 — 상태는 텍스처와 같은 뜻).
+    LightTextureState ResolveLightFunction(Light& light, const RenderLightRead& read,
+                                           render::RenderMaterialId& out) noexcept;
+    void ReleaseLightTextures(Light& light) noexcept;
+    void ReplaceSentTexture(AssetId& sent, AssetId next) noexcept;
+    void ReplaceSentMaterial(AssetId& sent, AssetId next) noexcept;
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
     void ReleaseUses(Primitive& primitive) noexcept;
+    // Live 프리미티브의 인스턴스를 빼고 자원을 놓은 뒤 대기로 돌린다(skinned LOD 바뀜 — 38.5d절
+    // RS12d2).
+    void RestartPrimitive(Primitive& primitive) noexcept;
+    // skinned 프리미티브의 새 skinning frame을 out에 arena 복사로 채운다(실었으면 참 — 같은
+    // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
+    Result<bool> BuildSkinPose(FrameArena& arena, Primitive& primitive,
+                               render::RenderSkinPose& out) noexcept;
     Result<render::RenderInstanceId> AllocateInstance() noexcept;
 
     Allocator& allocator_;
@@ -226,6 +306,28 @@ private:
     usize lightRemovesInFlight_ = 0;
     // 반사 capture 제거다(Renderer 30.3절 RS7b — id는 광원 id 공간에서 받는다, 렌더러 표는 따로).
     Array<render::RenderReflectionCaptureId> captureRemoves_;
+    // 시각화 컴포넌트 목록(39.5e절 RS13d2)과 프레임 작업 목록이다.
+    struct Visualizer {
+        ObjectHandle component;
+        RenderVisualizerKind kind = RenderVisualizerKind::Arrow;
+        uint32 generation = 0;
+        bool live = false;
+        // Billboard sprite 텍스처 사용(연결 사용자 — 39.5e절 RS13d2b)과 실패 보고 표지다.
+        AssetId texture{};
+        bool textureUsed = false;
+        bool textureReported = false;
+    };
+
+    Array<Visualizer> visualizers_;
+    Array<uint32> freeVisualizers_;
+    Array<render::RenderSimpleLine> visualizerLines_;
+    Array<render::RenderSimpleTriangle> visualizerTriangles_;
+    Array<render::RenderSimpleSprite> visualizerSprites_;
+    // Billboard sprite 텍스처 사용을 원하는 asset에 맞춘다(연결 UseTexture·UnuseTexture — 실패는
+    // Warning 한 번).
+    void UpdateVisualizerTexture(Visualizer& visualizer, AssetId wanted) noexcept;
+    // 모든 시각화 항목을 놓는다(텍스처 사용 포함 — 연결을 뗄 때).
+    void ReleaseVisualizers() noexcept;
     usize captureRemovesInFlight_ = 0;
     uint64 nextLightOrder_ = 0;
     // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).
@@ -235,16 +337,14 @@ private:
     AssetId skyCubemapSent_{};
     AssetId skyCubemapInFlight_{};
     // 이번 BuildChanges의 적재 중 지정 cube 수다(pendingLoads에 더한다).
-    uint32 pendingCubemaps_ = 0;
+    uint32 pendingTextures_ = 0;
     // height fog 다시 보내기(28.2절 — sky와 같은 규칙)다.
     bool fogDirty_ = false;
     bool fogInFlight_ = false;
     // 장면 대기를 다시 보낼지·보낸 packet이 아직 commit 전인지다(Renderer 28.5절).
     bool atmosphereDirty_ = false;
     bool atmosphereInFlight_ = false;
-    bool rectReported_ = false;
     bool planeCaptureReported_ = false;
-    bool capsuleReported_ = false;
     bool multipleSkyReported_ = false;
 };
 

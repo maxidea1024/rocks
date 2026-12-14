@@ -1,0 +1,340 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Graphics/DeviceTypes.h>
+#include <GraphicsTypes/PixelFormat.h>
+#include <Core/Containers/Array.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderBase/ShaderResourceMap.h>
+#include <RenderBase/ShaderSet.h>
+#include <RenderBase/SharedConstantBindings.h>
+#include <RenderBase/SharedConstantSlotMap.h>
+#include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderData/RenderIds.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/VoxelConeTracing.h>
+
+namespace rocks::graphics {
+class Device;
+}
+
+// VoxelConeTracing voxel화의 그래프 쪽이다(Docs/Design/Renderer 36.5절 VC2b). 엔진 셰이더
+// VoxelClearBrickCompute(brick 16³을 0으로)와 VoxelizeOpacityCompute(삼각형마다 brick voxel
+// 상자와의 분리축 판정 — 겹치면 opacity 1)를 brick atlas(RGBA8 3D storage)에 넣는다. RendererGpu가
+// VoxelConeTracing을 요청한 view의 clipmap 갱신 페이지마다 부른다.
+//
+// 사용 예(엔진 집합을 열 때 한 번, 프레임마다 clear pass 하나와 voxel화 pass 하나):
+//   render::VoxelizeShaders shaders;
+//   (void)render::OpenVoxelize(allocator, engineSet, shaders);
+//   render::AddVoxelClearBricksPass(graph, cache, engineSet, shaders, atlas, origins, &failures);
+//   render::AddVoxelizeOpacityPass(graph, cache, engineSet, shaders, atlas, sections, &failures);
+namespace rocks::render {
+
+// brick atlas(r = opacity — 36.2절)와 페이지 표(brick 번호 또는 VoxelNoBrick)의 형식이다.
+inline constexpr graphics::PixelFormat VoxelBrickAtlasFormat = graphics::PixelFormat::RGBA8Unorm;
+inline constexpr graphics::PixelFormat VoxelPageTableFormat = graphics::PixelFormat::R32Uint;
+// 재질 atlas 셋(36.4b절 VC4a — 같은 pool 배치·brick 번호): albedo(rgb, a = opacity)·법선(xyz × 0.5
+// + 0.5, a = 방향 있음)·emissive와 slice 대상(가산 합) 형식이다.
+inline constexpr uint32 VoxelMaterialAtlasCount = 3;
+inline constexpr uint32 VoxelAlbedoAtlas = 0;
+inline constexpr uint32 VoxelNormalAtlas = 1;
+inline constexpr uint32 VoxelEmissiveAtlas = 2;
+inline constexpr graphics::PixelFormat VoxelMaterialAtlasFormats[VoxelMaterialAtlasCount] = {
+    graphics::PixelFormat::RGBA8Unorm, graphics::PixelFormat::RGBA8Unorm,
+    graphics::PixelFormat::RGBA16Float};
+inline constexpr graphics::PixelFormat VoxelSliceFormat = graphics::PixelFormat::RGBA16Float;
+// radiance atlas(36.4b절 VC4b — rgb radiance, a = opacity)다.
+inline constexpr graphics::PixelFormat VoxelRadianceFormat = graphics::PixelFormat::RGBA16Float;
+// slice 대상 한 변의 타일 수(slice 16개 — 열)와 갱신 하나의 타일 행 수(축 셋)다.
+inline constexpr uint32 VoxelSliceRowsPerUpdate = 3;
+
+// 열린 voxel화 CS 둘(clear·opacity)이다.
+struct VoxelizeShaders {
+    static constexpr uint32 Count = 2;
+    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry};
+    UniquePtr<ShaderResourceMap> resources[Count];
+};
+
+// voxel화할 메시 section 하나 × 페이지 하나다(그래프 버퍼는 같은 그래프의 import 메시 버퍼 —
+// MeshBufferReadUsage).
+struct VoxelizeSection {
+    GraphBuffer vertices;
+    GraphBuffer indices;
+    // 위치 stream(float3)의 byte offset·stride와 index 버퍼 byte offset·index 크기(2·4)다.
+    uint64 positionOffset = 0;
+    uint32 positionStride = 0;
+    uint64 indexOffset = 0;
+    uint32 indexBytes = 2;
+    // section의 첫 index와 삼각형 수다.
+    uint32 firstIndex = 0;
+    uint32 triangleCount = 0;
+    // local → 그 페이지 brick voxel 행렬(ComputeVoxelLocalToVoxel)과 atlas 안 brick 원점이다.
+    VoxelLocalToVoxel localToVoxel;
+    IntVec3 brickOrigin;
+};
+
+// 장면 행 하나를 마지막으로 voxel화 대상에 넣은 값이다(36.5절 VC2b — 이동·삭제·재질 변경 때 옛
+// 상자를 dirty로 둔다). 행의 DirtyFrame이 올라도 이 값이 같으면(직전 이동의 이전 변환 맞춤 등) 다시
+// 만들지 않는다.
+struct VoxelRowState {
+    VoxelBounds bounds;
+    Mat4d localToWorld;
+    RenderMeshId mesh;
+    // voxel화 section 번호의 해시(FNV-1a)다.
+    uint64 sectionKey = 0;
+    bool tracked = false;
+};
+
+// VoxelConeTracing을 요청한 view 하나의 렌더러 상태다(36.5절 VC2b — RendererGpu가 장면마다 둔다).
+// atlas·페이지 표는 export handle이다(다음 프레임에 import해 이어 쓴다).
+struct VoxelConeTracingViewState {
+    explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
+        : clipmap(allocator), rows(allocator), updates(allocator), occupied(allocator),
+          sections(allocator), origins(allocator) {
+    }
+
+    ViewId view;
+    VoxelConeTracingSettings settings;
+    VoxelClipmap clipmap;
+    RenderHandle atlas;
+    RenderHandle pageTable;
+    // 재질 atlas 셋(36.4b절 VC4a — 머티리얼 집합과 모으기 셰이더가 있을 때만, 아니면 null)이다.
+    RenderHandle materialAtlases[VoxelMaterialAtlasCount];
+    // 마지막 프레임 radiance atlas(36.4b절 VC4b — 매 프레임 새로 주입해 export, 직전 것은
+    // retire)다.
+    RenderHandle radianceAtlas;
+    // 전파가 있으면 그 프레임 직접 주입 radiance R₀(36.4c절 VC5 — 시험 readback)다.
+    RenderHandle directRadianceAtlas;
+    // 이번 프레임 clipmap 갱신에 쓴 카메라 위치(translated world 원점 — 주입·추적이 같이 쓴다)다.
+    Vec3d camera;
+    // 시간 필터 history(36.4e절 VC7b — 직전 프레임 irradiance(rgb, a = V)·반사·device Z export
+    // handle, 없으면 null)와 그 extent·view 사각형·모드, history를 이어 쓴 프레임 수(회전 kernel
+    // n)다.
+    RenderHandle historyLighting;
+    RenderHandle historySpecular;
+    RenderHandle historyDepth;
+    IntVec2 historyExtent;
+    IntVec2 historyRectMin;
+    IntVec2 historyRectSize;
+    uint32 historyMode = 0;
+    uint32 temporalFrame = 0;
+    // history를 쓴 장면 적용 프레임(seenSceneFrame — 바로 다음 프레임만 이어 쓴다, 그 사이 voxel AO를
+    // 건너뛴 프레임이 있으면 끊는다)이다.
+    uint64 historyFrame = 0;
+    Array<VoxelRowState> rows;
+    // 마지막으로 본 장면 적용 프레임(RenderScene::LastFrame)이다.
+    uint64 seenSceneFrame = 0;
+    // 이번 프레임에 voxel화한 페이지와 voxel화 section 수(페이지 × section)다.
+    Array<VoxelPageUpdate> updates;
+    uint64 sectionCount = 0;
+    // 이번 그래프의 atlas·페이지 표다(voxel AO가 읽는다 — atlas는 점유가 없으면 null, 다른 그래프의
+    // 값은 프레임 시작에 지운다).
+    GraphTexture frameAtlas;
+    GraphTexture framePageTable;
+    GraphTexture frameMaterial[VoxelMaterialAtlasCount];
+    GraphTexture frameRadiance;
+    // 프레임마다 다시 쓰는 작업 목록이다.
+    Array<VoxelBounds> occupied;
+    Array<VoxelizeSection> sections;
+    Array<IntVec3> origins;
+};
+
+// 열린 재질 모으기 CS다(36.4b절 VC4a).
+struct VoxelGatherShaders {
+    uint32 entry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> resources;
+};
+
+// 재질 atlas 하나의 텍스처 기술이다(3D pool³, Storage).
+ROCKS_RENDERER_API graphics::TextureDesc
+VoxelMaterialAtlasDesc(const VoxelConeTracingSettings& settings, uint32 index) noexcept;
+
+// 엔진 집합에서 재질 모으기 CS를 연다. 실패: 셰이더가 없음(옛 쿠킹) NotFound — 로그 없음, 자원
+// 지도를 만들 수 없음 — Log Error와 그 오류.
+ROCKS_RENDERER_API Result<void> OpenVoxelGather(Allocator& allocator, ShaderSet& shaders,
+                                                VoxelGatherShaders& out) noexcept;
+
+// 재질 모으기 pass 하나를 넣는다(갱신 u마다 dispatch — brick 원점 brickOrigins[u], slice 대상 행
+// 3u·3u + 1·3u + 2). slices는 VoxelizeMaterial MRT 셋, opacity는 brick atlas, materials는 재질
+// atlas 셋이다. 실패: 열리지 않음·빈 목록 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<void>
+AddVoxelGatherMaterialPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                           const VoxelGatherShaders& opened, const GraphTexture (&slices)[3],
+                           GraphTexture opacity,
+                           const GraphTexture (&materials)[VoxelMaterialAtlasCount],
+                           Span<const IntVec3> brickOrigins, uint32* bindFailures) noexcept;
+
+// 열린 직접광 주입 CS다(36.4b절 VC4b).
+struct VoxelInjectShaders {
+    uint32 entry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> resources;
+    // bounce 전파 CS(36.4c절 VC5 — 같은 원문, 없으면 NoShaderSetEntry)다.
+    uint32 bounceEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> bounceResources;
+};
+
+// 주입할 brick 하나다(단계·world 페이지·atlas brick 번호).
+struct VoxelInjectBrick {
+    uint32 level = 0;
+    IntVec3 page;
+    uint32 brick = 0;
+};
+
+// 주입 pass 입력이다(그래프 자원 — 같은 그래프의 것).
+struct VoxelInjectInputs {
+    GraphTexture opacity;
+    GraphTexture materials[VoxelMaterialAtlasCount];
+    GraphTexture pageTable;
+    const VoxelClipmap* clipmap = nullptr;
+    VoxelConeTracingSettings settings;
+    // translated world 원점(world)이다.
+    Vec3d camera;
+    Span<const VoxelInjectLight> lights;
+    Span<const VoxelInjectBrick> bricks;
+    uint32* bindFailures = nullptr;
+    // bounce 전파(36.4c절 VC5)면 직접 주입 radiance R₀와 직전 radiance를 준다(주입이면 null).
+    GraphTexture directRadiance;
+    GraphTexture previousRadiance;
+};
+
+// 엔진 집합에서 직접광 주입 CS를 연다. 실패: 셰이더가 없음 NotFound — 로그 없음, 자원 지도 실패 —
+// Log Error와 그 오류.
+ROCKS_RENDERER_API Result<void> OpenVoxelInject(Allocator& allocator, ShaderSet& shaders,
+                                                VoxelInjectShaders& out) noexcept;
+
+// 직접광 주입 pass를 넣고 radiance atlas(RGBA16Float 3D pool³ — 넘긴 brick만 쓴다)를 돌려준다.
+// 실패: 열리지 않음·빈 brick 목록 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                        const VoxelInjectShaders& opened, const VoxelInjectInputs& inputs) noexcept;
+
+// 열린 voxel AO CS다(36.4a절 VC3b).
+struct VoxelAmbientOcclusionShaders {
+    uint32 entry = NoShaderSetEntry;
+    SharedConstantSlotMap slotMap;
+    UniquePtr<ShaderResourceMap> resources;
+};
+
+// voxel AO pass 하나의 입력이다(그래프 자원 — 같은 그래프의 것).
+struct VoxelAmbientOcclusionInputs {
+    // 장면 깊이(reversed-Z), GBuffer A(null이면 깊이 재구성 법선 — Forward+), 흰 1×1(쓰지 않는
+    // 자리), 입력 화면 AO(SSAO·GTAO 결과 또는 흰 1×1)다.
+    GraphTexture depth;
+    GraphTexture gbufferA;
+    GraphTexture white;
+    GraphTexture inputOcclusion;
+    // brick atlas(null이면 점유 없음 — 1×1×1 빈 자리를 묶는다)와 페이지 표다.
+    GraphTexture atlas;
+    GraphTexture pageTable;
+    // radiance atlas(36.4b절 VC4c — null이거나 traceRadiance가 거짓이면 irradiance는 0)다.
+    GraphTexture radiance;
+    bool traceRadiance = false;
+    // 반사 cone(36.4d절 VC6 — Deferred 모드 2: GBuffer B roughness)이다.
+    GraphTexture gbufferB;
+    bool traceSpecular = false;
+    // 반투명 GI 볼륨(36.4e절 VC7a — radiance를 추적할 때만, 같은 CS의 볼륨 모드 dispatch)이다.
+    bool translucencyVolume = false;
+    // 시간 필터(36.4e절 VC7b): 고리 방위 회전각(rad — 끄면 0), history와 섞는가, 현재 jitter 없는
+    // clip → 직전 clip, 직전 irradiance(rgb, a = V)·반사·device Z와 그 view 사각형이다. temporal이
+    // 거짓이면 history는 읽지 않는다(null 허용).
+    double rotation = 0.0;
+    bool temporal = false;
+    Mat4d clipToPrevClip;
+    GraphTexture historyLighting;
+    GraphTexture historySpecular;
+    GraphTexture historyDepth;
+    IntVec2 historyRectMin;
+    IntVec2 historyRectSize;
+    // clipmap(창 원점)과 설정, view 카메라 위치(translated world 원점)다.
+    const VoxelClipmap* clipmap = nullptr;
+    VoxelConeTracingSettings settings;
+    Vec3d cameraLocation;
+    // 장면 extent와 view 사각형이다.
+    IntVec2 extent;
+    IntVec2 viewRectMin;
+    IntVec2 renderSize;
+    // View 상수가 묶인 공유 상수 묶음과 묶기 실패 수(그래프 실행 동안 살아 있어야 한다)다.
+    const SharedConstantBindings* bindings = nullptr;
+    uint32* bindFailures = nullptr;
+};
+
+// voxel AO의 단계 표 값이다(단계마다 float4 둘 — (창 최소 translated world, voxel 크기), (창 원점
+// mod P, 페이지 크기)). 창 위치는 double로 카메라 기준을 만든 뒤 float로 반올림한다. out 크기는
+// 단계 × 2 × 4다. 오류: 크기가 다르면 false.
+ROCKS_RENDERER_API bool FillVoxelLevelTable(const VoxelClipmap& clipmap,
+                                            const Vec3d& cameraLocation, Span<float> out) noexcept;
+
+// 엔진 집합에서 voxel AO CS를 연다. 실패: 셰이더가 없음(옛 쿠킹) NotFound — 로그 없음, 공유 상수·
+// 자원 지도를 만들 수 없음 — Log Error와 그 오류.
+ROCKS_RENDERER_API Result<void>
+OpenVoxelAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
+                          const SharedConstantSlotTable& slots,
+                          VoxelAmbientOcclusionShaders& out) noexcept;
+
+// voxel AO pass 출력이다: 화면 AO(RGBA8 R, 장면 extent — Storage·RenderTarget)와 화면 확산
+// irradiance(RGBA16Float, 장면 extent — 36.4b절 VC4c, radiance를 추적하지 않으면 0)다. view
+// 사각형만 쓴다.
+struct VoxelAmbientOcclusionOutputs {
+    GraphTexture occlusion;
+    GraphTexture irradiance;
+    // 화면 반사(RGBA16Float premultiplied — 36.4d절 VC6, 추적하지 않으면 0)다.
+    GraphTexture specular;
+    // 반투명 GI 볼륨(RGBA16Float 2D — 폭 격자 X × 26, 높이 격자 Y, 36.4e절 VC7a)이다. 만들지 않으면
+    // null이다.
+    GraphTexture translucencyVolume;
+    // 이번 device Z(R32Float, 장면 extent — 36.4e절 VC7b 다음 프레임 history)다. irradiance a는
+    // V다.
+    GraphTexture depth;
+};
+
+// 화면 irradiance 자리의 1×1 검은 텍스처(RGBA16Float — VoxelConeTracing 모드 ≥ 1이 아닌 view, 투명·
+// 물)를 만든다.
+ROCKS_RENDERER_API Result<GraphTexture> CreateVoxelIrradianceBlack(RenderGraph& graph) noexcept;
+
+// voxel AO pass를 넣는다. 실패: 열리지 않음·입력 없음 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<VoxelAmbientOcclusionOutputs>
+AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                             const VoxelAmbientOcclusionShaders& opened,
+                             const VoxelAmbientOcclusionInputs& inputs) noexcept;
+
+// 장치가 voxel화 자원을 갖췄는가다(compute, RGBA8 storage 쓰기·표본, R32Uint 표본 — 36.2절 요구
+// 능력).
+ROCKS_RENDERER_API bool VoxelConeTracingDeviceSupported(const graphics::Device& device) noexcept;
+
+// brick atlas(3D pool³, Storage — 읽기 포함)와 페이지 표(3D P × P × (P × 단계), Sampled — 업로드)의
+// 텍스처 기술이다.
+ROCKS_RENDERER_API graphics::TextureDesc
+VoxelBrickAtlasDesc(const VoxelConeTracingSettings& settings) noexcept;
+ROCKS_RENDERER_API graphics::TextureDesc
+VoxelPageTableDesc(const VoxelConeTracingSettings& settings) noexcept;
+
+// 엔진 집합에서 voxel화 CS 둘을 연다. 실패: 셰이더가 없음(옛 쿠킹) NotFound — 로그 없음(쓰는
+// 자리가 Error 한 번), 자원 지도를 만들 수 없음 — Log Error와 그 오류.
+ROCKS_RENDERER_API Result<void> OpenVoxelize(Allocator& allocator, ShaderSet& shaders,
+                                             VoxelizeShaders& out) noexcept;
+
+// brick들(atlas 원점 texel)을 0으로 지우는 compute pass 하나를 넣는다(brick마다 dispatch 하나 —
+// 서로 겹치지 않는다). bindFailures는 묶기 실패 수(그래프 수명 — 첫 실패만 Error)다. 실패: 열리지
+// 않음·빈 목록 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<void>
+AddVoxelClearBricksPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                        const VoxelizeShaders& opened, GraphTexture atlas,
+                        Span<const IntVec3> brickOrigins, uint32* bindFailures) noexcept;
+
+// section들을 voxel화하는 compute pass 하나를 넣는다(section마다 dispatch — 삼각형 64개씩 한 그룹,
+// 그룹 수가 축 한도를 넘으면 나눈다). 모두 같은 값(opacity 1)만 쓰므로 dispatch 순서와 겹침은
+// 결과를 바꾸지 않는다. 실패: 열리지 않음·빈 목록·index 크기 2·4 밖·위치 stride 12 미만
+// InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<void>
+AddVoxelizeOpacityPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                       const VoxelizeShaders& opened, GraphTexture atlas,
+                       Span<const VoxelizeSection> sections, uint32* bindFailures) noexcept;
+
+} // namespace rocks::render

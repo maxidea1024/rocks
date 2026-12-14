@@ -32,9 +32,12 @@
 #include <Core/Text/NumberText.h>
 #include <Core/Text/String.h>
 #include <D3D11Graphics/D3D11Device.h>
+#include <D3D12Graphics/D3D12Device.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <GraphicsTypes/GraphicsBackend.h>
 #include <HostConfig/HostSettings.h>
 #include <MetalGraphics/MetalDevice.h>
+#include <VulkanGraphics/VulkanDevice.h>
 #include <Launch/EntryPoint.h>
 #include <Localization/TextContext.h>
 #include <TextCatalog/HostTextService.h>
@@ -59,6 +62,10 @@
 #include <UiWindowHost/Rendering/StandaloneShaderHost.h>
 #include <UiWindowHost/Rendering/StandaloneUiLaneProcessor.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
+
+#if UIDEMO_OPENGL
+#include <OpenGLGraphics/OpenGLDevice.h>
+#endif
 
 namespace {
 
@@ -132,6 +139,11 @@ constexpr StringView FrameStatsArgument = "--frame-stats";
 constexpr uint32 MaxSnapshotHeight = 8192;
 // 탭 캡처 밀도다(compact·default·comfortable — Docs/Design/UiToolkit 42.7절 UWS5).
 constexpr StringView DensityArgument = "--density=";
+// 장치 backend 선택이다(`--graphics=Vulkan` 등 — graphics::BackendName 철자, Rocks Strata와 같다.
+// Docs/Design/UiToolkit 45.7절 SH-F4d). 없으면 Metal → D3D11 순서다.
+constexpr StringView GraphicsArgument = "--graphics=";
+// OpenGL backend를 링크했는지다(Windows Release는 뺀다 — UiDemo.Build.cs).
+constexpr bool OpenGlLinked = UIDEMO_OPENGL != 0;
 
 // POSIX 종료 코드는 8비트다(256 → 0 성공으로 잘린다). 갤러리 self-test 실패 번호(Docs/Design/
 // UiToolkit 16.8절 — 250번대까지)는 로그에 그대로 남기고 종료 코드는 255로 자른다(31.2절).
@@ -201,6 +213,82 @@ Result<UniquePtr<TextService>> StartDemoTextService(Span<const StringView> argum
     return StartHostTextService(desc);
 }
 
+// backend 하나로 장치를 만든다(Docs/Design/UiToolkit 45.7절 SH-F4d). 이 실행 파일에 링크하지 않은
+// backend(Windows Release의 OpenGL — UiDemo.Build.cs)와 이 플랫폼에 없는 backend는 Unsupported다.
+Result<UniquePtr<graphics::Device>>
+CreateDemoDevice(Allocator& allocator, graphics::Backend backend, const graphics::DeviceDesc& desc,
+                 graphics::DeviceCreateReport& report) noexcept {
+    switch (backend) {
+    case graphics::Backend::D3D12:
+        return graphics::CreateD3D12Device(allocator, desc, &report);
+    case graphics::Backend::D3D11:
+        return graphics::CreateD3D11Device(allocator, desc, &report);
+    case graphics::Backend::Vulkan:
+        return graphics::CreateVulkanDevice(allocator, desc, &report);
+    case graphics::Backend::Metal:
+        return graphics::CreateMetalDevice(allocator, desc, &report);
+    case graphics::Backend::OpenGL:
+#if UIDEMO_OPENGL
+        return graphics::CreateOpenGLDevice(allocator, desc, &report);
+#else
+        break;
+#endif
+    }
+
+    return Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
+}
+
+// 데모 장치를 만든다. backend를 고르지 않았으면 Metal, 그다음 D3D11이다(이 호스트에 없는 Metal은
+// Unsupported로 넘어간다 — 기준 스냅샷과 self-test 기준 화소가 D3D11 값이다). 실패하면 backend와
+// 생성 보고를 Error로 남긴다.
+Result<UniquePtr<graphics::Device>> CreateGalleryDevice(Allocator& allocator,
+                                                        Optional<graphics::Backend> chosen,
+                                                        bool offscreen) noexcept {
+    // 오프스크린 실행(스냅샷·self-test)은 소프트웨어 장치를 고른다(WARP·lavapipe — OpenGL은
+    // 무시한다). Metal에는 소프트웨어 장치가 없어 고르지 않는다.
+    const auto descFor = [offscreen](graphics::Backend backend) noexcept {
+        return graphics::DeviceDesc{.preferSoftware =
+                                        offscreen && backend != graphics::Backend::Metal};
+    };
+
+    graphics::DeviceCreateReport report;
+    graphics::Backend backend = chosen ? *chosen : graphics::Backend::Metal;
+    if (offscreen && backend == graphics::Backend::OpenGL) {
+        Log::Info(LogUiDemo,
+                  "OpenGL has no software device; this offscreen run uses the hardware device");
+    }
+
+    auto created = CreateDemoDevice(allocator, backend, descFor(backend), report);
+    if (!chosen && !created && created.Error() == ErrorCode::Unsupported) {
+        report = {};
+        backend = graphics::Backend::D3D11;
+        created = CreateDemoDevice(allocator, backend, descFor(backend), report);
+    }
+
+    // 고른 backend가 이 플랫폼에 없으면(Windows의 Metal 등) 생성 보고가 비어 있어 따로 알린다.
+    // 오프스크린 Vulkan은 CPU 장치가 없을 때도 Unsupported다(Mac MoltenVK — 45.7절 결정 4).
+    if (chosen && !created && created.Error() == ErrorCode::Unsupported) {
+        const StringView reason =
+            offscreen ? StringView(" or has no software device for this offscreen run")
+                      : StringView();
+        Log::Error(LogUiDemo,
+                   "The {Backend} graphics backend is not available on this platform{Reason} "
+                   "({Detail})",
+                   StringView(graphics::BackendName(backend)), reason, StringView(report.detail));
+        return created;
+    }
+
+    if (!created) {
+        Log::Error(LogUiDemo,
+                   "The {Backend} graphics device could not be created at {Stage}: {Error} "
+                   "({Detail})",
+                   StringView(graphics::BackendName(backend)), StringView(report.stage),
+                   ErrorCodeName(created.Error()), StringView(report.detail));
+    }
+
+    return created;
+}
+
 int Run(launch::ApplicationContext& context) noexcept {
     auto& allocator = context.DefaultAllocator();
     bool snapshot = false;
@@ -215,7 +303,22 @@ int Run(launch::ApplicationContext& context) noexcept {
     StringView webImageTestUrl;
     StringView webImagesGalleryTestUrl;
     Optional<StyleDensity> density;
+    Optional<graphics::Backend> graphicsBackend;
     for (StringView argument : context.Arguments()) {
+        // Strata처럼 첫 --graphics=만 읽는다. 이 실행 파일에 링크하지 않은 OpenGL은 모르는 이름과
+        // 같이 거부한다(Strata의 "unavailable").
+        if (argument.StartsWith(GraphicsArgument) && !graphicsBackend) {
+            const StringView name = argument.SliceBytes(
+                GraphicsArgument.ByteCount(), argument.ByteCount() - GraphicsArgument.ByteCount());
+            auto parsed = graphics::ParseBackendName(name);
+            if (!parsed || (!OpenGlLinked && parsed.Value() == graphics::Backend::OpenGL)) {
+                Log::Error(LogUiDemo, "Unknown or unavailable graphics backend '{Backend}'", name);
+                return StartArgumentExitCode;
+            }
+
+            graphicsBackend = parsed.Value();
+        }
+
         if (argument.StartsWith(DensityArgument)) {
             const StringView value = argument.SliceBytes(
                 DensityArgument.ByteCount(), argument.ByteCount() - DensityArgument.ByteCount());
@@ -381,13 +484,8 @@ int Run(launch::ApplicationContext& context) noexcept {
         return StartArgumentExitCode;
     }
 
-    // macOS는 Metal, 그 밖은 D3D11이다(Metal에는 소프트웨어 장치가 없다). 이 호스트에 없는
-    // backend는 Unsupported로 넘어간다(Sandbox ScreenHost의 Auto 순서와 같다).
-    auto created = graphics::CreateMetalDevice(allocator, {});
-    if (!created && created.Error() == ErrorCode::Unsupported) {
-        created = graphics::CreateD3D11Device(allocator, {.preferSoftware = offscreen});
-    }
-
+    // macOS는 Metal, 그 밖은 D3D11이다(--graphics=로 고르면 그 backend 하나).
+    auto created = CreateGalleryDevice(allocator, graphicsBackend, offscreen);
     if (!created) {
         return 1;
     }

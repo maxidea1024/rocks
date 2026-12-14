@@ -140,6 +140,16 @@ protected:
     // 등록 때 낸 override 머티리얼 요청이 대기 중이면 물리 body를 만들지 않는다.
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
 
+    // Render 상태의 공통 몫이다(Renderer 23.7절 RS0b4b, 38.5d절 RS12d2 — 정적·skinned 메시
+    // 컴포넌트가 CreateSystemState·DestroySystemState(Render)·OnTransformUpdated에서 부른다, UE
+    // CreateRenderState_Concurrent·SendRenderTransform_Concurrent). hasMesh면 보이거나 숨은 그림자
+    // caster일 때 월드 렌더 장면에 프리미티브로 넣는다(UE ShouldComponentAddToScene — 가시성이
+    // 바뀌면 Render 상태를 다시 만든다). 오류: 장면 할당 실패.
+    Result<void> CreateRenderPrimitive(bool hasMesh) noexcept;
+    void DestroyRenderPrimitive() noexcept;
+    // 프리미티브가 있으면 변환 표지를 세운다.
+    void MarkRenderPrimitiveTransformDirty() noexcept;
+
     // 등록 때 낸 override 머티리얼 요청을 기다리는 중인지다(받으면 물리 상태를 만든다). 물리 판정을
     // 따로 하는 파생(SkeletalMeshComponent 래그돌 — PhysicsModule 9.9.12절)이 쓴다.
     bool AreMaterialsSettling() const noexcept {
@@ -187,6 +197,9 @@ private:
     ROCKS_NATIVE() Array<uint8> overrideSlotStates_;
     // 등록 때 낸 요청을 기다리는 중이다(body를 만들지 않는다).
     ROCKS_NATIVE() bool materialsSettling_ = false;
+    // 렌더 장면 프리미티브 id(slot index·generation — 0이면 없음)다.
+    ROCKS_NATIVE() uint32 renderPrimitiveIndex_ = 0;
+    ROCKS_NATIVE() uint32 renderPrimitiveGeneration_ = 0;
 };
 
 } // namespace rocks

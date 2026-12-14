@@ -393,6 +393,10 @@ const SurfaceRecord* LoweringContext::SurfaceOf(IrValueId value) const noexcept 
     return translator_.FindSurface(value);
 }
 
+void LoweringContext::NoteTexCoordManipulation() noexcept {
+    translator_.NoteTexCoordManipulation();
+}
+
 Result<void> LoweringContext::DeferError(IrValueId value, MaterialDiagnosticCode code,
                                          StringView message) noexcept {
     return translator_.DeferError(value, code, node_.id, message);

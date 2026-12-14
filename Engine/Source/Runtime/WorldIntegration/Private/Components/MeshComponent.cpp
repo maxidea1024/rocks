@@ -14,6 +14,7 @@
 #include <World/WorldLog.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/MeshComponent.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 // 메시 컴포넌트 기반이다(Docs/Design/EngineRuntime 30.2절, D2b). 머티리얼 override 데이터만 있고
 // 해석은 렌더 proxy(RS1)다. override 머티리얼 로드는 물리 몫부터다(PhysicsModule 7.1.32절 PH7b1b).
@@ -230,6 +231,46 @@ bool MeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     }
 
     return PrimitiveComponent::WantsSystemState(kind);
+}
+
+Result<void> MeshComponent::CreateRenderPrimitive(bool hasMesh) noexcept {
+    // 숨은 컴포넌트는 장면에 넣지 않는다 — 숨은 그림자 caster(castHiddenShadow)는 그림자만 그리게
+    // 넣는다(UE ShouldComponentAddToScene, Renderer 26.7절).
+    auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
+    const bool hiddenCaster = CastsHiddenShadow() && CastsShadow() && CastsDynamicShadow();
+    if (scene == nullptr || !(IsVisible() || hiddenCaster) || !hasMesh) {
+        return Result<void>::Success();
+    }
+
+    auto added = scene->AddPrimitive(Handle());
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    renderPrimitiveIndex_ = added.Value().slot.index;
+    renderPrimitiveGeneration_ = added.Value().slot.generation;
+    return Result<void>::Success();
+}
+
+void MeshComponent::DestroyRenderPrimitive() noexcept {
+    if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
+        if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {
+            scene->RemovePrimitive(
+                RenderPrimitiveId{SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_}});
+        }
+    }
+
+    renderPrimitiveIndex_ = 0;
+    renderPrimitiveGeneration_ = 0;
+}
+
+void MeshComponent::MarkRenderPrimitiveTransformDirty() noexcept {
+    if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
+        if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {
+            scene->MarkTransformDirty(
+                RenderPrimitiveId{SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_}});
+        }
+    }
 }
 
 Result<void> MeshComponent::SizeMaterialSlots(usize count) noexcept {

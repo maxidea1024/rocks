@@ -1,0 +1,45 @@
+// rect light source texture atlas 채우기·필터 PS다(엔진 타입 RectLightAtlasFillPixel·RectLightAtlasFilterPixel —
+// Docs/Design/Renderer 32.14.5절 RS9e2c, UE RectLightAtlas.usf SHADER_ADD_TEXTURE·SHADER_FILTER_TEXTURE
+// FilterQuality 0). FullscreenTriangleVertex와 짝이고 viewport·scissor가 쓰는 mip의 슬롯 사각형이다.
+// - RectLightAtlasFillPixel: 원 texture를 UV = 슬롯 안 위치 × 배율 + offset, mip bias 수준에서 표본하고(원천
+//   bilinear clamp) 쿠킹 swizzle을 적용한 뒤 음수를 0으로 자른다.
+// - RectLightAtlasFilterPixel: 앞 mip 슬롯의 2×2 상자 평균이다(슬롯 밖 표본은 무게 0, 무게 합으로 나눔).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/RectLightAtlasConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RectLightAtlasParameters.rsh"
+#include "/Engine/Private/Material/MaterialTextureSampling.rsh"
+
+float4 RectLightAtlasFillPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float4 target = RectLightAtlas.targetRect;
+    const float2 local = (svPosition.xy - target.xy) / target.zw;
+    const float4 scaleOffset = RectLightAtlas.sourceRect;
+    const float2 uv = local * scaleOffset.xy + scaleOffset.zw;
+    float4 color = sourceTexture.SampleLevel(sourceTextureSampler, uv, RectLightAtlas.controls.x);
+    color = ApplyCookedChannelSwizzle(color, RectLightAtlas.swizzle);
+    // 음수를 0으로 둔다(UE −min(−Color, 0)).
+    color = -min(-color, 0.0);
+    return float4(color.rgb, 0.0);
+}
+
+float4 RectLightAtlasFilterPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float4 target = RectLightAtlas.targetRect;
+    const float4 source = RectLightAtlas.sourceRect;
+    const int baseMip = int(RectLightAtlas.controls.y + 0.5);
+    // 쓰는 texel의 슬롯 안 좌표 × 2가 앞 mip 슬롯 안 2×2의 왼쪽 위다(UE SrcCoord = InCoord × 2).
+    const int2 local = int2(svPosition.xy - target.xy) * 2;
+    const int2 sourceMin = int2(source.xy);
+    const int2 sourceMax = sourceMin + int2(source.zw);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float weight = 0.0;
+    [unroll] for (int y = 0; y < 2; ++y) {
+        [unroll] for (int x = 0; x < 2; ++x) {
+            const int2 coord = sourceMin + local + int2(x, y);
+            if (all(coord < sourceMax)) {
+                sum += sourceAtlas.Load(int3(coord, baseMip)).rgb;
+                weight += 1.0;
+            }
+        }
+    }
+
+    return float4(weight > 0.0 ? sum / weight : float3(0.0, 0.0, 0.0), 0.0);
+}

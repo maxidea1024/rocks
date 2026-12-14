@@ -102,14 +102,20 @@ Result<uint32> AppendChildren(AssetId base, uint32 objectCount, const PrefabOver
 // 처음 만난 prefab의 머리다(키 입력 표·자식 목록 — 본문 byte는 복사하지 않는다).
 struct Head {
     explicit Head(Allocator& allocator) noexcept
-        : bodyTypes(allocator), bodySubobjects(allocator), children(allocator) {
+        : bodyTypes(allocator), bodySubobjects(allocator), addedTypes(allocator),
+          children(allocator) {
     }
 
     ContentHash contentRevision{};
+    // 쿠킹 원형이면 그 키다(0이 아니면 키를 세지 않는다 — Docs/Design/Prefab/29-Pf8Cook.ko.md
+    // 16.37.2절 C3).
+    ContentHash cookedRevision{};
     uint32 objectCount = 0;
     uint32 ownNodes = 0;
     Array<WorldBodyType> bodyTypes;
     Array<WorldBodySubobject> bodySubobjects;
+    // override 집합이 더한 Object 노드 타입이다(키 입력 — 16.37.2절 C5 6).
+    Array<TypeId> addedTypes;
     Array<Child> children;
 };
 
@@ -171,10 +177,16 @@ Result<void> CopyHead(const Package&, const PrefabAsset& asset, void* context) n
 
     Head& head = *visit.head;
     head.contentRevision = asset.contentRevision;
+    head.cookedRevision = asset.cookedRevision;
     head.objectCount = asset.objectCount;
     if (!head.bodyTypes.TryAppend(asset.bodyTypes.View()) ||
         !head.bodySubobjects.TryAppend(asset.bodySubobjects.View())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto added = AppendPrefabAddedTypes(asset.overrides, asset.nested.View(), head.addedTypes);
+        !added) {
+        return added;
     }
 
     auto own = AppendChildren(asset.base.asset, asset.objectCount, asset.overrides,
@@ -227,6 +239,11 @@ public:
     // 않는다, 15.26절).
     bool Remembered() const noexcept {
         return remembered_;
+    }
+
+    // 1단계를 끝낸 root의 키다(WalkHeads 성공 뒤에만 부른다).
+    ContentHash RootKey(AssetId root) const noexcept {
+        return Known(root)->key;
     }
 
     // 1단계: 머리 걷기와 키.
@@ -677,7 +694,10 @@ private:
                                     head.bodySubobjects.View()};
         input.baseKey = hasBase ? &baseKey : nullptr;
         input.referencedKeys = referenced.View();
-        auto key = ComputePrefabResolvedRevision(allocator_, types_, configuration_, input);
+        input.addedTypes = head.addedTypes.View();
+        auto key = !(head.cookedRevision == ContentHash{})
+                       ? Result<ContentHash>::Success(head.cookedRevision)
+                       : ComputePrefabResolvedRevision(allocator_, types_, configuration_, input);
         if (!key) {
             if (failure_.error == ErrorCode::None) {
                 failure_.error = key.Error();
@@ -970,6 +990,13 @@ Result<void> CheckPrefabResolveChain(const PrefabResolveSources& sources, Alloca
         return finish(Result<void>::Failure(ErrorCode::OutOfMemory));
     }
 
+    if (auto added = AppendPrefabAddedTypes(root.overrides != nullptr ? *root.overrides : empty,
+                                            root.nested, head.addedTypes);
+        !added) {
+        local.error = added.Error();
+        return finish(Result<void>::Failure(added.Error()));
+    }
+
     auto own = prefab_resolve::AppendChildren(root.base, root.objectCount,
                                               root.overrides != nullptr ? *root.overrides : empty,
                                               root.nested, head.children);
@@ -996,6 +1023,67 @@ Result<void> CheckPrefabResolveChain(const PrefabResolveSources& sources, Alloca
     }
 
     return finish(Move(result));
+}
+
+Result<ContentHash> ComputePrefabCookedRevision(const PrefabResolveSources& sources,
+                                                Allocator& allocator, TypeRegistry& types,
+                                                AssetId id, AssetDiagnostic* failure,
+                                                uint32 flattenVersion) noexcept {
+    AssetDiagnostic local;
+    if (sources.with == nullptr || id.IsNull()) {
+        local.error = ErrorCode::InvalidArgument;
+        local.asset = id;
+        if (failure != nullptr) {
+            *failure = local;
+        }
+
+        return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 걷기마다 새 캐시다(키 메모만 쓴다 — 원형을 만들지 않는다).
+    PrefabArchetypeCache cache(allocator);
+    Result<void> result = Result<void>::Failure(ErrorCode::InvalidArgument);
+    ContentHash walked{};
+    for (uint32 attempt = 0; attempt < prefab_resolve::MaxResolveAttempts; ++attempt) {
+        local = AssetDiagnostic{};
+        prefab_resolve::Walk walk(sources, cache, allocator, types,
+                                  ClassDefaultsConfiguration::Cooked, local);
+        result = walk.WalkHeads(id);
+        if (result) {
+            walked = walk.RootKey(id);
+            break;
+        }
+
+        if (!walk.Stale()) {
+            break;
+        }
+    }
+
+    if (!result) {
+        if (local.error == ErrorCode::None) {
+            local.error = result.Error();
+        }
+
+        if (local.asset.IsNull()) {
+            local.asset = id;
+        }
+
+        if (local.error != ErrorCode::OutOfMemory) {
+            prefab_resolve::LogFailure(cache, id, local);
+        }
+
+        if (failure != nullptr) {
+            *failure = local;
+        }
+
+        return Result<ContentHash>::Failure(result.Error());
+    }
+
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    return Result<ContentHash>::Success(MakePrefabCookedRevision(walked, flattenVersion));
 }
 
 Result<SharedPtr<const PrefabArchetype>>

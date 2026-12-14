@@ -32,6 +32,7 @@ inline constexpr TextLiteral Save =
 // 작업 이름은 언어에 따라 명사형이라 부품 키를 둔다.
 inline constexpr TextLiteral Undo = Loc("Common.Undo", "Undo", {.note = "Verb. Command name."});
 inline constexpr TextLiteral Redo = Loc("Common.Redo", "Redo", {.note = "Verb. Command name."});
+inline constexpr TextLiteral Cut = Loc("Common.Cut", "Cut", {.note = "Verb. Command name."});
 inline constexpr TextLiteral Copy = Loc("Common.Copy", "Copy", {.note = "Verb. Command name."});
 inline constexpr TextLiteral Paste = Loc("Common.Paste", "Paste", {.note = "Verb. Command name."});
 inline constexpr TextLiteral SelectAll =

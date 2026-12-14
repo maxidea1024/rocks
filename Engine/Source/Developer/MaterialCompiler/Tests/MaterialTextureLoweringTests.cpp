@@ -1,6 +1,10 @@
 #include <Core/Text/StringBuilder.h>
+#include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialCompiler/MaterialConstants.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
+#include <MaterialSchema/Nodes/Constants/Constant2Properties.generated.h>
+#include <MaterialSchema/Nodes/Constants/Constant2Properties.h>
 #include <MaterialSchema/Nodes/Custom/CustomHlslProperties.generated.h>
 #include <MaterialSchema/Nodes/Custom/CustomHlslProperties.h>
 #include <MaterialSchema/Nodes/Parameters/StaticSwitchParameterProperties.generated.h>
@@ -137,6 +141,13 @@ TextureSampleProperties SampleOf(TranslatorEnv& env, Guid texture,
 // node의 R 출력을 AO에 잇는다.
 void ToAo(GraphFixture& fixture, Guid node) noexcept {
     fixture.Connect(node, "R", OutputNodeId, "AmbientOcclusion");
+}
+
+// node pin을 LightFunction 표면(SurfaceLightFunction Color)으로 내보낸다.
+void ToLightFunction(GraphFixture& fixture, Guid node, StringView pin) noexcept {
+    const Guid surface = fixture.Add("Material.SurfaceLightFunction");
+    fixture.Connect(node, pin, surface, "Color");
+    fixture.Connect(surface, "Result", OutputNodeId, "Surface");
 }
 
 } // namespace
@@ -1142,6 +1153,86 @@ TEST(MaterialTexture_ParameterKindConflict) {
     MaterialTranslation conflict(env.allocator);
     REQUIRE(TranslateTextures(fixture, conflict));
     CHECK(HasError(conflict, MaterialDiagnosticCode::ParameterConflict));
+}
+
+// 광원 함수 atlas 호환(Renderer 32.14.7절 RS9e4 — UE HLSLMaterialTranslator.cpp:1769): 기본 UV
+// 표본· 상수 좌표 보통 표본은 호환, TextureCoordinate·이름 있는 parameter 표본의 좌표 연결·월드
+// 위치는 비호환, 설정 lightFunctionAtlasCompatible은 늘 호환, 다른 영역은 false다.
+TEST(MaterialTexture_LightFunctionAtlasCompatible) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const MaterialTraitsDesc light = Traits(BlendMode::Opaque, MaterialDomain::LightFunction);
+    const auto compatible = [&](GraphFixture& fixture, const MaterialTraitsDesc& desc,
+                                bool& manipulates) noexcept -> bool {
+        MaterialTranslation out(env.allocator);
+        MaterialShaderTraits traits(env.allocator);
+        const bool made =
+            TranslateTextures(fixture, out, desc) && out.succeeded &&
+            MakeMaterialShaderTraits(out, desc, MaterialQualityLevel::None, traits).IsOk();
+        CHECK(made);
+        manipulates = out.manipulatesTexCoords;
+        return traits.lightFunctionAtlasCompatible;
+    };
+
+    bool manipulates = true;
+    GraphFixture plain(env);
+    const Guid sample = plain.Add("Material.TextureSample", env.Save(SampleOf(env, BrickId)));
+    ToLightFunction(plain, sample, "RGB");
+    CHECK(compatible(plain, light, manipulates));
+    CHECK(!manipulates);
+    // 다른 영역은 값이 없다(8.3절 버전 8).
+    GraphFixture surface(env);
+    ToAo(surface, surface.Add("Material.TextureSample", env.Save(SampleOf(env, BrickId))));
+    CHECK(!compatible(surface, Traits(), manipulates));
+
+    // 보통 표본의 좌표 연결은 표시하지 않는다(UE TextureSample::Compile).
+    Constant2Properties uv;
+    uv.r = 0.25f;
+    uv.g = 0.75f;
+    GraphFixture constant(env);
+    const Guid fixedSample =
+        constant.Add("Material.TextureSample", env.Save(SampleOf(env, BrickId)));
+    constant.Connect(constant.Add("Material.Constant2", env.Save(uv)), "Result", fixedSample,
+                     "Coordinates");
+    ToLightFunction(constant, fixedSample, "RGB");
+    CHECK(compatible(constant, light, manipulates));
+    CHECK(!manipulates);
+
+    GraphFixture coordinate(env);
+    const Guid tiled = coordinate.Add("Material.TextureSample", env.Save(SampleOf(env, BrickId)));
+    coordinate.Connect(coordinate.Add("Material.TextureCoordinate"), "Result", tiled,
+                       "Coordinates");
+    ToLightFunction(coordinate, tiled, "RGB");
+    CHECK(!compatible(coordinate, light, manipulates));
+    CHECK(manipulates);
+
+    TextureSampleParameter2DProperties albedo(env.allocator);
+    albedo.parameterName = env.Intern("Albedo");
+    albedo.parameterId = ParameterId;
+    albedo.texture.assetId = AssetId{BrickId};
+    GraphFixture parameter(env);
+    const Guid named = parameter.Add("Material.TextureSampleParameter2D", env.Save(albedo));
+    parameter.Connect(parameter.Add("Material.Constant2", env.Save(uv)), "Result", named,
+                      "Coordinates");
+    ToLightFunction(parameter, named, "RGB");
+    CHECK(!compatible(parameter, light, manipulates));
+    CHECK(manipulates);
+
+    GraphFixture parameterDefault(env);
+    const Guid defaultUv =
+        parameterDefault.Add("Material.TextureSampleParameter2D", env.Save(albedo));
+    ToLightFunction(parameterDefault, defaultUv, "RGB");
+    CHECK(compatible(parameterDefault, light, manipulates));
+
+    GraphFixture world(env);
+    ToLightFunction(world, world.Add("Material.WorldPosition"), "XYZ");
+    CHECK(!compatible(world, light, manipulates));
+    CHECK(!manipulates);
+
+    MaterialTraitsDesc forced = light;
+    forced.lightFunctionAtlasCompatible = true;
+    CHECK(compatible(world, forced, manipulates));
+    CHECK(compatible(coordinate, forced, manipulates));
 }
 
 } // namespace material_texture_lowering_tests_file

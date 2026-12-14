@@ -10,11 +10,7 @@
 #define RENDER_PATH_FORWARD_PLUS 1
 #define MATERIAL_SUPPLY_SCENE 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
-
-// UE 굴절 offset 보정 계수(OffsetFudgeFactor)·누적 배율(DistortionScaleBias)·깊이 가중 폭 상한(cm)이다.
-#define DISTORTION_OFFSET_FUDGE 0.00023
-#define DISTORTION_SCALE_BIAS 4.0
-#define DISTORTION_MAX_DEPTH_RANGE 50.0
+#include "/Engine/Private/Distortion/DistortionCommon.rsh"
 // 하늘(장면 깊이 0)의 view 깊이다(깊이 가중이 1이 되는 큰 값).
 #define DISTORTION_SKY_VIEW_DEPTH 3.0e38
 
@@ -36,34 +32,19 @@ float4 DistortionPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFro
     const float sceneDeviceDepth = sceneDepth.Load(int3(int2(inputs.svPosition.xy), 0));
     clip(inputs.svPosition.z - sceneDeviceDepth);
     const float3 viewNormal = normalize(mul(float4(inputs.pixelNormal, 0.0), translatedWorldToView).xyz);
-    float2 viewportOffset = float2(0.0, 0.0);
-    float depthBias = 0.0;
-#if defined(MATERIAL_REFRACTION_DEPTH_BIAS)
-    const float2 data = EvaluateMaterialRefractionInput(inputs).xy;
-    depthBias = MATERIAL_REFRACTION_DEPTH_BIAS;
-#if MATERIAL_REFRACTION_PIXEL_NORMAL_OFFSET
-    const float3 vertexViewNormal = mul(float4(inputs.tangentToWorld[2], 0.0), translatedWorldToView).xyz;
-    viewportOffset = (vertexViewNormal.xy - viewNormal.xy) * (data.x - 1.0);
-#elif MATERIAL_REFRACTION_INDEX_OF_REFRACTION
-    viewportOffset = viewNormal.xy * (data.x - 1.0);
-#elif MATERIAL_REFRACTION_INDEX_OF_REFRACTION_FROM_F0
+    float iorFromF0 = 1.0;
+#if MATERIAL_REFRACTION_INDEX_OF_REFRACTION_FROM_F0
+    // UE DistortAccumulatePS: DielectricF0RGBToIor(ComputeF0(specular, base color, metallic)).
     const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
     const float3 f0 = lerp((0.08 * surface.specular).xxx, surface.baseColor, surface.metallic);
-    const float ior = 2.0 / (1.0 - sqrt(min(max(f0.r, max(f0.g, f0.b)), 0.99))) - 1.0;
-    viewportOffset = viewNormal.xy * (ior - 1.0);
-#elif MATERIAL_REFRACTION_2D_OFFSET
-    viewportOffset = data;
+    iorFromF0 = 2.0 / (1.0 - sqrt(min(max(f0.r, max(f0.g, f0.b)), 0.99))) - 1.0;
 #endif
-#endif
-    float2 offset = viewportOffset * renderSize * invBufferSize;
+    float2 offset = DistortionBufferUvOffset(DistortionViewportOffset(inputs, viewNormal, iorFromF0));
     if (all(abs(offset) < invBufferSize)) {
         discard;
     }
 
-    const float invTanHalfFov = viewToClip[0][0];
-    const float ratio = renderSize.x / renderSize.y;
-    offset *= renderSize * float2(DISTORTION_OFFSET_FUDGE, -DISTORTION_OFFSET_FUDGE) *
-              float2(invTanHalfFov, ratio * invTanHalfFov);
+    offset = DistortionFovFix(offset);
     // 깊이 가중(UE PostProcessUVDistortion): 옮긴 자리의 장면 깊이와 이 픽셀 깊이다.
     const float2 bufferSize = 1.0 / invBufferSize;
     const int2 distorted =
@@ -73,9 +54,7 @@ float4 DistortionPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFro
                                      ? DistortionViewDepth(float2(distorted) + 0.5, distortedDeviceDepth)
                                      : DISTORTION_SKY_VIEW_DEPTH;
     const float pixelViewDepth = DistortionViewDepth(inputs.svPosition.xy, inputs.svPosition.z);
-    const float bias = -depthBias;
-    const float range = clamp(abs(bias * 0.5), 0.0, DISTORTION_MAX_DEPTH_RANGE);
-    offset *= saturate((sceneViewDepth - pixelViewDepth) / max(1.0, range) + bias);
-    offset *= DISTORTION_SCALE_BIAS;
+    offset *= DistortionDepthWeight(sceneViewDepth, pixelViewDepth, DistortionDepthBias());
+    offset *= DistortionScaleBias;
     return float4(max(offset, 0.0), abs(min(offset, 0.0)));
 }

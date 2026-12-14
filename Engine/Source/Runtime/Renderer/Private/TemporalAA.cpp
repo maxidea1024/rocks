@@ -95,16 +95,23 @@ Mat4d ComputeClipToPrevClip(const RenderView& current, const RenderView& previou
 }
 
 bool IsLargeCameraMovement(const RenderView& current, const RenderView& previous) noexcept {
-    const double threshold = math::Cos(math::DegreesToRadians(LargeCameraRotationDegrees));
+    return IsLargeCameraMovement(current.translatedWorldToView, current.cameraLocation,
+                                 previous.translatedWorldToView, previous.cameraLocation,
+                                 LargeCameraRotationDegrees, LargeCameraTranslation);
+}
+
+bool IsLargeCameraMovement(const Mat4d& currentWorldToView, const Vec3d& currentLocation,
+                           const Mat4d& previousWorldToView, const Vec3d& previousLocation,
+                           double rotationDegrees, double translation) noexcept {
+    const double threshold = math::Cos(math::DegreesToRadians(rotationDegrees));
     for (int column = 0; column < 3; ++column) {
-        if (TemporalDot3(current.translatedWorldToView, previous.translatedWorldToView, column) <
-            threshold) {
+        if (TemporalDot3(currentWorldToView, previousWorldToView, column) < threshold) {
             return true;
         }
     }
 
-    const Vec3d distance = current.cameraLocation - previous.cameraLocation;
-    return distance.LengthSquared() > LargeCameraTranslation * LargeCameraTranslation;
+    const Vec3d distance = currentLocation - previousLocation;
+    return distance.LengthSquared() > translation * translation;
 }
 
 void TemporalPlusWeights(Vec2d jitterPixels, double (&out)[TemporalPlusSampleCount]) noexcept {

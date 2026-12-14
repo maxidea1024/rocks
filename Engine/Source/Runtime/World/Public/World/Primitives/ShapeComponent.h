@@ -7,13 +7,15 @@
 #include <Meta/Annotations.h>
 #include <World/Primitives/PrimitiveTypes.h>
 #include <World/Primitives/PrimitiveComponent.h>
+#include <World/Primitives/RenderVisualizerSlot.h>
 
 namespace rocks {
 
 // 단순 기하 충돌 모양의 기반이다(UE UShapeComponent — Docs/Design/EngineRuntime 24.3.6절). 기본으로
 // 게임에서 숨고(hiddenInGame) 동적 그림자를 드리우지 않으며 profile은 "OverlapAllDynamic"이다.
-// 데이터만 있다: 충돌·overlap(CR16)과 디버그 표시(RS 단계) 연결 전에는 충돌하거나 그리지 않는다.
-// bounds는 지금 끝까지 동작한다.
+// 디버그 표시는 Render 상태에서 시각화 접점(RenderVisualizerScene — Renderer 39.5e절 RS13d2c)에
+// 들어가 렌더 장면이 UE와 같은 선(색 shapeColor, 두께 lineThickness)으로 그린다. bounds는 끝까지
+// 동작한다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(Abstract)
@@ -46,6 +48,9 @@ public:
     // 지역 bounds를 월드 Transform 행렬로 옮긴다(UE CalcBounds(LocalToWorld) — Bounds()는 월드
     // 행렬을 바로 쓴다).
     ComponentBounds CalcBounds(const Transform& world) const noexcept final;
+
+    // 렌더 장면 시각화 종류다(Box·Sphere·Capsule — 파생이 정한다).
+    virtual RenderVisualizerKind VisualizerKind() const noexcept = 0;
 
     // 편집기·디버그 표시 색이다.
     Color ShapeColor() const noexcept {
@@ -112,6 +117,12 @@ protected:
     // 지역 bounds다(파생이 채운다 — Shape는 boundsScale을 곱하지 않는다, UE와 같다).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override = 0;
 
+    // Render 상태는 시각화 접점 항목이다(Renderer 39.5e절 RS13d2c). 다른 상태는
+    // PrimitiveComponent다.
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+
     ROCKS_PROPERTY(ReadOnly, Name = "shapeColor", Edit, Advanced, Category = "Shape",
                    Help = "Color used to draw the shape.")
     Color shapeColor_ = DefaultShapeColor;
@@ -124,6 +135,9 @@ protected:
     ROCKS_PROPERTY(ReadOnly, Name = "dynamicObstacleArea", Edit, Category = "Navigation",
                    Help = "Navigation area painted by the dynamic obstacle; empty uses Obstacle.")
     Name dynamicObstacleArea_;
+
+private:
+    ROCKS_NATIVE() RenderVisualizerSlot visualizer_;
 };
 
 } // namespace rocks

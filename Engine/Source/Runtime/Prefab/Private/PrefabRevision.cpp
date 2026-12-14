@@ -1,5 +1,6 @@
 #include <ContentHashing/ContentHasher.h>
 #include <ContentHashing/DeriveGuid.h>
+#include <Core/Algorithms.h>
 #include <Platform/Memory.h>
 #include <Prefab/PrefabRevision.h>
 #include <WorldBody/WorldBody.h>
@@ -303,6 +304,14 @@ ContentHash ComputePrefabContentRevision(Span<const uint8> body,
     return revision ? revision.Value() : ContentHash{};
 }
 
+ContentHash MakePrefabCookedRevision(const ContentHash& walked, uint32 flattenVersion) noexcept {
+    ContentHasher hasher;
+    UpdateDomain(hasher, PrefabCookedRevisionDomain, sizeof(PrefabCookedRevisionDomain) - 1);
+    UpdateLittle<sizeof(uint32)>(hasher, flattenVersion);
+    hasher.Update(Span<const uint8>(walked.bytes, ContentHash::Bytes));
+    return hasher.Finish();
+}
+
 Result<ContentHash> ComputePrefabResolvedRevision(Allocator& allocator, TypeRegistry& types,
                                                   ClassDefaultsConfiguration configuration,
                                                   const PrefabResolveKeyInput& input) noexcept {
@@ -343,6 +352,8 @@ Result<ContentHash> ComputePrefabResolvedRevision(Allocator& allocator, TypeRegi
         for (const ContentHash& subobject : fingerprint.subobjects) {
             hasher.Update(Span<const uint8>(subobject.bytes, ContentHash::Bytes));
         }
+
+        UpdateByte(hasher, fingerprint.editorOnly ? 1 : 0);
     }
 
     UpdateLittle<sizeof(uint32)>(hasher, input.bodySubobjects.Size());
@@ -364,7 +375,71 @@ Result<ContentHash> ComputePrefabResolvedRevision(Allocator& allocator, TypeRegi
         hasher.Update(Span<const uint8>(row.defaults.bytes, ContentHash::Bytes));
     }
 
+    // 추가 노드 타입은 본문 표 밖이라 지금 지문만 섞는다(저장 스키마 버전은 contentRevision의
+    // override 해시에 있다 — 16.37.2절 C5 6).
+    UpdateLittle<sizeof(uint32)>(hasher, input.addedTypes.Size());
+    for (const TypeId& type : input.addedTypes) {
+        fingerprint.subobjects.Clear();
+        if (auto made = WorldTypeFingerprints(allocator, types, type, configuration, fingerprint);
+            !made) {
+            return Result<ContentHash>::Failure(made.Error());
+        }
+
+        hasher.Update(GuidBytes(type).View());
+        UpdateLittle<sizeof(uint32)>(hasher, fingerprint.schemaVersion);
+        hasher.Update(Span<const uint8>(fingerprint.classDefaults.bytes, ContentHash::Bytes));
+        UpdateLittle<sizeof(uint32)>(hasher, fingerprint.subobjects.Size());
+        for (const ContentHash& subobject : fingerprint.subobjects) {
+            hasher.Update(Span<const uint8>(subobject.bytes, ContentHash::Bytes));
+        }
+
+        UpdateByte(hasher, fingerprint.editorOnly ? 1 : 0);
+    }
+
     return Result<ContentHash>::Success(hasher.Finish());
+}
+
+Result<void> AppendPrefabAddedTypes(const PrefabOverrideSet& overrides,
+                                    Span<const PrefabPlacement> nested,
+                                    Array<TypeId>& out) noexcept {
+    auto append = [&](const PrefabOverrideSet& set) noexcept {
+        for (const PrefabAddedNode& node : set.added) {
+            if (node.kind != PrefabAddedNodeKind::Object || node.type == Guid{}) {
+                continue;
+            }
+
+            if (auto pushed = out.TryPushBack(node.type); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    if (auto own = append(overrides); !own) {
+        return own;
+    }
+
+    for (const PrefabPlacement& placement : nested) {
+        if (auto placed = append(placement.overrides); !placed) {
+            return placed;
+        }
+    }
+
+    algo::Sort(out.View(), &GuidLess);
+    usize kept = 0;
+    for (usize index = 0; index < out.Size(); ++index) {
+        if (kept != 0 && out[kept - 1] == out[index]) {
+            continue;
+        }
+
+        out[kept++] = out[index];
+    }
+
+    while (out.Size() > kept) {
+        (void)out.TryPopBack();
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

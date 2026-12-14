@@ -5,7 +5,8 @@
 // 설정 화면 절 목록 시험이다(Docs/Design/RocksStrata 31장 STD128·31.4 세부 1·31.5): 컨테이너
 // 규칙(branch Editor → Editor Preferences), 범주 기본(Editor → General, Game → Game, 기본 branch →
 // Engine, 플러그인 branch → 그 이름), 표시 이름(DisplayName → 섹션 낱말 나누기)·설명(Help), 순서
-// (컨테이너 → 범주 → 표시 이름), 덮어쓰기 등록부, 형식 등록부에 없는 struct.
+// (컨테이너 → 범주 → 표시 이름), 덮어쓰기 등록부, 형식 등록부에 없는 struct, 노출 필드 없는
+// struct는 절이 없음(개정 20).
 namespace settings_catalog_tests_file {
 
 using namespace rocks;
@@ -62,6 +63,21 @@ TEST(SettingsCatalog_ContainersCategoriesAndOrder) {
 
     CHECK(catalog.Find(GeneratedType<world_fixture::SettingsProbeRules>::Id()) == &sections[rules]);
     CHECK(catalog.Find(TypeId{}) == nullptr);
+}
+
+TEST(SettingsCatalog_SkipsSectionsWithoutShownFields) {
+    SettingsFixture fixture;
+    SettingsSections overrides(fixture.allocator);
+    SettingsCatalog catalog(fixture.allocator);
+    REQUIRE(catalog.Build(*fixture.config, fixture.types, overrides));
+    // 등록은 되어 있다(config가 값을 저장한다) — 설정 화면에만 절이 없다.
+    CHECK(fixture.config->FindSettings(GeneratedType<world_fixture::SettingsProbeHidden>::Id()) !=
+          nullptr);
+    CHECK(IndexOf(catalog.Sections(), GeneratedType<world_fixture::SettingsProbeHidden>::Id()) ==
+          IndexNone);
+    CHECK(catalog.Find(GeneratedType<world_fixture::SettingsProbeHidden>::Id()) == nullptr);
+    CHECK(IndexOf(catalog.Sections(), GeneratedType<world_fixture::SettingsProbeEditor>::Id()) !=
+          IndexNone);
 }
 
 TEST(SettingsCatalog_DefaultCategoryFollowsBranch) {
