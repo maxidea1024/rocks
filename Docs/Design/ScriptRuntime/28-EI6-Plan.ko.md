@@ -496,3 +496,21 @@
 - **시험:** conformance 새 `Run/ReloadContainers`(삭제된 case가 든 `Array<Mode>`·`Array<Stats>`·`Array<Array<Mode>>` 손실, `Set<Mode>`·`Map<Mode, int>` key 충돌 — 먼저 온 원소, `Map<string, Stats>`·struct 멤버 `Array<Mode>` 변환, `Array<Mode>?` 값·null, 빈 컨테이너, 배치가 같은 `Array<string>` 옮김, 쓰지 않은 필드 기본값, 변환 필드를 쓰는 Keep 실행 취소 — `lost 5, converted 5, moved 1`), `SparksConformance_RunGoldenAllocationFailureReloadContainers`(할당 실패 전수).
 - 결과: SparksConformance 23, ScriptReload 18, Sparks 419, Script 337 통과.
 - 다음: EI6b5(32.2절 순서).
+
+### 32.22 EI6b5 상세 — 공유 등록 R2(개정 256)
+
+2026-12-15 코드 확인:
+
+- 공유 객체(16장 20.3절 g2)의 모듈 항목은 제공 runtime 수와 등록 기록을 가진다. TypeRegistry 등록(token)은 처음 등록한 runtime의 기록(`registration`)이 쥐고, 그 runtime이 먼저 떠나면 기록을 공유 객체로 넘긴다(고아 기록 — 함수표 context, dispatch는 공유 번호로 runtime을 찾는다). 합류한 runtime의 기록은 등록을 쥐지 않는다.
+- R2(`ReloadClasses`)는 runtime 하나 안에서 값 타입 준비(준비가 곧 `RegisterRevision`) → 클래스 준비·판정 → VM 계획 → 클래스 `RegisterRevision` → VM `ApplyReload` → 기록 교체 순이다. 등록을 함께 쓰는 모듈의 R2는 거부한다(EI6b5 몫). R1은 runtime마다 따로 한다(a-D3 — 등록이 같다).
+- VM `ApplyReload`는 할당을 모두 마친 뒤 임시 반영 → 연결 다시 풀기(실패하면 되돌린다) → 확정(실패 없음 — 취소·큐 번역·Start 다시 부르기)이다. 같은 TypeSchema를 쓰는 runtime 여럿의 VM을 한꺼번에 바꾸려면 "모두 임시 반영에 성공한 뒤 확정"이 필요하다.
+
+결정:
+
+- **b5-D1 요청 단위:** `ScriptTypeShare::ReloadModules(program, executions, reason)`가 공유 객체의 모든 runtime을 한 요청으로 reload한다. program은 모듈 전체이고 runtime마다 자기 경로의 모듈을 고른다(runtime의 모든 경로가 program에 한 번씩 있어야 하고, program의 모듈은 어느 runtime이든 넣은 것이어야 한다 — 아니면 모듈 목록 변경 InvalidArgument, EI6b6). 어느 runtime이든 실행 중이면 WrongContext다. 보고는 runtime 합계다. `ScriptRuntime::ReloadModules`는 다른 runtime과 함께 쓰는 모듈의 R2를 지금처럼 거부한다(reason이 공유 요청을 가리킨다). R1은 혼자 해도 된다(지금 그대로).
+- **b5-D2 VM 진행 문:** `VmSession::ApplyReload(plan, gate)`의 gate(`VmReloadGate` — 함수와 context)를 연결 다시 풀기 성공 뒤·확정 앞에서 부른다. gate가 오류를 돌려주면 연결 실패와 같은 되돌리기 뒤 그 오류다. gate 안에서는 session이 임시 반영 상태라 이 session의 실행·VM 호출을 하지 않는다. 대안(ApplyReload를 준비·확정·되돌리기 API 셋으로 나눔)은 지역 상태 수십 개를 계획 객체로 옮겨야 한다 — 중첩 gate가 같은 2단계 확정을 준다.
+- **b5-D3 중첩 적용:** 요청의 runtime을 자리 순으로 늘어놓고 첫 runtime(바뀐 모듈이 있는 첫 runtime)이 이끈다(lead). runtime마다 `ReloadModules`의 본문을 돌되 VM 적용 gate가 다음 runtime의 본문을 부른다 — 가장 안쪽이 성공해야 바깥이 차례로 확정하고, 어디서든 실패하면 안쪽부터 되돌린다(각 runtime의 기존 거부 경로). lead만 TypeRegistry를 바꾼다(값 타입 `RegisterRevision`·등록·해제, 클래스 `RegisterRevision`·등록·해제와 되돌리기). 나머지(합류)는 lead가 만든 지금 revision을 쓴다: 값 타입은 `AcquireValueType`으로 새 revision을 확인하고 자기 기록·host 배치만 만들고, 클래스는 새 클래스의 공유 번호를 `FindClass`로 찾고 새 revision lease를 `Acquire`로 얻는다(배치 대조는 lead가 했다). 합류 runtime의 되돌리기는 TypeRegistry를 건드리지 않는다.
+- **b5-D4 등록 보유 기록:** 등록을 쥔 기록(token)은 lead가 아닐 수 있다(다른 runtime의 기록이나 고아 기록). lead는 TypeRegistry 연산에 그 보유 기록의 token을 쓰고(되돌리면 돌아온 token을 그 기록에 쓴다), 확정에서 새 revision의 등록은 lead의 새 기록이 쥔다(`registration`). 바뀐 타입의 옛 보유 기록이 고아면 lead의 retired 목록으로 옮긴다(옛 revision 함수표 context — 회수되면 놓는다). 다른 runtime의 기록이면 그 runtime이 자기 교체에서 retired로 둔다(해제하지 않는다).
+- **b5-D5 떠나기를 기록 단위로:** 한 모듈의 등록이 여러 runtime·고아에 나뉠 수 있으므로 `LeaveModule`은 모듈 표지(`registrant`) 대신 기록의 `registration`을 본다 — 마지막 제공이면 자기 등록 기록을 풀고 고아도 푼다, 아니면 자기 등록 기록만 공유 객체로 넘기고 나머지는 버린다. `registrant` 표지(모듈 항목·runtime 항목)는 없앤다.
+- **b5-D6 나눔:** EI6b5a = VM gate(b5-D2), EI6b5b = 등록 보유 기록 찾기·기록 단위 떠나기(b5-D4·D5 — 동작 변경 없음), EI6b5c = 공유 요청·합류 모드·중첩 적용(b5-D1·D3·D4).
+- **시험:** VM — gate 거부 뒤 session이 G5 대조로 그대로, gate 통과는 gate 없는 적용과 같음. ScriptRuntime — 같은 TypeRegistry 위 두 runtime(같은 모듈)의 필드 추가·enum·struct 변경 R2가 두 runtime 객체 모두에 적용(값 유지·새 기본값·revision 교체), 등록 runtime이 떠난 뒤(고아 등록) 남은 runtime 둘의 R2, 한 runtime의 VM 계획 거부(instance 있는 클래스 삭제)가 다른 runtime도 그대로 둠, 할당 실패 전수(어느 runtime에서 실패하든 둘 다 이전 revision·누수 없음), 혼자 하는 `ReloadModules`의 공유 R2 거부 reason, 떠나기 뒤 타입 해제(나뉜 등록).
