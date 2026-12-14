@@ -15,10 +15,10 @@ constexpr auto OutputFormat = graphics::PixelFormat::RGBA8UnormSrgb;
 constexpr LogCategory LogDisplay{"Breakwater.Display"};
 
 // 설정 스냅샷은 게임 스레드에서만 읽는다. 렌더 lane에서 CVar를 다시 조회하지 않는다.
-render::RendererDesc DescribeRenderer(WorkerScheduler& scheduler, bool room) noexcept {
+render::RendererDesc DescribeRenderer(WorkerScheduler& scheduler, Scene scene) noexcept {
     render::RendererDesc desc;
     desc.scheduler = &scheduler;
-    if (room) {
+    if (scene == Scene::Showroom) {
         // 외피를 포함한 실내 전체를 고정 투영한다. 2048² 네 장과 같은 텍셀 수다.
         desc.shadows.fixedCenter = Vec3d(0, 0, 260);
         desc.shadows.fixedRadius = 880;
@@ -26,30 +26,40 @@ render::RendererDesc DescribeRenderer(WorkerScheduler& scheduler, bool room) noe
         desc.reflectionCaptureResolution = 256;
     }
 
+    // 마을은 정적인 지형과 건물로 구성된다. 전체 비행 경로와 성을 포함한다.
+    if (scene == Scene::Citadel) {
+        desc.shadows.fixedCenter = Vec3d(-800, 0, 2200);
+        desc.shadows.fixedRadius = 13500;
+        desc.shadows.csmResolution = 4096;
+    }
+
     desc.frameSlots = render::DefaultFrameSlots;
     desc.volumetricFog = render::VolumetricFogSettingsFromCVars();
     return desc;
 }
 
-render::RendererGpuDesc DescribeGpu(render::EngineRenderResources& resources, bool room) noexcept {
+render::RendererGpuDesc DescribeGpu(render::EngineRenderResources& resources,
+                                    Scene scene) noexcept {
+    const bool room = scene == Scene::Showroom;
     render::RendererGpuDesc desc;
     desc.builtinResources = &resources.Builtins();
-    desc.screenSpaceReflectionTemporal = room;
+    desc.screenSpaceReflectionTemporal = scene != Scene::Station;
     desc.reuseUnchangedSkyCapture = room;
     desc.voxelConeTracing = render::VoxelConeTracingSettingsFromCVars();
     desc.voxelConeTracing.relightBudget = 8;
     desc.voxelConeTracing.directional = true;
-    desc.voxelConeTracing.fixedVolume = room;
-    desc.voxelConeTracing.volumeCenter = Vec3d(0, 0, 260);
+    desc.voxelConeTracing.fixedVolume = scene != Scene::Station;
+    desc.voxelConeTracing.volumeCenter =
+        scene == Scene::Citadel ? Vec3d(-1500, 0, 1600) : Vec3d(0, 0, 260);
     return desc;
 }
 
 } // namespace
 
-Display::Display(Allocator& allocator, const render::EngineShaderHost& host, bool room) noexcept
+Display::Display(Allocator& allocator, const render::EngineShaderHost& host, Scene scene) noexcept
     : capture_(allocator), allocator_(allocator), host_(host), resources_(allocator),
       ui_(allocator), scheduler_(allocator),
-      scenes_(allocator, DescribeRenderer(scheduler_, room), DescribeGpu(resources_, room)),
+      scenes_(allocator, DescribeRenderer(scheduler_, scene), DescribeGpu(resources_, scene)),
       retired_(allocator), outputs_(allocator) {
 }
 

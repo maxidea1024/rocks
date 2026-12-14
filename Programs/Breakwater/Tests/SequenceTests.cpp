@@ -36,6 +36,47 @@ void CheckSequence() {
     assert(rig.View().yaw == CameraAt(0).yaw && rig.View().height == CameraAt(0).height);
     assert(rig.Playing());
 
+    rig.Citadel(0, true);
+    const Shot start = rig.View();
+    rig.Submitted();
+    for (int i = 0; i < 108 * 120; ++i) {
+        const Shot before = rig.View();
+        rig.Advance(1.0 / 120);
+        const Shot after = rig.View();
+        assert(rig.Playing() && !rig.Cut());
+        assert(fabs(remainder(after.yaw - before.yaw, 360.0)) < 0.5);
+        assert(fabs(after.pitch - before.pitch) < 0.5);
+        assert(fabs(after.forward - before.forward) < 6);
+        assert(fabs(after.right - before.right) < 6);
+        assert(fabs(after.height - before.height) < 4);
+
+        // 16:9 화면 상단에 두 첨탑의 깃대가 잘리지 않을 여백이 있어야 한다.
+        constexpr double Radians = 3.141592653589793 / 180;
+        const double pitch = after.pitch * Radians;
+        const double yaw = after.yaw * Radians;
+        const auto checkSpire = [&](double x, double y, double z) {
+            const double along =
+                (100 * y - after.forward) * cos(yaw) + (100 * x - after.right) * sin(yaw);
+            const double up = 100 * z - after.height;
+            const double depth = along * cos(pitch) + up * sin(pitch);
+            const double vertical = up * cos(pitch) - along * sin(pitch);
+            assert(depth > 0);
+            assert(fabs(vertical) < 0.98 * depth * tan(after.fov * Radians * 0.5) * 9 / 16);
+        };
+        checkSpire(-7.1, 14, 53.21);
+        checkSpire(5.4, 15, 58.11);
+    }
+    assert(fabs(start.forward - rig.View().forward) < 0.001);
+    assert(fabs(start.right - rig.View().right) < 0.001);
+    rig.ToggleFlight();
+    rig.Fly(0, 0, 0, 0, 100);
+    assert(!rig.Playing() && fabs(rig.View().height - start.height - 100) < 0.001);
+    rig.ToggleFlight();
+    assert(rig.Playing() && rig.Cut() && fabs(rig.View().height - start.height) < 0.001);
+    rig.Seek(0, true);
+    rig.Advance(Duration);
+    assert(!rig.Playing());
+
     const Shot fixed = CameraAt(Hall);
     Shot previous = CameraAt(0);
     double opened = 0;

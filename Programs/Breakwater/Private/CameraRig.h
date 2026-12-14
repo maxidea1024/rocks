@@ -18,6 +18,21 @@ public:
     void Fly(double yawDegrees, double pitchDegrees, double forwardCm, double rightCm,
              double upCm) noexcept;
 
+    void Citadel(double seconds, bool play) noexcept;
+
+    void ToggleFlight() noexcept {
+        if (playing_) {
+            playing_ = false;
+        } else {
+            Citadel(seconds_, true);
+        }
+    }
+
+    void Riverbank() noexcept {
+        Citadel(12, false);
+        view_ = {-7100, -600, 410, 1.3, -48, 48};
+    }
+
     void ResetRoom() noexcept {
         Seek(0);
         view_ = {-473, -22, 155, -2, 5, 96};
@@ -93,6 +108,7 @@ private:
     Shot view_ = CameraAt(0);
     double seconds_ = 0;
     bool playing_ = true;
+    bool loop_ = false;
     bool cut_ = true;
 };
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Scene.h"
+
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 
@@ -15,7 +17,7 @@ namespace breakwater {
 class Station {
 public:
     rocks::Result<void> Populate(rocks::World& world, const rocks::AssetLoader& loader,
-                                 bool room) noexcept;
+                                 Scene scene) noexcept;
 
     // 높이 안개는 그대로 두고 체적 산란만 전환한다. 변경은 다음 렌더 장면 갱신에 반영된다.
     rocks::Result<void> ToggleVolumetricFog(rocks::World& world) noexcept;

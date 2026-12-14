@@ -36,7 +36,7 @@ Result<void> RegisterSettingsTypes(ModuleRegistration& registration) noexcept {
 
 bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& settings,
                 render::EngineShaderHost& shaders, bool capture, bool gi, bool benchmark,
-                bool room) noexcept {
+                breakwater::Scene scene) noexcept {
     platform::WindowDesc desc;
     desc.title = capture ? "Rocks | Capture (fixed camera)" : "Rocks | Breakwater 07";
     desc.width = capture ? breakwater::Capture::Width : 1920;
@@ -55,7 +55,7 @@ bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& setti
         return false;
     }
 
-    breakwater::Host host(allocator, capture, gi, benchmark, room);
+    breakwater::Host host(allocator, capture, gi, benchmark, scene);
     Engine engine(allocator);
     const EngineSubsystemType systems[] = {EngineAssetsSubsystemType(),
                                            RenderSceneEngineSubsystemType()};
@@ -136,27 +136,54 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     // 일광이 실내로 들어올 때 확산 간접광이 실제로 계산되도록 한다. 사용자 지정값이 우선한다.
     // Lambert 확산 반사에서 입사 조도를 방사휘도로 변환한다(albedo × E / π).
-    bool room = false;
+    using breakwater::Scene;
+    Scene scene = Scene::Station;
     for (const auto argument : context.Arguments()) {
         if (argument == "--gi-room") {
-            room = true;
+            scene = Scene::Showroom;
+        } else if (argument == "--citadel") {
+            scene = Scene::Citadel;
         }
     }
 
-    const StringView defaults[] = {
-        root.View(), "--set=render.path=1",
-        room ? "--set=render.volumetric_fog.grid_pixel_size=10"
-             : "--set=render.volumetric_fog.grid_pixel_size=16",
-        "--set=render.voxel_gi.integration_mode=1",
-        room ? "--set=render.voxel_gi.bounces=2" : "--set=render.voxel_gi.bounces=1",
-        "--set=render.voxel_gi.injection_multiplier=0.318309886",
-        room ? "--set=render.voxel_gi.min_voxel_size=20"
-             : "--set=render.voxel_gi.min_voxel_size=25",
-        "--set=render.voxel_gi.cone_max_length=2400",
-        // 비교실은 최소 단계에서 12.8m, 마지막 단계에서 102.4m를 덮는다.
-        room ? "--set=render.voxel_gi.pages_per_axis=4" : "--set=render.voxel_gi.pages_per_axis=8",
-        room ? "--set=render.voxel_gi.brick_pool=128" : "--set=render.voxel_gi.brick_pool=256",
-        "--set=render.voxel_gi.brick_updates_per_frame=2"};
+    const bool room = scene == Scene::Showroom;
+    const bool castle = scene == Scene::Citadel;
+
+    bool capture = false;
+    bool gi = true;
+    bool benchmark = false;
+    for (const auto argument : context.Arguments()) {
+        if (argument == "--capture-shutter") {
+            capture = true;
+        } else if (argument == "--no-gi") {
+            gi = false;
+        } else if (argument == "--benchmark") {
+            benchmark = true;
+        }
+    }
+
+    if (capture && scene == Scene::Citadel) {
+        Log::Error(LogBreakwater, "--capture-shutter cannot be combined with --citadel");
+        return 1;
+    }
+
+    const StringView defaults[] = {root.View(), "--set=render.path=1",
+                                   room ? "--set=render.volumetric_fog.grid_pixel_size=10"
+                                        : "--set=render.volumetric_fog.grid_pixel_size=16",
+                                   "--set=render.voxel_gi.integration_mode=1",
+                                   room ? "--set=render.voxel_gi.bounces=2"
+                                        : "--set=render.voxel_gi.bounces=1",
+                                   "--set=render.voxel_gi.injection_multiplier=0.318309886",
+                                   castle ? "--set=render.voxel_gi.min_voxel_size=240"
+                                   : room ? "--set=render.voxel_gi.min_voxel_size=20"
+                                          : "--set=render.voxel_gi.min_voxel_size=25",
+                                   "--set=render.voxel_gi.cone_max_length=2400",
+                                   // 비교실은 최소 단계에서 12.8m, 마지막 단계에서 102.4m를 덮는다.
+                                   (room || castle) ? "--set=render.voxel_gi.pages_per_axis=4"
+                                                    : "--set=render.voxel_gi.pages_per_axis=8",
+                                   (room || castle) ? "--set=render.voxel_gi.brick_pool=128"
+                                                    : "--set=render.voxel_gi.brick_pool=256",
+                                   "--set=render.voxel_gi.brick_updates_per_frame=2"};
     if (!settings.Initialize(boot) || !settings.LoadFiles() ||
         !settings.ApplyCommandLine(Span<const StringView>(defaults)) ||
         !settings.ApplyCommandLine(context.Arguments()) || !settings.CompleteStartup()) {
@@ -174,24 +201,11 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 1;
     }
 
-    bool capture = false;
-    bool gi = true;
-    bool benchmark = false;
-    for (const auto argument : context.Arguments()) {
-        if (argument == "--capture-shutter") {
-            capture = true;
-        } else if (argument == "--no-gi") {
-            gi = false;
-        } else if (argument == "--benchmark") {
-            benchmark = true;
-        }
-    }
-
     bool success = false;
     if (shaders.Attach(services)) {
         if (modules.StartPhase(LoadingPhase::PostConfigInit).IsOk()) {
             success =
-                RunStation(allocator, modules, settings, shaders, capture, gi, benchmark, room);
+                RunStation(allocator, modules, settings, shaders, capture, gi, benchmark, scene);
         }
 
         modules.ShutdownGroup(ModuleGroup::Host);

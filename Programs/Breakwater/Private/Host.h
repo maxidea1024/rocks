@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Scene.h"
+
 #include "CameraRig.h"
 #include "Display.h"
 #include "Station.h"
@@ -18,7 +20,7 @@ namespace breakwater {
 // Start는 Engine 초기화 뒤 한 번만 부른다. 중간에 실패해도 Engine::Shutdown이 열린 단계만 닫는다.
 class Host final : public rocks::EngineLoopHooks {
 public:
-    Host(rocks::Allocator& allocator, bool capture, bool gi, bool benchmark, bool room) noexcept;
+    Host(rocks::Allocator& allocator, bool capture, bool gi, bool benchmark, Scene scene) noexcept;
 
     bool Start(rocks::Engine& engine, rocks::platform::Window& window,
                rocks::graphics::Device& device, rocks::render::EngineShaderHost& shaders) noexcept;
@@ -77,7 +79,7 @@ private:
     bool gi_ = true;
     bool benchmark_ = false;
     bool fixedExposure_ = false;
-    bool room_ = false;
+    Scene scene_ = Scene::Station;
 };
 
 } // namespace breakwater

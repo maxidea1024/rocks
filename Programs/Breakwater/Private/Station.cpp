@@ -164,7 +164,9 @@ Result<void> Pendant(World& world, Vec3d position, LinearColor color, float lume
         });
 }
 
-Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept {
+Result<void> Lighting(World& world, ObjectHandle& fogHandle, Scene scene) noexcept {
+    const bool room = scene == Scene::Showroom;
+    const bool castle = scene == Scene::Citadel;
     auto atmosphere = world.SpawnActor<SkyAtmosphere>(SpawnParams::At(Transform::Identity()));
     if (!atmosphere) {
         return Result<void>::Failure(atmosphere.Error());
@@ -173,12 +175,20 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept
     // 셔터 너머의 해안선과 실내 광선을 함께 볼 수 있게 지면의 소광계수를 0.006/m로 둔다.
     auto fog = Spawn<HeightFog, HeightFogComponent>(
         world, Vec3d{},
-        [room](HeightFogComponent& value) noexcept {
+        [room, castle](HeightFogComponent& value) noexcept {
             HeightFogSettings settings;
             settings.enableVolumetricFog = true;
             settings.fogDensity = room ? 0.024f : 0.04f;
             settings.volumetricFogExtinctionScale = 3.0f;
             settings.volumetricFogScatteringDistribution = 0.12f;
+            if (castle) {
+                settings.fogDensity = 0.048f;
+                settings.fogHeightFalloff = 0.13f;
+                settings.volumetricFogDistance = 21000;
+                settings.volumetricFogExtinctionScale = 1.25f;
+                settings.volumetricFogScatteringDistribution = 0.18f;
+                settings.fogInscatteringLuminance = LinearColor(350, 495, 680);
+            }
             return value.SetSettings(settings);
         },
         &fogHandle);
@@ -187,8 +197,11 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept
     }
 
     auto sky = Spawn<SkyLight, SkyLightComponent>(
-        world, Vec3d{}, [room](SkyLightComponent& value) noexcept {
-            if (auto intensity = value.SetIntensity(room ? 0.42f : 0.15f); !intensity) {
+        world, Vec3d{}, [room, castle](SkyLightComponent& value) noexcept {
+            if (auto intensity = value.SetIntensity(castle ? 1.28f
+                                                    : room ? 0.42f
+                                                           : 0.15f);
+                !intensity) {
                 return intensity;
             }
 
@@ -199,12 +212,30 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept
     }
 
     auto sun = Spawn<DirectionalLight, DirectionalLightComponent>(
-        world, Vec3d(0, 0, 2000), [room](DirectionalLightComponent& value) noexcept {
+        world, Vec3d(0, 0, 2000), [room, castle](DirectionalLightComponent& value) noexcept {
             value.SetMobility(ComponentMobility::Movable);
-            const auto rotation =
-                Rotator<double>(room ? -24 : -11, room ? 68 : 10, 0).ToQuaternion();
+            const auto rotation = Rotator<double>(castle ? -17
+                                                  : room ? -24
+                                                         : -11,
+                                                  castle ? 78
+                                                  : room ? 68
+                                                         : 10,
+                                                  0)
+                                      .ToQuaternion();
             if (auto turned = value.SetRelativeRotation(rotation); !turned) {
                 return turned;
+            }
+
+            if (castle) {
+                if (auto tint = value.SetLightColor(LinearColor(1.0f, 0.908f, 0.795f)); !tint) {
+                    return tint;
+                }
+                if (auto depth = value.SetDynamicShadowDistanceMovableLight(18500); !depth) {
+                    return depth;
+                }
+                if (auto exponent = value.SetCascadeDistributionExponent(1.4f); !exponent) {
+                    return exponent;
+                }
             }
 
             if (room) {
@@ -221,18 +252,40 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept
 
             // 비교실은 비스듬한 계단 면에서 PCF 이웃이 자기 면을 가리지 않게 보정한다.
             // 관측소에서는 얇은 셔터 패킹 때문에 작은 보정값을 유지한다.
-            if (auto bias = value.SetShadowBias(room ? 0.45f : 0.12f); !bias) {
+            if (auto bias = value.SetShadowBias(castle ? 0.36f : room ? 0.45f : 0.12f); !bias) {
                 return bias;
             }
 
-            if (auto slope = value.SetShadowSlopeBias(room ? 0.6f : 0.12f); !slope) {
+            if (auto slope = value.SetShadowSlopeBias(castle ? 0.5f
+                                                      : room ? 0.6f
+                                                             : 0.12f);
+                !slope) {
                 return slope;
             }
 
-            return value.SetIntensity(room ? 3650.0f : 18000.0f);
+            return value.SetIntensity(castle ? 15800.0f : room ? 3650.0f : 18000.0f);
         });
     if (!sun) {
         return sun;
+    }
+
+    if (castle) {
+        const LinearColor fire(1.0f, 0.32f, 0.065f);
+        for (int side = -1; side <= 1; side += 2) {
+            if (auto light = Lamp(world, Vec3d(-652, side * 321, 1658), fire, 5800, 550); !light) {
+                return light;
+            }
+        }
+        for (int pier = 0; pier < 4; ++pier) {
+            for (int side = -1; side <= 1; side += 2) {
+                const Vec3d position(-3700 + side * 200, -510 + pier * 1100, 705);
+                if (auto light = Lamp(world, position, fire, 1800, 330); !light) {
+                    return light;
+                }
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     if (room) {
@@ -275,7 +328,8 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept
 
 } // namespace
 
-Result<void> Station::Populate(World& world, const AssetLoader& loader, bool room) noexcept {
+Result<void> Station::Populate(World& world, const AssetLoader& loader, Scene scene) noexcept {
+    const bool room = scene == Scene::Showroom;
     struct Part {
         StringView path;
         ObjectHandle* moving = nullptr;
@@ -297,8 +351,13 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader, bool roo
                           {"/Game/Breakwater/SM_ShutterOuter", &east_[2]}};
     SystemAllocator allocator;
     const Part roomMesh{"/Game/Breakwater/SM_GiRoom"};
-    for (usize index = 0; index < (room ? 1 : sizeof(parts) / sizeof(Part)); ++index) {
-        const auto& part = room ? roomMesh : parts[index];
+    const Part valley[] = {{"/Game/Breakwater/SM_Citadel"}, {"/Game/Breakwater/SM_Borough"},
+                           {"/Game/Breakwater/SM_Vale"},    {"/Game/Breakwater/SM_Wilds"},
+                           {"/Game/Breakwater/SM_Horizon"}, {"/Game/Breakwater/SM_Vault"}};
+    const Span<const Part> models = scene == Scene::Citadel ? Span<const Part>(valley)
+                                    : room                  ? Span<const Part>(&roomMesh, 1)
+                                                            : Span<const Part>(parts);
+    for (const auto& part : models) {
         auto asset = loader.FindByPath(part.path);
         if (!asset) {
             Log::Error(LogStation, "Missing station mesh {Path}", part.path);
@@ -310,6 +369,10 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader, bool roo
         auto spawned = Spawn<StaticMeshActor, StaticMeshComponent>(
             world, Vec3d{},
             [&](StaticMeshComponent& component) noexcept {
+                if (part.path == "/Game/Breakwater/SM_Vault") {
+                    component.SetCastShadow(false);
+                    component.SetAffectDynamicIndirectLighting(false);
+                }
                 if (part.moving) {
                     component.SetMobility(ComponentMobility::Movable);
                 }
@@ -320,6 +383,10 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader, bool roo
         if (!spawned) {
             return spawned;
         }
+    }
+
+    if (scene == Scene::Citadel) {
+        return Lighting(world, fog_, scene);
     }
 
     if (room) {
@@ -362,14 +429,14 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader, bool roo
             return desk;
         }
 
-        return Lighting(world, fog_, true);
+        return Lighting(world, fog_, scene);
     }
 
     if (auto keeper = Keeper(world, loader); !keeper) {
         return keeper;
     }
 
-    return Lighting(world, fog_, false);
+    return Lighting(world, fog_, scene);
 }
 
 Result<void> Station::ToggleVolumetricFog(World& world) noexcept {

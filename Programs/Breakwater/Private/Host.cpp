@@ -33,10 +33,12 @@ bool Make(Allocator& allocator, UniquePtr<T>& out, Args&&... args) noexcept {
 
 } // namespace
 
-Host::Host(Allocator& allocator, bool capture, bool gi, bool benchmark, bool room) noexcept
+Host::Host(Allocator& allocator, bool capture, bool gi, bool benchmark, Scene scene) noexcept
     : allocator_(allocator), queue_(allocator), notices_(allocator), capture_(capture), gi_(gi),
-      benchmark_(benchmark), fixedExposure_(room), room_(room) {
-    if (room_) {
+      benchmark_(benchmark), fixedExposure_(scene != Scene::Station), scene_(scene) {
+    if (scene == Scene::Citadel) {
+        camera_.Citadel(0, true);
+    } else if (scene == Scene::Showroom) {
         camera_.ResetRoom();
     }
 }
@@ -46,7 +48,7 @@ bool Host::Start(Engine& engine, platform::Window& window, graphics::Device& dev
     constexpr uint32 InputCapacity = 512;
     window_ = &window;
     if (!queue_.TryInitialize(InputCapacity) ||
-        !Make(allocator_, display_, allocator_, shaders, room_) ||
+        !Make(allocator_, display_, allocator_, shaders, scene_) ||
         !Make(allocator_, lane_, allocator_, device)) {
         return false;
     }
@@ -104,7 +106,7 @@ bool Host::OpenWorld(Engine& engine, graphics::Device& device) noexcept {
     }
 
     world_ = created.Value();
-    if (auto result = station_.Populate(*world_, assets->Manager().Loader(), room_); !result) {
+    if (auto result = station_.Populate(*world_, assets->Manager().Loader(), scene_); !result) {
         Log::Error(LogHostLoop, "Station load failed: {Error}", ErrorCodeName(result.Error()));
         return false;
     }
@@ -165,7 +167,25 @@ void Host::PumpEvents(Engine& engine) noexcept {
 
 void Host::Control(double seconds) noexcept {
     using input::Key;
-    if (room_) {
+    if (scene_ == Scene::Citadel) {
+        if (input_.WasPressed(Key::R)) {
+            camera_.Citadel(0, true);
+        } else if (input_.WasPressed(Key::Space)) {
+            camera_.ToggleFlight();
+        } else if (input_.WasPressed(Key::Digit1)) {
+            camera_.Citadel(0, false);
+        } else if (input_.WasPressed(Key::Digit2)) {
+            camera_.Citadel(18, false);
+        } else if (input_.WasPressed(Key::Digit3)) {
+            camera_.Citadel(36, false);
+        } else if (input_.WasPressed(Key::Digit4)) {
+            camera_.Citadel(60, false);
+        } else if (input_.WasPressed(Key::Digit5)) {
+            camera_.Citadel(90, false);
+        } else if (input_.WasPressed(Key::Digit6)) {
+            camera_.Riverbank();
+        }
+    } else if (scene_ == Scene::Showroom) {
         if (input_.WasPressed(Key::R)) {
             camera_.ResetRoom();
         } else if (input_.WasPressed(Key::Digit1)) {
@@ -231,7 +251,8 @@ void Host::Control(double seconds) noexcept {
     };
     const Vec3d local(axis(Key::W, Key::S), axis(Key::D, Key::A), axis(Key::E, Key::Q));
     const double speed = input_.IsDown(Key::LeftShift) ? FastCmPerSecond : WalkCmPerSecond;
-    const double scale = seconds * speed / math::Max(1.0, local.Length());
+    const double scale =
+        seconds * (scene_ == Scene::Citadel ? 2.5 : 1.0) * speed / math::Max(1.0, local.Length());
     camera_.Fly(dragX_ * DegreesPerPixel, -dragY_ * DegreesPerPixel, local.x * scale,
                 local.y * scale, local.z * scale);
 }
@@ -258,7 +279,7 @@ void Host::BeginFrame(Engine& engine) noexcept {
             camera_.Advance(1.0 / Capture::TickRate);
         }
 
-        if (!station_.MoveShutters(*world_, camera_.Aperture())) {
+        if (scene_ == Scene::Station && !station_.MoveShutters(*world_, camera_.Aperture())) {
             failed_ = true;
             engine.RequestExit();
         }
@@ -274,7 +295,7 @@ void Host::BeginFrame(Engine& engine) noexcept {
     }
 
     const bool touring = camera_.Playing();
-    if (benchmark_ && room_) {
+    if (benchmark_ && scene_ == Scene::Showroom) {
         // 8초 예열 뒤 12초 동안 좌우를 둘러보며 전진·후진한다. 시간 간격은 실측값이다.
         constexpr double Warmup = 8.0;
         constexpr double Duration = 12.0;
@@ -324,7 +345,7 @@ void Host::BeginFrame(Engine& engine) noexcept {
                   "Free camera: WASD move, mouse drag look, Q/E descend/ascend, Shift fast");
     }
 
-    if (!station_.MoveShutters(*world_, camera_.Aperture())) {
+    if (scene_ == Scene::Station && !station_.MoveShutters(*world_, camera_.Aperture())) {
         failed_ = true;
         engine.RequestExit();
     }
@@ -356,9 +377,10 @@ uint32 Host::View(void* user, World&, Span<render::ViewDesc> views) noexcept {
     out.post.exposureBias = -1.0f;
     out.post.exposureLowPercent = 30.0f;
     out.post.exposureHighPercent = 98.0f;
-    out.post.bloomIntensity = host.room_ ? 0.04f : 0.2f;
-    out.post.fxaaAfterTemporal = host.room_;
-    if (host.room_) {
+    const bool room = host.scene_ == Scene::Showroom;
+    out.post.bloomIntensity = room ? 0.04f : host.scene_ == Scene::Citadel ? 0.09f : 0.2f;
+    out.post.fxaaAfterTemporal = room;
+    if (room) {
         // 고정 노출에서 햇빛을 받는 디딤판과 그늘진 가구의 명암을 함께 보존한다.
         out.post.filmSlope = 0.60f;
         out.post.filmToe = 0.39f;
@@ -371,7 +393,7 @@ uint32 Host::View(void* user, World&, Span<render::ViewDesc> views) noexcept {
         out.post.applyPhysicalCameraExposure = true;
         out.post.cameraFstop = 2;
         // 쇼룸은 EV100 6으로 고정한다.
-        out.post.cameraShutterSpeed = host.room_ ? 16 : 64;
+        out.post.cameraShutterSpeed = host.scene_ == Scene::Citadel ? 318 : room ? 16 : 64;
         out.post.cameraIso = 100;
         out.post.exposureBias = 0;
     }
@@ -416,13 +438,15 @@ bool Host::Submit() noexcept {
             ready_ = true;
             sampleStartFrame_ = frame_;
             if (capture_) {
-                if (!room_) {
+                if (scene_ == Scene::Station) {
                     camera_.Seek(Hall, true);
                 }
                 return true;
             }
 
-            if (room_) {
+            if (scene_ == Scene::Citadel) {
+                Log::Info(LogHostLoop, "Citadel. R restart, Space flight, 1-6 views, G GI, V fog");
+            } else if (scene_ == Scene::Showroom) {
                 Log::Info(LogHostLoop,
                           "GI room. R reset, G GI, F exposure, V volumetric fog, Esc exit");
             } else {

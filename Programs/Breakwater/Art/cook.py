@@ -7,7 +7,7 @@ from pathlib import Path
 project = Path(__file__).resolve().parents[1] / "Station"
 
 
-def cook(commandlet):
+def cook(commandlet, citadel=False):
     def run(*args):
         subprocess.run([str(commandlet), *args, f"--project={project}"], cwd=project, check=True)
 
@@ -30,8 +30,11 @@ def cook(commandlet):
         "Headland",
         "Atlantic",
     )
+    if citadel:
+        assets = ("Citadel", "Borough", "Vale", "Wilds", "Horizon", "Vault")
     sources = [project / "Sources" / f"SM_{part}.glb" for part in assets]
-    sources.append(project / "Sources" / "SK_Keeper.glb")
+    if not citadel:
+        sources.append(project / "Sources" / "SK_Keeper.glb")
     for path in sources:
         if not path.is_file():
             raise FileNotFoundError(path)
@@ -48,4 +51,6 @@ def cook(commandlet):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("commandlet", type=Path)
-    cook(parser.parse_args().commandlet.resolve(strict=True))
+    parser.add_argument("--citadel", action="store_true")
+    args = parser.parse_args()
+    cook(args.commandlet.resolve(strict=True), args.citadel)

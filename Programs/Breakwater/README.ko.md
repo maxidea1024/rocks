@@ -2,6 +2,26 @@
 
 해안 관측소의 빛과 노출을 보여 주는 독립 실행 프로그램이다. 외부의 태양, 전실로 이어지는 문턱, 실내에서 열리는 셔터가 하나의 월드에 있다. 카메라가 문턱을 통과할 때 노출 이력을 유지한다. 파티클은 사용하지 않는다.
 
+## 로완 계곡 (성곽과 강변 마을)
+
+기본 관측소와 별도로 `--citadel`을 지정한다. 저장소 루트에서 Windows용 Development Commandlet을 먼저 빌드한 뒤 다음 명령을 실행한다. 제작 환경은 Python 3.13과 Blender 5.3이다. 이 경로는 관측소 GLB를 요구하지 않는다. 기존 Station 콘텐츠에 여섯 메시를 추가하거나 갱신하고 프로젝트 전체를 쿠킹한다.
+
+```powershell
+python Programs/Breakwater/Art/citadel_maps.py
+blender -b --factory-startup --python-exit-code 1 -P Programs/Breakwater/Art/citadel.py
+$cmd = "out/dotnet-windows-commandlet-development/bin/RocksCommandlet.exe"
+python Programs/Breakwater/Art/cook.py $cmd --citadel
+python Programs/Breakwater/Art/sign_local.py $cmd
+dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=Breakwater /p:Configuration=Release
+.\out\dotnet-windows-breakwater-release\bin\Breakwater.exe --citadel
+```
+
+- 카메라는 강을 따라 다리로 접근한 후 성의 동쪽과 북쪽을 돌아 108초마다 시작점으로 돌아온다. R로 처음부터 다시 재생한다. Space로 자유 비행과 자동 비행을 전환한다. 재개할 때는 중단했던 경로로 복귀한다.
+- 1~5는 각각 0, 18, 36, 60, 90초 지점, 6은 사슴이 있는 강둑이다. 숫자 키로 이동하면 자동 비행이 멈춘다. 마우스 오른쪽 드래그로 방향을 바꾸고 WASD로 이동한다. Q/E로 하강·상승하고 왼쪽 Shift로 가속한다.
+- G는 간접광, V는 볼류메트릭 포그, F는 고정 노출을 전환한다. Esc로 종료한다. `--benchmark`를 추가하면 경로 재생 중 프레임 간격을 마이크로초 단위로 기록한다.
+- 성, 마을, 지형과 물, 바위와 동식물, 능선, 파노라마를 각각 정적 메시로 제작한다. 동물과 수면에는 시간에 따른 자체 애니메이션이 없다. 하늘에는 Alps Field HDR의 노출을 정규화한 발광 텍스처를 사용한다. 태양과 스카이라이트, 그림자, 복셀 GI, 안개와 반사는 Rocks가 처리한다.
+- 원본은 [Poly Haven CC0](https://polyhaven.com/license) 자산이다. `citadel_maps.py`의 자산 ID별로 https://polyhaven.com/a/ 뒤에 ID를 붙이면 원본 페이지를 볼 수 있다. 다운로드 시 공급자의 MD5와 대조하고 `Station/Sources/Rowan`에 캐시한다. 생성된 원본, 쿠킹 결과, 로컬 서명 키는 커밋하지 않는다.
+
 ## 촬영 기준
 
 - 길이 90초. 전경 16초, 문턱 32초, 실내 57초와 70초가 비교 위치다.

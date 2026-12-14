@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Scene.h"
+
 #include "Capture.h"
 
 #include <Core/Containers/Array.h>
@@ -32,7 +34,7 @@ struct CloseDisplay {
 class Display final : public rocks::render::RenderLaneProcessor {
 public:
     Display(rocks::Allocator& allocator, const rocks::render::EngineShaderHost& host,
-            bool room) noexcept;
+            Scene scene) noexcept;
 
     // 게임 스레드에서는 LaneUiRenderer를 생성할 때만 주소를 전달한다.
     rocks::ui::UiLaneRenderer& SurfaceOwner() noexcept {
