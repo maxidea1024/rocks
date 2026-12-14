@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215, EI4c2 구현 216, EI4c3 상세 217·구현 218, EI4c4 상세 219·구현 220, EI4c5 상세 221)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215, EI4c2 구현 216, EI4c3 상세 217·구현 218, EI4c4 상세 219·구현 220, EI4c5 상세 221·c5a 구현 222)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -844,3 +844,29 @@ c-D7을 구현 기준으로 정한다.
   - 적합성 corpus: `Engine.sparkdict.json`에 `assets` 절과 사례 `Types/DictionaryLiterals`의 Asset 줄.
   - 내보내기: golden(byte 순·노출 표 거르기·빈 경로 제외·원천 없음), 컴파일러 reader 왕복.
   - 언어 서버(c5c): 자동완성 golden(전체·접두·타입 거르기·기대 타입 없음·사전 절 없음).
+
+### 29.35 EI4c5a 구현(개정 222)
+
+29.34절 c5-D2–D4대로 구현했다.
+
+- **Core:** `TryMakeNamePathKey(path, scratch, key)` → `Result<usize>`(`Text/NameComponent.h`). AssetRuntime `CheckPathHint`가 이 함수를 쓰고, byte 상한과 구성 요소 둘 이상은 그대로 본다.
+- **SparksCompiler 사전:**
+  - `LiteralKind::Asset`과 `assets` 절 읽기를 더했다. 항목은 경로·타입·키를 둔다.
+  - 질의: `AssetTypeAt`, `FindAsset`(키 순 번호 `assetKeys_`의 이분 탐색). `Nearest`는 에셋이면 ASCII 대소문자 무시 거리로 잰다.
+  - 중복 검사는 키 순으로 한다. 대소문자만 다른 경로도 중복이다.
+  - S1121 메시지의 명사구에 관사를 함께 넘기게 바꿨다("an asset entry", "An asset path"). 기존 문구는 그대로다.
+  - `Compilation::dictionaryFor_` 초기값을 종류 넷으로 늘렸다.
+- **대조(`CheckDictionary.cpp` `CheckAssetLiteral`):**
+  - 메시지는 관사 문제를 피해 c5-D4 문구를 바꿨다: "Asset '/Game/X' has type 'Texture2D', not 'PrefabAsset'."
+  - 고치기도 바꿨다: "Use the path of an asset of type 'PrefabAsset', or change the expected type."
+  - 경로 규칙에 맞지 않는 리터럴 경로는 없는 경로(S0433)다.
+- **SL:** 3.5절 사전 대조, 3.10절 검증 리터럴, 8장 S0433·S0434·S1121 표.
+- **적합성 corpus:**
+  - `Schema/Engine.sparkdict.json`에 `assets` 절을 더했다. corpus가 쓰는 경로 다섯이다.
+  - `Types/DictionaryLiterals`에 `AssetPaths`(대소문자만 다름 통과·S0433 제시·S0434)를 더했다. `Assets`는 예약 이름이다.
+- **시험:**
+  - `NameComponentPath_KeyAndComponents`.
+  - `SparksLiteralDictionary_AssetsReadAndFind`·`_AssetsS1121`·`_AssetsAllocationFailure`·`_AssetsChecked`·`_AssetsUnchecked`(새 파일 `SparksLiteralDictionaryAssetTests.cpp`).
+- **확인:** 모두 통과.
+  - NameComponent 7, AssetLoader 58, CookedManifest 22, SparksLiteralDictionary 23.
+  - Sparks 416: 첫 실행에서 corpus 세 시험이 `Assets` 예약 이름으로 실패했고, 이름을 바꾼 뒤 Conformance 24가 통과했다.

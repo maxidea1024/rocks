@@ -3,6 +3,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Text/EditDistance.h>
 #include <Core/Text/Json.h>
+#include <Core/Text/NameComponent.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Fatal.h>
 
@@ -16,11 +17,16 @@ namespace rocks::sparks {
 namespace {
 
 constexpr StringView DictionaryFix = "Export the dictionary again; do not edit it by hand.";
-constexpr StringView DictionaryRootKeys[] = {"format", "tags", "actions", "cvars"};
+constexpr StringView DictionaryRootKeys[] = {"format", "tags", "actions", "cvars", "assets"};
 constexpr StringView DictionaryNameSectionKeys[] = {"names", "redirects"};
 constexpr StringView DictionaryActionSectionKeys[] = {"names"};
 constexpr StringView DictionaryRedirectKeys[] = {"from", "to"};
 constexpr StringView DictionaryCVarKeys[] = {"name", "type"};
+constexpr StringView DictionaryAssetKeys[] = {"path", "type"};
+// 에셋 경로는 마운트와 이름 — 구성 요소 둘 이상이다(AssetRuntime 쿠킹 경로 규칙과 같다).
+constexpr usize AssetPathMinComponents = 2;
+// 경로 키 builder의 inline 크기다.
+constexpr usize AssetKeyInlineBytes = 128;
 // 메시지 builder의 inline 크기다.
 constexpr usize DictionaryMessageInlineBytes = 160;
 // 메시지에 넣는 이름의 byte 상한이다(긴 이름은 자른다).
@@ -55,9 +61,9 @@ StringView LiteralValueTypeName(LiteralValueType type) noexcept {
 }
 
 LiteralDictionary::LiteralDictionary(Allocator& allocator) noexcept
-    : text_(allocator),
-      entries_{Array<Entry>(allocator), Array<Entry>(allocator), Array<Entry>(allocator)},
-      redirects_(allocator) {
+    : text_(allocator), entries_{Array<Entry>(allocator), Array<Entry>(allocator),
+                                 Array<Entry>(allocator), Array<Entry>(allocator)},
+      redirects_(allocator), assetKeys_(allocator) {
 }
 
 bool LiteralDictionary::HasSection(LiteralKind kind) const noexcept {
@@ -130,12 +136,61 @@ LiteralValueType LiteralDictionary::CVarType(StringView name) const noexcept {
     return found == nullptr ? LiteralValueType::None : found->type;
 }
 
+StringView LiteralDictionary::AssetTypeAt(usize index) const noexcept {
+    const Array<Entry>& assets = entries_[DictionaryKindIndex(LiteralKind::Asset)];
+    if (index >= assets.Size()) {
+        platform::Fatal("LiteralDictionary: the asset index is out of range");
+    }
+
+    return Text(assets[index].targetOffset, assets[index].targetLength);
+}
+
+Result<bool> LiteralDictionary::FindAsset(StringView path, usize& index) const noexcept {
+    Allocator& allocator = text_.GetAllocator();
+    StringBuilder<AssetKeyInlineBytes> key(allocator);
+    auto made = TryMakeNamePathKey(path, allocator, key);
+    if (!made) {
+        return made.Error() == ErrorCode::InvalidArgument ? Result<bool>::Success(false)
+                                                          : Result<bool>::Failure(made.Error());
+    }
+
+    if (made.Value() < AssetPathMinComponents) {
+        return Result<bool>::Success(false);
+    }
+
+    const Array<Entry>& assets = entries_[DictionaryKindIndex(LiteralKind::Asset)];
+    usize low = 0;
+    usize high = assetKeys_.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        const Entry& entry = assets[assetKeys_[middle]];
+        const int order =
+            StringView::CompareBytes(Text(entry.keyOffset, entry.keyLength), key.View());
+        if (order == 0) {
+            index = assetKeys_[middle];
+            return Result<bool>::Success(true);
+        }
+
+        if (order < 0) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
 StringView LiteralDictionary::Nearest(LiteralKind kind, StringView name,
                                       usize maxDistance) const noexcept {
     if (kind >= LiteralKind::Count) {
         return {};
     }
 
+    // 에셋 경로는 대소문자만 다르면 같은 경로라(FindAsset) 대소문자 무시 거리로 잰다.
+    const EditDistanceCase distanceCase = kind == LiteralKind::Asset
+                                              ? EditDistanceCase::AsciiInsensitive
+                                              : EditDistanceCase::Sensitive;
     StringView best;
     usize bestDistance = maxDistance + 1;
     for (const Entry& entry : entries_[DictionaryKindIndex(kind)]) {
@@ -144,8 +199,7 @@ StringView LiteralDictionary::Nearest(LiteralKind kind, StringView name,
             return candidate; // 대소문자만 다르다
         }
 
-        const usize distance =
-            EditDistance(candidate, name, maxDistance, EditDistanceCase::Sensitive);
+        const usize distance = EditDistance(candidate, name, maxDistance, distanceCase);
         if (distance < bestDistance) {
             best = candidate;
             bestDistance = distance;
@@ -174,6 +228,7 @@ public:
         }
 
         out_.redirects_.Clear();
+        out_.assetKeys_.Clear();
         out_.source_ = id_;
 
         JsonDocument document(allocator_);
@@ -196,7 +251,7 @@ public:
         }
 
         constexpr StringView Required[] = {"format"};
-        CheckKeys(root, "literal dictionary", DictionaryRootKeys, Required);
+        CheckKeys(root, "a literal dictionary", DictionaryRootKeys, Required);
         const JsonValue format = root.Find("format");
         if (format.IsValid()) {
             const auto number = format.TryGetInt64();
@@ -208,9 +263,12 @@ public:
         ReadNames(root, "tags", LiteralKind::Tag, true);
         ReadNames(root, "actions", LiteralKind::Action, false);
         ReadCVars(root);
-        for (usize kind = 0; kind < DictionaryKindIndex(LiteralKind::Count); ++kind) {
+        ReadAssets(root);
+        for (usize kind = 0; kind < DictionaryKindIndex(LiteralKind::Asset); ++kind) {
             SortAndCheck(out_.entries_[kind], "name");
         }
+
+        SortAssets();
 
         SortAndCheck(out_.redirects_, "redirect");
         CheckRedirects();
@@ -274,6 +332,7 @@ private:
         Report(span, message.View(), "");
     }
 
+    // object의 key를 allowed·required와 대조한다. what은 관사를 포함한 명사구다("an asset entry").
     void CheckKeys(JsonValue object, StringView what, Span<const StringView> allowed,
                    Span<const StringView> required) noexcept {
         for (usize index = 0; index < object.Size(); ++index) {
@@ -285,7 +344,7 @@ private:
 
             if (!known) {
                 StringBuilder<DictionaryMessageInlineBytes> after(allocator_);
-                after.Append("is not a key of a ").Append(what).Append(".");
+                after.Append("is not a key of ").Append(what).Append(".");
                 if (after.HasFailed()) {
                     error_ = after.Status().Error();
                     return;
@@ -298,7 +357,7 @@ private:
         for (const StringView key : required) {
             if (!object.Find(key).IsValid()) {
                 StringBuilder<DictionaryMessageInlineBytes> after(allocator_);
-                after.Append("is missing from a ").Append(what).Append(".");
+                after.Append("is missing from ").Append(what).Append(".");
                 if (after.HasFailed()) {
                     error_ = after.Status().Error();
                     return;
@@ -322,7 +381,8 @@ private:
         return true;
     }
 
-    // 이름 문자열 하나다(비어 있지 않은 문자열). 없는 key는 CheckKeys가 이미 알렸다.
+    // 이름 문자열 하나다(비어 있지 않은 문자열). what은 문장 첫머리의 명사구다("An asset path").
+    // 없는 key는 CheckKeys가 이미 알렸다.
     bool NameOf(JsonValue value, StringView what, StringView& out) noexcept {
         if (!value.IsValid()) {
             return false;
@@ -330,7 +390,7 @@ private:
 
         if (!value.IsString() || value.GetString().IsEmpty()) {
             StringBuilder<DictionaryMessageInlineBytes> message(allocator_);
-            message.Append("A ").Append(what).Append(" must be a non-empty string.");
+            message.Append(what).Append(" must be a non-empty string.");
             if (message.HasFailed()) {
                 error_ = message.Status().Error();
                 return false;
@@ -365,7 +425,7 @@ private:
         }
 
         constexpr StringView Required[] = {"names"};
-        CheckKeys(section, "name section",
+        CheckKeys(section, "a name section",
                   redirects ? Span<const StringView>(DictionaryNameSectionKeys)
                             : Span<const StringView>(DictionaryActionSectionKeys),
                   Required);
@@ -377,7 +437,7 @@ private:
                 for (usize index = 0; index < names.Size() && error_ == ErrorCode::None; ++index) {
                     StringView name;
                     Entry entry;
-                    if (NameOf(names.At(index), "name", name) &&
+                    if (NameOf(names.At(index), "A name", name) &&
                         Store(name, entry.offset, entry.length)) {
                         entry.span = SpanOf(names.At(index));
                         Push(out_.entries_[DictionaryKindIndex(kind)], entry);
@@ -403,12 +463,12 @@ private:
                 continue;
             }
 
-            CheckKeys(item, "redirect", DictionaryRedirectKeys, DictionaryRedirectKeys);
+            CheckKeys(item, "a redirect", DictionaryRedirectKeys, DictionaryRedirectKeys);
             StringView from;
             StringView to;
             Entry entry;
-            if (NameOf(item.Find("from"), "redirect 'from'", from) &&
-                NameOf(item.Find("to"), "redirect 'to'", to) &&
+            if (NameOf(item.Find("from"), "A redirect 'from'", from) &&
+                NameOf(item.Find("to"), "A redirect 'to'", to) &&
                 Store(from, entry.offset, entry.length) &&
                 Store(to, entry.targetOffset, entry.targetLength)) {
                 entry.span = SpanOf(item.Find("from"));
@@ -439,7 +499,7 @@ private:
                 continue;
             }
 
-            CheckKeys(item, "CVar entry", DictionaryCVarKeys, DictionaryCVarKeys);
+            CheckKeys(item, "a CVar entry", DictionaryCVarKeys, DictionaryCVarKeys);
             const JsonValue type = item.Find("type");
             LiteralValueType valueType = LiteralValueType::None;
             if (type.IsValid() && type.IsString()) {
@@ -456,11 +516,107 @@ private:
 
             StringView name;
             Entry entry;
-            if (NameOf(item.Find("name"), "CVar name", name) &&
+            if (NameOf(item.Find("name"), "A CVar name", name) &&
                 Store(name, entry.offset, entry.length)) {
                 entry.type = valueType;
                 entry.span = SpanOf(item.Find("name"));
                 Push(out_.entries_[kind], entry);
+            }
+        }
+    }
+
+    // `assets` 절: [{ "path": "/Game/P1", "type": "PrefabAsset" }](29.34절 c5-D3). 경로는 쿠킹
+    // 경로 규칙(Core TryMakeNamePathKey, 구성 요소 둘 이상)을 지키고 키를 함께 둔다.
+    void ReadAssets(JsonValue root) noexcept {
+        const JsonValue section = root.Find("assets");
+        if (!section.IsValid() || error_ != ErrorCode::None) {
+            return;
+        }
+
+        const usize kind = DictionaryKindIndex(LiteralKind::Asset);
+        out_.present_[kind] = true;
+        out_.sections_[kind] = SpanOf(section);
+        if (!section.IsArray()) {
+            ReportAt(section, "'assets' must be an array.");
+            return;
+        }
+
+        for (usize index = 0; index < section.Size() && error_ == ErrorCode::None; ++index) {
+            const JsonValue item = section.At(index);
+            if (!item.IsObject()) {
+                ReportAt(item, "An asset entry must be an object with 'path' and 'type'.");
+                continue;
+            }
+
+            CheckKeys(item, "an asset entry", DictionaryAssetKeys, DictionaryAssetKeys);
+            StringView path;
+            StringView type;
+            const bool hasPath = NameOf(item.Find("path"), "An asset path", path);
+            const bool hasType = NameOf(item.Find("type"), "An asset type", type);
+            if (!hasPath || !hasType || error_ != ErrorCode::None) {
+                continue;
+            }
+
+            StringBuilder<AssetKeyInlineBytes> key(allocator_);
+            auto made = TryMakeNamePathKey(path, allocator_, key);
+            if (!made && made.Error() != ErrorCode::InvalidArgument) {
+                error_ = made.Error();
+                return;
+            }
+
+            if (!made || made.Value() < AssetPathMinComponents) {
+                ReportAt(item.Find("path"), "An asset path is '/'-separated name components, as in "
+                                            "'/Game/Props/Door'.");
+                continue;
+            }
+
+            Entry entry;
+            if (Store(path, entry.offset, entry.length) &&
+                Store(type, entry.targetOffset, entry.targetLength) &&
+                Store(key.View(), entry.keyOffset, entry.keyLength)) {
+                entry.span = SpanOf(item.Find("path"));
+                Push(out_.entries_[kind], entry);
+            }
+        }
+    }
+
+    // 에셋 경로를 byte 순으로 두고, 키 순 번호를 만들어 같은 키(대소문자만 다른 경로 포함)를
+    // 알린다(뒤쪽 위치).
+    void SortAssets() noexcept {
+        if (error_ != ErrorCode::None) {
+            return;
+        }
+
+        Array<Entry>& assets = out_.entries_[DictionaryKindIndex(LiteralKind::Asset)];
+        const LiteralDictionary& dictionary = out_;
+        algo::Sort(assets.View(), [&dictionary](const Entry& left, const Entry& right) noexcept {
+            const int order = StringView::CompareBytes(dictionary.Text(left.offset, left.length),
+                                                       dictionary.Text(right.offset, right.length));
+            return order != 0 ? order < 0 : left.span.begin < right.span.begin;
+        });
+        if (auto resized = out_.assetKeys_.TryResize(assets.Size()); !resized) {
+            error_ = resized.Error();
+            return;
+        }
+
+        for (usize index = 0; index < assets.Size(); ++index) {
+            out_.assetKeys_[index] = static_cast<uint32>(index);
+        }
+
+        algo::Sort(
+            out_.assetKeys_.View(), [&dictionary, &assets](uint32 left, uint32 right) noexcept {
+                const int order = StringView::CompareBytes(
+                    dictionary.Text(assets[left].keyOffset, assets[left].keyLength),
+                    dictionary.Text(assets[right].keyOffset, assets[right].keyLength));
+                return order != 0 ? order < 0 : assets[left].span.begin < assets[right].span.begin;
+            });
+        for (usize index = 1; index < out_.assetKeys_.Size(); ++index) {
+            const Entry& previous = assets[out_.assetKeys_[index - 1]];
+            const Entry& entry = assets[out_.assetKeys_[index]];
+            if (out_.Text(entry.keyOffset, entry.keyLength) ==
+                out_.Text(previous.keyOffset, previous.keyLength)) {
+                ReportNamed(entry.span, "The asset path", out_.Text(entry.offset, entry.length),
+                            "appears twice.");
             }
         }
     }

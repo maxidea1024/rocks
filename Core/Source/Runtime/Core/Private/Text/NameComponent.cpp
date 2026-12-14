@@ -218,6 +218,40 @@ Result<void> TryMakeNameComponentKey(StringView component, StringBuilderBase& ou
     return Result<void>::Success();
 }
 
+Result<usize> TryMakeNamePathKey(StringView path, Allocator& scratch,
+                                 StringBuilderBase& key) noexcept {
+    const usize bytes = path.ByteCount();
+    if (bytes == 0 || path.Data()[0] != '/') {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    usize components = 0;
+    usize begin = 1;
+    for (usize index = 1; index <= bytes; ++index) {
+        if (index < bytes && path.Data()[index] != '/') {
+            continue;
+        }
+
+        const StringView component(path.Data() + begin, index - begin);
+        if (auto valid = ValidateNameComponent(component, scratch); !valid) {
+            return Result<usize>::Failure(valid.Error());
+        }
+
+        if (auto slash = key.TryAppendAscii('/'); !slash) {
+            return Result<usize>::Failure(slash.Error());
+        }
+
+        if (auto made = TryMakeNameComponentKey(component, key); !made) {
+            return Result<usize>::Failure(made.Error());
+        }
+
+        ++components;
+        begin = index + 1;
+    }
+
+    return Result<usize>::Success(components);
+}
+
 namespace {
 
 // 정리에서 받지 않는 code point를 바꾸는 문자다.
