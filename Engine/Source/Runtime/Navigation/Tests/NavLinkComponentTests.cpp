@@ -105,6 +105,8 @@ constexpr double BroadcastFarY = 800.0;
 constexpr uint32 BroadcastBeforeTicks = 29;
 constexpr uint32 BroadcastAfterTicks = 2;
 constexpr uint32 BroadcastQuietTicks = 40;
+// 중점 갈래의 짧은 link 반 길이다(두 끝 거리 40 ≤ 200 × 0.25).
+constexpr double BroadcastShortHalf = 20.0;
 
 // 엔진 기본과 같은 이름의 충돌 profile이다(경계 volume·link 컴포넌트 NoCollision, 상자는 클래스
 // 기본 OverlapAllDynamic에서 BlockAll로 바꾼다 — 떨어짐 trace가 상자만 맞는다).
@@ -817,6 +819,17 @@ TEST(NavLinkCustomComponent_Broadcast) {
     REQUIRE(world.BeginPlay().IsOk());
     REQUIRE(world.Tick(TickSeconds).IsOk());
 
+    // 반경이 0이면 아무도 모으지 않는다(filter는 빈 목록으로 불린다 — UE ExecuteIfBound).
+    CHECK(world.With<NavLinkCustomComponent>(link, [](NavLinkCustomComponent& value) noexcept {
+        value.SetBroadcastData(0.0, CollisionChannel::Pawn, 0.0);
+        value.SetEnabled(false);
+        value.SetEnabled(true);
+        value.SetBroadcastData(BroadcastRadius, CollisionChannel::Pawn, BroadcastInterval);
+    }));
+    CHECK(received.calls == 1u);
+    CHECK(received.count == 0u);
+    received.calls = 0;
+
     CHECK(world.With<NavLinkCustomComponent>(
         link, [](NavLinkCustomComponent& value) noexcept { value.SetEnabled(false); }));
     CHECK(received.calls == 1u);
@@ -844,6 +857,17 @@ TEST(NavLinkCustomComponent_Broadcast) {
     }
 
     CHECK(received.calls == 2u);
+
+    // 짧은 link(두 끝 거리 ≤ 반경 × 0.25)는 중점 하나에서 모은다 — 가운데 Actor만이다.
+    CHECK(world.With<NavLinkCustomComponent>(link, [](NavLinkCustomComponent& value) noexcept {
+        value.SetLinkData(Vec3d(-BroadcastShortHalf, 0.0, LinkLowZ),
+                          Vec3d(BroadcastShortHalf, 0.0, LinkLowZ), NavLinkDirection::BothWays);
+        value.SetBroadcastData(BroadcastRadius, CollisionChannel::Pawn, 0.0);
+        value.SetEnabled(false);
+    }));
+    CHECK(received.calls == 3u);
+    CHECK(received.count == 1u);
+    CHECK(received.count == 1u && received.agents[0] == agents[2]);
     REQUIRE(world.Shutdown());
     fixture.world.Reset();
     CHECK(fixture.types.Unregister(agentType.Value()).IsOk());

@@ -1326,6 +1326,159 @@ TEST(PathFollowing_CustomLinkMove) {
         [&](PathFollowingComponent& value) noexcept { value.AbortMove(agent.ai, 0); }));
 }
 
+// smart link 바꾸기(AiRuntime 10.6절 — UE StartUsingCustomLink): 사용자 이동 중에 다음 link를
+// 시작하면 앞 link를 강제로 끝내고, 등록되지 않은 id(null link)도 앞 link를 끝낸다. 처리기 없는
+// link는 알림만이라 지금 link가 비지만 움직이는 agent로 남는다(UE와 같다). 처리기 안에서 바로
+// ResumePathFollowing을 불러도 link가 끝난다.
+TEST(PathFollowing_CustomLinkSwitching) {
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const Agent agent = SpawnAgent(world, Vec3d(0.0, NavLineY, 0.0));
+    REQUIRE(!agent.pathFollowing.IsNull());
+    struct SmartLinkPair {
+        ObjectHandle proxy;
+        ObjectHandle link;
+        NavLinkId id;
+    };
+    auto spawnProxy = [&]() noexcept {
+        SmartLinkPair pair;
+        auto proxy = world.SpawnActor<NavLinkProxy>();
+        if (!proxy) {
+            return pair;
+        }
+
+        pair.proxy = proxy.Value();
+        auto smart = world.With<NavLinkProxy>(pair.proxy, [](NavLinkProxy& value) noexcept {
+            return value.SmartLinkComponentHandle();
+        });
+        pair.link = smart ? smart.Value() : ObjectHandle();
+        auto id = world.With<NavLinkCustomComponent>(
+            pair.link,
+            [](NavLinkCustomComponent& value) noexcept { return value.NavLinkCustomId(); });
+        pair.id = id ? id.Value() : NavLinkId{};
+        return pair;
+    };
+    const SmartLinkPair first = spawnProxy();
+    const SmartLinkPair second = spawnProxy();
+    REQUIRE(first.id.IsValid() && second.id.IsValid());
+    // 처리기 없는 link다(proxy가 아닌 Actor의 컴포넌트).
+    auto plainActor = world.SpawnActor<NavLinkProxy>();
+    REQUIRE(plainActor);
+    auto plainAdded = world.AddComponent<NavLinkCustomComponent>(plainActor.Value());
+    REQUIRE(plainAdded);
+    const ObjectHandle plain = plainAdded.Value();
+    auto plainId = world.With<NavLinkCustomComponent>(
+        plain, [](NavLinkCustomComponent& value) noexcept { return value.NavLinkCustomId(); });
+    REQUIRE(plainId && plainId.Value().IsValid());
+
+    auto current = [&]() noexcept {
+        auto value = world.With<PathFollowingComponent>(
+            agent.pathFollowing,
+            [](PathFollowingComponent& follower) noexcept { return follower.CurrentCustomLink(); });
+        return value ? value.Value() : ObjectHandle();
+    };
+    auto movingOn = [&](ObjectHandle link) noexcept {
+        auto value = world.With<NavLinkCustomComponent>(
+            link,
+            [](NavLinkCustomComponent& component) noexcept { return component.HasMovingAgents(); });
+        return value && value.Value();
+    };
+    auto nextIndex = [&]() noexcept {
+        auto value = world.With<PathFollowingComponent>(
+            agent.pathFollowing,
+            [](PathFollowingComponent& follower) noexcept { return follower.NextPathIndex(); });
+        return value ? value.Value() : int64{-1};
+    };
+    // 점 i(1부터)가 ids[i − 1] link 시작이고 x 간격 200인 직선 경로다.
+    auto linkPath = [&](std::initializer_list<NavLinkId> ids) noexcept {
+        NavPath path(fixture.allocator);
+        CHECK(path.points.TryPushBack(NavPathPoint{Vec3d(0.0, NavLineY, 0.0)}));
+        double x = 0.0;
+        for (const NavLinkId id : ids) {
+            x += 200.0;
+            NavPathPoint point{Vec3d(x, NavLineY, 0.0)};
+            point.flags = NavPathPointOffMeshLink;
+            point.customLinkId = id;
+            CHECK(path.points.TryPushBack(point));
+        }
+
+        CHECK(path.points.TryPushBack(NavPathPoint{Vec3d(x + 200.0, NavLineY, 0.0)}));
+        return path;
+    };
+    // 점 index를 시작으로 하는 구간에 들 때까지 돈다.
+    auto runUntilSegment = [&](int64 index) noexcept {
+        for (int frame = 0; frame < MaxMoveFrames && nextIndex() <= index; ++frame) {
+            fixture.Frames(1);
+        }
+    };
+
+    // 첫 link 사용자 이동 중 둘째 link가 시작하면 첫 link를 끝낸다.
+    REQUIRE(Request(world, agent, AiMoveRequest::ToLocation(Vec3d(600.0, NavLineY, 0.0)),
+                    linkPath({first.id, second.id}))
+                .IsValid());
+    runUntilSegment(1);
+    CHECK(current() == first.link);
+    CHECK(movingOn(first.link));
+    runUntilSegment(2);
+    CHECK(current() == second.link);
+    CHECK(!movingOn(first.link));
+    CHECK(movingOn(second.link));
+    RunUntilIdle(fixture, world, agent);
+    CHECK(current().IsNull());
+    CHECK(!movingOn(second.link));
+
+    // 등록되지 않은 id(null link)도 앞 link를 끝낸다.
+    TeleportFeet(world, agent, Vec3d(0.0, NavLineY, 0.0));
+    REQUIRE(Request(world, agent, AiMoveRequest::ToLocation(Vec3d(600.0, NavLineY, 0.0)),
+                    linkPath({first.id, NavLinkId{0xfffffff0u}}))
+                .IsValid());
+    runUntilSegment(1);
+    CHECK(current() == first.link);
+    runUntilSegment(2);
+    CHECK(current().IsNull());
+    CHECK(!movingOn(first.link));
+    RunUntilIdle(fixture, world, agent);
+
+    // 처리기 없는 link는 알림만이다(지금 link는 비고 움직이는 agent로 남는다 — UE와 같다).
+    TeleportFeet(world, agent, Vec3d(0.0, NavLineY, 0.0));
+    REQUIRE(Request(world, agent, AiMoveRequest::ToLocation(Vec3d(400.0, NavLineY, 0.0)),
+                    linkPath({plainId.Value()}))
+                .IsValid());
+    runUntilSegment(1);
+    CHECK(current().IsNull());
+    CHECK(movingOn(plain));
+    RunUntilIdle(fixture, world, agent);
+
+    // 처리기 안에서 바로 ResumePathFollowing을 부른다(재진입).
+    struct Reentry {
+        World* world = nullptr;
+        ObjectHandle proxy;
+        int32 count = 0;
+    } reentry{&world, first.proxy, 0};
+    Reentry* const sink = &reentry;
+    CHECK(world.With<NavLinkProxy>(first.proxy, [sink](NavLinkProxy& value) noexcept {
+        CHECK(value.onSmartLinkReached
+                  .TryAddLambda([sink](WeakObjectRef<Actor> mover, Vec3d) noexcept {
+                      ++sink->count;
+                      CHECK(sink->world->With<NavLinkProxy>(
+                          sink->proxy, [&](NavLinkProxy& linkProxy) noexcept {
+                              linkProxy.ResumePathFollowing(mover.Handle());
+                          }));
+                  })
+                  .IsOk());
+    }));
+    TeleportFeet(world, agent, Vec3d(0.0, NavLineY, 0.0));
+    REQUIRE(Request(world, agent, AiMoveRequest::ToLocation(Vec3d(400.0, NavLineY, 0.0)),
+                    linkPath({first.id}))
+                .IsValid());
+    runUntilSegment(1);
+    CHECK(reentry.count == 1);
+    CHECK(current().IsNull());
+    CHECK(!movingOn(first.link));
+    CHECK(RunUntilIdle(fixture, world, agent) < MaxMoveFrames);
+}
+
 // AiRuntime 4.10절: 이동이 끝나면 주인 Controller의 brain에 MoveFinished(보낸 경로 추종·요청 id·
 // 성공 여부·결과 표지 하위 8 bit)를 보낸다. brain은 다음 처리 때 관찰자에 보낸다.
 TEST(PathFollowing_MoveFinishedMessage) {

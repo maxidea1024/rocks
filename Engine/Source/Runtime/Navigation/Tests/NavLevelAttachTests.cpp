@@ -19,6 +19,9 @@
 #include <Navigation/NavLink.generated.h>
 #include <Navigation/NavLinkComponent.generated.h>
 #include <Navigation/NavLinkComponent.h>
+#include <Navigation/NavLinkCustomComponent.generated.h>
+#include <Navigation/NavLinkCustomComponent.h>
+#include <Navigation/NavLinkSourceComponent.generated.h>
 #include <Navigation/NavLinkProxy.generated.h>
 #include <Navigation/NavLinkProxy.h>
 #include <Navigation/NavMeshTileBytes.h>
@@ -36,6 +39,7 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
+#include <World/Navigation/INavLinkCustom.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -416,6 +420,102 @@ const Vec3d ShiftedLevel(4.0 * DefaultTileWidth, -2.0 * DefaultTileWidth, 500.0)
 constexpr double HeightTolerance = 20.0;
 
 } // namespace
+
+// smart link 레벨 데이터 장면: 좁은 다리(지날 수 없음) 위 틈을 건너는 smart link다. 두 World가 같은
+// Entity ID로 proxy를 놓으면 같은 link id다(저장 id는 subobject 이름에서 정해진다 —
+// AiRuntime 10.4절).
+constexpr double SmartLevelLinkX = 250.0;
+constexpr double SmartLevelLinkZ = 10.0;
+const Guid SmartLevelLinkEntity{0x534d4c4b454e5459ull, 1};
+
+// 영구 Level에 smart link proxy를 놓는다(관여·켬). smart link 컴포넌트다(실패면 빈 handle).
+ObjectHandle SpawnSmartLevelLink(AttachFixture& fixture, bool enabled) noexcept {
+    SpawnParams params;
+    params.entityGuid = SmartLevelLinkEntity;
+    auto proxy = fixture.world->SpawnActor<NavLinkProxy>(params);
+    if (!proxy) {
+        return {};
+    }
+
+    ObjectHandle root;
+    ObjectHandle smart;
+    (void)fixture.world->With<NavLinkProxy>(proxy.Value(), [&](NavLinkProxy& value) noexcept {
+        root = value.LinkComponentHandle();
+        smart = value.SmartLinkComponentHandle();
+    });
+    auto cleared = fixture.world->With<NavLinkComponent>(
+        root, [](NavLinkComponent& value) noexcept { return value.SetLinks({}).IsOk(); });
+    auto placed = fixture.world->With<NavLinkCustomComponent>(
+        smart, [enabled](NavLinkCustomComponent& link) noexcept {
+            link.SetLinkData(Vec3d(-SmartLevelLinkX, 0.0, SmartLevelLinkZ),
+                             Vec3d(SmartLevelLinkX, 0.0, SmartLevelLinkZ),
+                             NavLinkDirection::BothWays);
+            link.SetNavigationRelevancy(true);
+            link.SetEnabled(enabled);
+        });
+    return cleared && cleared.Value() && placed ? smart : ObjectHandle{};
+}
+
+Array<uint8> SmartLinkLevelData(bool enabled) noexcept {
+    return LevelData(FloorsBox, [enabled](AttachFixture& f) noexcept {
+        return f.AddFloors(NarrowBridge) && !SpawnSmartLevelLink(f, enabled).IsNull();
+    });
+}
+
+void SetSmartLevelLinkEnabled(AttachFixture& fixture, ObjectHandle link, bool enabled) noexcept {
+    CHECK(fixture.world->With<NavLinkCustomComponent>(
+        link, [enabled](NavLinkCustomComponent& value) noexcept { value.SetEnabled(enabled); }));
+}
+
+// 레벨 데이터의 smart link(Docs/Design/Navigation 6.11절 ND48·ND49): 켬·끔과 관계없이 같은 byte로
+// 쓴다. 주인 없이 붙이면 닫혀 있고 편입 끝에 Warning 한 번이다. 같은 id의 link가 있으면 열리고,
+// 떼었다 다시 붙인 tile은 붙이는 자리에서 표의 지금 상태로 칠해진다.
+TEST(NavLevelAttach_SmartLinkPaints) {
+    const Array<uint8> open = SmartLinkLevelData(true);
+    const Array<uint8> closed = SmartLinkLevelData(false);
+    REQUIRE(!open.IsEmpty());
+    CHECK(SameBytes(open, closed));
+
+    {
+        CapturedWarnings warnings("with no registered link");
+        REQUIRE(warnings.ready);
+        LogInstallScope installed(warnings.logs);
+        AttachFixture fixture;
+        REQUIRE(fixture.ready);
+        const ObjectHandle level = fixture.AdoptLevel(open.View());
+        REQUIRE(!level.IsNull());
+        fixture.FinishAdoption(level);
+        CHECK(warnings.Count() == 1u);
+        REQUIRE(fixture.world->BeginPlay());
+        REQUIRE(fixture.Tick());
+        CHECK(!Crosses(*fixture.world->GetNavigationSystem()));
+    }
+
+    AttachFixture fixture;
+    REQUIRE(fixture.ready);
+    const ObjectHandle link = SpawnSmartLevelLink(fixture, true);
+    REQUIRE(!link.IsNull());
+    ObjectHandle level = fixture.AdoptLevel(open.View());
+    REQUIRE(!level.IsNull());
+    fixture.FinishAdoption(level);
+    REQUIRE(fixture.world->BeginPlay());
+    REQUIRE(fixture.Tick());
+    NavigationSystem& navigation = *fixture.world->GetNavigationSystem();
+    CHECK(Crosses(navigation));
+    SetSmartLevelLinkEnabled(fixture, link, false);
+    CHECK(!Crosses(navigation));
+
+    // 떼고 켠 뒤 다시 붙이면 붙이는 자리에서 표의 지금 상태(켬)로 칠한다 — 저장 byte는 Null이라
+    // 칠하기 없이는 닫혀 있다(Tick 없이 본다).
+    REQUIRE(fixture.world->DestroyLevel(level));
+    SetSmartLevelLinkEnabled(fixture, link, true);
+    level = fixture.AdoptLevel(open.View());
+    REQUIRE(!level.IsNull());
+    fixture.FinishAdoption(level);
+    CHECK(Crosses(navigation));
+    SetSmartLevelLinkEnabled(fixture, link, false);
+    CHECK(!Crosses(navigation));
+}
 
 TEST(NavLevelAttach_DataReplacesGeometryBuild) {
     const Array<uint8> wide = BridgeData(WideBridge);

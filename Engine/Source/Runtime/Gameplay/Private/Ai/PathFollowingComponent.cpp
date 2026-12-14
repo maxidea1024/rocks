@@ -356,6 +356,12 @@ AiRequestId PathFollowingComponent::RequestMove(const AiMoveRequest& request, Na
         UpdateDecelerationData();
         SetStatus(PathFollowingStatus::Moving);
         SetMoveSegment(DetermineStartingPathPoint());
+        // 시작 점 smart link의 처리기가 이 안에서 새 요청·중단을 했으면 옛 요청 뒤처리를 하지
+        // 않는다(AiRuntime 10.6절).
+        if (currentRequestId_ != moveId) {
+            return moveId;
+        }
+
         WatchCurrentPath();
         // 목표 이동 관찰(UE SetGoalActorObservation — 다시 찾기 질의가 있는 요청만).
         if (hasRepathQuery_ && !destinationActor_.IsNull()) {
