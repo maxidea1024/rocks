@@ -73,6 +73,19 @@ public:
         return moveResult_;
     }
 
+    // 끝 결과가 Success인지다(UE WasMoveSuccessful).
+    bool WasMoveSuccessful() const noexcept {
+        return moveResult_ == PathFollowingResultCode::Success;
+    }
+
+    // 지금 요청으로 이동한다(UE ConditionalPerformMove — Rocks는 미루기가 없어 바로 PerformMove,
+    // Docs/Design/AiRuntime 7.9절 2). SetUp으로 요청을 바꾼 Active task를 다시 움직일 때 쓴다
+    // (behavior tree MoveTo가 key 값이 바뀌면 부른다 — 8.12절).
+    //   if (task->IsActive()) { task->ConditionalPerformMove(); }
+    void ConditionalPerformMove() noexcept {
+        PerformMove();
+    }
+
     bool UsesContinuousGoalTracking() const noexcept {
         return continuousTracking_;
     }

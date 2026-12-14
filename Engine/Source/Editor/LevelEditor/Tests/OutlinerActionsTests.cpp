@@ -13,13 +13,17 @@
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/Lights/PointLight.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 // Outliner 동작 흐름 시험이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.5절 세부 11
 // ST9a4a): 이름 검사(빈 이름·공백·상한·자르기), 이름 바꾸기(범위 "Rename Actor"·undo·같은 이름은
 // 기록 없음·검사 거부·revision 충돌), 지우기(undo·빈 목록), 고르기, 부착 판정(자기·자손·루트 없음·
-// 이미 붙음·빈 목록)과 Attach·Detach(한 범위·undo 하나·붙은 것만 떼기).
+// 이미 붙음·빈 목록)과 Attach·Detach(한 범위·undo 하나·붙은 것만 떼기). 배치(36장 36.3절 15
+// PA2b): 겹치지 않는 label(끝 숫자·대소문자·ignore·파괴 대기·9자리·상한, 빈 label은 타입 이름·앞
+// 0·처음 비는 번호), PlaceActor(범위 "Create Actor"·선택·Empty Actor 루트·undo 하나·Tryout·빈
+// 이름·revision 충돌·중간 실패 취소·열린 레벨 없음).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -366,6 +370,182 @@ TEST(OutlinerActions_AttachAndDetachAreOneStep) {
     REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
     CHECK(fixture.ParentOf(first).IsNull());
     CHECK(fixture.ParentOf(second).IsNull());
+}
+
+TEST(OutlinerActions_MakeUniqueLabel) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle light = fixture.Spawn("PointLight");
+    REQUIRE(!fixture.Spawn("Light5").IsNull());
+    REQUIRE(!fixture.Spawn("Box").IsNull());
+    REQUIRE(!fixture.Spawn("Box2").IsNull());
+    REQUIRE(!fixture.Spawn("A1234567890").IsNull());
+    REQUIRE(!light.IsNull());
+    World& world = *fixture.world;
+    String label(fixture.allocator);
+
+    // 비어 있으면 그대로다.
+    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "Lamp", {}, label));
+    CHECK(label.View() == "Lamp");
+    // 겹치면 끝 숫자가 없을 때 2부터다(UE SetActorLabelUnique).
+    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "PointLight", {}, label));
+    CHECK(label.View() == "PointLight2");
+    // 비교는 ASCII 대소문자 무시다(철자는 base를 따른다).
+    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "pointlight", {}, label));
+    CHECK(label.View() == "pointlight2");
+    // 끝 숫자가 있으면 그 다음부터다.
+    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "Light5", {}, label));
+    CHECK(label.View() == "Light6");
+    // 다음 번호도 겹치면 더 올린다.
+    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "Box", {}, label));
+    CHECK(label.View() == "Box3");
+    // ignore의 label은 겹침으로 보지 않는다(이름 바꾸기의 자기 자신).
+    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "PointLight", light, label));
+    CHECK(label.View() == "PointLight");
+    // 끝 숫자가 9자리를 넘으면 숫자가 없는 것으로 보고 뒤에 붙인다.
+    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "A1234567890", {}, label));
+    CHECK(label.View() == "A12345678902");
+
+    // 파괴 대기 Actor의 label은 겹침이 아니다.
+    REQUIRE(world.DestroyActor(light));
+    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "PointLight", {}, label));
+    CHECK(label.View() == "PointLight");
+
+    // 빈 base·상한을 넘는 결과는 InvalidArgument이고 out은 비어 있다.
+    auto empty = OutlinerActions::MakeUniqueLabel(world, "", {}, label);
+    REQUIRE(!empty);
+    CHECK(empty.Error() == ErrorCode::InvalidArgument);
+    CHECK(label.View().IsEmpty());
+    char text[Actor::MaxLabelBytes] = {};
+    for (char& at : text) {
+        at = 'a';
+    }
+
+    const StringView full(text, Actor::MaxLabelBytes);
+    REQUIRE(!fixture.Spawn(full).IsNull());
+    auto tooLong = OutlinerActions::MakeUniqueLabel(world, full, {}, label);
+    REQUIRE(!tooLong);
+    CHECK(tooLong.Error() == ErrorCode::InvalidArgument);
+    CHECK(label.View().IsEmpty());
+}
+
+TEST(OutlinerActions_MakeUniqueLabelSeesShownNames) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    // label 없는 PointLight는 Outliner에 타입 이름으로 보이므로 겹침이다(UE GetActorLabel(true)).
+    auto unnamed = world.SpawnActor<PointLight>();
+    REQUIRE(unnamed);
+    REQUIRE(!fixture.Spawn("Lamp02").IsNull());
+    REQUIRE(!fixture.Spawn("Lamp").IsNull());
+    REQUIRE(!fixture.Spawn("Light05").IsNull());
+    REQUIRE(!fixture.Spawn("Crate").IsNull());
+    REQUIRE(!fixture.Spawn("Crate3").IsNull());
+    String label(fixture.allocator);
+
+    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "PointLight", {}, label));
+    CHECK(label.View() == "PointLight2");
+    // 앞 0 있는 숫자는 만들 이름(앞 0 없음)과 다르다.
+    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "Lamp", {}, label));
+    CHECK(label.View() == "Lamp2");
+    // 끝 숫자의 앞 0은 값으로 읽는다(UE Atoi — "Light05" 다음은 "Light6").
+    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "Light05", {}, label));
+    CHECK(label.View() == "Light6");
+    // 처음 비는 번호다(뒤 번호가 있어도 앞이 비면 그것).
+    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "Crate", {}, label));
+    CHECK(label.View() == "Crate2");
+}
+
+TEST(OutlinerActions_PlaceActorRecordsOneStep) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(!fixture.Spawn("PointLight").IsNull());
+    const auto target = fixture.Target();
+    const usize before = fixture.document->History().UndoCount();
+
+    // 겹치는 label은 뒤에 숫자를 붙이고, 새 Actor 하나만 고른다.
+    auto placed = OutlinerActions::PlaceActor(target, fixture.Revision(),
+                                              ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    REQUIRE(placed.IsSuccess());
+    const ObjectHandle light = placed.created;
+    REQUIRE(!light.IsNull());
+    CHECK(fixture.IsAlive(light));
+    CHECK(fixture.Label(light).View() == "PointLight2");
+    CHECK(placed.revision == fixture.Revision());
+    CHECK(fixture.document->Selection().Count() == 1);
+    CHECK(fixture.document->Selection().Contains(light));
+    CHECK(fixture.document->History().UndoCount() == before + 1);
+    CHECK(fixture.document->History().NextUndoTitle() == OutlinerActions::PlaceTitle);
+
+    // Empty Actor는 루트 SceneComponent와 함께다(UE UActorFactoryEmptyActor).
+    auto empty = OutlinerActions::PlaceActor(target, fixture.Revision(), ObjectTypeIdOf<Actor>(),
+                                             "Actor", false);
+    REQUIRE(empty.IsSuccess());
+    const ObjectHandle actor = empty.created;
+    REQUIRE(!actor.IsNull());
+    CHECK(fixture.Label(actor).View() == "Actor");
+    auto root = fixture.world->With<Actor>(
+        actor, [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(root);
+    CHECK(!root.Value().IsNull());
+    CHECK(fixture.document->Selection().Count() == 1);
+    CHECK(fixture.document->Selection().Contains(actor));
+    CHECK(fixture.document->History().UndoCount() == before + 2);
+
+    // undo 하나가 Actor·Component·label을 함께 되돌린다.
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(!fixture.IsAlive(actor));
+    CHECK(fixture.IsAlive(light));
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(!fixture.IsAlive(light));
+    CHECK(fixture.document->History().UndoCount() == before);
+}
+
+TEST(OutlinerActions_PlaceActorRejects) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const auto target = fixture.Target();
+    const usize before = fixture.document->History().UndoCount();
+
+    // Tryout 동안은 배치하지 않는다.
+    auto tryout = OutlinerActions::PlaceActor(target, fixture.Revision(),
+                                              ObjectTypeIdOf<PointLight>(), "PointLight", true);
+    CHECK(tryout.status == CommandStatus::Rejected);
+    CHECK(tryout.issue == CommandIssue::NotPermitted);
+
+    // 빈 타입 이름은 label을 만들 수 없다.
+    auto unnamed = OutlinerActions::PlaceActor(target, fixture.Revision(),
+                                               ObjectTypeIdOf<PointLight>(), "", false);
+    CHECK(unnamed.status == CommandStatus::Rejected);
+    CHECK(unnamed.issue == CommandIssue::InvalidValue);
+
+    // 낡은 revision은 Conflict이고 아무것도 만들지 않는다.
+    auto first = OutlinerActions::PlaceActor(target, fixture.Revision(),
+                                             ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    REQUIRE(first.IsSuccess());
+    auto stale = OutlinerActions::PlaceActor(target, fixture.Revision() - 1,
+                                             ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    CHECK(stale.status == CommandStatus::Conflict);
+    CHECK(stale.created.IsNull());
+    CHECK(fixture.document->History().UndoCount() == before + 1);
+
+    // 중간 명령이 실패하면(Actor가 아닌 타입) 범위를 취소한다: 기록이 늘지 않고 범위가 닫혀 다음
+    // 배치가 된다.
+    auto wrong = OutlinerActions::PlaceActor(
+        target, fixture.Revision(), ObjectTypeIdOf<SceneComponent>(), "SceneComponent", false);
+    CHECK(!wrong.IsSuccess());
+    CHECK(wrong.created.IsNull());
+    CHECK(fixture.document->History().UndoCount() == before + 1);
+    auto after = OutlinerActions::PlaceActor(target, fixture.Revision(),
+                                             ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    REQUIRE(after.IsSuccess());
+    CHECK(fixture.Label(after.created).View() == "PointLight2");
+    CHECK(fixture.document->History().UndoCount() == before + 2);
+
+    // 열린 레벨이 없으면 UnknownDocument다.
+    const OutlinerEditTarget none{};
+    CHECK(OutlinerActions::PlaceActor(none, 0, ObjectTypeIdOf<Actor>(), "Actor", false).issue ==
+          CommandIssue::UnknownDocument);
 }
 
 TEST(OutlinerActions_InvalidTargetIsRejected) {

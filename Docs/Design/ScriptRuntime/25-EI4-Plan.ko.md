@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215, EI4c2 구현 216, EI4c3 상세 217·구현 218, EI4c4 상세 219·구현 220)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -621,7 +621,7 @@
   - 레코드 지문은 Soft 참조를 담은 byte 그대로다. 기본값 에셋이 바뀌면 지문이 바뀌고, 쿠킹 패키지는 다시 쿠킹한다(기존 규칙).
 - **c-D4 비 Optional `Soft<T>` 필드:**
   - 엔진 칸은 대상 `T`의 `SoftObjectReference`에 `FieldFlags::Required`를 단 것이다. 빈 값을 엔진이 쓰면 거부한다(`T` 자리와 같은 a2-D5 규칙 — InvalidArgument).
-  - 초기값은 `Asset(...)` Soft 리터럴이다(컴파일러가 기본값 없는 필드를 막는다 — SL 3.2절). 리터럴 make는 AssetId만 만들어 캡처된다. 레코드에 non-null Soft로 들어간다(c-D3).
+  - 초기값은 `Asset(...)` Soft 리터럴이거나 `@edit` 지정이다(SL 3.2절 — 지정 누락은 쿡 오류, 29.30절 c3-D1). 리터럴 make는 AssetId만 만들어 캡처된다. 레코드에 non-null Soft로 들어간다(c-D3).
   - 지연 표지(c-D2)를 단다.
 - **c-D5 하드 `Asset(...)` 리터럴:** 기대 타입이 에셋 `T`·`T?`인 `Asset(...)`은 ScriptAssets가 묶는다.
   - bind는 Soft 리터럴과 같다: 경로 조회(caseless — a3c-D2), 대상 타입 대조, 거부 사유. 값 번호는 (AssetId, 대상 타입) 표의 칸이고, VM 배치는 Ref 1 slot이다.
@@ -652,3 +652,134 @@
 - **ScriptRuntime(`ScriptClasses.cpp`):** `LazySoftSlots(value, element, key, 세 host 자리)`가 칸의 소프트 참조를 본다. 소프트 참조가 있고 host 값 Asset(에셋 `T`)이 없을 때 참이다. 클래스 필드와 Sparks struct 멤버의 FieldFlags에 그때 `LazyLoad`를 더한다(c-D2).
 - **시험:** `ScriptAssets_SoftFieldsAreLazy`(필드 `Soft<T>?`·`Array<Soft<T>>`·`Set<Soft<T>>`·`Map<string, Soft<T>>`는 LazyLoad, `Map<Soft<T>, T>`·`T?`·struct 필드는 아님, struct 멤버 `Soft<T>?`는 LazyLoad·`T?`는 아님).
 - **확인:** ScriptAssets_SoftFieldsAreLazy, Script 293 — 모두 통과.
+
+### 29.29 EI4c2 구현(개정 216)
+
+- **ObjectRuntime(`Object/ClassDefaults.h`·`TypeLease.cpp`):** `ClassDefaultsSoftReference{asset, effectiveFlags, stepCount, fieldIds[MaxPropertyPathSteps]}` — 대상 AssetId, 그 위치의 유효 플래그(EditorOnly·Required), 값 경로 단계마다의 필드 ID(원소·key 단계는 그 컨테이너 필드 ID). `ClassDefaults::SoftReferences(configuration)`이 구성마다 목록을 내준다(encode 순). 게시 블록은 상태 → Soft 목록(정렬) → 레코드 byte 순이고 크기 계산은 넘침 검사를 거친다.
+  - c-D3의 "객체 경로"는 목록에 두지 않았다. 대조에 쓰는 Soft 사용은 에셋 단위다(Dependencies 행이 에셋 단위). 값 경로는 필드 ID 사슬로 둔다 — present 경로와 같은 사슬이라 덮임 판정이 바로 된다.
+- **ObjectSerialization(`ClassDefaults.cpp`):** 레코드 hook이 Soft 참조를 거부 대신 목록에 모은다. 강한·weak non-null은 그대로 `NonNullReference`다. 결정성 확인용 두 번째 encode는 버리는 목록에 모은다. 선언 subobject 레코드는 목록 없이 부르므로 Soft도 여전히 `NonNullReference`다(subobject 기본값의 Soft 대조는 소비자가 생길 때).
+- **AssetRuntime(`PackageLoad`):**
+  - `PrepareContents`가 Validate 전에 export마다 클래스 레코드를 분류해(패키지 종류로 구성 — 쿠킹은 Cooked, 원본은 Editor) Soft 목록을 둔다. 하나라도 있으면 `PackageLoadHooks::TrackPresent()`로 present 경로 수집을 켠다.
+  - `CrossCheck`는 레코드 Soft 참조 가운데 그 export의 present 경로(같거나 앞부분)에 덮이지 않은 것을 Soft 사용으로 더한 뒤 Dependencies와 대조한다(EditorOnly·Required는 유효 플래그에서).
+  - `PresentCount()`는 `collectPresent` 옵션일 때만 센다 — 대조용으로 모은 present는 차이 형식 로드의 override 집합으로 내주지 않는다.
+- **시험 fixture:** `TestSoftDefaultPart`(AssetTestFixtures — 생성자가 `SoftObjectRef<Asset> target`을 `TestSoftDefaultTarget`으로 둔다).
+- **시험:**
+  - `AssetPackage_RecordSoftReferencesMatchDependencies` — 쿠킹·원본 × 기본값 그대로(생략된 기준 Soft가 Dependencies에 있고 로드 성공)·다른 대상(파일 값이 덮어 기준 대상은 더하지 않음 — 의존에 없고 로드 성공).
+  - `ClassDefaults_ConstructorContractViolations` — Soft 필드·struct 멤버·배열 원소 레코드가 이제 성공하고 Soft 목록(대상·경로)을 확인, Soft 없는 타입은 빈 목록.
+  - `ClassDefaultsGolden` — 세 행(Soft 기본값 타입)이 실패에서 레코드 지문으로 바뀌었다.
+- **확인:** AssetPackage_ 87, ClassDefaults 29, Graph 824, Asset 636, Prefab 674, Level 224, Script 293 — 모두 통과.
+
+### 29.30 EI4c3 상세(개정 217)
+
+c-D4를 구현 기준으로 좁히고 한 곳을 바로잡는다.
+
+- **c3-D1 바로잡음 — 초기값 없는 `@edit` 필드:** 컴파일러는 기본값 없는 클래스 필드를 막지 않는다. SL 3.2절대로 `@edit`로 지정하거나 초기값을 두며, 지정 누락은 쿡 오류다. 그래서 c-D4의 "컴파일러가 막는다"는 틀렸다.
+  - 초기값 없는 `@edit var Icon: Soft<T>;`는 VM에서 모든 slot이 0이다. 엔진에서는 빈 `SoftObjectRef`로 읽힌다(편집기가 지정하기 전).
+  - 칸의 `FieldFlags::Required`가 쿡 오류를 만든다. 레코드 인코딩은 Required 검사를 끄므로 레코드는 null을 담는다. 패키지 저장·쿠킹은 `rejectMissingRequired`라 지정하지 않은 값이 저장 실패가 된다(RequiredMissing — 필드 경로).
+- **c3-D2 배치:**
+  - VM `Soft<T>`는 Scalar 2(`[AssetLo, AssetHi]`), `Soft<T>?`는 Scalar 3(`[있음, AssetLo, AssetHi]`)이다.
+  - 클래스 필드와 Sparks struct 멤버는 bytecode 칸 수로 가른다(`Class<T>`·`Class<T>?`의 1·2와 같은 방식 — 23장 27.9절 g4c1-D3).
+  - host 변환은 한 쌍이 맡는다:
+    - `ScriptHost::SoftSlotsOf(asset, count, member, slots)`(엔진 → VM).
+    - `SoftOfSlots(slots, count, member, out)`(VM → 엔진).
+    - count 3은 지금 규칙 그대로다(없음은 모든 slot 0, VM이 만들 수 없는 값은 원인 로그 뒤 거부).
+    - count 2: 엔진 → VM의 빈 id는 원인 로그 뒤 InvalidArgument다. VM → 엔진의 `[0, 0]`은 빈 참조다(c3-D1 미지정).
+- **c3-D3 클래스 필드:**
+  - 타입 표기 `Soft<…>`(끝이 `?`가 아님)·Scalar 2인 필드를 등록한다. 대상 규칙은 `Soft<T>?` 필드와 같다(대상 TypeId 있음, interface 아님, 등록됨).
+  - 엔진 칸은 대상의 `SoftObjectReference`이고 플래그는 `Required`·`LazyLoad`(c-D2)를 더한다.
+  - 엔진 쓰기의 빈 값은 Error 로그("… is a required Soft field; an empty soft reference cannot be written") 뒤 InvalidArgument이고, 값은 그대로 둔다.
+  - 등록 거부 사유 "Row and non-optional Soft: EI5"에서 Soft를 뺀다.
+- **c3-D4 Sparks struct 멤버:**
+  - `Soft<T>` 멤버(Scalar 2)를 받는다. 멤버 칸에는 `Required`를 단다.
+  - 엔진 → VM 변환과 VM → 엔진 읽기는 c3-D2의 한 쌍이다. 빈 값을 담은 엔진 struct 값을 스크립트로 넘기면 InvalidArgument다.
+- **c3-D5 기본값:**
+  - `Asset(...)` 초기값은 Soft 리터럴 make(EI4a3)가 AssetId만 만든다. 생성자가 그 값을 칸에 둔다.
+  - 레코드는 non-null Soft로 받는다(c-D3 — `ClassDefaults::SoftReferences`에 그 필드가 있다).
+- **c3-D6 시험 `ScriptAssets_RequiredSoftFields`:**
+  - 등록 표지: `Required`·`LazyLoad`.
+  - `Asset(...)` 초기값 필드: 엔진 읽기와 레코드 Soft 목록.
+  - 초기값 없는 `@edit` 필드: 빈 읽기.
+  - 쓰기: 빈 값 거부(값 유지), 다른 에셋 쓰기와 VM 읽기.
+  - struct 멤버 `Soft<T>`: 등록, 엔진 경로 읽기·쓰기, 빈 값 거부.
+
+### 29.31 EI4c3 구현(개정 218)
+
+- **SparksCompiler(`BcClasses.cpp`):** `FieldTargets`가 `Soft<T>`(Scalar 2) 필드·멤버에도 대상 TypeId를 싣는다(지금까지 3 slot만 — 2 slot 필드는 대상 없음으로 등록이 거부됐다).
+- **ScriptRuntime:**
+  - `ScriptHost.h`에 상수 `ScriptSoftSlots`(2)·`ScriptOptionalSoftSlots`(3)와 정적 `SoftSlotsOf`·`SoftOfSlots`를 더했다(c3-D2). 최상위 엔진 Soft 읽기(`FromScalars`)도 `SoftOfSlots`(count 3)를 쓴다.
+  - `ScriptClasses.cpp`:
+    - 필드 분류가 `Soft<…>` 표기·Scalar 2를 받는다(`IsRequiredSoftFieldType`). 필드 칸에 `Required`를 단다.
+    - 필드 get·set은 `field.location.slots`로 한 쌍을 부른다. 빈 쓰기는 "… is a required Soft field; an empty soft reference cannot be written to it" 뒤 InvalidArgument다.
+    - struct 멤버 칸에도 `Soft<T>`(Scalar 2)면 `Required`를 단다.
+  - `ScriptHostStruct.cpp`:
+    - 멤버 모양 검사가 Soft 멤버 2·3 slot을 받는다.
+    - 엔진 → VM은 경로 거부 뒤 `SoftSlotsOf`(멤버 slot 수)로 바꾼다. `MemberFromScalars`는 `SoftOfSlots`로 읽는다.
+- **시험:** `ScriptAssets_RequiredSoftFields`(c3-D6) — 레코드에 들어가도록 필드는 `@edit`다(`@edit`·`@save`가 없는 필드는 Transient라 레코드 밖이다).
+- **함께 고침:** `SparksBinding_WidgetEventsCompile`의 멤버 이름 `Volume`이 병합으로 생긴 엔진 `Volume` 타입과 겹쳐(S0312) `Loudness`로 바꿨다(별도 커밋).
+- **확인:** ScriptAssets_RequiredSoftFields, Script 294, Sparks 411(코퍼스 포함, 위 이름 수정 뒤 WidgetEventsCompile 재확인) — 모두 통과.
+
+### 29.32 EI4c4 상세(개정 219)
+
+c-D5·c-D6을 구현 기준으로 정한다.
+
+- **c4-D1 공급자 연결:** 하드 리터럴의 링크 이름은 대상 타입 표기다(`ScriptPack`·`PrefabAsset?` — 종류마다 다르다). 그래서 ScriptHost가 대상 TypeId로 공급자를 찾는다.
+  - 이름으로 찾은 공급자가 없고, 요청에 대상 TypeId가 있고, 종류가 `Soft`가 아니면 하드 에셋 공급자를 쓴다(종류 이름 `ScriptHardAssetLiteralKind` = "Asset").
+  - ScriptAssets bridge가 install 때 Soft 공급자와 함께 등록한다. bridge가 없으면 링크 사유는 "hard asset references are registered by the ScriptAssets bridge"다.
+- **c4-D2 bind:** Soft 리터럴과 같은 조회다(같은 함수로 묶는다 — 경로·대상 타입·거부 사유). 값 번호는 리터럴 에셋 표(Soft와 같은 표 — AssetId)의 칸이다. 배치는 Ref 1이다(`T`·`T?` 둘 다 — `T?`의 없음은 0).
+- **c4-D3 make와 미해석 칸:**
+  - 에셋 표의 같은 AssetId 칸을 돌려준다. 없으면 lease 없는 칸(미해석)을 만든다. AssetManager는 부르지 않는다.
+  - 결과는 host 값 `Asset`이다. VM `==`는 비트 비교이므로, 같은 에셋은 리터럴이든 로드 결과든 엔진 쓰기든 같은 칸이어야 한다.
+  - 할당 실패는 `call.Fail(OutOfMemory)`다(Loc 리터럴과 같다).
+- **c4-D4 해석:** `ResolveAsset(칸)`이 미해석 칸에 `AcquireResidentLease`를 부르고, 대상 타입은 bind가 이미 보았다.
+  - **성공:** 칸이 lease를 쥔다.
+  - **실패:** Error 로그 뒤 실패다. 로그는 에셋 id, 오류, 다음 사유를 담는다: "a hard asset reference is loaded by the level or prefab that holds the class; load it with Soft<T> otherwise".
+  - **해석을 부르는 자리:**
+    - `LeaseOf(value)`: 이제 비 const다. 해석에 실패하면 null이다.
+    - 엔진 쓰기 `AssetOfId`: 있는 칸이 미해석이면 해석한다(상주가 아니면 지금처럼 거부).
+    - `AdoptAsset`(로드 결과): 있는 칸이 미해석이면 새 lease를 그 칸에 넣는다.
+  - `AssetOf`·`toId`·같음은 해석하지 않는다.
+- **c4-D5 `World.Spawn`:** prefab 값의 `LeaseOf`가 null일 때 두 경우를 가른다.
+  - `AssetOf`가 id를 주면(해석 실패) `Error.SpawnFailed`다(원인은 해석 Error 로그 — `SpawnFailures`에 센다).
+  - id도 없으면(놓인 칸) 지금처럼 계약 위반 fault다.
+- **c4-D6 회수 두 단계:** 캡처된 클래스 초기값(runtime의 클래스 기록 — 9절 SR-D10)은 VM session 밖이라 `VisitRefValues`가 보지 않는다. 그 값이 가리키는 리터럴 칸이 회수되면, 뒤에 만든 instance가 놓인 칸을 받는다.
+  - `VmSession::VisitInitialRefValues(values, visit, context)`(정적)가 캡처의 Ref·Buf를 방문한다. 초안 쓰기 값(`componentValues`)은 bank를 모르므로 Ref로 본다(보수적).
+  - `ScriptRuntime::VisitCapturedRefValues(visit, context)`가 자기 클래스 기록의 캡처를 모두 방문한다.
+  - `Collect`:
+    - session 값이 표시한 칸은 그대로 둔다.
+    - 캡처만 가리키는 칸은 칸을 두고 lease만 놓는다(미해석으로 돌아간다 — 상주를 instance 없이 붙잡지 않는다).
+    - 둘 다 아니면 칸을 놓는다.
+- **c4-D7 시험:**
+  - ScriptAssets `ScriptAssets_HardLiteralSlots`:
+    - 필드 초기값과 본문의 같은 리터럴이 같은 칸이다(본문 값을 필드에 써도 엔진 읽기가 같은 id, `AssetCount` 1, lease 없음 — `Leases` 0). 에셋 값에는 Sparks `==`가 없다.
+    - 엔진 읽기는 그 id다.
+    - 캡처 칸은 instance가 없어도 회수 뒤 남는다. instance가 쥐면 표시된다.
+    - 해석 뒤 그 값을 쥔 instance가 없으면 회수가 lease를 놓는다.
+  - ScriptAssets `ScriptAssets_AssetLiteralRefusals`: 하드 자리의 없는 경로·타입 다름 사유(기존 "EI4c" 사례를 바꾼다), bridge 없는 하드 리터럴 사유.
+  - ScriptPrefab:
+    - `ScriptPrefab_HardLiteralSpawns`: 미리 상주시킨 prefab의 하드 리터럴로 `World.Spawn`이 성공한다.
+    - `ScriptPrefab_UnresolvedHardLiteralFails`: 상주가 아니면 해석 Error 로그와 `Error.SpawnFailed`(fault 없음).
+
+### 29.33 EI4c4 구현(개정 220)
+
+29.32절대로 구현했다.
+
+- **VM:** `VmSession::VisitInitialRefValues`(정적)가 캡처 값의 Ref·Buf와 초안 쓰기 값(Ref로 봄)을 방문한다.
+- **ScriptRuntime:**
+  - `ScriptRuntime::VisitCapturedRefValues`가 캡처가 있는 클래스 기록을 모두 방문한다.
+  - `ScriptHardAssetLiteralKind`("Asset")를 둔다.
+  - `BindLiteral`은 이름으로 찾은 공급자가 없고 대상 TypeId가 있으며 종류가 `Soft`가 아니면 이 공급자를 쓴다.
+  - 공급자가 없을 때 링크 사유는 "hard asset references are registered by the ScriptAssets bridge"다.
+- **ScriptAssets bridge:**
+  - Soft와 하드 bind가 `BindLiteralAsset` 하나를 쓴다.
+  - `MakeHardLiteral`은 `SlotFor(AssetId)`로 칸을 찾거나 미해석 칸을 만든다.
+  - `ResolveAsset`은 `LeaseOf`(이제 비 const)·`AssetOfId`·`AdoptAsset`에서 부른다.
+  - `AssetOfId`는 lease가 있는 칸만 바로 돌려준다. 미해석 칸은 상주 확인을 거쳐 그 칸에 lease를 넣는다.
+  - `AssetSlot.pinned`가 캡처만 가리키는 칸을 표시한다. `Collect`는 이 칸의 lease만 놓는다.
+- **ScriptPrefab:** `CallSpawn`은 `LeaseOf`가 null이고 `AssetOf`가 id를 주면 "the hard prefab reference is not resident"로 실패한다(`Error.SpawnFailed`, `SpawnFailures`에 셈).
+- **시험:**
+  - `ScriptAssets_HardLiteralSlots`(c4-D7).
+    - 엔진 lease 수는 `Pump` 뒤에 반영된다. 그래서 `Preload`의 확인 lease를 `Pump`로 놓은 뒤 기준을 잰다.
+    - 회수 뒤에도 `Pump`한 다음 센다.
+  - `ScriptAssets_AssetLiteralRefusals`: 하드 자리의 없는 경로·타입 다름 사유를 확인한다. bridge가 없을 때는 Soft·하드 리터럴 둘 다 확인한다.
+  - `ScriptPrefab_HardLiteralSpawns`·`ScriptPrefab_UnresolvedHardLiteralFails`.
+- **확인:** ScriptAssets 31, ScriptPrefab 6, Script 297, Sparks 411(코퍼스 포함) — 모두 통과.

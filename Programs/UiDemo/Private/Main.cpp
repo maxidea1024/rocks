@@ -32,11 +32,15 @@
 #include <Core/Text/NumberText.h>
 #include <Core/Text/String.h>
 #include <D3D11Graphics/D3D11Device.h>
+#include <D3D12Graphics/D3D12Device.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <GraphicsTypes/GraphicsBackend.h>
 #include <HostConfig/HostSettings.h>
 #include <MetalGraphics/MetalDevice.h>
+#include <VulkanGraphics/VulkanDevice.h>
 #include <Launch/EntryPoint.h>
 #include <Localization/TextContext.h>
+#include <TextCatalog/HostTextService.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <Localization/Loc.h>
@@ -58,6 +62,10 @@
 #include <UiWindowHost/Rendering/StandaloneShaderHost.h>
 #include <UiWindowHost/Rendering/StandaloneUiLaneProcessor.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
+
+#if UIDEMO_OPENGL
+#include <OpenGLGraphics/OpenGLDevice.h>
+#endif
 
 namespace {
 
@@ -107,7 +115,7 @@ constexpr StringView CorruptLayoutFile = "GalleryLayout.corrupt.json";
 // Docs/Design/UiToolkit RemoteImage 문서).
 constexpr StringView WebImageCacheDirectory = "Saved/UiDemo/Cache/WebImages";
 constexpr uint32 WebImageMaxDimension = 256;
-// 종료 코드다(Docs/Design/UiToolkit 16.8절 — 1–11·15는 시작 실패 공용, 12–14는 웹 이미지 시험
+// 종료 코드다(Docs/Design/UiToolkit 16.8절 — 1–11·15–17은 시작 실패 공용, 12–14는 웹 이미지 시험
 // 실행 방식: 12 RemoteImagePixelsFailed, 13·14 아래).
 constexpr int StartArgumentExitCode = 2;
 constexpr int LayoutSaveExitCode = 10;
@@ -118,6 +126,9 @@ constexpr int WebImageCatalogExitCode = 15;
 // 갤러리 콘텐츠 쿠킹이 있는데 붙이거나 읽지 못했다(self-test — 낡은 쿠킹, Docs/Design/UiToolkit
 // 41.15절 개정 22 4항).
 constexpr int GalleryCookExitCode = 16;
+// 실행 중 언어 서비스를 시작하지 못했다(엔진 폴더 없음·--culture= 값·catalog 문제 — 원인은 Error
+// 로그, Docs/Design/Localization 8.3절).
+constexpr int TextServiceExitCode = 17;
 constexpr StringView TabArgument = "--tab=";
 // 화면 캡처 높이다(긴 탭의 아래쪽까지 보려고 — 기본 GalleryHeight).
 constexpr StringView SnapshotHeightArgument = "--snapshot-height=";
@@ -128,10 +139,18 @@ constexpr StringView FrameStatsArgument = "--frame-stats";
 constexpr uint32 MaxSnapshotHeight = 8192;
 // 탭 캡처 밀도다(compact·default·comfortable — Docs/Design/UiToolkit 42.7절 UWS5).
 constexpr StringView DensityArgument = "--density=";
+// 장치 backend 선택이다(`--graphics=Vulkan` 등 — graphics::BackendName 철자, Rocks Strata와 같다.
+// Docs/Design/UiToolkit 45.7절 SH-F4d). 없으면 Metal → D3D11 순서다.
+constexpr StringView GraphicsArgument = "--graphics=";
+// OpenGL backend를 링크했는지다(Windows Release는 뺀다 — UiDemo.Build.cs).
+constexpr bool OpenGlLinked = UIDEMO_OPENGL != 0;
 
 // POSIX 종료 코드는 8비트다(256 → 0 성공으로 잘린다). 갤러리 self-test 실패 번호(Docs/Design/
 // UiToolkit 16.8절 — 250번대까지)는 로그에 그대로 남기고 종료 코드는 255로 자른다(31.2절).
 constexpr int MaxProcessExitCode = 255;
+
+// 엔진 디렉터리 경로 버퍼 크기다(TextService 루트 — FindEngineDirectory).
+constexpr usize DemoEngineDirectoryBytes = 4096;
 
 // 스냅샷용 직접 그린 창 테두리다(제목 막대 + content — 모달 창처럼 최소화·최대화 단추 없음). 실제
 // 창의 UiWindowSet::AttachChrome과 같은 부품·스타일이다(Docs/Design/UiToolkit 19.6절 — 아이콘 칸
@@ -172,11 +191,105 @@ int SelfTestExitCode(int code) noexcept {
     return code > MaxProcessExitCode ? MaxProcessExitCode : code;
 }
 
+// 실행 중 언어를 고르는 TextService를 만든다(Docs/Design/Localization 8.3절 "호스트 연결").
+// UiDemo는 설정 문맥이 없어 명령줄(--culture=)·OS만 쓰고, 사람 없는 실행(self-test·snapshot 등)은
+// 화면이 기계의 OS 언어에 따라 달라지지 않게 OS 목록도 쓰지 않는다. 엔진 디렉터리를 찾지 못하거나
+// 만들 수 없으면 Error 로그와 그 오류다.
+Result<UniquePtr<TextService>> StartDemoTextService(Span<const StringView> arguments,
+                                                    bool unattended) noexcept {
+    char engine[DemoEngineDirectoryBytes];
+    auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
+    if (!found) {
+        Log::Error(LogUiDemo, "The engine directory was not found for the text service ({Error})",
+                   ErrorCodeName(found.Error()));
+        return Result<UniquePtr<TextService>>::Failure(found.Error());
+    }
+
+    HostTextServiceDesc desc;
+    desc.engineDir = StringView(engine, found.Value());
+    desc.arguments = arguments;
+    desc.useOsLanguages = !unattended;
+    // 실패 원인은 StartHostTextService가 Error로 남겼다.
+    return StartHostTextService(desc);
+}
+
+// backend 하나로 장치를 만든다(Docs/Design/UiToolkit 45.7절 SH-F4d). 이 실행 파일에 링크하지 않은
+// backend(Windows Release의 OpenGL — UiDemo.Build.cs)와 이 플랫폼에 없는 backend는 Unsupported다.
+Result<UniquePtr<graphics::Device>>
+CreateDemoDevice(Allocator& allocator, graphics::Backend backend, const graphics::DeviceDesc& desc,
+                 graphics::DeviceCreateReport& report) noexcept {
+    switch (backend) {
+    case graphics::Backend::D3D12:
+        return graphics::CreateD3D12Device(allocator, desc, &report);
+    case graphics::Backend::D3D11:
+        return graphics::CreateD3D11Device(allocator, desc, &report);
+    case graphics::Backend::Vulkan:
+        return graphics::CreateVulkanDevice(allocator, desc, &report);
+    case graphics::Backend::Metal:
+        return graphics::CreateMetalDevice(allocator, desc, &report);
+    case graphics::Backend::OpenGL:
+#if UIDEMO_OPENGL
+        return graphics::CreateOpenGLDevice(allocator, desc, &report);
+#else
+        break;
+#endif
+    }
+
+    return Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
+}
+
+// 데모 장치를 만든다. backend를 고르지 않았으면 Metal, 그다음 D3D11이다(이 호스트에 없는 Metal은
+// Unsupported로 넘어간다 — 기준 스냅샷과 self-test 기준 화소가 D3D11 값이다). 실패하면 backend와
+// 생성 보고를 Error로 남긴다.
+Result<UniquePtr<graphics::Device>> CreateGalleryDevice(Allocator& allocator,
+                                                        Optional<graphics::Backend> chosen,
+                                                        bool offscreen) noexcept {
+    // 오프스크린 실행(스냅샷·self-test)은 소프트웨어 장치를 고른다(WARP·lavapipe — OpenGL은
+    // 무시한다). Metal에는 소프트웨어 장치가 없어 고르지 않는다.
+    const auto descFor = [offscreen](graphics::Backend backend) noexcept {
+        return graphics::DeviceDesc{.preferSoftware =
+                                        offscreen && backend != graphics::Backend::Metal};
+    };
+
+    graphics::DeviceCreateReport report;
+    graphics::Backend backend = chosen ? *chosen : graphics::Backend::Metal;
+    if (offscreen && backend == graphics::Backend::OpenGL) {
+        Log::Info(LogUiDemo,
+                  "OpenGL has no software device; this offscreen run uses the hardware device");
+    }
+
+    auto created = CreateDemoDevice(allocator, backend, descFor(backend), report);
+    if (!chosen && !created && created.Error() == ErrorCode::Unsupported) {
+        report = {};
+        backend = graphics::Backend::D3D11;
+        created = CreateDemoDevice(allocator, backend, descFor(backend), report);
+    }
+
+    // 고른 backend가 이 플랫폼에 없으면(Windows의 Metal 등) 생성 보고가 비어 있어 따로 알린다.
+    // 오프스크린 Vulkan은 CPU 장치가 없을 때도 Unsupported다(Mac MoltenVK — 45.7절 결정 4).
+    if (chosen && !created && created.Error() == ErrorCode::Unsupported) {
+        const StringView reason =
+            offscreen ? StringView(" or has no software device for this offscreen run")
+                      : StringView();
+        Log::Error(LogUiDemo,
+                   "The {Backend} graphics backend is not available on this platform{Reason} "
+                   "({Detail})",
+                   StringView(graphics::BackendName(backend)), reason, StringView(report.detail));
+        return created;
+    }
+
+    if (!created) {
+        Log::Error(LogUiDemo,
+                   "The {Backend} graphics device could not be created at {Stage}: {Error} "
+                   "({Detail})",
+                   StringView(graphics::BackendName(backend)), StringView(report.stage),
+                   ErrorCodeName(created.Error()), StringView(report.detail));
+    }
+
+    return created;
+}
+
 int Run(launch::ApplicationContext& context) noexcept {
-    // 공급자를 걸지 않은 UI 호스트가 쓰는 프로세스 기본 해석 문맥 공급자다(Docs/Design/Localization
-    // 9.2b절). LZ3에서 엔진 부트의 TextService로 바뀐다.
-    SourceTextContextProvider textSource;
-    const TextContextProviderScope textInstalled(&textSource);
     auto& allocator = context.DefaultAllocator();
     bool snapshot = false;
     uint32 snapshotHeight = GalleryHeight;
@@ -190,7 +303,22 @@ int Run(launch::ApplicationContext& context) noexcept {
     StringView webImageTestUrl;
     StringView webImagesGalleryTestUrl;
     Optional<StyleDensity> density;
+    Optional<graphics::Backend> graphicsBackend;
     for (StringView argument : context.Arguments()) {
+        // Strata처럼 첫 --graphics=만 읽는다. 이 실행 파일에 링크하지 않은 OpenGL은 모르는 이름과
+        // 같이 거부한다(Strata의 "unavailable").
+        if (argument.StartsWith(GraphicsArgument) && !graphicsBackend) {
+            const StringView name = argument.SliceBytes(
+                GraphicsArgument.ByteCount(), argument.ByteCount() - GraphicsArgument.ByteCount());
+            auto parsed = graphics::ParseBackendName(name);
+            if (!parsed || (!OpenGlLinked && parsed.Value() == graphics::Backend::OpenGL)) {
+                Log::Error(LogUiDemo, "Unknown or unavailable graphics backend '{Backend}'", name);
+                return StartArgumentExitCode;
+            }
+
+            graphicsBackend = parsed.Value();
+        }
+
         if (argument.StartsWith(DensityArgument)) {
             const StringView value = argument.SliceBytes(
                 DensityArgument.ByteCount(), argument.ByteCount() - DensityArgument.ByteCount());
@@ -279,6 +407,17 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
+    // 공급자를 걸지 않은 창이 쓰는 프로세스 기본 해석 문맥 공급자다(Docs/Design/Localization 8.3절
+    // "호스트 연결"·9.2b절). 범위는 서비스보다 먼저 닫힌다.
+    const bool unattended = selfTest || snapshot || surfaceTest || webImagesPriorityTest ||
+                            !webImageTestUrl.IsEmpty() || !webImagesGalleryTestUrl.IsEmpty();
+    auto textService = StartDemoTextService(context.Arguments(), unattended);
+    if (!textService) {
+        return TextServiceExitCode;
+    }
+
+    const TextContextProviderScope textInstalled(textService.Value().Get());
+
     // 창을 띄우는 실행은 모니터별 DPI를 인식한다(Docs/Design/UiToolkit 19.2절). 결정적이어야 하는
     // 시험·캡처는 배율 1로 둔다.
     // Output Log 탭이 읽는 최근 로그 고리다(Docs/Design/UiToolkit 37.4절 — Core RingLogSink).
@@ -345,13 +484,8 @@ int Run(launch::ApplicationContext& context) noexcept {
         return StartArgumentExitCode;
     }
 
-    // macOS는 Metal, 그 밖은 D3D11이다(Metal에는 소프트웨어 장치가 없다). 이 호스트에 없는
-    // backend는 Unsupported로 넘어간다(Sandbox ScreenHost의 Auto 순서와 같다).
-    auto created = graphics::CreateMetalDevice(allocator, {});
-    if (!created && created.Error() == ErrorCode::Unsupported) {
-        created = graphics::CreateD3D11Device(allocator, {.preferSoftware = offscreen});
-    }
-
+    // macOS는 Metal, 그 밖은 D3D11이다(--graphics=로 고르면 그 backend 하나).
+    auto created = CreateGalleryDevice(allocator, graphicsBackend, offscreen);
     if (!created) {
         return 1;
     }

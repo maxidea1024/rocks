@@ -41,6 +41,7 @@
 | RS13 | 디버그·편집 표시(4.2절): view별 단순 요소 수집(일반·디버그·편집), 인스턴스 종류 "디버그 선 묶음"·"아이콘 sprite", PC9a·PC9b 합성, Shipping의 base pass·depth prepass 단순 요소 경로, 깊이 우선 그룹 World·Foreground | RS0(PC8 뒤에 붙임), RS6(PostChain 정식 자리) | (a) World 그룹은 장면 깊이로 가려지고 Foreground는 늘 위 (b) 디버그 그리기 빌드(합성 pass)와 Shipping(base pass)이 같은 선 집합을 그림(가림 결과 대조) (c) 에디터 view가 아니면 PC9a가 frame graph에 없음 (d) 표시 색이 tone map·FXAA 영향을 받지 않음 (e) 3 backend 기준 영상 |
 | RS14 | viewport 대상 — 설계 [41절](41-RS14ViewportTargetDesign.ko.md): view 출력 대상(UI 렌더 타깃), World당 view 목록, 장면 lane 렌더러(`LaneSceneRenderer`·`SceneLaneRenderer`) | RS6(PostChain 출력), RS13(단순 요소 합성) | (a) 장면 Z 형식 넷 (b) lane 경로 = 직접 경로 (c) Strata가 공개 API만으로 편집 World viewport를 그림 |
 | RN6 | 편집 보기 모드 — 설계 [42절](42-RN6ViewModesDesign.ko.md): `ViewDesc::viewMode`(Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections), View 재정의 상수(UE Diffuse·Specular·Normal·Roughness override), Unlit gamma 출력, wireframe fill mode | RS14, RS6(PostChain), RS13(합성) | (a) 형식 넷(Wireframe은 GLES 제외) (b) Lit byte 동일 (c) Strata View Modes 메뉴 |
+| BW | breakwater 렌더러 변경 반입 — 설계 [43절](43-BWBreakwaterIntakeDesign.ko.md): 순수 최적화(직접광 조기 종료·안개 보수 깊이·VCT 재주입·주소), DefaultLit 전용 조명 PS, UE 그림자 캐시(local·CSM), 하늘 capture 시간 분할, VCT 개정, 화질 변경 결정 | RS3(그림자), RS7b5(sky light), VC1–VC7, A25 | (a) 형식 넷 (b) BW 데모 스위치 없음 (c) breakwater rebase 뒤 같은 장면 |
 
 - 모든 GPU 시험은 검증 계층 오류 0(RenderBase 8절)과 렌더 lane·인라인 모드 결과 동일을 함께 요구한다.
 - 기준 영상은 계획 29.2절대로 장면 manifest·카메라 경로·seed·build hash를 고정한다. Vulkan·GLES가 CI에서 NOT RUN이면 로컬 결과를 기록한다(RenderBase 18.1절과 같다).

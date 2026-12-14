@@ -2935,15 +2935,10 @@ bool ScriptHost::FromScalars(const ValueType& type, const uint64* slots, FieldVa
         out.signedInteger = entry->value;
         out.type = type.type;
     } else if (type.kind == ValueKind::SoftObjectReference) {
-        // [있음, AssetLo, AssetHi] → 에셋만 담은 소프트 참조(경로 없음 — 12절 EI2f3). VM의 없음은
-        // 모든 slot이 0이고(묶음 같음은 비트 비교 — SparksVm 6절) VM의 Soft 값은 늘 에셋이
-        // 있으므로, 그 밖(있음이 0·1 밖, 0이 아닌 slot을 단 없음, 에셋 0인 있음)은 VM이 만들 수
-        // 없는 값이다. 검사를 먼저 하고 통과한 값만 out에 쓴다.
-        const Guid asset = AssetOfSlots(slots[1], slots[2]);
-        if (slot > 1 || (slot == 0) != (asset == Guid{})) {
-            Log::Error(LogScriptHost,
-                       "Script Soft value [{Present}, {Lo}, {Hi}] is not a value the VM makes",
-                       slot, slots[1], slots[2]);
+        // 최상위 엔진 소프트 참조는 `Soft<T>?` [있음, AssetLo, AssetHi]다(경로 없음 — 12절
+        // EI2f3). 검사를 먼저 하고 통과한 값만 out에 쓴다.
+        Guid asset{};
+        if (!SoftOfSlots(slots, ScriptOptionalSoftSlots, "an engine value", asset)) {
             return false;
         }
 
@@ -2960,6 +2955,69 @@ bool ScriptHost::FromScalars(const ValueType& type, const uint64* slots, FieldVa
         out.signedInteger = static_cast<int64>(slot);
     }
 
+    return true;
+}
+
+Result<void> ScriptHost::SoftSlotsOf(const Guid& asset, uint32 count, StringView member,
+                                     uint64* slots) noexcept {
+    if (count != ScriptSoftSlots && count != ScriptOptionalSoftSlots) {
+        Log::Error(LogScriptHost, "{Member} has {Count} Soft slots; a Soft value has 2 or 3",
+                   member, count);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (uint32 slot = 0; slot < count; ++slot) {
+        slots[slot] = 0;
+    }
+
+    if (asset == Guid{}) {
+        if (count == ScriptOptionalSoftSlots) {
+            return Result<void>::Success();
+        }
+
+        Log::Error(LogScriptHost,
+                   "{Member} is a required Soft field; an empty soft reference cannot be written "
+                   "to it",
+                   member);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // `Soft<T>?`는 있음 표지 뒤에 둔다.
+    const uint32 first = count - ScriptSoftSlots;
+    if (first != 0) {
+        slots[0] = 1;
+    }
+
+    AssetSlots(asset, slots[first], slots[first + 1]);
+    return Result<void>::Success();
+}
+
+bool ScriptHost::SoftOfSlots(const uint64* slots, uint32 count, StringView member,
+                             Guid& out) noexcept {
+    if (count == ScriptSoftSlots) {
+        out = AssetOfSlots(slots[0], slots[1]);
+        return true;
+    }
+
+    if (count != ScriptOptionalSoftSlots) {
+        Log::Error(LogScriptHost, "{Member} has {Count} Soft slots; a Soft value has 2 or 3",
+                   member, count);
+        return false;
+    }
+
+    // VM의 없음은 모든 slot이 0이고(묶음 같음은 비트 비교 — SparksVm 6절) VM의 Soft 값은 늘
+    // 에셋이 있으므로, 그 밖(있음이 0·1 밖, 0이 아닌 slot을 단 없음, 에셋 0인 있음)은 VM이 만들
+    // 수 없는 값이다.
+    const Guid asset = AssetOfSlots(slots[1], slots[2]);
+    if (slots[0] > 1 || (slots[0] == 0) != (asset == Guid{})) {
+        Log::Error(LogScriptHost,
+                   "Script Soft value [{Present}, {Lo}, {Hi}] of {Member} is not a value the VM "
+                   "makes",
+                   slots[0], slots[1], slots[2], member);
+        return false;
+    }
+
+    out = asset;
     return true;
 }
 

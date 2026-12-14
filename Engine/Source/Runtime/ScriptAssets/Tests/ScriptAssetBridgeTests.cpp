@@ -8,8 +8,10 @@
 #include <Core/Error.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
+#include <Object/ClassDefaults.h>
 #include <Object/PathKey.h>
 #include <Object/PropertyPath.h>
+#include <ObjectSerialization/ClassDefaults.h>
 #include <ScriptAssets/ScriptAssetBridge.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
@@ -464,6 +466,42 @@ constexpr StringView HardLiteralProgram = R"(class Pointer : ScriptableComponent
 }
 )";
 
+constexpr StringView HardMissingLiteralProgram = R"(class Pointer : ScriptableComponent {
+    var Fixed: ScriptPack? = Asset("/Game/Nowhere");
+    var Loaded: int = 0;
+}
+)";
+
+constexpr StringView HardMismatchedLiteralProgram = R"(class Pointer : ScriptableComponent {
+    var Fixed: ScriptPack? = Asset("/Game/P2");
+    var Loaded: int = 0;
+}
+)";
+
+// 하드 리터럴 칸이다(25장 29.32절 c4-D3·D6): 필드 초기값과 본문의 같은 리터럴은 같은 칸이다(에셋
+// 값에는 `==`가 없다 — 칸 수로 본다). Start는 본문 리터럴을 Fixed에 두고 Same을 1로 둔다.
+constexpr StringView HardSlotProgram = R"(class Hard : ScriptableComponent {
+    var Fixed: ScriptPack? = Asset("/Game/P1");
+    var Same: int = 0;
+
+    on Start() {
+        let again: ScriptPack = Asset("/Game/P1");
+        Fixed = again;
+        Same = 1;
+    }
+}
+)";
+
+constexpr StringView HardSlotManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Hard", "id": "00000000000000000000000000000e05", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Hard.Fixed", "id": "00000000000000000000000000000e51", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Hard.Same", "id": "00000000000000000000000000000e52", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId HardType{0, 0xe05};
+constexpr Guid HardFixedId{0, 0xe51};
+constexpr Guid HardSameId{0, 0xe52};
+
 constexpr StringView LiteralManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Pointer", "id": "00000000000000000000000000000d0a", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Pointer.Fixed", "id": "00000000000000000000000000000da1", "aliases": [], "retired": false },
@@ -503,6 +541,49 @@ constexpr StringView LazyManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Marks.Held", "id": "00000000000000000000000000000e26", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Marks.Box", "id": "00000000000000000000000000000e27", "aliases": [], "retired": false }
 ] })json";
+
+// 비 Optional `Soft<T>` 자리다(25장 29.30절 c3-D3·D4): `Asset(...)` 초기값 필드, 초기값 없는
+// `@edit` 필드, struct의 `Soft<T>` 멤버(레코드에 들도록 모두 `@edit` — 그 밖은 Transient). Start는
+// Pick과 Entry.Item이 같으면 Seen을 1로 둔다.
+constexpr StringView RequiredSoftProgram = R"(struct Slot {
+    var Item: Soft<ScriptPack>;
+    var Count: int = 0;
+}
+
+class Holder : ScriptableComponent {
+    @edit var Fixed: Soft<ScriptPack> = Asset("/Game/P1");
+    @edit var Pick: Soft<ScriptPack>;
+    @edit var Entry = Slot(Item: Asset("/Game/P1"));
+    var Seen: int = 0;
+
+    on Start() {
+        if (Pick == Entry.Item) {
+            Seen = 1;
+        } else {
+            Seen = 2;
+        }
+    }
+}
+)";
+
+constexpr StringView RequiredSoftManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Slot", "id": "00000000000000000000000000000e04", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Slot.Item", "id": "00000000000000000000000000000e41", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Slot.Count", "id": "00000000000000000000000000000e42", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Holder", "id": "00000000000000000000000000000e03", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Holder.Fixed", "id": "00000000000000000000000000000e31", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Holder.Pick", "id": "00000000000000000000000000000e32", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Holder.Entry", "id": "00000000000000000000000000000e33", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Holder.Seen", "id": "00000000000000000000000000000e34", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId HolderType{0, 0xe03};
+constexpr TypeId SlotType{0, 0xe04};
+constexpr Guid HolderFixedId{0, 0xe31};
+constexpr Guid HolderPickId{0, 0xe32};
+constexpr Guid HolderEntryId{0, 0xe33};
+constexpr Guid HolderSeenId{0, 0xe34};
+constexpr Guid SlotItemId{0, 0xe41};
 
 constexpr TypeId PickType{0, 0xe01};
 constexpr TypeId MarksType{0, 0xe02};
@@ -1501,6 +1582,79 @@ TEST(ScriptAssets_SoftFieldsAreLazy) {
     CHECK(logs.Warnings() == 0);
 }
 
+// 비 Optional `Soft<T>`(29.30절 c3-D3·D4): 필드와 struct 멤버는 Required·LazyLoad, `Asset(...)`
+// 초기값은 레코드의 non-null Soft다. 초기값 없는 `@edit` 필드는 빈 참조로 읽힌다(c3-D1). 엔진의 빈
+// 값 쓰기는 거부하고 값을 그대로 두며, 다른 에셋 쓰기는 VM이 본다.
+TEST(ScriptAssets_RequiredSoftFields) {
+    Logs logs;
+    Fixture fixture(RequiredSoftProgram, RequiredSoftManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    auto lease = fixture.env.types.Acquire(HolderType);
+    REQUIRE(lease);
+    const auto flags = [&](Guid id) noexcept -> uint32 {
+        const usize index = lease.Value().FieldIndex(id);
+        return index == TypeLease::NoField ? 0u : lease.Value().Schema().fields[index].flags;
+    };
+    CHECK(HasFlag(flags(HolderFixedId), FieldFlags::Required));
+    CHECK(HasFlag(flags(HolderFixedId), FieldFlags::LazyLoad));
+    CHECK(HasFlag(flags(HolderPickId), FieldFlags::Required));
+    CHECK(lease.Value().FieldIndex(HolderSeenId) != TypeLease::NoField);
+    CHECK(!HasFlag(flags(HolderSeenId), FieldFlags::Required));
+
+    auto slot = fixture.env.types.AcquireValueType(SlotType, TypeKind::Struct);
+    REQUIRE(slot);
+    const Span<const FieldSchema> members = slot.Value().Schema().fields;
+    REQUIRE(members.Size() == 2);
+    CHECK(HasFlag(members[0].flags, FieldFlags::Required));
+    CHECK(HasFlag(members[0].flags, FieldFlags::LazyLoad));
+    CHECK(!HasFlag(members[1].flags, FieldFlags::Required));
+
+    // 레코드: `Asset(...)` 초기값 둘(필드, struct 멤버)이 non-null Soft다(Pick은 null).
+    auto defaults = AcquireClassDefaults(lease.Value(), fixture.env.allocator);
+    REQUIRE(defaults);
+    const Span<const ClassDefaultsSoftReference> soft =
+        defaults.Value()->SoftReferences(ClassDefaultsConfiguration::Editor);
+    REQUIRE(soft.Size() == 2);
+    CHECK(soft[0].asset.value == asset_test::FixedId(PackPackage).value);
+    REQUIRE(soft[0].FieldIds().Size() == 1);
+    CHECK(soft[0].FieldIds()[0] == HolderFixedId);
+    CHECK(soft[1].asset.value == asset_test::FixedId(PackPackage).value);
+    REQUIRE(soft[1].FieldIds().Size() == 2);
+    CHECK(soft[1].FieldIds()[0] == HolderEntryId);
+    CHECK(soft[1].FieldIds()[1] == SlotItemId);
+
+    auto actor = fixture.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto holder = fixture.world->AddComponent(actor.Value(), HolderType);
+    REQUIRE(holder);
+    const PathStep fixed[] = {PathStep{HolderFixedId}};
+    const PathStep pick[] = {PathStep{HolderPickId}};
+    const PathStep item[] = {PathStep{HolderEntryId}, PathStep{SlotItemId}};
+    CHECK(fixture.StepsHold(holder.Value(), fixed, PackPackage));
+    CHECK(fixture.StepsHold(holder.Value(), pick, 0));
+    CHECK(fixture.StepsHold(holder.Value(), item, PackPackage));
+
+    // 빈 값 쓰기는 거부하고 값을 그대로 둔다(필드·struct 멤버).
+    auto refused = fixture.StepsWriteSoft(holder.Value(), fixed, 0);
+    REQUIRE(!refused);
+    CHECK(refused.Error() == ErrorCode::InvalidArgument);
+    CHECK(LogHas(logs, "is a required Soft field; an empty soft reference cannot be written"));
+    CHECK(fixture.StepsHold(holder.Value(), fixed, PackPackage));
+    auto memberRefused = fixture.StepsWriteSoft(holder.Value(), item, 0);
+    REQUIRE(!memberRefused);
+    CHECK(memberRefused.Error() == ErrorCode::InvalidArgument);
+    CHECK(fixture.StepsHold(holder.Value(), item, PackPackage));
+
+    // 다른 에셋 쓰기는 VM이 본다(Start가 Pick과 Entry.Item을 비교한다).
+    REQUIRE(fixture.StepsWriteSoft(holder.Value(), pick, SparePackage));
+    REQUIRE(fixture.StepsWriteSoft(holder.Value(), item, SparePackage));
+    CHECK(fixture.StepsHold(holder.Value(), pick, SparePackage));
+    CHECK(fixture.StepsHold(holder.Value(), item, SparePackage));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(holder.Value(), HolderSeenId, 1));
+}
+
 // 엔진 쓰기는 상주 에셋을 받는다(a2-D4): 이미 에셋 표에 있으면 그 칸(같은 값), 없으면 상주 lease로
 // 새 칸이다. 엔진이 쓴 값은 필드에 있는 동안 회수가 남긴다. `T?` 자리의 빈 참조는 없음이다.
 TEST(ScriptAssets_EngineWritesResidentAssets) {
@@ -1956,8 +2110,8 @@ TEST(ScriptAssets_SoftLiteralBindsCookedPaths) {
     CHECK(logs.Warnings() == 0);
 }
 
-// 링크가 거부하는 Soft 리터럴과 사유: 없는 경로, 타입이 다른 에셋, 경로 규칙 위반, 하드 자리(EI4c).
-// AssetManager가 없으면 Soft 리터럴도 거부한다.
+// 링크가 거부하는 리터럴과 사유: 없는 경로, 타입이 다른 에셋, 경로 규칙 위반(Soft·하드 자리 —
+// 29.32절 c4-D2). AssetManager가 없으면 Soft·하드 리터럴 모두 거부한다.
 TEST(ScriptAssets_AssetLiteralRefusals) {
     struct Case {
         StringView program;
@@ -1967,7 +2121,8 @@ TEST(ScriptAssets_AssetLiteralRefusals) {
         {MissingLiteralProgram, "no cooked asset has the path '/Game/Nowhere'"},
         {MismatchedLiteralProgram, "the asset at path '/Game/P2' is not of the literal's type"},
         {BadPathLiteralProgram, "the path 'Game/P1' breaks the cooked path rules"},
-        {HardLiteralProgram, "hard asset references come with EI4c"},
+        {HardMissingLiteralProgram, "no cooked asset has the path '/Game/Nowhere'"},
+        {HardMismatchedLiteralProgram, "the asset at path '/Game/P2' is not of the literal's type"},
     };
     for (const Case& refused : cases) {
         Logs logs;
@@ -1979,13 +2134,63 @@ TEST(ScriptAssets_AssetLiteralRefusals) {
         CHECK(LogHas(logs, refused.reason));
     }
 
+    const StringView withoutManager[] = {LiteralProgram, HardLiteralProgram};
+    for (const StringView program : withoutManager) {
+        Logs logs;
+        Fixture fixture(program, LiteralManifest, false);
+        REQUIRE(fixture.prepared);
+        fixture.world = fixture.Make(1);
+        REQUIRE(fixture.world);
+        CHECK(!fixture.world->Initialize());
+        CHECK(LogHas(logs, "no asset manager is given to the script asset bridge"));
+    }
+}
+
+// 하드 리터럴 칸(29.32절 c4-D3·D4·D6): 캡처가 만든 칸은 미해석(lease 없음)이고 instance가 없어도
+// 회수 뒤 남는다. 필드 초기값과 본문의 같은 리터럴은 같은 칸이고 엔진 읽기는 그 id다. 엔진 쓰기는
+// 상주를 요구하고 상주면 그 칸을 해석한다. instance가 값을 놓으면 회수가 lease만 놓는다.
+TEST(ScriptAssets_HardLiteralSlots) {
     Logs logs;
-    Fixture fixture(LiteralProgram, LiteralManifest, false);
+    Fixture fixture(HardSlotProgram, HardSlotManifest);
     REQUIRE(fixture.prepared);
-    fixture.world = fixture.Make(1);
-    REQUIRE(fixture.world);
-    CHECK(!fixture.world->Initialize());
-    CHECK(LogHas(logs, "no asset manager is given to the script asset bridge"));
+    REQUIRE(fixture.Start());
+    CHECK(fixture.bridge->AssetCount() == 1);
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+    REQUIRE(fixture.bridge->Collect());
+    CHECK(fixture.bridge->AssetCount() == 1);
+
+    auto actor = fixture.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto hard = fixture.world->AddComponent(actor.Value(), HardType);
+    REQUIRE(hard);
+    const PathStep fixed[] = {PathStep{HardFixedId}};
+    CHECK(fixture.StepsHold(hard.Value(), fixed, PackPackage));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(hard.Value(), HardSameId, 1));
+    CHECK(fixture.StepsHold(hard.Value(), fixed, PackPackage));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+
+    // 상주가 아닌 에셋의 엔진 쓰기는 거부한다(값 유지).
+    CHECK(!fixture.StepsWriteSoft(hard.Value(), fixed, PackPackage));
+    CHECK(fixture.StepsHold(hard.Value(), fixed, PackPackage));
+
+    // 상주면 같은 칸을 해석한다(칸 수 그대로, lease 하나 더).
+    auto ticket = fixture.Preload(PackPackage);
+    REQUIRE(ticket);
+    REQUIRE(fixture.Pump()); // Preload의 확인 lease를 놓는다
+    const uint32 base = fixture.scene.Leases(PackPackage);
+    REQUIRE(fixture.StepsWriteSoft(hard.Value(), fixed, PackPackage));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    CHECK(fixture.scene.Leases(PackPackage) == base + 1);
+
+    // instance가 값을 놓으면 캡처만 가리킨다 — 칸은 남고 lease는 놓인다.
+    REQUIRE(fixture.StepsWriteSoft(hard.Value(), fixed, 0));
+    CHECK(fixture.StepsHold(hard.Value(), fixed, 0));
+    REQUIRE(fixture.bridge->Collect());
+    CHECK(fixture.bridge->AssetCount() == 1);
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Leases(PackPackage) == base);
 }
 
 } // namespace script_asset_bridge_tests_file

@@ -69,7 +69,75 @@ Array<uint8> WithSummary(Allocator& allocator, const Array<uint8>& file, bool ed
     return edit.Build();
 }
 
+// 대표 에셋 아래 TestSoftDefaultPart 하나인 패키지를 kind로 쓴다. moved면 그 part의 Soft 값을
+// 기본값과 다른 에셋으로 바꾼다(override).
+Array<uint8> WriteSoftDefaults(AssetEnv& env, uint64 id, bool moved, PackageKind kind) noexcept {
+    ObjectRegistry& registry = *env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    auto package = NewPackage(registry, access, FixedId(id), PackageKind::Editor);
+    if (!package) {
+        return Array<uint8>(env.allocator);
+    }
+
+    const ObjectHandle asset =
+        Make<TestAsset>(registry, TestAssetType(), package.Value().Handle(), "");
+    const ObjectHandle part =
+        Make<TestSoftDefaultPart>(registry, TestSoftDefaultPartType(), asset, "Soft");
+    if (asset.IsNull() || part.IsNull()) {
+        return Array<uint8>(env.allocator);
+    }
+
+    if (moved &&
+        !WithBorrow<TestSoftDefaultPart>(registry, part, [&](TestSoftDefaultPart& value) noexcept {
+            return value.target.TryAssign(FixedId(id + 1), StringView()).IsOk();
+        })) {
+        return Array<uint8>(env.allocator);
+    }
+
+    return Write(env.allocator, registry, package.Value().Handle(),
+                 kind == PackageKind::Cooked ? CookedOptions() : EditorOptions());
+}
+
+// contents의 Dependencies에 target이 Soft로 있는지다.
+bool HasSoftDependency(const PackageContents& contents, AssetId target) noexcept {
+    for (const PackageDependencyEntry& entry : contents.dependencies) {
+        if (entry.asset == target && entry.kind == PackageDependencyKind::Soft) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
+
+// 레코드 Soft 참조(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.27절 c-D3): non-null Soft
+// 기본값이 있는 클래스도 레코드가 있다. 기준과 같아 파일에 없는 값의 대상도 Dependencies(Soft)에
+// 들고, 로드 대조가 기준 적용 결과로 맞춘다(쿠킹·에디터). 값을 바꾸면 파일 값이 그 자리를 덮어 기준
+// 대상은 의존이 아니다 — 대조가 기준 참조를 더하면 Dependencies와 어긋나 Prepare가 실패한다.
+TEST(AssetPackage_RecordSoftReferencesMatchDependencies) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    const PackageKind kinds[] = {PackageKind::Cooked, PackageKind::Editor};
+    uint64 id = 720;
+    for (PackageKind kind : kinds) {
+        const bool moves[] = {false, true};
+        for (bool moved : moves) {
+            Array<uint8> bytes = WriteSoftDefaults(env, id, moved, kind);
+            REQUIRE(!bytes.IsEmpty());
+            auto contents = ReadWith(env, bytes, kind, true);
+            REQUIRE(contents);
+            CHECK(HasSoftDependency(contents.Value(), asset_fixture::TestSoftDefaultTarget) ==
+                  !moved);
+            CHECK(HasSoftDependency(contents.Value(), FixedId(id + 1)) == moved);
+            PackageLoadState state(env.allocator, *env.target, env.types, env.target->OwnerAccess(),
+                                   LoadOptions(kind));
+            AssetDiagnostic failure;
+            CHECK(state.Prepare(Move(bytes), &failure));
+            id += 2;
+        }
+    }
+}
 
 // 행: 레코드 있는 export 클래스(TestAsset·TestPart)마다 한 행, TypeId 오름차순, 타입 표의 부분집합.
 // 지문은 그 패키지 종류 구성의 지금 레코드 지문이다(에디터 Editor, 쿠킹 Cooked — 둘은 다르다).

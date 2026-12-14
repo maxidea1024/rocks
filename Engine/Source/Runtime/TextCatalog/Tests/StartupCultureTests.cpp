@@ -155,7 +155,8 @@ TEST(StartupCulture_SettingThenOs) {
     CHECK(logs.Count(LogLevel::Warning, NotAvailableTemplate) == 3);
 }
 
-// OS 목록은 앞에서부터 본다: 표에 없는 언어·catalog 없는 언어는 Warning 뒤 다음, en-US는 원문으로
+// OS 목록은 앞에서부터 본다: 표에 없는 언어·catalog 없는 언어는 게임이 그 언어를 내지 않은 것이
+// 정상이라 Info 뒤 다음, 틀린 태그·확장형이 너무 긴 태그는 Warning 뒤 다음, en-US는 원문으로
 // 성공한다. 아무것도 없으면 원문이다.
 TEST(StartupCulture_OsListThenSource) {
     ServiceLogs logs;
@@ -163,13 +164,15 @@ TEST(StartupCulture_OsListThenSource) {
     StartupFixture fixture;
     REQUIRE(fixture.ready);
 
-    const StringView os[] = {"xx", "ja-JP", "", "en-US", "ko"};
+    const StringView longTag = "ko-variant1-variant2-variant3-variant4-variant5-variant6-abcde";
+    const StringView os[] = {"xx", "ja-JP", "", longTag, "en-US", "ko"};
     auto chosen = fixture.Apply({}, "", Span<const StringView>(os));
     REQUIRE(chosen);
     CHECK(chosen.Value() == StartupCultureSource::Os);
     CHECK(fixture.service->Culture() == "en-US");
     CHECK(fixture.service->Acquire().Chain().IsEmpty());
-    CHECK(logs.Count(LogLevel::Warning, NotAvailableTemplate) == 2);
+    CHECK(logs.Count(LogLevel::Info, NotAvailableTemplate) == 2);
+    CHECK(logs.Count(LogLevel::Warning, NotAvailableTemplate) == 1);
     CHECK(logs.Count(LogLevel::Warning, NotTagTemplate) == 1);
 
     REQUIRE(fixture.service->SetCulture("ko"));

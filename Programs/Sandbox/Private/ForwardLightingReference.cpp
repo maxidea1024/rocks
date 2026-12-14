@@ -15,6 +15,9 @@ using namespace rocks;
 
 // 셰이더와 같은 상수다(Shading/SurfaceShading.rsh·MicrofacetTerms.rsh, UE MinRoughness 0.02).
 constexpr double DielectricSpecularScale = 0.08;
+// Unlit 보기 모드의 반사율 배율(셰이더 ViewModeUnlitSpecularScale — UE
+// EnvBRDFApproxFullyRough)이다.
+constexpr double UnlitViewSpecularScale = 0.45;
 constexpr double MinimumGgxRoughness = 0.02;
 constexpr double Pi = 3.14159265358979323846;
 // Lighting/DirectLighting.rsh의 모델 상수다(UE ShadingModels.ush 값).
@@ -1414,6 +1417,15 @@ Vec3d ReferenceIrisNormalDecode(const Vec2d& code, const Vec3d& pixelNormal) noe
 
 double ReferenceLuminance(const Vec3d& linearRgb) noexcept {
     return linearRgb.x * LuminanceRed + linearRgb.y * LuminanceGreen + linearRgb.z * LuminanceBlue;
+}
+
+Vec3d ReferenceUnlitViewColor(const ReferenceSurface& surface) noexcept {
+    if (surface.shadingModel == ShadingModel::Unlit) {
+        return surface.emissive;
+    }
+
+    const Shading shading = MakeShading(surface);
+    return shading.diffuseColor + shading.f0 * UnlitViewSpecularScale + surface.emissive;
 }
 
 double ReferenceSubsurfaceOpticalDepth(double stored, double receiver, double extinction,

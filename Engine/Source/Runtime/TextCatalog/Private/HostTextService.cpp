@@ -1,0 +1,91 @@
+#include <TextCatalog/HostTextService.h>
+#include "TextCatalogLog.h"
+#include <Core/Text/String.h>
+#include <Localization/TextMemory.h>
+#include <TextCatalog/StartupCulture.h>
+
+// 엔진 호스트의 TextService 시작 구현이다(Docs/Design/Localization 8.3절, LZ3d4).
+namespace rocks {
+
+namespace {
+
+// 엔진·프로젝트 루트의 최대 수다.
+constexpr usize MaxHostTextRoots = 2;
+
+// directory 아래 LocalizationContentPath를 out에 만든다(끝 구분자는 하나로 맞춘다).
+Result<void> MakeLocalizationRoot(StringView directory, String& out) noexcept {
+    if (auto assigned = out.TryAssign(directory); !assigned) {
+        return assigned;
+    }
+
+    const char last = directory.Data()[directory.ByteCount() - 1];
+    if (last != '/' && last != '\\') {
+        if (auto appended = out.TryAppend("/"); !appended) {
+            return appended;
+        }
+    }
+
+    return out.TryAppend(LocalizationContentPath);
+}
+
+} // namespace
+
+Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& desc) noexcept {
+    String engineRoot(TextAllocator());
+    String projectRoot(TextAllocator());
+    StringView roots[MaxHostTextRoots];
+    usize rootCount = 0;
+    if (desc.engineDir.IsEmpty()) {
+        // 엔진 폴더 없이 코드 기본값으로 도는 호스트(Sandbox)다. 엔진 번역은 없다.
+        Log::Warning(textcatalog::LogTextCatalog,
+                     "The text service has no engine directory; engine translations are not "
+                     "available");
+    } else {
+        if (auto made = MakeLocalizationRoot(desc.engineDir, engineRoot); !made) {
+            Log::Error(textcatalog::LogTextCatalog,
+                       "The engine localization folder path could not be built ({Error})",
+                       ErrorCodeName(made.Error()));
+            return Result<UniquePtr<TextService>>::Failure(made.Error());
+        }
+
+        roots[rootCount++] = engineRoot.View();
+    }
+
+    if (!desc.projectDir.IsEmpty()) {
+        if (auto made = MakeLocalizationRoot(desc.projectDir, projectRoot); !made) {
+            Log::Error(textcatalog::LogTextCatalog,
+                       "The project localization folder path could not be built ({Error})",
+                       ErrorCodeName(made.Error()));
+            return Result<UniquePtr<TextService>>::Failure(made.Error());
+        }
+
+        roots[rootCount++] = projectRoot.View();
+    }
+
+    TextServiceDesc serviceDesc;
+    serviceDesc.roots = Span<const StringView>(roots, rootCount);
+    auto service = TextService::Create(serviceDesc);
+    if (!service) {
+        Log::Error(textcatalog::LogTextCatalog, "The text service could not be created ({Error})",
+                   ErrorCodeName(service.Error()));
+        return service;
+    }
+
+    OsUiLanguages os;
+    StartupCultureRequest request;
+    request.arguments = desc.arguments;
+    request.setting = desc.setting;
+    if (desc.useOsLanguages) {
+        ReadOsUiLanguages(os);
+        request.osLanguages = os.View();
+    }
+
+    // 고르기가 실패 원인을 Error로 남겼다(명령줄 값, catalog 문제).
+    if (auto chosen = ApplyStartupCulture(*service.Value(), request); !chosen) {
+        return Result<UniquePtr<TextService>>::Failure(chosen.Error());
+    }
+
+    return service;
+}
+
+} // namespace rocks

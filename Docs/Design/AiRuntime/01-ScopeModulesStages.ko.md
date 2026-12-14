@@ -61,6 +61,9 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | `UBTDecorator_BlackboardBase`·`UBTTask_BlackboardBase`·`UBTService_BlackboardBase` | `BtDecoratorBlackboardBase`·`BtTaskBlackboardBase`·`BtServiceBlackboardBase` |
 | `UBTDecorator_CompareBBEntries`·`UBTDecorator_IsBBEntryOfClass`·`UBTTask_RotateToFaceBBEntry`·`UBTTask_SetKeyValue*` | `BtDecoratorCompareBlackboardEntries`·`BtDecoratorIsBlackboardEntryOfClass`·`BtTaskRotateToFaceBlackboardEntry`·`BtTaskSetKeyValue*`(BB는 풀어 쓴다) |
 | `EBTBlackboardRestart`·`EBlackBoardEntryComparison` | `BtBlackboardRestart`·`BtBlackboardEntryComparison` |
+| `EPathExistanceQueryType`·`FAIDistanceType`·`FBTFocusMemory` | `BtPathExistenceQueryType`·`AiDistanceType`·`BtFocusMemory` |
+| `UAISystem` config 값(`[/Script/AIModule.AISystem]`) | `AiSettings`(설정 branch Engine, 섹션 Ai — 8.11절) |
+| `UBTNode::NewBTAITask`·`GetBTComponentForTask` | `BtRuntimeTask::NewBtAiTask`·`BehaviorTreeComponent` task 표(8.10절) |
 | `UGameplayTask`·`UGameplayTasksComponent` | `GameplayTask`·`GameplayTasksComponent` |
 | `IGameplayTaskOwnerInterface`·`FGameplayResourceSet`·`UGameplayTaskResource`·`UGameplayTask_ClaimResource` | `IGameplayTaskOwner`·`GameplayResourceSet`·`GameplayTaskResourceId`(상수 — AID34)·`GameplayTaskClaimResource` |
 | `UAITask`·`UAITask_MoveTo`·`EAITaskPriority`·`UAIResource_Movement`·`UAIResource_Logic`·`EAIOptionFlag` | `AiTask`·`AiTaskMoveTo`·`AiTaskPriority`·`AiResourceMovement`·`AiResourceLogic`·`AiOptionFlag` |
@@ -128,11 +131,18 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID36 | AI4를 AI4a(값 또는 key·blackboard·흐름 노드), AI4b(이동·공간 노드·behavior tree task owner·AI 설정), AI4c(태그·매체 노드)로 나눈다(8.1절) | 쓰는 기반이 다르다. AI4a는 blackboard·실행기만으로 시험한다 |
 | AID37 | 값 또는 key의 key 번호는 실행 노드를 만들 때 트리 blackboard 사본으로 푼다. 맞지 않는 key는 Warning 뒤 상수다(8.2절) | 실행 노드는 불변·공유다(UE mutable 칸 대신). 편집기 밖 데이터의 오류를 조용히 넘기지 않는다 |
 | AID38 | decorator 중단 모드 허용 표지(UE `bAllowAbort*`)는 에셋 기반의 비리플렉션 표지이고 template 만들기가 허용 안 되는 모드를 Warning과 함께 고친다(8.3절) | UE는 편집기 세부 창만 막는다. 데이터는 편집기 밖에서도 만든다 |
+| AID39 | AI4b를 AI4b1(task owner·AI 설정·GameplayTaskBase·MoveTo)과 AI4b2(공간 decorator·RotateToFace·service)로 나눈다(8.9절) | MoveTo가 task owner 위에 선다. AI4b2는 focus·질의만 쓴다 |
+| AID40 | behavior tree의 gameplay task owner는 `BehaviorTreeComponent`이고 task id → 노드(instance·실행 순번) 표로 비활성 알림을 노드에 보낸다. node memory는 task id를 쥔다(8.10절) | 실행 노드는 World 객체가 아니고 공유된다(AID33). node memory는 trivially copyable(AID16) |
+| AID41 | AI 설정은 `AiSettings`(설정 branch Engine, 섹션 Ai)다. BT 노드의 config 유래 기본값은 C++ 상수이고 새 노드에 `ApplyAiSettings`로 채운다(8.11절) | Rocks 클래스 기본값은 config를 읽지 않는다. 차이 저장 의미는 UE CDO와 같다 |
+| AID42 | UE `FilterClass`(값 또는 key)는 `overrideFilter`·`filter`(`NavQueryFilter` 값)다(8.12절) | Rocks navigation filter는 클래스가 아니라 struct 값이다 |
 
 ### 1.7 개정 이력
 
 - 개정 17(2026-12-12): AI4 설계 — AI4a·AI4b·AI4c 나눔, 값 또는 key, blackboard 기반 노드·관찰 decorator·중단 모드 허용, AI4a decorator 9종·task 4묶음(8장), 결정 AID36–AID38, 이름 대응.
 - 개정 18(2026-12-12): AI4a 구현 — 구현에서 정한 세부를 8.8절에 반영(설명 만들 때 만듦, SetKeyValue 선택자 형식, Wait 범위, 계약 위반 로그, 시험).
+- 개정 19(2026-12-14): AI4b 설계 — AI4b1·AI4b2 나눔, behavior tree task owner(task id 표), AI 설정 `AiSettings`, GameplayTaskBase·MoveTo·MoveDirectlyToward, 공간 decorator 5·RotateToFace·service 둘(8.9–8.15절), 결정 AID39–AID42, 이름 대응.
+- 개정 20(2026-12-14): AI4b1 구현 — 구현에서 정한 세부를 8.16절에 반영(노드 몫 task 끝내기, task 찾기, AutonomousAi task 대기열, MoveTo filter·로그, 설정 읽기, 시험).
+- 개정 21(2026-12-14): AI4b2 구현 — 구현에서 정한 세부를 8.17절에 반영(기본 key SelfActor, 공용 도우미, KeepInCone 중단, DoesPathExist·RotateToFace·DefaultFocus 세부, 시험).
 - 개정 16(2026-12-12): AI3b 구현 — 구현에서 정한 세부를 7.12절에 반영(`OwnerController`, `AiMoveDefaults` 헤더, `AiOptionFlag` 리플렉션, 구독 실패 처리, 연속 추적 Tick 표지 시점).
 - 개정 15(2026-12-12): AI3a 구현 — 구현에서 정한 세부를 7.11절에 반영(task 할당기, component 수명·끊기, Tick 단계, native 파생 interface 표, AiController getter 이름).
 - 개정 14(2026-12-12): AI3 설계 — AI3a·AI3b 나눔, `GameplayTasks` 모듈 형식·자원 집합·owner interface·`GameplayTask`·`GameplayTasksComponent`·`GameplayTaskClaimResource`, Gameplay 연결(AiController owner·Possess 때 component·주장 자원 잠금·`ClaimTaskResource`, 경로 추종 자원 잠금), `AiTask`·`AiTaskMoveTo`(7장), 결정 AID31–AID35, 이름 대응.
