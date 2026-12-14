@@ -187,6 +187,10 @@ public:
     // 눈 위치다: Actor 위치 + (0, 0, EyeHeight())(UE GetPawnViewLocation — Pawn.cpp:355).
     Vec3d PawnViewLocation() const noexcept;
 
+    // 눈 위치(PawnViewLocation)와 view rotation(Controller가 있으면 그 control rotation, 없으면
+    // root 회전)이고 참이다(UE APawn::GetActorEyesViewPoint — Docs/Design/AiRuntime 9.3절).
+    bool ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept override;
+
     // 경로 찾기에 쓰는 agent 위치다: Actor 위치 − (0, 0, EyeHeight())(UE GetNavAgentLocation —
     // Pawn.h:336). Character는 발 위치다.
     virtual Vec3d NavAgentLocation() const noexcept;

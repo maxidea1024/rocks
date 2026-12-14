@@ -219,6 +219,16 @@ void World::ProcessStarts() noexcept {
             continue;
         }
 
+        // Actor 관찰자에 시작을 알린다(Docs/Design/AiRuntime 9.5절 — UE APawn::OnPawnBeginPlay).
+        if (actorPlayObserver_ != nullptr) {
+            updated->playObserved = true;
+            actorPlayObserver_(actorPlayObserverContext_, actor, ActorPlayChange::Started);
+            updated = FindActorRecord(actor);
+            if (updated == nullptr || updated->state != ActorState::Playing) {
+                continue;
+            }
+        }
+
         // 시작 전에 건 LifeSpan을 지금부터 센다.
         if (updated->pendingLifeSpan > 0.0) {
             const double seconds = updated->pendingLifeSpan;

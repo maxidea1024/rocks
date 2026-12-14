@@ -174,6 +174,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 23(2026-12-14): AI4c1 구현 — 구현에서 정한 세부를 8.24절에 반영(World 밖 cooldown, 공용 도우미, 노드 파일, 실패 로그, 실행 값 설명, 시험 fixture).
 - 개정 24(2026-12-14): AI4c2 설계 바로잡음 — PlaySound 사운드를 hard 참조 `ObjectRef<SoundSource>`와 만들 때 재생 스냅숏으로(8.21절, AID47). 처음 설계의 soft 참조는 BT 실행 노드에 적재 경로가 없었다.
 - 개정 25(2026-12-14): AI4c2 구현 — 구현에서 정한 세부를 8.25절에 반영(파일·모듈 의존, PlayAnimation 첫 Tick과 loader 없는 World, 설명, 스냅숏 allocator, EngineAudio autoDestroy 콜백, 시험). AI4 끝.
+- 개정 27(2026-12-14): AI5a 구현 — 구현에서 정한 세부를 9.17절에 반영(파일, `TeamAttitudeTowards(World&, ObjectHandle)`, 시야 공통부, World 관찰자 표지·자리 확인 함수, 설정 검사, 시험).
 - 개정 26(2026-12-14): AI5 설계 — AI5a·AI5b·AI5c 나눔, team·Actor 시점·`LineOfSightTo`·World Actor 관찰자·AiController 연결·perception 설정, perception 형식·감각 기반·`AiPerceptionSystem`·컴포넌트 둘·사건 감각 5종·sight(9장), 결정 AID49–AID57, 이름 대응.
 - 개정 16(2026-12-12): AI3b 구현 — 구현에서 정한 세부를 7.12절에 반영(`OwnerController`, `AiMoveDefaults` 헤더, `AiOptionFlag` 리플렉션, 구독 실패 처리, 연속 추적 Tick 표지 시점).
 - 개정 15(2026-12-12): AI3a 구현 — 구현에서 정한 세부를 7.11절에 반영(task 할당기, component 수명·끊기, Tick 단계, native 파생 interface 표, AiController getter 이름).

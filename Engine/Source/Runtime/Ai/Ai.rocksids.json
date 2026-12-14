@@ -24,8 +24,78 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AiSettings::defaultSightCollisionChannel",
+      "id": "d9908e80daec4cb28a4a9c56adce9db1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AiSettings::finishMoveOnGoalOverlap",
       "id": "330744837c9b45cba18243ad8e071cd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::forgetStaleActors",
+      "id": "ba3723c3e0b744b8873b7802190353c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::hearingSpeedOfSoundSq",
+      "id": "a10317273f4b4349b943a629cd095655",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::perceptionAgingRate",
+      "id": "258a7b0b9f944754a0f1a37691c45abb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::sightHighImportanceQueryDistanceThreshold",
+      "id": "d8fb68062e8045ad879a0b008b000e79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::sightLimitQueryImportance",
+      "id": "e398fee674b649548b32051d99428982",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::sightMaxQueryImportance",
+      "id": "18aea8eca5c74410b8bf4e7a5a112424",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::sightMaxTimeSlicePerTick",
+      "id": "865a9ce2a8ac4498a204736cc27d0fad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::sightMaxTracesPerTick",
+      "id": "b537470f793149838a41148922d06477",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::sightMinQueriesPerTimeSliceCheck",
+      "id": "d6ab8528c9124a59a36306ad7226043e",
       "aliases": [],
       "retired": false
     },
