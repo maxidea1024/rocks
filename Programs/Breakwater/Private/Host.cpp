@@ -446,6 +446,7 @@ bool Host::Submit() noexcept {
 
     Frame packet{surface_, window_->Width(), window_->Height(), scene.packets, scene.removedScenes};
     packet.capture = capture_ && ready_ && captureTick_ >= Capture::Warmup && captureTick_ % 2 == 0;
+    packet.snapshot = !capture_ && ready_ && input_.WasPressed(input::Key::P);
     const bool accepted =
         lane_->SubmitFrame(Move(ticket.Value()), Move(packet), &Display::Draw).IsOk();
     connection_->Commit(accepted);

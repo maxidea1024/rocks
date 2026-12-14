@@ -23,6 +23,7 @@ struct Frame {
     rocks::Span<const rocks::render::RendererFramePacket> scenes;
     rocks::Span<const rocks::render::RenderSceneId> removed;
     bool capture = false;
+    bool snapshot = false;
 };
 
 struct CloseDisplay {

@@ -147,12 +147,22 @@ void Display::Draw(render::RenderFrameContext& context, Frame& frame) noexcept {
         Log::Error(LogDisplay, "Missing or resized capture target");
         context.ReportFailure(ErrorCode::InvalidArgument);
     } else if (target.written) {
+        Capture still(display.allocator_);
+        const bool recordedStill = frame.snapshot && still.Record(device, graph, target.swapChain,
+                                                                  frame.width, frame.height);
         if (auto executed = graph.Execute(); !executed) {
             Log::Error(LogDisplay, "Frame graph failed: {Detail}", graph.LastError());
             context.ReportFailure(executed.Error());
         } else if (frame.capture && !display.capture_.Write(device)) {
             Log::Error(LogDisplay, "Capture readback or file write failed");
             context.ReportFailure(ErrorCode::IoError);
+        } else if (frame.snapshot &&
+                   (!recordedStill || !still.WritePng(device, display.allocator_, frame.width,
+                                                      frame.height, context.FrameNumber()))) {
+            Log::Error(LogDisplay, "Could not save screenshot");
+        }
+        if (frame.snapshot) {
+            still.Close(device);
         }
     }
 

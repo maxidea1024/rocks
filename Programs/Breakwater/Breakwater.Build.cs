@@ -15,7 +15,7 @@ public sealed class BreakwaterProgram : ModuleRules
             [
                 "Launch", "HostConfig", "Engine", "EngineAssets", "Gameplay", "WorldIntegration",
                 "PlatformWindow", "Collision", "Physics", "RenderBase", "RenderGraph", "Renderer",
-                "RendererShaders", "D3D12Graphics", "UiRender", "ShaderCore", "Texture"
+                "RendererShaders", "D3D12Graphics", "UiRender", "ShaderCore", "Texture", "RasterCodec"
             ]
         };
     }

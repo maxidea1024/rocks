@@ -23,7 +23,10 @@ public:
 
     // 렌더 스레드에서만 호출한다. 톤 매핑이 끝난 스왑체인을 Present 직전에 복사한다.
     bool Record(rocks::graphics::Device& device, rocks::render::RenderGraph& graph,
-                rocks::graphics::SwapChainHandle swapChain) noexcept;
+                rocks::graphics::SwapChainHandle swapChain, rocks::uint32 width = Width,
+                rocks::uint32 height = Height) noexcept;
+    bool WritePng(rocks::graphics::Device& device, rocks::Allocator& allocator, rocks::uint32 width,
+                  rocks::uint32 height, rocks::uint64 frame) noexcept;
 
     // 그래프 실행 직후에만 호출한다. 첫 프레임에서 새 파일을 열고 기존 파일은 덮어쓰지 않는다.
     bool Write(rocks::graphics::Device& device) noexcept;

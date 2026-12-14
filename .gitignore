@@ -51,3 +51,6 @@ __pycache__/
 /Programs/Sandbox/TestContentForwardSsr/Intermediate/
 /Programs/UiDemo/GalleryContent/Saved/
 /Programs/UiDemo/GalleryContent/Intermediate/
+
+# Breakwater manual swap-chain captures
+/Breakwater-*.png
