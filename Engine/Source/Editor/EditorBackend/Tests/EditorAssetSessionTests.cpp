@@ -831,11 +831,36 @@ EditorPackageSet* groupPackages = nullptr;
 uint32 groupHookCalls = 0;
 uint32 groupSourcesOpen = 0;
 uint32 groupContexts = 0;
+// 이 번호(1부터 센 hook 호출)의 복제 hook이 Unsupported로 실패한다(0이면 실패하지 않는다).
+uint32 groupFailAt = 0;
+
+// 관찰 전역을 시험 하나 동안만 건다(REQUIRE로 빠져나가도 다음 시험에 남지 않게).
+struct GroupObserveScope {
+    explicit GroupObserveScope(EditorPackageSet& packages) noexcept {
+        groupPackages = &packages;
+        groupHookCalls = 0;
+        groupSourcesOpen = 0;
+        groupContexts = 0;
+        groupFailAt = 0;
+    }
+
+    ~GroupObserveScope() {
+        groupPackages = nullptr;
+        groupFailAt = 0;
+    }
+
+    GroupObserveScope(const GroupObserveScope&) = delete;
+    GroupObserveScope& operator=(const GroupObserveScope&) = delete;
+};
 
 // TestAsset 복제 hook: 부를 때마다 묶음 원본이 모두 열려 있는지 센다.
 Result<void> CountOpenGroupSources(const AssetTypeHookContext& context,
                                    AssetDuplicateSink&) noexcept {
     ++groupHookCalls;
+    if (groupFailAt != 0 && groupHookCalls == groupFailAt) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     if (context.group == nullptr || groupPackages == nullptr) {
         return Result<void>::Success();
     }
@@ -855,7 +880,9 @@ Result<void> CountOpenGroupSources(const AssetTypeHookContext& context,
 // 원본 열어 두기(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G2): 닫힌 원본 셋(Leaf·
 // CycleA·CycleB — 서로 참조하지 않는 Leaf와 서로 Hard로 묶인 둘)을 Advanced Copy하면 복제 hook이
 // 불릴 때마다 묶음 원본이 모두 열려 있고 hook 문맥에 묶음이 있다. 끝나면 이 호출이 연 것만 닫아
-// 열린 패키지 수가 호출 전과 같다. 이미 열려 있던 원본(Leaf)은 그대로 열려 있다.
+// 열린 패키지 수가 호출 전과 같다. 이미 열려 있던 원본(Leaf)은 그대로 열려 있다. 쓰기 전 실패와
+// 연 뒤 복제 실패(둘째 hook이 Unsupported — 앞 사본은 되돌린다)도 연 것을 닫는다. 여는 중
+// 실패는 EditorAssetSession_AdvancedCopyRollsBack이 본다(Hero 열기 실패 — 앞서 연 Leaf를 닫는다).
 TEST(EditorAssetSession_AdvancedCopyOpensSources) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -871,10 +898,7 @@ TEST(EditorAssetSession_AdvancedCopyOpensSources) {
     REQUIRE(registration);
     REQUIRE(scene.Open(env));
     EditorAssetSession& session = scene.session;
-    groupPackages = &session.Packages();
-    groupHookCalls = 0;
-    groupSourcesOpen = 0;
-    groupContexts = 0;
+    GroupObserveScope observing(session.Packages());
     AssetOperationReport report(env.allocator);
 
     // Leaf는 미리 연다(호출 전에 열린 원본은 그대로다).
@@ -898,7 +922,21 @@ TEST(EditorAssetSession_AdvancedCopyOpensSources) {
                                                  {"/Game/CycleB", "/Game/Kit/CycleB"}};
     CHECK(ErrorOf(session.AdvancedCopy(occupied, report)) == ErrorCode::AlreadyExists);
     CHECK(session.Packages().Count() == openBefore);
-    groupPackages = nullptr;
+
+    // 연 뒤 실패: 둘째 복제 hook이 Unsupported다(쓰기 전 실패는 hook을 부르지 않았다).
+    CHECK(groupHookCalls == 3);
+    groupFailAt = groupHookCalls + 2;
+    const editor::AssetCopyRequest refused[] = {{"/Game/CycleA", "/Game/Kit/CycleA3"},
+                                                {"/Game/CycleB", "/Game/Kit/CycleB3"}};
+    CHECK(ErrorOf(session.AdvancedCopy(refused, report)) == ErrorCode::Unsupported);
+    CHECK(groupHookCalls == 5 && groupSourcesOpen == 4);
+    CHECK(report.path.View() == "/Game/CycleB" && report.copied.IsEmpty() && !report.recorded);
+    CHECK(scene.Entry("/Game/Kit/CycleA3") == nullptr &&
+          scene.Entry("/Game/Kit/CycleB3") == nullptr);
+    CHECK(session.Packages().Count() == openBefore);
+    CHECK(session.Packages().Find(FixedId(LeafId)) != nullptr &&
+          session.Packages().Find(FixedId(CycleAId)) == nullptr &&
+          session.Packages().Find(FixedId(CycleBId)) == nullptr);
 }
 
 // 실행별 휴지통: 시작이 잠금을 잡을 수 있는 옛 실행 폴더만 지우고(다른 실행이 쥔 폴더는 둔다),

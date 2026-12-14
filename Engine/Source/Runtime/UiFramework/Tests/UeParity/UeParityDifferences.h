@@ -7,12 +7,12 @@
 // 한다.
 //
 // item은 비교 항목 이름이다: layout.<마디>, records.<단계>, capture.<단계>.<사용자>,
-// focus.<단계>.<사용자>. ue·rocks는 비교 실패 로그에 나오는 값 문자열 그대로다. 시험은 두 값이 모두
-// 같을 때만 차이로 받고, 쓰이지 않은 항목(Rocks가 UE와 같아졌거나 기준값이 바뀜)은 실패로 본다.
-// scene은 장면 이름 또는 "*"(모든 장면)이다. item이 "*"로 끝나면 그 앞부분으로 시작하는 항목이다.
-// 같은 원인이 여러 장면에 나오는 차이(창 초점)만 쓴다 — 값 문자열은 여전히 정확히 같아야 한다. "*"
-// 장면 항목은 쓰임 검사에서 빠지므로, 같은 원인의 고정 장면 항목 하나를 그 앞에 두어 차이가
-// 사라지면 시험이 알게 한다.
+// focus.<단계>.<사용자>. ue·rocks는 비교 실패 로그의 값 조각(UE n·Rocks n)을 이어 붙인 문자열
+// 그대로다. 시험은 두 값이 모두 같을 때만 차이로 받고, 쓰이지 않은 항목(Rocks가 UE와 같아졌거나
+// 기준값이 바뀜)은 실패로 본다. scene은 장면 이름 또는 "*"(모든 장면)이다. item이 "*"로 끝나면 그
+// 앞부분으로 시작하는 항목이다. 같은 원인이 여러 장면에 나오는 차이(창 초점)만 쓴다 — 값 문자열은
+// 여전히 정확히 같아야 한다. "*" 장면 항목은 쓰임 검사에서 빠지므로, 같은 원인의 고정 장면 항목
+// 하나를 그 앞에 두어 차이가 사라지면 시험이 알게 한다.
 
 namespace rocks::ui::ue_parity {
 
@@ -97,6 +97,19 @@ inline constexpr StringView DisabledHolderReason =
 inline constexpr StringView OutsidePressClosesReason =
     "Intended: Rocks closes a menu on an outside press even when the menu never had focus "
     "(20.15)";
+
+// UE MoveFocus는 초점 경로 마디의 형제만 찾아 조상 자신에는 가지 않는다(WidgetPath.cpp 441–474행
+// ToNextFocusedPath). 그래서 Tab은 초점 받는 부모 → 자식으로 들어가지만 Shift+Tab은 첫 자식에서 그
+// 부모로 돌아가지 못하고 멈춘다. Rocks Tab 순서는 앞 순회이고 Shift+Tab은 그 역순이다(47.6절).
+inline constexpr StringView TabPreviousAncestorReason =
+    "Intended: Rocks Shift+Tab is the exact reverse of Tab and reaches a focusable ancestor (47.6)";
+
+// UE ToNextFocusedPath는 Next·Previous의 경계 규칙에서 Stop·Wrap만 보고 CustomBoundary는 Escape처럼
+// 지나간다(WidgetPath.cpp 451–471행 — 위임은 방향 탐색에서만 부른다). Rocks는 Tab도 경계에서 위임을
+// 부른다(UE FNavigationReply::CustomBoundary 설명 "경계에 닿으면 위임을 부른다"대로 —
+// NavigationReply.h 83행, 47.6절).
+inline constexpr StringView TabCustomBoundaryReason =
+    "Intended: Rocks Tab also calls the CustomBoundary delegate at the boundary (47.6)";
 
 inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"PointerDownUp", "focus.downB.0", "window Pointer", "none None", WindowFocusReason},
@@ -189,6 +202,41 @@ inline constexpr ParityDifference KnownDifferenceTable[] = {
      SameTargetFocusCauseReason},
     {"MenuOpenUnfocused", "menu.down", "menu", "none", OutsidePressClosesReason},
     {"MenuOpenUnfocused", "menu.up", "menu", "none", OutsidePressClosesReason},
+    {"TabNested", "records.back3",
+     "root:KeyDown/Preview/Unhandled, group:KeyDown/Preview/Unhandled, "
+     "x:KeyDown/Preview/Unhandled, x:KeyDown/Bubble/Handled, x:Navigation/Bubble/Escape, "
+     "group:Navigation/Bubble/Escape, root:Navigation/Bubble/Escape",
+     "root:KeyDown/Preview/Unhandled, group:KeyDown/Preview/Unhandled, "
+     "x:KeyDown/Preview/Unhandled, x:KeyDown/Bubble/Handled, x:Navigation/Bubble/Escape, "
+     "group:Navigation/Bubble/Escape, root:Navigation/Bubble/Escape, x:FocusLost/Direct/None, "
+     "group:FocusReceived/Direct/None",
+     TabPreviousAncestorReason},
+    {"TabNested", "records.back3Up",
+     "x:KeyUp/Bubble/Unhandled, group:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled",
+     "group:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled", TabPreviousAncestorReason},
+    {"TabNested", "records.shiftUp",
+     "x:KeyUp/Bubble/Unhandled, group:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled",
+     "group:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled", TabPreviousAncestorReason},
+    {"TabNested", "focus.back3.0", "x Navigation", "group Navigation", TabPreviousAncestorReason},
+    {"TabNested", "focus.back3Up.0", "x Navigation", "group Navigation", TabPreviousAncestorReason},
+    {"TabNested", "focus.shiftUp.0", "x Navigation", "group Navigation", TabPreviousAncestorReason},
+    {"RuleCustomBoundary", "records.tab",
+     "root:KeyDown/Preview/Unhandled, group:KeyDown/Preview/Unhandled, "
+     "g2:KeyDown/Preview/Unhandled, g2:KeyDown/Bubble/Handled, g2:Navigation/Bubble/Escape, "
+     "group:Navigation/Bubble/CustomBoundary, g2:FocusLost/Direct/None, "
+     "out:FocusReceived/Direct/None",
+     "root:KeyDown/Preview/Unhandled, group:KeyDown/Preview/Unhandled, "
+     "g2:KeyDown/Preview/Unhandled, g2:KeyDown/Bubble/Handled, g2:Navigation/Bubble/Escape, "
+     "group:Navigation/Bubble/CustomBoundary, g2:FocusLost/Direct/None, "
+     "far:FocusReceived/Direct/None",
+     TabCustomBoundaryReason},
+    {"RuleCustomBoundary", "records.tabUp",
+     "out:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled",
+     "far:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled", TabCustomBoundaryReason},
+    {"RuleCustomBoundary", "focus.tab.0", "out Navigation", "far Navigation",
+     TabCustomBoundaryReason},
+    {"RuleCustomBoundary", "focus.tabUp.0", "out Navigation", "far Navigation",
+     TabCustomBoundaryReason},
 };
 
 inline constexpr Span<const ParityDifference> KnownDifferences{KnownDifferenceTable};

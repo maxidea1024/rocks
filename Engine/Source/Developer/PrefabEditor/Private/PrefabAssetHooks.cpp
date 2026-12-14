@@ -899,7 +899,7 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                             auto counted = ComputePrefabNormalizedRevision(
                                 allocator, temporary, context.types, access, roots.View(),
                                 copyLookup, original, encoded.nodeInfo.View(), copyComposition,
-                                nullptr, nestedTargets);
+                                nullptr, nestedTargets, softTable);
                             if (!counted) {
                                 error = counted.Error();
                             } else {

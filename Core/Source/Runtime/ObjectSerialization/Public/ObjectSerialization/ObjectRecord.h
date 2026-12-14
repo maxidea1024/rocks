@@ -404,9 +404,10 @@ ROCKS_OBJECTSERIALIZATION_API Result<WireSoftScan>
 ScanWireSoftReferences(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
                        WireSoftVisit visit, void* user) noexcept;
 
-// RewriteWireSoftReferences가 Soft 값 asset 하나의 새 id를 묻는 콜백이다. 바꾸지 않으면 asset을
-// 그대로 돌려준다.
-using WireSoftRemap = AssetId (*)(AssetId asset, void* user) noexcept;
+// RewriteWireSoftReferences가 Soft 값 asset 하나의 새 id를 묻는 콜백이다(user는 부른 쪽이 넘긴
+// 불투명 값 — World EntityRemapAssets::softAsset과 같은 차례). 바꾸지 않으면 asset을 그대로
+// 돌려준다.
+using WireSoftRemap = AssetId (*)(void* user, AssetId asset) noexcept;
 
 // RewriteWireSoftReferences의 결과다.
 struct WireSoftRewrite {

@@ -61,6 +61,9 @@ public static class UeUiParityTables
 
     private const int MaxUsers = 4;
 
+    // UE가 시작 때 만드는 주 사용자다(SlateAppPrimaryPlatformUser).
+    private const int PrimaryUser = 0;
+
     private static readonly Regex SceneIdPattern = new("^[A-Z][A-Za-z0-9]*$");
     private static readonly Regex NodeIdPattern = new("^[A-Za-z][A-Za-z0-9_]*$");
     private static readonly Regex KeyPattern = new("^[A-Za-z0-9_]+$");
@@ -91,6 +94,9 @@ public static class UeUiParityTables
 
     private static readonly string[] Phases = ["Preview", "Bubble", "Direct"];
     private static readonly string[] Results = ["Handled", "Unhandled", "None"];
+
+    // UE 보조 키 FKey 이름이다. 덤프는 누른 보조 키로 이후 키 사건의 FModifierKeysState를 만든다(47.3.5절).
+    private static readonly string[] ModifierKeys = ["LeftShift", "RightShift", "LeftControl", "RightControl", "LeftAlt", "RightAlt"];
     private static readonly string[] Buttons = ["Left", "Right", "Middle"];
 
     private static readonly Dictionary<string, string> StepKinds = new()
@@ -676,10 +682,17 @@ public static class UeUiParityTables
                 text.Append($"    {{{Step(record.GetProperty("step").GetString() ?? "")}, " +
                             $"{Index(Node(record.GetProperty("node").GetString() ?? "", allowReserved: false, allowPreprocessor: true))}, " +
                             $"ParityEvent::{Name(record, "event", RecordEvents, where)}, ParityPhase::{Name(record, "phase", Phases, where)}, " +
-                            $"ParityResult::{Name(record, "result", Results, where)}}},\n");
+                            $"ParityResult::{RecordResult(record, where)}}},\n");
             }
 
             text.Append("};\n");
+        }
+
+        // Navigation 줄의 결과는 OnNavigation이 돌려준 규칙 이름이고, 다른 줄은 처리 여부다(47.3절 기록 줄 어휘).
+        string RecordResult(JsonElement record, string at)
+        {
+            bool navigation = record.GetProperty("event").GetString() == "Navigation";
+            return Name(record, "result", navigation ? UeUiParitySchema.NavigationRules : Results, at);
         }
 
         var states = baseline.GetProperty("states").EnumerateArray().ToList();
@@ -832,15 +845,31 @@ public static class UeUiParityTables
 
             var nodes = new List<NodeModel>();
             ReadNode(root, -1, null, where, nodes);
+            // navigation 대상은 장면 마디다(47.3.5절).
+            foreach (NodeModel node in nodes.Where(node => node.Props.ContainsKey("navigation")))
+            {
+                foreach (var entry in (List<UeUiParitySchema.NavigationEntry>)node.Props["navigation"]!)
+                {
+                    if (entry.Target.Length != 0 && nodes.All(other => other.Id != entry.Target))
+                    {
+                        throw Fail($"{where} node '{node.Id}' navigation {entry.Direction}: unknown target '{entry.Target}'");
+                    }
+                }
+            }
+
             var steps = new List<StepModel>();
             // 사용자별 커서 자리다. 누름·뗌은 그 자리에서만 한다. OS는 누르기 전에 늘 이동을 보내고, 이동 없는 누름의 hover
             // 갱신은 UE(다음 프레임 합성 이동)와 Rocks(그 사건에서)가 시점이 달라 실제 마우스에 없는 차이가 된다(47.3절).
             var cursors = new Dictionary<int, (double X, double Y)>();
             // 사용자별로 누른 버튼이다. 겹쳐 누름·안 누른 뗌은 실제 장치에 없는 입력이다.
             var pressed = new HashSet<(int User, string Button)>();
-            // 입력 단계가 있던 사용자다. UE는 입력 때 사용자를 만들고, 없는 사용자의 SetUserFocus는 아무것도 하지 않는다
-            // (SlateApplication.cpp 2721–2724행). 그래서 초점을 넣어 여는 메뉴는 그 사용자의 입력 뒤에만 둔다(47.3.4절).
-            var inputUsers = new HashSet<int>();
+            // 입력 단계가 있던 사용자다. UE는 주 사용자(0)만 시작 때 만들고(SlateApplication.cpp 946행) 다른 사용자는 입력 때
+            // 만든다. 없는 사용자의 SetUserFocus는 아무것도 하지 않으므로(2721–2724행) 사용자 1 이상의 초점 설정·초점을 넣어
+            // 여는 메뉴는 그 사용자의 입력 뒤에만 둔다(47.3.4절·47.3.5절).
+            var inputUsers = new HashSet<int> { PrimaryUser };
+            // 누른 보조 키와 보조 키를 쓴 사용자다. UE 플랫폼 보조 키 상태는 사용자 구분이 없어 한 사용자만 쓴다(47.3.5절).
+            var modifiers = new HashSet<string>();
+            int modifierUser = -1;
             foreach (JsonElement step in Array(element, "steps", required: false))
             {
                 StepModel model = ReadStep(step, where, nodes, users);
@@ -853,9 +882,23 @@ public static class UeUiParityTables
                 {
                     inputUsers.Add(model.User);
                 }
-                else if (model.Kind == "openMenu" && model.Focus && !inputUsers.Contains(model.User))
+                else if ((model.Kind == "focus" || (model.Kind == "openMenu" && model.Focus)) && !inputUsers.Contains(model.User))
                 {
-                    throw Fail($"{where} step '{model.Id}': a focusing openMenu needs an earlier input step of user {model.User}");
+                    throw Fail($"{where} step '{model.Id}': a focus step or a focusing openMenu of user {model.User} needs an earlier input step of that user (UE creates users other than 0 on input)");
+                }
+
+                if (model.Kind is "keyDown" or "keyUp" && ModifierKeys.Contains(model.Key))
+                {
+                    if (modifierUser >= 0 && modifierUser != model.User)
+                    {
+                        throw Fail($"{where} step '{model.Id}': modifier keys are used by one user only (UE modifier state is global)");
+                    }
+
+                    modifierUser = model.User;
+                    if (model.Kind == "keyDown" ? !modifiers.Add(model.Key) : !modifiers.Remove(model.Key))
+                    {
+                        throw Fail($"{where} step '{model.Id}': modifier {model.Key} is {(model.Kind == "keyDown" ? "already down" : "not down")}");
+                    }
                 }
 
                 if (model.Kind == "move")
@@ -890,6 +933,11 @@ public static class UeUiParityTables
                 }
 
                 steps.Add(model);
+            }
+
+            if (modifiers.Count != 0)
+            {
+                throw Fail($"{where}: modifier keys {string.Join(", ", modifiers)} are still down at the end of the scene");
             }
 
             return new SceneModel(id, suite, windowX, windowY, dpi, appScale, users, nodes, steps);
