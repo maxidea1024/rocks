@@ -19,6 +19,38 @@ bool RecordHas(const EditorAssetSource& source, uint64 id) noexcept {
     return source.Record().Find(FixedId(id)) != nullptr;
 }
 
+// 기록 머리 칸이 원천 머리와 같은지다(AS5d2 세부 "기록 머리 맞추기").
+bool RecordHeaderAligned(const EditorAssetSource& source) noexcept {
+    const CookedManifest& record = source.Record();
+    const CookedManifest& header = source.Header();
+    if (record.profileId.View() != header.profileId.View() ||
+        record.profileSettings != header.profileSettings ||
+        record.cookSettings != header.cookSettings ||
+        record.engineContentSettings != header.engineContentSettings ||
+        record.shaderSettings != header.shaderSettings ||
+        record.cookerVersion != header.cookerVersion || !(record.cookedBy == header.cookedBy) ||
+        record.backends.Size() != header.backends.Size()) {
+        return false;
+    }
+
+    for (usize at = 0; at < header.backends.Size(); ++at) {
+        const CookedManifestBackend& left = record.backends[at];
+        const CookedManifestBackend& right = header.backends[at];
+        if (left.name.View() != right.name.View() || left.preview != right.preview ||
+            left.formats.Size() != right.formats.Size()) {
+            return false;
+        }
+
+        for (usize format = 0; format < right.formats.Size(); ++format) {
+            if (left.formats[format].View() != right.formats[format].View()) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 // 원천 하나를 열어 머리를 얻는다(기록 시드용 — 닫으면 잠금을 놓는다).
 bool SourceHeader(SourceScene& scene, CookedManifest& out) noexcept {
     EditorAssetSource source;
@@ -82,6 +114,8 @@ TEST(EditorAssetSource_InitializeEmptyRoot) {
         CHECK(source.CookedRoot().EndsWith("/Saved/EditorCooked/Windows",
                                            StringComparison::CaseSensitive));
         CHECK(source.Record().entries.IsEmpty());
+        // 빈 기록의 머리도 원천 머리다.
+        CHECK(RecordHeaderAligned(source));
         // 게시기 Begin이 루트 디렉터리를 만든다.
         CHECK(scene.project.files.Has("Saved/EditorCooked/Windows/Packages"));
         // 원천 루트 잠금을 쥔다(게임 루트 잠금과는 따로다 — 장면이 이미 쥐고 있다).
@@ -110,7 +144,16 @@ TEST(EditorAssetSource_InitializeReusesRecord) {
     REQUIRE(scene.ready);
     CookedManifest header(env.allocator);
     REQUIRE(SourceHeader(scene, header));
-    REQUIRE(scene.SeedRecord(header));
+    // 머리 대조가 보지 않는 cookedBy·backend 형식이 달라도 재사용하고, 기록 머리는 원천 머리로
+    // 덮는다.
+    REQUIRE(scene.SeedRecord(header, [](CookedManifest& record) noexcept {
+        record.cookedBy = build::CurrentEngineVersion();
+        for (CookedManifestBackend& backend : record.backends) {
+            for (String& format : backend.formats) {
+                (void)format.TryAssign("VK_SM5");
+            }
+        }
+    }));
     const usize packageFiles = scene.SourcePackageFiles();
     REQUIRE(packageFiles >= 8);
     // 기록이 가리키지 않는 패키지 파일은 정리가 지운다.
@@ -125,6 +168,9 @@ TEST(EditorAssetSource_InitializeReusesRecord) {
          {BaseId, DerivedId, HeroId, VillainId, LeafId, CycleAId, CycleBId, HubId}) {
         CHECK(RecordHas(source, id));
     }
+
+    CHECK(!(build::CurrentEngineVersion() == TestEngineVersion));
+    CHECK(RecordHeaderAligned(source));
 
     CHECK(!scene.project.files.Has("Saved/EditorCooked/Windows/Packages/zz/Junk.rpkg"));
     CHECK(scene.SourcePackageFiles() == packageFiles);
@@ -463,6 +509,21 @@ TEST(EditorAssetSource_InitializeRejectsConfig) {
     auto initialized = source.Initialize(config);
     REQUIRE(!initialized);
     CHECK(initialized.Error() == ErrorCode::InvalidArgument);
+
+    // PrimaryAsset 판정기: 등록되지 않은 규칙 타입·형식이 틀린 디렉터리는 InvalidArgument다(잠금을
+    // 놓는다).
+    for (const StringView directory : {StringView("/Game/Maps/"), StringView("Game/Maps")}) {
+        scene.project.settings.primaryAssets.Clear();
+        REQUIRE(scene.AddPrimaryRule(directory == "/Game/Maps/" ? "NoSuchAssetType" : "TestAsset",
+                                     directory));
+        EditorAssetSource judged;
+        auto rejected = judged.Initialize(scene.Config());
+        REQUIRE(!rejected);
+        CHECK(rejected.Error() == ErrorCode::InvalidArgument);
+        CHECK(scene.SourceLockFree());
+    }
+
+    scene.project.settings.primaryAssets.Clear();
 }
 
 // 원천 allocator의 할당 실패는 그 오류이고 잡은 것을 놓는다(기록 거르기까지 지나는 장면 — Leaf를

@@ -15,6 +15,8 @@ constexpr LogCategory LogUiApplication{"UiFramework"};
 constexpr char ApplicationOwnerKind = 0;
 // 초점 위임(Element::FocusDelegate)을 따라가는 최대 횟수다(상자 안 상자 같은 중첩 — 순환 방어).
 constexpr uint32 MaxFocusDelegateDepth = 8;
+// 누름 경로 길이 상한이다(요소 깊이 + 팝업을 연 요소 사슬 — 넘으면 순환으로 본다).
+constexpr usize MaxPressPathLength = 4096;
 
 bool IsModifierKey(input::Key key) noexcept {
     return key == input::Key::LeftShift || key == input::Key::RightShift ||
@@ -30,9 +32,9 @@ Application::Application(Allocator& allocator) noexcept
       drags_(allocator), allocator_(allocator), cache_(allocator), hitGrid_(allocator),
       timers_(allocator), toolTips_(allocator), hover_(allocator), pointerMemory_(allocator),
       captures_(allocator), pointerButtons_(allocator), focus_(allocator), modifiers_(allocator),
-      commandScopes_(allocator), pressObservers_(allocator), inputPreprocessors_(allocator),
-      windowCommands_(allocator), navigationConfigs_(allocator), appStyleName_(allocator),
-      deferredFocus_(allocator), deferredCaptures_(allocator) {
+      commandScopes_(allocator), pressObservers_(allocator), pendingPressObservers_(allocator),
+      inputPreprocessors_(allocator), windowCommands_(allocator), navigationConfigs_(allocator),
+      appStyleName_(allocator), deferredFocus_(allocator), deferredCaptures_(allocator) {
     cache_.SetTheme(&theme_);
 }
 
@@ -566,13 +568,11 @@ Result<uint64> Application::AddPressObserver(PressObserver&& observer) noexcept 
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 알림 중에는 배열을 늘리지 않는다(실행 중인 delegate가 옮겨지지 않게).
-    if (notifyingPress_) {
-        return Result<uint64>::Failure(ErrorCode::Busy);
-    }
-
+    // 알림 중에는 따로 두었다가 알림 뒤 옮긴다(실행 중인 delegate가 옮겨지지 않게). 번호가
+    // 이번 누름의 cutoff 이상이라 이번 누름은 받지 않는다.
     const uint64 id = nextPressObserver_++;
-    auto stored = pressObservers_.TryPushBack({id, Move(observer), false});
+    auto stored = (notifyingPress_ ? pendingPressObservers_ : pressObservers_)
+                      .TryPushBack({id, Move(observer), false});
     if (!stored) {
         return Result<uint64>::Failure(stored.Error());
     }
@@ -581,6 +581,13 @@ Result<uint64> Application::AddPressObserver(PressObserver&& observer) noexcept 
 }
 
 void Application::RemovePressObserver(uint64 id) noexcept {
+    for (usize i = 0; i < pendingPressObservers_.Size(); ++i) {
+        if (pendingPressObservers_[i].id == id) {
+            (void)pendingPressObservers_.TryRemoveAt(i);
+            return;
+        }
+    }
+
     for (usize i = 0; i < pressObservers_.Size(); ++i) {
         if (pressObservers_[i].id != id) {
             continue;
@@ -597,7 +604,8 @@ void Application::RemovePressObserver(uint64 id) noexcept {
     }
 }
 
-void Application::NotifyPressObservers(const PointerEvent& event, Element* hit,
+void Application::NotifyPressObservers(const PointerEvent& event,
+                                       Span<const SharedPtr<Element>> path,
                                        uint64 cutoff) noexcept {
     if (pressObservers_.IsEmpty() || notifyingPress_) {
         return;
@@ -606,7 +614,7 @@ void Application::NotifyPressObservers(const PointerEvent& event, Element* hit,
     notifyingPress_ = true;
     for (usize i = 0; i < pressObservers_.Size(); ++i) {
         if (!pressObservers_[i].removed && pressObservers_[i].id < cutoff) {
-            pressObservers_[i].observer.Execute(event, hit);
+            pressObservers_[i].observer.Execute(event, path);
         }
     }
 
@@ -616,6 +624,57 @@ void Application::NotifyPressObservers(const PointerEvent& event, Element* hit,
             (void)pressObservers_.TryRemoveAt(i - 1);
         }
     }
+
+    for (PressObserverEntry& pending : pendingPressObservers_) {
+        if (auto moved = pressObservers_.TryPushBack(Move(pending)); !moved) {
+            // 이 관찰자의 바깥 누름 닫기만 빠진다(원인을 남긴다).
+            Log::Error(LogUiApplication,
+                       "A press observer added during a press notification was dropped ({Error})",
+                       ErrorCodeName(moved.Error()));
+        }
+    }
+
+    pendingPressObservers_.Clear();
+}
+
+Result<void> Application::BuildPressPath(const SharedPtr<Element>& hit,
+                                         Array<SharedPtr<Element>>& path) const noexcept {
+    SharedPtr<Element> at = hit;
+    while (at) {
+        if (path.Size() >= MaxPressPathLength) {
+            // 순환(팝업 층을 연 요소가 그 층 안)은 계약 위반이다.
+            Log::Error(LogUiApplication, "The press path is longer than {Count} elements",
+                       MaxPressPathLength);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto pushed = path.TryPushBack(at); !pushed) {
+            return pushed;
+        }
+
+        Element* parent = at->Parent();
+        if (parent == nullptr) {
+            break;
+        }
+
+        // 팝업 층이면 그 층을 연 요소로 건너간다(메뉴 안 누름은 메뉴를 연 anchor 쪽이다).
+        SharedPtr<Element> next = parent->HostedPopupOwner(*at);
+        if (!next) {
+            Element* grandparent = parent->Parent();
+            next = grandparent             ? grandparent->FindChild(parent)
+                   : parent == root_.Get() ? root_
+                                           : SharedPtr<Element>{};
+        }
+
+        if (!next) {
+            // 소유 참조를 얻을 수 없는 꼭대기(창 루트가 아닌 범위 루트)다. 그 아래까지가 경로다.
+            break;
+        }
+
+        at = Move(next);
+    }
+
+    return Result<void>::Success();
 }
 
 void Application::DismissPopups() noexcept {
@@ -1830,26 +1889,37 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
 
     // 누름 관찰자(메뉴·메뉴 막대·서랍의 바깥 누름 닫기)는 누름을 경로로 보내고 초점까지 정한 뒤
     // 본다(UE 메뉴 stack이 누름 뒤 초점 바뀜으로 닫는 순서 — 20.15절). 누름은 아래 요소에 그대로
-    // 간다. 맞은 요소는 알림까지 살려 두고, 이 누름을 보내는 동안 붙은 관찰자(그 누름이 연
-    // 메뉴)는 빼다.
+    // 간다. 안·밖 판정에 쓰는 누름 경로는 라우팅 전에 잡는다(처리기가 메뉴를 닫아 층이 해제되어도
+    // 그대로다). 이 누름을 보내는 동안 붙은 관찰자(그 누름이 연 메뉴)는 뺀다.
     const bool notifyPress = event.type == PointerEventType::Down && !captured && !synthetic &&
                              !pressObservers_.IsEmpty();
-    SharedPtr<Element> pressed;
+    Array<SharedPtr<Element>> pressPath(allocator_);
+    bool pressReady = false;
     uint64 pressCutoff = 0;
     if (notifyPress) {
-        pressed = recorded;
+        SharedPtr<Element> pressed = recorded;
         if (!pressed && hit) {
             pressed = hit == root.Get() ? root
                       : hit->Parent()   ? hit->Parent()->FindChild(hit)
                                         : SharedPtr<Element>{};
         }
 
+        auto built = BuildPressPath(pressed, pressPath);
+        pressReady = static_cast<bool>(built);
+        if (!pressReady) {
+            // 바깥 누름 닫기만 빠진다(잘못 닫지 않게 알리지 않는다).
+            Log::Error(
+                LogUiApplication,
+                "The press path could not be built ({Error}); menus stay open for this press",
+                ErrorCodeName(built.Error()));
+        }
+
         pressCutoff = nextPressObserver_;
     }
 
     ROCKS_ON_SCOPE_EXIT {
-        if (notifyPress) {
-            NotifyPressObservers(event, pressed ? pressed.Get() : hit, pressCutoff);
+        if (pressReady) {
+            NotifyPressObservers(event, pressPath.View(), pressCutoff);
         }
     };
 

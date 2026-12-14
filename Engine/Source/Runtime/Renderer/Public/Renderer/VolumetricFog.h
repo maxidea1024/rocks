@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
@@ -43,11 +44,8 @@ ROCKS_RENDERER_API void ApplyVolumetricFogConstants(const RenderHeightFogDesc& f
                                                     float skyVolumetricScatteringIntensity,
                                                     HeightFogConstants& constants) noexcept;
 
-// 시간 재투영 상수(40.5c절 VF3)다: 깊이 제약 offset·문턱(slice — UE
-// r.VolumetricFog.GridCenterOffsetFromDepthBuffer 0.5·OffsetThresholdToAcceptDepthBufferOffset 1)과
-// jitter frame 순환(UE FrameNumber & 1023), Halton 밑이다.
-inline constexpr float VolumetricFogGridCenterOffsetFromDepth = 0.5f;
-inline constexpr float VolumetricFogDepthOffsetThreshold = 1.0f;
+// 시간 재투영 상수(40.5c절 VF3)다: jitter frame 순환(UE FrameNumber & 1023), Halton 밑이다. 깊이
+// 제약 offset·문턱은 설정(VolumetricFogSettings — 43.5g절 BW6a)이다.
 inline constexpr uint32 VolumetricFogJitterFrameMask = 1023;
 inline constexpr uint32 VolumetricFogJitterBaseX = 2;
 inline constexpr uint32 VolumetricFogJitterBaseY = 3;
@@ -74,13 +72,32 @@ VolumetricFogHistoryUsable(const VolumetricFogSettings& settings, const Volumetr
                            bool historyReset, const VolumetricFogHistoryState& history) noexcept;
 
 // 안개 상수의 시간 칸을 채운다(볼륨이 켜졌을 때만 부른다): jitter 없는 clip → translated world
-// 행렬, (view frameIndex, supersample 수 — 시간 재투영 켬이면 설정 snap 값, 아니면 1, 표지),
-// (history 가중치 — 쓰지 않으면 0, 노출 비, 깊이 제약 offset·문턱), 화면 덮음 UV 비다. 이전 프레임
-// clip은 셰이더가 View 상수(이전 jitter 없는 행렬·카메라 위치)로 만든다.
+// 행렬, (view frameIndex, supersample 수 — 시간 재투영 켬이면 설정 snap 값, 아니면 1, 표지, 적분
+// 결과 필터 품질 — 43.5g절 BW6a, capture view면 호출자가 0으로 둔다), (history 가중치 — 쓰지
+// 않으면 0, 노출 비, 깊이 제약 offset·문턱 — 설정 값), 화면 덮음 UV 비다. 이전 프레임 clip은
+// 셰이더가 View 상수(이전 jitter 없는 행렬·카메라 위치)로 만든다.
 ROCKS_RENDERER_API void ApplyVolumetricFogTemporalConstants(
     const VolumetricFogSettings& settings, const VolumetricFogView& volume, const RenderView& view,
     bool historyUsable, float historyPreExposure, bool prevConservativeDepth,
     HeightFogConstants& constants) noexcept;
+
+// 깊이 제약(셰이더 VolumetricFogApplyDepthConstraint와 같은 식 — UE ApplyDepthConstraintsToOffset,
+// 43.5g절 BW6a)을 적용한 셀 안 z offset이다. depthSlice는 표본 화면 위치의 장면 깊이 slice다.
+// 장면 깊이 slice − gridCenterOffsetFromDepth가 표본(cellZ + offsetZ)보다 앞이고 그 차가
+// offsetThresholdToAcceptDepthOffset보다 작으면 그만큼 앞으로 당긴다. offset이 음수면 그대로다.
+// 예: 표본 10.5, 장면 깊이 slice 9.8(− 0.5 = 9.3 — 차 1.2)은 문턱 1이면 그대로, 1.5면 −0.7이 된다.
+ROCKS_RENDERER_API double VolumetricFogConstrainDepthOffset(const VolumetricFogSettings& settings,
+                                                            double cellZ, double offsetZ,
+                                                            double depthSlice) noexcept;
+
+// 적분 볼륨 표본의 CPU 참조다(셰이더 SampleVolumetricFogFiltered — UE HeightFogCommon.ush
+// SampleVolumetricFogFiltered, 43.5g절 BW6a). values는 x 먼저 격자 값, uvw는 [0, 1] 좌표, uvMax는
+// xy 상한(격자가 view 밖으로 넘친 몫)이다. 품질 0은 Load 삼선형(clamp), 1은 xy 3차 B-스플라인
+// 4탭(z는 uvw 그대로), 2는 xyz 8탭이다(UE처럼 h0.z = uvw.z).
+ROCKS_RENDERER_API Vec4d SampleVolumetricFogFilteredReference(Span<const Vec4d> values,
+                                                              const IntVec3& grid, const Vec3d& uvw,
+                                                              double uvMaxX, double uvMaxY,
+                                                              uint32 quality) noexcept;
 
 // Henyey–Greenstein 위상이다(UE HenyeyGreensteinPhase: (1 − g²)/(4π(1 + g² + 2g·cosθ)^1.5)).
 ROCKS_RENDERER_API double VolumetricFogPhase(double g, double cosTheta) noexcept;

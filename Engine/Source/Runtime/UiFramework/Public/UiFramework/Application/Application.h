@@ -355,17 +355,23 @@ public:
 
     // 포인터 누름 관찰자다(UE 메뉴 stack이 누름 뒤 초점이 모든 메뉴 밖으로 가면 닫는 것 —
     // FMenuStack::OnMenuContentLostFocus, Docs/Design/UiToolkit 20.15절). capture가 없는 실제
-    // 누름(Down)을 경로로 보내고 누름 초점까지 정한 뒤, 누름 전에 맞은 요소(없으면 null — 알림
-    // 동안 살아 있다)와 함께 부른다. 누름을 소비하지 않는다(이미 아래 요소에 갔다). 그 누름을
-    // 보내는 동안 붙인 관찰자는 이번 누름을 받지 않는다(그 누름이 연 메뉴를 바로 닫지 않게).
-    // 알림 중 붙이기는 Busy, 떼기는 알림이 끝난 뒤 반영된다(뗀 관찰자는 그 뒤 불리지 않는다).
+    // 누름(Down)을 경로로 보내고 누름 초점까지 정한 뒤 누름 경로와 함께 부른다. 누름 경로는
+    // 라우팅 전에 잡은 맞은 요소와 그 부모들(창 루트까지)이고, 팝업 층(메뉴·툴팁)에 닿으면 그
+    // 층을 연 요소로 건너가 이어 간다 — 맞은 요소가 메뉴 안이면 메뉴를 연 anchor와 그 조상도
+    // 든다. 라우팅 중 처리기가 메뉴를 닫거나 요소를 떼어도 바뀌지 않는다(알림 동안 살아 있다).
+    // 맞은 요소가 없으면 비어 있다. 누름을 소비하지 않는다(이미 아래 요소에 갔다). 그 누름을
+    // 보내는 동안이나 알림 동안 붙인 관찰자는 이번 누름을 받지 않는다(그 누름이 연 메뉴를 바로
+    // 닫지 않게). 떼기는 알림 중이면 알림이 끝난 뒤 반영된다(뗀 관찰자는 그 뒤 불리지 않는다).
+    // 경로를 만들지 못하면(메모리) 오류를 남기고 그 누름은 알리지 않는다.
     //
     // 사용 예(메뉴 막대 — 열린 메뉴 밖을 누르면 닫는다. 누름은 아래 요소도 받는다):
     //   auto id = app.AddPressObserver(Application::PressObserver::CreateLambda(
-    //       [this](const PointerEvent&, Element* hit) noexcept { CloseIfOutside(hit); }));
+    //       [this](const PointerEvent&, Span<const SharedPtr<Element>> path) noexcept {
+    //           CloseIfOutside(path);
+    //       }));
     //   ...
     //   app.RemovePressObserver(id.Value());
-    using PressObserver = Delegate<void(const PointerEvent&, Element*)>;
+    using PressObserver = Delegate<void(const PointerEvent&, Span<const SharedPtr<Element>>)>;
     Result<uint64> AddPressObserver(PressObserver&& observer) noexcept;
     void RemovePressObserver(uint64 id) noexcept;
 
@@ -863,9 +869,16 @@ private:
         PressObserver observer;
         bool removed;
     };
-    // 경로로 보낸 누름을 관찰자에게 알린다. cutoff 이상 번호(누름을 보내는 동안 붙음)는 빼다.
-    void NotifyPressObservers(const PointerEvent& event, Element* hit, uint64 cutoff) noexcept;
+    // 경로로 보낸 누름을 관찰자에게 알린다. cutoff 이상 번호(누름을 보내는 동안 붙음)는 뺀다.
+    void NotifyPressObservers(const PointerEvent& event, Span<const SharedPtr<Element>> path,
+                              uint64 cutoff) noexcept;
+    // 맞은 요소에서 창 루트까지의 누름 경로를 만든다(팝업 층은 연 요소로 건너간다).
+    Result<void> BuildPressPath(const SharedPtr<Element>& hit,
+                                Array<SharedPtr<Element>>& path) const noexcept;
     Array<PressObserverEntry> pressObservers_;
+    // 알림 중에 붙인 관찰자다. 알림이 끝나면 pressObservers_로 옮긴다(실행 중인 delegate가
+    // 옮겨지지 않게 따로 둔다).
+    Array<PressObserverEntry> pendingPressObservers_;
     uint64 nextPressObserver_ = 1;
     bool notifyingPress_ = false;
     struct InputPreprocessorEntry {

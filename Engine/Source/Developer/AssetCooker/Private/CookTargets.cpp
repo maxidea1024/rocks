@@ -18,8 +18,43 @@ bool AssetIdLess(AssetId left, AssetId right) noexcept {
     return GuidLess(left.value, right.value);
 }
 
+bool IsCookBundleTag(const PackageTag& tag) noexcept {
+    return tag.key.View().StartsWith(AssetBundleTagPrefix, StringComparison::CaseSensitive);
+}
+
+// bundle 태그 하나의 구성원이다(이름이 비었거나 값이 null이 아닌 AssetId가 아니면 null id).
+AssetId CookBundleTagMember(const PackageTag& tag) noexcept {
+    if (tag.key.View().ByteCount() == AssetBundleTagPrefix.ByteCount()) {
+        return AssetId{};
+    }
+
+    auto member = AssetId::TryParse(tag.value.View());
+    return member ? member.Value() : AssetId{};
+}
+
 // 경로 항목 하나의 판정이다(비교 키 — 에셋은 일치, 디렉터리는 접두, 마운트는 그 마운트 키 접두 —
 // `/Game/`은 `/Engine` 에셋을 걸지 않는다, Docs/Design/AssetSystem 4.7절).
+bool CookPathKeyMatches(CookPathKind kind, StringView key, StringView entryKey) noexcept {
+    if (kind == CookPathKind::Asset) {
+        return entryKey == key;
+    }
+
+    return entryKey.ByteCount() > key.ByteCount() &&
+           entryKey.StartsWith(key, StringComparison::CaseSensitive) &&
+           entryKey.Data()[key.ByteCount()] == '/';
+}
+
+// 규칙 타입 조회다(미등록은 InvalidArgument — 설정 위반).
+Result<TypeId> AcquireRuleType(TypeRegistry& types, StringView name) noexcept {
+    auto wanted = types.AcquireByToolName(Span<const char>(name.Data(), name.ByteCount()));
+    if (!wanted) {
+        return Result<TypeId>::Failure(
+            wanted.Error() == ErrorCode::NotFound ? ErrorCode::InvalidArgument : wanted.Error());
+    }
+
+    return Result<TypeId>::Success(wanted.Value().Id());
+}
+
 struct PathMatcher {
     explicit PathMatcher(Allocator& allocator) noexcept : key(allocator) {
     }
@@ -28,13 +63,7 @@ struct PathMatcher {
     CookPathKind kind = CookPathKind::Invalid;
 
     bool Matches(StringView entryKey) const noexcept {
-        if (kind == CookPathKind::Asset) {
-            return entryKey == key.View();
-        }
-
-        return entryKey.ByteCount() > key.View().ByteCount() &&
-               entryKey.StartsWith(key.View(), StringComparison::CaseSensitive) &&
-               entryKey.Data()[key.View().ByteCount()] == '/';
+        return CookPathKeyMatches(kind, key.View(), entryKey);
     }
 };
 
@@ -565,17 +594,15 @@ private:
 
         if (primary_.Contains(id)) {
             for (const PackageTag& tag : entry.tags) {
-                if (!tag.key.View().StartsWith(AssetBundleTagPrefix,
-                                               StringComparison::CaseSensitive)) {
+                if (!IsCookBundleTag(tag)) {
                     continue;
                 }
 
-                auto member = AssetId::TryParse(tag.value.View());
-                if (!member || member.Value().IsNull() ||
-                    tag.key.View().ByteCount() == AssetBundleTagPrefix.ByteCount()) {
+                const AssetId member = CookBundleTagMember(tag);
+                if (member.IsNull()) {
                     Diagnose(AssetDiagnosticCode::CorruptPackage, false, id);
                 } else {
-                    Follow(id, member.Value(), true);
+                    Follow(id, member, true);
                 }
             }
         }
@@ -654,52 +681,6 @@ private:
                                   }) != algo::NotFound;
     }
 
-    // PrimaryAsset의 bundle(이름 순, 구성원 AssetId 순)이다.
-    Result<void> CollectBundles(const AssetIndexEntry& entry, CookTarget& target) noexcept {
-        for (const PackageTag& tag : entry.tags) {
-            const StringView key = tag.key.View();
-            if (!key.StartsWith(AssetBundleTagPrefix, StringComparison::CaseSensitive) ||
-                key.ByteCount() == AssetBundleTagPrefix.ByteCount()) {
-                continue;
-            }
-
-            auto member = AssetId::TryParse(tag.value.View());
-            if (!member || member.Value().IsNull()) {
-                continue;
-            }
-
-            const StringView name(key.Data() + AssetBundleTagPrefix.ByteCount(),
-                                  key.ByteCount() - AssetBundleTagPrefix.ByteCount());
-            // 태그는 (키, 값) 순이고 같은 쌍이 없다(PackageTags 형식) — 같은 bundle은 늘 마지막
-            // 항목이고 구성원은 겹치지 않는다.
-            const usize count = target.bundles.Size();
-            if (count == 0 || target.bundles[count - 1].name.View() != name) {
-                CookTargetBundle created(allocator_);
-                if (auto assigned = created.name.TryAssign(name); !assigned) {
-                    return assigned;
-                }
-
-                if (auto pushed = target.bundles.TryPushBack(Move(created)); !pushed) {
-                    return pushed;
-                }
-            }
-
-            CookTargetBundle& bundle = target.bundles[target.bundles.Size() - 1];
-            if (auto pushed = bundle.members.TryPushBack(member.Value()); !pushed) {
-                return pushed;
-            }
-        }
-
-        // 구성원은 표준 문자열 순으로 왔다 — AssetId 순으로 맞춘다.
-        for (CookTargetBundle& bundle : target.bundles) {
-            algo::Sort(bundle.members.View(), [](AssetId left, AssetId right) noexcept {
-                return AssetIdLess(left, right);
-            });
-        }
-
-        return Result<void>::Success();
-    }
-
     Result<void> Finish() noexcept {
         algo::Sort(queue_.View(),
                    [](const AssetIndexEntry* left, const AssetIndexEntry* right) noexcept {
@@ -714,7 +695,8 @@ private:
             target.id = entry->id;
             target.primary = primary_.Contains(entry->id);
             if (target.primary) {
-                if (auto collected = CollectBundles(*entry, target); !collected) {
+                if (auto collected = CollectCookBundles(allocator_, *entry, target.bundles);
+                    !collected) {
                     return collected;
                 }
             }
@@ -772,34 +754,72 @@ Result<bool> IsCookEditorOnlyType(TypeRegistry& types, TypeId type) noexcept {
     return Result<bool>::Success(HasFlag(acquired.Value().Schema().flags, TypeFlags::EditorOnly));
 }
 
-Result<bool> IsCookPrimaryAsset(Allocator& scratch, TypeRegistry& types,
-                                const CookSettings& settings,
-                                const AssetIndexEntry& entry) noexcept {
-    // 대상 계산(MarkPrimaryAssets)처럼 모든 규칙의 타입·디렉터리를 본다 — 앞 규칙이 맞아도 뒤
-    // 규칙의 설정 위반은 오류다(같은 설정에 같은 오류).
-    bool primary = false;
+CookPrimaryAssetJudge::CookPrimaryAssetJudge(Allocator& allocator) noexcept
+    : allocator_(&allocator), ruleTypes_(allocator), ruleEnds_(allocator), keys_(allocator),
+      kinds_(allocator) {
+}
+
+Result<void> CookPrimaryAssetJudge::Initialize(TypeRegistry& types,
+                                               const CookSettings& settings) noexcept {
+    if (ready_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Result<void> built = Result<void>::Success();
     for (const PrimaryAssetRule& rule : settings.primaryAssets) {
-        const StringView name = rule.type.View();
-        auto wanted = types.AcquireByToolName(Span<const char>(name.Data(), name.ByteCount()));
+        auto wanted = AcquireRuleType(types, rule.type.View());
         if (!wanted) {
-            return Result<bool>::Failure(wanted.Error() == ErrorCode::NotFound
-                                             ? ErrorCode::InvalidArgument
-                                             : wanted.Error());
+            built = Result<void>::Failure(wanted.Error());
+            break;
         }
 
-        Array<PathMatcher> directories(scratch);
-        if (auto made = MakeMatchers(scratch, rule.directories.View(), directories); !made) {
-            return Result<bool>::Failure(made.Error());
+        built = ruleTypes_.TryPushBack(wanted.Value());
+        for (usize at = 0; built && at < rule.directories.Size(); ++at) {
+            PathMatcher matcher(*allocator_);
+            built = MakeMatcher(*allocator_, rule.directories[at].View(), matcher);
+            if (built) {
+                built = kinds_.TryPushBack(matcher.kind);
+            }
+
+            if (built) {
+                built = keys_.TryPushBack(Move(matcher.key));
+            }
         }
 
-        if (primary) {
-            continue;
+        if (built) {
+            built = ruleEnds_.TryPushBack(keys_.Size());
         }
 
+        if (!built) {
+            break;
+        }
+    }
+
+    if (!built) {
+        ruleTypes_.Clear();
+        ruleEnds_.Clear();
+        keys_.Clear();
+        kinds_.Clear();
+        return built;
+    }
+
+    types_ = &types;
+    ready_ = true;
+    return Result<void>::Success();
+}
+
+Result<bool> CookPrimaryAssetJudge::Judge(const AssetIndexEntry& entry) const noexcept {
+    if (!ready_) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    usize begin = 0;
+    for (usize rule = 0; rule < ruleTypes_.Size(); ++rule) {
+        const usize end = ruleEnds_[rule];
         // AssetIndex::ListByType와 같은 판정이다(같은 타입, 또는 등록된 타입의 파생).
-        bool typed = entry.type == wanted.Value().Id();
+        bool typed = entry.type == ruleTypes_[rule];
         if (!typed && entry.type != TypeId{}) {
-            auto derived = types.IsA(entry.type, wanted.Value().Id());
+            auto derived = types_->IsA(entry.type, ruleTypes_[rule]);
             if (derived) {
                 typed = derived.Value();
             } else if (derived.Error() != ErrorCode::NotFound &&
@@ -808,10 +828,87 @@ Result<bool> IsCookPrimaryAsset(Allocator& scratch, TypeRegistry& types,
             }
         }
 
-        primary = typed && AnyMatches(directories.View(), entry.key.View());
+        for (usize at = begin; typed && at < end; ++at) {
+            if (CookPathKeyMatches(kinds_[at], keys_[at].View(), entry.key.View())) {
+                return Result<bool>::Success(true);
+            }
+        }
+
+        begin = end;
     }
 
-    return Result<bool>::Success(primary);
+    return Result<bool>::Success(false);
+}
+
+Result<bool> IsCookPrimaryAsset(Allocator& scratch, TypeRegistry& types,
+                                const CookSettings& settings,
+                                const AssetIndexEntry& entry) noexcept {
+    // 대상 계산(MarkPrimaryAssets)처럼 모든 규칙의 타입·디렉터리를 본다 — 앞 규칙이 맞아도 뒤
+    // 규칙의 설정 위반은 오류다(같은 설정에 같은 오류).
+    CookPrimaryAssetJudge judge(scratch);
+    if (auto ready = judge.Initialize(types, settings); !ready) {
+        return Result<bool>::Failure(ready.Error());
+    }
+
+    return judge.Judge(entry);
+}
+
+bool CookBundleTagsValid(const AssetIndexEntry& entry) noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (IsCookBundleTag(tag) && CookBundleTagMember(tag).IsNull()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<void> CollectCookBundles(Allocator& allocator, const AssetIndexEntry& entry,
+                                Array<CookTargetBundle>& out) noexcept {
+    if (!out.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const PackageTag& tag : entry.tags) {
+        if (!IsCookBundleTag(tag)) {
+            continue;
+        }
+
+        const AssetId member = CookBundleTagMember(tag);
+        if (member.IsNull()) {
+            continue;
+        }
+
+        const StringView key = tag.key.View();
+        const StringView name(key.Data() + AssetBundleTagPrefix.ByteCount(),
+                              key.ByteCount() - AssetBundleTagPrefix.ByteCount());
+        // 태그는 (키, 값) 순이고 같은 쌍이 없다(PackageTags 형식) — 같은 bundle은 늘 마지막
+        // 항목이고 구성원은 겹치지 않는다.
+        const usize count = out.Size();
+        if (count == 0 || out[count - 1].name.View() != name) {
+            CookTargetBundle created(allocator);
+            if (auto assigned = created.name.TryAssign(name); !assigned) {
+                return assigned;
+            }
+
+            if (auto pushed = out.TryPushBack(Move(created)); !pushed) {
+                return pushed;
+            }
+        }
+
+        CookTargetBundle& bundle = out[out.Size() - 1];
+        if (auto pushed = bundle.members.TryPushBack(member); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 구성원은 표준 문자열 순으로 왔다 — AssetId 순으로 맞춘다.
+    for (CookTargetBundle& bundle : out) {
+        algo::Sort(bundle.members.View(),
+                   [](AssetId left, AssetId right) noexcept { return AssetIdLess(left, right); });
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> ComputeCookTargets(Allocator& allocator, const CookTargetRequest& request,

@@ -76,6 +76,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PlatformWindow/Private/Common/TextInputDocument.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/TextInputSession.h",
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
+        // 시험이 연산 낮추기 표가 연산 표 100개를 덮는지 직접 본다(Plume PU4b2 — 6.12.5절).
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeOpLowering.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",

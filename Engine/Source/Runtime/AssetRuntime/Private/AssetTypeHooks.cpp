@@ -81,7 +81,7 @@ Result<void> AssetTypeHookContext::CallBaseTags(AssetTagSink& sink) const noexce
     }
 
     const AssetTypeHookContext next{registry, access, object, entry.Value()->type,
-                                    table,    types,  asset};
+                                    table,    types,  asset,  group};
     return entry.Value()->hooks.tags(next, sink);
 }
 
@@ -97,7 +97,7 @@ AssetTypeHookContext::CallBaseBuildDependencies(AssetDependencySink& sink) const
     }
 
     const AssetTypeHookContext next{registry, access, object, entry.Value()->type,
-                                    table,    types,  asset};
+                                    table,    types,  asset,  group};
     return entry.Value()->hooks.buildDependencies(next, sink);
 }
 
@@ -113,7 +113,7 @@ Result<void> AssetTypeHookContext::CallBaseNormalizeSettings(
     }
 
     const AssetTypeHookContext next{registry, access, object, entry.Value()->type,
-                                    table,    types,  asset};
+                                    table,    types,  asset,  group};
     return entry.Value()->hooks.normalizeSettings(next, assignedFields);
 }
 
@@ -130,7 +130,7 @@ AssetTypeHookContext::CallBaseRebuildSource(Span<const StringView> assignedField
     }
 
     const AssetTypeHookContext next{registry, access, object, entry.Value()->type,
-                                    table,    types,  asset};
+                                    table,    types,  asset,  group};
     return entry.Value()->hooks.rebuildSource(next, assignedFields, sink);
 }
 
@@ -179,7 +179,8 @@ Result<AssetTypeHookRegistration> AssetTypeHookTable::Register(TypeId type,
     using Out = AssetTypeHookRegistration;
     const bool anyHook = hooks.tags != nullptr || hooks.buildDependencies != nullptr ||
                          hooks.normalizeSettings != nullptr || hooks.rebuildSource != nullptr ||
-                         hooks.duplicate != nullptr || hooks.valueGraphRepresentative;
+                         hooks.duplicate != nullptr || hooks.duplicateRecord != nullptr ||
+                         hooks.valueGraphRepresentative;
     const bool extension = hooks.extension != nullptr;
     // 확장 항목은 확장과 종류가 함께 있고 hook 칸이 없다(hook 조회와 섞이지 않는다).
     if (type == TypeId{} || extension != (hooks.extensionKind != Guid{}) ||
@@ -241,6 +242,8 @@ bool AssetTypeHookTable::HasHook(const AssetTypeHooks& hooks, HookKind kind) noe
         return hooks.valueGraphRepresentative;
     case HookKind::Duplicate:
         return hooks.duplicate != nullptr;
+    case HookKind::DuplicateRecord:
+        return hooks.duplicateRecord != nullptr;
     }
 
     return false;
@@ -273,7 +276,8 @@ Result<const AssetTypeHookTable::Entry*> AssetTypeHookTable::Find(TypeId start, 
 Result<void> AssetTypeHookTable::PrepareDuplicate(ObjectRegistry& registry,
                                                   const ObjectAccessContext& access,
                                                   ObjectHandle object, TypeId type, AssetId asset,
-                                                  AssetDuplicateSink& sink) const noexcept {
+                                                  AssetDuplicateSink& sink,
+                                                  AssetDuplicateGroup* group) const noexcept {
     auto entry = Find(type, HookKind::Duplicate, false);
     if (!entry) {
         return Result<void>::Failure(entry.Error());
@@ -284,8 +288,27 @@ Result<void> AssetTypeHookTable::PrepareDuplicate(ObjectRegistry& registry,
     }
 
     const AssetTypeHookContext context{registry, access,  object, entry.Value()->type,
-                                       *this,    *types_, asset};
+                                       *this,    *types_, asset,  group};
     return entry.Value()->hooks.duplicate(context, sink);
+}
+
+Result<UniquePtr<AssetDuplicateRecord>>
+AssetTypeHookTable::MakeDuplicateRecord(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                        ObjectHandle object, TypeId type, AssetId asset,
+                                        AssetDuplicateGroup& group, Guid kind) const noexcept {
+    using Out = UniquePtr<AssetDuplicateRecord>;
+    auto entry = Find(type, HookKind::DuplicateRecord, false);
+    if (!entry) {
+        return Result<Out>::Failure(entry.Error());
+    }
+
+    if (entry.Value() == nullptr) {
+        return Result<Out>::Failure(ErrorCode::NotFound);
+    }
+
+    const AssetTypeHookContext context{registry, access,  object, entry.Value()->type,
+                                       *this,    *types_, asset,  &group};
+    return entry.Value()->hooks.duplicateRecord(context, kind);
 }
 
 Result<bool> AssetTypeHookTable::IsValueGraphRepresentative(TypeId type) const noexcept {

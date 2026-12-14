@@ -53,6 +53,10 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
         return "The operand type {Name} doesn't match the other operands";
     case PlumeCompileMessageCode::StaticNotResolved:
         return "The static value can't be resolved at compile time";
+    case PlumeCompileMessageCode::FloatNumericInput:
+        return "The {Name} node cannot have float based numeric input pins.";
+    case PlumeCompileMessageCode::IntegerNumericInput:
+        return "The {Name} node cannot have integer based numeric input pins.";
     case PlumeCompileMessageCode::StaticSwitchOutOfRange:
         return "The static switch value {Name} has no matching case; the nearest case is used";
     case PlumeCompileMessageCode::PositionOperand:
@@ -64,6 +68,22 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
                "convert one or all of them to vectors first.";
     case PlumeCompileMessageCode::SubtractPositions:
         return "The subtract operation cannot be used for more than two positions.";
+    case PlumeCompileMessageCode::MultiplyAddPositions:
+        return "The MultiplyAdd operation can only use positions for the addition, not the "
+               "multiplication part.";
+    case PlumeCompileMessageCode::LerpPositions:
+        return "The Lerp operation can only lerp between two positions, not between a "
+               "position and another type.";
+    case PlumeCompileMessageCode::ClampPositions:
+        return "The clamp operation can only clamp between positions, not between a "
+               "position and another type.";
+    case PlumeCompileMessageCode::MinPositions:
+        return "The min operation cannot be used for a position and a non-position type.";
+    case PlumeCompileMessageCode::MaxPositions:
+        return "The max operation cannot be used for a position and a non-position type.";
+    case PlumeCompileMessageCode::ComparePositions:
+        return "The comparison operation cannot be used for a position and a non-position "
+               "type.";
     case PlumeCompileMessageCode::ScriptTooLarge:
         return "The script is too large for the VM ({Name})";
     case PlumeCompileMessageCode::InternalError:
@@ -79,6 +99,12 @@ PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) n
     case PlumeCompileMessageCode::PositionOperand:
     case PlumeCompileMessageCode::AddPositions:
     case PlumeCompileMessageCode::SubtractPositions:
+    case PlumeCompileMessageCode::MultiplyAddPositions:
+    case PlumeCompileMessageCode::LerpPositions:
+    case PlumeCompileMessageCode::ClampPositions:
+    case PlumeCompileMessageCode::MinPositions:
+    case PlumeCompileMessageCode::MaxPositions:
+    case PlumeCompileMessageCode::ComparePositions:
         return PlumeCompileSeverity::Warning;
     default:
         break;

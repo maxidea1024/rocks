@@ -6,6 +6,7 @@
 #include <Plume/PlumeTypeId.h>
 #include <PlumeSchema/PlumeOpCategory.h>
 #include <PlumeSchema/PlumeOpPin.h>
+#include <PlumeSchema/PlumeOpPositionRule.h>
 
 namespace rocks {
 
@@ -34,6 +35,8 @@ struct PlumeOp {
     bool numericsCanBeIntegers = true;
     bool numericsCanBeFloats = true;
     bool showPinNamesInCompactMode = false;
+    // 위치 입력 검사 규칙이다(6.12.5절 — Custom 출력 타입도 정한다).
+    PlumeOpPositionRule positionRule = PlumeOpPositionRule::None;
 };
 
 } // namespace rocks

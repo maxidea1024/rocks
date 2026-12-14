@@ -15,6 +15,9 @@
 #include <World/ComponentValueChecks.h>
 #include <World/Movement/MovementComponent.generated.h>
 #include <World/Movement/NavMovementComponent.generated.h>
+#include <World/Navigation/AvoidanceManager.h>
+#include <World/Navigation/IRvoAvoidance.generated.h>
+#include <World/Navigation/NavAvoidanceMask.generated.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
 #include <World/Primitives/CapsuleComponent.h>
@@ -91,14 +94,19 @@ CharacterMovementComponent::SetSettings(const CharacterMovementSettings& setting
         NonNegative(s.initialPushForceFactor) && NonNegative(s.pushForceFactor) &&
         math::IsFinite(s.pushForcePointZOffsetFactor) && NonNegative(s.touchForceFactor) &&
         math::IsFinite(s.minTouchForce) && math::IsFinite(s.maxTouchForce) &&
-        NonNegative(s.repulsionForce) &&
+        NonNegative(s.repulsionForce) && math::IsFinite(s.avoidanceConsiderationRadius) &&
+        s.avoidanceConsiderationRadius >= 0.0f && math::IsFinite(s.avoidanceWeight) &&
         static_cast<uint8>(s.defaultLandMovementMode) <= static_cast<uint8>(MovementMode::Custom) &&
         static_cast<uint8>(s.defaultWaterMovementMode) <= static_cast<uint8>(MovementMode::Custom);
     if (!valid) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 회피 켬 바뀜은 등록·해제를 거친다(SetAvoidanceEnabled).
+    const bool avoidance = settings_.useRvoAvoidance;
     settings_ = settings;
+    settings_.useRvoAvoidance = avoidance;
+    SetAvoidanceEnabled(settings.useRvoAvoidance);
     return Result<void>::Success();
 }
 
@@ -359,6 +367,13 @@ Result<void> CharacterMovementComponent::SetUpdatedComponent(ObjectHandle compon
         ClearAccumulatedForces();
         // 닿음 구독을 새 대상으로 옮긴다(UE SetUpdatedComponent의 OnComponentBeginOverlap).
         SubscribeCapsuleTouch();
+    }
+
+    // 회피가 켜져 있으면 등록한다(UE SetUpdatedComponent CMC:1050).
+    if (settings_.useRvoAvoidance && !UpdatedComponent().IsNull() && HasWorld()) {
+        if (AvoidanceManager* avoidance = GetWorld().GetSubsystem<AvoidanceManager>()) {
+            (void)avoidance->RegisterMovementComponent(Handle(), settings_.avoidanceWeight);
+        }
     }
 
     if (UpdatedComponent().IsNull()) {
@@ -669,6 +684,11 @@ void CharacterMovementComponent::CalcVelocity(double deltaSeconds, double fricti
             IsExceedingMaxSpeed(requestedSpeed) ? velocity_.Length() : requestedSpeed;
         velocity_ = velocity_ + requestedAcceleration * deltaSeconds;
         velocity_ = math::ClampedToMaxSize(velocity_, newMaxRequestedSpeed);
+    }
+
+    // RVO 회피(UE CMC:3953).
+    if (settings_.useRvoAvoidance) {
+        CalcAvoidanceVelocity(deltaSeconds);
     }
 }
 
@@ -1129,10 +1149,17 @@ void CharacterMovementComponent::OnTick(const TickContext& context) noexcept {
         return;
     }
 
+    // 회피 잠금 시간은 이동 전에 준다(UE CMC:1729).
+    avoidanceLockTimer_ -= static_cast<float>(context.deltaSeconds);
     const bool controlled =
         IsLocallyControlled() || (!HasController() && settings_.runPhysicsWithNoController);
     if (controlled) {
         ControlledCharacterMove(inputVector, context.deltaSeconds);
+    }
+
+    // 이번 frame 회피 자료가 없으면 이동 뒤에 넣는다(UE CMC:1796).
+    if (settings_.useRvoAvoidance && HasValidData()) {
+        UpdateDefaultAvoidance();
     }
 
     // 바닥에 무게를 싣고 겹친 body를 민다(UE TickComponent 끝 — 35.12절).

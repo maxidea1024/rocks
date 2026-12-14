@@ -3,9 +3,11 @@
 #include <AssetDatabase/AssetAliasTable.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDuplicateGroup.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
+#include <Base/Compiler.h>
 #include <EditorBackend/AssetEditing/AssetOperationHistory.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Core/FileRead.h>
@@ -820,6 +822,83 @@ TEST(EditorAssetSession_AdvancedCopyRollsBackLinkedCopies) {
         SameFileBytes(env.allocator, scene.ContentPath("Villain.rasset").View(),
                       sources.villain.View()) &&
         SameFileBytes(env.allocator, scene.ContentPath("Hero.rasset").View(), sources.hero.View()));
+}
+
+namespace {
+
+// 원본 열어 두기 시험의 복제 hook 관찰이다(전역 — 한 시험 안에서만 쓴다).
+EditorPackageSet* groupPackages = nullptr;
+uint32 groupHookCalls = 0;
+uint32 groupSourcesOpen = 0;
+uint32 groupContexts = 0;
+
+// TestAsset 복제 hook: 부를 때마다 묶음 원본이 모두 열려 있는지 센다.
+Result<void> CountOpenGroupSources(const AssetTypeHookContext& context,
+                                   AssetDuplicateSink&) noexcept {
+    ++groupHookCalls;
+    if (context.group == nullptr || groupPackages == nullptr) {
+        return Result<void>::Success();
+    }
+
+    ++groupContexts;
+    bool open = true;
+    for (const PackageAssetRemap& entry : context.group->Table()) {
+        open = open && groupPackages->Find(entry.from) != nullptr;
+    }
+
+    groupSourcesOpen += open ? 1 : 0;
+    return Result<void>::Success();
+}
+
+} // namespace
+
+// 원본 열어 두기(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G2): 닫힌 원본 셋(Leaf·
+// CycleA·CycleB — 서로 참조하지 않는 Leaf와 서로 Hard로 묶인 둘)을 Advanced Copy하면 복제 hook이
+// 불릴 때마다 묶음 원본이 모두 열려 있고 hook 문맥에 묶음이 있다. 끝나면 이 호출이 연 것만 닫아
+// 열린 패키지 수가 호출 전과 같다. 이미 열려 있던 원본(Leaf)은 그대로 열려 있다.
+TEST(EditorAssetSession_AdvancedCopyOpensSources) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-advanced-sources", "session-advanced-sources-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    REQUIRE(WriteContentFile(env.allocator, scene.project, "CycleA.rasset", sources.cycleA.View()));
+    REQUIRE(WriteContentFile(env.allocator, scene.project, "CycleB.rasset", sources.cycleB.View()));
+    AssetTypeHooks observe;
+    observe.duplicate = &CountOpenGroupSources;
+    auto registration = scene.hooks.Register(GeneratedType<TestAsset>::Id(), observe);
+    REQUIRE(registration);
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    groupPackages = &session.Packages();
+    groupHookCalls = 0;
+    groupSourcesOpen = 0;
+    groupContexts = 0;
+    AssetOperationReport report(env.allocator);
+
+    // Leaf는 미리 연다(호출 전에 열린 원본은 그대로다).
+    REQUIRE(session.Packages().Open(FixedId(LeafId)));
+    const usize openBefore = session.Packages().Count();
+    CHECK(session.Packages().Find(FixedId(CycleAId)) == nullptr &&
+          session.Packages().Find(FixedId(CycleBId)) == nullptr);
+    const editor::AssetCopyRequest items[] = {{"/Game/CycleA", "/Game/Kit/CycleA"},
+                                              {"/Game/Leaf", "/Game/Kit/Leaf"},
+                                              {"/Game/CycleB", "/Game/Kit/CycleB"}};
+    REQUIRE(session.AdvancedCopy(items, report));
+    REQUIRE(report.copied.Size() == 3);
+    CHECK(groupHookCalls == 3 && groupContexts == 3 && groupSourcesOpen == 3);
+    CHECK(session.Packages().Count() == openBefore);
+    CHECK(session.Packages().Find(FixedId(LeafId)) != nullptr &&
+          session.Packages().Find(FixedId(CycleAId)) == nullptr &&
+          session.Packages().Find(FixedId(CycleBId)) == nullptr);
+
+    // 실패(대상 점유는 쓰기 전 검사)도 연 것을 남기지 않는다: 둘째 대상이 이미 있는 묶음.
+    const editor::AssetCopyRequest occupied[] = {{"/Game/CycleA", "/Game/Kit/CycleA2"},
+                                                 {"/Game/CycleB", "/Game/Kit/CycleB"}};
+    CHECK(ErrorOf(session.AdvancedCopy(occupied, report)) == ErrorCode::AlreadyExists);
+    CHECK(session.Packages().Count() == openBefore);
+    groupPackages = nullptr;
 }
 
 // 실행별 휴지통: 시작이 잠금을 잡을 수 있는 옛 실행 폴더만 지우고(다른 실행이 쥔 폴더는 둔다),

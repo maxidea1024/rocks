@@ -41,24 +41,33 @@ enum class PlumeCompileMessageCode : uint16 {
     UnresolvedNumeric,
     IncompatibleOperandTypes,
     StaticNotResolved,
+    // 연산이 받지 않는 수치 입력(UE bNumericsCanBeFloats·bNumericsCanBeIntegers).
+    FloatNumericInput,
+    IntegerNumericInput,
     // 경고(컴파일은 이어진다 — UE InputTypeValidationFunction·StaticSwitch clamp).
     StaticSwitchOutOfRange,
     PositionOperand,
     AddPositions,
     SubtractPositions,
+    MultiplyAddPositions,
+    LerpPositions,
+    ClampPositions,
+    MinPositions,
+    MaxPositions,
+    ComparePositions,
     // 결과 크기(VM 레지스터·상수·명령 한도를 넘었다).
     ScriptTooLarge,
     // 컴파일러 결함(IR 조립기·VM 백엔드 거부 — 그 로그가 함께 남는다).
     InternalError
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 29;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 37;
 
 // code의 영어 문구 틀이다. 모르는 값이면 빈 문자열이다.
 ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept;
 
-// code의 수준이다: StaticSwitchOutOfRange·PositionOperand·AddPositions·SubtractPositions는
-// Warning(결과는 성공할 수 있다), 나머지는 Error다.
+// code의 수준이다: StaticSwitchOutOfRange와 위치 검사 code 아홉(PositionOperand부터
+// ComparePositions까지)은 Warning(결과는 성공할 수 있다), 나머지는 Error다.
 ROCKS_PLUMECOMPILER_API PlumeCompileSeverity
 PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept;
 

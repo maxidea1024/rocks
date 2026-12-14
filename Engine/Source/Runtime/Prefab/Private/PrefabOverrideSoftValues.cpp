@@ -1,3 +1,4 @@
+#include "PrefabOverrideOrder.h"
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Meta/TypeSchema.h>
@@ -55,6 +56,37 @@ int CompareSoftValues(const SoftObjectRef<>& left, const SoftObjectRef<>& right)
 
 bool SoftValueLess(const SoftObjectRef<>& left, const SoftObjectRef<>& right) noexcept {
     return CompareSoftValues(left, right) < 0;
+}
+
+// 다시 쓰기 표 조회다(RewriteWireSoftReferences 콜백 — user는 표 Span).
+AssetId RemapOverrideSoftValue(AssetId asset, void* user) noexcept {
+    return RemapPackageAssetId(*static_cast<const Span<const PackageAssetRemap>*>(user), asset);
+}
+
+// 다시 쓰기 동안 바꾼 값과 걷지 못한 자리 수다.
+struct SoftValueRewrite {
+    Allocator& scratch;
+    WireSoftRemap remap;
+    void* user;
+    usize rewritten = 0;
+    usize opaque = 0;
+};
+
+Result<void> RewriteSoftPayload(SoftValueRewrite& walk, uint32 wireType,
+                                Span<uint8> payload) noexcept {
+    auto rewritten =
+        RewriteWireSoftReferences(walk.scratch, wireType, payload, walk.remap, walk.user);
+    if (!rewritten) {
+        return Result<void>::Failure(rewritten.Error());
+    }
+
+    walk.rewritten += rewritten.Value().rewritten;
+    walk.opaque += rewritten.Value().opaque;
+    return Result<void>::Success();
+}
+
+bool KeyOverrideLess(const PrefabKeyOverride& left, const PrefabKeyOverride& right) noexcept {
+    return ComparePrefabKeyOverride(left, right) < 0;
 }
 
 // merged 끝에 value 사본을 더한다(끝과 같으면 넘긴다).
@@ -147,6 +179,84 @@ Result<void> CollectPrefabOverrideSoftValues(Allocator& allocator, const PrefabO
 
     out = Move(merged);
     return Result<void>::Success();
+}
+
+Result<usize> RewritePrefabOverrideSoftValues(Allocator& scratch, PrefabOverrideSet& set,
+                                              Span<const PackageAssetRemap> table) noexcept {
+    if (table.IsEmpty()) {
+        return Result<usize>::Success(0);
+    }
+
+    return RewritePrefabOverrideSoftValues(scratch, set, &RemapOverrideSoftValue, &table);
+}
+
+Result<usize> RewritePrefabOverrideSoftValues(Allocator& scratch, PrefabOverrideSet& set,
+                                              AssetId (*remap)(AssetId asset, void* user) noexcept,
+                                              void* user) noexcept {
+    if (remap == nullptr) {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SoftValueRewrite walk{scratch, remap, user};
+
+    for (PrefabValueOverride& value : set.values) {
+        if (auto done = RewriteSoftPayload(walk, value.wireType, value.payload.View()); !done) {
+            return Result<usize>::Failure(done.Error());
+        }
+    }
+
+    const uint32 softWire = static_cast<uint32>(WireType::SoftObjectReference);
+    usize keysBefore = walk.rewritten;
+    for (PrefabKeyOverride& key : set.keys) {
+        // Soft 종류 key의 PathKey 정규형 byte는 그 wire payload와 같다(Object/PathKey.h).
+        if (key.keyKind == static_cast<uint32>(ValueKind::SoftObjectReference)) {
+            if (auto done = RewriteSoftPayload(walk, softWire, key.key.View()); !done) {
+                return Result<usize>::Failure(done.Error());
+            }
+        }
+    }
+
+    const bool keysChanged = walk.rewritten != keysBefore;
+    for (PrefabKeyOverride& key : set.keys) {
+        if (key.valueWireType != 0) {
+            if (auto done = RewriteSoftPayload(walk, key.valueWireType, key.value.View()); !done) {
+                return Result<usize>::Failure(done.Error());
+            }
+        }
+    }
+
+    const uint32 recordWire = static_cast<uint32>(WireType::Record);
+    for (PrefabAddedNode& node : set.added) {
+        if (node.record.IsEmpty()) {
+            continue;
+        }
+
+        if (auto done = RewriteSoftPayload(walk, recordWire, node.record.View()); !done) {
+            return Result<usize>::Failure(done.Error());
+        }
+    }
+
+    // key byte가 바뀌면 차례 규칙(13.3절)이 깨질 수 있다 — 다시 정렬하고 같은 항목 둘을 본다.
+    if (keysChanged) {
+        algo::Sort(set.keys.View(), &KeyOverrideLess);
+        for (usize index = 1; index < set.keys.Size(); ++index) {
+            if (ComparePrefabKeyOverride(set.keys[index - 1], set.keys[index]) == 0) {
+                Log::Error(LogPrefabSoftValues,
+                           "Rewriting soft keys of a prefab override set made two key entries "
+                           "equal; the remap table maps different keys to one value");
+                return Result<usize>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
+    if (walk.opaque != 0) {
+        Log::Debug(LogPrefabSoftValues,
+                   "Prefab override set has {Count} opaque payload spots; soft references "
+                   "inside them are not rewritten",
+                   walk.opaque);
+    }
+
+    return Result<usize>::Success(walk.rewritten);
 }
 
 } // namespace rocks
