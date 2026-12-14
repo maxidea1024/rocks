@@ -35,6 +35,14 @@ Result<const T*> FindGameStartSettings(const config::ConfigContext& settings, St
     return Result<const T*>::Success(value);
 }
 
+// 단계 이름과 오류를 Error 로그 한 줄로 남기고 그 오류로 실패한다(호출자는 따로 기록하지 않는다
+// — 40장 ERD136).
+Result<void> FailGameStartStage(StringView stage, ErrorCode error) noexcept {
+    Log::Error(LogGameplay, "BuildGameStartConfig: {Stage} failed: {Error}", stage,
+               ErrorCodeName(error));
+    return Result<void>::Failure(error);
+}
+
 // 비어 있지 않은 뿌리면 `<뿌리>/Config/InputActions`를 folders 끝에 붙인다.
 Result<void> AppendGameStartActionFolder(Allocator& allocator, StringView root,
                                          Array<String>& folders) noexcept {
@@ -104,22 +112,22 @@ Result<void> BuildGameStartConfig(const GameStartSources& sources, GameStartConf
                                      ? mapSettings.globalDefaultServerDirector
                                      : mapSettings.globalDefaultDirector;
         if (auto assigned = out.mapName_.TryAssign(map.View()); !assigned) {
-            return assigned;
+            return FailGameStartStage("copying the default map", assigned.Error());
         }
 
         if (auto assigned = out.directorClass_.TryAssign(director.View()); !assigned) {
-            return assigned;
+            return FailGameStartStage("copying the default director class", assigned.Error());
         }
 
         if (auto assigned = out.gameInstanceClass_.TryAssign(mapSettings.gameInstanceClass.View());
             !assigned) {
-            return assigned;
+            return FailGameStartStage("copying the game instance class", assigned.Error());
         }
 
         if (auto assigned =
                 out.localPlayerClass_.TryAssign(classes.Value()->localPlayerClass.View());
             !assigned) {
-            return assigned;
+            return FailGameStartStage("copying the local player class", assigned.Error());
         }
     }
 
@@ -127,19 +135,19 @@ Result<void> BuildGameStartConfig(const GameStartSources& sources, GameStartConf
     if (auto added =
             AppendGameStartActionFolder(allocator, sources.engineDirectory, out.actionDirectories_);
         !added) {
-        return added;
+        return FailGameStartStage("adding the engine action name folder", added.Error());
     }
 
     if (auto added = AppendGameStartActionFolder(allocator, sources.projectDirectory,
                                                  out.actionDirectories_);
         !added) {
-        return added;
+        return FailGameStartStage("adding the project action name folder", added.Error());
     }
 
     for (StringView plugin : sources.pluginDirectories) {
         if (auto added = AppendGameStartActionFolder(allocator, plugin, out.actionDirectories_);
             !added) {
-            return added;
+            return FailGameStartStage("adding a plugin action name folder", added.Error());
         }
     }
 
@@ -147,12 +155,12 @@ Result<void> BuildGameStartConfig(const GameStartSources& sources, GameStartConf
     // 모은다).
     if (auto reserved = out.actionDirectoryViews_.TryReserve(out.actionDirectories_.Size());
         !reserved) {
-        return reserved;
+        return FailGameStartStage("reserving the action name folder views", reserved.Error());
     }
 
     for (const String& folder : out.actionDirectories_) {
         if (auto pushed = out.actionDirectoryViews_.TryPushBack(folder.View()); !pushed) {
-            return pushed;
+            return FailGameStartStage("collecting the action name folder views", pushed.Error());
         }
     }
 
