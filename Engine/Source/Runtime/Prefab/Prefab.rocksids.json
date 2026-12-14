@@ -472,6 +472,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabPlacement::layerRevisions",
+      "id": "6b5a416adc954835b8600e3d072ea504",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabPlacement::overrides",
       "id": "af278f33cbb44b66814de5edfa87d013",
       "aliases": [],

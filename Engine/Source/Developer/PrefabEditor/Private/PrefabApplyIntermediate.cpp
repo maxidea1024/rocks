@@ -277,7 +277,8 @@ Result<void> MidPrepareOne(Allocator& allocator, PrefabLevelPlacements& placemen
 
         // V가 더한 추가 중첩은 층 원형으로 붙인다(열기 variant 병합과 같은 원형).
         if (MidHasNestedInstance(copied.overrides)) {
-            auto made = MakePlacementLayeredArchetype(placements, layer, copied.overrides, failure);
+            auto made = MakePlacementLayeredArchetype(placements, layer, copied.overrides, nullptr,
+                                                      failure);
             if (!made) {
                 return MidFail(failure, made.Error(), asset);
             }

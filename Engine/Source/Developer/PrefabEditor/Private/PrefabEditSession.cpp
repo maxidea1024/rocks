@@ -546,7 +546,8 @@ Result<void> PrefabEditOpenAccess::OpenVariant(const PrefabEditOpenInput& input,
 
         SharedPtr<const PrefabArchetype> layer = archetype;
         if (!nestedOnly.added.IsEmpty()) {
-            auto made = MakePlacementLayeredArchetype(placements, archetype, nestedOnly, failure);
+            auto made =
+                MakePlacementLayeredArchetype(placements, archetype, nestedOnly, nullptr, failure);
             if (!made) {
                 // 층 계약·뼈대·깊이 실패는 variant 몫이다(아래 spawn 층 원형과 같은 귀속).
                 if (failure != nullptr && failure->asset == archetype->Asset()) {
@@ -580,7 +581,8 @@ Result<void> PrefabEditOpenAccess::OpenVariant(const PrefabEditOpenInput& input,
     // 추가 중첩이 있으면 기준 위에 층을 붙인 층 원형으로 spawn한다(15.29.15절).
     SharedPtr<const PrefabArchetype> layered;
     if (HasNestedInstance(overrides)) {
-        auto made = MakePlacementLayeredArchetype(placements, archetype, overrides, failure);
+        auto made =
+            MakePlacementLayeredArchetype(placements, archetype, overrides, nullptr, failure);
         if (!made) {
             // 층 계약·뼈대·깊이 실패는 그 집합을 가진 variant 몫이다(게임 펼침과 같은 귀속 —
             // 15.29.19절). G 공급 실패는 G prefab 귀속 그대로 둔다.
