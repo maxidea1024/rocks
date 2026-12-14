@@ -50,6 +50,8 @@ private:
 	// 사용자별 누른 버튼과 직전 커서 자리(화면 좌표)다.
 	TMap<int32, TSet<FKey>> PressedButtons;
 	TMap<int32, FVector2D> LastScreenPositions;
+	// preprocessor 단계가 붙인 입력 전처리기다. 정리 사건을 보내기 전에 뗀다(47.3절).
+	TSharedPtr<class IInputProcessor> Preprocessor;
 	int32 Users = 1;
 	// 창 DPI 배율이다. 장면 좌표(논리 단위)에 곱해 물리 픽셀로 보낸다(47.3절).
 	float Dpi = 1.0f;
