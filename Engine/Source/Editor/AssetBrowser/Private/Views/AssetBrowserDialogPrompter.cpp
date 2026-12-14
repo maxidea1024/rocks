@@ -82,6 +82,7 @@ constexpr TextLiteral DeleteActionText = Loc("AssetBrowser.Action.Delete", "dele
 constexpr TextLiteral UndoActionText = Loc("AssetBrowser.Action.Undo", "undo");
 constexpr TextLiteral RedoActionText = Loc("AssetBrowser.Action.Redo", "redo");
 constexpr TextLiteral MoveActionText = Loc("AssetBrowser.Action.Move", "move");
+constexpr TextLiteral CopyActionText = Loc("AssetBrowser.Action.Copy", "copy");
 constexpr TextLiteral ImportActionText = Loc("AssetBrowser.Action.Import", "import");
 constexpr TextLiteral ReimportActionText = Loc("AssetBrowser.Action.Reimport", "reimport");
 constexpr TextLiteral CreateFolderActionText =
@@ -157,6 +158,8 @@ Text ActionText(AssetBrowserActionKind action) noexcept {
     case AssetBrowserActionKind::DeleteFolder:
         // 폴더 삭제 흐름의 실패는 안의 에셋이나 폴더 하나를 지우다 난다(경로가 그것이다).
         return DeleteActionText;
+    case AssetBrowserActionKind::Copy:
+        return CopyActionText;
     }
 
     return MoveActionText;

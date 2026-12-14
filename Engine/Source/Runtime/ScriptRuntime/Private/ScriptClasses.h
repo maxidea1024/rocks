@@ -225,12 +225,6 @@ struct ScriptClassRecord {
     Array<const ScriptEventRecord*> chainEvents;
     Array<RuntimeEventOps> eventOps;
     sparks::VmInitialValues initial;
-    // TypeRegistry에 넘긴 등록 입력이다(R2 reload의 되돌리기가 다시 넘긴다 — 28장 32.8절: 등록
-    // 사본은 객체 밖 필드 칸을 dispatcher로 채워 다시 넘길 수 없다). 배열은 이 기록의 것이고, 기반
-    // schema에서 온 span은 이 클래스 revision이 의존으로 쥔 기반 revision 레코드를 가리킨다(합류한
-    // 기록은 비었다).
-    TypeSchema registeredSchema;
-    RuntimeTypeOps registeredOps;
 };
 
 // 클래스 등록·instance hook·객체 밖 함수표의 구현이다(ScriptRuntime의 friend — ScriptClasses.cpp).

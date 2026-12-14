@@ -6258,8 +6258,6 @@ struct ScriptClassOps {
             return shared;
         }
 
-        record.registeredSchema = schema;
-        record.registeredOps = ops;
         auto registered = types.Register(schema, Move(ops));
         if (!registered) {
             runtime.share_->RemoveClass(record.shared);

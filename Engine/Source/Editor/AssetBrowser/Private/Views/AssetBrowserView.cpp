@@ -129,9 +129,10 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
     : Element(allocator), allocator_(allocator), session_(session), events_(events), types_(types),
       shaper_(Move(shaper)), allLabel_(allocator), gameRootLabel_(allocator),
       engineRootLabel_(allocator), folderTypeName_(allocator), model_(allocator),
-      commitName_(allocator), createFolderKey_(allocator), createName_(allocator),
-      folderCreateParentKey_(allocator), folderCreateName_(allocator), currentKey_(allocator),
-      history_(allocator), shown_(allocator), query_(allocator), typeFilter_(allocator) {
+      dropPaths_(allocator), dropFolder_(allocator), commitName_(allocator),
+      createFolderKey_(allocator), createName_(allocator), folderCreateParentKey_(allocator),
+      folderCreateName_(allocator), currentKey_(allocator), history_(allocator), shown_(allocator),
+      query_(allocator), typeFilter_(allocator) {
 }
 
 AssetBrowserView::~AssetBrowserView() noexcept {
@@ -1396,6 +1397,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     passed = CheckTree() && passed;
     passed = CheckViewFeatures() && passed;
     passed = CheckActions() && passed;
+    passed = CheckDropMenu(context) && passed;
     passed = CheckContextMenus() && passed;
     passed = CheckBrowsing() && passed;
     passed = CheckKinds(context) && passed;

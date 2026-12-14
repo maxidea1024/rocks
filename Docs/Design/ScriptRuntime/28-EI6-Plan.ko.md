@@ -382,4 +382,41 @@
 - **Stats:** `boundToRetired`가 필드 대상(값·원소·key)이 retired인 현재 레코드도 센다.
 - **시험:** `TypeRevision_ValueTypes`(생성 fixture DefaultsMode·DefaultsPoint·DefaultsNest·DefaultsPair) — struct revision의 현재·옛 lease, 옛 token StaleHandle(revision·Unregister), Nest가 `boundToRetired` 1 → Nest revision 뒤 0, 옛 lease 반환 뒤 회수, 종류 다른 overload Unsupported, 검사 실패·다른 ID InvalidArgument, native 키를 바꾼 struct revision(옛 키 NotFound·새 키 revision 2), native 키를 바꾼 enum revision 뒤 옛 키로 다른 enum 등록 성공. `TypeRevision_Rejections`의 클래스 overload Unsupported는 그대로다.
 - 결과: TypeRevision 7, TypeRegistry 10, Enum 45, Struct 204, Reflection 106, Script 332 통과.
-- 다음: EI6b4b(ScriptRuntime 선언 enum·struct 교체).
+- 다음: EI6b4b(ScriptRuntime 선언 enum·struct 교체 — 32.15절).
+
+### 32.15 EI6b4b 상세 — 선언 enum·struct 교체와 정확한 되돌리기(개정 249)
+
+2026-12-14 코드 확인(32.13절에 더해):
+
+- 클래스 준비(`StageScriptClass`)는 필드 분류에서 struct 대상의 **현재** TypeRegistry 레코드(lease·값 연산)와 host 배치 번호(`StructLayoutIndex` — 타입마다 은퇴하지 않은 배치 하나)를 쥔다. 그래서 값 타입의 새 revision은 클래스 준비 **전에** TypeRegistry와 host에 있어야 한다.
+- 지금 되돌리기(32.8절)는 옛 등록 입력을 다시 revision으로 등록한다. 값 타입이 바뀐 뒤에는 이 방법이 성립하지 않는다: 옛 클래스 함수표의 필드 thunk는 옛 struct의 native 키(옛 기록의 배치 주소)를 쥐는데, 다시 등록한 struct는 새 native 키라 `ResolveValueTypes`가 TypeMismatch다. 같은 이유로 struct를 옛 입력으로 다시 등록해도 그 struct를 쓰는 클래스가 옛 revision에 묶인 채 남는다.
+- `RegisterStructs`·`RegisterEnums`·`RegisterStruct`는 등록·host 배치·기본 이미지를 한 번에 하고 기록을 `structs_`·`enums_` 끝에 넣는다(모듈 범위 `structEnd`·`enumEnd`).
+- (EI6b1 빈틈) 객체 밖 필드 dispatch(`FieldFor` — b-D3)는 FieldId만 맞춘다. 교체 대기 객체가 옛 함수표로 형식이 바뀐 필드(int → double, 바뀐 struct)를 부르면 새 필드 기록이 옛 형식 버퍼에 쓴다.
+
+결정:
+
+- **b4b-D1 Core `TypeRegistry::RevertRevision(TypeRegistrationToken current, const TypeLease& previous) -> Result<TypeRegistrationToken>`:** 가장 최근 revision 등록을 정확히 되돌린다. `current`는 그 ID의 현재 token, `previous`는 같은 ID의 retired revision lease(호출자가 쥐어 회수되지 않았다)다. 현재 레코드에 lease·의존이 없어야 한다(Busy — 되돌리는 쪽이 준비 기록의 lease와 파생 등록을 먼저 놓는다). 한 잠금 안에서 현재 레코드를 세 색인(ID·도구 이름·native 키)에서 떼고 `previous` 레코드를 다시 넣어 현재로 둔다(retired 표지를 내린다 — revision 번호는 그대로). 뗀 레코드는 잠금 밖에서 해제한다(의존 대상 계수 내림 — `Unregister`와 같은 경로). 돌려주는 값은 `previous` 레코드의 token(옛 generation — 옛 token이 다시 유효하다)이다. 오류: 소유 스레드 WrongThread, current가 현재 token이 아님 StaleHandle, `previous`가 같은 ID의 retired 레코드가 아님 InvalidArgument, lease·의존 Busy, 옛 도구 이름·native 키를 그사이 다른 레코드가 차지함 AlreadyExists, 색인 할당 실패 OutOfMemory. 클래스·struct·enum 모두 받는다.
+- **b4b-D2 클래스 되돌리기:** `ReloadClasses`의 되돌리기를 `RevertRevision`으로 바꾼다(파생부터 — 역순, 준비 기록의 새 revision lease를 먼저 놓는다, 새 클래스는 지금처럼 `Unregister`). 되돌린 뒤 지금 기록의 token은 옛 token 그대로다. 되돌리기는 revision 번호를 쓰지 않는다(32.8절 "옛 입력 재등록"을 대신한다). 실패는 계약 위반이라 원인 Error 뒤 Fatal(지금과 같다).
+- **b4b-D3 값 타입 준비(클래스 준비 전):**
+  - 바뀐 값 타입 집합(b4-D3 — 선언 서명 비교와 고정점: struct 멤버 대상, 모든 runtime 기록의 `fields` 대상 ID로 본다)을 정한다. 새 선언·없어진 선언도 셈한다.
+  - 등록 본문을 "revision 모드"로 부른다(runtime의 값 타입 준비 문맥): `RegisterEnums`·`RegisterStructs`는 집합 안 타입만 등록하고(집합 밖의 같은 모듈 struct는 등록된 것으로 본다), 지금 기록이 있으면 `RegisterRevision(옛 token, ...)`, 없으면 `Register*`다. 새 기록은 `structs_`·`enums_`가 아니라 준비 목록(지금 기록 번호 또는 새 선언의 모듈)에 넣는다.
+  - host 배치: `ScriptHost::SupersedeStructLayout(type)`이 지금 배치를 "대체됨"으로 둔다(타입 조회·`AddStructLayout` 중복 검사에서 빠지고, 번호로는 계속 쓴다 — 옛 함수표). 되돌리기는 `RestoreStructLayout(번호)`(새 배치를 은퇴, 옛 배치를 다시 현재로).
+  - 집합 안 값 타입을 쓰는 클래스(필드 값·원소·key·Optional 대상, 노출 이벤트 매개변수)는 등록 서명이 같은 모듈에 있어도 준비한다(R2).
+- **b4b-D4 확정:** 준비 목록의 기록을 지금 기록 번호에 바꿔 넣고(모듈 범위 그대로), 새 선언은 그 모듈 범위 끝에 넣는다(뒤 모듈 범위를 민다 — 새 클래스와 같다). 없어진 선언은 `Unregister`, 옛 revision에 묶인 의존이 남아 Busy면 retired 목록의 해제 대기로 두고 프레임 끝에 다시 한다(지운 클래스와 같다).
+- **b4b-D5 옛 기록 수명:** 바꾼·지운 enum·struct 기록은 retired 목록(종류·ID·revision)에 두고 `HasRevision`이 거짓이 되면 놓는다. struct 기록을 놓을 때 그 기록의 host 배치를 은퇴시키고(`RetireStructLayoutAt(번호)`) 기본 이미지 상자를 놓는다(`ReleaseStructImagesAt(번호)`).
+- **b4b-D6 되돌리기 순서:** 클래스 준비 버림 → 클래스 `RevertRevision`(역순) → 값 타입: struct(쓰는 쪽 먼저 — 등록 역순) → enum, 각각 `RevertRevision`(새 선언은 `Unregister`) → host 배치 복원 → 새 기록 해제. 실패는 Fatal.
+- **b4b-D7 필드 dispatch 형식 검사(EI6b1 빈틈):** `FieldFor`가 찾은 필드 기록이 자기와 다르면 schema 형식(값·원소·key의 종류·대상 ID·flag)과 struct 대상 revision(필드 기록의 struct lease)이 같은지 본다. 다르면 원인 Error("changed its type ... older class revision") 뒤 null(부른 쪽 TypeMismatch)이다.
+- **나눔:** EI6b4b1 = b4b-D1·D2(Core `RevertRevision`, 클래스 되돌리기 교체), EI6b4b2 = b4b-D3–D7.
+- **시험:**
+  - EI6b4b1 Core `TypeRevision_Revert`: 클래스·struct·enum revision을 되돌리면 옛 레코드가 현재(revision 번호·schema·native 조회·도구 이름), 옛 token이 다시 유효(`Unregister` 성공), 새 token StaleHandle, 새 레코드에 lease·의존이 있으면 Busy, previous가 다른 ID·현재 레코드면 InvalidArgument, 되돌린 뒤 retired 0. ScriptRuntime: 기존 되돌리기 시험(등록 실패·VM 실패·할당 실패 전수)이 그대로 통과하고, 되돌린 뒤 지금 revision 번호가 옛 번호다.
+  - EI6b4b2 ScriptRuntime `ScriptReload_StructRevision`·`ScriptReload_EnumRevision`(32.13절 시험), 바뀐 struct 뒤 클래스 등록이 거부되는 reload의 되돌리기(옛 struct·클래스가 현재, `boundToRetired` 0), 교체 대기 객체의 옛 함수표로 형식이 바뀐 필드를 읽으면 TypeMismatch·Error.
+
+### 32.16 EI6b4b1 구현 — Core `RevertRevision`, 클래스 되돌리기 교체(개정 250)
+
+2026-12-15 구현. 32.15절 b4b-D1·D2 그대로다.
+
+- **Core:** `TypeRegistry::RevertRevision`(`TypeRegistry.cpp`). 색인 공간을 잠금 밖에서 준비하고(`PrepareIndexes`), 한 잠금 안에서 현재 레코드를 목록·세 색인에서 떼고 되살릴 레코드를 색인에 넣는다. 색인 게시를 `IndexLocked`로 나눴다(`PublishLocked` = 색인 + generation + 목록 — 되살리는 레코드는 목록에 남아 있었고 generation이 그대로라 옛 token이 다시 맞는다). 뗀 레코드는 잠금 밖 `DestroyRecord`.
+- **ScriptRuntime:** `ReloadClasses`의 `undoTypes`가 역순으로 `RevertRevision(staged.token, staged.previousLease)`를 부른다(새 클래스는 `Unregister`). 엔진 배치 검사 실패 갈래는 지역 새 revision lease를 놓고 되돌린다. 되돌리기 입력으로만 쓰던 클래스 기록의 `registeredSchema`·`registeredOps`를 지웠다.
+- **시험:** Core `TypeRevision_Revert`(클래스 — 현재 레코드 previous InvalidArgument, 새 revision lease Busy, 다른 ID InvalidArgument, 되돌린 token의 generation이 옛 것, 두 번째 되돌리기 StaleHandle, revision 1·옛 도구 이름 조회·새 이름 NotFound·retired 0, 옛 token `Unregister` 성공 / native 키를 바꾼 struct와 enum의 되돌리기 — 옛 native 조회 revision 1, 새 키 NotFound / Nest가 새 Point에 묶이면 Point Busy, Nest부터 되돌리면 `boundToRetired`·retired 0). ScriptRuntime `ScriptReload_RevisionAllocationFailures`가 실패 뒤 지금 revision 1(옛 객체·새 객체)·retired 0, 성공 뒤 2를 본다.
+- 결과: TypeRevision 8, ScriptReload 13, ScriptWorld 97, Script 332, TypeRegistry 10, Struct 204 통과.
+- 다음: EI6b4b2(값 타입 준비·확정·옛 기록 수명·필드 dispatch 형식 검사).

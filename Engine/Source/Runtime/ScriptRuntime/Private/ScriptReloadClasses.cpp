@@ -423,11 +423,13 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         }
     }
 
-    // TypeRegistry(b-D5 1): 기반부터 새 revision·새 등록. 되돌리기는 같은 순서로 옛 schema·ops를
-    // 다시 revision으로 등록한다(옛 revision 객체는 그대로 돈다).
+    // TypeRegistry(b-D5 1): 기반부터 새 revision·새 등록. 되돌리기는 파생부터(역순) 새 revision을
+    // RevertRevision으로 걷어 옛 revision을 다시 현재로 둔다(32.15절 b4b-D2 — 옛 token이 다시
+    // 유효하고 revision 번호를 쓰지 않는다). 새 revision lease를 먼저 놓는다.
     const auto undoTypes = [&]() noexcept {
         leases.Clear();
-        for (detail::ScriptStagedClass& staged : stage.classes) {
+        for (usize at = stage.classes.Size(); at > 0; --at) {
+            detail::ScriptStagedClass& staged = stage.classes[at - 1];
             if (!staged.registered) {
                 continue;
             }
@@ -445,10 +447,7 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
                 continue;
             }
 
-            // 등록 사본(lease)이 아니라 처음 넘긴 입력이다(사본의 객체 밖 필드 칸은 채워졌다).
-            RuntimeTypeOps ops = staged.previous->registeredOps;
-            auto back = types_->RegisterRevision(staged.token, staged.previous->registeredSchema,
-                                                 Move(ops));
+            auto back = types_->RevertRevision(staged.token, staged.previousLease);
             if (!back) {
                 Log::Error(LogScriptReloadClasses,
                            "Sparks class {Class}: rollback of its type revision failed ({Error})",
@@ -488,6 +487,7 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
             reason.AppendFormat("Sparks class '{}' changes the engine object layout; that needs an "
                                 "R3 reload (EI6c)",
                                 name);
+            lease.Value().Reset(); // 되돌리기 전에 새 revision을 놓는다
             undoTypes();
             return refuse(ErrorCode::Unsupported);
         }
@@ -513,8 +513,6 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         record->token = staged.token;
         record->registration = true;
         record->registered = true;
-        record->registeredSchema = staged.schema;
-        record->registeredOps = staged.ops;
         static_cast<void>(fresh.TryPushBack(record)); // 예약했다
         shared_[record->shared] = record;
         if (staged.previous == nullptr) {

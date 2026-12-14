@@ -18,7 +18,9 @@ enum class AssetBrowserActionKind : uint8 {
     // 빈 폴더 만들기(33.12절 4 — "New Folder").
     CreateFolder,
     // 폴더와 그 안 에셋·하위 폴더 지우기(36장 36.3절 12 — 폴더 메뉴 Delete).
-    DeleteFolder
+    DeleteFolder,
+    // 다른 폴더로 복사(36장 36.3절 21 — 끌어 놓기 Copy Here).
+    Copy
 };
 
 } // namespace rocks::editor

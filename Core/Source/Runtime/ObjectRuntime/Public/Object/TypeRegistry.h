@@ -119,6 +119,27 @@ public:
                                                    const EnumSchema& schema,
                                                    RuntimeEnumOps ops) noexcept;
 
+    // 가장 최근 revision 등록을 정확히 되돌린다(TR-D2 개정 6 — 핫 리로드 묶음 등록이 중간에
+    // 거부될 때, ScriptRuntime 28장 32.15절 b4b-D1). current는 그 ID의 현재 token, previous는 같은
+    // ID의 retired revision lease다(호출자가 쥐어 회수되지 않았다). 현재 레코드를 색인(ID·도구
+    // 이름·native 키)에서 떼어 해제하고 previous 레코드를 다시 현재로 둔다(revision 번호 그대로).
+    // 돌려주는 값은 previous 레코드의 token이다 — 옛 token이 다시 유효하다. 클래스·struct·enum을
+    // 모두 받는다. 현재 레코드에 lease·의존이 남으면 안 된다(되돌리는 쪽이 준비 기록의 lease와 그
+    // 뒤에 등록한 의존 레코드를 먼저 놓는다 — 의존자부터 역순으로 되돌린다).
+    //
+    // 오류: 소유 스레드 WrongThread, current가 그 ID 현재 token이 아님 StaleHandle, previous가 같은
+    // ID의 retired 레코드가 아님 InvalidArgument, 현재 레코드에 lease·의존 Busy, 옛 도구 이름·
+    // native 키를 그사이 다른 레코드가 차지함 AlreadyExists, 색인 공간 할당 실패 OutOfMemory.
+    //
+    // 사용 예(묶음의 두 번째 등록이 거부되어 첫 revision을 되돌린다):
+    //   auto old = types.Acquire(id);                      // 되돌릴 대상
+    //   auto next = types.RegisterRevision(token, schema, Move(ops));
+    //   ... // 다음 등록 거부
+    //   auto back = types.RevertRevision(next.Value(), old.Value());
+    //   token = back.Value();                               // 옛 token과 같다
+    Result<TypeRegistrationToken> RevertRevision(TypeRegistrationToken current,
+                                                 const TypeLease& previous) noexcept;
+
     // lease와 의존이 모두 반환된 옛 revision 레코드를 해제하고 그 수를 돌려준다(TR-D4 — 해제가
     // 다른 옛 레코드의 의존을 0으로 만들면 이어서 해제한다). lease는 어느 스레드에서나 반환되므로
     // 해제는 소유 스레드의 이 호출이 결정적으로 한다. RegisterRevision·Unregister도 끝에 부른다.
@@ -375,6 +396,9 @@ private:
     // 옛 색인은 growth로 넘겨 잠금 밖에서 반환한다). 도구 이름이 있는 레코드는 도구 이름 색인에도
     // 넣는다(PrepareIndexes의 toolName으로 준비해 둔다).
     void PublishLocked(Record* record, IndexGrowth&) noexcept;
+    // 잠금 보유: record를 색인에만 넣는다(PublishLocked의 색인 부분 — 목록에 이미 있는 retired
+    // 레코드를 되살릴 때, RevertRevision).
+    void IndexLocked(Record* record, IndexGrowth&) noexcept;
     Result<TypeLease> Clone(void*) noexcept;
     void Release(void*) noexcept;
     // TypeLease::IsCurrent의 본문이다(retired 표지는 잠금 안에서 바뀐다).

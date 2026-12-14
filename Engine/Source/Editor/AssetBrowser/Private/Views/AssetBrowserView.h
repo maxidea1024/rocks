@@ -57,6 +57,7 @@ class AssetBrowserScrollPanel;
 class AssetKindRegistry;
 class EditorAssetSession;
 class EditorCommands;
+class EditorNotifications;
 class MenuRegistry;
 enum class AssetBrowserMenuSection : uint8;
 class PanelHost;
@@ -138,6 +139,12 @@ public:
     // saving은 이 보기보다 오래 산다.
     void SetSaving(ShellContentSaving* saving) noexcept {
         saving_ = saving;
+    }
+
+    // 끌어 놓기 결과·실패 알림을 띄울 셸 알림 서비스다(36장 36.3절 21 —
+    // PanelContext::notifications, 이 보기보다 오래 산다). null이면 알림 대신 Info 로그다.
+    void SetNotifications(EditorNotifications* notifications) noexcept {
+        notifications_ = notifications;
     }
 
     // 검색 칸이다(Content Drawer가 열릴 때 초점을 준다 — Initialize 전이면 null).
@@ -285,7 +292,9 @@ public:
     // 끌기가 놓을 곳 행을 나갔다(장식 판정·바닥줄 놓기 문구를 지운다 — 다음 OnDragOver가 다시
     // 정한다).
     void LeaveFolder(const ui::DragEvent& event) noexcept override;
-    // key 폴더에 놓는다(판정이 Accept면 MoveTo·Import를 시작하고 참). 처리하지 않으면 거짓이다.
+    // key 폴더에 놓는다(처리하면 참): Asset Browser 끌기면 판정이 Accept일 때 놓은 자리에 끌어 놓기
+    // 메뉴(Move Here·Copy Here — 36장 STD189)를 열고, OS 파일 끌기면 Import를 시작한다. 처리하지
+    // 않으면 거짓이다.
     bool DropOnFolder(uint64 key, const ui::DragEvent& event) noexcept override;
     // 자산 판(빈 자리·에셋 카드에서 올라온 것)의 놓을 곳이다(23.5절 세부 5): OS 파일 끌기만 지금
     // 폴더로의 임포트로 판정·처리하고, 다른 끌기는 Unhandled·거짓이다.
@@ -352,6 +361,21 @@ private:
     // 놓을 곳 행 키의 폴더다(All·에셋·모르는 키는 AssetBrowserNoFolder — asset은 에셋 항목
     // 키인지다).
     uint32 DropFolderOfKey(uint64 key, bool& asset) const noexcept;
+    // 끌어 놓기 메뉴를 local(본체 좌표)에 연다(36장 36.3절 21): paths와 folder 경로를 복사해 두고
+    // 메뉴가 그것으로 채운다. 오류: 모르는 폴더·빈 paths InvalidArgument, 할당 실패, 메뉴 열기의
+    // 오류.
+    Result<void> OpenDropMenu(Vec2 local, uint32 folder, Span<const StringView> paths,
+                              uint32 user) noexcept;
+    // 끌어 놓기 메뉴 묶음을 채운다(머리 "Move/Copy to {Folder}", 되는 항목이 있을 때만 각 행).
+    void FillDropMenu(ui::MenuBuilder& menu) noexcept;
+    // 끌어 놓기 메뉴 행이다: 지금 모델로 항목마다 다시 판정해 안 되는 것은 건너뛰고(Warning·실패
+    // 알림) 나머지를 MoveTo·CopyTo 한 묶음으로 한다.
+    void RunDrop(bool copy) noexcept;
+    void OnDropDone(const AssetBrowserActionResult& result) noexcept;
+    // 끌어 놓기 결과 알림이다(UE "{Count} item(s) moved to '.../{Folder}'").
+    void NotifyDrop(usize count) noexcept;
+    // 끌어 놓기 대상 폴더의 표시 문구다(모델에 없으면 경로 마지막 구성 요소 값).
+    Text DropFolderText() const noexcept;
     void ShowInFolder(uint64 key) noexcept;
     void CopyPath(uint64 key) noexcept;
     // 고른 것의 공통 종류 메뉴 이름이다(33.11절 3 — 모두 에셋이고 공통 종류 메뉴가 등록됐을 때만
@@ -362,6 +386,10 @@ private:
     bool SelectionReferenceText(String& out) const noexcept;
     void CopyReferences() noexcept;
     bool CheckActions() noexcept;
+    // 끌어 놓기 메뉴 검사다(36장 36.4절): 엔진 콘텐츠 에셋을 마운트 뿌리에 놓는 판정은 Move만,
+    // `/Game`에 놓는 판정은 Copy만이고, 메뉴가 만들어져 열리며 AssetBrowserDropMenu.ppm으로
+    // 캡처된다. 실행하지는 않는다(엔진 콘텐츠를 바꾸지 않는다). 실패마다 Error.
+    bool CheckDropMenu(const PanelSelfCheckContext& context) noexcept;
     // 문맥 메뉴 등록부 검사다(25장 25.6절 — 묶음 순서).
     bool CheckContextMenus() noexcept;
     // 셸 에셋 브라우저 연결 검사다(29장 ST6b3d 세부 5): 셸 서비스로 찾아가면 그 에셋이 골라지고
@@ -538,6 +566,7 @@ private:
     uint64 kindsRevision_ = 0;
     ShellAssetBrowsing* browsing_ = nullptr;
     ShellContentSaving* saving_ = nullptr;
+    EditorNotifications* notifications_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     // 글자를 받는 부품(경로 막대)과 열 폭 재기에 쓰는 푼 문구다(ResolveLabels — 붙은 창의 언어).
     String allLabel_;
@@ -579,6 +608,12 @@ private:
     // 문맥 메뉴를 연 항목 키(빈 자리 0)와 사용자다.
     uint64 menuKey_ = 0;
     uint32 menuUser_ = 0;
+    // 끌어 놓기 메뉴다(36장 STD189): 메뉴가 그것인지, 끈 경로들·대상 폴더 경로, 고른 동작이
+    // 복사인지(결과 알림 문구).
+    bool dropMenu_ = false;
+    bool dropCopy_ = false;
+    Array<String> dropPaths_;
+    String dropFolder_;
     // 진행 중 동작을 시작한 사용자다(복제 뒤 이름 편집 초점).
     uint32 actionUser_ = 0;
     // 배치 끝 대기 동작이다(키 0이면 없음).
