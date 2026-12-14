@@ -68,4 +68,28 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
 
 ### 42.5 단계 세부
 
-(구현 전에 덧붙인다.)
+#### 42.5a RN6a 세부(개정 363)
+
+- **ViewDesc·RenderView.**
+  - `RenderViewMode`(uint8 — 42.2절 표 순서)와 `ViewDesc::viewMode`를 둔다. 모르는 값은 `ValidateViewDesc`가 거부한다.
+  - `RenderView`는 모드와 파생값 둘을 갖는다.
+    - `lighting`: Unlit·Wireframe이면 거짓이다. 이때 조명·AO·SSR·subsurface·GI·안개(height·볼륨)·대기 하늘 pass를 그리지 않는다. 그림자 깊이 pass는 장면 단위라 그대로 둔다(결과를 읽지 않는다 — 주의).
+    - `postProcessing`: Unlit·Wireframe이면 거짓이다. 이때 view 후처리 설정을 AA 없음·bloom 0·sharpen 0·grain 0·vignette 0·양자화 dither 끔·수동 노출(보정 0)로 바꾸고, tone map은 gamma만이다.
+- **View 상수.** `ViewConstants::viewMode`(uint)는 스칼라 묶음 끝의 빈 칸에 들어가 벡터 수가 늘지 않는다(GLES uniform 상한 — 40.5c절). 재정의 값은 셰이더가 모드로 정한다(42.2절 VM2 값 — 상수 벡터를 더하지 않는다). `Common/ViewMode.rsh`가 모드 상수와 `ViewModeUnlit()`을 둔다.
+- **Unlit 색(UE BasePassPixelShader.usf:1623–1628).** 색 = 확산 + 0.45·F0 + 발광이고, 확산·F0는 `MakeShadingParameters`의 값이다.
+  - Forward+ 불투명은 조명 합 대신 이 값을 쓴다.
+  - Deferred GBuffer pass는 장면 색에 발광 대신 이 값을 쓴다(조명 pass가 없으므로 그대로 남는다).
+  - 투명 lit 머티리얼도 같은 식이다. 단 Unlit shading model은 발광 그대로다(UE와 같다 — 확산·F0가 0).
+- **gamma만(UE PostProcessTonemap.usf:497–506, bGammaOnly).** tone map 상수 `bloom.w` = 1이면 출력 = pow(장면 색 × (1/노출 전 배율), 1/2.2)다.
+  - LUT·vignette·bloom·grain·dither·sharpen은 하지 않는다. 노출은 1이다(UE Lighting 끔이면 노출 보정 1 — eye adaptation 값은 읽지 않는다, 주의).
+  - sRGB 표시 대상에는 SrgbToLinear(pow(…))로 써서 저장 byte가 UE 화면 값 pow(c, 1/2.2)와 같다.
+- **시험.**
+  - 단위: 모드 → (lighting, postProcessing), 모르는 모드 거부, 후처리 설정 바꿈.
+  - Sandbox 장면 VM(형식 넷 — 장면 X의 상자에 M_LitConstant, 장면 Y의 directional 광원과 높이·볼륨 안개): Lit(Forward+)·Unlit(Forward+)·Unlit(Deferred) view 셋을 그린다.
+    - Unlit view 둘의 상자 앞면 가운데 32×32 픽셀이 모두 round(255 × pow(확산 + 0.45·F0 + 발광, 1/2.2))(±1)이다. 기대 색은 CPU 참조 `ReferenceUnlitViewColor`가 원본 값에서 구한다. 안개·광원이 섞이면 이 값에서 벗어난다.
+    - Lit은 같은 픽셀이 Unlit과 다르다(조명이 있다).
+- **RN6a 구현 기록(개정 364).**
+  - View 상수 `viewMode`는 `deferredShading` 바로 뒤 칸(byte 220–224)이라 벡터 수가 그대로다. 셰이더 형식 넷 컴파일(GLES uniform 상한 포함)이 통과한다.
+  - Forward+ 불투명은 조명을 계산한 뒤 Unlit이면 결과를 바꾼다(UE도 lerp로 둘 다 계산한다). GBuffer pass는 `MakeShadingParameters`로 확산·F0를 구해 장면 색에 더한다.
+  - 기대 색은 Sandbox CPU 참조 `ReferenceUnlitViewColor`(ForwardLightingReference — 셰이더와 같은 F0 규칙)가 구한다. 장면 VM은 장면 id 17이다(16은 장면 lane 시험).
+  - 형식 넷 PASS다: Unlit 기대 byte (219, 178, 143)에 Forward+·Deferred 모두 최대 차 1(Vulkan 0), Lit 가운데 (49, 49, 49)(Vulkan 50)이다. 기존 장면 대조가 모두 그대로라 Lit 결과는 바뀌지 않았다(42.4절 (b)).
