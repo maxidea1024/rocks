@@ -625,7 +625,7 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
 
     // 레벨 흐름(STD70)은 콘텐츠를 만드므로 self-test 프로젝트에서만 한다(23장 STD58과 같다).
     if (context.scratchProject) {
-        passed = CheckLevelFlow() && passed;
+        passed = CheckLevelFlow(context) && passed;
     } else {
         Log::Info(LogLevelEditor, "The Outliner level checks are skipped on a user project");
     }
