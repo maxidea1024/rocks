@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 248(2026-12-14): EI6b4a 구현(28장 32.14절 — TypeRegistry struct·enum `RegisterRevision`, 색인 교체 공용화, `boundToRetired`의 필드 대상).
 - 개정 247(2026-12-14): EI6b4 상세(28장 32.13절 — b4a Core enum·struct revision, b4b 선언 타입 교체와 쓰는 struct·클래스 R2, b4c VM 값 migration).
 - 개정 246(2026-12-14): EI6b3 구현(28장 32.12절 — 이벤트 거부 제거·`R2SameEvents`, FieldId dispatch와 배치 검사, Core `FrameEvent::TakeState`, instance 이벤트 블록 이전, Core `HasSameObjectLayout`이 host 이벤트를 객체 밖으로 셈).
 - 개정 245(2026-12-14): EI6b3 상세(28장 32.11절 — 판정, FieldId dispatch, `TakeState`, 블록 이전, VM 쪽).

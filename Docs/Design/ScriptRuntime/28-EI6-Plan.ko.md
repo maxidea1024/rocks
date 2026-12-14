@@ -373,3 +373,13 @@
   - EI6b4a Core `TypeRevision_ValueTypes`: struct·enum revision 등록(새 레코드가 현재, 옛 lease 계속 사용, 옛 token StaleHandle), native 키 교체(새 native 조회가 새 레코드, 옛 native 키는 없음), 도구 이름 유지, 종류가 다른 overload Unsupported, 현재가 아닌 token StaleHandle, 검사 실패(InvalidArgument), 옛 struct를 필드 대상으로 쓰는 클래스가 `boundToRetired`에 잡히고 그 클래스의 revision 뒤 0, 옛 레코드 회수(lease·의존 0 뒤).
   - EI6b4b ScriptRuntime `ScriptReload_StructRevision`: struct 멤버 추가 → struct·그것을 쓰는 클래스 R2(타입 revision 수), 새 객체의 기본값이 새 struct 기본 이미지, 다른 모듈 클래스가 그 struct를 쓰면 그 클래스도 R2, struct를 멤버로 쓰는 struct도 revision, `boundToRetired` 0, 옛 기록 회수. enum case 추가도 같다. 없어진 struct를 쓰는 곳이 남으면 거부. 할당 실패 전수(R2 할당 실패 시험에 struct 사례).
   - `RefusesOtherChanges`·ScriptWorld 거부 시험은 다른 runtime과 함께 쓰는 등록(EI6b5) 또는 소유 component 변경(EI6c)으로 바꾼다.
+
+### 32.14 EI6b4a 구현 — Core enum·struct revision(개정 248)
+
+2026-12-14 구현. 32.13절 b4-D2 그대로다.
+
+- **API:** `TypeRegistry::RegisterRevision`의 struct·enum overload. 본문은 `RegisterStructRecord`·`RegisterEnumRecord`(교체 모드 — `RegisterStruct`·`RegisterEnum`은 replacing 없이 부른다). 교체 대상 확인은 `FindReplacedLocked`(token·종류 — 클래스 본문도 쓴다), 색인 교체는 `RetireLocked`(ID·도구 이름·native 키를 떼고 retired·revision 번호 — 세 본문 공용). 충돌 검사는 옛 revision 자신을 뺀다(native 키·도구 이름).
+- **Stats:** `boundToRetired`가 필드 대상(값·원소·key)이 retired인 현재 레코드도 센다.
+- **시험:** `TypeRevision_ValueTypes`(생성 fixture DefaultsMode·DefaultsPoint·DefaultsNest·DefaultsPair) — struct revision의 현재·옛 lease, 옛 token StaleHandle(revision·Unregister), Nest가 `boundToRetired` 1 → Nest revision 뒤 0, 옛 lease 반환 뒤 회수, 종류 다른 overload Unsupported, 검사 실패·다른 ID InvalidArgument, native 키를 바꾼 struct revision(옛 키 NotFound·새 키 revision 2), native 키를 바꾼 enum revision 뒤 옛 키로 다른 enum 등록 성공. `TypeRevision_Rejections`의 클래스 overload Unsupported는 그대로다.
+- 결과: TypeRevision 7, TypeRegistry 10, Enum 45, Struct 204, Reflection 106, Script 332 통과.
+- 다음: EI6b4b(ScriptRuntime 선언 enum·struct 교체).
