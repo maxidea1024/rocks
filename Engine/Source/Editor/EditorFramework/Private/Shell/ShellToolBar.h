@@ -1,15 +1,19 @@
 #pragma once
 
+#include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/MenuRegistryListener.h>
 
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/StringView.h>
+#include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
 class Application;
 class Element;
+class MessageDialog;
 class Overlay;
 class TextShaper;
 class ToolBar;
@@ -22,15 +26,22 @@ class ShellAssetBrowsing;
 class ShellLevels;
 class ShellTryout;
 
+// Add 콤보 아이콘이다(Engine/Content/Editor/Icons/Toolbar/AddContent.svg — 36장 36.3절 16).
+inline constexpr ui::VectorImageKey ShellAddContentIcon =
+    ui::VectorImageKey::FromPath("Toolbar/AddContent");
+
 // 셸 주 툴바다(Docs/Design/RocksStrata 20.11절 STD164–STD166 — UE FLevelEditorToolBar). 등록부
 // 메뉴 둘(왼쪽 `Shell.MainToolBar`, 오른쪽 `Shell.MainToolBar.Settings`)로 Slim 툴바 둘을 지어 독
 // 영역 위 고정 줄(셸 내용의 툴바 자리)에 [왼쪽 Fill, 오른쪽 Auto]로 놓는다. 툴바는 지을 때 한 번
 // 채우므로 등록부가 바뀌면 다음 프레임에 둘 다 다시 짓는다(실패하면 Error 뒤 앞 툴바를 둔다).
 // 셸 항목(File: Save Current Level 명령·Browse Level, Play: Tryout Play·Resume·Pause·Skip·Stop
-// 명령 — 35.13절 5·35.14절 4, Settings 콤보)은 Register가 자기 소유자 토큰으로 더한다.
+// 명령 — 35.13절 5·35.14절 4, Content: Add 콤보와 그 메뉴의 Get Content — 36장 36.3절 16, Settings
+// 콤보)은 Register가 자기 소유자 토큰으로 더한다. 채우기 문맥에는 주 창 명령 목록과
+// LevelEditorMenuContext(기능 모듈 동적 묶음용)가 있다.
 //
 // 사용(셸 RunWindows): Register는 주 메뉴 등록과 함께, Build는 주 창을 조립한 뒤 부른다.
-//   ShellToolBar toolBar(allocator, menus, levels, tryout, assetBrowsing, shaper);
+//   ShellToolBar toolBar(allocator, menus, levels, tryout, assetBrowsing, shaper,
+//                        {.levels = &levels.Session(), .types = &types, .tryout = &tryout});
 //   (void)toolBar.Register();
 //   ...
 //   (void)toolBar.Build(primary.App(), content.toolBar);
@@ -41,7 +52,7 @@ class ShellToolBar final : public MenuRegistryListener {
 public:
     ShellToolBar(Allocator& allocator, MenuRegistry& registry, ShellLevels& levels,
                  ShellTryout& tryout, ShellAssetBrowsing& assetBrowsing,
-                 SharedPtr<ui::TextShaper> shaper) noexcept;
+                 SharedPtr<ui::TextShaper> shaper, LevelEditorMenuContext menuContext) noexcept;
     ~ShellToolBar() noexcept override;
 
     ShellToolBar(const ShellToolBar&) = delete;
@@ -70,6 +81,21 @@ public:
         return static_cast<bool>(rebuild_);
     }
 
+    // Import Content를 할 수 있는지다(툴바가 지어졌고 경로 대화상자를 열 수 있음).
+    bool CanImportContent() const noexcept;
+    // Import Content다(UE FLevelEditorActionCallbacks::ImportContent): 폴더 경로 대화상자("Choose a
+    // location to import the content into", 처음 /Game)를 열고 OK면 그 폴더로 ImportInto다.
+    // 실패(Error·오류 대화상자)는 이 객체가 알린다. 오류: 할 수 없음 NotReady, 경로 대화상자 오류.
+    Result<void> ImportContent() noexcept;
+
+    // 셸 경로 대화상자가 열려 있는지다(self-test — Import Content를 연 뒤 본다).
+    bool IsChoosingImportFolder() const noexcept;
+
+    // 툴바 채우기 문맥의 레벨 편집 메뉴 문맥이다(Build 전이면 null — self-test).
+    const LevelEditorMenuContext* MenuContext() const noexcept {
+        return fill_.Find<LevelEditorMenuContext>();
+    }
+
     void OnMenusChanged(MenuRegistry& registry, uint64 revision) noexcept override;
 
 private:
@@ -80,6 +106,11 @@ private:
     void Rebuild() noexcept;
     void BrowseLevel() noexcept;
     bool HasLevel() const noexcept;
+    // Add 콤보·Add 메뉴 Get Content를 등록한다(ShellToolBarAdd.cpp).
+    Result<void> RegisterAddEntries() noexcept;
+    // 고른 폴더로 임포트를 연다(실패면 Error와 오류 대화상자).
+    void ImportInto(StringView folder) noexcept;
+    void ShowImportError(StringView folder, ErrorCode error) noexcept;
 
     Allocator& allocator_;
     MenuRegistry& registry_;
@@ -88,8 +119,11 @@ private:
     ShellAssetBrowsing& assetBrowsing_;
     SharedPtr<ui::TextShaper> shaper_;
     MenuOwnerToken owner_;
-    // 툴바 채우기 문맥이다(주 창 명령 목록).
+    // 툴바 채우기 문맥이다(주 창 명령 목록·레벨 편집 메뉴 문맥).
     MenuFillContext fill_;
+    LevelEditorMenuContext menuContext_;
+    // Import Content 오류 대화상자다(하나만 연다).
+    SharedPtr<ui::MessageDialog> message_;
     ui::Application* app_ = nullptr;
     SharedPtr<ui::Overlay> host_;
     SharedPtr<ui::Element> row_;

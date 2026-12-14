@@ -2507,6 +2507,13 @@ void CheckShadingModelScene(const char* label, const ShadingModelSceneReadback& 
           "it)");
     check(!run.defaultLitViewHasCustomData,
           "scene G Deferred view of DefaultLit only creates no GBuffer D");
+    // (d2): DefaultLit만 보는 Deferred view는 전용 조명 PS, D 모델을 그린 view는 범용 PS다(43.5b절
+    // BW2 — 두 view의 픽셀 대조는 아래 기존 참조가 그대로 본다). 형식이 D를 받지 않으면(GLES — 렌더
+    // 타깃 5 미만) D 모델은 Deferred에서 그리지 않아 그 view도 DefaultLit만 남는다.
+    check(run.defaultLitViewDefaultLitLighting,
+          "scene G Deferred view of DefaultLit only uses the DefaultLit lighting shader");
+    check(run.deferredDefaultLitLighting == !run.deferredCustomData,
+          "scene G Deferred view uses the general lighting shader exactly when it draws a D model");
     if (run.deferredCustomData) {
         CheckCustomData(label, run, check);
     }

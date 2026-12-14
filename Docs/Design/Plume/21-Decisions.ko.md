@@ -1,0 +1,50 @@
+# 21. 결정
+
+모든 결정은 권장안으로 확정했다(2026-12-14, 메모리 "Decisions default to recommended"). "UE"는 UE와 같은 결정, "개선"은 UE와 다르게 더 낫게 한 결정, "차이"는 Rocks 사정으로 다른 결정이다.
+
+| ID | 결정 | 종류 | 근거 | 버린 대안 |
+|---|---|---|---|---|
+| PUD1 | 시스템 이름 Plume, 타입 접두 `Plume`, 효과 컴포넌트는 `EffectComponent` | — | 사용자 결정, CD16 | — |
+| PUD2 | 모듈: Runtime `PlumeVm`·`Plume`·`EnginePlume`·`PlumeSchema`, ClientOnly `PlumeRender`, Developer `PlumeCompiler`·`PlumeCook`, Editor `EditorPlume`. `EnginePlume`은 `PlumeRender`에 의존하지 않고 `PlumeSceneBridge` interface로 연결 | 차이 | 3.3절 — Server 타깃은 ClientOnly를 링크하지 않음(BuildTargets 03.07), 도구가 렌더 없이 싣기, 오디오 backend 분리와 같음 | UE처럼 한 모듈(24.5만 줄) — 서버 빌드에 렌더 의존이 딸려 옴. `EnginePlume`→`PlumeRender` 직접 의존 — Server 링크 검사 위반 |
+| PUD3 | 데이터 모델은 Niagara 그대로(System·Emitter·단계 스크립트·스택·이름공간 매개변수 맵) | UE | 사용자 지시, UE 자료·숙련 이전 | Unity VFX Graph식 그래프 전용 — UE 사용자 흐름과 다름 |
+| PUD4 | CPU 실행은 자체 벡터 VM | UE | 7.1절 | Sparks VM 재사용(스칼라·객체 의미 — 맞지 않음), ISPC·C++ AOT(편집 중 즉시 반영 불가, 플랫폼마다 빌드), JIT(콘솔·iOS 금지) |
+| PUD5 | 컴파일은 그래프 → IR → VM 바이트코드·HLSL 두 백엔드 | 개선 | 6.7절, EIP 21절, 컴파일 시간 | UE처럼 HLSL → 셰이더 컴파일러 VM 형식 — 크로스 컴파일러 의존·왕복 시간 |
+| PUD6 | 사용자 코드 노드는 HLSL 부분집합(양쪽) + GPU 전용 표지(원문) | 차이 | PUD5의 결과 | CPU에서도 HLSL 전부 — HLSL 전체 프런트엔드가 필요 |
+| PUD7 | 이름공간 문자열(`Particles.` 등)은 UE와 같다 | UE | 사용자에게 보이는 업계 표기, UE 자료와 1:1 | Rocks식 새 이름 — 자료·습관 단절 |
+| PUD8 | Plume IR은 머티리얼 IR과 따로, 수치 의미·HLSL 조립 도우미는 공유 | 차이 | 6.7절 | IR 하나로 통합 — 공통 부분이 산술뿐 |
+| PUD9 | 스택은 그래프의 보기(별도 스택 데이터 없음) | UE | 6.4절, undo 하나 | 스택 전용 데이터 + 그래프 생성 — 두 진실 원천 |
+| PUD10 | 이미터 데이터셋 식별은 slot id | 개선 | 4.3절, UE HACK 주석 | 이름 |
+| PUD11 | 이미터는 시스템에 복사(부모 기억·병합) | UE | 4.4절 | 참조 공유 — 시스템별 수정 불가 |
+| PUD12 | VM SIMD 폭 4 기본 + AVX2 8 | 개선 | 7.2절 | 4 고정 |
+| PUD13 | 합친 연산 목록은 측정으로 정하고 UE 목록에서 시작 | 차이 | 7.4절 | UE 81개를 그대로 확정 |
+| PUD14 | bool 표현 −1/0 | UE | VM·GPU 공통 mask | 1/0 — select에 변환 필요 |
+| PUD15 | 데이터셋 SoA, float·int32·half 세 배열 | UE | 5.6절 | AoS — SIMD 불리 |
+| PUD16 | 시스템·이미터 스크립트는 인스턴스 묶음 실행 | UE | 8.3절 | 인스턴스마다 실행 |
+| PUD17 | 이벤트는 CPU 전용 | UE | 8.7절, GPU는 파티클 읽기·채널 | GPU 이벤트 구현 — UE도 없고 대안 있음 |
+| PUD18 | GPU 이미터 Dynamic 경계는 컴파일 오류 | 개선 | 조용한 대체 금지 | 몰래 Fixed로 |
+| PUD19 | 경계 없는 Programmable 이미터는 경고 + 시스템 고정 경계 요구 | 개선 | 8.12절 | UE처럼 무경계 |
+| PUD20 | 효과 채널 현재 프레임 읽기는 명시 tick gate | 개선 | 12.4절, 메모리 "No timing dependence" | 순서 운에 맡김 |
+| PUD21 | GPU 시뮬레이션 지점 셋(view 준비 전·뒤·불투명 뒤) | UE | 8.11절 | 한 지점 — 깊이 버퍼 쓰는 충돌 불가 |
+| PUD22 | 효과 품질 수준은 CVar `plume.QualityLevel` 하나, 값은 효과 품질 `CVarGroup`이 정함 | UE | 11.1절, 메모리 "CVar supersedes console settings" — UE `fx.Niagara.QualityLevel`·`sg.EffectsQuality`와 같은 구조 | 품질 수준 자체를 CVarGroup으로 — 시스템이 읽을 단일 값이 없어짐. 별도 설정 체계 |
+| PUD23 | 머티리얼 사용 대상 없으면 기본 머티리얼 + 오류 로그(편집기는 자동 켜기) | UE + 개선(로그) | 10.8절 | 그리지 않음 |
+| PUD24 | 노드 값 미리보기·VM 명령 추적 | 개선 | 7.7·17.5절 | 없음(UE) |
+| PUD25 | 개요 그래프에 이벤트·포트 의존 점선 | 개선 | 18.1절 | 없음(UE) |
+| PUD26 | 스택 모델은 비객체(GraphViewModel 방식) | 차이 | 16.1절 — UE `UNiagaraStackEntry` 객체 수천 개 | 객체 나무 |
+| PUD27 | 편집기 타임라인은 자체로 먼저 만들되 트랙 모델 interface는 Strata `EditorSequence`(컷씬)와 공유 | 차이 | Rocks Sequencer 아직 없음, 계획된 `EditorSequence`와 나중에 합침 | Sequencer를 먼저 만들기 — 범위 폭발. 완전히 따로 — 컷신 효과 트랙과 두 벌 |
+| PUD28 | 커브·그라데이션 편집 화면은 공용 `EditorCurve` | 차이 | 공용 부품(메모리 "No duplicate shared utilities") | Plume 안에 따로 |
+| PUD29 | 원격 디버거는 Rocks 개발 연결(Trace + 명령 채널) | 차이 | UE Session Frontend 없음 | — |
+| PUD30 | 기록 압축은 공용 Compression | 차이 | 공용 모듈 | 자체 압축 |
+| PUD31 | 버전 변환은 C++ 등록 hook + 입력 이름 대응표. hook은 편집 API `PlumeSystemEdit`(16.13절, UE SystemAdapter)로 쓴다 | 차이 + 개선 | Python·Blueprint 없음, 단순 갱신 자동화 | Sparks 도구 스크립트를 첫 경로로 — 편집 API의 Sparks 바인딩은 PU21 뒤 후속(같은 API 위라 막히지 않음) |
+| PUD32 | 기본 라이브러리 범위는 UE 5.8 Niagara 콘텐츠 전수(25장 1,157개), 이름·입력·기본값은 UE와 같다 | UE | 19.1절, 25장 | Rocks 새 이름. 일부 모듈만 — UE 자료로 배운 사용자가 못 찾음 |
+| PUD33 | 전용 서버·commandlet에서 효과 비활성 | UE | 12.8절 | 서버 시뮬레이션 옵션 — UE에 없음, 게임 판정에 쓰면 안 됨 |
+| PUD34 | 해석 이미터 CPU 경로는 C++ SIMD(VM 미사용) | 차이 | 14.4절, 식 고정 | VM 바이트코드 — 고정 식에 해석 비용 |
+| PUD35 | 머티리얼 매개변수 binding은 렌더러 상수(동적 머티리얼 인스턴스 없음) | UE | 10.8절 | 인스턴스 생성 |
+| PUD36 | UE가 주석으로 남긴 미구현 명령 다섯(이미터 선택 이동·LOD 미리보기)을 구현하고, 계획 단축키의 겹침(`Shift+D`)을 `Shift+S`로 피함. 등록 때 단축키 중복 검사 | 개선 | 15.5절 | UE처럼 명령 없음 — 이미터 많은 시스템에서 키보드 탐색 불가 |
+| PUD37 | 쿠킹 결과는 시스템마다 `CompiledSystem` 하나 | 차이 | 4.6절 | 스크립트별 map |
+| PUD38 | LWC Rebase가 못 옮기는 속성 컴파일 경고 | 개선 | 5.5절 | 주석만(UE) |
+| PUD39 | 게임 코드 노출은 C++와 Sparks(Blueprint 노드 없음) | 차이 | Rocks 스크립트 결정(EIP 23절) | — |
+| PUD40 | 범위 밖: Cascade·변환기·Verse 제외, Fluids·UIRenderer·Nanite 경로·MRQ·OpenVDB·sparse volume 후속 | 차이 | 1.4절 | — |
+| PUD41 | `Noise` 연산(1–3D)은 Plume 기준 simplex 식으로 CPU·GPU 모두 구현 | 개선 | 7.4절 — UE VM·GPU 모두 0을 돌려주는 미구현, 조용한 대체 금지 | UE처럼 0 반환. CPU에서 쓰면 컴파일 오류 — UE 자산 옮기기가 막힘 |
+| PUD42 | 결정성 이미터의 영속 ID는 chunk 계산 뒤 행 index 순으로 배정 | 개선 | 7.6·8.10절 — chunk 크기·worker 수와 무관한 결과 | chunk별 구간 그대로 — 분할에 따라 ID가 달라짐 |
+| PUD43 | 화면 없이 시스템·스택을 고치는 편집 API `PlumeSystemEdit`(UE SystemAdapter) | UE | 16.13절 — 변환 hook·commandlet·시험·Sparks 바인딩의 공통 기반 | hook마다 그래프 직접 조작 — undo·통지 규칙이 갈라짐 |
+| PUD44 | 이미터 선택 이동·LOD 미리보기처럼 UE가 주석으로 남긴 기능(`// todo`)은 구현하고 "UE 미구현, Plume 개선"으로 표시 | 개선 | 15.5절, 메모리 "UI better than UE" | UE처럼 없음 |

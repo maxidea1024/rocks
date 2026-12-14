@@ -505,6 +505,8 @@ constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel(shader::ShaderTypeNam
 
 constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc =
     MakeDeferredLightingPixel(DeferredLightingPixelType);
+constexpr shader::ShaderTypeDesc DeferredDefaultLitPixelDesc =
+    MakeDeferredLightingPixel(DeferredDefaultLitPixelType);
 // screen-space 반사 PS(34.2절 RS10b — Deferred만, 품질 퍼뮤테이션 1–4)다.
 constexpr shader::ShaderParameterLayout ScreenSpaceReflectionLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -1257,6 +1259,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridScanAddComputeDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
+                                                   &DeferredDefaultLitPixelDesc,
                                                    &ReflectionEnvironmentPixelDesc,
                                                    &ScreenSpaceReflectionsPixelDesc,
                                                    &ScreenSpaceReflectionsTemporalPixelDesc,

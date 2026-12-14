@@ -36,6 +36,7 @@ class PanelHost;
 class ShellAssetBrowsing;
 class ShellAssetEvents;
 class ShellContentSaving;
+class ShellTryoutState;
 
 // 패널 내용 함수가 받는 셸 재료다(Docs/Design/RocksStrata 22.2절 STD46). 탭을 열 때마다 셸이
 // 만들어 넘긴다 — 참조·포인터는 그 호출 동안 유효하고, 패널이 쥐려면 아래 수명을 따른다.
@@ -68,6 +69,9 @@ struct PanelContext {
     // 가리킨다). 패널은 Execute·IsEnabled·정의 문구만 쓴다(매핑을 바꾸지 않는다). 없을 수 있다(셸
     // 밖 시험 패널 — 그때 이 명령을 부르는 단추가 없다).
     SharedPtr<const ui::CommandList> mainFrameCommands{};
+    // 셸 Tryout 상태다(36장 36.3절 16 — Tryout 중 배치 꺼짐, 셸 수명). 패널보다 오래 산다. 없을 수
+    // 있다(셸 밖 시험 패널 — 그때 Tryout이 없는 것으로 본다).
+    const ShellTryoutState* tryout = nullptr;
     // 셸 알림 서비스다(27장 STD93 — 셸 모듈 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험
     // 패널).
     EditorNotifications* notifications = nullptr;

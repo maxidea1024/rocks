@@ -45,9 +45,9 @@ struct PanelDesc {
 };
 
 // 패널 내용 함수에 넘기는 셸 재료 중 셸 수명 동안 같은 것이다(PanelContext의 shaper·assets·
-// assetEvents·types·kinds·levels·menus·commands·mainFrameCommands·notifications·assetBrowsing·
-// saving·settings·modules — 22.4절 2, 24.5절 세부 9, 25–27장, 31장 세부 11, 38장 세부 6). 모두
-// 등록부보다 오래 산다.
+// assetEvents·types·kinds·levels·menus·commands·mainFrameCommands·tryout·notifications·
+// assetBrowsing·saving·settings·modules — 22.4절 2, 24.5절 세부 9, 25–27장, 31장 세부 11, 38장
+// 세부 6, 36장 36.3절 16). 모두 등록부보다 오래 산다.
 struct PanelServices {
     SharedPtr<ui::TextShaper> shaper;
     EditorAssetSession* assets = nullptr;
@@ -58,6 +58,7 @@ struct PanelServices {
     MenuRegistry* menus = nullptr;
     EditorCommands* commands = nullptr;
     SharedPtr<const ui::CommandList> mainFrameCommands{};
+    const ShellTryoutState* tryout = nullptr;
     EditorNotifications* notifications = nullptr;
     ShellAssetBrowsing* assetBrowsing = nullptr;
     ShellContentSaving* saving = nullptr;
@@ -105,6 +106,11 @@ public:
     // 열린 패널을 닫는다(주 독 영역, 아니면 창 자리의 떠 있는 창 — 창이 비면 다음 프레임에 닫힌다).
     // 오류: 모르는 id·열리지 않음 NotFound, 독 영역 CloseTab 오류(닫을 수 없는 탭 Unsupported).
     Result<void> Close(StringView id) noexcept;
+
+    // 패널 내용 함수에 넘기는 셸 재료다(self-test·도구 갤러리 — 등록부 수명 동안 같다).
+    const PanelServices& Services() const noexcept {
+        return services_;
+    }
 
     // 떠 있는 창 일을 맡을 자리를 단다(null이면 뗀다 — 셸, 20.12절 5). host는 등록부보다 오래 산다.
     void SetWindowHost(PanelWindowHost* host) noexcept {

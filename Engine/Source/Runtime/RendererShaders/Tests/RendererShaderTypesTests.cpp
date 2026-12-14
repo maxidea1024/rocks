@@ -89,7 +89,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 하나(32.14.6절 RS9e3), 광원 함수 atlas slot PS(32.14.7절 RS9e4), SSR PS·SSR 시간 필터
     // PS(34.2절 RS10b·RS10c)가 더해졌다. morph gather CS(38.5c절 RS12c)가 더해졌다.
     // 단순 요소 VS·PS(39.5a절 RS13a)가 더해졌다. 볼륨 안개 CS 셋(40.5b절 VF2)이 더해졌다.
-    REQUIRE(types.Size() == 110);
+    // DefaultLit 전용 Deferred 조명 PS(43.5b절 BW2)가 더해졌다.
+    REQUIRE(types.Size() == 111);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절 RS12c)다.
     REQUIRE(inputs.Size() == 3);
 
@@ -131,6 +132,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 엔진 타입은 Deferred 조명 PS(25.4절 RS2b)·재합성 PS(32.6.13절)와 화면 AO CS(30.4절 RS7c1 SSAO
     // 둘·RS7c3 GTAO 넷 — View·pass 상수·AO 자원, 퍼뮤테이션 없음)만 경로 조건이 있다.
     const shader::ShaderTypeDesc* deferredLighting = FindType("DeferredLightingPixel");
+    // DefaultLit 전용 조명 PS(43.5b절 BW2)는 조명 PS와 같은 경로·퍼뮤테이션이다.
+    const shader::ShaderTypeDesc* defaultLitLighting = FindType("DeferredDefaultLitPixel");
+    REQUIRE(defaultLitLighting != nullptr);
+    CHECK(defaultLitLighting->renderPaths == shader::ShaderRenderPathDeferred);
+    CHECK(defaultLitLighting->permutation.dimensions.Size() ==
+          deferredLighting->permutation.dimensions.Size());
     // 반사 합성 PS(34.2절 RS10a)는 조명 PS와 같은 경로·퍼뮤테이션이다.
     const shader::ShaderTypeDesc* reflectionEnvironment = FindType("ReflectionEnvironmentPixel");
     // SSR PS(34.2절 RS10b)는 Deferred 전용, 품질 퍼뮤테이션 넷이다.
@@ -196,9 +203,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                                                 "SubsurfaceBurleySampleCompute",
                                                 "SubsurfaceBurleyVarianceCompute"};
     const auto deferredOnly = [&](const shader::ShaderTypeDesc* type) noexcept {
-        if (type == deferredLighting || type == reflectionEnvironment ||
-            type == screenSpaceReflections || type == ssrTemporal || type == recombine ||
-            type == waterComposite) {
+        if (type == deferredLighting || type == defaultLitLighting ||
+            type == reflectionEnvironment || type == screenSpaceReflections ||
+            type == ssrTemporal || type == recombine || type == waterComposite) {
             return true;
         }
 
@@ -419,15 +426,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // — 32.4절 RS9a2·32.10.4절 RS9b5b), SubsurfaceProfile 재합성 PS 하나(32.6.13절 RS9b2b),
         // 화면 AO CS 여섯, 산란 타일 분류 CS 둘(32.8.3절 RS9b3a)과 setup·분리형 CS 둘(32.8.4절
         // RS9b3b), SingleLayerWater 합성 PS 하나(32.13절 RS9d3c), 반사 합성 PS 퍼뮤테이션 넷(34.2절
-        // RS10a), SSR PS 품질 넷(34.2절 RS10b)·SSR 시간 필터 PS 하나(RS10c)가 더해진다(정점 입력
-        // 축 없음).
+        // RS10a), SSR PS 품질 넷(34.2절 RS10b)·SSR 시간 필터 PS 하나(RS10c), DefaultLit 전용 조명
+        // PS 퍼뮤테이션 넷(43.5b절 BW2)이 더해진다(정점 입력 축 없음).
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 31;
+        constexpr usize DeferredOnlyTypeCount = 35;
         CHECK(withDeferred.Size() == combinations.Size() + DeferredOnlyTypeCount);
     }
 
