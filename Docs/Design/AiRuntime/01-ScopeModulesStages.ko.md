@@ -66,6 +66,10 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | `UBTNode::NewBTAITask`·`GetBTComponentForTask` | `BtRuntimeTask::NewBtAiTask`·`BehaviorTreeComponent` task 표(8.10절) |
 | `UGameplayTask`·`UGameplayTasksComponent` | `GameplayTask`·`GameplayTasksComponent` |
 | `IGameplayTaskOwnerInterface`·`FGameplayResourceSet`·`UGameplayTaskResource`·`UGameplayTask_ClaimResource` | `IGameplayTaskOwner`·`GameplayResourceSet`·`GameplayTaskResourceId`(상수 — AID34)·`GameplayTaskClaimResource` |
+| `UBehaviorTreeComponent::CooldownTagsMap`·`GetTagCooldownEndTime`·`AddCooldownTagDuration` | `BehaviorTreeComponent` `tagCooldowns_`·`TagCooldownEndTime`·`AddCooldownTagDuration`(8.19절) |
+| `IGameplayTagAssetInterface`·`EGameplayContainerMatchType` | `ITagOwner`·`TagMatchType`(Tags 모듈 — 8.19절) |
+| `AActor::MakeNoise`·`FMakeNoiseDelegate`·`SetMakeNoiseDelegate` | `Actor::MakeNoise`·`ActorNoise`·`World::SetNoiseHandler`(8.20절) |
+| `UGameplayStatics::SpawnSoundAttached`·`UAudioComponent::bAutoDestroy` | `AudioWorldSubsystem::SpawnSoundAttached`·`AudioComponent::autoDestroy`(8.21절) |
 | `UAITask`·`UAITask_MoveTo`·`EAITaskPriority`·`UAIResource_Movement`·`UAIResource_Logic`·`EAIOptionFlag` | `AiTask`·`AiTaskMoveTo`·`AiTaskPriority`·`AiResourceMovement`·`AiResourceLogic`·`AiOptionFlag` |
 | `UAIPerceptionSystem`·`UAIPerceptionComponent`·`UAIPerceptionStimuliSourceComponent` | `AiPerceptionSystem`·`AiPerceptionComponent`·`AiPerceptionStimuliSourceComponent`(CD24) |
 | `UAISense_*`·`UAISenseConfig_*` | `AiSense*`·`AiSenseConfig*` |
@@ -79,7 +83,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AI2 | behavior tree 핵심: 에셋, 노드 기반, template 준비(실행 순번·memory 배치), 실행기(탐색·결과·latent task·중단·decorator 관찰자 중단·service·보조 노드 Tick·하위 트리·동적 하위 트리·일시 정지·다시 시작), AI 메시지, 자원 잠금, AiController `RunBehaviorTree`·`UseBlackboard`. AI2a–AI2d로 나눈다(3.1절) | AI1 |
 | AI3 | gameplay task(`GameplayTasks` 모듈)와 AI task(`AiTask`·`AiTaskMoveTo`), AiController 자원 잠금·`MoveTo` task 연결. AI3a(모듈·Gameplay 연결)와 AI3b(AI task)로 나눈다(7장) | AI2 |
 | AI4 | 표준 노드(1.1절 목록)와 값 또는 key. AI4a(값 또는 key·blackboard·흐름 노드), AI4b(이동·공간 노드·task owner·AI 설정), AI4c(태그·매체 노드)로 나눈다(8장, AID36) | AI2, AI3 |
-| AI5 | perception: 시스템, 감각 6종, 컴포넌트 둘, team, `LineOfSightTo`, AiController 연결 | AI1, 물리 trace(CR16) |
+| AI5 | perception: 시스템, 감각 6종, 컴포넌트 둘, team, `LineOfSightTo`, AiController 연결. hearing이 World 소음 처리기를 건다(8.20절) | AI1, AI4c1(소음 보고), 물리 trace(CR16) |
 | AI6 | smart link(`NavLinkCustomComponent`), RVO 회피(`AvoidanceManager`) | NV6, CM13 |
 | AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`) | AI4, Sparks 엔진 연동(EI) |
 | AI8 | EQS(질의 에셋·관리자·생성기·시험·문맥, `BtServiceRunEqs`·`BtTaskRunEqsQuery`) | AI4 |
@@ -135,6 +139,12 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID40 | behavior tree의 gameplay task owner는 `BehaviorTreeComponent`이고 task id → 노드(instance·실행 순번) 표로 비활성 알림을 노드에 보낸다. node memory는 task id를 쥔다(8.10절) | 실행 노드는 World 객체가 아니고 공유된다(AID33). node memory는 trivially copyable(AID16) |
 | AID41 | AI 설정은 `AiSettings`(설정 branch Engine, 섹션 Ai)다. BT 노드의 config 유래 기본값은 C++ 상수이고 새 노드에 `ApplyAiSettings`로 채운다(8.11절) | Rocks 클래스 기본값은 config를 읽지 않는다. 차이 저장 의미는 UE CDO와 같다 |
 | AID42 | UE `FilterClass`(값 또는 key)는 `overrideFilter`·`filter`(`NavQueryFilter` 값)다(8.12절) | Rocks navigation filter는 클래스가 아니라 struct 값이다 |
+| AID43 | AI4c를 AI4c1(태그 cooldown·태그 노드·소음 보고·MakeNoise)과 AI4c2(PlayAnimation·PlaySound·`SpawnSoundAttached`)로 나눈다(8.18절) | AI4c1은 Tags·World만, AI4c2는 애니메이션·오디오 component를 쓴다 |
+| AID44 | 태그 cooldown은 `BehaviorTreeComponent`가 태그 안정 id → 끝 시각 표로 갖고 component 수명 동안 둔다(8.19절) | UE `CooldownTagsMap`. 정확 일치라 사전 번호가 필요 없다 |
+| AID45 | 태그 소유 interface `ITagOwner`(Tags 모듈, `ROCKS_INTERFACE(NativeOnly)`)는 객체가 쥔 `TagIdSet` 포인터를 주고 판정 셋은 virtual이다(8.19절) | UE `IGameplayTagAssetInterface`. 복사하면 할당이다 |
+| AID46 | 소음은 `Actor::MakeNoise`가 World 처리기 자리 하나(`SetNoiseHandler`)로 보내고 AI5 hearing이 처리기를 건다(8.20절) | UE 정적 delegate를 World마다로. 내는 쪽과 듣는 쪽을 나눠 AI4c가 AI5를 기다리지 않는다 |
+| AID47 | PlayAnimation·PlaySound의 에셋은 상수 soft 참조다(값 또는 key 아님 — 8.21절) | blackboard Object key는 World handle이다(AID4) |
+| AID48 | PlayAnimation 길이는 Tick이 지난 시간을 세고 클립 로드 뒤 `playLength`와 비교한다. PlaySound는 EngineAudio `SpawnSoundAttached`(autoDestroy component)를 더해 쓴다(8.21절) | 클립이 비동기 로드다. UE `SpawnSoundAttached`와 같은 수명(재생이 끝나면 사라지는 component) |
 
 ### 1.7 개정 이력
 
@@ -143,6 +153,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 19(2026-12-14): AI4b 설계 — AI4b1·AI4b2 나눔, behavior tree task owner(task id 표), AI 설정 `AiSettings`, GameplayTaskBase·MoveTo·MoveDirectlyToward, 공간 decorator 5·RotateToFace·service 둘(8.9–8.15절), 결정 AID39–AID42, 이름 대응.
 - 개정 20(2026-12-14): AI4b1 구현 — 구현에서 정한 세부를 8.16절에 반영(노드 몫 task 끝내기, task 찾기, AutonomousAi task 대기열, MoveTo filter·로그, 설정 읽기, 시험).
 - 개정 21(2026-12-14): AI4b2 구현 — 구현에서 정한 세부를 8.17절에 반영(기본 key SelfActor, 공용 도우미, KeepInCone 중단, DoesPathExist·RotateToFace·DefaultFocus 세부, 시험).
+- 개정 22(2026-12-14): AI4c 설계 — AI4c1·AI4c2 나눔, 태그 cooldown 저장소·`ITagOwner`·태그 노드 4, 소음 보고(World 처리기)·MakeNoise, PlayAnimation·PlaySound·`SpawnSoundAttached`(8.18–8.23절), 결정 AID43–AID48, 이름 대응, AI5 선행.
 - 개정 16(2026-12-12): AI3b 구현 — 구현에서 정한 세부를 7.12절에 반영(`OwnerController`, `AiMoveDefaults` 헤더, `AiOptionFlag` 리플렉션, 구독 실패 처리, 연속 추적 Tick 표지 시점).
 - 개정 15(2026-12-12): AI3a 구현 — 구현에서 정한 세부를 7.11절에 반영(task 할당기, component 수명·끊기, Tick 단계, native 파생 interface 표, AiController getter 이름).
 - 개정 14(2026-12-12): AI3 설계 — AI3a·AI3b 나눔, `GameplayTasks` 모듈 형식·자원 집합·owner interface·`GameplayTask`·`GameplayTasksComponent`·`GameplayTaskClaimResource`, Gameplay 연결(AiController owner·Possess 때 component·주장 자원 잠금·`ClaimTaskResource`, 경로 추종 자원 잠금), `AiTask`·`AiTaskMoveTo`(7장), 결정 AID31–AID35, 이름 대응.

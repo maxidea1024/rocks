@@ -6,6 +6,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
+#include <Platform/Atomics.h>
 #include <RenderData/SceneChangeList.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/IndirectLighting.h>
@@ -287,6 +288,20 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
     }
 
+    // 주입 결과를 이어 쓸 수 있는가(43.5a절 BW1 — 반사 1회만, 주입 셰이더가 읽는 설정이 같을 때)다.
+    if (rebuild || settings.bounces != 1 || state.settings.bounces != 1 ||
+        platform::AtomicLoad(&voxelInjectBindFailures_) != 0 ||
+        settings.injectionMultiplier != state.settings.injectionMultiplier ||
+        settings.emissiveMultiplier != state.settings.emissiveMultiplier ||
+        settings.coneMaxLength != state.settings.coneMaxLength) {
+        state.validRadianceLevels = 0;
+    } else if (state.validRadianceLevels != 0) {
+        const auto status = handles.State(state.radianceAtlas);
+        if (!status || status.Value() != RenderResourceState::Ready) {
+            state.validRadianceLevels = 0;
+        }
+    }
+
     state.settings = settings;
     if (rebuild) {
         state.rows.Clear();
@@ -347,6 +362,13 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
                                   ? math::Min(settings.brickUpdatesPerFrame, materialUpdateLimit)
                                   : settings.brickUpdatesPerFrame,
                               state.updates);
+    // 직접광의 가시성 광선은 같은 단계만 읽는다. 다른 페이지의 그림자까지 바뀔 수 있어
+    // 갱신한 페이지와 같은 단계 전체를 무효화한다. 다중 반사는 단계 사이를 추적한다.
+    state.validRadianceLevels &= ~state.clipmap.ChangedLevels();
+    for (const VoxelPageUpdate& update : state.updates) {
+        state.validRadianceLevels &= ~(1u << update.level);
+    }
+
     // 이번 프레임 atlas(처음이면 새로 만들어 끝에 export, 아니면 import해 이어 쓴다)다. 새로 만들
     // 차례인데 voxel화할 페이지가 없으면(점유 없음) 만들지 않는다(쓰지 않은 텍스처를 내보내지
     // 않는다 — 다음 프레임에 다시 본다).
@@ -730,9 +752,49 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
                                             VoxelConeTracingViewState& state,
                                             Array<RenderHandle>& retired) noexcept {
     const VoxelConeTracingSettings& settings = state.settings;
+    state.injectedLevels = 0;
+    Array<VoxelInjectLight> lights(*allocator_);
+    const RenderLightTable& table = scene.Lights();
+    for (uint32 row = 0; row < table.RowCount(); ++row) {
+        if (!table.IsRowAlive(row)) {
+            continue;
+        }
+
+        const auto light = VoxelInjectLightFrom(table.Desc(row), table.LightingColor(row));
+        if (lights.Size() >= state.injectedLights.Size() ||
+            state.injectedLights[lights.Size()] != light) {
+            state.validRadianceLevels = 0;
+        }
+
+        if (auto pushed = lights.TryPushBack(light); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (lights.Size() != state.injectedLights.Size()) {
+        state.validRadianceLevels = 0;
+    }
+
+    const uint32 allLevels = (1u << settings.levels) - 1u;
+    if (state.validRadianceLevels != 0) {
+        auto previous = graph.ImportTexture(state.radianceAtlas, "VoxelRadianceAtlas");
+        if (!previous) {
+            return Result<void>::Failure(previous.Error());
+        }
+
+        state.frameRadiance = previous.Value();
+        if (state.validRadianceLevels == allLevels) {
+            return Result<void>::Success();
+        }
+    }
+
     Array<VoxelInjectBrick> bricks(*allocator_);
     const int32 pages = static_cast<int32>(settings.pagesPerAxis);
     for (uint32 level = 0; level < settings.levels; ++level) {
+        if ((state.validRadianceLevels & (1u << level)) != 0) {
+            continue;
+        }
+
         const IntVec3 origin = state.clipmap.WindowOrigin(level);
         for (int32 z = 0; z < pages; ++z) {
             for (int32 y = 0; y < pages; ++y) {
@@ -753,29 +815,21 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     }
 
     if (bricks.IsEmpty()) {
+        // 비어 있는 단계에는 읽을 brick이 없다. 새 할당은 TakeUpdates에서 무효화한다.
+        if (!state.frameRadiance.IsNull()) {
+            state.validRadianceLevels = allLevels;
+        }
+
         return Result<void>::Success();
-    }
-
-    // 장면 광원(살아 있는 행 — 조명 색은 대기 transmittance 뒤)이다.
-    Array<VoxelInjectLight> lights(*allocator_);
-    const RenderLightTable& table = scene.Lights();
-    for (uint32 row = 0; row < table.RowCount(); ++row) {
-        if (!table.IsRowAlive(row)) {
-            continue;
-        }
-
-        if (auto pushed =
-                lights.TryPushBack(VoxelInjectLightFrom(table.Desc(row), table.LightingColor(row)));
-            !pushed) {
-            return pushed;
-        }
     }
 
     if (auto reserved = retired.TryEnsureCapacity(retired.Size() + 2); !reserved) {
         return reserved;
     }
 
+    state.injectedLevels = allLevels & ~state.validRadianceLevels;
     VoxelInjectInputs inputs;
+    inputs.destination = state.frameRadiance;
     inputs.opacity = state.frameAtlas;
     for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
         inputs.materials[index] = state.frameMaterial[index];
@@ -791,6 +845,11 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     auto radiance = AddVoxelInjectLightPass(graph, cache, *shaders_, voxelInject_, inputs);
     if (!radiance) {
         return Result<void>::Failure(radiance.Error());
+    }
+
+    if (!inputs.destination.IsNull()) {
+        state.validRadianceLevels = allLevels;
+        return Result<void>::Success();
     }
 
     // bounce 전파(36.4c절 VC5 — bounces − 1번, ping-pong)다.
@@ -832,6 +891,11 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     }
 
     state.frameRadiance = latest;
+    if (settings.bounces == 1) {
+        state.injectedLights = Move(lights);
+        state.validRadianceLevels = allLevels;
+    }
+
     return Result<void>::Success();
 }
 
@@ -902,6 +966,7 @@ RendererGpu::VoxelConeTracingInfo RendererGpu::LatestVoxelConeTracing(RenderScen
                 info.historySpecular = state->historySpecular;
                 info.historyDepth = state->historyDepth;
                 info.temporalFrame = state->temporalFrame;
+                info.injectedLevels = state->injectedLevels;
 
                 info.clipmap = &state->clipmap;
                 info.updates = state->updates.View();

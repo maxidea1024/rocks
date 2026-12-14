@@ -685,6 +685,8 @@ struct ShadingModelSceneReadback {
     // 프레임의 indirectGbufferA)이다.
     bool voxelPresent = false;
     rocks::render::VoxelConeTracingSettings voxelSettings;
+    // 직접광 프레임에 다시 주입한 단계 비트다(43.5a절 BW1 — RendererGpu::VoxelConeTracingInfo).
+    rocks::uint32 voxelInjectedLevels = 0;
     // 시간 필터 run(36.4e절 VC7b)이 직접광 프레임부터 두 view 카메라에 더하는 이동(cm)이다.
     rocks::Vec3d voxelTemporalShift;
     VoxelSceneViewReadback voxel[2];
@@ -845,6 +847,11 @@ void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadb
 // 추적(회전 n) : CPU 추적 — 와 허용 안이고, 섞인 픽셀과 새로 들어온 픽셀이 모두 충분하다.
 void CheckVoxelTemporalScene(const char* label, const ShadingModelSceneReadback& run,
                              ShadingModelSceneCheck check) noexcept;
+
+// 장면 V 반사 1회 run(43.5a절 BW1)을 본다: 첫 프레임과 광원·장면이 같은 직접광 프레임은 직접광을
+// 다시 주입하지 않고(단계 비트 0) 이어 쓴 radiance가 CPU 주입 참조와 허용 안이다.
+void CheckVoxelInjectionReuse(const char* label, const ShadingModelSceneReadback& run,
+                              ShadingModelSceneCheck check) noexcept;
 
 // 장면 V 반투명 GI 볼륨(36.4e절 VC7a)을 본다: 판 run(볼륨 켬)의 직접광 프레임 Deferred 볼륨이 CPU
 // 셀 추적(TraceVoxelTranslucencyIrradiance — 셰이더와 같은 셀 중심)과 허용 안이고 빛을 받은 셀이
