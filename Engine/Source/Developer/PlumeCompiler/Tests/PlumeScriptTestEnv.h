@@ -279,6 +279,9 @@ struct ScriptDoc {
         request.attributes = attributes;
         request.staticValues = statics;
         request.scripts = scripts;
+        request.emitterName = emitterName;
+        request.rapidIteration = rapidIteration;
+        request.rapidIterationValues = rapidIterationValues;
         auto compiled = CompilePlumeScript(request);
         Need(static_cast<bool>(compiled), "CompilePlumeScript failed");
         return Move(compiled.Value());
@@ -289,6 +292,10 @@ struct ScriptDoc {
     uint64 nextId = 0;
     // 호출 대상 해석기다(PU4c — 없으면 호출은 ScriptNotFound).
     const PlumeScriptResolver* scripts = nullptr;
+    // 즉시 상수 요청 값이다(PU4c2 — 6.12.7절 요청 더함).
+    StringView emitterName;
+    bool rapidIteration = true;
+    Span<const PlumeCompileConstant> rapidIterationValues;
 };
 
 // 메시지 수다(code가 같은 것).

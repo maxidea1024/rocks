@@ -6,6 +6,7 @@
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeSimTarget.h>
+#include <PlumeCompiler/PlumeCompileConstant.h>
 #include <PlumeCompiler/PlumeScriptAttribute.h>
 #include <PlumeCompiler/PlumeScriptResolver.h>
 #include <PlumeCompiler/PlumeStaticValue.h>
@@ -19,8 +20,8 @@
 //   request.role = PlumeScriptRole::ParticleUpdate;
 //   auto compiled = CompilePlumeScript(request);
 //
-// 수명: 문서·등록표·attributes·staticValues·scripts는 CompilePlumeScript 호출 동안 살아 있고 바뀌지
-// 않는다.
+// 수명: 문서·등록표·attributes·staticValues·scripts·emitterName·rapidIterationValues는
+// CompilePlumeScript 호출 동안 살아 있고 바뀌지 않는다.
 namespace rocks {
 
 struct PlumeScriptCompileRequest {
@@ -43,6 +44,14 @@ struct PlumeScriptCompileRequest {
     Span<const PlumeStaticValue> staticValues;
     // Plume.Call이 부르는 스크립트 문서를 찾는다(6.12.7절). null이면 호출은 ScriptNotFound다.
     const PlumeScriptResolver* scripts = nullptr;
+    // 이미터 고유 이름이다(UE unique emitter name). 즉시 상수 이름
+    // "Constants.<emitterName>.<입력>"과 Translator.CallID 기준에 쓴다. 비면 즉시 상수 이름은 별칭
+    // 뒤 이름 그대로다.
+    StringView emitterName;
+    // 참(편집기)이면 즉시 상수는 uniform이고, 거짓(쿠킹)이면 rapidIterationValues로 굽는다
+    // (이름·타입이 같은 값, 없으면 기본값, 없으면 0).
+    bool rapidIteration = true;
+    Span<const PlumeCompileConstant> rapidIterationValues;
 };
 
 } // namespace rocks

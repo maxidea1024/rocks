@@ -66,6 +66,12 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
     case PlumeCompileMessageCode::StaticSwitchSetDirectly:
         return "A switch node pin exists but is being set directly using Set node! Please use the "
                "stack UI to resolve the conflict. Output Pin: {Name}";
+    case PlumeCompileMessageCode::RapidIterationType:
+        return "Variable: {Name} cannot be a RapidIterationParameter input node because it isn't "
+               "a supported type";
+    case PlumeCompileMessageCode::RapidIterationFunctionParameter:
+        return "Variable: {Name} cannot be a function parameter because it is a "
+               "RapidIterationParameter type.";
     case PlumeCompileMessageCode::StaticSwitchOutOfRange:
         return "The static switch value {Name} has no matching case; the nearest case is used";
     case PlumeCompileMessageCode::PositionOperand:

@@ -4,7 +4,6 @@
 
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
-#include <Core/Time/DateTime.h>
 #include <LocalizationTools/TextSync.h>
 
 namespace rocks {
@@ -22,10 +21,6 @@ constexpr StringView SyncCommandUsageText =
     "[--date=YYYY-MM-DD] [--check]\n";
 constexpr StringView SyncCommandDateOption = "--date=";
 constexpr StringView SyncCommandCheckOption = "--check";
-
-// 오늘 날짜를 `YYYY-MM-DD`로 쓸 때 월·일의 십의 자리와 조립 버퍼 크기다.
-constexpr int32 SyncCommandDecimalRadix = 10;
-constexpr usize SyncCommandDateBytes = 16;
 
 // 명령 한 번의 실행이다.
 class TextSyncCommandRun {
@@ -112,30 +107,7 @@ private:
             return resolved;
         }
 
-        if (!dateGiven) {
-            int32 year = 0;
-            int32 month = 0;
-            int32 day = 0;
-            DateTime::UtcNow().GetDate(year, month, day);
-            StringBuilder<SyncCommandDateBytes> today(tool_.TextMemory());
-            if (auto formatted = today.TryAppendFormat(
-                    "{}-{}{}-{}{}", year, month / SyncCommandDecimalRadix,
-                    month % SyncCommandDecimalRadix, day / SyncCommandDecimalRadix,
-                    day % SyncCommandDecimalRadix);
-                !formatted) {
-                return tool_.Failed(formatted.Error());
-            }
-
-            if (auto assigned = date_.TryAssign(today.View()); !assigned) {
-                return tool_.Failed(assigned.Error());
-            }
-        }
-
-        if (!IsValidTextSyncDate(date_.View())) {
-            return tool_.Usage("--date must be a calendar date YYYY-MM-DD");
-        }
-
-        return Result<int32>::Success(TextSyncCommandSuccess);
+        return tool_.ResolveDate(date_);
     }
 
     Result<int32> Report(const TextSyncResult& result) noexcept {
