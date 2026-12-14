@@ -275,6 +275,8 @@ StartStrataTextServices(rocks::Span<const rocks::StringView> arguments, bool una
     uiDesc.setting = rocks::ReadCultureSetting();
     uiDesc.useOsLanguages = !unattended;
     uiDesc.config = &config;
+    // 코드 문구 등록부는 게임 문구 원문까지 있는 게임 미리보기 서비스가 채운다(Localization 7.3절).
+    uiDesc.fillsCodeTextRegistry = false;
     // 실패 원인은 StartHostTextService가 Error로 남겼다.
     auto ui = rocks::StartHostTextService(uiDesc);
     if (!ui) {

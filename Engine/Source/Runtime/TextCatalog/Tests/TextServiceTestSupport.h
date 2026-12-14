@@ -165,6 +165,35 @@ inline bool WriteKorean(const CatalogScratchDirectory& folder) noexcept {
            WriteCatalog(folder, "Engine", "ko", "ko", "Edit", entries.View());
 }
 
+// 루트 기준 경로의 변경 하나다. path·oldPath는 정적 수명 글자다.
+inline platform::DirectoryChange MakeChange(platform::DirectoryChangeKind kind, StringView path,
+                                            StringView oldPath = {}) noexcept {
+    platform::DirectoryChange change;
+    change.kind = kind;
+    change.path = path.Data();
+    change.pathBytes = path.ByteCount();
+    change.oldPath = oldPath.IsEmpty() ? "" : oldPath.Data();
+    change.oldPathBytes = oldPath.ByteCount();
+    return change;
+}
+
+// 코드 문구 등록부에서 key의 지금 원문이다(없으면 "<missing>").
+inline String RegisteredSource(StringView key) noexcept {
+    String value(TextAllocator());
+    auto found = Text::FindCodeText(key);
+    if (!found) {
+        (void)value.TryAssign("<missing>");
+        return value;
+    }
+
+    auto shown = ResolveText(found.Value(), TextContextSnapshot::Source());
+    if (!shown) {
+        platform::Fatal("The registered test text could not be resolved");
+    }
+
+    return Move(shown.Value().value);
+}
+
 // roots로 서비스를 만든다. 만들 수 없으면 Fatal이다.
 inline UniquePtr<TextService> MakeService(Span<const StringView> roots) noexcept {
     TextServiceDesc desc;

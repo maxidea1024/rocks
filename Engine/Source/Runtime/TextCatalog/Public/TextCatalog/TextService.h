@@ -133,14 +133,19 @@ public:
     // 파일 변경 하나(경로는 루트 기준)를 본다. 지금 언어 사슬(BuildCultureChain)의 언어 부분 태그
     // 폴더(ko-KR이면 ko·ko-KR·ko-KP, nb면 nb·no — 부모가 다른 언어인 CLDR parentLocales)나 원문
     // 언어 폴더(en…) 바로 아래 .json5 파일, 루트 바로 아래 그 언어 폴더 자체,
-    // Overflow·RootRemoved면 재게시 대기를 표시한다(Renamed는 두 경로 모두 본다). 폴더 이름은 ASCII
+    // Overflow·RootRemoved면 재게시 대기를 표시한다(Renamed는 두 경로 모두 본다). 코드 문구
+    // 등록부의 소유자(FillCodeTextRegistry)면 원문 언어 폴더(en — 변형 아님) 자체·그 바로 아래
+    // .json5 변경과 Overflow·RootRemoved에 등록부 다시 채우기 대기도 표시한다. 폴더 이름은 ASCII
     // 대소문자를 가리지 않는다. 시험은 이것으로 이벤트를 직접 넣는다.
     void NoteFileChange(const platform::DirectoryChange& change) noexcept;
 
-    // 열린 감시를 모두 Poll해 NoteFileChange로 넘기고, 재게시 대기가 있으면 지우고 지금 언어를
-    // SetCulture처럼 다시 읽어 새 revision으로 게시한다(재게시했으면 참). Poll 오류는
-    // Warning(감시는 계속), 루트가 지워지면 그 감시를 닫고 Warning이다. 오류: 다시 읽기의
-    // SetCulture 오류(지금 문맥은 그대로, Error 로그 — 다음 관련 변경 때 다시 읽는다).
+    // 열린 감시를 모두 Poll해 NoteFileChange로 넘긴다. 등록부 다시 채우기 대기가 있으면 먼저
+    // FillCodeTextRegistry를 부른다(실패는 그 함수의 Error 로그만 — 반환값에 넣지 않고 이전
+    // 등록부가 그대로다). 재게시 대기가 있으면 지우고 지금 언어를 SetCulture처럼 다시 읽어 새
+    // revision으로 게시한다(재게시했으면 참 — 다시 채우기만으로는 참이 아니지만 원문 파일 변경은
+    // 재게시도 부른다). Poll 오류는 Warning(감시는 계속), 루트가 지워지면 그 감시를 닫고
+    // Warning이다. 오류: 다시 읽기의 SetCulture 오류(지금 문맥은 그대로, Error 로그 — 다음 관련
+    // 변경 때 다시 읽는다).
     Result<bool> ReloadChangedFiles() noexcept;
 
     // 설정 문맥의 sync 지점(엔진 프레임 sync — ConfigContext::AddSyncHook)마다
@@ -161,6 +166,27 @@ public:
     //   if (auto followed = service.FollowCultureSetting(settings, !unattended); !followed) { ... }
     Result<void> FollowCultureSetting(config::ConfigContext& config, bool useOsLanguages) noexcept;
 
+    // 루트의 원문 언어 파일(ReadSourceTexts — 서비스의 파일 기억)로 코드 문구 등록부
+    // (SetCodeTextRegistry)를 통째 채운다(Docs/Design/Localization 7.3절 "코드 문구 등록부
+    // 채우기", LZ3h4 — 저장된 CodeLiteral이 지금 원문을 보인다). 읽기 진단은 SetCulture와 같은
+    // 형식으로 로그에 남긴다(en 파일 거부는 OnFileRejected로 알리지 않는다 — 화면 알림은 언어 읽기
+    // 몫이다). 원문 언어 파일이 하나도 없으면(루트·en 폴더 없음) Info 로그 뒤 등록부를 비운다
+    // (채우지 않은 상태 — 저장된 CodeLiteral의 못 찾음이 Warning). 처음 부른 서비스가 등록부의
+    // 소유자다(프로세스에 하나 — 소유 검사는 이 함수만 한다. SetCodeTextRegistry를 직접 부르는
+    // 쪽은 시험뿐이다): 감시 중
+    // 원문 언어 폴더(en) 바로 아래 번역 파일·그 폴더 자체의 변경이나 Overflow·RootRemoved를 보면
+    // ReloadChangedFiles가 언어 재게시 전에 다시 채우고, 파괴될 때 ClearCodeTextRegistry로 비운다.
+    // 이미 읽은 CodeLiteral 값은 그대로이고 다음 읽기부터 새 원문이다. 게임 스레드에서 부른다.
+    //
+    // 오류: 다른 서비스가 소유 중 AlreadyRegistered(로그 없음, 등록부 그대로). 그 밖의 실패
+    // (ReadSourceTexts의 AlreadyExists·IO 오류, 등록부 검사 InvalidArgument 등)는 Error 로그를
+    // 남기고 등록부는 그대로다 — 소유는 유지한다(원문 파일을 고치면 다음 변경에서 다시 채운다).
+    //
+    // 사용 예(호스트 — StartHostTextService가 fillsCodeTextRegistry면 부른다):
+    //   if (auto filled = service.FillCodeTextRegistry();
+    //       !filled && filled.Error() == ErrorCode::AlreadyRegistered) { ... }
+    Result<void> FillCodeTextRegistry() noexcept;
+
     // 게시한 읽기의 파일 거부 진단(TextCatalogDiagnostic::fileRejected — 크기·문법·파일 머리)마다
     // 게시 뒤 게임 스레드에서 부른다(SetCulture·재게시 모두, 같은 진단은 사슬 단계가 여럿이어도
     // 한 번). 화면 알림 원천이다. 진단은 호출 동안만 유효하다. 등록한 쪽은 서비스보다 먼저
@@ -177,6 +203,8 @@ private:
     void OnSettingsSynced(const config::SyncChanges& changes) noexcept;
     // path(루트 기준)가 지금 언어나 원문 언어의 번역 파일·언어 폴더인지다.
     bool IsWatchedPath(StringView path) const noexcept;
+    // path(루트 기준)가 원문 언어 폴더(en — 변형 아님) 자체나 그 바로 아래 번역 파일인지다.
+    static bool IsSourceTextPath(StringView path) noexcept;
     Result<void> FindCultureFolders(Array<CultureTag>& folders) const noexcept;
     Result<void> FindRootFolders(StringView root, Array<CultureTag>& folders) const noexcept;
     SharedPtr<textcatalog::TranslationMissLog>
@@ -213,6 +241,9 @@ private:
     Array<UniquePtr<platform::DirectoryWatcher>> watchers_;
     bool watching_ = false;
     bool reloadPending_ = false;
+    // 코드 문구 등록부의 소유자인지(FillCodeTextRegistry)와 다시 채울 원문 파일 변경이 있는지다.
+    bool ownsCodeTexts_ = false;
+    bool codeTextsPending_ = false;
     // ReloadAtConfigSync로 hook을 건 설정 문맥이다.
     config::ConfigContext* syncConfig_ = nullptr;
     // FollowCultureSetting으로 구독한 설정 문맥과 그 구독, OS 목록을 쓸지다.

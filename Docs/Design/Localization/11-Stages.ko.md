@@ -59,7 +59,7 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | LZ3h1 | `LocalizationTools` 모듈(Developer, 새)과 C++ lexer `ScanCodeTexts`(7.3절 "LZ3h 구현 규칙" — 주석·리터럴·raw 문자열·전처리 줄 건너뜀, 다른 이름·선언 구분, 리터럴 열·`LocInfo` 지정 초기화·이스케이프, 매크로 정의 안 `Loc`과 리터럴 아닌 인자 오류, 컴파일 때와 같은 값 검사) |
 | LZ3h2 | 동기화 핵심 `SyncTextFiles`(7.3절): 루트·domain 합치기와 소유 루트, 원문 언어 파일 생성(`args` 파생), 언어 파일의 `new`·`needs-review`·모듈 옮김, 1:1 이름 변경 짝, Retired 보관·되살리기, 결정적 원자 쓰기·지우기. 실행 중 읽기가 `Retired.json5`·`Waivers.json5`를 건너뜀 |
 | LZ3h3 | `text-sync` 명령(루트·모듈 폴더 찾기, 오류·요약 출력, `--check`), 엔진 `en` 원문 파일 생성·커밋, 저장소 생성 파일이 코드와 맞는지 보는 시험. 메타데이터·에셋 문구 수집은 LZ5, Sparks 패키지 수집은 LZ6 |
-| LZ3h4 | 호스트 TextService가 원문 언어 파일로 코드 문구 등록부를 채움(4.9절 — 시작·원문 파일 다시 읽기) |
+| LZ3h4 | 호스트 TextService가 원문 언어 파일로 코드 문구 등록부를 채움(4.9·7.3절 — TextCatalog `ReadSourceTexts`, `TextService::FillCodeTextRegistry`(프로세스에 소유 서비스 하나, `en` 변경 때 다시 채움, 파괴 때 비움), `HostTextServiceDesc::fillsCodeTextRegistry` — Strata는 게임 미리보기 서비스가 채움) |
 | LZ3i | `text-check`·`text-accept`·`text-status`(7.4·7.7·7.9절, Waivers 포함) |
 | LZ3j | `text-export`·`text-import` PO·XLIFF·CSV(7.5·7.9절 — 기준 지문·충돌·잃지 않기·CSV 부작용), XLIFF 판과 `.xlsx` 여부 결정, PO를 번역 도구 하나로 왕복 |
 | LZ3k | 시작 화면·진행 표시 연결(9.1절 — 부트 TextService로 풀기), 키 보기 단축키(7.8절 `Ctrl+Alt+K`), pseudo로 갤러리 확인 |

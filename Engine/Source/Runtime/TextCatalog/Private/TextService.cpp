@@ -9,7 +9,9 @@
 #include <Core/FileError.h>
 #include <Core/FileRead.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/CodeTextRegistry.h>
 #include <Localization/TextMemory.h>
+#include <Platform/Atomics.h>
 #include <TextCatalog/StartupCulture.h>
 
 // TextService 구현이다(Docs/Design/Localization 8.3절, LZ3d1).
@@ -59,11 +61,16 @@ bool IsSameServiceDiagnostic(const TextCatalogDiagnostic& left,
            left.file.View() == right.file.View() && left.message.View() == right.message.View();
 }
 
+// 코드 문구 등록부를 채운 서비스다(프로세스에 하나 — 7.3절 "코드 문구 등록부 채우기").
+TextService* codeTextRegistryOwner = nullptr;
+
 // 읽기 진단을 그 무게로 로그에 남기고 kept로 옮긴다(8.3절 — 파일:행:열: 메시지). 앞 단계에서 이미
-// 남긴 같은 진단(원문 언어 파일은 단계마다 다시 읽는다)은 다시 남기지 않는다. 오류: 할당 실패.
-Result<void> ReportServiceDiagnostics(TextCatalogReadResult& read, const CultureTag& folder,
+// 남긴 같은 진단(원문 언어 파일은 단계마다 다시 읽는다)은 다시 남기지 않는다. omitted는 담지 못한
+// 진단 수, folder는 읽은 언어 폴더다. 오류: 할당 실패.
+Result<void> ReportServiceDiagnostics(Array<TextCatalogDiagnostic>& diagnostics, usize omitted,
+                                      StringView folder,
                                       Array<TextCatalogDiagnostic>& kept) noexcept {
-    for (TextCatalogDiagnostic& diagnostic : read.diagnostics) {
+    for (TextCatalogDiagnostic& diagnostic : diagnostics) {
         bool reported = false;
         for (const TextCatalogDiagnostic& earlier : kept) {
             if (IsSameServiceDiagnostic(earlier, diagnostic)) {
@@ -91,10 +98,10 @@ Result<void> ReportServiceDiagnostics(TextCatalogReadResult& read, const Culture
         }
     }
 
-    if (read.omittedDiagnostics != 0) {
+    if (omitted != 0) {
         Log::Warning(textcatalog::LogTextCatalog,
                      "{Count} more diagnostics of culture folder '{Culture}' were not kept",
-                     read.omittedDiagnostics, folder.View());
+                     omitted, folder);
     }
 
     return Result<void>::Success();
@@ -182,6 +189,58 @@ TextService::~TextService() noexcept {
     if (activeMissLog_) {
         activeMissLog_->Deactivate();
     }
+
+    // 소유한 등록부를 비우고 소유를 놓는다(다른 서비스가 다시 채울 수 있다).
+    if (ownsCodeTexts_) {
+        ClearCodeTextRegistry();
+        platform::AtomicStore(&codeTextRegistryOwner, nullptr);
+    }
+}
+
+Result<void> TextService::FillCodeTextRegistry() noexcept {
+    if (!ownsCodeTexts_) {
+        TextService* expected = nullptr;
+        if (!platform::AtomicCompareExchangeStrong(&codeTextRegistryOwner, expected, this)) {
+            return Result<void>::Failure(ErrorCode::AlreadyRegistered);
+        }
+
+        ownsCodeTexts_ = true;
+    }
+
+    codeTextsPending_ = false;
+    ErrorCode failure = ErrorCode::None;
+    auto read = ReadSourceTexts(files_, rootViews_.View(), &memory_);
+    if (!read) {
+        failure = read.Error();
+    } else {
+        Array<TextCatalogDiagnostic> kept(TextAllocator());
+        if (auto reported =
+                ReportServiceDiagnostics(read.Value().diagnostics, read.Value().omittedDiagnostics,
+                                         SourceCultureFolder, kept);
+            !reported) {
+            failure = reported.Error();
+        } else if (read.Value().sourceFiles == 0) {
+            // 원문 언어 데이터가 없다(루트 없음, en 폴더 없음). 채운 등록부로 두면 저장된
+            // CodeLiteral이 모두 "코드에서 지운 문구" Error가 되므로 채우지 않은 상태로 둔다.
+            ClearCodeTextRegistry();
+            Log::Info(textcatalog::LogTextCatalog,
+                      "No source text files were found; the code text registry stays empty");
+        } else if (auto set = SetCodeTextRegistry(Span<const CodeTextSource>(
+                       read.Value().texts.Data(), read.Value().texts.Size()));
+                   !set) {
+            failure = set.Error();
+        }
+    }
+
+    if (failure != ErrorCode::None) {
+        Log::Error(textcatalog::LogTextCatalog,
+                   "The code text registry could not be filled from the source text files "
+                   "({Error}); saved code texts show their stored source",
+                   ErrorCodeName(failure));
+        return Result<void>::Failure(failure);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> TextService::SetCulture(StringView culture) noexcept {
@@ -259,7 +318,9 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
             return Result<void>::Failure(read.Error());
         }
 
-        if (auto reported = ReportServiceDiagnostics(read.Value(), folder, diagnostics);
+        if (auto reported =
+                ReportServiceDiagnostics(read.Value().diagnostics, read.Value().omittedDiagnostics,
+                                         folder.View(), diagnostics);
             !reported) {
             return reported;
         }
@@ -435,13 +496,19 @@ void TextService::NoteFileChange(const platform::DirectoryChange& change) noexce
     if (change.kind == platform::DirectoryChangeKind::Overflow ||
         change.kind == platform::DirectoryChangeKind::RootRemoved) {
         reloadPending_ = true;
+        codeTextsPending_ = codeTextsPending_ || ownsCodeTexts_;
         return;
     }
 
-    if (IsWatchedPath(StringView(change.path, change.pathBytes)) ||
-        (change.kind == platform::DirectoryChangeKind::Renamed &&
-         IsWatchedPath(StringView(change.oldPath, change.oldPathBytes)))) {
+    const StringView path(change.path, change.pathBytes);
+    const StringView oldPath(change.oldPath, change.oldPathBytes);
+    const bool renamed = change.kind == platform::DirectoryChangeKind::Renamed;
+    if (IsWatchedPath(path) || (renamed && IsWatchedPath(oldPath))) {
         reloadPending_ = true;
+    }
+
+    if (ownsCodeTexts_ && (IsSourceTextPath(path) || (renamed && IsSourceTextPath(oldPath)))) {
+        codeTextsPending_ = true;
     }
 }
 
@@ -467,6 +534,12 @@ Result<bool> TextService::ReloadChangedFiles() noexcept {
                          rootViews_[index]);
             watchers_[index].Reset();
         }
+    }
+
+    // 등록부를 먼저 채운다(재게시 리스너가 CodeLiteral을 다시 읽으면 새 원문을 본다). 실패는
+    // FillCodeTextRegistry가 Error로 남겼고 이전 등록부가 그대로다.
+    if (codeTextsPending_) {
+        (void)FillCodeTextRegistry();
     }
 
     if (!reloadPending_) {
@@ -585,6 +658,33 @@ bool TextService::IsWatchedPath(StringView path) const noexcept {
     }
 
     // 폴더 바로 아래 번역 파일만 읽는다(하위 폴더·다른 확장자는 읽지 않는다).
+    const StringView name = path.SliceBytes(slash + 1, path.ByteCount() - slash - 1);
+    for (usize index = 0; index < name.ByteCount(); ++index) {
+        if (name.Data()[index] == '/') {
+            return false;
+        }
+    }
+
+    return name.EndsWith(TextCatalogFileExtension, StringComparison::CaseSensitive);
+}
+
+bool TextService::IsSourceTextPath(StringView path) noexcept {
+    usize slash = path.ByteCount();
+    for (usize index = 0; index < path.ByteCount(); ++index) {
+        if (path.Data()[index] == '/') {
+            slash = index;
+            break;
+        }
+    }
+
+    if (!EqualsIgnoringAsciiCase(path.SliceBytes(0, slash), SourceCultureFolder)) {
+        return false;
+    }
+
+    if (slash == path.ByteCount()) {
+        return true;
+    }
+
     const StringView name = path.SliceBytes(slash + 1, path.ByteCount() - slash - 1);
     for (usize index = 0; index < name.ByteCount(); ++index) {
         if (name.Data()[index] == '/') {
