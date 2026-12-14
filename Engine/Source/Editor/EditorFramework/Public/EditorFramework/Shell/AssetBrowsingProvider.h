@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
@@ -23,9 +24,12 @@ public:
     // 않는다). 오류: 할당 실패.
     virtual Result<void> SelectedAssets(Array<AssetId>& out) noexcept = 0;
 
-    // asset이 보이게 한다: 검색·형식 필터를 풀고 그 폴더로 가서 고르고 보이게 한다(메뉴 "Show in
-    // Folder"와 같다). 오류: 색인·목록에 없으면 NotFound, 그 밖은 보기 오류.
-    virtual Result<void> ShowAsset(AssetId asset) noexcept = 0;
+    // assets가 보이게 한다(Docs/Design/RocksStrata 36장 36.3절 20 — UE SyncBrowserToAssets):
+    // 검색·형식 필터를 풀고 첫 에셋의 폴더로 가서 그 폴더에 든 주어진 에셋을 모두 고르고(이전
+    // 선택은 지운다) 첫 것을 보이게 한다(메뉴 "Show in Folder"와 같다). 색인·목록에 없는 id는
+    // 건너뛴다. assets는 비어 있지 않다(셸이 거른다). 오류: 모두 색인·목록에 없으면 NotFound, 그
+    // 밖은 보기 오류.
+    virtual Result<void> ShowAssets(Span<const AssetId> assets) noexcept = 0;
 
     // folder(논리 경로)로 가서 그 폴더 대상의 임포트 파일 대화상자를 연다(검색·형식 필터를 푼다 —
     // Docs/Design/RocksStrata 36장 36.3절 16, UE ImportAssetsWithDialogAsync). 오류: 목록에 없는

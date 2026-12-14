@@ -1,4 +1,5 @@
 #include "LocalizationInternal.h"
+#include "PseudoText.h"
 #include <Core/Algorithms.h>
 #include <Core/Text/StringBuilder.h>
 
@@ -189,8 +190,9 @@ private:
     class PatternRenderer {
     public:
         PatternRenderer(TextResolver& resolver, const TextNode* format, String& output,
-                        uint32 depth) noexcept
-            : resolver_(resolver), format_(format), output_(output), depth_(depth) {
+                        uint32 depth, PseudoTextWriter* pseudo) noexcept
+            : resolver_(resolver), format_(format), output_(output), depth_(depth),
+              pseudo_(pseudo) {
         }
 
         ErrorCode Error() const noexcept {
@@ -201,7 +203,13 @@ private:
             return TextPatternError::None;
         }
 
+        // pseudo 문구면 글자 조각만 바꾼다(인자 값·숫자·#·조사는 바꾸지 않는다 — 8.5절).
         bool OnLiteral(StringView bytes) noexcept {
+            if (pseudo_ != nullptr) {
+                return Keep(pseudo_->Transform(
+                    bytes, [this](StringView piece) { return resolver_.Append(output_, piece); }));
+            }
+
             return Keep(resolver_.Append(output_, bytes));
         }
 
@@ -213,21 +221,21 @@ private:
             }
 
             if (!argument.Value()) {
-                return Missing(raw);
+                return Inserted(Missing(raw));
             }
 
             const TextNode& value = *argument.Value();
             if (style == TextPatternValueStyle::Josa) {
-                return Josa(josaPair);
+                return Inserted(Josa(josaPair));
             }
 
             if (value.kind == TextKind::Number) {
-                return Keep(resolver_.AppendNumber(
-                    value, style != TextPatternValueStyle::NumberUngrouped, output_));
+                return Inserted(Keep(resolver_.AppendNumber(
+                    value, style != TextPatternValueStyle::NumberUngrouped, output_)));
             }
 
             // 삽입 인자의 결과는 다시 파싱하지 않는다(그 Text를 따로 푼 결과를 그대로 붙인다).
-            return Keep(resolver_.Visit(&value, output_, depth_ + 1));
+            return Inserted(Keep(resolver_.Visit(&value, output_, depth_ + 1)));
         }
 
         bool OnChoiceTarget(StringView name, TextPatternChoice kind, StringView raw,
@@ -245,10 +253,15 @@ private:
             const TextNode& value = *argument.Value();
             target.keyword = "other";
             if (kind == TextPatternChoice::Select) {
-                // 인자 Text를 지금 언어로 푼 문자열이 selector다(숫자 값은 other).
+                // 인자 Text를 지금 언어로 푼 문자열이 selector다(숫자 값은 other). pseudo는
+                // selector를 바꾸지 않는다(바꾸면 case가 맞지 않는다 — 8.5절).
                 if (value.kind != TextKind::Number) {
                     selected_.Clear();
-                    if (!Keep(resolver_.Visit(&value, selected_, depth_ + 1))) {
+                    const bool pseudo = resolver_.pseudo_;
+                    resolver_.pseudo_ = false;
+                    const bool visited = Keep(resolver_.Visit(&value, selected_, depth_ + 1));
+                    resolver_.pseudo_ = pseudo;
+                    if (!visited) {
                         return false;
                     }
 
@@ -279,13 +292,24 @@ private:
 
             const TextNode* value = argument.Value();
             if (!value || value->kind != TextKind::Number) {
-                return Keep(resolver_.Append(output_, "#"));
+                return Inserted(Keep(resolver_.Append(output_, "#")));
             }
 
-            return Keep(resolver_.AppendNumber(*value, true, output_));
+            return Inserted(Keep(resolver_.AppendNumber(*value, true, output_)));
         }
 
     private:
+        // pseudo 문구면 바꾸지 않고 넣은 값의 끝 byte를 변환기에 알린다(다음 글자 조각의 "](" 와
+        // URL 단어 경계가 값의 끝을 본다). kept를 그대로 돌려준다.
+        bool Inserted(bool kept) noexcept {
+            if (kept && pseudo_ != nullptr && output_.ByteCount() != 0) {
+                const StringView shown = output_.View();
+                pseudo_->FollowInserted(shown.Data()[shown.ByteCount() - 1]);
+            }
+
+            return kept;
+        }
+
         bool Keep(Result<void> result) noexcept {
             if (!result) {
                 error_ = result.Error();
@@ -344,6 +368,7 @@ private:
         const TextNode* format_;
         String& output_;
         uint32 depth_;
+        PseudoTextWriter* pseudo_;
         // select 값을 푼 문자열이다(고를 동안만 쓴다 — 고른 뒤 안쪽 select가 다시 쓴다).
         String selected_{resolver_.allocator_};
         ErrorCode error_ = ErrorCode::CapacityExceeded;
@@ -352,7 +377,7 @@ private:
     TextResolver(Allocator& allocator, const TextContextData& context, TextResolveLimits limits,
                  TextResolveDiagnostics& diagnostics) noexcept
         : allocator_(allocator), context_(context), limits_(limits), remaining_(limits.maxWork),
-          diagnostics_(diagnostics) {
+          diagnostics_(diagnostics), pseudo_(context.pseudo) {
     }
 
     // 뺄셈 방식으로 budget을 소비해 검사 전에 누적 계수가 wrap하지 않는다.
@@ -468,15 +493,16 @@ private:
 
     // text를 서식으로 읽어 output에 낸다. 문법 오류면 false이고 아무것도 내지 않았다(출력 전에
     // 검사한다). 한도 초과 등은 그 오류다(부분 출력은 해석 전체가 실패하므로 쓰이지 않는다).
+    // pseudo가 있으면 글자 조각을 그 변환기로 바꾼다.
     Result<bool> RenderPattern(StringView text, const TextNode* format, String& output,
-                               uint32 depth) noexcept {
+                               uint32 depth, PseudoTextWriter* pseudo = nullptr) noexcept {
         // 서식 읽기에 work를 부과한다: 검사 한 번과 출력 한 번. 고른 case는 중첩 깊이만큼 더 읽힐
         // 수 있으나 MaxTextFormatDepth로 묶인 상수 배다.
         if (text.ByteCount() > remaining_ / 2 || !Spend(text.ByteCount() * 2)) {
             return Result<bool>::Failure(ErrorCode::CapacityExceeded);
         }
 
-        PatternRenderer renderer(*this, format, output, depth);
+        PatternRenderer renderer(*this, format, output, depth, pseudo);
         const TextPatternFailure failure = RenderTextPattern(text, renderer);
         if (failure.error == TextPatternError::Stopped) {
             return Result<bool>::Failure(renderer.Error());
@@ -490,6 +516,10 @@ private:
     // 출력·진단은 없다.
     Result<void> AppendPattern(const TextNode& source, const TextNode* format, String& output,
                                uint32 depth) noexcept {
+        if (pseudo_ && source.kind == TextKind::Localized) {
+            return AppendPseudo(source, format, output, depth, true);
+        }
+
         bool translated = false;
         StringView text = source.source.View();
         if (source.kind == TextKind::Localized) {
@@ -525,6 +555,91 @@ private:
         return Result<void>::Success();
     }
 
+    // pseudo 문구 하나(Localized 노드 — 8.5절)를 output에 붙인다: 서식이면 글자 조각만 바꿔 풀고
+    // (문법이 틀린 데이터 문구와 서식이 아닌 문구는 원문 전체를 바꾼다), 그 결과를 [ 와 ! 채움·] 로
+    // 감싼다. 빈 원문은 빈 결과다. pseudo 문맥은 사슬이 비어 있어 번역을 찾지 않는다.
+    Result<void> AppendPseudo(const TextNode& source, const TextNode* format, String& output,
+                              uint32 depth, bool pattern) noexcept {
+        const StringView text = source.source.View();
+        if (text.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        String unit(allocator_);
+        bool rendered = false;
+        if (pattern) {
+            PseudoTextWriter writer;
+            auto result = RenderPattern(text, format, unit, depth, &writer);
+            if (!result) {
+                return Result<void>::Failure(result.Error());
+            }
+
+            rendered = result.Value();
+        }
+
+        if (!rendered) {
+            // 문법 검사는 출력 전이라 틀린 문구는 unit에 아무것도 내지 않았다.
+            if (!Spend(text.ByteCount())) {
+                return Result<void>::Failure(ErrorCode::CapacityExceeded);
+            }
+
+            PseudoTextWriter writer;
+            if (auto transformed = writer.Transform(
+                    text, [this, &unit](StringView piece) { return Append(unit, piece); });
+                !transformed) {
+                return transformed;
+            }
+        }
+
+        // [ 본문 !…] 꼴이다. 글을 붙일 수 없는 첫 줄·끝 줄(코드 펜스·구분선·표 행)이면 대괄호 쪽을
+        // 빈 줄로 떼어 새 문단으로 둔다(블록이 바뀌지 않게 — 8.5절).
+        const StringView shown = unit.View();
+        bool leading = false;
+        const usize prefix = PseudoPrefixOffset(shown, leading);
+        bool trailing = false;
+        const usize suffix = PseudoSuffixOffset(shown, prefix, trailing);
+        constexpr StringView Paragraph = "\n\n";
+        if (auto appended = Append(output, shown.SliceBytes(0, prefix)); !appended) {
+            return appended;
+        }
+
+        if (auto appended = Append(output, "["); !appended) {
+            return appended;
+        }
+
+        if (leading) {
+            if (auto appended = Append(output, Paragraph); !appended) {
+                return appended;
+            }
+        }
+
+        if (auto appended = Append(output, shown.SliceBytes(prefix, suffix - prefix)); !appended) {
+            return appended;
+        }
+
+        if (trailing) {
+            if (auto appended = Append(output, Paragraph); !appended) {
+                return appended;
+            }
+        }
+
+        constexpr StringView Padding = "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!";
+        for (usize left = PseudoPaddingCount(text); left != 0;) {
+            const usize count = left < Padding.ByteCount() ? left : Padding.ByteCount();
+            if (auto appended = Append(output, Padding.SliceBytes(0, count)); !appended) {
+                return appended;
+            }
+
+            left -= count;
+        }
+
+        if (auto appended = Append(output, "]"); !appended) {
+            return appended;
+        }
+
+        return Append(output, shown.SliceBytes(suffix, shown.ByteCount() - suffix));
+    }
+
     Result<void> Visit(const TextNode* node, String& output, uint32 depth) noexcept {
         if (depth > limits_.maxDepth || !Spend(1)) {
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
@@ -543,6 +658,10 @@ private:
         case TextKind::Localized:
             if (node->patternSyntax) {
                 return AppendPattern(*node, nullptr, output, depth);
+            }
+
+            if (pseudo_) {
+                return AppendPseudo(*node, nullptr, output, depth, false);
             }
 
             break;
@@ -585,6 +704,8 @@ private:
     TextResolveLimits limits_;
     uint64 remaining_;
     TextResolveDiagnostics& diagnostics_;
+    // pseudo 문맥이면 참이다(select의 selector를 풀 동안만 끈다).
+    bool pseudo_;
 };
 
 } // namespace rocks::detail

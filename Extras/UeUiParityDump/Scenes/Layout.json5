@@ -613,5 +613,410 @@
         ],
       },
     },
+    {
+      // Wrap: 줄 끝을 넘는 자식은 새 줄로 간다. innerPadding은 같은 줄 자식 사이와 줄 사이 간격이다.
+      id: 'WrapBasic',
+      window: [200, 100],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 100, innerPadding: [5, 3]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [40, 10]}, slot: {}},
+          {id: 'b', type: 'Probe', props: {size: [40, 20]}, slot: {}},
+          {id: 'c', type: 'Probe', props: {size: [30, 10]}, slot: {}},
+          {id: 'd', type: 'Probe', props: {size: [50, 15]}, slot: {}},
+        ],
+      },
+    },
+    {
+      // Wrap slot: 새 줄 강제, 빈 자리 채움(줄의 마지막 자식), 채움 임계값(preferredSize보다 크면 줄 하나 차지), 줄 안 세로 정렬·padding.
+      id: 'WrapSlotRules',
+      window: [200, 120],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 120},
+        children: [
+          {id: 'first', type: 'Probe', props: {size: [30, 20]}, slot: {}},
+          {id: 'centered', type: 'Probe', props: {size: [20, 10]}, slot: {vAlign: 'Center', padding: [2, 0, 3, 0]}},
+          {id: 'forced', type: 'Probe', props: {size: [25, 10]}, slot: {forceNewLine: true}},
+          {id: 'filler', type: 'Probe', props: {size: [20, 10]}, slot: {fillEmptySpace: true}},
+          {id: 'wholeLine', type: 'Probe', props: {size: [15, 10]}, slot: {fillLineWhenSizeLessThan: 150}},
+          {id: 'notWhole', type: 'Probe', props: {size: [15, 10]}, slot: {fillLineWhenSizeLessThan: 90, vAlign: 'End'}},
+        ],
+      },
+    },
+    {
+      // Wrap useAllottedSize: 줄 길이는 preferredSize 대신 할당 폭이다. 접힌 자식은 줄에서 빠진다.
+      id: 'WrapAllotted',
+      window: [150, 80],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 60, useAllottedSize: true, innerPadding: [4, 2]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [60, 10]}, slot: {}},
+          {id: 'gone', type: 'Probe', visibility: 'Collapsed', props: {size: [70, 70]}},
+          {id: 'b', type: 'Probe', props: {size: [60, 12]}, slot: {}},
+          {id: 'c', type: 'Probe', props: {size: [40, 10]}, slot: {}},
+        ],
+      },
+    },
+    {
+      // 세로 Wrap: 주축이 세로다.
+      id: 'VWrapBasic',
+      window: [200, 100],
+      root: {
+        id: 'wrap',
+        type: 'VWrap',
+        props: {preferredSize: 60, innerPadding: [6, 2]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [10, 25]}, slot: {}},
+          {id: 'b', type: 'Probe', props: {size: [20, 25]}, slot: {}},
+          {id: 'c', type: 'Probe', props: {size: [15, 30]}, slot: {hAlign: 'Center'}},
+          {id: 'd', type: 'Probe', props: {size: [10, 10]}, slot: {}},
+        ],
+      },
+    },
+    {
+      // Wrap 원하는 크기: Auto slot 안에서 줄 수만큼 높이를 원한다.
+      id: 'WrapDesired',
+      window: [200, 120],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        children: [
+          {
+            id: 'wrap',
+            type: 'Wrap',
+            props: {preferredSize: 80, innerPadding: [2, 4]},
+            slot: {rule: 'Auto', hAlign: 'Start'},
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [50, 10]}, slot: {}},
+              {id: 'b', type: 'Probe', props: {size: [40, 12]}, slot: {}},
+              {id: 'c', type: 'Probe', props: {size: [30, 8]}, slot: {}},
+            ],
+          },
+          {id: 'after', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Auto'}},
+        ],
+      },
+    },
+    {
+      // Wrap 줄 정렬 가운데: 줄 시작을 (할당 폭 - 줄 폭) / 2의 내림으로 옮긴다(preferredSize가 아니라 할당 폭 기준).
+      id: 'WrapLineAlign',
+      window: [200, 60],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 100, hAlign: 'Center'},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30, 10]}, slot: {}},
+          {id: 'b', type: 'Probe', props: {size: [30, 10]}, slot: {}},
+          {id: 'c', type: 'Probe', props: {size: [50, 10]}, slot: {}},
+        ],
+      },
+    },
+    {
+      // Wrap 줄 정렬 끝: 줄 시작을 할당 폭 - 줄 폭의 내림으로 옮긴다.
+      id: 'WrapLineEnd',
+      window: [200, 40],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 100, hAlign: 'End', innerPadding: [3, 0]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30.5, 10]}},
+          {id: 'b', type: 'Probe', props: {size: [30, 10]}},
+          {id: 'c', type: 'Probe', props: {size: [50, 10]}},
+        ],
+      },
+    },
+    {
+      // Wrap 줄 정렬 채움: slot 폭을 간격을 뺀 비율로 늘려 할당 폭을 채운다. slot 안 정렬은 늘어난 slot 기준이다.
+      id: 'WrapLineFill',
+      window: [200, 40],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 100, hAlign: 'Fill', innerPadding: [4, 2]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30, 10]}},
+          {id: 'b', type: 'Probe', props: {size: [30, 10]}, slot: {hAlign: 'Center'}},
+          {id: 'c', type: 'Probe', props: {size: [50, 10]}, slot: {fillEmptySpace: true}},
+        ],
+      },
+    },
+    {
+      // 오른쪽→왼쪽 Wrap: slot 자리는 줄 길이 한도로 뒤집고 slot 안 정렬·padding은 뒤집지 않는다.
+      id: 'WrapRightToLeft',
+      window: [200, 60],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        props: {flow: 'RightToLeft'},
+        children: [
+          {
+            id: 'wrap',
+            type: 'Wrap',
+            props: {preferredSize: 100, innerPadding: [5, 0]},
+            slot: {rule: 'Fill'},
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 10]}, slot: {padding: [4, 0, 0, 0]}},
+              {id: 'b', type: 'Probe', props: {size: [20, 20]}, slot: {hAlign: 'Start', vAlign: 'Center'}},
+              {id: 'c', type: 'Probe', props: {size: [50, 10]}},
+            ],
+          },
+        ],
+      },
+    },
+    {
+      // 오른쪽→왼쪽 세로 Wrap: UE는 x를 세로 한도(높이)로 뒤집는다(47.6절 차이 표).
+      id: 'VWrapRightToLeft',
+      window: [200, 60],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        props: {flow: 'RightToLeft'},
+        children: [
+          {
+            id: 'wrap',
+            type: 'VWrap',
+            props: {preferredSize: 50},
+            slot: {rule: 'Fill'},
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 30]}},
+              {id: 'b', type: 'Probe', props: {size: [20, 30]}},
+            ],
+          },
+        ],
+      },
+    },
+    {
+      // 오른쪽→왼쪽 Wrap과 줄 정렬: 가운데 줄과 채움 줄(slot 자리 뒤집기와 줄 정렬 옮김·늘림의 순서).
+      id: 'WrapRightToLeftAlign',
+      window: [200, 60],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        props: {flow: 'RightToLeft'},
+        children: [
+          {
+            id: 'center',
+            type: 'Wrap',
+            props: {preferredSize: 100, hAlign: 'Center', innerPadding: [4, 0]},
+            slot: {rule: 'Auto'},
+            children: [
+              {id: 'centerA', type: 'Probe', props: {size: [30, 10]}},
+              {id: 'centerB', type: 'Probe', props: {size: [20, 10]}},
+            ],
+          },
+          {
+            id: 'fill',
+            type: 'Wrap',
+            props: {preferredSize: 100, hAlign: 'Fill', innerPadding: [4, 0]},
+            slot: {rule: 'Auto'},
+            children: [
+              {id: 'fillA', type: 'Probe', props: {size: [30, 10]}},
+              {id: 'fillB', type: 'Probe', props: {size: [50, 10]}},
+            ],
+          },
+        ],
+      },
+    },
+    {
+      // Wrap 빈 자리 채움이 줄의 마지막이 아닌 자식에 있을 때.
+      id: 'WrapFillNotLast',
+      window: [200, 60],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 100, innerPadding: [2, 2]},
+        children: [
+          {id: 'filler', type: 'Probe', props: {size: [30, 10]}, slot: {fillEmptySpace: true}},
+          {id: 'next', type: 'Probe', props: {size: [30, 10]}},
+          {id: 'last', type: 'Probe', props: {size: [20, 10]}},
+        ],
+      },
+    },
+    {
+      // Wrap 접힌 자식: 줄의 처음, 빈 자리 채움 자식 바로 뒤.
+      id: 'WrapCollapsed',
+      window: [200, 60],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 100, innerPadding: [3, 2]},
+        children: [
+          {id: 'goneFirst', type: 'Probe', visibility: 'Collapsed', props: {size: [50, 10]}},
+          {id: 'a', type: 'Probe', props: {size: [30, 10]}},
+          {id: 'filler', type: 'Probe', props: {size: [20, 10]}, slot: {fillEmptySpace: true}},
+          {id: 'goneAfterFill', type: 'Probe', visibility: 'Collapsed', props: {size: [40, 10]}},
+          {id: 'b', type: 'Probe', props: {size: [30, 10]}},
+        ],
+      },
+    },
+    {
+      // 세로 Wrap 접힌 자식: 열의 처음과 가운데.
+      id: 'VWrapCollapsed',
+      window: [200, 80],
+      root: {
+        id: 'wrap',
+        type: 'VWrap',
+        props: {preferredSize: 50, innerPadding: [3, 2]},
+        children: [
+          {id: 'goneFirst', type: 'Probe', visibility: 'Collapsed', props: {size: [10, 40]}},
+          {id: 'a', type: 'Probe', props: {size: [10, 20]}},
+          {id: 'goneMiddle', type: 'Probe', visibility: 'Collapsed', props: {size: [10, 30]}},
+          {id: 'b', type: 'Probe', props: {size: [15, 20]}},
+          {id: 'c', type: 'Probe', props: {size: [10, 20]}},
+        ],
+      },
+    },
+    {
+      // 세로 Wrap useAllottedSize: 열 길이는 할당 높이다. 채움 임계값·빈 자리 채움도 세로 기준이다.
+      id: 'VWrapAllottedFill',
+      window: [200, 60],
+      root: {
+        id: 'wrap',
+        type: 'VWrap',
+        props: {preferredSize: 30, useAllottedSize: true, innerPadding: [4, 2]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [10, 20]}},
+          {id: 'whole', type: 'Probe', props: {size: [12, 10]}, slot: {fillLineWhenSizeLessThan: 100}},
+          {id: 'b', type: 'Probe', props: {size: [10, 15]}},
+          {id: 'filler', type: 'Probe', props: {size: [8, 10]}, slot: {fillEmptySpace: true}},
+          {id: 'c', type: 'Probe', props: {size: [10, 10]}},
+        ],
+      },
+    },
+    {
+      // Fit 방식: 배율 없음·채움·맞춤·가로 맞춤·세로 맞춤·덮기(칸 100×80, 자식 40×20, 가운데 정렬).
+      id: 'FitModes',
+      window: [600, 80],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'plain', type: 'Fit', props: {stretch: 'None'}, slot: {rule: 'Fill'}, children: [{id: 'plainChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'fill', type: 'Fit', props: {stretch: 'Fill'}, slot: {rule: 'Fill'}, children: [{id: 'fillChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'fit', type: 'Fit', props: {stretch: 'ScaleToFit'}, slot: {rule: 'Fill'}, children: [{id: 'fitChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'fitX', type: 'Fit', props: {stretch: 'ScaleToFitX'}, slot: {rule: 'Fill'}, children: [{id: 'fitXChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'fitY', type: 'Fit', props: {stretch: 'ScaleToFitY'}, slot: {rule: 'Fill'}, children: [{id: 'fitYChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'cover', type: 'Fit', props: {stretch: 'ScaleToFill'}, slot: {rule: 'Fill'}, children: [{id: 'coverChild', type: 'Probe', props: {size: [40, 20]}}]},
+        ],
+      },
+    },
+    {
+      // Fit 사용자 배율(잘림 있음·없음)과 방향 제한.
+      id: 'FitUserDirection',
+      window: [400, 80],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'user', type: 'Fit', props: {stretch: 'UserSpecified', userScale: 1.5}, slot: {rule: 'Fill'}, children: [{id: 'userChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'userClip', type: 'Fit', props: {stretch: 'UserSpecifiedWithClipping', userScale: 0.5}, slot: {rule: 'Fill'}, children: [{id: 'userClipChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'down', type: 'Fit', props: {stretch: 'ScaleToFit', direction: 'DownOnly'}, slot: {rule: 'Fill'}, children: [{id: 'downChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'up', type: 'Fit', props: {stretch: 'ScaleToFit', direction: 'UpOnly'}, slot: {rule: 'Fill'}, children: [{id: 'upChild', type: 'Probe', props: {size: [150, 100]}}]},
+        ],
+      },
+    },
+    {
+      // Fit 사용자 배율은 방향 제한을 받지 않는다. 맞춤의 방향 제한은 통과하는 쪽도 본다(칸 100×80).
+      id: 'FitUserIgnoresDirection',
+      window: [400, 80],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'userDown', type: 'Fit', props: {stretch: 'UserSpecified', userScale: 1.5, direction: 'DownOnly'}, slot: {rule: 'Fill'}, children: [{id: 'userDownChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'userUp', type: 'Fit', props: {stretch: 'UserSpecified', userScale: 0.5, direction: 'UpOnly'}, slot: {rule: 'Fill'}, children: [{id: 'userUpChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'downPass', type: 'Fit', props: {stretch: 'ScaleToFit', direction: 'DownOnly'}, slot: {rule: 'Fill'}, children: [{id: 'downPassChild', type: 'Probe', props: {size: [150, 100]}}]},
+          {id: 'upPass', type: 'Fit', props: {stretch: 'ScaleToFit', direction: 'UpOnly'}, slot: {rule: 'Fill'}, children: [{id: 'upPassChild', type: 'Probe', props: {size: [40, 20]}}]},
+        ],
+      },
+    },
+    {
+      // Fit 가로 맞춤·세로 맞춤·덮기와 방향 제한(제한되는 쪽과 통과하는 쪽, 칸 100×80).
+      id: 'FitDirectionModes',
+      window: [400, 80],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'fitXDown', type: 'Fit', props: {stretch: 'ScaleToFitX', direction: 'DownOnly'}, slot: {rule: 'Fill'}, children: [{id: 'fitXDownChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'fitYUp', type: 'Fit', props: {stretch: 'ScaleToFitY', direction: 'UpOnly'}, slot: {rule: 'Fill'}, children: [{id: 'fitYUpChild', type: 'Probe', props: {size: [40, 100]}}]},
+          {id: 'coverDown', type: 'Fit', props: {stretch: 'ScaleToFill', direction: 'DownOnly'}, slot: {rule: 'Fill'}, children: [{id: 'coverDownChild', type: 'Probe', props: {size: [300, 200]}}]},
+          {id: 'coverUp', type: 'Fit', props: {stretch: 'ScaleToFill', direction: 'UpOnly'}, slot: {rule: 'Fill'}, children: [{id: 'coverUpChild', type: 'Probe', props: {size: [40, 20]}}]},
+        ],
+      },
+    },
+    {
+      // Fit 정렬: 시작·끝, 축별 Fill(그 축은 영역 / 배율을 받는다).
+      id: 'FitAlign',
+      window: [400, 80],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'start', type: 'Fit', props: {stretch: 'ScaleToFit', hAlign: 'Start', vAlign: 'Start'}, slot: {rule: 'Fill'}, children: [{id: 'startChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'end', type: 'Fit', props: {stretch: 'ScaleToFitY', hAlign: 'End', vAlign: 'End'}, slot: {rule: 'Fill'}, children: [{id: 'endChild', type: 'Probe', props: {size: [20, 20]}}]},
+          {id: 'fillX', type: 'Fit', props: {stretch: 'ScaleToFit', hAlign: 'Fill'}, slot: {rule: 'Fill'}, children: [{id: 'fillXChild', type: 'Probe', props: {size: [20, 20]}}]},
+          {id: 'fillY', type: 'Fit', props: {stretch: 'UserSpecified', userScale: 2, vAlign: 'Fill'}, slot: {rule: 'Fill'}, children: [{id: 'fillYChild', type: 'Probe', props: {size: [20, 20]}}]},
+        ],
+      },
+    },
+    {
+      // Fit 원하는 크기: Auto slot 안의 배율 없음·사용자 배율·가로 맞춤.
+      id: 'FitDesired',
+      window: [200, 240],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        children: [
+          {id: 'plain', type: 'Fit', props: {stretch: 'None', hAlign: 'Start'}, slot: {rule: 'Auto', hAlign: 'Start'}, children: [{id: 'plainChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'user', type: 'Fit', props: {stretch: 'UserSpecified', userScale: 2}, slot: {rule: 'Auto', hAlign: 'Start'}, children: [{id: 'userChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'fitX', type: 'Fit', props: {stretch: 'ScaleToFitX'}, slot: {rule: 'Auto'}, children: [{id: 'fitXChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'after', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Auto'}},
+        ],
+      },
+    },
+    {
+      // Fit ignoreInheritedScale: 배율을 창 DPI로 나눠 자식 절대 배율이 사용자 배율과 같다(창 DPI가 1이 아니어야 보인다).
+      id: 'FitIgnoreInheritedScale',
+      window: [100, 60],
+      dpi: 2,
+      root: {id: 'fit', type: 'Fit', props: {stretch: 'UserSpecified', userScale: 2, ignoreInheritedScale: true}, children: [{id: 'child', type: 'Probe', props: {size: [20, 10]}}]},
+    },
+    {
+      // Fit ignoreInheritedScale은 배율 없음·채움과 원하는 크기가 0인 축이 있는 맞춤에도 1/창 DPI 배율을 준다.
+      id: 'FitIgnoreInheritedModes',
+      window: [100, 120],
+      dpi: 2,
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        children: [
+          {id: 'plain', type: 'Fit', props: {stretch: 'None', ignoreInheritedScale: true}, slot: {rule: 'Auto', hAlign: 'Start'}, children: [{id: 'plainChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'zero', type: 'Fit', props: {stretch: 'ScaleToFit', ignoreInheritedScale: true}, slot: {rule: 'Auto', hAlign: 'Start'}, children: [{id: 'zeroChild', type: 'Probe', props: {size: [0, 20]}}]},
+          {id: 'fill', type: 'Fit', props: {stretch: 'Fill', ignoreInheritedScale: true}, slot: {rule: 'Fill'}, children: [{id: 'fillChild', type: 'Probe', props: {size: [40, 20]}}]},
+        ],
+      },
+    },
+    {
+      // ScaleLayer(UE SDPIScaler): 원하는 크기는 자식 × 배율, 자식은 할당 / 배율 크기에 배율을 받는다.
+      id: 'ScaleLayer',
+      window: [300, 100],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'double', type: 'Scale', props: {scale: 2}, slot: {rule: 'Auto', vAlign: 'Start'}, children: [{id: 'doubleChild', type: 'Probe', props: {size: [30, 20]}}]},
+          {id: 'half', type: 'Scale', props: {scale: 0.5}, slot: {rule: 'Fill'}, children: [{id: 'halfChild', type: 'Probe', props: {size: [30, 20]}}]},
+          {id: 'after', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Auto'}},
+        ],
+      },
+    },
   ],
 }

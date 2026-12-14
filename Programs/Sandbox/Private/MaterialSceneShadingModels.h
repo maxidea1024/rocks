@@ -289,7 +289,8 @@ struct VoxelSceneViewReadback {
           lights(allocator), directDepth(allocator), directGBufferA(allocator),
           irradiance(allocator), directRadiance(allocator), directGBufferB(allocator),
           specular(allocator), translucencyVolume(allocator), temporalFirstLighting(allocator),
-          temporalFirstSpecular(allocator), temporalFirstDepth(allocator) {
+          temporalFirstSpecular(allocator), temporalFirstDepth(allocator),
+          directionalOdd(allocator), directionalEven(allocator) {
     }
 
     rocks::render::RenderView view;
@@ -327,6 +328,9 @@ struct VoxelSceneViewReadback {
     rocks::Array<rocks::uint8> temporalFirstLighting;
     rocks::Array<rocks::uint8> temporalFirstSpecular;
     rocks::Array<rocks::uint8> temporalFirstDepth;
+    // 직접광 프레임의 6방향 텍스처(36.6d절 BW5d — 홀수·짝수 단계 RGBA16Float, 방향 run만)다.
+    rocks::Array<rocks::uint8> directionalOdd;
+    rocks::Array<rocks::uint8> directionalEven;
     rocks::Mat4d temporalClipToPrevClip;
     rocks::uint32 temporalFrame = 0;
 };
@@ -837,10 +841,17 @@ void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadba
 // 경로 모두 irradiance가 있는 픽셀에서만 양수(밝아짐)이고 그런 픽셀이 충분하다.
 // 장면 V 모드 2 반사(36.4d절 VC6)를 본다: Deferred 화면 반사가 CPU 반사 cone(readback 깊이·법선·
 // roughness·radiance)과 허용 안이고 맞은 픽셀이 충분하며, 모드 1 run과 Deferred 장면 색은 반사 α가
-// 있는 픽셀에서만, Forward+ 장면 색은 하나도 다르지 않다.
+// 있는 픽셀에서만, Forward+ 장면 색은 하나도 다르지 않다. diffuseOnly가 null이면 합성 대조는
+// 건너뛴다(6방향 run — 확산 GI도 방향 표본으로 달라져 무방향 모드 1 run과 비교할 수 없고, 합성
+// 규칙은 무방향 run이 이미 본다).
 void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback& reflections,
-                             const ShadingModelSceneReadback& diffuseOnly,
+                             const ShadingModelSceneReadback* diffuseOnly,
                              ShadingModelSceneCheck check) noexcept;
+
+// 장면 V 6방향 run(36.6d절 BW5d)의 방향 atlas readback이 CPU 축소(같은 radiance)와 허용 안이고,
+// 덮인 칸이 있다.
+void CheckVoxelDirectionalAtlas(const char* label, const ShadingModelSceneReadback& run,
+                                ShadingModelSceneCheck check) noexcept;
 
 void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadback& withGi,
                                  const ShadingModelSceneReadback& withoutGi,

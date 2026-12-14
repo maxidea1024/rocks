@@ -274,6 +274,46 @@ TEST(SparksVmReload_ModuleRemoval) {
     CHECK(session.References(useFree.linked));
 }
 
+TEST(SparksVmReload_RemovingImporter) {
+    // 묶음을 import하는 모듈을 같은 요청에서 빼면(LC7d) 계획의 "묶음 밖 importer" 판정에서 빠진다.
+    // removing 없이는 그 모듈도 묶음에 넣으라는 거부다.
+    SystemAllocator allocator;
+    Assembler lib(allocator);
+    Assembler fresh(allocator);
+    Assembler use(allocator);
+    BuildLibrary(lib);
+    BuildLibrary(fresh);
+    BuildUser(use);
+    lib.Linked();
+    fresh.Linked();
+    use.Linked();
+    Import(lib.linked, {}, allocator);
+    Import(fresh.linked, {}, allocator);
+    const VmLinkedModule* targets[] = {&lib.linked};
+    Import(use.linked, targets, allocator);
+    VmSession session(allocator, nullptr);
+    REQUIRE(session.AddModule(lib.linked));
+    REQUIRE(session.AddModule(use.linked));
+    StringBuilder<256> reason(allocator);
+    const VmReloadModule pairs[] = {{&lib.linked, &fresh.linked}};
+    VmReloadPlan plan(allocator);
+    CHECK(session.PlanReload(pairs, VmReloadExecutions::Cancel, plan, reason).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(reason.View() == "module Game/Use imports a module of the reload set (reload it too)");
+
+    const VmLinkedModule* removing[] = {&use.linked};
+    reason.Clear();
+    REQUIRE(session.CheckModuleRemoval(removing, pairs, reason));
+    REQUIRE(session.ReserveModuleRemoval(1));
+    REQUIRE(session.PlanReload(pairs, VmReloadExecutions::Cancel, plan, reason, removing));
+    REQUIRE(session.ApplyReload(plan));
+    session.RemoveModules(removing);
+    REQUIRE(session.Modules().Size() == 1);
+    CHECK(session.Modules()[0] == &fresh.linked);
+    CHECK(!session.References(use.linked));
+    CHECK(session.References(fresh.linked));
+}
+
 TEST(SparksVmReload_DropModule) {
     // 방금 더한 모듈 되돌리기(LC7d): 목록에서 빼고 이전 revision 기록에 넣지 않는다. 목록에 없으면
     // 할 일이 없다.

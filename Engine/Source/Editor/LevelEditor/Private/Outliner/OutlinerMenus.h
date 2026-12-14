@@ -9,6 +9,11 @@ namespace rocks::editor {
 // 대상).
 inline constexpr StringView OutlinerActorEditSection = "ActorEdit";
 inline constexpr StringView OutlinerHistorySection = "History";
+// Actor 위 동적 묶음 "Asset Options"다(36장 36.3절 20 — 메뉴 첫 묶음, UE ActorGeneral
+// "Asset Options").
+inline constexpr StringView OutlinerActorAssetSection = "ActorAsset";
+inline constexpr TextLiteral OutlinerAssetOptionsHeading =
+    Loc("LevelEditor.Outliner.AssetOptions", "Asset Options");
 // Actor 위 동적 묶음 "Actor Options"다(36장 36.3절 19 — ActorEdit 뒤, UE ActorOptions).
 inline constexpr StringView OutlinerActorOptionsSection = "ActorOptions";
 inline constexpr TextLiteral OutlinerActorOptionsHeading =
@@ -22,12 +27,15 @@ enum class OutlinerMenuSection : uint8 {
     // Undo·Redo(기록 제목 — 동작은 레벨 기록부, 단축키는 Generic 바인딩).
     History,
     // Select Immediate Children·Attach To·Detach(36장 36.3절 19 — 고른 레벨 Actor가 있을 때만).
-    ActorOptions
+    ActorOptions,
+    // Browse to Asset(s)·Edit(36장 36.3절 20 — 고른 Actor가 색인에 있는 에셋을 참조할 때만).
+    ActorAsset
 };
 
 // LevelEditor 소유자로 `LevelEditor.Outliner.ContextMenu`를 등록한다: ActorEdit는 Generic
 // Rename·Delete 명령 항목(채우기 문맥의 범위 목록에서 글·단축키·켜짐 — 26장 STD89),
-// ActorOptions(머리 "Actor Options" — ActorEdit 뒤)와 History는 동적 묶음(문맥 객체 OutlinerView를
+// ActorAsset(머리 "Asset Options" — ActorEdit 앞), ActorOptions(머리 "Actor Options" — ActorEdit
+// 뒤)와 History는 동적 묶음(문맥 객체 OutlinerView를
 // 찾아 FillMenuSection — 없으면 NotFound로 그 묶음만 빠진다). lease는 소유자가 남은 동안 이 모듈
 // 코드를 보존한다. 오류는 등록부의 것이다.
 Result<MenuOwnerToken> RegisterOutlinerMenus(MenuRegistry& registry, ModuleLease lease) noexcept;

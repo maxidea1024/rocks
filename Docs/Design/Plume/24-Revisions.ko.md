@@ -8,6 +8,8 @@
 | 3 | 2026-12-14 | PU1 구현에 맞춘 정정: 7.5절 외부 함수 맥락 API(`ErrorCode` 반환·`Random01` stream), 7.9절 헤더 이름·의존(`Task` 비공개)·kernel 본문 헤더 구성, 7.11절 규칙 6(dataSet마다 `update_id`·`acquire_id` 한 번)·규칙 7(scope 깊이 ≤ 32), 7.12절 `asin` 식(`atan2` — 0 근처 자리 상실), 7.13절 반올림 공통 식·π/4 다섯 조각 축소·역삼각 낮은 조각·측정 ulp 표(`asin` 3, `pow` 2 + \|b · log2 a\|), 7.14절 `ExecutePlumeVm`·바인딩 검사 목록·ID 후처리 검사(공유 ID 표 거부). 23.3절 ulp 항목 닫음. PU1 구현 리뷰 반영(24.2절) |
 | 4 | 2026-12-14 | PU2 세부 5.8절(`Plume` 모듈 의존, 타입 등록표·값 표현·사용자 enum·struct 등록 규칙, 매개변수 저장소 API·결합·표지·position 원값, 데이터셋 layout·버퍼 크기 정책·셋 순환·ID 표 성장, 할당 모드 표·추정, PU2 시험). 5.6절 stride를 32 byte 정렬·끝 여백 없음으로 정정(PlumeVm은 register로 복사), 할당 모드 셋(UE `ManualEstimate` 포함)·상한 `PlumeMaxCpuParticlesPerEmitter` = 1,000,000 확정, 추정 기록 밀어내기를 결정적으로(UE 무작위). PU2 구현 리뷰 반영(24.3절): 버퍼 참조 수 소유, 셋 호출 순서 계약, FixedCount는 UE대로 preAllocationCount, `overLimit`, struct position 성분 취급 |
 | 5 | 2026-12-15 | PU3a 자산 클래스 세부 4.11절(미룬 필드 표, 공용 struct·enum, 클래스 표, 컴파일 결과 형식 틀 `PLMC`, 시험). UE 기본값 정정: 확장성 `cullReaction` 기본 `KillAndClear`(UE `DeactivateImmediate`), 기록 속성 기본 `All`(13.1절). 형식 버전 불일치는 `Unsupported`. 매개변수 저장 함수에 이름 pool 인자, 사람이 읽는 문구 필드는 `Text`. PUD49(버전 데이터는 하위 객체). PU3a 구현 리뷰 반영(24.4절): UE 편집 전용 필드를 편집 데이터로, `gpuAlwaysRunUpdate` 뺌, `significance` 기본 `None`, 모듈 사용 bit 기본, 모듈 의존 `requiredVersion`·`evaluateUsageMask`, 채널·자산 버전 필드, 형식 예약 칸·크기 0 구역 검사, 매개변수 읽기의 결합 저장소 거부·bool·enum 값 검사 |
+| 6 | 2026-12-15 | PU3b `PlumeSchema` 세부 6.11절(핀 타입 표·연결 판정·노드 종류 20개와 속성·연산 표 100개·기본 노드·시험). PUD50·PUD51. PU3b 구현 리뷰 반영(24.5절): 저장 타입 이름 hook(NodeGraph 개정 32), 출력 쪽 객체 타입 변환 허용, 분기 노드 핀 순서(경우 → 선택자 → 출력), 입력 노드 `Default` 핀, 목록 맵 핀 `Hidden`, 연산 표 compactName·행렬 기본값, 사유 `CycleCheckFailed`, PUD52 |
+| 7 | 2026-12-15 | PU4 컴파일러 세부 단계 표 6.12절(PU4a–PU4f), PU4a IR·VM 백엔드 세부 6.12.1–6.12.3절, PUD53(스칼라 typed SSA IR, VM 연산 의미 표 재사용). PU4a 구현 리뷰 반영(24.6절): 조립기 선언 검사(이름 UTF-8·길이, flags, uniform 수 — 검증기가 거부할 IR을 조립기에서), 백엔드 형식 상한(상수 slot·code word) Error 로그, 상수 표 할당 실패 전파, IR 글 이름 escape·NaN bit, IR 글 꼴 전부, 찾기 hash 색인, 7.9절 VM 조립기 칸 상한 공개 상수 |
 
 ## 24.1 개정 0 리뷰
 
@@ -107,3 +109,46 @@
 | 20 | 중간 | struct 왕복, 오류 뒤 저장소 그대로(수·기존 값), 결합 저장소, 목록 안 중복, 다른 pool 타입 토큰 시험 없음 | 모두 더함(`Plume_ParameterArchiveBoolEnumStruct` 새 시험 포함) |
 | 21 | 낮음 | 왕복이 빠진 필드 | 스크립트 버전 `changeNote`·`description`·`deprecated`·`deprecationRecommendation`·`inlineFormat`·의존 값, 이미터 버전 `determinism`·`randomSeed`·`maxGpuSpawnPerFrame`·편집 `parent`·`parentVersion`·`summaryView`, 슬롯 `mode`·`isolated`, 시스템 `initialStreamingBounds`·`renderOverrides` int, 컬렉션 `parameterObjects`·`sourceMaterialCollection`을 더함. 그래프 문서·`inlineScripts`·기록 `frames`는 내용을 채우는 PU16·PU21·PU13 시험에서 |
 | 22 | 낮음 | 형식 읽기 실패 가운데 없는 종류·크기 0·파일 끝 뒤 위치 시험 없음 | 셋과 예약 칸 시험을 더함 |
+
+## 24.5 PU3b 구현 리뷰
+
+리뷰어 하나(구현을 모르는 서브에이전트)가 `PlumeSchema` 코드와 시험을 6.11절 스펙과 UE 5.8 `UEdGraphSchema_Niagara`·`FNiagaraTypeDefinition`·`UNiagaraNode*`·`FNiagaraOpInfo::Init`에 대조했다. UE와 다른 결과 7건, 스펙·주석 불일치, 시험 빈틈을 찾았다. 모두 반영했다(개정 6).
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 높음 | 행렬 연산 기본값이 추출 도구가 여러 줄 UE 상수(`Default_MatrixOne`)를 놓쳐 비어 있음 | 추출 도구가 여러 줄 문자열·줄 이음을 읽게 고치고 표를 다시 만듦. 기본값은 공백만 뺌. 시험 `Matrix::Transpose` 기본값 |
+| 2 | 중간 | compactName이 일부만 채워짐(`FromString` 꼴만 읽음) | `TEXT` 없는 꼴·`UTF8_TO_TCHAR`·`FormatOrdered`·이어 붙인 문자열을 읽어 57개 모두 UE 글자 그대로. 시험 수 57·표본 |
+| 3 | 중간 | 출력이 객체 타입인 대입 불가 쌍을 거부함(UE는 변환 노드를 끼움) | 입력이 객체 계열이거나 정적일 때만 거부(6.11.2절 7). 시험 texture → float `MakeWithConversion` |
+| 4 | 중간 | `StaticSwitch`·`Select` 핀 순서가 UE와 다름(선택자가 앞) | 경우 입력 → 선택자 → 출력(6.11.3절 표) |
+| 5 | 중간 | 접은 그래프 경계 핀이 사용자 타입을 `user#<번호>`로 저장해 등록 순서가 바뀌면 다른 타입이 됨 | NodeGraph에 저장 이름 hook `PinTypeStoredName`·`FindPinTypeByStoredName`(개정 32). Plume은 등록 이름과 `static ` 앞머리(6.11.1절). 시험 `PlumeSchema_PinTypeStoredNames` |
+| 6 | 중간 | 목록 핀(`Plume.Call` 등)의 parameterMap 핀에 값 편집이 열림 | 모든 parameterMap 핀 `Hidden`. 시험 |
+| 7 | 중간 | 입력 노드에 UE `Default` 입력 핀이 없음 | UE 조건(선택·노출·`Parameter`·객체 아님·단독 스크립트 그래프)으로 만든다(6.11.3절 표). 시험 `PlumeSchema_PinsInputDefault` |
+| 8 | 낮음 | 스펙·주석 불일치: Output 주석, WriteEvent 기본 참, genericNumeric → 정적 int 입력, caseCount 범위 | 주석과 6.11.2·6.11.3절 정정 |
+| 9 | 낮음 | 순환 검사 실패를 `Cycle`로 보고함 | 사유 `CycleCheckFailed`와 문구 |
+| 10 | 낮음 | 목록 핀에 `wildcard` 타입이 들어감 | `InvalidArgument`. 시험 |
+| 11 | 낮음 | MapGet 기본값 핀 판정이 `ReadOnly`만 봄 | 노드 종류도 본다(6.11.2절 1) |
+| 12 | 낮음 | 연산 이름 겹침 시험이 표본만 봄, 표 헤더의 시험 참조·빈 줄 | 전체 정렬 비교 시험, 헤더·빈 줄 정리 |
+| 13 | 낮음 | UE 핀 이름 차이·이벤트 출력 삭제·찬 입력 변환·MapGet 키 겹침이 기록되지 않음 | PUD52·6.11절 |
+| 14 | 낮음 | 등록 도중 실패 되돌리기 시험 없음 | 등록은 NodeGraph 등록부 실패를 주입할 자리가 없어 시험하지 않는다. 두 번 등록·해제 뒤 재등록으로 되돌리기 경로를 본다 |
+
+## 24.6 PU4a 구현 리뷰
+
+리뷰어 하나(구현을 모르는 서브에이전트)가 `PlumeCompiler` IR·VM 백엔드 코드와 시험을 6.12절 스펙과 PlumeVm 조립기·검증기(`PlumeVmProgram.cpp` CodeVerifier·Load)·kernel에 대조했다. register 배정(산 값, `Project` 제외, 끝나는 입력 재사용, 외부 출력, 버림 word, uniform fixup 자리)은 맞다고 확인했고, 조립기가 통과시킨 IR이 검증기에 거부되거나 조용히 잘리는 경로 넷과 문서·시험 빈틈을 찾았다. 모두 반영했다(개정 7).
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 높음 | 외부 함수·scope 이름(빈 이름·UTF-8 아님)과 외부 함수 flags 검사가 없어 올바른 IR이 `Load`에서 `BadExternal`·`BadStatScope`로 거부됨. 65535 byte를 넘는 이름은 로그 없이 실패 | 조립기 선언 검사(6.12.1절): 빈·UTF-8 아님·알 수 없는 flag bit는 `InvalidArgument`, `PlumeIrMaxNameBytes` 초과는 `CapacityExceeded`. 시험 `PlumeCompiler_BuilderRejectsDeclarations`(상한 자체·RequiresSerial 양성 포함) |
+| 2 | 중간 | code word 상한(2^20) 검사가 없어 백엔드가 "성공"한 바이트코드가 `Load`에서 거부됨 | 백엔드가 word 수(opcode·`done` 포함)를 세어 넘으면 `CapacityExceeded`와 Error 로그(6.12.2절 5). 시험 `PlumeCompiler_BackendCodeWordLimit`(정확히 2^20 양성과 하나 넘음) |
+| 3 | 중간 | uniform 수·번호가 uint16 cast로 조용히 잘리고 0x3FFF 이상은 로그 없이 실패 | 조립기 `PlumeIrMaxUniforms`(VM 조립기 `PlumeVmBuilderMaxUniforms`) 상한. 프로그램 상수는 `PlumeVmBuilderMaxLiterals` 검사와 Error 로그, 두 상한 합이 `PlumeVmMaxConstants` 안임은 정적 단언. 두 VM 조립기 상한을 공개 상수로(7.9절). 시험 `PlumeCompiler_BackendLiteralLimit` |
+| 4 | 중간 | 상수 표 할당 실패를 버려 같은 bit가 다른 slot을 받고 `literalCount`가 실제와 달라짐 | `LiteralWord`가 `Result`로 `OutOfMemory`를 전파한다 |
+| 5 | 중간 | 시험: 계산 연산마다 양성이 표본뿐, `mul %x %x` 끝남 경로·상수 fixup 자리 실행·half 입출력 실행·선언 음성이 없음 | `PlumeCompiler_ComputeOpsAll`(모든 계산 연산 결과 형·`Load`, select 셋), `BackendRepeatedDyingOperand`, `BackendConstantOperandSites`, `BackendHalfComponents`, 선언 음성 시험 |
+| 6 | 낮음 | 스펙과 코드 불일치: 사슬 register 2개(코드는 1), `CompilePlumeIrToVm(script, out)`, IR 글 꼴 일부(`call`·`acquireid`·`input.noadvance`·`execindex`·`enter`·`exit`)가 스펙에 없음 | 6.12.1–6.12.3절 정정 |
+| 7 | 낮음 | IR 글 이름을 escape 없이 써 다른 이름이 같은 글이 될 수 있고, NaN payload가 모두 `nan` | `"`·`\`는 `\` 앞붙임, 제어 byte는 `\xHH`, NaN은 `nan 0x…` bit. 시험 `PlumeCompiler_IrTextEscapesAndNan` |
+| 8 | 낮음 | 여러 출력 임시 register 배열이 `AcquireId` 출력 수(2)인데 외부 호출에도 넘김 | 임시 register는 멤버 배열, 외부 호출은 버림 word만 쓴다 |
+| 9 | 낮음 | 같은 뜻의 상수 둘(`AcquireIdOutputs`), 형 표 입력 칸 `[3]` | 공개 상수 `PlumeIrAcquireIdOutputCount`·`PlumeIrMaxComputeInputs`·`PlumeIrMaxExternalArity` |
+| 10 | 낮음 | 입력·출력·`Project` 합치기와 상수·`Project` 찾기가 선형 탐색(큰 스크립트에서 O(n²)) | 조립기·백엔드 모두 hash 색인 |
+| 11 | 낮음 | 거부 로그가 선언·Finish 단계 오류도 "명령 번호"로 찍음, 형식 칸 초과가 register 초과와 구별되지 않음 | "그때까지 쌓은 명령 수"로 문구를 바꾸고 칸마다 다른 로그 |
+| 12 | 낮음 | 공개 API 주석: 조립기 수명·메서드별 오류, flags 허용값, 사용 예 없는 헤더, IR 글 예시의 정의 안 된 값 | 주석 보강 |
+| 13 | 낮음 | 클래스당 파일: `PlumeCompiledVmScript` 생성자·`PlumeIrTypeName`이 다른 파일 | `PlumeCompiledVmScript.cpp`·`PlumeIrType.cpp`로 옮김 |
+| 14 | 낮음 | 성분 형 범위 검사 없이 배열 색인 | 범위 밖은 `InvalidArgument`. 시험 |
+| 15 | 낮음 | 시험이 Error 로그를 확인하지 않음, register 상한 경계 양성 없음 | 조립기 거부·register·상수·code word 로그 수 확인(시험 로그 포착), 동시에 산 값 4096개 양성 |

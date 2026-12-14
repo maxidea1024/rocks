@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Core/Text/String.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphMenu.h>
 #include <NodeGraph/GraphMenuSink.h>
@@ -161,6 +162,22 @@ public:
     // 피드백). 모르는 코드면 빈 문구다(화면은 공통 근사 문구를 쓴다). 문구 data는 schema 등록
     // 동안 산다. 기본은 늘 빈 문구다.
     virtual StringView ConnectReasonMessage(uint32 reasonCode) const noexcept;
+
+    // 핀 타입 id의 저장 이름을 out에 쓴다(10장 — 접은 그래프 경계 핀 GraphBoundaryPin.type). 저장
+    // 이름은 세션마다 같아야 한다. 기본은 표 이름(PinTypes)이고, 표 밖 id(UnresolvedPinType 포함)면
+    // out을 비운다(경계 핀 타입 None). 사용자 타입 번호가 등록 순서로 정해지는 도메인은 덮어써 타입
+    // 등록표 이름을 쓴다.
+    //
+    // 사용 예:
+    //   String name(allocator);
+    //   if (auto named = schema.PinTypeStoredName(pin.type, name); !named) { return named; }
+    //
+    // 오류: out 할당 실패. 이름 없는 타입은 오류가 아니라 빈 이름이다.
+    virtual Result<void> PinTypeStoredName(PinTypeId type, String& out) const noexcept;
+
+    // 저장 이름(PinTypeStoredName이 쓴 이름)의 핀 타입 id다. 기본은 표 이름 비교(ASCII 대소문자
+    // 무시 — NamePool과 같다)이고, 없거나 빈 이름이면 UnresolvedPinType이다.
+    virtual PinTypeId FindPinTypeByStoredName(StringView name) const noexcept;
 
     // 입력 핀 값 편집기 서술이다(11.4.7절 NG5e2 GD-V51 — UE 핀 factory·ShouldHidePinDefaultValue
     // 대응). out은 기본 생성 값으로 들어온다. kind None은 편집기 없음이다. 동기·빠름(노드를 채울

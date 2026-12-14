@@ -12,7 +12,8 @@
 // 전달하지 않고 다음 OpenPhase가 전달, 실행 중 발행은 같은 진입에서 전달, inbox 상한의 버림 수,
 // 문자열 인자 항목이 CloseSession을 지나도 새지 않음, 엔진 Event 대기의 통지 짝(d1b1)이다. 통지는
 // 구독 instance handle을 함께 주고(20장 24.8절 c3-D1), PostNativeTo는 그 구독자에게만
-// 전달한다(c3-D2).
+// 전달한다(c3-D2). 객체 교체(RemapObjects — 28장 32.34절 EI6c2b)의 엔진 Event 연결·대기 통지와
+// 수신함 항목, 실행 중 거부, 초기값 교체도 여기다.
 using namespace rocks;
 using namespace rocks::sparks;
 using namespace rocks::test::script_runtime;
@@ -97,6 +98,13 @@ constexpr uint64 PingedBinding = 2;
 constexpr uint64 LabeledBinding = 3;
 constexpr uint64 BindingCount = 4;
 constexpr uint64 Publisher = 7000;
+constexpr uint64 Replacement = 7001; // 객체 교체의 새 발행자
+
+template <class T>
+ErrorCode ErrorOf(const Result<T>& result) noexcept {
+    return result ? ErrorCode::None : result.Error();
+}
+
 constexpr uint64 WatcherA = 1001;
 constexpr uint64 WatcherB = 1002;
 constexpr uint32 MaxDrainPhases = 64; // 범람 이월 항목을 다 전달하는 단계 수 상한(시험)
@@ -112,6 +120,9 @@ class EventHost final : public VmHost {
 public:
     VmSession* session = nullptr;
     bool failConnect = false;
+    // Ring native 안에서 RemapObjects를 불러 그 결과를 남긴다(실행 중 거부 — 32.34절).
+    bool probeRemap = false;
+    ErrorCode remapError = ErrorCode::None;
     // Ring native가 부른 instance에게만 발행한다(PostNativeTo — c3-D2).
     bool ringToCaller = false;
     uint32 connects = 0;
@@ -212,6 +223,13 @@ public:
         }
 
         const uint64 amount = call.Scalars()[0];
+        if (probeRemap) {
+            const VmObjectRemap remaps[] = {{Publisher, Replacement}};
+            VmRemapReport report;
+            auto remapped = session->RemapObjects(remaps, report);
+            remapError = remapped ? ErrorCode::None : remapped.Error();
+        }
+
         auto posted =
             ringToCaller
                 ? session->PostNativeTo(call.Viewer(), call.Refs()[0], ScoredKey,
@@ -707,6 +725,167 @@ TEST(ScriptSession_EngineEventAwait) {
         REQUIRE(scene.session.CloseSession());
         CHECK(scene.host.live[PingedBinding] == 0);
         CHECK(scene.host.connects == scene.host.disconnects);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 객체 교체(32.34절 c2b-D3): 엔진 Event 연결은 새 발행자 연결 통지 뒤 옛 발행자 해제 통지이고
+// 청취 수가 옮겨 가며, 수신함의 옛 발행자 항목도 새 발행자 것이 된다. 통지 실패는 그 오류이고
+// 바꾼 값은 남아 뒤집은 표로 되돌린다(c2b-D5). 실행 중(native 안)은 WrongContext, 검사 오류는
+// InvalidArgument다.
+TEST(ScriptSession_RemapObjectsMovesEngineEvents) {
+    SystemAllocator allocator;
+    {
+        Scene scene(allocator);
+        REQUIRE(scene.Build(allocator));
+        auto a = scene.Spawn(WatcherA);
+        REQUIRE(a);
+        CHECK(scene.host.connects == 3);
+        REQUIRE(scene.Post(ScoredKey, 5));
+
+        const VmObjectRemap remaps[] = {{Publisher, Replacement}};
+        VmRemapReport report;
+        REQUIRE(scene.session.RemapObjects(remaps, report));
+        CHECK(report.values == 1 && report.connections == 3);
+        CHECK(report.waits == 0 && report.items == 1);
+        CHECK(scene.host.connects == 6 && scene.host.disconnects == 3);
+        CHECK(scene.host.live[ScoredBinding] == 0 && scene.host.live[PingedBinding] == 0 &&
+              scene.host.live[LabeledBinding] == 0);
+        CHECK(scene.host.bySubscriber[0] == 3 && scene.host.strangers == 0);
+        CHECK(!scene.session.HasListeners(Publisher) && scene.session.HasListeners(Replacement));
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(a.Value(), "Total") == 5);
+
+        // 옛 발행자의 새 발행은 전달되지 않고 새 발행자의 발행은 전달된다.
+        REQUIRE(scene.Post(ScoredKey, 100));
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(a.Value(), "Total") == 5);
+        const uint64 seven = 7;
+        REQUIRE(scene.session.PostNative(Replacement, ScoredKey, Span<const uint64>(&seven, 1),
+                                         Span<const uint64>(), Span<VmBuffer* const>()));
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(a.Value(), "Total") == 12);
+
+        // 통지 실패: 값은 바뀌고 연결은 그대로 — 뒤집은 표로 다시 부르면 맞춰진다.
+        const VmObjectRemap back[] = {{Replacement, Publisher}};
+        scene.host.failConnect = true;
+        CHECK(ErrorOf(scene.session.RemapObjects(back, report)) == ErrorCode::OutOfMemory);
+        CHECK(report.values == 1 && report.connections == 0);
+        CHECK(scene.host.connects == 6 && scene.host.disconnects == 3);
+        scene.host.failConnect = false;
+        REQUIRE(scene.session.RemapObjects(back, report));
+        CHECK(report.values == 0 && report.connections == 3);
+        CHECK(scene.host.live[ScoredBinding] == 1 && scene.host.disconnects == 6);
+        REQUIRE(scene.Post(ScoredKey, 1));
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(a.Value(), "Total") == 13);
+
+        // 실행 중(native 안)은 WrongContext이고 아무것도 바뀌지 않는다.
+        scene.host.probeRemap = true;
+        const uint64 two = 2;
+        auto fired = scene.session.Call(
+            a.Value(), scene.linked, FunctionNamed(*scene.module, "Watcher.Fire"),
+            Span<const uint64>(&two, 1), Span<const uint64>(), Span<VmBuffer* const>());
+        scene.host.probeRemap = false;
+        REQUIRE(fired);
+        CHECK(scene.host.remapError == ErrorCode::WrongContext);
+        CHECK(scene.Scalar(a.Value(), "Total") == 15);
+        CHECK(scene.host.live[ScoredBinding] == 1);
+
+        // 검사 오류(아무것도 바꾸지 않는다): 빈 표·0·같은 값·from 중복·to 중복·to가 from 집합.
+        const VmObjectRemap zero[] = {{Publisher, 0}};
+        const VmObjectRemap same[] = {{Publisher, Publisher}};
+        const VmObjectRemap twice[] = {{Publisher, Replacement}, {Publisher, 7002}};
+        const VmObjectRemap merged[] = {{Publisher, Replacement}, {7002, Replacement}};
+        const VmObjectRemap chained[] = {{Publisher, Replacement}, {Replacement, 7002}};
+        const Span<const VmObjectRemap> invalid[] = {{}, zero, same, twice, merged, chained};
+        for (const Span<const VmObjectRemap> table : invalid) {
+            CHECK(ErrorOf(scene.session.RemapObjects(table, report)) == ErrorCode::InvalidArgument);
+        }
+
+        CHECK(scene.host.live[ScoredBinding] == 1 && scene.session.HasListeners(Publisher));
+        REQUIRE(scene.session.CloseSession());
+        CHECK(scene.host.connects == scene.host.disconnects);
+        CHECK(scene.host.bySubscriber[0] == 0 && scene.host.strangers == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 엔진 Event 대기의 교체: 새 발행자 연결 통지 뒤 옛 발행자 해제 통지이고, 새 발행자의 발행이
+// 기다리던 실행을 깨운다.
+TEST(ScriptSession_RemapObjectsMovesEventWait) {
+    SystemAllocator allocator;
+    {
+        Scene scene(allocator);
+        scene.className = "Waiter";
+        REQUIRE(scene.Build(allocator, AwaitProgram));
+        auto waiter = scene.Spawn(WatcherA);
+        REQUIRE(waiter);
+        auto waited = scene.Start(waiter.Value(), "Waiter.Wait");
+        REQUIRE(waited);
+        CHECK(waited.Value().outcome == VmOutcome::Suspended);
+        CHECK(scene.host.connects == 1 && scene.host.live[PingedBinding] == 1);
+
+        const VmObjectRemap remaps[] = {{Publisher, Replacement}};
+        VmRemapReport report;
+        REQUIRE(scene.session.RemapObjects(remaps, report));
+        CHECK(report.waits == 1 && report.connections == 0 && report.values >= 1);
+        CHECK(scene.host.connects == 2 && scene.host.disconnects == 1);
+        CHECK(scene.host.live[PingedBinding] == 0 && scene.host.bySubscriber[0] == 1);
+
+        REQUIRE(scene.Post(PingedKey, 0));
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(waiter.Value(), "Woke") == 0);
+        const uint64 none = 0;
+        REQUIRE(scene.session.PostNative(Replacement, PingedKey, Span<const uint64>(&none, 1),
+                                         Span<const uint64>(), Span<VmBuffer* const>()));
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(waiter.Value(), "Woke") == 1);
+        CHECK(scene.host.disconnects == 2 && scene.host.bySubscriber[0] == 0);
+        REQUIRE(scene.session.CloseSession());
+        CHECK(scene.host.connects == scene.host.disconnects);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 초기값 교체(c2b-D2): Ref 값과 초안 쓰기 중 Ref bank 자리만 바꾸고 Scalar 쓰기 값은 둔다. 검사
+// 오류는 아무것도 바꾸지 않는다.
+TEST(ScriptSession_RemapInitialRefValues) {
+    SystemAllocator allocator;
+    {
+        Scene scene(allocator);
+        REQUIRE(scene.Build(allocator));
+        VmInitialValues values(allocator);
+        const uint64 refs[] = {Publisher, 0, WatcherA};
+        REQUIRE(values.refs.TryAppend(Span<const uint64>(refs)));
+        const uint64 written[] = {Publisher, Publisher};
+        REQUIRE(values.componentValues.TryAppend(Span<const uint64>(written)));
+        VmComponentWrite scalar;
+        scalar.bank = static_cast<uint8>(BytecodeBank::Scalar);
+        scalar.slots = 1;
+        scalar.at = 0;
+        VmComponentWrite reference;
+        reference.bank = static_cast<uint8>(BytecodeBank::Ref);
+        reference.slots = 1;
+        reference.at = 1;
+        REQUIRE(values.componentWrites.TryPushBack(scalar));
+        REQUIRE(values.componentWrites.TryPushBack(reference));
+
+        const VmObjectRemap same[] = {{Publisher, Publisher}};
+        CHECK(ErrorOf(scene.session.RemapInitialRefValues(values, same)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(values.refs[0] == Publisher && values.componentValues[1] == Publisher);
+
+        const VmObjectRemap remaps[] = {{Publisher, Replacement}};
+        auto remapped = scene.session.RemapInitialRefValues(values, remaps);
+        REQUIRE(remapped);
+        CHECK(remapped.Value() == 2);
+        CHECK(values.refs[0] == Replacement && values.refs[1] == 0 && values.refs[2] == WatcherA);
+        CHECK(values.componentValues[0] == Publisher && values.componentValues[1] == Replacement);
+        scene.session.ReleaseInitialValues(values);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

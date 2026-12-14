@@ -60,6 +60,9 @@ struct ScriptReloadReport {
     uint32 removedClasses = 0;
     uint32 replacedObjects = 0;
     uint32 pendingReplacements = 0;
+    // 모듈 목록 변경(32.26절 EI6b6): 더한 모듈 수와 뺀 모듈 수다.
+    uint32 addedModules = 0;
+    uint32 removedModules = 0;
     sparks::VmReloadReport vm{};
 };
 
@@ -636,6 +639,8 @@ private:
     // TypeRegistry가 회수한 revision의 옛 enum·struct 기록을 놓는다(b4b-D5 — 해제가 미뤄진 지운
     // 선언은 먼저 다시 해제한다). 기록을 놓으면 다시 회수해 사슬을 따라간다.
     void ReleaseRetiredValues() noexcept;
+    // 끝 정리 뒤에도 해제를 기다리는 지운 값 타입마다 원인을 남긴다(무언가 아직 쥔다 — 32.26절).
+    void LogHeldRetiredValues() const noexcept;
     // 값 타입 준비 안에서 클래스 기록 record가 바뀐·없어진 값 타입을 쓰는지다(필드·이벤트 매개변수
     // 대상 — 32.15절 b4b-D3).
     bool UsesRevisedValueTypes(const detail::ScriptClassRecord& record,
@@ -646,12 +651,13 @@ private:
     // R2 reload(32.7절 b-D2–b-D5 — ScriptReload.cpp): 등록 서명이 바뀐 모듈 표시 r2와 묶음 새
     // revision linkedFor(묶음 밖은 null)로 클래스를 준비·적용·확정한다. plan 세우기·VM 적용도 한다.
     // 공유 요청(32.22절 b5-D3)이면 step이 있고 joins가 모듈마다 합류인지다(VM 적용 진행 문이 다음
-    // runtime을 부른다).
+    // runtime을 부른다). dropped는 모듈마다 지울 모듈인지다(32.26절 b6-D3 — 클래스·선언
+    // enum·struct를 모두 지우고 VM 모듈을 뺀다).
     Result<void> ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* const> linkedFor,
                                Span<const sparks::VmReloadModule> pairs,
                                sparks::VmReloadExecutions executions, ScriptReloadReport& report,
                                StringBuilderBase& reason, const detail::ScriptReloadStep* step,
-                               Span<const uint8> joins) noexcept;
+                               Span<const uint8> joins, Span<const uint8> dropped) noexcept;
     // ReloadModules의 본문이다. step이 있으면 공유 요청의 사슬 자리다(32.22절 b5-D3): 거부 로그와
     // 끝 정리(SettleReload)는 요청이 맡고, 바뀐 것이 없어도 다음 runtime을 부른다.
     Result<ScriptReloadReport> ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules,
@@ -694,6 +700,8 @@ private:
     Array<RegisteredModule> registeredModules_;
     // RegisterClasses가 합류 중인지다(g2-D4 — 등록 단계가 TypeRegistry 등록을 건너뛴다).
     bool joining_ = false;
+    // reload가 추가 모듈을 등록하는 중인지다(32.26절 b6-D2 — 탐침 대조를 하지 않는다, 32.8절).
+    bool reloadRegistering_ = false;
     ScriptHost host_;
     Array<UniquePtr<sparks::VmLinkedModule>> modules_;
     // reload로 바뀐 옛 revision이다(32.4절 a-D5 — VM과 클래스 기록의 캡처가 참조하지 않으면

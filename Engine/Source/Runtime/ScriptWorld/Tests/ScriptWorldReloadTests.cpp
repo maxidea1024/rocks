@@ -146,6 +146,21 @@ constexpr StringView ProgramSlow = R"(class Walker : Actor {
 }
 )";
 
+// 모듈 목록 변경(28장 32.26절 b6-D6)에서 더하고 지우는 모듈이다.
+constexpr StringView ExtraProgram = R"(class Sparkle : Actor {
+    var Glow: int = 0;
+
+    on Tick() {
+        Glow = Glow + 1;
+    }
+}
+)";
+
+constexpr StringView ExtraManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Extra.Sparkle", "id": "00000000000000000000000000000c03", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Extra.Sparkle.Glow", "id": "00000000000000000000000000000c21", "aliases": [], "retired": false }
+] })json";
+
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Walker", "id": "00000000000000000000000000000c01", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Walker.Steps", "id": "00000000000000000000000000000c11", "aliases": [], "retired": false },
@@ -165,6 +180,8 @@ constexpr StringView RebaseManifest = R"json({ "schema": 1, "entries": [
 constexpr TypeId WalkerType{0, 0xc01};
 constexpr Guid StepsId{0, 0xc11};
 constexpr Guid FailId{0, 0xc13};
+constexpr TypeId SparkleType{0, 0xc03};
+constexpr Guid GlowId{0, 0xc21};
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
@@ -188,7 +205,7 @@ struct Fixture {
     Fixture() noexcept
         : types(allocator), modules(types, allocator), schema(allocator), first(allocator),
           second(allocator), defaults(allocator), rebase(allocator), noTick(allocator),
-          slow(allocator), session(allocator), reason(allocator) {
+          slow(allocator), extraCompiled(allocator), session(allocator), reason(allocator) {
         prepared = Prepare();
     }
 
@@ -221,8 +238,11 @@ struct Fixture {
         rebased = rebase.Build(schema.View(), ProgramRebase, "Main.spark", RebaseManifest);
         untick = noTick.Build(schema.View(), ProgramNoTick, "Main.spark", Manifest);
         slowed = slow.Build(schema.View(), ProgramSlow, "Main.spark", Manifest);
-        const Compiled* const all[] = {&first, &second, &defaults, &rebase, &noTick, &slow};
-        const sparks::BytecodeModule* const built[] = {v1, v2, changed, rebased, untick, slowed};
+        extra = extraCompiled.Build(schema.View(), ExtraProgram, "Extra.spark", ExtraManifest);
+        const Compiled* const all[] = {&first,  &second, &defaults,     &rebase,
+                                       &noTick, &slow,   &extraCompiled};
+        const sparks::BytecodeModule* const built[] = {v1,     v2,     changed, rebased,
+                                                       untick, slowed, extra};
         for (usize at = 0; at < sizeof(built) / sizeof(built[0]); ++at) {
             if (built[at] == nullptr) {
                 return FailWith("compile", all[at]->FirstDiagnostic());
@@ -257,6 +277,38 @@ struct Fixture {
 
     bool Tick() noexcept {
         return static_cast<bool>(world->Tick(Frame)) || FailWith("world", "tick");
+    }
+
+    // module과 Extra 두 모듈 프로그램을 요청한다.
+    bool RequestWithExtra(const sparks::BytecodeModule* module) noexcept {
+        const sparks::BytecodeModule* const program[] = {module, extra};
+        return static_cast<bool>(
+                   session.RequestReload(program, sparks::VmReloadExecutions::Cancel)) ||
+               FailWith("reload", "request");
+    }
+
+    // travel처럼 World를 끝낸다(runtime은 남는다 — 다음 Open이 다시 묶는다).
+    bool Leave() noexcept {
+        if (!world->Shutdown() || !session.EndWorld(*world, ScriptWorldEnd::Travel)) {
+            return FailWith("travel", "end");
+        }
+
+        world.Reset();
+        return true;
+    }
+
+    int64 Glow(ObjectHandle object) noexcept {
+        FieldValue value(allocator);
+        const PathStep step{GlowId};
+        auto read = PathRead(world->Objects(), world->Access(), object,
+                             PropertyPath{Span<const PathStep>(&step, 1)}, value);
+        return read ? value.signedInteger : -1;
+    }
+
+    bool ReasonHas(StringView fragment) noexcept {
+        const StringView reason = session.LastReload().reason;
+        return reason.Find(fragment, StringComparison::CaseSensitive) != StringView::NotFound ||
+               FailWith("reason", reason);
     }
 
     bool Request(const sparks::BytecodeModule* module) noexcept {
@@ -319,12 +371,14 @@ struct Fixture {
     Compiled rebase;
     Compiled noTick;
     Compiled slow;
+    Compiled extraCompiled;
     const sparks::BytecodeModule* v1 = nullptr;
     const sparks::BytecodeModule* v2 = nullptr;
     const sparks::BytecodeModule* changed = nullptr;
     const sparks::BytecodeModule* rebased = nullptr;
     const sparks::BytecodeModule* untick = nullptr;
     const sparks::BytecodeModule* slowed = nullptr;
+    const sparks::BytecodeModule* extra = nullptr;
     ScriptSession session;
     UniquePtr<World> world;
     StringBuilder<256> reason;
@@ -507,8 +561,7 @@ TEST(ScriptWorld_ReloadHookRevision) {
 }
 
 // 거부: 기반 클래스를 바꾼 revision은 Unsupported(원인 — EI6c, 관찰자·Error 로그)이고 이전
-// revision이 돈다. 요청은 비워져 다음 프레임에 되풀이하지 않는다. 빈 요청·모듈 목록 변경도
-// 거부한다.
+// revision이 돈다. 요청은 비워져 다음 프레임에 되풀이하지 않는다. 빈 요청·겹친 경로도 거부한다.
 TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
     Logs logs;
     Fixture fixture;
@@ -537,9 +590,94 @@ TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
     REQUIRE(fixture.session.RequestReload(twice, sparks::VmReloadExecutions::Cancel));
     REQUIRE(fixture.Tick());
     CHECK(fixture.observed.error == ErrorCode::InvalidArgument);
-    CHECK(logs.Contains("the module list changed"));
+    CHECK(logs.Contains("module 'Main' is requested twice"));
     REQUIRE(fixture.Tick());
     CHECK(fixture.StepsAre(walker.Value(), 4));
+}
+
+// 모듈 목록 변경(28장 32.26절 b6-D6): 묶인 session의 요청에 새 경로가 있으면 프레임 끝에 runtime이
+// 등록하고(다음 프레임부터 그 클래스 Actor를 만든다), 빠진 경로는 지운다 — 그 클래스 Actor가
+// 있으면 거부(이전 목록), 파괴한 뒤에는 지운다.
+TEST(ScriptWorld_ReloadAddsAndRemovesModule) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    auto walker = fixture.world->SpawnActor(WalkerType);
+    REQUIRE(walker);
+    CHECK(!fixture.world->SpawnActor(SparkleType));
+
+    REQUIRE(fixture.RequestWithExtra(fixture.v1));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.session.LastReload().report.addedModules == 1);
+    CHECK(fixture.session.ModuleCount() == 2);
+    auto sparkle = fixture.world->SpawnActor(SparkleType);
+    REQUIRE(sparkle);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.Glow(sparkle.Value()) == 1);
+
+    REQUIRE(fixture.Request(fixture.v1));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.session.LastReload().error == ErrorCode::InvalidArgument);
+    CHECK(fixture.ReasonHas("has instances (they need a respawn)"));
+    CHECK(fixture.session.ModuleCount() == 2);
+    CHECK(fixture.Glow(sparkle.Value()) == 2);
+
+    REQUIRE(fixture.world->DestroyActor(sparkle.Value()));
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Request(fixture.v2));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.session.LastReload().report.removedModules == 1);
+    CHECK(fixture.session.LastReload().report.modules == 1);
+    CHECK(fixture.session.ModuleCount() == 1);
+    CHECK(!fixture.world->SpawnActor(SparkleType));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.StepsAre(walker.Value(), 15));
+}
+
+// 묶이지 않은 동안의 목록 변경: runtime이 없으면 목록만 바꾸고(다음 묶기가 프로그램 순으로
+// 등록한다), travel로 runtime이 남았으면 추가 모듈은 목록 끝에 두어 다시 묶을 때 등록하고 빠진
+// 등록 모듈은 runtime이 지운다.
+TEST(ScriptWorld_ReloadModuleListUnbound) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.RequestWithExtra(fixture.v2));
+    REQUIRE(fixture.Open());
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.session.LastReload().report.addedModules == 1);
+    CHECK(fixture.session.LastReload().report.modules == 1);
+    CHECK(fixture.session.ModuleCount() == 2);
+    auto sparkle = fixture.world->SpawnActor(SparkleType);
+    REQUIRE(sparkle);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.Glow(sparkle.Value()) == 1);
+
+    // travel 사이에 Extra를 지운다(남은 runtime이 지운다 — 객체는 World와 함께 없어졌다).
+    REQUIRE(fixture.Leave());
+    REQUIRE(fixture.Request(fixture.v1));
+    REQUIRE(fixture.Open());
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.session.LastReload().report.removedModules == 1);
+    CHECK(fixture.session.ModuleCount() == 1);
+    CHECK(!fixture.world->SpawnActor(SparkleType));
+    auto walker = fixture.world->SpawnActor(WalkerType);
+    REQUIRE(walker);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.StepsAre(walker.Value(), 1));
+
+    // travel 사이에 다시 더한다(목록 끝 — 다시 묶을 때 등록한다).
+    REQUIRE(fixture.Leave());
+    REQUIRE(fixture.RequestWithExtra(fixture.v1));
+    REQUIRE(fixture.Open());
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.session.ModuleCount() == 2);
+    auto again = fixture.world->SpawnActor(SparkleType);
+    REQUIRE(again);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.Glow(again.Value()) == 1);
 }
 
 } // namespace script_world_reload_tests_file

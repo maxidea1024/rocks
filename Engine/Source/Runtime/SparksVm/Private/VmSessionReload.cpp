@@ -139,7 +139,8 @@ Result<void> VmSession::PlanReload(const VmLinkedModule& old, const VmLinkedModu
 
 Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
                                    VmReloadExecutions executions, VmReloadPlan& plan,
-                                   StringBuilderBase& reason) noexcept {
+                                   StringBuilderBase& reason,
+                                   Span<const VmLinkedModule* const> removing) noexcept {
     plan.entries_.Clear();
     if (closed_ || execution_.running_) {
         return VmReject(reason, "the session is closed or running");
@@ -233,9 +234,14 @@ Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
     }
 
     // 묶음 밖 session 모듈이 묶음의 옛 revision을 import하면 그 모듈도 묶음에 넣어야 한다(옛
-    // revision을 계속 부르게 된다).
+    // revision을 계속 부르게 된다). 같은 요청에서 빠지는 모듈은 둔다(모듈 목록 변경 — LC7d).
     for (const VmLinkedModule* existing : modules_) {
-        if (oldOf(existing)) {
+        bool leaving = false;
+        for (const VmLinkedModule* gone : removing) {
+            leaving = leaving || gone == existing;
+        }
+
+        if (oldOf(existing) || leaving) {
             continue;
         }
 

@@ -1240,6 +1240,16 @@ void CheckProgressList(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        const ShellContent& content, ShellProgress& progress,
                        const auto& expect) noexcept {
     ui::NotificationList& list = *content.notifications;
+    // 앞 검사가 남긴 알림은 먼저 걷는다(시간이 지나 사라지면 개수 비교가 흔들린다 — 시간 의존
+    // 금지). 사라짐 0초의 Fadeout은 그 호출 안에서 목록에서 빠진다.
+    for (usize left = list.Count(); left > 0; --left) {
+        ui::NotificationItem* item = list.Item(left - 1);
+        if (item != nullptr && item->SetFadeOutDuration(0.0f).IsOk()) {
+            item->Fadeout();
+        }
+    }
+
+    expect(list.Count() == 0, "the earlier notifications are cleared before the progress list");
     const usize before = list.Count();
     const Text title = Invariant("Self-test cancellable task");
     auto task = ProgressHub::Get().Begin({.title = &title,
@@ -2273,8 +2283,8 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
 // 확장 검사는 주 창 캡처를 쓸 수 있다(Inspector.ppm — 29장 29.5절).
 void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                  const ShellContent& content, PanelRegistry& panels, ShellExtensions& extensions,
-                 ShellAssets& assets, bool scratchProject, StringView selfTestType,
-                 const auto& expect) noexcept {
+                 ShellAssets& assets, ShellAssetWindows* assetWindows, bool scratchProject,
+                 StringView selfTestType, const auto& expect) noexcept {
     EditorAssetSession& session = assets.Session();
     expect(session.IsOpen() && !session.IsEngineOnly(), "the asset session is open with a project");
     expect(session.IsOpen() && !session.Layout().ContentDirectory(AssetMount::Engine).IsEmpty(),
@@ -2304,10 +2314,21 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
                Capture(windows, WindowOfSubject(allocator, windows, primary, subject), image) &&
                WriteCapture(allocator, image, fileName);
     };
-    expect(extensions.RunSelfChecks(*content.area,
-                                    {.scratchProject = scratchProject,
-                                     .capture = PanelSelfCheckCapture::CreateLambda(capture),
-                                     .selfTestType = selfTestType}),
+    // 패널 검사가 연 에셋 창은 그 검사가 닫는다(36장 36.3절 20 — 뒤 CheckAssetWindows가 새로 연다).
+    const auto editorOpen = [assetWindows](AssetId asset) noexcept {
+        return assetWindows != nullptr && assetWindows->FindWindow(asset) != nullptr;
+    };
+    const auto closeEditor = [assetWindows, &windows](AssetId asset) noexcept {
+        return assetWindows != nullptr && assetWindows->Close(asset).IsOk() &&
+               DrawShellFrames(windows) && assetWindows->FindWindow(asset) == nullptr;
+    };
+    expect(extensions.RunSelfChecks(
+               *content.area,
+               {.scratchProject = scratchProject,
+                .capture = PanelSelfCheckCapture::CreateLambda(capture),
+                .selfTestType = selfTestType,
+                .assetEditorOpen = PanelSelfCheckAssetEditor::CreateLambda(editorOpen),
+                .closeAssetEditor = PanelSelfCheckAssetEditor::CreateLambda(closeEditor)}),
            "the panel extension checks pass");
     // 부품 갤러리 쪽 검사다(29장 ST6e1): Tool Parts는 기본 배치에서 닫혀 있다(20.9절 STD157 — 개발
     // 도구). Window 메뉴와 같은 길(등록부 Open)로 열어 쪽마다 골라 selfCheck를 부르고 다시 닫는다.
@@ -2437,8 +2458,8 @@ int32 RunShellSelfTest(
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
     CheckAddMenu(allocator, windows, primary, panels, toolBar, menus, levels, tryout, expect);
     CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
-    CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
-                selfTestType, expect);
+    CheckAssets(allocator, windows, primary, content, panels, extensions, assets, assetWindows,
+                scratchProject, selfTestType, expect);
     CheckMenuRegistry(windows, primary, menuBar, menus, allocator, expect);
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
     CheckKeyboardShortcuts(allocator, windows, primary, panels, commands, levels, shortcuts,

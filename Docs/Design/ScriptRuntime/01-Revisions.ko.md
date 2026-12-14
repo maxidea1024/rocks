@@ -3,6 +3,14 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 269(2026-12-15): EI6c2b 구현(28장 32.35절 — VM `RemapObjects`·`RemapInitialRefValues`, native 대기 수 이동, Map·Set key 충돌 검사, golden `remap` 지시·struct 객체 필드 출력 정정).
+- 개정 268(2026-12-15): EI6c2b 상세(28장 32.34절 — VM `RemapObjects`: 값·발행자 key·경로 다시 풀기, Changed 없음).
+- 개정 267(2026-12-15): EI6c2a 구현(28장 32.33절 — EditObjects `ReplaceReferences`, `ReplaceTargets`·`replaceMatching`, `ApplyUndo` 대상별 결과).
+- 개정 266(2026-12-15): EI6c2 상세(28장 32.32절 — 참조 교체: EditObjects `ReplaceReferences`, `ReplaceTargets`·`ApplyUndo` 대상별 결과, 통지 정정, c2a–c2c).
+- 개정 265(2026-12-15): EI6c1 구현(28장 32.31절 — instance 없는 클래스의 R3 모양 변경을 새 revision 등록으로, 준비 모드 subobject 표·적용 뒤 초안 대조, 새 기반 클래스 순서).
+- 개정 264(2026-12-15): EI6c 상세(28장 32.30절 — R3 instance 재생성: UE reinstancing 대응, 하위 단계 c1–c6).
+- 개정 263(2026-12-15): EI6b6c 구현(28장 32.29절 — ScriptSession 모듈 목록 변경, 새 bytecode 모듈의 `@cvar` 거울 갈아 끼우기, BindWorld가 설정 World를 둔 뒤 대기 reload 적용) — EI6b6 끝.
+- 개정 262(2026-12-15): EI6b6b 구현(28장 32.28절 — ScriptRuntime 모듈 추가·제거, 공유 요청의 모듈 목록 변경, 지운 값 타입 해제를 끝 정리로, VM `PlanReload` removing).
 - 개정 261(2026-12-15): EI6b6a 구현(28장 32.27절 — VM 모듈 제거 검사·확정 뒤 제거·되돌리기, SparksReload LC7d).
 - 개정 260(2026-12-15): EI6b6 상세(28장 32.26절 — 모듈 목록 변경: 추가는 묶음과 함께 링크·등록·되돌리기, 제거는 R2 삭제 경로·VM 제거 검사·확정 뒤 제거, 공유 요청은 모든 runtime에 추가·lead가 해제, ScriptSession `@cvar`).
 - 개정 259(2026-12-15): EI6b5c 구현(28장 32.25절 — `ScriptTypeShare::ReloadModules` 공유 요청, 모듈별 lead·합류, VM 진행 문 사슬, 등록 보유 기록 넘겨받기) — EI6b5 끝.

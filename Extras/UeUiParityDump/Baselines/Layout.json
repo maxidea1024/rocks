@@ -1,8 +1,8 @@
 {
   "engine": "5.8.4",
   "changelist": 58902052,
-  "sceneHash": "18c8d49a24ddf593f455c887c55b62c7aea7cb9df6ec2bc7b8d9c0b4b2e1df25",
-  "dumpHash": "ec8e8700633e39bb9a23bd21d3be6ba8e27003264e4c08493aeaf0bbc213a6c4",
+  "sceneHash": "abd32abc9b0e1d0b906e3d95175a8c30d157e7114d1852c79b23444b237d829b",
+  "dumpHash": "7f65da8ccb0556991fd4f2205fae4a5cdc5f62100a09a6ba998d6aeaafe644bd",
   "date": "2026-12-15",
   "scenes": [
     {
@@ -2304,6 +2304,1334 @@
         {
           "node": "after",
           "x": 57,
+          "y": 0,
+          "w": 10,
+          "h": 100,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "WrapBasic",
+      "layout": [
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 45,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 0,
+          "y": 23,
+          "w": 30,
+          "h": 15,
+          "scale": 1
+        },
+        {
+          "node": "d",
+          "x": 35,
+          "y": 23,
+          "w": 50,
+          "h": 15,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "WrapSlotRules",
+      "layout": [
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 120,
+          "scale": 1
+        },
+        {
+          "node": "first",
+          "x": 0,
+          "y": 0,
+          "w": 30,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "centered",
+          "x": 32,
+          "y": 5,
+          "w": 20,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "forced",
+          "x": 0,
+          "y": 20,
+          "w": 25,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "filler",
+          "x": 25,
+          "y": 20,
+          "w": 95,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "wholeLine",
+          "x": 0,
+          "y": 30,
+          "w": 120,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "notWhole",
+          "x": 0,
+          "y": 40,
+          "w": 15,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "WrapAllotted",
+      "layout": [
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 150,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 60,
+          "h": 12,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 64,
+          "y": 0,
+          "w": 60,
+          "h": 12,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 0,
+          "y": 14,
+          "w": 40,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "VWrapBasic",
+      "layout": [
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 20,
+          "h": 25,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 0,
+          "y": 27,
+          "w": 20,
+          "h": 25,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 26,
+          "y": 0,
+          "w": 15,
+          "h": 30,
+          "scale": 1
+        },
+        {
+          "node": "d",
+          "x": 26,
+          "y": 32,
+          "w": 15,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "WrapDesired",
+      "layout": [
+        {
+          "node": "stack",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 120,
+          "scale": 1
+        },
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 72,
+          "h": 26,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 50,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 0,
+          "y": 14,
+          "w": 40,
+          "h": 12,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 42,
+          "y": 14,
+          "w": 30,
+          "h": 12,
+          "scale": 1
+        },
+        {
+          "node": "after",
+          "x": 0,
+          "y": 26,
+          "w": 200,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "WrapLineAlign",
+      "layout": [
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 70,
+          "y": 0,
+          "w": 30,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 100,
+          "y": 0,
+          "w": 30,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 75,
+          "y": 10,
+          "w": 50,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "WrapLineEnd",
+      "layout": [
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 40,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 136,
+          "y": 0,
+          "w": 30.5,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 169.5,
+          "y": 0,
+          "w": 30,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 150,
+          "y": 10,
+          "w": 50,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "WrapLineFill",
+      "layout": [
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 40,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 98,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 136,
+          "y": 0,
+          "w": 30,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 0,
+          "y": 12,
+          "w": 200,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "WrapRightToLeft",
+      "layout": [
+        {
+          "node": "stack",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 70,
+          "y": 0,
+          "w": 30,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 41,
+          "y": 0,
+          "w": 20,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 50,
+          "y": 20,
+          "w": 50,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "VWrapRightToLeft",
+      "layout": [
+        {
+          "node": "stack",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 20,
+          "y": 0,
+          "w": 30,
+          "h": 30,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 0,
+          "y": 0,
+          "w": 20,
+          "h": 30,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "WrapRightToLeftAlign",
+      "layout": [
+        {
+          "node": "stack",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "center",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "centerA",
+          "x": 143,
+          "y": 0,
+          "w": 30,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "centerB",
+          "x": 119,
+          "y": 0,
+          "w": 20,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "fill",
+          "x": 0,
+          "y": 10,
+          "w": 200,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "fillA",
+          "x": 70,
+          "y": 10,
+          "w": 73.5,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "fillB",
+          "x": 59.5,
+          "y": 10,
+          "w": 122.5,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "WrapFillNotLast",
+      "layout": [
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "filler",
+          "x": 0,
+          "y": 0,
+          "w": 30,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "next",
+          "x": 32,
+          "y": 0,
+          "w": 30,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "last",
+          "x": 64,
+          "y": 0,
+          "w": 20,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "WrapCollapsed",
+      "layout": [
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 30,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "filler",
+          "x": 33,
+          "y": 0,
+          "w": 20,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 56,
+          "y": 0,
+          "w": 30,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "VWrapCollapsed",
+      "layout": [
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 15,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 0,
+          "y": 22,
+          "w": 15,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 18,
+          "y": 0,
+          "w": 10,
+          "h": 20,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "VWrapAllottedFill",
+      "layout": [
+        {
+          "node": "wrap",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 10,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "whole",
+          "x": 14,
+          "y": 0,
+          "w": 12,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 30,
+          "y": 0,
+          "w": 10,
+          "h": 15,
+          "scale": 1
+        },
+        {
+          "node": "filler",
+          "x": 30,
+          "y": 17,
+          "w": 10,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 30,
+          "y": 29,
+          "w": 10,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "FitModes",
+      "layout": [
+        {
+          "node": "row",
+          "x": 0,
+          "y": 0,
+          "w": 600,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "plain",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "plainChild",
+          "x": 30,
+          "y": 30,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "fill",
+          "x": 100,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "fillChild",
+          "x": 100,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "fit",
+          "x": 200,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "fitChild",
+          "x": 200,
+          "y": 15,
+          "w": 40,
+          "h": 20,
+          "scale": 2.5
+        },
+        {
+          "node": "fitX",
+          "x": 300,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "fitXChild",
+          "x": 300,
+          "y": 15,
+          "w": 40,
+          "h": 20,
+          "scale": 2.5
+        },
+        {
+          "node": "fitY",
+          "x": 400,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "fitYChild",
+          "x": 370,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 4
+        },
+        {
+          "node": "cover",
+          "x": 500,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "coverChild",
+          "x": 470,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 4
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "FitUserDirection",
+      "layout": [
+        {
+          "node": "row",
+          "x": 0,
+          "y": 0,
+          "w": 400,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "user",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "userChild",
+          "x": 20,
+          "y": 25,
+          "w": 40,
+          "h": 20,
+          "scale": 1.5
+        },
+        {
+          "node": "userClip",
+          "x": 100,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "userClipChild",
+          "x": 140,
+          "y": 35,
+          "w": 40,
+          "h": 20,
+          "scale": 0.5
+        },
+        {
+          "node": "down",
+          "x": 200,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "downChild",
+          "x": 230,
+          "y": 30,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "up",
+          "x": 300,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "upChild",
+          "x": 275,
+          "y": -10,
+          "w": 150,
+          "h": 100,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "FitUserIgnoresDirection",
+      "layout": [
+        {
+          "node": "row",
+          "x": 0,
+          "y": 0,
+          "w": 400,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "userDown",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "userDownChild",
+          "x": 20,
+          "y": 25,
+          "w": 40,
+          "h": 20,
+          "scale": 1.5
+        },
+        {
+          "node": "userUp",
+          "x": 100,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "userUpChild",
+          "x": 140,
+          "y": 35,
+          "w": 40,
+          "h": 20,
+          "scale": 0.5
+        },
+        {
+          "node": "downPass",
+          "x": 200,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "downPassChild",
+          "x": 200,
+          "y": 6.6666641235351562,
+          "w": 150,
+          "h": 100,
+          "scale": 0.66666668653488159
+        },
+        {
+          "node": "upPass",
+          "x": 300,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "upPassChild",
+          "x": 300,
+          "y": 15,
+          "w": 40,
+          "h": 20,
+          "scale": 2.5
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "FitDirectionModes",
+      "layout": [
+        {
+          "node": "row",
+          "x": 0,
+          "y": 0,
+          "w": 400,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "fitXDown",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "fitXDownChild",
+          "x": 30,
+          "y": 30,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "fitYUp",
+          "x": 100,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "fitYUpChild",
+          "x": 130,
+          "y": -10,
+          "w": 40,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "coverDown",
+          "x": 200,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "coverDownChild",
+          "x": 190,
+          "y": 0,
+          "w": 300,
+          "h": 200,
+          "scale": 0.40000000596046448
+        },
+        {
+          "node": "coverUp",
+          "x": 300,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "coverUpChild",
+          "x": 270,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 4
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "FitAlign",
+      "layout": [
+        {
+          "node": "row",
+          "x": 0,
+          "y": 0,
+          "w": 400,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "start",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "startChild",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 2.5
+        },
+        {
+          "node": "end",
+          "x": 100,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "endChild",
+          "x": 120,
+          "y": 0,
+          "w": 20,
+          "h": 20,
+          "scale": 4
+        },
+        {
+          "node": "fillX",
+          "x": 200,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "fillXChild",
+          "x": 200,
+          "y": 0,
+          "w": 25,
+          "h": 20,
+          "scale": 4
+        },
+        {
+          "node": "fillY",
+          "x": 300,
+          "y": 0,
+          "w": 100,
+          "h": 80,
+          "scale": 1
+        },
+        {
+          "node": "fillYChild",
+          "x": 330,
+          "y": 0,
+          "w": 20,
+          "h": 40,
+          "scale": 2
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "FitDesired",
+      "layout": [
+        {
+          "node": "stack",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 240,
+          "scale": 1
+        },
+        {
+          "node": "plain",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "plainChild",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "user",
+          "x": 0,
+          "y": 20,
+          "w": 80,
+          "h": 40,
+          "scale": 1
+        },
+        {
+          "node": "userChild",
+          "x": 0,
+          "y": 20,
+          "w": 40,
+          "h": 20,
+          "scale": 2
+        },
+        {
+          "node": "fitX",
+          "x": 0,
+          "y": 60,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "fitXChild",
+          "x": 0,
+          "y": 60,
+          "w": 40,
+          "h": 20,
+          "scale": 5
+        },
+        {
+          "node": "after",
+          "x": 0,
+          "y": 160,
+          "w": 200,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "FitIgnoreInheritedScale",
+      "layout": [
+        {
+          "node": "fit",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 60,
+          "scale": 2
+        },
+        {
+          "node": "child",
+          "x": 80,
+          "y": 50,
+          "w": 20,
+          "h": 10,
+          "scale": 2
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "FitIgnoreInheritedModes",
+      "layout": [
+        {
+          "node": "stack",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 120,
+          "scale": 2
+        },
+        {
+          "node": "plain",
+          "x": 0,
+          "y": 0,
+          "w": 20,
+          "h": 10,
+          "scale": 2
+        },
+        {
+          "node": "plainChild",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "zero",
+          "x": 0,
+          "y": 20,
+          "w": 0,
+          "h": 20,
+          "scale": 2
+        },
+        {
+          "node": "zeroChild",
+          "x": 0,
+          "y": 30,
+          "w": 0,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "fill",
+          "x": 0,
+          "y": 60,
+          "w": 100,
+          "h": 90,
+          "scale": 2
+        },
+        {
+          "node": "fillChild",
+          "x": 0,
+          "y": 60,
+          "w": 100,
+          "h": 90,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "ScaleLayer",
+      "layout": [
+        {
+          "node": "row",
+          "x": 0,
+          "y": 0,
+          "w": 300,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "double",
+          "x": 0,
+          "y": 0,
+          "w": 60,
+          "h": 40,
+          "scale": 1
+        },
+        {
+          "node": "doubleChild",
+          "x": 0,
+          "y": 0,
+          "w": 30,
+          "h": 20,
+          "scale": 2
+        },
+        {
+          "node": "half",
+          "x": 60,
+          "y": 0,
+          "w": 230,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "halfChild",
+          "x": 60,
+          "y": 0,
+          "w": 460,
+          "h": 200,
+          "scale": 0.5
+        },
+        {
+          "node": "after",
+          "x": 290,
           "y": 0,
           "w": 10,
           "h": 100,

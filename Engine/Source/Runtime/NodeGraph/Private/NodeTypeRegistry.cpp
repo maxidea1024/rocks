@@ -96,6 +96,31 @@ StringView GraphSchema::ConnectReasonMessage(uint32 reasonCode) const noexcept {
     return StringView();
 }
 
+Result<void> GraphSchema::PinTypeStoredName(PinTypeId type, String& out) const noexcept {
+    out.Clear();
+    const PinTypeTable& table = PinTypes();
+    if (type >= table.Count()) {
+        return Result<void>::Success();
+    }
+
+    return out.TryAssign(table.types[type].name);
+}
+
+PinTypeId GraphSchema::FindPinTypeByStoredName(StringView name) const noexcept {
+    if (name.IsEmpty()) {
+        return UnresolvedPinType;
+    }
+
+    const Span<const PinTypeInfo> types = PinTypes().types;
+    for (usize index = 0; index < types.Size(); ++index) {
+        if (EqualsIgnoringAsciiCase(types[index].name, name)) {
+            return static_cast<PinTypeId>(index);
+        }
+    }
+
+    return UnresolvedPinType;
+}
+
 Result<void> PinList::Add(const PinDescriptor& pin) noexcept {
     if (!pin.key.IsValid() || pin.key.IsNone()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -225,31 +250,34 @@ Result<void> NodeTypeRegistry::RegisterBoundaryTypes() noexcept {
 Result<void> NodeTypeRegistry::CollectBoundaryPins(const GraphDocument& document,
                                                    const Graph& graph, const GraphNode& node,
                                                    PinList& out) const noexcept {
-    // 경계 핀 타입 이름을 문서 도메인 schema 표 색인으로 바꾼다(없으면 UnresolvedPinType).
+    // 경계 핀 타입 저장 이름을 문서 도메인 schema의 핀 타입 id로 바꾼다(10장 — schema hook
+    // FindPinTypeByStoredName, 이름 None·schema 없음은 UnresolvedPinType).
     const GraphSchema* schema = FindSchema(document.domain);
-    const auto typeIndex = [this, schema](Name type) noexcept -> PinTypeId {
-        if (schema == nullptr) {
-            return UnresolvedPinType;
+    const auto typeIndex = [this, schema](Name type) noexcept -> Result<PinTypeId> {
+        if (schema == nullptr || type.IsNone()) {
+            return Result<PinTypeId>::Success(UnresolvedPinType);
         }
 
-        const Span<const PinTypeInfo> types = schema->PinTypes().types;
-        for (usize index = 0; index < types.Size(); ++index) {
-            auto found = names_.TryFind(types[index].name);
-            if (found && found.Value() == type) {
-                return static_cast<PinTypeId>(index);
-            }
+        auto text = names_.Acquire(type);
+        if (!text) {
+            return Result<PinTypeId>::Failure(text.Error());
         }
 
-        return UnresolvedPinType;
+        return Result<PinTypeId>::Success(schema->FindPinTypeByStoredName(text.Value().View()));
     };
 
     const auto add = [&out, &typeIndex](const GraphBoundaryPin& boundary,
                                         PinDirection direction) noexcept {
+        auto type = typeIndex(boundary.type);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
         PinDescriptor pin;
         pin.key = boundary.key;
         pin.direction = direction;
         pin.kind = boundary.kind;
-        pin.type = typeIndex(boundary.type);
+        pin.type = type.Value();
         pin.maxEdges = direction == PinDirection::Input ? boundary.maxEdges : UnlimitedEdges;
         return out.Add(pin);
     };

@@ -50,18 +50,21 @@ public static class UeUiParityTables
     private const string RuleId = "ue-ui-parity-tables";
 
     // 기준값의 예약 마디 이름이다(47.6절). none은 없음, window는 UE 창 자체다. UE는 초점 받을 마디가 없으면 SWindow에
-    // 초점을 준다. Rocks에는 창 Element가 없어 차이 표로 다룬다(47.3절).
+    // 초점을 준다. Rocks에는 창 Element가 없어 차이 표로 다룬다(47.3절). preprocessor는 전처리기 단계가 붙인 입력
+    // 전처리기의 기록 줄 마디다.
     private const string NoneNode = "none";
     private const string WindowNode = "window";
+    private const string PreprocessorNode = "preprocessor";
     private const int NoneIndex = -1;
     private const int WindowIndex = -2;
+    private const int PreprocessorIndex = -3;
 
     private const int MaxUsers = 4;
 
     private static readonly Regex SceneIdPattern = new("^[A-Z][A-Za-z0-9]*$");
     private static readonly Regex NodeIdPattern = new("^[A-Za-z][A-Za-z0-9_]*$");
     private static readonly Regex KeyPattern = new("^[A-Za-z0-9_]+$");
-    private static readonly string[] ReservedNodeIds = [NoneNode, WindowNode];
+    private static readonly string[] ReservedNodeIds = [NoneNode, WindowNode, PreprocessorNode];
 
     // 단계 종류마다 쓸 수 있는 키다. 다른 키는 그 종류에서 뜻이 없어 실수로 본다.
     private static readonly Dictionary<string, string[]> StepKeys = new()
@@ -73,12 +76,13 @@ public static class UeUiParityTables
         ["keyUp"] = ["id", "kind", "key", "user"],
         ["focus"] = ["id", "kind", "node", "user"],
         ["setDpi"] = ["id", "kind", "dpi"],
+        ["preprocessor"] = ["id", "kind", "handles"],
     };
 
     private static readonly string[] RecordEvents =
     [
         "PointerEnter", "PointerLeave", "PointerMove", "PointerDown", "PointerUp", "KeyDown", "KeyUp", "Navigation", "FocusReceived",
-        "FocusLost", "Preprocessor",
+        "FocusLost",
     ];
 
     private static readonly string[] Phases = ["Preview", "Bubble", "Direct"];
@@ -94,6 +98,7 @@ public static class UeUiParityTables
         ["keyUp"] = "KeyUp",
         ["focus"] = "Focus",
         ["setDpi"] = "SetDpi",
+        ["preprocessor"] = "Preprocessor",
     };
 
     // UE EFocusCause → Rocks FocusCause(47.3절). 표에 없는 원인은 차이 처리 대상이라 생성이 실패한다.
@@ -103,6 +108,9 @@ public static class UeUiParityTables
         ["Navigation"] = "Navigation",
         ["SetDirectly"] = "Direct",
     };
+
+    private static readonly UeUiParitySchema.Field PreprocessorHandles =
+        new("handles", UeUiParitySchema.FieldKind.Events, new List<string>());
 
     // UE INDEX_NONE이다.
     private const int UeIndexNone = -1;
@@ -119,11 +127,23 @@ public static class UeUiParityTables
         string Type,
         int Parent,
         string Visibility,
+        bool Enabled,
         SortedDictionary<string, object?> Props,
         SortedDictionary<string, object?>? Slot,
         string? ParentType);
 
-    private sealed record StepModel(string Id, string Kind, double X, double Y, string Button, string Key, string Node, int User, double Dpi);
+    // Handles는 preprocessor 단계가 처리할 사건 이름이다(다른 단계는 비어 있다).
+    private sealed record StepModel(
+        string Id,
+        string Kind,
+        double X,
+        double Y,
+        string Button,
+        string Key,
+        string Node,
+        int User,
+        double Dpi,
+        List<string> Handles);
 
     private sealed record SceneModel(
         string Id,
@@ -392,6 +412,13 @@ public static class UeUiParityTables
             writer.WriteStartObject();
             writer.WriteString("button", step.Button);
             writer.WriteNumber("dpi", step.Dpi);
+            writer.WriteStartArray("handles");
+            foreach (string handle in step.Handles)
+            {
+                writer.WriteStringValue(handle);
+            }
+
+            writer.WriteEndArray();
             writer.WriteString("id", step.Id);
             writer.WriteString("key", step.Key);
             writer.WriteString("kind", step.Kind);
@@ -421,6 +448,7 @@ public static class UeUiParityTables
         }
 
         writer.WriteEndArray();
+        writer.WriteBoolean("enabled", node.Enabled);
         writer.WriteString("id", node.Id);
         WriteFields(writer, "props", node.Props);
         if (node.Slot is not null)
@@ -501,9 +529,15 @@ public static class UeUiParityTables
         var stepIndex = scene.Steps.Select((step, index) => (step.Id, index)).ToDictionary(pair => pair.Id, pair => pair.index);
         string where = $"{path}: scene '{scene.Id}'";
 
-        // allowReserved면 none(없음)·window(UE 창)도 받는다. 상태 줄만 쓴다.
-        int Node(string id, bool allowReserved)
+        // allowReserved면 none(없음)·window(UE 창)도 받는다. 상태 줄만 쓴다. allowPreprocessor면 전처리기 기록 줄의
+        // preprocessor도 받는다. 기록 줄만 쓴다.
+        int Node(string id, bool allowReserved, bool allowPreprocessor = false)
         {
+            if (allowPreprocessor && id == PreprocessorNode)
+            {
+                return PreprocessorIndex;
+            }
+
             if (allowReserved && id == NoneNode)
             {
                 return NoneIndex;
@@ -542,6 +576,11 @@ public static class UeUiParityTables
                 $".parent = {Index(node.Parent)}",
                 $".visibility = ParityVisibility::{node.Visibility}",
             };
+            if (!node.Enabled)
+            {
+                parts.Add(".enabled = false");
+            }
+
             UeUiParitySchema.PropsSchema props = UeUiParitySchema.Props[node.Type];
             if (props.Group is not null)
             {
@@ -563,8 +602,9 @@ public static class UeUiParityTables
             foreach (StepModel step in scene.Steps)
             {
                 int target = step.Node.Length == 0 ? NoneIndex : Node(step.Node, allowReserved: false);
+                string handles = step.Handles.Count == 0 ? "0" : string.Join(" | ", step.Handles.Select(handle => $"EventBit(ParityEvent::{handle})"));
                 text.Append($"    {{\"{step.Id}\", StepKind::{StepKinds[step.Kind]}, {Float(step.X)}, {Float(step.Y)}, ParityButton::{step.Button}, " +
-                            $"\"{step.Key}\", {Index(target)}, {step.User}, {Float(step.Dpi)}}},\n");
+                            $"\"{step.Key}\", {Index(target)}, {step.User}, {Float(step.Dpi)}, {handles}}},\n");
             }
 
             text.Append("};\n");
@@ -612,7 +652,7 @@ public static class UeUiParityTables
             foreach (JsonElement record in records)
             {
                 text.Append($"    {{{Step(record.GetProperty("step").GetString() ?? "")}, " +
-                            $"{Node(record.GetProperty("node").GetString() ?? "", allowReserved: false)}, " +
+                            $"{Index(Node(record.GetProperty("node").GetString() ?? "", allowReserved: false, allowPreprocessor: true))}, " +
                             $"ParityEvent::{Name(record, "event", RecordEvents, where)}, ParityPhase::{Name(record, "phase", Phases, where)}, " +
                             $"ParityResult::{Name(record, "result", Results, where)}}},\n");
             }
@@ -696,6 +736,7 @@ public static class UeUiParityTables
     {
         NoneIndex => "NoIndex",
         WindowIndex => "WindowIndex",
+        PreprocessorIndex => "PreprocessorIndex",
         _ => index.ToString(CultureInfo.InvariantCulture),
     };
 
@@ -796,6 +837,12 @@ public static class UeUiParityTables
                     throw Fail($"{where} step '{model.Id}': button {model.Button} of user {model.User} is not down");
                 }
 
+                // 전처리기는 장면에 하나다. 덤프·Rocks 모두 장면이 끝날 때 뗀다(47.3절).
+                if (model.Kind == "preprocessor" && steps.Any(other => other.Kind == "preprocessor"))
+                {
+                    throw Fail($"{where} step '{model.Id}': a scene registers at most one preprocessor");
+                }
+
                 if (model.Kind == "setDpi")
                 {
                     WindowPixels(windowX, windowY, model.Dpi, $"{where} step '{model.Id}'");
@@ -827,7 +874,7 @@ public static class UeUiParityTables
 
         private void ReadNode(JsonElement element, int parent, string? parentType, string scene, List<NodeModel> nodes)
         {
-            Object(element, $"{scene} node", ["id", "type", "visibility", "props", "slot", "children"]);
+            Object(element, $"{scene} node", ["id", "type", "visibility", "enabled", "props", "slot", "children"]);
             string id = String(element, "id", $"{scene} node", required: true);
             string where = $"{scene} node '{id}'";
             if (!NodeIdPattern.IsMatch(id) || nodes.Any(node => node.Id == id))
@@ -853,6 +900,15 @@ public static class UeUiParityTables
                 throw Fail($"{where}: unknown visibility '{visibility}' (expected {string.Join(", ", UeUiParitySchema.Visibilities)})");
             }
 
+            // UE SWidget::SetEnabled·Rocks Element::SetEnabled다(47.3.3절). 기본은 참이다.
+            bool enabled = true;
+            if (element.TryGetProperty("enabled", out JsonElement enabledValue))
+            {
+                enabled = enabledValue.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? enabledValue.GetBoolean()
+                    : throw Fail($"{where}: 'enabled' must be a boolean");
+            }
+
             JsonElement props = element.TryGetProperty("props", out JsonElement value) ? value : default;
             if (props.ValueKind != JsonValueKind.Undefined)
             {
@@ -860,6 +916,19 @@ public static class UeUiParityTables
             }
 
             SortedDictionary<string, object?> propValues = UeUiParitySchema.ReadFields(props, schema.Fields, $"{where} props", Fail);
+            // UE SDPIScaler는 0 배율을 ensure로 막고 Rocks ScaleLayer::SetScale은 거부한다.
+            if (type == "Scale" && (double)propValues["scale"]! <= 0)
+            {
+                throw Fail($"{where} props 'scale' must be greater than 0");
+            }
+
+            // UE SScaleBox는 거의 0인 배율에서 자식을 배치하지 않는다(OnArrangeChildren의 IsNearlyZero).
+            // Rocks는 배율 0으로 배치하므로 비교할 기하가 없다.
+            if (type == "Fit" && (double)propValues["userScale"]! <= 0)
+            {
+                throw Fail($"{where} props 'userScale' must be greater than 0");
+            }
+
             SortedDictionary<string, object?>? slotValues = null;
             UeUiParitySchema.Field[]? slotFields = parentType is null ? null : UeUiParitySchema.Slots.GetValueOrDefault(parentType);
             if (element.TryGetProperty("slot", out JsonElement slot))
@@ -890,7 +959,7 @@ public static class UeUiParityTables
             }
 
             int index = nodes.Count;
-            nodes.Add(new NodeModel(id, type, parent, visibility, propValues, slotValues, parentType));
+            nodes.Add(new NodeModel(id, type, parent, visibility, enabled, propValues, slotValues, parentType));
             var children = Array(element, "children", required: false).ToList();
             if (UeUiParitySchema.SingleChildTypes.Contains(type) && children.Count > 1)
             {
@@ -905,7 +974,7 @@ public static class UeUiParityTables
 
         private StepModel ReadStep(JsonElement element, string scene, List<NodeModel> nodes, int users)
         {
-            Object(element, $"{scene} step", ["id", "kind", "pos", "button", "key", "node", "user", "dpi"]);
+            Object(element, $"{scene} step", ["id", "kind", "pos", "button", "key", "node", "user", "dpi", "handles"]);
             string id = String(element, "id", $"{scene} step", required: true);
             string where = $"{scene} step '{id}'";
             if (!NodeIdPattern.IsMatch(id))
@@ -950,7 +1019,14 @@ public static class UeUiParityTables
             double dpi = kind == "setDpi"
                 ? element.TryGetProperty("dpi", out _) ? Number(element, "dpi", where, 0) : throw Fail($"{where}: missing 'dpi'")
                 : 0;
-            return new StepModel(id, kind, x, y, button, key, node, user, dpi);
+            // 전처리기가 처리할 사건이다. Probe handles와 같은 이름 표를 쓴다(47.3절).
+            var handles = new List<string>();
+            if (kind == "preprocessor")
+            {
+                handles = (List<string>)UeUiParitySchema.ReadFields(element, [PreprocessorHandles], where, Fail)["handles"]!;
+            }
+
+            return new StepModel(id, kind, x, y, button, key, node, user, dpi, handles);
         }
 
         private string String(JsonElement owner, string key, string where, bool required)

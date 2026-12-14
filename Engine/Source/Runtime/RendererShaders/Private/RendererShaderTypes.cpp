@@ -66,6 +66,8 @@ constexpr char VoxelizeMaterialSource[] = "/Engine/Private/VoxelConeTracing/Voxe
 constexpr char VoxelGatherMaterialSource[] =
     "/Engine/Private/VoxelConeTracing/VoxelGatherMaterial.rsf";
 constexpr char VoxelInjectLightSource[] = "/Engine/Private/VoxelConeTracing/VoxelInjectLight.rsf";
+constexpr char VoxelReduceDirectionalSource[] =
+    "/Engine/Private/VoxelConeTracing/VoxelReduceDirectional.rsf";
 constexpr char VoxelAmbientOcclusionSource[] =
     "/Engine/Private/VoxelConeTracing/VoxelAmbientOcclusion.rsf";
 constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rsf";
@@ -625,6 +627,23 @@ constexpr shader::ShaderTypeDesc VoxelInjectLightComputeDesc =
     MakeVoxelInjectLightCompute(VoxelInjectLightComputeType, "VoxelInjectLightCompute");
 constexpr shader::ShaderTypeDesc VoxelBounceComputeDesc =
     MakeVoxelInjectLightCompute(VoxelBounceComputeType, "VoxelBounceCompute");
+
+// 6방향 축소 CS(36.6d절 BW5d — 퍼뮤테이션 없음, 모든 형식)다.
+constexpr shader::ShaderParameterLayout VoxelReduceDirectionalLayouts[] = {
+    shader::ShaderParameterLayoutOf<VoxelReduceConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelReduceParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeVoxelReduceDirectionalCompute() noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(VoxelReduceDirectionalComputeType, VoxelReduceDirectionalSource,
+                                   "VoxelReduceDirectionalCompute", shader::ShaderStageCompute,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VoxelReduceDirectionalLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelReduceDirectionalComputeDesc =
+    MakeVoxelReduceDirectionalCompute();
 
 constexpr shader::ShaderTypeDesc ScreenSpaceReflectionsTemporalPixelDesc =
     MakeScreenSpaceReflectionsTemporalPixel();
@@ -1283,6 +1302,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VoxelGatherMaterialComputeDesc,
                                                    &VoxelInjectLightComputeDesc,
                                                    &VoxelBounceComputeDesc,
+                                                   &VoxelReduceDirectionalComputeDesc,
                                                    &VoxelMaterialVertexDesc,
                                                    &VoxelMaterialPixelDesc,
                                                    &SingleLayerWaterCompositePixelDesc,

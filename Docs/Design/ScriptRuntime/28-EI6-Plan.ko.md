@@ -571,3 +571,128 @@
 ### 32.27 EI6b6a 구현 — VM 모듈 제거(개정 261)
 
 2026-12-15 구현. b6-D4대로다(SparksReload 6절 LC7d·개정 15): `VmSession::CheckModuleRemoval`·`ReserveModuleRemoval`·`RemoveModules`·`DropModule`(`VmSessionModules.cpp`). 시험 `SparksVmReload_ModuleRemoval`·`DropModule`. 결과: Sparks 421 통과. 다음: EI6b6b(ScriptRuntime 추가·제거).
+
+### 32.28 EI6b6b 구현 — ScriptRuntime 모듈 추가·제거(개정 262)
+
+2026-12-15 구현. b6-D1–D3·D5대로이고, 구현하며 정한 것은 아래다(권장안으로 확정).
+
+- **요청 검사(b6-D1):** 요청 모듈이 null이거나 경로가 없으면 "requested module N is missing or has no path", 경로가 겹치면 "module '<경로>' is requested twice", 지금 모듈에 경로가 없으면 거부다(모두 InvalidArgument). 이전의 "the module list changed" 거부는 없다. 추가·제거가 있는 요청은 모든 모듈이 클래스를 등록했어야 한다(아니면 Unsupported — 등록 범위 표가 모듈 표와 나란해야 한다).
+- **추가(b6-D2 정정):** 추가 모듈이 같은 요청에서 등록 서명이 바뀌는(R2) 모듈의 선언을 하나라도 참조하면(`<경로>:` 참조 — 함수 import·타입·필드·이벤트·기반) Unsupported다("module '…' is added in the same reload that changes the registration of module '…' it uses; add it in a later reload"). 기반만 보던 설계를 넓혔다 — 추가 등록은 지금 등록(옛 값 타입 revision·새로 생길 선언 없음)을 보고 하므로 바뀌는 선언을 쓸 수 없다. R1 변경(본문만)은 된다: 추가 모듈은 묶음의 새 revision에 링크된다. 추가 모듈의 클래스 수는 보고 `addedClasses`에 더한다.
+- **링크 대상:** 지울 모듈도 링크 대상에 둔다 — 그것을 부르는 모듈은 링크 실패 대신 VM 제거 검사가 이유("module X imports removed module Y")와 함께 거부한다.
+- **VM 계획(b6-D4 정정 — SparksReload 개정 16):** 지울 모듈이 묶음 모듈을 import하면 VM 계획이 "묶음 밖 importer"로 거부했다. `PlanReload`에 removing을 더해 그 모듈을 판정에서 뺀다. 다시 빌드한 모듈이 없으면(추가·제거만) 계획·적용을 건너뛰고 공유 사슬의 다음 runtime을 바로 부른다.
+- **지운 값 타입 해제:** R2 삭제·모듈 제거의 enum·struct 해제를 확정에서 하지 않고 끝 정리(`ReleaseRetiredValues`)로 미룬다(32.25절 후속 — 옛 클래스 기록·revision이 그 타입을 쥐어 확정 때는 늘 Busy였다). 끝 정리는 놓은 것이 없을 때까지 회수·클래스 기록·값 기록 놓기를 되풀이하고(해제 성공도 진행으로 본다 — 담긴 타입 해제가 풀린다), 그 뒤에도 해제를 기다리는 타입은 원인 Error 로그를 남기고 프레임 끝에 다시 해제한다(`LogHeldRetiredValues`).
+- **확정:** 지운 모듈은 범위가 빈 `registeredModules_` 항목을 지우고(비지 않았으면 Fatal — 계약 위반), 공유 모듈 항목은 제공 수를 줄이거나 마지막이면 지우고, linked는 retired로 옮긴다. 보고에 `addedModules`·`removedModules`를 더하고 적용 로그에 싣는다.
+- **공유 요청(b6-D5):** runtime마다 사슬 목록은 자기 모듈 중 프로그램에 있는 것 다음 어느 runtime에도 없는 새 경로(프로그램 순)다. 프로그램에 없는 자기 모듈은 그 runtime에서 지운다.
+- **시험:** `ScriptReload_AddsModule`(같은 요청의 R1 Lib 새 revision을 부르는 추가 모듈, 클래스·struct 등록, 같은 목록 재요청은 변경 없음), `RemovesModule`(instance 거부·회수 뒤 클래스·struct 해제·retired 회수·다시 더하기, "still holds it" 로그 없음), `AddRollsBack`(거부되는 기반 변경과 함께 한 추가의 되돌리기 — 등록·host 묶음·클래스 ID, R2 모듈을 쓰는 추가 거부), `SharedModuleList`(두 runtime 추가·instance 거부·제거·다시 더하기), `ModuleListAllocationFailures`(추가·제거 전수). `RefusesOtherChanges`·`SharedRefusalKeepsAll`의 거부 문구를 새 규칙으로 바꿨다. VM `SparksVmReload_RemovingImporter`.
+- **결과:** ScriptReload 29, Script 349, Sparks 422 통과. 다음: EI6b6c(ScriptSession 모듈 목록 변경).
+
+### 32.29 EI6b6c 구현 — ScriptSession 모듈 목록 변경(개정 263)
+
+2026-12-15 구현. b6-D6대로이고, 구현하며 정한 것은 아래다(권장안으로 확정).
+
+- **요청 검사:** 경로 없는 요청 모듈("requested module N has no path")·겹친 경로("module '<경로>' is requested twice")·경로 없는 session 모듈은 InvalidArgument다. 이전의 "the module list changed" 거부는 없다.
+- **새 목록:** runtime에 등록한 남는 모듈(지금 순서 — runtime 모듈 표와 같다) → 묶였으면 추가 모듈(프로그램 순 — runtime이 등록한다) → 등록하지 않은 남는 모듈과, 묶이지 않았으면 추가 모듈(프로그램 순 — 다음 묶기가 넣은 순서로 등록하므로 import 순이어야 한다). runtime에는 앞의 등록 부분만 넘긴다(그 밖의 지금 등록 모듈은 runtime이 지운다). runtime이 없으면 목록만 바꾸고 보고에 바뀐·추가·제거 수를 센다.
+- **`@cvar` 거울(기존 결함 정정):** 거울(`FieldMirror`)은 모듈 bytecode 포인터를 쥐어 travel 재등록(`Reregister`)이 그것을 읽는다. 지금까지 R1·R2 reload는 거울을 옛 bytecode에 남겼다(옛 bytecode를 놓으면 끊긴 포인터). 이제 새 bytecode 등록 모듈(바뀐 것·묶였을 때의 추가)마다 링크 전에 `RegisterModule`(같은 이름·종류면 같은 번호)을 부르고, runtime이 거부하면 그 거울을 빼고, 성공하면 바뀌거나 지운 등록 모듈의 옛 bytecode 거울을 뺀다. 같은 이름·다른 종류면 그 오류(TypeMismatch 등 — 이전 목록)다.
+- **적용 시점:** `@cvar` 등록에는 설정 World가 필요하다. `BindWorld`가 설정 World(`binding_`)를 둔 뒤 대기 reload를 적용하도록 순서를 바꿨다(travel 사이의 요청도 새 World 설정 문맥에 등록된다). 프레임 끝 적용은 묶인 World가 있다. 설정 문맥이 없는 World면 `@cvar`가 있는 새 bytecode 모듈은 `RegisterModule`의 WrongContext다.
+- **공유 객체:** 공유 객체의 session들이 함께 하는 요청은 그대로 EI6e다(이 session의 runtime만 `ScriptRuntime::ReloadModules`).
+- **시험:** `ScriptWorld_ReloadAddsAndRemovesModule`(묶인 추가·instance 거부·파괴 뒤 제거와 함께 한 R1), `ReloadModuleListUnbound`(runtime 없음 — 목록만, travel 사이 제거·다시 더하기 — 목록 끝 등록), `ScriptCVarField_ReloadModuleList`(추가 모듈 `@cvar` 등록, 다른 종류 거부, 새 bytecode 거울로 Sync, travel 사이 요청의 등록). `ReloadRefusalKeepsRevision`의 겹친 경로 문구를 바꿨다.
+- **결과:** Script 352, Sparks 422 통과. EI6b6 끝. 다음: EI6c(R3 — instance 재생성).
+
+### 32.30 EI6c 상세 — R3 instance 재생성(개정 264)
+
+2026-12-15 코드·UE 확인:
+
+- R3 모양(SL 12.4 — 기반 클래스 변경, 소유 component(`let`) 구성 변경, 엔진 객체 배치 변경)은 지금 ScriptRuntime 판정이 모두 Unsupported다(`R2SameBase`·`owned`·`HasSameObjectLayout`, 새 클래스의 소유 component도). instance가 없어도 거부한다. VM 계획은 instance가 있는 클래스의 기반 변경·삭제만 R3로 거부한다.
+- `TypeRegistry::RegisterRevision`은 기반·subobject·배치가 다른 revision을 받는다(TR-D2 — instance 처리는 host). `ObjectRegistry::ReplaceRevision`은 엔진 배치가 같아야 한다(TR-D5 — 다르면 R3 재생성 대상).
+- World에는 지연 생성(`SpawnActorDeferred` → 값 쓰기 → `FinishSpawning`)이 있다. 파괴 요청은 프레임 끝 4단계에 hook과 함께 정리된다. Core에는 객체 참조를 한꺼번에 바꾸는 기능이 없다.
+- UE 5.8(로컬 5.8.4, `f45729c0`): `Editor/UnrealEd/Private/Kismet2/KismetReinstanceUtilities.cpp` — `ReplaceActorHelper`(2496행: 옛 root 변환 저장, `bDeferConstruction` spawn, 옛 Actor 이름 비키기), `UEngine::CopyPropertiesForUnrelatedObjects`(2621행 — 이름이 같은 속성 복사, 기본 subobject 포함), `FActorReplacementHelper`(1483행 — 붙은 Actor 떼기·root 변환·첨부 기록, `Finalize`·`ApplyAttachments` 1571·1680행 — 다시 붙이기), `FReplaceReferenceHelper::FindAndReplaceReferences`(256·3116행 — 옛→새 instance 표로 모든 객체의 참조를 바꾼다), 옛 Actor는 `EditorDestroyActor`(3026행). 즉 UE는 새 instance를 만들어 값·첨부를 옮기고 **모든 참조를 새 instance로 바꾼다**.
+
+결정:
+
+- **c-D1 의미:** R3 클래스(위 모양의 변경이 있는 클래스와 그 Sparks 파생)의 instance는 새 revision의 새 객체로 바꾼다. 순서(SL 12.4·UE): 값 보관(FieldId별 — 스크립트 필드는 쓰기 bit가 있는 것만, SL 보존 규칙) → 첨부 기록(부모·자식 Actor, root 상대 변환) → 옛 instance 정상 종료(Disable·Destroy hook)·VM Detach → (VM 적용·TypeRegistry 확정) → 새 revision 지연 생성(같은 Level·변환·owner·instigator, 영속 Entity Guid 유지) → 보관 값 덮기(FieldId·형식이 맞는 것, 아니면 손실 보고 — R2 변환 규칙) → 첨부 복원 → 참조 교체(옛→새 표) → `FinishSpawning`(Awake·Enable — Start는 다음 프레임, 이미 Start한 instance면 Start를 다시 부른다: SL 8.4 "재생성"은 새 생명이다). 같은 Actor graph(Actor와 그 소유 component)는 한 묶음이다.
+- **c-D2 참조 교체(UE `FindAndReplaceReferences` 대응):** Core `ObjectRegistry::ReplaceReferences(map)` — 살아 있는 모든 객체의 참조 칸(객체 안 강·약 참조, 컨테이너 원소 — GC 참조 위치 표)과 객체 밖 저장소(ExternalFieldStorage의 참조 방문 연산 — host가 스크립트 필드를 방문)를 옛→새로 바꾼다. VM은 `RemapObjects(map)`로 instance 저장소·정지 실행 frame·큐 항목의 Ref 값을 바꾼다. 바꾼 칸은 Changed를 발행하지 않는다(reload 보존 규칙). 영속 Entity Guid가 같으므로 `SoftEntityId` 참조는 그대로 통한다.
+- **c-D3 원자성:** 계획 단계(TypeRegistry·VM 계획 — 바꾸지 않는다)가 끝난 뒤에만 옛 instance를 종료한다. 종료 뒤 단계가 실패하면 옛 revision으로 같은 경로를 밟아 되살린다(보관 값·첨부·참조 교체 — 되살리기도 실패한 instance는 격리·보고). instance 하나의 Awake·Enable fault는 그 instance만 격리한다(SL 12.4 4).
+- **c-D4 층:** ScriptRuntime이 판정·VM·TypeRegistry를 맡고, World 쪽 일(종료·지연 생성·첨부·`FinishSpawning`)은 재생성 관찰자(`SetRegenerationObserver` — ScriptWorld가 World마다 둔다, revision 관찰자와 같은 꼴)가 한다. 관찰자가 없으면(World 밖 runtime) instance가 있는 R3는 지금처럼 Unsupported다.
+- **c-D5 실행 중 더한 component:** 클래스 소유 component는 새 revision subobject 표대로 새로 생긴다(Prefab 3.2절 표). 실행 중 `AddComponent`로 더한 component는 새 Actor로 옮긴다(Outer·첨부를 새 Actor로 — UE `ApplyAttachments`가 옮기는 자식과 같다). 삭제된 SubobjectGuid를 가리키던 prefab override는 Prefab 3.7절 고아 보존이다(c6).
+- **c-D6 나눔:**
+  - EI6c1 — ScriptRuntime: instance가 없는 클래스의 R3 모양 변경을 R2 경로로 받는다(새 revision 등록 — 교체할 객체가 없다). 새 클래스의 소유 component도 받는다. instance가 있으면 Unsupported 그대로(문구에 instance 수).
+  - EI6c2 — Core: `ObjectRegistry::ReplaceReferences`·ExternalFieldStorage 참조 방문, VM `RemapObjects`.
+  - EI6c3 — World: Actor 재생성 도우미(첨부 기록·복원, 지연 생성, 즉시 종료 — reload 경계의 파괴 정리).
+  - EI6c4 — ScriptRuntime·ScriptWorld: 재생성 관찰자, 판정·종료·적용·생성·값 덮기·참조 교체 순서와 되살리기(c-D1·c-D3).
+  - EI6c5 — 소유 component 구성 변경과 실행 중 더한 component 옮기기(c-D5).
+  - EI6c6 — 편집 World 배치 instance(Prefab override 고아 보존, 편집기 undo·선택 — EI6f와 맞춘다).
+- **시험:** c1 — instance 없는 기반 변경·소유 component 추가·배치 변경이 적용되고 새 객체가 새 revision, instance가 있으면 Unsupported·이전 revision. c2 — 객체 안·컨테이너·객체 밖·VM frame 참조 교체, 바뀌지 않은 칸, 할당 실패. c3·c4 — World Actor 기반 변경 reload 뒤 새 객체·값 보존(쓴 필드만)·첨부·참조, 되살리기, Awake fault 격리. c5·c6은 각 단계에서 정한다.
+
+### 32.31 EI6c1 구현 — instance 없는 클래스의 R3 모양 변경(개정 265)
+
+2026-12-15 구현. c-D6 EI6c1대로이고, 구현하며 정한 것은 아래다(권장안으로 확정).
+
+- **c1-D1 판정:** 기반 변경·소유 component 구성(새 클래스 포함)·엔진 배치 변경은 옛 revision에 instance가 있을 때만 Unsupported다(문구 끝에 " while it has N live objects"). instance가 없으면 R2처럼 새 revision을 등록한다(`TypeRegistry::RegisterRevision` — TR-D2, 교체할 객체가 없다). 배치 비교는 instance가 있을 때만 하고, 합류 runtime은 자기 instance 객체의 lease로 본다.
+- **c1-D2 소유 component:** 준비 모드도 펼친 subobject 표를 만든다(기반이 stage에 있으면 그 새 표 — 파생 표가 새 기반 표를 앞부분으로 싣는다). 초안 대조(`MatchDrafts`)는 새 revision이 VM session 모듈이 된 뒤의 재캡처 직후 한다(`MatchScriptComponentDrafts`). 대조 실패는 원인을 Error 로그로 남기고, 그 클래스 spawn은 subobject 기본값 hook이 "has no captured construction" 원인 로그 뒤 InvalidArgument로 거부한다(인자 없이 만들지 않는다 — 조용한 대체 금지).
+- **c1-D3 클래스 순서:** 새 클래스는 모듈 범위 끝에 들어간다. 이미 있던 클래스가 새 클래스를 기반으로 삼게 되면 기반이 파생 뒤에 놓여 역순 해제(`LeaveModule`)가 기반을 먼저 해제하려다 Busy가 된다 — 확정 뒤 새 클래스를 그 첫 파생 앞으로 옮긴다(할당 없는 회전).
+- **시험:** `ScriptReload_R3WithoutInstances`(instance 없는 기반 변경 — 새 기반 클래스 추가, 새 revision으로 spawn·Tick, instance가 생긴 뒤 되돌리기는 instance 수와 함께 Unsupported·이전 revision), `ScriptOwnedComponent_ReloadWithoutInstances`(소유 component 추가와 새 소유 클래스 — subobject 표·참조 칸 수·생성 인자 재생, instance가 생긴 뒤 소유 component 변경은 Unsupported).
+- **결과:** Script 354, Sparks 422 통과. 다음: EI6c2(Core `ReplaceReferences`·VM `RemapObjects`).
+
+### 32.32 EI6c2 상세 — 참조 교체(개정 266)
+
+2026-12-15 코드·UE 확인:
+
+- 참조자 찾기는 있다: `ObjectRegistry::FindStrongReferrers`(강한 간선 수 — GC 방문), `CollectStrongReferrers`(EditObjects, 편집 데이터 — 최상위 ObjectRef·ObjectRefArray·ObjectRefMap 필드 대응, 그 밖은 모양 None), `UndoReferenceValue::NullTargets`(기록의 handle 끊기), `ApplyUndo`(강제 되쓰기 — ReadOnly 포함, 필드 통지, 대상별 결과는 관찰자 `OnUndoApplied`로만). Strata 삭제의 `TransactionHistory::CutStrongReferences`가 이 셋을 묶는다.
+- 참조 위치 표(`ReferenceLayout`)는 Single·Array만 싣고 Map·struct 안은 Trace에 남는다 — 일반 교체에 쓸 수 없다. `WeakObjectRef`는 handle 값이고(GC가 보지 않는다) 찾기 API가 없다.
+- Sparks 스크립트 필드의 객체 참조는 객체 밖 저장소(VM instance 저장소의 Ref 칸)에 있다.
+- UE 5.8: `FArchiveReplaceObjectRef`(`CoreUObject/Public/Serialization/ArchiveReplaceObjectRef.h`)가 리플렉션 직렬화로 객체의 모든 `UObject*`(약한 참조 포함)를 바꾸고, reinstancing(`KismetReinstanceUtilities.cpp` — UnrealEd 모듈)은 에디터 전용이다. 바꾼 뒤 `FCoreUObjectDelegates::OnObjectsReplaced`로 편집기가 갱신한다.
+
+결정:
+
+- **c2-D1 층(c-D2 정정):** 참조 교체는 `ObjectRegistry` 멤버가 아니라 EditObjects 함수 `ReplaceReferences`다(편집 데이터 빌드 — UE reinstancing이 에디터 전용인 것과 같다). 편집 데이터가 없는 빌드에서 instance가 있는 R3는 Unsupported 그대로다(c4 판정).
+- **c2-D2 기록 교체 연산:** `UndoReferenceValue::NullTargets(match)`를 `ReplaceTargets(replace)`로 일반화한다 — `replace(user, handle)`가 돌려준 handle로 바꾸고 바뀐 수를 낸다(null을 돌려주면 끊기). Map 연산표 `nullMatching`은 `replaceMatching`이다(키는 그대로). Strata 끊기는 대상이면 null을 돌려주는 replace다.
+- **c2-D3 대상별 결과:** `ApplyUndo`에 선택 출력 `Span<ErrorCode> results`를 더한다(비었거나 대상 수와 같아야 한다 — 다르면 InvalidArgument). 쓴 대상은 None, 준비 실패는 그 오류다.
+- **c2-D4 `ReplaceReferences(registry, access, replacements, filter, user, outcome)`:**
+  1. 검사: 빈 목록, null handle, 옛 handle 중복, 옛 = 새, 새 handle이 옛 집합에 있음은 InvalidArgument다.
+  2. `CollectStrongReferrers(옛 집합)`. owner가 옛 집합이면 뺀다(곧 사라진다). `filter(user, owner, field)`가 거짓이면 뺀다(World 장부 간선 — Level `actors` 등은 재생성이 따로 맞춘다). 객체 밖 필드(`RuntimeFieldOps::external`)는 Core가 바꾸지 않고 `outcome.externalFields`로 센다(host 교체 — Sparks는 VM `RemapObjects`, c2b).
+  3. 남은 항목에 모양 None이 있으면 아무것도 쓰지 않고 Unsupported다(owner를 Warning 로그로 남긴다 — 끊지 못한 참조를 남긴 채 바꾸지 않는다).
+  4. owner마다 필드 기록(`CaptureUndoReferences`) → `ReplaceTargets`(정렬 표 이진 검색) → 바뀐 필드만 대상으로 `ApplyUndo` 한 번(ReadOnly·Required 포함 강제 되쓰기 — 새 handle은 null이 아니다).
+  5. 대상별 실패가 있으면 쓴 대상을 같은 기록으로 다시 `ApplyUndo`해 되돌리고(기록은 적용 전 내용을 담는다) 첫 오류로 실패한다. 되돌리지 못한 owner는 Error 로그와 `outcome.unreverted`다.
+  6. `outcome`: 쓴 owner·필드·바꾼 handle 수.
+- **c2-D5 통지(c-D2 정정):** 바꾼 필드는 `ApplyUndo`대로 필드 통지와 관찰자 `OnUndoApplied`(origin Undo)가 나간다. 참조 대상이 실제로 바뀌었으므로 handle을 쥔 관찰자(편집기 패널·바인딩)가 갱신해야 한다(UE `OnObjectsReplaced`와 같은 목적). reload 보존 규칙(Changed 없음)은 값을 그대로 옮기는 경우다. 기록부(`TransactionHistory`)는 자기 적용이 아닌 결과를 무시하고 문서는 dirty를 센다.
+- **c2-D6 VM `RemapObjects`(c2b):** VM이 쥔 객체 참조(instance 저장소의 Ref 칸, 정지 실행 frame, 실행 큐·대기 항목)를 옛→새 VM handle 표로 바꾼다. 상세는 c2b에서 정한다.
+- **c2-D7 약한 참조(c2c):** `WeakObjectRef`(단일·컨테이너 원소·struct 멤버)도 바꾼다(UE `FArchiveReplaceObjectRef`와 같다). 찾기는 살아 있는 객체의 필드 형식에 약한 참조가 있는 것만 읽는다. 상세는 c2c에서 정한다.
+- **나눔:** EI6c2a — Core(`ReplaceTargets`·`ApplyUndo` 대상별 결과·`ReplaceReferences` 강한 참조), EI6c2b — VM `RemapObjects`, EI6c2c — 약한 참조.
+- **시험(c2a):** Single·Array·Map 교체, 옛 집합 owner 제외, filter, 모양 None이면 Unsupported·불변, 검사 오류, 새 대상 타입이 기대 타입이 아니면 실패·되돌림, ReadOnly 필드, 통지, `ApplyUndo` 대상별 결과 길이 검사. Strata 끊기 시험은 `ReplaceTargets`로 바꾼다.
+
+### 32.33 EI6c2a 구현 — Core 참조 교체(개정 267)
+
+2026-12-15 구현. c2-D1–c2-D5대로이고, 구현하며 정한 것은 아래다(권장안으로 확정).
+
+- **API(`Object/EditObjects.h`):** `ObjectReplacement{from, to}`, `ReferenceReplaceOutcome{owners, fields, handles, externalFields, unreverted}`, `ReferenceFieldFilter(user, owner, field)`, `ReplaceReferences(registry, access, replacements, filter, user, outcome)`(`Private/EditReplaceReferences.cpp`, 로그 범주 `Object.Replace`). outcome은 호출마다 비우고 성공이면 채운다(실패면 unreverted만).
+- **거르기 순서:** from 집합 owner → 모양 None(Warning 로그, 모두 모은 뒤 Unsupported) → filter → 객체 밖 필드(셈만). 모양 None은 필드가 없어 filter가 거를 수 없다.
+- **고정:** 적용·되돌리기 동안 from·to를 `TryPin`한다(관찰자 안의 수집이 되돌리기 대상을 회수하지 않게 — 살아 있지 않은 handle은 건너뛴다).
+- **바뀐 이름(하위호환 없음):** `UndoReferenceValue::NullTargets` → `ReplaceTargets`, `ReferenceStageOps::nullMatching` → `replaceMatching`, Strata 끊기(`TransactionHistory`)의 match는 null을 돌려주는 replace(`CutInTargets`)다. RocksStrata 15·17장 표기를 맞췄다.
+- **시험(`StrongReferrerTests.cpp`):** `ReplaceReferences_ReplacesTopLevelFields`(Single·ReadOnly·Array·Map 값, 통지 한 묶음, 남은 참조 없음, 다시 부르면 무동작), `SkipsReplacedOwnersAndFiltered`(from 집합 owner·filter), `RefusesUnsupportedAndInvalid`(정적 배열 간선 Unsupported·불변, 검사 오류 다섯), `FailedOwnerRevertsWritten`(모든 owner TypeMismatch면 되돌리기 없음, encode 고정 owner만 실패하면 다른 owner를 되돌림 — 통지 둘, `ApplyUndo` 대상별 결과 길이 검사). 끊기 시험은 `UndoReferences_ReplaceTargetsCutsAndRestores`다.
+- **결과:** EngineTests `ReplaceReferences` 4·`StrongReferrers` 3·`UndoReferences` 6·`Undo` 26·`Edit` 370, EditorTests `TransactionStep` 19·`StructuralEdit` 36·`Transaction_` 16 통과. 다음: EI6c2b(VM `RemapObjects`).
+
+### 32.34 EI6c2b 상세 — VM `RemapObjects`(개정 268)
+
+2026-12-15 코드 확인: `VmSession::VisitRefValues`(29.5절 a1-D5)가 session이 쥔 Ref 값을 모두 방문한다 — instance 필드, 정지 실행의 레지스터, 로드 대기 결과, 발행 큐·native 수신함 인자, 보관한 반환 값(bank를 몰라 보수적으로 Ref로 본다), 그 버퍼 안의 Ref. 발행자 handle을 key로 쓰는 자리는 따로다: 연결 표(`Connection::publisher` — instance 필드 경로를 `Connect`가 풀어 만든다, 엔진 Event면 host 연결 통지), 청취 수(`listeners_`), 이벤트 대기(`Wait::publisher` — host 통지·청취 수), 큐·수신함 항목의 발행자, 정지 실행의 재진입 key(`Suspended::publisher`).
+
+결정:
+
+- **c2b-D1 API:** `VmSession::RemapObjects(Span<const VmObjectRemap> remaps, VmRemapReport& report)` — `VmObjectRemap{from, to}`는 host의 VM 객체 값이다. 검사: 실행 중 WrongContext, 닫힌 session ShuttingDown, 빈 목록·0·대기 handle(`IsVmWaitHandle`)·from = to·from 중복·to가 from 집합이면 InvalidArgument(아무것도 바꾸지 않는다). 정렬 사본 할당 실패는 OutOfMemory(불변).
+- **c2b-D2 값:** `VisitRefValues`가 방문하는 자리의 Ref 값을 제자리에서 바꾼다(버퍼 안 포함 — 같은 버퍼를 여러 곳이 공유해도 표가 to ∉ from이라 두 번 바꿔도 같다). 보관한 반환 값의 scalar slot은 bank를 몰라 바꾸지 않는다(직전 호출의 결과 — host가 호출 직후 읽는다, 버퍼는 자기 형식을 알아 바꾼다). 캡처한 초기값(host가 쥔다)은 정적 `RemapInitialRefValues(values, remaps)`로 바꾼다.
+- **c2b-D3 발행자 key:** 연결·이벤트 대기의 발행자를 바꾼다(전달 순번 유지). host가 묶은 엔진 Event(binding ≠ 0, 대기는 `noticed`)면 새 발행자 연결 통지(`OnEventConnected`)를 먼저 내고 성공하면 옛 발행자 해제 통지를 낸다(연결 통지 실패는 그 오류로 멈춘다 — 아래 c2b-D5). 청취 수는 옛 발행자에서 빼고 새 발행자에 더한다. 큐·수신함 항목의 발행자(이미 발행된 이벤트 — 같은 논리 객체가 냈다)와 정지 실행의 재진입 key도 바꾼다.
+- **c2b-D4 경로 다시 풀기·Changed 없음:** 값과 발행자를 바꾼 뒤 붙어 있고 켜진 instance마다 `Connect`로 handler 경로를 다시 푼다(지우기를 모두 한 뒤 더하기 — `EndFragment`와 같은 두 단계). 남은 발행자의 연결은 순번을 지킨다. 값 교체는 쓰기가 아니므로 `Changed`를 발행하지 않고 `on A.B.Changed`의 다시 연결 뒤 한 번 전달(SL 5.3절)도 없다(reload 보존 규칙 — 같은 논리 객체다).
+- **c2b-D5 실패:** 검사·정렬 뒤의 값 교체는 실패하지 않는다. host 연결 통지·경로 다시 풀기의 실패(할당)는 그 오류이고 그때까지 바꾼 것은 남는다 — 호출자(c4)가 뒤집은 표로 다시 불러 되돌린다(c-D3).
+- **c2b-D6 보고:** `VmRemapReport{values, connections, waits, items}`(바꾼 Ref 값 수, 발행자를 바꾼 연결·대기·큐 항목 수).
+- **시험:** golden `Run/Remap.run`(새 지시 `remap #a -> #b, ...` — 보고를 적는다): instance 필드·배열·Map·struct 안 값, 정지 실행 레지스터(재개 뒤 새 값), 필드 경로 연결이 새 발행자에서 전달(옛 발행자는 전달 없음)·순번, `Changed` 없음, 이벤트 대기가 새 발행자의 발행으로 끝남, 큐에 남은 옛 발행자 항목 전달, 검사 오류. 단위 시험: 엔진 Event 연결·대기의 host 통지 순서와 통지 실패, 초기값 교체, 실행 중 WrongContext.
+
+### 32.35 EI6c2b 구현 — VM `RemapObjects`(개정 269)
+
+2026-12-15 구현(`SparksVm/Private/VmSessionRemap.cpp`, 선언 `VmSession.h`). 32.34절에서 바뀌거나 더한 것:
+
+- **검사 추가:** to 중복도 InvalidArgument다(두 객체를 하나로 합치면 되돌리는 표가 없다). 값을 바꾸기 전에 session이 쥔 Map·Set 버퍼의 Ref key가 교체로 겹치는지 본다 — 기존 key 또는 같은 버퍼의 다른 key와 겹치면 InvalidArgument이고 아무것도 바꾸지 않는다. reload 적용 중(`deferEventRemovals_` — 지우기 미룸)은 Busy다. key를 바꾼 Map·Set 버퍼는 제자리에서 hash 자리를 다시 짠다(`detail::VmContainerReindex`).
+- **native 대기 수:** native 수신함 항목 수를 발행자별로 세는 표(`nativePending_` — `HasNativeItems`)도 발행자 key다. 바꾸기 전에 자리를 잡고(실패는 OutOfMemory, 불변) 항목 발행자를 바꾼 뒤 수를 새 발행자로 옮긴다. 이것이 빠지면 옛 발행자 key로 수를 줄이다 Fatal(underflow)이었다.
+- **청취 수:** 빼고 더하는 대신 연결·대기를 옮긴 뒤 `RecountListeners`로 다시 센다(통지 실패로 멈춰도 그때까지 옮긴 만큼 맞다).
+- **초기값:** `Result<uint32> RemapInitialRefValues(VmInitialValues&, Span<const VmObjectRemap>) const` — Ref 값, 초안 쓰기 중 Ref bank 자리(Scalar 쓰기 값은 둔다), 그 버퍼 안의 Ref를 바꾸고 바꾼 수를 돌려준다(같은 검사).
+- **golden 지시:** `remap #a=#b #c=#d …`(최대 8쌍, `#0`은 0) — `ok (values N, connections N, waits N, items N)` 또는 `error <Code>`. 출력기 결함 하나를 함께 고쳤다: struct 필드 slot을 다시 계산할 때 객체와 그 `T?`를 Scalar bank로 세어 `Array<Pair>` 안 `First: Box?`가 `dead#0`·쓰레기 수로 나왔다 — 이제 Ref bank다(VM 배치는 맞았다, `Visit.run`은 refs만 봐서 드러나지 않았다).
+- **시험:** golden `Run/Remap.run` — 필드·배열·Map 값과 key·struct 멤버 교체, 정지 실행 레지스터(재개 뒤 새 값이 필드로), 필드 경로 연결이 새 발행자로(옛 발행자 전달 없음, `Changed` 없음, 경로 값 변경의 `Level.Changed`는 새 발행자에서), 이벤트 대기가 새 발행자의 발행으로 끝남, 검사 오류 여섯(같은 값·0·연쇄·to 중복·Map key 충돌·from 중복 — refs 불변). 단위(`ScriptSessionEventTests.cpp`): `ScriptSession_RemapObjectsMovesEngineEvents`(host 연결 통지 순서·청취 수·수신함 항목과 native 대기 수, 통지 실패 OutOfMemory 뒤 뒤집은 표로 되돌림, native 안 WrongContext, 검사 오류), `RemapObjectsMovesEventWait`, `RemapInitialRefValues`.
+- **결과:** EngineTests `ScriptSession_Remap` 3·`SparksConformance_RepositoryCorpusPasses`·`Sparks` 422·`Script` 357 통과. 다음: EI6c2c(약한 참조).

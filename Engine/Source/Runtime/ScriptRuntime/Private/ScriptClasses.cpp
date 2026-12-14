@@ -3767,6 +3767,16 @@ struct ScriptClassOps {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
+            // reload 뒤 캡처·대조가 실패한 revision은 생성 인자를 모른다(32.31절 c1-D2 — 인자
+            // 없이 만들지 않는다).
+            if (owned.draft == sparks::NoBytecodeIndex) {
+                Log::Error(LogScriptClass,
+                           "Sparks class '{Class}' owned component '{Field}' has no captured "
+                           "construction (its initial values were not matched after a reload)",
+                           record.name.View(), owned.name);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
             for (usize write = 0; write < initial.componentWrites.Size(); ++write) {
                 if (initial.componentWrites[write].draft != owned.draft) {
                     continue;
@@ -6382,8 +6392,8 @@ struct ScriptClassOps {
         }
 
         // 초기값 캡처(SR-D10 — NeedsInit이면 attach는 0 값, raw load는 Unsupported). 준비 모드는
-        // 캡처하지 않는다(새 revision이 아직 VM session 모듈이 아니다 — 적용 뒤 캡처한다, b-D5 4).
-        // 소유 component 표도 만들지 않는다(그 클래스의 R2는 EI6c — 판정이 거부한다).
+        // 캡처하지 않는다(새 revision이 아직 VM session 모듈이 아니다 — 적용 뒤 캡처하고 소유
+        // component 초안을 대조한다, b-D5 4·32.31절 c1-D2).
         if (stage == nullptr) {
             auto captured =
                 runtime.session_.CaptureInitialValues(linked, classIndex, record.initial);
@@ -6398,8 +6408,9 @@ struct ScriptClassOps {
             }
         }
 
-        // 펼친 subobject 표(f9-D1·D2): 기반 표 + 자기 항목(필드 선언 순서 — 칸 소유 필드).
-        if (!record.owned.IsEmpty() && stage == nullptr) {
+        // 펼친 subobject 표(f9-D1·D2): 기반 표 + 자기 항목(필드 선언 순서 — 칸 소유 필드). 준비
+        // 모드도 만든다(instance 없는 클래스의 R3 — 32.31절 c1-D2, 기반이 stage에 있으면 그 표).
+        if (!record.owned.IsEmpty()) {
             if (auto built = BuildSubobjectTable(types, record, baseSchema, baseOps); !built) {
                 runtime.session_.ReleaseInitialValues(record.initial);
                 return built;
@@ -6670,6 +6681,11 @@ void DiscardStagedClass(ScriptRuntime& runtime, ScriptStagedClass& staged) noexc
     ScriptClassOps::DiscardStaged(runtime, staged);
 }
 
+Result<void> MatchScriptComponentDrafts(ScriptRuntime& runtime, ScriptClassRecord& record,
+                                        StringBuilderBase& reason) noexcept {
+    return ScriptClassOps::MatchDrafts(runtime, record, record.name.View(), reason);
+}
+
 Result<void> ScriptClassOrder(const sparks::BytecodeModule& bytecode, Array<uint32>& order,
                               StringBuilderBase& reason) noexcept {
     return ScriptClassOps::RegistrationOrder(bytecode, order, reason);
@@ -6780,8 +6796,9 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
     }
 
     // 레코드 대조(SR-D13): 등록한 클래스마다 탐침 객체로 본다 — 어긋나면 등록을 되돌린다. 합류는
-    // 등록 runtime이 이미 보았다(같은 bytecode).
-    for (usize at = first; at < classes_.Size() && !joining_; ++at) {
+    // 등록 runtime이 이미 보았다(같은 bytecode). reload의 추가 모듈은 탐침하지 않는다(28장 32.26절
+    // b6-D2 — 탐침은 수집 전까지 instance로 남는다, 32.8절).
+    for (usize at = first; at < classes_.Size() && !joining_ && !reloadRegistering_; ++at) {
         if (auto probed = ProbeDefaults(*classes_[at], reason); !probed) {
             return undo(probed.Error());
         }

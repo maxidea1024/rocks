@@ -132,6 +132,61 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
     return result;
 }
 
+#ifndef VOXEL_TRACE_DIRECTIONAL
+#define VOXEL_TRACE_DIRECTIONAL 0
+#endif
+
+#if VOXEL_TRACE_DIRECTIONAL
+// 6방향 표본이다(36.6d절 BW5d — CPU SampleVoxelDirectionalColor와 같은 규칙). 단계 level(≥ 1)의 축소 영역(단계 level − 1 창
+// 최소부터 축마다 S = 8P voxel)에서 연속 voxel 좌표가 [0, S − 1]이면 진행 방향 부호 쪽 면 셋의 삼선형 값을 |성분| ÷ Σ|성분|로
+// 섞는다. 영역 밖이면 −1이다. 방향 텍스처는 단계 홀짝 둘(voxelDirectionalOdd — 단계 1·3·5·7, voxelDirectionalEven — 2·4·6)이고
+// slab은 (단계 slab × 6 + 면) × S다.
+static const uint VoxelTraceDirectionalFaces = 6u;
+static const uint VoxelTraceDirectionalVoxelsPerPage = 8u;
+
+float VoxelTraceDirectionalColor(uint level, float3 position, float3 direction, out float3 color) {
+    color = float3(0.0, 0.0, 0.0);
+    if (level == 0u) {
+        return -1.0;
+    }
+
+    const uint size = VOXEL_TRACE_PAGES * VoxelTraceDirectionalVoxelsPerPage;
+    const VoxelTraceLevel finer = VoxelTraceLoadLevel(level - 1u);
+    const float voxel = VoxelTraceLoadLevel(level).voxelSize;
+    const float3 u = (position - finer.windowMin) / voxel - 0.5;
+    if (any(u < 0.0) || any(u > float(size - 1u))) {
+        return -1.0;
+    }
+
+    const float3 magnitude = abs(direction);
+    const float total = magnitude.x + magnitude.y + magnitude.z;
+    if (!(total > 0.0)) {
+        return -1.0;
+    }
+
+    const uint levels = VOXEL_TRACE_LEVELS;
+    const bool odd = (level & 1u) != 0u;
+    const uint slab = odd ? (level - 1u) / 2u : level / 2u - 1u;
+    const uint slabs = odd ? max(1u, levels / 2u) : max(1u, (levels - 1u) / 2u);
+    const float3 dims = float3(float(size), float(size), float(size * VoxelTraceDirectionalFaces * slabs));
+    float opacity = 0.0;
+    [unroll] for (uint axis = 0u; axis < 3u; ++axis) {
+        const float share = magnitude[axis] / total;
+        if (share > 0.0) {
+            const uint face = axis * 2u + (direction[axis] >= 0.0 ? 0u : 1u);
+            const float zBase = float((slab * VoxelTraceDirectionalFaces + face) * size);
+            const float3 uvw = (float3(u.x, u.y, zBase + u.z) + 0.5) / dims;
+            const float4 value = odd ? voxelDirectionalOdd.SampleLevel(voxelDirectionalOddSampler, uvw, 0)
+                                     : voxelDirectionalEven.SampleLevel(voxelDirectionalEvenSampler, uvw, 0);
+            color += share * value.rgb;
+            opacity += share * value.a;
+        }
+    }
+
+    return opacity;
+}
+#endif
+
 float VoxelTraceOpacity(uint level, float3 position) {
     float3 color;
     return VoxelTraceOpacityColor(level, position, color);
@@ -161,7 +216,20 @@ float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAng
         float sampled = -1.0;
         float3 color = float3(0.0, 0.0, 0.0);
         [loop] for (; level < levels; ++level) {
+#if VOXEL_TRACE_DIRECTIONAL
+            // 위 단계의 축소 영역은 방향 값(36.6d절 BW5d), 그 밖은 무방향 표본이다. HLSL ?:는 양쪽을 다
+            // 계산하므로 if로 끔일 때 방향 표본을 읽지 않는다.
+            sampled = -1.0;
+            if (VOXEL_TRACE_DIRECTIONAL_ON && level >= 1u) {
+                sampled = VoxelTraceDirectionalColor(level, position, direction, color);
+            }
+
+            if (sampled < 0.0) {
+                sampled = VoxelTraceOpacityColor(level, position, color);
+            }
+#else
             sampled = VoxelTraceOpacityColor(level, position, color);
+#endif
             if (sampled >= 0.0) {
                 break;
             }

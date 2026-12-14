@@ -27,7 +27,8 @@
 | 언어 전환 재해석 | 같은 Format Text를 en → ko로 풀면 복수형·조사가 다시 골라짐 |
 | 낡음·없음 진단 | revision 다름 stale, id 없음 missing, (언어, id)당 로그 한 번 |
 | 해석 문맥(LZ1e) | `Source()`는 revision 1·빈 사슬·진단 없음, 기본 생성 문맥은 `ResolveText` InvalidArgument, `Create`마다 새 revision·사슬 사본 보관, 사슬 9단계·무효 catalog 거부, 사슬 조회(앞 단계 우선, 앞의 낡은 번역이 뒤의 맞는 번역을 가리지 않음, stale·missing 하나씩), 작업량, 할당 실패마다 남는 것 없음, 여러 스레드 복사 뒤 해제, 원문 공급자 알림 없음 |
-| pseudo | 변환 golden, 인자 자리·리치 텍스트 태그·Markdown 문법·Invariant 유지, 출시 빌드 `Unsupported` |
+| pseudo(LZ3g) | `IsPseudoCulture`(`pseudo`·`en-XA`·`PSEUDO`·`en_xa` 참, `en`·`en-US`·`ps`·`en-Latn-XA` 거짓), 문맥(`IsPseudo`·`Culture`, 사슬 있으면 InvalidArgument, 출시 빌드 Unsupported — 런타임 `IsReleaseBuild` 분기, 관찰자 불리지 않음), 변환 golden(글자 표 16자, `!` 채움 `ceil(30%)`이 `]` 앞, 빈 원문 빈 결과, 비ASCII 그대로), 그대로 두는 것(인자 값·숫자·`#`·조사·값 없는 인자 자리, Invariant·`FromValue`·Integer, Invariant pattern의 Format, 리치 텍스트 태그·속성·`</>`·자체 닫힘, 엔티티, 링크 주소·URL·자동 링크, 태그 안 인자 `<a href="{Url}">`), 조각 경계(조각 끝 `<` 뒤 인자 태그 이름, 인자 값 뒤 `](`·URL 경계, `<-` 화살표는 글자), 256 byte 넘는 조각 경계의 비ASCII(서식·틀린 문구 두 경로), 중첩 대괄호(인자 Localized), select selector는 바꾸지 않음(고른 case 같음), 서식 오류 데이터 문구도 변환, Markdown(제목·인용·목록·번호 목록·작업 목록·표 첫 `\|`, 여러 줄의 첫 줄 펜스·구분선 앞 빈 줄, 끝 펜스·setext 밑줄·앞이나 끝이 `\|`인 표 행 뒤 빈 줄, 한 줄 `\| Pause`·`~~~ Wave`는 나누지 않음, CRLF) — 바꾼 글을 md4c로 다시 읽어 블록 구조가 원문과 같음(끝·첫 줄 분리는 문단 하나만 더, 한 문단의 두 문구 채움이 취소선이 아님), 한도(바꾼 결과 기준 출력·work CapacityExceeded) |
+| pseudo TextService(LZ3g) | `SetCulture("pseudo")`·`("en-XA")`가 폴더 없이 게시(revision 알림, `Culture()`, `en-XA` 번역 파일 있어도 읽지 않음, 누락 카운터 0), 출시 빌드 Unsupported·지금 문맥 유지, pseudo에서 앞 언어 폴더 변경은 관련 아님·원문 폴더 변경은 재게시, 처음 고르기 명령줄 `--culture=pseudo`·설정 `en-XA`·OS 첫 언어 `en-XA` 선택, 출시 빌드는 명령줄 Error·OS 목록 Info 뒤 다음 |
 | 컴파일 시간 | `Loc` 1만 개 TU 측정값 기록, 최대 길이 원문이 constexpr step 기본 한도 안 |
 
 ### 10.2 TextCatalog (LZ3)

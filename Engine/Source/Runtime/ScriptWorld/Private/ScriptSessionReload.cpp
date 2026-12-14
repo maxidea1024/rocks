@@ -1,10 +1,13 @@
 #include <ScriptWorld/ScriptSession.h>
 
+#include "ScriptSessionCVars.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 
 // ScriptSession의 reload 요청·적용이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D6·
-// a-D8): 요청 한 칸을 프레임 끝(묶였으면)이나 BindWorld(묶이지 않았으면)가 적용한다.
+// a-D8, 모듈 목록 변경 32.26절 b6-D6): 요청 한 칸을 프레임 끝(묶였으면)이나 BindWorld(묶이지
+// 않았으면)가 적용한다.
 namespace rocks {
 
 namespace {
@@ -64,58 +67,153 @@ Result<void> ScriptSession::ApplyPendingReload() noexcept {
     pendingReload_ = Array<const sparks::BytecodeModule*>(*allocator_);
     reloadReason_.Clear();
 
-    // 경로마다 요청 모듈을 찾는다(경로 집합이 같아야 한다 — 추가·삭제는 EI6b).
-    Array<const sparks::BytecodeModule*> ordered(*allocator_);
-    if (!ordered.TryResize(modules_.Size())) {
+    const auto reject = [&](ErrorCode error) noexcept {
+        Log::Error(LogScriptSessionReload,
+                   "Sparks reload rejected ({Error}): {Reason}; previous revision kept",
+                   ErrorCodeName(error), reloadReason_.View());
+        return FinishReload(error, ScriptReloadReport{});
+    };
+    const auto outOfMemory = [&]() noexcept {
         reloadReason_.Append("the reload ran out of memory");
         return FinishReload(ErrorCode::OutOfMemory, ScriptReloadReport{});
-    }
-
-    bool matched = program.Size() == modules_.Size();
-    for (usize at = 0; at < modules_.Size() && matched; ++at) {
-        const StringView path = SessionReloadPath(*modules_[at]);
-        usize found = 0;
-        for (const sparks::BytecodeModule* module : program) {
-            if (!path.IsEmpty() && SessionReloadPath(*module) == path) {
-                ordered[at] = module;
-                ++found;
-            }
+    };
+    // 요청은 프로그램의 모듈 전체다(28장 32.26절 b6-D1): 경로가 없거나 겹치면 거부다.
+    for (usize asked = 0; asked < program.Size(); ++asked) {
+        const StringView path = SessionReloadPath(*program[asked]);
+        if (path.IsEmpty()) {
+            reloadReason_.AppendFormat("requested module {} has no path", asked);
+            return reject(ErrorCode::InvalidArgument);
         }
 
-        matched = found == 1;
+        for (usize other = 0; other < asked; ++other) {
+            if (SessionReloadPath(*program[other]) == path) {
+                reloadReason_.AppendFormat("module '{}' is requested twice", path);
+                return reject(ErrorCode::InvalidArgument);
+            }
+        }
     }
 
-    if (!matched) {
-        reloadReason_.AppendFormat("the module list changed ({} modules now, {} requested, or a "
-                                   "path is missing, repeated or empty)",
-                                   modules_.Size(), program.Size());
-        Log::Error(LogScriptSessionReload,
-                   "Sparks reload rejected (InvalidArgument): {Reason}; previous revision kept",
-                   reloadReason_.View());
-        return FinishReload(ErrorCode::InvalidArgument, ScriptReloadReport{});
+    // 지금 모듈마다 새 bytecode(지울 모듈은 null)와 요청 모듈마다 지금 번호(추가는 NoModule)다.
+    constexpr usize NoModule = ~usize(0);
+    Array<const sparks::BytecodeModule*> fresh(*allocator_);
+    Array<usize> current(*allocator_);
+    if (!fresh.TryResize(modules_.Size()) || !current.TryResize(program.Size())) {
+        return outOfMemory();
+    }
+
+    for (usize asked = 0; asked < program.Size(); ++asked) {
+        current[asked] = NoModule;
+    }
+
+    for (usize at = 0; at < modules_.Size(); ++at) {
+        const StringView path = SessionReloadPath(*modules_[at]);
+        if (path.IsEmpty()) {
+            reloadReason_.Append("a session module has no path; a reload matches modules by path");
+            return reject(ErrorCode::InvalidArgument);
+        }
+
+        fresh[at] = nullptr;
+        for (usize asked = 0; asked < program.Size(); ++asked) {
+            if (SessionReloadPath(*program[asked]) == path) {
+                fresh[at] = program[asked];
+                current[asked] = at;
+            }
+        }
+    }
+
+    // 새 목록(b6-D6): runtime에 등록한 남는 모듈(지금 순서) → 묶였으면 추가 모듈(프로그램 순 —
+    // runtime이 등록한다) → 등록하지 않은 남는 모듈과, 묶이지 않았으면 추가 모듈(프로그램 순 — 다음
+    // 묶기가 import 순으로 등록한다).
+    const bool bound = runtime_ && world_ != nullptr;
+    Array<const sparks::BytecodeModule*> next(*allocator_);
+    if (!next.TryReserve(program.Size())) {
+        return outOfMemory();
+    }
+
+    for (usize at = 0; at < registered_; ++at) {
+        if (fresh[at] != nullptr) {
+            static_cast<void>(next.TryPushBack(fresh[at]));
+        }
+    }
+
+    const usize kept = next.Size();
+    for (usize asked = 0; asked < program.Size() && bound; ++asked) {
+        if (current[asked] == NoModule) {
+            static_cast<void>(next.TryPushBack(program[asked]));
+        }
+    }
+
+    const usize registered = runtime_ ? next.Size() : 0;
+    for (usize asked = 0; asked < program.Size(); ++asked) {
+        const bool tail = current[asked] == NoModule ? !bound : current[asked] >= registered_;
+        if (tail) {
+            static_cast<void>(next.TryPushBack(program[asked]));
+        }
     }
 
     ScriptReloadReport report;
     if (runtime_) {
+        // `@cvar` 거울은 모듈 bytecode를 가리킨다(25.9절 d4-D3) — 새 bytecode 모듈(바뀐·추가)의
+        // 변수는 링크 전에 등록하고(같은 이름·종류면 같은 번호), runtime이 거부하면 그 거울을 빼고,
+        // 성공하면 옛 bytecode의 거울을 뺀다. 적용은 설정 World가 있을 때다(프레임 끝·BindWorld —
+        // 설정 문맥이 없는 World면 RegisterModule이 WrongContext다).
+        Array<const sparks::BytecodeModule*> declared(*allocator_);
+        const auto undeclare = [&]() noexcept {
+            for (const sparks::BytecodeModule* module : declared) {
+                cvars_->DropModule(*module);
+            }
+        };
+        if (!declared.TryReserve(registered)) {
+            return outOfMemory();
+        }
+
+        // 바뀐 등록 모듈(지금 번호 순)과 추가 등록 모듈(새 목록의 kept 뒤)이다.
+        for (usize step = 0; step < registered_ + (registered - kept); ++step) {
+            const sparks::BytecodeModule* const prior =
+                step < registered_ ? modules_[step] : nullptr;
+            const sparks::BytecodeModule* const module =
+                step < registered_ ? fresh[step] : next[kept + step - registered_];
+            if (module == nullptr || module == prior) {
+                continue;
+            }
+
+            if (auto registeredCVars = cvars_->RegisterModule(*module, reloadReason_);
+                !registeredCVars) {
+                undeclare();
+                return reject(registeredCVars.Error());
+            }
+
+            static_cast<void>(declared.TryPushBack(module));
+        }
+
         // runtime에 등록한 앞부분만 runtime이 바꾼다(묶이지 않은 동안 더한 뒷부분은 다음 묶기가
-        // 새 bytecode로 등록한다).
-        auto applied = runtime_->ReloadModules(ordered.View().Left(registered_), pendingExecutions_,
+        // 새 bytecode로 등록한다). 지금 등록 모듈 중 새 목록에 없는 것은 runtime이 지운다.
+        auto applied = runtime_->ReloadModules(next.View().Left(registered), pendingExecutions_,
                                                reloadReason_);
         if (!applied) {
+            undeclare();
             return FinishReload(applied.Error(), ScriptReloadReport{});
         }
 
         report = applied.Value();
+        for (usize at = 0; at < registered_ && cvars_; ++at) {
+            if (fresh[at] != modules_[at]) {
+                cvars_->DropModule(*modules_[at]);
+            }
+        }
     } else {
         for (usize at = 0; at < modules_.Size(); ++at) {
-            report.modules += modules_[at] != ordered[at] ? 1u : 0u;
+            report.modules += fresh[at] != nullptr && fresh[at] != modules_[at] ? 1u : 0u;
+            report.removedModules += fresh[at] == nullptr ? 1u : 0u;
+        }
+
+        for (usize asked = 0; asked < program.Size(); ++asked) {
+            report.addedModules += current[asked] == NoModule ? 1u : 0u;
         }
     }
 
-    for (usize at = 0; at < modules_.Size(); ++at) {
-        modules_[at] = ordered[at];
-    }
-
+    modules_ = Move(next);
+    registered_ = registered;
     return FinishReload(ErrorCode::None, report);
 }
 
