@@ -36,9 +36,6 @@ public:
     virtual Result<void> ShapeRuns(Allocator& allocator, TextLabel& label, StringView plain,
                                    Span<const TextShapeRun> runs,
                                    const ParagraphShapeOptions& options) noexcept;
-    // 말줄임표도 본문과 같은 글꼴·크기·아틀라스에서 얻는다. 한 줄·폭 있는 "…"가 아니면
-    // InvalidArgument다.
-    Result<SharedPtr<TextLabel>> ShapeEllipsis(Allocator& allocator, float fontSize) noexcept;
     // fontSize 글꼴의 줄 높이다(공백 하나를 셰이핑해 잰다 — 빈 편집기의 caret·높이가 글자가 있을
     // 때와 같게, Docs/Design/UiToolkit 22.5절). 셰이핑 실패는 그 오류, 줄 높이가 양의 유한수가
     // 아니면 InvalidArgument다.

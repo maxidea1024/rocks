@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
+#include <Core/Optional.h>
 #include <Core/Diagnostics/RingLogSink.h>
 #include <Core/Text/String.h>
 #include <Localization/Loc.h>
@@ -138,6 +139,9 @@ public:
 
 protected:
     void ApplyStyles(const UiHostServices& host) noexcept override;
+    // 글꼴 언어가 바뀌었으면(셰이퍼 세대) 행 높이를 새 글꼴로 다시 재고 보이는 행을 다시
+    // 셰이핑한다(행은 묶지 않은 값 레이블이다 — Docs/Design/Localization 9.3절 LZ3f4).
+    void ApplyTextContext(const UiHostServices& host) noexcept override;
     // 붙은 창의 Application에서 다시 읽기 타이머를 시작한다(창이 바뀌면 다시).
     void OnUiHostServicesChanged() noexcept override;
 
@@ -176,6 +180,9 @@ private:
     void ResetLines() noexcept;
     // 거르기·검색으로 보이는 줄을 다시 고르고 목록을 갱신한다. forceTail이면 끝으로 간다.
     void Refilter(bool forceTail) noexcept;
+    // 목록 행을 다시 묶는다(보이는 줄·스타일·글꼴 언어가 바뀐 뒤). 목록 Refresh가 지운 범위
+    // 기준(anchor — 갱신 전에 읽은 값)을 되살리고, 끝을 따라가는 중이면 끝으로 간다.
+    void RefreshRows(Optional<uint64> anchor) noexcept;
     bool Passes(const Line& line) const noexcept;
     // 줄의 행 글자를 out에 쓴다("[분류] " + 첫 줄, 이어지는 줄은 그대로, 탭은 공백 넷).
     Result<void> LineText(const Line& line, String& out) const noexcept;
@@ -220,6 +227,8 @@ private:
     // 이 보기에서 지운 마지막 순서 번호다(ClearLog — 이하 항목은 보이지 않는다).
     uint64 clearedThrough_ = 0;
     float rowHeight_ = 0;
+    // 행 높이를 잰 셰이퍼 세대다(TextShaper::ShapingGeneration — 다르면 글꼴 언어가 바뀐 것이다).
+    uint64 rowGeneration_ = 0;
     // 사용자 스크롤 판정이다: 마지막으로 본 목록 위치와, 우리가 끝으로 보낸 뒤 아직 배치되지
     // 않았는지.
     double lastOffset_ = 0;

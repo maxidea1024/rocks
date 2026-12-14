@@ -10,6 +10,7 @@
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -172,15 +173,12 @@ Result<SharedPtr<Element>> SearchableComboBox::MakeOption(usize index) noexcept 
         return Result<SharedPtr<Element>>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
+    // 항목은 값이지만 묶는다 — 목록 행(트리 안)이라 글꼴 언어가 바뀌면 스스로 다시
+    // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4). Text 할당 실패는 InvalidArgument로 온다.
+    auto label =
+        MakePlainLabel(allocator_, shaper_, Text::FromValue(options_[index].View()), fontSize_);
     if (!label) {
         return Result<SharedPtr<Element>>::Failure(label.Error());
-    }
-
-    auto shaped =
-        shaper_->Shape(*label.Value(), Text::FromValue(options_[index].View()), fontSize_);
-    if (!shaped) {
-        return Result<SharedPtr<Element>>::Failure(shaped.Error());
     }
 
     return Result<SharedPtr<Element>>::Success(label.Value());

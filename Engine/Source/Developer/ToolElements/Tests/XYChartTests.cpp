@@ -320,6 +320,60 @@ TEST(ToolElements_XYChartNamesFollowTheHostLanguage) {
     app.Shutdown();
 }
 
+// 값 레이블(눈금·판독)은 묶지 않았지만 글꼴 언어가 바뀌면(셰이퍼 세대) 같은 글자도 새 글리프로
+// 다시 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4). 세대가 그대로인 다음 문구 적용은 값
+// 레이블을 다시 셰이핑하지 않는다.
+TEST(ToolElements_XYChartValuesFollowTheFontLanguage) {
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    constexpr float size = 8;
+    auto chart = SharedPtr<XYChart>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(chart && chart.Value()->Initialize({.title = ChartTestTitle, .fontSize = size}));
+    auto series = chart.Value()->AddSeries(ChartTestSeries, ChartSeriesKind::Line);
+    REQUIRE(series);
+    const ChartPoint points[] = {{0, 1}, {1, 2}};
+    REQUIRE(chart.Value()->SetSeriesPoints(series.Value(), points, 1));
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(chart.Value());
+    const auto paint = [&]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(ChartViewport, {}), 1));
+    };
+
+    REQUIRE(paint());
+    chart.Value()->SetReadoutX(1.0);
+    REQUIRE(paint());
+    const ChartOverlay* overlay = nullptr;
+    for (usize i = 0; i < chart.Value()->ChildCount() && !overlay; ++i) {
+        overlay = ElementCast<ChartOverlay>(chart.Value()->ChildAt(i));
+    }
+
+    const TextLabel* tick = chart.Value()->YTickLabel(0);
+    REQUIRE(overlay && tick && !tick->ShapedClusters().IsEmpty());
+    const TextLabel& readout = *overlay->Label();
+    REQUIRE(!readout.ShapedClusters().IsEmpty());
+    String tickText(allocator);
+    String readoutText(allocator);
+    REQUIRE(tickText.TryAssign(tick->GetText()) && readoutText.TryAssign(readout.GetText()));
+    CHECK(tick->ShapedClusters()[0].advance == size * DefaultTestAdvanceScale);
+    CHECK(readout.ShapedClusters()[0].advance == size * DefaultTestAdvanceScale);
+
+    SwitchTestFontLanguage(app, *shaper.Value());
+    REQUIRE(paint());
+    CHECK(tick->GetText() == tickText.View() && readout.GetText() == readoutText.View());
+    CHECK(tick->ShapedClusters()[0].advance == size * SwitchedTestAdvanceScale);
+    CHECK(readout.ShapedClusters()[0].advance == size * SwitchedTestAdvanceScale);
+
+    const uint32 after = shaper.Value()->shapeCalls;
+    app.InvalidateTextShaping();
+    REQUIRE(paint());
+    CHECK(shaper.Value()->shapeCalls == after);
+    app.Shutdown();
+}
+
 // sparkline: 자료에 맞춰 줄이고, 접근성 요약은 마지막·최소·최대다.
 TEST(ToolElements_SparklineSummarizes) {
     SystemAllocator allocator;
