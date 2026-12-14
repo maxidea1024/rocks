@@ -141,6 +141,13 @@ CommandResult PlacementMenus::PlaceActor(Allocator& allocator,
                                          const LevelEditorMenuContext& context,
                                          TypeId type) noexcept {
     String typeName(allocator);
+    return PlaceNamed(allocator, context, type, typeName);
+}
+
+CommandResult PlacementMenus::PlaceNamed(Allocator& allocator,
+                                         const LevelEditorMenuContext& context, TypeId type,
+                                         String& typeName) noexcept {
+    typeName.Clear();
     if (context.types == nullptr) {
         Log::Warning(LogLevelEditor, "Placing an actor needs the type registry");
     } else if (auto named = PlacementMenuToolName(*context.types, type, typeName); !named) {
@@ -233,13 +240,18 @@ Result<void> PlacementMenus::FillCategories(ui::MenuBuilder& menu,
             continue;
         }
 
+        // 쥐는 값이 inline 한도에 꼭 맞는다 — 문맥이 커져도 되게 allocator에 만든다.
         const LevelEditorMenuContext captured = context;
         const PlacementCategory category = entry.category;
-        menu.AddSubMenu(
-            Text(entry.label),
-            ui::MenuFill::CreateLambda([self, captured, category](ui::MenuBuilder& sub) noexcept {
+        auto fill = ui::MenuFill::TryCreateLambda(
+            allocator_, [self, captured, category](ui::MenuBuilder& sub) noexcept {
                 return self->FillCategory(sub, captured, category);
-            }));
+            });
+        if (!fill) {
+            return Result<void>::Failure(fill.Error());
+        }
+
+        menu.AddSubMenu(Text(entry.label), Move(fill.Value()));
     }
 
     return Result<void>::Success();
@@ -283,7 +295,8 @@ Result<void> PlacementMenus::AddItems(ui::MenuBuilder& menu, const LevelEditorMe
 }
 
 void PlacementMenus::PlaceFromMenu(const LevelEditorMenuContext& context, TypeId type) noexcept {
-    const CommandResult placed = PlaceActor(allocator_, context, type);
+    String typeName(allocator_);
+    const CommandResult placed = PlaceNamed(allocator_, context, type, typeName);
     if (!placed.IsSuccess()) {
         // UE도 배치 실패는 로그만 남긴다(대화상자 없음 — 36.3절 17).
         Log::Warning(LogLevelEditor, "The actor could not be placed ({Status}, {Issue}, {Error})",
@@ -292,15 +305,8 @@ void PlacementMenus::PlaceFromMenu(const LevelEditorMenuContext& context, TypeId
         return;
     }
 
-    String typeName(allocator_);
-    Result<void> named = context.types != nullptr
-                             ? PlacementMenuToolName(*context.types, type, typeName)
-                             : Result<void>::Failure(ErrorCode::NotReady);
-    if (!named) {
-        Log::Warning(LogLevelEditor,
-                     "The placed actor type could not be added to the recently placed list "
-                     "({Error})",
-                     ErrorCodeName(named.Error()));
+    // 이름을 읽지 못했으면 PlaceNamed가 이미 알렸다(최근 목록에 넣지 않는다).
+    if (typeName.IsEmpty()) {
         return;
     }
 
@@ -382,8 +388,23 @@ bool PlacementMenus::AttachSettings(const LevelEditorMenuContext& context) noexc
         return false;
     }
 
-    // 붙이기 실패는 PlacementPreferences가 알린다(그때는 자기 값만 쓴다).
-    return preferences_.Attach(*context.settings, platform::PhysicalFileSystem()).IsOk();
+    if (settingsUnavailable_) {
+        return false;
+    }
+
+    // 붙이기 실패는 PlacementPreferences가 알린다 — 메뉴를 열 때마다 되풀이하지 않게 그 뒤로는
+    // 메모리 값만 쓴다.
+    auto attached = preferences_.Attach(*context.settings, platform::PhysicalFileSystem());
+    if (!attached) {
+        settingsUnavailable_ = true;
+        Log::Info(LogLevelEditor,
+                  "The placement menus keep the recently placed list in memory from now on "
+                  "({Error})",
+                  ErrorCodeName(attached.Error()));
+        return false;
+    }
+
+    return true;
 }
 
 } // namespace rocks::editor

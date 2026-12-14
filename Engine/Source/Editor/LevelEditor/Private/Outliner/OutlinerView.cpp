@@ -317,15 +317,13 @@ void OutlinerView::OnSelectionChanged(const SelectionSet&, const SelectionEvent&
         return;
     }
 
+    // 화면 트리에 붙지 않았으면(탭 숨김) 요청을 남긴다 — 다음 프레임 일·FlushRebuild가 한다(UE도
+    // 요청으로 남긴다).
     revealSelectionPending_ = true;
-    if (auto started = StartFrameWork(); !started) {
-        // 화면 트리에 붙지 않았으면(탭 숨김) 굴릴 행이 없다.
-        revealSelectionPending_ = false;
-        if (started.Error() != ErrorCode::NotReady) {
-            Log::Warning(LogLevelEditor,
-                         "The Outliner could not schedule showing the selection ({Error})",
-                         ErrorCodeName(started.Error()));
-        }
+    if (auto started = StartFrameWork(); !started && started.Error() != ErrorCode::NotReady) {
+        Log::Warning(LogLevelEditor,
+                     "The Outliner could not schedule showing the selection ({Error})",
+                     ErrorCodeName(started.Error()));
     }
 }
 

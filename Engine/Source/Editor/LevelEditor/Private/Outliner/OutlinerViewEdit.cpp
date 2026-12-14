@@ -1,7 +1,6 @@
 #include "OutlinerView.h"
 
 #include "OutlinerLevelTarget.h"
-
 #include "OutlinerMenus.h"
 #include "OutlinerRow.h"
 #include "OutlinerViewWarnings.h"
@@ -178,10 +177,37 @@ void OutlinerView::SyncTreeSelection() noexcept {
 }
 
 void OutlinerView::RevealLastSelected() noexcept {
-    Array<uint64> keys(allocator_);
-    if (DocumentSelectionKeys(keys) && !keys.IsEmpty()) {
-        RevealKey(keys[keys.Size() - 1]);
+    if (document_ == nullptr || !tree_) {
+        return;
     }
+
+    const Span<const ObjectHandle> selected = document_->Selection().Elements();
+    if (selected.IsEmpty()) {
+        return;
+    }
+
+    const uint32 index = model_.FindByActor(selected[selected.Size() - 1]);
+    if (index == OutlinerNoItem) {
+        return;
+    }
+
+    // 접힌 조상을 펼친 뒤 굴린다(UE SSceneOutliner::ScrollItemIntoView — 부모를 펼친다). 펼치면
+    // 숨어 있던 선택이 보이므로 트리 선택을 다시 맞춘다. 검색에 빠진 항목은 보일 행이 없다.
+    bool expanded = false;
+    for (uint32 parent = model_.Item(index).parent; parent != OutlinerNoItem;
+         parent = model_.Item(parent).parent) {
+        const uint64 key = model_.Item(parent).key;
+        if (!tree_->IsExpanded(key)) {
+            WarnOutlinerFailure(tree_->SetExpanded(key, true), "expand a selected actor's parent");
+            expanded = true;
+        }
+    }
+
+    if (expanded) {
+        SyncTreeSelection();
+    }
+
+    RevealKey(model_.Item(index).key);
 }
 
 void OutlinerView::RunSelectionReveal() noexcept {

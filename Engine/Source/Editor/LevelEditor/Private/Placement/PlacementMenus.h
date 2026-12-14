@@ -60,6 +60,9 @@ public:
                                     TypeId type) noexcept;
 
 private:
+    // PlaceActor와 같고, 읽은 도구 이름을 typeName에 남긴다(메뉴 동작이 Recent에 쓴다).
+    static CommandResult PlaceNamed(Allocator& allocator, const LevelEditorMenuContext& context,
+                                    TypeId type, String& typeName) noexcept;
     Result<void> FillPlaceActors(ui::MenuBuilder& menu, const MenuFillContext& fill) noexcept;
     Result<void> FillRecent(ui::MenuBuilder& menu, const MenuFillContext& fill) noexcept;
     Result<void> FillOutliner(ui::MenuBuilder& menu, const MenuFillContext& fill) noexcept;
@@ -84,6 +87,9 @@ private:
     PlacementPreferences preferences_;
     // 문맥에 설정이 없음을 알렸는지다(한 번만 Info).
     bool settingsMissingNoted_ = false;
+    // 설정에 붙지 못했다(설정 struct 미등록·다른 문맥 — 붙이기 Warning은 한 번, 그 뒤로는 메모리
+    // 값만 쓴다).
+    bool settingsUnavailable_ = false;
 };
 
 } // namespace rocks::editor
