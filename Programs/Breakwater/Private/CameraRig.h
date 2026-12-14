@@ -65,6 +65,11 @@ public:
         view_ = {-3460, -3670, 497, -5, 82, 83};
     }
 
+    void Paving() noexcept {
+        Citadel(18, false);
+        view_ = {-3595, -3570, 475, -22, 97, 79};
+    }
+
     void Pennant() noexcept {
         Citadel(42, false);
         view_ = {700, 1400, 5650, 3, -41, 38};

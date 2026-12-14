@@ -31,6 +31,8 @@ def cook(commandlet, citadel=False):
         "Atlantic",
     )
     if citadel:
+        from ground_marks import import_marks
+
         assets = ("Citadel", "Wilds", "Vault")
     sources = [project / "Sources" / f"SM_{part}.glb" for part in assets]
     sources.append(project / "Sources" / ("SK_Ashwing.glb" if citadel else "SK_Keeper.glb"))
@@ -44,6 +46,8 @@ def cook(commandlet, citadel=False):
         else:
             options = ["--importer=gltf_skeletal_mesh"] if path.stem.startswith("SK_") else []
             run("asset-import", asset, str(path), *options)
+    if citadel:
+        import_marks(commandlet, project)
     run("asset-cook", "--profile=Windows")
 
 

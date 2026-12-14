@@ -27,6 +27,7 @@
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace breakwater {
 
@@ -93,6 +94,157 @@ Result<void> AnimatedMesh(World& world, const AssetLoader& loader, StringView me
             return component.SetAnimationToPlay(idle);
         },
         handle);
+}
+
+// 지도에서 잡은 투영 중심과 크기(m), 동쪽 기준 방위(도)다.
+// 다리와 시장의 포석은 높이가 다르므로 두 곳에서 같은 재질을 쓰더라도 깊이를 따로 잡는다.
+struct StreetMark {
+    double east, north, height;
+    double length, width, angle;
+    double rise, crossfall;
+    double halfDepth;
+};
+
+Result<void> DressStreets(World& world, const AssetLoader& loader) noexcept {
+    auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
+    if (!scene) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+    const auto project = [&](StringView path, int32 order,
+                             Span<const StreetMark> marks) noexcept -> Result<void> {
+        auto material = loader.FindByPath(path);
+        if (!material) {
+            return Result<void>::Failure(material.Error());
+        }
+        for (const auto& mark : marks) {
+            const double radians = mark.angle * 0.017453292519943295;
+            const double s = sin(radians), c = cos(radians);
+            const double u = mark.length * 50, v = mark.width * 50;
+            // X를 아래로 투영하고 Z와 Y에 각각 U와 V를 놓는다. 포장 경사를 따라
+            // 얇게 기울인 상자만 사용해 가판과 수레에 잘못 찍히지 않도록 한다.
+            render::RenderDecalDesc desc;
+            desc.decalToWorld = Mat4d::FromRows(
+                Vec4d(0, 0, -100 * mark.halfDepth, 0), Vec4d(-v * c, v * s, v * mark.crossfall, 0),
+                Vec4d(u * s, u * c, u * mark.rise, 0),
+                Vec4d(mark.north * 100, mark.east * 100, mark.height * 100, 1));
+            desc.sortOrder = order;
+            desc.fadeScreenSize = 0.047;
+            if (auto added = scene->AddStaticDecal(material.Value(), desc); !added) {
+                return added;
+            }
+        }
+        return Result<void>::Success();
+    };
+    static constexpr StreetMark Wheelwash[] = {
+        {-47, -37.1, 3.075, 7, 2.56, -1, 0.006, 0.131, 0.173},
+        {-40.9, -36.93, 3.169, 7.1, 2.48, 3, 0.029, -0.001, 0.249},
+        {-34.4, -36.9, 3.232, 7.5, 2.56, -3, -0.004, -0.131, 0.161},
+        {-27.9, -37.28, 3.17, 7.4, 2.48, -1, -0.019, -0.018, 0.255},
+        {-21.2, -37.05, 3.068, 7.45, 2.56, 5, -0.013, 0.13, 0.177},
+        {-15.1, -36.8, 3.11, 6.5, 2.58, 1, 0.031, 0.043, 0.24},
+        {-1.5, -37.02, 5.18, 7.7, 2.48, 1, 0, 0, 0.062},
+        {5, -36.94, 5.18, 6.8, 2.5, 1, 0, 0, 0.062},
+        {16.3, -37.1, 5.18, 7.65, 2.46, -3, 0, 0, 0.062},
+        {23.5, -37, 5.18, 7.65, 2.5, 4, 0, 0, 0.062},
+        {-19.7, -46.1, 3.381, 7, 2.34, 83, 0.086, -0.025, 0.205},
+        {-17.9, -57.5, 2.996, 7, 2.36, 98, -0.087, 0.022, 0.186},
+        {-35, -63, 2.873, 7.2, 2.5, 96, 0.067, -0.01, 0.233},
+    };
+    if (auto result = project("/Game/Breakwater/M_Wheelwash", 0, Span<const StreetMark>(Wheelwash));
+        !result) {
+        return result;
+    }
+    static constexpr StreetMark HoofTrail[] = {
+        {-43.3, -37, 3.112, 5.8, 1.4, 4, 0.02, 0.07, 0.15},
+        {-37.8, -36.67, 3.242, 6.1, 1.51, 1, 0.029, -0.086, 0.155},
+        {-32.6, -36.88, 3.263, 5.7, 1.41, -5, -0.02, -0.123, 0.119},
+        {-27.4, -37.3, 3.17, 6.2, 1.5, -4, -0.019, -0.001, 0.165},
+        {-23.2, -37.43, 3.105, 5.4, 1.46, 0, -0.009, 0.111, 0.136},
+        {-16.5, -37.2, 3.125, 6.1, 1.46, 6, 0.01, 0.084, 0.156},
+        {-22.6, -36.3, 2.967, 5.3, 1.31, 51, -0.091, 0.051, 0.098},
+        {-3, -37.02, 5.18, 5.7, 1.33, 4, 0, 0, 0.062},
+        {2.7, -36.91, 5.18, 6.1, 1.5, 0, 0, 0, 0.062},
+        {8.5, -37, 5.18, 6, 1.45, -2, 0, 0, 0.062},
+        {13.6, -37.15, 5.18, 5.5, 1.43, 0, 0, 0, 0.062},
+        {24.2, -37.26, 5.18, 6, 1.4, 179, 0, 0, 0.062},
+        {-20.1, -49, 3.127, 5.5, 1.48, 93, 0.129, 0.008, 0.099},
+        {-18.3, -55, 2.814, 5.6, 1.41, 85, -0.024, 0.054, 0.169},
+    };
+    if (auto result = project("/Game/Breakwater/M_HoofTrail", 1, Span<const StreetMark>(HoofTrail));
+        !result) {
+        return result;
+    }
+    static constexpr StreetMark Threshing[] = {
+        {-37.1, -33.4, 3.494, 2.3, 2.1, 23, 0.072, 0, 0.089},
+        {-34.8, -33.8, 3.57, 2.1, 2.2, 32, 0.039, -0.034, 0.096},
+        {-32.7, -34.6, 3.496, 2.8, 2.2, 17, -0.007, -0.08, 0.103},
+        {-30.65, -34.38, 3.427, 1.6, 1.2, 71, 0.025, -0.08, 0.075},
+        {-28.4, -34.1, 3.247, 2.35, 2.45, 30, -0.074, -0.059, 0.088},
+        {-25.7, -35.08, 3.027, 1.62, 1.47, -12, -0.066, 0.049, 0.083},
+        {-24.4, -33.8, 2.883, 2.1, 2, 26, -0.085, -0.006, 0.081},
+        {-19.35, -34.76, 2.812, 2.5, 2.8, 33, -0.025, 0.079, 0.107},
+        {-33.1, -39.35, 2.98, 2.7, 2.7, 17, 0.045, -0.113, 0.092},
+        {-27.1, -39.6, 3.16, 2.14, 1.96, 83, 0, 0.052, 0.109},
+        {-21.4, -40, 3.401, 2.45, 2.28, 72, -0.101, 0.046, 0.088},
+        {-23.4, -36.8, 3.034, 1.78, 1.52, 65, -0.102, 0.024, 0.08},
+        {-17.2, -38.25, 3.183, 1.39, 1.42, 15, -0.033, 0.095, 0.08},
+        {-38.8, -38.64, 3.107, 2.2, 1.85, 15, -0.003, -0.068, 0.102},
+        {-46.5, -34, 2.757, 2.5, 2.2, 73, -0.044, 0.044, 0.097},
+        {1, -35.94, 5.18, 1.25, 1.14, 35, 0, 0, 0.062},
+        {16.5, -38.21, 5.18, 1.36, 1.14, 57, 0, 0, 0.062},
+    };
+    if (auto result = project("/Game/Breakwater/M_Threshing", 2, Span<const StreetMark>(Threshing));
+        !result) {
+        return result;
+    }
+    static constexpr StreetMark Rainpool[] = {
+        {-33.8, -36.1, 3.379, 2.8, 1.5, -8, -0.02, -0.118, 0.081},
+        {-30.4, -38.17, 3.12, 3.92, 1.54, 7, 0.016, -0.088, 0.124},
+        {-28.82, -37.91, 3.15, 1.28, 1.24, 51, 0.036, -0.03, 0.073},
+        {-25.85, -35.75, 3.053, 3.3, 1.75, 12, -0.066, 0.024, 0.114},
+        {-20.11, -37.74, 3.126, 2.04, 1.34, 163, -0.04, -0.132, 0.07},
+        {-19.5, -37.68, 3.119, 1, 0.83, 61, -0.117, 0.067, 0.067},
+        {-17, -34.4, 2.879, 2.28, 1.46, 42, 0.016, 0.082, 0.084},
+        {-15.7, -36.36, 3.058, 1.5, 1.2, 47, -0.012, 0.07, 0.074},
+        {-40, -38.12, 3.143, 3, 1.58, -1, -0.007, -0.031, 0.119},
+        {-42, -35.2, 3.071, 2, 1.12, -9, 0.078, 0.011, 0.083},
+        {-19.2, -43.6, 3.588, 2.4, 1.53, 71, 0, -0.034, 0.093},
+        {-19.2, -52.7, 2.749, 2.4, 1.49, 82, 0.058, 0.021, 0.09},
+        {-3.3, -38, 5.18, 2.74, 0.99, 8, 0, 0, 0.062},
+        {6.2, -35.95, 5.18, 2.4, 0.85, -4, 0, 0, 0.062},
+        {17.1, -38.04, 5.18, 3.12, 1.24, 5, 0, 0, 0.062},
+        {22.8, -36.21, 5.18, 1.9, 0.95, 3, 0, 0, 0.062},
+    };
+    if (auto result = project("/Game/Breakwater/M_Rainpool", 3, Span<const StreetMark>(Rainpool));
+        !result) {
+        return result;
+    }
+    static constexpr StreetMark Lichen[] = {
+        {-41, -35.38, 3.153, 3.25, 0.97, 4, 0.073, 0.006, 0.154},
+        {-34.18, -35.26, 3.473, 2.55, 1.25, -5, -0.008, -0.099, 0.142},
+        {-31.8, -35.33, 3.424, 1.74, 0.86, 0, -0.039, -0.087, 0.134},
+        {-26.93, -35.43, 3.122, 2.25, 0.95, 2, -0.072, 0.007, 0.145},
+        {-21.13, -35.33, 2.838, 2.91, 0.95, 6, -0.021, 0.099, 0.142},
+        {-17.7, -35.3, 2.899, 2.8, 1.21, -7, 0.054, 0.075, 0.144},
+        {-38.45, -38.73, 3.092, 2.52, 1.14, 2, -0.019, -0.075, 0.154},
+        {-32.71, -38.68, 3.052, 2.1, 0.87, 11, 0.032, -0.124, 0.133},
+        {-28.6, -38.65, 3.12, 1.98, 0.83, 3, 0.024, -0.038, 0.143},
+        {-23.3, -38.62, 3.222, 2.62, 1.14, 3, 0.008, 0.109, 0.149},
+        {-15.4, -38.74, 3.197, 3.4, 0.86, 4, -0.027, 0.051, 0.157},
+        {-4, -38.39, 5.18, 2.45, 0.81, 0, 0, 0, 0.062},
+        {4.5, -38.48, 5.18, 3.2, 0.88, 0, 0, 0, 0.062},
+        {11, -35.48, 5.18, 1.93, 0.74, 7, 0, 0, 0.062},
+        {19.3, -35.61, 5.18, 3.82, 1.12, 2, 0, 0, 0.062},
+        {26.4, -38.4, 5.18, 2.9, 0.84, 0, 0, 0, 0.062},
+        {-19.6, -58.2, 2.979, 2.8, 1.16, 83, -0.121, 0.024, 0.143},
+        {-21.3, -45.5, 3.504, 3.48, 1.1, 98, 0.075, 0.028, 0.164},
+    };
+    if (auto result = project("/Game/Breakwater/M_Lichen", 4, Span<const StreetMark>(Lichen));
+        !result) {
+        return result;
+    }
+    Log::Info(LogStation, "Projected 78 street decals");
+    return Result<void>::Success();
 }
 
 Result<void> Lamp(World& world, Vec3d position, LinearColor color, float lumens, float radius,
@@ -391,6 +543,9 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader, Scene sc
     }
 
     if (scene == Scene::Citadel) {
+        if (auto result = DressStreets(world, loader); !result) {
+            return result;
+        }
         const auto start = DragonAt(0);
         if (auto result = AnimatedMesh(world, loader, "/Game/Breakwater/SK_Ashwing",
                                        "/Game/Breakwater/SK_Ashwing_Animation_0",
