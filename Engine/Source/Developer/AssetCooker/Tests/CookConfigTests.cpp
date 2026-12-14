@@ -4,6 +4,10 @@
 #include <AssetCooker/AssetCooker.module.generated.h>
 #include <AssetCooker/CookConfig.generated.h>
 #include <AssetCooker/CookConfig.h>
+#include <AssetCooker/CookHeaderHashes.h>
+#include <AssetCooker/CookKeys.h>
+#include <AssetCooker/EditorSourceManifest.h>
+#include <TargetProfiles/TargetProfile.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 #include <TestSupport/NFailAllocator.h>
@@ -770,6 +774,110 @@ TEST(CookConfig_TextureProfile) {
         CHECK(engine.textureLodGroups.Find(TextureGroup::ColorLookupTable) == nullptr &&
               FindTextureLodGroup(engine, TextureGroup::ColorLookupTable).maxLodSize == 4096);
     }
+}
+
+// 에디터 원천 매니페스트 머리(Docs/Design/AssetSystem 22.4절 1): 머리 해시는 asset-cook과 같은
+// HashCookHeader(세 Hash 함수와 같음)이고, 항목·artifact 없이 머리 칸이 같은
+// 프로필·설정으로 쿠킹할 때의 값(프로필·설정·엔진 콘텐츠 해시, 셰이더 설정, 쿠커 버전, backend
+// 표)이고 검증을 통과한다. 할당 실패면 그 오류이고 out은 빈 매니페스트다.
+TEST(CookConfig_EditorSourceManifestHeader) {
+    ConfigScene scene;
+    REQUIRE(scene.Ready());
+    CookConfigContext context = scene.Context(scene.env.allocator);
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5",
+                        "{\"graphicsBackends\": [\"D3D12\"], \"previewGraphicsBackends\": "
+                        "[\"Vulkan\"], \"shaderFormats\": {\"D3D12\": {\"formats\": "
+                        "[\"D3D12_SM6\"]}, \"Vulkan\": {\"formats\": [\"VULKAN_SM5\"]}}}"));
+    TargetProfile profile(scene.env.allocator);
+    REQUIRE(scene.Profile("Windows", profile, nullptr));
+    CookSettings settings(scene.env.allocator);
+    REQUIRE(scene.Settings(settings, nullptr));
+    REQUIRE(settings.renderPaths.TryEmplaceBack(scene.env.allocator));
+    REQUIRE(settings.renderPaths[0].TryAssign("ForwardPlus"));
+    EngineContentSettings content(scene.env.allocator);
+    // 엔진 콘텐츠 해시도 할당하도록 필수 에셋 하나를 둔다(해시 할당 실패 주입이 세 해시에 모두
+    // 닿게).
+    REQUIRE(content.requiredAssets.TryEmplaceBack(scene.env.allocator));
+    REQUIRE(content.requiredAssets[0].path.TryAssign("/Engine/Defaults/Material"));
+    REQUIRE(content.requiredAssets[0].id.TryAssign("Material"));
+
+    CookedManifest manifest(scene.env.allocator);
+    REQUIRE(MakeEditorSourceManifest(context, profile, settings, content, manifest));
+    CHECK(manifest.entries.IsEmpty() && manifest.artifacts.IsEmpty());
+    CHECK(manifest.profileId.View() == "Windows");
+    auto hashes = HashCookHeader(context, profile, settings, content);
+    REQUIRE(hashes);
+    CHECK(hashes.Value().profileSettings == HashTargetProfile(context, profile).Value());
+    CHECK(hashes.Value().cookSettings == HashCookSettings(context, settings).Value());
+    CHECK(hashes.Value().engineContentSettings ==
+          HashEngineContentSettings(context, content).Value());
+    CHECK(manifest.profileSettings == hashes.Value().profileSettings);
+    CHECK(manifest.cookSettings == hashes.Value().cookSettings);
+    CHECK(manifest.engineContentSettings == hashes.Value().engineContentSettings);
+    CHECK(manifest.shaderSettings == CookedManifestShaderSettingsOf(profile));
+    CHECK(manifest.cookerVersion == CookerVersion);
+    Array<CookedManifestBackend> backends(scene.env.allocator);
+    REQUIRE(MakeCookedManifestBackends(scene.env.allocator, profile, backends));
+    REQUIRE(manifest.backends.Size() == backends.Size());
+    for (usize index = 0; index < backends.Size(); ++index) {
+        CHECK(manifest.backends[index].name.View() == backends[index].name.View());
+        CHECK(manifest.backends[index].preview == backends[index].preview);
+        CHECK(manifest.backends[index].formats.Size() == backends[index].formats.Size());
+    }
+
+    CHECK(ValidateCookedManifest(manifest, scene.env.allocator).IsOk());
+
+    // 다른 설정이면 머리가 다르다(호스트 프로필과 원천 프로필을 섞지 않는다).
+    REQUIRE(settings.renderPaths.TryEmplaceBack(scene.env.allocator));
+    REQUIRE(settings.renderPaths[1].TryAssign("Deferred"));
+    CookedManifest other(scene.env.allocator);
+    REQUIRE(MakeEditorSourceManifest(context, profile, settings, content, other));
+    CHECK(!(other.cookSettings == manifest.cookSettings));
+
+    test::NFailAllocator failing(scene.env.allocator);
+    bool succeeded = false;
+    uint32 failures = 0;
+    for (uint64 attempt = 1; attempt <= 64 && !succeeded; ++attempt) {
+        CookedManifest target(failing);
+        failing.FailOnAttempt(attempt);
+        auto made = MakeEditorSourceManifest(context, profile, settings, content, target);
+        failing.DisableFailure();
+        if (made) {
+            succeeded = true;
+            continue;
+        }
+
+        ++failures;
+        CHECK(made.Error() == ErrorCode::OutOfMemory);
+        CHECK(target.profileId.IsEmpty() && target.backends.IsEmpty());
+        CHECK(target.cookerVersion == 0);
+    }
+
+    CHECK(succeeded && failures > 0);
+
+    // 해시 할당 실패(문맥 allocator — 세 해시 각각)도 그 오류이고 out은 빈 매니페스트다.
+    test::NFailAllocator hashing(scene.env.allocator);
+    CookConfigContext failingContext = scene.Context(hashing);
+    uint32 hashFailures = 0;
+    bool hashed = false;
+    for (uint64 attempt = 1; attempt <= 1024 && !hashed; ++attempt) {
+        CookedManifest target(scene.env.allocator);
+        hashing.FailOnAttempt(attempt);
+        auto made = MakeEditorSourceManifest(failingContext, profile, settings, content, target);
+        hashing.DisableFailure();
+        if (made) {
+            hashed = true;
+            CHECK(target.cookSettings == other.cookSettings);
+            continue;
+        }
+
+        ++hashFailures;
+        CHECK(made.Error() == ErrorCode::OutOfMemory);
+        CHECK(target.profileId.IsEmpty() && target.backends.IsEmpty());
+    }
+
+    constexpr uint32 HashCount = 3;
+    CHECK(hashed && hashFailures >= HashCount);
 }
 
 } // namespace cook_config_tests_file

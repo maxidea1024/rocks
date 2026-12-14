@@ -503,6 +503,15 @@ public:
     // ShuttingDown, 초기화 전 InvalidArgument.
     Result<AssetManagerPumpResult> Pump(const AssetManagerPumpBudget& budget = {}) noexcept;
 
+    // 로더 항목 표와 AssetManager 표를 한 묶음으로 바꾼다(AS 22.4절 1 — 에디터 원천 준비자가
+    // 쿠킹한 항목을 넘긴다). add는 덧붙이거나 같은 id 칸을 덮고(같은 항목이면 무동작), remove는
+    // 칸을 빈 칸으로 만든다. 칸 번호는 바뀌지 않는다. 예:
+    //   if (auto added = manager.AddEntries(cooked.View(), {}, &diagnostic); !added) { ... }
+    // 오류: 시작 전 InvalidArgument, WrongThread, callback 안 WrongContext, Shutdown 뒤
+    // ShuttingDown, 그 밖은 AssetLoader::PrepareAddEntries와 같다(실패하면 두 표 모두 그대로).
+    Result<void> AddEntries(Span<const CookedManifestEntry> add, Span<const AssetId> remove,
+                            AssetDiagnostic* failure = nullptr) noexcept;
+
     // 상태 표를 채운다. 오류: WrongThread, 할당 실패.
     Result<void> Describe(AssetManagerSnapshot& out) const noexcept;
 

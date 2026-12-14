@@ -471,6 +471,99 @@ const CookedManifestEntry* CookedManifest::Find(AssetId asset) const noexcept {
 
 namespace {
 
+void ClearManifestEntryCopy(CookedManifestEntry& out) noexcept {
+    Allocator& allocator = out.bundles.GetAllocator();
+    out = CookedManifestEntry(allocator);
+}
+
+} // namespace
+
+Result<void> CopyCookedManifestEntry(const CookedManifestEntry& from,
+                                     CookedManifestEntry& out) noexcept {
+    ClearManifestEntryCopy(out);
+    Allocator& allocator = out.bundles.GetAllocator();
+    auto copy = [&]() noexcept -> Result<void> {
+        if (auto assigned = out.pathHint.TryAssign(from.pathHint.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto reserved = out.bundles.TryReserve(from.bundles.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const CookedManifestBundle& bundle : from.bundles) {
+            CookedManifestBundle& target = *out.bundles.TryEmplaceBack(allocator).Value();
+            if (auto assigned = target.name.TryAssign(bundle.name.View()); !assigned) {
+                return assigned;
+            }
+
+            if (auto appended = target.members.TryAppend(bundle.members.View()); !appended) {
+                return appended;
+            }
+        }
+
+        return out.dependencies.TryAppend(from.dependencies.View());
+    };
+    if (auto copied = copy(); !copied) {
+        ClearManifestEntryCopy(out);
+        return copied;
+    }
+
+    out.asset = from.asset;
+    out.type = from.type;
+    out.packageHash = from.packageHash;
+    out.packageBytes = from.packageBytes;
+    out.bulkRawBytes = from.bulkRawBytes;
+    out.sidecarBytes = from.sidecarBytes;
+    out.sidecarHash = from.sidecarHash;
+    out.optionalSidecarBytes = from.optionalSidecarBytes;
+    out.optionalSidecarHash = from.optionalSidecarHash;
+    out.cookKey = from.cookKey;
+    out.flags = from.flags;
+    return Result<void>::Success();
+}
+
+bool SameCookedManifestEntry(const CookedManifestEntry& left,
+                             const CookedManifestEntry& right) noexcept {
+    if (!(left.asset == right.asset) || !(left.type == right.type) ||
+        !(left.pathHint.View() == right.pathHint.View()) ||
+        !(left.packageHash == right.packageHash) || left.packageBytes != right.packageBytes ||
+        left.bulkRawBytes != right.bulkRawBytes || left.sidecarBytes != right.sidecarBytes ||
+        !(left.sidecarHash == right.sidecarHash) ||
+        left.optionalSidecarBytes != right.optionalSidecarBytes ||
+        !(left.optionalSidecarHash == right.optionalSidecarHash) ||
+        !(left.cookKey == right.cookKey) || left.flags != right.flags ||
+        left.bundles.Size() != right.bundles.Size() ||
+        left.dependencies.Size() != right.dependencies.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.bundles.Size(); ++index) {
+        const CookedManifestBundle& a = left.bundles[index];
+        const CookedManifestBundle& b = right.bundles[index];
+        if (!(a.name.View() == b.name.View()) || a.members.Size() != b.members.Size()) {
+            return false;
+        }
+
+        for (usize member = 0; member < a.members.Size(); ++member) {
+            if (!(a.members[member] == b.members[member])) {
+                return false;
+            }
+        }
+    }
+
+    for (usize index = 0; index < left.dependencies.Size(); ++index) {
+        if (!(left.dependencies[index].asset == right.dependencies[index].asset) ||
+            left.dependencies[index].kind != right.dependencies[index].kind) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+namespace {
+
 // 모델 규칙 판정이다: 위반은 CorruptPackage / CorruptData(읽기 — 파싱한 모델의 손상). 공개
 // ValidateCookedManifest·쓰기는 호출자가 넘긴 모델이라 InvalidArgument로 바꾼다(AssetSystem 19장).
 Result<void> ValidateManifestModel(const CookedManifest& manifest, Allocator& scratch,
@@ -596,6 +689,24 @@ Result<void> CheckCookedPathHint(StringView path, Allocator& scratch,
 
 bool Utf8ByteLess(StringView left, StringView right) noexcept {
     return ByteLess(left, right);
+}
+
+Result<void> ValidateCookedManifestEntry(const CookedManifestEntry& entry, uint64 index,
+                                         Allocator& scratch, StringBuilderBase& pathKey,
+                                         AssetDiagnostic* failure) noexcept {
+    auto valid = entry.asset.IsNull()
+                     ? ManifestCorrupt<void>(failure, Field::AssetId, index, entry.asset)
+                     : ValidateEntry(entry, index, scratch, pathKey, failure);
+    // 호출자가 넘긴 모델이라 손상(CorruptData)은 InvalidArgument다(ValidateCookedManifest와 같다).
+    if (!valid && valid.Error() == ErrorCode::CorruptData) {
+        if (failure != nullptr) {
+            failure->error = ErrorCode::InvalidArgument;
+        }
+
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return valid;
 }
 
 Result<void> WriteCookedManifestWithLimit(Allocator& allocator, const CookedManifest& manifest,

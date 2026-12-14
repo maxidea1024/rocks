@@ -1,6 +1,6 @@
 ## 47. UE 실행 기준값 덤프(UP — UD6, UT1 판정)
 
-- 상태: 개정 6(2026-12-15 — UP1a 구현과 리뷰 반영: 덤프 창 DPI를 1로 고정하고 앱 배율 × dpi로 만듦, 부모 없는 Inherit는 LTR(culture 따르기 설정 기본 거짓), 흐름 방향 계산값 cache, 줄 없는 마디 = 접힌 마디 검사, Overlay `zOrder` -1 금지, 차이 표 `*` 항목, UE 가운데 정렬 공식을 Rocks에 맞춤, UE 창 초점은 처리 여부와 관계없음). 개정 5(2026-12-15 — UP1 시작: 속성 대응 표(47.3.1절), 기하는 배치 걸음으로 읽고 접힌 마디는 줄이 없음, DPI 장면의 좌표, UP1을 UP1a–c로 나눔). 개정 4(2026-12-15 — UP0 구현 리뷰 반영: 커서 포인터 번호, 창 크기를 DPI로 고정, 사용자별 상태 줄, UE 창 초점을 `window`로 따로 표시, probe 키 기본 동작, 해시는 작업 폴더 복사본·실행 인자 포함, 끌기 들어옴 순서). 개정 3(2026-12-14 — UP0 구현 반영: 키 단계를 `keyDown`·`keyUp`으로 나눔, 단계 구분 정의, UE 창 초점 대응, 사용자를 미리 만들지 않음, 실제 파일 목록). 개정 2(2026-12-14 — 설계 리뷰 반영). 바뀐 점:
+- 상태: 개정 7(2026-12-15 — UP1b: Canvas `zOrder`는 수(UE `TOptional<float>`), Grid 채움 비중은 칸 번호 0–7의 비중 배열, Grid slot 정수 범위, Grid 칸 수에 접힌 자식 포함·모자란 공간의 음수 비중 칸을 Rocks에 맞춤, Canvas 음수 크기는 의도한 차이. 리뷰 반영: Canvas zOrder·Grid layer 순서를 누름 단계로 확인, Grid 끝 경계 번호 비중을 UE에 맞춤, 점 축 음수 크기·음수 Grid 칸 안 정렬을 차이 표에 고정, Canvas anchor 음수 허용). 개정 6(2026-12-15 — UP1a 구현과 리뷰 반영: 덤프 창 DPI를 1로 고정하고 앱 배율 × dpi로 만듦, 부모 없는 Inherit는 LTR(culture 따르기 설정 기본 거짓), 흐름 방향 계산값 cache, 줄 없는 마디 = 접힌 마디 검사, Overlay `zOrder` -1 금지, 차이 표 `*` 항목, UE 가운데 정렬 공식을 Rocks에 맞춤, UE 창 초점은 처리 여부와 관계없음). 개정 5(2026-12-15 — UP1 시작: 속성 대응 표(47.3.1절), 기하는 배치 걸음으로 읽고 접힌 마디는 줄이 없음, DPI 장면의 좌표, UP1을 UP1a–c로 나눔). 개정 4(2026-12-15 — UP0 구현 리뷰 반영: 커서 포인터 번호, 창 크기를 DPI로 고정, 사용자별 상태 줄, UE 창 초점을 `window`로 따로 표시, probe 키 기본 동작, 해시는 작업 폴더 복사본·실행 인자 포함, 끌기 들어옴 순서). 개정 3(2026-12-14 — UP0 구현 반영: 키 단계를 `keyDown`·`keyUp`으로 나눔, 단계 구분 정의, UE 창 초점 대응, 사용자를 미리 만들지 않음, 실제 파일 목록). 개정 2(2026-12-14 — 설계 리뷰 반영). 바뀐 점:
   - 포인터 입력은 `Process*` 경로로 보낸다.
   - 창 DPI를 고정한다.
   - UE 프로젝트를 `Extras/`로 옮긴다.
@@ -176,7 +176,7 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 | | `padding`·`hAlign`·`vAlign` | `SBox` `Padding`·`HAlign`·`VAlign` | 자식의 `SlotPlacement`(20.10절) |
 | `VStack`·`HStack` | `flow`: `Inherit`·`LeftToRight`·`RightToLeft`(기본 `Inherit`) | `FlowDirectionPreference`(`EFlowDirectionPreference`, 기본 Inherit — `SWidget.cpp` 244행) | `Element::SetFlowDirectionPreference`(47.3.2절 — UP1a에서 Rocks에 상속을 넣는다) |
 | `Canvas` | 없음 | | |
-| `Grid` | `columnFill`·`rowFill`: `[[번호, 비중], …]` | `SetColumnFill`·`SetRowFill` | `SetColumnFill`·`SetRowFill` |
+| `Grid` | `columnFill`·`rowFill`: `[[번호, 비중], …]`(번호 0–7, 같은 번호 두 번은 받지 않는다) | `SetColumnFill`·`SetRowFill` | `SetColumnFill`·`SetRowFill`. 생성 헤더는 칸마다 비중 배열(길이 8)로 넘긴다. 비중 0은 지정 없음과 같다 — UE는 0인 칸을 측정 크기로 쓰고(`CalculateStretchedCellSizes`, `SGridPanel.cpp` 185행) 채움 배열은 열·행 수를 늘리지 않는다(410–420행) |
 | `Wrap`·`VWrap` | 방향은 마디 종류로 정한다 | `Orientation` 가로·세로 | `WrapStack` 생성 방향 |
 | | `preferredSize`(기본 100) | `PreferredSize` | `SetPreferredExtent` |
 | | `innerPadding [x, y]` | `InnerSlotPadding` | `SetSpacing` |
@@ -201,11 +201,12 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 | | `hAlign`·`vAlign` | slot `HAlign`·`VAlign` | VStack: `vAlign` → `mainAlignment`, `hAlign` → `alignment`. HStack: `hAlign` → `mainAlignment`, `vAlign` → `alignment` |
 | `Overlay` | `zOrder`(정수, 기본 지정 없음. -1은 받지 않는다 — UE `AddSlot`은 `INDEX_NONE`(-1)을 지정 없음으로 받아 지정한 -1과 구별되지 않는다) | `AddSlot(ZOrder)`. 지정 없음(`INDEX_NONE`)이면 마지막 slot의 zOrder + 1이다(`SOverlay.cpp` 238–244행) | 지정하면 `TryAddSlot(child, zOrder)`, 없으면 `TryAddChild`(같은 규칙인지 덤프로 본다) |
 | | `padding`·`hAlign`·`vAlign` | slot `Padding`·`HAlign`·`VAlign` | 자식의 `SlotPlacement` |
-| `Canvas` | `anchors [minX, minY, maxX, maxY]`(기본 0) | `FAnchors` | `CanvasSlot::anchorMin`·`anchorMax` |
-| | `offset [l, t, r, b]`(기본 `[0, 0, 1, 1]`) | `Offset`(`FMargin`) | `CanvasSlot::offset` |
-| | `alignment [x, y]`(기본 `[0.5, 0.5]`) | `Alignment` | `CanvasSlot::alignment` |
-| | `autoSize`·`zOrder`(기본 거짓·0) | `AutoSize`·`ZOrder` | `autoSize`·`zOrder` |
-| `Grid` | `column`·`row`·`columnSpan`·`rowSpan`·`layer`(기본 0·0·1·1·0) | slot 같은 이름 | `GridSlot` 같은 이름 |
+| `Canvas` | `anchors [minX, minY, maxX, maxY]`(기본 0, 음수 허용 — UE `FAnchors`도 범위를 강제하지 않는다. min ≤ max — Rocks `CanvasSlot::IsValid`가 거꾸로 된 anchor를 받지 않는다) | `FAnchors` | `CanvasSlot::anchorMin`·`anchorMax` |
+| | `offset [l, t, r, b]`(기본 `[0, 0, 1, 1]`, 음수 허용) | `Offset`(`FMargin`) | `CanvasSlot::offset` |
+| | `alignment [x, y]`(기본 `[0.5, 0.5]`, 음수 허용) | `Alignment` | `CanvasSlot::alignment` |
+| | `autoSize`(기본 거짓) | `AutoSize` | `autoSize` |
+| | `zOrder`(수, 기본 0, 음수 허용) | `ZOrder`(`TOptional<float>`, 지정 없음은 0 — `SConstraintCanvas.h` 52행) | `zOrder`(float). 같은 값은 넣은 순서, 큰 값이 뒤다(UE `AddSlot` 정렬 — `SConstraintCanvas.cpp` 132–177행) |
+| `Grid` | `column`·`row`·`columnSpan`·`rowSpan`·`layer`(정수, 기본 0·0·1·1·0. 칸 번호 0 이상, span 1 이상, layer 음수 허용) | `AddSlot(Column, Row, Layer)`·`ColumnSpan`·`RowSpan` | `GridSlot` 같은 이름 |
 | | `nudge [x, y]`·`padding`·`hAlign`·`vAlign` | `Nudge`·`Padding`·`HAlign`·`VAlign` | `nudge`·`padding`·`horizontal`·`vertical` |
 | `Wrap`·`VWrap` | `forceNewLine`·`fillEmptySpace`(기본 거짓) | 같은 이름 | `WrapSlot` 같은 이름 |
 | | `fillLineWhenSizeLessThan`(없으면 지정 없음) | `FillLineWhenSizeLessThan`(`TOptional`) | `fillLineWhenSizeLessThan` — 지정 없음은 0 |
@@ -313,6 +314,9 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 | UP0 | 끌기 들어옴 통지 순서: UE는 `OnDragEnter`도 잎→루트다. Rocks는 바깥부터였다(리뷰가 같은 근거로 찾음). | `SlateApplication.cpp` 5897행(`FBubblePolicy`) | `ApplicationDragDrop.cpp`, 29장 29.3절 |
 | UP1a | 흐름 방향 상속: Rocks는 `StackPanel`에만 흐름 방향이 있었다(47.3.2절). | `SWidget::ComputeFlowDirection`(`SWidget.h` 1356행), `SWidget.cpp` 1603행 | `Element::SetFlowDirectionPreference`·`ComputeFlowDirection`, `SlotPlacement`·`Frame`·`StackPanel`, 3장 |
 | UP1a | 여백이 있는 가운데 정렬: UE는 여백을 포함한 칸 기준 `(칸 - 자식) / 2 + 앞 여백 - 뒤 여백`이다. Rocks는 여백 안쪽의 가운데(여백 차이의 절반만 반영)였다. stack 주축·가로지르는 축, `Frame`, `SlotPlacement`(Grid·UniformGrid·Overlay·SizeBox 등) 모두다. | `LayoutUtils.h` 664·716행(`AlignChild`) | `SlotPlacement::PlaceChild`, `Frame::Arrange`, `StackPanel::Arrange`(주축 여백도 slot 배치에 넣음), 20.10절 |
+| UP1b | Grid 칸 수: UE는 보이기와 관계없이 slot이 칸을 만든다. Rocks는 보이는 자식만 셌다. 접힌 자식만 있는 열에 비중이 있으면 UE에서는 공간을 받는다. | `SGridPanel.cpp` 410–420행(`NotifySlotChanged`) | `Grid::ComputeDesiredSize` |
+| UP1b | Grid 공간 부족: UE는 남은 공간(공간 - 측정 칸 합)이 음수여도 비중대로 나눠 비중 칸이 음수 폭이 되고 뒤 칸이 앞으로 겹친다. 자식 크기만 0에서 자른다. Rocks는 남은 공간을 0에서 잘랐다. | `SGridPanel.cpp` 185–215행(`CalculateStretchedCellSizes`), `LayoutUtils.h` 653·656행(`AlignChild`) | `Grid::ArrangeTracks` |
+| UP1b | Grid 끝 경계 번호의 비중: UE 칸 배열은 끝 번호 + 1칸이고, 마지막(끝 경계) 칸의 비중도 비중 합에 넣어 몫을 나눈 뒤 부분합에서 버린다. 그래서 칸 수와 같은 번호에 준 비중은 보이지 않는 빈 칸처럼 공간을 가져간다. Rocks는 칸 수 미만 번호만 셌다(리뷰가 찾음, 장면 GridFillEnd). | `SGridPanel.cpp` 410행(`+ 1`), 185–215행, 361행(`ComputePartialSums`) | `Grid::ArrangeTracks` |
 
 차이 표 본문은 이 절 아래에 함께 둔다(UP4에서 마저 채운다).
 
@@ -320,6 +324,12 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 |---|---|---|---|---|
 | PointerDownUp | `focus.downB.0`(고정 항목) | `window Pointer` | `none None` | 기능 없음: Rocks 창 초점. UE는 누름 처리기가 초점을 바꾸지 않으면 커서 아래 가장 안쪽의 초점 가능한 위젯에 초점을 주고, 장면에 그런 마디가 없으면 그것이 SWindow다(`SlateApplication.cpp` 5485–5503행). 창 초점에서의 Tab 동작은 UP3에서 정한다(47.3절). |
 | `*` | `focus.*` | `window Pointer` | `none None` | 위와 같음(모든 장면). |
+| CanvasStretchShort | `layout.wide`·`layout.tall`·`layout.point` | `60 10 -20 10 1`·`10 30 10 -10 1`·`75 5 -10 8 1` | `60 10 0 10 1`·`10 30 10 0 1`·`75 5 0 8 1` | 의도한 차이: UE `SConstraintCanvas`는 늘어나는 축 여백이 공간보다 크거나 점 축의 offset 크기가 음수면 음수 크기를 자식에게 그대로 준다(`SConstraintCanvas.cpp` 262–281행). Rocks `Geometry` 크기는 0 이상이 계약이라(패널 `Arrange`와 `PaintList` 그리기가 음수 크기를 실패로 본다) 0에서 자른다. 위치는 같고 그 마디 자신은 둘 다 그리기와 hit test가 없다. 자손 배치는 다를 수 있다 — UE에서는 자손이 음수 칸 기준으로 놓인다(가운데 정렬이면 칸 / 2, 부모 크기로 자르지 않는 자손은 보이는 자리도 달라질 수 있다). |
+| GridFillShort | `layout.across` | `110 0 0 40 1` | `120 0 0 40 1` | 의도한 차이: 공간이 모자란 비중 칸은 양쪽 모두 음수 폭이다. UE `AlignChild`는 그 안의 가운데·끝 정렬 자식을 음수 칸 기준으로 놓는다(`LayoutUtils.h` 657·663행 — 가운데 = 칸 / 2). Rocks는 자식에게 주는 칸 크기를 0에서 자른 뒤 정렬해 칸 시작에 놓는다. 자식 크기는 둘 다 0이라 그리기·hit test 차이는 없다. |
+
+장면으로 덤프하지 않는 의도한 차이(단계로 만들 수 없음):
+
+- **Grid slot을 뺀 뒤의 칸 수**: UE `SGridPanel::RemoveSlot`은 칸 배열을 줄이지 않는다(`ClearChildren`만 비운다 — `SGridPanel.cpp` 77–87행). 그래서 맨 끝 칸의 자식을 빼도 그 칸이 남고, 비중이 있으면 공간을 계속 받는다. Rocks는 지금 slot들로 칸 수를 다시 센다. 지난 slot이 배치에 남는 것은 UE 구현의 부작용으로 보고 따르지 않는다.
 
 ### 47.7 장면 범위
 

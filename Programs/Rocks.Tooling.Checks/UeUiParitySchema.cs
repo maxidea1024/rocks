@@ -35,6 +35,15 @@ internal static class UeUiParitySchema
 
         /// <summary>Probe 사건 이름 목록. C++에서는 EventBit 합이다.</summary>
         Events,
+
+        /// <summary>정수. AllowNegative가 거짓이면 Minimum(기본 0) 이상이다.</summary>
+        Int,
+
+        /// <summary>
+        /// [[칸 번호, 비중], …]. 번호는 0 이상 MaxGridTracks 미만이고 겹치지 않는다. C++에서는 칸마다의 비중 배열(길이
+        /// MaxGridTracks)이고 빠진 칸은 0이다(UE에서 비중 0은 지정 없음과 같다 — 47.3.1절).
+        /// </summary>
+        FillList,
     }
 
     /// <summary>
@@ -50,7 +59,8 @@ internal static class UeUiParitySchema
         string? CppName = null,
         bool Required = false,
         bool AllowNegative = false,
-        string? DefaultFrom = null)
+        string? DefaultFrom = null,
+        int Minimum = 0)
     {
         public string Member => CppName ?? Key;
     }
@@ -63,6 +73,9 @@ internal static class UeUiParitySchema
     public static readonly string[] Aligns = ["Fill", "Start", "Center", "End"];
     public static readonly string[] Flows = ["Inherit", "LeftToRight", "RightToLeft"];
     public static readonly string[] SlotRules = ["Auto", "Fill", "FillContent"];
+
+    /// <summary>Grid 채움 비중을 줄 수 있는 칸 수다(C++ MaxGridTracks와 같다).</summary>
+    public const int MaxGridTracks = 8;
 
     /// <summary>자식을 하나까지만 받는 마디다.</summary>
     public static readonly string[] SingleChildTypes = ["Probe", "Box"];
@@ -100,6 +113,12 @@ internal static class UeUiParitySchema
         ["VStack"] = new("stack", [new("flow", FieldKind.Choice, "Inherit", Flows, "ParityFlow")]),
         ["HStack"] = new("stack", [new("flow", FieldKind.Choice, "Inherit", Flows, "ParityFlow")]),
         ["Overlay"] = new(null, []),
+        ["Canvas"] = new(null, []),
+        ["Grid"] = new("grid",
+        [
+            new("columnFill", FieldKind.FillList, new List<double[]>()),
+            new("rowFill", FieldKind.FillList, new List<double[]>()),
+        ]),
     };
 
     private static readonly Field[] StackSlot =
@@ -116,12 +135,35 @@ internal static class UeUiParitySchema
     // Overlay slot의 zOrder는 C++ SlotDesc에서 정렬 필드 뒤에 있다.
     private static readonly Field[] OverlaySlot = [.. AlignFields, new("zOrder", FieldKind.OptionalInt, AllowNegative: true)];
 
+    // UE SConstraintCanvas slot 기본값이다(SConstraintCanvas.h). zOrder는 UE에서 float이라 Overlay zOrder와 다른 멤버다.
+    private static readonly Field[] CanvasSlot =
+    [
+        new("anchors", FieldKind.Margin, new double[] { 0, 0, 0, 0 }, AllowNegative: true),
+        new("offset", FieldKind.Margin, new double[] { 0, 0, 1, 1 }, AllowNegative: true),
+        new("alignment", FieldKind.Pair, new double[] { 0.5, 0.5 }, AllowNegative: true),
+        new("autoSize", FieldKind.Bool, false),
+        new("zOrder", FieldKind.Number, 0.0, CppName: "canvasZOrder", AllowNegative: true),
+    ];
+
+    private static readonly Field[] GridSlot =
+    [
+        new("column", FieldKind.Int, 0),
+        new("row", FieldKind.Int, 0),
+        new("columnSpan", FieldKind.Int, 1, Minimum: 1),
+        new("rowSpan", FieldKind.Int, 1, Minimum: 1),
+        new("layer", FieldKind.Int, 0, AllowNegative: true),
+        new("nudge", FieldKind.Pair, new double[] { 0, 0 }, AllowNegative: true),
+        .. AlignFields,
+    ];
+
     /// <summary>부모 종류별 slot 표다. 표에 없는 부모 아래에는 slot을 둘 수 없다.</summary>
     public static readonly Dictionary<string, Field[]> Slots = new()
     {
         ["VStack"] = StackSlot,
         ["HStack"] = StackSlot,
         ["Overlay"] = OverlaySlot,
+        ["Canvas"] = CanvasSlot,
+        ["Grid"] = GridSlot,
     };
 
     public static string[] NodeTypes => [.. Props.Keys];
@@ -201,9 +243,45 @@ internal static class UeUiParitySchema
                 }
 
                 return names;
+            case FieldKind.Int:
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int whole))
+                {
+                    throw fail($"{where} must be an integer");
+                }
+
+                return field.AllowNegative || whole >= field.Minimum ? whole : throw fail($"{where} must be at least {field.Minimum}");
+            case FieldKind.FillList:
+                return FillList(value, where, fail);
         }
 
         throw fail($"{where}: unknown field kind {field.Kind}");
+    }
+
+    private static List<double[]> FillList(JsonElement value, string where, Func<string, Exception> fail)
+    {
+        if (value.ValueKind != JsonValueKind.Array)
+        {
+            throw fail($"{where} must be an array of [index, weight]");
+        }
+
+        var entries = new List<double[]>();
+        foreach (JsonElement item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Array || item.GetArrayLength() != 2 || !item[0].TryGetInt32(out int index)
+                || index < 0 || index >= MaxGridTracks || entries.Any(entry => entry[0] == index))
+            {
+                throw fail($"{where} entries must be [index, weight] with a unique index in 0..{MaxGridTracks - 1}");
+            }
+
+            if (item[1].ValueKind != JsonValueKind.Number || !double.IsFinite(item[1].GetDouble()) || item[1].GetDouble() < 0)
+            {
+                throw fail($"{where} weight must be a finite number that is not negative");
+            }
+
+            entries.Add([index, item[1].GetDouble()]);
+        }
+
+        return entries;
     }
 
     private static double Number(Field field, JsonElement value, string where, Func<string, Exception> fail)
@@ -256,6 +334,18 @@ internal static class UeUiParitySchema
 
                 writer.WriteEndArray();
                 break;
+            case List<double[]> entries:
+                writer.WriteStartArray();
+                foreach (double[] entry in entries)
+                {
+                    writer.WriteStartArray();
+                    writer.WriteNumberValue((int)entry[0]);
+                    writer.WriteNumberValue(entry[1]);
+                    writer.WriteEndArray();
+                }
+
+                writer.WriteEndArray();
+                break;
             default:
                 throw new InvalidOperationException($"unsupported parity value type {value.GetType()}");
         }
@@ -297,6 +387,20 @@ internal static class UeUiParitySchema
                 case FieldKind.Events:
                     var names = (List<string>)value!;
                     parts.Add($".{field.Member} = {(names.Count == 0 ? "0" : string.Join(" | ", names.Select(name => $"EventBit(ParityEvent::{name})")))}");
+                    break;
+                case FieldKind.Int:
+                    parts.Add($".{field.Member} = {((int)value!).ToString(CultureInfo.InvariantCulture)}");
+                    break;
+                case FieldKind.FillList:
+                    var entries = (List<double[]>)value!;
+                    int count = entries.Count == 0 ? 0 : (int)entries.Max(entry => entry[0]) + 1;
+                    var weights = new double[count];
+                    foreach (double[] entry in entries)
+                    {
+                        weights[(int)entry[0]] = entry[1];
+                    }
+
+                    parts.Add($".{field.Member} = {{{string.Join(", ", weights.Select(Float))}}}");
                     break;
             }
         }

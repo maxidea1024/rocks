@@ -2,6 +2,7 @@
 #include <AssetCommandlets/AssetCommandletSupport.h>
 
 #include <AssetCooker/CookConfig.h>
+#include <AssetCooker/CookHeaderHashes.h>
 #include <AssetCooker/CookProject.h>
 #include <AssetNugget/NuggetCache.h>
 #include <Base/NumericLimits.h>
@@ -649,19 +650,10 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     }
 
     // 세 struct는 위에서 읽혔으므로 등록되어 있다 — 해시 실패는 할당 실패뿐이다.
-    auto profileHash = HashTargetProfile(config, profile);
-    if (!profileHash) {
-        return Result<int32>::Failure(profileHash.Error());
-    }
-
-    auto settingsHash = HashCookSettings(config, settings);
-    if (!settingsHash) {
-        return Result<int32>::Failure(settingsHash.Error());
-    }
-
-    auto engineContentHash = HashEngineContentSettings(config, engineContent);
-    if (!engineContentHash) {
-        return Result<int32>::Failure(engineContentHash.Error());
+    // 에디터 원천 매니페스트(MakeEditorSourceManifest)와 같은 계산이다(22.4절 1).
+    auto headerHashes = HashCookHeader(config, profile, settings, engineContent);
+    if (!headerHashes) {
+        return Result<int32>::Failure(headerHashes.Error());
     }
 
     NuggetSettingsFailure nuggetFailure;
@@ -748,11 +740,11 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     request.types = &session.types.Types();
     request.processors = &processors;
     request.profile = &profile;
-    request.profileSettings = profileHash.Value();
+    request.profileSettings = headerHashes.Value().profileSettings;
     request.settings = &settings;
-    request.cookSettings = settingsHash.Value();
+    request.cookSettings = headerHashes.Value().cookSettings;
     request.engineContent = &engineContent;
-    request.engineContentSettings = engineContentHash.Value();
+    request.engineContentSettings = headerHashes.Value().engineContentSettings;
     request.paths = parsed.paths.View();
     request.projectGeneration = nuggets.ProjectGeneration();
     request.cookedBy = build::CurrentEngineVersion();

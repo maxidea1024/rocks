@@ -324,6 +324,19 @@ struct ROCKS_ASSETRUNTIME_API CookedManifest {
                                                StringView formatId) const noexcept;
 };
 
+// 항목 from을 out으로 깊은 복사한다(경로 힌트·bundle·의존 — out이 만들어질 때 받은 allocator를
+// 쓴다). 에디터 원천이 쿠킹 결과 항목을 로더·client 표로 옮길 때 쓴다(AS 22.4절). 예:
+//   CookedManifestEntry copy(allocator);
+//   if (auto copied = CopyCookedManifestEntry(entry, copy); !copied) { ... }
+// 오류: 할당 실패는 그 오류이고 out은 빈 항목이 된다.
+ROCKS_ASSETRUNTIME_API Result<void> CopyCookedManifestEntry(const CookedManifestEntry& from,
+                                                            CookedManifestEntry& out) noexcept;
+
+// 두 항목의 모든 칸(id·타입·경로 힌트·크기·SHA·cookKey·flags·bundle·의존)이 같은지다(AS 22.4절 1
+// — 같은 항목은 로더 표를 바꾸지 않는다).
+ROCKS_ASSETRUNTIME_API bool SameCookedManifestEntry(const CookedManifestEntry& left,
+                                                    const CookedManifestEntry& right) noexcept;
+
 // 모델을 AS 10.1절·10.3절 4항 규칙(헤더 → backend 표 → 항목 칸 → 항목 사이 → artifact 표)으로
 // 검증한다. scratch는 경로 힌트·bundle 비교
 // 키의 임시 저장소다(반환 전에 돌려준다).

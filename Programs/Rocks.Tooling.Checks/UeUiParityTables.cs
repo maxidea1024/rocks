@@ -881,6 +881,12 @@ public static class UeUiParityTables
                 {
                     throw Fail($"{where}: zOrder {UeIndexNone} is UE INDEX_NONE (unset); leave zOrder out or use another value");
                 }
+
+                // Rocks CanvasSlot::IsValid는 거꾸로 된 anchor를 받지 않는다(47.3.1절).
+                if (slotValues.TryGetValue("anchors", out object? anchors) && anchors is double[] range && (range[0] > range[2] || range[1] > range[3]))
+                {
+                    throw Fail($"{where}: anchors must be [minX, minY, maxX, maxY] with min <= max");
+                }
             }
 
             int index = nodes.Count;
