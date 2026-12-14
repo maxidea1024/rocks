@@ -88,7 +88,7 @@ Rocks 결정(BW2): BW 방식(view 마스크가 DefaultLit·Unlit뿐이고 GBuffe
 
 #### 43.3.4 VoxelConeTracing 개정(A4)
 
-BW4 뒤 36장 개정 절을 따로 쓴다(BW5 설계). 들일 후보는 정적·동적 층 분리, 여섯 방향 방사휘도·차폐, 변경 voxel 즉시 조명과 주변 그림자 순환 재계산(프레임 예산), 그림자 맵 깊이로 입사광, 방향별 다중 반사 전파다. 각 후보는 SVOTI·Crassin 2011 근거와 장면 V CPU 대조를 갖춰야 한다. 고정 볼륨은 들이지 않는다.
+BW4 뒤 36장 개정 절을 따로 쓴다(BW5 설계 — 36.6절, 개정 380: BW5a–BW5e). 들일 후보는 정적·동적 층 분리, 여섯 방향 방사휘도·차폐, 변경 voxel 즉시 조명과 주변 그림자 순환 재계산(프레임 예산), 그림자 맵 깊이로 입사광, 방향별 다중 반사 전파다. 각 후보는 SVOTI·Crassin 2011 근거와 장면 V CPU 대조를 갖춰야 한다. 고정 볼륨은 들이지 않는다.
 
 ### 43.4 나눔
 
@@ -268,6 +268,30 @@ UE 근거는 UE/Source/Runtime/Renderer/Private/ReflectionEnvironmentRealTimeCap
     - 시간 분할이 아닌 sky가 되면 두 cube를 놓고 상태를 처음으로 둔다.
     - 이어 쓸 cube가 없으면(장치 자원 끊김 — 교대·irradiance 때 work cube 없음 포함) Warning 뒤 그 프레임에 모두 찍는다.
   - 장면 SK(32 cube, 해 회전, 프레임 열여덟)는 형식 넷에서 통과한다. 켬 run은 한 바퀴 동안 cube 16프레임·irradiance 15프레임을 그대로 두고, 상태 11 프레임의 irradiance와 교대 프레임의 cube가 끔 run과 byte가 같다.
+
+#### 43.5f BW6 결정(개정 379 — C1–C5)
+
+BW 커밋을 각 부모와 비교하고 UE 5.8과 대조했다. 현재 Rocks의 SSR·SSR 시간 pass·TAA·볼륨 안개는 UE와 같고 BW 변경은 하나도 들어와 있지 않다. 그대로 들이는 것은 없다.
+
+| 항목 | 결정 | UE 근거 |
+|---|---|---|
+| C1 BW/9f0639994 원본 깊이 추적·교차 뒤 이분 탐색 | 주의만(34장) — HZB 셀 단위 교차는 UE가 일부러 둔 한계다 | 추적은 furthest HZB·시작 mip 1(ScreenSpaceRayTracing.cpp:1185, SSRTRayCast.ush:660), 이분 탐색 코드는 꺼짐(SSRTRayCast.ush:511 `#elif 0`·:572 `#if 0`) |
+| C1 9f0639994 Medium jitter 0 | 들이지 않음 — TAA가 풀 jitter를 없애면 계단 띠가 생긴다 | Medium 16 step·IGN jitter(SSRTReflections.usf:202–209·348–353) |
+| C1 9f0639994 이전 색 bilinear | 들이지 않음 — UE는 `r.SSR.HalfResSceneColor`(기본 0)일 때만 bilinear다. 34장 후속 선택지로 적는다 | ScreenSpaceRayTracing.cpp:57–62·1183 |
+| C1 9f0639994 시간 필터 전부 0 조기 종료 | 들이지 않음 — 결과가 원래 0이라 성능만 바뀐다 | TemporalAA 계열에 없음 |
+| C1 BW/aa8d17215 뒷면 교차·카메라 쪽 광선 fade | 주의만(34장) — 깊이 한 겹의 한계는 UE도 같고 UE는 뒷면 검사를 껐다. 보이는 문제는 반사 capture 배치로 다룬다 | SSRTReflections.usf:298–306 `#if 0 // Backface check`, 카메라 쪽은 끝 거리 0.95만(SSRTRayCast.ush:83) |
+| C1 BW/4c3a9e8da·d296090f2·71ecf47a1 반사 신뢰도(화면·월드 거리 감쇠, 경험 상수) | 들이지 않음 — 증상(Medium 거울 광선 하나가 거친 면에 날카로운 반사)은 UE 방식대로 데모 설정에서 고친다: SSR 품질 High(4광선 GGX) 또는 MaxRoughness를 낮춤 | 거칠기 감쇠는 `GetRoughnessFade` 하나(SSRTReflections.usf:45–49), 거친 면은 품질 3·4의 GGX 다광선(:210–218) |
+| C2 BW/4c3a9e8da `DeferredFilteredReflection` | 들이지 않음 — 반사 합성 PS 안 공간 필터는 UE 구조가 아니다. 필요해지면 SSR denoiser(`r.SSR.ExperimentalDenoiser` 대응, 기본 끔)로 넣는다 | 합성은 SSR 한 번 읽기(ReflectionEnvironmentPixelShader.usf:466), denoiser는 IndirectLightRendering.cpp:125–128·2273–2300 |
+| C3 BW/4566f90a9 정적 경계 속도 | 들이지 않음 + 주의 — UE TAA는 전경 윤곽을 위해 대각 넷 중 가장 가까운 깊이의 속도를 늘 쓴다. 경계를 더 다듬는 곳은 TSR 재투영장(`r.TSR.ReprojectionField`)이다 | TemporalAA.usf:2062–2103(주석 :2064–2066), TSRDilateVelocity.usf:84–88·139 |
+| C4 BW/7e7845ad4 적분 결과 2차 B-스플라인 | UE 방식으로 들인다(BW6a) — `render.volumetric_fog.filtering_quality` 0 삼선형(기본)·1 bicubic·2 tricubic, UE 3차 B-스플라인 가중과 bilinear 4탭 위치. 높이 안개 pass만, 반사 capture는 0. BW의 2차 3×3은 쓰지 않는다 | `r.VolumetricFog.Filtering.Quality`(FogRendering.cpp:77–83·593–594), HeightFogCommon.ush:473–527 |
+| C4 BW/fa99a76ec 깊이 제약 문턱 1 → 1.5 | UE 방식으로 들인다(BW6a) — 상수 둘(`VolumetricFogGridCenterOffsetFromDepth` 0.5, `VolumetricFogDepthOffsetThreshold` 1.0)을 UE와 같은 CVar로 바꾼다. 식은 그대로다. froxel 해상도로 벽 너머가 새는 것은 UE와 같은 한계라 40장에 주의로 적는다 | VolumetricFog.usf:90–113, VolumetricFog.cpp:221–233(툴팁: 첫 층만 당긴다) |
+| C5 BW/900ced338 TAA 뒤 FXAA | 들이지 않음(43.1.3) | PostProcessing.cpp:770·818 |
+
+- **BW6a(구현 — 볼륨 안개 CVar 셋).**
+  - `render.volumetric_fog.grid_center_offset_from_depth`(0.5), `render.volumetric_fog.offset_threshold_to_accept_depth_offset`(1.0), `render.volumetric_fog.filtering_quality`(0–2, 기본 0)를 `VolumetricFogSettings`에 둔다.
+  - 품질 1·2는 UE HeightFogCommon.ush의 bicubic·tricubic 표본 함수를 Rocks `Load` 기반 `LoadTrilinear3D` 위에 같은 가중·위치로 둔다. tricubic의 z 특이점(`h0.z = VolumeUV.z`)도 UE 그대로다. UE는 품질을 permutation(`PERMUTATION_VOLUMETRIC_FOG_FILTERING_QUALITY`)으로 나누지만 Rocks는 permutation을 늘리지 않으려고 상수 분기로 고른다(결과 같음).
+  - 시험: 단위 — CVar 기본값, 문턱 1.5에서 offset을 당기는 CPU 단언, 3차 B-스플라인 가중 합 1·균일 볼륨 불변. Sandbox 장면 Y — 품질 1 run을 CPU 참조(같은 가중)와 대조한다. 품질 0은 지금과 byte가 같다.
+- **문서 주의.** 34장(SSR)에 C1 주의 둘(HZB 교차·뒷면)과 HalfResSceneColor 후속을, 40장에 froxel 누수 주의를, TAA 절에 C3 주의를 적는다(BW6a와 같은 커밋).
 
 ### 43.6 완료 기준과 알림
 
