@@ -166,4 +166,46 @@ TEST(UiFramework_NumericUnitFieldFormatsAndParsesInItsUnits) {
     CHECK(!IsNumericUnitCharacter(U'k', {}));
 }
 
+// 단위 숨김(24.4절 — 15장 G1, UE에 없는 보강): 기호 없이 저장 단위 값을 보이고, 24.2절 수식을
+// 먼저 받은 뒤 단위 글자를 저장 단위로 바꾼다. 저장 단위가 없거나 표시 단위와 함께면 쓸 수 없다.
+TEST(UiFramework_NumericUnitHiddenSymbolKeepsUnitInput) {
+    SystemAllocator allocator;
+    const NumericUnitOptions hidden{.underlying = NumericUnit::Centimeters, .hideUnits = true};
+    CHECK(FormatWith(allocator, 100, {}, hidden).View() == "100.0");
+    CHECK(FormatWith(allocator, 250000, {.kind = NumericKind::Int32}, hidden).View() == "250000");
+
+    auto meter = ParseNumberWithUnit("1m", 0, NumericKind::Double, hidden);
+    CHECK(meter && UnitNear(meter.Value(), 100));
+    auto mixed = ParseNumberWithUnit("1m + 30", 0, NumericKind::Double, hidden);
+    CHECK(mixed && UnitNear(mixed.Value(), 130));
+    auto bare = ParseNumberWithUnit("5", 0, NumericKind::Double, hidden);
+    CHECK(bare && UnitNear(bare.Value(), 5));
+    // 상대 입력은 지금 값(저장 단위)에 단위 글자를 바꿔 더한다("+=1m" — 50 cm → 150 cm).
+    auto relative = ParseNumberWithUnit("+=1m", 50, NumericKind::Double, hidden);
+    CHECK(relative && UnitNear(relative.Value(), 150));
+    // 정수 칸은 단위 수식 결과도 반올림한다("0.256m" → 26 cm).
+    auto rounded = ParseNumberWithUnit("0.256m", 0, NumericKind::Int32, hidden);
+    CHECK(rounded && rounded.Value() == 26);
+    // 단위 수식에 없는 24.2절 수식도 받는다(단위 없는 칸과 같다).
+    auto power = ParseNumberWithUnit("2^3", 0, NumericKind::Double, hidden);
+    CHECK(power && UnitNear(power.Value(), 8));
+    auto failed = ParseNumberWithUnit("1kg", 0, NumericKind::Double, hidden);
+    CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument);
+    CHECK(IsNumericUnitCharacter(U'm', hidden) && !IsNumericUnitCharacter(U'\t', hidden));
+
+    CHECK(IsNumericUnitOptionsValid(hidden));
+    CHECK(IsNumericUnitOptionsValid({}));
+    CHECK(IsNumericUnitOptionsValid({.underlying = NumericUnit::Centimeters,
+                                     .display = NumericUnit::Unspecified,
+                                     .hideUnits = true}));
+    CHECK(!IsNumericUnitOptionsValid({.hideUnits = true}));
+    CHECK(!IsNumericUnitOptionsValid({.underlying = NumericUnit::Centimeters,
+                                      .display = NumericUnit::Meters,
+                                      .hideUnits = true}));
+    CHECK(!IsNumericUnitOptionsValid(
+        {.underlying = NumericUnit::Centimeters, .bestFit = true, .hideUnits = true}));
+    CHECK(!IsNumericUnitOptionsValid(
+        {.underlying = NumericUnit::Centimeters, .display = NumericUnit::Grams}));
+}
+
 } // namespace rocks::ui

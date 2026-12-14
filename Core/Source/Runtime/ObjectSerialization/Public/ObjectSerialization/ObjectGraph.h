@@ -1004,4 +1004,22 @@ ROCKS_OBJECTSERIALIZATION_API Result<void>
 ReadGraphNodeTable(Allocator& allocator, Span<const uint8> bytes, const ObjectGraphLimits& limits,
                    Array<GraphNodeTableEntry>& out) noexcept;
 
+// graph v2 bytes의 외부 참조 수(header externalCount — import slot 수)를 registry 없이 읽는다
+// (Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E9 W5 — 프리팹 쿠킹 해석이 그래프마다
+// import 표 길이와 대조한다). ReadGraphNodeTable과 같은 envelope 검사를 한다(NodeTable 유무는 보지
+// 않는다). 어느 스레드에서나 부른다(입력 byte만 읽는다).
+//
+// 사용 예:
+//   auto externals = ReadGraphExternalCount(allocator, body, MakePrefabGraphLimits());
+//   if (!externals) {
+//       return Result<void>::Failure(externals.Error());
+//   }
+//   if (externals.Value() != imports.Size()) { /* 손상 */ }
+//
+// 오류: ReadGraphNodeTable과 같은 envelope 오류(limits 상한 InvalidArgument, 손상 CorruptData,
+// formatVersion Unsupported, 상한·작업량 CapacityExceeded, 할당 실패 OutOfMemory).
+ROCKS_OBJECTSERIALIZATION_API Result<uint32>
+ReadGraphExternalCount(Allocator& allocator, Span<const uint8> bytes,
+                       const ObjectGraphLimits& limits) noexcept;
+
 } // namespace rocks

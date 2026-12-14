@@ -26,6 +26,13 @@ inline constexpr uint32 MaxPrefabGraphs = 64;
 // 부분 그래프 하나가 가리키는 다른 그래프 노드(graph import) 수 상한이다(16.38.2절 —
 // MakePrefabGraphLimits의 외부 참조 수).
 inline constexpr uint32 MaxPrefabGraphImports = MaxPrefabInstanceNodes;
+// 쿠킹 원형 칸 한도다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E6 — 부분 그래프로
+// 펼친 원형 전체라 편집기 본문 한도보다 크다): 노드 수(PrefabAsset::nodeInfo·cookedNodePaths
+// MaxElements), 경로 행 수(펼친 중첩 배치마다 — cookedPaths), 접두 별칭 수(층마다 올린 별칭 —
+// cookedPathAliases). 넘으면 쿠킹 해석이 CorruptData·CorruptPackage다.
+inline constexpr uint32 MaxPrefabCookedNodes = MaxPrefabInstanceNodes;
+inline constexpr uint32 MaxPrefabCookedPaths = 65536;
+inline constexpr uint32 MaxPrefabCookedPathAliases = 65536;
 // 인스턴스 override 집합 한도다(Docs/Design/Prefab 3.8절·13.3절 — PrefabOverrideSet): 항목 합(값 +
 // key + 추가 노드 + 삭제), 노드 주소 수, 항목 payload·key·Map 값·추가 노드 Record 하나의 byte, 집합
 // 내용 byte 합(Guid 16·U32 4·byte 배열 길이의 합). 넘으면 CapacityExceeded·PrefabOverrideLimit다.

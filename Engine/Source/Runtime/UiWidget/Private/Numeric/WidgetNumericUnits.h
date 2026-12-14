@@ -28,7 +28,7 @@ inline bool AreWidgetUnitsValid(StringView unit, StringView display) noexcept {
 
     const NumericUnit underlying =
         unit.IsEmpty() ? NumericUnit::Unspecified : NumericUnitFromString(unit).Value();
-    return IsNumericDisplayUnitCompatible(
+    return IsNumericUnitOptionsValid(
         {.underlying = underlying, .display = NumericUnitFromString(display).Value()});
 }
 
@@ -49,7 +49,7 @@ inline NumericUnitOptions ResolveWidgetUnits(StringView unit, StringView display
     if (!display.IsEmpty()) {
         if (const Optional<NumericUnit> found = NumericUnitFromString(display)) {
             options.display = found.Value();
-            if (!IsNumericDisplayUnitCompatible(options)) {
+            if (!IsNumericUnitOptionsValid(options)) {
                 Log::Warning(LogWidgetNumericUnits,
                              "Display unit '{Display}' is not compatible with unit '{Unit}'; using "
                              "the underlying unit",

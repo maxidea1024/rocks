@@ -208,6 +208,9 @@ TEST(UiFramework_SpinBoxShowsFormattedValuesAndFillFractions) {
     // 단위 칸.
     REQUIRE(bench.spin->SetUnits({.underlying = NumericUnit::Centimeters}));
     CHECK(bench.Shown() == "3.0 cm");
+    // 단위 숨김은 기호 없이 저장 단위 값이다(24.4절).
+    REQUIRE(bench.spin->SetUnits({.underlying = NumericUnit::Centimeters, .hideUnits = true}));
+    CHECK(bench.Shown() == "3.0");
     REQUIRE(bench.spin->SetUnits({}));
     // 정수 형식.
     REQUIRE(bench.spin->SetNumericKind(NumericKind::Int32));

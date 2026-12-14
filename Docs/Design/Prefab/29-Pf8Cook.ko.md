@@ -10,7 +10,7 @@
 
 - `PrefabCookProcessor`는 쿠킹을 거부한다(`Unsupported`).
 - 게임 해석(`GetPrefabArchetypeById`·Cooked 구성)은 구성 칸(기준·중첩)을 실행 중에 펼칠 수 있다. 다만 본문 표가 Cooked 지문이어야 하므로 편집기 저장 본문은 Cooked 해석이 `UnsupportedVersion`으로 거부한다. 시험은 Cooked 지문 본문을 직접 쓴 패키지를 쓴다(14.8절).
-- 펼친 원형은 graph 하나(4096 노드 이하)다(P6-D6).
+- 펼친 원형은 graph 하나(4096 노드 이하)다(P6-D6). PF8c에서 부분 그래프 여럿으로 바뀌었다(30장 16.38).
 
 세 묶음으로 나눈다.
 
@@ -47,10 +47,11 @@ PF8a만 있을 때의 한계(PF8b가 푼다):
 - `ROCKS_STRUCT PrefabCookedPathAlias { Array<Guid> from (MaxElements 16); Array<Guid> to (MaxElements 16); }`는 펼친 접두 별칭이다.
 - `PrefabAsset` 칸은 모두 ReadOnly다.
   - `ContentHash cookedRevision`: 쿠킹 원형의 해석 키다. 0이 아니면 쿠킹 원형이다.
-  - `Array<PrefabCookedPath> cookedPaths` (MaxElements 4096): 0번은 빈 경로다.
-  - `Array<uint32> cookedNodePaths` (MaxElements 4096): 노드마다 경로 번호다. 비면 모두 0이다.
+  - `Array<PrefabCookedPath> cookedPaths` (MaxElements 65536 — PF8c3, 30장 16.38.1절 E6): 0번은 빈 경로다.
+  - `Array<uint32> cookedNodePaths` (MaxElements 65536 — PF8c3): 노드마다 경로 번호다. 비면 모두 0이다.
   - `Array<PrefabCookedAlias> cookedAliases` (MaxElements `MaxPrefabNodeAliases`)
-  - `Array<PrefabCookedPathAlias> cookedPathAliases` (MaxElements `MaxPrefabPathAliases`)
+  - `Array<PrefabCookedPathAlias> cookedPathAliases` (MaxElements 65536 — PF8c3)
+  - `Array<PrefabCookedGraph> cookedGraphs` (MaxElements 64 — PF8c3): 본문 그래프 목록이다(30장 16.38.1절 E6).
   - 두 별칭 표는 from 순으로 정렬하고 from이 겹치지 않는다(쿠킹 결과가 결정적이다). 정렬은 원형 별칭 색인과 같은 비교다.
 - 쿠킹 원형의 나머지 칸은 다음과 같다.
   - `body`·`nodeInfo`·`bodyTypes`·`bodySubobjects`·`objectCount`는 펼친 Cooked 본문의 값이다.
@@ -199,7 +200,7 @@ PF8a만 있을 때의 한계(PF8b가 푼다):
 
 **C9 한계.**
 
-- 펼친 노드가 4096을 넘으면 편집기 해석이 이미 `PrefabNodeLimit`로 실패하므로 쿠킹도 실패한다(PF8c — 30장 16.38절이 푼다).
+- (PF8c3에서 풀림) 펼친 노드가 4096을 넘는 원형은 부분 그래프 목록으로 쿠킹한다(30장 16.38.1절 E6·E7). 합 한도는 `MaxPrefabInstanceNodes`다.
 - 쿠킹 레벨 배치 기록의 `baseRevision` 대조, 배치 payload Soft 의존, 배치 고아 거부는 PF8b다.(16.37.3절)
 
 #### 16.37.3 PF8b 결정(개정 142 — 레벨 쿠킹 연결)
@@ -271,7 +272,7 @@ Tryout 복제(같은 함수)는 배치 고치기 입력 없이 부른다. 꺼내
 
 **B7 한계.**
 
-- 배치 펼침이 `MaxPrefabNodes`를 넘으면 7·9의 펼치기가 `PrefabNodeLimit`로 실패해 쿠킹 오류다. PF8c가 푼다(30장 16.38절 — 합 한도 `MaxPrefabInstanceNodes`).
+- (PF8c에서 풀림) 배치 펼침은 합 한도 `MaxPrefabInstanceNodes`까지 부분 그래프로 나뉜다(30장 16.38절). 넘으면 7·9의 펼치기가 `PrefabNodeLimit`로 실패해 쿠킹 오류다.
 - 배치 payload 안 `SoftEntityId`가 빠진 노드를 가리키면 그대로 둔다. 게임에서 그 Entity는 없으므로 찾기가 빈 결과다. UE도 쿠킹이 EditorOnly Actor를 가리키는 soft 참조를 고치지 않는다(같은 근사 — 주의로만 둔다).
 - 레벨 펼친 노드 참조 행(14.8절)의 `editorOnly`는 저장 때 판정이다. 다시 저장하지 않은 채 클래스가 EditorOnly로 바뀌면 행 대상이 쿠킹 원형에 없고, 게임은 그 행을 null 행으로 센다(실패하지 않는다). 레벨을 다시 저장하면 풀린다(주의).
 - `placementTypes`는 저장이 채운다. 이 판 전에 저장한 레벨은 다시 저장할 때까지 비어 있어 그동안 키가 덜 바뀐다(하위호환을 두지 않는다 — 주의).

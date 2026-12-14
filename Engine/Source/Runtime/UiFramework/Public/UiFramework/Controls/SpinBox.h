@@ -91,7 +91,8 @@ public:
     void SetBroadcastValueChangesPerKey(bool enabled) noexcept;
     Result<void> SetMinDesiredWidth(float width) noexcept;
     // 칸의 단위다(24.4절 — 표시 "100 cm", 입력 "1m").
-    // 고정 표시 단위가 저장 단위와 호환되지 않으면 InvalidArgument이고 그대로다.
+    // 설정이 IsNumericUnitOptionsValid가 아니면(고정 표시 단위 비호환, 단위 숨김 규칙 위반)
+    // InvalidArgument이고 그대로다.
     Result<void> SetUnits(const NumericUnitOptions& units) noexcept;
     void SetClearKeyboardFocusOnCommit(bool enabled) noexcept;
     void SetSelectAllTextOnCommit(bool enabled) noexcept;
