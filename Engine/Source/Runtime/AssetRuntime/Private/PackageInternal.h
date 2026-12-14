@@ -121,6 +121,14 @@ Result<void> CheckCookedPathHint(StringView path, Allocator& scratch,
 // UTF-8 byte 순서(부호 없는 사전 순 — AS 4.2절 정렬)다(정의는 CookedManifest.cpp).
 bool Utf8ByteLess(StringView left, StringView right) noexcept;
 
+// 매니페스트 항목 하나의 칸 규칙(null id 포함 — 항목 사이 규칙은 호출자)을 ValidateCookedManifest와
+// 같이 본다. 받으면 경로 힌트 caseless 키를 pathKey 뒤에 붙인다. 위반은 InvalidArgument(진단
+// CorruptPackage, section = CookedManifestField, detail = index), 할당 실패는 그 오류다. 로더
+// AddEntries(AS 22.4절 1)가 쓴다(정의는 CookedManifest.cpp).
+Result<void> ValidateCookedManifestEntry(const CookedManifestEntry& entry, uint64 index,
+                                         Allocator& scratch, StringBuilderBase& pathKey,
+                                         AssetDiagnostic* failure) noexcept;
+
 // WriteCookedManifest의 본문이다(AS 10.1절 7). maxFileBytes는 출력 파일(CRC 칸 포함) byte 상한이고
 // 넘으면 CapacityExceeded(진단 None, out 그대로)다. 공개 함수는 CookedManifestMaxFileBytes를 넘긴다
 // — 시험이 1 GiB 모델 없이 상한 경계를 보도록 상한을 인자로 받는다.

@@ -1,6 +1,6 @@
 ## 22. 에디터 패키지 원천 — SP-AS5
 
-개정 5(2026-12-15, 설계 — 리뷰 3차 반영 확정 뒤 SP-AS6 요청 MAS14 반영). Rocks Strata 선행 SP-AS5([08장](../RocksStrata/08-Prerequisites.ko.md), [35장](../RocksStrata/35-Tryout.ko.md) STD177, [37장](../RocksStrata/37-LevelViewport.ko.md) 37.8절)를 정한다.
+개정 6(2026-12-15, 설계 — 리뷰 3차 반영 확정 뒤 SP-AS6 요청 MAS14 반영, AS5a 구현 리뷰 반영). Rocks Strata 선행 SP-AS5([08장](../RocksStrata/08-Prerequisites.ko.md), [35장](../RocksStrata/35-Tryout.ko.md) STD177, [37장](../RocksStrata/37-LevelViewport.ko.md) 37.8절)를 정한다.
 
 요청:
 - 에디터 프로세스의 `AssetManager`가 쿠킹 결과 없이 프로젝트·`/Engine` 에디터 패키지의 에셋을 읽는다. EditorOnly는 빠진다.
@@ -61,12 +61,14 @@
   - 각 항목은 `ValidateCookedManifest`의 항목 규칙을 지킨다.
   - Hard 의존·bundle 구성원은 표(빼는 것 제외)나 같은 묶음에 있어야 한다(`InvalidArgument`).
   - 같은 id가 있으면 그 칸을 덮는다. 다만 지금 항목과 같은 항목(cookKey·크기·SHA·sidecar·의존·flags·bundle이 모두 같음)은 아무것도 하지 않는다(상주 중이어도 된다).
-  - remove는 칸을 빈 칸(tombstone — 번호 유지, 조회는 `NotFound`)으로 만든다. id 색인은 그 칸을 기억해 같은 id를 다시 더하면 그 칸을 쓴다. remove할 id가 표에 없거나 빈 칸이면 `NotFound`, add와 remove에 같은 id가 있거나 한 목록에 두 번이면 `InvalidArgument`다.
+  - remove는 칸을 빈 칸(tombstone — 번호 유지, 조회는 `NotFound`)으로 만든다. id 색인은 그 칸을 기억해 같은 id를 다시 더하면 그 칸을 쓴다. remove할 id가 표에 없거나 빈 칸이면 `NotFound`, remove의 null id, add와 remove에 같은 id가 있거나 한 목록에 두 번이면 `InvalidArgument`다.
   - 덮거나 빼는 id가 바꿀 수 없으면 묶음 전체가 `Busy`다. 바꿀 수 없는 경우: 공개됨(퇴출 전), 진행 중 단위에 있음(Pending·PostLoading 포함), 그 항목의 작업이 아직 IO·worker에 있음(버린 단위의 작업이 끝나기 전 — worker가 항목 포인터를 읽는다). 퇴출(Retired) 칸은 바꿀 수 있다.
   - 남는 항목(묶음·remove 밖)의 Hard·bundle 대상이 remove에 있으면 `InvalidArgument`다(Hard 대상은 표에 있다는 불변식). 검사는 remove가 있을 때만 표 전체 항목의 Hard·bundle 대상을 훑는다(비용 O(전체 의존 수)). remove는 지움·옮김 때뿐이라 드물고, 역방향 색인은 Initialize 비용과 메모리를 늘리므로 두지 않는다.
   - 경로 키가 다른 id와 겹치면 `AlreadyExists`다(빼는 것과는 겹쳐도 된다).
   - 오류면 아무것도 바뀌지 않는다. 할당은 모두 바꾸기 전에 잡는다. 로더 쪽은 두 단계다: `PrepareAddEntries`(검증·항목 깊은 복사·id·경로 색인 용량을 모두 잡아 로더 안에 준비 묶음 하나로 둔다)와 `CommitAddEntries`(실패 없음)·`AbandonAddEntries`(준비 묶음 버림). `AssetIndex`의 `PrepareRefresh`·`CommitRefresh`와 같은 꼴이다. 준비 묶음이 있는 동안 상태를 바꾸는 다른 로더 호출(`PrepareAddEntries` 다시 부르기 포함)은 계약 위반이라 `platform::Fatal`이다(죽음 시험). 지금 AssetManager 순서(아래)는 Prepare 뒤에 실패 단계가 없어 `AbandonAddEntries`를 부르지 않는다. 시험과, 나중에 Prepare 뒤 실패 단계가 생길 때 쓴다.
-  - 오류 판정 순서: 문맥(초기화 전 `InvalidArgument`·`WrongThread`·`WrongContext`·`ShuttingDown`) → 항목 규칙·중복·remove 대상(`InvalidArgument`·`NotFound`) → 같은 항목 걸러내기(상주 중이어도 무동작) → `Busy` → Hard·bundle 대상과 remove 불변식(`InvalidArgument`) → 경로 충돌(`AlreadyExists`) → 할당. 실패 진단은 `AssetDiagnostic`(asset = 그 항목, related = 대상)이다.
+  - 오류 판정 순서: 문맥(초기화 전 `InvalidArgument`·`WrongThread`·`WrongContext`·`ShuttingDown`) → 항목 규칙·중복·remove 대상(`InvalidArgument`·`NotFound`) → 같은 항목 걸러내기(상주 중이어도 무동작) → `Busy` → Hard·bundle 대상과 remove 불변식(`InvalidArgument`) → 경로 충돌(`AlreadyExists`) → 확정용 할당. 실패 진단은 `AssetDiagnostic`(asset = 그 항목, related = 대상)이다. `Busy` 진단의 detail은 그 칸의 `AssetEntryReplaceState` 값(Held·Draining)이다.
+  - 판정에 쓰는 임시 메모리(항목 키 byte, 정렬한 id 목록, 바뀌는 항목 목록, 묶음 키 순서)의 할당 실패는 그 판정 자리에서 그 오류이고 뒤 판정은 하지 않는다. 그래서 할당 실패 주입에서는 뒤 단계의 `Busy`·`InvalidArgument`·`AlreadyExists` 대신 `OutOfMemory`가 나올 수 있다. 위 순서의 마지막 "확정용 할당"은 항목 깊은 복사·키 byte·표 용량이다.
+  - remove가 있는 준비가 표를 훑은 횟수는 `AssetLoaderSnapshot::entryInvariantScans`다(도구·시험 — remove가 없으면 늘지 않는다).
   - 해석기가 빈 칸을 만나면 그 요청은 `MissingDependency`로 실패한다(방어 — 불변식이 지켜지면 닿지 않는다).
 - `AssetEntryReplaceState AssetLoader::EntryReplaceState(AssetId)`: 위 Busy 판정을 바꾸지 않고 본다. 값은 셋이다.
   - `Free`: 표에 없거나 빈 칸이거나 바꿀 수 있다.
@@ -74,7 +76,7 @@
   - `Draining`: 버린 단위의 작업만 IO·worker에 남았다. 로더 Pump가 그 작업을 거두면 `Free`가 된다. 넘기기는 이 항목을 미룬다(22.4절 5).
   - `AddEntries`는 `Held`·`Draining` 모두 `Busy`다(worker가 항목 포인터를 읽는 동안 해제하지 않는다).
 - 경로 키 조회는 기존 로더 `FindByPath`다(sink `FindEntryByPathKey`가 그것을 부른다).
-- `MakeEditorSourceManifest(profile, settings, out)`(AssetCooker): 빈 항목과 머리 칸을 만든다. `profile`·`settings`는 22.4절 5 "원천 설정"의 원천 프로필·설정이다(호스트 프로필이 아니다). 머리 칸은 같은 프로필·설정으로 쿠킹할 때 쓰는 값과 같다. 로더가 패키지 Summary의 `profileId`·`profileSettings`·`cookerVersion`을 머리와 대조하기 때문이다(`CheckCookedPackageContents`):
+- `MakeEditorSourceManifest(context, profile, settings, engineContent, out)`(AssetCooker): 빈 항목과 머리 칸을 만든다. 세 설정 해시는 `HashCookHeader`(AssetCooker `CookHeaderHashes.h`)로 계산한다. asset-cook도 이 함수로 요청 해시를 만들어 두 곳이 어긋나지 않는다. `profile`·`settings`는 22.4절 5 "원천 설정"의 원천 프로필·설정이다(호스트 프로필이 아니다). 머리 칸은 같은 프로필·설정으로 쿠킹할 때 쓰는 값과 같다. 로더가 패키지 Summary의 `profileId`·`profileSettings`·`cookerVersion`을 머리와 대조하기 때문이다(`CheckCookedPackageContents`):
   - `profileId`, `profileSettings`(`HashTargetProfile(원천 프로필)`), `cookerVersion`, `cookSettings` 해시, `engineContentSettings` 해시
   - `backends`·형식(원천 프로필 — 렌더러가 이 머리로 backend 표를 만든다)
   - artifact 없음
@@ -85,6 +87,7 @@
     3. 둘 다 성공하면 로더 `CommitAddEntries`를 부르고, AssetManager 표 크기를 할당 없이 늘린다.
     4. 2가 실패하면 1에서 잡은 용량만 남고 바뀐 것은 없다.
   - 바꾼 칸의 AssetManager 기록은 비어 있다. 바꿀 수 있는 칸은 상주가 아니고, Discard가 `entryPackage`를 지운다(`AssetManagerUnits.cpp` Discarding 처리).
+  - 항목은 `AddEntries`로만 바꾼다. `Loader()`로 로더 표만 바꾸면 AssetManager 진입점(`Pump`·요청 시작·`RunWhenReady`·`AcquireResidentLease`)이 로더 칸 수와 `entryPackage` 크기가 다름을 보고 `platform::Fatal`이다(경계 밖 접근 전에 — 계약 위반, 죽음 시험).
 
 **2. AssetRuntime — 준비자(EPS5).**
 
@@ -127,6 +130,7 @@ public:
 ```
 
 - `AssetEntrySink`는 `AddEntries`·`EntryReplaceState`·`FindEntry`·`FindEntryByPathKey`만 내놓는다. 준비자는 로더를 직접 만지지 않는다.
+- sink `AddEntries`는 공개 `AssetManager::AddEntries`가 아니라 같은 순서(22.4절 1 AssetManager 1–4)의 내부 경로다. 준비자 `Pump` 동안 AssetManager의 콜백 중 표시가 서 있어 공개 함수는 `WrongContext`이기 때문이다. 그래서 listener 안의 공개 호출은 계속 `WrongContext`다.
 - AssetManager:
   - 준비를 시작하는 때: `RequestAsset`·`LoadPrimaryAsset`·`RunWhenReady`·`LoadBlocking`의 대상 단위가 상주(Closing 포함)하지 않고 진행 중이 아니면 `Begin`한다. 동기 오류는 그대로 돌려준다. 티켓은 Preparing이다.
   - Pump 순서: (1) 해제 큐 다음에 (1a) 준비자 `Pump(sink, Deliver)`를 둔다. Ready가 된 티켓은 (2) 로더 Pump 전에 로더 요청이 된다(11.7절 4 순서의 나머지는 그대로). `WaitFor`·`LoadBlocking`의 Pump는 `CookAndDeliver`다.
@@ -279,9 +283,10 @@ public:
 - **같은 프로젝트를 두 에디터 프로세스가 열면** 둘째의 원천이 시작하지 않는다(원천 루트 잠금).
 - **EditorOnly 클래스 에셋은 원천으로 읽을 수 없다**(런타임 꼴이 없다).
 - **세션 중 쌓인 옛 쿠킹 파일**은 다음 Initialize 정리에서 지운다.
-- **지운 id의 빈 칸은 남는다.** 같은 id를 다시 더하지 않으면 로더 포인터 칸·AssetManager `entryPackage` 칸과 로더 키 byte(바꾼 칸의 옛 키)가 늘기만 한다. 이름 바꾸기가 잦은 긴 세션에서 커지고, Engine(AssetManager)을 다시 만들 때 사라진다.
+- **지운 id의 빈 칸은 남는다.** 같은 id를 다시 더하지 않으면 로더 포인터 칸·id 색인·AssetManager `entryPackage` 칸이 늘기만 한다. 로더 키 byte는 덧붙이기만 해서 덮을 때마다 옛 키가 남는다. 이름 바꾸기가 잦은 긴 세션에서 커지고, Engine(AssetManager)을 다시 만들 때 사라진다.
 - **셸 렌더 장치를 바꾸면 기록을 버린다**(EPS11). 프로필 해시가 cookKey 입력이라 다시 쿠킹한다. 처리기 산출물은 너겟 캐시로 재사용되어 비용은 주로 패키지 쓰기다.
 - **장치 형식은 원천 Initialize 설정이다.** 장치를 바꾸려면 원천을 다시 만든다. 그 전에 모든 client·AssetManager(Engine)를 끝내야 한다(수명 Fatal 규칙): Tryout을 멈추고 셸 viewport의 AssetManager를 내린 뒤 원천을 파괴·재생성하고 다시 연결한다. 셸이 이 순서를 지원하지 않으면 에디터 재시작이다.
+- **확정마다 경로 키 순서 전체를 병합한다**(O(표 크기)). 원천 모드는 빈 표에서 시작해 표가 작다. EngineAssets 원천 모드에서 큰 표에 자주 넘기면 비용이 커질 수 있다. 재서 문제가 되면 증분 색인으로 바꾼다.
 - **색인이 낡으면 준비가 실패한다**(22.4절 5의 5). 색인은 파일 크기·mtime으로 바뀜을 보므로, 같은 크기·같은 mtime tick으로 바깥에서 바꾼 파일은 놓칠 수 있다(AssetIndex 규칙과 같다).
 
 ### 22.7 단계와 시험
@@ -294,7 +299,7 @@ public:
 
 | 단계 | 내용 | 시험 |
 |---|---|---|
-| AS5a | 로더 항목 표(칸 → 항목 포인터·소유 표시·id 색인·경로 색인 갱신)·`PrepareAddEntries`·`CommitAddEntries`·`AbandonAddEntries`·`EntryReplaceState`·`CopyCookedManifestEntry`·`SameCookedManifestEntry`·`MakeEditorSourceManifest`, AssetManager `AddEntries` 묶음(EPS4) | 덧붙인 항목 로드. Hard·bundle 대상 없음 `InvalidArgument`. 같은 항목은 상주 중이어도 무동작. 남는 항목이 가리키는 id remove `InvalidArgument`. 해석기 빈 칸 `MissingDependency`. 공개·Pending·PostLoading id `Busy`, Retired 칸 바꾸기 성공. tombstone 조회 `NotFound`. 경로 충돌 `AlreadyExists`·빼는 것과 겹침 허용. 콜백 안 `WrongContext`. 할당 실패 주입(로더·AssetManager 표 각각 — 무변화). worker가 항목 포인터를 쥔 동안 표 포인터 배열이 다시 할당되는 추가(gate — 진행 중 job의 항목 주소 불변). tombstone 칸 재사용(같은 번호, AssetManager 표 크기 그대로). remove 대상 없음·빈 칸 `NotFound`, add·remove 같은 id·한 목록 두 번 `InvalidArgument`. 준비 묶음 중 다른 로더 호출·두 번째 Prepare Fatal(죽음 시험), Abandon 뒤 표·색인 그대로·할당 계수 0. 오류 우선: Busy와 경로 충돌이 겹치면 `Busy`, 불변식 위반과 경로 충돌이 겹치면 `InvalidArgument`. remove 없으면 표를 훑지 않음(계수). 버린 단위의 IO를 gate로 붙잡은 동안 `Draining`·`AddEntries` `Busy`, gate를 풀고 Pump하면 `Free`. 빌린 칸 덮기 → 다시 덮기 → remove의 해제 횟수(allocator 계수). 기존 로더·AssetManager 시험 회귀 |
+| AS5a | 로더 항목 표(칸 → 항목 포인터·소유 표시·id 색인·경로 색인 갱신)·`PrepareAddEntries`·`CommitAddEntries`·`AbandonAddEntries`·`EntryReplaceState`·`CopyCookedManifestEntry`·`SameCookedManifestEntry`·`MakeEditorSourceManifest`, AssetManager `AddEntries` 묶음(EPS4) | 덧붙인 항목 로드. Hard·bundle 대상 없음 `InvalidArgument`. 같은 항목은 상주 중이어도 무동작. 남는 항목이 가리키는 id remove `InvalidArgument`. 해석기 빈 칸 `MissingDependency`(방어 — 공개 API로 닿지 않는다, coverage 기록). 공개·Pending·PostLoading id `Busy`(detail Held), Retired 칸 바꾸기 성공. tombstone 조회 `NotFound`. 경로 충돌 `AlreadyExists`·빼는 것과 겹침 허용. 콜백 안 `WrongContext`. 할당 실패 주입(로더·AssetManager 표 각각, remove를 섞은 묶음·빈 칸 재사용 묶음 — 무변화). worker가 항목 포인터를 쥔 동안 표 포인터 배열이 다시 할당되는 추가(gate — 진행 중 job의 항목 주소 불변). tombstone 칸 재사용(같은 번호, AssetManager 표 크기 그대로). remove 대상 없음·빈 칸 `NotFound`, remove null id·add·remove 같은 id·한 목록 두 번 `InvalidArgument`. 남는 항목의 bundle 구성원 remove `InvalidArgument`. 준비 묶음 중 다른 로더 호출·두 번째 Prepare Fatal(죽음 시험), Abandon 뒤 표·색인 그대로·두 번째 되풀이부터 산 할당 수 그대로(첫 준비가 늘린 표 용량은 남는다). `Loader()`로 직접 바꾼 뒤 AssetManager `Pump` Fatal(죽음 시험). 오류 우선: 항목 규칙 위반과 Busy가 겹치면 `InvalidArgument`, remove `NotFound`와 Busy가 겹치면 `NotFound`, Busy와 경로 충돌이 겹치면 `Busy`, 불변식 위반과 경로 충돌이 겹치면 `InvalidArgument`. remove 없으면 표를 훑지 않음(`entryInvariantScans` 계수). 버린 단위의 IO를 gate로 붙잡은 동안 `Draining`·덮기·빼기 `Busy`(detail Draining), gate를 풀고 Pump하면 `Free`. worker 단계에서 버린 작업, 실패한 단위의 남은 IO, 버린 IO가 남은 채 재요청(Held → 공개·퇴출 뒤 Draining)도 같다. 고정 seed 무작위 묶음(덧붙이기·덮기·경로 옮기기·빼기·빈 칸 재사용) 수백 번을 단순 모델과 대조(결과·칸·항목·모든 경로 키). `MakeEditorSourceManifest` 머리 칸(`HashCookHeader`·backend 표·쿠커 버전·검증 통과·할당 실패면 빈 매니페스트) — 원천 쿠킹 패키지 Summary와의 대조는 AS5b·AS5d. 빌린 칸 덮기 → 다시 덮기 → remove의 해제 횟수(allocator 계수). 기존 로더·AssetManager 시험 회귀 |
 | AS5b | `AssetPackagePreparer`·Preparing·조회 순서·PrimaryInfo·Estimate `NotReady`(EPS5) | 손으로 돌리는 준비자로: 준비 뒤 로드·callback 한 번. 준비 실패 진단·Error 로그. 취소·Revoke·Shutdown 중 Preparing. 겹치는 폐포의 두 티켓 중 하나 취소. 동기 NotFound. `LoadBlocking` 준비 포함. 이미 상주한 의존. 지운 에셋 `FindByPath`. 할당 실패 |
 | AS5c | `CookTargetMode::EditorSource`, `CookRootKind`(EPS7, 22.4절 4) | 뿌리·Hard·bundle 폐포. Soft 안 따라감. 역방향 Build 없음. 에디터 콘텐츠·neverCook 포함. EditorOnly 클래스 오류. 루트·잠금 이름. 게임 쿠킹 시험 회귀 |
 | AS5d | `EditorAssetSource` 모듈(EPS1–EPS3, EPS6), 원천 프로필·설정(EPS11 — `deviceShaderFormats`·렌더 경로 전체) | 원천 프로필 `shaderFormats`·`renderPaths` 값과 빈 목록 `InvalidArgument`. 에디터 패키지 텍스처를 요청해 mip·`OpenStreamedBulk` sidecar 읽기. 두 번째 실행 쿠킹 0(기록 재사용). 저장 뒤 Discard·재요청이 새 내용. 상주 중 변경 Warning·옛 항목. 지움·이름 바꿈·경로 재사용. 처리기 실패 진단·Error 로그. 색인 낡음 실패. 루트 잠금 Busy. 시작 정리. 기록 머리 불일치 버림. 쿠킹 결과가 같은 원천 프로필·설정으로 `CookPackages`를 직접 부른 결과와 byte가 같음. 장치 backend가 graphics·preview 목록일 때 각각의 원천 프로필, 목록에 없는 장치 `InvalidArgument` |
@@ -312,3 +317,4 @@ AS5e 뒤 Rocks Studio와 머티리얼 세션(MDS-2 시작)에 알린다(셸 연�
 | 3 | 2026-12-15 | 리뷰 2차 반영:<br>- AssetManager마다 client를 두고, 쿠킹은 셸 `Tick`(프레임 밖)이나 `CookAndDeliver`에서 한다.<br>- 넘길 때 그 sink 기준으로 정한다(같은 항목 무동작, 바꿀 수 없으면 키와 상관없이 뺌, 경로 겹침 처리).<br>- remove 불변식 검사와 해석기 방어를 넣었다.<br>- AddEntries 두 단계 순서를 정했다.<br>- 원천 모드 서명·`asset.cooked_root`·`asset.editor_source`를 정했다.<br>- 시험을 보강했다. |
 | 4 | 2026-12-15 | 리뷰 3차(필수 없음) 권장 반영:<br>- 기록은 Pending일 때만 공유한다.<br>- 요청 에셋이 빠지면 같은 항목일 때만 진행한다.<br>- 경로 충돌 처리는 고정점으로 정했다.<br>- Tick 순서·`CookAndDeliver` 우선·Tick 없는 호스트를 적었다.<br>- 역방향 Hard 색인을 두었다. |
 | 5 | 2026-12-15 | SP-AS6 요청(MaterialSystem 16절 MAS14) 반영과 리뷰:<br>- EPS11, listener `OnPrepared`·`OnEntriesChanged`(호출 문맥·후보 packages·`CloseOpened`·재진입·늦은 구독 거부·복사본 원자성 순서).<br>- 원천 프로필은 장치 backend로 줄이고 `renderPaths` 전체.<br>- 22.5 머티리얼 셰이더 행, 장치 변경 한계·방법, AS5d byte 대조를 같은 원천 프로필·설정의 `CookPackages` 결과로 정정, 매니페스트 머리는 원천 프로필.<br>- AS5a 구현 세부: 항목별 할당·소유 표시, tombstone 칸 재사용과 누적 한계, `EntryReplaceState`(Free·Held·Draining — Draining은 넘기기를 미룸), remove 불변식은 표 훑기, 오류 순서, 준비 묶음 계약 위반 Fatal, `AbandonAddEntries`.<br>- MDS-3 전 원천 모드 화면 불가. |
+| 6 | 2026-12-15 | AS5a 구현 리뷰 반영:<br>- 판정용 임시 할당 실패는 그 자리 오류, `Busy` detail, remove null id `InvalidArgument`, `entryInvariantScans`.<br>- `Loader()` 직접 변경 Fatal, sink는 내부 경로(AS5b).<br>- `MakeEditorSourceManifest` 서명과 `HashCookHeader` 공유.<br>- 한계: id 색인·키 byte 누적, 확정 병합 비용.<br>- AS5a 시험 보강. |
