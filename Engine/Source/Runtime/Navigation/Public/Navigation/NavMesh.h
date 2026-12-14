@@ -114,6 +114,11 @@ public:
     Result<NavLocation> ProjectPoint(const Vec3d& point, const Optional<Vec3d>& extent = {},
                                      const NavQueryFilter* filter = nullptr) noexcept;
 
+    // filter(null이면 기본 filter)의 heuristic 배율이다: 생성 heuristicScale × filter의 가장 낮은
+    // 이동 비용(UE getModifiedHeuristicScale). 실패: NotReady(빈 navmesh), InvalidArgument(잘못된
+    // filter — Warning).
+    Result<double> HeuristicScale(const NavQueryFilter* filter = nullptr) const noexcept;
+
     // start에서 end로 navmesh 위를 걷는 raycast다(3.4절 — UE NavMeshRaycast). 시작점은 기본 범위
     // 안에서 그 점을 수평으로 품는 다각형에 놓는다. 비유한 위치는 Invalid, 빈 navmesh는 Error다.
     NavRaycastResult Raycast(const Vec3d& start, const Vec3d& end,

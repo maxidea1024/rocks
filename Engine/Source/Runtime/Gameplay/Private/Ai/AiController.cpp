@@ -946,7 +946,8 @@ bool AiController::BuildPathfindingQuery(const AiMoveRequest& request, const Vec
         if (request.costLimitFactor == NumericLimits<double>::Max()) {
             out.costLimit = UnlimitedNavPathCost;
         } else {
-            auto scale = navigation->HeuristicScale(MoveAgentProperties());
+            // UE NavFilter->GetHeuristicScale: 요청 filter의 가장 낮은 이동 비용을 곱한 배율.
+            auto scale = navigation->HeuristicScale(MoveAgentProperties(), request.filter);
             if (scale) {
                 const double estimate = scale.Value() * Distance(start, goal);
                 out.costLimit = math::Clamp(request.costLimitFactor * estimate,

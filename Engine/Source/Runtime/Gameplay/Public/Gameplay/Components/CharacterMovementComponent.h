@@ -493,6 +493,10 @@ public:
     // (2 × 감속)이다(UE GetPathFollowingBrakingDistance — CMC:4091).
     double PathFollowingBrakingDistance(double maxSpeed) const noexcept override;
 
+    // 기반(경로 추종 알림) 뒤 가속·요청 속도를 지운다(UE StopActiveMovement — CMC:6363). 같은
+    // 프레임에 남은 경로 추종 요청 속도로 더 움직이지 않는다.
+    void StopActiveMovement() noexcept override;
+
     // 떨어지는 중이 아닐 때만 참이다(UE CanStopPathFollowing — CMC:4086).
     bool CanStopPathFollowing() const noexcept override {
         return !IsFalling();

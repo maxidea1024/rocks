@@ -2403,7 +2403,8 @@ NavMesh& NavigationWorldSubsystem::Selected(const NavAgentProperties& properties
     return navMeshes_[SelectAgent(properties)];
 }
 
-Result<double> NavigationWorldSubsystem::HeuristicScale(const NavAgentProperties& agent) noexcept {
+Result<double> NavigationWorldSubsystem::HeuristicScale(const NavAgentProperties& agent,
+                                                        const NavQueryFilter* filter) noexcept {
     const NavMesh& navMesh = Selected(agent);
     if (!navMesh.IsValid()) {
         Log::Warning(navigation::LogNavigation,
@@ -2411,7 +2412,7 @@ Result<double> NavigationWorldSubsystem::HeuristicScale(const NavAgentProperties
         return Result<double>::Failure(ErrorCode::NotReady);
     }
 
-    return Result<double>::Success(static_cast<double>(navMesh.Generation().heuristicScale));
+    return navMesh.HeuristicScale(filter);
 }
 
 NavPathResult NavigationWorldSubsystem::FindPath(const NavPathQuery& query,
