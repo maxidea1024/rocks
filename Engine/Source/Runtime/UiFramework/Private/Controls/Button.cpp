@@ -2,6 +2,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/InputMetrics.h>
 #include <UiCore/UiHostServices.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 
 namespace rocks::ui {
@@ -279,8 +280,10 @@ void Button::OnMouseEnter(uint32) noexcept {
 }
 
 void Button::OnMouseLeave(uint32 user) noexcept {
+    // capture하지 않는 활성(Precise·Down)은 뗌을 못 받을 수 있어 떠나면 눌림을 푼다(UE
+    // SButton::OnMouseLeave 551–556행).
     if (pressed_ && userId_ == user && pointerSource_ == PointerSource::Mouse &&
-        activeMethod_ == ButtonClickMethod::Precise) {
+        (activeMethod_ == ButtonClickMethod::Precise || activeMethod_ == ButtonClickMethod::Down)) {
         ReleasePointer();
     }
 
@@ -387,13 +390,25 @@ PointerReply Button::OnPointerEvent(const PointerEvent& event) noexcept {
             Activate(event.userId, FocusCause::Pointer);
         }
 
+        // 마우스의 Down·Precise 활성은 capture하지 않는다(UE SButton.cpp 361–367·374–375행) — 여는
+        // 버튼에서 누른 채 끌어 메뉴 항목 위에서 떼면 뗌이 그 항목에 간다(20.15절). 터치는 언제나
+        // capture한다 — Rocks 터치에는 hover·이탈이 없어 이탈로 눌림을 풀 수 없다(20.15절 — 의도한
+        // 차이).
+        const bool touch = event.source == PointerSource::Touch;
         return {.handled = true,
-                .capture = pressed_ && (activeMethod_ != ButtonClickMethod::Precise ||
-                                        event.source == PointerSource::Touch),
-                .allowTouchPan = event.source == PointerSource::Touch};
+                .capture = pressed_ && (touch || (activeMethod_ != ButtonClickMethod::Down &&
+                                                  activeMethod_ != ButtonClickMethod::Precise)),
+                .allowTouchPan = touch};
     }
 
-    if (!pressed_ && event.type == PointerEventType::Up && GetGeometry().Contains(event.position) &&
+    // 누름 없는 뗌은 Up 활성만 받는다. 마우스는 hover 중이어야 한다(UE IsHovered — 커서 아래에 막
+    // 열린 메뉴의 뗌이 이동 없이 항목을 실행하지 않는다), 터치는 기하로 본다.
+    // hover는 뗀 사용자의 것으로 본다 — 다른 사용자의 커서가 위에 있어도 이 뗌은 밖이다.
+    const Application* app = Application::Find(*this);
+    const bool releaseOver = event.source == PointerSource::Mouse
+                                 ? (app ? app->IsHovered(*this, event.userId) : IsHovered())
+                                 : GetGeometry().Contains(event.position);
+    if (!pressed_ && event.type == PointerEventType::Up && releaseOver &&
         (event.source == PointerSource::Mouse ? clickMethod_ : touchMethod_) ==
             ButtonClickMethod::Up) {
         Activate(event.userId, FocusCause::Pointer);

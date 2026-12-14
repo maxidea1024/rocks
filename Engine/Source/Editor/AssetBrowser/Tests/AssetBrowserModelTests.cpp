@@ -1,13 +1,14 @@
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Model/AssetBrowserModel.h"
 
+#include <Base/Compiler.h>
 #include <AssetTestFixtures/ValueAssets.generated.h>
 #include <AssetTestFixtures/ValueAssets.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // Asset Browser 화면 모델 시험이다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.5절 ST8a3·
 // ST8a4): 디스크 임시 프로젝트 세션(EditorAssetSessionTestSupport의 장면)에서 모델을 만든다. 마운트

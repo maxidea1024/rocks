@@ -86,6 +86,9 @@ struct RenderView {
     RenderViewMode viewMode = RenderViewMode::Lit;
     bool lighting = true;
     bool postProcessing = true;
+    // 직접광을 더하는가다(42.5b절 RN6b — Reflections면 거짓: Deferred 직접광 pass를 그리지 않고
+    // Forward 직접광은 셰이더가 viewMode로 건너뛴다, UE LightRendering.cpp:1458–1460).
+    bool directLighting = true;
     // Subsurface 투과 기준 거리(m — ViewDesc 값을 [0.05, 1]로 자른 것, 32.3절 RS9a1)다.
     float subsurfaceTransmittanceDistance = DefaultSubsurfaceTransmittanceDistance;
     // SubsurfaceProfile 화면 공간 산란을 켠 view인가(Deferred ∧ ViewDesc::subsurfaceEnable ∧ 배율 >

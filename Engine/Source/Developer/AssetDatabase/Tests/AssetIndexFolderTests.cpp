@@ -4,7 +4,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <Core/Memory/SystemAllocator.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 색인 폴더 목록 시험이다(Docs/Design/AssetSystem 7.1절 25 A2j — UE AssetRegistry 경로 캐시):
 // 검색은 Content 아래 디렉터리(빈 것 포함, 이름 규칙 위반 빼고)를 두 마운트에서 기록한다. 하위

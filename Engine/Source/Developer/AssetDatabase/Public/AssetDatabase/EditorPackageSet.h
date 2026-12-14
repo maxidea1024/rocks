@@ -538,10 +538,10 @@ public:
     //
     // group은 묶음 복제 문맥이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G4 — null이면
     // 묶음 없음). 복제 hook 문맥에 넘기고(값 그래프 본문·override payload의 Soft 값이 묶음 표를
-    // 따른다), remap은 group 표와 같아야 한다(다르면 InvalidArgument, 진단 None). 값 그래프 사본이
-    // 함께 복사한 에셋을 가리키면 Unsupported(진단 related = 그 사본 id)다: 묶음이 없으면 모든
-    // 의존, 묶음이 있으면 값 그래프 에셋(prefab·레벨) 사본을 가리키는 Hard 의존만(16.39.3절 PA1f3a
-    // — 프리팹 기록 전).
+    // 따른다), remap은 group 표와 같고 newId는 그 표의 source 사본 id여야 한다(다르면
+    // InvalidArgument와 Error 로그, 진단 None). 값 그래프 사본이 함께 복사한 에셋을 가리키면
+    // Unsupported(진단 related = 그 사본 id)다: 묶음이 없으면 모든 의존, 묶음이 있으면 값 그래프
+    // 에셋(prefab·레벨) 사본을 가리키는 Hard 의존만(16.39.3절 PA1f3a — 프리팹 기록 전).
     //
     // 사용 예:
     //   const PackageAssetRemap remap[] = {{texture, textureCopy}};

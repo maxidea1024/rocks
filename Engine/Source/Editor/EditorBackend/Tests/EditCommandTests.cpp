@@ -1,5 +1,5 @@
 #include <Base/Compiler.h>
-#include <initializer_list>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Commands/EditCommands.h>

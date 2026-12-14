@@ -298,8 +298,18 @@ public:
     // 직접 소유자가 보관한 참조를 찾아 같은 포커스 검사를 적용한다.
     Result<void> SetFocus(uint32 userId, Element& target,
                           FocusCause cause = FocusCause::Direct) noexcept;
-    // 사용자 초점의 원인이다. 초점이 없으면 Direct다.
+    // 사용자 초점의 원인이다. 창 초점이면 Pointer, 초점이 없으면 Direct다.
     FocusCause GetFocusCause(uint32 userId) const noexcept;
+    // 요소 초점 없이 창이 그 사용자의 초점을 가졌는지다(UE에서 초점 경로가 SWindow 하나인
+    // 상태 — Docs/Design/UiToolkit 20.7절). 요소 초점이 없는 사용자가 scope 없는 라우팅
+    // (RoutePointer)으로 초점 받을 요소가 없는 곳을 누르면 켜지고, 그 사용자의 SetFocus(비우기
+    // 포함)와 입력 초기화(ResetInput)가 끈다. 창 초점에서 scope 없는 Tab은 첫 대상, Shift+Tab은
+    // 마지막 대상으로 가고 방향키는 옮기지 않는다. scope 라우팅(RouteKeyWithin·RoutePointerWithin
+    // — 화면·팝업)은 창 초점을 만들지도 쓰지도 않는다(그 범위의 주인이 초점 규칙을 정한다).
+    //
+    // 사용 예(빈 곳을 눌러 요소 초점이 없어진 것과 초점을 한 번도 받지 않은 것을 가른다):
+    //   if (app.HasWindowFocus(0)) { /* 창 초점 — 다음 Tab이 첫 대상으로 간다 */ }
+    bool HasWindowFocus(uint32 userId) const noexcept;
 
     // focus 경로의 키·문자 이벤트를 전달한다. 문자와 키 해제는 미리보기 없이 전달한다.
     // 패드 버튼 누름·뗌을 키 경로로 보낸다(Docs/Design/UiToolkit 20.8절 — KeyEvent::chord.gamepad,
@@ -531,6 +541,11 @@ private:
         FocusCause cause;
         // 이 항목이 대상의 초점 외곽선을 켰는지다.
         bool outline;
+        // 외곽선을 켤 초점이지만 보유자가 비활성이라 잠시 끈 상태다(20.5절 — 다시 활성이 되면
+        // 켠다). 이때 outline은 false다.
+        bool outlineSuspended = false;
+        // 보유자가 비활성인 것을 알렸는지다(Element::OnFocusHolderEnabledChanged — 20.5절).
+        bool holderDisabled = false;
     };
 
     struct Capture {
@@ -573,6 +588,15 @@ private:
     // 원인과 경로의 OnQueryShowFocus로 외곽선을 정한다(UE SetUserFocus 3097–3110행).
     bool ResolveFocusOutline(const Element& target, FocusCause cause) const noexcept;
     bool IsFocusablePath(const Element* element) const noexcept;
+    // 초점을 쥐고 있을 수 있는 경로다(보이기·scope만 — 비활성이 된 보유자도 쥔다, 20.5절).
+    bool IsFocusHeldPath(const Element* element) const noexcept;
+    // 요소 초점이 없는 사용자에게 창 초점을 준다(빈 곳 누름 — 이미 있으면 아무 일도 없다).
+    void GrantWindowFocus(uint32 userId) noexcept;
+    // 사용자의 창 초점을 끈다(없으면 아무 일도 없다).
+    void ClearWindowFocus(uint32 userId) noexcept;
+    // 보유자의 활성 변화를 반영한다: 비활성이 되면 외곽선을 잠시 끄고 알리며, 다시 활성이 되면
+    // 외곽선을 켜고 알린다(Element::OnFocusHolderEnabledChanged — 20.5절).
+    void SyncDisabledHolder(Focus& focus, Element& target) noexcept;
 
     Result<void> BuildPath(Element* target, const SharedPtr<Element>& root,
                            Array<SharedPtr<Element>>& path) const noexcept;
@@ -854,6 +878,8 @@ private:
     void TrackPointerButtons(const PointerEvent& event) noexcept;
     Array<PointerButtons> pointerButtons_;
     Array<Focus> focus_;
+    // 창 초점을 가진 사용자다(HasWindowFocus — focus_에 항목이 없는 사용자만).
+    Array<uint32> windowFocus_;
     struct UserModifiers {
         uint32 userId;
         uint8 mask;

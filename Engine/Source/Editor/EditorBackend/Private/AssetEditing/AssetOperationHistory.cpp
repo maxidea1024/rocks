@@ -4,7 +4,7 @@
 #include <EditorBackend/EditorBackendLog.h>
 #include <Platform/File.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 에셋 조작 되돌리기 기록부다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.5절 ST8a5a).
 namespace rocks::editor {

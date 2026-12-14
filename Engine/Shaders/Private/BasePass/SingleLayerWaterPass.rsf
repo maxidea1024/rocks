@@ -51,13 +51,14 @@ void WaterMainDirectionalLight(MaterialInputs inputs, SurfaceAttributes surface,
 WaterShadedSurface ShadeWater(MaterialInputs inputs) {
     MeshPassClipMask(inputs);
     SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    ApplyViewModeSurface(surface);
     // 물 위 머티리얼 coverage(UE BaseMaterialCoverageOverWater = Opacity — 고전 경로는 lit 모델의 Opacity를
     // 불투명이어도 컴파일한다, Material.cpp:253)다. 불투명 머티리얼의 Opacity 진입점은 비활성이라 표면
     // opacity 칸을 읽는다.
     const float coverage = saturate(surface.opacity);
     const LightingSplit direct = ForwardDirectLightingSplit(inputs, surface);
     const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
-    const ShadingParameters shading = MakeShadingParameters(surface);
+    const ShadingParameters shading = MakeViewShadingParameters(surface);
     const float3 N = inputs.pixelNormal;
     const float3 V = inputs.cameraVector;
     WaterVolumeInputs water;

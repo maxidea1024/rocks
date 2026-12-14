@@ -25,12 +25,6 @@ struct ParityDifference {
     StringView reason;
 };
 
-// UE는 누름 처리기가 초점을 바꾸지 않으면(처리 여부와 관계없이) 커서 아래 가장 안쪽의 초점 가능한
-// 위젯에 초점을 주고, 장면에 그런 마디가 없으면 그 위젯이 SWindow다(SlateApplication.cpp
-// 5485–5503행). Rocks에는 창 Element가 없어 초점이 없다. 창 초점에서의 Tab 동작은 UP3에서 정한다.
-inline constexpr StringView WindowFocusReason =
-    "Missing feature: Rocks has no window focus; Tab behavior decided in UP3 (47.3)";
-
 // UE SConstraintCanvas는 늘어나는 축의 여백이 공간보다 크거나 점 축의 offset 크기가 음수면 음수
 // 크기를 그대로 준다(SConstraintCanvas.cpp 262–281행). Rocks Geometry 크기는 0 이상이 계약이라
 // 0에서 자른다. 위치는 같고 그 마디 자신은 둘 다 그리기·hit test가 없다. 자손 배치는 다를 수
@@ -88,9 +82,10 @@ inline constexpr StringView FrameOnlyOnChangeReason =
     "Intended: Rocks synthesizes a pointer move only after the hit grid or paint changed "
     "(20.14)";
 
-// UE는 비활성이 된 위젯이 초점·capture를 그대로 쥔다. Rocks는 둘을 놓는다(20.5절).
+// UE는 비활성이 된 위젯이 capture를 그대로 쥔다. Rocks는 비활성 하위 트리를 포인터에서 막아
+// capture를 놓는다. 초점은 둘 다 쥔다(20.5절 — UP3b).
 inline constexpr StringView DisabledHolderReason =
-    "Intended: Rocks releases focus and capture when their holder becomes disabled (20.5)";
+    "Intended: Rocks releases capture when its holder becomes disabled (20.5)";
 
 // UE 메뉴는 메뉴 내용이 초점을 잃을 때만 닫힌다(MenuStack.cpp 165–171·752–790행). 초점 없이
 // 연 메뉴는 바깥을 눌러도 열린 채 남는다. Rocks는 누른 자리로 닫는다(20.15절).
@@ -111,9 +106,23 @@ inline constexpr StringView TabPreviousAncestorReason =
 inline constexpr StringView TabCustomBoundaryReason =
     "Intended: Rocks Tab also calls the CustomBoundary delegate at the boundary (47.6)";
 
+// UE는 창 초점(잎이 SWindow)에서 Previous면 MoveFocus가 false라 창에 머문다(WidgetPath.cpp
+// 172–181행). Rocks는 Shift+Tab을 Tab의 역으로 두어 마지막 대상으로 간다(20.7절).
+inline constexpr StringView WindowFocusShiftTabReason =
+    "Intended: Rocks Shift+Tab from window focus goes to the last element (20.7)";
+
+// UE는 요소 초점이 있어도 빈 곳을 누르면 창이 초점을 가져간다. Rocks는 편집 중인 값의 확정을
+// 피하려고 요소 초점을 쥐고 외곽선만 끈다(9장 UW4f1, 20.7절).
+inline constexpr StringView PressKeepsFocusReason =
+    "Intended: Rocks keeps element focus on an empty press (UW4f1, 20.7)";
+
+// UE Custom 위임이 초점 받지 않는 위젯을 돌려주면 ExecuteNavigation이 검사 없이 SetUserFocus를
+// 불러 초점이 창으로 떨어진다(SlateApplication.cpp 6534–6548·6646–6650행). Rocks 탐색은 초점 받는
+// 대상으로만 옮기고, 아니면 초점을 그대로 둔다(Explicit과 같다 — 20.7절).
+inline constexpr StringView NonFocusableNavigationReason =
+    "Intended: Rocks navigation never moves focus to a non-focusable target (20.7)";
+
 inline constexpr ParityDifference KnownDifferenceTable[] = {
-    {"PointerDownUp", "focus.downB.0", "window Pointer", "none None", WindowFocusReason},
-    {"*", "focus.*", "window Pointer", "none None", WindowFocusReason},
     {"CanvasStretchShort", "layout.wide", "60 10 -20 10 1", "60 10 0 10 1",
      NegativeCanvasSizeReason},
     {"CanvasStretchShort", "layout.tall", "10 30 10 -10 1", "10 30 10 0 1",
@@ -144,10 +153,12 @@ inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"DisabledPath", "records.keyUp",
      "offChild:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled", "none",
      DisabledSubtreeFocusReason},
-    {"DisabledPath", "focus.focusChild.0", "offChild Direct", "none None",
+    {"DisabledPath", "focus.focusChild.0", "offChild Direct", "window Pointer",
      DisabledSubtreeFocusReason},
-    {"DisabledPath", "focus.keyDown.0", "offChild Direct", "none None", DisabledSubtreeFocusReason},
-    {"DisabledPath", "focus.keyUp.0", "offChild Direct", "none None", DisabledSubtreeFocusReason},
+    {"DisabledPath", "focus.keyDown.0", "offChild Direct", "window Pointer",
+     DisabledSubtreeFocusReason},
+    {"DisabledPath", "focus.keyUp.0", "offChild Direct", "window Pointer",
+     DisabledSubtreeFocusReason},
     {"PreprocessorMove", "records.down",
      "preprocessor:PointerDown/Preview/Unhandled, root:PointerDown/Preview/Unhandled, "
      "a:PointerDown/Preview/Unhandled, a:PointerDown/Bubble/Handled",
@@ -174,10 +185,6 @@ inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"FrameDuringCapture", "records.frameAfter",
      "a:PointerLeave/Direct/None, cover:PointerEnter/Direct/None, cover:PointerMove/Bubble/Handled",
      "cover:PointerEnter/Direct/None, cover:PointerMove/Bubble/Handled", CaptorDoubleLeaveReason},
-    {"DisableHolder", "records.disable", "none", "a:FocusLost/Direct/None", DisabledHolderReason},
-    {"DisableHolder", "records.keyDown",
-     "root:KeyDown/Preview/Unhandled, root:KeyDown/Bubble/Handled", "none", DisabledHolderReason},
-    {"DisableHolder", "records.keyUp", "root:KeyUp/Bubble/Unhandled", "none", DisabledHolderReason},
     {"DisableHolder", "records.moveWhile",
      "a:PointerLeave/Direct/None, a:PointerMove/Bubble/Handled",
      "a:PointerLeave/Direct/None, root:PointerMove/Bubble/Handled", DisabledHolderReason},
@@ -189,13 +196,6 @@ inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"DisableHolder", "capture.keyDown.0", "a", "none", DisabledHolderReason},
     {"DisableHolder", "capture.keyUp.0", "a", "none", DisabledHolderReason},
     {"DisableHolder", "capture.moveWhile.0", "a", "none", DisabledHolderReason},
-    {"DisableHolder", "focus.disable.0", "a Pointer", "none None", DisabledHolderReason},
-    {"DisableHolder", "focus.keyDown.0", "a Pointer", "none None", DisabledHolderReason},
-    {"DisableHolder", "focus.keyUp.0", "a Pointer", "none None", DisabledHolderReason},
-    {"DisableHolder", "focus.moveWhile.0", "a Pointer", "none None", DisabledHolderReason},
-    {"DisableHolder", "focus.up.0", "a Pointer", "none None", DisabledHolderReason},
-    {"DisableHolder", "focus.enable.0", "a Pointer", "none None", DisabledHolderReason},
-    {"DisableHolder", "focus.frame.0", "a Pointer", "none None", DisabledHolderReason},
     {"MenuInsidePress", "focus.down.0", "menuContent Direct", "menuContent Pointer",
      SameTargetFocusCauseReason},
     {"MenuInsidePress", "focus.up.0", "menuContent Direct", "menuContent Pointer",
@@ -237,6 +237,51 @@ inline constexpr ParityDifference KnownDifferenceTable[] = {
      TabCustomBoundaryReason},
     {"RuleCustomBoundary", "focus.tabUp.0", "out Navigation", "far Navigation",
      TabCustomBoundaryReason},
+    {"RuleCustom", "records.toPlain",
+     "root:KeyDown/Preview/Unhandled, g1:KeyDown/Preview/Unhandled, g1:KeyDown/Bubble/Handled, "
+     "g1:Navigation/Bubble/Custom, g1:FocusLost/Direct/None",
+     "root:KeyDown/Preview/Unhandled, g1:KeyDown/Preview/Unhandled, g1:KeyDown/Bubble/Handled, "
+     "g1:Navigation/Bubble/Custom",
+     NonFocusableNavigationReason},
+    {"RuleCustom", "records.toPlainUp", "none",
+     "g1:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled", NonFocusableNavigationReason},
+    {"RuleCustom", "focus.toPlain.0", "window Navigation", "g1 Direct",
+     NonFocusableNavigationReason},
+    {"RuleCustom", "focus.toPlainUp.0", "window Navigation", "g1 Direct",
+     NonFocusableNavigationReason},
+    {"WindowFocusShiftTab", "records.back", "none", "b:FocusReceived/Direct/None",
+     WindowFocusShiftTabReason},
+    {"WindowFocusShiftTab", "records.backUp", "none",
+     "b:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled", WindowFocusShiftTabReason},
+    {"WindowFocusShiftTab", "records.shiftUp", "none",
+     "b:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled", WindowFocusShiftTabReason},
+    {"WindowFocusShiftTab", "focus.back.0", "window Pointer", "b Navigation",
+     WindowFocusShiftTabReason},
+    {"WindowFocusShiftTab", "focus.backUp.0", "window Pointer", "b Navigation",
+     WindowFocusShiftTabReason},
+    {"WindowFocusShiftTab", "focus.shiftUp.0", "window Pointer", "b Navigation",
+     WindowFocusShiftTabReason},
+    {"WindowFocusFromElement", "records.press",
+     "root:PointerDown/Preview/Unhandled, root:PointerDown/Bubble/Unhandled, "
+     "b:FocusLost/Direct/None",
+     "root:PointerDown/Preview/Unhandled, root:PointerDown/Bubble/Unhandled",
+     PressKeepsFocusReason},
+    {"WindowFocusFromElement", "records.tab", "a:FocusReceived/Direct/None",
+     "root:KeyDown/Preview/Unhandled, b:KeyDown/Preview/Unhandled, b:KeyDown/Bubble/Handled, "
+     "b:Navigation/Bubble/Escape, root:Navigation/Bubble/Escape",
+     PressKeepsFocusReason},
+    {"WindowFocusFromElement", "records.tabUp",
+     "a:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled",
+     "b:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled", PressKeepsFocusReason},
+    {"WindowFocusFromElement", "focus.press.0", "window Pointer", "b Pointer",
+     PressKeepsFocusReason},
+    {"WindowFocusFromElement", "focus.release.0", "window Pointer", "b Pointer",
+     PressKeepsFocusReason},
+    {"WindowFocusFromElement", "focus.tab.0", "a Navigation", "b Pointer", PressKeepsFocusReason},
+    {"WindowFocusFromElement", "focus.tabUp.0", "a Navigation", "b Pointer", PressKeepsFocusReason},
+    {"FocusDisabledDirect", "records.focus", "b:FocusReceived/Direct/None", "none",
+     DisabledSubtreeFocusReason},
+    {"FocusDisabledDirect", "focus.focus.0", "b Direct", "none None", DisabledSubtreeFocusReason},
 };
 
 inline constexpr Span<const ParityDifference> KnownDifferences{KnownDifferenceTable};

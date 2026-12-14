@@ -4,7 +4,6 @@
 #include "TextToolCommand.h"
 
 #include <Core/Algorithms.h>
-#include <Core/AtomicFileWrite.h>
 #include <Core/FileRead.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/String.h>
@@ -462,7 +461,7 @@ private:
             return RefuseUnwritable(path, begin, kept);
         }
 
-        if (auto written = WriteFile(path, out.View()); !written) {
+        if (auto written = tool_.WriteFile(path, out.View(), false); !written) {
             return written;
         }
 
@@ -647,35 +646,6 @@ private:
         }
 
         return writer.EndObject();
-    }
-
-    // path를 bytes로 바꾼다(같은 폴더의 임시 파일을 거쳐 바꿔 넣는다).
-    Result<void> WriteFile(StringView path, StringView bytes) noexcept {
-        usize slash = path.ByteCount();
-        while (slash > 0 && path.Data()[slash - 1] != AcceptPathSeparator) {
-            --slash;
-        }
-
-        if (slash == 0) {
-            platform::Fatal("A translation file path read by text-accept has no folder");
-        }
-
-        const StringView directory = path.SliceBytes(0, slash - 1);
-        const StringView name = path.SliceBytes(slash, path.ByteCount() - slash);
-        auto written = WriteFileAtomically(
-            tool_.Files(), tool_.TextMemory(), directory, name,
-            Span<const uint8>(reinterpret_cast<const uint8*>(bytes.Data()), bytes.ByteCount()));
-        if (!written) {
-            return tool_.FailedAt(path, written.Error());
-        }
-
-        if (!written.Value().notDurable) {
-            return Result<void>::Success();
-        }
-
-        return tool_.PrintDiagnostic(false, path, 0, 0,
-                                     "the file was replaced, but the folder update could not be "
-                                     "confirmed as durable");
     }
 
     TextToolCommand tool_;

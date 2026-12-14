@@ -44,6 +44,8 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     MeshPassClipMask(inputs);
     // shading model별 범위 규칙(UE SetGBufferForShadingModel — Forward+도 같은 값을 쓴다)이다.
     SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    // 보기 모드 거칠기 재정의(42.5b절 RN6b — UE는 GBuffer에 저장하는 머티리얼 출력에 건다)다.
+    ApplyViewModeOpaqueSurface(surface);
     // ClearCoat 아래 법선(32.4절 RS9a2 — CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat만 D z·a에 쓴다)이다.
     surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
     // Eye IrisPlaneNormal 코드(32.10절 RS9b5a — Eye만 D yz에 쓴다)다.

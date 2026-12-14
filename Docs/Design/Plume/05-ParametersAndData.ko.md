@@ -65,7 +65,7 @@ UE 이름공간(`NIC/` `PARAM_MAP_*_STR`)을 그대로 쓴다. 이름은 사용�
 모듈 입력에 직접 넣은 상수는 `Constants.<이미터>.<모듈>.<입력>` 이름의 즉시 상수가 된다(UE Rapid Iteration Parameter).
 - 편집기에서 값을 바꾸면 **재컴파일 없이** 실행 저장소 값만 바뀐다. 이것이 편집 반응 속도의 핵심이다.
 - 쿠킹 때 `bakeLiveConstants`가 켜져 있으면(기본 켬) 상수를 IR에 접어 넣고 다시 최적화한다(죽은 분기 제거 포함).
-- static 입력(분기 선택·enum static switch)은 즉시 상수가 아니라 컴파일 입력이다(6.5절).
+- static 입력(분기 선택·enum static switch)은 즉시 상수가 아니라 컴파일 입력이다(6.5절). 스택은 최상위 static 모듈 입력 값을 즉시 상수와 같은 이름 꼴로 `staticValues`에 넣는다(6.12.7절 — 이름 꼴만 같다).
 
 ## 5.5 위치와 LWC
 

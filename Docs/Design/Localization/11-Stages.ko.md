@@ -65,7 +65,12 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | LZ3i3 | `text-check --strict`(출시 문 — 7.9절)와 `Waivers.json5`(키·발견 종류·원문 revision·이유, 안 쓰이는 승인 경고) |
 | LZ3i4 | `text-accept`(7.5절): `--key`·`--all-unaccepted`, 항목 검사 거부, `translatedFrom`·`state`·`accepted` 고치기, text-sync와 같은 언어 파일 쓰기(공용으로 꺼냄) |
 | LZ3i5 | `text-status`(7.7절): 언어·영역별 개수(번역·검수·낡음·확정 전·새·거부)와 원문 단어 수, 표·CSV |
-| LZ3j | `text-export`·`text-import` PO·XLIFF·CSV(7.5·7.9절 — 기준 지문·충돌·잃지 않기·CSV 부작용), XLIFF 판과 `.xlsx` 여부 결정, PO를 번역 도구 하나로 왕복 |
+| LZ3j | `text-export`·`text-import` PO·XLIFF·CSV(7.5·7.9절 — 기준 지문·충돌·잃지 않기·CSV 부작용), XLIFF 판과 `.xlsx` 여부 결정(1.2·만들지 않음), PO를 번역 도구 하나로 왕복 — 하위 단계 LZ3j1–LZ3j5 |
+| LZ3j1 | 내보내기 기록(`Exports/<id>.json5`)과 `text-export` PO(7.7절 "LZ3j 구현 규칙" — 내보내기 상태 일곱·`--only`, 메모·인자·한도·발견·보조 지문·쓰인 자리 주석, fuzzy·이전 원문, 이스케이프·여러 줄), 검사용 읽기 원문에 `maxChars`·`args`·`note` |
+| LZ3j2 | `text-import` PO: 미리보기·`--apply`, 기준 지문 찾기(기록·보조·`--trust-unbased`), 원문 바뀜 거부·저장소 번역 바뀜 충돌, 검토 표지, 항목 검사, 빈 번역(`--allow-clear`), 언어 파일 쓰기(없는 파일 만들기 포함), 요약 |
+| LZ3j3 | CSV 내보내기·가져오기: Core CSV 쓰기(읽기 옆), BOM·CRLF, 수식 칸 `'`, 첫 행 주석 id, `state` 열 표지 |
+| LZ3j4 | XLIFF 1.2 내보내기·가져오기: Core XML 읽기·쓰기(필요한 부분 — 요소·속성·글자·엔티티·CDATA·주석, DTD 없음), `maxwidth`·note·`state`·`alt-trans` |
+| LZ3j5 | 번역 도구 왕복: 내보낸 PO를 실제 도구(gettext `msgcat`·`msgfmt --check` 또는 translate-toolkit)로 읽고 다시 쓴 파일을 가져와 같은 결과인지 확인(자동 시험 밖 한 번 — 결과를 기록) |
 | LZ3k | 시작 화면·진행 표시 연결(9.1절 — 부트 TextService로 풀기), 키 보기 단축키(7.8절 `Ctrl+Alt+K`), pseudo로 갤러리 확인 |
 
 ### 11.2 순서와 선행

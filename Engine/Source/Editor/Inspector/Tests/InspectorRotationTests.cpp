@@ -2,13 +2,14 @@
 
 #include "../Private/InspectorActorLayout.h"
 
+#include <Base/Compiler.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // Inspector quaternion 행 회전 편집 시험이다(Docs/Design/RocksStrata 29장 ST6d2b — 창 없이): 회전
 // 끌기 단계 여럿 뒤 undo 하나·제목 "Set Rotation", 끌기 중 다른 쓰기 Busy, 취소·제자리 놓기는

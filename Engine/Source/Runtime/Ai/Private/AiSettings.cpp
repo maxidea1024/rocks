@@ -36,6 +36,24 @@ Result<void> AiSettings::Validate(const AiSettings& settings) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // EQS 값(11.9절).
+    const double eqsSeconds[] = {
+        settings.eqsMaxAllowedTestingTime, settings.eqsQueryCountWarningInterval,
+        settings.eqsExecutionTimeWarningSeconds, settings.eqsHandlingResultTimeWarningSeconds,
+        settings.eqsGenerationTimeWarningSeconds};
+    for (const double seconds : eqsSeconds) {
+        if (!math::IsFinite(seconds) || seconds < 0.0) {
+            Log::Warning(LogEqs, "AI settings rejected: EQS times must be finite and not negative");
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (settings.eqsQueryCountWarningThreshold < 0) {
+        Log::Warning(
+            LogEqs, "AI settings rejected: EQS query count warning threshold must not be negative");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     return Result<void>::Success();
 }
 

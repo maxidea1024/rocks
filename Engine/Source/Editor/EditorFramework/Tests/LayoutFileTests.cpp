@@ -10,7 +10,7 @@
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Layout/Frame.h>
-#include <initializer_list>
+#include <Base/InitializerList.h>
 #include <stdio.h>
 
 // 배치 파일 시험이다(Docs/Design/RocksStrata 20.5절): 왕복, 없음·판 차이·거부·읽기 실패, 이름 규칙.
