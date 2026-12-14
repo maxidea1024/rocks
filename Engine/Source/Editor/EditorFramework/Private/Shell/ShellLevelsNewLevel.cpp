@@ -4,6 +4,8 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
@@ -19,13 +21,32 @@ namespace {
 
 // New Level 대화상자 제목이다(UE "New Level").
 constexpr TextLiteral NewLevelTitleText = Loc("Levels.Dialog.NewLevelTitle", "New Level");
-// 고른 경로가 그 사이 찼다(대화상자는 색인만 본다 — 별칭·디스크 점유).
+// 고른 경로가 차 있다(대화상자는 색인만 본다 — 별칭·디스크 점유).
 constexpr TextLiteral NewLevelTakenText =
     Loc("Levels.Error.PathTaken", "The path ''{Path}'' is already in use.");
-// 열린 레벨이 없을 때 기본 폴더와 기본 이름이다(UE 맵 저장 기본 /Game/Maps, Asset Browser 새 레벨
-// 이름 NewLevel — 38.6절 8).
+// 고른 경로를 확인하지 못했다(색인·별칭·디스크 조회 오류).
+constexpr TextLiteral NewLevelCheckFailedText = Loc(
+    "Levels.Error.PathCheck", "The path ''{Path}'' could not be checked ({Error}, {Diagnostic}).");
+// 열린 레벨을 닫지 못했다.
+constexpr TextLiteral NewLevelCloseFailedText =
+    Loc("Levels.Error.Close", "The open level could not be closed ({Error}).");
+// 열린 레벨이 없을 때 기본 폴더(색인에 있으면 — UE 맵 저장 기본 /Game/Maps)와 그 대신(/Game),
+// 기본 이름(Asset Browser 새 레벨 이름 NewLevel — 38.6절 8)이다.
 constexpr StringView NewLevelDefaultFolder = "/Game/Maps";
+constexpr StringView NewLevelRootFolder = "/Game";
 constexpr StringView NewLevelDefaultName = "NewLevel";
+
+// folder가 색인에 있는 폴더인지다.
+bool IsIndexedNewLevelFolder(const AssetIndex& index, const LogicalPath& folder) noexcept {
+    for (usize at = 0; at < index.FolderCount(); ++at) {
+        const AssetIndexFolder& found = index.FolderAt(at);
+        if (found.mount == folder.GetMount() && found.key.View() == folder.Key()) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 } // namespace
 
@@ -42,12 +63,31 @@ bool ShellLevels::CanNewLevel() const noexcept {
 }
 
 Result<void> ShellLevels::NewLevelDefaults(String& folder, String& name) noexcept {
-    // 열린 레벨이 있으면 그 폴더다(UE는 마지막 레벨 폴더).
+    // 열린 레벨이 /Game 아래면 그 폴더다(UE는 마지막 레벨 폴더 — /Engine은 쓸 수 없다).
     String opened(allocator_);
-    Result<void> chosen = folder.TryAssign(NewLevelDefaultFolder);
+    Result<void> chosen = folder.TryAssign(NewLevelRootFolder);
+    bool besideOpened = false;
     if (chosen && session_.LevelPath(opened)) {
-        if (auto parsed = ParseLogicalPath(allocator_, opened.View())) {
+        auto parsed = ParseLogicalPath(allocator_, opened.View());
+        if (!parsed) {
+            Log::Warning(LogEditorFramework,
+                         "The open level path '{Path}' could not be read for the new level folder "
+                         "({Error})",
+                         opened.View(), ErrorCodeName(parsed.Error()));
+        } else if (parsed.Value().GetMount() == AssetMount::Game) {
             chosen = folder.TryAssign(parsed.Value().Directory());
+            besideOpened = true;
+        }
+    }
+
+    // 아니면 /Game/Maps가 색인에 있을 때 그것, 없으면 /Game이다(세부 4 — 선택기의 조상 대체와
+    // 이름 기준 폴더를 맞춘다).
+    if (chosen && !besideOpened) {
+        auto maps = ParseLogicalPath(allocator_, NewLevelDefaultFolder);
+        if (!maps) {
+            chosen = Result<void>::Failure(maps.Error());
+        } else if (IsIndexedNewLevelFolder(assets_.Session().Service().Index(), maps.Value())) {
+            chosen = folder.TryAssign(NewLevelDefaultFolder);
         }
     }
 
@@ -103,6 +143,12 @@ Result<void> ShellLevels::NewLevelDialog() noexcept {
          .defaultFolder = folder.View(),
          .defaultName = name.View()},
         PathDialogCallback::CreateLambda([self](StringView path) noexcept {
+            // 물음 전에 점유를 본다(UE SDlgPickAssetPath OK의 DoesPackageExist — 저장 물음을 거친
+            // 뒤 거부하지 않는다).
+            if (!self->CheckNewLevelPath(path)) {
+                return;
+            }
+
             if (auto kept = self->newLevelPath_.TryAssign(path); !kept) {
                 Log::Error(LogEditorFramework, "The new level path could not be kept ({Error})",
                            ErrorCodeName(kept.Error()));
@@ -115,38 +161,47 @@ Result<void> ShellLevels::NewLevelDialog() noexcept {
         }));
 }
 
+bool ShellLevels::CheckNewLevelPath(StringView path) noexcept {
+    // 대화상자는 색인만 보았다 — 별칭·디스크·그 사이 생긴 에셋을 경로 그대로 다시 본다(조용히
+    // 다른 이름으로 만들지 않는다).
+    AssetOperationReport report(allocator_);
+    auto free = assets_.Session().IsPathAvailable(path, report);
+    if (!free) {
+        Log::Error(LogEditorFramework,
+                   "The new level path '{Path}' could not be checked ({Error}, {Diagnostic})", path,
+                   ErrorCodeName(free.Error()), AssetDiagnosticName(report.diagnostic.code));
+        ShowError(Text::Format(
+            NewLevelCheckFailedText,
+            {{"Path", Text::FromValue(path)},
+             {"Error", Text::FromValue(ErrorCodeName(free.Error()))},
+             {"Diagnostic", Text::FromValue(AssetDiagnosticName(report.diagnostic.code))}}));
+        return false;
+    }
+
+    if (!free.Value()) {
+        Log::Warning(LogEditorFramework, "The new level path '{Path}' is already in use", path);
+        ShowError(Text::Format(NewLevelTakenText, {{"Path", Text::FromValue(path)}}));
+        return false;
+    }
+
+    return true;
+}
+
 void ShellLevels::CreateNewLevel() noexcept {
     String path = Move(newLevelPath_);
     newLevelPath_ = String(allocator_);
-    // 대화상자는 색인만 보았다 — 별칭·디스크·그 사이 생긴 에셋을 같은 판정으로 다시 본다(조용히
-    // 다른 이름으로 만들지 않는다).
-    String free(allocator_);
-    AssetOperationReport report(allocator_);
-    auto checked = assets_.Session().FindFreePath(path.View(), {}, free, report);
-    auto requested = ParseLogicalPath(allocator_, path.View());
-    auto found = checked ? ParseLogicalPath(allocator_, free.View())
-                         : Result<LogicalPath>::Failure(checked.Error());
-    if (!requested || !found) {
-        const ErrorCode error = !requested ? requested.Error() : found.Error();
-        Log::Error(LogEditorFramework,
-                   "The new level path '{Path}' could not be checked ({Error}, {Diagnostic})",
-                   path.View(), ErrorCodeName(error), AssetDiagnosticName(report.diagnostic.code));
-        ShowError(Text::Format(NewLevelTakenText, {{"Path", Text::FromValue(path.View())}}));
-        return;
-    }
-
-    if (found.Value().Key() != requested.Value().Key()) {
-        Log::Warning(LogEditorFramework, "The new level path '{Path}' is already in use",
-                     path.View());
-        ShowError(Text::Format(NewLevelTakenText, {{"Path", Text::FromValue(path.View())}}));
+    // 물음 사이에 생긴 점유를 다시 본다.
+    if (!CheckNewLevelPath(path.View())) {
         return;
     }
 
     if (session_.IsOpen()) {
         // 물음에서 저장했거나 버리기를 골랐다 — 버리고 닫는다.
         if (auto closed = session_.Close(true); !closed) {
-            Log::Warning(LogEditorFramework, "The open level could not be closed ({Error})",
-                         ErrorCodeName(closed.Error()));
+            Log::Error(LogEditorFramework, "The open level could not be closed ({Error})",
+                       ErrorCodeName(closed.Error()));
+            ShowError(Text::Format(NewLevelCloseFailedText,
+                                   {{"Error", Text::FromValue(ErrorCodeName(closed.Error()))}}));
             return;
         }
     }

@@ -152,8 +152,9 @@ private:
     usize IndexOf(const AssetBrowsingProvider& provider) const noexcept;
     // index 자리를 끝(주 provider)으로 옮긴다.
     void MoveToFront(usize index) noexcept;
-    // 경로 선택기 바뀜을 받는다(고른 경로·OK 단추 켜짐).
-    void KeepPathChoice(StringView path, bool ready) noexcept;
+    // 경로 선택기 바뀜을 받는다(고른 경로·OK 단추 켜짐). generation이 지금 대화상자 세대가
+    // 아니면(닫힌 대화상자의 선택기) 무시한다.
+    void KeepPathChoice(uint64 generation, StringView path, bool ready) noexcept;
     // 경로 대화상자가 닫혔다(OK면 done).
     void HandlePathDialogClosed(int32 result) noexcept;
 
@@ -169,6 +170,8 @@ private:
     String pathChoice_;
     bool pathReady_ = false;
     bool pathDialogOpen_ = false;
+    // 경로 대화상자 세대다(열 때·닫힐 때 오른다 — 닫힌 선택기의 늦은 알림을 거른다).
+    uint64 pathGeneration_ = 0;
 };
 
 } // namespace rocks::editor

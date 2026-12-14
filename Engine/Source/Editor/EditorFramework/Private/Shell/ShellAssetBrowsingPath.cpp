@@ -23,7 +23,11 @@ bool ShellAssetBrowsing::CanOpenPathDialog() const noexcept {
            pickerArgs_.allocator != nullptr && pickerArgs_.assets != nullptr && pickerArgs_.shaper;
 }
 
-void ShellAssetBrowsing::KeepPathChoice(StringView path, bool ready) noexcept {
+void ShellAssetBrowsing::KeepPathChoice(uint64 generation, StringView path, bool ready) noexcept {
+    if (generation != pathGeneration_) {
+        return;
+    }
+
     if (auto kept = pathChoice_.TryAssign(path); !kept) {
         Log::Warning(LogEditorFramework, "The path dialog could not keep the chosen path ({Error})",
                      ErrorCodeName(kept.Error()));
@@ -43,9 +47,16 @@ void ShellAssetBrowsing::KeepPathChoice(StringView path, bool ready) noexcept {
 
 void ShellAssetBrowsing::HandlePathDialogClosed(int32 result) noexcept {
     pathDialogOpen_ = false;
+    // 닫힌 선택기는 창이 빠질 때까지 배치될 수 있다 — 그 알림은 다음 대화상자 상태를 덮지 않는다.
+    ++pathGeneration_;
     PathDialogCallback done = Move(pathDone_);
-    if (result != static_cast<int32>(PathDialogOkButton) || !pathReady_) {
+    if (result != static_cast<int32>(PathDialogOkButton)) {
         Log::Info(LogEditorFramework, "The path dialog was canceled");
+        return;
+    }
+
+    if (!pathReady_) {
+        Log::Warning(LogEditorFramework, "The path dialog closed with OK but no usable path");
         return;
     }
 
@@ -74,12 +85,19 @@ Result<void> ShellAssetBrowsing::OpenPathDialog(const ui::Element& owner,
     pathReady_ = false;
     pathDialog_ = {};
     ShellAssetBrowsing* self = this;
+    const uint64 generation = ++pathGeneration_;
     PathPickerConfig config{
         .mode = args.mode, .initialFolder = args.defaultFolder, .initialName = args.defaultName};
-    config.onChanged = PathPickerChanged::CreateLambda(
-        [self](StringView path, bool ready) noexcept { self->KeepPathChoice(path, ready); });
-    // 이름 상자 Enter·폴더 두 번 누르기는 OK다(꺼져 있으면 아무것도 하지 않는다).
-    config.onConfirmed = Delegate<void()>::CreateLambda([self]() noexcept {
+    config.onChanged =
+        PathPickerChanged::CreateLambda([self, generation](StringView path, bool ready) noexcept {
+            self->KeepPathChoice(generation, path, ready);
+        });
+    // 이름 상자 Enter는 OK다(꺼져 있거나 닫힌 대화상자의 선택기면 아무것도 하지 않는다).
+    config.onConfirmed = Delegate<void()>::CreateLambda([self, generation]() noexcept {
+        if (generation != self->pathGeneration_) {
+            return;
+        }
+
         if (auto dialog = self->pathDialog_.Lock(); dialog && self->pathReady_) {
             (void)dialog->Close(static_cast<int32>(PathDialogOkButton));
         }

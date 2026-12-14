@@ -194,7 +194,8 @@ Result<void> AssetPathPicker::BuildParts() noexcept {
         nameBox_ = box.Value();
     }
 
-    if (ready) {
+    // 오류 글 줄은 이름 방식에만 있다(폴더 방식은 고를 수 없는 폴더가 트리에 없다).
+    if (ready && mode_ == PathPickerMode::AssetName) {
         ready = stack.Value()->TryAddSlot(error.Value(), PathPickerPaddedSlot());
     }
 
@@ -213,13 +214,19 @@ Result<void> AssetPathPicker::BuildParts() noexcept {
                 self->HandleFolderSelected();
             }
         }));
-    // 폴더 두 번 누르기는 펼치기 대신 확정이다(UE SDlgPickPath는 OK와 같다).
+    // 폴더 두 번 누르기는 펼치기·접기다(UE STableRow 기본 ToggleExpansion — SPathView·
+    // SDlgPickPath는 두 번 누르기를 따로 받지 않는다). 확정은 OK·이름 상자 Enter다.
     tree.Value()->SetOnItemDoubleClicked(
-        Delegate<void(uint64)>::CreateLambda([self](uint64) noexcept { self->Confirm(); }));
+        Delegate<void(uint64)>::CreateLambda([self](uint64 key) noexcept {
+            WarnPathPicker(self->tree_->SetExpanded(key, !self->tree_->IsExpanded(key)),
+                           "toggle the folder");
+        }));
     error.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Error));
     stack_ = stack.Value();
     tree_ = tree.Value();
-    errorLabel_ = error.Value();
+    if (mode_ == PathPickerMode::AssetName) {
+        errorLabel_ = error.Value();
+    }
     return Result<void>::Success();
 }
 

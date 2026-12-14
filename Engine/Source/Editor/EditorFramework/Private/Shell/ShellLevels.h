@@ -197,6 +197,9 @@ private:
     void Step(bool undo) noexcept;
     // New Level 대화상자의 기본 폴더·이름을 정한다(38장 세부 4).
     Result<void> NewLevelDefaults(String& folder, String& name) noexcept;
+    // New Level 경로가 비었는지 본다(IsPathAvailable — 차 있거나 조회 실패면 로그·오류 대화상자 뒤
+    // 거짓).
+    bool CheckNewLevelPath(StringView path) noexcept;
     // 물음 뒤 newLevelPath_에 레벨을 만들어 연다(점유 재확인 → 닫기 → 만들기 → 열기).
     void CreateNewLevel() noexcept;
 

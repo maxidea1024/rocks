@@ -4,7 +4,9 @@
 #include <Base/Compiler.h>
 #include <AssetTestFixtures/ValueAssets.generated.h>
 #include <AssetTestFixtures/ValueAssets.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <TestSupport/Test.h>
+#include <UiCore/Geometry.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -12,6 +14,7 @@
 // 경로 선택기 시험이다(Docs/Design/RocksStrata 38장 세부 5): 트리는 /Game만, 처음 폴더가 없으면
 // 가장 가까운 조상, 이름 방식은 이름 바꾸기와 같은 규칙으로 ready·오류 줄을 정하고(빈 이름은 오류
 // 없이 거짓), 폴더를 바꾸면 경로가 따라간다. 처음 값·바뀜은 onChanged, 확정은 onConfirmed다.
+// 색인 Revision이 바뀌면 배치 때 다시 짓고, 고른 폴더가 사라졌으면 가장 가까운 조상으로 옮긴다.
 using namespace rocks;
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -220,6 +223,35 @@ TEST(AssetPathPicker_NameValidation) {
     CHECK(picker->SetName(""));
     CHECK(!picker->IsReady() && picker->ErrorMessage().IsEmpty());
     CHECK(log.calls == before + 1 && !log.ready && log.path.View() == "/Game/B/");
+}
+
+TEST(AssetPathPicker_RevisionRebuild) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PathPickerScene fixture(env);
+    REQUIRE(fixture.ready);
+
+    PathLog log(env.allocator);
+    PathPickerConfig config{.mode = PathPickerMode::Folder, .initialFolder = "/Game/A"};
+    config.onChanged = log.Callback();
+    auto picker = fixture.Make(env, Move(config));
+    REQUIRE(picker);
+    const ui::Geometry geometry = ui::Geometry::Root({450, 450}, {1, 0, 0, 1, 0, 0});
+
+    // 새 폴더는 배치(Revision 비교) 뒤에 고를 수 있다.
+    REQUIRE(fixture.scene.session.AddFolder("/Game/C/Fresh"));
+    CHECK(picker->SelectFolder("/Game/C/Fresh").Error() == ErrorCode::NotFound);
+    REQUIRE(picker->Arrange(geometry));
+    REQUIRE(picker->SelectFolder("/Game/C/Fresh"));
+    CHECK(log.path.View() == "/Game/C/Fresh");
+
+    // 고른 폴더가 사라지면 가장 가까운 조상으로 옮기고 알린다.
+    const uint32 before = log.calls;
+    editor::AssetOperationReport report(env.allocator);
+    REQUIRE(fixture.scene.session.RemoveFolder("/Game/C/Fresh", report));
+    REQUIRE(picker->Arrange(geometry));
+    CHECK(picker->SelectedFolder() == "/Game/C" && picker->IsReady());
+    CHECK(log.calls == before + 1 && log.path.View() == "/Game/C");
 }
 
 } // namespace asset_path_picker_tests_file
