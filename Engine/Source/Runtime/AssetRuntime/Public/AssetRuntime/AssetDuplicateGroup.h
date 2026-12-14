@@ -15,7 +15,8 @@
 // 아직 쓰이지 않았을 수 있으므로 쓰기 차례와 상관없이 원본에서 센다.
 //
 // 사용 예(세션이 쓰기 구간 동안 쥐고 집합 복제에 넘긴다):
-//   AssetDuplicateGroup group(allocator, registry, access, hooks, remapTable, &FindSource, &set);
+//   AssetDuplicateGroup group(allocator, registry, access, hooks, remapTable, &FindSource, &set,
+//                             &ReadSourceBulk);
 //   set.Duplicate(..., &group);
 //   // 복제 hook 안에서:
 //   auto record = context.group->Record(prototype, PrefabDuplicateRecordKind);
@@ -39,12 +40,12 @@ using AssetDuplicateBulkReader = Result<Span<const uint8>> (*)(void* user, Asset
 class ROCKS_ASSETRUNTIME_API AssetDuplicateGroup {
 public:
     // table은 원본 → 사본(from 오름차순, 중복 없음 — PackageAssetRemap.h 계약; 표를 만든 쪽이
-    // 검사한다)이고 묶음보다 오래 산다. lookup·user는 원본 대표 객체 찾기다. readBulk(null 가능 —
-    // 그때 ReadSourceBulk는 NotFound)는 원본 bulk 읽기이고 user를 같이 쓴다.
+    // 검사한다)이고 묶음보다 오래 산다. lookup·user는 원본 대표 객체 찾기다. readBulk(기본값 없음,
+    // null이면 ReadSourceBulk는 NotFound)는 원본 bulk 읽기이고 user를 같이 쓴다.
     AssetDuplicateGroup(Allocator& allocator, ObjectRegistry& registry,
                         const ObjectAccessContext& access, const AssetTypeHookTable& hooks,
                         Span<const PackageAssetRemap> table, AssetDuplicateSourceLookup lookup,
-                        void* user, AssetDuplicateBulkReader readBulk = nullptr) noexcept;
+                        void* user, AssetDuplicateBulkReader readBulk) noexcept;
     AssetDuplicateGroup(const AssetDuplicateGroup&) = delete;
     AssetDuplicateGroup& operator=(const AssetDuplicateGroup&) = delete;
     ~AssetDuplicateGroup() noexcept = default;

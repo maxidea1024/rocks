@@ -8,7 +8,7 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 - **Sparks 클래스 타입 등록:** 링크된 모듈의 CLAS 구역에서 런타임 TypeSchema를 만들어 등록한다. 스크립트 필드는 객체 밖 필드(ExternalFieldStorage)이고 저장소는 VM instance다.
 - **instance 수명:** 엔진 객체 생성·소멸에 VM instance 생성·Detach를 붙인다(XF-D6 hook).
 
-범위 밖: World 연결(ScriptableComponent, hook 호출 시점, 스크립트 단계 — EI3), 에셋 로드와 유지 자원(EI4), Tag·Loc 등 게임 시스템 리터럴(EI5), reload 경계 적용(EI6 — TypeRevision TR3), Sparks class의 interface 구현 dispatch(IF3), 스크립트 재정의(FR3).
+범위 밖: World 연결(ScriptableComponent, hook 호출 시점, 스크립트 단계 — EI3), 에셋 로드와 유지 자원(EI4), Tag·Loc 등 게임 시스템 리터럴(EI5), reload 경계 적용(EI6 — TypeRevision TR3), Sparks class의 interface 구현 dispatch(IF3), 스크립트 재정의(FR3) — 둘은 EI10(SparksEngineIntegration 3절, EI6 다음·EI7 전).
 
 ## 2. UE 대응
 

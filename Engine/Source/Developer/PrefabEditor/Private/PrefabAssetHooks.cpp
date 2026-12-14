@@ -553,8 +553,8 @@ struct PrefabCopyPlan {
 // Registry로 해석하고(모든 root) 옛 정규화 revision을 대조한 뒤(어긋나면 Unsupported와 "다시 저장"
 // 로그), 본문 NodeGuid·Actor entityGuid(D1)와 중첩 배치 Entity 틀(D2)을 사본 id에서 파생한 값으로
 // 바꾸고, 본문·중첩 집합의 SoftEntityId(D3·D4)와 노드를 가리키는 칸(D5)을 따라 고친다. 원본 자신을
-// 가리키는 Soft 값은 사본 id로 바꿔 다시 인코딩한다. 사본 bulk는 ReplaceBulk, 사본 칸은
-// ReplaceFields로 준다(원본 패키지· 메모리 칸은 바뀌지 않는다). 모르는 타입은 건너뛰지
+// 가리키는 Soft 값은 사본 id로 바꿔 다시 인코딩한다. 결과(사본 본문 byte·사본 칸·노드와 Entity
+// 대응)는 out에 담는다(원본 패키지·메모리 칸은 바뀌지 않는다). 모르는 타입은 건너뛰지
 // 않는다(NotFound). variant와 빈 prefab(본문·중첩 모두 없음)은 바꿀 것이 없다. 본문 없이 중첩만
 // 있는 prefab은 틀·집합 값과 revision만 바꾼다. 원본 본문은 bulk로 읽는다.
 Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBulk bulk,
@@ -1029,7 +1029,7 @@ Result<Span<const uint8>> ReadPrefabRecordBulk(void* user, AssetId original,
 
 // PrefabAsset 묶음 복제 기록 hook이다(16.39.2절 G6): 복제 hook과 같은 계산으로 노드·Entity 대응을
 // 센다(쓰지 않는다). 오류: 모르는 kind NotFound, 묶음 없음 InvalidArgument(Error 로그), 복제 계산의
-// 오류, 할당 실패.
+// 오류(Error 로그), 할당 실패.
 Result<UniquePtr<AssetDuplicateRecord>>
 MakePrefabDuplicateRecord(const AssetTypeHookContext& context, Guid kind) noexcept {
     using Out = UniquePtr<AssetDuplicateRecord>;
@@ -1049,6 +1049,9 @@ MakePrefabDuplicateRecord(const AssetTypeHookContext& context, Guid kind) noexce
     if (auto prepared =
             PreparePrefabCopy(context, PrefabCopyBulk{&ReadPrefabRecordBulk, context.group}, plan);
         !prepared) {
+        // 묶음 Record는 hook 오류를 로그하지 않고 sink 진단도 없으므로 여기서 남긴다.
+        Log::Error(LogPrefabDuplicate, "Prefab duplicate record for copy {Copy} failed: {Error}",
+                   context.asset.value, ErrorCodeName(prepared.Error()));
         return Result<Out>::Failure(prepared.Error());
     }
 

@@ -6,7 +6,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/FileError.h>
-#include <initializer_list>
+#include <Base/InitializerList.h>
 #include <Platform/File.h>
 
 // 열린 패키지의 같은 id 사본 쓰기(WriteCopy)와 사본으로 열기(OpenFromCopy) 시험이다

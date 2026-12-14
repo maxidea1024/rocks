@@ -2,6 +2,7 @@
 
 #include "../Private/InspectorActorLayout.h"
 
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorPreferences.h>
@@ -11,7 +12,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // Inspector 배율 잠금 시험이다(Docs/Design/RocksStrata 29장 ST6d2c2 — 창 없이): 잠금 켜고 축 하나
 // 확정은 대상마다 그 대상 비율로 다른 축을 맞춘다(Transaction 하나·제목 "Set Scale"), 옛 값이 0

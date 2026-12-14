@@ -7,12 +7,15 @@
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // Actor 재생성 도우미 시험이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.38절 EI6c3): 기록,
 // 즉시 종료(hook 순서·Entity 해제·자식 월드 위치 유지), 같은 Entity로 지연 생성, 되쓰기(부모·
 // socket·자리, 자식 상대 transform·옛 component 대응·새 root 대체, owner·instigator, 꺼짐), 함께
 // 재생성되는 부모, 검사 오류(모두 불변)다. 실행 중 더한 component 하나의 재생성(32.54절 EI6c5c1 —
-// 소유 Actor 유지, 자리·부착·자식·켜짐·root·엔진 필드)도 시험한다.
+// 소유 Actor 유지, 자리·부착·자식·켜짐·root·엔진 필드)와 엔진 필드 쓰기 규칙(32.56절 EI6c5b2 —
+// 참조 필드 remap·끝난 대상 필드만 버림·다른 타입 필드에 다시 묶기)도 시험한다.
 using namespace rocks;
 namespace world_actor_regeneration_tests_file {
 
@@ -104,7 +107,8 @@ struct RegenFixture {
     RegenFixture() noexcept : types(allocator), modules(types, allocator) {
         regenHooks.Clear();
         // Actor 기반 타입을 먼저 등록한다.
-        const bool worldTypes = RegisterWorldTypes(modules).IsOk();
+        const bool worldTypes = RegisterWorldTypes(modules).IsOk() &&
+                                generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
         auto token = RegisterNativeClass<RegenActor>(types);
         auto sceneToken = RegisterNativeClass<RegenScene>(types);
         registered = worldTypes && token.IsOk() && sceneToken.IsOk();
@@ -447,7 +451,7 @@ TEST(ActorRegeneration_EndSpawnRestoreRoundTrip) {
     });
     CHECK(links && links.Value());
     CHECK(carried.written == record.fields[0].values.Size() + record.fields[0].references.Size());
-    CHECK(carried.dropped == 0 && carried.lostObjects == 0);
+    CHECK(carried.dropped == 0 && carried.lost == 0);
     CHECK(fixture.ParentOf(freshRoot) == holderRoot);
     CHECK(fixture.SocketIs(freshRoot, "Grip"));
     CHECK(Near(fixture.RelativeOf(freshRoot), Vec3d(10.0, 0.0, 0.0)));
@@ -731,7 +735,7 @@ TEST(ActorRegeneration_ComponentRoundTrip) {
     REQUIRE(world.RestoreComponentRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap,
                                                &carried));
     CHECK(carried.written == record.fields[0].values.Size() + record.fields[0].references.Size());
-    CHECK(carried.dropped == 0 && carried.lostObjects == 0);
+    CHECK(carried.dropped == 0 && carried.lost == 0);
     CHECK(!fixture.EnabledOf(fresh.Value()));
     CHECK(fixture.ParentOf(fresh.Value()) == hostRoot);
     CHECK(fixture.SocketIs(fresh.Value(), "Grip"));
@@ -862,5 +866,120 @@ TEST(ActorRegeneration_ComponentChecksLeaveWorldUnchanged) {
     CHECK(fixture.ComponentStateOf(late.Value()) == ComponentState::Initialized);
     REQUIRE(world.Shutdown());
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 엔진 필드의 강한 참조(32.56절 c5b2-D1): 같은 묶음의 대상은 새 객체로 옮기고, 재생성되지 않고 끝난
+// 대상을 가리키는 필드는 그 필드만 버린다(같은 객체의 값 필드는 옮긴다).
+TEST(ActorRegeneration_ReferenceFieldsRemapOrDropAlone) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    using world_fixture::ReferenceProbeComponent;
+
+    auto host = world.SpawnActor<RegenActor>();
+    auto victim = world.SpawnActor<RegenActor>();
+    REQUIRE(host && victim);
+    auto first = world.AddComponent<ReferenceProbeComponent>(host.Value());
+    auto second = world.AddComponent<ReferenceProbeComponent>(host.Value());
+    REQUIRE(first && second);
+    const auto point = [&](ObjectHandle holder, ObjectHandle target) noexcept {
+        return world
+            .With<ReferenceProbeComponent>(holder,
+                                           [&](ReferenceProbeComponent& probe) noexcept {
+                                               return world.Objects().SetReference(
+                                                   world.Access(), holder, probe.strong, target);
+                                           })
+            .IsOk();
+    };
+    REQUIRE(point(first.Value(), second.Value()));
+    REQUIRE(point(second.Value(), victim.Value()));
+    REQUIRE(world.With<Component>(
+        second.Value(), [](Component& value) noexcept { return value.SetEnabled(false); }));
+
+    ComponentRegenerationRecord firstRecord(fixture.allocator);
+    ComponentRegenerationRecord secondRecord(fixture.allocator);
+    REQUIRE(world.CaptureComponentRegeneration(first.Value(), firstRecord));
+    REQUIRE(world.CaptureComponentRegeneration(second.Value(), secondRecord));
+    REQUIRE(firstRecord.fields.Size() == 1 && secondRecord.fields.Size() == 1);
+    CHECK(firstRecord.fields[0].references.Size() == 1);
+    CHECK(secondRecord.fields[0].references.Size() == 1);
+    CHECK(!secondRecord.fields[0].values.IsEmpty());
+
+    const ObjectHandle ended[] = {first.Value(), second.Value()};
+    REQUIRE(world.EndComponentsForRegeneration(Span<const ObjectHandle>(ended, 2)));
+    // 둘째의 참조 대상은 재생성되지 않고 끝난다.
+    REQUIRE(world.DestroyActor(victim.Value()));
+    REQUIRE(world.Settle());
+
+    auto freshFirst =
+        world.AddComponentForRegeneration(host.Value(), firstRecord.type, firstRecord);
+    auto freshSecond =
+        world.AddComponentForRegeneration(host.Value(), secondRecord.type, secondRecord);
+    REQUIRE(freshFirst && freshSecond);
+    RegenRemap remap;
+    remap.Add(first.Value(), freshFirst.Value());
+    remap.Add(second.Value(), freshSecond.Value());
+    ActorRegenerationFieldOutcome firstCarried;
+    ActorRegenerationFieldOutcome secondCarried;
+    REQUIRE(world.RestoreComponentRegeneration(freshFirst.Value(), firstRecord, &RegenRemap::Map,
+                                               &remap, &firstCarried));
+    REQUIRE(world.RestoreComponentRegeneration(freshSecond.Value(), secondRecord, &RegenRemap::Map,
+                                               &remap, &secondCarried));
+    CHECK(firstCarried.written == 1 && firstCarried.dropped == 0 && firstCarried.lost == 0);
+    const uint32 secondValues = static_cast<uint32>(secondRecord.fields[0].values.Size());
+    CHECK(secondCarried.written == secondValues);
+    CHECK(secondCarried.dropped == 1 && secondCarried.lost == 0);
+    const auto strongOf = [&](ObjectHandle holder) noexcept {
+        auto target = world.With<ReferenceProbeComponent>(
+            holder, [](ReferenceProbeComponent& probe) noexcept { return probe.strong.Handle(); });
+        return target ? target.Value() : ObjectHandle{};
+    };
+    CHECK(strongOf(freshFirst.Value()) == freshSecond.Value());
+    CHECK(strongOf(freshSecond.Value()).IsNull());
+    CHECK(!fixture.EnabledOf(freshSecond.Value()));
+
+    REQUIRE(world.FinishComponentRegeneration(freshFirst.Value()));
+    REQUIRE(world.FinishComponentRegeneration(freshSecond.Value()));
+    REQUIRE(world.Shutdown());
+}
+
+// 다른 타입 기록의 필드(32.56절 c5b2-D5): RegenScene에서 잡은 엔진 필드 상자를 SceneComponent의
+// 같은 필드에 다시 묶어 쓴다(상속 필드는 타입마다 스키마 사본이라 묶음이 다르다).
+TEST(ActorRegeneration_FieldsRebindToAnotherType) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+
+    auto host = world.SpawnActor<RegenActor>();
+    REQUIRE(host);
+    const ObjectHandle arm = fixture.AddScene(host.Value(), false, true);
+    REQUIRE(!arm.IsNull());
+    REQUIRE(world.With<Component>(
+        arm, [](Component& value) noexcept { return value.SetEnabled(false); }));
+    ComponentRegenerationRecord record(fixture.allocator);
+    REQUIRE(world.CaptureComponentRegeneration(arm, record));
+    REQUIRE(record.fields.Size() == 1);
+    const uint32 total =
+        static_cast<uint32>(record.fields[0].values.Size() + record.fields[0].references.Size());
+    REQUIRE(total != 0);
+
+    const ObjectHandle ended[] = {arm};
+    REQUIRE(world.EndComponentsForRegeneration(Span<const ObjectHandle>(ended, 1)));
+    auto fresh =
+        world.AddComponentForRegeneration(host.Value(), ObjectTypeIdOf<SceneComponent>(), record);
+    REQUIRE(fresh);
+    RegenRemap remap;
+    remap.Add(arm, fresh.Value());
+    ActorRegenerationFieldOutcome carried;
+    REQUIRE(world.RestoreComponentRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap,
+                                               &carried));
+    CHECK(carried.written == total && carried.dropped == 0 && carried.lost == 0);
+    CHECK(!fixture.EnabledOf(fresh.Value()));
+    REQUIRE(world.FinishComponentRegeneration(fresh.Value()));
+    REQUIRE(world.Shutdown());
+}
+#endif
 
 } // namespace world_actor_regeneration_tests_file

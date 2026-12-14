@@ -293,7 +293,7 @@ PlumeVmOp OpsFormOp(const PlumeOpLowering& lowering, PlumeIrType domain) noexcep
 } // namespace
 
 bool PlumeScriptTranslator::LowerOp(uint32 node) noexcept {
-    const nodegraph::GraphNode& graphNode = graph_->nodes[node];
+    const nodegraph::GraphNode& graphNode = GraphNodeOf(node);
     auto reader =
         nodegraph::NodePropertyReader::Open(allocator_, graphNode.properties.bytes.View(),
                                             GeneratedType<PlumeOpNodeProperties>::Schema());

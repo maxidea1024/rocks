@@ -278,6 +278,7 @@ struct ScriptDoc {
         request.target = target;
         request.attributes = attributes;
         request.staticValues = statics;
+        request.scripts = scripts;
         auto compiled = CompilePlumeScript(request);
         Need(static_cast<bool>(compiled), "CompilePlumeScript failed");
         return Move(compiled.Value());
@@ -286,6 +287,8 @@ struct ScriptDoc {
     ScriptEnv& env;
     nodegraph::GraphDocument document;
     uint64 nextId = 0;
+    // 호출 대상 해석기다(PU4c — 없으면 호출은 ScriptNotFound).
+    const PlumeScriptResolver* scripts = nullptr;
 };
 
 // 메시지 수다(code가 같은 것).

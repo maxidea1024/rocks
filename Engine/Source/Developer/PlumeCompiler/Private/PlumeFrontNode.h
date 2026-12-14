@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlumeFrontNodeState.h"
+#include "PlumeFrontNone.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -16,6 +17,13 @@ struct FrontNode {
     }
 
     FrontNodeState state = FrontNodeState::Unvisited;
+    // 노드가 속한 틀(frames_ 자리)이다.
+    uint32 frame = 0;
+    // Plume.Call이 연 호출 틀이다(아직이거나 열지 못했으면 FrontNone — 6.12.7절).
+    uint32 child = FrontNone;
+    bool childTried = false;
+    // 호출 이름 검사(CheckCallName)를 이미 통과했다(다시 들어와도 그래프를 다시 훑지 않는다).
+    bool nameChecked = false;
     // outputs_ 자리.
     uint32 firstOutput = 0;
     uint32 outputCount = 0;

@@ -1689,7 +1689,8 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
         return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    // 묶음 문맥의 표는 remap과 같아야 한다(hook과 writer가 같은 표를 본다 — G4).
+    // 묶음 문맥의 표는 remap과 같아야 한다(hook과 writer가 같은 표를 본다 — G4). 사본 id도 표의
+    // 값이어야 한다(기록 hook은 표의 사본 id로, 복제 hook은 newId로 노드 값을 파생한다).
     if (group != nullptr) {
         const Span<const PackageAssetRemap> table = group->Table();
         bool same = table.Size() == remap.Size();
@@ -1702,6 +1703,15 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
                        "Duplicate of {Asset} got a group whose remap table differs from the "
                        "request remap",
                        source.value);
+            return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+        }
+
+        const AssetId mapped = group->CopyOf(source);
+        if (!(mapped == newId)) {
+            Log::Error(LogEditorPackageSet,
+                       "Duplicate of {Asset} got copy id {Copy} but its group maps it to "
+                       "{Mapped}",
+                       source.value, newId.value, mapped.value);
             return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
         }
     }

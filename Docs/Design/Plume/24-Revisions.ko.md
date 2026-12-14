@@ -12,6 +12,7 @@
 | 7 | 2026-12-15 | PU4 컴파일러 세부 단계 표 6.12절(PU4a–PU4f), PU4a IR·VM 백엔드 세부 6.12.1–6.12.3절, PUD53(스칼라 typed SSA IR, VM 연산 의미 표 재사용). PU4a 구현 리뷰 반영(24.6절): 조립기 선언 검사(이름 UTF-8·길이, flags, uniform 수 — 검증기가 거부할 IR을 조립기에서), 백엔드 형식 상한(상수 slot·code word) Error 로그, 상수 표 할당 실패 전파, IR 글 이름 escape·NaN bit, IR 글 꼴 전부, 찾기 hash 색인, 7.9절 VM 조립기 칸 상한 공개 상수 |
 | 8 | 2026-12-15 | PU4b1 그래프 앞단 틀 6.12.4절 정정: 이름 pool은 `registry.Names()`(요청 `names` 뺌), 엔진 상수 51개(UE `SystemParameters` 실제 수), 두 번 번역(쓰는 속성 모으기 → 결과), 근원 확인 뒤 낮추기(고르지 않은 분기 근원은 낮추지 않음), uniform 이름은 문자열, bool 속성 열 `InputBool`, 핀 타입 바꿈 규칙, 메시지 code 24개, 고정 핀 이름 공개 머리 `PlumePinNames.h`, `NodePropertyReader::ReadBytes`, MapGet 기본값 핀 대응, `Convert` 성분 이름(PUD55), `AutoConvert` 타입 근원, 연산 `genericNumeric` 해석(`UnresolvedNumeric`·`Add`·`Subtract` custom 출력 타입·스칼라 확장), 6.12.6절 시험 목록(IR 글 golden으로 바꿈). PU4b1 구현 리뷰 반영(24.7절): `Select`는 첫 경우가 기본이고 `Select`·`If`는 모든 경우를 낮춤, 핀 타입 바꿈은 schema `Assignable`(PUD58, `IncompatiblePinType`), 메시지 수준은 code가 정함(PUD57 — 위치 검사·StaticSwitch 범위 밖은 Warning, `ScriptTooLarge`), StaticSwitch clamp와 enum 값 찾기(PUD56), enum 숨김 표지(5.8.1절), `Scalar` 규칙, static 연산 접기, 분기 `genericNumeric` 해석, 출력 노드 역할 검사, 메시지 code 29개 |
 | 9 | 2026-12-15 | PU4b2 연산 낮추기 6.12.5절: 공통 순서(수치 제한·위치 검사·출력 타입·static 접기·계산 꼴·성분 맞춤·더한 입력 접기), 위치 규칙 표(PUD59, 연산 표 `positionRule`), 연산 100개 낮추기 표, seed 난수 호출 번호(PUD60)·해시 전개, 행렬 성분 번호, 메시지 code 37개. PU4b2 구현 리뷰 반영(24.8절): `FModFast` 정수 판(UE `Modulo(int)`), static bool 0·1 정규화, 낮추기 항목의 static 접기 칸(`PlumeOpFold`) |
+| 10 | 2026-12-15 | PU4c 호출과 즉시 상수 6.12.7절: PU4c1(호출 인라인·틀·이름 별칭·override 읽기·static 전파·호출 오류)과 PU4c2(즉시 상수 uniform과 굽기·`Plume.Assignment`·번역기 상수·기본값 틀)로 나눔, 요청 `scripts`·`emitterName`·`rapidIteration`·`rapidIterationValues`, `Plume.Call`·`Plume.Assignment` 속성 `name`, 메시지 code 43개, PUD61–PUD66, PUO10. 설계 리뷰 반영(24.9절): 호출 입력 대응(UE stale·required·optional — PUD65), `RapidIterationParameter`는 단계 틀만, 기본값 핀 연결·`Begin Defaults`는 PUO10, 떨어진 값 기록(PUD62), 깊이 ≤ 1, 빈 이미터 이름 꼴, 굽기 대체(이름·타입), uniform `defaultValue`, position 값 byte, `PlumeAssignmentDefault`, 이름 검사, 노드 상태 상한, 캐시 키, 시험 목록 |
 
 ## 24.1 개정 0 리뷰
 
@@ -188,3 +189,44 @@
 | 3 | 중 | SeededRand int 두 판 시험이 `[0, X]`·`[0, X)`를 가리지 못함(X = 10에서 둘 다 0) | X = 25(두 판 값이 갈림)와 다름 확인 |
 | 4 | 하 | 시험 판별력: `INT32_MIN / −1`·enum 출력 접기 없음, `MatrixMultiply` 값이 정확해 접는 방향을 못 가림, Custom 출력 타입은 position이 정렬 뒤라 Subtract p > 1만 Largest와 갈림 | 접기 끝값·enum 접기 시험, 반올림이 생기는 행렬 값과 오른쪽 접기와 다름 확인. Custom은 구현 결함이 아님(UE 규칙이 같은 결과) |
 | 5 | 하 | 낡은 주석(`Row`·`SeededRandom`), 이름 없는 상수(`OpRand` 배열 4, MultiplyAdd 위치 수), TWO_PI 두 곳, 접기 대상을 연산 이름 문자열 20개로 고름, 메모리 부족 때 가짜 메시지 | 주석 정정, `PlumeOpRandLanes`·`OpsMultiplyAddMaxPositions`, 2π는 낮추기 항목 `constant`, 접기 종류 칸 `PlumeOpFold`(시험이 `supportsStaticResolution`과 대조), `Components` 할당 실패 뒤 메시지 없이 끝냄 |
+
+## 24.9 개정 10 PU4c 설계 리뷰
+
+리뷰어 하나가 6.12.7·6.12.8절을 UE 5.8 코드와 대조했다(15건). 모두 반영했다.
+
+| # | 수준 | 지적 | 반영 |
+|---|---|---|---|
+| 1 | 높음 | 호출 입력 대응이 UE와 다름(핀 없음은 조용한 대체, 연결 없는 핀 값이 본문 0·시험 피호출 기본값으로 갈림) | UE 대응: 핀 없음 `CallInterfaceMismatch`(UE stale 문구), 연결 없는 required는 호출 핀 저장 값 → 없으면 피호출 기본값(PUD65), optional은 피호출 기본값. 시험 셋 |
+| 2 | 높음 | `RapidIterationParameter` usage 깊이 규칙이 UE와 반대 | 호출 틀 안이면 `RapidIterationFunctionParameter`, 단계 틀에서 Input 이름 그대로. `RapidIterationNotTopLevel` 없앰 |
+| 3 | 높음 | MapGet 기본값 핀은 연결 불가인데 기본값 틀·`Begin Defaults`가 그 연결에 기댐 | 기본값 틀·`Begin Defaults`·`DefaultMapSource`를 PUO10(스크립트 변수 기본값 모드 Custom)으로 옮김 |
+| 4 | 중간 | 떨어진 기본값·즉시 상수를 맵에 기록하지 않음 | 암시 쓰기 표(PUD62), uniform 기본값은 처음 읽은 값 |
+| 5 | 중간 | 순환·폭주 장치 | 기본값 틀 없앰, `CallCycle` 키는 문서 주소, 노드 상태 상한 `ScriptTooLarge` |
+| 6 | 중간 | 굽기 대체가 편집기와 다르고 타입 다름 처리 | 이름·타입으로 찾고 없으면 기본값 → 0(UE), `RapidIterationNotFound` 없앰 |
+| 7 | 중간 | 깊이 = 1이 UE(≤ 1)와 다름, 빈 이미터 이름 꼴 | 깊이 ≤ 1, 빈 `emitterName`은 별칭 뒤 이름 그대로, `Emitter.` 치환은 PU4e |
+| 8 | 중간 | `Begin Defaults`와 parameterMap Input 규칙 순서 | 6.12.4절 `Plume.Input`은 usage 먼저 |
+| 9 | 중간 | uniform `defaultValue`가 결과 정의에 없음 | 6.12.4절 결과 정의에 더함 |
+| 10 | 중간 | position 값 byte 크기 | 컴파일 입력은 float3 12 byte, 자산 double은 부르는 쪽이 바꿈, 크기 다르면 `InvalidPinValue` |
+| 11 | 중간 | Assignment 기본값 뜻·별칭 | `PlumeAssignmentDefault{value, binding}`(PUD64), binding은 같은 타입 엔진 상수, Assignment 별칭 다음 `StackContext` 치환, 별칭 규칙 적용 순서 |
+| 12 | 중간 | 호출 `name` 검증 없음 | 빈 값·`.`·예약 이름공간·같은 틀 겹침 `InvalidNodeProperties` |
+| 13 | 중간 | 시험 목록 빠짐 | 6.12.8절에 더함(양성·음성 나눔) |
+| 14 | 중간 | 캐시 키에 `emitterName`·`rapidIteration` 빠짐 | 6.8절 키에 더함 |
+| 15 | 낮음 | 비활성 검사 순서, CallID 순서, static 전달·debugState, 문구 | 비활성 먼저(낮추지 않음), PUD63에 순서·감김, PUD66(연결로 전달), debugState 상속은 PU19 디버그, `CallInterfaceMismatch`는 UE stale 문구, 깊이 2 static 읽기, 5.4절 이름 꼴 문장 |
+
+## 24.10 PU4c1 구현 리뷰
+
+설계 리뷰(24.9절)를 맡은 리뷰어가 호출 인라인(`PlumeScriptTranslatorCalls.cpp`·틀·별칭·떨어진 값 기록·호출 시험)을 6.12.7·6.12.8절과 UE 5.8(`NiagaraHlslTranslator.cpp` 기본값 기록·`SwitchPinFoundForSetPin`, `NiagaraGraphDigest.cpp` 호출 입력 대응·static switch, `NiagaraCommon.cpp` `AliasStandardParameter`)과 대조했다. 호출 입력 대응, 피호출 StaticSwitch 값, 비활성 호출, 순환 키, static 직접 설정, 틀 사이 노드 번호, 재할당 뒤 참조는 맞았다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 중 | 생성 단계 커밋이 떨어진 값 기록을 보지 않아, 기본값 핀으로 읽기만 한 속성이 읽기와 출력에서 다른 값(UE는 기록한 값을 출력) | 커밋이 기록 값을 먼저 쓰고 없으면 기본값 표. 6.12.4절 출력 커밋 문장 정정, 시험(`ScriptCallSpawnCommitsImplicit`) |
+| 2 | 중 | 틀을 열 때 노드 표를 정확 크기로 예약해 인라인이 제곱 비용 | `TryEnsureCapacity`(기하 성장) |
+| 3 | 중 | 맵 입력을 받는 피호출을 맵 핀 없이 부르면 조용히 빈 맵 | 호출에 맵 입력 핀이 없거나 맵이 아니면 `CallInterfaceMismatch`(핀 `Source`), 시험 |
+| 4 | 중 | 속성을 읽지 못한 피호출 Output 노드를 메시지 없이 건너뜀 | 그 노드에 `InvalidNodeProperties`를 남기고 호출 실패 |
+| 5 | 중 | 6.12.8절 시험 목록 빠짐(피호출 Default 핀, 깊이 2 static 읽기, 빈 Guid, Assignment 이름 겹침, static 표지만 다른 핀, 모듈의 맵 아닌 출력, 기록과 다른 타입 읽기, null 문서), 같은 byte 시험이 bytecode만 비교 | 시험 7개 더함·2개 보강, 같은 byte 시험은 `uniforms`·`particleLayout`도 비교 |
+| 6 | 낮음 | 상한 상수 이름이 스펙과 다름, `ScriptTooLarge` 대상 글자가 그대로 | `PlumeTranslatorMaxNodeStates`, 대상은 이름 있는 상수 |
+| 7 | 낮음 | `ScriptNotFound` 문구가 UE 원문 뒤에 호출 이름을 붙임 | 스펙에 "UE 문구 + 호출 이름"으로 적음(어느 호출인지 보이게) |
+| 8 | 낮음 | 깊이 1의 즉시 상수 후보 아닌 static 읽기가 스펙에 없음 | "호출 틀(깊이 1 이상)의 후보 아닌 읽기는 기본값"으로 정정 |
+| 9 | 낮음 | 별칭 규칙의 UE 차이(둘째 `Module` 재치환, 비교 대소문자)가 결정으로 없음 | PUD67 |
+| 10 | 낮음 | 호출 이름 검사가 다시 들어올 때마다 그래프를 훑음 | 노드 상태 `nameChecked`로 한 번만 |
+| 11 | 낮음 | `CallCycle` 주석이 자기 호출만 말함 | 상호 재귀 포함으로 정정 |
+| 12 | 참고 | Assignment `defaults` 형이 아직 `PlumeStoredParameter` | PU4c2에서 `PlumeAssignmentDefault`로(PUD64) |

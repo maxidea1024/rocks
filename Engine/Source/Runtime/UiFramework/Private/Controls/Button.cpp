@@ -279,8 +279,10 @@ void Button::OnMouseEnter(uint32) noexcept {
 }
 
 void Button::OnMouseLeave(uint32 user) noexcept {
+    // capture하지 않는 활성(Precise·Down)은 뗌을 못 받을 수 있어 떠나면 눌림을 푼다(UE
+    // SButton::OnMouseLeave 551–556행).
     if (pressed_ && userId_ == user && pointerSource_ == PointerSource::Mouse &&
-        activeMethod_ == ButtonClickMethod::Precise) {
+        (activeMethod_ == ButtonClickMethod::Precise || activeMethod_ == ButtonClickMethod::Down)) {
         ReleasePointer();
     }
 
@@ -387,13 +389,20 @@ PointerReply Button::OnPointerEvent(const PointerEvent& event) noexcept {
             Activate(event.userId, FocusCause::Pointer);
         }
 
+        // Down 활성은 capture하지 않는다(UE SButton.cpp 361–367·374–375행) — 여는 버튼에서 누른 채
+        // 끌어 메뉴 항목 위에서 떼면 뗌이 그 항목에 간다(20.15절).
         return {.handled = true,
-                .capture = pressed_ && (activeMethod_ != ButtonClickMethod::Precise ||
-                                        event.source == PointerSource::Touch),
+                .capture = pressed_ && activeMethod_ != ButtonClickMethod::Down &&
+                           (activeMethod_ != ButtonClickMethod::Precise ||
+                            event.source == PointerSource::Touch),
                 .allowTouchPan = event.source == PointerSource::Touch};
     }
 
-    if (!pressed_ && event.type == PointerEventType::Up && GetGeometry().Contains(event.position) &&
+    // 누름 없는 뗌은 Up 활성만 받는다. 마우스는 hover 중이어야 한다(UE IsHovered — 커서 아래에 막
+    // 열린 메뉴의 뗌이 이동 없이 항목을 실행하지 않는다), 터치는 기하로 본다.
+    const bool releaseOver =
+        event.source == PointerSource::Mouse ? IsHovered() : GetGeometry().Contains(event.position);
+    if (!pressed_ && event.type == PointerEventType::Up && releaseOver &&
         (event.source == PointerSource::Mouse ? clickMethod_ : touchMethod_) ==
             ButtonClickMethod::Up) {
         Activate(event.userId, FocusCause::Pointer);

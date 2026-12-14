@@ -76,6 +76,17 @@ uint32 PlumeScriptTranslator::ReadParameter(Name name, PlumeTypeId type, uint32 
         return value;
     }
 
+    // 2. 앞선 읽기가 정한 기본값(떨어진 값 기록 — PUD62).
+    uint32 implicit = FrontNone;
+    if (FindImplicit(name, implicit)) {
+        if (!values_[implicit].IsError() && values_[implicit].type != type) {
+            ReportName(PlumeCompileMessageCode::TypeMismatch, node, pin, name);
+            return ErrorValue();
+        }
+
+        return implicit;
+    }
+
     NameLease lease;
     const StringView text = NameText(name, lease);
     // 3. 실행 행 번호.
@@ -106,17 +117,72 @@ uint32 PlumeScriptTranslator::ReadParameter(Name name, PlumeTypeId type, uint32 
         return ReadExternal(text, type, node, pin);
     }
 
-    // 5. 입자 속성.
+    // 5. 입자 속성(생성 단계 기본값은 기록한다).
     if (MapIsAttribute(text)) {
-        return ReadAttribute(name, text, type, defaultValue, node, pin);
+        const uint32 value = ReadAttribute(name, text, type, defaultValue, node, pin);
+        return spawn_ ? RecordImplicit(name, value) : value;
     }
 
-    // 7. 그 밖은 기본값 입력, 없으면 0.
+    // 7. 그 밖은 기본값 입력, 없으면 0(기록한다).
     if (defaultValue != FrontNone) {
-        return Retype(defaultValue, PlumePinTypeRef{type, false}, node, pin);
+        return RecordImplicit(name, Retype(defaultValue, PlumePinTypeRef{type, false}, node, pin));
     }
 
-    return ZeroValue(PlumePinTypeRef{type, false}, node, pin);
+    return RecordImplicit(name, ZeroValue(PlumePinTypeRef{type, false}, node, pin));
+}
+
+bool PlumeScriptTranslator::FindImplicit(Name name, uint32& value) const noexcept {
+    for (const FrontMapEntry& entry : implicit_) {
+        if (entry.name == name) {
+            value = entry.value;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+uint32 PlumeScriptTranslator::RecordImplicit(Name name, uint32 value) noexcept {
+    if (values_[value].IsError()) {
+        return value;
+    }
+
+    FrontMapEntry entry;
+    entry.name = name;
+    entry.value = value;
+    if (!implicit_.TryPushBack(entry)) {
+        outOfMemory_ = true;
+        return ErrorValue();
+    }
+
+    return value;
+}
+
+uint32 PlumeScriptTranslator::ReadStaticParameter(uint32 node, Name name, PlumeTypeId type,
+                                                  uint32 head, uint32 defaultValue, Guid id,
+                                                  Name pin) noexcept {
+    uint32 written = FrontNone;
+    if (LatestWrite(head, name, written)) {
+        if (values_[written].IsError()) {
+            return written;
+        }
+
+        if (values_[written].type != type) {
+            ReportName(PlumeCompileMessageCode::TypeMismatch, id, pin, name);
+            return ErrorValue();
+        }
+
+        if (!values_[written].isStatic) {
+            Report(PlumeCompileMessageCode::StaticNotResolved, id, pin, StringView());
+            return ErrorValue();
+        }
+
+        return written;
+    }
+
+    int32 fallback = 0;
+    StaticOf(defaultValue, fallback);
+    return MakeStatic(type, CallerOf(node) == FrontNone ? FindStatic(name, fallback) : fallback);
 }
 
 uint32 PlumeScriptTranslator::ReadExternal(StringView text, PlumeTypeId type, Guid node,
@@ -418,8 +484,15 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
                 continue;
             }
 
-            value = spawn_ ? AttributeDefault(text, attribute.type, node, Name())
-                           : AttributeInput(attribute);
+            // 생성 단계는 앞선 읽기가 정한 값(떨어진 값 기록 — PUD62), 없으면 기본값 표다.
+            if (!spawn_) {
+                value = AttributeInput(attribute);
+            } else if (!FindImplicit(attribute.name, value)) {
+                value = AttributeDefault(text, attribute.type, node, Name());
+            } else if (!values_[value].IsError() && values_[value].type != attribute.type) {
+                // 타입이 다른 읽기는 그 자리에서 TypeMismatch로 알렸다.
+                continue;
+            }
         }
 
         if (values_[value].IsError()) {

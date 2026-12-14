@@ -119,8 +119,7 @@ class TextCheckCommandRun {
 public:
     explicit TextCheckCommandRun(CommandletOutput& output) noexcept
         : tool_(TextCheckName, TextCheckUsageText, output), cultures_(tool_.TextMemory()),
-          uses_(tool_.TextMemory()), shownDiagnostics_(tool_.TextMemory()),
-          literals_(tool_.TextMemory()), markup_(tool_.TextMemory()) {
+          uses_(tool_.TextMemory()), literals_(tool_.TextMemory()), markup_(tool_.TextMemory()) {
     }
 
     Result<int32> Run(Span<const StringView> args) noexcept {
@@ -879,40 +878,6 @@ private:
         return Result<void>::Success();
     }
 
-    // 진단이 앞 언어에서 이미 나왔는지 보고, 처음이면 기억한다. 원문 언어 파일은 언어마다 다시
-    // 읽으므로 그 진단은 언어마다 같다(한 번만 내고 센다).
-    Result<bool> FirstDiagnostic(const TextCatalogDiagnostic& diagnostic) noexcept {
-        StringBuilder<TextCheckMessageBytes> line(tool_.TextMemory());
-        line.AppendFormat(
-            "{}\n{}:{}\n{}\n{}",
-            diagnostic.severity == TextCatalogSeverity::Error ? StringView("E") : StringView("W"),
-            diagnostic.line, diagnostic.column, diagnostic.file.View(), diagnostic.message.View());
-        if (auto built = line.Status(); !built) {
-            return Result<bool>::Failure(built.Error());
-        }
-
-        const usize position =
-            algo::LowerBound(shownDiagnostics_.View(), line.View(),
-                             [](const String& shown, StringView wanted) noexcept {
-                                 return StringView::CompareBytes(shown.View(), wanted) < 0;
-                             });
-        if (position < shownDiagnostics_.Size() &&
-            shownDiagnostics_[position].View() == line.View()) {
-            return Result<bool>::Success(false);
-        }
-
-        String kept(tool_.TextMemory());
-        if (auto assigned = kept.TryAssign(line.View()); !assigned) {
-            return Result<bool>::Failure(assigned.Error());
-        }
-
-        if (auto inserted = shownDiagnostics_.TryInsert(Move(kept), position); !inserted) {
-            return Result<bool>::Failure(inserted.Error());
-        }
-
-        return Result<bool>::Success(true);
-    }
-
     // 파일 진단(앞 언어와 같은 것은 빼고), 항목 검사 발견(승인한 경고는 빼고 waived로 센다), 확정
     // 전 항목을 낸다. --strict면 승인하지 않은 경고 발견과 모든 확정 전 항목이 오류다.
     Result<void> ReportInspection(const CultureTag& culture,
@@ -923,7 +888,7 @@ private:
         for (const TextCatalogDiagnostic& diagnostic : inspection.diagnostics) {
             const bool error = diagnostic.severity == TextCatalogSeverity::Error;
             listedErrors += error ? 1 : 0;
-            auto first = FirstDiagnostic(diagnostic);
+            auto first = tool_.FirstDiagnostic(diagnostic);
             if (!first) {
                 return Result<void>::Failure(first.Error());
             }
@@ -1161,8 +1126,6 @@ private:
     // 번역 파일을 코드와 비교했는지다(lexer 오류면 건너뛴다).
     bool compared_ = false;
     Array<TextCheckUse> uses_;
-    // 앞 언어에서 낸 파일 진단(정렬 — FirstDiagnostic)이다.
-    Array<String> shownDiagnostics_;
     Array<char32_t> literals_;
     RichTextMarkup markup_;
     TextPatternOutline outline_;

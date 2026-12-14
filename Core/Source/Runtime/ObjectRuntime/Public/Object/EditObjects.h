@@ -573,11 +573,14 @@ ROCKS_OBJECTRUNTIME_API Result<EditOutcome> ApplyUndo(ObjectRegistry& registry,
 // FieldId·같은 모양(종류·값·원소·키 형식·원소 상한) 필드에 다시 묶는다(C++ 형식은 붙이기가 대조한다
 // — 다르면 TypeMismatch). 성공하면 상자·참조 기록은 바꾸기 전 객체 값을 담는다(호출자가 버린다).
 //
-// 오류(아무것도 쓰지 않는다): 필드가 없음·길이 다름·같은 필드·빈 상자 InvalidArgument, 대상 타입에
-// 없는 값 필드 NotFound, 모양이 다른 값 필드 TypeMismatch, 접근
-// (WrongThread·WrongContext), 종료 ShuttingDown, 처리·묶음 게시 구간·진행 중 Interactive·적용 중인
-// ApplyUndo Busy, 할당 실패 OutOfMemory, 준비 실패(죽은 객체 StaleHandle·Destroyed, 상자의 필드가
-// 대상 필드와 다름 TypeMismatch, 참조 기록의 새 대상이 죽었거나 기대 타입이 아님 등)는 그 오류다.
+// 쓰기는 대상 타입의 적용 hook(편집 효과 — Apply)을 부른다(대상이 아직 등록 전이어도 — 재생성).
+//
+// 오류(아무것도 쓰지 않는다 — 다시 묶은 상자도 처음 필드로 되돌린다): 필드가 없음·길이 다름·같은
+// 필드·빈 상자 InvalidArgument, 대상 타입에 없는 값 필드 NotFound, 모양이 다른 값 필드
+// TypeMismatch, 접근 (WrongThread·WrongContext), 종료 ShuttingDown, 처리·묶음 게시 구간·진행 중
+// Interactive·적용 중인 ApplyUndo Busy, 할당 실패 OutOfMemory, 준비 실패(죽은 객체
+// StaleHandle·Destroyed, 상자의 필드가 대상 필드와 다름 TypeMismatch, 참조 기록의 새 대상이
+// 죽었거나 기대 타입이 아님 등)는 그 오류다.
 //
 // 사용 예(옛 객체 old의 tags를 새 객체 fresh로 옮긴다):
 //   DetachedValue box(registry.ObjectAllocator());

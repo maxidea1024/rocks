@@ -107,7 +107,7 @@ bool PlumeScriptTranslator::LowerNode(uint32 node) noexcept {
     PlumeNodeKind kind = PlumeNodeKind::Input;
     if (!KindOf(node, kind)) {
         NameLease lease;
-        return LowerUnsupported(node, NameText(graph_->nodes[node].type, lease));
+        return LowerUnsupported(node, NameText(GraphNodeOf(node).type, lease));
     }
 
     switch (kind) {
@@ -135,6 +135,8 @@ bool PlumeScriptTranslator::LowerNode(uint32 node) noexcept {
         return LowerAutoConvert(node);
     case PlumeNodeKind::Op:
         return LowerOp(node);
+    case PlumeNodeKind::Call:
+        return LowerCall(node);
     default:
         break;
     }
@@ -153,7 +155,7 @@ bool PlumeScriptTranslator::FailOutputs(uint32 node) noexcept {
 }
 
 bool PlumeScriptTranslator::LowerUnsupported(uint32 node, StringView subject) noexcept {
-    Report(PlumeCompileMessageCode::UnsupportedNode, graph_->nodes[node].id, Name(), subject);
+    Report(PlumeCompileMessageCode::UnsupportedNode, GraphNodeOf(node).id, Name(), subject);
     return FailOutputs(node);
 }
 
@@ -167,34 +169,63 @@ bool PlumeScriptTranslator::LowerReroute(uint32 node) noexcept {
 }
 
 bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
-    const nodegraph::GraphNode& graphNode = graph_->nodes[node];
+    const nodegraph::GraphNode& graphNode = GraphNodeOf(node);
     const nodegraph::PinDescriptor* output = FindPin(node, outputPin_);
     if (output == nullptr) {
         return true;
     }
 
     const PlumePinTypeRef type = PlumePinTypeOf(output->type);
-    if (type.type == PlumeTypes::ParameterMap) {
-        AddOutput(node, output->key, MakeMap(FrontNone));
-        return true;
-    }
-
     auto reader =
         nodegraph::NodePropertyReader::Open(allocator_, graphNode.properties.bytes.View(),
                                             GeneratedType<PlumeInputNodeProperties>::Schema());
+    auto usage =
+        reader ? reader.Value().ReadInteger("usage", static_cast<int64>(PlumeInputUsage::Parameter))
+               : Result<int64>::Failure(reader.Error());
+    auto exposed =
+        reader ? reader.Value().ReadBool("exposed", true) : Result<bool>::Failure(reader.Error());
+    auto required =
+        reader ? reader.Value().ReadBool("required", true) : Result<bool>::Failure(reader.Error());
+    // 피호출 틀의 노출된 매개변수 입력은 호출 핀 값이다(UE GetFunctionParameter — 6.12.7절).
+    const uint32 caller = CallerOf(node);
+    const bool parameter = caller != FrontNone && usage && exposed && exposed.Value() &&
+                           usage.Value() == static_cast<int64>(PlumeInputUsage::Parameter);
+    if (type.type == PlumeTypes::ParameterMap) {
+        // 맵을 받는 피호출인데 호출에 맵 핀이 없으면 낡은 호출이다(빈 맵으로 대신하지 않는다).
+        const nodegraph::PinDescriptor* callerMap =
+            parameter ? FindPin(caller, sourcePin_) : nullptr;
+        if (parameter &&
+            (callerMap == nullptr || callerMap->direction != nodegraph::PinDirection::Input ||
+             PlumePinTypeOf(callerMap->type).type != PlumeTypes::ParameterMap)) {
+            ReportName(PlumeCompileMessageCode::CallInterfaceMismatch, GraphNodeOf(caller).id,
+                       sourcePin_, sourcePin_);
+            AddOutput(node, output->key, ErrorValue());
+            return true;
+        }
+
+        AddOutput(node, output->key,
+                  parameter ? InputValue(caller, sourcePin_,
+                                         PlumePinTypeRef{PlumeTypes::ParameterMap, false})
+                            : MakeMap(FrontNone));
+        return true;
+    }
+
     auto nameText =
         reader ? reader.Value().ReadText("name") : Result<StringView>::Failure(reader.Error());
-    auto usage =
-        reader ? reader.Value().ReadInteger("usage", 0) : Result<int64>::Failure(reader.Error());
     auto defaultBytes = reader ? reader.Value().ReadBytes("defaultValue")
                                : Result<Span<const uint8>>::Failure(reader.Error());
     auto name = nameText ? request_.registry.Names().TryFind(nameText.Value())
                          : Result<Name>::Failure(nameText.Error());
-    if (!usage || !defaultBytes || !name) {
+    if (!usage || !exposed || !required || !defaultBytes || !name) {
         Report(PlumeCompileMessageCode::InvalidNodeProperties, graphNode.id, output->key,
                nameText ? nameText.Value() : StringView());
         AddOutput(node, output->key, ErrorValue());
         return true;
+    }
+
+    if (parameter) {
+        return LowerFunctionInput(node, caller, name.Value(), type, required.Value(),
+                                  defaultBytes.Value());
     }
 
     uint32 defaultValue = FrontNone;
@@ -237,7 +268,7 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         return false;
     }
 
-    const Guid id = graph_->nodes[node].id;
+    const Guid id = GraphNodeOf(node).id;
     const Span<const nodegraph::PinDescriptor> pins = Pins(node);
     const uint32 map =
         InputValue(node, sourcePin_, PlumePinTypeRef{PlumeTypes::ParameterMap, false});
@@ -272,15 +303,16 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         }
 
         ++outputIndex;
+        // 맵 이름은 별칭을 푼 이름이다(6.12.7절).
+        const Name name = mapFailed ? Name() : AliasName(node, pin.key, id, pin.key);
         uint32 value = FrontNone;
-        if (mapFailed) {
+        if (mapFailed || name.IsNone()) {
             value = ErrorValue();
         } else if (type.isStatic) {
-            int32 fallback = 0;
-            StaticOf(defaultValue, fallback);
-            value = MakeStatic(type.type, FindStatic(pin.key, fallback));
+            value = ReadStaticParameter(node, name, type.type, values_[map].map, defaultValue, id,
+                                        pin.key);
         } else {
-            value = ReadParameter(pin.key, type.type, values_[map].map, defaultValue, id, pin.key);
+            value = ReadParameter(name, type.type, values_[map].map, defaultValue, id, pin.key);
         }
 
         AddOutput(node, pin.key, value);
@@ -294,7 +326,7 @@ bool PlumeScriptTranslator::LowerMapSet(uint32 node) noexcept {
         return false;
     }
 
-    const Guid id = graph_->nodes[node].id;
+    const Guid id = GraphNodeOf(node).id;
     const uint32 map =
         InputValue(node, sourcePin_, PlumePinTypeRef{PlumeTypes::ParameterMap, false});
     if (values_[map].IsError()) {
@@ -308,13 +340,16 @@ bool PlumeScriptTranslator::LowerMapSet(uint32 node) noexcept {
             continue;
         }
 
+        // static 타입 쓰기는 static 값이어야 하고(InputValue가 StaticNotResolved를 낸다) 사슬에
+        // static으로 남는다(static 값 전파 — 6.12.7절). 이름은 별칭을 푼 이름이다.
         const PlumePinTypeRef type = PlumePinTypeOf(pin.type);
-        if (type.isStatic) {
-            ReportName(PlumeCompileMessageCode::UnsupportedFeature, id, pin.key, pin.key);
+        const uint32 value = InputValue(node, pin.key, type);
+        const Name name = AliasName(node, pin.key, id, pin.key);
+        if (name.IsNone()) {
             continue;
         }
 
-        head = WriteParameter(head, pin.key, InputValue(node, pin.key, type), id, pin.key);
+        head = WriteParameter(head, name, value, id, pin.key);
     }
 
     AddOutput(node, destPin_, MakeMap(head));
@@ -322,6 +357,22 @@ bool PlumeScriptTranslator::LowerMapSet(uint32 node) noexcept {
 }
 
 bool PlumeScriptTranslator::LowerOutput(uint32 node) noexcept {
+    // 피호출 출력은 커밋하지 않고 틀 결과다: 입력 핀 값을 그 핀 이름의 출력으로 둔다(모듈은
+    // Source 맵, 함수·동적 입력은 outputs 핀 — 6.12.7절).
+    if (CallerOf(node) != FrontNone) {
+        if (!RequireInputs(node)) {
+            return false;
+        }
+
+        for (const nodegraph::PinDescriptor& pin : Pins(node)) {
+            if (pin.direction == nodegraph::PinDirection::Input) {
+                AddOutput(node, pin.key, InputValue(node, pin.key, PlumePinTypeOf(pin.type)));
+            }
+        }
+
+        return true;
+    }
+
     if (!Require(node, sourcePin_)) {
         return false;
     }
@@ -329,7 +380,7 @@ bool PlumeScriptTranslator::LowerOutput(uint32 node) noexcept {
     const uint32 map =
         InputValue(node, sourcePin_, PlumePinTypeRef{PlumeTypes::ParameterMap, false});
     if (!values_[map].IsError()) {
-        Commit(values_[map].map, graph_->nodes[node].id);
+        Commit(values_[map].map, GraphNodeOf(node).id);
     }
 
     return true;
@@ -417,7 +468,7 @@ PlumeTypeId PlumeScriptTranslator::CaseOutputType(uint32 node, Span<const Name> 
 }
 
 bool PlumeScriptTranslator::PassCase(uint32 node, uint32 chosenCase, bool resolveGeneric) noexcept {
-    const Guid id = graph_->nodes[node].id;
+    const Guid id = GraphNodeOf(node).id;
     Array<Name> caseInputs(allocator_);
     Array<Name> outputs(allocator_);
     if (!CasePins(node, caseInputs, outputs)) {
@@ -502,7 +553,7 @@ bool PlumeScriptTranslator::CaseValues(PlumeTypeId selectorType, usize cases,
 }
 
 bool PlumeScriptTranslator::LowerSelect(uint32 node) noexcept {
-    const Guid id = graph_->nodes[node].id;
+    const Guid id = GraphNodeOf(node).id;
     const nodegraph::PinDescriptor* selector = FindPin(node, selectorPin_);
     if (selector == nullptr) {
         Report(PlumeCompileMessageCode::InvalidNodeProperties, id, Name(), StringView());
@@ -579,7 +630,7 @@ bool PlumeScriptTranslator::LowerIf(uint32 node) noexcept {
         return false;
     }
 
-    const Guid id = graph_->nodes[node].id;
+    const Guid id = GraphNodeOf(node).id;
     Array<Name> caseInputs(allocator_);
     Array<Name> outputs(allocator_);
     if (!CasePins(node, caseInputs, outputs) ||
@@ -619,7 +670,7 @@ bool PlumeScriptTranslator::LowerIf(uint32 node) noexcept {
 }
 
 bool PlumeScriptTranslator::LowerStaticSwitch(uint32 node) noexcept {
-    const nodegraph::GraphNode& graphNode = graph_->nodes[node];
+    const nodegraph::GraphNode& graphNode = GraphNodeOf(node);
     auto reader = nodegraph::NodePropertyReader::Open(
         allocator_, graphNode.properties.bytes.View(),
         GeneratedType<PlumeStaticSwitchNodeProperties>::Schema());
@@ -661,9 +712,39 @@ bool PlumeScriptTranslator::LowerStaticSwitch(uint32 node) noexcept {
             return FailOutputs(node);
         }
     } else if (!parameter.Value().IsEmpty()) {
-        // 노출하지 않은 선택자는 그 이름의 static 값이다(없으면 0 — UE 기본).
+        // 노출하지 않은 선택자는 그 이름의 static 값이다(없으면 0 — UE 기본). 피호출 틀은 이름과
+        // switch 타입이 같은 호출 입력 핀 값이다(UE EvaluateBranches — 6.12.7절).
         auto name = request_.registry.Names().TryFind(parameter.Value());
-        selector = name ? FindStatic(name.Value(), 0) : 0;
+        const uint32 caller = CallerOf(node);
+        if (!name) {
+            selector = 0;
+        } else if (caller == FrontNone) {
+            selector = FindStatic(name.Value(), 0);
+        } else {
+            const auto switchKind = static_cast<PlumeStaticSwitchType>(switchType.Value());
+            PlumeTypeId expected = PlumeTypes::Int;
+            if (switchKind == PlumeStaticSwitchType::Bool) {
+                expected = PlumeTypes::Bool;
+            } else if (switchKind == PlumeStaticSwitchType::Enum) {
+                auto enumType = PlumeTypeRegistry::Find(enumName.Value());
+                expected = enumType ? enumType.Value() : PlumeTypeId();
+            }
+
+            for (const nodegraph::PinDescriptor& pin : Pins(caller)) {
+                const PlumePinTypeRef pinType = PlumePinTypeOf(pin.type);
+                if (pin.direction != nodegraph::PinDirection::Input || pin.key != name.Value() ||
+                    !pinType.isStatic || pinType.type != expected) {
+                    continue;
+                }
+
+                const uint32 value = InputValue(caller, pin.key, pinType);
+                if (values_[value].IsError()) {
+                    return FailOutputs(node);
+                }
+
+                StaticOf(value, selector);
+            }
+        }
     }
 
     // 경우 수는 핀이 정한다(caseCount·enum 보이는 값 수로 schema가 만든 경우 입력).
@@ -730,7 +811,7 @@ bool PlumeScriptTranslator::LowerConvert(uint32 node) noexcept {
         return false;
     }
 
-    const nodegraph::GraphNode& graphNode = graph_->nodes[node];
+    const nodegraph::GraphNode& graphNode = GraphNodeOf(node);
     auto reader =
         nodegraph::NodePropertyReader::Open(allocator_, graphNode.properties.bytes.View(),
                                             GeneratedType<PlumeConvertNodeProperties>::Schema());
@@ -849,7 +930,7 @@ bool PlumeScriptTranslator::LowerAutoConvert(uint32 node) noexcept {
         return false;
     }
 
-    const Guid id = graph_->nodes[node].id;
+    const Guid id = GraphNodeOf(node).id;
     // 입력 타입은 근원 출력 핀, 출력 타입은 소비 입력 핀 타입이다.
     PlumeTypeId inputType;
     const FrontSource source = ResolveSource(node, inPin_);
@@ -871,10 +952,11 @@ bool PlumeScriptTranslator::LowerAutoConvert(uint32 node) noexcept {
 
     PlumeTypeId outputType;
     Array<nodegraph::GraphEdge> edges(allocator_);
-    if (auto collected = view_.CollectEdgesFrom(*graph_, id, outPin_, edges); !collected) {
+    if (auto collected = ViewOf(node).CollectEdgesFrom(GraphOf(node), id, outPin_, edges);
+        !collected) {
         outOfMemory_ = outOfMemory_ || collected.Error() == ErrorCode::OutOfMemory;
     } else if (!edges.IsEmpty()) {
-        const int32 consumer = NodeIndex(edges[0].toNode);
+        const int32 consumer = NodeIndex(nodes_[node].frame, edges[0].toNode);
         const nodegraph::PinDescriptor* pin =
             consumer >= 0 ? FindPin(static_cast<uint32>(consumer), edges[0].toPin) : nullptr;
         if (pin != nullptr) {
