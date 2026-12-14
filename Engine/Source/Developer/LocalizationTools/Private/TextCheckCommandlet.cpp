@@ -2,15 +2,18 @@
 
 #include "SourceLiteralText.h"
 #include "TextToolCommand.h"
+#include "TextWaivers.h"
 
 #include <Core/Algorithms.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/CodeTextId.h>
 #include <Localization/RichTextMarkup.h>
 #include <Localization/TextKey.h>
 #include <Localization/TextMemory.h>
 #include <Localization/TextPatternOutline.h>
 #include <LocalizationTools/TextSync.h>
+#include <Platform/Fatal.h>
 #include <TextCatalog/CatalogFiles.h>
 #include <TextCatalog/CatalogInspection.h>
 
@@ -26,9 +29,10 @@ namespace {
 constexpr StringView TextCheckName = "text-check";
 constexpr StringView TextCheckUsageText =
     "usage: text-check [--root=<repository folder>] [--project=<project folder>] "
-    "[--cultures=<tag>,<tag>...] [--invariants]\n";
+    "[--cultures=<tag>,<tag>...] [--strict] [--invariants]\n";
 constexpr StringView TextCheckCulturesOption = "--cultures=";
 constexpr StringView TextCheckInvariantsOption = "--invariants";
+constexpr StringView TextCheckStrictOption = "--strict";
 constexpr char TextCheckCultureSeparator = ',';
 
 // 동기화 비교(SyncTextFiles Check)에 넘기는 날짜다. 날짜는 새로 Retired로 옮기는 항목의 내용에만
@@ -44,11 +48,6 @@ constexpr char TextCheckKeySeparator = '.';
 
 // ASCII 대문자를 소문자로 바꾸는 거리다.
 constexpr char TextCheckUpperToLower = 'a' - 'A';
-
-// 원문 끝의 공백으로 보는 글자다(7.9절 규칙 10의 공백 글자와 같다).
-constexpr char32_t TextCheckNoBreakSpace = 0x00A0;
-constexpr char32_t TextCheckNarrowNoBreakSpace = 0x202F;
-constexpr char32_t TextCheckIdeographicSpace = 0x3000;
 
 // --invariants 줄에서 그대로 적는 ASCII 범위의 처음과 그 밖의 DEL이다(나머지 제어 문자는 \xNN).
 constexpr unsigned char TextCheckFirstPrintable = 0x20;
@@ -87,11 +86,6 @@ int TextCheckCompareFolded(StringView left, StringView right) noexcept {
     return left.ByteCount() < right.ByteCount() ? -1 : 1;
 }
 
-bool TextCheckIsSpace(char32_t point) noexcept {
-    return point == U' ' || point == U'\t' || point == U'\n' || point == TextCheckNoBreakSpace ||
-           point == TextCheckNarrowNoBreakSpace || point == TextCheckIdeographicSpace;
-}
-
 // 원문의 마지막 글자가 공백 글자인지다(잘못된 UTF-8이면 거짓 — 원문 검사는 동기화 몫).
 bool TextCheckEndsWithSpace(StringView source) noexcept {
     auto points = source.TryCodePoints();
@@ -106,7 +100,7 @@ bool TextCheckEndsWithSpace(StringView source) noexcept {
         any = true;
     }
 
-    return any && TextCheckIsSpace(last);
+    return any && IsSourceSpace(last);
 }
 
 // 키의 첫 segment다(구분자가 없으면 키 전체).
@@ -294,6 +288,15 @@ private:
                 }
 
                 invariants_ = true;
+                continue;
+            }
+
+            if (arg == TextCheckStrictOption) {
+                if (strict_) {
+                    return tool_.Usage("--strict is given twice");
+                }
+
+                strict_ = true;
                 continue;
             }
 
@@ -663,15 +666,217 @@ private:
         }
 
         const TextCatalogInspection& inspection = inspected.Value();
-        if (auto reported = ReportInspection(culture, inspection); !reported) {
+        TextWaiverSet waivers;
+        if (auto read = ReadTextWaivers(tool_.Files(),
+                                        Span<const StringView>(folders.Data(), folders.Size()),
+                                        culture, waivers);
+            !read) {
+            if (!waivers.failedPath.IsEmpty()) {
+                return Result<bool>::Failure(
+                    tool_.FailedAt(waivers.failedPath.View(), read.Error()).Error());
+            }
+
+            return Result<bool>::Failure(read.Error());
+        }
+
+        Array<bool> used(tool_.TextMemory());
+        if (auto sized = used.TryResize(waivers.waivers.Size()); !sized) {
+            return Result<bool>::Failure(sized.Error());
+        }
+
+        for (usize index = 0; index < used.Size(); ++index) {
+            used[index] = false;
+        }
+
+        usize waived = 0;
+        if (auto reported = ReportInspection(culture, inspection, waivers, used, waived);
+            !reported) {
             return Result<bool>::Failure(reported.Error());
         }
 
-        if (auto counted = PrintCounts(culture, inspection); !counted) {
+        if (auto reported = ReportWaiverDiagnostics(culture, waivers); !reported) {
+            return Result<bool>::Failure(reported.Error());
+        }
+
+        if (auto unused = ReportUnusedWaivers(inspection, waivers, used); !unused) {
+            return Result<bool>::Failure(unused.Error());
+        }
+
+        if (auto counted = PrintCounts(culture, inspection, waived); !counted) {
             return Result<bool>::Failure(counted.Error());
         }
 
         return Result<bool>::Success(true);
+    }
+
+    // Waivers 파일 진단을 낸다. 상한을 넘어 목록에 없는 진단도 오류 수에 센다(모두 Error다).
+    Result<void> ReportWaiverDiagnostics(const CultureTag& culture,
+                                         const TextWaiverSet& waivers) noexcept {
+        for (const TextCatalogDiagnostic& diagnostic : waivers.diagnostics) {
+            if (auto reported = Report(diagnostic.severity == TextCatalogSeverity::Error,
+                                       diagnostic.file.View(), diagnostic.line, diagnostic.column,
+                                       "{}", diagnostic.message.View());
+                !reported) {
+                return reported;
+            }
+        }
+
+        if (waivers.omittedDiagnostics == 0) {
+            return Result<void>::Success();
+        }
+
+        errors_ += waivers.omittedDiagnostics;
+        return tool_.Print(CommandletStream::Error,
+                           "text-check {}: {} more waiver diagnostics are not shown\n",
+                           culture.View(), waivers.omittedDiagnostics);
+    }
+
+    // Warning 발견에 맞는 승인(지금 원문 revision과 지금 번역문 확정 해시가 승인의 것과 같음)의
+    // 색인이다(없으면 IndexNone). entry.source는 호출자가 확인했다.
+    static usize WaiverOf(const TextCatalogInspection& inspection, const TextWaiverSet& waivers,
+                          const TextFindingInspection& finding) noexcept {
+        const TextEntryInspection& entry = inspection.entries[finding.entry];
+        if (finding.severity != TextCatalogSeverity::Warning) {
+            return IndexNone;
+        }
+
+        const usize waiver = waivers.Find(entry.key, finding.issue);
+        if (waiver == IndexNone) {
+            return IndexNone;
+        }
+
+        const TextWaiver& found = waivers.waivers[waiver];
+        if (found.sourceRevision !=
+                CodeTextSourceRevision(inspection.sources[entry.source].source) ||
+            found.translation.View() != TextAcceptanceHash(entry.text).View()) {
+            return IndexNone;
+        }
+
+        return waiver;
+    }
+
+    // 검사하지 않은 언어 항목 상태의 이름이다(안 쓰인 승인 이유).
+    static StringView UncheckedStatusName(TextEntryStatus status) noexcept {
+        switch (status) {
+        case TextEntryStatus::NoText:
+            return "no translation";
+        case TextEntryStatus::Stale:
+            return "stale";
+        case TextEntryStatus::Rejected:
+            return "rejected";
+        case TextEntryStatus::Duplicate:
+            return "duplicate";
+        case TextEntryStatus::UnknownKey:
+        case TextEntryStatus::SourceRejected:
+        case TextEntryStatus::Current:
+        case TextEntryStatus::Unaccepted:
+            break;
+        }
+
+        platform::Fatal("An unused waiver names an entry status that is checked or has no source");
+    }
+
+    // 쓰이지 않은 승인을 경고한다(지울지는 사람이 정한다 — text-sync는 Waivers를 건드리지 않는다).
+    // 이유는 7.7절 순서대로 처음 맞는 것이다.
+    Result<void> ReportUnusedWaivers(const TextCatalogInspection& inspection,
+                                     const TextWaiverSet& waivers,
+                                     const Array<bool>& used) noexcept {
+        bool anyUnused = false;
+        for (const bool once : used) {
+            anyUnused = anyUnused || !once;
+        }
+
+        if (!anyUnused) {
+            return Result<void>::Success();
+        }
+
+        const Array<TextEntryInspection>& entries = inspection.entries;
+        Array<usize> order(tool_.TextMemory());
+        if (auto sized = order.TryResize(entries.Size()); !sized) {
+            return sized;
+        }
+
+        for (usize index = 0; index < order.Size(); ++index) {
+            order[index] = index;
+        }
+
+        algo::Sort(order.View(), [&entries](usize left, usize right) noexcept {
+            const int compared = StringView::CompareBytes(entries[left].key, entries[right].key);
+            return compared != 0 ? compared < 0 : left < right;
+        });
+
+        for (usize index = 0; index < waivers.waivers.Size(); ++index) {
+            if (used[index]) {
+                continue;
+            }
+
+            const TextWaiver& waiver = waivers.waivers[index];
+            const StringView key = waiver.key.View();
+            const usize rejectedAt =
+                algo::LowerBound(inspection.rejectedSources.View(), key,
+                                 [](StringView rejected, StringView wanted) noexcept {
+                                     return StringView::CompareBytes(rejected, wanted) < 0;
+                                 });
+            const bool sourceRejected = rejectedAt < inspection.rejectedSources.Size() &&
+                                        inspection.rejectedSources[rejectedAt] == key;
+
+            // 원문이 있는 키의 언어 항목은 SourceRejected·UnknownKey가 아니다(검사한 것과 나머지).
+            usize checked = IndexNone;
+            usize other = IndexNone;
+            for (usize at = algo::LowerBound(order.View(), key,
+                                             [&entries](usize entry, StringView wanted) noexcept {
+                                                 return StringView::CompareBytes(entries[entry].key,
+                                                                                 wanted) < 0;
+                                             });
+                 at < order.Size() && entries[order[at]].key == key; ++at) {
+                const TextEntryStatus status = entries[order[at]].status;
+                if (status == TextEntryStatus::Current || status == TextEntryStatus::Unaccepted) {
+                    checked = checked == IndexNone ? order[at] : checked;
+                } else {
+                    other = other == IndexNone ? order[at] : other;
+                }
+            }
+
+            const usize source =
+                algo::LowerBound(inspection.sources.View(), key,
+                                 [](const TextSourceInspection& text, StringView wanted) noexcept {
+                                     return StringView::CompareBytes(text.key, wanted) < 0;
+                                 });
+            const bool known =
+                source < inspection.sources.Size() && inspection.sources[source].key == key;
+            StringBuilder<TextCheckMessageBytes> why(tool_.TextMemory());
+            if (sourceRejected) {
+                why.AppendFormat("the source entry was rejected");
+            } else if (!known) {
+                why.AppendFormat("the key is not in the source language files");
+            } else if (waiver.sourceRevision !=
+                       CodeTextSourceRevision(inspection.sources[source].source)) {
+                why.AppendFormat("the source text has changed since it was waived");
+            } else if (checked == IndexNone) {
+                why.AppendFormat("the translation was not checked ({})",
+                                 UncheckedStatusName(other == IndexNone ? TextEntryStatus::NoText
+                                                                        : entries[other].status));
+            } else if (waiver.translation.View() !=
+                       TextAcceptanceHash(entries[checked].text).View()) {
+                why.AppendFormat("the translation has changed since it was waived");
+            } else {
+                why.AppendFormat("the translation no longer has this warning");
+            }
+
+            if (auto built = why.Status(); !built) {
+                return built;
+            }
+
+            if (auto reported =
+                    Report(false, waivers.files[waiver.file].View(), waiver.line, waiver.column,
+                           "the waiver for '{}' {} no longer applies ({})", key,
+                           TranslatedTextIssueName(waiver.issue), why.View());
+                !reported) {
+                return reported;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     // 진단이 앞 언어에서 이미 나왔는지 보고, 처음이면 기억한다. 원문 언어 파일은 언어마다 다시
@@ -708,9 +913,12 @@ private:
         return Result<bool>::Success(true);
     }
 
-    // 파일 진단(앞 언어와 같은 것은 빼고), 항목 검사 발견, 확정 전 낡은 항목을 낸다.
+    // 파일 진단(앞 언어와 같은 것은 빼고), 항목 검사 발견(승인한 경고는 빼고 waived로 센다), 확정
+    // 전 항목을 낸다. --strict면 승인하지 않은 경고 발견과 모든 확정 전 항목이 오류다.
     Result<void> ReportInspection(const CultureTag& culture,
-                                  const TextCatalogInspection& inspection) noexcept {
+                                  const TextCatalogInspection& inspection,
+                                  const TextWaiverSet& waivers, Array<bool>& used,
+                                  usize& waived) noexcept {
         usize listedErrors = 0;
         for (const TextCatalogDiagnostic& diagnostic : inspection.diagnostics) {
             const bool error = diagnostic.severity == TextCatalogSeverity::Error;
@@ -746,27 +954,85 @@ private:
             }
         }
 
+        // waived는 승인으로 경고가 하나라도 꺼진 항목 수다(발견은 항목 순이다).
+        usize lastWaived = IndexNone;
         for (const TextFindingInspection& finding : inspection.findings) {
             const TextEntryInspection& entry = inspection.entries[finding.entry];
-            if (auto reported = Report(finding.severity == TextCatalogSeverity::Error,
-                                       inspection.files[entry.file].View(), entry.textLine,
-                                       entry.textColumn, "{}", finding.message.View());
+            if (entry.source == IndexNone) {
+                platform::Fatal("A translated text finding belongs to an entry without a source");
+            }
+
+            if (const usize waiver = WaiverOf(inspection, waivers, finding); waiver != IndexNone) {
+                used[waiver] = true;
+                waived += finding.entry == lastWaived ? 0 : 1;
+                lastWaived = finding.entry;
+                continue;
+            }
+
+            const StringView file = inspection.files[entry.file].View();
+            if (finding.severity == TextCatalogSeverity::Error || !strict_) {
+                if (auto reported =
+                        Report(finding.severity == TextCatalogSeverity::Error, file, entry.textLine,
+                               entry.textColumn, "{}", finding.message.View());
+                    !reported) {
+                    return reported;
+                }
+
+                continue;
+            }
+
+            // 출시 문: 승인하지 않은 경고는 오류이고, 승인하는 법을 함께 적는다.
+            if (auto reported = Report(
+                    true, file, entry.textLine, entry.textColumn,
+                    "{}; waive it in {}/Waivers.json5: \"{}\": {{ \"{}\": {{ sourceRevision: "
+                    "\"{}\", translation: \"{}\", reason: \"...\" }} }}",
+                    finding.message.View(), culture.View(), entry.key,
+                    TranslatedTextIssueName(finding.issue),
+                    FormatTextWaiverRevision(
+                        CodeTextSourceRevision(inspection.sources[entry.source].source))
+                        .View(),
+                    TextAcceptanceHash(entry.text).View());
                 !reported) {
                 return reported;
             }
         }
 
         for (const TextEntryInspection& entry : inspection.entries) {
-            if (entry.status != TextEntryStatus::Unaccepted || !entry.stale) {
+            const StringView file = inspection.files[entry.file].View();
+            // 출시 문의 "needs-review 0": text-sync가 붙인 확인 요청은 확정 항목이어도 오류다.
+            if (strict_ && entry.status == TextEntryStatus::Current &&
+                entry.state == TextCatalogStateNeedsReview) {
+                if (auto reported = Report(true, file, entry.line, entry.column,
+                                           "text '{}' needs review (state: needs-review); check "
+                                           "it and run text-accept",
+                                           entry.key);
+                    !reported) {
+                    return reported;
+                }
+
+                continue;
+            }
+
+            if (entry.status != TextEntryStatus::Unaccepted || (!entry.stale && !strict_)) {
+                continue;
+            }
+
+            if (entry.stale) {
+                if (auto reported = Report(strict_, file, entry.line, entry.column,
+                                           "text '{}' was edited on an old source and is not "
+                                           "accepted; check it against the new source and run "
+                                           "text-accept",
+                                           entry.key);
+                    !reported) {
+                    return reported;
+                }
+
                 continue;
             }
 
             if (auto reported =
-                    Report(false, inspection.files[entry.file].View(), entry.line, entry.column,
-                           "text '{}' was edited on an old source and is not "
-                           "accepted; check it against the new source and run "
-                           "text-accept",
-                           entry.key);
+                    Report(true, file, entry.line, entry.column,
+                           "text '{}' is not accepted; check it and run text-accept", entry.key);
                 !reported) {
                 return reported;
             }
@@ -775,9 +1041,10 @@ private:
         return Result<void>::Success();
     }
 
-    // 언어의 개수 줄을 낸다(7.7절 text-check 개수 줄).
-    Result<void> PrintCounts(const CultureTag& culture,
-                             const TextCatalogInspection& inspection) noexcept {
+    // 언어의 개수 줄을 낸다(7.7절 text-check 개수 줄). --strict면 new·stale이 있을 때 언어마다 오류
+    // 한 줄씩이다.
+    Result<void> PrintCounts(const CultureTag& culture, const TextCatalogInspection& inspection,
+                             usize waived) noexcept {
         Array<bool> translated(tool_.TextMemory());
         if (auto sized = translated.TryResize(inspection.sources.Size()); !sized) {
             return sized;
@@ -852,17 +1119,45 @@ private:
             fresh += done ? 0 : 1;
         }
 
-        return tool_.Print(CommandletStream::Output,
-                           "text-check {}: {} texts, current {}, stale {}, new {}, unaccepted {}, "
-                           "rejected {}, waived {}\n",
-                           culture.View(), inspection.sources.Size(), current, stale, fresh,
-                           unaccepted, rejected, usize(0));
+        if (auto printed =
+                tool_.Print(CommandletStream::Output,
+                            "text-check {}: {} texts, current {}, stale {}, new {}, unaccepted {}, "
+                            "rejected {}, waived {}\n",
+                            culture.View(), inspection.sources.Size(), current, stale, fresh,
+                            unaccepted, rejected, waived);
+            !printed) {
+            return printed;
+        }
+
+        if (strict_ && fresh != 0) {
+            ++errors_;
+            if (auto printed =
+                    tool_.Print(CommandletStream::Error,
+                                "text-check {}: error: {} texts have no {} translation\n",
+                                culture.View(), fresh, culture.View());
+                !printed) {
+                return printed;
+            }
+        }
+
+        if (strict_ && stale != 0) {
+            ++errors_;
+            if (auto printed = tool_.Print(CommandletStream::Error,
+                                           "text-check {}: error: {} {} translations are stale\n",
+                                           culture.View(), stale, culture.View());
+                !printed) {
+                return printed;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     TextToolCommand tool_;
     Array<CultureTag> cultures_;
     bool culturesGiven_ = false;
     bool invariants_ = false;
+    bool strict_ = false;
     // 번역 파일을 코드와 비교했는지다(lexer 오류면 건너뛴다).
     bool compared_ = false;
     Array<TextCheckUse> uses_;

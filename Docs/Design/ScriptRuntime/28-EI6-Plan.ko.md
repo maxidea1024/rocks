@@ -875,3 +875,60 @@
 - **c4e-D3 `ReleaseKept` 되풀이:** 클래스 기록을 놓으면 그 필드의 struct lease가 풀려 struct revision이 회수될 수 있으므로 놓은 것이 없을 때까지 되풀이한다.
 - **c4e-D4 종료 동안 새로 더한 클래스:** 이번 reload가 새로 더한 클래스(옛 기록이 없다)는 종료 앞에 등록되므로 그 새 기록도 `frozen`에 넣는다(엔진 관찰자가 TypeId로 만들면 lease가 거부 되돌리기의 등록 해제를 Busy로 막는다).
 - 남은 빠진 시험(c5e 묶음에 더한다): `RunInit` fault(예산 주입), 넘긴 struct·enum 기록 회수(다른 World가 옛 struct revision 값을 쥔 채 lead가 먼저 떠남), c4c-D6 앞에서부터 해제의 struct·enum 단계(담는 struct와 멤버 struct가 한 모듈).
+
+### 32.49 EI6c5a 구현 — 소유 component와 Actor graph 재생성(개정 283)
+
+- **Core:** `ObjectRegistry::ReadDeclaredSubobjects`·`DeclaredSubobjectValue`(`ObjectRegistry.h`, `DeclaredSubobjects.cpp` — c5-D7). 시험 `ReferenceSlot_ReadDeclaredSubobjects`(표 순서·Guid·칸 필드, 비운 필드 null, 표 없는 타입 0, out 모자람, null owner).
+- **판정(`ScriptReloadClasses.cpp`):** 소유 component 일괄 거부를 지웠다. 집합 추가(`regenerate`)는 `RegenerationRoot`(출처 ClassSubobject면 Outer 사슬)로 뿌리를 찾아 뿌리 item을 만들고 `ListRegenerationParts`로 부분 목록을 채운다. 뿌리가 이 runtime instance가 아니면 Unsupported("… owned by an object that is not a Sparks object of this runtime"), 선언 subobject인데 뿌리 부분 목록에 없으면(소유 필드를 비웠다) Unsupported다. 오류는 ErrorCode로 돌려 거부 정리(`DropRegeneration`)가 표지를 지운다.
+- **작업(`ScriptRegenerationWork.h`):** `ScriptRegenerationPart`(부모 번호·Guid·타입·옛 객체·Sparks instance인지·VM 열쇠·보관 값·새 객체)와 `ScriptRegenerationItem::parts`.
+- **재생성(`ScriptReloadRegenerate.cpp`):** 시작은 Sparks 부분 값을 보관하고 종료 뒤 뗀다. 끝은 뿌리 값 복원 뒤 `CarryRegenerationParts`가 새 뿌리(와 짝 지은 부모)의 선언 subobject를 읽어 (Guid, 같은 타입)으로 짝 짓고 Sparks 부분은 `$init`(캡처하지 않은 클래스 — fault 포함)·`initialized`·값 복원을 한다. 부분 실패는 Error 로그("The script values of declared component #… were lost")로 그 값만 잃는다. 뿌리를 잃으면 부분 보관도 놓는다.
+- **c5a-D1 VM 기본값 합성의 component 생성(구현에서 정함):** 제자리 R2의 새 필드 기본값은 새 `$init`을 클래스 임시 저장소로 돌려 만든다(SparksVm 5절). 소유 component가 있는 클래스의 `$init`은 component를 만들므로(NEWC — 캡처 밖이면 계약 위반 fault) 적용이 InvalidArgument로 실패했다. 기본값 합성도 초기값 캡처처럼 초안으로 받고(임시 캡처 기록 — 끝나면 놓는다) 그 Ref 자리는 null로 둔다. 소유 필드는 두 revision에 다 있어 옮겨지고(구성이 바뀌면 재생성) 기본값을 쓰지 않는다.
+- **c5a-D2 엔진 component 참조:** 부분의 VM 열쇠는 Sparks가 아닌 엔진 component도 갖는다 — 짝 지은 엔진 component를 가리키던 VM Ref 값도 `RemapObjects`가 새 component로 옮긴다.
+- **c5a-D3 처리기 쌍:** `Restore`에 넘기는 쌍에 짝 지은 부분이 들어가므로 다른 Actor component가 옛 component(root 밖)에 붙어 있었으면 새 component에 다시 붙는다(World `WorldRegenerationRemap` 옮김 표).
+- **보고:** `regeneratedParts`·`regenerationDroppedParts`, 재생성 로그 뒤 "Sparks reload carried {Parts} declared components …" Info 줄(있을 때만), 되살리기 Warning에 버린 부분 수. 처리기 `Capture` 거부 문구는 실행 중 더한 component(EI6c5c)를 적는다.
+- **시험(`ScriptWorld/Tests/ScriptWorldComponentRegenerationTests.cpp`):** `ScriptWorld_ReloadKeepsOwnedComponentsInPlace`(필드 추가 — 재생성 0·같은 Actor·같은 Gear·값·새 필드 기본값 5), `ScriptWorld_RegenerationAddsOwnedComponent`(Sparks Spare·엔진 Lamp 추가 — 재생성 1·짝 1·값 이동 2·Gear 값 42·Spare 기본값·Watcher 참조가 새 Gear·다음 tick), `ScriptWorld_RegenerationDropsRemovedComponent`(Gear 삭제 — 버린 부분 1·선언 0), `ScriptWorld_RegenerationRebasesComponentClass`(Counter 기반 변경 — Rig 재생성·Gear 값·새 기반 필드 기본값·참조).
+
+### 32.50 EI6c5b 상세 — 엔진 필드 옮기기(개정 284)
+
+2026-12-15 코드·UE 확인:
+
+- 재생성은 지금 Sparks 필드(VM 값)와 World 기록(root 변환·부착·owner·instigator·켜짐)만 옮긴다. 엔진 객체 안 필드(Actor·component의 반사 필드 — 태그, component 설정 등)는 새 객체에서 클래스 기본값이다.
+- UE 5.8 `UEngine::CopyPropertiesForUnrelatedObjects`(`UnrealEngine.cpp` 18589행)는 옛 객체와 subobject를 `FObjectWriter`로 직렬화해(`ArNoDelta = !bDoDelta` — 재인스턴스는 delta: archetype과 다른 속성만) 새 객체에 `FObjectReaderWithReplacement`로 읽고 교체 표로 참조를 바꾼다. Transient 속성은 직렬화하지 않는다.
+- Core에는 기준과 다른 위치 찾기(`AcquireObjectBaseline` — 선언 subobject는 subobject 기본값 레코드, `FindChangedFields`), 최상위 필드 값 분리(`CaptureUndoValue` — 값, `CaptureUndoReferences` — 강한 참조 필드), 원자 교환(`EditObjects.cpp` `SwapTarget` — `ApplyUndo`의 준비·교환 단계)이 있다. 필드 codec decode는 생성 트랜잭션(공개 전 객체)에만 쓴다.
+
+결정:
+
+- **c5b-D1 대상:** 재생성 뿌리와 짝 지은 부분(c5-D4)의 엔진 객체 안 필드다. 스크립트 필드(ExternalFieldStorage — VM이 옮긴다)는 빼고, 선언 subobject 소유 필드·소유 목록(`SubobjectList`)·Root(`SubobjectRoot`)·부착 부모(`SubobjectAttach`)는 새 graph가 만들므로 빼며, Transient 필드도 뺀다(UE 직렬화와 같다).
+- **c5b-D2 고를 필드:** 옛 객체 값이 그 노드 기준(`AcquireObjectBaseline` — 옛 revision 기준)과 다른 최상위 필드다(`FindChangedFields` 위치의 첫 단계 — 멤버 경로는 그 최상위 필드로 올린다, UE delta와 같다). 기준 레코드가 없는 타입(`ClassDefaultsReason` — 레코드 없는 정상 타입)은 대상 필드 전부다. 새 객체 타입에 같은 FieldId·같은 값 형식 필드가 없으면 그 필드는 버린다(보고).
+- **c5b-D3 시점:** 값 분리는 시작(종료 전 — 옛 객체가 살아 있다)에 VM 값 보관과 함께 한다. 쓰기는 끝에서 VM 값 복원 뒤·처리기 `Restore` 앞이다 — World 기록(변환·부착·owner)이 그 뒤에 덮고, 참조 교체(`ReplaceReferences`)가 그 뒤라 옛 묶음 객체를 가리키던 옮긴 값도 새 객체로 바뀐다.
+- **c5b-D4 Core 쓰기:** `AssignDetachedValues(registry, access, object, fields, values, references…) → Result<EditOutcome>` — `ApplyUndo`의 준비·교환(`SwapTarget`)과 필드 Apply를 쓰되 undo 의미(`IsApplyingUndo`·`AfterUndo`·`OnUndoApplied`)는 없다. 필드 통지는 내지 않는다(reload 보존 규칙 — c-D2와 같다, 새 객체는 아직 `FinishSpawning` 전이다). 오류는 `ApplyUndo` 준비 규칙과 같다(대상 하나 — 실패면 아무것도 쓰지 않는다).
+- **c5b-D5 실패:** 분리 실패(할당 등)는 시작 거부다(옛 객체를 끝내기 전 — reason). 쓰기 실패는 그 객체의 엔진 필드만 잃는다(Error 로그 — 객체는 잃지 않는다).
+- **c5b-D6 보고:** `regenerationFields`(옮긴 엔진 필드 수)·`regenerationFieldsDropped`(새 타입에 없거나 형식이 달라 버린 필드 수), 재생성 로그 줄에 붙인다.
+- **시험:** Core `AssignDetachedValues`(값·참조 필드, 통지 없음, 다른 객체로 옮김, 형식 다름 거부, 죽은 대상). ScriptWorld — 재생성 Actor의 바꾼 엔진 필드(예: 태그)와 짝 지은 component의 바꾼 엔진 필드가 옮겨지고 바꾸지 않은 필드는 새 기본값, 옮긴 참조 필드가 묶음 객체를 가리키면 새 객체로.
+
+### 32.51 EI6c5a2 — EI6c4e·c5a 리뷰 반영(개정 285)
+
+- **c5a2-D1 소유 Ref 옮김(32.49절 c5a-D1 정정):** 소유 component 필드(`let X = Component(...)`)는 쓰기 bit가 없으므로 제자리 옮김이 "쓴 필드만 옮김" 규칙으로 기본값(초안 null)을 써서 기존 instance의 VM 소유 Ref가 null이 됐다. 기본값 합성은 초안을 둔 Ref 자리를 표시하고(`Defaults::drafted`), 옮김은 그 자리를 쓰기 bit 없이도 옛 값(선언 subobject handle)으로 옮긴다. 기본값 합성은 초안 기록만 열고 캡처 표지(`capturing_`)는 켜지 않는다 — host 호출을 막지 않는다(c5a 전과 같음, 캡처하지 않는 클래스의 `$init` 거부를 피한다).
+- **c5a2-D2 보관 놓기(32.48절 c4e-D3 정정):** `ReleaseKept`는 되풀이마다 `TypeRegistry::CollectRetired`를 먼저 부른다 — 수거 없이는 공유 기록이 놓은 revision이 남아 되풀이가 효과가 없었다.
+- **c5a2-D3 표지 정리:** 집합 추가의 item 보관이 할당 실패면 뿌리와 Sparks 부분의 `regenerating` 표지를 지운다(그 item은 거부 정리가 보지 못한다).
+- **c5a2-D4 새 클래스 동결:** `Attach`는 공유 번호 찾기 전에 등록 문맥 기록(이번 reload가 더한 클래스 — 확정 전이라 `ClassForHandle`이 못 찾는다)이 종료 동결 목록에 있는지 본다(Warning·Busy — 32.44절 c4c-D1).
+- **c5a2-D5 보고:** `regeneratedParts`는 `Finish`까지 마친 뿌리의 짝만 센다.
+- **시험:** Rig `Seen`(Tick에서 `Gear.Value`를 읽는다)을 더했다 — 제자리 R2 뒤 Gear 값을 바꾸고 tick하면 `Seen`이 따라온다(소유 Ref 유지), Grow·Rebase 재생성 뒤 새 Gear를 읽는다(VM Ref 옮김), Grow 값 이동 3.
+- **남은 시험(EI6c5e 묶음):** 엔진 부분의 VM 옮김(엔진 component를 가리키던 Sparks 필드), 중첩 엔진 선언 subobject, 거부 경로(Sparks 아닌 뿌리·목록에 없는 subobject·부분 있는 되돌리기), 공유 사슬과 소유 component, 부분 `$init` fault·값 복원 실패, 할당 실패 표지 정리, Core `ReadDeclaredSubobjects`의 끝난 owner.
+
+### 32.52 EI6c5b 정정 — World 재생성 기록이 맡는다(개정 286)
+
+2026-12-15 코드 확인(32.50절을 구현 자리에 맞춘다):
+
+- 재생성 처리기(`ScriptWorldRegeneration`)의 `Capture`는 시작(종료 전)에, `Restore`는 VM 값 복원·부분 옮김 뒤·참조 교체 앞에 불린다 — 32.50절 c5b-D3의 시점과 같다. 엔진 필드는 엔진 객체(World Actor graph)의 것이므로 runtime이 아니라 World 재생성 기록이 분리·쓰기를 맡는다.
+- Actor의 엔진 상태 필드 중 `components`(소유 목록)·`rootComponent`(Root)·`entityGuid`, SceneComponent `attachParent`·`attachSocket`·`mobility`는 ReadOnly이고 편집 노출이 없다 — 새 graph·World 기록이 다시 만드는 불변식 상태라 옮기면 부착·소유가 깨진다.
+
+결정:
+
+- **c5b-D1 정정(대상 필드):** 32.50절 제외 목록(스크립트 외부 필드·선언 subobject 소유·목록·Root·부착 필드·Transient)에 이벤트 필드(`FieldKind::Event`)와 엔진이 유지하는 상태 필드(ReadOnly이면서 편집 노출이 `Edit`가 아닌 필드)를 더한다. 편집 노출된 ReadOnly 필드(태그·tick 설정·변환·가시성 등 — setter로 바꾸는 사용자 상태)는 옮긴다.
+- **c5b-D3 정정(자리):** `World::CaptureActorRegeneration`이 Actor와 그 선언 subobject(`ReadDeclaredSubobjects` 너비 우선)마다 대상 필드를 분리해 `ActorRegenerationRecord::fields`(`ActorRegenerationFields` — 옛 객체, 값 필드·상자, 참조 필드·참조 기록, 필드 모양)에 둔다. 값 상자가 Unsupported(강한 참조를 담은 값)면 참조 기록(`CaptureUndoReferences`)으로, 그것도 Unsupported면 그 필드는 분리하지 않고 버린 수로 센다(Warning 한 줄 — 객체·필드). 그 밖의 분리 실패는 `Capture` 실패(시작 거부 — c5b-D5)다. `RestoreActorRegeneration`은 owner·부착 복원보다 먼저 기록마다 remap한 새 객체(remap이 그대로 돌려주면 짝 없는 부분 — 그 필드는 버린 수)에 쓴다. 참조 기록은 쓰기 전에 remap으로 묶음의 옛 객체를 새 객체로 바꾼다(`UndoReferenceValue::ReplaceTargets` — 끝난 옛 객체는 묶음 게시의 대상 재확인에서 실패한다). weak 값은 뒤의 참조 교체가 바꾼다.
+- **c5b-D2 보충(형식):** 새 객체 타입에 같은 FieldId 필드가 없거나 모양(`FieldKind`·값·원소·키 형식·원소 상한)이 다르면 그 필드는 버린다.
+- **c5b-D4 보충:** `AssignDetachedValues(registry, access, const UndoTarget&) → Result<void>`(`EditObjects.h` — 대상 하나). 모양 검사·편집 진입 검사·적용 중 Busy는 `ApplyUndo`와 같고, 교환 뒤 Apply hook만 부른다(필드 통지·`AfterUndo`·관찰자 없음). 성공하면 상자·참조 기록은 바꾸기 전 새 객체 값을 담는다(버린다).
+- **c5b-D5 보충:** 쓰기 실패는 Error 로그("Engine fields of regenerated object #… were not carried …")로 그 객체의 필드만 잃고 `Restore`는 계속한다.
+- **c5b-D6 정정(보고 경로):** `RestoreActorRegeneration`의 `ActorRegenerationFieldOutcome&`(written·dropped·lost) out 인자, 처리기 `Restore`의 `ScriptRegenerationRestoreReport&`(fields·droppedFields) out 인자로 runtime 보고 `regenerationFields`·`regenerationFieldsDropped`에 더한다. 재생성 Info 줄에 붙인다.
+- **시험 보충:** Core `AssignDetachedValues`(값·참조 필드를 다른 같은 타입 객체로, 통지·관찰자 없음, 모양 다름 InvalidArgument, 죽은 대상, 적용 중 Busy). World `CaptureActorRegeneration`·`RestoreActorRegeneration`의 필드 옮김(태그·component 태그, 엔진 상태 필드 제외, 짝 없는 부분 버림). ScriptWorld — 재생성 Rig의 바꾼 `tags`·Gear의 `componentTags`가 옮고, 바꾸지 않은 필드는 새 기본값, 보고 수.

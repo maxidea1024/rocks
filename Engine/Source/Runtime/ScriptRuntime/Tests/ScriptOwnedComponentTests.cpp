@@ -798,13 +798,20 @@ TEST(ScriptOwnedComponent_ReloadWithoutInstances) {
         CHECK(made == BaseSubobjects + 1);
         CHECK(!Owned(allocator, registry, kit.Handle(), BoltId).IsNull());
 
-        // Rig에 instance가 있으면 소유 component 변경은 재생성(EI6c4)이 필요하다.
+        // Rig에 instance가 있으면 소유 component 구성 변경은 배치 변경이라 재생성이 필요하다
+        // (32.47절 c5-D1) — 재생성 처리기가 없는 runtime은 Unsupported다. 첫 revision에 없는 Kit의
+        // instance는 먼저 회수한다(지운 클래스의 instance는 VM 계획이 먼저 거부한다).
+        const ObjectHandle kitHandle = kit.Handle();
+        kit = {};
+        REQUIRE(registry.RequestDestroy(access, kitHandle));
+        REQUIRE(registry.Collect(access));
         reason.Clear();
         const sparks::BytecodeModule* const back[] = {scene.module};
-        CHECK(runtime.ReloadModules(back, sparks::VmReloadExecutions::Cancel, reason).Error() ==
-              ErrorCode::Unsupported);
-        CHECK(reason.View().Find("owns components; that needs an R3 reload (EI6c)",
-                                 StringComparison::CaseSensitive) != StringView::NotFound);
+        auto refused = runtime.ReloadModules(back, sparks::VmReloadExecutions::Cancel, reason);
+        CHECK((!refused && refused.Error() == ErrorCode::Unsupported) ||
+              FailWith(refused ? "applied" : ErrorCodeName(refused.Error()), reason.View()));
+        CHECK(reason.View().Find("needs a regeneration handler", StringComparison::CaseSensitive) !=
+              StringView::NotFound);
         {
             auto current = scene.types.Acquire(RigType);
             REQUIRE(current);

@@ -30,6 +30,10 @@ inline constexpr StringView TextCatalogFileExtension = ".json5";
 inline constexpr StringView TextCatalogRetiredStem = "Retired";
 inline constexpr StringView TextCatalogWaiversStem = "Waivers";
 
+// 원문이 바뀌거나 이름이 바뀐 항목에 text-sync가 붙이는 확인 요청 state다(7.2절). 출시 문
+// (`text-check --strict`)은 이 state의 확정 항목을 받지 않는다.
+inline constexpr StringView TextCatalogStateNeedsReview = "needs-review";
+
 // 지원하는 번역 파일 판(`format`)이다.
 inline constexpr int64 TextCatalogFileFormat = 1;
 

@@ -1,3 +1,5 @@
+#include "Navigation/AvoidanceSettingsRegistration.h"
+
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -9,6 +11,8 @@
 #include <World/Camera/Lens/CinematicCameraSettings.generated.h>
 #include <World/Camera/Lens/CinematicCameraSettings.h>
 #include <World/Debug/LineBatchSubsystem.h>
+#include <World/Navigation/AvoidanceManager.h>
+#include <World/Navigation/AvoidanceSettings.generated.h>
 #include <World/SubsystemCatalogOffer.h>
 #include <World/WorldSubsystemCatalog.h>
 
@@ -26,7 +30,12 @@ namespace {
 class WorldModule final : public ModuleImplementation {
 public:
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        return context.RegisterSettings<CinematicCameraSettings>();
+        if (Result<void> camera = context.RegisterSettings<CinematicCameraSettings>(); !camera) {
+            return camera;
+        }
+
+        // RVO 회피 설정·CVar(Docs/Design/AiRuntime 10.7절).
+        return RegisterAvoidanceSettings(context);
     }
 
     // catalog를 만들어 서비스로 올린다. 소유 스레드는 로더 스레드(Startup을 부른 스레드)다.
@@ -47,7 +56,8 @@ public:
             return registered;
         }
 
-        static const WorldSubsystemType types[] = {LineBatchSubsystem::Type()};
+        static const WorldSubsystemType types[] = {LineBatchSubsystem::Type(),
+                                                   AvoidanceManager::Type()};
         if (auto offered =
                 offer_.Offer(catalog.Value().Get(), "World", Span<const WorldSubsystemType>(types));
             !offered) {

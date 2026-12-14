@@ -26,4 +26,9 @@ bool HasLetterOrDigit(Span<const char32_t> literals) noexcept;
 // 이어 붙인다).
 usize CountSourceWords(Span<const char32_t> literals) noexcept;
 
+// 공백 글자(공백·탭·CR·줄바꿈·NBSP·NNBSP·U+3000)인지다 — text-check 문장 조각의 원문 끝과 승인
+// 이유의 공백뿐 판정이 같이 쓴다. 번역문 검사 규칙 10(7.9절)의 공백과는 CR만 다르다(번역문은 CR을
+// 규칙 2에서 거부하므로 거기서는 볼 일이 없다).
+bool IsSourceSpace(char32_t point) noexcept;
+
 } // namespace rocks
