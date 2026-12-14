@@ -30,4 +30,4 @@
 - [19. 손상 데이터 오류 CorruptData 이전](19-CorruptData.ko.md)
 - [20. 스트리밍 bulk(sidecar)와 범위 읽기 — PR12](20-StreamingBulk.ko.md)
 - [21. 선택 payload(선택 sidecar)와 텍스처 선택 mip — OP](21-OptionalPayload.ko.md)
-- [22. 에디터 패키지 원천 — SP-AS5](22-EditorPackageSource.ko.md)
+- [22. 에디터 패키지 원천 — SP-AS5](22-EditorPackageSource/README.ko.md)
