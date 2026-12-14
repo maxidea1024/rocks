@@ -28,5 +28,7 @@ inline constexpr Guid LevelEditorInvertSelectionCommand{LevelEditorCommandDomain
 inline constexpr Guid LevelEditorSelectImmediateChildrenCommand{LevelEditorCommandDomain, 3};
 inline constexpr Guid LevelEditorSelectAllDescendantsCommand{LevelEditorCommandDomain, 4};
 inline constexpr Guid LevelEditorSelectAllOfSameClassCommand{LevelEditorCommandDomain, 5};
+// 고른 Actor를 부모에서 뗀다(36.3절 19 — UE FLevelEditorCommands::DetachFromParent).
+inline constexpr Guid LevelEditorDetachCommand{LevelEditorCommandDomain, 6};
 
 } // namespace rocks::editor

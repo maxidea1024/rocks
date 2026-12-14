@@ -184,6 +184,13 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         }
     }
 
+    // 값 타입 먼저(32.15절 b4b-D3): 클래스 준비가 바뀐 enum·struct의 새 revision lease·배치를
+    // 잡는다.
+    detail::ScriptValueRevision values(*allocator_);
+    if (auto staged = StageValueTypes(r2, linkedFor, values, reason); !staged) {
+        return staged;
+    }
+
     detail::ScriptRevisionStage stage(*allocator_);
     Array<detail::ScriptClassRecord*> removed(*allocator_);
     Array<uint32> order(*allocator_);
@@ -204,6 +211,7 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         }
 
         stage.classes.Clear();
+        UndoValueTypes(values);
         return Out::Failure(error);
     };
     // 방금 준비한 클래스(stage 끝)를 판정한다(b-D2): 바뀌지 않았으면 준비를 버리고(R1), 범위 밖
@@ -225,9 +233,10 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
             return Out::Success();
         }
 
-        // 기반이 준비에 남았으면(바뀐 기반) 파생도 R2다(상속 필드를 싣는다 — TR-D7).
+        // 기반이 준비에 남았으면(바뀐 기반) 파생도 R2다(상속 필드를 싣는다 — TR-D7). 바뀐 값
+        // 타입을 쓰는 클래스도 R2다(필드 schema는 같아도 그 연산이 새 revision을 쥔다 — b4b-D3).
         const bool baseChanged = fresh.base != nullptr && stage.Find(fresh.base->id) != nullptr;
-        if (!baseChanged && R2SameClass(*old, fresh)) {
+        if (!baseChanged && !UsesRevisedValueTypes(*old, values) && R2SameClass(*old, fresh)) {
             detail::DiscardStagedClass(*this, last);
             static_cast<void>(stage.classes.TryRemoveAt(stage.classes.Size() - 1));
             return Out::Success();
@@ -284,15 +293,17 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         }
 
         for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
-            if (record->module != now || record->base == nullptr ||
-                stage.Find(record->base->id) == nullptr) {
+            const bool baseStaged =
+                record->base != nullptr && stage.Find(record->base->id) != nullptr;
+            if (record->module != now || (!baseStaged && !UsesRevisedValueTypes(*record, values))) {
                 continue;
             }
 
             if (linked == nullptr) {
-                reason.AppendFormat("Sparks class '{}' derives from a changed class but its module "
-                                    "was not rebuilt",
-                                    record->name.View());
+                reason.AppendFormat("Sparks class '{}' {} but its module was not rebuilt",
+                                    record->name.View(),
+                                    baseStaged ? "derives from a changed class"
+                                               : "uses a changed Sparks enum or struct");
                 return refuse(ErrorCode::Unsupported);
             }
 
@@ -368,7 +379,8 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
     if (!reserved || !classes_.TryReserve(classes_.Size() + added) ||
         !retiredClasses_.TryReserve(retiredClasses_.Size() + changed + removed.Size()) ||
         !pendingReplacements_.TryReserve(pendingReplacements_.Size() + affected) ||
-        !leases.TryReserve(stage.classes.Size()) || !fresh.TryReserve(stage.classes.Size())) {
+        !leases.TryReserve(stage.classes.Size()) || !fresh.TryReserve(stage.classes.Size()) ||
+        !ReserveValueTypes(values)) {
         return refuse(ErrorCode::OutOfMemory);
     }
 
@@ -507,6 +519,8 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
     }
 
     report.vm = applied.Value();
+    // 값 타입 기록 교체(b4b-D4 — 실패하지 않는다).
+    CommitValueTypes(values);
     // 기록 교체(b-D5 3 — 실패하지 않는다).
     for (detail::ScriptStagedClass& staged : stage.classes) {
         detail::ScriptClassRecord* const record = staged.record.Get();

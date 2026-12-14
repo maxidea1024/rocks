@@ -18,6 +18,7 @@
 #include <UiCore/DragOverReply.h>
 #include <UiCore/DropHintState.h>
 #include <UiCore/ElementType.h>
+#include <UiCore/FlowDirection.h>
 #include <UiCore/FocusCause.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/SlotPlacement.h>
@@ -541,8 +542,19 @@ public:
     Vec2 SlotDesiredSize() const noexcept;
     // slot 여백을 뺀 폭으로 측정하고 여백을 더한다.
     Vec2 MeasureInSlot(float width) noexcept;
-    // slot 여백·정렬을 적용해 area 안에 배치한다.
+    // slot 여백·정렬을 적용해 area 안에 배치한다. 좌우 뒤집기는 부모 호스트의
+    // SlotFlowDirection()을 따른다(Docs/Design/UiToolkit 47.3.2절).
     Result<void> ArrangeInSlot(const Geometry& area) noexcept;
+
+    // 흐름 방향 선호다(UE SWidget::SetFlowDirectionPreference — Docs/Design/UiToolkit
+    // 47.3.2절). 기본은 Inherit다. 바꾸면 이 Element와 자손을 다시 배치한다(Inherit 자손의
+    // 계산값도 바뀐다).
+    //   panel->SetFlowDirectionPreference(FlowDirectionPreference::RightToLeft);
+    void SetFlowDirectionPreference(FlowDirectionPreference preference) noexcept;
+    FlowDirectionPreference GetFlowDirectionPreference() const noexcept;
+    // 이 Element의 흐름 방향이다(UE SWidget::ComputeFlowDirection). Inherit면 부모의 계산값,
+    // 부모가 없으면 GetLocalizedLayoutDirection()이다.
+    FlowDirection ComputeFlowDirection() const noexcept;
 
 protected:
     // 스타일이 바뀌었거나(등록부·활성 집합) 처음 측정된다(20.11절). 명시 스타일이 없는 부품은
@@ -626,6 +638,12 @@ protected:
     // 연속해서 그릴 두 자식 사이에 새 레이어가 필요하면 true다.
     virtual bool StartsPaintLayer(usize previous, usize next) const noexcept;
 
+    // 이 Element가 자식을 ArrangeInSlot으로 놓을 때의 흐름 방향이다(Docs/Design/UiToolkit
+    // 47.3.2절). 기본은 자기 ComputeFlowDirection()이다(UE SCompoundWidget·SBorder·SOverlay는
+    // 흐름 방향을 따른다). UE가 흐름 방향을 읽지 않는 호스트(SBox·SDPIScaler)는 LeftToRight로
+    // 재정의한다.
+    virtual FlowDirection SlotFlowDirection() const noexcept;
+
     virtual float RelativeLayoutScale() const noexcept;
 
     // 패널이 자식의 그리기 순서를 정해 삽입한다.
@@ -679,6 +697,8 @@ private:
                                bool inheritedVolatile) const noexcept;
     // OnPaintOverlay와 그 위의 초점 외곽선이다(cache 기록도 이 경로를 탄다).
     Result<void> PaintOverlayPass(PaintList& list, int32 layer) const noexcept;
+    // root와 자손 모두를 다시 배치하게 표시한다(흐름 방향 변경 — 47.3.2절).
+    static void MarkSubtreeArrangeDirty(Element& root) noexcept;
 
     Array<SharedPtr<Element>> children_;
     Element* parent_ = nullptr;
@@ -704,6 +724,7 @@ private:
     // 자신이나 자손의 volatile 여부가 바뀐 횟수다(cache root가 그리기 계획과 따로 본다).
     uint64 volatilityRevision_ = 0;
     Visibility visibility_ = Visibility::Visible;
+    FlowDirectionPreference flowPreference_ = FlowDirectionPreference::Inherit;
     bool enabled_ = true;
     bool clipToBounds_ = false;
     // 초점 외곽선을 켠 사용자 수다.

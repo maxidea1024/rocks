@@ -1,0 +1,5 @@
+// UV4 focus·navigation 장면(Docs/Design/UiToolkit/47-UeParityDump.ko.md 47.3절·47.7절). UP3에서 채운다.
+// 고친 뒤에는 Rocks.ToolTests ue-ui-parity-dump로 기준값을 다시 받는다.
+{
+  scenes: [],
+}

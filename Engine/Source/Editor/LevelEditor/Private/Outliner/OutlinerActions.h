@@ -1,5 +1,8 @@
 #pragma once
 
+#include "OutlinerAttachCandidate.h"
+
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -94,6 +97,32 @@ public:
     // InvalidTarget이다.
     static CommandResult Detach(const OutlinerEditTarget& target, uint64 revision,
                                 Span<const ObjectHandle> dragged) noexcept;
+
+    // actor가 level(비면 영구 Level — OutlinerEditTarget::level과 같은 규칙)의 살아 있는
+    // Actor인지다 (Outliner 행과 같은 거름 — 빈 handle·파괴 대기·풀 수 없는 것·다른 레벨은 거짓).
+    // 게임 스레드 전용이다.
+    static bool IsLevelActor(World& world, ObjectHandle level, ObjectHandle actor) noexcept;
+
+    // Attach To 선택기 후보를 out에 쓴다(36.3절 19 — UE FillActorMenu의 IsAttachableActor).
+    // level(비면 영구 Level)의 살아 있는 Actor 가운데 CheckAttach(world, selected, 그 Actor)가
+    // Allowed이고 보이는 이름(Outliner 행과 같다)에 filter가 들어 있는(ASCII 대소문자 무시, 빈
+    // filter는 전부) 것이다. 보이는 이름의 대소문자 무시 순서, 같으면 handle 순서다. Actor를 한 번
+    // 훑고 후보마다 selected를 본다.
+    //
+    // 사용 예:
+    //   Array<OutlinerAttachCandidate> candidates(allocator);
+    //   if (OutlinerActions::AttachCandidates(allocator, world, level, selected, "light",
+    //   candidates)) {
+    //       ...
+    //   }
+    //
+    // 인자: allocator는 후보 이름 String이 쓴다. selected가 비면 후보도 없다.
+    //
+    // 오류: Actor·타입을 읽지 못하면 그 오류, 할당 실패는 OutOfMemory다(모두 out은 비어 있다).
+    // 게임 스레드 전용이다.
+    static Result<void> AttachCandidates(Allocator& allocator, World& world, ObjectHandle level,
+                                         Span<const ObjectHandle> selected, StringView filter,
+                                         Array<OutlinerAttachCandidate>& out) noexcept;
 
     // world에서 겹치지 않는 label을 out에 쓴다(36.3절 15 — UE FActorLabelUtilities::
     // SetActorLabelUnique·SplitActorLabel). base가 다른 Actor의 보이는 이름(label, 비었으면 타입

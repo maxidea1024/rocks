@@ -344,7 +344,7 @@ void EditableText::AbandonComposition() noexcept {
     }
 }
 
-Result<void> EditableText::ShapeText(StringView text, float size, bool password) noexcept {
+Result<void> EditableText::ShapeLabel(StringView text, float size, bool password) noexcept {
     if (!text.IsEmpty() && !shaper_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -367,6 +367,37 @@ Result<void> EditableText::ShapeText(StringView text, float size, bool password)
         if (!shaped) {
             return shaped;
         }
+    }
+
+    shapedGeneration_ = shaper_ ? shaper_->ShapingGeneration() : 0;
+    return Result<void>::Success();
+}
+
+void EditableText::ApplyTextContext(const UiHostServices& host) noexcept {
+    Element::ApplyTextContext(host);
+    if (!shaper_ || !label_ || shaper_->ShapingGeneration() == shapedGeneration_) {
+        return;
+    }
+
+    // 글꼴 언어가 바뀌었다(9.3절 LZ3f4) — 빈 줄 높이는 새 글꼴로 다시 재고, 보이는 글자를 새
+    // 글리프로 다시 셰이핑한다. 실패하면 이전 글리프를 두고 세대도 그대로라 다음 문구 적용 때
+    // 다시 시도한다.
+    emptyLineHeight_ = 0;
+    const StringView shown = composing_ ? preview_.View() : text_.View();
+    if (auto reshaped = ShapeLabel(shown, fontSize_, password_); !reshaped) {
+        Log::Error(LogEditableText,
+                   "The edited text could not be shaped in the new font language: {Error}",
+                   ErrorCodeName(reshaped.Error()));
+        return;
+    }
+
+    InvalidateLayout();
+    InvalidatePaint();
+}
+
+Result<void> EditableText::ShapeText(StringView text, float size, bool password) noexcept {
+    if (auto shaped = ShapeLabel(text, size, password); !shaped) {
+        return shaped;
     }
 
     if (password) {

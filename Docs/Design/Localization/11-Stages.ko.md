@@ -54,7 +54,7 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | LZ3f1 | UI 언어 변경의 글꼴 몫(9.3절 "LZ3f1 구현"): 문맥이 언어 태그를 실음(`TextContextSnapshot::Create(culture, chain)`·`Culture()` — LZ4 서식도 씀), `UiWindowSet`이 공급자 문맥의 언어로 `FontText::SetCulture`(→ `CompositeFont::SetCulture`), 글꼴 culture가 바뀌면 묶인 레이블이 푼 글자가 같아도 다시 셰이핑(`TextShaper::ShapingGeneration`). 창 단위 공급자·revision 변경 때 Layout 무효화·창 제목은 LZ2a·LZ2b5에서 끝 |
 | LZ3f2 | Strata 언어 변경(8.2절·8.3절 "설정 따르기"): `internationalization.culture`를 실행 중 CVar로, `TextService::FollowCultureSetting`(OnSynced → 같은 고르기 규칙), `ShellProjectSwitch` 대화상자 글을 설치된 공급자로(`EditorNotifications` 로그는 원문 그대로), 번역 파일 거부 알림(`EditorShellArgs::textService`·`ShellTranslationNotices`) |
 | LZ3f3 | 게임 미리보기 서비스(8.4절 "구현(LZ3f3)"): EditorFramework가 `internationalization.preview_culture` 등록, `HostTextServiceRole::GamePreview`(엔진+프로젝트 루트, 원문 시작, 따르기 없음, 감시는 같음), `EditorShellArgs::previewTextService`, Tryout 시작 때 `ApplyPreviewCulture`, 세션 시작·프레임 동안 게임용 기본 공급자 |
-| LZ3f4 | 묶지 않은 셰이핑 자리도 글꼴 세대를 봄(9.3절 "LZ3f1 구현" 마지막 항목): 편집 텍스트·검색 상자·출력 로그 행·경로 막대·에셋 행, `CommandBindingTable`·`AssetBrowserView`·`XYChart`의 같은 글자 건너뛰기 |
+| LZ3f4 | 묶지 않은 셰이핑 자리도 글꼴 세대를 봄(9.3절 "LZ3f4 구현"): 트리 안 값 레이블은 `Text::FromValue` 묶음, 트리 밖 owner 값 레이블은 `TextLabel::ShapeValue`(차트), 말줄임 표지는 묶인 `MakeEllipsisMarker`(쓰는 레이블이 다시 풂), 편집 텍스트·출력 로그는 세대 비교, `CommandBindingTable`·`AssetBrowserView`는 행이 묶인 레이블이라 그대로 |
 | LZ3g | pseudo 언어(8.5절): `pseudo`·`en-XA`, 해석 때 변환(인자·문법 문자·리치 텍스트 태그·Markdown 문법 보존), 출시 빌드 `Unsupported` |
 | LZ3h | `LocalizationTools` 모듈(Developer, 새)과 `text-sync`(7.3절): C++ lexer(7.3절 1의 오류 포함), Sparks Loc 목록, 키 이름 변경 추적·Retired, 결정적 쓰기, 엔진 `en` 원문 파일 생성. 메타데이터·에셋 문구 수집은 LZ5 |
 | LZ3i | `text-check`·`text-accept`·`text-status`(7.4·7.7·7.9절, Waivers 포함) |

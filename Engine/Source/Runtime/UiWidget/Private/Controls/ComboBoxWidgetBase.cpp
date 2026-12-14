@@ -1,5 +1,6 @@
 #include <Core/ScopeExit.h>
 #include <UiWidget/Controls/ComboBoxWidgetBase.generated.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiWidget/Text/WidgetFontSize.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
@@ -119,17 +120,12 @@ Result<SharedPtr<Element>> ComboBoxWidgetBase::MakeOption(ObjectRegistry& object
         return Result<SharedPtr<Element>>::Failure(name.Error());
     }
 
-    Text text = Text::FromValue(string.View());
-
-    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-    if (!label) {
-        return Result<SharedPtr<Element>>::Failure(label.Error());
-    }
-
-    auto shaped = tree.Value().Get().Value()->GetTextShaper()->Shape(*label.Value(), text,
-                                                                     DefaultWidgetFontSize);
-    return shaped ? Result<SharedPtr<Element>>::Success(Move(label.Value()))
-                  : Result<SharedPtr<Element>>::Failure(shaped.Error());
+    // 항목 이름은 값이지만 묶는다 — 콤보 상자·목록 안(트리 안)이라 글꼴 언어가 바뀌면 스스로 다시
+    // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4). Text 할당 실패는 InvalidArgument로 온다.
+    auto label = MakePlainLabel(allocator, tree.Value().Get().Value()->GetTextShaper(),
+                                Text::FromValue(string.View()), DefaultWidgetFontSize);
+    return label ? Result<SharedPtr<Element>>::Success(Move(label.Value()))
+                 : Result<SharedPtr<Element>>::Failure(label.Error());
 }
 
 Result<SharedPtr<Element>> ComboBoxWidgetBase::BuildElement(ObjectRegistry& objects) noexcept {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <TestSupport/Test.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Text/RichText/RichText.h>
 
 // RichText 시험 공용 셰이퍼·작업대다(RichTextTests·RichTextLinkTests — 유니티 묶음에서 이름이
@@ -8,8 +9,15 @@
 
 namespace rocks::ui {
 
-// 셰이퍼는 받은 run을 기록하고, 글자는 byte마다 폭 = 글꼴 크기 / 2인 클러스터(글리프 없음, 글꼴
-// ascent = 크기, descent = 크기 / 4)다.
+// 시험 셰이퍼 글자 폭·줄 높이의 기본 글꼴 크기 배율과, 글꼴 언어를 바꾼 뒤의 배율이다.
+inline constexpr float DefaultTestAdvanceScale = 0.5f;
+inline constexpr float DefaultTestLineHeightScale = 1.25f;
+inline constexpr float SwitchedTestAdvanceScale = 0.75f;
+inline constexpr float SwitchedTestLineHeightScale = 1.5f;
+
+// 셰이퍼는 받은 run을 기록하고, 글자는 byte마다 폭 = 글꼴 크기 × advanceScale(기본 1/2)인
+// 클러스터(글리프 없음, 글꼴 ascent = 크기, descent = 크기 / 4)다. 줄 높이는 크기 ×
+// lineHeightScale(기본 1.25)이다.
 class RichTestShaper final : public TextShaper {
 public:
     explicit RichTestShaper(Allocator& allocator) noexcept
@@ -72,7 +80,7 @@ public:
                 const usize clusterEnd = end;
                 byte = end - 1;
                 auto added = clusters.TryPushBack({.byteEnd = clusterEnd,
-                                                   .advance = run.font.size * 0.5f,
+                                                   .advance = run.font.size * advanceScale,
                                                    .breakAfter = true,
                                                    .hasMetrics = true,
                                                    .ascent = run.font.size,
@@ -86,7 +94,8 @@ public:
         }
 
         const float size = options.defaultFont.size;
-        auto set = label.SetShapedText(plain, clusters.View(), {}, size * 1.25f, false, {}, size);
+        auto set = label.SetShapedText(plain, clusters.View(), {}, size * lineHeightScale, false,
+                                       {}, size);
         if (set && failAfterShaping > 0) {
             --failAfterShaping;
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -102,6 +111,10 @@ public:
     Array<TextShapeRun> runs;
     // 글꼴 언어 세대다(시험이 올려 글꼴 언어 변경을 흉내 낸다 — Localization 9.3절 LZ3f1).
     uint64 generation = 0;
+    // 글자 폭·줄 높이의 글꼴 크기 배율이다(SwitchTestFontLanguage가 바꿔 새 글꼴의 다른
+    // 글리프를 흉내 낸다 — 다시 셰이핑했는지를 폭으로 본다).
+    float advanceScale = DefaultTestAdvanceScale;
+    float lineHeightScale = DefaultTestLineHeightScale;
     // 마지막으로 모양 낸 글자다(툴팁·힌트 확인).
     String last;
     // ShapeRuns를 부른 수다(다시 분석 생략 확인).
@@ -112,6 +125,16 @@ public:
 private:
     Allocator& allocator_;
 };
+
+// 글꼴 언어 변경을 흉내 낸다(Localization 9.3절 LZ3f1·LZ3f4): 셰이퍼 세대를 올리고 글자 폭·줄
+// 높이 배율을 바꾼 뒤 app의 모든 요소가 다음 측정에서 문구 적용 훅을 다시 받게 한다(UiWindowSet이
+// 글꼴 세대가 오르면 거는 것과 같다).
+inline void SwitchTestFontLanguage(Application& app, RichTestShaper& shaper) noexcept {
+    ++shaper.generation;
+    shaper.advanceScale = SwitchedTestAdvanceScale;
+    shaper.lineHeightScale = SwitchedTestLineHeightScale;
+    app.InvalidateTextShaping();
+}
 
 inline constexpr float RichTestFontSize = 10.0f;
 

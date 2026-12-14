@@ -1089,7 +1089,21 @@ struct RunInjection {
     uint32 await = 0;
     bool cancel = false;
     uint32 reload = 0; // Gate G5: n번째 ApplyReload를 되돌린다(SparksReload 6절)
+    // reload의 되돌리기를 G5 주입 대신 진행 문 거부로 낸다(ScriptRuntime 28장 32.22절 b5-D2).
+    bool gate = false;
 };
+
+// ApplyReload 진행 문의 시험 상태다: 불린 수와 돌려줄 답(거부 주입이면 InvalidArgument).
+struct RunGateState {
+    uint32 calls = 0;
+    ErrorCode answer = ErrorCode::None;
+};
+
+ErrorCode RunGateProceed(void* context) noexcept {
+    RunGateState& state = *static_cast<RunGateState*>(context);
+    ++state.calls;
+    return state.answer;
+}
 
 // session의 관찰 가능한 상태(instance별 module·class·필드 값과 Buf 포인터, 연결·거부·정지 실행·
 // 대기·큐 수)를 out에 담는다(실패한 reload가 session을 바꾸지 않았는지 대조 — SparksReload K3).
@@ -1504,6 +1518,7 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
     // 거부되는 적용에는 되돌릴 임시 반영이 없다).
     reloadsApplied = 0;
     uint32 reloadsSeen = 0;
+    bool gateFired = false; // 진행 문 거부 주입이 불렸다
     StringBuilder<MessageInlineBytes> message(allocator);
     auto fail = [&](StringView reason) noexcept -> Result<void> {
         if (gateOnly) {
@@ -1725,6 +1740,7 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
         VmExecution& execution;
         Report& report;
         uint32& awaitsSeen;
+        const bool& gateFired;
         Allocator& allocator;
         ~LeakGate() noexcept {
             awaitsSeen = session.AwaitCount();
@@ -1738,15 +1754,14 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                                    session.ConnectionCount() != 0;
             static_cast<void>(session.CloseSession());
             host.ReleaseAll(execution);
-            if (lingering || !session.InjectionFired() || execution.LiveBuffers() != 0 ||
-                execution.LiveBytes() != 0 || host.HeldLive() != 0 ||
-                host.ReleaseAnomalies() != 0 || host.LiveTexts() != 0) {
+            const bool fired = injection.gate ? gateFired : session.InjectionFired();
+            if (lingering || !fired || execution.LiveBuffers() != 0 || execution.LiveBytes() != 0 ||
+                host.HeldLive() != 0 || host.ReleaseAnomalies() != 0 || host.LiveTexts() != 0) {
                 StringBuilder<MessageInlineBytes> leak(allocator);
                 if (injection.reload != 0) {
-                    leak.AppendFormat("{}: G5 {} after the rollback injected at reload {}",
-                                      input.name,
-                                      !session.InjectionFired() ? "injection did not fire"
-                                                                : "leak or over-release",
+                    leak.AppendFormat("{}: G5 {} after the {} injected at reload {}", input.name,
+                                      !fired ? "injection did not fire" : "leak or over-release",
+                                      injection.gate ? "gate refusal" : "rollback",
                                       injection.reload);
                 } else {
                     leak.AppendFormat("{}: G4 {} after the {} injected at await {}", input.name,
@@ -1759,7 +1774,8 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                 }
             }
         }
-    } leakGate{gateOnly, input, injection, session, host, execution, report, awaitsSeen, allocator};
+    } leakGate{gateOnly,  input,  injection,  session,   host,
+               execution, report, awaitsSeen, gateFired, allocator};
 
     // host가 필드에 보관한 버퍼는 어느 출구에서도 놓는다(LC5d1 리뷰 B5 — execution이 host보다 먼저
     // 선언돼 이 guard가 사라질 때 아직 살아 있다).
@@ -2085,14 +2101,24 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                 } else {
                     // 적용 실패(OutOfMemory·InvalidArgument)도 대조한다(할당 실패 전수 시험이 모든
                     // 실패 자리에서 본다 — LC7b 리뷰). G5는 n번째 적용을 되돌린다.
-                    if (++reloadsSeen == injection.reload) {
+                    const bool injected = ++reloadsSeen == injection.reload;
+                    if (injected && !injection.gate) {
                         session.InjectReloadRollback();
                     }
 
+                    // 모든 적용은 진행 문을 지난다(통과면 확정 앞에서 한 번 — b5-D2).
+                    RunGateState gateState;
+                    gateState.answer =
+                        injected && injection.gate ? ErrorCode::InvalidArgument : ErrorCode::None;
                     const uint64 applying = platform::MonotonicNanoseconds();
                     spent.plan += applying - planning;
-                    auto applied = session.ApplyReload(plan);
+                    auto applied =
+                        session.ApplyReload(plan, VmReloadGate{&RunGateProceed, &gateState});
                     spent.apply += platform::MonotonicNanoseconds() - applying;
+                    gateFired = gateFired || (injected && injection.gate && gateState.calls == 1);
+                    if (applied && gateState.calls != 1) {
+                        return fail("an applied reload did not pass its gate exactly once");
+                    }
                     if (applied && input.timings != nullptr) {
                         input.timings->compile += spent.compile;
                         input.timings->bundle += spent.bundle;
@@ -2132,9 +2158,9 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                         }
 
                         actual.AppendFormat("instances {}, moved {}, defaulted {}, lost {}, "
-                                            "removed {}, ",
+                                            "converted {}, removed {}, ",
                                             report.instances, report.moved, report.defaulted,
-                                            report.lost, report.removed);
+                                            report.lost, report.converted, report.removed);
                         actual.AppendFormat("cancelled {}, restarted {}, previous {})",
                                             report.cancelled, report.restarted, report.previous);
                         for (usize at = 0; at < next.Size(); ++at) {
@@ -3145,14 +3171,19 @@ Result<void> CheckRunGolden(Allocator& allocator, const CaseInput& input,
             continue;
         }
 
-        RunInjection injection;
-        injection.reload = reload;
-        uint32 seen = 0;
-        uint64 seenReloads = 0;
-        if (auto ran = RunScriptCase(allocator, input, compilation, mainModule, report, injection,
-                                     seen, seenReloads);
-            !ran) {
-            return ran;
+        // 되돌리기 주입과 진행 문 거부(32.22절 b5-D2) 둘 다 같은 되돌리기 경로다.
+        const bool gates[] = {false, true};
+        for (const bool gate : gates) {
+            RunInjection injection;
+            injection.reload = reload;
+            injection.gate = gate;
+            uint32 seen = 0;
+            uint64 seenReloads = 0;
+            if (auto ran = RunScriptCase(allocator, input, compilation, mainModule, report,
+                                         injection, seen, seenReloads);
+                !ran) {
+                return ran;
+            }
         }
     }
 

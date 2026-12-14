@@ -1,5 +1,6 @@
 #include <UiWidget/Text/TextLabelWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::ui {
 
@@ -14,7 +15,7 @@ Result<void> TextLabelWidget::Shape(TextLabel& label, const Text& value,
 
     SharedPtr<TextLabel> marker;
     if (ellipsis_ && shaper_) {
-        auto shapedMarker = shaper_->ShapeEllipsis(allocator_, size);
+        auto shapedMarker = MakeEllipsisMarker(allocator_, shaper_, size);
         if (!shapedMarker) {
             return Result<void>::Failure(shapedMarker.Error());
         }
@@ -116,7 +117,7 @@ Result<void> TextLabelWidget::SetEllipsis(bool enabled) noexcept {
     if (auto live = CachedElement()) {
         SharedPtr<TextLabel> marker;
         if (enabled && shaper_) {
-            auto shaped = shaper_->ShapeEllipsis(allocator_, fontSize_);
+            auto shaped = MakeEllipsisMarker(allocator_, shaper_, fontSize_);
             if (!shaped) {
                 return Result<void>::Failure(shaped.Error());
             }

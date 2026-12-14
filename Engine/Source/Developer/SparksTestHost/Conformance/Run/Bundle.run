@@ -19,7 +19,7 @@ Door.Fire(#1, 2) -> void (14 steps)
   deliver #2 Door.on Peer.Ping -> ok (11 steps)
 Door.Later(#2, 5) -> suspended (7 steps)
 reload bad -> rejected (the base of class Fixture changed while it has instances (they need a respawn))
-reload v2 keep -> ok (modules 2, instances 2, moved 3, defaulted 5, lost 0, removed 0, cancelled 0, restarted 0, previous 1)
+reload v2 keep -> ok (modules 2, instances 2, moved 3, defaulted 5, lost 0, converted 0, removed 0, cancelled 0, restarted 0, previous 1)
 fields #2 -> Door(Bonus: 5, Level: 2, Peer: #1, Seen: 4)
 fields #3 -> Lamp(Glow: 2)
 Door.Fire(#1, 2) -> void (14 steps)
@@ -30,12 +30,12 @@ advance 1.0 -> ok (0 suspended)
   log info "later 10"
   log info "raised 3"
 fields #2 -> Door(Bonus: 5, Level: 3, Peer: #1, Seen: 10)
-reload v3 -> ok (modules 1, instances 2, moved 2, defaulted 2, lost 0, removed 0, cancelled 0, restarted 0, previous 0)
+reload v3 -> ok (modules 1, instances 2, moved 2, defaulted 2, lost 0, converted 0, removed 0, cancelled 0, restarted 0, previous 0)
 Door.Fire(#1, 1) -> void (14 steps)
   log info "seen v3 3"
   deliver #2 Door.on Peer.Ping -> ok (11 steps)
 Door.Later(#2, 5) -> suspended (7 steps)
-reload v4 -> ok (modules 2, instances 2, moved 3, defaulted 5, lost 0, removed 0, cancelled 1, restarted 0, previous 0)
+reload v4 -> ok (modules 2, instances 2, moved 3, defaulted 5, lost 0, converted 0, removed 0, cancelled 1, restarted 0, previous 0)
 advance 1.0 -> ok (0 suspended)
 stats -> waits 0, suspended 0, skipped 0
 detach #1 -> ok

@@ -11,6 +11,8 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiFramework/Tests/RichTextTestSupport.h>
+#include <UiFramework/Tests/TextContextTestSupport.h>
 
 // 경로 표시 시험이다(Docs/Design/UiToolkit 26.7절 — UE SBreadcrumbTrail): Push·Pop·Clear, 누름
 // 콜백과 뒤 조각 버리기·영구 유지, 넘침 접기(앞 조각부터, 마지막은 남김).
@@ -20,6 +22,8 @@ namespace rocks::ui {
 namespace {
 
 constexpr float CrumbTestFontSize = 10.0f;
+// 글꼴 언어 시험의 창 크기다(조각 하나가 넉넉히 들어간다).
+constexpr Vec2 CrumbTestViewport{400, 60};
 
 } // namespace
 
@@ -125,6 +129,43 @@ TEST(ToolElements_BreadcrumbDelimiterMenuOpensForItsCrumb) {
     REQUIRE(app.RoutePointer({.type = PointerEventType::Up, .position = at}));
     CHECK(asked == 1 && last->IsOpen());
     last->Close();
+    app.SetRoot({});
+}
+
+// 조각 이름은 값이지만 단추 안에 묶여 있어 글꼴 언어가 바뀌면(셰이퍼 세대) 스스로 새 글리프로
+// 다시 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4).
+TEST(ToolElements_BreadcrumbNamesFollowTheFontLanguage) {
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<Breadcrumb>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    Breadcrumb& trail = *made.Value();
+    REQUIRE(trail.Initialize(CrumbTestFontSize));
+    REQUIRE(trail.PushCrumb("Content", 1));
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(made.Value());
+    const auto layout = [&]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(CrumbTestViewport, {}), 1));
+    };
+
+    REQUIRE(layout());
+    const Element* found = trail.CrumbButton(0);
+    const TextLabel* name = nullptr;
+    while (found && !name) {
+        name = ElementCast<TextLabel>(found);
+        found = found->ChildCount() > 0 ? found->ChildAt(0) : nullptr;
+    }
+
+    REQUIRE(name && name->GetText() == "Content" && name->IsTextBound());
+    CHECK(name->ShapedClusters()[0].advance == CrumbTestFontSize * DefaultTestAdvanceScale);
+    SwitchTestFontLanguage(app, *shaper.Value());
+    REQUIRE(layout());
+    CHECK(name->GetText() == "Content");
+    CHECK(name->ShapedClusters()[0].advance == CrumbTestFontSize * SwitchedTestAdvanceScale);
     app.SetRoot({});
 }
 

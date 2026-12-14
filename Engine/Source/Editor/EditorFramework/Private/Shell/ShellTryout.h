@@ -5,14 +5,22 @@
 #include <EditorBackend/Tryout/TryoutSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
+#include <Gameplay/GameStartConfig.h>
 #include <UiFramework/Application/Commands.h>
 
 namespace rocks {
 
 class ModuleLoader;
+class ProjectLayout;
 class TextService;
 
 } // namespace rocks
+
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
 
 namespace rocks::ui {
 
@@ -33,7 +41,7 @@ class ShellLevels;
 // Pause·Resume·Skip은 그 자리에서 한다(35.14절 3).
 //
 // 사용(셸 RunWindows):
-//   ShellTryout tryout(allocator, *args.modules, levels, notifications);
+//   ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings, layout);
 //   (void)tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
 //   ... 주 메뉴 조립: (void)tryout.AttachCommands(app);
 //   ... 프레임 갱신 맨 앞: tryout.Tick();
@@ -42,12 +50,15 @@ class ShellLevels;
 // 그 자리에서 끝내고(Shutdown) 엔진 묶음을 놓는다. UI 스레드(로더 스레드) 전용이다.
 class ShellTryout final : public EditorLevelSessionListener, public ShellTryoutState {
 public:
+    // settings는 게임 시작 설명을 읽는 셸 설정 문맥이고(없으면 null — 기본 클래스·설정 없는 맵),
+    // layout은 액션 이름 폴더의 엔진·프로젝트 뿌리다(35장 35.15절 ST10f — BuildGameStartConfig).
     // preview는 게임 미리보기 번역 서비스다(없으면 null — Tryout 게임 글은 에디터 UI 언어). 있으면
     // 시작 때 internationalization.preview_culture로 언어를 고르고(설정 snapshot이 이 스레드에
     // 묶여 있어야 한다) 세션 시작·프레임 동안 기본 공급자로 설치한다(Localization 8.4절 LZ3f3).
-    // 이 객체보다 오래 산다.
+    // 모두 이 객체보다 오래 산다.
     ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
-                EditorNotifications& notifications, TextService* preview = nullptr) noexcept;
+                EditorNotifications& notifications, const config::ConfigContext* settings,
+                const ProjectLayout& layout, TextService* preview = nullptr) noexcept;
     ~ShellTryout() noexcept;
 
     ShellTryout(const ShellTryout&) = delete;
@@ -137,8 +148,13 @@ private:
     ShellLevels& levels_;
     EditorNotifications& notifications_;
     TextService* preview_ = nullptr;
+    const config::ConfigContext* settings_ = nullptr;
+    const ProjectLayout& layout_;
     SharedPtr<ui::CommandList> commands_;
     WeakPtr<ui::Application*> app_;
+    // 세션의 게임 시작 설명이다(35.15절 — GameInstanceClient가 그 문자열을 가리키므로 session_보다
+    // 먼저 선언해 나중에 부순다. 시작마다 세션이 없을 때 새로 만든다).
+    UniquePtr<GameStartConfig> start_;
     UniquePtr<TryoutSession> session_;
     double fixedFrameDeltaSeconds_ = 0.0;
     uint32 nextSessionId_ = 1;

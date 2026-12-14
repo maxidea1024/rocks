@@ -76,28 +76,6 @@ Result<void> TextShaper::ShapeStyled(TextLabel& label, StringView resolved,
     return Shape(label, Text::FromValue(resolved), style.size);
 }
 
-Result<SharedPtr<TextLabel>> TextShaper::ShapeEllipsis(Allocator& allocator,
-                                                       float fontSize) noexcept {
-    auto marker = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-    if (!marker) {
-        return marker;
-    }
-
-    Text text = Invariant("…");
-
-    auto shaped = Shape(*marker.Value(), text, fontSize);
-    if (!shaped) {
-        return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
-    }
-
-    if (marker.Value()->GetText() != "…" || marker.Value()->Layout().Lines().Size() != 1 ||
-        marker.Value()->Layout().Lines()[0].width <= 0) {
-        return Result<SharedPtr<TextLabel>>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    return marker;
-}
-
 Result<float> TextShaper::MeasureLineHeight(Allocator& allocator, float fontSize) noexcept {
     auto probe = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     if (!probe) {

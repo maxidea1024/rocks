@@ -892,6 +892,22 @@ public:
     // type 배치의 기본값 그림이 쥔 분리 상자를 놓는다(상자는 시작 위치의 struct lease를 쥔다 —
     // 런타임 struct 해제 전에 부른다, 12절 EI2f8e3e2). 그림은 다시 만들게 표지를 지운다.
     void ReleaseStructImages(TypeId type) noexcept;
+    // type의 지금 배치를 "대체됨"으로 두고 그 번호를 돌려준다(없으면 NoStructLayout — Sparks struct
+    // 선언 변경, 28장 32.15절 b4b-D3). 대체된 배치는 타입 조회(StructLayoutIndex)와
+    // AddStructLayout의 중복 검사에서 빠지지만 번호로는 계속 쓴다(옛 revision 함수표·그림).
+    // 되돌리기는 RestoreStructLayout, 옛 기록을 놓을 때는
+    // RetireStructLayoutAt·ReleaseStructImagesAt이다.
+    //   const usize old = host.SupersedeStructLayout(pairId);
+    //   auto fresh = host.AddStructLayout(pairId, members, slots, mismatch);
+    usize SupersedeStructLayout(TypeId type) noexcept;
+    // reload 되돌리기: type의 대체되지 않은 배치(새 배치)를 은퇴시키고 그림 상자를 놓은 뒤
+    // superseded 번호의 배치를 다시 지금 배치로 둔다(NoStructLayout이면 새 배치만 은퇴).
+    void RestoreStructLayout(TypeId type, usize superseded) noexcept;
+    // 번호 하나의 배치를 은퇴시킨다·그 기본값 그림 상자를 놓는다(RetireStructLayout·
+    // ReleaseStructImages의 번호 판 — 옛 revision 기록을 놓을 때).
+    void RetireStructLayoutAt(usize layout) noexcept;
+    void ReleaseStructImagesAt(usize layout) noexcept;
+    static constexpr usize NoStructLayout = NumericLimits<usize>::Max();
 
 private:
     // 묶음 하나다(VmHostBinding::id가 이 표의 번호 — SR-D4). 필드는 ID로 기억하고 쓸 때마다 실제
@@ -961,6 +977,9 @@ private:
         bool complete = false;
         // 해제된 런타임 struct의 배치다(RetireStructLayout — 찾지 않는다).
         bool retired = false;
+        // 새 revision에 자리를 내준 배치다(SupersedeStructLayout — 타입으로 찾지 않지만 번호로는
+        // 쓴다).
+        bool superseded = false;
     };
 
     // struct 값 그림 하나다(12절 EI2f5b — 기본값 캐시와 필드 읽기의 중간 값): Scalar·Ref slot은

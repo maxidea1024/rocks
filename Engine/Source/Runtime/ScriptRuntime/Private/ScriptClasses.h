@@ -129,6 +129,9 @@ struct ScriptStructRecord {
     Array<UniquePtr<ScriptFieldRecord>> boxes;
     ErasedStructLayout layout;
     Array<FieldSchema> fields;
+    // host 배치 번호다(AddStructLayout — 옛 revision 기록을 놓을 때 그 배치만 은퇴시킨다, 28장
+    // 32.15절 b4b-D5).
+    usize hostLayout = ScriptHost::NoStructLayout;
 };
 
 // 엔진 이벤트 필드로 노출한 Sparks 클래스 이벤트 하나다(Docs/Design/ScriptRuntime/
@@ -328,6 +331,62 @@ struct ScriptRevisionStage {
 
     Array<ScriptStagedClass> classes;
 };
+
+// R2 reload가 준비한 Sparks enum·struct 새 기록 하나다(28장 32.15절 b4b-D3). slot은 바꿀 지금 기록
+// 번호(enums_·structs_ — 새 선언은 NoSlot), module은 새 선언을 넣을 모듈 번호다. previousLease는
+// 되돌리기(RevertRevision)가 쓰는 지금 revision lease(새 선언은 비었다), superseded는 새 배치 앞에
+// 대체한 옛 host 배치 번호(struct — 없으면 NoStructLayout)다.
+struct ScriptStagedValue {
+    static constexpr usize NoSlot = NumericLimits<usize>::Max();
+
+    usize slot = NoSlot;
+    usize module = 0;
+    UniquePtr<ScriptEnumRecord> enumRecord;
+    UniquePtr<ScriptStructRecord> structRecord;
+    TypeLease previousLease;
+    usize superseded = ScriptHost::NoStructLayout;
+    TypeRegistrationToken token{};
+};
+
+// R2 reload의 값 타입 준비 문맥이다(32.15절 b4b-D3): 바뀐·새 선언의 TypeId(targets — 쓰는 struct
+// 고정점 포함), 등록 순 새 기록(values), 없어진 선언(removed — 지금 기록 번호와 enum인지)이다.
+// runtime이 준비 동안 가리키고 등록 본문이 revision 모드로 돈다(module은 지금 준비하는 모듈 번호).
+struct ScriptValueRevision {
+    explicit ScriptValueRevision(Allocator& allocator) noexcept
+        : targets(allocator), values(allocator), removed(allocator) {
+    }
+
+    bool Has(TypeId id) const noexcept {
+        for (const TypeId target : targets) {
+            if (target == id) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    struct Removed {
+        usize slot = 0;
+        bool isEnum = false;
+    };
+
+    Array<TypeId> targets;
+    Array<ScriptStagedValue> values;
+    Array<Removed> removed;
+    usize module = 0;
+};
+
+// 모듈이 선언한 Sparks enum·struct 하나의 선언 서명(TypeId·종류·기본값 본문 hash·멤버 — 이름·
+// bank·slot·위치·타입 표기·ID·대상)을 out 끝에 더한다(32.13절 b4-D3 — ScriptReload.cpp).
+Result<void> AppendDeclaredTypeSignature(Array<uint8>& out, const sparks::BytecodeModule& module,
+                                         const sparks::BytecodeType& type) noexcept;
+
+// runtime.valueRevision_이 가리키는 동안 linked 모듈의 바뀐·새 Sparks enum·struct를 revision 모드로
+// 등록해 그 준비 목록에 더한다(32.15절 b4b-D3). 실패: 등록 거부·기본값 실패(reason), 지금 기록이
+// 있는 struct를 더는 등록하지 못함(Unsupported), 할당 실패. 넣은 준비는 호출자가 되돌린다.
+Result<void> StageScriptValueTypes(ScriptRuntime& runtime, const sparks::VmLinkedModule& linked,
+                                   StringBuilderBase& reason) noexcept;
 
 // linked 모듈 classIndex 클래스의 새 기록·TypeSchema·RuntimeTypeOps를 stage에 더한다(등록 본문의
 // 준비 모드 — TypeRegistry 등록·초기값 캡처·소유 component 초안 대조를 하지 않는다, 기반이 stage에

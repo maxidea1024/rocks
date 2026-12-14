@@ -17,6 +17,8 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
 protected:
+    // UE SDPIScaler는 흐름 방향을 읽지 않는다(47.3.2절).
+    FlowDirection SlotFlowDirection() const noexcept override;
     float RelativeLayoutScale() const noexcept override;
 
 private:

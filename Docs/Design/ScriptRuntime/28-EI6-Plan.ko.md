@@ -420,3 +420,106 @@
 - **시험:** Core `TypeRevision_Revert`(클래스 — 현재 레코드 previous InvalidArgument, 새 revision lease Busy, 다른 ID InvalidArgument, 되돌린 token의 generation이 옛 것, 두 번째 되돌리기 StaleHandle, revision 1·옛 도구 이름 조회·새 이름 NotFound·retired 0, 옛 token `Unregister` 성공 / native 키를 바꾼 struct와 enum의 되돌리기 — 옛 native 조회 revision 1, 새 키 NotFound / Nest가 새 Point에 묶이면 Point Busy, Nest부터 되돌리면 `boundToRetired`·retired 0). ScriptRuntime `ScriptReload_RevisionAllocationFailures`가 실패 뒤 지금 revision 1(옛 객체·새 객체)·retired 0, 성공 뒤 2를 본다.
 - 결과: TypeRevision 8, ScriptReload 13, ScriptWorld 97, Script 332, TypeRegistry 10, Struct 204 통과.
 - 다음: EI6b4b2(값 타입 준비·확정·옛 기록 수명·필드 dispatch 형식 검사).
+
+### 32.17 EI6b4b2 구현 — 선언 enum·struct 교체(개정 251)
+
+2026-12-15 구현. 32.15절 b4b-D3–D7이고 아래만 다르거나 더 정했다.
+
+- **준비(`ScriptReloadValues.cpp` `StageValueTypes`):** R2 판정은 선언 enum·struct가 바뀐 모듈도 R2로 둔다(거부 삭제). 대상은 R2 모듈의 선언마다 선언 서명(`AppendDeclaredTypeSignature` — 서명 함수를 타입 하나 단위로 나눴다)이 다르거나 새 것, 그리고 바뀐·없어진 타입을 멤버 값·원소·키로 담는 struct(고정점)다. 대상 struct의 모듈이 다시 빌드되지 않았으면 Unsupported, 등록을 함께 쓰는 모듈이면 EI6b5 Unsupported다. 등록 본문(`RegisterEnums`·`RegisterStructs`·`RegisterStruct`)이 `valueRevision_` 동안 revision 모드로 돈다: 대상만 처리하고, 지금 기록이 있으면 그 lease를 먼저 쥔 뒤 `RegisterRevision`(없으면 등록), 준비 목록에 넣은 곧바로 옛 host 배치를 대체됨으로 둔다(`SupersedeStructLayout`). 대상이 아닌 선언 struct는 지금 기록이 있으면 등록됨, 없으면 건너뜀으로 시작한다. 지금 기록이 있는 struct가 새 bytecode에서 건너뛰어지면(멤버 형식 등) 그 사유로 Unsupported, enum case ID 발급 대기도 Unsupported다.
+- **클래스:** 바뀐·없어진 값 타입을 필드 값·원소·키나 이벤트 매개변수로 쓰는 클래스는 필드 schema가 같아도 R2다(`UsesRevisedValueTypes`). R2가 아닌 모듈의 그런 클래스도 준비하고, 그 모듈이 다시 빌드되지 않았으면 Unsupported다.
+- **확정(b4b-D4 정정):** 바뀐 기록도 제자리가 아니라 모듈 범위 끝으로 옮긴다 — 바뀐·새 기록을 등록 순(멤버 타입이 앞)으로 범위 끝에 넣어 모듈을 떠날 때의 역순 해제가 멤버 lease에 막히지 않는다. 바뀌지 않은 선언은 바뀐 타입을 담지 않으므로 앞에 남는다. 옛 기록은 확정 때 자기 lease와 기본 이미지를 놓는다(옛 revision이 회수될 수 있게 — 배치 은퇴는 기록을 놓을 때). 대체된 배치의 기본 이미지는 다시 만들지 않는다(`DefaultImage` StaleHandle — 지금 revision 값과 모양이 다르다).
+- **옛 기록 수명(b4b-D5):** `ReleaseRetiredValues`는 회수·놓기를 놓은 것이 없을 때까지 되풀이한다(struct 기록을 놓으면 멤버 revision이 회수된다). reload 끝과 `NotifyFrameEnd`가 `ReleaseRetiredClasses` 뒤에 부른다.
+- **되돌리기(b4b-D6 정정):** 클래스 되돌리기·준비 버림 뒤 값 타입을 등록 역순으로 struct마다 자기 lease를 놓고 host 배치를 복원(`RestoreStructLayout` — 새 배치 은퇴, 옛 배치를 다시 지금으로)한 다음 `RevertRevision`(새 선언은 `Unregister`)하고 기록을 곧바로 놓는다(그 멤버 lease가 다음 되돌리기를 막지 않게).
+- **필드 dispatch(b4b-D7):** 값·원소·키의 종류·대상 ID와 struct lease revision을 본다(flag는 보지 않는다 — 노출 변경은 등록 비교가 맡는다).
+- **시험:** `ScriptReload_StructRevision`(멤버 추가 → Pair revision 2·클래스 R2·새 멤버 기본값·옛 기록 0·`boundToRetired` 0, struct 삭제 → 등록 해제), `ScriptReload_StructRevisionPending`(Borrow 중 객체의 struct 필드 읽기 실패·Error, 프레임 끝 교체 뒤 옛 클래스·struct 기록 사슬 회수), `ScriptReload_EnumRevision`, `ScriptReload_StructRevisionRollback`(struct 변경 + 기반 변경 거부 → Pair revision 1·옛 배치 그대로, 다음 reload가 revision 2), `ScriptReload_StructAllocationFailures`(할당 실패 전수). 거부 시험(`ScriptReload_RefusesOtherChanges`·`ScriptWorld_ReloadRefusalKeepsRevision`)은 기반 클래스 변경(R3 — EI6c)으로 바꿨다.
+- 결과: ScriptReload 18, ScriptWorld 97, TypeRevision 8, Script 337, Sparks 417, Struct 208, Enum 46, ExternalField 35 통과.
+- 다음: EI6b4c(VM 값 migration — 상세를 먼저 적는다).
+
+### 32.18 EI6b4c 상세 — VM 값 migration(개정 252)
+
+2026-12-15 코드 확인:
+
+- VM reload 계획(`VmSessionReload.cpp` `PlanReload`)은 새 클래스 필드마다 원천 옛 필드(이름, 없으면 `@formerly`)를 찾고 타입 표기·형태 표기·bank·slot이 모두 같으면 "옮김"(`fieldMap_`), 아니면 "손실"(새 기본값)이다. 새 저장소 준비가 옮김 필드만 옛 slot을 복사한다(쓰기 bit가 있을 때 — K5).
+- Sparks enum 값은 Scalar 1(선언 순 case 번호), `E?`는 Scalar 2(있음 표지, case 번호), Sparks struct 값은 Buf 1의 struct 버퍼(Scalar·Ref·Buf 구역 — TYPE 배치), `S?`는 같은 Buf 1이고 없음은 null이다. 컨테이너는 Buf 1의 컨테이너 버퍼(원소 배치 — `valueBank`·`valueSlots`, Map·Set은 해시 색인)다.
+- 클래스 필드·struct 멤버의 Sparks enum·struct 대상은 그 모듈의 TYPE 표에 늘 실린다(`FieldTargets` — 다른 모듈 선언도 `<경로>:` 이름으로). 그래서 옛·새 모듈의 TYPE 표가 옛·새 배치·case 목록·멤버 FieldId를 모두 준다(형태 표기를 파싱하지 않는다).
+- SL 12.4 보존 규칙: 필드 값은 FieldId로 보존, enum은 case 이름으로 다시 대응(삭제된 case는 첫 case와 보고), struct·컨테이너 원소는 FieldId 단위 재귀 migration.
+
+결정:
+
+- **c-D1 나눔:** EI6b4c1 = 단일 값(필드 형식이 `E`·`E?`·`S`·`S?` — Sparks enum·struct, 멤버 재귀), EI6b4c2 = 컨테이너(`Array`·`Set`·`Map`의 원소·키·값과 그 안 Optional의 Sparks enum·struct — Set·Map은 바뀐 키로 색인을 다시 만든다). c1에서 컨테이너 멤버·필드는 지금처럼 손실이다.
+- **c-D2 판정(계획):** 원천 옛 필드가 있고 bank·slot·타입 표기가 같지만 형태 표기가 다르며 필드 형식이 c1 범위면 "변환"(새 운명 `VmFieldConverted`)이다. 변환 필드는 `fieldMap_`에 넣지 않는다 — 옛 revision 코드의 필드 위치 번역이 닿지 않으므로 그 필드를 참조하는 함수는 "필드 깨짐"이고 그 실행은 손실 필드와 같이 취소된다(옛 코드는 옛 배치를 읽는다).
+- **c-D3 값 규칙:** 쓰기 bit가 없으면 새 기본값("기본값" — K5 그대로), 있으면 변환하고 bit를 옮긴다.
+  - enum: 옛 case 번호 → 옛 TYPE의 case 이름 → 새 TYPE의 같은 이름 번호. 없거나 옛 번호가 범위 밖이면 첫 case(0)와 손실이다. `E?`는 있음 표지를 그대로 두고 있을 때만 대응한다.
+  - struct: 결과는 새 배치의 새 버퍼다. 바탕은 새 기본값(필드 기본값 레코드의 그 필드 값 — 없으면(null `S?`) 새 TYPE 기본값 함수 `$default`를 적용 준비에서 한 번 부른 값)이고, 새 멤버마다 옛 멤버를 FieldId(둘 다 있을 때 — `@formerly`는 manifest가 같은 ID로 푼다), 없으면 이름으로 찾는다. 타입 표기가 같고 c1 범위의 Sparks enum·struct(또는 그 Optional)면 재귀 변환, Sparks 형식을 담지 않은 같은 표기·bank·slot이면 slot 복사(Buf는 참조를 더한다), 그 밖(표기가 다름·컨테이너 안 Sparks 형식 — c2)은 바탕 값을 두고 손실이다. 원천이 없는 새 멤버는 바탕 값, 대응이 없는 옛 멤버는 버린다(손실 아님 — 삭제). 엔진 struct는 TYPE에 없고 reload로 바뀌지 않으므로 slot 복사다.
+  - `S?`: 옛 값이 null이면 null, 아니면 위 struct 규칙이다.
+- **c-D4 실패:** 변환 버퍼는 새 저장소 준비에서 만든다(새 저장소의 Buf처럼 자기 참조 — 되돌리기는 새 배열의 Buf를 놓는다). 할당 실패는 OutOfMemory, `$default` fault·없음은 기본값 레코드 재합성 실패와 같이 InvalidArgument이고 둘 다 아무것도 바꾸지 않는다.
+- **c-D5 보고:** `VmReloadReport::converted`(손실 없이 변환한 필드)를 더한다. 일부라도 손실이면(삭제된 case·바뀐 멤버 표기·c2 몫) `lost`로 센다(값은 변환한 만큼 남는다). `.run`·ScriptRuntime 적용 로그에 converted를 더한다.
+- **c-D6 엔진 쪽:** ScriptRuntime은 VM 저장소를 새 클래스 revision 함수표로 읽으므로 변경이 없다(로그·시험만).
+- **시험:** VM conformance `ReloadFields`(Stats 멤버 추가 뒤 쓴 Level 유지, enum case 순서 변경 뒤 이름 대응), 새 `ReloadConvert` 사례(enum case 추가·삭제(첫 case·손실)·재배열, `E?` 있음·없음, struct 멤버 추가·삭제·재배열·표기 변경(손실)·`@formerly` 이름 변경, 중첩 struct, `S?` null·값, 쓰지 않은 필드는 기본값, 변환 필드를 참조하는 Keep 실행 취소, `$default`로 바탕을 만드는 `S?`), 할당 실패 전수. ScriptRuntime `ScriptReload_StructRevision`·`ScriptReload_EnumRevision`이 쓴 값 유지를 본다.
+
+### 32.19 EI6b4c1 구현 — 단일 값 변환(개정 253)
+
+2026-12-15 구현. 32.18절 c-D1–c-D6이고 아래만 더 정했다.
+
+- **변환기(`SparksVm/Private/VmReloadConvert.h`·`.cpp` `VmReloadConverter`):** 옛 bytecode 모듈과 새 연결 모듈의 TYPE 표로 동작한다. `Classify(표기)`는 `Plain`(Sparks enum·struct를 담지 않은 표기 — 표기를 `<>,? `로 끊어 TYPE 이름과 대조), `Enum`·`OptionalEnum`·`Struct`·`OptionalStruct`, 그 밖(컨테이너 안 Sparks 형식 — c2)은 `Other`다. struct는 옛·새 배치가 같으면(멤버 수·이름·표기·bank·slot, 재귀 깊이 32에서 같다고 본다) 판정이 "옮김"이고 변환하지 않는다. 결과 버퍼는 `VmExecution::NewStruct`로 만든다(새 저장소의 Buf처럼 자기 참조). 손실은 `Lossy()`로 모은다(값은 변환한 만큼 남는다 — c-D5).
+- **계획:** 계획 단계가 같은 변환기(시험용)로 형식을 가르고, 형태 표기만 다른 c1 필드를 `VmFieldConverted`(3)로 둔다.
+- **적용:** 새 저장소 채우기에서 변환 필드는 쓰기 bit가 있으면 변환하고(바탕은 그 클래스 기본값 레코드의 필드 값 — null `S?`면 `$default`), bit를 옮긴 뒤 손실이 없으면 converted, 있으면 lost로 센다. 쓰기 bit가 없으면 defaulted다. 실패(할당·`$default`)는 새 저장소를 버리고 오류를 돌려준다(c-D4 — 아무것도 바뀌지 않는다).
+- **보고:** `VmReloadReport::converted`, `.run` reload 줄 `lost N, converted N, removed N`, ScriptRuntime 적용 로그 `{Converted} fields converted, {Lost} fields lost`.
+- **시험:** conformance 새 `Run/ReloadConvert`(enum case 추가·삭제·재배열, `E?` 있음·없음, struct 멤버 추가·삭제·재배열·표기 변경(손실)·`@formerly`, 중첩 struct, `S?` null·값, 쓰지 않은 필드 기본값, 변환 필드를 읽는 Keep 실행 취소 — `converted 5, lost 2, cancelled 1`), `ReloadFields` golden 갱신(converted 2), `SparksConformance_RunGoldenAllocationFailureReloadConvert`(할당 실패 전수 — 실패면 OutOfMemory·누수 0·다음 시도 기대값 같음). ScriptRuntime `ScriptReload_StructRevision`·`…Pending`·`…Rollback`·`…AllocationFailures`가 Tick이 쓴 `P.A`의 유지를, `ScriptReload_EnumRevision`이 case를 앞에 더해 번호가 바뀐 `Calm`의 이름 대응을 본다.
+- 결과: SparksConformance 22, ScriptReload 18, Sparks 418, Script 337 통과.
+- 다음: EI6b4c2(컨테이너 원소·키·값 변환 — Set·Map 색인 재구성).
+
+### 32.20 EI6b4c2 상세 — 컨테이너 값 변환(개정 254)
+
+2026-12-15 코드 확인:
+
+- 컨테이너 버퍼(`VmContainers.cpp`)는 원소 배열(삽입 순서, 원소 하나 = key slot 뒤 값 slot — Set은 원소를 key 자리에)과 Map·Set의 열린 주소 해시 색인(원소 배열 뒤)이다. 원소 배치(`keyBank`·`keySlots`·`valueBank`·`valueSlots`)는 버퍼 머리에 있고 원소 형식 표기가 같으면 같다. Buf slot은 원소 버퍼의 참조 하나를 가진 포인터 비트다. `VmExecution::NewContainer(kind, marker, elements)`가 원소 묶음(Buf는 빌려 준다)으로 새 컨테이너와 색인을 만들고 같은 key는 InvalidArgument다.
+- 타입 인자에는 `?`를 쓸 수 없고(SL 4장) Map key·Set 원소는 `==` 가능한 단일 값이다 — Sparks 형식 중 key가 될 수 있는 것은 enum(Scalar 1)뿐이다. 중첩 컨테이너(`Array<Array<Mode>>`·`Map<string, Array<Stats>>`)와 struct 멤버의 컨테이너는 쓸 수 있다.
+
+결정:
+
+- **c2-D1 범위·판정:** 변환 판정을 형식 표기 전체로 넓힌다 — 표기 안의 Sparks enum·struct 중 배치가 바뀐 것이 있고, 그것이 모두 옛·새 TYPE에 같은 종류로 있으면 "변환"이다(c1의 단일 값 종류 구분을 대체). 변환기는 표기를 재귀로 푼다: `T?`, `Array<T>`·`Set<T>`·`Map<K,V>`, Sparks enum·struct, 그 밖(배치가 같은 표기 — slot 복사, Buf는 참조를 더한다). struct 멤버의 컨테이너도 같은 규칙이다(c1에서 손실이던 몫).
+- **c2-D2 원소:** 결과는 새 컨테이너 버퍼다 — 원소 배치는 옛 버퍼 그대로(표기가 같다), Array는 순서를 지킨다. struct 원소의 바탕은 새 TYPE `$default` 값이고 한 변환기에서 타입마다 한 번 불러 재사용한다(변환기가 끝날 때 놓는다). 원소가 없으면 옛 버퍼를 공유한다(참조 +1 — 원소 배치 정보만 있다). `C?`의 null은 null이다.
+- **c2-D3 key 충돌:** Map key·Set 원소의 enum이 새 case 번호로 바뀌며 같은 key로 모이면(삭제된 case가 첫 case가 될 때) 삽입 순서로 먼저 온 원소를 남기고 뒤 원소는 버린다(손실). 충돌 검사는 새 case 수 크기의 표로 한다(원소 수에 비례). 색인은 `NewContainer`가 새로 만든다.
+- **c2-D4 깊이·실패:** 재귀 깊이(멤버·원소 합) 상한 32를 넘으면 그 값은 바탕 값(struct는 새 기본값, 컨테이너는 빈 값이 아니라 옛 값을 버리고 바탕 값 — 필드면 새 기본값)이고 손실이다. 실패는 c-D4와 같다(할당 OutOfMemory, `$default` fault·없음 InvalidArgument — 아무것도 바꾸지 않는다). 새 컨테이너는 원소 수가 옛 것 이하라 단일 버퍼 상한을 넘지 않는다.
+- **c2-D5 보고:** c-D5와 같다(일부라도 손실이면 lost).
+- **시험:** conformance 새 `Run/ReloadContainers`(`Array<Mode>`·`Array<Stats>`·`Set<Mode>`(충돌)·`Map<Mode, int>`(충돌)·`Map<string, Stats>`·`Array<Array<Mode>>`·`Array<Mode>?` null·값·struct 멤버 `Array<Mode>`, 빈 컨테이너, 쓰지 않은 필드 기본값), `ReloadConvert` golden 갱신(필요하면), 할당 실패 전수 `SparksConformance_RunGoldenAllocationFailureReloadContainers`.
+
+### 32.21 EI6b4c2 구현 — 컨테이너 값 변환(개정 255)
+
+2026-12-15 구현. 32.20절 c2-D1–c2-D5이고 아래만 더 정했다.
+
+- **변환기 API:** `VmReloadConverter`의 c1 종류 구분(`Classify`·`Enum`·`Struct`)을 `Convertible(표기)`(판정)와 `Value(표기, bank, slots, 옛, 바탕, 결과)`(slot 묶음 하나 — Buf는 포인터 비트, 결과는 참조를 쥔다)로 바꿨다. 필드·struct 멤버·컨테이너 원소가 같은 `ValueAt` 재귀를 쓴다: 배치가 같은 표기는 slot 복사, 종류가 바뀐 Sparks 이름이 있으면 바탕 값(손실), 그 밖은 컨테이너·struct·enum 규칙이다. 배치가 계약과 다르면(Buf 1이 아닌 컨테이너·struct, Scalar 1·2가 아닌 enum) InvalidArgument다.
+- **컨테이너(`ContainerAt`):** 버퍼 종류가 표기와 다르면 InvalidArgument, 원소가 없으면 공유, 깊이 상한이면 같은 배치의 빈 컨테이너(손실)다. 원소를 임시 배열에 변환해 `NewContainer`로 만들고 만든 쪽 참조를 놓는다. enum key(Scalar 1)는 새 case 수 크기의 표로 충돌을 본다.
+- **`$default` 기억:** 변환기가 타입마다 한 번 부른 값을 쥐고 소멸 때 놓는다(필드마다 변환기를 새로 만든다 — 기억은 한 필드 안 원소 몫).
+- **적용:** 변환 필드 slot은 2 이하(`MaxConvertedSlots` — `E?`)이고 Scalar 또는 Buf여야 한다(아니면 InvalidArgument).
+- **시험:** conformance 새 `Run/ReloadContainers`(삭제된 case가 든 `Array<Mode>`·`Array<Stats>`·`Array<Array<Mode>>` 손실, `Set<Mode>`·`Map<Mode, int>` key 충돌 — 먼저 온 원소, `Map<string, Stats>`·struct 멤버 `Array<Mode>` 변환, `Array<Mode>?` 값·null, 빈 컨테이너, 배치가 같은 `Array<string>` 옮김, 쓰지 않은 필드 기본값, 변환 필드를 쓰는 Keep 실행 취소 — `lost 5, converted 5, moved 1`), `SparksConformance_RunGoldenAllocationFailureReloadContainers`(할당 실패 전수).
+- 결과: SparksConformance 23, ScriptReload 18, Sparks 419, Script 337 통과.
+- 다음: EI6b5(32.2절 순서).
+
+### 32.22 EI6b5 상세 — 공유 등록 R2(개정 256)
+
+2026-12-15 코드 확인:
+
+- 공유 객체(16장 20.3절 g2)의 모듈 항목은 제공 runtime 수와 등록 기록을 가진다. TypeRegistry 등록(token)은 처음 등록한 runtime의 기록(`registration`)이 쥐고, 그 runtime이 먼저 떠나면 기록을 공유 객체로 넘긴다(고아 기록 — 함수표 context, dispatch는 공유 번호로 runtime을 찾는다). 합류한 runtime의 기록은 등록을 쥐지 않는다.
+- R2(`ReloadClasses`)는 runtime 하나 안에서 값 타입 준비(준비가 곧 `RegisterRevision`) → 클래스 준비·판정 → VM 계획 → 클래스 `RegisterRevision` → VM `ApplyReload` → 기록 교체 순이다. 등록을 함께 쓰는 모듈의 R2는 거부한다(EI6b5 몫). R1은 runtime마다 따로 한다(a-D3 — 등록이 같다).
+- VM `ApplyReload`는 할당을 모두 마친 뒤 임시 반영 → 연결 다시 풀기(실패하면 되돌린다) → 확정(실패 없음 — 취소·큐 번역·Start 다시 부르기)이다. 같은 TypeSchema를 쓰는 runtime 여럿의 VM을 한꺼번에 바꾸려면 "모두 임시 반영에 성공한 뒤 확정"이 필요하다.
+
+결정:
+
+- **b5-D1 요청 단위:** `ScriptTypeShare::ReloadModules(program, executions, reason)`가 공유 객체의 모든 runtime을 한 요청으로 reload한다. program은 모듈 전체이고 runtime마다 자기 경로의 모듈을 고른다(runtime의 모든 경로가 program에 한 번씩 있어야 하고, program의 모듈은 어느 runtime이든 넣은 것이어야 한다 — 아니면 모듈 목록 변경 InvalidArgument, EI6b6). 어느 runtime이든 실행 중이면 WrongContext다. 보고는 runtime 합계다. `ScriptRuntime::ReloadModules`는 다른 runtime과 함께 쓰는 모듈의 R2를 지금처럼 거부한다(reason이 공유 요청을 가리킨다). R1은 혼자 해도 된다(지금 그대로).
+- **b5-D2 VM 진행 문:** `VmSession::ApplyReload(plan, gate)`의 gate(`VmReloadGate` — 함수와 context)를 연결 다시 풀기 성공 뒤·확정 앞에서 부른다. gate가 오류를 돌려주면 연결 실패와 같은 되돌리기 뒤 그 오류다. gate 안에서는 session이 임시 반영 상태라 이 session의 실행·VM 호출을 하지 않는다. 대안(ApplyReload를 준비·확정·되돌리기 API 셋으로 나눔)은 지역 상태 수십 개를 계획 객체로 옮겨야 한다 — 중첩 gate가 같은 2단계 확정을 준다.
+- **b5-D3 중첩 적용:** 요청의 runtime을 자리 순으로 늘어놓고 첫 runtime(바뀐 모듈이 있는 첫 runtime)이 이끈다(lead). runtime마다 `ReloadModules`의 본문을 돌되 VM 적용 gate가 다음 runtime의 본문을 부른다 — 가장 안쪽이 성공해야 바깥이 차례로 확정하고, 어디서든 실패하면 안쪽부터 되돌린다(각 runtime의 기존 거부 경로). lead만 TypeRegistry를 바꾼다(값 타입 `RegisterRevision`·등록·해제, 클래스 `RegisterRevision`·등록·해제와 되돌리기). 나머지(합류)는 lead가 만든 지금 revision을 쓴다: 값 타입은 `AcquireValueType`으로 새 revision을 확인하고 자기 기록·host 배치만 만들고, 클래스는 새 클래스의 공유 번호를 `FindClass`로 찾고 새 revision lease를 `Acquire`로 얻는다(배치 대조는 lead가 했다). 합류 runtime의 되돌리기는 TypeRegistry를 건드리지 않는다.
+- **b5-D4 등록 보유 기록:** 등록을 쥔 기록(token)은 lead가 아닐 수 있다(다른 runtime의 기록이나 고아 기록). lead는 TypeRegistry 연산에 그 보유 기록의 token을 쓰고(되돌리면 돌아온 token을 그 기록에 쓴다), 확정에서 새 revision의 등록은 lead의 새 기록이 쥔다(`registration`). 바뀐 타입의 옛 보유 기록이 고아면 lead의 retired 목록으로 옮긴다(옛 revision 함수표 context — 회수되면 놓는다). 다른 runtime의 기록이면 그 runtime이 자기 교체에서 retired로 둔다(해제하지 않는다).
+- **b5-D5 떠나기를 기록 단위로:** 한 모듈의 등록이 여러 runtime·고아에 나뉠 수 있으므로 `LeaveModule`은 모듈 표지(`registrant`) 대신 기록의 `registration`을 본다 — 마지막 제공이면 자기 등록 기록을 풀고 고아도 푼다, 아니면 자기 등록 기록만 공유 객체로 넘기고 나머지는 버린다. `registrant` 표지(모듈 항목·runtime 항목)는 없앤다.
+- **b5-D6 나눔:** EI6b5a = VM gate(b5-D2), EI6b5b = 등록 보유 기록 찾기·기록 단위 떠나기(b5-D4·D5 — 동작 변경 없음), EI6b5c = 공유 요청·합류 모드·중첩 적용(b5-D1·D3·D4).
+- **시험:** VM — gate 거부 뒤 session이 G5 대조로 그대로, gate 통과는 gate 없는 적용과 같음. ScriptRuntime — 같은 TypeRegistry 위 두 runtime(같은 모듈)의 필드 추가·enum·struct 변경 R2가 두 runtime 객체 모두에 적용(값 유지·새 기본값·revision 교체), 등록 runtime이 떠난 뒤(고아 등록) 남은 runtime 둘의 R2, 한 runtime의 VM 계획 거부(instance 있는 클래스 삭제)가 다른 runtime도 그대로 둠, 할당 실패 전수(어느 runtime에서 실패하든 둘 다 이전 revision·누수 없음), 혼자 하는 `ReloadModules`의 공유 R2 거부 reason, 떠나기 뒤 타입 해제(나뉜 등록).
+
+### 32.23 EI6b5a 구현 — VM 진행 문(개정 257)
+
+2026-12-15 구현. b5-D2대로다.
+
+- **VM:** `VmReloadGate{proceed, context}`와 `VmSession::ApplyReload(plan, gate = {})`. G5 주입 뒤·확정 앞에서 gate를 부르고, None이 아니면 연결 실패와 같은 되돌리기 뒤 그 오류다.
+- **시험:** conformance 실행기는 모든 적용을 진행 문으로 지나게 하고 적용에 성공하면 정확히 한 번 불렸는지 본다. G5 행렬(저장소 corpus)은 reload마다 되돌리기 주입과 진행 문 거부(InvalidArgument) 둘 다 돌려 session 상태 대조·주입 발생·누수를 본다.
+- 결과: SparksConformance 23 통과.
+- 다음: EI6b5b(등록 보유 기록·기록 단위 떠나기).

@@ -155,7 +155,8 @@ bool MemberShape(const ValueType& value, uint8& bank, uint8& slots) noexcept {
 
 Result<usize> ScriptHost::StructLayoutIndex(TypeId type) noexcept {
     for (usize index = 0; index < structLayouts_.Size(); ++index) {
-        if (structLayouts_[index].type == type && !structLayouts_[index].retired) {
+        if (structLayouts_[index].type == type && !structLayouts_[index].retired &&
+            !structLayouts_[index].superseded) {
             return Result<usize>::Success(index);
         }
     }
@@ -262,7 +263,7 @@ Result<usize> ScriptHost::AddStructLayout(TypeId type, Span<const StructMember> 
                                           usize& mismatch) noexcept {
     using Out = Result<usize>;
     for (const StructLayout& existing : structLayouts_) {
-        if (existing.type == type && !existing.retired) {
+        if (existing.type == type && !existing.retired && !existing.superseded) {
             return Out::Failure(ErrorCode::AlreadyExists);
         }
     }
@@ -370,39 +371,75 @@ Result<usize> ScriptHost::AddStructLayout(TypeId type, Span<const StructMember> 
 }
 
 void ScriptHost::RetireStructLayout(TypeId type) noexcept {
-    for (StructLayout& layout : structLayouts_) {
-        if (layout.type != type) {
-            continue;
-        }
-
-        // 상자 변환은 해제된 런타임 struct 기록에 있었다 — 끊긴 포인터를 남기지 않는다(배치 번호는
-        // 남고 BuildImage·WriteStructMembers가 은퇴 배치를 받으면 Fatal이다).
-        layout.retired = true;
-        for (uint32 at = 0; at < layout.memberCount; ++at) {
-            structMembers_[layout.firstMember + at].box = nullptr;
+    for (usize index = 0; index < structLayouts_.Size(); ++index) {
+        if (structLayouts_[index].type == type) {
+            RetireStructLayoutAt(index);
         }
     }
 }
 
+void ScriptHost::RetireStructLayoutAt(usize index) noexcept {
+    // 상자 변환은 해제된 런타임 struct 기록에 있었다 — 끊긴 포인터를 남기지 않는다(배치 번호는
+    // 남고 BuildImage·WriteStructMembers가 은퇴 배치를 받으면 Fatal이다).
+    StructLayout& layout = structLayouts_[index];
+    layout.retired = true;
+    for (uint32 at = 0; at < layout.memberCount; ++at) {
+        structMembers_[layout.firstMember + at].box = nullptr;
+    }
+}
+
 void ScriptHost::ReleaseStructImages(TypeId type) noexcept {
+    for (usize index = 0; index < structLayouts_.Size(); ++index) {
+        if (structLayouts_[index].type == type) {
+            ReleaseStructImagesAt(index);
+        }
+    }
+}
+
+void ScriptHost::ReleaseStructImagesAt(usize index) noexcept {
     // 그림 트리의 그림·slot·자식은 배열에 남는다(번호가 가리키지 않는다 — 배치는 해제 뒤 찾지
     // 않는다). 상자만 놓아 struct lease를 돌려준다.
-    for (StructLayout& layout : structLayouts_) {
-        if (layout.type != type || layout.defaults == NoImage) {
-            continue;
-        }
+    StructLayout& layout = structLayouts_[index];
+    if (layout.defaults == NoImage) {
+        return;
+    }
 
-        if (usize(layout.firstDefaultBox) + layout.defaultBoxCount > imageBoxes_.Size()) {
-            platform::Fatal("Script struct default image boxes lie outside the image box table");
-        }
+    if (usize(layout.firstDefaultBox) + layout.defaultBoxCount > imageBoxes_.Size()) {
+        platform::Fatal("Script struct default image boxes lie outside the image box table");
+    }
 
-        for (uint32 at = 0; at < layout.defaultBoxCount; ++at) {
-            imageBoxes_[layout.firstDefaultBox + at].value.Reset();
-            imageBoxes_[layout.firstDefaultBox + at].member = nullptr;
-        }
+    for (uint32 at = 0; at < layout.defaultBoxCount; ++at) {
+        imageBoxes_[layout.firstDefaultBox + at].value.Reset();
+        imageBoxes_[layout.firstDefaultBox + at].member = nullptr;
+    }
 
-        layout.defaults = NoImage;
-        layout.defaultBoxCount = 0;
+    layout.defaults = NoImage;
+    layout.defaultBoxCount = 0;
+}
+
+usize ScriptHost::SupersedeStructLayout(TypeId type) noexcept {
+    for (usize index = 0; index < structLayouts_.Size(); ++index) {
+        StructLayout& layout = structLayouts_[index];
+        if (layout.type == type && !layout.retired && !layout.superseded) {
+            layout.superseded = true;
+            return index;
+        }
+    }
+
+    return NoStructLayout;
+}
+
+void ScriptHost::RestoreStructLayout(TypeId type, usize superseded) noexcept {
+    for (usize index = 0; index < structLayouts_.Size(); ++index) {
+        const StructLayout& layout = structLayouts_[index];
+        if (layout.type == type && !layout.retired && !layout.superseded) {
+            ReleaseStructImagesAt(index);
+            RetireStructLayoutAt(index);
+        }
+    }
+
+    if (superseded != NoStructLayout) {
+        structLayouts_[superseded].superseded = false;
     }
 }
 
@@ -848,6 +885,11 @@ Result<uint32> ScriptHost::DefaultImage(usize layout) noexcept {
     // schema 기본값 그림은 struct 타입마다 한 번 만든다(기본 생성한 값에서 멤버를 읽는다).
     if (structLayouts_[layout].defaults != NoImage) {
         return Result<uint32>::Success(structLayouts_[layout].defaults);
+    }
+
+    // 대체된 배치(28장 32.15절 b4b-D5)는 지금 revision의 값으로 그림을 만들 수 없다(모양이 다르다).
+    if (structLayouts_[layout].superseded) {
+        return Result<uint32>::Failure(ErrorCode::StaleHandle);
     }
 
     auto lease = registry_->Types().AcquireValueType(structLayouts_[layout].type, TypeKind::Struct);

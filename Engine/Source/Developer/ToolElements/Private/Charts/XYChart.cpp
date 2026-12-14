@@ -106,13 +106,7 @@ Result<SharedPtr<TextLabel>> XYChart::MakeValueLabel(StringView text) noexcept {
 }
 
 Result<void> XYChart::ShapeValueLabel(TextLabel& label, StringView text) noexcept {
-    if (label.GetText() == text && !text.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    Text value = Text::FromValue(text);
-
-    return shaper_->Shape(label, value, fontSize_);
+    return label.ShapeValue(*shaper_, text, fontSize_);
 }
 
 Result<void> XYChart::ResolveName(const Text& text, String& shown, bool& changed) noexcept {
@@ -381,8 +375,12 @@ void XYChart::ApplyTextContext(const UiHostServices& host) noexcept {
                    ErrorCodeName(resolved.Error()));
     }
 
+    // 값 레이블(눈금·판독)은 묶지 않았다 — 글꼴 언어가 바뀌었을 수 있고 이름이 바뀌었을 수 있으므로
+    // 다음 배치에서 다시 짓는다(Rebuild가 눈금과 판독을 새 이름·글리프로 만든다). ShapeValue가 같은
+    // 글자·셰이퍼 세대면 건너뛴다(9.3절 LZ3f4).
+    viewDirty_ = true;
+    InvalidateArrangement();
     if (changed) {
-        UpdateReadout();
         UpdateSummary();
     }
 }

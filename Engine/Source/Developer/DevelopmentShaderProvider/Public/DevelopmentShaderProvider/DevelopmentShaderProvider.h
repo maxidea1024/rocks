@@ -7,6 +7,7 @@
 #include <Core/Text/StringView.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/ShaderSet.h>
+#include <ShaderCompiler/DevelopmentMaterialBundles.h>
 
 // Development 셰이더 공급자다(Docs/Design/RenderBase 9.12절 4항, ShaderSystem 12.3.1절 SSD16 —
 // UE의 셰이더 컴파일 관리자처럼 셰이더 컴파일을 허용하는 개발 실행에만 있다). 형식마다 한 번
@@ -36,6 +37,16 @@
 // 이미 다른 공급자가 붙어 있으면 붙이지 않는다). 설정은
 // CVar `shader.recompile_on_save`(기본 true)·`shader.symbols`(기본 false — 디버그 심볼과 심볼 파일
 // <너겟 root>/Saved/ShaderSymbols/<형식>/, SSD73–SSD75)다.
+//
+// 머티리얼 셰이더(Docs/Design/MaterialSystem 11.6절 SP-AS6 "MDS-1 세부"): Project 라이브러리의 첫
+// 요청은 늘 머티리얼 묶음 없이 만든다(렌더 lane이 머티리얼 컴파일을 기다리지 않는다). 그 뒤 다시
+// 만들기 스레드("MaterialShaderRebuild")가 묶음 표(DevelopmentMaterialBundles — 에디터 패키지 원천
+// 모드에서 머티리얼 쪽이 올린다)의 세대가 오를 때마다, 만든 Project 형식마다 그 snapshot으로
+// ShaderLibraryReloader::Rebuild를 부른다(너겟 — 바뀐 job만 컴파일, 머티리얼 실패는 그 묶음만 빼고
+// asset마다 Error). byte가 바뀌면 revision이 오르고 렌더 쪽이 프레임 경계에서 바꾼다. 다시 만들기는
+// 대기 작업 "Shaders" 일 구간과 진행 "Compiling material shaders"(사용자 취소 가능 — 취소면 이전
+// 라이브러리, 그 세대는 다음 변경까지 Pending)이고 끝나면 통지를 낸다. 묶음 상태는
+// MaterialBundleState로 읽는다.
 //
 // 첫 요청에서 준비한다: 원문 /Engine = <engine>/Shaders와 호스트 원문 디렉터리 mount, 형식 정의
 // <engine>/Config/ShaderFormats, ShaderCompileWorker(실행 파일 옆, 없으면 같은 출력 뿌리의
@@ -68,7 +79,26 @@ struct DevelopmentShaderProviderOptions {
     bool watchSources = true;
     // 모든 job을 debugSymbols=true로 만들고 심볼 파일을 쓴다(CVar shader.symbols).
     bool debugSymbols = false;
+    // 머티리얼 묶음 표다(null이면 프로세스 표 DevelopmentMaterialBundles() — 시험은 자기 표를
+    // 넘긴다). 공급자보다 오래 산다.
+    DevelopmentMaterialBundleTable* materialBundles = nullptr;
 };
+
+// (형식, 묶음 id) 머티리얼 셰이더 상태다(Docs/Design/MaterialSystem 11.6절 MDS7). 렌더가
+// ShaderProvider 계약으로 올릴 때(MaterialSystem 16절 MRB10) 이 enum을 그 계약으로 옮긴다.
+enum class DevelopmentMaterialBundleState : uint8 {
+    // 묶음 표의 지금 snapshot에 없다(공급자가 모르는 묶음 — 사용 대상 누락 등은 렌더러 규칙대로).
+    Unknown,
+    // snapshot에 있고 아직 라이브러리에 없다(컴파일 중이거나 차례를 기다린다).
+    Pending,
+    // 라이브러리에 들었다(렌더 쪽 집합 교체 전일 수 있다).
+    Ready,
+    // 지금 세대의 다시 만들기에서 빠졌다(job 실패·묶음 정규화 문제 — asset마다 Error 로그).
+    Failed
+};
+
+ROCKS_DEVELOPMENTSHADERPROVIDER_API const char*
+DevelopmentMaterialBundleStateName(DevelopmentMaterialBundleState state) noexcept;
 
 class ROCKS_DEVELOPMENTSHADERPROVIDER_API DevelopmentShaderProvider final
     : public render::ShaderProvider {
@@ -118,6 +148,14 @@ public:
 
     // 만든 라이브러리 수(형식 × 종류 — 시험·진단)다.
     usize BuiltLibraryCount() const noexcept;
+
+    // (형식, 묶음 id)의 머티리얼 셰이더 상태다(위 enum). 어느 스레드에서나 부르고 짧은 잠금만
+    // 잡는다(렌더 lane이 머티리얼마다 부른다).
+    DevelopmentMaterialBundleState MaterialBundleState(StringView formatId,
+                                                       uint64 bundleId) const noexcept;
+
+    // 다시 만들기 스레드가 마지막으로 끝낸 묶음 표 세대다(시험·진단 — 0 = 아직 없음).
+    uint64 ProcessedMaterialGeneration() const noexcept;
 
     // 내부 상태(원문 트리·워커·캐시·라이브러리·감시)다. 정의는 cpp에 있다.
     struct State;

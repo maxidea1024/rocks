@@ -11,6 +11,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -49,18 +50,14 @@ Breadcrumb::~Breadcrumb() noexcept {
 }
 
 Result<SharedPtr<TextLabel>> Breadcrumb::MakeLabel(StringView value, float fontSize) noexcept {
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
+    // 조각 이름은 값이지만 묶는다 — 단추 안(트리 안)이라 글꼴 언어가 바뀌면 스스로 다시
+    // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4).
     Text text = Text::FromValue(value);
-    if (!label || !text.IsValid()) {
+    if (!text.IsValid()) {
         return Result<SharedPtr<TextLabel>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto shaped = shaper_->Shape(*label.Value(), text, fontSize);
-    if (!shaped) {
-        return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
-    }
-
-    return label;
+    return MakePlainLabel(allocator_, shaper_, text, fontSize);
 }
 
 Result<void> Breadcrumb::Initialize(float fontSize) noexcept {
