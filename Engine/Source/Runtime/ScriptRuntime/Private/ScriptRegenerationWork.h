@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Object/ObjectHandle.h>
+#include <ScriptRuntime/ScriptRegeneration.h>
 #include <SparksVm/VmSession.h>
 
 // R3 재생성 한 묶음의 작업 기록이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.42절 c4b-D2·
@@ -44,6 +45,8 @@ struct ScriptRegenerationItem {
     sparks::VmSavedValues saved;
     ObjectHandle fresh;
     Array<ScriptRegenerationPart> parts;
+    // 처리기 Restore의 엔진 필드 결과다(생성을 끝내야 보고에 옮긴 수로 센다 — 32.56절 c5b2-D3).
+    ScriptRegenerationRestoreReport fields;
 };
 
 struct ScriptRegeneration {

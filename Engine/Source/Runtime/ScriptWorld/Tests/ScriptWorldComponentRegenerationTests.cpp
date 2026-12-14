@@ -542,6 +542,7 @@ TEST(ScriptWorld_RegenerationCarriesEngineFields) {
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationFields == ActorEngineFields + ComponentEngineFields);
     CHECK(result.report.regenerationFieldsDropped == 0);
+    CHECK(result.report.regenerationFieldsLost == 0);
     CHECK(!logs.Contains("were not carried"));
 
     const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
@@ -578,6 +579,7 @@ TEST(ScriptWorld_RegenerationDropsEngineFieldsOfRemovedComponent) {
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationDroppedParts == 1);
     CHECK(result.report.regenerationFieldsDropped == ComponentEngineFields);
+    CHECK(result.report.regenerationFieldsLost == 0);
     CHECK(!logs.Contains("were not carried"));
 }
 

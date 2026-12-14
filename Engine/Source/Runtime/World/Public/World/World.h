@@ -777,14 +777,16 @@ public:
     // Constructed인 새 Actor actor에 record를 되쓴다. remap(user, old)은 같은 재생성 묶음의 옛 →
     // 새 객체(Actor·component)를 돌려준다(묶음 밖이면 old 그대로). 먼저 기록한 엔진 필드를 remap한
     // 새 객체마다 쓴다(에디터 데이터 빌드 — 32.52절 c5b-D3: 참조 기록의 묶음 객체는 새 객체로
-    // 바꾸고, 새 객체가 없거나 새 타입에 같은 모양 필드가 없으면 버리고, 쓰기 실패는 Error 로그로
-    // 그 객체의 필드만 잃는다 — fields가 있으면 결과를 더한다, record의 상자는 쓰고 나면 쓰기 전
-    // 값을 담는다). 이어 owner·instigator를 옮겨 쓰고, 꺼져 있었으면 끄고, 새 root를 옮긴
-    // 부모(없으면 뗀 채)에 기록한 socket·상대 transform·자리로 붙인다. 자식 항목은 자식이 묶음
-    // 안이면 건너뛰고(그 Actor의 기록이 맡는다), 아니면 옮긴 옛 부모 component(묶음에 없으면 새
-    // root, 새 root도 없으면 Warning 뒤 뗀 채)에 다시 붙인다. 오류: Constructed가 아니면
-    // InvalidArgument, 그 밖에는 각 연산의 오류다(그때까지 쓴 것은 남는다 — 호출자가 새 Actor를
-    // 끝내 되돌린다).
+    // 바꾸고, 새 객체가 없거나 새 타입에 같은 모양 필드가 없거나 참조 대상이 재생성되지 않고
+    // 끝났으면 그 필드를 버리고, 쓰기 실패는 Error 로그로 그 필드만 잃는다 — fields가 있으면 결과를
+    // 더한다, record의 상자는 쓰고 나면 쓰기 전 값을 담는다). 필드 쓰기는 새 객체 타입의 적용
+    // hook(편집 효과 — Apply)을 Constructed 상태에서 부른다: 타입의 Apply는 등록 전 객체를 견뎌야
+    // 한다(엔진 hook은 효과를 미뤄 둘 뿐이고 FinishSpawning이 값을 읽는다 — 32.56절 c5b2-D4). 이어
+    // owner·instigator를 옮겨 쓰고, 꺼져 있었으면 끄고, 새 root를 옮긴 부모(없으면 뗀 채)에 기록한
+    // socket·상대 transform·자리로 붙인다. 자식 항목은 자식이 묶음 안이면 건너뛰고(그 Actor의
+    // 기록이 맡는다), 아니면 옮긴 옛 부모 component(묶음에 없으면 새 root, 새 root도 없으면 Warning
+    // 뒤 뗀 채)에 다시 붙인다. 오류: Constructed가 아니면 InvalidArgument, 그 밖에는 각 연산의
+    // 오류다(그때까지 쓴 것은 남는다 — 호출자가 새 Actor를 끝내 되돌린다).
     Result<void> RestoreActorRegeneration(ObjectHandle actor, ActorRegenerationRecord& record,
                                           ActorRegenerationRemap remap, void* user,
                                           ActorRegenerationFieldOutcome* fields = nullptr) noexcept;

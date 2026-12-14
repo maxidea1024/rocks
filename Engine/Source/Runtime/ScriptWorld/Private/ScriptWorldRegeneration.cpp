@@ -134,6 +134,7 @@ Result<void> ScriptWorldRegeneration::Restore(ObjectHandle old, ObjectHandle fre
         world_->RestoreActorRegeneration(fresh, *record, &WorldRegenerationRemap, &table, &fields);
     report.fields += fields.written;
     report.droppedFields += fields.dropped;
+    report.lostFields += fields.lost;
     return restored;
 }
 

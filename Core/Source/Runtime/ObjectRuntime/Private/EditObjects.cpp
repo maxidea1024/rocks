@@ -1413,34 +1413,50 @@ Result<void> AssignDetachedValues(ObjectRegistry& registry, const ObjectAccessCo
     }
 
     // 다른 타입에서 잡은 상자는 대상 타입의 같은 모양 필드에 다시 묶는다(lease는 교환까지 산다).
+    // 먼저 모두 검사하고 묶는다. 교환이 실패하면 처음 필드로 되돌린다(호출자의 상자는 그대로다).
     auto lease = registry.AcquireType(access, target.object);
     if (!lease) {
         return Result<void>::Failure(lease.Error());
     }
 
+    Array<const FieldSchema*> original(allocator);
+    Array<const FieldSchema*> bound(allocator);
+    if (!original.TryReserve(target.fields.Size()) || !bound.TryReserve(target.fields.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     for (usize index = 0; index < target.fields.Size(); ++index) {
-        DetachedValue& box = *target.values[index];
+        const DetachedValue& box = *target.values[index];
         const usize position = lease.Value().FieldIndex(target.fields[index]);
         if (position == TypeLease::NoField) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
         const FieldSchema& field = lease.Value().Schema().fields[position];
-        if (box.Field() == &field) {
-            continue;
-        }
-
-        if (!AssignSameFieldShape(*box.Field(), field)) {
+        if (box.Field() != &field && !AssignSameFieldShape(*box.Field(), field)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
-        detail::PathRunner::RebindBox(box, field);
+        static_cast<void>(original.TryPushBack(box.Field())); // 예약했다
+        static_cast<void>(bound.TryPushBack(&field));
+    }
+
+    for (usize index = 0; index < target.fields.Size(); ++index) {
+        if (original[index] != bound[index]) {
+            detail::PathRunner::RebindBox(*target.values[index], *bound[index]);
+        }
     }
 
     if (auto swapped = SwapTarget(registry, access, target.object, target.fields, target.values,
                                   prepared.Fresh(target.fields.Size()), target.referenceFields,
                                   target.references, &plan);
         !swapped) {
+        for (usize index = 0; index < target.fields.Size(); ++index) {
+            if (original[index] != bound[index]) {
+                detail::PathRunner::RebindBox(*target.values[index], *original[index]);
+            }
+        }
+
         return swapped;
     }
 

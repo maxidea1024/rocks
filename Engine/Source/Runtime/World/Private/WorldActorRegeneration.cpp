@@ -223,7 +223,9 @@ Result<void> RegenerationCaptureFields(ObjectRegistry& registry, const ObjectAcc
     return Result<void>::Success();
 }
 
-// 기록한 엔진 필드를 remap한 새 객체마다 쓴다(c5b-D3·D5).
+// 기록한 엔진 필드를 remap한 새 객체마다 쓴다(c5b-D3·D5, 32.56절 c5b2-D1·D2): 값 필드는 한
+// 묶음으로, 강한 참조 필드는 필드마다 따로 쓴다 — 참조 대상이 끝난 객체(짝 없는 부분)인 필드는 그
+// 필드만 버리고(Warning) 나머지는 옮긴다. 쓰기 실패는 그 필드들을 잃는다(Error).
 void RegenerationAssignFields(ObjectRegistry& registry, const ObjectAccessContext& access,
                               Array<ActorRegenerationFields>& fields, ActorRegenerationRemap remap,
                               void* user, ActorRegenerationFieldOutcome& outcome,
@@ -231,8 +233,6 @@ void RegenerationAssignFields(ObjectRegistry& registry, const ObjectAccessContex
     Allocator& allocator = fields.GetAllocator();
     Array<Guid> valueIds(allocator);
     Array<DetachedValue*> boxes(allocator);
-    Array<Guid> referenceIds(allocator);
-    Array<UndoReferenceValue*> references(allocator);
     for (ActorRegenerationFields& entry : fields) {
         const uint32 total = static_cast<uint32>(entry.values.Size() + entry.references.Size());
         const ObjectHandle target = remap(user, entry.object);
@@ -244,14 +244,10 @@ void RegenerationAssignFields(ObjectRegistry& registry, const ObjectAccessContex
         auto lease = registry.AcquireType(access, target);
         valueIds.Clear();
         boxes.Clear();
-        referenceIds.Clear();
-        references.Clear();
         const bool reserved = lease && valueIds.TryReserve(entry.values.Size()) &&
-                              boxes.TryReserve(entry.values.Size()) &&
-                              referenceIds.TryReserve(entry.references.Size()) &&
-                              references.TryReserve(entry.references.Size());
+                              boxes.TryReserve(entry.values.Size());
         if (!reserved) {
-            ++outcome.lostObjects;
+            outcome.lost += total;
             Log::Error(LogWorld,
                        "Engine fields of regenerated object #{Object} in World {World} were not "
                        "carried from #{Old} ({Error}); it keeps its defaults",
@@ -260,10 +256,9 @@ void RegenerationAssignFields(ObjectRegistry& registry, const ObjectAccessContex
             continue;
         }
 
-        uint32 dropped = 0;
         for (usize index = 0; index < entry.values.Size(); ++index) {
             if (!RegenerationFieldFits(lease.Value(), entry.valueShapes[index])) {
-                ++dropped;
+                ++outcome.dropped;
                 continue;
             }
 
@@ -271,36 +266,62 @@ void RegenerationAssignFields(ObjectRegistry& registry, const ObjectAccessContex
             static_cast<void>(boxes.TryPushBack(entry.values[index].Get()));
         }
 
+        if (!valueIds.IsEmpty()) {
+            const UndoTarget written{target, valueIds.View(), boxes.View(), {}, {}};
+            if (auto assigned = AssignDetachedValues(registry, access, written); !assigned) {
+                outcome.lost += static_cast<uint32>(valueIds.Size());
+                Log::Error(LogWorld,
+                           "Engine value fields of regenerated object #{Object} in World {World} "
+                           "were not carried from #{Old} ({Error}); they keep their defaults",
+                           target.slot, world, entry.object.slot,
+                           StringView(ErrorCodeName(assigned.Error())));
+            } else {
+                outcome.written += static_cast<uint32>(valueIds.Size());
+            }
+        }
+
         for (usize index = 0; index < entry.references.Size(); ++index) {
-            if (!RegenerationFieldFits(lease.Value(), entry.referenceShapes[index])) {
-                ++dropped;
+            const ActorRegenerationFieldShape& shape = entry.referenceShapes[index];
+            if (!RegenerationFieldFits(lease.Value(), shape)) {
+                ++outcome.dropped;
                 continue;
             }
 
-            // 묶음의 옛 객체(끝났다)는 새 객체로 — 묶음 게시가 새 대상을 다시 확인한다.
-            static_cast<void>(entry.references[index]->ReplaceTargets(remap, user));
-            static_cast<void>(referenceIds.TryPushBack(entry.referenceShapes[index].id));
-            static_cast<void>(references.TryPushBack(entry.references[index].Get()));
-        }
+            // 묶음의 옛 객체(끝났다)는 새 객체로 — 게시가 새 대상을 다시 확인한다.
+            UndoReferenceValue* const record = entry.references[index].Get();
+            static_cast<void>(record->ReplaceTargets(remap, user));
+            const UndoTarget written{target,
+                                     {},
+                                     {},
+                                     Span<const Guid>(&shape.id, 1),
+                                     Span<UndoReferenceValue* const>(&record, 1)};
+            auto assigned = AssignDetachedValues(registry, access, written);
+            if (assigned) {
+                ++outcome.written;
+                continue;
+            }
 
-        outcome.dropped += dropped;
-        if (valueIds.IsEmpty() && referenceIds.IsEmpty()) {
-            continue;
-        }
+            const Span<const char> name =
+                lease.Value().Schema().fields[lease.Value().FieldIndex(shape.id)].name;
+            const ErrorCode error = assigned.Error();
+            if (error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed) {
+                ++outcome.dropped;
+                Log::Warning(LogWorld,
+                             "Field {Field} of regenerated object #{Object} in World {World} "
+                             "refers to an ended object that was not regenerated; it keeps its "
+                             "default ({Error})",
+                             StringView(name.Data(), name.Size()), target.slot, world,
+                             StringView(ErrorCodeName(error)));
+                continue;
+            }
 
-        const UndoTarget written{target, valueIds.View(), boxes.View(), referenceIds.View(),
-                                 references.View()};
-        if (auto assigned = AssignDetachedValues(registry, access, written); !assigned) {
-            ++outcome.lostObjects;
+            ++outcome.lost;
             Log::Error(LogWorld,
-                       "Engine fields of regenerated object #{Object} in World {World} were not "
-                       "carried from #{Old} ({Error}); it keeps its defaults",
-                       target.slot, world, entry.object.slot,
-                       StringView(ErrorCodeName(assigned.Error())));
-            continue;
+                       "Field {Field} of regenerated object #{Object} in World {World} was not "
+                       "carried from #{Old} ({Error}); it keeps its default",
+                       StringView(name.Data(), name.Size()), target.slot, world, entry.object.slot,
+                       StringView(ErrorCodeName(error)));
         }
-
-        outcome.written += static_cast<uint32>(valueIds.Size() + referenceIds.Size());
     }
 }
 #endif
@@ -578,7 +599,7 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
     if (fields != nullptr) {
         fields->written += carried.written;
         fields->dropped += carried.dropped + record.unrecordedFields;
-        fields->lostObjects += carried.lostObjects;
+        fields->lost += carried.lost;
     }
 #else
     static_cast<void>(fields);
@@ -915,7 +936,7 @@ Result<void> World::RestoreComponentRegeneration(ObjectHandle component,
     if (fields != nullptr) {
         fields->written += carried.written;
         fields->dropped += carried.dropped + record.unrecordedFields;
-        fields->lostObjects += carried.lostObjects;
+        fields->lost += carried.lost;
     }
 #else
     static_cast<void>(fields);

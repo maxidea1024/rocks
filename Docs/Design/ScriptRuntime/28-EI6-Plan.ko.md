@@ -976,3 +976,19 @@
 - **`AddComponentAt`(비공개):** `AddComponent` 본체를 옮겨 자리와 hook 진행 여부를 받는다. 레코드 목록 자리로 옮기고 Actor 배열에는 그 뒤 레코드 원소 바로 앞에 넣는다(Actor 배열엔 로드된 null 원소가 더 있을 수 있다 — 끝이면 `AddReference` 그대로).
 - **정한 것:** 끝내기는 붙은 component를 같은 Actor 것까지 KeepWorld로 뗀다(이 component만 끝난다). 새 타입이 SceneComponent가 아니면 root·부착·자식 다시 붙이기를 건너뛰고 Warning이다(성공). 생성 끝은 소유 Actor가 깨지 않았으면 아무것도 하지 않는다(`FinishSpawning`이 진행한다).
 - **시험(World):** `ActorRegeneration_ComponentRoundTrip`(꺼진 arm — 자리 1, 같은 Actor 자식 tip·다른 Actor root rider, Destroy hook만, 자식 월드 위치 유지, 같은 자리 Constructed 생성, 부모·socket·자식 순서·상대 값·꺼짐·필드, 생성 끝 Initialized·hook 없음, 정리 대기 없음), `ActorRegeneration_ComponentRootRestored`(다른 Actor socket에 붙은 root — root 비움·되쓰기·OnEnable), `ActorRegeneration_ComponentChecksLeaveWorldUnchanged`(StaleHandle·Destroyed·Constructed, 목록 검사 불변, Constructed 아닌 되쓰기·생성 끝, remap 없음, 깨지 않은 Actor는 `FinishSpawning`이 진행).
+
+### 32.56 EI6c5b2 — c5a2·c5b 리뷰 반영(개정 290)
+
+2026-12-15 리뷰(36f940821·8bf3d2f09 — must 없음)를 반영한다.
+
+결정·구현:
+
+- **c5b2-D1 참조 필드는 필드마다 쓴다:** 옮긴 참조 기록 하나의 대상이 끝난 객체(짝 없이 끝난 부분 — Shrink로 지운 Sparks 부분, 재생성되지 않은 옛 component 아래 객체 등)면 그 객체의 묶음 게시 전체가 실패해 값 필드까지 잃었다. 값 필드는 한 묶음, 강한 참조 필드는 필드마다 `AssignDetachedValues`를 부른다. StaleHandle·Destroyed는 그 필드만 버린다(Warning — 필드 이름·원인), 그 밖의 실패는 그 필드를 잃는다(Error).
+- **c5b2-D2 잃은 수는 필드 수:** `ActorRegenerationFieldOutcome::lostObjects` → `lost`(쓰기 실패로 잃은 필드 수). `ScriptRegenerationRestoreReport::lostFields`, 보고 `regenerationFieldsLost`, Info 줄 "({Dropped} dropped, {Lost} lost)".
+- **c5b2-D3 필드 수는 생성 끝에 센다:** 처리기 Restore 결과를 item별로 두고(`ScriptRegenerationItem::fields`) 생성을 끝내면 옮긴 수로, 되쓰기·생성 끝 실패로 잃은 새 객체면 그 객체에 쓴 필드를 잃은 수로 센다(c5a2-D5 부분 수와 같은 규칙).
+- **c5b2-D4 Constructed 객체에 Apply:** 재생성 필드 쓰기가 Constructed 새 객체에 타입의 적용 hook(편집 효과)을 부른다는 계약을 `World::RestoreActorRegeneration`·`AssignDetachedValues` 주석에 적는다(엔진 hook은 효과를 미뤄 둘 뿐 — FinishSpawning이 값을 읽는다).
+- **c5b2-D5 다시 묶기 되돌리기:** `AssignDetachedValues`는 모든 상자를 먼저 검사한 뒤 묶고, 교환이 실패하면 처음 필드로 되돌린다(실패 뒤 상자가 새 revision 스키마를 가리키지 않는다 — "아무것도 쓰지 않는다" 계약).
+- **32.52 정정:** 시험 목록의 "모양 다름 InvalidArgument"는 TypeMismatch다(32.53과 코드).
+- **32.51 보충:** `defaultsOf`가 살아 있는 instance를 self로 `$init`을 돌리므로 `$init` 안 host 부작용(태그 추가·spawn 등)이 살아 있는 객체에 적용된다(c5a 이전부터의 동작 — EI6c5b3 기본값 레코드가 생기면 그 레코드에서 기본값을 읽어 이 실행을 없앤다).
+- **남김 — EI6c5b3 Sparks 클래스 기본값 레코드:** 소유 component가 있는 Sparks 클래스는 런타임 참조 칸(XF-D35, `referenceSlotCount != 0`)이 있어 Core 기본값 builder가 레코드를 만들지 않는다(ManualFields). 그래서 c5b의 기준 비교가 없어 편집 노출 엔진 필드를 늘 옛 값으로 덮는다 — 선언 component 인자·`$init` 초안이 정한 엔진 필드 기본값을 고친 reload가 기존 instance에 반영되지 않는다(32.50 "바꾸지 않은 필드는 새 기본값"·UE 옛 CDO 비교와 어긋남). EI6c5b3에서 임시 인스턴스가 참조 칸·외부 저장소를 갖게 하고 subobject 기본값 기록 모드(f9-D5 — 지금 Unsupported)를 host hook에 더해 레코드를 만든다. 상세는 c5b3 착수 때 적는다(c5c2보다 먼저).
+- **시험:** World `ActorRegeneration_ReferenceFieldsRemapOrDropAlone`(같은 묶음 대상은 새 component로, 끝난 대상 필드만 버림 — 값 필드는 옮김), `ActorRegeneration_FieldsRebindToAnotherType`(RegenScene → SceneComponent 다시 묶기 경로), ScriptWorld 두 시험에 잃은 수 0.
