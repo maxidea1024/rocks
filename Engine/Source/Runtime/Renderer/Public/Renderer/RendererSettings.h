@@ -5,6 +5,7 @@
 #include <GraphicsTypes/Sampler.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/ShadowSetup.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <Renderer/VolumetricFogGrid.h>
 #include <Renderer/VoxelConeTracing.h>
@@ -187,6 +188,10 @@ ROCKS_RENDERER_API VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() 
 
 // 볼륨 안개 설정(render.volumetric_fog.* — Renderer 40.5a절 VF1)이다.
 ROCKS_RENDERER_API VolumetricFogSettings VolumetricFogSettingsFromCVars() noexcept;
+
+// whole-scene 그림자 캐시 설정(render.shadow.cache_whole_scene·whole_scene_cache_mb — Renderer
+// 43.5c절 BW3a)이다. RendererDesc::shadows.cache에 준다.
+ROCKS_RENDERER_API ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept;
 
 // 장면마다 GPU Scene 용량이다: min(texelBufferElements ÷ 11, 설정). texelBufferElements가 11보다
 // 작으면 0이다(GPU Scene을 만들 수 없는 장치 — 렌더러 생성자가 거부한다).

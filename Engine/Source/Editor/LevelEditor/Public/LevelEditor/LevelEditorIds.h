@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::editor {
@@ -11,5 +12,21 @@ inline constexpr StringView OutlinerPanelId = "Outliner";
 // Outliner 문맥 메뉴 이름이다(메뉴 등록부 — Docs/Design/RocksStrata 25장 STD82, UE
 // LevelEditor.LevelEditorSceneOutliner.ContextMenu). 다른 모듈이 이 이름에 묶음·항목을 더한다.
 inline constexpr StringView OutlinerContextMenuName = "LevelEditor.Outliner.ContextMenu";
+// 주 메뉴 Select 이름이다(36장 36.3절 18 — UE LevelEditor.MainMenu.Select). LevelEditor가 등록해
+// 셸 주 메뉴 막대 Help 앞에 단다.
+inline constexpr StringView LevelEditorSelectMenuName = "LevelEditor.MainMenu.Select";
+
+// 레벨 편집 명령 셋 이름이다(36.3절 18 — UE binding context "LevelEditor"). 부모는
+// Strata.Generic이다.
+inline constexpr StringView LevelEditorCommandSetName = "LevelEditor";
+// 명령 id 영역이다("LVLEDITR" — 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다).
+inline constexpr uint64 LevelEditorCommandDomain = 0x4C564C4544495452ull;
+// 선택 명령이다(UE FLevelEditorCommands SelectNone·InvertSelection·SelectImmediateChildren·
+// SelectAllDescendants·SelectAllActorsOfSameClass).
+inline constexpr Guid LevelEditorSelectNoneCommand{LevelEditorCommandDomain, 1};
+inline constexpr Guid LevelEditorInvertSelectionCommand{LevelEditorCommandDomain, 2};
+inline constexpr Guid LevelEditorSelectImmediateChildrenCommand{LevelEditorCommandDomain, 3};
+inline constexpr Guid LevelEditorSelectAllDescendantsCommand{LevelEditorCommandDomain, 4};
+inline constexpr Guid LevelEditorSelectAllOfSameClassCommand{LevelEditorCommandDomain, 5};
 
 } // namespace rocks::editor

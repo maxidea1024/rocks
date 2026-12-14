@@ -502,4 +502,73 @@ TEST(ShadowSetup_ReceiverDepthBias) {
     CHECK(render::ShadowReceiverDepthBias(setup, settings) == 1.0f);
 }
 
+// 그림자 캐시 방식 판정(43.5c절 BW3a — UE ComputeWholeSceneShadowCacheModes)이다.
+TEST(ShadowSetup_ShadowCacheModeTable) {
+    render::ShadowCacheQuery valid;
+    valid.enabled = true;
+    valid.local = true;
+    valid.entryExists = true;
+    valid.projectionSame = true;
+    valid.castersSame = true;
+    valid.materialRevisionSame = true;
+    valid.textureReady = true;
+    valid.withinBudget = true;
+    CHECK(render::ChooseShadowCacheMode(valid) == render::ShadowCacheMode::Reuse);
+    // 예산은 Reuse에 상관없다(이미 있는 항목).
+    render::ShadowCacheQuery query = valid;
+    query.withinBudget = false;
+    CHECK(render::ChooseShadowCacheMode(query) == render::ShadowCacheMode::Reuse);
+    // 끔·CSM 단은 늘 Uncached다.
+    query = valid;
+    query.enabled = false;
+    CHECK(render::ChooseShadowCacheMode(query) == render::ShadowCacheMode::Uncached);
+    query = valid;
+    query.local = false;
+    CHECK(render::ChooseShadowCacheMode(query) == render::ShadowCacheMode::Uncached);
+    // 항목 없음·서명 다름·텍스처 미준비는 예산 안이면 Refresh, 넘으면 Uncached다.
+    bool render::ShadowCacheQuery::* const breaks[] = {
+        &render::ShadowCacheQuery::entryExists, &render::ShadowCacheQuery::projectionSame,
+        &render::ShadowCacheQuery::castersSame, &render::ShadowCacheQuery::materialRevisionSame,
+        &render::ShadowCacheQuery::textureReady};
+    for (bool render::ShadowCacheQuery::* const field : breaks) {
+        query = valid;
+        query.*field = false;
+        CHECK(render::ChooseShadowCacheMode(query) == render::ShadowCacheMode::Refresh);
+        query.withinBudget = false;
+        CHECK(render::ChooseShadowCacheMode(query) == render::ShadowCacheMode::Uncached);
+    }
+}
+
+// 캐시 투영 서명은 저장 깊이를 정하는 값 모두를 본다(43.5c절 BW3a).
+TEST(ShadowSetup_ShadowCacheProjection) {
+    render::ShadowViewSetup a;
+    a.kind = ShadowViewKind::Spot;
+    a.lightRow = 3;
+    a.origin = Vec3d(100.0, 0.0, 50.0);
+    a.cotHalfFov = 1.5;
+    a.nearZ = 1.0;
+    a.farZ = 400.0;
+    a.innerResolution = 512;
+    a.tileResolution = 520;
+    a.depthBias = 0.001f;
+    CHECK(render::SameShadowCacheProjection(a, a));
+    render::ShadowViewSetup b = a;
+    // atlas 자리는 서명이 아니다(타일만 옮겨도 캐시를 쓴다).
+    b.atlasX = 1024;
+    b.placed = true;
+    CHECK(render::SameShadowCacheProjection(a, b));
+    b = a;
+    b.origin.x += 1.0;
+    CHECK(!render::SameShadowCacheProjection(a, b));
+    b = a;
+    b.tileResolution = 264;
+    CHECK(!render::SameShadowCacheProjection(a, b));
+    b = a;
+    b.depthBias = 0.002f;
+    CHECK(!render::SameShadowCacheProjection(a, b));
+    b = a;
+    b.index = 1;
+    CHECK(!render::SameShadowCacheProjection(a, b));
+}
+
 } // namespace shadow_setup_tests_file

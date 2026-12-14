@@ -215,6 +215,39 @@ Vec3d Actor::ActorLocation() const noexcept {
     return location ? location.Value() : Vec3d();
 }
 
+bool Actor::ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept {
+    // UE AActor::GetActorEyesViewPoint: Actor 위치·회전.
+    location = ActorLocation();
+    rotation = Rotator<double>();
+    const ObjectHandle root = RootComponent();
+    if (world_ == nullptr || root.IsNull()) {
+        return true;
+    }
+
+    auto quaternion = world_->With<SceneComponent>(
+        root, [](SceneComponent& scene) noexcept { return scene.WorldQuaternion(); });
+    if (quaternion) {
+        auto rotator = Rotator<double>::TryFromQuaternion(quaternion.Value());
+        if (rotator) {
+            rotation = rotator.Value();
+        }
+    }
+
+    return true;
+}
+
+Vec3d Actor::Velocity() const noexcept {
+    // UE AActor::GetVelocity: 뿌리의 ComponentVelocity.
+    const ObjectHandle root = RootComponent();
+    if (world_ == nullptr || root.IsNull()) {
+        return Vec3d();
+    }
+
+    auto velocity = world_->With<SceneComponent>(
+        root, [](SceneComponent& scene) noexcept { return scene.ComponentVelocity(); });
+    return velocity ? velocity.Value() : Vec3d();
+}
+
 Result<void> Actor::SetRootComponent(ObjectHandle component) noexcept {
     // World 장부 밖 Actor(그래프 로드 등)는 대표 간선을 바꿀 Registry 문맥이 없다.
     if (world_ == nullptr) {

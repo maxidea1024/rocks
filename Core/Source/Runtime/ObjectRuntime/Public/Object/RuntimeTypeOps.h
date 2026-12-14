@@ -789,6 +789,27 @@ struct RuntimeValueOps {
     const void* (*optionalValue)(const void* optional) noexcept = nullptr;
 };
 
+// 함수 칸 Array<E>의 형식 무관 보기다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.4절 i3-D1 —
+// C++ 형식을 모르는 호출자가 반환 배열을 읽는다). element는 E의 값 연산 표, size는 원소 수,
+// at은 index(< size) 원소의 주소(읽기만 한다), readElement는 단일 값 원소(수·enum·문자열·참조 등
+// — FieldValue로 읽는 형식)를 value에 읽는다(struct·수학 값 등 aggregate 원소는 null — 호출자가
+// 원소 주소로 읽는다). 정적 수명이다.
+//
+// 사용 예:
+//   const RuntimeArrayView* view = nullptr;
+//   const void* array = nullptr;
+//   if (call.ArrayResult(view, array)) {
+//       for (usize index = 0; index < view->size(array); ++index) {
+//           const void* element = view->at(array, index);
+//       }
+//   }
+struct RuntimeArrayView {
+    const RuntimeValueOps* element = nullptr;
+    usize (*size)(const void* array) noexcept = nullptr;
+    const void* (*at)(const void* array, usize index) noexcept = nullptr;
+    Result<void> (*readElement)(const void* element, FieldValue& value) noexcept = nullptr;
+};
+
 // 함수 매개변수·반환 칸 하나의 연산이다(Docs/Design/FunctionReflection.ko.md FD9). value는 칸
 // C++ 형식의 값 ops(생성·소멸·복사 — detail::ValueOpsOf<T>())다. write는 FieldValue를 칸에
 // 쓰고(필드 쓰기와 같은 변환·검사 — weak 대상 생존·기대 타입, Name 토큰 pool, ClassRef 등록, 정수
@@ -805,6 +826,8 @@ struct RuntimeParameterOps {
     Result<void> (*writeStaged)(ConstructionContext& construction, void* slot,
                                 const FieldValue& value,
                                 Allocator& valueAllocator) noexcept = nullptr;
+    // 칸이 Array<E>(Registry 배열 아님)일 때의 보기다(31.4절 i3-D1). 그 밖은 null이다.
+    const RuntimeArrayView* array = nullptr;
 };
 
 namespace detail {

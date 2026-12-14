@@ -510,7 +510,7 @@ TEST(UiWidget_ImageWidgetMaterialBrush) {
     ObjectAccessScope scope(access);
     auto element = bench.picture->CachedElement();
     REQUIRE(element);
-    auto& native = static_cast<Image&>(*element);
+    auto& native = StaticElementCast<Image>(*element);
     CHECK(native.GetMaterialBrush().Get() == bench.first.Get());
     CHECK(native.GetBrush().material == bench.first->Id());
     CHECK(bench.picture->AnimatedMaterial().Get() == bench.first.Get());
@@ -543,7 +543,7 @@ TEST(UiWidget_ImageWidgetMaterialBrush) {
     REQUIRE(rebuilt);
     auto again = bench.picture->CachedElement();
     REQUIRE(again);
-    CHECK(static_cast<Image&>(*again).GetMaterialBrush().Get() == bench.first.Get());
+    CHECK(StaticElementCast<Image>(*again).GetMaterialBrush().Get() == bench.first.Get());
 }
 
 // 저장·읽기: 머티리얼 트랙의 parameter 이름이 대상 Registry pool로 왕복하고, 변환 트랙은 None이다.

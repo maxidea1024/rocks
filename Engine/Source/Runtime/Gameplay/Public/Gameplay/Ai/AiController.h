@@ -11,6 +11,9 @@
 #include <GameplayTasks/GameplayTaskResourceId.h>
 #include <GameplayTasks/IGameplayTaskOwner.h>
 #include <Gameplay/Ai/AiFocusPriority.h>
+#include <Gameplay/Ai/GenericTeamId.h>
+#include <Gameplay/Ai/IAiPerceptionListener.h>
+#include <Gameplay/Ai/IGenericTeamAgent.h>
 #include <Gameplay/Ai/AiRequestId.h>
 #include <Gameplay/Ai/PathFollowingComponent.h>
 #include <Gameplay/Ai/PathFollowingResult.h>
@@ -37,7 +40,10 @@ namespace rocks {
 //
 // 스레드: World의 게임 스레드 전용이다. 객체 포인터는 World::With 범위에서만 쓴다.
 ROCKS_CLASS(WorldOnly)
-class ROCKS_GAMEPLAY_API AiController : public Controller, public IGameplayTaskOwner {
+class ROCKS_GAMEPLAY_API AiController : public Controller,
+                                        public IGameplayTaskOwner,
+                                        public IAiPerceptionListener,
+                                        public IGenericTeamAgent {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -125,6 +131,38 @@ public:
 
     void SetSkipRootComponentUpdate(bool skip) noexcept {
         skipRootComponentUpdate_ = skip;
+    }
+
+    // --- 시야·perception·team(Docs/Design/AiRuntime 9.4·9.6·9.2절) ---
+
+    // Controller::LineOfSightTo에 머리 trace를 alternateChecks·losFlag로 번갈아 하고,
+    // skipExtraLosChecks가 거짓이면 옆 두 점을 더 본다(UE AAIController::LineOfSightTo).
+    bool LineOfSightTo(ObjectHandle other, Optional<Vec3d> viewPoint = {},
+                       bool alternateChecks = false) const noexcept override;
+
+    // perception component다(UE GetAIPerceptionComponent — 없으면 null). perception component가
+    // 깨어날 때 자기를 건다.
+    ObjectHandle PerceptionComponent() const noexcept override {
+        return perceptionComponent_;
+    }
+
+    // perception component를 건다(UE SetPerceptionComponent). 이미 다른 것이 있으면 Warning 뒤
+    // 바꾼다.
+    void SetPerceptionComponent(ObjectHandle component) noexcept;
+
+    // perception이 갱신한 Actor들이다(UE ActorsPerceptionUpdated — 기본은 아무것도 하지 않는다).
+    // perception component가 자극을 처리한 뒤 그 component의 Borrow 안에서 부른다.
+    virtual void ActorsPerceptionUpdated(Span<const ObjectHandle> updatedActors) noexcept {
+        (void)updatedActors;
+    }
+
+    // team이다(UE TeamID — 기본 NoTeam). 바꿔도 perception에 알리지 않는다(UE도 같다).
+    GenericTeamId TeamId() const noexcept override {
+        return teamId_;
+    }
+
+    void SetTeamId(GenericTeamId team) noexcept override {
+        teamId_ = team;
     }
 
     // --- brain(UE BrainComponent) ---
@@ -298,6 +336,14 @@ public:
 
     ROCKS_PROPERTY(Subobject) ObjectRef<PathFollowingComponent> pathFollowing;
 
+    // LineOfSightTo가 머리·옆 trace를 번갈아 고르는 표지다(UE bLOSflag — UE도 바꾸는 코드가 없다).
+    ROCKS_PROPERTY()
+    bool losFlag = false;
+    // LineOfSightTo가 대상 옆 점을 보지 않는다(UE bSkipExtraLOSChecks — 기본 참).
+    ROCKS_PROPERTY(Edit, Category = "AI",
+                   Help = "Skip the extra line of sight traces to the sides of the target.")
+    bool skipExtraLosChecks = true;
+
 protected:
     // 사용자 hook: OnTick에서 control rotation 갱신 앞에 부른다(UE Tick의 Super 몫).
     virtual void OnControllerTick(const TickContext& context) noexcept {
@@ -362,6 +408,10 @@ private:
     ROCKS_NATIVE() Array<FocusItem> focus_;
     ROCKS_NATIVE() ObjectHandle brain_;
     ROCKS_NATIVE() ObjectHandle blackboard_;
+    // perception component다(UE PerceptionComponent).
+    ROCKS_NATIVE() ObjectHandle perceptionComponent_;
+    // team이다(UE TeamID).
+    ROCKS_NATIVE() GenericTeamId teamId_;
     // 이동 요청의 경로·filter 사본이 쓰는 할당기다(생성자 인자).
     ROCKS_NATIVE() Allocator* moveAllocator_ = nullptr;
     ROCKS_NATIVE() NavQueryFilter defaultNavigationFilter_;

@@ -6047,6 +6047,41 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ContainerTarget::CopyFriends",
+      "id": "d811958882154935a62a55a8a59125b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ContainerTarget::CopyInners",
+      "id": "6f22fbf62a0b46c0bbd30344ed745db2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ContainerTarget::CopyNames",
+      "id": "ae49c39db12b4f9cad888ce11ed829c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ContainerTarget::CopyNumbers",
+      "id": "ad25d5a1e236449fbb97afef7b61b1a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ContainerTarget::CopyPoints",
+      "id": "e166a3cd63cd4d99919c11dbc9a59529",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::EditorMetaHolder::AlwaysShown",
       "id": "fc1367aea9574520b87b3a01c6dbab20",
       "aliases": [],

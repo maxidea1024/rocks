@@ -2,11 +2,15 @@
 #include "Outliner/OutlinerMenus.h"
 #include "Outliner/OutlinerView.h"
 #include "Placement/PlacementMenus.h"
+#include "Selection/LevelEditorCommands.h"
+#include "Selection/LevelSelectMenu.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorShellApi/EditorShell.h>
 #include <LevelEditor/LevelEditorIds.h>
@@ -14,6 +18,7 @@
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <UiFramework/Application/Commands.h>
 
 // LevelEditor 모듈의 수명 객체다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63): Startup이
 // 셸 확장 등록부에 Outliner 패널을 등록하고(주 영역 오른쪽 — UE 기본 오른쪽 위) 메뉴 등록부에
@@ -91,6 +96,11 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        // 명령 셋을 먼저 올린다(Outliner가 열 때 범위 목록을 만든다 — 36장 36.3절 18).
+        if (auto commands = RegisterCommands(*shell, context); !commands) {
+            return commands;
+        }
+
         auto token = shell->Extensions().RegisterPanel(
             {.panel = {.id = OutlinerPanelId,
                        .displayName = OutlinerName,
@@ -102,6 +112,7 @@ public:
         if (!token) {
             Log::Error(LogLevelEditor, "The Outliner panel could not be registered ({Error})",
                        ErrorCodeName(token.Error()));
+            commandsToken_.Reset();
             return Result<void>::Failure(token.Error());
         }
 
@@ -111,17 +122,32 @@ public:
                        "The Outliner context menu could not be registered ({Error})",
                        ErrorCodeName(menus.Error()));
             token.Value().Reset();
+            commandsToken_.Reset();
             return Result<void>::Failure(menus.Error());
         }
 
         // 배치 메뉴(Add 메뉴 Place Actors·Recent, Outliner Place Actor — 36장 36.3절 17)는 같은
         // 소유자로 더한다(모듈이 내려가면 함께 빠진다).
-        if (auto placed = placement_.Register(shell->Menus(), menus.Value()); !placed) {
+        Result<void> added = placement_.Register(shell->Menus(), menus.Value());
+        if (!added) {
             Log::Error(LogLevelEditor, "The placement menus could not be registered ({Error})",
-                       ErrorCodeName(placed.Error()));
+                       ErrorCodeName(added.Error()));
+        }
+
+        // 주 메뉴 Select(36.3절 18)도 같은 소유자다.
+        if (added) {
+            added = selectMenu_.Register(shell->Menus(), menus.Value(), shell->Commands());
+            if (!added) {
+                Log::Error(LogLevelEditor, "The Select menu could not be registered ({Error})",
+                           ErrorCodeName(added.Error()));
+            }
+        }
+
+        if (!added) {
             menus.Value().Reset();
             token.Value().Reset();
-            return Result<void>::Failure(placed.Error());
+            commandsToken_.Reset();
+            return added;
         }
 
         token_ = Move(token.Value());
@@ -132,14 +158,53 @@ public:
     void Shutdown() noexcept override {
         menus_.Reset();
         token_.Reset();
+        commandsToken_.Reset();
     }
 
 private:
+    // 명령 셋 "LevelEditor"를 정의해 등록한다(부모 Strata.Generic — 충돌 범위). 정의는 한 번
+    // 만든다(다시 시작하면 같은 정의를 올린다).
+    Result<void> RegisterCommands(EditorShell& shell, ModuleStartContext& context) noexcept {
+        Result<void> defined = DefineLevelEditorCommands(commandSet_);
+        const ui::CommandSet* generic = shell.Commands().FindSet(GenericCommandSetName);
+        if (defined && generic == nullptr) {
+            Log::Error(LogLevelEditor, "The level editor commands need the shell command set {Set}",
+                       GenericCommandSetName);
+            defined = Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (defined) {
+            defined = commandSet_.SetParent(generic);
+        }
+
+        if (!defined) {
+            Log::Error(LogLevelEditor, "The level editor commands could not be defined ({Error})",
+                       ErrorCodeName(defined.Error()));
+            return defined;
+        }
+
+        auto token =
+            shell.Commands().RegisterSet(LevelEditorCommandSetName, commandSet_, context.Lease());
+        if (!token) {
+            Log::Error(LogLevelEditor,
+                       "The level editor commands could not be registered ({Error})",
+                       ErrorCodeName(token.Error()));
+            return Result<void>::Failure(token.Error());
+        }
+
+        commandsToken_ = Move(token.Value());
+        return Result<void>::Success();
+    }
+
     SystemAllocator allocator_;
-    // 배치 메뉴다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤 부서진다).
+    // 명령 셋이다(등록 토큰보다 먼저 선언 — 토큰이 등록을 푼 뒤 부서진다).
+    ui::CommandSet commandSet_{allocator_};
+    // 배치 메뉴·Select 메뉴다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤 부서진다).
     PlacementMenus placement_{allocator_};
+    LevelSelectMenu selectMenu_{allocator_};
     ShellExtensionToken token_;
     MenuOwnerToken menus_;
+    CommandSetToken commandsToken_;
 };
 
 } // namespace

@@ -1,0 +1,12 @@
+// 그림자 캐시 복사 PS다(엔진 셰이더 타입 ShadowCacheCopyPixel — Docs/Design/Renderer 43.5c절 BW3a, UE
+// ShadowDepthRendering.cpp CopyCachedShadowMap). FullscreenTriangleVertex와 짝이고 viewport·scissor는 atlas
+// 타일이다. 캐시 텍스처(타일 크기 — 정적 시전 물체만 그린 깊이)의 같은 texel을 SV_Depth로 쓴다(파이프라인 깊이 비교
+// Always·쓰기 켬). 그 뒤 같은 타일에 자주 움직이는 물체를 그린다.
+
+#include "/Engine/Generated/RendererShaders/ShadowCacheCopyConstants.rsh"
+#include "/Engine/Generated/RendererShaders/ShadowCacheCopyParameters.rsh"
+
+float ShadowCacheCopyPixel(float4 svPosition : SV_Position) : SV_Depth {
+    const int2 texel = int2(svPosition.xy) - ShadowCacheCopy.tile.xy;
+    return shadowCacheDepth.Load(int3(texel, 0));
+}

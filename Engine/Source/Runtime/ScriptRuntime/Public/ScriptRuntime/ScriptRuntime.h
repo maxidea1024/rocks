@@ -42,6 +42,16 @@ struct ScriptServiceClass {
 
 class ScriptRuntime;
 
+// ScriptRuntime::ReloadModules의 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D8).
+struct ScriptReloadReport {
+    // 새 revision으로 바꾼 모듈 수(묶음 — 바뀐 bytecode와 그것을 import하는 모듈)다. 0이면 할 일이
+    // 없었다(vm은 비었다).
+    uint32 modules = 0;
+    // 참조가 없어 놓은 옛 revision 수다.
+    uint32 released = 0;
+    sparks::VmReloadReport vm{};
+};
+
 // runtime 수명의 통지를 받는 시스템 bridge다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절
 // a1-D6 — 에셋 bridge의 표시 회수 등). frameEnd는 World 프레임 끝 단계(스크립트 단계 밖 —
 // ScriptRuntime::NotifyFrameEnd)에서, closed는 CloseSession이 VM session을 닫은 뒤(또는 닫지 않고
@@ -194,6 +204,31 @@ public:
     // InvalidArgument, 할당 실패 OutOfMemory — 실패하면 아무것도 더하지 않는다.
     Result<const sparks::VmLinkedModule*> AddModule(const sparks::BytecodeModule& module,
                                                     StringBuilderBase& reason) noexcept;
+
+    // 새 프로그램 modules(모듈 전체 — 경로 집합이 지금 모듈과 같다, 이 runtime보다 오래 산다)로 R1
+    // 본문 교체 reload를 한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D1–a-D5·32.5절).
+    // bytecode가 바뀐 모듈(원문 hash 또는 함수 본문 hash가 다르다)과 그것을 함수 import로
+    // (전이적으로) 부르는 모듈이 묶음이고, 묶음 모듈마다 새 revision을 링크해 VM에 한 번에
+    // 적용한다(all-or-nothing — 실패하면 이전 revision 그대로). executions는 정지 실행
+    // 처리다(Tryout 기본 Cancel — SL 12.4절).
+    //
+    // 사용 예(reload 경계 — VM 실행 밖):
+    //   StringBuilder<256> reason(allocator);
+    //   auto report = runtime.ReloadModules(next, sparks::VmReloadExecutions::Cancel, reason);
+    //   if (!report) { /* reason: 원인, 이전 revision 유지 */ }
+    //
+    // 실패(reason에 영어 한 줄): VM 실행 중·수명 진입 안 WrongContext, 경로 없는 모듈·모듈 목록
+    // 변경(추가·삭제 — EI6b) InvalidArgument, interface·클래스 목록·기본값이 바뀐 모듈(R2 — EI6b)
+    // Unsupported, 링크·import 풀기·VM 계획 거부는 그 오류, 할당 실패 OutOfMemory.
+    Result<ScriptReloadReport> ReloadModules(Span<const sparks::BytecodeModule* const> modules,
+                                             sparks::VmReloadExecutions executions,
+                                             StringBuilderBase& reason) noexcept;
+
+    // reload가 바꾼 뒤 아직 쥔 옛 revision 수다(정지 실행·초기값 캡처가 참조한다 — 참조가 끝나면
+    // 프레임 끝에 놓는다, 32.4절 a-D5).
+    usize RetiredModules() const noexcept {
+        return retired_.Size();
+    }
 
     // linked(AddModule 결과)가 선언한 Sparks enum(12절 EI2f8e2)·struct(EI2f8e3d — 멤버 의존 순,
     // 기본 이미지는 기본값 함수를 VM으로 불러 만든다)를 먼저, 그 뒤 클래스를 기반 먼저 런타임
@@ -517,6 +552,9 @@ private:
     // 제공 runtime이 부른다). phase는 0 클래스·1 struct·2 enum이다.
     Result<void> UnregisterOrphans(detail::ScriptSharedModule& module, uint32 phase) noexcept;
 
+    // 참조가 없어진 옛 revision을 놓고 그 수를 돌려준다(32.4절 a-D5 — reload 끝과 NotifyFrameEnd).
+    uint32 ReleaseRetired() noexcept;
+
     Allocator* allocator_;
     // 만든 Registry의 TypeRegistry다(BindRegistry가 같은지 본다 — 클래스 등록이 여기 있다).
     TypeRegistry* types_ = nullptr;
@@ -540,6 +578,9 @@ private:
     bool joining_ = false;
     ScriptHost host_;
     Array<UniquePtr<sparks::VmLinkedModule>> modules_;
+    // reload로 바뀐 옛 revision이다(32.4절 a-D5 — VM과 클래스 기록의 캡처가 참조하지 않으면
+    // ReleaseRetired가 놓는다).
+    Array<UniquePtr<sparks::VmLinkedModule>> retired_;
     Array<UniquePtr<detail::ScriptClassRecord>> classes_;
     // 모듈이 선언한 Sparks enum의 런타임 등록이다(12절 EI2f8e2 — 등록 순, 해제는 클래스 뒤 역순).
     Array<UniquePtr<detail::ScriptEnumRecord>> enums_;

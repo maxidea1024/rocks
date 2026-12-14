@@ -10,6 +10,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AiController::losFlag",
+      "id": "06236a669a9f47dcb7319bc414d4e835",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AiController::moveCompleted",
       "id": "04a78d290e8d41058eb90da85071ae17",
       "aliases": [],
@@ -19,6 +26,13 @@
       "kind": "field",
       "name": "rocks::AiController::setControlRotationFromPawnOrientation_",
       "id": "9920dcffffcc41c884239dae3b98ab91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiController::skipExtraLosChecks",
+      "id": "f7b672878c28414cafbcaded4d9b9147",
       "aliases": [],
       "retired": false
     },
@@ -983,6 +997,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::GenericTeamId::teamId",
+      "id": "32271f6c18f14352b01a3a23fac83bd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::InputComponent::blockInput_",
       "id": "94ec56b05d524f3aaba10d9fbdc44868",
       "aliases": [],
@@ -1312,6 +1333,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::GenericTeamId",
+      "id": "f8d3f1f4affc4adbb4f11248b4a0b895",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IAiPerceptionListener",
+      "id": "578df17d4aaf4111996c2f16d91c041b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IGenericTeamAgent",
+      "id": "6e057fc9e4714821a1b2a72b85f0b0ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::InputComponent",
       "id": "e3ec5a5ef6414f6d9f0842ee2eb6d5bd",
       "aliases": [],
@@ -1419,6 +1461,13 @@
       "kind": "type",
       "name": "rocks::SpectatorPawnMovement",
       "id": "3900fa9456a34d34b20e71dc213cfafb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TeamAttitude",
+      "id": "8b356574cee743f19cda29fd5e81a861",
       "aliases": [],
       "retired": false
     },

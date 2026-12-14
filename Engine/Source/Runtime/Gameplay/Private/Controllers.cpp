@@ -677,6 +677,16 @@ void Pawn::SetCanAffectNavigationGeneration(bool affect, bool force) noexcept {
     UpdateNavigationRelevance();
 }
 
+Result<void> Pawn::OnFrameworkPreAwake() noexcept {
+    // UE APawn::PreInitializeComponents(Pawn.cpp:107): instigator가 없으면 자기다(MakeNoise·피해의
+    // 원인 — Docs/Design/AiRuntime 9.17절).
+    if (Instigator().IsNull()) {
+        return SetInstigator(Handle());
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> Pawn::OnFrameworkPostAwake() noexcept {
     // UE APawn::PostInitializeComponents — Pawn.cpp:131.
     UpdateNavigationRelevance();

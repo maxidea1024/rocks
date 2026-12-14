@@ -1,5 +1,6 @@
 #pragma once
 
+#include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 
@@ -49,6 +50,17 @@ public:
         return fill_.AddCommands(commands);
     }
 
+    // 막대 메뉴 채우기 문맥에 레벨 편집 메뉴 문맥을 넣는다(Docs/Design/RocksStrata 36장 36.3절 18 —
+    // 주 메뉴 Select가 찾는다). 값을 복사해 쥔다. 두 번 부르면 AlreadyExists다.
+    Result<void> AddMenuContext(const LevelEditorMenuContext& context) noexcept {
+        if (fill_.Find<LevelEditorMenuContext>() != nullptr) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        menuContext_ = context;
+        return fill_.Add(menuContext_);
+    }
+
     // 막대 메뉴 채우기 문맥이다(self-test — 명령 항목이 찾는 목록).
     const MenuFillContext& FillContext() const noexcept {
         return fill_;
@@ -81,7 +93,9 @@ private:
     SharedPtr<ui::MenuBar> bar_;
     // 지금 막대의 최상위 목록이다.
     Array<BarItem> signature_;
-    // 막대 메뉴 채우기 문맥이다(명령 목록).
+    // 레벨 편집 메뉴 문맥이다(fill_이 가리킨다).
+    LevelEditorMenuContext menuContext_{};
+    // 막대 메뉴 채우기 문맥이다(명령 목록·레벨 편집 문맥).
     MenuFillContext fill_;
     // 다음 프레임 다시 짓기 예약이다(놓으면 취소).
     SharedPtr<ui::UiTimer> rebuild_;

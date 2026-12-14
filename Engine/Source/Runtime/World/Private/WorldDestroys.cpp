@@ -120,6 +120,19 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     }
 
     const EndPlayReason reason = record->endReason;
+    // Actor 관찰자에 끝을 알린다(Docs/Design/AiRuntime 9.5절 — UE AActor::OnEndPlay).
+    if (record->playObserved) {
+        record->playObserved = false;
+        if (actorPlayObserver_ != nullptr) {
+            actorPlayObserver_(actorPlayObserverContext_, actor, ActorPlayChange::Ending);
+        }
+
+        record = FindActorRecord(actor);
+        if (record == nullptr) {
+            return;
+        }
+    }
+
     // 0) 프레임워크 EndPlay(UE Destroyed·EndPlay의 엔진 부분 — 17.8절). PreAwake가 성공한 Actor만.
     if (record->frameworkAwake) {
         record->frameworkAwake = false;

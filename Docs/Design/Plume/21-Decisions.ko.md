@@ -15,7 +15,7 @@
 | PUD9 | 스택은 그래프의 보기(별도 스택 데이터 없음) | UE | 6.4절, undo 하나 | 스택 전용 데이터 + 그래프 생성 — 두 진실 원천 |
 | PUD10 | 이미터 데이터셋 식별은 slot id | 개선 | 4.3절, UE HACK 주석 | 이름 |
 | PUD11 | 이미터는 시스템에 복사(부모 기억·병합) | UE | 4.4절 | 참조 공유 — 시스템별 수정 불가 |
-| PUD12 | VM SIMD 폭 4 기본 + AVX2 8 | 개선 | 7.2절 | 4 고정 |
+| PUD12 | VM SIMD 폭: x64 SSE2 4 기본 + AVX2 8(함수 단위 target 매크로 `ROCKS_TARGET_X64_AVX2`, CPU 감지), Arm64 NEON 4 | 개선 | 7.2·7.9절 — Rocks x64 기준 명령 집합은 SSE2(전역 `-m` 인자 금지) | SSE4.1 기준 — 빌드 기준과 어긋나 감지 단계가 하나 더 필요. 4 고정 |
 | PUD13 | 합친 연산 목록은 측정으로 정하고 UE 목록에서 시작 | 차이 | 7.4절 | UE 81개를 그대로 확정 |
 | PUD14 | bool 표현 −1/0 | UE | VM·GPU 공통 mask | 1/0 — select에 변환 필요 |
 | PUD15 | 데이터셋 SoA, float·int32·half 세 배열 | UE | 5.6절 | AoS — SIMD 불리 |
@@ -45,6 +45,10 @@
 | PUD39 | 게임 코드 노출은 C++와 Sparks(Blueprint 노드 없음) | 차이 | Rocks 스크립트 결정(EIP 23절) | — |
 | PUD40 | 범위 밖: Cascade·변환기·Verse 제외, Fluids·UIRenderer·Nanite 경로·MRQ·OpenVDB·sparse volume 후속 | 차이 | 1.4절 | — |
 | PUD41 | `Noise` 연산(1–3D)은 Plume 기준 simplex 식으로 CPU·GPU 모두 구현 | 개선 | 7.4절 — UE VM·GPU 모두 0을 돌려주는 미구현, 조용한 대체 금지 | UE처럼 0 반환. CPU에서 쓰면 컴파일 오류 — UE 자산 옮기기가 막힘 |
-| PUD42 | 결정성 이미터의 영속 ID는 chunk 계산 뒤 행 index 순으로 배정 | 개선 | 7.6·8.10절 — chunk 크기·worker 수와 무관한 결과 | chunk별 구간 그대로 — 분할에 따라 ID가 달라짐 |
+| PUD42 | 영속 ID 배정은 모든 이미터에서 행 번호만의 함수: `acquire_id`는 행 r에 `freeIds[F − 1 − r]`, `update_id`는 chunk 기록 뒤 chunk 순서 후처리(개정 2 — 결정성 이미터만에서 모두로 넓힘) | 개선 | 7.6절 — 잠금·원자 연산 없이 chunk 크기·worker 수·폭과 무관 | chunk별 구간(PUO7 안) — 분할에 따라 ID가 달라짐. UE 원자 연산 — 실행 순서에 따라 달라짐 |
 | PUD43 | 화면 없이 시스템·스택을 고치는 편집 API `PlumeSystemEdit`(UE SystemAdapter) | UE | 16.13절 — 변환 hook·commandlet·시험·Sparks 바인딩의 공통 기반 | hook마다 그래프 직접 조작 — undo·통지 규칙이 갈라짐 |
 | PUD44 | 이미터 선택 이동·LOD 미리보기처럼 UE가 주석으로 남긴 기능(`// todo`)은 구현하고 "UE 미구현, Plume 개선"으로 표시 | 개선 | 15.5절, 메모리 "UI better than UE" | UE처럼 없음 |
+| PUD45 | VM 연산 의미는 CPU·GPU 공통 단일 표(7.12절): UE VM의 0 나누기 보호(1e-8)는 유지하고 HLSL 백엔드도 같은 보호를 내며, 보호가 아닌 UE VM·HLSL 차이(`frac`·`sign`·`signi`·`asin`·정수 `>>`·`f2i` 범위 밖·`randomi`)는 HLSL 뜻을 따른다. `rcp`·`rsq`는 근사 대신 정확, `mad`는 융합 금지 | 개선 | 7.12절 — UE VM 바이트코드는 그래프의 HLSL을 컴파일한 결과라 HLSL이 원래 뜻, CPU·GPU 일치(PU9 완료 기준) | UE VM 그대로 — CPU·GPU가 음수 `frac` 등에서 갈림. HLSL 그대로 — 0 나누기에서 NaN이 퍼짐 |
+| PUD46 | VM 출력 압축은 항상 행 순서: 순차면 누적 위치에 바로, 병렬이면 chunk 시작 위치에 쓰고 chunk 순서로 당김 | 개선 | 7.14절 — 병렬 여부·chunk 크기와 무관한 출력 | UE 원자 덧셈 — 실행 순서에 따라 행 순서가 달라짐 |
+| PUD47 | `random`은 (seed, 행 번호, 명령 위치)의 정수 해시(CPU·GPU 같은 식) | 개선 | 7.13절 — 분할·폭·장치와 무관한 재현 | UE xorwow(시각 시드) — 재현 불가 |
+| PUD48 | VM 초월 함수·반올림 함수는 lane 공통 template 하나(기본 연산만), CRT·SVML 금지 → 결과 bit가 폭·아키텍처 무관(PUO2 닫음) | 개선 | 7.13절 — `-ffp-contract=off`와 함께 x64·Arm64 bitwise | 플랫폼 수학 라이브러리 — 장치마다 bit가 다름 |

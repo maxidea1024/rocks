@@ -896,15 +896,15 @@ Result<void> OutputLog::ApplySpacing(const OutputLogStyle& style) noexcept {
 
     auto applied = stack_->SetSlotBefore(*body_, style.barGap);
     if (applied) {
-        applied = static_cast<StackPanel&>(*body_).SetSlotBefore(*list_, style.textInset);
+        applied = StaticElementCast<StackPanel>(*body_).SetSlotBefore(*list_, style.textInset);
     }
 
     if (applied) {
-        applied = static_cast<StackPanel&>(*bar_).SetSlotBefore(*filters_, style.barGap);
+        applied = StaticElementCast<StackPanel>(*bar_).SetSlotBefore(*filters_, style.barGap);
     }
 
     if (applied) {
-        applied = static_cast<StackPanel&>(*filterContent_)
+        applied = StaticElementCast<StackPanel>(*filterContent_)
                       .SetSlotBefore(*filterLabel_, style.filterLabelGap);
     }
 

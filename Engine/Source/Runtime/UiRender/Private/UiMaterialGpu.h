@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/StringView.h>
 #include <Graphics/Device.h>
@@ -19,7 +20,7 @@ inline constexpr graphics::ShaderStage UiMaterialStages[UiMaterialStageCount] = 
     graphics::ShaderStage::Vertex, graphics::ShaderStage::Pixel};
 
 // 셰이더에 없는 slot 표지다.
-inline constexpr uint32 NoUiMaterialSlot = ~0u;
+inline constexpr uint32 NoUiMaterialSlot = NumericLimits<uint32>::Max();
 
 // noise 시스템 텍스처 수와 순서다(41.17절 — 0 gradient 2D, 1 3D). 이름은 UiMaterialSupply.rsh
 // 선언과 같다.

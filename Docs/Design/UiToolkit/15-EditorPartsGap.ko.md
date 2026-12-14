@@ -118,7 +118,7 @@ UW4(9.1절)의 산출물 바탕이다. UE 5.8 에디터가 실제로 쓰는 부�
 | `SColorWheel`·`SColorSpectrum`·`SSimpleGradient`·`SComplexGradient` | 색 선택 면, 채널 그라디언트 | **있음** `ColorWheel`·`ColorSpectrum`·`ColorSquare`·`ColorSlider`·`ColorArea`, `PaintBox` 그라디언트(25.2절) |
 | `SColorPicker`·`SColorThemes` | 색 선택 창, 테마 견본 | **있음** `ColorPicker`·`ColorPickerButton`·`ColorThemeBar`·`ColorThemeStore`·`EyeDropperButton`·팔레트 |
 | `SColorGradingWheel` | 색 보정 휠 | **없음**(낮음) |
-| `SColorGradientEditor` | 색 커브 편집 | **없음**. 참고로만 적는다 |
+| `SColorGradientEditor` | 색 커브 편집 | **없음**. Plume PUR6이 요청했다(4절 G16) |
 
 ### 1.9 디테일 패널(속성 편집)
 
@@ -221,3 +221,4 @@ Game UI 탭(UiWidget·UiScreens 게임 위젯 진열)은 39.3·39.7절 GL1c·GL1
 | G13 | 목록 자체 스크롤 막대(UE `SListView` 내장·`ExternalScrollbar`) — UiDemo `BrowserScrollPanel`·`WebImageGrid`의 각자 배선을 지움 | 해소(LS1 — 38장) |
 | G14 | (해소 — OL1, 37장) Output Log 부품·Core 고리 sink | 완료(2026-12-04) |
 | G15 | 창 깜박임(UE `SWindow::FlashWindow` — 작업 표시줄 주의 끌기) API와 갤러리 "Window Flash" 견본 | 해소(GL1a — 39.1절, Mac·Android는 각 backend) |
+| G16 | [Plume](../Plume/README.ko.md) PUR6(23.1절, 2026-12-14 접수)의 UiToolkit 몫: 그라데이션(색 커브) 편집기(UE `SColorGradientEditor` — 색·알파 정지점 막대, 정지점 추가·끌기·삭제, 색은 `ColorPicker`), 분포 값 위젯(상수·범위·커브를 고르는 값 칸 — UE Niagara 분포 입력). 커브 원천 어댑터와 공용 `EditorCurve`는 Strata 9.3절 묶음 F 몫 | UT6 곡선 편집기와 함께, Plume PU20 전 |

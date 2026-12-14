@@ -655,6 +655,23 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             }
 
             expected.Append("?<").Append(LetterOf(schema.result.element)).Append(">");
+        } else if (schema.result.value.kind == ValueKind::Array) {
+            // Array 결과는 원소마다 VM 배열로 읽는다(27장 31.4절 i3-D2 — Map·Set은 아직 없다).
+            const char* element = ElementLetter(schema.result.element);
+            if (returnsResult || element == nullptr || IsTagValue(schema.result.element) ||
+                function.Value().Ops().result.array == nullptr) {
+                return refuse(ErrorCode::Unsupported,
+                              "an Array result must hold numbers, enums, strings, Soft or class "
+                              "references, weak object references, math values or engine structs");
+            }
+
+            if (IsEngineStruct(schema.result.element) &&
+                !StructLayoutIndex(schema.result.element.type)) {
+                return refuse(ErrorCode::Unsupported,
+                              "the Array struct element has no script layout");
+            }
+
+            expected.Append("A<").Append(element).Append(">");
         } else if (const char* letter = LetterOf(schema.result.value); letter != nullptr) {
             expected.Append(letter);
         } else {
@@ -2187,6 +2204,10 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
                 return WriteOptionalZero(call, schema.result.element); // 없음
             }
 
+            if (schema.result.value.kind == ValueKind::Array) {
+                return WriteEmptyArray(call, schema.result.element); // 빈 배열
+            }
+
             return schema.result.value.kind == ValueKind::Opaque
                        ? sparks::VmFaultKind::None
                        : Reported(WriteZero(call, schema.result.value), binding.name,
@@ -2378,6 +2399,10 @@ sparks::VmFaultKind ScriptHost::WriteFunctionResult(sparks::VmHostCall& call,
 
         return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
                                                : sparks::VmFaultKind::ContractViolation;
+    }
+
+    if (schema.result.value.kind == ValueKind::Array) {
+        return WriteArrayResult(call, binding, invocation);
     }
 
     if (schema.result.value.kind == ValueKind::Optional) {

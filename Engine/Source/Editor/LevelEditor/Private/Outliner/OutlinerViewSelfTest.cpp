@@ -218,6 +218,10 @@ bool OutlinerView::CheckLevelFlow() noexcept {
                !revealSelectionPending_,
            "selecting a hidden child from outside expands its parent and shows it");
 
+    // 선택 명령(36장 36.4절 PA4a) — 끝나면 자식 하나가 골라져 있다.
+    expect(CheckSelectCommands(parent, child), "the selection commands change the level selection");
+    FlushRebuild();
+
     // 하나 고름 → Rename 켜짐(재지정 가능한 바인딩 — 26장 STD88).
     expect(commands_ && commands_->IsEnabled(GenericRenameCommand),
            "Rename is enabled with one selected actor");

@@ -36,6 +36,8 @@ internal static class MetaProbeIdentity
             "probe::Child::Jump", "probe::Plain::Act", "probe::Thing::TryParse", "probe::Thing::SetScore", "probe::Thing::Pinged", "probe::Thing::Pick",
             // generic 함수 시험(MetaTests.SparksFunctions — B14 개정 10)의 함수다.
             "probe::Thing::Service", "probe::Thing::Find", "probe::Thing::Count", "probe::Thing::Owner", "probe::Thing::Swap",
+            // Array 반환(ScriptRuntime 27장 31.4절 i3-D2)의 함수다.
+            "probe::Thing::Near",
             // interface 함수 시험(MetaTests.Interfaces — IF1c)의 함수다.
             "probe::IScore::Score", "probe::IScore::Peek", "probe::IScore2::Score", "probe::IScore2::Rank", "probe::IMark::Ping", "probe::IPong::Ping",
             "probe::Impl::Score", "probe::Impl::Peek", "probe::Impl::Other", "probe::Impl2::Rank", "probe::IRank::Rank"];

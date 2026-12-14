@@ -10,8 +10,10 @@ namespace rocks {
 // 충돌 채널이다(UE ECollisionChannel — E/Classes/Engine/EngineTypes.h:1098). 0–7은 엔진 기본
 // 채널(object 또는 trace), 8–13은 엔진 예약, 14–63은 프로젝트가 이름을 주어 쓰는 채널이다. 이름이
 // 없는 8–63 채널은 쓰이지 않는다(profile 표 — CollisionProfileTable). 응답 묶음
-// (CollisionResponses)의 색인이기도 하다.
-ROCKS_ENUM()
+// (CollisionResponses)의 색인이기도 하다. Sparks에는 같은 값 이름으로 노출한다(장면 질의
+// `World.Physics.Raycast` — Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.1절 i-D3, 프로젝트 채널
+// 이름은 Sparks 이름이 아니다).
+ROCKS_ENUM(ScriptType)
 enum class CollisionChannel : uint8 {
     WorldStatic,
     WorldDynamic,

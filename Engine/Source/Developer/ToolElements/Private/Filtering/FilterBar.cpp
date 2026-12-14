@@ -183,7 +183,8 @@ void FilterBar::ApplyStyles(const UiHostServices& host) noexcept {
             continue;
         }
 
-        auto* content = entry.label ? static_cast<StackPanel*>(entry.label->Parent()) : nullptr;
+        auto* content =
+            entry.label ? StaticElementCast<StackPanel>(entry.label->Parent()) : nullptr;
         applied = content ? content->SetSlotBefore(*entry.label, labelGap)
                           : Result<void>::Failure(ErrorCode::NotFound);
         if (applied) {
