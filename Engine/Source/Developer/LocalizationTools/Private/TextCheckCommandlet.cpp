@@ -1,0 +1,890 @@
+#include <LocalizationTools/TextCheckCommandlet.h>
+
+#include "SourceLiteralText.h"
+#include "TextToolCommand.h"
+
+#include <Core/Algorithms.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
+#include <Localization/RichTextMarkup.h>
+#include <Localization/TextKey.h>
+#include <Localization/TextMemory.h>
+#include <Localization/TextPatternOutline.h>
+#include <LocalizationTools/TextSync.h>
+#include <TextCatalog/CatalogFiles.h>
+#include <TextCatalog/CatalogInspection.h>
+
+namespace rocks {
+
+static_assert(TextCheckCommandSuccess == TextToolExitSuccess &&
+                  TextCheckCommandFailed == TextToolExitFailed &&
+                  TextCheckCommandUsage == TextToolExitUsage,
+              "text-check uses the shared text tool exit codes");
+
+namespace {
+
+constexpr StringView TextCheckName = "text-check";
+constexpr StringView TextCheckUsageText =
+    "usage: text-check [--root=<repository folder>] [--project=<project folder>] "
+    "[--cultures=<tag>,<tag>...] [--invariants]\n";
+constexpr StringView TextCheckCulturesOption = "--cultures=";
+constexpr StringView TextCheckInvariantsOption = "--invariants";
+constexpr char TextCheckCultureSeparator = ',';
+
+// 동기화 비교(SyncTextFiles Check)에 넘기는 날짜다. 날짜는 새로 Retired로 옮기는 항목의 내용에만
+// 들어가고, 옮길 항목이 있으면 언어 파일도 바뀌므로 바뀜 여부를 바꾸지 않는다.
+constexpr StringView TextCheckSyncDate = "2000-01-01";
+
+// CommonText 키의 접두와 그 키를 가진 루트(엔진 — 루트 목록의 처음)다.
+constexpr StringView TextCheckCommonPrefix = "Common.";
+constexpr usize TextCheckEngineRoot = 0;
+
+// 키 segment 구분자다.
+constexpr char TextCheckKeySeparator = '.';
+
+// ASCII 대문자를 소문자로 바꾸는 거리다.
+constexpr char TextCheckUpperToLower = 'a' - 'A';
+
+// 원문 끝의 공백으로 보는 글자다(7.9절 규칙 10의 공백 글자와 같다).
+constexpr char32_t TextCheckNoBreakSpace = 0x00A0;
+constexpr char32_t TextCheckNarrowNoBreakSpace = 0x202F;
+constexpr char32_t TextCheckIdeographicSpace = 0x3000;
+
+// --invariants 줄에서 그대로 적는 ASCII 범위의 처음과 그 밖의 DEL이다(나머지 제어 문자는 \xNN).
+constexpr unsigned char TextCheckFirstPrintable = 0x20;
+constexpr unsigned char TextCheckDelete = 0x7F;
+
+// 메시지 조립 버퍼의 처음 크기다(넘치면 allocator로 자란다).
+constexpr usize TextCheckMessageBytes = 256;
+
+// 모은 코드 문구 하나의 자리다(TextToolCommand::Roots의 색인).
+struct TextCheckUse {
+    usize root = 0;
+    usize domain = 0;
+    usize text = 0;
+};
+
+char TextCheckFoldAscii(char c) noexcept {
+    return c >= 'A' && c <= 'Z' ? char(c + TextCheckUpperToLower) : c;
+}
+
+// ASCII 대소문자를 무시한 byte 비교다.
+int TextCheckCompareFolded(StringView left, StringView right) noexcept {
+    const usize shared =
+        left.ByteCount() < right.ByteCount() ? left.ByteCount() : right.ByteCount();
+    for (usize index = 0; index < shared; ++index) {
+        const unsigned char a = static_cast<unsigned char>(TextCheckFoldAscii(left.Data()[index]));
+        const unsigned char b = static_cast<unsigned char>(TextCheckFoldAscii(right.Data()[index]));
+        if (a != b) {
+            return a < b ? -1 : 1;
+        }
+    }
+
+    if (left.ByteCount() == right.ByteCount()) {
+        return 0;
+    }
+
+    return left.ByteCount() < right.ByteCount() ? -1 : 1;
+}
+
+bool TextCheckIsSpace(char32_t point) noexcept {
+    return point == U' ' || point == U'\t' || point == U'\n' || point == TextCheckNoBreakSpace ||
+           point == TextCheckNarrowNoBreakSpace || point == TextCheckIdeographicSpace;
+}
+
+// 원문의 마지막 글자가 공백 글자인지다(잘못된 UTF-8이면 거짓 — 원문 검사는 동기화 몫).
+bool TextCheckEndsWithSpace(StringView source) noexcept {
+    auto points = source.TryCodePoints();
+    if (!points) {
+        return false;
+    }
+
+    char32_t last = 0;
+    bool any = false;
+    for (const char32_t point : points.Value()) {
+        last = point;
+        any = true;
+    }
+
+    return any && TextCheckIsSpace(last);
+}
+
+// 키의 첫 segment다(구분자가 없으면 키 전체).
+StringView TextCheckFirstSegment(StringView key) noexcept {
+    for (usize index = 0; index < key.ByteCount(); ++index) {
+        if (key.Data()[index] == TextCheckKeySeparator) {
+            return key.SliceBytes(0, index);
+        }
+    }
+
+    return key;
+}
+
+// 명령 한 번의 실행이다.
+class TextCheckCommandRun {
+public:
+    explicit TextCheckCommandRun(CommandletOutput& output) noexcept
+        : tool_(TextCheckName, TextCheckUsageText, output), cultures_(tool_.TextMemory()),
+          uses_(tool_.TextMemory()), shownDiagnostics_(tool_.TextMemory()),
+          literals_(tool_.TextMemory()), markup_(tool_.TextMemory()) {
+    }
+
+    Result<int32> Run(Span<const StringView> args) noexcept {
+        auto parsed = ParseArguments(args);
+        if (!parsed || parsed.Value() != TextCheckCommandSuccess) {
+            return parsed;
+        }
+
+        if (auto collected = tool_.Collect(invariants_); !collected) {
+            return tool_.Failed(collected.Error());
+        }
+
+        errors_ += tool_.ScanErrors();
+        if (tool_.ScanErrors() == 0) {
+            if (auto compared = CompareWithCode(); !compared) {
+                return tool_.Failed(compared.Error());
+            }
+
+            compared_ = true;
+        } else if (auto printed = tool_.Print(CommandletStream::Error,
+                                              "text-check: the translation files were not "
+                                              "compared with the code because of the code text "
+                                              "errors above\n");
+                   !printed) {
+            return Result<int32>::Failure(printed.Error());
+        }
+
+        if (auto checked = CheckCodeTexts(); !checked) {
+            return tool_.Failed(checked.Error());
+        }
+
+        if (!culturesGiven_) {
+            if (auto listed = ListCultures(); !listed) {
+                return tool_.Failed(listed.Error());
+            }
+        }
+
+        for (const CultureTag& culture : cultures_) {
+            auto checked = CheckCulture(culture);
+            if (!checked) {
+                return tool_.Failed(checked.Error());
+            }
+
+            if (!checked.Value()) {
+                break;
+            }
+        }
+
+        if (invariants_) {
+            if (auto listed = PrintInvariants(); !listed) {
+                return Result<int32>::Failure(listed.Error());
+            }
+        }
+
+        if (errors_ != 0) {
+            return tool_.Finish(CommandletStream::Error, "text-check: {} errors, {} warnings\n",
+                                errors_, warnings_);
+        }
+
+        if (auto printed = tool_.Print(CommandletStream::Error,
+                                       "text-check: {} errors, {} warnings\n", errors_, warnings_);
+            !printed) {
+            return Result<int32>::Failure(printed.Error());
+        }
+
+        return Result<int32>::Success(TextCheckCommandSuccess);
+    }
+
+private:
+    // 검사할 언어 목록을 만든다(--cultures가 없을 때). 이름이 정규화한 태그가 아닌 폴더는 동기화
+    // 비교가 이미 경고했으면 그대로 두고, 비교를 건너뛰었으면(lexer 오류) 여기서 경고한다.
+    Result<void> ListCultures() noexcept {
+        Array<String> skipped(tool_.TextMemory());
+        if (auto listed = tool_.ListCultures(cultures_, skipped); !listed) {
+            return listed;
+        }
+
+        if (!compared_) {
+            for (const String& folder : skipped) {
+                if (auto reported = Report(false, folder.View(), 0, 0,
+                                           "the folder name is not a normalized culture tag; it "
+                                           "is not checked (and not read at run time)");
+                    !reported) {
+                    return reported;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // Invariant 자리마다 한 줄을 낸다. 원문은 C 문자열 이스케이프로 적는다(`"`·`\`·제어 문자 —
+    // 한 줄에 한 자리라 기계로 읽을 수 있게).
+    Result<void> PrintInvariants() noexcept {
+        StringBuilder<TextCheckMessageBytes> escaped(tool_.TextMemory());
+        for (const TextToolInvariant& invariant : tool_.Invariants()) {
+            escaped.Clear();
+            for (const char c : invariant.source.View()) {
+                AppendEscaped(escaped, c);
+            }
+
+            if (auto built = escaped.Status(); !built) {
+                return built;
+            }
+
+            if (auto printed = tool_.Print(CommandletStream::Output, "{}:{}:{}: invariant \"{}\"\n",
+                                           invariant.file.View(), invariant.line, invariant.column,
+                                           escaped.View());
+                !printed) {
+                return printed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 실패는 out의 Status에 남는다.
+    static void AppendEscaped(StringBuilderBase& out, char c) noexcept {
+        const unsigned char code = static_cast<unsigned char>(c);
+        const StringView self(&c, 1);
+        if (c == '"' || c == '\\') {
+            out.Append("\\").Append(self);
+        } else if (c == '\n') {
+            out.Append("\\n");
+        } else if (c == '\t') {
+            out.Append("\\t");
+        } else if (c == '\r') {
+            out.Append("\\r");
+        } else if (code < TextCheckFirstPrintable || code == TextCheckDelete) {
+            out.AppendFormat("\\x{:02X}", uint32(code));
+        } else {
+            out.Append(self);
+        }
+    }
+
+    // 진단 한 줄을 내고 센다.
+    template <typename... Args>
+    Result<void> Report(bool error, StringView file, uint32 line, uint32 column, StringView format,
+                        const Args&... args) noexcept {
+        StringBuilder<TextCheckMessageBytes> message(tool_.TextMemory());
+        if (auto formatted = message.TryAppendFormat(format, args...); !formatted) {
+            return formatted;
+        }
+
+        ++(error ? errors_ : warnings_);
+        return tool_.PrintDiagnostic(error, file, line, column, message.View());
+    }
+
+    // 인자를 읽는다. 사용법 오류면 TextCheckCommandUsage다.
+    Result<int32> ParseArguments(Span<const StringView> args) noexcept {
+        for (const StringView arg : args) {
+            bool taken = false;
+            auto root = tool_.TakeRootOption(arg, taken);
+            if (!root || root.Value() != TextCheckCommandSuccess) {
+                return root;
+            }
+
+            if (taken) {
+                continue;
+            }
+
+            if (arg == TextCheckInvariantsOption) {
+                if (invariants_) {
+                    return tool_.Usage("--invariants is given twice");
+                }
+
+                invariants_ = true;
+                continue;
+            }
+
+            if (!arg.StartsWith(TextCheckCulturesOption, StringComparison::CaseSensitive)) {
+                return tool_.Usage("unknown argument");
+            }
+
+            if (culturesGiven_) {
+                return tool_.Usage("an option is given twice");
+            }
+
+            culturesGiven_ = true;
+            const StringView value =
+                arg.SliceBytes(TextCheckCulturesOption.ByteCount(),
+                               arg.ByteCount() - TextCheckCulturesOption.ByteCount());
+            if (value.IsEmpty()) {
+                return tool_.Usage("an option has an empty value");
+            }
+
+            auto read = ReadCultures(value);
+            if (!read || read.Value() != TextCheckCommandSuccess) {
+                return read;
+            }
+        }
+
+        return tool_.ResolveRoots();
+    }
+
+    // `--cultures` 값(쉼표로 나눈 태그)을 정규화해 cultures_에 담는다.
+    Result<int32> ReadCultures(StringView value) noexcept {
+        usize start = 0;
+        while (start <= value.ByteCount()) {
+            usize end = start;
+            while (end < value.ByteCount() && value.Data()[end] != TextCheckCultureSeparator) {
+                ++end;
+            }
+
+            const StringView piece = value.SliceBytes(start, end - start);
+            if (piece.IsEmpty()) {
+                return tool_.Usage("--cultures has an empty culture tag");
+            }
+
+            auto tag = CultureTag::Parse(piece);
+            if (!tag) {
+                return tool_.Usage("--cultures has an invalid culture tag");
+            }
+
+            if (tag.Value().View() == SourceCultureFolder) {
+                return tool_.Usage("--cultures must not name the source language en");
+            }
+
+            for (const CultureTag& existing : cultures_) {
+                if (existing.View() == tag.Value().View()) {
+                    return tool_.Usage("--cultures names a culture twice");
+                }
+            }
+
+            if (auto pushed = cultures_.TryPushBack(Move(tag.Value())); !pushed) {
+                return tool_.Failed(pushed.Error());
+            }
+
+            start = end + 1;
+        }
+
+        return Result<int32>::Success(TextCheckCommandSuccess);
+    }
+
+    // 번역 파일이 코드와 맞는지 본다(7.7절 text-check (2) — 동기화 계획과 비교만 한다).
+    Result<void> CompareWithCode() noexcept {
+        TextSyncResult result;
+        if (auto synced = SyncTextFiles(
+                tool_.Files(), Span<const TextSyncRoot>(tool_.Roots().Data(), tool_.Roots().Size()),
+                TextCheckSyncDate, result, TextSyncMode::Check);
+            !synced) {
+            return synced;
+        }
+
+        for (const TextSyncDiagnostic& diagnostic : result.diagnostics) {
+            if (auto reported =
+                    Report(diagnostic.severity == TextSyncSeverity::Error, diagnostic.file.View(),
+                           diagnostic.line, diagnostic.column, "{}", diagnostic.message.View());
+                !reported) {
+                return reported;
+            }
+        }
+
+        for (const TextSyncChange& change : result.changes) {
+            if (auto reported = Report(true, change.path.View(), 0, 0,
+                                       "the file does not match the code; run text-sync");
+                !reported) {
+                return reported;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    const TextSyncText& TextOf(const TextCheckUse& use) noexcept {
+        return tool_.Roots()[use.root].domains[use.domain].texts[use.text];
+    }
+
+    // 코드 문구 검사(7.7절 text-check (3)): 대소문자만 다른 키, 플러그인 접두, CommonText와 같은
+    // 원문, 문장 조각.
+    Result<void> CheckCodeTexts() noexcept {
+        uses_.Clear();
+        const Array<TextSyncRoot>& roots = tool_.Roots();
+        for (usize root = 0; root < roots.Size(); ++root) {
+            for (usize domain = 0; domain < roots[root].domains.Size(); ++domain) {
+                for (usize text = 0; text < roots[root].domains[domain].texts.Size(); ++text) {
+                    if (auto pushed = uses_.TryPushBack(TextCheckUse{root, domain, text});
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+        }
+
+        // 대소문자를 무시한 키 순, 그 안은 키 byte 순, 그 안은 모은 순이다.
+        Array<usize> order(tool_.TextMemory());
+        if (auto sized = order.TryResize(uses_.Size()); !sized) {
+            return sized;
+        }
+
+        for (usize index = 0; index < order.Size(); ++index) {
+            order[index] = index;
+        }
+
+        algo::Sort(order.View(), [this](usize left, usize right) noexcept {
+            const StringView leftKey = TextOf(uses_[left]).key.View();
+            const StringView rightKey = TextOf(uses_[right]).key.View();
+            if (const int folded = TextCheckCompareFolded(leftKey, rightKey); folded != 0) {
+                return folded < 0;
+            }
+
+            if (const int exact = StringView::CompareBytes(leftKey, rightKey); exact != 0) {
+                return exact < 0;
+            }
+
+            return left < right;
+        });
+
+        if (auto cased = CheckLetterCase(order); !cased) {
+            return cased;
+        }
+
+        if (auto prefixed = CheckPluginPrefixes(); !prefixed) {
+            return prefixed;
+        }
+
+        return CheckSources(order);
+    }
+
+    // 대소문자만 다른 키를 쓰인 자리마다 오류로 낸다.
+    Result<void> CheckLetterCase(const Array<usize>& order) noexcept {
+        usize begin = 0;
+        while (begin < order.Size()) {
+            const StringView first = TextOf(uses_[order[begin]]).key.View();
+            usize end = begin + 1;
+            while (end < order.Size() &&
+                   TextCheckCompareFolded(TextOf(uses_[order[end]]).key.View(), first) == 0) {
+                ++end;
+            }
+
+            const StringView last = TextOf(uses_[order[end - 1]]).key.View();
+            if (first != last) {
+                for (usize index = begin; index < end; ++index) {
+                    const TextSyncText& text = TextOf(uses_[order[index]]);
+                    const StringView other = text.key.View() == first ? last : first;
+                    if (auto reported = Report(true, text.file.View(), text.line, text.column,
+                                               "text key '{}' differs from '{}' only in letter "
+                                               "case",
+                                               text.key.View(), other);
+                        !reported) {
+                        return reported;
+                    }
+                }
+            }
+
+            begin = end;
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 플러그인 루트의 키는 첫 segment가 플러그인 이름이어야 한다(4.3절). 플러그인 이름이 키
+    // segment 문법 밖이면(`My-Plugin`) 맞출 수 없으므로 자리마다가 아니라 플러그인마다 한 번(첫
+    // 자리에) 오류를 낸다.
+    Result<void> CheckPluginPrefixes() noexcept {
+        const Span<const String> plugins = tool_.PluginNames();
+        Array<bool> named(tool_.TextMemory());
+        if (auto sized = named.TryResize(plugins.Size()); !sized) {
+            return sized;
+        }
+
+        for (usize index = 0; index < named.Size(); ++index) {
+            named[index] = false;
+        }
+
+        for (const TextCheckUse& use : uses_) {
+            const StringView plugin = plugins[use.root].View();
+            const TextSyncText& text = TextOf(use);
+            if (plugin.IsEmpty() || TextCheckFirstSegment(text.key.View()) == plugin) {
+                continue;
+            }
+
+            if (TextCheckFirstSegment(plugin) != plugin || !IsValidTextKey(plugin)) {
+                if (named[use.root]) {
+                    continue;
+                }
+
+                named[use.root] = true;
+                if (auto reported = Report(true, text.file.View(), text.line, text.column,
+                                           "the plugin name '{}' is not a text key segment "
+                                           "(letters, digits and '_'), so its text keys cannot "
+                                           "start with it; rename the plugin folder",
+                                           plugin);
+                    !reported) {
+                    return reported;
+                }
+
+                continue;
+            }
+
+            if (auto reported = Report(true, text.file.View(), text.line, text.column,
+                                       "text key '{}' must start with the plugin name '{}.'",
+                                       text.key.View(), plugin);
+                !reported) {
+                return reported;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 키마다 첫 자리에서 CommonText와 같은 원문·문장 조각을 경고로 낸다.
+    Result<void> CheckSources(const Array<usize>& order) noexcept {
+        // 엔진 루트의 CommonText 키(원문 byte 순)다.
+        Array<usize> commons(tool_.TextMemory());
+        for (usize index = 0; index < uses_.Size(); ++index) {
+            if (uses_[index].root == TextCheckEngineRoot &&
+                TextOf(uses_[index])
+                    .key.View()
+                    .StartsWith(TextCheckCommonPrefix, StringComparison::CaseSensitive)) {
+                if (auto pushed = commons.TryPushBack(index); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        algo::Sort(commons.View(), [this](usize left, usize right) noexcept {
+            const int compared = StringView::CompareBytes(TextOf(uses_[left]).source.View(),
+                                                          TextOf(uses_[right]).source.View());
+            return compared != 0 ? compared < 0 : left < right;
+        });
+
+        StringView previous;
+        bool any = false;
+        for (const usize index : order) {
+            const TextSyncText& text = TextOf(uses_[index]);
+            if (any && text.key.View() == previous) {
+                continue;
+            }
+
+            any = true;
+            previous = text.key.View();
+            if (auto common = CheckCommonSource(commons, text); !common) {
+                return common;
+            }
+
+            if (auto fragment = CheckFragment(text); !fragment) {
+                return fragment;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> CheckCommonSource(const Array<usize>& commons, const TextSyncText& text) noexcept {
+        if (text.key.View().StartsWith(TextCheckCommonPrefix, StringComparison::CaseSensitive)) {
+            return Result<void>::Success();
+        }
+
+        const usize position = algo::LowerBound(
+            commons.View(), text.source.View(), [this](usize index, StringView wanted) noexcept {
+                return StringView::CompareBytes(TextOf(uses_[index]).source.View(), wanted) < 0;
+            });
+        if (position == commons.Size() ||
+            TextOf(uses_[commons[position]]).source.View() != text.source.View()) {
+            return Result<void>::Success();
+        }
+
+        return Report(false, text.file.View(), text.line, text.column,
+                      "text '{}' has the same source as the common text '{}'; use CommonText",
+                      text.key.View(), TextOf(uses_[commons[position]]).key.View());
+    }
+
+    // 원문이 문장 조각으로 보이면(끝이 공백, 인자 없이 문자·숫자가 없음) 경고한다.
+    Result<void> CheckFragment(const TextSyncText& text) noexcept {
+        const StringView source = text.source.View();
+        if (TextCheckEndsWithSpace(source)) {
+            return Report(false, text.file.View(), text.line, text.column,
+                          "text '{}' looks like a sentence fragment: the source ends with white "
+                          "space; write whole sentences and put values in arguments",
+                          text.key.View());
+        }
+
+        auto read = outline_.Read(source);
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        // 서식 오류는 동기화 진단이 알린다.
+        if (read.Value().Failed() || !outline_.Arguments().IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        if (auto collected = CollectSourceLiterals(source, markup_, literals_); !collected) {
+            // 잘못된 UTF-8 원문은 lexer·동기화가 알린다.
+            if (collected.Error() == ErrorCode::InvalidArgument) {
+                return Result<void>::Success();
+            }
+
+            return collected;
+        }
+
+        if (HasLetterOrDigit(literals_.View())) {
+            return Result<void>::Success();
+        }
+
+        return Report(false, text.file.View(), text.line, text.column,
+                      "text '{}' looks like a sentence fragment: the source has no letters or "
+                      "digits; write whole sentences and put values in arguments",
+                      text.key.View());
+    }
+
+    // 언어 하나를 검사한다(7.7절 text-check (4)). 원문 파일을 합칠 수 없으면 거짓(나머지 언어도
+    // 같은 실패라 읽지 않는다).
+    Result<bool> CheckCulture(const CultureTag& culture) noexcept {
+        Array<StringView> folders(tool_.TextMemory());
+        if (auto listed = tool_.LocalizationFolders(folders); !listed) {
+            return Result<bool>::Failure(listed.Error());
+        }
+
+        auto inspected = InspectCultureFiles(
+            tool_.Files(), Span<const StringView>(folders.Data(), folders.Size()), culture);
+        if (!inspected) {
+            if (inspected.Error() != ErrorCode::AlreadyExists) {
+                return Result<bool>::Failure(inspected.Error());
+            }
+
+            // 원인(같은 키 다른 원문의 두 파일)은 동기화 진단이 알린다. 비교를 건너뛰었으면(lexer
+            // 오류) 그 진단이 없으므로 다시 돌리라고 안내한다.
+            ++errors_;
+            const StringView hint = compared_ ? StringView("see the errors above")
+                                              : StringView("fix the code text errors above and run "
+                                                           "text-check again to see the "
+                                                           "conflicting texts");
+            if (auto printed = tool_.Print(CommandletStream::Error,
+                                           "text-check: error: the source language files could "
+                                           "not be merged; {}\n",
+                                           hint);
+                !printed) {
+                return Result<bool>::Failure(printed.Error());
+            }
+
+            return Result<bool>::Success(false);
+        }
+
+        const TextCatalogInspection& inspection = inspected.Value();
+        if (auto reported = ReportInspection(culture, inspection); !reported) {
+            return Result<bool>::Failure(reported.Error());
+        }
+
+        if (auto counted = PrintCounts(culture, inspection); !counted) {
+            return Result<bool>::Failure(counted.Error());
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    // 진단이 앞 언어에서 이미 나왔는지 보고, 처음이면 기억한다. 원문 언어 파일은 언어마다 다시
+    // 읽으므로 그 진단은 언어마다 같다(한 번만 내고 센다).
+    Result<bool> FirstDiagnostic(const TextCatalogDiagnostic& diagnostic) noexcept {
+        StringBuilder<TextCheckMessageBytes> line(tool_.TextMemory());
+        line.AppendFormat(
+            "{}\n{}:{}\n{}\n{}",
+            diagnostic.severity == TextCatalogSeverity::Error ? StringView("E") : StringView("W"),
+            diagnostic.line, diagnostic.column, diagnostic.file.View(), diagnostic.message.View());
+        if (auto built = line.Status(); !built) {
+            return Result<bool>::Failure(built.Error());
+        }
+
+        const usize position =
+            algo::LowerBound(shownDiagnostics_.View(), line.View(),
+                             [](const String& shown, StringView wanted) noexcept {
+                                 return StringView::CompareBytes(shown.View(), wanted) < 0;
+                             });
+        if (position < shownDiagnostics_.Size() &&
+            shownDiagnostics_[position].View() == line.View()) {
+            return Result<bool>::Success(false);
+        }
+
+        String kept(tool_.TextMemory());
+        if (auto assigned = kept.TryAssign(line.View()); !assigned) {
+            return Result<bool>::Failure(assigned.Error());
+        }
+
+        if (auto inserted = shownDiagnostics_.TryInsert(Move(kept), position); !inserted) {
+            return Result<bool>::Failure(inserted.Error());
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    // 파일 진단(앞 언어와 같은 것은 빼고), 항목 검사 발견, 확정 전 낡은 항목을 낸다.
+    Result<void> ReportInspection(const CultureTag& culture,
+                                  const TextCatalogInspection& inspection) noexcept {
+        usize listedErrors = 0;
+        for (const TextCatalogDiagnostic& diagnostic : inspection.diagnostics) {
+            const bool error = diagnostic.severity == TextCatalogSeverity::Error;
+            listedErrors += error ? 1 : 0;
+            auto first = FirstDiagnostic(diagnostic);
+            if (!first) {
+                return Result<void>::Failure(first.Error());
+            }
+
+            if (!first.Value()) {
+                continue;
+            }
+
+            if (auto reported = Report(error, diagnostic.file.View(), diagnostic.line,
+                                       diagnostic.column, "{}", diagnostic.message.View());
+                !reported) {
+                return reported;
+            }
+        }
+
+        // 상한을 넘어 목록에 없는 진단도 끝줄 개수에 센다(오류와 경고 모두).
+        if (inspection.omittedDiagnostics != 0) {
+            const usize omittedErrors = inspection.errorCount - listedErrors;
+            errors_ += omittedErrors;
+            warnings_ += inspection.omittedDiagnostics - omittedErrors;
+            if (auto printed =
+                    tool_.Print(CommandletStream::Error,
+                                "text-check {}: {} more translation file diagnostics are not "
+                                "shown\n",
+                                culture.View(), inspection.omittedDiagnostics);
+                !printed) {
+                return printed;
+            }
+        }
+
+        for (const TextFindingInspection& finding : inspection.findings) {
+            const TextEntryInspection& entry = inspection.entries[finding.entry];
+            if (auto reported = Report(finding.severity == TextCatalogSeverity::Error,
+                                       inspection.files[entry.file].View(), entry.textLine,
+                                       entry.textColumn, "{}", finding.message.View());
+                !reported) {
+                return reported;
+            }
+        }
+
+        for (const TextEntryInspection& entry : inspection.entries) {
+            if (entry.status != TextEntryStatus::Unaccepted || !entry.stale) {
+                continue;
+            }
+
+            if (auto reported =
+                    Report(false, inspection.files[entry.file].View(), entry.line, entry.column,
+                           "text '{}' was edited on an old source and is not "
+                           "accepted; check it against the new source and run "
+                           "text-accept",
+                           entry.key);
+                !reported) {
+                return reported;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 언어의 개수 줄을 낸다(7.7절 text-check 개수 줄).
+    Result<void> PrintCounts(const CultureTag& culture,
+                             const TextCatalogInspection& inspection) noexcept {
+        Array<bool> translated(tool_.TextMemory());
+        if (auto sized = translated.TryResize(inspection.sources.Size()); !sized) {
+            return sized;
+        }
+
+        for (usize index = 0; index < translated.Size(); ++index) {
+            translated[index] = false;
+        }
+
+        // 중복 키(Duplicate 항목이 하나라도 있는 키)는 그 키의 항목을 모두 합쳐 하나로 센다.
+        const Array<TextEntryInspection>& entries = inspection.entries;
+        Array<StringView> duplicates(tool_.TextMemory());
+        for (const TextEntryInspection& entry : entries) {
+            if (entry.status == TextEntryStatus::Duplicate) {
+                if (auto pushed = duplicates.TryPushBack(entry.key); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        algo::Sort(duplicates.View(), [](StringView left, StringView right) noexcept {
+            return StringView::CompareBytes(left, right) < 0;
+        });
+
+        usize duplicateKeys = 0;
+        for (usize index = 0; index < duplicates.Size(); ++index) {
+            const bool repeat = index != 0 && duplicates[index - 1] == duplicates[index];
+            if (!repeat) {
+                duplicates[duplicateKeys] = duplicates[index];
+                ++duplicateKeys;
+            }
+        }
+
+        if (auto sized = duplicates.TryResize(duplicateKeys); !sized) {
+            return sized;
+        }
+
+        usize current = 0;
+        usize stale = 0;
+        usize unaccepted = 0;
+        usize rejected = duplicateKeys;
+        for (const TextEntryInspection& entry : entries) {
+            const bool usable = entry.status == TextEntryStatus::Current ||
+                                entry.status == TextEntryStatus::Stale ||
+                                entry.status == TextEntryStatus::Unaccepted;
+            if (usable && entry.source != IndexNone) {
+                translated[entry.source] = true;
+            }
+
+            const usize position = algo::LowerBound(
+                duplicates.View(), entry.key, [](StringView key, StringView wanted) noexcept {
+                    return StringView::CompareBytes(key, wanted) < 0;
+                });
+            if (position < duplicates.Size() && duplicates[position] == entry.key) {
+                continue;
+            }
+
+            if (entry.findingErrors != 0 || entry.status == TextEntryStatus::Rejected ||
+                entry.status == TextEntryStatus::UnknownKey ||
+                entry.status == TextEntryStatus::SourceRejected) {
+                ++rejected;
+                continue;
+            }
+
+            current += entry.status == TextEntryStatus::Current ? 1 : 0;
+            stale += entry.status == TextEntryStatus::Stale ? 1 : 0;
+            unaccepted += entry.status == TextEntryStatus::Unaccepted ? 1 : 0;
+        }
+
+        usize fresh = 0;
+        for (const bool done : translated) {
+            fresh += done ? 0 : 1;
+        }
+
+        return tool_.Print(CommandletStream::Output,
+                           "text-check {}: {} texts, current {}, stale {}, new {}, unaccepted {}, "
+                           "rejected {}, waived {}\n",
+                           culture.View(), inspection.sources.Size(), current, stale, fresh,
+                           unaccepted, rejected, usize(0));
+    }
+
+    TextToolCommand tool_;
+    Array<CultureTag> cultures_;
+    bool culturesGiven_ = false;
+    bool invariants_ = false;
+    // 번역 파일을 코드와 비교했는지다(lexer 오류면 건너뛴다).
+    bool compared_ = false;
+    Array<TextCheckUse> uses_;
+    // 앞 언어에서 낸 파일 진단(정렬 — FirstDiagnostic)이다.
+    Array<String> shownDiagnostics_;
+    Array<char32_t> literals_;
+    RichTextMarkup markup_;
+    TextPatternOutline outline_;
+    usize errors_ = 0;
+    usize warnings_ = 0;
+};
+
+} // namespace
+
+Result<int32> RunTextCheckCommand(void*, Span<const StringView> args,
+                                  CommandletOutput& output) noexcept {
+    if (output.write == nullptr) {
+        return Result<int32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TextCheckCommandRun run(output);
+    return run.Run(args);
+}
+
+} // namespace rocks

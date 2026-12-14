@@ -782,12 +782,12 @@
 
 ### 32.42 EI6c4b 상세 — 조율 정정(개정 276)
 
-2026-12-15 코드 확인: reload는 World Tick 안의 스크립트 프레임 끝 엔진 단계(`EngineStage::ScriptFrameEnd` → `ScriptWorldSubsystem::RunFrameEnd` → `ApplyPendingReload` — 그 프레임의 파괴 정리 뒤, `HookScope` 안이라 `hookDepth_` 1)나 `BindWorld`에서 적용되므로 c3 `EndActorsForRegeneration`이 Busy다. `ReloadModulesIn`은 `ReloadClasses`가 돌아온 뒤에야 모듈 표와 R1 클래스 기록의 `module`을 새 revision으로 옮긴다(그 전에 스크립트가 R1 클래스 객체를 만들면 옛 링크로 붙는다). 옛 링크는 `retired_`로 가서 `SettleReload`까지 산다. `ForgetInstance`를 두 번 불러도 둘째는 할 일이 없다(`Detach`는 붙지 않은 번호에 Success). 32.40절을 아래로 정정한다(권장안으로 확정).
+2026-12-15 코드 확인: reload는 World Tick 안의 스크립트 프레임 끝 엔진 단계(`EngineStage::ScriptFrameEnd` → `ScriptWorldSubsystem::RunFrameEnd` → `ApplyPendingReload` — 그 프레임의 파괴 정리 뒤, `RunEngineStage`는 `HookScope`를 열지 않아 Tick의 `hookDepth_` 그대로 — EI6c4d 정정)나 `BindWorld`에서 적용되므로 c3 `EndActorsForRegeneration`이 Busy다. `ReloadModulesIn`은 `ReloadClasses`가 돌아온 뒤에야 모듈 표와 R1 클래스 기록의 `module`을 새 revision으로 옮긴다(그 전에 스크립트가 R1 클래스 객체를 만들면 옛 링크로 붙는다). 옛 링크는 `retired_`로 가서 `SettleReload`까지 산다. `ForgetInstance`를 두 번 불러도 둘째는 할 일이 없다(`Detach`는 붙지 않은 번호에 Success). 32.40절을 아래로 정정한다(권장안으로 확정).
 
 - **c4b-D1 프레임 끝 안전 지점(c3-D3 정정):** World가 스크립트 프레임 끝 엔진 단계를 도는 동안 그 단계의 hook 깊이를 둔다(`frameEndHookDepth_`). `EndActorsForRegeneration`은 Tick·hook 안이어도 그 깊이와 같으면(단계 자신 — 안의 hook은 더 깊다) 받는다. 그 밖의 Tick·hook 안은 지금처럼 Busy다.
 - **c4b-D2 순서(c4-D5 2 정정 — 등록을 옮기지 않는다):** 등록을 VM 계획 앞으로 옮기면 모든 R2 reload의 되돌리기가 바뀐다. 대신 재생성 집합을 판정에서 정한다: 기반이 바뀌고 instance가 있는 클래스를 표시하고, **기록 사슬에 표시한 클래스가 있는 instance 전부**(VM `HasInstancesOf`가 세는 것과 같다 — 파생 포함)가 재생성 집합이고 첫 VM 계획의 떠날 instance다. 등록 때 엔진 배치가 바뀐 클래스의 instance(집합 밖이면)를 더한다(VM은 그들을 거부하지 않는다). 첫 계획은 검사다: 재생성 시작(Capture → 값 보관 → End → ForgetInstance) 뒤 **언제나** 떠날 것 없이 계획을 다시 세워 그 계획을 적용한다. 종료 hook이 바뀐 클래스의 객체를 새로 만들면(이벤트 블록·쓰기 대기열 자리를 잡지 않은 instance) 실패로 보고 되살린다(c4-D6).
 - **c4b-D3 재생성 끝의 자리(c4-D5 6 정정):** `Spawn` 이후(새 객체 생성 — Awake·Enable 스크립트가 돈다)는 `ReloadModulesIn`의 모듈 확정·캡처 대상 이동 뒤, `SettleReload` 앞에서 한다(보관 값의 옛 링크가 `retired_`로 산다). 되살리기(c4-D6)는 `fail` 정리(더한 모듈·묶음 되돌리기) 뒤 같은 경로를 옛 revision으로 밟는다. 재생성 작업은 `ReloadModulesIn`이 쥐고 `ReloadClasses`에 넘긴다(공유 요청 — `step`이 있으면 넘기지 않는다, c4c).
-- **c4b-D4 처리기 모양(c4-D4 정정):** `ScriptRegenerationHandler`(`ScriptRuntime/ScriptRegeneration.h`) — `Capture(objects)`·`End(objects)`는 묶음, `Spawn(old) → fresh`·`Restore(old, fresh, pairs)`·`Finish(fresh)`·`Discard(fresh)`는 객체 하나씩(객체마다 잃을 수 있다), `Reset()`. `pairs`는 지금까지 만든 (옛, 새) 쌍 전부다(`ScriptRegenerationPair`). `Capture` 실패는 아무것도 바꾸지 않은 거부다(Unsupported — 문구에 원인). `ScriptRuntime::SetRegenerationHandler(handler)`(null이면 뗀다).
+- **c4b-D4 처리기 모양(c4-D4 정정):** `ScriptRegenerationHandler`(`ScriptRuntime/ScriptRegeneration.h`) — `Capture(objects)`·`End(objects)`는 묶음, `Spawn(old) → fresh`·`Restore(old, fresh, pairs)`·`Finish(fresh)`·`Discard(fresh)`는 객체 하나씩(객체마다 잃을 수 있다), `Reset()`. `pairs`는 지금까지 만든 (옛, 새) 쌍 전부다(`ScriptRegenerationPair`). `Capture` 실패는 아무것도 바꾸지 않은 거부다(Actor가 아닌 객체는 Unsupported, 그 밖은 처리기 오류 그대로 — 문구에 원인, EI6c4d 정정). `ScriptRuntime::SetRegenerationHandler(handler)`(null이면 뗀다).
 - **c4b-D5 ScriptWorld 처리기:** `ScriptSession`이 `ScriptWorldRegeneration`(비공개)을 쥐고 `SetWorldCallbacks(world)`에서 그 World로 둔다(null이면 뗀다 — `ScriptWorldSubsystem`은 바꾸지 않는다). `Capture`는 c3 기록을 객체마다 만들고 이 World의 Actor가 아니면(StaleHandle — component 등) Unsupported, `End`는 `EndActorsForRegeneration`, `Spawn`은 기록의 TypeId로 `SpawnActorForRegeneration`, `Restore`는 묶음 쌍과 옛 root → 새 root를 옮김 표로 `RestoreActorRegeneration`, `Finish`는 `FinishSpawning`, `Discard`는 Constructed 새 Actor를 `EndActorsForRegeneration`으로 끝낸다(실패는 Error 로그).
 - **c4b-D6 참조 교체 표:** VM `RemapObjects`의 from은 옛 객체의 instance 열쇠(`instances_` key — 끝난 객체의 `ToVm`에 기대지 않는다), to는 새 객체의 `ToVm`이다. `ReplaceReferences`·`RemapObjects`·`RemapInitialRefValues` 실패는 Error 로그다(만든 객체는 둔다 — c4-D6).
 - **c4b-D7 받을 조건과 문구(c4-D1):** 편집 데이터 빌드(`ROCKS_WITH_EDITOR_DATA`), 처리기, 공유 요청 아님. 아니면 지금 문구("… needs an R3 reload (EI6c) while it has N live objects") 뒤에 빠진 조건을 붙인 Unsupported다("; regenerating them needs a regeneration handler (bind the script session to a World)" · "… an editor data build" · "… is not supported in a shared type-registry reload yet (EI6c4c)"). 소유 component는 지금처럼 거부다(c5).
@@ -823,3 +823,55 @@
 - **c4c-D6 고아 등록 해제 순서(기존 버그 정정):** 등록 runtime이 먼저 떠나며 넘긴 기록은 클래스 목록의 끝부터 쌓이므로(파생·의존자가 앞) `UnregisterOrphans`는 앞에서부터 푼다. 뒤에서 풀면 기반이 파생보다 먼저라 Busy였다(한 모듈에 기반·파생이 있고 등록 runtime이 먼저 떠난 경우 — 기존 시험은 클래스 하나였다).
 - 시험: `ScriptWorld_RegenerationRefusesSpawnWhileEnding`(옛 `RollsBackWhenEndSpawns`를 바꿈), `ScriptWorld_ShareRegenerationRebasesBothWorlds`(두 World 재생성·보고 합·lead 먼저 떠남·등록 모두 풀림), `ScriptWorld_ShareRegenerationRollsBackWhenInnerRefuses`. 공유 시험은 session을 거치지 않고 `ScriptTypeShare::ReloadModules`를 직접 부른다(session의 공유 요청 경로는 아직 없다 — runtime 단독 `ReloadModules`를 부른다).
 - 리뷰(EI6c4a·c4b, 2026-12-15) 지적은 EI6c4d(리뷰 반영)로 다룬다: 사라진 instance의 null 블록 해제, 종료 hook이 만든 지연 이벤트 블록, `$init`이 복원 값을 덮음, 값 타입 revision, 재생성 집합 검사 비용, 버린 새 Actor를 가리키는 부착, 로그·Capture 오류·문서 정정, 빠진 시험.
+
+### 32.46 EI6c4d — EI6c4a·c4b 리뷰 반영(개정 280)
+
+리뷰(2026-12-15, 리뷰어 하나 — 647b0b0d2·2488af997·3ec57048e) 반영이다. 결정은 권장안으로 확정했다.
+
+- **c4d-D1 사라진 instance의 이벤트 블록(must):** 재생성 시작 뒤 사라진 instance 몫의 새 블록은 놓고 null로 둔다. 거부 정리(`refuse`)는 null을 건너뛴다(전에는 null을 해제해 크래시 — 엔진 배치 변경 instance에 블록이 있고 시작 뒤 실패할 때).
+- **c4d-D2 종료 hook이 만든 이벤트 블록(must):** 재생성 시작 뒤 남는 instance 중 바뀌는 클래스(준비의 옛 기록)이고 블록이 있는데 새 블록이 없는 것(종료 hook이 처음 구독·바인딩해 옛 기록으로 지연 생성)도 새 revision 블록을 만든다(옮길 블록 열쇠는 HashSet). 실패는 등록을 걷고 거부한다.
+- **c4d-D3 `$init`과 값 복원(must):** 재생성 끝은 캡처하지 않은 클래스(NeedsInit·reload 뒤 캡처 실패)면 `RunInit`을 먼저 돌리고(새 필드 초기값) 그 위에 값을 되쓴다. instance에 `initialized`를 두어 Awake의 `Initialize`가 다시 돌리지 않는다(전에는 Awake의 `$init`이 되쓴 값을 덮었다). `RunInit` 실패는 그 객체를 잃는다. 시험은 없다: 소스 Sparks의 필드 초기값은 상수만 허용해 NeedsInit은 bytecode 패치·instance 메모리 예산으로만 생긴다(World 시험에서 만들 수 없다 — 후속 c5 시험 묶음에서 VM 예산 주입을 검토).
+- **c4d-D4 재생성 집합 검사 비용(should):** 집합 표지는 `InstanceState.regenerating`(거부 정리가 지운다)이고 VM `PlanReload`의 떠날 instance 판정은 bit 표다(`HasInstancesOf`가 instance마다 leaving 전체를 돌던 것을 없앴다).
+- **c4d-D5 버린 새 객체를 가리키는 부착(should):** `Restore`의 `pairs`는 그때까지 만든 쌍이라 뒤 객체가 `Restore`·`Finish`에서 실패해 버려지면 앞 객체의 부착·owner가 버린 새 Actor를 가리킬 수 있다. 정한다: 잃은 객체를 가리키던 엔진 상태는 끝난 Actor(stale)를 가리킨다 — 옛 Actor를 가리키는 것과 결과가 같다(둘 다 끝났다). 잃은 객체는 Error 로그로 알린다.
+- **c4d-D6 값 타입 revision(should, 조건부):** 값 타입(enum·struct) 새 revision은 클래스 판정 전에 등록되므로 종료 hook이 Sparks struct 값을 엔진 쪽에 만들면 새 revision lease를 쥘 수 있다. 그러면 그 뒤 거부의 `RevertRevision`이 Busy로 Fatal이다(원인 로그). 경로가 실제로 lease를 잡는지 확인하지 못했다 — EI6c5에서 값 타입 lease를 잡는 엔진 경로를 조사해 막거나(종료 동안 값 타입 생성 거부) 순서를 바꾼다.
+- **c4d-D7 로그·처리기 오류:** 잃은 객체 로그에 옛 객체 번호를 넣는다(Entity는 World 처리기가 안다 — c4-D6 문구 정정). `Capture`의 StaleHandle 밖 오류는 그대로 돌려준다(c4b-D4 문구 정정).
+- **c4d-D8 값 보고 로그:** 재생성이 있으면 적용 로그 뒤 한 줄로 값 보고(moved·converted·lost·held)를 낸다(인자 수 상한 때문에 적용 로그와 나눈다).
+- 문서 정정: 32.42절의 `hookDepth_` 1(실제는 Tick의 깊이), c4b-D4 `Capture` 오류.
+- 남은 빠진 시험(후속 — c5 시험 묶음): 엔진 배치 변경 재생성(성공·블록 있는 되살리기 — Sparks 클래스는 엔진 배치를 바꿀 소스 수단이 interface 구현 표뿐이라 c5의 component 구성 변경과 함께), VM 적용·재계획 실패 되살리기(공유 사슬 거부로 같은 경로를 시험한다 — 32.45절), Awake fault 격리, Spawn·Restore·Finish 실패의 Discard·`regenerationLost`, 부모 부착 유지, 종료 hook의 이벤트 구독, 편집 데이터 빌드 아님 문구, c4a golden의 오류 경우(붙지 않은 instance, 실행 중 save·restore).
+
+### 32.47 EI6c5 상세 — 소유 component와 Actor graph 재생성(개정 281)
+
+2026-12-15 코드·UE 확인:
+
+- 판정(`ScriptReloadClasses.cpp` judge)은 instance가 있는 클래스가 소유 component를 가지면(옛·새 어느 쪽이든) 무엇이 바뀌었든 Unsupported다. 소유 component 구성(SubobjectGuid·타입·부착·flags)은 엔진 subobject 표라서 `TypeLease::HasSameObjectLayout`(수·`SameSubobject`)이 배치 변경으로 본다 — 등록 뒤 배치 검사가 이미 재생성 집합으로 보낼 수 있다.
+- 재생성 처리기(`ScriptWorldRegeneration::Capture`)는 World Actor만 받는다. Sparks component instance가 집합에 들면(그 클래스의 기반 변경) Unsupported다.
+- 선언 subobject는 Outer = 소유 객체, 출처 `ObjectOrigin::ClassSubobject`이고, 새 Actor 생성(`ConstructionContext::CreateDeclaredSubobjects`)이 새 revision 표대로 새로 만든다. 살아 있는 객체의 선언 subobject를 SubobjectGuid로 읽는 공개 API는 없다(`ConstructionContext::DeclaredSubobject`는 공개 전 객체만, `ObjectRegistry::ClearSubobjectField`는 쓰기).
+- Sparks component 클래스는 자기 소유 component를 선언할 수 없다("must not declare owned components of its own"). 엔진 component는 C++ 선언 subobject를 가질 수 있다.
+- UE 5.8: `ReplaceActorHelper`(`KismetReinstanceUtilities.cpp` 2600행대)는 옛 Actor의 생성 component를 버리고(`DestroyConstructedComponents`) `UEngine::CopyPropertiesForUnrelatedObjects`(`UnrealEngine.cpp` 18589행)로 옮긴다. 그 함수는 옛 객체 아래 subobject를 중첩까지 모아(`GetObjectsWithOuter` — `IncludeNestedObjects`) **옛 Outer 기준 경로 이름**(`GetPathName(OldObject)`)으로 새 subobject와 짝 짓고 값을 복사하며, 짝을 교체 표(`OptionalReplacementMappings`)에 넣어 참조를 새 subobject로 돌린다.
+
+결정:
+
+- **c5-D1 판정:** 소유 component 일괄 거부를 없앤다. 구성이 같으면 instance 제자리 R2다(생성 인자 변경은 새 객체부터 — SL 필드 초기값 규칙과 같다). 구성이 바뀌면 배치 변경이라 기존 배치 경로로 재생성 집합이다(받을 조건은 c4-D1과 같다).
+- **c5-D2 Actor graph 단위:** 재생성 집합에 넣는 instance가 선언 subobject(출처 ClassSubobject)면 Outer 사슬을 출처가 ClassSubobject가 아닌 첫 객체(뿌리)까지 올라가 뿌리를 대신 넣는다. 뿌리 클래스가 바뀌지 않았어도 지금 revision으로 새로 만든다(UE도 Actor를 통째로 다시 만든다). 뿌리가 이 runtime의 Sparks instance가 아니면 Unsupported("… is owned by an object that is not a Sparks object of this runtime"). 실행 중 더한 component(출처가 ClassSubobject가 아님)는 c5c 전까지 처리기 `Capture`가 Unsupported이고 문구에 c5c를 적는다.
+- **c5-D3 부분 목록:** 뿌리를 집합에 넣을 때 그 선언 subobject를 펼친 표 순서로 읽어 부분(part) 목록(부모 부분 번호 — 뿌리면 없음, SubobjectGuid, 타입, 옛 handle)을 만들고 엔진 component의 중첩 선언 subobject도 너비 우선으로 더한다. 이 runtime의 Sparks instance인 부분은 instance 표지(`regenerating`)를 켠다 — 시작 전 생존 수 비교·이벤트 블록 옮기기가 뿌리와 같이 본다. 목록은 집합에 넣을 때(시작 전) 만든다.
+- **c5-D4 값과 짝:** 시작(`BeginRegeneration`)은 Sparks 부분의 VM 값을 뿌리와 함께 보관하고 종료 뒤 뗀다. 끝(`FinishRegeneration`)은 새 뿌리를 만든 뒤 새 선언 subobject를 같은 순서로 읽어 (짝 지은 부모, SubobjectGuid, 같은 타입)으로 새 부분과 짝 짓는다(UE는 경로 이름 — Rocks는 이름을 바꿔도 남는 SubobjectGuid). 같은 Guid라도 타입이 바뀌면 짝이 아니다(참조 칸의 기대 타입을 깨지 않게). 짝이 있고 둘 다 Sparks instance면 뿌리와 같은 규칙(캡처하지 않은 클래스는 `$init` 먼저, `initialized`, 값 되쓰기)이다. 짝이 없는 옛 부분(삭제·타입 변경)은 보관 값을 놓고 버린 부분으로 센다. 부분 값 되쓰기 실패는 그 부분 값만 잃는다(원인 로그 — 뿌리는 잃지 않는다).
+- **c5-D5 참조:** 짝 지은 부분 (옛, 새)을 묶음 쌍에 더한다: 처리기 `Restore` 쌍(다른 Actor component가 붙어 있던 옛 component → 새 component), 엔진 `ReplaceReferences`, VM `RemapObjects`(Sparks 부분), 캡처 초기값. 짝 없는 옛 부분을 가리키던 참조는 끝난 객체를 가리킨다(stale — UE도 같다).
+- **c5-D6 보고:** `ScriptReloadReport::regeneratedParts`(짝 지은 부분)·`regenerationDroppedParts`(버린 옛 부분)를 더하고 재생성 로그 줄에 붙인다.
+- **c5-D7 Core 읽기:** `ObjectRegistry::ReadDeclaredSubobjects(access, owner, Span<DeclaredSubobjectValue> out) → Result<usize>` — 펼친 subobject 표 순서의 (SubobjectGuid, 소유 필드 값 — null이면 null)을 out에 쓰고 수를 돌려준다. 표가 없는 타입은 0이다. 오류: owner handle 규칙(Resolve), 타입 조회, out이 표보다 작음(InvalidArgument). 바꾸지 않는다.
+- **c5-D8 나눔:**
+  - EI6c5a — c5-D1–D7: Core 읽기, 판정, graph 단위, 부분 값·짝·참조, 보고.
+  - EI6c5b — 엔진 반사 필드 복사(Actor와 짝 지은 component — UE `CopyPropertiesForUnrelatedObjects` 대응, 상세는 그 단계 스펙).
+  - EI6c5c — 실행 중 더한 component(c-D5 — 새 Actor로 다시 만들기·값·부착·쌍).
+  - EI6c5d — 다른 객체의 native handle(Actor `owner_`·`instigator_`, Component `owner_`) 옮기기.
+  - EI6c5e — 값 타입 revision과 종료(c4d-D6), 남은 시험 묶음(32.46절).
+- **시험(c5a):** Core — 표 순서·Guid·null 필드, 표 없는 타입 0, out 모자람, 끝난 owner. ScriptWorld(`ScriptWorldComponentRegenerationTests.cpp`) — 소유 component가 있는 Actor의 필드 추가는 제자리(재생성 0, 같은 handle), 소유 component 추가는 재생성(옛 component 짝·Sparks 값 이동·다른 Actor 참조가 새 component로·새 component 기본값·보고), 소유 component 삭제는 버린 부분 1, Sparks component 클래스 기반 변경은 소유 Actor 재생성(Actor 클래스 그대로·component 값 이동).
+
+### 32.48 EI6c4e — EI6c4c·c4d 리뷰 반영(개정 282)
+
+리뷰(2026-12-15, 리뷰어 하나 — 0af7ba5f3·8fb1cb052) 반영이다. must는 없었다. 결정은 권장안으로 확정했다.
+
+- **c4e-D1 `$init` fault:** 재생성 끝의 `RunInit`이 fault로 끝나도(Result 성공·결과 Faulted) 그 객체를 잃는다(Discard·`regenerationLost` — 보통 생성의 `Initialize` fault가 생성 실패인 것과 같다). 잃은 객체 로그는 "… raised a script fault"다. c4d-D3 문구의 "실패"는 fault를 포함한다.
+- **c4e-D2 넘긴 기록의 runtime:** `KeepRetired`가 넘기는 옛 기록은 떠난 runtime을 가리키지 않는다 — 클래스 기록의 `runtime`(null)·`captured`(거짓), 필드 기록·struct 상자 멤버의 `runtime`(null)·`keyPath`·`keyName`(빈 글자 — runtime key 저장소), 이벤트 기록의 key(빈 글자)다. 고아 넘기기(32.22절)와 같은 규칙이고, 그 기록을 쓰는 연산은 공유 번호로 살아 있는 runtime의 기록을 찾는다(c4c-D5 보충).
+- **c4e-D3 `ReleaseKept` 되풀이:** 클래스 기록을 놓으면 그 필드의 struct lease가 풀려 struct revision이 회수될 수 있으므로 놓은 것이 없을 때까지 되풀이한다.
+- **c4e-D4 종료 동안 새로 더한 클래스:** 이번 reload가 새로 더한 클래스(옛 기록이 없다)는 종료 앞에 등록되므로 그 새 기록도 `frozen`에 넣는다(엔진 관찰자가 TypeId로 만들면 lease가 거부 되돌리기의 등록 해제를 Busy로 막는다).
+- 남은 빠진 시험(c5e 묶음에 더한다): `RunInit` fault(예산 주입), 넘긴 struct·enum 기록 회수(다른 World가 옛 struct revision 값을 쥔 채 lead가 먼저 떠남), c4c-D6 앞에서부터 해제의 struct·enum 단계(담는 struct와 멤버 struct가 한 모듈).

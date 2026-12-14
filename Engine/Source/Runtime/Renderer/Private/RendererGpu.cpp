@@ -7320,6 +7320,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     volumetricFogHistoryEntry != nullptr &&
                         !volumetricFogHistoryEntry->conservativeDepth.IsNull(),
                     fogConstants);
+                // 반사·sky capture는 삼선형이다(43.5g절 BW6a — UE RenderingReflectionCaptureMask).
+                if (view.reflectionCapture || view.skyLightCapture) {
+                    fogConstants.volumetricFogTemporal.w = 0;
+                }
             }
 
             if (auto set = fogBlock.Value()->SetStruct(fogConstants); !set) {
