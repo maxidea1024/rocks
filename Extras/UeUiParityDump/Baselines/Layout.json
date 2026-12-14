@@ -1,0 +1,48 @@
+{
+  "engine": "5.8.4",
+  "changelist": 58902052,
+  "sceneHash": "04c3720959db8815f9d210a7e398167211f5259f42ed44ca63536e642eb741e8",
+  "dumpHash": "0ff55dd8b40738301fa091a6ea8fef5cd2a3d9b1da8052baf511244b83a62e72",
+  "date": "2026-12-15",
+  "scenes": [
+    {
+      "id": "StackAutoFillMax",
+      "layout": [
+        {
+          "node": "auto",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "fill1",
+          "x": 0,
+          "y": 20,
+          "w": 100,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "fill2",
+          "x": 0,
+          "y": 80,
+          "w": 100,
+          "h": 50,
+          "scale": 1
+        },
+        {
+          "node": "stack",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 200,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    }
+  ]
+}

@@ -34,7 +34,7 @@ constexpr Vec2 DragEmptyPoint{100, 250};
 constexpr Vec2 DragOutsidePoint{-50, 100};
 constexpr Vec2 DragTestDecoratorSize{40, 20};
 
-// 순서를 기록하는 글자 목록이다(예 "Eo Ei Di Do Li Lo X").
+// 순서를 기록하는 글자 목록이다(예 "Ei Eo Di Do Li Lo X").
 struct DragLog {
     explicit DragLog(Allocator& allocator) noexcept : text(allocator) {
     }
@@ -488,7 +488,8 @@ TEST(UiFramework_DragStartReleasesCaptureAndHover) {
     REQUIRE(bench.Pointer(PointerEventType::Up, DragPressPoint));
 }
 
-// Enter는 바깥부터, Leave는 안쪽부터다. Over는 안쪽부터 bubble해 응답에서 멈추고 커서가 그 결과다.
+// Enter·Leave 모두 안쪽부터다(UE SlateApplication.cpp 5897행, 29장). Over는 안쪽부터 bubble해
+// 응답에서 멈추고 커서가 그 결과다.
 TEST(UiFramework_DragEnterOverLeave) {
     DragBench bench;
     REQUIRE(bench.Make());
@@ -496,7 +497,7 @@ TEST(UiFramework_DragEnterOverLeave) {
     bench.log.text.Clear();
     bench.outer->over = DragOverReply::Accept;
     REQUIRE(bench.Pointer(PointerEventType::Move, DragInnerPoint));
-    CHECK(bench.log.text.View() == "Eo Ei");
+    CHECK(bench.log.text.View() == "Ei Eo");
     CHECK(bench.inner->overs == 1 && bench.outer->overs == 1);
     CHECK(bench.operation->dragged == 1);
     CHECK(bench.app.QueryMouseCursor(DragInnerPoint) == input::MouseCursor::Arrow);
@@ -769,7 +770,7 @@ TEST(UiFramework_DragInvalidHitGridAndDecoratorResize) {
     CHECK(bench.log.text.IsEmpty() && bench.app.IsDragging(0));
     REQUIRE(bench.Paint());
     REQUIRE(bench.Pointer(PointerEventType::Move, DragInnerPoint + Vec2{1, 0}));
-    CHECK(bench.log.text.View() == "Eo Ei");
+    CHECK(bench.log.text.View() == "Ei Eo");
 
     const Vec2 grown{80, 30};
     bench.operation->resizeTo = grown;

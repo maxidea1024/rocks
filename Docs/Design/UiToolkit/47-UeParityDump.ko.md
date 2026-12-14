@@ -1,6 +1,6 @@
 ## 47. UE 실행 기준값 덤프(UP — UD6, UT1 판정)
 
-- 상태: 개정 2(2026-12-14 — 설계 리뷰 반영). 바뀐 점:
+- 상태: 개정 4(2026-12-15 — UP0 구현 리뷰 반영: 커서 포인터 번호, 창 크기를 DPI로 고정, 사용자별 상태 줄, UE 창 초점을 `window`로 따로 표시, probe 키 기본 동작, 해시는 작업 폴더 복사본·실행 인자 포함, 끌기 들어옴 순서). 개정 3(2026-12-14 — UP0 구현 반영: 키 단계를 `keyDown`·`keyUp`으로 나눔, 단계 구분 정의, UE 창 초점 대응, 사용자를 미리 만들지 않음, 실제 파일 목록). 개정 2(2026-12-14 — 설계 리뷰 반영). 바뀐 점:
   - 포인터 입력은 `Process*` 경로로 보낸다.
   - 창 DPI를 고정한다.
   - UE 프로젝트를 `Extras/`로 옮긴다.
@@ -49,7 +49,7 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 | `Extras/UeUiParityDump/Scenes/*.json5` | 장면 정의의 단일 원본(47.3절). 사람이 고치므로 JSON5다. |
 | `Extras/UeUiParityDump/Baselines/*.json` | 덤프 결과 원본(도구가 쓴다). 머리에 판·CL·해시를 담는다(47.4절). |
 | `Programs/Rocks.Tooling.Checks/UeUiParityTables.cs` | 생성기와 신선도 검사(47.5절). 선례 `CldrTables`·`MathTables`다. |
-| `Programs/Rocks.ToolTests` 하위 명령 | `ue-ui-parity-dump`(덤프 실행, 47.4절), `ue-ui-parity-tables [--write]`(생성) |
+| `Programs/Rocks.ToolTests` 하위 명령 | `ue-ui-parity-dump`(덤프 실행, 47.4절 — `UeUiParityDump.cs`), `ue-ui-parity-tables [--write]`(생성) |
 | `Engine/Source/Runtime/UiFramework/Tests/UeParity/` | Rocks 시험(47.5절) |
 
 - UE 프로젝트는 저장소 안에서 빌드하지 않는다. 덤프 명령이 프로젝트를 작업 폴더(기본 `%LOCALAPPDATA%/Rocks/out/UeUiParityDump`)에 복사해 빌드·실행한다. `Binaries`·`Intermediate`·`Saved`가 저장소에 생기지 않는다.
@@ -86,24 +86,44 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 모든 장면은 창 하나로 돈다. 레이아웃 장면도 같다. 레이아웃·라우팅·초점이 같은 기하에서 나와야 하기 때문이다.
 
 - UE 쪽:
-  - 창 위치는 화면 (0, 0)이다. DPI는 고정한다(47.1절).
+  - 창 위치는 화면 (0, 0)이다. DPI는 고정한다(47.1절). 창 크기는 `AdjustInitialSizeAndPositionForDPIScale(false)`로 만들고 OS 픽셀 크기를 `장면 크기 × dpi`로 정한다. 만든 뒤 `GetClientSizeInScreen() / dpi`가 장면 크기와 다르면 실패한다. 덤프하는 기계의 모니터 DPI가 섞이지 않게 하기 위해서다(`SWindow.cpp` 335–366행).
+  - 마우스 사건의 포인터 번호는 `FSlateApplication::CursorPointerIndex`다(실제 마우스 경로 `SlateApplication.cpp` 5280행). capture와 커서 상태가 그 번호에 걸린다.
   - 그리기는 prepass를 포함하는 경로로 한다. 순서: `ProcessWindowInvalidation` → `SlatePrepass(앱 배율 × 고정 DPI)` → `PaintWindow`. 이것이 `PrepassWindowAndChildren`·`PrivateDrawWindows`와 같은 순서다.
 - Rocks 쪽: 같은 창 크기·배율로 프레임을 한 번 돈다.
 - 처음 그린 뒤 기록을 비운다. `AddWindow`의 창 활성화(`WindowActivate` 초점 등) 같은 준비 사건은 기준값에 넣지 않는다.
 
 입력 단계와 UE 호출은 다음과 같다. 포인터 좌표는 창 기준 장면 좌표다. UE에는 창 화면 위치를 더해 넘긴다.
 
+누름·뗌은 같은 사용자의 앞선 `move`가 옮긴 자리에서만 한다. 생성기가 이를 검사한다. 이유는 다음과 같다.
+
+- OS는 누르기 전에 늘 이동 사건을 보낸다.
+- 이동 없는 누름에서 hover를 갱신하는 시점이 둘이 다르다. UE는 다음 프레임의 합성 이동에서 갱신한다(`FSlateUser::SynthesizeCursorMoveIfNeeded`, `SlateUser.cpp` 736행). Rocks는 그 사건에서 바로 갱신한다.
+- 이 차이는 실제 마우스에서는 생기지 않는다.
+
+커서가 가만히 있는데 UI가 바뀌어 hover가 달라지는 경우(합성 이동의 본래 용도)는 UP2에서 `frame` 단계로 따로 비교한다.
+
 | 단계 | UE 호출 | 기록 |
 |---|---|---|
 | `move(x, y, user)` | `ProcessMouseMoveEvent` | 받은 마디·사건(enter·leave·move)·순서 |
 | `down(button, x, y, user)` | `ProcessMouseButtonDownEvent(창 native 창, 사건)` | 전처리기·preview·본 사건 순서, 처리한 마디, capture 소유자, 그 뒤 사용자별 초점 |
 | `up(button, x, y, user)` | `ProcessMouseButtonUpEvent` | 위와 같음, capture 풀림 |
-| `key(name, modifiers, user)` | `ProcessKeyDownEvent`·`ProcessKeyUpEvent` | 전처리기·preview·본 사건 순서, navigation 변환 여부, 사용자별 초점과 원인 |
+| `keyDown(key, user)`·`keyUp(key, user)` | `ProcessKeyDownEvent`·`ProcessKeyUpEvent`(`key`는 UE `FKey` 이름) | 전처리기·preview·본 사건 순서, navigation 변환 여부, 사용자별 초점과 원인 |
 | `focus(id, user)` | `SetUserFocus(SetDirectly)` | 사용자별 초점, 받음·잃음 통지 순서 |
 | `preprocessor(handles)` | `RegisterInputPreProcessor` | 이후 단계에서 전처리기가 받은 사건과 처리 여부 |
 
 - 단계마다 위의 그리기 순서를 한 번 돌아 hit grid를 갱신한다. 보이기·크기가 바뀐 단계도 prepass를 거친다.
-- 초점 원인은 UE `EFocusCause` 이름 그대로 기록한다(`Events.h` 24행). 생성기가 Rocks `FocusCause`로 바꾼다: Mouse → Pointer, Navigation → Navigation, SetDirectly → Direct. 다른 원인(Cleared·OtherWidgetLostFocus·WindowActivate)이 준비 뒤에 나오면 차이 표에 올린다.
+- 사용자는 미리 만들지 않는다. UE는 입력·초점 호출 때 그 사용자를 만든다(`GetOrCreateUser`는 protected). Rocks도 처음 입력에서 사용자 상태를 만든다.
+- 장면이 끝나면 사용자마다 누른 버튼을 떼고 커서를 창 밖으로 옮긴다. 그다음 capture·초점을 지우고 창을 없앤다. 누른 버튼과 직전 커서 자리는 사용자별로 따로 둔다. 이 사건은 기록하지 않는다. 다음 장면에 hover가 남지 않게 하기 위해서다.
+- 초점 원인은 UE `EFocusCause` 이름 그대로 기록한다(`Events.h` 24행). 생성기가 Rocks `FocusCause`로 바꾼다: Mouse → Pointer, Navigation → Navigation, SetDirectly → Direct. 다른 원인(Cleared·OtherWidgetLostFocus·WindowActivate)이 준비 뒤에 나오면 생성이 실패한다. 그때는 대응을 정하고 차이 표에 올린다.
+- **UE 창 자체의 초점**(`<SWindow>`)은 덤프가 `window`로 따로 표시한다(없음은 `none`). Rocks에는 창 Element가 없어 그 자리가 "초점 없음"이다. 이 둘은 같은 동작이 아니다.
+  - UE `SWindow`는 키보드 초점을 받는다(`SWindow.cpp` 1783행).
+  - 창이 초점을 가지면 키가 창 경로로 가고, `SWidget::OnKeyDown`(`SWidget.cpp` 416–429행)이 Tab·방향키를 navigation으로 바꾼다. 그래서 빈 곳을 누른 뒤 Tab을 치면 안쪽 첫 Element로 초점이 간다.
+  - Rocks는 초점이 없으면 키를 경로로 보내지 않는다.
+
+  그래서 이 경우는 같은 값으로 바꾸지 않고 차이 표에 "기능 없음(창 초점)"으로 둔다. 동작(초점 없음에서 Tab)은 UP3에서 정한다.
+  - 이 초점이 생기는 경로: UE는 처리되지 않은 누름 뒤, 경로에서 가장 안쪽의 초점 가능한 위젯에 Mouse 원인 초점을 준다(`SlateApplication.cpp` 5485–5503행 — 처리기가 초점을 바꾸지 않았을 때). 장면 안에 초점 가능한 마디가 없으면 그 위젯은 창이다(UP0 덤프에서 확인).
+  - 장면 준비의 `ClearAllUserFocus`는 실제 앱(창 활성화로 창이 초점을 받음)과 시작 상태가 다르다. 시작 상태를 Rocks와 같게 두려는 것이고, 창 초점 차이는 위 차이 항목이 다룬다.
+- `SParityProbe`는 처리하지 않는 키에서 `SWidget` 기본 `OnKeyDown`을 부른다. 초점 가능한 위젯이 Tab·방향키를 navigation 응답으로 바꾸는 UE 기본 동작을 지키기 위해서다. 기록 결과는 그 응답의 처리 여부다.
 
 **기록 줄 어휘.** UE `SParityProbe`와 Rocks `ParityProbe`가 같은 정의를 따르도록 기록 줄의 모양을 이 표 하나로 정한다. 생성기는 표에 없는 이름이 나오면 실패한다.
 
@@ -112,10 +132,10 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 | 칸 | 값 |
 |---|---|
 | 사건 | `PointerEnter`·`PointerLeave`·`PointerMove`·`PointerDown`·`PointerUp`·`KeyDown`·`KeyUp`·`Navigation`·`FocusReceived`·`FocusLost`·`Preprocessor` |
-| 단계 구분 | `Preview`(tunnel)·`Bubble`·`Direct`(capture·초점 통지처럼 경로 없는 전달) |
+| 단계 구분 | `Preview`(preview 처리기 — tunnel), `Bubble`(본 처리기 — 경로 bubble과 capture가 받은 사건 모두), `Direct`(응답 없는 통지 — 들어옴·나감·초점 받음·잃음) |
 | 결과 | `Handled`·`Unhandled`·`None`(응답이 없는 통지) |
 
-단계가 끝날 때마다 상태 줄 하나를 더 적는다: capture 소유자, 사용자별 초점 마디와 원인. 마디 위치·크기 줄(UV1)은 마디 `id`, 창 기준 위치, 로컬 크기, 누적 배율이다. UE는 그리기 뒤의 `GetPaintSpaceGeometry`로 얻는다.
+단계가 끝날 때마다 상태 줄 하나를 더 적는다. 상태 줄에는 사용자마다 capture 소유자, 초점 마디, 초점 원인이 들어간다(UE `FSlateUser::GetCursorCaptor`·`GetUserFocusedWidget`). 아직 입력이 없어 UE가 만들지 않은 사용자는 capture·초점이 없다. 마디 위치·크기 줄(UV1)은 마디 `id`, 창 기준 위치, 로컬 크기, 누적 배율이다. 마지막 단계의 그리기 뒤(단계가 없으면 처음 그리기 뒤)에 읽는다. UE는 `GetPaintSpaceGeometry`로 얻는다. 이 값은 그려진 위젯만 갱신된다. 그래서 접힘·잘림 마디의 값을 어떻게 읽을지는 UP1에서 정한다.
 
 ### 47.4 덤프 실행
 
@@ -132,7 +152,8 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 - 결과 JSON 머리에 적는 것:
   - 엔진 판과 CL
   - 장면 해시: 정규화한 `Scenes.json`의 BLAKE3
-  - 덤프 코드 해시: `Extras/UeUiParityDump/Source/**`과 `.uproject`의 BLAKE3. 경로 정렬, 줄 끝 LF로 맞춘 뒤 잰다.
+  - 덤프 코드 해시: `Source/**`, `.uproject`, UE 빌드·실행 인자의 BLAKE3다. 경로를 정렬하고 줄 끝을 LF로 맞춘 뒤 잰다.
+  - 두 해시는 작업 폴더에 복사한 바이트로 잰다. 덤프가 도는 몇 분 동안 저장소의 장면이나 소스가 바뀌어도, 실제로 덤프한 입력의 해시가 남는다.
   - 생성 날짜
 - 덤프는 기준값을 바꿀 때만 돈다. CI는 돌리지 않는다(UE 설치가 필요하다).
 
@@ -156,11 +177,13 @@ Rocks 쪽 파일(`Engine/Source/Runtime/UiFramework/Tests/UeParity/` — 시험 
 
 | 파일 | 내용 |
 |---|---|
+| `UeParityTypes.h` | 장면·기록 형식(손으로 쓴다). 생성기가 쓰는 열거 이름과 같아야 한다. |
 | `UeParityBaselines.generated.h` | 생성 결과 |
-| `UeParitySceneBuilder.h/.cpp` | 장면 표로 Element 트리를 만든다. 마디 종류가 47.3절 표에 없으면 시험이 실패한다(조용히 건너뛰지 않는다). |
+| `UeParityScene.h/.cpp` | 장면 표로 Element 트리를 만들고 단계를 실행한다. 지원하지 않는 마디·단계·배율이면 로그를 남기고 실패한다(조용히 건너뛰지 않는다). |
 | `ParityProbe.h/.cpp` | 기록 Element. 47.3절 어휘로 적는다. |
+| `UeParityCheck.h/.cpp` | 묶음 비교와 차이 표 적용 |
 | `UeParityDifferences.h` | 알려진 차이 표(47.6절) |
-| `UeParityLayoutTests.cpp`·`UeParityRoutingTests.cpp`·`UeParityFocusTests.cpp` | 장면마다 시험 하나 |
+| `UeParityTests.cpp` | 묶음마다 시험 하나(`UiFramework_UeParityLayout`·`Routing`·`Focus`) |
 
 판정 기준:
 
@@ -176,18 +199,25 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 2. **의도한 차이**만 차이 표에 남긴다. 이미 문서에 결정된 것이어야 한다(예: 26.10절 Space 선택의 Single·None 동작). 새로 의도한 차이를 만들면 그 장에 결정을 먼저 적는다.
 3. **기능 없음**(어느 쪽에 그 속성·사건이 없음)도 차이 표에 남기고, 기능을 만들 단계를 적는다.
 
-`UeParityDifferences.h` 항목에 담는 것: 장면 이름, 마디 또는 단계 `id`, 항목 이름, UE 값, Rocks 값, 사유, 문서 근거 절.
+`UeParityDifferences.h` 항목에 담는 것: 장면 이름, 항목, UE 값, Rocks 값, 사유와 문서 근거 절. 항목 이름은 `layout.<마디>`·`records.<단계>`·`capture.<단계>.<사용자>`·`focus.<단계>.<사용자>`다. 마디 이름 `none`·`window`는 값 문자열에 쓰므로 장면에서 쓸 수 없다. 값은 비교 실패 로그에 나오는 문자열 그대로다.
 
 시험이 차이 항목을 다루는 방식:
 
 - 항목이 있으면 Rocks 값이 항목의 Rocks 값과 같아야 한다. 기준값도 항목의 UE 값과 같아야 한다. 그래서 기준값이 바뀌면 낡은 항목이 드러난다.
-- 쓰이지 않은 항목이 있으면 실패한다.
+- 쓰이지 않은 항목이 있으면 실패한다. 어느 장면에도 없는 장면 이름의 항목도 실패한다(장면 이름을 바꾸거나 지운 뒤 남은 항목).
 
-차이 표 본문은 이 절 아래에 함께 둔다(UP4에서 채운다).
+**UE에 맞춰 고친 차이.** 덤프가 찾아 Rocks를 고친 항목이다. 차이 표에는 남기지 않는다.
+
+| 단계 | 항목 | UE 근거 | 고친 곳 |
+|---|---|---|---|
+| UP0 | 마우스 들어옴 통지 순서: UE는 잎→루트(bubble)다. Rocks는 루트→잎이었다. 나감(잎→루트)과 나감 먼저 보내기는 같았다. | `SlateApplication.cpp` 5752행(나감, 경로 끝에서 앞으로), 5910행(들어옴, `FBubblePolicy`) | `Application::UpdateHover`(`ApplicationHover.cpp`) |
+| UP0 | 끌기 들어옴 통지 순서: UE는 `OnDragEnter`도 잎→루트다. Rocks는 바깥부터였다(리뷰가 같은 근거로 찾음). | `SlateApplication.cpp` 5897행(`FBubblePolicy`) | `ApplicationDragDrop.cpp`, 29장 29.3절 |
+
+차이 표 본문은 이 절 아래에 함께 둔다(UP4에서 마저 채운다).
 
 | 장면 | 항목 | UE | Rocks | 사유·근거 |
 |---|---|---|---|---|
-| (UP4에서 채운다) | | | | |
+| PointerDownUp | `focus.downB.0`·`focus.upB.0`·`focus.moveA.0`·`focus.downA.0`·`focus.upA.0` | `window Pointer` | `none None` | 기능 없음: Rocks 창 초점. UE는 처리되지 않은 누름에서 초점 받을 마디가 없으면 SWindow에 초점을 준다(`SlateApplication.cpp` 5485–5503행). 창 초점에서의 Tab 동작은 UP3에서 정한다(47.3절). |
 
 ### 47.7 장면 범위
 

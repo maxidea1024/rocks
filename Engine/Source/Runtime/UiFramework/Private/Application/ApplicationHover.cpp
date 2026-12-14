@@ -112,13 +112,15 @@ Result<void> Application::UpdateHover(uint32 user, Element* hit,
         --enters;
     }
 
+    // 나감을 먼저, 둘 다 잎에서 루트 쪽으로 보낸다(UE SlateApplication.cpp 5752행 나감, 5910행
+    // 들어옴 FBubblePolicy — Docs/Design/UiToolkit 47.6절).
     for (usize i = 0; i < exits && version == hoverVersion_; ++i) {
         if (auto item = previous[i].Lock()) {
             item->OnMouseLeave(user);
         }
     }
-    while (enters && version == hoverVersion_) {
-        auto& item = path[--enters];
+    for (usize i = 0; i < enters && version == hoverVersion_; ++i) {
+        auto& item = path[i];
         if (root_ && item->IsInputPathActive(*root_, true)) {
             item->OnMouseEnter(user);
         }
