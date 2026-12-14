@@ -100,6 +100,28 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 constexpr StringView Package =
     R"({ name: "Game", sparks: 1, profile: "full", services: ["Main.Warden"] })";
 
+// 모듈 목록 변경(28장 32.29절)에서 더하는 `@cvar` 모듈이다.
+constexpr StringView LanternProgram = R"(class Lantern : WorldService {
+    @cvar("game.lantern.level", Help: "Lantern level", Min: 0) var Level: int = 3;
+}
+)";
+
+constexpr StringView LanternManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Lantern.Lantern", "id": "00000000000000000000000000000e03", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lantern.Lantern.Level", "id": "00000000000000000000000000000e31", "aliases": [], "retired": false }
+] })json";
+
+// 같은 이름의 `@cvar`를 다른 종류(string)로 선언한 모듈이다(거부 시험).
+constexpr StringView ClashProgram = R"(class Clash : WorldService {
+    @cvar("game.keeper.rate", Help: "Rate as text") var Rate = "fast";
+}
+)";
+
+constexpr StringView ClashManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Clash.Clash", "id": "00000000000000000000000000000e04", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Clash.Clash.Rate", "id": "00000000000000000000000000000e41", "aliases": [], "retired": false }
+] })json";
+
 constexpr Guid RateId{0, 0xe11};
 constexpr Guid TitleId{0, 0xe12};
 constexpr Guid AwakeRateId{0, 0xe13};
@@ -285,6 +307,15 @@ struct Fixture {
         return world->Tick(Frame).IsOk() ? true : FailWith("tick", "failed");
     }
 
+    // modules 프로그램을 요청하고 한 프레임 돌린다(프레임 끝에 적용된다).
+    bool Reload(Span<const sparks::BytecodeModule* const> program) noexcept {
+        if (!session.RequestReload(program, sparks::VmReloadExecutions::Cancel)) {
+            return FailWith("reload", "request");
+        }
+
+        return Tick();
+    }
+
     // Rate의 `Changed` 수, `CVars.Changed` 수와 그때 읽은 Rate가 expected다.
     bool HeardIs(int64 rateChanges, int64 heard, double heardRate) noexcept {
         return IntIs(RateChangesId, rateChanges) && IntIs(HeardId, heard) &&
@@ -415,6 +446,61 @@ TEST(ScriptCVarField_TravelMirrorsNewWorld) {
     REQUIRE(fixture.Tick());
     CHECK(fixture.HeardIs(1, 1, TravelRate));
     CHECK(logs.Warnings() == 0);
+}
+
+// 모듈 목록 변경과 `@cvar`(28장 32.29절): 더한 모듈의 변수는 링크 전에 등록되고, 바뀐 모듈(새
+// bytecode)의 거울은 새 bytecode를 가리켜 Sync 거울·travel 재등록이 이어진다. 같은 이름·다른
+// 종류의 변수를 선언한 추가는 거부다(이전 목록).
+TEST(ScriptCVarField_ReloadModuleList) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    Compiled lantern(fixture.allocator);
+    Compiled clash(fixture.allocator);
+    Compiled again(fixture.allocator);
+    const sparks::BytecodeModule* const lanternModule =
+        lantern.Build(fixture.schema.View(), LanternProgram, "Lantern.spark", LanternManifest);
+    const sparks::BytecodeModule* const clashModule =
+        clash.Build(fixture.schema.View(), ClashProgram, "Clash.spark", ClashManifest);
+    const sparks::BytecodeModule* const rebuilt =
+        again.Build(fixture.schema.View(), Program, "Main.spark", Manifest, Package);
+    REQUIRE(lanternModule != nullptr && clashModule != nullptr && rebuilt != nullptr);
+    REQUIRE(fixture.Start(1));
+    CHECK(!fixture.Settings().FindVariable("game.lantern.level").IsOk());
+
+    const sparks::BytecodeModule* const withLantern[] = {fixture.module, lanternModule};
+    REQUIRE(fixture.Reload(withLantern));
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.session.LastReload().report.addedModules == 1);
+    CHECK(fixture.Settings().FindVariable("game.lantern.level").IsOk());
+
+    const sparks::BytecodeModule* const withClash[] = {fixture.module, lanternModule, clashModule};
+    REQUIRE(fixture.Reload(withClash));
+    CHECK(fixture.session.LastReload().error == ErrorCode::TypeMismatch);
+    CHECK(fixture.session.ModuleCount() == 2);
+
+    // Main을 새 bytecode로 바꾸고 Lantern을 지운다 — 거울은 새 bytecode로 이어진다.
+    const sparks::BytecodeModule* const rebuiltOnly[] = {rebuilt};
+    REQUIRE(fixture.Reload(rebuiltOnly));
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.session.LastReload().report.removedModules == 1);
+    CHECK(fixture.session.ModuleCount() == 1);
+    REQUIRE(fixture.Assign("game.keeper.rate", "3.5"));
+    CHECK(fixture.RealIs(RateId, CodeRate));
+
+    // travel 사이의 요청은 다시 묶을 때 설정 World와 함께 적용한다(Lantern 다시 더하기).
+    const sparks::BytecodeModule* const rebuiltLantern[] = {rebuilt, lanternModule};
+    REQUIRE(fixture.world->Shutdown());
+    REQUIRE(fixture.session.EndWorld(*fixture.world, ScriptWorldEnd::Travel));
+    fixture.world.Reset();
+    REQUIRE(fixture.session.RequestReload(rebuiltLantern, sparks::VmReloadExecutions::Cancel));
+    REQUIRE(fixture.Start(2));
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.session.ModuleCount() == 2);
+    CHECK(fixture.RealIs(AwakeRateId, CodeRate));
+    REQUIRE(fixture.Assign("game.keeper.rate", "6.5"));
+    CHECK(fixture.RealIs(RateId, TravelRate));
+    CHECK(logs.Contains("could not register CVar 'game.keeper.rate': TypeMismatch"));
 }
 
 } // namespace script_world_cvar_field_tests_file

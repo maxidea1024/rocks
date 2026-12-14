@@ -44,6 +44,12 @@ inline constexpr StringView NegativeCanvasSizeReason =
 inline constexpr StringView NegativeGridCellReason =
     "Intended: Rocks clamps a negative grid cell to 0 before slot alignment (47.6)";
 
+// UE SWrapBox FinalizeLine은 오른쪽→왼쪽에서 세로 Wrap도 x를 세로 한도(높이)로 뒤집는다
+// (SWrapBox.cpp 337–340행). 높이로 가로 자리를 뒤집는 것은 UE 결함으로 보고 Rocks는 자기 폭으로
+// 뒤집는다(47.3.2절).
+inline constexpr StringView VerticalWrapMirrorReason =
+    "Intended: UE mirrors vertical wrap x by the height limit; Rocks mirrors by its width (47.3.2)";
+
 inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"PointerDownUp", "focus.downB.0", "window Pointer", "none None", WindowFocusReason},
     {"*", "focus.*", "window Pointer", "none None", WindowFocusReason},
@@ -53,6 +59,8 @@ inline constexpr ParityDifference KnownDifferenceTable[] = {
      NegativeCanvasSizeReason},
     {"CanvasStretchShort", "layout.point", "75 5 -10 8 1", "75 5 0 8 1", NegativeCanvasSizeReason},
     {"GridFillShort", "layout.across", "110 0 0 40 1", "120 0 0 40 1", NegativeGridCellReason},
+    {"VWrapRightToLeft", "layout.a", "20 0 30 30 1", "170 0 30 30 1", VerticalWrapMirrorReason},
+    {"VWrapRightToLeft", "layout.b", "0 0 20 30 1", "150 0 20 30 1", VerticalWrapMirrorReason},
 };
 
 inline constexpr Span<const ParityDifference> KnownDifferences{KnownDifferenceTable};

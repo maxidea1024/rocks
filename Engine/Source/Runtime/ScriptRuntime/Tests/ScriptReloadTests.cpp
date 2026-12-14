@@ -552,6 +552,7 @@ constexpr TypeId ModeType{0, 0x706};
 constexpr Guid PairAId{0, 0x715};
 constexpr Guid PairBId{0, 0x71a};
 constexpr Guid PairFieldId{0, 0x71b};
+constexpr Guid LevelId{0, 0x719};
 constexpr TypeId GemType{0, 0x707};
 constexpr TypeId GlintType{0, 0x708};
 constexpr TypeId ToneType{0, 0x709};
@@ -2338,6 +2339,36 @@ TEST(ScriptReload_SharedAllocationFailures) {
 
     CHECK(applied);
     CHECK(failures > 0);
+}
+
+// R3 모양 변경 — instance 없음(28장 32.30절 EI6c1): 기반 클래스를 바꾼 revision은 instance가
+// 없으면 새 revision으로 등록되고(새 기반 클래스 추가), 새 객체는 새 기반 필드를 갖는다. instance가
+// 생긴 뒤 기반을 되돌리면 Unsupported다(재생성 — EI6c4).
+TEST(ScriptReload_R3WithoutInstances) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Program first(allocator, scene, LibV1, MainV1);
+    Program rebased(allocator, scene, LibV1, MainRebase, RebaseManifest);
+    REQUIRE(first.built && rebased.built);
+    Bench bench(allocator, scene);
+    REQUIRE(bench.Start(first));
+
+    auto applied = bench.Reload(rebased);
+    REQUIRE(Applied(applied, bench));
+    CHECK(applied.Value().typeRevisions == 1);
+    CHECK(applied.Value().addedClasses == 1);
+    const ObjectHandle counter = bench.Spawn();
+    REQUIRE(!counter.IsNull());
+    CHECK(bench.CurrentRevision(counter) == 2);
+    REQUIRE(bench.Tick(counter));
+    CHECK(bench.Score(counter) == 1);
+    CHECK(bench.Field(counter, LevelId) == 0);
+
+    CHECK(bench.Reload(first).Error() == ErrorCode::Unsupported);
+    CHECK(bench.ReasonHas("changes its base class; that needs an R3 reload (EI6c) while it has 1 "
+                          "live objects"));
+    CHECK(bench.CurrentRevision(counter) == 2);
 }
 
 // 모듈 추가(32.26절 b6-D2): 요청에 새 경로가 있으면 그 모듈을 링크하고 VM session에 넣고 클래스와

@@ -80,13 +80,22 @@ Result<void> ShellAssetBrowsing::SelectedAssets(Array<AssetId>& out) noexcept {
     return primary->SelectedAssets(out);
 }
 
-Result<void> ShellAssetBrowsing::ShowAsset(AssetId asset) noexcept {
+Result<void> ShellAssetBrowsing::ShowAssets(Span<const AssetId> assets) noexcept {
+    if (assets.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     AssetBrowsingProvider* target = RevealPrimary();
     if (target == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return target->ShowAsset(asset);
+    return target->ShowAssets(assets);
+}
+
+Result<void> ShellAssetBrowsing::ShowAsset(AssetId asset) noexcept {
+    const AssetId one[] = {asset};
+    return ShowAssets(one);
 }
 
 Result<void> ShellAssetBrowsing::ImportInto(StringView folder) noexcept {

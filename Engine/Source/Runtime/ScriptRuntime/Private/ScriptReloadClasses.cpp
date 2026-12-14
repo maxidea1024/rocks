@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Text/StringBuilder.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
@@ -224,21 +225,38 @@ ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* 
         UndoValueTypes(values);
         return Out::Failure(error);
     };
+    // 옛 기록 record의 instance 수다(one이 있으면 그 하나의 객체 — 28장 32.30절 EI6c1: R3 모양
+    // 변경은 instance가 없을 때만 새 revision 등록으로 받는다, 교체할 객체가 없다).
+    const auto liveOf = [&](const detail::ScriptClassRecord* record, ObjectHandle* one) noexcept {
+        usize live = 0;
+        instances_.ForEach([&](const uint64&, InstanceState& state) noexcept {
+            if (state.record != record) {
+                return;
+            }
+
+            if (one != nullptr && live == 0) {
+                *one = state.object;
+            }
+
+            ++live;
+        });
+        return live;
+    };
     // 방금 준비한 클래스(stage 끝)를 판정한다(b-D2): 바뀌지 않았으면 준비를 버리고(R1), 범위 밖
     // 변경이면 reason과 Unsupported다.
     const auto judge = [&]() noexcept -> Out {
         detail::ScriptStagedClass& last = stage.classes[stage.classes.Size() - 1];
         const detail::ScriptClassRecord& fresh = *last.record;
         const detail::ScriptClassRecord* old = last.previous;
-        const auto outOfScope = [&](const char* why) noexcept {
+        const auto outOfScope = [&](const char* why, usize live = 0) noexcept {
             reason.AppendFormat("Sparks class '{}' {}", fresh.name.View(), why);
+            if (live != 0) {
+                reason.AppendFormat(" while it has {} live objects", live);
+            }
+
             return Out::Failure(ErrorCode::Unsupported);
         };
         if (old == nullptr) {
-            if (!fresh.owned.IsEmpty()) {
-                return outOfScope("is a new class with owned components; EI6c handles them");
-            }
-
             ++report.addedClasses;
             return Out::Success();
         }
@@ -252,12 +270,14 @@ ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* 
             return Out::Success();
         }
 
-        if (!R2SameBase(*old, fresh)) {
-            return outOfScope("changes its base class; that needs an R3 reload (EI6c)");
+        // R3 모양(기반·소유 component)은 instance가 있으면 재생성이 필요하다(EI6c4까지 거부).
+        const usize live = liveOf(old, nullptr);
+        if (live != 0 && !R2SameBase(*old, fresh)) {
+            return outOfScope("changes its base class; that needs an R3 reload (EI6c)", live);
         }
 
-        if (!old->owned.IsEmpty() || !fresh.owned.IsEmpty()) {
-            return outOfScope("owns components; that needs an R3 reload (EI6c)");
+        if (live != 0 && (!old->owned.IsEmpty() || !fresh.owned.IsEmpty())) {
+            return outOfScope("owns components; that needs an R3 reload (EI6c)", live);
         }
 
         ++report.typeRevisions;
@@ -581,11 +601,23 @@ ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* 
             return refuse(lease.Error());
         }
 
-        if (staged.previous != nullptr && !staged.joined &&
-            !lease.Value().HasSameObjectLayout(staged.previousLease)) {
+        // 엔진 배치가 바뀌면 instance를 제자리에서 바꿀 수 없다(R3 — 32.30절 EI6c1: instance가
+        // 없으면 받는다). 합류 runtime은 옛 revision lease가 없어 자기 instance 객체의 lease로
+        // 본다.
+        ObjectHandle one;
+        const usize live = staged.previous != nullptr ? liveOf(staged.previous, &one) : 0;
+        bool sameLayout = true;
+        if (live != 0 && !staged.joined) {
+            sameLayout = lease.Value().HasSameObjectLayout(staged.previousLease);
+        } else if (live != 0) {
+            auto held = host_.Registry().AcquireType(host_.Access(), one);
+            sameLayout = held && lease.Value().HasSameObjectLayout(held.Value());
+        }
+
+        if (!sameLayout) {
             reason.AppendFormat("Sparks class '{}' changes the engine object layout; that needs an "
-                                "R3 reload (EI6c)",
-                                name);
+                                "R3 reload (EI6c) while it has {} live objects",
+                                name, live);
             lease.Value().Reset(); // 되돌리기 전에 새 revision을 놓는다
             undoTypes();
             return refuse(ErrorCode::Unsupported);
@@ -700,6 +732,43 @@ ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* 
         });
     }
 
+    // 새 클래스는 모듈 범위 끝에 들어갔다. 이미 있던 클래스가 새 클래스를 기반으로 삼게 되면(R3
+    // — 32.31절 c1-D3) 기반이 파생 뒤에 놓여 역순 해제(LeaveModule)가 기반을 먼저 해제하려 한다
+    // — 새 클래스를 그 첫 파생 앞으로 옮긴다(할당 없음).
+    for (detail::ScriptStagedClass& staged : stage.classes) {
+        if (staged.previous != nullptr) {
+            continue;
+        }
+
+        const detail::ScriptClassRecord* const added = fresh[&staged - stage.classes.Data()];
+        usize from = 0;
+        while (classes_[from].Get() != added) {
+            ++from;
+        }
+
+        usize to = from;
+        for (usize at = 0; at < from && to == from; ++at) {
+            for (const detail::ScriptClassRecord* chain = classes_[at]->base; chain != nullptr;
+                 chain = chain->base) {
+                if (chain == added) {
+                    to = at;
+                    break;
+                }
+            }
+        }
+
+        if (to == from) {
+            continue;
+        }
+
+        UniquePtr<detail::ScriptClassRecord> moved = Move(classes_[from]);
+        for (usize at = from; at > to; --at) {
+            classes_[at] = Move(classes_[at - 1]);
+        }
+
+        classes_[to] = Move(moved);
+    }
+
     // 지운 클래스(b-D5 6): 파생부터 해제한다. instance가 없으니(VM 계획) Busy는 계약 위반 —
     // 원인을 남기고 프레임 끝에 다시 해제한다. 합류는 해제하지 않고(lead가 바깥에서 나중에
     // 해제한다), lead는 보유 기록의 token으로 해제하고 그 기록을 넘겨받는다(32.22절 b5-D3·b5-D4).
@@ -767,6 +836,18 @@ ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* 
                          "Sparks class {Class}: initial values were not captured after the reload "
                          "({Error}); new objects run its initializer",
                          record->name.View(), ErrorCodeName(captured.Error()));
+        }
+
+        // 소유 component 초안 대조(32.31절 c1-D2): 실패하면 그 클래스 spawn이 원인 로그 뒤
+        // 거부한다(인자 없이 만들지 않는다).
+        if (!record->owned.IsEmpty()) {
+            StringBuilder<256> why(*allocator_);
+            if (auto matched = detail::MatchScriptComponentDrafts(*this, *record, why); !matched) {
+                Log::Error(LogScriptReloadClasses,
+                           "Sparks class {Class}: owned components were not matched after the "
+                           "reload ({Error}): {Reason}",
+                           record->name.View(), ErrorCodeName(matched.Error()), why.View());
+            }
         }
     }
 

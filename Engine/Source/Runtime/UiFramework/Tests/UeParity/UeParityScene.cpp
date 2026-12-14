@@ -3,10 +3,13 @@
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
+#include <UiFramework/Layout/FitBox.h>
 #include <UiFramework/Layout/Grid.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/ScaleLayer.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/StackPanel.h>
+#include <UiFramework/Layout/WrapStack.h>
 
 namespace rocks::ui::ue_parity {
 
@@ -165,6 +168,52 @@ GridSlot ToGridSlot(const SlotDesc& desc) noexcept {
     return slot;
 }
 
+// 47.3.1절 Wrap slot 대응이다. UE TOptional 지정 없음(NoSize)은 Rocks 0(쓰지 않음)이다.
+WrapSlot ToWrapSlot(const SlotDesc& desc) noexcept {
+    WrapSlot slot;
+    slot.forceNewLine = desc.forceNewLine;
+    slot.fillEmptySpace = desc.fillEmptySpace;
+    slot.fillLineWhenSizeLessThan = SizeOr(desc.fillLineWhenSizeLessThan, 0);
+    slot.placement = ToPlacement(desc.padding, desc.hAlign, desc.vAlign);
+    return slot;
+}
+
+FitMode ToFitMode(ParityStretch stretch) noexcept {
+    switch (stretch) {
+    case ParityStretch::None:
+        return FitMode::None;
+    case ParityStretch::Fill:
+        return FitMode::Fill;
+    case ParityStretch::ScaleToFit:
+        return FitMode::Fit;
+    case ParityStretch::ScaleToFitX:
+        return FitMode::FitWidth;
+    case ParityStretch::ScaleToFitY:
+        return FitMode::FitHeight;
+    case ParityStretch::ScaleToFill:
+        return FitMode::Cover;
+    case ParityStretch::UserSpecified:
+    case ParityStretch::UserSpecifiedWithClipping:
+        // 잘림만 달라 기하는 같다(47.3.1절).
+        return FitMode::User;
+    }
+
+    return FitMode::None;
+}
+
+FitDirection ToFitDirection(ParityStretchDirection direction) noexcept {
+    switch (direction) {
+    case ParityStretchDirection::Both:
+        return FitDirection::Both;
+    case ParityStretchDirection::DownOnly:
+        return FitDirection::ShrinkOnly;
+    case ParityStretchDirection::UpOnly:
+        return FitDirection::GrowOnly;
+    }
+
+    return FitDirection::Both;
+}
+
 // 비중 0은 지정 없음과 같으므로 0이 아닌 칸만 준다(47.3.1절).
 Result<void> ConfigureGrid(Grid& grid, const GridProps& props) noexcept {
     for (usize i = 0; i < MaxGridTracks; ++i) {
@@ -277,6 +326,61 @@ Result<SharedPtr<Element>> UeParityScene::MakeNode(const NodeDesc& node, uint16 
         auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator_, allocator_);
         return canvas ? Made::Success(canvas.Value()) : Made::Failure(canvas.Error());
     }
+    case NodeType::Wrap:
+    case NodeType::VWrap: {
+        const StackDirection direction =
+            node.type == NodeType::VWrap ? StackDirection::Vertical : StackDirection::Horizontal;
+        auto wrap = SharedPtr<WrapStack>::TryMake(allocator_, allocator_, direction);
+        if (!wrap) {
+            return Made::Failure(wrap.Error());
+        }
+
+        const WrapProps& props = node.wrap;
+        if (auto set = wrap.Value()->SetPreferredExtent(props.preferredSize); !set) {
+            return Made::Failure(set.Error());
+        }
+
+        if (auto set = wrap.Value()->SetSpacing({props.innerPadding.x, props.innerPadding.y});
+            !set) {
+            return Made::Failure(set.Error());
+        }
+
+        wrap.Value()->SetUseAllottedSize(props.useAllottedSize);
+        wrap.Value()->SetLineAlignment(ue_parity_scene_file::ToAlignment(props.lineAlign));
+
+        return Made::Success(wrap.Value());
+    }
+    case NodeType::Fit: {
+        auto fit = SharedPtr<FitBox>::TryMake(allocator_, allocator_);
+        if (!fit) {
+            return Made::Failure(fit.Error());
+        }
+
+        const FitProps& props = node.fit;
+        fit.Value()->SetFit(ue_parity_scene_file::ToFitMode(props.stretch),
+                            ue_parity_scene_file::ToFitDirection(props.direction));
+        if (auto set = fit.Value()->SetUserScale(props.userScale); !set) {
+            return Made::Failure(set.Error());
+        }
+
+        fit.Value()->SetAlignment(ue_parity_scene_file::ToAlignment(props.hAlign),
+                                  ue_parity_scene_file::ToAlignment(props.vAlign));
+        fit.Value()->SetIgnoreInheritedScale(props.ignoreInheritedScale);
+
+        return Made::Success(fit.Value());
+    }
+    case NodeType::Scale: {
+        auto layer = SharedPtr<ScaleLayer>::TryMake(allocator_, allocator_);
+        if (!layer) {
+            return Made::Failure(layer.Error());
+        }
+
+        if (auto set = layer.Value()->SetScale(node.scale.scale); !set) {
+            return Made::Failure(set.Error());
+        }
+
+        return Made::Success(layer.Value());
+    }
     case NodeType::Grid: {
         auto grid = SharedPtr<Grid>::TryMake(allocator_, allocator_);
         if (!grid) {
@@ -304,6 +408,8 @@ Result<void> UeParityScene::AttachNode(const NodeDesc& node,
     const SlotDesc& slot = node.slot;
     switch (parentDesc.type) {
     case NodeType::Probe:
+    case NodeType::Fit:
+    case NodeType::Scale:
         return parent.TryAddChild(element);
     case NodeType::Box: {
         // UE SBox의 Padding·HAlign·VAlign은 자식 slot 배치다(47.3.1절).
@@ -334,6 +440,10 @@ Result<void> UeParityScene::AttachNode(const NodeDesc& node,
     case NodeType::Canvas:
         return StaticElementCast<AnchorCanvas>(parent).TryAddSlot(
             element, ue_parity_scene_file::ToCanvasSlot(slot));
+    case NodeType::Wrap:
+    case NodeType::VWrap:
+        return StaticElementCast<WrapStack>(parent).TryAddSlot(
+            element, ue_parity_scene_file::ToWrapSlot(slot));
     case NodeType::Grid:
         return StaticElementCast<Grid>(parent).TryAddSlot(element,
                                                           ue_parity_scene_file::ToGridSlot(slot));

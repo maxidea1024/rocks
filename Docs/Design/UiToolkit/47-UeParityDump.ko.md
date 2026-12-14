@@ -1,6 +1,6 @@
 ## 47. UE 실행 기준값 덤프(UP — UD6, UT1 판정)
 
-- 상태: 개정 7(2026-12-15 — UP1b: Canvas `zOrder`는 수(UE `TOptional<float>`), Grid 채움 비중은 칸 번호 0–7의 비중 배열, Grid slot 정수 범위, Grid 칸 수에 접힌 자식 포함·모자란 공간의 음수 비중 칸을 Rocks에 맞춤, Canvas 음수 크기는 의도한 차이. 리뷰 반영: Canvas zOrder·Grid layer 순서를 누름 단계로 확인, Grid 끝 경계 번호 비중을 UE에 맞춤, 점 축 음수 크기·음수 Grid 칸 안 정렬을 차이 표에 고정, Canvas anchor 음수 허용). 개정 6(2026-12-15 — UP1a 구현과 리뷰 반영: 덤프 창 DPI를 1로 고정하고 앱 배율 × dpi로 만듦, 부모 없는 Inherit는 LTR(culture 따르기 설정 기본 거짓), 흐름 방향 계산값 cache, 줄 없는 마디 = 접힌 마디 검사, Overlay `zOrder` -1 금지, 차이 표 `*` 항목, UE 가운데 정렬 공식을 Rocks에 맞춤, UE 창 초점은 처리 여부와 관계없음). 개정 5(2026-12-15 — UP1 시작: 속성 대응 표(47.3.1절), 기하는 배치 걸음으로 읽고 접힌 마디는 줄이 없음, DPI 장면의 좌표, UP1을 UP1a–c로 나눔). 개정 4(2026-12-15 — UP0 구현 리뷰 반영: 커서 포인터 번호, 창 크기를 DPI로 고정, 사용자별 상태 줄, UE 창 초점을 `window`로 따로 표시, probe 키 기본 동작, 해시는 작업 폴더 복사본·실행 인자 포함, 끌기 들어옴 순서). 개정 3(2026-12-14 — UP0 구현 반영: 키 단계를 `keyDown`·`keyUp`으로 나눔, 단계 구분 정의, UE 창 초점 대응, 사용자를 미리 만들지 않음, 실제 파일 목록). 개정 2(2026-12-14 — 설계 리뷰 반영). 바뀐 점:
+- 상태: 개정 9(2026-12-15 — UP1c 리뷰 반영: Fit 사용자 배율에는 방향 제한을 쓰지 않음, 배율 무시를 None·Fill과 원하는 크기가 0인 축에도 적용, 생성기가 `userScale` 0 이하를 거부, 세로 Wrap 뒤집기 근거, 한 축 맞춤 되먹임 주의, Wrap 줄 정렬 위젯 후속, 장면 추가). 개정 8(2026-12-15 — UP1c: `FitBox::SetAlignment(StackAlignment, StackAlignment)`로 축별 Fill, `FitBox::SetIgnoreInheritedScale`, FitWidth·FitHeight 원하는 크기, `WrapStack::SetLineAlignment`(줄 정렬)와 Wrap 오른쪽→왼쪽을 UE대로 넣음, `ScaleBySafeZone`은 생성기가 거부(화면 없는 실행의 안전 영역 배율은 1), 기능 없음 장면 규칙). 개정 7(2026-12-15 — UP1b: Canvas `zOrder`는 수(UE `TOptional<float>`), Grid 채움 비중은 칸 번호 0–7의 비중 배열, Grid slot 정수 범위, Grid 칸 수에 접힌 자식 포함·모자란 공간의 음수 비중 칸을 Rocks에 맞춤, Canvas 음수 크기는 의도한 차이. 리뷰 반영: Canvas zOrder·Grid layer 순서를 누름 단계로 확인, Grid 끝 경계 번호 비중을 UE에 맞춤, 점 축 음수 크기·음수 Grid 칸 안 정렬을 차이 표에 고정, Canvas anchor 음수 허용). 개정 6(2026-12-15 — UP1a 구현과 리뷰 반영: 덤프 창 DPI를 1로 고정하고 앱 배율 × dpi로 만듦, 부모 없는 Inherit는 LTR(culture 따르기 설정 기본 거짓), 흐름 방향 계산값 cache, 줄 없는 마디 = 접힌 마디 검사, Overlay `zOrder` -1 금지, 차이 표 `*` 항목, UE 가운데 정렬 공식을 Rocks에 맞춤, UE 창 초점은 처리 여부와 관계없음). 개정 5(2026-12-15 — UP1 시작: 속성 대응 표(47.3.1절), 기하는 배치 걸음으로 읽고 접힌 마디는 줄이 없음, DPI 장면의 좌표, UP1을 UP1a–c로 나눔). 개정 4(2026-12-15 — UP0 구현 리뷰 반영: 커서 포인터 번호, 창 크기를 DPI로 고정, 사용자별 상태 줄, UE 창 초점을 `window`로 따로 표시, probe 키 기본 동작, 해시는 작업 폴더 복사본·실행 인자 포함, 끌기 들어옴 순서). 개정 3(2026-12-14 — UP0 구현 반영: 키 단계를 `keyDown`·`keyUp`으로 나눔, 단계 구분 정의, UE 창 초점 대응, 사용자를 미리 만들지 않음, 실제 파일 목록). 개정 2(2026-12-14 — 설계 리뷰 반영). 바뀐 점:
   - 포인터 입력은 `Process*` 경로로 보낸다.
   - 창 DPI를 고정한다.
   - UE 프로젝트를 `Extras/`로 옮긴다.
@@ -181,12 +181,12 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 | | `preferredSize`(기본 100) | `PreferredSize` | `SetPreferredExtent` |
 | | `innerPadding [x, y]` | `InnerSlotPadding` | `SetSpacing` |
 | | `useAllottedSize` | `UseAllottedSize` | `SetUseAllottedSize` |
-| | `hAlign`(줄 정렬, 기본 `Start` = UE `HAlign_Left` — `SWrapBox.h` 143행) | `SWrapBox` `HAlign` | 없음. 줄 정렬이 없는 Rocks는 `Start`와 같으므로 `Start`가 아닌 값만 차이 항목(기능 없음, 47.6절)이 필요하다 |
-| `Fit` | `stretch`: `None`·`Fill`·`ScaleToFit`·`ScaleToFitX`·`ScaleToFitY`·`ScaleToFill`·`UserSpecified`·`ScaleBySafeZone`·`UserSpecifiedWithClipping`(기본 `None` — Slate `SScaleBox.h` 86행. UMG `UScaleBox` 기본 `ScaleToFit`과 다르지만 덤프는 Slate 위젯이 기준이다) | `EStretch` 같은 이름 | `FitMode` `None`·`Fill`·`Fit`·`FitWidth`·`FitHeight`·`Cover`·`User`. `UserSpecifiedWithClipping`은 배율 계산이 `UserSpecified`와 같고 잘림만 달라 `User`에 대응한다(잘림은 기하를 바꾸지 않음). `ScaleBySafeZone`만 기능 없음 |
-| | `direction`: `Both`·`DownOnly`·`UpOnly` | `EStretchDirection` | `FitDirection` `Both`·`ShrinkOnly`·`GrowOnly` |
-| | `userScale`(기본 1) | `UserSpecifiedScale` | `SetUserScale` |
-| | `hAlign`·`vAlign`(기본 `Center`) | `HAlign`·`VAlign`(`Fill` 포함 — `SScaleBox.cpp` 269–279행) | `SetAlignment`: `Start` 0, `Center` 0.5, `End` 1. `Fill`은 Rocks에 없어 UP1c에서 Rocks에 넣는다 |
-| | `ignoreInheritedScale` | `IgnoreInheritedScale` | 없음 — 기능 없음 |
+| | `hAlign`(줄 정렬, 기본 `Start` = UE `HAlign_Left` — `SWrapBox.h` 143행) | `SWrapBox` `HAlign` | `WrapStack::SetLineAlignment`(UP1c에서 넣음). UE와 같이 가로 Wrap에만 쓴다(`SWrapBox::OnArrangeChildren` 374–425행): `End`·`Center`는 줄 시작을 `floor(할당 폭 - 줄 폭)`·`floor((할당 폭 - 줄 폭) / 2)`로 옮기고, `Fill`은 줄의 slot 폭을 `slot 폭 / (줄 폭 - 간격 합) × (할당 폭 - 간격 합)`으로 늘린다. 줄 폭은 간격을 포함하고, 줄의 마지막 자식이 빈 자리 채움이면 줄 길이 한도다. UMG `UWrapBox` `HorizontalAlignment`에 해당하는 UiWidget `WrapStackWidget`의 줄 정렬 속성은 위젯 후속이다 |
+| `Fit` | `stretch`: `None`·`Fill`·`ScaleToFit`·`ScaleToFitX`·`ScaleToFitY`·`ScaleToFill`·`UserSpecified`·`ScaleBySafeZone`·`UserSpecifiedWithClipping`(기본 `None` — Slate `SScaleBox.h` 86행. UMG `UScaleBox` 기본 `ScaleToFit`과 다르지만 덤프는 Slate 위젯이 기준이다) | `EStretch` 같은 이름 | `FitMode` `None`·`Fill`·`Fit`·`FitWidth`·`FitHeight`·`Cover`·`User`. `UserSpecifiedWithClipping`은 배율 계산이 `UserSpecified`와 같고 잘림만 달라 `User`에 대응한다(잘림은 기하를 바꾸지 않음). `ScaleBySafeZone`은 Rocks에 없고, 화면 없는 실행에는 게임 viewport가 없어 UE 안전 영역 배율이 늘 1이다(`SScaleBox::RefreshSafeZoneScale`). 덤프해도 얻는 것이 없어 생성기가 받지 않는다. 기능은 안전 영역(`SafeArea`) 단계에서 넣는다 |
+| | `direction`: `Both`·`DownOnly`·`UpOnly` | `EStretchDirection` | `FitDirection` `Both`·`ShrinkOnly`·`GrowOnly`. UE와 같이 영역을 보는 방식(맞춤·가로·세로 맞춤·덮기)에만 쓰고 사용자 배율에는 쓰지 않는다(`SScaleBox::ComputeContentScale` 169–173행은 사용자 배율을 방향 제한 앞에서 돌려준다) |
+| | `userScale`(기본 1, 0보다 커야 함) | `UserSpecifiedScale` | `SetUserScale`. UE는 거의 0인 배율이면 자식을 배치하지 않고(`OnArrangeChildren` 253–256행) Rocks는 배율 0으로 배치해 비교할 기하가 없으므로 생성기가 0 이하를 거부한다 |
+| | `hAlign`·`vAlign`(기본 `Center`) | `HAlign`·`VAlign`(`Fill` 포함 — `SScaleBox.cpp` 269–279행) | `SetAlignment(StackAlignment 가로, StackAlignment 세로)`(UP1c에서 넣음). `Start`·`Center`·`End`는 연속 정렬 0·0.5·1과 같다. `Fill`이면 그 축은 자식에게 `영역 / 배율`을 주고 위치 0이다(UE `OnArrangeChildren`, `Stretch`가 `Fill`이면 정렬을 쓰지 않는다). 연속값 `SetAlignment(Vec2)`는 그대로 두고 Fill을 끈다. UiWidget `ScaleLayerWidget`의 정렬 속성에 Fill을 넣는 것은 위젯 후속이다 |
+| | `ignoreInheritedScale` | `IgnoreInheritedScale` | `FitBox::SetIgnoreInheritedScale`(UP1c에서 넣음). 계산한 배율을 부모 배치 배율로 나눠 자식의 절대 배율이 창 DPI·앱 배율과 관계없게 한다(UE `SScaleBox::CustomPrepass` 119–125행). 모든 방식에 적용된다: `None`·`Fill`과 원하는 크기가 0인 축이 있어 배율 1로 남은 경우도 1/부모 배율이 된다. 원하는 크기도 `None`·`Fill`·사용자 배율은 자식 × 그 배율이다(`ComputeDesiredSize` 415–418행), `Fill`은 영역 크기의 자식을 원점에 그 배율로 둔다(239–242·282–287행) |
 | `Scale` | `scale`(기본 1) | `SDPIScaler` `DPIScale` | `ScaleLayer::SetScale` |
 | `Overlay` | 없음 | | |
 
@@ -214,7 +214,7 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 | `Probe`·`Box`·`Fit`·`Scale` | 없음(자식 하나) | | |
 
 - `zOrder`가 같은 Overlay 자식, 기본값만 다른 Canvas `offset`처럼 UE와 Rocks 기본값이 다른 속성은 생성기가 늘 UE 값을 채워 넘긴다. 그래서 Rocks 기본값 차이는 비교에 나오지 않는다. Rocks 기본값을 UE에 맞출지는 해당 장의 일이다.
-- "기능 없음" 속성(`Wrap` `hAlign`, `Fit` 마지막 두 방식·`ignoreInheritedScale`)을 쓴 장면은 Rocks builder가 그 속성을 무시하고 로그를 남긴다. 차이는 차이 표가 받는다. 조용히 건너뛰는 것이 아니라 차이 표 항목이 그 장면을 가리켜야 시험이 통과한다.
+- "기능 없음" 속성을 쓴 장면은 Rocks builder가 그 속성을 무시하고 경고 로그를 남긴다. 차이는 차이 표가 받는다. 조용히 건너뛰는 것이 아니라 차이 표 항목이 그 장면을 가리켜야 시험이 통과한다. 그래서 기능 없음 장면은 차이가 기하에 드러나게 꾸민다. UP1c 덤프가 처음 찾은 기능 없음 둘(Wrap 줄 정렬, Fit `ignoreInheritedScale`)은 47.6절 원칙대로 Rocks에 넣어 지금은 기능 없음 속성이 없다.
 
 #### 47.3.2 흐름 방향 상속(UP1a에서 Rocks에 넣음)
 
@@ -232,7 +232,8 @@ UE는 흐름 방향을 위젯마다 정하고 자손이 물려받는다(3장 "�
   - `Frame`(SBorder): 자기 여백 좌우와 가로 정렬도 뒤집는다.
   - `StackPanel`(SBoxPanel): 지금 뒤집기 코드를 `ComputeFlowDirection()`으로 돌린다.
   - `Overlay`·`Switcher`·compound 컨트롤: 기본값(자기 계산값)을 쓴다.
-  - `WrapStack`(SWrapBox): 같은 기본값. 줄 안 배치의 뒤집기는 UP1c 덤프로 맞춘다.
+  - `WrapStack`(SWrapBox): slot 자리를 뒤집고 slot 안 정렬은 뒤집지 않는다(UP1c 덤프로 맞춤). UE `FinalizeLine`(337–340행)은 `x = 줄 길이 한도 - x - slot 폭`으로 slot 자리를 뒤집는다. slot 안 정렬은 흐름 방향 인자가 없는 `AlignChild`를 불러 늘 왼쪽→오른쪽이다. 그래서 `WrapStack::SlotFlowDirection`은 `LeftToRight`다. 세로 Wrap에서도 UE는 같은 식에 세로 한도(높이)를 써서 x를 뒤집는다. 높이로 가로 자리를 뒤집는 것은 UE 결함으로 보고, Rocks는 세로 Wrap을 자기 폭으로 뒤집는다(47.6절 차이 표). 자기 폭인 까닭: 오른쪽→왼쪽에서는 첫 열이 오른쪽 끝에 붙어야 한다(`StackPanel`과 같다). 원하는 폭(열 폭 합)으로 뒤집으면 할당 폭이 더 넓을 때 열 묶음이 왼쪽에 남아 왼쪽→오른쪽과 구분되지 않는다.
+  - 한 축 맞춤 되먹임 주의: `FitBox`의 `FitWidth`·`FitHeight`는 다른 축에 지난 배율을 곱한 크기를 원한다(UE `SScaleBox::ComputeDesiredSize`). 이런 상자를 서로 안에 겹치거나 원하는 크기를 그대로 할당하는 부모 안에 두면 배치마다 배율이 되먹임되어 크기가 계속 커질 수 있다. UE도 같아 동작은 바꾸지 않고 `FitBox.h` 주석에 적는다.
 - **UE가 흐름 방향을 읽지 않는 호스트**: `SizeBox`(SBox, `SBox.cpp` 196–197행)·`ScaleLayer`(SDPIScaler)는 `SlotFlowDirection`을 `LeftToRight`로 재정의한다. `WindowTitleBarArea`(`SWindowTitleBarArea.cpp` 217행)도 재정의한다(`Frame`은 자기 여백·정렬 뒤집기도 `SlotFlowDirection`으로 정한다). 앞으로 넣을 `SafeArea`(SSafeZone, `SSafeZone.cpp` 207행)도 같다 — 기본값(흐름 방향을 따름)이 아니므로 만들 때 재정의한다. `Grid`(SGridPanel, `SGridPanel.cpp` 267–268행)·`UniformGrid`·`AnchorCanvas`(SConstraintCanvas)는 `LeftToRight`로 놓는다.
 - **이번에 넣지 않는 것**(UV1 기하 밖): 그리기 반전(SImage `bFlipForRightToLeftFlowDirection`·SProgressBar), 팝업 자리(SMenuAnchor), 가로 스크롤(SScrollBox), 컨트롤이 자식을 손으로 놓는 자리(NoticeBox·SectionHeader 등 — UE는 안쪽 stack이 뒤집는다). RTL 컨트롤 단계에서 한다. 9장 후속에 적는다.
 
@@ -317,6 +318,13 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 | UP1b | Grid 칸 수: UE는 보이기와 관계없이 slot이 칸을 만든다. Rocks는 보이는 자식만 셌다. 접힌 자식만 있는 열에 비중이 있으면 UE에서는 공간을 받는다. | `SGridPanel.cpp` 410–420행(`NotifySlotChanged`) | `Grid::ComputeDesiredSize` |
 | UP1b | Grid 공간 부족: UE는 남은 공간(공간 - 측정 칸 합)이 음수여도 비중대로 나눠 비중 칸이 음수 폭이 되고 뒤 칸이 앞으로 겹친다. 자식 크기만 0에서 자른다. Rocks는 남은 공간을 0에서 잘랐다. | `SGridPanel.cpp` 185–215행(`CalculateStretchedCellSizes`), `LayoutUtils.h` 653·656행(`AlignChild`) | `Grid::ArrangeTracks` |
 | UP1b | Grid 끝 경계 번호의 비중: UE 칸 배열은 끝 번호 + 1칸이고, 마지막(끝 경계) 칸의 비중도 비중 합에 넣어 몫을 나눈 뒤 부분합에서 버린다. 그래서 칸 수와 같은 번호에 준 비중은 보이지 않는 빈 칸처럼 공간을 가져간다. Rocks는 칸 수 미만 번호만 셌다(리뷰가 찾음, 장면 GridFillEnd). | `SGridPanel.cpp` 410행(`+ 1`), 185–215행, 361행(`ComputePartialSums`) | `Grid::ArrangeTracks` |
+| UP1c | Wrap 줄 정렬: Rocks에 없었다(처음 덤프에서 기능 없음으로 나옴). | `SWrapBox.cpp` 374–425행(`OnArrangeChildren`) | `WrapStack::SetLineAlignment`, 47.3.1절 |
+| UP1c | Wrap 오른쪽→왼쪽: UE는 slot 자리를 줄 길이 한도로 뒤집고 slot 안 정렬·padding은 뒤집지 않는다. Rocks는 slot 자리를 그대로 두고 slot 안 정렬만 뒤집었다. | `SWrapBox.cpp` 337–340행(`FinalizeLine`), 414–415행(흐름 방향 없는 `AlignChild`) | `WrapStack::Arrange`·`SlotFlowDirection`, 47.3.2절 |
+| UP1c | Fit 가로·세로 맞춤의 원하는 크기: UE는 맞추지 않는 축에 지난 그리기 영역에서 계산한 배율을 곱한다. Rocks는 자식 원하는 크기 그대로였다. | `SScaleBox.cpp` 378–421행(`ComputeDesiredSize`) | `FitBox::ComputeDesiredSize`·`Arrange`(배율이 바뀌면 다시 측정) |
+| UP1c | Fit 배율 무시(`IgnoreInheritedScale`): Rocks에 없었다(처음 덤프에서 기능 없음으로 나옴). | `SScaleBox.cpp` 119–125행(`CustomPrepass`) | `FitBox::SetIgnoreInheritedScale` |
+| UP1c | Fit 축별 Fill 정렬: Rocks에 없었다(47.3.1절에서 미리 정함). | `SScaleBox.cpp` 269–279행 | `FitBox::SetAlignment(StackAlignment, StackAlignment)` |
+| UP1c 리뷰 | Fit 사용자 배율의 방향 제한: UE는 사용자 배율에 방향 제한을 쓰지 않는다. Rocks는 `ShrinkOnly`·`GrowOnly`로 사용자 배율을 잘랐다(장면 FitUserIgnoresDirection). | `SScaleBox.cpp` 169–173행(`ComputeContentScale`) | `FitBox::DesiredFactor`·`Arrange` |
+| UP1c 리뷰 | Fit 배율 무시의 범위: UE는 `None`·`Fill`과 원하는 크기가 0인 축이 있는 경우에도 배율 1을 부모 배율로 나눈다. Rocks는 사용자 배율과 영역을 보는 방식에만 나눴다(장면 FitIgnoreInheritedModes). | `SScaleBox.cpp` 119–125행, 415–418행 | `FitBox::DesiredFactor`·`Arrange` |
 
 차이 표 본문은 이 절 아래에 함께 둔다(UP4에서 마저 채운다).
 
@@ -326,6 +334,7 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 | `*` | `focus.*` | `window Pointer` | `none None` | 위와 같음(모든 장면). |
 | CanvasStretchShort | `layout.wide`·`layout.tall`·`layout.point` | `60 10 -20 10 1`·`10 30 10 -10 1`·`75 5 -10 8 1` | `60 10 0 10 1`·`10 30 10 0 1`·`75 5 0 8 1` | 의도한 차이: UE `SConstraintCanvas`는 늘어나는 축 여백이 공간보다 크거나 점 축의 offset 크기가 음수면 음수 크기를 자식에게 그대로 준다(`SConstraintCanvas.cpp` 262–281행). Rocks `Geometry` 크기는 0 이상이 계약이라(패널 `Arrange`와 `PaintList` 그리기가 음수 크기를 실패로 본다) 0에서 자른다. 위치는 같고 그 마디 자신은 둘 다 그리기와 hit test가 없다. 자손 배치는 다를 수 있다 — UE에서는 자손이 음수 칸 기준으로 놓인다(가운데 정렬이면 칸 / 2, 부모 크기로 자르지 않는 자손은 보이는 자리도 달라질 수 있다). |
 | GridFillShort | `layout.across` | `110 0 0 40 1` | `120 0 0 40 1` | 의도한 차이: 공간이 모자란 비중 칸은 양쪽 모두 음수 폭이다. UE `AlignChild`는 그 안의 가운데·끝 정렬 자식을 음수 칸 기준으로 놓는다(`LayoutUtils.h` 657·663행 — 가운데 = 칸 / 2). Rocks는 자식에게 주는 칸 크기를 0에서 자른 뒤 정렬해 칸 시작에 놓는다. 자식 크기는 둘 다 0이라 그리기·hit test 차이는 없다. |
+| VWrapRightToLeft | `layout.a`·`layout.b` | `20 0 30 30 1`·`0 0 20 30 1` | `170 0 30 30 1`·`150 0 20 30 1` | 의도한 차이: UE `FinalizeLine`은 오른쪽→왼쪽에서 세로 Wrap도 `x = PreferredSize - x - 폭`으로 뒤집는데, 세로 Wrap의 `PreferredSize`는 높이 한도다(`SWrapBox.cpp` 337–340행). 높이로 가로 자리를 뒤집는 것은 UE 결함으로 보고, Rocks는 세로 Wrap의 열을 자기 폭으로 뒤집는다(47.3.2절). |
 
 장면으로 덤프하지 않는 의도한 차이(단계로 만들 수 없음):
 
@@ -370,7 +379,7 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 | UP0 | 도구 뼈대: 덤프 하위 명령(판 확인·정규화·복사·빌드·실행·수집), 생성기와 policy 검사(해시·byte 비교), UE 프로젝트·builder·`SParityProbe`, Rocks builder·`ParityProbe`·차이 표 틀. 장면은 둘이다: 47.1절 stack, 그리고 `Process*` 경로로 누름·뗌 한 번. | 덤프 → 생성 → Rocks 시험 통과까지 한 번에 돈다. 장면을 고치고 덤프하지 않으면 policy가 실패한다. `ProcessMouseButtonDownEvent`가 화면 없는 실행에서 장면 창을 찾는다. |
 | UP1a | 속성 대응 표(47.3.1절), 기하 배치 걸음·접힘 규칙, 양쪽 DPI 장면, 모든 마디 `visibility`, `Box`·`Overlay`·stack slot 속성 전부(정렬·padding·흐름 방향·FillContent 축소). 장면: stack 조합(공간 남음·모자람·최소·최대·오른쪽→왼쪽·접힌 자식), Box, Overlay, 창 DPI 1.5·2.0. | 레이아웃 시험 통과 또는 차이 처리(47.6절) |
 | UP1b | `Canvas`·`Grid` 장면(anchor 점·늘어남, offset·정렬·자동 크기·zOrder, span·layer·채움 비중·nudge) | 같음 |
-| UP1c | `Wrap`·`VWrap`·`Fit`·`Scale` 장면(새 줄 강제·채움 임계값·빈 자리 채움, stretch 방식·방향 전부, 배율) — 기능 없음 속성 포함 | 같음. UV1 장면 전부(47.7절)가 들어갔다. |
+| UP1c | `Wrap`·`VWrap`·`Fit`·`Scale` 장면(새 줄 강제·채움 임계값·빈 자리 채움·줄 정렬·오른쪽→왼쪽, stretch 방식·방향 전부(`ScaleBySafeZone` 제외 — 47.3.1절)·정렬·배율 무시, 배율) | 같음. UV1 장면 전부(47.7절)가 들어갔다. 리뷰 반영으로 마지막이 아닌 빈 자리 채움, 접힌 자식(줄 처음·채움 뒤·세로 Wrap), 세로 Wrap 할당 크기·채움, 오른쪽→왼쪽과 줄 정렬, 방향 제한이 통과하는 맞춤·가로·세로 맞춤·덮기, 방향 제한을 받지 않는 사용자 배율, `None`·`Fill`·원하는 크기 0의 배율 무시 장면을 더했다. |
 | UP2 | UV3 장면 전부, 팝업 바깥 클릭 가능 여부 | 라우팅 시험 통과 또는 차이 처리 |
 | UP3 | UV4 장면 전부 | 초점 시험 통과 또는 차이 처리 |
 | UP4 | 차이 표 정리, 20.12절·10장 UR9 갱신, UT1 판정 기록(9.1절) | 남은 차이가 모두 의도한 차이·기능 없음이고 근거 절이 있다. UV1–UV4, UV6 CPU 판정을 9.1절에 적는다. |

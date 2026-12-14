@@ -190,6 +190,11 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
         return Result<void>::Failure(requested.Error());
     }
 
+    // pseudo 언어는 폴더를 찾지 않는다(8.5절 — 출시 빌드는 문맥이 Unsupported로 거부한다).
+    if (IsPseudoCulture(requested.Value())) {
+        return SetPseudoCulture(requested.Value());
+    }
+
     // 표에 없는 언어는 폴더가 없어도 Unsupported다(NotFound보다 먼저). 원문 언어인지는 확장형의
     // 언어로 본다(und는 en이다).
     auto expanded = ExpandCultureTag(requested.Value());
@@ -309,13 +314,32 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
         }
     }
 
-    const uint64 revision = context.Value().Revision();
+    Publish(Move(context.Value()), requested.Value(), Move(languages), Move(rejections),
+            Move(missLog));
+    return Result<void>::Success();
+}
+
+Result<void> TextService::SetPseudoCulture(const CultureTag& culture) noexcept {
+    auto context = TextContextSnapshot::Create(culture, Span<const CatalogSnapshot>());
+    if (!context) {
+        return Result<void>::Failure(context.Error());
+    }
+
+    Publish(Move(context.Value()), culture, Array<String>(TextAllocator()),
+            Array<TextCatalogDiagnostic>(TextAllocator()), nullptr);
+    return Result<void>::Success();
+}
+
+void TextService::Publish(TextContextSnapshot context, const CultureTag& culture,
+                          Array<String> languages, Array<TextCatalogDiagnostic> rejections,
+                          SharedPtr<textcatalog::TranslationMissLog> missLog) noexcept {
+    const uint64 revision = context.Revision();
     // 이전 문맥은 gate 밖에서 놓는다(마지막 참조면 문구 allocator로 반환한다).
     TextContextSnapshot previous;
     {
         platform::LockGuard lock(gate_);
         previous = Move(current_);
-        current_ = Move(context.Value());
+        current_ = Move(context);
     }
 
     // 이전 언어를 먼저 끄고 새 언어로 카운터를 맞춘다(이전 언어 문맥으로 아직 푸는 다른 스레드가
@@ -331,15 +355,13 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
     }
 
     activeMissLog_ = Move(missLog);
-    culture_ = requested.Value();
+    culture_ = culture;
     languages_ = Move(languages);
     rejections_ = Move(rejections);
     changed_.Broadcast(revision);
     for (const TextCatalogDiagnostic& rejection : rejections_) {
         rejected_.Broadcast(rejection);
     }
-
-    return Result<void>::Success();
 }
 
 SharedPtr<textcatalog::TranslationMissLog>

@@ -185,8 +185,9 @@ public:
         return modules_.Size();
     }
 
-    // 새 프로그램 modules(모듈 전체 — 경로 집합이 더한 모듈과 같다, session보다 오래 산다)로 R1
-    // reload를 요청한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D6). 요청은 한 칸이고
+    // 새 프로그램 modules(모듈 전체 — 지금 없는 경로는 더하고 빠진 경로는 지운다, session보다 오래
+    // 산다)로 reload를 요청한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D6·32.26절
+    // b6-D6). 요청은 한 칸이고
     // 앞 요청을 덮는다. 묶인 World가 있으면 ScriptWorldSubsystem의 프레임 끝 단계가, 없으면 다음
     // BindWorld가 묶기 전에 ApplyPendingReload로 적용한다(그 프레임의 Tick은 옛 본문, 다음
     // 프레임부터 새 본문). 결과는 LastReload와 reload 관찰자로 알린다.
@@ -202,10 +203,13 @@ public:
 
     // 기다리는 요청을 적용한다(요청이 없으면 할 일이 없다). 수명 진입·VM 실행 밖에서 부른다 —
     // ScriptWorldSubsystem 프레임 끝·BindWorld가 부른다. runtime이 있으면 ScriptRuntime::
-    // ReloadModules로 적용하고 성공하면 모듈 목록을 새 bytecode로 바꾼다. runtime이 없으면(묶은 적
-    // 없음) 목록만 바꾼다(다음 BindWorld가 새 bytecode를 등록한다). 적용하든 거부하든 요청은
-    // 비운다(같은 거부를 매 프레임 되풀이하지 않는다). 실패는 그 오류이고 LastReload에 원인이 있다
-    // (모듈 목록 변경 InvalidArgument, 그 밖은 ReloadModules의 오류).
+    // ReloadModules로 적용하고(추가 모듈은 묶였으면 runtime이 등록하고, 묶이지 않았으면 목록 끝에
+    // 두어 다음 묶기가 등록한다 — 지울 모듈은 runtime이 지운다) 성공하면 모듈 목록을 새
+    // 프로그램으로 바꾼다. 새 bytecode 모듈의 `@cvar` 변수는 링크 전에 등록하고 옛 bytecode의
+    // 거울은 성공 뒤 뺀다. runtime이 없으면(묶은 적 없음) 목록만 바꾼다(다음 BindWorld가 새
+    // bytecode를 등록한다). 적용하든 거부하든 요청은 비운다(같은 거부를 매 프레임 되풀이하지
+    // 않는다). 실패는 그 오류이고 LastReload에 원인이 있다(경로 없음·겹침 InvalidArgument, `@cvar`
+    // 등록 오류 — 설정 문맥 없음 WrongContext 등, 그 밖은 ReloadModules의 오류).
     Result<void> ApplyPendingReload() noexcept;
 
     // 마지막 적용의 결과다(적용한 적이 없으면 None·빈 보고).

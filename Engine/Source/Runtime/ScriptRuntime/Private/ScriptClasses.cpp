@@ -3767,6 +3767,16 @@ struct ScriptClassOps {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
+            // reload 뒤 캡처·대조가 실패한 revision은 생성 인자를 모른다(32.31절 c1-D2 — 인자
+            // 없이 만들지 않는다).
+            if (owned.draft == sparks::NoBytecodeIndex) {
+                Log::Error(LogScriptClass,
+                           "Sparks class '{Class}' owned component '{Field}' has no captured "
+                           "construction (its initial values were not matched after a reload)",
+                           record.name.View(), owned.name);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
             for (usize write = 0; write < initial.componentWrites.Size(); ++write) {
                 if (initial.componentWrites[write].draft != owned.draft) {
                     continue;
@@ -6382,8 +6392,8 @@ struct ScriptClassOps {
         }
 
         // 초기값 캡처(SR-D10 — NeedsInit이면 attach는 0 값, raw load는 Unsupported). 준비 모드는
-        // 캡처하지 않는다(새 revision이 아직 VM session 모듈이 아니다 — 적용 뒤 캡처한다, b-D5 4).
-        // 소유 component 표도 만들지 않는다(그 클래스의 R2는 EI6c — 판정이 거부한다).
+        // 캡처하지 않는다(새 revision이 아직 VM session 모듈이 아니다 — 적용 뒤 캡처하고 소유
+        // component 초안을 대조한다, b-D5 4·32.31절 c1-D2).
         if (stage == nullptr) {
             auto captured =
                 runtime.session_.CaptureInitialValues(linked, classIndex, record.initial);
@@ -6398,8 +6408,9 @@ struct ScriptClassOps {
             }
         }
 
-        // 펼친 subobject 표(f9-D1·D2): 기반 표 + 자기 항목(필드 선언 순서 — 칸 소유 필드).
-        if (!record.owned.IsEmpty() && stage == nullptr) {
+        // 펼친 subobject 표(f9-D1·D2): 기반 표 + 자기 항목(필드 선언 순서 — 칸 소유 필드). 준비
+        // 모드도 만든다(instance 없는 클래스의 R3 — 32.31절 c1-D2, 기반이 stage에 있으면 그 표).
+        if (!record.owned.IsEmpty()) {
             if (auto built = BuildSubobjectTable(types, record, baseSchema, baseOps); !built) {
                 runtime.session_.ReleaseInitialValues(record.initial);
                 return built;
@@ -6668,6 +6679,11 @@ Result<void> StageScriptClass(ScriptRuntime& runtime, const sparks::VmLinkedModu
 
 void DiscardStagedClass(ScriptRuntime& runtime, ScriptStagedClass& staged) noexcept {
     ScriptClassOps::DiscardStaged(runtime, staged);
+}
+
+Result<void> MatchScriptComponentDrafts(ScriptRuntime& runtime, ScriptClassRecord& record,
+                                        StringBuilderBase& reason) noexcept {
+    return ScriptClassOps::MatchDrafts(runtime, record, record.name.View(), reason);
 }
 
 Result<void> ScriptClassOrder(const sparks::BytecodeModule& bytecode, Array<uint32>& order,

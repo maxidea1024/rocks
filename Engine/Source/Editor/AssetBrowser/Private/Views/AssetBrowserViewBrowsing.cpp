@@ -97,29 +97,59 @@ Result<void> AssetBrowserView::SelectedAssets(Array<AssetId>& out) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> AssetBrowserView::ShowAsset(AssetId asset) noexcept {
-    auto found = session_.Service().Index().FindById(asset);
-    if (!found) {
-        return Result<void>::Failure(found.Error());
-    }
-
+Result<void> AssetBrowserView::ShowAssets(Span<const AssetId> assets) noexcept {
     // 색인 항목 포인터는 다시 만들기 너머로 쥐지 않는다 — 경로를 복사한다.
-    String path(allocator_);
-    if (auto copied = path.TryAssign(found.Value()->path.View()); !copied) {
-        return copied;
+    Array<String> paths(allocator_);
+    for (const AssetId asset : assets) {
+        auto found = session_.Service().Index().FindById(asset);
+        if (!found) {
+            continue;
+        }
+
+        String path(allocator_);
+        if (auto copied = path.TryAssign(found.Value()->path.View()); !copied) {
+            return copied;
+        }
+
+        if (auto kept = paths.TryPushBack(Move(path)); !kept) {
+            return kept;
+        }
     }
 
-    uint64 key = model_.FindViewKeyByPath(path.View());
-    if (key == 0) {
+    // 목록에 없는 경로가 있으면 모델을 한 번 다시 만든다(새로 저장한 에셋).
+    const auto keysOf = [this, &paths](Array<uint64>& out) noexcept -> Result<bool> {
+        out.Clear();
+        bool missing = false;
+        for (const String& path : paths) {
+            const uint64 key = model_.FindViewKeyByPath(path.View());
+            missing = missing || key == 0;
+            if (key == 0) {
+                continue;
+            }
+
+            if (auto kept = out.TryPushBack(key); !kept) {
+                return Result<bool>::Failure(kept.Error());
+            }
+        }
+
+        return Result<bool>::Success(missing);
+    };
+    Array<uint64> keys(allocator_);
+    auto missing = keysOf(keys);
+    if (missing && missing.Value()) {
         RebuildIfStale();
-        key = model_.FindViewKeyByPath(path.View());
+        missing = keysOf(keys);
     }
 
-    if (key == 0) {
+    if (!missing) {
+        return Result<void>::Failure(missing.Error());
+    }
+
+    if (keys.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    ShowInFolder(key);
+    ShowInFolder(keys.View());
     return Result<void>::Success();
 }
 
@@ -141,15 +171,30 @@ bool AssetBrowserView::CheckBrowsing() noexcept {
 
     // 보기 모델의 첫 에셋을 셸 서비스로 찾아간다(Inspector의 찾아가기와 같은 경로).
     const AssetIndex& index = session_.Service().Index();
+    // 같은 폴더의 둘째 에셋도 찾는다(여러 에셋 보이기 — 36장 36.3절 20).
     AssetId asset{};
-    for (usize at = 0; at < model_.ItemCount() && asset.IsNull(); ++at) {
+    AssetId sibling{};
+    uint32 folder = 0;
+    for (usize at = 0; at < model_.ItemCount() && sibling.IsNull(); ++at) {
+        if (!asset.IsNull() && model_.ItemAt(at).folder != folder) {
+            continue;
+        }
+
         auto path = ParseLogicalPath(allocator_, model_.ItemAt(at).path.View());
         if (!path) {
             continue;
         }
 
-        if (auto found = index.FindByPath(path.Value()); found) {
+        auto found = index.FindByPath(path.Value());
+        if (!found) {
+            continue;
+        }
+
+        if (asset.IsNull()) {
             asset = found.Value()->id;
+            folder = model_.ItemAt(at).folder;
+        } else {
+            sibling = found.Value()->id;
         }
     }
 
@@ -168,6 +213,56 @@ bool AssetBrowserView::CheckBrowsing() noexcept {
                selected[0] == asset,
            "the shell reads the browsed asset as the only selected asset");
     expect(!browsing_->ShowAsset(AssetId{}).IsOk(), "browsing to an unknown asset fails");
+    // 여럿: 색인에 없는 id는 건너뛰고 같은 폴더의 에셋은 함께 고른다.
+    const AssetId withUnknown[] = {AssetId{}, asset};
+    selected.Clear();
+    expect(browsing_->ShowAssets(withUnknown).IsOk() &&
+               browsing_->SelectedAssets(selected).IsOk() && selected.Size() == 1 &&
+               selected[0] == asset,
+           "browsing to assets skips an unknown asset");
+    if (sibling.IsNull()) {
+        Log::Info(LogAssetBrowser, "The Asset Browser multiple browse check is skipped (no folder "
+                                   "has two indexed assets)");
+    } else {
+        const AssetId pair[] = {sibling, asset};
+        selected.Clear();
+        expect(browsing_->ShowAssets(pair).IsOk() && browsing_->SelectedAssets(selected).IsOk() &&
+                   selected.Size() == 2 && selected.Contains(asset) && selected.Contains(sibling),
+               "browsing to two assets of one folder selects both");
+    }
+
+    // 엔진 콘텐츠를 숨긴 채 엔진 에셋을 찾아가면 Show Engine Content가 켜진다(UE
+    // PrepareToSyncItems). 검사는 엔진 콘텐츠를 켠 채 돌므로 끝에 켠 상태가 그대로다.
+    AssetId engineAsset{};
+    for (usize at = 0; at < model_.ItemCount() && engineAsset.IsNull(); ++at) {
+        if (model_.Folder(model_.ItemAt(at).folder)->mount != AssetMount::Engine) {
+            continue;
+        }
+
+        auto path = ParseLogicalPath(allocator_, model_.ItemAt(at).path.View());
+        if (!path) {
+            continue;
+        }
+
+        if (auto found = index.FindByPath(path.Value()); found) {
+            engineAsset = found.Value()->id;
+        }
+    }
+
+    if (engineAsset.IsNull() || engineOnly_) {
+        Log::Info(LogAssetBrowser, "The Asset Browser engine content browse check is skipped (no "
+                                   "indexed engine asset or an engine-only browser)");
+    } else {
+        SetShowEngineContent(false);
+        const AssetId engineOnly[] = {engineAsset};
+        selected.Clear();
+        expect(!showEngine_ && browsing_->ShowAssets(engineOnly).IsOk() && showEngine_ &&
+                   browsing_->SelectedAssets(selected).IsOk() && selected.Size() == 1 &&
+                   selected[0] == engineAsset,
+               "browsing to an engine asset turns Show Engine Content on and selects it");
+        SetShowEngineContent(true);
+    }
+
     // Import Content 대상 검사다(36장 36.4절 — 파일 대화상자를 열지 않는 오류 길만).
     expect(browsing_->ImportInto(AssetBrowserMissingImportFolder).Error() == ErrorCode::NotFound,
            "importing into an unknown folder fails with NotFound");

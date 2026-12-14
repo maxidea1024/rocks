@@ -154,9 +154,10 @@ public:
     ui::PointerReply OnPreviewPointerDown(const ui::PointerEvent& event) noexcept override;
 
     // AssetBrowsingProvider다(29장 ST6b3d 세부 5): 고른 에셋(폴더 빼고 보기 순서)과 에셋 보이기
-    // (색인 id → 경로 → 목록 키 → Show in Folder, 목록에 없으면 모델을 다시 만든 뒤 한 번 더).
+    // (색인 id → 경로 → 목록 키 → Show in Folder, 목록에 없으면 모델을 다시 만든 뒤 한 번 더 —
+    // 여럿은 첫 에셋 폴더의 것만 고른다, 36장 36.3절 20).
     Result<void> SelectedAssets(Array<AssetId>& out) noexcept override;
-    Result<void> ShowAsset(AssetId asset) noexcept override;
+    Result<void> ShowAssets(Span<const AssetId> assets) noexcept override;
     // 폴더로 가서 Import 파일 대화상자를 연다(36장 36.3절 16 — Add 메뉴 Import Content).
     Result<void> ImportInto(StringView folder) noexcept override;
 
@@ -376,7 +377,13 @@ private:
     void NotifyDrop(usize count) noexcept;
     // 끌어 놓기 대상 폴더의 표시 문구다(모델에 없으면 경로 마지막 구성 요소 값).
     Text DropFolderText() const noexcept;
-    void ShowInFolder(uint64 key) noexcept;
+    // keys[0]의 폴더로 가서 그 폴더에 든 keys를 모두 고르고 keys[0]을 보이게 한다(빈 keys·없는
+    // 첫 키면 아무것도 하지 않는다). 그 폴더가 엔진 콘텐츠인데 숨긴 채면 Show Engine Content를
+    // 켜고 알린다.
+    void ShowInFolder(Span<const uint64> keys) noexcept;
+    // 찾아가기가 Show Engine Content를 켰다는 알림이다(UE "To show this asset, the following
+    // setting has been changed ..." — 알림 서비스가 없으면 Info).
+    void NotifyEngineContentShown(usize count) noexcept;
     void CopyPath(uint64 key) noexcept;
     // 고른 것의 공통 종류 메뉴 이름이다(33.11절 3 — 모두 에셋이고 공통 종류 메뉴가 등록됐을 때만
     // 참, 메뉴를 못 구하는 이상은 Warning).

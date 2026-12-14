@@ -860,6 +860,19 @@ public static class UeUiParityTables
             }
 
             SortedDictionary<string, object?> propValues = UeUiParitySchema.ReadFields(props, schema.Fields, $"{where} props", Fail);
+            // UE SDPIScaler는 0 배율을 ensure로 막고 Rocks ScaleLayer::SetScale은 거부한다.
+            if (type == "Scale" && (double)propValues["scale"]! <= 0)
+            {
+                throw Fail($"{where} props 'scale' must be greater than 0");
+            }
+
+            // UE SScaleBox는 거의 0인 배율에서 자식을 배치하지 않는다(OnArrangeChildren의 IsNearlyZero).
+            // Rocks는 배율 0으로 배치하므로 비교할 기하가 없다.
+            if (type == "Fit" && (double)propValues["userScale"]! <= 0)
+            {
+                throw Fail($"{where} props 'userScale' must be greater than 0");
+            }
+
             SortedDictionary<string, object?>? slotValues = null;
             UeUiParitySchema.Field[]? slotFields = parentType is null ? null : UeUiParitySchema.Slots.GetValueOrDefault(parentType);
             if (element.TryGetProperty("slot", out JsonElement slot))

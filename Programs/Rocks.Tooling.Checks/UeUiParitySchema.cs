@@ -74,17 +74,32 @@ internal static class UeUiParitySchema
     public static readonly string[] Flows = ["Inherit", "LeftToRight", "RightToLeft"];
     public static readonly string[] SlotRules = ["Auto", "Fill", "FillContent"];
 
+    // UE EStretch 이름이다. ScaleBySafeZone은 받지 않는다(47.3.1절 — 화면 없는 실행의 안전 영역 배율은 늘 1).
+    public static readonly string[] Stretches =
+        ["None", "Fill", "ScaleToFit", "ScaleToFitX", "ScaleToFitY", "ScaleToFill", "UserSpecified", "UserSpecifiedWithClipping"];
+
+    public static readonly string[] StretchDirections = ["Both", "DownOnly", "UpOnly"];
+
     /// <summary>Grid 채움 비중을 줄 수 있는 칸 수다(C++ MaxGridTracks와 같다).</summary>
     public const int MaxGridTracks = 8;
 
     /// <summary>자식을 하나까지만 받는 마디다.</summary>
-    public static readonly string[] SingleChildTypes = ["Probe", "Box"];
+    public static readonly string[] SingleChildTypes = ["Probe", "Box", "Fit", "Scale"];
 
     private static readonly Field[] AlignFields =
     [
         new("padding", FieldKind.Margin, new double[] { 0, 0, 0, 0 }),
         new("hAlign", FieldKind.Choice, "Fill", Aligns, "ParityAlign"),
         new("vAlign", FieldKind.Choice, "Fill", Aligns, "ParityAlign"),
+    ];
+
+    // SWrapBox 기본값이다(SWrapBox.h). 줄 정렬 기본은 HAlign_Left(143행)다.
+    private static readonly Field[] WrapProps =
+    [
+        new("preferredSize", FieldKind.Number, 100.0),
+        new("innerPadding", FieldKind.Pair, new double[] { 0, 0 }),
+        new("useAllottedSize", FieldKind.Bool, false),
+        new("hAlign", FieldKind.Choice, "Start", Aligns, "ParityAlign", CppName: "lineAlign"),
     ];
 
     /// <summary>마디 종류별 props다. 키 순서가 NodeTypes 순서다.</summary>
@@ -119,6 +134,19 @@ internal static class UeUiParitySchema
             new("columnFill", FieldKind.FillList, new List<double[]>()),
             new("rowFill", FieldKind.FillList, new List<double[]>()),
         ]),
+        ["Wrap"] = new("wrap", WrapProps),
+        ["VWrap"] = new("wrap", WrapProps),
+        ["Fit"] = new("fit",
+        [
+            new("stretch", FieldKind.Choice, "None", Stretches, "ParityStretch"),
+            new("direction", FieldKind.Choice, "Both", StretchDirections, "ParityStretchDirection"),
+            new("userScale", FieldKind.Number, 1.0),
+            // SScaleBox HAlign·VAlign 기본은 가운데다(SScaleBox.h 83–84행).
+            new("hAlign", FieldKind.Choice, "Center", Aligns, "ParityAlign"),
+            new("vAlign", FieldKind.Choice, "Center", Aligns, "ParityAlign"),
+            new("ignoreInheritedScale", FieldKind.Bool, false),
+        ]),
+        ["Scale"] = new("scale", [new("scale", FieldKind.Number, 1.0)]),
     };
 
     private static readonly Field[] StackSlot =
@@ -156,6 +184,14 @@ internal static class UeUiParitySchema
         .. AlignFields,
     ];
 
+    private static readonly Field[] WrapSlot =
+    [
+        new("forceNewLine", FieldKind.Bool, false),
+        new("fillEmptySpace", FieldKind.Bool, false),
+        new("fillLineWhenSizeLessThan", FieldKind.OptionalNumber),
+        .. AlignFields,
+    ];
+
     /// <summary>부모 종류별 slot 표다. 표에 없는 부모 아래에는 slot을 둘 수 없다.</summary>
     public static readonly Dictionary<string, Field[]> Slots = new()
     {
@@ -164,6 +200,8 @@ internal static class UeUiParitySchema
         ["Overlay"] = OverlaySlot,
         ["Canvas"] = CanvasSlot,
         ["Grid"] = GridSlot,
+        ["Wrap"] = WrapSlot,
+        ["VWrap"] = WrapSlot,
     };
 
     public static string[] NodeTypes => [.. Props.Keys];
