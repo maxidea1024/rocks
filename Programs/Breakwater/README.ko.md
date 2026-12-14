@@ -33,7 +33,7 @@ python Programs/Breakwater/Art/cook.py out/dotnet-windows-commandlet-development
 
 모델이나 재질을 바꾸면 생성과 쿠킹을 다시 한다. 생성기는 Station 아래의 Station.blend와 Sources에 있는 같은 이름의 GLB를 덮어쓴다. 직접 편집한 모델은 먼저 다른 이름으로 보관한다. 정적 메시 12개와 근무자의 스켈레탈 메시 1개를 임포트한다. 근무자는 조작반에 서서 3본 리그로 호흡하고 고개를 돌리는 8초짜리 클립을 반복한다.
 
-기본 쿠킹 루트는 Programs/Breakwater/Station/Saved/Cooked/Windows다. 다른 위치는 실행 인자 `--set=asset.cooked_root=<절대경로>`로 지정한다. D3D12 장치, Deferred 경로의 쿠킹 셰이더, 프로젝트 콘텐츠가 필요하다. 창이 열린 뒤에는 메시 로딩을 기다렸다가 투어를 시작한다.
+기본 쿠킹 루트는 Programs/Breakwater/Station/Saved/Cooked/Windows다. 다른 위치는 실행 인자 `--set=asset.cooked_root=<절대경로>`로 지정한다. D3D12 장치, 주 화면용 Deferred와 반사 캡처용 ForwardPlus 쿠킹 셰이더, 프로젝트 콘텐츠가 필요하다. 창이 열린 뒤에는 메시 로딩을 기다렸다가 투어를 시작한다.
 
 ### Windows 로컬 Release 실행
 
@@ -100,8 +100,9 @@ blender -b Programs/Breakwater/Station/Station.blend --python-exit-code 1 -P Pro
 | 6 | 창가의 재질 비교 구체 |
 | 7 | 가죽 의자와 오크 등판 |
 | 8 | 창가 화분과 잎맥 |
+| 9 | 창을 배경으로 한 크롬과 황동 구체 |
 
-`Art/office.py`에서 가구와 식물의 형상 및 표면 맵을 생성한다. `Art/station.py`를 실행하면 건축 구조와 함께 SM_GiRoom으로 내보낸다. 바닥 반사는 이전 화면을 사용하므로 화면 밖의 물체는 반사에서 사라질 수 있다.
+`Art/office.py`에서 가구와 식물의 형상 및 표면 맵을 생성한다. `Art/station.py`를 실행하면 건축 구조와 함께 SM_GiRoom으로 내보낸다. 실내 반사는 단면 크롬 구 중심에서 방의 여섯 방향을 한 번 캡처한 뒤 벽과 바닥 위치를 기준으로 시차를 보정한다. 화면 공간 반사에서 벗어난 방향에도 실내가 비친다. 캡처 지점에서 멀어지면 근처 가구의 반사 위치에 오차가 생길 수 있다.
 
 비교실의 정적 구조와 광원에는 방 전체를 덮는 4096² 방향광 그림자와 점광원 여섯 면과 펜던트 조명 두 개의 그림자을 캐시한다. 물체나 광원 변경 시 다시 그린다. 이 설정은 시간에 따라 정점이 변형되는 머티리얼이나 움직이는 셔터가 있는 기본 투어에는 적용하지 않는다. 복셀 영역을 방 중심에 고정하고 직접광을 주입한 뒤 두 번째 확산 반사를 계산한다. 페이지 갱신이 끝나면 결과를 저장해 카메라 이동 중에도 재사용한다. 실내의 최소 복셀 크기는 20cm이며 네 단계 클립맵의 한 변은 각각 12.8, 25.6, 51.2, 102.4m다.
 

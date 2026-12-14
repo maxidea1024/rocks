@@ -23,6 +23,7 @@ render::RendererDesc DescribeRenderer(WorkerScheduler& scheduler, bool room) noe
         desc.shadows.fixedCenter = Vec3d(0, 0, 260);
         desc.shadows.fixedRadius = 880;
         desc.shadows.csmResolution = 4096;
+        desc.reflectionCaptureResolution = 256;
     }
 
     desc.frameSlots = render::DefaultFrameSlots;

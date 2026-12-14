@@ -1,0 +1,7 @@
+{
+  // Breakwater creates a D3D12 device on Windows.
+  "graphicsBackends": ["D3D12"],
+  "shaderFormats": {
+    "D3D12": {"formats": ["D3D12_SM6"]}
+  }
+}

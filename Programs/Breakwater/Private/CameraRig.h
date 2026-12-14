@@ -43,6 +43,11 @@ public:
         view_ = {108, -294, 131, -4, -5, 73};
     }
 
+    void InspectChrome() noexcept {
+        Seek(0);
+        view_ = {351, -219, 138, -5, -125, 68};
+    }
+
     void InspectChair() noexcept {
         Seek(0);
         view_ = {-78, -21, 113, -17, -107, 64};

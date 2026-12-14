@@ -184,6 +184,8 @@ void Host::Control(double seconds) noexcept {
             camera_.InspectChair();
         } else if (input_.WasPressed(Key::Digit8)) {
             camera_.InspectPlant();
+        } else if (input_.WasPressed(Key::Digit9)) {
+            camera_.InspectChrome();
         }
     } else if (input_.WasPressed(Key::R)) {
         camera_.Seek(0, true);

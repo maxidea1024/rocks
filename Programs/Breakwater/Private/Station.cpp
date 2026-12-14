@@ -7,6 +7,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <World/Actor.generated.h>
+#include <World/Environment/BoxReflectionCapture.generated.h>
+#include <World/Environment/BoxReflectionCaptureComponent.generated.h>
 #include <World/Environment/HeightFog.generated.h>
 #include <World/Environment/HeightFogComponent.generated.h>
 #include <World/Environment/SkyAtmosphere.generated.h>
@@ -321,6 +323,26 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader, bool roo
     }
 
     if (room) {
+        // 실내 벽에 맞춰 시차를 보정한다. 광택이 가장 높은 크롬 구의 중심에서
+        // 캡처해 이웃한 진열대와 구체의 반사 위치를 맞춘다.
+        const Vec3d center(0, 0, 260);
+        const Vec3d origin(287, -346, 114.5);
+        auto probe = Spawn<BoxReflectionCapture, BoxReflectionCaptureComponent>(
+            world, center, [&](BoxReflectionCaptureComponent& capture) noexcept {
+                if (auto size = capture.SetRelativeScale(Vec3d(500, 500, 260)); !size) {
+                    return size;
+                }
+
+                if (auto offset = capture.SetCaptureOffset(origin - center); !offset) {
+                    return offset;
+                }
+
+                return capture.SetBoxTransitionDistance(12);
+            });
+        if (!probe) {
+            return probe;
+        }
+
         return Lighting(world, fog_, true);
     }
 

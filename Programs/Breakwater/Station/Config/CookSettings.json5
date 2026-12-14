@@ -1,1 +1,1 @@
-{"alwaysCook": ["/Game/Breakwater/"], "renderPaths": ["Deferred"]}
+{"alwaysCook": ["/Game/Breakwater/"], "renderPaths": ["ForwardPlus", "Deferred"]}

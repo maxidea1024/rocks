@@ -61,6 +61,9 @@ def weather(mat, seed, strength, pattern=None):
         variation = 0.79 * rib + 0.28 * veins + 0.44 * v - 0.29 * width**3
         variation += strength * (layer(25, 42) + 0.45 * layer(136, 240))
         roughness = 0.11 * rib - 0.094 * veins + 0.037 * layer(48, 72)
+    elif pattern == "polished":
+        variation = strength * layer(160, 160)
+        roughness = 0.003 * layer(55, 55)
     elif pattern == "brushed":
         lines = layer(7, 448)
         variation = strength * (lines + 0.24 * layer(26, 12))

@@ -12,7 +12,9 @@ def furnish(shell, Batch, material, weather, wall, floor, oak, clay):
     rng = random.Random(712)
     graphite = material("Graphite", (0.028, 0.034, 0.042), 0.38, 0.43)
     brass = material("Champagne", (0.84, 0.56, 0.24), 0.22, 0.92)
-    chrome = material("Chrome", (0.86, 0.90, 0.94), 0.105, 1)
+    chrome = material("Chrome", (0.86, 0.90, 0.94), 0.072, 1)
+    # 닫힌 크롬 부품은 바깥 면만 그린다. 구 중심의 반사 캡처에서도 실내가 보여야 한다.
+    chrome.use_backface_culling = True
     enamel = material("Porcelain", (0.85, 0.82, 0.73), 0.24)
     glass = material("BlackGlass", (0.017, 0.032, 0.041), 0.085, 0.26)
     fabric = material("Petrol", (0.043, 0.19, 0.20), 0.89)
@@ -31,7 +33,8 @@ def furnish(shell, Batch, material, weather, wall, floor, oak, clay):
     weather(fabric, 202, 0.16, "weave")
     weather(linen, 204, 0.18, "weave")
     weather(floor, 203, 0.17, "stone")
-    for seed, m in enumerate((chrome, brass, graphite, glass), 231):
+    weather(chrome, 231, 0.008, "polished")
+    for seed, m in enumerate((brass, graphite, glass), 232):
         weather(m, seed, 0.032, "brushed")
     for seed, m in enumerate((wall, clay, enamel, light, cyan), 241):
         weather(m, seed, 0.036 if m != clay else 0.18, "stone")
@@ -57,9 +60,9 @@ def furnish(shell, Batch, material, weather, wall, floor, oak, clay):
         # 극점을 공유하고 UV 이음매에 관계없이 정점 법선을 매끄럽게 잇는다.
         start = len(detail.verts)
         detail.verts.append((x, y, z - r))
-        n = 32
-        for i in range(1, 16):
-            a = math.pi * (i / 16 - 0.5)
+        n = 64
+        for i in range(1, n // 2):
+            a = math.pi * (2 * i / n - 0.5)
             for j in range(n):
                 t = tau * j / n
                 detail.verts.append((x + r * cos(a) * cos(t), y + r * cos(a) * sin(t), z + r * sin(a)))
@@ -68,7 +71,7 @@ def furnish(shell, Batch, material, weather, wall, floor, oak, clay):
         for j in range(n):
             u, v = start + 1 + j, start + 1 + (j + 1) % n
             detail.poly((start, v, u), mat)
-            for _ in range(14):
+            for _ in range(n // 2 - 2):
                 detail.poly((u, v, v + n, u + n), mat)
                 u, v = u + n, v + n
             detail.poly((u, v, end), mat)
