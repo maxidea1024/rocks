@@ -93,7 +93,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AI4 | 표준 노드(1.1절 목록)와 값 또는 key. AI4a(값 또는 key·blackboard·흐름 노드), AI4b(이동·공간 노드·task owner·AI 설정), AI4c(태그·매체 노드)로 나눈다(8장, AID36) | AI2, AI3 |
 | AI5 | perception: 시스템, 감각 6종, 컴포넌트 둘, team, `LineOfSightTo`, AiController 연결. hearing이 World 소음 처리기를 건다(8.20절). AI5a(team·시야 검사·World 관찰자·AiController 연결·설정), AI5b(시스템·컴포넌트 둘·사건 감각 5종), AI5c(sight)로 나눈다(9장, AID49) | AI1, AI4c1(소음 보고), 물리 trace(CR16) |
 | AI6 | smart link(`NavLinkCustomComponent`), RVO 회피(`AvoidanceManager`) | NV6, CM13 |
-| AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`). **함수 리플렉션 FR3을 기다린다**(AID63) | AI4, Sparks 엔진 연동(EI), 함수 리플렉션 FR3(스크립트 재정의) |
+| AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`). **함수 리플렉션 FR3을 기다린다**(AID63 — FR3 단계 미정, 2026-12-15 Sparks 세션에 배정 요청함). 착수 전 결정: decorator 조건 재정의는 `Result<bool>`(FD13 반환 제약), 노드 instance(에셋 범위 노드와 World 범위 Sparks instance의 경계) | AI4, Sparks 엔진 연동(EI), 함수 리플렉션 FR3(스크립트 재정의) |
 | AI8 | EQS(질의 에셋·관리자·생성기·시험·문맥, `BtServiceRunEqs`·`BtTaskRunEqsQuery`). AI8a(핵심·내비 없는 노드), AI8b(내비·물리), AI8c(behavior tree·AI task 연결)로 나눈다(11장, AID72) | AI4 |
 | AI9 | gameplay debugger·디버그 표시(`GameplayDebugDrawComponent`·`EqsDrawComponent`), behavior tree 실행 기록 | CR23(렌더 RS13) |
 
@@ -170,10 +170,10 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID63 | AI7(스크립트 노드)은 함수 리플렉션 FR3(C++ 가상 함수의 Sparks 재정의)을 기다리고 이벤트 필드로 우회하지 않는다(11.15절) | UE `BlueprintBase` 노드는 BlueprintImplementableEvent다. decorator 조건 bool 반환과 노드 instance가 필요하다. 2026-12-15 코드에 FR3·IF3이 없다 |
 | AID64 | EQS 에셋 노드는 리플렉션 객체이고 동작은 실행 노드다. template은 에셋마다 불변 하나(33장 공유 값)이고 run mode 시험 순서 둘을 함께 둔다(11.6·11.7절) | AID12·AID28과 같다. UE의 (에셋, run mode) 복제는 시험 순서 때문이다 |
 | AID65 | EQS item 형식은 리플렉션하지 않은 C++ 서술자 단일 객체(부모 사슬)이고 에셋은 item 형식을 가리키지 않는다(11.4절) | 살아 있는 클래스 기본 객체가 없다. UE item 형식은 CDO의 값 크기·읽기 함수만 쓴다 |
-| AID66 | EQS context는 `InstancedStruct<EnvQueryContext>` 설정과 manager 실행 context 표이고 캐시 칸은 template 만들기가 형식·값으로 정한다(11.5절) | UE 지역 context 객체·클래스별 캐시. AID54와 같은 모양 |
-| AID67 | data provider는 `InstancedStruct<AiDataProvider>` 설정과 `AiSystem` binder 표이고 `DataField` 없이 float·int·bool을 낸다(11.3절) | UE 내장 provider가 그 세 속성만 가진다. 리플렉션 struct는 virtual이 없다 |
+| AID66 | EQS context는 노드 필드의 형식 id(`EnvQueryContext` 파생 표지 struct의 TypeId)이고 실행 context 공장은 프로세스 전역 표(모듈 등록)다. 캐시는 형식마다다(11.5절) | UE `TSubclassOf`·지역 context 객체와 같다. 생성자가 기본값을 넣고, World 종류마다 등록하지 않는다 |
+| AID67 | data provider는 `InstancedStruct<AiDataProvider>` 설정과 프로세스 전역 binder 표이고 `DataField` 없이 float·int·bool을 낸다(11.3절) | UE 내장 provider가 그 세 속성만 가진다. 리플렉션 struct는 virtual이 없다 |
 | AID68 | EQS 이름 있는 매개변수는 형식 있는 값이고 다른 형식 읽기는 바꿔 읽는다(11.3·11.9절) | UE float 칸의 int bit 숨기기는 다른 형식 읽기가 쓰레기 값이다 |
-| AID69 | EQS 시간 조각은 manager 시간 원천(바꿀 수 있음), 난수는 seed 있는 `RandomStream`이다(11.9절) | 시험이 결정적이다(AID20) |
+| AID69 | EQS 시간 조각은 manager 시간 원천(바꿀 수 있음), 난수는 `AiSystem`의 seed 있는 `RandomStream` 하나다(11.9절) | 시험이 결정적이다(AID20). UE도 stream이 하나다 |
 | AID70 | EQS 비동기 생성기·시험은 들이지 않는다(11.1절) | UE는 Mass 생성기만 쓴다 |
 | AID71 | EQS 설정은 `AiSettings` EQS 항목이고 `Configure`로 바꾼다(11.9절) | AID41과 같다 |
 | AID72 | AI8을 AI8a(핵심·내비 없는 노드)·AI8b(내비·물리)·AI8c(behavior tree·AI task 연결)로 나눈다(11.1절) | 기반이 다르다 |
@@ -201,6 +201,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 39(2026-12-15): AI6a 리뷰 반영 — 저장 id 결정적(객체 이름 hash), 알림 대상 차이 7, crowd hook bool·레벨 인스턴스 한계 차이 8, RequestMove 재진입 확인.
 - 개정 40(2026-12-15): AI6b 구현 반영(10.13절) — 관리자는 World 모듈 catalog Subsystem, CVar 영역 `ai`·World 범위, 넣은 차례 배열, 정리는 Subsystem Tick, `NavAvoidanceMask` Flags enum, 회피 속성은 CharacterMovementSettings.
 - 개정 41(2026-12-15): AI6b 리뷰 반영(10.14절) — 등록 표지·관리자 없음 Warning, 다시 등록 때 옛 자료 지움, Tick 꺼진 캐릭터 id 주의, 잘린 속도 golden.
+- 개정 43(2026-12-15): AI8 설계 리뷰 반영 — context는 형식 id·provider는 InstancedStruct 그대로 두고 실행 표를 프로세스 전역으로(AID66·AID67), template 만들기 형식 검사, manager template 캐시, 난수 AiSystem stream 하나(AID69), Average 강제 조건, 매개변수 읽기 변환·없는 이름 Warning, Cone clamp·0 거리 Error, ActorsOfClass 파괴 대기 제외, delegate 재진입 규칙, 시간 부족 처리 0개 주의, AI7 FR3 배정 요청·착수 전 결정(11장).
 - 개정 42(2026-12-15): AI7은 함수 리플렉션 FR3을 기다림(AID63 — FR3·IF3 없음 확인), AI8 설계 — AI8a·AI8b·AI8c 나눔, 형식·data provider·item 형식·context·에셋·template·질의 실행·`EnvQueryManager`·내비 없는 생성기 7·시험 2·IsAtLocation 매개변수 반경(11장), 결정 AID63–AID72.
 - 개정 29(2026-12-14): AI5c 구현 — 구현에서 정한 세부를 9.19절에 반영(파일, Sight 0 등록, `IAiSightTarget` World 인자, 보임 판정 Owner 사슬, 파괴 요청 대상, 점수 나이, 시험), UE와 다른 점 14. AI5 끝.
 - 개정 28(2026-12-14): AI5b 구현 — 구현에서 정한 세부를 9.18절에 반영(파일, AI5b 감각 번호, 감각 이름 상수·이름 pool, 표와 handle 해시, 뒤늦은 설정 등록, Pawn instigator, 로그, 시험), UE와 다른 점 13.
