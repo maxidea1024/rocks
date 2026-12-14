@@ -14,19 +14,37 @@ inline constexpr uint32 AutosaveDefaultWarningSeconds = 10;
 // 분을 초로 바꾸는 수다.
 inline constexpr uint32 AutosaveSecondsPerMinute = 60;
 
-// 자동 저장 설정이다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.7절, 32장 STD140 — UE
-// UEditorLoadingSavingSettings의 AutoSave 범주). Editor branch의 설정 struct라 Editor Preferences의
-// Loading & Saving 절에 서고, 바꾼 값은 사용자 층(사용자·프로젝트별)에 저장된다. EditorFramework
-// 모듈이 등록하고 셸 자동 저장(ShellAutosave)이 읽어 AutosaveService::SetSettings로 넘긴다.
+// 에디터를 켤 때 어떤 레벨을 열지 고르는 값이다(38장 STD204 — UE ELoadLevelAtStartup과 같은 셋).
+ROCKS_ENUM()
+enum class LevelLoadAtStartup : uint8 {
+    // 레벨을 열지 않고 시작한다.
+    None = 0,
+    // 프로젝트의 Editor Startup Level(MapsSettings::editorStartupLevel)을 연다.
+    ProjectDefault ROCKS_ENUMERATOR(DisplayName = "Project Default") = 1,
+    // 마지막으로 연 레벨(EditorStartupSettings::lastLevel)을 열고, 없으면 ProjectDefault처럼 한다.
+    LastOpened ROCKS_ENUMERATOR(DisplayName = "Last Opened") = 2
+};
+
+// 불러오기·저장 설정이다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.7절, 32장 STD140,
+// 38장 STD205 — UE UEditorLoadingSavingSettings의 Startup·AutoSave 범주). Editor branch의 설정
+// struct라 Editor Preferences의 Loading & Saving 절에 서고, 바꾼 값은 사용자
+// 층(사용자·프로젝트별)에 저장된다. EditorFramework 모듈이 등록하고, 셸 자동 저장(ShellAutosave)이
+// 자동 저장 값을 AutosaveService::SetSettings로 넘기며, 셸 시작 레벨(ShellStartupLevel)이 시작
+// 레벨을 고를 때 loadLevelAtStartup을 읽는다.
 //
 // 사용 예:
-//   AutosaveSettings settings;
+//   LoadingSavingSettings settings;
 //   settings.intervalMinutes = 5;
 //   service.SetSettings(settings);
 ROCKS_STRUCT(Settings(Branch = "Editor", Section = "LoadingSaving"),
              DisplayName = "Loading & Saving", Help = "How the editor saves and restores work.")
-struct AutosaveSettings {
+struct LoadingSavingSettings {
     ROCKS_GENERATED_BODY()
+
+    // 에디터를 켤 때 열 레벨이다(UE LoadLevelAtStartup, 기본 ProjectDefault).
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Startup", DisplayName = "Load Level at Startup",
+                   Help = "Which level to load when the editor starts.")
+    LevelLoadAtStartup loadLevelAtStartup = LevelLoadAtStartup::ProjectDefault;
 
     // 자동 저장을 한다.
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Auto Save", DisplayName = "Enable AutoSave",

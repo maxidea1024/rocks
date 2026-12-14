@@ -14,7 +14,7 @@
 #include <Config/ConfigContext.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Time/TimeSpan.h>
-#include <EditorBackend/Documents/AutosaveSettings.generated.h>
+#include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/EditorBackend.module.generated.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -195,7 +195,7 @@ struct AutosaveScene {
     DateTime start{};
 };
 
-// AutosaveSettings를 등록한 config 문맥이다. 소멸 순서: 문맥 → Registry → 등록 → pool → 형식.
+// LoadingSavingSettings를 등록한 config 문맥이다. 소멸 순서: 문맥 → Registry → 등록 → pool → 형식.
 struct AutosaveConfig {
     explicit AutosaveConfig(Allocator& allocator) noexcept
         : types(allocator), registration(types, allocator), names(allocator),
@@ -207,7 +207,7 @@ struct AutosaveConfig {
         REQUIRE(made);
         config = Move(made.Value());
         REQUIRE(config->Initialize());
-        REQUIRE(config->RegisterSettings<AutosaveSettings>());
+        REQUIRE(config->RegisterSettings<LoadingSavingSettings>());
         REQUIRE(config->Sync());
     }
 
@@ -267,7 +267,7 @@ TEST(ShellAutosave_WarningAndClose) {
     CHECK(autosave.Start(scene.At(0)).Error() == ErrorCode::InvalidArgument);
     CHECK(!autosave.HasPendingRestore());
 
-    const AutosaveSettings& settings = autosave.Service().Settings();
+    const LoadingSavingSettings& settings = autosave.Service().Settings();
     const int64 interval = static_cast<int64>(settings.intervalMinutes) * AutosaveSecondsPerMinute;
     const int64 warning = static_cast<int64>(settings.warningSeconds);
     REQUIRE(warning > 2);
@@ -328,7 +328,7 @@ TEST(ShellAutosave_WarningAndClose) {
     CHECK(autosave.WarningItem() == nullptr);
 }
 
-// 설정: 시작 때 config 값을 읽고, Sync가 AutosaveSettings를 바꾸면 다시 읽는다. 꺼지면 떠 있는
+// 설정: 시작 때 config 값을 읽고, Sync가 LoadingSavingSettings를 바꾸면 다시 읽는다. 꺼지면 떠 있는
 // 경고를 미룸 글로 닫는다. 소멸은 떠 있는 경고를 단추 없이 닫고 구독을 뗀다.
 TEST(ShellAutosave_SettingsFollowConfig) {
     AssetEnv env;

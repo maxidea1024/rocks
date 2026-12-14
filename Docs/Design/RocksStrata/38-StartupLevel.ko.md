@@ -1,6 +1,6 @@
 ## 38. 시작 레벨·새 레벨(SL 상세 설계)
 
-상태: 개정 2(2026-12-14 — 설계 리뷰 반영: 설정 섹션 합침·맵 설정은 런타임 Engine branch, 자동 저장 복구 뒤에 시작 레벨, New Level 순서·이름 겹침, 호출 자리·건너뛰기, 별칭·lastLevel 정리, 경로 대화상자는 `ShellAssetBrowsing` 확장, 모르는 옵션은 SL4로). 개정 1(2026-12-14 — 첫 설계).
+상태: 개정 3(2026-12-14 — SL1 구현: `lastLevel`은 별도 struct `EditorStartupSettings`, 시작 레벨은 별도 셸 재료 `ShellStartupLevel`, 시험 이름). 개정 2(2026-12-14 — 설계 리뷰 반영: 설정 섹션 합침·맵 설정은 런타임 Engine branch, 자동 저장 복구 뒤에 시작 레벨, New Level 순서·이름 겹침, 호출 자리·건너뛰기, 별칭·lastLevel 정리, 경로 대화상자는 `ShellAssetBrowsing` 확장, 모르는 옵션은 SL4로). 개정 1(2026-12-14 — 첫 설계).
 
 프로젝트를 열면 레벨이 하나도 열리지 않는다. Outliner·Inspector는 "No level is open"이고 Actor를 놓을 곳이 없다. UE는 프로젝트를 열면 늘 레벨이 있다. 시작 맵을 열거나, 없으면 Untitled 빈 World가 남는다. 이 장은 다음을 정한다.
 
@@ -44,7 +44,7 @@
 | ID | 결정 | 대안 | 상태 |
 |---|---|---|---|
 | STD204 | **시작 순서는 UE와 같고, 실패하면 다음으로 넘어간다.** 자동 저장 복구가 끝난 뒤 셸이 차례로 본다: (1) 명령줄 `--level=<논리 경로>`, (2) `loadLevelAtStartup`가 LastOpened면 `lastLevel`, (3) None이 아니면 프로젝트 설정 `editorStartupLevel`. 어느 단계든 비었거나 열기에 실패하면 다음 단계로 간다. 모두 없으면 레벨 없이 시작한다(STD207) | UE처럼 LastLevel이 차 있으면 거기서 멈춤 — 지운 레벨을 기억한 채면 매번 빈 화면이 된다 | 확정(권장안) |
-| STD205 | **설정 둘.** (a) Editor: `AutosaveSettings`를 `LoadingSavingSettings`로 이름을 바꾸고(UE `UEditorLoadingSavingSettings` 한 클래스) Startup 범주에 `loadLevelAtStartup`(enum `LevelLoadAtStartup` None·ProjectDefault·LastOpened, 기본 ProjectDefault, Edit·UserConfig)과 `lastLevel`(String, UserConfig, Edit 아님)을 더한다. (b) 프로젝트: 런타임 LevelAssets 모듈의 `MapsSettings`(`Settings(Branch="Engine", Section="Maps")`, DisplayName "Maps & Modes", 필드 `editorStartupLevel` — 논리 경로 String, Edit, 범주 "Default Maps")다. LevelAssets 모듈 `RegisterSettings`가 등록하므로 그 모듈을 싣는 모든 호스트가 섹션을 안다 | 맵 설정을 에디터 모듈·Game branch에 — 게임 호스트가 섹션을 몰라 Game.json5 전체가 무효가 된다 | 확정(권장안) |
+| STD205 | **설정 둘.** (a) Editor: `AutosaveSettings`를 `LoadingSavingSettings`로 이름을 바꾸고(UE `UEditorLoadingSavingSettings` 한 클래스) Startup 범주에 `loadLevelAtStartup`(enum `LevelLoadAtStartup` None·ProjectDefault·LastOpened, 기본 ProjectDefault, Edit·UserConfig)을 더한다. `lastLevel`은 별도 struct `EditorStartupSettings`(`Settings(Branch="Editor", Section="EditorStartup")` — UE `[EditorStartup] LastLevel`, String, UserConfig, Edit 아님 — 보이는 필드가 없어 설정 화면에 절이 서지 않는다)다. String을 `LoadingSavingSettings`에 넣으면 값으로 복사해 쓰는 `AutosaveService`가 allocator를 받아야 해서 가른다. (b) 프로젝트: 런타임 LevelAssets 모듈의 `MapsSettings`(`Settings(Branch="Engine", Section="Maps")`, DisplayName "Maps & Modes", 필드 `editorStartupLevel` — 논리 경로 String, Edit, 범주 "Default Maps")다. LevelAssets 모듈 `RegisterSettings`가 등록하므로 그 모듈을 싣는 모든 호스트가 섹션을 안다 | 맵 설정을 에디터 모듈·Game branch에 — 게임 호스트가 섹션을 몰라 Game.json5 전체가 무효가 된다 | 확정(권장안) |
 | STD206 | **New Level은 경로를 먼저 받고, 물음은 그 뒤다.** File › New Level...(Ctrl+N) → 경로 대화상자(이름 모드) → 열린 레벨이 dirty면 저장 물음(UE와 같은 순서) → 열린 레벨 닫기 → `CreateLevel(path)` → 물음 없는 내부 열기. 물음을 Cancel하면 파일을 만들지 않는다. 템플릿은 Empty Level 하나다 | UE처럼 Untitled 메모리 레벨 — 에셋 세션에 저장 안 된 새 패키지·Save As가 필요하다. 후속(38.6절 1) | 확정(권장안) |
 | STD207 | **레벨이 없을 때 빈 화면에 길을 둔다.** Outliner 빈 화면 글 아래에 단추 "New Level..."·"Open Level..."을 둔다(셸 명령을 실행한다 — 메뉴와 같은 켜짐). Inspector는 글만 둔다 | 글만 — 처음 쓰는 사람이 File 메뉴를 찾아야 한다 | 확정(권장안) |
 | STD208 | **경로 대화상자는 `ShellAssetBrowsing` 확장이다.** `ShellAssetBrowsing::OpenPathDialog(args, done)`와 Asset Browser가 등록하는 `PathPickerExtension`(`AssetPickerExtension`과 같은 lease 방식)이다. 폴더 모드(UE `SDlgPickPath`)와 이름 모드(UE `SDlgPickAssetPath`)가 있다. 36장 PA3 Import Content는 폴더 모드를 쓴다 | 새 추상 서비스와 `PanelContext` 칸 — 같은 꼴이 이미 있다 | 확정(권장안) |
@@ -54,18 +54,19 @@
 
 1. **시작 레벨 열기(SL1).**
    - 공개 칸: `EditorShellArgs::startupLevel`(StringView — Strata `Main`이 `--level=` 값을 넣는다).
-   - 자리: 셸 조립에서 알림 붙이기(`notifications.Attach`) 뒤, `ShowAfterSplash`·창 실행 전에 `ShellLevels::BeginStartupLevel(args)`를 부른다. 자동 저장 복구가 기다리고 있으면(`ShellAutosave::HasPendingRestore`) 여기서는 기억만 하고, 복구 창이 닫힐 때(복구·버리기·창 닫기 모두) 연다. 복구가 레벨을 열었으면(32장 STD145) 시작 레벨은 건너뛴다(Info).
+   - 재료: 셸 재료 `ShellStartupLevel`(EditorFramework `Private/Shell` — `ShellLevels`가 600줄이라 나눔)이 맡는다. 레벨 세션·에셋 세션·알림·config·파일 시스템과 여는 함수(셸은 `ShellLevels::OpenLevelQuiet`)를 받는다.
+   - 자리: 셸 조립에서 알림 붙이기(`notifications.Attach`) 뒤, `ShowAfterSplash`·창 실행 전에 `ShellStartupLevel::Begin(args.startupLevel, waitForRestore)`를 부른다. 자동 저장 복구가 기다리고 있으면(`ShellAutosave::HasPendingRestore`) 여기서는 기억만 하고, 프레임 갱신이 복구 창의 결정을 보고(`AutosaveRestoreWindow::IsSettled` — 창이 닫혔고 첫 Tick이 지남: 복구·버리기·창 닫기·열 항목 없음·열지 못함 모두) `Resume`으로 연다. 복구가 레벨을 열었으면(32장 STD145) 시작 레벨은 건너뛴다(Info).
    - 건너뛰기: self-test·snapshot·headless 실행, 엔진 전용 실행(프로젝트 없음), 프로젝트 다시 빌드 실패(`projectRebuild.failed` — 게임 모듈이 붙지 않았다). 이때 `--level=`이 있으면 Warning "The startup level option is ignored ({Reason})"이다.
-   - 경로 → id: `AssetIndex::FindByPath`다. NotFound면 `ResolveAliasPath`로 별칭을 풀어 다시 찾는다(풀렸으면 Info). 읽기 전용 루트(`/Engine`)도 받는다(UE와 같다). 경로 규칙 위반·없음·LevelAsset 아님은 실패다.
+   - 경로 → id: `AssetIndex::FindByPath`다. NotFound면 마운트의 별칭 표(`AssetService::Aliases(mount)->Find(key)` — `ResolveAliasPath`와 같은 조회, 그것은 private이다)로 대상 id를 얻어 `FindById`로 찾는다(풀렸으면 Info, 대상이 색인에 없으면 Warning). 읽기 전용 루트(`/Engine`)도 받는다(UE와 같다 — 마운트로 가르는 곳이 없다). 경로 규칙 위반·없음·LevelAsset 아님은 실패다.
    - 열기: 열린 레벨이 없으므로 물음은 없다. 오류 대화상자 대신 진단을 돌려주는 내부 열기(`ShellLevels::OpenLevelQuiet`)를 쓴다(시작 중 모달을 띄우지 않는다 — UE는 맵이 아니면 모달이다, 38.6절 3).
    - 실패 알림: `--level=`과 `editorStartupLevel`의 실패는 Warning과 알림 "The startup level '{Path}' could not be opened."이다. `lastLevel` 실패는 Warning만 남기고 `lastLevel`을 지운다(지운 레벨이 매 시작마다 알리지 않게).
    - 명령줄 `--level=`은 `loadLevelAtStartup`와 상관없다(UE 맵 토큰과 같다).
 2. **lastLevel 쓰기(SL1).**
-   - `ShellLevels`가 레벨 세션 관찰자로 레벨이 열릴 때마다 그 논리 경로를 쓴다. 열린 레벨의 경로가 바뀌면(이름 바꾸기·이동 — 색인 경로를 프레임마다 비교) 다시 쓴다.
+   - `ShellStartupLevel::Tick`(프레임 갱신)이 레벨 세션 세대(`Generation`)나 색인 revision이 바뀐 프레임에 열린 레벨의 논리 경로를 만들어 config의 지금 `lastLevel`과 비교하고, 다르면 쓴다(열기·이름 바꾸기·이동 — 관찰자 대신 비교라 시작 레벨이 lastLevel이면 다시 쓰지 않고 사용자 파일 hot reload도 따른다). 복구 대기 중에는 쓰지 않는다.
    - 쓰기는 36장 `PlacementPreferences`와 같은 꼴이다(전용 태그 `"startup"` `ReplaceLayerText`·Sync·사용자 파일 저장). 실패는 Warning이다(열기는 성공이다). 사용자 층이 없으면(봉인) Info 한 번이다.
    - 사람 없는 실행(self-test·snapshot·headless)은 쓰지 않는다(STD36·STD58 — 사용자 파일을 바꾸지 않는다).
 3. **설정 등록(SL1).**
-   - `LoadingSavingSettings`는 EditorFramework가 지금처럼 등록한다(이름만 바뀜 — 32장 기록·stable ID 별칭).
+   - `LoadingSavingSettings`는 EditorFramework가 지금처럼 등록한다(이름만 바뀜 — 32장 기록·stable ID 별칭). `EditorStartupSettings`도 EditorFramework가 등록한다.
    - `MapsSettings`는 LevelAssets 모듈 `RegisterSettings`가 등록한다. 설정 화면에는 Project Settings › Engine 범주 "Maps & Modes"로 보인다(UE는 Project 범주 — 38.6절 6).
    - `editorStartupLevel`은 EditorOnly가 아니다(게임 빌드에도 필드가 있다 — 게임 호스트가 같은 파일을 읽을 때 UnknownProperty가 나지 않게). 에셋 고르기 없는 글 상자다(38.6절 7).
 4. **New Level(SL2).**
@@ -88,13 +89,16 @@
 ### 38.4 시험
 
 - **EditorTests:**
-  - `ShellStartupLevel_Order`: 명령줄 > LastOpened의 lastLevel > editorStartupLevel, None이면 명령줄만, 없는 경로·레벨 아닌 에셋은 Warning 뒤 다음 단계, 별칭으로 옮긴 레벨을 찾음, `/Engine` 레벨을 받음, 모두 없으면 열린 레벨 없음, 실패한 lastLevel은 지워짐.
-  - `ShellStartupLevel_AfterRestore`: 복구가 기다리면 미루고, 복구가 레벨을 열면 건너뛰고, 버리기·창 닫기 뒤에는 연다.
-  - `ShellStartupLevel_RemembersLastLevel`: 레벨을 열면 lastLevel이 그 경로(사용자 파일 저장), 열린 레벨 이름을 바꾸면 새 경로, 봉인이면 메모리 값, 사람 없는 실행은 쓰지 않음.
+  - `ShellStartupLevel_Order`: 명령줄 > LastOpened의 lastLevel > editorStartupLevel, None이면 명령줄만, 두 번째 Begin은 무시.
+  - `ShellStartupLevel_FailuresFallThrough`: 없는 경로·레벨 아닌 에셋·경로 규칙 위반은 Warning 뒤 다음 단계, 실패한 lastLevel은 지워짐(사용자 폴더가 없으면 메모리 값), 모두 없으면 열린 레벨 없음, config 없으면 명령줄만.
+  - `ShellStartupLevel_FollowsAliases`: 이름을 바꾼 레벨을 옛 경로로 연다.
+  - `ShellStartupLevel_WaitsForRestore`: 복구가 기다리면 미루고 Resume에 열고, 복구가 레벨을 열었으면 건너뜀. 복구 창의 결정(열린 동안 미결정·닫은 뒤 결정)은 셸 self-test 복구 창 검사가 본다.
+  - `ShellStartupLevel_RemembersLastLevel`: 레벨을 열면 lastLevel이 그 경로(사용자 파일 저장 — 새 문맥이 읽음), 열린 레벨 이름을 바꾸면 새 경로, 다른 레벨을 열면 그 경로, 사람 없는 실행(파일 시스템 없음)은 쓰지 않음.
+  - `/Engine` 레벨: 시험 세션의 엔진 패키지는 읽기 전용이라 단위 시험에서 엔진 레벨을 만들 수 없다. 경로 해석에 마운트 분기가 없어 `/Game`과 같은 길이다(세부 1).
   - `ShellNewLevel_CreatesAndOpens`: 대화상자 결과로 만들고 연다, dirty면 대화상자 뒤 물음, 물음 Cancel이면 파일 없음, 대화상자 Cancel은 아무것도 안 함, Tryout 중 꺼짐.
   - `AssetPathDialog_*`: 폴더 모드 OK 켜짐, 이름 모드 잘못된 이름·차 있는 이름 오류 글과 OK 꺼짐, 기본 이름은 빈 이름, `/Engine`이 보이지 않음.
-  - `SettingsCatalog`: "Maps & Modes"가 Project Settings Engine 범주, "Loading & Saving"에 Startup 범주 행.
-  - `ProjectSwitch`: 전환 인자에 `--level=`이 없음.
+  - `SettingsCatalog_StartupLevelSections`: "Maps & Modes"가 Project Settings Engine 범주, "Loading & Saving"이 Editor Preferences이고 Startup 범주에 Load Level at Startup, `EditorStartupSettings`는 절이 없음.
+  - `ProjectSwitchArguments_KeepOptionsAndReplaceTheProject`: 전환 인자에 `--level=`이 없음.
 - **self-check·snapshot(SL2·SL3):**
   - 레벨 없이 시작한 셸의 Outliner 빈 화면 단추 둘, File 메뉴 New Level 자리.
   - New Level 경로 대화상자 캡처 `NewLevelDialog.ppm`.
@@ -129,3 +133,4 @@
 |---|---|---|
 | 1 | 2026-12-14 | 설계: 시작 순서·설정 둘·New Level·빈 화면 단추·경로 대화상자·모르는 옵션(STD204–STD209), 단계 SL1–SL3 |
 | 2 | 2026-12-14 | 설계 리뷰 반영: `LoadingSaving` 섹션 겹침 → `AutosaveSettings`를 `LoadingSavingSettings`로 합침, 맵 설정을 런타임 LevelAssets·Engine branch로(게임 호스트의 UnknownSection), 자동 저장 복구 뒤에 시작 레벨(UE 순서·`OpenFromCopy` 충돌), 호출 자리·건너뛰기 조건·내부 열기, `EditorShellArgs::startupLevel`·전환 인자에서 `--level=` 뺌, 별칭 풀기·lastLevel 경로 갱신·실패 시 지움·사람 없는 실행 쓰지 않음, New Level 순서(대화상자 → 물음)·이름 겹침 거부·기본값, 경로 대화상자를 `ShellAssetBrowsing` 확장으로·UE `SDlgPickPath`·`SDlgPickAssetPath` 450×450, `PanelContext::mainFrameCommands`, 모르는 옵션은 AppInfoCommandLine 설계로 SL4, 38.6절 2–9 |
+| 3 | 2026-12-14 | SL1 구현: `lastLevel`을 `LoadingSavingSettings` 대신 별도 struct `EditorStartupSettings`(Editor/EditorStartup — UE `[EditorStartup]` 절과 같음)에 둠(값 복사 struct에 allocator가 들지 않게), 시작 레벨·lastLevel은 셸 재료 `ShellStartupLevel`(세부 1·2 — 관찰자 대신 세대·revision 비교, 별칭은 `Aliases` 조회), 복구 결정은 `AutosaveRestoreWindow::IsSettled`, 시험 이름(38.4) |

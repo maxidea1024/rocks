@@ -404,7 +404,7 @@ TEST(EditorLevelSession_AutosaveParticipant) {
     LevelScene scene(env);
     REQUIRE(scene.Start(env));
     EditorLevelSession& levels = *scene.levels;
-    editor::AutosaveSettings settings;
+    editor::LoadingSavingSettings settings;
     settings.intervalMinutes = LevelAutosaveMinutes;
     editor::AutosaveService autosave(scene.allocator, scene.base.session.Packages(),
                                      platform::PhysicalFileSystem(), scene.base.session.Layout(),

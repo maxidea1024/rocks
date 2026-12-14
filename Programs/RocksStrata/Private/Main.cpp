@@ -306,6 +306,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.snapshot = HasArgument(arguments, SnapshotArgument);
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
     args.selfTestType = ArgumentValue(arguments, SelfTestTypeArgument);
+    // 시작 레벨이다(38장 STD204 — UE 명령줄 맵 토큰).
+    args.startupLevel = ArgumentValue(arguments, rocks::editor::StartupLevelArgument);
     // 프로젝트는 Launch가 풀었다(30.4절 6 — 위치 인자·기술자·게임 모듈 붙이기). 풀지 못한 인자는
     // Launch가 Error와 ShellProjectOpenFailedExitCode로 이미 끝냈다.
     const rocks::launch::ProjectInfo& project = context.Project();
