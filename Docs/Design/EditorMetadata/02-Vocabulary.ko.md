@@ -149,8 +149,8 @@ CU1d 구현 결정:
 | `MaxLength`·`PasswordField`·`AllowedCharacters`·`PropertyValidator`·`HintText` | 사용 0–소수. 문자열 검증은 리플렉션 `Validate` hook이 맡는다 |
 | `GetKeyOptions`·`GetValueOptions`·`ReadOnlyKeys`·`ForceInlineRow`, Map 키의 범위·단위·타입 필터 | Map 편집 소비처 때(2.3·2.6절 지정자는 Map 값에만 적용된다) |
 | `ExactClass`(2)·`ShowTreeView`·`BlueprintBaseOnly`·`OnlyPlaceable`·`DisplayThumbnail`(8)·`ThumbnailSize`·`GetAssetFilter`·`GetClassFilter` | 선택 목록 부품 때 |
-| `ValidEnumValues`·`InvalidEnumValues`(2)·`GetRestrictedEnumValues`·`EnumValueDisplayNameOverrides` | 필드별 enum 거름 요구 때. 요구 발생(개정 19): UiWidget ListView `scrollbarVisibility`(Auto·Always만 — 5.36절). 개정 20: UiScreens HardwareVisibility `hiddenMode`(Collapsed·Hidden만 — 5.37절) |
-| (UE 없음 — 하위 클래스가 필드를 따로 선언한다) 하위 클래스별 메타 재정의(숨김·`MultiLine`) | 요구 발생(개정 19): UiWidget `EditableTextWidget` `errorText`(상자 있는 하위만)·`text`(MultiLine 하위만 여러 줄) — 5.36절. 지금은 Help |
+| `GetRestrictedEnumValues`·`EnumValueDisplayNameOverrides` | 함수·표시 이름 재정의 요구 때. `ValidEnumValues`·`InvalidEnumValues`는 2.11절(CU1g) |
+| (UE 없음) 하위 클래스별 메타 재정의 | 숨김과 `MultiLine`은 2.12절(CU1g). 다른 지정자의 재정의는 요구 때 |
 | (UE는 `TSoftObjectPtr<UCommonInputActionDomain>` 에셋 참조라 에셋 선택 목록이 뜬다) Guid로 가리키는 정의의 선택 목록 | 요구 발생(개정 20): UiScreens Screen `actionDomain`(입력 동작 영역 Guid — 5.37절). 지금은 Guid를 그대로 고친다. 영역이 에셋이 되든 `Options`가 Guid를 받든 입력 동작 정의 쪽 설계 때 정한다 |
 | `ShowInnerProperties`·`EditInline`·`Instanced` | 인라인 객체 편집(Instanced subobject)은 Prefab 선언 subobject가 맡는다 |
 | 경로 struct 메타(`ContentDir`·`RelativePath`·`FilePathFilter`·`LongPackageName`) | 경로 선택 struct를 설계할 때 |
@@ -158,3 +158,61 @@ CU1d 구현 결정:
 | `DeprecatedProperty`·`DeprecationMessage` | Rocks 필드 폐기는 안정 ID `ids retire`로 한다 |
 | `ConfigRestartRequired` | Rocks `RestartRequired` 지정자가 이미 있다(`Specifiers.cs:365`) |
 | `ExposeOnSpawn`·`Interp` | spawn 인자·애니메이션 트랙 설계 몫 |
+
+### 2.11 필드별 enum 거름(CU1g)
+
+요구: UiWidget ListView `scrollbarVisibility`는 Auto·Always만, UiScreens HardwareVisibility `hiddenMode`는 Collapsed·Hidden만 받는다(5.36·5.37절). 지금은 Help로 알리고 setter가 거부한다.
+
+| Rocks | UE 5.8 | 의미 |
+|---|---|---|
+| `AllowedValues = "A,B"` | `ValidEnumValues`(2) | 콤보가 이 열거자만 보인다 |
+| `ExcludedValues = "A,B"` | `InvalidEnumValues` | 콤보에서 이 열거자를 뺀다 |
+
+UE 근거: `Editor/PropertyEditor/Private/PropertyEditorHelpers.cpp` 1191행(`GetValidEnumsFromPropertyOverride`)·1213행(`GetInvalidEnumsFromPropertyOverride`). UE는 이름을 실행 중에 풀고 못 푼 이름은 조용히 빠진다. 둘을 함께 쓴 경우 UE 안에서도 동작이 엇갈린다. 콤보(`SPropertyEditorCombo.cpp` 283–290)와 Set 원소 추가(`PropertyHandleImpl.cpp` 6270–6280)는 Invalid 판정이 Valid 판정을 덮어 Valid가 사실상 무시되고, `PropertyHandleImpl.cpp` 3438–3448은 `else if`라 Valid가 이긴다.
+
+규칙:
+1. 대상은 대상 종류(필드 `TargetKind`)가 Flags 아닌 enum인 필드다. Array·StaticArray·Set 원소, Optional 값, Map 값을 포함하고 Map 키는 미룬다(2.6절과 같다). Flags enum은 체크 목록이라 오류다.
+2. 값은 열거자 도구 이름(`ToolPrefix` 없이)을 쉼표로 잇는다. 3장 편집 조건의 `Enum::열거자`와 같은 철자다(UE의 짧은 이름도 이것에 해당한다). 빈 항목·중복·모르는 이름은 오류다. UE와 달리 빌드 때 푼다.
+3. `Hidden` 열거자를 쓰면 오류다(이미 보이지 않는다).
+4. 한 필드에 둘 중 하나만 쓴다. 둘을 함께 쓰면 오류다(UE는 함께 쓸 때 경로마다 다르게 동작하고, Allowed에서 Excluded를 빼는 것은 Allowed를 짧게 쓰는 것과 같다). 실효 후보는 `AllowedValues`면 그 목록, `ExcludedValues`면 숨기지 않은 열거자에서 그 목록을 뺀 것이다. 실효 후보가 비면 오류다.
+5. 필드 기본값은 MetaCompiler가 모른다(4.4절). 지금 값이 후보 밖이면 Inspector는 그 값을 그대로 보이되 콤보 목록에는 넣지 않는다(UE 콤보와 같다).
+6. 편집기 쓰기 경로(붙여넣기·여러 대상 커밋·텍스트 가져오기)는 후보 밖 값을 거부한다(EM-D4와 같은 태도 — UE는 붙여넣기가 거름을 건너뛴다). 실행 중 쓰기는 보지 않는다(setter의 몫).
+7. 목록 하나의 상한은 `MaxEditEnumFilters`(64 — 2.6절 `MaxEditTypeFilters`와 같은 꼴)다.
+8. 진단은 RMC3419다.
+
+저장·전달:
+- `FieldEditorMeta::allowedValues`·`excludedValues`(`Span<const int64>` — 열거자 값, 선언 순서). enum 별칭은 금지라(`TypeSchema.h` 1012행) 값이 열거자 하나를 가리킨다.
+- 파생 모듈은 상속 필드의 편집 블록을 descriptor 값으로 다시 내고(`CppEmitter.cs` 2095–2125행), 등록이 상속 필드 블록을 깊게 대조한다(`SameFieldEditorMeta`). 그래서 descriptor 20의 필드 편집 키에 `allowedValues`·`excludedValues`(열거자 도구 이름 목록 — import enum의 열거자 항목으로 다시 푼다)를 더한다.
+- 등록(MetaSchema `TypeRegistry`)은 블록의 Validate·Copy·Same 세 곳에 두 span을 넣는다. 의미 검사(1.5절 — Sparks·수동 발급자가 있다): 대상 종류가 Flags 아닌 enum(Map 키 아님), 값마다 그 enum의 숨기지 않은 열거자, 중복 없음, 두 목록 중 하나만, 실효 후보가 비지 않음, 상한 이하. 어기면 InvalidArgument다.
+- 소비 함수 `IsEnumValueOffered(const FieldEditorMeta&, const EnumSchema&, int64)`(MetaSchema)가 규칙 3·4를 한 곳에서 판정한다. Inspector 콤보는 Hidden 열거자를 거르는 같은 자리(`ValueEditorSupport.cpp` 190행)에서 부른다.
+
+### 2.12 하위 클래스 필드 숨김·여러 줄(CU1g)
+
+요구: UiWidget `EditableTextWidget`(상자 없음 — final 아닌 구체 클래스)의 `errorText`는 상자 있는 하위(`EditableTextBoxWidget`·`MultiLineEditableTextBoxWidget`)에만 보여야 하고, `text`는 여러 줄 하위(`MultiLineEditableTextWidget`과 그 하위)에서만 `MultiLine`이어야 한다(5.36절). UE는 하위 클래스가 필드를 따로 선언해서 풀지만(`UMultiLineEditableText::Text`), Rocks는 기반 Element 하나가 값을 쥐므로 필드를 둘로 나누지 않는다.
+
+| Rocks(ROCKS_CLASS) | 의미 |
+|---|---|
+| `HideFields = "a;b"` | 이 클래스와 하위에서 필드를 Inspector에 보이지 않는다(자기 필드도 된다 — 하위가 `ShowFields`로 다시 보인다) |
+| `ShowFields = "a;b"` | 조상이 숨긴 필드를 이 클래스와 하위에서 다시 보인다 |
+| `MultiLineFields = "a;b"` | 이 클래스와 하위에서 기반 필드를 여러 줄로 편집한다(2.5절 `MultiLine`) |
+
+UE에 대응 지정자가 없다. 범주 숨김(`HideCategories`·`ShowCategories` — 2.9절)과 같은 모양·병합을 필드 단위로 둔다. 적용: `EditableTextWidget`이 `HideFields = "errorText"`, `EditableTextBoxWidget`·`MultiLineEditableTextBoxWidget`이 `ShowFields = "errorText"`, `MultiLineEditableTextWidget`이 `MultiLineFields = "text"`.
+
+규칙:
+1. CLASS만 받는다(STRUCT·ENUM은 RMC2000). 항목은 필드 도구 이름이고 `;`로 잇는다(범주 목록과 같은 구분자). 빈 항목·중복은 오류다.
+2. 대상은 노출(`Edit`·`DisplayOnly`)된 필드다. `HideFields`는 자기 필드와 조상(다른 모듈 포함) 필드를, `ShowFields`·`MultiLineFields`는 조상 필드만 받는다(자기 필드의 여러 줄은 필드 지정자 `MultiLine`으로 쓴다).
+3. 자기 행이 없는 필드는 오류다. `InlineToggle` 짝의 bool은 값 필드 행 안의 토글이라(`InspectorBuilder.cpp` 81–84행) 숨기려면 짝 값 필드를 숨긴다.
+4. `MultiLineFields` 대상은 2.5절 `MultiLine` 대상(String·Text와 그 배열)이어야 하고, 이미 `MultiLine`(필드 지정자나 조상의 `MultiLineFields`)이면 오류다. 되돌리는 지정자는 없다(요구가 없다).
+5. 병합(MetaCompiler, 2.9절처럼 생성 때): 숨김 = 부모 숨김 ∪ 자기 `HideFields` − 자기 `ShowFields`, 여러 줄 = 부모 여러 줄 ∪ 자기 `MultiLineFields`. 남은 순서는 부모 순서 뒤 자기 선언 순서다.
+6. 아무 일도 하지 않는 항목은 오류다: 조상이 이미 숨긴 필드의 `HideFields`, 숨겨지지 않은 필드의 `ShowFields`, 같은 클래스에서 `HideFields`·`ShowFields`에 함께 쓴 필드. UE `ShowCategories`가 조용히 버리는 것을 2.9절에서 오류로 한 것과 같다.
+7. 숨김은 Inspector 표시만 바꾼다. 리플렉션 쓰기·저장·스크립트 노출은 그대로다. 주의: 보이는 필드의 `EnableIf`가 숨긴 bool을 가리키면 그 행의 편집 가능 여부는 Inspector에서 바꿀 수 없는 값이 정한다. 오류로 하지 않는다(하위 클래스가 그 값을 고정하려는 뜻일 수 있다).
+8. 여러 대상 선택(Inspector): 행은 대상 클래스 하나라도 숨기면 숨기고(UE 범주 숨김 — `ObjectPropertyNode.cpp` 532–538행과 같은 쪽), 여러 줄은 모든 대상 클래스가 여러 줄일 때만이다. 차이: 지금 Rocks Inspector의 범주 숨김은 공통 기준 타입 블록만 본다(`InspectorSource.cpp` 357행, `InspectorBuilder.cpp` 397행). 범주도 이 규칙에 맞추는 것을 Strata 후속으로 적는다.
+9. Sparks 클래스: Sparks는 이 세 지정자를 받지 않는다(모르는 지정자 진단 그대로). 지금 Sparks 클래스는 타입 편집 블록을 내지 않으므로(1.7절), 소비처는 구체 타입 블록이 null이면 블록이 있는 가장 가까운 조상의 `hiddenFields`·`multiLineFields`를 쓴다. Sparks가 블록을 내게 되면(1.7절 `MergeTypeCategories`) 부모의 두 목록을 그대로 물려받는다.
+10. 목록 하나의 상한은 `MaxTypeFieldOverrides`(64)다(병합 뒤 목록에도 적용).
+11. 진단은 RMC3420이다.
+
+저장·전달:
+- `TypeEditorMeta::hiddenFields`·`multiLineFields`(`Span<const Guid>` — 필드 안정 ID, 병합한 값).
+- descriptor 20이 클래스 타입 편집 블록에 두 목록(필드 ID)을 실어 다른 모듈 파생이 부모 값으로 쓴다(EM-D11). 도구 이름이 아니라 ID라 필드 개명에 흔들리지 않는다.
+- 등록 의미 검사: ID마다 그 타입(기반 포함) 필드이고 노출됨, 중복 없음, `multiLineFields` 대상은 String·Text(와 그 배열), 상한 이하. 어기면 InvalidArgument다.
+- 소비 함수(MetaSchema): `IsFieldHiddenByType(const TypeEditorMeta*, Guid field)`, `FieldEditFlagsFor(const FieldEditorMeta&, const TypeEditorMeta* concrete, Guid field)`(필드 플래그에 실효 `MultiLine`을 더한 값). Inspector는 지금 `MultiLine`을 쓰는 곳이 없으므로 여러 줄 편집 연결은 Strata가 새로 한다.
