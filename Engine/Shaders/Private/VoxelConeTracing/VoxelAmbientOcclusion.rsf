@@ -165,8 +165,17 @@ float4 VoxelFilterSurface(int2 pixel, uint stage) {
 
     const uint4 rect = VoxelAmbientOcclusionPass.viewRect;
     const float3 n = voxelGBufferA.Load(int3(pixel, 0)).xyz * 2.0 - 1.0;
-    const float3 p = VoxelSvPositionToTranslatedWorld(float2(pixel) + 0.5, z);
-    const float radius = 2.0 * VOXEL_TRACE_MIN_VOXEL;
+    // 동차 좌표에서는 한 픽셀과 깊이의 변화가 행렬의 각 행에 선형으로 대응한다.
+    // 중심과 두 축을 한 번만 변환하고 각 탭의 실제 깊이로 원근 나눗셈한다.
+    const float2 pixelScale = invRenderSize * float2(2.0, -2.0);
+    const float2 ndc = (float2(pixel) + 0.5 - viewRectMin) * pixelScale + float2(-1.0, 1.0);
+    const float4 base = mul(float4(ndc, 0.0, 1.0), clipToTranslatedWorld);
+    const float4 dx = clipToTranslatedWorld[0] * pixelScale.x;
+    const float4 dy = clipToTranslatedWorld[1] * pixelScale.y;
+    const float4 dz = clipToTranslatedWorld[2];
+    const float4 h = base + z * dz;
+    const float3 p = h.xyz / h.w;
+    const float invRadius = 0.5 / VOXEL_TRACE_MIN_VOXEL;
     // 각 축에서 1:2:1로 합치면 한 주기 안의 두 위상이 같은 몫을 갖는다.
     // 8픽셀과 4픽셀 주기를 차례로 상쇄해 격자에 따른 조도 차이를 없앤다.
     const int spacing = stage == 0u ? 4 : 2;
@@ -181,7 +190,9 @@ float4 VoxelFilterSurface(int2 pixel, uint stage) {
         const int2 tap = clamp(pixel + offset * spacing, int2(rect.xy), int2(rect.xy + rect.zw) - 1);
         const float depth = voxelSceneDepth.Load(int3(tap, 0));
         const float3 normal = voxelGBufferA.Load(int3(tap, 0)).xyz * 2.0 - 1.0;
-        const float3 delta = (VoxelSvPositionToTranslatedWorld(float2(tap) + 0.5, max(depth, 1.0e-8)) - p) / radius;
+        const float2 stepPixels = float2(tap - pixel);
+        const float4 q = base + stepPixels.x * dx + stepPixels.y * dy + max(depth, 1.0e-8) * dz;
+        const float3 delta = (q.xyz / q.w - p) * invRadius;
         const float plane = max(abs(dot(delta, n)), abs(dot(delta, normal)));
         const float kernel = offset.x == 0 || offset.y == 0 ? 2.0 : 1.0;
         const float weight = (depth > 0.0 ? kernel : 0.0) * saturate((dot(n, normal) - 0.92) * 12.5) *
@@ -287,17 +298,19 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
         // 깊이와 법선이 같은 표면에서만 방향 표본을 공유한다. 반사광은 픽셀별로 유지한다.
         float4 sum = float4(irradiance, visibility);
         float total = 1.0;
+        const float depthScale = 100.0 / max(deviceZ, 1.0e-8);
         [unroll] for (uint i = 1u; i <= 15u; ++i) {
             const uint other = lane ^ ((i & 3u) | ((i & 12u) << 1u));
             const float4 adjacent = VoxelGroupSurface[other];
             const float weight = saturate((dot(surfaceNormal, adjacent.xyz) - 0.95) * 20.0) *
-                                 saturate(2.0 - 100.0 * abs(adjacent.w - deviceZ) / max(deviceZ, 1.0e-8));
+                                 saturate(2.0 - depthScale * abs(adjacent.w - deviceZ));
             sum += VoxelGroupLighting[other] * weight;
             total += weight;
         }
 
-        irradiance = sum.rgb / total;
-        visibility = sum.a / total;
+        sum *= rcp(total);
+        irradiance = sum.rgb;
+        visibility = sum.a;
     }
 
     if (!validPixel) {

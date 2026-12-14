@@ -46,9 +46,10 @@ VoxelTraceLevel VoxelTraceLoadLevel(uint level) {
 
 // 단계 level의 opacity trilinear다(꼭짓점마다 페이지 표 → brick → atlas). 반 voxel 줄인 창 밖이면 −1이다.
 // VOXEL_TRACE_RADIANCE면 같은 꼭짓점의 radiance(voxelRadianceRead) 가중 합을 color에 둔다(36.4b절 VC4c).
-float VoxelTraceOpacityColor(uint level, float3 position, float3 direction, bool lighting, out float3 color) {
+float VoxelTraceOpacityColor(uint level, float3 position, float3 direction, bool lighting, out float3 color, out float voxelSize) {
     color = float3(0.0, 0.0, 0.0);
     const VoxelTraceLevel info = VoxelTraceLoadLevel(level);
+    voxelSize = info.voxelSize;
     const uint pages = VOXEL_TRACE_PAGES;
     const float extent = float(pages * VoxelTraceBrickSize) - 1.0;
     const float3 v = (position - info.windowMin) / info.voxelSize - 0.5;
@@ -130,7 +131,8 @@ float VoxelTraceOpacityColor(uint level, float3 position, float3 direction, bool
 
 float VoxelTraceOpacity(uint level, float3 position) {
     float3 color;
-    return VoxelTraceOpacityColor(level, position, float3(0.0, 0.0, 0.0), false, color);
+    float voxelSize;
+    return VoxelTraceOpacityColor(level, position, float3(0.0, 0.0, 0.0), false, color, voxelSize);
 }
 
 // cone 하나의 가림(0–1)이다. origin은 법선 쪽으로 최소 voxel 하나 옮긴 시작점이다. light는 radiance 누적(L += (1 − a)·
@@ -156,8 +158,9 @@ float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAng
         const float3 position = origin + direction * t;
         float sampled = -1.0;
         float3 color = float3(0.0, 0.0, 0.0);
+        float voxelSize = v0;
         [loop] for (; level < levels; ++level) {
-            sampled = VoxelTraceOpacityColor(level, position, direction, true, color);
+            sampled = VoxelTraceOpacityColor(level, position, direction, true, color, voxelSize);
             if (sampled >= 0.0) {
                 break;
             }
@@ -168,15 +171,16 @@ float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAng
         }
 
         const float stride = diameter * 0.5;
-        const float corrected = 1.0 - pow(1.0 - min(sampled, 1.0), stride / VoxelTraceLoadLevel(level).voxelSize);
-        occlusion += (1.0 - alpha) * corrected / (1.0 + falloff * t);
+        // 빈 셀은 보정 불투명도가 0이다. 유효한 단계에서 이미 읽은 크기를 그대로 사용한다.
         if (sampled > 0.0) {
-            light += (1.0 - alpha) * corrected * (color / sampled);
-        }
-
-        alpha += (1.0 - alpha) * corrected;
-        if (alpha >= VoxelTraceOpaqueAlpha) {
-            break;
+            const float corrected = 1.0 - pow(1.0 - min(sampled, 1.0), stride / voxelSize);
+            const float contribution = (1.0 - alpha) * corrected;
+            occlusion += contribution / (1.0 + falloff * t);
+            light += contribution * (color / sampled);
+            alpha += contribution;
+            if (alpha >= VoxelTraceOpaqueAlpha) {
+                break;
+            }
         }
 
         t += stride;
