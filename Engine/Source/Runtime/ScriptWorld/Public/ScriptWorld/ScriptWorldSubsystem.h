@@ -134,6 +134,8 @@ private:
     // runtime의 service 클래스를 검사하고(f2b-D2) 만들어 Awake·Enable을 부른다(f2b-D3). 실패는
     // 원인 Error 로그 뒤 그 오류다(만든 것은 services_에 남아 되돌림이 끝낸다).
     Result<void> CreateServices(World& world) noexcept;
+    // `World.Audio` 객체를 만들어 문맥 `audio`에 넣는다(26장 30.1절 f-D1).
+    Result<void> PlaceAudio(World& world) noexcept;
     // object(클래스 type)를 문맥 `services`·`serviceTypes`에 넣는다(19.7절 f2c-D5).
     Result<void> HoldService(World& world, ObjectHandle object, TypeId type) noexcept;
     // 만든 순으로 Start를 부른다(f2b-D5).
