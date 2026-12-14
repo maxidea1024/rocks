@@ -86,7 +86,7 @@ component 안 상태(UE 이름 대응): `executionRequest_`(`FBTNodeExecutionInf
   - suspend 중 `SubTreeEvaluate`면 미루고, 아니면 `RequestExecution(root, instance, root, 0, InProgress)`다.
   - 할당 실패는 그 오류다(Error 로그 `Behavior tree ({Asset}) can't allocate instance memory: {Error}` — 만든 것을 되돌리고 `StopTree(Forced)`).
 - **`StopTree(mode)`**(UE): suspend 중이면 `StopTreeSafe`·`StopTreeForced`로 미룬다. 모든 branch action을 suspend한 범위에서(4.9절), 처음 부른 것이면(`requestedStop_`) instance를 뒤에서부터: 활성 보조 노드마다 `OnCeaseRelevant` → 목록 비움 → 활성 task면 메시지 관찰 해제, `AbortingTask`로 바꾸고 `AbortTask`, 그대로 `AbortingTask`면 `OnTaskFinished(task, 결과)`. latent 중단을 기다리면 `Safe`는 돌아간다(중단이 끝나면 Tick이 `StopTree(Safe)`를 다시 부른다 — 4.6절). 그 뒤 stack이 있으면 `DeactivateUpTo(뿌리, 0, Aborted)`, instance마다 `Cleanup(Destroy)`, stack·메시지 관찰자·search data·요청·대기를 비우고 `activeInstanceIndex_ = 0`, 표지를 내리고 `ScheduleNextTick(BtDisableTick)`.
-- **`RestartTree(mode)`**(UE): 실행 중이 아니면 시작 정보가 있을 때 `ProcessPendingInitialize`, 없으면 Log 로그 `Behavior tree can't restart: no tree to start`. 정지 요청 중이면 `pendingInitialize`만 둔다. 아니면 `ForceReevaluateRootNode`는 `RequestExecution(뿌리, 0, 뿌리, -1, Aborted)`, `CompleteRestart`는 지금 뿌리 묶음·모드로 시작 정보를 두고 `ProcessPendingInitialize` 뒤 `StopTree(Safe)`(UE 순서 그대로).
+- **`RestartTree(mode)`**(UE): 실행 중이 아니면 시작 정보가 있을 때 `ProcessPendingInitialize`, 없으면 Warning `Behavior tree can't restart: no tree to start`. 정지 요청 중이면 `pendingInitialize`만 둔다. 아니면 `ForceReevaluateRootNode`는 `RequestExecution(뿌리, 0, 뿌리, -1, Aborted)`, `CompleteRestart`는 지금 뿌리 묶음·모드로 시작 정보를 두고 `ProcessPendingInitialize` 뒤 `StopTree(Safe)`(UE 순서 그대로).
 - **`StartLogic`**(UE): 시작했으면 할 일이 없다. 시작 정보가 있으면 `ProcessPendingInitialize`, 없으면 Log 로그 `Behavior tree can't start: no tree asset`(기본 트리 에셋은 AI2d). `RestartLogic` = `RestartTree()`, `StopLogic` = `StopTree(Safe)`, `Cleanup`(UE) = suspend 중이면 미루고 아니면 `StopTree(Forced)` → `RemoveAllInstances` → 기록 비움.
 - **`OnTreeFinished`**(UE): `activeInstanceIndex_ = 0`. 반복이고 stack이 있으면 뿌리 instance의 활성 노드를 비우고(`Composite`) `UnregisterAuxNodesUpTo({0, 0})` 뒤 `RequestExecution(뿌리, 0, 뿌리, 0, InProgress)`, 아니면 `StopTree(Safe)`다.
 
@@ -214,3 +214,12 @@ AI2b 구현에서 정한 세부다.
 - **앞당긴 것**: `IsExecutingBranch`(AI2c 예정)는 높은 우선순위 요청의 decorator 검사(4.5절)가 쓰므로 AI2b에 둔다. `DescribeActiveTasks`는 활성 task 이름만 붙인다(UE `GetActiveNode()->GetNodeName()`).
 - **단일 실행 끝의 비활성 알림**: UE처럼 `OnTreeFinished`(단일 실행)는 활성 노드를 남긴 채 `StopTree(Safe)`를 부르므로, 끝난 task의 가지 decorator는 `OnNodeDeactivation`을 한 번 더(`Aborted`) 받는다. 고치지 않는다(UE와 같은 동작 — 시험이 기록한다).
 - **시험 fixture**(4.13절): `TestEventLog`(노드 이름 + 사건 기호 — `TestEventSymbols` `"!xtfm+-~sadp?ic"`, mask로 고른 줄 `Describe`), `TestControl`(노드 이름별 `TestNodeControl` — task 결과·중단 결과·조건·메시지 대기(latent 중단에서도)·Tick에서 끝냄·tick 간격·실행 중 `StopTree`·`RequestExecution`), `TestNodeHooks`(기록·조종 칸과 notify 표지 bit). 에셋 노드는 `ROCKS_PROPERTY uint32 notify`(bit `TestNotify*` — 실행 노드의 notify 표지)와 `ROCKS_NATIVE` 포인터 칸 `eventLog`·`control`을 가진다. memory가 4 byte 이상인 시험 task는 `ExecuteTask` 수를, decorator는 조건 계산 수를 memory 앞 칸에 세어 탐색 되돌림 복원을 본다. `TestComposite`는 Sequence처럼 자식을 고른다. 시험 공용 환경(`TreeEnv`·`TreeLogs`)은 `Ai/Tests/BehaviorTreeTestSupport.h`(모듈 타입 등록은 `.cpp`)다.
+
+### 4.15 리뷰 반영(2026-12-14)
+
+밀린 단계 리뷰(AI2)에서 고친 것과 주의다(개정 31).
+
+- **주인 파괴 대기**: `RequestExecution` 본체는 주인 Actor가 파괴 대기(`World::IsPendingDestroy`)면 바로 돌아간다(UE `IsPendingKillPending` — `BehaviorTreeComponent.cpp:1163`). 같은 프레임의 decorator 관찰·task 끝 요청이 탐색·task 실행을 한 번 더 하지 않는다.
+- **`RestartTree(CompleteRestart)` 주의**: UE 순서 그대로 `ProcessPendingInitialize` 뒤 `StopTree(Safe)`라, latent 중단이 없으면 새로 시작한 트리를 곧바로 멈춘 채 끝난다(UE도 같다). 처음부터 다시 돌리려면 `StartTree`를 다시 부른다.
+- **`ApplySearchUpdates` 전제**: 적용 중 update·instance 참조를 보조 노드 콜백 너머로 쥔다. 콜백 중 branch action은 미뤄지고(4.9절) 목록 용량은 미리 잡으므로 안전하다. 콜백이 instance stack·대기열을 바로 바꾸는 길을 더하면 참조를 다시 얻어야 한다(코드 주석).
+- **공유 실행 노드의 관찰자 owner**는 8장의 주의(같은 하위 트리가 stack에 두 번이면 한쪽 `OnCeaseRelevant`가 둘 다 푼다 — UE와 같다)를 따른다.

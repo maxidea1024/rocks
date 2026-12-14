@@ -104,6 +104,13 @@ public:
     // 오류: 소유 스레드 WrongThread, 등록·해제 진행 중 Busy.
     Result<usize> CollectRetired() noexcept;
 
+    // id 타입의 revision 레코드가 아직 있는지다(현재이거나, retired이고 CollectRetired가 아직
+    // 해제하지 않았다 — ScriptRuntime 28장 32.7절 b-D6: 옛 revision의 함수표 context를 쥔 host가
+    // 언제 놓을지 본다). 잠금 안에서 보지만 다른 스레드의 회수는 소유 스레드만 하므로 소유 스레드의
+    // 답은 다음 CollectRetired까지 유효하다.
+    //   if (!types.HasRevision(id, oldRevision)) { /* 옛 context를 놓는다 */ }
+    bool HasRevision(TypeId id, uint32 revision) const noexcept;
+
     // 리플렉션 enum을 등록한다(생성 코드는 GeneratedType<E>::Register). 입력 버퍼는 호출 동안
     // 유효해야 하며 이름·열거자 바이트를 깊게 복사한다. 실패하면 기존 등록 상태를 유지하고 ops의
     // ModuleLease는 정리된다. 주요 실패: id 0·빈 이름·UTF-8이 아닌 이름·지원하지 않는

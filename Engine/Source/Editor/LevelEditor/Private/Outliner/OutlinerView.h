@@ -242,6 +242,9 @@ private:
     Result<void> BuildLevelCommands() noexcept;
     // 선택 명령이다(LevelSelection::Apply — 실패는 Warning).
     bool CanApplySelection(LevelSelectionKind kind) const noexcept;
+    // Tryout이 도는 동안 chord가 Strata.PlayWorld 셋에 묶여 있으면 참이다(레벨 목록이 그 키를 창
+    // 목록에 넘긴다 — UE PlayWorld 목록 먼저, 36장 36.3절 18).
+    bool YieldsToTryout(const ui::KeyChord& chord) const noexcept;
     void ApplySelection(LevelSelectionKind kind) noexcept;
     // 명령을 부른 사용자다(Application::LastInputUser — 화면 트리 밖이면 0).
     uint32 CommandUser() const noexcept;

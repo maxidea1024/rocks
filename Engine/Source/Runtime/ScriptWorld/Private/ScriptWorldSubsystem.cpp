@@ -122,7 +122,7 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
     pendingReported_ = false;
     // service handle을 가로채는 관찰자다(f2b-D4 — service Awake·Enable보다 먼저 둔다).
     session->Runtime()->SetStartObserver(&OnStartDone, this);
-    session->Runtime()->SetTickStopObserver(&OnTicksStopped, this);
+    session->Runtime()->SetTickStateObserver(&OnTickState, this);
     // 물리 통지 관찰자다(f3-D5 — 레벨 Actor의 시작 겹침도 받게 자리보다 먼저 둔다).
     physicsQueue_.Clear();
     world.SetExternalPhysicsObserver(&OnPhysicsNotice, this);
@@ -236,7 +236,7 @@ void ScriptWorldSubsystem::Unwind(World& world) noexcept {
         // 뒤의 GC 회수 중 관찰자가 이 subsystem·World를 부르지 않게 뗀다(runtime은 EndWorld가
         // 놓는다).
         runtime->SetStartObserver(nullptr, nullptr);
-        runtime->SetTickStopObserver(nullptr, nullptr);
+        runtime->SetTickStateObserver(nullptr, nullptr);
     }
 
     world.SetExternalPhysicsObserver(nullptr, nullptr);
@@ -569,14 +569,14 @@ void ScriptWorldSubsystem::OnStartDone(void* user, ObjectHandle handle) noexcept
     ScriptSession::OnStartCompleted(self->world_, handle);
 }
 
-void ScriptWorldSubsystem::OnTicksStopped(void* user, ObjectHandle handle) noexcept {
+void ScriptWorldSubsystem::OnTickState(void* user, ObjectHandle handle, bool stopped) noexcept {
     auto* self = static_cast<ScriptWorldSubsystem*>(user);
-    // service는 할 일이 없다: VM이 그 instance의 Tick 계열을 이미 건너뛴다(f2b-D4).
+    // service는 할 일이 없다: VM이 그 instance의 Tick 계열을 건너뛰고 되살린다(f2b-D4).
     if (self->FindService(handle) != nullptr) {
         return;
     }
 
-    ScriptSession::OnTicksStopped(self->world_, handle);
+    ScriptSession::OnTickState(self->world_, handle, stopped);
 }
 
 void ScriptWorldSubsystem::OnWorldBeginPlay(World& world) noexcept {
@@ -801,6 +801,12 @@ Result<void> ScriptWorldSubsystem::RunFrameEnd(World& world, const TickContext&,
 
     // 시스템 bridge의 프레임 끝 정리(에셋 표시 회수 등 — ScriptRuntime 25장 29.5절 a1-D6).
     runtime->NotifyFrameEnd();
+    // 기다리는 reload를 적용한다(28장 32.4절 a-D6 — 실패는 session의 LastReload·로그, 프레임은
+    // 이어진다).
+    if (self->session_ != nullptr && self->session_->ReloadPending()) {
+        static_cast<void>(self->session_->ApplyPendingReload());
+    }
+
     return Result<void>::Success();
 }
 

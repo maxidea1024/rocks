@@ -86,9 +86,11 @@
 #include <Ai/Perception/AiSenseConfigDamage.generated.h>
 #include <Ai/Perception/AiSenseConfigHearing.generated.h>
 #include <Ai/Perception/AiSenseConfigPrediction.generated.h>
+#include <Ai/Perception/AiSenseConfigSight.generated.h>
 #include <Ai/Perception/AiSenseConfigTeam.generated.h>
 #include <Ai/Perception/AiSenseConfigTouch.generated.h>
 #include <Ai/Perception/AiSenseNotifyType.generated.h>
+#include <Ai/Perception/IAiSightTarget.generated.h>
 #include <Config/ConfigContext.h>
 #include <Core/Module/ModuleEntry.h>
 

@@ -31,6 +31,7 @@ using namespace rocks;
 namespace level_selection_tests_file {
 
 using editor::CommandIssue;
+using editor::CommandResult;
 using editor::CommandStatus;
 using editor::EditCommands;
 using editor::EditDocuments;
@@ -279,6 +280,47 @@ TEST(LevelSelection_ApplyRecordsOnce) {
     auto unknown = LevelSelection::Apply(OutlinerEditTarget{}, LevelSelectionKind::All);
     CHECK(unknown.status == CommandStatus::Rejected);
     CHECK(unknown.issue == CommandIssue::UnknownDocument);
+}
+
+TEST(LevelSelection_CanApplyAndNoTargets) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle here = fixture.Spawn<Actor>();
+    auto sub = fixture.world->CreateLevel("CanApplySubLevel");
+    REQUIRE(sub);
+    const ObjectHandle elsewhere = fixture.Spawn<Actor>(sub.Value());
+    REQUIRE(!here.IsNull() && !elsewhere.IsNull());
+
+    // 문서가 없으면 모두 꺼진다.
+    CHECK(!LevelSelection::CanApply(nullptr, LevelSelectionKind::All));
+    CHECK(!LevelSelection::CanApply(nullptr, LevelSelectionKind::None));
+
+    // 열린 레벨·선택 없음이면 All·None·Invert만 켜진다.
+    const WorldDocument* document = fixture.document.Get();
+    CHECK(LevelSelection::CanApply(document, LevelSelectionKind::All));
+    CHECK(LevelSelection::CanApply(document, LevelSelectionKind::None));
+    CHECK(LevelSelection::CanApply(document, LevelSelectionKind::Invert));
+    CHECK(!LevelSelection::CanApply(document, LevelSelectionKind::ImmediateChildren));
+    CHECK(!LevelSelection::CanApply(document, LevelSelectionKind::AllDescendants));
+    CHECK(!LevelSelection::CanApply(document, LevelSelectionKind::SameClass));
+
+    // 다른 레벨 Actor만 고른 경우: 켜지지만 적용은 NoTargets이고 선택·기록이 그대로다.
+    const ObjectHandle onlyElsewhere[] = {elsewhere};
+    REQUIRE(fixture.Select(onlyElsewhere));
+    CHECK(LevelSelection::CanApply(document, LevelSelectionKind::SameClass));
+    const usize before = fixture.document->History().UndoCount();
+    const auto target = fixture.Target();
+    const LevelSelectionKind refused[] = {LevelSelectionKind::ImmediateChildren,
+                                          LevelSelectionKind::SameClass};
+    for (const LevelSelectionKind kind : refused) {
+        const CommandResult result = LevelSelection::Apply(target, kind);
+        CHECK(result.status == CommandStatus::Rejected);
+        CHECK(result.issue == CommandIssue::NoTargets);
+    }
+
+    CHECK(fixture.document->Selection().Count() == 1);
+    CHECK(fixture.document->Selection().Contains(elsewhere));
+    CHECK(fixture.document->History().UndoCount() == before);
 }
 
 TEST(LevelEditorCommands_DefinesSelectionCommands) {

@@ -48,6 +48,8 @@ public:
     bool IsChecked() const noexcept;
     MenuCheckKind CheckKind() const noexcept;
     StringView LabelText() const noexcept;
+    // 단축키 칸 글자다(FormatKeyChord 결과 — 단축키가 없으면 빈 글).
+    StringView KeybindingText() const noexcept;
     VectorImageKey Icon() const noexcept;
     bool IsHighlighted() const noexcept override;
     // 메뉴 패널이 hover·키보드 처리를 위해 연결한다.

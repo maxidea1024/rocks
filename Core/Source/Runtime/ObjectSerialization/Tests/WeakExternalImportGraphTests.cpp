@@ -383,4 +383,59 @@ TEST(ObjectGraph_CountImportReferences) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 외부 참조 수 읽기(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 W5): header의 import
+// slot 수를 registry 없이 낸다. 외부가 없으면 0, 잘린 byte는 CorruptData, 외부 수 상한을 넘으면
+// CapacityExceeded, 상한 자체가 형식 한도를 넘으면 InvalidArgument다.
+TEST(ObjectGraph_ReadExternalCount) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        ObjectRegistry objects(allocator, types, {0x574549, 6});
+        RootRef<WeakHolder> holder = New<WeakHolder>(objects);
+        RootRef<WeakTarget> first = New<WeakTarget>(objects);
+        RootRef<WeakTarget> second = New<WeakTarget>(objects);
+        const ObjectHandle firstHandle = first.Handle();
+        const ObjectHandle secondHandle = second.Handle();
+        With(objects, holder.Handle(), [&](WeakHolder& value) noexcept {
+            value.target = WeakObjectRef<WeakTarget>(firstHandle);
+            value.any = WeakObjectRef<>(secondHandle);
+        });
+
+        Recorder recorder;
+        auto saved = SaveImporting(allocator, objects, holder.Handle(), &recorder);
+        REQUIRE(saved);
+        REQUIRE(saved.Value().Externals().Size() == 2);
+        const Span<const uint8> bytes = saved.Value().Bytes();
+        const ObjectGraphLimits limits;
+        auto counted = ReadGraphExternalCount(allocator, bytes, limits);
+        REQUIRE(counted);
+        CHECK(counted.Value() == 2);
+
+        CHECK(ReadGraphExternalCount(allocator, bytes.Slice(0, bytes.Size() - 1), limits).Error() ==
+              ErrorCode::CorruptData);
+        ObjectGraphLimits tight = limits;
+        tight.maxExternalReferences = 1;
+        CHECK(ReadGraphExternalCount(allocator, bytes, tight).Error() ==
+              ErrorCode::CapacityExceeded);
+        ObjectGraphLimits wide = limits;
+        wide.maxExternalReferences = GraphExternalReferenceBit;
+        CHECK(ReadGraphExternalCount(allocator, bytes, wide).Error() == ErrorCode::InvalidArgument);
+
+        // 외부 없는 graph는 0이다.
+        With(objects, holder.Handle(), [&](WeakHolder& value) noexcept {
+            value.target = WeakObjectRef<WeakTarget>();
+            value.any = WeakObjectRef<>();
+        });
+        auto plain = SaveImporting(allocator, objects, holder.Handle(), &recorder);
+        REQUIRE(plain);
+        auto none = ReadGraphExternalCount(allocator, plain.Value().Bytes(), limits);
+        REQUIRE(none);
+        CHECK(none.Value() == 0);
+    }
+
+    CHECK(types.Shutdown());
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace weak_external_import_graph_tests_file

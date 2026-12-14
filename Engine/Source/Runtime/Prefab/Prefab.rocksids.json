@@ -122,6 +122,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabAsset::cookedGraphs",
+      "id": "730a05d3cff943b58f73680c4140852d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabAsset::cookedNodePaths",
       "id": "553e789c36754a41beb7d075bb1034e3",
       "aliases": [],
@@ -215,6 +222,41 @@
       "kind": "field",
       "name": "rocks::PrefabCookedAlias::to",
       "id": "d0fa16201a2c4ca19109eed81b987539",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedGraph::byteCount",
+      "id": "09c4c740d98149bca2297f880c779cd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedGraph::imports",
+      "id": "a245f402ddf94304a50046177995fe0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedGraph::nodeCount",
+      "id": "6ef5286c2685467e889966bf997c86b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedGraph::subobjects",
+      "id": "306d5993fa384039ad4c317759f1953f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabCookedGraph::types",
+      "id": "199e4289256544e3a309ffc23841b2fb",
       "aliases": [],
       "retired": false
     },
@@ -565,6 +607,13 @@
       "kind": "type",
       "name": "rocks::PrefabCookedAlias",
       "id": "a5582f69045e46119ed0a4101f80fde1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrefabCookedGraph",
+      "id": "bc7e579e823e445f882883523566adc3",
       "aliases": [],
       "retired": false
     },

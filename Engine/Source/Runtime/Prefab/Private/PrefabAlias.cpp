@@ -250,7 +250,7 @@ Result<void> CheckPrefabCookedAliases(AssetId asset, Span<const PrefabCookedAlia
         }
     }
 
-    if (pathAliases.Size() > MaxPrefabPathAliases) {
+    if (pathAliases.Size() > MaxPrefabCookedPathAliases) {
         return PrefabPathAliasCorrupt(asset, failure,
                                       "there are more cooked path aliases than the limit");
     }

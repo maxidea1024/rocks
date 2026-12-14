@@ -49,6 +49,13 @@ struct ScriptReloadReport {
     uint32 modules = 0;
     // 참조가 없어 놓은 옛 revision 수다.
     uint32 released = 0;
+    // R2(32.7절 b-D7): 새 TypeSchema revision을 등록한 클래스 수, 더한·지운 클래스 수, revision을
+    // 바꾼 객체 수와 교체를 기다리는 객체 수(Borrow 등으로 Busy — 프레임 끝마다 다시 한다).
+    uint32 typeRevisions = 0;
+    uint32 addedClasses = 0;
+    uint32 removedClasses = 0;
+    uint32 replacedObjects = 0;
+    uint32 pendingReplacements = 0;
     sparks::VmReloadReport vm{};
 };
 
@@ -205,12 +212,14 @@ public:
     Result<const sparks::VmLinkedModule*> AddModule(const sparks::BytecodeModule& module,
                                                     StringBuilderBase& reason) noexcept;
 
-    // 새 프로그램 modules(모듈 전체 — 경로 집합이 지금 모듈과 같다, 이 runtime보다 오래 산다)로 R1
-    // 본문 교체 reload를 한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D1–a-D5·32.5절).
+    // 새 프로그램 modules(모듈 전체 — 경로 집합이 지금 모듈과 같다, 이 runtime보다 오래 산다)로
+    // reload를 한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D1–a-D5·32.7절).
     // bytecode가 바뀐 모듈(원문 hash 또는 함수 본문 hash가 다르다)과 그것을 함수 import로
     // (전이적으로) 부르는 모듈이 묶음이고, 묶음 모듈마다 새 revision을 링크해 VM에 한 번에
-    // 적용한다(all-or-nothing — 실패하면 이전 revision 그대로). executions는 정지 실행
-    // 처리다(Tryout 기본 Cancel — SL 12.4절).
+    // 적용한다(all-or-nothing — 실패하면 이전 revision 그대로). 등록 서명이 바뀐 모듈은 R2다(EI6b1
+    // — 바뀐 클래스는 TypeSchema revision을 등록하고 붙은 객체의 revision을 바꾼다, 더한 클래스는
+    // 등록하고 instance 없는 지운 클래스는 해제한다). executions는 정지 실행 처리다(Tryout 기본
+    // Cancel — SL 12.4절).
     //
     // 사용 예(reload 경계 — VM 실행 밖):
     //   StringBuilder<256> reason(allocator);
@@ -218,8 +227,10 @@ public:
     //   if (!report) { /* reason: 원인, 이전 revision 유지 */ }
     //
     // 실패(reason에 영어 한 줄): VM 실행 중·수명 진입 안 WrongContext, 경로 없는 모듈·모듈 목록
-    // 변경(추가·삭제 — EI6b) InvalidArgument, interface·클래스 목록·기본값이 바뀐 모듈(R2 — EI6b)
-    // Unsupported, 링크·import 풀기·VM 계획 거부는 그 오류, 할당 실패 OutOfMemory.
+    // 변경(추가·삭제 — EI6b6) InvalidArgument, EI6b1 범위 밖 R2(수명 hook·`@tick` EI6b2, 노출
+    // 이벤트 EI6b3, Sparks enum·struct 선언 EI6b4, 다른 runtime과 함께 쓰는 모듈 EI6b5, 기반·소유
+    // component·엔진 배치 변경 EI6c — reason이 단계를 말한다) Unsupported, 링크·import 풀기·VM 계획
+    // 거부·TypeRegistry 거부는 그 오류, 할당 실패 OutOfMemory.
     Result<ScriptReloadReport> ReloadModules(Span<const sparks::BytecodeModule* const> modules,
                                              sparks::VmReloadExecutions executions,
                                              StringBuilderBase& reason) noexcept;
@@ -228,6 +239,17 @@ public:
     // 프레임 끝에 놓는다, 32.4절 a-D5).
     usize RetiredModules() const noexcept {
         return retired_.Size();
+    }
+
+    // R2 reload가 바꾸거나 지운 뒤 아직 쥔 옛 클래스 기록 수다(그 TypeSchema revision이
+    // TypeRegistry에 남아 있는 동안 — 옛 revision 함수표의 context다, 32.7절 b-D6).
+    usize RetiredClassRecords() const noexcept {
+        return retiredClasses_.Size();
+    }
+
+    // revision 교체를 기다리는 객체 수다(32.7절 b-D5 — 프레임 끝마다 다시 한다).
+    usize PendingReplacements() const noexcept {
+        return pendingReplacements_.Size();
     }
 
     // linked(AddModule 결과)가 선언한 Sparks enum(12절 EI2f8e2)·struct(EI2f8e3d — 멤버 의존 순,
@@ -398,23 +420,27 @@ public:
         startObserverUser_ = user;
     }
 
-    // VM이 Tick을 멈췄거나(Tick 계열 hook fault) 격리한 instance의 엔진 객체를 알릴 콜백이다
-    // (ScriptRuntime 12장 15절 EI3b2 D5 — World가 그 객체의 외부 Tick 등록을 뺀다). 바깥 진입이
-    // 끝날 때(필드 통지·Start 관찰자 뒤, 경계 end 앞) VM 실행 밖에서 handle마다 부른다. 같은 객체를
-    // 다시 알릴 수 있다(VM 기록이 넘쳐 붙은 instance를 모두 훑은 경우 — 받는 쪽은 이미 멈춘 객체를
-    // 그대로 둔다). 이미 파괴된 객체의 handle일 수 있다. 콜백은 VM을 부르거나 instance를 붙이고
-    // 떼지 않아야 한다. observer가 null이면 알리지 않는다(기록은 버린다).
+    // VM이 Tick을 멈췄거나(Tick 계열 hook fault) 격리한 instance(stopped 참), 그리고 reload가 Tick
+    // 중지를 푼 instance(stopped 거짓)의 엔진 객체를 알릴 콜백이다(ScriptRuntime 12장 15절 EI3b2
+    // D5·28장 32.4절 a-D7 — World가 그 객체의 외부 Tick 등록을 빼거나 되살린다). stopped는 알릴
+    // 때의 VM 상태다. 바깥 진입이 끝날 때(필드 통지·Start 관찰자 뒤, 경계 end 앞)와 ReloadModules
+    // 끝에 VM 실행 밖에서 handle마다 부른다. 같은 객체를 같은 상태로 다시 알릴 수 있다(VM 기록이
+    // 넘쳐 붙은 instance를 모두 훑은 경우 — 받는 쪽은 이미 그 상태인 객체를 그대로 둔다). 이미
+    // 파괴된 객체의 handle일 수 있다. 콜백은 VM을 부르거나 instance를 붙이고 떼지 않아야 한다.
+    // observer가 null이면 알리지 않는다(기록은 버린다).
     //
     // 사용 예(ScriptWorld):
-    //   runtime.SetTickStopObserver(
-    //       [](void* world, ObjectHandle handle) noexcept {
-    //           (void)static_cast<World*>(world)->StopExternalTicks(handle);
+    //   runtime.SetTickStateObserver(
+    //       [](void* world, ObjectHandle handle, bool stopped) noexcept {
+    //           World& target = *static_cast<World*>(world);
+    //           (void)(stopped ? target.StopExternalTicks(handle)
+    //                          : target.RestoreExternalTicks(handle));
     //       },
     //       &world);
-    using TickStopObserver = void (*)(void* user, ObjectHandle handle) noexcept;
-    void SetTickStopObserver(TickStopObserver observer, void* user) noexcept {
-        tickStopObserver_ = observer;
-        tickStopObserverUser_ = user;
+    using TickStateObserver = void (*)(void* user, ObjectHandle handle, bool stopped) noexcept;
+    void SetTickStateObserver(TickStateObserver observer, void* user) noexcept {
+        tickStateObserver_ = observer;
+        tickStateObserverUser_ = user;
     }
 
     // 바깥 수명 진입의 경계를 host에 알린다(ScriptRuntime 12장 15절 EI3b2 D2 — World 변경 지연):
@@ -519,7 +545,7 @@ private:
     // 바깥 진입 끝: 필드 통지(FlushFieldWrites) 뒤 관찰자 대기열을 비운다.
     void EndLifecycleEntry() noexcept;
     // VM 상태 변화 기록을 꺼내 Tick 중지 관찰자에 알린다(넘쳤으면 instance 표를 훑는다).
-    void NotifyTickStops() noexcept;
+    void NotifyTickStates() noexcept;
 
     static void OnScriptFieldWritten(void* context, uint64 handle, Guid fieldId) noexcept;
     // host 엔진 Event 연결 통지(13장 d1-D3)를 구독 표로 넘긴다(표는 처음 연결에서 만든다).
@@ -554,6 +580,17 @@ private:
 
     // 참조가 없어진 옛 revision을 놓고 그 수를 돌려준다(32.4절 a-D5 — reload 끝과 NotifyFrameEnd).
     uint32 ReleaseRetired() noexcept;
+    // TypeRegistry가 회수한 revision의 옛 클래스 기록을 놓는다(32.7절 b-D6 — 해제가 미뤄진 지운
+    // 클래스는 먼저 다시 해제한다). reload 끝과 NotifyFrameEnd가 CollectRetired 뒤에 부른다.
+    void ReleaseRetiredClasses() noexcept;
+    // 교체 대기 객체의 revision 교체를 다시 한다(32.7절 b-D5 5 — NotifyFrameEnd).
+    void RetryReplacements() noexcept;
+    // R2 reload(32.7절 b-D2–b-D5 — ScriptReload.cpp): 등록 서명이 바뀐 모듈 표시 r2와 묶음 새
+    // revision linkedFor(묶음 밖은 null)로 클래스를 준비·적용·확정한다. plan 세우기·VM 적용도 한다.
+    Result<void> ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* const> linkedFor,
+                               Span<const sparks::VmReloadModule> pairs,
+                               sparks::VmReloadExecutions executions, ScriptReloadReport& report,
+                               StringBuilderBase& reason) noexcept;
 
     Allocator* allocator_;
     // 만든 Registry의 TypeRegistry다(BindRegistry가 같은지 본다 — 클래스 등록이 여기 있다).
@@ -581,6 +618,21 @@ private:
     // reload로 바뀐 옛 revision이다(32.4절 a-D5 — VM과 클래스 기록의 캡처가 참조하지 않으면
     // ReleaseRetired가 놓는다).
     Array<UniquePtr<sparks::VmLinkedModule>> retired_;
+    // R2 reload가 바꾸거나 지운 옛 클래스 기록과 그 TypeSchema revision이다(32.7절 b-D6 —
+    // TypeRegistry가 그 revision을 회수하면 놓는다). unregister는 해제가 Busy로 미뤄진 지운
+    // 클래스다.
+    struct RetiredClass {
+        UniquePtr<detail::ScriptClassRecord> record;
+        uint32 revision = 0;
+        bool unregister = false;
+    };
+    Array<RetiredClass> retiredClasses_;
+    // revision 교체를 기다리는 객체다(32.7절 b-D5 5 — Busy·할당 실패).
+    struct PendingReplacement {
+        ObjectHandle object;
+        TypeId type{};
+    };
+    Array<PendingReplacement> pendingReplacements_;
     Array<UniquePtr<detail::ScriptClassRecord>> classes_;
     // 모듈이 선언한 Sparks enum의 런타임 등록이다(12절 EI2f8e2 — 등록 순, 해제는 클래스 뒤 역순).
     Array<UniquePtr<detail::ScriptEnumRecord>> enums_;
@@ -614,8 +666,8 @@ private:
     void NotifyClosed() noexcept;
     StartObserver startObserver_ = nullptr;
     void* startObserverUser_ = nullptr;
-    TickStopObserver tickStopObserver_ = nullptr;
-    void* tickStopObserverUser_ = nullptr;
+    TickStateObserver tickStateObserver_ = nullptr;
+    void* tickStateObserverUser_ = nullptr;
     // 바깥 진입 경계 콜백과, 지금 바깥 진입이 begin을 불렀는지(그 진입의 end 짝 — 경계 콜백과
     // 함께 저장한다).
     EntryBoundary entryBegin_ = nullptr;

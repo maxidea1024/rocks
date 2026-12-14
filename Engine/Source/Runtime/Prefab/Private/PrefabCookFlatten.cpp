@@ -79,7 +79,8 @@ public:
                         PrefabCookedArchetype& out, AssetDiagnostic* failure) noexcept
         : allocator_(allocator), types_(types), editor_(editor), out_(out), failure_(failure),
           keep_(allocator), kept_(allocator), keptInfo_(allocator), keptEntities_(allocator),
-          omittedHandles_(allocator), omittedEntities_(allocator), encoded_(allocator) {
+          omittedHandles_(allocator), omittedEntities_(allocator), graphs_(allocator),
+          softUses_(allocator) {
     }
 
     // 본문을 올리고 검증·빼기·Cooked 인코딩까지 한다(registry가 살아 있는 동안). checkOnly면
@@ -102,41 +103,38 @@ public:
     Result<void> Finish(const ContentHash& cookedRevision) noexcept {
         PrefabArchetypeParts parts(allocator_);
         Array<GraphNodeTableEntry> table(allocator_);
-        // 쿠킹 본문은 그래프 하나다(남은 노드 0개면 그래프가 없다 — 부분 그래프 쿠킹 형식은
-        // Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.2절 PF8c3).
-        if (!encoded_.bytes.IsEmpty()) {
-            PrefabArchetypeGraph graph(allocator_);
+        // 쿠킹 본문은 남은 노드의 부분 그래프 목록이다(남은 노드 0개면 그래프가 없다 —
+        // Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E7). 그래프마다 Cooked 표 판정을
+        // 한다.
+        if (!parts.graphs.TryReserve(graphs_.Size()) || !table.TryReserve(kept_.Size())) {
+            return CookFail(failure_, AssetDiagnosticCode::None, ErrorCode::OutOfMemory, Asset());
+        }
+
+        for (PrefabArchetypeGraph& graph : graphs_) {
             AssetDiagnosticCode code = AssetDiagnosticCode::None;
             WorldBodyTableOptions options;
             options.configuration = ClassDefaultsConfiguration::Cooked;
             options.label = "Prefab body";
             options.diagnostic = &code;
-            const WorldBodyTables tables{encoded_.description.types.View(),
-                                         encoded_.description.subobjects.View()};
+            const WorldBodyTables tables{graph.types.View(), graph.subobjects.View()};
             if (auto judged =
                     CheckWorldBodyTables(allocator_, types_, tables, options, graph.judged);
                 !judged) {
                 return CookFail(failure_, code, judged.Error(), Asset());
             }
 
-            graph.body = Move(encoded_.bytes);
-            graph.nodeCount = static_cast<uint32>(encoded_.nodeInfo.Size());
-            graph.types = Move(encoded_.description.types);
-            graph.subobjects = Move(encoded_.description.subobjects);
             if (auto read = AppendPrefabGraphNodeTable(allocator_, graph, table); !read) {
                 return CookFail(failure_, AssetDiagnosticCode::None, read.Error(), Asset());
             }
 
-            if (!parts.graphs.TryPushBack(Move(graph))) {
-                return CookFail(failure_, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
-                                Asset());
-            }
+            (void)parts.graphs.TryPushBack(Move(graph));
         }
 
+        graphs_.Clear();
         parts.asset = Asset();
         parts.resolvedRevision = cookedRevision;
         parts.configuration = ClassDefaultsConfiguration::Cooked;
-        parts.nodeInfo = Move(encoded_.nodeInfo);
+        parts.nodeInfo = Move(keptInfo_);
         if (auto filled = FillLayout(parts); !filled) {
             return CookFail(failure_, AssetDiagnosticCode::None, filled.Error(), Asset());
         }
@@ -153,7 +151,7 @@ public:
         }
 
         out_.archetype = Move(finished.Value());
-        out_.softUses = Move(encoded_.softUses);
+        out_.softUses = Move(softUses_);
         return Result<void>::Success();
     }
 
@@ -203,10 +201,27 @@ private:
             return Result<void>::Success();
         }
 
+        // 나누기는 편집기 원형의 그래프 구간 그대로다: 그래프마다 남은 첫 노드의 새 번호가
+        // 시작이고, 남은 노드가 없는 그래프는 없앤다(16.38.1절 E7 — 그래프 수가 줄기만 한다).
+        Array<uint32> starts(allocator_);
+        uint32 keptSoFar = 0;
+        for (const PrefabArchetypeGraph& graph : editor_.Graphs()) {
+            const uint32 begin = keptSoFar;
+            for (uint32 node = graph.firstNode; node < graph.firstNode + graph.nodeCount; ++node) {
+                keptSoFar += keep_[node] != 0 ? 1u : 0u;
+            }
+
+            if (keptSoFar != begin && !starts.TryPushBack(begin)) {
+                return CookFail(failure_, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                Asset());
+            }
+        }
+
         const PrefabOmittedNodes omitted{omittedHandles_.View(), omittedEntities_.View()};
-        if (auto made = EncodePrefabNodes(
-                allocator_, registry, types_, access, ClassDefaultsConfiguration::Cooked,
-                kept_.View(), keptInfo_.View(), keptEntities_.View(), encoded_, failure_, &omitted);
+        if (auto made = EncodePrefabGraphs(allocator_, registry, types_, access,
+                                           ClassDefaultsConfiguration::Cooked, kept_.View(),
+                                           keptInfo_.View(), keptEntities_.View(), starts.View(),
+                                           graphs_, failure_, &omitted, &softUses_);
             !made) {
             if (failure_ != nullptr) {
                 failure_->asset = Asset();
@@ -479,7 +494,9 @@ private:
     Array<Guid> keptEntities_;
     Array<ObjectHandle> omittedHandles_;
     Array<Guid> omittedEntities_;
-    PrefabBodyEncodeResult encoded_;
+    // 남은 노드의 Cooked 부분 그래프와 그 Soft 쓰임(그래프마다 합침)이다.
+    Array<PrefabArchetypeGraph> graphs_;
+    Array<WorldBodySoftUse> softUses_;
 };
 
 // flattener의 본문 단계를 정책 없는 임시 Registry 안에서 한다(names pool — 닫기 실패는 Error
@@ -589,8 +606,11 @@ Result<void> CookPrefabArchetype(Allocator& allocator, TypeRegistry& types, Name
     return finished;
 }
 
-Result<void> MakePrefabCookedFields(const PrefabArchetype& cooked,
-                                    PrefabCookedFields& out) noexcept {
+namespace {
+
+void ClearPrefabCookedFields(PrefabCookedFields& out) noexcept {
+    out.body.Clear();
+    out.cookedGraphs.Clear();
     out.nodeInfo.Clear();
     out.bodyTypes.Clear();
     out.bodySubobjects.Clear();
@@ -600,6 +620,11 @@ Result<void> MakePrefabCookedFields(const PrefabArchetype& cooked,
     out.cookedPathAliases.Clear();
     out.objectCount = 0;
     out.cookedRevision = ContentHash{};
+}
+
+// MakePrefabCookedFields 본체다(out은 비어 있다 — 실패하면 부른 쪽이 다시 비운다).
+Result<void> FillPrefabCookedFields(const PrefabArchetype& cooked,
+                                    PrefabCookedFields& out) noexcept {
     if (cooked.Configuration() != ClassDefaultsConfiguration::Cooked ||
         cooked.ResolvedRevision() == ContentHash{}) {
         Log::Error(LogPrefabCook,
@@ -609,19 +634,48 @@ Result<void> MakePrefabCookedFields(const PrefabArchetype& cooked,
     }
 
     Allocator& allocator = out.nodeInfo.GetAllocator();
-    // 쿠킹 원형은 그래프 하나 이하다(부분 그래프 쿠킹 형식은 16.38.2절 PF8c3).
+    // 본문은 부분 그래프 byte를 이은 것이고, asset 표는 그래프 표의 합집합이다(Docs/Design/Prefab/
+    // 30-Pf8cPartialGraphs.ko.md 16.38.1절 E6).
     const Span<const PrefabArchetypeGraph> graphs = cooked.Graphs();
-    if (graphs.Size() > 1) {
-        Log::Error(LogPrefabCook,
-                   "Prefab {Prefab} cooked archetype has {Count} partial graphs; the cooked format "
-                   "holds one body",
-                   cooked.Asset().value, graphs.Size());
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    usize bodyBytes = 0;
+    for (const PrefabArchetypeGraph& graph : graphs) {
+        bodyBytes += graph.body.Size();
+    }
+
+    if (!out.body.TryReserve(bodyBytes) || !out.cookedGraphs.TryReserve(graphs.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const PrefabArchetypeGraph& graph : graphs) {
+        PrefabCookedGraph row(allocator);
+        row.byteCount = static_cast<uint32>(graph.body.Size());
+        row.nodeCount = graph.nodeCount;
+        if (!row.types.TryAppend(graph.types.View()) ||
+            !row.subobjects.TryAppend(graph.subobjects.View()) ||
+            !row.imports.TryAppend(graph.imports.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto types = MergePrefabGraphTypes(graph.types.View(), out.bodyTypes);
+        auto subobjects =
+            types ? MergePrefabGraphSubobjects(graph.subobjects.View(), out.bodySubobjects)
+                  : Result<void>::Failure(types.Error());
+        if (!subobjects) {
+            if (subobjects.Error() != ErrorCode::OutOfMemory) {
+                Log::Error(LogPrefabCook,
+                           "Prefab {Prefab} cooked graph at node {First} has a type table that "
+                           "disagrees with another graph",
+                           cooked.Asset().value, graph.firstNode);
+            }
+
+            return subobjects;
+        }
+
+        (void)out.body.TryAppend(graph.body.View());
+        (void)out.cookedGraphs.TryPushBack(Move(row));
     }
 
     if (!out.nodeInfo.TryAppend(cooked.NodeInfo()) ||
-        (!graphs.IsEmpty() && (!out.bodyTypes.TryAppend(graphs[0].types.View()) ||
-                               !out.bodySubobjects.TryAppend(graphs[0].subobjects.View()))) ||
         !out.cookedNodePaths.TryAppend(cooked.NodePaths()) ||
         !out.cookedPaths.TryReserve(cooked.Paths().Size()) ||
         !out.cookedAliases.TryReserve(cooked.Aliases().Size()) ||
@@ -669,6 +723,19 @@ Result<void> MakePrefabCookedFields(const PrefabArchetype& cooked,
     algo::Sort(out.cookedAliases.View(), &PrefabCookedAliasLess);
     algo::Sort(out.cookedPathAliases.View(), &PrefabCookedPathAliasLess);
     return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> MakePrefabCookedFields(const PrefabArchetype& cooked,
+                                    PrefabCookedFields& out) noexcept {
+    ClearPrefabCookedFields(out);
+    auto filled = FillPrefabCookedFields(cooked, out);
+    if (!filled) {
+        ClearPrefabCookedFields(out);
+    }
+
+    return filled;
 }
 
 } // namespace rocks

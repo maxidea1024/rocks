@@ -318,9 +318,18 @@ public:
     bool FieldLocation(const VmLinkedModule& module, uint32 classIndex, uint32 field,
                        VmFieldLocation& out) const noexcept;
 
-    // 붙은 instance의 저장소다(없으면 빈 span). host의 쓰기는 쓰기 bit·Changed를 내지 않고, Buf를
-    // 바꾸면 Execution().Retain·Release로 참조를 맞춘다. 다음 instance 생성·Detach까지 유효하다.
+    // 붙은 instance의 저장소다(없으면 빈 span). host의 쓰기는 쓰기 bit·Changed를 내지 않고(쓰기
+    // bit는 MarkHostWrite로 표시한다), Buf를 바꾸면 Execution().Retain·Release로 참조를 맞춘다.
+    // 다음 instance 생성·Detach까지 유효하다.
     VmInstanceStorage InstanceStorage(uint32 instance) noexcept;
+
+    // host가 instance 저장소의 bank at부터 slots를 썼다(엔진 경로 쓰기 — 편집·override·저장
+    // 복원)는 표시다: reload가 그 값을 새 기본값으로 덮지 않도록 쓰기 bit를 켠다(SparksReload K5 —
+    // ScriptRuntime 28장 32.8절). `$init` 안(초기화 중)이나 없는 instance·bank는 무시한다.
+    //   session.MarkHostWrite(instance, static_cast<uint32>(BytecodeBank::Scalar), at, 1);
+    void MarkHostWrite(uint32 instance, uint32 bank, uint32 at, uint32 slots) noexcept {
+        MarkWritten(instance, bank, at, slots);
+    }
 
     // instance의 Buf 저장소 at 자리를 incoming으로 바꿔도 instance 메모리 예산(instanceMemory)
     // 안인지다 (host의 저장소 쓰기도 VM SETF와 같은 예산을 지킨다 — ScriptRuntime 10절). 붙지 않은
@@ -640,11 +649,11 @@ public:
 
     InstanceState StateOf(uint32 instance) const noexcept;
 
-    // Tick 중지나 격리가 처음 선 instance 기록을 out에 옮기고 비운다(ScriptRuntime 12장 15절
-    // b2-D5). 기록은 Tick 계열 hook fault의 Tick 중지와 격리(재활성화 Enable·Start fault, 격리 창의
-    // 세 번째 fault)마다 한 번이다. Tick 중지가 풀리는 것(새 revision 링크)은 기록하지 않는다. 진입
-    // 경계는 기록을 비우지 않으므로 host는 바깥 진입이 끝날 때 꺼낸다(꺼내지 않으면 넘친 수만
-    // 는다). CloseSession이 비운다.
+    // Tick 중지나 격리가 처음 선, 또는 Tick 중지가 풀린 instance 기록을 out에 옮기고 비운다
+    // (ScriptRuntime 12장 15절 b2-D5·28장 32.4절 a-D7). 기록은 Tick 계열 hook fault의 Tick 중지와
+    // 격리(재활성화 Enable·Start fault, 격리 창의 세 번째 fault), ApplyReload의 Tick 중지 해제마다
+    // 한 번이다(지금 상태는 StateOf로 본다). 진입 경계는 기록을 비우지 않으므로 host는 바깥 진입이
+    // 끝날 때 꺼낸다(꺼내지 않으면 넘친 수만 는다). CloseSession이 비운다.
     //
     // 사용 예:
     //   VmStateChanges changes;

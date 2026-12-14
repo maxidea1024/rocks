@@ -219,7 +219,7 @@ UE는 BT 노드 객체(`UBTNode`)가 `IGameplayTaskOwnerInterface`를 구현하�
 
 | Rocks | 속성(UE 기본값) | 동작 |
 |---|---|---|
-| `BtDecoratorConeCheck` | `coneHalfAngle`(Float 45), 선택자 `coneOrigin`·`coneDirection`(None 허용 — "origin 방향")·`observed`(모두 Object Actor·Vector), 중단 모드 None | 조건: origin→observed 방향과 cone 방향(coneDirection이 None이면 origin 회전의 방향, 아니면 origin→direction)이 둘 다 있고 `CosineAngle2D > dot`. Tick 사용(UE `bNotifyTick`): 활성 때 결과를 두고 Tick마다 다시 재 달라지면 `RequestBranchEvaluation`. memory `{bool lastRawResult}`. 설명 `{기반}: is {observed} in +- {반각} degrees {origin}-{direction} cone`, 실행 값 `Angle: {각:.0f} ({inside|outside} cone)` |
+| `BtDecoratorConeCheck` | `coneHalfAngle`(Float 45), 선택자 `coneOrigin`·`coneDirection`(None 허용 — "origin 방향")·`observed`(모두 Object Actor·Vector), 중단 모드 None | 조건: origin→observed 방향과 cone 방향(coneDirection 이름이 None이면 origin 회전의 방향, 아니면 origin→direction — 이름이 있는데 풀리지 않으면 거짓, 8.26절)이 둘 다 있고 `CosineAngle2D > dot`. Tick 사용(UE `bNotifyTick`): 활성 때 결과를 두고 Tick마다 다시 재 달라지면 `RequestBranchEvaluation`. memory `{bool lastRawResult}`. 설명 `{기반}: is {observed} in +- {반각} degrees {origin}-{direction} cone`, 실행 값 `Angle: {각:.0f} ({inside|outside} cone)` |
 | `BtDecoratorKeepInCone` | `coneHalfAngle`(Float 45), `coneOrigin`(기본 key `SelfActor`)·`observed`, 중단 모드 Self(None·LowerPriority 허용 없음) | 조건은 기반(참). 활성 때 origin→observed 방향을 둔다(없으면 (1,0,0)). Tick에서 지금 방향이 있으면 `cos < dot`이거나(반전이고 `cos > dot`)이면 `RequestBranchEvaluation`(UE 그대로). memory `{Vec3d initialDirection}`. 설명 `{기반}: {observed} in +- {반각} degree cone of initial direction [{origin}-{observed}]` |
 | `BtDecoratorDoesPathExist` | 선택자 `blackboardKeyA`(기본 `SelfActor`)·`blackboardKeyB`(Object Actor·Vector), `pathQueryType`(Enum 값 또는 key `BtPathExistenceQueryType`, HierarchicalQuery), `overrideFilter`·`filter`(AID42), 중단 모드 None(LowerPriority·Self 허용 없음) | 조건: blackboard·두 위치·navigation system·controller가 있어야 한다. agent는 controller 경로 추종의 `AgentProperties()`. `NavmeshRaycast2D`는 `Raycast`가 Success이고 맞지 않음. `HierarchicalQuery`·`RegularPathFinding`은 부분 경로 금지 `FindPath`가 Success(Rocks에 계층 질의가 없다 — 8.14절). 설명 `{기반}: Find path from {A} to {B} (mode:{값 또는 key 설명})` |
 | `BtDecoratorIsAtLocation` | `BtDecoratorBlackboardBase` 파생(Object Actor·Vector), `acceptableRadius`(float 50), `geometricDistanceType`(`AiDistanceType::Distance3D`), `useNavAgentGoalLocation`(Bool 값 또는 key true), `pathFindingBasedTest`(Bool 값 또는 key true), 중단 모드 None(허용 모드 없음) | 경로 추종이 있어야 한다. Actor면 경로 기반은 `HasReached(actor, OverlapAgentAndGoal, 반경, useNavAgentGoalLocation)`, 아니면 Pawn 위치와 Actor 위치의 거리 제곱 < 반경². Vector는 유효한 위치일 때 경로 기반 `HasReached(위치, OverlapAgent, 반경)`, 아니면 같은 기하 거리. 거리 종류: 3D·XY·Z. 설명 `{기반}: {key | invalid}` |
@@ -291,7 +291,7 @@ AI4b2:
 - **공용 도우미.** 설명 글자 도우미를 Private `BehaviorTree/BtNodeText.h`(`bt_text::AppendDecoratorDescription`·`AppendDecoratorTexts`·`AppendSelectorName`)로 옮겨 AI4a decorator와 같이 쓴다. 공간 계산은 `BehaviorTree/BtSpatialRules.h`(`bt_spatial::CosineAngle2D`·`HalfAngleDot`·`ActorForward`·`LiveActorLocation`)다. focus memory는 `BehaviorTree/BtFocusMemory.h`다.
 - **KeepInCone 중단.** cone을 벗어나면 `RequestBranchEvaluation`이고 Self 중단은 Failed로 이어져 부모가 다음 자식으로 간다(UE `RequestExecution(decorator)`). 조건이 늘 참이라도 같은 가지로 다시 들어가지 않는다.
 - **IsAtLocation 관찰.** UE는 `UBTDecorator_BlackboardBase`라 key 관찰자를 걸지만 중단 모드가 None뿐이라 효과가 없다. Rocks 실행 노드는 관찰하지 않는다.
-- **DoesPathExist.** agent 속성은 controller 경로 추종의 `AgentProperties()`, filter는 `overrideFilter`면 노드 사본, 아니면 controller 기본(controller를 빌린 동안 질의). Rocks raycast는 2D라 높이만 다른 navmesh 밖 끝점은 막지 않는다(8.14절 6 — UE `bIsRayEndInCorridor` 자리).
+- **DoesPathExist.** agent 속성은 controller 경로 추종의 `AgentProperties()`, filter는 `overrideFilter`면 노드 사본, 아니면 null(navmesh 기본 — UE `GetQueryFilter(None)`, 8.26절에서 바로잡음). Rocks raycast는 2D라 높이만 다른 navmesh 밖 끝점은 막지 않는다(8.14절 6 — UE `bIsRayEndInCorridor` 자리).
 - **RotateToFace.** 방향 벡터가 거의 0(성분 1e-4 이하)이면 이미 바라본 것이다(UE `CalculateAngleDifferenceDot`). focus를 두지 못하면 Warning(`... could not set the AI focus: {Error}`) 뒤 Failed다. 회전 대상의 focal point는 Pawn 위치 + 방향 × 10000(`BtRotateFocalDistance`)이다.
 - **DefaultFocus.** key가 Object·Vector로 풀리지 않으면 focus도 관찰자도 두지 않는다(설명 `invalid`). focus를 두지 못하면 Warning이다. 관찰자 등록 실패는 Error다.
 - **시험.** `Ai/Tests/BtSpatialNodeTests.cpp` 5개(8.15절 AI4b2 표). 이동 시험 고정물은 `Ai/Tests/BtMoveTestSupport.h`(namespace `rocks::test::ai_bt_run::bt_move_test`)로 옮겨 `BtMoveNodeTests.cpp`와 같이 쓴다.
@@ -341,7 +341,7 @@ AI4c는 둘로 나눈다(AID43).
 | `BtTaskSetTagCooldown` | `cooldownTag`, `addToExistingDuration`(Bool false), `cooldownDuration`(Float 5) | 실행: `AddCooldownTagDuration` 뒤 Succeeded. 실패(duration 비유한·할당)는 Warning 뒤 Failed. 노드 이름 `Set Tag Cooldown`. 설명 `{기반} {태그}: {duration} s` |
 
 - **태그 글자**: template은 사전 없이 만들므로 정적 설명의 태그는 안정 id 글자(`Guid` 표기)다. 실행 값 설명은 World 사전으로 태그 이름을 보인다(`TagCooldown`·`CheckGameplayTagsOnActor`의 실행 값 앞에 `tag: {이름}`). 빈 태그는 `None`.
-- **판정 목록**: CheckGameplayTagsOnActor는 실행마다 저장 id를 번호로 푼다(stack 배열 `MaxCheckedTags` — 할당 없음). 같은 template이 사전이 다른 World에서도 쓰이므로 만들 때 풀지 않는다(동적 하위 트리 태그와 같다 — 6.3절).
+- **판정 목록**: CheckGameplayTagsOnActor는 실행마다 저장 id를 번호로 푼다(stack 배열 `MaxCheckedTags`(32) — 할당 없음, 넘으면 만들기가 Error `Behavior tree ({Asset}) decorator ({Node}) checks {Count} tags; the limit is {Max}`와 `CapacityExceeded`다 — 8.26절). 사전에 없는 태그 Warning은 노드마다 한 번이다. 같은 template이 사전이 다른 World에서도 쓰이므로 만들 때 풀지 않는다(동적 하위 트리 태그와 같다 — 6.3절).
 
 ### 8.20 소음 보고·MakeNoise(AI4c1)
 
@@ -349,8 +349,8 @@ UE `AActor::MakeNoise`는 정적 delegate(`MakeNoiseDelegate`)를 부르고, AI 
 
 - **`ActorNoise`**(World `World/ActorNoise.h`, 값 struct): `noiseMaker`(소리를 낸 Actor), `instigator`(원인 Pawn), `location`(Vec3d), `loudness`(float), `maxRange`(float, 0 = 감각 설정 범위), `tag`(Name, None 가능).
 - **`World::SetNoiseHandler(NoiseHandler handler, void* context)`**(`using NoiseHandler = void (*)(void*, const ActorNoise&)` — 하나, null이면 끈다. UE `SetMakeNoiseDelegate`. `SetExternalPhysicsObserver`와 같은 꼴). AI5 perception의 hearing이 `Initialize`에서 걸고 `Deinitialize`에서 뗀다. `World::ReportNoise(const ActorNoise&)`는 처리기가 있으면 넘긴다(없으면 아무 일도 없다 — 듣는 쪽이 없는 정상 상태).
-- **`Actor::MakeNoise(float loudness, ObjectHandle instigator = {}, Optional<Vec3d> location = {}, float maxRange = 0, Name tag = {})`** → `Result<void>`(UE `AActor::MakeNoise`): instigator가 null이면 `Instigator()`, 그래도 null이면 Warning `Noise from ({Actor}) ignored: no instigator` 뒤 성공(UE는 조용히 버린다). location이 없으면 Actor 위치(UE `NoiseLocation.IsZero()` 자리). 오류: World 장부 밖 `InvalidArgument`, loudness·maxRange가 비유한이거나 음수 `InvalidArgument`. UE의 net client 검사는 네트워크 단계가 더한다(Rocks에 net mode가 아직 없다).
-- **`BtTaskMakeNoise`**(UE `UBTTask_MakeNoise`): `loudness`(Float 1, 편집 범위 0–1 — UE `ClampMin`·`ClampMax`는 세부 창 제한). 실행: controller(`AiOwner()`)의 Pawn이 없으면 Failed. `pawn.MakeNoise(loudness, pawn)` 뒤 Succeeded. 실패(key 값 비유한·음수)는 Warning 뒤 Failed. 노드 이름 `MakeNoise`.
+- **`Actor::MakeNoise(float loudness, ObjectHandle instigator = {}, Optional<Vec3d> location = {}, float maxRange = 0, Name tag = {})`** → `Result<void>`(UE `AActor::MakeNoise`): instigator가 null이면 `Instigator()`, 그래도 null이면 Warning `Noise from ({Actor}) ignored: no instigator` 뒤 성공(UE는 조용히 버린다). location이 없으면 Actor 위치(UE `NoiseLocation.IsZero()` 자리). 오류: World 장부 밖 `InvalidArgument`, loudness·maxRange가 비유한이면 `InvalidArgument`. 음수는 UE처럼 그대로 넘긴다(hearing이 loudness를 0으로, maxRange 0 이하를 제한 없음으로 본다 — 8.26절). UE의 net client 검사는 네트워크 단계가 더한다(Rocks에 net mode가 아직 없다).
+- **`BtTaskMakeNoise`**(UE `UBTTask_MakeNoise`): `loudness`(Float 1, 편집 범위 0–1 — UE `ClampMin`·`ClampMax`는 세부 창 제한). 실행: controller(`AiOwner()`)의 Pawn이 없으면 Failed. `pawn.MakeNoise(loudness, pawn)` 뒤 Succeeded. 실패(key 값 비유한)는 Warning 뒤 Failed. 노드 이름 `MakeNoise`.
 
 ### 8.21 PlayAnimation·PlaySound(AI4c2)
 
@@ -428,3 +428,16 @@ AI4c2:
 - **PlaySound 스냅숏 allocator.** template 노드 allocator다. 재생 쪽이 마지막 참조를 다른 스레드에서 놓을 수 있으므로 template 묶음 allocator는 스레드 안전해야 한다(엔진·World allocator가 그렇다 — 기본 트리 로드는 component loader의 allocator).
 - **EngineAudio.** `AudioComponent`가 생성 allocator를 쥐고(`ROCKS_NATIVE allocator_`) autoDestroy 콜백을 만든다. 콜백은 World 포인터와 component handle을 잡고 `Ended`에서 `OnPlaybackEnded(handle)`을 부른다. 파괴 실패는 Warning `Audio component #{Slot} could not auto destroy ({Error})`다. `AudioWorldSubsystem`은 `Initialize`에서 World를 쥐고 `Deinitialize`에서 놓는다.
 - **시험.** `Ai/Tests/BtMediaNodeTests.cpp` 2개, `EngineAudio/Tests/AudioSpawnAttachedTests.cpp` 3개(`EngineAudioWorld_SpawnSoundAttachedAutoDestroys`·`AutoDestroyKeepsReplayedComponent`·`SpawnSoundAttachedRejects`). 시험 World에는 component 에셋 loader가 없어, 길이·loop·0 길이 시험은 같은 클립을 먼저 올려 둔다(같은 클립 요청은 올린 사본을 쓴다 — 이전 모드가 단일 노드라 되돌리지 않는 쪽도 본다). 애니메이션 그래프로 되돌리는 정리는 로드 실패 경로로 본다(끝·중단과 같은 `CleanUp`). PlaySound 성공은 EngineAudio 시험 fixture(결정적 null 출력)의 World로, 오디오 없음은 `BtWorld`로 본다.
+
+### 8.26 리뷰 반영(2026-12-14)
+
+밀린 단계 리뷰(AI4)에서 고친 것과 주의다(개정 32).
+
+- **DoesPathExist filter**: `overrideFilter`가 아니면 null(navmesh 기본 filter)을 넘긴다. 처음엔 controller 기본 filter였다. UE는 `GetQueryFilter(NavData, AIOwner, None)`이 null이고 controller `DefaultNavigationFilterClass`는 MoveTo 계열만 쓴다(AID42는 MoveTo 기준).
+- **ConeCheck 방향**: 방향 선택자 이름이 None일 때만 origin 회전을 쓴다(UE `ConeDirection.IsNone()`). 이름이 있는데 풀리지 않은 key(만들 때 Warning)는 조건 거짓이다 — 설정 오류가 Pawn 정면 cone 판정처럼 보이지 않는다.
+- **CheckGameplayTagsOnActor 상한**: 32개를 넘으면 앞의 것만 쓰던 것을 만들기 실패로 바꿨다(앞의 것만 쓰면 All·Any 뜻이 바뀐다). 사전에 없는 태그 Warning은 노드마다 한 번이다(실행 노드의 원자 표지 — 평가마다 내면 로그가 넘친다).
+- **MakeNoise 값**: 음수 loudness·maxRange를 거절하던 것을 UE처럼 넘기게 했다(비유한만 거절). blackboard key로 받은 loudness가 음수여도 task는 Succeeded다.
+- **주의(UE와 같은 한계)**: 값 또는 key와 key 선택자의 key 번호는 만들 때 트리 blackboard 기준으로 고정한다. 실행 blackboard가 호환 사슬의 다른 단계라 번호가 다르면 다른 key를 읽는다. UE도 캐시가 공유 노드에 있어 첫 component 기준으로 굳는다.
+- **차이(그대로 둠)**: SetKeyValue 쓰기 오류(종류 다름 등)는 Warning 뒤 Failed다. UE는 `SetValue` 결과를 무시하고 Succeeded다(조용한 실패 금지 규칙).
+- **차이(그대로 둠)**: PlayAnimation 경과 시간은 BT Tick에서 쌓이므로 `PauseLogic` 동안 멈춘다(UE는 World timer라 흐른다). mesh는 Pawn의 첫 `SkeletalMeshComponent`다(UE는 Character면 `GetMesh()` — 8.21절).
+- **시험**: `BtDecoratorConeCheck_KeepInCone`에 풀리지 않은 방향(No로 감), `BtDecoratorDoesPathExist`에 모든 다각형을 빼는 controller 기본 filter가 있어도 경로 있음, `BtDecoratorCheckGameplayTagsOnActor`에 Warning 한 번·33개 만들기 실패, `ActorMakeNoise_Task`에 음수 전달·비유한 maxRange 거절을 더했다.

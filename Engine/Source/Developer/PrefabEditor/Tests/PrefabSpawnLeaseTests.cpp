@@ -270,10 +270,11 @@ struct LeaseScene {
             return false;
         }
 
+        // 본문은 부분 그래프 byte를 이은 것이다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
+        // 16.38.1절 E6).
         TestBulkSource bulk;
-        if (!archetype.Graphs().IsEmpty()) {
-            prefab->body = bulk.Add(BodyBulkId, archetype.Graphs()[0].body.View(),
-                                    PackageBulkPlacement::Package);
+        if (!fields.body.IsEmpty()) {
+            prefab->body = bulk.Add(BodyBulkId, fields.body.View(), PackageBulkPlacement::Package);
         }
 
         prefab->objectCount = fields.objectCount;
@@ -285,6 +286,7 @@ struct LeaseScene {
         prefab->cookedNodePaths = Move(fields.cookedNodePaths);
         prefab->cookedAliases = Move(fields.cookedAliases);
         prefab->cookedPathAliases = Move(fields.cookedPathAliases);
+        prefab->cookedGraphs = Move(fields.cookedGraphs);
         PackageWriteOptions write = CookedOptions();
         write.bulkSource = &bulk;
         Array<uint8> bytes = Write(env.allocator, objects, made.Value().Handle(), write);

@@ -17,7 +17,8 @@ ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScriptSession)
 namespace rocks {
 
 ScriptSession::ScriptSession(Allocator& allocator, ScriptTypeShare* share) noexcept
-    : allocator_(&allocator), share_(share), modules_(allocator) {
+    : allocator_(&allocator), share_(share), modules_(allocator), pendingReload_(allocator),
+      reloadReason_(allocator) {
 }
 
 ScriptSession::~ScriptSession() noexcept {
@@ -108,6 +109,9 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 묶기 전에 기다리는 reload를 적용한다(28장 32.4절 a-D6 — 실패는 LastReload·로그, 묶기는
+    // 이어진다).
+    static_cast<void>(ApplyPendingReload());
     // 링크가 CVar 리터럴을 확인하는 동안 설정 World다(21-EI5d 25절 d-D3).
     binding_ = &world;
     ROCKS_ON_SCOPE_EXIT {
@@ -261,13 +265,14 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
         runtime_->Host().SetPendingDestroyQuery(nullptr, nullptr);
         runtime_->Host().SetLifetimeBundleQuery(nullptr, nullptr);
         runtime_->SetStartObserver(nullptr, nullptr);
-        runtime_->SetTickStopObserver(nullptr, nullptr);
+        runtime_->SetTickStateObserver(nullptr, nullptr);
         return;
     }
 
     runtime_->SetStartObserver(&OnStartCompleted, world);
-    // Tick 계열 fault·격리는 그 객체의 외부 Tick 등록을 뺀다(EI3b2 D5 — C++ Tick은 남는다).
-    runtime_->SetTickStopObserver(&OnTicksStopped, world);
+    // Tick 계열 fault·격리는 그 객체의 외부 Tick 등록을 빼고(EI3b2 D5 — C++ Tick은 남는다),
+    // reload의 Tick 중지 해제는 되살린다(a-D7).
+    runtime_->SetTickStateObserver(&OnTickState, world);
     // 스크립트 진입 안 파괴·활성 전환은 스크립트 단계 끝에 적용되고, 적용된 파괴 대기는 스크립트가
     // null로 읽는다(EI3b2 D2·D4 — EngineRuntime 7.4절 ERD104).
     runtime_->SetEntryBoundary(&OnEntryBegin, &OnEntryEnd, world);
@@ -502,15 +507,16 @@ void ScriptSession::OnStartCompleted(void* user, ObjectHandle handle) noexcept {
     }
 }
 
-void ScriptSession::OnTicksStopped(void* user, ObjectHandle handle) noexcept {
+void ScriptSession::OnTickState(void* user, ObjectHandle handle, bool stopped) noexcept {
     World& world = *static_cast<World*>(user);
-    // 이미 파괴·회수된 객체는 멈출 Tick이 없다. 그 밖은 bridge 버그이거나 다른 World의 handle이다.
-    auto stopped = world.StopExternalTicks(handle);
-    if (!stopped && stopped.Error() != ErrorCode::StaleHandle &&
-        stopped.Error() != ErrorCode::Destroyed) {
+    // 이미 파괴·회수된 객체는 바꿀 Tick이 없다. 그 밖은 bridge 버그이거나 다른 World의 handle이다.
+    auto changed = stopped ? world.StopExternalTicks(handle) : world.RestoreExternalTicks(handle);
+    if (!changed && changed.Error() != ErrorCode::StaleHandle &&
+        changed.Error() != ErrorCode::Destroyed) {
         Log::Warning(LogScriptWorld,
-                     "World {World} could not stop the script ticks of slot {Slot}: {Error}",
-                     world.Name(), handle.slot, ErrorCodeName(stopped.Error()));
+                     "World {World} could not {Action} the script ticks of slot {Slot}: {Error}",
+                     world.Name(), stopped ? StringView("stop") : StringView("restore"),
+                     handle.slot, ErrorCodeName(changed.Error()));
     }
 }
 

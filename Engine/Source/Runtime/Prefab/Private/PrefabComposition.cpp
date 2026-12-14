@@ -13,7 +13,8 @@ namespace {
 
 // 검증 실패의 종류다.
 enum class CompositionFailure : uint8 {
-    NestedLimit,
+    // 본문 노드 수·중첩 수 한도다(CapacityExceeded·PrefabNodeLimit).
+    NodeLimit,
     CrossReferenceLimit,
     Malformed,
     DuplicateNode
@@ -26,7 +27,7 @@ Result<void> FailComposition(AssetDiagnostic* failure, PrefabOverrideSource sour
     ErrorCode error = loaded ? ErrorCode::CorruptData : ErrorCode::InvalidArgument;
     AssetDiagnosticCode code =
         loaded ? AssetDiagnosticCode::CorruptPackage : AssetDiagnosticCode::PrefabUnsaveableNode;
-    if (kind == CompositionFailure::NestedLimit) {
+    if (kind == CompositionFailure::NodeLimit) {
         error = ErrorCode::CapacityExceeded;
         code = AssetDiagnosticCode::PrefabNodeLimit;
     } else if (kind == CompositionFailure::CrossReferenceLimit) {
@@ -104,7 +105,7 @@ bool ValidCrossReference(const PrefabCrossReference& row, uint32 objectCount,
 bool HasNoCookedFields(const PrefabAsset& asset) noexcept {
     return asset.cookedRevision == ContentHash{} && asset.cookedPaths.IsEmpty() &&
            asset.cookedNodePaths.IsEmpty() && asset.cookedAliases.IsEmpty() &&
-           asset.cookedPathAliases.IsEmpty();
+           asset.cookedPathAliases.IsEmpty() && asset.cookedGraphs.IsEmpty();
 }
 
 // 쿠킹 원형의 모양이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1 — 경로 번호 범위·별칭
@@ -127,8 +128,11 @@ bool ValidCookedShape(const PrefabAsset& asset) noexcept {
         }
     }
 
-    return asset.objectCount != 0 || (asset.body.IsEmpty() && asset.nodeInfo.IsEmpty() &&
-                                      asset.bodyTypes.IsEmpty() && asset.bodySubobjects.IsEmpty());
+    // 노드 0 원형은 그래프 목록도 빈다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E6 —
+    // 목록 대조는 해석이 본다).
+    return asset.objectCount != 0 ||
+           (asset.body.IsEmpty() && asset.nodeInfo.IsEmpty() && asset.bodyTypes.IsEmpty() &&
+            asset.bodySubobjects.IsEmpty() && asset.cookedGraphs.IsEmpty());
 }
 
 } // namespace
@@ -180,8 +184,11 @@ Result<void> ValidatePrefabComposition(Allocator& allocator, const PrefabComposi
     auto fail = [&](CompositionFailure kind) noexcept {
         return FailComposition(failure, source, kind);
     };
-    if (shape.nested.Size() > MaxPrefabNestedInstances) {
-        return fail(CompositionFailure::NestedLimit);
+    // 편집기 저장 본문은 graph 하나라 MaxPrefabNodes 이하다(nodeInfo 반사 한도는 쿠킹 원형의 부분
+    // 그래프 합이라 더 크다 — Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E6).
+    if (shape.nested.Size() > MaxPrefabNestedInstances || shape.objectCount > MaxPrefabNodes ||
+        shape.nodeInfo.Size() > MaxPrefabNodes) {
+        return fail(CompositionFailure::NodeLimit);
     }
 
     if (shape.crossReferences.Size() > MaxPrefabCrossReferences) {

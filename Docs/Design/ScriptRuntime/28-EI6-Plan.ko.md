@@ -111,3 +111,137 @@
   - 시험 도구 `Compiled::BuildPair`·`Module(index)`(모듈 둘 컴파일)를 더했다.
 - 결과: ScriptReload 5, Script 316(ScriptWorld_Share 5 포함) 통과.
 - 다음: EI6a2(session 요청·프레임 끝 경계·Tick 되돌리기 — a-D6·a-D7).
+
+### 32.6 EI6a2 구현 기록(개정 240)
+
+- **a-D6 session API:** `ScriptSession`에 다음을 더했다(구현은 `Private/ScriptSessionReload.cpp`).
+  - `RequestReload(modules, executions)`: 요청 한 칸이다. 빈 목록·null 모듈은 InvalidArgument다(Error 로그). 앞 요청을 덮는다.
+  - `ReloadPending()`.
+  - `ApplyPendingReload()`.
+  - `LastReload()`(`ScriptSessionReload{error, report, reason}`).
+  - `SetReloadObserver(fn, context)`.
+- **적용 지점:**
+  - 묶였으면 `ScriptWorldSubsystem::RunFrameEnd`가 `NotifyFrameEnd` 뒤에 적용한다. 그 프레임의 Tick은 옛 본문, 다음 프레임부터 새 본문이다.
+  - 묶이지 않았으면 `BindWorld`가 묶기 전에 적용한다.
+    - runtime이 없으면 목록만 바꾼다. 보고 modules는 바꾼 칸 수이고, 묶기가 새 bytecode를 등록한다.
+    - travel로 runtime이 남았으면 runtime이 reload한다.
+  - 적용하든 거부하든 요청은 비운다. 같은 거부를 매 프레임 되풀이하지 않는다.
+- **경로 맞춤:**
+  - session이 요청을 지금 목록의 경로 순서로 맞춘다. 경로 집합이 다르면 InvalidArgument("the module list changed …")와 Error 로그다.
+  - runtime에는 등록한 앞부분(`registered_`)만 넘긴다. 묶이지 않은 동안 더한 뒷부분은 다음 묶기가 새 bytecode로 등록한다.
+  - 성공하면 session 목록을 새 bytecode로 바꾼다(다시 묶기용).
+- **a-D7 Tick 되살리기:**
+  - VM: `ApplyReload`가 Tick 중지를 푼 instance를 상태 변화로 기록한다(`NoteStateChange`). 그래서 `TakeStateChanges`는 이제 중지·격리와 풀림을 함께 담는다. 지금 상태는 `StateOf`로 본다.
+  - ScriptRuntime: Tick 관찰자를 `TickStateObserver(user, handle, stopped)`·`SetTickStateObserver`로 넓혔다(`NotifyTickStates`).
+    - stopped는 알릴 때의 VM 상태이고, 뗀 instance는 멈춤으로 알린다.
+    - 넘친 기록의 전체 훑기는 모든 instance를 상태와 함께 알린다.
+    - `ReloadModules`가 끝에 한 번 알린다.
+  - World: `RestoreExternalTicks(object)`를 더했다(StopExternalTicks의 표지를 지우고 Tick을 다시 등록한다). `ScriptSession::OnTickState`·`ScriptWorldSubsystem::OnTickState`가 Stop·Restore를 고른다(service는 할 일 없음 그대로).
+  - 12장 b2d의 "풀림은 기록하지 않는다"는 reload에 한해 바뀌었다.
+- **시험(ScriptWorld `ScriptWorld_Reload*` 4개):**
+  - `AppliesAtFrameEnd`: 요청 프레임은 옛 본문(2), 다음 프레임은 새 본문(12)이다. 관찰자·LastReload는 한 번이고 경고가 없다.
+  - `RestoresStoppedTicks`: Tick fault로 등록이 빠진 Walker가 reload 뒤 다시 등록되고 새 본문으로 돈다.
+  - `ReloadBeforeBind`: 묶기 전 요청은 BindWorld가 적용하고, 새 bytecode로 등록된다.
+  - `RefusalKeepsRevision`:
+    - 기본값 변경은 Unsupported(reason·관찰자·Error 로그)이고 옛 본문이 계속 돈다. 요청은 되풀이하지 않는다.
+    - 빈 요청은 InvalidArgument다.
+    - 같은 경로 반복은 모듈 목록 변경이다.
+- 결과: ScriptWorld_Reload 4, Script 321, Sparks 417 통과.
+- EI6a 끝. 다음: EI6b(R2 — 필드·클래스 변경, TypeSchema revision·TR3).
+
+### 32.7 EI6b 상세 — R2 제자리 migration(개정 241)
+
+2026-12-14 코드 확인:
+
+- VM R2(LC7b)는 끝났다: 필드 대응·쓰기 bit 기본값·유지 자원·`on` 다시 잇기, 새 클래스 추가, instance 없는 클래스 삭제. instance가 있는 클래스의 삭제·기반 변경은 R3라 계획이 거부한다.
+- 클래스 등록(`ScriptClassOps::Register`)은 기록(`ScriptClassRecord`)·TypeSchema·RuntimeTypeOps를 만들어 `TypeRegistry::Register`에 넘긴다. 함수표 context는 클래스 기록·필드 기록이지만 실제 대상은 **공유 번호로 찾는다**: `runtime.shared_[shared]`의 기록, 필드는 그 기록의 `scriptFields[index]`(16장 g2-D3). 그래서 번호 표의 기록만 바꾸면 옛 revision 함수표도 새 기록으로 간다. 다만 필드는 번호(index)로 찾으므로 필드가 더해지거나 빠지면 옛 함수표가 다른 필드를 가리킨다.
+- `TypeRegistry::RegisterRevision`(TR1)은 바로 게시한다(현재 revision이 바뀌고 옛것은 retired). `ObjectRegistry::ReplaceRevision`(TR2)은 객체 하나씩 바꾸고 Borrow·GC cycle·대기 통지 중이면 Busy, 통지 재매김에 할당한다.
+- ObjectRegistry에는 GC cycle 진행을 묻는 공개 조회가 없고, VM에는 모듈 제거가 없다.
+
+결정:
+
+- **b-D1 나눔:** R2는 엔진 쪽 갈래가 많아 여섯으로 나눈다. 각 단계는 자기 범위 밖 변경을 Unsupported와 reason(어느 단계가 받는지)으로 거부한다(이전 revision 유지).
+
+  | 단계 | 내용 |
+  |---|---|
+  | EI6b1 | 핵심: 바뀐 클래스의 TypeSchema revision, instance 교체, 기록 교체, 캡처·기본값 재합성, 클래스 추가·instance 없는 삭제, TR3 회수 |
+  | EI6b2 | 수명 hook·`@tick` 변경 — 살아 있는 객체의 World 외부 hook·Tick 재등록(SE-W5) |
+  | EI6b3 | 노출 이벤트 변경 — 이벤트 함수표 revision, instance 이벤트 블록을 이벤트 FieldId로 옮김 |
+  | EI6b4 | Sparks enum·struct 선언 변경 — TypeRegistry revision을 enum·struct로 넓힘(TR-D2 확장), 엔진 값 migration |
+  | EI6b5 | 공유 등록 R2 — 같은 모듈을 넣은 모든 runtime을 한 요청으로(ScriptTypeShare 단위 계획·적용) |
+  | EI6b6 | 모듈 목록 변경 — 모듈 추가(링크·등록), 제거(VM 모듈 제거 — 클래스 instance가 없을 때) |
+
+  소유 component(`let`)·subobject 표 변경은 엔진 배치가 바뀌어 R3(EI6c)이다. 편집기 쪽 TR3(교체 객체의 undo 기록 정리·Inspector 알림)는 EI6f다.
+- **b-D2 판정(EI6b1):** 묶음 모듈의 클래스마다 옛 기록과 새 bytecode를 견준다.
+  - 클래스 서명(a-D2의 클래스 부분)이 같고 기반 사슬이 바뀌지 않았으면 R1이다(기록의 module·classIndex만 옮긴다).
+  - 다르면 R2 클래스다. 같은 runtime의 Sparks 파생(기반 사슬에 R2 클래스가 있다)도 R2다(파생 schema가 상속 필드를 싣는다 — TR-D7).
+  - 범위 밖 변경은 거부한다: hook 모양 변경(b2), 노출 이벤트 목록 변경(b3), 소유 component·subobject 표 변경(R3), 선언 enum·struct 변경(b4), 모듈 제공 runtime이 둘 이상(b5), 모듈 목록 변경(b6, a-D1 그대로).
+  - 새 클래스는 추가(등록), 없어진 클래스는 instance가 없을 때만 삭제다(있으면 VM 계획이 R3로 거부).
+- **b-D3 필드 dispatch를 FieldId로:** 객체 밖 필드 연산(`FieldFor`)은 번호 칸의 FieldId가 연산의 FieldId와 같은지 보고, 다르면 FieldId로 찾는다. 없으면(삭제된 필드) NotFound다(원인 로그 — 옛 revision 객체가 지운 필드를 묻는 경우). 이렇게 하면 instance 교체가 늦어진 객체(b-D6)도 VM이 옮긴 저장소를 맞게 읽는다. 클래스 단위 연산(수명·attach·release·기본값)은 지금처럼 공유 번호의 현재 기록이다.
+- **b-D4 준비(아무것도 바꾸지 않는다):** a-D4 1단계에 더해 R2 클래스마다 새 기록·TypeSchema·RuntimeTypeOps를 만든다(`Register`의 본문을 "revision 준비" 모드로 쓴다 — 기반은 같은 묶음의 새 기록을 먼저 만들어 그 schema를 쓴다). 엔진 배치 같음(`HasSameObjectLayout`이 보는 것 — 크기·정렬·native·flag·subobject·구현 표, 객체 안 필드)을 미리 견주고 다르면 R3로 거부한다. 새 클래스 기록도 여기서 만든다. 그 뒤 VM `PlanReload`.
+- **b-D5 적용 순서:**
+  1. R2 클래스마다 기반부터 `RegisterRevision`. 새 클래스는 `Register`. 실패하면 앞서 바꾼 클래스를 옛 schema·ops로 다시 `RegisterRevision`해 되돌린다(내용이 옛것과 같은 다음 revision — 옛 revision 객체는 그대로 돈다). 그다음 reload 전체를 거부한다.
+  2. VM `ApplyReload`. 실패하면 1의 되돌리기를 하고 거부한다.
+  3. 기록 교체(실패하지 않는다 — 예약해 둔다): 공유 번호 표·`classes_`·instance 상태의 기록·`dirty` 크기(chainFields)를 새 기록으로 바꾼다. 클래스 기록의 module·classIndex도 옮긴다(R1 클래스).
+  4. 캡처를 새 revision으로 다시 만든다(`CaptureInitialValues` — 배치가 바뀌었다). NeedsInit이나 실패면 captured 거짓과 Warning이다(attach가 `$init`을 돌린다).
+  5. instance 교체: 붙은 instance마다 `ReplaceRevision(handle, 새 lease)`. Busy·할당 실패면 그 객체를 교체 대기 목록에 두고 Warning이다. 프레임 끝(`NotifyFrameEnd`)마다 다시 시도한다. 기다리는 동안도 b-D3 덕에 맞게 돈다.
+  6. 없어진 클래스의 `Unregister`, `ProbeDefaults`(새 revision 레코드 대조 — 어긋나면 Error 로그, 이미 적용했으므로 되돌리지 않는다), `CollectRetired`.
+- **b-D6 옛 기록 수명:** 옛 revision의 함수표 context가 옛 기록·필드 기록을 가리킨다. 그래서 옛 기록은 그 revision이 TypeRegistry에서 회수될 때까지 둔다(`retiredClasses_`). 회수 확인용으로 `TypeRegistry::HasRevision(TypeId, uint32 revision) const`를 더한다(현재 또는 아직 회수되지 않은 retired). reload 끝과 프레임 끝에 `CollectRetired` 뒤 회수된 revision의 옛 기록을 놓는다(캡처도 놓는다).
+- **b-D7 보고:** `ScriptReloadReport`에 다음을 더한다. 로그 한 줄에도 싣는다.
+  - `typeRevisions`(새 revision 수).
+  - `addedClasses`·`removedClasses`.
+  - `replacedObjects`, `pendingReplacements`(교체 대기 수).
+- **시험(EI6b1 — ScriptRuntime):**
+  - 필드 추가·삭제·기본값 변경으로 reload하면 다음을 본다.
+    - 새 schema가 보인다(경로 읽기·쓰기가 새 필드에 닿는다).
+    - 옛 필드 값은 그대로이고 쓰지 않은 필드는 새 기본값이다.
+    - 새 객체는 새 revision이고 옛 revision은 회수된다(`TypeRegistry` Stats).
+  - Sparks 파생 사슬: 기반 필드 추가가 파생도 revision으로 만든다.
+  - 클래스 추가·instance 없는 삭제.
+  - 범위 밖 변경은 Unsupported와 해당 단계 이름이다.
+  - Borrow 중 객체: 교체 대기 뒤 다음 프레임 끝에 교체되고, 그동안 필드 읽기가 맞다.
+  - 되돌리기: 등록 실패·VM 실패 뒤 이전 revision이 돌고 새 객체도 옛 schema다.
+  - 할당 실패 전수.
+
+### 32.8 EI6b1 구현 — R2 핵심(개정 242)
+
+2026-12-14 구현. 32.7절 결정대로이고, 구현하며 바꾼 것은 "결정 변경"에 적는다.
+
+- **흐름(`ScriptRuntime::ReloadModules` → `ReloadClasses` — `ScriptReloadClasses.cpp`):**
+  - 묶음 모듈 중 등록 서명이 다른 모듈이 R2다. 선언 enum·struct 서명이 다르면 먼저 EI6b4로 거부한다.
+  - 준비(b-D4): 모듈 순서로 R2 모듈의 클래스는 모두(`ScriptClassOrder` 순), 다른 모듈은 바뀐 기반의 Sparks 파생만 준비한다. 클래스 등록 본문의 준비 모드(`StageScriptClass` — 캡처·소유 component 대조·TypeRegistry 등록을 하지 않고, 기반이 준비에 있으면 그 schema를 쓴다)가 `ScriptRevisionStage`에 기록·TypeSchema·RuntimeTypeOps를 쌓는다.
+  - 판정(b-D2)은 준비 직후 한다. 기록 비교(필드 schema·필드 위치·사슬 필드 수·hook·`@tick`·기반·`$init` 본문 hash·이벤트·소유 component)가 같고 기반이 준비에 없으면 준비를 버린다(R1). 파생이 버린 준비를 보지 않는다.
+  - 지운 클래스는 새 bytecode에 없는 기록이다. 남는 파생이 있으면 거부한다.
+  - VM `PlanReload` → 확정 자리 예약 → TypeRegistry(기반부터 `RegisterRevision`·새 클래스 `Register`, 새 revision의 `HasSameObjectLayout`이 다르면 EI6c로 거부) → VM `ApplyReload` → 확정.
+  - 확정: 기록 교체(`classes_`·공유 번호 표·instance 상태·기반 포인터), 새 클래스는 그 모듈 범위 끝에 넣는다, 지운 클래스 해제, 공유 모듈 항목의 등록 서명 갱신, 캡처 재생성, 객체 revision 교체.
+  - 끝에 `CollectRetired` 뒤 `ReleaseRetiredClasses`다.
+- **범위 밖 거부(Unsupported, reason이 단계를 말한다):**
+  - 수명 hook·`@tick` 변경 — EI6b2.
+  - 노출 이벤트가 있는 클래스(옛·새 어느 쪽이든, 기반 사슬 포함)와 이벤트 있는 새 클래스 — EI6b3.
+  - 선언 enum·struct 변경 — EI6b4(서명이 이제 멤버 이름·배치·타입 표기·ID·대상까지 본다 — 합류 열쇠도 같이 엄격해졌다).
+  - 다른 runtime과 함께 쓰는 등록(제공 runtime 둘 이상 또는 이 runtime이 등록 runtime이 아님) — EI6b5.
+  - 기반 변경·소유 component(옛·새)·엔진 배치 변경 — EI6c.
+  - 바뀐 기반의 파생이 다시 빌드되지 않은 모듈에 있음.
+- **되돌리기:** TypeRegistry 거부·배치 불일치·VM 적용 실패는 같은 순서로 옛 등록 입력을 다시 revision으로 등록하고(새 클래스는 해제) 준비를 버린다. 되돌리기 자체의 실패는 계약 위반이라 원인 로그 뒤 Fatal이다.
+- **옛 기록(b-D6):** 바꾸거나 지운 기록은 `retiredClasses_{record, revision, unregister}`에 두고, `TypeRegistry::HasRevision(id, revision)`이 거짓이 되면 놓는다(reload 끝·프레임 끝). 옛 캡처는 교체 때 바로 놓는다.
+- **지운 클래스:** 확정에서 `Unregister`한다. instance가 없는데(VM 계획) Busy면 계약 위반이라 Error 로그를 남기고 `unregister` 표시로 프레임 끝에 다시 해제한다.
+- **교체 대기(b-D5 5):** `ReplaceRevision`이 실패한 객체는 `pendingReplacements_`에 두고 Warning을 남긴다. 프레임 끝(`NotifyFrameEnd`)마다 다시 한다. Busy·할당 실패는 남기고, 객체가 없어졌거나 이미 새 revision이면 뺀다. 그 밖의 실패는 Warning 뒤 뺀다.
+- **보고(b-D7):** `ScriptReloadReport`에 `typeRevisions`·`addedClasses`·`removedClasses`·`replacedObjects`·`pendingReplacements`를 더했다(적용 로그 한 줄에도). 진단 `RetiredClassRecords()`·`PendingReplacements()`.
+- **결정 변경:**
+  - b-D5 6의 `ProbeDefaults`는 reload에서 하지 않는다. 탐침 객체는 수집 전까지 instance로 남아 교체 대기와 클래스 삭제 거부(VM 계획 R3)를 낳고, 전체 수집은 프레임을 막는다. 새 객체의 기본값은 시험이 본다.
+  - 되돌리기는 lease의 schema·ops가 아니라 처음 넘긴 등록 입력(`ScriptClassRecord::registeredSchema`·`registeredOps`)을 다시 넘긴다. 등록 사본은 객체 밖 필드 칸을 dispatcher로 채워(XF-D4) 다시 넘기면 InvalidArgument다.
+  - 엔진 경로 쓰기(편집·override·저장 복원 — 객체 밖 필드 `Commit`)도 VM 쓰기 bit를 켠다(`VmSession::MarkHostWrite`). 켜지 않으면 reload가 그 값을 쓰지 않은 필드로 보고 새 기본값으로 덮는다(SparksReload K5 개정 11).
+  - 필드 dispatch(b-D3)의 지운 필드는 원인 Error 로그 뒤 WrongContext다(경로 읽기가 실패한다).
+- **시험:**
+  - ScriptRuntime `ScriptReload_*` 10개:
+    - `FieldChangesRevision`: 필드 추가 → revision 2, 객체 둘 교체, retired 0, 새 필드 경로 읽기·쓰기. 필드 삭제 → 경로가 닿지 않음. 기본값 변경 → 쓴 필드 유지, 쓰지 않은 객체·새 객체는 5.
+    - `DerivedChainRevision`: 기반 필드 추가로 파생도 revision(2), 엔진 경로로 쓴 파생 필드 유지, 새 기반 필드는 새 기본값.
+    - `AddAndRemoveClasses`: 추가(Counter는 R1로 revision 1 그대로), instance 없는 삭제(NotFound), instance 있는 삭제는 VM 계획 거부.
+    - `BorrowedObjectWaits`: Borrow 중 교체 대기, 그동안 옛 revision 함수표가 FieldId로 밀린 필드를 찾음, 프레임 끝 교체, 지운 필드는 원인 로그.
+    - `RefusesOtherChanges`: hook(EI6b2)·이벤트(EI6b3)·struct(EI6b4) 거부와 등록 타입 수 그대로.
+    - `SharedRuntimesJoin`: 공유 등록의 R2는 EI6b5.
+    - `RevisionAllocationFailures`: 할당 실패 전수(OutOfMemory면 옛 schema — 새 객체에도 Extra 없음, 옛 기록 없음).
+  - ScriptWorld `ScriptWorld_ReloadRevisionInWorld`: World Actor의 기본값 변경 R2가 프레임 끝에 적용되고 외부 Tick 등록은 그대로다. 거부 시험은 hook 변경(EI6b2)으로 바꿨다.
+  - Core `TypeRevision_RegistersAndRetires`에 `HasRevision`(현재·retired·회수 뒤·해제 뒤·없는 ID).
+- 결과: ScriptReload 10, ScriptWorld_Reload 5, TypeRevision 6, Script 327, Sparks 417 통과.
+- 다음: EI6b2(수명 hook·`@tick` 변경).

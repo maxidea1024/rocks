@@ -44,7 +44,7 @@ class LevelCookProcessor;
 // 함께).
 inline constexpr NuggetProcessorId PrefabCookProcessorId{
     Guid{0x524f434b50524643ull, 0x0000000000000001ull},
-    Guid{0x524f434b50524656ull, 0x0000000000000002ull}};
+    Guid{0x524f434b50524656ull, 0x0000000000000003ull}};
 
 // 쿠킹 prefab Hard 닫힘 예산이다(Docs/Design/Prefab 4.3절 — 넘으면 쿠킹 경고, 게시는 막지 않는다).
 inline constexpr usize PrefabCookHardDependencyBudget = 1024;

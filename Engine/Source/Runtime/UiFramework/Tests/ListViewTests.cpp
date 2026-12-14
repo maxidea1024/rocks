@@ -421,6 +421,128 @@ TEST(UiFramework_ListSelectionNotificationCarriesCause) {
     app.SetRoot({});
 }
 
+namespace {
+
+// 목록에 Space 누름을 바로 주고 처리했는지 돌려준다(26.10절 — 라우팅의 Accept 동작과 섞지 않게).
+bool PressSpaceOnList(ListView& view, bool control, bool alt = false) noexcept {
+    const input::InputEvent event = input::InputEvent::KeyDown(input::Key::Space);
+    const KeyChord chord{.key = input::Key::Space, .control = control, .alt = alt};
+    return view.OnKeyEvent({.user = 0, .input = event, .chord = chord}).IsHandled();
+}
+
+} // namespace
+
+// Space 고르기·토글(Docs/Design/UiToolkit 26.10절 — UE SListView HandleSpacebarSelection): 기본은
+// 꺼짐이다. 켜면 고르지 않은 자리 항목을 고르고(Multi는 더한다) 이미 골랐으면 넘긴다. Ctrl과
+// SingleToggle은 뒤집고, 까닭은 Key다. None 모드와 Alt는 처리하지 않는다.
+TEST(UiFramework_ListSpaceSelectsAndTogglesSelectorItem) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 10;
+    Application app(allocator);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(list);
+    auto& view = *list.Value();
+    app.SetRoot(list.Value());
+    view.SetSelectionMode(ListSelectionMode::Multi);
+    REQUIRE(view.SetRowHeight(10));
+    const auto area = Geometry::Root({80, 30}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    uint32 changes = 0;
+    SelectionCause last = SelectionCause::Count;
+    view.SetOnSelectionChanged(Delegate<void(SelectionCause)>::CreateLambda(
+        [&changes, &last](SelectionCause cause) noexcept {
+            ++changes;
+            last = cause;
+        }));
+    REQUIRE(app.SetFocus(0, view.ChildRefAt(0)));
+
+    // 기본은 꺼짐이다.
+    CHECK(!view.IsSelectOnSpace());
+    CHECK(!PressSpaceOnList(view, false));
+    CHECK(changes == 0 && view.SelectedKeys().IsEmpty());
+
+    // 행 초점에서 올라온 Space가 자리 항목을 고른다.
+    view.SetSelectOnSpace(true);
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Space)));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Space)));
+    CHECK(changes == 1 && last == SelectionCause::Key && view.IsSelected(1));
+
+    // 이미 골랐으면 처리하지 않고(부모로 올라간다) Ctrl+Space는 뒤집는다.
+    CHECK(!PressSpaceOnList(view, false));
+    CHECK(changes == 1 && view.IsSelected(1));
+    CHECK(PressSpaceOnList(view, true));
+    CHECK(changes == 2 && last == SelectionCause::Key && view.SelectedKeys().IsEmpty());
+
+    // Multi는 더하고 범위 기준을 그 항목으로 둔다.
+    REQUIRE(view.SetItemSelection(1, true));
+    REQUIRE(app.SetFocus(0, view.ChildRefAt(1)));
+    CHECK(PressSpaceOnList(view, false));
+    CHECK(changes == 4 && last == SelectionCause::Key && view.SelectedKeys().Size() == 2 &&
+          view.IsSelected(1) && view.IsSelected(2));
+    CHECK(view.RangeAnchorKey() && *view.RangeAnchorKey() == 2);
+
+    // Alt가 눌리면 처리하지 않는다.
+    REQUIRE(app.SetFocus(0, view.ChildRefAt(2)));
+    CHECK(!PressSpaceOnList(view, false, true));
+    CHECK(!PressSpaceOnList(view, true, true));
+    CHECK(changes == 4 && !view.IsSelected(3));
+
+    // SingleToggle은 Ctrl 없이도 뒤집는다.
+    view.ClearSelection();
+    view.SetSelectionMode(ListSelectionMode::SingleToggle);
+    const uint32 beforeToggle = changes;
+    CHECK(PressSpaceOnList(view, false));
+    CHECK(view.SelectedKeys().Size() == 1 && view.IsSelected(3));
+    CHECK(PressSpaceOnList(view, false));
+    CHECK(changes == beforeToggle + 2 && last == SelectionCause::Key &&
+          view.SelectedKeys().IsEmpty());
+
+    // Single은 Ctrl+Space로 고르면 바꾼다(UE처럼 둘을 고르지 않는다 — 26.10절).
+    view.SetSelectionMode(ListSelectionMode::Single);
+    REQUIRE(view.SetItemSelection(1, true));
+    CHECK(PressSpaceOnList(view, true));
+    CHECK(view.SelectedKeys().Size() == 1 && view.IsSelected(3));
+    CHECK(!PressSpaceOnList(view, false));
+
+    // None은 처리하지 않는다.
+    view.SetSelectionMode(ListSelectionMode::None);
+    const uint32 beforeNone = changes;
+    CHECK(!PressSpaceOnList(view, false));
+    CHECK(!PressSpaceOnList(view, true));
+    CHECK(changes == beforeNone && view.SelectedKeys().IsEmpty());
+    app.SetRoot({});
+}
+
+// Space 자리 항목에 행이 없으면 보이게 스크롤한다(UE RequestScrollIntoView — 26.10절). 이미 골라
+// 넘기는 경우도 스크롤하고 범위 기준을 옮긴다.
+TEST(UiFramework_ListSpaceScrollsSelectorItemIntoView) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 100;
+    Application app(allocator);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(list);
+    auto& view = *list.Value();
+    app.SetRoot(list.Value());
+    view.SetSelectOnSpace(true);
+    REQUIRE(view.SetRowHeight(10));
+    const auto area = Geometry::Root({80, 30}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(view.SetItemSelection(50, true));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(!view.IsItemVisible(50));
+
+    CHECK(!PressSpaceOnList(view, false));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.IsItemVisible(50) && view.IsSelected(50));
+    CHECK(view.RangeAnchorKey() && *view.RangeAnchorKey() == 50);
+
+    CHECK(PressSpaceOnList(view, true));
+    CHECK(view.SelectedKeys().IsEmpty());
+    app.SetRoot({});
+}
+
 TEST(UiFramework_TouchListSelectsOnTapAndLeavesSelectionAloneWhenPanning) {
     SystemAllocator allocator;
     RowSource source;

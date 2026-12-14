@@ -117,6 +117,9 @@ constexpr StringView ElementTreeFileName = "ElementTree.ppm";
 constexpr StringView ElementTreePickFileName = "ElementTreePick.ppm";
 constexpr StringView ProjectRebuildWindowFileName = "ProjectRebuildWindow.ppm";
 constexpr StringView ProjectsWindowFileName = "ProjectsWindow.ppm";
+// 기능 모듈 막대 메뉴 캡처 이름은 접두 + 메뉴 이름 마지막 마디 + 확장자다(예: MainMenuSelect.ppm).
+constexpr StringView ModuleBarMenuFilePrefix = "MainMenu";
+constexpr StringView CaptureFileExtension = ".ppm";
 constexpr StringView AutosaveRestoreFileName = "AutosaveRestore.ppm";
 // Save Content 물음 캡처 파일과 단추 번호다(33.10절 10 — Save Selected·Don't Save·Cancel 순).
 constexpr StringView SaveContentFileName = "SaveContent.ppm";
@@ -485,9 +488,9 @@ void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
 
         String fileName(allocator);
         const bool named =
-            fileName.TryAppend("MainMenu").IsOk() &&
+            fileName.TryAppend(ModuleBarMenuFilePrefix).IsOk() &&
             fileName.TryAppend(menuName.SliceBytes(start, menuName.ByteCount() - start)).IsOk() &&
-            fileName.TryAppend(".ppm").IsOk();
+            fileName.TryAppend(CaptureFileExtension).IsOk();
         const bool opened = static_cast<bool>(bar.OpenMenu(index, false)) &&
                             DrawShellFrames(windows) && bar.OpenIndex() == index;
         ui::MenuBarButton* button = bar.Button(index);

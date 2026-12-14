@@ -40,9 +40,10 @@ struct PrefabCookedArchetype {
 //   2. 쿠킹 EditorOnly 검증(ValidateEditorOnlyObjects — 레벨 쿠킹과 같은 규칙)을 한다.
 //   3. Outer 사슬에 EditorOnly 클래스 객체가 있는 노드를 빼고, 남는 Actor의 components에서 뺀
 //      Component를 순서를 지켜 뺀다(StripEditorOnlyComponents).
-//   4. 남은 노드를 원형 노드 순서로 Cooked 구성 인코딩한다 — 뺀 노드를 가리키는 weak와
-//      SoftEntityId는 빈 값이다. 지금은 그래프 하나로 쓴다(남은 노드가 MaxPrefabNodes를 넘으면
-//      PrefabNodeLimit — 그래프 목록 쿠킹은 PF8c3, 16.38.1절 E7).
+//   4. 남은 노드를 원형 노드 순서로 편집기 그래프 구간마다 Cooked 구성 인코딩한다(16.38.1절 E7 —
+//      남은 노드가 없는 그래프는 없애고, 그래프 사이 참조는 import). 뺀 노드를 가리키는 weak와
+//      SoftEntityId는 빈 값(그래프 사이 weak는 PrefabGraphImportNone import)이다. Soft 쓰임은
+//      그래프마다 합친다.
 //   5. 경로 행·접두 별칭은 모두 남기고, 주소 별칭은 대상이 남은 것만 대상 정규 주소로 남긴다.
 //      FinishPrefabArchetype(Cooked, resolvedRevision = cookedRevision)로 원형을 만든다.
 // 남은 노드가 없으면 노드 0 원형(빈 본문)이고 Warning을 남긴다. 소유 스레드(쿠커 스레드) 전용이다.
@@ -82,16 +83,17 @@ CheckPrefabArchetypeEditorOnly(Allocator& allocator, TypeRegistry& types, NamePo
                                const PrefabArchetype& archetype,
                                AssetDiagnostic* failure = nullptr) noexcept;
 
-// 쿠킹 패키지 PrefabAsset의 원형 칸이다(16.37.2절 C1 — 본문 byte는 원형 Graphs()가 쥔다,
-// PF8c3 전에는 그래프 하나만 — 여러 그래프 원형은 InvalidArgument). 쿠커가
-// 에디터 객체의 같은 칸과 맞바꿔 쓴다.
+// 쿠킹 패키지 PrefabAsset의 원형 칸이다(16.37.2절 C1·30-Pf8cPartialGraphs 16.38.1절 E6). 쿠커가
+// 에디터 객체의 같은 칸과 맞바꿔 쓰고, body는 패키지 bulk로 쓴다.
 struct PrefabCookedFields {
     explicit PrefabCookedFields(Allocator& allocator) noexcept
-        : nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
+        : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
           cookedPaths(allocator), cookedNodePaths(allocator), cookedAliases(allocator),
-          cookedPathAliases(allocator) {
+          cookedPathAliases(allocator), cookedGraphs(allocator) {
     }
 
+    // 그래프 byte를 그래프 순서로 이은 본문이다(노드 0 원형은 빈다).
+    Array<uint8> body;
     Array<PrefabNodeInfo> nodeInfo;
     Array<WorldBodyType> bodyTypes;
     Array<WorldBodySubobject> bodySubobjects;
@@ -101,13 +103,16 @@ struct PrefabCookedFields {
     Array<uint32> cookedNodePaths;
     Array<PrefabCookedAlias> cookedAliases;
     Array<PrefabCookedPathAlias> cookedPathAliases;
+    Array<PrefabCookedGraph> cookedGraphs;
 };
 
-// 쿠킹 원형 cooked(CookPrefabArchetype 결과 — Cooked 구성)의 패키지 칸을 out에 채운다: 노드 정보·
-// 표·노드 수, cookedRevision = ResolvedRevision(), 경로 행, 노드 경로 번호, 주소 별칭(대상 정규
-// 주소 — PrefabCookedAliasLess 순), 접두 별칭(PrefabCookedPathAliasLess 순). 게임 해석이 이 칸으로
-// 같은 원형을 만든다. out은 들어올 때 비운다. 오류: cooked가 Cooked 구성이 아니거나 키 0
-// InvalidArgument, 할당 실패.
+// 쿠킹 원형 cooked(CookPrefabArchetype 결과 — Cooked 구성)의 패키지 칸을 out에 채운다: 본문(그래프
+// byte를 이음)·그래프 목록(byte 수·노드 수·표·import), 노드 정보, 표(그래프 표의 합집합), 노드 수,
+// cookedRevision = ResolvedRevision(), 경로 행, 노드 경로 번호, 주소 별칭(대상 정규 주소 —
+// PrefabCookedAliasLess 순), 접두 별칭(PrefabCookedPathAliasLess 순). 게임 해석이 이 칸으로 같은
+// 원형을 만든다. out은 들어올 때와 실패할 때 비운다. 오류: cooked가 Cooked 구성이 아니거나 키 0
+// InvalidArgument와 Error 로그, 그래프 표 합집합의 같은 키 지문이 다름 InvalidArgument와 Error
+// 로그(인코딩 결함), 할당 실패.
 //
 // 사용 예(쿠커·시험의 쿠킹 패키지 쓰기):
 //   PrefabCookedFields fields(allocator);

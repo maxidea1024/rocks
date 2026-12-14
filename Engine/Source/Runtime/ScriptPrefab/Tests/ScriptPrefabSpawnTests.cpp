@@ -260,9 +260,17 @@ struct Scene {
         prefab->contentRevision =
             ComputePrefabContentRevision(encoded.bytes.View(), encoded.nodeInfo.View());
         prefab->cookedRevision.bytes[0] = CookedRevisionMark;
+        // 쿠킹 본문은 늘 그래프 목록이다(여기서는 그래프 하나 — Docs/Design/Prefab/
+        // 30-Pf8cPartialGraphs.ko.md 16.38.1절 E6).
+        PrefabCookedGraph graph(env.allocator);
+        graph.byteCount = static_cast<uint32>(encoded.bytes.Size());
+        graph.nodeCount = description.objectCount;
         if (!prefab->nodeInfo.TryAppend(encoded.nodeInfo.View()) ||
             !prefab->bodyTypes.TryAppend(description.types.View()) ||
-            !prefab->bodySubobjects.TryAppend(description.subobjects.View())) {
+            !prefab->bodySubobjects.TryAppend(description.subobjects.View()) ||
+            !graph.types.TryAppend(description.types.View()) ||
+            !graph.subobjects.TryAppend(description.subobjects.View()) ||
+            !prefab->cookedGraphs.TryPushBack(Move(graph))) {
             return false;
         }
 

@@ -228,6 +228,14 @@ TEST(UiFramework_NumericEntryBoxRejectsIncompatibleUnitsAndInvertedRanges) {
     REQUIRE(bench.entry->SetUnits(
         {.underlying = NumericUnit::Centimeters, .display = NumericUnit::Meters}));
     CHECK(bench.entry->Spin()->Editor()->GetText() == "1.5 m");
+    // 단위 숨김 규칙을 어기면(저장 단위 없음, 표시 단위와 함께) 받지 않고 그대로다(24.4절).
+    CHECK(!bench.entry->SetUnits({.hideUnits = true}));
+    CHECK(!bench.entry->SetUnits({.underlying = NumericUnit::Centimeters,
+                                  .display = NumericUnit::Meters,
+                                  .hideUnits = true}));
+    CHECK(bench.entry->Spin()->Editor()->GetText() == "1.5 m");
+    REQUIRE(bench.entry->SetUnits({.underlying = NumericUnit::Centimeters, .hideUnits = true}));
+    CHECK(bench.entry->Spin()->Editor()->GetText() == "150.0");
     // 형식 범위와 뒤집힌 값 범위는 받지 않는다(스핀이 있어도 없어도 같다).
     REQUIRE(bench.entry->SetUnits({}));
     REQUIRE(bench.entry->SetNumericKind(NumericKind::UInt8));

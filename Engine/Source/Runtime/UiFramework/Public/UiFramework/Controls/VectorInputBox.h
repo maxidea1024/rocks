@@ -72,7 +72,8 @@ public:
     // 숫자 형식이다. 성분 칸 범위와 뒤집히면 그 칸의 오류(InvalidArgument)다.
     Result<void> SetNumericKind(NumericKind kind) noexcept;
     Result<void> SetFractionalDigits(int32 minimum, int32 maximum) noexcept;
-    // 고정 표시 단위가 저장 단위와 호환되지 않으면 InvalidArgument이고 그대로다.
+    // 설정이 IsNumericUnitOptionsValid가 아니면(고정 표시 단위 비호환, 단위 숨김 규칙 위반)
+    // InvalidArgument이고 그대로다.
     Result<void> SetUnits(const NumericUnitOptions& units) noexcept;
 
     // 성분 토글이다(displayToggle일 때 — 아니면 Unsupported).
