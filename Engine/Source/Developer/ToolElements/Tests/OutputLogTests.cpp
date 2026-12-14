@@ -346,12 +346,12 @@ TEST(ToolElements_OutputLogSpacingFollowsStyle) {
     REQUIRE(bench.bench.app.SetAppStyle(EditorStyleName));
     REQUIRE(bench.Make());
     ListView& list = *bench.log->List();
-    auto& body = static_cast<StackPanel&>(*list.Parent());
-    auto& stack = static_cast<StackPanel&>(*body.Parent());
+    auto& body = StaticElementCast<StackPanel>(*list.Parent());
+    auto& stack = StaticElementCast<StackPanel>(*body.Parent());
     MenuAnchor& filters = *bench.log->FiltersButton();
-    auto& bar = static_cast<StackPanel&>(*filters.Parent());
+    auto& bar = StaticElementCast<StackPanel>(*filters.Parent());
     const auto before = [](const Element& child) noexcept {
-        return static_cast<const StackPanel*>(child.Parent())->FindSlotLayout(child)->before;
+        return StaticElementCast<StackPanel>(child.Parent())->FindSlotLayout(child)->before;
     };
     const auto origin = [&stack]() noexcept { return stack.GetGeometry().render.Apply({}); };
     const OutputLogStyle& initial = DefaultOutputLogStyle();
