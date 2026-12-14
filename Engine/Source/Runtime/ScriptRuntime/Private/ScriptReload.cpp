@@ -482,10 +482,11 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
               "Sparks reload applied: {Modules} modules, {Instances} instances, {Cancelled} "
               "cancelled executions, {Restarted} restarted starts, {Revisions} class revisions, "
               "{Added} added and {Removed} removed classes, {Replaced} objects replaced, "
-              "{Pending} pending",
+              "{Pending} pending, {Converted} fields converted, {Lost} fields lost",
               report.modules, report.vm.instances, report.vm.cancelled, report.vm.restarted,
               report.typeRevisions, report.addedClasses, report.removedClasses,
-              report.replacedObjects, report.pendingReplacements);
+              report.replacedObjects, report.pendingReplacements, report.vm.converted,
+              report.vm.lost);
     return Out::Success(report);
 }
 

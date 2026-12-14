@@ -418,8 +418,8 @@ void ShellTryout::StartSession() noexcept {
     start_ = Move(start.Value());
     const StringView projectDirectory =
         layout_.HasMount(AssetMount::Game) ? layout_.Root() : StringView();
-    // 설정 절이 없는 NotFound는 BuildGameStartConfig가 Error로 남긴다(다시 기록하지 않는다). 그
-    // 밖의 오류(할당 실패)는 Build가 기록하지 않아 여기서 남긴다(35.15절 4).
+    // 실패는 BuildGameStartConfig가 단계 이름과 함께 Error로 남긴다(엔진 런타임 40장 ERD136 —
+    // 호출자는 다시 기록하지 않는다, 35.15절 4).
     if (auto built = BuildGameStartConfig({.settings = settings_,
                                            .netMode = NetMode::Standalone,
                                            .engineDirectory = layout_.EngineDirectory(),
@@ -428,12 +428,6 @@ void ShellTryout::StartSession() noexcept {
                                            .pluginDirectories = {}},
                                           *start_);
         !built) {
-        if (built.Error() != ErrorCode::NotFound) {
-            Log::Error(LogEditorFramework,
-                       "The Tryout game start description could not be built ({Error})",
-                       ErrorCodeName(built.Error()));
-        }
-
         start_.Reset();
         NotifyStartFailed(built.Error());
         return;

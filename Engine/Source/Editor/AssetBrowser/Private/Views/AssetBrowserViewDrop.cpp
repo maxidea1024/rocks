@@ -5,6 +5,7 @@
 #include "../Actions/AssetBrowserDropVerdict.h"
 #include "../AssetBrowserLog.h"
 #include "../AssetBrowserPathLeaf.h"
+#include "AssetBrowserMenuProbe.h"
 
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
@@ -12,11 +13,8 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Menus/MenuBuilder.h>
-#include <UiFramework/Menus/MenuHeading.h>
-#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 #include <UiFramework/Popups/MenuAnchor.h>
-#include <UiFramework/Text/TextLabel.h>
 
 // Asset Browser 본체의 끌어 놓기 메뉴 부분이다(Docs/Design/RocksStrata 36장 STD189·36.3절 21 —
 // UE DragDropHandler::HandleDragDropOnItem): 폴더에 놓으면 그 자리에 Move Here·Copy Here 메뉴를
@@ -57,55 +55,6 @@ constexpr TextLiteral DropTargetGoneText =
 // self-check가 기대하는 메뉴 글이다(그린 머리는 대문자 — 대소문자 무시 비교).
 constexpr StringView DropMenuSelfCheckHeading = "Move/Copy to Engine";
 constexpr StringView DropMenuSelfCheckMoveRow = "Move Here";
-
-// self-check가 본 메뉴 항목이다(행이면 글, 머리면 첫 글자 레이블 글).
-struct DropMenuSelfCheckItem {
-    StringView text;
-    bool heading = false;
-};
-
-// root 아래 첫 글자 레이블의 글이다(없으면 빈 글).
-StringView DropMenuSelfCheckFirstText(ui::Element* root) noexcept {
-    if (root == nullptr) {
-        return {};
-    }
-
-    if (auto* label = ui::ElementCast<ui::TextLabel>(root); label != nullptr) {
-        return label->GetText();
-    }
-
-    for (usize i = 0; i < root->ChildCount(); ++i) {
-        if (const StringView text = DropMenuSelfCheckFirstText(root->ChildAt(i)); !text.IsEmpty()) {
-            return text;
-        }
-    }
-
-    return {};
-}
-
-// root 아래 메뉴 행·머리를 그린 차례(깊이 우선)로 모은다. 행 안으로는 들어가지 않는다.
-bool CollectDropMenuSelfCheckItems(ui::Element* root, Array<DropMenuSelfCheckItem>& out) noexcept {
-    if (root == nullptr) {
-        return true;
-    }
-
-    if (auto* row = ui::ElementCast<ui::MenuRow>(root); row != nullptr) {
-        return static_cast<bool>(out.TryPushBack({.text = row->LabelText()}));
-    }
-
-    if (auto* heading = ui::ElementCast<ui::MenuHeading>(root); heading != nullptr) {
-        return static_cast<bool>(
-            out.TryPushBack({.text = DropMenuSelfCheckFirstText(heading), .heading = true}));
-    }
-
-    for (usize i = 0; i < root->ChildCount(); ++i) {
-        if (!CollectDropMenuSelfCheckItems(root->ChildAt(i), out)) {
-            return false;
-        }
-    }
-
-    return true;
-}
 
 } // namespace
 
@@ -308,12 +257,12 @@ bool AssetBrowserView::CheckDropMenu(const PanelSelfCheckContext& context) noexc
         expect(dropMenu_ && dropFolder_.View() == EngineMount && dropPaths_.Size() == 1,
                "the drop menu keeps the dragged path and the target folder");
         // 그린 항목: 머리 "Move/Copy to Engine"과 Move Here 한 행(Copy Here 없음).
-        Array<DropMenuSelfCheckItem> items(allocator_);
-        const bool collected = CollectDropMenuSelfCheckItems(contextMenu_->MenuContent(), items);
+        Array<AssetBrowserMenuProbeItem> items(allocator_);
+        const bool collected = CollectAssetBrowserMenuProbe(contextMenu_->MenuContent(), items);
         usize rows = 0;
         bool heading = false;
         bool moveRow = false;
-        for (const DropMenuSelfCheckItem& item : items) {
+        for (const AssetBrowserMenuProbeItem& item : items) {
             rows += item.heading ? 0 : 1;
             heading = heading || (item.heading &&
                                   EqualsIgnoringAsciiCase(item.text, DropMenuSelfCheckHeading));
@@ -322,7 +271,7 @@ bool AssetBrowserView::CheckDropMenu(const PanelSelfCheckContext& context) noexc
 
         if (!expect(collected && heading && moveRow && rows == 1,
                     "the drop menu shows the Move/Copy heading and only Move Here")) {
-            for (const DropMenuSelfCheckItem& item : items) {
+            for (const AssetBrowserMenuProbeItem& item : items) {
                 Log::Info(LogAssetBrowser, "Drop menu item: '{Text}' (heading {Heading})",
                           item.text, item.heading);
             }

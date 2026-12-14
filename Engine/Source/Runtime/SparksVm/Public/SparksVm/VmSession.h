@@ -137,7 +137,10 @@ struct VmReloadReport {
     uint32 instances = 0; // 새 revision으로 옮긴 instance(기반 사슬에 그 모듈 클래스가 있다)
     uint32 moved = 0;     // 옛 값을 옮긴 필드
     uint32 defaulted = 0; // 새 기본값을 둔 필드(새 필드·쓰지 않은 필드 — R2)
-    uint32 lost = 0;      // 형식이 바뀌어 새 기본값을 둔 필드(R2)
+    uint32 lost = 0;      // 형식이 바뀌어 새 기본값을 둔 필드(R2 — 일부만 변환한 필드 포함)
+    // Sparks enum·struct 배치가 바뀐 쓴 필드를 손실 없이 변환한 수(ScriptRuntime 28장 32.18절
+    // EI6b4c — case 이름·멤버 FieldId 대응).
+    uint32 converted = 0;
     uint32 removed = 0;   // 삭제된 필드(R2)
     uint32 cancelled = 0; // 취소한 정지 실행(revision 상한 포함)
     uint32 restarted = 0; // 다시 부른 Start hook
@@ -185,7 +188,7 @@ private:
         Array<uint32> handlerMap; // 옛 handler → 새 handler(없으면 NoIndex)
         Array<uint8> changed;     // 옛 함수: 1이면 본문이 바뀌었거나 삭제됐다
         Array<uint32> sources;    // 새 classFields → 원천 옛 classFields(새 필드는 NoIndex — 5절)
-        Array<uint8> fate;        // 옛 classFields: 삭제·옮김·손실(SparksReload 5절)
+        Array<uint8> fate;        // 옛 classFields: 삭제·옮김·손실·변환(SparksReload 5절, EI6b4c)
     };
 
     Allocator* allocator_;
