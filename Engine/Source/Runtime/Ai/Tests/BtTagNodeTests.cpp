@@ -70,6 +70,8 @@ constexpr const char* TagTaskWarnTemplate =
     "Behavior tree ({Asset}) task ({Node}) could not set the tag cooldown ({Error})";
 constexpr const char* UnknownTagTemplate =
     "Behavior tree ({Asset}) decorator ({Node}) tag ({Tag}) is not in the tag dictionary";
+constexpr const char* TooManyTagsTemplate =
+    "Behavior tree ({Asset}) decorator ({Node}) checks {Count} tags; the limit is {Max}";
 constexpr const char* NoInstigatorTemplate = "Noise from actor #{Slot} ignored: no instigator";
 constexpr const char* TagAbortFixTemplate =
     "Behavior tree ({Asset}) decorator ({Node}) doesn't allow flow abort mode ({Mode}); using "
@@ -517,6 +519,32 @@ TEST(BtDecoratorCheckGameplayTagsOnActor) {
     CHECK(evaluate(anyUnknown.Value(), tagged.Value()));
     CHECK(!evaluate(allUnknown.Value(), tagged.Value()));
     CHECK(logs.Count(LogLevel::Warning, UnknownTagTemplate) == 2);
+    // 같은 노드의 Warning은 한 번이다.
+    CHECK(evaluate(anyUnknown.Value(), tagged.Value()));
+    CHECK(logs.Count(LogLevel::Warning, UnknownTagTemplate) == 2);
+
+    // 상한을 넘는 태그는 만들기 실패다(앞의 것만 쓰면 판정 뜻이 바뀐다).
+    {
+        const ObjectHandle tree = scene.Tree(nextTree++);
+        const ObjectHandle root = scene.Node<BtSelector>(tree, "Root");
+        REQUIRE(scene.SetRoot(tree, root));
+        REQUIRE(scene.SetBoard(tree, board));
+        const ObjectHandle check = TagNode<BtDecoratorCheckGameplayTagsOnActor>(
+            scene, tree, "C", [&](BtDecoratorCheckGameplayTagsOnActor& data) noexcept {
+                data.actorToCheck.selectedKeyName = targetKey;
+                for (usize index = 0; index <= BtDecoratorCheckGameplayTagsOnActor::MaxCheckedTags;
+                     ++index) {
+                    tags::Tag tag;
+                    tag.id = status;
+                    CHECK(data.gameplayTags.tags.TryPushBack(tag));
+                }
+            });
+        REQUIRE(scene.AddChild(root, TagDecoratedTask(scene, tree, "A", check)));
+        auto tooMany = scene.Build(tree);
+        REQUIRE(!tooMany);
+        CHECK(tooMany.Error() == ErrorCode::CapacityExceeded);
+        CHECK(logs.Count(LogLevel::Error, TooManyTagsTemplate) == 1);
+    }
     CHECK(TagAbortMode(*anyStatus.Value(), "C") == BtFlowAbortMode::None);
 
     String expected(allocator);
@@ -530,7 +558,8 @@ TEST(BtDecoratorCheckGameplayTagsOnActor) {
 }
 
 // 8.20절: Actor::MakeNoise는 World 처리기에 값을 넘긴다(기본 위치·instigator, 지정 값). 처리기가
-// 없으면 아무 일도 없고, instigator가 없으면 Warning, 비유한·음수 값은 거부한다. MakeNoise task는
+// 없으면 아무 일도 없고, instigator가 없으면 Warning, 비유한 값은 거부하고 음수는 넘긴다(UE).
+// MakeNoise task는
 // controller Pawn을 instigator로 소음을 내고 Pawn이 없으면 Failed다.
 TEST(ActorMakeNoise_Task) {
     ai_bt_test::TreeLogs logs;
@@ -592,9 +621,13 @@ TEST(ActorMakeNoise_Task) {
     CHECK(location && heard.last.location == location.Value());
     CHECK(noise(platform::PlatformMath::QuietNaN<float>(), {}, {}, 0.0f) ==
           ErrorCode::InvalidArgument);
-    CHECK(noise(-1.0f, {}, {}, 0.0f) == ErrorCode::InvalidArgument);
-    CHECK(noise(1.0f, {}, {}, -1.0f) == ErrorCode::InvalidArgument);
+    CHECK(noise(1.0f, {}, {}, platform::PlatformMath::QuietNaN<float>()) ==
+          ErrorCode::InvalidArgument);
     CHECK(heard.count == 2);
+    CHECK(noise(-1.0f, {}, {}, 0.0f) == ErrorCode::None);
+    CHECK(heard.count == 3 && heard.last.loudness == -1.0f);
+    CHECK(noise(1.0f, {}, {}, -1.0f) == ErrorCode::None);
+    CHECK(heard.count == 4 && heard.last.maxRange == -1.0f);
 
     // task: controller Pawn이 instigator·소리 낸 Actor다.
     auto controller = current.SpawnActor<AiController>();
@@ -606,7 +639,7 @@ TEST(ActorMakeNoise_Task) {
     }));
     const ObjectHandle brain = world.AddBrain(controller.Value());
     REQUIRE(world.StartTree(brain, built.Value()));
-    CHECK(world.RunUntil([&]() noexcept { return heard.count == 3; }));
+    CHECK(world.RunUntil([&]() noexcept { return heard.count == 5; }));
     CHECK(heard.last.noiseMaker == pawn.Value());
     CHECK(heard.last.instigator == pawn.Value());
     CHECK(heard.last.loudness == 1.0f);
@@ -617,7 +650,7 @@ TEST(ActorMakeNoise_Task) {
     const ObjectHandle lonely = world.SpawnBrain();
     REQUIRE(world.StartTree(lonely, built.Value()));
     CHECK(world.RunUntil([&]() noexcept { return TagExecutions(scene, "B") > 0; }));
-    CHECK(heard.count == 3);
+    CHECK(heard.count == 5);
     current.SetNoiseHandler(nullptr, nullptr);
 }
 

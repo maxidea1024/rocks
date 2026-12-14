@@ -142,7 +142,7 @@ public abstract class TestsModule : ModuleRules
         // hold the fixture struct ComboPoint in Struct keys and bind the world's ComponentAssetLoader to their AssetManager.
         // The AI move task tests (Docs/Design/AiRuntime section 7.10) put the NavigationWorldSubsystem in the game world.
         // The sight tests (Docs/Design/AiRuntime section 9.14) put the PhysicsWorldSubsystem in the game world to block line traces.
-        ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization", "Navigation", "Physics"],
+        ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization", "Navigation", "Physics"],
         ["Animation"] = ["AssetTestFixtures", "ContentHashing"],
         ["AnimationTools"] = ["AssetTestFixtures"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).
@@ -186,8 +186,9 @@ public abstract class TestsModule : ModuleRules
         // Gameplay diagnostics tests drive the console commands through the Config test fixture context; the input asset tests
         // (InputActions IA6b) cook input context packages with the asset test scene support; the character movement collision tests
         // (Docs/Design/EngineRuntime section 35.11) put the PhysicsWorldSubsystem in the game world and the path following tests (section 39.7)
-        // put the NavigationWorldSubsystem there (Gameplay itself depends on neither).
-        ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics", "Navigation"],
+        // put the NavigationWorldSubsystem there (Gameplay itself depends on neither). The game start tests (Docs/Design/EngineRuntime
+        // chapter 40 GM1a) boot HostSettings and read the LevelAssets MapsSettings section.
+        ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics", "Navigation", "HostConfig", "LevelAssets"],
         ["EngineAssets"] = ["AssetTestFixtures", "ConfigTestFixtures", "Curves", "ContentHashing"],
         // The EngineAudio settings test builds an engine on the Config test fixture context (audio.* CVars); the sidecar tests (AudioSystem 3.46 AU6b)
         // open a streamed bulk of an AssetManager test scene (AssetRuntime ManagerTestSupport.h uses the asset fixture types); the diagnostics

@@ -1,11 +1,31 @@
+#include <Config/ConfigContext.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Gameplay/Gameplay.module.generated.h>
 #include <Gameplay/GameInstance.generated.h>
+#include <Gameplay/GameplayClassesSettings.generated.h>
+#include <Gameplay/GameplayClassesSettings.h>
 #include <Gameplay/LocalPlayer.generated.h>
 
-// Gameplay 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절). 시작할 일이 없다 — 리플렉션
-// 타입은 엔진의 모듈 타입 등록기가 등록한다.
-ROCKS_IMPLEMENT_MODULE(rocks::DefaultModuleImplementation, Gameplay)
+namespace rocks {
+
+namespace {
+
+// Gameplay 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.2절). 리플렉션 타입은 엔진의 모듈 타입
+// 등록기가 등록하고, 기본 클래스 설정(GameplayClassesSettings — Docs/Design/EngineRuntime 40장
+// ERD132)은 HostSettings가 설정 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다.
+class GameplayModule final : public DefaultModuleImplementation {
+public:
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<GameplayClassesSettings>();
+    }
+};
+
+} // namespace
+
+} // namespace rocks
+
+// Gameplay 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절).
+ROCKS_IMPLEMENT_MODULE(rocks::GameplayModule, Gameplay)
 
 namespace rocks {
 

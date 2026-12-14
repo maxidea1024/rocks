@@ -1,6 +1,7 @@
 #include "ShellTryout.h"
 
 #include "ShellLevels.h"
+#include "ShellPreviewText.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -13,6 +14,7 @@
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Localization/Loc.h>
+#include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <PlatformWindow/Window.h>
 #include <UiFramework/Application/Application.h>
@@ -31,8 +33,9 @@ constexpr float TryoutStartFailedExpire = 6.0f;
 } // namespace
 
 ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
-                         EditorNotifications& notifications) noexcept
-    : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications) {
+                         EditorNotifications& notifications, TextService* preview) noexcept
+    : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications),
+      preview_(preview) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
 }
@@ -49,6 +52,8 @@ ShellTryout::~ShellTryout() noexcept {
 
     // 셸 종료는 세션을 그 자리에서 끝낸다(35.13절 4 — 셸 프레임 밖, RunFrame 밖이다).
     if (session_) {
+        // 게임 코드(EndPlay)는 미리보기 언어로 돈다(Localization 8.4절 LZ3f3).
+        const TextContextProviderScope previewText(TryoutTextProvider(preview_));
         session_->RequestStop();
         // 끝나지 않으면(Stopping) 세션 소멸자가 Warning과 함께 Shutdown한다 — 여기서 다시
         // 남기지 않는다.
@@ -273,21 +278,27 @@ void ShellTryout::Tick() noexcept {
 }
 
 void ShellTryout::TickSession() noexcept {
-    if (playRequested_) {
-        playRequested_ = false;
-        StartSession();
+    if (playRequested_ || session_) {
+        // 세션 시작(BeginPlay)·프레임·끝의 게임 코드는 미리보기 언어로 푼다(Localization 8.4절
+        // LZ3f3). 세션이 없는 프레임의 pending 적용과 셸 UI는 이 범위 밖이다.
+        const TextContextProviderScope previewText(TryoutTextProvider(preview_));
+        if (playRequested_) {
+            playRequested_ = false;
+            StartSession();
+        }
+
+        if (session_) {
+            (void)session_->Step();
+            const TryoutState state = session_->State();
+            if (state == TryoutState::Stopped || state == TryoutState::Failed) {
+                session_.Reset();
+            }
+
+            return;
+        }
     }
 
-    if (!session_) {
-        ApplyPendingWork();
-        return;
-    }
-
-    (void)session_->Step();
-    const TryoutState state = session_->State();
-    if (state == TryoutState::Stopped || state == TryoutState::Failed) {
-        session_.Reset();
-    }
+    ApplyPendingWork();
 }
 
 void ShellTryout::ApplyPendingWork() noexcept {
@@ -359,6 +370,16 @@ void ShellTryout::StartSession() noexcept {
         }
 
         engineGroupHeld_ = true;
+    }
+
+    // 게임 미리보기 언어를 고른다(Localization 8.4절 LZ3f3 — 시작 때 한 번, UE PIE 시작과 같다).
+    // 쓸 수 없는 값은 Warning 뒤 원문이고, 원문도 고르지 못하면(할당 실패) Error를 남기고 시작하지
+    // 않는다.
+    if (preview_ != nullptr) {
+        if (auto chosen = ApplyPreviewCulture(*preview_, ReadPreviewCultureSetting()); !chosen) {
+            NotifyStartFailed(chosen.Error());
+            return;
+        }
     }
 
     String mapName(allocator_);

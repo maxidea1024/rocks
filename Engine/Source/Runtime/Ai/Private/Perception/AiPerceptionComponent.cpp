@@ -668,11 +668,17 @@ void AiPerceptionComponent::ProcessStimuli() noexcept {
         }
 
         if (observed) {
-            // 통지가 표를 바꾸지 않으므로 store는 그대로다(관찰자는 const component를 받는다).
+            // 앞 통지의 관찰자가 handle로 component를 빌려 잊기를 불렀을 수 있으므로 다시 찾는다
+            // (9.11절 — UE는 같은 자리에서 지워진 원소를 볼 수 있다).
+            const AiActorPerceptionInfo* current = perceptualData_.Find(source);
+            if (current == nullptr || current->lastSensedStimuli.Size() <= stimulus.type) {
+                continue;
+            }
+
             AiPerceptionNotice notice;
             notice.kind = AiPerceptionNoticeKind::TargetPerceptionInfoUpdated;
-            notice.target = info->target;
-            notice.stimulus = &store;
+            notice.target = current->target;
+            notice.stimulus = &current->lastSensedStimuli[stimulus.type];
             Notify(notice);
         }
     }
@@ -717,6 +723,8 @@ bool AiPerceptionComponent::AgeStimuli(float rate) noexcept {
         }
     }
 
+    // 죽은 대상은 aging이 지운다(다음 자극이 없어도 정보·메모리가 남지 않는다 — 9.11절).
+    RemoveDeadData();
     return expired;
 }
 

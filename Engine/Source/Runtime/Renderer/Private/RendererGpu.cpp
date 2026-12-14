@@ -4466,9 +4466,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         shadowAtlas = atlas.Value();
         const Vec3d camera = views[0].view.cameraLocation;
-        // whole-scene 그림자 캐시(43.5c절 BW3a)다: local view마다 방식을 정한다. Refresh view는
-        // 정적 몫을 캐시 텍스처에 새로 그리고, Refresh·Reuse view는 atlas 타일에 캐시를 복사한
-        // 뒤(UE CopyCachedShadowMap) 움직임 몫만 그린다.
+        // whole-scene 그림자 캐시(43.5c절 BW3a·43.5d절 BW3b)다: 그림자 view마다 방식을 정한다.
+        // Refresh view는 정적 몫을 캐시 텍스처에 새로 그리고, Refresh·Reuse view는 atlas 타일에
+        // 캐시를 복사한 뒤(UE CopyCachedShadowMap) 움직임 몫만 그린다.
         ShadowCachePlan cachePlan(*allocator_);
         if (auto planned =
                 PrepareShadowCache(handles, graph, buffers, shadowFrame,

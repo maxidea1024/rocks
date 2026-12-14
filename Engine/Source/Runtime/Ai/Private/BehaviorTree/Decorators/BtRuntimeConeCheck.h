@@ -14,10 +14,12 @@ class BlackboardComponent;
 // BtDecoratorConeCheck 실행 노드다(UE UBTDecorator_ConeCheck — Docs/Design/AiRuntime 8.13절).
 class BtRuntimeConeCheck final : public BtRuntimeDecorator {
 public:
-    // direction이 무효 번호면(선택자 None) origin 회전 방향을 cone 방향으로 쓴다.
+    // directionFromOriginRotation(방향 선택자 이름이 None)이면 origin 회전 방향을 cone 방향으로
+    // 쓴다(UE ConeDirection.IsNone()). 이름이 있는데 풀리지 않은 direction(무효 번호)은 조건
+    // 거짓이다.
     BtRuntimeConeCheck(const ValueOrBlackboardKeyFloat& halfAngle, BlackboardKey origin,
-                       BlackboardKey direction, BlackboardKey observed,
-                       String description) noexcept;
+                       BlackboardKey direction, bool directionFromOriginRotation,
+                       BlackboardKey observed, String description) noexcept;
 
     struct Memory {
         bool lastRawResult = false;
@@ -54,6 +56,7 @@ private:
     BlackboardKey direction_;
     BlackboardKey observed_;
     String description_;
+    bool directionFromOriginRotation_;
 };
 
 } // namespace rocks
