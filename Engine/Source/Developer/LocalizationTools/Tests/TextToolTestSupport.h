@@ -1,0 +1,113 @@
+#pragma once
+
+#include <TestSupport/Test.h>
+#include <Core/Commandlet/Commandlet.h>
+#include <Core/FileRead.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
+#include <Localization/TextMemory.h>
+#include <Platform/Atomics.h>
+#include <Platform/Clock.h>
+#include <Platform/File.h>
+
+// text-* 명령 시험이 나눠 쓰는 도우미다(임시 저장소 폴더, 명령 출력 모으기, `--root=` 인자).
+namespace rocks::texttooltest {
+
+// 작업 폴더 아래 시험 전용 폴더다(소멸 때 지운다). 이름은 실행·시험마다 다르다.
+struct CommandScratch {
+    CommandScratch() noexcept {
+        static uint32 counter = 0;
+        FixedStringBuilder text{Span<char>(root)};
+        (void)text.TryAppendFormat(
+            "rocks-texttoolcmd-{}-{}", platform::MonotonicNanoseconds(),
+            platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&counter, 1u));
+        length = text.ByteCount();
+        (void)platform::PhysicalFileSystem().MakeDirectory(root, length);
+    }
+
+    ~CommandScratch() noexcept {
+        (void)platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), root, length);
+    }
+
+    StringView View() const noexcept {
+        return StringView(root, length);
+    }
+
+    String Path(StringView relative) const {
+        String path(TextAllocator());
+        CHECK(path.TryAssign(View()));
+        CHECK(path.TryAppend("/"));
+        CHECK(path.TryAppend(relative));
+        return path;
+    }
+
+    // relative 파일에 bytes를 쓴다(없는 부모 폴더를 만든다).
+    void Write(StringView relative, StringView bytes) const {
+        const String path = Path(relative);
+        usize slash = 0;
+        for (usize index = 0; index < path.View().ByteCount(); ++index) {
+            slash = path.View().Data()[index] == '/' ? index : slash;
+        }
+
+        CHECK(
+            platform::MakeDirectoryTree(platform::PhysicalFileSystem(), path.View().Data(), slash));
+        platform::File file;
+        CHECK(file.Open(platform::PhysicalFileSystem(), path.View().Data(), path.View().ByteCount(),
+                        platform::FileOpenMode::CreateAlways));
+        const platform::FileTransfer written = file.WriteAll(bytes.Data(), bytes.ByteCount());
+        CHECK(written.status);
+        CHECK(file.Close());
+    }
+
+    void MakeFolder(StringView relative) const {
+        const String path = Path(relative);
+        CHECK(platform::MakeDirectoryTree(platform::PhysicalFileSystem(), path.View().Data(),
+                                          path.View().ByteCount()));
+    }
+
+    // 파일 내용이다. 없으면 "<missing>"이다.
+    String Read(StringView relative) const {
+        Array<uint8> bytes(TextAllocator());
+        bool existed = false;
+        CHECK(ReadWholeFile(platform::PhysicalFileSystem(), Path(relative).View(), 1u << 20, bytes,
+                            existed));
+        String text(TextAllocator());
+        CHECK(text.TryAssign(
+            existed ? StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size())
+                    : StringView("<missing>")));
+        return text;
+    }
+
+    char root[160]{};
+    usize length = 0;
+};
+
+// 명령 출력을 모은다.
+struct CapturedOutput {
+    CapturedOutput() : out(TextAllocator()), err(TextAllocator()) {
+    }
+
+    static Result<void> Write(void* context, CommandletStream stream, StringView text) noexcept {
+        auto& self = *static_cast<CapturedOutput*>(context);
+        return (stream == CommandletStream::Output ? self.out : self.err).TryAppend(text);
+    }
+
+    String out;
+    String err;
+};
+
+// `<option><scratch>[/<relative>]` 인자다(기본은 `--root=<scratch>`).
+inline String RootArgument(const CommandScratch& scratch,
+                           StringView option = "--root=", StringView relative = StringView()) {
+    String argument(TextAllocator());
+    CHECK(argument.TryAssign(option));
+    CHECK(argument.TryAppend(scratch.View()));
+    if (!relative.IsEmpty()) {
+        CHECK(argument.TryAppend("/"));
+        CHECK(argument.TryAppend(relative));
+    }
+
+    return argument;
+}
+
+} // namespace rocks::texttooltest

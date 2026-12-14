@@ -3,6 +3,11 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 282(2026-12-15): EI6c4e — EI6c4c·c4d 리뷰 반영(28장 32.48절 — `$init` fault, 넘긴 기록의 runtime·key, `ReleaseKept` 되풀이, 새 클래스 frozen).
+- 개정 281(2026-12-15): EI6c5 상세(28장 32.47절 — 소유 component 판정, Actor graph 재생성 단위, 부분 짝·값·참조, Core `ReadDeclaredSubobjects`, c5a–c5e 나눔).
+- 개정 280(2026-12-15): EI6c4d — EI6c4a·c4b 리뷰 반영(28장 32.46절 — null 블록·종료 hook 블록·`$init` 순서·집합 검사 비용·값 보고 로그, 문서 정정, 남은 시험 목록).
+- 개정 279(2026-12-15): EI6c4c 구현(28장 32.45절 — 종료 중 생성 막기, 사슬 재생성, c4c-D5 떠난 runtime의 옛 기록 넘기기, c4c-D6 고아 해제 순서 정정).
+- 개정 278(2026-12-15): EI6c4c 상세(28장 32.44절 — 종료 중 생성 막기로 c4b-D9 대체, 사슬 재생성 작업·끝·되살리기, 보고 합).
 - 개정 277(2026-12-15): EI6c4b 구현(28장 32.43절 — c4b-D9 두 번 등록, 시작 뒤 실패의 되살리기, owner native handle 후속, 컴파일러 S0321 정정).
 - 개정 276(2026-12-15): EI6c4b 상세(28장 32.42절 — 프레임 끝 안전 지점, 재생성 집합·VM 계획 다시 세우기, 재생성 끝의 자리, 처리기 모양, ScriptWorld 처리기, 조건 문구, 보고).
 - 개정 275(2026-12-15): EI6c4a 구현(28장 32.41절 — VM `SaveInstanceValues`·`RestoreInstanceValues`·`ReleaseSavedValues`, `PlanReload` leaving, golden `save`·`restore`·`reload … leaving|stay`).

@@ -30,6 +30,7 @@ ColorPaletteCombo::ColorPaletteCombo(Allocator& allocator, SharedPtr<TextShaper>
                                      Platform platform) noexcept
     : MenuAnchor(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
       comboStyle_(DefaultComboBoxStyle()), palette_(allocator), displayName_(allocator) {
+    OpenOnMousePress();
 }
 
 ColorPaletteCombo::~ColorPaletteCombo() noexcept {

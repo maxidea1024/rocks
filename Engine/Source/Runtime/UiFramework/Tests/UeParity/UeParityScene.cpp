@@ -13,6 +13,7 @@
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Layout/WrapStack.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::ui::ue_parity {
 
@@ -310,7 +311,8 @@ Result<void> ConfigureBox(SizeBox& box, const BoxProps& props) noexcept {
 
 UeParityScene::UeParityScene(Allocator& allocator, const SceneDesc& scene) noexcept
     : allocator_(allocator), scene_(scene), recorder_(allocator), app_(allocator),
-      elements_(allocator), layout_(allocator), users_(allocator), dpi_(scene.dpi) {
+      elements_(allocator), layout_(allocator), users_(allocator), menus_(allocator),
+      dpi_(scene.dpi) {
 }
 
 UeParityScene::~UeParityScene() noexcept {
@@ -430,6 +432,23 @@ Result<SharedPtr<Element>> UeParityScene::MakeNode(const NodeDesc& node, uint16 
 
         return Made::Success(layer.Value());
     }
+    case NodeType::Menu: {
+        // UE SMenuAnchor처럼 바탕·여백·초점이 없고, 아래(창 안 맞춤)로 연다(47.3.4절). 바깥 누름
+        // 닫기는 기본(켬)이다. 메뉴 생성기는 둘째 자식을 붙일 때 정한다.
+        auto anchor = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
+        if (!anchor) {
+            return Made::Failure(anchor.Error());
+        }
+
+        if (auto styled = anchor.Value()->SetStyle(ButtonStyle{}); !styled) {
+            return Made::Failure(styled.Error());
+        }
+
+        anchor.Value()->SetFocusable(false);
+        anchor.Value()->SetPlacement(MenuPlacement::Below);
+        anchor.Value()->SetFitInWindow(true);
+        return Made::Success(anchor.Value());
+    }
     case NodeType::Grid: {
         auto grid = SharedPtr<Grid>::TryMake(allocator_, allocator_);
         if (!grid) {
@@ -450,7 +469,22 @@ Result<SharedPtr<Element>> UeParityScene::MakeNode(const NodeDesc& node, uint16 
     return Made::Failure(ErrorCode::InvalidArgument);
 }
 
-Result<void> UeParityScene::AttachNode(const NodeDesc& node,
+bool UeParityScene::IsMenuContent(uint16 index) const noexcept {
+    const uint16 parent = scene_.nodes[index].parent;
+    if (parent == NoIndex || scene_.nodes[parent].type != NodeType::Menu) {
+        return false;
+    }
+
+    // 앞 순회라 형제는 앞에 있다. 앞선 형제가 하나면 둘째 자식이다.
+    usize earlier = 0;
+    for (uint16 i = 0; i < index; ++i) {
+        earlier += scene_.nodes[i].parent == parent ? 1 : 0;
+    }
+
+    return earlier == 1;
+}
+
+Result<void> UeParityScene::AttachNode(const NodeDesc& node, uint16 index,
                                        const SharedPtr<Element>& element) noexcept {
     Element& parent = *elements_[node.parent];
     const NodeDesc& parentDesc = scene_.nodes[node.parent];
@@ -496,6 +530,18 @@ Result<void> UeParityScene::AttachNode(const NodeDesc& node,
     case NodeType::Grid:
         return StaticElementCast<Grid>(parent).TryAddSlot(element,
                                                           ue_parity_scene_file::ToGridSlot(slot));
+    case NodeType::Menu: {
+        auto& anchor = StaticElementCast<MenuAnchor>(parent);
+        if (!IsMenuContent(index)) {
+            return anchor.TryAddChild(element);
+        }
+
+        // 메뉴 내용은 트리에 붙이지 않고 메뉴가 열릴 때 생성기가 돌려준다(47.3.4절).
+        anchor.SetMenuFactory(MenuAnchor::MenuFactory::CreateLambda([content = element]() noexcept {
+            return Result<SharedPtr<Element>>::Success(content);
+        }));
+        return Result<void>::Success();
+    }
     }
 
     return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -520,7 +566,7 @@ Result<void> UeParityScene::Build() noexcept {
             continue;
         }
 
-        if (auto added = AttachNode(node, element); !added) {
+        if (auto added = AttachNode(node, static_cast<uint16>(i), element); !added) {
             Log::Error(ue_parity_scene_file::LogUeParityScene,
                        "Scene {Scene}: cannot add node {Node} to its parent", scene_.id, node.id);
             return added;
@@ -599,6 +645,20 @@ Result<void> UeParityScene::RunStep(const StepDesc& step) noexcept {
     switch (step.kind) {
     case StepKind::Down:
         event.type = PointerEventType::Down;
+        // Rocks Menu 마디는 누르면 여닫는 단추라 UE SMenuAnchor와 누름 동작이 다르다. anchor 누름
+        // 장면은 거부한다(차이가 동작 차이로 잘못 고정되지 않게 — 47.3.4절).
+        if (const Element* hit = app_.HitTest(event.position)) {
+            for (usize i = 0; i < elements_.Size(); ++i) {
+                if (scene_.nodes[i].type == NodeType::Menu && hit->IsWithin(*elements_[i])) {
+                    Log::Error(ue_parity_scene_file::LogUeParityScene,
+                               "Scene {Scene} step {Step}: presses inside menu anchor {Node}; "
+                               "scenes must not press a Menu node (47.3.4)",
+                               scene_.id, step.id, scene_.nodes[i].id);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+            }
+        }
+
         break;
     case StepKind::Up:
         event.type = PointerEventType::Up;
@@ -631,6 +691,20 @@ Result<void> UeParityScene::RunStep(const StepDesc& step) noexcept {
     case StepKind::SetEnabled:
         elements_[step.node]->SetEnabled(step.enabled);
         return Result<void>::Success();
+    case StepKind::OpenMenu: {
+        // UE SetIsOpen(true, focus, user)다(47.3.4절). 초점을 넣으면 SetDirectly(Direct)다.
+        auto& anchor = StaticElementCast<MenuAnchor>(*elements_[step.node]);
+        auto opened =
+            step.focus ? anchor.OpenFocused(step.user, FocusCause::Direct) : anchor.Open();
+        if (!opened) {
+            Log::Error(ue_parity_scene_file::LogUeParityScene,
+                       "Scene {Scene} step {Step}: the menu did not open ({Error})", scene_.id,
+                       step.id, ErrorCodeName(opened.Error()));
+            return opened;
+        }
+
+        return Result<void>::Success();
+    }
     case StepKind::Frame: {
         // 앞 단계 뒤 그리기가 hit grid를 고쳤다. UE 덤프는 사용자마다 마지막 이동 자리로 합성
         // 이동을 보낸다(47.3.3절, 20.14절).
@@ -696,6 +770,28 @@ Result<void> UeParityScene::AddPreprocessor(const StepDesc& step) noexcept {
 }
 
 Result<void> UeParityScene::RecordState() noexcept {
+    // 열린 Menu 마디는 장면에 하나까지다(47.3절 — 둘이면 장면 실패).
+    uint16 menu = NoIndex;
+    for (usize i = 0; i < elements_.Size(); ++i) {
+        if (scene_.nodes[i].type != NodeType::Menu ||
+            !StaticElementCast<MenuAnchor>(*elements_[i]).IsOpen()) {
+            continue;
+        }
+
+        if (menu != NoIndex) {
+            Log::Error(ue_parity_scene_file::LogUeParityScene,
+                       "Scene {Scene}: menus {First} and {Second} are open at once", scene_.id,
+                       scene_.nodes[menu].id, scene_.nodes[i].id);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        menu = static_cast<uint16>(i);
+    }
+
+    if (auto pushed = menus_.TryPushBack(menu); !pushed) {
+        return pushed;
+    }
+
     for (uint8 user = 0; user < scene_.users; ++user) {
         uint16 capture = NoIndex;
         for (usize i = 0; i < elements_.Size() && capture == NoIndex; ++i) {
@@ -727,7 +823,9 @@ Result<void> UeParityScene::WalkLayout() noexcept {
 
     for (usize i = 0; i < elements_.Size(); ++i) {
         const NodeDesc& node = scene_.nodes[i];
+        // 메뉴 내용(Menu 둘째 자식)과 그 자손도 줄이 없다(팝업 자리는 UV1 밖 — 47.3.4절).
         absent[i] = elements_[i]->GetVisibility() == Visibility::Collapsed ||
+                    IsMenuContent(static_cast<uint16>(i)) ||
                     (node.parent != NoIndex && absent[node.parent] != 0);
         if (absent[i] != 0) {
             continue;

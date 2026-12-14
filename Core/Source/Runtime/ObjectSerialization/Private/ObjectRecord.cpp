@@ -1103,6 +1103,12 @@ struct WireScan {
     // 넘긴 자리 수와 걸을 수 없는 자리 수다.
     usize visited = 0;
     usize opaque = 0;
+    // 있으면 Soft 값 asset을 바꾼다(RewriteWireSoftReferences — 걷는 payload의 시작과 그 쓸 수 있는
+    // 같은 byte다).
+    WireSoftRemap remap = nullptr;
+    const uint8* readBase = nullptr;
+    uint8* writeBase = nullptr;
+    usize rewritten = 0;
 };
 
 Result<void> ScanWireRecord(WireScan& state, Span<const uint8> record, uint32 depth) noexcept;
@@ -1154,6 +1160,16 @@ Result<void> ScanWireSoftSlot(WireScan& state, Span<const uint8> slot) noexcept 
     }
 
     ++state.visited;
+    if (state.remap != nullptr) {
+        const AssetId mapped = state.remap(id, state.user);
+        if (!(mapped == id)) {
+            uint8* at = state.writeBase + (slot.Data() - state.readBase);
+            StoreLittleEndian<uint64>(at, mapped.value.high);
+            StoreLittleEndian<uint64>(at + sizeof(uint64), mapped.value.low);
+            ++state.rewritten;
+        }
+    }
+
     return state.soft(id, path.Value(), state.user);
 }
 
@@ -1799,6 +1815,39 @@ Result<WireSoftScan> ScanWireSoftReferences(Allocator& scratch, uint32 wireType,
     result.values = state.visited;
     result.opaque = state.opaque;
     return Result<WireSoftScan>::Success(result);
+}
+
+namespace {
+
+// 다시 쓰기 걷기의 Soft 방문이다(바꾸기는 ScanWireSoftSlot이 한다 — 방문 자체는 할 일이 없다).
+Result<void> IgnoreRewrittenSoftValue(AssetId, StringView, void*) noexcept {
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<WireSoftRewrite> RewriteWireSoftReferences(Allocator& scratch, uint32 wireType,
+                                                  Span<uint8> payload, WireSoftRemap remap,
+                                                  void* user) noexcept {
+    if (remap == nullptr) {
+        return Result<WireSoftRewrite>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    WireScan state{scratch};
+    state.soft = &IgnoreRewrittenSoftValue;
+    state.user = user;
+    state.remap = remap;
+    state.readBase = payload.Data();
+    state.writeBase = payload.Data();
+    const Span<const uint8> view(payload.Data(), payload.Size());
+    if (auto scanned = ScanWireValue(state, wireType, view, 0); !scanned) {
+        return Result<WireSoftRewrite>::Failure(scanned.Error());
+    }
+
+    WireSoftRewrite result;
+    result.rewritten = state.rewritten;
+    result.opaque = state.opaque;
+    return Result<WireSoftRewrite>::Success(result);
 }
 
 Result<void> ReadRecordEventBindings(Allocator& scratch, uint32 wireType, Span<const uint8> payload,

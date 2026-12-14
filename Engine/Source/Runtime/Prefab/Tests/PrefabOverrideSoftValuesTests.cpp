@@ -1,3 +1,5 @@
+#include <Base/Endian.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Meta/TypeSchema.h>
 #include <Prefab/PrefabOverride.h>
@@ -236,6 +238,112 @@ TEST(PrefabSoftValues_UsesMergeOrsFlags) {
     REQUIRE(empty.Size() == 3);
     CHECK(Holds(empty[1].value, 2, "/Game/B"));
     CHECK(empty[1].plain && !empty[1].lazy && empty[1].required);
+}
+
+// 다시 쓰기(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G5): 값 payload(Soft wire, Record
+// 안), Soft 종류 key, Map 값, 추가 노드 record의 표 안 asset만 사본 id로 바뀌고 경로·표 밖
+// 값·null은 그대로다. 바뀐 Soft key는 차례 규칙에 맞게 다시 정렬되고 집합은 검증을 지난다. 빈 표는
+// 바꾸지 않는다.
+TEST(PrefabOverride_RewriteSoftValues) {
+    SystemAllocator allocator;
+    PrefabOverrideSet set(allocator);
+    AddValue(set, WireType::SoftObjectReference, SoftBytes(allocator, SoftAsset(4), "/Game/D"));
+    AddValue(set, WireType::Record, SoftRecordBytes(allocator, SoftAsset(2)));
+    AddValue(set, WireType::SoftObjectReference, SoftBytes(allocator, AssetId{}, ""));
+
+    // Soft key 둘(같은 주소·사슬): 1 < 3. 1이 9로 바뀌면 차례가 3, 9가 된다.
+    for (const uint64 low : {uint64{1}, uint64{3}}) {
+        PrefabKeyOverride key(allocator);
+        key.address = 1;
+        key.keyKind = static_cast<uint32>(ValueKind::SoftObjectReference);
+        key.key = SoftBytes(allocator, SoftAsset(low), "/Game/K");
+        CHECK(key.path.TryPushBack(FieldOf(10)));
+        REQUIRE(set.keys.TryPushBack(Move(key)));
+    }
+
+    PrefabKeyOverride mapKey(allocator);
+    mapKey.address = 1;
+    mapKey.keyKind = static_cast<uint32>(ValueKind::Int32);
+    const uint8 key[] = {7, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(mapKey.key.TryAppend(Span<const uint8>(key, sizeof(key))));
+    mapKey.valueWireType = static_cast<uint32>(WireType::SoftObjectReference);
+    mapKey.value = SoftBytes(allocator, SoftAsset(4), "/Game/D");
+    CHECK(mapKey.path.TryPushBack(FieldOf(11)));
+    REQUIRE(set.keys.TryPushBack(Move(mapKey)));
+
+    PrefabAddedNode added(allocator);
+    added.type = FieldOf(20);
+    added.schemaVersion = 1;
+    added.record = SoftRecordBytes(allocator, SoftAsset(5));
+    REQUIRE(set.added.TryPushBack(Move(added)));
+
+    // 표(from 정렬): 1 → 9, 4 → 14, 5 → 15. 2·3은 표 밖이다.
+    const PackageAssetRemap table[] = {
+        {SoftAsset(1), SoftAsset(9)}, {SoftAsset(4), SoftAsset(14)}, {SoftAsset(5), SoftAsset(15)}};
+    auto rewritten = RewritePrefabOverrideSoftValues(allocator, set, table);
+    REQUIRE(rewritten);
+    // 값 4(D), key 1, Map 값 4, 추가 record 5.
+    CHECK(rewritten.Value() == 4);
+
+    Array<SoftObjectRef<>> out(allocator);
+    REQUIRE(CollectPrefabOverrideSoftValues(allocator, set, out));
+    REQUIRE(out.Size() == 5);
+    CHECK(Holds(out[0], 2, "/Game/Inner"));
+    CHECK(Holds(out[1], 3, "/Game/K"));
+    CHECK(Holds(out[2], 9, "/Game/K"));
+    CHECK(Holds(out[3], 14, "/Game/D"));
+    CHECK(Holds(out[4], 15, "/Game/Inner"));
+
+    // key 차례: (주소, 사슬 10) Soft key 3·9 다음 (사슬 11) Map 항목이다.
+    REQUIRE(set.keys.Size() == 3);
+    const auto keyAsset = [](const PrefabKeyOverride& entry) noexcept {
+        return Guid{LoadLittleEndian<uint64>(entry.key.Data()),
+                    LoadLittleEndian<uint64>(entry.key.Data() + sizeof(uint64))};
+    };
+    CHECK(keyAsset(set.keys[0]) == SoftAsset(3).value);
+    CHECK(keyAsset(set.keys[1]) == SoftAsset(9).value);
+    CHECK(set.keys[2].path[0] == FieldOf(11));
+
+    // 빈 표·표 밖 값만 있는 표는 바꾸지 않는다.
+    auto none = RewritePrefabOverrideSoftValues(allocator, set, Span<const PackageAssetRemap>());
+    REQUIRE(none);
+    CHECK(none.Value() == 0);
+    const PackageAssetRemap outside[] = {{SoftAsset(7), SoftAsset(17)}};
+    auto missed = RewritePrefabOverrideSoftValues(allocator, set, outside);
+    REQUIRE(missed);
+    CHECK(missed.Value() == 0);
+}
+
+// 다시 쓰기 오류: 손상 payload는 CorruptData, 콜백 null은 InvalidArgument, 서로 다른 Soft key가
+// 같은 값이 되면(표가 둘을 한 값으로 모음) InvalidArgument다.
+TEST(PrefabOverride_RewriteSoftValuesErrors) {
+    SystemAllocator allocator;
+    const PackageAssetRemap table[] = {{SoftAsset(1), SoftAsset(9)}};
+    {
+        PrefabOverrideSet set(allocator);
+        Array<uint8> truncated = SoftBytes(allocator, SoftAsset(1), "/Game/Truncated");
+        REQUIRE(truncated.TryResize(truncated.Size() - 3));
+        AddValue(set, WireType::SoftObjectReference, Move(truncated));
+        auto rewritten = RewritePrefabOverrideSoftValues(allocator, set, table);
+        CHECK(!rewritten && rewritten.Error() == ErrorCode::CorruptData);
+        auto callback = RewritePrefabOverrideSoftValues(allocator, set, nullptr, nullptr);
+        CHECK(!callback && callback.Error() == ErrorCode::InvalidArgument);
+    }
+
+    {
+        PrefabOverrideSet set(allocator);
+        for (const uint64 low : {uint64{1}, uint64{9}}) {
+            PrefabKeyOverride key(allocator);
+            key.address = 1;
+            key.keyKind = static_cast<uint32>(ValueKind::SoftObjectReference);
+            key.key = SoftBytes(allocator, SoftAsset(low), "/Game/K");
+            CHECK(key.path.TryPushBack(FieldOf(10)));
+            REQUIRE(set.keys.TryPushBack(Move(key)));
+        }
+
+        auto merged = RewritePrefabOverrideSoftValues(allocator, set, table);
+        CHECK(!merged && merged.Error() == ErrorCode::InvalidArgument);
+    }
 }
 
 } // namespace prefab_override_soft_values_tests_file

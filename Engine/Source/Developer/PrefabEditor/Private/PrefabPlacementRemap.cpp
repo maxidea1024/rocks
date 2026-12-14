@@ -3,6 +3,7 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabLimits.h>
+#include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
@@ -383,8 +384,14 @@ Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& el
     return Result<void>::Success();
 }
 
-Result<void> Apply(Allocator& scratch, InstancedStruct<>& element, Guid fresh,
-                   Span<const EntityRemap> table) noexcept {
+// payload Soft 다시 쓰기 콜백이다(user는 EntityRemapAssets 사본 — softAsset(user, asset)로 잇는다).
+AssetId CallPlacementSoftAsset(AssetId asset, void* user) noexcept {
+    const auto* assets = static_cast<const EntityRemapAssets*>(user);
+    return assets->softAsset(assets->user, asset);
+}
+
+Result<void> Apply(Allocator& scratch, const EntityRemapAssets* assets, InstancedStruct<>& element,
+                   Guid fresh, Span<const EntityRemap> table) noexcept {
     PrefabPlacement* placement = element.Get<PrefabPlacement>();
     if (placement == nullptr) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
@@ -392,8 +399,21 @@ Result<void> Apply(Allocator& scratch, InstancedStruct<>& element, Guid fresh,
 
     placement->instanceGuid = fresh;
     placement->entityFrame.Clear();
-    return prefab_editor_detail::RemapPrefabOverrideSetEntities(scratch, placement->overrides,
-                                                                table);
+    if (auto remapped = prefab_editor_detail::RemapPrefabOverrideSetEntities(
+            scratch, placement->overrides, table);
+        !remapped) {
+        return remapped;
+    }
+
+    // 복제면 payload 안 Soft 값도 사본 id로 고친다(16.39.2절 G5).
+    if (assets == nullptr || assets->softAsset == nullptr) {
+        return Result<void>::Success();
+    }
+
+    EntityRemapAssets call = *assets;
+    auto rewritten = RewritePrefabOverrideSoftValues(scratch, placement->overrides,
+                                                     &CallPlacementSoftAsset, &call);
+    return rewritten ? Result<void>::Success() : Result<void>::Failure(rewritten.Error());
 }
 
 constexpr EntityRemapPlacementHook PlacementRemapHook{&Instance, &Derive, &Apply};

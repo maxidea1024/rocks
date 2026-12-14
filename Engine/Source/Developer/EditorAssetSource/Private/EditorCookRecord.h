@@ -15,4 +15,9 @@ namespace rocks::detail {
 usize DropCookRecordEntries(CookedManifest& record, Span<uint8> drop,
                             Array<uint8>& verified) noexcept;
 
+// record의 머리 칸(profileId·세 설정 해시·shaderSettings·cookerVersion·cookedBy·backends)을 header
+// 값으로 덮는다(항목·artifact는 그대로 — AS5d2 세부 "기록 머리 맞추기"). 오류: 할당 실패(그때
+// record 머리는 일부만 바뀐다 — Initialize가 원천째 버린다).
+Result<void> AlignCookRecordHeader(CookedManifest& record, const CookedManifest& header) noexcept;
+
 } // namespace rocks::detail

@@ -581,16 +581,8 @@ TEST(PlumeCompiler_ScriptOpTypeRules) {
 }
 
 TEST(PlumeCompiler_ScriptUnsupportedNodes) {
+    // 사용자 코드 노드는 PU4d다(연산 100개는 PU4b2가 모두 낮춘다 — PlumeScriptOpTests).
     ScriptEnv env;
-    {
-        // PU4b1은 산술 셋만 낮춘다.
-        ScriptDoc doc(env);
-        const Guid divide = doc.Op("Numeric::Div");
-        const FlowAgeGraph graph = FlowWriteAge(doc, divide, "Result");
-        REQUIRE(OnlyMessage(FlowCompile(doc, graph.output),
-                            PlumeCompileMessageCode::UnsupportedNode, "Numeric::Div"));
-    }
-
     ScriptDoc doc(env);
     PlumeCustomCodeNodeProperties properties(env.allocator);
     env.Pins(properties.outputs, {{"Value", "float"}});

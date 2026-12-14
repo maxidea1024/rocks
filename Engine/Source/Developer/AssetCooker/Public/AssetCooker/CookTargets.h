@@ -161,15 +161,67 @@ ROCKS_ASSETCOOKER_API Result<void> ComputeCookTargets(Allocator& allocator,
 // 오류: TypeRegistry 조회의 그 밖의 오류(종료 뒤 ShuttingDown 등).
 ROCKS_ASSETCOOKER_API Result<bool> IsCookEditorOnlyType(TypeRegistry& types, TypeId type) noexcept;
 
+// PrimaryAsset 판정기다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부"). Initialize가 settings의
+// 모든 규칙 타입과 디렉터리 판정을 미리 만들고, Judge는 할당 없이 판정한다 — 에디터 원천이
+// Initialize 때 한 번 만들어 준비마다 쓴다(설정은 원천 수명 동안 고정). 판정은
+// IsCookPrimaryAsset·대상 계산의 PrimaryAsset 표시와 같다. 한 스레드에서 쓴다. 예:
+//   CookPrimaryAssetJudge judge(allocator);
+//   if (auto ready = judge.Initialize(types, settings); !ready) { ... }
+//   auto primary = judge.Judge(*entry);
+class ROCKS_ASSETCOOKER_API CookPrimaryAssetJudge final {
+public:
+    explicit CookPrimaryAssetJudge(Allocator& allocator) noexcept;
+    CookPrimaryAssetJudge(const CookPrimaryAssetJudge&) = delete;
+    CookPrimaryAssetJudge& operator=(const CookPrimaryAssetJudge&) = delete;
+
+    // 규칙마다 타입(AcquireByToolName)과 디렉터리 판정을 만든다. types는 판정기보다 오래 산다.
+    // 실패하면 판정기는 비고 다시 부를 수 있다. 오류: 두 번째 호출(성공 뒤) InvalidArgument, 규칙
+    // 타입 이름이 등록되지 않음·디렉터리 형식 위반 InvalidArgument, TypeRegistry 조회의 그 밖의
+    // 오류, 할당 실패.
+    Result<void> Initialize(TypeRegistry& types, const CookSettings& settings) noexcept;
+
+    // entry가 어느 규칙(타입 또는 등록된 파생, 디렉터리 아래)에 맞는지다(규칙 순으로 보고 처음
+    // 맞으면 참). 오류: Initialize 전 InvalidArgument, IsA의 NotFound·TypeMismatch 밖 오류(종료 뒤
+    // ShuttingDown 등).
+    Result<bool> Judge(const AssetIndexEntry& entry) const noexcept;
+
+private:
+    Allocator* allocator_;
+    TypeRegistry* types_ = nullptr;
+    // 규칙마다 타입과 그 규칙 디렉터리의 끝 번호(keys_·kinds_ 기준, 누적)다.
+    Array<TypeId> ruleTypes_;
+    Array<usize> ruleEnds_;
+    // 디렉터리 판정마다 비교 키와 종류다(에셋은 일치, 그 밖은 접두).
+    Array<String> keys_;
+    Array<CookPathKind> kinds_;
+    bool ready_ = false;
+};
+
 // entry가 settings의 PrimaryAsset 규칙(타입 또는 등록된 파생, 디렉터리 아래 — 마운트 디렉터리는
-// 그 마운트 전체)에 맞는지다. 대상 계산의 PrimaryAsset 표시와 같은 판정이다(에디터 원천 준비자의
-// PrimaryInfo가 쓴다). 대상 계산처럼 모든 규칙의 타입·디렉터리를 본다(앞 규칙이 맞아도 뒤 규칙의
-// 설정 위반은 오류다). scratch는 경로 판정의 임시 저장소다. 예:
+// 그 마운트 전체)에 맞는지다. 대상 계산의 PrimaryAsset 표시와 같은 판정이다(판정기를 만들어 한 번
+// 쓴다 — 여러 번 판정하면 CookPrimaryAssetJudge를 쓴다). 대상 계산처럼 모든 규칙의 타입·디렉터리를
+// 본다(앞 규칙이 맞아도 뒤 규칙의 설정 위반은 오류다). scratch는 판정기의 임시 저장소다. 예:
 //   auto primary = IsCookPrimaryAsset(allocator, types, settings, *entry);
 // 오류: 규칙 타입 이름이 등록되지 않음·디렉터리 형식 위반 InvalidArgument, TypeRegistry 조회의 그
 // 밖의 오류, 할당 실패.
 ROCKS_ASSETCOOKER_API Result<bool> IsCookPrimaryAsset(Allocator& scratch, TypeRegistry& types,
                                                       const CookSettings& settings,
                                                       const AssetIndexEntry& entry) noexcept;
+
+// entry의 `Bundle.<이름>` 태그가 모두 이름이 있고 값이 null이 아닌 AssetId인지다(대상 계산은
+// 틀린 태그를 CorruptPackage 진단으로, 에디터 원천 PrimaryInfo는 CorruptData로 답한다 —
+// Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부"). 예:
+//   if (!CookBundleTagsValid(*entry)) { return Result<void>::Failure(ErrorCode::CorruptData); }
+ROCKS_ASSETCOOKER_API bool CookBundleTagsValid(const AssetIndexEntry& entry) noexcept;
+
+// entry의 `Bundle.<이름>` 태그를 bundle(이름 순, 구성원 AssetId 순)로 모아 out 뒤에 더한다. 형식이
+// 틀린 태그는 건너뛴다(CookBundleTagsValid가 따로 본다). out은 비어 있어야 한다(아니면
+// InvalidArgument). 대상 계산과 에디터 원천(폐포·PrimaryInfo)이 같이 쓴다. 예:
+//   Array<CookTargetBundle> bundles(allocator);
+//   if (auto collected = CollectCookBundles(allocator, *entry, bundles); !collected) { ... }
+// 오류: out이 비어 있지 않음 InvalidArgument, 할당 실패(out은 그때까지 모은 것 — 호출자가 비운다).
+ROCKS_ASSETCOOKER_API Result<void> CollectCookBundles(Allocator& allocator,
+                                                      const AssetIndexEntry& entry,
+                                                      Array<CookTargetBundle>& out) noexcept;
 
 } // namespace rocks

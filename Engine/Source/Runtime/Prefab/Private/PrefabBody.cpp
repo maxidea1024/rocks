@@ -1526,9 +1526,9 @@ ComputePrefabNormalizedRevision(Allocator& allocator, ObjectRegistry& objects, T
                                 const PrefabNestedTargets* nested) noexcept {
     using Out = PrefabNormalizedRevision;
     PrefabBodyEncodeResult normalized(allocator);
-    if (auto made =
-            EncodePrefabBody(allocator, objects, types, access, roots, guids, normalized, failure,
-                             WorldBodySoftRewrite{self, PrefabSelfReference}, nested);
+    const PackageAssetRemap selfRewrite[] = {{self, PrefabSelfReference}};
+    if (auto made = EncodePrefabBody(allocator, objects, types, access, roots, guids, normalized,
+                                     failure, WorldBodySoftRewrite{selfRewrite}, nested);
         !made) {
         return Result<Out>::Failure(made.Error());
     }

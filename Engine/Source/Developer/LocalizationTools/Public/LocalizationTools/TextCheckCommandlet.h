@@ -1,0 +1,40 @@
+#pragma once
+
+#include <Core/Commandlet/Commandlet.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+
+// text-check 명령이다(Docs/Design/Localization 7.4절, 7.7절 "LZ3i 구현 규칙" — text-check, LZ3i2).
+// CI에서 돌아 번역 데이터와 코드 문구를 검사한다: 번역 파일이 코드와 맞는지(text-sync를 돌렸는지),
+// 대소문자만 다른 키·플러그인 키 접두·CommonText와 같은 원문·문장 조각, 언어마다 파일 진단·항목
+// 검사(7.9절)·확정 전 낡은 항목과 개수. RocksCommandlet이 등록하고, 시험은 프로세스 안에서 부른다.
+//
+// 사용법: text-check [--root=<저장소 폴더>] [--project=<프로젝트 폴더>]
+//                    [--cultures=<태그>,<태그>…] [--invariants]
+//   --root·--project  text-sync와 같다.
+//   --cultures        검사할 언어(정규화한 태그, en 아님). 없으면 모든 루트의 언어 폴더다.
+//   --invariants      `Invariant` 쓰인 자리 목록을 표준 출력에 낸다.
+//
+// 출력: 진단은 표준 오류에 `<경로>:<행>:<열>: error|warning: <메시지>`, 언어마다 개수 줄과
+// `--invariants` 목록은 표준 출력, 끝줄 `text-check: <오류 수> errors, <경고 수> warnings`는 표준
+// 오류다.
+//
+// 사용 예(호스트):
+//   registry.Register({"text-check", "Check the translation files and the code texts.",
+//                      &RunTextCheckCommand, nullptr});
+namespace rocks {
+
+// 종료 코드다. Failed는 오류가 하나라도 있음·IO·할당 실패(`text-check: failed (<오류 이름>)[ at
+// <경로>]`)다. Usage는 모르는 인자·같은 인자 두 번·빈 값·틀리거나 겹치거나 원문 언어인 언어 태그,
+// `Engine` 폴더가 없는 저장소 폴더·없는 프로젝트 폴더·엔진 폴더를 찾지 못함이다.
+inline constexpr int32 TextCheckCommandSuccess = 0;
+inline constexpr int32 TextCheckCommandFailed = 1;
+inline constexpr int32 TextCheckCommandUsage = 2;
+
+// 명령 본체다. context는 쓰지 않는다(nullptr). 파일은 물리 파일 시스템에서 읽는다(쓰지 않는다).
+// Result 실패는 출력 실패(그 오류)와 output.write가 없음(InvalidArgument)뿐이다.
+ROCKS_LOCALIZATIONTOOLS_API Result<int32>
+RunTextCheckCommand(void* context, Span<const StringView> args, CommandletOutput& output) noexcept;
+
+} // namespace rocks

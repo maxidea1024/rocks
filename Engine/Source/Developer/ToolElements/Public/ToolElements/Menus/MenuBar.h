@@ -80,8 +80,8 @@ private:
     // 넘침 메뉴를 채운다: 숨은 메뉴마다 하위 메뉴 하나.
     Result<void> FillOverflow(MenuBuilder& menu) const noexcept;
     bool Navigate(int32 step) noexcept;
-    // 누름이 열린 메뉴 경로 밖이면 메뉴 전체를 닫고 true(누름 소비)다.
-    bool CloseIfOutside(const Element* hit) noexcept;
+    // 누름(이미 아래 요소에 감)이 막대·열린 메뉴 경로 밖이면 메뉴 전체를 닫는다(20.15절).
+    void CloseIfOutside(Span<const SharedPtr<Element>> path) noexcept;
     // 막대 메뉴가 닫혔다. 바꾸는 중이 아니고 열린 메뉴가 없으면 세션을 끝낸다(초점 복원).
     void OnMenuOpenChanged(bool open) noexcept;
     // F10이다. 막대가 초점을 들고 메뉴가 닫혀 있으면 나가고, 아니면 첫 버튼에 초점을 둔다.

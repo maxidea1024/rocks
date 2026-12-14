@@ -1,6 +1,7 @@
 #include "PrefabOverrideEntityRemap.h"
 #include "PrefabPlacementEntities.h"
 
+#include <AssetRuntime/AssetDuplicateGroup.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
@@ -11,6 +12,7 @@
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabRevision.h>
 #include <Prefab/PrefabSpawn.h>
@@ -148,7 +150,8 @@ void SwapPrefabCopyValue(T& left, T& right) noexcept {
 class PrefabCopyFields final : public AssetDuplicateFields {
 public:
     explicit PrefabCopyFields(Allocator& allocator) noexcept
-        : nodeInfo(allocator), nested(allocator), aliases(allocator), crossReferences(allocator) {
+        : nodeInfo(allocator), overrides(allocator), nested(allocator), aliases(allocator),
+          crossReferences(allocator) {
     }
 
     Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -170,6 +173,7 @@ public:
 
     Array<PrefabNodeInfo> nodeInfo;
     ContentHash contentRevision{};
+    PrefabOverrideSet overrides;
     Array<PrefabPlacement> nested;
     Array<PrefabNodeAlias> aliases;
     Array<PrefabCrossReference> crossReferences;
@@ -191,6 +195,7 @@ private:
         PrefabAsset& prefab = *pointer.Value();
         SwapPrefabCopyValue(prefab.nodeInfo, nodeInfo);
         SwapPrefabCopyValue(prefab.contentRevision, contentRevision);
+        SwapPrefabCopyValue(prefab.overrides, overrides);
         SwapPrefabCopyValue(prefab.nested, nested);
         SwapPrefabCopyValue(prefab.aliases, aliases);
         SwapPrefabCopyValue(prefab.crossReferences, crossReferences);
@@ -575,6 +580,7 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                       subobjects.TryAppend(prefab.bodySubobjects.View()) &&
                       references.TryAppend(prefab.assetReferences.View()) &&
                       CopyPrefabOverrideSet(prefab.overrides, overrides) &&
+                      CopyPrefabOverrideSet(prefab.overrides, copy.overrides) &&
                       nested.TryReserve(prefab.nested.Size()) &&
                       copy.nested.TryReserve(prefab.nested.Size()) &&
                       crossReferences.TryReserve(prefab.crossReferences.Size()) &&
@@ -625,16 +631,53 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
         }
     }
 
-    // variant(본문·중첩 없음 — D2)와 빈 프리팹(본문·중첩 모두 없음)은 바꿀 것이 없다.
+    // Soft 값 바꾸기 표다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G3·G5): 묶음 복제는
+    // 묶음 표, 평범한 복제는 원본 → 사본 하나다.
+    const PackageAssetRemap selfTable[] = {{original, context.asset}};
+    const Span<const PackageAssetRemap> softTable = context.group != nullptr
+                                                        ? context.group->Table()
+                                                        : Span<const PackageAssetRemap>(selfTable);
+    // 사본 칸 override 집합 payload 안 Soft 값(writer·리플렉션 인코딩이 보지 못한다 — G5).
+    usize rewritten = 0;
+    {
+        auto own = RewritePrefabOverrideSoftValues(allocator, copy.overrides, softTable);
+        if (!own) {
+            return DuplicateFailed(original, "rewriting the override soft values", own.Error());
+        }
+
+        rewritten += own.Value();
+        for (PrefabPlacement& placement : copy.nested) {
+            auto inner = RewritePrefabOverrideSoftValues(allocator, placement.overrides, softTable);
+            if (!inner) {
+                return DuplicateFailed(original, "rewriting the nested override soft values",
+                                       inner.Error());
+            }
+
+            rewritten += inner.Value();
+        }
+    }
+
+    // variant(본문·중첩 없음 — D2)와 빈 프리팹(본문·중첩 모두 없음)은 다시 매길 것이 없다. payload
+    // Soft 값을 바꿨으면 칸과 revision만 바꾼다(아래 본문 없는 길).
     if (!base.IsNull() || (info.IsEmpty() && nested.IsEmpty())) {
-        return Result<void>::Success();
+        if (rewritten == 0) {
+            return Result<void>::Success();
+        }
+
+        if (!info.IsEmpty()) {
+            Log::Error(LogPrefabDuplicate,
+                       "Prefab variant {Prefab} has a body; a variant copy does not renumber "
+                       "body nodes",
+                       original.value);
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
     }
 
     const PrefabCompositionView composition{base,           &overrides,
                                             nested.View(),  crossReferences.View(),
                                             aliases.View(), pathAliases.View()};
     const PrefabCompositionView copyComposition{base,
-                                                &overrides,
+                                                &copy.overrides,
                                                 copy.nested.View(),
                                                 copy.crossReferences.View(),
                                                 copy.aliases.View(),
@@ -814,8 +857,8 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                             step = "encoding the copy body";
                             if (auto encodedBody = EncodePrefabBody(
                                     allocator, temporary, context.types, access, roots.View(),
-                                    copyLookup, encoded, nullptr,
-                                    WorldBodySoftRewrite{original, context.asset}, nestedTargets);
+                                    copyLookup, encoded, nullptr, WorldBodySoftRewrite{softTable},
+                                    nestedTargets);
                                 !encodedBody) {
                                 error = encodedBody.Error();
                             }

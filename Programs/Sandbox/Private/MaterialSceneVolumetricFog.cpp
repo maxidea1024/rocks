@@ -37,6 +37,8 @@ constexpr double SceneYShadowRatioMin = 0.15;
 constexpr double SceneYShadowRatioMax = 0.75;
 // reversed-Z 근평면 장치 깊이다.
 constexpr double SceneYNearDeviceDepth = 1.0;
+// 필터 run이 삼선형 run과 "다르다"고 볼 채널 차(RGBA16Float 반올림보다 크다)다.
+constexpr double SceneYFilteredDifference = 1.0e-4;
 
 double SceneYHalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
@@ -259,6 +261,68 @@ void CheckVolumetricFogScene(const VolumetricFogSceneReadback& on,
                name, on.volumes[path].grid.x, on.volumes[path].grid.y, on.volumes[path].grid.z,
                clear.x, clearExpected.x, ratio, offClear.x, offClearExpected.x, plateOn.z,
                plateOnExpected.z, plateOff.z, plateOffExpected.z);
+    }
+}
+
+void CheckVolumetricFogFiltering(const VolumetricFogSceneReadback& on,
+                                 const VolumetricFogSceneReadback& bicubic,
+                                 const VolumetricFogSceneReadback& tricubic,
+                                 VolumetricFogSceneCheck check) noexcept {
+    check(on.present && bicubic.present && tricubic.present,
+          "scene Y filtering quality runs read back");
+    if (!on.present || !bicubic.present || !tricubic.present) {
+        return;
+    }
+
+    const char* const pathNames[VolumetricFogSceneViewCount] = {"forward", "deferred"};
+    const VolumetricFogSceneReadback* const runs[2] = {&bicubic, &tricubic};
+    const char* const runNames[2] = {"bicubic", "tricubic"};
+    for (rocks::uint32 index = 0; index < 2; ++index) {
+        const VolumetricFogSceneReadback& run = *runs[index];
+        for (rocks::uint32 path = 0; path < VolumetricFogSceneViewCount; ++path) {
+            if (!run.volumes[path].enabled || run.colors[path].Size() != on.colors[path].Size()) {
+                check(false, "scene Y filtering quality run has the volume and the same frame");
+                continue;
+            }
+
+            // 매끄러운 영역(그림자 밖 하늘·투명 판)은 CPU 열 참조와 같다.
+            const rocks::Vec3d clearRay =
+                SceneYPixelRay(run.views[path], SceneYSkyClearX, SceneYSkyRow);
+            const rocks::Vec3d clear = SceneYPixelColor(run, path, SceneYSkyClearX, SceneYSkyRow);
+            const rocks::Vec3d clearExpected = SceneYSkyExpected(run, path, clearRay);
+            const rocks::IntVec2 plate =
+                SceneYPixelOf(run.views[path], VolumetricFogScenePlateCenter);
+            const rocks::Vec3d plateRay = SceneYPixelRay(run.views[path], plate.x, plate.y);
+            const rocks::Vec3d plateColor = SceneYPixelColor(run, path, plate.x, plate.y);
+            const rocks::Vec3d plateExpected = SceneYPlateExpected(run, path, plateRay);
+            if (!SceneYNear(clear, clearExpected) || !SceneYNear(plateColor, plateExpected)) {
+                SceneYReport(runNames[index], pathNames[path], clear, clearExpected);
+                SceneYReport(runNames[index], pathNames[path], plateColor, plateExpected);
+            }
+
+            check(SceneYNear(clear, clearExpected) && SceneYNear(plateColor, plateExpected),
+                  "scene Y filtered volumetric fog keeps smooth regions at the CPU column");
+            // 필터가 실제로 돈다: 같은 프레임의 삼선형 run과 다른 픽셀이 있다(그림자 경계).
+            rocks::uint32 changed = 0;
+            const rocks::usize pixels = static_cast<rocks::usize>(run.size.x) * run.size.y;
+            for (rocks::usize pixel = 0; pixel < pixels; ++pixel) {
+                bool differs = false;
+                for (rocks::usize channel = 0; channel < 3; ++channel) {
+                    differs = differs ||
+                              rocks::math::Abs(SceneYHalfAt(run.colors[path], pixel * 4 + channel) -
+                                               SceneYHalfAt(on.colors[path], pixel * 4 + channel)) >
+                                  SceneYFilteredDifference;
+                }
+
+                changed += differs ? 1u : 0u;
+            }
+
+            printf("    scene Y %s %s: clear sky %.4f (CPU %.4f), plate blue %.4f (CPU %.4f), "
+                   "pixels changed from trilinear %u\n",
+                   runNames[index], pathNames[path], clear.x, clearExpected.x, plateColor.z,
+                   plateExpected.z, changed);
+            check(changed > 0, "scene Y filtering quality changes pixels from the trilinear run");
+        }
     }
 }
 

@@ -13,6 +13,7 @@
 #include <ScriptRuntime/ScriptTypeShare.h>
 #include <SparksVm/VmSession.h>
 #include "ScriptMath.h"
+#include "ScriptRegenerationWork.h"
 
 // 등록한 Sparks 클래스의 기록이다(Docs/Design/ScriptRuntime/README.ko.md 10절 — EI2d2).
 // TypeRegistry는 함수표의 `external` 포인터와 externalInstance context를 보관하므로 기록은 등록
@@ -329,7 +330,8 @@ enum class ScriptHolderKind : uint8 {
 // lead는 그 모듈을 넣은 첫 runtime이다(그 runtime만 TypeRegistry를 바꾼다).
 struct ScriptReloadChain {
     explicit ScriptReloadChain(Allocator& allocator) noexcept
-        : modules(allocator), starts(allocator), reports(allocator), revised(allocator) {
+        : modules(allocator), starts(allocator), reports(allocator), revised(allocator),
+          regenerations(allocator) {
     }
 
     // lead가 새 revision을 등록한 타입과 그 옛 revision이다(합류 runtime의 옛 기록 회수 번호).
@@ -357,6 +359,9 @@ struct ScriptReloadChain {
     sparks::VmReloadExecutions executions{};
     StringBuilderBase* reason = nullptr;
     Array<Revised> revised;
+    // runtime마다의 R3 재생성 작업이다(32.44절 c4c-D2 — 사슬이 끝난 뒤 ScriptTypeShare가 끝내거나
+    // 되살린다).
+    Array<UniquePtr<ScriptRegeneration>> regenerations;
 };
 
 // 사슬 안의 runtime 자리다(VM 적용 진행 문의 context — ScriptRuntime::ProceedReload).

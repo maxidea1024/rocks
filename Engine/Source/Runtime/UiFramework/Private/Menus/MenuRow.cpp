@@ -15,6 +15,11 @@ constexpr float IconColumnExtra = 2.0f;
 
 MenuRow::MenuRow(Allocator& allocator, const SharedPtr<MenuContext>& context) noexcept
     : MenuAnchor(allocator), context_(context) {
+    // 항목은 마우스를 뗄 때 실행한다(UE 고른 뒤 닫히는 메뉴 항목의 MouseUp — SMenuEntryBlock.cpp
+    // 485–495행). 누를 때 실행해 메뉴를 닫으면 이어지는 뗌이 아래 요소로 간다(20.15절). 터치는
+    // 누르고 뗌이다.
+    (void)SetInputMethods(ButtonClickMethod::Up, ButtonClickMethod::DownAndUp,
+                          ButtonPressMethod::DownAndUp);
     const MenuStyle& style = context_->Style();
     // 기본 메뉴 스타일 값은 늘 유효하다(IsValidStyle 실패는 호출자 스타일 오류뿐).
     (void)SetStyle(style.row);
@@ -49,9 +54,9 @@ Result<void> MenuRow::Construct(Args&& args) noexcept {
     icon_ = args.icon;
     hasSubMenu_ = static_cast<bool>(args.subMenu);
     if (hasSubMenu_) {
+        // 바깥 누름 닫기는 켠 채다 — 부모 메뉴의 다른 곳을 누르면 하위 메뉴만 닫힌다(UE
+        // OnMenuContentLostFocus가 새 초점이 든 메뉴 아래 하위 메뉴만 닫는 것 — 20.15절).
         SetMenuFactory(Move(args.subMenu));
-        // 하위 메뉴 층은 메뉴 영역만 받는다 — 부모 메뉴의 hover·누름이 그대로 가야 한다.
-        SetCatchOutsidePresses(false);
         SetOnOpenChanged(Delegate<void(bool)>::CreateLambda(
             [this](bool open) noexcept { OnSubMenuOpenChanged(open); }));
     }
