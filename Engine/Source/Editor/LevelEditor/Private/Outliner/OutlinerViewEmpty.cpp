@@ -24,6 +24,16 @@ constexpr Guid OutlinerEmptyCommandIds[] = {MainFrameNewLevelCommand, MainFrameO
 
 } // namespace
 
+void OutlinerView::SetMainFrameCommands(SharedPtr<const ui::CommandList> commands) noexcept {
+    if (initialized_) {
+        Log::Warning(LogLevelEditor,
+                     "The Outliner main frame commands are set after Initialize; they are ignored");
+        return;
+    }
+
+    mainFrameCommands_ = Move(commands);
+}
+
 Result<void> OutlinerView::BuildEmptyArea() noexcept {
     auto area = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
@@ -64,7 +74,8 @@ Result<void> OutlinerView::AddEmptyAction(Guid id) noexcept {
     const ui::CommandInfo* info = mainFrameCommands_->Definitions().Find(id);
     if (info == nullptr) {
         Log::Error(LogLevelEditor,
-                   "The Outliner empty view found no definition for a main frame command");
+                   "The Outliner empty view found no definition for the main frame command {Id}",
+                   id);
         return Result<void>::Success();
     }
 
@@ -74,18 +85,20 @@ Result<void> OutlinerView::AddEmptyAction(Guid id) noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    OutlinerView* self = this;
+    // 목록은 셸이 쥔다(셸 수명 — 이 보기보다 오래 산다). 단추는 Initialize 때의 목록을 잡는다.
+    const ui::CommandList* commands = mainFrameCommands_.Get();
     Result<void> built = button.Value()->Construct(ui::Button::Args{
         .content = label.Value(),
-        .onClicked = Delegate<void()>::CreateLambda([self, id]() noexcept {
-            if (!self->mainFrameCommands_->Execute(id)) {
+        .onClicked = Delegate<void()>::CreateLambda([commands, id]() noexcept {
+            if (!commands->Execute(id)) {
                 Log::Warning(LogLevelEditor,
-                             "The Outliner empty view could not run a main frame command");
+                             "The Outliner empty view could not run the main frame command {Id}",
+                             id);
             }
         })});
     if (built) {
         built = button.Value()->BindEnabled(Delegate<bool()>::CreateLambda(
-            [self, id]() noexcept { return self->mainFrameCommands_->IsEnabled(id); }));
+            [commands, id]() noexcept { return commands->IsEnabled(id); }));
     }
 
     if (built) {
@@ -108,7 +121,7 @@ void OutlinerView::ApplyEmptySpacing(float gap) noexcept {
         return;
     }
 
-    // 단추 줄 위와 단추 사이 간격이다(대화상자 단추 줄과 같은 테마 값).
+    // 단추 줄 위와 단추 사이 간격이다(CustomDialog.ButtonGap 테마 값 — 38장 세부 6).
     const auto update = [](ui::StackPanel& panel, const ui::Element& child, float before) noexcept {
         const ui::StackSlot* slot = panel.FindSlotLayout(child);
         if (slot == nullptr || slot->before == before) {
@@ -138,7 +151,19 @@ bool OutlinerView::CheckEmptyArea() const noexcept {
         return false;
     }
 
-    // 단추 켜짐은 명령을 따른다.
+    // 단추 켜짐은 명령 묶음이다. 값은 보이는 동안만 갱신되므로(속성 갱신은 보이는 트리만 돈다)
+    // 빈 자리가 보일 때 지금 갱신한 값을 명령과 비교한다.
+    for (usize at = 0; at < expected; ++at) {
+        if (!emptyButtons_[at]->HasEnabledBinding()) {
+            return false;
+        }
+    }
+
+    if (emptyArea_->GetVisibility() == ui::Visibility::Collapsed) {
+        return true;
+    }
+
+    emptyArea_->UpdateBoundAttributes();
     for (usize at = 0; at < expected; ++at) {
         if (emptyButtons_[at]->IsEnabled() !=
             mainFrameCommands_->IsEnabled(OutlinerEmptyCommandIds[at])) {

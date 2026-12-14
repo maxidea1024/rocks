@@ -99,10 +99,8 @@ public:
     // 셸 창 단위 명령 목록이다(셸 PanelContext::mainFrameCommands — Initialize 전에 준다,
     // Docs/Design/RocksStrata 38장 STD207·세부 6). 있으면 레벨이 없을 때 안내 글 아래에 New
     // Level...·Open Level... 단추를 두고 그 명령을 실행한다(켜짐은 명령을 따른다). null이면 단추를
-    // 두지 않는다(셸 밖 시험).
-    void SetMainFrameCommands(SharedPtr<const ui::CommandList> commands) noexcept {
-        mainFrameCommands_ = Move(commands);
-    }
+    // 두지 않는다(셸 밖 시험). Initialize 뒤에 주면 Warning 뒤 무시한다(단추가 이미 목록을 잡았다).
+    void SetMainFrameCommands(SharedPtr<const ui::CommandList> commands) noexcept;
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
     const ui::CommandList* Commands() const noexcept {

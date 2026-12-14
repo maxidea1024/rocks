@@ -454,8 +454,10 @@ void OutlinerView::Rebuild() noexcept {
 
 void OutlinerView::ShowLevel(bool open) noexcept {
     const ui::Visibility stack = open ? ui::Visibility::Visible : ui::Visibility::Collapsed;
-    // 빈 자리는 단추를 누를 수 있어야 한다(38장 STD207).
-    const ui::Visibility empty = open ? ui::Visibility::Collapsed : ui::Visibility::Visible;
+    // 빈 자리 안의 단추는 누를 수 있어야 하고 자리 자체는 맞음 대상이 아니다(38장 STD207 — UE
+    // SVerticalBox 기본 SelfHitTestInvisible).
+    const ui::Visibility empty =
+        open ? ui::Visibility::Collapsed : ui::Visibility::SelfHitTestInvisible;
     if (stack_->GetVisibility() != stack || emptyArea_->GetVisibility() != empty) {
         stack_->SetVisibility(stack);
         emptyArea_->SetVisibility(empty);

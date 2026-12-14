@@ -42,6 +42,12 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context) no
 
     panel.Value()->SetMenus(context.menus);
     panel.Value()->SetCommands(context.commands);
+    // 셸 안(Outliner는 레벨 세션이 있어야 선다)인데 창 명령 목록이 없으면 빈 화면 단추가 빠진다.
+    if (!context.mainFrameCommands) {
+        Log::Warning(LogLevelEditor,
+                     "The Outliner has no main frame commands; the empty view shows no buttons");
+    }
+
     panel.Value()->SetMainFrameCommands(context.mainFrameCommands);
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogLevelEditor, "The Outliner panel could not be built ({Error})",
