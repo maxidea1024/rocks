@@ -50,6 +50,18 @@ public:
     // UnresolvedPinType이다.
     nodegraph::PinTypeId FindPinTypeByStoredName(StringView name) const noexcept override;
 
+    // 비활성 노드·지우고 다시 잇기의 통과 쌍이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md
+    // 6.12.4절 순회).
+    // - 매개변수 맵 입력과 출력을 하나씩 가진 종류(MapSet·MapFor·Assignment·OutputTag·ReadEvent·
+    //   WriteEvent): Source → Dest.
+    // - 모듈 Call: 첫 맵 입력 → 첫 맵 출력. EmitterRef: InputMap → OutputMap.
+    // - 그 밖: NodeGraph 기본(재경유·Flow 한 쌍).
+    // 오류: 핀 수집 실패.
+    Result<bool> FindPassThroughPins(const nodegraph::GraphReadView& view,
+                                     const nodegraph::Graph& graph,
+                                     const nodegraph::GraphNode& node, Allocator& scratch,
+                                     nodegraph::PassThroughPair& out) const noexcept override;
+
     // output(출력 핀 타입)을 input(입력 핀 타입)에 대입할 수 있는지다(UE
     // FNiagaraTypeDefinition::TypesAreAssignable 엄격 모드). 두 타입은 PlumeIsKnownPinType이어야
     // 한다.

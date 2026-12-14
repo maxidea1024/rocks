@@ -1,0 +1,458 @@
+#include "PlumeScriptTranslator.h"
+
+#include <Plume/PlumeAttributeDefaults.h>
+#include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumeTypeLayout.h>
+#include <Plume/PlumeTypeRegistry.h>
+
+// 단계 스크립트 번역기의 매개변수 맵 이력·읽기·쓰기·출력 커밋이다(Docs/Design/Plume/
+// 06-ScriptGraphAndCompile.ko.md 6.12.4절, UE FNiagaraParameterMapHistory·HandleParameterRead·
+// ParameterMapSet).
+namespace rocks::plume_compiler_detail {
+
+namespace {
+
+constexpr StringView MapParticlesPrefix = "Particles.";
+constexpr StringView MapExecIndexName = "Engine.ExecIndex";
+constexpr StringView MapInitialPrefix = "Particles.Initial.";
+constexpr StringView MapPreviousPrefix = "Particles.Previous.";
+constexpr StringView MapIdName = "Particles.ID";
+constexpr StringView MapUniqueIdName = "Particles.UniqueID";
+
+// 외부 상수 이름공간이다(UE IsExternalConstantNamespace — 입자 단계는 System.·Emitter.도).
+constexpr StringView MapConstantNamespaces[] = {"Engine.", "User.", "NPC.", "Array."};
+constexpr StringView MapParentNamespaces[] = {"System.", "Emitter."};
+
+bool MapStartsWithAny(StringView text, Span<const StringView> prefixes) noexcept {
+    for (const StringView prefix : prefixes) {
+        if (text.StartsWith(prefix, StringComparison::CaseSensitive)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool MapIsAttribute(StringView text) noexcept {
+    return text.StartsWith(MapParticlesPrefix, StringComparison::CaseSensitive);
+}
+
+} // namespace
+
+int32 PlumeScriptTranslator::FindStatic(Name name, int32 fallback) const noexcept {
+    for (const PlumeStaticValue& value : request_.staticValues) {
+        if (value.name == name) {
+            return value.value;
+        }
+    }
+
+    return fallback;
+}
+
+const FrontAttribute* PlumeScriptTranslator::FindAttribute(Name name) const noexcept {
+    for (const FrontAttribute& attribute : attributes_) {
+        if (attribute.name == name) {
+            return &attribute;
+        }
+    }
+
+    return nullptr;
+}
+
+uint32 PlumeScriptTranslator::ReadParameter(Name name, PlumeTypeId type, uint32 head,
+                                            uint32 defaultValue, Guid node, Name pin) noexcept {
+    // 1. 맵 사슬에 쓴 값.
+    for (uint32 entry = head; entry != FrontNone; entry = entries_[entry].parent) {
+        if (entries_[entry].name != name) {
+            continue;
+        }
+
+        const uint32 value = entries_[entry].value;
+        if (!values_[value].IsError() && values_[value].type != type) {
+            ReportName(PlumeCompileMessageCode::TypeMismatch, node, pin, name);
+            return ErrorValue();
+        }
+
+        return value;
+    }
+
+    NameLease lease;
+    const StringView text = NameText(name, lease);
+    // 3. 실행 행 번호.
+    if (text == MapExecIndexName) {
+        if (type != PlumeTypes::Int) {
+            Report(PlumeCompileMessageCode::ConstantTypeMismatch, node, pin, text);
+            return ErrorValue();
+        }
+
+        const PlumeIrValue index = builder_.ExecIndex();
+        return MakeValue(type, Span<const PlumeIrValue>(&index, 1));
+    }
+
+    // 6. 남김 mask(쓰지 않았으면 참).
+    if (name == dataInstanceAlive_) {
+        if (type != PlumeTypes::Bool) {
+            ReportName(PlumeCompileMessageCode::TypeMismatch, node, pin, name);
+            return ErrorValue();
+        }
+
+        const PlumeIrValue alive = builder_.ConstantBool(true);
+        return MakeValue(type, Span<const PlumeIrValue>(&alive, 1));
+    }
+
+    // 4. 외부 상수.
+    if (MapStartsWithAny(text, Span<const StringView>(MapConstantNamespaces)) ||
+        MapStartsWithAny(text, Span<const StringView>(MapParentNamespaces))) {
+        return ReadExternal(text, type, node, pin);
+    }
+
+    // 5. 입자 속성.
+    if (MapIsAttribute(text)) {
+        return ReadAttribute(name, text, type, defaultValue, node, pin);
+    }
+
+    // 7. 그 밖은 기본값 입력, 없으면 0.
+    if (defaultValue != FrontNone) {
+        return Retype(defaultValue, PlumePinTypeRef{type, false}, node, pin);
+    }
+
+    return ZeroValue(PlumePinTypeRef{type, false}, node, pin);
+}
+
+uint32 PlumeScriptTranslator::ReadExternal(StringView text, PlumeTypeId type, Guid node,
+                                           Name pin) noexcept {
+    if (const PlumeEngineConstant* constant = FindPlumeEngineConstant(text)) {
+        auto constantType = PlumeEngineConstantType(*constant);
+        if (!constantType) {
+            if (constantType.Error() == ErrorCode::OutOfMemory) {
+                outOfMemory_ = true;
+            }
+
+            Report(PlumeCompileMessageCode::InternalError, node, pin, text);
+            return ErrorValue();
+        }
+
+        if (constantType.Value() != type) {
+            Report(PlumeCompileMessageCode::ConstantTypeMismatch, node, pin, text);
+            return ErrorValue();
+        }
+    }
+
+    for (usize index = 0; index < uniforms_.Size(); ++index) {
+        if (!NameTextEquals(uniforms_[index].name.View(), text)) {
+            continue;
+        }
+
+        if (uniforms_[index].type != type) {
+            Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
+            return ErrorValue();
+        }
+
+        return uniformValues_[index];
+    }
+
+    Array<PlumeIrType> types(allocator_);
+    if (!ComponentTypes(type, types)) {
+        ReportType(PlumeCompileMessageCode::UnsupportedType, node, pin, type);
+        return ErrorValue();
+    }
+
+    PlumeCompiledUniform uniform(allocator_);
+    uniform.type = type;
+    uniform.slotCount = static_cast<uint32>(types.Size());
+    Array<PlumeIrValue> components(allocator_);
+    for (usize index = 0; index < types.Size(); ++index) {
+        const uint32 slot = builder_.AddUniform(types[index]);
+        if (index == 0) {
+            uniform.firstSlot = slot;
+        }
+
+        if (!components.TryPushBack(builder_.Uniform(slot))) {
+            outOfMemory_ = true;
+            return ErrorValue();
+        }
+    }
+
+    const uint32 value = MakeValue(type, components.View());
+    if (!uniform.name.TryAppend(text) || !uniforms_.TryPushBack(Move(uniform)) ||
+        !uniformValues_.TryPushBack(value)) {
+        outOfMemory_ = true;
+        return ErrorValue();
+    }
+
+    return value;
+}
+
+uint32 PlumeScriptTranslator::ReadAttribute(Name name, StringView text, PlumeTypeId type,
+                                            uint32 defaultValue, Guid node, Name pin) noexcept {
+    if (text.StartsWith(MapInitialPrefix, StringComparison::CaseSensitive) ||
+        text.StartsWith(MapPreviousPrefix, StringComparison::CaseSensitive) ||
+        (spawn_ && (text == MapIdName || text == MapUniqueIdName))) {
+        Report(PlumeCompileMessageCode::UnsupportedFeature, node, pin, text);
+        return ErrorValue();
+    }
+
+    bool known = false;
+    for (const Name read : read_) {
+        known = known || read == name;
+    }
+
+    if (!known && !read_.TryPushBack(name)) {
+        outOfMemory_ = true;
+        return ErrorValue();
+    }
+
+    // 생성 단계: 아직 쓰지 않은 속성은 기본값이다.
+    if (spawn_) {
+        if (defaultValue != FrontNone) {
+            return Retype(defaultValue, PlumePinTypeRef{type, false}, node, pin);
+        }
+
+        return AttributeDefault(text, type, node, pin);
+    }
+
+    // 갱신 단계: 데이터셋 입력이다.
+    const FrontAttribute* attribute = FindAttribute(name);
+    if (attribute == nullptr) {
+        if (collect_) {
+            // 처음 번역은 쓰는 속성을 아직 모른다(두 번째 번역이 판정한다).
+            return ZeroValue(PlumePinTypeRef{type, false}, node, pin);
+        }
+
+        Report(PlumeCompileMessageCode::AttributeNotWritten, node, pin, text);
+        return ErrorValue();
+    }
+
+    if (attribute->type != type) {
+        Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
+        return ErrorValue();
+    }
+
+    return AttributeInput(*attribute);
+}
+
+uint32 PlumeScriptTranslator::AttributeInput(const FrontAttribute& attribute) noexcept {
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.type);
+    Array<PlumeIrType> types(allocator_);
+    if (layout == nullptr || !ComponentTypes(attribute.type, types)) {
+        return ErrorValue();
+    }
+
+    Array<PlumeIrValue> components(allocator_);
+    bool ok = true;
+    usize component = 0;
+    for (usize index = 0; index < layout->floatOffsets.Size(); ++index, ++component) {
+        ok = ok && components.TryPushBack(
+                       builder_.Input(0, PlumeVmComponentKind::Float,
+                                      static_cast<uint16>(attribute.floatStart + index)));
+    }
+
+    for (usize index = 0; index < layout->int32Offsets.Size(); ++index, ++component) {
+        const uint16 column = static_cast<uint16>(attribute.intStart + index);
+        ok = ok &&
+             components.TryPushBack(types[component] == PlumeIrType::Bool
+                                        ? builder_.InputBool(0, column)
+                                        : builder_.Input(0, PlumeVmComponentKind::Int32, column));
+    }
+
+    for (usize index = 0; index < layout->halfOffsets.Size(); ++index, ++component) {
+        ok = ok &&
+             components.TryPushBack(builder_.Input(
+                 0, PlumeVmComponentKind::Half, static_cast<uint16>(attribute.halfStart + index)));
+    }
+
+    if (!ok) {
+        outOfMemory_ = true;
+        return ErrorValue();
+    }
+
+    return MakeValue(attribute.type, components.View());
+}
+
+uint32 PlumeScriptTranslator::AttributeDefault(StringView text, PlumeTypeId type, Guid node,
+                                               Name pin) noexcept {
+    const PlumeAttributeDefault* entry = FindPlumeAttributeDefault(text);
+    if (entry == nullptr || entry->type != type) {
+        return ZeroValue(PlumePinTypeRef{type, false}, node, pin);
+    }
+
+    if (!entry->source.IsEmpty()) {
+        return ReadExternal(entry->source, type, node, pin);
+    }
+
+    Array<PlumeIrType> types(allocator_);
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    if (layout == nullptr || !ComponentTypes(type, types)) {
+        ReportType(PlumeCompileMessageCode::UnsupportedType, node, pin, type);
+        return ErrorValue();
+    }
+
+    Array<PlumeIrValue> components(allocator_);
+    bool ok = true;
+    const usize floats = layout->floatOffsets.Size();
+    for (usize index = 0; index < types.Size(); ++index) {
+        if (index < floats) {
+            ok = ok && components.TryPushBack(builder_.ConstantFloat(entry->floats[index]));
+        } else {
+            const int32 value = entry->ints[index - floats];
+            ok = ok && components.TryPushBack(types[index] == PlumeIrType::Bool
+                                                  ? builder_.ConstantBool(value != 0)
+                                                  : builder_.ConstantInt(value));
+        }
+    }
+
+    if (!ok) {
+        outOfMemory_ = true;
+        return ErrorValue();
+    }
+
+    return MakeValue(type, components.View());
+}
+
+uint32 PlumeScriptTranslator::WriteParameter(uint32 head, Name name, uint32 value, Guid node,
+                                             Name pin) noexcept {
+    NameLease lease;
+    const StringView text = NameText(name, lease);
+    if (MapStartsWithAny(text, Span<const StringView>(MapConstantNamespaces))) {
+        Report(PlumeCompileMessageCode::ExternalConstantWrite, node, pin, text);
+        return head;
+    }
+
+    if (MapStartsWithAny(text, Span<const StringView>(MapParentNamespaces))) {
+        Report(PlumeCompileMessageCode::InvalidWriteNamespace, node, pin, text);
+        return head;
+    }
+
+    if (text == MapIdName || text == MapUniqueIdName) {
+        Report(PlumeCompileMessageCode::EngineManagedWrite, node, pin, text);
+        return head;
+    }
+
+    const FrontValue written = values_[value];
+    if (!written.IsError() && name == dataInstanceAlive_ && written.type != PlumeTypes::Bool) {
+        Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
+        return head;
+    }
+
+    if (!written.IsError()) {
+        for (uint32 entry = head; entry != FrontNone; entry = entries_[entry].parent) {
+            const FrontValue& earlier = values_[entries_[entry].value];
+            if (entries_[entry].name == name && !earlier.IsError() &&
+                earlier.type != written.type) {
+                Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
+                return head;
+            }
+        }
+
+        const FrontAttribute* attribute = MapIsAttribute(text) ? FindAttribute(name) : nullptr;
+        if (attribute != nullptr && attribute->type != written.type) {
+            Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
+            return head;
+        }
+    }
+
+    FrontMapEntry entry;
+    entry.parent = head;
+    entry.name = name;
+    entry.value = value;
+    if (!entries_.TryPushBack(entry)) {
+        outOfMemory_ = true;
+        return head;
+    }
+
+    return static_cast<uint32>(entries_.Size() - 1);
+}
+
+bool PlumeScriptTranslator::LatestWrite(uint32 head, Name name, uint32& value) const noexcept {
+    for (uint32 entry = head; entry != FrontNone; entry = entries_[entry].parent) {
+        if (entries_[entry].name == name) {
+            value = entries_[entry].value;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
+    // 쓴 입자 속성(가장 늦은 쓰기만).
+    for (uint32 entry = head; entry != FrontNone; entry = entries_[entry].parent) {
+        NameLease lease;
+        const FrontMapEntry& write = entries_[entry];
+        if (!MapIsAttribute(NameText(write.name, lease)) || values_[write.value].IsError()) {
+            continue;
+        }
+
+        bool seen = false;
+        for (const PlumeScriptAttribute& attribute : written_) {
+            seen = seen || attribute.name == write.name;
+        }
+
+        if (!seen &&
+            !written_.TryPushBack(PlumeScriptAttribute{write.name, values_[write.value].type})) {
+            outOfMemory_ = true;
+            return true;
+        }
+    }
+
+    uint32 alive = FrontNone;
+    PlumeIrValue mask = builder_.ConstantBool(true);
+    if (LatestWrite(head, dataInstanceAlive_, alive) && !values_[alive].IsError()) {
+        // 쓰기가 bool만 받는다(WriteParameter) — 성분은 bool 하나다.
+        mask = Components(alive)[0];
+    }
+
+    builder_.AcquireIndex(0, mask);
+    if (collect_) {
+        return true;
+    }
+
+    for (const FrontAttribute& attribute : attributes_) {
+        uint32 value = FrontNone;
+        if (!LatestWrite(head, attribute.name, value)) {
+            NameLease lease;
+            const StringView text = NameText(attribute.name, lease);
+            if (spawn_ && (text == MapIdName || text == MapUniqueIdName)) {
+                // 입자 id 배정(UE AcquireID·UniqueID 계수기)은 합성(PU4e)이다(6.12.4절).
+                Report(PlumeCompileMessageCode::UnsupportedFeature, node, Name(), text);
+                continue;
+            }
+
+            value = spawn_ ? AttributeDefault(text, attribute.type, node, Name())
+                           : AttributeInput(attribute);
+        }
+
+        if (values_[value].IsError()) {
+            continue;
+        }
+
+        const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.type);
+        const Span<const PlumeIrValue> components = Components(value);
+        if (layout == nullptr) {
+            continue;
+        }
+
+        usize component = 0;
+        for (usize index = 0; index < layout->floatOffsets.Size(); ++index) {
+            builder_.Output(0, PlumeVmComponentKind::Float,
+                            static_cast<uint16>(attribute.floatStart + index),
+                            components[component++]);
+        }
+
+        for (usize index = 0; index < layout->int32Offsets.Size(); ++index) {
+            builder_.Output(0, PlumeVmComponentKind::Int32,
+                            static_cast<uint16>(attribute.intStart + index),
+                            components[component++]);
+        }
+
+        for (usize index = 0; index < layout->halfOffsets.Size(); ++index) {
+            builder_.Output(0, PlumeVmComponentKind::Half,
+                            static_cast<uint16>(attribute.halfStart + index),
+                            components[component++]);
+        }
+    }
+
+    return true;
+}
+
+} // namespace rocks::plume_compiler_detail
