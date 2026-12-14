@@ -7057,7 +7057,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(skyBlock.Error());
             }
 
-            if (auto set = skyBlock.Value()->SetStruct(view.skyAtmosphereConstants); !set) {
+            auto skyValues = view.skyAtmosphereConstants;
+            const auto& clouds = desc_.volumetricClouds;
+            const auto noise = parameters->systemTextures.perlinNoise3D.texture;
+            if (!noise.IsNull() && clouds.thicknessCm > 0.0f && clouds.extinctionPerMeter > 0.0f &&
+                clouds.coverage > 0.0f) {
+                skyValues.atmosphereCloudLayer = {clouds.baseHeightCm, clouds.thicknessCm,
+                                                  clouds.coverage, clouds.extinctionPerMeter};
+            }
+
+            if (auto set = skyBlock.Value()->SetStruct(skyValues); !set) {
                 return set;
             }
 
@@ -7106,6 +7115,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SkyAtmospherePassInputs skyInputs;
                 skyInputs.sceneColor = output.sceneColor;
                 skyInputs.depth = depthAttachment;
+                skyInputs.cloudNoise = parameters->systemTextures.perlinNoise3D.texture;
                 skyInputs.sampleCount = viewSamples;
                 skyInputs.sceneLuts = skySceneLuts;
                 skyInputs.viewLuts = viewLuts.Value();

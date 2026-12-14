@@ -352,6 +352,14 @@ struct RendererDisplayTarget {
     bool written = false;
 };
 
+// 월드 Z를 기준으로 한 적운층이다. 두께가 0이면 대기만 그린다.
+struct VolumetricCloudSettings {
+    float baseHeightCm = 0.0f;
+    float thicknessCm = 0.0f;
+    float coverage = 0.5f;
+    float extinctionPerMeter = 0.11f;
+};
+
 // RendererGpu 설정이다(23.5절 개정 33).
 struct RendererGpuDesc {
     // base pass 앞에 depth prepass를 그리는가(render.depth_prepass — DepthPrepassSetting()). 끄면
@@ -387,6 +395,7 @@ struct RendererGpuDesc {
     bool screenSpaceReflectionTemporal = false;
     // 실시간 대기·안개 capture의 입력이 장면 변경으로만 달라지는 경우에만 켠다.
     bool reuseUnchangedSkyCapture = false;
+    VolumetricCloudSettings volumetricClouds;
     // VoxelConeTracing 설정이다(36.5절 VC2b — 호스트가 VoxelConeTracingSettingsFromCVars로 채운다).
     // view가 GI VoxelConeTracing을 요청하면 이 배치로 voxel화한다.
     VoxelConeTracingSettings voxelConeTracing{};

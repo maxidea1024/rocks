@@ -392,6 +392,8 @@ struct alignas(16) SkyAtmosphereConstants {
     shader::ShaderFloat4 atmosphereLight1Direction;
     shader::ShaderFloat4 atmosphereLight1Illuminance;
     shader::ShaderFloat4 atmosphereLight1DiskLuminance;
+    // 월드 밑면 높이와 두께(cm), 운량, 소광계수(1/m)다. 두께 0은 구름이 없는 view다.
+    shader::ShaderFloat4 atmosphereCloudLayer;
 };
 
 // 그리기 flag bit: 이 base pass 묶음의 인스턴스가 decal을 받는다(Renderer 30.5절 RS7d3 — UE
@@ -935,6 +937,7 @@ struct alignas(16) SkyAtmospherePassParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;
     GraphTextureParameter<shader::ShaderTexture2D<>> skyViewLut;
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
+    GraphTextureParameter<shader::ShaderTexture3D<>> cloudNoise;
 };
 
 // 하늘 pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
@@ -947,6 +950,7 @@ struct alignas(16) SkyAtmospherePassMsaaParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;
     GraphTextureParameter<shader::ShaderTexture2D<>> skyViewLut;
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
+    GraphTextureParameter<shader::ShaderTexture3D<>> cloudNoise;
 };
 
 // 굴절 적용 pass 파라미터 구조체다(Renderer 28.4절 RS5c — 엔진 타입 DistortionApplyPixel). 둘 다

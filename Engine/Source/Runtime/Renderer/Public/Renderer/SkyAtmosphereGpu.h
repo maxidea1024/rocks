@@ -75,6 +75,8 @@ struct SkyAtmospherePassInputs {
     uint32 sampleCount = 1;
     SkyAtmosphereSceneLuts sceneLuts;
     SkyAtmosphereViewLuts viewLuts;
+    // 주 view의 구름에 쓰는 3D Perlin 시스템 텍스처다. 없으면 구름층 두께가 0이어야 한다.
+    GraphTexture cloudNoise;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;

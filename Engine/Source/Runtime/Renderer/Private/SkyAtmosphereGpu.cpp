@@ -433,6 +433,9 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
             parameters->multiScatteringLut.texture = inputs.sceneLuts.multiScattering;
             parameters->skyViewLut.texture = inputs.viewLuts.skyView;
             parameters->aerialPerspectiveVolume.texture = inputs.viewLuts.aerialPerspective;
+            // 시스템 텍스처가 없는 view는 구름을 읽지 않는다. 같은 차원의 유효한 SRV를 둔다.
+            parameters->cloudNoise.texture =
+                inputs.cloudNoise.IsNull() ? inputs.viewLuts.aerialPerspective : inputs.cloudNoise;
         }
 
         return static_cast<const void*>(parameters);
@@ -455,6 +458,9 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
         .Texture(inputs.sceneLuts.multiScattering, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.viewLuts.skyView, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.viewLuts.aerialPerspective, graphics::ResourceAccess::SrvGraphics);
+    if (!inputs.cloudNoise.IsNull()) {
+        accesses.Texture(inputs.cloudNoise, graphics::ResourceAccess::SrvGraphics);
+    }
 
     SkyAtmosphereRecord record(*inputs.bindings);
     record.slotMap = pixel->slotMap;

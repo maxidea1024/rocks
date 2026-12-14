@@ -16,6 +16,7 @@
 #include "/Engine/Generated/RendererShaders/SkyAtmospherePassParameters.rsh"
 #endif
 #include "/Engine/Private/Sky/SkyAtmosphereCommon.rsh"
+#include "/Engine/Private/Sky/VolumetricCloud.rsh"
 
 // UE GetAtmosphereTransmittance — 행성에 막히면 0.
 float3 SkyAtmosphereTransmittanceTo(float3 position, float3 direction) {
@@ -51,10 +52,12 @@ float4 SkyAtmosphereShade(float2 pixelCenter, float depth) {
     const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
     float3 luminance = float3(0.0, 0.0, 0.0);
     float transmittance = 1.0;
+    float3 rayEnd = 0.0;
     if (depth > 0.0) {
         // FASTAERIALPERSPECTIVE — UE GetAerialPerspectiveLuminanceTransmittance.
         const float4 homogeneous = mul(float4(ndc, depth, 1.0), clipToTranslatedWorld);
-        const float4 ap = SkyAerialPerspective(aerialPerspectiveVolume, homogeneous.xyz / homogeneous.w, ndc);
+        rayEnd = homogeneous.xyz / homogeneous.w;
+        const float4 ap = SkyAerialPerspective(aerialPerspectiveVolume, rayEnd, ndc);
         luminance = ap.rgb;
         transmittance = ap.a;
     } else {
@@ -85,6 +88,19 @@ float4 SkyAtmosphereShade(float2 pixelCenter, float depth) {
             luminance += result.luminance * atmosphereSkyLuminanceFactor.xyz;
             transmittance = SkyGreyScale(result.transmittance);
         }
+    }
+
+    [branch]
+    if (atmosphereCloudLayer.y > 0.0) {
+        const float3 ray = SkyScreenDirection(ndc);
+        const float4 cloud = SkyCloudLayer(ray, depth > 0.0 ? dot(rayEnd, ray) * 0.01 : 1.0e6);
+        if (depth > 0.0) {
+            // 불투명 지형이 있는 픽셀은 AP 뒤, 그 표면 앞에 구름을 둔다.
+            luminance += transmittance * cloud.rgb;
+        } else {
+            luminance = cloud.rgb + cloud.a * luminance;
+        }
+        transmittance *= cloud.a;
     }
 
     return float4(min(luminance * preExposure, SkyMaxOutputLuminance), transmittance);
