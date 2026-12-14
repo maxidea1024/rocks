@@ -20,6 +20,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/VoxelConeTracing.h>
+#include <Renderer/VoxelRelightQueue.h>
 
 namespace rocks::graphics {
 class Device;
@@ -97,7 +98,7 @@ struct VoxelRowState {
 struct VoxelConeTracingViewState {
     explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
         : clipmap(allocator), rows(allocator), updates(allocator), occupied(allocator),
-          sections(allocator), origins(allocator), injectedLights(allocator) {
+          sections(allocator), origins(allocator), injectedLights(allocator), relight(allocator) {
     }
 
     ViewId view;
@@ -148,6 +149,11 @@ struct VoxelConeTracingViewState {
     Array<VoxelInjectLight> injectedLights;
     uint32 validRadianceLevels = 0;
     uint32 injectedLevels = 0;
+    // 시간 분할 재조명(36.6b절 BW5b): 대기 표, 대기 표에 아직 넣지 않은 바뀐 단계 비트, 마지막
+    // 프레임에 주입한 brick 수(진단)다.
+    VoxelRelightQueue relight;
+    uint32 relightLevels = 0;
+    uint32 injectedBricks = 0;
 };
 
 // 열린 재질 모으기 CS다(36.4b절 VC4a).
