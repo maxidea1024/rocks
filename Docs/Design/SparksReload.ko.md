@@ -3,6 +3,7 @@
 이 문서는 Sparks 언어 코어의 LC7(핫 리로드)을 정한다. 언어 의미는 SparksLanguage(SL) §12.4가 정본이고, 이 문서는 그 중 언어·VM 쪽(R1 본문 교체, R2 제자리 migration의 Sparks 필드·`on`·const, `ReloadExecutions`, 계획·판정·원자적 적용, 증분 재컴파일)을 VM session에서 어떻게 실현하는지 정한다. R3(instance 재생성)·R4(복제 schema)는 엔진 연동(L2·L3)이고, 사전·widget schema의 R2는 EI5다. 실행 모델은 SparksRuntime(LC6) 위에 쌓는다.
 
 - 개정 1(2026-11-22): 첫 판. 하위 단계 LC7a–LC7c, 결정 K1–K10.
+- 개정 15(2026-12-15): LC7d 구현(6절 끝 — `CheckModuleRemoval`·`ReserveModuleRemoval`·`RemoveModules`·`DropModule`).
 - 개정 14(2026-12-15): LC7d 모듈 제거 설계(6절 끝 — 제거 검사·확정 뒤 제거·방금 더한 모듈 되돌리기, ScriptRuntime 28장 32.26절 EI6b6).
 - 개정 13(2026-12-15): K4 변환을 컨테이너로 넓힘 — 표기 안의 Sparks enum·struct 배치가 바뀐 `Array`·`Set`·`Map`(중첩·struct 멤버 포함)은 원소·key·값마다 변환, Set 원소·Map key가 한 case로 모이면 먼저 온 원소를 남긴다(손실 — ScriptRuntime 28장 32.20·32.21절 EI6b4c2).
 - 개정 12(2026-12-15): K4 변환 — 형태 표기만 다른 Sparks enum·struct 단일 값 필드(`E`·`E?`·`S`·`S?`)는 손실 대신 "변환"이다(enum은 case 이름, struct는 멤버 FieldId·이름 재귀, 보고 `converted` — ScriptRuntime 28장 32.19절 EI6b4c1). 컨테이너 원소는 EI6b4c2.
@@ -148,7 +149,8 @@
   - `ReserveModuleRemoval(count)`: 이전 revision 기록 자리를 잡는다(할당 실패는 `OutOfMemory` — 바꾸지 않는다).
   - `RemoveModules(removing)`: 실패하지 않는다(검사·자리 잡기 뒤 — 그 사이 session을 바꾸지 않는다). session 모듈 목록에서 빼고 후속 없는 이전 revision 기록(대응표 없음)에 넣는다. Keep 실행이 import로 닿는 동안 `References`가 참이고, 끝나면 거짓이다(host가 놓는다).
   - `DropModule(linked)`: 방금 `AddModule`한 모듈을 목록에서 뺀다(되돌리기 — 이전 revision 기록에 넣지 않는다). session이 목록 밖에서 참조하면(instance·연결·큐·정지 실행) Fatal이다(호출자 계약 위반).
-  - 시험: `SparksVmReload_ModuleRemoval`(거부 사유 각각, 제거 뒤 모듈 목록·`References`, Keep 실행이 import로 닿는 동안 참), `SparksVmReload_DropModule`.
+  - 시험: `SparksVmReload_ModuleRemoval`(남는 모듈·묶음 새 revision의 import, 다른 모듈 기반, 겹침·session 밖 거부, 묶음과 함께 한 제거 뒤 모듈 목록·`References`), `SparksVmReload_DropModule`. instance 거부는 ScriptRuntime 시험이 본다(VM 단위 시험에는 클래스 instance 조립 도구가 없다). Keep 실행이 import로 닿는 동안의 `References`는 이전 revision 기록 규칙(LC7c 리뷰 1) 그대로다.
+  - 구현(개정 15, 2026-12-15): `VmSessionModules.cpp`. Sparks 421 통과.
 
 ## 7. 시험
 

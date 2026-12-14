@@ -567,3 +567,7 @@
 - **b6-D6 ScriptSession:** 요청 프로그램의 추가·제거를 받는다. 묶인 runtime이 있으면 추가 모듈의 `@cvar`을 먼저 등록하고(runtime이 실패하면 뺀다) runtime 성공 뒤 제거 모듈의 `@cvar`을 뺀다. session 목록은 새 프로그램이 된다(묶이지 않은 동안 더한 끝 모듈 규칙은 그대로 — 등록 안 된 끝 모듈은 runtime에 넘기지 않는다). 공유 객체의 session들이 함께 하는 요청(공유 등록 R2·추가·제거)은 session 소유자 몫이다(EI6e — 공유 객체 단위 요청).
 - **b6-D7 나눔:** EI6b6a = VM(b6-D4), EI6b6b = ScriptRuntime 추가·제거(b6-D1–D3, D5), EI6b6c = ScriptSession(b6-D6).
 - **시험:** VM — 제거 검사 거부(instance·importer·기반·새 revision의 import·중복·session 밖), 제거 뒤 `References`(Keep 실행이 import로 닿으면 참, 끝나면 거짓), `DropModule`. ScriptRuntime — 모듈 추가(새 클래스 객체·추가 모듈이 바뀐 모듈 import·바뀐 클래스가 추가 모듈 struct 사용), 제거(타입 해제·retired 회수·instance 있으면 거부·남은 importer 거부), 추가와 거부되는 변경을 함께 하면 추가 모듈도 되돌림, 공유 요청 추가·제거(두 runtime·고아), 할당 실패 전수. ScriptSession — 추가·제거 요청 적용과 `@cvar` 등록·해제.
+
+### 32.27 EI6b6a 구현 — VM 모듈 제거(개정 261)
+
+2026-12-15 구현. b6-D4대로다(SparksReload 6절 LC7d·개정 15): `VmSession::CheckModuleRemoval`·`ReserveModuleRemoval`·`RemoveModules`·`DropModule`(`VmSessionModules.cpp`). 시험 `SparksVmReload_ModuleRemoval`·`DropModule`. 결과: Sparks 421 통과. 다음: EI6b6b(ScriptRuntime 추가·제거).
