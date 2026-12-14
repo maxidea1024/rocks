@@ -56,9 +56,9 @@
   - `SamePrefabArchetypeShape`는 그래프 구간·import 표가 같은지도 본다(다르면 다른 모양 — 제자리 갱신을 하지 않는다).
   - 주석·사용 예도 고친다: `PrefabBodyEncodeResult`("외부 참조 0" — 여러 그래프면 import가 있다), `PrefabCookFlatten.h`, `PrefabArchetype.h`의 spawn 예, `PrefabSpawn.h`의 `ObjectHandle nodes[MaxPrefabNodes]` 예(원형 노드는 65536까지), `AssetDiagnostic.h` `PrefabNodeLimit` 설명.
 - **E9 W 선행(WorldBody·ObjectSerialization).**
-  - W1 단계 나누기: `CreateWorldBodyObjects(stage, transaction) → Result<Span<const ObjectHandle>>`, `ApplyWorldBodyFields(stage, transaction, Span<const ObjectHandle> imports)`(options.afterApply가 있으면 그 뒤에 부른다), `CheckWorldBodyRequired(stage, transaction)`. 순서를 어기거나 두 번 부르면 `InvalidArgument`이고 transaction을 고정한다. `StageWorldBodyObjects`는 셋을 imports 없이 차례로 부른 것과 같다.
-  - W2 인코딩 외부: `WorldBodyEncodeOptions::weakExternals`(`GraphWeakExternalPolicy`, 기본 Default)와 `WorldBodyEncodeResult::externals`(slot 순 `ObjectHandle` — graph 저장 결과 `Externals()`의 target). Include 정책과 Import를 함께 주면 graph가 `InvalidArgument`다(그대로 넘긴다).
-  - W4 import 타입: `WorldBodyLoadOptions::importTypes`(`Span<const TypeId>` — Stage가 사는 동안 유효)를 더하고 `ValidateWorldBody`가 graph 입력 `importTypes`로 넘긴다. 지금은 넘기지 않아 import 있는 graph가 Validate에서 `InvalidArgument`다(외부 수와 길이 다름). 본문 타입 표 검사(표의 모든 행이 노드에 쓰여야 함)는 import 타입을 표에 넣지 않는다 — import 대상 타입은 그 노드가 속한 그래프 표가 판정한다.
+  - W1 단계 나누기: `CreateWorldBodyObjects(stage, transaction) → Result<Span<const ObjectHandle>>`, `ApplyWorldBodyFields(stage, transaction, Span<const ObjectHandle> imports)`(options.afterApply가 있으면 그 뒤에 부른다), `CheckWorldBodyRequired(stage, transaction)`. 순서를 어기거나 두 번 부르면 `InvalidArgument`이고 transaction을 고정한다. 한 단계가 실패하면 그 뒤의 단계와 `FinishWorldBodyCommit`도 `InvalidArgument`다(afterApply 실패 뒤 Required가 지나 Finish 조건이 서지 않게). `StageWorldBodyObjects`는 셋을 imports 없이 차례로 부른 것과 같다.
+  - W2 인코딩 외부: `WorldBodyEncodeOptions::weakExternals`(`GraphWeakExternalPolicy`, 기본 Default)와 `WorldBodyEncodeResult::externals`(slot 순 `GraphExternal` — graph 저장 결과 `Externals()`의 사본, target·type·required·weakOnly. 인코딩이 그 type을 `DescribeWorldBody`의 importTypes로 넘기고, 해석도 그 type을 `importTypes`로 준다. 회수된 weak 대상은 빈 TypeId·weakOnly다). Include 정책과 Import를 함께 주면 graph가 `InvalidArgument`다(그대로 넘긴다).
+  - W4 import 타입: `WorldBodyLoadOptions::importTypes`(`Span<const TypeId>` — Stage가 사는 동안 유효)를 더하고 `ValidateWorldBody`가 graph 입력 `importTypes`로 넘긴다. 지금은 넘기지 않아 import 있는 graph가 Validate에서 실패한다(외부 수와 길이 다름). 길이가 다르면 graph Validate의 `InvalidArgument`를 지금 규칙대로 본문 손상 `CorruptData`·`CorruptPackage`로 바꾼다(import 표와 본문이 어긋난 것은 쿠킹 데이터 손상이다 — graph header 외부 수를 따로 읽는 공개 함수가 없다). 본문 타입 표 검사(표의 모든 행이 노드에 쓰여야 함)는 import 타입을 표에 넣지 않는다 — import 대상 타입은 그 노드가 속한 그래프 표가 판정한다.
   - W3 import 참조 수: `ObjectGraphStage::CountImportReferences(node, Span<const uint8> importMask) → Result<uint32>`. 그 노드 값 가운데 외부 번호 i의 `importMask[i − 1]`가 0이 아닌 참조 값(배열 원소마다, weak 포함)을 센다. mask 길이는 외부 참조 수와 같아야 한다. Validate 전·범위 밖·길이 다름은 `InvalidArgument`다. WorldBody `CountWorldBodyImportReferences(stage, node, mask)`가 그대로 넘긴다.
 - **E10 바뀌지 않는 것.**
   - 저장 prefab 본문(편집기 저장·세션 저장)은 그래프 하나·4096 이하 그대로다. 세션이 4096을 넘는 펼침을 열 수는 있다. 그 세션 본문을 더 키워 저장하면 지금처럼 `PrefabNodeLimit`다.
@@ -72,6 +72,7 @@
 - **PF8c2 원형 그래프 목록**(Prefab·PrefabEditor):
   - E1·E2·E3·E4·E5·E8·E10.
   - 펼치기가 그래프마다 인코딩한다(`EncodePrefabNodes`에 노드 부분집합 + 같은 원형 다른 그래프 노드의 handle → 번호 표).
+  - 프리팹 graph 한도(`MakePrefabGraphLimits`)의 외부 참조 수 0을 `MaxPrefabGraphImports`(= `MaxPrefabInstanceNodes` — 한 그래프가 가리키는 다른 그래프 노드 수 이하)로 올린다. 저장 prefab 본문은 외부 참조가 없어 import 타입 없이 Validate하므로, 외부가 섞이면 지금처럼 손상(`CorruptData`)이다.
   - 해석 입력(`PrefabArchetypeInput`)은 편집기 저장 본문 하나 그대로다(쿠킹 입력은 PF8c3).
 - **PF8c3 쿠킹 형식**(Prefab·PrefabEditor): E6·E7(새 반사 항목은 stable ID 등록 — `cookedGraphs`는 `ids add --field`, `PrefabCookedGraph`는 `ids add --type`), `CopyPrefabArchetypeInput`·`ResolvePrefabArchetype` 쿠킹 그래프 목록, 16.37.3절 B3·B9의 한도 주의 지우기, TestContent 재쿠킹.
 
@@ -79,11 +80,12 @@
 
 PF8c1:
 
-- `ObjectGraph_CountImportReferences`(ObjectSerialization): 강한·weak·배열 원소 import 출현을 mask대로 센다. 길이 다름·Validate 전은 `InvalidArgument`다.
-- `WorldBody_SplitStageMatchesStage`: Create → Apply → Required가 `StageWorldBodyObjects`와 같은 객체·값이다. 순서 어김·두 번 부름은 `InvalidArgument`이고 transaction이 고정된다.
+- `ObjectGraph_CountImportReferences`(ObjectSerialization `WeakExternalImportGraphTests.cpp`): 강한·weak·배열 원소 import 출현을 mask대로 센다. 길이 다름·Validate 전·범위 밖은 `InvalidArgument`다.
+- `WorldBody_SplitStageMatchesStage`: Create → Apply → Required가 `StageWorldBodyObjects`와 같은 객체·값이다. 순서 어김·두 번 부름은 `InvalidArgument`이고 transaction이 고정된다. Apply가 실패(imports 수 틀림·afterApply 실패)한 뒤의 Required·Finish는 `InvalidArgument`이고 Commit이 실패한다.
 - `WorldBody_CrossGraphImports`: 두 본문을 Fixed + Admit(강한 Import) + weak Import로 인코딩한다. 한 트랜잭션에서 Create 둘 → Apply(서로의 handle) → Required → Commit 하면 양방향 강한·weak 참조가 서로의 새 객체를 가리킨다. Required 강한 import 자리에 null import를 주면 Required 거부다.
-- `WorldBody_ImportTypesValidate`: import 있는 본문은 `importTypes`가 없거나 길이가 다르면 Validate `InvalidArgument`이고, 맞으면 지난다. 빈 TypeId import를 강한 값이 쓰면 거부다.
+- `WorldBody_ImportTypesValidate`: import 있는 본문은 `importTypes`가 없거나 길이가 다르면 Validate `CorruptData`·`CorruptPackage`이고, 맞으면 지난다. 빈 TypeId import를 강한 값이 쓰면 graph 계약대로 `StaleHandle`이다.
 - `WorldBody_EncodeExternalsInSlotOrder`: `externals`가 slot 순 target이고, Default 정책의 집합 밖 weak는 0이며 외부가 없다.
+- `WorldBody_DeadWeakImport`: 인코딩 전에 회수된 weak 대상은 빈 TypeId·weakOnly 외부가 되고, 그 본문이 Describe와 Validate를 지나며, null import로 올리면 그 값이 null이다(E4 `PrefabGraphImportNone`이 기대는 경로). Include 정책과 weak Import를 함께 주면 `InvalidArgument`다.
 
 PF8c2:
 
