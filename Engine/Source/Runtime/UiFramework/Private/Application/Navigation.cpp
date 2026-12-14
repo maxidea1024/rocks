@@ -24,6 +24,57 @@ struct DirectionalDistance {
     }
 };
 
+// a가 ActiveChildren 앞 순회(Tab 순서) 순서로 b보다 앞인지다. 조상은 자손보다 앞이고, 같은
+// 요소거나 다른 트리면 false다.
+bool PrecedesInTabOrder(const Element& a, const Element& b) noexcept {
+    usize depthA = 0;
+    for (const Element* node = a.Parent(); node; node = node->Parent()) {
+        ++depthA;
+    }
+
+    usize depthB = 0;
+    for (const Element* node = b.Parent(); node; node = node->Parent()) {
+        ++depthB;
+    }
+
+    const Element* x = &a;
+    const Element* y = &b;
+    for (; depthA > depthB; --depthA) {
+        x = x->Parent();
+    }
+
+    for (; depthB > depthA; --depthB) {
+        y = y->Parent();
+    }
+
+    if (x == y) {
+        // 한쪽이 다른 쪽의 조상이다 — 끌어올리지 않은 쪽이 조상이다.
+        return x == &a && &a != &b;
+    }
+
+    while (x->Parent() != y->Parent()) {
+        x = x->Parent();
+        y = y->Parent();
+    }
+
+    const Element* parent = x->Parent();
+    if (!parent) {
+        return false;
+    }
+
+    for (const auto& child : parent->ActiveChildren()) {
+        if (child.Get() == x) {
+            return true;
+        }
+
+        if (child.Get() == y) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 Result<bool> Application::Navigate(uint32 userId, FocusDirection direction,
@@ -62,13 +113,23 @@ Result<bool> Application::NavigateInternal(uint32 userId, FocusDirection directi
         auto moved = SetFocus(userId, target, cause);
         return moved ? Result<bool>::Success(true) : Result<bool>::Failure(moved.Error());
     };
-    if (!focus || !focus->IsInputPathActive(*root, false)) {
+    // 비활성이 된 초점 보유자(20.5절)도 출발점이다 — 활성은 보지 않는다.
+    if (!focus || !focus->IsInputPathActive(*root, false, false)) {
         return move(targets[forward ? 0 : targets.Size() - 1]);
+    }
+
+    // 막힌 부분(맨 위 비활성 요소부터 초점까지)은 OnNavigation을 받지 않는다(UE ProcessReply가
+    // 활성 위젯만 부른다 — SlateApplication.cpp 3686행, 20.5절). root는 위에서 활성을 확인했다.
+    Element* walkStart = focus.Get();
+    for (Element* node = focus.Get(); node && node != root.Get(); node = node->Parent()) {
+        if (!node->IsEnabled()) {
+            walkStart = node->Parent();
+        }
     }
 
     Element* boundary = root.Get();
     NavigationBoundary policy;
-    for (auto* node = focus.Get(); node; node = node->Parent()) {
+    for (auto* node = walkStart; node; node = node->Parent()) {
         // 초점 경로의 OnNavigation이 경계 규칙을 정한다(UE AttemptNavigation — 20.7절).
         policy = node->OnNavigation(userId, direction);
         if (policy.rule != NavigationRule::Escape) {
@@ -113,6 +174,31 @@ Result<bool> Application::NavigateInternal(uint32 userId, FocusDirection directi
     const bool shouldWrap =
         policy.rule == NavigationRule::Wrap || (policy.rule == NavigationRule::Escape && wrap);
     if (direction == FocusDirection::Next || direction == FocusDirection::Previous) {
+        // 탐색 대상이 아닌 초점(비활성 보유자·Tab 멈춤 아님)은 Tab 순서 자리에 끼워 거기서
+        // 출발한다(UE ToNextFocusedPath는 초점 위젯 자리에서 출발한다).
+        bool listed = false;
+        for (const auto& target : targets) {
+            if (target == focus) {
+                listed = true;
+                break;
+            }
+        }
+
+        if (!listed) {
+            usize at = targets.Size();
+            for (usize i = 0; i < targets.Size(); ++i) {
+                if (PrecedesInTabOrder(*focus, *targets[i])) {
+                    at = i;
+                    break;
+                }
+            }
+
+            auto inserted = targets.TryInsert(focus, at);
+            if (!inserted) {
+                return Result<bool>::Failure(inserted.Error());
+            }
+        }
+
         SharedPtr<Element> first;
         bool seen = false;
         for (usize i = 0; i < targets.Size(); ++i) {

@@ -31,10 +31,11 @@ Application::Application(Allocator& allocator) noexcept
     : dragCandidates_(allocator), dragCandidateIndex_(allocator), dragDetects_(allocator),
       drags_(allocator), allocator_(allocator), cache_(allocator), hitGrid_(allocator),
       timers_(allocator), toolTips_(allocator), hover_(allocator), pointerMemory_(allocator),
-      captures_(allocator), pointerButtons_(allocator), focus_(allocator), modifiers_(allocator),
-      commandScopes_(allocator), pressObservers_(allocator), pendingPressObservers_(allocator),
-      inputPreprocessors_(allocator), windowCommands_(allocator), navigationConfigs_(allocator),
-      appStyleName_(allocator), deferredFocus_(allocator), deferredCaptures_(allocator) {
+      captures_(allocator), pointerButtons_(allocator), focus_(allocator), windowFocus_(allocator),
+      modifiers_(allocator), commandScopes_(allocator), pressObservers_(allocator),
+      pendingPressObservers_(allocator), inputPreprocessors_(allocator), windowCommands_(allocator),
+      navigationConfigs_(allocator), appStyleName_(allocator), deferredFocus_(allocator),
+      deferredCaptures_(allocator) {
     cache_.SetTheme(&theme_);
 }
 
@@ -1107,7 +1108,38 @@ FocusCause Application::GetFocusCause(uint32 userId) const noexcept {
         }
     }
 
-    return FocusCause::Direct;
+    // 창 초점은 누름으로만 켜진다(UE SWindow 초점의 원인 Mouse).
+    return HasWindowFocus(userId) ? FocusCause::Pointer : FocusCause::Direct;
+}
+
+bool Application::HasWindowFocus(uint32 userId) const noexcept {
+    for (const uint32 user : windowFocus_) {
+        if (user == userId) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void Application::GrantWindowFocus(uint32 userId) noexcept {
+    if (HasWindowFocus(userId)) {
+        return;
+    }
+
+    if (auto added = windowFocus_.TryPushBack(userId); !added) {
+        Log::Warning(LogUiApplication, "Window focus could not be recorded: {Error}",
+                     ErrorCodeName(added.Error()));
+    }
+}
+
+void Application::ClearWindowFocus(uint32 userId) noexcept {
+    for (usize i = 0; i < windowFocus_.Size(); ++i) {
+        if (windowFocus_[i] == userId) {
+            (void)windowFocus_.TryRemoveAt(i);
+            return;
+        }
+    }
 }
 
 Result<void> Application::SetFocus(uint32 userId, Element& target, FocusCause cause) noexcept {
@@ -1138,10 +1170,14 @@ Result<void> Application::SetFocus(uint32 userId, const SharedPtr<Element>& requ
 
     // 키보드 툴팁 예약이 프레임 시각을 본다 — 암묵 시작 호스트면 프레임을 연다(20.3절).
     EnsureFrame();
+    // 비활성 요소에는 직접 초점을 주지 않는다(UE SetUserFocus는 활성을 보지 않는다 — 20.5절,
+    // 47.6절 차이 표). 이미 쥔 초점은 비활성이 되어도 남는다(ReleaseInactiveTargets).
     if (target && (!target->SupportsKeyboardFocus() || !IsFocusablePath(target.Get()))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 요소 초점을 정하거나 비우면 창 초점은 끝난다(20.7절).
+    ClearWindowFocus(userId);
     usize index = focus_.Size();
     for (usize i = 0; i < focus_.Size(); ++i) {
         if (focus_[i].userId == userId) {
@@ -1161,6 +1197,8 @@ Result<void> Application::SetFocus(uint32 userId, const SharedPtr<Element>& requ
         if (target) {
             const bool causeChanged = focus_[index].cause != cause;
             focus_[index].cause = cause;
+            // 여기 온 대상은 활성이다 — 잠시 끈 외곽선은 새 원인으로 다시 정한다.
+            focus_[index].outlineSuspended = false;
             if (focus_[index].outline != outline) {
                 focus_[index].outline = outline;
                 target->SetFocusOutlineVisible(outline);
@@ -1483,16 +1521,37 @@ Result<bool> Application::RouteKeyEvent(const KeyEvent& key,
     }
 
     SharedPtr<Element> target = GetFocus(userId);
-    if (!target || !IsFocusablePath(target.Get())) {
+    if (!target || !IsFocusHeldPath(target.Get())) {
         if (target) {
             auto cleared = SetFocus(userId, {});
             if (!cleared) {
                 return Result<bool>::Failure(cleared.Error());
             }
+
+            return Result<bool>::Success(down && !scope &&
+                                         ProcessCommands(nullptr, key.chord, event.repeat));
         }
 
-        return Result<bool>::Success(down && !scope &&
-                                     ProcessCommands(nullptr, key.chord, event.repeat));
+        if (down && !scope && ProcessCommands(nullptr, key.chord, event.repeat)) {
+            return Result<bool>::Success(true);
+        }
+
+        // 창 초점이면 창이 navigation 키를 바꾼다(UE SWindow::SupportsKeyboardFocus — 20.7절).
+        // Tab은 첫 대상, Shift+Tab은 마지막 대상으로 가고(UE는 Shift+Tab에 머문다 — 47.6절 차이
+        // 표), 방향키는 출발 기하가 없어 옮기지 않는다(UE와 같다). scope가 있으면 그 범위 안의
+        // 첫·마지막 대상이다(팝업·modal·활성 화면 — 가려진 요소로 가지 않는다). 초점이 전혀
+        // 없으면 전역 명령만이다.
+        if (!down || !key.navigation || !HasWindowFocus(userId)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (*key.navigation != FocusDirection::Next &&
+            *key.navigation != FocusDirection::Previous) {
+            return Result<bool>::Success(true);
+        }
+
+        auto navigated = PerformNavigation(userId, *key.navigation, scope);
+        return navigated ? Result<bool>::Success(true) : Move(navigated);
     }
 
     Array<SharedPtr<Element>> path(allocator_);
@@ -1505,15 +1564,24 @@ Result<bool> Application::RouteKeyEvent(const KeyEvent& key,
         return Result<bool>::Failure(pathResult.Error());
     }
 
+    // 비활성이 된 보유자(20.5절)면 막힌 부분(맨 위 비활성 요소부터 잎까지)은 키를 받지 않는다 —
+    // path는 잎부터 루트 순서다.
+    usize firstActive = 0;
+    for (usize i = 0; i < path.Size(); ++i) {
+        if (!path[i]->IsEnabled()) {
+            firstActive = i + 1;
+        }
+    }
+
     if (down) {
-        for (usize i = path.Size(); i > 0; --i) {
+        for (usize i = path.Size(); i > firstActive; --i) {
             if (path[i - 1]->OnPreviewKeyChord(userId, event, key.chord)) {
                 return Result<bool>::Success(true);
             }
         }
     }
 
-    for (usize i = 0; i < path.Size(); ++i) {
+    for (usize i = firstActive; i < path.Size(); ++i) {
         if (down && ProcessCommands(path[i].Get(), key.chord, event.repeat)) {
             return Result<bool>::Success(true);
         }
@@ -1531,8 +1599,18 @@ Result<bool> Application::RouteKeyEvent(const KeyEvent& key,
         }
     }
 
-    return Result<bool>::Success(down && !scope &&
-                                 ProcessCommands(nullptr, key.chord, event.repeat));
+    if (down && !scope && ProcessCommands(nullptr, key.chord, event.repeat)) {
+        return Result<bool>::Success(true);
+    }
+
+    // 경로의 아무도 바꾸지 않은 navigation 키는 창이 바꾼다(초점 받는 조상이 없는 초점 요소,
+    // 비활성이 된 보유자 — UE SWindow::OnKeyDown, 20.7절). scope는 그 범위의 창이다.
+    if (!down || !key.navigation) {
+        return Result<bool>::Success(false);
+    }
+
+    auto navigated = PerformNavigation(userId, *key.navigation, scope);
+    return navigated ? Result<bool>::Success(true) : Move(navigated);
 }
 
 void Application::CancelAllPointers() noexcept {
@@ -1917,9 +1995,26 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
         pressCutoff = nextPressObserver_;
     }
 
+    // 빈 곳 누름이 요소 초점을 쥐었는지다(아래 초점 고르기가 정한다).
+    bool emptyPressKeptFocus = false;
     ROCKS_ON_SCOPE_EXIT {
         if (pressReady) {
             NotifyPressObservers(event, pressPath.View(), pressCutoff);
+        }
+
+        // 쥔 초점이 관찰자가 닫은 메뉴 안이라 경로를 잃었으면 창이 초점을 가진다(UE는 빈 곳
+        // 누름에서 창이 초점을 가져가 메뉴가 닫힌다 — 47장 MenuOutsideEmpty).
+        if (emptyPressKeptFocus) {
+            const auto kept = GetFocus(event.userId);
+            if (kept && !IsFocusHeldPath(kept.Get())) {
+                if (auto cleared = SetFocus(event.userId, {}); !cleared) {
+                    Log::Warning(LogUiApplication,
+                                 "The focus inside a closed menu could not be cleared: {Error}",
+                                 ErrorCodeName(cleared.Error()));
+                } else {
+                    GrantWindowFocus(event.userId);
+                }
+            }
         }
     };
 
@@ -2085,16 +2180,19 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
 
         // 빈 곳을 눌러도 초점은 두되 마우스 사용으로 바뀌었으니 외곽선은 끈다(UE는 창이 초점을
         // 가져가 외곽선이 사라진다 — SWindow.cpp 1783행. Rocks는 편집 중인 값의 확정을 피하려고
-        // 초점은 유지한다).
+        // 초점은 유지한다 — 47.6절 차이 표).
         // 초점 요소를 다시 정하지 않고(누름 중 떨어져 나갔거나 초점을 못 받게 됐을 수 있다) 원인을
         // Pointer로 바꾸고 외곽선만 끈다 — 외형 정리라 실패할 길이 없다.
         if (!chosen) {
+            bool held = false;
             for (auto& entry : focus_) {
                 if (entry.userId != event.userId) {
                     continue;
                 }
 
+                held = true;
                 entry.cause = FocusCause::Pointer;
+                entry.outlineSuspended = false;
                 if (entry.outline) {
                     entry.outline = false;
                     if (auto current = entry.target.Lock()) {
@@ -2103,6 +2201,14 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
                 }
 
                 break;
+            }
+
+            // 요소 초점이 없으면 창이 초점을 가진다(UE와 같다 — 20.7절). 쥔 초점은 이 누름이 닫는
+            // 메뉴 안일 수 있다 — 누름 관찰자 뒤에 다시 본다(위 ROCKS_ON_SCOPE_EXIT).
+            if (held) {
+                emptyPressKeptFocus = true;
+            } else {
+                GrantWindowFocus(event.userId);
             }
         }
     }
@@ -2117,6 +2223,24 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
 
 bool Application::IsFocusablePath(const Element* element) const noexcept {
     return root_ && element && element->IsInputPathActive(*root_, false);
+}
+
+bool Application::IsFocusHeldPath(const Element* element) const noexcept {
+    return root_ && element && element->IsInputPathActive(*root_, false, false);
+}
+
+void Application::SyncSuspendedOutline(Focus& focus, Element& target) noexcept {
+    // 비활성 보유자는 외곽선을 그리지 않는다(20.5절). 다시 활성이 되면 그 원인대로 켠다.
+    const bool enabled = IsFocusablePath(&target);
+    if (!enabled && focus.outline) {
+        focus.outline = false;
+        focus.outlineSuspended = true;
+        target.SetFocusOutlineVisible(false);
+    } else if (enabled && focus.outlineSuspended) {
+        focus.outlineSuspended = false;
+        focus.outline = true;
+        target.SetFocusOutlineVisible(true);
+    }
 }
 
 Result<void> Application::BuildPath(Element* target, const SharedPtr<Element>& root,
@@ -2152,6 +2276,7 @@ void Application::ClearAllFocus() noexcept {
 
     focusChanging_ = true;
     ++focusVersion_;
+    windowFocus_.Clear();
     while (focus_.Size() != 0) {
         const uint32 userId = focus_[0].userId;
         SharedPtr<Element> previous = focus_[0].target.Lock();
@@ -2221,8 +2346,10 @@ void Application::ReleaseInactiveTargets(const Element* releasing) noexcept {
     focusChanging_ = true;
     for (usize i = 0; i < focus_.Size();) {
         const auto target = focus_[i].target.Lock();
+        // 비활성이 된 보유자는 초점을 쥔다(UE와 같다 — 20.5절). capture는 위에서 풀었다.
         if (target && !(releasing && target->IsWithin(*releasing)) &&
-            IsFocusablePath(target.Get())) {
+            IsFocusHeldPath(target.Get())) {
+            SyncSuspendedOutline(focus_[i], *target);
             ++i;
             continue;
         }
