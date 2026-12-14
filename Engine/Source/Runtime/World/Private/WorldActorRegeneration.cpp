@@ -8,6 +8,11 @@
 #include <Core/Diagnostics/LogContext.h>
 #include <Platform/Fatal.h>
 
+#if ROCKS_WITH_EDITOR_DATA
+#include <Meta/EditorMetadata.h>
+#include <ObjectSerialization/ClassDefaults.h>
+#endif
+
 // Actor 재생성 도우미다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.38절 EI6c3 — hot reload R3,
 // UE FActorReplacementHelper·ReplaceActorHelper·ApplyAttachments 대응).
 namespace rocks {
@@ -24,6 +29,280 @@ usize RegenerationChildPosition(Span<const ObjectHandle> children, ObjectHandle 
 
     return children.Size();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 재생성이 옮기는 엔진 필드인지다(ScriptRuntime 28장 32.50절 c5b-D1·32.52절 정정): 스크립트 외부
+// 필드(VM이 옮긴다)·Transient·이벤트·소유 구조 필드(선언 subobject 소유·목록·Root·부착 — 새
+// graph가 만든다)·엔진이 유지하는 상태 필드(ReadOnly이고 편집 노출이 Edit가 아님)는 뺀다.
+bool RegenerationCarriesField(const TypeLease& lease, usize index) noexcept {
+    const TypeSchema& schema = lease.Schema();
+    const FieldSchema& field = schema.fields[index];
+    const RuntimeFieldOps* ops = lease.FieldOps(index);
+    if (field.kind == FieldKind::Event || ops == nullptr || ops->external != nullptr ||
+        HasFlag(field.flags, FieldFlags::Transient)) {
+        return false;
+    }
+
+    if (field.id == schema.subobjectListField || field.id == schema.subobjectRootField ||
+        field.id == schema.subobjectAttachField) {
+        return false;
+    }
+
+    for (const SubobjectSchema& subobject : schema.subobjects) {
+        if (subobject.id == field.id) {
+            return false;
+        }
+    }
+
+    const bool edited = field.editor != nullptr && field.editor->exposure == EditExposure::Edit;
+    return edited || !HasFlag(field.flags, FieldFlags::ReadOnly);
+}
+
+ActorRegenerationFieldShape RegenerationShapeOf(const FieldSchema& field) noexcept {
+    ActorRegenerationFieldShape shape;
+    shape.id = field.id;
+    shape.kind = field.kind;
+    shape.value = field.value;
+    shape.element = field.element;
+    shape.key = field.key;
+    shape.maxElements = field.maxElements;
+    return shape;
+}
+
+bool RegenerationSameValueType(const ValueType& left, const ValueType& right) noexcept {
+    return left.kind == right.kind && left.type == right.type;
+}
+
+// lease 타입에 shape와 같은 FieldId·같은 모양의 옮길 필드가 있는지다(c5b-D2).
+bool RegenerationFieldFits(const TypeLease& lease,
+                           const ActorRegenerationFieldShape& shape) noexcept {
+    const usize index = lease.FieldIndex(shape.id);
+    if (index == TypeLease::NoField || !RegenerationCarriesField(lease, index)) {
+        return false;
+    }
+
+    const FieldSchema& field = lease.Schema().fields[index];
+    return field.kind == shape.kind && RegenerationSameValueType(field.value, shape.value) &&
+           RegenerationSameValueType(field.element, shape.element) &&
+           RegenerationSameValueType(field.key, shape.key) &&
+           field.maxElements == shape.maxElements;
+}
+
+// object 하나의 옮길 엔진 필드를 분리한다(기준과 다른 최상위 필드 — 기준이 없으면 옮길 필드 전부).
+// 옮길 필드가 있으면 record.fields 끝에 붙인다.
+Result<void> RegenerationCaptureObject(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                       ObjectHandle object, ActorRegenerationRecord& record,
+                                       StringView world) noexcept {
+    Allocator& allocator = record.fields.GetAllocator();
+    auto lease = registry.AcquireType(access, object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    auto baseline = AcquireObjectBaseline(registry, access, object,
+                                          ClassDefaultsConfiguration::Editor, allocator);
+    if (!baseline) {
+        return Result<void>::Failure(baseline.Error());
+    }
+
+    Array<PropertyPathBuffer> changed(allocator);
+    const bool compared = baseline.Value().baseline.present;
+    if (compared) {
+        if (auto found = FindChangedFields(registry, access, object, baseline.Value().baseline,
+                                           allocator, changed);
+            !found) {
+            return found;
+        }
+    }
+
+    ActorRegenerationFields entry(allocator);
+    entry.object = object;
+    const TypeSchema& schema = lease.Value().Schema();
+    for (usize index = 0; index < schema.fields.Size(); ++index) {
+        const FieldSchema& field = schema.fields[index];
+        if (!RegenerationCarriesField(lease.Value(), index)) {
+            continue;
+        }
+
+        const PathStep step{field.id, 0, PathSelector::None};
+        if (compared &&
+            !ChangedFieldsTouch(changed.View(), PropertyPath{Span<const PathStep>(&step, 1), {}})) {
+            continue;
+        }
+
+        auto box = UniquePtr<DetachedValue>::TryMake(allocator, registry.ObjectAllocator());
+        if (!box) {
+            return Result<void>::Failure(box.Error());
+        }
+
+        auto captured = CaptureUndoValue(registry, access, object, field.id, *box.Value());
+        if (captured) {
+            if (!entry.valueShapes.TryPushBack(RegenerationShapeOf(field)) ||
+                !entry.values.TryPushBack(Move(box.Value()))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            continue;
+        }
+
+        if (captured.Error() != ErrorCode::Unsupported) {
+            return captured;
+        }
+
+        auto references =
+            UniquePtr<UndoReferenceValue>::TryMake(allocator, registry.ObjectAllocator());
+        if (!references) {
+            return Result<void>::Failure(references.Error());
+        }
+
+        auto recorded =
+            CaptureUndoReferences(registry, access, object, field.id, *references.Value());
+        if (recorded) {
+            if (!entry.referenceShapes.TryPushBack(RegenerationShapeOf(field)) ||
+                !entry.references.TryPushBack(Move(references.Value()))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            continue;
+        }
+
+        if (recorded.Error() != ErrorCode::Unsupported) {
+            return recorded;
+        }
+
+        ++record.unrecordedFields;
+        Log::Warning(
+            LogWorld,
+            "Field {Field} of object #{Object} in World {World} cannot be carried to its "
+            "regenerated object (it holds strong references inside a value); the new object "
+            "keeps its default",
+            StringView(field.name.Data(), field.name.Size()), object.slot, world);
+    }
+
+    if (entry.values.IsEmpty() && entry.references.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    return record.fields.TryPushBack(Move(entry)) ? Result<void>::Success()
+                                                  : Result<void>::Failure(ErrorCode::OutOfMemory);
+}
+
+// actor와 그 선언 subobject(너비 우선 — 선언 subobject의 선언 subobject 포함)의 엔진 필드를
+// 분리한다.
+Result<void> RegenerationCaptureFields(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                       ObjectHandle actor, ActorRegenerationRecord& record,
+                                       StringView world) noexcept {
+    Allocator& allocator = record.fields.GetAllocator();
+    Array<ObjectHandle> graph(allocator);
+    Array<DeclaredSubobjectValue> parts(allocator);
+    if (!graph.TryPushBack(actor) || !parts.TryResize(MaxClassSubobjects)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize at = 0; at < graph.Size(); ++at) {
+        auto read = registry.ReadDeclaredSubobjects(access, graph[at], parts.View());
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        for (usize index = 0; index < read.Value(); ++index) {
+            if (!parts[index].object.IsNull() && !graph.TryPushBack(parts[index].object)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    for (const ObjectHandle object : graph) {
+        if (auto captured = RegenerationCaptureObject(registry, access, object, record, world);
+            !captured) {
+            return captured;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 기록한 엔진 필드를 remap한 새 객체마다 쓴다(c5b-D3·D5).
+void RegenerationAssignFields(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ActorRegenerationRecord& record, ActorRegenerationRemap remap,
+                              void* user, ActorRegenerationFieldOutcome& outcome,
+                              StringView world) noexcept {
+    Allocator& allocator = record.fields.GetAllocator();
+    Array<Guid> valueIds(allocator);
+    Array<DetachedValue*> boxes(allocator);
+    Array<Guid> referenceIds(allocator);
+    Array<UndoReferenceValue*> references(allocator);
+    for (ActorRegenerationFields& entry : record.fields) {
+        const uint32 total = static_cast<uint32>(entry.values.Size() + entry.references.Size());
+        const ObjectHandle target = remap(user, entry.object);
+        if (target.IsNull() || target == entry.object) {
+            outcome.dropped += total;
+            continue;
+        }
+
+        auto lease = registry.AcquireType(access, target);
+        valueIds.Clear();
+        boxes.Clear();
+        referenceIds.Clear();
+        references.Clear();
+        const bool reserved = lease && valueIds.TryReserve(entry.values.Size()) &&
+                              boxes.TryReserve(entry.values.Size()) &&
+                              referenceIds.TryReserve(entry.references.Size()) &&
+                              references.TryReserve(entry.references.Size());
+        if (!reserved) {
+            ++outcome.lostObjects;
+            Log::Error(LogWorld,
+                       "Engine fields of regenerated object #{Object} in World {World} were not "
+                       "carried from #{Old} ({Error}); it keeps its defaults",
+                       target.slot, world, entry.object.slot,
+                       StringView(ErrorCodeName(lease ? ErrorCode::OutOfMemory : lease.Error())));
+            continue;
+        }
+
+        uint32 dropped = 0;
+        for (usize index = 0; index < entry.values.Size(); ++index) {
+            if (!RegenerationFieldFits(lease.Value(), entry.valueShapes[index])) {
+                ++dropped;
+                continue;
+            }
+
+            static_cast<void>(valueIds.TryPushBack(entry.valueShapes[index].id)); // 예약했다
+            static_cast<void>(boxes.TryPushBack(entry.values[index].Get()));
+        }
+
+        for (usize index = 0; index < entry.references.Size(); ++index) {
+            if (!RegenerationFieldFits(lease.Value(), entry.referenceShapes[index])) {
+                ++dropped;
+                continue;
+            }
+
+            // 묶음의 옛 객체(끝났다)는 새 객체로 — 묶음 게시가 새 대상을 다시 확인한다.
+            static_cast<void>(entry.references[index]->ReplaceTargets(remap, user));
+            static_cast<void>(referenceIds.TryPushBack(entry.referenceShapes[index].id));
+            static_cast<void>(references.TryPushBack(entry.references[index].Get()));
+        }
+
+        outcome.dropped += dropped;
+        if (valueIds.IsEmpty() && referenceIds.IsEmpty()) {
+            continue;
+        }
+
+        const UndoTarget written{target, valueIds.View(), boxes.View(), referenceIds.View(),
+                                 references.View()};
+        if (auto assigned = AssignDetachedValues(registry, access, written); !assigned) {
+            ++outcome.lostObjects;
+            Log::Error(LogWorld,
+                       "Engine fields of regenerated object #{Object} in World {World} were not "
+                       "carried from #{Old} ({Error}); it keeps its defaults",
+                       target.slot, world, entry.object.slot,
+                       StringView(ErrorCodeName(assigned.Error())));
+            continue;
+        }
+
+        outcome.written += static_cast<uint32>(valueIds.Size() + referenceIds.Size());
+    }
+}
+#endif
 
 } // namespace
 
@@ -150,6 +429,13 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
         }
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    if (auto carried = RegenerationCaptureFields(objects_, Access(), actor, record, Name());
+        !carried) {
+        return fail(carried.Error());
+    }
+#endif
+
     return Result<void>::Success();
 }
 
@@ -267,9 +553,9 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     return SpawnActorDeferred(type, params);
 }
 
-Result<void> World::RestoreActorRegeneration(ObjectHandle actor,
-                                             const ActorRegenerationRecord& record,
-                                             ActorRegenerationRemap remap, void* user) noexcept {
+Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerationRecord& record,
+                                             ActorRegenerationRemap remap, void* user,
+                                             ActorRegenerationFieldOutcome* fields) noexcept {
     const ActorRecord* entry = FindActorRecord(actor);
     if (entry == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -282,6 +568,19 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor,
     auto map = [remap, user](ObjectHandle old) noexcept {
         return old.IsNull() ? old : remap(user, old);
     };
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 엔진 필드가 먼저다 — World 기록(owner·켜짐·부착)이 그 뒤에 덮는다(c5b-D3).
+    ActorRegenerationFieldOutcome carried;
+    RegenerationAssignFields(objects_, Access(), record, remap, user, carried, Name());
+    if (fields != nullptr) {
+        fields->written += carried.written;
+        fields->dropped += carried.dropped + record.unrecordedFields;
+        fields->lostObjects += carried.lostObjects;
+    }
+#else
+    static_cast<void>(fields);
+#endif
 
     const ObjectHandle owner = map(record.owner);
     const ObjectHandle instigator = map(record.instigator);

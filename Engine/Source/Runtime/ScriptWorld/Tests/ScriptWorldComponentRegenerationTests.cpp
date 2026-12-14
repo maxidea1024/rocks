@@ -13,6 +13,7 @@
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/World.h>
 
 // 소유 component(`let` 선언 subobject)가 있는 Actor의 reload 시험이다(Docs/Design/ScriptRuntime/
@@ -184,6 +185,10 @@ constexpr Guid SpareId{0, 0xf16};
 constexpr Guid LampId{0, 0xf17};
 constexpr Guid LevelId{0, 0xf18};
 constexpr Guid SeenId{0, 0xf19};
+// Sparks 클래스는 클래스 기본값 레코드가 없어 옮길 엔진 필드(편집 노출)를 모두 옮긴다(28장 32.50절
+// c5b-D2): Actor label·tickSettings·enabled·tags, Component tickSettings·enabled·componentTags.
+constexpr uint32 ActorEngineFields = 4;
+constexpr uint32 ComponentEngineFields = 3;
 
 enum class Revision : uint32 {
     Field,
@@ -514,6 +519,66 @@ TEST(ScriptWorld_RegenerationRebasesComponentClass) {
     REQUIRE(fixture.WriteInt(gear, ValueId, 77));
     REQUIRE(fixture.Tick());
     CHECK(fixture.Int(rig, SeenId) == 77);
+}
+
+// 재생성은 엔진 필드도 옮긴다(28장 32.52절 c5b): Rig의 바꾼 label·Gear의 끈 활성이 새 Rig·새
+// Gear로 옮고, 더한 Spare는 새 기본값(켜짐)이다.
+TEST(ScriptWorld_RegenerationCarriesEngineFields) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    Scene scene;
+    REQUIRE(Populate(fixture, scene));
+    REQUIRE(fixture.world->With<Actor>(
+        scene.rig, [](Actor& actor) noexcept { return actor.SetLabel("Gate"); }));
+    REQUIRE(fixture.world->With<Component>(
+        scene.gear, [](Component& component) noexcept { return component.SetEnabled(false); }));
+
+    REQUIRE(fixture.Request(Revision::Grow));
+    REQUIRE(fixture.Tick());
+    const ScriptSessionReload& result = fixture.session.LastReload();
+    REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
+    CHECK(result.report.regenerated == 1);
+    CHECK(result.report.regenerationFields == ActorEngineFields + ComponentEngineFields);
+    CHECK(result.report.regenerationFieldsDropped == 0);
+    CHECK(!logs.Contains("were not carried"));
+
+    const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
+    REQUIRE(!rig.IsNull() && rig != scene.rig);
+    const ObjectHandle gear = fixture.Declared(rig, GearId);
+    const ObjectHandle spare = fixture.Declared(rig, SpareId);
+    REQUIRE(!gear.IsNull() && !spare.IsNull());
+    auto label = fixture.world->With<Actor>(
+        rig, [](Actor& actor) noexcept { return actor.Label() == StringView("Gate"); });
+    CHECK(label && label.Value());
+    auto gearEnabled = fixture.world->With<Component>(
+        gear, [](Component& component) noexcept { return component.IsEnabled(); });
+    auto spareEnabled = fixture.world->With<Component>(
+        spare, [](Component& component) noexcept { return component.IsEnabled(); });
+    CHECK(gearEnabled && !gearEnabled.Value());
+    CHECK(spareEnabled && spareEnabled.Value());
+}
+
+// 짝이 없는 부분(지운 Gear)의 엔진 필드는 버린 수로 센다(Rig의 것은 옮긴다).
+TEST(ScriptWorld_RegenerationDropsEngineFieldsOfRemovedComponent) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    Scene scene;
+    REQUIRE(Populate(fixture, scene));
+    REQUIRE(fixture.world->With<Component>(
+        scene.gear, [](Component& component) noexcept { return component.SetEnabled(false); }));
+
+    REQUIRE(fixture.Request(Revision::Shrink));
+    REQUIRE(fixture.Tick());
+    const ScriptSessionReload& result = fixture.session.LastReload();
+    REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
+    CHECK(result.report.regenerated == 1);
+    CHECK(result.report.regenerationDroppedParts == 1);
+    CHECK(result.report.regenerationFieldsDropped == ComponentEngineFields);
+    CHECK(!logs.Contains("were not carried"));
 }
 
 } // namespace script_world_component_regeneration_tests_file
