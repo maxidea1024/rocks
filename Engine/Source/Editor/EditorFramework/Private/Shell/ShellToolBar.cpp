@@ -8,6 +8,7 @@
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <ToolElements/ToolBars/ToolBar.h>
@@ -16,8 +17,6 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
-
-#include <initializer_list>
 
 namespace rocks::editor {
 
@@ -45,9 +44,10 @@ constexpr StringView ToolBarSettingsEntry = "LevelToolbarQuickSettings";
 
 ShellToolBar::ShellToolBar(Allocator& allocator, MenuRegistry& registry, ShellLevels& levels,
                            ShellTryout& tryout, ShellAssetBrowsing& assetBrowsing,
-                           SharedPtr<ui::TextShaper> shaper) noexcept
+                           SharedPtr<ui::TextShaper> shaper,
+                           LevelEditorMenuContext menuContext) noexcept
     : allocator_(allocator), registry_(registry), levels_(levels), tryout_(tryout),
-      assetBrowsing_(assetBrowsing), shaper_(Move(shaper)) {
+      assetBrowsing_(assetBrowsing), shaper_(Move(shaper)), menuContext_(menuContext) {
 }
 
 ShellToolBar::~ShellToolBar() noexcept {
@@ -152,6 +152,11 @@ Result<void> ShellToolBar::RegisterEntries() noexcept {
         }
     }
 
+    // Content: Add 콤보와 그 메뉴다(36장 36.3절 16).
+    if (added) {
+        added = RegisterAddEntries();
+    }
+
     // 오른쪽 Settings 콤보다(UE LevelToolbarQuickSettings — 메뉴 항목은 설정 화면 모듈이 더한다).
     if (added) {
         added = registry_.AddEntry(
@@ -180,6 +185,10 @@ Result<void> ShellToolBar::Build(ui::Application& app,
         Result<void> commands = fill_.AddCommands(*levels_.MainFrameCommandList());
         if (commands) {
             commands = fill_.AddCommands(*tryout_.CommandList());
+        }
+
+        if (commands) {
+            commands = fill_.Add(menuContext_);
         }
 
         if (!commands) {

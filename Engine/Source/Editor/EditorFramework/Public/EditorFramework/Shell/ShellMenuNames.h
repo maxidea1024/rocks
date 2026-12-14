@@ -48,4 +48,11 @@ inline constexpr StringView ShellToolBarPlaySection = "Play";
 inline constexpr StringView ShellToolBarSettingsSection = "ProjectSettings";
 inline constexpr StringView ShellToolBarSettingsMenuSection = "ProjectSettingsSection";
 
+// 주 툴바 Add 콤보가 여는 메뉴와 셸 묶음·항목 이름이다(Docs/Design/RocksStrata 36장 36.3절 16 — UE
+// LevelEditor.LevelEditorToolBar.AddQuickMenu·"Content"). 기능 모듈은 이 메뉴에 묶음을 더한다(배치
+// — LevelEditor). 채우기 문맥에는 LevelEditorMenuContext가 있다.
+inline constexpr StringView ShellAddQuickMenuName = "Shell.MainToolBar.AddQuickMenu";
+inline constexpr StringView ShellAddGetContentSection = "GetContent";
+inline constexpr StringView ShellAddImportContentEntry = "ImportContent";
+
 } // namespace rocks::editor

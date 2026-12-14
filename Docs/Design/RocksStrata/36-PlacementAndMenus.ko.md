@@ -166,7 +166,7 @@
     - Add 콤보: `ShellToolBar`가 묶음 `Content`에 하위 메뉴 항목 `AddContent`(글 "Add", 툴팁 "Quickly add to the project.", 아이콘 `Toolbar/AddContent` — `Engine/Content/Editor/Icons/Toolbar/AddContent.svg`, 정육면체와 +, 36.3절 4 아이콘 규칙)를 둔다. 하위 메뉴는 `Shell.MainToolBar.AddQuickMenu`(셸 등록)다. 왼쪽 툴바는 글자를 보이지 않으므로 아이콘과 펼침 표시만 보인다(36.6절 14).
     - Get Content: 셸이 묶음 `GetContent`(제목 "Get Content")에 동작 항목 `ImportContent`(글 "Import Content...", 툴팁 "Import Content into a specified location" — UE 문구)를 둔다. 켜짐은 `ShellAssetBrowsing::CanOpenPathDialog()`다. 누르면 경로 대화상자(폴더 모드, 제목 "Choose a location to import the content into", 기본 폴더 `/Game`)를 열고, OK면 `ShellAssetBrowsing::ImportInto(folder)`다. 실패는 Error 로그와 셸 오류 대화상자 "The content could not be imported into '{Path}' ({Error})."다.
     - `ShellAssetBrowsing::ImportInto(folder)`: `ShowAsset`과 같은 보이기 흐름(걸린 provider가 없으면 대체 보이기 — Content Drawer, 주 provider 자리를 앞에 냄)을 거쳐 주 provider의 `AssetBrowsingProvider::ImportInto(folder)`를 부른다. 오류: 그래도 걸린 것이 없으면 NotReady, provider 오류.
-    - `AssetBrowsingProvider::ImportInto(folder)`(새 순수 가상): Asset Browser 보기가 검색·형식 필터를 풀고 그 폴더로 가서(Navigate) 그 폴더 대상의 파일 열기 대화상자(Import — 22.5절과 같은 흐름)를 연다. 오류: 색인에 없는 폴더 NotFound, 임포트할 수 없는 폴더(`/Engine`·임시 폴더 — `CanImportInto`가 거짓) NotPermitted.
+    - `AssetBrowsingProvider::ImportInto(folder)`(새 순수 가상): Asset Browser 보기가 검색·형식 필터를 풀고 그 폴더로 가서(Navigate) 그 폴더 대상의 파일 열기 대화상자(Import — 22.5절과 같은 흐름)를 연다. 오류: 색인에 없는 폴더 NotFound, 임포트할 수 없는 폴더(`/Engine`·임시 폴더) InvalidArgument, 임포트가 이미 도는 중(`CanImportInto`가 거짓) Busy. 임포트 파일 대화상자 실패는 보기가 자기 오류 대화상자로 알린다(22.5절과 같다).
     - 메뉴 이름·묶음·항목 이름은 `ShellMenuNames.h`의 상수다(`ShellAddQuickMenuName`·`ShellAddGetContentSection`·`ShellAddImportContentEntry`). LevelEditor가 더하는 묶음 이름(`PlaceActors`·`Recent`)은 LevelEditor 상수다.
     - `ShellAssetBrowsing::OpenPathDialog` 헤더 주석의 "폴더 두 번 누르기는 OK"를 지운다(38장 개정 5 — 두 번 누르기는 펼침).
 17. **배치 메뉴(PA3b — STD187 (1)의 Place Actors·Recent, (2) Outliner Place Actor).**
@@ -217,7 +217,7 @@
 - **셸 self-check(PA3a):**
   - 주 툴바에 Add 콤보(`Content` 묶음, Browse Level 뒤)가 있고, Add 메뉴에 Get Content 묶음의 Import Content가 있다.
   - Import Content → 경로 대화상자(폴더 모드, 제목) 캡처 `ImportContentDialog.ppm` → Esc로 닫힘.
-  - `ShellAssetBrowsing::ImportInto`: 모르는 폴더 NotFound, `/Engine` NotPermitted(셸 시험 provider로 EditorTests `ShellAssetBrowsing_ImportInto` — 걸린 것 없음 NotReady·대체 보이기·주 provider로 넘김).
+  - `ShellAssetBrowsing::ImportInto`: 모르는 폴더 NotFound, `/Engine` InvalidArgument(셸 시험 provider로 EditorTests `ShellAssetBrowsing_ImportInto` — 걸린 것 없음 NotReady·대체 보이기·주 provider로 넘김).
   - Tryout 중 `PanelContext::tryout`·`LevelEditorMenuContext::tryout`이 참이다.
 - **화면 확인(직접):** 폴더 메뉴·Add 메뉴·Outliner 메뉴 snapshot을 UE 메뉴 구성과 대조한다.
 

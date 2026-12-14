@@ -81,6 +81,24 @@ Result<void> ShellAssetBrowsing::SelectedAssets(Array<AssetId>& out) noexcept {
 }
 
 Result<void> ShellAssetBrowsing::ShowAsset(AssetId asset) noexcept {
+    AssetBrowsingProvider* target = RevealPrimary();
+    if (target == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return target->ShowAsset(asset);
+}
+
+Result<void> ShellAssetBrowsing::ImportInto(StringView folder) noexcept {
+    AssetBrowsingProvider* target = RevealPrimary();
+    if (target == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return target->ImportInto(folder);
+}
+
+AssetBrowsingProvider* ShellAssetBrowsing::RevealPrimary() noexcept {
     if (entries_.IsEmpty() && fallback_.IsBound()) {
         // 대체 보이기가 브라우저를 열면 그 보기가 provider로 걸린다.
         if (auto revealed = fallback_.Execute(); !revealed) {
@@ -90,7 +108,7 @@ Result<void> ShellAssetBrowsing::ShowAsset(AssetId asset) noexcept {
     }
 
     if (entries_.IsEmpty()) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+        return nullptr;
     }
 
     Entry& primary = *entries_[entries_.Size() - 1];
@@ -104,12 +122,7 @@ Result<void> ShellAssetBrowsing::ShowAsset(AssetId asset) noexcept {
     }
 
     // 앞에 내기가 목록을 바꿨을 수 있다(새 보기가 걸림) — 주 provider를 다시 읽는다.
-    AssetBrowsingProvider* target = Primary();
-    if (target == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    return target->ShowAsset(asset);
+    return Primary();
 }
 
 usize ShellAssetBrowsing::IndexOf(const AssetBrowsingProvider& provider) const noexcept {

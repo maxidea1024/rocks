@@ -18,6 +18,7 @@
 #include <UiCore/OsFileDragOperation.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/SearchBox.h>
 
 // Asset Browser 본체의 임포트 부분이다(Docs/Design/RocksStrata 23.5절 세부 2–5): Import 단추·메뉴의
 // 켜짐, 파일 열기 대화상자 요청(시스템 모달 task — STD59)과 결과, 재임포트, OS 파일 끌어 놓기,
@@ -171,6 +172,40 @@ void AssetBrowserView::OpenImportDialog() noexcept {
     }
 
     RequestFileDialog(AssetBrowserFileDialogPurpose::Import, ImportFolderPath());
+}
+
+Result<void> AssetBrowserView::ImportInto(StringView folderPath) noexcept {
+    RebuildIfStale();
+    const uint32 folder = model_.FindFolderByPath(folderPath);
+    const AssetBrowserFolder* found = model_.Folder(folder);
+    if (found == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (found->pending || !IsAssetBrowserGamePath(found->path.View())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!CanImportInto(found->path.View())) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 모델 폴더 포인터는 이동 너머로 쥐지 않는다 — 경로를 복사한다.
+    String path(allocator_);
+    if (auto copied = path.TryAssign(found->path.View()); !copied) {
+        return copied;
+    }
+
+    // 검색을 비우고 그 폴더로 간 뒤(Show in Folder와 같다) 그 폴더 대상으로 연다.
+    query_.Clear();
+    if (auto cleared = search_->SetText(StringView()); !cleared) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser could not clear the search ({Error})",
+                     ErrorCodeName(cleared.Error()));
+    }
+
+    Navigate(folder, true);
+    RequestFileDialog(AssetBrowserFileDialogPurpose::Import, path.View());
+    return Result<void>::Success();
 }
 
 void AssetBrowserView::ReimportSelection() noexcept {
