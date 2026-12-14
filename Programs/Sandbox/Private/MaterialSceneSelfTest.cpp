@@ -12,6 +12,7 @@
 #include "MaterialSceneSubsurfaceBurley.h"
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
+#include "MaterialSceneShadowCache.h"
 #include "MaterialSceneViewModes.h"
 #include "MaterialSceneViewportTarget.h"
 #include "SceneLaneSelfTest.h"
@@ -6155,6 +6156,244 @@ void RunViewModeScene(graphics::Device& device, Allocator& allocator,
         if (!ok) {
             break;
         }
+    }
+
+    close();
+}
+
+// 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a)다: 수신 벽(정적), 정적 상자 A(spot 근처 — point
+// 영향 밖), Movable 상자 B, 그림자 spot·point를 프레임 다섯으로 그린다(추가, 변경 없음, B 이동, A
+// 이동, 변경 없음). cacheEnabled가 거짓이면 캐시를 끈 렌더러다. 프레임마다 표시 텍스처와 그림자
+// atlas를 읽는다.
+constexpr render::RenderSceneId ShadowCacheSceneId{18, 1, 0};
+const Vec3d ShadowCacheSceneWall(600.0, 0.0, 0.0);
+constexpr double ShadowCacheSceneWallScale = 6.0;
+const Vec3d ShadowCacheSceneStaticBox(450.0, -60.0, -50.0);
+const Vec3d ShadowCacheSceneStaticBoxMoved(450.0, -60.0, -10.0);
+const Vec3d ShadowCacheSceneMovableBox(450.0, 60.0, -50.0);
+const Vec3d ShadowCacheSceneMovableBoxMoved(450.0, 90.0, -50.0);
+const Vec3d ShadowCacheSceneSpot(250.0, -60.0, 0.0);
+const Vec3d ShadowCacheScenePoint(250.0, 420.0, 0.0);
+constexpr double ShadowCacheSceneSpotRadius = 900.0;
+constexpr double ShadowCacheScenePointRadius = 300.0;
+constexpr float ShadowCacheSceneSpotCosOuter = 0.7f;
+constexpr float ShadowCacheSceneSpotInvConeDifference = 10.0f;
+constexpr double ShadowCacheSceneLightLevel = 20.0;
+
+void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
+                         render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                         render::ShaderSet& projectShaders,
+                         const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                         const MaterialMesh& cube, const MaterialMesh& plane, bool cacheEnabled,
+                         Array<render::RenderHandle>& removals,
+                         ShadowCacheSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.cacheEnabled = cacheEnabled;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    desc.shadows.cache.cacheWholeScene = cacheEnabled;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene SC renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    const render::RenderMaterialId noMaterial{};
+    const auto instance = [&](uint32 index, uint32 mesh, const Mat4d& localToWorld,
+                              const Vec3d& position, uint32 extraFlags) noexcept {
+        render::RenderInstanceAdd add;
+        add.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        add.desc.mesh = meshAdds[mesh].id;
+        add.desc.localToWorld = localToWorld;
+        add.desc.actorWorldPosition = position;
+        add.desc.flags =
+            render::RenderInstanceVisible | render::RenderInstanceCastShadow | extraFlags;
+        add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&noMaterial, 1);
+        return add;
+    };
+    // 벽은 앞면이 카메라를 본다(Rotator(90, 0, 0) — 장면 D와 같다).
+    const render::RenderInstanceAdd instances[] = {
+        instance(0, 1,
+                 Mat4d::Scale(Vec3d(ShadowCacheSceneWallScale, ShadowCacheSceneWallScale,
+                                    ShadowCacheSceneWallScale)) *
+                     MakeRotation(Rotator<double>(90.0, 0.0, 0.0).ToQuaternion()) *
+                     Mat4d::Translation(ShadowCacheSceneWall),
+                 ShadowCacheSceneWall, 0u),
+        instance(1, 0, Mat4d::Translation(ShadowCacheSceneStaticBox), ShadowCacheSceneStaticBox,
+                 0u),
+        instance(2, 0, Mat4d::Translation(ShadowCacheSceneMovableBox), ShadowCacheSceneMovableBox,
+                 render::RenderInstanceMovable)};
+    render::RenderLightDesc spot;
+    spot.kind = render::RenderLightKind::Spot;
+    spot.position = ShadowCacheSceneSpot;
+    // direction은 광원 쪽을 가리킨다(UE light direction — 장면 E spot과 같다): +X 벽을 비춘다.
+    spot.direction = Vec3d(-1.0, 0.0, 0.0);
+    spot.tangent = Vec3d(0.0, 0.0, 1.0);
+    spot.color =
+        Vec3d(ShadowCacheSceneLightLevel, ShadowCacheSceneLightLevel, ShadowCacheSceneLightLevel);
+    spot.attenuationRadius = ShadowCacheSceneSpotRadius;
+    spot.cosOuterCone = ShadowCacheSceneSpotCosOuter;
+    spot.invCosConeDifference = ShadowCacheSceneSpotInvConeDifference;
+    spot.castShadows = true;
+    render::RenderLightDesc point = spot;
+    point.kind = render::RenderLightKind::Point;
+    point.position = ShadowCacheScenePoint;
+    point.attenuationRadius = ShadowCacheScenePointRadius;
+    point.cosOuterCone = render::RenderPointLightCosOuterCone;
+    point.invCosConeDifference = render::RenderPointLightInvCosConeDifference;
+    const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, spot},
+                                             {render::RenderLightId{SlotHandle{1, 1}}, point}};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = out.size;
+    view.bufferSize = out.size;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    out.frames.Clear();
+    for (uint32 step = 0; step < ShadowCacheSceneFrames; ++step) {
+        if (!out.frames.TryPushBack(ShadowCacheSceneReadback::Frame(allocator))) {
+            Check(false, "scene SC reserves its frame readbacks");
+            close();
+            return;
+        }
+    }
+
+    for (uint32 step = 0; step < ShadowCacheSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = ShadowCacheSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        render::RenderInstanceTransform moved;
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, 3);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 2);
+        } else if (step == 2 || step == 3) {
+            const bool movable = step == 2;
+            const Vec3d to =
+                movable ? ShadowCacheSceneMovableBoxMoved : ShadowCacheSceneStaticBoxMoved;
+            moved.id = instances[movable ? 2 : 1].id;
+            moved.localToWorld = Mat4d::Translation(to);
+            moved.actorWorldPosition = to;
+            packet.changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[2] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, ShadowCacheSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, ShadowCacheSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1 && !outputs[0].shadowAtlas.IsNull();
+            Check(ok, "scene SC applies, uploads and adds the scene passes with a shadow atlas");
+            if (ok) {
+                const render::GraphTexture textures[] = {outputs[0].displayColor,
+                                                         outputs[0].shadowAtlas};
+                for (uint32 index = 0; ok && index < 2; ++index) {
+                    auto handle = graph.ExportTexture(textures[index]);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene SC display and shadow atlas export");
+                out.frames[step].kinds.Clear();
+                out.frames[step].modes.Clear();
+                const Span<const render::ShadowCacheMode> modes = gpu.LastFrameShadowCacheModes();
+                const Span<const render::ShadowViewSetup> setups = renderer.Shadows().views.View();
+                for (usize index = 0; ok && index < setups.Size() && index < modes.Size();
+                     ++index) {
+                    ok = out.frames[step].kinds.TryPushBack(
+                             static_cast<uint8>(setups[index].kind)) &&
+                         out.frames[step].modes.TryPushBack(static_cast<uint8>(modes[index]));
+                }
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene SC graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene SC frame");
+        if (ok) {
+            const usize displayBytes = static_cast<usize>(SceneSize) * SceneSize * 4;
+            const usize atlasSize = renderer.Shadows().atlas.size;
+            const usize atlasBytes =
+                atlasSize * atlasSize *
+                graphics::GetPixelFormatInfo(render::RendererShadowAtlasFormat).blockBytes;
+            ok = ReadExported(device, handles, exported[0], displayBytes,
+                              out.frames[step].display) &&
+                 ReadExported(device, handles, exported[1], atlasBytes, out.frames[step].atlas);
+            Check(ok, "scene SC outputs read back");
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+
+        out.present = step + 1 == ShadowCacheSceneFrames;
     }
 
     close();
@@ -13788,6 +14027,21 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                  *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                  content, cube, removals, viewModeRun);
                 CheckViewModeScene(viewModeRun, &Check);
+            }
+
+            // 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a): 캐시 켬·끔 run의 atlas·화면이 같다.
+            if (meshes && testContent) {
+                ShadowCacheSceneReadback cachedRun(allocator);
+                ShadowCacheSceneReadback uncachedRun(allocator);
+                ShadowCacheSceneReadback* const shadowRuns[] = {&cachedRun, &uncachedRun};
+                for (ShadowCacheSceneReadback* shadowRun : shadowRuns) {
+                    RunShadowCacheScene(device, allocator, handles, *resources.Shaders(),
+                                        *resources.ProjectShaders(),
+                                        cooked.Host().SharedConstantSlots(), content, cube, plane,
+                                        shadowRun == &cachedRun, removals, *shadowRun);
+                }
+
+                CheckShadowCacheScene(cachedRun, uncachedRun, &Check);
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).

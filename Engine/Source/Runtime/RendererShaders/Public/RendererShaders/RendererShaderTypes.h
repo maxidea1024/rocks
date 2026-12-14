@@ -289,6 +289,10 @@ inline constexpr uint32 SkyAerialPerspectiveGroupSide = 4;
 ROCKS_SHADER_TYPE_NAME(ShadowDepthPixelType, "ShadowDepthPixel");
 ROCKS_SHADER_TYPE_NAME(ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(ShadowDepthLinearPixelType, "ShadowDepthLinearPixel");
+// 그림자 캐시 복사 PS(43.5c절 BW3a, 원문 /Engine/Private/Shadow/ShadowCacheCopy.rsf — 엔진 타입, 두
+// 경로): FullscreenTriangleVertex와 짝, 파라미터 ShadowCacheCopy(루트
+// 상수)·ShadowCacheCopyResources, 출력은 atlas 타일의 SV_Depth다.
+ROCKS_SHADER_TYPE_NAME(ShadowCacheCopyPixelType, "ShadowCacheCopyPixel");
 // 엔진 타입(머티리얼 없음, 정점 입력 축만)이다.
 ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");
