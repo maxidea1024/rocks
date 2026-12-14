@@ -1033,16 +1033,20 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
     // height fog view 상수(28.2절 RS5a·28.8절 RS5g — 방향성 광원은 HeightFogSunOf)다.
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
-    result.fog = fog.present;
+    // Unlit·Wireframe 보기 모드는 안개·대기를 그리지 않는다(42.5a절 RN6a — UE Fog·Atmosphere show
+    // flag 끔).
+    const bool fogDrawn = fog.present && result.view.lighting;
+    result.fog = fogDrawn;
     result.fogConstants = NoHeightFogConstants();
-    if (fog.present) {
+    if (fogDrawn) {
         result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z,
                                                         HeightFogSunOf(scene.Lights()),
                                                         HeightFogAtmosphereOf(scene.Lights()));
     }
 
     // 볼륨 안개(40.5b절 VF2 — UE ShouldRenderVolumetricFog·SetupVolumetricFogGlobalData)다.
-    result.volumetricFog = ComputeVolumetricFogView(fog, volumetricFog_, result.view);
+    result.volumetricFog =
+        fogDrawn ? ComputeVolumetricFogView(fog, volumetricFog_, result.view) : VolumetricFogView{};
     ApplyVolumetricFogConstants(fog, volumetricFog_, result.volumetricFog,
                                 scene.Lights().SkyLight().volumetricScatteringIntensity,
                                 result.fogConstants);
@@ -1050,7 +1054,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 표가 고른다)다.
     const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
     result.skyAtmosphere = atmosphere.present;
-    result.skyAtmosphereMainPass = atmosphere.present && atmosphere.renderInMainPass;
+    result.skyAtmosphereMainPass =
+        atmosphere.present && atmosphere.renderInMainPass && result.view.lighting;
     result.skyAtmosphereView = SkyAtmosphereViewData{};
     result.skyAtmosphereConstants = SkyAtmosphereConstants{};
     if (atmosphere.present) {

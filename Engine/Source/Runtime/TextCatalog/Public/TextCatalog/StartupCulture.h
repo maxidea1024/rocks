@@ -90,9 +90,10 @@ struct StartupCultureRequest {
 //
 // - 명령줄(명시 요청): 빈 값·두 번·SetCulture의 모든 실패는 Error 로그와 그 오류다(시작 실패).
 // - 설정·OS(플레이어 환경): 태그 문법이 틀리거나 너무 김(확장형이 MaxCultureTagBytes를 넘음
-//   포함), CLDR 표에 없는 언어, SetCulture의 NotFound는 Warning 뒤 다음이다. 그 밖의 SetCulture
-//   실패(catalog 문제 — AlreadyExists, 대소문자만 다른 폴더 InvalidArgument, IO, 한도, 할당 실패)는
-//   다음 언어에서도 되풀이되므로 Error 로그와 그 오류다.
+//   포함), CLDR 표에 없는 언어, SetCulture의 NotFound는 로그 뒤 다음이다 — OS 목록의 표에 없는
+//   언어·NotFound는 게임이 그 언어를 내지 않은 것이 정상이라 Info, 나머지는 Warning. 그 밖의
+//   SetCulture 실패(catalog 문제 — AlreadyExists, 대소문자만 다른 폴더 InvalidArgument, IO, 한도,
+//   할당 실패)는 다음 언어에서도 되풀이되므로 Error 로그와 그 오류다.
 // - 원문: SetCulture("en")이다. 그 실패도 Error 로그와 그 오류다.
 //
 // 사용 예(엔진 부트):

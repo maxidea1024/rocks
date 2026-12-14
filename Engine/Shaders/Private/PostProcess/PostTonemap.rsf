@@ -45,6 +45,9 @@ float PostTriangularGrain(float2 grainUv) {
     return grainSign - grainSign * sqrt(saturate(1.0 - abs(signedGrain)));
 }
 
+// gamma만 tone map의 지수(UE 1 / DisplayGamma 2.2)다.
+static const float PostGammaOnlyExponent = 1.0 / 2.2;
+
 float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     const int2 local = int2(position.xy) - PostTonemap.rect.zw;
     const int2 rectMin = PostTonemap.rect.xy;
@@ -53,6 +56,13 @@ float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : 
     const float exposure = Exposure.Load(int3(0, 0, 0)).x;
     const float exposureScale = PostTonemap.outputScale.w * exposure;
     float3 scene = SceneColor.Load(int3(texel, 0)).rgb;
+    // gamma만(Renderer 42.5a절 RN6a — UE PostProcessTonemap.usf bGammaOnly): pow(색 × (1/노출 전 배율), 1/2.2)이고
+    // 노출은 1이다. sRGB 표시 대상에는 그 값을 선형으로 되돌려 써서 저장 byte가 UE 화면 값과 같다.
+    if (PostTonemap.bloom.w > 0.5) {
+        const float3 gammaColor = pow(max(scene * PostTonemap.outputScale.w, 0.0), PostGammaOnlyExponent);
+        return float4(PostTonemap.vignette.w > 0.5 ? gammaColor : SrgbToLinear(saturate(gammaColor)), 1.0);
+    }
+
     if (PostTonemap.finish.x > 0.0) {
         scene = PostSharpen(scene, texel, rectMin, rectMax, exposureScale);
     }

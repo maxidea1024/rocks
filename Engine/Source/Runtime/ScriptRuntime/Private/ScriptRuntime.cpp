@@ -173,6 +173,27 @@ Result<uint32> ScriptRuntime::DefineHostEvent(const ScriptHostEventDesc& desc) n
     return host_.DefineHostEvent(desc);
 }
 
+Result<void> ScriptRuntime::VisitCapturedRefValues(sparks::VmSession::RefVisitor visit,
+                                                   void* context) const noexcept {
+    if (visit == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
+        if (!record || !record->captured) {
+            continue;
+        }
+
+        if (auto visited =
+                sparks::VmSession::VisitInitialRefValues(record->initial, visit, context);
+            !visited) {
+            return visited;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ScriptRuntime::DefineHostFunction(const ScriptHostFunctionDesc& desc) noexcept {
     // 링크가 정의를 본다(29.18절 b-D6 — DefineHostEvent와 같은 시점 규칙).
     if (!modules_.IsEmpty()) {

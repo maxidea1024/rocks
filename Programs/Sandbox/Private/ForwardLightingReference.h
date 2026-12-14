@@ -203,6 +203,11 @@ double ReferenceSubsurfaceOpticalDepth(double stored, double receiver, double ex
 // 작업 색 공간(Rec.709) 휘도다(셰이더 ColorSpaces.rsh Luminance — UE LuminanceFactors).
 double ReferenceLuminance(const rocks::Vec3d& linearRgb) noexcept;
 
+// Unlit 보기 모드의 선형 색이다(셰이더 Common/ViewMode.rsh ViewModeUnlitColor + emissive — UE
+// BasePassPixelShader.usf UnlitViewmodeMask): 확산 색 + 0.45·F0 + emissive, Unlit shading model은
+// emissive만이다.
+rocks::Vec3d ReferenceUnlitViewColor(const ReferenceSurface& surface) noexcept;
+
 // 단위 벡터의 팔면체 코드([0, 1]² — 셰이더 EncodeOctahedral × 0.5 + 0.5)와 그 해독(셰이더
 // DecodeOctahedral(코드 × 2 − 1))이다(32.10절 RS9b5a Eye IrisPlaneNormal).
 rocks::Vec2d ReferenceOctahedralCode(const rocks::Vec3d& unit) noexcept;

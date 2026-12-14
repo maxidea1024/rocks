@@ -44,7 +44,8 @@ struct EngineHostOptions {
     const char* configPath = nullptr;
     // trace 파일 경로다(`--trace-file <path>`, trace.file 명령과 같다). null이면 열지 않는다.
     const char* traceFile = nullptr;
-    // 명령줄 `--set=<target>=<value>`·`--trace=<목록>` 인자다(나온 순서). 실행 동안 빌린다.
+    // 명령줄 `--set=<target>=<value>`·`--trace=<목록>`·`--culture=<태그>` 인자다(나온 순서). 실행
+    // 동안 빌린다.
     rocks::Span<const rocks::StringView> arguments{};
     // 시험용: 0이 아니면 이 번째 PumpEvents에서 launch::RequestTermination()을 부른다(Ctrl-C
     // 처리기가 남기는 것과 같은 표시). 종료 요청 다리가 그 표시를 보고 정상 종료로 잇는지 확인한다.
