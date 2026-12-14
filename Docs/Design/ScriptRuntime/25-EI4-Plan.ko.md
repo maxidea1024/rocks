@@ -887,3 +887,21 @@ c-D7을 구현 기준으로 정한다.
   - 컴파일러 reader 왕복: 대소문자 무시 찾기, 타입, 뺀 에셋은 없음.
   - 빈 노출 표는 빈 절이다.
 - **확인:** SparksDictionaryExport 5 — 통과.
+
+### 29.37 EI4c5c 구현(개정 224)
+
+29.34절 c5-D6대로 구현했다. EI4c5가 끝났다.
+
+- **컴파일러:**
+  - `TypeFacts::IsDerived`를 TypeChecker에서 TypeFacts로 옮겼다(TypeChecker는 위임한다). 심볼 사이 base 사슬 판정 `SymbolDerives`를 따로 두었다.
+  - `TypeFacts::AssetFits(asset, expected)`: 기대 타입이 `Soft<T>`면 T를 본다. 기대 타입이 정해지지 않았으면(NoType) 맞다고 본다. 아니면 에셋 심볼이 T의 심볼에서 파생일 때만 맞다. c5-D4 대조(`CheckAssetLiteral`)도 이 판정을 쓴다.
+  - 스펙의 공개 질의 `AssetFits(module, call, index)`는 `Compilation::AssetTypeFits(expected, typeName)`으로 바꿨다. 사전 타입 이름을 EngineType 심볼에서 찾고(선형) 위 판정을 부른다. schema에 없는 이름은 맞지 않는다. 언어 서버는 호출의 `ExpressionType`을 기대 타입으로 넘긴다.
+  - `Compilation::LiteralCallKind`가 `Asset`을 `LiteralKind::Asset`으로 낸다.
+- **언어 서버:**
+  - `LspCompletionSource::Asset`을 더했다. 항목 `detail`은 대표 타입 이름이다.
+  - `LspAddAssetPaths`가 사전 `assets` 경로를 접두로 거르고, 타입 판정은 타입 이름마다 한 번만 한다. Asset 자리에서는 이름 사전 순회를 하지 않는다. 사전에 `assets` 절이 없으면 후보가 없다.
+  - `T?`는 호출의 기대 타입이 이미 `T`라 따로 풀지 않는다. 기대 타입이 에셋이 아닌 자리(`let n: int = Asset(...)`)는 호출 타입이 정해지지 않아 전부를 낸다. 컴파일 진단이 그 자리를 따로 알린다.
+- **시험:**
+  - `SparksLsp_LiteralCompletionGolden`의 옛 `Asset` 자리(빈 후보)를 여섯 자리로 바꿨다: `Soft<SoundAsset>`, `DataAsset`과 대소문자 다른 접두, `DataAsset?`, 기대 타입 없음, 스크립트 파생 클래스(조상 에셋은 맞지 않음), 에셋 아닌 기대 타입.
+  - `SparksLsp_LiteralCompletionWithoutSection`에 사전 `assets` 절이 없는 Asset 자리를 더했다.
+- **확인:** SparksLsp 29, Sparks 417 — 통과.

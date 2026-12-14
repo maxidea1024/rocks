@@ -152,6 +152,15 @@ public:
     // 사용 예: 언어 서버의 리터럴 인자 자동완성(Docs/Design/SparksTools.ko.md 11.6절).
     bool LiteralCallKind(uint32 module, uint32 call, LiteralKind& kind) const noexcept;
 
+    // 사전 에셋의 대표 타입 이름 typeName(binding schema 이름)이 `Asset(...)` 호출 식의 타입
+    // expected(ExpressionType — 에셋 `T` 또는 `Soft<T>`)에 맞는지다(ScriptRuntime 25장 29.34절
+    // c5-D4· c5-D6 — 대조 S0434와 같은 판정, 파생은 binding schema base 사슬). expected가
+    // NoType(기대 타입 없음)이면 참이고, schema에 없는 이름은 거짓이다. 엔진 타입을 이름으로
+    // 찾으므로 심볼 수에 비례한다(부르는 쪽이 이름마다 한 번 묻는다). 사용 예(언어 서버 자동완성):
+    //   const uint32 expected = compilation.ExpressionType(module, call);
+    //   bool fits = compilation.AssetTypeFits(expected, dictionary.AssetTypeAt(index));
+    bool AssetTypeFits(uint32 expected, StringView typeName) const noexcept;
+
     // module의 이름 문자열 node(검증 리터럴 `Tag`의 인자)가 사전 redirect로 받은 옛 이름이면 대상
     // 이름(사전 글자 — 컴파일이 사는 동안 유효), 아니면 빈 view다(h-D3). IR 내림과 언어 서버의
     // redirect 수정(h3-D3)이 쓴다.

@@ -269,15 +269,16 @@ void TypeChecker::CheckAssetLiteral(const CheckContext& context, uint32 nameNode
         return;
     }
 
-    // 사전의 대표 타입이 기대 타입의 파생이어야 한다(binding schema base 사슬). schema에 없는
-    // 이름(노출되지 않은 타입)은 파생이 아니다.
+    // 사전의 대표 타입이 기대 타입의 파생이어야 한다(binding schema base 사슬 — 언어 서버 후보와
+    // 같은 TypeFacts::AssetFits). schema에 없는 이름(노출되지 않은 타입)은 파생이 아니다.
     const StringView typeName = dictionary->AssetTypeAt(index);
-    const uint32 symbol = binder_.FindName(SpaceKey(NameSpaceKind::Engine, 0), typeName);
-    const uint32 actual = symbol == NoSymbol || symbol == AmbiguousSymbol ||
-                                  compilation_.symbols_[symbol].kind != SymbolKind::EngineType
-                              ? NoType
-                              : TypeOfSymbol(symbol);
-    if (actual != NoType && IsDerived(actual, wanted)) {
+    uint32 symbol = binder_.FindName(SpaceKey(NameSpaceKind::Engine, 0), typeName);
+    if (symbol == AmbiguousSymbol ||
+        (symbol != NoSymbol && compilation_.symbols_[symbol].kind != SymbolKind::EngineType)) {
+        symbol = NoSymbol;
+    }
+
+    if (TypeFacts(compilation_).AssetFits(symbol, type)) {
         return;
     }
 
@@ -376,7 +377,32 @@ bool Compilation::LiteralCallKind(uint32 module, uint32 call, LiteralKind& kind)
         }
     }
 
-    return false; // Asset·Row·Loc
+    // `Asset`은 경로 사전이다(29.34절 c5-D6 — 대조 문구 표 LiteralKindTexts 밖).
+    if (entry.name == "Asset") {
+        kind = LiteralKind::Asset;
+        return true;
+    }
+
+    return false; // Row·Loc
+}
+
+bool Compilation::AssetTypeFits(uint32 expected, StringView typeName) const noexcept {
+    if (expected == NoType) {
+        return true;
+    }
+
+    if (expected >= types_.Size()) {
+        return false;
+    }
+
+    uint32 asset = NoSymbol;
+    for (uint32 symbol = 0; symbol < symbols_.Size() && asset == NoSymbol; ++symbol) {
+        if (symbols_[symbol].kind == SymbolKind::EngineType && symbols_[symbol].name == typeName) {
+            asset = symbol;
+        }
+    }
+
+    return detail::TypeFacts(*this).AssetFits(asset, expected);
 }
 
 } // namespace rocks::sparks
