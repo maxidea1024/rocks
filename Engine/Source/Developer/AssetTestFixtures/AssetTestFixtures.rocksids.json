@@ -3230,6 +3230,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::TestSoftDefaultPart::index",
+      "id": "159be591d1864b5fb6607eb911e97a36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::TestSoftDefaultPart::target",
+      "id": "7bbb395b725d4bcd810bf6f03aa44a47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::ValidatedAsset::range",
       "id": "eb2a6b1e764d48678da29edf179909a1",
       "aliases": [],
@@ -3960,6 +3974,13 @@
       "kind": "type",
       "name": "rocks::asset_fixture::TestScratch",
       "id": "b805288b2aab4857a766f61c932dc677",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::TestSoftDefaultPart",
+      "id": "b3b71c1ea4d34e2e815fbd02fc69d04e",
       "aliases": [],
       "retired": false
     },
