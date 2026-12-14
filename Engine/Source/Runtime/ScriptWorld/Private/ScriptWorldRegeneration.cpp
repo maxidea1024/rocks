@@ -41,8 +41,8 @@ void ScriptWorldRegeneration::SetWorld(World* world) noexcept {
     records_.Clear();
 }
 
-const ActorRegenerationRecord* ScriptWorldRegeneration::Find(ObjectHandle old) const noexcept {
-    for (const ActorRegenerationRecord& record : records_) {
+ActorRegenerationRecord* ScriptWorldRegeneration::Find(ObjectHandle old) noexcept {
+    for (ActorRegenerationRecord& record : records_) {
         if (record.actor == old) {
             return &record;
         }
@@ -104,8 +104,9 @@ Result<ObjectHandle> ScriptWorldRegeneration::Spawn(ObjectHandle old) noexcept {
 }
 
 Result<void> ScriptWorldRegeneration::Restore(ObjectHandle old, ObjectHandle fresh,
-                                              Span<const ScriptRegenerationPair> pairs) noexcept {
-    const ActorRegenerationRecord* record = Find(old);
+                                              Span<const ScriptRegenerationPair> pairs,
+                                              ScriptRegenerationRestoreReport& report) noexcept {
+    ActorRegenerationRecord* record = Find(old);
     if (world_ == nullptr || record == nullptr) {
         return Result<void>::Failure(world_ == nullptr ? ErrorCode::WrongContext
                                                        : ErrorCode::NotFound);
@@ -128,7 +129,13 @@ Result<void> ScriptWorldRegeneration::Restore(ObjectHandle old, ObjectHandle fre
     }
 
     WorldRegenerationTable table{moves.View()};
-    return world_->RestoreActorRegeneration(fresh, *record, &WorldRegenerationRemap, &table);
+    ActorRegenerationFieldOutcome fields;
+    auto restored =
+        world_->RestoreActorRegeneration(fresh, *record, &WorldRegenerationRemap, &table, &fields);
+    report.fields += fields.written;
+    report.droppedFields += fields.dropped;
+    report.lostFields += fields.lost;
+    return restored;
 }
 
 Result<void> ScriptWorldRegeneration::Finish(ObjectHandle fresh) noexcept {

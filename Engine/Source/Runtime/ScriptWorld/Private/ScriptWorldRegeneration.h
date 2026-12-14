@@ -24,14 +24,15 @@ public:
     Result<void> End(Span<const ObjectHandle> objects) noexcept override;
     Result<ObjectHandle> Spawn(ObjectHandle old) noexcept override;
     Result<void> Restore(ObjectHandle old, ObjectHandle fresh,
-                         Span<const ScriptRegenerationPair> pairs) noexcept override;
+                         Span<const ScriptRegenerationPair> pairs,
+                         ScriptRegenerationRestoreReport& report) noexcept override;
     Result<void> Finish(ObjectHandle fresh) noexcept override;
     void Discard(ObjectHandle fresh) noexcept override;
     void Reset() noexcept override;
 
 private:
     // 옛 Actor의 기록이다(없으면 null).
-    const ActorRegenerationRecord* Find(ObjectHandle old) const noexcept;
+    ActorRegenerationRecord* Find(ObjectHandle old) noexcept;
 
     Allocator* allocator_;
     World* world_ = nullptr;

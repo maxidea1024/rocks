@@ -34,6 +34,10 @@ inline constexpr StringView TextCatalogWaiversStem = "Waivers";
 // (`text-check --strict`)은 이 state의 확정 항목을 받지 않는다.
 inline constexpr StringView TextCatalogStateNeedsReview = "needs-review";
 
+// 확정한 항목의 state(번역함·검토함)다(7.2절 — text-accept가 translated를 쓴다).
+inline constexpr StringView TextCatalogStateTranslated = "translated";
+inline constexpr StringView TextCatalogStateReviewed = "reviewed";
+
 // 지원하는 번역 파일 판(`format`)이다.
 inline constexpr int64 TextCatalogFileFormat = 1;
 

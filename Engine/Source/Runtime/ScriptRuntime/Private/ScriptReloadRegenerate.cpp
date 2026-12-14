@@ -398,14 +398,24 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
         CarryRegenerationParts(item, pairs, values, dropped);
     }
 
-    // 엔진 상태(owner·부착 등)를 되쓴다. 실패한 객체는 버리고 쌍에서 뺀다.
+    // 엔진 상태(엔진 필드·owner·부착 등)를 되쓴다. 실패한 객체는 버리고 쌍에서 뺀다. 필드 수는 생성
+    // 끝에 센다 — 잃은 새 객체에 쓴 필드는 잃은 수다(32.56절 c5b2-D3).
+    ScriptRegenerationRestoreReport restoredFields;
+    const auto countFields = [&restoredFields](const detail::ScriptRegenerationItem& item,
+                                               bool made) noexcept {
+        restoredFields.fields += made ? item.fields.fields : 0;
+        restoredFields.droppedFields += item.fields.droppedFields;
+        restoredFields.lostFields += item.fields.lostFields + (made ? 0 : item.fields.fields);
+    };
     for (detail::ScriptRegenerationItem& item : work.items) {
         if (item.fresh.IsNull()) {
             continue;
         }
 
-        if (auto restored = regenerationHandler_->Restore(item.old, item.fresh, pairs.View());
+        if (auto restored =
+                regenerationHandler_->Restore(item.old, item.fresh, pairs.View(), item.fields);
             !restored) {
+            countFields(item, false);
             lose(item, "restoring its engine state", restored.Error(), true);
         }
     }
@@ -507,10 +517,12 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
         }
 
         if (auto finished = regenerationHandler_->Finish(item.fresh); !finished) {
+            countFields(item, false);
             lose(item, "finishing the new object", finished.Error(), false);
             continue;
         }
 
+        countFields(item, true);
         ++made;
         carried += parts;
     }
@@ -524,6 +536,9 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
         report->regenerationValues = values;
         report->regeneratedParts = carried;
         report->regenerationDroppedParts = dropped;
+        report->regenerationFields = restoredFields.fields;
+        report->regenerationFieldsDropped = restoredFields.droppedFields;
+        report->regenerationFieldsLost = restoredFields.lostFields;
         return;
     }
 

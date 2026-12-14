@@ -25,6 +25,7 @@
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Common/ViewMode.rsh"
 
 // UE 물가 페이드 배율(saturate(DeltaDepth × 0.02))이다.
 static const float WaterShoreFadeScale = 0.02;
@@ -46,7 +47,8 @@ float4 SingleLayerWaterCompositePixel(float4 svPosition : SV_Position) : SV_Targ
     const GBufferData gbuffer =
         DecodeGBuffer(gbufferA.Load(pixel), encodedB, gbufferC.Load(pixel), float4(0.0, 0.0, 0.0, 0.0));
     const SurfaceAttributes surface = GBufferSurfaceAttributes(gbuffer);
-    const ShadingParameters shading = MakeShadingParameters(surface);
+    // 보기 모드 재정의(42.5b절 RN6b)를 건 값이다.
+    const ShadingParameters shading = MakeViewShadingParameters(surface);
     const float roughness = saturate(surface.roughness);
     // 픽셀 중심 → translated world(카메라 원점)이다.
     const float2 viewUv = (svPosition.xy - viewRectMin) * invRenderSize;

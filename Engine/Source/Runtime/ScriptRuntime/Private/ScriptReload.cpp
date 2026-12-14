@@ -131,6 +131,15 @@ void ReloadLogRegeneration(const ScriptReloadReport& report) noexcept {
                   "({Dropped} dropped)",
                   report.regeneratedParts, report.regenerationDroppedParts);
     }
+
+    if (report.regenerationFields != 0 || report.regenerationFieldsDropped != 0 ||
+        report.regenerationFieldsLost != 0) {
+        Log::Info(LogScriptReload,
+                  "Sparks reload carried {Fields} engine fields to the regenerated objects "
+                  "({Dropped} dropped, {Lost} lost)",
+                  report.regenerationFields, report.regenerationFieldsDropped,
+                  report.regenerationFieldsLost);
+    }
 }
 
 void ReloadAddReport(ScriptReloadReport& total, const ScriptReloadReport& part) noexcept {
@@ -163,6 +172,9 @@ void ReloadAddReport(ScriptReloadReport& total, const ScriptReloadReport& part) 
     total.regenerationLost += part.regenerationLost;
     total.regeneratedParts += part.regeneratedParts;
     total.regenerationDroppedParts += part.regenerationDroppedParts;
+    total.regenerationFields += part.regenerationFields;
+    total.regenerationFieldsDropped += part.regenerationFieldsDropped;
+    total.regenerationFieldsLost += part.regenerationFieldsLost;
     sparks::VmRestoreReport& values = total.regenerationValues;
     values.moved += part.regenerationValues.moved;
     values.converted += part.regenerationValues.converted;

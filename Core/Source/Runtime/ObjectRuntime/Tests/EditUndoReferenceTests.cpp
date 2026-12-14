@@ -56,6 +56,31 @@ public:
     usize firstValues = 0;
 };
 
+// OnUndoApplied 안에서 AssignDetachedValues를 불러 결과를 남긴다(적용 중 Busy).
+class NestedAssigner final : public EditObserver {
+public:
+    void OnBeforeEdit(const EditBatch&) noexcept override {
+    }
+
+    void OnAfterEdit(const EditBatch&) noexcept override {
+    }
+
+    void OnEditCancelled(const EditBatch&) noexcept override {
+    }
+
+    void OnUndoApplied(const EditBatch&) noexcept override {
+        if (registry != nullptr && target != nullptr) {
+            auto assigned = AssignDetachedValues(*registry, *access, *target);
+            nested = assigned ? ErrorCode::None : assigned.Error();
+        }
+    }
+
+    ObjectRegistry* registry = nullptr;
+    const ObjectAccessContext* access = nullptr;
+    const UndoTarget* target = nullptr;
+    ErrorCode nested = ErrorCode::None;
+};
+
 // 모듈 타입 등록, AssignHolder 하나와 AssignTarget 셋, 필드 ID다(소멸: 객체 → Registry → 등록).
 struct Fixture {
     explicit Fixture(SystemAllocator& allocator_) noexcept
@@ -584,6 +609,145 @@ TEST(UndoReferences_UnchangedAndPrepareFailures) {
                 CHECK(object.group.Size() == 0 && object.next.Handle() == targets[0]);
                 return Result<void>::Success();
             }) == ErrorCode::None);
+}
+
+// 분리한 값을 다른 객체에 쓴다(28장 32.52절 c5b-D4 — 재생성의 엔진 필드 옮김): holder의 count 값
+// 상자와 참조 기록 셋(next·group·named)을 같은 타입의 새 holder에 쓰면 새 holder가 그 값이 되고
+// 원래 holder는 그대로다. undo가 아니라 관찰자 OnUndoApplied가 없다. 상자는 쓰기 전 새 holder 값을
+// 담는다.
+TEST(UndoReferences_AssignDetachedValuesToOtherObject) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    UndoWatcher watcher;
+    REQUIRE(fixture.observers.Add(watcher));
+    REQUIRE(fixture.SetStart() == ErrorCode::None);
+    AssignHolder* object = fixture.Holder();
+    REQUIRE(object);
+    object->count = 7;
+
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    DetachedValue countValue(objects);
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, fixture.holder, fixture.count,
+                             countValue));
+    const Guid referenceFields[] = {fixture.next, fixture.group, fixture.named};
+    UndoReferenceValue records[] = {UndoReferenceValue(objects), UndoReferenceValue(objects),
+                                    UndoReferenceValue(objects)};
+    UndoReferenceValue* const references[] = {&records[0], &records[1], &records[2]};
+    for (usize index = 0; index < 3; ++index) {
+        REQUIRE(CaptureUndoReferences(fixture.registry, fixture.access, fixture.holder,
+                                      referenceFields[index], records[index]));
+    }
+
+    auto second =
+        fixture.registry.NewObject<AssignHolder>(fixture.access, TypeIdOf<AssignHolder>(), {}, {});
+    REQUIRE(second);
+    const ObjectHandle other = second.Value().Handle();
+    const Guid valueFields[] = {fixture.count};
+    DetachedValue* const values[] = {&countValue};
+    const UndoTarget target{other, valueFields, values, referenceFields, references};
+    REQUIRE(AssignDetachedValues(fixture.registry, fixture.access, target));
+    CHECK(watcher.calls == 0);
+    REQUIRE(fixture.EditHolder(other, [&](AssignHolder& holder) noexcept {
+        CHECK(holder.count == 7);
+        CHECK(holder.next.Handle() == fixture.targets[0]);
+        CHECK(holder.group.Size() == 3);
+        CHECK(holder.named.Count() == 2);
+        const ObjectHandle* b = holder.named.Find(StringView("b"));
+        CHECK(b && *b == fixture.targets[2]);
+        return Result<void>::Success();
+    }) == ErrorCode::None);
+    CHECK(fixture.IsStart());
+    // 상자는 쓰기 전 새 holder 값(빈 참조)을 담는다.
+    REQUIRE(records[0].Handles().Size() == 1);
+    CHECK(records[0].Handles()[0].IsNull());
+    CHECK(records[1].Handles().Size() == 0);
+}
+
+// AssignDetachedValues 거부는 아무것도 쓰지 않는다: 필드 없음·길이 다름·두 목록에 걸친 같은 필드·빈
+// 상자 InvalidArgument, 대상 타입에 없는 값 필드 NotFound, 참조 기록이 Discard된 대상을 담으면 그
+// 오류(값 자리도 그대로), undo 적용 중(관찰자 안) Busy.
+TEST(UndoReferences_AssignDetachedValuesRejects) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.SetStart() == ErrorCode::None);
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    AssignHolder* object = fixture.Holder();
+    REQUIRE(object);
+    object->count = 3;
+
+    DetachedValue countValue(objects);
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, fixture.holder, fixture.count,
+                             countValue));
+    UndoReferenceValue groupRecord(objects);
+    REQUIRE(CaptureUndoReferences(fixture.registry, fixture.access, fixture.holder, fixture.group,
+                                  groupRecord));
+    auto second =
+        fixture.registry.NewObject<AssignHolder>(fixture.access, TypeIdOf<AssignHolder>(), {}, {});
+    REQUIRE(second);
+    const ObjectHandle other = second.Value().Handle();
+
+    const Guid valueFields[] = {fixture.count};
+    DetachedValue* const values[] = {&countValue};
+    const Guid groupField[] = {fixture.group};
+    UndoReferenceValue* const groupBox[] = {&groupRecord};
+    const Guid countAsReference[] = {fixture.count};
+    const UndoTarget none{other, {}, {}, {}, {}};
+    const UndoTarget uneven{other, valueFields, {}, {}, {}};
+    const UndoTarget twice{other, valueFields, values, countAsReference, groupBox};
+    CHECK(ErrorOf(AssignDetachedValues(fixture.registry, fixture.access, none)) ==
+          ErrorCode::InvalidArgument);
+    CHECK(ErrorOf(AssignDetachedValues(fixture.registry, fixture.access, uneven)) ==
+          ErrorCode::InvalidArgument);
+    CHECK(ErrorOf(AssignDetachedValues(fixture.registry, fixture.access, twice)) ==
+          ErrorCode::InvalidArgument);
+    // 빈 상자 InvalidArgument, 그 필드가 없는 타입(AssignTarget) NotFound.
+    DetachedValue emptyBox(objects);
+    DetachedValue* const emptyValues[] = {&emptyBox};
+    const UndoTarget empty{other, valueFields, emptyValues, {}, {}};
+    const UndoTarget foreign{fixture.targets[0], valueFields, values, {}, {}};
+    CHECK(ErrorOf(AssignDetachedValues(fixture.registry, fixture.access, empty)) ==
+          ErrorCode::InvalidArgument);
+    CHECK(ErrorOf(AssignDetachedValues(fixture.registry, fixture.access, foreign)) ==
+          ErrorCode::NotFound);
+    CHECK(!countValue.IsEmpty());
+
+    // group 기록의 t1을 Discard한다(값 자리 count도 쓰지 않는다 — 대상 하나는 원자).
+    REQUIRE(fixture.SetEdited() == ErrorCode::None);
+    REQUIRE(fixture.EraseNamed(StringView("a")) == ErrorCode::None);
+    fixture.targetRoots[1] = RootRef<AssignTarget>();
+    REQUIRE(fixture.registry.Discard(fixture.access, fixture.targets[1]));
+    const UndoTarget dead{other, valueFields, values, groupField, groupBox};
+    const ErrorCode failed = ErrorOf(AssignDetachedValues(fixture.registry, fixture.access, dead));
+    CHECK(failed == ErrorCode::StaleHandle || failed == ErrorCode::Destroyed);
+    REQUIRE(fixture.EditHolder(other, [&](AssignHolder& holder) noexcept {
+        CHECK(holder.count == 0);
+        CHECK(holder.group.Size() == 0);
+        return Result<void>::Success();
+    }) == ErrorCode::None);
+    CHECK(!countValue.IsEmpty());
+
+    // undo 적용 중(관찰자 안)이면 Busy다.
+    NestedAssigner nested;
+    const UndoTarget valueOnly{other, valueFields, values, {}, {}};
+    nested.registry = &fixture.registry;
+    nested.access = &fixture.access;
+    nested.target = &valueOnly;
+    REQUIRE(fixture.observers.Add(nested));
+    UndoReferenceValue nextRecord(objects);
+    REQUIRE(CaptureUndoReferences(fixture.registry, fixture.access, fixture.holder, fixture.next,
+                                  nextRecord));
+    const Guid nextField[] = {fixture.next};
+    UndoReferenceValue* const nextBox[] = {&nextRecord};
+    const UndoTarget undo[] = {{fixture.holder, {}, {}, nextField, nextBox}};
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, undo));
+    CHECK(nested.nested == ErrorCode::Busy);
+    fixture.observers.Remove(nested);
+    REQUIRE(fixture.EditHolder(other, [&](AssignHolder& holder) noexcept {
+        CHECK(holder.count == 0);
+        return Result<void>::Success();
+    }) == ErrorCode::None);
 }
 
 } // namespace edit_undo_reference_tests_file

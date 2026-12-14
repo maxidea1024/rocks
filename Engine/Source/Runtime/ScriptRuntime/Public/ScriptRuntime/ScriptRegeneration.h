@@ -12,6 +12,16 @@ struct ScriptRegenerationPair {
     ObjectHandle fresh;
 };
 
+// 처리기 Restore 하나의 엔진 필드 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.52절
+// c5b-D6· 32.56절 c5b2-D2 — 처리기가 더한다). fields는 새 객체에 옮긴 엔진 필드 수, droppedFields는
+// 버린 수(새 객체가 없는 부분·새 타입에 없거나 모양이 다름·참조 대상이 재생성되지 않고 끝남·분리할
+// 수 없는 모양), lostFields는 쓰기 실패로 잃은 수다.
+struct ScriptRegenerationRestoreReport {
+    uint32 fields = 0;
+    uint32 droppedFields = 0;
+    uint32 lostFields = 0;
+};
+
 // R3 reload가 instance를 새로 만들 때 엔진 쪽을 맡는 처리기다(Docs/Design/ScriptRuntime/
 // 28-EI6-Plan.ko.md 32.40절 c4-D4·32.42절 c4b-D4 — UE FActorReplacementHelper·ReplaceActorHelper
 // 대응). 기반 클래스나 엔진 객체 배치가 바뀐 Sparks 클래스의 객체는 제자리에서 바꿀 수 없어 옛
@@ -42,9 +52,11 @@ public:
     virtual Result<ObjectHandle> Spawn(ObjectHandle old) noexcept = 0;
 
     // 새 객체 fresh에 old의 기록을 되쓴다. pairs는 지금까지 만든 묶음의 (옛, 새) 쌍 전부다(부모·
-    // owner가 같이 재생성됐으면 새 객체를 가리킨다). 실패하면 호출자가 fresh를 Discard한다.
+    // owner가 같이 재생성됐으면 새 객체를 가리킨다 — 짝 지은 선언 subobject 포함). 엔진 필드를
+    // 옮기면 report에 더한다. 실패하면 호출자가 fresh를 Discard한다.
     virtual Result<void> Restore(ObjectHandle old, ObjectHandle fresh,
-                                 Span<const ScriptRegenerationPair> pairs) noexcept = 0;
+                                 Span<const ScriptRegenerationPair> pairs,
+                                 ScriptRegenerationRestoreReport& report) noexcept = 0;
 
     // 새 객체 생성을 끝낸다(Awake·Enable hook이 돈다). 실패하면 처리기가 새 객체를
     // 정리한다(호출자는 Discard하지 않는다 — 예: World FinishSpawning은 실패한 Actor를 Spawn

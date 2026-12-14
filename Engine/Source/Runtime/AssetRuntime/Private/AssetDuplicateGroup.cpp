@@ -15,9 +15,10 @@ AssetDuplicateGroup::AssetDuplicateGroup(Allocator& allocator, ObjectRegistry& r
                                          const ObjectAccessContext& access,
                                          const AssetTypeHookTable& hooks,
                                          Span<const PackageAssetRemap> table,
-                                         AssetDuplicateSourceLookup lookup, void* user) noexcept
+                                         AssetDuplicateSourceLookup lookup, void* user,
+                                         AssetDuplicateBulkReader readBulk) noexcept
     : registry_(&registry), access_(&access), hooks_(&hooks), table_(table), lookup_(lookup),
-      user_(user), entries_(allocator) {
+      user_(user), readBulk_(readBulk), entries_(allocator) {
 }
 
 AssetId AssetDuplicateGroup::CopyOf(AssetId original) const noexcept {
@@ -27,6 +28,19 @@ AssetId AssetDuplicateGroup::CopyOf(AssetId original) const noexcept {
 
     const AssetId mapped = RemapPackageAssetId(table_, original);
     return mapped == original ? AssetId{} : mapped;
+}
+
+Result<Span<const uint8>>
+AssetDuplicateGroup::ReadSourceBulk(AssetId original, const BulkDataRef& ref) const noexcept {
+    if (CopyOf(original).IsNull()) {
+        return Result<Span<const uint8>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (readBulk_ == nullptr) {
+        return Result<Span<const uint8>>::Failure(ErrorCode::NotFound);
+    }
+
+    return readBulk_(user_, original, ref);
 }
 
 usize AssetDuplicateGroup::FindEntry(AssetId original, Guid kind) const noexcept {
