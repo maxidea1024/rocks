@@ -30,12 +30,14 @@ render::RendererDesc DescribeRenderer(WorkerScheduler& scheduler, bool room) noe
     return desc;
 }
 
-render::RendererGpuDesc DescribeGpu(render::EngineRenderResources& resources) noexcept {
+render::RendererGpuDesc DescribeGpu(render::EngineRenderResources& resources, bool room) noexcept {
     render::RendererGpuDesc desc;
     desc.builtinResources = &resources.Builtins();
     desc.voxelConeTracing = render::VoxelConeTracingSettingsFromCVars();
     desc.voxelConeTracing.relightBudget = 8;
     desc.voxelConeTracing.directional = true;
+    desc.voxelConeTracing.fixedVolume = room;
+    desc.voxelConeTracing.volumeCenter = Vec3d(0, 0, 260);
     return desc;
 }
 
@@ -44,7 +46,7 @@ render::RendererGpuDesc DescribeGpu(render::EngineRenderResources& resources) no
 Display::Display(Allocator& allocator, const render::EngineShaderHost& host, bool room) noexcept
     : capture_(allocator), allocator_(allocator), host_(host), resources_(allocator),
       ui_(allocator), scheduler_(allocator),
-      scenes_(allocator, DescribeRenderer(scheduler_, room), DescribeGpu(resources_)),
+      scenes_(allocator, DescribeRenderer(scheduler_, room), DescribeGpu(resources_, room)),
       retired_(allocator), outputs_(allocator) {
 }
 

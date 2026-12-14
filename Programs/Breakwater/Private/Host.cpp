@@ -170,6 +170,8 @@ void Host::Control(double seconds) noexcept {
             camera_.ResetRoom();
         } else if (input_.WasPressed(Key::Digit2)) {
             camera_.InspectStairs();
+        } else if (input_.WasPressed(Key::Digit3)) {
+            camera_.InspectWindow();
         }
     } else if (input_.WasPressed(Key::R)) {
         camera_.Seek(0, true);
@@ -277,7 +279,7 @@ void Host::BeginFrame(Engine& engine) noexcept {
                       static_cast<uint64>(dt * 1000000.0 + 0.5), window_->Width(),
                       window_->Height());
             if (roomBenchmarkSeconds_ >= Warmup + Duration) {
-                camera_.InspectStairs();
+                camera_.InspectWindow();
                 Log::Info(LogHostLoop, "Room benchmark complete");
             }
         }

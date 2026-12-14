@@ -148,6 +148,7 @@ int Run(launch::ApplicationContext& context) noexcept {
         room ? "--set=render.volumetric_fog.grid_pixel_size=10"
              : "--set=render.volumetric_fog.grid_pixel_size=16",
         "--set=render.voxel_gi.integration_mode=1",
+        room ? "--set=render.voxel_gi.bounces=2" : "--set=render.voxel_gi.bounces=1",
         "--set=render.voxel_gi.injection_multiplier=0.318309886",
         "--set=render.voxel_gi.min_voxel_size=25", "--set=render.voxel_gi.cone_max_length=2400",
         // 비교실은 최소 단계에서 16m, 마지막 단계에서 128m를 덮는다.
