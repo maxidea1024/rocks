@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215, EI4c2 구현 216, EI4c3 상세 217·구현 218, EI4c4 상세 219·구현 220)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215, EI4c2 구현 216, EI4c3 상세 217·구현 218, EI4c4 상세 219·구현 220, EI4c5 상세 221)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -783,3 +783,64 @@ c-D5·c-D6을 구현 기준으로 정한다.
   - `ScriptAssets_AssetLiteralRefusals`: 하드 자리의 없는 경로·타입 다름 사유를 확인한다. bridge가 없을 때는 Soft·하드 리터럴 둘 다 확인한다.
   - `ScriptPrefab_HardLiteralSpawns`·`ScriptPrefab_UnresolvedHardLiteralFails`.
 - **확인:** ScriptAssets 31, ScriptPrefab 6, Script 297, Sparks 411(코퍼스 포함) — 모두 통과.
+
+### 29.34 EI4c5 상세(개정 221)
+
+c-D7을 구현 기준으로 정한다.
+
+- **c5-D1 나눔:**
+
+  | 하위 단계 | 내용 |
+  |---|---|
+  | EI4c5a | Core 경로 키, 사전 `assets` 절 읽기, 컴파일 대조(S0433·S0434), SL 개정 |
+  | EI4c5b | 내보내기 `assets` 절 |
+  | EI4c5c | 언어 서버 `Asset` 리터럴 자동완성(h3-D1의 "Asset은 EI4") |
+
+- **c5-D2 경로 키(Core):** 런타임 경로 조회(`AssetLoader::FindByPath`)는 대소문자 무시 키로 찾는다. 키는 구성 요소마다 `TryMakeNameComponentKey`이고, 지금은 AssetRuntime 안(`CheckPathHint`)에만 있다. 컴파일 대조가 같은 키를 써야 컴파일과 링크의 판정이 같다. 그래서 공용 함수로 올린다.
+  - `TryMakeNamePathKey(path, scratch, key)` → `Result<usize>`(구성 요소 수, Core `Text/NameComponent.h`).
+    - path는 '/'로 시작하고 '/'로 나눈 이름 구성 요소들이다(빈 구성 요소 없음). 구성 요소마다 `ValidateNameComponent` 뒤 '/'와 `TryMakeNameComponentKey`를 key에 붙인다.
+    - 오류: 규칙 위반은 InvalidArgument, 할당 실패는 그 오류다. 실패하면 key 내용은 정해지지 않는다.
+  - AssetRuntime `CheckPathHint`가 이 함수를 쓴다. byte 상한(`CookedManifestMaxPathBytes`)과 구성 요소 둘 이상(마운트 + 이름)은 AssetRuntime 규칙으로 남는다.
+- **c5-D3 사전 형식(SparksCompiler `LiteralDictionary`):**
+  - `LiteralKind::Asset`, 절 `"assets": [{ "path": "/Game/P1", "type": "PrefabAsset" }]`.
+  - S1121 사유:
+    - 절이 배열이 아님. 항목이 객체가 아님. key(`path`·`type` 둘 다 필수, 다른 key 없음).
+    - `path`·`type`이 빈 문자열이거나 문자열이 아님.
+    - 경로가 경로 규칙(c5-D2, 구성 요소 둘 이상 — `AssetPathMinComponents`)에 맞지 않음: "An asset path is '/'-separated name components, as in '/Game/Props/Door'."
+    - 같은 키의 경로 중복: 뒤쪽 자리에 "The asset path 'X' appears twice."(대소문자만 다른 경로도 중복이다 — 매니페스트도 키가 유일하다).
+  - 질의:
+    - `NameAt(Asset, i)`: 경로, byte 순.
+    - `AssetTypeAt(i)`: 대표 타입 이름. 범위 밖은 Fatal이다.
+    - `FindAsset(path, index)` → `Result<bool>`: 키로 찾는다. 경로 규칙에 맞지 않으면 없음(false)이고, 할당 실패만 오류다.
+    - `Nearest(Asset, …)`: 기존과 같은 규칙이다. 대소문자만 다른 경로는 이미 찾았으므로, 편집 거리를 ASCII 대소문자 무시로 잰다.
+- **c5-D4 컴파일 대조(`CheckDictionary.cpp`):** `Asset(...)`의 기대 타입이 정해진 뒤(하드 `T`·`T?`, 소프트 `Soft<T>`·`Soft<T>?`) 경로 문자열을 대조한다. 절이 없으면 끝이다.
+  - **없는 경로 — S0433:** 메시지 "Unknown asset '/Game/X'.". 고치기는 가까운 경로(한도 `LiteralSuggestionDistance`)가 있으면 "Write '/Game/Y'.", 없으면 "Cook the asset and export the dictionary again, or use 'Assets.Find<T>(path)' at run time."다.
+  - **타입 다름 — S0434:**
+    - 사전의 타입 이름을 엔진 타입 이름 공간에서 찾는다. 그 타입이 기대 `T`의 파생(`IsDerived` — binding schema base 사슬, 같은 타입 포함)이 아니면 S0434다.
+    - 메시지 "Asset '/Game/X' is a Texture2D, not a PrefabAsset.", 고치기 "Use the path of a 'PrefabAsset' asset, or change the expected type."
+    - 이름이 schema에 없는 타입이면(노출되지 않은 타입) 파생이 아니다.
+  - 진단 위치는 경로 문자열이다(다른 검증 리터럴과 같다). 두 사전 파일의 `assets` 절 중복은 기존 절 중복 규칙(S1121)이다.
+- **c5-D5 내보내기(`SparksDictionaryExport`):**
+  - 원천 `SparksDictionarySources.assets`(`SparksDictionaryAssets{manifest, types}`)를 둔다.
+    - `manifest`: `const CookedManifest*` — 에셋 경로 힌트와 대표 타입.
+    - `types`: `Span<const SparksDictionaryAssetType>{id, name}` — 노출 에셋 타입 표(binding schema의 `kind: "asset"` 타입 id·이름). 부르는 쪽이 schema에서 모은다.
+    - 엔진 TypeRegistry는 ScriptType 지정을 모른다(MetaCompiler만 안다). 그래서 노출 판정은 schema 표가 한다.
+  - `manifest`가 null이면 절을 쓰지 않는다(다른 원천과 같다).
+  - 대표 타입이 표에 없는 에셋, 경로 힌트가 빈 에셋은 뺀다. 경로 byte 순으로 `{path, type}`을 쓰고, 절 순서는 `cvars` 뒤다.
+  - 모듈 의존에 AssetRuntime을 더한다(Developer 모듈이라 출시 대상에는 링크하지 않는다).
+  - Sandbox `--export-sparks-dictionary`는 노출 타입 표가 없어 `assets` 절을 쓰지 않는다(Sandbox의 태그·액션 빈 절과 같은 사정이다). 프로젝트 사전은 Strata가 schema 폴더와 매니페스트로 쓴다(h2-D5 — 알림만).
+- **c5-D6 언어 서버(c5c):**
+  - h3-D1 자리 판정에 `Asset`을 더한다. `Compilation::LiteralCallKind`가 `Asset`을 `LiteralKind::Asset`으로 낸다.
+  - 후보는 사전 `assets` 경로다. 기대 타입이 정해졌으면(`T`·`Soft<T>`의 T) 대표 타입이 `T`의 파생인 것만 낸다(c5-D4와 같은 판정 — 컴파일러 공개 질의 `Compilation::AssetFits(module, call, index)`).
+  - 항목 `detail`은 타입 이름이다. 거르기·상한·`textEdit`·순서는 h3-D2와 같다. 경로의 '/'도 `filterText`가 통째로 거른다.
+- **c5-D7 시험:**
+  - Core: `TryMakeNamePathKey`(성공·키·구성 요소 수, '/' 없음·빈 구성 요소·규칙 위반, 비ASCII 키).
+  - AssetRuntime: 기존 FindByPath 시험이 그대로 통과한다.
+  - `SparksLiteralDictionary_Assets*`:
+    - 읽기와 질의(byte 순·타입·키 찾기·대소문자).
+    - S1121 사유마다 위치·메시지.
+    - 대조: 있음·대소문자만 다름(통과)·없음과 가까운 경로·제시 없음·하드/소프트·`T?`·파생 통과·다른 타입·schema에 없는 타입·절 없는 사전.
+    - 할당 실패 전수.
+  - 적합성 corpus: `Engine.sparkdict.json`에 `assets` 절과 사례 `Types/DictionaryLiterals`의 Asset 줄.
+  - 내보내기: golden(byte 순·노출 표 거르기·빈 경로 제외·원천 없음), 컴파일러 reader 왕복.
+  - 언어 서버(c5c): 자동완성 golden(전체·접두·타입 거르기·기대 타입 없음·사전 절 없음).
