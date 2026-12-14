@@ -1,0 +1,234 @@
+## 47. UE 실행 기준값 덤프(UP — UD6, UT1 판정)
+
+- 상태: 개정 2(2026-12-14 — 설계 리뷰 반영). 바뀐 점:
+  - 포인터 입력은 `Process*` 경로로 보낸다.
+  - 창 DPI를 고정한다.
+  - UE 프로젝트를 `Extras/`로 옮긴다.
+  - 생성·신선도 검사를 C#과 policy로 한다.
+  - 장면 원본을 `.json5`로 둔다.
+  - 해시는 BLAKE3로 하고 덤프 코드도 덮는다.
+  - 생성 헤더 이름을 `*.generated.h`로 한다.
+  - 단계에도 `id`를 둔다.
+  - 기록 줄 어휘를 한 표로 정한다.
+  - 개정 1(2026-12-14)은 초안이다.
+- 관련: 8장 UV1·UV3·UV4, 11장 UD6, 10장 UR9, 20.12절(소스 근거 기준값), 44장(입력 전처리기), [Unreal 교환](../UnrealExchange/README.ko.md) 11.1절(`Extras/`의 UE 코드).
+
+UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음과 같다.
+
+1. UE 5.8로 빌드한 독립 덤프 프로그램이 장면을 만든다.
+2. 그 장면의 레이아웃·입력 라우팅·초점 결과를 JSON으로 쓴다.
+3. C# 생성기가 그 결과를 Rocks 시험 헤더로 바꾼다.
+4. Rocks 시험은 같은 장면을 Element로 만들어 결과를 비교한다.
+
+덤프 프로그램은 UE API를 부르는 Rocks 자체 코드다. 저장소에는 UE 엔진 코드를 넣지 않는다. 기준값은 그 실행 결과다(UD6).
+
+### 47.1 확인한 사실(2026-12-14 실행)
+
+- 설치본 `C:\Program Files\Epic Games\UE_5.8`은 5.8.4, CL 58902052다. 로컬 클론 `C:\github\UnrealEngine`(5.8.4-release)과 같은 판이다.
+- Editor 모듈 하나짜리 UE 프로젝트를 `Build.bat <Target> Win64 Development -Project=<uproject>`로 빌드했다(약 70초).
+- `UnrealEditor-Cmd.exe <uproject> -ExecCmds="Automation RunTests Rocks.Parity;Quit" -unattended -nullrhi -nosplash -nosound -stdout`로 화면 없이 돌렸다. `FSlateApplication`이 초기화되어 있다.
+- 레이아웃: `SVerticalBox` 높이 200에 Auto(높이 20)·Fill 1·Fill 2(최대 50)를 두면 20·60·50이 나왔다.
+- 입력: `SWindow`를 `AddWindow`로 올리면 `-nullrhi`에서도 OS 창이 생긴다. `PaintWindow`가 hit grid를 채운다.
+  - hit grid의 `GetBubblePath`로 얻은 경로를 `RoutePointerDownEvent`에 넘기면 preview(root→b)와 bubble(b→root) 순서가 기록된다.
+  - `SetUserFocus` 뒤 `ProcessKeyDownEvent(Tab)`을 보내면 초점이 다음 Element로 옮겨진다.
+- `RoutePointer*Event`는 tunnel·bubble만 한다. 실제 입력 경로 `ProcessMouseButtonDownEvent`(`SlateApplication.cpp` 5292행)는 다음을 차례로 거친 뒤 5414행에서 `RoutePointerDownEvent`를 부른다.
+  - 전처리기(약 5320행)
+  - 누른 버튼·drag-drop 처리
+  - capture 중이면 captor 경로(5332–5370행)
+  - 바깥 팝업 정리 `PopupSupport.SendNotifications`(약 5378행)
+
+  up·move도 같은 구조다(`ProcessMouseButtonUpEvent` 6123행, `ProcessMouseMoveEvent` 6385행). 그래서 덤프는 `Process*`로 보낸다(47.3절).
+- 창 그리기 전 prepass 배율은 앱 배율 × OS 창 DPI다(`SlateApplication.cpp` 1362행). 모니터 DPI가 기준값에 섞이지 않게, 창을 `SetManualManageDPIChanges(true)`로 만들고 `SetDPIScaleFactor`(`SWindow.h` 593–596행)로 고정한다.
+
+### 47.2 도구 구성
+
+| 경로 | 내용 |
+|---|---|
+| `Extras/UeUiParityDump/` | UE 프로젝트: `.uproject`, `Source/*.Target.cs`, UE 모듈. UE 코드를 두는 정해진 자리다(`ForeignEngineRoot`, Unreal 교환 11.1절 — Rocks 빌드·정책·서식 검사가 보지 않는다, 선례 `Extras/UnrealExport/RocksExport`). |
+| `Extras/UeUiParityDump/Source/UeUiParityDump/` | 장면 JSON을 Slate 위젯으로 만드는 builder, 기록 위젯 `SParityProbe`, 자동화 시험 `Rocks.Parity.Layout`·`Rocks.Parity.Routing`·`Rocks.Parity.Focus` |
+| `Extras/UeUiParityDump/Scenes/*.json5` | 장면 정의의 단일 원본(47.3절). 사람이 고치므로 JSON5다. |
+| `Extras/UeUiParityDump/Baselines/*.json` | 덤프 결과 원본(도구가 쓴다). 머리에 판·CL·해시를 담는다(47.4절). |
+| `Programs/Rocks.Tooling.Checks/UeUiParityTables.cs` | 생성기와 신선도 검사(47.5절). 선례 `CldrTables`·`MathTables`다. |
+| `Programs/Rocks.ToolTests` 하위 명령 | `ue-ui-parity-dump`(덤프 실행, 47.4절), `ue-ui-parity-tables [--write]`(생성) |
+| `Engine/Source/Runtime/UiFramework/Tests/UeParity/` | Rocks 시험(47.5절) |
+
+- UE 프로젝트는 저장소 안에서 빌드하지 않는다. 덤프 명령이 프로젝트를 작업 폴더(기본 `%LOCALAPPDATA%/Rocks/out/UeUiParityDump`)에 복사해 빌드·실행한다. `Binaries`·`Intermediate`·`Saved`가 저장소에 생기지 않는다.
+
+### 47.3 장면 정의
+
+장면 하나는 다음으로 이루어진다.
+
+- 이름
+- 창 크기
+- 창 DPI 배율
+- 트리 하나
+- 입력 단계 목록
+
+마디와 단계는 모두 장면 안에서 유일한 `id`를 둔다. 기록과 차이 표는 번호가 아닌 `id`로 가리킨다. 단계를 끼워 넣어도 다른 항목이 밀리지 않는다.
+
+마디 종류는 UE·Rocks 양쪽에 있는 것만 쓴다.
+
+| 마디 | UE 5.8 | Rocks | 장면에서 쓰는 속성 |
+|---|---|---|---|
+| `Probe` | `SParityProbe`(`SCompoundWidget`) | 시험 Element `ParityProbe` | 원하는 크기, 보이기, 활성, focus 가능, 사건별 응답(처리·capture·초점 설정), navigation 규칙, 자식 하나 |
+| `Box` | `SBox` | `SizeBox` | 폭·높이 지정, 최소·최대, 정렬, padding |
+| `VStack`·`HStack` | `SVerticalBox`·`SHorizontalBox` | `VerticalStack`·`HorizontalStack` | slot 규칙 Auto·Fill·FillContent, 비중, 최소·최대, 정렬, padding, 흐름 방향 |
+| `Canvas` | `SConstraintCanvas` | `AnchorCanvas` | anchor, offset, 정렬, 자동 크기, zOrder |
+| `Grid` | `SGridPanel` | `Grid` | 행·열, span, layer, 행·열 채움 비중 |
+| `Wrap` | `SWrapBox` | `WrapStack` | 선호 크기, 안쪽 간격, 새 줄 강제, 채움 임계값, 빈 자리 채움 |
+| `Fit` | `SScaleBox` | `FitBox` | stretch 방식·방향, 사용자 배율 |
+| `Scale` | `SDPIScaler` | `ScaleLayer` | 배율 |
+| `Overlay` | `SOverlay` | `Overlay` | slot 정렬, padding |
+
+- 속성 이름·값의 대응(예: `EStretch` ↔ `FitMode`)은 UP1 시작 때 이 표 아래에 적는다.
+- 어느 쪽에 없는 속성은 장면에서 빼지 않는다. 차이 표(47.6절)에 "기능 없음"으로 올린다.
+
+모든 장면은 창 하나로 돈다. 레이아웃 장면도 같다. 레이아웃·라우팅·초점이 같은 기하에서 나와야 하기 때문이다.
+
+- UE 쪽:
+  - 창 위치는 화면 (0, 0)이다. DPI는 고정한다(47.1절).
+  - 그리기는 prepass를 포함하는 경로로 한다. 순서: `ProcessWindowInvalidation` → `SlatePrepass(앱 배율 × 고정 DPI)` → `PaintWindow`. 이것이 `PrepassWindowAndChildren`·`PrivateDrawWindows`와 같은 순서다.
+- Rocks 쪽: 같은 창 크기·배율로 프레임을 한 번 돈다.
+- 처음 그린 뒤 기록을 비운다. `AddWindow`의 창 활성화(`WindowActivate` 초점 등) 같은 준비 사건은 기준값에 넣지 않는다.
+
+입력 단계와 UE 호출은 다음과 같다. 포인터 좌표는 창 기준 장면 좌표다. UE에는 창 화면 위치를 더해 넘긴다.
+
+| 단계 | UE 호출 | 기록 |
+|---|---|---|
+| `move(x, y, user)` | `ProcessMouseMoveEvent` | 받은 마디·사건(enter·leave·move)·순서 |
+| `down(button, x, y, user)` | `ProcessMouseButtonDownEvent(창 native 창, 사건)` | 전처리기·preview·본 사건 순서, 처리한 마디, capture 소유자, 그 뒤 사용자별 초점 |
+| `up(button, x, y, user)` | `ProcessMouseButtonUpEvent` | 위와 같음, capture 풀림 |
+| `key(name, modifiers, user)` | `ProcessKeyDownEvent`·`ProcessKeyUpEvent` | 전처리기·preview·본 사건 순서, navigation 변환 여부, 사용자별 초점과 원인 |
+| `focus(id, user)` | `SetUserFocus(SetDirectly)` | 사용자별 초점, 받음·잃음 통지 순서 |
+| `preprocessor(handles)` | `RegisterInputPreProcessor` | 이후 단계에서 전처리기가 받은 사건과 처리 여부 |
+
+- 단계마다 위의 그리기 순서를 한 번 돌아 hit grid를 갱신한다. 보이기·크기가 바뀐 단계도 prepass를 거친다.
+- 초점 원인은 UE `EFocusCause` 이름 그대로 기록한다(`Events.h` 24행). 생성기가 Rocks `FocusCause`로 바꾼다: Mouse → Pointer, Navigation → Navigation, SetDirectly → Direct. 다른 원인(Cleared·OtherWidgetLostFocus·WindowActivate)이 준비 뒤에 나오면 차이 표에 올린다.
+
+**기록 줄 어휘.** UE `SParityProbe`와 Rocks `ParityProbe`가 같은 정의를 따르도록 기록 줄의 모양을 이 표 하나로 정한다. 생성기는 표에 없는 이름이 나오면 실패한다.
+
+기록 줄 하나는 `(단계 id, 마디 id, 사건, 단계 구분, 결과)`다.
+
+| 칸 | 값 |
+|---|---|
+| 사건 | `PointerEnter`·`PointerLeave`·`PointerMove`·`PointerDown`·`PointerUp`·`KeyDown`·`KeyUp`·`Navigation`·`FocusReceived`·`FocusLost`·`Preprocessor` |
+| 단계 구분 | `Preview`(tunnel)·`Bubble`·`Direct`(capture·초점 통지처럼 경로 없는 전달) |
+| 결과 | `Handled`·`Unhandled`·`None`(응답이 없는 통지) |
+
+단계가 끝날 때마다 상태 줄 하나를 더 적는다: capture 소유자, 사용자별 초점 마디와 원인. 마디 위치·크기 줄(UV1)은 마디 `id`, 창 기준 위치, 로컬 크기, 누적 배율이다. UE는 그리기 뒤의 `GetPaintSpaceGeometry`로 얻는다.
+
+### 47.4 덤프 실행
+
+`Rocks.ToolTests ue-ui-parity-dump [--engine <UE 설치 경로>] [--work <작업 폴더>]`
+
+1. 엔진 경로를 정한다. 우선순위는 인자 → `ROCKS_UE_ROOT` → 기본값 `C:\Program Files\Epic Games\UE_5.8`이다.
+2. `Engine/Build/Build.version`이 5.8.4, CL 58902052인지 확인한다. 다르면 이유를 출력하고 실패한다. 다른 판의 기준값은 받지 않는다.
+3. `Scenes/*.json5`를 정규화한 JSON(키 정렬, float는 최단 왕복 표기, LF)으로 바꿔 작업 폴더에 `Scenes.json`으로 쓴다.
+4. `Build.bat`으로 빌드한다.
+5. `UnrealEditor-Cmd.exe`로 `Rocks.Parity` 시험을 돌린다. 시험이 실패하거나 결과 파일이 없으면 로그 위치를 출력하고 실패한다.
+6. 결과를 `Baselines/`에 쓴다.
+7. 생성(`--write`)을 부른다.
+
+- 결과 JSON 머리에 적는 것:
+  - 엔진 판과 CL
+  - 장면 해시: 정규화한 `Scenes.json`의 BLAKE3
+  - 덤프 코드 해시: `Extras/UeUiParityDump/Source/**`과 `.uproject`의 BLAKE3. 경로 정렬, 줄 끝 LF로 맞춘 뒤 잰다.
+  - 생성 날짜
+- 덤프는 기준값을 바꿀 때만 돈다. CI는 돌리지 않는다(UE 설치가 필요하다).
+
+### 47.5 생성기와 Rocks 시험
+
+생성기(`UeUiParityTables`)는 `Scenes/*.json5`, `Baselines/*.json`, 덤프 코드를 읽는다.
+
+- 지금 장면 해시나 덤프 코드 해시가 기준값 머리와 다르면 실패하고 "다시 덤프하라"고 알린다. 장면이나 builder·`SParityProbe`·속성 대응을 고치고 덤프하지 않은 상태를 막는다.
+- `Engine/Source/Runtime/UiFramework/Tests/UeParity/UeParityBaselines.generated.h`를 쓴다.
+  - 첫 줄은 영어로 쓴다: `// Generated file. Do not edit by hand: Rocks.ToolTests ue-ui-parity-tables --write`.
+  - 표는 이름 있는 namespace 안의 `inline constexpr`다. 시험 묶음이 unity build로 파일마다 고유 namespace를 쓰기 때문이다.
+  - 출력은 clang-format을 거친 모양 그대로 낸다.
+  - 담는 것: 장면 표(마디 종류·속성·자식 범위, `id` 이름 표), 단계 표, 기대값(UV1 마디 위치·크기·누적 배율, UV3·UV4 기록 줄과 상태 줄).
+- policy 검사 `ue-ui-parity-tables`가 두 가지를 본다.
+  - 저장소의 생성 헤더가 지금 원본으로 만든 결과와 byte 단위로 같은가.
+  - 해시가 맞는가.
+
+  그래서 장면만 고치고 덤프하지 않으면 policy가 실패한다. 하위 명령은 기본으로 차이만 보고하고, `--write`면 파일을 고친다.
+
+Rocks 쪽 파일(`Engine/Source/Runtime/UiFramework/Tests/UeParity/` — 시험 하위 폴더 선례 `ObjectRuntime/Tests/Reflection/`):
+
+| 파일 | 내용 |
+|---|---|
+| `UeParityBaselines.generated.h` | 생성 결과 |
+| `UeParitySceneBuilder.h/.cpp` | 장면 표로 Element 트리를 만든다. 마디 종류가 47.3절 표에 없으면 시험이 실패한다(조용히 건너뛰지 않는다). |
+| `ParityProbe.h/.cpp` | 기록 Element. 47.3절 어휘로 적는다. |
+| `UeParityDifferences.h` | 알려진 차이 표(47.6절) |
+| `UeParityLayoutTests.cpp`·`UeParityRoutingTests.cpp`·`UeParityFocusTests.cpp` | 장면마다 시험 하나 |
+
+판정 기준:
+
+- 위치·크기는 차이 허용값 `LayoutTolerance = 0.01f`(px)로 비교한다. 두 쪽 모두 float이고 계산 순서가 같으면 같은 값이 나와야 한다. 허용값은 누적 오차만 받는다.
+- 기록 줄과 상태 줄은 정확히 같아야 한다.
+- 시험 실패 메시지에는 장면 이름, 마디·단계 `id`, UE 값, Rocks 값을 모두 적는다.
+
+### 47.6 차이 처리
+
+UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
+
+1. **기본은 Rocks를 고친다.** 같은 단계 안에서 UE에 맞추고, 고친 내용은 해당 장(20장 등)에 적는다.
+2. **의도한 차이**만 차이 표에 남긴다. 이미 문서에 결정된 것이어야 한다(예: 26.10절 Space 선택의 Single·None 동작). 새로 의도한 차이를 만들면 그 장에 결정을 먼저 적는다.
+3. **기능 없음**(어느 쪽에 그 속성·사건이 없음)도 차이 표에 남기고, 기능을 만들 단계를 적는다.
+
+`UeParityDifferences.h` 항목에 담는 것: 장면 이름, 마디 또는 단계 `id`, 항목 이름, UE 값, Rocks 값, 사유, 문서 근거 절.
+
+시험이 차이 항목을 다루는 방식:
+
+- 항목이 있으면 Rocks 값이 항목의 Rocks 값과 같아야 한다. 기준값도 항목의 UE 값과 같아야 한다. 그래서 기준값이 바뀌면 낡은 항목이 드러난다.
+- 쓰이지 않은 항목이 있으면 실패한다.
+
+차이 표 본문은 이 절 아래에 함께 둔다(UP4에서 채운다).
+
+| 장면 | 항목 | UE | Rocks | 사유·근거 |
+|---|---|---|---|---|
+| (UP4에서 채운다) | | | | |
+
+### 47.7 장면 범위
+
+8장 장면 구성을 그대로 따른다. 덤프할 수 없는 항목은 이유와 함께 남긴다.
+
+- **UV1 레이아웃:**
+  - 가로·세로 stack의 Auto·Fill·FillContent·최소·최대·축소(공간 부족) 조합.
+  - 흐름 방향 반전(오른쪽→왼쪽).
+  - AnchorCanvas의 anchor(점·늘어남)·offset·정렬·자동 크기.
+  - Grid span과 layer.
+  - WrapStack의 새 줄 강제·채움 임계값.
+  - FitBox 방식 전부.
+  - ScaleLayer.
+  - 창 DPI 1.0·1.5·2.0.
+- **UV3 입력 라우팅:**
+  - preview tunnel·bubble.
+  - capture(누름에서 잡고 밖에서 뗌, capture 중 다시 누름).
+  - 보이기 5종.
+  - 겹친 Overlay layer.
+  - 비활성 Element 경로 자름.
+  - 전처리기 처리·미처리(Rocks `Application::AddInputPreprocessor` — 44장).
+  - 팝업 바깥 클릭: UE 메뉴 stack(`PushMenu`)이 화면 없는 실행에서 되는지 UP2에서 본다. 바깥 팝업 정리는 `Process*` 경로에만 있으므로 47.3절 호출로 관찰할 수 있다. 메뉴 창을 만들 수 없으면 소스 근거 기준값(20.12절)을 유지하고 사유를 남긴다.
+  - 넣지 않는 항목은 다음 둘이다. 둘 다 소스 근거 기준값을 유지한다.
+    - modal 창: Rocks에 기능이 없다(20.12절).
+    - IME 조합 중 게임 전처리기: UE 화면 없는 실행에서 IME 조합 상태를 만들 수 없다.
+- **UV4 focus·navigation:**
+  - tab 순서(Shift+Tab 포함).
+  - bubble 중 navigation 변환(처리하지 않은 방향키가 navigation이 됨).
+  - 기하 navigation(엇갈린 배치).
+  - 규칙 6종(Escape·Stop·Wrap·Explicit·Custom·CustomBoundary).
+  - 사용자 2명.
+  - 비활성·접힌 Element 건너뜀.
+
+### 47.8 단계
+
+| 단계 | 범위 | 완료 판정 |
+|---|---|---|
+| UP0 | 도구 뼈대: 덤프 하위 명령(판 확인·정규화·복사·빌드·실행·수집), 생성기와 policy 검사(해시·byte 비교), UE 프로젝트·builder·`SParityProbe`, Rocks builder·`ParityProbe`·차이 표 틀. 장면은 둘이다: 47.1절 stack, 그리고 `Process*` 경로로 누름·뗌 한 번. | 덤프 → 생성 → Rocks 시험 통과까지 한 번에 돈다. 장면을 고치고 덤프하지 않으면 policy가 실패한다. `ProcessMouseButtonDownEvent`가 화면 없는 실행에서 장면 창을 찾는다. |
+| UP1 | UV1 장면 전부, 속성 대응 표 | 레이아웃 시험 통과 또는 차이 처리(47.6절) |
+| UP2 | UV3 장면 전부, 팝업 바깥 클릭 가능 여부 | 라우팅 시험 통과 또는 차이 처리 |
+| UP3 | UV4 장면 전부 | 초점 시험 통과 또는 차이 처리 |
+| UP4 | 차이 표 정리, 20.12절·10장 UR9 갱신, UT1 판정 기록(9.1절) | 남은 차이가 모두 의도한 차이·기능 없음이고 근거 절이 있다. UV1–UV4, UV6 CPU 판정을 9.1절에 적는다. |
+
+순서는 UP0 → UP1 → UP2 → UP3 → UP4다. 단계마다 리뷰어 하나가 확인한다.

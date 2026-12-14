@@ -73,3 +73,4 @@ Rocks의 게임 UI와 에디터(Rocks Strata)는 하나의 UI 툴킷을 사용�
 - [44. 진단 기반 — 입력 전처리기·진단 강조(DH — RocksStrata ST5f6)](44-DiagnosticHooks.ko.md)
 - [45. 글자 외곽선과 범용 그림자(TX-OL·SH — 9장 SH)](45-TextOutlineAndShadows/README.ko.md)
 - [46. Widget 편집 메타 이관(CU1f-UI — WM1–WM5)](46-WidgetEditorMetadata.ko.md)
+- [47. UE 실행 기준값 덤프(UP — UD6, UT1 판정)](47-UeParityDump.ko.md)
