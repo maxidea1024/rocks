@@ -390,6 +390,14 @@ private:
     // `/Game`에 놓는 판정은 Copy만이고, 메뉴가 만들어져 열리며 AssetBrowserDropMenu.ppm으로
     // 캡처된다. 실행하지는 않는다(엔진 콘텐츠를 바꾸지 않는다). 실패마다 Error.
     bool CheckDropMenu(const PanelSelfCheckContext& context) noexcept;
+    // 에셋 기본 조작 검사다(36장 36.3절 22 PA1e — self-test 프로젝트의 /Game을 바꾼다): 끌어 놓기
+    // Move Here·Copy Here(에셋·같은 폴더·폴더), 이름 바꾸기, 복제, 삭제와 그 Undo·Redo를 사람이
+    // 쓰는 길로 부르고 디스크·색인·화면을 함께 본다(AssetBrowserViewBasicChecks.cpp). 실패마다
+    // Error.
+    bool CheckBasicOperations() noexcept;
+    // self-test가 `/Game` 바로 아래 만든 폴더(NewFolder·SelfTestFolder·SelfTestTreeFolder·A·B)를
+    // 폴더 Delete 흐름으로 지우고 디스크·보기에 남지 않았는지 본다(36.3절 22 정리). 실패마다 Error.
+    bool CleanUpSelfTestContent() noexcept;
     // 문맥 메뉴 등록부 검사다(25장 25.6절 — 묶음 순서).
     bool CheckContextMenus() noexcept;
     // 셸 에셋 브라우저 연결 검사다(29장 ST6b3d 세부 5): 셸 서비스로 찾아가면 그 에셋이 골라지고
