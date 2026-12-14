@@ -6,7 +6,7 @@
 
 namespace rocks::editor {
 
-// 셸 레벨 세션의 Outliner 동작 대상이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절
+// 셸 레벨 세션의 Outliner 동작 대상이다(Docs/Design/RocksStrata 36.3절
 // 17 — Outliner와 배치 메뉴 공용). 열린 레벨이 없으면 IsValid가 거짓이다(동작은 Rejected·
 // UnknownDocument). allocator는 명령 값(이름 글)을 담고, 새 Actor는 세션의 편집 레벨에 둔다.
 inline OutlinerEditTarget MakeOutlinerLevelTarget(Allocator& allocator,

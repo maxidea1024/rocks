@@ -8,7 +8,7 @@
 #include <Platform/File.h>
 
 // 에디터 에셋 세션의 폴더 만들기·지우기다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.12절 3 —
-// Asset Browser New Folder, 36-PlacementAndMenus.ko.md 36.3절 11 — 폴더 삭제).
+// Asset Browser New Folder, Docs/Design/RocksStrata 36.3절 11 — 폴더 삭제).
 namespace rocks::editor {
 
 Result<void> EditorAssetSession::AddFolder(StringView path) noexcept {

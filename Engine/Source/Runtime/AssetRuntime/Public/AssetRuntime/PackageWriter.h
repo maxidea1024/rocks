@@ -163,6 +163,13 @@ protected:
     ~PackageBulkReplacement() = default;
 };
 
+// 복제 쓰기의 참조 바꾸기 한 쌍이다(AssetSystem 7.1절 26 A2k — Advanced Copy). from을 가리키는
+// import·Soft 값을 to로 쓴다.
+struct PackageAssetRemap {
+    AssetId from{};
+    AssetId to{};
+};
+
 struct PackageWriteOptions {
     PackageKind kind = PackageKind::Cooked;
     // 0이면 종류의 기본값(에디터 64, 쿠킹 4096)이다. 2의 거듭제곱 8–65536이 아니면
@@ -207,6 +214,23 @@ struct PackageWriteOptions {
     // 바꾼다(자기 의존 제외도 이 id로 한다). 쿠킹 패키지에서 주거나 지금 id와 같으면
     // InvalidArgument다.
     AssetId duplicateId{};
+    // 복제 쓰기의 참조 바꾸기 표다(AssetSystem 7.1절 26 A2k — 함께 복사한 에셋을 가리키는 참조를
+    // 사본으로). ObjectImports의 패키지 id(Hard·EditorOnly 외부 참조와 그 Outer 사슬)와 Soft 값의
+    // id가 from이면 to로 쓰고 그 Dependencies(Hard·Soft·EditorOnly)도 바꾼 id로 만든다(import
+    // 차례도 바꾼 id로 정렬한다). 객체 경로는 그대로다. 일반 AssetId 필드, 그것을 따르는 Build
+    // 의존(extraDependencies), 값 그래프 본문 bulk 안의 Soft 값은 바꾸지 않는다. 바꾼 id의
+    // 패키지가 아직 없어도 쓴다. duplicateId와 함께만 주고, from 오름차순(GuidLess)·중복 없음·null
+    // 없음·from != to, to끼리 겹치지 않고 어느 from도 아니어야 한다. 패키지 지금 id 항목은 to가
+    // duplicateId여야 하고(함께 복사하는 사본들이 표 하나를 같이 쓴다 — 자기 참조는 duplicateId가
+    // 바꾼다), 다른 항목의 to는 duplicateId도 지금 id도 아니어야 한다. 어기면 InvalidArgument다.
+    // to가 이 패키지가 바꾸지 않고 import하는 다른 패키지의 id와 같으면(두 패키지가 한 id가 됨)
+    // InvalidArgument다. Soft 값끼리의 겹침은 보지 않는다(to는 새 id여야 한다 — 부르는 쪽 계약).
+    //
+    // 사용 예:
+    //   const PackageAssetRemap remap[] = {{texture, textureCopy}};   // from 정렬
+    //   options.duplicateId = materialCopy;
+    //   options.referenceRemap = remap;
+    Span<const PackageAssetRemap> referenceRemap{};
     // 에디터 패키지의 override 집합 조회다(Docs/Design/RuntimeClassMetadata.ko.md 'A5b' — 기준과
     // 같아도 집합 단위 값은 쓴다, null이면 집합 없음). 패키지는 늘 차이 형식이다: 에디터는 Editor,
     // 쿠킹은 Cooked 기준 레코드와 같은 값을 쓰지 않는다. 쿠킹 패키지는 집합을 쓰지 않는다(무시한다

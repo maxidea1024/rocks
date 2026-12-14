@@ -13,7 +13,7 @@ namespace rocks::ui {
 class CommandSet;
 } // namespace rocks::ui
 
-// 레벨 편집 명령 셋 "LevelEditor"의 정의다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md
+// 레벨 편집 명령 셋 "LevelEditor"의 정의다(Docs/Design/RocksStrata
 // 36.3절 18 — UE FLevelEditorCommands, LevelEditorActions.cpp 4597–4602행). 모듈이 셋을 정의해
 // 등록하고 주 메뉴 Select·Outliner 키가 같은 명령을 쓴다.
 namespace rocks::editor {

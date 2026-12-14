@@ -11,7 +11,7 @@
 #include <Platform/Fatal.h>
 #include <Platform/File.h>
 
-// 배치 사용자 설정이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 15).
+// 배치 사용자 설정이다(Docs/Design/RocksStrata 36.3절 15).
 namespace rocks::editor {
 
 namespace {

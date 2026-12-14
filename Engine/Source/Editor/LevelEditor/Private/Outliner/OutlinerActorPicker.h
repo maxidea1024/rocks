@@ -29,7 +29,7 @@ class EditorLevelSession;
 class OutlinerActorPickerSource;
 class PlacementCatalog;
 
-// Attach To 하위 메뉴의 Actor 선택기다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 19
+// Attach To 하위 메뉴의 Actor 선택기다(Docs/Design/RocksStrata 36.3절 19
 // — UE SceneOutlinerModule::CreateActorPicker, LevelEditorContextMenu.cpp FillActorMenu): [검색
 // 상자] / [후보 목록(클래스 아이콘 + 보이는 이름)]. 후보는 OutlinerActions::AttachCandidates(열린
 // 레벨, 고른 Actor, 검색 글)다. 메뉴 위젯 항목(MenuBuilder::AddWidget)으로 담는다.
