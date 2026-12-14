@@ -95,8 +95,11 @@ inline constexpr uint32 CookedManifestFlagsMask = 1;
 inline constexpr uint32 CookedManifestShaderSettingClearCoatBottomNormal = 1u << 0;
 // Eye 홍채 법선(32.10.4절 RS9b5b — UE r.IrisNormal)이다.
 inline constexpr uint32 CookedManifestShaderSettingIrisNormal = 1u << 1;
+// Forward+ screen-space 반사(34.2절 RS10d — UE r.Mobile.ScreenSpaceReflections)다.
+inline constexpr uint32 CookedManifestShaderSettingForwardScreenSpaceReflections = 1u << 2;
 inline constexpr uint32 CookedManifestShaderSettingsMask =
-    CookedManifestShaderSettingClearCoatBottomNormal | CookedManifestShaderSettingIrisNormal;
+    CookedManifestShaderSettingClearCoatBottomNormal | CookedManifestShaderSettingIrisNormal |
+    CookedManifestShaderSettingForwardScreenSpaceReflections;
 
 // 진단의 위반 칸이다(AssetDiagnostic::section에 둔다 — AS 10.1절 2). 패키지 진단의 섹션 번호와
 // 겹치지 않게 100부터다.

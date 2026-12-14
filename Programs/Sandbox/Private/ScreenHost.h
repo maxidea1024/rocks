@@ -348,7 +348,7 @@ private:
                                InspectorEntryState state) noexcept;
 
     // 장면 view 공급(이번 프레임 카메라 — RenderSceneViewSource)이다.
-    static bool SceneViewOf(void* user, World& world, render::ViewDesc& out) noexcept;
+    static uint32 SceneViewOf(void* user, World& world, Span<render::ViewDesc> out) noexcept;
     // 카메라 위치의 후처리 볼륨 혼합 결과를 view 후처리에 싣는다(SceneViewOf가 부른다).
     void ApplyPostProcessVolumes(World& world, render::ViewDesc& out) noexcept;
 

@@ -1,0 +1,153 @@
+// contact shadow다(Docs/Design/Renderer 34.2절 RS10e·RS10f — UE ScreenSpaceShadowRayCast.ush
+// CastScreenSpaceShadowRay 고전 갈래, DeferredLightingCommon.ush ShadowRayCast·ApplyContactShadowWithShadowTerms,
+// DeferredShadingCommon.ush CastContactShadow). Deferred 조명 PS(Deferred/DeferredLighting.rsf)와 contact shadow를 켠
+// 반투명 머티리얼의 반투명 pass(BasePass/TranslucentPass.rsf — DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS, UE
+// MATERIAL_CONTACT_SHADOWS)만 DIRECT_LIGHTING_CONTACT_SHADOWS 1로 켜고 Lighting/DirectLighting.rsh가 include한다(그
+// 파일의 Subsurface 밀도 상수를 쓴다). include하기 전에 View 상수,
+// 장치 깊이·GBuffer A·B 텍스처 이름(CONTACT_SHADOW_DEPTH·CONTACT_SHADOW_GBUFFER_A·CONTACT_SHADOW_GBUFFER_B)과 직교
+// 여부 식 CONTACT_SHADOW_ORTHOGRAPHIC()을 둔다. 표본은 모두 Load다(UE point clamp 샘플러 — texel은 버퍼 픽셀
+// 좌표의 floor를 버퍼 가장자리로 자른다). CPU 짝은 Renderer/ContactShadows.cpp다.
+#pragma once
+
+#if !defined(CONTACT_SHADOW_DEPTH) || !defined(CONTACT_SHADOW_GBUFFER_A) || !defined(CONTACT_SHADOW_GBUFFER_B) || \
+    !defined(CONTACT_SHADOW_ORTHOGRAPHIC)
+#error "CONTACT_SHADOW_DEPTH, CONTACT_SHADOW_GBUFFER_A, CONTACT_SHADOW_GBUFFER_B and CONTACT_SHADOW_ORTHOGRAPHIC must be defined"
+#endif
+
+#ifndef DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS
+#define DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS 0
+#endif
+
+#include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
+#include "/Engine/Private/Lighting/ScreenRayNoise.rsh"
+#include "/Engine/Private/Shading/SurfaceAttributes.rsh"
+
+// 추적 step 수(UE 8)와 비교 허용 배율(UE ShadowRayCast CompareToleranceScale 2 — moire 완화)이다.
+static const uint ContactShadowSteps = 8u;
+static const float ContactShadowCompareToleranceScale = 2.0;
+// 동적 그림자가 없는 광원의 Hair 묵시 길이(화면 배율 곱)와 Eye 길이(world cm — 눈꺼풀·속눈썹)다.
+static const float ContactShadowHairScreenLength = 0.2;
+static const float ContactShadowEyeWorldLength = 0.5;
+// contact shadow를 켠 반투명 머티리얼의 길이(화면 배율 곱 — UE MATERIAL_CONTACT_SHADOWS, 모든 광원)다.
+static const float ContactShadowMaterialScreenLength = 0.2;
+// GBuffer A.a 2 bit 해독 배율(UE CastContactShadow — bit 0이 시전)이다.
+static const float ContactShadowPerObjectScale = 3.999;
+
+// ndc xy(위가 +y)가 가리키는 버퍼 texel이다(UE ScreenPositionScaleBias UV의 point 표본 — view 사각형 원점 + view
+// UV × view 크기).
+int2 ContactShadowTexel(float2 ndc) {
+    uint width = 0u;
+    uint height = 0u;
+    CONTACT_SHADOW_DEPTH.GetDimensions(width, height);
+    const float2 pixel = viewRectMin + float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * renderSize;
+    return clamp(int2(floor(pixel)), int2(0, 0), int2(width, height) - int2(1, 1));
+}
+
+// 맞은 texel 표면이 contact shadow를 드리우는가다(UE CastContactShadow — A.a bit 0이고 Eye가 아님).
+bool ContactShadowHitCasts(int2 texel) {
+    const float perObject = CONTACT_SHADOW_GBUFFER_A.Load(int3(texel, 0)).w;
+    const uint shadingModel = DecodeGBufferShadingModel(CONTACT_SHADOW_GBUFFER_B.Load(int3(texel, 0)).w);
+    return (((uint)(perObject * ContactShadowPerObjectScale)) & 1u) != 0u && shadingModel != ShadingModelEye;
+}
+
+// 화면 ray 하나의 맞은 거리다(UE CastScreenSpaceShadowRay 고전 갈래 — 못 맞으면·화면 밖이면 음수). P는 translated
+// world, L은 광원 쪽 단위 벡터, rayLength는 cm, dither는 [0, 1) 잡음이다. 맞은 texel을 hitTexel에 쓴다.
+float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bool hairNoShadowLight, out int2 hitTexel) {
+    hitTexel = int2(0, 0);
+    const float4 rayStartClip = mul(float4(P, 1.0), translatedWorldToClip);
+    const float4 rayDirClip = mul(float4(L * rayLength, 0.0), translatedWorldToClip);
+    const float4 rayEndClip = rayStartClip + rayDirClip;
+    const float3 rayStart = rayStartClip.xyz / rayStartClip.w;
+    const float3 rayEnd = rayEndClip.xyz / rayEndClip.w;
+    const float3 rayStep = rayEnd - rayStart;
+    const float4 rayDepthClip = rayStartClip + mul(float4(0.0, 0.0, rayLength, 0.0), viewToClip);
+    const float3 rayDepth = rayDepthClip.xyz / rayDepthClip.w;
+    const float stepOffset = dither - 0.5;
+    const float stepSize = 1.0 / float(ContactShadowSteps);
+    const float compareTolerance = abs(rayDepth.z - rayStart.z) * stepSize * ContactShadowCompareToleranceScale;
+    const float startDepth = CONTACT_SHADOW_DEPTH.Load(int3(ContactShadowTexel(rayStart.xy), 0));
+    float sampleTime = stepOffset * stepSize + stepSize;
+    float hitDistance = -1.0;
+    // 첫 맞음에서 끝난다(UE return — 펼친 반복이라 표지로 막는다).
+    bool ended = false;
+    [unroll] for (uint step = 0u; step < ContactShadowSteps; ++step) {
+        const float3 samplePos = rayStart + rayStep * sampleTime;
+        const int2 texel = ContactShadowTexel(samplePos.xy);
+        const float sampleDepth = CONTACT_SHADOW_DEPTH.Load(int3(texel, 0));
+        // 시작 픽셀 자기 교차를 정확 비교로 피한다(point 표본 깊이 — 그림자 없는 광원의 Hair는 예외, UE).
+        if (!ended && (sampleDepth != startDepth || hairNoShadowLight)) {
+            const float depthDiff = samplePos.z - sampleDepth;
+            if (abs(depthDiff + compareTolerance) < compareTolerance) {
+                ended = true;
+                hitTexel = texel;
+                // 화면 밖이면 −1(UE NDC [−1, 1] 검사)이다.
+                const bool onScreen =
+                    -1.0 < samplePos.x && samplePos.x < 1.0 && -1.0 < samplePos.y && samplePos.y < 1.0;
+                hitDistance = onScreen ? rayLength * sampleTime : -1.0;
+            }
+        }
+
+        sampleTime += stepSize;
+    }
+
+    return hitDistance;
+}
+
+// 광원 하나의 contact shadow 가림이다(0이면 없음 — UE ApplyContactShadowWithShadowTerms의 ContactShadowOcclusion, 호출자가
+// SurfaceShadow·TransmissionShadow에 1 − 가림을 곱한다). lengthField는 광원 데이터 칸 9 x(WS면 음수), eligible은 UE가
+// clustered 묶음에서 빼는 광원(칸 9 w), castsShadows는 동적 그림자(UE ShadowedBits > 1)다. opacity는 GBuffer D a(UE
+// ContactShadowOpacity), viewDepth는 장면 깊이다. 머티리얼 규칙(DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS — 34.2절
+// RS10f)은 평가 대상 표지를 보지 않고(UE forward 경로는 광원별 pass 구분이 없다) Deferred view(View deferredShading —
+// UE !FORWARD_SHADING)에서만 모든 광원을 0.2 × 화면 배율로 추적한다.
+float ContactShadowOcclusion(float lengthField, float castingIntensity, float nonCastingIntensity, bool eligible,
+                             bool castsShadows, uint shadingModel, float opacity, float3 P, float3 L, float viewDepth,
+                             float4 svPosition) {
+#if DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS
+    if (deferredShading == 0u) {
+        return 0.0;
+    }
+#else
+    if (!eligible) {
+        return 0.0;
+    }
+#endif
+
+    // UE GetScreenRayLengthMultiplierForProjectionType(SceneDepth).y — 원근은 tan(반 FOV y) × 깊이, 직교는 1이다.
+    const float screenScale = CONTACT_SHADOW_ORTHOGRAPHIC() ? 1.0 : clipToView[1][1] * viewDepth;
+    float rayLength = 0.0;
+    if (castsShadows && lengthField != 0.0) {
+        rayLength = lengthField < 0.0 ? -lengthField : lengthField * screenScale;
+    }
+
+    if (!castsShadows && shadingModel == ShadingModelHair) {
+        rayLength = ContactShadowHairScreenLength * screenScale;
+    }
+
+    if (shadingModel == ShadingModelEye) {
+        rayLength = ContactShadowEyeWorldLength;
+    }
+
+#if DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS
+    rayLength = ContactShadowMaterialScreenLength * screenScale;
+#endif
+
+    float occlusion = 0.0;
+    [branch] if (rayLength > 0.0) {
+        const bool hairNoShadowLight = shadingModel == ShadingModelHair && !castsShadows;
+        const float dither = ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8);
+        int2 hitTexel;
+        const float hitDistance = ContactShadowRayCast(P, L, rayLength, dither, hairNoShadowLight, hitTexel);
+        if (hitDistance > 0.0) {
+            occlusion = ContactShadowHitCasts(hitTexel) ? castingIntensity : nonCastingIntensity;
+            // Subsurface 근사 감쇠다(UE SubsurfaceDensityFromOpacity — 상수는 DirectLighting.rsh. Hair·Eye·
+            // SubsurfaceProfile은 첫 맞음을 가림으로 본다, Rocks에 PreintegratedSkin은 없다).
+            if (occlusion > 0.0 &&
+                (shadingModel == ShadingModelSubsurface || shadingModel == ShadingModelTwoSidedFoliage)) {
+                const float density = -SubsurfaceDensityScale * log(1.0 - min(opacity, SubsurfaceMaxOpacity));
+                occlusion *= 1.0 - saturate(exp(-density * hitDistance));
+            }
+        }
+    }
+
+    return occlusion;
+}

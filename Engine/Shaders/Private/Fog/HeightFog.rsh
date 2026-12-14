@@ -31,8 +31,9 @@ float HeightFogLineIntegralShared(float falloff, float rayDirectionZ, float rayO
     return rayOriginTerms * (taylorBranch ? taylor : integral);
 }
 
-// 카메라 → 수신점 벡터(cm, world 축)의 안개다.
-float4 EvaluateHeightFog(float3 cameraToReceiver) {
+// 카메라 → 수신점 벡터(cm, world 축)의 안개다. excludeDistance(cm)보다 가까운 몫은 빼고 계산한다(UE
+// GetExponentialHeightFog ExcludeDistance — 볼륨 안개가 덮는 앞부분, 시작 거리와 큰 쪽).
+float4 EvaluateHeightFogExcluding(float3 cameraToReceiver, float excludeDistanceIn) {
     const float minFogOpacity = exponentialFogColorParameter.w;
     const float cameraZ = fogDistances.z;
     const float endDistance = fogDistances.x;
@@ -53,7 +54,7 @@ float4 EvaluateHeightFog(float3 cameraToReceiver) {
     float rayOriginTermsSecond = exponentialFogParameters2.x;
     float rayLength = rayLengthFull;
     float rayDirectionZ = cameraToReceiver.z;
-    const float excludeDistance = max(0.0, exponentialFogParameters.w);
+    const float excludeDistance = max(excludeDistanceIn, max(0.0, exponentialFogParameters.w));
     if (excludeDistance > 0.0) {
         const float excludeTime = excludeDistance * lengthInv;
         const float cameraToExclusionZ = excludeTime * cameraToReceiver.z;
@@ -99,6 +100,11 @@ float4 EvaluateHeightFog(float3 cameraToReceiver) {
     const float3 inscatteringColor =
         exponentialFogColorParameter.xyz + skyAtmosphereAmbient.xyz * skyDistantLightLut.Load(int3(0, 0, 0)).xyz;
     return float4(inscatteringColor * (1.0 - factor) + directional, factor);
+}
+
+// 카메라 → 수신점 벡터의 안개다(뺄 거리 없음 — 시작 거리만).
+float4 EvaluateHeightFog(float3 cameraToReceiver) {
+    return EvaluateHeightFogExcluding(cameraToReceiver, 0.0);
 }
 
 #endif

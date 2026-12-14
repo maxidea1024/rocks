@@ -3,14 +3,26 @@
 // CreateAreaLight). CPU 짝은 Renderer/RectLightLtc.h(LTC 반사)와 Sandbox ForwardLightingReference다.
 //
 // 포함하기 전에 LTC 표 텍스처 이름을 정의해야 한다:
-//   DIRECT_LIGHTING_LTC_MATRIX     — 64×64 역행렬(RGBA16Float, Renderer LtcMatrixFormat)
-//   DIRECT_LIGHTING_LTC_AMPLITUDE  — 64×64 진폭(RG16Float)
-//   DIRECT_LIGHTING_LTC_MATRIX_SAMPLER·DIRECT_LIGHTING_LTC_AMPLITUDE_SAMPLER — 각 텍스처의 bilinear clamp sampler
+//   DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS·DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER — 광원 profile atlas(RGBA16Float
+//     2D 배열 — slice 0 왼쪽 위 64 × 128이 LTC 표: 위 절반 역행렬, 아래 절반 진폭, 32.14.6절 RS9e3)와 bilinear
+//     clamp sampler
+//   DIRECT_LIGHTING_RECT_ATLAS·DIRECT_LIGHTING_RECT_ATLAS_SAMPLER — source texture atlas(32.14.5절 RS9e2c,
+//     RG11B10, trilinear clamp)
 #pragma once
 
-#if !defined(DIRECT_LIGHTING_LTC_MATRIX) || !defined(DIRECT_LIGHTING_LTC_AMPLITUDE) ||                 \
-    !defined(DIRECT_LIGHTING_LTC_MATRIX_SAMPLER) || !defined(DIRECT_LIGHTING_LTC_AMPLITUDE_SAMPLER)
-#error "RectLight.rsh requires DIRECT_LIGHTING_LTC_MATRIX, DIRECT_LIGHTING_LTC_AMPLITUDE and their samplers"
+#if !defined(DIRECT_LIGHTING_RECT_ATLAS) || !defined(DIRECT_LIGHTING_RECT_ATLAS_SAMPLER)
+#error "RectLight.rsh requires DIRECT_LIGHTING_RECT_ATLAS and DIRECT_LIGHTING_RECT_ATLAS_SAMPLER"
+#endif
+
+// source texture를 쓰는가다(UE USE_SOURCE_TEXTURE = 기능 수준 > ES3_1 — OpenGL ES 형식은 쓰지 않는다).
+#if defined(ROCKS_BACKEND_GLES)
+#define RECT_LIGHT_SOURCE_TEXTURE 0
+#else
+#define RECT_LIGHT_SOURCE_TEXTURE 1
+#endif
+
+#if !defined(DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS) || !defined(DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER)
+#error "RectLight.rsh requires DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS and DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER"
 #endif
 
 // UE RECT_LIGHT_SAFE_THRESHOLD(모서리 적분의 1 − cos²·1 + cos 하한)다.
@@ -33,26 +45,45 @@ static const float RectLambertEdgeSlope = 0.175;
 // LTC 표 한 변 칸 수(UE GGX_LTC_Size)와 F90 배율(UE saturate(50 F0))이다.
 static const float RectLtcTableSize = 64.0;
 static const float RectLtcF90Scale = 50.0;
+// atlas 최대 mip 무효 값(UE MAX_RECT_ATLAS_MIP·GetRectLightAtlasInvalidMIPLevel 32), 표본 level 보정(UE
+// log2(min(슬롯 크기)) − 2), 면 쪽으로 미는 cos·0 나눔 하한(UE SampleSourceTexture 0.001·0.0001)이다.
+static const float RectLightAtlasInvalidMip = 32.0;
+static const float RectLightAtlasLevelBias = 2.0;
+static const float RectLightSourcePushCos = 0.001;
+static const float RectLightSourceMinExtent = 0.0001;
 
 // UE FRect다: origin은 음영점 → (보이는) 사각형 중심, axisX·axisY·axisZ는 (가로, 세로, 면 법선 — 광원 데이터
 // direction), extent는 보이는 반 크기다.
+//
+// fullExtent·offset은 원래(가리기 전) 반 크기와 보이는 중심의 원래 좌표 offset(UE FullExtent·Offset — texture
+// UV용), atlas*는 source texture 슬롯(UV offset·scale, 최대 mip — 무효면 texture 없음, 32.14.5절 RS9e2c)이다.
 struct RectLightRect {
     float3 origin;
     float3 axisX;
     float3 axisY;
     float3 axisZ;
     float2 extent;
+    float2 fullExtent;
+    float2 offset;
+    float2 atlasUvOffset;
+    float2 atlasUvScale;
+    float atlasMaxMip;
 };
 
 // UE GetRect(bComputeVisibleRect 참)다: barn door가 가린 만큼 사각형을 줄이고 중심을 옮긴다.
 RectLightRect MakeRectLightRect(float3 toLight, float3 direction, float3 tangent, float halfWidth, float halfHeight,
-                                float barnCosAngle, float barnLength) {
+                                float barnCosAngle, float barnLength, float4 atlasUv, float atlasMaxMip) {
     RectLightRect rect;
     rect.origin = toLight;
     rect.axisY = tangent;
     rect.axisZ = direction;
     rect.axisX = cross(rect.axisY, rect.axisZ);
     rect.extent = float2(halfWidth, halfHeight);
+    rect.fullExtent = rect.extent;
+    rect.offset = float2(0.0, 0.0);
+    rect.atlasUvOffset = atlasUv.xy;
+    rect.atlasUvScale = atlasUv.zw;
+    rect.atlasMaxMip = atlasMaxMip;
     if (barnCosAngle > RectLightBarnCosThreshold) {
         const float3 lightDpDv = -rect.axisY;
         const float3 lightDpDu = -rect.axisX;
@@ -78,9 +109,56 @@ RectLightRect MakeRectLightRect(float3 toLight, float3 direction, float3 tangent
         const float2 offset = 0.5 * (minXY + maxXY);
         rect.extent = 0.5 * (maxXY - minXY);
         rect.origin = rect.origin + lightDpDu * offset.x + lightDpDv * offset.y;
+        rect.offset = -offset;
     }
 
     return rect;
+}
+
+// UE SampleRectTexture다: 슬롯 크기로 level을 보정하고(log2(min(슬롯 px)) − 2, 최대 mip까지), UV를 슬롯 안 반
+// texel(그 mip 해상도)로 clamp해 atlas를 trilinear로 읽는다. 슬롯이 없으면(또는 GLES) 1이다.
+float3 SampleRectLightAtlas(RectLightRect rect, float2 rectUv, float level) {
+    float3 color = float3(1.0, 1.0, 1.0);
+#if RECT_LIGHT_SOURCE_TEXTURE
+    if (rect.atlasMaxMip < RectLightAtlasInvalidMip) {
+        uint width = 0u;
+        uint height = 0u;
+        uint levels = 0u;
+        DIRECT_LIGHTING_RECT_ATLAS.GetDimensions(0u, width, height, levels);
+        const float2 atlasSize = float2(float(width), float(height));
+        const float2 slotSize = rect.atlasUvScale * atlasSize;
+        level += log2(min(slotSize.x, slotSize.y)) - RectLightAtlasLevelBias;
+        level = min(level, rect.atlasMaxMip);
+        float2 uv = saturate(rectUv) * rect.atlasUvScale + rect.atlasUvOffset;
+        // 이웃 슬롯으로 새지 않게 그 mip의 반 texel 안쪽으로 둔다(UE — 음수 level은 mip 0).
+        const uint mipShift = uint(max(ceil(level), 0.0));
+        const float2 mipped = float2(uint2(atlasSize) >> mipShift);
+        const float2 border = 0.5 / mipped;
+        uv = clamp(uv, border + rect.atlasUvOffset, -border + rect.atlasUvOffset + rect.atlasUvScale);
+        color = DIRECT_LIGHTING_RECT_ATLAS.SampleLevel(DIRECT_LIGHTING_RECT_ATLAS_SAMPLER, uv, level).rgb;
+    }
+#endif
+    return color;
+}
+
+// UE SampleSourceTexture다: 방향 L을 면 평면과 만나게 해 원래 사각형의 UV와 거리 level을 정한다.
+float3 SampleRectLightSource(float3 L, RectLightRect rect) {
+    float3 color = float3(1.0, 1.0, 1.0);
+#if RECT_LIGHT_SOURCE_TEXTURE
+    if (rect.atlasMaxMip < RectLightAtlasInvalidMip) {
+        L += rect.axisZ * saturate(RectLightSourcePushCos - dot(rect.axisZ, L));
+        const float distToPlane = dot(rect.axisZ, rect.origin) / dot(rect.axisZ, L);
+        const float3 pointOnPlane = L * distToPlane;
+        const float2 pointInRect =
+            float2(dot(rect.axisX, pointOnPlane - rect.origin), dot(rect.axisY, pointOnPlane - rect.origin));
+        const float2 rectUv =
+            (pointInRect + rect.offset) / max(RectLightSourceMinExtent, rect.fullExtent) * float2(0.5, -0.5) + 0.5;
+        const float level =
+            log2(distToPlane * rsqrt(max(RectLightSourceMinExtent, rect.fullExtent.x * rect.fullExtent.y)));
+        color = SampleRectLightAtlas(rect, rectUv, level);
+    }
+#endif
+    return color;
 }
 
 // UE IsRectVisible와 IntegrateBxDF의 면 앞 거리 조건이다.
@@ -158,8 +236,19 @@ float3 RectGgxApproxLtc(float roughness, float3 specularColor, float3 N, float3 
         const float NoV = saturate(abs(dot(N, V)) + 1e-5);
         float2 uv = float2(roughness, sqrt(1.0 - NoV));
         uv = uv * ((RectLtcTableSize - 1.0) / RectLtcTableSize) + 0.5 / RectLtcTableSize;
-        const float4 m = DIRECT_LIGHTING_LTC_MATRIX.SampleLevel(DIRECT_LIGHTING_LTC_MATRIX_SAMPLER, uv, 0.0);
-        const float2 amplitude = DIRECT_LIGHTING_LTC_AMPLITUDE.SampleLevel(DIRECT_LIGHTING_LTC_AMPLITUDE_SAMPLER, uv, 0.0).xy;
+        // 표(atlas slice 0 왼쪽 위 64 × 128)의 위 절반(역행렬)·아래 절반(진폭)이다 — v는 칸 중심이라 절반 경계를
+        // 넘지 않는다. 한 변이 2의 거듭제곱이라 (64, 128) ÷ 한 변 배율은 texel 위치를 바꾸지 않는다.
+        uint atlasWidth;
+        uint atlasHeight;
+        uint atlasSlices;
+        DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS.GetDimensions(atlasWidth, atlasHeight, atlasSlices);
+        const float2 tableScale = float2(RectLtcTableSize / float(atlasWidth), 2.0 * RectLtcTableSize / float(atlasHeight));
+        const float4 m = DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS.SampleLevel(
+            DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER, float3(float2(uv.x, uv.y * 0.5) * tableScale, 0.0), 0.0);
+        const float2 amplitude = DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS
+                                     .SampleLevel(DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER,
+                                                  float3(float2(uv.x, 0.5 + uv.y * 0.5) * tableScale, 0.0), 0.0)
+                                     .xy;
         // 역행렬 행 (x, 0, z), (0, 1, 0), (y, 0, w) × 접선 틀(행 T1, T2, N)이다.
         const float3 T1 = normalize(V - N * dot(N, V));
         const float3 T2 = cross(N, T1);
@@ -187,7 +276,21 @@ float3 RectGgxApproxLtc(float roughness, float3 specularColor, float3 N, float3 
         // 음수·NaN을 0으로 둔다(UE −min(−x, 0)).
         const float value = -min(-(vectorLength * NoL), 0.0);
         const float3 f90 = saturate(RectLtcF90Scale * specularColor);
-        result = (f90 * amplitude.y + (amplitude.x - amplitude.y) * specularColor) * value;
+        // 평균 방향을 InvLTC·접선 틀로 world에 돌려 source texture를 읽는다(UE RectApproxLTC — InvLTC 행
+        // (w, 0, −z), (0, 1, 0), (−y, 0, x) ÷ det).
+        float3 lightColor = float3(1.0, 1.0, 1.0);
+#if RECT_LIGHT_SOURCE_TEXTURE
+        if (rect.atlasMaxMip < RectLightAtlasInvalidMip) {
+            const float3 mean = irradiance * invLength;
+            const float determinant = m.x * m.w - m.y * m.z;
+            const float4 inverse = m / determinant;
+            const float3 ltcInverse = float3(inverse.w * mean.x - inverse.z * mean.z, mean.y,
+                                             -inverse.y * mean.x + inverse.x * mean.z);
+            const float3 world = T1 * ltcInverse.x + T2 * ltcInverse.y + N * ltcInverse.z;
+            lightColor = SampleRectLightSource(world, rect);
+        }
+#endif
+        result = lightColor * (f90 * amplitude.y + (amplitude.x - amplitude.y) * specularColor) * value;
     }
 
     return result;

@@ -17,10 +17,10 @@
 #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
 #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
-#define DIRECT_LIGHTING_LTC_MATRIX forwardLight_ltcMatrix
-#define DIRECT_LIGHTING_LTC_AMPLITUDE forwardLight_ltcAmplitude
-#define DIRECT_LIGHTING_LTC_MATRIX_SAMPLER forwardLight_ltcMatrixSampler
-#define DIRECT_LIGHTING_LTC_AMPLITUDE_SAMPLER forwardLight_ltcAmplitudeSampler
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
+#define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
+#define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 #define SKY_LIGHTING_CUBE forwardLight_skyLightCube
 #define SKY_LIGHTING_CUBE_SAMPLER forwardLight_skyLightCubeSampler
@@ -28,6 +28,7 @@
 #define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
+#include "/Engine/Private/Lighting/VoxelIndirectDiffuse.rsh"
 
 // 반사 capture face view의 표면 처리 배율이다(UE EnvBRDFApproxFullyRough — Renderer 30.3절 RS7b2).
 static const float ForwardFullyRoughDiffuseScale = 0.45;
@@ -96,8 +97,9 @@ float ForwardIndirectOcclusion(float4 svPosition) {
 // ForwardIndirectOcclusion, 투명은 1)이고 sky diffuse와 반사 결과에 곱한다(UE BasePassPixelShader.usf:1371–1374·1504
 // — 머티리얼 AO와 곱). 모델별 간접광은 32.3절 RS9a1이다(반사 capture face view는 specular를 지우므로 ClearCoat 두
 // 층을 쓰지 않는다).
-// 확산(sky SH)·반사(IBL)를 따로 돌려준다(ThinTranslucent — 32.12절 RS9d2).
-LightingSplit ForwardSkyLightSplit(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion) {
+// 확산(sky SH)·반사(IBL)를 따로 돌려준다(ThinTranslucent — 32.12절 RS9d2). ssr은 Forward+ screen-space 반사(34.2절
+// RS10d — 불투명 base pass만, 그 밖은 0)다.
+LightingSplit ForwardSkyLightSplit(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion, float4 ssr) {
     LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
     const ShadingParameters shading = ForwardShadingParameters(inputs, surface);
     if (shading.shadingModel != ShadingModelUnlit && shading.supported) {
@@ -107,12 +109,12 @@ LightingSplit ForwardSkyLightSplit(MaterialInputs inputs, SurfaceAttributes surf
         result = ForwardSkyLighting(shading, inputs.pixelNormal, inputs.cameraVector, roughness,
                                     saturate(surface.ambientOcclusion), indirectOcclusion,
                                     inputs.translatedWorldPosition, inputs.svPosition, viewDepth,
-                                    !captureFace && SkyLightingUsesClearCoatLayers(shading));
+                                    !captureFace && SkyLightingUsesClearCoatLayers(shading), ssr);
     }
 
     return result;
 }
 
-float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion) {
-    return LightingSplitSum(ForwardSkyLightSplit(inputs, surface, indirectOcclusion));
+float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion, float4 ssr) {
+    return LightingSplitSum(ForwardSkyLightSplit(inputs, surface, indirectOcclusion, ssr));
 }

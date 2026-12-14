@@ -1,4 +1,5 @@
 #include <Renderer/LightGrid.h>
+#include <Renderer/RectLightAtlas.h>
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
@@ -187,8 +188,13 @@ LightGridProjection LightGridProjectionOf(const RenderView& view) noexcept {
     return projection;
 }
 
+bool ContactShadowEligible(const RenderLightDesc& desc) noexcept {
+    return desc.kind == RenderLightKind::Directional || desc.castShadows ||
+           desc.contactShadowLength > 0.0f;
+}
+
 void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocation,
-                          shader::ShaderFloat4* out) noexcept {
+                          shader::ShaderFloat4* out, bool contactShadows) noexcept {
     const bool local = desc.kind != RenderLightKind::Directional;
     const Vec3d translated = desc.position - cameraLocation;
     const double invRadius =
@@ -206,7 +212,7 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
     // 5: scale 둘, 표지(정수 값 float — bit 0 동적 그림자, UE ShadowedBits: 그림자 없는 광원은
     // Deferred 직접광에 화면 AO를 곱한다, Renderer 30.4절 개정 121. bit 1 투과, 그림자 광원만 —
     // 32.6.19절)와 예약(RS5 volumetric — 24.4절 표).
-    uint32 flags = 0;
+    uint32 flags = desc.castVolumetricShadow ? ForwardLightFlagVolumetricShadow : 0u;
     if (desc.castShadows) {
         flags |= ForwardLightFlagShadows;
         if (desc.transmission) {
@@ -214,8 +220,10 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
         }
     }
 
+    // w: rect source texture atlas 최대 mip(32.14.5절 RS9e2c — 기본은 무효 mip, 렌더러가 슬롯이
+    // 있는 rect만 고친다).
     out[5] = shader::ShaderFloat4{desc.specularScale, desc.diffuseScale, static_cast<float>(flags),
-                                  0.0f};
+                                  RectLightAtlasInvalidMip};
     // 6: 그림자(26.7절 — 렌더러가 그림자 프레임을 만든 뒤 채운다, 기본은 그림자 없음).
     out[6] = shader::ShaderFloat4{0.0f, 0.0f, 1.0f, 1.0f};
     // 7: rect barn door(32.14절 RS9e2b — rect가 아니면 셰이더가 읽지 않는다), IES slice·광원 함수
@@ -224,6 +232,15 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
                                   ForwardLightNoIesSlice, 0.0f};
     // 8: rect source texture atlas UV(RS9e2c 전에는 없음 — 0이면 texture 없음).
     out[8] = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
+    // 9: contact shadow(34.2절 RS10e1 — UE LightRendering.cpp:671–688: WS면 길이 × −1, 설정이
+    // 꺼지면 길이 0·세기 1·0)와 평가 대상 표지다.
+    const float length = contactShadows ? desc.contactShadowLength : 0.0f;
+    out[9] = shader::ShaderFloat4{desc.contactShadowLengthInWorldSpace ? -length : length,
+                                  contactShadows ? desc.contactShadowCastingIntensity : 1.0f,
+                                  contactShadows ? desc.contactShadowNonCastingIntensity : 0.0f,
+                                  ContactShadowEligible(desc) ? 1.0f : 0.0f};
+    // 10: 볼륨 안개 산란 배율(40.5a절 VF1)이다.
+    out[10] = shader::ShaderFloat4{desc.volumetricScatteringIntensity, 0.0f, 0.0f, 0.0f};
 }
 
 void PackReflectionCaptureData(const RenderReflectionCaptureDesc& desc, uint32 slot,
@@ -312,7 +329,8 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
         RenderLightDesc desc = table.Desc(row);
         desc.color = table.LightingColor(row);
         PackForwardLightData(desc, view.cameraLocation,
-                             &out.forwardLightData[slot++ * ForwardLightFloat4Count]);
+                             &out.forwardLightData[slot++ * ForwardLightFloat4Count],
+                             settings.contactShadows);
     }
 
     // 판정 데이터와 가장 먼 광원(UE FurthestLight — 하한 1000, view z + 반경의 최대)이다.
@@ -320,7 +338,8 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     for (usize index = 0; index < kept; ++index) {
         const RenderLightDesc& desc = table.Desc(lights.local[index]);
         PackForwardLightData(desc, view.cameraLocation,
-                             &out.forwardLightData[slot++ * ForwardLightFloat4Count]);
+                             &out.forwardLightData[slot++ * ForwardLightFloat4Count],
+                             settings.contactShadows);
         LightGridLight& light = out.localLights[index];
         light.viewPosition =
             view.translatedWorldToView.TransformPoint(desc.position - view.cameraLocation);

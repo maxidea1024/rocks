@@ -3,10 +3,13 @@
 #include "MaterialShowcaseLayout.h"
 #include "MaterialShowcaseTour.h"
 #include "MaterialShowcaseTourCamera.h"
+#include "MaterialShowcaseTrack.h"
 #include "SandboxSpawn.h"
 
 #include <AssetRuntime/AssetLoader.h>
 #include <AssetRuntime/AssetManager.h>
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Diagnostics/Log.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Gameplay/GameDirector.generated.h>
@@ -27,6 +30,8 @@
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Spline/SplineComponent.generated.h>
+#include <World/Spline/SplineComponent.h>
 
 namespace sandbox {
 
@@ -41,49 +46,58 @@ inline constexpr rocks::LogCategory LogMaterialShowcase{"Sandbox.Showcase"};
 // (PostProcessComponent::DefaultBlendRadius)이다.
 constexpr float TunnelExposureMinEv100 = -2.0f;
 
-// 전시대 배치다(20.3절 — 투어와 같이 쓰는 값은 MaterialShowcaseLayout.h). 단위 cm.
-constexpr rocks::uint32 ShowcaseRows = showcase_layout::Rows;
-constexpr rocks::uint32 ShowcaseColumns = showcase_layout::Columns;
-constexpr double RowSpacing = showcase_layout::RowSpacing;
+constexpr rocks::SplineCoordinateSpace WorldSpace = rocks::SplineCoordinateSpace::World;
+
+// 전시물(20.24절 — 옆 거리·구체 높이는 MaterialShowcaseTrack.h). 단위 cm.
+constexpr rocks::uint32 ExhibitCount = MaterialShowcaseExhibitCount;
 constexpr double PedestalHeight = showcase_layout::PedestalHeight;
 constexpr double SphereRadius = showcase_layout::SphereRadius;
-// 구체 UV 이음매(u = 0, 메시 +Y)를 카메라 반대쪽(+X)으로 돌린다.
-constexpr double SphereYawDegrees = -90.0;
-// 이름표 판: 받침대 중심에서 카메라 쪽으로 떨어진 거리, 판 중심 높이, 위로 젖힌 각(음의 pitch가
-// 앞면(−X)을 위로 든다).
-constexpr double PlaqueOffset = 80.0;
-constexpr double PlaqueHeight = 13.0;
+// 받침대 밑이 바닥에서 이만큼 넘게 뜨면 바닥까지 기둥을 세운다. 기둥 단면의 한 변이다.
+constexpr double ExhibitPostMinGap = 5.0;
+constexpr double ExhibitPostSize = 40.0;
+// 이름표 판: 궤도 중심에서 전시물 쪽 옆 거리, 레일 위 높이, 위로 젖힌 각(음의 pitch가 앞면(−X)을
+// 위로 든다 — 앞면은 다가오는 탑승 자리를 본다).
+constexpr double PlaqueSideOffset = 150.0;
+constexpr double PlaqueAboveRail = 60.0;
 constexpr double PlaqueTiltDegrees = -35.0;
-// 단(SM_Cube, 한 변 100 cm, 중심 원점)의 Y 폭이다: 전시대 폭에 양옆 여유를 더한다.
+// SM_Cube 한 변과 바닥(SM_Plane, 한 변 100 cm)의 배율이다(1 km 정사각형).
 constexpr double CubeSize = 100.0;
-constexpr double PlatformSideMargin = 50.0;
-constexpr double PlatformWidth = showcase_layout::RowWidth + 2.0 * PlatformSideMargin;
-// 바닥(SM_Plane, 한 변 100 cm)의 배율이다(1 km 정사각형).
 constexpr double FloorScale = 1000.0;
-// 반사 capture는 주제마다 하나(20.20절 — 한 줄에 둘), 줄 앞 트인 공간(구체 줄에서 카메라 쪽으로
-// 150 cm, 단 위 160 cm — 구체 꼭대기보다 30 cm 위, Y는 그 주제 가운데)에 둔다. 줄 가운데 구체 높이에 두면 가운데 두 구체가 capture 큐브를 크게
-// 덮어 금속 구가 옆 방향에 그 구(검은 Rubber)를 비춘다(20.3절).
-constexpr double ReflectionCaptureForward = 150.0;
-constexpr double ReflectionCaptureHeight = 160.0;
-// 투명 전시물 뒤 무늬 판(20.21절 — SM_Cube를 늘린다): 구 중심에서 +X로 떨어진 거리, 두께·폭·높이다.
-constexpr double BackdropOffset = 75.0;
-constexpr double BackdropThickness = 2.0;
-constexpr double BackdropWidth = 150.0;
-constexpr double BackdropHeight = 110.0;
-// 해: directional 액터 기본 pitch −46°에 yaw를 더해 카메라 왼쪽 뒤에서 비춘다.
+// 궤도 모양(20.24절): 레일은 궤도 중심에서 옆으로 RailGauge, 단면 RailSize, RailPieceLength 토막(이음매가
+// 벌어지지 않게 RailOverlap 겹침). 침목은 레일 밑에 TieSpacing마다, 받침 기둥은 레일 높이가
+// SupportMinHeight를 넘는 곳에 SupportSpacing마다 바닥까지 세운다.
+constexpr double RailGauge = 55.0;
+constexpr double RailSides[] = {-1.0, 1.0};
+constexpr double RailSize = 8.0;
+constexpr double RailPieceLength = 200.0;
+constexpr double RailOverlap = 2.0;
+constexpr double TieLength = 180.0;
+constexpr double TieWidth = 20.0;
+constexpr double TieHeight = 10.0;
+constexpr double TieSpacing = 100.0;
+constexpr double SupportSize = 30.0;
+constexpr double SupportSpacing = 600.0;
+constexpr double SupportMinHeight = 50.0;
+// 반사 capture: 전시물 주제 크기(8)마다 하나, 그 가운데 전시물의 궤도 점 위 높이다.
+constexpr double ReflectionCaptureHeight = 300.0;
+// 자유 이동 시작점: 코스 경계 상자 왼쪽 아래 모서리에서 바깥으로 떨어진 거리와 높이다.
+constexpr double OverviewOutside = 2000.0;
+constexpr double OverviewHeight = 3500.0;
+// 해: directional 액터 기본 pitch −46°에 yaw를 더한다.
 constexpr double SunYawDegrees = 35.0;
 
-// 공용 에셋 경로다(make_showcase.py — TestContent/Content/Showcase, 바닥·단은 TestContent 기본
+// 공용 에셋 경로다(make_showcase.py — TestContent/Content/Showcase, 바닥·상자는 TestContent 기본
 // 메시).
 constexpr const char* SpherePath = "/Game/Showcase/Meshes/SM_ShowcaseSphere";
 constexpr const char* PedestalPath = "/Game/Showcase/Meshes/SM_ShowcasePedestal";
 constexpr const char* PlaquePath = "/Game/Showcase/Meshes/SM_ShowcasePlaque";
 constexpr const char* PedestalMaterialPath = "/Game/Showcase/Materials/MI_Pedestal";
+constexpr const char* RailMaterialPath = "/Game/Showcase/Materials/MI_Chrome";
+constexpr const char* SupportMaterialPath = "/Game/Showcase/Materials/MI_Ceramic";
 constexpr const char* FloorMaterialPath = "/Game/Showcase/Materials/M_ShowcaseFloor";
 constexpr const char* TunnelMaterialPath = "/Game/Showcase/Materials/M_ShowcaseTunnel";
-constexpr const char* BackdropMaterialPath = "/Game/Showcase/Materials/M_ShowcaseBackdrop";
 constexpr const char* FloorMeshPath = "/Game/Meshes/SM_Plane";
-constexpr const char* PlatformMeshPath = "/Game/Meshes/SM_Cube";
+constexpr const char* CubeMeshPath = "/Game/Meshes/SM_Cube";
 
 // 로직 경로의 에셋 id다. 없으면 Error 로그를 남기고 null id다(그 자리를 비운다).
 rocks::AssetId FindAsset(const rocks::AssetLoader& loader, const char* path) noexcept {
@@ -99,13 +113,18 @@ rocks::AssetId FindAsset(const rocks::AssetLoader& loader, const char* path) noe
     return found.Value();
 }
 
-rocks::Transform At(const rocks::Vec3d& location, const rocks::Rotator<double>& rotation,
+rocks::Transform At(const rocks::Vec3d& location, const rocks::Quatd& rotation,
                     const rocks::Vec3d& scale) noexcept {
     rocks::Transform at = rocks::Transform::Identity();
     at.translation = location;
-    at.rotation = rotation.ToQuaternion();
+    at.rotation = rotation;
     at.scale = scale;
     return at;
+}
+
+rocks::Transform At(const rocks::Vec3d& location, const rocks::Rotator<double>& rotation,
+                    const rocks::Vec3d& scale) noexcept {
+    return At(location, rotation.ToQuaternion(), scale);
 }
 
 // 메시와 머티리얼이 다 있을 때만 둔다(하나라도 없으면 FindAsset이 이미 알렸다).
@@ -118,27 +137,216 @@ rocks::Result<void> SpawnIfFound(rocks::World& world, rocks::AssetId mesh,
     return SpawnMesh(world, mesh, at, material);
 }
 
-double RowX(rocks::uint32 row) noexcept {
-    return showcase_layout::RowX(row);
+// 수평 방향 direction(z는 무시)을 보는 yaw(도)다.
+double YawOf(const rocks::Vec3d& direction) noexcept {
+    return rocks::math::RadiansToDegrees(rocks::math::Atan2(direction.y, direction.x));
 }
 
-double RowBase(rocks::uint32 row) noexcept {
-    return showcase_layout::RowBase(row);
+// 경로의 마지막 마디(마지막 '/' 뒤)다.
+rocks::StringView LastPathSegment(const char* path) noexcept {
+    const char* segment = path;
+    for (const char* at = path; *at != '\0'; ++at) {
+        if (*at == '/') {
+            segment = at + 1;
+        }
+    }
+
+    return rocks::StringView(segment);
 }
 
-double ColumnY(rocks::uint32 column) noexcept {
-    return showcase_layout::ColumnY(column);
+// 궤도 거리 한 곳의 틀이다(레일 윗면 위치, 회전, up, 오른쪽 — 월드).
+struct TrackFrame {
+    rocks::Vec3d location;
+    rocks::Quatd rotation;
+    rocks::Vec3d up;
+    rocks::Vec3d right;
+};
+
+rocks::Result<TrackFrame> FrameAt(rocks::World& world, rocks::ObjectHandle track,
+                                  double distance) noexcept {
+    return world.With<rocks::SplineComponent>(
+        track, [distance](rocks::SplineComponent& spline) noexcept {
+            return TrackFrame{spline.LocationAtDistanceAlongSpline(distance, WorldSpace),
+                              spline.QuaternionAtDistanceAlongSpline(distance, WorldSpace),
+                              spline.UpVectorAtDistanceAlongSpline(distance, WorldSpace),
+                              spline.RightVectorAtDistanceAlongSpline(distance, WorldSpace)};
+        });
 }
 
-// 자동 투어 카메라를 스폰한다(20.12절 — T 키로 켤 수 있게 늘 둔다). startActive면 시작부터 켠다.
-rocks::Result<void> SpawnTourCamera(rocks::World& world, bool startActive) noexcept {
+// 전시물 한 자리다(20.24절): 궤도 거리, 레일 윗면 궤도 점, 궤도에서 전시물 쪽 수평 단위 벡터,
+// 구체 중심, 전시물이 바라보는 탑승 자리(showcase_tour::ExhibitFacingLead 앞 — 레일 + 좌석 높이)다.
+struct ExhibitPlace {
+    double distance = 0.0;
+    rocks::Vec3d rail;
+    rocks::Vec3d outward;
+    rocks::Vec3d sphere;
+    rocks::Vec3d viewer;
+};
+
+// index번째 전시물 자리다: 역 구간(터널과 앞뒤 StationMargin) 밖 궤도를 같은 간격으로 나눈 칸의
+// 가운데, 짝수 index는 왼쪽(−오른쪽 벡터)이다. 오류: 궤도 조회 오류, 수평 오른쪽 벡터가 0.
+rocks::Result<ExhibitPlace> ExhibitPlaceAt(rocks::World& world, rocks::ObjectHandle track,
+                                           const MaterialShowcaseRide& ride,
+                                           rocks::uint32 index) noexcept {
+    const double zoneStart = ride.launchEnd + showcase_track::StationMargin;
+    const double zoneEnd = ride.brakeStart - showcase_track::StationMargin;
+    const double spacing = (zoneEnd - zoneStart) / static_cast<double>(ExhibitCount);
+    ExhibitPlace place;
+    place.distance = zoneStart + (static_cast<double>(index) + 0.5) * spacing;
+    auto frame = FrameAt(world, track, place.distance);
+    if (!frame) {
+        return rocks::Result<ExhibitPlace>::Failure(frame.Error());
+    }
+
+    const rocks::Vec3d flat(frame.Value().right.x, frame.Value().right.y, 0.0);
+    auto right = flat.TryNormalize();
+    if (!right) {
+        return rocks::Result<ExhibitPlace>::Failure(right.Error());
+    }
+
+    const double side = index % 2 == 0 ? -1.0 : 1.0;
+    place.rail = frame.Value().location;
+    place.outward = right.Value() * side;
+    place.sphere = place.rail + place.outward * showcase_track::ExhibitSideOffset +
+                   rocks::Vec3d(0.0, 0.0, showcase_track::ExhibitSphereAboveRail);
+    auto approach = FrameAt(world, track, place.distance - showcase_tour::ExhibitFacingLead);
+    if (!approach) {
+        return rocks::Result<ExhibitPlace>::Failure(approach.Error());
+    }
+
+    place.viewer = approach.Value().location + approach.Value().up * showcase_tour::SeatHeight;
+    return rocks::Result<ExhibitPlace>::Success(place);
+}
+
+// 궤도(20.24절)를 스폰한다: 액터 root에 닫힌 SplineComponent(생성 헤더의 점·up 벡터)다.
+rocks::Result<rocks::ObjectHandle> SpawnTrack(rocks::World& world) noexcept {
+    auto actor = world.SpawnActor<rocks::Actor>();
+    if (!actor) {
+        return rocks::Result<rocks::ObjectHandle>::Failure(actor.Error());
+    }
+
+    auto spline = world.AddComponent<rocks::SplineComponent>(actor.Value());
+    if (!spline) {
+        return rocks::Result<rocks::ObjectHandle>::Failure(spline.Error());
+    }
+
+    const rocks::ObjectHandle track = spline.Value();
+    if (auto rooted = world.With<rocks::Actor>(
+            actor.Value(),
+            [track](rocks::Actor& owner) noexcept { return owner.SetRootComponent(track); });
+        !rooted) {
+        return rocks::Result<rocks::ObjectHandle>::Failure(rooted.Error());
+    }
+
+    auto shaped = world.With<rocks::SplineComponent>(
+        track, [](rocks::SplineComponent& path) noexcept -> rocks::Result<void> {
+            rocks::Vec3d points[showcase_track::PointCount];
+            for (rocks::uint32 i = 0; i < showcase_track::PointCount; ++i) {
+                points[i] = rocks::Vec3d(showcase_track::Points[i][0], showcase_track::Points[i][1],
+                                         showcase_track::Points[i][2]);
+            }
+
+            if (auto set = path.SetSplinePoints(rocks::Span<const rocks::Vec3d>(points),
+                                                WorldSpace, false);
+                !set) {
+                return set;
+            }
+
+            for (rocks::uint32 i = 0; i < showcase_track::PointCount; ++i) {
+                const rocks::Vec3d up(showcase_track::UpVectors[i][0],
+                                      showcase_track::UpVectors[i][1],
+                                      showcase_track::UpVectors[i][2]);
+                if (auto set = path.SetUpVectorAtSplinePoint(static_cast<rocks::int32>(i), up,
+                                                             WorldSpace, false);
+                    !set) {
+                    return set;
+                }
+            }
+
+            path.SetClosedLoop(true, false);
+            path.UpdateSpline();
+            return rocks::Result<void>::Success();
+        });
+    if (!shaped) {
+        return rocks::Result<rocks::ObjectHandle>::Failure(shaped.Error());
+    }
+
+    return rocks::Result<rocks::ObjectHandle>::Success(track);
+}
+
+// 궤도의 속도 계획이다: 0이 정차점(점 0), 터널 출구 점까지 가속, 터널 안쪽 끝 점부터 감속.
+rocks::Result<MaterialShowcaseRide> RideOf(rocks::World& world, rocks::ObjectHandle track) noexcept {
+    return world.With<rocks::SplineComponent>(
+        track, [](rocks::SplineComponent& path) noexcept -> rocks::Result<MaterialShowcaseRide> {
+            auto launchEnd = path.DistanceAlongSplineAtSplinePoint(
+                static_cast<rocks::int32>(showcase_track::TunnelExitPoint));
+            auto brakeStart = path.DistanceAlongSplineAtSplinePoint(
+                static_cast<rocks::int32>(showcase_track::TunnelEntryPoint));
+            if (!launchEnd || !brakeStart) {
+                return rocks::Result<MaterialShowcaseRide>::Failure(
+                    !launchEnd ? launchEnd.Error() : brakeStart.Error());
+            }
+
+            MaterialShowcaseRide ride;
+            ride.length = path.SplineLength();
+            ride.launchEnd = launchEnd.Value();
+            ride.brakeStart = brakeStart.Value();
+            return rocks::Result<MaterialShowcaseRide>::Success(ride);
+        });
+}
+
+// 카메라 시작점이다: focus가 없으면 코스 밖 위에서 코스 가운데를 내려다보고, 있으면 그 전시물이
+// 바라보는 탑승 자리(showcase_tour::ExhibitFacingLead 앞)에서 구체 중심을 본다(20.23·20.24절). 맵 표에 없는 이름은 Error 로그와
+// NotFound다.
+rocks::Result<rocks::Transform> CameraStart(rocks::World& world, rocks::ObjectHandle track,
+                                            const MaterialShowcaseRide& ride,
+                                            const char* focus) noexcept {
+    if (focus == nullptr) {
+        const rocks::Vec3d eye(showcase_track::CourseMinX - OverviewOutside,
+                               showcase_track::CourseMinY - OverviewOutside, OverviewHeight);
+        const rocks::Vec3d center((showcase_track::CourseMinX + showcase_track::CourseMaxX) * 0.5,
+                                  (showcase_track::CourseMinY + showcase_track::CourseMaxY) * 0.5,
+                                  0.0);
+        return rocks::Result<rocks::Transform>::Success(At(
+            eye, rocks::Rotator<double>::FromDirection(center - eye), rocks::Vec3d::One()));
+    }
+
+    const rocks::StringView wanted(focus);
+    for (rocks::uint32 index = 0; index < ExhibitCount; ++index) {
+        if (LastPathSegment(MaterialShowcaseExhibits[index].material) != wanted) {
+            continue;
+        }
+
+        auto place = ExhibitPlaceAt(world, track, ride, index);
+        if (!place) {
+            return rocks::Result<rocks::Transform>::Failure(place.Error());
+        }
+
+        const rocks::Vec3d eye = place.Value().viewer;
+        return rocks::Result<rocks::Transform>::Success(
+            At(eye, rocks::Rotator<double>::FromDirection(place.Value().sphere - eye),
+               rocks::Vec3d::One()));
+    }
+
+    rocks::Log::Error(LogMaterialShowcase,
+                      "--showcase-focus {Name} is not a showcase exhibit; give a material name "
+                      "from the exhibit table such as MI_WaterClear",
+                      wanted);
+    return rocks::Result<rocks::Transform>::Failure(rocks::ErrorCode::NotFound);
+}
+
+// 탑승 카메라를 스폰한다(20.24절 — T 키로 켤 수 있게 늘 둔다). startActive면 역 정차부터 탄다.
+rocks::Result<void> SpawnTourCamera(rocks::World& world, bool startActive,
+                                    rocks::ObjectHandle track,
+                                    const MaterialShowcaseRide& ride) noexcept {
     auto tour = world.SpawnActorDeferred<MaterialShowcaseTourCamera>();
     if (!tour) {
         return rocks::Result<void>::Failure(tour.Error());
     }
 
     (void)world.With<MaterialShowcaseTourCamera>(
-        tour.Value(), [startActive](MaterialShowcaseTourCamera& camera) noexcept {
+        tour.Value(), [startActive, track, &ride](MaterialShowcaseTourCamera& camera) noexcept {
+            camera.SetTrack(track, ride);
             camera.SetStartActive(startActive);
         });
     if (auto finished = world.FinishSpawning(tour.Value()); !finished) {
@@ -146,23 +354,86 @@ rocks::Result<void> SpawnTourCamera(rocks::World& world, bool startActive) noexc
     }
 
     rocks::Log::Info(LogMaterialShowcase,
-                     "Material showcase tour: {Seconds} s loop, {State} (T toggles; starting on "
-                     "plays the {Intro} s tunnel intro first)",
-                     MaterialShowcaseTourSeconds(), startActive ? "on" : "off",
-                     MaterialShowcaseTourIntroSeconds());
+                     "Material showcase ride: {Seconds} s loop from the station, {State} (T "
+                     "toggles)",
+                     MaterialShowcaseRideLapSeconds(ride), startActive ? "on" : "off");
     return rocks::Result<void>::Success();
 }
 
-// 도입 터널(20.14절)을 SM_Cube 상자 다섯(바닥 판·양 벽·천장·안쪽 끝 막음)으로 짓는다. 출구(+X
-// 끝)만 열려 해가 안쪽 끝으로 새 들지 않는다.
-rocks::Result<void> SpawnTunnel(rocks::World& world, const rocks::AssetLoader& loader) noexcept {
-    const rocks::AssetId cube = FindAsset(loader, PlatformMeshPath);
+// 레일 둘·침목·받침 기둥(20.24절)을 SM_Cube로 놓는다.
+rocks::Result<void> SpawnTrackParts(rocks::World& world, const rocks::AssetLoader& loader,
+                                    rocks::ObjectHandle track,
+                                    const MaterialShowcaseRide& ride) noexcept {
+    const rocks::AssetId cube = FindAsset(loader, CubeMeshPath);
+    const rocks::AssetId railMaterial = FindAsset(loader, RailMaterialPath);
+    const rocks::AssetId tieMaterial = FindAsset(loader, PedestalMaterialPath);
+    const rocks::AssetId supportMaterial = FindAsset(loader, SupportMaterialPath);
+    for (double start = 0.0; start < ride.length; start += RailPieceLength) {
+        const double piece = rocks::math::Min(RailPieceLength, ride.length - start);
+        auto frame = FrameAt(world, track, start + piece * 0.5);
+        if (!frame) {
+            return rocks::Result<void>::Failure(frame.Error());
+        }
+
+        const TrackFrame& at = frame.Value();
+        const rocks::Vec3d scale((piece + RailOverlap) / CubeSize, RailSize / CubeSize,
+                                 RailSize / CubeSize);
+        for (const double side : RailSides) {
+            const rocks::Vec3d center =
+                at.location + at.right * (side * RailGauge) - at.up * (RailSize * 0.5);
+            if (auto spawned = SpawnIfFound(world, cube, At(center, at.rotation, scale), railMaterial);
+                !spawned) {
+                return spawned;
+            }
+        }
+    }
+
+    const rocks::Vec3d tieScale(TieWidth / CubeSize, TieLength / CubeSize, TieHeight / CubeSize);
+    for (double distance = 0.0; distance < ride.length; distance += TieSpacing) {
+        auto frame = FrameAt(world, track, distance);
+        if (!frame) {
+            return rocks::Result<void>::Failure(frame.Error());
+        }
+
+        const TrackFrame& at = frame.Value();
+        const rocks::Vec3d center = at.location - at.up * (RailSize + TieHeight * 0.5);
+        if (auto spawned = SpawnIfFound(world, cube, At(center, at.rotation, tieScale), tieMaterial);
+            !spawned) {
+            return spawned;
+        }
+
+        // 받침 기둥은 침목 밑에서 바닥까지다.
+        const bool supportHere =
+            rocks::math::Fmod(distance, SupportSpacing) < TieSpacing * 0.5 &&
+            at.location.z > SupportMinHeight;
+        if (supportHere) {
+            const double height = center.z - TieHeight * 0.5;
+            const rocks::Vec3d post(center.x, center.y, height * 0.5);
+            const rocks::Vec3d postScale(SupportSize / CubeSize, SupportSize / CubeSize,
+                                         height / CubeSize);
+            const rocks::Rotator<double> yaw(0.0, YawOf(at.right), 0.0);
+            if (auto spawned = SpawnIfFound(world, cube, At(post, yaw, postScale), supportMaterial);
+                !spawned) {
+                return spawned;
+            }
+        }
+    }
+
+    return rocks::Result<void>::Success();
+}
+
+// 역(20.24절): 터널 상자 넷(바닥 판·양 벽·천장 — 양쪽 끝은 튼다)과 오른쪽(+Y) 벽을 따라 승강장이다.
+// 축은 궤도 아래 직선(+X)이다.
+rocks::Result<void> SpawnStation(rocks::World& world, const rocks::AssetLoader& loader) noexcept {
+    const rocks::AssetId cube = FindAsset(loader, CubeMeshPath);
     const rocks::AssetId material = FindAsset(loader, TunnelMaterialPath);
+    const rocks::AssetId platformMaterial = FindAsset(loader, PedestalMaterialPath);
     const double wall = showcase_layout::TunnelWallThickness;
     const double length = showcase_layout::TunnelLength;
     const double width = showcase_layout::TunnelWidth;
     const double height = showcase_layout::TunnelHeight;
-    const double centerX = showcase_layout::TunnelExitX - length * 0.5;
+    const double centerX = showcase_track::TunnelExitX - length * 0.5;
+    const double axisY = showcase_track::TunnelAxisY;
     const double outerWidth = width + 2.0 * wall;
     const double floorThickness = showcase_layout::TunnelFloorThickness;
     struct Box {
@@ -171,15 +442,13 @@ rocks::Result<void> SpawnTunnel(rocks::World& world, const rocks::AssetLoader& l
     };
 
     const Box boxes[] = {
-        {rocks::Vec3d(centerX, 0.0, floorThickness * 0.5),
+        {rocks::Vec3d(centerX, axisY, floorThickness * 0.5),
          rocks::Vec3d(length, width, floorThickness)},
-        {rocks::Vec3d(centerX, -(width + wall) * 0.5, (height + wall) * 0.5),
+        {rocks::Vec3d(centerX, axisY - (width + wall) * 0.5, (height + wall) * 0.5),
          rocks::Vec3d(length, wall, height + wall)},
-        {rocks::Vec3d(centerX, (width + wall) * 0.5, (height + wall) * 0.5),
+        {rocks::Vec3d(centerX, axisY + (width + wall) * 0.5, (height + wall) * 0.5),
          rocks::Vec3d(length, wall, height + wall)},
-        {rocks::Vec3d(centerX, 0.0, height + wall * 0.5), rocks::Vec3d(length, outerWidth, wall)},
-        {rocks::Vec3d(showcase_layout::TunnelInnerEndX - wall * 0.5, 0.0, (height + wall) * 0.5),
-         rocks::Vec3d(wall, outerWidth, height + wall)},
+        {rocks::Vec3d(centerX, axisY, height + wall * 0.5), rocks::Vec3d(length, outerWidth, wall)},
     };
     for (const Box& box : boxes) {
         const rocks::Transform at =
@@ -189,7 +458,14 @@ rocks::Result<void> SpawnTunnel(rocks::World& world, const rocks::AssetLoader& l
         }
     }
 
-    return rocks::Result<void>::Success();
+    const double platformWidth = showcase_layout::StationPlatformWidth;
+    const double platformHeight = showcase_layout::StationPlatformHeight;
+    const rocks::Vec3d platformCenter(centerX, axisY + (width - platformWidth) * 0.5,
+                                      platformHeight * 0.5);
+    const rocks::Vec3d platformSize(length, platformWidth, platformHeight);
+    return SpawnIfFound(world, cube,
+                        At(platformCenter, rocks::Rotator<double>(), platformSize * (1.0 / CubeSize)),
+                        platformMaterial);
 }
 
 // 터널 안쪽을 덮는 노출 볼륨(20.14절 — UE PostProcessVolume 배치)이다. 상자 형상을 root로 두고
@@ -211,8 +487,8 @@ rocks::Result<void> SpawnTunnelExposureVolume(rocks::World& world) noexcept {
     }
 
     const double length = showcase_layout::TunnelLength;
-    const rocks::Vec3d center(showcase_layout::TunnelExitX - length * 0.5, 0.0,
-                              showcase_layout::TunnelHeight * 0.5);
+    const rocks::Vec3d center(showcase_track::TunnelExitX - length * 0.5,
+                              showcase_track::TunnelAxisY, showcase_layout::TunnelHeight * 0.5);
     const rocks::Vec3d extent(length * 0.5, showcase_layout::TunnelWidth * 0.5,
                               showcase_layout::TunnelHeight * 0.5);
     rocks::Result<void> shaped = world.With<rocks::BoxComponent>(
@@ -242,72 +518,71 @@ rocks::Result<void> SpawnTunnelExposureVolume(rocks::World& world) noexcept {
         });
 }
 
-rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader& loader) noexcept {
+// 전시물(받침 기둥·받침대·구체·이름표 판), 주제마다 반사 capture, 바닥이다(20.24절). 구체 중심은
+// spheres에 남긴다(탑승 경로 검사).
+rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader& loader,
+                                  rocks::ObjectHandle track, const MaterialShowcaseRide& ride,
+                                  rocks::Vec3d (&spheres)[MaterialShowcaseExhibitCount]) noexcept {
     const rocks::AssetId sphere = FindAsset(loader, SpherePath);
     const rocks::AssetId pedestal = FindAsset(loader, PedestalPath);
     const rocks::AssetId plaque = FindAsset(loader, PlaquePath);
     const rocks::AssetId pedestalMaterial = FindAsset(loader, PedestalMaterialPath);
-    const rocks::AssetId platform = FindAsset(loader, PlatformMeshPath);
-    const rocks::AssetId floorMaterial = FindAsset(loader, FloorMaterialPath);
-    const rocks::AssetId backdropMaterial = FindAsset(loader, BackdropMaterialPath);
+    const rocks::AssetId cube = FindAsset(loader, CubeMeshPath);
     const rocks::Vec3d one = rocks::Vec3d::One();
-    const rocks::Vec3d backdropScale(BackdropThickness / CubeSize, BackdropWidth / CubeSize,
-                                     BackdropHeight / CubeSize);
-    for (rocks::uint32 row = 0; row < ShowcaseRows; ++row) {
-        const double x = RowX(row);
-        const double base = RowBase(row);
-        // 뒷줄은 바닥에서 올라온 단 위에 선다.
-        if (row > 0) {
-            const rocks::Transform step =
-                At(rocks::Vec3d(x, 0.0, base * 0.5), rocks::Rotator<double>(),
-                   rocks::Vec3d(RowSpacing / CubeSize, PlatformWidth / CubeSize, base / CubeSize));
-            if (auto spawned = SpawnIfFound(world, platform, step, floorMaterial); !spawned) {
-                return spawned;
-            }
+    for (rocks::uint32 index = 0; index < ExhibitCount; ++index) {
+        auto found = ExhibitPlaceAt(world, track, ride, index);
+        if (!found) {
+            return rocks::Result<void>::Failure(found.Error());
         }
 
-        for (rocks::uint32 column = 0; column < ShowcaseColumns; ++column) {
-            const MaterialShowcaseExhibit& exhibit = MaterialShowcaseExhibits[row][column];
-            const double y = ColumnY(column);
-            const rocks::Transform stand =
-                At(rocks::Vec3d(x, y, base), rocks::Rotator<double>(), one);
-            if (auto spawned = SpawnIfFound(world, pedestal, stand, pedestalMaterial); !spawned) {
-                return spawned;
-            }
-
-            const rocks::Transform ball =
-                At(rocks::Vec3d(x, y, base + PedestalHeight + SphereRadius),
-                   rocks::Rotator<double>(0.0, SphereYawDegrees, 0.0), one);
-            if (auto spawned =
-                    SpawnIfFound(world, sphere, ball, FindAsset(loader, exhibit.material));
-                !spawned) {
-                return spawned;
-            }
-
-            if (exhibit.backdrop) {
-                const rocks::Transform panel =
-                    At(rocks::Vec3d(x + BackdropOffset, y, base + BackdropHeight * 0.5),
-                       rocks::Rotator<double>(), backdropScale);
-                if (auto spawned = SpawnIfFound(world, platform, panel, backdropMaterial);
-                    !spawned) {
-                    return spawned;
-                }
-            }
-
-            const rocks::Transform label =
-                At(rocks::Vec3d(x - PlaqueOffset, y, base + PlaqueHeight),
-                   rocks::Rotator<double>(PlaqueTiltDegrees, 0.0, 0.0), one);
-            if (auto spawned = SpawnIfFound(world, plaque, label, FindAsset(loader, exhibit.label));
+        const ExhibitPlace& place = found.Value();
+        const MaterialShowcaseExhibit& exhibit = MaterialShowcaseExhibits[index];
+        spheres[index] = place.sphere;
+        const double base = place.sphere.z - SphereRadius - PedestalHeight;
+        if (base > ExhibitPostMinGap) {
+            const rocks::Vec3d post(place.sphere.x, place.sphere.y, base * 0.5);
+            const rocks::Vec3d postScale(ExhibitPostSize / CubeSize, ExhibitPostSize / CubeSize,
+                                         base / CubeSize);
+            if (auto spawned = SpawnIfFound(world, cube, At(post, rocks::Rotator<double>(), postScale),
+                                            pedestalMaterial);
                 !spawned) {
                 return spawned;
             }
         }
 
-        // 주제마다 반사 capture 하나(컴포넌트 기본 영향 반경)를 줄 앞 트인 공간에 둔다.
-        for (rocks::uint32 theme = 0; theme < showcase_layout::ThemesPerRow; ++theme) {
+        const rocks::Transform stand =
+            At(rocks::Vec3d(place.sphere.x, place.sphere.y, base), rocks::Rotator<double>(), one);
+        if (auto spawned = SpawnIfFound(world, pedestal, stand, pedestalMaterial); !spawned) {
+            return spawned;
+        }
+
+        // 구체 로컬 −Y(눈의 앞 — UV 이음매 u = 0인 +Y의 반대)가 다가오는 탑승 자리를 보게 돌린다:
+        // yaw ψ가 −Y를 (sin ψ, −cos ψ)로 보낸다.
+        const rocks::Vec3d toViewer = place.viewer - place.sphere;
+        const double sphereYaw =
+            rocks::math::RadiansToDegrees(rocks::math::Atan2(toViewer.x, -toViewer.y));
+        const rocks::Transform ball =
+            At(place.sphere, rocks::Rotator<double>(0.0, sphereYaw, 0.0), one);
+        if (auto spawned = SpawnIfFound(world, sphere, ball, FindAsset(loader, exhibit.material));
+            !spawned) {
+            return spawned;
+        }
+
+        // 이름표 판 앞면(−X)이 다가오는 탑승 자리를 보게 +X를 그 반대쪽으로 돌린다.
+        const rocks::Vec3d labelAt = place.rail + place.outward * PlaqueSideOffset +
+                                     rocks::Vec3d(0.0, 0.0, PlaqueAboveRail);
+        const rocks::Transform label = At(
+            labelAt, rocks::Rotator<double>(PlaqueTiltDegrees, YawOf(labelAt - place.viewer), 0.0),
+            one);
+        if (auto spawned = SpawnIfFound(world, plaque, label, FindAsset(loader, exhibit.label));
+            !spawned) {
+            return spawned;
+        }
+
+        // 주제 크기마다 가운데 전시물의 궤도 점 위에 반사 capture 하나(컴포넌트 기본 영향 반경)다.
+        if (index % MaterialShowcaseThemeSize == MaterialShowcaseThemeSize / 2) {
             const rocks::Transform capture =
-                At(rocks::Vec3d(x - ReflectionCaptureForward, showcase_layout::ThemeCenterY(theme),
-                                base + ReflectionCaptureHeight),
+                At(place.rail + rocks::Vec3d(0.0, 0.0, ReflectionCaptureHeight),
                    rocks::Rotator<double>(), one);
             if (auto spawned = world.SpawnActor<rocks::SphereReflectionCapture>(
                     rocks::SpawnParams::At(capture));
@@ -317,15 +592,81 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
         }
     }
 
-    const rocks::Transform floor = At(rocks::Vec3d(RowX(0), 0.0, 0.0), rocks::Rotator<double>(),
+    const rocks::Transform floor = At(rocks::Vec3d(0.0, 0.0, 0.0), rocks::Rotator<double>(),
                                       rocks::Vec3d(FloorScale, FloorScale, 1.0));
-    return SpawnIfFound(world, FindAsset(loader, FloorMeshPath), floor, floorMaterial);
+    return SpawnIfFound(world, FindAsset(loader, FloorMeshPath), floor,
+                        FindAsset(loader, FloorMaterialPath));
+}
+
+// 탑승 경로 검사(20.24절 — 시험이 이 줄을 읽는다)다: 한 바퀴를 표본 간격마다 재어 최대 이동,
+// 가장 가까운 구체 중심 거리, 지난 전시물 수, 이음매를 한 줄로 남긴다. 한계를 넘으면 Error다.
+void LogRideCheck(rocks::World& world, rocks::ObjectHandle track, const MaterialShowcaseRide& ride,
+                  const rocks::Vec3d (&spheres)[MaterialShowcaseExhibitCount]) noexcept {
+    const double lap = MaterialShowcaseRideLapSeconds(ride);
+    const double sample = showcase_tour::SampleSeconds;
+    const double stepLimit = showcase_tour::MaxSpeed * sample;
+    const double clearance = SphereRadius + showcase_tour::SphereClearance;
+    bool passed[MaterialShowcaseExhibitCount]{};
+    double longestStep = 0.0;
+    double nearest = rocks::NumericLimits<double>::Max();
+    bool readable = true;
+    rocks::Vec3d previous;
+    const auto locate = [&world, track, &readable](double distance) noexcept {
+        auto pose = world.With<rocks::SplineComponent>(
+            track, [distance](rocks::SplineComponent& path) noexcept {
+                return MaterialShowcaseRidePoseAt(path, distance);
+            });
+        readable = readable && pose.IsOk();
+        return pose ? pose.Value().location : rocks::Vec3d();
+    };
+    const rocks::uint32 samples = static_cast<rocks::uint32>(lap / sample);
+    for (rocks::uint32 i = 0; i <= samples; ++i) {
+        const rocks::Vec3d at = locate(MaterialShowcaseRideDistanceAt(ride, i * sample));
+        if (i > 0) {
+            longestStep = rocks::math::Max(longestStep, (at - previous).Length());
+        }
+
+        previous = at;
+        for (rocks::uint32 index = 0; index < ExhibitCount; ++index) {
+            const double distance = (at - spheres[index]).Length();
+            nearest = rocks::math::Min(nearest, distance);
+            passed[index] = passed[index] || distance <= showcase_tour::PassReach;
+        }
+    }
+
+    rocks::uint32 passedCount = 0;
+    for (const bool exhibit : passed) {
+        passedCount += exhibit ? 1u : 0u;
+    }
+
+    const double seam = (locate(MaterialShowcaseRideDistanceAt(ride, 0.0)) -
+                         locate(ride.length))
+                            .Length();
+    const bool within = readable && longestStep <= stepLimit && nearest > clearance &&
+                        passedCount == ExhibitCount && seam <= showcase_tour::SeamTolerance;
+    if (within) {
+        rocks::Log::Info(LogMaterialShowcase,
+                         "Material showcase ride check: {Lap} s lap, at most {Step} cm per {Sample} "
+                         "s (limit {StepLimit}), {Nearest} cm from every sphere center (limit "
+                         "{Clearance}), passes {Passed} of {Count} exhibits, seam {Seam} cm: within "
+                         "limits",
+                         lap, longestStep, sample, stepLimit, nearest, clearance, passedCount,
+                         ExhibitCount, seam);
+    } else {
+        rocks::Log::Error(LogMaterialShowcase,
+                          "Material showcase ride check: {Lap} s lap, at most {Step} cm per "
+                          "{Sample} s (limit {StepLimit}), {Nearest} cm from every sphere center "
+                          "(limit {Clearance}), passes {Passed} of {Count} exhibits, seam {Seam} "
+                          "cm, track readable {Readable}: out of limits",
+                          lap, longestStep, sample, stepLimit, nearest, clearance, passedCount,
+                          ExhibitCount, seam, readable);
+    }
 }
 
 } // namespace
 
-rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour,
-                                             SandboxSky sky) noexcept {
+rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour, SandboxSky sky,
+                                             const char* focus) noexcept {
     const auto* assets = world.GetSubsystem<rocks::ComponentAssetLoader>();
     rocks::AssetManager* manager = assets ? assets->Manager() : nullptr;
     if (!manager) {
@@ -335,10 +676,23 @@ rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour,
         return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
 
-    const rocks::Transform start = At(
-        rocks::Vec3d(showcase_layout::CameraX, 0.0, showcase_layout::CameraZ),
-        rocks::Rotator<double>(showcase_layout::CameraPitchDegrees, 0.0, 0.0), rocks::Vec3d::One());
-    if (auto spawned = world.SpawnActor<rocks::PlayerStart>(rocks::SpawnParams::At(start));
+    auto track = SpawnTrack(world);
+    if (!track) {
+        return rocks::Result<void>::Failure(track.Error());
+    }
+
+    auto ride = RideOf(world, track.Value());
+    if (!ride) {
+        return rocks::Result<void>::Failure(ride.Error());
+    }
+
+    auto start = CameraStart(world, track.Value(), ride.Value(), focus);
+    if (!start) {
+        return rocks::Result<void>::Failure(start.Error());
+    }
+
+    if (auto spawned =
+            world.SpawnActor<rocks::PlayerStart>(rocks::SpawnParams::At(start.Value()));
         !spawned) {
         return rocks::Result<void>::Failure(spawned.Error());
     }
@@ -357,21 +711,30 @@ rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour,
         }
     }
 
-    rocks::Log::Info(LogMaterialShowcase, "Material showcase: {Rows} rows of {Columns} exhibits",
-                     ShowcaseRows, ShowcaseColumns);
-    if (auto exhibits = SpawnExhibits(world, manager->Loader()); !exhibits) {
-        return exhibits;
+    rocks::Log::Info(LogMaterialShowcase,
+                     "Material showcase: {Count} exhibits along a {Length} m coaster track",
+                     ExhibitCount, ride.Value().length / 100.0);
+    const rocks::AssetLoader& loader = manager->Loader();
+    if (auto parts = SpawnTrackParts(world, loader, track.Value(), ride.Value()); !parts) {
+        return parts;
     }
 
-    if (auto tunnel = SpawnTunnel(world, manager->Loader()); !tunnel) {
-        return tunnel;
+    if (auto station = SpawnStation(world, loader); !station) {
+        return station;
     }
 
     if (auto exposure = SpawnTunnelExposureVolume(world); !exposure) {
         return exposure;
     }
 
-    return SpawnTourCamera(world, tour);
+    rocks::Vec3d spheres[MaterialShowcaseExhibitCount];
+    if (auto exhibits = SpawnExhibits(world, loader, track.Value(), ride.Value(), spheres);
+        !exhibits) {
+        return exhibits;
+    }
+
+    LogRideCheck(world, track.Value(), ride.Value(), spheres);
+    return SpawnTourCamera(world, tour, track.Value(), ride.Value());
 }
 
 } // namespace sandbox

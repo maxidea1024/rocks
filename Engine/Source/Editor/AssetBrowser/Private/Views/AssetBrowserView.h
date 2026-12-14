@@ -50,6 +50,7 @@ class AssetBrowserActions;
 class AssetBrowserAssetRow;
 class AssetBrowserAssetSource;
 class AssetBrowserDialogPrompter;
+class AssetBrowserFolderRow;
 class AssetBrowserFolderSource;
 class AssetBrowserImportDialog;
 class AssetBrowserScrollPanel;
@@ -60,6 +61,7 @@ class MenuRegistry;
 enum class AssetBrowserMenuSection : uint8;
 class PanelHost;
 class ShellAssetBrowsing;
+class ShellContentSaving;
 class ShellAssetEvents;
 struct AssetBrowserActionResult;
 
@@ -132,6 +134,11 @@ public:
     // 누를 때마다 다시 주 브라우저가 된다(20.10절 STD162). null이면 걸지 않는다. 걸기 실패는
     // Warning이다.
     void SetBrowsing(ShellAssetBrowsing* browsing, PanelHost* host, StringView panel) noexcept;
+    // 폴더 Save All이 쓰는 셸 저장 서비스다(36장 36.3절 13 — null이면 Save All 항목이 없다).
+    // saving은 이 보기보다 오래 산다.
+    void SetSaving(ShellContentSaving* saving) noexcept {
+        saving_ = saving;
+    }
 
     // 검색 칸이다(Content Drawer가 열릴 때 초점을 준다 — Initialize 전이면 null).
     SharedPtr<ui::Element> SearchField() const noexcept;
@@ -163,11 +170,14 @@ public:
     // 않는다.
     bool CanCreateAssets() const noexcept;
     void BeginCreateAsset(TypeId type, uint32 user) noexcept;
-    // key(폴더 카드 — 0이면 지금 폴더) 안에 빈 폴더("NewFolder", 차 있으면 NewFolder1…)를 만들고
-    // 고른 뒤 이름 편집을 시작한다("New Folder" — 33.12절 4). 켜짐은 임포트와 같다(CanImportInto
-    // — `/Game` 아래). 켜지지 않았으면 아무것도 하지 않는다.
+    // 새 폴더(36장 STD183 — UE NewFolderItemRequested): key(폴더 viewKey — 0이면 지금 폴더) 안에
+    // 임시 폴더 항목("NewFolder", 차 있으면 NewFolder1…)을 넣고 고른 뒤 이름 편집을 연다. 디스크는
+    // 건드리지 않는다. inTree면 폴더 트리 행에서, 아니면 자산 보기 카드에서 편집한다(부모가 지금
+    // 폴더가 아니면 트리). Enter면 그 이름으로 폴더를 만들고 고르며(트리면 그 폴더로 간다),
+    // Esc·초점 잃음이면 버린다. 켜짐은 임포트와 같고(`/Game` 아래, CanImportInto) 이미 이름 짓는
+    // 중이면 꺼진다. 켜지지 않았으면 아무것도 하지 않는다.
     bool CanCreateFolderAt(uint64 key) const noexcept;
-    void CreateFolderAt(uint64 key, uint32 user) noexcept;
+    void CreateFolderAt(uint64 key, bool inTree, uint32 user) noexcept;
 
     // 부품을 만들고 알림을 구독한 뒤 첫 모델을 만들어 처음 폴더(프로젝트 /Game, 엔진 전용
     // /Engine)로 간다. 오류: 할당 실패, 빈 shaper InvalidArgument, 두 번 부르면 AlreadyExists(모델
@@ -372,8 +382,80 @@ private:
     void RestorePendingCreate() noexcept;
     // 다시 만든 뒤 임시 항목의 이름 편집이 끊겼으면 다시 연다(보기에 없으면 버린다).
     void KeepCreateEditing() noexcept;
-    // Add 메뉴의 새 에셋 항목이다(basic이면 Basic 범주 종류, 아니면 범주 하위 메뉴).
-    void FillNewAssetEntries(ui::MenuBuilder& menu, bool basic) noexcept;
+    // Add 메뉴의 새 에셋 항목이다(basic이면 Basic 범주 종류, 아니면 범주 하위 메뉴). folderKey는
+    // 대상 폴더 viewKey다(0이면 지금 폴더 — 다른 폴더면 누를 때 그 폴더로 간 뒤 만든다).
+    void FillNewAssetEntries(ui::MenuBuilder& menu, bool basic, uint64 folderKey) noexcept;
+
+    // 폴더 트리·폴더 메뉴다(36장 STD182·STD183 — AssetBrowserViewFolders.cpp).
+    // key가 이름 짓는 중인 새 폴더 임시 항목인지다.
+    bool IsPendingFolder(uint64 key) const noexcept;
+    // key(폴더 viewKey, 0이면 지금 폴더)의 폴더 번호다(All·에셋·모르는 키면 AssetBrowserNoFolder).
+    uint32 FolderOfKey(uint64 key) const noexcept;
+    // 임시 폴더를 끝낸다(create면 name으로 만들고, 아니면 버린다 — 어느 쪽이든 모델을 다시
+    // 만든다).
+    void FinishCreateFolder(StringView name, bool create) noexcept;
+    void ClearFolderCreate() noexcept;
+    // 모델을 다시 만든 뒤 임시 폴더를 다시 넣는다(부모가 사라졌으면 Info 뒤 버린다).
+    void RestorePendingFolder() noexcept;
+    // 다시 만든 뒤 임시 폴더의 이름 편집이 끊겼으면 다시 연다(보기에 없으면 버린다).
+    void KeepFolderEditing() noexcept;
+    // 폴더 만들기 동작이 끝났다(navigate면 그 폴더로 가고, 아니면 자산 보기에서 고른다 — user의
+    // 초점).
+    void OnFolderCreated(const AssetBrowserActionResult& result, bool navigate,
+                         uint32 user) noexcept;
+    // 트리 행 key를 보이게 하고(rename이면 이름 편집도) 행이 생긴 배치 끝에서 마친다.
+    void RequestTreeReveal(uint64 key, bool rename, uint32 user) noexcept;
+    void RunTreePending() noexcept;
+    AssetBrowserFolderRow* FolderRowFor(uint64 key) const noexcept;
+    // 창 좌표 아래 트리 행 키다(없으면 0).
+    uint64 FolderKeyAt(Vec2 window) const noexcept;
+    // 폴더 트리에서 폴더 이름 바꾸기를 연다(켜짐은 CanRenameFolder).
+    bool CanRenameFolder(uint32 folder) const noexcept;
+    void BeginFolderRename(uint32 folder, uint32 user) noexcept;
+    // F2(Generic Rename)다: 마지막으로 누른 곳이 폴더 트리면 지금 폴더, 아니면 고른 항목이다.
+    bool CanRenameFocused() const noexcept;
+    void RenameFocused(uint32 user) noexcept;
+    // 트리 오른쪽 놓음이다(누른 행으로 가서 폴더 메뉴를 연다 — 36.3절 2).
+    void OpenTreeMenu(Vec2 window, uint32 user) noexcept;
+    // 자산 보기에서 고른 것이 모두 폴더 카드인지다(하나 이상).
+    bool SelectionIsFolders() const noexcept;
+    // 폴더 메뉴 대상이다(트리면 그 행 폴더 하나, 자산 보기면 고른 폴더 카드 — 보기 순서).
+    bool MenuFolders(Array<uint32>& out) const noexcept;
+    void FillFolderMenuSection(AssetBrowserMenuSection section, ui::MenuBuilder& menu) noexcept;
+    // Add/Import Content 하위 메뉴다(Import·Basic·Advanced — folderKey 대상).
+    void FillFolderAddMenu(ui::MenuBuilder& menu, uint64 folderKey) noexcept;
+    // 메뉴 대상 폴더로 간다(0이거나 이미 지금 폴더면 그대로 — 못 가면 거짓).
+    bool EnterMenuFolder(uint64 folderKey) noexcept;
+    // folder의 디스크 폴더 경로다(마운트 콘텐츠 폴더 + 상대 경로 — 모르면 거짓).
+    bool FolderDiskPath(uint32 folder, String& out) const noexcept;
+    bool CanShowFolderInExplorer(uint32 folder) const noexcept;
+    void ShowFolderInExplorer(uint32 folder) noexcept;
+    void CopyFolderPaths() noexcept;
+    // 메뉴 대상 폴더 아래 에셋 id다(보기 순서와 상관없이 색인 순 — 없으면 빈 목록).
+    Result<void> MenuFolderAssets(Array<AssetId>& out) noexcept;
+    bool CanShowFolderReferences() noexcept;
+    void ShowFolderReferences() noexcept;
+    // folders 아래 저장할 것이 있는지와 저장이다(36.3절 13 — 셸 저장 서비스로).
+    // 폴더가 모두 쓸 수 있는 곳(`/Game` 아래 — UE bCanBeModified)인지다. 아니면 폴더 메뉴에
+    // Save All·Delete가 없다(36.3절 13).
+    bool AreFoldersModifiable(Span<const uint32> folders) const noexcept;
+    bool CanSaveFolders(Span<const uint32> folders) const noexcept;
+    void SaveFolders(Span<const uint32> folders) noexcept;
+    // folders를 지울 수 있는지다(36.3절 12 — 동작이 쉬고, 모두 `/Game` 아래이며 마운트 뿌리·임시
+    // 폴더가 아니다).
+    bool CanDeleteFolders(Span<const uint32> folders) const noexcept;
+    // folders와 그 안 에셋·하위 폴더를 지운다(AssetBrowserActions::DeleteFolders). folders는
+    // RebuildIfStale 뒤에 정한 모델 번호여야 한다(이 함수는 다시 짓지 않는다).
+    void DeleteFolders(Span<const uint32> folders) noexcept;
+    // Delete(Generic Delete)다: 마지막으로 누른 곳이 폴더 트리면 지금 폴더, 자산 보기에서 폴더
+    // 카드만 골랐으면 그 폴더들, 아니면 고른 에셋이다(F2와 같은 규칙).
+    bool CanDeleteFocused() const noexcept;
+    void DeleteFocused() noexcept;
+    // 자산 보기에서 고른 폴더 카드들이다(보기 순서 — 폴더 카드만 골랐을 때만).
+    bool SelectedFolders(Array<uint32>& out) const noexcept;
+    // self-test 폴더 트리 검사다(36.4절 — 메뉴 켜짐, 트리 임시 폴더 Esc·Enter, 트리 이름 바꾸기,
+    // 트리 Delete(뿌리 꺼짐·빈 폴더 바로 삭제 → 조상으로·Undo), 폴더 메뉴 캡처 둘).
+    bool CheckFolderTree(const PanelSelfCheckContext& context) noexcept;
     // 모델을 다시 만들고 보기를 맞춘다(Rebuild 본체 — 임시 항목은 Rebuild가 이어 붙인다).
     void RebuildView() noexcept;
     // self-test Add 메뉴·New Folder 검사다(33.12절 6 — self-test 프로젝트의 /Game을 바꾼다): 메뉴
@@ -453,6 +535,7 @@ private:
     // 마지막으로 다시 지을 때의 종류 등록부 Revision이다.
     uint64 kindsRevision_ = 0;
     ShellAssetBrowsing* browsing_ = nullptr;
+    ShellContentSaving* saving_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     // 글자를 받는 부품(경로 막대)과 열 폭 재기에 쓰는 푼 문구다(ResolveLabels — 붙은 창의 언어).
     String allLabel_;
@@ -514,6 +597,26 @@ private:
     uint32 createUser_ = 0;
     String createFolderKey_;
     String createName_;
+    // 이름 짓는 중인 새 폴더다(키 0이면 없음 — 36장 STD183). 부모는 비교 키, 이름은 임시 폴더의
+    // 처음 이름이다(모델을 다시 만들면 다시 넣는다). inTree면 트리 행에서 편집한다.
+    uint64 folderCreateKey_ = 0;
+    uint32 folderCreateUser_ = 0;
+    String folderCreateParentKey_;
+    String folderCreateName_;
+    bool folderCreateInTree_ = false;
+    // 배치 중 임시 폴더의 이름 편집이 끊겼는지다(배치 끝에서 다시 연다).
+    bool reopenFolder_ = false;
+    // 트리 행 배치 끝 대기 동작이다(키 0이면 없음).
+    uint64 treePendingKey_ = 0;
+    uint32 treePendingUser_ = 0;
+    uint32 treePendingArranges_ = 0;
+    bool treePendingRename_ = false;
+    // 트리에서 이름 편집을 연 폴더 키다(확정하면 바뀐 폴더로 간다 — renameNavigate_).
+    uint64 treeRenameKey_ = 0;
+    bool renameNavigate_ = false;
+    // 메뉴를 폴더 트리에서 열었는지, 마지막 누름이 폴더 트리였는지다.
+    bool menuFromTree_ = false;
+    bool pointerInTree_ = false;
     bool arranging_ = false;
     // 지금 폴더 비교 키다(빈 값은 All — 22.5절 ST8a4 3).
     String currentKey_;

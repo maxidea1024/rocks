@@ -130,8 +130,8 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
       shaper_(Move(shaper)), allLabel_(allocator), gameRootLabel_(allocator),
       engineRootLabel_(allocator), folderTypeName_(allocator), model_(allocator),
       commitName_(allocator), createFolderKey_(allocator), createName_(allocator),
-      currentKey_(allocator), history_(allocator), shown_(allocator), query_(allocator),
-      typeFilter_(allocator) {
+      folderCreateParentKey_(allocator), folderCreateName_(allocator), currentKey_(allocator),
+      history_(allocator), shown_(allocator), query_(allocator), typeFilter_(allocator) {
 }
 
 AssetBrowserView::~AssetBrowserView() noexcept {
@@ -433,6 +433,11 @@ Result<void> AssetBrowserView::BuildSources() noexcept {
             if (*key != AssetBrowserAllViewKey && folder == AssetBrowserNoFolder) {
                 Log::Warning(LogAssetBrowser, "The selected folder row {Key} is not in the model",
                              *key);
+                return;
+            }
+
+            // 이름 짓는 중인 임시 폴더 행은 고르기만 한다(그 안으로 가지 않는다 — 36.3절 3).
+            if (self->IsPendingFolder(*key)) {
                 return;
             }
 
@@ -756,6 +761,15 @@ void AssetBrowserView::Navigate(uint32 folder, bool record) noexcept {
         return;
     }
 
+    // 이름 짓는 중인 임시 폴더는 아직 없다 — 그 안으로 가지 않는다(36장 36.3절 3).
+    if (folder != AssetBrowserNoFolder && model_.Folder(folder)->pending) {
+        Log::Info(LogAssetBrowser,
+                  "The new folder '{Name}' is still being named; it cannot be "
+                  "opened yet",
+                  model_.Folder(folder)->Name());
+        return;
+    }
+
     const StringView key = KeyOf(folder);
     if (!currentKey_.TryAssign(key)) {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not store the current folder");
@@ -937,8 +951,13 @@ void AssetBrowserView::ApplyTextContext(const ui::UiHostServices& host) noexcept
                    ErrorCodeName(resolved.Error()));
     }
 
+    // 트리 행 이름은 푼 글자를 받는다(InlineEditableText) — 트리도 다시 묶는다.
     if (changed) {
         SyncPath();
+        if (folders_) {
+            folders_->Refresh();
+        }
+
         RefreshAssets(true);
     }
 }
@@ -1118,6 +1137,16 @@ void AssetBrowserView::RefreshAssets(bool keepScroll) noexcept {
                      ErrorCodeName(collected.Error()));
     }
 
+    // 트리에서 이름 짓는 임시 폴더는 자산 보기에 카드를 두지 않는다(편집기 하나 — 36장 STD183).
+    if (folderCreateKey_ != 0 && folderCreateInTree_) {
+        for (usize at = 0; at < shown_.Size(); ++at) {
+            if (shown_[at] == folderCreateKey_) {
+                (void)shown_.TryRemoveAt(at, 1);
+                break;
+            }
+        }
+    }
+
     tiles_->Refresh();
     list_->Refresh();
     if (keepScroll) {
@@ -1174,6 +1203,7 @@ void AssetBrowserView::ShowDropFooter(usize count) noexcept {
 void AssetBrowserView::Rebuild() noexcept {
     RebuildView();
     KeepCreateEditing();
+    KeepFolderEditing();
 }
 
 void AssetBrowserView::RebuildView() noexcept {
@@ -1181,6 +1211,7 @@ void AssetBrowserView::RebuildView() noexcept {
     auto rebuilt = model_.Rebuild(session_, types_, kinds_);
     if (rebuilt) {
         RestorePendingCreate();
+        RestorePendingFolder();
     }
 
     if (!rebuilt) {
@@ -1372,6 +1403,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         passed = CheckImport() && passed;
         passed = CheckNewAsset() && passed;
         passed = CheckNewFolder(context) && passed;
+        passed = CheckFolderTree(context) && passed;
     } else {
         Log::Info(LogAssetBrowser, "The Asset Browser import checks are skipped on a user project");
     }
@@ -1637,6 +1669,8 @@ Result<void> AssetBrowserView::Arrange(const ui::Geometry& geometry) noexcept {
         commitKey_ = 0;
         if (IsPendingCreate(key)) {
             FinishCreateAsset(commitName_.View(), true);
+        } else if (IsPendingFolder(key)) {
+            FinishCreateFolder(commitName_.View(), true);
         } else {
             StartRename(key, commitName_.View());
         }
@@ -1649,8 +1683,14 @@ Result<void> AssetBrowserView::Arrange(const ui::Geometry& geometry) noexcept {
         KeepCreateEditing();
     }
 
-    // 행이 만들어진 뒤라 대기 동작(보이기·이름 편집 시작)을 마친다(22.5절 ST8a5b 7).
+    if (reopenFolder_) {
+        reopenFolder_ = false;
+        KeepFolderEditing();
+    }
+
+    // 행이 만들어진 뒤라 대기 동작(보이기·이름 편집 시작)을 마친다(22.5절 ST8a5b 7, 트리는 36장).
     RunPending();
+    RunTreePending();
     return arranged;
 }
 

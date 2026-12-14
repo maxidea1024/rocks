@@ -1025,6 +1025,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureLightProfile::brightness",
+      "id": "788d218d4cf347ca85839e96d124053b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLightProfile::textureMultiplier",
+      "id": "e4d5ced3e9f04f63b074b83ca2a164b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureMipData::bulk",
       "id": "87a912e0218a4afa96e2826bd4d47898",
       "aliases": [],
@@ -1664,6 +1678,13 @@
       "kind": "type",
       "name": "rocks::TextureImportPngInfill",
       "id": "f6c1c11319d241f0906d20585667de05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextureLightProfile",
+      "id": "022dded37acb4013a4cfa9a1e9615ead",
       "aliases": [],
       "retired": false
     },

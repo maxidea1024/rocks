@@ -1981,6 +1981,9 @@ Result<void> Translator::Run() noexcept {
     out_.decalWrites = 0;
     out_.clearCoatBottomNormal = false;
     out_.irisNormal = false;
+    out_.manipulatesTexCoords = false;
+    out_.forwardScreenSpaceReflections = ForwardScreenSpaceReflectionUse::None;
+    out_.contactShadows = false;
     out_.dependencies.Clear();
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
@@ -2154,6 +2157,27 @@ Result<void> Translator::Run() noexcept {
         }
     }
 
+    // Forward+ screen-space 반사 설정이다(Renderer 34.2절 RS10d — UE MOBILE_USE_SSR =
+    // MOBILE_SSR_ENABLED ∧ !MATERIAL_FULLY_ROUGH ∧ 불투명, MobileLightingCommon.ush:18–31). Surface
+    // 불투명·masked이고 fully rough가 아니며 Unlit 밖 모델을 내는 번역만 읽는다(다른 머티리얼은
+    // 설정으로 갈리지 않는다). 엔진 셰이더 기본은 0이다.
+    {
+        const MaterialTraitsDesc& traits = input_.traits;
+        const uint32 litModels = shadingModels_ & ~(1u << static_cast<uint32>(ShadingModel::Unlit));
+        if (traits.domain == MaterialDomain::Surface && !IsTranslucent(traits.blendMode) &&
+            !traits.fullyRough && litModels != 0) {
+            const bool enabled = Target(MaterialTargetField::ForwardScreenSpaceReflections)
+                                     .forwardScreenSpaceReflections;
+            out_.forwardScreenSpaceReflections = enabled ? ForwardScreenSpaceReflectionUse::On
+                                                         : ForwardScreenSpaceReflectionUse::Off;
+            if (auto added = defines_.TryPushBack(
+                    IrDefine{"FORWARD_SCREEN_SPACE_REFLECTIONS", enabled ? 1u : 0u});
+                !added) {
+                return added;
+            }
+        }
+    }
+
     // dual-source 블렌드 형식 사실이다(Renderer 32.12절 RS9d2 — UE
     // DUAL_SOURCE_COLOR_BLENDING_ENABLED = IsDualBlendingEnabled: ThinTranslucent ∧ 형식 지원).
     // ThinTranslucent를 내는 번역만 읽는다.
@@ -2164,6 +2188,16 @@ Result<void> Translator::Run() noexcept {
         if (auto added = defines_.TryPushBack(
                 IrDefine{"DUAL_SOURCE_COLOR_BLENDING_ENABLED", dual ? 1u : 0u});
             !added) {
+            return added;
+        }
+    }
+
+    // 반투명 contact shadow다(Renderer 34.2절 RS10f — UE MATERIAL_CONTACT_SHADOWS =
+    // bContactShadows ∧ IsTranslucentBlendMode, MaterialShared.cpp:2886). 켠 반투명만 정의한다(엔진
+    // 셰이더 기본 0 — 다른 머티리얼 원문·쿠킹 키는 그대로).
+    if (input_.traits.contactShadows && IsTranslucent(input_.traits.blendMode)) {
+        out_.contactShadows = true;
+        if (auto added = defines_.TryPushBack(IrDefine{"MATERIAL_CONTACT_SHADOWS", 1u}); !added) {
             return added;
         }
     }

@@ -229,6 +229,9 @@ ContentHash ExpectedKey(ArchetypeScene& scene, ClassDefaultsConfiguration config
         for (const ContentHash& subobject : fingerprint.subobjects) {
             hasher.Update(Span<const uint8>(subobject.bytes, ContentHash::Bytes));
         }
+
+        const uint8 editorOnly = fingerprint.editorOnly ? 1 : 0;
+        hasher.Update(Span<const uint8>(&editorOnly, 1));
     }
 
     HashLittle<sizeof(uint32)>(hasher, input.bodySubobjects.Size());
@@ -243,6 +246,24 @@ ContentHash ExpectedKey(ArchetypeScene& scene, ClassDefaultsConfiguration config
         hasher.Update(GuidBytes(row.owner).View());
         hasher.Update(GuidBytes(row.subobject).View());
         hasher.Update(Span<const uint8>(stored.bytes, ContentHash::Bytes));
+    }
+
+    // 추가 노드 타입 행(지금 등록 지문만 — 16.37.2절 C5 6)이다.
+    HashLittle<sizeof(uint32)>(hasher, input.addedTypes.Size());
+    for (const TypeId& type : input.addedTypes) {
+        WorldTypeFingerprint fingerprint(scene.allocator);
+        CHECK(
+            WorldTypeFingerprints(scene.allocator, scene.types, type, configuration, fingerprint));
+        hasher.Update(GuidBytes(type).View());
+        HashLittle<sizeof(uint32)>(hasher, fingerprint.schemaVersion);
+        hasher.Update(Span<const uint8>(fingerprint.classDefaults.bytes, ContentHash::Bytes));
+        HashLittle<sizeof(uint32)>(hasher, fingerprint.subobjects.Size());
+        for (const ContentHash& subobject : fingerprint.subobjects) {
+            hasher.Update(Span<const uint8>(subobject.bytes, ContentHash::Bytes));
+        }
+
+        const uint8 editorOnly = fingerprint.editorOnly ? 1 : 0;
+        hasher.Update(Span<const uint8>(&editorOnly, 1));
     }
 
     CHECK((tweak != KeyTweak::Subobject && tweak != KeyTweak::SubobjectRow) || tweaked);
@@ -367,6 +388,70 @@ TEST(PrefabRevision_ResolvedChangesWithContentAndTypeFingerprint) {
 // Unsupported·UnsupportedVersion, 미등록 NotFound. 2단계: 노드 수가 objectCount와 다르면
 // CorruptData·PrefabNodeTableMismatch, NodeGuid 0은 CorruptData·PrefabDuplicateNodeGuid(읽은 값의
 // 손상 — ValidatePrefabNodeInfo).
+// 추가 노드 타입(16.37.2절 C5 6)은 키에 든다: 형식은 문서 그대로이고(시험이 다시 센 값과 같다),
+// 타입 목록이 다르면 키가 다르다. AppendPrefabAddedTypes는 Object 추가 노드 타입만 TypeId 순·중복
+// 없이 모은다(중첩 배치 집합 포함). 미등록 타입은 키 전 NotFound다.
+TEST(PrefabRevision_AddedTypesEnterKey) {
+    ArchetypeScene scene;
+    const ObjectHandle actor = scene.Spawn<SaveActor>();
+    const ObjectHandle roots[] = {actor};
+    PrefabArchetypeInput input(scene.allocator);
+    REQUIRE(scene.MakeInput(roots, PrefabNodeGuids{}, ClassDefaultsConfiguration::Editor, input));
+    PrefabResolveKeyInput key = ArchetypeScene::KeyOf(input);
+    auto none = ComputePrefabResolvedRevision(scene.allocator, scene.types,
+                                              ClassDefaultsConfiguration::Editor, key);
+    REQUIRE(none);
+    CHECK(none.Value() == ExpectedKey(scene, ClassDefaultsConfiguration::Editor, key));
+
+    PrefabOverrideSet overrides(scene.allocator);
+    Array<PrefabPlacement> nested(scene.allocator);
+    PrefabAddedNode component(scene.allocator);
+    component.type = GeneratedType<SaveComponent>::Id();
+    PrefabAddedNode again(scene.allocator);
+    again.type = GeneratedType<SaveComponent>::Id();
+    PrefabAddedNode declared(scene.allocator);
+    declared.kind = PrefabAddedNodeKind::DeclaredSubobject;
+    REQUIRE(overrides.added.TryPushBack(Move(component)));
+    REQUIRE(overrides.added.TryPushBack(Move(declared)));
+    PrefabPlacement placement(scene.allocator);
+    PrefabAddedNode actorNode(scene.allocator);
+    actorNode.type = GeneratedType<SubobjectActor>::Id();
+    REQUIRE(placement.overrides.added.TryPushBack(Move(actorNode)));
+    REQUIRE(placement.overrides.added.TryPushBack(Move(again)));
+    REQUIRE(nested.TryPushBack(Move(placement)));
+    Array<TypeId> added(scene.allocator);
+    REQUIRE(AppendPrefabAddedTypes(overrides, nested.View(), added));
+    REQUIRE(added.Size() == 2);
+    CHECK(GuidLess(added[0], added[1]));
+    CHECK((added[0] == GeneratedType<SaveComponent>::Id() ||
+           added[1] == GeneratedType<SaveComponent>::Id()));
+    CHECK((added[0] == GeneratedType<SubobjectActor>::Id() ||
+           added[1] == GeneratedType<SubobjectActor>::Id()));
+
+    for (const ClassDefaultsConfiguration configuration :
+         {ClassDefaultsConfiguration::Editor, ClassDefaultsConfiguration::Cooked}) {
+        key.addedTypes = added.View();
+        auto with = ComputePrefabResolvedRevision(scene.allocator, scene.types, configuration, key);
+        REQUIRE(with);
+        CHECK(with.Value() == ExpectedKey(scene, configuration, key));
+        key.addedTypes = Span<const TypeId>(added.Data(), 1);
+        auto one = ComputePrefabResolvedRevision(scene.allocator, scene.types, configuration, key);
+        REQUIRE(one);
+        CHECK(!(one.Value() == with.Value()));
+        key.addedTypes = {};
+        auto empty =
+            ComputePrefabResolvedRevision(scene.allocator, scene.types, configuration, key);
+        REQUIRE(empty);
+        CHECK(!(empty.Value() == one.Value()));
+    }
+
+    const TypeId unknown[] = {UnknownType};
+    key.addedTypes = Span<const TypeId>(unknown, 1);
+    auto missing = ComputePrefabResolvedRevision(scene.allocator, scene.types,
+                                                 ClassDefaultsConfiguration::Editor, key);
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+}
+
 TEST(PrefabArchetype_TableJudgement) {
     ArchetypeScene scene;
     const ObjectHandle actor = scene.Spawn<SaveActor>();

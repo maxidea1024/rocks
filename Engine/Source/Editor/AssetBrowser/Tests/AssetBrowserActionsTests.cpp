@@ -11,6 +11,7 @@
 #include <Core/Text/NameComponent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Localization/TextContext.h>
+#include <Platform/File.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressSnapshot.h>
 #include <TestSupport/Test.h>
@@ -47,6 +48,7 @@ using editor::AssetBrowserDeleteChoice;
 using editor::AssetBrowserDeletePrompt;
 using editor::AssetBrowserFailure;
 using editor::AssetBrowserFailureKind;
+using editor::AssetBrowserFolderDeletePrompt;
 using editor::AssetBrowserImportAnswer;
 using editor::AssetBrowserImportChoice;
 using editor::AssetBrowserImportConflict;
@@ -63,9 +65,9 @@ namespace {
 class FakePrompter final : public AssetBrowserPrompter {
 public:
     explicit FakePrompter(Allocator& allocator) noexcept
-        : referencers(allocator), failures(allocator), failurePaths(allocator),
-          conflictAnswers(allocator), conflictPath(allocator), importReasons(allocator),
-          importSources(allocator), importDiagnostics(allocator) {
+        : lastFolderPath(allocator), referencers(allocator), failures(allocator),
+          failurePaths(allocator), conflictAnswers(allocator), conflictPath(allocator),
+          importReasons(allocator), importSources(allocator), importDiagnostics(allocator) {
     }
 
     void ConfirmDelete(const AssetBrowserDeletePrompt& prompt,
@@ -104,6 +106,14 @@ public:
         }
 
         (void)onAnswer.ExecuteIfBound(discardAnswer);
+    }
+
+    void ConfirmDeleteFolders(const AssetBrowserFolderDeletePrompt& prompt,
+                              ConfirmCallback&& onAnswer) noexcept override {
+        ++folderAsked;
+        lastFolderCount = prompt.count;
+        (void)lastFolderPath.TryAssign(prompt.path);
+        (void)onAnswer.ExecuteIfBound(folderAnswer);
     }
 
     void ShowFailure(const AssetBrowserFailure& failure) noexcept override {
@@ -177,6 +187,11 @@ public:
 
     AssetBrowserDeleteChoice deleteChoice = AssetBrowserDeleteChoice::Delete;
     bool discardAnswer = true;
+    // 폴더 삭제 확인 답과 마지막 물음이다.
+    bool folderAnswer = true;
+    usize folderAsked = 0;
+    usize lastFolderCount = 0;
+    String lastFolderPath;
     bool defer = false;
     usize deleteAsked = 0;
     usize discardAsked = 0;
@@ -214,6 +229,15 @@ public:
 
 // /Engine 삭제 시험 패키지 id다.
 constexpr uint64 ActionsEngineProbeId = 2981;
+// 폴더 삭제 시험의 저장하지 않은 새 패키지 id다.
+constexpr uint64 ActionsPendingFolderId = 2982;
+
+// 디스크 디렉터리가 있는지다.
+bool FolderOnDisk(StringView path) noexcept {
+    bool exists = false;
+    return platform::PhysicalFileSystem().DirectoryExists(path.Data(), path.ByteCount(), exists) &&
+           exists;
+}
 
 // 문구를 원문 문맥으로 해석해 기대 문자열과 비교한다.
 bool ShowsAs(const Text& text, StringView expected) noexcept {
@@ -455,9 +479,10 @@ TEST(AssetBrowserActions_Duplicate) {
           fixture.scene.Entry("/Game/Derived1") != nullptr);
 }
 
-// "New Folder"(33.12절 4): <폴더>/NewFolder를 만들고 고른 뒤 이름 편집(renameFirst)이다. 차
-// 있으면 NewFolder1이고, 폴더 만들기는 되돌리기 기록에 남지 않는다(UE와 같다). `/Game` 밖은 실패
-// 알림(General)이고 아무것도 바뀌지 않는다.
+// "New Folder" 확정(36장 STD183): 사람이 지은 경로 그대로 빈 폴더를 만들고 고른다(이름 편집은
+// 이미 끝났다 — renameFirst 거짓). 폴더 만들기는 되돌리기 기록에 남지 않는다(UE와 같다). 같은
+// 이름이 있으면 실패 알림이고, `/Game` 밖·마운트 뿌리도 실패 알림(General)이며 아무것도 바뀌지
+// 않는다.
 TEST(AssetBrowserActions_CreateFolder) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -466,26 +491,74 @@ TEST(AssetBrowserActions_CreateFolder) {
     const editor::AssetOperationHistory& history = fixture.scene.session.History();
     const usize undoCount = history.UndoCount();
 
-    REQUIRE(fixture.actions.CreateFolder("/Game", fixture.done.Callback()));
-    CHECK(fixture.done.calls == 1 && fixture.done.changed && fixture.done.renameFirst &&
-          fixture.done.select.Size() == 1 && fixture.done.Selected(0, "/Game/NewFolder"));
-    REQUIRE(fixture.actions.CreateFolder("/Game", fixture.done.Callback()));
-    CHECK(fixture.done.calls == 2 && fixture.done.renameFirst &&
-          fixture.done.Selected(0, "/Game/NewFolder1"));
+    REQUIRE(fixture.actions.CreateFolder("/Game/Props", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 1 && fixture.done.changed && !fixture.done.renameFirst &&
+          fixture.done.select.Size() == 1 && fixture.done.Selected(0, "/Game/Props"));
+    REQUIRE(fixture.actions.CreateFolder("/Game/Props/Rocks", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 2 && fixture.done.Selected(0, "/Game/Props/Rocks"));
     CHECK(history.UndoCount() == undoCount);
 
     AssetBrowserModel model(env.allocator);
     REQUIRE(model.Rebuild(fixture.scene.session, nullptr));
-    CHECK(model.FindFolderByPath("/Game/NewFolder") != editor::AssetBrowserNoFolder);
-    CHECK(model.FindFolderByPath("/Game/NewFolder1") != editor::AssetBrowserNoFolder);
+    CHECK(model.FindFolderByPath("/Game/Props") != editor::AssetBrowserNoFolder);
+    CHECK(model.FindFolderByPath("/Game/Props/Rocks") != editor::AssetBrowserNoFolder);
 
-    REQUIRE(fixture.actions.CreateFolder("/Engine", fixture.done.Callback()));
+    // 같은 이름은 실패 알림이다(그 사이 생긴 폴더 — 검사 글을 지나온 경우).
+    REQUIRE(fixture.actions.CreateFolder("/Game/Props", fixture.done.Callback()));
     CHECK(fixture.done.calls == 3 && !fixture.done.changed && fixture.done.select.IsEmpty());
     REQUIRE(fixture.prompter.failures.Size() == 1);
-    CHECK(fixture.prompter.failures[0] == AssetBrowserFailureKind::General);
+
+    REQUIRE(fixture.actions.CreateFolder("/Engine/NewFolder", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 4 && !fixture.done.changed && fixture.done.select.IsEmpty());
+    REQUIRE(fixture.actions.CreateFolder("/Game", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 5 && !fixture.done.changed);
+    REQUIRE(fixture.prompter.failures.Size() == 3);
+    CHECK(fixture.prompter.failures[1] == AssetBrowserFailureKind::General);
+    CHECK(fixture.prompter.failures[2] == AssetBrowserFailureKind::General);
     REQUIRE(model.Rebuild(fixture.scene.session, nullptr));
     CHECK(model.FindFolderByPath("/Engine/NewFolder") == editor::AssetBrowserNoFolder);
     CHECK(!fixture.actions.IsBusy());
+}
+
+// 새 폴더 임시 항목(36장 STD183): 모델에만 빈 폴더로 들어가고(트리 자식·자산 보기 폴더 카드),
+// 같은 이름은 AlreadyExists, 다시 만들면 사라진다. 디스크에는 없다.
+TEST(AssetBrowserModel_PendingFolder) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionsScene fixture(env, "model-pending-folder", "model-pending-folder-engine");
+    REQUIRE(fixture.ready);
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(fixture.scene.session, nullptr));
+    const uint32 game = model.FindFolderByPath("/Game");
+    REQUIRE(game != editor::AssetBrowserNoFolder);
+
+    auto added = model.AddPendingFolder(game, "NewFolder");
+    REQUIRE(added);
+    const editor::AssetBrowserFolder* folder = model.Folder(added.Value());
+    REQUIRE(folder != nullptr);
+    CHECK(folder->pending && folder->parent == game && folder->Name() == "NewFolder");
+    CHECK(model.FindFolderByPath("/Game/NewFolder") == added.Value());
+    bool child = false;
+    for (const uint32 at : model.Folder(game)->children) {
+        child = child || at == added.Value();
+    }
+
+    CHECK(child);
+    Array<uint64> shown(env.allocator);
+    REQUIRE(model.Collect({.folder = game}, shown));
+    bool card = false;
+    for (const uint64 key : shown) {
+        card = card || key == folder->viewKey;
+    }
+
+    CHECK(card);
+    auto again = model.AddPendingFolder(game, "newfolder");
+    CHECK(!again && again.Error() == ErrorCode::AlreadyExists);
+    auto invalid = model.AddPendingFolder(game, "Bad/Name");
+    CHECK(!invalid && invalid.Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(model.Rebuild(fixture.scene.session, nullptr));
+    CHECK(model.FindFolderByPath("/Game/NewFolder") == editor::AssetBrowserNoFolder);
 }
 
 TEST(AssetBrowserActions_DeleteFlow) {
@@ -1223,6 +1296,186 @@ TEST(AssetBrowserActions_CountImportableFiles) {
     CHECK(count({"D:/Art/Rock", "D:/Art/Rock.", "D:/Art/Notes.txt"}) == 0);
     // 디렉터리 이름은 확장자가 없다(점 있는 부모는 보지 않는다).
     CHECK(count({"D:/Art.v2/Rocks", "D:/Art.trock/Rocks"}) == 0);
+}
+
+// 폴더 삭제 기록 제목(36장 36.3절 11): 대상 폴더(다른 폴더 단계 아래가 아닌 것)만 센다. 대상이
+// 하나면 그 이름, 여럿이면 수다(안의 에셋·하위 폴더 단계와 이름 접두만 같은 형제는 대상이다).
+TEST(AssetBrowserActions_DeleteFolderLabel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Allocator& allocator = env.allocator;
+    editor::AssetOperationRecord record(allocator);
+    const auto add = [&](editor::AssetOperationKind kind, StringView path) noexcept {
+        editor::AssetOperationStep step(allocator);
+        step.kind = kind;
+        return step.before.TryAssign(path) && record.steps.TryPushBack(Move(step));
+    };
+    REQUIRE(add(editor::AssetOperationKind::Delete, "/Game/Box/Leaf"));
+    REQUIRE(add(editor::AssetOperationKind::RemoveFolder, "/Game/Box/Inner"));
+    REQUIRE(add(editor::AssetOperationKind::RemoveFolder, "/Game/Box"));
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(allocator, &record, true),
+                  "Undo Delete Folder 'Box'"));
+    REQUIRE(add(editor::AssetOperationKind::RemoveFolder, "/Game/Boxes"));
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(allocator, &record, false),
+                  "Redo Delete Folder 2 Items"));
+}
+
+// 폴더 삭제 흐름(36장 36.3절 12 — UE AssetViewUtils::DeleteFolders): 빈 폴더만이면 묻지 않고
+// 깊은 것부터 지운다. 에셋이 든 폴더는 폴더 확인(하나면 전체 경로, 여럿이면 수 — 다른 대상의 자손은
+// 빠진다) 뒤 에셋 삭제 확인을 묻고, 어느 쪽이든 취소하면 아무것도 지우지 않는다. 모두 지우면 기록
+// 하나("Delete Folder")이고 undo가 에셋·디렉터리를 되살린다. 바깥 참조자면 Force, 열린 dirty는 편집
+// 버리기를 묻는다. 에셋 지우기가 실패하면 폴더는 남는다. 에셋이 아닌 파일·저장하지 않은 새 에셋이
+// 남은 폴더와 그 조상은 남고 실패 알림은 없다. `/Engine`·마운트 뿌리·빈 목록은 실패 알림이다.
+TEST(AssetBrowserActions_DeleteFolder) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionsScene fixture(env, "actions-delete-folder", "actions-delete-folder-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    EditorAssetSession& session = scene.session;
+    FakePrompter& prompter = fixture.prompter;
+    const editor::AssetOperationHistory& history = session.History();
+    AssetOperationReport report(env.allocator);
+
+    // 빈 폴더만이면 묻지 않고 깊은 것부터 지운다(기록 하나 — 대상 이름).
+    REQUIRE(session.AddFolder("/Game/Empty/Sub"));
+    const StringView empty[] = {"/Game/Empty"};
+    REQUIRE(fixture.actions.DeleteFolders(empty, fixture.done.Callback()));
+    CHECK(prompter.folderAsked == 0 && prompter.deleteAsked == 0 && fixture.done.calls == 1 &&
+          fixture.done.changed && fixture.done.select.IsEmpty() && !fixture.actions.IsBusy());
+    CHECK(!FolderOnDisk(scene.ContentPath("Empty").View()));
+    const editor::AssetOperationRecord* top = history.PeekUndo();
+    REQUIRE(top != nullptr && top->steps.Size() == 2);
+    CHECK(top->steps[0].before.View() == "/Game/Empty/Sub" &&
+          top->steps[1].before.View() == "/Game/Empty");
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, top, true),
+                  "Undo Delete Folder 'Empty'"));
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    CHECK(FolderOnDisk(scene.ContentPath("Empty/Sub").View()));
+
+    // 에셋이 든 폴더 둘: Box(Leaf, Inner/Villain), Other(Hero — Villain이 참조하지만 같이 지운다).
+    REQUIRE(session.AddFolder("/Game/Box/Inner"));
+    REQUIRE(session.AddFolder("/Game/Other"));
+    REQUIRE(session.Move("/Game/Leaf", "/Game/Box/Leaf", report));
+    REQUIRE(session.Move("/Game/Villain", "/Game/Box/Inner/Villain", report));
+    REQUIRE(session.Move("/Game/Hero", "/Game/Other/Hero", report));
+
+    // 폴더 확인에서 아니오면 아무것도 지우지 않는다(하나면 전체 경로).
+    prompter.folderAnswer = false;
+    const StringView box[] = {"/Game/Box"};
+    REQUIRE(fixture.actions.DeleteFolders(box, fixture.done.Callback()));
+    CHECK(prompter.folderAsked == 1 && prompter.lastFolderCount == 1 &&
+          prompter.lastFolderPath.View() == "/Game/Box" && prompter.deleteAsked == 0);
+    CHECK(!fixture.done.changed && scene.Entry("/Game/Box/Leaf") != nullptr &&
+          FolderOnDisk(scene.ContentPath("Box").View()));
+
+    // 에셋 삭제 확인에서 취소해도 아무것도 지우지 않는다(물음 둘 — UE와 같다).
+    prompter.folderAnswer = true;
+    prompter.deleteChoice = AssetBrowserDeleteChoice::Cancel;
+    REQUIRE(fixture.actions.DeleteFolders(box, fixture.done.Callback()));
+    CHECK(prompter.folderAsked == 2 && prompter.deleteAsked == 1 && prompter.lastCount == 2 &&
+          !prompter.lastReferenced && !fixture.done.changed &&
+          scene.Entry("/Game/Box/Inner/Villain") != nullptr);
+
+    // 대상 셋(Inner는 Box 자손이라 빠진다) → 물음은 수 2, 에셋 셋 → 모두 지우고 기록 하나.
+    prompter.deleteChoice = AssetBrowserDeleteChoice::Delete;
+    const StringView targets[] = {"/Game/Box", "/Game/Box/Inner", "/Game/Other"};
+    const usize undoCount = history.UndoCount();
+    const usize failures = prompter.failures.Size();
+    REQUIRE(fixture.actions.DeleteFolders(targets, fixture.done.Callback()));
+    CHECK(prompter.folderAsked == 3 && prompter.lastFolderCount == 2 && prompter.lastCount == 3 &&
+          !prompter.lastReferenced && prompter.failures.Size() == failures);
+    CHECK(fixture.done.changed && fixture.done.select.IsEmpty() &&
+          scene.Entry("/Game/Box/Leaf") == nullptr &&
+          scene.Entry("/Game/Box/Inner/Villain") == nullptr &&
+          scene.Entry("/Game/Other/Hero") == nullptr);
+    CHECK(!FolderOnDisk(scene.ContentPath("Box").View()) &&
+          !FolderOnDisk(scene.ContentPath("Other").View()));
+    REQUIRE(history.UndoCount() == undoCount + 1);
+    top = history.PeekUndo();
+    REQUIRE(top != nullptr && top->steps.Size() == 6);
+    CHECK(top->steps[3].kind == editor::AssetOperationKind::RemoveFolder &&
+          top->steps[3].before.View() == "/Game/Box/Inner");
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, top, true),
+                  "Undo Delete Folder 2 Items"));
+
+    // undo는 에셋과 디렉터리를 되살린다.
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    CHECK(scene.Entry("/Game/Box/Leaf") != nullptr &&
+          scene.Entry("/Game/Box/Inner/Villain") != nullptr &&
+          scene.Entry("/Game/Other/Hero") != nullptr &&
+          FolderOnDisk(scene.ContentPath("Box/Inner").View()) &&
+          FolderOnDisk(scene.ContentPath("Other").View()));
+
+    // 바깥 참조자(Villain → Hero)면 에셋 삭제 확인이 Force다.
+    prompter.deleteChoice = AssetBrowserDeleteChoice::Cancel;
+    const StringView other[] = {"/Game/Other"};
+    REQUIRE(fixture.actions.DeleteFolders(other, fixture.done.Callback()));
+    CHECK(prompter.lastReferenced && prompter.lastForce && prompter.referencers.Size() == 1 &&
+          prompter.referencers[0].View() == "/Game/Box/Inner/Villain" &&
+          scene.Entry("/Game/Other/Hero") != nullptr);
+
+    // 에셋 지우기가 실패하면 폴더는 그대로다(확인 사이 Leaf가 밖으로 옮겨졌다 — 실패 알림). 경로
+    // 순으로 먼저 지운 Villain은 기록에 남고 undo가 되살린다.
+    prompter.deleteChoice = AssetBrowserDeleteChoice::Delete;
+    prompter.beforeDeleteAnswer = Delegate<void()>::CreateLambda([&session, &report]() noexcept {
+        (void)session.Move("/Game/Box/Leaf", "/Game/Leaf", report);
+    });
+    REQUIRE(fixture.actions.DeleteFolders(box, fixture.done.Callback()));
+    CHECK(prompter.failures.Size() == failures + 1 &&
+          FolderOnDisk(scene.ContentPath("Box/Inner").View()) &&
+          scene.Entry("/Game/Leaf") != nullptr &&
+          scene.Entry("/Game/Box/Inner/Villain") == nullptr);
+    REQUIRE(history.PeekUndo() != nullptr && history.PeekUndo()->steps.Size() == 1);
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    REQUIRE(scene.Entry("/Game/Box/Inner/Villain") != nullptr);
+
+    // 열린 dirty는 편집 버리기를 묻는다(아니오면 그대로).
+    const AssetId villain = FixedId(VillainId);
+    REQUIRE(session.Packages().Open(villain) && session.Packages().MarkDirty(villain));
+    prompter.discardAnswer = false;
+    const usize discardAsked = prompter.discardAsked;
+    REQUIRE(fixture.actions.DeleteFolders(box, fixture.done.Callback()));
+    CHECK(prompter.discardAsked == discardAsked + 1 && !fixture.done.changed &&
+          scene.Entry("/Game/Box/Inner/Villain") != nullptr);
+    prompter.discardAnswer = true;
+
+    // 에셋이 아닌 파일이 남은 폴더와 그 조상은 남는다(실패 알림 없음 — Warning). 형제 빈 폴더는
+    // 지운다.
+    const uint8 notes[] = {'n', 'o', 't', 'e'};
+    REQUIRE(session.AddFolder("/Game/Notes/Deep"));
+    REQUIRE(session.AddFolder("/Game/Notes/Clean"));
+    REQUIRE(WriteContentFile(env.allocator, scene.project, "Notes/Deep/readme.txt",
+                             Span<const uint8>(notes)));
+    const usize failuresNotes = prompter.failures.Size();
+    const StringView notesFolder[] = {"/Game/Notes"};
+    REQUIRE(fixture.actions.DeleteFolders(notesFolder, fixture.done.Callback()));
+    CHECK(fixture.done.changed && prompter.failures.Size() == failuresNotes &&
+          !FolderOnDisk(scene.ContentPath("Notes/Clean").View()) &&
+          FolderOnDisk(scene.ContentPath("Notes/Deep").View()) &&
+          FolderOnDisk(scene.ContentPath("Notes").View()));
+
+    // 저장하지 않은 새 에셋이 든 폴더도 남는다.
+    REQUIRE(session.AddFolder("/Game/Pending"));
+    auto fresh = ParseLogicalPath(env.allocator, "/Game/Pending/Fresh");
+    REQUIRE(fresh);
+    REQUIRE(session.Packages().Create(fresh.Value(), GeneratedType<EditableAsset>::Id(),
+                                      FixedId(ActionsPendingFolderId)));
+    const StringView pending[] = {"/Game/Pending"};
+    REQUIRE(fixture.actions.DeleteFolders(pending, fixture.done.Callback()));
+    CHECK(!fixture.done.changed && prompter.failures.Size() == failuresNotes &&
+          FolderOnDisk(scene.ContentPath("Pending").View()));
+
+    // `/Engine`·마운트 뿌리·빈 목록·색인 폴더 기록 없음은 실패 알림이다.
+    const StringView engine[] = {"/Engine/Props"};
+    const StringView root[] = {"/Game"};
+    REQUIRE(fixture.actions.DeleteFolders(engine, fixture.done.Callback()));
+    REQUIRE(fixture.actions.DeleteFolders(root, fixture.done.Callback()));
+    REQUIRE(fixture.actions.DeleteFolders({}, fixture.done.Callback()));
+    const StringView never[] = {"/Game/NeverMade"};
+    REQUIRE(fixture.actions.DeleteFolders(never, fixture.done.Callback()));
+    CHECK(prompter.failures.Size() == failuresNotes + 4 && !fixture.done.changed &&
+          !fixture.actions.IsBusy());
 }
 
 } // namespace asset_browser_actions_tests_file

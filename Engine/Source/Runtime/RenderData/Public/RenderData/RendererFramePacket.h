@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Meta/LaneTransfer.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderSimpleElements.h>
 #include <RenderData/SceneChangeList.h>
 #include <RenderData/ViewDesc.h>
 
@@ -14,6 +15,8 @@ struct RendererFramePacket {
     RenderSceneId scene;
     SceneChangeList changes;
     Span<const ViewDesc> views;
+    // 프레임 단순 요소 집합이다(39장 RS13 — 장면 상태가 아니다, 이 프레임에만 그린다).
+    Span<const RenderSimpleElementSet> simpleElements;
 };
 
 } // namespace rocks::render

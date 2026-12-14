@@ -9,6 +9,7 @@
 // 하나 이상이 SubsurfaceProfile이면 산란 픽셀이다. CPU 짝은 Sandbox 장면 I 대조(Renderer/SubsurfaceTiles.h 식)다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Generated/RendererShaders/SubsurfaceTileConstants.rsh"
 #include "/Engine/Generated/RendererShaders/SubsurfaceTileParameters.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
@@ -40,8 +41,7 @@ bool SubsurfaceTileEffective(int2 texel) {
     const SubsurfaceBurleyParameters parameters =
         SubsurfaceBurleyParametersOf(SubsurfaceProfileRow(customData.r), customData.a);
     const float deviceZ = sceneDepth.Load(int3(texel, 0));
-    const float depth = deviceZ * invDeviceZToWorldZTransform.x + invDeviceZToWorldZTransform.y +
-                        1.0 / (deviceZ * invDeviceZToWorldZTransform.z - invDeviceZToWorldZTransform.w);
+    const float depth = ConvertFromDeviceZ(deviceZ);
     const int4 rect = SubsurfaceTile.outputRect;
     return IsEffectiveSubsurface(parameters, depth, SubsurfaceTile.controls.x, float2(rect.zw - rect.xy),
                                  SubsurfaceTile.outputExtents.zw, SubsurfaceTile.outputExtents.xy, SubsurfaceTile.controls.y);

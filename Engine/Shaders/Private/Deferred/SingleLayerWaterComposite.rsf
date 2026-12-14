@@ -4,6 +4,7 @@
 // 깊이 > 0인 픽셀에 반사(capture 합성 + 남은 알파 × sky — off-specular 방향, SSR 몫은 RS10) × EnvBRDF × 물가
 // 페이드(saturate(깊이 차 × 0.02))를 낸다. 블렌드는 (One, SrcAlpha)·RGB이고 α는 물 위 투과 평균 1이다.
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Generated/RendererShaders/SingleLayerWaterCompositeParameters.rsh"
 
 #define SKY_LIGHTING_CUBE forwardLight_skyLightCube
@@ -17,10 +18,10 @@
 #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
 #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
-#define DIRECT_LIGHTING_LTC_MATRIX forwardLight_ltcMatrix
-#define DIRECT_LIGHTING_LTC_AMPLITUDE forwardLight_ltcAmplitude
-#define DIRECT_LIGHTING_LTC_MATRIX_SAMPLER forwardLight_ltcMatrixSampler
-#define DIRECT_LIGHTING_LTC_AMPLITUDE_SAMPLER forwardLight_ltcAmplitudeSampler
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
+#define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
+#define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
@@ -29,8 +30,7 @@
 static const float WaterShoreFadeScale = 0.02;
 
 float WaterCompositeViewDepth(float deviceZ) {
-    return deviceZ * invDeviceZToWorldZTransform.x + invDeviceZToWorldZTransform.y +
-           1.0 / (deviceZ * invDeviceZToWorldZTransform.z - invDeviceZToWorldZTransform.w);
+    return ConvertFromDeviceZ(deviceZ);
 }
 
 float4 SingleLayerWaterCompositePixel(float4 svPosition : SV_Position) : SV_Target0 {

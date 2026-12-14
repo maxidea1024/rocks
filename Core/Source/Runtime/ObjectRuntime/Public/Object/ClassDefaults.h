@@ -5,6 +5,7 @@
 #include <Core/Error.h>
 #include <Meta/PropertyPathSchema.h>
 #include <Meta/TypeSchema.h>
+#include <Object/AssetId.h>
 
 // 클래스 기본값 레코드다(Docs/Design/RuntimeClassMetadata.ko.md '클래스 기본값 구현 명세 — A5a
 // 레코드'). 타입 등록 세대 하나에 붙는 불변 값 블록이며 객체가 아니다(UE CDO 대응 — 살아 있는 기본
@@ -36,7 +37,10 @@ enum class ClassDefaultsReason : uint8 {
     // 생성자를 두 번 실행한 인코딩이 다르다(생성자 결정성 계약 위반 — fieldPath 첫 단계가 첫 다른
     // 필드).
     NonDeterministic,
-    // 기본값에 non-null 객체 참조(강한·weak·Soft)가 있다(참조 기본값은 null만 — fieldPath).
+    // 기본값에 non-null 객체 참조(강한·weak)가 있다(World 객체 참조는 기본값이 될 수 없다 —
+    // fieldPath). Soft 참조는 클래스 레코드가 받는다(ClassDefaults::SoftReferences —
+    // Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.27절 c-D3). 선언 subobject 레코드는 Soft도
+    // 아직 null만이다.
     NonNullReference,
     // 그 밖의 codec 오류(error에 원본 오류 코드).
     EncodeFailed,
@@ -68,6 +72,22 @@ struct ClassDefaultsDiagnostic {
     }
 };
 
+// 레코드가 담은 non-null Soft 참조 하나다(Docs/Design/RuntimeClassMetadata.ko.md '참조 기본값과
+// 의존', ScriptRuntime 29.27절 c-D3). 로드 대조가 파일에 없는(기준) 값의 의존을 채우는 데 쓴다:
+// asset은 대상, effectiveFlags는 그 위치의 유효 플래그(EditorOnly·Required — PropagateFieldFlags),
+// fieldIds는 값 경로 단계마다의 필드 ID다(원소·key 단계도 그 컨테이너 필드 ID — 차이 형식 로드의
+// present 경로와 같은 사슬로 덮임을 판정한다).
+struct ClassDefaultsSoftReference {
+    AssetId asset{};
+    uint32 effectiveFlags = 0;
+    uint32 stepCount = 0;
+    Guid fieldIds[MaxPropertyPathSteps]{};
+
+    Span<const Guid> FieldIds() const noexcept {
+        return Span<const Guid>(fieldIds, stepCount);
+    }
+};
+
 // 게시된 레코드다(불변 — TypeRegistry allocator의 한 블록, 등록 레코드가 해제한다). byte는 그래프
 // 저장과 같은 wire의 클래스 Record다(머리에 schema id·version).
 class ClassDefaults {
@@ -81,11 +101,19 @@ public:
                                                                    : cookedFingerprint_;
     }
 
+    // 그 구성 레코드의 non-null Soft 참조다(값 경로 순 — encode 순서). 없으면 비어 있다.
+    Span<const ClassDefaultsSoftReference>
+    SoftReferences(ClassDefaultsConfiguration configuration) const noexcept {
+        return configuration == ClassDefaultsConfiguration::Editor ? editorSoft_ : cookedSoft_;
+    }
+
 private:
     friend class TypeLease;
 
     Span<const uint8> editor_{};
     Span<const uint8> cooked_{};
+    Span<const ClassDefaultsSoftReference> editorSoft_{};
+    Span<const ClassDefaultsSoftReference> cookedSoft_{};
     ContentHash editorFingerprint_{};
     ContentHash cookedFingerprint_{};
 };
@@ -97,6 +125,9 @@ struct ClassDefaultsDraft {
     Span<const uint8> cookedRecord{};
     ContentHash editorFingerprint{};
     ContentHash cookedFingerprint{};
+    // 레코드의 non-null Soft 참조다(클래스 레코드만 — 선언 subobject 초안은 비워 둔다).
+    Span<const ClassDefaultsSoftReference> editorSoftReferences{};
+    Span<const ClassDefaultsSoftReference> cookedSoftReferences{};
 };
 
 // 생성 잠금 안에서 부르는 builder다. 성공이면 draft를 채운다. 실패면 그 오류를 돌려주고

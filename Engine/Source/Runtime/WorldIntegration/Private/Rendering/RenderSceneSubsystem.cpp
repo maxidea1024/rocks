@@ -10,6 +10,12 @@
 #include <World/Lights/LightComponentBase.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <AnimationRuntime/SkinningMatrix.h>
+#include <Platform/Memory.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/MeshComponent.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
@@ -48,7 +54,9 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), primitives_(allocator), freePrimitives_(allocator),
       instanceGenerations_(allocator), freeInstances_(allocator), removes_(allocator),
       lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
-      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator) {
+      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
+      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
+      visualizerTriangles_(allocator), visualizerSprites_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -77,10 +85,18 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
         return set;
     }
 
+    // 시각화 컴포넌트의 접점이다(39.5e절 RS13d2c — 연결이 없으면 AddVisualizer가 null handle).
+    if (auto set = world.SetRenderVisualizerScene(this); !set) {
+        (void)world.SetRenderLightScene(nullptr);
+        world_ = nullptr;
+        return set;
+    }
+
     // 엔진 연결은 Initialize에서만 찾을 수 있다(조회 창 — Deinitialize에서는 닫혀 있다).
     if (auto* engine = GetEngineSubsystem<RenderSceneEngineSubsystem>(world)) {
         if (auto attached = AttachConnection(engine->Connection()); !attached) {
             (void)world.SetRenderLightScene(nullptr);
+            (void)world.SetRenderVisualizerScene(nullptr);
             world_ = nullptr;
             return attached;
         }
@@ -92,6 +108,7 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
 void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
     (void)AttachConnection(nullptr);
     (void)world.SetRenderLightScene(nullptr);
+    (void)world.SetRenderVisualizerScene(nullptr);
     world_ = nullptr;
 }
 
@@ -112,6 +129,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         removes_.Clear();
         removesInFlight_ = 0;
         ClearLights();
+        ReleaseVisualizers();
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
     }
@@ -183,6 +201,11 @@ Result<RenderPrimitiveId> RenderSceneSubsystem::AddPrimitive(ObjectHandle compon
     primitive.generation = generation;
     primitive.state = PrimitiveState::Pending;
     primitive.component = component;
+    // skinned 컴포넌트면 skinned 프리미티브다(38.5d절 RS12d2 — 인스턴스 SkinnedMesh).
+    primitive.kind = world_ != nullptr && world_->With<SkinnedMeshComponent>(
+                                              component, [](SkinnedMeshComponent&) noexcept {})
+                         ? RenderMeshKind::Skinned
+                         : RenderMeshKind::Static;
     return Result<RenderPrimitiveId>::Success(RenderPrimitiveId{SlotHandle{index, generation}});
 }
 
@@ -251,6 +274,23 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
     }
 }
 
+void RenderSceneSubsystem::RestartPrimitive(Primitive& primitive) noexcept {
+    if (primitive.addSent && !removes_.TryPushBack(primitive.instance)) {
+        // 제거를 잃으면 렌더러에 인스턴스가 남는다 — 계약을 지킬 수 없다.
+        Log::Fatal(LogRenderScene, "Render scene could not queue an instance removal");
+    }
+
+    (void)freeInstances_.TryPushBack(primitive.instance.slot.index);
+    ReleaseUses(primitive);
+    primitive.state = PrimitiveState::Pending;
+    primitive.instance = render::RenderInstanceId{};
+    primitive.addSent = false;
+    primitive.transformDirty = false;
+    primitive.poseSent = false;
+    primitive.waitFrames = 0;
+    primitive.waitReported = false;
+}
+
 Result<render::RenderInstanceId> RenderSceneSubsystem::AllocateInstance() noexcept {
     uint32 index = 0;
     if (!freeInstances_.IsEmpty()) {
@@ -279,6 +319,22 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     }
 
     for (Primitive& primitive : primitives_) {
+        // skinned LOD가 바뀌면 인스턴스를 빼고 새 LOD 메시로 다시 기다린다(38.5d절 RS12d2 — 새
+        // 인스턴스의 첫 pose는 teleport).
+        if (primitive.state == PrimitiveState::Live && primitive.kind == RenderMeshKind::Skinned) {
+            int32 lod = 0;
+            const bool resolved =
+                world_
+                    ->With<SkinnedMeshComponent>(primitive.component,
+                                                 [&](SkinnedMeshComponent& component) noexcept {
+                                                     lod = component.RenderLod();
+                                                 })
+                    .IsOk();
+            if (resolved && static_cast<uint32>(lod) != primitive.mesh.lod) {
+                RestartPrimitive(primitive);
+            }
+        }
+
         if (primitive.state == PrimitiveState::Pending) {
             PreparePrimitive(primitive);
         }
@@ -287,103 +343,119 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     // 지정 cube 텍스처 사용자를 잡는다(BuildFrame 전 — Use·Unuse는 build 창 밖에서만, 30.3절
     // RS7b5a).
     ResolveLights();
-    PrepareCubemaps();
+    PrepareLightTextures();
     return Result<void>::Success();
 }
 
 void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     ++primitive.waitFrames;
     bool ready = false;
-    (void)world_->With<StaticMeshComponent>(
-        primitive.component, [&](StaticMeshComponent& component) noexcept {
-            const AssetId mesh = component.GetStaticMesh().asset;
-            if (mesh.IsNull()) {
+    // 메시·section 머티리얼을 잡고 준비됐는지 본다(정적·skinned 공통 — 38.5d절 RS12d2). loaded는
+    // 컴포넌트의 메시 사본(section 머티리얼 slot)이 왔는지다.
+    const auto prepare = [&](auto& component, const RenderMeshKey& mesh, bool loaded) noexcept {
+        if (mesh.IsNull()) {
+            return;
+        }
+
+        if (!primitive.meshUsed) {
+            auto used = connection_->UseMesh(mesh);
+            if (!used) {
                 return;
             }
 
-            if (!primitive.meshUsed) {
-                auto used = connection_->UseMesh(mesh);
+            primitive.mesh = mesh;
+            primitive.meshId = used.Value();
+            primitive.meshUsed = true;
+        }
+
+        MeshRenderInfo info;
+        if (!connection_->FindMesh(mesh, info) || info.desc == nullptr || !loaded) {
+            return;
+        }
+
+        // section 머티리얼(override 또는 메시 슬롯 — UE GetMaterial 순서)을 정한다.
+        if (!primitive.materialsUsed) {
+            const usize sections = info.sectionMaterialIndices.Size();
+            if (!primitive.materials.TryResize(sections) ||
+                !primitive.materialIds.TryResize(sections)) {
+                return;
+            }
+
+            for (usize section = 0; section < sections; ++section) {
+                const AssetId material =
+                    component.RenderMaterialAsset(info.sectionMaterialIndices[section]);
+                auto used = connection_->UseMaterial(material);
                 if (!used) {
-                    return;
+                    Log::Warning(LogRenderScene,
+                                 "Material {Asset} could not be requested for rendering "
+                                 "({Error}); the section is drawn with the engine default "
+                                 "material",
+                                 material, ErrorCodeName(used.Error()));
                 }
 
-                primitive.mesh = mesh;
-                primitive.meshId = used.Value();
-                primitive.meshUsed = true;
+                primitive.materials[section] = used ? material : AssetId{};
+                primitive.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
             }
 
-            StaticMeshRenderInfo info;
-            if (!connection_->FindMesh(mesh, info) || info.desc == nullptr ||
-                !component.HasLoadedMeshInfo()) {
+            primitive.materialsUsed = true;
+        }
+
+        for (usize section = 0; section < primitive.materials.Size(); ++section) {
+            const AssetId material = primitive.materials[section];
+            if (material.IsNull()) {
+                continue;
+            }
+
+            MaterialRenderInfo materialInfo;
+            if (!connection_->FindMaterial(material, materialInfo)) {
                 return;
             }
 
-            // section 머티리얼(override 또는 메시 슬롯 — UE GetMaterial 순서)을 정한다.
-            if (!primitive.materialsUsed) {
-                const usize sections = info.sectionMaterialIndices.Size();
-                if (!primitive.materials.TryResize(sections) ||
-                    !primitive.materialIds.TryResize(sections)) {
-                    return;
-                }
-
-                for (usize section = 0; section < sections; ++section) {
-                    const AssetId material =
-                        component.RenderMaterialAsset(info.sectionMaterialIndices[section]);
-                    auto used = connection_->UseMaterial(material);
-                    if (!used) {
-                        Log::Warning(LogRenderScene,
-                                     "Material {Asset} could not be requested for rendering "
-                                     "({Error}); the section is drawn with the engine default "
-                                     "material",
-                                     material, ErrorCodeName(used.Error()));
-                    }
-
-                    primitive.materials[section] = used ? material : AssetId{};
-                    primitive.materialIds[section] =
-                        used ? used.Value() : render::RenderMaterialId{};
-                }
-
-                primitive.materialsUsed = true;
+            if (materialInfo.state == MaterialRenderState::Failed) {
+                // 실패한 머티리얼은 null로 바꾼다(렌더러가 기본 머티리얼로 그린다).
+                Log::Warning(LogRenderScene,
+                             "Material {Asset} could not be used for rendering; the section "
+                             "is drawn with the engine default material",
+                             material);
+                connection_->UnuseMaterial(material);
+                primitive.materials[section] = AssetId{};
+                primitive.materialIds[section] = render::RenderMaterialId{};
+                continue;
             }
 
-            for (usize section = 0; section < primitive.materials.Size(); ++section) {
-                const AssetId material = primitive.materials[section];
-                if (material.IsNull()) {
-                    continue;
-                }
-
-                MaterialRenderInfo materialInfo;
-                if (!connection_->FindMaterial(material, materialInfo)) {
-                    return;
-                }
-
-                if (materialInfo.state == MaterialRenderState::Failed) {
-                    // 실패한 머티리얼은 null로 바꾼다(렌더러가 기본 머티리얼로 그린다).
-                    Log::Warning(LogRenderScene,
-                                 "Material {Asset} could not be used for rendering; the section "
-                                 "is drawn with the engine default material",
-                                 material);
-                    connection_->UnuseMaterial(material);
-                    primitive.materials[section] = AssetId{};
-                    primitive.materialIds[section] = render::RenderMaterialId{};
-                    continue;
-                }
-
-                if (materialInfo.state != MaterialRenderState::Ready) {
-                    return;
-                }
+            if (materialInfo.state != MaterialRenderState::Ready) {
+                return;
             }
+        }
 
-            ready = true;
-        });
+        ready = true;
+    };
+    if (primitive.kind == RenderMeshKind::Skinned) {
+        (void)world_->With<SkinnedMeshComponent>(
+            primitive.component, [&](SkinnedMeshComponent& component) noexcept {
+                prepare(component,
+                        RenderMeshKey{component.GetSkinnedAsset().asset,
+                                      static_cast<uint32>(component.RenderLod()),
+                                      RenderMeshKind::Skinned},
+                        component.LoadedSkinnedMesh() != nullptr);
+            });
+    } else {
+        (void)world_->With<StaticMeshComponent>(
+            primitive.component, [&](StaticMeshComponent& component) noexcept {
+                prepare(component,
+                        RenderMeshKey{component.GetStaticMesh().asset, 0, RenderMeshKind::Static},
+                        component.HasLoadedMeshInfo());
+            });
+    }
 
     if (!ready) {
         if (primitive.waitFrames > RenderSceneLongWaitFrames && !primitive.waitReported) {
             primitive.waitReported = true;
             Log::Info(LogRenderScene,
-                      "A static mesh primitive has waited {Frames} frames for its mesh or "
-                      "materials (mesh {Asset})",
-                      static_cast<uint64>(primitive.waitFrames), primitive.mesh);
+                      "A mesh primitive has waited {Frames} frames for its mesh or "
+                      "materials (mesh {Asset} LOD {Lod})",
+                      static_cast<uint64>(primitive.waitFrames), primitive.mesh.asset,
+                      primitive.mesh.lod);
         }
 
         return;
@@ -426,6 +498,20 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
     usize add = 0;
     usize move = 0;
+    usize skinnedCount = 0;
+    for (const Primitive& primitive : primitives_) {
+        skinnedCount +=
+            primitive.state == PrimitiveState::Live && primitive.kind == RenderMeshKind::Skinned
+                ? 1u
+                : 0u;
+    }
+
+    auto poses = arena.TryNewArray<render::RenderSkinPose>(skinnedCount);
+    if (!poses) {
+        return Result<void>::Failure(poses.Error());
+    }
+
+    usize pose = 0;
     for (Primitive& primitive : primitives_) {
         if (primitive.state != PrimitiveState::Live) {
             continue;
@@ -440,6 +526,16 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         const bool needsAdd = !primitive.addSent && sendable;
         const bool needsMove = primitive.addSent && primitive.transformDirty;
+        // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
+        // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
+        if (primitive.kind == RenderMeshKind::Skinned && (primitive.addSent || needsAdd)) {
+            if (auto built = BuildSkinPose(arena, primitive, poses.Value()[pose]); !built) {
+                return Result<void>::Failure(built.Error());
+            } else if (built.Value()) {
+                ++pose;
+            }
+        }
+
         if (!needsAdd && !needsMove) {
             continue;
         }
@@ -447,8 +543,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Mat4d matrix;
         Vec3d location;
         uint32 flags = 0;
-        (void)world_->With<StaticMeshComponent>(
-            primitive.component, [&](StaticMeshComponent& component) noexcept {
+        (void)world_->With<MeshComponent>(
+            primitive.component, [&](MeshComponent& component) noexcept {
                 matrix = component.WorldMatrix();
                 location = component.WorldLocation();
                 // 인스턴스 플래그(Renderer 26.3·26.7절): 동적 그림자 caster는 UE 프록시처럼
@@ -473,6 +569,11 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 if (!component.ReceivesDecals()) {
                     flags |= render::RenderInstanceNoDecals;
                 }
+
+                // contact shadow 시전(Renderer 34.2절 RS10e1 — UE bCastContactShadow, 기본 참)이다.
+                if (!component.CastsContactShadow()) {
+                    flags |= render::RenderInstanceNoContactShadow;
+                }
             });
         if (needsAdd) {
             auto materials =
@@ -483,6 +584,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
             render::RenderInstanceAdd& entry = adds.Value()[add++];
             entry.id = primitive.instance;
+            entry.desc.kind = primitive.kind == RenderMeshKind::Skinned
+                                  ? render::RenderInstanceKind::SkinnedMesh
+                                  : render::RenderInstanceKind::StaticMesh;
             entry.desc.mesh = primitive.meshId;
             entry.desc.localToWorld = matrix;
             entry.desc.actorWorldPosition = location;
@@ -507,10 +611,58 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.adds = Span<const render::RenderInstanceAdd>(adds.Value().Data(), add);
     out.transforms = Span<const render::RenderInstanceTransform>(moves.Value().Data(), moveCount);
     out.removes = removes.Value();
+    out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
     out.pendingLoads = PendingPrimitives();
     return BuildLightChanges(arena, out);
+}
+
+Result<bool> RenderSceneSubsystem::BuildSkinPose(FrameArena& arena, Primitive& primitive,
+                                                 render::RenderSkinPose& out) noexcept {
+    MeshRenderInfo info;
+    if (connection_ == nullptr || !connection_->FindMesh(primitive.mesh, info) ||
+        info.desc == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    Result<bool> built = Result<bool>::Success(false);
+    (void)world_->With<SkinnedMeshComponent>(
+        primitive.component, [&](SkinnedMeshComponent& component) noexcept {
+            // 새 skinning frame이고 이 LOD 배치일 때만이다(skinning이 아직 옛 LOD면 싣지 않는다 —
+            // 본·가중치 수가 메시와 달라 렌더러가 거부한다).
+            const Span<const SkinningMatrix> bones = component.SkinningHistory().Current();
+            const Span<const float> weights = component.MorphWeights();
+            if (!component.HasSkinningFrame() ||
+                (primitive.poseSent && component.SkinningFrame() == primitive.poseFrameSent) ||
+                static_cast<uint32>(component.SkinningLod()) != primitive.mesh.lod ||
+                bones.Size() != info.desc->boneCount ||
+                weights.Size() != info.desc->morphTargetCount) {
+                return;
+            }
+
+            static_assert(sizeof(SkinningMatrix) == sizeof(render::RenderSkinBone),
+                          "SkinningMatrix and RenderSkinBone share the column layout");
+            auto copiedBones = arena.TryNewArray<render::RenderSkinBone>(bones.Size());
+            auto copiedWeights = CopyToArena<float>(arena, weights);
+            if (!copiedBones || !copiedWeights) {
+                built = Result<bool>::Failure(!copiedBones ? copiedBones.Error()
+                                                           : copiedWeights.Error());
+                return;
+            }
+
+            platform::MemoryCopy(copiedBones.Value().Data(), bones.Data(),
+                                 bones.Size() * sizeof(render::RenderSkinBone));
+            out.id = primitive.instance;
+            out.bones =
+                Span<const render::RenderSkinBone>(copiedBones.Value().Data(), bones.Size());
+            out.teleport = false;
+            out.morphWeights = copiedWeights.Value();
+            primitive.poseInFlight = true;
+            primitive.poseFrameInFlight = component.SkinningFrame();
+            built = Result<bool>::Success(true);
+        });
+    return built;
 }
 
 void RenderSceneSubsystem::Commit(bool accepted) noexcept {
@@ -524,8 +676,14 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
             primitive.transformDirty = false;
         }
 
+        if (accepted && primitive.poseInFlight) {
+            primitive.poseSent = true;
+            primitive.poseFrameSent = primitive.poseFrameInFlight;
+        }
+
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
+        primitive.poseInFlight = false;
     }
 
     if (accepted) {
@@ -639,7 +797,7 @@ void RenderSceneSubsystem::RemoveLight(SlotHandle handle) noexcept {
     }
 
     // 지정 cube 사용자를 놓는다(보낸 capture cube는 제거를 실은 packet 뒤 연결이 놓는다).
-    ReleaseCubemaps(*light);
+    ReleaseLightTextures(*light);
 
     // 광원 id index는 바로 다시 쓴다(렌더러는 제거를 추가보다 먼저 적용한다 — 24.2절).
     (void)freeLightIds_.TryPushBack(light->id.slot.index);
@@ -733,11 +891,47 @@ void RenderSceneSubsystem::ReportUnsupported(const RenderLightRead& read) noexce
     }
 }
 
-void RenderSceneSubsystem::PrepareCubemaps() noexcept {
+namespace {
+
+// 광원 텍스처 자리의 에셋·차원·이름이다(장면 연결 — 30.3절·32.14.5절·32.14.6절).
+struct RenderSceneLightTextureWant {
+    bool specified = false;
+    AssetId asset{};
+    graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D;
+    const char* kind = "";
+};
+
+RenderSceneLightTextureWant RenderSceneLightTextureOf(const RenderLightRead& read,
+                                                      bool profile) noexcept {
+    RenderSceneLightTextureWant want;
+    if (profile) {
+        want.specified = !read.profileTexture.IsNull();
+        want.asset = read.profileTexture;
+        want.dimension = graphics::TextureDimension::Texture2D;
+        want.kind = "light IES profile";
+        return want;
+    }
+
+    want.specified = read.specifiedTexture;
+    want.asset = read.texture;
+    want.dimension = read.textureDimension;
+    want.kind = read.role == RenderLightRole::Sky                 ? "sky light"
+                : read.role == RenderLightRole::ReflectionCapture ? "reflection capture"
+                                                                  : "rect light";
+    return want;
+}
+
+} // namespace
+
+void RenderSceneSubsystem::PrepareLightTextures() noexcept {
     for (Light& light : lights_) {
         const bool sky = light.role == static_cast<uint8>(RenderLightRole::Sky);
         const bool capture = light.role == static_cast<uint8>(RenderLightRole::ReflectionCapture);
-        if (!light.live || (!sky && !capture) || (light.cubemapPrepared && !light.valuesDirty)) {
+        // rect light의 source texture(32.14.5절 RS9e2c)와 local 광원의 IES profile(32.14.6절
+        // RS9e3)도 같은 길로 잡는다.
+        const bool local = light.role == static_cast<uint8>(RenderLightRole::Light);
+        if (!light.live || (!sky && !capture && !local) ||
+            (light.texturePrepared && !light.valuesDirty)) {
             continue;
         }
 
@@ -749,122 +943,231 @@ void RenderSceneSubsystem::PrepareCubemaps() noexcept {
             continue;
         }
 
-        light.cubemapPrepared = true;
+        light.texturePrepared = true;
         if (sky) {
             light.valuesDirty = false;
         }
 
-        const AssetId wanted = read.specifiedCubemap ? read.cubemap : AssetId{};
-        if (wanted == light.cubemap) {
+        for (usize slot = 0; slot < LightTextureSlotCount; ++slot) {
+            const RenderSceneLightTextureWant want = RenderSceneLightTextureOf(
+                read, slot == static_cast<usize>(LightTextureSlot::Profile));
+            LightTextureUse& use = light.textures[slot];
+            const AssetId wanted = want.specified ? want.asset : AssetId{};
+            if (wanted == use.texture) {
+                continue;
+            }
+
+            if (use.used) {
+                connection_->UnuseTexture(use.texture);
+            }
+
+            use.texture = wanted;
+            use.used = false;
+            use.reported = false;
+            if (wanted.IsNull()) {
+                continue;
+            }
+
+            if (auto used = connection_->UseTexture(wanted); !used) {
+                use.reported = true;
+                Log::Warning(
+                    LogRenderScene,
+                    "Light texture {Asset} could not be requested ({Error}); the {Kind} is "
+                    "sent without it",
+                    wanted, ErrorCodeName(used.Error()), want.kind);
+                continue;
+            }
+
+            use.used = true;
+        }
+
+        // 광원 함수 머티리얼(32.14.7절 RS9e4)도 같은 규칙으로 잡는다.
+        LightMaterialUse& function = light.lightFunction;
+        const AssetId wantedMaterial = local ? read.lightFunctionMaterial : AssetId{};
+        if (wantedMaterial == function.material) {
             continue;
         }
 
-        if (light.cubemapUsed) {
-            connection_->UnuseTexture(light.cubemap);
+        if (function.used) {
+            connection_->UnuseMaterial(function.material);
         }
 
-        light.cubemap = wanted;
-        light.cubemapUsed = false;
-        light.cubemapReported = false;
-        if (wanted.IsNull()) {
+        function.material = wantedMaterial;
+        function.id = render::RenderMaterialId{};
+        function.used = false;
+        function.reported = false;
+        if (wantedMaterial.IsNull()) {
             continue;
         }
 
-        if (auto used = connection_->UseTexture(wanted); !used) {
-            light.cubemapReported = true;
+        auto used = connection_->UseMaterial(wantedMaterial);
+        if (!used) {
+            function.reported = true;
             Log::Warning(LogRenderScene,
-                         "Cubemap {Asset} could not be requested ({Error}); the {Kind} is sent "
-                         "without a cubemap and does not contribute",
-                         wanted, ErrorCodeName(used.Error()),
-                         sky ? "sky light" : "reflection capture");
+                         "Light function material {Asset} could not be requested ({Error}); the "
+                         "light is sent without its light function",
+                         wantedMaterial, ErrorCodeName(used.Error()));
             continue;
         }
 
-        light.cubemapUsed = true;
+        function.id = used.Value();
+        function.used = true;
     }
 }
 
-RenderSceneSubsystem::CubemapState
-RenderSceneSubsystem::ResolveCubemap(Light& light, const RenderLightRead& read,
-                                     render::RenderTextureRef& out, uint32& outMips) noexcept {
-    out = render::RenderTextureRef{};
-    outMips = 0;
-    if (!read.specifiedCubemap) {
-        return CubemapState::NotUsed;
+RenderSceneSubsystem::LightTextureState
+RenderSceneSubsystem::ResolveLightFunction(Light& light, const RenderLightRead& read,
+                                           render::RenderMaterialId& out) noexcept {
+    out = render::RenderMaterialId{};
+    if (read.lightFunctionMaterial.IsNull()) {
+        return LightTextureState::NotUsed;
     }
 
-    const char* kind = read.role == RenderLightRole::Sky ? "sky light" : "reflection capture";
-    if (read.cubemap.IsNull()) {
-        if (!light.cubemapReported) {
-            light.cubemapReported = true;
+    LightMaterialUse& use = light.lightFunction;
+    // Prepare가 이번 프레임 값을 잡았다(아니면 다음 프레임에 본다).
+    if (read.lightFunctionMaterial != use.material) {
+        return LightTextureState::Loading;
+    }
+
+    MaterialRenderInfo info;
+    if (!use.used || !connection_->FindMaterial(use.material, info)) {
+        // 요청 실패는 Prepare가 알렸다.
+        return LightTextureState::Missing;
+    }
+
+    if (info.state == MaterialRenderState::Failed) {
+        if (!use.reported) {
+            use.reported = true;
             Log::Warning(LogRenderScene,
-                         "A {Kind} uses a specified cubemap but has none; it does not contribute",
-                         kind);
+                         "Light function material {Asset} could not be used ({Error}); the light "
+                         "is drawn without its light function",
+                         use.material, ErrorCodeName(info.error));
         }
 
-        return CubemapState::Missing;
+        return LightTextureState::Missing;
+    }
+
+    // 렌더러에 머티리얼 추가가 간 뒤에만 싣는다(메시 인스턴스와 같다).
+    if (info.state != MaterialRenderState::Ready ||
+        !connection_->IsMaterialSendable(use.material)) {
+        return LightTextureState::Loading;
+    }
+
+    out = use.id;
+    return LightTextureState::Ready;
+}
+
+RenderSceneSubsystem::LightTextureState RenderSceneSubsystem::ResolveLightTexture(
+    Light& light, LightTextureSlot slot, const RenderLightRead& read, render::RenderTextureRef& out,
+    uint32& outMips, TextureRenderInfo* outInfo) noexcept {
+    out = render::RenderTextureRef{};
+    outMips = 0;
+    const bool profile = slot == LightTextureSlot::Profile;
+    const RenderSceneLightTextureWant want = RenderSceneLightTextureOf(read, profile);
+    if (!want.specified) {
+        return LightTextureState::NotUsed;
+    }
+
+    LightTextureUse& use = light.textures[static_cast<usize>(slot)];
+    if (want.asset.IsNull()) {
+        if (!use.reported) {
+            use.reported = true;
+            Log::Warning(LogRenderScene,
+                         "A {Kind} uses a specified cubemap but has none; it does not contribute",
+                         want.kind);
+        }
+
+        return LightTextureState::Missing;
     }
 
     // Prepare가 이번 프레임 값을 잡았다(아니면 다음 프레임에 본다).
-    if (read.cubemap != light.cubemap) {
-        return CubemapState::Loading;
+    if (want.asset != use.texture) {
+        return LightTextureState::Loading;
     }
 
     TextureRenderInfo info;
-    if (!light.cubemapUsed || !connection_->FindTexture(light.cubemap, info)) {
+    if (!use.used || !connection_->FindTexture(use.texture, info)) {
         // 요청 실패는 Prepare가 알렸다.
-        return CubemapState::Missing;
+        return LightTextureState::Missing;
     }
 
     // Ready만 보낸다(Uploading handle은 렌더 lane에서 아직 만들어지는 중이다).
     if (info.state == TextureRenderState::Loading || info.state == TextureRenderState::Uploading) {
-        return CubemapState::Loading;
+        return LightTextureState::Loading;
     }
 
-    if (info.state != TextureRenderState::Ready ||
-        info.dimension != graphics::TextureDimension::TextureCube || info.mips <= info.baseMip) {
-        if (!light.cubemapReported) {
-            light.cubemapReported = true;
+    if (info.state != TextureRenderState::Ready || info.dimension != want.dimension ||
+        info.mips <= info.baseMip) {
+        if (!use.reported) {
+            use.reported = true;
             Log::Warning(
                 LogRenderScene,
-                "Cubemap {Asset} of a {Kind} cannot be used (state {State}, error {Error}, "
-                "texture dimension {Dimension}, {Mips} mips from {BaseMip}; a ready cube "
-                "texture with GPU mips is required); it does not contribute",
-                light.cubemap, kind, TextureRenderStateName(info.state), ErrorCodeName(info.error),
-                static_cast<uint32>(info.dimension), info.mips, info.baseMip);
+                "Light texture {Asset} of a {Kind} cannot be used (state {State}, error {Error}, "
+                "texture dimension {Dimension}, {Mips} mips from {BaseMip}; a ready texture of "
+                "dimension {Required} with GPU mips is required); it is not used",
+                use.texture, want.kind, TextureRenderStateName(info.state),
+                ErrorCodeName(info.error), static_cast<uint32>(info.dimension), info.mips,
+                info.baseMip, static_cast<uint32>(want.dimension));
         }
 
-        return CubemapState::Missing;
+        return LightTextureState::Missing;
+    }
+
+    // IES는 TextureLightProfile 에셋만 쓴다(밝기·배율이 그 에셋 값이다 — 32.14.6절).
+    if (profile && !info.lightProfile) {
+        if (!use.reported) {
+            use.reported = true;
+            Log::Warning(LogRenderScene,
+                         "IES texture {Asset} is not a TextureLightProfile; the light is drawn "
+                         "without its profile",
+                         use.texture);
+        }
+
+        return LightTextureState::Missing;
     }
 
     out = render::RenderTextureRef{info.handle.slot};
     // GPU mip i는 논리 mip baseMip + i다(렌더러 import 선언 — 30.3절 RS7b5b, 위에서 mips >
     // baseMip).
     outMips = info.mips - info.baseMip;
-    return CubemapState::Ready;
+    if (outInfo != nullptr) {
+        *outInfo = info;
+    }
+
+    return LightTextureState::Ready;
 }
 
-void RenderSceneSubsystem::ReleaseCubemaps(Light& light) noexcept {
+void RenderSceneSubsystem::ReleaseLightTextures(Light& light) noexcept {
     if (connection_ == nullptr) {
         return;
     }
 
-    if (light.cubemapUsed) {
-        connection_->UnuseTexture(light.cubemap);
+    for (LightTextureUse& use : light.textures) {
+        if (use.used) {
+            connection_->UnuseTexture(use.texture);
+        }
+
+        if (!use.sent.IsNull()) {
+            connection_->UnuseTexture(use.sent);
+        }
+
+        use = LightTextureUse{};
     }
 
-    if (!light.sentCubemap.IsNull()) {
-        connection_->UnuseTexture(light.sentCubemap);
+    LightMaterialUse& function = light.lightFunction;
+    if (function.used) {
+        connection_->UnuseMaterial(function.material);
     }
 
-    light.cubemap = AssetId{};
-    light.cubemapUsed = false;
-    light.cubemapPrepared = false;
-    light.sentCubemap = AssetId{};
-    light.cubemapInFlight = false;
+    if (!function.sent.IsNull()) {
+        connection_->UnuseMaterial(function.sent);
+    }
+
+    function = LightMaterialUse{};
+    light.texturePrepared = false;
 }
 
-void RenderSceneSubsystem::ReplaceSentCubemap(AssetId& sent, AssetId next) noexcept {
+void RenderSceneSubsystem::ReplaceSentTexture(AssetId& sent, AssetId next) noexcept {
     if (sent == next) {
         return;
     }
@@ -882,6 +1185,29 @@ void RenderSceneSubsystem::ReplaceSentCubemap(AssetId& sent, AssetId next) noexc
 
     if (!sent.IsNull()) {
         connection_->UnuseTexture(sent);
+    }
+
+    sent = next;
+}
+
+void RenderSceneSubsystem::ReplaceSentMaterial(AssetId& sent, AssetId next) noexcept {
+    if (sent == next) {
+        return;
+    }
+
+    // next는 Prepare가 잡은 사용자가 있어 사용자 수만 오른다.
+    if (!next.IsNull()) {
+        if (auto used = connection_->UseMaterial(next); !used) {
+            Log::Error(LogRenderScene,
+                       "Render scene could not retain sent light function material {Asset} "
+                       "({Error}); it may be released while the renderer uses it",
+                       next, ErrorCodeName(used.Error()));
+            next = AssetId{};
+        }
+    }
+
+    if (!sent.IsNull()) {
+        connection_->UnuseMaterial(sent);
     }
 
     sent = next;
@@ -936,14 +1262,16 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
 
         // 지정 cube가 올라오는 중이면 아직 보내지 않는다(30.3절 RS7b5a — 표지를 그대로 둔다).
         render::RenderReflectionCaptureDesc desc = read.capture;
-        const CubemapState cubemap = ResolveCubemap(light, read, desc.cubemap, desc.cubemapMips);
-        if (cubemap == CubemapState::Loading) {
-            ++pendingCubemaps_;
+        const LightTextureState cubemap = ResolveLightTexture(light, LightTextureSlot::Primary,
+                                                              read, desc.cubemap, desc.cubemapMips);
+        if (cubemap == LightTextureState::Loading) {
+            ++pendingTextures_;
             continue;
         }
 
-        light.inFlightCubemap = cubemap == CubemapState::Ready ? light.cubemap : AssetId{};
-        light.cubemapInFlight = true;
+        LightTextureUse& primary = light.textures[static_cast<usize>(LightTextureSlot::Primary)];
+        primary.inFlight = cubemap == LightTextureState::Ready ? primary.texture : AssetId{};
+        primary.hasInFlight = true;
         const render::RenderReflectionCaptureId id{light.id.slot};
         if (needsAdd) {
             adds.Value()[add++] = render::RenderReflectionCaptureAdd{id, desc};
@@ -970,7 +1298,7 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
 Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                                                      render::SceneChangeList& out) noexcept {
     ResolveLights();
-    pendingCubemaps_ = 0;
+    pendingTextures_ = 0;
     constexpr uint8 LightRole = static_cast<uint8>(RenderLightRole::Light);
     usize addCount = 0;
     usize updateCount = 0;
@@ -1021,16 +1349,65 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
             continue;
         }
 
+        // rect source texture(32.14.5절 RS9e2c)가 올라오는 중이면 값을 아직 보내지 않는다(표지를
+        // 그대로 둔다). IES profile(32.14.6절 RS9e3)도 같다. 변환만 보낼 때는 texture를 다시 풀지
+        // 않는다.
+        render::RenderLightDesc desc = read.light;
+        if (needsAdd || needsUpdate) {
+            TextureRenderInfo info;
+            const LightTextureState texture =
+                ResolveLightTexture(light, LightTextureSlot::Primary, read, desc.rectSourceTexture,
+                                    desc.rectSourceTextureMips, &info);
+            TextureRenderInfo profileInfo;
+            const LightTextureState profile =
+                ResolveLightTexture(light, LightTextureSlot::Profile, read, desc.iesTexture,
+                                    desc.iesTextureMips, &profileInfo);
+            // 광원 함수 머티리얼(32.14.7절 RS9e4)도 적재 중이면 미룬다.
+            const LightTextureState function =
+                ResolveLightFunction(light, read, desc.lightFunctionMaterial);
+            if (texture == LightTextureState::Loading || profile == LightTextureState::Loading ||
+                function == LightTextureState::Loading) {
+                ++pendingTextures_;
+                continue;
+            }
+
+            // 쓸 수 있는 profile이면 그 밝기로 색을 다시 읽는다(UE ComputeLightBrightness).
+            if (profile == LightTextureState::Ready) {
+                const RenderLightRead profiled = ReadRenderLight(
+                    *world_, light.component,
+                    LightProfileBrightness{true, profileInfo.lightProfileBrightness,
+                                           profileInfo.lightProfileTextureMultiplier});
+                desc.color = profiled.light.color;
+            }
+
+            if (texture == LightTextureState::Ready) {
+                desc.rectSourceTextureSize[0] = info.width;
+                desc.rectSourceTextureSize[1] = info.height;
+                desc.rectSourceTextureSwizzle = info.swizzle;
+            }
+
+            const LightTextureState states[LightTextureSlotCount] = {texture, profile};
+            for (usize slot = 0; slot < LightTextureSlotCount; ++slot) {
+                LightTextureUse& use = light.textures[slot];
+                use.inFlight = states[slot] == LightTextureState::Ready ? use.texture : AssetId{};
+                use.hasInFlight = true;
+            }
+
+            light.lightFunction.inFlight =
+                function == LightTextureState::Ready ? light.lightFunction.material : AssetId{};
+            light.lightFunction.hasInFlight = true;
+        }
+
         // dirty 표지는 실을 때 지우고 거부되면 되돌린다(BuildFrame~Commit 사이의 변경을 잃지
         // 않는다).
         if (needsAdd) {
-            adds.Value()[add++] = render::RenderLightAdd{light.id, read.light};
+            adds.Value()[add++] = render::RenderLightAdd{light.id, desc};
             light.addInFlight = true;
             light.valuesDirty = false;
             light.transformDirty = false;
         } else if (needsUpdate) {
             // 값 교체는 전체 desc라 같은 프레임 변환도 담는다.
-            updates.Value()[update++] = render::RenderLightUpdate{light.id, read.light};
+            updates.Value()[update++] = render::RenderLightUpdate{light.id, desc};
             light.valuesInFlight = true;
             light.transformInFlight = light.transformDirty;
             light.valuesDirty = false;
@@ -1069,28 +1446,32 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
         }
 
         render::RenderSkyLightDesc sky;
-        CubemapState cubemap = CubemapState::NotUsed;
+        LightTextureState cubemap = LightTextureState::NotUsed;
         if (active != nullptr) {
             const RenderLightRead read = ReadRenderLight(*world_, active->component);
             if (read.role == RenderLightRole::Sky) {
                 sky = read.sky;
-                cubemap = ResolveCubemap(*active, read, sky.cubemap, sky.cubemapMips);
+                cubemap = ResolveLightTexture(*active, LightTextureSlot::Primary, read, sky.cubemap,
+                                              sky.cubemapMips);
             }
         }
 
         // 지정 cube가 올라오는 중이면 지금 sky를 두고 다음 프레임에 다시 본다(30.3절 RS7b5a).
-        if (cubemap == CubemapState::Loading) {
-            ++pendingCubemaps_;
+        if (cubemap == LightTextureState::Loading) {
+            ++pendingTextures_;
         } else {
             out.skyLightChanged = true;
             out.skyLight = sky;
-            skyCubemapInFlight_ = cubemap == CubemapState::Ready ? active->cubemap : AssetId{};
+            skyCubemapInFlight_ =
+                cubemap == LightTextureState::Ready
+                    ? active->textures[static_cast<usize>(LightTextureSlot::Primary)].texture
+                    : AssetId{};
             skyInFlight_ = true;
             skyDirty_ = false;
         }
     }
 
-    out.pendingLoads += pendingCubemaps_;
+    out.pendingLoads += pendingTextures_;
 
     if (fogDirty_) {
         // 첫 안개다(UE Scene->ExponentialFogs[0] — Renderer 28.2절). 없으면 끈다.
@@ -1147,12 +1528,21 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
             light.addSent = true;
         }
 
-        // 렌더러가 쥔 capture cube를 바꾼다(옛 것은 이 packet 뒤 표지에서 놓인다 — 30.3절 RS7b5a).
-        if (accepted && light.live && light.cubemapInFlight) {
-            ReplaceSentCubemap(light.sentCubemap, light.inFlightCubemap);
+        // 렌더러가 쥔 capture cube·rect source·IES를 바꾼다(옛 것은 이 packet 뒤 표지에서 놓인다 —
+        // 30.3절 RS7b5a).
+        for (LightTextureUse& use : light.textures) {
+            if (accepted && light.live && use.hasInFlight) {
+                ReplaceSentTexture(use.sent, use.inFlight);
+            }
+
+            use.hasInFlight = false;
         }
 
-        light.cubemapInFlight = false;
+        if (accepted && light.live && light.lightFunction.hasInFlight) {
+            ReplaceSentMaterial(light.lightFunction.sent, light.lightFunction.inFlight);
+        }
+
+        light.lightFunction.hasInFlight = false;
 
         // 거부되면 실은 변경을 되돌린다(추가는 addSent가 거짓이라 다음 packet에 전체 desc로 다시).
         if (!accepted) {
@@ -1174,7 +1564,7 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
 
         lightRemoves_ = Move(kept);
         if (skyInFlight_) {
-            ReplaceSentCubemap(skyCubemapSent_, skyCubemapInFlight_);
+            ReplaceSentTexture(skyCubemapSent_, skyCubemapInFlight_);
         }
     } else {
         skyDirty_ = skyDirty_ || skyInFlight_;
@@ -1209,7 +1599,7 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     skyCubemapInFlight_ = AssetId{};
     for (usize index = 0; index < lights_.Size(); ++index) {
         if (lights_[index].live) {
-            ReleaseCubemaps(lights_[index]);
+            ReleaseLightTextures(lights_[index]);
             lights_[index].live = false;
             (void)freeLights_.TryPushBack(static_cast<uint32>(index));
         }

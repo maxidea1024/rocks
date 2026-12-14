@@ -170,6 +170,7 @@ Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& all
                                .commands = services_.commands,
                                .notifications = services_.notifications,
                                .assetBrowsing = services_.assetBrowsing,
+                               .saving = services_.saving,
                                .settings = services_.settings,
                                .modules = services_.modules,
                                .host = host,

@@ -1,0 +1,308 @@
+#include "../Private/Placement/PlacementCatalog.h"
+
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Gameplay/Ai/AiController.generated.h>
+#include <Gameplay/Camera/CameraDirector.generated.h>
+#include <Gameplay/Controller.generated.h>
+#include <Gameplay/GameDirector.generated.h>
+#include <Gameplay/GameState.generated.h>
+#include <Gameplay/LocalPlayer.h>
+#include <Gameplay/Pawn.generated.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Navigation/NavMeshBoundsVolume.generated.h>
+#include <Navigation/NavModifierVolume.generated.h>
+#include <Navigation/NavigationModule.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Lights/PointLight.generated.h>
+#include <World/Physics/PhysicsVolume.generated.h>
+#include <World/Volume.generated.h>
+#include <World/World.h>
+#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+#include <string.h>
+
+// 배치 목록 시험이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 14·36.4절 PA2a):
+// 분류 표의 UE 순서, 없는 타입 빠짐과 Info(이름마다 한 번), 빈 분류(Shapes), Volumes(`Volume`
+// 파생 — PhysicsVolume·NavMeshBoundsVolume·NavModifierVolume·fixture 볼륨), All에서 Abstract·
+// Deprecated·NotPlaceable·HiddenInPicker 빠짐과 표시 이름 순서, Recent 이름 순서와 모르는 이름
+// 빠짐, 아이콘 부모 사슬(아이콘 없는 파생은 Actor, 볼륨 파생은 Volume).
+#if ROCKS_WITH_EDITOR_DATA
+
+using namespace rocks;
+
+namespace placement_catalog_tests_file {
+
+using editor::PlacementCatalog;
+using editor::PlacementCategory;
+using editor::PlacementItem;
+using world_fixture::PlacementFixtureFixedActor;
+using world_fixture::PlacementFixtureHiddenActor;
+using world_fixture::PlacementFixtureOldActor;
+using world_fixture::PlacementFixturePlainActor;
+using world_fixture::PlacementFixtureZoneVolume;
+
+namespace {
+
+// 빠짐 Info 문구 틀이다(PlacementCatalog.cpp와 같다).
+constexpr const char* PlacementLeftOutTemplate =
+    "The placement entry '{Type}' is not a registered placeable actor type; it is left out";
+
+// 시험 동안 남은 로그 틀을 센다.
+class PlacementLogCapture final : public RuntimeLogSink {
+public:
+    static constexpr uint32 MaxRecords = 64;
+    static constexpr usize TextBytes = 256;
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (count < MaxRecords) {
+            levels[count] = event.level;
+            const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
+                                    ? event.messageTemplate.ByteCount()
+                                    : TextBytes - 1;
+            memcpy(templates[count], event.messageTemplate.Data(), bytes);
+            templates[count][bytes] = 0;
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 Count(LogLevel level, const char* text) const noexcept {
+        uint32 matches = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            if (levels[index] == level && strcmp(templates[index], text) == 0) {
+                ++matches;
+            }
+        }
+
+        return matches;
+    }
+
+    LogLevel levels[MaxRecords]{};
+    char templates[MaxRecords][TextBytes]{};
+    uint32 count = 0;
+};
+
+// Manual LogSystem에 capture를 붙여 설치한다(앞 시험이 남긴 알림은 버리는 설치로 비운다).
+struct PlacementLogs {
+    PlacementLogs() noexcept : logs(allocator, MakeConfig()) {
+        {
+            LogSystem reset(allocator, LogSystemConfig::ForTool());
+            (void)reset.Start();
+            LogInstallScope drained(reset);
+        }
+
+        if (!logs.Start() || !logs.AddSink(capture)) {
+            platform::Fatal("Manual log system did not start");
+        }
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Count(LogLevel level, const char* text) noexcept {
+        (void)logs.Pump();
+        return capture.Count(level, text);
+    }
+
+    SystemAllocator allocator;
+    PlacementLogCapture capture;
+    LogSystem logs;
+    LogInstallScope install{logs};
+};
+
+// World·Gameplay·Navigation·World fixture 타입을 등록한 등록부다.
+struct PlacementTypes {
+    PlacementTypes() noexcept : types(allocator), modules(types, allocator) {
+        registered = RegisterWorldTypes(modules).IsOk() && RegisterGameplayTypes(modules).IsOk() &&
+                     RegisterNavigationTypes(modules).IsOk() &&
+                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
+    }
+
+    ~PlacementTypes() {
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    bool registered = false;
+};
+
+bool SameNames(const Array<PlacementItem>& items, Span<const StringView> names) noexcept {
+    if (items.Size() != names.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < names.Size(); ++index) {
+        if (items[index].typeName.View() != names[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+const PlacementItem* FindPlacementItem(const Array<PlacementItem>& items, TypeId type) noexcept {
+    for (const PlacementItem& item : items) {
+        if (item.type == type) {
+            return &item;
+        }
+    }
+
+    return nullptr;
+}
+
+} // namespace
+
+TEST(PlacementCatalog_TablesFollowUeOrder) {
+    PlacementLogs logs;
+    PlacementTypes fixture;
+    REQUIRE(fixture.registered);
+    PlacementCatalog catalog(fixture.allocator, fixture.types);
+    Array<PlacementItem> items(fixture.allocator);
+
+    REQUIRE(catalog.Collect(PlacementCategory::Basic, {}, items));
+    const StringView basic[] = {"Actor",       "Character",  "Pawn",         "PointLight",
+                                "PlayerStart", "TriggerBox", "TriggerSphere"};
+    CHECK(SameNames(items, basic));
+    CHECK(items[0].displayName.View() == "Actor" && items[3].displayName.View() == "Point Light");
+
+    REQUIRE(catalog.Collect(PlacementCategory::Lights, {}, items));
+    const StringView lights[] = {"DirectionalLight", "PointLight", "SpotLight", "RectLight",
+                                 "SkyLight"};
+    CHECK(SameNames(items, lights));
+
+    // 기본 도형은 PA7b까지 없다(하위 메뉴가 없다).
+    REQUIRE(catalog.Collect(PlacementCategory::Shapes, {}, items));
+    CHECK(items.IsEmpty());
+
+    // 없는 넷(PostProcessVolume·VolumetricCloud·LocalFogVolume·PlanarReflection)은 빠지고 이름마다
+    // 한 번 Info다.
+    REQUIRE(catalog.Collect(PlacementCategory::VisualEffects, {}, items));
+    const StringView effects[] = {"SkyAtmosphere", "HeightFog", "SphereReflectionCapture",
+                                  "BoxReflectionCapture", "DecalActor"};
+    CHECK(SameNames(items, effects));
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 4);
+    REQUIRE(catalog.Collect(PlacementCategory::VisualEffects, {}, items));
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 4);
+
+    CHECK(PlacementCatalog::CategoryTable(PlacementCategory::Recent).IsEmpty());
+    CHECK(PlacementCatalog::CategoryTable(PlacementCategory::Volumes).IsEmpty());
+    CHECK(PlacementCatalog::CategoryTable(PlacementCategory::All).IsEmpty());
+}
+
+TEST(PlacementCatalog_VolumesAndAllFilterTypes) {
+    PlacementLogs logs;
+    PlacementTypes fixture;
+    REQUIRE(fixture.registered);
+    PlacementCatalog catalog(fixture.allocator, fixture.types);
+    Array<PlacementItem> items(fixture.allocator);
+
+    // Volumes는 Volume 파생이다(추상 Volume 자신은 빠진다).
+    REQUIRE(catalog.Collect(PlacementCategory::Volumes, {}, items));
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<PhysicsVolume>()) != nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<NavMeshBoundsVolume>()) != nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<NavModifierVolume>()) != nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<PlacementFixtureZoneVolume>()) != nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<Volume>()) == nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<PointLight>()) == nullptr);
+
+    // All은 고를 수 있는 Actor 파생 전부다(표시 이름 byte 순).
+    REQUIRE(catalog.Collect(PlacementCategory::All, {}, items));
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<Actor>()) != nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<PlacementFixturePlainActor>()) != nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<PlacementFixtureZoneVolume>()) != nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<world_fixture::PlacementFixtureBaseActor>()) ==
+          nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<PlacementFixtureHiddenActor>()) == nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<PlacementFixtureFixedActor>()) == nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<PlacementFixtureOldActor>()) == nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<Volume>()) == nullptr);
+    // 게임 틀 Actor는 NotPlaceable이다(UE AController·AGameModeBase·AGameStateBase·APlayerState·
+    // APlayerCameraManager — 파생도 상속한다).
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<Controller>()) == nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<PlayerController>()) == nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<AiController>()) == nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<GameDirector>()) == nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<GameState>()) == nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<PlayerState>()) == nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<CameraDirector>()) == nullptr);
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<Pawn>()) != nullptr);
+    bool ordered = true;
+    for (usize index = 1; index < items.Size(); ++index) {
+        ordered = ordered && StringView::CompareBytes(items[index - 1].displayName.View(),
+                                                      items[index].displayName.View()) <= 0;
+    }
+
+    CHECK(ordered);
+    const PlacementItem* plain =
+        FindPlacementItem(items, ObjectTypeIdOf<PlacementFixturePlainActor>());
+    REQUIRE(plain != nullptr);
+    CHECK(plain->displayName.View() == "Placement Plain");
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 0);
+}
+
+TEST(PlacementCatalog_RecentKeepsOrderAndDropsUnknown) {
+    PlacementLogs logs;
+    PlacementTypes fixture;
+    REQUIRE(fixture.registered);
+    PlacementCatalog catalog(fixture.allocator, fixture.types);
+    Array<PlacementItem> items(fixture.allocator);
+
+    // 이름으로 고른 것은 HiddenInPicker도 받는다. 없는 이름·추상·배치 불가는 빠지고 Info다.
+    const StringView recent[] = {"SpotLight", "NoSuchActor",
+                                 "",          "PlacementFixtureHiddenActor",
+                                 "Volume",    "PlacementFixtureFixedActor",
+                                 "Actor"};
+    REQUIRE(catalog.Collect(PlacementCategory::Recent, recent, items));
+    const StringView kept[] = {"SpotLight", "PlacementFixtureHiddenActor", "Actor"};
+    CHECK(SameNames(items, kept));
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 4);
+
+    // 다른 분류는 recent를 보지 않는다.
+    REQUIRE(catalog.Collect(PlacementCategory::Lights, recent, items));
+    CHECK(items.Size() == 5);
+}
+
+TEST(PlacementCatalog_IconFollowsParentChain) {
+    PlacementTypes fixture;
+    REQUIRE(fixture.registered);
+    PlacementCatalog catalog(fixture.allocator, fixture.types);
+
+    auto own = catalog.ClassIconName(ObjectTypeIdOf<PointLight>());
+    REQUIRE(own);
+    CHECK(own.Value() == "PointLight");
+    // 아이콘이 없는 볼륨 파생은 Volume, 아이콘이 없는 Actor 파생은 Actor다.
+    auto physics = catalog.ClassIconName(ObjectTypeIdOf<PhysicsVolume>());
+    auto bounds = catalog.ClassIconName(ObjectTypeIdOf<NavMeshBoundsVolume>());
+    auto plain = catalog.ClassIconName(ObjectTypeIdOf<PlacementFixturePlainActor>());
+    REQUIRE(physics && bounds && plain);
+    CHECK(physics.Value() == "Volume" && bounds.Value() == "Volume" && plain.Value() == "Actor");
+
+    // 항목의 그림 키는 아이콘 이름의 `ClassIcons/<이름>`이다.
+    Array<PlacementItem> items(fixture.allocator);
+    REQUIRE(catalog.Collect(PlacementCategory::Volumes, {}, items));
+    const PlacementItem* zone =
+        FindPlacementItem(items, ObjectTypeIdOf<PlacementFixtureZoneVolume>());
+    REQUIRE(zone != nullptr);
+    CHECK(zone->iconName == "Volume" &&
+          zone->icon == ui::VectorImageKey::FromPath("ClassIcons/Volume"));
+
+    // 등록되지 않은 타입은 등록부 오류다.
+    CHECK(catalog.ClassIconName(TypeId{0x1234u, 0x5678u}).Error() == ErrorCode::NotFound);
+}
+
+} // namespace placement_catalog_tests_file
+
+#endif

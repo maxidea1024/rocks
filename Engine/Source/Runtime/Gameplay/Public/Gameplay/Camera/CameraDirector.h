@@ -88,7 +88,9 @@ struct ROCKS_GAMEPLAY_API ViewTargetBlend {
 //   void OnUpdateView(CameraView& view) noexcept override { view.fov = 75.0; }
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS(WorldOnly)
+// 레벨에 직접 놓지 않는다(NotPlaceable — UE APlayerCameraManager notplaceable, 배치 목록에서
+// 빠진다).
+ROCKS_CLASS(WorldOnly, NotPlaceable)
 class ROCKS_GAMEPLAY_API CameraDirector : public Actor {
     ROCKS_GENERATED_BODY()
 

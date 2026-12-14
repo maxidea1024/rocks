@@ -24,10 +24,11 @@ void Fail(CommandResult& result, ErrorCode error) noexcept;
 CommandIssue EntryIssue(ErrorCode error) noexcept;
 
 // 18.6절 1–4단계다. 통과하면 document에 문서를 둔다. mutates면 읽기 전용 문서를 거부한다.
-// allowInteractive면 진행 중인 끌기를 Busy로 보지 않는다(끌기 자신의 갱신).
+// allowInteractive면 진행 중인 끌기를 Busy로 보지 않는다(끌기 자신의 갱신). allowExclusive면 배타
+// 상호작용을 Busy로 보지 않는다(그래프 bracket 자신의 갱신 — Docs/Design/NodeGraph 8.7절).
 bool CheckDocument(const EditDocuments& documents, const CommandHeader& header, bool mutates,
-                   EditDocument*& document, CommandResult& result,
-                   bool allowInteractive = false) noexcept;
+                   EditDocument*& document, CommandResult& result, bool allowInteractive = false,
+                   bool allowExclusive = false) noexcept;
 
 // 18.6절 5단계다(대상 없음·handle·생존·문서 소속).
 bool CheckTargets(const EditDocument& document, ObjectRegistry& registry,

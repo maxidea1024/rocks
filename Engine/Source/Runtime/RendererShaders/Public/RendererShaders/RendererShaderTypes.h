@@ -38,9 +38,53 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
 ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
+// Deferred 반사 합성 PS(34.2절 RS10a — 같은 원문의 둘째 진입점, UE ReflectionEnvironmentAndSky):
+// sky light·반사 capture(RS10b부터 SSR)를 조명 pass 뒤 장면 색에 가산한다. 파라미터·퍼뮤테이션은
+// DeferredLightingPixel과 같다.
+ROCKS_SHADER_TYPE_NAME(ReflectionEnvironmentPixelType, "ReflectionEnvironmentPixel");
+// screen-space 반사 PS(34.2절 RS10b, 원문 /Engine/Private/Deferred/ScreenSpaceReflections.rsf —
+// 엔진 타입, Deferred 경로만, 퍼뮤테이션 SSR_QUALITY 1–4 = UE ESSRQuality Low–Epic): 파라미터 View·
+// ScreenSpaceReflections 상수·자원, 출력 RGBA16Float(blend 없음). VS는 FullscreenTriangleVertex다.
+ROCKS_SHADER_TYPE_NAME(ScreenSpaceReflectionsPixelType, "ScreenSpaceReflectionsPixel");
+// SSR 시간 필터 PS(34.2절 RS10c, 원문 /Engine/Private/Deferred/ScreenSpaceReflectionsTemporal.rsf —
+// 엔진 타입, Deferred 경로만, 퍼뮤테이션 없음): 파라미터 ScreenSpaceReflectionsTemporal 상수·자원,
+// 출력 RGBA16Float(blend 없음). VS는 FullscreenTriangleVertex다.
+ROCKS_SHADER_TYPE_NAME(ScreenSpaceReflectionsTemporalPixelType,
+                       "ScreenSpaceReflectionsTemporalPixel");
+// VoxelConeTracing voxel화 CS 둘(36.2절 VC2b, 원문 /Engine/Private/VoxelConeTracing/Voxelize.rsf —
+// 엔진 타입, 퍼뮤테이션 없음, 모든 형식): brick 지우기와 삼각형 opacity voxel화다. 파라미터
+// VoxelizePass 루트 상수·자원.
+ROCKS_SHADER_TYPE_NAME(VoxelClearBrickComputeType, "VoxelClearBrickCompute");
+ROCKS_SHADER_TYPE_NAME(VoxelizeOpacityComputeType, "VoxelizeOpacityCompute");
+// VoxelConeTracing voxel AO CS(36.4a절 VC3b, 원문
+// /Engine/Private/VoxelConeTracing/VoxelAmbientOcclusion.rsf — 엔진 타입, 퍼뮤테이션 없음, 모든
+// 형식): 픽셀마다 cone 여섯을 추적해 화면 AO를 쓴다. 파라미터 View·VoxelAmbientOcclusionPass·
+// VoxelAmbientOcclusionResources, group 8×8.
+ROCKS_SHADER_TYPE_NAME(VoxelAmbientOcclusionComputeType, "VoxelAmbientOcclusionCompute");
+// VoxelConeTracing 재질 voxel화(36.4b절 VC4a, 원문
+// /Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf): 머티리얼 타입 VS·PS(불투명·마스크 Surface
+// 머티리얼과 엔진 기본 머티리얼 — 파라미터 메시 pass 넷 + VoxelMaterial, 묶음 필수 pass 아님)와
+// 엔진 모으기 CS(VoxelGatherMaterial.rsf — group 4³)다.
+ROCKS_SHADER_TYPE_NAME(VoxelMaterialVertexType, "VoxelMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(VoxelMaterialPixelType, "VoxelMaterialPixel");
+ROCKS_SHADER_TYPE_NAME(VoxelGatherMaterialComputeType, "VoxelGatherMaterialCompute");
+// VoxelConeTracing 직접광 주입 CS(36.4b절 VC4b, 원문
+// /Engine/Private/VoxelConeTracing/VoxelInjectLight.rsf — 엔진 타입, 모든 형식, group 4³)다.
+ROCKS_SHADER_TYPE_NAME(VoxelInjectLightComputeType, "VoxelInjectLightCompute");
+// VoxelConeTracing bounce 전파 CS(36.4c절 VC5 — 같은 원문·파라미터)다.
+ROCKS_SHADER_TYPE_NAME(VoxelBounceComputeType, "VoxelBounceCompute");
 // 물 반사 합성 PS(32.13절 RS9d3c, 원문 /Engine/Private/Deferred/SingleLayerWaterComposite.rsf —
 // Deferred 경로만, 파라미터 View·SingleLayerWaterComposite·SkyLight)다.
 ROCKS_SHADER_TYPE_NAME(SingleLayerWaterCompositePixelType, "SingleLayerWaterCompositePixel");
+// rect light source texture atlas 채우기·필터 PS(32.14.5절 RS9e2c, 원문
+// /Engine/Private/Lighting/RectLightAtlas.rsf — 두 경로, 파라미터 RectLightAtlas 상수·자원)다. VS는
+// 엔진 FullscreenTriangleVertex이고 viewport·scissor가 슬롯 사각형이다.
+ROCKS_SHADER_TYPE_NAME(RectLightAtlasFillPixelType, "RectLightAtlasFillPixel");
+ROCKS_SHADER_TYPE_NAME(RectLightAtlasFilterPixelType, "RectLightAtlasFilterPixel");
+// 광원 profile atlas 채우기 PS(32.14.6절 RS9e3, 원문 /Engine/Private/Lighting/LightProfileAtlas.rsf
+// — 두 경로, 파라미터 LightProfileAtlas 상수·자원)다. VS는 엔진 FullscreenTriangleVertex이고 대상은
+// atlas slice 하나 전체다.
+ROCKS_SHADER_TYPE_NAME(LightProfileAtlasFillPixelType, "LightProfileAtlasFillPixel");
 // DeferredLightingPixel의 퍼뮤테이션 id 비트다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL — 32.4절 RS9a2,
 // IRIS_NORMAL — 32.10.4절 RS9b5b, 선언 순 혼합 기수): 0은 둘 다 끔, 비트를 OR한다.
 inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;
@@ -149,6 +193,11 @@ ROCKS_SHADER_TYPE_NAME(DBufferDecalPixelType, "DBufferDecalPixel");
 ROCKS_SHADER_TYPE_NAME(DeferredDecalEmissivePixelType, "DeferredDecalEmissivePixel");
 ROCKS_SHADER_TYPE_NAME(DeferredDecalAmbientOcclusionPixelType,
                        "DeferredDecalAmbientOcclusionPixel");
+// 광원 함수 atlas slot PS(32.14.7절 RS9e4, 원문
+// /Engine/Private/Lighting/LightFunctionAtlasRender.rsf): LightFunction 영역 전용 머티리얼
+// 타입(정점 입력 축 없음, ShaderTypeDomainSpecific, 경로 무관)이다. VS는 FullscreenTriangleVertex,
+// 파라미터는 메시 pass 넷이다.
+ROCKS_SHADER_TYPE_NAME(LightFunctionAtlasPixelType, "LightFunctionAtlasPixel");
 // 후처리 사슬(29장 RS6a, 원문 /Engine/Private/PostProcess/ — 엔진 타입, 퍼뮤테이션 없음):
 // histogram CS(PostHistogramConstants, 읽기 SceneColor, 쓰기 slot 0 HistogramTarget R32Float),
 // 노출 CS(EyeAdaptationConstants, 읽기 Histogram·PreviousExposure, 쓰기 slot 0 ExposureTarget
@@ -304,6 +353,45 @@ ROCKS_SHADER_TYPE_NAME(InstanceListSelectComputeType, "InstanceListSelectCompute
 ROCKS_SHADER_TYPE_NAME(InstanceListWriteComputeType, "InstanceListWriteCompute");
 ROCKS_SHADER_TYPE_NAME(IndirectArgsBuildComputeType, "IndirectArgsBuildCompute");
 
+// morph gather CS다(Renderer 38.5c절 RS12c, 원문 /Engine/Private/Skinning/MorphGather.rsf —
+// MorphGatherConstants, 퍼뮤테이션 없음, 모든 형식). 읽기 셋은 typed, 쓰기는 typed r32ui이고 원자
+// 연산은 없다(정점마다 고정 순서 gather).
+ROCKS_SHADER_TYPE_NAME(MorphGatherComputeType, "MorphGatherCompute");
+// 볼륨 안개 CS 넷이다(Renderer 40.5b·40.5c절 VF2·VF3, 원문 /Engine/Private/Fog/VolumetricFog.rsf —
+// View·Fog·SkyLight 상수와 VolumetricFogParameters, 퍼뮤테이션 없음, 모든 경로).
+ROCKS_SHADER_TYPE_NAME(VolumetricFogConservativeDepthComputeType,
+                       "VolumetricFogConservativeDepthCompute");
+ROCKS_SHADER_TYPE_NAME(VolumetricFogMaterialSetupComputeType, "VolumetricFogMaterialSetupCompute");
+ROCKS_SHADER_TYPE_NAME(VolumetricFogLightScatteringComputeType,
+                       "VolumetricFogLightScatteringCompute");
+ROCKS_SHADER_TYPE_NAME(VolumetricFogFinalIntegrationComputeType,
+                       "VolumetricFogFinalIntegrationCompute");
+
+// 단순 요소 VS·PS다(Renderer 39.5a절 RS13a, 원문 /Engine/Private/Utility/SimpleElement.rsf — 정점
+// 입력 축 없음, 모든 경로). PS는 Bool 차원 둘이다: SIMPLE_ELEMENT_LINEAR_OUTPUT(bit 0 — 1 = 장면 색
+// 선형 출력, 0 = sRGB 부호화 값), SIMPLE_ELEMENT_TEXTURED(bit 1 — sprite, 39.5c절 RS13c:
+// SimpleElementTexture·SimpleElementTextureSampler, masked 판정). 정점 속성은 location 0 Float4
+// clip, 1 UByte4Unorm 색, 2 Float4 texcoord(u, v, masked 기준, 0)다.
+ROCKS_SHADER_TYPE_NAME(SimpleElementVertexType, "SimpleElementVertex");
+ROCKS_SHADER_TYPE_NAME(SimpleElementPixelType, "SimpleElementPixel");
+inline constexpr uint32 SimpleElementLinearOutputPermutation = 1;
+inline constexpr uint32 SimpleElementEncodedOutputPermutation = 0;
+inline constexpr uint32 SimpleElementTexturedPermutationBit = 2;
+// 단순 요소 합성 PS다(39.5b절 RS13b, 원문 /Engine/Private/Utility/SimpleElementComposite.rsf —
+// SimpleElementCompositeConstants, 장면 깊이 텍스처 SimpleElementSceneDepth). Bool 차원
+// SIMPLE_ELEMENT_TEXTURED(퍼뮤테이션 1 = sprite)다.
+ROCKS_SHADER_TYPE_NAME(SimpleElementCompositePixelType, "SimpleElementCompositePixel");
+inline constexpr uint32 SimpleElementCompositeTexturedPermutation = 1;
+inline constexpr char SimpleElementSceneDepthName[] = "SimpleElementSceneDepth";
+inline constexpr char SimpleElementTextureName[] = "SimpleElementTexture";
+inline constexpr char SimpleElementTextureSamplerName[] = "SimpleElementTextureSampler";
+inline constexpr char MorphOffsetsName[] = "MorphOffsets";
+inline constexpr char MorphEntriesName[] = "MorphEntries";
+inline constexpr char MorphWeightsName[] = "MorphWeights";
+inline constexpr char MorphDeltasOutName[] = "MorphDeltasOut";
+// gather CS의 그룹 스레드 수다([numthreads(64, 1, 1)]).
+inline constexpr uint32 MorphGatherGroupSize = 64;
+
 inline constexpr char InstanceCullSceneDataName[] = "InstanceCullSceneData";
 inline constexpr char InstanceCullCandidatesName[] = "InstanceCullCandidates";
 inline constexpr char InstanceCullViewName[] = "InstanceCullView";
@@ -343,6 +431,11 @@ inline constexpr uint32 HzbFormatCount = 2;
 // 정적 메시 정점 입력 타입이다(21.5절). 이름은 머티리얼 사용 대상 이름(MaterialSchema
 // VertexInputUsage "StaticMesh")과 같아 이름 해시가 곧 정점 입력 id다.
 ROCKS_SHADER_TYPE_NAME(StaticMeshVertexInputName, "StaticMesh");
+// skinned 메시 정점 입력 타입이다(38.5a절 RS12a — 머티리얼 사용 대상 "SkinnedMesh"와 같은 이름).
+ROCKS_SHADER_TYPE_NAME(SkinnedMeshVertexInputName, "SkinnedMesh");
+// morph target이 있는 skinned 메시 정점 입력 타입이다(38.5c절 RS12c — 사용 대상
+// "SkinnedMeshMorph").
+ROCKS_SHADER_TYPE_NAME(SkinnedMeshMorphVertexInputName, "SkinnedMeshMorph");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -426,6 +519,11 @@ DecalEmissivePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexc
 ROCKS_RENDERERSHADERS_API bool
 DecalAmbientOcclusionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
+// 광원 함수 atlas PS를 컴파일하는가다(32.14.7절 RS9e4 — LightFunction 영역이고 번역 결과가 atlas
+// 호환, UE MaterialIsLightFunctionAtlasCompatible).
+ROCKS_RENDERERSHADERS_API bool
+LightFunctionAtlasPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+
 // 그림자 depth를 머티리얼 셰이더로 그려야 하는가(Renderer 26.5절 — UE ShadowDepthRendering.cpp:
 // 2190–2193: 위치를 바꾸는 머티리얼(MaterialModifiesMeshPosition — WPO·PDO,
 // HLSLMaterialTranslator.cpp:1730) 또는 모든 화소를 쓰지 않는 머티리얼(마스크)). 그림자 depth 값에
@@ -460,7 +558,7 @@ ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
 // 등록할 셰이더 타입 desc 목록이다(정적 수명).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;
 
-// 등록할 정점 입력 타입 목록이다(정적 수명 — StaticMesh 하나).
+// 등록할 정점 입력 타입 목록이다(정적 수명 — StaticMesh·SkinnedMesh·SkinnedMeshMorph).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderVertexInputType>
 RendererVertexInputTypes() noexcept;
 

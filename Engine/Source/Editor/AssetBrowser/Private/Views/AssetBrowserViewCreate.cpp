@@ -30,7 +30,7 @@ constexpr StringView SelfTestLevelName = "SelfTestLevel";
 } // namespace
 
 bool AssetBrowserView::CanCreateAssets() const noexcept {
-    return kinds_ != nullptr && createKey_ == 0 && CanCreateFolderAt(0);
+    return kinds_ != nullptr && createKey_ == 0 && folderCreateKey_ == 0 && CanCreateFolderAt(0);
 }
 
 bool AssetBrowserView::IsPendingCreate(uint64 key) const noexcept {
@@ -204,21 +204,27 @@ void AssetBrowserView::KeepCreateEditing() noexcept {
     RequestReveal(createKey_, true, createUser_);
 }
 
-void AssetBrowserView::FillNewAssetEntries(ui::MenuBuilder& menu, bool basic) noexcept {
+void AssetBrowserView::FillNewAssetEntries(ui::MenuBuilder& menu, bool basic,
+                                           uint64 folderKey) noexcept {
     if (kinds_ == nullptr) {
         return;
     }
 
     AssetBrowserView* self = this;
     const uint32 user = menuUser_;
-    const bool enabled = CanCreateAssets();
-    const auto entry = [self, user, enabled](ui::MenuBuilder& target,
-                                             const AssetKindDesc& kind) noexcept {
+    // 다른 폴더 대상이면(폴더 메뉴 Add/Import) 그 폴더로 간 뒤 만든다(UE도 그 경로로 맞춘 뒤
+    // 임시 항목을 넣는다).
+    const bool enabled = kinds_ != nullptr && createKey_ == 0 && CanCreateFolderAt(folderKey);
+    const auto entry = [self, user, enabled, folderKey](ui::MenuBuilder& target,
+                                                        const AssetKindDesc& kind) noexcept {
         const TypeId type = kind.type;
         target.AddEntry(
             kind.displayName,
-            {.execute = Delegate<void()>::CreateLambda(
-                 [self, type, user]() noexcept { self->BeginCreateAsset(type, user); }),
+            {.execute = Delegate<void()>::CreateLambda([self, type, user, folderKey]() noexcept {
+                 if (self->EnterMenuFolder(folderKey)) {
+                     self->BeginCreateAsset(type, user);
+                 }
+             }),
              .canExecute = Delegate<bool()>::CreateLambda([enabled]() noexcept { return enabled; }),
              .icon = kind.icon});
     };

@@ -1,6 +1,6 @@
 ## 25. 메뉴 등록 `MenuRegistry`와 툴바(ST5c 상세 설계)
 
-ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 이름 붙은 메뉴로 등록부에 올리고, 기능 모듈이 그 메뉴에 묶음(section)·항목을 더하며, 모듈이 내려가면 그 모듈이 더한 것이 사라지게 한다. UE 5.8 `UToolMenus`(`Developer/ToolMenus`)의 구조를 따르되 Object·Blueprint 스크립트 항목·사용자 메뉴 편집(customization·profile)은 두지 않는다. 단축키 재지정과 에디터 명령 집합은 ST5d다. 상태: 개정 5(2026-12-12 — 교차 검증 반영: 이미 있는 묶음에 AddSection은 UE처럼 머리글·자리를 덮어쓰고 암묵 묶음 소유를 넘겨받음, 주인 없는 묶음, 부모 사슬 같은 이름 항목은 자식이 대신, 없는 부모 Warning, 툴바 명령 항목은 빌더 목록으로 확인, 놓기 미룸 칸 예약, 알림 중 관찰자 빼기). 개정 4(2026-12-09 — ST5c3 구현: 패널 문맥 메뉴 동적 묶음·뷰 문맥 객체, self-check 범위 — ST5c 끝). 개정 3(ST5c2 구현: 셸 주 메뉴 등록 `ShellMenus`, 막대 host 바꿔 넣기 `ShellMenuBar`, self-test 범위). 개정 2(ST5c1 구현: `Outline`, 문맥 형식 표지 이름, 값으로 받는 항목 서술). 개정 1(설계). 교차 검증은 받았다(개정 5).
+ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 이름 붙은 메뉴로 등록부에 올리고, 기능 모듈이 그 메뉴에 묶음(section)·항목을 더하며, 모듈이 내려가면 그 모듈이 더한 것이 사라지게 한다. UE 5.8 `UToolMenus`(`Developer/ToolMenus`)의 구조를 따르되 Object·Blueprint 스크립트 항목·사용자 메뉴 편집(customization·profile)은 두지 않는다. 단축키 재지정과 에디터 명령 집합은 ST5d다. 상태: 개정 6(2026-12-13 — Asset Browser 메뉴 목록 갱신). 개정 5(2026-12-12 — 교차 검증 반영: 이미 있는 묶음에 AddSection은 UE처럼 머리글·자리를 덮어쓰고 암묵 묶음 소유를 넘겨받음, 주인 없는 묶음, 부모 사슬 같은 이름 항목은 자식이 대신, 없는 부모 Warning, 툴바 명령 항목은 빌더 목록으로 확인, 놓기 미룸 칸 예약, 알림 중 관찰자 빼기). 개정 4(2026-12-09 — ST5c3 구현: 패널 문맥 메뉴 동적 묶음·뷰 문맥 객체, self-check 범위 — ST5c 끝). 개정 3(ST5c2 구현: 셸 주 메뉴 등록 `ShellMenus`, 막대 host 바꿔 넣기 `ShellMenuBar`, self-test 범위). 개정 2(ST5c1 구현: `Outline`, 문맥 형식 표지 이름, 값으로 받는 항목 서술). 개정 1(설계). 교차 검증은 받았다(개정 5).
 
 ### 25.1 확인한 사실
 
@@ -64,7 +64,10 @@ ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 �
 6. **셸 막대 다시 짓기.** `ShellMenuBar`가 등록부 관찰자로 최상위 목록(막대 메뉴마다 하위 메뉴 이름과 원문 문맥으로 푼 글자 — 문자열 목록을 그대로 비교한다)을 비교해 바뀌었으면 다음 프레임 작업(`StartFrameTimer`, 한 번)으로 새 `MenuBar`를 짓고 host의 앞 막대를 빼고 넣는다. 앞 막대를 먼저 놓아 가속키(창 단위 명령 — F10·Alt+글자)를 떼고 새 막대가 다시 붙인다(둘이 함께 붙으면 앞 것이 이긴다). 짓기가 실패하면 Error 뒤 앞 막대를 둔다, 넣은 뒤 가속키 붙이기가 실패하면 Error(막대는 마우스로 쓴다).
 7. **패널 문맥 메뉴(ST5c3 — STD82).** 기능 모듈이 Startup에서 자기 소유자로 메뉴를 등록하고 묶음에 동적 묶음을 둔다(Outliner `ActorEdit` Rename·Delete는 ST5d2부터 명령 항목이다 — 26장 STD89) — 글(Undo 대상 이름·Import 폴더)과 켜짐이 연 뷰 상태를 따르고, `ui::MenuAction`에는 문맥 인자가 없어 정적 항목이 어느 뷰인지 알 수 없기 때문이다(UE `FToolUIAction`은 문맥을 받는다 — 문맥 받는 동작은 후속). 뷰가 문맥 객체다(`OutlinerView::MenuContextName = "OutlinerView"`, `AssetBrowserView::MenuContextName = "AssetBrowserView"`): 동적 묶음은 `Find<뷰>()`로 뷰를 찾아 `뷰.FillMenuSection(묶음 열거, builder)`를 부르고, 뷰가 없으면 NotFound(Warning 뒤 그 묶음만 빠진다). 뷰는 `SetMenus(PanelContext::menus)`로 등록부를 받고 메뉴를 열 때 `MenuFillContext`에 자신을 넣어 `Fill`한다 — 등록부가 없으면 NotReady(Warning, 메뉴가 열리지 않는다). 묶음 사이 구분선은 `BeginSection`이 넣는다(앞의 `AddSeparator`는 없앤다).
    - `LevelEditor.Outliner.ContextMenu`(이름은 공개 `LevelEditorIds.h`): `ActorEdit`(Rename F2·Delete), `History`(Undo·Redo — 기록 제목).
-   - `AssetBrowser.ItemContextMenu`(카드·행): `AssetFolder`(폴더면 New Level), `AssetEdit`(Rename·Duplicate·Delete), `AssetReimport`(Reimport·Reimport with New File), `AssetExplore`(Show in Folder·Copy Path). `AssetBrowser.AreaContextMenu`(빈 자리): `AssetHistory`(Undo·Redo), `AssetCreate`(Import to·New Level). 이름은 공개 `AssetBrowserIds.h`.
+   - `AssetBrowser.ItemContextMenu`(에셋 카드·행): `AssetEdit`(Rename·Duplicate·Delete), `AssetReimport`(Reimport·Reimport with New File), `AssetExplore`(Show in Folder·Copy Path·Copy Reference·Reference Viewer).
+   - `AssetBrowser.AddNewContextMenu`(Add 단추 — 33.12절 4): `Folder`(New Folder), `GetContent`(Import to), `NewBasicAsset`, `NewAdvancedAsset`. `AssetBrowser.AreaContextMenu`(빈 자리)는 이것을 부모로 물려받고 뒤에 `AssetHistory`(Undo·Redo)를 둔다.
+   - `AssetBrowser.FolderContextMenu`(폴더 트리 행과, 고른 것이 모두 폴더 카드일 때 — 36장 STD182): `AssetFolderNew`(New Folder), `AssetFolderOptions`(Add/Import Content 하위 메뉴·Show in Explorer·Copy Path·Rename), `AssetFolderBulk`(Reference Viewer — Save All·Delete는 PA1c).
+   - 이름은 공개 `AssetBrowserIds.h`다.
 8. **로그 문구(영어).** "Menu '{Menu}' insert target '{Target}' for '{Name}' was not found; it is placed at the end", "Menu '{Menu}' entry '{Name}' names command {Id} that the fill context does not have; the entry is skipped", "Menu '{Menu}' dynamic section '{Name}' could not be filled ({Error})", "Menu '{Menu}' has a parent cycle at '{Parent}'".
 
 ### 25.6 시험
@@ -95,5 +98,6 @@ ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 �
 | 1 | 2026-12-09 | 설계: 확인한 사실(UE `UToolMenus`), STD71–STD83, 구조·세부·시험·한계, 단계 ST5c1–ST5c3 |
 | 2 | 2026-12-09 | ST5c1 구현: STD78 `Outline`, STD79 형식 표지 `T::MenuContextName`(DLL 경계), 25.4절 파일·약한 전달 동작·값으로 받는 `MenuEntryDesc`, 25.6절 시험 범위 |
 | 5 | 2026-12-12 | 교차 검증 반영: STD72 주인 없는 묶음·놓기 미룸 칸 예약, STD75 이미 있는 묶음 AddSection(UE 덮어쓰기)·암묵 묶음 소유 넘김, 25.5절 1 부모 같은 이름 항목 대신·없는 부모 Warning, 25.5절 4 툴바 빌더 목록 확인, 25.5절 7 ActorEdit 명령 항목, 25.6절 시험 13개·Settings self-check, 25.7절 툴바 첫 사용 정정·주의 둘. 관찰자 알림은 알림 중 뗀 칸을 비웠다가 끝에 지운다 |
+| 6 | 2026-12-13 | 25.5절 7 Asset Browser 메뉴 목록을 지금 구성으로 맞춤(Add·빈 자리 메뉴, 폴더 메뉴 `AssetBrowser.FolderContextMenu` — 36장 STD182, 항목 메뉴의 `AssetFolder` 묶음 없앰) |
 | 4 | 2026-12-09 | ST5c3 구현: 25.5절 7 패널 문맥 메뉴(묶음 이름·뷰 문맥 객체·등록부 없으면 NotReady), 25.6절 self-check 범위(묶음 순서, Busy·놓기 미룸·명령 없음 — 명령 있음은 ST5d) |
 | 3 | 2026-12-09 | ST5c2 구현: 25.4절 셸(`ShellMenus`·`ShellMenuBar` host, `BuildShellMenu` 없앰), 25.5절 6 목록 비교·가속키 순서, 25.6절 위젯 채우기 검사 자리(ST5c2 File 열기, 명령 항목은 ST5c3) |

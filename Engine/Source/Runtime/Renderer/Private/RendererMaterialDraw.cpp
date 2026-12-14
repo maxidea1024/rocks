@@ -14,6 +14,8 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[InstanceIndicesSlot] = "sceneResources_instanceIndices";
     names.bufferViews[ForwardLightDataSlot] = "forwardLight_lightData";
     names.bufferViews[ForwardLightGridSlot] = "forwardLight_lightGrid";
+    names.bufferViews[SkinDataSlot] = "sceneResources_skinData";
+    names.bufferViews[MorphDeltasSlot] = "sceneResources_morphDeltas";
     return names;
 }
 
@@ -62,6 +64,26 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
     }
 
     return true;
+}
+
+Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& imported,
+                                     RenderHandle handle, const char* name) noexcept {
+    for (const ImportedBuffer& entry : imported) {
+        if (entry.handle == handle) {
+            return Result<GraphBuffer>::Success(entry.buffer);
+        }
+    }
+
+    auto buffer = graph.ImportBuffer(handle, name);
+    if (!buffer) {
+        return buffer;
+    }
+
+    if (auto pushed = imported.TryPushBack(ImportedBuffer{handle, buffer.Value()}); !pushed) {
+        return Result<GraphBuffer>::Failure(pushed.Error());
+    }
+
+    return buffer;
 }
 
 Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,

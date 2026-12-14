@@ -33,6 +33,9 @@ struct AssetBrowserFolder {
     StringView rootLabel{};
     // 자식 폴더 번호다(비교 키 byte 순).
     Array<uint32> children;
+    // 이름 짓는 중인 새 폴더 임시 항목인지다(디스크에 아직 없다 — Docs/Design/RocksStrata 36장
+    // STD183, 다음 Rebuild가 지운다).
+    bool pending = false;
 
     StringView Name() const noexcept {
         if (!rootLabel.IsEmpty()) {

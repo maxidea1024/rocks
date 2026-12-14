@@ -1,0 +1,111 @@
+#include "RenderSceneTestSupport.h"
+#include "SkinnedMeshTestSupport.h"
+
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
+
+// 렌더 장면의 skinned 프리미티브 시험이다(Docs/Design/Renderer 38.5d절 RS12d2): 메시
+// 키(LOD·Skinned)와 인스턴스 kind, 새 skinning frame만 pose로 싣기, 받아들여지지 않은 packet 뒤
+// 다시 싣기, 예측 LOD가 바뀌면 인스턴스 제거 + 새 LOD 메시 추가.
+namespace rocks::test::render_scene_skinned_tests_file {
+
+using namespace rocks::test::render_scene_test_support;
+using rocks::test::skinned_mesh_component_tests_file::HeroAsset;
+using rocks::test::skinned_mesh_component_tests_file::SkinnedAssets;
+
+// 마지막 BuildFrame의 첫 packet 변경이다.
+const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
+    return frame.packets[0].changes;
+}
+
+TEST(WorldIntegration_RenderSceneSendsSkinnedPoses) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    SkinnedAssets assets(rig);
+    REQUIRE(assets.ready);
+    // LOD 셋(본 2, LOD l의 morph target l + 1개)이다.
+    auto lods = assets.ReadWithLods(rig.allocator, 3);
+    REQUIRE(lods);
+    auto spawned = rig.world->SpawnActor<SceneActor>();
+    REQUIRE(spawned);
+    auto added = rig.world->AddComponent<SkeletalMeshComponent>(spawned.Value());
+    REQUIRE(added);
+    const ObjectHandle mesh = added.Value();
+    REQUIRE(IsTrue(rig.world->With<SkeletalMeshComponent>(
+        mesh, [&](SkeletalMeshComponent& component) noexcept {
+            SoftObjectRef<SkinnedAsset> hero(rig.allocator);
+            return hero.TryAssign(HeroAsset, {}).IsOk() && component.SetSkinnedAsset(hero).IsOk() &&
+                   component.ApplyLoadedSkinnedMesh(HeroAsset, lods).IsOk();
+        })));
+
+    // 첫 프레임: skinned 메시(컴포넌트 렌더 LOD) 추가, 인스턴스 SkinnedMesh, 그 Tick의 skinning
+    // frame pose(morph 가중치는 그 LOD target 수).
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(!frame.packets.IsEmpty());
+    int32 firstLod = -1;
+    REQUIRE(rig.world->With<SkeletalMeshComponent>(
+        mesh,
+        [&](SkeletalMeshComponent& component) noexcept { firstLod = component.RenderLod(); }));
+    REQUIRE(firstLod >= 0 && firstLod < 2);
+    CHECK(rig.resources.lastMeshKey.asset == HeroAsset &&
+          rig.resources.lastMeshKey.kind == RenderMeshKind::Skinned &&
+          rig.resources.lastMeshKey.lod == static_cast<uint32>(firstLod));
+    REQUIRE(Changes(frame).meshAdds.Size() == 1);
+    CHECK(Changes(frame).meshAdds[0].desc.boneCount == 2);
+    REQUIRE(Changes(frame).adds.Size() == 1);
+    const render::RenderInstanceId instance = Changes(frame).adds[0].id;
+    CHECK(Changes(frame).adds[0].desc.kind == render::RenderInstanceKind::SkinnedMesh);
+    REQUIRE(Changes(frame).skinPoses.Size() == 1);
+    CHECK(Changes(frame).skinPoses[0].id == instance &&
+          Changes(frame).skinPoses[0].bones.Size() == 2 &&
+          Changes(frame).skinPoses[0].morphWeights.Size() == static_cast<usize>(firstLod) + 1);
+    rig.connection->Commit(true);
+
+    // skinning 갱신이 끝나면(바뀐 뒤 두 번) 새 frame이 없어 pose를 싣지 않는다.
+    bool quiet = false;
+    for (int attempt = 0; attempt < 4 && !quiet; ++attempt) {
+        REQUIRE(rig.Frame(frame));
+        quiet = Changes(frame).skinPoses.IsEmpty();
+        rig.connection->Commit(true);
+    }
+
+    CHECK(quiet);
+    REQUIRE(rig.Frame(frame));
+    CHECK(Changes(frame).skinPoses.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 새 skinning frame은 싣고, 받아들여지지 않으면 다음 packet에 다시 싣는다.
+    constexpr uint64 ForcedFrame = 1000;
+    REQUIRE(IsTrue(rig.world->With<SkeletalMeshComponent>(
+        mesh, [&](SkeletalMeshComponent& component) noexcept {
+            return component.RefreshSkinning(ForcedFrame).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    CHECK(Changes(frame).skinPoses.Size() == 1);
+    rig.connection->Commit(false);
+    REQUIRE(rig.Frame(frame));
+    CHECK(Changes(frame).skinPoses.Size() == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(Changes(frame).skinPoses.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 예측 LOD 2: 옛 인스턴스 제거, LOD 2 메시 추가, 새 인스턴스와 morph 셋의 pose.
+    REQUIRE(IsTrue(rig.world->With<SkeletalMeshComponent>(
+        mesh, [&](SkeletalMeshComponent& component) noexcept {
+            return component.SetForcedLodModel(3).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.lastMeshKey.lod == 2);
+    REQUIRE(Changes(frame).removes.Size() == 1);
+    CHECK(Changes(frame).removes[0] == instance);
+    REQUIRE(Changes(frame).adds.Size() == 1);
+    CHECK(Changes(frame).adds[0].desc.kind == render::RenderInstanceKind::SkinnedMesh);
+    REQUIRE(Changes(frame).skinPoses.Size() == 1);
+    CHECK(Changes(frame).skinPoses[0].id == Changes(frame).adds[0].id &&
+          Changes(frame).skinPoses[0].morphWeights.Size() == 3);
+    rig.connection->Commit(true);
+}
+
+} // namespace rocks::test::render_scene_skinned_tests_file

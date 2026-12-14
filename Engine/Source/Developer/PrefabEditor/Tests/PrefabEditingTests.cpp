@@ -841,14 +841,15 @@ TEST(PrefabAsset_DuplicateChecksSavedRevision) {
     CHECK(scene.Asset(CopyId) != nullptr);
 }
 
-// 쿠킹 처리기는 PF8 전까지 거부한다: PrefabAsset 타입에 등록되고(표 조회가 이 처리기), Cook은
-// Unsupported와 진단(error Unsupported·asset = 대상)이다. 두 번 등록은 AlreadyExists다.
-TEST(PrefabCook_UnsupportedUntilFlatten) {
+// 쿠킹 처리기 등록(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C4): PrefabAsset 타입에 등록되고
+// (표 조회가 이 처리기), 두 번 등록은 AlreadyExists다. 문맥 칸(Registry·색인·hook 표·의존 열기·
+// bulk 원본)이 없으면 Cook은 InvalidArgument와 진단(error InvalidArgument·asset = 대상)이다.
+TEST(PrefabCook_RegistersAndRejectsMissingContext) {
     PrefabScene scene("prefab-cook");
     REQUIRE(scene.ready);
     DefaultCookProcessor fallback;
     CookProcessorTable table(scene.env.allocator, scene.env.types, fallback);
-    PrefabCookProcessor processor;
+    PrefabCookProcessor processor(scene.env.allocator);
     CHECK(RegisterPrefabCookProcessor(nullptr, table).Error() == ErrorCode::InvalidArgument);
     REQUIRE(RegisterPrefabCookProcessor(&processor, table));
     CHECK(RegisterPrefabCookProcessor(&processor, table).Error() == ErrorCode::AlreadyExists);
@@ -866,8 +867,8 @@ TEST(PrefabCook_UnsupportedUntilFlatten) {
     context.entry = &entry;
     context.failure = &failure;
     auto cooked = processor.Cook(context);
-    CHECK(!cooked && cooked.Error() == ErrorCode::Unsupported);
-    CHECK(failure.error == ErrorCode::Unsupported && failure.asset == FixedId(PrefabId) &&
+    CHECK(!cooked && cooked.Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.error == ErrorCode::InvalidArgument && failure.asset == FixedId(PrefabId) &&
           failure.code == AssetDiagnosticCode::None);
 }
 

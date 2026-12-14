@@ -15,11 +15,17 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/InstanceBatches.h>
+#include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/VolumetricFog.h>
+#include <Renderer/LightProfileAtlas.h>
+#include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/SimpleElementVertices.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -157,6 +163,10 @@ struct RendererDesc {
     uint32 maxReflectionCaptures = DefaultMaxReflectionCaptures;
     uint32 reflectionCaptureResolution = DefaultReflectionCaptureResolution;
     uint32 reflectionCapturesPerFrame = DefaultReflectionCapturesPerFrame;
+    // view당 단순 요소 정점 상한(39.5a절 RS13a — 넘으면 뒤 요소를 빼고 Warning 한 번)이다.
+    uint32 maxSimpleElementVertices = DefaultMaxSimpleElementVertices;
+    // 볼륨 안개 설정(40.5a절 VF1 — VolumetricFogSettingsFromCVars)이다.
+    VolumetricFogSettings volumetricFog{};
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다.
@@ -190,7 +200,7 @@ struct RenderViewResult {
         : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
           materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
           distortionBatches(allocator), waterBatches(allocator), lights(allocator),
-          lightGrid(allocator) {
+          lightGrid(allocator), simpleElements(allocator) {
     }
 
     RenderView view;
@@ -206,6 +216,8 @@ struct RenderViewResult {
     // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 NoHeightFogConstants)다.
     bool fog = false;
     HeightFogConstants fogConstants = NoHeightFogConstants();
+    // 볼륨 안개(40.5b절 VF2 — 켜졌으면 격자, 상수는 fogConstants의 volumetricFog* 칸)다.
+    VolumetricFogView volumetricFog;
     // 장면에 sky atmosphere가 있는가와 그 view 값·상수(28.5절 RS5d2 — 없으면 0)다.
     bool skyAtmosphere = false;
     // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.
@@ -240,6 +252,8 @@ struct RenderViewResult {
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
     ViewLightGrid lightGrid;
+    // 이 view의 단순 요소 정점([수집][깊이 그룹] — 39.5a절 RS13a, capture view는 비었다)이다.
+    SimpleElementViewVertices simpleElements;
 };
 
 class ROCKS_RENDERER_API Renderer {
@@ -346,6 +360,18 @@ public:
         return subsurfaceSamplingChannel_;
     }
 
+    // 동적 GI·반사 방식 능력이다(35.2절·36.4a절 — BuildViews의 낮춤·경고와 RendererGpu의 방식별
+    // pass가 같은 값으로 결정한다). 렌더 lane은 적용 전에 매 프레임
+    // RendererGpu::IndirectLightingCapsFor(장치)를 넣고, lane 없는 도구·시험은 Open 뒤에 넣는다.
+    // 넣지 않으면 기본(구현 없음)이라 모든 동적 방식이 낮춰진다(Warning).
+    void SetIndirectLightingCaps(const IndirectLightingCaps& caps) noexcept {
+        indirectLightingCaps_ = caps;
+    }
+
+    const IndirectLightingCaps& GetIndirectLightingCaps() const noexcept {
+        return indirectLightingCaps_;
+    }
+
     // 장치 기본 이방성으로 줄 값이다(33.2절 — 설정 render.max_anisotropy, UE r.MaxAnisotropy).
     // 호스트가 프레임마다 준다(RendererLaneScenes::SetMaxAnisotropy). RendererGpu가 장면 pass
     // 앞에서 장치에 준다. 0(시작 값 — 주지 않음)이면 장치 값을 건드리지 않는다. 그래서 설정을
@@ -393,8 +419,32 @@ public:
         return reflectionCaptures_;
     }
 
+    // 마지막 ApplyFrame 장면의 rect light source texture atlas 배치다(32.14.5절 RS9e2c — 다음
+    // ApplyFrame 전까지 유효, 한 변 0이면 texture 있는 rect가 없다).
+    const RectLightAtlasLayout& RectLightAtlas() const noexcept {
+        return rectLightAtlas_;
+    }
+
+    // 마지막 ApplyFrame 장면의 광원 profile atlas 배치다(32.14.6절 RS9e3 — slice 0 LTC 표, 1부터
+    // IES, 한 변은 늘 LightProfileAtlasResolution, 다음 ApplyFrame 전까지 유효).
+    const LightProfileAtlasLayout& LightProfileAtlas() const noexcept {
+        return lightProfileAtlas_;
+    }
+
+    // 마지막 ApplyFrame 장면의 광원 함수 slot 머티리얼이다(32.14.7절 RS9e4 — slot k는 광원 profile
+    // atlas slice FirstLightFunctionSlice() + k, 다음 ApplyFrame 전까지 유효).
+    Span<const RenderMaterialId> LightFunctionSlots() const noexcept {
+        return lightFunctionSlots_.View();
+    }
+
     // 마지막 ApplyFrame의 view 결과다(다음 ApplyFrame 전까지 유효). packet view 다음에 반사 capture
     // face view가 온다(RenderViewResult::reflectionCapture).
+    // 볼륨 안개 설정이다(RendererDesc::volumetricFog — RendererGpu가 시간 재투영 상수·history에
+    // 쓴다).
+    const VolumetricFogSettings& GetVolumetricFogSettings() const noexcept {
+        return volumetricFog_;
+    }
+
     Span<const RenderViewResult> Views() const noexcept {
         return Span<const RenderViewResult>(views_.Data(), viewCount_);
     }
@@ -428,6 +478,18 @@ public:
         return viewContractViolations_;
     }
 
+    // 장면 무효화 값이다(35.2절 RS11b — UE FScene::PathTracingInvalidationCounter): 장면
+    // 변경(인스턴스· 메시·머티리얼·profile·광원·반사 capture·decal·sky·안개·대기·엔진 기본
+    // 머티리얼)이 있는 packet마다 하나 오른다. PathTracing 누적이 view마다 기억해 다르면 리셋한다.
+    uint64 PathTracingInvalidation() const noexcept {
+        return pathTracingInvalidation_;
+    }
+
+    // 그리지 않은 PathTracing view 수(누적 — path tracer가 없어 Unsupported, 35.2절 RS11b)다.
+    uint64 UnsupportedViewCount() const noexcept {
+        return unsupportedViews_;
+    }
+
 private:
     struct ViewHistoryEntry {
         RenderSceneId scene;
@@ -457,6 +519,8 @@ private:
     Result<void> AddSkyLightCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
                                          uint64 frame, uint32& skipped) noexcept;
     // 그림자 프레임을 만든다(26.2–26.5절 — RendererShadows.cpp).
+    // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
+    void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     // view 하나의 결과(광원·grid·안개·대기·가시성·묶음)를 만든다 — packet view와 capture view가
@@ -467,6 +531,18 @@ private:
                                uint32& skipped) noexcept;
     // 반사 capture 계획과 프레임 값(30.3절 RS7b2)이다.
     Result<void> PlanReflectionCaptures(RenderScene& scene) noexcept;
+    // 장면 rect light의 source texture를 모아 atlas 배치와 광원 행 → 슬롯 표를 만든다(32.14.5절
+    // RS9e2c).
+    Result<void> BuildRectLightAtlas(const RenderScene& scene) noexcept;
+    // 장면 local 광원의 IES profile을 모아 atlas 배치와 광원 행 → slice 표를 만든다(32.14.6절
+    // RS9e3 — 넘친 광원은 slice 없음, Warning 한 번).
+    Result<void> BuildLightProfileAtlas(const RenderScene& scene) noexcept;
+    // 광원 함수가 있는 광원의 slot을 정한다(32.14.7절 RS9e4 — UE AllocateAtlasSlots: view 원점과의
+    // 거리 순, 같은 머티리얼 공유, 호환 아닌·그릴 수 없는 머티리얼은 머티리얼마다 Warning 한 번).
+    Result<void> BuildLightFunctionAtlas(const RendererFramePacket& packet,
+                                         const RenderScene& scene) noexcept;
+    // 머티리얼 id를 한 번만 알린다(이미 알렸으면 false).
+    bool FirstLightFunctionReport(RenderMaterialId material) noexcept;
     // 계획의 capture마다 face view 6개를 덧붙인다.
     Result<void> AddReflectionCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
                                            uint64 frame, uint32& skipped) noexcept;
@@ -493,8 +569,15 @@ private:
     SceneConstants sceneConstants_;
     uint32 gpuSceneCapacity_;
     uint32 maxInstanceIndices_;
+    // 단순 요소(39.5a절 RS13a): view당 정점 상한과 알렸는가(거부한 집합·모르는 view·뺀 요소 —
+    // 한 번씩)다.
+    uint32 maxSimpleElementVertices_ = DefaultMaxSimpleElementVertices;
+    bool simpleElementInvalidReported_ = false;
+    bool simpleElementViewReported_ = false;
+    bool simpleElementDroppedReported_ = false;
     LightGridSettings lightGrid_;
     uint32 maxLightGridEntries_;
+    VolumetricFogSettings volumetricFog_;
     // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).
     bool lightGridRaiseLogged_ = false;
     // local 광원을 상한으로 잘랐음을 알렸는가(Warning 한 번 — 24.4절)다.
@@ -512,6 +595,15 @@ private:
     // capture face view(sky·반사)의 Subsurface 투과 기준 거리다(호스트가 준 마지막 packet view 값 —
     // UE는 모든 view가 같은 CVar, 32.3절 RS9a1).
     float captureSubsurfaceTransmittanceDistance_ = DefaultSubsurfaceTransmittanceDistance;
+    // 동적 GI·반사 방식을 낮춘 (축, 요청) 조합을 알렸는가(bit — 축 × 8 + 요청, 렌더러마다 Warning
+    // 한 번 — 35.2절 RS11a)다.
+    uint32 indirectLoweringReported_ = 0;
+    IndirectLightingCaps indirectLightingCaps_{};
+    // 장면 무효화 값과 그리지 않은 PathTracing view 수, 그것을 알렸는가(Error 한 번)다(35.2절
+    // RS11b).
+    uint64 pathTracingInvalidation_ = 0;
+    uint64 unsupportedViews_ = 0;
+    bool pathTracingUnsupportedReported_ = false;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
     bool velocityExclusionLogged_ = false;
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).
@@ -524,6 +616,25 @@ private:
     SkyLightFrame skyLight_;
     ReflectionCapturePlan capturePlan_;
     ReflectionCaptureFrame reflectionCaptures_;
+    // rect light source texture atlas(32.14.5절 RS9e2c): 슬롯 원천, 배치, 광원 행 → 슬롯(없으면
+    // RectLightAtlasNoSlot), 배치 실패를 알렸는가다.
+    Array<RectLightAtlasSource> rectLightAtlasSources_;
+    RectLightAtlasLayout rectLightAtlas_;
+    Array<uint32> rectLightAtlasSlotOfRow_;
+    bool rectLightAtlasFailureLogged_ = false;
+    // 광원 profile atlas(32.14.6절 RS9e3): 배치, 광원 행 → slice(없으면 LightProfileAtlasNoSlice),
+    // 넘침을 알렸는가다.
+    LightProfileAtlasLayout lightProfileAtlas_;
+    Array<uint32> lightProfileSliceOfRow_;
+    bool lightProfileOverflowReported_ = false;
+    // 광원 함수 atlas(32.14.7절 RS9e4): slot 머티리얼, 광원 행 → slot(없으면 LightFunctionNoSlot),
+    // 배정 후보, 알린 머티리얼, 넘침·광원 데이터 상한을 알렸는가다.
+    Array<RenderMaterialId> lightFunctionSlots_;
+    Array<uint32> lightFunctionSlotOfRow_;
+    Array<LightFunctionCandidate> lightFunctionCandidates_;
+    Array<RenderMaterialId> lightFunctionReported_;
+    bool lightFunctionOverflowReported_ = false;
+    bool lightFunctionOverLimitReported_ = false;
     uint32 maxReflectionCaptures_;
     uint32 reflectionCaptureResolution_;
     uint32 reflectionCapturesPerFrame_;

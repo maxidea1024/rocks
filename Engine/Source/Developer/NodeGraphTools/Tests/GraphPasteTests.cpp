@@ -332,6 +332,71 @@ TEST(GraphPaste_ExcludesBoundaryNodes) {
     CHECK(inner.nodes[0].node.id == SampleInner);
 }
 
+// 복사를 거치지 않은 조각(손으로 고친 클립보드 텍스트 등)에 경계 세 종류(접힌 노드·그래프 입력·
+// 그래프 출력)가 들어 있어도 붙여넣기는 그 노드를 CannotDuplicate로 빼고 간선도 뺀다. 주 그래프와
+// 하위 그래프 어느 쪽에 붙여도 전체 불변식 검사(GI15·GI16)를 지나고 undo가 바이트를 되돌린다
+// (NG3 리뷰가 미룬 시험 — 8.7절).
+TEST(GraphPaste_DropsBoundaryNodesFromFragment) {
+    ToolsEnv tools;
+    REQUIRE(tools.ready);
+    TestEnv& env = tools.env;
+    GraphFragment fragment(env.allocator);
+    fragment.domain = env.domain;
+    fragment.sourceGraph = SampleCollapsed;
+    const auto add = [&](GraphNode node) noexcept {
+        auto entry = fragment.nodes.TryEmplaceBack(env.allocator);
+        if (!entry) {
+            return false;
+        }
+
+        entry.Value()->layout.node = node.id;
+        entry.Value()->node = Move(node);
+        return true;
+    };
+
+    constexpr Guid Collapsed = Id(80);
+    constexpr Guid Input = Id(81);
+    constexpr Guid Output = Id(82);
+    constexpr Guid Kept = Id(83);
+    REQUIRE(add(MakeNode(env, Collapsed, env.registry.CollapsedType())));
+    REQUIRE(add(MakeNode(env, Input, env.registry.GraphInputType())));
+    REQUIRE(add(MakeNode(env, Output, env.registry.GraphOutputType())));
+    REQUIRE(add(MakeNode(env, Kept, env.typeAdd)));
+    REQUIRE(fragment.edges.TryPushBack(MakeEdge(Input, env.pinValue, Kept, env.pinA)));
+    REQUIRE(fragment.edges.TryPushBack(MakeEdge(Kept, env.pinResult, Output, env.pinValue)));
+
+    const Guid targets[] = {SampleMain, SampleCollapsed};
+    for (const Guid target : targets) {
+        MutatorEnv m(env);
+        REQUIRE(m.ready);
+        SeededGraphIdSource ids(PasteSeed, SourceAsset);
+        GraphPasteOptions options;
+        options.targetAsset = SourceAsset;
+        options.graph = target;
+        GraphPasteResult result(env.allocator);
+        REQUIRE(
+            BuildPasteCommands(fragment, m.sample.document, env.registry, options, ids, result));
+        CHECK(HasCode(result, GraphPasteCode::CannotDuplicate, Collapsed));
+        CHECK(HasCode(result, GraphPasteCode::CannotDuplicate, Input));
+        CHECK(HasCode(result, GraphPasteCode::CannotDuplicate, Output));
+        CHECK(HasCode(result, GraphPasteCode::EdgeDropped, Input));
+        CHECK(HasCode(result, GraphPasteCode::EdgeDropped, Output));
+        CHECK(result.diagnostics.items.Size() == 5);
+        REQUIRE(result.nodes.Size() == 1);
+        CHECK(result.nodes[0].from == Kept);
+
+        const Array<uint8> before = m.Bytes();
+        auto patch = m.Run(result.commands);
+        REQUIRE(patch);
+        const Graph& graph = GraphOf(m.sample, target);
+        const GraphNode* pasted = FindNode(graph, result.nodes[0].to);
+        REQUIRE(pasted);
+        CHECK(pasted->type == env.typeAdd);
+        REQUIRE(m.mutator.Undo(TestSource, patch.Value()));
+        CHECK(SameBytes(m.Bytes(), before));
+    }
+}
+
 TEST(GraphPaste_PrunesValuelessRetainedPins) {
     ToolsEnv tools;
     REQUIRE(tools.ready);

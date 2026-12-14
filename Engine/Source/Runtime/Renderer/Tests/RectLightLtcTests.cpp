@@ -84,19 +84,32 @@ TEST(RectLightLtc_TableTexelsAndSampling) {
           usize{render::LtcTableSize} * render::LtcTableSize * render::LtcMatrixChannels);
     CHECK(render::LtcGgxAmplitudeTable().Size() ==
           usize{render::LtcTableSize} * render::LtcTableSize * render::LtcAmplitudeChannels);
-    uint8 matrix[render::LtcTableSize * render::LtcTableSize * render::LtcMatrixChannels * 2];
-    uint8 amplitude[render::LtcTableSize * render::LtcTableSize * render::LtcAmplitudeChannels * 2];
-    CHECK(render::BuildLtcMatrixTexels(Span<uint8>(matrix, sizeof(matrix))));
-    CHECK(render::BuildLtcAmplitudeTexels(Span<uint8>(amplitude, sizeof(amplitude))));
-    CHECK(!render::BuildLtcMatrixTexels(Span<uint8>(matrix, sizeof(matrix) - 2)));
-    CHECK(!render::BuildLtcAmplitudeTexels(Span<uint8>(amplitude, sizeof(matrix))));
+    // GPU 표 한 장(위 절반 역행렬, 아래 절반 진폭 x·y와 0·0)이다.
+    constexpr usize cells = usize{render::LtcTableSize} * render::LtcTableSize;
+    CHECK(render::LtcTableTextureHeight == 2 * render::LtcTableSize);
+    static uint8 table[cells * 2 * render::LtcMatrixChannels * 2];
+    CHECK(render::BuildLtcTableTexels(Span<uint8>(table, sizeof(table))));
+    CHECK(!render::BuildLtcTableTexels(Span<uint8>(table, sizeof(table) - 2)));
+    CHECK(!render::BuildLtcTableTexels(Span<uint8>(table, sizeof(table) / 2)));
     // 텍셀은 표 값의 반정밀이다(칸 순서 그대로).
     const usize probe = 37 + 21 * render::LtcTableSize;
     uint16 bits = 0;
-    platform::MemoryCopy(&bits, matrix + (probe * render::LtcMatrixChannels + 3) * 2, 2);
+    platform::MemoryCopy(&bits, table + (probe * render::LtcMatrixChannels + 3) * 2, 2);
     CHECK(bits == Float16::FromFloat(
                       render::LtcGgxInverseMatrixTable()[probe * render::LtcMatrixChannels + 3])
                       .bits);
+    const usize amplitudeTexel = (cells + probe) * render::LtcMatrixChannels;
+    for (uint32 channel = 0; channel < render::LtcMatrixChannels; ++channel) {
+        platform::MemoryCopy(&bits, table + (amplitudeTexel + channel) * 2, 2);
+        const uint16 expected =
+            channel < render::LtcAmplitudeChannels
+                ? Float16::FromFloat(
+                      render::LtcGgxAmplitudeTable()[probe * render::LtcAmplitudeChannels +
+                                                     channel])
+                      .bits
+                : uint16{0};
+        CHECK(bits == expected);
+    }
     // 칸 중심(roughness = i/63, √(1 − N·V) = j/63)의 표본은 그 칸의 반정밀 값이다.
     const double roughness = 37.0 / 63.0;
     const double s = 21.0 / 63.0;

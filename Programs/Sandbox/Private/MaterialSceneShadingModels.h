@@ -11,7 +11,9 @@
 #include <MaterialSchema/SubsurfaceProfileSettings.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/ScreenSpaceReflectionsTemporal.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/VoxelConeTracing.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 
 // 머티리얼 장면 self-test의 shading model 몫이다(Docs/Design/Renderer 32.3절 RS9a1 장면 G). GBuffer
@@ -246,16 +248,123 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     // 장면 O(장면 G 큐브, point 자리에 rect light — 32.14절 RS9e2b)와 그 barn door 판이다.
     Rect = 8,
     RectBarnDoor = 9,
+    // 장면 O 텍스처 판(rect source texture 체커 — 32.14.5절 RS9e2c)과 그 배율·offset 판이다.
+    RectTexture = 10,
+    RectTextureScaled = 11,
+    // 장면 P(장면 G 큐브, IES light profile — 32.14.6절 RS9e3): point 자리 광원이 IES
+    // point·spot·rect 이고(profile 셋이 서로 다르다), spot은 IES 없는 비교 판이 하나 있다.
+    IesPoint = 12,
+    Spot = 13,
+    IesSpot = 14,
+    IesRect = 15,
+    // 장면 Q(장면 G 큐브, 광원 함수 — 32.14.7절 RS9e4): point 판(point 무늬 + directional 상수),
+    // spot 판(spot·directional이 무늬 머티리얼 하나 — slot 공유), rect 판(cone 30°), fade 판(spot,
+    // 짧은 fade 거리), 비호환 판(spot + TextureCoordinate 머티리얼 — 광원 함수 없는 spot과 같아야
+    // 한다).
+    LightFunctionPoint = 16,
+    LightFunctionSpot = 17,
+    LightFunctionRect = 18,
+    LightFunctionFade = 19,
+    LightFunctionIncompatible = 20,
+    // 장면 R(34.2절 RS10b — screen-space 반사): 거울·거친 바닥과 Unlit 큐브, Deferred view TAA,
+    // 마지막 프레임이 직전 history를 추적한다(ssrCvarQuality 0이면 끈 비교 판).
+    ScreenSpaceReflections = 21,
+    // 장면 T(34.2절 RS10e2 — contact shadow): 바닥(DefaultLit·Subsurface 반씩)과 큐브 셋(시전·
+    // contact 끔·그림자 맵 없음)·뒤 벽, 그림자 directional의 contact 길이·세기는 contact* 칸이다.
+    ContactShadows = 22,
+    // 장면 U(35.2절 RS11a — 간접광 배율·GI 방식 요청): 장면 G 큐브 + 반사 capture 하나, view 후처리
+    // 간접광 세기·GI 요청은 indirect* 칸이다.
+    IndirectLighting = 23,
+    // 장면 V(36.4a절 VC3b — voxel AO): 장면 T 불투명 배경(바닥 판 둘·선반·벽), 두 view의 결정 GI가
+    // VoxelConeTracing이고 화면 AO(SSAO 끔 — 입력 흰색)가 voxel 가시도다.
+    VoxelConeTracing = 24,
 };
+
+// 장면 V view 하나의 readback이다(마지막 프레임 — 깊이 float, 화면 AO RGBA8, brick atlas RGBA8 3D,
+// 페이지 표, 창 원점).
+struct VoxelSceneViewReadback {
+    explicit VoxelSceneViewReadback(rocks::Allocator& allocator) noexcept
+        : depth(allocator), screen(allocator), atlas(allocator), pageTable(allocator),
+          albedo(allocator), normal(allocator), emissive(allocator), radiance(allocator),
+          lights(allocator), directDepth(allocator), directGBufferA(allocator),
+          irradiance(allocator), directRadiance(allocator), directGBufferB(allocator),
+          specular(allocator), translucencyVolume(allocator), temporalFirstLighting(allocator),
+          temporalFirstSpecular(allocator), temporalFirstDepth(allocator) {
+    }
+
+    rocks::render::RenderView view;
+    rocks::Array<rocks::uint8> depth;
+    rocks::Array<rocks::uint8> screen;
+    rocks::Array<rocks::uint8> atlas;
+    rocks::Array<rocks::uint32> pageTable;
+    rocks::IntVec3 origins[8];
+    // 재질 atlas 셋(36.4b절 VC4a — albedo·법선 RGBA8, emissive RGBA16Float)이다.
+    rocks::Array<rocks::uint8> albedo;
+    rocks::Array<rocks::uint8> normal;
+    rocks::Array<rocks::uint8> emissive;
+    // radiance atlas(36.4b절 VC4b — RGBA16Float)와 그 프레임 장면 광원(주입 광원 — 직접광 프레임,
+    // 간접광 프레임은 광원을 뺀다)이다.
+    rocks::Array<rocks::uint8> radiance;
+    rocks::Array<rocks::render::VoxelInjectLight> lights;
+    // 직접광 프레임의 깊이(float)·GBuffer A(Deferred — RGB10A2)·화면 확산 irradiance(RGBA16Float —
+    // 36.4b절 VC4c)다.
+    rocks::Array<rocks::uint8> directDepth;
+    rocks::Array<rocks::uint8> directGBufferA;
+    rocks::Array<rocks::uint8> irradiance;
+    // 전파가 있을 때 직접 주입 radiance R₀(36.4c절 VC5 — radiance는 마지막 bounce)다.
+    rocks::Array<rocks::uint8> directRadiance;
+    // 모드 2 직접광 프레임의 GBuffer B(Deferred — RGBA8, roughness z)와 화면 반사(RGBA16Float
+    // premultiplied — 36.4d절 VC6)다.
+    rocks::Array<rocks::uint8> directGBufferB;
+    rocks::Array<rocks::uint8> specular;
+    // 직접광 프레임의 반투명 GI 볼륨(RGBA16Float 2D — 36.4e절 VC7a, 볼륨이 없으면 비어 있다)과 그
+    // 격자 X·Y다.
+    rocks::Array<rocks::uint8> translucencyVolume;
+    rocks::IntVec2 translucencyGrid;
+    // 시간 필터 run(36.4e절 VC7b)의 첫 프레임 history(irradiance(rgb, a = V)·반사
+    // RGBA16Float·device Z float)와 둘째(직접광) 프레임의 clipToPrevClip·회전 n이다. 둘째 프레임
+    // 출력은 irradiance·specular에 담는다(렌더러 history handle에서 읽는다).
+    rocks::Array<rocks::uint8> temporalFirstLighting;
+    rocks::Array<rocks::uint8> temporalFirstSpecular;
+    rocks::Array<rocks::uint8> temporalFirstDepth;
+    rocks::Mat4d temporalClipToPrevClip;
+    rocks::uint32 temporalFrame = 0;
+};
+
+// 장면 V 두 view 자리다([0] Forward+, [1] Deferred).
+inline constexpr rocks::uint32 VoxelSceneForwardPath = 0;
+inline constexpr rocks::uint32 VoxelSceneDeferredPath = 1;
+// 장면 V 시간 필터 run(36.4e절 VC7b)의 카메라 옆 이동(cm — 화면 몇 픽셀)이다.
+inline constexpr double VoxelSceneTemporalShift = 40.0;
 
 // 장면 O rect light다: 장면 G point 자리(카메라 쪽 위)에서 큐브 중심(400, 0, 0)을 비추는 120 × 80
 // cm 면, 색은 point 세기 ÷ (0.5 × 면적)(UE rect 단위 변환과 같은 꼴), barn door 판은 각 10°·길이 60
-// cm다(큐브가 면 축에서 15–30° 벗어나 있어 문이 면의 일부를 가린다 — 25°는 큐브 각보다 커 가림이 없다).
+// cm다(큐브가 면 축에서 15–30° 벗어나 있어 문이 면의 일부를 가린다 — 25°는 큐브 각보다 커 가림이
+// 없다).
 inline constexpr double RectSceneTarget[3] = {400.0, 0.0, 0.0};
 inline constexpr float RectSceneHalfWidth = 60.0f;
 inline constexpr float RectSceneHalfHeight = 40.0f;
 inline constexpr double RectSceneBarnDoorDegrees = 10.0;
 inline constexpr float RectSceneBarnDoorLength = 60.0f;
+// 장면 O 텍스처 판의 source texture 배율·offset(UV = 원 UV × 배율 + offset)이다: 배율 판은 체커의
+// 오른쪽 절반·세로 가운데(위 초록, 아래 흰색)를 써서 배율 없는 판(네 사분면)과 다르다.
+inline constexpr float RectSceneTextureScaleOffset[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+inline constexpr float RectSceneTextureScaledScaleOffset[4] = {0.5f, 0.5f, 0.5f, 0.25f};
+// 장면 P spot의 안·바깥 반각(도)이다(큐브 중심을 비추고 바깥 큐브는 원뿔 가장자리에 걸린다).
+inline constexpr double IesSceneSpotInnerDegrees = 20.0;
+inline constexpr double IesSceneSpotOuterDegrees = 35.0;
+// 장면 P profile 셋(TestContent /Game/Ies — 축 대칭 고리·사분면 십자·대칭 없음)의 순서다.
+inline constexpr rocks::uint32 IesSceneProfileCount = 3;
+// IES profile 한 변(임포터 표본 텍스처 — UE FIESLoader 256)이다.
+inline constexpr rocks::uint32 IesSceneProfileSide = 256;
+// 장면 Q rect 판의 광원 함수 원뿔 각(도)과 fade 판의 fade 거리·끈 밝기다(앞 큐브 넷은 카메라에서
+// 약 290–370 cm, 뒤 큐브는 510–590 cm라 fade 구간 360–450 cm에서 앞 큐브 가장자리가 섞이고 뒤
+// 큐브는 끈 밝기다).
+inline constexpr double LightFunctionSceneRectConeDegrees = 30.0;
+inline constexpr float LightFunctionSceneFadeDistance = 450.0f;
+inline constexpr float LightFunctionSceneDisabledBrightness = 0.75f;
+// 장면 Q CPU slot 수(무늬·상수 머티리얼)다.
+inline constexpr rocks::uint32 LightFunctionSceneSlotCount = 2;
 
 // 장면 N point 광원의 캡슐 길이(cm)와 축이다(장면 G point 광원 — 큐브까지 거리 260–320이라 선이
 // 큐브 두 열(y ±110)을 지나 이루는 각이 크다).
@@ -396,7 +505,12 @@ struct ShadingModelSceneReadback {
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
           subsurfaceTiles{SubsurfaceTileReadback(allocator), SubsurfaceTileReadback(allocator)},
-          subsurfaceBurley(allocator) {
+          subsurfaceBurley(allocator), rectAtlas(allocator), lightProfile(allocator),
+          lightFunctions{ReferenceLightFunction(allocator), ReferenceLightFunction(allocator)},
+          ssr(allocator), ssrDepth(allocator), ssrVelocity(allocator), ssrHistory(allocator),
+          ssrHzb(allocator), ssrTemporal(allocator), ssrTemporalHistory(allocator),
+          contactDepth(allocator), contactLightData(allocator),
+          voxel{VoxelSceneViewReadback(allocator), VoxelSceneViewReadback(allocator)} {
     }
 
     bool present = false;
@@ -489,6 +603,91 @@ struct ShadingModelSceneReadback {
     SubsurfaceTileReadback subsurfaceTiles[SubsurfaceTileFrameCount];
     // Burley 첫 프레임(32.9.5절 RS9b4b2)이다.
     SubsurfaceBurleyReadback subsurfaceBurley;
+    // 장면 O 텍스처 판의 CPU atlas(32.14.5절 RS9e2c — GLES 장치는 없음: 셰이더가 texture를 읽지
+    // 않는다)다.
+    bool rectAtlasPresent = false;
+    ReferenceRectAtlas rectAtlas;
+    // 장면 P의 IES profile(32.14.6절 RS9e3 — CPU 참조가 읽는 쿠킹 texel)이다.
+    bool lightProfilePresent = false;
+    ReferenceLightProfile lightProfile;
+    // 장면 Q의 광원 함수 slot(32.14.7절 RS9e4 — 무늬·상수 머티리얼의 CPU slot texel)이다.
+    bool lightFunctionsPresent = false;
+    ReferenceLightFunction lightFunctions[LightFunctionSceneSlotCount];
+    // 장면 R(34.2절 RS10b): 입력 품질 상한(r.SSR.Quality — 0이면 끔)과 마지막 프레임
+    // SSR(RGBA16Float)· 깊이(float)·velocity(RG16Float — 있을 때만)·HZB furthest mip 사슬, 직전
+    // 프레임 TAA history (RGBA16Float)·크기·preExposure, 마지막 프레임 view
+    // 상수·재투영·preExposure·후처리다. ssrPostQuality는 Deferred view의 후처리 SSR 품질(UE
+    // ScreenSpaceReflectionQuality — High·Epic 판은 60·80, 34.4절 RS10b2)이다.
+    rocks::uint32 ssrCvarQuality = 0;
+    float ssrPostQuality = rocks::render::PostSettings::DefaultScreenSpaceReflectionQuality;
+    bool ssrPresent = false;
+    bool ssrHistoryPresent = false;
+    bool ssrVelocityPresent = false;
+    rocks::Array<rocks::uint8> ssr;
+    rocks::Array<rocks::uint8> ssrDepth;
+    rocks::Array<rocks::uint8> ssrVelocity;
+    rocks::Array<rocks::uint8> ssrHistory;
+    rocks::IntVec2 ssrHistorySize;
+    float ssrHistoryPreExposure = 1.0f;
+    rocks::Array<float> ssrHzb;
+    rocks::IntVec2 ssrHzbSize;
+    rocks::render::ViewConstants ssrConstants;
+    rocks::Mat4d ssrClipToPrevClip = rocks::Mat4d::Identity();
+    float ssrPreExposure = 1.0f;
+    rocks::render::PostSettings ssrPost;
+    // SSR 시간 필터 판(34.4절 RS10c): Deferred view를 AA 없이 그리고(시간 필터가 돈다) 마지막
+    // 프레임 필터 출력(RGBA16Float)·그 상수, 직전 프레임 필터 출력(history — extent)·직전 노출
+    // x(1×1 RGBA32Float — 있을 때만)를 읽는다. 이 판은 TAA history를 읽지 않는다.
+    bool ssrTemporalView = false;
+    bool ssrTemporalPresent = false;
+    bool ssrTemporalHistoryPresent = false;
+    bool ssrExposurePresent = false;
+    rocks::Array<rocks::uint8> ssrTemporal;
+    rocks::Array<rocks::uint8> ssrTemporalHistory;
+    rocks::IntVec2 ssrTemporalHistoryExtent;
+    float ssrExposure = 1.0f;
+    rocks::render::ScreenSpaceReflectionTemporalSetup ssrTemporalSetup;
+    // Forward+ SSR 판(34.4절 RS10d2 — Forward+ SSR 켬 콘텐츠): Forward+ view를 TAA로 그리고 위 SSR
+    // 칸(history·HZB·view 상수·재투영·preExposure·후처리)을 Forward+ view 것으로 읽는다(Deferred
+    // SSR export는 읽지 않는다). ssrFrameIndex는 마지막 프레임 view 번호(noise 번호)다.
+    bool ssrForwardView = false;
+    rocks::uint64 ssrFrameIndex = 0;
+    // Forward+ SSR 판의 Forward+ view AA(거짓이면 AA 없음 — 추적 색은 장면 색 추출, 34.4절
+    // RS10d3)와 읽은 history의 extent 안 사각형·출처(TAA인가)다.
+    bool ssrForwardTemporalAA = true;
+    rocks::IntVec2 ssrHistoryRectMin;
+    rocks::IntVec2 ssrHistoryRectSize;
+    bool ssrHistoryTemporalAA = true;
+    // 콘텐츠 쿠킹 매니페스트의 Forward+ screen-space 반사 설정이다(34.2절 RS10d).
+    bool forwardScreenSpaceReflections = false;
+    // 장면 T(34.2절 RS10e2)의 directional contact 설정(길이 — WS면 cm, 아니면 화면 배율, 시전·
+    // 비시전 세기)과 광원 끈 판(diffuse·specular 배율 0 — 그림자·광원 데이터 배치는 같다)이다.
+    float contactLength = 0.0f;
+    bool contactWorldSpace = false;
+    float contactCastingIntensity = 1.0f;
+    float contactNonCastingIntensity = 0.0f;
+    bool contactLightOff = false;
+    // 장면 T 반투명 판들(34.4절 RS10f)의 directional(카메라 쪽 위 — 판 면이 빛을 받는다)이다.
+    bool contactTranslucentLight = false;
+    // 장면 U(35.2절 RS11a)의 view 후처리 간접광 세기와 동적 GI 요청이다.
+    float indirectIntensity = 1.0f;
+    rocks::render::DynamicGiMethod indirectGiRequest = rocks::render::DynamicGiMethod::None;
+    // 그 요청이 이 장치에서 결정된 방식이다(36.4a절 — VoxelConeTracing이 있으면 Radia·RayTraced도
+    // 그것으로 내려간다).
+    rocks::render::DynamicGiMethod indirectGiResolved = rocks::render::DynamicGiMethod::None;
+    // 장면 T 그림자 프레임(ShadingModelShadowedFrame)의 Deferred 깊이(float)·광원 데이터(셰이더가
+    // 읽은 값)·view 상수다.
+    bool contactPresent = false;
+    rocks::Array<rocks::uint8> contactDepth;
+    rocks::Array<rocks::shader::ShaderFloat4> contactLightData;
+    rocks::render::ViewConstants contactConstants;
+    // 장면 V(36.4a절 VC3b)의 voxel 설정과 마지막 프레임 readback(두 view — Deferred 법선은 같은
+    // 프레임의 indirectGbufferA)이다.
+    bool voxelPresent = false;
+    rocks::render::VoxelConeTracingSettings voxelSettings;
+    // 시간 필터 run(36.4e절 VC7b)이 직접광 프레임부터 두 view 카메라에 더하는 이동(cm)이다.
+    rocks::Vec3d voxelTemporalShift;
+    VoxelSceneViewReadback voxel[2];
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).
@@ -588,6 +787,95 @@ void CheckWaterGBuffer(const char* label, const ShadingModelSceneReadback& run,
 // 표 안 행은 설정 기본값, 표 밖 행은 0)와 bit다.
 void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadback& run,
                                  ShadingModelSceneCheck check) noexcept;
+
+// 장면 R(34.2절 RS10b)을 대조한다: SSR 텍스처가 readback 입력으로 돌린 CPU 추적(Renderer
+// ComputeScreenSpaceReflectionReference)과 같고(경계 픽셀 제외), SSR이 있는 픽셀 ≥ 256, 끈 판과
+// 장면 색이 다른 픽셀 ≥ 256이고 SSR 0인 픽셀은 끈 판과 byte까지 같다.
+void CheckScreenSpaceReflectionScene(const char* label, const ShadingModelSceneReadback& on,
+                                     const ShadingModelSceneReadback& off,
+                                     rocks::Allocator& allocator,
+                                     ShadingModelSceneCheck check) noexcept;
+
+// 장면 R 시간 필터 판(34.4절 RS10c)을 대조한다: 마지막 프레임 필터 출력이 readback한 SSR·직전
+// 출력·깊이·velocity·직전 노출로 돌린 CPU 참조(ComputeScreenSpaceReflectionTemporalReference)와
+// 허용 안이고, 반사가 남은 픽셀 ≥ 256, 필터가 SSR과 다르게 만든 픽셀 ≥ 256이다.
+void CheckScreenSpaceReflectionTemporalScene(const char* label,
+                                             const ShadingModelSceneReadback& run,
+                                             rocks::Allocator& allocator,
+                                             ShadingModelSceneCheck check) noexcept;
+
+// 장면 U(35.4절 RS11a)를 대조한다: 간접광 프레임(sky light·반사 capture) 장면 색이 세기 1·0.5·0
+// 판에서 선형이고(0.5 판 = 두 판 평균, half 허용 안 — 두 경로), 0 판과 1 판이 다른 픽셀(capture
+// 몫)이 충분하다.
+void CheckIndirectLightingScene(const char* label, const ShadingModelSceneReadback& one,
+                                const ShadingModelSceneReadback& half,
+                                const ShadingModelSceneReadback& zero,
+                                ShadingModelSceneCheck check) noexcept;
+
+// 장면 U GI 요청 판(VoxelConeTracing·Radia·RayTraced)의 직접광·그림자·간접광 프레임을 GI 없음 판과
+// 비교한다(17절 RS11): 낮춘 요청(Radia·RayTraced — 지금 구현 없음)은 두 경로 모두 byte 같고,
+// VoxelConeTracing(36.4a절 VC3b — voxel AO가 sky·반사를 가린다)은 간접광 프레임이 다르다.
+void CheckIndirectLightingRequest(const char* label, const ShadingModelSceneReadback& none,
+                                  const ShadingModelSceneReadback& requested,
+                                  ShadingModelSceneCheck check) noexcept;
+
+// 장면 V(36.4a절 VC3b)를 대조한다: view마다 화면 AO가 readback 깊이·법선(Deferred GBuffer A,
+// Forward+ 깊이 재구성)·brick atlas·페이지 표로 같은 추적을 한 CPU
+// 참조(TraceVoxelAmbientOcclusion)와 허용 안(이산 판정이 갈리는 경계 픽셀 비율 상한)이고 가려진
+// 픽셀이 충분하다. 두 경로는 같은 함수로 각자 CPU 참조와 맞고, 경로 사이 값은 진단 출력이다(법선
+// 출처가 달라 모서리를 스치는 cone이 갈린다).
+void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadback& run,
+                                ShadingModelSceneCheck check) noexcept;
+
+// 장면 V 확산 GI 합성(36.4b절 VC4c)을 본다: 모드 1 run과 모드 0 run의 직접광 프레임 장면 색 차가 두
+// 경로 모두 irradiance가 있는 픽셀에서만 양수(밝아짐)이고 그런 픽셀이 충분하다.
+// 장면 V 모드 2 반사(36.4d절 VC6)를 본다: Deferred 화면 반사가 CPU 반사 cone(readback 깊이·법선·
+// roughness·radiance)과 허용 안이고 맞은 픽셀이 충분하며, 모드 1 run과 Deferred 장면 색은 반사 α가
+// 있는 픽셀에서만, Forward+ 장면 색은 하나도 다르지 않다.
+void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback& reflections,
+                             const ShadingModelSceneReadback& diffuseOnly,
+                             ShadingModelSceneCheck check) noexcept;
+
+void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadback& withGi,
+                                 const ShadingModelSceneReadback& withoutGi,
+                                 ShadingModelSceneCheck check) noexcept;
+
+// 장면 V 시간 필터(36.4e절 VC7b)를 본다: 둘째 프레임(카메라 이동)의 두 경로 irradiance(rgb, a =
+// V)와 Deferred 반사가 픽셀마다 같은 재투영의 기대 — 유효 ? 0.9 × 첫 프레임 GPU history + 0.1 × CPU
+// 추적(회전 n) : CPU 추적 — 와 허용 안이고, 섞인 픽셀과 새로 들어온 픽셀이 모두 충분하다.
+void CheckVoxelTemporalScene(const char* label, const ShadingModelSceneReadback& run,
+                             ShadingModelSceneCheck check) noexcept;
+
+// 장면 V 반투명 GI 볼륨(36.4e절 VC7a)을 본다: 판 run(볼륨 켬)의 직접광 프레임 Deferred 볼륨이 CPU
+// 셀 추적(TraceVoxelTranslucencyIrradiance — 셰이더와 같은 셀 중심)과 허용 안이고 빛을 받은 셀이
+// 충분하며, 볼륨 끔 run과 비교해 두 경로 장면 색이 판이 덮은 픽셀(판 없는 run과 다른 픽셀) 안에서만
+// 밝아진다.
+void CheckVoxelTranslucencyVolume(const char* label, const ShadingModelSceneReadback& volumeOn,
+                                  const ShadingModelSceneReadback& volumeOff,
+                                  const ShadingModelSceneReadback& withoutSlab,
+                                  ShadingModelSceneCheck check) noexcept;
+
+// 장면 T(34.2절 RS10e2 — contact shadow)를 대조한다: 그림자 프레임 Deferred 장면 색이 광원 끈 판 +
+// (contact 끈 판 − 광원 끈 판) × (1 − CPU 가림)(Renderer ComputeContactShadowReference — readback
+// 깊이·GBuffer·광원 데이터)과 허용 안(경계 픽셀 제외)이고 가림이 장면 색을 바꾼 픽셀 ≥ 256, 그림자
+// 없는 직접광 프레임과 Forward+ view(contact 없음 — UE)는 contact 끈 판과 byte 같다.
+void CheckContactShadowScene(const char* label, const ShadingModelSceneReadback& on,
+                             const ShadingModelSceneReadback& off,
+                             const ShadingModelSceneReadback& lightOff, rocks::Allocator& allocator,
+                             ShadingModelSceneCheck check) noexcept;
+
+// 장면 T 반투명 판(34.4절 RS10f — contact shadow를 켠 반투명 머티리얼)을 대조한다: Deferred view
+// 그림자 프레임에서 판 픽셀(slab 번호 인스턴스 안쪽)의 켬 판 장면 색 = 끈 판 − CPU 가림(머티리얼
+// 규칙, 판 표면 위치 — CPU 기하) × α·directional 몫((끈 판 − 판 없는 배경) − (광원 끈 판 − 판 없는
+// 광원 끈 배경) — Additive)이 허용 안(경계 제외)이고 가려진 판 픽셀 ≥ 256, Forward+ view는 켬·끈
+// 판이 byte 같다.
+void CheckTranslucentContactShadowScene(const char* label, const ShadingModelSceneReadback& on,
+                                        const ShadingModelSceneReadback& off,
+                                        const ShadingModelSceneReadback& lightOff,
+                                        const ShadingModelSceneReadback& background,
+                                        const ShadingModelSceneReadback& backgroundLightOff,
+                                        rocks::uint32 slab, rocks::Allocator& allocator,
+                                        ShadingModelSceneCheck check) noexcept;
 
 // 면 광원 장면(32.14절 — N 캡슐 RS9e1, O rect·barn door RS9e2b: 장면 G 큐브에 point 자리만
 // 다르다)의 직접광 프레임 두 경로를 CPU 식과 대조하고, comparison(같은 큐브의 다른 광원 판 — 구

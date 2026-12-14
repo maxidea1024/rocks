@@ -400,6 +400,15 @@ Vec3d ExpectedTranslucentDirect(const ShadingModelSceneReadback& run,
     shaded.subsurfaceProfileDualLobe = dualLobe;
     ReferenceLightingInputs inputs;
     inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
+    inputs.rectAtlas = run.rectAtlasPresent ? &run.rectAtlas : nullptr;
+    inputs.lightProfiles = run.lightProfilePresent
+                               ? Span<const ReferenceLightProfile>(&run.lightProfile, 1)
+                               : Span<const ReferenceLightProfile>();
+    inputs.lightFunctions =
+        run.lightFunctionsPresent
+            ? Span<const ReferenceLightFunction>(run.lightFunctions, LightFunctionSceneSlotCount)
+            : Span<const ReferenceLightFunction>();
+    inputs.cameraLocation = run.view.cameraLocation;
     Vec3d total;
     for (uint32 light = 0; light < ShadingModelLightCount; ++light) {
         total =
@@ -419,6 +428,15 @@ Vec3d ExpectedDirectOf(const ShadingModelSceneReadback& run, const ShadingModelP
     Vec3d normal = pixel.normal;
     ReferenceLightingInputs inputs;
     inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
+    inputs.rectAtlas = run.rectAtlasPresent ? &run.rectAtlas : nullptr;
+    inputs.lightProfiles = run.lightProfilePresent
+                               ? Span<const ReferenceLightProfile>(&run.lightProfile, 1)
+                               : Span<const ReferenceLightProfile>();
+    inputs.lightFunctions =
+        run.lightFunctionsPresent
+            ? Span<const ReferenceLightFunction>(run.lightFunctions, LightFunctionSceneSlotCount)
+            : Span<const ReferenceLightFunction>();
+    inputs.cameraLocation = run.view.cameraLocation;
     if (path == 1) {
         shaded = QuantizedSurface(surface, pixel.normal, normal, inputs.gbufferAmbientOcclusion);
     }
@@ -456,6 +474,15 @@ ScatterDirectExpected ExpectedScatterDirect(const ShadingModelSceneReadback& run
     Vec3d normal = pixel.normal;
     ReferenceLightingInputs inputs;
     inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
+    inputs.rectAtlas = run.rectAtlasPresent ? &run.rectAtlas : nullptr;
+    inputs.lightProfiles = run.lightProfilePresent
+                               ? Span<const ReferenceLightProfile>(&run.lightProfile, 1)
+                               : Span<const ReferenceLightProfile>();
+    inputs.lightFunctions =
+        run.lightFunctionsPresent
+            ? Span<const ReferenceLightFunction>(run.lightFunctions, LightFunctionSceneSlotCount)
+            : Span<const ReferenceLightFunction>();
+    inputs.cameraLocation = run.view.cameraLocation;
     ReferenceSurface shaded =
         QuantizedSurface(surface, pixel.normal, normal, inputs.gbufferAmbientOcclusion);
     shaded.subsurfaceProfileDualLobe = true;
@@ -1178,10 +1205,19 @@ bool ShadingModelCubeUsesGBufferD(const ShadingModelSceneReadback& run, uint32 c
         return false;
     }
 
-    const bool shadingModelCubes = run.kind == ShadingModelSceneKind::ShadingModels ||
-                                   run.kind == ShadingModelSceneKind::Capsule ||
-                                   run.kind == ShadingModelSceneKind::Rect ||
-                                   run.kind == ShadingModelSceneKind::RectBarnDoor;
+    const bool shadingModelCubes =
+        run.kind == ShadingModelSceneKind::ShadingModels ||
+        run.kind == ShadingModelSceneKind::Capsule || run.kind == ShadingModelSceneKind::Rect ||
+        run.kind == ShadingModelSceneKind::RectBarnDoor ||
+        run.kind == ShadingModelSceneKind::RectTexture ||
+        run.kind == ShadingModelSceneKind::RectTextureScaled ||
+        run.kind == ShadingModelSceneKind::IesPoint || run.kind == ShadingModelSceneKind::Spot ||
+        run.kind == ShadingModelSceneKind::IesSpot || run.kind == ShadingModelSceneKind::IesRect ||
+        run.kind == ShadingModelSceneKind::LightFunctionPoint ||
+        run.kind == ShadingModelSceneKind::LightFunctionSpot ||
+        run.kind == ShadingModelSceneKind::LightFunctionRect ||
+        run.kind == ShadingModelSceneKind::LightFunctionFade ||
+        run.kind == ShadingModelSceneKind::LightFunctionIncompatible;
     return !shadingModelCubes || cube < ShadingModelDModelCount;
 }
 
@@ -1211,6 +1247,34 @@ const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept
         return "scene O";
     case ShadingModelSceneKind::RectBarnDoor:
         return "scene O barn door";
+    case ShadingModelSceneKind::RectTexture:
+        return "scene O texture";
+    case ShadingModelSceneKind::RectTextureScaled:
+        return "scene O scaled texture";
+    case ShadingModelSceneKind::IesPoint:
+        return "scene P point";
+    case ShadingModelSceneKind::Spot:
+        return "scene P spot without IES";
+    case ShadingModelSceneKind::IesSpot:
+        return "scene P spot";
+    case ShadingModelSceneKind::IesRect:
+        return "scene P rect";
+    case ShadingModelSceneKind::LightFunctionPoint:
+        return "scene Q point";
+    case ShadingModelSceneKind::LightFunctionSpot:
+        return "scene Q spot";
+    case ShadingModelSceneKind::LightFunctionRect:
+        return "scene Q rect";
+    case ShadingModelSceneKind::LightFunctionFade:
+        return "scene Q fade";
+    case ShadingModelSceneKind::LightFunctionIncompatible:
+        return "scene Q incompatible";
+    case ShadingModelSceneKind::ScreenSpaceReflections:
+        return "scene R";
+    case ShadingModelSceneKind::ContactShadows:
+        return "scene T";
+    case ShadingModelSceneKind::IndirectLighting:
+        return "scene U";
     default:
         return "scene G";
     }
@@ -2485,6 +2549,28 @@ void CheckAreaLightScene(const char* label, const ShadingModelSceneReadback& com
     }
 
     CheckDirect(label, run, check);
+    // 텍스처 판인데 CPU atlas가 없으면 GLES 장치다(32.14.5절 — 셰이더가 source texture를 읽지
+    // 않는다): 두 경로 화면이 텍스처 없는 비교 판과 byte까지 같다.
+    // 비호환 광원 함수(32.14.7절 RS9e4)는 렌더러가 빼므로 두 경로 화면이 광원 함수 없는 비교 판과
+    // byte까지 같다.
+    const bool incompatible = run.kind == ShadingModelSceneKind::LightFunctionIncompatible;
+    const bool textured = run.kind == ShadingModelSceneKind::RectTexture ||
+                          run.kind == ShadingModelSceneKind::RectTextureScaled;
+    if (incompatible || (textured && !run.rectAtlasPresent)) {
+        const bool same =
+            comparison.directForward.Size() == colorBytes &&
+            comparison.directDeferred.Size() == colorBytes &&
+            memcmp(run.directForward.Data(), comparison.directForward.Data(), colorBytes) == 0 &&
+            memcmp(run.directDeferred.Data(), comparison.directDeferred.Data(), colorBytes) == 0;
+        printf("    %s %s %s matches %s: %u\n", label, scene,
+               incompatible ? "without its light function" : "without the source texture",
+               ShadingModelSceneName(comparison), same ? 1u : 0u);
+        snprintf(message, sizeof(message), "%s %s matches the comparison frame", scene,
+                 incompatible ? "without its light function" : "without the source texture (GLES)");
+        check(same, message);
+        return;
+    }
+
     // CPU 기대값이 comparison 판(같은 큐브·카메라·표면)의 CPU 기대값과 대조 허용보다 다른 픽셀
     // 수다: 이 광원 갈래를 비교 판처럼 그리는 구현이면 위 대조에서 이 픽셀들이 어긋난다.
     uint32 changed = 0;

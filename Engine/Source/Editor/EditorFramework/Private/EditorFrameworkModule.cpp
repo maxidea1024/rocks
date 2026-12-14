@@ -25,6 +25,7 @@
 #include "Shell/ShellProgress.h"
 #include "Shell/ShellProjectSwitch.h"
 #include "Shell/ShellSelfTest.h"
+#include "Shell/ShellFolderSaving.h"
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellSparksDictionary.h"
@@ -406,6 +407,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 편집이 시작되지 않았으면 에셋 패키지를 묻지 않는다(열린 에셋 문서가 없다).
     ShellSaveContent saveContent(allocator, assetEditing, shaper.Value());
     ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
+    // 폴더 Save All 서비스다(36장 36.3절 13 — 패널 등록부보다 먼저 만들어 나중에 부순다).
+    ShellFolderSaving folderSaving(allocator, assetEditing.IsStarted() ? &saveContent : nullptr,
+                                   levels.Session(),
+                                   ShellFolderSaving::SaveLevelCallback::CreateLambda(
+                                       [&levels]() noexcept { return levels.SaveLevel(); }));
     ShellProjectSwitch projectSwitch(allocator, exits, notifications, args.executablePath,
                                      args.launchArguments, currentDescriptor.View());
 
@@ -451,6 +457,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .commands = &commands,
                                        .notifications = &notifications,
                                        .assetBrowsing = &assetBrowsing,
+                                       .saving = &folderSaving,
                                        .settings = args.settings,
                                        .modules = args.modules});
     // 일반 에셋 창이다(33장 STD150 — 여는 함수가 없는 종류의 대체 여는 쪽). 에셋 편집 세션 뒤에

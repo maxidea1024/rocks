@@ -7,6 +7,8 @@
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/LightProfileAtlasGpu.h>
+#include <Renderer/RectLightAtlasGpu.h>
 #include <Renderer/RectLightLtc.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SkyLightGpu.h>
@@ -153,11 +155,13 @@ Result<void> AddSingleLayerWaterCompositePass(RenderGraph& graph, PipelineCache&
         SamplerOverride::Of(SkyLightCubeSampler());
     parameters->forwardLight.preintegratedGf.texture = lighting.preintegratedGf;
     parameters->forwardLight.indirectOcclusion.texture = lighting.screenAmbientOcclusion;
+    parameters->forwardLight.indirectIrradiance.texture = lighting.screenIndirectIrradiance;
     parameters->forwardLight.subsurfaceProfileAtlas.texture = lighting.subsurfaceProfileAtlas;
-    parameters->forwardLight.ltcMatrix.texture = lighting.ltcMatrix;
-    parameters->forwardLight.ltcMatrix.sampler = SamplerOverride::Of(LtcTableSampler());
-    parameters->forwardLight.ltcAmplitude.texture = lighting.ltcAmplitude;
-    parameters->forwardLight.ltcAmplitude.sampler = SamplerOverride::Of(LtcTableSampler());
+    parameters->forwardLight.lightProfileAtlas.texture = lighting.lightProfileAtlas;
+    parameters->forwardLight.lightProfileAtlas.sampler =
+        SamplerOverride::Of(LightProfileAtlasSampler());
+    parameters->forwardLight.rectLightAtlas.texture = lighting.rectLightAtlas;
+    parameters->forwardLight.rectLightAtlas.sampler = SamplerOverride::Of(RectLightAtlasSampler());
 
     GraphColorTarget color;
     color.texture = lighting.sceneColor;
@@ -170,6 +174,7 @@ Result<void> AddSingleLayerWaterCompositePass(RenderGraph& graph, PipelineCache&
         .Texture(lighting.gbufferB, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.gbufferC, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.screenAmbientOcclusion, graphics::ResourceAccess::SrvGraphics)
+        .Texture(lighting.screenIndirectIrradiance, graphics::ResourceAccess::SrvGraphics)
         .BufferView(lighting.lightData, graphics::ResourceAccess::SrvGraphics)
         .BufferView(lighting.lightGrid, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.shadowAtlas, graphics::ResourceAccess::SrvGraphics)
@@ -178,8 +183,8 @@ Result<void> AddSingleLayerWaterCompositePass(RenderGraph& graph, PipelineCache&
         .Texture(lighting.reflectionCubeArray, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.preintegratedGf, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.subsurfaceProfileAtlas, graphics::ResourceAccess::SrvGraphics)
-        .Texture(lighting.ltcMatrix, graphics::ResourceAccess::SrvGraphics)
-        .Texture(lighting.ltcAmplitude, graphics::ResourceAccess::SrvGraphics);
+        .Texture(lighting.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
+        .Texture(lighting.rectLightAtlas, graphics::ResourceAccess::SrvGraphics);
 
     WaterCompositeRecord record{*lighting.bindings,
                                 opened.slotMap,

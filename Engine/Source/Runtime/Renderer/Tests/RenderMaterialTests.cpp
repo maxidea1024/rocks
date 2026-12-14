@@ -920,4 +920,38 @@ TEST(RenderMaterial_BasePassBatchesSplitByDecalReceive) {
     CHECK(base[0].count == 2 && base[1].count == 2 && count(base, true) == 2);
 }
 
+// 시험: contact shadow 시전(34.2절 RS10e1 — RenderInstanceCastShadow ∧
+// RenderInstanceNoContactShadow 아님)도 base pass 묶음만 나눈다. 그림자를 드리우지 않는 인스턴스는
+// 시전하지 않는다.
+TEST(RenderMaterial_BasePassBatchesSplitByContactShadowCast) {
+    Bench bench;
+    renderer_test::TestMaterial unlit(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), unlit));
+    const RenderMaterialId both[] = {Material(0), Material(0)};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(both)},
+                                {Instance(1), InstanceWith(both)},
+                                {Instance(2), InstanceWith(both)}};
+    adds[0].desc.flags |= render::RenderInstanceCastShadow;
+    adds[1].desc.flags |= render::RenderInstanceCastShadow | render::RenderInstanceNoContactShadow;
+    adds[2].desc.flags &= ~static_cast<uint32>(render::RenderInstanceCastShadow);
+    REQUIRE(bench.Add(adds));
+
+    // section마다 시전 묶음(인스턴스 0 하나)과 시전하지 않는 묶음(인스턴스 1·2)이다.
+    Array<render::InstanceBatch> base = bench.Batches(MeshPass::BasePass);
+    REQUIRE(!base.IsEmpty());
+    uint32 casting = 0;
+    uint32 other = 0;
+    for (const render::InstanceBatch& batch : base) {
+        casting += batch.castContactShadow ? 1u : 0u;
+        other += batch.castContactShadow ? 0u : 1u;
+        CHECK(batch.count == (batch.castContactShadow ? 1u : 2u));
+    }
+
+    CHECK(casting > 0 && casting == other);
+    // 위치 depth는 나누지 않고 시전 표지가 없다.
+    for (const render::InstanceBatch& batch : bench.Batches(MeshPass::PositionDepth)) {
+        CHECK(batch.count == 3 && !batch.castContactShadow);
+    }
+}
+
 } // namespace render_material_tests_file

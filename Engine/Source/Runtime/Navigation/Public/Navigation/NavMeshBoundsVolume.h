@@ -2,8 +2,8 @@
 
 #include <Meta/Annotations.h>
 #include <Object/SubobjectDefaultsContext.h>
-#include <World/Actor.h>
 #include <World/Primitives/BoxComponent.h>
+#include <World/Volume.h>
 
 namespace rocks {
 
@@ -21,7 +21,7 @@ namespace rocks {
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS()
-class ROCKS_NAVIGATION_API NavMeshBoundsVolume : public Actor {
+class ROCKS_NAVIGATION_API NavMeshBoundsVolume : public Volume {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -30,7 +30,7 @@ public:
     // 상자 충돌 profile이다(UE UCollisionProfile::NoCollision_ProfileName).
     static constexpr const char* BoundsCollisionProfileName = "NoCollision";
 
-    explicit NavMeshBoundsVolume(Allocator& allocator) noexcept : Actor(allocator) {
+    explicit NavMeshBoundsVolume(Allocator& allocator) noexcept : Volume(allocator) {
     }
 
     // 선언 root BoxComponent다(SpawnActor부터 있다. 파괴되면 null).

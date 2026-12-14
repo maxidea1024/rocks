@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Math/Vector3.h>
+#include <GraphicsTypes/ChannelSwizzle.h>
 #include <RenderData/RenderIds.h>
 
 // 장면 광원 기술이다(Docs/Design/Renderer 24.2절 — RS1). 게임 lane이 단위 변환·온도·밝기를 반영한
@@ -44,6 +45,11 @@ inline constexpr float RenderLightMaxCascadeDistributionExponent = 10.0f;
 inline constexpr float RenderLightDefaultCascadeTransitionFraction = 0.1f;
 inline constexpr float RenderLightMaxCascadeTransitionFraction = 0.3f;
 
+// 광원 함수 기본값이다(UE ULightComponent 생성자 — LightComponent.cpp:484–487).
+inline constexpr double RenderLightDefaultLightFunctionScale = 1024.0;
+inline constexpr float RenderLightDefaultLightFunctionFadeDistance = 100000.0f;
+inline constexpr float RenderLightDefaultLightFunctionDisabledBrightness = 0.5f;
+
 // 대기 태양이 아님을 뜻하는 번호와 대기 태양 수(UE NUM_ATMOSPHERE_LIGHTS)다.
 inline constexpr int32 RenderNoAtmosphereSunLight = -1;
 inline constexpr uint32 RenderAtmosphereLightCount = 2;
@@ -75,6 +81,33 @@ struct RenderLightDesc {
     // 쓴다(기본은 UE 기본 88°·20 cm).
     float rectBarnCosAngle = RenderRectLightMinBarnCosAngle;
     float rectBarnLength = 20.0f;
+    // rect source texture(UE SourceTexture — Renderer 32.14.5절 RS9e2c)다: 렌더 lane 텍스처
+    // handle(없으면 null — 게임 lane은 Ready Texture2D만 보내고 이 desc를 바꾼 packet이 끝날 때까지
+    // 잡는다), GPU mip 수, 논리 크기(쿠킹 mip 0), 쿠킹 swizzle(atlas 채우기가 적용), UV (배율 xy,
+    // offset xy)(UE SourceTextureScale·SourceTextureOffset — 각 [0, 1])다.
+    RenderTextureRef rectSourceTexture;
+    uint32 rectSourceTextureMips = 0;
+    uint32 rectSourceTextureSize[2] = {};
+    graphics::ChannelSwizzle rectSourceTextureSwizzle;
+    float rectSourceTextureScaleOffset[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+    // IES light profile(Renderer 32.14.6절 RS9e3 — local 광원만, 없으면 null): TextureLightProfile
+    // handle(장면 연결이 Ready만 싣는다)과 GPU mip 수다. 렌더러가 광원 profile atlas slice로
+    // 복사한다.
+    RenderTextureRef iesTexture;
+    uint32 iesTextureMips = 0;
+    // 광원 함수(Renderer 32.14.7절 RS9e4 — UE LightFunctionMaterial·LightFunctionScale·
+    // LightFunctionFadeDistance·DisabledBrightness, rect LightFunctionConeAngle): LightFunction
+    // 영역 렌더 머티리얼(없으면 null — 장면 연결이 Ready 머티리얼만 싣는다), 투영 축척(cm — X·Y는
+    // 광원 방향에 수직, Z는 광원 방향, 성분 > 0), fade 거리(cm, > 0 — 이 카메라 거리에서
+    // disabledBrightness가 된다), 끈 밝기(≥ 0), rect 원근 투영 tan(UE LightFunctionConeAngleTangent
+    // — rect만, 0이면 직교).
+    RenderMaterialId lightFunctionMaterial;
+    Vec3d lightFunctionScale{RenderLightDefaultLightFunctionScale,
+                             RenderLightDefaultLightFunctionScale,
+                             RenderLightDefaultLightFunctionScale};
+    float lightFunctionFadeDistance = RenderLightDefaultLightFunctionFadeDistance;
+    float lightFunctionDisabledBrightness = RenderLightDefaultLightFunctionDisabledBrightness;
+    float lightFunctionConeTan = 0.0f;
     float specularScale = 1.0f;
     float diffuseScale = 1.0f;
     // lighting channel 비트(RenderLightChannelMask 안)다.
@@ -93,6 +126,17 @@ struct RenderLightDesc {
     float shadowSlopeBias = RenderLightDefaultShadowBias;
     float shadowResolutionScale = 1.0f;
     float shadowSharpen = 0.0f;
+    // contact shadow(Renderer 34.2절 RS10e — UE ContactShadowLength·LengthInWS·CastingIntensity·
+    // NonCastingIntensity): 길이(0이면 끔 — 화면 비율, WS면 cm), 맞은 표면이 caster일 때와 아닐
+    // 때의 가림 세기다.
+    float contactShadowLength = 0.0f;
+    bool contactShadowLengthInWorldSpace = false;
+    float contactShadowCastingIntensity = 1.0f;
+    float contactShadowNonCastingIntensity = 0.0f;
+    // 볼륨 안개 산란 배율(UE VolumetricScatteringIntensity — ≥ 0)과 볼륨 안개 그림자(UE
+    // bCastVolumetricShadow)다(Renderer 40.5a절 VF1).
+    float volumetricScatteringIntensity = 1.0f;
+    bool castVolumetricShadow = false;
     // directional CSM(UE DynamicShadowDistanceMovableLight·DynamicShadowCascades·
     // CascadeDistributionExponent·CascadeTransitionFraction·ShadowCascadeBiasDistribution)이다.
     double dynamicShadowDistance = RenderLightDefaultDynamicShadowDistance;
@@ -125,6 +169,12 @@ struct RenderLightTransform {
     Vec3d tangent;
 };
 
+// 볼륨 안개 변환 상수다(Renderer 40.5a절 VF1 — UE SceneCore.cpp:418·422–428): 위상 g 상한, 발광
+// 배율(UE r.SupportExpFogMatchesVolumetricFog 0), 근접 fade가 없을 때의 역수다.
+inline constexpr float RenderVolumetricFogMaxPhaseG = 0.99f;
+inline constexpr double RenderVolumetricFogEmissiveScale = 1.0e-4;
+inline constexpr float RenderVolumetricFogNoNearFadeInv = 1.0e8f;
+
 // 장면 height fog 값이다(Renderer 28.2절 — UE FExponentialHeightFogSceneInfo 변환 뒤 값,
 // SceneCore.cpp:399–407: 밀도·falloff는 표시 배율 ÷ 1000, 둘째 층 높이 = 높이 + offset). 층은
 // 둘이다.
@@ -147,8 +197,22 @@ struct RenderHeightFogDesc {
     float startDistance = 0.0f;
     float endDistance = 0.0f;
     float cutoffDistance = 0.0f;
-    // 볼륨 안개를 켰는가다(UE bEnableVolumetricFog). 볼륨 안개는 A25 볼륨 렌더링 후속이라 렌더러가
-    // 그리지 않고 처음 한 번 Warning을 낸다(28.2절 — height fog는 그대로 그린다).
+    // 볼륨 안개 값이다(Renderer 40.5a절 VF1 — UE FExponentialHeightFogSceneInfo,
+    // SceneCore.cpp:404–430): 위상 g([−0.99, 0.99]), albedo(선형), 발광(선형 × 1e-4), 소멸 배율,
+    // 원평면(시작 + view 거리 — cm), 시작 거리, 근접 fade 거리 역수(0이면 1e8), 정적 조명 산란
+    // 배율(데이터만), 광원 색을 안개 inscattering 색으로 바꾸는가다.
+    float volumetricFogScatteringDistribution = 0.2f;
+    Vec3d volumetricFogAlbedo{1.0, 1.0, 1.0};
+    Vec3d volumetricFogEmissive;
+    float volumetricFogExtinctionScale = 1.0f;
+    float volumetricFogDistance = 6000.0f;
+    float volumetricFogStartDistance = 0.0f;
+    float volumetricFogNearFadeInDistanceInv = 1.0e8f;
+    float volumetricFogStaticLightingScatteringIntensity = 1.0f;
+    bool overrideLightColorsWithFogInscatteringColors = false;
+    // 볼륨 안개를 켰는가다(UE bEnableVolumetricFog — 40.5b절 VF2: 렌더러 설정
+    // render.volumetric_fog도 켜졌고 거리 > 0이면 froxel 격자를 그리고 height fog는 볼륨 원평면
+    // 뒤만 그린다).
     bool volumetricFog = false;
 };
 
@@ -239,6 +303,8 @@ struct RenderSkyLightDesc {
     uint32 cubemapMips = 0;
     // 지정 cube의 Z축 회전(도 — UE SourceCubemapAngle, 범위를 자르지 않는다)이다.
     double sourceCubemapAngle = 0.0;
+    // 볼륨 안개 sky 산란 배율(UE SkyLight VolumetricScatteringIntensity — ≥ 0, 40.5a절 VF1)이다.
+    float volumetricScatteringIntensity = 1.0f;
 };
 
 } // namespace rocks::render

@@ -354,6 +354,19 @@ TEST(TargetProfile_ShaderSettings) {
               CookedManifestShaderSettingClearCoatBottomNormal);
     }
 
+    // Forward+ screen-space 반사(Renderer 34.2절 RS10d)는 bit 2다.
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
+                        "{\"shaderSettings\": {\"forwardScreenSpaceReflections\": true}}"));
+    {
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        REQUIRE(scene.Read("Windows", profile, failure));
+        CHECK(profile.shaderSettings.forwardScreenSpaceReflections);
+        CHECK(!profile.shaderSettings.clearCoatBottomNormal);
+        CHECK(CookedManifestShaderSettingsOf(profile) ==
+              CookedManifestShaderSettingForwardScreenSpaceReflections);
+    }
+
     // 모르는 칸은 대입 진단이다(오타가 조용히 끔이 되지 않는다).
     REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
                         "{\"shaderSettings\": {\"clearCoatNormal\": true}}"));

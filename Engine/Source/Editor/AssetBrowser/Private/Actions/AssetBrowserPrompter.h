@@ -3,6 +3,7 @@
 #include "AssetBrowserDeleteChoice.h"
 #include "AssetBrowserDeletePrompt.h"
 #include "AssetBrowserFailure.h"
+#include "AssetBrowserFolderDeletePrompt.h"
 #include "AssetBrowserImportAnswer.h"
 #include "AssetBrowserImportConflict.h"
 #include "AssetBrowserImportFailureList.h"
@@ -30,6 +31,10 @@ public:
                                DeleteCallback&& onAnswer) noexcept = 0;
     // 저장하지 않은 편집 dirtyCount개를 버리고 계속할지 묻는다(예면 참).
     virtual void ConfirmDiscard(usize dirtyCount, ConfirmCallback&& onAnswer) noexcept = 0;
+    // 에셋이 든 폴더 삭제를 묻는다(36장 36.3절 12 — YesNo, 예면 참). 이어 에셋 삭제 확인을 따로
+    // 묻는다(ConfirmDelete — UE와 같은 물음 둘).
+    virtual void ConfirmDeleteFolders(const AssetBrowserFolderDeletePrompt& prompt,
+                                      ConfirmCallback&& onAnswer) noexcept = 0;
     // 실패를 알린다(답 없음 — 로그 Warning은 동작이 남긴다).
     virtual void ShowFailure(const AssetBrowserFailure& failure) noexcept = 0;
     // 임포트 대상에 색인 에셋이 있을 때 어떻게 할지 묻는다(23장 STD53 — 창이 닫히면 Cancel).

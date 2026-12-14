@@ -16,6 +16,31 @@
 //   graphics::VertexFormat::Float3, 0}}; render::RenderMeshDesc mesh; mesh.streams = streams;
 namespace rocks::render {
 
+// 정점 stream location 표다(Renderer 21.5절 0–7, skin 메시 영향 8–11 — 38.5a절 RS12a). 렌더러와
+// 메시 렌더 캐시(WorldIntegration)가 같이 쓴다(38.5d절 RS12d1).
+inline constexpr uint32 RenderMeshMaxStreams = 12;
+// 위치(필수, Float3)·tangent·법선·첫 UV 쌍(3–6)·색 location이다.
+inline constexpr uint32 RenderMeshPositionLocation = 0;
+inline constexpr uint32 RenderMeshTangentLocation = 1;
+inline constexpr uint32 RenderMeshNormalLocation = 2;
+inline constexpr uint32 RenderMeshFirstTexCoordLocation = 3;
+inline constexpr uint32 RenderMeshColorLocation = 7;
+// UV 쌍 수(location 3–6)와 UV 채널 상한(MeshDrawConstants.texCoordCount)이다.
+inline constexpr uint32 RenderMeshTexCoordPairs = 4;
+inline constexpr uint32 RenderMeshMaxTexCoords = 8;
+// skin 메시 영향 번호·가중치 location과 둘째 벌(영향 8개)이다.
+inline constexpr uint32 RenderMeshBoneIndicesLocation = 8;
+inline constexpr uint32 RenderMeshBoneWeightsLocation = 9;
+inline constexpr uint32 RenderMeshBoneIndicesExtraLocation = 10;
+inline constexpr uint32 RenderMeshBoneWeightsExtraLocation = 11;
+// skin 메시 정점당 영향 수(4·8)다.
+inline constexpr uint32 RenderMeshInfluencesLow = 4;
+inline constexpr uint32 RenderMeshInfluencesHigh = 8;
+// morph 자료 원소 크기다(38.5c절 RS12c — offsets uint32, entries uint4). 버퍼 안 시작 byte는 그
+// 배수다(typed view 원소 단위로 읽는다).
+inline constexpr uint64 RenderMorphOffsetBytes = 4;
+inline constexpr uint64 RenderMorphEntryBytes = 16;
+
 // 정점 stream 하나다(버퍼 안 시작 byte·stride·형식·셰이더 location).
 struct RenderVertexStreamDesc {
     RenderBufferRef buffer;
@@ -45,6 +70,12 @@ struct RenderLocalBounds {
     double sphereRadius = 0.0;
 };
 
+// morph 자료 버퍼 하나다(버퍼와 그 안 시작 byte — 38.5c절 RS12c).
+struct RenderMorphBufferDesc {
+    RenderBufferRef buffer;
+    uint64 offset = 0;
+};
+
 struct RenderMeshDesc {
     Span<const RenderVertexStreamDesc> streams;
     RenderIndexBufferDesc indices;
@@ -55,6 +86,18 @@ struct RenderMeshDesc {
     // 정점 수다(Renderer 21.5절 공용 기본 stream의 크기 — 색·UV stream이 없는 메시를 머티리얼
     // pass로 그릴 때 쓴다). 0이면 그런 메시의 머티리얼 pass를 그리지 않는다(Warning 한 번).
     uint32 vertexCount = 0;
+    // skin 메시면 LOD bone map 크기(본 수 — 1 이상)와 정점당 영향 수(4·8)다(Renderer 38.5a절 RS12a
+    // — 영향 번호 location 8·가중치 9, 영향 8개면 + 10·11). 정적 메시는 둘 다 0이다.
+    uint32 boneCount = 0;
+    uint32 influencesPerVertex = 0;
+    // morph target 자료다(Renderer 38.5c절 RS12c — morph가 있는 skinned 메시만, 아니면 0·비움).
+    // morphOffsets는 정점마다 uint32 하나씩 정점 수 + 1개 prefix(정점 v의 항목은 [offsets[v],
+    // offsets[v + 1]))이고, morphEntries는 항목마다 16 byte uint4(x morph 번호, y half2(위치 x·y),
+    // z half2(위치 z·법선 x), w half2(법선 y·z) — 정점 순, 한 정점 안은 morph 번호 오름차순)다. 둘
+    // 다 MeshBufferReadUsage 버퍼다.
+    uint32 morphTargetCount = 0;
+    RenderMorphBufferDesc morphOffsets;
+    RenderMorphBufferDesc morphEntries;
 };
 
 } // namespace rocks::render

@@ -45,6 +45,14 @@ bool IrisNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
     return (traits.shadingModels & eye) != 0 && traits.irisNormal != rendererIrisNormal;
 }
 
+bool ForwardScreenSpaceReflectionsMismatch(const material::MaterialShaderTraitsFixed& traits,
+                                           bool rendererForwardScreenSpaceReflections) noexcept {
+    using material::ForwardScreenSpaceReflectionUse;
+    return traits.forwardScreenSpaceReflections != ForwardScreenSpaceReflectionUse::None &&
+           (traits.forwardScreenSpaceReflections == ForwardScreenSpaceReflectionUse::On) !=
+               rendererForwardScreenSpaceReflections;
+}
+
 uint8 GBufferDrawFailureOf(bool noGBufferPass, bool writesD, bool passHasD,
                            bool independentBlend) noexcept {
     if (noGBufferPass) {

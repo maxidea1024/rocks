@@ -592,6 +592,23 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
                playWorld->Find(PlayWorldSkipCommand) != nullptr,
            "the command registry starts with the Generic, MainFrame, AssetEditor and "
            "PlayWorld sets");
+    // Generic 편집 명령과 UE 기본 단축키다(Docs/Design/NodeGraph 11.4.8절 GD-V61 — Delete 보조
+    // BackSpace).
+    const auto defaults = [generic](Guid id) noexcept {
+        const ui::CommandInfo* info = generic != nullptr ? generic->Find(id) : nullptr;
+        return info != nullptr ? info->defaults : ui::CommandChords{};
+    };
+    const auto control = [](input::Key key) noexcept {
+        return ui::KeyChord{.key = key, .control = true};
+    };
+    expect(defaults(GenericCutCommand).primary == control(input::Key::X) &&
+               defaults(GenericCopyCommand).primary == control(input::Key::C) &&
+               defaults(GenericPasteCommand).primary == control(input::Key::V) &&
+               defaults(GenericSelectAllCommand).primary == control(input::Key::A) &&
+               defaults(GenericDeleteCommand).primary == ui::KeyChord{.key = input::Key::Delete} &&
+               defaults(GenericDeleteCommand).secondary ==
+                   ui::KeyChord{.key = input::Key::Backspace},
+           "the Generic set has Cut, Copy, Paste, Select All and Delete with BackSpace");
     expect(!commands.IsFileEnabled(), "a headless run does not use the key bindings file");
     const MenuFillContext& fill = menuBar.FillContext();
     expect(levels.MainFrameCommands() != nullptr &&

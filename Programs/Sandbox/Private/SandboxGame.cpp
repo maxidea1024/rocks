@@ -24,6 +24,7 @@
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
@@ -417,7 +418,7 @@ constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c4
 Result<void> PopulateMain(World& world, void* context) noexcept {
     const auto& game = *static_cast<const SandboxGame*>(context);
     if (game.showcase == SandboxShowcase::Materials) {
-        return PopulateMaterialShowcase(world, game.showcaseTour, game.sky);
+        return PopulateMaterialShowcase(world, game.showcaseTour, game.sky, game.showcaseFocus);
     }
 
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
@@ -490,9 +491,9 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
 } // namespace
 
 SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowcase selected,
-                         bool startTour, SandboxSky selectedSky) noexcept
+                         bool startTour, SandboxSky selectedSky, const char* focusExhibit) noexcept
     : previewMesh(mesh), previewPlacement(placement), showcase(selected), showcaseTour(startTour),
-      sky(selectedSky) {
+      sky(selectedSky), showcaseFocus(focusExhibit) {
     worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
     worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
     worldSubsystems[2] = rocks::ComponentAssetLoader::Type();
@@ -502,6 +503,8 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowca
     worldSubsystems[4] = rocks::RenderSceneSubsystem::Type();
     // 내비게이션(Docs/Design/Navigation 4.6절 NV2e — BeginPlay에 NavMeshBoundsVolume 안을 짓는다).
     worldSubsystems[5] = rocks::NavigationWorldSubsystem::Type();
+    // World 디버그 그리기(Docs/Design/Renderer 39.5d절 RS13d1 — DrawDebug*)다.
+    worldSubsystems[6] = rocks::LineBatchSubsystem::Type();
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";

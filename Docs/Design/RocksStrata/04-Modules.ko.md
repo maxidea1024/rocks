@@ -32,7 +32,7 @@ Programs/RocksStrata              호스트 실행 파일: 부트, 모듈 적재
 | `AssetBrowser` | Editor | `ContentBrowser`, `ContentBrowserData`, `AssetDefinition`, `Developer/AssetTools` | EditorFramework, EditorBackend, AssetDatabase | 에셋 탐색·검색·필터, 에셋 선택기, 종류별 동작 등록(열기·임포트·이름 바꾸기), thumbnail | — | ST8 |
 | `EditorViewport` | Editor | `UnrealEd`의 `FEditorViewportClient`·`SEditorViewport`, `ViewportInteraction` | EditorFramework, EditorBackend, UiRender, Renderer | viewport Element와 client, 편집 카메라, picking, gizmo, 편집용 그리기(격자·선택 외곽선) | World 편집 규칙(그것은 EditorBackend) | ST9 |
 | `LevelEditor` | Editor | `LevelEditor`, `SceneOutliner` | EditorFramework, EditorBackend, EditorViewport, Inspector | 주 편집 화면 구성, Outliner, 배치·복제·삭제, Tryout 도구 모음 | — | ST9 |
-| `GraphView` | Editor | `GraphEditor` | EditorFramework, NodeGraph, NodeGraphTools, SpatialIndex | 노드 그래프 편집 화면([노드 그래프](../NodeGraph/11-ModulesAndView.ko.md) 11절이 정함) | 도메인 모듈 의존 | NG5 |
+| `GraphView` | Editor | `GraphEditor` | EditorFramework, EditorBackend, NodeGraph, NodeGraphTools, SpatialIndex(NG6) | 노드 그래프 편집 화면([노드 그래프](../NodeGraph/11-ModulesAndView/11.1-Modules.ko.md) 11절이 정함) | 도메인 모듈 의존 | NG5 |
 | `Editor<종류>` | Editor | `MaterialEditor`, `UMGEditor`, `CurveEditor`, `Sequencer`, `StaticMeshEditor`, `Persona` 등 | EditorFramework + 필요한 부품 모듈 + 해당 도메인 | 에셋 종류 하나의 전용 편집 화면 | 다른 에셋 편집기 의존 | ST12 |
 | `RocksStrata` | Programs(실행 파일) | `Runtime/Launch`의 에디터 분기, `UnrealEditor.Target.cs` | Launch. 에디터 모듈은 호스트 모듈의 `DynamicModules`로(6.1절) | 부트 순서, 프로젝트 인자, 모듈 적재, 주 루프, 종료 | 편집 기능 구현 | ST3 |
 
@@ -41,7 +41,7 @@ Programs/RocksStrata              호스트 실행 파일: 부트, 모듈 적재
 - **빈 모듈을 미리 만들지 않는다.** 모듈은 실제 코드가 들어갈 때 만든다(STD8). 폴더 구조를 잡는 첫 작업(ST2·ST3)은 옮겨 올 코드가 있는 `ToolElements`와 셸이 들어갈 `EditorFramework`·`RocksStrata`부터다.
 - **`EditorBackend`는 UI 없이 돈다.** Ui*·UiRender·PlatformWindow·그래픽 backend 모듈(D3D11Graphics·D3D12Graphics·VulkanGraphics·OpenGLGraphics)을 의존 목록에 넣으면 정책 `editor-backend-headless`가 거부한다(ST4에서 추가). `Graphics`·`RenderBase`는 막지 않는다. `WorldIntegration`이 `RenderBase`를, `RenderBase`가 `Graphics`를 공개 의존으로 가져오기 때문이다(형식만 닿고 장치는 만들지 않는다). Tryout의 viewport 연결처럼 화면이 필요한 부분은 계약(interface)만 backend에 두고 구현은 `EditorViewport`·`LevelEditor`가 넣는다.
 - **모든 C++ 모듈은 진입점 소스가 있다.** `Private/<모듈>Module.cpp`의 `ROCKS_IMPLEMENT_MODULE`([모듈 로더](../ModuleLoader/README.ko.md)). 패널·메뉴·에셋 편집기 등록은 모듈 Startup에서 하고 Shutdown에서 소유자 단위로 푼다.
-- **에셋 편집기 모듈 이름**은 `Editor<종류>`다(STD16). 전체 계획 14절과 [노드 그래프](../NodeGraph/11-ModulesAndView.ko.md) 11절이 이미 `EditorMaterial`로 적었고, 엔진의 에디터 모듈이 `Editor` 접두로 모인다. 다만 UI Designer는 [전체 계획](../EngineImplementationPlan.ko.md) 21.3절 이름을 따라 `WidgetDesigner`로 한다. 게임·플러그인의 에디터 모듈은 `<이름>Editor`다(STD15).
+- **에셋 편집기 모듈 이름**은 `Editor<종류>`다(STD16). 전체 계획 14절과 [노드 그래프](../NodeGraph/11-ModulesAndView/11.1-Modules.ko.md) 11절이 이미 `EditorMaterial`로 적었고, 엔진의 에디터 모듈이 `Editor` 접두로 모인다. 다만 UI Designer는 [전체 계획](../EngineImplementationPlan.ko.md) 21.3절 이름을 따라 `WidgetDesigner`로 한다. 게임·플러그인의 에디터 모듈은 `<이름>Editor`다(STD15).
 - **화면 문자열은 지역화 규칙을 따른다.** 원문은 영어이고 `Localization`의 `Text`로 만든다. 문자열을 코드에 한국어로 박지 않는다(영어 메시지 정책이 Editor 그룹도 본다 — ST1a). 표·키 배치는 ST3c에서 정한다(SP-AP4).
 - **도메인 도구 모듈과의 관계.** 임포트·쿠킹·컴파일 같은 화면 없는 도구 로직은 지금처럼 Developer 그룹(`AssetDatabase`·`MeshTools`·`MaterialCompiler`·`NodeGraphTools` 등)에 둔다. Editor 모듈은 그 위에 화면과 Transaction 연결만 얹는다. Editor 모듈에 화면 없는 변환 로직이 쌓이면 Developer로 내린다.
 - **공개 헤더·이름 규칙**은 엔진 모듈과 같다(클래스 하나에 파일 하나, 범주 폴더, STL 금지, 영어 메시지, 리플렉션 안정 ID 등록).

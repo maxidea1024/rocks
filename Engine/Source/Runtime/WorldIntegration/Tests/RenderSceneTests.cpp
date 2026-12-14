@@ -259,21 +259,46 @@ TEST(WorldIntegration_RenderSceneWaitsForEngineDefault) {
 }
 
 // 카메라 칸만 채우는 view 공급 함수다(시간은 연결이 월드 시계로 미리 채운다).
-bool CameraOnlyView(void* user, World& world, render::ViewDesc& out) noexcept {
+uint32 CameraOnlyView(void* user, World& world, Span<render::ViewDesc> out) noexcept {
     (void)user;
     (void)world;
-    out.cameraLocation = Vec3d(0.0, 0.0, 100.0);
-    return true;
+    out[0].cameraLocation = Vec3d(0.0, 0.0, 100.0);
+    return 1;
+}
+
+// view 둘(41.6b절 RS14b — 같은 World의 viewport 둘)이다.
+uint32 TwoViews(void* user, World& world, Span<render::ViewDesc> out) noexcept {
+    (void)user;
+    (void)world;
+    out[0].id = render::ViewId{SlotHandle{0, 1}};
+    out[0].cameraLocation = Vec3d(0.0, 0.0, 100.0);
+    out[1].id = render::ViewId{SlotHandle{1, 1}};
+    out[1].cameraLocation = Vec3d(0.0, 0.0, 200.0);
+    return 2;
+}
+
+uint32 NoViews(void* user, World& world, Span<render::ViewDesc> out) noexcept {
+    (void)user;
+    (void)world;
+    (void)out;
+    return 0;
+}
+
+// 칸 수를 넘겨 돌려주는 계약 위반 공급 함수다.
+uint32 TooManyViews(void* user, World& world, Span<render::ViewDesc> out) noexcept {
+    (void)user;
+    (void)world;
+    return static_cast<uint32>(out.Size()) + 1;
 }
 
 // 시간을 고정하는 view 공급 함수다(시험·캡처가 덮어쓰는 경우).
 constexpr float PinnedViewTime = 42.0f;
 
-bool PinnedTimeView(void* user, World& world, render::ViewDesc& out) noexcept {
+uint32 PinnedTimeView(void* user, World& world, Span<render::ViewDesc> out) noexcept {
     (void)user;
     (void)world;
-    out.time = PinnedViewTime;
-    return true;
+    out[0].time = PinnedViewTime;
+    return 1;
 }
 
 constexpr double ViewTimeTolerance = 1e-5;
@@ -343,6 +368,46 @@ TEST(WorldIntegration_RenderSceneFillsViewTimeFromWorldClock) {
     REQUIRE(rig.connection->BuildFrame(rig.arena, &PinnedTimeView, nullptr, frame));
     REQUIRE(frame.packets[0].views.Size() == 1);
     CHECK(frame.packets[0].views[0].time == PinnedViewTime);
+    rig.connection->Commit(true);
+}
+
+// World당 view 목록(Docs/Design/Renderer 41.6b절 RS14b): view 둘은 순서대로 실리고 둘 다 월드
+// 시간을 받는다. 0개면 view가 없다. 칸 수를 넘기면 BuildFrame이 InvalidArgument이고, 다음 프레임은
+// 다시 만들어진다.
+TEST(WorldIntegration_RenderSceneViewListPerWorld) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    constexpr double Step = 1.0 / 60.0;
+    REQUIRE(rig.world->Tick(Step));
+
+    RenderSceneFrame frame;
+    rig.connection->Update();
+    REQUIRE(rig.connection->BuildFrame(rig.arena, &TwoViews, nullptr, frame));
+    REQUIRE(frame.packets.Size() == 1);
+    REQUIRE(frame.packets[0].views.Size() == 2);
+    CHECK((frame.packets[0].views[0].id == render::ViewId{SlotHandle{0, 1}}));
+    CHECK((frame.packets[0].views[1].id == render::ViewId{SlotHandle{1, 1}}));
+    CHECK(frame.packets[0].views[1].cameraLocation.z == 200.0);
+    CHECK(NearSeconds(frame.packets[0].views[1].time, rig.world->Clock().GameTimeSeconds()));
+    CHECK(NearSeconds(frame.packets[0].views[1].deltaTime, Step));
+    rig.connection->Commit(true);
+
+    (void)rig.arena.Reset();
+    rig.connection->Update();
+    REQUIRE(rig.connection->BuildFrame(rig.arena, &NoViews, nullptr, frame));
+    CHECK(frame.packets[0].views.IsEmpty());
+    rig.connection->Commit(true);
+
+    (void)rig.arena.Reset();
+    rig.connection->Update();
+    CHECK(rig.connection->BuildFrame(rig.arena, &TooManyViews, nullptr, frame).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(!rig.connection->IsBuildOpen());
+
+    (void)rig.arena.Reset();
+    rig.connection->Update();
+    REQUIRE(rig.connection->BuildFrame(rig.arena, &TwoViews, nullptr, frame));
+    CHECK(frame.packets[0].views.Size() == 2);
     rig.connection->Commit(true);
 }
 
@@ -608,12 +673,34 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
         HeightFogSettings settings = value.Settings();
         settings.fogMaxOpacity = 0.5f;
         settings.enableVolumetricFog = true;
+        // 볼륨 안개 값(Renderer 40.5a절 VF1): g는 ±0.99로 자르고, albedo는 sRGB decode, 발광은
+        // × 1e-4, 원평면 = 시작 + 거리, fade 역수다.
+        settings.volumetricFogScatteringDistribution = 1.5f;
+        settings.volumetricFogAlbedo = Color(128, 255, 0);
+        settings.volumetricFogEmissive = LinearColor(2.0f, 0.0f, 0.0f, 1.0f);
+        settings.volumetricFogExtinctionScale = 3.0f;
+        settings.volumetricFogStartDistance = 500.0f;
+        settings.volumetricFogDistance = 4000.0f;
+        settings.volumetricFogNearFadeInDistance = 200.0f;
+        settings.overrideLightColorsWithFogInscatteringColors = true;
         return value.SetSettings(settings).IsOk();
     }));
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.fogChanged);
     CHECK(Near(frame.packets[0].changes.fog.maxOpacity, 0.5));
     CHECK(frame.packets[0].changes.fog.volumetricFog);
+    const render::RenderHeightFogDesc& volumetric = frame.packets[0].changes.fog;
+    CHECK(Near(volumetric.volumetricFogScatteringDistribution, 0.99, 1.0e-6));
+    CHECK(
+        Near(volumetric.volumetricFogAlbedo.x, LinearColor::FromSRGB(Color(128, 0, 0)).r, 1.0e-6) &&
+        Near(volumetric.volumetricFogAlbedo.y, 1.0, 1.0e-6) &&
+        Near(volumetric.volumetricFogAlbedo.z, 0.0, 1.0e-6));
+    CHECK(Near(volumetric.volumetricFogEmissive.x, 2.0e-4, 1.0e-9));
+    CHECK(Near(volumetric.volumetricFogExtinctionScale, 3.0));
+    CHECK(Near(volumetric.volumetricFogDistance, 4500.0));
+    CHECK(Near(volumetric.volumetricFogStartDistance, 500.0));
+    CHECK(Near(volumetric.volumetricFogNearFadeInDistanceInv, 1.0 / 200.0, 1.0e-6));
+    CHECK(volumetric.overrideLightColorsWithFogInscatteringColors);
     rig.connection->Commit(true);
 
     REQUIRE(rig.world->DestroyComponent(fog));
@@ -1090,6 +1177,336 @@ TEST(WorldIntegration_RenderSceneSkyLightCubemap) {
     (void)logs.Pump();
     // 빈 cube·Flat·mip 없는 cube·Flat으로 되돌림이 하나씩이다.
     CHECK(warnings.count == 4);
+}
+
+// rect source texture(Renderer 32.14.5절 RS9e2c): 텍스처가 올라오는 동안 rect 추가를 미루고(적재
+// 중으로 센다), Ready인 Texture2D면 handle·GPU mip 수·논리 크기·swizzle·scale/offset을 싣는다.
+// Texture2D가 아닌 텍스처로 바꾸면 Warning 뒤 텍스처 없이 보내고, 옛 텍스처는 그 packet이
+// 받아들여진 뒤 lane 표지가 도달해야 놓는다. [0, 1] 밖 scale·offset은 setter가 거부한다.
+TEST(WorldIntegration_RenderSceneRectLightSourceTexture) {
+    // sink는 LogSystem보다 먼저 선언한다(LogSystem이 먼저 소멸해야 한다).
+    RenderSceneWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    FakeResources::Entry& flat = rig.resources.Ensure(FlatAsset);
+    flat.dimension = graphics::TextureDimension::Texture2D;
+    flat.textureWidth = 64;
+    flat.textureHeight = 32;
+    flat.textureSwizzle.alpha = graphics::SwizzleSource::One;
+    const ObjectHandle rect = rig.AddLight<RectLightComponent>();
+    REQUIRE(!rect.IsNull());
+    const auto setTexture = [&rig, rect](AssetId asset) noexcept {
+        return IsTrue(rig.world->With<RectLightComponent>(
+            rect, [&rig, asset](RectLightComponent& value) noexcept {
+                SoftObjectRef<Object> texture(rig.allocator);
+                return texture.TryAssign(asset, {}).IsOk() &&
+                       value.SetSourceTexture(texture).IsOk();
+            }));
+    };
+
+    REQUIRE(
+        IsTrue(rig.world->With<RectLightComponent>(rect, [](RectLightComponent& value) noexcept {
+            return !value.SetSourceTextureScale(Vec2{1.5f, 0.5f}).IsOk() &&
+                   !value.SetSourceTextureOffset(Vec2{0.5f, -0.25f}).IsOk() &&
+                   value.SetSourceTextureScale(Vec2{0.5f, 0.25f}).IsOk() &&
+                   value.SetSourceTextureOffset(Vec2{0.5f, 0.75f}).IsOk();
+        })));
+    REQUIRE(setTexture(FlatAsset));
+
+    // 올라오는 중: rect를 보내지 않고 적재 중으로 센다.
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightAdds.Size() == 0 &&
+          frame.packets[0].changes.pendingLoads == 1);
+    CHECK(rig.resources.Find(FlatAsset)->users == 1);
+    rig.connection->Commit(true);
+
+    flat.textureState = TextureRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& ready = frame.packets[0].changes;
+    REQUIRE(ready.lightAdds.Size() == 1);
+    CHECK(ready.pendingLoads == 0);
+    const render::RenderLightDesc& added = ready.lightAdds[0].desc;
+    CHECK(added.kind == render::RenderLightKind::Rect);
+    CHECK(added.rectSourceTexture.slot == rig.resources.TextureSlot(FlatAsset));
+    // GPU mip 수 = 쿠킹 mip 3 − 건너뛴 1이다.
+    CHECK(added.rectSourceTextureMips == 2);
+    CHECK(added.rectSourceTextureSize[0] == 64 && added.rectSourceTextureSize[1] == 32);
+    CHECK(added.rectSourceTextureSwizzle == flat.textureSwizzle);
+    CHECK(added.rectSourceTextureScaleOffset[0] == 0.5f &&
+          added.rectSourceTextureScaleOffset[1] == 0.25f &&
+          added.rectSourceTextureScaleOffset[2] == 0.5f &&
+          added.rectSourceTextureScaleOffset[3] == 0.75f);
+    rig.connection->Commit(true);
+    CHECK(rig.connection->LiveTextures() == 1);
+
+    // Texture2D가 아닌 텍스처: Warning 뒤 텍스처 없이 값을 바꾼다. 옛 텍스처는 그 packet 뒤
+    // 표지에서 놓인다.
+    rig.resources.Ensure(CubeAsset).textureState = TextureRenderState::Ready;
+    REQUIRE(setTexture(CubeAsset));
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.rectSourceTexture.IsNull());
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.rectSourceTextureMips == 0);
+    CHECK(warnings.count == 1 && rig.connection->PendingReleases() == 0);
+    rig.connection->Commit(true);
+    CHECK(rig.connection->PendingReleases() == 1 && rig.resources.Find(FlatAsset)->users == 1);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(FlatAsset)->users == 0 &&
+          rig.resources.Find(FlatAsset)->releases == 1);
+    rig.connection->Commit(true);
+
+    // 빼면 남은 텍스처 사용자도 놓는다.
+    REQUIRE(rig.world->DestroyComponent(rect));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightRemoves.Size() == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(CubeAsset)->users == 0 && rig.connection->LiveTextures() == 0);
+    rig.connection->Commit(true);
+    (void)logs.Pump();
+    CHECK(warnings.count == 1);
+}
+
+// IES light profile(Renderer 32.14.6절 RS9e3): profile이 올라오는 동안 광원 추가를 미루고(적재
+// 중으로 센다), Ready TextureLightProfile이면 handle·GPU mip 수를 싣고 그 밝기 값으로 색을
+// 계산한다(UE ComputeLightBrightness — useIesBrightness 끄면 multiplier만). TextureLightProfile이
+// 아닌 2D는 Warning 뒤 IES 없이 보내고, rect는 source texture와 IES를 함께 싣는다. 빼면 둘 다
+// 놓는다.
+TEST(WorldIntegration_RenderSceneLightIesProfile) {
+    // sink는 LogSystem보다 먼저 선언한다(LogSystem이 먼저 소멸해야 한다).
+    RenderSceneWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    FakeResources::Entry& profile = rig.resources.Ensure(ProfileAsset);
+    profile.dimension = graphics::TextureDimension::Texture2D;
+    profile.lightProfile = true;
+    profile.lightProfileBrightness = 300.0f;
+    profile.lightProfileTextureMultiplier = 1.0f;
+    FakeResources::Entry& second = rig.resources.Ensure(SecondProfileAsset);
+    second.dimension = graphics::TextureDimension::Texture2D;
+    second.textureState = TextureRenderState::Ready;
+    second.lightProfile = true;
+    second.lightProfileBrightness = 50.0f;
+    second.lightProfileTextureMultiplier = 0.5f;
+    FakeResources::Entry& flat = rig.resources.Ensure(FlatAsset);
+    flat.dimension = graphics::TextureDimension::Texture2D;
+    flat.textureState = TextureRenderState::Ready;
+
+    const ObjectHandle plain = rig.AddLight<PointLightComponent>();
+    const ObjectHandle shaped = rig.AddLight<PointLightComponent>();
+    REQUIRE(!plain.IsNull() && !shaped.IsNull());
+    const auto setProfile = [&rig](ObjectHandle light, AssetId asset) noexcept {
+        return IsTrue(
+            rig.world->With<LightComponent>(light, [&rig, asset](LightComponent& value) noexcept {
+                SoftObjectRef<Object> texture(rig.allocator);
+                return texture.TryAssign(asset, {}).IsOk() && value.SetIesTexture(texture).IsOk();
+            }));
+    };
+    REQUIRE(setProfile(shaped, ProfileAsset));
+
+    // 올라오는 중: IES 광원만 미룬다.
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.lightAdds[0].desc.iesTexture.IsNull());
+    const double plainRed = frame.packets[0].changes.lightAdds[0].desc.color.x;
+    CHECK(frame.packets[0].changes.pendingLoads == 1);
+    rig.connection->Commit(true);
+
+    // Ready: handle·mip, useIesBrightness가 꺼져 있으면 multiplier 1이라 색이 같다.
+    profile.textureState = TextureRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    const render::RenderLightDesc& added = frame.packets[0].changes.lightAdds[0].desc;
+    CHECK(added.iesTexture.slot == rig.resources.TextureSlot(ProfileAsset));
+    CHECK(added.iesTextureMips == 2);
+    CHECK(Near(added.color.x, plainRed, 1e-6 * plainRed));
+    rig.connection->Commit(true);
+
+    // profile 밝기를 쓰면 기본 밝기가 300(× 단위 변환 그대로)이다 — 기본 세기 대비 비율.
+    float intensity = 0.0f;
+    REQUIRE(IsTrue(rig.world->With<PointLightComponent>(
+        shaped, [&intensity](PointLightComponent& value) noexcept {
+            intensity = value.Intensity();
+            return value.SetUseIesBrightness(true).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(Near(frame.packets[0].changes.lightUpdates[0].desc.color.x,
+               plainRed * 300.0 / static_cast<double>(intensity), 1e-5 * plainRed));
+    rig.connection->Commit(true);
+
+    // TextureLightProfile이 아닌 2D: Warning 뒤 IES 없이(밝기도 IES 없음) 보낸다. 옛 profile은
+    // 받아들여진 뒤 표지에서 놓인다.
+    REQUIRE(setProfile(shaped, FlatAsset));
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.iesTexture.IsNull());
+    CHECK(Near(frame.packets[0].changes.lightUpdates[0].desc.color.x, plainRed, 1e-6 * plainRed));
+    CHECK(warnings.count == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(ProfileAsset)->users == 0 &&
+          rig.resources.Find(ProfileAsset)->releases == 1);
+    rig.connection->Commit(true);
+
+    // rect: source texture와 IES를 함께 싣는다(밝기 끔 — multiplier 0.5가 색을 반으로).
+    const ObjectHandle rect = rig.AddLight<RectLightComponent>();
+    const ObjectHandle plainRect = rig.AddLight<RectLightComponent>();
+    REQUIRE(!rect.IsNull() && !plainRect.IsNull());
+    REQUIRE(setProfile(rect, SecondProfileAsset));
+    REQUIRE(IsTrue(
+        rig.world->With<RectLightComponent>(rect, [&rig](RectLightComponent& value) noexcept {
+            SoftObjectRef<Object> texture(rig.allocator);
+            return texture.TryAssign(FlatAsset, {}).IsOk() &&
+                   value.SetSourceTexture(texture).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 2);
+    const render::RenderLightDesc* both = nullptr;
+    const render::RenderLightDesc* none = nullptr;
+    for (const render::RenderLightAdd& entry : frame.packets[0].changes.lightAdds) {
+        (entry.desc.iesTexture.IsNull() ? none : both) = &entry.desc;
+    }
+
+    REQUIRE(both != nullptr && none != nullptr);
+    CHECK(both->iesTexture.slot == rig.resources.TextureSlot(SecondProfileAsset));
+    CHECK(both->rectSourceTexture.slot == rig.resources.TextureSlot(FlatAsset));
+    CHECK(Near(both->color.x, 0.5 * none->color.x, 1e-6 * none->color.x));
+    rig.connection->Commit(true);
+
+    // 빼면 남은 텍스처 사용자도 놓는다.
+    REQUIRE(rig.world->DestroyComponent(rect));
+    REQUIRE(rig.world->DestroyComponent(shaped));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightRemoves.Size() == 2);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(SecondProfileAsset)->users == 0 &&
+          rig.resources.Find(FlatAsset)->users == 0 && rig.connection->LiveTextures() == 0);
+    rig.connection->Commit(true);
+    (void)logs.Pump();
+    CHECK(warnings.count == 1);
+}
+
+// 광원 함수(Renderer 32.14.7절 RS9e4): 머티리얼이 올라오는 동안 광원 추가를 미루고(적재 중으로
+// 센다), Ready면 렌더러 id와 축척·fade·끈 밝기·rect cone tan을 싣는다. 실패한 머티리얼은 Warning
+// 뒤 광원 함수 없이 보내고, 옛 머티리얼은 받아들여진 뒤 놓으며, 빼면 남은 사용자도 놓는다.
+TEST(WorldIntegration_RenderSceneLightFunction) {
+    // sink는 LogSystem보다 먼저 선언한다(LogSystem이 먼저 소멸해야 한다).
+    RenderSceneWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    FakeResources::Entry& function = rig.resources.Ensure(LightFunctionAsset);
+    FakeResources::Entry& broken = rig.resources.Ensure(BrokenLightFunctionAsset);
+    broken.state = MaterialRenderState::Failed;
+
+    const ObjectHandle plain = rig.AddLight<SpotLightComponent>();
+    const ObjectHandle rect = rig.AddLight<RectLightComponent>();
+    REQUIRE(!plain.IsNull() && !rect.IsNull());
+    const auto setFunction = [&rig](ObjectHandle light, AssetId asset) noexcept {
+        return IsTrue(
+            rig.world->With<LightComponent>(light, [&rig, asset](LightComponent& value) noexcept {
+                SoftObjectRef<Object> material(rig.allocator);
+                return material.TryAssign(asset, {}).IsOk() &&
+                       value.SetLightFunctionMaterial(material).IsOk();
+            }));
+    };
+    REQUIRE(setFunction(rect, LightFunctionAsset));
+    REQUIRE(
+        IsTrue(rig.world->With<RectLightComponent>(rect, [](RectLightComponent& value) noexcept {
+            return value.SetLightFunctionConeAngle(45.0f).IsOk() &&
+                   value.SetLightFunctionScale(Vec3d(100.0, 200.0, 300.0)).IsOk() &&
+                   value.SetLightFunctionFadeDistance(5000.0f).IsOk() &&
+                   value.SetDisabledBrightness(0.25f).IsOk();
+        })));
+
+    // 올라오는 중: 광원 함수 광원만 미룬다.
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    const render::RenderLightDesc& spot = frame.packets[0].changes.lightAdds[0].desc;
+    CHECK(spot.kind == render::RenderLightKind::Spot);
+    CHECK(spot.lightFunctionMaterial.IsNull());
+    CHECK(spot.lightFunctionScale == Vec3d(1024.0, 1024.0, 1024.0));
+    CHECK(spot.lightFunctionFadeDistance == 100000.0f);
+    CHECK(spot.lightFunctionDisabledBrightness == 0.5f);
+    CHECK(spot.lightFunctionConeTan == 0.0f);
+    CHECK(frame.packets[0].changes.pendingLoads == 1);
+    rig.connection->Commit(true);
+
+    // Ready: 렌더러 id·값을 싣는다.
+    function.state = MaterialRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    const render::RenderLightDesc& added = frame.packets[0].changes.lightAdds[0].desc;
+    CHECK(!added.lightFunctionMaterial.IsNull());
+    CHECK(added.lightFunctionScale == Vec3d(100.0, 200.0, 300.0));
+    CHECK(added.lightFunctionFadeDistance == 5000.0f);
+    CHECK(added.lightFunctionDisabledBrightness == 0.25f);
+    CHECK(Near(static_cast<double>(added.lightFunctionConeTan), 1.0, 1e-6));
+    CHECK(frame.packets[0].changes.pendingLoads == 0);
+    rig.connection->Commit(true);
+
+    // 실패한 머티리얼: Warning 한 번 뒤 광원 함수 없이 보낸다. 옛 머티리얼은 받아들여진 뒤 놓인다.
+    REQUIRE(setFunction(rect, BrokenLightFunctionAsset));
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.lightFunctionMaterial.IsNull());
+    CHECK(warnings.count == 1);
+    rig.connection->Commit(true);
+    // 사용자가 0이 된 머티리얼은 다음 packet이 렌더러 제거를 싣고, 그 표지 뒤에 놓인다.
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialRemoves.Size() == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(LightFunctionAsset)->users == 0 &&
+          rig.resources.Find(LightFunctionAsset)->releases == 1);
+    rig.connection->Commit(true);
+
+    // 빼면 남은 머티리얼 사용자도 놓는다.
+    REQUIRE(rig.world->DestroyComponent(rect));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightRemoves.Size() == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(BrokenLightFunctionAsset)->users == 0);
+    rig.connection->Commit(true);
+    (void)logs.Pump();
+    CHECK(warnings.count == 1);
 }
 
 // 지정 cube 반사 capture(Renderer 30.3절 RS7b5a): 텍스처가 올라오는 동안 추가를 미루고(적재 중으로

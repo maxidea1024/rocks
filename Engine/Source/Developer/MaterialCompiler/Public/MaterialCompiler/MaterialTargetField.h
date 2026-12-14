@@ -30,7 +30,10 @@ enum class MaterialTargetField : uint8 {
     // Eye 홍채 법선이다(Renderer 32.10.4절 RS9b5b — Eye를 내는 번역만 읽는다).
     IrisNormal = 17,
     // 형식의 dual-source 블렌드다(Renderer 32.12절 RS9d2 — ThinTranslucent를 내는 번역만 읽는다).
-    DualSourceBlending = 18
+    DualSourceBlending = 18,
+    // Forward+ screen-space 반사다(Renderer 34.2절 RS10d — Surface 불투명·masked, fully rough가
+    // 아니고 Unlit 밖 모델을 내는 번역만 읽는다).
+    ForwardScreenSpaceReflections = 19
 };
 
 // 항목 비트 집합이다(비트 i = 항목 i).

@@ -5,6 +5,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
@@ -252,7 +253,9 @@ TEST(LightGrid_PackForwardLightData) {
     CHECK(data[3].x == desc.cosOuterCone && data[3].y == 10.0f && data[3].z == 3.0f &&
           data[3].w == 1.0f);
     CHECK(data[4].w == 2.0f);
-    CHECK(data[5].x == 0.5f && data[5].y == 0.25f && data[5].z == 0.0f && data[5].w == 0.0f);
+    // w는 rect atlas 최대 mip — 기본은 무효 mip(32.14.5절 RS9e2c)이다.
+    CHECK(data[5].x == 0.5f && data[5].y == 0.25f && data[5].z == 0.0f &&
+          data[5].w == render::RectLightAtlasInvalidMip);
     // 그림자 표지(30.4절 개정 121 — 그림자 없는 광원만 Deferred 직접광에 화면 AO)다.
     // 투과 표지(32.6.19절)는 그림자 광원에서만 켠다.
     desc.transmission = true;
@@ -261,7 +264,8 @@ TEST(LightGrid_PackForwardLightData) {
     desc.castShadows = true;
     desc.transmission = false;
     render::PackForwardLightData(desc, Vec3d(1000.0, 0.0, 0.0), data);
-    CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows) && data[5].w == 0.0f);
+    CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows) &&
+          data[5].w == render::RectLightAtlasInvalidMip);
     desc.transmission = true;
     render::PackForwardLightData(desc, Vec3d(1000.0, 0.0, 0.0), data);
     CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows |
@@ -273,6 +277,33 @@ TEST(LightGrid_PackForwardLightData) {
     render::PackForwardLightData(sun, Vec3d(), data);
     CHECK(data[0].w == 0.0f);
     CHECK(data[2].w == static_cast<float>(render::ForwardLightChannelScale));
+
+    // 9: contact shadow(34.2절 RS10e1 — UE LightRendering.cpp:671–688·1492–1499): 길이(WS면 음수),
+    // 시전·비시전 세기, 평가 대상(directional·동적 그림자·원본 길이 > 0). 설정을 끄면 길이 0·세기
+    // 1·0이고 평가 대상은 그대로다.
+    sun.contactShadowLength = 0.05f;
+    sun.contactShadowCastingIntensity = 0.75f;
+    sun.contactShadowNonCastingIntensity = 0.25f;
+    render::PackForwardLightData(sun, Vec3d(), data);
+    CHECK(data[9].x == 0.05f && data[9].y == 0.75f && data[9].z == 0.25f && data[9].w == 1.0f);
+    sun.contactShadowLengthInWorldSpace = true;
+    render::PackForwardLightData(sun, Vec3d(), data);
+    CHECK(data[9].x == -0.05f);
+    render::PackForwardLightData(sun, Vec3d(), data, false);
+    CHECK(data[9].x == 0.0f && data[9].y == 1.0f && data[9].z == 0.0f && data[9].w == 1.0f);
+
+    RenderLightDesc point;
+    point.kind = RenderLightKind::Point;
+    point.attenuationRadius = 100.0f;
+    render::PackForwardLightData(point, Vec3d(), data);
+    CHECK(data[9].x == 0.0f && data[9].y == 1.0f && data[9].z == 0.0f && data[9].w == 0.0f);
+    CHECK(!render::ContactShadowEligible(point));
+    point.castShadows = true;
+    CHECK(render::ContactShadowEligible(point));
+    point.castShadows = false;
+    point.contactShadowLength = 0.1f;
+    render::PackForwardLightData(point, Vec3d(), data, false);
+    CHECK(data[9].x == 0.0f && data[9].w == 1.0f);
 }
 
 // 장면 광원 표와 가시 목록을 만든다.

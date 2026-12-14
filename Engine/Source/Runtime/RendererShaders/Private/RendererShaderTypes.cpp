@@ -23,6 +23,12 @@ constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
+constexpr char ScreenSpaceReflectionsSource[] =
+    "/Engine/Private/Deferred/ScreenSpaceReflections.rsf";
+constexpr char ScreenSpaceReflectionsTemporalSource[] =
+    "/Engine/Private/Deferred/ScreenSpaceReflectionsTemporal.rsf";
+constexpr char RectLightAtlasSource[] = "/Engine/Private/Lighting/RectLightAtlas.rsf";
+constexpr char LightProfileAtlasSource[] = "/Engine/Private/Lighting/LightProfileAtlas.rsf";
 constexpr char SingleLayerWaterCompositeSource[] =
     "/Engine/Private/Deferred/SingleLayerWaterComposite.rsf";
 constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
@@ -48,11 +54,20 @@ constexpr char SceneColorCopySource[] = "/Engine/Private/Translucency/SceneColor
 constexpr char TranslucencyComposeSource[] = "/Engine/Private/Translucency/TranslucencyCompose.rsf";
 constexpr char DeferredDecalVertexSource[] = "/Engine/Private/Decal/DeferredDecalVertex.rsf";
 constexpr char DeferredDecalGBufferSource[] = "/Engine/Private/Decal/DeferredDecalGBuffer.rsf";
+constexpr char LightFunctionAtlasRenderSource[] =
+    "/Engine/Private/Lighting/LightFunctionAtlasRender.rsf";
 constexpr char DBufferDecalSource[] = "/Engine/Private/Decal/DBufferDecal.rsf";
 constexpr char DeferredDecalEmissiveSource[] = "/Engine/Private/Decal/DeferredDecalEmissive.rsf";
 constexpr char DeferredDecalAmbientOcclusionSource[] =
     "/Engine/Private/Decal/DeferredDecalAmbientOcclusion.rsf";
 constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
+constexpr char VoxelizeSource[] = "/Engine/Private/VoxelConeTracing/Voxelize.rsf";
+constexpr char VoxelizeMaterialSource[] = "/Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf";
+constexpr char VoxelGatherMaterialSource[] =
+    "/Engine/Private/VoxelConeTracing/VoxelGatherMaterial.rsf";
+constexpr char VoxelInjectLightSource[] = "/Engine/Private/VoxelConeTracing/VoxelInjectLight.rsf";
+constexpr char VoxelAmbientOcclusionSource[] =
+    "/Engine/Private/VoxelConeTracing/VoxelAmbientOcclusion.rsf";
 constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rsf";
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
 constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogram.rsf";
@@ -82,6 +97,15 @@ constexpr char InstanceListWriteSource[] = "/Engine/Private/Scene/InstanceListWr
 constexpr char IndirectArgsBuildSource[] = "/Engine/Private/Scene/IndirectArgsBuild.rsf";
 constexpr char StaticMeshVertexInputSource[] =
     "/Engine/Private/VertexInput/StaticMeshVertexInput.rsh";
+constexpr char SkinnedMeshVertexInputSource[] =
+    "/Engine/Private/VertexInput/SkinnedMeshVertexInput.rsh";
+constexpr char SkinnedMeshMorphVertexInputSource[] =
+    "/Engine/Private/VertexInput/SkinnedMeshMorphVertexInput.rsh";
+constexpr char MorphGatherSource[] = "/Engine/Private/Skinning/MorphGather.rsf";
+constexpr char VolumetricFogSource[] = "/Engine/Private/Fog/VolumetricFog.rsf";
+constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
+constexpr char SimpleElementCompositeSource[] =
+    "/Engine/Private/Utility/SimpleElementComposite.rsf";
 
 // traits 바이트의 고정 부분을 할당 없이 읽는다(머티리얼 MSR20 — 조합마다 불린다, 21.4절). 묶음
 // 원천(MaterialCook)이 묶음을 넣기 전에 traits를 읽기로 검사하므로(MaterialShaderBundle.traits
@@ -102,17 +126,20 @@ bool ReadTraits(Span<const uint8> bytes, material::MaterialShaderTraitsFixed& tr
     return true;
 }
 
-bool IsStaticMesh(shader::VertexInputTypeId vertexInputType) noexcept {
-    return vertexInputType == StaticMeshVertexInputName.hash;
+// 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절 RS12c)인가다.
+bool IsMeshVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
+    return vertexInputType == StaticMeshVertexInputName.hash ||
+           vertexInputType == SkinnedMeshVertexInputName.hash ||
+           vertexInputType == SkinnedMeshMorphVertexInputName.hash;
 }
 
-// 머티리얼 pass 타입의 공통 거르기: 정점 입력 StaticMesh·지원 머티리얼, 그리고 pass 조건. 렌더 경로
+// 머티리얼 pass 타입의 공통 거르기: 메시 정점 입력·지원 머티리얼, 그리고 pass 조건. 렌더 경로
 // 조건은 desc의 renderPaths다(열거가 거르기 전에 본다 — ShaderTypeAvailableInFormat).
 template <bool (*PassCondition)(const material::MaterialShaderTraitsFixed&)>
 bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
                                shader::VertexInputTypeId vertexInputType, uint32,
                                const shader::ShaderFormatFacts& format) noexcept {
-    if (!IsStaticMesh(vertexInputType)) {
+    if (!IsMeshVertexInput(vertexInputType)) {
         return false;
     }
 
@@ -166,10 +193,10 @@ bool GBufferPassShouldCompile(Span<const uint8> traitsBytes,
     return ReadTraits(traitsBytes, traits) && GBufferPassFitsFormat(traits, format);
 }
 
-// 엔진 타입의 거르기: 정점 입력 StaticMesh만.
-bool StaticMeshOnly(shader::VertexInputTypeId vertexInputType, uint32,
-                    const shader::ShaderFormatFacts&) noexcept {
-    return IsStaticMesh(vertexInputType);
+// 엔진 메시 타입의 거르기: 메시 정점 입력(StaticMesh·SkinnedMesh·SkinnedMeshMorph)만.
+bool MeshVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
+                         const shader::ShaderFormatFacts&) noexcept {
+    return IsMeshVertexInput(vertexInputType);
 }
 
 constexpr shader::ShaderParameterLayout MeshPassLayouts[] = {
@@ -177,7 +204,8 @@ constexpr shader::ShaderParameterLayout MeshPassLayouts[] = {
     shader::ShaderParameterLayoutOf<SceneConstants>(),
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
-    shader::ShaderParameterLayoutOf<SkyLightConstants>()};
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>()};
 
 // renderPaths는 ShaderRenderPathBits(0 — 두 경로가 같이 쓰는 depth pass)다.
 constexpr shader::ShaderTypeDesc
@@ -197,7 +225,7 @@ constexpr shader::ShaderTypeDesc MakeEngineMeshPass(shader::ShaderTypeName name,
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(name, source, entry, stage, shader::ShaderTypeOwner::Engine);
     desc.flags = shader::ShaderTypeVertexInputAxis;
-    desc.shouldCompile = &StaticMeshOnly;
+    desc.shouldCompile = &MeshVertexInputOnly;
     desc.parameterLayouts = MeshPassLayouts;
     return desc;
 }
@@ -261,6 +289,29 @@ constexpr shader::ShaderTypeDesc ShadowDepthVertexDesc =
     ShadowMaterialPass(ShadowDepthVertexType, "ShadowDepthVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc ShadowDepthPixelDesc =
     ShadowMaterialPass(ShadowDepthPixelType, "ShadowDepthPixel", shader::ShaderStagePixel);
+// VoxelConeTracing 재질 voxel화 타입(36.4b절 VC4a): 메시 pass 파라미터 넷 + VoxelMaterial이다.
+// 불투명· 마스크 Surface 머티리얼(기본 머티리얼 포함)이 컴파일한다.
+constexpr shader::ShaderParameterLayout VoxelMaterialPassLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelMaterialConstants>()};
+
+constexpr shader::ShaderTypeDesc VoxelMaterialPass(shader::ShaderTypeName name, StringView entry,
+                                                   uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, VoxelizeMaterialSource, entry, stage,
+                         &MaterialPassShouldCompile<&OpaquePassNeeded>, 0);
+    desc.parameterLayouts = VoxelMaterialPassLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelMaterialVertexDesc =
+    VoxelMaterialPass(VoxelMaterialVertexType, "VoxelMaterialVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc VoxelMaterialPixelDesc =
+    VoxelMaterialPass(VoxelMaterialPixelType, "VoxelMaterialPixel", shader::ShaderStagePixel);
+
 constexpr shader::ShaderTypeDesc ShadowDepthPositionOnlyVertexDesc = ShadowEnginePass(
     ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc ShadowDepthLinearPixelDesc = ShadowEnginePass(
@@ -354,6 +405,82 @@ constexpr shader::ShaderTypeDesc InstanceListWriteComputeDesc = MakeInstanceComp
 constexpr shader::ShaderTypeDesc IndirectArgsBuildComputeDesc = MakeInstanceCompute(
     IndirectArgsBuildComputeType, IndirectArgsBuildSource, "IndirectArgsBuildCompute", false);
 
+// morph gather CS다(38.5c절 RS12c — 퍼뮤테이션 없음, 모든 형식).
+constexpr shader::ShaderParameterLayout MorphGatherLayouts[] = {
+    shader::ShaderParameterLayoutOf<MorphGatherConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeMorphGatherCompute() noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(MorphGatherComputeType, MorphGatherSource, "MorphGatherCompute",
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = MorphGatherLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MorphGatherComputeDesc = MakeMorphGatherCompute();
+
+// 볼륨 안개 CS 셋(40.5b절 VF2 — 퍼뮤테이션 없음, 모든 경로)이다.
+constexpr shader::ShaderParameterLayout VolumetricFogLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricFogParameters>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeVolumetricFogCompute(shader::ShaderTypeName name) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, VolumetricFogSource, name.name, shader::ShaderStageCompute,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VolumetricFogLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VolumetricFogConservativeDepthComputeDesc =
+    MakeVolumetricFogCompute(VolumetricFogConservativeDepthComputeType);
+constexpr shader::ShaderTypeDesc VolumetricFogMaterialSetupComputeDesc =
+    MakeVolumetricFogCompute(VolumetricFogMaterialSetupComputeType);
+constexpr shader::ShaderTypeDesc VolumetricFogLightScatteringComputeDesc =
+    MakeVolumetricFogCompute(VolumetricFogLightScatteringComputeType);
+constexpr shader::ShaderTypeDesc VolumetricFogFinalIntegrationComputeDesc =
+    MakeVolumetricFogCompute(VolumetricFogFinalIntegrationComputeType);
+
+// 단순 요소 VS·PS다(39.5a절 RS13a — 모든 경로, PS는 출력 부호화·sprite 텍스처 Bool 차원 — 39.5c절
+// RS13c).
+constexpr shader::ShaderPermutationDimension SimpleElementDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_LINEAR_OUTPUT"),
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_TEXTURED")};
+
+constexpr shader::ShaderTypeDesc SimpleElementVertexDesc =
+    shader::MakeShaderTypeDesc(SimpleElementVertexType, SimpleElementSource, "SimpleElementVertex",
+                               shader::ShaderStageVertex, shader::ShaderTypeOwner::Engine);
+
+constexpr shader::ShaderTypeDesc MakeSimpleElementPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SimpleElementPixelType, SimpleElementSource, "SimpleElementPixel", shader::ShaderStagePixel,
+        shader::ShaderTypeOwner::Engine);
+    desc.permutation.dimensions = SimpleElementDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SimpleElementPixelDesc = MakeSimpleElementPixel();
+
+// 단순 요소 합성 PS다(39.5b절 RS13b — 모든 경로, sprite 텍스처 Bool 차원 — 39.5c절 RS13c).
+constexpr shader::ShaderParameterLayout SimpleElementCompositeLayouts[] = {
+    shader::ShaderParameterLayoutOf<SimpleElementCompositeConstants>()};
+constexpr shader::ShaderPermutationDimension SimpleElementCompositeDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_TEXTURED")};
+
+constexpr shader::ShaderTypeDesc MakeSimpleElementCompositePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SimpleElementCompositePixelType, SimpleElementCompositeSource,
+        "SimpleElementCompositePixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SimpleElementCompositeLayouts;
+    desc.permutation.dimensions = SimpleElementCompositeDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SimpleElementCompositePixelDesc =
+    MakeSimpleElementCompositePixel();
+
 // Deferred 조명 PS다(25.4절 RS2b — 정점 입력 축 없음, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -366,17 +493,129 @@ constexpr shader::ShaderPermutationDimension DeferredLightingDimensions[] = {
     shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL"),
     shader::ShaderPermutationDimension::Bool("IRIS_NORMAL")};
 
-constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
-    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
-        DeferredLightingPixelType, DeferredLightingSource, "DeferredLightingPixel",
-        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel(shader::ShaderTypeName name) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, DeferredLightingSource, name.name,
+                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
     desc.renderPaths = shader::ShaderRenderPathDeferred;
     desc.parameterLayouts = DeferredLightingLayouts;
     desc.permutation.dimensions = DeferredLightingDimensions;
     return desc;
 }
 
-constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc = MakeDeferredLightingPixel();
+constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc =
+    MakeDeferredLightingPixel(DeferredLightingPixelType);
+// screen-space 반사 PS(34.2절 RS10b — Deferred만, 품질 퍼뮤테이션 1–4)다.
+constexpr shader::ShaderParameterLayout ScreenSpaceReflectionLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<ScreenSpaceReflectionConstants>(),
+    shader::ShaderParameterLayoutOf<ScreenSpaceReflectionParameters>()};
+constexpr shader::ShaderPermutationDimension ScreenSpaceReflectionDimensions[] = {
+    shader::ShaderPermutationDimension::IntRange("SSR_QUALITY", 1, 4)};
+
+constexpr shader::ShaderTypeDesc MakeScreenSpaceReflectionsPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        ScreenSpaceReflectionsPixelType, ScreenSpaceReflectionsSource,
+        "ScreenSpaceReflectionsPixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = ScreenSpaceReflectionLayouts;
+    desc.permutation.dimensions = ScreenSpaceReflectionDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc ScreenSpaceReflectionsPixelDesc =
+    MakeScreenSpaceReflectionsPixel();
+// SSR 시간 필터 PS(34.2절 RS10c — Deferred만, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout ScreenSpaceReflectionTemporalLayouts[] = {
+    shader::ShaderParameterLayoutOf<ScreenSpaceReflectionTemporalConstants>(),
+    shader::ShaderParameterLayoutOf<ScreenSpaceReflectionTemporalParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeScreenSpaceReflectionsTemporalPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        ScreenSpaceReflectionsTemporalPixelType, ScreenSpaceReflectionsTemporalSource,
+        "ScreenSpaceReflectionsTemporalPixel", shader::ShaderStagePixel,
+        shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = ScreenSpaceReflectionTemporalLayouts;
+    return desc;
+}
+
+// VoxelConeTracing voxel화 CS 둘(36.2절 VC2b — 퍼뮤테이션 없음, 모든 형식)이다.
+constexpr shader::ShaderParameterLayout VoxelizeLayouts[] = {
+    shader::ShaderParameterLayoutOf<VoxelizeConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelizeParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeVoxelizeCompute(shader::ShaderTypeName name,
+                                                     StringView entry) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, VoxelizeSource, entry, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VoxelizeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelClearBrickComputeDesc =
+    MakeVoxelizeCompute(VoxelClearBrickComputeType, "VoxelClearBrickCompute");
+constexpr shader::ShaderTypeDesc VoxelizeOpacityComputeDesc =
+    MakeVoxelizeCompute(VoxelizeOpacityComputeType, "VoxelizeOpacityCompute");
+
+// VoxelConeTracing voxel AO CS(36.4a절 VC3b — 퍼뮤테이션 없음, 모든 형식)다.
+constexpr shader::ShaderParameterLayout VoxelAmbientOcclusionLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelAmbientOcclusionConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelAmbientOcclusionParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeVoxelAmbientOcclusionCompute() noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(VoxelAmbientOcclusionComputeType, VoxelAmbientOcclusionSource,
+                                   "VoxelAmbientOcclusionCompute", shader::ShaderStageCompute,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VoxelAmbientOcclusionLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelAmbientOcclusionComputeDesc =
+    MakeVoxelAmbientOcclusionCompute();
+
+// 재질 모으기 CS(36.4b절 VC4a — 퍼뮤테이션 없음, 모든 형식)다.
+constexpr shader::ShaderParameterLayout VoxelGatherMaterialLayouts[] = {
+    shader::ShaderParameterLayoutOf<VoxelGatherConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelGatherParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeVoxelGatherMaterialCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        VoxelGatherMaterialComputeType, VoxelGatherMaterialSource, "VoxelGatherMaterialCompute",
+        shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VoxelGatherMaterialLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelGatherMaterialComputeDesc = MakeVoxelGatherMaterialCompute();
+
+// 직접광 주입 CS(36.4b절 VC4b — 퍼뮤테이션 없음, 모든 형식)다.
+constexpr shader::ShaderParameterLayout VoxelInjectLightLayouts[] = {
+    shader::ShaderParameterLayoutOf<VoxelInjectConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelInjectParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeVoxelInjectLightCompute(shader::ShaderTypeName name,
+                                                             StringView entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, VoxelInjectLightSource, entry, shader::ShaderStageCompute,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VoxelInjectLightLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelInjectLightComputeDesc =
+    MakeVoxelInjectLightCompute(VoxelInjectLightComputeType, "VoxelInjectLightCompute");
+constexpr shader::ShaderTypeDesc VoxelBounceComputeDesc =
+    MakeVoxelInjectLightCompute(VoxelBounceComputeType, "VoxelBounceCompute");
+
+constexpr shader::ShaderTypeDesc ScreenSpaceReflectionsTemporalPixelDesc =
+    MakeScreenSpaceReflectionsTemporalPixel();
+
+// 반사 합성 PS(34.2절 RS10a — 같은 원문·파라미터·퍼뮤테이션)다.
+constexpr shader::ShaderTypeDesc ReflectionEnvironmentPixelDesc =
+    MakeDeferredLightingPixel(ReflectionEnvironmentPixelType);
 
 // 물 반사 합성 PS(32.13절 RS9d3c — Deferred 경로만)다.
 constexpr shader::ShaderParameterLayout SingleLayerWaterCompositeLayouts[] = {
@@ -396,6 +635,40 @@ constexpr shader::ShaderTypeDesc MakeSingleLayerWaterCompositePixel() noexcept {
 
 constexpr shader::ShaderTypeDesc SingleLayerWaterCompositePixelDesc =
     MakeSingleLayerWaterCompositePixel();
+
+// rect light atlas 채우기·필터 PS(32.14.5절 RS9e2c — 두 경로, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout RectLightAtlasLayouts[] = {
+    shader::ShaderParameterLayoutOf<RectLightAtlasConstants>(),
+    shader::ShaderParameterLayoutOf<RectLightAtlasParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeRectLightAtlasPixel(shader::ShaderTypeName name,
+                                                         const char* entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, RectLightAtlasSource, entry, shader::ShaderStagePixel,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = RectLightAtlasLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RectLightAtlasFillPixelDesc =
+    MakeRectLightAtlasPixel(RectLightAtlasFillPixelType, "RectLightAtlasFillPixel");
+constexpr shader::ShaderTypeDesc RectLightAtlasFilterPixelDesc =
+    MakeRectLightAtlasPixel(RectLightAtlasFilterPixelType, "RectLightAtlasFilterPixel");
+
+// 광원 profile atlas 채우기 PS(32.14.6절 RS9e3 — 두 경로, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout LightProfileAtlasLayouts[] = {
+    shader::ShaderParameterLayoutOf<LightProfileAtlasConstants>(),
+    shader::ShaderParameterLayoutOf<LightProfileAtlasParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeLightProfileAtlasPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        LightProfileAtlasFillPixelType, LightProfileAtlasSource, "LightProfileAtlasFillPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = LightProfileAtlasLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LightProfileAtlasFillPixelDesc = MakeLightProfileAtlasPixel();
 
 // SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b·32.8.5절 RS9b3c — 정점 입력 축·퍼뮤테이션 없음,
 // 모드는 draw 상수, 렌더 경로 Deferred일 때만).
@@ -677,6 +950,38 @@ constexpr shader::ShaderTypeDesc DeferredDecalAmbientOcclusionPixelDesc = MakeDe
     DeferredDecalAmbientOcclusionPixelType, DeferredDecalAmbientOcclusionSource,
     &DecalPassShouldCompile<&DecalAmbientOcclusionPassNeeded>, shader::ShaderRenderPathDeferred);
 
+// 광원 함수 atlas slot PS(32.14.7절 RS9e4)다: LightFunction 영역 전용 머티리얼 타입(정점 입력 축
+// 없음, 경로 무관), 파라미터는 메시 pass 넷(머티리얼 공급이 GPU Scene 읽기를 include한다)이다.
+constexpr shader::ShaderParameterLayout LightFunctionAtlasLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>()};
+
+// 광원 함수 atlas PS 거르기: 형식 등급이 맞는 atlas 호환 LightFunction 머티리얼이다.
+bool LightFunctionAtlasPassShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId,
+                                         uint32, const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    if (!ReadTraits(traitsBytes, traits) || !LightFunctionAtlasPassNeeded(traits)) {
+        return false;
+    }
+
+    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
+           static_cast<uint8>(traits.minimumTier);
+}
+
+constexpr shader::ShaderTypeDesc MakeLightFunctionAtlasPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        LightFunctionAtlasPixelType, LightFunctionAtlasRenderSource, "LightFunctionAtlasPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &LightFunctionAtlasPassShouldCompile;
+    desc.parameterLayouts = LightFunctionAtlasLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LightFunctionAtlasPixelDesc = MakeLightFunctionAtlasPixel();
+
 // 굴절 적용 PS(28.4절 — 정점 입력 축 없음, 두 렌더 경로)다.
 constexpr shader::ShaderParameterLayout DistortionApplyLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -952,7 +1257,21 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridScanAddComputeDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
+                                                   &ReflectionEnvironmentPixelDesc,
+                                                   &ScreenSpaceReflectionsPixelDesc,
+                                                   &ScreenSpaceReflectionsTemporalPixelDesc,
+                                                   &VoxelClearBrickComputeDesc,
+                                                   &VoxelizeOpacityComputeDesc,
+                                                   &VoxelAmbientOcclusionComputeDesc,
+                                                   &VoxelGatherMaterialComputeDesc,
+                                                   &VoxelInjectLightComputeDesc,
+                                                   &VoxelBounceComputeDesc,
+                                                   &VoxelMaterialVertexDesc,
+                                                   &VoxelMaterialPixelDesc,
                                                    &SingleLayerWaterCompositePixelDesc,
+                                                   &RectLightAtlasFillPixelDesc,
+                                                   &RectLightAtlasFilterPixelDesc,
+                                                   &LightProfileAtlasFillPixelDesc,
                                                    &SubsurfaceRecombinePixelDesc,
                                                    &SubsurfaceTileMarkComputeDesc,
                                                    &SubsurfaceTileListComputeDesc,
@@ -987,6 +1306,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DBufferDecalPixelDesc,
                                                    &DeferredDecalEmissivePixelDesc,
                                                    &DeferredDecalAmbientOcclusionPixelDesc,
+                                                   &LightFunctionAtlasPixelDesc,
                                                    &SkyTransmittanceLutComputeDesc,
                                                    &SkyMultiScatteringLutComputeDesc,
                                                    &SkyViewLutComputeDesc,
@@ -1023,10 +1343,24 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &InstanceOcclusionCullComputeDesc,
                                                    &InstanceListSelectComputeDesc,
                                                    &InstanceListWriteComputeDesc,
-                                                   &IndirectArgsBuildComputeDesc};
+                                                   &IndirectArgsBuildComputeDesc,
+                                                   &MorphGatherComputeDesc,
+                                                   &VolumetricFogConservativeDepthComputeDesc,
+                                                   &VolumetricFogMaterialSetupComputeDesc,
+                                                   &VolumetricFogLightScatteringComputeDesc,
+                                                   &VolumetricFogFinalIntegrationComputeDesc,
+                                                   &SimpleElementVertexDesc,
+                                                   &SimpleElementPixelDesc,
+                                                   &SimpleElementCompositePixelDesc};
 
-constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVertexInputType(
-    StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine)};
+constexpr shader::ShaderVertexInputType VertexInputs[] = {
+    shader::MakeMaterialVertexInputType(StaticMeshVertexInputName, StaticMeshVertexInputSource,
+                                        shader::ShaderTypeOwner::Engine),
+    shader::MakeMaterialVertexInputType(SkinnedMeshVertexInputName, SkinnedMeshVertexInputSource,
+                                        shader::ShaderTypeOwner::Engine),
+    shader::MakeMaterialVertexInputType(SkinnedMeshMorphVertexInputName,
+                                        SkinnedMeshMorphVertexInputSource,
+                                        shader::ShaderTypeOwner::Engine)};
 
 } // namespace
 
@@ -1037,6 +1371,11 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
     // decal은 블렌드 모드를 desc가 바꾸고(UE FinalizeBlendDesc) shading model은 DefaultLit
     // 고정이다(30.5절 개정 133).
     if (traits.domain == MaterialDomain::DeferredDecal) {
+        return formatFits;
+    }
+
+    // 광원 함수는 emissive만 쓴다(32.14.7절 RS9e4 — atlas 호환은 렌더러 배정이 따로 본다).
+    if (traits.domain == MaterialDomain::LightFunction) {
         return formatFits;
     }
 
@@ -1052,6 +1391,10 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
     }
 
     return formatFits;
+}
+
+bool LightFunctionAtlasPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::LightFunction && traits.lightFunctionAtlasCompatible;
 }
 
 bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
@@ -1152,6 +1495,18 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
     }
 
+    // 광원 함수 영역은 atlas 호환이면 slot PS가 있어야 한다(32.14.7절 RS9e4 — 비호환은 그릴 타입이
+    // 없다).
+    if (traits.domain == MaterialDomain::LightFunction) {
+        const bool needed = LightFunctionAtlasPassNeeded(traits);
+        const bool complete =
+            !needed || !shader::ShaderTypeAvailableInFormat(LightFunctionAtlasPixelDesc, facts) ||
+            set.FindMaterialEntry(bundleId, LightFunctionAtlasPixelDesc.nameHash,
+                                  shader::NoVertexInputType)
+                .IsOk();
+        return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
+    }
+
     if (traits.domain != MaterialDomain::Surface) {
         return MaterialBundleState::Incomplete;
     }
@@ -1200,6 +1555,11 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
         {"SkyAtmosphere", &shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"SkyLight", &shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"ForwardScreenSpaceReflections",
+         &shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"VoxelMaterial", &shader::ShaderParameterLayoutOf<VoxelMaterialConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

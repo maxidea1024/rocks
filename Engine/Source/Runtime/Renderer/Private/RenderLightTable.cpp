@@ -118,6 +118,20 @@ const char* RenderLightTable::ValidateDesc(const RenderLightDesc& desc) noexcept
         return "directional light source length is not zero";
     }
 
+    // 광원 함수(32.14.7절 RS9e4): 축척 성분 > 0, fade > 0, 끈 밝기 ≥ 0, cone tan ≥ 0(rect만 0
+    // 아님).
+    if (!(desc.lightFunctionScale.x > 0.0) || !(desc.lightFunctionScale.y > 0.0) ||
+        !(desc.lightFunctionScale.z > 0.0) || !math::IsFinite(desc.lightFunctionScale.x) ||
+        !math::IsFinite(desc.lightFunctionScale.y) || !math::IsFinite(desc.lightFunctionScale.z) ||
+        !(desc.lightFunctionFadeDistance > 0.0f) ||
+        !math::IsFinite(desc.lightFunctionFadeDistance) ||
+        !(desc.lightFunctionDisabledBrightness >= 0.0f) ||
+        !math::IsFinite(desc.lightFunctionDisabledBrightness) ||
+        !(desc.lightFunctionConeTan >= 0.0f) || !math::IsFinite(desc.lightFunctionConeTan) ||
+        (desc.kind != RenderLightKind::Rect && desc.lightFunctionConeTan != 0.0f)) {
+        return "light function values are out of range";
+    }
+
     // rect(32.14절 RS9e2b — UE FRectLightSceneProxy 범위): 역제곱, 원뿔은 point 값(UE spot 각 (−2,
     // 1)), 반 크기 ≥ 0.5, 부드러운 반경 0, barn door cos ∈ [cos 88°, 1]·길이 ≥ 0.1.
     if (desc.kind == RenderLightKind::Rect) {
@@ -264,13 +278,6 @@ void RenderLightTable::Apply(const SceneChangeList& changes) noexcept {
 
     if (changes.fogChanged) {
         fog_ = changes.fog;
-        // 볼륨 안개는 아직 그리지 않는다(A25). 조용히 무시하지 않게 처음 한 번 알린다.
-        if (fog_.present && fog_.volumetricFog && !volumetricFogReported_) {
-            volumetricFogReported_ = true;
-            Log::Warning(LogRenderer, "Height fog enables volumetric fog; volumetric fog is not "
-                                      "implemented yet and only the height fog is drawn "
-                                      "(reported once)");
-        }
     }
 
     if (changes.skyAtmosphereChanged) {

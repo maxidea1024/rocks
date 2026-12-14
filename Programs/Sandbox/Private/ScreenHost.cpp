@@ -721,10 +721,12 @@ uint32 ScreenHost::PendingUploads() const noexcept {
     return count;
 }
 
-bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) noexcept {
+uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> views) noexcept {
+    // 화면 view 하나다(Docs/Design/Renderer 41.6b절 RS14b — 칸은 연결이 시간을 채워 준다).
+    render::ViewDesc& out = views[0];
     auto& host = *static_cast<ScreenHost*>(user);
     if (host.width_ == 0 || host.height_ == 0) {
-        return false;
+        return 0;
     }
 
     // 화면 비율(Docs/Design/Renderer 29.8절 RS6c): 출력은 창 전체이고 render 사각형은
@@ -798,7 +800,7 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     // AfterDOF·AfterMotionBlur 분리 반투명은 설정 render.translucency.separate다(28.4.2절 RS5c3).
     out.translucencySeparate = render::TranslucencySeparateSetting();
     host.ApplyPostProcessVolumes(world, out);
-    return true;
+    return 1;
 }
 
 void ScreenHost::ApplyPostProcessVolumes(World& world, render::ViewDesc& out) noexcept {

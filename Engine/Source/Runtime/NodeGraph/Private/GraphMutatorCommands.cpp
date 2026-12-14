@@ -1084,6 +1084,11 @@ Result<void> GraphMutatorCore::InsertConversion(Graph& graph, const GraphEdge& e
         return Fail(GraphCommandReason::ConversionInvalid, graph.id, edge.toNode, edge.toPin);
     }
 
+    // 변환 노드도 노드 한도를 받는다(간선 한도는 아래 두 ConnectResolved가 본다).
+    if (graph.nodes.Size() >= MaxGraphNodes) {
+        return Fail(GraphCommandReason::GraphFull, graph.id, edge.toNode, edge.toPin);
+    }
+
     auto id = ids_.Next();
     if (!id) {
         return Result<void>::Failure(id.Error());

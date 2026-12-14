@@ -224,6 +224,23 @@ public:
     //   if (auto added = session.AddFolder("/Game/Props/NewFolder"); !added) { /* 알림 */ }
     Result<void> AddFolder(StringView path) noexcept;
 
+    // RemoveFolder: 빈 폴더 path("/Game/Props/Old") 하나를 디스크와 색인 폴더 목록에서 지우고
+    // RemoveFolder 단계 하나를 남긴다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 11
+    // — UE DeleteEmptyFolderFromDisk·RemovePath, AssetIndex::RemoveFolder). 묶음 안이면 묶음 기록에
+    // 붙는다. 되돌리기는 폴더를 다시 만들고(그 자리가 이미 디렉터리면 성공), 다시 하기는 같은
+    // 지우기다(기록이 이미 없으면 성공). 하위 폴더는 부르는 쪽이 깊은 것부터 하나씩 지운다. 마운트
+    // 제한은 부르는 쪽 몫이다(Asset Browser는 `/Game`만). 성공하면 report.path가 지운 폴더 기록의
+    // 논리 경로다(디스크 이름 그대로).
+    // 오류: 열리지 않음 InvalidArgument, 경로 규칙 InvalidPath(진단), BeginWrite의 오류, 그 아래에
+    // 색인에 없는 열린 패키지(저장하지 않은 새 패키지·missing)가 있음 AlreadyExists(report.id가
+    // 그 id), AssetIndex::RemoveFolder의 오류(기록 없음 NotFound·아래에 항목·폴더·에셋이 아닌
+    // 파일이 있음 AlreadyExists·디스크 오류).
+    //
+    // 사용 예:
+    //   AssetOperationReport report(allocator);
+    //   if (!session.RemoveFolder("/Game/Props/Old", report)) { /* 알림 */ }
+    Result<void> RemoveFolder(StringView path, AssetOperationReport& report) noexcept;
+
     // 임포트를 할 수 있는지다(열렸고, `/Game`이 있고(엔진 전용 아님), 임포터 표가 있다 — 23장
     // STD51·STD52).
     bool CanImport() const noexcept {
@@ -345,6 +362,13 @@ private:
     Result<void> DeleteCore(StringView path, AssetDeleteMode mode, AssetOperationReport& report,
                             Span<const AssetId> peers) noexcept;
     Result<void> DuplicateCore(StringView source, AssetOperationReport& report) noexcept;
+    // 폴더 지우기 단계의 본체(열린 패키지 검사 + 색인 RemoveFolder)와 그 되돌리기(색인 AddFolder —
+    // 그 자리가 이미 디렉터리면 성공, 파일이면 Warning과 AlreadyExists)다. 둘 다 스스로 쓰기 구간을
+    // 연다(묶음 되돌리기도 부른다). replay(다시 하기)면 기록 없음 NotFound를 성공으로 본다(Info —
+    // 36장 36.3절 11). report.path는 그 폴더 경로다.
+    Result<void> RemoveFolderStep(StringView path, bool replay,
+                                  AssetOperationReport& report) noexcept;
+    Result<void> RestoreFolderStep(StringView path, AssetOperationReport& report) noexcept;
     // 휴지통 파일을 path로 되살린다(되돌리기 — 쓰기 구간 안 AssetService::Restore).
     Result<void> RestoreCore(StringView trashFile, StringView path,
                              AssetOperationReport& report) noexcept;

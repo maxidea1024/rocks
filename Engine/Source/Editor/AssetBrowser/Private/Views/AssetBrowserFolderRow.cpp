@@ -2,16 +2,17 @@
 
 #include "../AssetBrowserLog.h"
 #include "../Model/AssetBrowserIcons.h"
+#include "AssetBrowserClipboard.h"
 #include "AssetBrowserView.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
-#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
@@ -47,13 +48,35 @@ Result<void> AssetBrowserFolderRow::Initialize() noexcept {
 
     auto expander = SharedPtr<ui::ExpanderArrow>::TryMake(allocator_, allocator_);
     auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    auto name = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
+    auto name = SharedPtr<ui::InlineEditableText>::TryMake(allocator_, allocator_, view_.Shaper(),
+                                                           AssetBrowserClipboard());
     if (!expander || !icon || !name) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     icon.Value()->SetDesiredSize(FolderIconSize);
-    auto ready = TryAddChild(expander.Value());
+    AssetBrowserFolderRow* self = this;
+    // 검사·확정은 자산 보기 이름 편집과 같은 본체 함수다(폴더 viewKey는 두 보기에서 같다).
+    auto ready = name.Value()->Initialize(
+        {.text = {},
+         .fontSize = ui::NormalFontSize,
+         .readOnly = true,
+         .delayedLeftClickEntersEditMode = false,
+         .onVerifyTextChanged = Delegate<bool(StringView, Text&)>::CreateLambda(
+             [self](StringView text, Text& error) noexcept {
+                 return self->view_.ValidateName(self->Key(), text, error);
+             }),
+         .onTextCommitted = Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
+             [self](StringView text, ui::TextCommitReason reason) noexcept {
+                 self->view_.CommitRename(self->Key(), text, reason);
+             }),
+         .onExitEditingMode = Delegate<void()>::CreateLambda([self]() noexcept {
+             self->name_->SetReadOnly(true);
+             self->name_->SetVisibility(ui::Visibility::HitTestInvisible);
+         })});
+    if (ready) {
+        ready = TryAddChild(expander.Value());
+    }
     if (ready) {
         ready = TryAddChild(icon.Value());
     }
@@ -82,15 +105,20 @@ Result<void> AssetBrowserFolderRow::Bind(ui::TableItem item) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 다른 항목에 다시 묶이면 앞 항목의 편집은 버린다(확정 콜백 없음 — 본체가 끊긴 편집을 다시
+    // 연다, 36.3절 1). 같은 항목이면 입력을 그대로 둔다.
+    if (name_->IsInEditMode() && item.key != item_.key) {
+        name_->CancelEditMode();
+    }
+
     item_ = item;
     hint_.Reset(*this);
     const bool expanded = item.hasChildren && item.expanded;
     expander_->Bind(item);
     auto bound = icon_->SetStyleBrush(ui::StyleBrush::Svg(
         expanded ? AssetFolderOpenIcon : AssetFolderIcon, FolderIconSize, AssetFolderTint));
-    if (bound) {
-        bound = ui::BindPlainLabel(*name_, view_.Shaper(), view_.FolderText(folder),
-                                   ui::NormalFontSize);
+    if (bound && !name_->IsInEditMode()) {
+        bound = name_->SetText(view_.FolderLabel(folder));
     }
 
     if (!bound) {
@@ -111,6 +139,20 @@ void AssetBrowserFolderRow::SetSelected(bool selected) noexcept {
 
 uint64 AssetBrowserFolderRow::Key() const noexcept {
     return item_.key;
+}
+
+void AssetBrowserFolderRow::BeginEditing(uint32 user) noexcept {
+    if (!name_) {
+        return;
+    }
+
+    name_->SetVisibility(ui::Visibility::Visible);
+    name_->SetReadOnly(false);
+    name_->EnterEditingMode(user);
+}
+
+ui::InlineEditableText* AssetBrowserFolderRow::NameEditor() const noexcept {
+    return name_.Get();
 }
 
 Vec2 AssetBrowserFolderRow::ComputeDesiredSize(float) const noexcept {
@@ -134,7 +176,7 @@ Result<void> AssetBrowserFolderRow::Arrange(const ui::Geometry& geometry) noexce
     x += FolderIconSize.x + FolderRowGap;
     if (arranged) {
         const float width = geometry.size.x > x ? geometry.size.x - x : 0.0f;
-        arranged = PlaceFolderCell(*name_, geometry, x, {width, name_->GetDesiredSize().y});
+        arranged = PlaceFolderCell(*name_, geometry, x, {width, geometry.size.y});
     }
 
     return arranged;

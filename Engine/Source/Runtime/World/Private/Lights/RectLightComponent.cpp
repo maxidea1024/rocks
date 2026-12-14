@@ -17,9 +17,9 @@
 // 단계다.
 namespace rocks {
 
-float RectLightComponent::ComputeLightBrightness() const noexcept {
+float RectLightComponent::BrightnessFromIntensity(float intensity) const noexcept {
     // UE RectLightComponent.cpp:181–219(옛 EV 오식 호환 bLightRequiresBrokenEVMath는 없다).
-    const float brightness = intensity_;
+    const float brightness = intensity;
     switch (intensityUnits_) {
     case LightUnits::Candelas:
         return brightness * light_math::SquareCentimetersPerSquareMeter;
@@ -60,12 +60,67 @@ Result<void> RectLightComponent::SetBarnDoorAngle(float degrees) noexcept {
     return ChangeLightData(barnDoorAngle_, degrees, "barnDoorAngle");
 }
 
+Result<void> RectLightComponent::SetLightFunctionConeAngle(float degrees) noexcept {
+    if (!component_checks::InRange(degrees, 0.0f, MaxLightFunctionConeAngle)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(lightFunctionConeAngle_, degrees, "lightFunctionConeAngle");
+}
+
 Result<void> RectLightComponent::SetBarnDoorLength(float length) noexcept {
     if (!math::IsFinite(length) || length < MinBarnDoorLength) {
         return component_checks::Invalid();
     }
 
     return ChangeLightData(barnDoorLength_, length, "barnDoorLength");
+}
+
+Result<void> RectLightComponent::SetSourceTexture(const SoftObjectRef<Object>& texture) noexcept {
+    if (auto valid = texture.Validate(); !valid) {
+        return valid;
+    }
+
+    if (auto allowed = CheckDynamicDataChange("sourceTexture", false); !allowed) {
+        return allowed;
+    }
+
+    if (sourceTexture_ == texture) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = sourceTexture_.TryAssign(texture); !assigned) {
+        return assigned;
+    }
+
+    MarkLightDataChanged();
+    return Result<void>::Success();
+}
+
+namespace {
+
+// UV 배율·offset의 범위다(UE SourceTextureScale·Offset clamp [0, 1]).
+bool RectTextureUvInRange(Vec2 value) noexcept {
+    return component_checks::InRange(value.x, 0.0f, 1.0f) &&
+           component_checks::InRange(value.y, 0.0f, 1.0f);
+}
+
+} // namespace
+
+Result<void> RectLightComponent::SetSourceTextureScale(Vec2 scale) noexcept {
+    if (!RectTextureUvInRange(scale)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(sourceTextureScale_, scale, "sourceTextureScale");
+}
+
+Result<void> RectLightComponent::SetSourceTextureOffset(Vec2 offset) noexcept {
+    if (!RectTextureUvInRange(offset)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(sourceTextureOffset_, offset, "sourceTextureOffset");
 }
 
 } // namespace rocks

@@ -209,9 +209,21 @@ ROCKS_PREFAB_API Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevisio
 // 다름, 종류 0인데 kind ≠ Object·subobject ≠ 0이면 CorruptData·PrefabNodeTableMismatch, NodeGuid
 // 0·중복 CorruptData·PrefabDuplicateNodeGuid(소유 노드 NodeGuid가 0이면 subobject 노드의 파생
 // 대조가 먼저라 PrefabNodeTableMismatch), 할당 실패.
-ROCKS_PREFAB_API Result<void> ValidatePrefabNodeInfo(Allocator& allocator, Span<const uint8> body,
-                                                     Span<const PrefabNodeInfo> nodeInfo,
-                                                     AssetDiagnostic* failure = nullptr) noexcept;
+//
+// scope가 Address면(쿠킹 펼친 본문 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1) 같은
+// 프리팹을 두 번 중첩한 노드가 NodeGuid를 함께 쓰므로 중복은 보지 않고 0만 거부한다(주소 = (경로,
+// NodeGuid) 겹침은 원형 마무리가 경로 행으로 본다).
+enum class PrefabNodeGuidScope : uint8 {
+    // 본문 안 NodeGuid가 모두 다르다(편집기 원형 — 저장 본문).
+    Body,
+    // 경로마다 다르다(쿠킹 원형 — 경로 행 없이는 판정하지 않는다).
+    Address
+};
+
+ROCKS_PREFAB_API Result<void>
+ValidatePrefabNodeInfo(Allocator& allocator, Span<const uint8> body,
+                       Span<const PrefabNodeInfo> nodeInfo, AssetDiagnostic* failure = nullptr,
+                       PrefabNodeGuidScope scope = PrefabNodeGuidScope::Body) noexcept;
 
 // owner(살아 있는 객체)의 path 자리가 본문 → 중첩 참조 행(PrefabCrossReference)으로 담을 수 있는
 // 자리인지다(Docs/Design/Prefab 15.24절 — EncodePrefabBody의 행 만들기와 같은 자리 판정, 값 읽기

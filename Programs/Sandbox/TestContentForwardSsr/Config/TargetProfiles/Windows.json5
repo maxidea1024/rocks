@@ -1,0 +1,14 @@
+// Sandbox Forward+ screen-space reflection content (Docs/Design/Renderer 34.2 RS10d): the project shader
+// settings turn FORWARD_SCREEN_SPACE_REFLECTIONS (UE r.Mobile.ScreenSpaceReflections 1) on. The shader
+// formats repeat the Sandbox TestContent profile (shipping backends of the engine Windows profile plus the
+// OpenGL ES preview backend) so the self-test runs on the same devices.
+{
+  "previewGraphicsBackends": ["OpenGL"],
+  "shaderFormats": {
+    "D3D12": {"formats": ["D3D12_SM6"]},
+    "D3D11": {"formats": ["D3D11_SM5"]},
+    "Vulkan": {"formats": ["VULKAN_SM5"]},
+    "OpenGL": {"formats": ["GLES31_PC"]}
+  },
+  "shaderSettings": {"forwardScreenSpaceReflections": true}
+}

@@ -12,6 +12,8 @@
 #include <Renderer/SkyLightGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
+#include <Renderer/LightProfileAtlasGpu.h>
+#include <Renderer/RectLightAtlasGpu.h>
 #include <Renderer/RectLightLtc.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
@@ -21,6 +23,7 @@ namespace rocks::render {
 namespace {
 
 TraceScopeName DeferredLightingPassName("Renderer.DeferredLighting");
+TraceScopeName ReflectionEnvironmentPassName("Renderer.ReflectionEnvironment");
 // 광원 자원의 버퍼 view 이름 자리다(Forward+ base pass와 같은 HLSL 이름 — 24.5절).
 constexpr uint32 DeferredLightDataSlot = 0;
 constexpr uint32 DeferredLightGridSlot = 1;
@@ -48,26 +51,25 @@ struct DeferredLightingRecord {
 
 Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
                                   const SharedConstantSlotTable& slots, bool clearCoatBottomNormal,
-                                  bool irisNormal, DeferredLightingShaders& out) noexcept {
+                                  bool irisNormal, DeferredLightingShaders& out,
+                                  const shader::ShaderTypeName& type) noexcept {
     // Deferred를 쿠킹하지 않은 집합은 기본 퍼뮤테이션도 없다(NotFound — 로그 없음).
-    if (auto present = shaders.FindEntry(DeferredLightingPixelType.hash, shader::NoVertexInputType);
-        !present) {
+    if (auto present = shaders.FindEntry(type.hash, shader::NoVertexInputType); !present) {
         return Result<void>::Failure(present.Error());
     }
 
     const uint32 permutation =
         (clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u) |
         (irisNormal ? DeferredLightingIrisNormal : 0u);
-    auto pixel =
-        shaders.FindEntry(DeferredLightingPixelType.hash, shader::NoVertexInputType, permutation);
+    auto pixel = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
     if (!pixel) {
         Log::Error(
             LogRenderer,
-            "Renderer deferred lighting needs the DeferredLightingPixel permutation "
-            "{Permutation} (CLEAR_COAT_BOTTOM_NORMAL={ClearCoat}, IRIS_NORMAL={Iris}) in the "
-            "engine shader set: {Error}",
-            permutation, clearCoatBottomNormal ? 1u : 0u, irisNormal ? 1u : 0u,
-            ErrorCodeName(pixel.Error()));
+            "Renderer deferred lighting needs the {Type} permutation {Permutation} "
+            "(CLEAR_COAT_BOTTOM_NORMAL={ClearCoat}, IRIS_NORMAL={Iris}) in the engine shader set: "
+            "{Error}",
+            StringView(type.name), permutation, clearCoatBottomNormal ? 1u : 0u,
+            irisNormal ? 1u : 0u, ErrorCodeName(pixel.Error()));
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -113,8 +115,17 @@ Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
 
 Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                      const DeferredLightingShaders& opened,
-                                     const DeferredLightingInputs& inputs) noexcept {
+                                     const DeferredLightingInputs& inputs,
+                                     bool reflection) noexcept {
     if (opened.resourceMap == nullptr || inputs.bindings == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // SSR 결과는 반사 합성 pass만 읽는다(직접 조명 pass는 SSR보다 먼저 돈다 — 34.2절 RS10b).
+    if (reflection && inputs.screenSpaceReflections.IsNull()) {
+        Log::Error(
+            LogRenderer,
+            "Renderer reflection environment pass needs the screen space reflections texture");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -147,6 +158,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     parameters->gbufferC.texture = inputs.gbufferC;
     parameters->gbufferD.texture = inputs.gbufferD;
     parameters->screenAmbientOcclusion.texture = inputs.screenAmbientOcclusion;
+    parameters->screenSpaceReflections.texture = inputs.screenSpaceReflections;
     parameters->forwardLight.lightData.view = inputs.lightData;
     parameters->forwardLight.lightGrid.view = inputs.lightGrid;
     parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
@@ -160,11 +172,14 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     // Forward+ 화면 AO 칸은 읽지 않는다(Deferred는 screenAmbientOcclusion — 이미 읽는 자원을
     // 묶는다).
     parameters->forwardLight.indirectOcclusion.texture = inputs.screenAmbientOcclusion;
+    parameters->forwardLight.indirectIrradiance.texture = inputs.screenIndirectIrradiance;
+    parameters->screenVoxelSpecular.texture = inputs.screenVoxelSpecular;
     parameters->forwardLight.subsurfaceProfileAtlas.texture = inputs.subsurfaceProfileAtlas;
-    parameters->forwardLight.ltcMatrix.texture = inputs.ltcMatrix;
-    parameters->forwardLight.ltcMatrix.sampler = SamplerOverride::Of(LtcTableSampler());
-    parameters->forwardLight.ltcAmplitude.texture = inputs.ltcAmplitude;
-    parameters->forwardLight.ltcAmplitude.sampler = SamplerOverride::Of(LtcTableSampler());
+    parameters->forwardLight.lightProfileAtlas.texture = inputs.lightProfileAtlas;
+    parameters->forwardLight.lightProfileAtlas.sampler =
+        SamplerOverride::Of(LightProfileAtlasSampler());
+    parameters->forwardLight.rectLightAtlas.texture = inputs.rectLightAtlas;
+    parameters->forwardLight.rectLightAtlas.sampler = SamplerOverride::Of(RectLightAtlasSampler());
 
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
@@ -177,6 +192,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.gbufferC, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.gbufferD, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.screenAmbientOcclusion, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.screenIndirectIrradiance, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.screenVoxelSpecular, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightData, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightGrid, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.shadowAtlas, graphics::ResourceAccess::SrvGraphics)
@@ -185,8 +202,11 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.reflectionCubeArray, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.preintegratedGf, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.subsurfaceProfileAtlas, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.ltcMatrix, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.ltcAmplitude, graphics::ResourceAccess::SrvGraphics);
+        .Texture(inputs.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.rectLightAtlas, graphics::ResourceAccess::SrvGraphics);
+    if (reflection) {
+        accesses.Texture(inputs.screenSpaceReflections, graphics::ResourceAccess::SrvGraphics);
+    }
 
     DeferredLightingRecord record{
         *inputs.bindings,
@@ -203,7 +223,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         handle.Value(),
         failures.Value()};
     auto added = graph.AddPass(
-        DeferredLightingPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+        reflection ? ReflectionEnvironmentPassName : DeferredLightingPassName,
+        GraphPassKind::Raster, GraphPassFlags::None, accesses,
         [record](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetPipeline(record.pipeline);

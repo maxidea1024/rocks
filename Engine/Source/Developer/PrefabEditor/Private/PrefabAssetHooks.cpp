@@ -48,14 +48,40 @@ Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink)
         return Result<void>::Failure(value.Error());
     }
 
-    for (const WorldBodyType& row : value.Value()->bodyTypes) {
+    const PrefabAsset& prefab = *value.Value();
+    auto tag = [&](const TypeId& type) noexcept {
         char storage[GuidTextBytes];
         FixedStringBuilder text{Span<char>(storage)};
-        if (auto formatted = text.TryAppendFormat("{}", row.type); !formatted) {
+        if (auto formatted = text.TryAppendFormat("{}", type); !formatted) {
             return formatted;
         }
 
-        if (auto added = sink.Add(PrefabBodyTypeTagKey, text.View()); !added) {
+        return sink.Add(PrefabBodyTypeTagKey, text.View());
+    };
+    for (const WorldBodyType& row : prefab.bodyTypes) {
+        if (auto added = tag(row.type); !added) {
+            return added;
+        }
+    }
+
+    // 추가 노드 타입은 펼친 본문 표에 든다(16.37.2절 C8 — 그 기본값이 바뀌면 다시 쿠킹한다).
+    Array<TypeId> addedTypes(context.registry.ObjectAllocator());
+    if (auto collected = AppendPrefabAddedTypes(prefab.overrides, prefab.nested.View(), addedTypes);
+        !collected) {
+        return collected;
+    }
+
+    for (const TypeId& type : addedTypes) {
+        bool listed = false;
+        for (const WorldBodyType& row : prefab.bodyTypes) {
+            listed = listed || row.type == type;
+        }
+
+        if (listed) {
+            continue;
+        }
+
+        if (auto added = tag(type); !added) {
             return added;
         }
     }

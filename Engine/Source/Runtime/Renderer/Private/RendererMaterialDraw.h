@@ -21,6 +21,10 @@ inline constexpr uint32 InstanceIndicesSlot = 1;
 // Forward+ 광원 자원 slot이다(24.5절 RS1d — base pass만 읽는다).
 inline constexpr uint32 ForwardLightDataSlot = 2;
 inline constexpr uint32 ForwardLightGridSlot = 3;
+// skin 레코드(SceneResources::skinData — 38.5a절 RS12a)다.
+inline constexpr uint32 SkinDataSlot = 4;
+// morph 변화량(SceneResources::morphDeltas — 38.5c절 RS12c)이다.
+inline constexpr uint32 MorphDeltasSlot = 5;
 
 // 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
 // 공유 — MaterialSystem 7.4절 9항).
@@ -35,6 +39,13 @@ inline constexpr graphics::ShaderStage MaterialStages[MaterialStageCount] = {
 struct ImportedTexture {
     RenderHandle handle;
     GraphTexture texture;
+};
+
+// 한 그래프 안 메시 버퍼 import는 handle마다 한 번이다(view·묶음·pass·voxel화가 같은 메시를 다시
+// 쓴다).
+struct ImportedBuffer {
+    RenderHandle handle;
+    GraphBuffer buffer;
 };
 
 // 머티리얼 텍스처 묶기 하나다(단계·자리·그래프 텍스처).
@@ -71,5 +82,8 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
 Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
                                        RenderGraph& graph, Array<ImportedTexture>& imported,
                                        RenderHandle handle) noexcept;
+
+Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& imported,
+                                     RenderHandle handle, const char* name) noexcept;
 
 } // namespace rocks::render

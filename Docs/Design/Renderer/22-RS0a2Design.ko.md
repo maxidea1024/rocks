@@ -76,7 +76,7 @@
 - 5.3절 V1: world bounds 상자를 view frustum과 최대 그리기 거리로 판정한다. **UE 기본처럼 상자만 본다**(구 판정 먼저 하지 않음 — `R/SceneVisibility.cpp:351, 3911`, 리뷰 M1). 평면: 원근은 옆 넷(무한 원평면이라 far 없음), 직교는 옆 넷 + far(UE 주 view처럼 near 평면은 넣지 않는다 — `SceneView.cpp:807` `GetViewFrustumBounds(…, false)`, 개정 24). 평면은 행 벡터 규약 `translatedWorldToView × viewToClip`에서 뽑고(UE `GetViewFrustumBounds`) Core `ConvexVolume`·상자 겹침(`Shapes.h`)을 쓴다(공용 기능 재사용).
 - 최대 그리기 거리: bounds 원점과 카메라의 거리 > `maxDrawDistance`면 버린다(UE `R/SceneVisibility.cpp:1011–1029` — fade는 없다).
 - 판정은 카메라 상대 double이다(큰 월드에서 경계 물체를 float 오차로 버리지 않게). 경계(거리 = 0)는 보인다로 친다("가시 물체 누락 0" — 계획 13.1절).
-- 행을 CP2 `ParallelFor`로 나누고 결과는 view마다 행 번호 순 목록이다. SpatialIndex 후보 축소는 측정 뒤(결정 RA5).
+- 행을 CP2 `ParallelFor`로 나누고 결과는 view마다 행 번호 순 목록이다. SpatialIndex 후보 축소는 측정 뒤(결정 RA5 — `FlatBoundsSet` 연결은 RS-T8, 26.5절).
 - 시험(b): 무작위 장면(크기·위치·회전·음수 scale·거리 상한)과 원근·직교 view에서 V1 = CPU 참조(같은 식 직렬).
 
 ### 22.7 `GpuScene`(RS0a2c)
@@ -189,7 +189,7 @@
 - 이전 변환: 이동 프레임에 이전 ≠ 현재, 다음 프레임(갱신 없음)에 이전 = 현재로 GPU 항목이 다시 올라간다.
 - 렌더 lane 모드와 인라인 모드가 같은 장치 호출 열(17장 공통).
 
-**Sandbox `--renderer-self-test`**(엔진 묶음 시작 뒤 `SelfTestShaderHost` 경로 — 손 등록 호스트는 RendererShaders 타입·slot이 빠진다). 8장치(기존 self-test 목록)에서 돌고, 검증 계층 오류 0이다. 장면은 RenderBase 내장 메시(Cube·Plane — `BuiltinVertex` 위치가 offset 0 `Float3`).
+**Sandbox `--renderer-self-test`**(엔진 묶음 시작 뒤 `SelfTestShaderHost` 경로 — 손 등록 호스트는 RendererShaders 타입·slot이 빠진다). 8장치(기존 self-test 목록)에서 돌고, 검증 계층 오류 0이다. 반복 확인용으로 `--self-test-device=<이름>`(`d3d12`·`d3d12-warp`·`d3d11`·`d3d11-warp`·`opengl-es`·`opengl-es-on-gl-core`·`vulkan`·`vulkan-software`·`metal` — 장치 이름의 소문자·공백을 `-`로)이면 그 장치 하나만 돌고 장치 사이 대조·생성 실패 probe는 건너뛴다(모르는 이름은 사용법 오류 — 34.5절 RS10b, 개정 282). 모든 self-test 범위에 같다. 장면은 RenderBase 내장 메시(Cube·Plane — `BuiltinVertex` 위치가 offset 0 `Float3`).
 - 인스턴스 변환 = CPU 참조: 알려진 변환의 cube 여럿(회전·비균일 scale·음수 행렬식·2^24 cm 밖 큰 world 위치)을 그리고 표본 픽셀마다 CPU 광선-상자 교차 깊이와 readback 깊이를 대조한다.
 - `instanceListOffset ≠ 0` 묶음, 음수 행렬식 묶음(Front 컬)의 픽셀이 보이고 뒤를 향한 Plane은 컬링된다.
 - velocity: 정지면 표지, 알려진 이동의 값과 부호, 이동 다음 프레임(정지)은 표지, teleport는 표지, cut 프레임은 velocity pass 없음.

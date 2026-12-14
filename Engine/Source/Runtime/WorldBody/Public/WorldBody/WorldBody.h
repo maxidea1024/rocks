@@ -94,11 +94,16 @@ struct WorldTypeFingerprint {
     // 선언 subobject 기본값 지문이다(소유 타입 subobject 표 순). 기본값 레코드를 만들 수 없는 소유
     // 타입(추상·불완전 배치 등 — 그 노드는 전부 저장한다)은 비어 있다.
     Array<ContentHash> subobjects;
+    // 클래스가 EditorOnly(ROCKS_CLASS(EditorOnly))인지다. 쿠킹이 빼는 객체가 달라지므로 스키마
+    // 버전·기본값 지문이 같아도 쿠킹 키가 갈라야 한다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절
+    // C5 6).
+    bool editorOnly = false;
 };
 
-// type의 현재 등록 스키마 버전·클래스 기본값 지문·선언 subobject 기본값 지문을 out에 둔다(본문 표의
-// 지문과 같은 계산 — 본문을 열지 않고 기본값 변화에 반응한다). 오류: 미등록 NotFound 등
-// TypeRegistry Acquire의 오류, 클래스·subobject 기본값 레코드 실패(그 진단 오류), 할당 실패.
+// type의 현재 등록 스키마 버전·클래스 기본값 지문·선언 subobject 기본값 지문·EditorOnly 표지를
+// out에 둔다(본문 표의 지문과 같은 계산 — 본문을 열지 않고 기본값 변화에 반응한다). 오류: 미등록
+// NotFound 등 TypeRegistry Acquire의 오류, 클래스·subobject 기본값 레코드 실패(그 진단 오류), 할당
+// 실패.
 ROCKS_WORLDBODY_API Result<void> WorldTypeFingerprints(Allocator& allocator, TypeRegistry& types,
                                                        TypeId type,
                                                        ClassDefaultsConfiguration configuration,

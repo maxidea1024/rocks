@@ -115,9 +115,15 @@ TEST(NodeGraph_DefaultConnectVerdict) {
     const PinDescriptor wildIn = InputPin(env.pinIn, UnresolvedPinType, "In");
     const PinDescriptor flowIn = InputPin(env.pinIn, TestFlowType, "In", PinKind::Flow);
     ConnectQuery query;
+    query.from = PinRef{SampleParamA, env.pinValue};
+    query.to = PinRef{SampleAdd, env.pinA};
     query.fromPin = &floatOut;
     query.toPin = &floatIn;
     CHECK(env.schema.GraphSchema::CanConnect(view, query).action == ConnectAction::Make);
+    // 같은 노드의 두 핀은 Deny다(UE schema 공통 규칙).
+    query.to = PinRef{SampleParamA, env.pinA};
+    CHECK(env.schema.GraphSchema::CanConnect(view, query).action == ConnectAction::Deny);
+    query.to = PinRef{SampleAdd, env.pinA};
     query.toEdgeCount = 1;
     CHECK(env.schema.GraphSchema::CanConnect(view, query).action ==
           ConnectAction::MakeReplacingInput);

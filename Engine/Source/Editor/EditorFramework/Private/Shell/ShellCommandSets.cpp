@@ -32,7 +32,7 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
     }
 
     // 정의는 한 번 만든다(Reset 뒤 다시 등록하면 같은 정의를 올린다). 기본 단축키는 UE
-    // GenericCommands.cpp 22–30행·MainFrameActions와 같다.
+    // GenericCommands.cpp 11–25행·MainFrameActions와 같다.
     Result<void> added = Result<void>::Success();
     if (!defined_) {
         added = generic_.Add(GenericUndoCommand, ui::CommonText::Undo,
@@ -56,10 +56,12 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
         }
 
         if (added) {
-            added = generic_.Add(
-                GenericDeleteCommand, ui::CommonText::Delete,
-                Loc("Shell.Commands.DeleteToolTip", "Deletes the current selection"),
-                {.primary = {.key = input::Key::Delete}, .secondary = {}}, GenericCommandCategory);
+            added =
+                generic_.Add(GenericDeleteCommand, ui::CommonText::Delete,
+                             Loc("Shell.Commands.DeleteToolTip", "Deletes the current selection"),
+                             {.primary = {.key = input::Key::Delete},
+                              .secondary = {.key = input::Key::Backspace}},
+                             GenericCommandCategory);
         }
 
         if (added) {
@@ -67,6 +69,38 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                 GenericDuplicateCommand, ui::CommonText::Duplicate,
                 Loc("Shell.Commands.DuplicateToolTip", "Duplicates the current selection"),
                 {.primary = {.key = input::Key::D, .control = true}, .secondary = {}},
+                GenericCommandCategory);
+        }
+
+        if (added) {
+            added =
+                generic_.Add(GenericCutCommand, ui::CommonText::Cut,
+                             Loc("Shell.Commands.CutToolTip", "Cuts the current selection"),
+                             {.primary = {.key = input::Key::X, .control = true}, .secondary = {}},
+                             GenericCommandCategory);
+        }
+
+        if (added) {
+            added =
+                generic_.Add(GenericCopyCommand, ui::CommonText::Copy,
+                             Loc("Shell.Commands.CopyToolTip", "Copies the current selection"),
+                             {.primary = {.key = input::Key::C, .control = true}, .secondary = {}},
+                             GenericCommandCategory);
+        }
+
+        if (added) {
+            added =
+                generic_.Add(GenericPasteCommand, ui::CommonText::Paste,
+                             Loc("Shell.Commands.PasteToolTip", "Pastes the clipboard contents"),
+                             {.primary = {.key = input::Key::V, .control = true}, .secondary = {}},
+                             GenericCommandCategory);
+        }
+
+        if (added) {
+            added = generic_.Add(
+                GenericSelectAllCommand, ui::CommonText::SelectAll,
+                Loc("Shell.Commands.SelectAllToolTip", "Selects everything in the current scope"),
+                {.primary = {.key = input::Key::A, .control = true}, .secondary = {}},
                 GenericCommandCategory);
         }
 

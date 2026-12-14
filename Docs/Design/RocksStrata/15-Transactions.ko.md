@@ -106,6 +106,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 
 - **적용 중 표시:** 기록부는 `ApplyUndo`를 부르는 동안 자체 표시를 세운다. 그동안 `AfterUndo` hook·`OnUndoApplied`·필드 통지 구독자 안에서 부른 Begin·End·Cancel·Undo·Redo·Reset·장벽 변경은 모두 `Busy`다. `ApplyUndo`가 쥔 대상 목록·상자를 해제하지 못하게 하기 위해서다(UE `Reset`의 `ensure(!GIsTransacting)`, `CanUndo`·`CanRedo`가 진행 중 거짓 — 1468·1505행).
 - **Reset(이유)** — 모든 기록과 장벽을 비운다(UE 1403행 `ClearUndoBarriers`). 열린 Transaction이 있거나 적용 중·상태 통지 발행 중이면 `Busy`(UE는 경고 뒤 비운다 — Rocks는 열린 범위가 끝난 뒤 다시 부르게 한다). 문서를 닫거나 World를 바꿀 때 쓴다.
+- **RequestReset** — 지금 비울 수 없을 때 비우기를 예약한다. 쉬고 있으면 바로 비우고, 아니면 End·Cancel·Undo·Redo가 끝나 기록부가 쉬게 될 때 비운다(`ResetRequested`로 본다, Reset이 성공하면 풀린다). 기록 단계가 더는 적용될 수 없게 된 쪽(노드 그래프 등록표 변경·고장 세션 — NodeGraph 8.7절)이 부른다.
 - **undo 장벽** `PushUndoBarrier`·`PopUndoBarrier` — 장벽 시점보다 앞으로는 undo하지 않는다(UE `SetUndoBarrier` — 에셋 편집기를 연 동안). 장벽은 중첩된다. 열린 Transaction이 있으면 `Busy`다(Begin이 저장한 장벽을 빈 End·Cancel이 되살리므로 그 사이의 변경이 섞이지 않게). 예산·개수 상한으로 가장 오래된 Transaction을 버리면 장벽 위치에서 버린 수를 빼고 0 아래로는 내리지 않는다(UE는 보정하지 않는다 — 장벽이 다른 Transaction을 가리키게 된다). redo 목록이 지워질 때 그 위치보다 위의 장벽도 내린다.
 - **조회** — `CanUndo`·`CanRedo`(거부 이유 문자열 포함 — 열린 Transaction·진행 중 drag·적용 중·장벽·없음. 메뉴 항목이 비활성 이유를 툴팁으로 보인다), 다음 undo·redo 제목, 개수, 상자 수. Strata의 Edit 메뉴와 undo 기록 패널이 쓴다.
 - **통지** — `TransactionEvent`를 구독자에게 보낸다. 구독자 목록은 `EditObservers`와 같은 규칙이다(발행 중 추가는 다음부터, 제거는 즉시).
