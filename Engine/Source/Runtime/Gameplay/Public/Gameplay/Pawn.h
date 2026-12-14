@@ -233,6 +233,8 @@ protected:
     virtual void OnSetupPlayerInput(InputComponent&) noexcept {
     }
 
+    // instigator가 없으면 자기로 둔다(UE APawn::PreInitializeComponents — MakeNoise 등의 원인).
+    Result<void> OnFrameworkPreAwake() noexcept final;
     // 배치 여부를 정하고 autoPossessAi가 맞으면 AiController를 만들어 Possess된다.
     Result<void> OnFrameworkPostAwake() noexcept final;
     // Controller에 알린다(UE DetachFromControllerPendingDestroy).
