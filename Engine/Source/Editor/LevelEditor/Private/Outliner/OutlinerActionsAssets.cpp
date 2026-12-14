@@ -7,7 +7,7 @@
 #include <ReflectionText/TextVisit.h>
 #include <World/Actor.generated.h>
 
-// Outliner Asset Options의 참조 에셋 모으기다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md
+// Outliner Asset Options의 참조 에셋 모으기다(Docs/Design/RocksStrata
 // 36.3절 20 — UE GetReferencedAssetsForEditorSelection).
 
 namespace rocks::editor {

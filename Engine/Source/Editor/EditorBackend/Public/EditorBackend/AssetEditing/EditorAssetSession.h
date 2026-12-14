@@ -249,7 +249,7 @@ public:
     Result<void> AddFolder(StringView path) noexcept;
 
     // RemoveFolder: 빈 폴더 path("/Game/Props/Old") 하나를 디스크와 색인 폴더 목록에서 지우고
-    // RemoveFolder 단계 하나를 남긴다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 11
+    // RemoveFolder 단계 하나를 남긴다(Docs/Design/RocksStrata 36.3절 11
     // — UE DeleteEmptyFolderFromDisk·RemovePath, AssetIndex::RemoveFolder). 묶음 안이면 묶음 기록에
     // 붙는다. 되돌리기는 폴더를 다시 만들고(그 자리가 이미 디렉터리면 성공), 다시 하기는 같은
     // 지우기다(기록이 이미 없으면 성공). 하위 폴더는 부르는 쪽이 깊은 것부터 하나씩 지운다. 마운트

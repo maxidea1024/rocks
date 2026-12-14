@@ -13,8 +13,8 @@
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
-// Outliner Asset Options의 참조 에셋 모으기 시험이다(Docs/Design/RocksStrata/
-// 36-PlacementAndMenus.ko.md 36.3절 20 PA4c): 루트 → 나머지 Component → Actor 차례, null 참조
+// Outliner Asset Options의 참조 에셋 모으기 시험이다(Docs/Design/RocksStrata
+// 36.3절 20 PA4c): 루트 → 나머지 Component → Actor 차례, null 참조
 // 빠짐, EditorOnly 필드·EditorOnly 타입 Component 빠짐, 여러 Actor의 같은 참조는 한 번, 다른 레벨·
 // 파괴 대기 Actor 빠짐, 빈 선택은 빈 결과.
 #if ROCKS_WITH_EDITOR_DATA

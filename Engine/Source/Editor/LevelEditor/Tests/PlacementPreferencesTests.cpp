@@ -18,7 +18,7 @@
 #include <TestSupport/Test.h>
 #include <stdio.h>
 
-// 배치 사용자 설정 시험이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 15 PA2b):
+// 배치 사용자 설정 시험이다(Docs/Design/RocksStrata 36.3절 15 PA2b):
 // 붙지 않으면 자기 값, 붙으면 사용자 층에 써서 Editor 파일로 저장, 저장 파일을 새 문맥이 읽어
 // 되살림, 여러 번 쓰면 마지막 값, 바깥 Sync 값을 따름, 놓으면 마지막 값을 자기 값으로, 사용자 층
 // 없으면 메모리 값, 등록 없는 문맥 NotFound, 다른 문맥 거부·참조 수.

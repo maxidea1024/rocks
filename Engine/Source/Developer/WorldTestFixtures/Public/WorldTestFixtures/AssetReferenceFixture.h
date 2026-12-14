@@ -10,7 +10,7 @@
 
 namespace rocks::world_fixture {
 
-// 에셋 참조 모양 fixture다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.4절
+// 에셋 참조 모양 fixture다(Docs/Design/RocksStrata 36.4절
 // OutlinerActions_ReferencedAssets): 일반 AssetId, Soft 참조 배열, AssetId 키 사전. 사전 값
 // struct는 스키마 차례(안정 ID 차례 — note의 ID가 weight보다 크다) 마지막 필드가 EditorOnly라
 // 다음 키가 그 플래그를 물려받지 않는지(경로 단계) 본다.

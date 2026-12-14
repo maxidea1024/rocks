@@ -4,7 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 
-// 최근 배치 목록이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 15).
+// 최근 배치 목록이다(Docs/Design/RocksStrata 36.3절 15).
 namespace rocks::editor {
 
 namespace {
