@@ -24,6 +24,7 @@ public:
 		, _Handles(0)
 		, _PreviewHandles(0)
 		, _Captures(0)
+		, _Releases(0)
 	{}
 		SLATE_ARGUMENT(FString, Id)
 		SLATE_ARGUMENT(FVector2D, Size)
@@ -31,6 +32,7 @@ public:
 		SLATE_ARGUMENT(uint32, Handles)
 		SLATE_ARGUMENT(uint32, PreviewHandles)
 		SLATE_ARGUMENT(uint32, Captures)
+		SLATE_ARGUMENT(uint32, Releases)
 		SLATE_DEFAULT_SLOT(FArguments, Content)
 	SLATE_END_ARGS()
 
@@ -67,4 +69,5 @@ private:
 	uint32 Handles = 0;
 	uint32 PreviewHandles = 0;
 	uint32 Captures = 0;
+	uint32 Releases = 0;
 };

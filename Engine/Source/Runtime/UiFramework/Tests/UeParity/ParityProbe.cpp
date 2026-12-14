@@ -69,6 +69,8 @@ PointerReply ParityProbe::Respond(ParityEvent event, uint32 handled, ParityPhase
     reply.handled = isHandled;
     reply.capture =
         isHandled && phase == ParityPhase::Bubble && (desc_.probe.captures & EventBit(event)) != 0;
+    reply.releaseCapture =
+        isHandled && phase == ParityPhase::Bubble && (desc_.probe.releases & EventBit(event)) != 0;
     return reply;
 }
 

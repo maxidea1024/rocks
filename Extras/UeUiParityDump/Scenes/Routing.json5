@@ -137,6 +137,95 @@
       ],
     },
     {
+      // captor의 자식 위에서 누르기: capture 중 자식이 나감·들어옴을 받는지, 풀린 뒤 자식 위 이동에서 다시 들어오는지
+      // 본다. 뗌 응답이 capture를 풀어 양쪽 모두 뗌에서 풀린다.
+      id: 'CaptureChild',
+      window: [200, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {
+                id: 'a',
+                type: 'Probe',
+                props: {size: [50, 50], handles: ['PointerDown', 'PointerUp', 'PointerMove'], captures: ['PointerDown'], releases: ['PointerUp']},
+                slot: {rule: 'Auto'},
+                children: [{id: 'inner', type: 'Probe'}],
+              },
+              {id: 'b', type: 'Probe', props: {size: [50, 50], handles: ['PointerMove']}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'moveInner', kind: 'move', pos: [25, 25]},
+        {id: 'downInner', kind: 'down', pos: [25, 25]},
+        {id: 'moveWithin', kind: 'move', pos: [30, 30]},
+        {id: 'moveB', kind: 'move', pos: [75, 25]},
+        {id: 'moveBack', kind: 'move', pos: [25, 25]},
+        {id: 'upInner', kind: 'up', pos: [25, 25]},
+        {id: 'moveAfter', kind: 'move', pos: [20, 20]},
+        {id: 'moveAway', kind: 'move', pos: [75, 25]},
+      ],
+    },
+    {
+      // capture 중 captor 밖 위젯 위에서 떼기: 응답이 capture를 풀어 양쪽 모두 뗌에서 풀린다. 그 위젯이 풀린 뒤
+      // 들어옴·나감을 짝지어 받는지 본다.
+      id: 'CaptureReleaseOver',
+      window: [200, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [50, 50], handles: ['PointerDown', 'PointerUp'], captures: ['PointerDown'], releases: ['PointerUp']}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', props: {size: [50, 50], handles: ['PointerMove']}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'moveA', kind: 'move', pos: [25, 25]},
+        {id: 'downA', kind: 'down', pos: [25, 25]},
+        {id: 'moveB', kind: 'move', pos: [75, 25]},
+        {id: 'upB', kind: 'up', pos: [75, 25]},
+        {id: 'moveAfter', kind: 'move', pos: [80, 25]},
+        {id: 'moveOut', kind: 'move', pos: [150, 80]},
+      ],
+    },
+    {
+      // 뗌 응답이 다시 capture를 요청하면 뗌 뒤에도 쥔다(Rocks는 잡은 버튼의 뗌에서 푸는 규칙의 예외 — 20.12절).
+      id: 'CaptureKeepOnUp',
+      window: [200, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [50, 50], handles: ['PointerDown', 'PointerUp', 'PointerMove'], captures: ['PointerDown', 'PointerUp']}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', props: {size: [50, 50], handles: ['PointerMove']}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'moveA', kind: 'move', pos: [25, 25]},
+        {id: 'downA', kind: 'down', pos: [25, 25]},
+        {id: 'upA', kind: 'up', pos: [25, 25]},
+        {id: 'moveB', kind: 'move', pos: [75, 25]},
+      ],
+    },
+    {
       // 보이기 5종의 hit test: Hidden·HitTestInvisible은 자기와 자식 모두, SelfHitTestInvisible은 자기만 맞지 않는다.
       // Collapsed는 자리가 없어 뒤 칸이 당겨진다. 칸마다 자식이 칸 전체를 덮는다.
       id: 'VisibilityKinds',
@@ -244,6 +333,22 @@
         {id: 'downLeaf', kind: 'down', pos: [75, 25]},
         {id: 'upLeaf', kind: 'up', pos: [75, 25]},
         {id: 'focusChild', kind: 'focus', node: 'offChild'},
+        {id: 'keyDown', kind: 'keyDown', key: 'A'},
+        {id: 'keyUp', kind: 'keyUp', key: 'A'},
+      ],
+    },
+    {
+      // 초점 받을 수 없는 마디에 초점 설정: 초점 가능한 조상이 받는지, 거절되는지 본다.
+      id: 'FocusNonFocusable',
+      window: [100, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        props: {focusable: true, handles: ['KeyDown', 'KeyUp']},
+        children: [{id: 'leaf', type: 'Probe', props: {size: [50, 50], handles: ['KeyDown', 'KeyUp']}}],
+      },
+      steps: [
+        {id: 'focusLeaf', kind: 'focus', node: 'leaf'},
         {id: 'keyDown', kind: 'keyDown', key: 'A'},
         {id: 'keyUp', kind: 'keyUp', key: 'A'},
       ],
