@@ -170,7 +170,7 @@ private:
         if (defined && generic == nullptr) {
             Log::Error(LogLevelEditor, "The level editor commands need the shell command set {Set}",
                        GenericCommandSetName);
-            defined = Result<void>::Failure(ErrorCode::NotFound);
+            return Result<void>::Failure(ErrorCode::NotFound);
         }
 
         if (defined) {

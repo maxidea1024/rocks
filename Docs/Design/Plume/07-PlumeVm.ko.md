@@ -48,19 +48,30 @@ UE의 합친 연산 81개(`exec_indexf`, `mad_add`, `cmplt_select`, `sin_cos` �
 외부 함수 호출 규약:
 
 ```cpp
-// 한 chunk 처리. inputs·outputs는 피연산자 접근자(상수면 모든 행 같은 값).
-using PlumeVmExternalFunction = void (*)(PlumeVmExternalContext& context);
+// chunk 하나를 처리한다. ErrorCode::None이 아니면 실행이 그 오류로 끝난다(7.14절).
+using PlumeVmExternalFunction = ErrorCode (*)(const PlumeVmExternalContext& context) noexcept;
 
-struct PlumeVmExternalContext
-{
-    int32 instanceCount;              // 이 chunk 행 수
-    int32 startInstance;              // 데이터셋 안 시작 행
-    void* userData;                   // 포트 인스턴스 데이터
-    PlumeVmOperandReader Input(int32 index);
-    PlumeVmOperandWriter Output(int32 index);
-    PlumeVmRandom& Random();          // 결정성 규칙을 따른 난수
+class PlumeVmExternalContext {
+public:
+    int32 RowCount() const;      // 이 chunk의 유효 행 수
+    int32 StartRow() const;      // 이 chunk 첫 행의 실행 안 행 번호
+    void* UserData() const;      // 결합 때 받은 포트 인스턴스 데이터
+    uint32 InputCount() const;
+    uint32 OutputCount() const;
+    float InputFloat(uint32 input, int32 row) const;  // 상수 피연산자면 모든 행이 같은 값
+    int32 InputInt(uint32 input, int32 row) const;
+    void SetOutputFloat(uint32 output, int32 row, float value) const;  // 버림 출력(0xFFFF)이면 버려진다
+    void SetOutputInt(uint32 output, int32 row, int32 value) const;
+    float Random01(int32 row, uint32 stream = 0) const;  // 7.13절 Rand01
+};
+
+struct PlumeVmBoundExternal {
+    PlumeVmExternalFunction function;
+    void* userData;
 };
 ```
+
+`Random01`의 site는 호출 명령의 code word 번호 + `stream × 2²⁰`(32 bit 감싸기)이다. code word 번호는 2²⁰보다 작으므로 stream마다 겹치지 않는 난수열이고, 한 함수가 행마다 난수를 여러 개 쓸 때 stream으로 구분한다.
 
 ## 7.6 영속 ID
 
@@ -85,14 +96,15 @@ struct PlumeVmExternalContext
 
 ## 7.9 모듈 구성(PU1)
 
-- 위치 `Engine/Source/Runtime/PlumeVm`(엔진 층 모듈, 의존 `Core`·`Task`). CVar·로그 카테고리 이름 정책은 `Plume`(PU2)이 갖고, VM은 실행 옵션(7.14절)으로 받는다. 그래서 `Config` 의존이 없다.
+- 위치 `Engine/Source/Runtime/PlumeVm`(엔진 층 모듈, 공개 의존 `Core`, 비공개 의존 `Task` — 공개 헤더는 `WorkerScheduler`를 앞 선언으로만 쓴다). CVar·로그 카테고리 이름 정책은 `Plume`(PU2)이 갖고, VM은 실행 옵션(7.14절)으로 받는다. 그래서 `Config` 의존이 없다.
 - 공개 헤더(`Public/PlumeVm/`, 클래스당 파일):
-  - `Opcode.h` — 연산 열거(98개, UE 번호와 같은 순서)와 연산 정보 표(이름, 입력 수, 출력 수, 명령 꼴).
-  - `Program.h` — 불변 프로그램(로드·검증 결과, 스레드 사이 공유), `Load`·`Save`, 세부 오류 `PlumeVmLoadError`.
-  - `ProgramBuilder.h` — 명령을 쌓아 바이트코드를 만드는 조립기(컴파일러 백엔드 PU4와 시험이 쓴다).
-  - `DataSetBinding.h`·`IdTable.h`·`External.h`·`Execution.h` — 실행 인자와 `Execute`(7.14절).
-- 내부: lane 형(스칼라·SSE2·AVX2·NEON — 같은 이름의 기본 연산 모음), lane 공통 수학 template(초월 함수·noise·해시 — 7.13절), lane 공통 연산 kernel template, 폭마다 해석기 번역 단위.
-- AVX2 경로는 함수 단위 target 매크로 `ROCKS_TARGET_X64_AVX2`(`avx2`만, `fma`는 켜지 않음 — 융합 금지)를 `Base/Compiler.h`에 더하고, 정책 검사 `target-intrinsics`에 계열 "AVX2 vector kernels"(디렉터리 `Engine/Source/Runtime/PlumeVm/Private/Avx2/`)를 등록한다. kernel template 본문은 헤더 하나로 두고 폭마다 다른 namespace 안에 포함한다. AVX2 번역 단위는 첫 `#include` 앞에서 kernel 속성 매크로를 정의하므로 unity 묶음에서 빠진다(UnityBuildPch 6.1절).
+  - `PlumeVmOpcode.h` — 연산 열거(98개, UE 번호와 같은 순서)와 연산 정보 표(이름, 입력 수, 출력 수, 명령 꼴).
+  - `PlumeVmProgram.h` — 불변 프로그램(로드·검증 결과, 스레드 사이 공유), `Load`·`Save`, 세부 오류 `PlumeVmLoadError`, 상한 상수.
+  - `PlumeVmProgramBuilder.h` — 명령을 쌓아 바이트코드를 만드는 조립기(컴파일러 백엔드 PU4와 시험이 쓴다). 피연산자는 `Emit(op, {a, b, c})`(배열 참조 — `std::initializer_list` 이름을 쓰지 않는다) 또는 `Span`이다.
+  - `PlumeVmIdTable.h`·`PlumeVmDataSetBinding.h`·`PlumeVmExternal.h`·`PlumeVmExecution.h` — 실행 인자, `ExecutePlumeVm`(7.14절), 공용 `PlumeVmHash`·`PlumeVmRandom01`(7.13절 — `Plume`의 CPU 쪽 같은 난수와 시험이 쓴다).
+- 내부: lane 헤더(스칼라·SSE2·AVX2·NEON — 같은 이름·같은 뜻의 기본 연산 모음), kernel 본문 헤더 `PlumeVmKernelBody.h`(반올림·초월 함수·noise·해시와 계산 명령 분기 — 7.13절), 데이터·ID·외부 함수·통계 명령의 폭 무관 구현(`PlumeVmChunkOps.cpp`), 실행 진입(`PlumeVmExecution.cpp`), 폭마다 해석기 번역 단위.
+- 해석기 번역 단위는 첫 `#include` 앞에서 kernel 매크로(namespace 이름·함수 속성·진입 함수 이름)를 정의하고 `PlumeVmKernelBody.h`를 한 번 포함한다. 그래서 unity 묶음에서 빠진다(UnityBuildPch 6.1절). 매크로 정의 바로 뒤에 `Base/Compiler.h`를 포함한다(정책 `target-macro-order` — `ROCKS_ARCH_*` 앞).
+- AVX2 경로는 함수 단위 target 매크로 `ROCKS_TARGET_X64_AVX2`(`avx2`만, `fma`는 켜지 않음 — 융합 금지)를 `Base/Compiler.h`에 더하고, 정책 검사 `target-intrinsics`에 계열 "AVX2 vector kernels"(디렉터리 `Engine/Source/Runtime/PlumeVm/Private/Avx2/`)를 등록한다. AVX2 lane 헤더와 해석기는 그 디렉터리에 둔다.
 - UE `VectorVMOptimizer`의 합친 연산 81개는 PU1 범위가 아니다(PUD13 — 컴파일러가 IR에서 직접 고르는 PU4 뒤 측정).
 
 ## 7.10 바이트코드 부호화
@@ -146,8 +158,8 @@ u16 code[codeWordCount]
 3. 명령열: opcode가 표 안이고, 명령이 code 끝을 넘지 않고, `done`이 정확히 하나이며 마지막 명령이다.
 4. 피연산자: register < `registerCount`, 상수 < `literalCount + uniformCount`, 출력 자리는 register만(외부 출력의 `0xFFFF` 예외), dataSet < `dataSetCount`, component < 그 dataSet의 해당 형 component 수, 외부 index < `externalCount`, scope < `statScopeCount`.
 5. 쓰기 전 읽기: 명령 순서대로 register 쓰임을 따라가서 쓰기 전에 읽히는 register가 있으면 거부(분기가 없으므로 순서 = 실행 순서).
-6. 출력 규칙: dataSet마다 `acquireindex`는 많아야 한 번이고 그 dataSet의 `outputdata_*`·`update_id`보다 앞이다. 출력이나 `update_id`가 있는데 `acquireindex`가 없으면 거부. 같은 (dataSet, 형, component) 출력은 한 번이다. 컴파일러는 죽이지 않는 스크립트에도 참 상수 mask로 `acquireindex`를 낸다.
-7. 통계 scope: enter·exit 짝이 맞고 끝에서 깊이 0.
+6. 출력 규칙: dataSet마다 `acquireindex`는 많아야 한 번이고 그 dataSet의 `outputdata_*`·`update_id`보다 앞이다. 출력이나 `update_id`가 있는데 `acquireindex`가 없으면 거부. 같은 (dataSet, 형, component) 출력은 한 번이고, dataSet마다 `update_id`·`acquire_id`도 각각 한 번이다(`DuplicateOutput` — 둘 이상이면 ID 표 후처리 순서가 정해지지 않는다). 컴파일러는 죽이지 않는 스크립트에도 참 상수 mask로 `acquireindex`를 낸다.
+7. 통계 scope: enter·exit 짝이 맞고 끝에서 깊이 0이며, 깊이가 `PlumeVmMaxStatDepth`(32)를 넘지 않는다(`BadStatScope` — 실행 맥락의 scope 쌓기 크기).
 8. 외부 함수: 이름이 비지 않았고 UTF-8이 올바르며, 피연산자 수 = 입력 수 + 출력 수.
 
 register는 형이 없는 32 bit slot이다(UE와 같다). float를 int 연산에 넣는 형 섞임은 검사하지 않는다 — 형은 컴파일러의 typed IR(PU4)이 보장하고 `fasi`·`iasf`가 bit 재해석을 명시한다.
@@ -181,7 +193,7 @@ register는 형이 없는 32 bit slot이다(UE와 같다). float를 int 연산�
 | `sin`·`cos`·`tan`·`atan` | 라디안 | 구현만 다름 |
 | `atan2(a, b)` | 점 (x = b, y = a)의 편각 | 없음 |
 | `acos` | `atan2(sqrt((1 − a)(1 + a)), a)`(`sqrt` 보호 포함 — `|a| > 1`이면 0 또는 π, HLSL `acos(clamp(a))`와 같음) | 없음(UE 식 그대로) |
-| `asin` | `π/2 − acos(a)` | UE VM은 π/4에서 뺀다(오류) |
+| `asin` | `atan2(a, sqrt((1 − a)(1 + a)))`(`sqrt` 보호 포함 — `|a| > 1`이면 ±π/2, HLSL `asin(clamp(a))`와 같음) | UE VM은 π/4에서 뺀다(오류). `π/2 − acos(a)`는 0 근처에서 자리 상실이 커서 쓰지 않는다 |
 | 비교 `cmplt`·`cmple`·`cmpgt`·`cmpge`·`cmpeq`·`cmpneq` | mask, NaN이면 `cmpneq`만 참 | 없음 |
 | `select(m, a, b)` | bit 단위 `(m & a) | (~m & b)` | 없음 |
 | `addi`·`subi`·`muli`·`negi` | 2의 보수 감싸기 | 없음 |
@@ -216,9 +228,20 @@ register는 형이 없는 32 bit slot이다(UE와 같다). float를 int 연산�
 ## 7.13 수치 핵
 
 - **결정성.** 스칼라·SSE2·AVX2·NEON 경로는 같은 순서의 같은 기본 연산(IEEE `+ − × ÷ √`, 비교, bit·정수 연산)만 쓰고, 초월 함수·noise·해시는 lane 공통 template 하나로 구현한다. 빌드 전체가 `-ffp-contract=off`라 융합이 없다. 그래서 결과 bit가 폭과 아키텍처에 무관하다(PUO2 닫음 — x64·Arm64 bitwise). CRT·SVML 수학 함수는 부르지 않는다.
-- **전제.** 부동소수점 환경이 기본(nearest, 비정규 수 보존)이다. 개발 빌드는 실행 진입에서 환경을 검사하고 어긋나면 오류 로그를 한 번 낸다(조용한 차이 금지).
-- **반올림 함수.** SSE2에는 `roundps`가 없어 정수 변환과 부호 bit 보존으로 구현하고(|a| ≥ 2²³·NaN은 그대로), AVX2는 `vroundps`, NEON은 `vrndm`·`vrndp`·`vrnd`·`vrndn`이다. 모두 IEEE 정의라 bit가 같다(시험으로 확인).
-- **초월 함수.** Cody-Waite 범위 축소 + minimax 다항식(float). 정확도 상한(시험 기준, DeterministicMath double 값을 float로 반올림한 값과의 ulp 거리): `sin`·`cos` |a| ≤ 8192에서 2, `tan` 같은 범위 4(극 근처 제외), `exp`·`exp2`·`log`·`log2`·`atan`·`atan2`·`acos`·`asin` 2, `pow` 결과가 정규 수일 때 8. |a| > 8192의 삼각 함수는 결정적이지만 정확도를 보장하지 않는다. 측정한 실제 최대값은 PU1 끝에 이 줄에 적는다(23.3절 미확인 항목 닫음).
+- **전제.** 부동소수점 환경이 기본(nearest, 비정규 수 보존)이다. 환경은 스레드마다라 개발 빌드는 chunk 묶음을 도는 스레드(호출 스레드·worker)마다 묶음 진입에서 검사하고 어긋나면 오류 로그를 한 번 낸다(조용한 차이 금지).
+- **반올림 함수.** 모든 폭이 같은 공통 식을 쓴다: `trunc`는 |a| < 2²³이면 정수 변환 왕복에 부호 bit를 붙이고(−0 보존) 그 밖(큰 수·±∞·NaN)은 그대로, `floor`·`ceil`은 `trunc`에서 ±1 보정, `round`는 |a| + 2²³ − 2²³(기본 반올림이 짝수로 맞춘다)에 부호를 붙인다. `vroundps`·`vrnd*`는 쓰지 않는다 — 폭마다 다른 명령을 쓰면 같은 bit를 시험으로만 보장하게 되므로, 기본 연산만으로 짜서 식이 같음을 구조로 보장한다.
+- **초월 함수.** Cephes float 식(sinf·cosf·tanf·expf·exp2f·logf·log2f·atanf). 삼각 함수 범위 축소는 π/4를 다섯 조각으로 나눈 Cody-Waite다: 앞 넷은 유효 bit 10개라 축소 배수 j < 2¹⁴(|a| < 12867)이면 j × 조각이 정확하고, 다섯째는 나머지를 float로 반올림한 값이다(Cephes의 세 조각은 j × 둘째 조각이 반올림되어 |a| 수천에서 수십 ulp가 났다). 역삼각 함수는 기준 각(π/4·π/2·π)의 float 반올림 차를 마지막 덧셈 앞에 더한다. 정확도 상한(시험 기준, DeterministicMath double 값을 float로 반올림한 값과의 ulp 거리)과 PU1 측정 최대값(무작위 20만 행, x64)은 아래와 같다(23.3절 미확인 항목 닫음).
+
+  | 연산 | 입력 범위 | 상한 | 측정 |
+  |---|---|---|---|
+  | `sin`·`cos` | \|a\| ≤ 8192 | 2 | 2·2 |
+  | `tan` | \|a\| ≤ 8192, \|cos a\| ≥ 0.01 | 4 | 3 |
+  | `exp`·`exp2`·`log`·`log2` | 유한 범위 전체(로그는 양의 float 전체, 비정규 포함) | 2 | 1·1·1·1 |
+  | `atan`·`atan2`·`acos` | 크기 2⁻³⁰–2³⁰ 섞음, `acos`는 [−1, 1] | 2 | 2·2·2 |
+  | `asin` | [−1, 1] | 3 | 3 |
+  | `pow` | 결과가 정규 수 | 2 + \|b · log2 a\| | 초과분 최대 2 |
+
+  `asin`은 `sqrt((1 − a)(1 + a))`와 나눗셈의 반올림이 `atan2` 앞에 쌓여 상한이 3이다. `pow`는 7.12절 식(`exp2(b × log2 a)`)을 float로 계산하므로 지수 `t = b × log2 a`의 상대 오차가 결과에 `|t|`배로 커진다. 상한을 `|t|`에 비례하게 둔 것은 UE VectorVM(같은 식, 근사 명령)보다 나쁘지 않은 범위에서 double-float 계산 비용을 피한 결정이다. |a| > 8192의 삼각 함수는 결정적이지만 정확도를 보장하지 않는다.
 - **`DeterministicMath`와 관계.** Core `DeterministicMath`는 쿠킹용 스칼라 double 함수다(호스트 무관 bit). VM은 행 단위 SIMD float가 필요해 핵을 따로 둔다(메모리 "No duplicate shared utilities"의 예외 사유 — 정밀도·형·폭이 다름). 시험은 `DeterministicMath`를 정확도 기준값으로 쓴다.
 - **해시·난수.** `H(x)`: `x ^= x >> 16; x *= 0x7FEB352D; x ^= x >> 15; x *= 0x846CA68B; x ^= x >> 16`(32 bit 정수). `Rand01(seed, r, site) = (H(H(H(seed) ^ r) ^ site) >> 8) × 2⁻²⁴`이고 [0, 1)이다. `seed`는 실행 인자, `r`은 행 번호, `site`는 그 명령의 code word offset이다. GPU 경로(PU9)도 같은 식이다(CPU·GPU 같은 난수 — 개선).
 - **simplex noise.** Gustavson 식(1D·2D·3D)에 격자 기울기를 표 대신 `H`로 고른다: 격자 정수 좌표 (i, j, k)의 해시 `H(H(H(i) ^ j) ^ k)`(낮은 차원은 앞 항만). 1D 기울기는 `1 + (h & 7)`에 bit 3 부호, 2D는 8방향, 3D는 12 모서리 방향. 배율은 1D 0.395, 2D 70, 3D 32이고 결과를 [−1, 1]로 자른다. 기준 값 golden은 이 식의 C++ 스칼라 기준 구현으로 만든다.
@@ -227,16 +250,17 @@ register는 형이 없는 32 bit slot이다(UE와 같다). float를 int 연산�
 
 ```cpp
 // 프로그램 하나를 rowCount행에 실행한다. 반환하면 모든 chunk·후처리(압축·ID)가 끝났다.
-Result<PlumeVmExecutionReport> Execute(const PlumeVmProgram& program, const PlumeVmExecuteArgs& args) noexcept;
+Result<PlumeVmExecutionReport> ExecutePlumeVm(const PlumeVmProgram& program, const PlumeVmExecuteArgs& args) noexcept;
 ```
 
-- `PlumeVmExecuteArgs`: 행 수, `uniforms`(u32 slot — 수가 `uniformCount`와 다르면 `InvalidArgument`), dataSet 바인딩(입력 component 열 포인터·`inputOffset`, 출력 열 포인터·용량·`outputOffset`, 선택 `PlumeVmIdTable`), 결합된 외부 함수 표(함수 포인터 + 인스턴스 데이터 — 7.5절, 결합은 `Plume`이 로드 때 한 번), `randomSeed`, 옵션(아래), 병렬용 scheduler·scratch allocator.
-- 옵션: `chunkRows`(8의 배수, 기본 128 — 측정으로 확정), `parallelThreshold`(행 수, 기본 2048 — 측정으로 확정), `width`(Auto·Scalar·Four·Eight — 시험용 강제, 지원하지 않는 폭은 `UnsupportedCapability`), `checkNaN`, `collectStats`.
-- 바인딩 검사(실행 전, `InvalidArgument`): 열 포인터 수 = 프로그램 선언 component 수, 출력 용량 ≥ `outputOffset + 행 수`, `acquire_id`가 있으면 free 수 ≥ 행 수, `update_id`가 있으면 ID 표 크기 ≥ 입력 ID 최대값 + 1(실행 중 범위 밖 ID는 실행 실패 `CorruptData` — 쓰기 전에 검사).
-- **register 파일.** chunk마다 `registerCount × chunkRows × 4` byte(worker마다 하나, scratch에서). 상수는 실행 시작 때 lane 폭 8로 펼친 표에 두고 증분 0으로 읽는다(UE와 같은 방식).
+- `PlumeVmExecuteArgs`: 행 수, `uniforms`(u32 slot — 수가 `uniformCount`와 다르면 `InvalidArgument`), dataSet 바인딩(입력 component 열 포인터·`inputOffset`·`inputRowCount`, 출력 열 포인터·용량·`outputOffset`, 선택 `PlumeVmIdTable`), 결합된 외부 함수 표(함수 포인터 + 인스턴스 데이터 — 7.5절, 결합은 `Plume`이 로드 때 한 번), `randomSeed`, 옵션(아래), 병렬용 scheduler(없으면 순서 실행), 통계 배열. chunk scratch는 모듈 소유 allocator에서 받는다(호출자 allocator 인자 없음).
+- 옵션: `chunkRows`(8의 배수, 8–8192, 기본 128 — 측정으로 확정), `parallelThreshold`(행 수, 기본 2048 — 측정으로 확정), `width`(Auto·Scalar·Four·Eight — 시험용 강제, 지원하지 않는 폭은 `UnsupportedCapability`), `checkNaN`, `collectStats`. Auto는 x64에서 AVX2가 있으면 Eight, 없으면 Four(SSE2), Arm64는 Four(NEON)다.
+- 바인딩 검사(실행 전, `InvalidArgument`, 아무것도 쓰지 않음): 열 포인터 수 = 프로그램 선언 component 수(null 없음), 입력을 읽으면 `inputOffset + 행 수 ≤ inputRowCount`(noadvance만이면 1행), 출력 용량 ≥ `outputOffset + 행 수`, ID 명령이 있으면 ID 표가 있고 `freeCount ≤ freeIds 크기`, `acquire_id`가 있으면 free 수 ≥ 행 수·`spawnedCount + 행 수 ≤ spawnedIds 크기`, ID 명령을 쓰는 두 dataSet이 같은 ID 표를 가리키지 않는다(후처리 순서가 정해지지 않으므로 — dataSet마다 표).
+- ID 후처리 검사(chunk 실행 뒤, ID 표를 바꾸기 전): `update_id`가 받은 ID가 `idToIndex` 크기 이상이면 `CorruptData`, 지워진 ID를 받을 free 목록 용량이 모자라면 `InvalidArgument`다. 둘 다 표를 하나도 바꾸기 전에 모든 dataSet을 먼저 검사한다(실패하면 ID 표는 그대로이고 출력 열 내용은 정해지지 않는다).
+- **register 파일.** `(registerCount + 1) × chunkRows × 4` byte(버림 열 포함)와 dataSet마다 남긴 행 목록을 chunk 묶음(순서 실행이면 전체, 병렬이면 `ParallelFor` batch 하나)마다 한 번 받아 그 묶음의 chunk가 차례로 쓴다. 상수는 실행 시작 때 lane 폭 8로 펼친 표에 두고 증분 0으로 읽는다(UE와 같은 방식).
 - **꼬리 행.** 마지막 chunk의 남는 lane은 계산하되, 입력은 유효한 행만 복사하고(나머지 0) 출력·ID·외부 함수는 유효한 행만 다룬다.
-- **출력 압축 순서(PUD46).** 남긴 행은 항상 행 순서로 놓인다. 행 수가 문턱 아래면 chunk를 순서대로 돌며 누적 위치에 바로 쓴다. 문턱 이상이면 chunk를 Task `ParallelFor`로 나눠 각 chunk가 자기 시작 행 위치(`outputOffset + chunk 시작 행`)에 쓰고, 끝난 뒤 chunk 순서로 블록을 앞으로 당긴다(`memmove`). 두 방식의 결과가 같다. UE는 원자 덧셈으로 chunk마다 출력 위치를 받아 실행 순서에 따라 행 순서가 달라진다(`VectorVMRuntime.cpp:868`).
-- **외부 함수.** chunk마다 부른다. 맥락은 유효 행 수, chunk 시작 행, 인스턴스 데이터, 입력 접근자(상수면 증분 0), 출력 접근자, `Rand01`(같은 식, site = 그 호출 명령 offset)다. flag "직렬 실행 필요"인 함수가 있으면 그 실행 전체를 한 스레드로 돈다. 함수가 오류를 돌려주면 실행이 그 오류로 끝난다(먼저 실패한 chunk — `ParallelFor` 규칙과 같다).
+- **출력 압축 순서(PUD46).** 남긴 행은 항상 행 순서로 놓인다. 행 수가 문턱 아래면 chunk를 순서대로 돌며 누적 위치에 바로 쓴다. 문턱 이상이면 chunk를 Task `ParallelFor`로 나눠 각 chunk가 자기 시작 행 위치(`outputOffset + chunk 시작 행`)에 쓰고, 끝난 뒤 chunk 순서로 블록을 앞으로 당긴다(`memmove`). 두 방식의 결과가 같다. 당기기는 프로그램이 쓰는 출력 열(`WritesOutput`)만 옮긴다 — 선언만 하고 쓰지 않는 열은 두 방식 모두 건드리지 않는다. 출력 수 뒤의 자리(`outputOffset + 출력 수` 이후)는 순서 실행에서 그대로이고 병렬에서는 정해지지 않는다. UE는 원자 덧셈으로 chunk마다 출력 위치를 받아 실행 순서에 따라 행 순서가 달라진다(`VectorVMRuntime.cpp:868`).
+- **외부 함수.** chunk마다 부른다. 맥락은 유효 행 수, chunk 시작 행, 인스턴스 데이터, 입력 접근자(상수면 증분 0), 출력 접근자, `Rand01`(같은 식, site = 그 호출 명령 offset)다. 출력 register는 부르기 전에 0으로 채운다(입력과 같은 register면 그대로) — 함수가 쓰지 않은 행이 앞 chunk 값을 물려받으면 결과가 chunk 분할·병렬에 따라 달라지기 때문이다. flag "직렬 실행 필요"인 함수가 있으면 그 실행 전체를 한 스레드로 돈다. 함수가 오류를 돌려주면 실행이 그 오류로 끝난다(먼저 실패한 chunk — `ParallelFor` 규칙과 같다).
 - **보고.** `PlumeVmExecutionReport`: 출력 행 수(dataSet마다), NaN 검사 결과(처음 — 가장 작은 행 — 난 명령 offset·dataSet·component·행), scope별 시간(통계 켰을 때).
 
 ## 7.15 NaN 검사·통계

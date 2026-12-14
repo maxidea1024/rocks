@@ -103,10 +103,19 @@
 - **선택 알림 까닭(2026-12-12 — Strata 24장 세부 11).** `ListView::SetOnSelectionChanged`는 `Delegate<void(SelectionCause)>`다(UE `SListView` `OnSelectionChanged(item, ESelectInfo)` — Rocks는 항목 대신 `SelectedKeys`를 읽는다). 까닭은 콤보와 같은 `SelectionCause`(`Controls/SelectionCause.h`)를 쓴다.
   - Pointer: 행 누름(Shift 범위·Ctrl 토글 포함 — UE `OnMouseClick`, `SListView.h` 850·874행).
   - Navigation: 방향키·Home·End·`NavigateToIndex`가 옮기며 고른 것(UE `OnNavigation` — 2806행. 트리 왼쪽·오른쪽 부모·자식 이동도 `NavigateToIndex`라 같다).
-  - Key: Ctrl+A 모두 고르기(UE `OnKeyPress` — 714행). UE의 Space 고르기·토글(`OnKeyPress` — 668–690행)은 Rocks 목록에 아직 없다 — 차이로 둔다(넣으면 Key로 알린다).
+  - Key: Ctrl+A 모두 고르기(UE `OnKeyPress` — 714행)와 Space 고르기·토글(아래).
   - Direct: 공개 API(`ClearSelection`·`SetItemSelection`·`SelectAll`·`SelectIndex`·`SetSelectionMode`가 줄인 선택)와 다시 채움 정리(항목 목록에서 빠진 키를 선택에서 뺌 — UE `UpdateSelectionSet` 1467행, 알림 1505행).
   - 바깥 선택(문서 선택)을 따라가는 쪽은 Direct를 무시한다(UE `SSceneOutliner::OnOutlinerTreeSelectionChanged` 2004행). 그래서 접기·검색이 숨긴 행이 문서 선택을 지우지 않는다. 앞서 Strata가 둔 `IsSelectionPruning`(정리 중 표지)은 이 까닭으로 바꾸고 지웠다.
   - UiWidget `ListViewBaseWidget::OnSelectionChanged`(`Event<>`)는 그대로다(UMG `OnItemSelectionChanged`에 까닭이 없다).
+- **Space 고르기·토글(2026-12-14 — UE `SListView::OnKeyDown_Internal` 668–702행).** `ListView::SetSelectOnSpace(true)`로 켠다. UE `HandleSpacebarSelection`처럼 기본은 꺼짐이고, UMG에는 노출하지 않는다(UE도 Slate 인자뿐). 갤러리 Lists 탭 설정 칸에 "Select On Space" 토글을 둔다.
+  - 대상: 키보드 자리 `KeyboardAnchor`(UE SelectorItem)다. 자리가 없으면 처리하지 않는다.
+  - Ctrl이 눌렸거나 SingleToggle 모드면 그 항목 선택을 뒤집는다.
+  - 그 밖에는 고르지 않은 항목만 고른다(Multi는 더하고 Single은 바꾼다). 이미 골랐으면 처리하지 않아 부모로 올라간다(UE `bWasHandled = false`).
+  - 어느 쪽이든 범위 기준(Shift)을 그 항목으로 두고, 행이 만들어져 있지 않으면 보이게 스크롤한다. 알림 까닭은 Key다.
+  - None 모드는 처리하지 않는다. 범위 기준·스크롤도 건드리지 않는다. UE는 None이어도 이 갈래에 들어가 범위 기준을 옮기고 스크롤하며, 처리로 치고 바뀌지 않은 선택을 알린다. Rocks는 고를 수 없는 목록에서 아무것도 하지 않는다.
+  - UE와 다른 점: UE `Private_SetItemSelection`은 Single 모드에서도 더하기만 해서, Ctrl+Space로 둘을 고른 상태가 될 수 있다. Rocks는 Single이면 바꾼다.
+  - UE와 다른 점: 키보드 자리는 초점 행 → 마지막 키·누름 자리 → 고른 항목 순으로 찾는다(`KeyboardAnchor` — 방향키·Home·End와 같은 규칙). UE `Private_SetItemSelection`(1189행)은 Multi 모드의 코드 선택이 SelectorItem을 옮기지 않는다. 그래서 Multi에서 코드로 고른 직후 Ctrl+Space를 누르면, Rocks는 고른 항목 하나를 뒤집고 UE는 아무것도 하지 않는다.
+  - Alt가 눌린 키는 Home·End·Ctrl+A·Space 모두 처리하지 않는다(UE 593행 — 방향 navigation은 Application 몫이라 그대로).
 - 시험: 오른쪽·왼쪽 네 경우·자식 없음·부모 이동·접힌 맨 위 항목의 왼쪽(그대로), Shift 하위 펼치기·접기, Alt 무시, 단추 누름은 선택 그대로·행 다른 자리는 고름, 배치 중 다시 채우기·ExpandAll 미룸, 펼침 알림·모두 펼치기 합집합.
 
 ### 26.11 견본 Outliner(UW4w10 — UE `SSceneOutliner` 액터 보기)

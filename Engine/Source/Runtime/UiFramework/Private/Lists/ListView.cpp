@@ -116,6 +116,14 @@ void ListView::SetSelectOnNavigation(bool enabled) noexcept {
     selectOnNavigation_ = enabled;
 }
 
+void ListView::SetSelectOnSpace(bool enabled) noexcept {
+    selectOnSpace_ = enabled;
+}
+
+bool ListView::IsSelectOnSpace() const noexcept {
+    return selectOnSpace_;
+}
+
 void ListView::SetSelectionOverlayEnabled(bool enabled) noexcept {
     if (selectionOverlayEnabled_ != enabled) {
         selectionOverlayEnabled_ = enabled;
@@ -1258,16 +1266,22 @@ void ListView::SelectFromPointer(uint32 index, uint64 key, uint32 user) noexcept
 
 KeyReply ListView::OnKeyEvent(const KeyEvent& key) noexcept {
     const input::InputEvent& event = key.input;
-    if (event.type != input::InputEventType::KeyDown || ItemCount() == 0) {
+    // Alt가 눌린 키는 목록이 처리하지 않는다(UE SListView::OnKeyDown_Internal 593행).
+    if (event.type != input::InputEventType::KeyDown || ItemCount() == 0 || key.chord.alt) {
         return Element::OnKeyEvent(key);
     }
 
-    // 방향키는 navigation으로 오고(OnNavigation), 여기서는 Home·End·Ctrl+A만 본다.
+    // 방향키는 navigation으로 오고(OnNavigation), 여기서는 Home·End·Ctrl+A·Space만 본다.
     if (event.key == input::Key::Home || event.key == input::Key::End ||
         event.key == input::Key::A) {
         if (const auto moved = ApplyNavigationKey(key.user, event.key)) {
             return KeyReply::FromHandled(*moved);
         }
+    }
+
+    if (event.key == input::Key::Space && selectOnSpace_ &&
+        ApplySpaceSelection(key.user, key.chord.control)) {
+        return KeyReply::Handled();
     }
 
     return Element::OnKeyEvent(key);
@@ -1362,6 +1376,42 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
     rangeAnchor_ = target;
     return Optional<bool>(
         static_cast<bool>(RequestIndex(target, user, !multi || !IsControlDown(user))));
+}
+
+bool ListView::ApplySpaceSelection(uint32 user, bool control) noexcept {
+    if (selectionMode_ == ListSelectionMode::None) {
+        return false;
+    }
+
+    const Optional<uint32> selector = KeyboardAnchor(user);
+    if (!selector || *selector >= ItemCount()) {
+        return false;
+    }
+
+    // UE SListView::OnKeyDown_Internal 668–702행: Ctrl·SingleToggle은 뒤집고, 그 밖에는 고르지 않은
+    // 항목만 고른다. 어느 쪽이든 범위 기준을 그 항목으로 두고 행이 없으면 보이게 한다.
+    const uint64 key = ItemAt(*selector).key;
+    const bool toggle = control || selectionMode_ == ListSelectionMode::SingleToggle;
+    const bool handled = toggle || !IsSelected(key);
+    rangeAnchor_ = *selector;
+    if (handled) {
+        const auto changed =
+            ChangeItemSelection(key, toggle ? !IsSelected(key) : true, SelectionCause::Key);
+        if (!changed) {
+            Log::Warning(LogList, "The list could not change the selection from Space: {Error}",
+                         ErrorCodeName(changed.Error()));
+        }
+    }
+
+    if (!IsItemVisible(key)) {
+        const auto scrolled = ScrollIndexIntoView(*selector);
+        if (!scrolled) {
+            Log::Warning(LogList, "The list could not scroll the Space item into view: {Error}",
+                         ErrorCodeName(scrolled.Error()));
+        }
+    }
+
+    return handled;
 }
 
 PointerReply ListView::OnTouchPan(const PointerEvent& move, Vec2 origin) noexcept {
