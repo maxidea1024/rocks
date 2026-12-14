@@ -51,6 +51,8 @@ struct VoxelConeTracingSettings {
     // 회전 kernel·시간 필터(36.4e절 VC7b — CE e_svoTI_TemporalFilteringBase)다. 끄면 고리 방위를
     // 돌리지 않고 history를 쓰지 않는다.
     bool temporalFilter = true;
+    // 단일 반사에서 기존 brick의 그림자를 다시 계산할 프레임당 한도다. 0이면 즉시 갱신한다.
+    uint32 relightBudget = 0;
 };
 
 // 설정이 쓸 수 있는가다(단계 1–8, 페이지 2–32 짝수, pool 128·256, 크기·길이 양수 유한, 모드 0–2,
@@ -367,6 +369,7 @@ private:
         bool live = false;
         bool occupied = false;
         bool dirty = false;
+        uint64 lastUpdate = 0;
     };
 
     usize SlotOf(uint32 level, const IntVec3& page) const noexcept;
@@ -382,6 +385,7 @@ private:
     bool configured_ = false;
     uint32 changedLevels_ = 0;
     uint64 brickOverflow_ = 0;
+    uint64 updateSerial_ = 0;
 };
 
 } // namespace rocks::render

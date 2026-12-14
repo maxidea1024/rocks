@@ -97,7 +97,7 @@ struct VoxelRowState {
 struct VoxelConeTracingViewState {
     explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
         : clipmap(allocator), rows(allocator), updates(allocator), occupied(allocator),
-          sections(allocator), origins(allocator), injectedLights(allocator) {
+          sections(allocator), origins(allocator), injectedLights(allocator), relight(allocator) {
     }
 
     ViewId view;
@@ -145,6 +145,10 @@ struct VoxelConeTracingViewState {
     Array<IntVec3> origins;
     Array<VoxelInjectLight> injectedLights;
     uint32 validRadianceLevels = 0;
+    // 물리 brick마다 대기 중인 world 페이지 하나를 둔다. 재할당 시 새 페이지가 덮어쓴다.
+    Array<VoxelPageUpdate> relight;
+    uint32 relightCursor = 0;
+    uint32 relightLevels = 0;
 };
 
 // 열린 재질 모으기 CS다(36.4b절 VC4a).

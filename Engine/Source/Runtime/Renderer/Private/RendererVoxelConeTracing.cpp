@@ -290,6 +290,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
 
     if (rebuild || settings.bounces != 1 || state.settings.bounces != 1 ||
         platform::AtomicLoad(&voxelInjectBindFailures_) != 0 ||
+        settings.relightBudget != state.settings.relightBudget ||
         settings.injectionMultiplier != state.settings.injectionMultiplier ||
         settings.emissiveMultiplier != state.settings.emissiveMultiplier) {
         state.validRadianceLevels = 0;
@@ -362,9 +363,15 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
                               state.updates);
     // 직접광의 가시성 광선은 같은 단계만 읽는다. 다른 페이지의 그림자까지 바뀔 수 있어
     // 갱신한 페이지와 같은 단계 전체를 무효화한다. 다중 반사는 단계 사이를 추적한다.
-    state.validRadianceLevels &= ~state.clipmap.ChangedLevels();
+    uint32 changed = state.clipmap.ChangedLevels();
     for (const VoxelPageUpdate& update : state.updates) {
-        state.validRadianceLevels &= ~(1u << update.level);
+        changed |= 1u << update.level;
+    }
+
+    if (settings.relightBudget != 0 && state.validRadianceLevels != 0) {
+        state.relightLevels |= changed;
+    } else {
+        state.validRadianceLevels &= ~changed;
     }
 
     // 이번 프레임 atlas(처음이면 새로 만들어 끝에 export, 아니면 import해 이어 쓴다)다. 새로 만들
@@ -780,15 +787,30 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         }
 
         state.frameRadiance = previous.Value();
-        if (state.validRadianceLevels == allLevels) {
+        if (state.validRadianceLevels == allLevels && state.relightLevels == 0 &&
+            state.relight.IsEmpty()) {
             return Result<void>::Success();
         }
     }
 
     Array<VoxelInjectBrick> bricks(*allocator_);
+    const bool incremental = settings.relightBudget != 0 && !state.frameRadiance.IsNull();
+    if (!incremental) {
+        state.relight.Clear();
+        state.relightCursor = 0;
+    } else if (state.relight.IsEmpty()) {
+        if (auto sized = state.relight.TryResize(VoxelBrickCapacity(settings)); !sized) {
+            return sized;
+        }
+
+        for (auto& entry : state.relight) {
+            entry.brick = VoxelNoBrick;
+        }
+    }
+
     const int32 pages = static_cast<int32>(settings.pagesPerAxis);
     for (uint32 level = 0; level < settings.levels; ++level) {
-        if ((state.validRadianceLevels & (1u << level)) != 0) {
+        if (((state.validRadianceLevels & ~state.relightLevels) & (1u << level)) != 0) {
             continue;
         }
 
@@ -802,12 +824,60 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
                         continue;
                     }
 
+                    if (incremental) {
+                        state.relight[brick] = {level, page, brick};
+                        continue;
+                    }
+
                     if (auto pushed = bricks.TryPushBack(VoxelInjectBrick{level, page, brick});
                         !pushed) {
                         return pushed;
                     }
                 }
             }
+        }
+    }
+
+    state.relightLevels = 0;
+    if (incremental) {
+        // 새로 그린 brick은 이전 사용자의 빛을 읽지 않도록 반드시 이번 프레임에 주입한다.
+        for (const auto& update : state.updates) {
+            state.relight[update.brick].brick = VoxelNoBrick;
+            if (auto pushed =
+                    bricks.TryPushBack(VoxelInjectBrick{update.level, update.page, update.brick});
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        // 계속 움직이더라도 같은 앞쪽 brick만 갱신하지 않도록 순환한다.
+        uint32 remaining = settings.relightBudget;
+        for (usize i = 0; i < state.relight.Size() && remaining != 0; ++i) {
+            auto& entry = state.relight[state.relightCursor];
+            if (++state.relightCursor == state.relight.Size()) {
+                state.relightCursor = 0;
+            }
+
+            if (entry.brick == VoxelNoBrick) {
+                continue;
+            }
+
+            if (state.clipmap.BrickOf(entry.level, entry.page) == entry.brick &&
+                state.clipmap.IsOccupied(entry.level, entry.page)) {
+                if (auto pushed =
+                        bricks.TryPushBack(VoxelInjectBrick{entry.level, entry.page, entry.brick});
+                    !pushed) {
+                    return pushed;
+                }
+
+                --remaining;
+            }
+
+            entry.brick = VoxelNoBrick;
+        }
+
+        if (remaining != 0) {
+            state.relight.Clear();
         }
     }
 

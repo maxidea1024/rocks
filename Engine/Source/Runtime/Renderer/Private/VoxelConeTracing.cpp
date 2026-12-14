@@ -740,6 +740,7 @@ Result<void> VoxelClipmap::Configure(const VoxelConeTracingSettings& settings) n
     settings_ = settings;
     configured_ = true;
     brickOverflow_ = 0;
+    updateSerial_ = 0;
     return Result<void>::Success();
 }
 
@@ -760,6 +761,7 @@ bool VoxelClipmap::InWindow(uint32 level, const IntVec3& page) const noexcept {
 }
 
 void VoxelClipmap::ReleasePage(Page& page) noexcept {
+    page.lastUpdate = 0;
     if (page.brick != VoxelNoBrick) {
         (void)freeBricks_.TryPushBack(page.brick);
         page.brick = VoxelNoBrick;
@@ -888,15 +890,19 @@ void VoxelClipmap::TakeUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexc
             const uint32 level = static_cast<uint32>(slot / perLevel);
             const int32 distance =
                 VoxelChebyshev(page.page, VoxelPageOf(settings_, level, camera_));
+            // 분산 갱신 중에는 연속 이동하는 물체의 같은 페이지만 다시 그리지 않는다.
+            const bool byAge = settings_.relightBudget != 0 && best != nullptr &&
+                               page.lastUpdate != best->lastUpdate;
             const bool better =
-                best == nullptr || level < bestLevel ||
-                (level == bestLevel &&
-                 (distance < bestDistance ||
-                  (distance == bestDistance &&
-                   (page.page.z < best->page.z ||
-                    (page.page.z == best->page.z &&
-                     (page.page.y < best->page.y ||
-                      (page.page.y == best->page.y && page.page.x < best->page.x)))))));
+                byAge ? page.lastUpdate < best->lastUpdate
+                      : best == nullptr || level < bestLevel ||
+                            (level == bestLevel &&
+                             (distance < bestDistance ||
+                              (distance == bestDistance &&
+                               (page.page.z < best->page.z ||
+                                (page.page.z == best->page.z &&
+                                 (page.page.y < best->page.y ||
+                                  (page.page.y == best->page.y && page.page.x < best->page.x)))))));
             if (better) {
                 best = &page;
                 bestLevel = level;
@@ -924,6 +930,8 @@ void VoxelClipmap::TakeUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexc
             best->dirty = true;
             return;
         }
+
+        best->lastUpdate = ++updateSerial_;
     }
 }
 

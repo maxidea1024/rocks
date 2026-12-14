@@ -100,6 +100,23 @@ TEST(VoxelConeTracing_SettingsAndSizes) {
     CHECK(clipmap.Configure(bad[0].settings).Error() == ErrorCode::InvalidArgument);
 }
 
+TEST(VoxelConeTracing_RelightingRotatesContinuouslyDirtyPages) {
+    SystemAllocator allocator;
+    render::VoxelClipmap clipmap(allocator);
+    auto settings = SmallSettings();
+    settings.relightBudget = 1;
+    REQUIRE(clipmap.Configure(settings));
+    const render::VoxelBounds occupied[] = {Box(10.0, 10.0, 10.0, 20.0, 20.0, 20.0)};
+    clipmap.Update(Vec3d(0.0, 0.0, 0.0), occupied);
+    Array<render::VoxelPageUpdate> updates(allocator);
+    for (uint32 frame = 0; frame < 8; ++frame) {
+        clipmap.MarkDirty(occupied[0].min, occupied[0].max);
+        clipmap.TakeUpdates(1, updates);
+        REQUIRE(updates.Size() == 1);
+        CHECK(updates[0].level == frame % 2);
+    }
+}
+
 // 점유 경계와 겹친 창 안 페이지만 점유·dirty이고, 예산은 단계 0부터 카메라에 가까운 페이지 순으로
 // brick을 준다(낮은 brick 번호부터).
 TEST(VoxelConeTracing_ClipmapOccupancyAndBudget) {
