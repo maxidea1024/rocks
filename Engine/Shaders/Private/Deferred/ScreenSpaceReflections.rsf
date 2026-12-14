@@ -209,6 +209,12 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
         if (SsrRayCast(position, reflect(-v, n), roughness, sceneDepthValue, steps, stepOffset,
                        ScreenSpaceReflections.hzbUvFactor, hitUvz)) {
             color = SsrHitColor(hitUvz);
+#if SSR_QUALITY == 2
+            // 단일 광선이 거친 면의 넓은 반사 원뿔을 대표하지 못하면 환경광으로 연속 전환한다.
+            // 화면에서 먼 발광체의 반사와 직접광의 면 광원 하이라이트가 중복되는 것도 줄인다.
+            const float2 footprint = (hitUvz.xy - viewUv) * a;
+            color *= rcp(1.0 + 2400.0 * dot(footprint, footprint));
+#endif
         }
     }
 

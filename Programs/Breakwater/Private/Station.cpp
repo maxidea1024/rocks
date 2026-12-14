@@ -115,12 +115,12 @@ Result<void> Lamp(World& world, Vec3d position, LinearColor color, float lumens,
 
 // 아래쪽을 비추는 펜던트는 원뿔 하나로 직접광과 그림자의 범위를 일치시킨다.
 Result<void> Pendant(World& world, Vec3d position, LinearColor color, float lumens, float radius,
-                     double pitch, double yaw) noexcept {
+                     double pitch, double yaw, float length, float sourceRadius) noexcept {
     return Spawn<SpotLight, SpotLightComponent>(
         world, position, [&](SpotLightComponent& light) noexcept {
             light.SetMobility(ComponentMobility::Movable);
             if (auto rotation =
-                    light.SetRelativeRotation(Rotator<double>(pitch, yaw, 0).ToQuaternion());
+                    light.SetRelativeRotation(Rotator<double>(pitch, yaw, 90).ToQuaternion());
                 !rotation) {
                 return rotation;
             }
@@ -135,6 +135,15 @@ Result<void> Pendant(World& world, Vec3d position, LinearColor color, float lume
 
             if (auto range = light.SetAttenuationRadius(radius); !range) {
                 return range;
+            }
+
+            // 로컬 Z가 광원의 긴 축이다. 화면 밖에서도 광원 크기에 맞춰 정반사를 적분한다.
+            if (auto size = light.SetSourceLength(length); !size) {
+                return size;
+            }
+
+            if (auto width = light.SetSourceRadius(sourceRadius); !width) {
+                return width;
             }
 
             if (auto outer = light.SetOuterConeAngle(58); !outer) {
@@ -227,13 +236,13 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept
     if (room) {
         // 펜던트 하부에 배광 중심을 둔다. 업무등은 중성광, 휴게 공간은 따뜻한 빛이다.
         if (auto desk = Pendant(world, Vec3d(-19, -218, 234), LinearColor(1, 0.96f, 0.91f), 8150,
-                                390, -73, 180);
+                                575, -73, 180, 274, 5);
             !desk) {
             return desk;
         }
 
         if (auto lounge = Pendant(world, Vec3d(-341, 239, 262), LinearColor(1, 0.91f, 0.80f), 14800,
-                                  415, -67, 29);
+                                  495, -67, 29, 54, 18);
             !lounge) {
             return lounge;
         }

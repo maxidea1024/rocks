@@ -161,12 +161,40 @@ float4 DeferredLightingPixel(float4 svPosition : SV_Position) : SV_Target0 {
     return float4(LightingSplitSum(direct) * preExposure, scatter);
 }
 
-// SSR 텍스처 texel이다(SSR 없는 view는 1×1 0 — 크기 안으로 자른다).
-int2 DeferredSsrTexel(float4 svPosition) {
+// 거친 면의 반사 범위는 폭이 있다. 이력에 남은 단일 광선 오차를 같은 면 안에서만 평균한다.
+// premultiplied RGB와 반사 신뢰도를 함께 합쳐 유효한 광선이 없는 곳은 환경 반사를 유지한다.
+float4 DeferredFilteredReflection(float4 svPosition, float3 normal, float roughness) {
     uint width = 0u;
     uint height = 0u;
     screenSpaceReflections.GetDimensions(width, height);
-    return min(int2(svPosition.xy), int2(width, height) - int2(1, 1));
+    const int2 limit = int2(width, height) - int2(1, 1);
+    const int2 pixel = min(int2(svPosition.xy), limit);
+    const float4 center = screenSpaceReflections.Load(int3(pixel, 0));
+    if (width <= 1u || roughness < 0.08 || roughness >= 0.6) {
+        return center;
+    }
+
+    const float z = sceneDepth.Load(int3(pixel, 0));
+    const float spread = smoothstep(0.08, 0.31, roughness);
+    const float radius = 1.0 + spread * 3.0;
+    static const float2 offsets[8] = {
+        float2(0.0, 0.5), float2(0.0, -0.5), float2(0.5, 0.0), float2(-0.5, 0.0),
+        float2(0.87, 0.5), float2(-0.87, -0.5), float2(0.5, -0.87), float2(-0.5, 0.87)
+    };
+    float4 sum = center;
+    float weight = 1.0;
+    [unroll] for (uint i = 0u; i < 8u; ++i) {
+        const int2 tap = clamp(pixel + int2(round(offsets[i] * radius)), int2(0, 0), limit);
+        const float tapZ = sceneDepth.Load(int3(tap, 0));
+        const float3 tapNormal = gbufferA.Load(int3(tap, 0)).xyz * 2.0 - 1.0;
+        const float alignment = saturate((dot(normal, tapNormal) - 0.94) * 20.0);
+        const float depthWeight = saturate(1.0 - abs(tapZ - z) * 48.0 / max(z, 1e-7));
+        const float w = alignment * depthWeight * (i < 4u ? 0.88 : 0.54);
+        sum += screenSpaceReflections.Load(int3(tap, 0)) * w;
+        weight += w;
+    }
+
+    return lerp(center, sum / weight, saturate(spread * 2.0));
 }
 
 // sky light·반사 capture 합성이다(34.2절 RS10a — UE ReflectionEnvironmentAndSky 가산 pass, 30.2절 RS7a2 식).
@@ -180,7 +208,7 @@ float4 ReflectionEnvironmentPixel(float4 svPosition : SV_Position) : SV_Target0 
     const float viewDepth = mul(float4(decoded.position, 1.0), translatedWorldToView).z;
     // voxel 반사(36.4d절 VC6 — premultiplied, 모드 2가 아니면 0)를 SSR 뒤 층으로 얹는다(UE CompositeReflections 꼴 —
     // 반사 capture·sky 반사는 남은 (1 − a)만큼).
-    float4 ssr = screenSpaceReflections.Load(int3(DeferredSsrTexel(svPosition), 0));
+    float4 ssr = DeferredFilteredReflection(svPosition, decoded.gbuffer.normal, decoded.surface.roughness);
     uint voxelWidth = 0u;
     uint voxelHeight = 0u;
     screenVoxelSpecular.GetDimensions(voxelWidth, voxelHeight);

@@ -546,6 +546,13 @@ bool ComputeScreenSpaceReflectionReference(const ScreenSpaceReflectionSetup& set
                 if (RayCast(context, position, mirror, roughness, sceneDepth, steps, stepOffset,
                             hit)) {
                     HitColor(context, hit, rgb, a);
+                    if (setup.quality == ScreenSpaceReflectionQuality::Medium) {
+                        const double du = (hit.x - viewU) * alpha;
+                        const double dv = (hit.y - viewV) * alpha;
+                        const double confidence = 1.0 / (1.0 + 2400.0 * (du * du + dv * dv));
+                        rgb = rgb * confidence;
+                        a *= confidence;
+                    }
                 }
             }
 
