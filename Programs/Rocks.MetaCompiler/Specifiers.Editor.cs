@@ -58,19 +58,26 @@ internal sealed record FieldEditorSpec
 
     public string ShowIf { get; init; } = "";
 
+    // 필드별 enum 거름(EditorMetadata 2.11절)의 열거자 도구 이름 목록이다(지정자에 쓴 순서, ToolPrefix 없음). 둘 중 하나만 쓴다(RMC3419).
+    public IReadOnlyList<string> AllowedValues { get; init; } = [];
+
+    public IReadOnlyList<string> ExcludedValues { get; init; } = [];
+
     public bool HasFlag(string name) => Flags.Contains(name);
 
     public bool IsEmpty => Exposure.Length == 0 && Scope.Length == 0 && Help.Length == 0 && Flags.Count == 0 && Min.Length == 0 &&
         Max.Length == 0 && SliderMin.Length == 0 && SliderMax.Length == 0 && Step.Length == 0 && SliderExponent.Length == 0 &&
         Units.Length == 0 && ElementTitle.Length == 0 && DisplayAfter.Length == 0 && AllowedTypes.Count == 0 && ExcludedTypes.Count == 0 &&
-        MustImplement.Length == 0 && Options.Length == 0 && EnableIf.Length == 0 && ShowIf.Length == 0;
+        MustImplement.Length == 0 && Options.Length == 0 && EnableIf.Length == 0 && ShowIf.Length == 0 && AllowedValues.Count == 0 &&
+        ExcludedValues.Count == 0;
 
     public bool Equals(FieldEditorSpec? other) =>
         other is not null && Exposure == other.Exposure && Scope == other.Scope && Help == other.Help && Flags.SequenceEqual(other.Flags) &&
         Min == other.Min && Max == other.Max && SliderMin == other.SliderMin && SliderMax == other.SliderMax && Step == other.Step &&
         SliderExponent == other.SliderExponent && Units == other.Units && ElementTitle == other.ElementTitle && DisplayAfter == other.DisplayAfter &&
         AllowedTypes.SequenceEqual(other.AllowedTypes) && ExcludedTypes.SequenceEqual(other.ExcludedTypes) && MustImplement == other.MustImplement &&
-        Options == other.Options && EnableIf == other.EnableIf && ShowIf == other.ShowIf;
+        Options == other.Options && EnableIf == other.EnableIf && ShowIf == other.ShowIf && AllowedValues.SequenceEqual(other.AllowedValues) &&
+        ExcludedValues.SequenceEqual(other.ExcludedValues);
 
     public override int GetHashCode() => HashCode.Combine(Exposure, Scope, Help, Flags.Count, Min, Max, Units, DisplayAfter);
 }
@@ -101,15 +108,30 @@ internal sealed record TypeEditorSpec
 
     public bool NotPlaceable { get; init; }
 
+    // 하위 클래스 필드 숨김·여러 줄(EditorMetadata 2.12절)이다. 세 목록은 선언이 쓴 필드 도구 이름(병합하지 않는다)이고, HiddenFields·
+    // MultiLineFields는 SchemaValidator가 부모와 병합해 EffectiveEditor에만 채우는 필드 안정 ID(Guid 문자열 — descriptor와 같은 철자)다.
+    public IReadOnlyList<string> HideFields { get; init; } = [];
+
+    public IReadOnlyList<string> ShowFields { get; init; } = [];
+
+    public IReadOnlyList<string> MultiLineFields { get; init; } = [];
+
+    public IReadOnlyList<string> HiddenFieldIds { get; init; } = [];
+
+    public IReadOnlyList<string> MultiLineFieldIds { get; init; } = [];
+
     public bool IsEmpty => DisplayName.Length == 0 && Category.Length == 0 && Help.Length == 0 && HideCategories.Count == 0 &&
         ShowCategories.Count == 0 && AutoExpandCategories.Count == 0 && AutoCollapseCategories.Count == 0 && PrioritizeCategories.Count == 0 &&
-        !HiddenInPicker && !NotPlaceable;
+        !HiddenInPicker && !NotPlaceable && HideFields.Count == 0 && ShowFields.Count == 0 && MultiLineFields.Count == 0 &&
+        HiddenFieldIds.Count == 0 && MultiLineFieldIds.Count == 0;
 
     public bool Equals(TypeEditorSpec? other) =>
         other is not null && DisplayName == other.DisplayName && Category == other.Category && Help == other.Help &&
         HideCategories.SequenceEqual(other.HideCategories) && ShowCategories.SequenceEqual(other.ShowCategories) &&
         AutoExpandCategories.SequenceEqual(other.AutoExpandCategories) && AutoCollapseCategories.SequenceEqual(other.AutoCollapseCategories) &&
-        PrioritizeCategories.SequenceEqual(other.PrioritizeCategories) && HiddenInPicker == other.HiddenInPicker && NotPlaceable == other.NotPlaceable;
+        PrioritizeCategories.SequenceEqual(other.PrioritizeCategories) && HiddenInPicker == other.HiddenInPicker && NotPlaceable == other.NotPlaceable &&
+        HideFields.SequenceEqual(other.HideFields) && ShowFields.SequenceEqual(other.ShowFields) && MultiLineFields.SequenceEqual(other.MultiLineFields) &&
+        HiddenFieldIds.SequenceEqual(other.HiddenFieldIds) && MultiLineFieldIds.SequenceEqual(other.MultiLineFieldIds);
 
     public override int GetHashCode() => HashCode.Combine(DisplayName, Category, Help, HideCategories.Count, ShowCategories.Count, HiddenInPicker, NotPlaceable);
 
@@ -198,8 +220,14 @@ internal static class EditorSpecifiers
     public static readonly string[] TypeListKeys =
         ["HideCategories", "ShowCategories", "AutoExpandCategories", "AutoCollapseCategories", "PrioritizeCategories"];
 
+    // CLASS 필드 숨김·여러 줄 지정자다(EditorMetadata 2.12절 — 값은 ';'로 이은 필드 도구 이름).
+    public static readonly string[] FieldListKeys = ["HideFields", "ShowFields", "MultiLineFields"];
+
     // 타입 범주 목록 전체 byte 상한이다(런타임 MaxCategoryListBytes와 같다).
     public const int MaxCategoryListBytes = 1024;
+
+    // 필드 숨김·여러 줄 목록 하나의 상한이다(런타임 MaxTypeFieldOverrides와 같다 — 병합 뒤 목록에도 적용).
+    public const int MaxTypeFieldOverrides = 64;
 
     // 타입 지정자의 표시 문자열(DisplayName·Category·Help — RMC3404·RMC3405)과 범주 목록(RMC3418)을 읽는다. classes가 아니면 목록·플래그는 없다
     // (호출자가 지정자 표에서 거른다).
@@ -224,6 +252,24 @@ internal static class EditorSpecifiers
         }
 
         IReadOnlyList<string> List(string key) => texts.TryGetValue(key, out string? text) && text is not null ? ParseCategoryList(text, key, symbol) : [];
+        IReadOnlyList<string> FieldList(string key)
+        {
+            if (!texts.TryGetValue(key, out string? text) || text is null)
+            {
+                return [];
+            }
+
+            string[] names = text.Split(';');
+            if (names.Length > MaxTypeFieldOverrides || names.Any(name => !Specifiers.IsAsciiIdentifier(name)) ||
+                names.Distinct(StringComparer.Ordinal).Count() != names.Length)
+            {
+                throw new MetadataException($"{symbol}: {key} must list at most {MaxTypeFieldOverrides} distinct field tool names separated by ';' without spaces", "RMC3420",
+                    "Write field tool names such as HideFields = \"errorText;hintText\" (Docs/Design/EditorMetadata section 2.12).");
+            }
+
+            return names;
+        }
+
         TypeEditorSpec spec = new()
         {
             DisplayName = displayName,
@@ -236,7 +282,15 @@ internal static class EditorSpecifiers
             PrioritizeCategories = List("PrioritizeCategories"),
             HiddenInPicker = flags.Contains("HiddenInPicker"),
             NotPlaceable = flags.Contains("NotPlaceable"),
+            HideFields = FieldList("HideFields"),
+            ShowFields = FieldList("ShowFields"),
+            MultiLineFields = FieldList("MultiLineFields"),
         };
+        if (spec.HideFields.FirstOrDefault(spec.ShowFields.Contains) is string hiddenAndShown)
+        {
+            throw new MetadataException($"{symbol}: field {hiddenAndShown} is in both HideFields and ShowFields", "RMC3420",
+                "List the field in one of them (Docs/Design/EditorMetadata section 2.12).");
+        }
         // 한 선언의 반대 목록에 같은 범주를 두면 뜻이 모호하다(UE는 나중 지정자가 이긴다 — Rocks는 거부한다).
         foreach ((IReadOnlyList<string> left, IReadOnlyList<string> right, string pair) in new[]
         {
@@ -279,10 +333,13 @@ internal static class EditorSpecifiers
 
     private static readonly string[] TextKeys =
         ["EditScope", "Help", "Units", "ElementTitle", "DisplayAfter", "AllowedTypes", "ExcludedTypes", "MustImplement", "Options", "EnableIf",
-         "ShowIf"];
+         "ShowIf", "AllowedValues", "ExcludedValues"];
 
     // 타입 필터 목록 하나의 상한이다(런타임 MaxEditTypeFilters와 같다).
     public const int MaxEditTypeFilters = 64;
+
+    // enum 거름 목록 하나의 상한이다(런타임 MaxEditEnumFilters와 같다 — EditorMetadata 2.11절).
+    public const int MaxEditEnumFilters = 64;
 
     public static readonly string[] NumberKeys = ["Min", "Max", "SliderMin", "SliderMax", "Step", "SliderExponent"];
 
@@ -393,6 +450,31 @@ internal static class EditorSpecifiers
 
         IReadOnlyList<string> allowed = TypeList("AllowedTypes");
         IReadOnlyList<string> excluded = TypeList("ExcludedTypes");
+        IReadOnlyList<string> ValueList(string key)
+        {
+            if (!texts.TryGetValue(key, out string? list) || list is null)
+            {
+                return [];
+            }
+
+            string[] names = list.Split(',');
+            if (names.Length > MaxEditEnumFilters || names.Any(name => !Specifiers.IsEnumToolName(name)) ||
+                names.Distinct(StringComparer.Ordinal).Count() != names.Length)
+            {
+                throw new MetadataException($"{symbol}: {key} must list at most {MaxEditEnumFilters} distinct enumerator tool names separated by ',' without spaces", "RMC3419",
+                    "Write enumerator tool names without the enum ToolPrefix, for example AllowedValues = \"Auto,Always\" (Docs/Design/EditorMetadata section 2.11).");
+            }
+
+            return names;
+        }
+
+        IReadOnlyList<string> allowedValues = ValueList("AllowedValues");
+        IReadOnlyList<string> excludedValues = ValueList("ExcludedValues");
+        if (allowedValues.Count != 0 && excludedValues.Count != 0)
+        {
+            throw new MetadataException($"{symbol}: AllowedValues and ExcludedValues cannot be used together", "RMC3419",
+                "Keep only AllowedValues listing the offered enumerators (Docs/Design/EditorMetadata section 2.11).");
+        }
         string mustImplement = texts.GetValueOrDefault("MustImplement") ?? "";
         if (texts.ContainsKey("MustImplement") && !IsQualifiedName(mustImplement))
         {
@@ -449,6 +531,8 @@ internal static class EditorSpecifiers
             Options = options,
             EnableIf = texts.GetValueOrDefault("EnableIf") ?? "",
             ShowIf = texts.GetValueOrDefault("ShowIf") ?? "",
+            AllowedValues = allowedValues,
+            ExcludedValues = excludedValues,
         };
     }
 

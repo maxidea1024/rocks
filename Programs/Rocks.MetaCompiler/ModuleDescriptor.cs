@@ -39,11 +39,13 @@ internal static class ModuleDescriptor
     // 18: 필드 editor에 편집 조건 원문(enableIf·showIf) — EditorMetadata 3.6절. 파생 모듈이 상속 필드의 후위 표를 다시 컴파일한다.
     // 19: 클래스 항목 editor(타입 편집 메타 — 병합한 범주 목록·선택 목록 플래그·표시 문자열, EditorMetadata 2.9절). 파생 모듈이 부모 목록과
     // 병합한다.
-    internal const int DescriptorSchema = 19;
+    // 20: 필드 editor에 enum 거름(allowedValues·excludedValues — 열거자 도구 이름, EditorMetadata 2.11절)과 클래스 editor에 병합한 필드 숨김·
+    // 여러 줄 목록(hiddenFields·multiLineFields — 필드 ID, 2.12절). 파생 모듈이 상속 필드 블록과 부모 목록을 같은 값으로 잇는다.
+    internal const int DescriptorSchema = 20;
 
     private static readonly string[] FieldEditorKeys =
         ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",
-         "allowedTypes", "excludedTypes", "mustImplement", "options", "enableIf", "showIf"];
+         "allowedTypes", "excludedTypes", "mustImplement", "options", "enableIf", "showIf", "allowedValues", "excludedValues"];
 
     // 클래스의 병합한 타입 편집 메타를 쓴다(빈 값도 모든 키를 쓴다 — 결정적 서식).
     private static void WriteTypeEditor(Utf8JsonWriter json, TypeEditorSpec editor)
@@ -79,6 +81,17 @@ internal static class ModuleDescriptor
         }
 
         json.WriteEndArray();
+        foreach ((string key, IReadOnlyList<string> ids) in new[] { ("hiddenFields", editor.HiddenFieldIds), ("multiLineFields", editor.MultiLineFieldIds) })
+        {
+            json.WriteStartArray(key);
+            foreach (string id in ids)
+            {
+                json.WriteStringValue(id);
+            }
+
+            json.WriteEndArray();
+        }
+
         json.WriteEndObject();
     }
 
@@ -136,7 +149,27 @@ internal static class ModuleDescriptor
             PrioritizeCategories = List("prioritizeCategories"),
             HiddenInPicker = flags.Contains("HiddenInPicker"),
             NotPlaceable = flags.Contains("NotPlaceable"),
+            HiddenFieldIds = Ids("hiddenFields"),
+            MultiLineFieldIds = Ids("multiLineFields"),
         };
+
+        // 필드 ID 목록이다(중복 없음·상한 — 필드가 이 클래스의 것인지는 파생 모듈 등록이 본다).
+        IReadOnlyList<string> Ids(string key)
+        {
+            List<string> ids = [];
+            foreach (JsonElement item in element.GetProperty(key).EnumerateArray())
+            {
+                string id = Hex(item, invalid);
+                if (ids.Contains(id) || ids.Count == EditorSpecifiers.MaxTypeFieldOverrides)
+                {
+                    throw invalid("editor." + key);
+                }
+
+                ids.Add(id);
+            }
+
+            return ids;
+        }
     }
 
     // 필드 편집 지정자를 쓴다(빈 값도 모든 키를 쓴다 — 결정적 서식).
@@ -178,6 +211,18 @@ internal static class ModuleDescriptor
         // 편집 조건은 원문을 싣는다(파생 모듈이 상속 필드의 표를 같은 규칙으로 다시 컴파일한다 — EditorMetadata 3.6절).
         json.WriteString("enableIf", editor.EnableIf);
         json.WriteString("showIf", editor.ShowIf);
+        // enum 거름은 열거자 도구 이름을 싣는다(파생 모듈이 import enum 열거자로 값을 다시 푼다 — EditorMetadata 2.11절).
+        foreach ((string key, IReadOnlyList<string> names) in new[] { ("allowedValues", editor.AllowedValues), ("excludedValues", editor.ExcludedValues) })
+        {
+            json.WriteStartArray(key);
+            foreach (string name in names)
+            {
+                json.WriteStringValue(name);
+            }
+
+            json.WriteEndArray();
+        }
+
         json.WriteEndObject();
     }
 
@@ -226,8 +271,27 @@ internal static class ModuleDescriptor
             Options = Qualified("options"),
             EnableIf = Condition("enableIf"),
             ShowIf = Condition("showIf"),
+            AllowedValues = Enumerators("allowedValues"),
+            ExcludedValues = Enumerators("excludedValues"),
         };
-        return editor;
+        return editor.AllowedValues.Count != 0 && editor.ExcludedValues.Count != 0 ? throw invalid("editor.allowedValues and editor.excludedValues") : editor;
+
+        IReadOnlyList<string> Enumerators(string key)
+        {
+            List<string> names = [];
+            foreach (JsonElement entry in element.GetProperty(key).EnumerateArray())
+            {
+                string name = entry.GetString() ?? throw invalid("editor." + key);
+                if (!Specifiers.IsEnumToolName(name) || names.Contains(name) || names.Count == EditorSpecifiers.MaxEditEnumFilters)
+                {
+                    throw invalid("editor." + key);
+                }
+
+                names.Add(name);
+            }
+
+            return names;
+        }
 
         string Condition(string key)
         {
@@ -354,7 +418,7 @@ internal static class ModuleDescriptor
 
     private static readonly string[] TypeEditorKeys =
         ["displayName", "category", "help", "hideCategories", "showCategories", "autoExpandCategories", "autoCollapseCategories", "prioritizeCategories",
-            "flags"];
+            "flags", "hiddenFields", "multiLineFields"];
 
     // 클래스 항목 subobjects의 키다(Docs/Design/Prefab 10.2절). list·root·attach는 실효 소유 구조 지정자의 필드 ID(없으면 null), entries는
     // 펼친 표다.

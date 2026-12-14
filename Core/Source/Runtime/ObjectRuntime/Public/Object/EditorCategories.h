@@ -35,6 +35,9 @@ struct MergedTypeCategories {
 //     항목을 뺀 뒤 부모 목록을 뒤에 붙인다.
 //   - prioritize = own이 비었을 때만 부모 목록.
 //   - NotPlaceable은 상속하고 HiddenInPicker·표시 문자열은 상속하지 않는다.
+//   - hiddenFields·multiLineFields(2.12절)는 parent 값을 그대로 쓴다. Sparks는 이 지정자를
+//     받지 않는다. out은 parent 배열을 빌리므로 parent가 out보다 오래 살아야 한다. own에 두 목록이
+//     있으면 InvalidArgument다.
 // 지울 때 남은 항목 순서는 유지한다.
 //
 // 중복은 하나로 합친다(UE는 이전 UHT 호환으로 중복을 남겨 보임 하나가 사본 하나만 지운다).

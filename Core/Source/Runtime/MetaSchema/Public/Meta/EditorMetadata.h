@@ -144,6 +144,11 @@ inline constexpr usize MaxElementTitleBytes = 256;
 inline constexpr usize MaxCategoryListBytes = 1024;
 // AllowedTypes·ExcludedTypes 목록 하나의 타입 수 상한이다(2.6절).
 inline constexpr usize MaxEditTypeFilters = 64;
+// AllowedValues·ExcludedValues 목록 하나의 열거자 수 상한이다(2.11절).
+inline constexpr usize MaxEditEnumFilters = 64;
+// 타입 필드 숨김·여러 줄 목록(HideFields·MultiLineFields 병합 값 — 2.12절) 하나의 필드 수
+// 상한이다.
+inline constexpr usize MaxTypeFieldOverrides = 64;
 
 // 필드 편집 메타다(EditorMetadata 1.1절·2장). 모든 view는 생성 코드의 정적 저장소이거나(등록 전)
 // 레코드 블록(등록 뒤 — 등록이 깊게 복사한다)을 가리킨다.
@@ -183,6 +188,11 @@ struct FieldEditorMeta {
     // 쓰고, EditorOnly 필드에는 쓰지 않는다(등록 InvalidArgument). 저장 때 bundle 태그만 읽는 편집
     // 정보라 이 블록에 둔다(EM-D2).
     Span<const char> assetBundles{};
+    // enum 콤보 후보 거름(EditorMetadata 2.11절 — UE ValidEnumValues·InvalidEnumValues)의 열거자
+    // 값이다(지정자에 쓴 순서). 둘 중 하나만 쓰고, 대상 종류가 Flags 아닌 enum인 필드에만 있다.
+    // 판정은 IsEnumValueOffered(Meta/TypeSchema.h)로 한다.
+    Span<const int64> allowedValues{};
+    Span<const int64> excludedValues{};
 };
 
 // 타입(클래스·struct) 편집 메타다(EditorMetadata 2.9절, UiToolkit 7.3 (c)·(e)). 범주 목록은 ';'로
@@ -204,6 +214,12 @@ struct TypeEditorMeta {
     // 각 타입의 목록을 잇는다. 비면 순서 정보가 없다(소비처는 필드 표 순서를 쓴다). 등록 검사: 모든
     // ID가 그 타입 필드 표에 있고 중복이 없다.
     Span<const Guid> fieldOrder{};
+    // Inspector에 보이지 않는 필드(기반 포함)의 ID다(EditorMetadata 2.12절 — ROCKS_CLASS
+    // HideFields·ShowFields를 부모와 병합한 값, 클래스만). 판정은 IsFieldHiddenByType으로 한다.
+    Span<const Guid> hiddenFields{};
+    // 이 클래스에서 여러 줄로 편집하는 기반 필드의 ID다(MultiLineFields 병합 값). 판정은
+    // FieldEditFlagsFor로 한다.
+    Span<const Guid> multiLineFields{};
 };
 
 // enum 편집 메타다(EditorMetadata 2.8절). enumeratorHelp는 비었거나 EnumSchema::values와 같은 수·
@@ -236,6 +252,48 @@ constexpr EditSliderRange EffectiveSliderRange(const FieldEditorMeta& meta) noex
     range.ranged =
         range.low.kind != EditNumber::Kind::None && range.high.kind != EditNumber::Kind::None;
     return range;
+}
+
+// 구체 타입 블록 type이 field를 Inspector에서 숨기는지다(EditorMetadata 2.12절). type이 null이면
+// 숨기지 않는다. Sparks 클래스처럼 블록이 없는 타입은 호출자가 블록이 있는 가장 가까운 조상 블록을
+// 넘긴다(2.12절 9). 여러 대상 선택은 대상 하나라도 숨기면 행을 숨긴다(2.12절 8).
+//
+// 사용 예:
+//   if (IsFieldHiddenByType(schema.editor, field.id)) { continue; }   // 행을 만들지 않는다
+constexpr bool IsFieldHiddenByType(const TypeEditorMeta* type, const Guid& field) noexcept {
+    if (type == nullptr) {
+        return false;
+    }
+
+    for (const Guid& hidden : type->hiddenFields) {
+        if (hidden == field) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 구체 타입 블록 type에서 field의 실효 FieldEditFlags다: 필드 블록 플래그에 타입이 준 MultiLine을
+// 더한다(EditorMetadata 2.12절). type이 null이면 필드 플래그 그대로다.
+//
+// 사용 예:
+//   const uint32 flags = FieldEditFlagsFor(*field.editor, schema.editor, field.id);
+//   if (HasFlag(flags, FieldEditFlags::MultiLine)) { /* 여러 줄 입력 */ }
+constexpr uint32 FieldEditFlagsFor(const FieldEditorMeta& meta, const TypeEditorMeta* type,
+                                   const Guid& field) noexcept {
+    uint32 flags = meta.flags;
+    if (type == nullptr) {
+        return flags;
+    }
+
+    for (const Guid& multiLine : type->multiLineFields) {
+        if (multiLine == field) {
+            flags |= static_cast<uint32>(FieldEditFlags::MultiLine);
+        }
+    }
+
+    return flags;
 }
 
 } // namespace rocks

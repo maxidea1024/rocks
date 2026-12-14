@@ -187,6 +187,88 @@ internal static partial class MetaTests
             "RMC3405", "case");
         RegisterEditConditions(context);
         RegisterTypeEditors(context);
+        RegisterEditorOverrides(context);
+    }
+
+    // 필드별 enum 거름(EditorMetadata 2.11절 — CU1g). Filtered(지정자)는 enum Mode(도구 이름 접두 MODE_, 숨긴 열거자 Secret 포함)·
+    // Flags enum Bits를 둔 클래스의 필드 value다.
+    private static string Filtered(string specifiers, string type = "Mode", string initializer = " = Mode::Off") =>
+        EditorPreamble + "ROCKS_ENUM(ToolPrefix = \"MODE_\")\nenum class Mode : rocks::uint8 {\nOff = 0,\nFast = 1,\nSecret ROCKS_ENUMERATOR(Hidden) = 2,\n};\n" +
+        "ROCKS_ENUM(Flags)\nenum class Bits : rocks::uint32 {\nNone = 0,\nA = 1,\n};\n" +
+        "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nROCKS_PROPERTY(" + specifiers + ") " + type + " value" + initializer + ";\n};\n}\n";
+
+    // 하위 클래스 필드 숨김·여러 줄(2.12절). Overrides(기반 지정자, 파생 지정자)는 Root(노출 int·문자열·여러 줄 문자열, 노출 없는 int,
+    // 인라인 토글 bool과 그 짝)와 그 파생 Value(자기 필드 own)다.
+    private static string Overrides(string rootSpecifiers, string valueSpecifiers) =>
+        "#include <Core/Text/String.h>\n" + EditorPreamble +
+        "ROCKS_CLASS(" + rootSpecifiers + ")\nstruct Root : public rocks::Object {\n" +
+        "explicit Root(rocks::Allocator& a) noexcept : text(a), note(a) {}\n" +
+        "ROCKS_PROPERTY(Edit) rocks::int32 count = 0;\n" +
+        "ROCKS_PROPERTY(Edit) rocks::String text;\n" +
+        "ROCKS_PROPERTY(Edit, MultiLine) rocks::String note;\n" +
+        "ROCKS_PROPERTY() rocks::int32 plain = 0;\n" +
+        "ROCKS_PROPERTY(Edit, InlineToggle) bool toggle = false;\n" +
+        "ROCKS_PROPERTY(Edit, EnableIf = \"toggle\") rocks::int32 gated = 0;\n};\n" +
+        "ROCKS_CLASS(" + valueSpecifiers + ")\nstruct Value : public Root {\n" +
+        "explicit Value(rocks::Allocator& a) noexcept : Root(a) {}\n" +
+        "ROCKS_PROPERTY(Edit) rocks::int32 own = 0;\n};\n}\n";
+
+    private static void RegisterEditorOverrides(MetaContext context)
+    {
+        // 값 모양(RMC3419): 빈 항목·공백·중복·상한, 둘을 함께 씀.
+        AddRejectGroup(context, "Meta.EditorEnumFilterSyntax", [
+            Filtered("Edit, AllowedValues = \"\""),
+            Filtered("Edit, AllowedValues = \"Off, Fast\""),
+            Filtered("Edit, ExcludedValues = \"Off,Off\""),
+            Filtered("Edit, AllowedValues = \"" + string.Join(',', Enumerable.Range(0, 65).Select(index => "V" + index)) + "\""),
+            Filtered("Edit, AllowedValues = \"Off\", ExcludedValues = \"Fast\"")],
+            "RMC3419", "");
+        // 의미(RMC3419): 모르는·숨긴 열거자, 실효 후보 없음, Flags enum, enum이 아닌 필드(Map 키 포함).
+        AddRejectGroup(context, "Meta.EditorEnumFilterTargets", [
+            Filtered("Edit, AllowedValues = \"Slow\""),
+            Filtered("Edit, AllowedValues = \"MODE_Off\""),
+            Filtered("Edit, AllowedValues = \"Secret\""),
+            Filtered("Edit, ExcludedValues = \"Off,Fast\""),
+            Filtered("Edit, AllowedValues = \"A\"", "Bits", " = Bits::None"),
+            Filtered("Edit, AllowedValues = \"Off\"", "rocks::int32", " = 0"),
+            "#include <Core/Containers/OrderedMap.h>\n" + Filtered("Edit, AllowedValues = \"Off\"", "rocks::OrderedMap<Mode, rocks::int32>", "")
+                .Replace("struct Value : public rocks::Object {\n", "struct Value : public rocks::Object {\nexplicit Value(rocks::Allocator& a) noexcept : value(a) {}\n",
+                    StringComparison.Ordinal)],
+            "RMC3419", "");
+        AddRejectGroup(context, "Meta.EditorEnumFilterNeedsExposure", [
+            Filtered("AllowedValues = \"Off\"")],
+            "RMC3401", "AllowedValues");
+
+        // 값 모양(RMC3420): 빈 항목·공백·중복·상한, 한 선언의 HideFields·ShowFields에 같은 필드.
+        AddRejectGroup(context, "Meta.TypeFieldOverrideSyntax", [
+            Overrides("", "HideFields = \"count;;text\""),
+            Overrides("", "HideFields = \"count; text\""),
+            Overrides("", "MultiLineFields = \"text;text\""),
+            Overrides("", "HideFields = \"" + string.Join(';', Enumerable.Range(0, 65).Select(index => "f" + index)) + "\""),
+            Overrides("", "HideFields = \"count\", ShowFields = \"count\"")],
+            "RMC3420", "");
+        // 의미(RMC3420): 모르는 필드, 노출 없는·자기 행 없는 필드, 자기 필드의 Show·MultiLine, 아무 일도 하지 않는 항목, 여러 줄 대상·중복.
+        AddRejectGroup(context, "Meta.TypeFieldOverrideTargets", [
+            Overrides("", "HideFields = \"missing\""),
+            Overrides("", "HideFields = \"plain\""),
+            Overrides("", "HideFields = \"toggle\""),
+            Overrides("", "ShowFields = \"own\""),
+            Overrides("", "MultiLineFields = \"own\""),
+            Overrides("MultiLineFields = \"text\"", ""),
+            Overrides("", "ShowFields = \"count\""),
+            Overrides("HideFields = \"count\"", "HideFields = \"count\""),
+            Overrides("", "MultiLineFields = \"count\""),
+            Overrides("", "MultiLineFields = \"note\""),
+            // 조상의 MultiLineFields가 이미 여러 줄로 만든 필드.
+            Overrides("", "MultiLineFields = \"text\"").Replace("ROCKS_PROPERTY(Edit) rocks::int32 own = 0;\n};\n}\n",
+                "ROCKS_PROPERTY(Edit) rocks::int32 own = 0;\n};\nROCKS_CLASS(MultiLineFields = \"text\")\nstruct Leaf : public Value {\n" +
+                "explicit Leaf(rocks::Allocator& a) noexcept : Value(a) {}\n};\n}\n", StringComparison.Ordinal)],
+            "RMC3420", "");
+        // 필드 숨김·여러 줄은 CLASS만이다(STRUCT·ENUM 지정자 표에 없다 — RMC2000).
+        AddRejectGroup(context, "Meta.TypeFieldOverridesAreClassOnly", [
+            EditorPreamble + "ROCKS_STRUCT(HideFields = \"rank\")\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit) rocks::int32 rank = 0;\n};\n}\n",
+            EditorPreamble + "ROCKS_ENUM(MultiLineFields = \"Off\")\nenum class Mode : rocks::uint8 {\nOff = 0,\n};\n}\n"],
+            "RMC2000", "");
     }
 
     // 타입 편집 메타(Docs/Design/EditorMetadata 2.9절 — CU1d). TypeClass(지정자)는 지정자를 단 클래스 Value 하나다.

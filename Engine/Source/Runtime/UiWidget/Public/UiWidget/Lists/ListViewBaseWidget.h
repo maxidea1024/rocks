@@ -87,10 +87,11 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "showScrollbar", Edit, Category = "Scrolling",
                    DisplayName = "Show Scroll Bar")
     bool showScrollbar_ = true;
-    // 목록은 Auto·Always만 받는다.
+    // 목록은 Auto·Always만 받는다(Inspector 콤보도 둘만 — EditorMetadata 2.11절, setter가 나머지를
+    // 거부한다).
     ROCKS_PROPERTY(ReadOnly, Name = "scrollbarVisibility", Edit, Category = "Scrolling",
                    DisplayName = "Scroll Bar Visibility", EnableIf = "showScrollbar",
-                   Help = "Lists accept Auto and Always only.")
+                   AllowedValues = "Auto,Always")
     WidgetScrollBarVisibility scrollbarVisibility_ = WidgetScrollBarVisibility::Auto;
     ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPlacement", Edit, Category = "Scrolling",
                    DisplayName = "Scroll Bar Placement", EnableIf = "showScrollbar")
