@@ -775,9 +775,13 @@ public:
                             StringBuilderBase& reason) noexcept;
     // 모듈 묶음 판(SparksReload 6절 LC7c2b): 모든 쌍을 한 계획으로(적용도 한 번 — all-or-nothing).
     // 위 판정에 더해 old·fresh 중복, fresh가 묶음의 옛 revision을 import함, 묶음 밖 session 모듈이
-    // 묶음의 옛 revision을 import함(그 모듈도 묶음에 넣는다)이 판정 실패다.
+    // 묶음의 옛 revision을 import함(그 모듈도 묶음에 넣는다)이 판정 실패다. removing은 같은
+    // 요청에서 뺄 session 모듈이다(모듈 목록 변경 — CheckModuleRemoval로 검사했고 적용 뒤
+    // RemoveModules로 뺀다): 그 모듈의 옛 revision import는 판정 실패가 아니다(빠진 뒤 이전
+    // revision 기록이 옛 revision을 쥔다).
     Result<void> PlanReload(Span<const VmReloadModule> modules, VmReloadExecutions executions,
-                            VmReloadPlan& plan, StringBuilderBase& reason) noexcept;
+                            VmReloadPlan& plan, StringBuilderBase& reason,
+                            Span<const VmLinkedModule* const> removing = {}) noexcept;
 
     // 계획을 적용한다(실행 중이 아닌 reload 경계 — SparksReload K3·5절): 새 클래스 기본값 레코드와
     // instance마다 새 저장소(옮긴 값 — 쓴 필드만, 유지 자원은 그대로 — 과 새 기본값) 준비 → 저장소·
@@ -807,7 +811,7 @@ public:
     // 기반으로 씀. reason 쓰기의 할당 실패는 그 오류다.
     //   if (session.CheckModuleRemoval(removing, pairs, reason) &&
     //       session.ReserveModuleRemoval(removing.Size())) {
-    //       // ... PlanReload·ApplyReload(pairs) ...
+    //       // ... PlanReload(pairs, executions, plan, reason, removing)·ApplyReload(plan) ...
     //       session.RemoveModules(removing);
     //   }
     Result<void> CheckModuleRemoval(Span<const VmLinkedModule* const> removing,

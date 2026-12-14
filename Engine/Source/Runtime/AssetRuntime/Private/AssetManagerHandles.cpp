@@ -12,6 +12,13 @@ bool AssetManager::Impl::OnOwnerThread() const noexcept {
     return platform::CurrentThreadId() == ownerThread;
 }
 
+void AssetManager::Impl::RequireEntryTableInSync() const noexcept {
+    if (loader.Get() != nullptr && loader->EntryCount() != entryPackage.Size()) {
+        platform::Fatal("AssetManager entry table is out of sync with its AssetLoader; change "
+                        "entries only through AssetManager::AddEntries");
+    }
+}
+
 ManagerSlot& AssetManager::Impl::Slot(uint32 index) noexcept {
     return blocks[index / ManagerSlotsPerBlock]->slots[index % ManagerSlotsPerBlock];
 }
@@ -198,6 +205,7 @@ void AssetManager::Impl::FreeTicket(uint32 index) noexcept {
 Result<uint32> AssetManager::Impl::StartTicket(const AssetRequest& request,
                                                AssetDiagnostic* failure,
                                                bool deferredHold) noexcept {
+    RequireEntryTableInSync();
     auto taken = TakeTicket();
     if (!taken) {
         return taken;

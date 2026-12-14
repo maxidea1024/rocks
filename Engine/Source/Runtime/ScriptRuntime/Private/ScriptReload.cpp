@@ -119,6 +119,8 @@ void ReloadAddReport(ScriptReloadReport& total, const ScriptReloadReport& part) 
     total.removedClasses += part.removedClasses;
     total.replacedObjects += part.replacedObjects;
     total.pendingReplacements += part.pendingReplacements;
+    total.addedModules += part.addedModules;
+    total.removedModules += part.removedModules;
     sparks::VmReloadReport& vm = total.vm;
     vm.modules += part.vm.modules;
     vm.classes += part.vm.classes;
@@ -143,6 +145,19 @@ bool ReloadImportsPath(const sparks::BytecodeModule& module, StringView path) no
             continue;
         }
 
+        const StringView name = module.String(ref.name);
+        if (name.ByteCount() > path.ByteCount() && name.StartsWith(path) &&
+            name.Data()[path.ByteCount()] == ':') {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// module이 path 모듈의 선언을 쓰는지다(함수·타입·필드·이벤트 — `<경로>:` 접두 참조).
+bool ReloadReferencesPath(const sparks::BytecodeModule& module, StringView path) noexcept {
+    for (const sparks::BytecodeRef& ref : module.refs) {
         const StringView name = module.String(ref.name);
         if (name.ByteCount() > path.ByteCount() && name.StartsWith(path) &&
             name.Data()[path.ByteCount()] == ':') {
@@ -303,45 +318,75 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         return refuse(ErrorCode::WrongContext);
     }
 
-    // 경로마다 지금 모듈을 찾는다(a-D1 — 경로 집합이 같아야 한다).
-    const usize count = modules_.Size();
-    if (modules.Size() != count) {
-        reason.AppendFormat("the module list changed ({} modules now, {} requested)", count,
-                            modules.Size());
-        return refuse(ErrorCode::InvalidArgument);
+    // 요청 검사(32.26절 b6-D1): 요청은 프로그램의 모듈 전체다 — 경로가 없거나 겹치면 거부다.
+    for (usize asked = 0; asked < modules.Size(); ++asked) {
+        const StringView path =
+            modules[asked] != nullptr ? ReloadModulePath(*modules[asked]) : StringView();
+        if (path.IsEmpty()) {
+            reason.AppendFormat("requested module {} is missing or has no path", asked);
+            return refuse(ErrorCode::InvalidArgument);
+        }
+
+        for (usize other = 0; other < asked; ++other) {
+            if (ReloadModulePath(*modules[other]) == path) {
+                reason.AppendFormat("module '{}' is requested twice", path);
+                return refuse(ErrorCode::InvalidArgument);
+            }
+        }
     }
 
-    Array<usize> next(*allocator_); // 지금 모듈 번호마다 요청 번호
+    // 경로마다 지금 모듈을 찾는다(a-D1). 요청에 없는 지금 모듈은 지우고, 지금 없는 요청 모듈은
+    // 더한다(b6-D1).
+    constexpr usize NoRequest = ~usize(0);
+    const usize count = modules_.Size();
+    Array<usize> next(*allocator_); // 지금 모듈 번호마다 요청 번호(지울 모듈은 NoRequest)
     Array<uint8> bundle(*allocator_);
-    if (!next.TryResize(count) || !bundle.TryResize(count)) {
+    Array<uint8> requested(*allocator_); // 요청 번호마다 지금 모듈이 있는지
+    if (!next.TryResize(count) || !bundle.TryResize(count) ||
+        !requested.TryResize(modules.Size())) {
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
+    for (usize asked = 0; asked < modules.Size(); ++asked) {
+        requested[asked] = 0;
+    }
+
+    usize dropping = 0;
     for (usize at = 0; at < count; ++at) {
         const StringView path = ReloadModulePath(modules_[at]->Module());
-        bool found = false;
-        for (usize asked = 0; asked < modules.Size() && !path.IsEmpty(); ++asked) {
-            if (modules[asked] != nullptr && ReloadModulePath(*modules[asked]) == path) {
-                found = !found;
+        if (path.IsEmpty()) {
+            reason.Append("a loaded module has no path; a reload matches modules by path");
+            return refuse(ErrorCode::InvalidArgument);
+        }
+
+        next[at] = NoRequest;
+        bundle[at] = 0;
+        for (usize asked = 0; asked < modules.Size(); ++asked) {
+            if (ReloadModulePath(*modules[asked]) == path) {
                 next[at] = asked;
+                requested[asked] = 1;
             }
         }
 
-        if (!found) {
-            reason.AppendFormat("the module list changed (module '{}' is missing, repeated or has "
-                                "no path)",
-                                path);
-            return refuse(ErrorCode::InvalidArgument);
+        if (next[at] == NoRequest) {
+            ++dropping;
+            continue;
         }
 
         bundle[at] = ReloadBytecodeChanged(modules_[at]->Module(), *modules[next[at]]) ? 1 : 0;
     }
 
-    // 묶음 모듈을 (전이적으로) import하는 모듈도 묶음이다(VM LC7c2b).
+    usize adding = 0;
+    for (usize asked = 0; asked < modules.Size(); ++asked) {
+        adding += requested[asked] == 0 ? 1 : 0;
+    }
+
+    // 묶음 모듈을 (전이적으로) import하는 남는 모듈도 묶음이다(VM LC7c2b).
     for (bool grew = true; grew;) {
         grew = false;
         for (usize at = 0; at < count; ++at) {
-            for (usize other = 0; bundle[at] == 0 && other < count; ++other) {
+            for (usize other = 0; bundle[at] == 0 && next[at] != NoRequest && other < count;
+                 ++other) {
                 if (bundle[other] != 0 &&
                     ReloadImportsPath(*modules[next[at]],
                                       ReloadModulePath(modules_[other]->Module()))) {
@@ -353,18 +398,23 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
     }
 
     ScriptReloadReport report;
-    // R1·R2 판정(a-D2·b-D2): 등록 서명(선언 enum·struct 포함)이 다른 모듈은 R2다.
+    // R1·R2 판정(a-D2·b-D2): 등록 서명(선언 enum·struct 포함)이 다른 모듈은 R2다. 모듈 목록이
+    // 바뀌면 R2 경로다(b6-D1 — 등록이 바뀐다).
+    const bool structural = adding != 0 || dropping != 0;
+    const usize total = count + adding;
     Array<uint8> before(*allocator_);
     Array<uint8> after(*allocator_);
     Array<uint8> r2(*allocator_);
+    Array<uint8> dropped(*allocator_);
     bool anyR2 = false;
-    if (!r2.TryResize(count)) {
+    if (!r2.TryResize(total) || !dropped.TryResize(total)) {
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
-    for (usize at = 0; at < count; ++at) {
+    for (usize at = 0; at < total; ++at) {
         r2[at] = 0;
-        if (bundle[at] == 0) {
+        dropped[at] = at < count && next[at] == NoRequest ? 1 : 0;
+        if (at >= count || bundle[at] == 0) {
             continue;
         }
 
@@ -384,12 +434,12 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         anyR2 = true;
     }
 
-    if (report.modules == 0) {
+    if (report.modules == 0 && !structural) {
         // 바뀐 것이 없어도 사슬의 다음 runtime을 reload한다(32.22절 b5-D3).
         if (step != nullptr) {
-            const ErrorCode next = ProceedReload(const_cast<detail::ScriptReloadStep*>(step));
-            if (next != ErrorCode::None) {
-                return Out::Failure(next);
+            const ErrorCode proceeded = ProceedReload(const_cast<detail::ScriptReloadStep*>(step));
+            if (proceeded != ErrorCode::None) {
+                return Out::Failure(proceeded);
             }
 
             step->chain->reports[step->index] = report;
@@ -398,27 +448,85 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         return Out::Success(report);
     }
 
-    // 새 revision 링크(a-D4 1) — 실패하면 더한 host 묶음을 자른다.
+    if (structural && registeredModules_.Size() != count) {
+        reason.Append("not every module registered its classes; adding or removing modules needs "
+                      "them all registered");
+        return refuse(ErrorCode::Unsupported);
+    }
+
+    // 추가 모듈은 같은 reload에서 등록이 바뀌는 모듈을 쓰지 않는다(b6-D2 — 추가 등록은 지금 등록을
+    // 보고 하므로 바뀌는 기반·값 타입을 볼 수 없다).
+    for (usize asked = 0; asked < modules.Size(); ++asked) {
+        for (usize at = 0; requested[asked] == 0 && at < count; ++at) {
+            const StringView path = ReloadModulePath(modules_[at]->Module());
+            if (r2[at] != 0 && ReloadReferencesPath(*modules[asked], path)) {
+                reason.AppendFormat("module '{}' is added in the same reload that changes the "
+                                    "registration of module '{}' it uses; add it in a later reload",
+                                    ReloadModulePath(*modules[asked]), path);
+                return refuse(ErrorCode::Unsupported);
+            }
+        }
+    }
+
+    // 새 revision과 추가 모듈 링크(a-D4 1·b6-D2) — 실패하면 더한 모듈을 역순으로 빼고(등록을 떠나고
+    // VM 목록에서 뺀다) 더한 host 묶음과 클래스 ID를 자른다. 되돌리기 실패는 계약 위반이다.
     const usize bindings = host_.BindingCount();
+    const usize scriptClasses = host_.ScriptClassCount();
     Array<UniquePtr<sparks::VmLinkedModule>> fresh(*allocator_);
+    Array<UniquePtr<sparks::VmLinkedModule>> addedLinks(*allocator_); // 요청 순
     Array<sparks::VmLinkedModule*> linking(*allocator_);
-    Array<sparks::VmLinkedModule*> linkedFor(*allocator_); // 지금 모듈 번호마다 새 revision
+    Array<sparks::VmLinkedModule*> linkedFor(*allocator_); // 모듈 번호마다 새 revision
     Array<const sparks::VmLinkedModule*> targets(*allocator_);
     Array<sparks::VmReloadModule> pairs(*allocator_);
+    usize appended = 0;
     const auto fail = [&](ErrorCode error) noexcept {
+        while (appended > 0) {
+            const usize at = count + appended - 1;
+            if (registeredModules_.Size() > at) {
+                if (auto left = LeaveModule(); !left) {
+                    Log::Error(LogScriptReload,
+                               "Sparks module {Module} added by a refused reload could not leave "
+                               "the type registry ({Error})",
+                               ReloadModulePath(modules_[at]->Module()),
+                               ErrorCodeName(left.Error()));
+                    platform::Fatal("Rollback of a module added by a Sparks reload failed");
+                }
+            }
+
+            session_.DropModule(*modules_[at]);
+            static_cast<void>(modules_.TryRemoveAt(at));
+            --appended;
+        }
+
         fresh.Clear();
+        addedLinks.Clear();
         host_.TruncateBindings(bindings);
+        host_.TruncateScriptClasses(scriptClasses);
         return refuse(error);
     };
-    if (!fresh.TryReserve(report.modules) || !linking.TryReserve(report.modules) ||
-        !targets.TryReserve(count) || !pairs.TryReserve(report.modules) ||
-        !linkedFor.TryResize(count)) {
-        fresh.Clear();
+    if (!fresh.TryReserve(report.modules) || !addedLinks.TryReserve(adding) ||
+        !linking.TryReserve(report.modules + adding) || !targets.TryReserve(count) ||
+        !pairs.TryReserve(report.modules) || !linkedFor.TryResize(total) ||
+        !modules_.TryReserve(total)) {
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
-    for (usize at = 0; at < count; ++at) {
+    // 추가 모듈의 클래스 ID를 먼저 알린다(링크가 Sparks 클래스 타입을 푼다 — AddModule과 같다).
+    for (usize asked = 0; asked < modules.Size(); ++asked) {
+        if (requested[asked] == 0) {
+            if (auto known = host_.AddScriptClasses(*modules[asked]); !known) {
+                return fail(known.Error());
+            }
+        }
+    }
+
+    for (usize at = 0; at < total; ++at) {
         linkedFor[at] = nullptr;
+        if (at >= count) {
+            continue;
+        }
+
+        // 지울 모듈도 링크 대상에 둔다 — 그것을 부르는 모듈은 VM 제거 검사가 이유와 함께 거부한다.
         if (bundle[at] == 0) {
             static_cast<void>(targets.TryPushBack(modules_[at].Get()));
             continue;
@@ -441,28 +549,72 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         static_cast<void>(fresh.TryPushBack(Move(linked.Value())));
     }
 
+    for (usize asked = 0; asked < modules.Size(); ++asked) {
+        if (requested[asked] != 0) {
+            continue;
+        }
+
+        auto linked = UniquePtr<sparks::VmLinkedModule>::TryMake(*allocator_, *allocator_);
+        if (!linked) {
+            return fail(linked.Error());
+        }
+
+        if (auto bound = sparks::LinkModule(*modules[asked], &host_, *linked.Value(), reason);
+            !bound) {
+            return fail(bound.Error());
+        }
+
+        static_cast<void>(linking.TryPushBack(linked.Value().Get()));
+        static_cast<void>(addedLinks.TryPushBack(Move(linked.Value())));
+    }
+
+    // 묶음 새 revision과 추가 모듈은 서로와 남는 모듈 안에서 푼다(b6-D2).
     if (auto resolved = sparks::LinkImports(linking.View(), targets.View(), reason); !resolved) {
         return fail(resolved.Error());
     }
 
-    if (!retired_.TryReserve(retired_.Size() + report.modules)) {
+    if (!retired_.TryReserve(retired_.Size() + report.modules + dropping)) {
         return fail(ErrorCode::OutOfMemory);
     }
 
+    // 추가 모듈을 VM session과 모듈 표에 넣고 클래스를 등록한다(b6-D2 — 탐침 대조 없이). 공유
+    // 객체에 같은 경로가 이미 있으면(사슬 앞 runtime이 더했다) 등록이 합류한다(g2-D4).
+    for (UniquePtr<sparks::VmLinkedModule>& linked : addedLinks) {
+        if (auto added = session_.AddModule(*linked); !added) {
+            reason.AppendFormat("the VM session refused added module '{}'",
+                                ReloadModulePath(linked->Module()));
+            return fail(added.Error());
+        }
+
+        static_cast<void>(modules_.TryPushBack(Move(linked))); // 예약했다
+        ++appended;
+        const usize classes = classes_.Size();
+        reloadRegistering_ = true;
+        auto registered = RegisterClasses(*modules_[count + appended - 1], reason);
+        reloadRegistering_ = false;
+        if (!registered) {
+            return fail(registered.Error());
+        }
+
+        ++report.addedModules;
+        report.addedClasses += static_cast<uint32>(classes_.Size() - classes);
+    }
+
+    addedLinks.Clear();
     // 공유 요청이면 모듈마다 합류인지다(32.22절 b5-D3 — 사슬 앞 runtime이 같은 경로를 넣었으면 그
     // runtime이 lead라 TypeRegistry를 바꾼다).
     Array<uint8> joins(*allocator_);
     if (step != nullptr) {
-        if (!joins.TryResize(count)) {
+        if (!joins.TryResize(total)) {
             return fail(ErrorCode::OutOfMemory);
         }
 
-        for (usize at = 0; at < count; ++at) {
+        for (usize at = 0; at < total; ++at) {
             const StringView path = ReloadModulePath(modules_[at]->Module());
             joins[at] = 0;
-            for (usize before = 0; before < step->index; ++before) {
+            for (usize prior = 0; prior < step->index; ++prior) {
                 for (const UniquePtr<sparks::VmLinkedModule>& other :
-                     step->chain->runtimes[before]->modules_) {
+                     step->chain->runtimes[prior]->modules_) {
                     if (ReloadModulePath(other->Module()) == path) {
                         joins[at] = 1;
                     }
@@ -471,10 +623,11 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         }
     }
 
-    if (anyR2) {
-        // R2(32.7절 b-D4·b-D5): 클래스 준비·VM 계획·TypeRegistry·VM 적용·기록 교체.
+    if (anyR2 || structural) {
+        // R2(32.7절 b-D4·b-D5): 클래스 준비·VM 계획·TypeRegistry·VM 적용·기록 교체. 지울 모듈의
+        // 클래스·값 타입도 여기서 지우고 VM 모듈을 뺀다(b6-D3).
         if (auto classes = ReloadClasses(r2.View(), linkedFor.View(), pairs.View(), executions,
-                                         report, reason, step, joins.View());
+                                         report, reason, step, joins.View(), dropped.View());
             !classes) {
             return fail(classes.Error());
         }
@@ -532,6 +685,39 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         modules_[at] = Move(fresh[made - 1]);
     }
 
+    // 지운 모듈(b6-D3): ReloadClasses가 그 클래스·선언 값 타입을 빼서 등록 범위가 비었다. 등록
+    // 항목과 공유 모듈 제공을 놓고(마지막 제공이면 공유 모듈을 지운다) linked는 retired로 옮긴다
+    // (Keep 실행이 끝날 때까지 VM이 참조할 수 있다 — ReleaseRetired).
+    for (usize at = count; at > 0; --at) {
+        const usize index = at - 1;
+        if (dropped[index] == 0) {
+            continue;
+        }
+
+        const RegisteredModule entry = registeredModules_[index];
+        const bool empty = index == 0
+                               ? entry.classEnd == 0 && entry.structEnd == 0 && entry.enumEnd == 0
+                               : entry.classEnd == registeredModules_[index - 1].classEnd &&
+                                     entry.structEnd == registeredModules_[index - 1].structEnd &&
+                                     entry.enumEnd == registeredModules_[index - 1].enumEnd;
+        if (!empty) {
+            platform::Fatal("A Sparks module removed by a reload still has registered types");
+        }
+
+        if (entry.shared != nullptr) {
+            if (entry.shared->providers == 1) {
+                share_->RemoveModule(entry.shared);
+            } else {
+                --entry.shared->providers;
+            }
+        }
+
+        static_cast<void>(registeredModules_.TryRemoveAt(index));
+        static_cast<void>(retired_.TryPushBack(Move(modules_[index]))); // 예약했다
+        static_cast<void>(modules_.TryRemoveAt(index));
+        ++report.removedModules;
+    }
+
     // 초기값 캡처의 대상을 새 revision으로 옮긴다(a-D5): R1은 클래스 배치와 `$init` 본문이 같고
     // 필드 초기값은 상수식이라 캡처한 값도 같다. component 초안은 옛 revision의 참조
     // 번호를 쥐므로 그 revision은 기록이 쥔다(ReleaseRetired).
@@ -549,26 +735,31 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         return Out::Success(report);
     }
 
-    SettleReload(report, anyR2);
+    SettleReload(report, anyR2 || structural);
+    LogHeldRetiredValues();
     Log::Info(LogScriptReload,
-              "Sparks reload applied: {Modules} modules, {Instances} instances, {Cancelled} "
-              "cancelled executions, {Restarted} restarted starts, {Revisions} class revisions, "
-              "{Added} added and {Removed} removed classes, {Replaced} objects replaced, "
-              "{Pending} pending, {Converted} fields converted, {Lost} fields lost",
-              report.modules, report.vm.instances, report.vm.cancelled, report.vm.restarted,
-              report.typeRevisions, report.addedClasses, report.removedClasses,
-              report.replacedObjects, report.pendingReplacements, report.vm.converted,
-              report.vm.lost);
+              "Sparks reload applied: {Modules} modules, {AddedModules} added and "
+              "{RemovedModules} removed modules, {Instances} instances, {Cancelled} cancelled "
+              "executions, {Restarted} restarted starts, {Revisions} class revisions, {Added} "
+              "added and {Removed} removed classes, {Replaced} objects replaced, {Pending} "
+              "pending, {Converted} fields converted, {Lost} fields lost",
+              report.modules, report.addedModules, report.removedModules, report.vm.instances,
+              report.vm.cancelled, report.vm.restarted, report.typeRevisions, report.addedClasses,
+              report.removedClasses, report.replacedObjects, report.pendingReplacements,
+              report.vm.converted, report.vm.lost);
     return Out::Success(report);
 }
 
 void ScriptRuntime::SettleReload(ScriptReloadReport& report, bool revised) noexcept {
     report.released = ReleaseRetired();
-    // 옛 TypeSchema revision을 회수하고 그 기록을 놓는다(b-D6).
-    if (revised) {
+    // 옛 TypeSchema revision을 회수하고 그 기록을 놓는다(b-D6). 놓은 클래스 기록이 값 타입
+    // revision을 풀 수 있다 — 놓은 것이 없을 때까지 되풀이한다.
+    for (bool released = revised; released;) {
+        const usize held = retiredClasses_.Size() + retiredValues_.Size();
         static_cast<void>(types_->CollectRetired());
         ReleaseRetiredClasses();
         ReleaseRetiredValues();
+        released = retiredClasses_.Size() + retiredValues_.Size() < held;
     }
 
     // Tick 중지가 풀린 instance를 알린다(a-D7 — World가 외부 Tick을 되살린다).
@@ -605,7 +796,25 @@ ScriptTypeShare::ReloadModules(Span<const sparks::BytecodeModule* const> program
                    ErrorCodeName(error), reason.View());
         return Out::Failure(error);
     };
-    // 자리 순 runtime과 runtime마다 자기 경로의 모듈이다(b5-D1 — 경로 집합이 같아야 한다).
+    // 요청은 프로그램의 모듈 전체다(32.26절 b6-D5): 경로가 없거나 겹치면 거부다.
+    for (usize asked = 0; asked < program.Size(); ++asked) {
+        const StringView path =
+            program[asked] != nullptr ? ReloadModulePath(*program[asked]) : StringView();
+        if (path.IsEmpty()) {
+            reason.AppendFormat("requested module {} is missing or has no path", asked);
+            return refuse(ErrorCode::InvalidArgument);
+        }
+
+        for (usize other = 0; other < asked; ++other) {
+            if (ReloadModulePath(*program[other]) == path) {
+                reason.AppendFormat("module '{}' is requested twice", path);
+                return refuse(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
+    // 자리 순 runtime과 runtime마다 자기 경로의 모듈 다음 어느 runtime에도 없는 새 경로다(b6-D5 —
+    // 새 경로는 모든 runtime에 더하고, 프로그램에 없는 경로는 가진 runtime마다 지운다).
     Array<ScriptRuntime*> runtimes(*allocator_);
     detail::ScriptReloadChain chain(*allocator_);
     Array<uint8> used(*allocator_);
@@ -629,44 +838,33 @@ ScriptTypeShare::ReloadModules(Span<const sparks::BytecodeModule* const> program
             return refuse(ErrorCode::WrongContext);
         }
 
-        static_cast<void>(runtimes.TryPushBack(runtime));                  // 예약했다
-        static_cast<void>(chain.starts.TryPushBack(chain.modules.Size())); // 예약했다
+        static_cast<void>(runtimes.TryPushBack(runtime)); // 예약했다
         for (const UniquePtr<sparks::VmLinkedModule>& module : runtime->modules_) {
             const StringView path = ReloadModulePath(module->Module());
-            usize found = 0;
-            usize match = 0;
             for (usize asked = 0; asked < program.Size() && !path.IsEmpty(); ++asked) {
-                if (program[asked] != nullptr && ReloadModulePath(*program[asked]) == path) {
-                    ++found;
-                    match = asked;
+                if (ReloadModulePath(*program[asked]) == path) {
+                    used[asked] = 1;
                 }
             }
+        }
+    }
 
-            if (found != 1) {
-                reason.AppendFormat("the module list changed (module '{}' is missing, repeated or "
-                                    "has no path)",
-                                    path);
-                return refuse(ErrorCode::InvalidArgument);
+    for (ScriptRuntime* const runtime : runtimes) {
+        static_cast<void>(chain.starts.TryPushBack(chain.modules.Size())); // 예약했다
+        for (usize asked = 0; asked < program.Size(); ++asked) {
+            bool has = used[asked] == 0;
+            for (const UniquePtr<sparks::VmLinkedModule>& module : runtime->modules_) {
+                has =
+                    has || ReloadModulePath(module->Module()) == ReloadModulePath(*program[asked]);
             }
 
-            if (!chain.modules.TryPushBack(program[match])) {
+            if (has && !chain.modules.TryPushBack(program[asked])) {
                 return Out::Failure(ErrorCode::OutOfMemory);
             }
-
-            used[match] = 1;
         }
     }
 
     static_cast<void>(chain.starts.TryPushBack(chain.modules.Size())); // 예약했다
-    for (usize asked = 0; asked < program.Size(); ++asked) {
-        if (used[asked] == 0) {
-            reason.AppendFormat("the module list changed (module '{}' is loaded by no runtime)",
-                                program[asked] != nullptr ? ReloadModulePath(*program[asked])
-                                                          : StringView());
-            return refuse(ErrorCode::InvalidArgument);
-        }
-    }
-
     ScriptReloadReport total;
     if (runtimes.IsEmpty()) {
         return Out::Success(total);
@@ -702,15 +900,20 @@ ScriptTypeShare::ReloadModules(Span<const sparks::BytecodeModule* const> program
         }
     }
 
+    for (ScriptRuntime* const runtime : runtimes) {
+        runtime->LogHeldRetiredValues();
+    }
+
     Log::Info(LogScriptReload,
-              "Sparks shared reload applied: {Runtimes} runtimes, {Modules} modules, {Instances} "
-              "instances, {Cancelled} cancelled executions, {Restarted} restarted starts, "
-              "{Revisions} class revisions, {Added} added and {Removed} removed classes, "
-              "{Replaced} objects replaced, {Pending} pending, {Converted} fields converted, "
-              "{Lost} fields lost",
-              runtimes.Size(), total.modules, total.vm.instances, total.vm.cancelled,
-              total.vm.restarted, total.typeRevisions, total.addedClasses, total.removedClasses,
-              total.replacedObjects, total.pendingReplacements, total.vm.converted, total.vm.lost);
+              "Sparks shared reload applied: {Runtimes} runtimes, {Modules} modules, "
+              "{AddedModules} added and {RemovedModules} removed modules, {Instances} instances, "
+              "{Cancelled} cancelled executions, {Restarted} restarted starts, {Revisions} class "
+              "revisions, {Added} added and {Removed} removed classes, {Replaced} objects "
+              "replaced, {Pending} pending, {Converted} fields converted, {Lost} fields lost",
+              runtimes.Size(), total.modules, total.addedModules, total.removedModules,
+              total.vm.instances, total.vm.cancelled, total.vm.restarted, total.typeRevisions,
+              total.addedClasses, total.removedClasses, total.replacedObjects,
+              total.pendingReplacements, total.vm.converted, total.vm.lost);
     return Out::Success(total);
 }
 

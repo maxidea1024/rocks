@@ -25,6 +25,7 @@ Plume 스크립트 그래프는 NodeGraph 문서다(`PlumeSchema`가 도메인 s
 | `Plume.UsageSelect` | `UNiagaraNodeUsageSelector` | 단계 역할로 선택(컴파일 시) |
 | `Plume.TargetSelect` | `UNiagaraNodeSimTargetSelector` | CPU·GPU로 선택(컴파일 시) |
 | `Plume.Convert` | `UNiagaraNodeConvert` | 만들기·나누기·성분 재배치(swizzle 연결) |
+| `Plume.AutoConvert` | `UNiagaraNodeConvert`(`InitAsAutoConvert`) | 연결 판정이 끼우는 자동 변환(연결된 타입으로 성분 순서대로) |
 | `Plume.OutputTag` | `UNiagaraNodeOutputTag` | 컴파일러 태그 출력(통계·디버그) |
 | `Plume.ReadEvent`·`Plume.WriteEvent` | `UNiagaraNodeReadDataSet`·`WriteDataSet` | 이벤트 payload 읽기·쓰기(8.7절) |
 | `Plume.EmitterRef` | `UNiagaraNodeEmitter` | 시스템 그래프 안 이미터 단계 자리 |
@@ -90,3 +91,80 @@ UE Custom HLSL 노드는 CPU에서도 돈다(HLSL을 VM 백엔드로 컴파일�
 ## 6.10 시험 연결
 
 컴파일러는 headless로 돈다(Developer 모듈). 시험은 그래프 문서(텍스트 형식) → 컴파일 → VM 실행 → 속성 값 golden 비교다. GPU 백엔드는 같은 입력을 GPU에서 돌려 CPU 결과와 허용 오차 비교한다(22.2절).
+
+## 6.11 PU3b `PlumeSchema`(구현 세부)
+
+PU3b는 NodeGraph 도메인 `Plume`의 정책 층만 만든다: 핀 타입 표, 노드 종류 20개 등록(`Graph.Reroute`·주석은 NodeGraph 공통), 내장 연산 표 100개, 연결 판정, 기본 노드, 노드 속성 struct. 핀 값 편집기(`DescribePinValue`·`Encode`·`Decode`)와 메뉴 항목은 화면이 쓰는 PU16, 구조 검사(`Validate`)의 맵 이력 규칙은 컴파일러가 하는 PU4다. 모듈은 `PlumeSchema`(Runtime — 편집 데이터, 3.3절 표), 의존 NodeGraph·Plume이다.
+
+### 6.11.1 핀 타입 표
+
+- 핀 타입 id = `PlumeTypeId` 값(5.8절 — 내장 1–26, 사용자 256–4351). 정적(static) 핀은 같은 값에 `PlumeStaticPinTypeOffset`(= 4352)을 더한다. 표 크기는 그 두 배(8704)이고 0은 쓰지 않는 자리(`none`)다. 정적이 될 수 있는 타입은 bool·int·enum뿐이다(UE와 같다 — static float는 없다). 그 밖의 정적 id와 등록되지 않은 사용자 id는 표에 자리만 있고 연결 판정이 거부한다(`UnknownType`).
+- 표 이름(진단·dump용, `Register`가 한 번 만든다): 0은 `none`, 내장은 5.1절 이름(`float`·`vec3`·`parameterMap`…), 사용자 자리는 `user#<번호>`(사용자 타입은 schema 등록 뒤에도 늘 수 있으므로 표는 자리만 둔다), 정적 자리는 앞에 `static `(`static bool`·`static int`·`static user#<번호>`), 쓰지 않는 자리(내장 27–255, 정적이 될 수 없는 내장의 정적 자리)는 `unused#<id>`.
+- 저장 이름: data에 남는 타입 이름(접은 그래프 경계 핀 `GraphBoundaryPin.type`)은 표 이름이 아니라 schema hook `PinTypeStoredName`·`FindPinTypeByStoredName`(NodeGraph 개정 32)이 정한다. Plume은 `PlumeTypeRegistry` 이름을 쓰고(사용자 타입은 등록 이름 — 등록 순서에 따라 바뀌는 `user#<번호>`는 저장하지 않는다) 정적이면 앞에 `static `(`PlumeStaticPinTypePrefix`)을 붙인다. 찾을 때는 앞머리를 떼고 `PlumeTypeRegistry::Find`로 찾아 표에 있는 타입(`PlumeIsKnownPinType`)만 받는다. 없으면 `Unresolved`다.
+- 변환 함수: `PlumePinType(PlumeTypeId, bool isStatic) → PinTypeId`, `PlumePinTypeOf(PinTypeId) → {PlumeTypeId, isStatic}`(범위 밖은 `PlumeTypeId{0}`).
+
+### 6.11.2 연결 판정(UE `UEdGraphSchema_Niagara::CanCreateConnection`·`FNiagaraTypeDefinition::TypesAreAssignable` 엄격 모드 — UE 기본 `bEnforceStrictStackTypes = true`)
+
+순서대로 본다.
+1. 같은 노드·핀 종류가 다르면 거부. `Plume.MapGet` 노드의 값 편집 `ReadOnly` 입력(기본값 핀)이면 거부(`NotConnectable` — 노드 종류와 핀 편집 둘 다 본다).
+2. 간선이 순환을 만들면 거부(사유 `Cycle`). 순환 검사 자체가 실패하면(메모리) 거부(사유 `CycleCheckFailed` — 조용히 허용하지 않는다).
+3. 한쪽이 wildcard(`Graph.Reroute`·`Plume.AutoConvert`)면 공통 규칙.
+4. 등록되지 않은 타입이면 거부(`UnknownType`).
+5. 한쪽만 `parameterMap`이면 거부(`TypeMismatch`). 둘 다면 연결.
+6. 대입 가능(아래)이면 연결. 손실 변환(UE `IsLossyConversion` — int↔float·bool↔float·position↔vec3, 대입 가능한 쌍 가운데는 int↔float뿐)이면 연결하되 사유 `LossyConversion`(경고 문구)을 단다.
+7. 대입 불가: 입력이 Object·DataPort 계열이거나 어느 쪽이든 정적이면 거부(`TypeMismatch`). 출력만 객체 계열인 쌍(예: texture → float)은 UE처럼 거부하지 않는다(변환 가능 여부는 PU4 컴파일러가 진단한다). 아니면 `Plume.AutoConvert` 노드를 끼워 잇는다(`MakeWithConversion` — UE `CONNECT_RESPONSE_MAKE_WITH_CONVERSION_NODE`). NodeGraph의 변환 노드는 속성이 없어야 하므로 UE의 한 클래스(`UNiagaraNodeConvert`)를 속성 없는 자동 변환과 속성 있는 `Plume.Convert` 둘로 나눈다. 자동 변환을 손으로 고치려면 편집기가 `Plume.Convert`로 바꾼다(PU17).
+
+입력 핀에 간선이 있으면 연결은 `MakeReplacingInput`이다(UE `BREAK_OTHERS`). 변환을 끼우는 연결(`MakeWithConversion`)은 입력의 기존 간선을 끊지 않는다: 입력 간선 한도가 찼으면 NodeGraph가 `EdgeLimit`로 거부한다(UE는 끊고 끼운다 — PUD52). 대입 가능 규칙(출력 → 입력):
+- Object·DataPort 계열(`object`·`material`·`staticMesh`·`texture`·`renderTarget`·`dataPort`): 같은 타입끼리만.
+- enum 입력은 같은 enum 출력만. enum 출력은 같은 enum 또는 `int` 입력으로.
+- 정적: 정적 → 정적·비정적(같은 타입), 비정적 → 정적은 거부. 기반이 다르면 정적이 낀 쌍은 대입 불가다. 다만 정적 enum 출력 → 비정적 int 입력은 UE처럼 같은 기반(int)이라 대입 가능하다.
+- 같은 기반 타입(enum의 기반은 int — UE `GetStruct`)은 대입 가능.
+- 비정적 int ↔ float, int ↔ bool, color ↔ vec4는 대입 가능(int ↔ float는 손실 표지). float ↔ bool은 아니다.
+- `genericNumeric` ↔ 수치 타입(float·int·vec2·vec3·vec4·color·position·quat — 정적 int 출력, 그리고 `genericNumeric` 출력 → 정적 int 입력 포함: UE `NumericStructs`가 정적 int를 담고 정적 규칙은 같은 타입끼리만 본다)은 대입 가능. bool·half·matrix·id·randInfo는 아니다(UE `NumericStructs`). enum은 앞 enum 규칙이 먼저 막으므로 대입 불가다(UE 마지막 enum 절은 닿지 않는다).
+- position ↔ vec3는 대입 불가(엄격 모드 — 변환 노드를 끼운다).
+
+사유 코드와 영어 문구(`ConnectReasonMessage`): `TypeMismatch` "The pin types are not compatible.", `Cycle` "The connection would create a cycle.", `CycleCheckFailed` "The cycle check could not run.", `UnknownType` "A pin type is not registered.", `LossyConversion` "Converting this type may lose precision.", `ConversionInserted` "A Convert node will be inserted between the pins.", `NotConnectable` "This pin does not accept connections.".
+
+### 6.11.3 노드 종류와 속성
+
+종류 이름 `Plume.<이름>`, 모두 `schemaVersion = 1`. 속성은 `ROCKS_STRUCT`(id는 `PlumeSchema.rocksids.json`). 핀 목록이 속성에 있는 노드는 공용 `PlumeGraphPin{name: Name, type: Name(타입 이름), isStatic: bool}` 배열을 쓰고 동적 핀 함수가 키 = 이름으로 핀을 만든다(이름 빈 값·겹침·모르는 타입은 `InvalidArgument` — 노드 자리 진단). 매개변수 맵 핀 키는 고정 이름이다(`Source`·`Dest`). 핀 목록만 가진 종류(MapGet·MapSet·MapFor·If·UsageSelect·TargetSelect)는 공용 속성 `PlumePinListProperties{inputs, outputs}`를 쓰고 표의 목록만 읽는다.
+
+| 종류 | 속성 | 핀(정적 → 동적 순) |
+|---|---|---|
+| `Plume.Input` | `name: Name`, `type: Name`, `isStatic`, `usage: PlumeInputUsage`(`Parameter`·`Attribute`·`SystemConstant`·`TranslatorConstant`·`RapidIterationParameter`, 기본 `Parameter`), `callSortPriority: int32`, UE `FNiagaraInputExposureOptions` 기본값 `exposed = true`·`required = true`·`canAutoBind = false`·`hidden = false`, `defaultValue: Array<uint8>`(4.11.2절 저장 형식) | (기본값 입력 `Default`, 그 타입 — UE `UNiagaraNodeInput`: 선택 입력(`required` 거짓)·`exposed`·`usage = Parameter`이고 Object·DataPort 계열이 아니며 그래프의 `Plume.Output` 역할이 모듈·함수·동적 입력일 때만), 출력 `Output`(그 타입, 표시 이름 = 매개변수 이름). 이름·타입이 둘 다 비면 핀 없음 |
+| `Plume.Output` | `role: PlumeScriptRole`, `stageId: Guid`, `outputs: Array<PlumeGraphPin>` | 함수·동적 입력이면 `outputs` 입력들, 그 밖(모듈·단계 역할 — 빈 속성의 기본 모듈 포함)이면 입력 `Source`(parameterMap) 하나. `SinglePerDocument` 아님(이미터 그래프는 단계마다 하나 — 6.1절), `CanDelete` 없음 |
+| `Plume.MapGet` | `outputs: Array<PlumeGraphPin>` | 입력 `Source`, `outputs` 출력, 출력마다 기본값 입력(키 `<이름> Default`, 표시 이름 없음, 값 편집 ReadOnly, 연결 불가 — UE `CreateDefaultPin`의 이름 없는 `bNotConnectable`·`bDefaultValueIsReadOnly` 핀) |
+| `Plume.MapSet` | `inputs: Array<PlumeGraphPin>` | 입력 `Source`, `inputs` 입력, 출력 `Dest` |
+| `Plume.MapFor` | `inputs` | 입력 `Source`·`Iteration Count`(int), `inputs` 입력, 출력 `Dest` |
+| `Plume.Call` | `script: AssetId`(노드 속성 안 자산 참조는 MaterialSchema `MaterialAssetReference`와 같은 AssetId — 푸는 것은 PU4 컴파일러), `scriptVersion: Guid`, `function: Name`(포트 함수면 그 이름, 스크립트 호출이면 None), `portType: Name`, `debugState: PlumeFunctionDebugState`(`NoDebug`·`Basic`), `inputs`·`outputs: Array<PlumeGraphPin>`(대상 interface 사본 — 갱신은 편집기·컴파일러) | `inputs` 입력, `outputs` 출력(모듈은 첫 쌍이 `Source`·`Dest` parameterMap) |
+| `Plume.Assignment` | `targets: Array<PlumeGraphPin>`, `defaults: Array<PlumeStoredParameter>` | 입력 `Source`, `targets` 입력, 출력 `Dest` |
+| `Plume.Op` | `op: Name`(연산 이름 `Numeric::Add` 꼴 — 6.11.4절), `addedInputs: Array<PlumeGraphPin>`(UE `AddedPins` — 이름·타입은 편집기가 정한다, 새 핀 기본 타입은 연산의 `addedInputType`) | 연산 표 입력, 더한 입력(연산이 `supportsAddedInputs`일 때만 — 아니면 `InvalidArgument`), 연산 표 출력. 표 핀 표시 이름은 연산 핀 이름이다. `op`가 비면 핀 없음, 모르는 연산은 `InvalidArgument` |
+| `Plume.CustomCode` | `code: String`, `gpuOnly`, `inputs`·`outputs: Array<PlumeGraphPin>` | `inputs` 입력, `outputs` 출력 |
+| `Plume.StaticSwitch` | `switchType`(`Bool`·`Integer`·`Enum`), `enumType: Name`, `caseCount: int32`(정수 경우 수 — 기본 2, 2–32), `inputParameter: Name`, `exposeAsPin`, `outputs: Array<PlumeGraphPin>` | 경우마다 출력마다 입력 `<출력> if <경우>`, (`exposeAsPin`이면 정적 입력 `Selector`), `outputs` 출력 — UE 순서(경우 입력 → 선택자 → 출력). 경우 순서와 이름은 UE와 같다: bool `true`·`false`, 정수 `0`…, enum 값 이름 |
+| `Plume.Select` | `selectorType: Name`(bool·int·enum 타입 이름, 비면 int), `caseCount`(정수 경우 수 — 2–32), `outputs` | 경우마다 출력마다 `<출력> if <경우>`(bool은 `True`·`False` 순), 입력 `Selector`, `outputs` 출력(UE 순서) |
+| `Plume.If` | `outputs` | 입력 `Condition`(bool), 출력마다 `<출력> if True`·`<출력> if False`, `outputs` 출력 |
+| `Plume.UsageSelect` | `outputs` | 경우(`Particle`·`Emitter`·`System`)마다 출력마다 `<출력> if <경우>`, `outputs` 출력 |
+| `Plume.TargetSelect` | `outputs` | 경우(`CPU VM`·`GPU Shader`)마다 출력마다 `<출력> if <경우>`, `outputs` 출력 |
+| `Plume.Convert` | `inputs`·`outputs: Array<PlumeGraphPin>`, `connections: Array<PlumeConvertConnection{fromPin, fromComponent, toPin, toComponent}>` | `inputs` 입력, `outputs` 출력 |
+| `Plume.AutoConvert` | 없음 | wildcard 입력 `In`·출력 `Out`(연결된 두 타입으로 성분을 순서대로 옮긴다 — UE 자동 연결, 풀이는 PU4 컴파일러) |
+| `Plume.OutputTag` | `editorOnly = false`, `emitMessageOnFailure = true`, `failureSeverity: PlumeCompileSeverity`(`Log`·`Display`·`Warning`·`Error`, 기본 `Display` — UE `FNiagaraCompileEventSeverity`), `inputs` | 입력 `Source`, `inputs` 입력, 출력 `Dest` |
+| `Plume.ReadEvent` | `eventType: Name`, `variables: Array<PlumeGraphPin>` | 입력 `Source`, 출력 `Dest`, `variables` 출력(UE도 `Valid` 핀은 주석 처리) |
+| `Plume.WriteEvent` | `eventType`, `variables` | 입력 `Source`·`Condition`(bool — UE `__Condition`, 기본 참은 값 편집기 `DescribePinValue`가 PU16에서 준다), `variables` 입력, 출력 `Dest` |
+| `Plume.EmitterRef` | `emitterId: Guid`, `role: PlumeScriptRole` | 입력 `InputMap`, 출력 `OutputMap`(UE 이름) |
+
+`Plume.Output`을 뺀 모든 종류는 기본 capability(복제·삭제)에 `AllowDisable`을 더한다(UE 노드 비활성). `Plume.Output`은 capability가 없다(복제·삭제 불가).
+
+핀 세부: 매개변수 맵 핀은 값 편집이 없다(`Hidden` — `Plume.Call`·`Plume.Convert` 같은 목록 핀의 parameterMap도 같다). 목록 핀 타입에 `wildcard`는 쓸 수 없다(`InvalidArgument` — wildcard는 고정 핀만). 핀 키가 겹치면 `InvalidArgument`다: MapGet 출력 `A`와 `A Default`처럼 합친 이름이 다른 핀 이름과 같아도 막는다(UE는 표시 이름만 겹치고 핀 GUID로 구별한다 — 키가 이름인 NodeGraph에서는 거부한다, PUD52). 이름을 합친 핀(분기 경우 `<출력> if <경우>`·MapGet `<이름> Default`)은 표시 이름을 비워 화면이 키 원문을 보인다(NodeGraph 10장 경계 핀과 같은 규칙 — 표시 이름은 핀 목록보다 오래 사는 data만 가리킨다). 목록 핀의 표시 이름은 노드 속성 byte 안 이름이다. 정수 경우 이름 `0`…`31`은 정적 표라 상한이 32다(UE는 상한이 없지만 32개 넘는 분기는 쓰지 않는다 — 넘으면 `InvalidArgument`).
+
+### 6.11.4 연산 표 `PlumeOpTable`
+
+UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서로 둔다. `compactName`은 57개가 UE `CompactName` 글자 그대로다(예: `(A×B)+C`·`2 π`·`<`·`Rcp Fast`). 기본값 문자열은 UE 값에서 공백만 뺐다(행렬 `1.0,0.0,…`). 항목: `name`(UE `Category::Name` 그대로 — 예: `Numeric::Mul`, `Numeric::Rand Integer`), `category`(Numeric·Integer·Boolean·Matrix·Vector3·Util), `displayName`(UE FriendlyName), `compactName`(노드 제목 글자 — `+`·`-`·`×`·`÷`·`1-A`·`Lerp`, 없으면 빈 값), `description`, `keywords`, `alternateSearchName`, 입력·출력 핀(`{name, type, default}` — 기본값은 UE 문자열 그대로이고 PU16 값 편집기가 풀이한다), `supportsAddedInputs`·`addedInputType`, `supportsStaticResolution`, `numericOutputMode`(`None`·`Largest`·`Smallest`·`Scalar`·`Custom` — UE 기본은 `Largest`). 정적 핀(`Select Int (Static)`)은 정적 핀 타입을 쓴다. IR 생성 함수 자리는 PU4가 채운다(표는 이름으로 찾는다). 조회: `FindPlumeOp(name)`, `PlumeOps()`(전체 Span).
+
+### 6.11.5 기본 노드와 등록
+
+- `CreateDefaultNodes(role)`: 그래프 역할 `Main`(스크립트 그래프)에 `Plume.Output` 하나(속성 role = 모듈 — 문서 종류에 맞는 역할은 만드는 쪽이 속성을 바꾼다)와 `Plume.Input` 없이 시작한다. UE 새 모듈 스크립트처럼 `Plume.MapGet`·`Plume.MapSet`을 넣는 것은 편집기 템플릿(PU17)이다.
+- `PlumeSchemaCatalog`(SoundGraphCatalog 꼴): `Register(registry, lease)`가 schema와 종류 20개를 등록하고, 실패하면 모두 되돌린다. `Unregister`, `FindKind(type, kind)`(종류 이름 토큰 → 종류), `TypeName(kind)`(종류 → 토큰), `PinTypes()`.
+
+### 6.11.6 PU3b 시험
+
+등록(종류 20개·schema, 두 번 등록 `AlreadyExists`, 해제 뒤 재등록), 연산 표(100개·범주 수 74·9·5·9·1·2·이름 겹침 없음·UE 순서 앞뒤 표본·핀 수 표본), 핀 타입 변환 왕복(정적 포함·범위 밖), 연결 판정 표(6.11.2절 규칙마다 양성·음성 — 같은 타입, enum↔int 방향, 정적 방향, int↔float 손실 표지, color↔vec4, genericNumeric, position↔vec3 변환, parameterMap 한쪽, 객체 타입, 순환, 입력 교체, 등록 안 된 사용자 타입), 동적 핀(종류마다 핀 이름·순서·타입, 잘못된 속성 `InvalidArgument`, 더한 입력 — 허용 안 하는 연산·이름 겹침, 연산 표 100개 모두 핀 수), 기본 노드.

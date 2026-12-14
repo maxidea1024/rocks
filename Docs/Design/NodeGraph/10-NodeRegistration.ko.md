@@ -99,7 +99,8 @@ ROCKS_ENUM() enum class PinKind : uint8 { Data, Flow, Structural };   // NodeTyp
 ROCKS_STRUCT() struct GraphBoundaryPin {
     Name key;            // 경계 핀 키(Collapsed 노드와 경계 노드의 핀 키)
     PinKind kind;        // Data·Flow
-    Name type;           // 도메인 타입 표의 타입 이름(PinTypeInfo 이름). 표에 없으면 UnresolvedPinType
+    Name type;           // 핀 타입 저장 이름(schema PinTypeStoredName — 기본은 PinTypeInfo 이름).
+                         // 풀 때 schema FindPinTypeByStoredName, 없으면 UnresolvedPinType
     uint16 maxEdges;     // 받는 쪽 입력 핀의 간선 상한(1 이상)
 };
 // Graph에 더하는 필드(6.1절):
@@ -108,6 +109,7 @@ ROCKS_STRUCT() struct GraphBoundaryPin {
 //   Array<GraphBoundaryPin> outputs;      // Collapsed: 경계 출력(안 → 바깥), 그 밖 빈 목록
 ```
 
+- 타입 저장 이름(개정 32): 경계 핀 타입은 문서에 저장되므로 세션마다 같은 이름이어야 한다. schema hook `PinTypeStoredName(type, out)`·`FindPinTypeByStoredName(name)`이 id ↔ 저장 이름을 맡는다. 기본은 표 이름(`PinTypeInfo`)이고 비교는 ASCII 대소문자 무시(NamePool과 같다)다. 사용자 타입 번호가 등록 순서로 정해지는 도메인(Plume — 사용자 enum·struct)은 덮어써 타입 등록표 이름을 쓴다. 표 밖 id·이름 없는 타입은 빈 이름(경계 핀 타입 None → UnresolvedPinType)이다. 등록표의 이름 → id는 hook 한 번이라 표 크기만큼 훑지 않는다.
 - 핀: `Graph.Input`은 자기 그래프 `inputs`마다 출력 핀(무제한), `Graph.Output`은 `outputs`마다 입력 핀(`maxEdges`)이다. `Graph.Collapsed`는 `ownerNode`가 자기인 그래프를 찾아 그 `inputs`를 입력 핀(`maxEdges`)으로, `outputs`를 출력 핀(무제한)으로 갖는다. 핀 서술의 표시 이름은 비워 두고 화면이 키 원문을 보인다(디코드한 임시 문자열이나 lease 없는 pool 문자열을 서술이 가리키지 않는다). 값 정책은 Editable이다(Collapsed 입력 기본값의 뜻은 도메인 컴파일이 정한다). 등록표 `CollectPins`가 세 종류를 직접 계산한다(타입 이름 → 색인은 문서 도메인 schema 표).
 - 이렇게 둔 이유: 핀 목록을 셀 때 Record를 디코드하지 않으므로 ObjectRegistry·소유 스레드가 필요 없고(검증·쿠커·붙여넣기 어디서나 같다), 디코드한 임시 문자열 수명 문제도 없다. 하위 그래프의 인터페이스가 그래프에 있으므로 경계 노드를 지우고 다시 만들어도 인터페이스가 남는다(MetaSound graph interface와 같은 방향). 타입을 이름으로 두어 도메인 타입 표 순서가 바뀌어도 문서가 안정하다.
 - 버린 대안: 경계 노드 속성 Record(+ ObjectRegistry 디코드 또는 전용 decoder) — 디코드 문맥·스레드 제약, 리플렉션 wire를 손으로 따라가는 decoder의 유지 비용. `Graph.Collapsed` 속성에 대상 GraphId — 같은 디코드 문제이고, 두 쪽 참조가 어긋날 수 있다(지금은 `ownerNode` 한쪽만 참조).
