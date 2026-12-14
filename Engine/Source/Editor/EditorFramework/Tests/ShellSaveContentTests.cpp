@@ -183,6 +183,12 @@ TEST(ShellFolderSaving_SavesUnderFolders) {
                               ShellFolderSaving::SaveLevelCallback());
     CHECK(!unbound.SaveUnder(maps));
 
+    // 저장 물음 사슬이 없으면 다음 할 일을 부르지 않는다(Error).
+    bool continued = false;
+    unbound.ConfirmSaveDirty(ShellFolderSaving::Continuation::CreateLambda(
+        [&continued]() noexcept { continued = true; }));
+    CHECK(!continued);
+
     // 에셋과 레벨이 함께면 에셋을 먼저 저장한다(레벨 콜백 때 에셋은 이미 깨끗하다).
     REQUIRE(set.MarkDirty(FixedId(FirstSaveContentId)));
     bool assetsSavedFirst = false;

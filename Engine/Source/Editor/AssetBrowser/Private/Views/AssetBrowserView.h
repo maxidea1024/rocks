@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Actions/AssetBrowserActionKind.h"
 #include "../Model/AssetBrowserModel.h"
 #include "AssetBrowserFileDialogPurpose.h"
 #include "AssetBrowserRowHost.h"
@@ -367,12 +368,19 @@ private:
     // 오류.
     Result<void> OpenDropMenu(Vec2 local, uint32 folder, Span<const StringView> paths,
                               uint32 user) noexcept;
-    // 끌어 놓기 메뉴 묶음을 채운다(머리 "Move/Copy to {Folder}", 되는 항목이 있을 때만 각 행).
+    // 끌어 놓기 메뉴 묶음을 채운다(머리 "Move/Copy to {Folder}", 되는 항목이 있을 때만 각 행 —
+    // 복사가 되면 Copy Here 뒤 Advanced Copy Here).
     void FillDropMenu(ui::MenuBuilder& menu) noexcept;
     // 끌어 놓기 메뉴 행이다: 지금 모델로 항목마다 다시 판정해 안 되는 것은 건너뛰고(Warning·실패
-    // 알림) 나머지를 MoveTo·CopyTo 한 묶음으로 한다.
-    void RunDrop(bool copy) noexcept;
+    // 알림) 나머지를 action(Move·Copy·AdvancedCopy)의 MoveTo·CopyTo·AdvancedCopy로 한다.
+    void RunDrop(AssetBrowserActionKind action) noexcept;
     void OnDropDone(const AssetBrowserActionResult& result) noexcept;
+    // Advanced Copy Here다(36장 36.3절 23): 셸 저장 물음(ShellContentSaving::ConfirmSaveDirty —
+    // 서비스가 없으면 바로) 뒤 RunDrop(AdvancedCopy). 물음을 취소하면 아무것도 하지 않는다.
+    void RunAdvancedCopy() noexcept;
+    // Advanced Copy 결과다: 복사했으면 성공 알림("Advanced content copy completed successfully!")
+    // 뒤 다른 동작과 같이 고른다.
+    void OnAdvancedCopyDone(const AssetBrowserActionResult& result) noexcept;
     // 끌어 놓기 결과 알림이다(UE "{Count} item(s) moved to '.../{Folder}'").
     void NotifyDrop(usize count) noexcept;
     // 끌어 놓기 대상 폴더의 표시 문구다(모델에 없으면 경로 마지막 구성 요소 값).
@@ -403,7 +411,7 @@ private:
     // Move Here·Copy Here(에셋·같은 폴더·폴더), 이름 바꾸기, 복제, 삭제와 그 Undo·Redo를 사람이
     // 쓰는 길로 부르고 디스크·색인·화면을 함께 본다(AssetBrowserViewBasicChecks.cpp). 실패마다
     // Error.
-    bool CheckBasicOperations() noexcept;
+    bool CheckBasicOperations(const PanelSelfCheckContext& context) noexcept;
     // self-test가 `/Game` 바로 아래 만든 폴더(NewFolder·SelfTestFolder·SelfTestTreeFolder·A·B)를
     // 폴더 Delete 흐름으로 지우고 디스크·보기에 남지 않았는지 본다(36.3절 22 정리). 실패마다 Error.
     bool CleanUpSelfTestContent() noexcept;

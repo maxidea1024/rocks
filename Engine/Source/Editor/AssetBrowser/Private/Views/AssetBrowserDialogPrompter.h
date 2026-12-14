@@ -16,14 +16,18 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class AssetAdvancedCopyReport;
+
 // Asset Browser 물음을 ToolElements 대화상자로 묻는다(Docs/Design/RocksStrata 22.5절 ST8a5b 1·4·6):
 // 삭제 확인은 CustomDialog(개수 + 고른 것 밖 참조자 목록 + 경고, [Delete|Force Delete][Cancel]),
 // 편집 버리기와 폴더 삭제 확인(36장 36.3절 12)은 MessageDialog(YesNo), 실패는 MessageDialog(Ok,
 // Error 범주)다. 임포트 충돌은 CustomDialog([Overwrite|Replace][Keep Both][Skip][Cancel] + 남은
 // 파일이 있으면 "Apply to all remaining" 체크), 임포트 실패 목록은 CustomDialog(Error 아이콘,
-// [OK])다(23장 23.4절 세부 8). 한 번에 대화상자 하나다(동작이 한 번에 하나라서 — 열린 채 또 물으면
-// Warning과 함께 앞 물음을 Cancel로 닫는다). 대화상자를 열지 못하면(모달 서비스 없음 등) Warning을
-// 남기고 Cancel·아니오로 답한다.
+// [OK])다(23장 23.4절 세부 8). Advanced Copy 보고는 CustomDialog("Advanced Copy Asset Report",
+// 800×600, 내용 AssetAdvancedCopyReport, [OK][Cancel] — 켠 행이 없으면 OK 꺼짐)다(36장 36.3절 23).
+// 한 번에 대화상자 하나다(동작이 한 번에 하나라서 — 열린 채 또 물으면 Warning과 함께 앞 물음을
+// Cancel로 닫는다). 대화상자를 열지 못하면(모달 서비스 없음 등) Warning을 남기고 Cancel·아니오로
+// 답한다.
 //
 // 사용 예(본체):
 //   auto prompter = SharedPtr<AssetBrowserDialogPrompter>::TryMake(allocator, allocator, shaper,
@@ -50,9 +54,13 @@ public:
     void ResolveImportConflict(const AssetBrowserImportConflict& conflict,
                                ImportConflictCallback&& onAnswer) noexcept override;
     void ShowImportFailures(const AssetBrowserImportFailureList& list) noexcept override;
+    void ReviewAdvancedCopy(const AssetBrowserAdvancedCopyReview& review,
+                            AdvancedCopyCallback&& onAnswer) noexcept override;
 
     // 열린 대화상자다(없으면 빈 포인터 — self-test).
     ui::CustomDialog* OpenDialog() const noexcept;
+    // 열린 Advanced Copy 보고 내용이다(없으면 빈 포인터 — self-check).
+    AssetAdvancedCopyReport* OpenAdvancedCopyReport() const noexcept;
 
 private:
     struct LifetimeToken {};
@@ -66,6 +74,7 @@ private:
     void HandleDeleteClosed(int32 result) noexcept;
     void HandleMessageClosed(bool yes) noexcept;
     void HandleImportClosed(int32 result) noexcept;
+    void HandleAdvancedCopyClosed(int32 result) noexcept;
     // 내용·단추로 CustomDialog를 연다(열면 open_ — onClosed는 닫힐 때). 실패는 그 오류다.
     Result<void> ShowCustom(ui::CustomDialog::Args&& args,
                             ui::CustomDialog::ClosedCallback&& onClosed) noexcept;
@@ -84,6 +93,9 @@ private:
     DeleteCallback pendingDelete_;
     ConfirmCallback pendingConfirm_;
     ImportConflictCallback pendingImport_;
+    AdvancedCopyCallback pendingAdvancedCopy_;
+    // 열린 Advanced Copy 보고 내용이다(답할 때 Find·Replace를 읽는다).
+    SharedPtr<AssetAdvancedCopyReport> advancedCopy_;
     // 열린 충돌 대화상자의 "Apply to all remaining" 체크다(남은 파일이 없으면 null).
     SharedPtr<ui::CheckBox> applyAll_;
     // 열린 충돌 대화상자의 첫 단추가 Overwrite인지다.

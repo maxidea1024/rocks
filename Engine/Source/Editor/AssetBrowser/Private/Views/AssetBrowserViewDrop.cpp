@@ -10,6 +10,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Shell/ShellContentSaving.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -17,9 +18,9 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 
 // Asset Browser 본체의 끌어 놓기 메뉴 부분이다(Docs/Design/RocksStrata 36장 STD189·36.3절 21 —
-// UE DragDropHandler::HandleDragDropOnItem): 폴더에 놓으면 그 자리에 Move Here·Copy Here 메뉴를
-// 열고, 고른 동작을 항목마다 다시 판정해 한 묶음으로 한 뒤 결과를 알린다(판정 글은
-// AssetBrowserDropVerdict).
+// UE DragDropHandler::HandleDragDropOnItem): 폴더에 놓으면 그 자리에 Move Here·Copy Here·Advanced
+// Copy Here 메뉴를 열고, 고른 동작을 항목마다 다시 판정해 한 묶음으로 한 뒤 결과를 알린다(판정
+// 글은 AssetBrowserDropVerdict, Advanced Copy는 36.3절 23).
 namespace rocks::editor {
 
 namespace {
@@ -35,6 +36,15 @@ constexpr TextLiteral CopyHereText = Loc("AssetBrowser.DropMenu.CopyHere", "Copy
 constexpr TextLiteral CopyHereToolTipText =
     Loc("AssetBrowser.DropMenu.CopyHereToolTip",
         "Copy the dragged items to this folder, preserving the structure of any copied folders.");
+constexpr TextLiteral AdvancedCopyHereText =
+    Loc("AssetBrowser.DropMenu.AdvancedCopyHere", "Advanced Copy Here");
+constexpr TextLiteral AdvancedCopyHereToolTipText =
+    Loc("AssetBrowser.DropMenu.AdvancedCopyHereToolTip",
+        "Copy the dragged items and any specified dependencies to this folder, afterwards fixing "
+        "up any dependencies on copied files to the new files.");
+// UE AdvancedCopyLog 결과 알림이다.
+constexpr TextLiteral AdvancedCopyDoneText =
+    Loc("AssetBrowser.AdvancedCopy.Done", "Advanced content copy completed successfully!");
 constexpr TextLiteral DropMovedText =
     Loc("AssetBrowser.DropMenu.Moved",
         "{Count, plural, one {# item} other {# items}} moved to ''.../{Folder}''");
@@ -104,20 +114,60 @@ void AssetBrowserView::FillDropMenu(ui::MenuBuilder& menu) noexcept {
     menu.BeginSection(Text::Format(MoveCopyHeadingText, {{"Folder", FolderText(folder)}}));
     AssetBrowserView* self = this;
     if (move) {
-        menu.AddEntry(MoveHereText, {.execute = Delegate<void()>::CreateLambda(
-                                         [self]() noexcept { self->RunDrop(false); }),
+        menu.AddEntry(MoveHereText, {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                                         self->RunDrop(AssetBrowserActionKind::Move);
+                                     }),
                                      .toolTip = MoveHereToolTipText});
     }
 
     if (copy) {
-        menu.AddEntry(CopyHereText, {.execute = Delegate<void()>::CreateLambda(
-                                         [self]() noexcept { self->RunDrop(true); }),
+        menu.AddEntry(CopyHereText, {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                                         self->RunDrop(AssetBrowserActionKind::Copy);
+                                     }),
                                      .toolTip = CopyHereToolTipText});
+        // 보이는 조건은 Copy Here와 같다(UE bCanCopy).
+        menu.AddEntry(AdvancedCopyHereText, {.execute = Delegate<void()>::CreateLambda(
+                                                 [self]() noexcept { self->RunAdvancedCopy(); }),
+                                             .toolTip = AdvancedCopyHereToolTipText});
     }
 }
 
-void AssetBrowserView::RunDrop(bool copy) noexcept {
+void AssetBrowserView::RunAdvancedCopy() noexcept {
+    // 의존 목록을 디스크 색인으로 만들므로 저장 물음을 먼저 한다(UE SaveDirtyPackages — 취소하면
+    // 이어지지 않는다). 셸 서비스가 없으면(시험 문맥) 바로 이어진다.
+    if (saving_ == nullptr) {
+        RunDrop(AssetBrowserActionKind::AdvancedCopy);
+        return;
+    }
+
+    if (!actions_) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser cannot start Advanced Copy (no actions)");
+        return;
+    }
+
+    AssetBrowserView* self = this;
+    saving_->ConfirmSaveDirty(ShellContentSaving::Continuation::CreateWeakLambda(
+        actions_, [self]() noexcept { self->RunDrop(AssetBrowserActionKind::AdvancedCopy); }));
+}
+
+void AssetBrowserView::OnAdvancedCopyDone(const AssetBrowserActionResult& result) noexcept {
+    if (result.changed) {
+        if (notifications_ == nullptr) {
+            Log::Info(LogAssetBrowser, "Advanced content copy completed successfully");
+        } else {
+            ui::NotificationInfo info(allocator_);
+            info.text = AdvancedCopyDoneText;
+            info.defaultState = ui::NotificationCompletionState::Success;
+            (void)notifications_->Add(Move(info));
+        }
+    }
+
+    OnActionDone(result);
+}
+
+void AssetBrowserView::RunDrop(AssetBrowserActionKind action) noexcept {
     RebuildIfStale();
+    const bool copy = action != AssetBrowserActionKind::Move;
     dropCopy_ = copy;
     AssetBrowserView* self = this;
     const auto notifyFailure = [self](Text&& text) noexcept {
@@ -172,10 +222,18 @@ void AssetBrowserView::RunDrop(bool copy) noexcept {
     }
 
     actionUser_ = menuUser_;
-    auto done = AssetBrowserActions::DoneCallback::CreateRaw(this, &AssetBrowserView::OnDropDone);
-    const Result<void> started =
-        copy ? actions_->CopyTo(paths.View(), dropFolder_.View(), Move(done))
-             : actions_->MoveTo(paths.View(), dropFolder_.View(), Move(done));
+    Result<void> started = Result<void>::Success();
+    if (action == AssetBrowserActionKind::AdvancedCopy) {
+        started = actions_->AdvancedCopy(paths.View(), dropFolder_.View(),
+                                         AssetBrowserActions::DoneCallback::CreateRaw(
+                                             this, &AssetBrowserView::OnAdvancedCopyDone));
+    } else {
+        auto done =
+            AssetBrowserActions::DoneCallback::CreateRaw(this, &AssetBrowserView::OnDropDone);
+        started = copy ? actions_->CopyTo(paths.View(), dropFolder_.View(), Move(done))
+                       : actions_->MoveTo(paths.View(), dropFolder_.View(), Move(done));
+    }
+
     if (!started) {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not start to {Action} ({Error})",
                      copy ? StringView("copy") : StringView("move"),
