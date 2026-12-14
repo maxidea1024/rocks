@@ -151,13 +151,13 @@ AssetId ScriptAssetBridge::AssetOf(uint64 value) const noexcept {
     return slot != nullptr ? slot->id : AssetId{};
 }
 
-const AssetLease* ScriptAssetBridge::LeaseOf(uint64 value) const noexcept {
+const AssetLease* ScriptAssetBridge::LeaseOf(uint64 value) noexcept {
     if (ScriptHostValueKindOf(value) != ScriptHostValueKind::Asset) {
         return nullptr;
     }
 
-    const AssetSlot* slot = FindAsset(ScriptHostValueIndexOf(value));
-    return slot != nullptr ? &slot->lease : nullptr;
+    AssetSlot* slot = FindAsset(ScriptHostValueIndexOf(value));
+    return slot != nullptr && ResolveAsset(*slot) ? &slot->lease : nullptr;
 }
 
 Result<void> ScriptAssetBridge::Collect() noexcept {
@@ -167,6 +167,7 @@ Result<void> ScriptAssetBridge::Collect() noexcept {
 
     for (AssetSlot& slot : assetSlots_) {
         slot.marked = false;
+        slot.pinned = false;
     }
 
     auto visited = runtime_->Session().VisitRefValues(
@@ -183,6 +184,23 @@ Result<void> ScriptAssetBridge::Collect() noexcept {
         this);
     if (!visited) {
         return visited;
+    }
+
+    // 캡처한 클래스 초기값이 가리키는 칸(하드 리터럴 — 29.32절 c4-D6)은 칸을 남긴다.
+    auto pinned = runtime_->VisitCapturedRefValues(
+        [](void* context, uint64 value) noexcept {
+            ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
+            if (ScriptHostValueKindOf(value) != ScriptHostValueKind::Asset) {
+                return;
+            }
+
+            if (AssetSlot* slot = bridge.FindAsset(ScriptHostValueIndexOf(value))) {
+                slot->pinned = true;
+            }
+        },
+        this);
+    if (!pinned) {
+        return pinned;
     }
 
     // 아직 꺼내지 않은(또는 꺼낸) 요청 결과도 쥔 값이다 — 요청 handle이 살아 있는 동안 유지한다.
@@ -204,9 +222,18 @@ Result<void> ScriptAssetBridge::Collect() noexcept {
     }
 
     for (uint32 index = 0; index < assetSlots_.Size(); ++index) {
-        if (assetSlots_[index].used && !assetSlots_[index].marked) {
-            FreeAsset(index);
+        AssetSlot& slot = assetSlots_[index];
+        if (!slot.used || slot.marked) {
+            continue;
         }
+
+        // 캡처만 가리키면 미해석으로 돌린다(instance 없이 상주를 붙잡지 않는다).
+        if (slot.pinned) {
+            slot.lease = AssetLease{};
+            continue;
+        }
+
+        FreeAsset(index);
     }
 
     return Result<void>::Success();
@@ -273,13 +300,17 @@ Result<void> ScriptAssetBridge::Install(void* context, ScriptSession& session,
         }
     }
 
-    const ScriptLiteralProvider literal{SoftLiteralKind, &bridge,
-                                        &ScriptAssetBridge::BindSoftLiteral,
-                                        &ScriptAssetBridge::MakeSoftLiteral};
-    if (auto registered = runtime.RegisterLiteralProvider(literal); !registered) {
-        reason.AppendFormat("the Soft literal provider could not be registered ({})",
-                            ErrorCodeName(registered.Error()));
-        return registered;
+    const ScriptLiteralProvider literals[] = {
+        {SoftLiteralKind, &bridge, &ScriptAssetBridge::BindSoftLiteral,
+         &ScriptAssetBridge::MakeSoftLiteral},
+        {ScriptHardAssetLiteralKind, &bridge, &ScriptAssetBridge::BindHardLiteral,
+         &ScriptAssetBridge::MakeHardLiteral}};
+    for (const ScriptLiteralProvider& literal : literals) {
+        if (auto registered = runtime.RegisterLiteralProvider(literal); !registered) {
+            reason.AppendFormat("the '{}' literal provider could not be registered ({})",
+                                literal.kind, ErrorCodeName(registered.Error()));
+            return registered;
+        }
     }
 
     const ScriptRuntimeListener listener{&bridge, &ScriptAssetBridge::OnFrameEnd,
@@ -321,8 +352,10 @@ bool ScriptAssetBridge::AssetOfId(void* context, const Guid& id, TypeId target,
         return false;
     }
 
-    // 이미 에셋 표에 있으면 그 칸이다(같은 에셋은 같은 값 — a1-D3).
-    if (const uint32* existing = bridge.assetIndex_.Find(asset)) {
+    // 이미 에셋 표에 있으면 그 칸이다(같은 에셋은 같은 값 — a1-D3). 미해석 칸(하드 리터럴)은 아래
+    // 상주 확인을 거쳐 그 칸에 lease를 넣는다(29.32절 c4-D4).
+    if (const uint32* existing = bridge.assetIndex_.Find(asset);
+        existing != nullptr && bridge.assetSlots_[*existing].lease.IsValid()) {
         const AssetSlot& slot = bridge.assetSlots_[*existing];
         if (!bridge.IsAssetOf(slot.lease, target)) {
             Log::Warning(LogScriptAssets,
@@ -554,12 +587,10 @@ sparks::VmFaultKind ScriptAssetBridge::CallProgress(void* context, uint64,
     return sparks::VmFaultKind::None;
 }
 
-Result<ScriptLiteralValue> ScriptAssetBridge::BindSoftLiteral(void* context,
-                                                              const ScriptLiteralRequest& request,
-                                                              StringBuilderBase& reason) noexcept {
-    using Out = Result<ScriptLiteralValue>;
-    ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
-    if (bridge.assets_ == nullptr) {
+Result<uint64> ScriptAssetBridge::BindLiteralAsset(const ScriptLiteralRequest& request,
+                                                   StringBuilderBase& reason) noexcept {
+    using Out = Result<uint64>;
+    if (assets_ == nullptr) {
         reason.Append(NoAssetManagerReason);
         return Out::Failure(ErrorCode::WrongContext);
     }
@@ -569,13 +600,13 @@ Result<ScriptLiteralValue> ScriptAssetBridge::BindSoftLiteral(void* context,
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!bridge.IsAssetType(request.target)) {
+    if (!IsAssetType(request.target)) {
         reason.Append("the asset literal's target type is not a registered asset class");
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
     // 경로 조회와 타입 검사는 `Assets.Find`와 같다 — 다른 것은 결과가 null이 아니라 링크 거부다.
-    const AssetLoader& loader = bridge.assets_->Loader();
+    const AssetLoader& loader = assets_->Loader();
     auto found = loader.FindByPath(request.text);
     if (!found) {
         reason.AppendFormat(found.Error() == ErrorCode::NotFound
@@ -588,27 +619,76 @@ Result<ScriptLiteralValue> ScriptAssetBridge::BindSoftLiteral(void* context,
     }
 
     auto type = loader.AssetType(found.Value());
-    if (!type || !bridge.IsTypeOf(type.Value(), request.target)) {
+    if (!type || !IsTypeOf(type.Value(), request.target)) {
         reason.AppendFormat("the asset at path '{}' is not of the literal's type", request.text);
         return Out::Failure(type ? ErrorCode::TypeMismatch : type.Error());
     }
 
     usize index = 0;
-    while (index < bridge.literalAssets_.Size() && bridge.literalAssets_[index] != found.Value()) {
+    while (index < literalAssets_.Size() && literalAssets_[index] != found.Value()) {
         ++index;
     }
 
-    if (index == bridge.literalAssets_.Size()) {
-        if (auto pushed = bridge.literalAssets_.TryPushBack(found.Value()); !pushed) {
+    if (index == literalAssets_.Size()) {
+        if (auto pushed = literalAssets_.TryPushBack(found.Value()); !pushed) {
             return Out::Failure(pushed.Error());
         }
     }
 
+    return Out::Success(index);
+}
+
+Result<ScriptLiteralValue> ScriptAssetBridge::BindSoftLiteral(void* context,
+                                                              const ScriptLiteralRequest& request,
+                                                              StringBuilderBase& reason) noexcept {
+    using Out = Result<ScriptLiteralValue>;
+    auto index = static_cast<ScriptAssetBridge*>(context)->BindLiteralAsset(request, reason);
+    if (!index) {
+        return Out::Failure(index.Error());
+    }
+
     ScriptLiteralValue value;
-    value.value = index;
+    value.value = index.Value();
     value.bank = static_cast<uint8>(sparks::BytecodeBank::Scalar);
     value.slots = static_cast<uint8>(SoftValueSlots);
     return Out::Success(value);
+}
+
+Result<ScriptLiteralValue> ScriptAssetBridge::BindHardLiteral(void* context,
+                                                              const ScriptLiteralRequest& request,
+                                                              StringBuilderBase& reason) noexcept {
+    using Out = Result<ScriptLiteralValue>;
+    auto index = static_cast<ScriptAssetBridge*>(context)->BindLiteralAsset(request, reason);
+    if (!index) {
+        return Out::Failure(index.Error());
+    }
+
+    // 에셋 값은 Ref 1 host 값이다(`T?`의 없음은 0 — 29.32절 c4-D2).
+    ScriptLiteralValue value;
+    value.value = index.Value();
+    value.bank = static_cast<uint8>(sparks::BytecodeBank::Ref);
+    value.slots = 1;
+    return Out::Success(value);
+}
+
+sparks::VmFaultKind ScriptAssetBridge::MakeHardLiteral(void* context, uint64 value,
+                                                       sparks::VmHostCall& call) noexcept {
+    ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
+    if (value >= bridge.literalAssets_.Size() || call.Refs().Size() < 1) {
+        return sparks::VmFaultKind::ContractViolation; // bind가 정한 번호다 — 계약 위반
+    }
+
+    // 같은 에셋은 같은 칸이다. 새 칸은 미해석이다(AssetManager를 부르지 않는다 — c4-D3).
+    auto slot = bridge.SlotFor(bridge.literalAssets_[value]);
+    if (!slot) {
+        call.Fail(slot.Error());
+        return sparks::VmFaultKind::None;
+    }
+
+    call.Refs()[0] = MakeScriptHostValue(
+        ScriptHostValueKind::Asset,
+        EncodeScriptAssetIndex(bridge.assetSlots_[slot.Value()].generation, slot.Value()));
+    return sparks::VmFaultKind::None;
 }
 
 sparks::VmFaultKind ScriptAssetBridge::MakeSoftLiteral(void* context, uint64 value,
@@ -1100,32 +1180,71 @@ void ScriptAssetBridge::FailRequest(uint32 slot, uint32 element, ErrorCode error
                  AssetDiagnosticName(diagnostic.code));
 }
 
-Result<uint64> ScriptAssetBridge::AdoptAsset(AssetLease&& lease) noexcept {
-    const AssetId id = lease.Asset();
+Result<uint32> ScriptAssetBridge::SlotFor(AssetId id) noexcept {
     if (const uint32* existing = assetIndex_.Find(id)) {
-        // 같은 에셋은 칸 하나다 — 새 lease는 여기서 놓인다(칸의 lease가 상주를 쥔다).
-        const AssetSlot& slot = assetSlots_[*existing];
-        return Result<uint64>::Success(EncodeScriptAssetIndex(slot.generation, *existing));
+        return Result<uint32>::Success(*existing);
     }
 
     auto acquired = AcquireScriptAssetSlot(assetSlots_, freeAssets_);
     if (!acquired) {
-        return Result<uint64>::Failure(acquired.Error());
+        return acquired;
     }
 
     const uint32 index = acquired.Value();
     if (auto inserted = assetIndex_.Insert(id, index); !inserted) {
         (void)freeAssets_.TryPushBack(index); // 자리는 칸을 만들 때 잡았다
-        return Result<uint64>::Failure(inserted.Error());
+        return Result<uint32>::Failure(inserted.Error());
     }
 
     AssetSlot& slot = assetSlots_[index];
-    slot.lease = Move(lease);
     slot.id = id;
     slot.used = true;
     slot.marked = false;
+    slot.pinned = false;
     ++assetCount_;
-    return Result<uint64>::Success(EncodeScriptAssetIndex(slot.generation, index));
+    return Result<uint32>::Success(index);
+}
+
+bool ScriptAssetBridge::ResolveAsset(AssetSlot& slot) noexcept {
+    if (slot.lease.IsValid()) {
+        return true;
+    }
+
+    if (assets_ == nullptr) {
+        Log::Error(LogScriptAssets,
+                   "Sparks hard asset reference {Asset} could not be used: {Reason}", slot.id.value,
+                   NoAssetManagerReason);
+        return false;
+    }
+
+    auto lease = assets_->AcquireResidentLease(slot.id);
+    if (!lease) {
+        Log::Error(LogScriptAssets,
+                   "Sparks hard asset reference {Asset} could not be used: the asset is not "
+                   "resident ({Error}); a hard asset reference is loaded by the level or prefab "
+                   "that holds the class; load it with Soft<T> otherwise",
+                   slot.id.value, ErrorCodeName(lease.Error()));
+        return false;
+    }
+
+    slot.lease = Move(lease.Value());
+    return true;
+}
+
+Result<uint64> ScriptAssetBridge::AdoptAsset(AssetLease&& lease) noexcept {
+    auto index = SlotFor(lease.Asset());
+    if (!index) {
+        return Result<uint64>::Failure(index.Error());
+    }
+
+    // 같은 에셋은 칸 하나다 — 칸에 lease가 있으면 새 lease는 여기서 놓인다(칸의 lease가 상주를
+    // 쥔다), 미해석 칸이면 새 lease가 그 칸을 해석한다(29.32절 c4-D4).
+    AssetSlot& slot = assetSlots_[index.Value()];
+    if (!slot.lease.IsValid()) {
+        slot.lease = Move(lease);
+    }
+
+    return Result<uint64>::Success(EncodeScriptAssetIndex(slot.generation, index.Value()));
 }
 
 void ScriptAssetBridge::FreeAsset(uint32 index) noexcept {
@@ -1135,6 +1254,7 @@ void ScriptAssetBridge::FreeAsset(uint32 index) noexcept {
     slot.id = AssetId{};
     slot.used = false;
     slot.marked = false;
+    slot.pinned = false;
     slot.generation = NextScriptAssetGeneration(slot.generation);
     (void)freeAssets_.TryPushBack(index); // 자리는 칸을 만들 때 잡았다
     --assetCount_;
