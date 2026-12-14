@@ -13,6 +13,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <Input/InputEvent.h>
@@ -47,8 +48,8 @@ constexpr StringView BasicCheckCopyRow = "Copy Here";
 constexpr Vec2 BasicCheckDropOffset{80.0f, 120.0f};
 // 삭제 확인의 Delete 단추·폴더 삭제 물음의 Yes 단추 번호다(첫 단추).
 constexpr usize BasicCheckConfirmButton = 0;
-// 정리에서 답할 대화상자 수 상한이다(폴더 물음 하나 + 에셋 삭제 확인 하나 — 넘으면 멈춘다).
-constexpr usize BasicCheckCleanUpMaxDialogs = 2;
+// 정리에서 답할 대화상자 수다(폴더 물음 하나 + 에셋 삭제 확인 하나 — 36.3절 12, 넘으면 멈춘다).
+constexpr usize BasicCheckCleanUpDialogs = 2;
 // 검사가 남기는 `/Game` 바로 아래 폴더다(33.12절·36.4절 검사와 이 검사 — 정리 대상).
 constexpr StringView BasicCheckLeftoverFolders[] = {AssetBrowserNewFolderName, "SelfTestFolder",
                                                     "SelfTestTreeFolder", BasicCheckFolderA,
@@ -181,7 +182,8 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
         RebuildIfStale();
         return ran;
     };
-    // 초점 받은 이름 편집기에 키를 보낸다(창 입력과 같은 길).
+    // 초점 받은 이름 편집기에 키를 보낸다(창 입력과 같은 길). 글은 ASCII다(byte 하나가 글자 하나 —
+    // BasicCheckRenamedName).
     const auto typeText = [application](StringView text) noexcept {
         const uint32 user = application->LastInputUser();
         for (usize i = 0; i < text.ByteCount(); ++i) {
@@ -229,7 +231,8 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
         return DragOverFolder(targetKey, event) == ui::DragOverReply::Accept &&
                DropOnFolder(targetKey, event) && dropMenu_ && contextMenu_->IsOpen();
     };
-    // 열린 끌어 놓기 메뉴의 머리·행을 보고 press 행을 누른다(메뉴가 닫히고 동작이 돈다).
+    // 열린 끌어 놓기 메뉴의 머리·행을 보고 press 행을 누른다(메뉴가 닫히고 동작이 돈다 — 동작의
+    // 결과는 부르는 쪽이 디스크·색인·화면으로 본다).
     const auto pressDropRow = [this](StringView folderName, bool moveRow, bool copyRow,
                                      StringView press) noexcept {
         Array<AssetBrowserMenuProbeItem> items(allocator_);
@@ -288,13 +291,14 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
     // 1. 에셋을 A에 끌어 Move Here: 옛 자리 없음·A에 같은 id·옛 경로 별칭. Undo·Redo.
     expect(dragDrop(rock.View(), a), "dragging the asset onto folder A opens the drop menu");
     expect(pressDropRow(BasicCheckFolderA, true, true, BasicCheckMoveRow),
-           "the drop menu on A shows Move Here and Copy Here and Move Here runs");
+           "the drop menu on A shows Move Here and Copy Here and Move Here is pressed");
     expect(!onDisk(rock.View()) && onDisk(rockInA.View()) && indexed(rockInA.View()) == id &&
                indexed(rock.View()).IsNull() && aliased(rock.View()) == id && !listed(rock.View()),
            "Move Here moves the asset file and index entry to A and keeps the old path alias");
     expect(chord(GenericUndoCommand) && onDisk(rock.View()) && !onDisk(rockInA.View()) &&
-               indexed(rock.View()) == id && listed(rock.View()),
-           "Undo moves the asset back");
+               indexed(rock.View()) == id && indexed(rockInA.View()).IsNull() &&
+               listed(rock.View()) && selectedPath() == rock.View(),
+           "Undo moves the asset back and selects it");
     expect(chord(GenericRedoCommand) && !onDisk(rock.View()) && onDisk(rockInA.View()) &&
                indexed(rockInA.View()) == id && !listed(rock.View()),
            "Redo moves the asset to A again");
@@ -305,7 +309,7 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
     expect(dragDrop(rockInA.View(), model_.FindFolderByPath(folderB.View())),
            "dragging the asset onto folder B opens the drop menu");
     expect(pressDropRow(BasicCheckFolderB, true, true, BasicCheckCopyRow),
-           "Copy Here runs from the drop menu on B");
+           "Copy Here is pressed in the drop menu on B");
     const AssetId copied = indexed(rockInB.View());
     expect(onDisk(rockInA.View()) && onDisk(rockInB.View()) && !copied.IsNull() &&
                !(copied == id) && indexed(rockInA.View()) == id && listed(rockInA.View()),
@@ -324,10 +328,12 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
     expect(sameFolderCopy.TryAssign(selectedPath()).IsOk() && !sameFolderCopy.IsEmpty() &&
                sameFolderCopy.View() != rockInA.View() &&
                sameFolderCopy.View().StartsWith(rockInA.View()) && onDisk(sameFolderCopy.View()) &&
-               shown_.Size() == shownBefore + 1,
+               !indexed(sameFolderCopy.View()).IsNull() &&
+               !(indexed(sameFolderCopy.View()) == id) && shown_.Size() == shownBefore + 1,
            "Copy Here into the same folder writes a uniquely named copy and selects it");
     expect(chord(GenericUndoCommand) && !sameFolderCopy.IsEmpty() &&
-               !onDisk(sameFolderCopy.View()) && shown_.Size() == shownBefore,
+               !onDisk(sameFolderCopy.View()) && indexed(sameFolderCopy.View()).IsNull() &&
+               shown_.Size() == shownBefore,
            "Undo removes the same-folder copy");
 
     // 4. 폴더 A를 B에 끌어 Move Here → B/A 아래 에셋, Undo.
@@ -335,17 +341,20 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
     expect(dragDrop(folderA.View(), model_.FindFolderByPath(folderB.View())),
            "dragging folder A onto folder B opens the drop menu");
     expect(pressDropRow(BasicCheckFolderB, true, true, BasicCheckMoveRow),
-           "Move Here runs for folder A");
+           "Move Here is pressed for folder A");
     expect(onDisk(rockInAInB.View()) && !onDisk(rockInA.View()) &&
                indexed(rockInAInB.View()) == id && inTree(folderAInB.View()) &&
                !inTree(folderA.View()) && !listed(folderA.View()),
            "Move Here moves folder A with its asset below B");
     expect(chord(GenericUndoCommand) && onDisk(rockInA.View()) && !onDisk(rockInAInB.View()) &&
-               indexed(rockInA.View()) == id && inTree(folderA.View()) && listed(folderA.View()),
-           "Undo moves folder A back");
+               indexed(rockInA.View()) == id && inTree(folderA.View()) && listed(folderA.View()) &&
+               selectedPath() == folderA.View(),
+           "Undo moves folder A back and selects it");
 
     // 5. 이름 바꾸기(F2 → 글 → Enter): 새 이름 파일·옛 이름 별칭, Undo.
     Navigate(model_.FindFolderByPath(folderA.View()), true);
+    // F2·Delete가 고른 에셋을 보게 한다(마지막 누름이 트리면 폴더를 본다 — 끝에 되돌린다).
+    const bool pointerInTree = pointerInTree_;
     pointerInTree_ = false;
     expect(selectOnly(rockInA.View()) && chord(GenericRenameCommand),
            "the Rename chord starts renaming the selected asset");
@@ -354,11 +363,13 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
            "the name editor takes the typed name and Enter");
     RebuildIfStale();
     expect(onDisk(renamed.View()) && !onDisk(rockInA.View()) && indexed(renamed.View()) == id &&
-               aliased(rockInA.View()) == id && listed(renamed.View()) && !listed(rockInA.View()),
-           "Enter renames the asset file and index entry and keeps the old path alias");
+               aliased(rockInA.View()) == id && listed(renamed.View()) && !listed(rockInA.View()) &&
+               selectedPath() == renamed.View(),
+           "Enter renames the asset file and index entry, keeps the old path alias and selects it");
     expect(chord(GenericUndoCommand) && onDisk(rockInA.View()) && !onDisk(renamed.View()) &&
-               listed(rockInA.View()),
-           "Undo restores the old name");
+               indexed(rockInA.View()) == id && indexed(renamed.View()).IsNull() &&
+               listed(rockInA.View()) && selectedPath() == rockInA.View(),
+           "Undo restores the old name and selects it");
 
     // 6. 복제(Ctrl+D): `<이름>1`이 생기고 이름 편집 중, Esc → 이름 그대로 남음, Undo → 없음.
     expect(selectOnly(rockInA.View()) && chord(GenericDuplicateCommand),
@@ -367,17 +378,30 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
     expect(onDisk(duplicate.View()) && selectedPath() == duplicate.View() &&
                duplicateEditor != nullptr,
            "Duplicate writes <name>1, selects it and starts naming it");
-    expect(duplicateEditor != nullptr && pressKey(input::Key::Escape) &&
-               !duplicateEditor->IsInEditMode(),
-           "Escape ends naming the duplicate");
+    expect(duplicateEditor != nullptr && pressKey(input::Key::Escape),
+           "Escape reaches the duplicate name editor");
     RebuildIfStale();
+    expect(editorOf(duplicate.View()) == nullptr, "Escape ends naming the duplicate");
     expect(onDisk(duplicate.View()) && listed(duplicate.View()) &&
                !indexed(duplicate.View()).IsNull(),
            "the duplicate keeps its name after Escape");
-    expect(chord(GenericUndoCommand) && !onDisk(duplicate.View()) && !listed(duplicate.View()),
+    expect(chord(GenericUndoCommand) && !onDisk(duplicate.View()) &&
+               indexed(duplicate.View()).IsNull() && !listed(duplicate.View()),
            "Undo removes the duplicate");
 
     // 7. 삭제(Delete → 확인 Delete): 파일이 휴지통으로, 보기에서 사라짐, Undo → 되살아남.
+    // 휴지통은 이 실행 휴지통의 `<id>.rasset`이 삭제로 생기고 Undo로 빠지는지로 본다(22.6절 —
+    // AssetService::DeleteToTrash 이름 규칙).
+    const auto trashed = [this, &id]() noexcept {
+        auto file = TryFormat(allocator_, "{}/{}{}", session_.TrashDirectory(AssetMount::Game), id,
+                              EditorPackageExtension);
+        bool exists = false;
+        return file &&
+               platform::PhysicalFileSystem().FileExists(file.Value().Data(),
+                                                         file.Value().ByteCount(), exists) &&
+               exists;
+    };
+    expect(!trashed(), "the asset is not in the trash before Delete");
     expect(selectOnly(rockInA.View()) && chord(GenericDeleteCommand),
            "the Delete chord asks to delete the selected asset");
     ui::CustomDialog* dialog = prompter_->OpenDialog();
@@ -385,11 +409,16 @@ bool AssetBrowserView::CheckBasicOperations() noexcept {
            "the delete confirmation is answered with Delete");
     RebuildIfStale();
     expect(!actions_->IsBusy() && !onDisk(rockInA.View()) && indexed(rockInA.View()).IsNull() &&
-               !listed(rockInA.View()) && session_.HasTrash(AssetMount::Game),
+               !listed(rockInA.View()) && trashed(),
            "Delete moves the asset file to the trash and removes it from the index and view");
-    expect(chord(GenericUndoCommand) && onDisk(rockInA.View()) && indexed(rockInA.View()) == id &&
-               listed(rockInA.View()),
-           "Undo restores the deleted asset");
+    expect(chord(GenericUndoCommand) && onDisk(rockInA.View()) && !trashed() &&
+               indexed(rockInA.View()) == id && listed(rockInA.View()) &&
+               selectedPath() == rockInA.View(),
+           "Undo restores the deleted asset from the trash and selects it");
+    pointerInTree_ = pointerInTree;
+    // 다음 검사가 쉬는 Asset Browser에서 시작한다(실패한 단계가 동작·대화상자·메뉴를 남기지 않게).
+    expect(!actions_->IsBusy() && prompter_->OpenDialog() == nullptr && !contextMenu_->IsOpen(),
+           "the basic operation check leaves no action, dialog or menu open");
     Navigate(model_.FindFolderByPath(GameMount), true);
     return passed;
 }
@@ -431,10 +460,17 @@ bool AssetBrowserView::CleanUpSelfTestContent() noexcept {
         return passed;
     }
 
+    // 앞 검사가 남긴 동작·대화상자가 있으면 그 물음에 답하지 않는다(정리 물음이 아니다).
+    if (!expect(CanDeleteFolders(folders.View()) && !actions_->IsBusy() &&
+                    prompter_->OpenDialog() == nullptr,
+                "the self-test folders can be deleted by an idle Asset Browser")) {
+        return passed;
+    }
+
     DeleteFolders(folders.View());
     usize answered = 0;
     for (ui::CustomDialog* dialog = prompter_->OpenDialog();
-         dialog != nullptr && answered < BasicCheckCleanUpMaxDialogs;
+         dialog != nullptr && answered < BasicCheckCleanUpDialogs;
          dialog = prompter_->OpenDialog()) {
         if (!expect(dialog->PressButton(BasicCheckConfirmButton).IsOk(),
                     "the clean-up dialog is answered")) {
@@ -444,6 +480,8 @@ bool AssetBrowserView::CleanUpSelfTestContent() noexcept {
         ++answered;
     }
 
+    expect(answered == BasicCheckCleanUpDialogs,
+           "the clean-up asks to delete the folders and then the assets in them");
     RebuildIfStale();
     const StringView content = session_.Layout().ContentDirectory(AssetMount::Game);
     for (const String& path : paths) {
