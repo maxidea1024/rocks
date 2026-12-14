@@ -767,6 +767,7 @@ void VoxelClipmap::ReleasePage(Page& page) noexcept {
 }
 
 void VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelBounds> occupied) noexcept {
+    changedLevels_ = 0;
     if (!configured_) {
         return;
     }
@@ -779,7 +780,11 @@ void VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelBounds> occupied)
 
     for (uint32 level = 0; level < settings_.levels; ++level) {
         const IntVec3 center = VoxelPageOf(settings_, level, camera);
-        origins_[level] = IntVec3(center.x - n / 2, center.y - n / 2, center.z - n / 2);
+        const IntVec3 nextOrigin(center.x - n / 2, center.y - n / 2, center.z - n / 2);
+        if (origins_[level] != nextOrigin) {
+            changedLevels_ |= 1u << level;
+            origins_[level] = nextOrigin;
+        }
         const double size = VoxelPageSizeOfLevel(settings_, level);
         const IntVec3& origin = origins_[level];
         for (const VoxelBounds& bounds : occupied) {
@@ -822,6 +827,7 @@ void VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelBounds> occupied)
                         page.occupied = true;
                         page.dirty = true;
                     } else if (!occupiedNow && page.occupied) {
+                        changedLevels_ |= 1u << level;
                         ReleasePage(page);
                         page.occupied = false;
                         page.dirty = false;

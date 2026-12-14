@@ -97,7 +97,7 @@ struct VoxelRowState {
 struct VoxelConeTracingViewState {
     explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
         : clipmap(allocator), rows(allocator), updates(allocator), occupied(allocator),
-          sections(allocator), origins(allocator) {
+          sections(allocator), origins(allocator), injectedLights(allocator) {
     }
 
     ViewId view;
@@ -107,8 +107,7 @@ struct VoxelConeTracingViewState {
     RenderHandle pageTable;
     // 재질 atlas 셋(36.4b절 VC4a — 머티리얼 집합과 모으기 셰이더가 있을 때만, 아니면 null)이다.
     RenderHandle materialAtlases[VoxelMaterialAtlasCount];
-    // 마지막 프레임 radiance atlas(36.4b절 VC4b — 매 프레임 새로 주입해 export, 직전 것은
-    // retire)다.
+    // 단일 반사에서는 변경된 단계만 다시 쓰는 방사휘도 atlas다.
     RenderHandle radianceAtlas;
     // 전파가 있으면 그 프레임 직접 주입 radiance R₀(36.4c절 VC5 — 시험 readback)다.
     RenderHandle directRadianceAtlas;
@@ -125,8 +124,8 @@ struct VoxelConeTracingViewState {
     IntVec2 historyRectSize;
     uint32 historyMode = 0;
     uint32 temporalFrame = 0;
-    // history를 쓴 장면 적용 프레임(seenSceneFrame — 바로 다음 프레임만 이어 쓴다, 그 사이 voxel AO를
-    // 건너뛴 프레임이 있으면 끊는다)이다.
+    // history를 쓴 장면 적용 프레임(seenSceneFrame — 바로 다음 프레임만 이어 쓴다, 그 사이 voxel
+    // AO를 건너뛴 프레임이 있으면 끊는다)이다.
     uint64 historyFrame = 0;
     Array<VoxelRowState> rows;
     // 마지막으로 본 장면 적용 프레임(RenderScene::LastFrame)이다.
@@ -144,6 +143,8 @@ struct VoxelConeTracingViewState {
     Array<VoxelBounds> occupied;
     Array<VoxelizeSection> sections;
     Array<IntVec3> origins;
+    Array<VoxelInjectLight> injectedLights;
+    uint32 validRadianceLevels = 0;
 };
 
 // 열린 재질 모으기 CS다(36.4b절 VC4a).
@@ -189,6 +190,8 @@ struct VoxelInjectBrick {
 
 // 주입 pass 입력이다(그래프 자원 — 같은 그래프의 것).
 struct VoxelInjectInputs {
+    // 단일 반사의 부분 갱신 대상이다. null이면 새 atlas를 만든다.
+    GraphTexture destination;
     GraphTexture opacity;
     GraphTexture materials[VoxelMaterialAtlasCount];
     GraphTexture pageTable;
