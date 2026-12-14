@@ -154,6 +154,18 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept
                 return turned;
             }
 
+            if (room) {
+                // 10m 실내의 대각선과 외벽을 포함하는 범위에 그림자 지도를 집중한다.
+                if (auto distance = value.SetDynamicShadowDistanceMovableLight(2200.0f);
+                    !distance) {
+                    return distance;
+                }
+
+                if (auto exponent = value.SetCascadeDistributionExponent(1.5f); !exponent) {
+                    return exponent;
+                }
+            }
+
             // 낮게 비치는 해가 얇은 셔터 패킹을 지나지 않도록 깊이와 경사 보정을 줄인다.
             if (auto bias = value.SetShadowBias(0.12f); !bias) {
                 return bias;

@@ -511,28 +511,42 @@ def gi_room():
     timber = material("Oak", (0.30, 0.15, 0.064), 0.58)
     clay = material("Terracotta", (0.57, 0.13, 0.05), 0.76)
     g = Batch("SM_GiRoom")
-    g.box((0, 0, -0.25), (11, 11, 0.5), floor)
-    g.box((0, 0, 5.45), (11, 11, 0.5), plaster)
+    # 베벨과 그림자 깊이 보정으로 틈이 생기지 않도록 외피의 접합부를 매립한다.
+    g.box((0, 0, -0.25), (11.2, 11.2, 0.5), floor)
+    g.box((0, 0, 5.45), (11.2, 11.2, 0.5), plaster)
     for side in (-1, 1):
-        g.box((0, side * 5.25, 2.6), (11, 0.5, 5.2), plaster)
-    g.box((5.25, 0, 2.6), (0.5, 10, 5.2), plaster)
-    g.box((-5.25, -3.5, 2.6), (0.5, 3, 5.2), plaster)
-    g.box((-5.25, 4.5, 2.6), (0.5, 1, 5.2), plaster)
-    g.box((-5.25, 1, 0.45), (0.5, 6, 0.9), plaster)
-    g.box((-5.25, 1, 4.8), (0.5, 6, 0.8), plaster)
+        g.box((0, side * 5.25, 2.6), (11.1, 0.5, 5.6), plaster)
+    g.box((5.25, 0, 2.6), (0.5, 10.4, 5.6), plaster)
+
+    # 창틀은 안쪽과 바깥쪽 고리를 연결해 이음매 없는 벽체로 만든다.
+    start = len(g.verts)
+    for x in (-5.5, -5.0):
+        for y0, y1, z0, z1 in ((-5.2, 5.2, -0.2, 5.4), (-2, 4, 0.9, 4.4)):
+            g.verts.extend([(x, y0, z0), (x, y1, z0), (x, y1, z1), (x, y0, z1)])
+    for i in range(4):
+        a, b = start + i, start + (i + 1) % 4
+        g.poly((a, a + 4, b + 4, b), plaster)
+        g.poly((a + 8, b + 8, b + 12, a + 12), plaster)
+        g.poly((a, b, b + 8, a + 8), plaster)
+        g.poly((a + 4, a + 12, b + 12, b + 4), plaster)
     for x in (-5.0, -4.86):
         g.box((x, 1, 0.9), (0.13, 6, 0.09), timber)
     for y in (-0.5, 1, 2.5):
         g.box((-5, y, 2.65), (0.13, 0.07, 3.5), timber)
     for i in range(19):
-        g.box((-4.6 + 0.51 * i, 0, 5.07), (0.14, 10, 0.26), timber)
-    g.box((3.05, 2.1, 1.18), (3.9, 5.8, 2.36), plaster)
-    g.box((1.225, 2.1, 2.7), (0.25, 5.8, 0.68), plaster)
-    g.box((3.9, 2, 2.7), (2.2, 0.25, 0.68), plaster)
-    for i in range(14):
-        height = 2.36 * (i + 1) / 14
-        g.box((0.46, 0.23 + i * 0.31, height / 2), (1.28, 0.31, height), plaster)
-    g.box((0.46, 4.7075, 1.18), (1.28, 0.585, 2.36), plaster)
+        g.box((-4.6 + 0.51 * i, 0, 5.07), (0.14, 10.16, 0.26), timber)
+    g.box((3.1, 2.15, 1.13), (4, 5.9, 2.46), plaster)
+    g.box((1.225, 2.15, 2.7), (0.25, 5.9, 0.68), plaster)
+    g.box((3.95, 2, 2.7), (2.3, 0.25, 0.68), plaster)
+
+    # 디딤판과 수직면이 모서리를 공유하도록 계단 단면을 한 번에 돌출한다.
+    profile = [(0.075, -0.08), (5.1, -0.08), (5.1, 2.36)]
+    for i in reversed(range(14)):
+        y = 0.075 + i * 0.31
+        profile.append((y, 2.36 * (i + 1) / 14))
+        if i:
+            profile.append((y, 2.36 * i / 14))
+    g.loft([(-0.18, y, z) for y, z in profile], [(1.1, y, z) for y, z in profile], plaster)
     g.box((-1.75, 4.86, 1.75), (1.7, 0.14, 1.65), plaster)
     for x, y, s in [(-3.72, 4.2, 1.25), (-2.74, 3.6, 0.64), (-3.53, 2.7, 0.85)]:
         g.box((x, y, s / 2), (s, s, s), plaster, 0.09)
