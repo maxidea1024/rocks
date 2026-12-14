@@ -12,7 +12,7 @@
 - 새 폴더가 이름 편집 없이 만들어진다.
 - Outliner 우클릭이나 추가 단추로 Actor를 더할 길이 없다.
 
-상태: 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
+상태: 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
 
 ### 36.1 확인한 사실
 
@@ -160,6 +160,28 @@
     - 설정 `PlacementUserSettings`(LevelEditor 공개 `LevelEditor/PlacementUserSettings.h`, `Settings(Branch="Editor", Section="Placement")`, 필드 `recentlyPlaced` — `Array<String>`, UserConfig, Edit 아님): LevelEditor 모듈이 `RegisterSettings`로 등록한다.
     - `PlacementPreferences`(비공개 — `InspectorPreferences`와 같은 꼴): Attach·Release·`Values`, `SetRecent(names)`는 사용자 층 입력 `{"Placement":{"recentlyPlaced":[...]}}`(JsonWriter로 쓴다)을 전용 태그 `"placement"`로 `ReplaceLayerText`해(앞 입력을 빼고 새 입력 하나 — 배치마다 입력이 쌓이지 않는다. Inspector 토글과 달리 배치는 자주 일어난다) Sync한 뒤 사용자 파일을 저장한다(저장은 사용자 층을 합친 값을 쓰므로 태그와 무관하다). 사용자 층 폴더가 없으면(Unsupported) 메모리 값만 두고 Info 한 번이다. 마지막 Release는 config 값을 자기 값으로 복사한다. 할당 실패면 자기 값은 비고 Warning이다.
 
+16. **Add 콤보·Import Content(PA3a — STD187 (1)의 Get Content, 36.3절 5).**
+    - Tryout 상태 공개: `ShellTryoutState`(EditorFramework 공개 `Shell/ShellTryoutState.h`, UE `UEditorEngine::IsPlaySessionInProgress` 대응) — `virtual bool IsTryoutInProgress() const noexcept`. 셸 `ShellTryout`이 구현한다(`NeedsFrames` — 세션이나 시작 요청이 있음). `PanelContext::tryout`·`PanelServices::tryout`(`const ShellTryoutState*`, 셸 수명 — 없을 수 있다)으로 준다.
+    - 메뉴 문맥: `LevelEditorMenuContext`(EditorFramework 공개 `Menus/LevelEditorMenuContext.h`, UE `ULevelEditorMenuContext`) — `MenuContextName` "LevelEditorMenuContext", 칸 `levels`(`EditorLevelSession*`)·`types`(`TypeRegistry*`)·`settings`(`config::ConfigContext*`)·`tryout`(`const ShellTryoutState*`). 모두 없을 수 있다. 셸 주 툴바가 채우기 문맥에 넣는다(셸 수명). 배치 묶음(PA3b)이 찾는다.
+    - Add 콤보: `ShellToolBar`가 묶음 `Content`에 하위 메뉴 항목 `AddContent`(글 "Add", 툴팁 "Quickly add to the project.", 아이콘 `Toolbar/AddContent` — `Engine/Content/Editor/Icons/Toolbar/AddContent.svg`, 정육면체와 +, 36.3절 4 아이콘 규칙)를 둔다. 하위 메뉴는 `Shell.MainToolBar.AddQuickMenu`(셸 등록)다. 왼쪽 툴바는 글자를 보이지 않으므로 아이콘과 펼침 표시만 보인다(36.6절 14).
+    - Get Content: 셸이 묶음 `GetContent`(제목 "Get Content")에 동작 항목 `ImportContent`(글 "Import Content...", 툴팁 "Import Content into a specified location" — UE 문구)를 둔다. 켜짐은 `ShellAssetBrowsing::CanOpenPathDialog()`다. 누르면 경로 대화상자(폴더 모드, 제목 "Choose a location to import the content into", 기본 폴더 `/Game`)를 열고, OK면 `ShellAssetBrowsing::ImportInto(folder)`다. 실패는 Error 로그와 셸 오류 대화상자 "The content could not be imported into '{Path}' ({Error})."다.
+    - `ShellAssetBrowsing::ImportInto(folder)`: `ShowAsset`과 같은 보이기 흐름(걸린 provider가 없으면 대체 보이기 — Content Drawer, 주 provider 자리를 앞에 냄)을 거쳐 주 provider의 `AssetBrowsingProvider::ImportInto(folder)`를 부른다. 오류: 그래도 걸린 것이 없으면 NotReady, provider 오류.
+    - `AssetBrowsingProvider::ImportInto(folder)`(새 순수 가상): Asset Browser 보기가 검색·형식 필터를 풀고 그 폴더로 가서(Navigate) 그 폴더 대상의 파일 열기 대화상자(Import — 22.5절과 같은 흐름)를 연다. 오류: 색인에 없는 폴더 NotFound, 임포트할 수 없는 폴더(`/Engine`·임시 폴더 — `CanImportInto`가 거짓) NotPermitted.
+    - 메뉴 이름·묶음·항목 이름은 `ShellMenuNames.h`의 상수다(`ShellAddQuickMenuName`·`ShellAddGetContentSection`·`ShellAddImportContentEntry`). LevelEditor가 더하는 묶음 이름(`PlaceActors`·`Recent`)은 LevelEditor 상수다.
+    - `ShellAssetBrowsing::OpenPathDialog` 헤더 주석의 "폴더 두 번 누르기는 OK"를 지운다(38장 개정 5 — 두 번 누르기는 펼침).
+17. **배치 메뉴(PA3b — STD187 (1)의 Place Actors·Recent, (2) Outliner Place Actor).**
+    - LevelEditor 모듈이 `Shell.MainToolBar.AddQuickMenu`에 동적 묶음 둘을 더한다(모듈 소유 토큰 — 내려가면 빠진다):
+      - `PlaceActors`(제목 "Place Actors"): 분류 Basic·Lights·Shapes·Visual Effects·Volumes·All을 차례로 하위 메뉴로 둔다(항목이 없는 분류는 두지 않는다). 하위 메뉴 항목은 표시 이름·클래스 아이콘이다.
+      - `Recent`(제목 "Recent"): 앞 `PlacementRecentVisible` = 5개를 메뉴에 바로 둔다. 없으면 묶음이 보이지 않는다.
+      - Place Actors Panel 항목은 PA5에서 Recent 앞에 더한다.
+    - 묶음은 채우기 문맥의 `LevelEditorMenuContext`를 찾는다. 없거나 `types`가 없으면 Warning 뒤 묶음이 비고, `levels`가 없으면 항목이 꺼진다.
+    - 목록은 채울 때마다 `PlacementCatalog(allocator, *types)`를 새로 만든다(메뉴를 열 때 한 번 — 타입 등록부가 바뀌어도 낡지 않는다). 빠진 이름 Info는 모듈 수명의 "남긴 이름" 집합으로 이름마다 한 번이다(메뉴를 열 때마다 되풀이하지 않는다).
+    - 항목 켜짐: 열린 레벨이 있고 Tryout 중이 아님(`tryout->IsTryoutInProgress()`가 거짓)이다. 꺼진 항목 툴팁은 "Open a level to place actors."·"Stop the tryout to place actors."(STD186), 켜진 항목 툴팁은 타입 설명(편집 메타데이터 ToolTip — 없으면 표시 이름)이다.
+    - 누르면 `OutlinerActions::PlaceActor`(열린 레벨 대상·지금 revision·Tryout 상태)다. 성공하면 Recent 앞에 넣는다(`PlacementPreferences::SetRecent` — 모듈이 하나를 쥐고 쓸 때마다 `settings`에 Attach·Release). 거부·실패는 Warning(상태·이유)이고 대화상자는 없다(UE도 로그만).
+    - Outliner는 문서 선택이 Outliner 밖에서 바뀌면(트리 선택이 아닌 원인) 다시 만든 뒤 마지막으로 고른 항목을 보이게 굴린다(UE `SSceneOutliner::OnLevelSelectionChanged` → `ScrollItemIntoView`). 새 Actor 배치가 그 경우다.
+    - Outliner 문맥 메뉴(`LevelEditor.Outliner.ContextMenu`)에 동적 묶음 `PlaceActors`(제목 없음)를 `History` 앞에 더한다: 하위 메뉴 "Place Actor"(같은 분류 하위 메뉴). 빈 자리·Actor 위 모두 보인다. Outliner는 PanelContext로 `LevelEditorMenuContext`를 만들어 채우기 문맥에 넣는다(`PanelContext::tryout`).
+    - 묶음 채우기 코드는 `Placement/PlacementMenus.cpp`(툴바·Outliner 공용)다.
+
 ### 36.4 시험
 
 - **EditorTests — 폴더:**
@@ -191,7 +213,12 @@
   - 빈 자리·Actor 메뉴 묶음 순서.
   - Place Actor → Point Light 배치 → 행이 보이고 골라짐 → Undo로 사라짐.
   - 모듈이 내려가면 Add 메뉴 묶음이 빠진다.
-  - 주 툴바 Add 메뉴 열림 캡처 `ToolBarAddMenu.ppm`.
+  - 주 툴바 Add 메뉴 열림 캡처 `ToolBarAddMenu.ppm`(PA3b — Place Actors·Recent 포함).
+- **셸 self-check(PA3a):**
+  - 주 툴바에 Add 콤보(`Content` 묶음, Browse Level 뒤)가 있고, Add 메뉴에 Get Content 묶음의 Import Content가 있다.
+  - Import Content → 경로 대화상자(폴더 모드, 제목) 캡처 `ImportContentDialog.ppm` → Esc로 닫힘.
+  - `ShellAssetBrowsing::ImportInto`: 모르는 폴더 NotFound, `/Engine` NotPermitted(셸 시험 provider로 EditorTests `ShellAssetBrowsing_ImportInto` — 걸린 것 없음 NotReady·대체 보이기·주 provider로 넘김).
+  - Tryout 중 `PanelContext::tryout`·`LevelEditorMenuContext::tryout`이 참이다.
 - **화면 확인(직접):** 폴더 메뉴·Add 메뉴·Outliner 메뉴 snapshot을 UE 메뉴 구성과 대조한다.
 
 ### 36.5 단계
@@ -204,7 +231,8 @@
 | PA1c2 | 폴더 Save All(셸 확장 `PanelContext` 저장 길 — 그 폴더 아래 dirty 레벨 포함, 36.3절 13) | EditorTests, self-check |
 | PA2a | 추상 `Volume` 기반, `PlacementCatalog`, 클래스 아이콘 SVG(36.3절 4·14) | EditorTests |
 | PA2b | `PlaceActor` 흐름, label 규칙, Recent·`PlacementUserSettings`(36.3절 15) | EditorTests |
-| PA3 | 주 툴바 Add 콤보·AddQuickMenu, 경로 고르기 대화상자, Outliner 메뉴 Place Actor | self-check, snapshot |
+| PA3a | `ShellTryoutState`·`LevelEditorMenuContext`, 주 툴바 Add 콤보·AddQuickMenu Get Content, Import Content(경로 대화상자 → `ImportInto`), 36.3절 16 | EditorTests, self-check, snapshot |
+| PA3b | Add 메뉴 Place Actors·Recent 묶음, Outliner 메뉴 Place Actor, 밖에서 바뀐 선택 보이기(36.3절 17) | self-check, snapshot |
 | PA4 | Outliner Actor 메뉴(STD188 — Asset Options·Actor Options), 주 메뉴 Select | EditorTests, self-check, snapshot |
 | PA5 | Place Actors 패널: 분류 탭·검색·목록·누르면 배치(UE `SPlacementModeTools`, 배치 판 20장 왼쪽 닫힌 자리) | self-check, snapshot |
 | PA6 | Actor 복제·복사·잘라내기·붙여넣기(WorldCommands 복제 명령 + 클립보드 글 형식 — UE `edactCopySelected` T3D 대응, 스펙 먼저). Outliner 빈 자리 Edit 하위 메뉴 | EditorTests |
@@ -233,11 +261,14 @@
 11. **폴더 Save All은 첫 실패에서 멈춘다.** UE `BulkSaveItems`(`PromptForCheckoutAndSave`)는 전부 저장해 보고 실패한 것을 모아 보인다. Rocks는 Save Content 물음과 같은 저장 길(`ShellSaveContent::SaveSelected` — 첫 실패의 id와 진단을 대화상자로)을 쓴다. 여러 실패를 모아 보이는 일은 Save Content 물음과 함께 바꾼다.
 12. **`Volume`은 `Actor`를 바로 상속한다.** UE `AVolume`은 `ABrush`(BSP brush 모양) 파생이다. Rocks에는 brush가 없어 볼륨 모양은 각 볼륨의 선언 Component(예: `PhysicsVolume`의 BoxComponent)가 맡는다.
 13. **label 끝 숫자는 9자리까지 읽는다.** UE `SplitActorLabel`은 끝 숫자 전체를 `FCString::Atoi`로 읽어 int32를 넘으면 값이 정해지지 않는다. Rocks는 9자리를 넘는 끝 숫자를 숫자가 없는 것으로 보고 뒤에 2부터 붙인다(결정적).
+14. **Add 콤보에 글자가 없다.** UE는 `AssetsToolBar`(글자 보이는 스타일)의 콤보라 "Add" 글이 보인다. Rocks 주 툴바 왼쪽은 아이콘만 보이므로(File·Play와 같다) 아이콘과 펼침 표시만이고 글은 툴팁이다. 블록마다 글자 보이기를 덮어쓰는 기능(툴바 빌더)이 생기면 UE처럼 글을 보인다.
+15. **Import Content는 Asset Browser 보기가 연다.** UE는 `AssetTools::ImportAssetsWithDialogAsync(path)`로 Content Browser 없이 파일 대화상자를 열고, 임포트 뒤 브라우저를 결과로 맞춘다. Rocks 임포트 흐름(파일 대화상자·옵션·충돌 물음)은 Asset Browser 보기에 있으므로 주 브라우저(없으면 Content Drawer)를 그 폴더로 옮긴 뒤 그 보기의 Import를 연다 — 결과가 보이는 자리는 UE와 같다.
 
 ### 36.7 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 8 | 2026-12-14 | 36.3절 16·17(PA3 모양: `ShellTryoutState`·`LevelEditorMenuContext`, Add 콤보·Get Content·Import Content·`ImportInto`, 배치 메뉴 묶음·켜짐·툴팁·Recent·밖에서 바뀐 선택 보이기, Outliner Place Actor), PA3을 PA3a·PA3b로 나눔, 36.4절 시험, 36.6절 14·15 |
 | 7 | 2026-12-14 | PA2b 리뷰 반영: label이 빈 Actor는 타입 도구 이름으로 비교(UE `GetActorLabel(true)`), label 비교를 한 번 훑기로(O(n), StringView를 빌림 밖으로 내지 않음), label 경로 없음 Error, Recent `Assign`이 뺀 이름 Info, `SetRecent`는 전용 태그 `ReplaceLayerText`(입력이 쌓이지 않음), Release 실패면 빈 값·Warning, 36.4절 시험 이름·보강. 설정 화면이 노출 필드 없는 struct(`PlacementUserSettings`)를 절로 만들지 않음(31장 세부 1) |
 | 6 | 2026-12-14 | PA2b 구현 맞춤: 배치 범위 제목을 UE와 같은 "Create Actor"로 바로잡음, label을 Spawn 전에 정함(파괴 대기 제외), 끝 숫자 9자리·빈 이름·상한 오류, 36.6절 13 |
 | 5 | 2026-12-14 | 36.3절 14·15(PA2 모양: `Volume`·`PlacementCatalog` 표·고를 수 있는 타입·아이콘 사슬, `PlaceActor`·label·Recent·설정), 36.3절 4 아이콘 규칙을 기존 아이콘에 맞춤, PA2를 PA2a·PA2b로 나눔, 36.4절 시험, 36.6절 12 |
