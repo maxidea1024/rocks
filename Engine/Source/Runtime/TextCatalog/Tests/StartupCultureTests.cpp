@@ -155,6 +155,57 @@ TEST(StartupCulture_SettingThenOs) {
     CHECK(logs.Count(LogLevel::Warning, NotAvailableTemplate) == 3);
 }
 
+// pseudo 언어(8.5절 — LZ3g)는 CLDR 표에 없어도 명령줄·설정에서 고를 수 있다. 출시 빌드는 쓸 수
+// 없는 언어다: 명령줄이면 Error와 Unsupported, 설정이면 Warning 뒤 다음이다.
+TEST(StartupCulture_PseudoIsChosenOutsideRelease) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    StartupFixture fixture;
+    REQUIRE(fixture.ready);
+    const StringView os[] = {"ko"};
+    const StringView given[] = {"--culture=pseudo"};
+
+    if (IsReleaseBuild) {
+        CHECK(
+            fixture.Apply(Span<const StringView>(given), "", Span<const StringView>(os)).Error() ==
+            ErrorCode::Unsupported);
+        CHECK(logs.Count(LogLevel::Error, CommandLineTemplate) == 1);
+        auto chosen = fixture.Apply({}, "en-XA", Span<const StringView>(os));
+        REQUIRE(chosen);
+        CHECK(chosen.Value() == StartupCultureSource::Os);
+        CHECK(fixture.service->Culture() == "ko");
+        CHECK(logs.Count(LogLevel::Warning, NotAvailableTemplate) == 1);
+
+        // OS 목록의 pseudo는 다른 OS 언어처럼 Info 뒤 다음이다.
+        const StringView developer[] = {"en-XA", "ko"};
+        chosen = fixture.Apply({}, "", Span<const StringView>(developer));
+        REQUIRE(chosen);
+        CHECK(chosen.Value() == StartupCultureSource::Os);
+        CHECK(fixture.service->Culture() == "ko");
+        CHECK(logs.Count(LogLevel::Info, NotAvailableTemplate) == 1);
+        return;
+    }
+
+    auto chosen = fixture.Apply(Span<const StringView>(given), "ko", Span<const StringView>(os));
+    REQUIRE(chosen);
+    CHECK(chosen.Value() == StartupCultureSource::CommandLine);
+    CHECK(fixture.service->Culture() == "pseudo");
+    CHECK(fixture.service->Acquire().IsPseudo());
+
+    chosen = fixture.Apply({}, "en-XA", Span<const StringView>(os));
+    REQUIRE(chosen);
+    CHECK(chosen.Value() == StartupCultureSource::Setting);
+    CHECK(fixture.service->Culture() == "en-XA");
+
+    // OS 목록 첫 언어가 en-XA(Android 개발자 옵션의 pseudo 언어)면 그대로 고른다.
+    const StringView developer[] = {"en-XA", "ko"};
+    chosen = fixture.Apply({}, "", Span<const StringView>(developer));
+    REQUIRE(chosen);
+    CHECK(chosen.Value() == StartupCultureSource::Os);
+    CHECK(fixture.service->Acquire().IsPseudo());
+    CHECK(logs.Count(LogLevel::Warning, NotAvailableTemplate) == 0);
+}
+
 // OS 목록은 앞에서부터 본다: 표에 없는 언어·catalog 없는 언어는 게임이 그 언어를 내지 않은 것이
 // 정상이라 Info 뒤 다음, 틀린 태그·확장형이 너무 긴 태그는 Warning 뒤 다음, en-US는 원문으로
 // 성공한다. 아무것도 없으면 원문이다.

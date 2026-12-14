@@ -55,7 +55,7 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | LZ3f2 | Strata 언어 변경(8.2절·8.3절 "설정 따르기"): `internationalization.culture`를 실행 중 CVar로, `TextService::FollowCultureSetting`(OnSynced → 같은 고르기 규칙), `ShellProjectSwitch` 대화상자 글을 설치된 공급자로(`EditorNotifications` 로그는 원문 그대로), 번역 파일 거부 알림(`EditorShellArgs::textService`·`ShellTranslationNotices`) |
 | LZ3f3 | 게임 미리보기 서비스(8.4절 "구현(LZ3f3)"): EditorFramework가 `internationalization.preview_culture` 등록, `HostTextServiceRole::GamePreview`(엔진+프로젝트 루트, 원문 시작, 따르기 없음, 감시는 같음), `EditorShellArgs::previewTextService`, Tryout 시작 때 `ApplyPreviewCulture`, 세션 시작·프레임 동안 게임용 기본 공급자 |
 | LZ3f4 | 묶지 않은 셰이핑 자리도 글꼴 세대를 봄(9.3절 "LZ3f4 구현"): 트리 안 값 레이블은 `Text::FromValue` 묶음, 트리 밖 owner 값 레이블은 `TextLabel::ShapeValue`(차트), 말줄임 표지는 묶인 `MakeEllipsisMarker`(쓰는 레이블이 다시 풂), 편집 텍스트·출력 로그는 세대 비교, `CommandBindingTable`·`AssetBrowserView`는 행이 묶인 레이블이라 그대로 |
-| LZ3g | pseudo 언어(8.5절): `pseudo`·`en-XA`, 해석 때 변환(인자·문법 문자·리치 텍스트 태그·Markdown 문법 보존), 출시 빌드 `Unsupported` |
+| LZ3g | pseudo 언어(8.5절 "LZ3g 구현 규칙"): `IsPseudoCulture`(`pseudo`·`en-XA`), `TextContextSnapshot::Create`가 pseudo 문맥(빈 사슬, `IsPseudo`, 출시 빌드 `Unsupported`), 해석이 Localized 단위로 변환(글자 표 16자, 태그·엔티티·링크 주소·URL 건너뜀, 인자·숫자·Invariant 그대로, 대괄호는 Markdown 블록 표지 뒤·끝 펜스·표 행 뒤 빈 줄, 채움 30%), `TextService::SetCulture`·처음 고르기가 폴더 없이 받음 |
 | LZ3h | `LocalizationTools` 모듈(Developer, 새)과 `text-sync`(7.3절): C++ lexer(7.3절 1의 오류 포함), Sparks Loc 목록, 키 이름 변경 추적·Retired, 결정적 쓰기, 엔진 `en` 원문 파일 생성. 메타데이터·에셋 문구 수집은 LZ5 |
 | LZ3i | `text-check`·`text-accept`·`text-status`(7.4·7.7·7.9절, Waivers 포함) |
 | LZ3j | `text-export`·`text-import` PO·XLIFF·CSV(7.5·7.9절 — 기준 지문·충돌·잃지 않기·CSV 부작용), XLIFF 판과 `.xlsx` 여부 결정, PO를 번역 도구 하나로 왕복 |
