@@ -575,7 +575,9 @@ uint32 PlumeScriptTranslator::MakeStatic(PlumeTypeId type, int32 staticValue) no
     FrontValue value;
     value.type = type;
     value.isStatic = true;
-    value.staticValue = staticValue;
+    // static bool은 0·1이다(UE SetConstantByStaticVariable의 GetValue<bool>). 저장 byte·핀 기본값의
+    // 참은 mask(−1)라 여기서 맞춘다 — 접기 비교(LogicEq 등)가 표현 차이로 틀리지 않는다.
+    value.staticValue = type == PlumeTypes::Bool ? (staticValue != 0 ? 1 : 0) : staticValue;
     return AddValue(value);
 }
 

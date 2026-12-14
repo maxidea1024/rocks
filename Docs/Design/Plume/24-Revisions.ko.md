@@ -11,7 +11,7 @@
 | 6 | 2026-12-15 | PU3b `PlumeSchema` 세부 6.11절(핀 타입 표·연결 판정·노드 종류 20개와 속성·연산 표 100개·기본 노드·시험). PUD50·PUD51. PU3b 구현 리뷰 반영(24.5절): 저장 타입 이름 hook(NodeGraph 개정 32), 출력 쪽 객체 타입 변환 허용, 분기 노드 핀 순서(경우 → 선택자 → 출력), 입력 노드 `Default` 핀, 목록 맵 핀 `Hidden`, 연산 표 compactName·행렬 기본값, 사유 `CycleCheckFailed`, PUD52 |
 | 7 | 2026-12-15 | PU4 컴파일러 세부 단계 표 6.12절(PU4a–PU4f), PU4a IR·VM 백엔드 세부 6.12.1–6.12.3절, PUD53(스칼라 typed SSA IR, VM 연산 의미 표 재사용). PU4a 구현 리뷰 반영(24.6절): 조립기 선언 검사(이름 UTF-8·길이, flags, uniform 수 — 검증기가 거부할 IR을 조립기에서), 백엔드 형식 상한(상수 slot·code word) Error 로그, 상수 표 할당 실패 전파, IR 글 이름 escape·NaN bit, IR 글 꼴 전부, 찾기 hash 색인, 7.9절 VM 조립기 칸 상한 공개 상수 |
 | 8 | 2026-12-15 | PU4b1 그래프 앞단 틀 6.12.4절 정정: 이름 pool은 `registry.Names()`(요청 `names` 뺌), 엔진 상수 51개(UE `SystemParameters` 실제 수), 두 번 번역(쓰는 속성 모으기 → 결과), 근원 확인 뒤 낮추기(고르지 않은 분기 근원은 낮추지 않음), uniform 이름은 문자열, bool 속성 열 `InputBool`, 핀 타입 바꿈 규칙, 메시지 code 24개, 고정 핀 이름 공개 머리 `PlumePinNames.h`, `NodePropertyReader::ReadBytes`, MapGet 기본값 핀 대응, `Convert` 성분 이름(PUD55), `AutoConvert` 타입 근원, 연산 `genericNumeric` 해석(`UnresolvedNumeric`·`Add`·`Subtract` custom 출력 타입·스칼라 확장), 6.12.6절 시험 목록(IR 글 golden으로 바꿈). PU4b1 구현 리뷰 반영(24.7절): `Select`는 첫 경우가 기본이고 `Select`·`If`는 모든 경우를 낮춤, 핀 타입 바꿈은 schema `Assignable`(PUD58, `IncompatiblePinType`), 메시지 수준은 code가 정함(PUD57 — 위치 검사·StaticSwitch 범위 밖은 Warning, `ScriptTooLarge`), StaticSwitch clamp와 enum 값 찾기(PUD56), enum 숨김 표지(5.8.1절), `Scalar` 규칙, static 연산 접기, 분기 `genericNumeric` 해석, 출력 노드 역할 검사, 메시지 code 29개 |
-| 9 | 2026-12-15 | PU4b2 연산 낮추기 6.12.5절: 공통 순서(수치 제한·위치 검사·출력 타입·static 접기·계산 꼴·성분 맞춤·더한 입력 접기), 위치 규칙 표(PUD59, 연산 표 `positionRule`), 연산 100개 낮추기 표, seed 난수 호출 번호(PUD60)·해시 전개, 행렬 성분 번호, 메시지 code 37개 |
+| 9 | 2026-12-15 | PU4b2 연산 낮추기 6.12.5절: 공통 순서(수치 제한·위치 검사·출력 타입·static 접기·계산 꼴·성분 맞춤·더한 입력 접기), 위치 규칙 표(PUD59, 연산 표 `positionRule`), 연산 100개 낮추기 표, seed 난수 호출 번호(PUD60)·해시 전개, 행렬 성분 번호, 메시지 code 37개. PU4b2 구현 리뷰 반영(24.8절): `FModFast` 정수 판(UE `Modulo(int)`), static bool 0·1 정규화, 낮추기 항목의 static 접기 칸(`PlumeOpFold`) |
 
 ## 24.1 개정 0 리뷰
 
@@ -176,3 +176,15 @@
 | 13 | 낮음 | 스펙: `Convert` bool ↔ int 설명(mask 그대로)이 코드(`i2b`·`b2i`)와 다름, 6.12.1 `Input` 행 "형 인자", 분기 일반 수치·static 연산 접기·`If`·`Select` 전체 낮추기가 없음 | 6.12.1·6.12.4절 정정 |
 | 14 | 낮음 | 코드 규칙: 번역기 내부 struct 일곱이 한 머리에, 이름 없는 상수(`3`·`2`·`2 * outputs`), 비시험 cpp의 `using` 선언, 컴파일 입구 스레드 주석(엔진 상수 표가 전역 등록표에 쓴다) | struct마다 머리(`PlumeFront*.h`), 이름 있는 상수, 한정 이름, 주석 정정 |
 | 15 | 낮음 | 시험 빈칸: 동적 정수 `Select`·enum 선택자, static 조건 `If`, `Convert` 거부, `inputParameter` 없음·노드 기본값 선택자, 값이 띄엄띄엄한 enum, 속성 타입 충돌 읽기·쓰기, 같은 이름 요청 속성, 비활성 재경유·통과 입력 없는 비활성 맵, int → float 직접 연결, 엔진 상수 전체 순서 | 시험 추가(`PlumeScriptBranchTests.cpp` 등 — 6.12.6절) |
+
+## 24.8 PU4b2 구현 리뷰
+
+리뷰어 하나(구현을 모르는 서브에이전트)가 연산 낮추기(번역기 `PlumeScriptTranslatorOps.cpp`·낮추기 표 `PlumeOpLowering`·위치 규칙·시험)를 6.12.5절 스펙과 UE 5.8(`NiagaraEditorCommon.cpp` 식 글·static 접기·위치 검사·Custom, `NiagaraEmitterInstanceShader.usf` rand3·rand4·hash·ModuloPrecise·Modulo, `GetNumericOutputType`)과 대조했다. 상수·식 순서·rand·hash·행렬 규약·위치 규칙 60개·접기 20개·수치 제한은 UE와 같았다. 지적은 UE 코드로 다시 확인한 뒤 반영했다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 중상 | `FModFast`의 int 입력이 `i2f → fmod → f2i`라 UE `int Modulo(x, y) = x − y × (x / y)`와 다름(`FModFast(7, 0)` UE 7·Plume 0, 2²⁴ + 1 반올림) | 정수 판을 FMod와 같은 `Modulo` 꼴로. 6.12.5절 표 정정, 시험 |
+| 2 | 중 | static bool 표현이 섞임(저장 byte·핀 기본값 −1, 접기·요청 값 1) — `LogicEq` 등의 접기 비교가 틀림 | `MakeStatic`이 bool을 0·1로 맞춤(UE `GetValue<bool>`). 시험(−1 기본값과 `CmpLT` 접기 결과의 `LogicEq`) |
+| 3 | 중 | SeededRand int 두 판 시험이 `[0, X]`·`[0, X)`를 가리지 못함(X = 10에서 둘 다 0) | X = 25(두 판 값이 갈림)와 다름 확인 |
+| 4 | 하 | 시험 판별력: `INT32_MIN / −1`·enum 출력 접기 없음, `MatrixMultiply` 값이 정확해 접는 방향을 못 가림, Custom 출력 타입은 position이 정렬 뒤라 Subtract p > 1만 Largest와 갈림 | 접기 끝값·enum 접기 시험, 반올림이 생기는 행렬 값과 오른쪽 접기와 다름 확인. Custom은 구현 결함이 아님(UE 규칙이 같은 결과) |
+| 5 | 하 | 낡은 주석(`Row`·`SeededRandom`), 이름 없는 상수(`OpRand` 배열 4, MultiplyAdd 위치 수), TWO_PI 두 곳, 접기 대상을 연산 이름 문자열 20개로 고름, 메모리 부족 때 가짜 메시지 | 주석 정정, `PlumeOpRandLanes`·`OpsMultiplyAddMaxPositions`, 2π는 낮추기 항목 `constant`, 접기 종류 칸 `PlumeOpFold`(시험이 `supportsStaticResolution`과 대조), `Components` 할당 실패 뒤 메시지 없이 끝냄 |
