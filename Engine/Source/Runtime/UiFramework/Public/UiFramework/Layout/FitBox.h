@@ -21,7 +21,12 @@ enum class FitDirection : uint8 {
     GrowOnly
 };
 
-// 자식 하나를 할당 영역에 맞춘다. Fit과 Cover는 자식의 종횡비를 유지한다.
+// 자식 하나를 할당 영역에 맞춘다. Fit과 Cover는 자식의 종횡비를 유지한다. User 배율에는 방향
+// 제한(FitDirection)을 쓰지 않는다(UE SScaleBox UserSpecified와 같다).
+//
+// 주의: FitWidth·FitHeight는 다른 축에 지난 배율을 곱한 크기를 원한다. 이런 FitBox를 서로
+// 안에 겹치거나 원하는 크기를 그대로 할당하는 부모 안에 두면 배치마다 배율이 되먹임되어 크기가
+// 계속 커질 수 있다(UE도 같다). 바깥 크기가 고정된 자리에 둔다.
 class ROCKS_UIFRAMEWORK_API FitBox : public Element {
     ROCKS_UI_ELEMENT(FitBox, Element)
 
@@ -34,8 +39,9 @@ public:
     Result<void> SetUserScale(float scale) noexcept;
 
     // 참이면 계산한 배율을 부모 배치 배율(창 DPI·앱 배율·바깥 배율)로 나눠, 자식의 절대 배율이
-    // 바깥 배율과 관계없게 한다(UE SScaleBox IgnoreInheritedScale). 예: 창 DPI 2에서 User 배율 2인
-    // 자식도 물리 픽셀로 2배다.
+    // 바깥 배율과 관계없게 한다(UE SScaleBox IgnoreInheritedScale). 모든 방식에 적용된다: None과
+    // Fill도 배율 1을 나눠 1/부모 배율이 된다. 예: 창 DPI 2에서 User 배율 2인 자식도 물리 픽셀로
+    // 2배다.
     void SetIgnoreInheritedScale(bool ignore) noexcept;
 
     // 0은 시작, 0.5는 중앙, 1은 끝이다. 넘친 내용에도 같은 정렬을 적용한다. 축별 Fill은 끈다.
@@ -51,6 +57,10 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
 private:
+    // 자식 원하는 크기에 곱해 이 상자의 원하는 크기를 만드는 축별 배율이다. layoutScale은 측정
+    // 때의 부모 배치 배율이다(배율 무시가 켜졌으면 이것으로 나눈다).
+    Vec2 DesiredFactor(float layoutScale) const noexcept;
+
     float userScale_ = 1;
     FitMode mode_ = FitMode::Fit;
     FitDirection direction_ = FitDirection::Both;
