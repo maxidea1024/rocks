@@ -28,6 +28,7 @@ class AssetAdvancedCopyTreeSource;
 inline constexpr usize AssetAdvancedCopyAssetColumn = 0;
 inline constexpr usize AssetAdvancedCopySourceColumn = 1;
 inline constexpr usize AssetAdvancedCopyDestinationColumn = 2;
+inline constexpr usize AssetAdvancedCopyColumnCount = 3;
 
 // Advanced Copy 보고 대화상자의 내용이다(Docs/Design/RocksStrata 36장 36.3절 23 — UE
 // SAdvancedCopyReportDialog): 머리 글(대상 폴더 — 행이 없으면 "not selected any valid sources"),
@@ -38,7 +39,7 @@ inline constexpr usize AssetAdvancedCopyDestinationColumn = 2;
 // 단추).
 //
 // 사용 예(prompter):
-//   auto report = SharedPtr<AssetAdvancedCopyReport>::TryMake(allocator, allocator, shaper, 0);
+//   auto report = SharedPtr<AssetAdvancedCopyReport>::TryMake(allocator, allocator, shaper);
 //   (void)report.Value()->Initialize(review);
 //   report.Value()->SetOnCheckedChanged(...);   // dialog->SetButtonEnabled(0, hasChecked)
 //   // CustomDialog content = report — 답할 때 FindText()·ReplaceText()를 읽는다.
@@ -49,9 +50,7 @@ class AssetAdvancedCopyReport final : public ui::Element {
     ROCKS_UI_ELEMENT(AssetAdvancedCopyReport, ui::Element)
 
 public:
-    // user는 Shift를 읽을 사용자다(대화상자를 연 사용자).
-    AssetAdvancedCopyReport(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
-                            uint32 user) noexcept;
+    AssetAdvancedCopyReport(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
     ~AssetAdvancedCopyReport() noexcept override;
 
     // 부품을 만들고 계획을 보인다. 오류: review 계획·색인이 없음 InvalidArgument, 두 번 부르면
@@ -74,9 +73,9 @@ public:
     // row의 Relative Destination 열 글이다(Find/Replace를 적용한 상대 대상의 디렉터리). 오류: 범위
     // 밖 InvalidArgument, 할당 실패.
     Result<void> DestinationShown(uint32 row, String& out) const noexcept;
-    // 고르기 칸 누름이다: row를 checked로(Shift를 누른 채면 자손 행도 — UE
-    // ApplyWillCopyCheckedState).
-    void ToggleRow(uint32 row, bool checked) noexcept;
+    // 고르기 칸 누름이다: row를 checked로(user가 Shift를 누른 채면 자손 행도 — UE
+    // ApplyWillCopyCheckedState). user는 칸을 누른 사용자다(CheckBox::ActivatingUser).
+    void ToggleRow(uint32 row, bool checked, uint32 user) noexcept;
     // row 고름을 바꾼다(recursive면 자손까지 — 시험·self-check가 Shift 없이 부른다).
     void SetRowChecked(uint32 row, bool checked, bool recursive) noexcept;
     // Generate Dependencies를 바꾸고 계획을 다시 만든다(고름은 처음 규칙으로 — 칸도 같은 값).
@@ -107,7 +106,6 @@ private:
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
-    uint32 user_ = 0;
     AssetBrowserAdvancedCopyReview review_{};
     SharedPtr<AssetAdvancedCopyTreeSource> source_;
     SharedPtr<ui::VerticalStack> stack_;

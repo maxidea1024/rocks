@@ -64,9 +64,8 @@ void WarnAdvancedCopyReport(const Result<void>& result, StringView what) noexcep
 } // namespace
 
 AssetAdvancedCopyReport::AssetAdvancedCopyReport(Allocator& allocator,
-                                                 SharedPtr<ui::TextShaper> shaper,
-                                                 uint32 user) noexcept
-    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), user_(user) {
+                                                 SharedPtr<ui::TextShaper> shaper) noexcept
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)) {
 }
 
 AssetAdvancedCopyReport::~AssetAdvancedCopyReport() noexcept = default;
@@ -139,10 +138,11 @@ Result<void> AssetAdvancedCopyReport::BuildHeader() noexcept {
 
     // 세 열은 같은 비율이다(UE FillWidth(2) 셋). 정렬은 하지 않는다(원본 경로 순 고정).
     auto ready = header.Value()->Initialize(ui::NormalFontSize);
-    const TextLiteral labels[] = {AdvancedCopyAssetColumnText, AdvancedCopySourceColumnText,
-                                  AdvancedCopyDestinationColumnText};
-    const StringView ids[] = {"Asset", "Source", "RelativeDestination"};
-    for (usize at = 0; ready && at < 3; ++at) {
+    const TextLiteral labels[AssetAdvancedCopyColumnCount] = {AdvancedCopyAssetColumnText,
+                                                              AdvancedCopySourceColumnText,
+                                                              AdvancedCopyDestinationColumnText};
+    const StringView ids[AssetAdvancedCopyColumnCount] = {"Asset", "Source", "RelativeDestination"};
+    for (usize at = 0; ready && at < AssetAdvancedCopyColumnCount; ++at) {
         auto added = header.Value()->AddColumn(
             {.id = ids[at], .label = labels[at], .sortable = false, .hideable = false});
         ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
@@ -309,9 +309,9 @@ Result<void> AssetAdvancedCopyReport::DestinationShown(uint32 row, String& out) 
     return AssetAdvancedCopyPlan::DirectoryShown(replaced.View(), out);
 }
 
-void AssetAdvancedCopyReport::ToggleRow(uint32 row, bool checked) noexcept {
+void AssetAdvancedCopyReport::ToggleRow(uint32 row, bool checked, uint32 user) noexcept {
     const ui::Application* app = ui::Application::Find(*this);
-    SetRowChecked(row, checked, app != nullptr && app->IsShiftDown(user_));
+    SetRowChecked(row, checked, app != nullptr && app->IsShiftDown(user));
 }
 
 void AssetAdvancedCopyReport::SetRowChecked(uint32 row, bool checked, bool recursive) noexcept {
@@ -364,9 +364,12 @@ void AssetAdvancedCopyReport::RefreshDestinations() noexcept {
         return;
     }
 
+    // 계획을 다시 만든 직후에는 트리가 다음 배치에서 행을 다시 채운다 — 그 전의 행이 새 계획 밖
+    // 키를 쥐고 있으면 건너뛴다(다시 채울 때 새 행이 열을 푼다).
+    const usize planRows = review_.plan->RowCount();
     for (usize i = 0; i < tree_->RowCount(); ++i) {
         auto& row = ui::StaticElementCast<AssetAdvancedCopyTreeRow>(*tree_->ChildAt(i));
-        if (row.Key() != 0) {
+        if (row.Key() != 0 && AssetAdvancedCopyTreeSource::RowOfKey(row.Key()) < planRows) {
             WarnAdvancedCopyReport(row.RefreshDestination(), "show a relative destination");
         }
     }
