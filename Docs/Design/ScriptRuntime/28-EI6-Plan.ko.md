@@ -684,3 +684,15 @@
 - **c2b-D5 실패:** 검사·정렬 뒤의 값 교체는 실패하지 않는다. host 연결 통지·경로 다시 풀기의 실패(할당)는 그 오류이고 그때까지 바꾼 것은 남는다 — 호출자(c4)가 뒤집은 표로 다시 불러 되돌린다(c-D3).
 - **c2b-D6 보고:** `VmRemapReport{values, connections, waits, items}`(바꾼 Ref 값 수, 발행자를 바꾼 연결·대기·큐 항목 수).
 - **시험:** golden `Run/Remap.run`(새 지시 `remap #a -> #b, ...` — 보고를 적는다): instance 필드·배열·Map·struct 안 값, 정지 실행 레지스터(재개 뒤 새 값), 필드 경로 연결이 새 발행자에서 전달(옛 발행자는 전달 없음)·순번, `Changed` 없음, 이벤트 대기가 새 발행자의 발행으로 끝남, 큐에 남은 옛 발행자 항목 전달, 검사 오류. 단위 시험: 엔진 Event 연결·대기의 host 통지 순서와 통지 실패, 초기값 교체, 실행 중 WrongContext.
+
+### 32.35 EI6c2b 구현 — VM `RemapObjects`(개정 269)
+
+2026-12-15 구현(`SparksVm/Private/VmSessionRemap.cpp`, 선언 `VmSession.h`). 32.34절에서 바뀌거나 더한 것:
+
+- **검사 추가:** to 중복도 InvalidArgument다(두 객체를 하나로 합치면 되돌리는 표가 없다). 값을 바꾸기 전에 session이 쥔 Map·Set 버퍼의 Ref key가 교체로 겹치는지 본다 — 기존 key 또는 같은 버퍼의 다른 key와 겹치면 InvalidArgument이고 아무것도 바꾸지 않는다. reload 적용 중(`deferEventRemovals_` — 지우기 미룸)은 Busy다. key를 바꾼 Map·Set 버퍼는 제자리에서 hash 자리를 다시 짠다(`detail::VmContainerReindex`).
+- **native 대기 수:** native 수신함 항목 수를 발행자별로 세는 표(`nativePending_` — `HasNativeItems`)도 발행자 key다. 바꾸기 전에 자리를 잡고(실패는 OutOfMemory, 불변) 항목 발행자를 바꾼 뒤 수를 새 발행자로 옮긴다. 이것이 빠지면 옛 발행자 key로 수를 줄이다 Fatal(underflow)이었다.
+- **청취 수:** 빼고 더하는 대신 연결·대기를 옮긴 뒤 `RecountListeners`로 다시 센다(통지 실패로 멈춰도 그때까지 옮긴 만큼 맞다).
+- **초기값:** `Result<uint32> RemapInitialRefValues(VmInitialValues&, Span<const VmObjectRemap>) const` — Ref 값, 초안 쓰기 중 Ref bank 자리(Scalar 쓰기 값은 둔다), 그 버퍼 안의 Ref를 바꾸고 바꾼 수를 돌려준다(같은 검사).
+- **golden 지시:** `remap #a=#b #c=#d …`(최대 8쌍, `#0`은 0) — `ok (values N, connections N, waits N, items N)` 또는 `error <Code>`. 출력기 결함 하나를 함께 고쳤다: struct 필드 slot을 다시 계산할 때 객체와 그 `T?`를 Scalar bank로 세어 `Array<Pair>` 안 `First: Box?`가 `dead#0`·쓰레기 수로 나왔다 — 이제 Ref bank다(VM 배치는 맞았다, `Visit.run`은 refs만 봐서 드러나지 않았다).
+- **시험:** golden `Run/Remap.run` — 필드·배열·Map 값과 key·struct 멤버 교체, 정지 실행 레지스터(재개 뒤 새 값이 필드로), 필드 경로 연결이 새 발행자로(옛 발행자 전달 없음, `Changed` 없음, 경로 값 변경의 `Level.Changed`는 새 발행자에서), 이벤트 대기가 새 발행자의 발행으로 끝남, 검사 오류 여섯(같은 값·0·연쇄·to 중복·Map key 충돌·from 중복 — refs 불변). 단위(`ScriptSessionEventTests.cpp`): `ScriptSession_RemapObjectsMovesEngineEvents`(host 연결 통지 순서·청취 수·수신함 항목과 native 대기 수, 통지 실패 OutOfMemory 뒤 뒤집은 표로 되돌림, native 안 WrongContext, 검사 오류), `RemapObjectsMovesEventWait`, `RemapInitialRefValues`.
+- **결과:** EngineTests `ScriptSession_Remap` 3·`SparksConformance_RepositoryCorpusPasses`·`Sparks` 422·`Script` 357 통과. 다음: EI6c2c(약한 참조).
