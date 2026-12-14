@@ -1,3 +1,5 @@
+#include "AiLog.h"
+
 #include <Ai/AiSystem.h>
 #include <Ai/Blackboard/BlackboardLayout.h>
 #include <World/WorldTypes.h>
@@ -44,8 +46,16 @@ void AiSystem::Deinitialize(World& world) noexcept {
     entries_.Clear();
 }
 
+void AiSystem::ReportChangeDuringIteration() const noexcept {
+    if (iterationDepth_ > 0) {
+        Log::Error(LogBlackboard,
+                   "Blackboard registrations changed while they were being iterated");
+    }
+}
+
 Result<void> AiSystem::RegisterBlackboardComponent(const BlackboardLayout& layout,
                                                    ObjectHandle component) noexcept {
+    ReportChangeDuringIteration();
     const usize before = entries_.Size();
     for (usize level = 0; level < layout.ChainLength(); ++level) {
         const ObjectHandle asset = layout.ChainAsset(level);
@@ -71,6 +81,7 @@ Result<void> AiSystem::RegisterBlackboardComponent(const BlackboardLayout& layou
 
 void AiSystem::UnregisterBlackboardComponent(const BlackboardLayout& layout,
                                              ObjectHandle component) noexcept {
+    ReportChangeDuringIteration();
     for (usize level = 0; level < layout.ChainLength(); ++level) {
         const ObjectHandle asset = layout.ChainAsset(level);
         for (usize index = 0; index < entries_.Size(); ++index) {

@@ -1116,8 +1116,9 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestVolumetricFog.Clear();
     scene.previousVolumetricFog.Clear();
-    // sky light capture 결과(30.2절 RS7a2)다.
-    const RenderHandle skyHandles[] = {scene.skyCube, scene.skyIrradiance};
+    // sky light capture 결과(30.2절 RS7a2)와 시간 분할 cube(43.5e절 BW4)다.
+    const RenderHandle skyHandles[] = {scene.skyCube, scene.skyIrradiance, scene.skyCaptureCube,
+                                       scene.skyWorkCube};
     for (const RenderHandle handle : skyHandles) {
         if (handle.IsNull()) {
             continue;
@@ -1133,6 +1134,9 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.skyCube = RenderHandle{};
     scene.skyIrradiance = RenderHandle{};
     scene.skyCubeSize = 0;
+    scene.skyCaptureCube = RenderHandle{};
+    scene.skyWorkCube = RenderHandle{};
+    scene.skyTimeSlice = SkyLightTimeSliceState{};
     // subsurface profile atlas(32.6.10절 RS9b1b2b)다.
     if (!scene.subsurfaceAtlas.IsNull()) {
         if (auto pushed = retired.TryPushBack(scene.subsurfaceAtlas); !pushed) {
@@ -3091,6 +3095,24 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
         }
     }
 
+    // 실시간 capture sky(지정 cube 아님)만 시간 분할한다(43.5e절 BW4). 아니면 이어 쓰던 cube를 놓고
+    // 상태를 처음으로 둔다.
+    const bool timeSliced = present && !sceneCapture && frame.desc.realTimeCapture && !specified;
+    if (!timeSliced) {
+        const RenderHandle sliced[] = {buffers.skyCaptureCube, buffers.skyWorkCube};
+        for (const RenderHandle handle : sliced) {
+            if (!handle.IsNull()) {
+                if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        buffers.skyCaptureCube = RenderHandle{};
+        buffers.skyWorkCube = RenderHandle{};
+        buffers.skyTimeSlice = SkyLightTimeSliceState{};
+    }
+
     if (present) {
         if (sceneCapture) {
             if (frame.captureViews && !skySceneCaptureUnrenderable_) {
@@ -3209,33 +3231,83 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
                 inputs.distantSkyLightLut = luts.distantSkyLight;
             }
 
-            auto captured = AddSkyLightCapturePasses(graph, cache, *shaders_, skyLight_, inputs);
-            if (!captured) {
-                return Result<void>::Failure(captured.Error());
-            }
-
-            auto cubeHandle = graph.ExportTexture(captured.Value().convolved);
-            auto irradianceHandle = graph.ExportTexture(captured.Value().irradiance);
-            if (!cubeHandle || !irradianceHandle) {
-                return Result<void>::Failure(!cubeHandle ? cubeHandle.Error()
-                                                         : irradianceHandle.Error());
-            }
-
-            const RenderHandle previous[] = {buffers.skyCube, buffers.skyIrradiance};
-            for (const RenderHandle handle : previous) {
-                if (!handle.IsNull()) {
-                    if (auto pushed = retired.TryPushBack(handle); !pushed) {
-                        return pushed;
-                    }
+            // 시간 분할이면 이번 프레임의 일을 정한다. 이어 쓸 cube가 없으면(장치 자원이 끊김)
+            // 처음부터 한 프레임에 모두 찍는다.
+            SkyLightTimeSliceWork work;
+            if (timeSliced) {
+                const uint32 mipCount = SkyLightCubeMipCount(frame.resolution);
+                work = AdvanceSkyLightTimeSlice(buffers.skyTimeSlice, desc_.skyLightTimeSlice,
+                                                frame.resolution, mipCount);
+                const bool lost =
+                    work.task != SkyLightTimeSliceTask::Full &&
+                    (!cubeReady || buffers.skyCaptureCube.IsNull() ||
+                     !ready(buffers.skyCaptureCube) ||
+                     ((work.swapped || work.task == SkyLightTimeSliceTask::Irradiance) &&
+                      buffers.skyWorkCube.IsNull()) ||
+                     (!buffers.skyWorkCube.IsNull() && !ready(buffers.skyWorkCube)));
+                if (lost) {
+                    Log::Warning(LogRenderer, "Renderer sky light time slicing lost its cubes; the "
+                                              "whole sky is captured again this frame");
+                    buffers.skyTimeSlice = SkyLightTimeSliceState{};
+                    work = AdvanceSkyLightTimeSlice(buffers.skyTimeSlice, desc_.skyLightTimeSlice,
+                                                    frame.resolution, mipCount);
                 }
             }
 
-            buffers.skyCube = cubeHandle.Value();
-            buffers.skyIrradiance = irradianceHandle.Value();
-            buffers.skyCubeSize = frame.resolution;
-            buffers.skyCaptured = frame.desc;
-            out.cube = captured.Value().convolved;
-            out.irradiance = captured.Value().irradiance;
+            if (work.task == SkyLightTimeSliceTask::Full) {
+                auto captured =
+                    AddSkyLightCapturePasses(graph, cache, *shaders_, skyLight_, inputs);
+                if (!captured) {
+                    return Result<void>::Failure(captured.Error());
+                }
+
+                auto cubeHandle = graph.ExportTexture(captured.Value().convolved);
+                auto irradianceHandle = graph.ExportTexture(captured.Value().irradiance);
+                if (!cubeHandle || !irradianceHandle) {
+                    return Result<void>::Failure(!cubeHandle ? cubeHandle.Error()
+                                                             : irradianceHandle.Error());
+                }
+
+                // 시간 분할이면 capture cube를 다음 상태들이 이어 쓴다(work cube는 첫 필터 상태가
+                // 새로 만든다).
+                RenderHandle captureHandle;
+                if (timeSliced) {
+                    auto exported = graph.ExportTexture(captured.Value().capture);
+                    if (!exported) {
+                        return Result<void>::Failure(exported.Error());
+                    }
+
+                    captureHandle = exported.Value();
+                }
+
+                const RenderHandle previous[] = {buffers.skyCube, buffers.skyIrradiance,
+                                                 buffers.skyCaptureCube, buffers.skyWorkCube};
+                for (const RenderHandle handle : previous) {
+                    if (!handle.IsNull()) {
+                        if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                            return pushed;
+                        }
+                    }
+                }
+
+                buffers.skyCube = cubeHandle.Value();
+                buffers.skyIrradiance = irradianceHandle.Value();
+                buffers.skyCaptureCube = captureHandle;
+                buffers.skyWorkCube = RenderHandle{};
+                buffers.skyCubeSize = frame.resolution;
+                buffers.skyCaptured = frame.desc;
+                out.cube = captured.Value().convolved;
+                out.irradiance = captured.Value().irradiance;
+            } else {
+                if (auto sliced = AddSkyLightTimeSlicePasses(graph, cache, buffers, work, inputs,
+                                                             bindings, frame.resolution, retired,
+                                                             out.cube, out.irradiance);
+                    !sliced) {
+                    return sliced;
+                }
+
+                buffers.skyCaptured = frame.desc;
+            }
         } else {
             auto cube = graph.ImportTexture(buffers.skyCube, "SkyLightCube",
                                             SkyLightCubeImportOptions(buffers.skyCubeSize));
@@ -4466,9 +4538,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         shadowAtlas = atlas.Value();
         const Vec3d camera = views[0].view.cameraLocation;
-        // whole-scene 그림자 캐시(43.5c절 BW3a)다: local view마다 방식을 정한다. Refresh view는
-        // 정적 몫을 캐시 텍스처에 새로 그리고, Refresh·Reuse view는 atlas 타일에 캐시를 복사한
-        // 뒤(UE CopyCachedShadowMap) 움직임 몫만 그린다.
+        // whole-scene 그림자 캐시(43.5c절 BW3a·43.5d절 BW3b)다: 그림자 view마다 방식을 정한다.
+        // Refresh view는 정적 몫을 캐시 텍스처에 새로 그리고, Refresh·Reuse view는 atlas 타일에
+        // 캐시를 복사한 뒤(UE CopyCachedShadowMap) 움직임 몫만 그린다.
         ShadowCachePlan cachePlan(*allocator_);
         if (auto planned =
                 PrepareShadowCache(handles, graph, buffers, shadowFrame,

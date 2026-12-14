@@ -240,6 +240,11 @@ public:
     // Tick 중지를 푼 객체는 되살린다(28장 32.4절 a-D7). 이미 파괴·회수된 객체는 조용히 넘기고 그
     // 밖의 거부는 Warning 로그다.
     static void OnTickState(void* user, ObjectHandle handle, bool stopped) noexcept;
+    // OnRevision: R2 reload가 revision을 바꾼 객체의 외부 통로 상태(hook 비트·`@tick` 기본값·Tick
+    // 등록)를 World::ApplyExternalRevision으로 맞춘다(28장 32.9절 b2-D3). 이미 파괴·회수된 객체와
+    // Actor·Component가 아닌 객체는 조용히 넘기고 그 밖의 거부는 Warning 로그다.
+    static void OnRevision(void* user, ObjectHandle handle,
+                           const ExternalTickDefaults& previous) noexcept;
 
 private:
     // 바깥 수명 진입 경계(World 진입 계수 — EI3b2 D2)와 PendingDestroy 조회(D4)다(user는 묶인

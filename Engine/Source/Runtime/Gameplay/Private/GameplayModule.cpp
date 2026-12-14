@@ -1,11 +1,108 @@
+#include <Config/ConfigContext.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Module/ModuleEntry.h>
+#include <Core/Move.h>
 #include <Gameplay/Gameplay.module.generated.h>
 #include <Gameplay/GameInstance.generated.h>
+#include <Gameplay/GameInstanceSubsystemCatalog.h>
+#include <Gameplay/GameplayClassesSettings.generated.h>
+#include <Gameplay/GameplayClassesSettings.h>
 #include <Gameplay/LocalPlayer.generated.h>
+#include <Gameplay/LocalPlayerSubsystemCatalog.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleStartContext.h>
 
-// Gameplay 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절). 시작할 일이 없다 — 리플렉션
-// 타입은 엔진의 모듈 타입 등록기가 등록한다.
-ROCKS_IMPLEMENT_MODULE(rocks::DefaultModuleImplementation, Gameplay)
+ROCKS_DEFINE_HOST_SERVICE(rocks::GameInstanceSubsystemCatalog)
+ROCKS_DEFINE_HOST_SERVICE(rocks::LocalPlayerSubsystemCatalog)
+
+namespace rocks {
+
+namespace {
+
+// Gameplay 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.2절). 리플렉션 타입은 엔진의 모듈 타입
+// 등록기가 등록하고, 기본 클래스 설정(GameplayClassesSettings — Docs/Design/EngineRuntime 40장
+// ERD132)은 HostSettings가 설정 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다.
+// 시작 때 GameInstance·LocalPlayer Subsystem catalog를 만들어 호스트 서비스로 올린다(40장 ERD135 —
+// Gameplay에 의존하는 게임 모듈은 이 뒤에 시작해 Startup에서 catalog를 찾는다).
+class GameplayModule final : public ModuleImplementation {
+public:
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<GameplayClassesSettings>();
+    }
+
+    // 두 catalog를 만들어 서비스로 올린다. 소유 스레드는 로더 스레드(Startup을 부른 스레드)다.
+    Result<void> Startup(ModuleStartContext& context) noexcept override {
+        auto instances = UniquePtr<GameInstanceSubsystemCatalog>::TryMake(allocator_, allocator_);
+        auto players = UniquePtr<LocalPlayerSubsystemCatalog>::TryMake(allocator_, allocator_);
+        if (!instances || !players) {
+            const ErrorCode error = !instances ? instances.Error() : players.Error();
+            Log::Error(LogSubsystemCatalog,
+                       "The gameplay subsystem catalogs could not be created: {Error}",
+                       ErrorCodeName(error));
+            return Result<void>::Failure(error);
+        }
+
+        HostServices& services = context.Services();
+        if (auto registered = services.Register(*instances.Value()); !registered) {
+            Log::Error(LogSubsystemCatalog,
+                       "The GameInstance subsystem catalog could not be offered as a host "
+                       "service: {Error}",
+                       ErrorCodeName(registered.Error()));
+            return registered;
+        }
+
+        if (auto registered = services.Register(*players.Value()); !registered) {
+            Log::Error(LogSubsystemCatalog,
+                       "The LocalPlayer subsystem catalog could not be offered as a host "
+                       "service: {Error}",
+                       ErrorCodeName(registered.Error()));
+            (void)services.Unregister(*instances.Value());
+            return registered;
+        }
+
+        services_ = &services;
+        instanceCatalog_ = Move(instances.Value());
+        playerCatalog_ = Move(players.Value());
+        return Result<void>::Success();
+    }
+
+    // Gameplay에 의존하는 모듈이 모두 내려간 뒤(그 Shutdown이 자기 설명을 뺐다) 서비스를 떼고
+    // catalog를 파괴한다. 남은 등록은 catalog 소멸이 Warning으로 알린다.
+    void Shutdown() noexcept override {
+        if (services_ == nullptr) {
+            return;
+        }
+
+        const bool playersRemoved = services_->Unregister(*playerCatalog_);
+        const bool instancesRemoved = services_->Unregister(*instanceCatalog_);
+        if (!playersRemoved || !instancesRemoved) {
+            Log::Warning(LogSubsystemCatalog,
+                         "A gameplay subsystem catalog was not the registered host service at "
+                         "shutdown");
+        }
+
+        playerCatalog_.Reset();
+        instanceCatalog_.Reset();
+        services_ = nullptr;
+    }
+
+private:
+    // catalog의 등록 목록·owner 문자열 할당자다(모듈 수명).
+    SystemAllocator allocator_;
+    // catalog를 올린 서비스 표다(로더 수명).
+    HostServices* services_ = nullptr;
+    UniquePtr<GameInstanceSubsystemCatalog> instanceCatalog_;
+    UniquePtr<LocalPlayerSubsystemCatalog> playerCatalog_;
+};
+
+} // namespace
+
+} // namespace rocks
+
+// Gameplay 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절).
+ROCKS_IMPLEMENT_MODULE(rocks::GameplayModule, Gameplay)
 
 namespace rocks {
 

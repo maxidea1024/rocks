@@ -226,8 +226,8 @@ public:
     // 사용 예:
     //   (void)pawn.MakeNoise(1.0f, pawn.Handle());
     //
-    // 오류: World 장부 밖 InvalidArgument, loudness·maxRange가 비유한이거나 음수 InvalidArgument.
-    // 스레드: World의 게임 스레드다.
+    // 오류: World 장부 밖 InvalidArgument, loudness·maxRange가 비유한이면 InvalidArgument(음수는
+    // UE처럼 그대로 넘긴다). 스레드: World의 게임 스레드다.
     Result<void> MakeNoise(float loudness, ObjectHandle instigator = {},
                            Optional<Vec3d> location = {}, float maxRange = 0.0f,
                            Name tag = {}) noexcept;

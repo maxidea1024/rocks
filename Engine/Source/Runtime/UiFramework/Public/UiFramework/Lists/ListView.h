@@ -63,6 +63,16 @@ public:
     double MaxScrollOffset() const noexcept;
     void SetPointerScrolling(bool enabled) noexcept;
     void SetSelectOnNavigation(bool enabled) noexcept;
+    // Space 키로 키보드 자리 항목을 고르게 한다(UE SListView HandleSpacebarSelection — 기본
+    // 거짓, Docs/Design/UiToolkit 26.10절). 켜면 Ctrl+Space·SingleToggle 모드는 그 항목 선택을
+    // 뒤집고, 그 밖에는 고르지 않은 항목만 고른다(이미 골랐으면 처리하지 않아 부모로 올라간다).
+    // 선택 바뀜 까닭은 Key다. None 모드와 Alt가 눌린 키는 처리하지 않는다.
+    //
+    // 사용 예:
+    //   list.SetSelectionMode(ListSelectionMode::Multi);
+    //   list.SetSelectOnSpace(true);   // 방향키로 옮기고 Ctrl+Space로 하나씩 더한다
+    void SetSelectOnSpace(bool enabled) noexcept;
+    bool IsSelectOnSpace() const noexcept;
     Result<void> SetWheelMultiplier(float multiplier) noexcept;
     Result<void> SelectIndex(uint32 index) noexcept;
     Result<void> SetItemSelection(uint64 key, bool selected) noexcept;
@@ -149,7 +159,7 @@ public:
     // Docs/Design/UiToolkit 26.10절). 바뀐 선택은 SelectedKeys로 읽는다. 까닭:
     // - Pointer: 행 누름(Shift 범위·Ctrl 토글 포함).
     // - Navigation: 방향키·Home·End·NavigateToIndex가 옮기며 고름.
-    // - Key: Ctrl+A 모두 고르기.
+    // - Key: Ctrl+A 모두 고르기와 Space 고르기·토글(SetSelectOnSpace).
     // - Direct: 공개 선택 API(ClearSelection·SetItemSelection·SelectAll·SelectIndex·
     //   SetSelectionMode)와 다시 채움 정리(항목 목록에서 빠진 키를 선택에서 뺌).
     // 바깥 선택(문서 선택)을 따라가는 쪽은 Direct를 무시한다(UE SSceneOutliner — 접기·검색으로 숨은
@@ -218,6 +228,8 @@ private:
     // 키 하나로 선택·초점을 옮긴다(Up·Down·Left·Right·Home·End·Ctrl+A). 이 목록에 해당 없으면 비어
     // 있고(한 열의 Left·Right 등), 해당하면 옮겼는지다.
     Optional<bool> ApplyNavigationKey(uint32 user, input::Key pressed) noexcept;
+    // Space 고르기·토글이다(26.10절). 처리했으면 참, 부모로 넘길 때는 거짓이다.
+    bool ApplySpaceSelection(uint32 user, bool control) noexcept;
     // 올라온 왼쪽 누름이 놓인 행을 키보드 자리·누름 기록으로 두고 고른다(터치는 놓을 때). 행에
     // 놓였으면 참이다.
     bool PressRow(const PointerEvent& event) noexcept;
@@ -301,6 +313,7 @@ private:
     bool refreshDeferred_ = false;
     bool pointerScrolling_ = true;
     bool selectOnNavigation_ = true;
+    bool selectOnSpace_ = false;
     bool selectionOverlayEnabled_ = true;
     float wheelMultiplier_ = 1;
     Array<uint64> selected_;

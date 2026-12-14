@@ -22,8 +22,8 @@ public:
     Result<UniquePtr<BtRuntimeNode>>
     CreateRuntimeNode(BtBuildContext& context) const noexcept override;
 
-    // 판정 태그 수의 상한이다(넘으면 만들 때 Warning 뒤 앞의 것만 쓴다 — 실행 판정은 할당 없이
-    // stack 배열로 푼다).
+    // 판정 태그 수의 상한이다(넘으면 template 만들기가 Error 뒤 CapacityExceeded — 실행 판정은
+    // 할당 없이 stack 배열로 푼다).
     static constexpr usize MaxCheckedTags = 32;
 
     // 태그를 볼 객체다(UE ActorToCheck, Object Actor, 기본 SelfActor).

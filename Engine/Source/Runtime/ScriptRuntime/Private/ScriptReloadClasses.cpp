@@ -1,0 +1,760 @@
+#include <ScriptRuntime/ScriptRuntime.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
+#include <Platform/Memory.h>
+#include "ScriptClasses.h"
+
+// R2 제자리 migration의 클래스 쪽이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.7절 b-D2–b-D7
+// — EI6b1, 32.9절 EI6b2, 32.11절 EI6b3): 등록 서명이 바뀐 모듈의 클래스를 새 기록·TypeSchema로
+// 준비하고, 바뀐 클래스는 TypeSchema revision으로, 더한 클래스는 등록으로, instance 없는 지운
+// 클래스는 해제로 옮긴 뒤 instance 이벤트 블록을 새 사슬로 옮기고 붙은 객체의 revision을 바꾼다.
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogScriptReloadClasses{"ScriptRuntime"};
+
+Guid R2GuidOf(const sparks::BytecodeStableId& id) noexcept {
+    return Guid{id.high, id.low};
+}
+
+template <typename T>
+bool R2SameSpan(Span<const T> left, Span<const T> right) noexcept {
+    return left.Size() == right.Size() &&
+           (left.Size() == 0 ||
+            platform::MemoryEquals(left.Data(), right.Data(), left.Size() * sizeof(T)));
+}
+
+bool R2SameValue(const ValueType& left, const ValueType& right) noexcept {
+    return left.kind == right.kind && left.type == right.type;
+}
+
+// 두 엔진 필드 schema가 같은지다(이름·속성 byte·값 형식까지).
+bool R2SameField(const FieldSchema& left, const FieldSchema& right) noexcept {
+    return left.id == right.id && left.kind == right.kind && left.flags == right.flags &&
+           R2SameSpan(left.name, right.name) && R2SameSpan(left.attributes, right.attributes) &&
+           R2SameValue(left.value, right.value) && R2SameValue(left.element, right.element) &&
+           R2SameValue(left.key, right.key) && left.maxElements == right.maxElements &&
+           (left.editor == nullptr) == (right.editor == nullptr) &&
+           R2SameSpan(left.displayName, right.displayName) &&
+           R2SameSpan(left.toolName, right.toolName) &&
+           left.eventParameters.Size() == right.eventParameters.Size();
+}
+
+// 수명 hook 비트와 `@tick` 값이 같은지다(바뀌면 R2 — 32.9절 b2-D1, 살아 있는 객체의 World 등록은
+// revision 관찰자가 맞춘다).
+bool R2SameHooks(const detail::ScriptClassRecord& left,
+                 const detail::ScriptClassRecord& right) noexcept {
+    const ExternalTickDefaults& a = left.tickDefaults;
+    const ExternalTickDefaults& b = right.tickDefaults;
+    if (left.lifecycleHooks != right.lifecycleHooks || a.set != b.set || a.phase != b.phase ||
+        a.priority != b.priority ||
+        !platform::MemoryEquals(&a.intervalSeconds, &b.intervalSeconds,
+                                sizeof(a.intervalSeconds))) {
+        return false;
+    }
+
+    for (usize kind = 0; kind < detail::ScriptTickHookKinds; ++kind) {
+        const sparks::BytecodeHook& x = left.tickHooks[kind];
+        const sparks::BytecodeHook& y = right.tickHooks[kind];
+        if (x.tickFlags != y.tickFlags || x.tickPhase != y.tickPhase ||
+            x.tickPriority != y.tickPriority ||
+            !platform::MemoryEquals(&x.tickInterval, &y.tickInterval, sizeof(x.tickInterval))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+const sparks::BytecodeClass& R2Entry(const detail::ScriptClassRecord& record) noexcept {
+    return record.module->Module().classes[record.classIndex];
+}
+
+bool R2SameBase(const detail::ScriptClassRecord& left,
+                const detail::ScriptClassRecord& right) noexcept {
+    return R2GuidOf(R2Entry(left).baseId) == R2GuidOf(R2Entry(right).baseId);
+}
+
+// `$init` 본문 hash가 같은지다(필드 초기값 — 캡처한 기본값이 같다).
+bool R2SameInit(const detail::ScriptClassRecord& left,
+                const detail::ScriptClassRecord& right) noexcept {
+    const sparks::BytecodeModule& a = left.module->Module();
+    const sparks::BytecodeModule& b = right.module->Module();
+    const uint32 first = R2Entry(left).initializer;
+    const uint32 second = R2Entry(right).initializer;
+    const bool hasFirst = first < a.functions.Size();
+    const bool hasSecond = second < b.functions.Size();
+    if (hasFirst != hasSecond) {
+        return false;
+    }
+
+    return !hasFirst ||
+           platform::MemoryEquals(a.functions[first].bodyHash, b.functions[second].bodyHash,
+                                  sparks::BytecodeHashBytes);
+}
+
+// 사슬 노출 이벤트가 같은지다(32.11절 b3-D1): FieldId·이름·배치·매개변수 이름(등록 필드 비교는
+// 매개변수 수만 본다).
+bool R2SameEvents(const detail::ScriptClassRecord& left,
+                  const detail::ScriptClassRecord& right) noexcept {
+    if (left.events.Size() != right.events.Size() ||
+        left.chainEvents.Size() != right.chainEvents.Size()) {
+        return false;
+    }
+
+    for (usize at = 0; at < left.chainEvents.Size(); ++at) {
+        const detail::ScriptEventRecord& a = *left.chainEvents[at];
+        const detail::ScriptEventRecord& b = *right.chainEvents[at];
+        if (a.id != b.id || a.name != b.name || a.layout.size != b.layout.size ||
+            a.layout.alignment != b.layout.alignment || a.layout.count != b.layout.count ||
+            a.layout.errorOffset != b.layout.errorOffset || a.layout.digest != b.layout.digest ||
+            a.parameters.Size() != b.parameters.Size()) {
+            return false;
+        }
+
+        for (usize parameter = 0; parameter < a.parameters.Size(); ++parameter) {
+            if (!R2SameSpan(a.parameters[parameter].name, b.parameters[parameter].name)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 준비한 기록이 지금 기록과 같은 등록인지다(32.7절 b-D2 — 같으면 R1: 기록의 module·classIndex만
+// 옮긴다).
+bool R2SameClass(const detail::ScriptClassRecord& left,
+                 const detail::ScriptClassRecord& right) noexcept {
+    if (left.chainFields != right.chainFields || left.fields.Size() != right.fields.Size() ||
+        left.scriptFields.Size() != right.scriptFields.Size() || !R2SameHooks(left, right) ||
+        !R2SameBase(left, right) || !R2SameInit(left, right) || !R2SameEvents(left, right) ||
+        left.owned.Size() != right.owned.Size()) {
+        return false;
+    }
+
+    for (usize at = 0; at < left.fields.Size(); ++at) {
+        if (!R2SameField(left.fields[at], right.fields[at])) {
+            return false;
+        }
+    }
+
+    for (usize at = 0; at < left.scriptFields.Size(); ++at) {
+        const detail::ScriptFieldRecord& a = *left.scriptFields[at];
+        const detail::ScriptFieldRecord& b = *right.scriptFields[at];
+        if (a.id != b.id || a.location.bank != b.location.bank ||
+            a.location.slots != b.location.slots || a.location.at != b.location.at) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
+                                          Span<sparks::VmLinkedModule* const> linkedFor,
+                                          Span<const sparks::VmReloadModule> pairs,
+                                          sparks::VmReloadExecutions executions,
+                                          ScriptReloadReport& report,
+                                          StringBuilderBase& reason) noexcept {
+    using Out = Result<void>;
+    const usize count = modules_.Size();
+    if (registeredModules_.Size() != count) {
+        reason.Append("not every module registered its classes; an R2 reload needs them all "
+                      "registered");
+        return Out::Failure(ErrorCode::Unsupported);
+    }
+
+    // 다른 runtime과 함께 쓰는 등록은 EI6b5다(b-D1 — 모든 runtime을 한 요청으로 옮긴다).
+    for (usize at = 0; at < count; ++at) {
+        const RegisteredModule& entry = registeredModules_[at];
+        if (r2[at] != 0 && entry.shared != nullptr &&
+            (entry.shared->providers > 1 || !entry.registrant)) {
+            reason.AppendFormat("'{}' is loaded by another runtime on the shared type registry; "
+                                "EI6b5 handles a shared R2 reload",
+                                entry.shared->path.View());
+            return Out::Failure(ErrorCode::Unsupported);
+        }
+    }
+
+    detail::ScriptRevisionStage stage(*allocator_);
+    Array<detail::ScriptClassRecord*> removed(*allocator_);
+    Array<uint32> order(*allocator_);
+    // R2 클래스 instance의 새 이벤트 블록이다(32.11절 b3-D4 — 확정 전에 만들고 거부면 놓는다).
+    struct BlockMove {
+        uint64 instance = 0;
+        detail::ScriptEventBlock* fresh = nullptr;
+    };
+    Array<BlockMove> blockMoves(*allocator_);
+    const auto refuse = [&](ErrorCode error) noexcept {
+        for (const BlockMove& move : blockMoves) {
+            detail::FreeScriptEventBlock(move.fresh);
+        }
+
+        blockMoves.Clear();
+        for (detail::ScriptStagedClass& staged : stage.classes) {
+            detail::DiscardStagedClass(*this, staged);
+        }
+
+        stage.classes.Clear();
+        return Out::Failure(error);
+    };
+    // 방금 준비한 클래스(stage 끝)를 판정한다(b-D2): 바뀌지 않았으면 준비를 버리고(R1), 범위 밖
+    // 변경이면 reason과 Unsupported다.
+    const auto judge = [&]() noexcept -> Out {
+        detail::ScriptStagedClass& last = stage.classes[stage.classes.Size() - 1];
+        const detail::ScriptClassRecord& fresh = *last.record;
+        const detail::ScriptClassRecord* old = last.previous;
+        const auto outOfScope = [&](const char* why) noexcept {
+            reason.AppendFormat("Sparks class '{}' {}", fresh.name.View(), why);
+            return Out::Failure(ErrorCode::Unsupported);
+        };
+        if (old == nullptr) {
+            if (!fresh.owned.IsEmpty()) {
+                return outOfScope("is a new class with owned components; EI6c handles them");
+            }
+
+            ++report.addedClasses;
+            return Out::Success();
+        }
+
+        // 기반이 준비에 남았으면(바뀐 기반) 파생도 R2다(상속 필드를 싣는다 — TR-D7).
+        const bool baseChanged = fresh.base != nullptr && stage.Find(fresh.base->id) != nullptr;
+        if (!baseChanged && R2SameClass(*old, fresh)) {
+            detail::DiscardStagedClass(*this, last);
+            static_cast<void>(stage.classes.TryRemoveAt(stage.classes.Size() - 1));
+            return Out::Success();
+        }
+
+        if (!R2SameBase(*old, fresh)) {
+            return outOfScope("changes its base class; that needs an R3 reload (EI6c)");
+        }
+
+        if (!old->owned.IsEmpty() || !fresh.owned.IsEmpty()) {
+            return outOfScope("owns components; that needs an R3 reload (EI6c)");
+        }
+
+        ++report.typeRevisions;
+        return Out::Success();
+    };
+
+    // 준비(b-D4): 모듈 순서(기반 모듈이 먼저)로 R2 모듈의 클래스는 모두, 다른 모듈은 바뀐 기반의
+    // Sparks 파생만 준비하고 곧바로 판정한다(같은 클래스의 준비를 파생이 보기 전에 버린다).
+    for (usize at = 0; at < count; ++at) {
+        sparks::VmLinkedModule* const linked = linkedFor[at];
+        const sparks::VmLinkedModule* const now = modules_[at].Get();
+        if (r2[at] != 0) {
+            order.Clear();
+            if (auto ordered = detail::ScriptClassOrder(linked->Module(), order, reason);
+                !ordered) {
+                return refuse(ordered.Error());
+            }
+
+            for (const uint32 index : order) {
+                if (auto staged = detail::StageScriptClass(*this, *linked, index, stage, reason);
+                    !staged) {
+                    return refuse(staged.Error());
+                }
+
+                if (auto judged = judge(); !judged) {
+                    return refuse(judged.Error());
+                }
+            }
+
+            // 새 bytecode에 없는 클래스는 지운다(instance가 있으면 VM 계획이 R3로 거부한다).
+            for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
+                bool kept = record->module != now;
+                for (const sparks::BytecodeClass& entry : linked->Module().classes) {
+                    kept = kept || R2GuidOf(entry.id) == record->id;
+                }
+
+                if (!kept && !removed.TryPushBack(record.Get())) {
+                    return refuse(ErrorCode::OutOfMemory);
+                }
+            }
+
+            continue;
+        }
+
+        for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
+            if (record->module != now || record->base == nullptr ||
+                stage.Find(record->base->id) == nullptr) {
+                continue;
+            }
+
+            if (linked == nullptr) {
+                reason.AppendFormat("Sparks class '{}' derives from a changed class but its module "
+                                    "was not rebuilt",
+                                    record->name.View());
+                return refuse(ErrorCode::Unsupported);
+            }
+
+            uint32 index = sparks::NoBytecodeIndex;
+            const sparks::BytecodeModule& bytecode = linked->Module();
+            for (uint32 candidate = 0; candidate < bytecode.classes.Size(); ++candidate) {
+                if (R2GuidOf(bytecode.classes[candidate].id) == record->id) {
+                    index = candidate;
+                }
+            }
+
+            // 등록 서명이 같은 모듈이라 클래스 목록이 같다 — 없으면 서명 계약 위반이다.
+            if (index == sparks::NoBytecodeIndex) {
+                reason.AppendFormat("Sparks class '{}' is missing from the rebuilt module although "
+                                    "its registration signature did not change",
+                                    record->name.View());
+                return refuse(ErrorCode::InvalidArgument);
+            }
+
+            if (auto staged = detail::StageScriptClass(*this, *linked, index, stage, reason);
+                !staged) {
+                return refuse(staged.Error());
+            }
+
+            if (auto judged = judge(); !judged) {
+                return refuse(judged.Error());
+            }
+        }
+    }
+
+    // 지운 클래스의 파생이 남으면 거부한다(파생도 지워야 한다).
+    for (const detail::ScriptClassRecord* gone : removed) {
+        for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
+            bool alsoRemoved = false;
+            for (const detail::ScriptClassRecord* other : removed) {
+                alsoRemoved = alsoRemoved || other == record.Get();
+            }
+
+            if (record->base == gone && !alsoRemoved) {
+                reason.AppendFormat("Sparks class '{}' is removed but '{}' still derives from it",
+                                    gone->name.View(), record->name.View());
+                return refuse(ErrorCode::Unsupported);
+            }
+        }
+    }
+
+    // VM 계획(바꾸지 않는다).
+    sparks::VmReloadPlan plan(*allocator_);
+    if (auto planned = session_.PlanReload(pairs, executions, plan, reason); !planned) {
+        return refuse(planned.Error());
+    }
+
+    // 확정이 실패하지 않도록 자리를 먼저 잡는다(b-D5 3).
+    usize changed = 0;
+    for (const detail::ScriptStagedClass& staged : stage.classes) {
+        changed += staged.previous != nullptr ? 1 : 0;
+    }
+
+    const usize added = stage.classes.Size() - changed;
+    usize affected = 0;
+    bool reserved = true;
+    instances_.ForEach([&](const uint64&, InstanceState& state) noexcept {
+        for (const detail::ScriptStagedClass& staged : stage.classes) {
+            if (staged.previous != nullptr && staged.previous == state.record) {
+                ++affected;
+                reserved = reserved &&
+                           static_cast<bool>(state.dirty.TryReserve(staged.record->chainFields));
+            }
+        }
+    });
+    Array<TypeLease> leases(*allocator_);
+    Array<detail::ScriptClassRecord*> fresh(*allocator_);
+    if (!reserved || !classes_.TryReserve(classes_.Size() + added) ||
+        !retiredClasses_.TryReserve(retiredClasses_.Size() + changed + removed.Size()) ||
+        !pendingReplacements_.TryReserve(pendingReplacements_.Size() + affected) ||
+        !leases.TryReserve(stage.classes.Size()) || !fresh.TryReserve(stage.classes.Size())) {
+        return refuse(ErrorCode::OutOfMemory);
+    }
+
+    // 이벤트 블록이 있는 instance마다 새 revision의 블록을 미리 만든다(b3-D4). 발행 중인 블록은
+    // 옮길 수 없다(reload는 발행 밖이어야 한다).
+    ErrorCode blocked = ErrorCode::None;
+    instances_.ForEach([&](const uint64& key, InstanceState& state) noexcept {
+        if (state.events == nullptr || blocked != ErrorCode::None) {
+            return;
+        }
+
+        for (const detail::ScriptStagedClass& staged : stage.classes) {
+            if (staged.previous == nullptr || staged.previous != state.record) {
+                continue;
+            }
+
+            if (detail::ScriptEventBlockBusy(state.events)) {
+                blocked = ErrorCode::WrongContext;
+                return;
+            }
+
+            auto made = detail::MakeScriptEventBlock(*this, *staged.record);
+            if (!made) {
+                blocked = made.Error();
+                return;
+            }
+
+            if (!blockMoves.TryPushBack(BlockMove{key, made.Value()})) {
+                detail::FreeScriptEventBlock(made.Value());
+                blocked = ErrorCode::OutOfMemory;
+                return;
+            }
+        }
+    });
+    if (blocked == ErrorCode::WrongContext) {
+        reason.Append("a Sparks event of a changed class is being raised; reload outside the "
+                      "event broadcast");
+    }
+
+    if (blocked != ErrorCode::None) {
+        return refuse(blocked);
+    }
+
+    // 공유 모듈 항목의 등록 서명은 새 revision 것이 된다(다음 합류의 열쇠 — a-D3).
+    Array<uint8> signature(*allocator_);
+    for (usize at = 0; at < count; ++at) {
+        detail::ScriptSharedModule* const shared = registeredModules_[at].shared;
+        if (r2[at] != 0 && shared != nullptr &&
+            (!detail::RegistrationSignature(linkedFor[at]->Module(), signature) ||
+             !shared->signature.TryReserve(signature.Size()))) {
+            return refuse(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // TypeRegistry(b-D5 1): 기반부터 새 revision·새 등록. 되돌리기는 파생부터(역순) 새 revision을
+    // RevertRevision으로 걷어 옛 revision을 다시 현재로 둔다(32.15절 b4b-D2 — 옛 token이 다시
+    // 유효하고 revision 번호를 쓰지 않는다). 새 revision lease를 먼저 놓는다.
+    const auto undoTypes = [&]() noexcept {
+        leases.Clear();
+        for (usize at = stage.classes.Size(); at > 0; --at) {
+            detail::ScriptStagedClass& staged = stage.classes[at - 1];
+            if (!staged.registered) {
+                continue;
+            }
+
+            staged.registered = false;
+            if (staged.previous == nullptr) {
+                if (auto removed = types_->Unregister(staged.token); !removed) {
+                    Log::Error(LogScriptReloadClasses,
+                               "Sparks class {Class}: rollback of its reload registration failed "
+                               "({Error})",
+                               staged.record->name.View(), ErrorCodeName(removed.Error()));
+                    platform::Fatal("Rollback of a Sparks class added by a reload failed");
+                }
+
+                continue;
+            }
+
+            auto back = types_->RevertRevision(staged.token, staged.previousLease);
+            if (!back) {
+                Log::Error(LogScriptReloadClasses,
+                           "Sparks class {Class}: rollback of its type revision failed ({Error})",
+                           staged.record->name.View(), ErrorCodeName(back.Error()));
+                platform::Fatal("Rollback of a Sparks class revision failed");
+            }
+
+            staged.previous->token = back.Value();
+        }
+    };
+    for (detail::ScriptStagedClass& staged : stage.classes) {
+        const StringView name = staged.record->name.View();
+        RuntimeTypeOps ops = staged.ops;
+        auto token = staged.previous != nullptr ? types_->RegisterRevision(staged.previous->token,
+                                                                           staged.schema, Move(ops))
+                                                : types_->Register(staged.schema, Move(ops));
+        if (!token) {
+            reason.AppendFormat(
+                "Sparks class '{}': the type registry refused its new revision ({})", name,
+                ErrorCodeName(token.Error()));
+            undoTypes();
+            return refuse(token.Error());
+        }
+
+        staged.token = token.Value();
+        staged.registered = true;
+        auto lease = types_->Acquire(staged.record->id);
+        if (!lease) {
+            reason.AppendFormat("Sparks class '{}': its new revision could not be acquired ({})",
+                                name, ErrorCodeName(lease.Error()));
+            undoTypes();
+            return refuse(lease.Error());
+        }
+
+        if (staged.previous != nullptr &&
+            !lease.Value().HasSameObjectLayout(staged.previousLease)) {
+            reason.AppendFormat("Sparks class '{}' changes the engine object layout; that needs an "
+                                "R3 reload (EI6c)",
+                                name);
+            lease.Value().Reset(); // 되돌리기 전에 새 revision을 놓는다
+            undoTypes();
+            return refuse(ErrorCode::Unsupported);
+        }
+
+        static_cast<void>(leases.TryPushBack(Move(lease.Value()))); // 예약했다
+    }
+
+    // VM 적용(b-D5 2).
+    auto applied = session_.ApplyReload(plan);
+    if (!applied) {
+        if (reason.View().IsEmpty()) {
+            reason.Append("the VM could not apply the reload");
+        }
+
+        undoTypes();
+        return refuse(applied.Error());
+    }
+
+    report.vm = applied.Value();
+    // 기록 교체(b-D5 3 — 실패하지 않는다).
+    for (detail::ScriptStagedClass& staged : stage.classes) {
+        detail::ScriptClassRecord* const record = staged.record.Get();
+        record->token = staged.token;
+        record->registration = true;
+        record->registered = true;
+        static_cast<void>(fresh.TryPushBack(record)); // 예약했다
+        shared_[record->shared] = record;
+        if (staged.previous == nullptr) {
+            usize module = 0;
+            while (linkedFor[module] != record->module) {
+                ++module;
+            }
+
+            const usize position = registeredModules_[module].classEnd;
+            static_cast<void>(classes_.TryInsert(Move(staged.record), position)); // 예약했다
+            for (usize later = module; later < registeredModules_.Size(); ++later) {
+                ++registeredModules_[later].classEnd;
+            }
+
+            continue;
+        }
+
+        detail::ScriptClassRecord* const old = staged.previous;
+        for (UniquePtr<detail::ScriptClassRecord>& slot : classes_) {
+            if (slot.Get() == old) {
+                session_.ReleaseInitialValues(old->initial);
+                old->captured = false;
+                static_cast<void>(retiredClasses_.TryPushBack(
+                    RetiredClass{Move(slot), staged.previousLease.Revision(), false})); // 예약했다
+                slot = Move(staged.record);
+                break;
+            }
+        }
+
+        for (const UniquePtr<detail::ScriptClassRecord>& other : classes_) {
+            if (other->base == old) {
+                other->base = record;
+            }
+        }
+
+        instances_.ForEach([&](const uint64& key, InstanceState& state) noexcept {
+            if (state.record != old) {
+                return;
+            }
+
+            state.record = record;
+            for (BlockMove& move : blockMoves) {
+                if (move.instance == key && move.fresh != nullptr) {
+                    detail::MoveScriptEventBlock(state.events, *old, move.fresh, *record);
+                    state.events = move.fresh;
+                    move.fresh = nullptr;
+                }
+            }
+        });
+    }
+
+    // 지운 클래스(b-D5 6): 파생부터 해제한다. instance가 없으니(VM 계획) Busy는 계약 위반 —
+    // 원인을 남기고 프레임 끝에 다시 해제한다.
+    for (usize at = removed.Size(); at > 0; --at) {
+        detail::ScriptClassRecord* const record = removed[at - 1];
+        uint32 revision = 0;
+        if (auto lease = types_->Acquire(record->id); lease) {
+            revision = lease.Value().Revision();
+        }
+
+        shared_[record->shared] = nullptr;
+        const auto unregistered = types_->Unregister(record->token);
+        if (unregistered) {
+            share_->RemoveClass(record->shared);
+        } else {
+            Log::Error(LogScriptReloadClasses,
+                       "Sparks class {Class} was removed by a reload but the type registry still "
+                       "holds it ({Error}); it is unregistered at a later frame end",
+                       record->name.View(), ErrorCodeName(unregistered.Error()));
+        }
+
+        session_.ReleaseInitialValues(record->initial);
+        record->captured = false;
+        usize position = 0;
+        while (classes_[position].Get() != record) {
+            ++position;
+        }
+
+        static_cast<void>(retiredClasses_.TryPushBack(
+            RetiredClass{Move(classes_[position]), revision, !unregistered})); // 예약했다
+        static_cast<void>(classes_.TryRemoveAt(position));
+        for (RegisteredModule& entry : registeredModules_) {
+            if (entry.classEnd > position) {
+                --entry.classEnd;
+            }
+        }
+
+        ++report.removedClasses;
+    }
+
+    for (usize at = 0; at < count; ++at) {
+        detail::ScriptSharedModule* const shared = registeredModules_[at].shared;
+        if (r2[at] != 0 && shared != nullptr) {
+            static_cast<void>(detail::RegistrationSignature(linkedFor[at]->Module(),
+                                                            shared->signature)); // 예약했다
+        }
+    }
+
+    // 캡처를 새 revision으로 다시 만든다(b-D5 4 — 배치가 바뀌었다). 실패는 원인을 남기고 attach가
+    // `$init`을 돌린다.
+    for (detail::ScriptClassRecord* record : fresh) {
+        auto captured =
+            session_.CaptureInitialValues(*record->module, record->classIndex, record->initial);
+        record->captured = captured && captured.Value() == sparks::VmCaptureOutcome::Captured;
+        if (!captured) {
+            Log::Warning(LogScriptReloadClasses,
+                         "Sparks class {Class}: initial values were not captured after the reload "
+                         "({Error}); new objects run its initializer",
+                         record->name.View(), ErrorCodeName(captured.Error()));
+        }
+    }
+
+    // instance 교체(b-D5 5): Busy·할당 실패면 교체 대기다(b-D3 덕에 그동안도 필드가 맞다). 이미
+    // 기다리는 객체는 항목을 하나만 둔다.
+    if (host_.Bound()) {
+        instances_.ForEach([&](const uint64&, InstanceState& state) noexcept {
+            for (usize at = 0; at < fresh.Size(); ++at) {
+                if (state.record != fresh[at]) {
+                    continue;
+                }
+
+                auto replaced = ReplaceObjectRevision(state.object, leases[at]);
+                if (replaced) {
+                    ++report.replacedObjects;
+                    continue;
+                }
+
+                bool waiting = false;
+                for (const PendingReplacement& pending : pendingReplacements_) {
+                    waiting = waiting || pending.object == state.object;
+                }
+
+                if (!waiting) {
+                    static_cast<void>(pendingReplacements_.TryPushBack(
+                        PendingReplacement{state.object, state.record->id})); // 예약했다
+                }
+
+                Log::Warning(LogScriptReloadClasses,
+                             "Sparks object of class {Class} keeps its old type revision until a "
+                             "later frame end ({Error})",
+                             state.record->name.View(), ErrorCodeName(replaced.Error()));
+            }
+        });
+    }
+
+    // 탐침 객체 대조(ProbeDefaults)는 하지 않는다(32.8절 — 탐침은 수집 전까지 instance로 남아 교체
+    // 대기·클래스 삭제 거부를 낳고, 전체 수집은 프레임을 막는다).
+    // 옛 revision lease를 놓아 TypeRegistry가 회수할 수 있게 한다(b-D6).
+    leases.Clear();
+    stage.classes.Clear();
+    // 기록 교체가 모든 새 블록을 instance에 넘겼다 — 남으면 계약 위반이라 원인을 남기고 놓는다.
+    for (const BlockMove& move : blockMoves) {
+        if (move.fresh != nullptr) {
+            Log::Error(LogScriptReloadClasses,
+                       "A Sparks event block made for a reload was not handed to its instance");
+            detail::FreeScriptEventBlock(move.fresh);
+        }
+    }
+
+    report.pendingReplacements = static_cast<uint32>(pendingReplacements_.Size());
+    return Out::Success();
+}
+
+void ScriptRuntime::ReleaseRetiredClasses() noexcept {
+    for (usize at = retiredClasses_.Size(); at > 0; --at) {
+        RetiredClass& retired = retiredClasses_[at - 1];
+        if (retired.unregister) {
+            if (!types_->Unregister(retired.record->token)) {
+                continue;
+            }
+
+            share_->RemoveClass(retired.record->shared);
+            retired.unregister = false;
+        }
+
+        if (types_->HasRevision(retired.record->id, retired.revision)) {
+            continue;
+        }
+
+        static_cast<void>(retiredClasses_.TryRemoveAt(at - 1));
+    }
+}
+
+Result<void> ScriptRuntime::ReplaceObjectRevision(ObjectHandle object,
+                                                  const TypeLease& revision) noexcept {
+    ObjectRegistry& registry = host_.Registry();
+    const ObjectAccessContext& access = host_.Access();
+    ExternalTickDefaults previous;
+    {
+        auto current = registry.AcquireType(access, object);
+        if (!current) {
+            return Result<void>::Failure(current.Error());
+        }
+
+        previous = current.Value().Ops().externalInstance.tickDefaults;
+    }
+
+    if (auto replaced = registry.ReplaceRevision(access, object, revision); !replaced) {
+        return Result<void>::Failure(replaced.Error());
+    }
+
+    if (revisionObserver_ != nullptr) {
+        revisionObserver_(revisionObserverUser_, object, previous);
+    }
+
+    return Result<void>::Success();
+}
+
+void ScriptRuntime::RetryReplacements() noexcept {
+    if (!host_.Bound()) {
+        pendingReplacements_.Clear();
+        return;
+    }
+
+    for (usize at = pendingReplacements_.Size(); at > 0; --at) {
+        const PendingReplacement pending = pendingReplacements_[at - 1];
+        auto lease = types_->Acquire(pending.type);
+        if (lease) {
+            auto replaced = ReplaceObjectRevision(pending.object, lease.Value());
+            if (!replaced && (replaced.Error() == ErrorCode::Busy ||
+                              replaced.Error() == ErrorCode::OutOfMemory)) {
+                continue;
+            }
+
+            // 객체가 없어졌거나(StaleHandle·Destroyed) 이미 새 revision이면(InvalidArgument) 할
+            // 일이 없다. 그 밖은 원인을 남기고 대기에서 뺀다.
+            if (!replaced && replaced.Error() != ErrorCode::StaleHandle &&
+                replaced.Error() != ErrorCode::Destroyed &&
+                replaced.Error() != ErrorCode::InvalidArgument) {
+                Log::Warning(LogScriptReloadClasses,
+                             "Sparks object revision replacement was given up ({Error})",
+                             ErrorCodeName(replaced.Error()));
+            }
+        } else {
+            Log::Warning(LogScriptReloadClasses,
+                         "Sparks object revision replacement was given up: its class is no longer "
+                         "registered ({Error})",
+                         ErrorCodeName(lease.Error()));
+        }
+
+        static_cast<void>(pendingReplacements_.TryRemoveAt(at - 1));
+    }
+}
+
+} // namespace rocks

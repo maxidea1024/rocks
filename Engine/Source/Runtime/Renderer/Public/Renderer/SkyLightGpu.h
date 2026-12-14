@@ -13,6 +13,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/SkyLight.h>
 
 // sky light capture의 그래프 쪽이다(Docs/Design/Renderer 30.2절 RS7a1 — UE 5.8
 // ReflectionEnvironmentRealTimeCapture.cpp). 장면마다 view 그리기 전에: capture CS(하늘·안개·아래
@@ -86,6 +87,11 @@ struct SkyLightCaptureInputs {
     // 복사 CS가 capture cube mip 0을 채운다(대기·안개·노출은 쓰지 않는다). 회전은 도(Z축)다.
     GraphTexture specifiedCubemap{};
     float sourceCubemapAngle = 0.0f;
+    // capture CS가 쓸 capture cube(시간 분할 — 43.5e절 BW4, 이전 프레임에 만든 것)다. null이면
+    // 새로 만든다. 면 [firstFace, firstFace + faceCount)만 찍는다(지정 cube 복사는 늘 여섯 면).
+    GraphTexture captureTarget{};
+    uint32 firstFace = 0;
+    uint32 faceCount = CubeFaceCount;
 };
 
 // capture 결과다: capture cube(원본 + 축소 mip), convolved cube(필터 — 셰이딩이 읽는다),
@@ -133,6 +139,15 @@ ROCKS_RENDERER_API Result<GraphTexture>
 AddSkyCubeFilterPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                        const SkyLightShaders& opened, const SharedConstantBindings& bindings,
                        GraphTexture capture, uint32 size) noexcept;
+
+// convolved cube의 mip [firstMip, firstMip + mipCount), 면 [firstFace, firstFace + faceCount)만
+// capture cube에서 필터한다(시간 분할 — 43.5e절 BW4). 실패: 크기·범위 밖 InvalidArgument(Log
+// Error), 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<void>
+AddSkyCubeFilterRange(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                      const SkyLightShaders& opened, const SharedConstantBindings& bindings,
+                      GraphTexture capture, GraphTexture convolved, uint32 size, uint32 firstMip,
+                      uint32 mipCount, uint32 firstFace, uint32 faceCount) noexcept;
 
 // convolved cube의 mip log₂N − 4에서 irradiance 텍스처를 만든다.
 ROCKS_RENDERER_API Result<GraphTexture>

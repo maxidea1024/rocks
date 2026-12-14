@@ -24,6 +24,8 @@
 
 namespace rocks {
 
+class AiBlackboardBase;
+
 // AI가 조종하는 Controller다(UE AAIController — Docs/Design/EngineRuntime 20.7·39.3절). 기본은
 // PlayerState를 만들지 않는다(파생 생성자에서 wantsPlayerState를 켤 수 있다). 경로 추종
 // 컴포넌트(pathFollowing)를 subobject로 가지고, 판단 컴포넌트(BrainComponent)가 있으면 Possess·
@@ -273,13 +275,12 @@ public:
     // filter의 사본을 둔다(null은 지운다). 오류: OutOfMemory(앞 값 그대로).
     Result<void> SetDefaultNavigationFilter(const NavQueryFilter* filter) noexcept;
 
-    // 이 AI의 blackboard가 otherBlackboard(다른 AI의 BlackboardComponent)와 동기 key를 나눌지다(UE
-    // ShouldSyncBlackboardWith — Docs/Design/AiRuntime 2.5·2.6절, AID10). 기본은 참이다. 팀이
-    // 다르면 나누지 않는 식으로 파생이 덮어쓴다.
-    virtual bool ShouldSyncBlackboardWith(const Component& otherBlackboard) const noexcept {
-        (void)otherBlackboard;
-        return true;
-    }
+    // 이 AI의 blackboard가 otherBlackboard(다른 AI의 blackboard)와 동기 key를 나눌지다(UE
+    // ShouldSyncBlackboardWith — Docs/Design/AiRuntime 2.5·2.6절, AID10). 기본은 UE처럼 자기
+    // blackboard와 상대가 모두 에셋이 있고 서로 관련됐을 때(UE UBlackboardData::IsRelatedTo — 같은
+    // 에셋, 한쪽이 다른 쪽 부모 사슬, 부모끼리 관련)만 참이다. 팀이 다르면 나누지 않는 식으로
+    // 파생이 덮어쓴다.
+    virtual bool ShouldSyncBlackboardWith(const AiBlackboardBase& otherBlackboard) const noexcept;
 
     // --- gameplay task(UE IGameplayTaskOwnerInterface — Docs/Design/AiRuntime 7.6절) ---
 

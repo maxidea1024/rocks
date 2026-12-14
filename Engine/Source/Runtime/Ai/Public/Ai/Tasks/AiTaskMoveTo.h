@@ -56,7 +56,8 @@ public:
     // controller와 요청을 둔다(UE SetUp). request.filter가 있으면 사본을 두고 이동마다 그 사본을
     // 쓴다. 오류: filter 사본 실패(앞 값 그대로).
     Result<void> SetUp(ObjectHandle controller, const AiMoveRequest& request) noexcept;
-    // 연속 추적을 켜고 끈다(UE SetContinuousGoalTracking). Tick task가 되므로 활성화 전에 부른다.
+    // 연속 추적을 켜고 끈다(UE SetContinuousGoalTracking). Tick task가 되므로 활성화 전에 부른다
+    // (활성 중이면 Error 뒤 무시한다).
     void SetContinuousGoalTracking(bool enable) noexcept;
 
     const AiMoveRequest& MoveRequest() const noexcept {

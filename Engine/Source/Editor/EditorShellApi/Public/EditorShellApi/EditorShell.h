@@ -113,6 +113,12 @@ struct EditorShellArgs {
     // 소유하고 RunShell이 끝날 때까지 산다. 셸은 번역 파일 거부를 알림으로 보인다(LZ3f2). 없으면
     // (시험 호스트) 거부는 로그로만 남는다.
     TextService* textService = nullptr;
+    // 호스트가 세운 게임 미리보기 번역 서비스다(Localization 8.4절 LZ3f3 — StartHostTextService의
+    // HostTextServiceRole::GamePreview, 엔진·프로젝트 루트). 호스트가 소유하고 RunShell이 끝날
+    // 때까지 산다. 셸이 Tryout 시작 때 internationalization.preview_culture로 언어를 고르고 세션
+    // 시작·프레임 동안 기본 공급자로 설치한다. 주면 settings도 있어야 한다(아니면
+    // InvalidArguments). 없으면 Tryout 게임 글은 에디터 UI 언어다.
+    TextService* previewTextService = nullptr;
 };
 
 class AssetKindRegistry;

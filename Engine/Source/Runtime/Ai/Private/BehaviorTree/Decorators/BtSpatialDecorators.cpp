@@ -145,18 +145,19 @@ BtDecoratorConeCheck::CreateRuntimeNode(BtBuildContext& context) const noexcept 
         return Created::Failure(described.Error());
     }
 
-    // None 방향은 origin 회전이다(UE End.IsNone()).
-    const BlackboardKey directionKey =
-        coneDirection.selectedKeyName.IsNone() ? InvalidBlackboardKey : direction.SelectedKeyId();
-    return context.MakeNode<BtRuntimeConeCheck>(halfAngle, origin.SelectedKeyId(), directionKey,
-                                                target.SelectedKeyId(), Move(description));
+    // None 방향만 origin 회전이다(UE ConeDirection.IsNone()). 이름이 있는데 풀리지 않으면 실행 때
+    // 거짓이다(UE GetLocationFromEntry 실패).
+    return context.MakeNode<BtRuntimeConeCheck>(
+        halfAngle, origin.SelectedKeyId(), direction.SelectedKeyId(),
+        coneDirection.selectedKeyName.IsNone(), target.SelectedKeyId(), Move(description));
 }
 
 BtRuntimeConeCheck::BtRuntimeConeCheck(const ValueOrBlackboardKeyFloat& halfAngle,
                                        BlackboardKey origin, BlackboardKey direction,
-                                       BlackboardKey observed, String description) noexcept
+                                       bool directionFromOriginRotation, BlackboardKey observed,
+                                       String description) noexcept
     : halfAngle_(halfAngle), origin_(origin), direction_(direction), observed_(observed),
-      description_(Move(description)) {
+      description_(Move(description)), directionFromOriginRotation_(directionFromOriginRotation) {
     notifyBecomeRelevant_ = true;
     notifyTick_ = true;
 }
@@ -179,7 +180,7 @@ bool BtRuntimeConeCheck::Directions(const BehaviorTreeComponent& owner, Vec3d& c
         }
 
         toObserved = (target - origin).NormalizedOr(Vec3d::Zero());
-        if (direction_ == InvalidBlackboardKey) {
+        if (directionFromOriginRotation_) {
             Rotator<double> rotation;
             if (!blackboard.GetRotationFromEntry(origin_, rotation)) {
                 return false;
@@ -190,7 +191,8 @@ bool BtRuntimeConeCheck::Directions(const BehaviorTreeComponent& owner, Vec3d& c
         }
 
         Vec3d end;
-        if (!blackboard.GetLocationFromEntry(direction_, end)) {
+        if (direction_ == InvalidBlackboardKey ||
+            !blackboard.GetLocationFromEntry(direction_, end)) {
             return false;
         }
 
@@ -496,8 +498,9 @@ bool BtRuntimeDoesPathExist::CalculateRawConditionValue(BehaviorTreeComponent& o
             controller.PathFollowingHandle(),
             [](PathFollowingComponent& value) noexcept { return value.AgentProperties(); });
         const NavAgentProperties properties = agent ? agent.Value() : NavAgentProperties{};
-        const NavQueryFilter* filter =
-            overrideFilter_ ? &filter_ : controller.DefaultNavigationFilter();
+        // filter 대상이 없으면 navmesh 기본 filter다(UE GetQueryFilter(None) = null — controller
+        // 기본 filter는 MoveTo 계열만 쓴다).
+        const NavQueryFilter* filter = overrideFilter_ ? &filter_ : nullptr;
         if (queryType == BtPathExistenceQueryType::NavmeshRaycast2D) {
             const NavRaycastResult hit = navigation->Raycast(from, to, properties, filter);
             return hit.result == NavQueryResult::Success && !hit.hit;

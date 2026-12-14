@@ -610,6 +610,7 @@ void AssetBrowserView::CopyReferences() noexcept {
 
 Result<void> AssetBrowserView::OpenContextMenu(Vec2 local, uint64 key, uint32 user) noexcept {
     menuFromTree_ = false;
+    dropMenu_ = false;
     menuKey_ = key;
     menuUser_ = user;
     return contextMenu_->OpenAt(local, user, ui::FocusCause::Pointer);

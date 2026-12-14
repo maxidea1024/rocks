@@ -68,7 +68,8 @@ public:
     Result<void> SetSliderRange(Optional<double> minimum, Optional<double> maximum) noexcept;
     Result<void> SetDelta(double delta) noexcept;
     Result<void> SetFractionalDigits(int32 minimum, int32 maximum) noexcept;
-    // 고정 표시 단위가 저장 단위와 호환되지 않으면 InvalidArgument이고 그대로다.
+    // 설정이 IsNumericUnitOptionsValid가 아니면(고정 표시 단위 비호환, 단위 숨김 규칙 위반)
+    // InvalidArgument이고 그대로다.
     Result<void> SetUnits(const NumericUnitOptions& units) noexcept;
     // 동적 슬라이더 범위를 스핀으로 넘긴다(24.8a절 — 스핀이 없으면 아무것도 하지 않는다).
     void SetDynamicSliderRange(bool maximum, bool minimum) noexcept;

@@ -12,14 +12,18 @@ bool HasDisplayUnit(const NumericUnitOptions& units) noexcept {
 
 } // namespace
 
-bool IsNumericDisplayUnitCompatible(const NumericUnitOptions& units) noexcept {
-    return !units.display || units.display.Value() == NumericUnit::Unspecified ||
-           AreNumericUnitsCompatible(units.underlying, units.display.Value());
+bool IsNumericUnitOptionsValid(const NumericUnitOptions& units) noexcept {
+    const bool noDisplay = !units.display || units.display.Value() == NumericUnit::Unspecified;
+    if (units.hideUnits) {
+        return units.underlying != NumericUnit::Unspecified && noDisplay && !units.bestFit;
+    }
+
+    return noDisplay || AreNumericUnitsCompatible(units.underlying, units.display.Value());
 }
 
 Result<void> FormatNumberWithUnit(double value, const NumericFormatOptions& format,
                                   const NumericUnitOptions& units, String& out) noexcept {
-    if (units.underlying == NumericUnit::Unspecified) {
+    if (units.underlying == NumericUnit::Unspecified || units.hideUnits) {
         return FormatNumber(value, format, out);
     }
 
@@ -55,6 +59,15 @@ Result<double> ParseNumberWithUnit(StringView text, double existing, NumericKind
                                    const NumericUnitOptions& units) noexcept {
     if (units.underlying == NumericUnit::Unspecified) {
         return ParseNumber(text, existing, kind);
+    }
+
+    // 단위를 숨긴 칸은 24.2절 수식(^ % sqrt 포함)을 먼저 받는다 — 단위 없는 칸이 받던 글자를 그대로
+    // 받고, 단위 글자("1m")만 아래 단위 수식으로 간다(Docs/Design/UiToolkit 24.4절).
+    if (units.hideUnits) {
+        auto plain = ParseNumber(text, existing, kind);
+        if (plain) {
+            return plain;
+        }
     }
 
     const NumericUnit defaultUnit =

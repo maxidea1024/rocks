@@ -22,6 +22,11 @@ inline constexpr StringView AssetBrowserAddNewContextMenuName = "AssetBrowser.Ad
 // 트리 행과 자산 보기의 폴더 카드(고른 것이 모두 폴더일 때)가 연다. 묶음은 AssetFolderNew·
 // AssetFolderOptions("Folder Options")·AssetFolderBulk("Bulk Operations") 차례다.
 inline constexpr StringView AssetBrowserFolderContextMenuName = "AssetBrowser.FolderContextMenu";
+// 끌어 놓기 메뉴다(Docs/Design/RocksStrata 36장 STD189 — UE ContentBrowser.DragDropContextMenu).
+// Asset Browser 항목을 폴더에 놓으면 그 자리에 연다. 묶음은 MoveCopy("Move/Copy to {Folder}" —
+// Move Here·Copy Here) 하나다.
+inline constexpr StringView AssetBrowserDragDropContextMenuName =
+    "AssetBrowser.DragDropContextMenu";
 // Reference Viewer 패널 ID다(Docs/Design/RocksStrata 33.14절 4).
 inline constexpr StringView ReferenceViewerPanelId = "ReferenceViewer";
 

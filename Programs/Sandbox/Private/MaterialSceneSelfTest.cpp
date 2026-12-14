@@ -13,6 +13,7 @@
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneShadowCache.h"
+#include "MaterialSceneSkyTimeSlice.h"
 #include "MaterialSceneViewModes.h"
 #include "MaterialSceneViewportTarget.h"
 #include "SceneLaneSelfTest.h"
@@ -6161,10 +6162,11 @@ void RunViewModeScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
-// 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a)다: 수신 벽(정적), 정적 상자 A(spot 근처 — point
-// 영향 밖), Movable 상자 B, 그림자 spot·point를 프레임 다섯으로 그린다(추가, 변경 없음, B 이동, A
-// 이동, 변경 없음). cacheEnabled가 거짓이면 캐시를 끈 렌더러다. 프레임마다 표시 텍스처와 그림자
-// atlas를 읽는다.
+// 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a·43.5d절 BW3b)다: 수신 벽(정적), 정적 상자 A(spot
+// 근처 — point 영향 밖), Movable 상자 B, 그림자 spot·point·directional을 프레임 여덟로 그린다(추가,
+// 변경 없음, B 이동, A 이동, 변경 없음, directional 방향 변경, 변경 없음 둘). cacheEnabled가
+// 거짓이면 캐시(local·CSM)를 끈 렌더러다. 프레임마다 표시 텍스처와 그림자 atlas, view마다 캐시
+// 방식과 상자 A 시전 여부를 읽는다.
 constexpr render::RenderSceneId ShadowCacheSceneId{18, 1, 0};
 const Vec3d ShadowCacheSceneWall(600.0, 0.0, 0.0);
 constexpr double ShadowCacheSceneWallScale = 6.0;
@@ -6179,6 +6181,24 @@ constexpr double ShadowCacheScenePointRadius = 300.0;
 constexpr float ShadowCacheSceneSpotCosOuter = 0.7f;
 constexpr float ShadowCacheSceneSpotInvConeDifference = 10.0f;
 constexpr double ShadowCacheSceneLightLevel = 20.0;
+// directional은 카메라 뒤 위에서 온다(광원 쪽 — UE light direction). 프레임 6에 조금 돌린다.
+const Vec3d ShadowCacheSceneSun(-1.0, 0.3, 0.8);
+const Vec3d ShadowCacheSceneSunTurned(-1.0, 0.4, 0.8);
+constexpr double ShadowCacheSceneSunLevel = 2.0;
+constexpr uint32 ShadowCacheSceneStaticBoxRow = 1;
+constexpr uint32 ShadowCacheSceneSunTurnStep = 5;
+
+// 광원 쪽 방향 toward(정규화 전)의 directional 방향·접선이다(접선 = +Z를 방향에 직교화).
+render::RenderLightTransform ShadowCacheSceneSunTransform(const Vec3d& toward) noexcept {
+    render::RenderLightTransform transform;
+    transform.id = render::RenderLightId{SlotHandle{2, 1}};
+    transform.direction = toward.TryNormalize().Value();
+    transform.tangent = (Vec3d(0.0, 0.0, 1.0) -
+                         transform.direction * Dot(Vec3d(0.0, 0.0, 1.0), transform.direction))
+                            .TryNormalize()
+                            .Value();
+    return transform;
+}
 
 void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
@@ -6202,6 +6222,7 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.maxResolution = TestShadowMaxResolution;
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     desc.shadows.cache.cacheWholeScene = cacheEnabled;
+    desc.shadows.cache.csmCaching = cacheEnabled;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -6274,8 +6295,19 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
     point.attenuationRadius = ShadowCacheScenePointRadius;
     point.cosOuterCone = render::RenderPointLightCosOuterCone;
     point.invCosConeDifference = render::RenderPointLightInvCosConeDifference;
+    const render::RenderLightTransform sunPlaced =
+        ShadowCacheSceneSunTransform(ShadowCacheSceneSun);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = sunPlaced.direction;
+    sun.tangent = sunPlaced.tangent;
+    sun.color = Vec3d(ShadowCacheSceneSunLevel, ShadowCacheSceneSunLevel, ShadowCacheSceneSunLevel);
+    sun.castShadows = true;
     const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, spot},
-                                             {render::RenderLightId{SlotHandle{1, 1}}, point}};
+                                             {render::RenderLightId{SlotHandle{1, 1}}, point},
+                                             {sunPlaced.id, sun}};
+    const render::RenderLightTransform sunTurned =
+        ShadowCacheSceneSunTransform(ShadowCacheSceneSunTurned);
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -6305,7 +6337,10 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, 3);
-            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 2);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 3);
+        } else if (step == ShadowCacheSceneSunTurnStep) {
+            packet.changes.lightTransforms =
+                Span<const render::RenderLightTransform>(&sunTurned, 1);
         } else if (step == 2 || step == 3) {
             const bool movable = step == 2;
             const Vec3d to =
@@ -6345,15 +6380,25 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
                 }
 
                 Check(ok, "scene SC display and shadow atlas export");
-                out.frames[step].kinds.Clear();
-                out.frames[step].modes.Clear();
+                ShadowCacheSceneReadback::Frame& record = out.frames[step];
+                record.kinds.Clear();
+                record.modes.Clear();
+                record.staticBox.Clear();
                 const Span<const render::ShadowCacheMode> modes = gpu.LastFrameShadowCacheModes();
-                const Span<const render::ShadowViewSetup> setups = renderer.Shadows().views.View();
-                for (usize index = 0; ok && index < setups.Size() && index < modes.Size();
+                const render::ShadowFrame& shadows = renderer.Shadows();
+                for (usize index = 0; ok && index < shadows.views.Size() && index < modes.Size();
                      ++index) {
-                    ok = out.frames[step].kinds.TryPushBack(
-                             static_cast<uint8>(setups[index].kind)) &&
-                         out.frames[step].modes.TryPushBack(static_cast<uint8>(modes[index]));
+                    const render::ShadowViewBatches& range = shadows.ranges[index];
+                    bool listed = false;
+                    for (uint32 caster = 0; caster < range.staticCasterCount; ++caster) {
+                        listed = listed ||
+                                 shadows.staticCasters[range.staticCasterOffset + caster].row ==
+                                     ShadowCacheSceneStaticBoxRow;
+                    }
+
+                    ok = record.kinds.TryPushBack(static_cast<uint8>(shadows.views[index].kind)) &&
+                         record.modes.TryPushBack(static_cast<uint8>(modes[index])) &&
+                         record.staticBox.TryPushBack(static_cast<uint8>(listed ? 1 : 0));
                 }
             }
 
@@ -6394,6 +6439,180 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
         }
 
         out.present = step + 1 == ShadowCacheSceneFrames;
+    }
+
+    close();
+}
+
+// 장면 SK(실시간 sky light capture 시간 분할 — 43.5e절 BW4)다: 대기와 대기 광원(해 — 장면 E의
+// 일곱째 프레임 광원)이 있는 실시간 capture sky만 있는 장면을 그린다(메시 없음 — sky 자원만 본다).
+// sliced가 거짓이면 시간 분할을 끈 렌더러다. 프레임 1에 해를 돌린다. 프레임마다 렌더러의 ready
+// cube와 irradiance를 읽는다.
+constexpr render::RenderSceneId SkyTimeSliceSceneId{19, 1, 0};
+constexpr uint32 SkyTimeSliceSceneResolution = 32;
+constexpr uint32 SkyTimeSliceSceneSunTurnFrame = 1;
+const Vec3d SkyTimeSliceSceneSunTurned(1.0, -0.35, 0.45);
+
+void RunSkyTimeSliceScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          bool sliced, Array<render::RenderHandle>& removals,
+                          SkyTimeSliceSceneReadback& out) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 16;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.skyLightTimeSlice.enabled = sliced;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene SK renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderLightAdd lights[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, SceneEAtmosphereLight()}};
+    render::RenderLightTransform turned;
+    turned.id = lights[0].id;
+    turned.direction = SkyTimeSliceSceneSunTurned.TryNormalize().Value();
+    turned.tangent =
+        (Vec3d(0.0, 0.0, 1.0) - turned.direction * Dot(Vec3d(0.0, 0.0, 1.0), turned.direction))
+            .TryNormalize()
+            .Value();
+    render::RenderSkyLightDesc sky;
+    sky.present = true;
+    sky.color = Vec3d(1.0, 1.0, 1.0);
+    sky.capturePosition = Vec3d(CameraX, 0.0, 0.0);
+    sky.realTimeCapture = true;
+    sky.cubemapResolution = SkyTimeSliceSceneResolution;
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    out.frames.Clear();
+    for (uint32 step = 0; step < SkyTimeSliceSceneFrames; ++step) {
+        if (!out.frames.TryPushBack(SkyTimeSliceSceneReadback::Frame(allocator))) {
+            Check(false, "scene SK reserves its frame readbacks");
+            close();
+            return;
+        }
+    }
+
+    for (uint32 step = 0; step < SkyTimeSliceSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = SkyTimeSliceSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 1);
+            packet.changes.skyAtmosphereChanged = true;
+            packet.changes.skyAtmosphere = SceneEAtmosphere();
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = sky;
+        } else if (step == SkyTimeSliceSceneSunTurnFrame) {
+            packet.changes.lightTransforms = Span<const render::RenderLightTransform>(&turned, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, SkyTimeSliceSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, SkyTimeSliceSceneId, outputs,
+                                    frameRetired)
+                     .IsOk();
+            Check(ok, "scene SK applies, uploads and adds the scene passes");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene SK graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene SK frame");
+        if (ok) {
+            const render::RendererGpu::SkyLightHandles skyHandles =
+                gpu.LatestSkyLight(SkyTimeSliceSceneId);
+            auto skyCube = handles.Texture(skyHandles.cube);
+            auto skyIrradiance = handles.Texture(skyHandles.irradiance);
+            SkyTimeSliceSceneReadback::Frame& record = out.frames[step];
+            ok = skyCube && skyIrradiance && skyHandles.size == SkyTimeSliceSceneResolution;
+            usize cubeBytes = 0;
+            const uint32 mips = render::SkyLightCubeMipCount(SkyTimeSliceSceneResolution);
+            for (uint32 mip = 0; mip < mips; ++mip) {
+                cubeBytes += usize{render::CubeFaceCount} * (SkyTimeSliceSceneResolution >> mip) *
+                             (SkyTimeSliceSceneResolution >> mip) * 4 * sizeof(uint16);
+            }
+
+            ok = ok && record.cube.TryResize(cubeBytes) &&
+                 record.irradiance.TryResize(render::SkyIrradianceElementCount * 4 * sizeof(float));
+            usize offset = 0;
+            for (uint32 mip = 0; ok && mip < mips; ++mip) {
+                const usize bytes = usize{render::CubeFaceCount} *
+                                    (SkyTimeSliceSceneResolution >> mip) *
+                                    (SkyTimeSliceSceneResolution >> mip) * 4 * sizeof(uint16);
+                ok = device
+                         .ReadTexture(skyCube.Value(), mip, 0,
+                                      Span<uint8>(record.cube.Data() + offset, bytes))
+                         .IsOk();
+                offset += bytes;
+            }
+
+            ok = ok &&
+                 device.ReadTexture(skyIrradiance.Value(), 0, 0, record.irradiance.View()).IsOk();
+            Check(ok, "scene SK sky cube and irradiance read back");
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+
+        out.present = step + 1 == SkyTimeSliceSceneFrames;
     }
 
     close();
@@ -14042,6 +14261,22 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckShadowCacheScene(cachedRun, uncachedRun, &Check);
+            }
+
+            // 장면 SK(실시간 sky light capture 시간 분할 — 43.5e절 BW4): 한 바퀴 뒤 시간 분할
+            // cube가 한 프레임 capture와 같다.
+            if (testContent) {
+                SkyTimeSliceSceneReadback slicedRun(allocator);
+                SkyTimeSliceSceneReadback wholeRun(allocator);
+                SkyTimeSliceSceneReadback* const skyRuns[] = {&slicedRun, &wholeRun};
+                for (SkyTimeSliceSceneReadback* skyRun : skyRuns) {
+                    RunSkyTimeSliceScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content,
+                                         skyRun == &slicedRun, removals, *skyRun);
+                }
+
+                CheckSkyTimeSliceScene(slicedRun, wholeRun, &Check);
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).

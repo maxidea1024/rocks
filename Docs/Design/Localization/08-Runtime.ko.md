@@ -93,6 +93,7 @@ public:
   inline constexpr StringView LocalizationContentPath = "Content/Localization";
 
   struct HostTextServiceDesc {
+      HostTextServiceRole role = HostTextServiceRole::Ui;  // GamePreview는 8.4절 — 고르기·따르기 없음
       StringView engineDir;              // 엔진 디렉터리(Projects FindEngineDirectory) — 비면 Warning, 엔진 번역 없음
       StringView projectDir;             // 프로젝트 디렉터리(비면 엔진만)
       Span<const StringView> arguments;  // 호스트 명령줄(--culture=)
@@ -100,8 +101,8 @@ public:
       bool useOsLanguages = true;        // 사람 없는 실행(self-test·snapshot)은 거짓
   };
 
-  // 루트(엔진, 그다음 프로젝트의 LocalizationContentPath)로 TextService를 만들고
-  // ApplyStartupCulture로 처음 언어를 고른다. 오류는 Create·ApplyStartupCulture의 것이고 Error
+  // 루트(엔진, 그다음 프로젝트의 LocalizationContentPath)로 TextService를 만들고 Ui 역할이면
+  // ApplyStartupCulture로 처음 언어를 고른다(GamePreview는 원문 그대로). 오류는 Create·ApplyStartupCulture의 것이고 Error
   // 로그를 남긴다(호스트는 시작 실패로 끝낸다).
   Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& desc) noexcept;
   ```
@@ -179,6 +180,13 @@ public:
 - 어느 서비스로 풀지는 **창 단위**로 정한다(9.3절): 각 창(`UiWindow`)이 자기 TextService를 가리키고, 기본은 Application의 것(에디터 UI용)이다. Tryout 창과 게임 뷰포트의 게임 UI 하위 트리는 게임용을 가리킨다. 같은 창 안에 두 언어가 섞여야 하는 경우(에디터 창 안의 게임 뷰포트)는 하위 트리 단위로 덮어쓴다.
 - 미리보기 언어가 원문 언어가 아니어도 인스펙터의 Text 편집은 원문이다(6.4절 원문 편집 잠금).
 - 출시 게임은 게임용 하나만 있다.
+- **구현(LZ3f3)**:
+  - 설정: `internationalization.preview_culture`는 EditorFramework가 `RegisterSettings`로 등록하는 사용자 설정 CVar다(에디터 전용이라 TextCatalog가 아니라 셸 모듈이 등록한다. 기본 빈 값 = 원문). 콘솔 이름 영역 `internationalization`은 두 모듈 중 먼저 등록한 쪽이 더한다.
+  - 서비스: 호스트(Strata)가 `StartHostTextService`에 `role = HostTextServiceRole::GamePreview`로 만든다. 루트는 엔진과 프로젝트 Localization 폴더(에디터 UI용은 엔진만 — 위 "호스트 연결"), 원문 언어로 시작하고 처음 언어 고르기(명령줄·설정·OS)와 `internationalization.culture` 따르기는 하지 않는다. 개발 빌드는 에디터 UI용과 같이 번역 파일을 감시해 설정 sync 지점에서 다시 게시한다. 만들 수 없으면 에디터 UI용과 같은 종료 코드다. 셸에는 `EditorShellArgs::previewTextService`로 넘긴다(그 값을 주면 `settings`도 있어야 한다 — 아니면 RunShell이 InvalidArguments).
+  - Tryout 시작: 셸이 세션을 시작하기 전에 설정 값을 읽어 게임용 서비스 언어를 고른다(`ApplyPreviewCulture`). 빈 값이면 원문 언어다. 값이 있으면 `SetCulture` 하고, 쓸 수 없으면(태그 문법·표에 없음·폴더 없음·catalog 문제) Warning "The preview culture '{Culture}' could not be used ({Error}); the source language is used" 뒤 원문 언어다(원문 언어는 catalog를 읽지 않고 원문 문맥을 써서 catalog 문제로는 실패하지 않는다. 그래도 실패하면 — 할당 실패 — Error와 그 오류로 시작 실패 알림). 고른 언어는 Info "Tryout previews the culture '{Culture}'"다. 세션 중 설정을 바꾸면 다음 Tryout부터 따른다(UE도 PIE 시작 때 미리보기 언어를 정한다).
+  - 게임 문맥: 세션 시작(BeginPlay)과 세션 프레임(Step) 동안 셸이 게임용 서비스를 기본 공급자로 설치한다(`TextContextProviderScope` — 끝나면 에디터 UI용으로 돌아간다). 게임 코드가 `DefaultTextContextProvider`로 푸는 글은 미리보기 언어이고, 셸 UI는 그 범위 밖에서 그리므로 에디터 UI 언어다. 게임용 서비스가 없으면(시험 호스트) 지금 기본 공급자로 걸어 바뀌는 것이 없다. 범위는 시작 요청이나 세션이 있는 셸 프레임에만 열고(세션 없는 프레임의 pending 결과 적용은 범위 밖), 셸 종료 때 세션을 끝내는 Step(EndPlay)도 범위 안이다. 엔진 묶음 내리기(`ShutdownEngineGroup` — 모듈 Shutdown)는 세션 뒤라 범위 밖이다.
+  - 셸 쪽 글: 셸 창 집합(`UiWindowSet::SetTextContextProvider`)과 프로젝트 Browse 대화상자(`ShellProjectSwitch::SetTextContextProvider`)는 `EditorShellArgs::textService`를 직접 가리킨다 — Tryout 프레임 안에서 중첩 셸 프레임이 그려도 에디터 UI 언어다. 번역 파일 거부 알림(8.3절 "화면 알림")은 두 서비스 모두에 붙는다(프로젝트 번역 파일은 게임용 서비스만 읽는다). 두 서비스가 같은 언어로 같은 엔진 파일을 거부하면 알림이 둘이다.
+  - 남은 것: Tryout 창·게임 뷰포트의 게임 UI 하위 트리가 게임용 서비스를 가리키는 것(창·하위 트리 단위 공급자)은 그 화면이 생기는 ST10e 때 한다. 미리보기 언어를 고르는 에디터 UI(UE 툴바의 미리보기 언어 메뉴)는 LZ5 에디터 미리보기 언어 때 한다.
 
 ### 8.5 pseudo 언어
 

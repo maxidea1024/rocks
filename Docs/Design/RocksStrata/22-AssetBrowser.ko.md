@@ -196,7 +196,7 @@ ST8a5c — 끌어 옮기기(AssetBrowser 비공개):
 - 썸네일은 ST8b(SP-RN4), 임포트·재임포트는 ST8c, 에셋 선택기·종류별 동작·참조 찾기는 ST8d.
 - 조작 직전 `Pump`로도 아직 오지 않은 외부 변경(이벤트 지연)은 서비스 자체 검사(디스크 점유 확인)에 맡긴다. 다른 프로세스가 막 만든 참조자는 삭제 확인 목록에 없을 수 있다.
 - 감시 `Start`는 마운트마다 `RebuildMount`라 `Initialize`의 열거·Stat을 한 번 더 한다(바뀌지 않은 파일은 Open이 쓴 캐시로 다시 읽지 않는다). 지금 색인을 지문 원천으로 쓰는 감시 시작(디스크 캐시 없이)은 큰 프로젝트에서 열기 시간을 재고 정한다(ST8a2 리뷰 권장 5).
-- Filters 메뉴는 색인에 있는 형식(과 켜 둔 형식)만 보인다(UE는 등록된 형식 범주 전부 — 종류별 동작 등록 ST8d 때 범주 메뉴로). 이력은 폴더만 되돌린다(UE `FHistoryData`는 선택도 되돌린다 — ST8a5 뒤 후속). 끌어 놓기는 이동만이다(UE는 Copy Here·Move Here·Advanced Copy 메뉴를 묻는다 — 다른 폴더로 복제는 후속).
+- Filters 메뉴는 색인에 있는 형식(과 켜 둔 형식)만 보인다(UE는 등록된 형식 범주 전부 — 종류별 동작 등록 ST8d 때 범주 메뉴로). 이력은 폴더만 되돌린다(UE `FHistoryData`는 선택도 되돌린다 — ST8a5 뒤 후속). 끌어 놓기는 36장 STD189(PA1d)부터 UE처럼 Move Here·Copy Here 메뉴를 묻는다(Advanced Copy Here는 PA1f).
 - 닫은 뒤 서비스가 실패하는 `/Engine` 엔진 잠금 `Busy`는 세션이 미리 볼 수 없다(잠금을 잡아야 안다) — 보고 `closedPackage`로만 알린다.
 - 확장 lease는 `ShellExtensions` 항목이 쥔다. 실행 중 기능 모듈 내리기를 더하면 패널 내용 Element(띄운 창에 남을 수 있다)도 lease 사본을 쥐어야 한다(ST8a3 리뷰 — 지금은 모듈을 셸이 끝난 뒤에만 내린다).
 - 의존 방향: EditorShellApi `EditorShell::Extensions()`가 EditorFramework 형식(`ShellExtensions`)을 앞 선언으로 돌려준다(STD46 — 기능 모듈은 두 모듈에 모두 의존한다). 확장 등록 면을 EditorShellApi 쪽 인터페이스로 옮길지는 두 번째 기능 모듈 때 정한다.

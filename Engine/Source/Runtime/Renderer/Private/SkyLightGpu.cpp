@@ -320,11 +320,12 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
                                        const SkyLightCaptureInputs& inputs) noexcept {
     if (inputs.bindings == nullptr || inputs.size < MinSkyLightCubemapResolution ||
         inputs.size > MaxSkyLightCubemapResolution || (inputs.size & (inputs.size - 1)) != 0 ||
-        !(inputs.exposure > 0.0f)) {
+        !(inputs.exposure > 0.0f) || inputs.faceCount == 0 ||
+        inputs.firstFace + inputs.faceCount > CubeFaceCount) {
         Log::Error(LogRenderer,
-                   "Renderer sky light capture inputs are invalid (bindings, cube size {Size} or "
-                   "exposure); the sky light is not captured",
-                   inputs.size);
+                   "Renderer sky light capture inputs are invalid (bindings, cube size {Size}, "
+                   "exposure or faces {First}+{Count}); the sky light is not captured",
+                   inputs.size, inputs.firstFace, inputs.faceCount);
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -333,7 +334,9 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
         return Result<GraphTexture>::Failure(pipeline.Error());
     }
 
-    auto capture = CreateSkyCaptureCube(graph, inputs.size);
+    auto capture = inputs.captureTarget.IsNull()
+                       ? CreateSkyCaptureCube(graph, inputs.size)
+                       : Result<GraphTexture>::Success(inputs.captureTarget);
     if (!capture) {
         return capture;
     }
@@ -379,8 +382,9 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
                                 inputs.fog ? 1.0f : 0.0f, inputs.atmosphere ? 1.0f : 0.0f};
     record.constants.lowerHemisphere = {inputs.lowerHemisphere.x, inputs.lowerHemisphere.y,
                                         inputs.lowerHemisphere.z, inputs.lowerHemisphere.w};
+    record.constants.target = {0u, inputs.firstFace, 0u, 0u};
     record.groups = GroupCountFor(inputs.size, inputs.size, SkyLightGroupSide, SkyLightGroupSide);
-    record.groups.z = CubeFaceCount;
+    record.groups.z = inputs.faceCount;
     if (auto added = AddSkyLightPass(graph, opened, SkyCaptureIndex, pipeline.Value(), accesses,
                                      parameters, record, SkyCapturePassName);
         !added) {
@@ -537,20 +541,55 @@ Result<GraphTexture> AddSkyCubeFilterPasses(RenderGraph& graph, PipelineCache& c
     }
 
     const graphics::TextureDesc desc = SkyLightConvolvedCubeDesc(size);
-    const uint32 mipCount = desc.mipLevels;
     auto convolved = graph.CreateTexture(desc, "SkyLightConvolvedCube");
-    auto source = graph.CreateTextureView(capture, graphics::TextureViewDesc{});
-    if (!convolved || !source) {
-        return SkyGraphFailure<GraphTexture>("filter",
-                                             !convolved ? convolved.Error() : source.Error());
+    if (!convolved) {
+        return SkyGraphFailure<GraphTexture>("filter", convolved.Error());
     }
 
-    for (uint32 mip = 0; mip < mipCount; ++mip) {
-        auto write = SkyCubeWriteView(graph, convolved.Value(), mip);
+    if (auto filtered =
+            AddSkyCubeFilterRange(graph, cache, shaders, opened, bindings, capture,
+                                  convolved.Value(), size, 0, desc.mipLevels, 0, CubeFaceCount);
+        !filtered) {
+        return Result<GraphTexture>::Failure(filtered.Error());
+    }
+
+    return convolved;
+}
+
+Result<void> AddSkyCubeFilterRange(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                   const SkyLightShaders& opened,
+                                   const SharedConstantBindings& bindings, GraphTexture capture,
+                                   GraphTexture convolved, uint32 size, uint32 firstMip,
+                                   uint32 mipCount, uint32 firstFace, uint32 faceCount) noexcept {
+    if (!ValidSkyCubeSize(size, "filter")) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 cubeMips = SkyLightCubeMipCount(size);
+    if (mipCount == 0 || firstMip + mipCount > cubeMips || faceCount == 0 ||
+        firstFace + faceCount > CubeFaceCount) {
+        Log::Error(LogRenderer,
+                   "Renderer sky light filter range is invalid (mips {FirstMip}+{MipCount} of "
+                   "{CubeMips}, faces {FirstFace}+{FaceCount}); the sky light is not filtered",
+                   firstMip, mipCount, cubeMips, firstFace, faceCount);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto pipeline = SkyLightPipeline(cache, shaders, opened, SkyFilterIndex, "filter");
+    if (!pipeline) {
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    auto source = graph.CreateTextureView(capture, graphics::TextureViewDesc{});
+    if (!source) {
+        return SkyGraphFailure<void>("filter", source.Error());
+    }
+
+    for (uint32 mip = firstMip; mip < firstMip + mipCount; ++mip) {
+        auto write = SkyCubeWriteView(graph, convolved, mip);
         SkyLightParameters* parameters = graph.AllocateParameters<SkyLightParameters>();
         if (!write || parameters == nullptr) {
-            return SkyGraphFailure<GraphTexture>("filter",
-                                                 !write ? write.Error() : ErrorCode::OutOfMemory);
+            return SkyGraphFailure<void>("filter", !write ? write.Error() : ErrorCode::OutOfMemory);
         }
 
         parameters->cubeSource.view = source.Value();
@@ -562,17 +601,18 @@ Result<GraphTexture> AddSkyCubeFilterPasses(RenderGraph& graph, PipelineCache& c
         const uint32 mipSize = size >> mip;
         SkyLightRecord record(bindings);
         record.what = "filter";
-        record.constants.mip = {mip, mipCount, mipSize, 0u};
+        record.constants.mip = {mip, cubeMips, mipSize, 0u};
+        record.constants.target = {0u, firstFace, 0u, 0u};
         record.groups = GroupCountFor(mipSize, mipSize, SkyLightGroupSide, SkyLightGroupSide);
-        record.groups.z = CubeFaceCount;
+        record.groups.z = faceCount;
         if (auto added = AddSkyLightPass(graph, opened, SkyFilterIndex, pipeline.Value(), accesses,
                                          parameters, record, SkyFilterPassName);
             !added) {
-            return Result<GraphTexture>::Failure(added.Error());
+            return added;
         }
     }
 
-    return convolved;
+    return Result<void>::Success();
 }
 
 Result<GraphTexture> AddSkyIrradiancePass(RenderGraph& graph, PipelineCache& cache,

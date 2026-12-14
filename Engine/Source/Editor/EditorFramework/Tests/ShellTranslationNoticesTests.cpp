@@ -1,16 +1,13 @@
 #include "../Private/Shell/ShellTranslationNotices.h"
+#include "ShellLocalizationTestSupport.h"
 
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <Core/Text/StringBuilder.h>
 #include <Localization/TextContext.h>
-#include <Platform/Atomics.h>
-#include <Platform/Clock.h>
 #include <Platform/Fatal.h>
-#include <Platform/File.h>
 #include <TestSupport/Test.h>
 #include <TextCatalog/TextService.h>
 
@@ -24,6 +21,7 @@ namespace shell_translation_notices_tests_file {
 
 using namespace rocks;
 using namespace rocks::editor;
+using namespace rocks::editor::localizationtest;
 
 namespace {
 
@@ -55,57 +53,6 @@ TextCatalogDiagnostic MakeTranslationRejection(uint32 line, uint32 column,
     diagnostic.usedPreviousContent = usedPrevious;
     return diagnostic;
 }
-
-// 작업 폴더 아래 시험 전용 Localization 루트다(소멸 때 지운다). 이름은 실행·시험마다 다르다.
-struct TranslationNoticeRoot {
-    TranslationNoticeRoot() noexcept {
-        static uint32 counter = 0;
-        FixedStringBuilder text{Span<char>(root)};
-        (void)text.TryAppendFormat(
-            "rocks-shell-translation-{}-{}", platform::MonotonicNanoseconds(),
-            platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&counter, 1u));
-        length = text.ByteCount();
-        created = static_cast<bool>(platform::PhysicalFileSystem().MakeDirectory(root, length));
-    }
-
-    ~TranslationNoticeRoot() noexcept {
-        (void)platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), root, length);
-    }
-
-    StringView View() const noexcept {
-        return StringView(root, length);
-    }
-
-    bool MakeFolder(StringView relative) const noexcept {
-        char path[256]{};
-        FixedStringBuilder builder{Span<char>(path)};
-        return builder.TryAppendFormat("{}/{}", View(), relative) &&
-               static_cast<bool>(
-                   platform::PhysicalFileSystem().MakeDirectory(path, builder.ByteCount()));
-    }
-
-    bool Write(StringView relative, StringView bytes) const noexcept {
-        char path[256]{};
-        FixedStringBuilder builder{Span<char>(path)};
-        if (!builder.TryAppendFormat("{}/{}", View(), relative)) {
-            return false;
-        }
-
-        platform::File file;
-        if (!file.Open(platform::PhysicalFileSystem(), path, builder.ByteCount(),
-                       platform::FileOpenMode::CreateAlways)) {
-            return false;
-        }
-
-        const platform::FileTransfer written = file.WriteAll(bytes.Data(), bytes.ByteCount());
-        return static_cast<bool>(written.status) && written.bytes == bytes.ByteCount() &&
-               static_cast<bool>(file.Close());
-    }
-
-    char root[160]{};
-    usize length = 0;
-    bool created = false;
-};
 
 // 셸 목록 없이 버린 번역 알림 Warning을 센다(EditorNotifications::Add의 NotReady 로그).
 class DroppedTranslationNoticeSink final : public RuntimeLogSink {
@@ -182,7 +129,7 @@ TEST(ShellTranslationNotices_AttachListensUntilDestroyed) {
 // 붙일 때 이미 난 거부(처음 언어 고르기 — 이전 내용 없음)를 알리고, 붙은 뒤의 거부도 알린다. 셸
 // 목록이 없어 알림 서비스가 버린 Warning으로 센다.
 TEST(ShellTranslationNotices_AttachAnnouncesEarlierAndLaterRejections) {
-    TranslationNoticeRoot folder;
+    ShellLocalizationRoot folder;
     REQUIRE(folder.created);
     REQUIRE(folder.MakeFolder(TranslationNoticeKoreanFolder));
     REQUIRE(folder.Write(TranslationNoticeKoreanFile, TranslationNoticeBrokenFile));

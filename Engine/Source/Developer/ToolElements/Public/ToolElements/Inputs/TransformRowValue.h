@@ -37,7 +37,8 @@ struct TransformRowOptions {
     bool colorAxisLabels = true;
     // 끌기 스핀이다(대상이 여럿이면 끈다 — UE 528·573·653행).
     bool allowSpin = true;
-    // 위치 단위(cm) 표시다(UE bDisplayUnitsOnComponentTransforms 기본 false). 회전 °는 늘 보인다.
+    // 위치 단위(cm) 기호 표시다(UE bDisplayUnitsOnComponentTransforms 기본 false). 꺼도 "1m"
+    // 입력은 받는다(24.4절 단위 숨김 — UE는 받지 않는다). 회전 °는 늘 보인다.
     bool displayLocationUnits = false;
     // 값 칸이 받은 폭을 채운다(디테일 격자 — 다른 행의 값 칸과 오른쪽 끝을 맞춘다, Rocks
     // 개선 35.11). 끄면 UE처럼 성분 125 × 3 고정이다(TransformInputBox).

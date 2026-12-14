@@ -212,6 +212,11 @@ constexpr StringView LateTickService =
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
+// reload revision의 원문 크기 상한이다(Program보다 넉넉하다).
+constexpr usize ProgramBytes = 8192;
+// Beta의 Tick hook 머리다(Program에 한 번 나온다 — reload revision이 이 자리를 바꾼다).
+constexpr StringView BetaTickHead = "    on Tick() {\n";
+
 // 타입·컴파일·session과 World 한 벌이다(package의 `services`가 만들 service를 정한다). 소멸은 소유
 // 순서(계약)를 따른다: Shutdown → EndWorld → World 소멸 → session → 타입.
 struct Fixture {
@@ -384,6 +389,28 @@ struct Fixture {
 
 } // namespace
 
+// Program에서 Beta의 Tick hook 머리를 head로 바꾼 원문을 text에 만들어 빌드한다.
+const sparks::BytecodeModule* BuildRevision(Fixture& fixture, Compiled& compiled,
+                                            StringBuilderBase& text, StringView head) noexcept {
+    const usize at = Program.Find(BetaTickHead, StringComparison::CaseSensitive);
+    if (at == StringView::NotFound) {
+        static_cast<void>(FailWith("revision", "Beta Tick hook"));
+        return nullptr;
+    }
+
+    const usize rest = at + BetaTickHead.ByteCount();
+    text.Append(Program.SliceBytes(0, at));
+    text.Append(head);
+    text.Append(Program.SliceBytes(rest, Program.ByteCount() - rest));
+    const sparks::BytecodeModule* module =
+        compiled.Build(fixture.schema.View(), text.View(), "Main.spark", Manifest, TwoServices);
+    if (module == nullptr) {
+        static_cast<void>(FailWith("compile", compiled.FirstDiagnostic()));
+    }
+
+    return module;
+}
+
 // 수명 순서(f2b-D3·D5·D6·D7): Initialize가 manifest 순으로 만들어 Awake·Enable을, BeginPlay가
 // Start를, 프레임이 Tick(frame delta)·FixedTick(고정 스텝마다)을, EndPlay가 Disable → Destroy를
 // 부른다. 끝난 뒤 목록·문맥 배열이 비고 붙은 instance가 없다.
@@ -533,6 +560,61 @@ TEST(ScriptWorldServices_LateTickRefused) {
     ScriptRuntime& runtime = *fixture.session.Runtime();
     CHECK(runtime.Session().AttachedCount() == 0);
     CHECK(runtime.Session().Faults().Size() == 0);
+}
+
+// R2 reload(ScriptRuntime 28장 32.9절 b2-D5): service 클래스의 hook이 바뀌면 subsystem이 캐시한
+// 함수표·hook 비트를 새 revision에서 다시 읽는다 — 새로 선언한 FixedTick이 돌고 옛 revision은
+// 회수된다. service가 받지 않는 LateTick을 선언한 revision은 Error 로그 뒤 그것만 무시한다(Tick은
+// 없어졌다).
+TEST(ScriptWorldServices_ReloadRefreshesHooks) {
+    Logs logs;
+    // reload한 모듈은 session(Fixture)보다 오래 산다(정리 hook이 그 revision을 돌린다).
+    SystemAllocator buildAllocator;
+    Compiled fixedBuild(buildAllocator);
+    StringBuilder<ProgramBytes> fixedText(buildAllocator);
+    Compiled lateBuild(buildAllocator);
+    StringBuilder<ProgramBytes> lateText(buildAllocator);
+    Fixture fixture(TwoServices);
+    REQUIRE(fixture.prepared);
+    const sparks::BytecodeModule* fixed =
+        BuildRevision(fixture, fixedBuild, fixedText,
+                      "    on FixedTick() {\n        Ticks = Ticks + 1000;\n    }\n\n"
+                      "    on Tick() {\n");
+    const sparks::BytecodeModule* late =
+        BuildRevision(fixture, lateBuild, lateText, "    on LateTick() {\n");
+    REQUIRE(fixed != nullptr && late != nullptr);
+    REQUIRE(fixture.Make());
+    REQUIRE(fixture.world->Initialize());
+    REQUIRE(fixture.world->BeginPlay());
+    const ObjectHandle beta = fixture.Service().Service(1);
+    REQUIRE(fixture.Tick());
+
+    const sparks::BytecodeModule* const fixedProgram[] = {fixed};
+    REQUIRE(fixture.session.RequestReload(fixedProgram, sparks::VmReloadExecutions::Cancel));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.session.LastReload().report.typeRevisions == 1);
+    CHECK(fixture.session.LastReload().report.replacedObjects == 1);
+    CHECK(fixture.TypeOf(beta) == BetaType);
+    CHECK(fixture.types.Stats().retiredTypes == 0);
+    auto before = fixture.ReadInt(beta, BetaTicksId);
+    REQUIRE(before);
+    REQUIRE(fixture.Tick());
+    auto after = fixture.ReadInt(beta, BetaTicksId);
+    REQUIRE(after);
+    const int64 added = after.Value() - before.Value();
+    CHECK(added >= 1001 && added % 1000 == 1);
+
+    const sparks::BytecodeModule* const lateProgram[] = {late};
+    REQUIRE(fixture.session.RequestReload(lateProgram, sparks::VmReloadExecutions::Cancel));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(logs.Contains("which a WorldService does not support yet; they are ignored"));
+    auto stopped = fixture.ReadInt(beta, BetaTicksId);
+    REQUIRE(stopped);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(beta, BetaTicksId, stopped.Value()));
+    CHECK(fixture.types.Stats().retiredTypes == 0);
 }
 
 } // namespace script_world_service_tests_file

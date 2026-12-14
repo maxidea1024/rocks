@@ -455,10 +455,11 @@ protected:
     // Docs/Design/AiRuntime 4.10절).
     void SendMoveFinishedMessage(World& world, AiRequestId finished,
                                  const PathFollowingResult& result) noexcept;
-    // 이동 권한이 있는지다(UE HasMovementAuthority — 네트워크 단계 전에는 늘 참, ERD86).
-    bool HasMovementAuthority() const noexcept {
-        return true;
-    }
+    // 이동 권한이 있는지다(UE HasMovementAuthority — PathFollowingComponent.h:372): 이동 연결이
+    // 없거나(죽은 연결 포함) 연결된 이동이 경로 추종을 멈출 수 있다(CanStopPathFollowing — 캐릭터
+    // 이동은 떨어지는 중 거짓). 권한이 없으면 도착·구간·막힘 판정과 멈출 때 속도 지우기를 하지
+    // 않는다.
+    bool HasMovementAuthority() const noexcept;
 
     // 다음 요청 id를 지금 요청으로 한다(UE StoreRequestId — 컴포넌트마다 1부터, ERD128).
     AiRequestId StoreRequestId() noexcept;

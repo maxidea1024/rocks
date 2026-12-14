@@ -258,7 +258,8 @@ public:
     bool SetWatchedPathEnd(NavPathWatchId id, const Vec3d& end) noexcept override;
 
     // 고른 agent navmesh의 생성 설정 heuristicScale이다(6.4절 — NavigationSystem 접점).
-    Result<double> HeuristicScale(const NavAgentProperties& agent = {}) noexcept override;
+    Result<double> HeuristicScale(const NavAgentProperties& agent = {},
+                                  const NavQueryFilter* filter = nullptr) noexcept override;
 
     // 관찰 중인 경로 수다(끝났지만 사건을 부르는 중인 관찰 포함).
     usize WatchedPathCount() const noexcept;

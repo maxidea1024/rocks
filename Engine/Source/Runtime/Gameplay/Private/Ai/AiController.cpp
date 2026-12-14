@@ -282,6 +282,20 @@ Result<void> AiController::SetBrain(ObjectHandle brain) noexcept {
     return Result<void>::Success();
 }
 
+bool AiController::ShouldSyncBlackboardWith(
+    const AiBlackboardBase& otherBlackboard) const noexcept {
+    // UE AAIController::ShouldSyncBlackboardWith(AIC:1153): 두 에셋이 관련됐을 때만.
+    if (blackboard_.IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    auto related =
+        GetWorld().With<AiBlackboardBase>(blackboard_, [&](AiBlackboardBase& mine) noexcept {
+            return mine.IsBlackboardRelatedTo(otherBlackboard);
+        });
+    return related && related.Value();
+}
+
 // --- perception(Docs/Design/AiRuntime 9.6절) ---
 
 void AiController::SetPerceptionComponent(ObjectHandle component) noexcept {
@@ -946,7 +960,8 @@ bool AiController::BuildPathfindingQuery(const AiMoveRequest& request, const Vec
         if (request.costLimitFactor == NumericLimits<double>::Max()) {
             out.costLimit = UnlimitedNavPathCost;
         } else {
-            auto scale = navigation->HeuristicScale(MoveAgentProperties());
+            // UE NavFilter->GetHeuristicScale: 요청 filter의 가장 낮은 이동 비용을 곱한 배율.
+            auto scale = navigation->HeuristicScale(MoveAgentProperties(), request.filter);
             if (scale) {
                 const double estimate = scale.Value() * Distance(start, goal);
                 out.costLimit = math::Clamp(request.costLimitFactor * estimate,

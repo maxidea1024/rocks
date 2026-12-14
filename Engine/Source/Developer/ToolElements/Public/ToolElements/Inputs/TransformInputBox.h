@@ -23,6 +23,8 @@ struct TransformInputOptions {
     bool showScale = true;
     // 대상이 여럿이면 스핀을 끈다(UE 528·573·653행). 첫 상태다 — 실행 중에는 SetMultipleTargets.
     bool multipleTargets = false;
+    // 위치 단위(cm) 기호 표시다(UE bDisplayUnitsOnComponentTransforms 기본 false). 꺼도 "1m"
+    // 입력은 받는다(Docs/Design/UiToolkit 24.4절 단위 숨김 — UE는 받지 않는다).
     bool displayLocationUnits = false;
 };
 
