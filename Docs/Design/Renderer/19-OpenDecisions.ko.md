@@ -19,7 +19,7 @@
 | RN9 | GPU Scene 저장 형태 | (가) 권장: 모든 backend typed buffer(float4) 하나의 경로. MR4로 재검토. 재검토 조건에 typed buffer 원소 상한을 더한다(개정 8): 대상 기기의 `texelBufferElements`가 최소 보장 65536이면 인스턴스 약 5,000이 상한이므로(RenderBase 10.5절·결정 R16) 2D 텍스처 대체 등 저장 형태를 다시 연다(19.2절 측정). (나) 데스크톱 structured + GLES typed 두 경로 | RS0 전 |
 | RN10 | point 그림자 | (가) 권장: atlas 6면 개별 그리기(모든 backend). viewport index 출력 한 번 그리기는 능력 확장 후속(셰이더 시스템 7.2절 7항, 개정 8에서 layer를 viewport로 바로잡음). (나) cube 텍스처 + layer 출력 필수(GLES 불가) | RS3 전 |
 | RN11 | 모듈·이름 | 2절 이름과 3.2절 배치(`RenderData`·`RendererShaders`·`Renderer` 셋). 대안: `RendererShaders`를 두지 않고 쿠커가 `Renderer`를 링크(Host 쿠커에 장치 모듈 의존이 생긴다) | 문서 확정 |
-| RN12 | Forward+ 보조 출력 배치 | 8.4절 roughness 자리(두 번째 `R8Unorm` 타깃 또는 법선 octahedral + roughness 한 타깃). 권장안은 RS10 측정 뒤 | RS10 전 |
+| RN12 | Forward+ 보조 출력 배치 | **닫음(개정 280 — 34.2절): 두지 않는다.** UE 데스크톱 forward는 screen-space 반사·contact shadow가 없고 SSAO는 깊이에서 법선을 만든다 | RS10 전 |
 | RN13 | 단계당 SRV 상한 대응(7.4절) | **개정 3(2026-11-18 사용자 결정): 형식별 상한.** 셰이더 원문은 모든 형식에 하나로 유지하고 자원 합치기(grid 버퍼 하나·shadow atlas 하나·atlas 묶기)로 렌더러 자원을 16 안에 둔다. 단계당 SRV 상한은 형식 정의가 정한다(D3D12·Vulkan·Metal 넓게, GLES·D3D11 SM5 16). 머티리얼 텍스처 상한은 (pass, 퍼뮤테이션, 형식)별 `형식 상한 − 렌더러 합계`이고, 모바일 형식에서 넘는 머티리얼은 그 형식 쿠킹의 명시 오류다(RQ22). 넓은 형식이 16장을 넘으려면 공유 샘플러가 필요하다(RQ23). 개정 2의 확정안은 (가) 모든 형식 `16 − 렌더러 합계`였다. 그 밖의 선택지: (나) 16-SRV 형식용 pass 셰이더 타입을 따로 둠(셰이더 타입 수 증가), (다) bindless를 앞당김 | RS1 전 |
 
 **결정(2026-11-18, 사용자 "결정사항들은 권장안대로 하면됨").** RN1–RN11·RN13은 각 행의 권장안으로 확정한다. RN12는 권장안이 정해지지 않은 항목이라 RS10에서 정한다. RN5는 머티리얼 시스템과의 교차 검증에서 번호표 코드 위치를 정했다(개정 3).

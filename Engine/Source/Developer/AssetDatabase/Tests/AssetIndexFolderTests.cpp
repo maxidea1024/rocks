@@ -10,7 +10,7 @@
 // 검색은 Content 아래 디렉터리(빈 것 포함, 이름 규칙 위반 빼고)를 두 마운트에서 기록한다. 하위
 // 트리·지운 이름·이름 바꾸기·한 파일 Refresh·RebuildMount·MarkRootLost가 폴더를 새 검색과 같게
 // 맞춘다. AddFolder는 디스크에 만들고 조상까지 기록하며 Revision을 올리고, 규칙 위반·이미 있음을
-// 거부한다.
+// 거부한다. RemoveFolder는 빈 폴더 하나를 디스크·기록에서 지운다(하위 폴더·남은 파일은 거부).
 using namespace rocks;
 
 namespace asset_index_folder_tests_file {
@@ -256,6 +256,73 @@ TEST(AssetIndex_AddFolder) {
     // 실패는 Revision을 올리지 않는다.
     const uint64 settled = index.Revision();
     CHECK(errorOf("/Game/Props") == ErrorCode::AlreadyExists);
+    CHECK(index.Revision() == settled);
+}
+
+// 빈 폴더 지우기(RocksStrata 36장 36.3절 11): 디스크와 기록에서 지우고 Revision이 오른다. 하위 폴더
+// 기록·에셋이 아닌 파일은 AlreadyExists(기록은 남는다), 기록 없음 NotFound, 마운트 뿌리·규칙 위반
+// InvalidArgument, 디스크에 이미 없으면 기록만 뺀다.
+TEST(AssetIndex_RemoveFolder) {
+    SystemAllocator allocator;
+    TempProject project("index-remove-folder");
+    REQUIRE(project.made);
+    REQUIRE(MakeContentDirectory(allocator, project, "Props/Rocks"));
+    REQUIRE(MakeContentDirectory(allocator, project, "Prop"));
+    REQUIRE(MakeContentDirectory(allocator, project, "Gone"));
+    REQUIRE(WriteContentFile(allocator, project, "Junk/notes.txt", Span<const uint8>(JunkBytes)));
+    ProjectLayout layout(allocator);
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
+    AssetIndex index(allocator, layout);
+    platform::FileSystem& files = platform::PhysicalFileSystem();
+    REQUIRE(index.Rebuild(files, PackageReadOptions{}));
+    REQUIRE(
+        FoldersAre(allocator, index, AssetMount::Game,
+                   {"/Game/Gone", "/Game/Junk", "/Game/Prop", "/Game/Props", "/Game/Props/Rocks"}));
+    const auto errorOf = [&](StringView path) noexcept {
+        auto removed = index.RemoveFolder(files, path);
+        return removed ? ErrorCode::None : removed.Error();
+    };
+
+    // 이름 접두만 같은 형제(Prop — Props가 하위 폴더를 가졌다)는 아래가 아니다.
+    REQUIRE(index.RemoveFolder(files, "/Game/Prop"));
+    CHECK(!DirectoryOnDisk(allocator, project.Root(), "Prop") &&
+          DirectoryOnDisk(allocator, project.Root(), "Props/Rocks"));
+
+    // 하위 폴더 기록이 있으면 지우지 않는다. 깊은 것부터 지우면 된다(대소문자만 다른 이름도 같은
+    // 키이고, removedPath는 기록의 이름이다).
+    uint64 settled = index.Revision();
+    CHECK(errorOf("/Game/Props") == ErrorCode::AlreadyExists);
+    CHECK(index.Revision() == settled && DirectoryOnDisk(allocator, project.Root(), "Props"));
+    String removedPath(allocator);
+    REQUIRE(index.RemoveFolder(files, "/game/props/ROCKS", &removedPath));
+    CHECK(removedPath.View() == "/Game/Props/Rocks");
+    CHECK(index.Revision() == settled + 1);
+    CHECK(!DirectoryOnDisk(allocator, project.Root(), "Props/Rocks"));
+    REQUIRE(index.RemoveFolder(files, "/Game/Props"));
+    CHECK(!DirectoryOnDisk(allocator, project.Root(), "Props"));
+    CHECK(FoldersAre(allocator, index, AssetMount::Game, {"/Game/Gone", "/Game/Junk"}));
+    CHECK(MatchesFreshScan(allocator, layout, index));
+
+    // 에셋이 아닌 파일이 남은 폴더는 디스크·기록 모두 남는다.
+    settled = index.Revision();
+    CHECK(errorOf("/Game/Junk") == ErrorCode::AlreadyExists);
+    CHECK(index.Revision() == settled && DirectoryOnDisk(allocator, project.Root(), "Junk"));
+    CHECK(FoldersAre(allocator, index, AssetMount::Game, {"/Game/Gone", "/Game/Junk"}));
+
+    // 디스크에서 먼저 사라진 폴더는 기록만 뺀다.
+    REQUIRE(DeleteUnder(allocator, project.Root(), "Gone"));
+    REQUIRE(index.RemoveFolder(files, "/Game/Gone"));
+    CHECK(FoldersAre(allocator, index, AssetMount::Game, {"/Game/Junk"}));
+    CHECK(MatchesFreshScan(allocator, layout, index));
+
+    // 기록 없음, 마운트 뿌리, 규칙 위반, 배치에 없는 마운트. 실패는 Revision을 올리지 않는다.
+    settled = index.Revision();
+    CHECK(errorOf("/Game/Gone") == ErrorCode::NotFound);
+    CHECK(errorOf("/Game/Never") == ErrorCode::NotFound);
+    CHECK(errorOf("/Game") == ErrorCode::InvalidArgument);
+    CHECK(errorOf("/Game/Bad Name") == ErrorCode::InvalidArgument);
+    CHECK(errorOf("/Engine/Tools") == ErrorCode::InvalidArgument);
+    CHECK(errorOf("") == ErrorCode::InvalidArgument);
     CHECK(index.Revision() == settled);
 }
 

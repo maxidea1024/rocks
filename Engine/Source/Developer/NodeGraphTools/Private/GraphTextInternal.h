@@ -6,9 +6,9 @@
 // 텍스트 codec의 내부 공용 정의다(GraphRecordText.cpp·GraphTextWrite.cpp·GraphTextRead.cpp).
 namespace rocks::nodegraph::text_detail {
 
-// 형식 이름·버전이다(9.4절).
-inline constexpr char FragmentFormat[] = "rocks.graph-fragment";
-inline constexpr char DocumentFormat[] = "rocks.graph-document";
+// 형식 이름·버전이다(9.4절 — 이름은 공개 상수).
+inline constexpr const char* FragmentFormat = GraphFragmentFormatName;
+inline constexpr const char* DocumentFormat = GraphDocumentFormatName;
 inline constexpr uint32 TextFormatVersion = 1;
 
 // Guid 표기(36자 소문자)의 길이다.

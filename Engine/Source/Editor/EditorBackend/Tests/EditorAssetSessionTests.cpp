@@ -6,6 +6,7 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
+#include <EditorBackend/AssetEditing/AssetOperationHistory.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
@@ -56,6 +57,8 @@ constexpr uint64 PebbleOneId = 2971;
 constexpr uint64 StoneId = 2972;
 constexpr uint64 StoneOneId = 2973;
 constexpr uint64 EngineProbeId = 2974;
+// 폴더 지우기 시험의 저장하지 않은 새 패키지 id다.
+constexpr uint64 PendingPackageId = 2975;
 
 template <class T>
 ErrorCode ErrorOf(const Result<T>& result) noexcept {
@@ -655,6 +658,105 @@ TEST(EditorAssetSession_AddFolder) {
     CHECK(ErrorOf(session.AddFolder("/Game")) == ErrorCode::InvalidArgument);
     session.Close();
     CHECK(ErrorOf(session.AddFolder("/Game/Later")) == ErrorCode::InvalidArgument);
+}
+
+// 폴더 지우기(36장 36.3절 11): 빈 폴더 하나를 지우고 RemoveFolder 단계를 남긴다. undo는 다시
+// 만들고 redo는 다시 지운다. 묶음 안에서 에셋 삭제 뒤 폴더를 지우면 기록 하나이고 undo가 폴더와
+// 에셋을 되살린다. 다시 하기 때 기록이 이미 없으면 성공이다. 아래에 에셋·하위 폴더·에셋이 아닌
+// 파일·저장하지 않은 새 패키지가 있으면 AlreadyExists, 기록 없음
+// NotFound, 규칙 위반 InvalidPath 진단, 닫힌 세션 InvalidArgument다.
+TEST(EditorAssetSession_DeleteFolderUndoRedo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-remove-folder", "session-remove-folder-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    const editor::AssetOperationHistory& history = session.History();
+    AssetOperationReport report(env.allocator);
+    REQUIRE(session.AddFolder("/Game/Box/Inner"));
+    REQUIRE(session.Move("/Game/Leaf", "/Game/Box/Leaf", report));
+    const usize undoBefore = history.UndoCount();
+
+    // 하위 폴더 기록·에셋이 있으면 지우지 않는다.
+    CHECK(ErrorOf(session.RemoveFolder("/Game/Box", report)) == ErrorCode::AlreadyExists);
+    CHECK(history.UndoCount() == undoBefore && DirectoryExists(scene.ContentPath("Box").View()));
+
+    // 빈 폴더 → undo(다시 만듦) → redo(다시 지움).
+    REQUIRE(session.RemoveFolder("/game/box/inner", report));
+    CHECK(report.recorded && report.path.View() == "/Game/Box/Inner");
+    CHECK(!DirectoryExists(scene.ContentPath("Box/Inner").View()));
+    const editor::AssetOperationRecord* top = history.PeekUndo();
+    REQUIRE(top != nullptr && top->steps.Size() == 1);
+    CHECK(top->steps[0].kind == editor::AssetOperationKind::RemoveFolder &&
+          top->steps[0].before.View() == "/Game/Box/Inner" && top->steps[0].after.IsEmpty() &&
+          top->steps[0].id.IsNull() && top->steps[0].trashFile.IsEmpty());
+    REQUIRE(session.Undo(report));
+    CHECK(DirectoryExists(scene.ContentPath("Box/Inner").View()));
+    REQUIRE(session.Redo(report));
+    CHECK(!DirectoryExists(scene.ContentPath("Box/Inner").View()));
+
+    // 다시 하기 때 기록이 이미 없으면(밖에서 지워 감시가 뺀 것과 같다) 목표가 이뤄져 성공이다.
+    REQUIRE(session.Undo(report));
+    REQUIRE(
+        session.Service().Index().RemoveFolder(platform::PhysicalFileSystem(), "/Game/Box/Inner"));
+    REQUIRE(session.Redo(report));
+    CHECK(!history.CanRedo() && !report.droppedStep);
+
+    // 하위 폴더 없이 에셋만 든 폴더는 남는다(색인 항목 검사).
+    CHECK(ErrorOf(session.RemoveFolder("/Game/Box", report)) == ErrorCode::AlreadyExists);
+    CHECK(DirectoryExists(scene.ContentPath("Box").View()) &&
+          scene.Entry("/Game/Box/Leaf") != nullptr);
+
+    // 묶음: 에셋 삭제 뒤 폴더 지우기 → 기록 하나 → undo가 폴더·에셋을 되살린다 → redo.
+    {
+        auto group = session.BeginGroup();
+        REQUIRE(group);
+        REQUIRE(session.Delete("/Game/Box/Leaf", AssetDeleteMode::Normal, report));
+        REQUIRE(session.RemoveFolder("/Game/Box", report));
+    }
+
+    CHECK(!DirectoryExists(scene.ContentPath("Box").View()));
+    top = history.PeekUndo();
+    REQUIRE(top != nullptr && top->steps.Size() == 2);
+    CHECK(top->steps[0].kind == editor::AssetOperationKind::Delete &&
+          top->steps[1].kind == editor::AssetOperationKind::RemoveFolder &&
+          top->steps[1].before.View() == "/Game/Box");
+    REQUIRE(session.Undo(report));
+    CHECK(DirectoryExists(scene.ContentPath("Box").View()) &&
+          scene.Entry("/Game/Box/Leaf") != nullptr);
+    REQUIRE(session.Redo(report));
+    CHECK(!DirectoryExists(scene.ContentPath("Box").View()) &&
+          scene.Entry("/Game/Box/Leaf") == nullptr);
+
+    // 에셋이 아닌 파일이 남은 폴더는 남는다(기록 없음).
+    const uint8 notes[] = {'n', 'o', 't', 'e'};
+    REQUIRE(session.AddFolder("/Game/Notes"));
+    REQUIRE(WriteContentFile(env.allocator, scene.project, "Notes/readme.txt",
+                             Span<const uint8>(notes)));
+    const usize undoNotes = history.UndoCount();
+    CHECK(ErrorOf(session.RemoveFolder("/Game/Notes", report)) == ErrorCode::AlreadyExists);
+    CHECK(history.UndoCount() == undoNotes && DirectoryExists(scene.ContentPath("Notes").View()));
+
+    // 색인에 없는 열린 패키지(저장하지 않은 새 패키지)가 든 폴더도 남는다.
+    REQUIRE(session.AddFolder("/Game/Pending"));
+    auto fresh = ParseLogicalPath(env.allocator, "/Game/Pending/Fresh");
+    REQUIRE(fresh);
+    REQUIRE(session.Packages().Create(fresh.Value(), GeneratedType<EditableAsset>::Id(),
+                                      FixedId(PendingPackageId)));
+    CHECK(ErrorOf(session.RemoveFolder("/Game/Pending", report)) == ErrorCode::AlreadyExists &&
+          report.id == FixedId(PendingPackageId));
+    CHECK(DirectoryExists(scene.ContentPath("Pending").View()));
+
+    // 기록 없음, 마운트 뿌리, 규칙 위반(진단), 닫힌 세션.
+    CHECK(ErrorOf(session.RemoveFolder("/Game/Never", report)) == ErrorCode::NotFound);
+    CHECK(ErrorOf(session.RemoveFolder("/Game", report)) == ErrorCode::InvalidArgument);
+    CHECK(ErrorOf(session.RemoveFolder("/Game/Bad Name", report)) == ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::InvalidPath);
+    session.Close();
+    CHECK(ErrorOf(session.RemoveFolder("/Game/Notes", report)) == ErrorCode::InvalidArgument);
 }
 
 } // namespace editor_asset_session_tests_file

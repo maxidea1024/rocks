@@ -54,6 +54,9 @@ constexpr uint64 PackageContextHigh = 0x53505250ull;
 constexpr uint64 CratePrefab = 1;
 constexpr uint64 BrokenPrefab = 2;
 constexpr uint32 BodyBulkId = 1;
+// 손으로 쓴 쿠킹 패키지의 쿠킹 키 표지다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1 — 구성
+// 칸과 EditorOnly 노드가 없는 평범한 prefab은 평탄화해도 같은 본문이라 쿠킹 칸은 키만 둔다).
+constexpr uint8 CookedRevisionMark = 0x43;
 // Tick·Settle 한 쌍을 되풀이하는 상한이다(로드·재개는 몇 번 안에 끝난다 — 시간 기다림이 아니다).
 constexpr uint32 MaxRounds = 8;
 // 스크립트가 넘기는 위치다(Maker의 `at`).
@@ -235,6 +238,7 @@ struct Scene {
         prefab->objectCount = description.objectCount;
         prefab->contentRevision =
             ComputePrefabContentRevision(encoded.bytes.View(), encoded.nodeInfo.View());
+        prefab->cookedRevision.bytes[0] = CookedRevisionMark;
         if (!prefab->nodeInfo.TryAppend(encoded.nodeInfo.View()) ||
             !prefab->bodyTypes.TryAppend(description.types.View()) ||
             !prefab->bodySubobjects.TryAppend(description.subobjects.View())) {

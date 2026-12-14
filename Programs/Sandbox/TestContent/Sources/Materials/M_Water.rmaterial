@@ -1,0 +1,220 @@
+// Renderer RS9d3a self-test material (Docs/Design/Renderer 32.13): SingleLayerWater, opaque, base color (0.1, 0.2, 0.3), roughness 0.1, opacity (coverage over water) 0.2, scattering (0.002, 0.004, 0.005), absorption (0.005, 0.002, 0.001), phase g 0.3, color scale behind water (0.8, 0.9, 1.0).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-09d0-0003-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-09d0-0003-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-09d0-0003-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-09d0-0003-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "SingleLayerWater"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0003-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.1,
+                  "g": 0.2,
+                  "b": 0.3,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0003-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.1
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0003-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.2
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0003-000000000006",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.002,
+                  "g": 0.004,
+                  "b": 0.005,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0003-000000000007",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.005,
+                  "g": 0.002,
+                  "b": 0.001,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0003-000000000008",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.3
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0003-000000000009",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.8,
+                  "g": 0.9,
+                  "b": 1.0,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-09d0-0003-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0003-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0003-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0003-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0003-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0003-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0003-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0003-000000000002",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0003-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0003-000000000002",
+              "WaterScatteringCoefficients"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0003-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0003-000000000002",
+              "WaterAbsorptionCoefficients"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0003-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0003-000000000002",
+              "WaterPhaseG"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0003-000000000009",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0003-000000000002",
+              "ColorScaleBehindWater"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

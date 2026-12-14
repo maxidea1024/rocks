@@ -491,6 +491,61 @@ void RunMultipleTargets(Bench& bench) noexcept {
     }
 }
 
+// dual-source 블렌드(Renderer 32.12절 RS9d1)다: clear (0.4, 0.8, 0.2, 1) 위에 원본 0 = (0.25,
+// 0.125, 0, 0)·원본 1 = (0.5, 0.25, 1, 0.5)를 색 (One, Source1Color)·알파 (One, Source1Alpha)로
+// 그리면 (0.45, 0.325, 0.2, 0.5)다. 형식이 dual-source가 아니면(GLES31_ANDROID) 셰이더를 쿠킹하지
+// 않고, 장치 기능이 없으면 파이프라인이 Unsupported다.
+void RunDualSourceBlend(Bench& bench) noexcept {
+    Device& device = bench.device;
+    if (!shaders::Has(shaders::CommandDualSourcePS)) {
+        printf("  [NOT RUN] %s commands: dual-source blend (shader not cooked for this format)\n",
+               backendName);
+        return;
+    }
+
+    Check(device.Caps().features.dualSourceBlend,
+          "a dual-source format runs on a device with DeviceFeatures::dualSourceBlend");
+    auto target = bench.Texture(PixelFormat::RGBA8Unorm, TextureUsage::RenderTarget);
+    PipelineDesc desc;
+    desc.blend[0].enable = true;
+    desc.blend[0].sourceColor = BlendFactor::One;
+    desc.blend[0].destinationColor = BlendFactor::Source1Color;
+    desc.blend[0].sourceAlpha = BlendFactor::One;
+    desc.blend[0].destinationAlpha = BlendFactor::Source1Alpha;
+    auto pipeline = bench.Pipeline(desc, shaders::FullScreenVS, shaders::CommandDualSourcePS);
+    Check(target.IsOk() && pipeline.IsOk(), "dual-source blend target and pipeline");
+    if (!pipeline) {
+        PrintLastError(device);
+    }
+
+    if (target && pipeline) {
+        PassDesc pass;
+        pass.colorCount = 1;
+        pass.colors[0].texture = target.Value();
+        pass.colors[0].clear = {0.4f, 0.8f, 0.2f, 1.0f};
+        auto frame = device.BeginPass(pass);
+        if (frame) {
+            frame.Value()->SetPipeline(pipeline.Value());
+            frame.Value()->Draw(3);
+        }
+
+        Check(frame && device.EndFrame(), "dual-source blend pass records and submits");
+        const bool read = bench.Read(target.Value());
+        const usize center = (static_cast<usize>(4) * TargetSize + 4) * PixelBytes;
+        const bool alpha = read && Near(bench.pixels[center + 3], 128);
+        Check(read && bench.PixelIs(4, 4, {115, 83, 51, 128}) && alpha,
+              "dual-source blend adds source 0 to source 1 times the target");
+    }
+
+    if (pipeline) {
+        device.Retire(pipeline.Value());
+    }
+
+    if (target) {
+        device.Retire(target.Value());
+    }
+}
+
 // 깊이 비교·쓰기, 스텐실 연산·기준 값, 알파 블렌드, scissor 조합과 읽기 전용 깊이 attachment다.
 void RunDepthStencil(Bench& bench) noexcept {
     Device& device = bench.device;
@@ -1161,6 +1216,7 @@ uint32 RunCommandChecks(const char* name, Device& device, Allocator& allocator) 
     RunComputeWrites(bench);
     RunIndirect(bench);
     RunMultipleTargets(bench);
+    RunDualSourceBlend(bench);
     RunDepthStencil(bench);
     RunTopologyAndViewport(bench);
     RunCopies(bench);

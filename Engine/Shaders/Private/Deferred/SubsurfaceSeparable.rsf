@@ -6,6 +6,7 @@
 // extent다. viewport 밖 픽셀은 쓰지 않는다. CPU 짝은 Renderer/SubsurfaceSeparable.h다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Generated/RendererShaders/SubsurfaceSeparableConstants.rsh"
 #include "/Engine/Generated/RendererShaders/SubsurfaceSeparableParameters.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
@@ -43,8 +44,7 @@ int2 SubsurfaceSceneTexel(float2 uv) {
 // 장면 texel의 선형 깊이다(UE ConvertFromDeviceZ).
 float SubsurfaceLinearDepth(int2 texel) {
     const float deviceZ = sceneDepth.Load(int3(texel, 0));
-    return deviceZ * invDeviceZToWorldZTransform.x + invDeviceZToWorldZTransform.y +
-           1.0 / (deviceZ * invDeviceZToWorldZTransform.z - invDeviceZToWorldZTransform.w);
+    return ConvertFromDeviceZ(deviceZ);
 }
 
 bool SubsurfaceIsProfileTexel(int2 texel) {

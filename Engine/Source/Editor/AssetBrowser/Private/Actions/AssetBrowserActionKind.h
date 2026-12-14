@@ -16,7 +16,9 @@ enum class AssetBrowserActionKind : uint8 {
     Import,
     Reimport,
     // 빈 폴더 만들기(33.12절 4 — "New Folder").
-    CreateFolder
+    CreateFolder,
+    // 폴더와 그 안 에셋·하위 폴더 지우기(36장 36.3절 12 — 폴더 메뉴 Delete).
+    DeleteFolder
 };
 
 } // namespace rocks::editor

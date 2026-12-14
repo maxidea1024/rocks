@@ -1,0 +1,1025 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/OrderedSet.h>
+#include <Core/Delegate.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
+#include <Core/Text/String.h>
+#include <GraphView/GraphCanvasClipboard.h>
+#include <GraphView/GraphCanvasStyle.h>
+#include <GraphView/GraphContextMenuContext.h>
+#include <GraphView/GraphGrid.h>
+#include <GraphView/GraphHit.h>
+#include <GraphView/GraphNodeStyle.h>
+#include <GraphView/GraphPinValueSink.h>
+#include <GraphView/GraphPinVisibility.h>
+#include <GraphView/GraphPreviewWire.h>
+#include <GraphView/GraphViewModel.h>
+#include <GraphView/GraphViewStates.h>
+#include <GraphView/GraphViewTransform.h>
+#include <GraphView/GraphVisualRegistry.h>
+#include <GraphView/GraphWireCurve.h>
+#include <GraphView/GraphWireLook.h>
+#include <Localization/Text.h>
+#include <NodeGraph/GraphConnectCheck.h>
+#include <NodeGraph/GraphDiagnostic.h>
+#include <NodeGraphTools/GraphActions.h>
+#include <NodeGraphTools/GraphArrange.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Application/Platform.h>
+
+namespace rocks::ui {
+
+class MenuAnchor;
+class MenuBuilder;
+class MenuPanel;
+class TextShaper;
+
+} // namespace rocks::ui
+
+namespace rocks::nodegraph {
+
+struct GraphFragment;
+
+} // namespace rocks::nodegraph
+
+namespace rocks::editor {
+
+class GraphActionMenu;
+struct GraphNodeContent;
+class GraphNodeElement;
+class GraphNodeLayer;
+class GraphOverlayLayer;
+struct GraphPointerModifiers;
+class GraphWireLayer;
+
+// 그래프 캔버스다(Docs/Design/NodeGraph 11.4절 NG5a — UE SNodePanel·SGraphPanel의 배경·이동·확대).
+// 모델(GraphViewModel)의 그래프 하나를 보인다: 배경 채움과 격자(패널 좌표 — GD-V5·GD-V6), 오른쪽
+// 버튼 끌기 pan(capture·커서 잠금 — GD-V4), 휠 확대(커서 점 고정, Ctrl로 1:1 위 — GD-V3), 전체
+// 보기. 그래프를 바꾸면 그래프별 보기 상태(GraphViewStates)를 저장하고 꺼낸다(처음이면 크기가
+// 정해진 뒤 전체 보기). 지금 그래프가 문서에서 사라지면 부모 또는 주 그래프로 돌아간다.
+//
+// 오른쪽 버튼을 움직임 문턱(PointerDragThreshold, 창 px) 안에서 떼면 문맥 메뉴 요청이다 — 처리기
+// (SetOnContextMenu)가 있으면 처리기, 없으면 핀 위면 핀 문맥 메뉴, 노드 위면 노드 문맥 메뉴
+// (NG5e2b — OpenPinContextMenu·OpenNodeContextMenu), 빈 곳·연결선 위면 노드 생성
+// 메뉴(OpenActionMenu — NG5e)를 연다. 끈 뒤 떼면 커서를 누른 그래프 점의 지금 자리(패널 안으로
+// 자름)에 둔다(UE SoftwareCursorPosition).
+//
+// 노드(NG5b): 지금 그래프의 노드마다 GraphNodeElement를 노드 층에 둔다(GD-V17). 통지 콜백은 바뀐
+// 노드만 모으고 다음 배치에서 읽기 한 번으로 그 노드만 다시 채운다(GD15 — 처음·그래프 전환·Reload·
+// 등록표 변경·Set* 호출은 전부 다시 만든다). 적중은 위에 그린 노드부터 핀 위젯 상자(MediumDetail
+// 이상) → 노드 상자 → 연결선(노드 밖에서만) → 없음이다(HitTestGraph).
+//
+// 연결선(NG5b2): 지금 그래프의 간선마다 연결선 표 한 줄을 노드 층 아래 연결선 층에 둔다(GD-V17).
+// 끝점은 배치에서 노드 측정 상자로 정하고(패널 좌표 — GD-V6), 모양(색·두께)은 끝 노드를 채울 때
+// 정한다. hover 핀(연결 있음)이나 hover 연결선이 있으면 닿은 선을 강조하고 나머지를 흐린다(GD-V15).
+//
+// 선택과 왼쪽 버튼 몸짓(NG5c): 선택 집합(노드 id, 선택한 순서 — 문서·undo 밖, GD-V20)을 쥔다.
+// 노드를 누르면 클릭(움직임 문턱 안에서 떼기 — Shift 더하기·Ctrl 반전·없음 하나만) 또는 노드
+// drag(격자 16 맞춤, 모델 bracket 하나 — undo 하나, Esc 취소), 빈 곳·연결선을 누르면 클릭(선택
+// 비움) 또는 marquee(Ctrl 반전·Shift 더하기·Alt 빼기·없음 바꾸기 — 겹친 노드)다. 끄는 동안
+// 가장자리에서 보기가 따라간다. 선택 노드는 위에 그리고 주황 테두리를 그린다. 키(초점이 있을 때):
+// Home·방향키·Esc는 캔버스 키, 편집 명령(Delete·Ctrl+A·복사·붙여넣기·undo 등)은 SetCommands의 범위
+// 명령 목록이다(NG5f1).
+//
+// 편집 명령(NG5f1 — Docs/Design/NodeGraph 11.4.8절 GD-V61–GD-V70): 셸 Generic 셋으로 범위 명령
+// 목록을 만들고(SetCommands — UE SGraphEditorImpl GraphEditorCommands), 조각 JSON
+// 클립보드(SetClipboard)로 Copy·Cut·Paste·Duplicate를 한다. 붙이는 자리는 마지막 포인터 이동의
+// 그래프 점이다(PastePoint).
+//
+// 연결 drag(NG5d1): 핀을 누르면(수식키 없음·편집 가능) 그 핀에서 바로 연결 drag다. 미리보기 선이
+// 커서를 따르고, 커서 아래 핀을 대상으로 판정(NodeGraph CheckConnection)해 피드백
+// 상자(아이콘·문구)를 커서 옆에 띄우며, 이을 수 없는 핀을 흐리게 그린다. 대상 핀에 놓으면 Execute
+// 하나(Create Pin Link)로 잇고, 핀 밖에 놓으면 drop 처리기(SetOnConnectionDrop)를, 처리기가 없으면
+// 끈 핀으로 노드 생성 메뉴(NG5e)를 부른다. Esc·capture 상실·모델 닫힘은 버린다(문서는 끌기 전
+// 그대로 — 옮기기는 누를 때 끊은 것을 되돌린다).
+//
+// 수식키(NG5d2): Alt 핀은 그 핀의 연결을 모두 끊고(Break Pin Links), Ctrl 핀은 연결을 끊어 건너편
+// 핀들에서 끌며(옮기기 — bracket, 놓으면 undo 하나, 취소하면 원래대로), Shift 핀은 끊지 않고
+// 건너편 핀들에서 끈다(복사). Alt 연결선은 그 연결을 끊고(Break Pin Link), Ctrl 연결선은 커서에
+// 가까운 끝을 떼어 다른 끝 핀에서 끈다(옮기기).
+//
+// 핀 값(NG5e2 — Docs/Design/NodeGraph 11.4.7절 GD-V51–GD-V57): 노드 안 값 편집기의 반영을 받아
+// 도메인 schema로 명령을 만들고(BuildPinValueCommands) Execute 하나로 보낸다(제목은 kind별 "Change
+// … Pin Value"). 색은 실시간 bracket 하나다. Encode 거부는 Info 로그·편집기 사유, 모델 거부는
+// Warning이고 편집기는 모델 값으로 되돌린다. 저장 값을 읽지 못한 핀은 (노드, 핀)마다 Warning 한
+// 번이다. 키 초점이 캔버스 안 하위 요소(값 편집기)이면 캔버스 키를 받지 않는다(편집기 안 Delete·
+// Ctrl+A는 캔버스 명령이 아니다).
+//
+// 수명: 모델 구독을 쥐고, 소멸·SetModel에서 뗀다. 소유 스레드 전용이다.
+//
+// 사용 예:
+//   auto canvas = SharedPtr<GraphCanvas>::TryMake(allocator, allocator, shaper);
+//   (void)canvas.Value()->SetModel(model);
+//   canvas.Value()->SetOnViewChanged(GraphCanvas::ViewChangedHandler::CreateLambda(
+//       [](const GraphViewTransform& view) noexcept { UpdateZoomLabel(view); }));
+class ROCKS_GRAPHVIEW_API GraphCanvas final : public ui::Element,
+                                              private GraphViewModelListener,
+                                              private GraphPinValueSink {
+    ROCKS_UI_ELEMENT(GraphCanvas, Element)
+
+public:
+    using ViewChangedHandler = Delegate<void(const GraphViewTransform&)>;
+    // 문맥 메뉴 요청이다(인자는 누른 대상·자리·선택 — 처리기 안에서만 유효하다).
+    using ContextMenuHandler = Delegate<void(const GraphContextMenuContext&)>;
+    // 기본 문맥 메뉴 확장이다(묶음마다 그 묶음 끝·마지막에 section 빈 값으로 한 번 — GD-V60).
+    using ExtendContextMenuHandler =
+        Delegate<void(const GraphContextMenuContext&, ui::MenuBuilder&)>;
+    // 선택 변경 알림이다(같은 집합이면 부르지 않는다).
+    using SelectionChangedHandler = Delegate<void()>;
+    // 연결 drag를 핀 밖(노드 몸통·빈 곳·연결선)에 놓았다(인자는 놓은 그래프 점과 시작 핀 목록 —
+    // 처리기 안에서만 유효하다).
+    using ConnectionDropHandler = Delegate<void(Vec2, Span<const GraphPinRef>)>;
+
+    // shaper는 노드 레이블 셰이핑에 쓴다(null이면 노드 글자를 만들지 못해 Warning 로그다).
+    GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
+    ~GraphCanvas() noexcept override;
+
+    // 보일 모델을 둔다(null이면 비운다). 보기 상태를 비우고 주 그래프를 보인다(크기가 정해지면
+    // 전체 보기). 오류: 구독 실패(할당 — 모델은 비운 채다).
+    Result<void> SetModel(const SharedPtr<GraphViewModel>& model) noexcept;
+
+    const SharedPtr<GraphViewModel>& Model() const noexcept {
+        return model_;
+    }
+
+    // 보일 그래프를 바꾼다(지금 보기를 저장하고 graph의 저장한 보기를 꺼낸다 — 없으면 전체 보기).
+    // 오류: 모델 없음 NotReady, 읽기 오류, 문서에 graph가 없음 NotFound, 할당 실패.
+    Result<void> SetGraph(Guid graph) noexcept;
+
+    Guid Graph() const noexcept {
+        return graph_;
+    }
+
+    const GraphViewTransform& View() const noexcept {
+        return view_;
+    }
+
+    // 보기를 바꾼다(OnViewChanged를 부른다). 대기 중인 첫 전체 보기는 취소된다.
+    void SetView(const GraphViewTransform& view) noexcept;
+
+    // 지금 그래프의 노드·주석 상자 전체가 보이게 한다(UE ZoomToFit — 선택 맞춤은 NG5c). 상자가
+    // 없거나 크기가 아직 0이면 바꾸지 않고 거짓이다.
+    bool FitAll() noexcept;
+
+    void SetStyle(const GraphCanvasStyle& style) noexcept;
+
+    const GraphCanvasStyle& Style() const noexcept {
+        return style_;
+    }
+
+    // 보기 변경 알림이다. 첫 전체 보기는 배치(Arrange) 안에서 알린다 — 처리기는 이 캔버스를 다시
+    // 배치하지 말고 표시만 갱신한다(다른 요소의 무효화는 된다).
+    void SetOnViewChanged(ViewChangedHandler&& handler) noexcept;
+    // 오른쪽 클릭(drag 없이 뗌) 처리기다. 처리기가 있으면 모든 오른쪽 클릭(빈 곳·연결선·노드·핀)에
+    // 내장 메뉴 대신 처리기를 부른다(호스트 대체 — GD-V60, UE OnCreateNodeOrPinMenu 대체). 노드·핀
+    // 오른쪽 클릭의 선택 규칙(그 노드가 선택에 없으면 그 노드 하나)은 처리기 앞에 적용한다. 빈
+    // 처리기를 넣으면 내장 메뉴로 돌아간다. 캔버스가 쥔다.
+    //
+    // 사용 예:
+    //   canvas->SetOnContextMenu(GraphCanvas::ContextMenuHandler::CreateLambda(
+    //       [](const GraphContextMenuContext& context) noexcept { ShowHostMenu(context); }));
+    void SetOnContextMenu(ContextMenuHandler&& handler) noexcept;
+    // 내장 노드·핀 문맥 메뉴 확장이다(GD-V60 — UE AddGraphEditorPinActionsToContextMenu·도메인
+    // 노드 명령 자리). 기본 묶음마다 그 묶음 끝에서(문맥 section이 그 묶음 이름 —
+    // GraphContextMenuSections), 마지막에 section 빈 값으로 한 번 부른다. 처리기 안에서 메뉴에
+    // 항목· 묶음을 더한다. 빈 처리기를 넣으면 확장을 끈다. 캔버스가 쥔다(예는
+    // GraphContextMenuContext).
+    void SetOnExtendContextMenu(ExtendContextMenuHandler&& handler) noexcept;
+
+    // 노드 문맥 메뉴(Docs/Design/NodeGraph 11.4.7절 GD-V59 — UE MaterialGraphNode
+    // GetNodeContextMenuActions)를 graphPoint의 패널 자리에 연다. 그 노드가 선택에 없으면 그 노드
+    // 하나로 선택을 바꾼다. 묶음 "Node Actions"(Break Node Link(s)·Enable/Disable Nodes)·"General"
+    // (Delete)·"Organization"(NG6·NG7이 더함)과 확장이다. 읽기 전용 모델이면 편집 항목을 숨기고,
+    // 남는 항목이 없으면 열지 않는다(Info, NotFound). 모델 통지·SetModel·SetGraph·닫힘에 닫힌다.
+    // 노드 생성 메뉴가 열려 있으면 닫는다. 대상을 먼저 확인하고 선택을 바꾼다(실패한 열기는 선택을
+    // 바꾸지 않는다). 오류: 모델·anchor 없음 NotReady(Warning), 지금 그래프에 노드가 없음
+    // NotFound(Warning), 남는 항목 없음 NotFound(Info), 읽기·열기 오류(Warning).
+    //
+    // 사용 예(호스트 키 Shift+F10):
+    //   (void)canvas->OpenNodeContextMenu(node, canvas->NodeBounds(node)->Center());
+    Result<void> OpenNodeContextMenu(Guid node, Vec2 graphPoint, uint32 user = 0) noexcept;
+    // 핀 문맥 메뉴(GD-V58 — UE SGraphEditorImpl 묶음 "Pin Actions")를 연다. 항목은 쓸 수 없으면
+    // 숨긴다: Select All Input/Output Nodes(연결 있음)·Break All Pin Links와 Break Link To…(연결
+    // 둘 이상)·Break This Link(하나)·Jump to Connection…(하나 이상)·Reset to Default Value(저장된
+    // 입력 값)·Delete Orphaned Pin(고아 핀). 고아 핀은 끊기·건너뛰기·삭제만이다. 선택·닫힘·오류
+    // 규칙은 OpenNodeContextMenu와 같다(그 방향의 핀이 노드 서술·고아 핀에 없으면 Warning과
+    // NotFound).
+    Result<void> OpenPinContextMenu(const GraphPinRef& pin, Vec2 graphPoint,
+                                    uint32 user = 0) noexcept;
+    // 문맥 메뉴를 닫는다(열려 있지 않으면 아무것도 하지 않는다).
+    void CloseContextMenu() noexcept;
+    // 문맥 메뉴가 열려 있는지다.
+    bool ContextMenuOpen() const noexcept;
+    // 열린 문맥 메뉴 판이다(닫혀 있으면 null — 시험·진단).
+    ui::MenuPanel* OpenedContextMenu() const noexcept;
+
+    // 문맥 메뉴 명령이다(Docs/Design/NodeGraph 11.4.7절 GD-V58·GD-V59 — 메뉴와 호스트·시험이 같이
+    // 쓴다). 바뀐 것이 있으면 true(Execute 하나 — undo 하나), 할 것이 없으면 false(로그 없음),
+    // 읽기 전용·닫힌 모델이면 Info와 false, 읽기·명령 실패(낡은 상태 포함)는 Warning과 false다.
+    // 지금 그래프 안에서만 본다.
+    //
+    // nodes의 모든 간선을 끊는다(nodes 사이 간선은 한 번 — 제목 "Break Node Links").
+    bool BreakNodeLinks(Span<const Guid> nodes) noexcept;
+    // 선택의 AllowDisable 노드를 켜거나 끈다(이미 그 상태면 건너뜀 — 제목 "Set Node Enabled
+    // State").
+    bool SetSelectionEnabled(bool enabled) noexcept;
+    // pin의 모든 간선을 끊는다(제목 "Break Pin Links").
+    bool BreakPinLinks(const GraphPinRef& pin) noexcept;
+    // pin의 간선 edge 하나를 끊는다(끝이 pin이 아니거나 이미 없으면 Warning — 제목 "Break Pin
+    // Link").
+    bool BreakPinLink(const GraphPinRef& pin, const nodegraph::GraphEdge& edge) noexcept;
+    // 입력 pin의 저장 값을 지운다(기본값으로 — 제목 "Reset Pin Value").
+    bool ResetPinValue(const GraphPinRef& pin) noexcept;
+    // 고아 pin과 그 간선을 지운다(제목 "Delete Orphaned Pin").
+    bool DeleteOrphanedPin(const GraphPinRef& pin) noexcept;
+    // node 하나만 선택하고 확대를 그대로 둔 채 그 노드가 패널 가운데에 오게 옮긴다(모델 변경
+    // 없음 — 노드가 없으면 Warning과 false). 측정·배치 전이면 다음 배치에서 그 노드 측정 상자
+    // 가운데로 옮긴다(UE DeferredMovementTargetObject — 그 사이 보기를 정하면 취소된다).
+    bool JumpToNode(Guid node) noexcept;
+    // pin 너머 노드(입력이면 위쪽, 출력이면 아래쪽 — 끝까지)를 선택에 더한다(Select All
+    // Input/Output Nodes — 모델 변경 없음, 더한 것이 있으면 true).
+    bool SelectLinkedNodes(const GraphPinRef& pin) noexcept;
+
+    // 오른쪽 버튼 pan 중인지다.
+    bool Panning() const noexcept {
+        return panning_;
+    }
+
+    // 마지막 배치의 격자선이다(진단·시험 — 패널 좌표).
+    Span<const GraphGridLine> GridLines() const noexcept {
+        return gridLines_.View();
+    }
+
+    // 도메인 시각 등록표다(GD-V16 — null이면 공통 기본). 노드를 다음 배치에서 전부 다시 만든다.
+    void SetVisuals(const SharedPtr<const GraphVisualRegistry>& visuals) noexcept;
+    // 노드 모양 값이다. 노드를 전부 다시 만든다.
+    void SetNodeStyle(const GraphNodeStyle& style) noexcept;
+
+    const GraphNodeStyle& NodeStyle() const noexcept {
+        return nodeStyle_;
+    }
+
+    // 핀 표시 방식이다(UE EPinVisibility). 노드를 전부 다시 만든다.
+    void SetPinVisibility(GraphPinVisibility visibility) noexcept;
+
+    // 연결선 모양이다(Docs/Design/NodeGraph 11.4절 NG5b4 GD-V36 — 기본 Curve, Line은 핀에서 짧게
+    // 수평으로 나간 뒤 직선으로 잇는 둥근 꺾은선). 그리기·hover 적중·화면 밖 판정·연결 drag
+    // 미리보기 선이 같은 모양을 쓴다. 다음 배치·그리기에서 선분을 다시 만든다(hover 적중도 다음
+    // 배치부터 새 모양이다).
+    //
+    // 사용 예:
+    //   canvas->SetWireShape(GraphWireShape::Line);
+    void SetWireShape(GraphWireShape shape) noexcept;
+
+    GraphWireShape WireShape() const noexcept {
+        return wireShape_;
+    }
+
+    // 도메인 진단 표지를 바꾼다(GD-V19 — 노드별 가장 높은 심각도와 그 첫 문구를 복사해 쥔다, 노드
+    // 없는 진단은 버린다, Info는 표지가 없다). 노드를 전부 다시 만든다. 오류: 할당 실패(표지는 비운
+    // 채다).
+    //
+    // 사용 예:
+    //   (void)canvas->SetDiagnostics(validator.Diagnostics().View());
+    Result<void> SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) noexcept;
+
+    // 패널 좌표 점의 적중이다(위에 그린 노드부터 — 핀 위젯 상자는 MediumDetail 이상). 배치 전이면
+    // 없음이다.
+    GraphHit HitTestGraph(Vec2 panelPoint) const noexcept;
+    // 핀의 연결선 끝점이다(패널 좌표 — 패널 밖 노드도 있다). 노드·핀이 없거나 측정 전이면 비었다.
+    Optional<Vec2> PinEndpoint(const GraphPinRef& pin) const noexcept;
+    // 노드의 측정 상자다(그래프 좌표, 말풍선 제외). 노드가 없거나 측정 전이면 비었다.
+    Optional<Box2<float>> NodeBounds(Guid node) const noexcept;
+
+    // capture 없는 이동으로 기억한 hover 핀이다(강조용 — 몸짓은 NG5c–NG5d).
+    const Optional<GraphPinRef>& HoveredPin() const noexcept {
+        return hoveredPin_;
+    }
+
+    // hover 연결선이다(노드 밖 연결선 위 — NG5b2).
+    const Optional<nodegraph::GraphEdge>& HoveredWire() const noexcept {
+        return hoveredWire_;
+    }
+
+    // 선택 집합이다(선택한 순서 — 화면의 지금 그래프 노드만).
+    const OrderedSet<Guid>& Selection() const noexcept {
+        return selection_;
+    }
+
+    // node가 선택돼 있는지다(marquee 미리보기는 보지 않는다).
+    bool IsSelected(Guid node) const noexcept {
+        return selection_.Contains(node);
+    }
+
+    // 선택을 nodes로 바꾼다(지금 그래프에 없는 id는 버린다 — 순서는 nodes 순서, 첫 배치 전에도
+    // 된다). 모델 읽기·할당 실패는 Warning 로그와 함께 선택을 그대로 둔다.
+    //
+    // 사용 예:
+    //   const Guid found[] = {node};
+    //   canvas->SetSelection(found);
+    void SetSelection(Span<const Guid> nodes) noexcept;
+    // 선택을 비운다(바뀔 때만 알린다). SetModel·SetGraph도 부른다.
+    void ClearSelection() noexcept;
+    // 지금 화면의 그래프 노드 전부를 그래프 순서로 선택한다(UE SelectAllNodes — 바뀔 때만 알린다).
+    // 할당 실패는 Warning 로그와 함께 선택을 그대로 둔다.
+    void SelectAll() noexcept;
+    // 선택 노드 가운데 지울 수 있는 것(등록 종류는 CanDelete, 자리 노드는 지운다)을 명령 하나로
+    // 지운다(제목 Delete Node·Delete Nodes — undo 하나). 지울 것이 없으면 빈 성공이다. 오류: 모델
+    // 없음 Failed·NotReady, 모델 거부(읽기 전용·Busy 등)는 그 결과다.
+    GraphEditResult DeleteSelection() noexcept;
+    // DeleteSelection과 같은 노드를 지우고 그 노드를 지나던 연결의 바깥 끝끼리 다시 잇는다(11.4.8절
+    // GD-V75 — UE Delete and Reconnect, Shift+Delete). 통과 핀은 schema FindPassThroughPins(재경유·
+    // Flow 한 쌍)이고 schema 판정 Make인 쌍만 잇는다(NodeGraphTools
+    // BuildDeleteAndReconnectCommands). 지우기와 다시 잇기는 명령 하나다(제목 "Delete and
+    // Reconnect" — undo 하나). 잇지 못한 쌍은 편집이 된 뒤 진단마다 Info다. 통과 핀 노드가 없어도
+    // 지우기는 한다. 반환·오류는 DeleteSelection과 같고, 읽기 전용(Info)·몸짓 중이면 사본 계산 전에
+    // Rejected(ReadOnly·Busy — 모델과 같은 모양), 다시 잇기 계산 실패는 Failed와 그 오류(Warning),
+    // 모델 거부는 그 결과(Warning)다.
+    GraphEditResult DeleteSelectionAndReconnect() noexcept;
+    // 선택 노드 측정 상자가 보이게 한다(선택이 없으면 FitAll — UE ZoomToFit(bOnlySelection)).
+    // 상자가 없거나 크기가 0이면 거짓이다.
+    bool FitSelection() noexcept;
+    // 선택 노드를 graphDelta만큼 옮긴다(명령 하나, 제목 Nudge Node — UE 방향키). 선택이 없으면 빈
+    // 성공이다. 오류는 DeleteSelection과 같다.
+    GraphEditResult NudgeSelection(Vec2 graphDelta) noexcept;
+    // 진행 중인 왼쪽 몸짓을 취소한다(Esc와 같다 — 노드 drag는 원래 자리로, marquee는 선택 그대로,
+    // 연결 drag는 잇지 않고, 연결 옮기기는 누를 때 끊은 연결을 되돌린다). 몸짓이 없으면 거짓이다.
+    // capture는 버튼을 뗄 때 놓는다.
+    bool CancelInteraction() noexcept;
+
+    // 노드 정리 명령이다(Docs/Design/NodeGraph 11.4.9절 NG6a GD-V82–GD-V87 — UE Align·Distribute·
+    // Stack·Straighten Connection(s), Auto Arrange는 개선). 위치는 측정한 노드 상자로 계산하고,
+    // 바뀐 노드만 배치(SetLayout — 나머지 배치 필드는 그대로)를 명령 하나로 바꾼다(제목은 명령 이름
+    // — undo 하나). 바뀌는 것이 없으면 실행하지 않고 빈 성공이다.
+    //
+    // 공통 반환: 모델 없음 Failed·NotReady, 읽기 전용(Info)·몸짓 중이면 Rejected(ReadOnly·
+    // DependencyFailed 또는 Busy·Busy — DeleteSelectionAndReconnect와 같은 모양), 측정 전 노드는
+    // Warning과 Failed·NotReady, 계산 실패는 Warning과 Failed, 모델 거부는 그 결과(Warning)다.
+    //
+    // 사용 예(툴바 버튼):
+    //   (void)canvas->AutoArrange();
+    //
+    // 선택 노드를 맞춘다(선택 둘 이상 — UE FAlignmentHelper). cardinal이 선택에 있으면 그 노드가
+    // 기준이다(노드 메뉴를 연 노드 — 없거나 선택 밖이면 최솟값·최댓값·평균).
+    GraphEditResult AlignSelection(nodegraph::GraphAlignment alignment,
+                                   Optional<Guid> cardinal = {}) noexcept;
+    // 선택 노드를 고른 간격으로 분배한다(선택 셋 이상 — 끝 둘은 그대로).
+    GraphEditResult DistributeSelection(nodegraph::GraphAxis axis) noexcept;
+    // 선택 노드를 격자 간격으로 붙여 쌓는다(선택 둘 이상 — 세로 GraphSnapGridSize, 가로 그 두 배).
+    GraphEditResult StackSelection(nodegraph::GraphAxis axis) noexcept;
+    // 선택 노드 사이 연결을 곧게 편다. 그런 연결이 없으면 마우스 아래 핀(재경유 제외)의 연결이
+    // 정확히 하나일 때 그 연결을 편다(핀 주인은 그대로, 상대가 움직인다).
+    GraphEditResult StraightenConnections() noexcept;
+    // pin의 연결을 곧게 편다(link가 있으면 그 연결만 — pin에 닿지 않으면 Warning과 Failed·
+    // InvalidArgument). pin 주인은 그대로이고 상대가 움직인다(핀 메뉴 "Straighten Connection...").
+    GraphEditResult StraightenPinConnections(const GraphPinRef& pin,
+                                             Optional<nodegraph::GraphEdge> link = {}) noexcept;
+    // 선택 노드(둘 이상), 선택이 없으면 그래프의 모든 노드를 연결 흐름 따라 층으로 다시 놓는다
+    // (NodeGraphTools ComputeAutoLayout — 제목 "Auto Arrange"). 선택이 하나거나 그래프가 비면 빈
+    // 성공이다. 대상 밖 노드는 그대로다.
+    GraphEditResult AutoArrange() noexcept;
+    // 선택에서 출력(Downstream) 또는 입력(Upstream) 연결을 끝까지 따라간 노드를 선택에 더한다(UE
+    // SelectDownstreamNodes — 모델 변경 없음, 읽기 전용에서도 된다). 더한 것이 있으면 true(선택
+    // 알림 한 번)다.
+    bool SelectDownstreamNodes() noexcept;
+    bool SelectUpstreamNodes() noexcept;
+    // 정리 명령 켜짐이다(명령 목록 canExecute·메뉴 항목과 같다).
+    bool CanAlignSelection() const noexcept;
+    bool CanDistributeSelection() const noexcept;
+    bool CanStackSelection() const noexcept;
+    bool CanStraightenConnections() const noexcept;
+    bool CanAutoArrange() const noexcept;
+    bool CanSelectConnectedNodes() const noexcept;
+
+    // 편집 명령 목록 둘을 다시 만든다(Docs/Design/NodeGraph 11.4.8절 GD-V61·GD-V72): generic 셋
+    // (셸 Strata.Generic — EditorFramework GenericCommandIds)에 Undo·Redo·Delete·Duplicate·Cut·
+    // Copy·Paste·Select All을, graphEditor 셋(Strata.GraphEditor — GraphEditorCommandIds)에 Delete
+    // and Reconnect를 매핑한다. 키 초점이 캔버스(하위 값 편집기가 아님)일 때 OnKeyEvent가
+    // GraphEditor 목록, Generic 목록 차례로 묻고, 꺼진 명령은 키를 위로 넘긴다. 다만 몸짓·bracket
+    // 중의 Undo·Redo는 받아서 버린다(Info — 창 목록의 다른 문서 Undo로 넘기지 않는다).
+    //
+    // 인자: generic이나 bindings가 null이면 두 목록을 모두 지운다(편집 키를 받지 않는다 — 같은
+    // 동작은 아래 공개 함수). graphEditor만 null이면 Generic 목록만 만들고 Info를 남긴다. 셋과
+    // bindings는 캔버스보다 오래 살거나 다시 부를 때까지 산다. 오류: 셋에 없는 명령은 그 명령만
+    // 빼고 Warning(성공), 할당 실패는 목록을 지우고 그 오류다.
+    //
+    // 사용 예(패널):
+    //   const ui::CommandSet* generic = context.commands->FindSet(GenericCommandSetName);
+    //   const ui::CommandSet* graph = context.commands->FindSet(GraphEditorCommandSetName);
+    //   (void)canvas->SetCommands(generic, graph, &context.commands->Bindings());
+    Result<void> SetCommands(const ui::CommandSet* generic, const ui::CommandSet* graphEditor,
+                             const ui::BindingManager* bindings) noexcept;
+    // Generic 범위 명령 목록이다(없으면 null). 호스트 메뉴가 같은 목록으로 항목을
+    // 만든다(CommandMenuAction). 다음 SetCommands까지 유효하다.
+    const ui::CommandList* Commands() const noexcept {
+        return commands_.Get();
+    }
+
+    // GraphEditor 범위 명령 목록이다(없으면 null — 수명은 Commands와 같다).
+    const ui::CommandList* GraphEditorCommands() const noexcept {
+        return graphEditorCommands_.Get();
+    }
+
+    // 복사·붙여넣기 문맥을 둔다(GD-V62 — 값으로 쥔다, 수명은 GraphCanvasClipboard). text가 null이면
+    // Info 로그를 남기고 Copy·Cut·Paste·Duplicate가 꺼진다.
+    void SetClipboard(const GraphCanvasClipboard& clipboard) noexcept;
+
+    const GraphCanvasClipboard& Clipboard() const noexcept {
+        return clipboard_;
+    }
+
+    // 편집 명령이다(GD-V63–GD-V68 — 키·메뉴·호스트·시험이 같이 쓴다). 바뀐 것(문서 또는 클립보드)이
+    // 있으면 true, 할 것이 없으면 false(로그 없음), 읽기 전용·닫힌 모델·클립보드 문맥 없음·조각이
+    // 아닌 글은 Info와 false, 읽기·쓰기·명령 실패는 Warning과 false다.
+    //
+    // 선택의 복제할 수 있는 노드(CanDuplicate 거짓인 등록 종류는 뺀다)를 조각 JSON으로 클립보드에
+    // 쓴다(모델은 그대로 — 읽기 전용이어도 된다).
+    bool CopySelection() noexcept;
+    // Copy 뒤 복제할 수 있고 지울 수 있는 선택 노드만 지운다(제목 "Cut" — undo 하나). 남은 노드는
+    // 선택에 남는다.
+    bool CutSelection() noexcept;
+    // 클립보드 조각을 PastePoint에 붙인다(제목 "Paste" — undo 하나, 붙인 노드만 선택). 조각 노드
+    // 위치 평균이 그 점에 오게 옮기고 옮김 양을 격자(GraphSnapGridSize)에 맞춘다. 뺀 노드·간선은
+    // 진단마다 Warning이다. 다른 도메인 조각은 Info와 false다.
+    bool PasteClipboard() noexcept;
+    // PasteClipboard와 같고 붙이는 자리만 graphPoint(그래프 좌표)다(호스트·시험).
+    bool PasteClipboardAt(Vec2 graphPoint) noexcept;
+    // Copy(클립보드를 덮는다) 뒤 그 조각을 PastePoint에 붙인다(제목 "Duplicate").
+    bool DuplicateSelection() noexcept;
+    // 모델 Undo·Redo다(몸짓·bracket 중이면 할 것 없음, 읽기 전용이면 Info와 false).
+    bool UndoEdit() noexcept;
+    bool RedoEdit() noexcept;
+
+    // 편집 명령 켜짐이다(명령 목록 canExecute·메뉴 항목과 같다 — 읽기 전용·몸짓 중·다른 쪽
+    // bracket이 열려 있으면 Copy만 켜질 수 있다). Paste는 클립보드 글에 조각
+    // 표지("rocks.graph-fragment")가 있는지만 본다.
+    bool CanCopySelection() const noexcept;
+    bool CanCutSelection() const noexcept;
+    bool CanPasteClipboard() const noexcept;
+    bool CanDuplicateSelection() const noexcept;
+    bool CanDeleteSelection() const noexcept;
+    bool CanUndoEdit() const noexcept;
+    bool CanRedoEdit() const noexcept;
+
+    // 붙이는 자리다(그래프 좌표, GD-V64): 마지막 포인터 이동의 그래프 점, 오른쪽 버튼 pan 중이면
+    // 패널 가운데, 아직 움직임이 없으면(SetModel·SetGraph가 지운다) 패널 가운데.
+    Vec2 PastePoint() const noexcept;
+    // 선택 변경 처리기다(같은 집합이면 부르지 않는다). 처리기는 배치 안(사라진 노드를 뺄 때)·
+    // SetModel·SetGraph 안에서도 불린다 — 캔버스를 다시 배치하지 않고 표시만 갱신한다. 처리기에서
+    // 몸짓을 취소하거나 그래프를 바꿔도 된다(진행 중인 drag 시작은 멈춘다). 캔버스가 쥔다.
+    //
+    // 사용 예:
+    //   canvas->SetOnSelectionChanged(GraphCanvas::SelectionChangedHandler::CreateLambda(
+    //       [this]() noexcept { RefreshDetails(); }));
+    void SetOnSelectionChanged(SelectionChangedHandler&& handler) noexcept;
+    // 연결 drag를 핀 밖에 놓을 때의 처리기다(GD-V30). 처리기가 있으면 내장 노드 생성 메뉴 대신
+    // 처리기를 부른다(호스트 대체 — GD-V49). 처리기는 연결 drag 상태를 비운 뒤
+    // 불린다 — 캔버스를 바꿔도 된다. 캔버스가 쥔다.
+    //
+    // 사용 예:
+    //   canvas->SetOnConnectionDrop(GraphCanvas::ConnectionDropHandler::CreateLambda(
+    //       [this](Vec2 graphPoint, Span<const GraphPinRef> pins) noexcept {
+    //           OpenNodeMenu(graphPoint, pins);
+    //       }));
+    void SetOnConnectionDrop(ConnectionDropHandler&& handler) noexcept;
+
+    // 노드 생성 메뉴(Docs/Design/NodeGraph 11.4.7절 GD-V49 — UE SGraphEditorActionMenu)를
+    // graphPoint의 패널 자리에 연다. 항목은 지금 그래프·끈 핀(fromPins — 빈 곳이면 빈 목록)으로
+    // 모은다 (CollectGraphActions). 고르면 메뉴를 닫고 명령을 Execute 하나(제목 "Add Node" — 도메인
+    // 항목은 항목 이름)로 보내 새 노드를 선택한다. 오른쪽 클릭(처리기 없음)·핀 밖 연결 drop(처리기
+    // 없음)이 부르고, 호스트가 직접 불러도 된다. 열려 있으면 닫고 다시 연다. 메뉴가 열린 동안 모델
+    // 통지(자기 변경 포함)가 오거나 그래프가 바뀌면 닫는다. 오류: 모델·anchor 없음 NotReady, 읽기
+    // 전용 Unsupported(Info 로그), 읽기·모으기·열기 오류(Warning 로그).
+    //
+    // 사용 예(도구 막대 "Add Node" 단추 — 보기 가운데에 연다):
+    //   (void)canvas->OpenActionMenu(canvas->View().PanelToGraph(size * 0.5f), {});
+    Result<void> OpenActionMenu(Vec2 graphPoint, Span<const GraphPinRef> fromPins,
+                                uint32 user = 0) noexcept;
+    // 노드 생성 메뉴를 닫는다(열려 있지 않으면 아무것도 하지 않는다). SetModel·SetGraph·모델 통지·
+    // 모델 닫힘도 부른다.
+    void CloseActionMenu() noexcept;
+    // 노드 생성 메뉴가 열려 있는지다.
+    bool ActionMenuOpen() const noexcept;
+    // 열린 노드 생성 메뉴다(닫혀 있으면 null — 시험·진단).
+    GraphActionMenu* OpenedActionMenu() const noexcept;
+
+    // 연결 drag 중인지다(진단·시험).
+    bool ConnectDragOpen() const noexcept {
+        return leftGesture_ == LeftGesture::Connect;
+    }
+
+    // 연결 옮기기 bracket(Ctrl 핀·연결선 누름 — NG5d2 GD-V41)을 쥔 연결 drag인지다(진단·시험).
+    bool ConnectMoveOpen() const noexcept {
+        return leftGesture_ == LeftGesture::Connect && connectMove_;
+    }
+
+    // 연결 drag의 시작 핀이다(drag 중이 아니면 빈 목록).
+    Span<const GraphPinRef> ConnectStartPins() const noexcept {
+        return connectPins_.View();
+    }
+
+    // 연결 drag의 대상 핀이다(커서 아래 핀 — 시작 핀 자신일 수도 있다).
+    const Optional<GraphPinRef>& ConnectTarget() const noexcept {
+        return connectTarget_;
+    }
+
+    // 피드백 줄 수와 index번째 줄의 문구다(범위 밖이면 빈 Text — 진단·시험).
+    usize ConnectFeedbackCount() const noexcept {
+        return connectMessages_.Size();
+    }
+
+    Text ConnectFeedbackText(usize index) const noexcept;
+    // 핀이 연결 drag 흐림으로 그려지는지다(GD-V29).
+    bool IsPinDimmed(const GraphPinRef& pin) const noexcept;
+    // 미리보기 선 수와 index번째 선이다(GD-V27 — 패널 좌표, 범위 밖이면 비었다).
+    usize PreviewWireCount() const noexcept;
+    Optional<GraphPreviewWire> PreviewWireAt(usize index) const noexcept;
+
+    // 그리는 marquee 사각형이다(그래프 좌표 — 움직임 문턱을 넘은 뒤만, 진단·시험).
+    Optional<Box2<float>> MarqueeBox() const noexcept;
+    // 노드 drag bracket이 열려 있는지다(진단·시험).
+    bool NodeDragOpen() const noexcept {
+        return leftGesture_ == LeftGesture::NodeDrag;
+    }
+
+    // 그리기 순서 index번째 노드 Element다(선택되지 않은 노드 다음 선택 노드 — 적중은 역순, 범위
+    // 밖이면 null).
+    const GraphNodeElement* PaintedNodeAt(usize index) const noexcept;
+
+    // 연결선 표 줄 수다(진단 — 지금 그래프 간선 수).
+    usize WireCount() const noexcept;
+    // edge 연결선의 마지막 그리기 모양(강조 적용 뒤)이다. 표에 없으면 비었다(화면 밖이면 마지막으로
+    // 그린 모양).
+    Optional<GraphWireLook> PaintedWireLook(const nodegraph::GraphEdge& edge) const noexcept;
+    // 연결선 선분을 다시 나눈 횟수다(진단 — pan은 늘리지 않고 끝 노드 이동은 닿은 선만큼 늘린다).
+    uint64 WireSegmentBuildCount() const noexcept;
+
+    // 노드 Element 수와 찾기다(시험·진단).
+    usize NodeElementCount() const noexcept;
+    const GraphNodeElement* FindNodeElement(Guid node) const noexcept;
+    // 그리기 순서 index번째 노드 Element다(그래프 노드 순서 — 범위 밖이면 null).
+    const GraphNodeElement* NodeElementAt(usize index) const noexcept;
+
+    // 노드를 전부 다시 만든 횟수다(증분 갱신 시험·진단).
+    uint64 NodeRebuildCount() const noexcept {
+        return nodeRebuildCount_;
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
+    ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
+    void OnPointerCaptureLost(ui::PointerSource source, uint32 user,
+                              uint32 pointer) noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
+    // 누르면 초점을 받는다(캔버스 키와 편집 명령 목록 — NG5f1).
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+
+private:
+    // 왼쪽 버튼 몸짓이다.
+    enum class LeftGesture : uint8 {
+        None,
+        // 노드를 눌렀다(문턱 안 — 떼면 클릭, 넘으면 drag).
+        NodePress,
+        // 노드 drag bracket이 열렸다.
+        NodeDrag,
+        // 빈 곳·연결선을 눌렀다(문턱 안 — 떼면 선택 비움, 넘으면 marquee).
+        Marquee,
+        // 핀에서 연결 drag 중이다(NG5d — 문턱 없이 누를 때부터).
+        Connect,
+        // 취소·실패한 몸짓이다(버튼을 뗄 때 capture만 놓는다).
+        Ended
+    };
+
+    // drag하는 노드와 시작 자리(그래프 좌표)다.
+    struct DragNode {
+        Guid node;
+        Vec2 start;
+    };
+
+    // 노드 하나의 화면 상태다(인접 간선 — GD15, 다시 채움 판단용 배치 값).
+    struct NodeEntry {
+        explicit NodeEntry(Allocator& allocator) noexcept
+            : edgesIn(allocator), edgesOut(allocator), bubble(allocator) {
+        }
+
+        SharedPtr<GraphNodeElement> element;
+        Array<nodegraph::GraphEdge> edgesIn;
+        Array<nodegraph::GraphEdge> edgesOut;
+        bool showAdvanced = false;
+        bool bubbleVisible = false;
+        String bubble;
+    };
+
+    // 노드 하나의 진단 표지다(가장 높은 심각도와 그 첫 문구).
+    struct DiagnosticMark {
+        explicit DiagnosticMark(Allocator& allocator) noexcept : message(allocator) {
+        }
+
+        nodegraph::GraphDiagnosticSeverity severity = nodegraph::GraphDiagnosticSeverity::Info;
+        String message;
+    };
+
+    // 통지에서 모은 간선 더하기·빼기다(다음 배치에서 인접 표에 차례로 반영 — order는 쓰지 않는다).
+    struct PendingEdge {
+        bool added = false;
+        nodegraph::GraphEdge edge;
+    };
+
+    // 핀 하나의 노드 Element와 그 방향 핀 줄 번호다(node가 nullptr이면 없음).
+    struct PinSlot {
+        const GraphNodeElement* node = nullptr;
+        usize index = 0;
+    };
+
+    // 왼쪽 버튼 사건이다(GraphCanvasGestures.cpp). 처리하지 않으면 비었다.
+    Optional<ui::PointerReply> HandleLeftPointer(const ui::PointerEvent& event,
+                                                 Vec2 local) noexcept;
+    // 누름 대상으로 몸짓을 시작한다.
+    ui::PointerReply BeginLeftGesture(const ui::PointerEvent& event, Vec2 local) noexcept;
+    ui::PointerReply MoveLeftGesture(const ui::PointerEvent& event, Vec2 local) noexcept;
+    ui::PointerReply EndLeftGesture(const ui::PointerEvent& event) noexcept;
+    // 문턱을 넘은 첫 이동에서 선택을 정하고 노드 drag bracket을 연다(실패면 Ended).
+    void StartNodeDrag(const GraphPointerModifiers& modifiers) noexcept;
+    // 노드 drag bracket을 닫는다(commit 실패면 되돌린다 — 열린 채 두지 않는다).
+    void FinishNodeDrag(bool commit) noexcept;
+    // 누른 포인터(source·user·pointer)의 사건인지다.
+    bool IsPressPointer(const ui::PointerEvent& event) const noexcept;
+    // 기준 노드 격자 맞춤으로 선택 노드를 옮긴다(bracket 갱신).
+    void UpdateNodeDrag(Vec2 graphCursor) noexcept;
+    void UpdateMarquee(Vec2 graphCursor) noexcept;
+    // 몸짓 상태를 비운다(노드 drag bracket은 부른 쪽이 닫고, 아직 열린 옮기기 bracket은 되돌린다).
+    void ResetLeftGesture() noexcept;
+    // 핀 누름이다(수식키로 연결 drag·끊기·옮기기·복사 — NG5d2 GD-V38).
+    ui::PointerReply PressPin(const ui::PointerEvent& event, const GraphPinRef& pin,
+                              Vec2 local) noexcept;
+    // 연결선 누름이다(Alt 끊기·Ctrl 옮기기 — GD-V39). marquee로 넘기면 비었다.
+    Optional<ui::PointerReply> PressWire(const ui::PointerEvent& event, const GraphHit& hit,
+                                         Vec2 local) noexcept;
+    // 누른 포인터를 기록한다(몸짓 시작).
+    void RecordPress(const ui::PointerEvent& event) noexcept;
+    // 지금 그래프에서 pin에 닿은 간선을 out에 모은다(그래프 간선 순서).
+    Result<void> CollectPinEdges(const GraphPinRef& pin, Array<nodegraph::GraphEdge>& out) noexcept;
+    // edges를 Execute 하나로 끊는다(실패는 Warning).
+    void BreakEdges(Span<const nodegraph::GraphEdge> edges, const Text& title) noexcept;
+    // bracket을 열어 edges를 끊고 pins에서 연결 drag를 시작한다(실패면 bracket을 되돌린다).
+    ui::PointerReply StartConnectMove(Span<const nodegraph::GraphEdge> edges,
+                                      Span<const GraphPinRef> pins,
+                                      const Optional<GraphPinRef>& target, const Text& title,
+                                      Vec2 local) noexcept;
+    // 옮기기 bracket을 닫는다(commit 실패면 되돌린다 — 열린 채 두지 않는다). commit에 성공했을
+    // 때만 true다(되돌림·이미 닫힘은 false).
+    bool CloseConnectMove(const SharedPtr<GraphViewModel>& model, bool commit) noexcept;
+    // 연결 drag다(GraphCanvasConnect.cpp — NG5d1). pins에서 끌고 처음 대상은 target이다.
+    ui::PointerReply BeginConnect(Span<const GraphPinRef> pins, const Optional<GraphPinRef>& target,
+                                  Vec2 local) noexcept;
+    void MoveConnect(Vec2 local) noexcept;
+    // 놓는다: 대상 핀이면 허용된 연결을 Execute 하나로(옮기기는 bracket commit), 핀 밖이면 drop
+    // 처리기다.
+    void EndConnect(Vec2 local) noexcept;
+    // 연결 drag 상태(시작 핀·대상·판정·피드백·흐림·미리보기)를 비운다.
+    void DiscardConnect() noexcept;
+    // 대상을 바꾸고(force면 같아도) 시작 핀마다 다시 판정해 피드백을 만든다.
+    void UpdateConnectTarget(const Optional<GraphPinRef>& target, bool force) noexcept;
+    // 시작 핀 start와 other를 판정한다.
+    Result<nodegraph::ConnectCheck> CheckConnectPins(const nodegraph::GraphReadView& view,
+                                                     const GraphPinRef& start,
+                                                     const GraphPinRef& other) noexcept;
+    // 피드백 상자(ui::ToolTip)를 지금 문구로 다시 만들어 덧층에 둔다(문구가 없으면 지운다).
+    void RebuildConnectFeedback() noexcept;
+    // 노드 하나의 핀 흐림을 시작 핀 판정으로 다시 정한다.
+    void ApplyConnectDims(const nodegraph::GraphReadView& view, GraphNodeElement& element) noexcept;
+    // 모든 노드의 핀 흐림을 다시 정한다(읽기 한 번).
+    void ApplyAllConnectDims() noexcept;
+    // 바깥 변경 뒤 시작 핀·대상을 다시 확인한다(배치에서 — 없는 핀은 빼고, 남은 것이 없으면 끝).
+    void RevalidateConnect() noexcept;
+    // 배치 전 drop에서 pins를 모델에 있는 것(노드·같은 방향 핀)만 남긴다. 남은 것이 없거나 읽지
+    // 못하면 false다(원인 로그).
+    bool KeepLiveConnectPins(const SharedPtr<GraphViewModel>& model,
+                             Array<GraphPinRef>& pins) noexcept;
+    // 미리보기 선과 피드백 자리를 정한다(배치에서 — 노드를 놓은 뒤).
+    void PlaceConnectPreview() noexcept;
+    bool IsConnectStart(const GraphPinRef& pin) const noexcept;
+    // 시작 핀의 연결선 모양이다(미리보기 선).
+    GraphWireLook ConnectStartLook(const GraphPinRef& pin) const noexcept;
+
+    // 선택 노드 이동 명령(배치 복사 + 위치)을 list에 더한다.
+    Result<void> AppendMoves(const GraphViewRead& read, Span<const DragNode> nodes, Vec2 delta,
+                             nodegraph::GraphCommandList& list) noexcept;
+    // 선택을 바꾸고(같으면 그대로) 노드 선택 그림을 맞추고 알린다.
+    void CommitSelection(OrderedSet<Guid>&& next) noexcept;
+    // 화면에 없는 노드를 선택에서 뺀다(배치에서).
+    void PruneSelection() noexcept;
+    // 노드 선택 그림을 선택(marquee 중이면 미리보기)으로 맞춘다.
+    void ApplySelectionLook() noexcept;
+    bool ShownSelected(Guid node) const noexcept;
+    // 선택 노드의 시작 자리를 모은다(시작 자리는 문서 배치 — 없으면 노드 Element 자리).
+    Result<void> CollectSelectedPlaces(Array<DragNode>& out) noexcept;
+
+    void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
+    void OnModelClosed() noexcept override;
+
+    // 핀 값 반영이다(GraphCanvasPinValues.cpp — GraphPinValueSink).
+    GraphPinValueCommit CommitPinValue(Guid node, Name pin,
+                                       const nodegraph::GraphPinValue& value) noexcept override;
+    bool BeginPinValueInteraction(Guid node, Name pin,
+                                  nodegraph::GraphPinValueKind kind) noexcept override;
+    GraphPinValueCommit
+    UpdatePinValueInteraction(Guid node, Name pin,
+                              const nodegraph::GraphPinValue& value) noexcept override;
+    void EndPinValueInteraction(bool commit) noexcept override;
+    bool ReturnPinValueFocus(uint32 user) noexcept override;
+    // 지금 그래프 node의 입력 pin 값 명령을 list에 만든다(거부면 accepted 거짓과 사유 — 원인 로그).
+    GraphPinValueCommit BuildPinValueList(const SharedPtr<GraphViewModel>& model, Guid node,
+                                          Name pin, const nodegraph::GraphPinValue& value,
+                                          nodegraph::GraphCommandList& list) noexcept;
+    // 읽지 못한 핀 값을 (노드, 핀)마다 Warning 한 번 남긴다.
+    void LogPinValueIssues(const GraphNodeContent& content) noexcept;
+
+    // 내장 노드 생성 메뉴를 열 수 있는지다(anchor·편집 가능한 모델).
+    bool ActionMenuAvailable() const noexcept;
+    // 핀 밖 drop이 새 노드를 놓을 수 있는지다(drop 처리기 또는 내장 메뉴 — "Place a new node."
+    // 피드백).
+    bool CanPlaceNode() const noexcept;
+    // 메뉴 anchor factory다(menuEntries_를 복사한 GraphActionMenu).
+    Result<SharedPtr<ui::Element>> MakeActionMenu() noexcept;
+    // 문맥 메뉴를 연다(상태를 두고 anchor를 연다 — 선택 규칙은 부른 쪽).
+    Result<void> OpenContextMenuAt(GraphContextMenuKind kind, Guid node, const GraphPinRef& pin,
+                                   Vec2 graphPoint, uint32 user) noexcept;
+    // 문맥 메뉴 anchor factory다(열 때 모델을 한 번 읽어 항목을 짓는다 — 항목이 없으면 NotFound).
+    Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
+    Result<void> BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept;
+    Result<void> BuildPinContextMenu(ui::MenuBuilder& menu) noexcept;
+    // 확장 처리기를 section으로 부른다.
+    void ExtendContextMenu(ui::MenuBuilder& menu, StringView section) noexcept;
+    // 문맥 메뉴의 문맥이다(selection은 selectionScratch_를 빌린다).
+    GraphContextMenuContext MakeContextMenuContext(GraphContextMenuKind kind, Guid node,
+                                                   const GraphPinRef& pin,
+                                                   const nodegraph::GraphEdge& wire,
+                                                   Vec2 graphPoint, uint32 user) noexcept;
+    // 노드·핀 오른쪽 클릭의 선택 규칙이다(노드가 선택에 없으면 그 노드 하나 — UE SGraphPanel).
+    void SelectForContextMenu(Guid node) noexcept;
+    // 문맥 메뉴 대상(노드, kind가 Pin이면 그 방향의 핀)이 지금 그래프에 있는지 본다. 없으면 원인을
+    // Warning으로 남긴다(NotReady·NotFound·읽기 오류).
+    Result<void> CheckContextTarget(GraphContextMenuKind kind, const GraphPinRef& pin) noexcept;
+    // 배치 전에 부른 JumpToNode를 측정 뒤 옮긴다(Arrange — size는 패널 크기).
+    void ApplyPendingJump(Vec2 size) noexcept;
+    // 문맥 메뉴 편집 명령을 Execute 하나로 보낸다(빈 목록 false, 실패 Warning).
+    bool RunContextCommand(const nodegraph::GraphCommandList& list, const Text& title) noexcept;
+    // 문맥 메뉴 편집 명령을 낼 수 있는지다(없으면 Info).
+    bool ContextEditable() const noexcept;
+    // 메뉴 항목을 실행한다(메뉴를 닫고 명령을 만들어 Execute — 실패는 Warning).
+    void ChooseAction(const nodegraph::GraphActionEntry& entry) noexcept;
+
+    // 편집 명령(NG5f1)의 도움 함수다(GraphCanvasEdit.cpp).
+    //
+    // 캔버스 몸짓 중이거나 모델 bracket(누구의 것이든)이 열려 있는지다.
+    bool EditBusy() const noexcept;
+    // 선택 노드 가운데 지울 수 있는 것(등록 종류는 CanDelete, 자리 노드는 지운다)을 그래프 순서로
+    // out 끝에 더한다(모델이 있어야 한다). 오류: 모델 읽기·할당 실패.
+    Result<void> CollectDeletableSelection(Array<Guid>& out) const noexcept;
+    // 모델이 편집 가능하고 EditBusy가 아닌지다.
+    bool EditIdle() const noexcept;
+    // 선택에 copyable(복제할 수 있는) 노드, cuttable(복제할 수 있고 지울 수 있는) 노드,
+    // deletable(지울 수 있는) 노드가 있는지 본다(읽기 실패는 모두 거짓).
+    void ScanSelection(bool& copyable, bool& cuttable, bool& deletable) const noexcept;
+    // 명령을 낼 수 있는지 보고 아니면 Info를 남긴다(action은 로그의 동작 이름). clipboard면 text
+    // 문맥도 본다.
+    bool EditReady(StringView action, bool needsEdit, bool clipboard) const noexcept;
+    // EditReady가 거짓일 때의 결과다(모델 없음 Failed·NotReady, 읽기 전용·몸짓 중 Rejected).
+    GraphEditResult RefusedEdit() const noexcept;
+    // 정리 명령 앞 단계다(EditReady — 비면 계속한다).
+    Optional<GraphEditResult> ArrangeGate(StringView action) const noexcept;
+    // 그래프 순서의 선택 노드다(그래프가 없으면 빈 목록).
+    Result<void> CollectSelectedInGraph(const nodegraph::Graph& graph,
+                                        Array<Guid>& out) const noexcept;
+    // ids 노드의 배치 입력이다: 위치는 모델 배치(앞 명령 결과가 아직 요소에 닿지 않았어도
+    // 맞다), 크기는 노드 요소 측정이다. 측정 전 노드나 다시 만들 노드가 있으면 Warning과
+    // NotReady다.
+    Result<void> CollectArrangeNodes(const GraphViewRead& read, Span<const Guid> ids,
+                                     Array<nodegraph::ArrangeNode>& out) const noexcept;
+    // 연결선 끝점 높이로 배치 연결을 만든다(끝 핀 줄이 없어 그려지지 않는 연결은 false).
+    bool MakeArrangeLink(const nodegraph::GraphEdge& edge,
+                         nodegraph::ArrangeLink& out) const noexcept;
+    // 두 끝이 모두 ids인 그려지는 연결이다(그래프 간선 순서).
+    Result<void> CollectArrangeLinks(const nodegraph::Graph& graph, Span<const Guid> ids,
+                                     Array<nodegraph::ArrangeLink>& out) const noexcept;
+    // 마우스 아래 핀 대체 연결이다(재경유 핀 제외, 연결이 정확히 하나 — 없으면 비었다).
+    Optional<nodegraph::GraphEdge>
+    HoveredStraightenEdge(const GraphViewRead& read, const nodegraph::Graph& graph) const noexcept;
+    // 계산한 위치를 배치 명령 하나로 실행한다(빈 목록은 빈 성공).
+    GraphEditResult ApplyArranged(Span<const nodegraph::ArrangedPosition> moved, const Text& title,
+                                  StringView action) noexcept;
+    // 선택 노드 정렬·분배·쌓기 공통 실행이다.
+    GraphEditResult ArrangeSelected(StringView action, usize minimum, const Text& title,
+                                    nodegraph::GraphAlignment alignment, Optional<Guid> cardinal,
+                                    Optional<nodegraph::GraphAxis> distribute,
+                                    Optional<nodegraph::GraphAxis> stack) noexcept;
+    // 상하류 선택 공통이다(direction은 따라갈 핀 방향).
+    bool SelectConnectedNodes(nodegraph::PinDirection direction) noexcept;
+    // 선택 노드 사이 연결이 있거나 마우스 아래 핀 대체가 되는지다.
+    bool HasStraightenTarget() const noexcept;
+    // GraphEditor 목록에 정리 명령을 매핑한다(셋에 없는 명령은 Warning).
+    Result<void> MapArrangeCommands(const ui::CommandSet& graphEditor,
+                                    ui::CommandList& list) noexcept;
+    // 노드 메뉴의 상하류 선택 항목(General)과 Alignment 하위 메뉴·Auto Arrange(Organization)다.
+    void AddSelectConnectedEntries(ui::MenuBuilder& menu) noexcept;
+    void AddArrangeEntries(ui::MenuBuilder& menu) noexcept;
+    // 핀 메뉴 "Straighten Connection..." 하위 메뉴다(연결이 있고 편집할 수 있을 때).
+    void AddStraightenPinEntries(ui::MenuBuilder& menu) noexcept;
+    // 선택을 조각으로 담는다(담을 노드가 없으면 false·로그 없음, 실패는 Warning과 false).
+    bool CaptureSelection(nodegraph::GraphFragment& fragment) noexcept;
+    // 조각을 클립보드에 쓴다(실패는 Warning과 false).
+    bool WriteFragment(const nodegraph::GraphFragment& fragment) noexcept;
+    // 클립보드 글을 조각으로 읽는다(조각이 아니면 Info, 읽기 실패는 Warning — 둘 다 false).
+    bool ReadFragment(nodegraph::GraphFragment& fragment) noexcept;
+    // 조각을 graphPoint에 붙인다(title — 제목, 성공하면 붙인 노드 선택).
+    bool PasteFragment(const nodegraph::GraphFragment& fragment, Vec2 graphPoint,
+                       const Text& title) noexcept;
+    // 클립보드 함수다(문맥의 함수, null이면 OS 클립보드).
+    ui::Platform ClipboardPlatform() const noexcept;
+
+    // 창 좌표 점의 로컬 좌표다(역변환이 없으면 비어 있다).
+    Optional<Vec2> Local(Vec2 windowPoint) const noexcept;
+    bool ControlDown(uint32 user) const noexcept;
+    bool ShiftDown(uint32 user) const noexcept;
+    bool AltDown(uint32 user) const noexcept;
+    // 보기가 바뀌었다 — 다시 배치·그리고 알린다.
+    void ViewChanged() noexcept;
+    // 지금 그래프가 문서에 없으면 부모·주 그래프로 옮긴다(배치에서 — 통지 콜백 안에서 읽지 않는다).
+    void ResolveGraph() noexcept;
+    // size 패널에 지금 그래프 전체가 보이는 보기다(상자가 없으면 비었다).
+    Optional<GraphViewTransform> ComputeFit(Vec2 size) noexcept;
+    // 지금 그래프의 노드·주석 상자를 모은다(그래프 좌표).
+    Result<void> CollectBoxes(Array<Box2<float>>& out) noexcept;
+
+    // 노드를 다음 배치에서 전부 다시 만든다.
+    void RequestNodeRebuild() noexcept;
+    // 노드 하나를 다음 배치에서 다시 본다(flags는 cpp의 dirty 표지).
+    void MarkNodeDirty(Guid node, uint8 flags) noexcept;
+    // 모은 노드 변경을 반영한다(배치에서 — 읽기 한 번).
+    void SyncNodes() noexcept;
+    Result<void> RebuildNodes(const GraphViewRead& read, const nodegraph::Graph& graph) noexcept;
+    Result<void> ApplyDirtyNodes(const GraphViewRead& read, const nodegraph::Graph& graph) noexcept;
+    // 간선 하나의 더하기·빼기를 모은다(상한을 넘으면 전부 다시 만든다).
+    void RecordEdge(const nodegraph::GraphChange& change, bool added) noexcept;
+    // 모은 간선 더하기·빼기를 인접 표에 반영한다.
+    Result<void> ApplyEdgeOps() noexcept;
+    // 노드 하나를 다시 채운다. 내용 계산 실패(할당·NamePool)는 오류로 올려 전부 다시 만들게 하고,
+    // 레이블 셰이핑 실패는 Warning 로그만 남긴다(내용·적중 id는 채워진 채다).
+    Result<void> FillNode(const nodegraph::GraphReadView& view, const nodegraph::Graph& graph,
+                          const nodegraph::GraphNode& node, const nodegraph::NodeLayout* layout,
+                          NodeEntry& entry) noexcept;
+    // hover 핀이 다시 채운 노드에 아직 보이는지 본다(사라졌으면 지운다).
+    // hover 핀·연결선이 사라졌으면 지우고 강조 대상을 다시 정한다.
+    void ValidateHover() noexcept;
+    // hover 핀·연결선을 바꾸고 연결선 층 강조 대상을 정한다(핀은 연결이 있을 때만 — GD-V15).
+    void SetHover(const Optional<GraphPinRef>& pin,
+                  const Optional<nodegraph::GraphEdge>& wire) noexcept;
+    PinSlot FindPinSlot(const GraphPinRef& pin) const noexcept;
+    // 연결선 모양(색·두께)을 끝 노드 내용으로 다시 정한다(O(E)).
+    void UpdateWireLooks() noexcept;
+    // 연결선 끝점과 화면 안 여부를 정한다(노드 층 배치 뒤).
+    void PlaceWires(Vec2 size) noexcept;
+    void ClearNodes() noexcept;
+    const GraphVisualRegistry& Visuals() const noexcept;
+    // 노드가 지금 그래프의 몇 번째인지 맞춰 노드 층 자리를 정한다.
+    usize LayerIndexFor(const nodegraph::Graph& graph, Guid node) const noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    SharedPtr<GraphWireLayer> wireLayer_;
+    SharedPtr<GraphNodeLayer> nodeLayer_;
+    SharedPtr<GraphOverlayLayer> overlayLayer_;
+    SharedPtr<const GraphVisualRegistry> visuals_;
+    // visuals_가 없을 때 쓰는 빈 등록표다(공통 기본색).
+    GraphVisualRegistry defaultVisuals_;
+    GraphNodeStyle nodeStyle_;
+    GraphPinVisibility pinVisibility_ = GraphPinVisibility::All;
+    GraphWireShape wireShape_ = GraphWireShape::Curve;
+    HashMap<Guid, DiagnosticMark> diagnostics_;
+    HashMap<Guid, NodeEntry> nodes_;
+    // 다음 배치에서 볼 노드와 dirty 표지다.
+    HashMap<Guid, uint8> dirtyNodes_;
+    Array<PendingEdge> edgeOps_;
+    // 핀 목록 실패 Error 로그를 이미 남긴 노드다(노드마다 한 번).
+    HashMap<Guid, bool> loggedPinFailures_;
+    bool nodeRebuildPending_ = false;
+    // 노드 Element를 만든 그래프다(graph_와 다르면 다음 배치에서 다시 만든다).
+    Guid nodesGraph_;
+    uint64 nodeRebuildCount_ = 0;
+    Optional<GraphPinRef> hoveredPin_;
+    Optional<nodegraph::GraphEdge> hoveredWire_;
+    // 노드를 채운 문서의 도메인이다(연결선 색·약화 비율 조회).
+    Name nodesDomain_;
+    SharedPtr<GraphViewModel> model_;
+    Guid graph_;
+    GraphViewTransform view_;
+    GraphViewStates states_;
+    GraphCanvasStyle style_;
+    Array<GraphGridLine> gridLines_;
+    ViewChangedHandler onViewChanged_;
+    ContextMenuHandler onContextMenu_;
+    ExtendContextMenuHandler onExtendContextMenu_;
+    // 크기가 정해지면 전체 보기를 한다(처음 보는 그래프).
+    bool fitPending_ = false;
+    // 배치 전에 부른 JumpToNode 대상이다(다음 배치에서 옮긴다 — 보기를 정하면 지운다).
+    Optional<Guid> jumpPending_;
+    // 다음 배치에서 지금 그래프가 아직 있는지 본다(GraphRemoved·Reload).
+    bool graphCheckPending_ = false;
+    // 오른쪽 버튼 pan 상태다: 누른 그래프 점, 움직인 창 거리 합, 직전 창 위치.
+    bool panning_ = false;
+    Vec2 panGraphPoint_{};
+    float panTravel_ = 0;
+    Vec2 panLastWindow_{};
+    // 선택(NG5c)이다: 선택 집합, marquee 미리보기(previewActive_일 때 그린다), 알림.
+    OrderedSet<Guid> selection_;
+    OrderedSet<Guid> preview_;
+    bool previewActive_ = false;
+    SelectionChangedHandler onSelectionChanged_;
+    // 왼쪽 버튼 몸짓 상태다: 누를 때 수식키, 누른 노드와 잡은 자리(그래프 점 − 노드 위치), 움직인
+    // 창 거리 합(GD-V21), 직전 창 위치, marquee 두 끝(그래프 좌표), drag 노드와 적용한 차.
+    LeftGesture leftGesture_ = LeftGesture::None;
+    bool pressControl_ = false;
+    bool pressShift_ = false;
+    bool pressAlt_ = false;
+    ui::PointerSource pressSource_ = ui::PointerSource::Mouse;
+    uint32 pressUser_ = 0;
+    uint32 pressPointer_ = 0;
+    // 이 몸짓에서 이동 실패 Warning을 이미 남겼다.
+    bool dragWarned_ = false;
+    Guid pressNode_;
+    Vec2 grabOffset_{};
+    float leftTravel_ = 0;
+    Vec2 leftLastWindow_{};
+    Vec2 marqueeStart_{};
+    Vec2 marqueeEnd_{};
+    Array<DragNode> dragNodes_;
+    Vec2 dragAnchorStart_{};
+    Vec2 dragDelta_{};
+    // 연결 drag(NG5d1)다: 시작 핀, 커서(패널 좌표), 대상 핀과 그 판정(시작 핀 순서 — 시작 핀
+    // 자신은 건너뜀), 피드백 문구(GraphConnectMessage 값), 바깥 변경 표지, drop 처리기.
+    Array<GraphPinRef> connectPins_;
+    Vec2 connectCursor_{};
+    Optional<GraphPinRef> connectTarget_;
+    Array<nodegraph::ConnectCheck> connectChecks_;
+    Array<uint8> connectMessages_;
+    // connectMessages_와 같은 차례의 표시 문구다(도메인 사유는 schema 문구 원문 — GD-V50).
+    Array<Text> connectTexts_;
+    bool connectStale_ = false;
+    // 연결 drag가 옮기기 bracket을 쥐었다(놓으면 commit, 그 밖의 끝은 되돌림 — GD-V41·GD-V42).
+    bool connectMove_ = false;
+    // 옮기기를 시작한 누른 핀이다(연결선 옮기기는 비었다 — 그대로 놓으면 되돌림, GD-V41).
+    Optional<GraphPinRef> connectMovePin_;
+    // 이 drag에서 판정·모델 읽기 실패 Warning을 이미 남겼다.
+    bool connectCheckWarned_ = false;
+    // 이 drag에서 피드백 상자 만들기 실패 Warning을 이미 남겼다.
+    bool connectFeedbackWarned_ = false;
+    ConnectionDropHandler onConnectionDrop_;
+    // 노드 생성 메뉴(NG5e1)다: 문맥 메뉴 자리 anchor(원점에 크기 0), 연 그래프 점, 끈 핀, 열기
+    // 직전에 모아 factory가 복사해 가는 항목.
+    SharedPtr<ui::MenuAnchor> actionAnchor_;
+    Vec2 menuGraphPoint_{};
+    Array<GraphPinRef> menuPins_;
+    Array<nodegraph::GraphActionEntry> menuEntries_;
+    // 노드·핀 문맥 메뉴(NG5e2b)다: 자리 anchor, 연 대상·자리·사용자, 핀 메뉴의 간선과 하위 메뉴
+    // 이름 (열 때 짓는다 — 메뉴가 열린 동안 하위 메뉴 채우기·항목 실행이 쓴다), 확장 문맥의 선택
+    // 사본.
+    SharedPtr<ui::MenuAnchor> contextAnchor_;
+    GraphContextMenuKind contextKind_ = GraphContextMenuKind::Empty;
+    Guid contextNode_;
+    GraphPinRef contextPin_;
+    Vec2 contextPoint_{};
+    uint32 contextUser_ = 0;
+    Array<nodegraph::GraphEdge> contextLinks_;
+    Array<Guid> contextLinkNodes_;
+    Array<Text> contextBreakLabels_;
+    Array<Text> contextJumpLabels_;
+    Array<Text> contextStraightenLabels_;
+    // 마지막 메뉴 만들기가 남는 항목 없음으로 끝났는지다(열기의 NotFound 원인 구분).
+    bool contextEmpty_ = false;
+    Array<Guid> selectionScratch_;
+    // 핀 값(NG5e2)이다: 글 칸 clipboard, 읽기 실패를 남긴 핀, 색 bracket을 연 모델(SetModel 뒤에도
+    // 그 모델에 닫는다).
+    ui::Platform platform_{};
+    // 값을 읽지 못해 Warning을 남긴 핀이다(노드마다 핀 목록 — 같은 핀은 한 번).
+    HashMap<Guid, Array<Name>> loggedPinValues_;
+    SharedPtr<GraphViewModel> pinValueModel_;
+    // 편집 명령(NG5f1)이다: 범위 명령 목록, 복사·붙여넣기 문맥, 붙이는 자리(그래프 좌표 — 비면
+    // 패널 가운데), Paste 켜짐 질의가 마지막으로 남긴 클립보드 읽기 오류(같은 오류는 한 번만).
+    SharedPtr<ui::CommandList> commands_;
+    SharedPtr<ui::CommandList> graphEditorCommands_;
+    GraphCanvasClipboard clipboard_;
+    Optional<Vec2> pastePoint_;
+    mutable Optional<ErrorCode> pasteProbeError_;
+};
+
+} // namespace rocks::editor

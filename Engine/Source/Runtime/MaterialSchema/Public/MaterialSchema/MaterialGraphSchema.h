@@ -15,6 +15,7 @@
 //   순환을 만들면 거부한다(V2). 폭·변환 오류는 번역의 V1이 낸다.
 // - 기본 노드: 머티리얼 주 그래프에 출력 노드(Material.Output) 하나.
 // - 의미 정규화: 정의의 nonSemanticFields(파라미터 기본값)를 속성 Record에서 뺀다(5.5절).
+// - 입력 핀 값 편집: MaterialPinValue Record의 서술·읽기·쓰기(NodeGraph 11.4.7절 GD-V57).
 //
 // 사용 예:
 //   MaterialGraphSchema schema(MaterialGraphKind::Material, catalog, names, SystemAllocator());
@@ -61,9 +62,39 @@ public:
                                     nodegraph::GraphIdSource& ids,
                                     nodegraph::GraphCommandList& out) const noexcept override;
 
+    // 입력 핀 값 편집기 서술이다(NodeGraph 11.4.7절 GD-V57): Numeric·Float1·Double1 → Float,
+    // Float2–4·Double2–4 → Vector2–4, Int1·UInt1 → Integer(범위 ±MaterialPinIntegerLimit), Bool →
+    // Bool, 그 밖 None. 정의의 정적 핀이면 기본값은 정의의 MaterialPinDefault이고(Numeric 핀은 그
+    // 성분 수가 kind를 정한다 — 2–4면 Vector2–4), 기본값이 없거나 HideValue면 None이다. 동적
+    // 핀·고아 핀은 타입 기준(기본값 0)이다.
+    Result<void> DescribePinValue(const nodegraph::GraphPinValueQuery& query,
+                                  nodegraph::GraphPinValueInfo& out) const noexcept override;
+    // MaterialPinValue Record를 읽는다. 성분 수가 kind와 같아야 한다(넓은 핀에 성분 1개면 x를
+    // 펼친다). 오류: 그 밖의 성분 수·비유한 성분·정수 핀의 정수 아닌 값·Record 손상은 CorruptData,
+    // 할당 실패.
+    Result<void> DecodePinValue(const nodegraph::GraphPinValueQuery& query,
+                                Span<const uint8> record,
+                                nodegraph::GraphPinValue& out) const noexcept override;
+    // MaterialPinValue Record를 쓴다(모든 필드 — componentCount는 kind의 성분 수). 오류: float 범위
+    // 밖 성분·정수 범위 밖은 InvalidArgument(사유 MaterialPinValueReject), kind가 핀 타입과 다르면
+    // InvalidArgument, 할당 실패.
+    Result<void> EncodePinValue(const nodegraph::GraphPinValueQuery& query,
+                                const nodegraph::GraphPinValue& value, Array<uint8>& out,
+                                nodegraph::GraphPinValueReject& reject) const noexcept override;
+    StringView PinValueRejectMessage(uint32 reasonCode) const noexcept override;
+
 private:
+    // node 종류 정의에서 입력 핀 pin의 정적 정의를 찾는다(없으면 null — 동적 핀). 오류: 이름 조회.
+    Result<const MaterialPinDefinition*> FindInputDefinition(const nodegraph::GraphNode& node,
+                                                             Name pin) const noexcept;
+    // 질의 핀의 편집기 종류와 기본값(defaults)이다(None이면 defaults는 그대로). 오류: 이름 조회.
+    Result<nodegraph::GraphPinValueKind>
+    ResolvePinValue(const nodegraph::GraphPinValueQuery& query,
+                    MaterialPinDefault& defaults) const noexcept;
+
     MaterialGraphKind kind_;
     const MaterialNodeCatalog& catalog_;
+    NamePool& names_;
     Allocator& scratch_;
     Name domain_;
     Name outputType_;

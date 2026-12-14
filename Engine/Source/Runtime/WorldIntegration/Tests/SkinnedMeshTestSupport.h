@@ -176,7 +176,9 @@ inline rocks::RegistryOptions NamedRegistry(rocks::NamePool& pool) noexcept {
 // 상자 (−10, −20, 0)–(10, 20, 100)이다(확장 없음 — 반지름은 UE CalculateExtendedBounds처럼 반
 // 대각선 √3000).
 struct SkinnedAssets {
-    explicit SkinnedAssets(Fixture& fixture) noexcept
+    // fixture는 allocator·types를 가진 시험 묶음이다(Fixture, render scene SceneRig).
+    template <class Rig>
+    explicit SkinnedAssets(Rig& fixture) noexcept
         : names(fixture.allocator),
           registry(fixture.allocator, fixture.types, {0x534b4153ull, 1}, NamedRegistry(names)),
           skeleton(fixture.allocator) {

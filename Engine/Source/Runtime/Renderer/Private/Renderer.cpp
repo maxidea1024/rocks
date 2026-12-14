@@ -7,6 +7,7 @@
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
@@ -14,15 +15,45 @@
 
 namespace rocks::render {
 
+namespace {
+
+// packet이 장면을 바꾸는가다(PathTracing 장면 무효화 — 35.2절 RS11b, UE
+// InvalidatePathTracedOutput을 부르는 변경들). 로드 대기 수만 있는 packet은 바꾸지 않는다.
+// skinned pose도 장면을 바꾼다(38.5b절 RS12b — UE는 skinned 컴포넌트 bounds·morph 갱신).
+bool HasSceneChanges(const SceneChangeList& changes) noexcept {
+    return !changes.subsurfaceProfileAdds.IsEmpty() ||
+           !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.materialAdds.IsEmpty() ||
+           !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
+           !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
+           !changes.flagUpdates.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
+           !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
+           !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
+           !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
+           !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
+           !changes.reflectionCaptureAdds.IsEmpty() ||
+           !changes.reflectionCaptureUpdates.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
+           !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
+           !changes.skinPoses.IsEmpty() || changes.skyLightChanged || changes.fogChanged ||
+           changes.skyAtmosphereChanged || !changes.engineDefaultMaterial.IsNull();
+}
+
+} // namespace
+
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
       meshes_(allocator), subsurfaceProfiles_(allocator), materials_(allocator), scenes_(allocator),
       gpuScenes_(allocator), instanceIndices_(allocator), instanceCandidates_(allocator),
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
-      lightGrid_(desc.lightGrid), maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator),
-      history_(allocator), shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
-      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
-      reflectionCaptures_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
+      maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
+      maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
+      views_(allocator), history_(allocator), shadowSettings_(desc.shadows),
+      occlusion_(desc.occlusion), shadowAtlasMaxSize_(desc.shadows.atlasMaxSize),
+      shadows_(allocator), capturePlan_(allocator), reflectionCaptures_(allocator),
+      rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
+      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
+      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
+      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
+      lightFunctionReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
       reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
@@ -168,6 +199,28 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return planned;
     }
 
+    // rect light source texture atlas 배치(32.14.5절 RS9e2c — 광원 데이터 칸 8·5.w가 쓴다)다.
+    if (auto atlas = BuildRectLightAtlas(scene); !atlas) {
+        viewCount_ = 0;
+        return atlas;
+    }
+
+    // 광원 profile atlas 배치(32.14.6절 RS9e3 — 광원 데이터 칸 7.z가 쓴다)다.
+    if (auto profiles = BuildLightProfileAtlas(scene); !profiles) {
+        viewCount_ = 0;
+        return profiles;
+    }
+
+    // 광원 함수 slot(32.14.7절 RS9e4 — 광원 profile atlas IES 뒤 slice, 광원 칸 7.w)이다.
+    if (auto functions = BuildLightFunctionAtlas(packet, scene); !functions) {
+        viewCount_ = 0;
+        return functions;
+    }
+
+    if (HasSceneChanges(packet.changes)) {
+        ++pathTracingInvalidation_;
+    }
+
     if (auto built = BuildViews(packet, scene, gpuScene, frame); !built) {
         viewCount_ = 0;
         instanceIndices_.Clear();
@@ -178,6 +231,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return built;
     }
 
+    BuildSimpleElements(packet);
     if (auto shadows = BuildShadows(scene, gpuScene); !shadows) {
         viewCount_ = 0;
         instanceIndices_.Clear();
@@ -463,6 +517,8 @@ namespace {
 
 // sky light capture 노출의 2 지수(UE r.EyeAdaptation.CachedLightingPreExposure 4 — real-time만)와
 // capture 근평면(UE GReflectionCaptureNearPlane 5 cm)이다.
+// 반사 축 낮춤 표지의 bit 시작(GI 축은 0부터 — 35.2절 RS11a)이다.
+constexpr uint32 IndirectLoweringReflectionShift = 8;
 constexpr int32 SkyLightCaptureExposureLog2 = 4;
 constexpr double SkyLightCaptureNearPlane = 5.0;
 
@@ -648,6 +704,70 @@ Renderer::ViewHistoryEntry* Renderer::FindHistory(RenderSceneId scene, ViewId vi
     return nullptr;
 }
 
+void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
+    // 거부할 집합(유한하지 않은 값·음수 두께·크기 < 1)과 packet에 없는 view를 가리키는 집합을
+    // 알린다(한 번씩 — 그 집합은 그리지 않는다, 39.5a절 RS13a).
+    for (const RenderSimpleElementSet& set : packet.simpleElements) {
+        if (!IsValidSimpleElementSet(set) && !simpleElementInvalidReported_) {
+            simpleElementInvalidReported_ = true;
+            Log::Error(LogRenderer, "A simple element set has a non-finite position, a negative "
+                                    "thickness or a point size below 1; the set is not drawn");
+        }
+
+        bool known = set.view.IsNull();
+        for (const ViewDesc& view : packet.views) {
+            known = known || (view.id.slot.index == set.view.slot.index &&
+                              view.id.slot.generation == set.view.slot.generation);
+        }
+
+        if (!known && !simpleElementViewReported_) {
+            simpleElementViewReported_ = true;
+            Log::Error(LogRenderer, "A simple element set names a view that is not in the frame "
+                                    "packet; the set is not drawn");
+        }
+    }
+
+    for (uint32 index = 0; index < viewCount_; ++index) {
+        RenderViewResult& result = views_[index];
+        if (result.reflectionCapture) {
+            result.simpleElements.Clear();
+            continue;
+        }
+
+        // 일반 경로(Normal, 디버그 그리기 빌드가 아니면 Debug도)는 render 크기, 합성(PC9b
+        // Debug·PC9a Editor — 39.5b절 RS13b)은 출력 크기 기준이다.
+        const uint32 normalMask =
+            SimpleElementCollectionBit(RenderSimpleElementCollection::Normal) |
+            (ROCKS_DEBUG_DRAWING
+                 ? 0u
+                 : SimpleElementCollectionBit(RenderSimpleElementCollection::Debug));
+        const uint32 compositeMask =
+            (ROCKS_DEBUG_DRAWING ? SimpleElementCollectionBit(RenderSimpleElementCollection::Debug)
+                                 : 0u) |
+            (result.view.editorView
+                 ? SimpleElementCollectionBit(RenderSimpleElementCollection::Editor)
+                 : 0u);
+        const IntVec2 outputSize = result.view.outputSize.x > 0 && result.view.outputSize.y > 0
+                                       ? result.view.outputSize
+                                       : result.view.renderSize;
+        result.simpleElements.Clear();
+        const uint32 dropped =
+            BuildSimpleElementVertices(result.view, packet.simpleElements, result.view.renderSize,
+                                       normalMask, maxSimpleElementVertices_,
+                                       result.simpleElements) +
+            BuildSimpleElementVertices(result.view, packet.simpleElements, outputSize,
+                                       compositeMask, maxSimpleElementVertices_,
+                                       result.simpleElements);
+        if (dropped != 0 && !simpleElementDroppedReported_) {
+            simpleElementDroppedReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Simple elements exceed the per-view vertex limit ({Limit}); {Count} "
+                         "elements are not drawn (reported once)",
+                         maxSimpleElementVertices_, dropped);
+        }
+    }
+}
+
 Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
                                   const GpuScene& gpuScene, uint64 frame) noexcept {
     uint32 skipped = 0;
@@ -658,9 +778,52 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         }
 
         const ViewDesc& desc = packet.views[index];
+        // PathTracing view는 path tracer가 생기기 전까지 그리지 않는다(35.2절 RS11b — Raster로 몰래
+        // 바꾸지 않는다, 다른 view는 그대로).
+        if (desc.renderMode == RenderMode::PathTracing) {
+            ++unsupportedViews_;
+            if (!pathTracingUnsupportedReported_) {
+                pathTracingUnsupportedReported_ = true;
+                Log::Error(
+                    LogRenderer,
+                    "Path traced view {Index}:{Generation} is not rendered: no path tracer is "
+                    "available (hardware ray tracing or compute fallback)",
+                    desc.id.slot.index, desc.id.slot.generation);
+            }
+
+            continue;
+        }
+
         auto made = MakeRenderView(desc);
         if (made) {
             captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;
+            // 낮춘 방식은 (축, 요청)마다 한 번 알린다(35.2절 RS11a — 조용한 대체 금지).
+            const IndirectLightingResolution resolved =
+                ResolveIndirectLightingMethods(made.Value().post, indirectLightingCaps_);
+            const uint32 giBit = 1u << static_cast<uint32>(resolved.requestedGi);
+            if (resolved.giLowering != IndirectLightingLowering::None &&
+                (indirectLoweringReported_ & giBit) == 0) {
+                indirectLoweringReported_ |= giBit;
+                Log::Warning(
+                    LogRenderer,
+                    "Dynamic global illumination method {Method} is not available ({Reason}); "
+                    "views render without dynamic global illumination",
+                    static_cast<uint32>(resolved.requestedGi),
+                    IndirectLightingLoweringText(resolved.giLowering));
+            }
+
+            const uint32 reflectionBit = 1u << (IndirectLoweringReflectionShift +
+                                                static_cast<uint32>(resolved.requestedReflection));
+            if (resolved.reflectionLowering != IndirectLightingLowering::None &&
+                (indirectLoweringReported_ & reflectionBit) == 0) {
+                indirectLoweringReported_ |= reflectionBit;
+                Log::Warning(
+                    LogRenderer,
+                    "Reflection method {Method} is not available ({Reason}); views use screen "
+                    "space reflections",
+                    static_cast<uint32>(resolved.requestedReflection),
+                    IndirectLightingLoweringText(resolved.reflectionLowering));
+            }
         }
 
         if (!made) {
@@ -789,6 +952,85 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         return grid;
     }
 
+    // rect source texture 슬롯(32.14.5절 RS9e2c — 칸 8 UV offset·scale, 칸 5.w 최대 mip)과 IES
+    // profile slice(32.14.6절 RS9e3 — 칸 7.z)다.
+    for (uint32 index = 0; index < result.lightGrid.localCount; ++index) {
+        const uint32 row = result.lights.local[index];
+        if (row < lightProfileSliceOfRow_.Size() &&
+            lightProfileSliceOfRow_[row] != LightProfileAtlasNoSlice) {
+            result.lightGrid
+                .forwardLightData[(result.lightGrid.directionalCount + index) *
+                                      ForwardLightFloat4Count +
+                                  7]
+                .z = static_cast<float>(lightProfileSliceOfRow_[row]);
+        }
+
+        if (row >= rectLightAtlasSlotOfRow_.Size() ||
+            rectLightAtlasSlotOfRow_[row] == RectLightAtlasNoSlot) {
+            continue;
+        }
+
+        const RectLightAtlasSlotUv uv =
+            RectLightAtlasSlotUvOf(rectLightAtlas_, rectLightAtlasSlotOfRow_[row]);
+        shader::ShaderFloat4* data =
+            &result.lightGrid.forwardLightData[(result.lightGrid.directionalCount + index) *
+                                               ForwardLightFloat4Count];
+        data[5].w = uv.maxMip;
+        data[8] =
+            shader::ShaderFloat4{uv.uvOffset[0], uv.uvOffset[1], uv.uvScale[0], uv.uvScale[1]};
+    }
+
+    // 광원 함수 정보(32.14.7절 RS9e4 — 광원 데이터 뒤 LightFunctionInfoFloat4Count개, 칸 7.w = 시작
+    // 번호)다. 장치 typed buffer 상한을 넘는 광원은 광원 함수 없이 그린다(Warning 한 번).
+    {
+        ViewLightGrid& grid = result.lightGrid;
+        const uint32 firstSlice = lightProfileAtlas_.FirstLightFunctionSlice();
+        const auto addInfo = [&](uint32 slot, uint32 row) noexcept -> Result<void> {
+            if (row >= lightFunctionSlotOfRow_.Size() ||
+                lightFunctionSlotOfRow_[row] == LightFunctionNoSlot) {
+                return Result<void>::Success();
+            }
+
+            const usize at = grid.forwardLightData.Size();
+            if (at + LightFunctionInfoFloat4Count > maxLightGridEntries_) {
+                if (!lightFunctionOverLimitReported_) {
+                    lightFunctionOverLimitReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "Render view light data exceeds the device typed buffer limit of "
+                                 "{Limit} elements; some lights are drawn without their light "
+                                 "function",
+                                 maxLightGridEntries_);
+                }
+
+                return Result<void>::Success();
+            }
+
+            if (auto resized = grid.forwardLightData.TryResize(at + LightFunctionInfoFloat4Count);
+                !resized) {
+                return resized;
+            }
+
+            PackLightFunctionInfo(scene.Lights().Desc(row), result.view.cameraLocation,
+                                  firstSlice + lightFunctionSlotOfRow_[row],
+                                  lightProfileAtlas_.resolution, &grid.forwardLightData[at]);
+            grid.forwardLightData[slot * ForwardLightFloat4Count + 7].w = static_cast<float>(at);
+            return Result<void>::Success();
+        };
+
+        uint32 slot = 0;
+        for (const uint32 row : result.lights.directional) {
+            if (auto added = addInfo(slot++, row); !added) {
+                return added;
+            }
+        }
+
+        for (uint32 index = 0; index < grid.localCount; ++index) {
+            if (auto added = addInfo(slot++, result.lights.local[index]); !added) {
+                return added;
+            }
+        }
+    }
+
     // height fog view 상수(28.2절 RS5a·28.8절 RS5g — 방향성 광원은 HeightFogSunOf)다.
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
     result.fog = fog.present;
@@ -798,6 +1040,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                                         HeightFogSunOf(scene.Lights()),
                                                         HeightFogAtmosphereOf(scene.Lights()));
     }
+
+    // 볼륨 안개(40.5b절 VF2 — UE ShouldRenderVolumetricFog·SetupVolumetricFogGlobalData)다.
+    result.volumetricFog = ComputeVolumetricFogView(fog, volumetricFog_, result.view);
+    ApplyVolumetricFogConstants(fog, volumetricFog_, result.volumetricFog,
+                                scene.Lights().SkyLight().volumetricScatteringIntensity,
+                                result.fogConstants);
 
     // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 표가 고른다)다.
     const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
@@ -869,6 +1117,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.baseBatches.Clear();
     result.translucentBatches.Clear();
     result.distortionBatches.Clear();
+    result.waterBatches.Clear();
     // 위치 전용 depth·머티리얼 depth·base pass 묶음이다(23.5절 — prepass를 그릴지는 GPU 쪽이
     // 정한다).
     struct PassBatches {
@@ -928,6 +1177,16 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     skipped += distortion.Value();
+    // 물(32.13절 RS9d3a)도 같은 규칙이다(깊이를 쓰지만 겹침이 드물어 정렬은 결과를 바꾸지 않는다).
+    auto water = AppendTranslucentBatches(scene, gpuScene, result.visibleRows.View(),
+                                          MeshPass::SingleLayerWater, result.view.cameraLocation,
+                                          maxInstanceIndices_, *allocator_, instanceIndices_,
+                                          result.waterBatches, &instanceCandidates_);
+    if (!water) {
+        return Result<void>::Failure(water.Error());
+    }
+
+    skipped += water.Value();
     return Result<void>::Success();
 }
 
@@ -960,6 +1219,211 @@ void Renderer::RetryReflectionCapture(RenderSceneId scene, uint32 row,
             return;
         }
     }
+}
+
+Result<void> Renderer::BuildRectLightAtlas(const RenderScene& scene) noexcept {
+    const RenderLightTable& lights = scene.Lights();
+    rectLightAtlasSources_.Clear();
+    rectLightAtlasSlotOfRow_.Clear();
+    if (auto sized = rectLightAtlasSlotOfRow_.TryResize(lights.RowCount()); !sized) {
+        return sized;
+    }
+
+    for (uint32 row = 0; row < lights.RowCount(); ++row) {
+        rectLightAtlasSlotOfRow_[row] = RectLightAtlasNoSlot;
+        if (!lights.IsRowAlive(row)) {
+            continue;
+        }
+
+        const RenderLightDesc& desc = lights.Desc(row);
+        if (desc.kind != RenderLightKind::Rect || desc.rectSourceTexture.IsNull()) {
+            continue;
+        }
+
+        RectLightAtlasSource source;
+        source.texture = desc.rectSourceTexture;
+        source.width = desc.rectSourceTextureSize[0];
+        source.height = desc.rectSourceTextureSize[1];
+        source.mips = desc.rectSourceTextureMips;
+        source.swizzle = desc.rectSourceTextureSwizzle;
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            source.scaleOffset[channel] = desc.rectSourceTextureScaleOffset[channel];
+        }
+
+        auto slot = AddRectLightAtlasSource(rectLightAtlasSources_, source);
+        if (!slot) {
+            return Result<void>::Failure(slot.Error());
+        }
+
+        rectLightAtlasSlotOfRow_[row] = slot.Value();
+    }
+
+    if (!BuildRectLightAtlasLayout(rectLightAtlasSources_.View(), RectLightAtlasMaxResolution,
+                                   rectLightAtlas_)) {
+        // 배치하지 못하면 texture 없이 그린다(크게 알린다 — 메모리 또는 mip bias 상한).
+        if (!rectLightAtlasFailureLogged_) {
+            rectLightAtlasFailureLogged_ = true;
+            Log::Error(LogRenderer,
+                       "Renderer could not lay out {Count} rect light source textures in the "
+                       "atlas; those rect lights are drawn without their texture",
+                       static_cast<uint64>(rectLightAtlasSources_.Size()));
+        }
+
+        for (uint32& slot : rectLightAtlasSlotOfRow_) {
+            slot = RectLightAtlasNoSlot;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Renderer::BuildLightProfileAtlas(const RenderScene& scene) noexcept {
+    const RenderLightTable& lights = scene.Lights();
+    lightProfileAtlas_.sources.Clear();
+    lightProfileAtlas_.resolution = LightProfileAtlasResolution;
+    lightProfileSliceOfRow_.Clear();
+    if (auto sized = lightProfileSliceOfRow_.TryResize(lights.RowCount()); !sized) {
+        return sized;
+    }
+
+    uint32 overflow = 0;
+    for (uint32 row = 0; row < lights.RowCount(); ++row) {
+        lightProfileSliceOfRow_[row] = LightProfileAtlasNoSlice;
+        if (!lights.IsRowAlive(row)) {
+            continue;
+        }
+
+        // IES는 local 광원만 쓴다(UE — directional은 칸이 없다).
+        const RenderLightDesc& desc = lights.Desc(row);
+        if (desc.kind == RenderLightKind::Directional || desc.iesTexture.IsNull()) {
+            continue;
+        }
+
+        auto slice = AddLightProfileAtlasSource(
+            lightProfileAtlas_, LightProfileAtlasSource{desc.iesTexture, desc.iesTextureMips});
+        if (!slice) {
+            return Result<void>::Failure(slice.Error());
+        }
+
+        overflow += slice.Value() == LightProfileAtlasNoSlice ? 1u : 0u;
+        lightProfileSliceOfRow_[row] = slice.Value();
+    }
+
+    // 넘친 광원은 IES 없이 그린다(UE도 slice가 모자라면 그 광원은 IES 없음 — 크게 알린다).
+    if (overflow > 0 && !lightProfileOverflowReported_) {
+        lightProfileOverflowReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Renderer has more than {Max} IES light profiles; {Count} lights are drawn "
+                     "without their profile",
+                     LightProfileAtlasMaxProfiles, overflow);
+    }
+
+    return Result<void>::Success();
+}
+
+bool Renderer::FirstLightFunctionReport(RenderMaterialId material) noexcept {
+    for (const RenderMaterialId& reported : lightFunctionReported_) {
+        if (reported == material) {
+            return false;
+        }
+    }
+
+    // 기록하지 못하면 다시 알릴 수 있다(로그가 늘 뿐 값은 같다).
+    (void)lightFunctionReported_.TryPushBack(material);
+    return true;
+}
+
+Result<void> Renderer::BuildLightFunctionAtlas(const RendererFramePacket& packet,
+                                               const RenderScene& scene) noexcept {
+    const RenderLightTable& lights = scene.Lights();
+    lightFunctionSlots_.Clear();
+    lightFunctionCandidates_.Clear();
+    lightProfileAtlas_.lightFunctions = 0;
+    if (auto sized = lightFunctionSlotOfRow_.TryResize(lights.RowCount()); !sized) {
+        return sized;
+    }
+
+    for (uint32& slot : lightFunctionSlotOfRow_) {
+        slot = LightFunctionNoSlot;
+    }
+
+    for (uint32 row = 0; row < lights.RowCount(); ++row) {
+        if (!lights.IsRowAlive(row)) {
+            continue;
+        }
+
+        const RenderLightDesc& desc = lights.Desc(row);
+        if (desc.lightFunctionMaterial.IsNull()) {
+            continue;
+        }
+
+        // 머티리얼을 그릴 수 있어야 한다(UE GetIncompleteMaterialWithFallback·
+        // MaterialIsLightFunctionAtlasCompatible — 기다리는 머티리얼은 이번 프레임에 빼고 알리지
+        // 않는다).
+        const RenderMaterial* material = materials_.Find(desc.lightFunctionMaterial);
+        const char* reason = nullptr;
+        if (material == nullptr) {
+            reason = "the material is not in the renderer";
+        } else if (material->verdict == RenderMaterialVerdict::Wait) {
+            continue;
+        } else if (material->verdict != RenderMaterialVerdict::Draw) {
+            reason = "the material cannot be drawn";
+        } else if (material->traits.domain != MaterialDomain::LightFunction) {
+            reason = "the material domain is not LightFunction";
+        } else if (!material->traits.lightFunctionAtlasCompatible) {
+            reason = "the material is not compatible with the light function atlas (it reads the "
+                     "world position, scene depth or scene textures, or changes texture "
+                     "coordinates)";
+        }
+
+        if (reason != nullptr) {
+            if (FirstLightFunctionReport(desc.lightFunctionMaterial)) {
+                Log::Warning(LogRenderer,
+                             "Light function material {Index}:{Generation} is not used: {Reason}; "
+                             "its lights are drawn without a light function",
+                             desc.lightFunctionMaterial.slot.index,
+                             desc.lightFunctionMaterial.slot.generation, reason);
+            }
+
+            continue;
+        }
+
+        // UE: directional은 거리 0, 나머지는 view 원점들과의 최소 거리 제곱이다.
+        double distance = 0.0;
+        if (desc.kind != RenderLightKind::Directional) {
+            distance = NumericLimits<double>::Max();
+            for (const ViewDesc& view : packet.views) {
+                const Vec3d delta = view.cameraLocation - desc.position;
+                const double squared = Dot(delta, delta);
+                distance = squared < distance ? squared : distance;
+            }
+        }
+
+        if (auto pushed = lightFunctionCandidates_.TryPushBack(
+                LightFunctionCandidate{row, desc.lightFunctionMaterial, distance});
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    auto overflow =
+        AssignLightFunctionSlots(lightFunctionCandidates_.View(), LightFunctionAtlasMaxSlots,
+                                 lightFunctionSlots_, lightFunctionSlotOfRow_.View());
+    if (!overflow) {
+        return Result<void>::Failure(overflow.Error());
+    }
+
+    lightProfileAtlas_.lightFunctions = static_cast<uint32>(lightFunctionSlots_.Size());
+    // UE도 slot이 모자라면 그 광원은 광원 함수 없음이다(크게 알린다).
+    if (overflow.Value() > 0 && !lightFunctionOverflowReported_) {
+        lightFunctionOverflowReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Renderer has more than {Max} light function materials; {Count} lights are "
+                     "drawn without their light function",
+                     LightFunctionAtlasMaxSlots, overflow.Value());
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene) noexcept {

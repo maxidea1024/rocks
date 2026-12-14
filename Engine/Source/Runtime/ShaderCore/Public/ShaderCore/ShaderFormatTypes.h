@@ -87,11 +87,17 @@ enum ShaderDeviceRequirementBits : uint32 {
     DeviceRequiresOpenGL4_3 = 1u << 3,
     DeviceRequiresOpenGLES3_2 = 1u << 4,
     DeviceRequiresGlArbEs32Compatibility = 1u << 5,
-    // glClipControl(GL_ARB_clip_control — 데스크톱 core) 또는 glClipControlEXT(GL_EXT_clip_control —
-    // ES context)로 클립 공간을 D3D와 같게 둘 수 있다(정의 이름 "GL_clip_control").
+    // glClipControl(GL_ARB_clip_control — 데스크톱 core) 또는 glClipControlEXT(GL_EXT_clip_control
+    // — ES context)로 클립 공간을 D3D와 같게 둘 수 있다(정의 이름 "GL_clip_control").
     DeviceRequiresGlClipControl = 1u << 6,
     // D3D12 TypedUAVLoadAdditionalFormats(typedUavLoad 기능의 장치 보장, 11.1절 E8).
-    DeviceRequiresD3D12TypedUavLoadAdditionalFormats = 1u << 7
+    DeviceRequiresD3D12TypedUavLoadAdditionalFormats = 1u << 7,
+    // Vulkan dualSrcBlend 기능(형식 사실 dualSourceBlending의 장치 보장 — Renderer 32.12절 RS9d1,
+    // 정의 이름 "VULKAN_DUAL_SRC_BLEND").
+    DeviceRequiresVulkanDualSrcBlend = 1u << 8,
+    // dual-source 블렌드: 데스크톱 core context(GL 3.3 core) 또는 ES context의
+    // GL_EXT_blend_func_extended(정의 이름 "GL_blend_func_extended").
+    DeviceRequiresGlBlendFuncExtended = 1u << 9
 };
 
 // 형식의 플랫폼 분류 비트("platformClass" — Docs/Design/ShaderSystem 16.5절 SSD89, UE DDSPI

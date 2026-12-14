@@ -9,7 +9,7 @@ class BehaviorTree;
 
 // 정적 하위 트리를 실행하는 task다(UE UBTTask_RunBehavior — Docs/Design/AiRuntime 3.4절). 하위
 // 트리는 같은 template 묶음에 들고(3.6절), 그 root decorator는 이 가지에 주입된다(3.7절 6). 실행
-// 노드는 BtRuntimeRunBehavior다(실행 동작은 AI2d).
+// 노드는 BtRuntimeRunBehavior다(실행 — 6.2절).
 ROCKS_CLASS()
 class ROCKS_AI_API BtTaskRunBehavior final : public BtTaskNode {
     ROCKS_GENERATED_BODY()

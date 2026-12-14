@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
@@ -23,6 +24,15 @@ enum class RenderPath : uint8 {
     ForwardPlus = 0,
     Deferred = 1
 };
+
+// view 렌더 모드다(Docs/Design/Renderer 12.3절·35.2절 RS11b — UE PathTracing show flag).
+// PathTracing은 path tracer(하드웨어 RT 또는 compute fallback — 계획 14.3절)가 생기기 전까지
+// Unsupported다(렌더러가 그 view를 그리지 않고 Error를 한 번 남긴다 — Raster로 몰래 바꾸지 않는다).
+enum class RenderMode : uint8 {
+    Raster = 0,
+    PathTracing = 1
+};
+inline constexpr uint8 LastRenderMode = 1;
 
 // 직교 기본 near·far(cm — UE OrthoNearClipPlane·OrthoFarClipPlane 기본값)다.
 inline constexpr double DefaultOrthoNearPlane = 0.0;
@@ -55,6 +65,9 @@ inline constexpr uint32 DefaultSubsurfaceBurleyMinMipsTileCount = 4000;
 
 struct ViewDesc {
     ViewId id;
+    // 에디터 view인가다(Renderer 39.5b절 RS13b — 참이면 편집 단순 요소를 PC9a로 합성한다, UE
+    // ShouldCompositeEditorPrimitives).
+    bool editorView = false;
     Vec3d cameraLocation;
     // UE pitch·yaw·roll(도)이다.
     Rotator<double> cameraRotation;
@@ -75,6 +88,17 @@ struct ViewDesc {
     // 결과를 이 사각형으로 upscale한다(render ÷ 출력 비는 축마다 [0.01, 4] — ViewResolution.h).
     IntVec2 outputRectMin;
     IntVec2 outputSize;
+    // view 출력 대상이다(Renderer 41.6a절 RS14a — UE FSceneViewport의 별도 렌더 타깃). 비어 있지
+    // 않으면 후처리 사슬과 단순 요소 합성이 스왑체인·일시 표시 텍스처 대신 이 텍스처
+    // (RendererDisplayFormat 렌더 타깃 — UI 렌더 타깃)의 출력 사각형에 쓰고, 그래프 끝에 셰이더
+    // 읽기 상태로 둔다. outputTargetSize는 그 텍스처 크기(호출자가 안다 — 장치에 desc 조회가
+    // 없다)이고 출력 사각형이 그 안이어야 한다(아니면 view를 버리고 Error). 한 프레임에 같은 대상에
+    // 처음 쓰는 view가 outputClear로 지우고, 뒤 view는 이어 쓴다(분할 viewport). 예(에디터
+    // viewport): view.outputTarget = RenderTextureRef{laneUi.HandleOf(id).slot};
+    //                      view.outputTargetSize = IntVec2(width, height);
+    RenderTextureRef outputTarget;
+    IntVec2 outputTargetSize;
+    LinearColor outputClear{0.0f, 0.0f, 0.0f, 1.0f};
     // 게임 시간·실시간·프레임 간격(초)이다.
     float time = 0.0f;
     float realTime = 0.0f;
@@ -90,6 +114,8 @@ struct ViewDesc {
     float preExposure = 1.0f;
     // 렌더 경로다(기본 Forward+ — 기존 호스트·기준 영상 유지, 25.2절).
     RenderPath renderPath = RenderPath::ForwardPlus;
+    // 렌더 모드다(35.2절 RS11b — 기본 Raster).
+    RenderMode renderMode = RenderMode::Raster;
     // 후처리 설정이다(29.2절 RS6a — 기본은 UE 기본값).
     PostSettings post;
     // Subsurface 모델의 subsurface 색을 투과율로 보는 거리(m — 32.3절 RS9a1)다. 호스트가 설정

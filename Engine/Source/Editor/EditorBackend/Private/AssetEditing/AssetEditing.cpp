@@ -501,6 +501,13 @@ void AssetEditing::OnClosed(Span<const AssetId> ids) noexcept {
 
         DestroyDocument(at);
     }
+
+    ++notifying_;
+    for (AssetEditingListener* listener : listeners_) {
+        listener->OnPackagesClosed(ids);
+    }
+
+    --notifying_;
 }
 
 void AssetEditing::OnBeforeEdit(const EditBatch& batch) noexcept {

@@ -121,13 +121,78 @@ TEST(MaterialVertexLayout_RejectsUndrawableMeshes) {
     CHECK(BuildMaterialVertexLayout(noTangent.mesh, Bits({0, 1, 2, 3}), second) ==
           MaterialLayoutResult::MissingTangentBasis);
     MaterialVertexLayout third;
-    CHECK(BuildMaterialVertexLayout(full.mesh, Bits({0, 1, 2, 8}), third) ==
+    CHECK(BuildMaterialVertexLayout(full.mesh, Bits({0, 1, 2, MaterialLocationCount}), third) ==
           MaterialLayoutResult::Unsupported);
     // 정점 수가 없어도 기본 stream이 필요 없으면 그린다.
     MaterialVertexLayout fourth;
     CHECK(BuildMaterialVertexLayout(noCount.mesh, Bits({0, 1, 2}), fourth) ==
           MaterialLayoutResult::Ready);
     CHECK(MaterialLayoutResultName(MaterialLayoutResult::MissingTangentBasis)[0] != '\0');
+}
+
+// skin 메시(38.5a절 RS12a): 영향 4개 메시의 둘째 벌(10·11)은 공용 기본 stream의 0(번호 UByte4
+// offset 4·가중치 UByte4Unorm offset 8)이고, 같은 버퍼·stride의 interleave 영향(쿠킹 영향 8개)은
+// 장치 stream 하나에 묶여 attribute offset이 정점 안 위치다.
+TEST(MaterialVertexLayout_SkinnedInfluences) {
+    SystemAllocator allocator;
+    const uint32 skinned = Bits({0, 1, 2, 8, 9, 10, 11});
+    Mesh low(allocator, {0, 1, 2, 8, 9});
+    REQUIRE(low.ready);
+    MaterialVertexLayout layout;
+    REQUIRE(BuildMaterialVertexLayout(low.mesh, skinned, layout) == MaterialLayoutResult::Ready);
+    const graphics::VertexAttribute* extraIndices =
+        AttributeAt(layout, MaterialBoneIndicesExtraLocation);
+    const graphics::VertexAttribute* extraWeights =
+        AttributeAt(layout, MaterialBoneWeightsExtraLocation);
+    REQUIRE(extraIndices != nullptr && extraWeights != nullptr);
+    CHECK(layout.sources[extraIndices->stream] == DefaultStreamSource);
+    CHECK(extraIndices->stream == extraWeights->stream);
+    CHECK(extraIndices->format == graphics::VertexFormat::UByte4 &&
+          extraIndices->offset == DefaultStreamBoneIndicesOffset);
+    CHECK(extraWeights->format == graphics::VertexFormat::UByte4Unorm &&
+          extraWeights->offset == DefaultStreamBoneWeightsOffset);
+    CHECK(layout.streamCount == 6);
+
+    // 영향 8개: 번호 8·10이 한 버퍼(stride 8, offset 0·4), 가중치 9·11이 한 버퍼(offset 16·20).
+    Mesh high(allocator, {0, 1, 2});
+    const RenderBufferRef indicesBuffer{SlotHandle{20, 1}};
+    const RenderBufferRef weightsBuffer{SlotHandle{21, 1}};
+    const struct {
+        uint32 location;
+        RenderBufferRef buffer;
+        uint64 offset;
+        graphics::VertexFormat format;
+    } influences[] = {{8, indicesBuffer, 0, graphics::VertexFormat::UByte4},
+                      {9, weightsBuffer, 16, graphics::VertexFormat::UByte4Unorm},
+                      {10, indicesBuffer, 4, graphics::VertexFormat::UByte4},
+                      {11, weightsBuffer, 20, graphics::VertexFormat::UByte4Unorm}};
+    for (const auto& influence : influences) {
+        RenderVertexStreamDesc stream;
+        stream.buffer = influence.buffer;
+        stream.offset = influence.offset;
+        stream.stride = 8;
+        stream.format = influence.format;
+        stream.location = influence.location;
+        REQUIRE(high.mesh.streams.TryPushBack(stream));
+    }
+
+    MaterialVertexLayout interleaved;
+    REQUIRE(BuildMaterialVertexLayout(high.mesh, skinned, interleaved) ==
+            MaterialLayoutResult::Ready);
+    CHECK(interleaved.streamCount == 5);
+    const graphics::VertexAttribute* indices = AttributeAt(interleaved, 8);
+    const graphics::VertexAttribute* indicesExtra = AttributeAt(interleaved, 10);
+    const graphics::VertexAttribute* weights = AttributeAt(interleaved, 9);
+    const graphics::VertexAttribute* weightsExtra = AttributeAt(interleaved, 11);
+    REQUIRE(indices != nullptr && indicesExtra != nullptr && weights != nullptr &&
+            weightsExtra != nullptr);
+    CHECK(indices->stream == indicesExtra->stream && indices->offset == 0 &&
+          indicesExtra->offset == 4);
+    CHECK(weights->stream == weightsExtra->stream && weights->offset == 0 &&
+          weightsExtra->offset == 4);
+    CHECK(interleaved.streams[indices->stream].stride == 8);
+    // 장치 stream 원천은 가장 앞 offset의 메시 stream이다(묶을 때 그 offset).
+    CHECK(high.mesh.streams[interleaved.sources[weights->stream]].offset == 16);
 }
 
 } // namespace material_vertex_layout_tests_file

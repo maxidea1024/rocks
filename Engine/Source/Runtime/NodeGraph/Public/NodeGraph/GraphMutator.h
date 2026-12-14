@@ -110,6 +110,10 @@ public:
 
     bool InteractionOpen() const noexcept;
 
+    // RefreshNodeTypes 검사·할당 실패(미룬 반영 포함)로 Reload 전까지 명령·undo·redo·bracket·
+    // migration을 DependencyFailed로 거부하는 상태인지다.
+    bool IsBroken() const noexcept;
+
     // 통지 구독자를 더한다·뺀다. 구독자는 mutator보다 오래 살거나 먼저 뺀다.
     Result<void> AddListener(GraphChangeListener& listener) noexcept;
 

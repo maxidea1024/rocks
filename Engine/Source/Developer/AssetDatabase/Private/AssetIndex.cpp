@@ -2043,6 +2043,80 @@ Result<void> AssetIndex::AddFolder(platform::FileSystem& files, StringView path)
     return Result<void>::Success();
 }
 
+Result<void> AssetIndex::RemoveFolder(platform::FileSystem& files, StringView path,
+                                      String* removedPath) noexcept {
+    auto parsed = ParseLogicalPath(*allocator_, path);
+    if (!parsed) {
+        return Result<void>::Failure(parsed.Error());
+    }
+
+    const LogicalPath& folderPath = parsed.Value();
+    const AssetMount mount = folderPath.GetMount();
+    // 마운트뿐인 경로("/Game")는 ParseLogicalPath가 이미 거부한다.
+    if (!layout_->HasMount(mount)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 키가 base 바로 아래나 그 밑이면 참이다(base 자신은 아니다).
+    const StringView key = folderPath.Key();
+    const auto below = [key](StringView other) noexcept {
+        return other.ByteCount() > key.ByteCount() + 1 &&
+               other.StartsWith(key, StringComparison::CaseSensitive) &&
+               other.Data()[key.ByteCount()] == '/';
+    };
+    usize found = folders_.Size();
+    for (usize at = 0; at < folders_.Size(); ++at) {
+        const AssetIndexFolder& folder = folders_[at];
+        if (folder.mount != mount) {
+            continue;
+        }
+
+        if (folder.key.View() == key) {
+            found = at;
+        } else if (below(folder.key.View())) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    if (found == folders_.Size()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    for (const AssetIndexEntry& entry : entries_) {
+        if (below(entry.key.View())) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    // 디스크 디렉터리는 비어 있을 때만 지운다(에셋이 아닌 파일이 있으면 DirectoryNotEmpty →
+    // AlreadyExists이고 기록은 남는다). 이미 없으면 기록만 뺀다.
+    const AssetIndexFolder& record = folders_[found];
+    if (removedPath != nullptr) {
+        if (auto assigned = removedPath->TryAssign(record.path.View()); !assigned) {
+            return assigned;
+        }
+    }
+
+    StringBuilder<IndexPathBytes> full(*allocator_);
+    const StringView pieces[] = {layout_->ContentDirectory(mount), "/", record.relative.View()};
+    if (auto built = AppendAll(full, pieces); !built) {
+        return built;
+    }
+
+    const platform::FileStatus deleted =
+        files.DeleteDirectory(full.View().Data(), full.View().ByteCount());
+    if (!deleted && deleted.code != platform::FileCode::NotFound) {
+        return Result<void>::Failure(FileErrorCode(deleted));
+    }
+
+    if (auto removed = folders_.TryRemoveAt(found); !removed) {
+        return removed;
+    }
+
+    ++revision_;
+    return Result<void>::Success();
+}
+
 void AssetIndex::CommitRefresh(AssetIndexRefresh& plan) noexcept {
     CommitPublish(plan);
 }

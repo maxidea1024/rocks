@@ -15,6 +15,7 @@
 #include <World/Component.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -35,6 +36,12 @@ constexpr AssetId CubeAsset{Guid{0x5253435542450000ull, 3}};
 constexpr AssetId FlatAsset{Guid{0x52534d4150000000ull, 4}};
 // GPU mip이 없는 cube(쿠킹 mip 수 ≤ 건너뛴 선택 mip 수 — RS7b5b)다.
 constexpr AssetId NoMipCubeAsset{Guid{0x52534e4d43000000ull, 5}};
+// IES light profile 시험 텍스처다(Renderer 32.14.6절 RS9e3 — TextureLightProfile 둘).
+constexpr AssetId ProfileAsset{Guid{0x5253494553000000ull, 6}};
+constexpr AssetId SecondProfileAsset{Guid{0x5253494553000000ull, 7}};
+// 광원 함수 머티리얼 둘(Renderer 32.14.7절 RS9e4)이다.
+constexpr AssetId LightFunctionAsset{Guid{0x52534c4600000000ull, 8}};
+constexpr AssetId BrokenLightFunctionAsset{Guid{0x52534c4600000000ull, 9}};
 
 class SceneActor final : public Actor {
     ROCKS_NATIVE_TYPE(SceneActor, Actor, 0x7a1e5c03b94d2f18ull, 0x93c4e8a17b2d6f50ull)
@@ -61,6 +68,14 @@ struct FakeResources final : public RenderSceneResources {
         // 쿠킹 mip 수와 건너뛴 선택 mip 수다(GPU mip 수 = 차).
         uint32 textureMips = 3;
         uint32 textureBaseMip = 1;
+        // 논리 크기와 쿠킹 swizzle이다(rect source texture가 광원 값으로 싣는다).
+        uint32 textureWidth = 0;
+        uint32 textureHeight = 0;
+        graphics::ChannelSwizzle textureSwizzle{};
+        // TextureLightProfile 메타(IES — 렌더 정보의 lightProfile 칸)다.
+        bool lightProfile = false;
+        float lightProfileBrightness = 0.0f;
+        float lightProfileTextureMultiplier = 0.0f;
         // Ready 머티리얼의 subsurface profile 칸·값과 override다(Renderer 32.6.12절 — 캐시처럼
         // Ready일 때만 정보에 싣는다).
         AssetId profiles[MaxProfileSlots] = {};
@@ -70,22 +85,33 @@ struct FakeResources final : public RenderSceneResources {
         material::SubsurfaceProfileSettings overrideSettings{};
     };
 
-    Result<void> AcquireMesh(AssetId mesh) noexcept override {
-        return Acquire(mesh);
+    Result<void> AcquireMesh(const RenderMeshKey& mesh) noexcept override {
+        lastMeshKey = mesh;
+        return Acquire(mesh.asset);
     }
 
-    void ReleaseMesh(AssetId mesh) noexcept override {
-        Release(mesh);
+    void ReleaseMesh(const RenderMeshKey& mesh) noexcept override {
+        Release(mesh.asset);
     }
 
-    bool FindMesh(AssetId mesh, StaticMeshRenderInfo& out) const noexcept override {
-        const Entry* entry = Find(mesh);
+    bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override {
+        const Entry* entry = Find(mesh.asset);
         if (entry == nullptr || !meshReady) {
             return entry != nullptr;
         }
 
-        out.state = StaticMeshRenderState::Ready;
+        out.state = MeshRenderState::Ready;
         out.desc = &meshDesc;
+        // skinned 메시는 그 LOD 기술이다(본 skinnedBoneCount, morph LOD + 1 — Renderer 38.5d절
+        // RS12d2).
+        if (mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods) {
+            render::RenderMeshDesc& skinned = skinnedDescs[mesh.lod];
+            skinned = meshDesc;
+            skinned.boneCount = skinnedBoneCount;
+            skinned.influencesPerVertex = render::RenderMeshInfluencesLow;
+            skinned.morphTargetCount = mesh.lod + 1;
+            out.desc = &skinned;
+        }
         out.sectionMaterialIndices = Span<const uint32>(sectionSlots, 1);
         return true;
     }
@@ -135,6 +161,12 @@ struct FakeResources final : public RenderSceneResources {
         out.dimension = entry->dimension;
         out.mips = entry->textureMips;
         out.baseMip = entry->textureBaseMip;
+        out.width = entry->textureWidth;
+        out.height = entry->textureHeight;
+        out.swizzle = entry->textureSwizzle;
+        out.lightProfile = entry->lightProfile;
+        out.lightProfileBrightness = entry->lightProfileBrightness;
+        out.lightProfileTextureMultiplier = entry->lightProfileTextureMultiplier;
         out.handle.slot = TextureSlot(texture);
         return true;
     }
@@ -190,6 +222,11 @@ struct FakeResources final : public RenderSceneResources {
     bool meshReady = true;
     uint32 sectionSlots[1] = {0};
     render::RenderMeshDesc meshDesc;
+    // skinned 메시 기술(LOD마다)과 마지막으로 잡은 메시 키다.
+    static constexpr uint32 MaxSkinnedLods = 4;
+    uint32 skinnedBoneCount = 2;
+    mutable render::RenderMeshDesc skinnedDescs[MaxSkinnedLods];
+    RenderMeshKey lastMeshKey{};
     render::RenderMaterialDesc materialDesc;
 };
 
@@ -212,6 +249,9 @@ public:
     uint32 count = 0;
 };
 
+// 시험 월드의 Subsystem 수(렌더 장면·line batch)다.
+inline constexpr usize SceneRigSubsystemCount = 2;
+
 struct SceneRig {
     SceneRig() noexcept : types(allocator), modules(types, allocator) {
         registered = RegisterWorldIntegrationTypes(modules).IsOk();
@@ -228,12 +268,14 @@ struct SceneRig {
         config.hangTimeoutMs = 0;
         laneStarted = lane.Start(config).IsOk();
         subsystems[0] = RenderSceneSubsystem::Type();
+        // World 디버그 그리기(Renderer 39.5d절 RS13d1)다.
+        subsystems[1] = LineBatchSubsystem::Type();
         WorldDesc desc;
         desc.name = "RenderScene";
         desc.context = {0x52534345ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = WorldKind::Game;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, SceneRigSubsystemCount);
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
@@ -289,7 +331,7 @@ struct SceneRig {
         desc.context = {0x52534345ull, 2};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = WorldKind::Game;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, SceneRigSubsystemCount);
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created || !created.Value()->Initialize()) {
             return false;
@@ -377,7 +419,7 @@ struct SceneRig {
     bool laneStarted = false;
     FakeResources resources;
     FrameArena arena{allocator};
-    WorldSubsystemType subsystems[1];
+    WorldSubsystemType subsystems[SceneRigSubsystemCount];
     // 연결의 allocator다(null이면 allocator — StartConnection 전에 정한다).
     Allocator* connectionAllocator = nullptr;
     UniquePtr<RenderSceneConnection> connection;

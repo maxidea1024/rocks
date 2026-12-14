@@ -364,6 +364,7 @@ Result<void> WorldTypeFingerprints(Allocator& allocator, TypeRegistry& types, Ty
 
     out.schemaVersion = lease.Value().Schema().version;
     out.classDefaults = fingerprint.Value();
+    out.editorOnly = HasFlag(lease.Value().Schema().flags, TypeFlags::EditorOnly);
     if (lease.Value().Schema().subobjects.IsEmpty()) {
         return Result<void>::Success();
     }

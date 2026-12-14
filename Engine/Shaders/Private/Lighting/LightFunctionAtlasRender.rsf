@@ -1,0 +1,86 @@
+// 광원 함수 atlas slot PS다(머티리얼 셰이더 타입 LightFunctionAtlasPixel — Docs/Design/Renderer 32.14.7절 RS9e4,
+// UE LightFunctionAtlasRender.usf Main·LightFunctionCommon.ush GetLightFunctionColor). LightFunction 영역 머티리얼
+// 하나를 광원 profile atlas slice 하나의 왼쪽 위 slot(LIGHT_FUNCTION_ATLAS_SLOT_RESOLUTION²)에 그린다: slot UV는
+// texel 중심이 0과 1에 놓이고(UE SvPositionToUVScaleBias), 머티리얼 texcoord 전부가 그 UV, 광원·카메라·반사 벡터는
+// UV의 구면 좌표 벡터, translated world 위치는 0이다. 결과는 emissive 채널 평균의 √(감마 압축)을 UE R8 unorm과
+// 같은 값(round(saturate(x) × 255) ÷ 255)으로 .r에 쓴다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+
+#define MATERIAL_SUPPLY_VIEW 1
+#define MATERIAL_SUPPLY_VERTEX 1
+#define MATERIAL_SUPPLY_PRIMITIVE 1
+// LightVector(UE 광원 함수 문맥 — 구면 좌표 벡터)를 공급한다.
+#define MATERIAL_SUPPLY_LIGHT 1
+
+#include "/Engine/Shared/LightFunctionAtlasDefinitions.h"
+#include "/Engine/Private/Material/MaterialContext.rsh"
+#include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
+#include "/Engine/Private/Material/MaterialCommon.rsh"
+
+static const float LightFunctionAtlasPi = 3.14159265358979323846;
+// R8 unorm 최댓값이다(UE 회색 atlas 형식 — 값을 같은 단계로 담는다).
+static const float LightFunctionAtlasUnormMax = 255.0;
+
+// 원점의 단위 인스턴스다(UE GIdentityPrimitiveUniformBuffer — MakeInitializedMaterialPixelParameters).
+GpuSceneInstance LightFunctionAtlasInstance() {
+    GpuSceneInstance instance = (GpuSceneInstance)0;
+    instance.localToRelative0 = float4(1.0, 0.0, 0.0, 0.0);
+    instance.localToRelative1 = float4(0.0, 1.0, 0.0, 0.0);
+    instance.localToRelative2 = float4(0.0, 0.0, 1.0, 0.0);
+    instance.previousLocalToRelative0 = instance.localToRelative0;
+    instance.previousLocalToRelative1 = instance.localToRelative1;
+    instance.previousLocalToRelative2 = instance.localToRelative2;
+    return instance;
+}
+
+float4 LightFunctionAtlasPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    // UE UVs = (SvPosition − (slot 최소 + 0.5)) × 1/(slot − 1) — slot 최소는 slice 원점이다.
+    const float2 uv = (svPosition.xy - 0.5) / float(LIGHT_FUNCTION_ATLAS_SLOT_RESOLUTION - 1);
+    // UE: θ = 2πU − π, φ = πV의 구면 좌표 벡터다.
+    float sinTheta;
+    float cosTheta;
+    float sinPhi;
+    float cosPhi;
+    sincos(uv.x * (2.0 * LightFunctionAtlasPi) - LightFunctionAtlasPi, sinTheta, cosTheta);
+    sincos(uv.y * LightFunctionAtlasPi, sinPhi, cosPhi);
+    const float3 lightVector = normalize(float3(cosTheta * sinPhi, sinTheta * sinPhi, cosPhi));
+
+    MaterialPassInstance = LightFunctionAtlasInstance();
+    [unroll] for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
+        MaterialPassTexCoords[channel] = uv;
+    }
+
+    const float3 translated = float3(0.0, 0.0, 0.0);
+    MaterialInputs inputs = (MaterialInputs)0;
+    MATERIAL_PASS_FILL_VIEW_FIELDS(inputs);
+    MATERIAL_PASS_FILL_PRIMITIVE_FIELDS(inputs);
+    inputs.svPosition = svPosition;
+    inputs.screenPosition = mul(float4(translated, 1.0), translatedWorldToClip);
+    inputs.cameraVector = lightVector;
+    inputs.lightVector = lightVector;
+    inputs.reflectionVector = lightVector;
+    inputs.twoSidedSign = 1.0;
+    inputs.vertexColor = float4(1.0, 1.0, 1.0, 1.0);
+    inputs.vertexNormal = float3(0.0, 0.0, 1.0);
+    inputs.vertexTangent = float3(1.0, 0.0, 0.0);
+    inputs.tangentToWorld = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+    inputs.unMirrored = 1.0;
+    inputs.translatedWorldPosition = translated;
+    inputs.translatedWorldPositionNoShaderOffsets = translated;
+    inputs.worldPosition = MaterialPassDoubleFromParts(cameraPositionHigh, cameraPositionLow + translated);
+    inputs.worldPositionNoShaderOffsets = inputs.worldPosition;
+    inputs.localPosition = MaterialPassTranslatedWorldPositionToLocal(translated);
+    inputs.localPositionNoShaderOffsets = inputs.localPosition;
+    inputs.primitivePosition = inputs.localPosition;
+    inputs.primitivePositionNoShaderOffsets = inputs.localPosition;
+    inputs.pixelNormal = float3(0.0, 0.0, 1.0);
+
+    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+    // UE 회색 atlas: 채널 평균의 √(Simple Gamma compression)을 R8에 쓴다.
+    const float grey = dot(surface.emissive, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0));
+    const float encoded = sqrt(max(0.0, grey));
+    const float stored = round(saturate(encoded) * LightFunctionAtlasUnormMax) / LightFunctionAtlasUnormMax;
+    return float4(stored, 0.0, 0.0, 0.0);
+}

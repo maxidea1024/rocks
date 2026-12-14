@@ -14,7 +14,8 @@ class UiWindowSystemModalService final : public SystemModalService {
 public:
     UiWindowSystemModalService(UiWindowSet& windows, UiWindow& owner) noexcept;
 
-    Result<void> Post(SystemModalTask&& task) noexcept override;
+    using SystemModalService::Post;
+    Result<void> Post(SystemModalTask&& task, SystemModalDone&& then) noexcept override;
     void Detach() noexcept;
 
 private:

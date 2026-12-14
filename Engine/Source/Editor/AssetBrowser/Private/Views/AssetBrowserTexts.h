@@ -19,5 +19,22 @@ inline constexpr TextLiteral AssetBrowserFooterText =
 inline constexpr TextLiteral AssetBrowserFooterSelectedText =
     Loc("AssetBrowser.Footer.Selected",
         "{Count, plural, one {# item} other {# items}} ({Selected} selected)");
+// Add 메뉴와 폴더 메뉴가 같이 쓰는 항목 문구다(33.12절 4, 36장 STD182 — UE SContentBrowser·
+// NewAssetOrClassContextMenu·PathContextMenu).
+inline constexpr TextLiteral AssetBrowserImportToText =
+    Loc("AssetBrowser.Menu.ImportTo", "Import to ''{Folder}''...");
+inline constexpr TextLiteral AssetBrowserNewFolderText =
+    Loc("AssetBrowser.Menu.NewFolder", "New Folder");
+inline constexpr TextLiteral AssetBrowserNewFolderToolTipText =
+    Loc("AssetBrowser.Menu.NewFolderToolTip", "Create a new folder in {Folder}.");
+inline constexpr TextLiteral AssetBrowserNewFolderCannotText =
+    Loc("AssetBrowser.Menu.NewFolderCannot", "Cannot create new folders in {Folder}.");
+inline constexpr TextLiteral AssetBrowserCopyPathText =
+    Loc("AssetBrowser.Menu.CopyPath", "Copy Path");
+// Add 메뉴 묶음 머리글이다(AssetBrowserMenus.cpp 등록과 폴더 메뉴 Add/Import 하위 메뉴).
+inline constexpr TextLiteral AssetBrowserCreateBasicHeadingText =
+    Loc("AssetBrowser.Menu.CreateBasicHeading", "Create Basic Asset");
+inline constexpr TextLiteral AssetBrowserCreateAdvancedHeadingText =
+    Loc("AssetBrowser.Menu.CreateAdvancedHeading", "Create Advanced Asset");
 
 } // namespace rocks::editor

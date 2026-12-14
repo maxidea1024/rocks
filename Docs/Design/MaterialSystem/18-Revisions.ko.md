@@ -4,6 +4,19 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 125(초안) | 2026-12-13 | 8.3절: `MaterialShaderTraits` 버전 8 — `lightFunctionAtlasCompatible`(LightFunction 영역의 광원 함수 atlas 호환 — UE `bIsLightFunctionAtlasCompatible`, 번역 결과 `manipulatesTexCoords`와 결과에서 닿는 월드 위치·scene texture로 판정, 설정 `lightFunctionAtlasCompatible`이면 늘 참), 렌더 RS9e4 요청(Renderer 32.14.7절). |
+| 124(초안) | 2026-12-13 | 20.24절 SC24 롤러코스터 연출 설계(사용자 요청): 닫힌 SplineComponent 경기장형 코스(직선 120 m·반원 40 m, 언덕·S자·15° 기울임, 뒤집힘 없음), 터널을 양쪽 튼 역(승강장, 정차 2초), 탑승 카메라 순항 380 cm/s, 전시물 128 같은 간격 좌우 번갈아, 투명은 T O O T 자리, 레일·침목·기둥, 시험(탑승 로그·역 노출·바로 보기 색 표본 8) |
+| 123(초안) | 2026-12-12 | 20.23절 SC23 전시물 바로 보기(사용자 요청 — `--showcase-focus <머티리얼 이름>`, 구체 앞 200 cm·위 30 cm에서 시작, 없는 이름은 Error·NotFound), 물 부모 기본 계수를 맑은 물로(뒷줄 300 cm 투과 12–17% → 62–92%) |
+| 122(초안) | 2026-12-12 | 20.22절 SC22 투명 전시물을 불투명으로 둘러싸는 배치(사용자 지적 — 무늬 판 대체): 투명 27, 투명 주제는 불투명 주제와 짝지어 한 칸씩 번갈아(앞줄과 겹치지 않는 위상), Ice·Honey 사이에 Leather, 이웃 검사, 무늬 판 없앰 |
+| 121(초안) | 2026-12-12 | 20.21절 SC21 투명 전시물 뒤 무늬 판 설계(사용자 선택 — 대상 33, 판 150 × 110, `M_ShowcaseBackdrop` 월드 색 띠·격자) |
+| 120(초안) | 2026-12-12 | 20.19절 물 구 화면 공간 굴절 주의(UE `SingleLayerWaterShading.ush:121`과 같음), SC20 끝 |
+| 119(초안) | 2026-12-12 | 20.20절 SC20 설계(사용자 요청 — 8줄 × 16칸·한 줄에 주제 둘·최신 주제 앞, 주제 사이 틈 120 cm, 반사 capture 주제마다, 투어 줄 지나감 13.5초(3배 빠름), HDRI 하늘 기본), 20.3절 머리 주의, SC19 끝 |
+| 118(초안) | 2026-12-12 | 20.19절 SC19 물 줄 설계(부모 `M_ShowcaseWater` — SingleLayerWater·IOR 굴절·물결, 인스턴스 8, 16줄 × 8, 이름표 atlas 5 × 26, 투어 끝 구간 26초·한 바퀴 415초) |
+| 117(초안) | 2026-12-12 | 6.3절 진단 109 규칙을 Surface 영역 한정으로, SingleLayerWater 머티리얼의 Refraction 핀 활성(UE `Material.cpp:7979`) 기록(렌더 RS9d3b 252e29888) |
+| 116(초안) | 2026-12-12 | 6.3절 진단 109에 SingleLayerWater 규칙 둘(렌더 RS9d3a 295eea93c)과 SLW coverage = 표면 opacity 칸이 UE `Material.cpp:253`과 같은 값이라는 판단 기록 |
+| 115(초안) | 2026-12-12 | 20.18절 SC18 얇은 투명 줄 설계(부모 `M_ShowcaseThin` — ThinTranslucent·Surface ForwardShading·가장자리 막, 인스턴스 8, 15줄 × 8, 이름표 atlas 5 × 24, 투어 끝 구간 24초·한 바퀴 389초, Cobalt 색 표본), SC17 끝 |
+| 114(초안) | 2026-12-12 | 6.3절 진단 표에 108 PrerequisiteMissing(빠져 있던 행)·109 ShadingModelRule(렌더 RS9d2 e2f12fdf1 — ThinTranslucent 규칙) 기록. 번역 대상 `MaterialTargetField::DualSourceBlending`(18 — 형식 사실 dualSourceBlending, ThinTranslucent 번역만 읽어 `DUAL_SOURCE_COLOR_BLENDING_ENABLED`)·번역 키 layout 8도 RS9d2. 20.17절 Hair 색 값은 겉보기 색의 제곱(UE HairShading sqrt 밝힘) |
+| 113(초안) | 2026-12-12 | 20.17절 SC17 머리카락 줄 설계(부모 `M_ShowcaseHair` — Hair·결 방향·물결·가닥, 인스턴스 8, 14줄 × 8, 이름표 atlas 5 × 23, 한 바퀴 363초, Red Hair 색 표본), 20.3·20.4·20.7절 갱신, SC16 끝 |
 | 112(초안) | 2026-12-12 | 20.16절 SC16 눈 줄 설계(부모 `M_ShowcaseEye` — Eye·IrisMask·IrisDistance·TangentOutput 평면 법선·홍채 시차, 인스턴스 8, 13줄 × 8, 투어 끝 구간 22초·한 바퀴 339초, Goat Eye 색 표본), 20.3·20.4·20.7절 갱신 |
 | 111(초안) | 2026-12-12 | 8.3절: `MaterialShaderTraits` 버전 7 — `irisNormal`(byte 40, 렌더 RS9b5b 294a2b0c7 구현 — 번역 대상 `irisNormal`·`MaterialTargetField::IrisNormal`, 번역 키 layout 7, 생성 정의 `IRIS_NORMAL`은 Eye 머티리얼만) 기록 |
 | 110(초안) | 2026-12-12 | 20.11절 자기 굴절 해결 기록(렌더 RS5c3 ff0751ffe, AfterDOF 굴절 뒤 합성), 20.14절 화면 공간 굴절 주의에 Water 비침 변화와 레이 트레이싱 반투명(UE `r.RayTracing.Translucency`) 덧붙임 |

@@ -20,6 +20,18 @@
 // 스레드: CreateRenderBufferOnLane은 렌더 lane 작업이다.
 namespace rocks::render {
 
+// 메시 정점·index 버퍼에 더하는 용도와 크기 규칙이다(Docs/Design/Renderer 36.2절 VC2 —
+// VoxelConeTracing voxel화와 GPU skinning이 compute에서 raw view로 읽는다). raw view는 크기가 4
+// byte 배수여야 하므로 끝을 0으로 채워 MeshBufferSize로 올린다(그리기는 index 범위만 읽어 채운
+// byte를 보지 않는다).
+inline constexpr graphics::BufferUsage MeshBufferReadUsage =
+    graphics::BufferUsage::ShaderRead | graphics::BufferUsage::Raw;
+inline constexpr uint64 MeshBufferAlignment = 4;
+
+constexpr uint64 MeshBufferSize(uint64 bytes) noexcept {
+    return (bytes + MeshBufferAlignment - 1) & ~(MeshBufferAlignment - 1);
+}
+
 // 버퍼 하나의 업로드다(byte는 작업이 끝나면 놓인다 — RenderBlob 할당자는 다른 스레드의 해제를
 // 허용해야 한다).
 struct RenderBufferUpload {

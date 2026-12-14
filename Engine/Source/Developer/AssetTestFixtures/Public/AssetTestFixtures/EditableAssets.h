@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <AssetRuntime/Package.h>
 #include <Meta/Annotations.h>
+#include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRefs.h>
 
 namespace rocks::asset_fixture {
@@ -32,6 +33,28 @@ struct EditableLinkAsset final : Asset {
 
     ROCKS_PROPERTY(Edit, Category = "Links") ObjectRef<EditableAsset> target;
     ROCKS_PROPERTY(Edit, Category = "Links", NoClear) WeakObjectRef<Asset> any;
+};
+
+// 노드 그래프를 가진 편집 에셋이다(Docs/Design/NodeGraph 8.7절 NG4 — 그래프 편집 세션·명령
+// 시험). graph·layout은 머티리얼처럼 Edit 노출 없는 EditorOnly 필드이고(그래프 명령만 바꾼다),
+// level은 같은 Transaction에 섞는 값 편집용 Edit 필드다.
+ROCKS_CLASS()
+struct EditableGraphAsset final : Asset {
+    ROCKS_GENERATED_BODY()
+
+    explicit EditableGraphAsset(Allocator& allocator) noexcept
+#if ROCKS_WITH_EDITOR_DATA
+        : graph(allocator), layout(allocator)
+#endif
+    {
+        (void)allocator;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument graph;
+    ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout layout;
+#endif
+    ROCKS_PROPERTY(Edit) int32 level = 0;
 };
 
 } // namespace rocks::asset_fixture

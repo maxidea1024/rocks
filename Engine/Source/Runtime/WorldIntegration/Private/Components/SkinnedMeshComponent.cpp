@@ -680,17 +680,47 @@ void SkinnedMeshComponent::RemapMorphWeights(int32 fromLod) noexcept {
     morphWeights_ = Move(next);
 }
 
+int32 SkinnedMeshComponent::RenderLod() const noexcept {
+    const int32 count = NumLods();
+    return count == 0 ? 0 : ClampLodIndex(predictedLod_, 0, count - 1);
+}
+
+bool SkinnedMeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
+    return kind == SystemStateKind::Render || MeshComponent::WantsSystemState(kind);
+}
+
+Result<void> SkinnedMeshComponent::CreateSystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        return MeshComponent::CreateSystemState(kind);
+    }
+
+    return CreateRenderPrimitive(!skinnedAsset_.IsNull());
+}
+
+void SkinnedMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        MeshComponent::DestroySystemState(kind);
+        return;
+    }
+
+    DestroyRenderPrimitive();
+}
+
+void SkinnedMeshComponent::OnTransformUpdated() noexcept {
+    MeshComponent::OnTransformUpdated();
+    MarkRenderPrimitiveTransformDirty();
+}
+
 Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
     const int32 count = NumLods();
     if (count == 0 || !loaded_->HasRenderData()) {
         return Result<void>::Success();
     }
 
-    const int32 lod = ClampLodIndex(predictedLod_, 0, count - 1);
+    const int32 lod = RenderLod();
     const SkinnedMeshLodInfo& info = loaded_->lods[static_cast<usize>(lod)];
     // ERD109: 공유 값 세대 + LOD다.
-    constexpr uint32 layoutLodBits = 8;
-    const uint64 layout = (loaded_->generation << layoutLodBits) | static_cast<uint64>(lod);
+    const uint64 layout = (loaded_->generation << SkinningLayoutLodBits) | static_cast<uint64>(lod);
     const bool sameFrame = hasSkinningFrame_ && frame == skinningFrame_ &&
                            layout == skinningLayout_ &&
                            skinningHistory_.Current().Size() == info.boneMap.Size();

@@ -49,6 +49,7 @@ StringView CreatedKindName(AssetOperationKind kind) noexcept {
     case AssetOperationKind::Duplicate:
     case AssetOperationKind::Move:
     case AssetOperationKind::Delete:
+    case AssetOperationKind::RemoveFolder:
         break;
     }
 
@@ -825,7 +826,8 @@ void EditorAssetSession::Record(AssetOperationKind kind, StringView before, bool
         filled = static_cast<bool>(step.before.TryAssign(source.Value().Text()));
     }
 
-    if (filled) {
+    // 폴더 지우기 단계는 before만 쓴다.
+    if (filled && kind != AssetOperationKind::RemoveFolder) {
         filled = kind == AssetOperationKind::Delete
                      ? static_cast<bool>(step.trashFile.TryAssign(report.trashFile.View()))
                      : static_cast<bool>(step.after.TryAssign(report.path.View()));
@@ -1035,6 +1037,8 @@ Result<void> EditorAssetSession::UndoStep(AssetOperationStep& step, AssetDeleteM
 
         return restored;
     }
+    case AssetOperationKind::RemoveFolder:
+        return RestoreFolderStep(step.before.View(), report);
     }
 
     return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -1077,6 +1081,8 @@ Result<void> EditorAssetSession::RedoStep(AssetOperationStep& step, AssetDeleteM
 
         return deleted;
     }
+    case AssetOperationKind::RemoveFolder:
+        return RemoveFolderStep(step.before.View(), true, report);
     }
 
     return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -1105,7 +1111,10 @@ Result<void> CollectPeers(const AssetOperationRecord& record, bool created,
 // 임포트 after·이동·삭제 before — 실패 보고. 임포트 before는 OS 경로라 손대지 않는다).
 StringView TouchedPath(const AssetOperationStep& step, bool undo) noexcept {
     if (undo) {
-        return step.kind == AssetOperationKind::Delete ? step.before.View() : step.after.View();
+        return step.kind == AssetOperationKind::Delete ||
+                       step.kind == AssetOperationKind::RemoveFolder
+                   ? step.before.View()
+                   : step.after.View();
     }
 
     return CreatesPackage(step.kind) ? step.after.View() : step.before.View();

@@ -110,6 +110,50 @@ render::RenderInstanceDesc InstanceAt(const Mat4d& localToWorld,
 // 시험 1: 원근 view — 카메라 (100, 0, 0) yaw 0은 world +X를 본다. 전방 점은 view z = 거리, NDC z =
 // near / 거리(reversed-Z 무한 원평면), world +Y는 화면 오른쪽(NDC x > 0), +Z는 위(NDC y > 0). FOV
 // 칸은 UE 식이다.
+// view 출력 대상(41.6a절 RS14a): 출력 사각형(native면 render 사각형)이 대상 크기 안이어야 하고,
+// 지우기 색은 유한해야 한다. 통과한 값은 RenderView로 옮겨진다.
+TEST(RenderView_OutputTargetRectangleMustFit) {
+    ViewDesc desc = PerspectiveView();
+    desc.outputTarget = render::RenderTextureRef{SlotHandle{3, 1}};
+    desc.outputTargetSize = IntVec2(1920, 1080);
+    desc.outputClear = LinearColor(1.0f, 0.0f, 0.0f, 1.0f);
+    CHECK(render::ValidateViewDesc(desc) == nullptr);
+    auto made = render::MakeRenderView(desc);
+    REQUIRE(made);
+    CHECK(made.Value().outputTarget.slot == desc.outputTarget.slot);
+    CHECK(made.Value().outputTargetSize == IntVec2(1920, 1080));
+    CHECK(made.Value().outputClear == desc.outputClear);
+
+    // 분할: 오른쪽 반 출력 사각형은 맞고, 대상이 그보다 좁으면 거부한다.
+    ViewDesc split = desc;
+    split.renderSize = IntVec2(960, 1080);
+    split.bufferSize = IntVec2(960, 1080);
+    split.outputRectMin = IntVec2(960, 0);
+    split.outputSize = IntVec2(960, 1080);
+    CHECK(render::ValidateViewDesc(split) == nullptr);
+    split.outputTargetSize = IntVec2(1919, 1080);
+    CHECK(render::ValidateViewDesc(split) != nullptr);
+
+    // 크기 0·아래로 넘침·native render 사각형이 대상보다 큼·지우기 색 무한.
+    ViewDesc bad = desc;
+    bad.outputTargetSize = IntVec2(0, 1080);
+    CHECK(render::ValidateViewDesc(bad) != nullptr);
+    bad = desc;
+    bad.outputTargetSize = IntVec2(1920, 1079);
+    CHECK(render::ValidateViewDesc(bad) != nullptr);
+    bad = desc;
+    bad.outputTargetSize = IntVec2(1000, 1080);
+    CHECK(render::ValidateViewDesc(bad) != nullptr);
+    bad = desc;
+    bad.outputClear.g = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(bad) != nullptr);
+
+    // 대상이 없으면 크기는 보지 않는다.
+    ViewDesc none = PerspectiveView();
+    none.outputTargetSize = IntVec2(0, 0);
+    CHECK(render::ValidateViewDesc(none) == nullptr);
+}
+
 TEST(RenderView_PerspectiveFollowsUeConventions) {
     ViewDesc desc = PerspectiveView();
     desc.cameraLocation = Vec3d(100.0, 0.0, 0.0);
@@ -443,11 +487,14 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
     CHECK(constants.subsurfaceViewFlags == 0u);
+    // Deferred 표지(34.2절 RS10f — 반투명 머티리얼 contact shadow)도 Deferred view만 1이다.
+    CHECK(constants.deferredShading == 0u);
     desc.renderPath = render::RenderPath::Deferred;
     CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
     CHECK(constants.subsurfaceViewFlags ==
           (render::SubsurfaceViewDualSpecular | render::SubsurfaceViewScattering));
+    CHECK(constants.deferredShading == 1u);
     desc.subsurfaceEnable = false;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
@@ -483,11 +530,11 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
           render::MaxSubsurfaceBurleyNumSamplesOverride);
 }
 
-// 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight
-// 여섯(26.6절·28장·30.2절), 다시 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈 표는 실패, 같은
-// 이름 다른 선언은 실패다.
+// 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight·
+// ForwardScreenSpaceReflections·VoxelMaterial 여덟(26.6절·28장·30.2절·34.2절 RS10d·36.4b절 VC4a),
+// 다시 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈 표는 실패, 같은 이름 다른 선언은 실패다.
 TEST(Renderer_SharedConstantSlotRegistration) {
-    constexpr usize RendererSlotCount = 6;
+    constexpr usize RendererSlotCount = 8;
     render::SharedConstantSlotTable table;
     REQUIRE(render::RegisterRendererSharedConstantSlots(table));
     CHECK(table.Count() == RendererSlotCount);

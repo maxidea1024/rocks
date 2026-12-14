@@ -1,0 +1,203 @@
+// screen-space 반사 PS다(엔진 셰이더 타입 ScreenSpaceReflectionsPixel — Docs/Design/Renderer 34.2절 RS10b, UE
+// SSRT/SSRTReflections.usf ScreenSpaceReflectionsPS·SSRTRayCast.ush RayCast·ReprojectHit). Deferred view만이고
+// FullscreenTriangleVertex와 짝, 대상은 RGBA16Float(blend 없음 — 장면 사각형 밖·SSR 없는 픽셀은 0)이다.
+// 품질은 퍼뮤테이션 SSR_QUALITY(1 Low 8 step 거울, 2 Medium 16 step 거울, 3 High 8 step × 4 ray GGX, 4 Epic 12 × 12)다.
+// 표본은 모두 Load다(UE point 샘플러 — HZB mip은 round(level), texel은 floor(UV × 크기)를 가장자리로 자른다).
+// CPU 짝은 Renderer/ScreenSpaceReflections.h ComputeScreenSpaceReflectionReference다.
+
+#ifndef SSR_QUALITY
+#error "SSR_QUALITY must be defined by the permutation"
+#endif
+
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/ScreenSpaceReflectionConstants.rsh"
+#include "/Engine/Generated/RendererShaders/ScreenSpaceReflectionParameters.rsh"
+#include "/Engine/Shared/VelocityLayout.h"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+
+static const float SsrPi = 3.14159265358979323846;
+static const float SsrMirrorRoughness = 0.1;
+static const uint SsrMaxMirrorSteps = 24u;
+
+#define SSR_HZB_TEXTURE hzb
+#include "/Engine/Private/Lighting/ScreenSpaceRayCast.rsh"
+
+// 버퍼 UV다(viewport UV → 장면 사각형).
+float2 SsrBufferUv(float2 viewportUv) {
+    const int4 rect = ScreenSpaceReflections.rect;
+    return (float2(rect.xy) + viewportUv * float2(rect.zw)) * invBufferSize;
+}
+
+// 맞은 곳의 이전 프레임 색 × vignette다(UE ReprojectHit — velocity가 있으면 그것으로 이전 화면을 정한다,
+// SampleScreenColor — NaN·음수 0, a = 1).
+float4 SsrHitColor(float3 hitUvz) {
+    const float2 screen = float2(hitUvz.x * 2.0 - 1.0, 1.0 - hitUvz.y * 2.0);
+    const float4 prevClip = mul(float4(screen, hitUvz.z, 1.0), ScreenSpaceReflections.clipToPrevClip);
+    float2 prevScreen = prevClip.xy / prevClip.w;
+    if (ScreenSpaceReflections.parameters.w == 0.0) {
+        uint width = 0u;
+        uint height = 0u;
+        sceneVelocity.GetDimensions(width, height);
+        const float4 encoded =
+            sceneVelocity.Load(int3(SsrTexel(SsrBufferUv(hitUvz.xy), int2(width, height)), 0));
+        if (encoded.x < VelocityNotWrittenMarker) {
+            prevScreen = screen - float2(-2.0 * encoded.x, 2.0 * encoded.y);
+        }
+    }
+
+    const float2 prevUv = prevScreen * ScreenSpaceReflections.prevScaleBias.xy + ScreenSpaceReflections.prevScaleBias.zw;
+    const float vignette = min(SsrVignette(screen), SsrVignette(prevScreen));
+    uint width = 0u;
+    uint height = 0u;
+    sceneColor.GetDimensions(width, height);
+    const float3 color = sceneColor.Load(int3(SsrTexel(prevUv, int2(width, height)), 0)).rgb;
+    return float4(-min(-color, 0.0), 1.0) * vignette;
+}
+
+// ---- 여러 ray 품질의 GGX 표본(UE MonteCarlo.ush·RandomPCG.ush) ----
+
+// UE Rand3DPCG16이다.
+uint3 SsrRand3DPcg16(int3 p) {
+    uint3 v = uint3(p);
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return v >> 16u;
+}
+
+// UE Hammersley16이다.
+float2 SsrHammersley16(uint index, uint count, uint2 random) {
+    const float e1 = frac(float(index) / float(count) + float(random.x) * (1.0 / 65536.0));
+    const float e2 = float((reversebits(index) >> 16u) ^ random.y) * (1.0 / 65536.0);
+    return float2(e1, e2);
+}
+
+// UE GetTangentBasis(Frisvad)다 — 행 X·Y·Z.
+float3x3 SsrTangentBasis(float3 tangentZ) {
+    const float side = tangentZ.z >= 0.0 ? 1.0 : -1.0;
+    const float a = -1.0 / (side + tangentZ.z);
+    const float b = tangentZ.x * tangentZ.y * a;
+    return float3x3(float3(1.0 + side * a * tangentZ.x * tangentZ.x, side * b, -side * tangentZ.x),
+                    float3(b, side + a * tangentZ.y * tangentZ.y, -tangentZ.y), tangentZ);
+}
+
+// UE ImportanceSampleVisibleGGX(등방 alpha, GGX_BOUNDED_VNDF_SAMPLING 1 — Eto·Tokuyoshi 2023)의 H다.
+float3 SsrSampleVisibleGgx(float2 e, float alpha, float3 v) {
+    const float3 vh = normalize(float3(alpha * v.xy, v.z));
+    const float phi = 2.0 * SsrPi * e.x;
+    const float a = saturate(alpha);
+    const float s = 1.0 + length(v.xy);
+    const float a2 = a * a;
+    const float s2 = s * s;
+    const float k = (s2 - a2 * s2) / (s2 + a2 * v.z * v.z);
+    const float z = lerp(1.0, -k * vh.z, e.y);
+    const float sinTheta = sqrt(saturate(1.0 - z * z));
+    float3 h = float3(sinTheta * cos(phi), sinTheta * sin(phi), z) + vh;
+    return normalize(float3(alpha * h.xy, max(0.0, h.z)));
+}
+
+float SsrLuminance(float3 color) {
+    return dot(color, float3(0.3, 0.59, 0.11));
+}
+
+float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int2 pixel = int2(svPosition.xy);
+    const float deviceZ = sceneDepth.Load(int3(pixel, 0));
+    const float4 encodedB = gbufferB.Load(int3(pixel, 0));
+    const uint shadingModel = DecodeGBufferShadingModel(encodedB.w);
+    float4 customData = float4(0.0, 0.0, 0.0, 0.0);
+    if (ShadingModelUsesCustomData(shadingModel)) {
+        uint width = 0u;
+        uint height = 0u;
+        gbufferD.GetDimensions(width, height);
+        customData = gbufferD.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0));
+    }
+
+    const GBufferData gbuffer = DecodeGBuffer(gbufferA.Load(int3(pixel, 0)), encodedB, gbufferC.Load(int3(pixel, 0)), customData);
+    // UE GetRoughness — ClearCoat는 바닥·coat roughness를 coat 비율로 섞는다.
+    float roughness = gbuffer.roughness;
+    if (shadingModel == ShadingModelClearCoat) {
+        roughness = lerp(roughness, gbuffer.customData.y, gbuffer.customData.x);
+    }
+
+    // UE GetRoughnessFade = min(roughness × RoughnessMaskScale + 2, 1).
+    const float fade = min(roughness * ScreenSpaceReflections.parameters.y + 2.0, 1.0);
+    if (!(deviceZ > 0.0) || fade <= 0.0 || shadingModel == ShadingModelUnlit) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    const float2 viewUv = (svPosition.xy - viewRectMin) * invRenderSize;
+    const float4 homogeneous =
+        mul(float4(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0, deviceZ, 1.0), clipToTranslatedWorld);
+    const float3 position = homogeneous.xyz / homogeneous.w;
+    const float sceneDepthValue = mul(float4(position, 1.0), translatedWorldToView).z;
+    const float3 viewForward = float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+    const bool orthographic = viewToClip[3][3] >= 1.0;
+    const float3 v = orthographic ? -viewForward : normalize(-position);
+    const float3 n = gbuffer.normal;
+    const float a = roughness * roughness;
+
+#if SSR_QUALITY == 1
+    uint steps = 8u;
+    uint rays = 1u;
+#elif SSR_QUALITY == 2
+    uint steps = 16u;
+    uint rays = 1u;
+#elif SSR_QUALITY == 3
+    uint steps = 8u;
+    uint rays = 4u;
+#else
+    uint steps = 12u;
+    uint rays = 12u;
+#endif
+
+    float4 color = float4(0.0, 0.0, 0.0, 0.0);
+    if (rays > 1u) {
+        const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
+        const uint2 random = SsrRand3DPcg16(int3(pixel, int(frameIndexMod8))).xy;
+        const float3x3 basis = SsrTangentBasis(n);
+        const float3 tangentV = mul(basis, v);
+        const bool mirror = roughness < SsrMirrorRoughness;
+        if (mirror) {
+            steps = min(steps * rays, SsrMaxMirrorSteps);
+            rays = 1u;
+        }
+
+        [loop] for (uint ray = 0u; ray < rays; ++ray) {
+            const float2 e = SsrHammersley16(ray, rays, random);
+            const float3 h = mul(SsrSampleVisibleGgx(e, a, tangentV), basis);
+            float3 l = 2.0 * dot(v, h) * h - v;
+            if (mirror) {
+                l = reflect(-v, n);
+            }
+
+            float3 hitUvz;
+            if (SsrRayCast(position, l, roughness, sceneDepthValue, steps, stepOffset,
+                           ScreenSpaceReflections.hzbUvFactor, hitUvz)) {
+                float4 sampleColor = SsrHitColor(hitUvz);
+                sampleColor.rgb *= 1.0 / (1.0 + SsrLuminance(sampleColor.rgb));
+                color += sampleColor;
+            }
+        }
+
+        color /= max(float(rays), 0.0001);
+        color.rgb *= 1.0 / (1.0 - SsrLuminance(color.rgb));
+    } else {
+        const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
+        float3 hitUvz;
+        if (SsrRayCast(position, reflect(-v, n), roughness, sceneDepthValue, steps, stepOffset,
+                       ScreenSpaceReflections.hzbUvFactor, hitUvz)) {
+            color = SsrHitColor(hitUvz);
+        }
+    }
+
+    color *= fade;
+    color *= ScreenSpaceReflections.parameters.x;
+    color.rgb *= ScreenSpaceReflections.parameters.z;
+    return color;
+}

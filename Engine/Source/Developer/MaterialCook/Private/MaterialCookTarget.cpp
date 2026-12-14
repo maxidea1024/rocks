@@ -15,6 +15,8 @@ MakeMaterialTranslationTarget(material::MaterialQualityLevel quality,
         target.maxSamplers = facts.limits.samplers;
     }
 
+    target.dualSourceBlending = facts.dualSourceBlending;
+
     return target;
 }
 
@@ -51,7 +53,11 @@ bool SameConsultedTarget(const material::MaterialTranslationTarget& left,
             left.surfaceClosuresPerPixel == right.surfaceClosuresPerPixel) &&
            (!read(MaterialTargetField::ClearCoatBottomNormal) ||
             left.clearCoatBottomNormal == right.clearCoatBottomNormal) &&
-           (!read(MaterialTargetField::IrisNormal) || left.irisNormal == right.irisNormal);
+           (!read(MaterialTargetField::IrisNormal) || left.irisNormal == right.irisNormal) &&
+           (!read(MaterialTargetField::DualSourceBlending) ||
+            left.dualSourceBlending == right.dualSourceBlending) &&
+           (!read(MaterialTargetField::ForwardScreenSpaceReflections) ||
+            left.forwardScreenSpaceReflections == right.forwardScreenSpaceReflections);
 }
 
 } // namespace rocks

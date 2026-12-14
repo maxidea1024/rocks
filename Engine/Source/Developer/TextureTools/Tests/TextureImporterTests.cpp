@@ -3,6 +3,8 @@
 #include <Base/InitializerList.h>
 #include <Platform/Memory.h>
 #include <Texture/TextureImportOptions.generated.h>
+#include <Texture/TextureLightProfile.generated.h>
+#include <Texture/TextureLightProfile.h>
 
 // 텍스처 임포터 시험이다(Docs/Design/AssetSystem 12.12절 — 14.1.97절 대조표): 임포터
 // 정보(이름·역할· 접두·옵션·확장자·표지), 9개 구성의 성공 경로(크기·형식·slice 순서·bulk), 구성
@@ -43,15 +45,17 @@ bool FailedWith(const Imported& run, AssetDiagnosticCode code, uint64 detail) no
 
 } // namespace
 
-// 임포터 9개의 정보: 이름 = 12.12절 표, 출력 클래스, Cube 고정 역할, 가변 접두와 표지, 옵션 타입,
-// `texture`만 기본 확장자(15개). 묶음 등록(이름·확장자로 찾기)과 null state 거부.
+// 임포터 10개의 정보: 이름 = 12.12절 표, 출력 클래스, Cube 고정 역할, 가변 접두와 표지, 옵션 타입,
+// 기본 확장자(`texture` 15개, `texture_light_profile` ies 하나). 묶음 등록(이름·확장자로 찾기)과
+// null state 거부.
 TEST(TextureImport_ImporterInfo) {
     TextureEnv env;
     REQUIRE(env.ready);
     const TypeId outputs[TextureImportKindCount] = {
-        TypeIdOf<Texture2D>(),        TypeIdOf<TextureCube>(),    TypeIdOf<TextureCube>(),
-        TypeIdOf<Texture2DArray>(),   TypeIdOf<Texture2DArray>(), TypeIdOf<TextureCubeArray>(),
-        TypeIdOf<TextureCubeArray>(), TypeIdOf<VolumeTexture>(),  TypeIdOf<VolumeTexture>()};
+        TypeIdOf<Texture2D>(),          TypeIdOf<TextureCube>(),    TypeIdOf<TextureCube>(),
+        TypeIdOf<Texture2DArray>(),     TypeIdOf<Texture2DArray>(), TypeIdOf<TextureCubeArray>(),
+        TypeIdOf<TextureCubeArray>(),   TypeIdOf<VolumeTexture>(),  TypeIdOf<VolumeTexture>(),
+        TypeIdOf<TextureLightProfile>()};
     for (usize index = 0; index < TextureImportKindCount; ++index) {
         const TextureImporter importer(static_cast<TextureImportKind>(index));
         const AssetImporterInfo& info = importer.Info();
@@ -61,8 +65,8 @@ TEST(TextureImport_ImporterInfo) {
         CHECK(info.variableSourcesOnly == variable &&
               info.rolePrefixes.Size() == (variable ? 1u : 0u));
         CHECK(info.roles.Size() == (index == 1 ? TextureCubeFaces : 0u));
-        CHECK(info.extensions.Size() == (index == 0 ? 15u : 0u));
-        CHECK((info.optionsType == TypeId{}) == (index == 4 || index == 6));
+        CHECK(info.extensions.Size() == (index == 0 ? 15u : index == 9 ? 1u : 0u));
+        CHECK((info.optionsType == TypeId{}) == (index == 4 || index == 6 || index == 9));
     }
 
     CHECK(TextureImporter(TextureImportKind::Array).Info().rolePrefixes[0] == "slice:");
@@ -81,6 +85,7 @@ TEST(TextureImport_ImporterInfo) {
     CHECK(table.FindByExtension("PNG") == &set.At(TextureImportKind::Texture2D) &&
           table.FindByExtension("dds") == &set.At(TextureImportKind::Texture2D));
     CHECK(table.FindByName("texture_cube_array_file") == &set.At(TextureImportKind::CubeArrayFile));
+    CHECK(table.FindByExtension("IES") == &set.At(TextureImportKind::LightProfile));
     tokens.Clear();
 }
 

@@ -133,6 +133,19 @@ public:
     // 유효하다.
     const RegisteredNodeType* FindNodeType(Name domain, Name type) const noexcept;
 
+    // domain의 노드 종류를 등록 순서로 out에 담는다(out은 먼저 비운다 — 노드 메뉴, 11.4절 NG5e
+    // 세부 GD-V45). includeCommon이면 공통 종류(재경유·하위 그래프 경계·접기 — 도메인 None)를 앞에
+    // 담는다. domain이 None이면 공통 종류만이다(includeCommon일 때). 포인터는 다음 등록·해제까지
+    // 유효하다.
+    //
+    // 사용 예:
+    //   Array<const RegisteredNodeType*> types(scratch);
+    //   if (auto listed = registry.ListNodeTypes(document.domain, true, types); !listed) { ... }
+    //
+    // 오류: 할당 실패(out은 빈다).
+    Result<void> ListNodeTypes(Name domain, bool includeCommon,
+                               Array<const RegisteredNodeType*>& out) const noexcept;
+
     // node의 현재 핀 목록(정적 핀 + 동적 핀)을 out에 채운다(out은 먼저 비운다).
     //
     // 오류: 등록되지 않은 종류 NotFound, 동적 핀 함수의 오류, 동적 핀의 키 None·중복과 정적 핀 규칙

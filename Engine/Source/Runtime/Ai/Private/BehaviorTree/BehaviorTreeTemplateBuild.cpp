@@ -16,6 +16,7 @@
 #include <Ai/BehaviorTree/Runtime/BtRuntimeDecorator.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeService.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeTask.h>
+#include <Ai/Blackboard/BlackboardKeySelector.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Text/String.h>
@@ -69,6 +70,40 @@ BtFlowAbortMode BtFixedFlowAbortMode(BtFlowAbortMode mode,
     }
 
     return mode;
+}
+
+// decorator 클래스가 허용하지 않는 중단을 뺀다(UE 편집기 세부 창 bAllowAbort* — Docs/Design/
+// AiRuntime 8.3절, AID38). 남은 모드가 허용되지 않으면 허용된 첫 모드(None → Self →
+// LowerPriority)다.
+BtFlowAbortMode BtAllowedFlowAbortMode(BtFlowAbortMode mode,
+                                       const BtDecorator& decorator) noexcept {
+    const bool allowNone = decorator.AllowsAbortNone();
+    const bool allowLower = decorator.AllowsAbortLowerPriority();
+    const bool allowSelf = decorator.AllowsAbortChildNodes();
+    const bool lower =
+        allowLower && (mode == BtFlowAbortMode::LowerPriority || mode == BtFlowAbortMode::Both);
+    const bool self = allowSelf && (mode == BtFlowAbortMode::Self || mode == BtFlowAbortMode::Both);
+    if (lower && self) {
+        return BtFlowAbortMode::Both;
+    }
+
+    if (lower) {
+        return BtFlowAbortMode::LowerPriority;
+    }
+
+    if (self) {
+        return BtFlowAbortMode::Self;
+    }
+
+    if (allowNone) {
+        return BtFlowAbortMode::None;
+    }
+
+    if (allowSelf) {
+        return BtFlowAbortMode::Self;
+    }
+
+    return allowLower ? BtFlowAbortMode::LowerPriority : BtFlowAbortMode::None;
 }
 
 bool BtIsMemoryAlignment(usize alignment) noexcept {
@@ -388,6 +423,12 @@ Result<void> BehaviorTreeTemplateBuilder::BuildTemplate(usize index) noexcept {
             return Result<void>::Failure(root.Error());
         }
 
+        // 뿌리 decorator 수(빈 참조 포함 — UE RootDecorators.Num())는 동적 하위 트리 실행이 본다
+        // (6.3절). 이 template 안에는 들지 않는다(정적 하위 트리는 부모 가지에 주입한다).
+        if (const BtCompositeNode* rootComposite = root.Value()->AsComposite()) {
+            output.rootDecoratorCount_ = static_cast<uint32>(rootComposite->decorators.Size());
+        }
+
         const NodePlacement placement;
         auto added = AddBranchNode(build, rootHandle, *root.Value(), placement);
         if (!added) {
@@ -401,6 +442,21 @@ Result<void> BehaviorTreeTemplateBuilder::BuildTemplate(usize index) noexcept {
     }
 
     Finish(build);
+
+    // 자식을 이은 뒤 composite가 자식 모양을 본다(5.6절 — AID21).
+    for (usize index = 0; index < output.NodeCount(); ++index) {
+        const BtRuntimeNode& node = *output.Node(index);
+        if (node.Kind() != BtRuntimeNodeKind::Composite) {
+            continue;
+        }
+
+        auto checked =
+            static_cast<const BtRuntimeComposite&>(node).CheckChildren(output.AssetName());
+        if (!checked) {
+            return checked;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -648,6 +704,16 @@ Result<void> BehaviorTreeTemplateBuilder::AddBranch(TreeBuild& build, BtExecutio
         }
     }
 
+    // 실행기의 decorator 연산 stack은 고정 크기다(4.5절 — 3.7절 3).
+    if (linkOps.Size() > MaxBtDecoratorOps) {
+        Log::Error(LogBehaviorTree,
+                   "Behavior tree ({Asset}) composite ({Node}) branch {Branch} has more than "
+                   "{Limit} decorator operations",
+                   output.AssetName(), NodeNameView(build, self), static_cast<uint32>(branch),
+                   MaxBtDecoratorOps);
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     link.node = childAdded.Value();
     link.firstDecorator = static_cast<uint16>(firstDecorator);
     link.decoratorCount = static_cast<uint16>(lists.decorators.Size() - firstDecorator);
@@ -867,7 +933,9 @@ BehaviorTreeTemplateBuilder::CreateNode(TreeBuild& build, ObjectHandle handle, c
     }
 
     const StringView nodeLabel = TextView(output, text.nameBegin, text.nameSize);
+    build.context.nodeName_ = nodeLabel;
     auto created = node.CreateRuntimeNode(build.context);
+    build.context.nodeName_ = StringView();
     if (!created || created.Value().Get() == nullptr) {
         const ErrorCode code = created ? ErrorCode::InvalidArgument : created.Error();
         Log::Error(LogBehaviorTree,
@@ -932,14 +1000,25 @@ Result<void> BehaviorTreeTemplateBuilder::CopyBaseFields(TreeBuild& build, const
         // 부모 composite가 못 하는 중단을 뺀다(UE 편집기 UpdateFlowAbortMode — 3.7절 4).
         const auto& parent =
             static_cast<const BtRuntimeComposite&>(*build.output.nodes_[placement.parent]);
-        const BtFlowAbortMode fixed = BtFixedFlowAbortMode(asset.flowAbortMode, parent);
-        if (fixed != asset.flowAbortMode) {
+        // 먼저 decorator 클래스가 허용하지 않는 중단을 고친다(UE 편집기 bAllowAbort* — 8.3절,
+        // AID38).
+        const BtFlowAbortMode allowed = BtAllowedFlowAbortMode(asset.flowAbortMode, asset);
+        if (allowed != asset.flowAbortMode) {
+            Log::Warning(LogBehaviorTree,
+                         "Behavior tree ({Asset}) decorator ({Node}) doesn't allow flow abort "
+                         "mode ({Mode}); using ({Fixed})",
+                         build.output.AssetName(), NodeNameView(build, runtime.executionIndex_),
+                         BtFlowAbortModeName(asset.flowAbortMode), BtFlowAbortModeName(allowed));
+        }
+
+        const BtFlowAbortMode fixed = BtFixedFlowAbortMode(allowed, parent);
+        if (fixed != allowed) {
             Log::Warning(
                 LogBehaviorTree,
                 "Behavior tree ({Asset}) decorator ({Node}) can't use abort mode {Mode} under "
                 "{Parent}",
                 build.output.AssetName(), NodeNameView(build, runtime.executionIndex_),
-                BtFlowAbortModeName(asset.flowAbortMode), NodeNameView(build, placement.parent));
+                BtFlowAbortModeName(allowed), NodeNameView(build, placement.parent));
         }
 
         decorator.flowAbortMode_ = fixed;
@@ -1049,6 +1128,7 @@ void BehaviorTreeTemplateBuilder::Finish(TreeBuild& build) noexcept {
     for (usize index = 0; index < output.nodes_.Size(); ++index) {
         const NodeText& text = build.texts[index];
         BtRuntimeNode& node = *output.nodes_[index];
+        node.ownerTemplate_ = &output;
         node.nodeName_ = TextView(output, text.nameBegin, text.nameSize);
         node.nodeTypeName_ = TextView(output, text.typeBegin, text.typeSize);
     }
@@ -1075,6 +1155,28 @@ void BehaviorTreeTemplateBuilder::Finish(TreeBuild& build) noexcept {
 
 TypeRegistry& BtBuildContext::Types() const noexcept {
     return assets_.Types();
+}
+
+Result<void> BtBuildContext::ResolveKeySelector(const BlackboardKeySelector& selector,
+                                                BlackboardKeySelector& resolved) const noexcept {
+    auto copied = resolved.TryCopyFrom(selector);
+    if (!copied) {
+        return copied;
+    }
+
+    if (blackboard_ == nullptr) {
+        // UE InitializeFromAsset: 트리 blackboard가 없으면 InvalidateResolvedKey(편집기 오류
+        // BlackboardNotSet).
+        resolved.InvalidateResolvedKey();
+        Log::Warning(LogBehaviorTree,
+                     "Behavior tree ({Tree}) node ({Node}) uses a blackboard key but the tree has "
+                     "no blackboard",
+                     treeName_, nodeName_);
+        return Result<void>::Success();
+    }
+
+    (void)resolved.ResolveSelectedKey(*blackboard_, Types());
+    return Result<void>::Success();
 }
 
 BtTemplateIndex BtBuildContext::TemplateIndex(ObjectHandle tree) const noexcept {

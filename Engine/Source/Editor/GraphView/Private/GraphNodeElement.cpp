@@ -1,0 +1,812 @@
+#include "GraphPinValueEditor.h"
+#include "GraphViewLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <GraphView/GraphDomainVisuals.h>
+#include <GraphView/GraphNodeElement.h>
+#include <Localization/Loc.h>
+#include <UiCore/LineStyle.h>
+#include <UiCore/PaintList.h>
+#include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 흐름 핀 오각형(UE 실행 핀 그림 근사 — 12×16 상자 기준 비율)이다. 마지막 점 다음은 첫 점으로
+// 닫는다.
+constexpr Vec2 GraphFlowPinShape[] = {
+    {0.0f, 0.0f}, {7.0f / 12.0f, 0.0f}, {1.0f, 0.5f}, {7.0f / 12.0f, 1.0f}, {0.0f, 1.0f}};
+constexpr usize GraphFlowPinShapeCount = sizeof(GraphFlowPinShape) / sizeof(GraphFlowPinShape[0]);
+
+ui::Geometry BoxGeometry(const ui::Geometry& parent, const Box2<float>& box) noexcept {
+    return parent.MakeChild(box.Size(), ui::AffineTransform2D{1, 0, 0, 1, box.min.x, box.min.y}, {},
+                            {});
+}
+
+LinearColor WithAlpha(LinearColor color, float scale) noexcept {
+    color.a *= scale;
+    return color;
+}
+
+ui::Brush FillBrush(Vec4 radii) noexcept {
+    return ui::Brush::RoundedBox(LinearColor{1, 1, 1, 1}, radii, LinearColor{0, 0, 0, 0}, 0.0f);
+}
+
+Text DisabledText() noexcept {
+    return Text(Loc("GraphView.Node.Disabled", "Disabled"));
+}
+
+} // namespace
+
+GraphNodeElement::GraphNodeElement(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept
+    : Element(allocator), allocator_(allocator),
+      shaper_(static_cast<SharedPtr<ui::TextShaper>&&>(shaper)), content_(allocator),
+      pinDims_(allocator), layout_(allocator), pinLabels_(allocator), editors_(allocator) {
+    // 포인터는 캔버스가 받는다(자식 레이블도 — 오류 툴팁 레이블과 값 편집기만 예외).
+    SetVisibility(ui::Visibility::SelfHitTestInvisible);
+}
+
+GraphNodeElement::~GraphNodeElement() noexcept {
+    // 편집기 콜백이 sink(캔버스)를 부르지 않게 먼저 끊는다(GD-V54 수명).
+    for (const SharedPtr<GraphPinValueEditor>& editor : editors_) {
+        if (editor) {
+            editor->Detach();
+        }
+    }
+}
+
+void GraphNodeElement::SetPinValueHost(GraphPinValueSink* sink, ui::Platform platform) noexcept {
+    pinValueSink_ = sink;
+    platform_ = platform;
+}
+
+ui::Element* GraphNodeElement::PinValueEditorAt(usize index) const noexcept {
+    return index < editors_.Size() ? editors_[index].Get() : nullptr;
+}
+
+void GraphNodeElement::FlushPinValueEdits() noexcept {
+    for (const SharedPtr<GraphPinValueEditor>& editor : editors_) {
+        if (editor) {
+            editor->FlushEdit();
+        }
+    }
+}
+
+void GraphNodeElement::DetachPinValueEditors() noexcept {
+    for (const SharedPtr<GraphPinValueEditor>& editor : editors_) {
+        if (editor) {
+            editor->Detach();
+        }
+    }
+
+    pinValueSink_ = nullptr;
+}
+
+void GraphNodeElement::RemoveEditor(GraphPinValueEditor& editor) noexcept {
+    if (editor.Busy()) {
+        // 핀이 연결되거나 사라지면 편집 중 글은 버린다(GD-V56).
+        Log::Info(LogGraphView, "Graph node {Node} dropped an unfinished pin value edit",
+                  content_.node);
+    }
+
+    editor.Detach();
+    (void)RemoveChild(editor);
+}
+
+Result<void> GraphNodeElement::ReconcileEditors() noexcept {
+    Array<SharedPtr<GraphPinValueEditor>> previous(
+        static_cast<Array<SharedPtr<GraphPinValueEditor>>&&>(editors_));
+    editors_ = Array<SharedPtr<GraphPinValueEditor>>(allocator_);
+    Result<void> result = Result<void>::Success();
+    if (auto reserved = editors_.TryReserve(content_.inputs.Size()); !reserved) {
+        result = Move(reserved);
+    }
+
+    for (usize index = 0; result && index < content_.inputs.Size(); ++index) {
+        const GraphNodePinContent& pin = content_.inputs[index];
+        SharedPtr<GraphPinValueEditor> kept;
+        if (pin.value.info.kind != nodegraph::GraphPinValueKind::None) {
+            for (SharedPtr<GraphPinValueEditor>& candidate : previous) {
+                if (candidate && candidate->Reusable(pin.key, pin.value.info)) {
+                    kept = static_cast<SharedPtr<GraphPinValueEditor>&&>(candidate);
+                    candidate = {};
+                    break;
+                }
+            }
+
+            if (kept) {
+                kept->SetSink(pinValueSink_, content_.node);
+                result = kept->Refresh(pin.value);
+            } else {
+                auto made = SharedPtr<GraphPinValueEditor>::TryMake(allocator_, allocator_, shaper_,
+                                                                    platform_);
+                if (!made) {
+                    result = Result<void>::Failure(made.Error());
+                    break;
+                }
+
+                kept = made.Value();
+                kept->SetSink(pinValueSink_, content_.node);
+                result = kept->Initialize(pin.key, pin.value, style_);
+                if (result) {
+                    result = TryAddChild(kept);
+                }
+
+                if (!result) {
+                    kept->Detach();
+                    kept = {};
+                }
+            }
+        }
+
+        (void)editors_.TryPushBack(static_cast<SharedPtr<GraphPinValueEditor>&&>(kept));
+    }
+
+    for (const SharedPtr<GraphPinValueEditor>& stale : previous) {
+        if (stale) {
+            RemoveEditor(*stale);
+        }
+    }
+
+    return result;
+}
+
+Result<SharedPtr<ui::TextLabel>> GraphNodeElement::MakeLabel(const Text& text,
+                                                             const ui::FontStyle& font,
+                                                             LinearColor color) noexcept {
+    auto made = ui::MakeStyledLabel(allocator_, shaper_, text, font);
+    if (!made) {
+        return made;
+    }
+
+    made.Value()->SetColor(color);
+    made.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+    if (auto added = TryAddChild(made.Value()); !added) {
+        return Result<SharedPtr<ui::TextLabel>>::Failure(added.Error());
+    }
+
+    return made;
+}
+
+void GraphNodeElement::RemoveLabels() noexcept {
+    // 레이블만 뗀다(값 편집기는 ReconcileEditors가 다시 쓴다 — 초점·팝업 유지).
+    auto remove = [this](const SharedPtr<ui::TextLabel>& label) noexcept {
+        if (label) {
+            (void)RemoveChild(*label);
+        }
+    };
+
+    remove(titleLabel_);
+    for (const SharedPtr<ui::TextLabel>& label : pinLabels_) {
+        remove(label);
+    }
+
+    remove(bannerLabel_);
+    remove(errorLabel_);
+    remove(bubbleLabel_);
+    titleLabel_ = {};
+    pinLabels_.Clear();
+    bannerLabel_ = {};
+    errorLabel_ = {};
+    bubbleLabel_ = {};
+}
+
+Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
+                                          const GraphNodeStyle& style) noexcept {
+    content_ = static_cast<GraphNodeContent&&>(content);
+    style_ = style;
+    ++fillRevision_;
+    pinDims_.Clear();
+    RemoveLabels();
+    InvalidateLayout();
+    // 편집기를 먼저 맞춘다(레이블 실패로 일찍 돌아가도 편집기 칸이 새 핀 줄과 맞게).
+    if (auto editors = ReconcileEditors(); !editors) {
+        ApplyDetail();
+        return editors;
+    }
+
+    const bool disabled = content_.disabled;
+    if (!content_.title.IsEmpty()) {
+        const LinearColor color =
+            disabled ? WithAlpha(style_.titleTextColor, style_.disabledTitleTextAlpha)
+                     : style_.titleTextColor;
+        auto made = MakeLabel(content_.title, style_.titleFont, color);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        titleLabel_ = made.Value();
+    }
+
+    if (auto reserved = pinLabels_.TryReserve(content_.inputs.Size() + content_.outputs.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    auto addPins = [&](const Array<GraphNodePinContent>& pins) noexcept -> Result<void> {
+        for (const GraphNodePinContent& pin : pins) {
+            SharedPtr<ui::TextLabel> label;
+            if (!pin.name.IsEmpty()) {
+                LinearColor color = pin.orphan ? GraphErrorColor : style_.pinTextColor;
+                if (disabled) {
+                    color.a = pin.orphan ? style_.disabledOrphanPinTextAlpha
+                                         : style_.disabledPinTextAlpha;
+                }
+
+                auto made = MakeLabel(pin.name, style_.pinFont, color);
+                if (!made) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                label = made.Value();
+            }
+
+            (void)pinLabels_.TryPushBack(static_cast<SharedPtr<ui::TextLabel>&&>(label));
+        }
+
+        return Result<void>::Success();
+    };
+
+    if (auto added = addPins(content_.inputs); !added) {
+        return added;
+    }
+
+    if (auto added = addPins(content_.outputs); !added) {
+        return added;
+    }
+
+    if (disabled) {
+        auto made = MakeLabel(DisabledText(), style_.pinFont, style_.pinTextColor);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        bannerLabel_ = made.Value();
+    }
+
+    // 오류 줄: 핀 목록 문제가 진단 표지보다 앞선다(표지 문구는 툴팁으로 남는다).
+    Text issue;
+    if (content_.issue == GraphNodeIssue::UnknownType) {
+        issue = Loc("GraphView.Node.UnknownType", "Unknown node type {Type}")
+                    .Format({{"Type", content_.typeText}});
+    } else if (content_.issue == GraphNodeIssue::PinsFailed) {
+        issue = Text(Loc("GraphView.Node.PinsFailed", "Pins could not be computed"));
+    } else if (content_.marked) {
+        issue = content_.markSeverity == nodegraph::GraphDiagnosticSeverity::Error
+                    ? Text(Loc("GraphView.Node.ErrorMark", "ERROR!"))
+                    : Text(Loc("GraphView.Node.WarningMark", "WARNING!"));
+    }
+
+    if (!issue.IsEmpty()) {
+        // 경고 줄(노랑)은 어두운 글자다(GD-V34 — 줄 색 고르기와 같은 조건).
+        auto made = MakeLabel(issue, style_.pinFont,
+                              IssueIsWarning() ? style_.warningTextColor : style_.errorTextColor);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        errorLabel_ = made.Value();
+        if (content_.marked && !content_.markMessage.IsEmpty()) {
+            // 표지 문구는 툴팁으로 본다(UE ErrorReporting ToolTip) — 이 레이블만 적중한다.
+            errorLabel_->SetVisibility(ui::Visibility::Visible);
+            if (auto tip =
+                    ui::SetTextToolTip(*errorLabel_, allocator_, shaper_, content_.markMessage);
+                !tip) {
+                return tip;
+            }
+        }
+    }
+
+    if (!content_.bubble.IsEmpty()) {
+        auto made = MakeLabel(content_.bubble, style_.pinFont, style_.bubbleTextColor);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        bubbleLabel_ = made.Value();
+    }
+
+    ApplyDetail();
+    return Result<void>::Success();
+}
+
+void GraphNodeElement::SetDetail(GraphDetail detail) noexcept {
+    if (detail == detail_) {
+        return;
+    }
+
+    detail_ = detail;
+    ApplyDetail();
+    InvalidatePaint();
+}
+
+void GraphNodeElement::SetSelected(bool selected) noexcept {
+    if (selected == selected_) {
+        return;
+    }
+
+    selected_ = selected;
+    InvalidatePaint();
+}
+
+Optional<usize> GraphNodeElement::PinDimSlot(nodegraph::PinDirection direction,
+                                             usize index) const noexcept {
+    if (direction == nodegraph::PinDirection::Input) {
+        return index < content_.inputs.Size() ? Optional<usize>(index) : Optional<usize>();
+    }
+
+    return index < content_.outputs.Size() ? Optional<usize>(content_.inputs.Size() + index)
+                                           : Optional<usize>();
+}
+
+void GraphNodeElement::SetPinDimmed(nodegraph::PinDirection direction, usize index,
+                                    bool dimmed) noexcept {
+    const Optional<usize> slot = PinDimSlot(direction, index);
+    if (!slot) {
+        return;
+    }
+
+    if (*slot >= pinDims_.Size()) {
+        if (!dimmed) {
+            return;
+        }
+
+        if (auto grown = pinDims_.TryResize(content_.inputs.Size() + content_.outputs.Size());
+            !grown) {
+            Log::Warning(LogGraphView, "A graph node could not dim its pin ({Error})",
+                         ErrorCodeName(grown.Error()));
+            return;
+        }
+    }
+
+    if (pinDims_[*slot] == dimmed) {
+        return;
+    }
+
+    pinDims_[*slot] = dimmed;
+    InvalidatePaint();
+}
+
+void GraphNodeElement::ClearPinDimming() noexcept {
+    if (pinDims_.IsEmpty()) {
+        return;
+    }
+
+    pinDims_.Clear();
+    InvalidatePaint();
+}
+
+bool GraphNodeElement::PinDimmed(nodegraph::PinDirection direction, usize index) const noexcept {
+    const Optional<usize> slot = PinDimSlot(direction, index);
+    return slot && *slot < pinDims_.Size() && pinDims_[*slot];
+}
+
+void GraphNodeElement::SetGraphPosition(Vec2 position) noexcept {
+    if (position == graphPosition_) {
+        return;
+    }
+
+    graphPosition_ = position;
+    if (Element* parent = Parent(); parent != nullptr) {
+        parent->InvalidateArrangement();
+    }
+}
+
+void GraphNodeElement::ApplyDetail() noexcept {
+    // Hidden은 측정에 남는다 — 배치는 LOD와 무관하다(GD-V6).
+    const ui::Visibility shown = ui::Visibility::HitTestInvisible;
+    const ui::Visibility hidden = ui::Visibility::Hidden;
+    if (titleLabel_) {
+        titleLabel_->SetVisibility(detail_ == GraphDetail::Lowest ? hidden : shown);
+    }
+
+    const bool pinNames = detail_ > GraphDetail::Low;
+    for (const SharedPtr<ui::TextLabel>& label : pinLabels_) {
+        if (label) {
+            label->SetVisibility(pinNames ? shown : hidden);
+        }
+    }
+
+    // 값 편집기는 Medium 이상이다(GD-V52 — 크기는 그대로). 숨기기 전 확정은 캔버스가 보기를 바꿀
+    // 때(배치 전) 한다 — 여기는 배치 안에서도 불린다.
+    const bool editors = detail_ >= GraphDetail::Medium;
+    for (const SharedPtr<GraphPinValueEditor>& editor : editors_) {
+        if (editor) {
+            editor->SetVisibility(editors ? ui::Visibility::Visible : hidden);
+        }
+    }
+
+    // 띠·오류 글자는 모든 등급에서 그린다(GD-V7 — Lowest는 제목 글자만 막대로 바꾼다). 진단 문구
+    // tooltip이 있는 오류 레이블만 적중한다(GD-V19 예외).
+    if (bannerLabel_) {
+        bannerLabel_->SetVisibility(shown);
+    }
+
+    if (errorLabel_) {
+        const bool tip = content_.marked && !content_.markMessage.IsEmpty();
+        errorLabel_->SetVisibility(tip ? ui::Visibility::Visible : shown);
+    }
+
+    if (bubbleLabel_) {
+        bubbleLabel_->SetVisibility(BubbleShown() ? shown : hidden);
+    }
+}
+
+bool GraphNodeElement::BubbleShown() const noexcept {
+    return bubbleLabel_ && content_.bubbleVisible && detail_ >= GraphDetail::Medium;
+}
+
+bool GraphNodeElement::IssueIsWarning() const noexcept {
+    return content_.issue == GraphNodeIssue::None && content_.marked &&
+           content_.markSeverity != nodegraph::GraphDiagnosticSeverity::Error;
+}
+
+float GraphNodeElement::TopOverhang() const noexcept {
+    if (!BubbleShown()) {
+        return 0.0f;
+    }
+
+    return style_.bubbleGap + style_.bubblePadding * 2.0f + bubbleLabel_->GetDesiredSize().y;
+}
+
+Vec2 GraphNodeElement::LabelSize(const SharedPtr<ui::TextLabel>& label) const noexcept {
+    return label ? label->GetDesiredSize() : Vec2{};
+}
+
+Vec2 GraphNodeElement::ComputeDesiredSize(float) const noexcept {
+    const usize inputCount = content_.inputs.Size();
+    const usize outputCount = content_.outputs.Size();
+    Array<GraphPinRowInput> inputs(allocator_);
+    Array<GraphPinRowInput> outputs(allocator_);
+    if (!inputs.TryReserve(inputCount) || !outputs.TryReserve(outputCount)) {
+        Log::Warning(LogGraphView, "A graph node could not reserve its pin rows (OutOfMemory)");
+        layout_.size = {};
+        return {};
+    }
+
+    for (usize index = 0; index < inputCount; ++index) {
+        GraphPinRowInput row;
+        row.kind = content_.inputs[index].kind;
+        if (index < pinLabels_.Size()) {
+            row.labelSize = LabelSize(pinLabels_[index]);
+        }
+
+        if (index < editors_.Size() && editors_[index]) {
+            row.editorSize = editors_[index]->GetDesiredSize();
+        }
+
+        (void)inputs.TryPushBack(row);
+    }
+
+    for (usize index = 0; index < outputCount; ++index) {
+        GraphPinRowInput row;
+        row.kind = content_.outputs[index].kind;
+        if (inputCount + index < pinLabels_.Size()) {
+            row.labelSize = LabelSize(pinLabels_[inputCount + index]);
+        }
+
+        (void)outputs.TryPushBack(row);
+    }
+
+    GraphNodeLayoutInput input;
+    input.titleSize = LabelSize(titleLabel_);
+    input.inputs = inputs.View();
+    input.outputs = outputs.View();
+    input.bannerSize = LabelSize(bannerLabel_);
+    if (errorLabel_) {
+        const Vec2 text = LabelSize(errorLabel_);
+        const GraphMargin& pad = style_.issuePadding;
+        input.errorSize = {pad.left + text.x + pad.right, pad.top + text.y + pad.bottom};
+    }
+
+    input.advancedArrow = content_.advancedArrow;
+    if (auto laid = ComputeGraphNodeLayout(style_, input, layout_); !laid) {
+        Log::Warning(LogGraphView, "A graph node could not lay out its content ({Error})",
+                     ErrorCodeName(laid.Error()));
+        layout_.size = {};
+        return {};
+    }
+
+    return layout_.size;
+}
+
+Result<void> GraphNodeElement::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    auto place = [&](const SharedPtr<ui::TextLabel>& label, Vec2 origin) noexcept -> Result<void> {
+        if (!label) {
+            return Result<void>::Success();
+        }
+
+        const Vec2 size = label->GetDesiredSize();
+        return label->Arrange(BoxGeometry(geometry, Box2<float>(origin, origin + size)));
+    };
+
+    if (auto placed = place(titleLabel_, layout_.titleText.min); !placed) {
+        return placed;
+    }
+
+    const usize inputCount = layout_.inputs.Size();
+    for (usize index = 0; index < pinLabels_.Size(); ++index) {
+        const GraphPinRowLayout* row = nullptr;
+        if (index < inputCount) {
+            row = &layout_.inputs[index];
+        } else if (index - inputCount < layout_.outputs.Size()) {
+            row = &layout_.outputs[index - inputCount];
+        }
+
+        if (row == nullptr) {
+            continue;
+        }
+
+        if (auto placed = place(pinLabels_[index], row->label.min); !placed) {
+            return placed;
+        }
+    }
+
+    for (usize index = 0; index < editors_.Size() && index < inputCount; ++index) {
+        if (editors_[index]) {
+            if (auto placed =
+                    editors_[index]->Arrange(BoxGeometry(geometry, layout_.inputs[index].editor));
+                !placed) {
+                return placed;
+            }
+        }
+    }
+
+    if (bannerLabel_ && layout_.hasBanner) {
+        const Vec2 text = bannerLabel_->GetDesiredSize();
+        const Vec2 center = layout_.banner.Center();
+        if (auto placed = place(bannerLabel_, center - text * 0.5f); !placed) {
+            return placed;
+        }
+    }
+
+    if (errorLabel_ && layout_.hasError) {
+        const Vec2 origin{layout_.error.min.x + style_.issuePadding.left,
+                          layout_.error.min.y + style_.issuePadding.top};
+        if (auto placed = place(errorLabel_, origin); !placed) {
+            return placed;
+        }
+    }
+
+    if (bubbleLabel_) {
+        // 말풍선은 노드 위에 붙는다(UE SCommentBubble — 노드 상자 밖).
+        const Vec2 text = bubbleLabel_->GetDesiredSize();
+        const Vec2 origin{style_.bubblePadding, -style_.bubbleGap - style_.bubblePadding - text.y};
+        if (auto placed = place(bubbleLabel_, origin); !placed) {
+            return placed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+GraphNodeElement::PaintPin(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                           const GraphNodePinContent& pin, const GraphPinRowLayout& row,
+                           nodegraph::PinDirection direction, bool dimmed) const noexcept {
+    LinearColor color =
+        content_.disabled ? WithAlpha(pin.color, style_.disabledPinIconAlpha) : pin.color;
+    if (dimmed) {
+        // 연결 drag의 이을 수 없는 핀이다(GD-V29 — 곱하기).
+        color =
+            LinearColor{color.r * GraphIncompatiblePinTint.r, color.g * GraphIncompatiblePinTint.g,
+                        color.b * GraphIncompatiblePinTint.b, color.a * GraphIncompatiblePinTint.a};
+    }
+
+    const Box2<float>& icon = row.icon;
+    if (pin.kind == nodegraph::PinKind::Flow) {
+        const Vec2 size = icon.Size();
+        Vec2 points[GraphFlowPinShapeCount + 1];
+        for (usize index = 0; index < GraphFlowPinShapeCount; ++index) {
+            points[index] = {icon.min.x + GraphFlowPinShape[index].x * size.x,
+                             icon.min.y + GraphFlowPinShape[index].y * size.y};
+        }
+
+        points[GraphFlowPinShapeCount] = points[0];
+        if (pin.connected) {
+            // 볼록 오각형을 첫 점 부채꼴로 채운다.
+            Vec2 triangles[(GraphFlowPinShapeCount - 2) * 3];
+            for (usize index = 0; index + 2 < GraphFlowPinShapeCount; ++index) {
+                triangles[index * 3] = points[0];
+                triangles[index * 3 + 1] = points[index + 1];
+                triangles[index * 3 + 2] = points[index + 2];
+            }
+
+            return list.TryAddTriangles(geometry, Span<const Vec2>(triangles), color, layer);
+        }
+
+        ui::LineStyle line;
+        line.color = color;
+        line.thickness = style_.disconnectedRingThickness;
+        line.antialias = true;
+        return list.TryAddLines(geometry, Span<const Vec2>(points), line, layer);
+    }
+
+    // 데이터 핀: 원 하나다(GD-V33). 원은 연결선 끝점 쪽 가장자리(입력 왼쪽·출력 오른쪽)에 붙어
+    // 선이 원에 닿는다.
+    const float diameter =
+        math::Min(style_.dataPinDiameter, math::Min(icon.Size().x, icon.Size().y));
+    const float middle = icon.Center().y;
+    const float left =
+        direction == nodegraph::PinDirection::Output ? icon.max.x - diameter : icon.min.x;
+    const Box2<float> circle({left, middle - diameter * 0.5f},
+                             {left + diameter, middle + diameter * 0.5f});
+    const ui::Brush brush = pin.connected ? ui::Brush::PillBox(color)
+                                          : ui::Brush::PillBox(LinearColor{0, 0, 0, 0}, color,
+                                                               style_.disconnectedRingThickness);
+    if (auto painted =
+            list.TryAddBrush(BoxGeometry(geometry, circle), brush, LinearColor{1, 1, 1, 1}, layer);
+        !painted) {
+        return painted;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
+    const ui::Geometry& geometry = GetGeometry();
+    const Vec2 size = layout_.size;
+    if (size.x <= 0.0f || size.y <= 0.0f) {
+        return Result<void>::Success();
+    }
+
+    const bool disabled = content_.disabled;
+    const float radius = style_.bodyCornerRadius;
+    const Vec4 allCorners{radius, radius, radius, radius};
+
+    // 선택 노드는 노드 층의 공통 그림자 대신 자기 그림자와 선택 테두리를 그린다(NG5c — 선택 노드가
+    // 위에 그려지므로 그림자도 함께 위로 온다). 그림자·테두리는 LowestDetail에서도 그린다(GD-V17).
+    if (selected_ && style_.shadowSize > 0.0f) {
+        ui::PaintBoxShadow shadow;
+        shadow.blur = style_.shadowSize;
+        shadow.color = style_.shadowColor;
+        if (auto painted = list.TryAddBoxShadow(BoxGeometry(geometry, Box2<float>({0, 0}, size)),
+                                                allCorners, shadow, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    if (selected_) {
+        // 외곽선은 상자 안쪽으로 그려지므로 상자를 간격 + 두께만큼 넓힌다.
+        const float spread = style_.selectionOutlineGap + style_.selectionOutlineWidth;
+        const float corner = radius + spread;
+        const ui::Brush outline =
+            ui::Brush::RoundedBox(LinearColor{0, 0, 0, 0}, Vec4{corner, corner, corner, corner},
+                                  style_.selectionColor, style_.selectionOutlineWidth);
+        if (auto painted = list.TryAddBrush(
+                BoxGeometry(geometry,
+                            Box2<float>({-spread, -spread}, {size.x + spread, size.y + spread})),
+                outline, LinearColor{1, 1, 1, 1}, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    // 말풍선 바탕(노드 위).
+    if (BubbleShown()) {
+        const Vec2 text = bubbleLabel_->GetDesiredSize();
+        const float pad = style_.bubblePadding;
+        const Box2<float> bubble({0.0f, -style_.bubbleGap - pad * 2.0f - text.y},
+                                 {text.x + pad * 2.0f, -style_.bubbleGap});
+        const float corner = style_.bubbleCornerRadius;
+        const ui::Brush brush =
+            ui::Brush::RoundedBox(style_.bubbleColor, Vec4{corner, corner, corner, corner},
+                                  style_.bubbleBorderColor, style_.bubbleBorderWidth);
+        if (auto painted = list.TryAddBrush(BoxGeometry(geometry, bubble), brush,
+                                            LinearColor{1, 1, 1, 1}, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    // 본문.
+    const LinearColor body =
+        disabled ? WithAlpha(style_.bodyColor, style_.disabledBodyAlpha) : style_.bodyColor;
+    if (auto painted = list.TryAddBrush(BoxGeometry(geometry, Box2<float>({0, 0}, size)),
+                                        FillBrush(allCorners), body, layer);
+        !painted) {
+        return painted;
+    }
+
+    // 제목 칸: 도메인 제목색을 어둡게 한 단색이다(GD-V31 — 그라데이션 없음, Lowest도 같은 칸이
+    // 글자 대신이다).
+    const float scale = style_.titleColorScale;
+    const LinearColor base = content_.titleColor;
+    const LinearColor flat{base.r * scale, base.g * scale, base.b * scale, base.a};
+    const LinearColor title = disabled ? flat * style_.disabledTitleColorScale : flat;
+    const Vec4 topCorners{radius, radius, 0.0f, 0.0f};
+    if (auto painted = list.TryAddBrush(BoxGeometry(geometry, layout_.title), FillBrush(topCorners),
+                                        title, layer);
+        !painted) {
+        return painted;
+    }
+
+    // 핀 그림.
+    for (usize index = 0; index < content_.inputs.Size() && index < layout_.inputs.Size();
+         ++index) {
+        if (auto painted = PaintPin(list, layer, geometry, content_.inputs[index],
+                                    layout_.inputs[index], nodegraph::PinDirection::Input,
+                                    PinDimmed(nodegraph::PinDirection::Input, index));
+            !painted) {
+            return painted;
+        }
+    }
+
+    for (usize index = 0; index < content_.outputs.Size() && index < layout_.outputs.Size();
+         ++index) {
+        if (auto painted = PaintPin(list, layer, geometry, content_.outputs[index],
+                                    layout_.outputs[index], nodegraph::PinDirection::Output,
+                                    PinDimmed(nodegraph::PinDirection::Output, index));
+            !painted) {
+            return painted;
+        }
+    }
+
+    // 비활성 띠: 맨 아래 줄(오류 줄·고급 화살표 줄 없음)이면 본문 아래 모서리를 따라 둥글게 한다 —
+    // 띠는 좌우 여백만큼 안쪽이라 반경도 그만큼 줄인다(GD-V34).
+    if (layout_.hasBanner) {
+        const float bannerRadius = math::Max(radius - style_.bannerHorizontalPadding, 0.0f);
+        const Vec4 bannerCorners = layout_.hasError || layout_.hasAdvancedArrow
+                                       ? Vec4{}
+                                       : Vec4{0.0f, 0.0f, bannerRadius, bannerRadius};
+        if (auto painted =
+                list.TryAddBrush(BoxGeometry(geometry, layout_.banner), FillBrush(bannerCorners),
+                                 style_.disabledBannerColor, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    // 오류 줄(핀 목록 문제·오류 표지는 빨강, 경고 표지는 노랑).
+    if (layout_.hasError) {
+        const LinearColor row = IssueIsWarning() ? style_.warningRowColor : style_.errorRowColor;
+        // 맨 아래 줄이면 본문처럼 아래 모서리를 둥글게 한다(GD-V34).
+        const Vec4 corners = layout_.hasAdvancedArrow ? Vec4{} : Vec4{0.0f, 0.0f, radius, radius};
+        if (auto painted = list.TryAddBrush(BoxGeometry(geometry, layout_.error),
+                                            FillBrush(corners), row, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    // 테두리는 제목 칸·아래 줄 위에 그린다(안쪽으로 그려지는 외곽선 — GD-V31).
+    if (style_.bodyBorderWidth > 0.0f) {
+        const LinearColor border = disabled
+                                       ? WithAlpha(style_.bodyBorderColor, style_.disabledBodyAlpha)
+                                       : style_.bodyBorderColor;
+        const ui::Brush outline = ui::Brush::RoundedBox(LinearColor{0, 0, 0, 0}, allCorners, border,
+                                                        style_.bodyBorderWidth);
+        if (auto painted = list.TryAddBrush(BoxGeometry(geometry, Box2<float>({0, 0}, size)),
+                                            outline, LinearColor{1, 1, 1, 1}, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    // 고급 핀 화살표: 접혀 있으면 아래, 펼쳤으면 위를 가리킨다(UE AdvancedPinDisplay).
+    if (layout_.hasAdvancedArrow) {
+        const Vec2 center = layout_.advancedArrow.Center();
+        const float half = style_.advancedArrowGlyphSize * 0.5f;
+        const float tip = content_.showAdvanced ? -half : half;
+        const Vec2 glyph[] = {{center.x - half, center.y - tip * 0.5f},
+                              {center.x + half, center.y - tip * 0.5f},
+                              {center.x, center.y + tip * 0.5f}};
+        const LinearColor color = disabled
+                                      ? WithAlpha(style_.pinTextColor, style_.disabledPinTextAlpha)
+                                      : style_.pinTextColor;
+        if (auto painted = list.TryAddTriangles(geometry, Span<const Vec2>(glyph), color, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::editor

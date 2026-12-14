@@ -64,6 +64,21 @@ float Halton3(uint index) {
     return (float)fraction.x / (float)fraction.y;
 }
 
+// 5진 근역(UE Halton(index, 5) — 볼륨 안개 jitter z)이다. index < 5^10에서 분자·분모가 2^24 미만이라 float
+// 나눗셈 하나 오차다.
+float Halton5(uint index) {
+    uint numerator = 0u;
+    uint denominator = 1u;
+    uint remaining = index;
+    [loop] while (remaining > 0u) {
+        numerator = numerator * 5u + remaining % 5u;
+        denominator *= 5u;
+        remaining /= 5u;
+    }
+
+    return (float)numerator / (float)denominator;
+}
+
 // Laine–Karras 순열(reverse된 bit에 적용하면 Owen scramble — Burley 2020)이다.
 uint LaineKarrasPermutation(uint x, uint seed) {
     x += seed;

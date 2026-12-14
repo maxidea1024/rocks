@@ -20,7 +20,7 @@
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
 #include <Object/SoftObjectRef.h>
-#include <World/Component.h>
+#include <Gameplay/Ai/AiBlackboardBase.h>
 
 namespace rocks {
 
@@ -58,7 +58,7 @@ struct ValueContext;
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS()
-class ROCKS_AI_API BlackboardComponent : public Component {
+class ROCKS_AI_API BlackboardComponent : public AiBlackboardBase {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -78,6 +78,14 @@ public:
     bool HasValidAsset() const noexcept {
         return static_cast<bool>(layout_);
     }
+
+    // AiController 몫(6.7절): 사본이 있는지, SelfActor Object key에 actor를 넣는다(key가 없으면
+    // 무동작, 쓰기 실패는 Warning).
+    bool HasBlackboardAsset() const noexcept override {
+        return HasValidAsset();
+    }
+
+    void SetSelfActor(ObjectHandle actor) noexcept override;
 
     // 실행 사본이다(에셋 없음이면 null).
     const SharedPtr<const BlackboardLayout>& Layout() const noexcept {

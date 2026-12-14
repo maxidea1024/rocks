@@ -1,9 +1,10 @@
 # Interface 리플렉션(CU9 — SE-R5)
 
-기준일: 2026-12-02 · 개정 12 · 상태: IF2 구현
+기준일: 2026-12-12 · 개정 13 · 상태: IF2 구현
 
 이 문서는 C++ interface의 리플렉션과 클래스의 interface 구현 표(UiToolkit CU9, Sparks 연동 요구 SE-R5)를 단계로 나눠 정한다. 규격의 정본은 [UiToolkit 7.3절 (f)](UiToolkit/07-CorePrerequisites.ko.md)("interface 구현 표지", "C++ interface 상속과 조회")와 [SL 10.3절](SparksLanguage/10-EngineBinding.ko.md) CU9 항목이고, 이 문서는 그것을 코드 단위의 결정과 단계로 옮긴다. 쓰는 곳은 Sparks(엔진 interface 구현·호출 — EI2), UI(위젯 interface), 게임 코드의 `ObjectCast`다.
 
+- 개정 13(2026-12-12): native 파생 등록(`RegisterNativeClass` — `ROCKS_NATIVE_TYPE`)이 리플렉션 조상의 구현 표를 그대로 싣는다(IR-D4). 등록이 base 표를 앞부분으로 요구하므로 전에는 interface를 구현한 리플렉션 클래스의 native 파생이 TypeMismatch로 거부됐다. Object와 interface 하위 객체가 모두 조상 하위 객체 안이라 `thisOffset`이 같다(AI 런타임 7장 — AiController 파생). 시험 `InterfaceCast_NativeDerivedInheritsTable`.
 - 개정 12(2026-12-02): IF2 구현과 리뷰 반영(11절) — EditorOnly interface 노출은 클래스와 같은 RMC2607, Sparks의 NativeOnly 구현 거부는 기존 InvalidBase(S0322), ScriptType·NotScriptType을 함께 쓰면 클래스처럼 NotScriptType이 이긴다, RMC2610에 "사슬의 interface도 노출" 추가, reader가 `interfaces`의 자기 이름을 거부, Sparks interface에는 base 목록이 없어 엔진 interface 상속 경로가 없다(SL 10.3).
 - 개정 11(2026-12-02): IF2 설계 교차 검증 반영 — 노출은 클래스 B1과 같이 base interface에서 상속하고 `NotScriptType`으로 끊는다, object·asset `interfaces`는 펼친 표의 노출 interface 중 노출 `base` 사슬·함께 실린 interface 사슬로 닿지 않는 최소 집합(비노출 중간 interface·비노출 기반 클래스가 관계를 지우지 않게), `scriptImplementable` interface는 사슬의 모든 리플렉션 가상 함수가 `ScriptCallable`(RMC2610), 엔진 타입 심볼 base 목록 [0] = schema `base`·[1..] = `interfaces`, Sparks interface가 엔진 interface를 상속할 때도 `scriptImplementable: false` 조상을 거부, EI2 host의 엔진 객체 `is`·`as?`는 `TypeLease::Implements`.
 - 개정 10(2026-12-02): IF2 착수 전 코드 확인과 구현 계획(10절) — Sparks 컴파일러는 schema `kind: "interface"`·interface `base`·`functions`·Sparks class의 엔진 interface 구현 검사(`BindDeclarations.cpp` InterfaceNotImplemented)를 이미 가진다, 빠진 것은 엔진 object·asset 타입이 구현한 interface(`interfaces` key → 심볼 base, `TypeChecker::IsDerived`)와 `scriptImplementable`(Sparks 구현 거부), 메타 쪽 interface 노출(`ROCKS_INTERFACE(ScriptType)`)·schema 쓰기, 오류 코드 RMC2610.

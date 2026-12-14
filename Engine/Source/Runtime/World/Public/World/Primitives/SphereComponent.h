@@ -23,6 +23,10 @@ public:
         shapeColor_ = DefaultSphereColor;
     }
 
+    RenderVisualizerKind VisualizerKind() const noexcept override {
+        return RenderVisualizerKind::Sphere;
+    }
+
     float UnscaledSphereRadius() const noexcept {
         return sphereRadius_;
     }

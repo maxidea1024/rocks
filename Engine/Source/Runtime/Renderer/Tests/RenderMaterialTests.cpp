@@ -25,6 +25,10 @@ using namespace rocks;
 
 namespace render_material_tests_file {
 
+// 렌더러가 모르는 shading model 번호다(UE MSM_PreintegratedSkin 자리 — Renderer 14.2절, RS9d3a 뒤
+// 모든 정의 모델을 지원해 미지원 예로 비운 번호를 쓴다).
+constexpr rocks::uint32 UnsupportedShadingModelBit = 3;
+
 using render::DrawItemKey;
 using render::MeshPass;
 using render::RenderInstanceAdd;
@@ -203,7 +207,7 @@ TEST(RenderMaterial_VerdictsAndSectionStates) {
     Bench bench;
     REQUIRE(bench.ready);
     renderer_test::TestMaterialOptions hair;
-    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    hair.shadingModels = 1u << UnsupportedShadingModelBit;
     renderer_test::TestMaterialOptions collection;
     collection.usesCollection = true;
     renderer_test::TestMaterialOptions corrupt;
@@ -303,7 +307,7 @@ TEST(RenderMaterial_SkipSectionLeavesEveryPass) {
     REQUIRE(bench.ready);
     renderer_test::TestMaterial unlit(bench.allocator, {});
     renderer_test::TestMaterialOptions hair;
-    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    hair.shadingModels = 1u << UnsupportedShadingModelBit;
     renderer_test::TestMaterial lit(bench.allocator, hair);
     REQUIRE(bench.AddMaterial(Material(0), unlit));
     REQUIRE(bench.AddMaterial(Material(1), lit));
@@ -742,7 +746,7 @@ TEST(RenderMaterial_EngineDefaultSubstitutes) {
     Bench bench;
     REQUIRE(bench.ready);
     renderer_test::TestMaterialOptions hair;
-    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    hair.shadingModels = 1u << UnsupportedShadingModelBit;
     renderer_test::TestMaterial unsupported(bench.allocator, hair);
     renderer_test::TestMaterial fallback(bench.allocator, {});
     renderer_test::TestMaterial other(bench.allocator, {});
@@ -914,6 +918,40 @@ TEST(RenderMaterial_BasePassBatchesSplitByDecalReceive) {
     base = bench.Batches(MeshPass::BasePass);
     REQUIRE(base.Size() == 2);
     CHECK(base[0].count == 2 && base[1].count == 2 && count(base, true) == 2);
+}
+
+// 시험: contact shadow 시전(34.2절 RS10e1 — RenderInstanceCastShadow ∧
+// RenderInstanceNoContactShadow 아님)도 base pass 묶음만 나눈다. 그림자를 드리우지 않는 인스턴스는
+// 시전하지 않는다.
+TEST(RenderMaterial_BasePassBatchesSplitByContactShadowCast) {
+    Bench bench;
+    renderer_test::TestMaterial unlit(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), unlit));
+    const RenderMaterialId both[] = {Material(0), Material(0)};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(both)},
+                                {Instance(1), InstanceWith(both)},
+                                {Instance(2), InstanceWith(both)}};
+    adds[0].desc.flags |= render::RenderInstanceCastShadow;
+    adds[1].desc.flags |= render::RenderInstanceCastShadow | render::RenderInstanceNoContactShadow;
+    adds[2].desc.flags &= ~static_cast<uint32>(render::RenderInstanceCastShadow);
+    REQUIRE(bench.Add(adds));
+
+    // section마다 시전 묶음(인스턴스 0 하나)과 시전하지 않는 묶음(인스턴스 1·2)이다.
+    Array<render::InstanceBatch> base = bench.Batches(MeshPass::BasePass);
+    REQUIRE(!base.IsEmpty());
+    uint32 casting = 0;
+    uint32 other = 0;
+    for (const render::InstanceBatch& batch : base) {
+        casting += batch.castContactShadow ? 1u : 0u;
+        other += batch.castContactShadow ? 0u : 1u;
+        CHECK(batch.count == (batch.castContactShadow ? 1u : 2u));
+    }
+
+    CHECK(casting > 0 && casting == other);
+    // 위치 depth는 나누지 않고 시전 표지가 없다.
+    for (const render::InstanceBatch& batch : bench.Batches(MeshPass::PositionDepth)) {
+        CHECK(batch.count == 3 && !batch.castContactShadow);
+    }
 }
 
 } // namespace render_material_tests_file

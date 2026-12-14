@@ -441,6 +441,12 @@ protected:
         hiddenInGame_ = hidden;
     }
 
+    // 생성자에서 absoluteScale 기본값을 정한다(hook·전파 없이 — UE 생성자의 SetUsingAbsoluteScale,
+    // Billboard 기본값).
+    void InitializeAbsoluteScale(bool absolute) noexcept {
+        absoluteScale_ = absolute;
+    }
+
     // 캐시한 bounds를 버린다(다음 Bounds()가 CalcBounds를 다시 부른다 — UE UpdateBounds). 기하
     // 데이터(Shape 크기 등)가 바뀐 setter가 부른다.
     void InvalidateBounds() noexcept {

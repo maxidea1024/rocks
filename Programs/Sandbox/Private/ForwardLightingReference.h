@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
@@ -83,9 +84,79 @@ struct ReferenceLightShadow {
 // 표면 밖 조명 입력이다: GBuffer AO(Subsurface back scatter — UE GBufferAO)와 Subsurface 투과 기준
 // 거리(m — view subsurfaceTransmittanceDistance, UE
 // r.SSS.SubSurfaceColorAsTansmittanceAtDistance)다.
+// rect light source texture atlas의 CPU 짝이다(Docs/Design/Renderer 32.14.5절 RS9e2c — 셰이더
+// RectLight.rsh SampleRectLightAtlas가 읽는 값). texels는 mip 0부터 이어 붙인 선형 RGB(행 우선, mip
+// m의 한 변은 resolution >> m)이고, uvOffset·uvScale·maxMip은 광원 데이터 칸 8·5.w(렌더러
+// RectLightAtlasSlotUvOf 값)다.
+struct ReferenceRectAtlas {
+    explicit ReferenceRectAtlas(rocks::Allocator& allocator) noexcept : texels(allocator) {
+    }
+
+    rocks::uint32 resolution = 0;
+    rocks::uint32 mipCount = 0;
+    rocks::Array<rocks::Vec3d> texels;
+    double uvOffset[2] = {};
+    double uvScale[2] = {};
+    double maxMip = 0.0;
+};
+
+// source texture 하나(선형 RGB width × height, mip 하나)로 렌더러와 같은 atlas를 만든다: 배치는
+// 렌더러 BuildRectLightAtlasLayout, mip 0은 채움 PS(슬롯 texel 중심 UV × 배율 + offset을 bilinear
+// clamp로 표본, 음수 0), 위 mip은 필터 PS(슬롯 안 2×2 평균)다. RG11B10 양자화는 두지 않는다(0·1
+// 값은 그대로 저장된다). mip bias가 0이 아니거나(원천 mip 하나라 GPU와 달라진다) 메모리가 없으면
+// false다.
+bool BuildReferenceRectAtlas(rocks::Span<const rocks::Vec3d> source, rocks::uint32 width,
+                             rocks::uint32 height, const float scaleOffset[4],
+                             ReferenceRectAtlas& out) noexcept;
+
+// IES light profile의 CPU 짝이다(Docs/Design/Renderer 32.14.6절 RS9e3 — 셰이더 IesProfile.rsh
+// ComputeLightProfileMultiplier가 읽는 atlas slice). values는 쿠킹 R16F texel(half → float, 행 우선
+// — 행 = 수평각, 열 = 수직각)이고 texture는 광원 iesTexture와 맞춰 찾는 handle이다. atlas 한 변이
+// 원 크기와 같으면 atlas 채우기(texel 중심 bilinear)가 원 texel 그대로라 이 값을 bilinear clamp로
+// 표본한다.
+struct ReferenceLightProfile {
+    explicit ReferenceLightProfile(rocks::Allocator& allocator) noexcept : values(allocator) {
+    }
+
+    rocks::render::RenderTextureRef texture;
+    rocks::uint32 width = 0;
+    rocks::uint32 height = 0;
+    rocks::Array<float> values;
+};
+
+// 광원 함수 slot의 CPU 짝이다(Docs/Design/Renderer 32.14.7절 RS9e4 — 셰이더 LightFunction.rsh가
+// 읽는 atlas slot). values는 slot texel(LightFunctionAtlasSlotResolution² — 행 우선, 저장 값 = R8
+// 양자화한 √회색값)이고 material은 광원 lightFunctionMaterial과 맞춰 찾는 id다.
+struct ReferenceLightFunction {
+    explicit ReferenceLightFunction(rocks::Allocator& allocator) noexcept : values(allocator) {
+    }
+
+    rocks::render::RenderMaterialId material;
+    rocks::Array<float> values;
+};
+
+// 광원 함수 머티리얼의 emissive다(인자는 slot texel의 광원 벡터 — UE LightFunctionAtlasRender 구면
+// 좌표 벡터).
+using ReferenceLightFunctionEmissive = rocks::Vec3d (*)(const rocks::Vec3d& lightVector);
+
+// UE LightFunctionAtlasRender 식으로 slot texel을 만든다: texel (i, j)의 UV = (i, j) ÷ (한 변 − 1),
+// 광원 벡터 = 구면 좌표(θ = 2πU − π, φ = πV), 값 = round(saturate(√max(채널 평균, 0)) × 255) ÷ 255.
+// 메모리가 없으면 false다.
+bool BuildReferenceLightFunctionSlot(ReferenceLightFunctionEmissive emissive,
+                                     ReferenceLightFunction& out) noexcept;
+
 struct ReferenceLightingInputs {
     double gbufferAmbientOcclusion = 1.0;
     double subsurfaceTransmittanceDistance = 0.15;
+    // source texture가 있는 rect 광원(rectSourceTexture가 null이 아님)이 읽는 atlas다(null이면
+    // texture 없음 — GLES 형식과 같다, 32.14.5절).
+    const ReferenceRectAtlas* rectAtlas = nullptr;
+    // local 광원의 iesTexture가 가리키는 profile들이다(32.14.6절 — 없는 handle이면 IES 없음).
+    rocks::Span<const ReferenceLightProfile> lightProfiles{};
+    // 광원 lightFunctionMaterial이 가리키는 slot들(32.14.7절 — 없는 id면 광원 함수 없음)과 fade가
+    // 재는 카메라 world 위치다.
+    rocks::Span<const ReferenceLightFunction> lightFunctions{};
+    rocks::Vec3d cameraLocation;
 };
 
 // shading model 범위 규칙을 적용한 표면이다(셰이더 SurfaceShading.rsh ApplyShadingModelSurfaceRules
@@ -137,8 +208,9 @@ double ReferenceLuminance(const rocks::Vec3d& linearRgb) noexcept;
 rocks::Vec2d ReferenceOctahedralCode(const rocks::Vec3d& unit) noexcept;
 rocks::Vec3d ReferenceOctahedralDecode(const rocks::Vec2d& code) noexcept;
 
-// Hair BSDF(32.11절 RS9c — 셰이더 Shading/HairShading.rsh HairShading)다. N은 hair tangent, shadow는 SSS
-// 그림자, backlit은 입력 Backlit, area는 lobe 폭 더함이다. 표면은 표면 규칙을 거친 값이다.
+// Hair BSDF(32.11절 RS9c — 셰이더 Shading/HairShading.rsh HairShading)다. N은 hair tangent,
+// shadow는 SSS 그림자, backlit은 입력 Backlit, area는 lobe 폭 더함이다. 표면은 표면 규칙을 거친
+// 값이다.
 rocks::Vec3d ReferenceHairShading(const ReferenceSurface& surface, const rocks::Vec3d& L,
                                   const rocks::Vec3d& V, const rocks::Vec3d& N, double shadow,
                                   double backlit, double area) noexcept;

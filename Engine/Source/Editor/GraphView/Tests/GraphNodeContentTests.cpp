@@ -1,0 +1,550 @@
+#include "../../../Runtime/NodeGraph/Tests/NodeGraphMutatorTestSupport.h"
+
+#include <Core/Math/MathUtility.h>
+#include <GraphView/GraphDomainVisuals.h>
+#include <GraphView/GraphNodeContentBuilder.h>
+#include <GraphView/GraphNodeLayout.h>
+#include <GraphView/GraphVisualRegistry.h>
+#include <Localization/Text.h>
+#include <NodeGraph/GraphReadView.h>
+#include <TestSupport/Test.h>
+
+// 노드 기본 시각의 순수 계산 시험이다(Docs/Design/NodeGraph 11.4절 NG5b): 배치식(줄 높이·폭·끝점·
+// 띠·오류·화살표·편집기·거부), 시각 등록표 조회 순서, 노드 내용(보일 핀·표시 방식·고급 핀·고아·
+// 자리 노드·핀 목록 실패·비활성·진단 표지).
+
+using namespace rocks;
+
+namespace graph_node_content_tests_file {
+
+using namespace rocks::nodegraph;
+using namespace rocks::nodegraph_test;
+using editor::BuildGraphNodeContent;
+using editor::ComputeGraphNodeLayout;
+using editor::GraphDomainVisuals;
+using editor::GraphNodeContent;
+using editor::GraphNodeContentInput;
+using editor::GraphNodeIssue;
+using editor::GraphNodeLayout;
+using editor::GraphNodeLayoutInput;
+using editor::GraphNodePinContent;
+using editor::GraphNodeStyle;
+using editor::GraphPinRowInput;
+using editor::GraphPinVisibility;
+using editor::GraphVisualRegistry;
+
+namespace {
+
+constexpr float Tolerance = 1e-3f;
+constexpr LinearColor FloatColor{0.357667f, 1.0f, 0.06f, 1.0f};
+constexpr LinearColor VectorColor{1.0f, 0.591255f, 0.016512f, 1.0f};
+
+bool Near(float a, float b) noexcept {
+    return math::Abs(a - b) <= Tolerance;
+}
+
+bool Near(Vec2 a, Vec2 b) noexcept {
+    return Near(a.x, b.x) && Near(a.y, b.y);
+}
+
+bool SameColor(LinearColor a, LinearColor b) noexcept {
+    return Near(a.r, b.r) && Near(a.g, b.g) && Near(a.b, b.b) && Near(a.a, b.a);
+}
+
+bool BoxIs(const Box2<float>& box, Vec2 min, Vec2 max) noexcept {
+    return Near(box.min, min) && Near(box.max, max);
+}
+
+bool TextIs(const Text& text, StringView expected) noexcept {
+    TextPersistentView view;
+    return text.TryGetPersistentForm(view) && view.source == expected;
+}
+
+// 시험 도메인 색 표다(Float·Vector 두 타입).
+struct VisualBench {
+    explicit VisualBench(TestEnv& env) noexcept : visuals(env.allocator) {
+        GraphDomainVisuals domain;
+        domain.domain = env.domain;
+        domain.pinTypeColors = Span<const LinearColor>(colors);
+        ok = static_cast<bool>(visuals.RegisterDomain(domain));
+    }
+
+    LinearColor colors[2] = {FloatColor, VectorColor};
+    GraphVisualRegistry visuals;
+    bool ok = false;
+};
+
+// 노드 하나의 내용을 만든다(간선은 그래프에서 모은다).
+struct ContentBench {
+    ContentBench(TestEnv& env, const GraphDocument& document, const GraphDocumentLayout* layout,
+                 const GraphVisualRegistry& visuals) noexcept
+        : env_(env), document_(document), layout_(layout), visuals_(visuals),
+          edgesIn_(env.allocator), edgesOut_(env.allocator) {
+    }
+
+    Result<void> Build(Guid graphId, Guid nodeId, GraphPinVisibility visibility,
+                       GraphNodeContent& out,
+                       GraphDiagnosticSeverity severity = GraphDiagnosticSeverity::Info,
+                       StringView message = {}) noexcept {
+        const Graph* graph = nullptr;
+        for (const Graph& candidate : document_.graphs) {
+            if (candidate.id == graphId) {
+                graph = &candidate;
+            }
+        }
+
+        if (graph == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        const GraphNode* node = nullptr;
+        for (const GraphNode& candidate : graph->nodes) {
+            if (candidate.id == nodeId) {
+                node = &candidate;
+            }
+        }
+
+        if (node == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        edgesIn_.Clear();
+        edgesOut_.Clear();
+        for (const GraphEdge& edge : graph->edges) {
+            if (edge.toNode == nodeId && !edgesIn_.TryPushBack(edge)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            if (edge.fromNode == nodeId && !edgesOut_.TryPushBack(edge)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        const NodeLayout* nodeLayout = nullptr;
+        if (layout_ != nullptr) {
+            for (const GraphLayout& entry : layout_->graphs) {
+                for (const NodeLayout& candidate : entry.nodes) {
+                    if (entry.graph == graphId && candidate.node == nodeId) {
+                        nodeLayout = &candidate;
+                    }
+                }
+            }
+        }
+
+        const GraphReadView view(document_, env_.registry);
+        const GraphNodeContentInput input{view,     *graph,     *node,           nodeLayout,
+                                          visuals_, visibility, edgesIn_.View(), edgesOut_.View(),
+                                          severity, message};
+        return BuildGraphNodeContent(env_.allocator, input, out);
+    }
+
+    TestEnv& env_;
+    const GraphDocument& document_;
+    const GraphDocumentLayout* layout_;
+    const GraphVisualRegistry& visuals_;
+    Array<GraphEdge> edgesIn_;
+    Array<GraphEdge> edgesOut_;
+};
+
+bool PinIs(const GraphNodePinContent& pin, Name key, bool connected, bool orphan) noexcept {
+    return pin.key == key && pin.connected == connected && pin.orphan == orphan;
+}
+
+} // namespace
+
+// 배치식: 제목 50 × 12, 입력 데이터 핀(이름 20 × 10), 출력 흐름 핀(이름 없음). 핀 줄 높이 = slot
+// 4 + 안쪽 4 + 내용 + 안쪽 4 + slot 4, 끝점은 입력 x = 14·출력 x = 폭 − 14이고 줄 위젯 세로
+// 중앙이다.
+TEST(GraphView_NodeLayoutRows) {
+    const GraphNodeStyle style;
+    SystemAllocator allocator;
+    const GraphPinRowInput inputs[] = {{{20, 10}, {}, PinKind::Data}};
+    const GraphPinRowInput outputs[] = {{{}, {}, PinKind::Flow}};
+    GraphNodeLayoutInput input;
+    input.titleSize = {50, 12};
+    input.inputs = inputs;
+    input.outputs = outputs;
+    GraphNodeLayout layout(allocator);
+    REQUIRE(ComputeGraphNodeLayout(style, input, layout));
+
+    // 폭 = max(제목 10 + 50 + 30, 입력 열 10 + 8 + 15 + 5 + 20 + 10 + 출력 열 10 + 8 + 12 + 5 +
+    // 10).
+    CHECK(Near(layout.size, {113, 58}));
+    CHECK(BoxIs(layout.title, {0, 0}, {113, 20}));
+    CHECK(BoxIs(layout.titleText, {10, 5}, {60, 17}));
+    REQUIRE(layout.inputs.Size() == 1);
+    REQUIRE(layout.outputs.Size() == 1);
+    CHECK(BoxIs(layout.inputs[0].slot, {0, 23}, {68, 50}));
+    CHECK(BoxIs(layout.inputs[0].widget, {10, 27}, {58, 46}));
+    CHECK(BoxIs(layout.inputs[0].icon, {14, 31}, {29, 42}));
+    CHECK(BoxIs(layout.inputs[0].label, {34, 31.5f}, {54, 41.5f}));
+    CHECK(Near(layout.inputs[0].endpoint, {14, 36.5f}));
+    CHECK(BoxIs(layout.outputs[0].widget, {78, 27}, {103, 51}));
+    CHECK(BoxIs(layout.outputs[0].icon, {87, 31}, {99, 47}));
+    CHECK(Near(layout.outputs[0].endpoint, {113 - 14, 39}));
+    CHECK(!layout.hasBanner && !layout.hasError && !layout.hasAdvancedArrow);
+
+    // 띠·오류·화살표 줄이 핀 영역 아래에 차례로 붙는다.
+    input.bannerSize = {30, 10};
+    input.errorSize = {40, 14};
+    input.advancedArrow = true;
+    REQUIRE(ComputeGraphNodeLayout(style, input, layout));
+    CHECK(layout.hasBanner && layout.hasError && layout.hasAdvancedArrow);
+    CHECK(BoxIs(layout.banner, {2, 58}, {111, 68}));
+    CHECK(BoxIs(layout.error, {0, 68}, {113, 82}));
+    CHECK(BoxIs(layout.advancedArrow, {3, 82}, {110, 98}));
+    CHECK(Near(layout.size, {113, 101}));
+
+    // 기본값 편집기는 이름 뒤 간격 다음이고 줄 높이·열 폭을 키운다.
+    const GraphPinRowInput edited[] = {{{20, 10}, {30, 20}, PinKind::Data}};
+    input = {};
+    input.inputs = edited;
+    REQUIRE(ComputeGraphNodeLayout(style, input, layout));
+    CHECK(BoxIs(layout.inputs[0].slot, {0, 11}, {103, 47}));
+    CHECK(BoxIs(layout.inputs[0].editor, {59, 19}, {89, 39}));
+
+    // 음수 크기와 핀 줄 상한.
+    const GraphPinRowInput negative[] = {{{-1, 10}, {}, PinKind::Data}};
+    input.inputs = negative;
+    auto rejected = ComputeGraphNodeLayout(style, input, layout);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    Array<GraphPinRowInput> many(allocator);
+    REQUIRE(many.TryResize(MaxPinsPerNode + 1));
+    input.inputs = many.View();
+    auto capped = ComputeGraphNodeLayout(style, input, layout);
+    CHECK(!capped && capped.Error() == ErrorCode::CapacityExceeded);
+}
+
+// 시각 등록표: 노드 종류 → 도메인 → 공통 기본 순서, 흐름·wildcard·표 밖 타입, 거부.
+TEST(GraphView_VisualRegistryLookup) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    VisualBench bench(env);
+    REQUIRE(bench.ok);
+    GraphVisualRegistry& visuals = bench.visuals;
+
+    CHECK(SameColor(visuals.PinColor(env.domain, PinKind::Data, TestFloatType), FloatColor));
+    CHECK(SameColor(visuals.PinColor(env.domain, PinKind::Data, TestVectorType), VectorColor));
+    CHECK(SameColor(visuals.PinColor(env.domain, PinKind::Data, TestFlowType),
+                    editor::GraphDefaultPinColor));
+    CHECK(SameColor(visuals.PinColor(env.domain, PinKind::Flow, TestFlowType),
+                    editor::GraphFlowPinColor));
+    CHECK(SameColor(visuals.PinColor(env.domain, PinKind::Data, UnresolvedPinType),
+                    editor::GraphWildcardPinColor));
+
+    // 제목색: 종류별 → 도메인 기본 → 공통 기본(미등록 도메인).
+    const LinearColor addColor{0.2f, 0.6f, 0.2f, 1.0f};
+    REQUIRE(visuals.SetNodeTitleColor(env.domain, env.typeAdd, addColor));
+    CHECK(SameColor(visuals.NodeTitleColor(env.domain, env.typeAdd), addColor));
+    CHECK(SameColor(visuals.NodeTitleColor(env.domain, env.typeSequence),
+                    editor::GraphDefaultNodeTitleColor));
+    const Name other = env.Intern("Other");
+    CHECK(
+        SameColor(visuals.NodeTitleColor(other, env.typeAdd), editor::GraphDefaultNodeTitleColor));
+    CHECK(SameColor(visuals.PinColor(other, PinKind::Data, TestFloatType),
+                    editor::GraphDefaultPinColor));
+
+    // 거부: 같은 도메인, 빈 도메인, 범위 밖 비율, 미등록 도메인 제목색, 빈 종류.
+    GraphDomainVisuals again;
+    again.domain = env.domain;
+    auto duplicate = visuals.RegisterDomain(again);
+    CHECK(!duplicate && duplicate.Error() == ErrorCode::AlreadyExists);
+    auto empty = visuals.RegisterDomain(GraphDomainVisuals{});
+    CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
+    GraphDomainVisuals fraction;
+    fraction.domain = other;
+    fraction.hoverDeemphasisDarkFraction = 1.5f;
+    auto outside = visuals.RegisterDomain(fraction);
+    CHECK(!outside && outside.Error() == ErrorCode::InvalidArgument);
+    auto unknown = visuals.SetNodeTitleColor(other, env.typeAdd, addColor);
+    CHECK(!unknown && unknown.Error() == ErrorCode::NotFound);
+    auto blank = visuals.SetNodeTitleColor(env.domain, Name(), addColor);
+    CHECK(!blank && blank.Error() == ErrorCode::InvalidArgument);
+    CHECK(visuals.DomainCount() == 1);
+}
+
+// 보일 핀: Add는 연결된 A·B, 끝에 빨간 고아 Gone, 연결된 출력 Result다. 비활성 Toggle, 흐름
+// 핀(Sequence), 자리 노드(Unknown — 간선 끝 Other, 빨강 제목·오류), 진단 표지.
+TEST(GraphView_NodeContentPins) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    Sample sample(env);
+    REQUIRE(sample.ok);
+    VisualBench visuals(env);
+    REQUIRE(visuals.ok);
+    ContentBench bench(env, sample.document, &sample.layout, visuals.visuals);
+
+    GraphNodeContent add(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleAdd, GraphPinVisibility::All, add));
+    CHECK(add.issue == GraphNodeIssue::None);
+    CHECK(TextIs(add.title, "Add"));
+    CHECK(SameColor(add.titleColor, editor::GraphDefaultNodeTitleColor));
+    REQUIRE(add.inputs.Size() == 3);
+    CHECK(PinIs(add.inputs[0], env.pinA, true, false));
+    CHECK(PinIs(add.inputs[1], env.pinB, true, false));
+    CHECK(PinIs(add.inputs[2], env.pinGone, false, true));
+    CHECK(SameColor(add.inputs[0].color, FloatColor));
+    CHECK(SameColor(add.inputs[2].color, editor::GraphErrorColor));
+    CHECK(TextIs(add.inputs[2].name, "Gone"));
+    REQUIRE(add.outputs.Size() == 1);
+    CHECK(PinIs(add.outputs[0], env.pinResult, true, false));
+    CHECK(!add.disabled && !add.marked && !add.advancedArrow);
+
+    GraphNodeContent toggle(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleToggle, GraphPinVisibility::All, toggle));
+    CHECK(toggle.disabled);
+    // 제목 표시 이름이 없으면 종류 Name 원문이다.
+    CHECK(TextIs(toggle.title, "Test.Toggle"));
+
+    GraphNodeContent sequence(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleSequence, GraphPinVisibility::All, sequence));
+    REQUIRE(sequence.inputs.Size() == 1);
+    REQUIRE(sequence.outputs.Size() == 1);
+    CHECK(sequence.inputs[0].kind == PinKind::Flow);
+    CHECK(SameColor(sequence.inputs[0].color, editor::GraphFlowPinColor));
+    CHECK(PinIs(sequence.outputs[0], env.pinThen, true, false));
+
+    GraphNodeContent unknown(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleUnknown, GraphPinVisibility::All, unknown));
+    CHECK(unknown.issue == GraphNodeIssue::UnknownType);
+    CHECK(SameColor(unknown.titleColor, editor::GraphErrorColor));
+    CHECK(TextIs(unknown.typeText, "Test.Missing"));
+    CHECK(unknown.inputs.IsEmpty());
+    REQUIRE(unknown.outputs.Size() == 1);
+    CHECK(PinIs(unknown.outputs[0], env.pinOther, true, false));
+    CHECK(SameColor(unknown.outputs[0].color, editor::GraphDefaultPinColor));
+
+    // 진단 표지는 Info가 아니면 붙고 문구를 쥔다.
+    GraphNodeContent marked(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleAdd, GraphPinVisibility::All, marked,
+                        GraphDiagnosticSeverity::Warning, "Check this"));
+    CHECK(marked.marked && marked.markSeverity == GraphDiagnosticSeverity::Warning);
+    CHECK(TextIs(marked.markMessage, "Check this"));
+    GraphNodeContent info(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleAdd, GraphPinVisibility::All, info,
+                        GraphDiagnosticSeverity::Info, "Note"));
+    CHECK(!info.marked);
+}
+
+// 표시 방식: Defaults(Add 종류 — A 기본값만, B 연결, Result 연결 없음). 연결 없는 핀 숨김은 A·
+// Result를 숨기고, 기본값 없는 핀 숨김은 A(입력 데이터)를 남긴다. 흐름 핀은 늘 보인다.
+TEST(GraphView_NodeContentVisibility) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    Sample sample(env);
+    REQUIRE(sample.ok);
+    VisualBench visuals(env);
+    REQUIRE(visuals.ok);
+    ContentBench bench(env, sample.document, &sample.layout, visuals.visuals);
+
+    GraphNodeContent all(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleDefaults, GraphPinVisibility::All, all));
+    CHECK(all.inputs.Size() == 2 && all.outputs.Size() == 1);
+
+    GraphNodeContent connected(env.allocator);
+    REQUIRE(
+        bench.Build(SampleMain, SampleDefaults, GraphPinVisibility::HideNoConnection, connected));
+    REQUIRE(connected.inputs.Size() == 1);
+    CHECK(PinIs(connected.inputs[0], env.pinB, true, false));
+    CHECK(connected.outputs.IsEmpty());
+
+    GraphNodeContent defaults(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleDefaults, GraphPinVisibility::HideNoConnectionNoDefault,
+                        defaults));
+    REQUIRE(defaults.inputs.Size() == 2);
+    CHECK(PinIs(defaults.inputs[0], env.pinA, false, false));
+    CHECK(defaults.outputs.IsEmpty());
+
+    // StepB의 출력 Then은 연결이 없어도 흐름 핀이라 보인다.
+    GraphNodeContent flow(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleStepB, GraphPinVisibility::HideNoConnection, flow));
+    CHECK(flow.inputs.Size() == 1 && flow.outputs.Size() == 1);
+    CHECK(!flow.outputs[0].connected);
+}
+
+// 고급 핀: 연결 없는 고급 핀은 펼침 전에는 숨고 화살표 줄이 생긴다(방식 "모두"에서만). 펼치거나
+// 연결되면 보인다. Hidden 정책 입력은 셋째 방식에서 기본값이 없는 핀이다.
+TEST(GraphView_NodeContentAdvanced) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    const Name type = env.Intern("Test.Advanced");
+    const Name extra = env.Intern("Extra");
+    PinDescriptor advanced = InputPin(extra, TestFloatType, "Extra");
+    advanced.advanced = true;
+    const PinDescriptor pins[] = {InputPin(env.pinA, TestFloatType, "A"), advanced,
+                                  OutputPin(env.pinResult, TestFloatType, "Result")};
+    NodeTypeDescriptor descriptor;
+    descriptor.type = type;
+    descriptor.staticPins = pins;
+    REQUIRE(env.Register(descriptor));
+
+    GraphDocument document(env.allocator);
+    document.domain = env.domain;
+    document.mainGraph = SampleMain;
+    Graph main(env.allocator);
+    main.id = SampleMain;
+    main.role = GraphRole::Main;
+    REQUIRE(main.nodes.TryPushBack(MakeNode(env, Id(70), type)));
+    REQUIRE(main.nodes.TryPushBack(MakeParam(env, Id(71), 1)));
+    REQUIRE(document.graphs.TryPushBack(Move(main)));
+    GraphDocumentLayout layout(env.allocator);
+    GraphLayout entry(env.allocator);
+    entry.graph = SampleMain;
+    REQUIRE(entry.nodes.TryPushBack(MakeLayout(env, Id(70), 0, 0)));
+    REQUIRE(layout.graphs.TryPushBack(Move(entry)));
+    VisualBench visuals(env);
+    REQUIRE(visuals.ok);
+    ContentBench bench(env, document, &layout, visuals.visuals);
+
+    GraphNodeContent folded(env.allocator);
+    REQUIRE(bench.Build(SampleMain, Id(70), GraphPinVisibility::All, folded));
+    CHECK(folded.inputs.Size() == 1);
+    CHECK(folded.advancedArrow && !folded.showAdvanced);
+    GraphNodeContent hidden(env.allocator);
+    REQUIRE(bench.Build(SampleMain, Id(70), GraphPinVisibility::HideNoConnection, hidden));
+    CHECK(!hidden.advancedArrow);
+
+    layout.graphs[0].nodes[0].showAdvanced = true;
+    GraphNodeContent shown(env.allocator);
+    REQUIRE(bench.Build(SampleMain, Id(70), GraphPinVisibility::All, shown));
+    CHECK(shown.inputs.Size() == 2 && shown.advancedArrow && shown.showAdvanced);
+
+    layout.graphs[0].nodes[0].showAdvanced = false;
+    REQUIRE(document.graphs[0].edges.TryPushBack(MakeEdge(Id(71), env.pinValue, Id(70), extra)));
+    GraphNodeContent linked(env.allocator);
+    REQUIRE(bench.Build(SampleMain, Id(70), GraphPinVisibility::All, linked));
+    REQUIRE(linked.inputs.Size() == 2);
+    CHECK(PinIs(linked.inputs[1], extra, true, false));
+}
+
+// 핀 목록 실패: 동적 핀 함수가 실패하는 Dynamic 노드는 PinsFailed와 원인, 빨강 제목이고 핀 줄은
+// 간선 끝(Item_1)에서 만든다. 말풍선은 배치에서 온다.
+TEST(GraphView_NodeContentPinsFailed) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    Sample sample(env);
+    REQUIRE(sample.ok);
+    GraphNode& dynamic = sample.Node(SampleDynamic);
+    REQUIRE(FillRecord(dynamic.properties.bytes, TestDynamicStruct, TestDynamicFailVersion, 0));
+    for (GraphLayout& entry : sample.layout.graphs) {
+        for (NodeLayout& node : entry.nodes) {
+            if (node.node == SampleDynamic) {
+                REQUIRE(node.bubble.TryAssign("Hello"));
+                node.bubbleVisible = true;
+            }
+        }
+    }
+
+    VisualBench visuals(env);
+    REQUIRE(visuals.ok);
+    ContentBench bench(env, sample.document, &sample.layout, visuals.visuals);
+    GraphNodeContent failed(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleDynamic, GraphPinVisibility::All, failed));
+    CHECK(failed.issue == GraphNodeIssue::PinsFailed);
+    CHECK(failed.pinsError == ErrorCode::Unsupported);
+    CHECK(SameColor(failed.titleColor, editor::GraphErrorColor));
+    REQUIRE(failed.inputs.Size() == 1);
+    CHECK(PinIs(failed.inputs[0], env.pinItem1, true, false));
+    CHECK(failed.bubbleVisible && TextIs(failed.bubble, "Hello"));
+}
+
+// 값 정책 Hidden인 입력 핀은 기본값을 두지 않으므로 연결이 없으면 "기본값 없는 핀 숨김"에서 숨는다.
+TEST(GraphView_NodeContentHiddenPolicy) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    Sample sample(env);
+    REQUIRE(sample.ok);
+    GraphNode& dynamic = sample.Node(SampleDynamic);
+    REQUIRE(FillRecord(dynamic.properties.bytes, TestDynamicStruct, TestDynamicHiddenVersion, 0));
+    Array<GraphEdge>& edges = sample.Main().edges;
+    for (usize index = 0; index < edges.Size(); ++index) {
+        if (edges[index].toNode == SampleDynamic) {
+            REQUIRE(edges.TryRemoveAt(index));
+            break;
+        }
+    }
+
+    VisualBench visuals(env);
+    REQUIRE(visuals.ok);
+    ContentBench bench(env, sample.document, &sample.layout, visuals.visuals);
+
+    GraphNodeContent all(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleDynamic, GraphPinVisibility::All, all));
+    CHECK(all.inputs.Size() == 2);
+
+    GraphNodeContent defaults(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleDynamic, GraphPinVisibility::HideNoConnectionNoDefault,
+                        defaults));
+    REQUIRE(defaults.inputs.Size() == 1);
+    CHECK(PinIs(defaults.inputs[0], env.pinItem0, false, false));
+}
+
+// 고아 핀은 서술 핀 뒤에 키 순으로 붙고, 같은 키라도 방향이 다르면 고아다(Add 출력 A).
+TEST(GraphView_NodeContentOrphanOrder) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    Sample sample(env);
+    REQUIRE(sample.ok);
+    GraphNode& add = sample.Node(SampleAdd);
+    RetainedPin alpha(env.allocator);
+    alpha.key = env.Intern("Alpha");
+    alpha.direction = PinDirection::Input;
+    alpha.lastType = TestFloatType;
+    RetainedPin output(env.allocator);
+    output.key = env.pinA;
+    output.direction = PinDirection::Output;
+    output.lastType = TestFloatType;
+    REQUIRE(add.retainedPins.TryPushBack(Move(alpha)));
+    REQUIRE(add.retainedPins.TryPushBack(Move(output)));
+    VisualBench visuals(env);
+    REQUIRE(visuals.ok);
+    ContentBench bench(env, sample.document, &sample.layout, visuals.visuals);
+
+    GraphNodeContent content(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleAdd, GraphPinVisibility::All, content));
+    REQUIRE(content.inputs.Size() == 4);
+    CHECK(PinIs(content.inputs[0], env.pinA, true, false));
+    CHECK(PinIs(content.inputs[1], env.pinB, true, false));
+    CHECK(TextIs(content.inputs[2].name, "Alpha"));
+    CHECK(content.inputs[2].orphan);
+    CHECK(PinIs(content.inputs[3], env.pinGone, false, true));
+    REQUIRE(content.outputs.Size() == 2);
+    CHECK(PinIs(content.outputs[0], env.pinResult, true, false));
+    CHECK(PinIs(content.outputs[1], env.pinA, false, true));
+}
+
+// 자리 노드 핀은 보유 핀과 간선 끝을 합쳐 키 순이다(같은 키는 한 줄, 연결은 간선이 있으면 참).
+TEST(GraphView_NodeContentPlaceholderPins) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    Sample sample(env);
+    REQUIRE(sample.ok);
+    GraphNode& unknown = sample.Node(SampleUnknown);
+    RetainedPin zeta(env.allocator);
+    zeta.key = env.Intern("Zeta");
+    zeta.direction = PinDirection::Input;
+    zeta.lastType = TestFloatType;
+    RetainedPin other(env.allocator);
+    other.key = env.pinOther;
+    other.direction = PinDirection::Output;
+    other.lastType = TestFloatType;
+    REQUIRE(unknown.retainedPins.TryPushBack(Move(zeta)));
+    REQUIRE(unknown.retainedPins.TryPushBack(Move(other)));
+    const Name beta = env.Intern("Beta");
+    REQUIRE(
+        sample.Main().edges.TryPushBack(MakeEdge(SampleParamB, env.pinValue, SampleUnknown, beta)));
+    VisualBench visuals(env);
+    REQUIRE(visuals.ok);
+    ContentBench bench(env, sample.document, &sample.layout, visuals.visuals);
+
+    GraphNodeContent content(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleUnknown, GraphPinVisibility::All, content));
+    CHECK(content.issue == GraphNodeIssue::UnknownType);
+    REQUIRE(content.inputs.Size() == 2);
+    CHECK(PinIs(content.inputs[0], beta, true, false));
+    CHECK(PinIs(content.inputs[1], env.Intern("Zeta"), false, false));
+    REQUIRE(content.outputs.Size() == 1);
+    CHECK(PinIs(content.outputs[0], env.pinOther, true, false));
+}
+
+} // namespace graph_node_content_tests_file

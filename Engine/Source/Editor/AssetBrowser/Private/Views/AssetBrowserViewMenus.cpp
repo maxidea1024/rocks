@@ -31,14 +31,11 @@ constexpr TextLiteral DuplicateMenuText = ui::CommonText::Duplicate;
 constexpr TextLiteral DeleteMenuText = ui::CommonText::Delete;
 constexpr TextLiteral ShowInFolderMenuText =
     Loc("AssetBrowser.Menu.ShowInFolder", "Show in Folder");
-constexpr TextLiteral CopyPathMenuText = Loc("AssetBrowser.Menu.CopyPath", "Copy Path");
 constexpr TextLiteral CopyReferenceMenuText =
     Loc("AssetBrowser.Menu.CopyReference", "Copy Reference");
 constexpr TextLiteral CopyReferenceToolTipText =
     Loc("AssetBrowser.Menu.CopyReferenceToolTip",
         "Copies reference paths for the selected assets to the clipboard.");
-constexpr TextLiteral ImportToMenuText =
-    Loc("AssetBrowser.Menu.ImportTo", "Import to ''{Folder}''...");
 constexpr TextLiteral ReimportMenuText = Loc("AssetBrowser.Menu.Reimport", "Reimport");
 // Add 단추·New Folder 문구다(33.12절 4 — UE SContentBrowser·NewAssetOrClassContextMenu).
 constexpr TextLiteral AddText = Loc("AssetBrowser.Add", "Add");
@@ -46,11 +43,6 @@ constexpr TextLiteral AddToolTipText =
     Loc("AssetBrowser.AddToolTip", "Create new content in {Folder}...");
 constexpr TextLiteral AddCannotWriteText =
     Loc("AssetBrowser.AddCannotWrite", "Cannot write to path {Folder}...");
-constexpr TextLiteral NewFolderMenuText = Loc("AssetBrowser.Menu.NewFolder", "New Folder");
-constexpr TextLiteral NewFolderToolTipText =
-    Loc("AssetBrowser.Menu.NewFolderToolTip", "Create a new folder in {Folder}.");
-constexpr TextLiteral NewFolderCannotText =
-    Loc("AssetBrowser.Menu.NewFolderCannot", "Cannot create new folders in {Folder}.");
 constexpr TextLiteral ReimportWithNewFileMenuText =
     Loc("AssetBrowser.Menu.ReimportWithNewFile", "Reimport with New File...");
 
@@ -93,8 +85,12 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeContextMenu() noexcept {
 
     // 빈 자리면 빈 자리 메뉴, 항목이면 항목 메뉴다(25장 STD82). 고른 것이 모두 에셋이고 공통
     // 종류가 있으면 그 종류 메뉴다(33.11절 3 — 항목 메뉴를 부모로 물려받는다).
+    // 폴더 트리에서 열었거나 고른 것이 모두 폴더 카드면 폴더 메뉴다(36장 STD182 — UE
+    // FolderContextMenu).
     String kindMenu(allocator_);
-    const StringView name = menuKey_ == 0                 ? AssetBrowserAreaContextMenuName
+    const StringView name = menuFromTree_ || (menuKey_ != 0 && SelectionIsFolders())
+                                ? AssetBrowserFolderContextMenuName
+                            : menuKey_ == 0               ? AssetBrowserAreaContextMenuName
                             : SelectionKindMenu(kindMenu) ? kindMenu.View()
                                                           : AssetBrowserItemContextMenuName;
     return MakeRegisteredMenu(name, *contextMenu_);
@@ -107,6 +103,7 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeAddMenu() noexcept {
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
 
+    menuFromTree_ = false;
     menuKey_ = 0;
     menuUser_ = 0;
     return MakeRegisteredMenu(AssetBrowserAddNewContextMenuName, *add_);
@@ -165,40 +162,36 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
         const bool enabled = CanCreateFolderAt(0);
         const StringView path = FolderPathAt(0);
         const Text folder = path.IsEmpty() ? Text(AssetBrowserAllText) : Text::FromValue(path);
-        menu.AddEntry(NewFolderMenuText,
+        menu.AddEntry(AssetBrowserNewFolderText,
                       {.execute = Delegate<void()>::CreateLambda(
-                           [self, user]() noexcept { self->CreateFolderAt(0, user); }),
+                           [self, user]() noexcept { self->CreateFolderAt(0, false, user); }),
                        .canExecute = AssetMenuEnabled(enabled),
-                       .toolTip = Text::Format(enabled ? NewFolderToolTipText : NewFolderCannotText,
+                       .toolTip = Text::Format(enabled ? AssetBrowserNewFolderToolTipText
+                                                       : AssetBrowserNewFolderCannotText,
                                                {{"Folder", folder}})});
         break;
     }
     case AssetBrowserMenuSection::GetContent:
-        menu.AddEntry(
-            Text::Format(ImportToMenuText, {{"Folder", Text::FromValue(ImportFolderPath())}}),
-            {.execute =
-                 Delegate<void()>::CreateLambda([self]() noexcept { self->OpenImportDialog(); }),
-             .canExecute = AssetMenuEnabled(CanImportHere())});
+        menu.AddEntry(Text::Format(AssetBrowserImportToText,
+                                   {{"Folder", Text::FromValue(ImportFolderPath())}}),
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self]() noexcept { self->OpenImportDialog(); }),
+                       .canExecute = AssetMenuEnabled(CanImportHere())});
         break;
     case AssetBrowserMenuSection::NewBasicAsset:
         // 만들 수 있는 Basic 종류다(33.12절 5 — 셸 LevelAsset 등).
-        FillNewAssetEntries(menu, true);
+        FillNewAssetEntries(menu, true, 0);
         break;
     case AssetBrowserMenuSection::NewAdvancedAsset:
         // Basic 밖 범주 하위 메뉴다(없으면 비어 머리글도 보이지 않는다 — 빈 묶음 규칙).
-        FillNewAssetEntries(menu, false);
+        FillNewAssetEntries(menu, false, 0);
         break;
-    case AssetBrowserMenuSection::Folder: {
-        // 폴더 카드면 그 폴더 안에 새 폴더를 만든다(33.12절 4).
-        const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
-        if (entry.IsValid() && entry.folder) {
-            menu.AddEntry(NewFolderMenuText,
-                          {.execute = Delegate<void()>::CreateLambda(
-                               [self, key, user]() noexcept { self->CreateFolderAt(key, user); }),
-                           .canExecute = AssetMenuEnabled(CanCreateFolderAt(key))});
-        }
+    case AssetBrowserMenuSection::FolderNew:
+    case AssetBrowserMenuSection::FolderOptions:
+    case AssetBrowserMenuSection::FolderBulk:
+        // 폴더 메뉴다(36장 STD182 — AssetBrowserViewFolders.cpp).
+        FillFolderMenuSection(section, menu);
         break;
-    }
     case AssetBrowserMenuSection::Edit: {
         const AssetBrowserMenuState state = MenuState();
         menu.AddEntry(RenameMenuText,
@@ -233,8 +226,9 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
         menu.AddEntry(ShowInFolderMenuText,
                       {.execute = Delegate<void()>::CreateLambda(
                            [self, key]() noexcept { self->ShowInFolder(key); })});
-        menu.AddEntry(CopyPathMenuText, {.execute = Delegate<void()>::CreateLambda(
-                                             [self, key]() noexcept { self->CopyPath(key); })});
+        menu.AddEntry(AssetBrowserCopyPathText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self, key]() noexcept { self->CopyPath(key); })});
         // 고른 에셋마다 참조 글 한 줄이다(33.11절 4 — 폴더만 고르면 꺼진다).
         {
             String references(allocator_);
@@ -269,8 +263,14 @@ bool AssetBrowserView::CheckContextMenus() noexcept {
         return passed;
     }
 
-    const StringView itemSections[] = {AssetBrowserFolderSection, AssetBrowserEditSection,
-                                       AssetBrowserReimportSection, AssetBrowserExploreSection};
+    const StringView itemSections[] = {AssetBrowserEditSection, AssetBrowserReimportSection,
+                                       AssetBrowserExploreSection};
+    const StringView folderSections[] = {AssetBrowserFolderNewSection,
+                                         AssetBrowserFolderOptionsSection,
+                                         AssetBrowserFolderBulkSection};
+    expect(AssetMenuSectionsAre(*menus_, allocator_, AssetBrowserFolderContextMenuName,
+                                folderSections, sizeof(folderSections) / sizeof(folderSections[0])),
+           "the folder context menu has the new folder, folder options and bulk sections");
     const StringView addSections[] = {AssetBrowserNewFolderSection, AssetBrowserGetContentSection,
                                       AssetBrowserNewBasicAssetSection,
                                       AssetBrowserNewAdvancedAssetSection};
@@ -280,7 +280,7 @@ bool AssetBrowserView::CheckContextMenus() noexcept {
                                        AssetBrowserHistorySection};
     expect(AssetMenuSectionsAre(*menus_, allocator_, AssetBrowserItemContextMenuName, itemSections,
                                 sizeof(itemSections) / sizeof(itemSections[0])),
-           "the asset context menu has the folder, edit, reimport and explore sections");
+           "the asset context menu has the edit, reimport and explore sections");
     expect(AssetMenuSectionsAre(*menus_, allocator_, AssetBrowserAreaContextMenuName, areaSections,
                                 sizeof(areaSections) / sizeof(areaSections[0])),
            "the empty-space context menu inherits the Add menu and ends with history");

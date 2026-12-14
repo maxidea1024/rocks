@@ -64,7 +64,8 @@ private:
 //   };
 //
 // 스레드: World의 게임 스레드 전용이다. 객체 포인터는 World::With 범위에서만 쓴다.
-ROCKS_CLASS(WorldOnly)
+// 레벨에 직접 놓지 않는다(NotPlaceable — UE AGameModeBase notplaceable, 배치 목록에서 빠진다).
+ROCKS_CLASS(WorldOnly, NotPlaceable)
 class ROCKS_GAMEPLAY_API GameDirector : public Actor {
     ROCKS_GENERATED_BODY()
 

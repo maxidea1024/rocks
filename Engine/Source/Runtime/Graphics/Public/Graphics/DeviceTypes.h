@@ -292,7 +292,7 @@ ROCKS_GRAPHICS_API Result<void> CheckBufferViewLimits(const DeviceLimits& limits
 // 그리기에 묶는 버퍼 view slot 수다(GX6 파라미터 바인딩 전의 개발 경로 고정 slot, PipelineDesc
 // 주석). slot과 셰이더 자원은 이름 표(PipelineBindingNames)로 잇고 backend 위치는 셰이더 layout이
 // 정한다.
-inline constexpr uint32 MaxDrawBufferViews = 4;
+inline constexpr uint32 MaxDrawBufferViews = 8;
 static_assert(MaxDrawBufferViews == MaxPipelineNamedSlots,
               "named pipeline slots must cover every draw buffer view slot");
 
@@ -797,14 +797,15 @@ struct PipelineDesc {
 // colorTargetCount가 MaxColorTargets 초과,
 // 무효한 형식 번호, 색 attachment도 깊이도 없음, 깊이 attachment 없이 깊이·스텐실 시험, 스텐실
 // plane 없는 깊이 형식에 스텐실 시험, 모르는 enum 값(기본도형·비교·스텐실 연산·블렌드 계수·식·쓰기
-// mask·컬). 형식이 렌더 타깃·깊이 타깃이 될 수 있는지는 장치 능력이라 backend가 Unsupported로
-// 공개한다.
+// mask·컬), dual-source 계수(BlendFactor::Source1*)를 색 대상 0이 아닌 곳이나 색 대상이 둘 이상인
+// 파이프라인에서 씀. 형식이 렌더 타깃·깊이 타깃이 될 수 있는지는 장치 능력이라 backend가
+// Unsupported로 공개한다.
 ROCKS_GRAPHICS_API Result<void> ValidatePipelineDesc(const PipelineDesc& desc) noexcept;
 
 // 파이프라인이 장치 능력(DeviceCaps) 안인지다(backend가 ValidatePipelineDesc 다음에 부른다). 넘으면
 // Unsupported다: colorTargetCount > DeviceLimits::colorAttachments, 기능이 없는데 depthClamp·0이
-// 아닌 depthBiasClamp·alphaToCoverage를 켬, independentBlend 없이 타깃마다 다른 블렌드. 다른 값으로
-// 바꿔 만들지 않는다.
+// 아닌 depthBiasClamp·alphaToCoverage를 켬, independentBlend 없이 타깃마다 다른 블렌드,
+// dualSourceBlend 없이 dual-source 계수. 다른 값으로 바꿔 만들지 않는다.
 ROCKS_GRAPHICS_API Result<void> CheckPipelineFeatures(const DeviceCaps& caps,
                                                       const PipelineDesc& desc) noexcept;
 

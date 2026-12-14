@@ -1,0 +1,109 @@
+#include <Renderer/SceneLaneRenderer.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/RendererLog.h>
+
+// 렌더 lane 장면 렌더러다(Docs/Design/Renderer 41.6c절 RS14c).
+namespace rocks::render {
+
+SceneLaneRenderer::SceneLaneRenderer(Allocator& allocator, const RendererDesc& desc,
+                                     const RendererGpuDesc& gpuDesc) noexcept
+    : allocator_(allocator), scenes_(allocator, desc, gpuDesc), outputs_(allocator),
+      retired_(allocator) {
+}
+
+SceneLaneRenderer::~SceneLaneRenderer() noexcept = default;
+
+Result<void> SceneLaneRenderer::Open(RenderLaneContext& context, ShaderSet& shaders,
+                                     ShaderSet* projectShaders,
+                                     const SharedConstantSlotTable& slots,
+                                     const RendererGpuMaterialHooks& hooks) noexcept {
+    if (scenes_.IsOpen() || cache_ || pool_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    graphics::Device& device = context.Device();
+    auto cache = UniquePtr<PipelineCache>::TryMake(allocator_, allocator_, device);
+    if (!cache) {
+        return Result<void>::Failure(cache.Error());
+    }
+
+    cache_ = Move(cache.Value());
+    auto pool = UniquePtr<GraphResourcePool>::TryMake(allocator_, allocator_, device);
+    if (!pool) {
+        Close(context);
+        return Result<void>::Failure(pool.Error());
+    }
+
+    pool_ = Move(pool.Value());
+    if (auto opened = scenes_.Open(context.Handles(), shaders, projectShaders, slots, hooks);
+        !opened) {
+        Close(context);
+        return opened;
+    }
+
+    return Result<void>::Success();
+}
+
+void SceneLaneRenderer::Close(RenderLaneContext& context) noexcept {
+    // 종료 순서는 Sandbox ScreenRenderer와 같다: 파이프라인 캐시 → 장면 → 그래프 풀.
+    if (cache_) {
+        cache_->Clear();
+        cache_.Reset();
+    }
+
+    if (scenes_.IsOpen()) {
+        scenes_.Close(context.Device(), retired_);
+        RetireHandles(context);
+    }
+
+    if (pool_) {
+        pool_->Clear();
+        pool_.Reset();
+    }
+}
+
+void SceneLaneRenderer::Render(RenderFrameContext& context,
+                               const SceneFramePacket& packet) noexcept {
+    if (!scenes_.IsOpen() || !cache_ || !pool_) {
+        ++stats_.framesFailed;
+        Log::Error(LogRenderer,
+                   "A scene frame arrived before the scene lane renderer was opened; it is not "
+                   "drawn");
+        return;
+    }
+
+    scenes_.SetSubsurfaceSamplingChannel(packet.settings.subsurfaceSamplingChannel);
+    scenes_.SetMaxAnisotropy(packet.settings.maxAnisotropy);
+    outputs_.Clear();
+    {
+        RenderGraph graph(MakeRenderGraphDesc(context, *pool_));
+        // 장면 하나의 실패는 RendererLaneScenes가 Error로 남기고 나머지를 그린다.
+        (void)scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
+                             context.FrameNumber(), packet.scenes, packet.removedScenes, outputs_,
+                             retired_);
+        if (auto executed = graph.Execute(); !executed) {
+            ++stats_.framesFailed;
+            Log::Error(LogRenderer, "The scene frame graph failed: {Error} ({Detail})",
+                       ErrorCodeName(executed.Error()), graph.LastError());
+            context.ReportFailure(executed.Error());
+        } else {
+            ++stats_.framesRendered;
+            stats_.lastOutputViews = static_cast<uint32>(outputs_.Size());
+        }
+    }
+
+    // 장면 도우미의 handle(직전 HZB 등)은 그래프가 실행된 뒤 회수한다.
+    RetireHandles(context);
+}
+
+void SceneLaneRenderer::RetireHandles(RenderLaneContext& context) noexcept {
+    for (const RenderHandle handle : retired_) {
+        (void)context.Lane().Retire(handle);
+    }
+
+    retired_.Clear();
+}
+
+} // namespace rocks::render

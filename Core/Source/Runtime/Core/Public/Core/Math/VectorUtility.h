@@ -36,6 +36,46 @@ constexpr Vector3<T> VectorPlaneProject(const Vector3<T>& vector,
     return vector - unitNormal * Dot(vector, unitNormal);
 }
 
+// direction(단위 벡터)에 수직인 축 둘을 찾는다(UE FVector::FindBestAxisVectors — Vector.h:2278).
+// axis1은 direction의 z 성분이 가장 크면 +X, 아니면 +Z에서 direction 성분을 뺀 단위 벡터(정규화
+// 실패면 0)이고 axis2 = Cross(axis1, direction)이다.
+//
+// 사용 예:
+//   Vec3d up;
+//   Vec3d right;
+//   math::FindBestAxisVectors(Vec3d(1.0, 0.0, 0.0), up, right); // up = +Z, right = Cross(+Z, +X)
+template <typename T>
+void FindBestAxisVectors(const Vector3<T>& direction, Vector3<T>& axis1,
+                         Vector3<T>& axis2) noexcept {
+    const T nx = Abs(direction.x);
+    const T ny = Abs(direction.y);
+    const T nz = Abs(direction.z);
+    const Vector3<T> basis =
+        nz > nx && nz > ny ? Vector3<T>(static_cast<T>(1), static_cast<T>(0), static_cast<T>(0))
+                           : Vector3<T>(static_cast<T>(0), static_cast<T>(0), static_cast<T>(1));
+    axis1 = (basis - direction * Dot(basis, direction)).NormalizedOr(Vector3<T>());
+    axis2 = Cross(axis1, direction);
+}
+
+// 단위 원뿔(꼭짓점 원점, 축 +X, 길이 1) 가장자리의 점이다(UE CalcConeVert —
+// PrimitiveDrawingUtils.cpp:385, ULineBatchComponent::DrawCone과 같은 식). angle1·angle2는
+// 세로·가로 전체 각(라디안, 호출자가 (0, π)로 자른다), azimuth는 둘레 각(라디안)이다.
+template <typename T>
+Vector3<T> ConeVertex(T angle1, T angle2, T azimuth) noexcept {
+    const T sinX = Sin(static_cast<T>(0.5) * angle1);
+    const T sinY = Sin(static_cast<T>(0.5) * angle2);
+    const T sinSqX = sinX * sinX;
+    const T sinSqY = sinY * sinY;
+    const T phi = Atan2(Sin(azimuth) * sinY, Cos(azimuth) * sinX);
+    const T sinPhi = Sin(phi);
+    const T cosPhi = Cos(phi);
+    const T rSq = sinSqX * sinSqY / (sinSqX * sinPhi * sinPhi + sinSqY * cosPhi * cosPhi);
+    const T r = Sqrt(rSq);
+    const T sqr = Sqrt(static_cast<T>(1) - rSq);
+    return Vector3<T>(static_cast<T>(1) - static_cast<T>(2) * rSq,
+                      static_cast<T>(2) * sqr * r * cosPhi, static_cast<T>(2) * sqr * r * sinPhi);
+}
+
 // 점을 (origin, unitNormal) 평면 위로 투영한다: p − ((p − origin)·n)n(UE FVector::PointPlaneProject
 // — Vector.h:1408).
 template <typename T>

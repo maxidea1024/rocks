@@ -119,6 +119,14 @@ MTLBlendFactor BlendOf(BlendFactor factor) noexcept {
         return MTLBlendFactorOneMinusDestinationAlpha;
     case BlendFactor::SourceAlphaSaturate:
         return MTLBlendFactorSourceAlphaSaturated;
+    case BlendFactor::Source1Color:
+        return MTLBlendFactorSource1Color;
+    case BlendFactor::InverseSource1Color:
+        return MTLBlendFactorOneMinusSource1Color;
+    case BlendFactor::Source1Alpha:
+        return MTLBlendFactorSource1Alpha;
+    case BlendFactor::InverseSource1Alpha:
+        return MTLBlendFactorOneMinusSource1Alpha;
     }
 
     return MTLBlendFactorOne;
@@ -134,6 +142,10 @@ MTLBlendFactor AlphaBlendOf(BlendFactor factor) noexcept {
         return MTLBlendFactorDestinationAlpha;
     case BlendFactor::InverseDestinationColor:
         return MTLBlendFactorOneMinusDestinationAlpha;
+    case BlendFactor::Source1Color:
+        return MTLBlendFactorSource1Alpha;
+    case BlendFactor::InverseSource1Color:
+        return MTLBlendFactorOneMinusSource1Alpha;
     default:
         return BlendOf(factor);
     }

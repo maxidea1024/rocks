@@ -35,6 +35,7 @@ ToolPartsGallery::ToolPartsGallery(Allocator& allocator, ShellExtensions& extens
                 .commands = context.commands,
                 .notifications = context.notifications,
                 .assetBrowsing = context.assetBrowsing,
+                .saving = context.saving,
                 .settings = context.settings,
                 .modules = context.modules},
       makeLabel_(makeLabel), padding_(padding), hintText_(hint.Clone()),
@@ -158,6 +159,7 @@ Result<void> ToolPartsGallery::ShowPage(StringView id) noexcept {
                                .commands = services_.commands,
                                .notifications = services_.notifications,
                                .assetBrowsing = services_.assetBrowsing,
+                               .saving = services_.saving,
                                .settings = services_.settings,
                                .modules = services_.modules};
     SharedPtr<ui::Element> body;

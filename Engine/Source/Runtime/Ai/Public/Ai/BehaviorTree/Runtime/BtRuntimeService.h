@@ -34,10 +34,23 @@ public:
         return notifyOnSearch_;
     }
 
-    // 탐색이 가지에 들어올 때다(UE OnSearchStart — search 형식은 AI2b가 정한다).
+    // 탐색이 가지에 들어올 때다(UE OnSearchStart).
     virtual void OnSearchStart(BtSearchData& search) const noexcept {
         (void)search;
     }
+
+    // 기본 Tick은 다음 간격을 정한다(UE UBTService::TickNode). 파생이 override하면 기반을 불러야
+    // 간격이 이어진다.
+    void TickNode(BehaviorTreeComponent& owner, uint8* memory,
+                  float deltaSeconds) const noexcept override;
+
+    // 다음 간격을 [max(0, interval - deviation), interval + deviation)의 난수로 정한다(UE
+    // ScheduleNextTick — 난수는 owner의 RandomStream, 4.8절).
+    void ScheduleNextTick(BehaviorTreeComponent& owner, uint8* memory) const noexcept;
+
+    // 부모가 활성될 때 실행기가 부른다(UE NotifyParentActivation): 남은 시간이 0 이하면(활성마다
+    // 다시 재면 늘) 다음 간격, notifyOnSearch면 OnSearchStart, callTickOnSearchStart면 TickNode(0).
+    void NotifyParentActivation(BtSearchData& search) const noexcept;
 
 protected:
     // UE UBTService 생성자처럼 tick·tick 간격·탐색 알림 표지를 켠다.

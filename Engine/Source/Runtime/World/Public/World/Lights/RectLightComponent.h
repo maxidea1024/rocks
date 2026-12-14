@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Core/Math/Vector2.h>
 #include <Meta/Annotations.h>
+#include <Object/SoftObjectRef.h>
 #include <World/Lights/LightUnits.h>
 #include <World/Lights/LightComponentBase.h>
 #include <World/Lights/LightComponent.h>
@@ -28,12 +30,15 @@ public:
     static constexpr float DefaultBarnDoorLength = 20.0f;
     // barn door 길이 하한(cm, UE SetBarnDoorLength의 Max(0.1) — RectLightComponent.cpp:160)이다.
     static constexpr float MinBarnDoorLength = 0.1f;
+    // 광원 함수 원근 투영 각 상한(도, UE LightFunctionConeAngle ClampMax 89)이다.
+    static constexpr float MaxLightFunctionConeAngle = 89.0f;
 
-    explicit RectLightComponent(Allocator& allocator) noexcept : LocalLightComponent(allocator) {
+    explicit RectLightComponent(Allocator& allocator) noexcept
+        : LocalLightComponent(allocator), sourceTexture_(allocator) {
     }
 
     // 단위별 배율이다(UE RectLightComponent.cpp:181 — Nits는 면적 W·H, Lumens는 1e4/π).
-    float ComputeLightBrightness() const noexcept override;
+    float BrightnessFromIntensity(float intensity) const noexcept override;
 
     float SourceWidth() const noexcept {
         return sourceWidth_;
@@ -62,6 +67,43 @@ public:
     // 오류: MinBarnDoorLength 미만·비유한, Mobility(UE는 clamp — Rocks setter는 거부한다).
     Result<void> SetBarnDoorLength(float length) noexcept;
 
+    // 광원 함수 원근 투영의 원뿔 각(도)이다(UE LightFunctionConeAngle — 0이면 직교 투영, 기본 0,
+    // Renderer 32.14.7절 RS9e4).
+    float LightFunctionConeAngle() const noexcept {
+        return lightFunctionConeAngle_;
+    }
+
+    // 오류: [0, MaxLightFunctionConeAngle] 밖·비유한, Mobility.
+    Result<void> SetLightFunctionConeAngle(float degrees) noexcept;
+
+    // 면이 내는 빛의 texture다(UE SourceTexture — Texture2D 참조, 없으면 null). 렌더 장면이 Ready
+    // Texture2D만 쓰고(Renderer 32.14.5절 RS9e2c — rect light atlas), 아니면 Warning 한 번 뒤
+    // texture 없이 그린다. GLES 형식은 texture를 쓰지 않는다(UE 모바일과 같다).
+    //   SoftObjectRef<Object> pattern(allocator);
+    //   (void)pattern.TryAssign(...);
+    //   (void)rect.SetSourceTexture(pattern);
+    const SoftObjectRef<Object>& SourceTexture() const noexcept {
+        return sourceTexture_;
+    }
+
+    // 오류: 참조 검사 실패, Mobility(UE SetSourceTexture — 같은 값이면 아무것도 하지 않는다).
+    Result<void> SetSourceTexture(const SoftObjectRef<Object>& texture) noexcept;
+
+    // texture UV 배율·offset이다(UE SourceTextureScale·SourceTextureOffset — 면 UV × 배율 + offset,
+    // 기본 (1, 1)·(0, 0)).
+    Vec2 SourceTextureScale() const noexcept {
+        return sourceTextureScale_;
+    }
+
+    // 오류: 성분이 [0, 1] 밖·비유한, Mobility(UE는 clamp — Rocks setter는 거부한다). offset도 같다.
+    Result<void> SetSourceTextureScale(Vec2 scale) noexcept;
+
+    Vec2 SourceTextureOffset() const noexcept {
+        return sourceTextureOffset_;
+    }
+
+    Result<void> SetSourceTextureOffset(Vec2 offset) noexcept;
+
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "sourceWidth", Edit, Category = "Light", Min = 1, Max = 100000,
                    SliderMax = 1000, Units = "Centimeters")
@@ -75,6 +117,20 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "barnDoorLength", Edit, Category = "Light", Min = 0.1,
                    Units = "Centimeters", Help = "Length of the barn doors.")
     float barnDoorLength_ = DefaultBarnDoorLength;
+    ROCKS_PROPERTY(ReadOnly, Name = "sourceTexture", Edit, Category = "Light",
+                   Help = "Texture that modulates the light emitted by the rect.")
+    SoftObjectRef<Object> sourceTexture_;
+    ROCKS_PROPERTY(ReadOnly, Name = "sourceTextureScale", Edit, Advanced, Category = "Light",
+                   Help = "Scale applied to the source texture coordinates.")
+    Vec2 sourceTextureScale_{1.0f, 1.0f};
+    ROCKS_PROPERTY(ReadOnly, Name = "sourceTextureOffset", Edit, Advanced, Category = "Light",
+                   Help = "Offset applied to the source texture coordinates.")
+    Vec2 sourceTextureOffset_{0.0f, 0.0f};
+    ROCKS_PROPERTY(ReadOnly, Name = "lightFunctionConeAngle", Edit, Category = "Light Function",
+                   Min = 0, Max = 89,
+                   Help = "Cone angle of the perspective light function projection. Zero uses "
+                          "an orthographic projection.")
+    float lightFunctionConeAngle_ = 0.0f;
 };
 
 } // namespace rocks

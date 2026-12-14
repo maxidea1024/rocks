@@ -28,6 +28,23 @@ ROCKS_PREFAB_API bool PrefabNodeAliasLess(const PrefabNodeAlias& left,
 ROCKS_PREFAB_API bool PrefabPathAliasLess(const PrefabPathAlias& left,
                                           const PrefabPathAlias& right) noexcept;
 
+// left가 right보다 앞인지다(PrefabAsset::cookedAliases 정렬 — Docs/Design/Prefab/29-Pf8Cook.ko.md
+// 16.37.2절 C1: from 경로 사전 순(GuidLess), 같으면 from 노드 GuidLess). to는 보지 않는다(같은
+// from은 하나다). 어느 스레드에서나 부른다.
+//
+// 사용 예(쿠커):
+//   algo::Sort(aliases.View(), &PrefabCookedAliasLess);
+ROCKS_PREFAB_API bool PrefabCookedAliasLess(const PrefabCookedAlias& left,
+                                            const PrefabCookedAlias& right) noexcept;
+
+// left가 right보다 앞인지다(PrefabAsset::cookedPathAliases 정렬 — from 경로 사전 순). 어느
+// 스레드에서나 부른다.
+//
+// 사용 예(쿠커):
+//   algo::Sort(pathAliases.View(), &PrefabCookedPathAliasLess);
+ROCKS_PREFAB_API bool PrefabCookedPathAliasLess(const PrefabCookedPathAlias& left,
+                                                const PrefabCookedPathAlias& right) noexcept;
+
 // VisitPrefabAliasSources가 옛 경로마다 부르는 함수다(oldPath는 부르는 동안만 산다). 오류를
 // 돌려주면 넓히기를 멈추고 그 오류를 돌려준다.
 using PrefabAliasSourceVisitor = Result<void> (*)(Span<const Guid> oldPath, void* user) noexcept;

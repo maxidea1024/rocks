@@ -14,6 +14,12 @@ struct ReadViewLink {
     Guid to;
 };
 
+// 나가는 간선의 정렬 키다(순번, 정규 위치).
+struct ReadViewEdgeKey {
+    uint32 order;
+    usize index;
+};
+
 } // namespace
 
 const Graph* GraphReadView::FindGraph(Guid id) const noexcept {
@@ -85,17 +91,30 @@ Span<const GraphEdge> GraphReadView::EdgesInto(const Graph& graph, Guid node) co
 Result<void> GraphReadView::CollectEdgesFrom(const Graph& graph, Guid node, Name pin,
                                              Array<GraphEdge>& out) const noexcept {
     out.Clear();
-    for (const GraphEdge& edge : graph.edges) {
+    // 순번이 같으면 간선 정규 순서다(정렬이 안정적이지 않아 정규 위치를 둘째 키로 쓴다).
+    Array<ReadViewEdgeKey> keys(out.GetAllocator());
+    for (usize index = 0; index < graph.edges.Size(); ++index) {
+        const GraphEdge& edge = graph.edges[index];
         if (edge.fromNode == node && (pin.IsNone() || edge.fromPin == pin)) {
-            if (auto pushed = out.TryPushBack(edge); !pushed) {
+            if (auto pushed = keys.TryPushBack(ReadViewEdgeKey{edge.order, index}); !pushed) {
                 return pushed;
             }
         }
     }
 
-    algo::Sort(out.View(), [](const GraphEdge& left, const GraphEdge& right) noexcept {
-        return left.order < right.order;
+    algo::Sort(keys.View(), [](const ReadViewEdgeKey& left, const ReadViewEdgeKey& right) noexcept {
+        return left.order != right.order ? left.order < right.order : left.index < right.index;
     });
+
+    if (auto reserved = out.TryReserve(keys.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const ReadViewEdgeKey& key : keys) {
+        if (auto pushed = out.TryPushBack(graph.edges[key.index]); !pushed) {
+            return pushed;
+        }
+    }
 
     return Result<void>::Success();
 }

@@ -68,6 +68,9 @@ struct GlesFeatures {
     bool depthClamp = false;
     // 깊이 bias 상한(GL_EXT_polygon_offset_clamp, glPolygonOffsetClampEXT)이다.
     bool polygonOffsetClamp = false;
+    // dual-source 블렌드다: 데스크톱 core context는 GL 3.3 core(GL_ARB_blend_func_extended), ES
+    // context는 GL_EXT_blend_func_extended다(Renderer 32.12절 RS9d1).
+    bool blendFuncExtended = false;
 
     bool Has(GlesFeature feature) const noexcept;
 };

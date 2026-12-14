@@ -20,6 +20,72 @@ TranslucencyBucket TranslucencyBucketOf(material::TranslucencyPass pass,
     return TranslucencyBucket::Standard;
 }
 
+ThinTranslucentBlend ThinTranslucentBlendOf(uint32 shadingModels,
+                                            bool formatDualSourceBlending) noexcept {
+    if ((shadingModels & (1u << static_cast<uint32>(ShadingModel::ThinTranslucent))) == 0) {
+        return ThinTranslucentBlend::None;
+    }
+
+    return formatDualSourceBlending ? ThinTranslucentBlend::DualSource
+                                    : ThinTranslucentBlend::GreyTransmittance;
+}
+
+graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode, ThinTranslucentBlend thin,
+                                               TranslucentBlendPass pass) noexcept {
+    using graphics::BlendFactor;
+    graphics::ColorTargetBlend blend;
+    blend.enable = true;
+    if (thin == ThinTranslucentBlend::DualSource) {
+        // UE TranslucentRendering.cpp:2385–2417(ThinTranslucent 갈래).
+        blend.sourceColor =
+            pass == TranslucentBlendPass::Modulate ? BlendFactor::Zero : BlendFactor::One;
+        blend.destinationColor = BlendFactor::Source1Color;
+        blend.sourceAlpha =
+            pass == TranslucentBlendPass::Standard ? BlendFactor::One : BlendFactor::Zero;
+        blend.destinationAlpha =
+            pass == TranslucentBlendPass::Standard ? BlendFactor::Source1Alpha : BlendFactor::One;
+        return blend;
+    }
+
+    blend.sourceAlpha = BlendFactor::Zero;
+    blend.destinationAlpha = BlendFactor::InverseSourceAlpha;
+    if (thin == ThinTranslucentBlend::GreyTransmittance) {
+        // UE :2420–2422 — dual이 아니면 premultiplied(셰이더가 회색 투과 α를 낸다).
+        blend.sourceColor = BlendFactor::One;
+        blend.destinationColor = BlendFactor::InverseSourceAlpha;
+        return blend;
+    }
+
+    // UE GetTranslucentBlendState(TranslucentRendering.cpp:2433–2470)의 블렌드 모드 갈래다.
+    switch (mode) {
+    case BlendMode::Additive:
+        blend.sourceColor = BlendFactor::One;
+        blend.destinationColor = BlendFactor::One;
+        break;
+    case BlendMode::Modulate:
+        blend.sourceColor = BlendFactor::DestinationColor;
+        blend.destinationColor = BlendFactor::Zero;
+        blend.destinationAlpha = BlendFactor::One;
+        blend.writeMask = graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
+                          graphics::ColorWriteMask::Blue;
+        break;
+    case BlendMode::AlphaComposite:
+        blend.sourceColor = BlendFactor::One;
+        blend.destinationColor = BlendFactor::InverseSourceAlpha;
+        break;
+    default:
+        blend.sourceColor = BlendFactor::SourceAlpha;
+        blend.destinationColor = BlendFactor::InverseSourceAlpha;
+        break;
+    }
+
+    return blend;
+}
+
+bool DrawsInTranslucentModulatePass(BlendMode mode, ThinTranslucentBlend thin) noexcept {
+    return mode == BlendMode::Modulate || thin == ThinTranslucentBlend::DualSource;
+}
+
 bool AfterMotionBlurComposedInPost(uint32 sampleCount, AntiAliasingMethod antiAliasing) noexcept {
     return sampleCount == 1 && antiAliasing == AntiAliasingMethod::TemporalAA;
 }

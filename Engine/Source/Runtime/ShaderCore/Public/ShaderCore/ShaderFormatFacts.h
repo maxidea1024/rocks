@@ -36,6 +36,10 @@ struct ShaderFormatFacts {
     ShaderCapabilityTier capabilityTier = ShaderCapabilityTier::Mobile;
     // 쿠킹한 렌더 경로(ShaderRenderPathBits — 개정 75, 프로젝트 쿠킹 설정)다. 기본은 Forward+다.
     uint32 renderPaths = ShaderRenderPathForwardPlus;
+    // dual-source 블렌드를 쓰는 형식이다(형식 정의 "dualSourceBlending" — UE DDSPI
+    // bSupportsDualSourceBlending, Renderer 32.12절 RS9d1). 참이면 장치 요구가 장치 기능을
+    // 보장한다.
+    bool dualSourceBlending = false;
 
     StringView FormatId() const noexcept {
         return StringView(formatId);

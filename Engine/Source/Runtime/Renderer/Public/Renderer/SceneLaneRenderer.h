@@ -1,0 +1,85 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderGraph/GraphResourcePool.h>
+#include <Renderer/RendererLaneScenes.h>
+#include <Renderer/SceneFramePacket.h>
+
+namespace rocks::render {
+
+class ShaderSet;
+class SharedConstantSlotTable;
+
+// 렌더 lane 장면 렌더러 통계다(렌더 lane 값 — Inline 모드이거나 lane이 멈춘 뒤 읽는다).
+struct SceneLaneRendererStats {
+    // 그래프를 실행한 장면 프레임 수와 실패(열리지 않음·그래프 실패) 수다.
+    uint64 framesRendered = 0;
+    uint64 framesFailed = 0;
+    // 마지막으로 그린 프레임의 view 결과 수다.
+    uint32 lastOutputViews = 0;
+};
+
+// 렌더 lane에서 장면 프레임을 그리는 객체다(Docs/Design/Renderer 41.6c절 RS14c — UI의
+// UiLaneRenderer 짝). Renderer·RendererGpu(RendererLaneScenes)와 파이프라인 캐시·그래프 자원 풀을
+// 갖고, 장면 프레임마다 자기 그래프에 장면 pass를 기록·실행한다. 표시 대상은 view 출력
+// 대상(ViewDesc::outputTarget — UI 렌더 타깃)이다. 스왑체인에는 쓰지 않는다. 게임 lane 짝은
+// LaneSceneRenderer다.
+//
+// 사용 예(처리기 — 렌더 lane):
+//   OnLaneStart: scenes.Open(context, shaders, projectShaders, slots, hooks);
+//   OnLaneStop:  scenes.Close(context);
+//   (프레임은 LaneSceneRenderer::Submit이 보낸 함수가 Render를 부른다.)
+//
+// 스레드: 렌더 lane 전용이다(생성·소멸은 lane 밖이어도 되지만 Open·Close·Render는 lane 작업 안).
+class ROCKS_RENDERER_API SceneLaneRenderer {
+public:
+    SceneLaneRenderer(Allocator& allocator, const RendererDesc& desc,
+                      const RendererGpuDesc& gpuDesc) noexcept;
+    ~SceneLaneRenderer() noexcept;
+
+    SceneLaneRenderer(const SceneLaneRenderer&) = delete;
+    SceneLaneRenderer& operator=(const SceneLaneRenderer&) = delete;
+
+    // 파이프라인 캐시·그래프 풀을 만들고 RendererLaneScenes를 연다. 실패하면 연 것을 되돌린다.
+    // 오류: 할당 실패, RendererLaneScenes::Open의 오류. 이미 열렸으면 Busy.
+    Result<void> Open(RenderLaneContext& context, ShaderSet& shaders, ShaderSet* projectShaders,
+                      const SharedConstantSlotTable& slots,
+                      const RendererGpuMaterialHooks& hooks = {}) noexcept;
+
+    // 캐시 → 장면(회수 handle은 lane Retire) → 풀 순서로 놓는다. 열리지 않았으면 무동작이다.
+    void Close(RenderLaneContext& context) noexcept;
+
+    bool IsOpen() const noexcept {
+        return scenes_.IsOpen();
+    }
+
+    // 장면 프레임 하나를 그린다(LaneSceneRenderer가 보낸 프레임 함수가 부른다). 열리지 않았거나
+    // 그래프가 실패하면 Log Error다(그래프 실패는 lane 실패로도 남긴다).
+    void Render(RenderFrameContext& context, const SceneFramePacket& packet) noexcept;
+
+    const SceneLaneRendererStats& Stats() const noexcept {
+        return stats_;
+    }
+
+    const Renderer& GetRenderer() const noexcept {
+        return scenes_.GetRenderer();
+    }
+
+private:
+    void RetireHandles(RenderLaneContext& context) noexcept;
+
+    Allocator& allocator_;
+    RendererLaneScenes scenes_;
+    UniquePtr<PipelineCache> cache_;
+    UniquePtr<GraphResourcePool> pool_;
+    Array<RendererSceneOutput> outputs_;
+    Array<RenderHandle> retired_;
+    SceneLaneRendererStats stats_;
+};
+
+} // namespace rocks::render

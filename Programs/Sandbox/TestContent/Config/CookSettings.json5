@@ -1,4 +1,4 @@
 {
-  "alwaysCook": ["/Game/Textures/", "/Game/Materials/", "/Game/Meshes/", "/Game/Showcase/", "/Game/Sky/"],
+  "alwaysCook": ["/Game/Textures/", "/Game/Materials/", "/Game/Meshes/", "/Game/Showcase/", "/Game/Sky/", "/Game/Ies/"],
   "renderPaths": ["ForwardPlus", "Deferred"]
 }

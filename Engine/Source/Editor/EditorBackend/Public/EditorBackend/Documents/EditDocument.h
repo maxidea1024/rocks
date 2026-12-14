@@ -11,6 +11,7 @@
 
 namespace rocks::editor {
 
+class AssetDocument;
 class WorldDocument;
 
 // 필드 편집 위치 wanted(FieldEditorMeta::scope)가 대상 위치 target(EditDocument::TargetScope)에서
@@ -127,8 +128,14 @@ public:
         return nullptr;
     }
 
-    // 이 문서에 걸린 끝나지 않은 명령 끌기 수를 바꾼다(EditCommands만 부른다). 끌기가 남은 채
-    // 문서를 부수면 Fatal이다(끌기가 문서의 기록부·Registry를 쥔다 — 먼저 Commit·Cancel한다).
+    // 에셋 문서면 자신이다(그래프 명령의 문서 종류 판정 — GraphCommands). 기본은 null이다.
+    virtual AssetDocument* AsAssetDocument() noexcept {
+        return nullptr;
+    }
+
+    // 이 문서에 걸린 끝나지 않은 명령 끌기 수를 바꾼다(EditCommands·GraphCommands bracket만
+    // 부른다). 끌기가 남은 채 문서를 부수면 Fatal이다(끌기가 문서의 기록부·Registry를 쥔다 — 먼저
+    // Commit·Cancel한다).
     void AdjustOpenDrags(int32 delta) noexcept;
 
     // 이 문서에 걸린 끝나지 않은 명령 끌기 수다(저장·닫기 앞검사 — 19장 19.5절).

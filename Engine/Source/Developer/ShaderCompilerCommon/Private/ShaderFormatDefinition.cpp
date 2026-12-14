@@ -103,7 +103,9 @@ constexpr NameEntry<uint32> DeviceRequirementNames[] = {
     {"OPENGL_ES_3_2", DeviceRequiresOpenGLES3_2},
     {"GL_ARB_ES3_2_compatibility", DeviceRequiresGlArbEs32Compatibility},
     {"GL_clip_control", DeviceRequiresGlClipControl},
-    {"D3D12_TYPED_UAV_LOAD_ADDITIONAL_FORMATS", DeviceRequiresD3D12TypedUavLoadAdditionalFormats}};
+    {"D3D12_TYPED_UAV_LOAD_ADDITIONAL_FORMATS", DeviceRequiresD3D12TypedUavLoadAdditionalFormats},
+    {"VULKAN_DUAL_SRC_BLEND", DeviceRequiresVulkanDualSrcBlend},
+    {"GL_blend_func_extended", DeviceRequiresGlBlendFuncExtended}};
 
 // DXC [[vk::image_format]] 철자(업스트림 DXC SPIR-V 문서의 지원 목록)다. 색인이 비트 번호다.
 constexpr const char* ImageFormatNames[] = {
@@ -767,6 +769,17 @@ bool CheckConsistency(Reader& reader, JsonValue root,
                            root.Find("capabilityTier"));
     }
 
+    // dual-source 블렌드 형식은 장치 요구로 장치 기능을 보장한다(D3D·Metal은 core라 요구 없음).
+    const uint32 dualSourceRequirement =
+        definition.backend == ShaderBackend::Vulkan   ? DeviceRequiresVulkanDualSrcBlend
+        : definition.backend == ShaderBackend::OpenGL ? DeviceRequiresGlBlendFuncExtended
+                                                      : 0u;
+    if (definition.dualSourceBlending &&
+        (definition.deviceRequirements & dualSourceRequirement) != dualSourceRequirement) {
+        return reader.Fail(ShaderFormatErrorCode::InvalidValue, "", "deviceRequirements",
+                           root.Find("deviceRequirements"));
+    }
+
     bool needsSpirvTools = true;
     bool needsSpirvCross = true;
     bool needsFxc = false;
@@ -1004,6 +1017,7 @@ ShaderFormatStatus ParseShaderFormatDefinition(Span<const uint8> bytes, StringVi
                                        "deviceRequirements",
                                        "platformClass",
                                        "capabilityTier",
+                                       "dualSourceBlending",
                                        "producers"};
     if (!reader.CheckKeys(root, Span<const char* const>(Keys), "")) {
         return status;
@@ -1051,6 +1065,7 @@ ShaderFormatStatus ParseShaderFormatDefinition(Span<const uint8> bytes, StringVi
                          out.platformClasses) ||
         !reader.ReadName(root, "", "capabilityTier", Names(CapabilityTierNames),
                          out.capabilityTier) ||
+        !reader.ReadBool(root, "", "dualSourceBlending", out.dualSourceBlending) ||
         !ReadProducers(reader, root, tools, out) || !CheckConsistency(reader, root, out)) {
         return status;
     }
@@ -1082,6 +1097,7 @@ ShaderFormatFacts MakeShaderFormatFacts(const ShaderFormatDefinition& definition
     facts.platformClasses = definition.platformClasses;
     facts.capabilityTier = definition.capabilityTier;
     facts.renderPaths = definition.renderPaths;
+    facts.dualSourceBlending = definition.dualSourceBlending;
     return facts;
 }
 

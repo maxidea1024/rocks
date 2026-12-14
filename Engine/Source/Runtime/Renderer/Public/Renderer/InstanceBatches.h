@@ -37,6 +37,9 @@ inline constexpr uint32 InstanceCandidateDepthGroup = 1u << InstanceCandidateInd
 inline constexpr uint32 InstanceCandidateFinalGroup = 1u << (InstanceCandidateIndexBits + 1);
 
 // 묶음 하나다(메시 section 하나를 그린다 — instanceListOffset = offset).
+// skinned가 아닌 묶음의 skinRow 값이다(38.5a절 RS12a).
+inline constexpr uint32 NoSkinRow = 0xFFFF'FFFFu;
+
 struct InstanceBatch {
     MeshPass pass = MeshPass::PositionDepth;
     RenderMeshId mesh;
@@ -50,6 +53,13 @@ struct InstanceBatch {
     // base pass 묶음의 인스턴스가 decal을 받는가다(RenderInstanceNoDecals가 아님 — 묶음 키에
     // 들어가 수신이 다른 인스턴스는 나뉜다, 30.5절 RS7d0). 다른 pass는 늘 참이다.
     bool receivesDecals = true;
+    // base pass 묶음의 인스턴스가 contact shadow를 드리우는가다(34.2절 RS10e1 —
+    // RenderInstanceCastShadow ∧ RenderInstanceNoContactShadow 아님, 묶음 키에 들어간다). 다른
+    // pass는 늘 거짓이다.
+    bool castContactShadow = false;
+    // skinned 인스턴스의 장면 행이다(38.5a절 RS12a — skinned는 인스턴스마다 묶음 하나, 정적은
+    // NoSkinRow). 렌더러가 그 행의 skin 레코드를 그리기 상수로 묶는다.
+    uint32 skinRow = NoSkinRow;
 };
 
 // visibleRows(오름차순 장면 행)를 pass의 그리기 항목 키로 묶어 indices·batches 끝에 붙인다.
@@ -77,7 +87,8 @@ AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
                          Array<uint32>* candidates = nullptr) noexcept;
 
 // velocity를 그릴 만큼 움직였는가다(현재·이전 local→world 행렬 성분 차의 최댓값 > 1e-4 — UE
-// VelocityRendering.cpp:899–915, Renderer 22.9절). movingOnly 묶음이 이 행만 넣는다.
+// VelocityRendering.cpp:899–915, Renderer 22.9절). 이번 프레임에 pose가 바뀐 skinned 행도
+// 움직인다(RenderScene::IsSkinMoving — 38.5b절 RS12b). movingOnly 묶음이 이 행만 넣는다.
 ROCKS_RENDERER_API bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept;
 
 // IsInstanceMoving의 허용 오차다.
